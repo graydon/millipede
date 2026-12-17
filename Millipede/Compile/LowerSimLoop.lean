@@ -119,22 +119,15 @@ theorem lowered_loop {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp} {lo
     (h : lowerExp low.scope (.loop ty lo hi limit body) low.dest low.before =
       .ok (low.code, low.after)) :
     ∃ c : LoopCode, c.Ok low.scope ty lo hi body low := by
-  simp only [lowerExp_loop, M.bind_ok, freshSlot_ok] at h
-  obtain ⟨⟨loCode, loOp⟩, afterLo, loOk, ⟨hiCode, hiOp⟩, afterHi, hiOk, _, _, ⟨rfl, rfl⟩, _, _,
-    ⟨rfl, rfl⟩, _, _, ⟨rfl, rfl⟩, rest⟩ := h
+  obtain ⟨⟨loCode, loOp⟩, afterLo, loOk, ⟨hiCode, hiOp⟩, afterHi, hiOk, _, _, ⟨rfl, rfl⟩, _, _, ⟨rfl, rfl⟩, _, _, ⟨rfl, rfl⟩, rest⟩ := by
+    simpa only [lowerExp_loop, M.bind_ok, freshSlot_ok] using h
   obtain ⟨_, inner, after⟩ := withinScope_ok rest
-  cases hb : borrowsAt 0 body <;>
-    simp only [hb, Bool.false_eq_true, ite_false, ite_true, M.bind_ok, M.pure_ok,
-      freshSlot_ok] at inner
+  cases hb : borrowsAt 0 body <;> simp only [hb, Bool.false_eq_true, ite_false, ite_true, M.bind_ok, M.pure_ok, freshSlot_ok] at inner
   · obtain ⟨_, _, ⟨⟨rfl, rfl⟩, rfl⟩, innerCode, _, innerOk, codeEq, rfl⟩ := inner
-    exact ⟨⟨loCode, loOp, afterLo, hiCode, hiOp, afterHi, _, _, _, innerCode, _⟩, loOk, hiOk,
-      by simp [CounterHome, LoopCode.afterSlots, hb], innerOk, after, codeEq.symm⟩
-  · obtain ⟨off, _, offOk, _, _, ⟨rfl, rfl⟩, w, _, wOk, _, _, ⟨⟨rfl, rfl⟩, rfl⟩, innerCode, _,
-      innerOk, codeEq, rfl⟩ := inner
+    exact ⟨⟨loCode, loOp, afterLo, hiCode, hiOp, afterHi, _, _, _, innerCode, _⟩, loOk, hiOk, by simp [CounterHome, LoopCode.afterSlots, hb], innerOk, after, codeEq.symm⟩
+  · obtain ⟨off, _, offOk, _, _, ⟨rfl, rfl⟩, w, _, wOk, _, _, ⟨⟨rfl, rfl⟩, rfl⟩, innerCode, _, innerOk, codeEq, rfl⟩ := inner
     obtain ⟨wBytes, rfl⟩ := accessOf_ok wOk
-    exact ⟨⟨loCode, loOp, afterLo, hiCode, hiOp, afterHi, _, _, _, innerCode, _⟩, loOk, hiOk,
-      by simp only [CounterHome, hb, ite_true]
-         exact ⟨off, _, _, w, offOk, rfl, rfl, wBytes, rfl, rfl⟩, innerOk, after, codeEq.symm⟩
+    exact ⟨⟨loCode, loOp, afterLo, hiCode, hiOp, afterHi, _, _, _, innerCode, _⟩, loOk, hiOk, by simp only [CounterHome, hb, ite_true]; exact ⟨off, _, _, w, offOk, rfl, rfl, wBytes, rfl, rfl⟩, innerOk, after, codeEq.symm⟩
 
 /-! ## The loop's checks -/
 
@@ -145,17 +138,13 @@ theorem typed_loop {ctx : Check.Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} 
     t = some .unit ∧ (ty = .usize ∨ ty = .u64) ∧ ∃ tyBody,
       Check.typeOf ((ctx.push (.scalar ty) .counter).withLoop true) body = .ok tyBody := by
   obtain ⟨-, -, -, -, rest⟩ := by simpa only [Check.typeOf, except_bind_ok] using h
-  split at rest
-  · next counter =>
-    obtain ⟨tyBody, typed, rest⟩ := by simpa only [except_bind_ok] using rest
-    refine ⟨?_, by simpa only [Bool.or_eq_true, beq_iff_eq] using counter, tyBody, typed⟩
-    cases tyBody with
-    | none => simp only [pure, Except.pure, Except.ok.injEq] at rest; exact rest.symm
-    | some tb =>
-      dsimp only at rest; split at rest
-      · simp only [throw, throwThe, MonadExceptOf.throw, bind, Except.bind, reduceCtorEq] at rest
-      · simp only [pure, Except.pure, Except.ok.injEq] at rest; exact rest.symm
-  · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
+  split at rest; rotate_left; · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
+  next counter =>
+  obtain ⟨tyBody, typed, rest⟩ := by simpa only [except_bind_ok] using rest
+  refine ⟨?_, by simpa only [Bool.or_eq_true, beq_iff_eq] using counter, tyBody, typed⟩
+  cases tyBody with | none => exact (by simpa [pure, Except.pure] using rest.symm) | some _ =>
+    dsimp only at rest; split at rest; · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
+    · exact (by simpa [pure, Except.pure] using rest.symm)
 
 /-! ## The body's scope -/
 
@@ -424,21 +413,18 @@ theorem LoopRun.Head.enter (ok : r.Ok) (head : r.Head i st fst) (below : i < r.u
     ∃ fstS, Reaches r.run.flat r.code.store
       { fst with frame := fst.frame.set r.code.test 1 } fstS ∧ r.Entered i st fstS := by
   have growsHi := ok.grows.1; have bits := ok.bits
-  have fresh : r.low.before.nextSlot ≤ r.code.test :=
-    show _ ≤ r.code.afterHi.nextSlot + 2 by have := growsHi.slots; omega
-  have invT := ((OnlyFresh.set fresh (1 : Word width.bits)).inv head.inv).realloc
-    (head.inv.allocated.grow growsHi)
+  have fresh : r.low.before.nextSlot ≤ r.code.test := show _ ≤ r.code.afterHi.nextSlot + 2 by have := growsHi.slots; omega
+  have invT := ((OnlyFresh.set fresh (1 : Word width.bits)).inv head.inv).realloc (head.inv.allocated.grow growsHi)
   have keepsT := head.keeps.then (OnlyFresh.set fresh (1 : Word width.bits)).keeps
   obtain ⟨n, hn⟩ : ∃ n, r.upper - i = n + 1 := ⟨r.upper - i - 1, by omega⟩
-  have down := ((Bool.and_eq_true _ _).mp (head.sound ⟨r.body, st.push (.scalar r.ty i)⟩ (by
-    simp only [hn, Borrow.NoAlias.visitIterate, List.mem_append]; exact .inl (visits_self _ _ _))).1).1
+  have down := ((Bool.and_eq_true _ _).mp (head.sound ⟨r.body, st.push (.scalar r.ty i)⟩
+    (by simp only [hn, Borrow.NoAlias.visitIterate, List.mem_append]; exact .inl (visits_self _ _ _))).1).1
   have home := ok.code.home; unfold CounterHome at home; split at home
   · obtain ⟨off, a, t, w, alloc, rfl, inBody, wBytes, homeEq, storeEq⟩ := home
     obtain ⟨offLe, -, tSlot⟩ := allocData_ok alloc
-    have vc : varCell r.run.dataAddr (r.code.counterVar r.ty) =
-        ⟨.scalar r.ty, .mem (r.run.dataAddr + off), false⟩ := by simp [varCell, LoopCode.counterVar, homeEq]
-    obtain ⟨apart, -, ends, -, writable, free⟩ := ok.freshHome.span invT
-      (s := ⟨r.run.dataAddr + off, (Ty.scalar r.ty).size width, false⟩) (by rw [vc]; rfl)
+    have vc : varCell r.run.dataAddr (r.code.counterVar r.ty) = ⟨.scalar r.ty, .mem (r.run.dataAddr + off), false⟩ := by
+      simp [varCell, LoopCode.counterVar, homeEq]
+    obtain ⟨apart, -, ends, -, writable, free⟩ := ok.freshHome.span invT (s := ⟨r.run.dataAddr + off, (Ty.scalar r.ty).size width, false⟩) (by rw [vc]; rfl)
     have ends : r.run.dataAddr + off + r.ty.bytes width ≤ 2 ^ width.bits := ends
     have pos : 0 < r.ty.bytes width := by cases h : r.ty <;> simp [Scalar.bytes, Width.bytes, bits]
     rw [ok.scopeWidth] at wBytes
@@ -448,38 +434,32 @@ theorem LoopRun.Head.enter (ok : r.Ok) (head : r.Head i st fst) (below : i < r.u
     let addr := BitVec.ofNat width.bits ((fst.frame.set r.code.test 1).dataAddr + off)
     let fstF : Flat.State width.bits := { fst with frame := (fst.frame.set r.code.test 1).set a.nextSlot addr }
     have counterF : fstF.frame.slots r.code.counter = BitVec.ofNat width.bits i := by simp [fstF, tEq, head.counter]
-    have reachStore := Reaches.store (ctx := r.run.flat) (st := fstF) (width := w)
-      (base := .slot a.nextSlot) (offset := 0) (addr := r.run.dataAddr + off) (src := .slot r.code.counter)
+    have reachStore := Reaches.store (ctx := r.run.flat) (st := fstF) (width := w) (base := .slot a.nextSlot) (offset := 0)
+      (addr := r.run.dataAddr + off) (src := .slot r.code.counter)
       (effectiveAddr_ofNat (base := r.run.dataAddr + off) (by omega)
         (by simp [fstF, addr, Flat.Operand.eval, dataAddr, Nat.mod_eq_of_lt (show r.run.dataAddr + off < 2 ^ width.bits by omega)]))
       (wBytes ▸ writable)
     simp only [Memory.writeNat, Flat.Operand.eval, counterF, BitVec.toNat_ofNat, wBytes,
       Nat.mod_eq_of_lt (show i < 2 ^ width.bits by rw [bits]; exact head.small)] at reachStore
     have := growsHi.top; have := growsHi.slots; simp only [LoopCode.afterSlots] at offLe
-    have invS := ((OnlyFresh.set (fst := { fst with frame := fst.frame.set r.code.test 1 })
-      (alloc := r.code.afterHi) (show r.code.afterHi.nextSlot ≤ a.nextSlot by omega) addr).inv
-      invT).writeApart (data := bytes) (addr := r.run.dataAddr + off)
+    have invS := ((OnlyFresh.set (fst := { fst with frame := fst.frame.set r.code.test 1 }) (alloc := r.code.afterHi)
+      (show r.code.afterHi.nextSlot ≤ a.nextSlot by omega) addr).inv invT).writeApart (data := bytes) (addr := r.run.dataAddr + off)
       (fun c hc s hs => by rw [Span.disjoint_comm]; simp only [bytes, Memory.natBytes_length]; exact apart c hc s hs)
-      (fun x lo hi => .inl (free x (by
-        simp only [bytes, Memory.natBytes_length] at hi
-        simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq]; exact ⟨lo, hi⟩)))
-    have holds : Holds width (homeIn r.run r.low.scope)
-        { fstF with mem := fst.mem.writeBytes (r.run.dataAddr + off) bytes }
+      (fun x lo hi => .inl (free x (by simp only [bytes, Memory.natBytes_length] at hi; simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq]; exact ⟨lo, hi⟩)))
+    have holds : Holds width (homeIn r.run r.low.scope) { fstF with mem := fst.mem.writeBytes (r.run.dataAddr + off) bytes }
         (varCell r.run.dataAddr (r.code.counterVar r.ty)) (.scalar r.ty i) := by
-      rw [vc]; exact ⟨bytes, by simp [bytes, Ty.encodeIn, Ty.encode, ok.counterSize, head.small],
-        readBytes_writeBytes_self fst.mem _ bytes⟩
+      rw [vc]; exact ⟨bytes, by simp [bytes, Ty.encodeIn, Ty.encode, ok.counterSize, head.small], readBytes_writeBytes_self fst.mem _ bytes⟩
     exact ⟨_, storeEq ▸ (Reaches.frameAddr _ a.nextSlot off).seqs_cons (Reaches.seqs_cons reachStore (Reaches.skip _)),
       (invS.push ok.freshHome holds down).withLoop true,
-      (keepsT.then (OnlyFresh.set (show r.low.before.nextSlot ≤ a.nextSlot by omega) addr).keeps).then
-        (Keeps.writeAbove (data := bytes) (by omega)), counterF, by simp [tEq, head.bound]⟩
+      (keepsT.then (OnlyFresh.set (show r.low.before.nextSlot ≤ a.nextSlot by omega) addr).keeps).then (Keeps.writeAbove (data := bytes) (by omega)),
+      counterF, by simp [tEq, head.bound]⟩
   · obtain ⟨homeEq, storeEq, -⟩ := home
     have notI32 : r.ty ≠ .i32 := fun h => by have := ok.counterSize; simp [h, Scalar.size] at this
     have holds : Holds width (homeIn r.run r.low.scope) { fst with frame := fst.frame.set r.code.test 1 }
         (varCell r.run.dataAddr (r.code.counterVar r.ty)) (.scalar r.ty i) := by
       simp only [varCell, LoopCode.counterVar, homeEq]
       exact ⟨by simp [Ty.admits, ok.counterSize, head.small], _, rfl, by simp [head.counter, Scalar.word_of_ne notI32]⟩
-    exact ⟨_, storeEq ▸ Reaches.skip _, (invT.push ok.freshHome holds down).withLoop true, keepsT,
-      by simp [head.counter], by simp [head.bound]⟩
+    exact ⟨_, storeEq ▸ Reaches.skip _, (invT.push ok.freshHome holds down).withLoop true, keepsT, by simp [head.counter], by simp [head.bound]⟩
 
 /-! ## Leaving an iteration -/
 
@@ -487,16 +467,12 @@ theorem LoopRun.Head.enter (ok : r.Ok) (head : r.Head i st fst) (below : i < r.u
 occupies, and dropping the counter's cell after it gives `Inv` of the loop's scope. -/
 theorem LoopRun.Entered.leave {st' : State} {tyBody : Option Ty} (ok : r.Ok)
     (head : r.Head i st fst) (ent : r.Entered i st fstS)
-    (body : Keeps r.run r.bodyScope r.code.inBody tyBody .none fstS fstB ∧
-      Inv r.run r.bodyScope r.code.inBody st' fstB) :
+    (body : Keeps r.run r.bodyScope r.code.inBody tyBody .none fstS fstB ∧ Inv r.run r.bodyScope r.code.inBody st' fstB) :
     r.At r.low.scope r.low.before i st'.pop fstB := by
   have growsHi := ok.grows.1
-  have keeps : Keeps r.run (r.low.scope.push (r.code.counterVar r.ty)) r.code.inBody tyBody .none fstS fstB :=
-    ⟨body.1.slots, body.1.bytes⟩
-  have inv : Inv r.run (r.low.scope.push (r.code.counterVar r.ty)) r.code.inBody st' fstB :=
-    body.2.withLoop (r.low.scope.push (r.code.counterVar r.ty)).inLoop
-  have kept : ∀ n, r.code.afterHi.nextSlot ≤ n → n < r.code.inBody.nextSlot →
-      fstB.frame.slots n = fstS.frame.slots n := fun n le lt =>
+  have keeps : Keeps r.run (r.low.scope.push (r.code.counterVar r.ty)) r.code.inBody tyBody .none fstS fstB := ⟨body.1.slots, body.1.bytes⟩
+  have inv : Inv r.run (r.low.scope.push (r.code.counterVar r.ty)) r.code.inBody st' fstB := body.2.withLoop (r.low.scope.push (r.code.counterVar r.ty)).inLoop
+  have kept : ∀ n, r.code.afterHi.nextSlot ≤ n → n < r.code.inBody.nextSlot → fstB.frame.slots n = fstS.frame.slots n := fun n le lt =>
     keeps.slots n lt (fun c hc hn => by
       rcases List.mem_cons.1 (cellsOf_push .. ▸ hc) with rfl | hc
       · exact .inr (by simp [varCell, LoopCode.counterVar]; split <;> rfl)
@@ -531,8 +507,7 @@ body falls through or continues, and ends the loop as Core's does on `break` or 
 theorem LoopRun.Head.next (ok : r.Ok) (head : r.Head i st fst) (below : i < r.upper) :
     (∃ st' fst', Ends r.run.flat r.code.iteration fst (.branch 0 fst') ∧ r.Head (i + 1) st' fst') ∨
       ∃ o, Ends r.run.flat r.code.iteration fst o ∧ (∀ s, o ≠ .branch 0 s) ∧ r.done o := by
-  obtain ⟨fstS, store, ent⟩ := head.enter ok below
-  obtain ⟨n, count⟩ : ∃ n, r.upper - i = n + 1 := ⟨r.upper - i - 1, by omega⟩
+  obtain ⟨fstS, store, ent⟩ := head.enter ok below; obtain ⟨n, count⟩ : ∃ n, r.upper - i = n + 1 := ⟨r.upper - i - 1, by omega⟩
   have iterate := head.iterate; have sound := head.sound
   simp only [count, Exp.iterate, LoopRun.step] at iterate
   simp only [count, Borrow.NoAlias.visitIterate, List.mem_append] at sound
@@ -542,23 +517,19 @@ theorem LoopRun.Head.next (ok : r.Ok) (head : r.Head i st fst) (below : i < r.up
   obtain ⟨tyBody, typed⟩ := ok.typed
   obtain ⟨fuel, finish⟩ := ok.sim r.run r.bodyLow (r.bodyChk tyBody) _ fstS outB
     ⟨ok.code.body, by simpa [ok.code.after, LoopRun.bodyLow] using ok.fits,
-      by simpa [ok.code.after, LoopRun.bodyLow] using ok.workFits, typed, ok.borrowed,
-      ok.bodyAgrees, ok.callees, ent.inv, fun v m => sound v (.inl m), fun _ _ => DestOk.none⟩ evalBody
+      by simpa [ok.code.after, LoopRun.bodyLow] using ok.workFits, typed, ok.borrowed, ok.bodyAgrees, ok.callees,
+      ent.inv, fun v m => sound v (.inl m), fun _ _ => DestOk.none⟩ evalBody
   simp only [evalBody, Option.map_some, Outcome.pop] at iterate
   simp only [LoopRun.step, evalBody, Option.map_some, Outcome.pop] at sound
-  replace finish : Finish r.run r.bodyScope r.code.inBody tyBody .none fstS outB
-      (Flat.exec r.run.flat fuel r.code.inner fstS) := finish
+  replace finish : Finish r.run r.bodyScope r.code.inBody tyBody .none fstS outB (Flat.exec r.run.flat fuel r.code.inner fstS) := finish
   generalize exec : Flat.exec r.run.flat fuel r.code.inner fstS = flatOut at finish
   obtain ⟨signal, stB⟩ := outB
   have goOn : ∀ fstB, Flat.exec r.run.flat fuel r.code.inner fstS ≠ .outOfFuel →
       blockExit (Flat.exec r.run.flat fuel r.code.inner fstS) = .normal fstB →
-      Keeps r.run r.bodyScope r.code.inBody tyBody .none fstS fstB ∧
-        Inv r.run r.bodyScope r.code.inBody stB fstB →
+      Keeps r.run r.bodyScope r.code.inBody tyBody .none fstS fstB ∧ Inv r.run r.bodyScope r.code.inBody stB fstB →
       Exp.iterate r.step n (i + 1) stB.pop = some r.out →
-      (∀ visit ∈ Borrow.NoAlias.visitIterate r.visitStep r.step n (i + 1) stB.pop,
-        VisitOk width r.run.core visit) →
-      ∃ st' fst', Ends r.run.flat r.code.iteration fst (.branch 0 fst') ∧
-        r.Head (i + 1) st' fst' := fun fstB fueled ends body iterate' sound' => by
+      (∀ visit ∈ Borrow.NoAlias.visitIterate r.visitStep r.step n (i + 1) stB.pop, VisitOk width r.run.core visit) →
+      ∃ st' fst', Ends r.run.flat r.code.iteration fst (.branch 0 fst') ∧ r.Head (i + 1) st' fst' := fun fstB fueled ends body iterate' sound' => by
     have left := ent.leave ok head body
     let next : Word width.bits := fstB.frame.slots r.code.counter + BitVec.ofNat width.bits 1
     have hn : r.upper - (i + 1) = n := by omega
@@ -572,26 +543,20 @@ theorem LoopRun.Head.next (ok : r.Ok) (head : r.Head i st fst) (below : i < r.up
   | normal fstB =>
     obtain ⟨keeps, rest⟩ := finish
     cases signal with
-    | normal v => exact .inl (goOn fstB (by simp [exec]) (by simp [exec, blockExit]) ⟨keeps, rest.2.1⟩
-        iterate (fun visit m => sound visit (.inr m)))
+    | normal v => exact .inl (goOn fstB (by simp [exec]) (by simp [exec, blockExit]) ⟨keeps, rest.2.1⟩ iterate fun visit m => sound visit (.inr m))
     | _ => exact rest.elim
   | branch depth fstB =>
     obtain ⟨keeps, signalEq, inv⟩ := finish
     rcases signalEq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · simp only [Option.some.injEq] at iterate
-      have left := ent.leave ok head ⟨keeps, inv⟩
-      exact .inr ⟨.branch 1 fstB, head.prefix ok below store
-        (Ends.seqs_stop (Ends.block ⟨by simp, fuel, exec⟩) (by simp)), by simp,
-        by simp [LoopRun.done, blockExit, loopExit, ← iterate]; exact finish_unit left.inv left.keeps ok.dest⟩
-    · exact .inl (goOn fstB (by simp [exec]) (by simp [exec, blockExit]) ⟨keeps, inv⟩
-        iterate (fun visit m => sound visit (.inr m)))
+    · simp only [Option.some.injEq] at iterate; have left := ent.leave ok head ⟨keeps, inv⟩
+      exact .inr ⟨.branch 1 fstB, head.prefix ok below store (Ends.seqs_stop (Ends.block ⟨by simp, fuel, exec⟩) (by simp)),
+        by simp, by simp [LoopRun.done, blockExit, loopExit, ← iterate]; exact finish_unit left.inv left.keeps ok.dest⟩
+    · exact .inl (goOn fstB (by simp [exec]) (by simp [exec, blockExit]) ⟨keeps, inv⟩ iterate fun visit m => sound visit (.inr m))
   | ret vals fstB =>
     obtain ⟨v, rfl, returns, inv⟩ := finish; simp only [Option.some.injEq] at iterate
-    exact .inr ⟨.ret vals fstB, head.prefix ok below store
-      (Ends.seqs_stop (Ends.block ⟨by simp, fuel, exec⟩) (by simp)), by simp, by
+    exact .inr ⟨.ret vals fstB, head.prefix ok below store (Ends.seqs_stop (Ends.block ⟨by simp, fuel, exec⟩) (by simp)), by simp, by
       simp only [LoopRun.done, blockExit, loopExit, ← iterate]
-      exact ⟨v, rfl, returns, (Inv.pop (nv := r.code.counterVar r.ty)
-        (inv.withLoop (r.low.scope.push (r.code.counterVar r.ty)).inLoop)).realloc head.inv.allocated⟩⟩
+      exact ⟨v, rfl, returns, (Inv.pop (nv := r.code.counterVar r.ty) (inv.withLoop (r.low.scope.push (r.code.counterVar r.ty)).inLoop)).realloc head.inv.allocated⟩⟩
   | stuck | outOfFuel => exact finish.elim
 
 /-! ## The loop -/
@@ -614,61 +579,48 @@ Flat `loop` against `Exp.iterate`. -/
 theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
     (sim : ExpSim width body) : ExpSim width (.loop ty lo hi limit body) := by
   intro run low chk st fst out before eval
-  obtain ⟨c, codeOk⟩ := lowered_loop before.lowered
-  obtain ⟨tyUnit, counterTy, tyBody, typed⟩ := typed_loop before.typed
+  obtain ⟨c, codeOk⟩ := lowered_loop before.lowered; obtain ⟨tyUnit, counterTy, tyBody, typed⟩ := typed_loop before.typed
   have coreWidth := before.inv.runOk.coreWidth; have bits := before.inv.runOk.bits
   simp only [Exp.eval, coreWidth] at eval
-  cases loEval : lo.evalScalar width st.cells ty with
-  | none => simp [loEval] at eval
-  | some l =>
-  cases hiEval : hi.evalScalar width st.cells ty with
-  | none => simp [loEval, hiEval] at eval
-  | some h =>
-  simp only [loEval, hiEval] at eval; split at eval
-  · next within =>
-    have invT := before.inv.tick
-    have loVal := Atom.evalScalar_eval loEval; have hiVal := Atom.evalScalar_eval hiEval
-    have growsLo := grows_atomOperand _ _ _ _ _ codeOk.lo; have growsHi := grows_atomOperand _ _ _ _ _ codeOk.hi
-    obtain ⟨fuelLo, fst₁, execLo, freshLo, loWord⟩ := atomOperand_word invT codeOk.lo loVal
-    obtain ⟨fuelHi, fst₂, execHi, freshHi, hiWord⟩ :=
-      atomOperand_word ((freshLo.inv invT).realloc (before.inv.allocated.grow growsLo)) codeOk.hi hiVal
-    have notI32 : ty ≠ .i32 := by rcases counterTy with rfl | rfl <;> decide
-    rw [Scalar.word_of_ne notI32] at loWord hiWord
-    let fst₃ : Flat.State width.bits := { fst₂ with frame := fst₂.frame.set c.bound (c.hiOp.eval fst₂.frame) }
-    let fst₄ : Flat.State width.bits := { fst₃ with frame := fst₃.frame.set c.counter (c.loOp.eval fst₃.frame) }
-    have loKept : c.loOp.eval fst₃.frame = BitVec.ofNat width.bits l := by
-      rw [← loWord, (freshHi.trans (OnlyFresh.set (n := c.afterHi.nextSlot + 1)
-        (by have := growsHi.slots; omega) _)).operand fun k hk => atomOperand_below before.inv (hk ▸ codeOk.lo)]
-    have small := fun {a : Atom} {x : Nat} (h : a.eval width st.cells = some (.scalar ty x)) =>
-      Nat.lt_of_lt_of_le (before.inv.atom_lt h) (Scalar.size_le_64 bits ty)
-    let r : LoopRun width := ⟨run, low, chk, c, ty, lo, hi, limit, body, fst, out, h⟩
-    have fresh : low.before.nextSlot ≤ c.afterHi.nextSlot := (growsLo.trans growsHi).slots
-    have ok : r.Ok :=
-      { code := codeOk, sim, fits := before.fits, workFits := before.workFits, typed := ⟨tyBody, typed⟩
-        borrowed := by
-          obtain ⟨_, h'⟩ := before.borrowed
-          obtain ⟨-, -, -, -, r', body', -⟩ := by simpa only [Borrow.borrowExp, except_bind_ok] using h'
-          exact ⟨r', (Borrow.borrowExp_inLoop _ _ _ _ _ _).trans body'⟩
-        agrees := before.agrees, dest := before.dest .unit tyUnit
-        callees := before.callees.mono ⟨fun x h => by simpa [callSites] using h,
-          fun x h => by simpa [externSites] using h, fun x h => by simpa [syscallSites] using h⟩
-        scopeWidth := before.inv.scopeWidth, bits, upper := small hiVal
-        counterSize := show ty.size width = _ by rcases counterTy with rfl | rfl <;> simp [Scalar.size, bits] }
-    have only : OnlyFresh low.before { fst with cost := fst.cost + 1 } fst₄ :=
-      (freshLo.trans (freshHi.mono growsLo.slots)).trans
-        ((OnlyFresh.set (show low.before.nextSlot ≤ c.afterHi.nextSlot + 1 by omega) _).trans (OnlyFresh.set fresh _))
-    have head : r.Head l st.tick fst₄ :=
-      { inv := only.inv invT, small := small loVal, iterate := eval, keeps := Keeps.tick.then only.keeps
-        counter := show fst₄.frame.slots c.counter = _ by simp [fst₄, loKept]
-        bound := show fst₄.frame.slots c.bound = BitVec.ofNat width.bits h by simp [fst₄, fst₃, hiWord]
-        sound := fun visit mem => before.sound visit (by
-          rw [Borrow.NoAlias.visits.eq_def]; simp only [coreWidth, loEval, hiEval, within, ite_true]
-          exact List.mem_cons_of_mem _ mem) }
-    obtain ⟨o, ends, done⟩ := head.loop ok
-    obtain ⟨fueled, fuel, exec⟩ := Ends.seqs_cons (Reaches.tick fst 1) (Ends.seqs_cons
-      ⟨fuelLo, execLo⟩ (Ends.seqs_cons ⟨fuelHi, execHi⟩ (Ends.seqs_cons (Reaches.mov fst₂ c.bound c.hiOp)
-        (Ends.seqs_cons (ys := []) (Reaches.mov fst₃ c.counter c.loOp) (Ends.block ends)))))
-    exact ⟨fuel, by rw [codeOk.code, exec, tyUnit]; exact done⟩
-  · simp at eval
+  cases loEval : lo.evalScalar width st.cells ty with | none => simp [loEval] at eval | some l =>
+  cases hiEval : hi.evalScalar width st.cells ty with | none => simp [loEval, hiEval] at eval | some h =>
+  simp only [loEval, hiEval] at eval; split at eval; rotate_left; · simp at eval
+  next within =>
+  have invT := before.inv.tick; have loVal := Atom.evalScalar_eval loEval; have hiVal := Atom.evalScalar_eval hiEval
+  have growsLo := grows_atomOperand _ _ _ _ _ codeOk.lo; have growsHi := grows_atomOperand _ _ _ _ _ codeOk.hi
+  obtain ⟨fuelLo, fst₁, execLo, freshLo, loWord⟩ := atomOperand_word invT codeOk.lo loVal
+  obtain ⟨fuelHi, fst₂, execHi, freshHi, hiWord⟩ := atomOperand_word ((freshLo.inv invT).realloc (before.inv.allocated.grow growsLo)) codeOk.hi hiVal
+  have notI32 : ty ≠ .i32 := by rcases counterTy with rfl | rfl <;> decide
+  rw [Scalar.word_of_ne notI32] at loWord hiWord
+  let fst₃ : Flat.State width.bits := { fst₂ with frame := fst₂.frame.set c.bound (c.hiOp.eval fst₂.frame) }
+  let fst₄ : Flat.State width.bits := { fst₃ with frame := fst₃.frame.set c.counter (c.loOp.eval fst₃.frame) }
+  have loKept : c.loOp.eval fst₃.frame = BitVec.ofNat width.bits l := by
+    rw [← loWord, (freshHi.trans (OnlyFresh.set (n := c.afterHi.nextSlot + 1) (by have := growsHi.slots; omega) _)).operand
+      fun k hk => atomOperand_below before.inv (hk ▸ codeOk.lo)]
+  have small := fun {a : Atom} {x : Nat} (h : a.eval width st.cells = some (.scalar ty x)) =>
+    Nat.lt_of_lt_of_le (before.inv.atom_lt h) (Scalar.size_le_64 bits ty)
+  let r : LoopRun width := ⟨run, low, chk, c, ty, lo, hi, limit, body, fst, out, h⟩
+  have fresh : low.before.nextSlot ≤ c.afterHi.nextSlot := (growsLo.trans growsHi).slots
+  have ok : r.Ok :=
+    { code := codeOk, sim, fits := before.fits, workFits := before.workFits, typed := ⟨tyBody, typed⟩
+      borrowed := by
+        obtain ⟨_, h'⟩ := before.borrowed
+        obtain ⟨-, -, -, -, r', body', -⟩ := by simpa only [Borrow.borrowExp, except_bind_ok] using h'
+        exact ⟨r', (Borrow.borrowExp_inLoop _ _ _ _ _ _).trans body'⟩
+      agrees := before.agrees, dest := before.dest .unit tyUnit
+      callees := before.callees.mono ⟨fun x h => by simpa [callSites] using h, fun x h => by simpa [externSites] using h, fun x h => by simpa [syscallSites] using h⟩
+      scopeWidth := before.inv.scopeWidth, bits, upper := small hiVal
+      counterSize := show ty.size width = _ by rcases counterTy with rfl | rfl <;> simp [Scalar.size, bits] }
+  have only : OnlyFresh low.before { fst with cost := fst.cost + 1 } fst₄ :=
+    (freshLo.trans (freshHi.mono growsLo.slots)).trans ((OnlyFresh.set (show low.before.nextSlot ≤ c.afterHi.nextSlot + 1 by omega) _).trans (OnlyFresh.set fresh _))
+  obtain ⟨o, ends, done⟩ := LoopRun.Head.loop (l := l) ok
+    { inv := only.inv invT, small := small loVal, iterate := eval, keeps := Keeps.tick.then only.keeps
+      counter := show fst₄.frame.slots c.counter = _ by simp [fst₄, loKept]
+      bound := show fst₄.frame.slots c.bound = BitVec.ofNat width.bits h by simp [fst₄, fst₃, hiWord]
+      sound := fun visit mem => before.sound visit (by rw [Borrow.NoAlias.visits.eq_def]; simp only [coreWidth, loEval, hiEval, within, ite_true]; exact List.mem_cons_of_mem _ mem) }
+  obtain ⟨fueled, fuel, exec⟩ := Ends.seqs_cons (Reaches.tick fst 1) (Ends.seqs_cons ⟨fuelLo, execLo⟩
+    (Ends.seqs_cons ⟨fuelHi, execHi⟩ (Ends.seqs_cons (Reaches.mov fst₂ c.bound c.hiOp)
+      (Ends.seqs_cons (ys := []) (Reaches.mov fst₃ c.counter c.loOp) (Ends.block ends)))))
+  exact ⟨fuel, by rw [codeOk.code, exec, tyUnit]; exact done⟩
 
 end Millipede.Lower.Sim

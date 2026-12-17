@@ -83,18 +83,14 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
   have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
   obtain ⟨noRef, shape⟩ := ofTy_ok (inv.scopeWidth ▸ cls); rw [bytes8] at shape
   cases src with
-  | pair n =>
-    simp only [SrcAt, Holds] at holds; split at holds
-    · rename_i heq; simp only [heq, Ty.holdsRef] at noRef; cases noRef
-    · cases holds
+  | pair n => cases hty : scope.resultTy <;> simp [SrcAt, Holds, Ty.holdsRef, hty] at holds noRef
   | none =>
     obtain ⟨unitTy, rfl⟩ := holds
     have : scope.result = .none := by
       rcases shape with ⟨h, -⟩ | ⟨-, pos, -⟩ | ⟨-, pos, -⟩ | ⟨-, pos⟩ <;>
         simp only [unitTy, Ty.size, Ty.shape] at * <;> first | exact h | omega
     obtain ⟨rfl, -⟩ := by simpa only [emitReturn, this, M.pure_ok, Prod.mk.injEq] using lowered
-    exact ⟨[], fst, 0, Nat.zero_le _, rfl, Ends.ret fst [],
-      by simp [Returns, resultRepresents, this, unitTy, Ty.encode], inv⟩
+    exact ⟨[], fst, 0, Nat.zero_le _, rfl, Ends.ret fst [], by simp [Returns, resultRepresents, this, unitTy, Ty.encode], inv⟩
   | word op =>
     obtain ⟨admits, w, hw, opWord⟩ := holds
     obtain ⟨s, n, sTy, rfl, fits, rfl⟩ : ∃ s n, scope.resultTy = .scalar s ∧ v = .scalar s n ∧
@@ -102,7 +98,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
       cases hty : scope.resultTy <;> cases v <;>
         simp only [Ty.holdsRef, hty, wordOf, Ty.admits, Bool.and_eq_true, beq_iff_eq,
           decide_eq_true_eq, Option.some.injEq, reduceCtorEq, Bool.false_eq_true] at noRef admits hw
-      obtain ⟨rfl, lt⟩ := admits; exact ⟨_, _, rfl, rfl, lt, hw.symm⟩
+      obtain ⟨rfl, fits⟩ := admits; exact ⟨_, _, rfl, rfl, fits, hw.symm⟩
     obtain ⟨_, sPos, sBytes⟩ := Scalar.bytes_le bits s
     have one : scope.result = .words 1 (s.bytes width) := by
       rcases shape with ⟨-, zero⟩ | ⟨h, -⟩ | ⟨-, big, -⟩ | ⟨-, big⟩ <;> rw [sTy] at * <;>
@@ -150,8 +146,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
       have := hiddenApart t o rfl hidden pos
       obtain ⟨fst₂, charged, le, reach, fresh⟩ := copyBytes_reaches (ctx := run.flat) (slots := ⟨t, o, scope.hiddenSlot, 0⟩)
         (copy := ⟨(fst.frame.slots t).toNat + o, run.hidden, scope.resultTy.size width, fst.mem⟩) copied
-        { bits, srcBelow := tBelow, dstBelow := hiddenBelow
-          ok := ⟨fitsAddr (by omega), hiddenFits, readable, hiddenWritable, by dsimp only; omega⟩
+        { bits, srcBelow := tBelow, dstBelow := hiddenBelow, ok := ⟨fitsAddr (by omega), hiddenFits, readable, hiddenWritable, by dsimp only; omega⟩
           mem := rfl, srcAt := rfl, dstAt := by simp [hiddenAt] }
       refine ⟨_, fst₂, charged, by omega, fresh.cost, Ends.seq_normal reach (Ends.ret _ _), ?_,
         (fresh.mono below).inv (inv.writeApart (by simpa [readBytes_length] using apart)
@@ -160,8 +155,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
         (fst.mem.readBytes ((fst.frame.slots t).toNat + o) (scope.resultTy.size width))
       simp only [Returns, resultRepresents, hidden, enc, fresh.mem, ByteCopy.after,
         List.map_cons, List.map_nil, Flat.Operand.eval, fresh.slots _ hiddenBelow, hiddenWord,
-        BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (by omega : run.hidden < 2 ^ 64),
-        readBytes_length, written, beq_self_eq_true, Bool.and_self]
+        BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (by omega : run.hidden < 2 ^ 64), readBytes_length, written, beq_self_eq_true, Bool.and_self]
     all_goals
       simp only [emitReturn, words, M.bind_ok, freshSlot_ok] at lowered
       obtain ⟨r1, a₁, ⟨rfl, rfl⟩, first, a₂, firstOk, lowered⟩ := lowered; have fits := fitsAddr (by omega)
@@ -173,8 +167,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
         have sz4 : scope.resultTy.size width = 4 := by rcases w32 with h | h <;> simp [h, Ty.size, Ty.shape, Scalar.bytes]
         obtain ⟨rfl, rfl⟩ := by simpa only [↓reduceIte, isW, M.pure_ok] using lowered
         have lt32 : Layout.bytesToNat (fst.mem.readBytes ((fst.frame.slots t).toNat + o) 4) < 4294967296 := by
-          simpa [readBytes_length, show (256 : Nat) ^ 4 = 4294967296 by decide] using
-            bytesToNat_lt (fst.mem.readBytes ((fst.frame.slots t).toNat + o) 4)
+          simpa [readBytes_length, show (256 : Nat) ^ 4 = 4294967296 by decide] using bytesToNat_lt (fst.mem.readBytes ((fst.frame.slots t).toNat + o) 4)
         rw [sz4, show min 4 8 = 4 from rfl] at r1Word
         obtain ⟨vals, fst₃, cost, ends, ret, inv₃⟩ := return_sext32 (op := .slot mid.nextSlot)
           (n := Layout.bytesToNat (fst.mem.readBytes ((fst.frame.slots t).toNat + o) 4))
@@ -204,10 +197,8 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
           show min (scope.resultTy.size width) 8 = 8 by omega, List.map_cons, List.map_nil,
           show min (scope.resultTy.size width - 8) 8 = scope.resultTy.size width - 8 by omega,
           Flat.Operand.eval, fresh₂.slots mid.nextSlot (by omega), r1Word, r2Word, tSame,
-          Nat.add_assoc, BitVec.toNat_ofNat, bits,
-          Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (Nat.le_refl 8)),
-          Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (by omega : scope.resultTy.size width - 8 ≤ 8)),
-          beq_self_eq_true],
+          Nat.add_assoc, BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (Nat.le_refl 8)),
+          Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (by omega : scope.resultTy.size width - 8 ≤ 8)), beq_self_eq_true],
         ((fresh₁.trans (fresh₂.mono (by omega))).mono below).inv inv⟩
 
 /-- A found atom is ready to be returned: its bytes in memory are a cell's, which shares none
@@ -392,8 +383,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
   obtain ⟨params, a₁, paramsOk, runOk⟩ := M.bind_ok.1 runOk
   obtain ⟨⟨dc, dest, src⟩, a₂, tempOk, runOk⟩ := M.bind_ok.1 runOk
   obtain ⟨bodyCode, a₃, bodyOk, runOk⟩ := M.bind_ok.1 runOk
-  obtain ⟨ret, a₄, retOk, runOk⟩ := M.bind_ok.1 runOk
-  obtain ⟨rfl, rfl⟩ := M.pure_ok.1 runOk
+  obtain ⟨ret, a₄, retOk, runOk⟩ := M.bind_ok.1 runOk; obtain ⟨rfl, rfl⟩ := M.pure_ok.1 runOk
   simp only [Fn.meaning] at called
   (split at called <;> try (cases called; done)); rename_i en hen
   (split at called <;> try (cases called; done)); rename_i out evalBody
@@ -402,8 +392,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
   have ok : e.Ok :=
     { bits, coreWidth := premises.sameWidth, conv := convOk, small,
       represents := view, free := freeOk, block := premises.placed.2.1, blockEnd := premises.placed.2.2 }
-  have g₁ := grows_lowerParams width f.body _ _ _ _ _ _ _ paramsOk
-  have g₂ := grows_tempFor width f.sig.result _ _ _ tempOk
+  have g₁ := grows_lowerParams width f.body _ _ _ _ _ _ _ paramsOk; have g₂ := grows_tempFor width f.sig.result _ _ _ tempOk
   have g₃ := lowerExp_grows _ _ _ _ _ _ bodyOk; have g₄ := grows_emitReturn _ src _ _ _ retOk
   have fitsAt : ∀ a, Alloc.Grows a a₄ → a.dataMax ≤ e.run.dataBytes := fun a g => by
     show _ ≤ flatFn.dataBytes
@@ -419,34 +408,29 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
       | exact ⟨fstQ, Reaches.skip _, OnlyFresh.refl _ _, fun _ _ => rfl⟩
       | exact ⟨_, Reaches.mov _ _ _, OnlyFresh.set (temp.slotsAbove n (by simp [destSlots])) _, by simp [destReads]⟩
       | exact ⟨_, (Reaches.mov _ _ _).seq (Reaches.mov _ _ _),
-          (OnlyFresh.set (temp.slotsAbove n (by simp [destSlots])) _).trans
-            (OnlyFresh.set (temp.slotsAbove (n + 1) (by simp [destSlots])) _), by simp [destReads]⟩
+          (OnlyFresh.set (temp.slotsAbove n (by simp [destSlots])) _).trans (OnlyFresh.set (temp.slotsAbove (n + 1) (by simp [destSlots])) _),
+          by simp [destReads]⟩
   let ctx : Check.Ctx :=
-    { width, vars := f.sig.params.reverse.map (⟨·, .param⟩), result := f.sig.result,
-      inLoop := false, callable := callSites f.body }
+    { width, vars := f.sig.params.reverse.map (⟨·, .param⟩), result := f.sig.result, inLoop := false, callable := callSites f.body }
   obtain ⟨tyB, typed, tyIs⟩ : ∃ tyB, Check.typeOf ctx f.body = .ok tyB ∧ ∀ t, tyB = some t → t = f.sig.result := by
     have h := premises.checked.1; simp only [Check.fn, convOk] at h; split at h <;> try cases h
     · exact ⟨_, ‹_›, by simp⟩
-    · split at h <;> try cases h
-      exact ⟨_, ‹_›, fun _ h' => by cases h'; simpa using ‹(_ == f.sig.result) = true›⟩
+    · (split at h <;> try cases h); exact ⟨_, ‹_›, fun _ h' => by cases h'; simpa using ‹(_ == f.sig.result) = true›⟩
   obtain ⟨borrowed, borrowOk⟩ : ∃ r, Borrow.borrowExp ctx [] [] f.body = .ok r := by
     have h := premises.checked.2; unfold Borrow.fn at h; dsimp only at h; repeat' split at h
     all_goals first
       | exact ⟨_, (Borrow.borrowExp_inLoop ctx false [] [] [] f.body).symm.trans ‹_›⟩
       | simp only [bind, Except.bind, reduceCtorEq] at h
   have prem : Borrow.NoAlias.Premises core (callSites f.body) f vals :=
-    ⟨premises.sameWidth ▸ premises.checked.1, premises.sameWidth ▸ premises.checked.2,
-      callView_refFree view, premises.calleesRefFree⟩
+    ⟨premises.sameWidth ▸ premises.checked.1, premises.sameWidth ▸ premises.checked.2, callView_refFree view, premises.calleesRefFree⟩
   have before : Before e.run ⟨_, dest, a₂, a₃, bodyCode⟩ ⟨ctx, tyB, [], []⟩ f.body
       { cells := en.params.reverse ++ en.targets.reverse, world, steps := 0 } fst₂ :=
-    { lowered := bodyOk, fits := fitsAt _ g₄
-      workFits := by show _ ≤ flatFn.work; rw [← lowered]; exact g₄.work
+    { lowered := bodyOk, fits := fitsAt _ g₄, workFits := by show _ ≤ flatFn.work; rw [← lowered]; exact g₄.work
       typed, borrowed := ⟨_, borrowOk⟩
-      agrees := ⟨rfl, by simp [ctx, List.map_reverse, Function.comp_def, paramTys]; rfl, rfl, rfl,
-        (ofSig_parts convOk).2, by
-          simp only [ctx, List.map_map, Function.comp_def]
-          rw [← paramTys, List.map_reverse, List.map_reverse, List.map_map]; congr 1
-          exact List.map_congr_left fun v h => by simp [paramW v h]⟩
+      agrees := ⟨rfl, by simp [ctx, List.map_reverse, Function.comp_def, paramTys]; rfl, rfl, rfl, (ofSig_parts convOk).2, by
+        simp only [ctx, List.map_map, Function.comp_def]
+        rw [← paramTys, List.map_reverse, List.map_reverse, List.map_map]; congr 1
+        exact List.map_congr_left fun v h => by simp [paramW v h]⟩
       callees := ⟨premises.callees, premises.externs, premises.syscalls, premises.sameOracle⟩
       inv := ((freshQ.trans freshI).inv invP).realloc (invP.allocated.grow g₂)
       sound := fun visit mem =>
@@ -456,9 +440,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
       dest := fun t ht => by rw [tyIs t ht]; exact temp.dest.reframe keptI }
   obtain ⟨fuel, finish⟩ := simBody e.run _ _ _ fst₂ out before evalBody
   have noneUnit : dest = .none → f.sig.result = .unit := by rintro rfl; cases shape; assumption
-  let sc : Scope :=
-    { width, vars := params.vars.reverse, inLoop := false, resultTy := f.sig.result,
-      result := conv.result, hiddenSlot := 0 }
+  let sc : Scope := { width, vars := params.vars.reverse, inLoop := false, resultTy := f.sig.result, result := conv.result, hiddenSlot := 0 }
   obtain ⟨vals', fstF, charged, le, ends, returns, invF⟩ : ∃ vals' fstF charged, charged ≤ flatFn.work ∧
       Ends flat (seqs [bodyCode, ret]) fst₂ (.ret vals' { fstF with cost := fstF.cost + charged }) ∧
       Returns e.run sc result vals' fstF.mem ∧ Inv e.run sc a₂ out.state fstF := by
@@ -482,14 +464,11 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
     all_goals exact finish.elim
   obtain ⟨-, fuelAll, ran⟩ : Ends flat flatFn.body e.start (.ret vals' { fstF with cost := fstF.cost + charged }) :=
     (congrArg Flat.Fn.body lowered) ▸ Ends.seqs_cons reachP (Ends.seqs_cons reachQ (Ends.seqs_cons reachI ends))
-  have len : vals'.length = flatFn.results := by
-    rw [← List.length_map (f := BitVec.toNat), resultRepresents_length returns, ← lowered]; rfl
-  have params' : (words.map (BitVec.ofNat width.bits)).length = flatFn.params := by
-    rw [List.length_map, ok.parts.1, ← lowered]
+  have len : vals'.length = flatFn.results := by rw [← List.length_map (f := BitVec.toNat), resultRepresents_length returns, ← lowered]; rfl
+  have params' : (words.map (BitVec.ofNat width.bits)).length = flatFn.params := by rw [List.length_map, ok.parts.1, ← lowered]
   refine ⟨⟨vals', leaveFrame fstF.mem dataAddr flatFn.dataBytes, fstF.world⟩, ⟨fuelAll, fstF.cost + charged, ?_, ?_⟩,
     ⟨invF.world, ?_, ?_, ?_, fun a nf ns => invF.untouched a nf ns⟩⟩
-  · simp only [Flat.Fn.run, params', ne_eq, not_true_eq_false, ↓reduceIte,
-      enterFrame_ok (fun a lo hi => freeOk a (premises.placed.2.1 a lo hi))]
+  · simp only [Flat.Fn.run, params', ne_eq, not_true_eq_false, ↓reduceIte, enterFrame_ok (fun a lo hi => freeOk a (premises.placed.2.1 a lo hi))]
     exact (ran : Flat.exec flat fuelAll flatFn.body _ = _).symm ▸ by simp [len]
   · have := (by simpa [premises.sameWidth] using Exp.eval_steps_le core f.body _ out evalBody : out.state.steps ≤ f.body.stepBound width)
     have := Fn.steps_le_sized hen evalBody; have hc := charge_le invF.cost le
@@ -502,9 +481,8 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
     exact returns
   · change finalsRepresent width (leaveFrame fstF.mem dataAddr flatFn.dataBytes) f.sig.params e.view.spans finals = true
     rw [ok.parts.2.2.2.2]
-    refine finals_represent (next := 0) (homeOf := homeIn e.run sc)
-      (fst := { fstF with mem := leaveFrame fstF.mem dataAddr flatFn.dataBytes }) hen
-      (ok.targets hen) (fun k c h => ?_) finalsOk _
+    refine finals_represent (next := 0) (homeOf := homeIn e.run sc) (fst := { fstF with mem := leaveFrame fstF.mem dataAddr flatFn.dataBytes })
+      hen (ok.targets hen) (fun k c h => ?_) finalsOk _
     obtain ⟨klt, idx⟩ := cellAt_index (cells := cellsOf e.run sc) (by
       rw [cellsOf, show e.run.targets = (targetCells e.fn.sig.params e.vals e.args.spans).reverse from rfl,
         cellAt_targets (List.getElem?_eq_some_iff.1 h).1]; exact h)

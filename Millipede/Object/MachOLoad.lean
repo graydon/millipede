@@ -190,6 +190,9 @@ def ObjectFormat.macho : ObjectFormat where
     if !MachO.imageFits image then
       throw "link: the image does not fit the fields of a Mach-O executable"
     return image
+  resolveInputs objects opts :=
+    let opts' := MachO.linkOptions opts
+    ((Linker.linkImportInputs objects opts').getD objects, opts')
   writeExecutable := MachO.executableBytes
   load := MachO.load
 

@@ -46,30 +46,21 @@ theorem Inv.enumAt {width : Width} {run : Run width} {scope : Scope} {alloc : Al
   obtain ⟨pb, hpb, rfl⟩ := Option.map_eq_some_iff.1 enc
   obtain ⟨pty, hget, penc⟩ := Option.bind_eq_some_iff.1 ((encodeAtIn_eq _ _ _).symm.trans hpb)
   have off := Layout.roundUp_ge width.bytes _ (Layout.maxAlign_pos (payloads.shapes width))
-  simp only [Layout.enumBytes, Layout.payloadOffset, List.length_append, Memory.natBytes_length,
-    Layout.zeros_length] at len off read
+  simp only [Layout.enumBytes, Layout.payloadOffset, List.length_append, Memory.natBytes_length, Layout.zeros_length] at len off read
   have tagRead := readBytes_part (pre := []) (part := Memory.natBytes tag width.bytes)
     (post := Layout.zeros (Layout.payloadOffset width (payloads.shapes width) - width.bytes) ++ pb ++
-      Layout.zeros ((Layout.enumShape width (payloads.shapes width)).size -
-        Layout.payloadOffset width (payloads.shapes width) - pb.length))
+      Layout.zeros ((Layout.enumShape width (payloads.shapes width)).size - Layout.payloadOffset width (payloads.shapes width) - pb.length))
     (by simpa [List.append_assoc, Nat.add_assoc, Layout.payloadOffset] using read)
-  have payRead := readBytes_part
-    (pre := Memory.natBytes tag width.bytes ++
-      Layout.zeros (Layout.payloadOffset width (payloads.shapes width) - width.bytes))
-    (part := pb)
-    (post := Layout.zeros ((Layout.enumShape width (payloads.shapes width)).size -
-      Layout.payloadOffset width (payloads.shapes width) - pb.length))
+  have payRead := readBytes_part (pre := Memory.natBytes tag width.bytes ++
+      Layout.zeros (Layout.payloadOffset width (payloads.shapes width) - width.bytes)) (part := pb)
+    (post := Layout.zeros ((Layout.enumShape width (payloads.shapes width)).size - Layout.payloadOffset width (payloads.shapes width) - pb.length))
     (by simpa [List.append_assoc, Nat.add_assoc, Layout.payloadOffset] using read)
-  simp only [List.length_append, Memory.natBytes_length, Layout.zeros_length, List.length_nil,
-    Nat.add_zero] at tagRead payRead
-  refine ⟨small, by rw [hty]; omega, by simpa using tagRead, pty, pb, hget, penc,
-    by rw [hty]; simp only [Layout.payloadOffset]; omega, ?_, ?_⟩
-  · simpa [Layout.payloadOffset, show width.bytes + (Layout.roundUp width.bytes
-      (Layout.maxAlign (payloads.shapes width)) - width.bytes) = Layout.roundUp width.bytes
-      (Layout.maxAlign (payloads.shapes width)) by omega] using payRead
+  simp only [List.length_append, Memory.natBytes_length, Layout.zeros_length, List.length_nil, Nat.add_zero] at tagRead payRead
+  refine ⟨small, by rw [hty]; omega, by simpa using tagRead, pty, pb, hget, penc, by rw [hty]; simp only [Layout.payloadOffset]; omega, ?_, ?_⟩
+  · simpa [Layout.payloadOffset, show width.bytes + (Layout.roundUp width.bytes (Layout.maxAlign (payloads.shapes width)) - width.bytes) =
+      Layout.roundUp width.bytes (Layout.maxAlign (payloads.shapes width)) by omega] using payRead
   · simpa [Nat.add_sub_cancel' (Nat.le_refl _), Layout.payloadOffset, Nat.add_comm] using
-      readable_within readable (start := Layout.roundUp width.bytes
-        (Layout.maxAlign (payloads.shapes width))) (len := pb.length) (by omega)
+      readable_within readable (start := Layout.roundUp width.bytes (Layout.maxAlign (payloads.shapes width))) (len := pb.length) (by omega)
 
 /-! ## The chain of tests -/
 
@@ -137,8 +128,7 @@ theorem arms_ends {scope : Scope} {payloads : TyList} {op : Flat.Operand} {paylo
       ∃ o, Ends ctx code fst o ∧ G o
   | .nil, _, _, _, _, _, lowered, _, _, _, _ => by simp [lowerArms] at lowered
   | .cons arm rest, k, m, m', code, fst, lowered, ready, le, hsome, armOk => by
-    have ih := arms_ends (G := G) (n := n) (scope := scope) (payloads := payloads)
-      (op := op) (payload := payload) (dest := dest) rest (k + 1)
+    have ih := arms_ends (G := G) (n := n) (scope := scope) (payloads := payloads) (op := op) (payload := payload) (dest := dest) rest (k + 1)
     have whole := lowered
     cases hk : payloads.get? k with
     | none => simp [lowerArms, hk, M.bind_ok] at lowered
@@ -148,30 +138,23 @@ theorem arms_ends {scope : Scope} {payloads : TyList} {op : Flat.Operand} {paylo
     cases rest with
     | nil =>
       obtain rfl : n = k := by
-        cases h : n - k <;> simp only [h, armAt, Option.isSome_none, Bool.false_eq_true] at hsome
-        omega
-      exact armOk arm m m' code (by simp [armAt]) whole (Alloc.Grows.refl _)
-        (Alloc.Grows.refl _) fst (OnlyFresh.refl _ _)
+        cases h : n - k <;> simp only [h, armAt, Option.isSome_none, Bool.false_eq_true] at hsome; omega
+      exact armOk arm m m' code (by simp [armAt]) whole (Alloc.Grows.refl _) (Alloc.Grows.refl _) fst (OnlyFresh.refl _ _)
     | cons arm' rest =>
     simp only [testEq, M.bind_ok, freshSlot_ok, M.pure_ok] at rest'
-    obtain ⟨⟨tc, test⟩, a₂, ⟨t, a₃, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl⟩, others, a₄, othersOk, rfl, rfl⟩ :=
-      rest'
-    have single : lowerArms scope payloads (.cons arm .nil) k op payload dest m =
-        .ok (armCode, a₁) := by
+    obtain ⟨⟨tc, test⟩, a₂, ⟨t, a₃, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl⟩, others, a₄, othersOk, rfl, rfl⟩ := rest'
+    have single : lowerArms scope payloads (.cons arm .nil) k op payload dest m = .ok (armCode, a₁) := by
       simpa [lowerArms_cons, hk, M.bind_ok, M.pure_ok] using armLow
-    have gArm : Alloc.Grows m a₁ := lowerArms_grows _ _ _ _ _ _ _ _ _ _ single
+    have gArm := lowerArms_grows _ _ _ _ _ _ _ _ _ _ single
     have gOthers := lowerArms_grows _ _ _ _ _ _ _ _ _ _ othersOk
-    have grows₁ : Alloc.Grows m { a₁ with nextSlot := a₁.nextSlot + 1 } :=
-      gArm.trans (Alloc.Grows.bump a₁ 1)
+    have grows₁ : Alloc.Grows m { a₁ with nextSlot := a₁.nextSlot + 1 } := gArm.trans (Alloc.Grows.bump a₁ 1)
     refine ready.test gArm.slots (by have := ready.small; omega) fun fst₁ fresh₁ word => ?_
     by_cases same : n = k
     · subst same
-      simpa using armOk arm m a₁ armCode (by simp [armAt]) single (Alloc.Grows.refl _)
-        ((Alloc.Grows.bump a₁ 1).trans gOthers) fst₁ fresh₁
-    simpa [same] using ih _ _ others fst₁ othersOk
-      ⟨ready.bits, word, fun j h => Nat.lt_of_lt_of_le (ready.below j h) grows₁.slots,
-        ready.small, by simp⟩
-      (by omega) (by rw [show n - k = n - (k + 1) + 1 by omega] at hsome; simpa [armAt] using hsome)
+      simpa using armOk arm m a₁ armCode (by simp [armAt]) single (Alloc.Grows.refl _) ((Alloc.Grows.bump a₁ 1).trans gOthers) fst₁ fresh₁
+    simpa [same] using ih _ _ others fst₁ othersOk ⟨ready.bits, word, fun j h => Nat.lt_of_lt_of_le (ready.below j h) grows₁.slots,
+        ready.small, by simp⟩ (by omega)
+      (by rw [show n - k = n - (k + 1) + 1 by omega] at hsome; simpa [armAt] using hsome)
       (fun arm₀ m₀ m₀' code' at_ low g₀ g₁ fst' fresh => armOk arm₀ m₀ m₀' code'
         (by rw [show n - k = n - (k + 1) + 1 by omega]; simpa [armAt] using at_) low
         (grows₁.trans g₀) g₁ fst' (fresh₁.trans (fresh.mono grows₁.slots)))
@@ -205,131 +188,105 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
     before.placeFound rOk typedP' (by rwa [before.inv.runOk.coreWidth])
   have g₁ := grows_resolvePlace _ _ _ _ _ rOk; rcases r with ⟨code, loc, rty⟩
   simp only at rest found armsTyOk borrowedArms
-  cases rty <;> cases loc <;> first | exact (M.refuse_ok.1 rest).elim | skip
-  rename_i payloads lin a o
-  simp only [M.bind_ok, freshSlot_ok, M.pure_ok] at rest armsTyOk borrowedArms
-  obtain ⟨_, _, ⟨rfl, rfl⟩, tagW, _, tagOk, chain, _, chainOk, lowCode, rfl⟩ := rest
-  obtain ⟨tagBytes, rfl⟩ := accessOf_ok tagOk; rw [sw] at chainOk tagBytes
-  obtain ⟨eh, hh, homeTy, addr, -, -⟩ := found.at_; simp only at homeTy addr
-  obtain ⟨small, sizeGe, tagRead, pty, pb, hk, penc, payIn, payRead, payReadable⟩ :=
-    invT.enumAt hh homeTy hget
-  have fits := (invT.pathValue hh).1; have b8 : width.bytes = 8 := by simp [Width.bytes, bits]
-  have sizeE := sizeGe; rw [homeTy] at payIn fits sizeE
-  have addrEq := addr (by rw [← homeTy]; omega)
-  have aBelow : a < m₁.nextSlot := (found.below a (by simp [locSlots])).1
-  -- the tag word is loaded into a fresh slot
-  have tagAt : effectiveAddr ((Flat.Operand.slot a).eval fst₁.frame) o = eh.addr := by
-    rw [Operand.eval_slot, effectiveAddr_of_fits (size := 8) (by omega) (by omega), addrEq]
-  have load := Reaches.load (ctx := run.flat) (dst := m₁.nextSlot) (width := tagW) tagAt
-    (by rw [tagBytes, found.fresh.mem]
-        simpa using readable_within (invT.homeReadable hh) (start := 0) (len := width.bytes) (by omega))
-  have tagWord : (Flat.Operand.slot m₁.nextSlot).eval
-      ({ fst₁ with frame := (fst₁.frame.set m₁.nextSlot
-        (BitVec.ofNat width.bits (fst₁.mem.readNat eh.addr tagW.bytes))) } :
-        Flat.State width.bits).frame = BitVec.ofNat width.bits tag := by
-    simp only [Operand.eval_slot, Frame.set_slots, ↓reduceIte, readNat_eq_bytesToNat,
-      tagBytes, found.fresh.mem]
-    rw [tagRead, Layout.bytesToNat_natBytes, Width.pow_bytes, Nat.mod_eq_of_lt small]
-  have freshL := found.fresh.trans (OnlyFresh.set (alloc := low.before) g₁.slots
-    (BitVec.ofNat width.bits (fst₁.mem.readNat eh.addr tagW.bytes)))
-  -- the arm of the tag
-  have gM : Alloc.Grows low.before { m₁ with nextSlot := m₁.nextSlot + 1 } := g₁.trans (Alloc.Grows.bump _ 1)
-  obtain ⟨o', ends, goal⟩ := arms_ends (ctx := run.flat)
-    (G := fun o => Finish run low.scope low.before chk.ty low.dest fst outArm.pop o)
-    arms 0 _ _ chain _ chainOk
-    { bits, word := tagWord, below := by simp
-      small := by simpa [bits] using small, casesSmall := by simp }
-    (Nat.zero_le _) (by simp [hat])
-    (fun arm₀ m₀ m₀' armCode hat₀ lowA g₀ g₁' fst' freshT => by
-      simp only [Nat.sub_zero, hat, Option.some.injEq] at hat₀; subst hat₀
-      simp only [lowerArms_cons, hk, M.bind_ok, M.pure_ok] at lowA
-      obtain ⟨_, _, ⟨rfl, rfl⟩, armCode', aW, withinOk, rfl, rfl⟩ := lowA
-      obtain ⟨aIn, inner, rfl⟩ := withinScope_ok withinOk; simp only [M.bind_ok] at inner
-      obtain ⟨vhome, _, homeOk, ⟨hc, hd⟩, aHome, destOk, bind, aBind, bindOk, bodyCode, aBody,
-        bodyOk, pureOk⟩ := inner
-      obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 pureOk
-      let nv : Var := ⟨pty, vhome, false⟩; have gM₀ := gM.trans g₀
-      have growsHome := (grows_homeFor _ _ _ _ _ _ homeOk).trans (grows_homeDest _ _ _ _ _ destOk)
-      have growsBind := grows_copy _ _ _ _ _ _ _ bindOk
-      have growsBody := lowerExp_grows _ _ _ _ _ _ bodyOk
-      have fitsAll : aBody.dataMax ≤ run.dataBytes := Nat.le_trans g₁'.size before.fits
-      have freshA := freshL.trans (freshT.mono gM.slots)
-      have invA := (freshA.inv invT).realloc (invT.allocated.grow gM₀)
-      obtain ⟨fstH, reachH, freshH, home⟩ := letHome invA (nv := nv) (homeShape homeOk destOk)
-        (Nat.le_trans (growsBind.trans growsBody).size fitsAll)
-      have readyH : StoreReady run low.scope aHome st.tick fstH pty hd :=
-        ⟨(freshH.inv invA).realloc (invA.allocated.grow growsHome), home.dest,
-          Nat.le_trans (growsBind.trans growsBody).size fitsAll⟩
-      -- the payload is copied from its offset into the home
-      have aSame : fstH.frame.slots a = fst₁.frame.slots a := by
-        rw [freshH.slots a (Nat.lt_of_lt_of_le (show a < m₁.nextSlot + 1 by omega) g₀.slots),
-          freshT.slots a (show a < m₁.nextSlot + 1 by omega)]
-        simp [Frame.set_slots, show a ≠ m₁.nextSlot by omega]
-      have memH : fstH.mem = fst.mem := by rw [freshH.mem, freshA.mem]
-      have srcAt : (fstH.frame.slots a).toNat + (o + Layout.payloadOffset width
-          (payloads.shapes width)) = eh.addr + Layout.payloadOffset width
-          (payloads.shapes width) := by rw [aSame, ← addrEq]; omega
-      rw [sw] at bindOk
-      obtain ⟨fstB, charged, le, reachB, stored⟩ := copy_stored (ctx := run.flat) (v := payload)
-        (ty := pty) (src := .mem a (o + Layout.payloadOffset width (payloads.shapes width))) (dest := hd)
-        { bits, grows := Nat.le_refl _, fits := home.dest.fits
-          holds := ⟨pb, penc, fun _ => by rw [srcAt]; omega, by rw [srcAt, memH]; exact payReadable,
-            by rw [srcAt, memH]; exact payRead⟩
-          srcBelow := fun n hn => by
-            simp only [srcSlots, List.mem_singleton] at hn; subst hn
-            exact Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (show n < m₁.nextSlot + 1 by omega)
-              g₀.slots) growsHome.slots
-          destBelow := home.dest.reads, room := fun b p h pos => by subst h; exact DestOk.room readyH pos
-          pairApart := fun _ _ h => nomatch h
-          memApart := fun t o'' b p hs hd' => by
-            cases hs; subst hd'; rw [srcAt]
-            have plen := Ty.encodeIn_length width _ _ _ _ penc
-            have := home.dest.freshApart hh (y := eh.addr + Layout.payloadOffset width (payloads.shapes width))
-              ⟨by omega, by rw [homeTy]; simp only [nv]; omega⟩
-            simp only [nv] at this; omega } bindOk
-      have unitImp : pty = .unit → payload = .unit := fun h => by
-        subst h; cases payload <;> simp only [Ty.encodeIn, Option.some.injEq, reduceCtorEq] at penc; rfl
-      obtain ⟨keepsB, -, invB, holdsB⟩ := stored_finish readyH stored unitImp
-      -- the arm runs from the state charged for the copy's word loops, which the step pays for
-      let fstR : Flat.State width.bits := { fstB with cost := fstB.cost + charged }
-      have invR : Inv run low.scope low.before st.tick fstR := (invB.realloc before.inv.allocated).withCost (by
-        simpa [stored.cost, freshH.cost, freshA.cost, freshT.cost, State.tick] using charge_le
-          before.inv.cost (show charged ≤ run.work by
-            have w₁ : aBind.work ≤ aBody.work := growsBody.work
-            have w₂ : aBody.work ≤ low.after.work := g₁'.work
-            have w₃ := before.workFits; omega))
-      -- the payload is bound as a `let` binds its value
-      have soundArm : ∀ visit ∈ Borrow.NoAlias.visits run.core arm (st.tick.push payload),
-          VisitOk width run.core visit := fun visit mem =>
-        soundAll visit (List.mem_cons_of_mem _ (by rw [at_.visit]; exact mem))
-      -- the arm's body runs in the scope with the payload, whose value it does not hold
-      obtain ⟨tk, typedArm, same⟩ := armsTy_at armsTyOk hat hk
-      obtain ⟨_, borrowArm⟩ := borrowArms_at borrowedArms hat hk
-      have noEscape : ∀ v', outArm.signal = .normal v' →
-          Borrow.NoAlias.pointsBelow (cellsOf run low.scope).length v' = true := fun v' sig => by
-        rw [← before.inv.cells.1]
-        exact (before.sound _ (visits_self _ _ _)).2 v' outArm.state.pop (by rw [evalMatch]; simp [Outcome.pop, sig])
-      have keepsR := (Keeps.tick.then (freshA.trans (freshH.mono gM₀.slots)).keeps).then
-        (Keeps.fromFresh keepsB (gM₀.trans growsHome)
-          (fun n hn => Nat.le_trans gM₀.slots (home.slotsAbove n hn))
-          (fun t cell ht hc s hs pos => by
-            cases ht; have := home.bytesAbove cell hc s hs pos; have := gM₀.top; omega))
-      obtain ⟨fuelBody, fin⟩ := LetBound.body (after := aBody) (code := bodyCode) (fstB := fstR)
-        (chkB := ⟨chk.ctx.push pty .payload, tk, chk.loans, chk.liveAfter⟩)
-        ⟨⟨keepsR.slots, keepsR.bytes⟩, before.inv.allocated,
-          (home.fresh aBind growsBind (Nat.le_trans growsBody.size fitsAll)).mono gM₀,
-          invR, home.holds _ fstR payload (keepsB.reads home.dest) unitImp (holdsB _ · rfl)⟩
-        (at_.sim width simArms) soundArm
-        (fun inv dest =>
-          { lowered := bodyOk, fits := fitsAll, workFits := Nat.le_trans g₁'.work before.workFits
-            typed := typedArm, borrowed := ⟨_, borrowArm⟩, agrees := before.agrees.push pty vhome rfl
-            callees := before.callees.mono ⟨fun x m => by simpa [callSites] using at_.calls x m,
-              fun x m => by simpa [externSites] using at_.externs x m,
-              fun x m => by simpa [syscallSites] using at_.syscalls x m⟩
-            inv, sound := soundArm, dest }) before.dest same noEscape evalA
-      exact ⟨_, codeEq ▸ Ends.seqs_cons reachH (Ends.seqs_cons reachB ⟨fin.fueled, fuelBody, rfl⟩), fin⟩)
-  obtain ⟨-, fuel, exec⟩ : Ends run.flat low.code fst o' :=
-    lowCode ▸ Ends.seqs_cons (Reaches.tick fst 1) (Ends.seqs_cons found.reach (Ends.seqs_cons load ends))
-  exact ⟨fuel, exec ▸ goal⟩
+  cases rty with
+  | enum payloads lin =>
+    cases loc with
+    | mem a o =>
+      simp only [M.bind_ok, freshSlot_ok, M.pure_ok] at rest armsTyOk borrowedArms
+      obtain ⟨_, _, ⟨rfl, rfl⟩, tagW, _, tagOk, chain, _, chainOk, lowCode, rfl⟩ := rest
+      obtain ⟨tagBytes, rfl⟩ := accessOf_ok tagOk; rw [sw] at chainOk tagBytes
+      obtain ⟨eh, hh, homeTy, addr, -, -⟩ := found.at_; simp only at homeTy addr
+      obtain ⟨small, sizeGe, tagRead, pty, pb, hk, penc, payIn, payRead, payReadable⟩ := invT.enumAt hh homeTy hget
+      have fits := (invT.pathValue hh).1; have b8 : width.bytes = 8 := by simp [Width.bytes, bits]
+      have sizeE := sizeGe; rw [homeTy] at payIn fits sizeE; have addrEq := addr (by rw [← homeTy]; omega)
+      have aBelow : a < m₁.nextSlot := (found.below a (by simp [locSlots])).1
+      have tagAt : effectiveAddr ((Flat.Operand.slot a).eval fst₁.frame) o = eh.addr := by
+        rw [Operand.eval_slot, effectiveAddr_of_fits (size := 8) (by omega) (by omega), addrEq]
+      have load := Reaches.load (ctx := run.flat) (dst := m₁.nextSlot) (width := tagW) tagAt
+        (by rw [tagBytes, found.fresh.mem]; simpa using readable_within (invT.homeReadable hh) (start := 0) (len := width.bytes) (by omega))
+      have tagWord : (Flat.Operand.slot m₁.nextSlot).eval
+          (fst₁.frame.set m₁.nextSlot (BitVec.ofNat width.bits (fst₁.mem.readNat eh.addr tagW.bytes))) =
+          BitVec.ofNat width.bits tag := by
+        simp only [Operand.eval_slot, Frame.set_slots, ↓reduceIte, readNat_eq_bytesToNat, tagBytes, found.fresh.mem]
+        rw [tagRead, Layout.bytesToNat_natBytes, Width.pow_bytes, Nat.mod_eq_of_lt small]
+      have freshL := found.fresh.trans (OnlyFresh.set (alloc := low.before) g₁.slots (BitVec.ofNat width.bits (fst₁.mem.readNat eh.addr tagW.bytes)))
+      have gM : Alloc.Grows low.before { m₁ with nextSlot := m₁.nextSlot + 1 } := g₁.trans (Alloc.Grows.bump _ 1)
+      obtain ⟨o', ends, goal⟩ := arms_ends (ctx := run.flat)
+        (G := fun o => Finish run low.scope low.before chk.ty low.dest fst outArm.pop o) arms 0 _ _ chain _ chainOk
+        { bits, word := tagWord, below := by simp, small := by simpa [bits] using small, casesSmall := by simp }
+        (Nat.zero_le _) (by simp [hat])
+        (fun arm₀ m₀ m₀' armCode hat₀ lowA g₀ g₁' fst' freshT => by
+          simp only [Nat.sub_zero, hat, Option.some.injEq] at hat₀; subst hat₀
+          simp only [lowerArms_cons, hk, M.bind_ok, M.pure_ok] at lowA
+          obtain ⟨_, _, ⟨rfl, rfl⟩, armCode', aW, withinOk, rfl, rfl⟩ := lowA
+          obtain ⟨aIn, inner, rfl⟩ := withinScope_ok withinOk; simp only [M.bind_ok] at inner
+          obtain ⟨vhome, _, homeOk, ⟨hc, hd⟩, aHome, destOk, bind, aBind, bindOk, bodyCode, aBody, bodyOk, pureOk⟩ := inner
+          obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 pureOk
+          let nv : Var := ⟨pty, vhome, false⟩; have gM₀ := gM.trans g₀
+          have growsHome := (grows_homeFor _ _ _ _ _ _ homeOk).trans (grows_homeDest _ _ _ _ _ destOk)
+          have growsBind := grows_copy _ _ _ _ _ _ _ bindOk; have growsBody := lowerExp_grows _ _ _ _ _ _ bodyOk
+          have fitsAll : aBody.dataMax ≤ run.dataBytes := Nat.le_trans g₁'.size before.fits
+          have freshA := freshL.trans (freshT.mono gM.slots)
+          have invA := (freshA.inv invT).realloc (invT.allocated.grow gM₀)
+          obtain ⟨fstH, reachH, freshH, home⟩ := letHome invA (nv := nv) (homeShape homeOk destOk)
+            (Nat.le_trans (growsBind.trans growsBody).size fitsAll)
+          have readyH : StoreReady run low.scope aHome st.tick fstH pty hd :=
+            ⟨(freshH.inv invA).realloc (invA.allocated.grow growsHome), home.dest, Nat.le_trans (growsBind.trans growsBody).size fitsAll⟩
+          have aSame : fstH.frame.slots a = fst₁.frame.slots a := by
+            rw [freshH.slots a (Nat.lt_of_lt_of_le (show a < m₁.nextSlot + 1 by omega) g₀.slots),
+              freshT.slots a (show a < m₁.nextSlot + 1 by omega)]
+            simp [Frame.set_slots, show a ≠ m₁.nextSlot by omega]
+          have memH : fstH.mem = fst.mem := by rw [freshH.mem, freshA.mem]
+          have srcAt : (fstH.frame.slots a).toNat + (o + Layout.payloadOffset width (payloads.shapes width)) =
+              eh.addr + Layout.payloadOffset width (payloads.shapes width) := by rw [aSame, ← addrEq]; omega
+          rw [sw] at bindOk
+          obtain ⟨fstB, charged, le, reachB, stored⟩ := copy_stored (ctx := run.flat) (v := payload)
+            (ty := pty) (src := .mem a (o + Layout.payloadOffset width (payloads.shapes width))) (dest := hd)
+            { bits, grows := Nat.le_refl _, fits := home.dest.fits
+              holds := ⟨pb, penc, fun _ => by rw [srcAt]; omega, by rw [srcAt, memH]; exact payReadable, by rw [srcAt, memH]; exact payRead⟩
+              srcBelow := fun n hn => by
+                simp only [srcSlots, List.mem_singleton] at hn; subst hn
+                exact Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (show n < m₁.nextSlot + 1 by omega) g₀.slots) growsHome.slots
+              destBelow := home.dest.reads, room := fun b p h pos => by subst h; exact DestOk.room readyH pos
+              pairApart := fun _ _ h => nomatch h
+              memApart := fun t o'' b p hs hd' => by
+                cases hs; subst hd'; rw [srcAt]; have plen := Ty.encodeIn_length width _ _ _ _ penc
+                have := home.dest.freshApart hh (y := eh.addr + Layout.payloadOffset width (payloads.shapes width))
+                  ⟨by omega, by rw [homeTy]; simp only [nv]; omega⟩
+                simp only [nv] at this; omega } bindOk
+          have unitImp : pty = .unit → payload = .unit := fun h => by
+            subst h; cases payload <;> simp only [Ty.encodeIn, Option.some.injEq, reduceCtorEq] at penc; rfl
+          obtain ⟨keepsB, -, invB, holdsB⟩ := stored_finish readyH stored unitImp
+          let fstR : Flat.State width.bits := { fstB with cost := fstB.cost + charged }
+          have invR : Inv run low.scope low.before st.tick fstR := (invB.realloc before.inv.allocated).withCost (by
+            simpa [stored.cost, freshH.cost, freshA.cost, freshT.cost, State.tick] using charge_le
+              before.inv.cost (show charged ≤ run.work by
+                have := growsBody.work; have hw := g₁'.work; dsimp only at hw; have := before.workFits; omega))
+          have soundArm : ∀ visit ∈ Borrow.NoAlias.visits run.core arm (st.tick.push payload), VisitOk width run.core visit := fun visit mem =>
+            soundAll visit (List.mem_cons_of_mem _ (by rw [at_.visit]; exact mem))
+          obtain ⟨tk, typedArm, same⟩ := armsTy_at armsTyOk hat hk; obtain ⟨_, borrowArm⟩ := borrowArms_at borrowedArms hat hk
+          have noEscape : ∀ v', outArm.signal = .normal v' → Borrow.NoAlias.pointsBelow (cellsOf run low.scope).length v' = true := fun v' sig => by
+            rw [← before.inv.cells.1]
+            exact (before.sound _ (visits_self _ _ _)).2 v' outArm.state.pop (by rw [evalMatch]; simp [Outcome.pop, sig])
+          have keepsR := (Keeps.tick.then (freshA.trans (freshH.mono gM₀.slots)).keeps).then
+            (Keeps.fromFresh keepsB (gM₀.trans growsHome) (fun n hn => Nat.le_trans gM₀.slots (home.slotsAbove n hn))
+              (fun t cell ht hc s hs pos => by cases ht; have := home.bytesAbove cell hc s hs pos; have := gM₀.top; omega))
+          obtain ⟨fuelBody, fin⟩ := LetBound.body (after := aBody) (code := bodyCode) (fstB := fstR)
+            (chkB := ⟨chk.ctx.push pty .payload, tk, chk.loans, chk.liveAfter⟩)
+            ⟨⟨keepsR.slots, keepsR.bytes⟩, before.inv.allocated, (home.fresh aBind growsBind (Nat.le_trans growsBody.size fitsAll)).mono gM₀,
+              invR, home.holds _ fstR payload (keepsB.reads home.dest) unitImp (holdsB _ · rfl)⟩
+            (at_.sim width simArms) soundArm
+            (fun inv dest =>
+              { lowered := bodyOk, fits := fitsAll, workFits := Nat.le_trans g₁'.work before.workFits, typed := typedArm,
+                borrowed := ⟨_, borrowArm⟩, agrees := before.agrees.push pty vhome rfl,
+                callees := before.callees.mono ⟨fun x m => by simpa [callSites] using at_.calls x m,
+                  fun x m => by simpa [externSites] using at_.externs x m, fun x m => by simpa [syscallSites] using at_.syscalls x m⟩,
+                inv, sound := soundArm, dest }) before.dest same noEscape evalA
+          exact ⟨_, codeEq ▸ Ends.seqs_cons reachH (Ends.seqs_cons reachB ⟨fin.fueled, fuelBody, rfl⟩), fin⟩)
+      obtain ⟨-, fuel, exec⟩ : Ends run.flat low.code fst o' :=
+        lowCode ▸ Ends.seqs_cons (Reaches.tick fst 1) (Ends.seqs_cons found.reach (Ends.seqs_cons load ends))
+      exact ⟨fuel, exec ▸ goal⟩
+    | _ => exact (M.refuse_ok.1 rest).elim
+  | _ => cases loc <;> exact (M.refuse_ok.1 rest).elim
 
 end Millipede.Lower.Sim

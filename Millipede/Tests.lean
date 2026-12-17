@@ -48,3 +48,4 @@ public import Millipede.Tests.MetaGapsA
 public import Millipede.Tests.MetaErgonomics
 public import Millipede.Tests.CryptoSha3
 public import Millipede.Tests.Dwarf
+public import Millipede.Tests.CryptoMlKem

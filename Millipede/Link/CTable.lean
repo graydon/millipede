@@ -60,8 +60,10 @@ def cEntries (addr : String → Option Nat) (calls : List (String × Core.Sig)) 
 address the link gave a C function, plus the load bias of a position independent image. -/
 def Build.cAddress (toolchain : Toolchain) (built : Build) (config : Loader.LoadConfig)
     (sym : String) : Option Nat :=
-  (symbolAddress built.objects { entry := toolchain.entrySymbol, cSymbols := built.cSymbols }
-    sym).map (· + if built.image.positionIndependent then config.loadBias else 0)
+  let resolved := toolchain.objectFormat.resolveInputs built.objects
+    { entry := toolchain.entrySymbol, cSymbols := built.cSymbols }
+  (symbolAddress resolved.1 resolved.2 sym).map
+    (· + if built.image.positionIndependent then config.loadBias else 0)
 
 /-- The signatures at which a program's functions call C are `calls`: each pair of a C symbol and
 a signature that a function of a compile calls, after the Core passes, is in the list, and each
@@ -87,6 +89,23 @@ theorem Build.cAddress_apart {toolchain : Toolchain} {units : List CompiledUnit}
   obtain ⟨symAddr, symPlaced, rfl⟩ := placed
   obtain ⟨cAddr, cPlaced, shifted⟩ := same
   exact apart sym declared unit member c imported symAddr symPlaced
+    (by rw [cPlaced, Nat.add_right_cancel shifted])
+
+/-- **The addresses of the C functions are apart from the OS service symbols.** No OS service
+symbol of `toolchain` is at the address a run gives a C function a unit calls, so no OS service
+stub collides with an external C entry. -/
+theorem Build.cAddress_osApart {toolchain : Toolchain} {units : List CompiledUnit}
+    {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
+    (links : linkUnits toolchain units entry cSymbols = .ok built) (config : Loader.LoadConfig) :
+    ∀ sym ∈ serviceSymbols toolchain, ∀ unit ∈ units, ∀ c ∈ unit.cImports, ∀ addr,
+      built.cAddress toolchain config sym = some addr →
+        built.cAddress toolchain config c ≠ some addr := by
+  obtain ⟨symbols, apart⟩ := linkUnits_osApart links
+  intro sym isSvc unit member c imported addr placed same
+  simp only [Build.cAddress, symbols, Option.map_eq_some_iff] at placed same
+  obtain ⟨symAddr, symPlaced, rfl⟩ := placed
+  obtain ⟨cAddr, cPlaced, shifted⟩ := same
+  exact apart sym isSvc unit member c imported symAddr symPlaced
     (by rw [cPlaced, Nat.add_right_cancel shifted])
 
 /-! ## The table's entries -/
