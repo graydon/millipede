@@ -91,29 +91,32 @@ theorem writeFinals_of_finalWrites {width : Core.Width} :
   induction tys generalizing spans finals writes mem with
   | nil =>
     simp only [finalWrites] at h
-    split at h
-    · cases h; rfl
-    · cases h
+    split at h <;> cases h
+    rfl
   | cons ty tys ih =>
     cases ty with
     | ref exclusive target =>
       rcases spans with _ | ⟨span, spans⟩ <;> rcases finals with _ | ⟨final, finals⟩ <;>
-        cases exclusive <;> simp only [finalWrites, reduceCtorEq] at h <;> simp only [writeFinals]
+        cases exclusive <;> simp only [finalWrites, writeFinals, reduceCtorEq] at h ⊢
       all_goals first
         | exact ih mem h
         | (simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
            obtain ⟨bytes, encoded, rest, restOk, rfl⟩ := h
-           simp only [bind, encoded, Option.bind_some]; exact ih _ restOk)
+           simp only [bind, encoded, Option.bind_some]
+           exact ih _ restOk)
     | slice exclusive elem =>
       rcases spans with _ | ⟨span, spans⟩ <;> rcases finals with _ | ⟨final, finals⟩ <;>
-        cases exclusive <;> simp only [finalWrites, reduceCtorEq] at h <;> simp only [writeFinals]
+        cases exclusive <;> simp only [finalWrites, writeFinals, reduceCtorEq] at h ⊢
       all_goals first
         | exact ih mem h
         | (cases final <;> simp only [reduceCtorEq] at h
            simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
            obtain ⟨bytes, encoded, rest, restOk, rfl⟩ := h
-           simp only [bind, encoded, Option.bind_some]; exact ih _ restOk)
-    | _ => simp only [finalWrites] at h; simp only [writeFinals]; exact ih mem h
+           simp only [bind, encoded, Option.bind_some]
+           exact ih _ restOk)
+    | _ =>
+      simp only [finalWrites, writeFinals] at h ⊢
+      exact ih mem h
 
 /-- Whether memory holds the finals, as `Lower.finalsRepresent` says, is whether it holds the
 bytes of each of their writes. -/
@@ -128,32 +131,35 @@ theorem finalsRepresent_iff {width : Core.Width} {mem : Memory} :
   | nil =>
     simp only [finalWrites] at h
     split at h
-    · rename_i empty
-      cases h
-      simp [finalsRepresent, empty]
+    · cases h
+      simp only [finalsRepresent, ‹_›, List.not_mem_nil, false_implies, implies_true]
     · cases h
   | cons ty tys ih =>
     cases ty with
     | ref exclusive target =>
       rcases spans with _ | ⟨span, spans⟩ <;> rcases finals with _ | ⟨final, finals⟩ <;>
-        cases exclusive <;> simp only [finalWrites, reduceCtorEq] at h <;>
-        simp only [finalsRepresent, Bool.false_eq_true, ite_false]
+        cases exclusive <;> simp only [finalWrites, finalsRepresent, Bool.false_eq_true,
+          ite_false, reduceCtorEq] at h ⊢
       all_goals first
         | exact ih h
         | (simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
            obtain ⟨bytes, encoded, rest, restOk, rfl⟩ := h
-           simp [encoded, ih restOk])
+           simp only [encoded, ↓reduceIte, Bool.and_eq_true, beq_iff_eq, List.mem_cons,
+             forall_eq_or_imp, ih restOk])
     | slice exclusive elem =>
       rcases spans with _ | ⟨span, spans⟩ <;> rcases finals with _ | ⟨final, finals⟩ <;>
-        cases exclusive <;> simp only [finalWrites, reduceCtorEq] at h <;>
-        simp only [finalsRepresent, Bool.false_eq_true, ite_false]
+        cases exclusive <;> simp only [finalWrites, finalsRepresent, Bool.false_eq_true,
+          ite_false, reduceCtorEq] at h ⊢
       all_goals first
         | exact ih h
         | (cases final <;> simp only [reduceCtorEq] at h
            simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
            obtain ⟨bytes, encoded, rest, restOk, rfl⟩ := h
-           simp [encoded, ih restOk])
-    | _ => simp only [finalWrites] at h; simp only [finalsRepresent]; exact ih h
+           simp only [encoded, ↓reduceIte, Bool.and_eq_true, beq_iff_eq, List.mem_cons,
+             forall_eq_or_imp, ih restOk])
+    | _ =>
+      simp only [finalWrites, finalsRepresent] at h ⊢
+      exact ih h
 
 /-! ## The spans of the writes -/
 
@@ -227,14 +233,13 @@ theorem finalWrites_spans {width : Core.Width} {mem : Memory} :
     rcases vals with _ | ⟨_, _⟩ <;> rcases words with _ | ⟨_, _⟩ <;>
       simp only [argsView, Bool.false_eq_true] at represents
     simp only [argsView, finalWrites] at h ⊢
-    split at h
-    · cases h; rfl
-    · cases h
+    split at h <;> cases h
+    rfl
   | cons ty tys ih =>
     obtain ⟨cls, classes', clsOk, restOk, rfl⟩ := paramClasses_cons classesOk
     obtain ⟨isRef, isSlice, other⟩ := ParamClass.ofTy_cases clsOk
     rcases vals with _ | ⟨v, vals⟩
-    · simp [argsView] at represents
+    · simp only [argsView, Bool.false_eq_true] at represents
     simp only [argsView, Bool.and_eq_true] at represents h ⊢
     obtain ⟨here, later⟩ := represents
     cases ty with
@@ -274,7 +279,7 @@ theorem finalWrites_spans {width : Core.Width} {mem : Memory} :
             obtain ⟨bytes', -, rest', restOk', rfl⟩ := h
             simpa [ParamClass.wordCount] using ih restOk later restOk'
           | _ => simp only [reduceCtorEq] at h
-      | _ => simp at here
+      | _ => simp only [Bool.false_eq_true] at here
     | _ =>
       rw [paramView_span_none (by simp) (by simp) (other (by simp) (by simp))] at h ⊢
       simp only [Option.toList, List.nil_append, finalWrites] at h ⊢
@@ -333,9 +338,12 @@ theorem applyWrites_readBytes :
         have := lengths w (List.mem_cons_of_mem _ wMember)
         simp only [Span.contains, Bool.and_eq_false_iff, decide_eq_false_iff_not] at notIn
         omega]
-      simp only [Memory.writeBytes, show write.span.addr ≤ write.span.addr + i ∧ _ from ⟨by omega, by omega⟩]
-      simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt]
-      omega
+      simp only [Memory.writeBytes,
+        show (write.span.addr ≤ write.span.addr + i ∧
+          write.span.addr + i < write.span.addr + write.bytes.length) = True from
+          eq_true ⟨by omega, by omega⟩,
+        ite_true, Nat.add_sub_cancel_left, List.getD_eq_getElem?_getD,
+        List.getElem?_eq_getElem lt, Option.getD_some]
     · exact applyWrites_readBytes pairwise.2 (fun w wMember => lengths w (List.mem_cons_of_mem _ wMember))
         write later
 
@@ -478,10 +486,7 @@ theorem allWrites_spans {call : CallSite} (ok : call.Ok) {r : Core.CallResult}
     · simp only [hiddenSpan, conv, encoded, Option.toList, List.map_cons, List.map_nil,
         List.filter_cons, ite_true, List.filter_nil, List.mem_cons, List.not_mem_nil, or_false,
         true_and]
-      refine fun write member => ?_
-      rcases member with member | rfl
-      · exact lengths write member
-      · exact length
+      exact fun write member => member.elim (lengths write) (· ▸ length)
   | _ =>
     simp only [hiddenSpan, conv, Option.toList, List.filter_nil, List.map_nil, List.append_nil,
       List.not_mem_nil, or_false]
@@ -502,19 +507,24 @@ theorem canonicalOutcome_eq {call : CallSite} (ok : call.Ok) {r : Core.CallResul
     Option.bind_some, allWrites, applyWrites_append]
   cases conv : call.conv.result with
   | none =>
-    simp [placeResult, CallSite.resultWrites, hiddenSpan, conv]
+    simp only [placeResult, CallSite.resultWrites, hiddenSpan, conv, Option.bind_some,
+      applyWrites_nil, pure]
+    exact ⟨_, rfl, rfl⟩
   | words count size =>
     rw [conv] at result
     obtain ⟨bytes, encoded⟩ := Option.isSome_iff_exists.mp result
-    simp [placeResult, CallSite.resultWrites, hiddenSpan, conv, encoded]
+    simp only [placeResult, CallSite.resultWrites, hiddenSpan, conv, encoded, Option.bind_some,
+      applyWrites_nil, pure]
+    exact ⟨_, rfl, rfl⟩
   | hidden size =>
     rw [conv] at result
     obtain ⟨bytes, encoded, -⟩ := result
     rcases words : call.words with _ | ⟨first, rest⟩
-    · exfalso
-      simp [words, Convention.argWords, conv] at length
+    · simp only [words, Convention.argWords, conv, List.length_nil] at length
       omega
-    simp [placeResult, CallSite.resultWrites, hiddenSpan, conv, encoded, words, applyWrites]
+    simp only [placeResult, CallSite.resultWrites, hiddenSpan, conv, encoded, words,
+      List.head?_cons, Option.bind_some, applyWrites, List.foldl_cons, List.foldl_nil, pure]
+    exact ⟨_, rfl, rfl⟩
 
 
 /-- Lists of machine words with the same numbers are equal. -/
@@ -655,11 +665,9 @@ theorem canonical_represents {call : CallSite} (ok : call.Ok) {r : Core.CallResu
     cases conv : call.conv.result with
     | none =>
       rw [conv] at result placed
-      simp only at result
       simp only [Option.some.injEq, Prod.mk.injEq] at placed
       obtain ⟨rfl, -⟩ := placed
-      simp only [resultRepresents, result, Bool.and_eq_true, beq_iff_eq, and_true]
-      rfl
+      simp [resultRepresents, result]
     | words count size =>
       rw [conv] at result placed
       obtain ⟨bytes, encoded⟩ := Option.isSome_iff_exists.mp result
@@ -671,17 +679,16 @@ theorem canonical_represents {call : CallSite} (ok : call.Ok) {r : Core.CallResu
       rw [conv] at result placed
       obtain ⟨bytes, encoded, -⟩ := result
       rcases words : call.words with _ | ⟨addr, rest⟩
-      · simp [words, Convention.argWords, conv] at length; omega
+      · simp [words, Convention.argWords, conv] at length
+        omega
       simp only [encoded, words, List.head?_cons, Option.some.injEq, Prod.mk.injEq] at placed
       have addrSmall : addr < 2 ^ 64 := ok.words addr (by simp [words])
-      have hiddenIn : (⟨⟨addr, size, true⟩, bytes⟩ : SpanWrite) ∈ allWrites call writes.finals r := by
-        simp [allWrites, CallSite.resultWrites, hiddenSpan, conv, words, encoded]
-      have held := readBack _ hiddenIn
-      simp only [resultRepresents, encoded, ← placed.1,
-        Bool.and_eq_true, beq_iff_eq]
-      refine ⟨?_, held⟩
-      show [(BitVec.ofNat 64 addr).toNat] = [addr]
-      simp [Nat.mod_eq_of_lt addrSmall]
+      have held := readBack ⟨⟨addr, size, true⟩, bytes⟩
+        (by simp [allWrites, CallSite.resultWrites, hiddenSpan, conv, words, encoded])
+      simp only [resultRepresents, encoded, ← placed.1, Bool.and_eq_true, beq_iff_eq]
+      exact ⟨by
+        show [(BitVec.ofNat 64 addr).toNat] = [addr]
+        simp [Nat.mod_eq_of_lt addrSmall], held⟩
   · -- the finals are held at their spans
     exact (finalsRepresent_iff writes.finalsOk).mpr fun write member =>
       readBack write (List.mem_append_left _ member)
@@ -721,12 +728,11 @@ theorem represents_agree {call : CallSite} (ok : call.Ok) {r : Core.CallResult}
   · -- outside every write, which covers every exclusive span, nothing changed
     have apart : ∀ span ∈ call.view.spans, span.exclusive → span.contains addr = false := by
       intro span member exclusive
-      have spanIn : span ∈ (allWrites call writes.finals r).map (·.span) := by
-        rw [writes.spans, List.mem_filter]; exact ⟨member, exclusive⟩
-      obtain ⟨write, writeMember, rfl⟩ := List.mem_map.mp spanIn
-      cases contains : write.span.contains addr
+      obtain ⟨write, writeMember, rfl⟩ := List.mem_map.mp <|
+        writes.spans ▸ List.mem_filter.mpr ⟨member, exclusive⟩
+      cases h : write.span.contains addr
       · rfl
-      · exact absurd ⟨write, writeMember, contains⟩ inside
+      · exact absurd ⟨write, writeMember, h⟩ inside
     rw [represents.untouched.2 addr notFree apart, applyWrites_outside (writes.outside apart)]
 
 
