@@ -193,28 +193,22 @@ def wordLoop (words : Nat) (addrs : List Nat) (pieceCode : Flat.Stmt) : M Flat.S
 slot `dst` plus `dstOff`. -/
 def copyBytes (size src srcOff dst dstOff : Nat) : M Flat.Stmt := do
   let t ← freshSlot
-  if size ≤ unrollLimit then
-    return seqs ((pieces size).flatMap fun (o, w) =>
-      [.load t w (.slot src) (srcOff + o), .store w (.slot dst) (dstOff + o) (.slot t)])
-  else
-    let s ← freshSlot
-    let d ← freshSlot
-    let body := seqs [.load t .w8 (.slot s) srcOff, .store .w8 (.slot d) dstOff (.slot t)]
-    let loop ← wordLoop (size / 8) [s, d] body
-    let tail := (pieces (size % 8)).flatMap fun (o, w) =>
-      [Flat.Stmt.load t w (.slot s) (srcOff + o), .store w (.slot d) (dstOff + o) (.slot t)]
-    return seqs ([.mov s (.slot src), .mov d (.slot dst), loop] ++ tail)
+  let run (s d n : Nat) := (pieces n).flatMap fun (o, w) =>
+    [Flat.Stmt.load t w (.slot s) (srcOff + o), .store w (.slot d) (dstOff + o) (.slot t)]
+  if size ≤ unrollLimit then return seqs (run src dst size)
+  let s ← freshSlot; let d ← freshSlot
+  let loop ← wordLoop (size / 8) [s, d]
+    (seqs [.load t .w8 (.slot s) srcOff, .store .w8 (.slot d) dstOff (.slot t)])
+  return seqs ([.mov s (.slot src), .mov d (.slot dst), loop] ++ run s d (size % 8))
 
 /-- Code that writes `size` zero bytes at the address in slot `dst` plus `offset`. -/
 def zeroBytes (size dst offset : Nat) : M Flat.Stmt := do
-  if size ≤ unrollLimit then
-    return seqs ((pieces size).map fun (o, w) => .store w (.slot dst) (offset + o) (.imm 0))
-  else
-    let d ← freshSlot
-    let loop ← wordLoop (size / 8) [d] (.store .w8 (.slot d) offset (.imm 0))
-    let tail := (pieces (size % 8)).map fun (o, w) =>
-      Flat.Stmt.store w (.slot d) (offset + o) (.imm 0)
-    return seqs ([.mov d (.slot dst), loop] ++ tail)
+  let run (d n : Nat) := (pieces n).map fun (o, w) =>
+    Flat.Stmt.store w (.slot d) (offset + o) (.imm 0)
+  if size ≤ unrollLimit then return seqs (run dst size)
+  let d ← freshSlot
+  let loop ← wordLoop (size / 8) [d] (.store .w8 (.slot d) offset (.imm 0))
+  return seqs ([.mov d (.slot dst), loop] ++ run d (size % 8))
 
 /-- Code that puts into slot `dst` the little-endian number held in `size` bytes, at most 8, at
 the address in slot `src` plus `offset`. -/
@@ -266,45 +260,38 @@ def sext32 (t : Nat) (op : Flat.Operand) : Flat.Stmt :=
   .seq (.bin t .shl op (.imm 32)) (.bin t .sar (.slot t) (.imm 32))
 
 /-- Code that copies a value of type `ty` from `src` to `dest`. -/
-def copy (width : Width) (ty : Ty) (src : Src) (dest : Dest) : M Flat.Stmt := do
+def copy (width : Width) (ty : Ty) (src : Src) (dest : Dest) : M Flat.Stmt :=
   match src, dest with
-  | _, .none => return .skip
-  | .none, _ => return .skip
-  | .word op, .slot n => return .mov n op
-  | .word op, .mem a o => return .store (← accessOf (← wordBytes width ty)) (.slot a) o op
-  | .pair f, .pair g => return seqs [.mov g (.slot f), .mov (g + 1) (.slot (f + 1))]
+  | _, .none | .none, _ => pure .skip
+  | .word op, .slot n => pure (.mov n op)
+  | .word op, .mem a o => do pure (.store (← accessOf (← wordBytes width ty)) (.slot a) o op)
+  | .pair f, .pair g => pure (seqs [.mov g (.slot f), .mov (g + 1) (.slot (f + 1))])
   | .pair f, .mem a o =>
-    return seqs [.store .w8 (.slot a) o (.slot f), .store .w8 (.slot a) (o + 8) (.slot (f + 1))]
+    pure (seqs [.store .w8 (.slot a) o (.slot f), .store .w8 (.slot a) (o + 8) (.slot (f + 1))])
   | .mem a o, .slot n => do
     let load := Flat.Stmt.load n (← accessOf (← wordBytes width ty)) (.slot a) o
     -- a load zero-extends, so a narrow signed scalar is sign-extended after it
     match ty with
     | .scalar s =>
-      return if s.signed && s.bytes width < width.bytes then .seq load (canonOf width s n) else load
-    | _ => return load
-  | .mem a o, .pair g => return seqs [.load g .w8 (.slot a) o, .load (g + 1) .w8 (.slot a) (o + 8)]
+      pure (if s.signed && s.bytes width < width.bytes then .seq load (canonOf width s n) else load)
+    | _ => pure load
+  | .mem a o, .pair g => pure (seqs [.load g .w8 (.slot a) o, .load (g + 1) .w8 (.slot a) (o + 8)])
   | .mem a o, .mem b p => copyBytes (ty.size width) a o b p
   | _, _ => refuse "a value cannot be moved between these locations"
 
 /-- The type and the location of a variable. -/
-def varSrc (scope : Scope) (idx : Nat) : M (Flat.Stmt × Src × Ty) := do
+def varSrc (scope : Scope) (idx : Nat) : M (Flat.Stmt × Src × Ty) :=
   match scope.vars[idx]? with
   | none => refuse s!"variable {idx} is not in scope"
-  | some v =>
-    match v.home with
-    | .none => return (.skip, .none, v.ty)
-    | .slot n =>
-      match v.ty with
-      | .slice _ _ => return (.skip, .pair n, v.ty)
-      | _ => return (.skip, .word (.slot n), v.ty)
-    | .frame off =>
-      let t ← freshSlot
-      return (.frameAddr t off, .mem t 0, v.ty)
+  | some v => match v.home with
+    | .none => pure (.skip, .none, v.ty)
+    | .slot n => pure (.skip, match v.ty with | .slice _ _ => .pair n | _ => .word (.slot n), v.ty)
+    | .frame off => freshSlot >>= fun t => pure (.frameAddr t off, .mem t 0, v.ty)
 
 /-- The type and the location of an atom's value. -/
 def atomSrc (scope : Scope) : Atom → M (Flat.Stmt × Src × Ty)
-  | .lit ty value => return (.skip, .word (.imm (ty.word value)), .scalar ty)
-  | .unit => return (.skip, .none, .unit)
+  | .lit ty value => pure (.skip, .word (.imm (ty.word value)), .scalar ty)
+  | .unit => pure (.skip, .none, .unit)
   | .var idx => varSrc scope idx
 
 /-- An operand holding the word of a scalar or reference atom, with the code that computes it. -/
@@ -440,39 +427,32 @@ end
 
 /-- The home of a new variable of type `ty`: a slot for an unborrowed scalar or reference, two
 slots for a slice, nothing for `Unit`, and the data block otherwise. -/
-def homeFor (width : Width) (ty : Ty) (borrowed : Bool) : M Home := do
+def homeFor (width : Width) (ty : Ty) (borrowed : Bool) : M Home :=
   match ty with
-  | .unit => return .none
+  | .unit => pure .none
   | .scalar _ | .ref _ _ =>
-    if borrowed then return .frame (← allocData width ty) else return .slot (← freshSlot)
-  | .slice _ _ =>
+    if borrowed then allocData width ty >>= fun off => pure (.frame off)
+    else freshSlot >>= fun n => pure (.slot n)
+  | .slice _ _ => do
     -- a borrow of a slice's elements goes through the address it holds, so a slice stays in
     -- its slots whether or not it is borrowed
-    let n ← freshSlot
-    let _ ← freshSlot
-    return .slot n
-  | _ => return .frame (← allocData width ty)
+    let n ← freshSlot; let _ ← freshSlot; pure (.slot n)
+  | _ => allocData width ty >>= fun off => pure (.frame off)
 
 /-- The destination of a home of a variable of type `ty`, with the code that computes its
 address. -/
-def homeDest (ty : Ty) (home : Home) : M (Flat.Stmt × Dest) := do
+def homeDest (ty : Ty) (home : Home) : M (Flat.Stmt × Dest) :=
   match home with
-  | .none => return (.skip, .none)
-  | .slot n => match ty with
-    | .slice _ _ => return (.skip, .pair n)
-    | _ => return (.skip, .slot n)
-  | .frame off =>
-    let t ← freshSlot
-    return (.frameAddr t off, .mem t 0)
+  | .none => pure (.skip, .none)
+  | .slot n => pure (.skip, match ty with | .slice _ _ => .pair n | _ => .slot n)
+  | .frame off => freshSlot >>= fun t => pure (.frameAddr t off, .mem t 0)
 
 /-- Code that puts a word, computed into a slot by `make`, at a destination. -/
-def toDest (width : Width) (ty : Ty) (dest : Dest) (make : Nat → Flat.Stmt) : M Flat.Stmt := do
+def toDest (width : Width) (ty : Ty) (dest : Dest) (make : Nat → Flat.Stmt) : M Flat.Stmt :=
   match dest with
-  | .none => return .skip
-  | .slot n => return make n
-  | _ =>
-    let t ← freshSlot
-    return .seq (make t) (← copy width ty (.word (.slot t)) dest)
+  | .none => pure .skip
+  | .slot n => pure (make n)
+  | _ => do let t ← freshSlot; pure (.seq (make t) (← copy width ty (.word (.slot t)) dest))
 
 /-- The Flat operation of a Core binary operation, and the mask that wraps its result to the
 type, if one is needed. A narrow signed type's division, remainder, right shift and bitwise
@@ -509,51 +489,39 @@ def memDest (dest : Dest) (what : String) : M (Nat × Nat) :=
 
 /-- A destination in fresh storage for a value of a type, with the code that computes its
 address and the matching source. -/
-def tempFor (width : Width) (ty : Ty) : M (Flat.Stmt × Dest × Src) := do
+def tempFor (width : Width) (ty : Ty) : M (Flat.Stmt × Dest × Src) :=
   match ty with
-  | .unit => return (.skip, .none, .none)
-  | .scalar _ | .ref _ _ =>
-    let n ← freshSlot
-    return (.skip, .slot n, .word (.slot n))
-  | .slice _ _ =>
-    let n ← freshSlot
-    let _ ← freshSlot
-    return (.skip, .pair n, .pair n)
-  | _ =>
-    let off ← allocData width ty
-    let t ← freshSlot
-    return (.frameAddr t off, .mem t 0, .mem t 0)
+  | .unit => pure (.skip, .none, .none)
+  | .scalar _ | .ref _ _ => freshSlot >>= fun n => pure (.skip, .slot n, .word (.slot n))
+  | .slice _ _ => do let n ← freshSlot; let _ ← freshSlot; pure (.skip, .pair n, .pair n)
+  | _ => do let off ← allocData width ty; let t ← freshSlot; pure (.frameAddr t off, .mem t 0, .mem t 0)
 
 /-- The words of one argument of a call, with the code that computes them. When `cCall` holds,
 32-bit scalar arguments are sign-extended to 64 bits to match C's RISC-V calling convention. -/
 def argWords (scope : Scope) (cCall : Bool) (cls : ParamClass) (a : Atom) :
-    M (Flat.Stmt × List Flat.Operand) := do
+    M (Flat.Stmt × List Flat.Operand) :=
   match cls with
-  | .none => return (.skip, [])
-  | .ref => let (c, op) ← atomOperand scope a; return (c, [op])
-  | .slice =>
+  | .none => pure (.skip, [])
+  | .ref => do let (c, op) ← atomOperand scope a; pure (c, [op])
+  | .slice => do
     let (c, src, _) ← atomSrc scope a
     match src with
-    | .pair f => return (c, [.slot f, .slot (f + 1)])
+    | .pair f => pure (c, [.slot f, .slot (f + 1)])
     | _ => refuse "a slice argument that is not a slice"
-  | .word bytes =>
+  | .word bytes => do
     let (c, src, ty) ← atomSrc scope a
     match src with
     | .word op =>
       if cCall && isWord32 ty then
-        let t ← freshSlot
-        return (.seq c (sext32 t op), [.slot t])
+        let t ← freshSlot; pure (.seq c (sext32 t op), [.slot t])
       else if ty = .scalar .i32 then
         -- an `Int32`'s word extends its sign, and a Millipede or system call passes its number
-        let t ← freshSlot
-        return (.seq c (.bin t .band op (.imm 4294967295)), [.slot t])
-      else return (c, [op])
+        let t ← freshSlot; pure (.seq c (.bin t .band op (.imm 4294967295)), [.slot t])
+      else pure (c, [op])
     | .mem addr off =>
-      let t ← freshSlot
-      let read ← bytesToWord bytes addr off t
-      if cCall && isWord32 ty then
-        return (.seq c (.seq read (sext32 t (.slot t))), [.slot t])
-      else return (.seq c read, [.slot t])
+      let t ← freshSlot; let read ← bytesToWord bytes addr off t
+      if cCall && isWord32 ty then pure (.seq c (.seq read (sext32 t (.slot t))), [.slot t])
+      else pure (.seq c read, [.slot t])
     | _ => refuse "an argument that is not one word"
   | .wide => refuse "a scalar argument wider than a word, which only a 32-bit target has"
 
@@ -570,33 +538,32 @@ def argsWords (scope : Scope) (cCall : Bool) :
 
 /-- Code that returns from the function with the value at `src`. 32-bit scalar results are
 sign-extended to 64 bits to match C's RISC-V calling convention. -/
-def emitReturn (scope : Scope) (src : Src) : M Flat.Stmt := do
+def emitReturn (scope : Scope) (src : Src) : M Flat.Stmt :=
   match scope.result with
-  | .none => return .ret []
+  | .none => pure (.ret [])
   | .words count bytes =>
     match src with
     | .word op =>
       if isWord32 scope.resultTy then
-        let t ← freshSlot
-        return .seq (sext32 t op) (.ret [.slot t])
-      else return .ret [op]
-    | .mem a o =>
+        freshSlot >>= fun t => pure (.seq (sext32 t op) (.ret [.slot t]))
+      else pure (.ret [op])
+    | .mem a o => do
       let r1 ← freshSlot
       let first ← bytesToWord (min bytes 8) a o r1
       if count = 1 then
         if isWord32 scope.resultTy then
-          return .seq first (.seq (sext32 r1 (.slot r1)) (.ret [.slot r1]))
-        else return .seq first (.ret [.slot r1])
+          pure (.seq first (.seq (sext32 r1 (.slot r1)) (.ret [.slot r1])))
+        else pure (.seq first (.ret [.slot r1]))
       else
         let r2 ← freshSlot
         let second ← bytesToWord (bytes - 8) a (o + 8) r2
-        return seqs [first, second, .ret [.slot r1, .slot r2]]
+        pure (seqs [first, second, .ret [.slot r1, .slot r2]])
     | _ => refuse "a result in words that is not a word or in memory"
   | .hidden _ =>
     match src with
-    | .mem _ _ =>
+    | .mem _ _ => do
       let c ← copy scope.width scope.resultTy src (.mem scope.hiddenSlot 0)
-      return .seq c (.ret [.slot scope.hiddenSlot])
+      pure (.seq c (.ret [.slot scope.hiddenSlot]))
     | _ => refuse "a result through a hidden pointer that is not in memory"
 
 /-- How a call passes its hidden result pointer, if it has one. This is data. -/
@@ -613,9 +580,9 @@ structure Hidden where
 /-- The hidden result pointer of a call whose result has class `result`. Its buffer is fresh,
 because the destination may be a place that a reference argument of the call also reaches, and
 the result is copied there after the call. -/
-def hiddenOf (scope : Scope) (sig : Sig) (result : ResultClass) (dest : Dest) : M Hidden := do
+def hiddenOf (scope : Scope) (sig : Sig) (result : ResultClass) (dest : Dest) : M Hidden :=
   match result with
-  | .hidden _ =>
+  | .hidden _ => do
     let (c, d, src) ← tempFor scope.width sig.result
     let (a, o) ← memDest d "a hidden result"
     let t ← freshSlot
@@ -626,17 +593,16 @@ def hiddenOf (scope : Scope) (sig : Sig) (result : ResultClass) (dest : Dest) : 
 /-- The statement of a call by symbol or system call, with the hidden pointer's words
 `hiddenWords`, the argument words `words` and the result slots `dsts`. -/
 def callStmtOf (scope : Scope) (callee : Callee) (hiddenWords words : List Flat.Operand)
-    (dsts : List Nat) : M Flat.Stmt := do
+    (dsts : List Nat) : M Flat.Stmt :=
   match callee with
-  | .fn sym => pure (Flat.Stmt.call sym (hiddenWords ++ words) dsts false)
-  | .externC sym => pure (Flat.Stmt.call sym (hiddenWords ++ words) dsts true)
+  | .fn sym => pure (.call sym (hiddenWords ++ words) dsts false)
+  | .externC sym => pure (.call sym (hiddenWords ++ words) dsts true)
   | .syscall number =>
-    if 2 ^ scope.width.bits ≤ number then
-      refuse s!"system call number {number} does not fit in a word"
-    match dsts with
-    | [] => do pure (Flat.Stmt.syscall (.imm number :: words) (← freshSlot))
-    | [d] => pure (Flat.Stmt.syscall (.imm number :: words) d)
-    | _ => refuse "a system call returns at most one word"
+    if 2 ^ scope.width.bits ≤ number then refuse s!"system call number {number} does not fit in a word"
+    else match dsts with
+      | [] => freshSlot >>= fun d => pure (.syscall (.imm number :: words) d)
+      | [d] => pure (.syscall (.imm number :: words) d)
+      | _ => refuse "a system call returns at most one word"
 
 /-- The code that makes a scalar result narrower than a word canonical, as Core takes an
 extern's result modulo the size of its type, because a C callee leaves the bytes above it
@@ -649,13 +615,11 @@ def maskOf (width : Width) (ty : Ty) (dsts : List Nat) : Flat.Stmt :=
 /-- The code that writes the result words `dsts` of a result of type `ty` and class `result`
 to the destination. -/
 def resultCodeOf (width : Width) (ty : Ty) (result : ResultClass) (dsts : List Nat)
-    (dest : Dest) : M Flat.Stmt := do
+    (dest : Dest) : M Flat.Stmt :=
   match result, dsts with
   | .words 1 _, [r] =>
     if Ty.isWord ty then copy width ty (.word (.slot r)) dest
-    else match dest with
-      | .mem a o => wordToBytes (ty.size width) (.slot r) a o
-      | _ => pure .skip
+    else match dest with | .mem a o => wordToBytes (ty.size width) (.slot r) a o | _ => pure .skip
   | .words 2 bytes, [r1, r2] =>
     match dest with
     | .mem a o => do

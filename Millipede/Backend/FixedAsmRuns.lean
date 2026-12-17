@@ -154,8 +154,10 @@ theorem assembled_of_ok [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : A
       refine ⟨chunk, by rw [hlen, sound.machInstrs_size _ _ _ _ hmach], ⟨machInstrs, hmach, henc⟩,
         ?_⟩
       split at hstep <;> cases hstep
-      · simp_all
-      · rename_i hnone; cases hr : asm.relocAt pair.1 pair.2 <;> simp_all) instrs #[] #[] _ hfold
+      · rename_i hrel; simp [hrel]
+      · rename_i hnone; cases hr : asm.relocAt pair.1 pair.2
+        · simp
+        · exact absurd hr (hnone _)) instrs #[] #[] _ hfold
   cases hstep
   exact ⟨by simpa using hlen, fun k hk => by simpa using hemits k hk, by simp⟩
 
@@ -168,29 +170,19 @@ theorem relocs_fit_aux {asm : FixedAsm I M} (sound : asm.Sound) :
   | instr :: rest, start, reloc, member => by
     simp only [offsets, List.zip_cons_cons, List.filterMap_cons, List.map_cons,
       List.sum_cons] at member ⊢
-    cases hreloc : asm.relocAt instr start with
-    | some found =>
-      rw [hreloc] at member
-      rcases List.mem_cons.mp member with rfl | member
-      · obtain ⟨offset, width, size⟩ := sound.reloc _ _ _ hreloc
-        exact ⟨width, by omega⟩
-      · have := relocs_fit_aux sound rest (start + asm.size instr) reloc member
-        exact ⟨this.1, by omega⟩
-    | none =>
-      rw [hreloc] at member
-      have := relocs_fit_aux sound rest (start + asm.size instr) reloc member
-      exact ⟨this.1, by omega⟩
+    cases hreloc : asm.relocAt instr start <;> rw [hreloc] at member
+    · have := relocs_fit_aux sound rest (start + asm.size instr) reloc member; exact ⟨this.1, by omega⟩
+    · rcases List.mem_cons.mp member with rfl | member
+      · obtain ⟨_, width, size⟩ := sound.reloc _ _ _ hreloc; exact ⟨width, by omega⟩
+      · have := relocs_fit_aux sound rest (start + asm.size instr) reloc member; exact ⟨this.1, by omega⟩
 
 /-- **The relocations of assembled code are fields of four bytes inside it.** -/
 theorem relocs_fit [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
     {out : AsmOut} (h : asm.assemble instrs = .ok out) :
     ∀ reloc ∈ out.relocs, Linker.fieldWidth reloc.kind = 4 ∧
-      reloc.offset + 4 ≤ out.bytes.length := by
-  obtain ⟨-, -, -, rest⟩ := assembled_of_ok h
-  obtain ⟨length, -, relocs⟩ := rest sound
-  intro reloc member
-  rw [relocs] at member
-  have := relocs_fit_aux sound instrs 0 reloc member
+      reloc.offset + 4 ≤ out.bytes.length := fun reloc member => by
+  obtain ⟨length, -, relocs⟩ := (assembled_of_ok h).2.2.2 sound
+  have := relocs_fit_aux sound instrs 0 reloc (relocs ▸ member)
   exact ⟨this.1, by omega⟩
 
 /-! ## Offsets and labels -/
@@ -205,7 +197,7 @@ theorem length_offsets (asm : FixedAsm I M) :
 theorem offsets_getD (asm : FixedAsm I M) :
     ∀ (instrs : List I) (start k : Nat), k ≤ instrs.length →
       (asm.offsets instrs start).getD k 0 = start + ((instrs.take k).map asm.size).sum
-  | [], start, k, hk => by simp_all [offsets]
+  | [], start, k, hk => by simp only [List.length_nil, Nat.le_zero] at hk; subst hk; rfl
   | instr :: rest, start, 0, _ => by simp [offsets]
   | instr :: rest, start, k + 1, hk => by
     simp only [offsets, List.getD_cons_succ, List.take_succ_cons, List.map_cons, List.sum_cons]
@@ -342,7 +334,7 @@ theorem patchFold {asm : FixedAsm I M} (sound : asm.Sound) (placement : Placemen
       patched.length = bytes.length ∧ (∀ p, p < start → patched[p]? = bytes[p]?) ∧
       ∀ k (h : k < instrs.length),
         asm.PatchedAt placement instrs[k] ((asm.offsets instrs start).getD k 0) bytes patched
-  | [], _, bytes, patched, h, _ => by cases h; simp
+  | [], _, bytes, patched, h, _ => by cases h; exact ⟨rfl, fun _ _ => rfl, fun _ hk => absurd hk (Nat.not_lt_zero _)⟩
   | instr :: instrs, start, bytes, patched, h, hfit => by
     simp only [offsets, List.zip_cons_cons, List.filterMap_cons] at h
     simp only [List.map_cons, List.sum_cons] at hfit
@@ -390,9 +382,9 @@ theorem patched_of_ok [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs 
         (out.bytes.drop (out.offsets.getD k 0)) ∧
       asm.PatchedAt placement instrs[k] (out.offsets.getD k 0) out.bytes bytes := by
   obtain ⟨hoffsets, -, -, laid⟩ := assembled_of_ok h
-  obtain ⟨hlen, hemits, hrelocs⟩ := laid sound
-  rw [patchedBytes, hrelocs] at hpatch
-  obtain ⟨hplen, -, hat⟩ := patchFold sound placement instrs 0 out.bytes bytes hpatch (by omega)
+  obtain ⟨_, hemits, hrelocs⟩ := laid sound
+  obtain ⟨hplen, -, hat⟩ := patchFold sound placement instrs 0 out.bytes bytes
+    (by rwa [patchedBytes, hrelocs] at hpatch) (by omega)
   exact ⟨hplen, fun k hk => ⟨hemits k hk, hoffsets ▸ hat k hk⟩⟩
 
 /-! ## Fetching placed bytes -/
@@ -490,10 +482,10 @@ theorem Placed.fetch_reloc [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {en
   obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hget
   have hat := ((patched_of_ok sound placed.assembled hpatch).2 i hi).2
   simp only [PatchedAt, hreloc] at hat
-  obtain ⟨field, hpatched, hfield⟩ := hat; obtain ⟨hoffset, hwidth, -⟩ := sound.reloc _ _ _ hreloc
-  obtain ⟨_, -, hok⟩ := id hpatched
-  exact ⟨field, hpatched, hoffset, hplaced.fetch (offset_mod sound placed.assembled i) hfield
-    ((Linker.relocField_length hok).trans hwidth)⟩
+  obtain ⟨field, ⟨target, htarget, hok⟩, hfield⟩ := hat
+  obtain ⟨hoffset, hwidth, -⟩ := sound.reloc _ _ _ hreloc
+  exact ⟨field, ⟨target, htarget, hok⟩, hoffset,
+    hplaced.fetch (offset_mod sound placed.assembled i) hfield ((Linker.relocField_length hok).trans hwidth)⟩
 
 end FixedAsm
 

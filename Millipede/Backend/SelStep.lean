@@ -42,8 +42,8 @@ theorem Agrees.withPc {t : SelTarget} (laws : t.Laws) {ctx : SelCtx t.Reg} {fram
     {lin : Lin.State (Loc t.Reg) 64} {mach : t.State} (agrees : t.Agrees ctx frameAt lin mach)
     (addr : BitVec 64) : t.Agrees ctx frameAt lin (t.withPc mach addr) := by
   have spot : ∀ s, t.spotValue (t.withPc mach addr) s = t.spotValue mach s := fun s => by
-    cases s <;> simp [spotValue, wordAt, load8, anyUndef, laws.regs_withPc, laws.mem_withPc,
-      laws.undef_withPc]
+    cases s <;> (simp only [spotValue, wordAt, load8, anyUndef, laws.regs_withPc, laws.mem_withPc,
+      laws.undef_withPc]; try rfl)
   exact { agrees with
     live := fun loc h => (spot (ctx.spot loc)).trans (agrees.live loc h)
     sp := (laws.regs_withPc mach addr).symm ▸ agrees.sp
@@ -54,9 +54,9 @@ theorem Agrees.withPc {t : SelTarget} (laws : t.Laws) {ctx : SelCtx t.Reg} {fram
     savedKept := (laws.mem_withPc mach addr).symm ▸ agrees.savedKept
     stackWritable := (laws.mem_withPc mach addr).symm ▸ agrees.stackWritable
     regions := (laws.mem_withPc mach addr).symm ▸ agrees.regions
-    defined := fun a => by rw [laws.undef_withPc]; exact agrees.defined a
-    keptDefined := fun r hr => by rw [laws.regs_withPc]; exact agrees.keptDefined r hr
-    unsavedKept := fun r hr hn => by rw [laws.regs_withPc]; exact agrees.unsavedKept r hr hn }
+    defined := fun a => laws.undef_withPc mach addr ▸ agrees.defined a
+    keptDefined := fun r hr => laws.regs_withPc mach addr ▸ agrees.keptDefined r hr
+    unsavedKept := fun r hr hn => laws.regs_withPc mach addr ▸ agrees.unsavedKept r hr hn }
 
 /-- An allocatable register is neither the stack nor the frame pointer, nor scratch, nor reserved. -/
 theorem Laws.allocatable_ne {t : SelTarget} (laws : t.Laws) {r : t.Reg}
@@ -332,7 +332,7 @@ theorem step_mov (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg}
         ((locOk_spot laws (h.locOk (.inl (by simp [usesOf, operandLocs])))).2.1 _ rfl).1)
     (h.srcValue laws src fun loc e => by simp [usesOf, e, operandLocs])
   -- a move writes its destination, the register of moves into memory and scratch registers
-  refine h.reachesDef laws (by simp [defsOf]) (Nat.le_refl _) (h.straightRun run)
+  refine h.reachesDef laws rfl (Nat.le_refl _) (h.straightRun run)
     ⟨regs, _, writes, run.sp, fun r hr => ?_, fun w hw => .inl hw⟩ value
   rcases which r hr with h' | ⟨rfl, -⟩ | ⟨h', -⟩
   · exact .inl h'
@@ -350,15 +350,15 @@ theorem step_bin (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {op :
   have x := h.operand laws lhs (by simp [usesOf])
   have y := h.operand laws rhs (by simp [usesOf])
   obtain ⟨steps, next, le, run, sp, value, done⟩ := patterns.bin_runs (t.kit.ctxOf fn) lin.pc frameAt.sp mach
-    dst op lhs rhs _ _ h.agrees.inBody (h.dstOk (.inr (by simp [defsOf]))) x.1 y.1 x.2 y.2
-    (h.keptHeld laws (by simp [defsOf])) (h.saveSlots laws)
+    dst op lhs rhs _ _ h.agrees.inBody (h.dstOk (.inr (List.mem_singleton.mpr rfl))) x.1 y.1 x.2 y.2
+    (h.keptHeld laws rfl) (h.saveSlots laws)
   rw [selected] at run
   -- the pattern's run over its own list runs in the selected code, with its labels where it put them
   have lifted := (run.lift h.at_ (pattern_labels laws patterns h.sel h.get (by simp) h.selected)).widen
     (low' := frameAt.low) (high' := frameAt.top) h.agrees.stackWritable.1
     (by have := h.agrees.frameTop; omega)
   rw [Nat.add_zero, ← h.next] at lifted
-  exact h.reachesDef laws (by simp [defsOf]) (steps := steps) (by rw [← selected]; exact le)
+  exact h.reachesDef laws rfl (steps := steps) (by rw [← selected]; exact le)
     lifted done.stepDone value
 
 /-- **The pattern of `frameAddr` simulates Lin's step.** -/
@@ -367,12 +367,12 @@ theorem step_frameAddr (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg}
     t.Reaches fn instrs frameAt lin (setNext lin dst (BitVec.ofNat 64
       (frameAt.top - (t.frameOf fn).stackBytes + (t.frameOf fn).dataOffset + offset))) mach := by
   obtain ⟨next, run, value, done⟩ := patterns.frameAddr_runs (t.kit.ctxOf fn) lin.pc frameAt.sp mach
-    dst _ pat h.selected h.agrees.inBody (h.dstOk (.inr (by simp [defsOf])))
+    dst _ pat h.selected h.agrees.inBody (h.dstOk (.inr (List.mem_singleton.mpr rfl)))
   have frameTop := h.agrees.frameTop
   rw [show frameAt.sp.toNat + ((t.kit.ctxOf fn).frame.dataOffset + offset) =
     frameAt.top - (t.frameOf fn).stackBytes + (t.frameOf fn).dataOffset + offset by
       rw [ctxOf_frame] at *; omega] at value
-  exact h.reachesDef laws (by simp [defsOf]) (Nat.le_refl _) (h.straightRun run) done.stepDone value
+  exact h.reachesDef laws rfl (Nat.le_refl _) (h.straightRun run) done.stepDone value
 
 /-- **The pattern of a load simulates Lin's step.** -/
 theorem step_load (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {width : Width}
@@ -382,9 +382,9 @@ theorem step_load (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {wid
     t.Reaches fn instrs frameAt lin (setNext lin dst value) mach := by
   have a := h.operand laws addr (by simp [usesOf])
   obtain ⟨next, run, held, done⟩ := patterns.load_runs (t.kit.ctxOf fn) lin.pc frameAt.sp mach dst
-    width addr offset pat _ value h.selected h.agrees.inBody (h.dstOk (.inr (by simp [defsOf])))
+    width addr offset pat _ value h.selected h.agrees.inBody (h.dstOk (.inr (List.mem_singleton.mpr rfl)))
     a.1 a.2 (MemView.loadWord_eq h.agrees.mem load)
-  exact h.reachesDef laws (by simp [defsOf]) (Nat.le_refl _) (h.straightRun run) done.stepDone held
+  exact h.reachesDef laws rfl (Nat.le_refl _) (h.straightRun run) done.stepDone held
 
 /-- **The pattern of an indexed load simulates Lin's step.** -/
 theorem step_loadIdx (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {width : Width}
@@ -398,8 +398,8 @@ theorem step_loadIdx (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {
   have y := h.operand laws i (by simp [usesOf])
   obtain ⟨next, run, held, done⟩ := patterns.loadIdx_runs (t.kit.ctxOf fn) lin.pc frameAt.sp mach
     dst width b i scale offset pat _ _ value h.selected h.agrees.inBody
-    (h.dstOk (.inr (by simp [defsOf]))) x.1 y.1 x.2 y.2 (MemView.loadWord_eq h.agrees.mem load)
-  exact h.reachesDef laws (by simp [defsOf]) (Nat.le_refl _) (h.straightRun run) done.stepDone held
+    (h.dstOk (.inr (List.mem_singleton.mpr rfl))) x.1 y.1 x.2 y.2 (MemView.loadWord_eq h.agrees.mem load)
+  exact h.reachesDef laws rfl (Nat.le_refl _) (h.straightRun run) done.stepDone held
 
 /-- A pattern that writes memory as a Lin instruction that falls through, defines nothing and
 stores `value` at `addr` does, and changes only scratch registers, simulates its step. -/
@@ -507,15 +507,13 @@ theorem cond (laws : t.Laws) (patterns : t.Patterns)
   refine h.reachesFlow laws shape.2.1 ?_ ⟨rfl, rfl, rfl⟩ (steps := 0 + 1 + pre.length) (by simp; omega) ((run.codeSteps parts.1 h.agrees.spIn).trans
     (.step _ _ _ { pc := t.patternStart fn q, state := next } _ _ (h.agrees.spIn.of_sp run.sp) ?_
       (.refl _ _))) writes run.sp
-  · cases taken
-    · simp only [Bool.false_eq_true, ite_false] at target; exact target ▸ shape.2.2.2 (by simp)
-    · simp only [ite_true] at target; exact shape.2.2.1 (by simp [ctxOf_live_code, findLabel_instrIndex, target])
-  · cases taken
-    · simp only [Bool.false_eq_true, ite_false] at target
-      rcases ctl with ⟨holds, ctl, holdsEq⟩ | ⟨-, ⟨⟩⟩
+  · cases taken <;> simp only [ite_true, Bool.false_eq_true, ite_false] at target
+    · exact target ▸ shape.2.2.2 (by simp)
+    · exact shape.2.2.1 (by simp [ctxOf_live_code, findLabel_instrIndex, target])
+  · cases taken <;> simp only [ite_true, Bool.false_eq_true, ite_false] at target
+    · rcases ctl with ⟨holds, ctl, holdsEq⟩ | ⟨-, ⟨⟩⟩
       simp [stepCode, atBranch, ctl, holdsEq, target, hnext, Nat.add_assoc]
-    · simp only [ite_true] at target
-      have found := labelIndex_lin laws patterns h.sel h.get shape.1 target
+    · have found := labelIndex_lin laws patterns h.sel h.get shape.1 target
       rcases ctl with ⟨holds, ctl, holdsEq⟩ | ⟨ctl, -⟩ <;> simp [stepCode, *]
 
 /-- **The pattern of a jump simulates Lin's step.** -/
