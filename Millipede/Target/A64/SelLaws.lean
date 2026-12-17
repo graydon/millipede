@@ -35,9 +35,9 @@ theorem execBasic_withPc (state : MachState) (pc next next' : BitVec 64) (instr 
   | ret => contradiction
   | b _ | bcond _ _ | bl _ | label _ | svc => rfl
   | cset _ _ => simp only [execBasic]; cases Cond.eval _ _ <;> rfl
-  | _ => simp [execBasic, MachState.load, MachState.store, MachState.setReg, Option.map_bind,
-      Option.bind_assoc, Function.comp_def, show ∀ b o, ({ state with pc }.addr b o) = state.addr b o from fun _ _ => rfl,
-      show ∀ w i s, ({ state with pc }.idxOffset w i s) = state.idxOffset w i s from fun _ _ _ => rfl]
+  | _ => simp only [execBasic, MachState.load, MachState.store, MachState.setReg, MachState.addr,
+      MachState.idxOffset, Option.bind_eq_bind, Option.pure_def, Option.map_bind,
+      Option.bind_assoc, Option.map_some, Option.bind_some, Function.comp_def]
 
 /-- The AArch64 assembler keeps the facts the shared proof of fetching needs. -/
 theorem fixedAsm_sound : fixedAsm.Sound where
@@ -59,7 +59,9 @@ theorem step_fetched {env : MachEnv} {state : MachState} {word : List UInt8}
     {machInstr : MachInstr} (hrun : state.exitStatus = none)
     (hfetch : env.fetchBytes state.mem state.pc = some word) (henc : encodeBytes machInstr = some word) :
     step env state = exec env state (state.pc + BitVec.ofNat 64 instrLength) machInstr := by
-  simp [step, hrun, fetch, hfetch, show decode word = some machInstr by simpa using decode_encodeBytes henc []]
+  simp only [step, hrun, fetch, hfetch, Option.isSome_none, Bool.false_eq_true, ↓reduceIte,
+    Option.bind_eq_bind, Option.bind_some,
+    show decode word = some machInstr by simpa only [List.append_nil] using decode_encodeBytes henc []]
 
 /-- The index `labelIndex` finds holds the label. -/
 theorem labelIndex_label {code : List Instr} {l k : Nat} (h : target.labelIndex code l = some k) :
@@ -128,13 +130,26 @@ theorem execBasic_kept {state after : MachState} {next : BitVec 64} {instr : Ins
     after.exitStatus = state.exitStatus ∧ after.world = state.world ∧
       SelTarget.MemKept state.mem after.mem := by
   cases instr with
-  | str _ _ _ _ => obtain ⟨_, -, _, ⟨_, -, _, hs, rfl⟩, rfl⟩ := (by simpa [execBasic, MachState.store, Option.bind_eq_some_iff] using h); exact ⟨rfl, rfl, .of_storeWord hs⟩
-  | strIdx _ _ _ _ _ => obtain ⟨_, -, _, -, _, ⟨_, -, _, hs, rfl⟩, rfl⟩ := (by simpa [execBasic, MachState.store, Option.bind_eq_some_iff] using h); exact ⟨rfl, rfl, .of_storeWord hs⟩
-  | cset _ _ => obtain ⟨_, -, rfl⟩ := (by simpa only [execBasic, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] using h); exact ⟨rfl, rfl, ⟨rfl, fun _ _ => rfl⟩⟩
-  | b _ | bcond _ _ | bl _ | label _ | svc => simp [execBasic] at h
+  | str _ _ _ _ =>
+    obtain ⟨_, -, _, ⟨_, -, _, hs, rfl⟩, rfl⟩ := by
+      simpa only [execBasic, MachState.store, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.pure_def, Option.some.injEq] using h
+    exact ⟨rfl, rfl, .of_storeWord hs⟩
+  | strIdx _ _ _ _ _ =>
+    obtain ⟨_, -, _, -, _, ⟨_, -, _, hs, rfl⟩, rfl⟩ := by
+      simpa only [execBasic, MachState.store, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.pure_def, Option.some.injEq] using h
+    exact ⟨rfl, rfl, .of_storeWord hs⟩
+  | cset _ _ =>
+    obtain ⟨_, -, rfl⟩ := by
+      simpa only [execBasic, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+        Option.some.injEq] using h
+    exact ⟨rfl, rfl, ⟨rfl, fun _ _ => rfl⟩⟩
+  | b _ | bcond _ _ | bl _ | label _ | svc => cases h
   | _ =>
     simp only [execBasic, MachState.load, Option.bind_eq_bind, Option.pure_def] at h
-    (repeat (rw [Option.bind_eq_some_iff] at h; obtain ⟨_, -, h⟩ := h)); injection h with h; cases h; exact ⟨rfl, rfl, ⟨rfl, fun _ _ => rfl⟩⟩
+    (repeat (rw [Option.bind_eq_some_iff] at h; obtain ⟨_, -, h⟩ := h)); cases h
+    exact ⟨rfl, rfl, ⟨rfl, fun _ _ => rfl⟩⟩
 
 /-- A call of C is the entry's meaning on the memory, followed by the return. -/
 theorem callC_outcome {env : MachEnv} {state final : MachState} {entry : CEntry}
@@ -164,6 +179,11 @@ theorem step_kept {env : MachEnv} {state next : MachState} (h : step env state =
 /-- The register numbers of liveness name the registers. -/
 theorem Reg.ofNum_num (r : Reg) : Reg.ofNum r.num = r := by cases r <;> rfl
 
+private theorem reg_all {p : Reg → Bool}
+    (h : (List.range 32).all (fun i => p (Reg.ofNum i)) = true) (r : Reg) : p r = true := by
+  rw [← Reg.ofNum_num r]
+  exact List.all_eq_true.mp h r.num (List.mem_range.mpr (by cases r <;> decide))
+
 /-- **AArch64's machine and registers obey the laws selection needs.** -/
 theorem laws : target.Laws := by
   constructor
@@ -177,8 +197,13 @@ theorem laws : target.Laws := by
   case call_symbol => exact fun _ _ asm _ i sym h hpatch hget =>
     FixedAsm.reloc_symbol fixedAsm_sound h hpatch hget (reloc := ⟨asm.offsets.getD i 0, sym, .call26, 0⟩) rfl
   case regNum_inj => exact fun r r' h => (Reg.ofNum_num r).symm.trans ((congrArg Reg.ofNum h).trans (Reg.ofNum_num r'))
-  case regNum_lt => intro r; cases r <;> decide
-  case saved_ok => intro r; cases r <;> decide
+  case regNum_lt =>
+    exact fun r => of_decide_eq_true (reg_all (p := fun r => decide (r.num < 32)) (by decide) r)
+  case saved_ok =>
+    exact fun r => of_decide_eq_true (reg_all (p := fun r =>
+      decide (r ∉ regConv.reserved → r ∉ regConv.scratch →
+        (r ∈ regConv.callerSaved ∨ r ∈ regConv.calleeSaved) ∧
+          ¬(r ∈ regConv.callerSaved ∧ r ∈ regConv.calleeSaved))) (by decide) r)
   case resultScratch_kept => exact .inl rfl
   all_goals first | (intros; rfl) | decide
 
@@ -252,12 +277,14 @@ theorem returned_regs (state : MachState) (outcome : CallOutcome 64) (next : Bit
     (kept : r ∉ callerSavedRegs) : (state.returned outcome next).regs r = state.regs r := by
   have x0 : r ≠ .x0 := (by rintro rfl; exact kept (by decide))
   have x1 : r ≠ .x1 := (by rintro rfl; exact kept (by decide))
-  unfold MachState.returned; split <;> simp [MachState.setReg, MachState.forgetRegs, kept, x0, x1]
+  unfold MachState.returned
+  split <;> simp [MachState.setReg, MachState.forgetRegs, kept, x0, x1]
 
 /-- A call of C leaves the exit status as it was. -/
 theorem returned_exitStatus (state : MachState) (outcome : CallOutcome 64) (next : BitVec 64) :
     (state.returned outcome next).exitStatus = state.exitStatus := by
-  unfold MachState.returned; split <;> simp [MachState.setReg, MachState.forgetRegs]
+  unfold MachState.returned
+  split <;> rfl
 
 /-- A call of C leaves its result words in `x0` and `x1`. -/
 theorem returned_results (state : MachState) (outcome : CallOutcome 64) (next : BitVec 64)
