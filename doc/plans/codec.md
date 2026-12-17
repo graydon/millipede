@@ -2,6 +2,13 @@
 
 This plan replaces the overlapping `Lib/Wire.lean`, `Lib/Scan.lean`, and raw-index parsing patterns with a unified `Reader`/`Writer` codec and framing standard library, and migrates all existing examples to it.
 
+## Background: `Window`, `Reader`, `Writer`, and `Sticky`
+
+- **`Window lo₀ hi₀`:** a pair of `usize` bounds `(lo, hi)` carrying the ghost proof `lo₀ ≤ lo ≤ hi ≤ hi₀ ≤ sizeMax`. Because the type tracks those bounds, a window can only narrow (`lo` moves forward, `hi` moves backward), so loops and callees get monotonicity and bounds facts without boilerplate invariants.
+- **`Reader T` (formerly `Cursor T`):** a shared slice paired with a narrowing `Window` over the unread elements. Today, a parameter `(r : &mut Reader T)` expands internally in Lean normal forms to two parameters: the backing slice `r_data : Slice T` and the window `r : Window 0 r_data.len` (with final window `r' : Window r.lo r.hi` in postconditions). Because `Reader` lacks a built-in `r.bytes` view, contracts have had to name that internal `r_data` symbol explicitly via `Window.rest r_data r`.
+- **`Writer T`:** an exclusive (`&mut`) slice or array paired with a `Window` whose `w.pos` (`w.lo`) is the next write index, `w.end` (`w.hi`) is the capacity limit, and `w.len` (`w.end - w.pos`) is the remaining room. `w.put x` requires the caller to prove `w.pos < w.end` (ideal for fixed-size headers checked once up front). Contracts name the written prefix via the built-in view `w.written` / `w'.written`.
+- **`Sticky T`:** a `Writer` paired with a sticky boolean flag `w.ok` (initially `true`, cleared only by `w.put`). Unlike plain `Writer`, `w.put x` on a `Sticky` writer carries no bounds precondition: if there is room it writes and advances, otherwise it clears `w.ok` to `false`. `w.finish` returns `ok w.pos` if `w.ok` remained `true` or `err ()` on overflow. Its contract `w'.ok → w.ok ∧ w'.written = w.written ++ [b]` composes by concatenation without a proof branch per write, and a `Sticky` writer can also be lent to a plain `&mut Writer` after checking room once.
+
 ## Proof layers
 
 1. **Pure format round-trip and well-formedness:** proved on algebraic `Data` types and `List UInt8` (`parse (encode m) = some m`, length and alignment invariants), with no `usize`, `Window`, `Slice`, or offset arithmetic.
@@ -13,7 +20,7 @@ This plan replaces the overlapping `Lib/Wire.lean`, `Lib/Scan.lean`, and raw-ind
 - **Naming mismatch:** `Cursor` pairs asymmetrically with `Writer` (`Reader` matches `Writer`).
 - **Flat byte-index slicing:** `Window.rest` unfolds to `(data.toList.drop lo).take (hi - lo)`, forcing `take`/`drop`/`min`/`omega`/`ext_getElem` lemmas across callers like `Examples/Ssh/Transport.lean`.
 - **Overlapping stdlib modules:** `Lib/Wire.lean` (sticky `Writer`s and `Cursor` readers), `Lib/Scan.lean` (non-sticky `Writer`s, raw-offset `copySlice`, slice scanners), and `Lib/Writer.lean` (`Sticky`) overlap, expose `Writer.written : List Nat` vs `Window.rest : List UInt8`, and lack `{ℓ : Secrecy}` (`Labeled ℓ UInt8`) polymorphism.
-- **No zero-copy nested frames:** `Reader` only narrows `lo` (`take` returns a `Slice`), never yielding a bounded child `Reader` (`let mut sub := r.frame n`) for nested frames-within-frames.
+- **No zero-copy nested frames:** `Reader` only narrows `lo` (`let x := r.take n` returns an immutable slice `&[T]`), never yielding a bounded child `Reader` (`let mut sub := r.takePrefix n`) for nested frames-within-frames.
 - **Spec/implementation mismatch:** separate imperative scans and pure specs force hundreds of bridge lemmas (e.g., `Transport.lean`'s `parseBanner`).
 
 ## Target architecture
@@ -21,14 +28,14 @@ This plan replaces the overlapping `Lib/Wire.lean`, `Lib/Scan.lean`, and raw-ind
 ### Language and Meta enablers
 
 - Rename `Millipede.Cursor` to `Millipede.Reader`, `.cursor` to `.reader`, `Lib/BitCursor.lean` to `Lib/BitReader.lean`, and `Examples/Features/Cursor{A,B}.lean` to `Reader{A,B}.lean`.
-- Add `r.bytes` / `r'.bytes` (`Window.rest r_data r : List α`) and `w.bytes` / `w'.bytes` (`written d.toList w.lo : List α`, preserving `UInt8` rather than coercing to `Nat`) to contracts and loop invariants in `Meta/Slice.lean`, `Meta/LoopClause.lean`, and `Meta/Statements.lean`.
-- Add zero-copy nested framing `let mut sub := r.frame n` in `Meta/Slice.lean`, binding `sub_data := &r_data[r.lo...<r.lo+n]` and `sub := Window 0 sub_data.len` while advancing `r` to `r.lo + n...<r.hi`, so `r_old.bytes = sub.bytes ++ r_new.bytes ∧ sub.bytes.length = n`.
+- Add `r.bytes` / `r'.bytes` (`Window.rest r_data r : List α`) and `w.bytes` / `w'.bytes` (`written d.toList w.lo : List α`, preserving `UInt8` rather than coercing to `Nat`) to contracts and loop invariants in `Meta/Slice.lean`, `Meta/LoopClause.lean`, and `Meta/Statements.lean`, so user contracts never name `r_data`.
+- Add zero-copy nested framing `let mut sub := r.takePrefix n` in `Meta/Slice.lean`, binding a narrowed `Reader` over the first `n` elements of `r` while advancing `r` past them, so in contracts `r.bytes = sub.bytes ++ r'.bytes ∧ sub.bytes.length = n` (where `r` is the reader before and `r'` is the reader after).
 - Add algebraic `Window.rest` and `written` concatenation lemmas to `Meta/SliceOps.lean` and `mp_norm` (`Meta/VcNames.lean`).
 
 ### Pure combinator spec layer (`Millipede/Lib/Parser.lean`)
 
 - Pure `Parser α := List UInt8 → Option (α × List UInt8)`, `Format α := α → List UInt8`, and `CharClass := UInt8 → Bool`.
-- Deterministic PEG/combinator primitives: `tag`, `u8`, `be2`/`be4`/`be8`, `le2`/`le4`/`le8`, `take`, `framed`, `within`, `takeWhile`, `splitByte`, `takeLine`, `allSat`, `sepBy`, `guard`, and `eof`, with generic round-trip theorems proved once.
+- Deterministic PEG/combinator grammar primitives: `tag`, `u8`, `be2`/`be4`/`be8`, `le2`/`le4`/`le8`, `take`, `framed`, `within`, `takeWhile`, `splitByte`, `takeLine`, `allSat`, `sepBy`, `guard`, and `eof`, with generic round-trip theorems proved once.
 
 ### Unified secrecy-polymorphic stdlib (`Millipede/Lib/Codec.lean`)
 
@@ -41,7 +48,7 @@ This plan replaces the overlapping `Lib/Wire.lean`, `Lib/Scan.lean`, and raw-ind
 
 ## Staged milestones
 
-1. **Stage 1 (`Meta/` & rename):** Rename `Cursor` → `Reader` across `Meta/`, `Lib/`, `Examples/`, `Tests/`, `scripts/`, and `doc/`; add `r.bytes`/`w.bytes` views, `let mut sub := r.frame n`, and `mp_norm` algebraic list lemmas; test in `Tests/MetaSlice.lean`.
+1. **Stage 1 (`Meta/` & rename):** Rename `Cursor` → `Reader` across `Meta/`, `Lib/`, `Examples/`, `Tests/`, `scripts/`, and `doc/`; add `r.bytes`/`w.bytes` views, `let mut sub := r.takePrefix n`, and `mp_norm` algebraic list lemmas; test in `Tests/MetaSlice.lean`.
 2. **Stage 2 (`Lib/Parser.lean` & `Lib/Codec.lean`):** Build the pure combinator algebra and unified `{ℓ : Secrecy}`-polymorphic `Reader`/`Writer`/`Sticky` stdlib with `Tests/LibCodec.lean`.
 3. **Stage 3 (`Examples/Ssh/`):** Aggressively migrate `Ssh/{Transport,Sftp,KexAuth}.lean` onto `Lib/Parser.lean` + `Lib/Codec.lean`, and build clean `Ssh/{Base64,Channel,Keys}.lean` (retiring `archive/p3-10-keys-v1`).
 4. **Stage 4 (repo-wide cleanup):** Migrate remaining callers (`Kv`, `Lz4`, `Net`, `Wg`, `Servers`, `Gzip`) off `Lib/Wire.lean`, `Lib/Scan.lean`, and raw-index parsing; delete `Lib/Wire.lean` and `Lib/Scan.lean`; update `doc/REFERENCE.md` and `doc/status.md`.
