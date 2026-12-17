@@ -76,7 +76,9 @@ function of the call's number with the argument words after the number. -/
 def callService (table : List (Nat × String)) : Lin.Instr Nat → Except String (Lin.Instr Nat)
   | .syscall (.imm number :: args) dst =>
     match table.lookup number with
-    | some symbol => pure (.call symbol args [dst])
+    | some symbol =>
+      if linuxSyscallArity number = some args.length then pure (.call symbol args [dst])
+      else throw s!"system call {number} with {args.length} arguments"
     | none => throw s!"the system does not offer system call {number}"
   | .syscall _ _ => throw "a system call whose number is not a constant"
   | instr => pure instr

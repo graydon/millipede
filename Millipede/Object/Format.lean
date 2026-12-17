@@ -37,6 +37,9 @@ structure ObjectFormat where
   Faithful : Obj.Object → Prop
   /-- the image that linking objects in order gives, or a message saying why they do not link -/
   link : List Obj.Object → Linker.LinkOptions → Except String Obj.Image
+  /-- the objects and options the linker resolves symbol addresses against -/
+  resolveInputs : List Obj.Object → Linker.LinkOptions → List Obj.Object × Linker.LinkOptions :=
+    fun objects opts => (objects, opts)
   /-- the bytes of an executable file for an image -/
   writeExecutable : Obj.Image → List UInt8
   /-- the state the operating system starts an executable in, or a message saying why it

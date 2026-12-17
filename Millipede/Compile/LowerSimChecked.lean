@@ -107,15 +107,11 @@ theorem compute_add (ready : ComputeReady width fst a b x y r ty)
       Computed width r (r + 1) fst fst' res ty := by
   obtain ⟨ha, hb, aBelow, -, hx, hy, size⟩ := ready
   have ⟨hx64, hy64⟩ : x < 2 ^ 64 ∧ y < 2 ^ 64 := by omega
-  obtain ⟨exact, cases, sum, -, -⟩ := checked_apply h hx
-  obtain rfl := sum rfl
+  obtain ⟨exact, cases, sum, -, -⟩ := checked_apply h hx; obtain rfl := sum rfl
   split <;> refine ⟨_, Reaches.seqs_cons (Reaches.bin _ _ _ _ _) (Reaches.bin _ _ _ _ _),
     ⟨fun j lt => by simp (disch := omega) [ite_eq_right], rfl, ⟨rfl, rfl, rfl⟩, ?_⟩⟩ <;>
-    simp (disch := omega) [Operand.eval_set_above aBelow, ha, hb, Flat.BinOp.eval,
-      Nat.mod_eq_of_lt hx64, Nat.mod_eq_of_lt hy64] <;>
-    rcases cases with ⟨lt, rfl⟩ | ⟨ge, rfl⟩
-  all_goals first
-    | exact .inl ⟨x + y, rfl, lt, by omega, BitVec.ofNat_add_ofNat _ _⟩ | exact .inr ⟨rfl, by omega⟩
+    simp (disch := omega) [Operand.eval_set_above aBelow, ha, hb, Flat.BinOp.eval, Nat.mod_eq_of_lt hx64, Nat.mod_eq_of_lt hy64] <;>
+    rcases cases with ⟨lt, rfl⟩ | ⟨ge, rfl⟩ <;> first | exact .inl ⟨x + y, rfl, lt, by omega, BitVec.ofNat_add_ofNat _ _⟩ | exact .inr ⟨rfl, by omega⟩
 
 /-- The code of a checked subtraction leaves the difference and whether it does not fit. -/
 theorem compute_sub (ready : ComputeReady width fst a b x y r ty)
@@ -150,36 +146,25 @@ theorem compute_mul (ready : ComputeReady width fst a b x y r ty)
   split
   · refine ⟨_, Reaches.seqs_cons (Reaches.bin _ _ _ _ _) (Reaches.seqs_cons (Reaches.bin _ _ _ _ _)
       (Reaches.seqs_cons (Reaches.bin _ _ _ _ _) (Reaches.seqs_cons (Reaches.bin _ _ _ _ _)
-        (Reaches.bin _ _ _ _ _)))), ⟨fun j lt => by simp (disch := omega) [ite_eq_right], rfl,
-        ⟨rfl, rfl, rfl⟩, ?_⟩⟩
-    simp (disch := omega) [Operand.eval_set_above aBelow, Operand.eval_set_above bBelow, ha, hb,
-      Flat.BinOp.eval, BitVec.ofNat_mul_ofNat]
+        (Reaches.bin _ _ _ _ _)))), ⟨fun j lt => by simp (disch := omega) [ite_eq_right], rfl, ⟨rfl, rfl, rfl⟩, ?_⟩⟩
+    simp (disch := omega) [Operand.eval_set_above aBelow, Operand.eval_set_above bBelow, ha, hb, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat]
     by_cases zero : x = 0
     · subst zero; simp only [Nat.zero_mul] at *
       rcases cases with ⟨lt, rfl⟩ | ⟨ge, -⟩ <;> first | exact .inl ⟨0, rfl, lt, by simp, rfl⟩ | omega
-    have small : x * y % 2 ^ 64 / x < 2 ^ 64 :=
-      Nat.lt_of_le_of_lt (Nat.div_le_self _ x) (Nat.mod_lt _ (by decide))
-    have q : BitVec.ofNat 64 (x * y) / BitVec.ofNat 64 x = BitVec.ofNat 64 (x * y % 2 ^ 64 / x) := by
-      apply BitVec.eq_of_toNat_eq; simp [Nat.mod_eq_of_lt hx64, Nat.mod_eq_of_lt small]
-    simp only [mt (ofNat_eq_iff x 0 hx64 (by decide)).1 zero, ↓reduceIte, q,
-      ofNat_eq_iff _ _ small hy64]
+    have small : x * y % 2 ^ 64 / x < 2 ^ 64 := Nat.lt_of_le_of_lt (Nat.div_le_self _ x) (Nat.mod_lt _ (by decide))
+    have q : BitVec.ofNat 64 (x * y) / BitVec.ofNat 64 x = BitVec.ofNat 64 (x * y % 2 ^ 64 / x) :=
+      BitVec.eq_of_toNat_eq (by simp [Nat.mod_eq_of_lt hx64, Nat.mod_eq_of_lt small])
+    simp only [mt (ofNat_eq_iff x 0 hx64 (by decide)).1 zero, ↓reduceIte, q, ofNat_eq_iff _ _ small hy64]
     rcases cases with ⟨lt, rfl⟩ | ⟨ge, rfl⟩
-    · rw [Nat.mod_eq_of_lt (by omega), Nat.mul_div_cancel_left _ (Nat.pos_of_ne_zero zero)]
-      exact .inl ⟨x * y, rfl, lt, by simp, rfl⟩
+    · rw [Nat.mod_eq_of_lt (by omega), Nat.mul_div_cancel_left _ (Nat.pos_of_ne_zero zero)]; exact .inl ⟨x * y, rfl, lt, by simp, rfl⟩
     · have le := Nat.div_mul_le_self (x * y % 2 ^ 64) x
-      have ne : x * y % 2 ^ 64 / x ≠ y := fun eq => by
-        have := Nat.mod_lt (x * y) (show 0 < 2 ^ 64 by decide)
-        rw [eq, Nat.mul_comm y x] at le; omega
-      exact .inr ⟨rfl, by simp [ne]⟩
+      exact .inr ⟨rfl, by simp [show x * y % 2 ^ 64 / x ≠ y from fun eq => by have := Nat.mod_lt (x * y) (show 0 < 2 ^ 64 by decide); rw [eq, Nat.mul_comm y x] at le; omega]⟩
   · have := Nat.mul_le_mul (show x ≤ 255 by omega) (show y ≤ 255 by omega)
     refine ⟨_, Reaches.seqs_cons (Reaches.bin _ _ _ _ _) (Reaches.bin _ _ _ _ _),
       ⟨fun j lt => by simp (disch := omega) [ite_eq_right], rfl, ⟨rfl, rfl, rfl⟩, ?_⟩⟩
     simp (disch := omega) [ha, hb, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat,
-      Nat.mod_eq_of_lt (show x * y < 2 ^ 64 by omega),
-      Nat.mod_eq_of_lt (show ty.size width - 1 < 2 ^ 64 by omega)]
-    rcases cases with ⟨lt, rfl⟩ | ⟨ge, rfl⟩
-    · exact .inl ⟨x * y, rfl, lt, by omega, rfl⟩
-    · exact .inr ⟨rfl, by omega⟩
+      Nat.mod_eq_of_lt (show x * y < 2 ^ 64 by omega), Nat.mod_eq_of_lt (show ty.size width - 1 < 2 ^ 64 by omega)]
+    rcases cases with ⟨lt, rfl⟩ | ⟨ge, rfl⟩ <;> first | exact .inl ⟨x * y, rfl, lt, by omega, rfl⟩ | exact .inr ⟨rfl, by omega⟩
 
 /-- A `Result` of a scalar takes sixteen bytes on a 64-bit target. -/
 theorem result_size {valid : 64 = 32 ∨ 64 = 64} (ty : Scalar) :
@@ -233,36 +218,25 @@ theorem checked_tail {valid : 64 = 32 ∨ 64 = 64} {homeOf : Path → Option Pat
         (effectiveAddr_ofNat (base := base) (by omega) (by simp [fr, hbase]))
         (by simpa [Memory.writable, rg, Nat.add_assoc] using
           writable_within writable (start := k) (len := acc.bytes) le)
-  have z := Reaches.seqs_cons (ss := [_]) (store fst .w8 0 (.imm 0) rfl rfl (by decide))
-    (store _ .w8 8 (.imm 0) rfl rfl (by decide))
+  have z := Reaches.seqs_cons (ss := [_]) (store fst .w8 0 (.imm 0) rfl rfl (by decide)) (store _ .w8 8 (.imm 0) rfl rfl (by decide))
   have app := writeBytes_append fst.mem (base + off) (Memory.natBytes 0 8) (Memory.natBytes 0 8)
   simp only [Memory.natBytes_length] at app
-  simp only [Operand.eval_imm, BitVec.toNat_ofNat, Nat.zero_mod, Flat.Width.bytes, Nat.add_zero,
-    Memory.writeNat, app] at z
+  simp only [Operand.eval_imm, BitVec.toNat_ofNat, Nat.zero_mod, Flat.Width.bytes, Nat.add_zero, Memory.writeNat, app] at z
   have pay := result_payload (valid := valid) ty
-  have size : (Layout.enumShape ⟨64, valid⟩ (TyList.shapes ⟨64, valid⟩
-      (.cons (.scalar ty) (.cons .unit .nil)))).size = 16 := result_size ty
+  have size : (Layout.enumShape ⟨64, valid⟩ (TyList.shapes ⟨64, valid⟩ (.cons (.scalar ty) (.cons .unit .nil)))).size = 16 := result_size ty
   have zero8 : Memory.natBytes 0 8 = Layout.zeros 8 := by decide
   rcases result with ⟨n, rfl, nlt, badZ, rW⟩ | ⟨rfl, badNe⟩
-  · -- `ok`: the tag 0, then the word's bytes at offset 8
-    have nSmall : n < 2 ^ 64 := Nat.lt_of_lt_of_le nlt (Scalar.size_le_64 rfl ty)
-    refine ⟨Memory.natBytes 0 8 ++ Memory.natBytes n (ty.bytes ⟨64, valid⟩) ++
-      Layout.zeros (8 - ty.bytes ⟨64, valid⟩),
-      by simp [Ty.encodeIn, Ty.encode, nlt, Width.bytes, TyList.encodeAtIn, Layout.enumBytes, pay,
-        size, Memory.natBytes_length, Layout.zeros], ?_⟩
-    have t := Reaches.seqs_cons (ss := [_]) z (Reaches.ite_false (cond := .slot bad)
-      (a := .store .w8 (.slot addr) off (.imm 1)) (by simpa using badZ)
-      (Reaches.seqs_cons (ss := [_]) (store _ .w8 0 (.imm 0) rfl rfl (by decide))
-        (store _ acc 8 (.slot r) rfl rfl (by rw [accBytes]; rcases word with h | h <;> omega))))
+  · have nSmall : n < 2 ^ 64 := Nat.lt_of_lt_of_le nlt (Scalar.size_le_64 rfl ty)
+    refine ⟨Memory.natBytes 0 8 ++ Memory.natBytes n (ty.bytes ⟨64, valid⟩) ++ Layout.zeros (8 - ty.bytes ⟨64, valid⟩),
+      by simp [Ty.encodeIn, Ty.encode, nlt, Width.bytes, TyList.encodeAtIn, Layout.enumBytes, pay, size, Memory.natBytes_length, Layout.zeros], ?_⟩
+    have t := Reaches.seqs_cons (ss := [_]) z (Reaches.ite_false (cond := .slot bad) (a := .store .w8 (.slot addr) off (.imm 1)) (by simpa using badZ)
+      (Reaches.seqs_cons (ss := [_]) (store _ .w8 0 (.imm 0) rfl rfl (by decide)) (store _ acc 8 (.slot r) rfl rfl (by rw [accBytes]; rcases word with h | h <;> omega))))
     rw [accBytes] at t
-    simp only [Operand.eval_imm, Operand.eval_slot, rW, BitVec.toNat_ofNat, Nat.zero_mod,
-      Nat.mod_eq_of_lt nSmall, Flat.Width.bytes, Memory.writeNat] at t
+    simp only [Operand.eval_imm, Operand.eval_slot, rW, BitVec.toNat_ofNat, Nat.zero_mod, Nat.mod_eq_of_lt nSmall, Flat.Width.bytes, Memory.writeNat] at t
     rw [writeBytes_inside _ _ 0 _ _ (by simp), writeBytes_inside _ _ 8 _ _ (by simp; omega)] at t
     rcases word with h | h <;> simp only [h] at t ⊢ <;> simpa [zero8, Layout.zeros, List.drop_append] using t
-  · -- `err`: the tag 1
-    refine ⟨Memory.natBytes 1 8 ++ Memory.natBytes 0 8,
-      by simp [Ty.encodeIn, TyList.encodeAtIn, Layout.enumBytes, pay, size, Width.bytes,
-        Memory.natBytes, Layout.zeros, List.map_const'], ?_⟩
+  · refine ⟨Memory.natBytes 1 8 ++ Memory.natBytes 0 8,
+      by simp [Ty.encodeIn, TyList.encodeAtIn, Layout.enumBytes, pay, size, Width.bytes, Memory.natBytes, Layout.zeros, List.map_const'], ?_⟩
     have t := Reaches.seqs_cons (ss := [_]) z (Reaches.ite_true (cond := .slot bad)
       (b := seqs [.store .w8 (.slot addr) off (.imm 0), .store acc (.slot addr) (off + 8) (.slot r)])
       (by simpa using badNe) (store _ .w8 0 (.imm 1) rfl rfl (by decide)))

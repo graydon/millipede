@@ -28,4 +28,5 @@ public import Millipede.Link.CHeadline
 public import Millipede.Target.X64.CHeadline
 public import Millipede.Target.A64.CHeadline
 public import Millipede.Target.RV64.CHeadline
+public import Millipede.Target.A64.MacosProofs
 public import Millipede.Link.Events

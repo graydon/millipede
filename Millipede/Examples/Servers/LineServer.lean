@@ -19,8 +19,9 @@ step's events from the root's phase before to its phase after, assuming the cont
 follow from the two contracts by the monitor's lemmas.
 
 `lineServer_conforms` carries the invariant to the machine: under the headline theorem's
-conclusion, the source's obligations, and an oracle that meets the contracts of the externs, the
-protocol accepts every prefix of the trace of the compiled program.
+conclusion and an oracle that meets the contracts of the externs (discharging `SourceObligations`
+via `lineServer.sourceObligations_of`), the protocol accepts every prefix of the trace of the
+compiled program.
 -/
 
 set_option experimental.vcgen true
@@ -120,23 +121,21 @@ public theorem lineServer_traceObligations : lineServer.TraceObligations where
   enables _ _ _ := trivial
 
 open Link Sim in
-/-- Where the headline theorem holds of the program, its sources meet their obligations, the
-contracts of its reactor are those of `lineInit` and `lineStep`, and the oracle meets the contract
-of `readByte`, the protocol accepts every prefix of the compiled program's trace. -/
-public theorem lineServer_conforms {toolchain : Toolchain} {meaning : Oracle → Core.Env}
-    {specs : ProgramSpecs} {oracle : Oracle} {sourceStart : Reactor.State} {machine : Semantics}
-    {start : machine.State} {stackPointer : machine.State → Nat} {stackTop : Nat}
-    {stackBound stepBound : Option Nat}
-    (holds : Headline.Holds (Reactor.semantics toolchain.exits (meaning oracle) lineServer)
+/-- Where the headline theorem holds of `lineServer`'s assembled source environment and the oracle
+meets the contract of `readByte`, the protocol accepts every prefix of the compiled program's
+trace. -/
+public theorem lineServer_conforms {toolchain : Toolchain} {oracle : Oracle}
+    {sourceStart : Reactor.State} {machine : Semantics} {start : machine.State}
+    {stackPointer : machine.State → Nat} {stackTop : Nat} {stackBound stepBound : Option Nat}
+    (holds : Headline.Holds
+      (Reactor.semantics toolchain.exits (lineServer.meaning toolchain.width oracle) lineServer)
       machine sourceStart start stackPointer stackTop stackBound stepBound)
-    (obligations : SourceObligations toolchain meaning lineServer specs)
-    (contracts : specs.contracts lineServer.init = lineInit.coreSpec.contract ∧
-      specs.contracts lineServer.step = lineStep.coreSpec.contract)
     (meets : OracleMeets oracle lineServer.Assumed)
     (starts : Reactor.start toolchain.width lineServer = some sourceStart) :
     ∀ trace, machine.PrefixTraces start trace → protocol.Accepts trace :=
-  holds.prefixTraces_of_invariant obligations
-    (TraceObligations.ofReactor lineServer_traceObligations (protocol.gives phaseOf) contracts)
+  holds.prefixTraces_of_invariant lineServer.sourceObligations_of
+    (TraceObligations.ofReactor lineServer_traceObligations (protocol.gives phaseOf)
+      lineServer.contracts_eq)
     meets starts
 
 end Millipede.Examples.Line
