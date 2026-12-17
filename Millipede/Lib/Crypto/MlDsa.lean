@@ -1645,8 +1645,7 @@ private theorem modPowAux_eq : ∀ f b e m acc, e < 2 ^ f → 1 < m → acc < m 
             _ = ((acc * b % m) * ((b ^ 2) ^ (e / 2) % m)) % m := by rw [Nat.mod_mod, hsq]
             _ = (acc * b * (b ^ 2) ^ (e / 2)) % m := by rw [← Nat.mul_mod]
             _ = (acc * (b ^ (2 * (e / 2)) * b)) % m := by
-              rw [← Nat.pow_mul]
-              ac_rfl
+              rw [← Nat.pow_mul, Nat.mul_assoc, Nat.mul_comm b]
             _ = (acc * b ^ e) % m := by rw [← Nat.pow_succ, show (2 * (e / 2)).succ = e by omega]
         · simp only [hod, ↓reduceIte]
           have hev : e = 2 * (e / 2) := by omega

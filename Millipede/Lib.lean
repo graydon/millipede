@@ -22,3 +22,5 @@ public import Millipede.Lib.Crypto.MlKemNtt
 public import Millipede.Lib.Crypto.MlKem
 public import Millipede.Lib.Crypto.Field25519
 public import Millipede.Lib.Crypto.Ed25519
+public import Millipede.Lib.Crypto.Aes
+public import Millipede.Lib.Crypto.MlDsa
