@@ -13,7 +13,7 @@ OpenSSH `ssh-ed25519` blobs, and RFC 4252 user authentication with constant-time
 
 set_option experimental.vcgen true
 
-namespace Millipede.Lib.Ssh.KexAuth
+namespace Millipede.Examples.Ssh.KexAuth
 
 open Millipede Millipede.Lib
 
@@ -1379,6 +1379,6 @@ mp prove stepUserAuth by
   all_goals try trivial
   all_goals try omega
 
-end Millipede.Lib.Ssh.KexAuth
+end Millipede.Examples.Ssh.KexAuth
 
 mp unit

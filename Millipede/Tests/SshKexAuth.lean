@@ -1,11 +1,11 @@
 module
 
-public import Millipede.Lib.Ssh.KexAuth
+public import Millipede.Examples.Ssh.KexAuth
 
 /-!
 # Tests of SSH key exchange and user authentication
 
-Unit and protocol tests for `Millipede.Lib.Ssh.KexAuth`: RFC 4253 / `mlkem768x25519-sha256`
+Unit and protocol tests for `Millipede.Examples.Ssh.KexAuth`: RFC 4253 / `mlkem768x25519-sha256`
 `KEXINIT` parsing and negotiation, exchange hash `H` transcript framing, OpenSSH `ssh-ed25519`
 public key and signature blob round trips, KDF expansion, RFC 4252 user-authentication request
 decoding and bounded retry state transitions, and constant-time secrecy enforcement.
@@ -15,7 +15,7 @@ set_option experimental.vcgen true
 
 namespace Millipede.Tests.SshKexAuth
 
-open Millipede Millipede.Lib Millipede.Lib.Ssh.KexAuth
+open Millipede Millipede.Lib Millipede.Examples.Ssh.KexAuth
 
 /-! ## Helper builders for pure wire vectors -/
 
