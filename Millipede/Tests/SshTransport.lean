@@ -1,12 +1,12 @@
 module
 
-public import Millipede.Lib.Ssh.Transport
+public import Millipede.Examples.Ssh.Transport
 
 /-!
 # Tests for the RFC 4253 SSH transport layer
 
 Checks the pure specifications, state-machine safety, and axiom hygiene of
-`Millipede.Lib.Ssh.Transport`:
+`Millipede.Examples.Ssh.Transport`:
 1. `uint32` and `string` wire encoding/decoding round-trips and bounds rejections.
 2. RFC 4253 version banner formatting, parsing, length caps, and character-set rejections.
 3. Binary packet 8-byte block padding alignment, wire round-trips, and malformed packet checks.

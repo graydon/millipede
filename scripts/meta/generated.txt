@@ -8312,6 +8312,490 @@ Millipede.Examples.Ssh.Sftp.takeU64BE.specs : Millipede.Core.Specs #911164330232
 _private.Millipede.Examples.Ssh.Sftp.0.Millipede.Examples.Ssh.Sftp.takeU64BE.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Sftp.0.Millipede.Examples.Ssh.Sftp.takeU64BE.core_body✝ #7718477830572614139
 _private.Millipede.Examples.Ssh.Sftp.0.Millipede.Examples.Ssh.Sftp.takeU64BE.core_body._@.Millipede.Examples.Ssh.Sftp._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <15383 characters> #13365047379385672717
 _private.Millipede.Examples.Ssh.Sftp.0.Millipede.Examples.Ssh.Sftp.takeU64BE_body._@.Millipede.Examples.Ssh.Sftp._hyg.1 : (c_data : Millipede.Slice UInt8) →   (c : Millipede.Window 0 c_data.len) → Bool → Option (Prod UInt64 (Prod (Millipede.Window c.lo c.hi) Bool)) #4100753925495535222 := <2554 characters> #961977650787489008
+## Millipede.Examples.Ssh.Transport Millipede.Lib.Ssh.ctEq
+Millipede.Lib.Ssh.ctEq : Millipede.Slice UInt8 → Millipede.Slice UInt8 → Option Bool #17594683452374409897 := fun expected received => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.ctEq_body✝ expected received #3543642356805824658
+Millipede.Lib.Ssh.ctEq.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <536 characters> #13769278487778828954
+Millipede.Lib.Ssh.ctEq.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.ctEq.core width     Millipede.Lib.Ssh.ctEq.specs Millipede.Lib.Ssh.ctEq.coreSpec #10826101546974735870
+Millipede.Lib.Ssh.ctEq.CostLe : Prop #16206377925492777055 := <329 characters> #15497563349972665541
+Millipede.Lib.Ssh.ctEq.DenoteEq : Prop #16206377925492777055 := <383 characters> #8613197476554184232
+Millipede.Lib.Ssh.ctEq.Post : Millipede.Slice UInt8 → Millipede.Slice UInt8 → Bool → Prop #8743614314813421222 := fun expected received result => Iff (Eq result Bool.true) (Eq expected.toList received.toList) #15008825285741719456
+Millipede.Lib.Ssh.ctEq.Pre : Millipede.Slice UInt8 → Millipede.Slice UInt8 → Prop #13926730161587207964 := fun expected received => And (instLENat.le expected.len 64) (instLENat.le received.len 64) #1756715875712323135
+Millipede.Lib.Ssh.ctEq.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.ctEq.core width     Millipede.Lib.Ssh.ctEq.specs Millipede.Lib.Ssh.ctEq.coreSpec #7416633791924292245
+Millipede.Lib.Ssh.ctEq.contract : Millipede.Lib.Ssh.ctEq.Contract #10440096180523329965
+Millipede.Lib.Ssh.ctEq.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1540 characters> #1881952342815455220
+Millipede.Lib.Ssh.ctEq.cost : Nat #17138770655250818868 := 32768 #190895376045459193
+Millipede.Lib.Ssh.ctEq.cost_le : Millipede.Lib.Ssh.ctEq.CostLe #2734390388893229270
+Millipede.Lib.Ssh.ctEq.denote_eq : Millipede.Lib.Ssh.ctEq.DenoteEq #8608070323601480400
+Millipede.Lib.Ssh.ctEq.pre_of_isSome : (expected received : Millipede.Slice UInt8) →   Eq (Option.isSome (Millipede.Lib.Ssh.ctEq expected received)) Bool.true → Millipede.Lib.Ssh.ctEq.Pre expected received #7707535577568116700
+Millipede.Lib.Ssh.ctEq.safe : Millipede.Lib.Ssh.ctEq.SafeGoal #5838174244269816766
+Millipede.Lib.Ssh.ctEq.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.slice Bool.false (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8))       (List.cons (Millipede.Core.Ty.slice Bool.false (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8)) List.nil),   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.bool } #16011727638202338419
+Millipede.Lib.Ssh.ctEq.spec : ∀ (expected received : Millipede.Slice UInt8),   Std.WP.Triple (Millipede.Lib.Ssh.ctEq expected received) (Millipede.Lib.Ssh.ctEq.Pre expected received)     (fun __mp_r => Millipede.Lib.Ssh.ctEq.Post expected received __mp_r) Lean.Order.bot #12755152506453234392
+Millipede.Lib.Ssh.ctEq.specs : Millipede.Core.Specs #91116433023271488 := fun sym => ite (Eq sym "Millipede.Lib.Ssh.ctEqMask") (Option.some Millipede.Lib.Ssh.ctEqMask.coreSpec) Option.none #14166530408944786534
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.ctEq.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.ctEq.core_body✝ #8906538341108143589
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.ctEq.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1960 characters> #13457127225043033571
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.ctEq_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Slice UInt8 → Millipede.Slice UInt8 → Option Bool #17594683452374409897 := <520 characters> #15786995048369069913
+## Millipede.Examples.Ssh.Transport Millipede.Lib.Ssh.ctEqMask
+Millipede.Lib.Ssh.ctEqMask : Millipede.Slice UInt8 → Millipede.Slice UInt8 → Option UInt64 #7854022164113923743 := fun a b => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.ctEqMask_body✝ a b #4366863491621656742
+Millipede.Lib.Ssh.ctEqMask.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <468 characters> #4068353878268303388
+Millipede.Lib.Ssh.ctEqMask.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.ctEqMask.core width     Millipede.Lib.Ssh.ctEqMask.specs Millipede.Lib.Ssh.ctEqMask.coreSpec #7687136318843646432
+Millipede.Lib.Ssh.ctEqMask.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.ctEqMask.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.Lib.Ssh.ctEqMask.cost #10784666733556690268
+Millipede.Lib.Ssh.ctEqMask.DenoteEq : Prop #16206377925492777055 := <308 characters> #8969937341176182419
+Millipede.Lib.Ssh.ctEqMask.Post : Millipede.Slice UInt8 → Millipede.Slice UInt8 → UInt64 → Prop #14638306069815093054 := fun a b result => Eq result.toNat (ite (Eq a.toList b.toList) (instHSub.hSub (instHPow.hPow 2 64) 1) 0) #12495267961282893817
+Millipede.Lib.Ssh.ctEqMask.Pre : Millipede.Slice UInt8 → Millipede.Slice UInt8 → Prop #13926730161587207964 := fun a b => And (instLENat.le a.len 64) (instLENat.le b.len 64) #1756715875712323135
+Millipede.Lib.Ssh.ctEqMask.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.ctEqMask.core width     Millipede.Lib.Ssh.ctEqMask.specs Millipede.Lib.Ssh.ctEqMask.coreSpec #3358547140705555194
+Millipede.Lib.Ssh.ctEqMask.contract : Millipede.Lib.Ssh.ctEqMask.Contract #7849284226114812085
+Millipede.Lib.Ssh.ctEqMask.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1380 characters> #42188882993736664
+Millipede.Lib.Ssh.ctEqMask.cost : Nat #17138770655250818868 := 16384 #9362037590204575833
+Millipede.Lib.Ssh.ctEqMask.cost_le : Millipede.Lib.Ssh.ctEqMask.CostLe #16686798236026133554
+Millipede.Lib.Ssh.ctEqMask.denote_eq : Millipede.Lib.Ssh.ctEqMask.DenoteEq #7873375939261617498
+Millipede.Lib.Ssh.ctEqMask.pre_of_isSome : (a b : Millipede.Slice UInt8) →   Eq (Option.isSome (Millipede.Lib.Ssh.ctEqMask a b)) Bool.true → Millipede.Lib.Ssh.ctEqMask.Pre a b #13363850149025204892
+Millipede.Lib.Ssh.ctEqMask.safe : Millipede.Lib.Ssh.ctEqMask.SafeGoal #10961653463007898462
+Millipede.Lib.Ssh.ctEqMask.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.slice Bool.false (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8))       (List.cons (Millipede.Core.Ty.slice Bool.false (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8)) List.nil),   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #535435071882451706
+Millipede.Lib.Ssh.ctEqMask.spec : ∀ (a b : Millipede.Slice UInt8),   Std.WP.Triple (Millipede.Lib.Ssh.ctEqMask a b) (Millipede.Lib.Ssh.ctEqMask.Pre a b)     (fun __mp_r => Millipede.Lib.Ssh.ctEqMask.Post a b __mp_r) Lean.Order.bot #7050555277598999257
+Millipede.Lib.Ssh.ctEqMask.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.ctEqMask.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.ctEqMask.core_body✝ #2694478767551140556
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.ctEqMask.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <4810 characters> #11185992053096007485
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.ctEqMask_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Slice UInt8 → Millipede.Slice UInt8 → Option UInt64 #7854022164113923743 := <1754 characters> #12140779463586000874
+## Millipede.Examples.Ssh.Transport Millipede.Lib.Ssh.decodePacket
+Millipede.Lib.Ssh.decodePacket : Millipede.Slice UInt8 →   (payloadOut : Millipede.Slice UInt8) → Option (Prod (Millipede.Result Unit Nat) (Millipede.Arr UInt8 payloadOut.len)) #10165220209757111073 := fun wire payloadOut => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.decodePacket_body✝ wire payloadOut #4972861562117198341
+Millipede.Lib.Ssh.decodePacket.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <627 characters> #15887453763806313002
+Millipede.Lib.Ssh.decodePacket.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.decodePacket.core width     Millipede.Lib.Ssh.decodePacket.specs Millipede.Lib.Ssh.decodePacket.coreSpec #18115578760642007502
+Millipede.Lib.Ssh.decodePacket.CostLe : Prop #16206377925492777055 := <511 characters> #13810959111059252902
+Millipede.Lib.Ssh.decodePacket.DenoteEq : Prop #16206377925492777055 := <576 characters> #3372099444369171775
+Millipede.Lib.Ssh.decodePacket.Post : Millipede.Slice UInt8 →   (payloadOut : Millipede.Slice UInt8) → Millipede.Result Unit Nat → Millipede.Arr UInt8 payloadOut.len → Prop #4001353587306842700 := <905 characters> #398406637825911284
+Millipede.Lib.Ssh.decodePacket.Pre : Millipede.Slice UInt8 → Millipede.Slice UInt8 → Prop #13926730161587207964 := fun wire payloadOut => True #13262546192078441031
+Millipede.Lib.Ssh.decodePacket.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.decodePacket.core width     Millipede.Lib.Ssh.decodePacket.specs Millipede.Lib.Ssh.decodePacket.coreSpec #8621967334779526922
+Millipede.Lib.Ssh.decodePacket.contract : Millipede.Lib.Ssh.decodePacket.Contract #13610475267810818524
+Millipede.Lib.Ssh.decodePacket.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1800 characters> #15522983035814864403
+Millipede.Lib.Ssh.decodePacket.cost : Nat #17138770655250818868 := 16777216 #4453931391360754678
+Millipede.Lib.Ssh.decodePacket.cost_le : Millipede.Lib.Ssh.decodePacket.CostLe #18443133956068808031
+Millipede.Lib.Ssh.decodePacket.denote_eq : Millipede.Lib.Ssh.decodePacket.DenoteEq #2339762888086786828
+Millipede.Lib.Ssh.decodePacket.pre_of_isSome : (wire payloadOut : Millipede.Slice UInt8) →   Eq (Option.isSome (Millipede.Lib.Ssh.decodePacket wire payloadOut)) Bool.true →     Millipede.Lib.Ssh.decodePacket.Pre wire payloadOut #9537410470201120478
+Millipede.Lib.Ssh.decodePacket.safe : Millipede.Lib.Ssh.decodePacket.SafeGoal #5496768952202079512
+Millipede.Lib.Ssh.decodePacket.sig : Millipede.Core.Sig #2713158258867833678 := <465 characters> #12481299164384755542
+Millipede.Lib.Ssh.decodePacket.spec : ∀ (wire payloadOut : Millipede.Slice UInt8),   Std.WP.Triple (Millipede.Lib.Ssh.decodePacket wire payloadOut) (Millipede.Lib.Ssh.decodePacket.Pre wire payloadOut)     (fun __mp_r => Millipede.Lib.Ssh.decodePacket.Post wire payloadOut __mp_r.fst __mp_r.snd) Lean.Order.bot #508758410903895265
+Millipede.Lib.Ssh.decodePacket.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "Millipede.Lib.BE4.get") (Option.some Millipede.Lib.BE4.get.coreSpec)     (ite (Eq sym "_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes")       (Option.some _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.coreSpec) Option.none) #13244335379675822731
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.decodePacket.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.decodePacket.core_body✝ #11414665069762756925
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.decodePacket.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <20907 characters> #12093817519028249905
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.decodePacket_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Slice UInt8 →   (payloadOut : Millipede.Slice UInt8) → Option (Prod (Millipede.Result PUnit Nat) (Millipede.Arr UInt8 payloadOut.len)) #4971093828062336397 := <5771 characters> #2013994687639826585
+## Millipede.Examples.Ssh.Transport Millipede.Lib.Ssh.encodePacket
+Millipede.Lib.Ssh.encodePacket : Millipede.Slice UInt8 →   Millipede.Slice UInt8 →     (out : Millipede.Slice UInt8) → Option (Prod (Millipede.Result Unit Nat) (Millipede.Arr UInt8 out.len)) #17854626048336157357 := fun payload padding out =>   _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.encodePacket_body✝ payload padding out #7885111410801160401
+Millipede.Lib.Ssh.encodePacket.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <701 characters> #12611966896923902315
+Millipede.Lib.Ssh.encodePacket.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.encodePacket.core width     Millipede.Lib.Ssh.encodePacket.specs Millipede.Lib.Ssh.encodePacket.coreSpec #4661732300479661366
+Millipede.Lib.Ssh.encodePacket.CostLe : Prop #16206377925492777055 := <436 characters> #12166520941423521782
+Millipede.Lib.Ssh.encodePacket.DenoteEq : Prop #16206377925492777055 := <499 characters> #9126440668842241712
+Millipede.Lib.Ssh.encodePacket.Post : Millipede.Slice UInt8 →   Millipede.Slice UInt8 → (out : Millipede.Slice UInt8) → Millipede.Result Unit Nat → Millipede.Arr UInt8 out.len → Prop #17750612681853471948 := <994 characters> #16259299290174856051
+Millipede.Lib.Ssh.encodePacket.Pre : Millipede.Slice UInt8 → Millipede.Slice UInt8 → Millipede.Slice UInt8 → Prop #3258219637834643027 := fun payload padding out => True #3502780030857670096
+Millipede.Lib.Ssh.encodePacket.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.encodePacket.core width     Millipede.Lib.Ssh.encodePacket.specs Millipede.Lib.Ssh.encodePacket.coreSpec #15267992941467731369
+Millipede.Lib.Ssh.encodePacket.contract : Millipede.Lib.Ssh.encodePacket.Contract #5605455981589411598
+Millipede.Lib.Ssh.encodePacket.coreSpec : Millipede.Core.Spec #15653003677477802974 := <2137 characters> #4706405793052729699
+Millipede.Lib.Ssh.encodePacket.cost : Nat #17138770655250818868 := 33554432 #11539682448879694163
+Millipede.Lib.Ssh.encodePacket.cost_le : Millipede.Lib.Ssh.encodePacket.CostLe #4329968562130912156
+Millipede.Lib.Ssh.encodePacket.denote_eq : Millipede.Lib.Ssh.encodePacket.DenoteEq #3254307990402375213
+Millipede.Lib.Ssh.encodePacket.pre_of_isSome : (payload padding out : Millipede.Slice UInt8) →   Eq (Option.isSome (Millipede.Lib.Ssh.encodePacket payload padding out)) Bool.true →     Millipede.Lib.Ssh.encodePacket.Pre payload padding out #7476447343816375102
+Millipede.Lib.Ssh.encodePacket.safe : Millipede.Lib.Ssh.encodePacket.SafeGoal #16713749510194844861
+Millipede.Lib.Ssh.encodePacket.sig : Millipede.Core.Sig #2713158258867833678 := <574 characters> #4414006663495549610
+Millipede.Lib.Ssh.encodePacket.spec : ∀ (payload padding out : Millipede.Slice UInt8),   Std.WP.Triple (Millipede.Lib.Ssh.encodePacket payload padding out)     (Millipede.Lib.Ssh.encodePacket.Pre payload padding out)     (fun __mp_r => Millipede.Lib.Ssh.encodePacket.Post payload padding out __mp_r.fst __mp_r.snd) Lean.Order.bot #13343722450498367615
+Millipede.Lib.Ssh.encodePacket.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes")     (Option.some _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.coreSpec) Option.none #11310067820701213996
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.encodePacket.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.encodePacket.core_body✝ #716885820825117284
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.encodePacket.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <23248 characters> #2579720888241786694
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.encodePacket_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Slice UInt8 →   Millipede.Slice UInt8 →     (out : Millipede.Slice UInt8) → Option (Prod (Millipede.Result PUnit Nat) (Millipede.Arr UInt8 out.len)) #1195639279441217782 := <6095 characters> #13534634700074255730
+## Millipede.Examples.Ssh.Transport Millipede.Lib.Ssh.formatBanner
+Millipede.Lib.Ssh.formatBanner : Millipede.Slice UInt8 →   (out : Millipede.Slice UInt8) → Option (Prod (Millipede.Result Unit Nat) (Millipede.Arr UInt8 out.len)) #10165220209757111073 := fun body out => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.formatBanner_body✝ body out #2235954225604603694
+Millipede.Lib.Ssh.formatBanner.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <577 characters> #17833107637745251828
+Millipede.Lib.Ssh.formatBanner.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.formatBanner.core width     Millipede.Lib.Ssh.formatBanner.specs Millipede.Lib.Ssh.formatBanner.coreSpec #14298212397541364899
+Millipede.Lib.Ssh.formatBanner.CostLe : Prop #16206377925492777055 := <581 characters> #17944707856379000211
+Millipede.Lib.Ssh.formatBanner.DenoteEq : Prop #16206377925492777055 := <702 characters> #7123201058268438082
+Millipede.Lib.Ssh.formatBanner.Post : Millipede.Slice UInt8 → (out : Millipede.Slice UInt8) → Millipede.Result Unit Nat → Millipede.Arr UInt8 out.len → Prop #4001353587306842700 := <581 characters> #10802444042963870685
+Millipede.Lib.Ssh.formatBanner.Pre : Millipede.Slice UInt8 → Millipede.Slice UInt8 → Prop #13926730161587207964 := fun body out =>   Exists fun b => And (Millipede.Lib.Ssh.BannerSpec.Wf b) (Eq body.toList (Millipede.Lib.Ssh.bannerBodyBytes b)) #8685440766345976550
+Millipede.Lib.Ssh.formatBanner.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.formatBanner.core width     Millipede.Lib.Ssh.formatBanner.specs Millipede.Lib.Ssh.formatBanner.coreSpec #7972290185168726274
+Millipede.Lib.Ssh.formatBanner.contract : Millipede.Lib.Ssh.formatBanner.Contract #13601193470512938323
+Millipede.Lib.Ssh.formatBanner.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1730 characters> #3373051956097141155
+Millipede.Lib.Ssh.formatBanner.cost : Nat #17138770655250818868 := 16777216 #4453931391360754678
+Millipede.Lib.Ssh.formatBanner.cost_le : Millipede.Lib.Ssh.formatBanner.CostLe #16806368339978020446
+Millipede.Lib.Ssh.formatBanner.denote_eq : Millipede.Lib.Ssh.formatBanner.DenoteEq #7085147493390506137
+Millipede.Lib.Ssh.formatBanner.pre_of_isSome : (body out : Millipede.Slice UInt8) →   Eq (Option.isSome (Millipede.Lib.Ssh.formatBanner body out)) Bool.true → Millipede.Lib.Ssh.formatBanner.Pre body out #6280024539145067620
+Millipede.Lib.Ssh.formatBanner.safe : Millipede.Lib.Ssh.formatBanner.SafeGoal #16885896065026583169
+Millipede.Lib.Ssh.formatBanner.sig : Millipede.Core.Sig #2713158258867833678 := <465 characters> #12481299164384755542
+Millipede.Lib.Ssh.formatBanner.spec : ∀ (body out : Millipede.Slice UInt8),   Std.WP.Triple (Millipede.Lib.Ssh.formatBanner body out) (Millipede.Lib.Ssh.formatBanner.Pre body out)     (fun __mp_r => Millipede.Lib.Ssh.formatBanner.Post body out __mp_r.fst __mp_r.snd) Lean.Order.bot #13443174651746305611
+Millipede.Lib.Ssh.formatBanner.specs : Millipede.Core.Specs #91116433023271488 := <420 characters> #6290577521358422019
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.formatBanner.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.formatBanner.core_body✝ #5513084824185742785
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.formatBanner.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <6887 characters> #15144222722363955761
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.formatBanner_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Slice UInt8 →   (out : Millipede.Slice UInt8) → Option (Prod (Millipede.Result PUnit Nat) (Millipede.Arr UInt8 out.len)) #4971093828062336397 := <2010 characters> #16478705375665594068
+## Millipede.Examples.Ssh.Transport Millipede.Lib.Ssh.getString
+Millipede.Lib.Ssh.getString : (cr_data : Millipede.Slice UInt8) →   (cr : Millipede.Window 0 cr_data.len) →     (out : Millipede.Slice UInt8) →       Option (Prod (Millipede.Result Unit Nat) (Prod (Millipede.Window cr.lo cr.hi) (Millipede.Arr UInt8 out.len))) #1111054392374737834 := fun cr_data cr out => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.getString_body✝ cr_data cr out #15553283734487254186
+Millipede.Lib.Ssh.getString.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <839 characters> #17221944037059179904
+Millipede.Lib.Ssh.getString.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.getString.core width     Millipede.Lib.Ssh.getString.specs Millipede.Lib.Ssh.getString.coreSpec #6976189669859084763
+Millipede.Lib.Ssh.getString.CostLe : Prop #16206377925492777055 := <505 characters> #6708717200691044863
+Millipede.Lib.Ssh.getString.DenoteEq : Prop #16206377925492777055 := <570 characters> #16046844215274978473
+Millipede.Lib.Ssh.getString.Post : (cr_data : Millipede.Slice UInt8) →   (cr : Millipede.Window 0 cr_data.len) →     (out : Millipede.Slice UInt8) →       Millipede.Result Unit Nat → Millipede.Window cr.lo cr.hi → Millipede.Arr UInt8 out.len → Prop #11407705819210740606 := <659 characters> #13751184673519427414
+Millipede.Lib.Ssh.getString.Pre : (cr_data : Millipede.Slice UInt8) → Millipede.Window 0 cr_data.len → Millipede.Slice UInt8 → Prop #7723252694160028358 := fun cr_data cr out => True #18020379543464574748
+Millipede.Lib.Ssh.getString.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.getString.core width     Millipede.Lib.Ssh.getString.specs Millipede.Lib.Ssh.getString.coreSpec #6539643041965055941
+Millipede.Lib.Ssh.getString.contract : Millipede.Lib.Ssh.getString.Contract #11821607012255284122
+Millipede.Lib.Ssh.getString.coreSpec : Millipede.Core.Spec #15653003677477802974 := <2523 characters> #13296942944263985335
+Millipede.Lib.Ssh.getString.cost : Nat #17138770655250818868 := 16777216 #4453931391360754678
+Millipede.Lib.Ssh.getString.cost_le : Millipede.Lib.Ssh.getString.CostLe #14413138493013715109
+Millipede.Lib.Ssh.getString.denote_eq : Millipede.Lib.Ssh.getString.DenoteEq #9444113913773681484
+Millipede.Lib.Ssh.getString.pre_of_isSome : (cr_data : Millipede.Slice UInt8) →   (cr : Millipede.Window 0 cr_data.len) →     (out : Millipede.Slice UInt8) →       Eq (Option.isSome (Millipede.Lib.Ssh.getString cr_data cr out)) Bool.true →         Millipede.Lib.Ssh.getString.Pre cr_data cr out #15627879466401139725
+Millipede.Lib.Ssh.getString.safe : Millipede.Lib.Ssh.getString.SafeGoal #9589538582076763556
+Millipede.Lib.Ssh.getString.sig : Millipede.Core.Sig #2713158258867833678 := <823 characters> #9886824762894478193
+Millipede.Lib.Ssh.getString.spec : <342 characters> #16123613845705122958
+Millipede.Lib.Ssh.getString.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "Millipede.Lib.BE4.get") (Option.some Millipede.Lib.BE4.get.coreSpec)     (ite (Eq sym "_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes")       (Option.some _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.coreSpec) Option.none) #13244335379675822731
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.getString.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.getString.core_body✝ #5745930906739688540
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.getString.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <19799 characters> #17115132980482969019
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.getString_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : (cr_data : Millipede.Slice UInt8) →   (cr : Millipede.Window 0 cr_data.len) →     (out : Millipede.Slice UInt8) →       Option (Prod (Millipede.Result PUnit Nat) (Prod (Millipede.Window cr.lo cr.hi) (Millipede.Arr UInt8 out.len))) #2124539501897991537 := <3946 characters> #11805509671174700653
+## Millipede.Examples.Ssh.Transport Millipede.Lib.Ssh.getU32
+Millipede.Lib.Ssh.getU32 : (cr_data : Millipede.Slice UInt8) →   (cr : Millipede.Window 0 cr_data.len) → Option (Prod (Millipede.Result Unit UInt64) (Millipede.Window cr.lo cr.hi)) #1103509004298087026 := fun cr_data cr => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.getU32_body✝ cr_data cr #10563721683141767173
+Millipede.Lib.Ssh.getU32.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <612 characters> #11486009228608167504
+Millipede.Lib.Ssh.getU32.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.getU32.core width     Millipede.Lib.Ssh.getU32.specs Millipede.Lib.Ssh.getU32.coreSpec #13151851174899471638
+Millipede.Lib.Ssh.getU32.CostLe : Prop #16206377925492777055 := <326 characters> #609594482611830321
+Millipede.Lib.Ssh.getU32.DenoteEq : Prop #16206377925492777055 := <377 characters> #14738890821917842951
+Millipede.Lib.Ssh.getU32.Post : (cr_data : Millipede.Slice UInt8) →   (cr : Millipede.Window 0 cr_data.len) → Millipede.Result Unit UInt64 → Millipede.Window cr.lo cr.hi → Prop #12345550692777355040 := <597 characters> #17503947121554199615
+Millipede.Lib.Ssh.getU32.Pre : (cr_data : Millipede.Slice UInt8) → Millipede.Window 0 cr_data.len → Prop #13347052838794702719 := fun cr_data cr => True #17783698703851380271
+Millipede.Lib.Ssh.getU32.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.getU32.core width     Millipede.Lib.Ssh.getU32.specs Millipede.Lib.Ssh.getU32.coreSpec #18163689753152467371
+Millipede.Lib.Ssh.getU32.contract : Millipede.Lib.Ssh.getU32.Contract #12295782298591841183
+Millipede.Lib.Ssh.getU32.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1796 characters> #13470718004899707964
+Millipede.Lib.Ssh.getU32.cost : Nat #17138770655250818868 := 2048 #9101736557719625815
+Millipede.Lib.Ssh.getU32.cost_le : Millipede.Lib.Ssh.getU32.CostLe #4989892541630368695
+Millipede.Lib.Ssh.getU32.denote_eq : Millipede.Lib.Ssh.getU32.DenoteEq #16068780242171124348
+Millipede.Lib.Ssh.getU32.pre_of_isSome : (cr_data : Millipede.Slice UInt8) →   (cr : Millipede.Window 0 cr_data.len) →     Eq (Option.isSome (Millipede.Lib.Ssh.getU32 cr_data cr)) Bool.true → Millipede.Lib.Ssh.getU32.Pre cr_data cr #6623528294046223358
+Millipede.Lib.Ssh.getU32.safe : Millipede.Lib.Ssh.getU32.SafeGoal #1550810069743044738
+Millipede.Lib.Ssh.getU32.sig : Millipede.Core.Sig #2713158258867833678 := <721 characters> #1692294060023261745
+Millipede.Lib.Ssh.getU32.spec : ∀ (cr_data : Millipede.Slice UInt8) (cr : Millipede.Window 0 cr_data.len),   Std.WP.Triple (Millipede.Lib.Ssh.getU32 cr_data cr) (Millipede.Lib.Ssh.getU32.Pre cr_data cr)     (fun __mp_r => Millipede.Lib.Ssh.getU32.Post cr_data cr __mp_r.fst __mp_r.snd) Lean.Order.bot #8303518528727024500
+Millipede.Lib.Ssh.getU32.specs : Millipede.Core.Specs #91116433023271488 := fun sym => ite (Eq sym "Millipede.Lib.BE4.get") (Option.some Millipede.Lib.BE4.get.coreSpec) Option.none #10197670121336930148
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.getU32.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.getU32.core_body✝ #8916221210927606165
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.getU32.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <10018 characters> #15294683296070059378
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.getU32_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : (cr_data : Millipede.Slice UInt8) →   (cr : Millipede.Window 0 cr_data.len) → Option (Prod (Millipede.Result PUnit UInt64) (Millipede.Window cr.lo cr.hi)) #16794445051061406099 := <1567 characters> #527391661322341032
+## Millipede.Examples.Ssh.Transport Millipede.Lib.Ssh.minPadForLen
+Millipede.Lib.Ssh.minPadForLen : Nat → Option Nat #17265347815596515023 := fun payloadLen => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.minPadForLen_body✝ payloadLen #14338823925464698567
+Millipede.Lib.Ssh.minPadForLen.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <419 characters> #4506663745962053572
+Millipede.Lib.Ssh.minPadForLen.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.minPadForLen.core width     Millipede.Lib.Ssh.minPadForLen.specs Millipede.Lib.Ssh.minPadForLen.coreSpec #17921090052566037001
+Millipede.Lib.Ssh.minPadForLen.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.minPadForLen.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.Lib.Ssh.minPadForLen.cost #5133174372007232922
+Millipede.Lib.Ssh.minPadForLen.DenoteEq : Prop #16206377925492777055 := <316 characters> #16094581386670092565
+Millipede.Lib.Ssh.minPadForLen.Post : Nat → Nat → Prop #14763018185444244763 := fun payloadLen result => Eq result (Millipede.Lib.Ssh.minPadFor payloadLen) #13022837289242913321
+Millipede.Lib.Ssh.minPadForLen.Pre : Nat → Prop #6282781557284117289 := fun payloadLen => And (instLENat.le payloadLen 32768) (instLTNat.lt payloadLen (instHPow.hPow 2 32)) #14222203946804295055
+Millipede.Lib.Ssh.minPadForLen.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.minPadForLen.core width     Millipede.Lib.Ssh.minPadForLen.specs Millipede.Lib.Ssh.minPadForLen.coreSpec #8181156499012779436
+Millipede.Lib.Ssh.minPadForLen.contract : Millipede.Lib.Ssh.minPadForLen.Contract #17925789666036009131
+Millipede.Lib.Ssh.minPadForLen.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1128 characters> #13528173064874086447
+Millipede.Lib.Ssh.minPadForLen.cost : Nat #17138770655250818868 := 128 #9652866694857486872
+Millipede.Lib.Ssh.minPadForLen.cost_le : Millipede.Lib.Ssh.minPadForLen.CostLe #3121944400981449740
+Millipede.Lib.Ssh.minPadForLen.denote_eq : Millipede.Lib.Ssh.minPadForLen.DenoteEq #13213041575617115865
+Millipede.Lib.Ssh.minPadForLen.pre_of_isSome : (payloadLen : Nat) →   Eq (Option.isSome (Millipede.Lib.Ssh.minPadForLen payloadLen)) Bool.true →     Millipede.Lib.Ssh.minPadForLen.Pre payloadLen #17968630001775316793
+Millipede.Lib.Ssh.minPadForLen.safe : Millipede.Lib.Ssh.minPadForLen.SafeGoal #12699019201529707266
+Millipede.Lib.Ssh.minPadForLen.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.usize) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.usize } #9349688060967903913
+Millipede.Lib.Ssh.minPadForLen.spec : ∀ (payloadLen : Nat),   Std.WP.Triple (Millipede.Lib.Ssh.minPadForLen payloadLen) (Millipede.Lib.Ssh.minPadForLen.Pre payloadLen)     (fun __mp_r => Millipede.Lib.Ssh.minPadForLen.Post payloadLen __mp_r) Lean.Order.bot #6291598943303578480
+Millipede.Lib.Ssh.minPadForLen.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.minPadForLen.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.minPadForLen.core_body✝ #8382327738461105536
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.minPadForLen.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <664 characters> #4948912958071411474
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.minPadForLen_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Nat → Option Nat #17265347815596515023 := <355 characters> #8200262851255778875
+## Millipede.Examples.Ssh.Transport Millipede.Lib.Ssh.parseBanner
+Millipede.Lib.Ssh.parseBanner : Millipede.Slice UInt8 →   Millipede.Lib.Ssh.BannerSpan → Option (Prod (Millipede.Result Unit Unit) Millipede.Lib.Ssh.BannerSpan) #13132610358285901940 := fun wire out => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.parseBanner_body✝ wire out #17769289858018978583
+Millipede.Lib.Ssh.parseBanner.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1422 characters> #12995207791583673666
+Millipede.Lib.Ssh.parseBanner.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.parseBanner.core width     Millipede.Lib.Ssh.parseBanner.specs Millipede.Lib.Ssh.parseBanner.coreSpec #6268572626066561802
+Millipede.Lib.Ssh.parseBanner.CostLe : Prop #16206377925492777055 := <864 characters> #17889238621040974485
+Millipede.Lib.Ssh.parseBanner.DenoteEq : Prop #16206377925492777055 := <1090 characters> #13692608750424375244
+Millipede.Lib.Ssh.parseBanner.Post : Millipede.Slice UInt8 → Millipede.Lib.Ssh.BannerSpan → Millipede.Result Unit Unit → Millipede.Lib.Ssh.BannerSpan → Prop #13072895516029376654 := <449 characters> #17541334981743481058
+Millipede.Lib.Ssh.parseBanner.Pre : Millipede.Slice UInt8 → Millipede.Lib.Ssh.BannerSpan → Prop #2210162111467158970 := fun wire out => True #15854466971046030446
+Millipede.Lib.Ssh.parseBanner.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.parseBanner.core width     Millipede.Lib.Ssh.parseBanner.specs Millipede.Lib.Ssh.parseBanner.coreSpec #17253023769535979338
+Millipede.Lib.Ssh.parseBanner.contract : Millipede.Lib.Ssh.parseBanner.Contract #3951233721708027404
+Millipede.Lib.Ssh.parseBanner.coreSpec : Millipede.Core.Spec #15653003677477802974 := <3659 characters> #9167570039411310025
+Millipede.Lib.Ssh.parseBanner.cost : Nat #17138770655250818868 := 524288 #9817971384868676778
+Millipede.Lib.Ssh.parseBanner.cost_le : Millipede.Lib.Ssh.parseBanner.CostLe #12078037132973498676
+Millipede.Lib.Ssh.parseBanner.denote_eq : Millipede.Lib.Ssh.parseBanner.DenoteEq #1807362999321856736
+Millipede.Lib.Ssh.parseBanner.pre_of_isSome : (wire : Millipede.Slice UInt8) →   (out : Millipede.Lib.Ssh.BannerSpan) →     Eq (Option.isSome (Millipede.Lib.Ssh.parseBanner wire out)) Bool.true → Millipede.Lib.Ssh.parseBanner.Pre wire out #7982678751869787724
+Millipede.Lib.Ssh.parseBanner.safe : Millipede.Lib.Ssh.parseBanner.SafeGoal #10573969887858577648
+Millipede.Lib.Ssh.parseBanner.sig : Millipede.Core.Sig #2713158258867833678 := <792 characters> #4231410039444413152
+Millipede.Lib.Ssh.parseBanner.spec : ∀ (wire : Millipede.Slice UInt8) (out : Millipede.Lib.Ssh.BannerSpan),   Std.WP.Triple (Millipede.Lib.Ssh.parseBanner wire out) (Millipede.Lib.Ssh.parseBanner.Pre wire out)     (fun __mp_r => Millipede.Lib.Ssh.parseBanner.Post wire out __mp_r.fst __mp_r.snd) Lean.Order.bot #1238732554076303429
+Millipede.Lib.Ssh.parseBanner.specs : Millipede.Core.Specs #91116433023271488 := <824 characters> #12134828213566961754
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.parseBanner.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.parseBanner.core_body✝ #1130251252886407743
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.parseBanner.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <18896 characters> #6311841160519066995
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.parseBanner_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Slice UInt8 →   Millipede.Lib.Ssh.BannerSpan → Option (Prod (Millipede.Result PUnit PUnit) Millipede.Lib.Ssh.BannerSpan) #17833605839823396705 := <11079 characters> #13510900709404780140
+## Millipede.Examples.Ssh.Transport Millipede.Lib.Ssh.putString
+Millipede.Lib.Ssh.putString : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     Millipede.Slice UInt8 → Option (Prod Unit (Prod (Millipede.Arr UInt8 w_data.len) (Millipede.Window w.lo w.hi))) #15893384291974717947 := fun w_data w s => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putString_body✝ w_data w s #1518315355059417826
+Millipede.Lib.Ssh.putString.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <820 characters> #14310436639837323626
+Millipede.Lib.Ssh.putString.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putString.core width     Millipede.Lib.Ssh.putString.specs Millipede.Lib.Ssh.putString.coreSpec #7239928939218849661
+Millipede.Lib.Ssh.putString.CostLe : Prop #16206377925492777055 := <514 characters> #17536435702176302484
+Millipede.Lib.Ssh.putString.DenoteEq : Prop #16206377925492777055 := <574 characters> #8178331166579619429
+Millipede.Lib.Ssh.putString.Post : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     Millipede.Slice UInt8 → Unit → Millipede.Arr UInt8 w_data.len → Millipede.Window w.lo w.hi → Prop #4321607824295171731 := <394 characters> #963413269228442539
+Millipede.Lib.Ssh.putString.Pre : (w_data : Millipede.Slice UInt8) → Millipede.Window 0 w_data.len → Millipede.Slice UInt8 → Prop #7723252694160028358 := fun w_data w s => And (instLENat.le s.len 35000) (instLENat.le (instHAdd.hAdd (instHAdd.hAdd w.pos 4) s.len) w.end) #10315014397594289157
+Millipede.Lib.Ssh.putString.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putString.core width     Millipede.Lib.Ssh.putString.specs Millipede.Lib.Ssh.putString.coreSpec #5716807782293879295
+Millipede.Lib.Ssh.putString.contract : Millipede.Lib.Ssh.putString.Contract #16302850544988284682
+Millipede.Lib.Ssh.putString.coreSpec : Millipede.Core.Spec #15653003677477802974 := <2402 characters> #4398940703586177829
+Millipede.Lib.Ssh.putString.cost : Nat #17138770655250818868 := 2199023255552 #15766626595146205428
+Millipede.Lib.Ssh.putString.cost_le : Millipede.Lib.Ssh.putString.CostLe #3838477719859219934
+Millipede.Lib.Ssh.putString.denote_eq : Millipede.Lib.Ssh.putString.DenoteEq #10924831066746836873
+Millipede.Lib.Ssh.putString.pre_of_isSome : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     (s : Millipede.Slice UInt8) →       Eq (Option.isSome (Millipede.Lib.Ssh.putString w_data w s)) Bool.true → Millipede.Lib.Ssh.putString.Pre w_data w s #4863191451611775342
+Millipede.Lib.Ssh.putString.safe : Millipede.Lib.Ssh.putString.SafeGoal #9000294073138831212
+Millipede.Lib.Ssh.putString.sig : Millipede.Core.Sig #2713158258867833678 := <627 characters> #10614568296546062426
+Millipede.Lib.Ssh.putString.spec : <321 characters> #11834719174405882008
+Millipede.Lib.Ssh.putString.specs : Millipede.Core.Specs #91116433023271488 := <304 characters> #12185174094842152828
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putString.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putString.core_body✝ #16842432958777898319
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putString.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <5298 characters> #288464179867099495
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putString_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     Millipede.Slice UInt8 → Option (Prod Unit (Prod (Millipede.Arr UInt8 w_data.len) (Millipede.Window w.lo w.hi))) #15893384291974717947 := <1638 characters> #13705747597553631614
+## Millipede.Examples.Ssh.Transport Millipede.Lib.Ssh.putU32
+Millipede.Lib.Ssh.putU32 : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     UInt64 → Option (Prod Unit (Prod (Millipede.Arr UInt8 w_data.len) (Millipede.Window w.lo w.hi))) #3668562224562498426 := fun w_data w v => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putU32_body✝ w_data w v #4664480119121277632
+Millipede.Lib.Ssh.putU32.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <796 characters> #16948004806726052388
+Millipede.Lib.Ssh.putU32.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putU32.core width     Millipede.Lib.Ssh.putU32.specs Millipede.Lib.Ssh.putU32.coreSpec #13527108343314893074
+Millipede.Lib.Ssh.putU32.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putU32.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.Lib.Ssh.putU32.cost #3668707404122772750
+Millipede.Lib.Ssh.putU32.DenoteEq : Prop #16206377925492777055 := <304 characters> #7132620137405322968
+Millipede.Lib.Ssh.putU32.Post : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     UInt64 → Unit → Millipede.Arr UInt8 w_data.len → Millipede.Window w.lo w.hi → Prop #10141193436117155226 := <368 characters> #13982549655988534835
+Millipede.Lib.Ssh.putU32.Pre : (w_data : Millipede.Slice UInt8) → Millipede.Window 0 w_data.len → UInt64 → Prop #14451036852952901726 := fun w_data w v => And (instLTNat.lt v.toNat (instHPow.hPow 2 32)) (instLENat.le (instHAdd.hAdd w.pos 4) w.end) #9627670307608057952
+Millipede.Lib.Ssh.putU32.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putU32.core width     Millipede.Lib.Ssh.putU32.specs Millipede.Lib.Ssh.putU32.coreSpec #13341408806661554977
+Millipede.Lib.Ssh.putU32.contract : Millipede.Lib.Ssh.putU32.Contract #997083301361897461
+Millipede.Lib.Ssh.putU32.coreSpec : Millipede.Core.Spec #15653003677477802974 := <2378 characters> #3612478417200767489
+Millipede.Lib.Ssh.putU32.cost : Nat #17138770655250818868 := 2048 #9101736557719625815
+Millipede.Lib.Ssh.putU32.cost_le : Millipede.Lib.Ssh.putU32.CostLe #14387395591104790204
+Millipede.Lib.Ssh.putU32.denote_eq : Millipede.Lib.Ssh.putU32.DenoteEq #16883544448225527717
+Millipede.Lib.Ssh.putU32.pre_of_isSome : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     (v : UInt64) →       Eq (Option.isSome (Millipede.Lib.Ssh.putU32 w_data w v)) Bool.true → Millipede.Lib.Ssh.putU32.Pre w_data w v #13404017013998517997
+Millipede.Lib.Ssh.putU32.safe : Millipede.Lib.Ssh.putU32.SafeGoal #11825431377574135041
+Millipede.Lib.Ssh.putU32.sig : Millipede.Core.Sig #2713158258867833678 := <591 characters> #5715497274936289293
+Millipede.Lib.Ssh.putU32.spec : ∀ (w_data : Millipede.Slice UInt8) (w : Millipede.Window 0 w_data.len) (v : UInt64),   Std.WP.Triple (Millipede.Lib.Ssh.putU32 w_data w v) (Millipede.Lib.Ssh.putU32.Pre w_data w v)     (fun __mp_r => Millipede.Lib.Ssh.putU32.Post w_data w v __mp_r.fst __mp_r.snd.fst __mp_r.snd.snd) Lean.Order.bot #12116645756649170385
+Millipede.Lib.Ssh.putU32.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putU32.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putU32.core_body✝ #9329894713936772196
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putU32.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <10763 characters> #16396315035333062776
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putU32_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     UInt64 → Option (Prod Unit (Prod (Millipede.Arr UInt8 w_data.len) (Millipede.Window w.lo w.hi))) #3668562224562498426 := <1995 characters> #5750175867475251835
+## Millipede.Examples.Ssh.Transport Millipede.Lib.Ssh.stepSession
+Millipede.Lib.Ssh.stepSession : Millipede.Lib.Ssh.TransportSession →   Bool →     UInt8 → Option (Prod (Millipede.Result Unit Millipede.Lib.Ssh.TransportState) Millipede.Lib.Ssh.TransportSession) #1638419839536830507 := fun sess isBanner msgType =>   _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.stepSession_body✝ sess isBanner msgType #16559629614226035423
+Millipede.Lib.Ssh.stepSession.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1778 characters> #4418863044702143596
+Millipede.Lib.Ssh.stepSession.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.stepSession.core width     Millipede.Lib.Ssh.stepSession.specs Millipede.Lib.Ssh.stepSession.coreSpec #10685117657888704994
+Millipede.Lib.Ssh.stepSession.CostLe : Prop #16206377925492777055 := <347 characters> #11724652496511429250
+Millipede.Lib.Ssh.stepSession.DenoteEq : Prop #16206377925492777055 := <407 characters> #8642009343912314887
+Millipede.Lib.Ssh.stepSession.Post : Millipede.Lib.Ssh.TransportSession →   Bool → UInt8 → Millipede.Result Unit Millipede.Lib.Ssh.TransportState → Millipede.Lib.Ssh.TransportSession → Prop #17025991513056423265 := <1371 characters> #4860118274928393893
+Millipede.Lib.Ssh.stepSession.Pre : Millipede.Lib.Ssh.TransportSession → Bool → UInt8 → Prop #7858071105886319637 := fun sess isBanner msgType => True #755630651432675221
+Millipede.Lib.Ssh.stepSession.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.stepSession.core width     Millipede.Lib.Ssh.stepSession.specs Millipede.Lib.Ssh.stepSession.coreSpec #95141537556548569
+Millipede.Lib.Ssh.stepSession.contract : Millipede.Lib.Ssh.stepSession.Contract #13773439474563811666
+Millipede.Lib.Ssh.stepSession.coreSpec : Millipede.Core.Spec #15653003677477802974 := <4491 characters> #12354921995570834678
+Millipede.Lib.Ssh.stepSession.cost : Nat #17138770655250818868 := 8192 #2915263859196170113
+Millipede.Lib.Ssh.stepSession.cost_le : Millipede.Lib.Ssh.stepSession.CostLe #1121807243248237417
+Millipede.Lib.Ssh.stepSession.denote_eq : Millipede.Lib.Ssh.stepSession.DenoteEq #3756734780389864030
+Millipede.Lib.Ssh.stepSession.pre_of_isSome : (sess : Millipede.Lib.Ssh.TransportSession) →   (isBanner : Bool) →     (msgType : UInt8) →       Eq (Option.isSome (Millipede.Lib.Ssh.stepSession sess isBanner msgType)) Bool.true →         Millipede.Lib.Ssh.stepSession.Pre sess isBanner msgType #2523258922322992901
+Millipede.Lib.Ssh.stepSession.safe : Millipede.Lib.Ssh.stepSession.SafeGoal #2836045832995651924
+Millipede.Lib.Ssh.stepSession.sig : Millipede.Core.Sig #2713158258867833678 := <1874 characters> #994613569283788305
+Millipede.Lib.Ssh.stepSession.spec : <328 characters> #4552550361100044000
+Millipede.Lib.Ssh.stepSession.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "Millipede.Lib.Ssh.stepTransport") (Option.some Millipede.Lib.Ssh.stepTransport.coreSpec) Option.none #7110366712351121761
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.stepSession.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.stepSession.core_body✝ #10991009817930938941
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.stepSession.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <10611 characters> #6616038965145336462
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.stepSession_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Lib.Ssh.TransportSession →   Bool →     UInt8 → Option (Prod (Millipede.Result PUnit Millipede.Lib.Ssh.TransportState) Millipede.Lib.Ssh.TransportSession) #17455358078181721747 := <1597 characters> #3710632237522016312
+## Millipede.Examples.Ssh.Transport Millipede.Lib.Ssh.stepTransport
+Millipede.Lib.Ssh.stepTransport : Millipede.Lib.Ssh.TransportState → Bool → UInt8 → Option (Millipede.Result Unit Millipede.Lib.Ssh.TransportState) #5129201077512244389 := fun state isBanner msgType =>   _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.stepTransport_body✝ state isBanner msgType #2444082249510105889
+Millipede.Lib.Ssh.stepTransport.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1269 characters> #16201658951926001583
+Millipede.Lib.Ssh.stepTransport.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.stepTransport.core width     Millipede.Lib.Ssh.stepTransport.specs Millipede.Lib.Ssh.stepTransport.coreSpec #4846787603163401049
+Millipede.Lib.Ssh.stepTransport.CostLe : Prop #16206377925492777055 := <581 characters> #5656913625719887963
+Millipede.Lib.Ssh.stepTransport.DenoteEq : Prop #16206377925492777055 := <706 characters> #17517489301624239787
+Millipede.Lib.Ssh.stepTransport.Post : Millipede.Lib.Ssh.TransportState → Bool → UInt8 → Millipede.Result Unit Millipede.Lib.Ssh.TransportState → Prop #5548330474070611485 := <469 characters> #4246627619254992087
+Millipede.Lib.Ssh.stepTransport.Pre : Millipede.Lib.Ssh.TransportState → Bool → UInt8 → Prop #5029518432051417450 := fun state isBanner msgType => True #14097432565264999801
+Millipede.Lib.Ssh.stepTransport.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.stepTransport.core width     Millipede.Lib.Ssh.stepTransport.specs Millipede.Lib.Ssh.stepTransport.coreSpec #3177559821386697749
+Millipede.Lib.Ssh.stepTransport.contract : Millipede.Lib.Ssh.stepTransport.Contract #13691116854080959266
+Millipede.Lib.Ssh.stepTransport.coreSpec : Millipede.Core.Spec #15653003677477802974 := <3280 characters> #17450582101718152842
+Millipede.Lib.Ssh.stepTransport.cost : Nat #17138770655250818868 := 4096 #13795494230387995085
+Millipede.Lib.Ssh.stepTransport.cost_le : Millipede.Lib.Ssh.stepTransport.CostLe #1616937178231747321
+Millipede.Lib.Ssh.stepTransport.denote_eq : Millipede.Lib.Ssh.stepTransport.DenoteEq #2923640815753814
+Millipede.Lib.Ssh.stepTransport.pre_of_isSome : (state : Millipede.Lib.Ssh.TransportState) →   (isBanner : Bool) →     (msgType : UInt8) →       Eq (Option.isSome (Millipede.Lib.Ssh.stepTransport state isBanner msgType)) Bool.true →         Millipede.Lib.Ssh.stepTransport.Pre state isBanner msgType #12877873848587990032
+Millipede.Lib.Ssh.stepTransport.safe : Millipede.Lib.Ssh.stepTransport.SafeGoal #9798063844430355044
+Millipede.Lib.Ssh.stepTransport.sig : Millipede.Core.Sig #2713158258867833678 := <1453 characters> #15126579082020457474
+Millipede.Lib.Ssh.stepTransport.spec : <321 characters> #7326990482556194101
+Millipede.Lib.Ssh.stepTransport.specs : Millipede.Core.Specs #91116433023271488 := <422 characters> #1967199520247666716
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.stepTransport.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.stepTransport.core_body✝ #13196211349105400986
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.stepTransport.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <94382 characters> #18439634888004834747
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.stepTransport_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Lib.Ssh.TransportState → Bool → UInt8 → Option (Millipede.Result PUnit Millipede.Lib.Ssh.TransportState) #1753581054394751750 := <7572 characters> #10247434189984275231
+## Millipede.Examples.Ssh.Transport _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes : (dst : Millipede.Slice UInt8) → Nat → Millipede.Slice UInt8 → Option (Prod Unit (Millipede.Arr UInt8 dst.len)) #421419528442580345 := fun dst off src => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes_body✝ dst off src #17918234425899513423
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <767 characters> #3066299807500042464
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.Contract : Prop #16206377925492777055 := <313 characters> #17739389539314161422
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.CostLe : Prop #16206377925492777055 := <317 characters> #13207559408614211085
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.DenoteEq : Prop #16206377925492777055 := <354 characters> #17259925645674104193
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.Post : (dst : Millipede.Slice UInt8) → Nat → Millipede.Slice UInt8 → Unit → Millipede.Arr UInt8 dst.len → Prop #1341330160617361569 := fun dst off src result dst' =>   Eq (List.take (instHAdd.hAdd off src.len) (Vector.toList dst'))     (instHAppendOfAppend.hAppend (List.take off dst.toList) src.toList) #14130850402249431500
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.Pre : Millipede.Slice UInt8 → Nat → Millipede.Slice UInt8 → Prop #582436274925162934 := fun dst off src =>   And (instLENat.le (instHAdd.hAdd off src.len) dst.len)     (And (instLENat.le src.len 35000) (instLTNat.lt off (instHPow.hPow 2 32))) #11522077571931124414
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.SafeGoal : Prop #16206377925492777055 := <308 characters> #4784371556164732640
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.contract : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.Contract #7479743648054214776
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.core_body✝ #17170150492183771351
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.coreSpec : Millipede.Core.Spec #15653003677477802974 := <2274 characters> #5853516382285372235
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1700 characters> #12655393182252908914
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.cost : Nat #17138770655250818868 := 8388608 #18345871297678315063
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.cost_le : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.CostLe #3766832126097325871
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.denote_eq : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.DenoteEq #5359203588135848495
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.pre_of_isSome : <312 characters> #8374359056299651868
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.safe : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.SafeGoal #15018048032674433539
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.sig : Millipede.Core.Sig #2713158258867833678 := <344 characters> #6551440469676612265
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.spec : <426 characters> #16574902160241245904
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.copyBytes_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : (dst : Millipede.Slice UInt8) → Nat → Millipede.Slice UInt8 → Option (Prod Unit (Millipede.Arr UInt8 dst.len)) #421419528442580345 := <1573 characters> #13253035494015539259
+## Millipede.Examples.Ssh.Transport _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd : Millipede.Slice UInt8 → Option Nat #4635519662135116077 := fun wire => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd_body✝ wire #2689441761455938815
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <505 characters> #14508739487811886979
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.Contract : Prop #16206377925492777055 := <325 characters> #2078214194544874996
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.CostLe : Prop #16206377925492777055 := <325 characters> #4235826678540599178
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.DenoteEq : Prop #16206377925492777055 := <362 characters> #4794470611804580719
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.Post : Millipede.Slice UInt8 → Nat → Prop #14143661661104514864 := <302 characters> #2462328965082367069
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.Pre : Millipede.Slice UInt8 → Prop #11996364165763700438 := fun wire => instLENat.le (instHAdd.hAdd 8 2) wire.len #626768373454850865
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.SafeGoal : Prop #16206377925492777055 := <320 characters> #11001517816071471610
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.contract : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.Contract #199961130973529217
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.core_body✝ #14109582482758738447
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1298 characters> #4922382081783295611
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <2785 characters> #381537771454734524
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.cost : Nat #17138770655250818868 := 512 #9261495517617903407
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.cost_le : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.CostLe #4787088246971096138
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.denote_eq : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.DenoteEq #11608071483424924501
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.pre_of_isSome : (wire : Millipede.Slice UInt8) →   Eq (Option.isSome (_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd wire)) Bool.true →     _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.Pre wire #12077838192751662251
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.safe : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.SafeGoal #15632166005283040439
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.slice Bool.false (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8)) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.usize } #17564386617950470240
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.spec : <355 characters> #18283207229540234107
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.findBannerEnd_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Slice UInt8 → Option Nat #4635519662135116077 := <990 characters> #9371436326566793801
+## Millipede.Examples.Ssh.Transport _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte : UInt8 → Option Bool #11165414048793757265 := fun b => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte_body✝ b #5597262647059086921
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <480 characters> #4560541141015908626
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.Contract : Prop #16206377925492777055 := <328 characters> #14401156736056375371
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.CostLe : Prop #16206377925492777055 := <484 characters> #908634095861012098
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.DenoteEq : Prop #16206377925492777055 := <555 characters> #3672943413980068704
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.Post : UInt8 → Bool → Prop #6586123422811731651 := fun b result =>   Eq result (Bool.or (Millipede.Lib.Ssh.isUserauthMsg b.toNat) (Millipede.Lib.Ssh.isGenericTransport b.toNat)) #2156438095047517416
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.Pre : UInt8 → Prop #7914699497242964739 := fun b => True #3012869720551825793
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.SafeGoal : Prop #16206377925492777055 := <323 characters> #18290703354266003673
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.contract : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.Contract #10920608794185883911
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.core_body✝ #12404533094566720219
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1282 characters> #3256307011659436309
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <4141 characters> #2021063804996690060
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.cost : Nat #17138770655250818868 := 2048 #9101736557719625815
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.cost_le : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.CostLe #3953316511322511234
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.denote_eq : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.DenoteEq #13667601208220003338
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.pre_of_isSome : (b : UInt8) →   Eq (Option.isSome (_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte b)) Bool.true →     _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.Pre b #5694992032593505423
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.safe : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.SafeGoal #15304617608000714632
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.bool } #6553789331936703524
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.spec : <330 characters> #2850361332575531826
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte")     (Option.some _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.coreSpec) Option.none #14256051844322020627
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isAuthBodyByte_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : UInt8 → Option Bool #11165414048793757265 := <2088 characters> #10169385526700947448
+## Millipede.Examples.Ssh.Transport _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte : UInt8 → Option Bool #11165414048793757265 := fun b => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte_body✝ b #5683687956598043453
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <472 characters> #16245364113212549074
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.Contract : Prop #16206377925492777055 := <316 characters> #5037741205288143696
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.CostLe : Prop #16206377925492777055 := <319 characters> #5474314753366090675
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.DenoteEq : Prop #16206377925492777055 := <356 characters> #17929287102418816607
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.Post : UInt8 → Bool → Prop #6586123422811731651 := fun b result => Eq result (Millipede.Lib.Ssh.isCommentByte b.toNat.toUInt8) #15248637868836225228
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.Pre : UInt8 → Prop #7914699497242964739 := fun b => True #3012869720551825793
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.SafeGoal : Prop #16206377925492777055 := <311 characters> #1556469108398431258
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.contract : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.Contract #10396328984174540931
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.core_body✝ #17704022578771562506
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1246 characters> #3077975204876757512
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1338 characters> #10322774823513854660
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.cost_le : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.CostLe #5208867679997143796
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.denote_eq : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.DenoteEq #2765088543926623951
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.pre_of_isSome : (b : UInt8) →   Eq (Option.isSome (_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte b)) Bool.true →     _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.Pre b #8550361138039047504
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.safe : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.SafeGoal #12141109675708477839
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.bool } #6553789331936703524
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.spec : <318 characters> #5615736167524154065
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isCommByte_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : UInt8 → Option Bool #11165414048793757265 := <508 characters> #9529115637353468257
+## Millipede.Examples.Ssh.Transport _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte : UInt8 → Option Bool #11165414048793757265 := fun b => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte_body✝ b #16854102132613109972
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <478 characters> #18275838964867497201
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.Contract : Prop #16206377925492777055 := <325 characters> #2442249645315668696
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.CostLe : Prop #16206377925492777055 := <325 characters> #17518305907333425270
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.DenoteEq : Prop #16206377925492777055 := <362 characters> #9238286590965696254
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.Post : UInt8 → Bool → Prop #6586123422811731651 := fun b result => Eq result (Millipede.Lib.Ssh.isGenericTransport b.toNat) #14985224191126108412
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.Pre : UInt8 → Prop #7914699497242964739 := fun b => True #3012869720551825793
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.SafeGoal : Prop #16206377925492777055 := <320 characters> #3125674328242051901
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.contract : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.Contract #2758648160760841896
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.core_body✝ #3084468031788599140
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1278 characters> #9211204917711702288
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1850 characters> #7801860712346133114
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.cost : Nat #17138770655250818868 := 512 #9261495517617903407
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.cost_le : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.CostLe #1984639123769427677
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.denote_eq : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.DenoteEq #7012999758827147550
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.pre_of_isSome : (b : UInt8) →   Eq (Option.isSome (_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte b)) Bool.true →     _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.Pre b #5680234953537522688
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.safe : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.SafeGoal #1442696842888692082
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.bool } #6553789331936703524
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.spec : <327 characters> #18264680934349792209
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isGenericByte_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : UInt8 → Option Bool #11165414048793757265 := <654 characters> #16572092731874547797
+## Millipede.Examples.Ssh.Transport _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte : UInt8 → Option Bool #11165414048793757265 := fun b => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte_body✝ b #13654734582396181109
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <472 characters> #10484180195783706447
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.Contract : Prop #16206377925492777055 := <316 characters> #8287860949452844398
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.CostLe : Prop #16206377925492777055 := <319 characters> #18276163253438685199
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.DenoteEq : Prop #16206377925492777055 := <356 characters> #1032019385068938496
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.Post : UInt8 → Bool → Prop #6586123422811731651 := fun b result => Eq result (Millipede.Lib.Ssh.isSoftwareByte b.toNat.toUInt8) #3843351347397227092
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.Pre : UInt8 → Prop #7914699497242964739 := fun b => True #3012869720551825793
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.SafeGoal : Prop #16206377925492777055 := <311 characters> #10808736083277373268
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.contract : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.Contract #7900543710474129305
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.core_body✝ #1669993003030606785
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1246 characters> #11456087777835473344
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1851 characters> #254463326584386665
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.cost : Nat #17138770655250818868 := 512 #9261495517617903407
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.cost_le : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.CostLe #16112374776516432496
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.denote_eq : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.DenoteEq #8025125429859129402
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.pre_of_isSome : (b : UInt8) →   Eq (Option.isSome (_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte b)) Bool.true →     _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.Pre b #480660082069723263
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.safe : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.SafeGoal #2037948306145469154
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.bool } #6553789331936703524
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.spec : <318 characters> #12544178607353791569
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSoftByte_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : UInt8 → Option Bool #11165414048793757265 := <695 characters> #10451067345546843733
+## Millipede.Examples.Ssh.Transport _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix : Millipede.Slice UInt8 → Option Bool #2703651132055000733 := fun wire => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix_body✝ wire #2039142253889073140
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <506 characters> #11603338743181314615
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.Contract : Prop #16206377925492777055 := <325 characters> #6717411480804720973
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.CostLe : Prop #16206377925492777055 := <325 characters> #14873564914606441724
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.DenoteEq : Prop #16206377925492777055 := <362 characters> #6750320053135524231
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.Post : Millipede.Slice UInt8 → Bool → Prop #3975430172753556386 := fun wire result =>   And (Eq result Bool.true → Eq (List.take 8 wire.toList) Millipede.Lib.Ssh.ssh20Prefix)     (Eq result Bool.false → Ne (List.take 8 wire.toList) Millipede.Lib.Ssh.ssh20Prefix) #13917911043668647629
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.Pre : Millipede.Slice UInt8 → Prop #11996364165763700438 := fun wire => instLENat.le 8 wire.len #9697848649355057711
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.SafeGoal : Prop #16206377925492777055 := <320 characters> #1772682043009390064
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.contract : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.Contract #11880737979376108548
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.core_body✝ #15476440452695463904
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1321 characters> #18198363622090830606
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <6751 characters> #5784657759100970961
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.cost : Nat #17138770655250818868 := 1024 #413449494532711313
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.cost_le : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.CostLe #8326717797791020086
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.denote_eq : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.DenoteEq #2871302174029439646
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.pre_of_isSome : (wire : Millipede.Slice UInt8) →   Eq (Option.isSome (_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix wire)) Bool.true →     _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.Pre wire #15035309030286538217
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.safe : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.SafeGoal #5599102282657513088
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.slice Bool.false (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8)) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.bool } #12338614453847077023
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.spec : <355 characters> #16782365286615670807
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.isSsh20Prefix_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Slice UInt8 → Option Bool #2703651132055000733 := <3027 characters> #13043861259185780535
+## Millipede.Examples.Ssh.Transport _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     Millipede.Slice UInt8 → Option (Prod Unit (Prod (Millipede.Arr UInt8 w_data.len) (Millipede.Window w.lo w.hi))) #15893384291974717947 := fun w_data w s => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes_body✝ w_data w s #4042310731686505767
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <906 characters> #1216373530738731056
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.Contract : Prop #16206377925492777055 := <310 characters> #16535241952385691869
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.CostLe : Prop #16206377925492777055 := <315 characters> #9908889578668470890
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.DenoteEq : Prop #16206377925492777055 := <352 characters> #7703912764853448354
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.Post : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     Millipede.Slice UInt8 → Unit → Millipede.Arr UInt8 w_data.len → Millipede.Window w.lo w.hi → Prop #4321607824295171731 := <343 characters> #12644307390165865436
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.Pre : (w_data : Millipede.Slice UInt8) → Millipede.Window 0 w_data.len → Millipede.Slice UInt8 → Prop #7723252694160028358 := fun w_data w s => And (instLENat.le s.len 35000) (instLENat.le (instHAdd.hAdd w.pos s.len) w.end) #10420265855512653916
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.SafeGoal : Prop #16206377925492777055 := <305 characters> #9947718730555672534
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.contract : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.Contract #7458815020528314353
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.core_body✝ #12921996681691337329
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.coreSpec : Millipede.Core.Spec #15653003677477802974 := <2618 characters> #11144562643649122331
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <2898 characters> #8229909485247064920
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.cost : Nat #17138770655250818868 := 1099511627776 #14446848240882078144
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.cost_le : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.CostLe #10606005763324779633
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.denote_eq : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.DenoteEq #17319290757536760161
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.pre_of_isSome : <323 characters> #2326821903084284508
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.safe : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.SafeGoal #17604423890999872387
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.sig : Millipede.Core.Sig #2713158258867833678 := <627 characters> #10614568296546062426
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.spec : <472 characters> #13730921412763561738
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.putBytes_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     Millipede.Slice UInt8 → Option (Prod Unit (Prod (Millipede.Arr UInt8 w_data.len) (Millipede.Window w.lo w.hi))) #15893384291974717947 := <1897 characters> #554888225211162551
+## Millipede.Examples.Ssh.Transport _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix : (out : Millipede.Slice UInt8) → Option (Prod Unit (Millipede.Arr UInt8 out.len)) #2004577389414880549 := fun out => _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix_body✝ out #899035234244031294
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <591 characters> #10251487614477624608
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.Contract : Prop #16206377925492777055 := <337 characters> #885439798744515111
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.CostLe : Prop #16206377925492777055 := <333 characters> #11367759947215074394
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.DenoteEq : Prop #16206377925492777055 := <370 characters> #9308924998448775201
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.Post : (out : Millipede.Slice UInt8) → Unit → Millipede.Arr UInt8 out.len → Prop #13769455312838816189 := fun out result out' => Eq (List.take 8 (Vector.toList out')) Millipede.Lib.Ssh.ssh20Prefix #7657887833421946
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.Pre : Millipede.Slice UInt8 → Prop #11996364165763700438 := fun out => instLENat.le 8 out.len #9697848649355057711
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.SafeGoal : Prop #16206377925492777055 := <332 characters> #9546655336177275762
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.contract : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.Contract #10704117631087431329
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.core_body✝ #16343684499004023280
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1558 characters> #12509239903070621593
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.core_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <2293 characters> #3449050977708168272
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.cost : Nat #17138770655250818868 := 512 #9261495517617903407
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.cost_le : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.CostLe #17101211632101451855
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.denote_eq : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.DenoteEq #12266295741283782155
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.pre_of_isSome : (out : Millipede.Slice UInt8) →   Eq (Option.isSome (_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix out)) Bool.true →     _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.Pre out #14649207556754367583
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.safe : _private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.SafeGoal #1403261598589582071
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.slice Bool.true (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8)) List.nil,   result := Millipede.Core.Ty.unit } #14271515392041646664
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.spec : <384 characters> #14769044104057825161
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.Ssh.Transport.0.Millipede.Lib.Ssh.writeBannerPrefix_body._@.Millipede.Examples.Ssh.Transport._hyg.1 : (out : Millipede.Slice UInt8) → Option (Prod Unit (Millipede.Arr UInt8 out.len)) #2004577389414880549 := <1382 characters> #280102378690937249
 ## Millipede.Examples.Sums.Sums Millipede.Examples.Sums.adlerStart
 Millipede.Examples.Sums.adlerStart : Millipede.Examples.Sums.Adler → Option (Prod Unit Millipede.Examples.Sums.Adler) #8871807014512099731 := fun st => _private.Millipede.Examples.Sums.Sums.0.Millipede.Examples.Sums.adlerStart_body✝ st #14228295842196177406
 Millipede.Examples.Sums.adlerStart.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1050 characters> #377058380087652186
