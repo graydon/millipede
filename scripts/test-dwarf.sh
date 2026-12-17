@@ -144,10 +144,66 @@ for bin in exec-linked exec-pie exec-exit42; do
   expect42 "$work/good/$bin"
 done
 
-for obj in exit42.o answer.o a64.o rv64.o; do
+for obj in exit42.o answer.o multi.o a64.o rv64.o; do
   check_dwarf_tools "$work/good/$obj" 1
 done
 check_dwarf_tools "$work/good/start-dwarf.o" 0
+
+check_multi_fn_and_lines() {
+  local file="$1"
+  local info_out="$work/multi-info.txt"
+  local line_out="$work/multi-line.txt"
+  if ! readelf --debug-dump=decodedline "$file" >"$line_out" 2>"$work/line.err" || \
+     [ -s "$work/line.err" ]; then
+    echo "test-dwarf: readelf --debug-dump=decodedline failed on $file"
+    cat "$work/line.err"
+    status=1
+  fi
+  if ! readelf --debug-dump=info "$file" >"$info_out" 2>"$work/info.err" || \
+     [ -s "$work/info.err" ]; then
+    echo "test-dwarf: readelf --debug-dump=info failed on $file"
+    cat "$work/info.err"
+    status=1
+  fi
+  shift
+  for sym in "$@"; do
+    if ! grep -q "$sym" "$info_out"; then
+      echo "test-dwarf: $file missing subprogram $sym in .debug_info"
+      status=1
+    fi
+  done
+}
+
+# Verify multi-function subprograms and decoded source line mappings on executables
+for bin in exec-linked exec-pie; do
+  check_multi_fn_and_lines "$work/good/$bin" exit_answer _start
+  for needle in "answer.mp" "start.mp"; do
+    if ! grep -q "$needle" "$work/multi-line.txt"; then
+      echo "test-dwarf: $bin decoded line table missing $needle"
+      status=1
+    fi
+  done
+done
+
+# Verify exit42 decl_file has no duplicated src/src/ segment
+if readelf --debug-dump=info "$work/good/exec-exit42" | grep -q "src/src/exit42.mp"; then
+  echo "test-dwarf: exec-exit42 has duplicated src/src/ path"
+  status=1
+fi
+
+# Verify multi.o relocations (.rela.debug_info has 3 relocs for CU + 2 subprograms)
+if ! readelf -r -W "$work/good/multi.o" >"$work/multi-relocs.txt" 2>"$work/reloc.err" || \
+   [ -s "$work/reloc.err" ]; then
+  echo "test-dwarf: readelf -r failed on multi.o"
+  cat "$work/reloc.err"
+  status=1
+fi
+if [ "$(grep -c "R_X86_64_64" "$work/multi-relocs.txt")" -ne 4 ]; then
+  echo "test-dwarf: multi.o expected 4 R_X86_64_64 relocations (3 info + 1 line)"
+  cat "$work/multi-relocs.txt"
+  status=1
+fi
+check_multi_fn_and_lines "$work/good/multi.o" helper _start
 
 if command -v gcc >/dev/null 2>&1; then
   if gcc -nostdlib -static -o "$work/good/ld-linked" "$work/good/answer.o" "$work/good/start-plain.o" 2>"$work/ld1.err"; then
@@ -165,6 +221,16 @@ if command -v gcc >/dev/null 2>&1; then
   else
     echo "test-dwarf: gcc link failed on exit42.o"
     cat "$work/ld2.err"
+    status=1
+  fi
+
+  if gcc -nostdlib -static -o "$work/good/ld-multi" "$work/good/multi.o" 2>"$work/ld3.err"; then
+    check_dwarf_tools "$work/good/ld-multi" 1
+    check_multi_fn_and_lines "$work/good/ld-multi" helper _start
+    expect42 "$work/good/ld-multi"
+  else
+    echo "test-dwarf: gcc link failed on multi.o"
+    cat "$work/ld3.err"
     status=1
   fi
 fi
