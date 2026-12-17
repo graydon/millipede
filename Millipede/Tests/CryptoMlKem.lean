@@ -159,30 +159,33 @@ private def keccakF (st0 : Array UInt64) : Array UInt64 := Id.run do
     st := st.set! 0 (st[0]! ^^^ rcTable[round]!)
   return st
 
-private def sponge (rate : Nat) (delim : UInt8) (inp : Array UInt8) (outLen : Nat) : Array UInt8 :=
-    Id.run do
+private def spongeAbsorbBlock (st : Array UInt64) (rate : Nat) (blk : Array UInt8)
+    (off : Nat) : Array UInt64 := Id.run do
+  let mut s := st
+  for i in [:rate / 8] do
+    let mut w : UInt64 := 0
+    for b in [:8] do
+      w := w ||| (blk[off + i * 8 + b]!.toUInt64 <<< (b * 8).toUInt64)
+    s := s.set! i (s[i]! ^^^ w)
+  return s
+
+private def sponge (rate : Nat) (delim : UInt8) (inp : Array UInt8) (outLen : Nat) :
+    Array UInt8 := Id.run do
+  if rate == 0 then return #[]
+  let numBlocks := inp.size / rate
+  let pos := numBlocks * rate
   let mut st := Array.replicate 25 0
-  let mut pos := 0
-  while pos + rate <= inp.size do
-    for i in [:rate / 8] do
-      let mut w : UInt64 := 0
-      for b in [:8] do
-        w := w ||| (inp[pos + i * 8 + b]!.toUInt64 <<< (b * 8).toUInt64)
-      st := st.set! i (st[i]! ^^^ w)
-    st := keccakF st
-    pos := pos + rate
+  for bIdx in [:numBlocks] do
+    st := keccakF (spongeAbsorbBlock st rate inp (bIdx * rate))
   let mut blk := Array.replicate rate 0
   for i in [:(inp.size - pos)] do
     blk := blk.set! i inp[pos + i]!
   blk := blk.set! (inp.size - pos) (blk[inp.size - pos]! ^^^ delim)
   blk := blk.set! (rate - 1) (blk[rate - 1]! ^^^ 0x80)
-  for i in [:rate / 8] do
-    let mut w : UInt64 := 0
-    for b in [:8] do
-      w := w ||| (blk[i * 8 + b]!.toUInt64 <<< (b * 8).toUInt64)
-    st := st.set! i (st[i]! ^^^ w)
+  st := spongeAbsorbBlock st rate blk 0
+  let outBlocks := (outLen + rate - 1) / rate
   let mut out : Array UInt8 := #[]
-  while out.size < outLen do
+  for _ in [:outBlocks] do
     st := keccakF st
     for i in [:rate] do
       if out.size < outLen then
@@ -204,15 +207,14 @@ private def bitRev7Pure (x : Nat) : Nat := Id.run do
     v := v / 2
   return r
 
-private def powModPure (b e m : Nat) : Nat := Id.run do
-  let mut res := 1
-  let mut cur := b % m
-  let mut exp := e
-  while exp > 0 do
-    if exp % 2 == 1 then res := (res * cur) % m
-    cur := (cur * cur) % m
-    exp := exp / 2
-  return res
+private def powModPureAux (res cur exp m : Nat) : Nat :=
+  if h : exp > 0 then
+    let res' := if exp % 2 == 1 then (res * cur) % m else res
+    powModPureAux res' ((cur * cur) % m) (exp / 2) m
+  else res
+termination_by exp
+
+private def powModPure (b e m : Nat) : Nat := powModPureAux 1 (b % m) e m
 
 private def zetasPure : Array Nat := Array.ofFn (n := 128) fun i => powModPure 17 (bitRev7Pure i.val) qPure
 private def gammasPure : Array Nat := Array.ofFn (n := 128) fun i => powModPure 17 (2 * bitRev7Pure i.val + 1) qPure
@@ -220,35 +222,31 @@ private def gammasPure : Array Nat := Array.ofFn (n := 128) fun i => powModPure 
 private def nttPure (f0 : Array Nat) : Array Nat := Id.run do
   let mut f := f0
   let mut idx := 1
-  let mut len := 128
-  while len >= 2 do
-    let mut start := 0
-    while start < 256 do
+  for step in [:7] do
+    let len := 128 >>> step
+    for bIdx in [:128 / len] do
+      let start := bIdx * (2 * len)
       let zeta := zetasPure[idx]!
       idx := idx + 1
       for j in [start : start + len] do
         let t := (zeta * f[j + len]!) % qPure
         f := f.set! (j + len) ((f[j]! + qPure - t) % qPure)
         f := f.set! j ((f[j]! + t) % qPure)
-      start := start + 2 * len
-    len := len / 2
   return f
 
 private def invNttPure (f0 : Array Nat) : Array Nat := Id.run do
   let mut f := f0
   let mut idx := 127
-  let mut len := 2
-  while len <= 128 do
-    let mut start := 0
-    while start < 256 do
+  for step in [:7] do
+    let len := 2 <<< step
+    for bIdx in [:128 / len] do
+      let start := bIdx * (2 * len)
       let zeta := zetasPure[idx]!
       idx := idx - 1
       for j in [start : start + len] do
         let t := f[j]!
         f := f.set! j ((t + f[j + len]!) % qPure)
         f := f.set! (j + len) ((zeta * (f[j + len]! + qPure - t)) % qPure)
-      start := start + 2 * len
-    len := len * 2
   return f.map fun x => (x * 3303) % qPure
 
 private def mulNttsPure (f g : Array Nat) : Array Nat := Id.run do
@@ -280,16 +278,16 @@ private def decompressPure (d y : Nat) : Nat := (y * qPure + (1 <<< (d - 1))) >>
 private def sampleNTTPure (rho : Array UInt8) (j i : UInt8) : Array Nat := Id.run do
   let stream := shake128 (rho ++ #[j, i]) 840
   let mut coeffs : Array Nat := #[]
-  let mut idx := 0
-  while coeffs.size < 256 && idx + 2 < stream.size do
-    let b0 := stream[idx]!.toNat
-    let b1 := stream[idx + 1]!.toNat
-    let b2 := stream[idx + 2]!.toNat
-    let d1 := b0 + 256 * (b1 % 16)
-    let d2 := (b1 / 16) + 16 * b2
-    if d1 < qPure then coeffs := coeffs.push d1
-    if d2 < qPure && coeffs.size < 256 then coeffs := coeffs.push d2
-    idx := idx + 3
+  for b in [:stream.size / 3] do
+    if coeffs.size < 256 then
+      let idx := b * 3
+      let b0 := stream[idx]!.toNat
+      let b1 := stream[idx + 1]!.toNat
+      let b2 := stream[idx + 2]!.toNat
+      let d1 := b0 + 256 * (b1 % 16)
+      let d2 := (b1 / 16) + 16 * b2
+      if d1 < qPure then coeffs := coeffs.push d1
+      if d2 < qPure && coeffs.size < 256 then coeffs := coeffs.push d2
   return coeffs
 
 private def cbd2Pure (sigma : Array UInt8) (n : UInt8) : Array Nat :=
