@@ -402,8 +402,8 @@ mp prove slotOf by
 -- recently used, or answer that the store has none
 set_option mp.autoProve false in
 mp def Store.get (s : &mut Store) (h : UInt64) (key : &Arr UInt8 16) (klen : usize)
-    (rep : &mut Reply) requires s.cache.Inv ∧ klen ≤ 16
-    ensures s'.cache.Inv ∧ Spec.getAt s.view h (bytesOf key klen) =
+    (rep : &mut Reply) requires s.cache.Inv ∧ klen ≤ 16 ∧ rep.vlen ≤ valMax
+    ensures s'.cache.Inv ∧ rep'.vlen ≤ valMax ∧ Spec.getAt s.view h (bytesOf key klen) =
       ⟨s'.view, rep'.status.toNat, bytesOf rep'.val rep'.vlen⟩ : Unit := do
   rep.status := statusMissing
   rep.vlen := 0
@@ -434,7 +434,7 @@ mp prove Store.get by
     | skip
   -- a hash with no slot, or a slot that fails a test, answers that the key is missing
   all_goals try
-    refine ⟨‹_›, (Store.get_miss ‹_› ‹_› ?_).trans (by simp [bytesOf])⟩
+    refine ⟨‹_›, by simp, (Store.get_miss ‹_› ‹_› ?_).trans (by simp [bytesOf])⟩
     intro p hp hp16
     grind
   -- a slot that passes the tests is used, answers its value and moves to the back
@@ -444,7 +444,8 @@ mp prove Store.get by
       first
         | exact ⟨‹_›, hk.2, by omega⟩
         | obtain ⟨⟩ := ‹PUnit›
-          refine ⟨(‹Cache.touch.Post _ _ _ _›).1, Store.get_hit ‹_› hk.1 ‹_› ?_ ‹_›⟩
+          refine ⟨(‹Cache.touch.Post _ _ _ _›).1, by omega,
+            Store.get_hit ‹_› hk.1 ‹_› ?_ ‹_›⟩
           grind
         | exfalso; have := s.cache.fits; unfold sizeMax at *; omega
 
@@ -590,8 +591,10 @@ request with and no value otherwise. -/
 -- the store's view and the response are the model's.
 set_option mp.autoProve false in
 public mp def atomic handle (s : &mut Store) (q : &Request) (cfg : &Config) (served : UInt64)
-    (rep : &mut Reply) requires s.cache.Inv ∧ cfg.maxKey.toNat ≤ 16 ∧ cfg.maxVal.toNat ≤ 32
-    ensures (∀ u, result = ok u → s'.cache.Inv) ∧
+    (rep : &mut Reply)
+    requires s.cache.Inv ∧ q.klen ≤ keyMax ∧ q.vlen ≤ valMax ∧ rep.vlen ≤ valMax ∧
+      cfg.maxKey.toNat ≤ 16 ∧ cfg.maxVal.toNat ≤ 32
+    ensures (∀ u, result = ok u → s'.cache.Inv) ∧ rep'.vlen ≤ valMax ∧
       (cfg.maxKey.toNat = 16 → cfg.maxVal.toNat = 32 →
         (⟨s.view, served⟩ : Spec.Model).answer q.spec =
           ⟨⟨s'.view, served⟩, Reply.response result rep' q.id.toNat⟩) : Result UInt8 Unit := do
@@ -623,13 +626,15 @@ public mp def atomic handle (s : &mut Store) (q : &Request) (cfg : &Config) (ser
   return ok ()
 
 /-- The key of a request is empty exactly when its length is 0. -/
-theorem key_eq_nil {q : Request} : bytesOf q.key q.klen = [] ↔ q.klen = 0 := by
-  have : q.klen ≤ 16 := q.klenOk
+theorem key_eq_nil {q : Request} (hk : q.klen ≤ keyMax) :
+    bytesOf q.key q.klen = [] ↔ q.klen = 0 := by
+  have : q.klen ≤ 16 := hk
   simp [bytesOf]
 
 /-- The value of a request is empty exactly when its length is 0. -/
-theorem val_eq_nil {q : Request} : bytesOf q.val q.vlen = [] ↔ q.vlen = 0 := by
-  have : q.vlen ≤ 32 := q.vlenOk
+theorem val_eq_nil {q : Request} (hv : q.vlen ≤ valMax) :
+    bytesOf q.val q.vlen = [] ↔ q.vlen = 0 := by
+  have : q.vlen ≤ 32 := hv
   simp [bytesOf]
 
 /-- `encodeBE w` gives `w` bytes. -/
@@ -655,34 +660,35 @@ mp prove handle by
   all_goals mp_split_hyps
   all_goals try subst_vars
   -- a path that serves the request keeps the invariant, and each path's tests are the model's
-  all_goals try (refine ⟨by simp_all, fun hk hv => ?_⟩)
+  all_goals try (refine ⟨by simp_all, by simp_all; try omega, fun hk hv => ?_⟩)
   all_goals try simp only [← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] at *
   all_goals try (
-    have hk16 : q.klen ≤ 16 := q.klenOk
-    have hv32 : q.vlen ≤ 32 := q.vlenOk
+    have hk16 : q.klen ≤ 16 := by omega
+    have hv32 : q.vlen ≤ 32 := by omega
     rw [spec_eq]
-    simp_all [Spec.Model.answer, Reply.response, key_eq_nil, val_eq_nil, UInt64.lt_iff_toNat_lt,
-      Nat.mod_eq_of_lt (show q.klen < 2 ^ 64 by omega),
+    simp_all [Spec.Model.answer, Reply.response, key_eq_nil hk16, val_eq_nil hv32,
+      UInt64.lt_iff_toNat_lt, Nat.mod_eq_of_lt (show q.klen < 2 ^ 64 by omega),
       Nat.mod_eq_of_lt (show q.vlen < 2 ^ 64 by omega)])
   -- the statistics are the count of requests served and the length of the view
   all_goals try (
     have hl := Store.length_view ‹s.cache.Inv›
     have := s.cache.fits
-    simp only [not_true_eq_false, ↓reduceIte, hl,
+    simp only [not_true_eq_false, hl,
       Nat.mod_eq_of_lt (show s.cache.used < 2 ^ 64 by omega)] at *
     simp_all [bytesOf]
     simp only [← List.append_assoc]
     rw [List.take_left' (by simp)])
   -- the remaining goals are the bounds of the callees' arguments, and paths that cannot be taken
   all_goals
-    have : q.klen ≤ 16 := q.klenOk
-    have : q.vlen ≤ 32 := q.vlenOk
+    have : q.klen ≤ 16 := by omega
+    have : q.vlen ≤ 32 := by omega
     have := s.cache.fits
     try unfold sizeMax at *
     first
       | contradiction
       | omega
       | exact ⟨‹_›, by omega⟩
+      | exact ⟨‹_›, by omega, by omega⟩
       | (intro; omega)
       | (exfalso; apply ‹¬(_ ∧ _)›; exact ⟨‹_›, ‹_›, ‹_›⟩)
 

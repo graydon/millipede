@@ -187,8 +187,7 @@ public structure ReqHeader where
   vlen : BE2
   deriving Data
 
-/-- A request read from a frame, with its key and value in fixed-size buffers. This is data with
-two ghost fields, the bounds of the lengths. -/
+/-- A request read from a frame, with its key and value in fixed-size buffers. This is data. -/
 public structure Request where
   /-- what the request asks -/
   op : UInt8
@@ -202,13 +201,11 @@ public structure Request where
   key : Arr UInt8 keyMax
   /-- the value, in its first `vlen` bytes -/
   val : Arr UInt8 valMax
-  /-- the key fits its buffer -/
-  klenOk : klen ≤ keyMax
-  /-- the value fits its buffer -/
-  vlenOk : vlen ≤ valMax
-  /-- the identifier fits four bytes -/
-  idOk : id.toNat < 2 ^ 32
   deriving Data
+
+/-- The lengths and identifier of a request fit its buffers and the four-byte wire field. -/
+public abbrev Request.Bounds (q : Request) : Prop :=
+  q.klen ≤ keyMax ∧ q.vlen ≤ valMax ∧ q.id.toNat < 2 ^ 32
 
 /-- The request a `Request` holds, as the model of `KvModel` reads it. -/
 @[expose] public def Request.spec (q : Request) : Spec.Request :=
@@ -243,14 +240,27 @@ theorem decode_map {l : List UInt8} (h : 9 ≤ l.length) : Spec.decode (l.map UI
     simp only [Spec.decode, Spec.num, decodeBE]
     simp; omega
 
+/-- Every answer allowed by `readByte.Assumption` is at most `endOfInput`. -/
+public theorem readByte_assumption_le {ctx : Millipede.Core.Ctx} {w : Millipede.World}
+    {r : Millipede.Core.CallResult} {v : UInt64 × Millipede.World}
+    (called : ctx.callExtern readName readByte.sig [Millipede.Data.toVal (0 : UInt64)] w = some r ∧
+      (Millipede.Data.toVal v.1, ([] : List Millipede.Core.Val)) = (r.result, r.finals) ∧
+      v.2 = r.world)
+    {e : Millipede.Event} (he : v.2 = w ++ [e]) (ha : readByte.Assumption e) :
+    v.1.toNat ≤ 256 := by
+  have hp := Millipede.Effect.answers_of_called ⟨r, called⟩ e he ha 0 rfl
+  simpa [readByte.Post, UInt64.le_iff_toNat_le, UInt64.reduceToNat] using hp
+
 -- read the request in the body `f` into `q`, and give `statusOk`, or `statusBad` when the body is
 -- shorter than a header, the key or the value is longer than its buffer, or the lengths of the
 -- header do not add up to the body; a body shorter than a header leaves the identifier 0. The
 -- request read, or the refusal, is the one `Spec.decode` reads.
 set_option mp.autoProve false in
 public mp def parse (f : &[UInt8]) (q : &mut Request)
-    ensures Spec.decode (f.toList.map UInt8.toNat) =
-      if result = 0 then .ok q'.spec else .error ⟨result, q'.id.toNat, []⟩ : UInt8 := do
+    requires q.klen ≤ keyMax ∧ q.vlen ≤ valMax
+    ensures q'.klen ≤ keyMax ∧ q'.vlen ≤ valMax ∧ q'.id.toNat < 2 ^ 32 ∧
+      Spec.decode (f.toList.map UInt8.toNat) =
+        if result = 0 then .ok q'.spec else .error ⟨result, q'.id.toNat, []⟩ : UInt8 := do
   let mut c := f.cursor
   q.id := 0
   if c.len < headerLen then return statusBad
@@ -325,12 +335,14 @@ mp prove parse by
   all_goals try subst_vars
   all_goals try (have := f.bounded; unfold sizeMax at *; omega)
   -- a body shorter than a header is refused with the identifier 0
-  case post.then => simp [Spec.decode, show f.toList.length < 9 by omega]
+  case post.then =>
+    refine ⟨by omega, by omega, by omega, ?_⟩
+    simp [Spec.decode, show f.toList.length < 9 by omega]
   -- the header's fields are the body's first nine bytes
   all_goals try simp only [Vector.toList_mk] at *
   all_goals try rw [decode_map (by omega)]
   all_goals try simp_all
-  all_goals try (have := q.klenOk; have := q.vlenOk; simp only [keyMax, valMax] at *; omega)
+  all_goals try omega
   -- the bytes of the key and of the value are copied one at a time
   all_goals try (
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
@@ -345,7 +357,9 @@ mp prove parse by
   all_goals try simp_all [Range.toList, Nat.min_eq_right]
   -- a request whose lengths add up to its body is read whole
   all_goals
-    rw [if_neg (by omega), Request.spec]
+    try refine ⟨by omega, by omega, by omega, ?_⟩
+    try rw [if_neg (by omega)]
+    rw [Request.spec]
     simp_all [List.map_take, List.map_drop]
     exact (List.take_of_length_le (by simp; omega)).symm
 
@@ -362,7 +376,7 @@ the length of the value and the value. -/
     (encodeResp status id val).length = 9 + val.length := by
   simp [encodeResp, be16]; omega
 
-/-- A reply of the store to a request: its status and a value. This is data with a ghost field. -/
+/-- A reply of the store to a request: its status and a value. This is data. -/
 public structure Reply where
   /-- the status of the response -/
   status : UInt8
@@ -370,9 +384,10 @@ public structure Reply where
   vlen : usize
   /-- the value, in its first `vlen` bytes -/
   val : Arr UInt8 valMax
-  /-- the value fits its buffer -/
-  vlenOk : vlen ≤ valMax
   deriving Data
+
+/-- The length of a reply's value fits its buffer. -/
+public abbrev Reply.Bounds (rep : Reply) : Prop := rep.vlen ≤ valMax
 
 -- the proof of `putResp` reads the encoding of a response as the encodings of its fields
 attribute [local grind =] encodeResp in
