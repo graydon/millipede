@@ -8,6 +8,7 @@ public import Millipede.Backend.Pipeline.FrameMem
 public import Millipede.Backend.Pipeline.IndexAddr
 public import Millipede.Backend.Pipeline.Licm
 public import Millipede.Backend.Pipeline.Opt
+public import Millipede.Backend.Pipeline.Peephole
 public import Millipede.Backend.Pipeline.Rotate
 public import Millipede.Backend.Pipeline.Strength
 public import Millipede.Backend.Pipeline.Unroll
@@ -61,6 +62,7 @@ def passes (conv : RegConv R) (width : Nat) : List (Opt.Pass width) :=
    { name := "dead stores", run := fun fn => dropDeadStores fn.code,
      trust := .proved fun fn => dropDeadStoresFn_runs fn },
    ConstFold.pass width,
+   Peephole.pass width,
    Licm.pass width] ++
   (if conv.indexed then [fuseIndexPass width] else [Strength.pass width]) ++
   if conv.hasRot then [Rotate.pass width] else []
