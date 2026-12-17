@@ -34,8 +34,8 @@ At `044c6e10` (`main`, `gate: green` 27/27), `compiler` is `95,346` LOC (`<= 100
 ## In flight & next
 
 - **Active plan (`doc/plans/codec.md`):**
-  - **Stage 1 (active):** `Cursor` → `Reader` rename, `r.bytes`/`w.bytes` views, `let mut sub := r.takePrefix n`,
-    and `mp_norm` list lemmas.
+  - **Stage 1 (active):** `Cursor` → `Reader` & `Sticky` → `StickyWriter` renames, `restSlice`/`takeSlice`/
+    `takeReader`, `r.bytes`/`w.bytes` views, and `mp_norm` list lemmas.
   - **Stages 2–4 (queued):** `Lib/Parser.lean`, unified `{ℓ : Secrecy}` `Lib/Codec.lean`, `Examples/Ssh/`
     migration + clean `Base64`/`Channel`/`Keys` (replacing `archive/p3-10-keys-v1`, where `3563907e`
     is preserved), and repo-wide retirement of `Lib/Wire.lean` and `Lib/Scan.lean`.
