@@ -16,7 +16,7 @@ bounded SFTP handle table, and an SSH channel window state machine.
 set_option experimental.vcgen true
 set_option mp.autoProve false
 
-namespace Millipede.Lib.Ssh.Sftp
+namespace Millipede.Examples.Ssh.Sftp
 
 open Millipede Millipede.Lib
 
@@ -733,4 +733,4 @@ public mp def Channel.closeChan (ch : &mut Channel)
 mp prove Channel.closeChan by
   mp_vcgen; all_goals simp_all [Channel.closeChan.Pre, Channel.closeChan.Post, Channel.Wf]; all_goals try omega
 
-end Millipede.Lib.Ssh.Sftp
+end Millipede.Examples.Ssh.Sftp

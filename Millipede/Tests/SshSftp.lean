@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Lib.Ssh.Sftp
+public import Millipede.Examples.Ssh.Sftp
 
 /-!
 # Tests for the SSH channel and SFTP v3 protocol layer
@@ -14,7 +14,7 @@ instantiations for the Millipede `HandleTable`, `Channel`, and cursor/writer cod
 
 namespace Millipede.Tests.SshSftp
 
-open Millipede Millipede.Lib Millipede.Lib.Ssh.Sftp
+open Millipede Millipede.Lib Millipede.Examples.Ssh.Sftp
 
 private def bH0 : List UInt8 := [104, 48]                                              -- "h0"
 private def bH : List UInt8 := [104]                                                   -- "h"
@@ -200,25 +200,25 @@ example (ch ch' : Channel) (add : UInt32) (ok : Bool)
 
 -- All verified Millipede functions and state transitions expose sealed Hoare triples
 example : True := by
-  have _ := @Millipede.Lib.Ssh.Sftp.putU32.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.putU64.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.putSliceBounded.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.putSshBytes.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.putSftpHdr.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.takeU32BE.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.takeU64BE.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.parseSftpHdr.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.checkPath.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.HandleTable.reset.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.HandleTable.alloc.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.HandleTable.close.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.HandleTable.checkIo.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.Channel.openInit.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.Channel.confirmOpen.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.Channel.acceptSftp.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.Channel.consume.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.Channel.adjust.spec
-  have _ := @Millipede.Lib.Ssh.Sftp.Channel.closeChan.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.putU32.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.putU64.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.putSliceBounded.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.putSshBytes.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.putSftpHdr.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.takeU32BE.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.takeU64BE.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.parseSftpHdr.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.checkPath.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.HandleTable.reset.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.HandleTable.alloc.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.HandleTable.close.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.HandleTable.checkIo.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.Channel.openInit.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.Channel.confirmOpen.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.Channel.acceptSftp.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.Channel.consume.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.Channel.adjust.spec
+  have _ := @Millipede.Examples.Ssh.Sftp.Channel.closeChan.spec
   trivial
 
 end Millipede.Tests.SshSftp

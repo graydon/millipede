@@ -50,3 +50,5 @@ public import Millipede.Tests.CryptoSha3
 public import Millipede.Tests.Dwarf
 public import Millipede.Tests.CryptoMlKem
 public import Millipede.Tests.CryptoSha2
+public import Millipede.Tests.CryptoEd25519
+public import Millipede.Tests.SshSftp

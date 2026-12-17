@@ -20,3 +20,5 @@ public import Millipede.Lib.Crypto.Sha256
 public import Millipede.Lib.Crypto.Sha512
 public import Millipede.Lib.Crypto.MlKemNtt
 public import Millipede.Lib.Crypto.MlKem
+public import Millipede.Lib.Crypto.Field25519
+public import Millipede.Lib.Crypto.Ed25519

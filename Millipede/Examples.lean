@@ -53,3 +53,4 @@ public import Millipede.Examples.Gzip.DeflateEncodeProof
 public import Millipede.Examples.Gzip.GzipEncodeProof
 public import Millipede.Examples.Gzip.InflateFacts
 public import Millipede.Examples.Gzip.InflateProof
+public import Millipede.Examples.Ssh.Sftp
