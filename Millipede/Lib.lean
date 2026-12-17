@@ -16,5 +16,7 @@ public import Millipede.Lib.BufIo
 public import Millipede.Lib.Args
 public import Millipede.Lib.BitCursor
 public import Millipede.Lib.Crypto.Sha3
+public import Millipede.Lib.Crypto.Sha256
+public import Millipede.Lib.Crypto.Sha512
 public import Millipede.Lib.Crypto.MlKemNtt
 public import Millipede.Lib.Crypto.MlKem
