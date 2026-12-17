@@ -382,6 +382,48 @@ public mp def concreteCallsGeneric (x : UInt64) (y : UInt8) (p : &mut Pkt) : Res
   p.tag := concreteFirst t +% b.toUInt64
   return callGenCursorAndWriter (&mut p)
 
+-- =========================================================================
+-- 5. mp_norm VC normalization for Cursor / Writer / Slice / Range
+-- =========================================================================
+
+set_option mp.autoProve false in
+public mp def normCursorRead (c : &mut Cursor UInt8)
+    ensures c'.hi = c.hi : Result Unit UInt8 := do
+  if c.len < 2 then return err ()
+  let v := c.peek
+  c.advance 2
+  return ok v
+
+mp prove normCursorRead by
+  mp_vcgen
+  all_goals mp_norm
+  all_goals try (first | trivial | omega | grind)
+
+set_option mp.autoProve false in
+public mp def normWriterLoop (w : &mut Writer UInt8) : Result Unit Unit := do
+  if w.len < 4 then return err ()
+  for _ in 0...<4 invariant pref _ => w'.pos = w.pos + pref.length ∧ w'.end = w.end do
+    w.put 1
+  return ok ()
+
+mp prove normWriterLoop by
+  mp_vcgen
+  all_goals mp_norm [List.length_append, List.length_singleton]
+  all_goals try (first | trivial | omega | grind)
+
+set_option mp.autoProve false in
+public mp def normSliceExtra (s : &mut [UInt8]) (x : UInt8)
+    requires x < 10 : Result Unit UInt8 := do
+  if s.len < 1 then return err ()
+  s[0] := x
+  return ok s[0]
+
+mp prove normSliceExtra by
+  mp_vcgen
+  all_goals mp_norm [Nat.add_zero]
+  all_goals mp_norm
+  all_goals (first | trivial | omega)
+
 mp unit
 
 end Millipede.TestErgonomics
