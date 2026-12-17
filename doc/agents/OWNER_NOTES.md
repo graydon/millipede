@@ -22,9 +22,9 @@ decisions about the design. This file holds how the work is done.
 - When a second target needs code, the target-independent part is first moved into `Backend/`
   behind a generic interface, the existing proofs are ported to it, and only then is the new
   target added. No per-target copy of an algorithm or its proof.
-- The library, proofs included, stays under 100,000 lines of code as `scripts/loc.sh` counts
-  them, and a clean build under about five minutes. Proofs are factored, lean on automation, and
-  state only the facts a theorem needs.
+- The compiler (excluding `Millipede/Lib/` stdlib), proofs included, stays under 100,000 lines of
+  code as `scripts/loc.sh` counts them, and a clean build under about five minutes. Proofs are
+  factored, lean on automation, and state only the facts a theorem needs.
 - Code quality within two times `gcc -O1` is the goal.
 
 ## How work is done
