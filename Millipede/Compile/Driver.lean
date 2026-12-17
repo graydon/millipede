@@ -38,9 +38,7 @@ namespace Millipede.Driver
 
 /-- Run one stage, prefixing its refusal with the stage's name. -/
 def stage {α : Type} (name : String) (result : Except String α) : Except String α :=
-  match result with
-  | .ok value => .ok value
-  | .error message => .error s!"{name}: {message}"
+  match result with | .ok v => .ok v | .error msg => .error s!"{name}: {msg}"
 
 /-- The checks: types, signatures, assignment and linearity, then the borrow checker. -/
 def checkModule (width : Core.Width) (module : Core.Module) : Except String Core.Module := do
@@ -378,7 +376,8 @@ def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn too
   let some calls := Lin.callBound fn.allocated.code (chargedCost known fn.core)
     | throw s!"the calls of {fn.core.name} have no bound"
   let ticks : Nat := Lower.tickBound toolchain.width fn.core flatFn
-  let factor : Nat := costFactor ticks ((Lin.tickSpan fn.allocated.code).getD 0)
+  let span := (Lin.tickSpan fn.allocated.code).getD 0
+  let factor : Nat := costFactor ticks span
   let callees : List (Option Core.Decl) :=
     (Backend.callSyms fn.allocated.code).map (Core.Decl.find? known)
   let calleeTerms : List Core.LinExpr :=
@@ -389,8 +388,7 @@ def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn too
                        c.terms.map fun t => (t.1, (ticks + 1) * t.2) },
            stack := toolchain.frameBytes fn.allocated + calleeStack,
            bounded := callees.all fun callee => callee.any (·.bounded),
-           sizeCost := sizedCost (Lower.tickSized fn.core flatFn)
-             ((Lin.tickSpan fn.allocated.code).getD 0) length calls }
+           sizeCost := sizedCost (Lower.tickSized fn.core flatFn) span length calls }
 
 /-- The C functions the units call, each with the cost and stack its declaration states, which the
 ledger lists as trusted: a function the units were not compiled against a declaration of, or
@@ -558,14 +556,15 @@ again after the Core passes, as is each body an import publishes before the inli
 def compileUnitParts (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.Module) :
     Except String (UnitParts toolchain) := do
   let instances ← stage "instances" (importedInstances toolchain.width imports module.instances)
-  stage "imports" (checkImports (imports ++ instances) module)
+  let allImports := imports ++ instances
+  stage "imports" (checkImports allImports module)
   stage "imports" (recheckFns toolchain (imports.filterMap (·.inlineBody)))
   stage "imports" (checkPublishedCalls imports)
   let checked ← stage "check" (checkModule toolchain.width (concreteModule imports module))
-  stage "labels" (LabelCheck.module (imports ++ instances) module)
+  stage "labels" (LabelCheck.module allImports module)
   let rewritten ← stage "core passes" (corePasses imports checked)
   stage "check after the core passes" (recheckModule toolchain
-    { imports := imports ++ instances, module := rewritten, earlier := [],
+    { imports := allImports, module := rewritten, earlier := [],
       instances := ownInstances imports module } rewritten)
   let flatModule ← stage "lower" (lowerModule toolchain.width rewritten)
   stage "lower" (checkDataAlign flatModule)
@@ -661,10 +660,11 @@ def compileUnit (toolchain : Toolchain) (imports : List Core.Decl) (module : Cor
   let exports ← declareFns toolchain { parts, imports, module } { exports := [], instances }
     module.fns
   checkDefines parts.object exports
+  let insts := module.instances.eraseDups
   return { object := parts.object, interface := { name := module.name, exports },
-           cImports := cImports parts.rewritten, instances := module.instances.eraseDups,
+           cImports := cImports parts.rewritten, instances := insts,
            generics := module.fns.filter (!·.params.isEmpty),
-           genericCalls := genericCallsOf module.fns module.instances.eraseDups, imports }
+           genericCalls := genericCallsOf module.fns insts, imports }
 
 /-! ## Compiling instances -/
 
