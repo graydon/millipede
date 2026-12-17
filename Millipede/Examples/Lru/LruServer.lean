@@ -112,7 +112,8 @@ theorem Served.lookup {r r' : LruRoot} {c : Cache} {i : Nat} {res : Result Unit 
   hinv.2.2.step hi hinv.2.1
     (by simp [Request.toOp, hop, Model.serve, Cache.lookup_view hinv.1 hpost]) hx
 
-public mp def lruInit (r : &mut LruRoot) ensures r'.cache.Inv ∧ ∀ k, r'.cache.get k = none : Unit := do
+public mp def lruInit (r : &mut LruRoot)
+    ensures r'.cache.Inv ∧ ∀ k, r'.cache.get k = none : Unit := do
   Cache.clear (&mut r.cache)
 
 set_option mp.autoProve false in
@@ -147,7 +148,9 @@ mp prove lruStep by
   -- the cache meets its invariant at each call, and the counter is below its bound
   all_goals first
     | exact hinv.1
-    | (exfalso; have := Range.split_usize hsplit; omega)
+    | exfalso
+      have := Range.split_usize hsplit
+      omega
 
 mp program lru units [Millipede.Lib.Map, Millipede.Lib.Links, Millipede.Examples.Lru.LruCache]
   (root : LruRoot) init lruInit step lruStep invariant fun r => r.cache.Inv
@@ -165,11 +168,76 @@ public theorem lru_preserves : lru.StepPreserves := by
 /-- The answers of the server's run on a list of batches of requests, the outboxes of its steps
 joined in order: before each step the next batch is placed in the inbox, and the run gives `none`
 if a step fails. -/
-@[expose] public noncomputable def serveBatches (r : LruRoot) : List (Arr Request 4) → Option (List UInt64)
+@[expose] public noncomputable def serveBatches (r : LruRoot) :
+    List (Arr Request 4) → Option (List UInt64)
   | [] => some []
   | b :: bs => match lruStep { r with inbox := b } with
     | some (_, r') => (serveBatches r' bs).map (r'.outbox.toList ++ ·)
     | none => none
+
+/-- The answers and final root of the server's run on a list of batches of requests. -/
+@[expose] public noncomputable def serveBatchesState (r : LruRoot) :
+    List (Arr Request 4) → Option (List UInt64 × LruRoot)
+  | [] => some ([], r)
+  | b :: bs => match lruStep { r with inbox := b } with
+    | some (_, r') => (serveBatchesState r' bs).map fun p => (r'.outbox.toList ++ p.1, p.2)
+    | none => none
+
+/-- Taking only the answers from `serveBatchesState` matches `serveBatches`. -/
+public theorem serveBatchesState_fst (r : LruRoot) (bs : List (Arr Request 4)) :
+    (serveBatchesState r bs).map Prod.fst = serveBatches r bs := by
+  induction bs generalizing r with
+  | nil => rfl
+  | cons b bs ih =>
+    simp only [serveBatchesState, serveBatches]
+    cases lruStep { r with inbox := b } with
+    | none => rfl
+    | some p =>
+      dsimp only
+      rw [← ih p.2]
+      simp only [Option.map_map, Function.comp_def]
+
+/-- From a root whose cache meets its invariant, `serveBatchesState` succeeds, answers every
+request as the model does, preserves the cache invariant, updates the cache view to match the
+model's state after all batches, and agrees with `Model.lookup` on every key. -/
+public theorem serveBatchesState_refines (bs : List (Arr Request 4)) :
+    ∀ r : LruRoot, r.cache.Inv →
+      ∃ out r', serveBatchesState r bs = some (out, r') ∧
+        out.map UInt64.toNat =
+          (r.cache.view.run (bs.flatMap opsOf)).answers.map (·.getD 0) ∧
+        r'.cache.Inv ∧
+        r'.cache.view = (r.cache.view.run (bs.flatMap opsOf)).after ∧
+        ∀ k, r'.cache.get k = (r.cache.view.run (bs.flatMap opsOf)).after.lookup k := by
+  induction bs with
+  | nil =>
+    intro r hinv
+    exact ⟨[], r, rfl, rfl, hinv, rfl, fun k => (hinv.lookup_view (k := k)).symm⟩
+  | cons b bs ih =>
+    intro r hinv
+    obtain ⟨⟨u, r'⟩, hstep, hpost, hview, hout⟩ :=
+      Triple.option_some (lruStep.spec { r with inbox := b }) hinv
+    have hlen : (opsOf b).length = 4 := by simp [opsOf]
+    simp only [List.take_of_length_le (Nat.le_of_eq hlen), Vector.length_toList, Nat.le_refl,
+      List.take_of_length_le] at hview hout
+    obtain ⟨out', rFinal, hrest, hans, hinvF, hviewF, hgetF⟩ := ih r' hpost
+    refine ⟨r'.outbox.toList ++ out', rFinal, by simp [serveBatchesState, hstep, hrest], ?_,
+      hinvF, ?_, ?_⟩
+    · simp [Model.run_append, ← hview, hout, hans]
+    · simp [Model.run_append, ← hview, hviewF]
+    · intro k
+      simpa [Model.run_append, ← hview] using hgetF k
+
+/-- From `init`, the server answers every list of batches as an empty LRU cache of 16 entries and
+leaves its live cache matching the final model state on every key. -/
+public theorem lru_refines_state {r : LruRoot} {r0 : Unit × LruRoot} (h : lruInit r = some r0)
+    (bs : List (Arr Request 4)) :
+    ∃ out r', serveBatchesState r0.2 bs = some (out, r') ∧
+      out.map UInt64.toNat = (Model.run [] (bs.flatMap opsOf)).answers.map (·.getD 0) ∧
+      r'.cache.Inv ∧
+      r'.cache.view = (Model.run [] (bs.flatMap opsOf)).after ∧
+      ∀ k, r'.cache.get k = (Model.run [] (bs.flatMap opsOf)).after.lookup k := by
+  have hpost := Triple.post_of_eq_some r0 (lruInit.spec r) (lruInit.pre_of_isSome r) h
+  simpa [Cache.clear_view (c := r.cache) hpost] using serveBatchesState_refines bs r0.2 hpost.1
 
 /-- From a root whose cache meets its invariant, the server's run answers every list of batches
 as the model answers their requests in order from the view of the cache, with 0 where the model
@@ -180,7 +248,9 @@ theorem serveBatches_refines (bs : List (Arr Request 4)) :
       (serveBatches r bs).map (·.map UInt64.toNat) =
         some ((r.cache.view.run (bs.flatMap opsOf)).answers.map (·.getD 0)) := by
   induction bs with
-  | nil => intro r _; simp [serveBatches, Model.run]
+  | nil =>
+    intro r _
+    simp [serveBatches, Model.run]
   | cons b bs ih =>
     intro r hinv
     obtain ⟨⟨u, r'⟩, hstep, hpost, hview, hout⟩ :=

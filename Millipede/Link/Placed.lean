@@ -58,20 +58,20 @@ theorem emitModule_fn {L : LinkTarget} (proved : L.Facts) {mod : Lin.Module (Lin
   simp only [Backend.emitModule, Bytes.bind_eq_ok,
     Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and, exists_false, and_false, false_or] at emitted
   obtain ⟨assembled, assembledOk, -, placed⟩ := emitted
-  -- each function of the module is selected and assembled
-  have each : ∀ g ∈ mod.fns, ∀ item, (do let asm ← (do L.assemble (← L.kit.select g)); pure (g.name, asm) :
-      Except String (String × Backend.AsmOut)) = .ok item →
-      ∃ instrs, L.kit.select g = .ok instrs ∧ L.assemble instrs = .ok item.2 ∧ item.1 = g.name := by
-    intro g _ item ok
+  have each {g item}
+      (ok : (do let asm ← (do L.assemble (← L.kit.select g)); pure (g.name, asm) :
+        Except String (String × Backend.AsmOut)) = .ok item) :
+      ∃ instrs, L.kit.select g = .ok instrs ∧
+        L.assemble instrs = .ok item.2 ∧ item.1 = g.name := by
     simp only [Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at ok
     obtain ⟨asm, ⟨instrs, selected, assembled⟩, rfl⟩ := ok
     exact ⟨instrs, selected, assembled, rfl⟩
   obtain ⟨item, itemMem, itemOk⟩ := mapM_ok_mem assembledOk f member
-  obtain ⟨instrs, selected, assembled, named⟩ := each f member item itemOk
-  obtain ⟨fn, fnName, fnAsm, fnPlaced⟩ := placeObject_fn_of proved placed (fun other otherMem => by
-    obtain ⟨g, gMem, gOk⟩ := mapM_ok_result assembledOk other otherMem
-    obtain ⟨instrs, -, assembled, -⟩ := each g gMem other gOk
-    exact ⟨instrs, assembled⟩) (name := item.1) (asm := item.2) (by simpa using itemMem)
+  obtain ⟨instrs, selected, assembled, named⟩ := each itemOk
+  obtain ⟨fn, fnName, fnAsm, fnPlaced⟩ := placeObject_fn_of proved placed (fun other otherMem =>
+    let ⟨_, _, gOk⟩ := mapM_ok_result assembledOk other otherMem
+    let ⟨instrs, _, assembled, _⟩ := each gOk
+    ⟨instrs, assembled⟩) (by simpa using itemMem)
   exact ⟨instrs, item.2, selected, assembled, fn, fnName.trans named, fnAsm, fnPlaced⟩
 
 /-- The field of a relative relocation written for an image moved by the load bias is the field
@@ -83,15 +83,14 @@ theorem relocField_shift {kind : Obj.RelocKind} (relative : kind ≠ .abs64) {bi
       .ok field := by
   have same : ((bias + target : Nat) : Int) + addend - ((bias + place : Nat) : Int) =
       (target : Int) + addend - place := by push_cast; omega
-  cases kind <;> first
-    | exact absurd rfl relative
-    | (simp only [relocField] at written ⊢
-       rw [same]
-       split at written
-       · rename_i inRange
-         simp only [inRange]
-         exact written
-       · cases written)
+  cases kind with
+  | abs64 => exact absurd rfl relative
+  | _ =>
+    simp only [relocField] at written ⊢
+    rw [same]
+    split at written
+    · simp_all
+    · cases written
 
 /-- A fold that patches bytes one item at a time gives the bytes patched by the fixes the items
 give, moved by `shift`, when the fold's patch of each item is that of its fix moved. -/
@@ -103,17 +102,17 @@ theorem foldlM_patchAll {α β : Type} {step : List UInt8 → α → Option (Lis
           ∀ bytes, step bytes item = some (patch bytes moved.offset moved.field)) →
       items.mapM source = .ok middles → middles.mapM fixOf = .ok fixes →
         items.foldlM step bytes = some (patchAll bytes (fixes.filterMap shift))
-  | [], middles, fixes, bytes, _, sourced, fixed => by
+  | [], _, _, _, _, sourced, fixed => by
     simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at sourced
     subst sourced
     simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at fixed
     subst fixed
     rfl
-  | item :: rest, middles, fixes, bytes, each, sourced, fixed => by
+  | item :: _, _, _, _, each, sourced, fixed => by
     simp only [List.mapM_cons, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at sourced
-    obtain ⟨middle, middleOk, middleRest, restOk, rfl⟩ := sourced
+    obtain ⟨middle, middleOk, _, restOk, rfl⟩ := sourced
     simp only [List.mapM_cons, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at fixed
-    obtain ⟨fix, fixOk, fixRest, fixRestOk, rfl⟩ := fixed
+    obtain ⟨fix, fixOk, _, fixRestOk, rfl⟩ := fixed
     obtain ⟨moved, shifted, patched⟩ := each item List.mem_cons_self middle fix middleOk fixOk
     simp only [List.foldlM_cons, patched, List.filterMap_cons, shifted, patchAll]
     exact foldlM_patchAll _ (fun other member => each other (List.mem_cons_of_mem _ member))
@@ -162,7 +161,7 @@ def bias : Nat := if l.image.positionIndependent then l.config.loadBias else 0
 theorem bias_aligned : l.bias % Elf.pageSize = 0 := by
   unfold bias
   split
-  · rename_i independent; exact l.biasAligned independent
+  · exact l.biasAligned ‹_›
   · rfl
 
 /-- The address of a symbol in the loaded image: its export's, moved by the bias. -/
@@ -246,8 +245,7 @@ theorem textCode_in {L : LinkTarget} {env : L.Env}
   · rw [executable]
     simp only [Loaded.executableRegions, length, List.all_eq_true,
       List.mem_range, List.any_eq_true, List.mem_map, List.mem_filter]
-    intro i lt
-    exact ⟨_, ⟨_, ⟨mapped, by simp [imageMapping, text]⟩, rfl⟩, contains i lt⟩
+    exact fun i lt => ⟨_, ⟨_, ⟨mapped, by simp [imageMapping, text]⟩, rfl⟩, contains i lt⟩
   · intro i lt
     rw [length] at lt
     have disjoint := l.disjoint
@@ -331,68 +329,53 @@ theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : Obj.Obje
   obtain ⟨fixesBefore, fixesOwn, beforeOk, ownFixesOk, rfl⟩ := mapM_append_ok frontOk
   -- each fix is at its relocation's offset, as wide as its field
   have fixAt : ∀ reloc fix,
-      relocFix (PatchContext.sectionPatch ⟨l.opts, l.objects, l.resolution⟩ sec) reloc = .ok fix → fix.offset = reloc.offset ∧ fix.field.length = fieldWidth reloc.kind :=
-    fun reloc fix ok => ⟨(relocFix_ok ok).1, relocField_length (relocFix_ok ok).2⟩
+      relocFix (PatchContext.sectionPatch ⟨l.opts, l.objects, l.resolution⟩ sec) reloc =
+        .ok fix →
+      fix.offset = reloc.offset ∧ fix.field.length = fieldWidth reloc.kind :=
+    fun _ _ ok => ⟨(relocFix_ok ok).1, relocField_length (relocFix_ok ok).2⟩
   -- the function's own fixes lie inside it, and the others outside
   have ownInside : ∀ fix ∈ fixesOwn, fn.offset ≤ fix.offset ∧
-      fix.offset + fix.field.length ≤ fn.offset + fn.asm.bytes.length := by
-    intro fix member
+      fix.offset + fix.field.length ≤ fn.offset + fn.asm.bytes.length := fun fix member => by
     obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result ownFixesOk fix member
-    obtain ⟨r, rMem, -, offset, kind⟩ := Backend.fnRelocs_mem ownOk reloc relocMem
-    obtain ⟨offsetIs, widthIs⟩ := fixAt reloc fix fixed
+    obtain ⟨r, rMem, -, _, kind⟩ := Backend.fnRelocs_mem ownOk reloc relocMem
+    obtain ⟨_, widthIs⟩ := fixAt reloc fix fixed
     have := (relocsOk r rMem).2
     rw [kind] at widthIs
     omega
-  have fromOther : ∀ fix ∈ fixesBefore ++ fixesAfter,
-      ∃ reloc ∈ before ++ after,
-        relocFix (PatchContext.sectionPatch ⟨l.opts, l.objects, l.resolution⟩ sec) reloc = .ok fix := by
-    intro fix member
-    rcases List.mem_append.mp member with inBefore | inAfter
-    · obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result beforeOk fix inBefore
-      exact ⟨reloc, List.mem_append_left _ relocMem, fixed⟩
-    · obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result afterOk fix inAfter
-      exact ⟨reloc, List.mem_append_right _ relocMem, fixed⟩
   have othersOutside : ∀ fix ∈ fixesBefore ++ fixesAfter,
-      fix.offset + fix.field.length ≤ fn.offset ∨
-        fn.offset + fn.asm.bytes.length ≤ fix.offset := by
+      (fix.offset + fix.field.length ≤ fn.offset ∨
+        fn.offset + fn.asm.bytes.length ≤ fix.offset) ∧ 0 < fix.field.length := by
     intro fix member
-    obtain ⟨reloc, relocMem, fixed⟩ := fromOther fix member
+    obtain ⟨reloc, relocMem, fixed⟩ : ∃ reloc ∈ before ++ after,
+        relocFix (PatchContext.sectionPatch ⟨l.opts, l.objects, l.resolution⟩ sec) reloc =
+          .ok fix := by
+      rcases List.mem_append.mp member with h | h
+      · obtain ⟨r, hm, hf⟩ := mapM_ok_result beforeOk fix h
+        exact ⟨r, List.mem_append_left _ hm, hf⟩
+      · obtain ⟨r, hm, hf⟩ := mapM_ok_result afterOk fix h
+        exact ⟨r, List.mem_append_right _ hm, hf⟩
     obtain ⟨offsetIs, widthIs⟩ := fixAt reloc fix fixed
-    rw [offsetIs, widthIs]
-    exact outside reloc relocMem
-  -- the function's part of the patched section is its bytes patched by its own fixes
-  have width : ∀ fix ∈ fixesBefore ++ fixesAfter, 0 < fix.field.length := by
-    intro fix member
-    obtain ⟨reloc, -, fixed⟩ := fromOther fix member
-    rw [(fixAt reloc fix fixed).2]
-    cases reloc.kind <;> decide
-  have outsideNone : ∀ fix ∈ fixesBefore ++ fixesAfter,
-      Fix.shiftIn fn.offset fn.asm.bytes.length fix = none := by
-    intro fix member
-    have := othersOutside fix member
-    have := width fix member
-    simp only [Fix.shiftIn]
-    split <;> first | rfl | omega
+    exact ⟨by rw [offsetIs, widthIs]; exact outside reloc relocMem,
+      by rw [widthIs]; cases reloc.kind <;> decide⟩
+  have outsideNone : ∀ {list : List Fix},
+      (∀ fix ∈ list, fix ∈ fixesBefore ++ fixesAfter) →
+      list.filterMap (Fix.shiftIn fn.offset fn.asm.bytes.length) = [] := fun sub =>
+    List.filterMap_eq_nil_iff.mpr fun fix member => by
+      obtain ⟨out, pos⟩ := othersOutside fix (sub fix member)
+      simp only [Fix.shiftIn]
+      split <;> first | rfl | omega
   have window : (bytes.drop fn.offset).take fn.asm.bytes.length =
       patchAll fn.asm.bytes (fixesOwn.filterMap (Fix.shiftIn fn.offset fn.asm.bytes.length)) := by
-    have fits : ∀ fix ∈ fixesBefore ++ fixesOwn ++ fixesAfter,
-        fix.offset + fix.field.length ≤ text.length := by
-      intro fix member
-      have := fixesFit fix member
-      simpa [PatchContext.sectionPatch, ← secAt] using this
-    rw [bytesIs, window_patchAll (by rw [← secAt]; exact fits) (by
-      intro fix member
+    rw [bytesIs, window_patchAll (fun fix member => by
+      simpa [PatchContext.sectionPatch, ← secAt] using fixesFit fix member) (fun fix member => by
       simp only [List.mem_append] at member
-      rcases member with (inBefore | inOwn) | inAfter
-      · exact Or.inr (othersOutside fix (List.mem_append_left _ inBefore))
-      · exact Or.inl (ownInside fix inOwn)
-      · exact Or.inr (othersOutside fix (List.mem_append_right _ inAfter))),
-      ← secAt, fnBytes]
+      rcases member with (h | h) | h
+      · exact Or.inr (othersOutside fix (List.mem_append_left _ h)).1
+      · exact Or.inl (ownInside fix h)
+      · exact Or.inr (othersOutside fix (List.mem_append_right _ h)).1), ← secAt, fnBytes]
     simp only [List.filterMap_append,
-      List.filterMap_eq_nil_iff.mpr fun fix member => outsideNone fix
-        (List.mem_append_left _ member),
-      List.filterMap_eq_nil_iff.mpr fun fix member => outsideNone fix
-        (List.mem_append_right _ member), List.nil_append, List.append_nil]
+      outsideNone (fun _ => List.mem_append_left _),
+      outsideNone (fun _ => List.mem_append_right _), List.nil_append, List.append_nil]
   -- the fold of `patchedBytes` writes the fields the function's own fixes hold
   have patched : ∀ placement : Placement, placement.codeBase = l.bias + (sec.addr + fn.offset) →
       placement.symbolAddr = l.symbolAddr → Backend.patchedBytes placement fn.asm =
@@ -543,9 +526,8 @@ theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : Pr
     rfl, linked,
     by simpa using fits, rfl, rfl, fun bound bounded => ?_, fun bound bounded => ?_⟩⟩
   · simp only [Bool.and_eq_true] at bounded
-    split at bounded
-    · cases bounded; rfl
-    · cases bounded
+    split at bounded <;> cases bounded
+    rfl
   · simp only [Bool.and_eq_true, List.isEmpty_iff] at bounded
     split at bounded
     · rename_i constant
@@ -864,11 +846,10 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
             addrs := link.symbolAddr_eq, cStack := fun sym absent => ?_,
             entries := ?_, initSteps := ?_, stepSteps := ?_ }⟩
   · -- no declaration names a symbol no unit declares
-    have none : Core.Decl.find? (CompiledUnit.exports run.units) sym = none := by
-      refine List.find?_eq_none.mpr fun decl member named => absent ?_
-      have same : decl.name = sym := by simpa using named
-      rw [← same]
-      exact List.mem_map_of_mem (f := Core.Decl.name) member
+    have none : Core.Decl.find? (CompiledUnit.exports run.units) sym = none :=
+      List.find?_eq_none.mpr fun decl member named => absent <| by
+        rw [← show decl.name = sym by simpa using named]
+        exact List.mem_map_of_mem (f := Core.Decl.name) member
     simp [RunLink.program, none]
   · intro sym isEntry
     obtain ⟨decl, found, sig, stackLe, plain⟩ : ∃ decl,
@@ -895,9 +876,12 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
     have := le_powerOfTwoAbove
       (max ((L.stubSteps (run.entry.root.size .w64)).1 + linux.init.cost.const)
         ((L.stubSteps (run.entry.root.size .w64)).2 + linux.step.cost.const))
-  · refine ⟨linux.init.cost.const, ?_, by simp only [HeadlineRun.rootBytes]; omega⟩
-    simp [RunLink.program, initFound, Core.Decl.bound, initBounded, initConst]
-  · refine ⟨linux.step.cost.const, ?_, by simp only [HeadlineRun.rootBytes]; omega⟩
-    simp [RunLink.program, stepFound, Core.Decl.bound, stepBounded, stepConst]
+    first
+    | exact ⟨linux.init.cost.const,
+        by simp [RunLink.program, initFound, Core.Decl.bound, initBounded, initConst],
+        by simp only [HeadlineRun.rootBytes]; omega⟩
+    | exact ⟨linux.step.cost.const,
+        by simp [RunLink.program, stepFound, Core.Decl.bound, stepBounded, stepConst],
+        by simp only [HeadlineRun.rootBytes]; omega⟩
 
 end Millipede.Link

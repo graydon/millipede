@@ -416,9 +416,9 @@ def idxLoadFn : Fn Nat := mkFn "idxLoad" [0, 1] 1
   | .loadIdx .. => true | _ => false)
 #guard (backend idxLoadFn).code.any fun | .loadIdx .. => true | _ => false
 #guard !(backend idxLoadFn).code.any fun | .bin .. => true | _ => false
-#guard (optReport X64.regConv 64 idxLoadFn).length == 10
-#guard (optReport A64.regConv 64 idxLoadFn).length == 9
-#guard (optReport RV64.regConv 64 idxLoadFn).length == 9
+#guard (optReport X64.regConv 64 idxLoadFn).length == 11
+#guard (optReport A64.regConv 64 idxLoadFn).length == 10
+#guard (optReport RV64.regConv 64 idxLoadFn).length == 10
 
 /-- A function that computes `base + index * 8` and stores through it. -/
 def idxStoreFn : Fn Nat := mkFn "idxStore" [0, 1, 2] 0
@@ -799,5 +799,47 @@ def rotUnsafeFn : Fn Nat := mkFn "rotUnsafe" [0] 1
 #guard runSrc { rotSwappedFn with code := Rotate.rewriteCode 64 rotSwappedFn.code } [0x123456789abcdef0] ==
   runSrc rotSwappedFn [0x123456789abcdef0]
 #guard Rotate.rewriteCode 64 rotUnsafeFn.code == rotUnsafeFn.code
+
+/-! ## Local peephole and redundant-move optimization -/
+
+/-- Algebraic identities and redundant moves are simplified to `mov` or `tick 0`. -/
+def peepholeIdentFn : Fn Nat := mkFn "peepholeIdent" [0, 1] 1
+  [.mov 0 (s 0),
+   .mov 2 (im 7),
+   .mov 2 (im 7),
+   .mov 3 (s 0),
+   .mov 0 (s 3),
+   .bin 4 .add (s 0) (im 0),
+   .bin 5 .mul (s 4) (im 1),
+   .bin 6 .band (s 5) (im (2 ^ 64 - 1)),
+   .bin 7 .bxor (s 6) (s 6),
+   .bin 8 .sub (s 6) (s 6),
+   .bin 9 .eq (s 6) (s 6),
+   .bin 10 .ult (s 6) (s 6),
+   .bin 11 .add (s 6) (s 7),
+   .bin 12 .add (s 11) (s 8),
+   .bin 13 .add (s 12) (s 9),
+   .bin 14 .add (s 13) (s 10),
+   .bin 15 .add (s 14) (s 2),
+   .ret [s 15]]
+
+/-- Writes and labels reset local equality tracking so non-redundant moves stay. -/
+def peepholeKillFn : Fn Nat := mkFn "peepholeKill" [0] 1
+  [.mov 1 (s 0),
+   .bin 1 .add (s 1) (im 1),
+   .mov 1 (s 0),
+   .label 0,
+   .mov 1 (s 0),
+   .ret [s 1]]
+
+#guard (Peephole.rewriteCode 64 peepholeIdentFn.code).take 11 ==
+  [.tick 0, .mov 2 (im 7), .tick 0, .mov 3 (s 0), .tick 0,
+   .mov 4 (s 0), .mov 5 (s 4), .mov 6 (s 5),
+   .mov 7 (im 0), .mov 8 (im 0), .mov 9 (im 1)]
+#guard runSrc { peepholeIdentFn with code := Peephole.rewriteCode 64 peepholeIdentFn.code }
+  [42, 9] == runSrc peepholeIdentFn [42, 9]
+#guard agrees peepholeIdentFn [[0, 0], [42, 9], [2 ^ 64 - 1, 1]]
+#guard Peephole.rewriteCode 64 peepholeKillFn.code == peepholeKillFn.code
+#guard agrees peepholeKillFn [[0], [5]]
 
 end Millipede.Tests.Opt

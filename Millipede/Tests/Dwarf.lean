@@ -72,7 +72,7 @@ def makeExit42Debug (baseAddr : Nat) : DebugUnit :=
          declFile := 1, declLine := 5, returnType? := some sampleTypeBuild.index }],
     lineProgram :=
       { dirs := ["src"],
-        files := [{ name := "src/exit42.mp", dirIdx := 1 }],
+        files := [{ name := "exit42.mp", dirIdx := 1 }],
         rows,
         endPc := baseAddr + textLen } }
 
@@ -164,6 +164,48 @@ def tinyObjDebug (source : String) : DebugUnit :=
       { files := [{ name := source }],
         rows := lineRowsOfOffsets 0 [0, 4] 1 1,
         endPc := 8 } }
+
+/-- Multi-function x86-64 relocatable object (`helper` at offset 0, `_start` at offset 6). -/
+def multiFnObj : Object :=
+  { sections :=
+      [{ name := ".text", kind := .text, align := 16,
+         bytes :=
+           [ 0xb8, 0x2a, 0x00, 0x00, 0x00, 0xc3,
+             0xe8, 0xf5, 0xff, 0xff, 0xff,
+             0x89, 0xc7,
+             0xb8, 0x3c, 0x00, 0x00, 0x00,
+             0x0f, 0x05 ] }],
+    symbols :=
+      [ { name := "helper", def? := some (0, 0), global := false, size := 6 },
+        { name := "_start", def? := some (0, 6), global := true, size := 14 } ],
+    relocs := [],
+    machine := .x86_64 }
+
+/-- Multi-function `DebugUnit` for `multiFnObj` starting at `baseAddr`. -/
+def multiFnDebug (baseAddr : Nat) : DebugUnit :=
+  let rows : List LineRow :=
+    [ { addr := baseAddr, file := 1, line := 2, column := 1, isStmt := true },
+      { addr := baseAddr + 5, file := 1, line := 3, column := 1, isStmt := true },
+      { addr := baseAddr + 6, file := 1, line := 6, column := 1, isStmt := true },
+      { addr := baseAddr + 11, file := 1, line := 7, column := 3, isStmt := true },
+      { addr := baseAddr + 13, file := 1, line := 8, column := 3, isStmt := true } ]
+  { producer := "Millipede 0.1",
+    sourceFile := "multi.mp",
+    compDir := "/workspace",
+    lowPc := baseAddr,
+    highPc := baseAddr + 20,
+    types := sampleTypeBuild.builder.types,
+    subprograms :=
+      [ { name := "helper", lowPc := baseAddr, highPc := baseAddr + 6,
+          declFile := 1, declLine := 2, returnType? := some sampleTypeBuild.index,
+          external := false },
+        { name := "_start", lowPc := baseAddr + 6, highPc := baseAddr + 20,
+          declFile := 1, declLine := 6, returnType? := none, external := true } ],
+    lineProgram :=
+      { dirs := ["src"],
+        files := [{ name := "multi.mp", dirIdx := 1 }],
+        rows,
+        endPc := baseAddr + 20 } }
 
 /-! ## Pure ELF section-header parser and DWARF checks -/
 
@@ -259,6 +301,130 @@ def checkLoadMatchesPlain (config : LoadConfig) (image : Image) (debug : DebugUn
       dwarfLoaded.stdHandles == plainLoaded.stdHandles
   | _, _ => false
 
+/-! ## Pure DWARF v4 `.debug_line` statement decoder -/
+
+/-- One decoded row emitted by the DWARF v4 line-number state machine. This is data. -/
+structure DecodedLineEntry where
+  /-- code address -/
+  addr : Nat
+  /-- 1-based file index -/
+  file : Nat
+  /-- 1-based line number -/
+  line : Nat
+  /-- column number -/
+  column : Nat
+  /-- statement flag -/
+  isStmt : Bool
+  /-- whether this entry was emitted by `DW_LNE_end_sequence` -/
+  endSeq : Bool
+  deriving DecidableEq, Repr
+
+/-- Mutable registers of the DWARF v4 line-number state machine. This is data. -/
+structure LineVmState where
+  /-- current address -/
+  addr : Nat
+  /-- current 1-based file index -/
+  file : Nat
+  /-- current signed line number -/
+  line : Int
+  /-- current column number -/
+  column : Nat
+  /-- current `is_stmt` flag -/
+  isStmt : Bool
+
+/-- Execute DWARF v4 `.debug_line` statement bytes into a list of `DecodedLineEntry` rows. -/
+def decodeLineOpsAux (lineBase : Int) (lineRange opcodeBase : Nat) (defaultIsStmt : Bool) :
+    Nat → LineVmState → List UInt8 → Except String (List DecodedLineEntry)
+  | 0, _, _ => .error "debug_line: statement stream exceeds fuel"
+  | _, _, [] => .ok []
+  | fuel + 1, st, op :: rest => do
+    let opNat := op.toNat
+    if opNat = 0 then
+      let lenDec ← decodeUleb128 rest
+      let extLen := lenDec.value
+      let extBytes := lenDec.rest.take extLen
+      let after := lenDec.rest.drop extLen
+      match extBytes with
+      | [] => .error "debug_line: empty extended opcode"
+      | extOp :: extBody =>
+        if extOp == dwLneEndSequence then
+          let row : DecodedLineEntry :=
+            { addr := st.addr, file := st.file, line := st.line.toNat,
+              column := st.column, isStmt := st.isStmt, endSeq := true }
+          let reset : LineVmState :=
+            { addr := 0, file := 1, line := 1, column := 0, isStmt := defaultIsStmt }
+          let tail ← decodeLineOpsAux lineBase lineRange opcodeBase defaultIsStmt fuel reset after
+          .ok (row :: tail)
+        else if extOp == dwLneSetAddress then
+          let nextSt := { st with addr := readLe extBody 0 8 }
+          decodeLineOpsAux lineBase lineRange opcodeBase defaultIsStmt fuel nextSt after
+        else
+          decodeLineOpsAux lineBase lineRange opcodeBase defaultIsStmt fuel st after
+    else if opNat < opcodeBase then
+      if op == dwLnsCopy then
+        let row : DecodedLineEntry :=
+          { addr := st.addr, file := st.file, line := st.line.toNat,
+            column := st.column, isStmt := st.isStmt, endSeq := false }
+        let tail ← decodeLineOpsAux lineBase lineRange opcodeBase defaultIsStmt fuel st rest
+        .ok (row :: tail)
+      else if op == dwLnsAdvancePc then
+        let dec ← decodeUleb128 rest
+        let nextSt := { st with addr := st.addr + dec.value }
+        decodeLineOpsAux lineBase lineRange opcodeBase defaultIsStmt fuel nextSt dec.rest
+      else if op == dwLnsAdvanceLine then
+        let dec ← decodeSleb128 rest
+        let nextSt := { st with line := st.line + dec.value }
+        decodeLineOpsAux lineBase lineRange opcodeBase defaultIsStmt fuel nextSt dec.rest
+      else if op == dwLnsSetFile then
+        let dec ← decodeUleb128 rest
+        let nextSt := { st with file := dec.value }
+        decodeLineOpsAux lineBase lineRange opcodeBase defaultIsStmt fuel nextSt dec.rest
+      else if op == dwLnsSetColumn then
+        let dec ← decodeUleb128 rest
+        let nextSt := { st with column := dec.value }
+        decodeLineOpsAux lineBase lineRange opcodeBase defaultIsStmt fuel nextSt dec.rest
+      else if op == dwLnsNegateStmt then
+        let nextSt := { st with isStmt := !st.isStmt }
+        decodeLineOpsAux lineBase lineRange opcodeBase defaultIsStmt fuel nextSt rest
+      else
+        .error s!"debug_line: unsupported standard opcode {opNat}"
+    else
+      let adj := opNat - opcodeBase
+      let dAddr := adj / lineRange
+      let dLine : Int := ((adj % lineRange : Nat) : Int) + lineBase
+      let nextSt := { st with addr := st.addr + dAddr, line := st.line + dLine }
+      let row : DecodedLineEntry :=
+        { addr := nextSt.addr, file := nextSt.file, line := nextSt.line.toNat,
+          column := nextSt.column, isStmt := nextSt.isStmt, endSeq := false }
+      let tail ← decodeLineOpsAux lineBase lineRange opcodeBase defaultIsStmt fuel nextSt rest
+      .ok (row :: tail)
+
+/-- Decode a complete DWARF v4 `.debug_line` section into its emitted line-table rows. -/
+def decodeDebugLineRows (bytes : List UInt8) : Except String (List DecodedLineEntry) := do
+  let unitLen := readLe bytes 0 4
+  let version := readLe bytes 4 2
+  let headerLen := readLe bytes 6 4
+  if unitLen + 4 != bytes.length then
+    .error "debug_line: unit_length mismatch"
+  else if version != dwarfVersion then
+    .error s!"debug_line: unexpected version {version}"
+  else
+    let defaultIsStmt := readLe bytes 12 1 != 0
+    let lineBaseRaw := readLe bytes 13 1
+    let lineBase : Int :=
+      if lineBaseRaw < 128 then (lineBaseRaw : Int) else (lineBaseRaw : Int) - 256
+    let lineRange := readLe bytes 14 1
+    let opcodeBase := readLe bytes 15 1
+    let stmts := bytes.drop (10 + headerLen)
+    let init : LineVmState :=
+      { addr := 0, file := 1, line := 1, column := 0, isStmt := defaultIsStmt }
+    decodeLineOpsAux lineBase lineRange opcodeBase defaultIsStmt (stmts.length + 1) init stmts
+
+/-- Convert a `LineRow` to a non-terminating `DecodedLineEntry`. -/
+def lineRowToDecoded (row : LineRow) : DecodedLineEntry :=
+  { addr := row.addr, file := row.file, line := row.line,
+    column := row.column, isStmt := row.isStmt, endSeq := false }
+
 /-! ## Seeded corruptions for negative verification -/
 
 /-- Replace byte `idx` in `xs` with `val`. -/
@@ -311,13 +477,46 @@ def seedBadDebugLineVersion (file : List UInt8) : List UInt8 :=
 #guard (specialOpcode? 0 9).isNone
 #guard (specialOpcode? 30 0).isNone
 
--- `.debug_line` header and multi-sequence encoding
+-- `.debug_line` header, multi-sequence encoding, and decoded line-table rows
 #guard
   let enc := encodeDebugLine richLineProgram false
+  let expected : List DecodedLineEntry :=
+    [ lineRowToDecoded (richLineProgram.rows.getD 0 { addr := 0, line := 1 }),
+      lineRowToDecoded (richLineProgram.rows.getD 1 { addr := 0, line := 1 }),
+      lineRowToDecoded (richLineProgram.rows.getD 2 { addr := 0, line := 1 }),
+      { addr := 0x1020, file := 2, line := 42, column := 1, isStmt := false, endSeq := true },
+      lineRowToDecoded (richLineProgram.rows.getD 3 { addr := 0, line := 1 }),
+      { addr := 0x1018, file := 1, line := 20, column := 0, isStmt := true, endSeq := true } ]
   readLe enc.bytes 0 4 + 4 == enc.bytes.length &&
     readLe enc.bytes 4 2 == 4 &&
     readLe enc.bytes 6 4 == (debugLinePrologue richLineProgram).length &&
-    enc.addrSlots.length == 2
+    enc.addrSlots.length == 2 &&
+    (match decodeDebugLineRows enc.bytes with
+     | .ok rows => rows == expected
+     | .error _ => false)
+
+#guard
+  let debug := linkedExecDebug linkedExecImage
+  let enc := encodeDebugLine debug.lineProgram false
+  let expected :=
+    debug.lineProgram.rows.map lineRowToDecoded ++
+      [{ addr := debug.lineProgram.endPc, file := 2, line := 3, column := 5,
+         isStmt := false, endSeq := true }]
+  match decodeDebugLineRows enc.bytes with
+  | .ok rows => rows == expected
+  | .error _ => false
+
+#guard
+  let base := (exit42ExecImage.segments.getD 0 default).vaddr
+  let debug := makeExit42Debug base
+  let enc := encodeDebugLine debug.lineProgram false
+  let expected :=
+    debug.lineProgram.rows.map lineRowToDecoded ++
+      [{ addr := debug.lineProgram.endPc, file := 1, line := 7, column := 0,
+         isStmt := true, endSeq := true }]
+  match decodeDebugLineRows enc.bytes with
+  | .ok rows => rows == expected
+  | .error _ => false
 
 -- `TypeBuilder` deduplication and DIE offset slicing match
 #guard
@@ -334,6 +533,33 @@ def seedBadDebugLineVersion (file : List UInt8) : List UInt8 :=
     let off := offsets.getD i 0
     let die := encodeTypeDie resolve (debug.types.getD i default)
     (bytes.drop off).take die.length == die
+
+-- Multi-function `.debug_info` subprogram DIEs, `high_pc` bounds, and `addrSlots`
+#guard
+  let debug := linkedExecDebug linkedExecImage
+  let enc := encodeDebugInfo debug false
+  let offsets := typeDieOffsets debug false
+  let resolve (idx : Nat) : Nat := offsets.getD idx 0
+  let typesBytes := (debug.types.map (encodeTypeDie resolve)).flatten
+  let subsStart := debugInfoHeaderSize + (encodeCuDie debug false).bytes.length + typesBytes.length
+  let sub0 := encodeSubprogramDie resolve subsStart false (debug.subprograms.getD 0 default)
+  let sub1Off := subsStart + sub0.bytes.length
+  let sub1 := encodeSubprogramDie resolve sub1Off false (debug.subprograms.getD 1 default)
+  enc.addrSlots.length == 1 + debug.subprograms.length &&
+    (enc.bytes.drop subsStart).take sub0.bytes.length == sub0.bytes &&
+    (enc.bytes.drop sub1Off).take sub1.bytes.length == sub1.bytes &&
+    enc.bytes.drop (sub1Off + sub1.bytes.length) == [0]
+
+-- Multi-function `ET_REL` object with 2 subprograms and `.rela.debug_info` / `.rela.debug_line`
+#guard
+  let relBytes := Dwarf.relocatableBytes multiFnObj (multiFnDebug 0)
+  let secs := parseSectionHeaders relBytes
+  let relaInfo := secs.find? fun s => s.name == ".rela.debug_info"
+  let relaLine := secs.find? fun s => s.name == ".rela.debug_line"
+  checkElfDwarfHeaders relBytes &&
+    checkReadRelocMatches relBytes multiFnObj &&
+    (relaInfo.map (·.header.size)) == some (3 * Elf.entrySize) &&
+    (relaLine.map (·.header.size)) == some Elf.entrySize
 
 -- Linked `ET_EXEC` DWARF executable checks + `Elf.load` invariance
 #guard checkElfDwarfHeaders (Dwarf.executableBytes linkedExecImage (linkedExecDebug linkedExecImage))

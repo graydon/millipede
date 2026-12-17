@@ -59,42 +59,33 @@ theorem extendEnv_self {width : Core.Width} {oracle : Oracle} {before : Core.Env
       fn.meaning { width, env := extendEnv width oracle before fns, oracle } := by
   intro fn member
   obtain ⟨index, lt, rfl⟩ := List.getElem_of_mem member
-  have found : fns[index]? = some fns[index] := List.getElem?_eq_getElem lt
-  generalize fns[index] = fn at found ⊢
-  -- the list is the functions before `fn`, `fn` and the functions after it
-  have split : fns = fns.take index ++ fn :: fns.drop (index + 1) := by
+  have split : fns = fns.take index ++ fns[index] :: fns.drop (index + 1) := by
     conv => lhs; rw [← List.take_append_drop index fns]
     rw [List.drop_eq_getElem_cons lt]
-    simp only [List.getElem?_eq_getElem lt, Option.some.injEq] at found
-    rw [found]
+  have found : fns[index]? = some fns[index] := List.getElem?_eq_getElem lt
+  generalize fns[index] = fn at split found ⊢
   let earlier : Core.Env := extendEnv width oracle before (fns.take index)
   have whole : extendEnv width oracle before fns =
       extendEnv width oracle (fun s => if s = fn.name then
         fn.meaning { width, env := earlier, oracle } else earlier s) (fns.drop (index + 1)) := by
     conv => lhs; rw [split]
-    simp only [extendEnv, List.foldl_append, List.foldl_cons]; rfl
-  have distinct' := distinct
-  rw [split, List.map_append, List.nodup_append, List.map_cons, List.nodup_cons] at distinct'
-  obtain ⟨-, ⟨notLater, -⟩, disjoint⟩ := distinct'
-  -- a name of a function before `fn` is neither `fn`'s nor a later function's
-  have notAfter : ∀ sym ∈ (fns.take index).map (·.name),
-      sym ∉ (fn :: fns.drop (index + 1)).map (·.name) :=
-    fun sym inEarlier inLater => disjoint sym inEarlier sym inLater rfl
-  have own : extendEnv width oracle before fns fn.name = fn.meaning { width, env := earlier, oracle } := by
+    simp only [extendEnv, List.foldl_append, List.foldl_cons]
+    rfl
+  rw [split, List.map_append, List.nodup_append, List.map_cons, List.nodup_cons] at distinct
+  obtain ⟨-, ⟨notLater, -⟩, disjoint⟩ := distinct
+  have own : extendEnv width oracle before fns fn.name =
+      fn.meaning { width, env := earlier, oracle } := by
     rw [whole, extendEnv_not_mem notLater, ite_eq_left rfl]
   have agree : ∀ sym ∈ fn.body.callees,
       earlier sym = extendEnv width oracle before fns sym := by
     intro sym called
     rw [whole]
-    rcases inOrder index fn found sym called with inEarlier | absent
-    · have notThere := notAfter sym inEarlier
-      simp only [List.map_cons, List.mem_cons, not_or] at notThere
-      rw [extendEnv_not_mem notThere.2, ite_eq_right notThere.1]
-    · have absent' := absent
-      rw [split] at absent'
-      simp only [List.map_append, List.map_cons, List.mem_append, List.mem_cons, not_or]
-        at absent'
-      rw [extendEnv_not_mem absent'.2.2, ite_eq_right absent'.2.1]
+    have notThere : sym ∉ (fn :: fns.drop (index + 1)).map (·.name) := by
+      rcases inOrder index fn found sym called with inEarlier | absent
+      · exact fun h => disjoint sym inEarlier sym h rfl
+      · exact fun h => absent (by rw [split, List.map_append]; exact List.mem_append_right _ h)
+    simp only [List.map_cons, List.mem_cons, not_or] at notThere
+    rw [extendEnv_not_mem notThere.2, ite_eq_right notThere.1]
   rw [own]
   exact (Core.Fn.meaning_congr (ctx := { width, env := earlier, oracle }) agree).symm
 
@@ -180,10 +171,9 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
   | add step separate after ih =>
     rename_i meaning units
     obtain ⟨steps, ⟨compile, unitsAre⟩, mean⟩ := ih
-    have compiledAll : ∀ s ∈ steps, ∃ units, s.After toolchain units :=
-      fun s member => by
-        obtain ⟨index, found⟩ := List.getElem?_of_mem member
-        exact ⟨_, compile index s found⟩
+    have compiledAll : ∀ s ∈ steps, ∃ units, s.After toolchain units := fun s member =>
+      let ⟨index, found⟩ := List.getElem?_of_mem member
+      ⟨_, compile index s found⟩
     refine ⟨steps ++ [step], ⟨fun index s found => ?_, by simp [unitsAre]⟩,
       fun distinct => ?_⟩
     · -- the new compile is against declarations of the units before it
@@ -193,22 +183,21 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
         exact compile index s found
       · obtain ⟨atEnd, rfl⟩ : index = steps.length ∧ s = step := by
           rw [List.getElem?_append_right ge] at found
-          have zero : index - steps.length = 0 := by
-            rcases h : index - steps.length with _ | _
-            · rfl
-            · simp [h] at found
-          simp only [zero, List.getElem?_cons_zero, Option.some.injEq] at found
-          exact ⟨by omega, found.symm⟩
+          rcases h : index - steps.length with _ | _
+          · simp only [h, List.getElem?_cons_zero, Option.some.injEq] at found
+            exact ⟨by omega, found.symm⟩
+          · simp only [h, List.getElem?_cons_succ, List.getElem?_nil] at found
+            cases found
         rw [atEnd, List.take_append_length, ← unitsAre]
         exact after
     · -- the new module's names are distinct and none is an earlier one
       obtain ⟨_, facts⟩ := after.compiles.facts
-      have names := facts.names
-      have earlierNames : declaredSymbols units = stepNames steps := by
-        rw [unitsAre]; exact declaredSymbols_steps compiledAll
+      have earlierNames : declaredSymbols units = stepNames steps :=
+        unitsAre ▸ declaredSymbols_steps compiledAll
       have split : declaredSymbols (units ++ [step.unit]) =
           stepNames steps ++ step.module.fns.map (·.name) := by
-        simp [declaredSymbols, CompiledUnit.exports, ← names, ← earlierNames]
+        simp only [declaredSymbols, CompiledUnit.exports, List.map_append, List.flatMap_append,
+          List.flatMap_cons, List.flatMap_nil, List.append_nil, ← facts.names, ← earlierNames]
       rw [split, List.nodup_append] at distinct
       obtain ⟨distinctEarlier, distinctModule, disjoint⟩ := distinct
       have known := mean (by rw [earlierNames]; exact distinctEarlier)
@@ -258,7 +247,7 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
           · rw [List.map_take] at before
             exact Or.inr (List.mem_flatMap.mpr ⟨_, List.mem_singleton_self _,
               List.mem_of_mem_take before⟩)
-          · exact Or.inl (by simpa [stepNames] using earlier)
+          · exact Or.inl earlier
 
 /-! ## What the link checks -/
 
@@ -294,6 +283,31 @@ theorem linkUnits_symbols {toolchain : Toolchain} {units : List CompiledUnit}
     · cases checked
   · simp [distinct] at checked
 
+private theorem apart_of_all {addrOf : String → Option Nat} {syms : List String}
+    {units : List CompiledUnit} (ok : symbolsApart syms units addrOf = true) :
+    ∀ sym ∈ syms, ∀ unit ∈ units, ∀ c ∈ unit.cImports, ∀ addr,
+      addrOf sym = some addr → addrOf c ≠ some addr := by
+  intro sym inSyms unit inUnits c inImports addr placed same
+  have h := List.all_eq_true.mp
+    (List.all_eq_true.mp (List.all_eq_true.mp ok sym inSyms) unit inUnits) c inImports
+  simp [placed, same] at h
+
+private theorem linkUnits_apart_ok {toolchain : Toolchain} {units : List CompiledUnit}
+    {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
+    (links : linkUnits toolchain units entry cSymbols = .ok built) :
+    built.cSymbols = cSymbols ∧
+      let resolved := toolchain.objectFormat.resolveInputs built.objects
+        { entry := toolchain.entrySymbol, cSymbols }
+      cApart units (symbolAddress resolved.1 resolved.2) = true ∧
+      osApart toolchain units (symbolAddress resolved.1 resolved.2) = true := by
+  simp only [linkUnits, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
+    exists_false, and_false, false_or] at links
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ended⟩ := links
+  obtain ⟨apart, built'⟩ := ended.resolve_right not_false
+  simp only [pure, Except.pure, Except.ok.injEq] at built'
+  subst built'
+  exact ⟨rfl, (Bool.and_eq_true _ _).mp apart⟩
+
 /-- **The link keeps Millipede's symbols apart from C's**: no symbol a unit declares is at the
 address the link gives a C function a unit calls. -/
 theorem linkUnits_apart {toolchain : Toolchain} {units : List CompiledUnit}
@@ -304,18 +318,9 @@ theorem linkUnits_apart {toolchain : Toolchain} {units : List CompiledUnit}
     built.cSymbols = cSymbols ∧ ∀ sym ∈ declaredSymbols units, ∀ unit ∈ units,
       ∀ c ∈ unit.cImports, ∀ addr,
         symbolAddress resolved.1 resolved.2 sym = some addr →
-          symbolAddress resolved.1 resolved.2 c ≠ some addr := by
-  simp only [linkUnits, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
-    exists_false, and_false, false_or] at links
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ended⟩ := links
-  obtain ⟨apart, built'⟩ := ended.resolve_right not_false
-  simp only [pure, Except.pure, Except.ok.injEq] at built'
-  subst built'
-  have cApartOk := ((Bool.and_eq_true _ _).mp apart).1
-  refine ⟨rfl, fun sym declared unit member c imported addr placed same => ?_⟩
-  have := List.all_eq_true.mp (List.all_eq_true.mp (List.all_eq_true.mp cApartOk sym declared)
-    unit member) c imported
-  simp [placed, same] at this
+          symbolAddress resolved.1 resolved.2 c ≠ some addr :=
+  let ⟨cSyms, hApart, _⟩ := linkUnits_apart_ok links
+  ⟨cSyms, apart_of_all hApart⟩
 
 /-- Every OS service symbol of `toolchain` lies apart from every C function a unit calls: under
 `resolveInputs`, no OS service symbol shares an address with any C import of `units`. -/
@@ -327,18 +332,9 @@ theorem linkUnits_osApart {toolchain : Toolchain} {units : List CompiledUnit}
     built.cSymbols = cSymbols ∧ ∀ sym ∈ serviceSymbols toolchain, ∀ unit ∈ units,
       ∀ c ∈ unit.cImports, ∀ addr,
         symbolAddress resolved.1 resolved.2 sym = some addr →
-          symbolAddress resolved.1 resolved.2 c ≠ some addr := by
-  simp only [linkUnits, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
-    exists_false, and_false, false_or] at links
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ended⟩ := links
-  obtain ⟨apart, built'⟩ := ended.resolve_right not_false
-  simp only [pure, Except.pure, Except.ok.injEq] at built'
-  subst built'
-  have osApartOk := ((Bool.and_eq_true _ _).mp apart).2
-  refine ⟨rfl, fun sym isSvc unit member c imported addr placed same => ?_⟩
-  have := List.all_eq_true.mp (List.all_eq_true.mp (List.all_eq_true.mp osApartOk sym isSvc)
-    unit member) c imported
-  simp [placed, same] at this
+          symbolAddress resolved.1 resolved.2 c ≠ some addr :=
+  let ⟨cSyms, _, hOs⟩ := linkUnits_apart_ok links
+  ⟨cSyms, apart_of_all hOs⟩
 
 /-- **A C function a program of Millipede modules and C objects calls is a C object's or given an
 address.** The program's units are the C objects, which declare no function, followed by the units
@@ -391,7 +387,7 @@ theorem Steps.noC {toolchain : Toolchain}
   | nil => rfl
   | cons sym rest =>
     obtain ⟨-, ⟨c, cMember, -⟩ | ⟨addr, given⟩⟩ := compiles.cDefined (cUnits := [])
-      (by simpa using links) step member sym (by rw [imports]; exact List.mem_cons_self)
+      (List.nil_append units ▸ links) step member sym (by rw [imports]; exact List.mem_cons_self)
     · cases cMember
     · cases given
 

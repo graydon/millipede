@@ -39,14 +39,21 @@ def asmLong (instrs : List Instr) : Bool := 4096 ≤ ((fixedAsm false).offsets i
       else fun other => if other = reg then some value else state.regs other := by
   unfold MachState.setReg; split <;> rfl
 
+private theorem setReg_withPc (state : MachState) (pc : BitVec 64) (r : Reg) (v : BitVec 64) :
+    ({ state with pc }.setReg r v) = { state.setReg r v with pc } := by
+  unfold MachState.setReg; split <;> rfl
+
 /-- An instruction other than `ret` runs alike from any address, and sets the next address to the
 one it is given. -/
 theorem execBasic_next (state : MachState) (pc next next' : BitVec 64) (instr : Instr)
     (hret : instr ≠ .ret) : execBasic { state with pc } next instr =
       (execBasic state next' instr).map ({ · with pc := next }) := by
-  cases instr <;> first | exact absurd rfl hret | rfl | simp [execBasic, Option.map_bind,
-    Function.comp_def, MachState.store, MachState.addr, MachState.load, MachState.get,
-    Option.bind_assoc]
+  cases instr <;> first
+    | exact absurd rfl hret
+    | rfl
+    | simp only [execBasic, Option.bind_eq_bind, Option.pure_def, Option.map_bind,
+        Option.bind_assoc, Option.map_some, Option.bind_some, Function.comp_def,
+        setReg_withPc, MachState.store, MachState.addr, MachState.load, MachState.get]
 
 /-- The RISC-V assembler keeps the facts the shared proof of fetching needs, with short branches
 or long. -/
@@ -135,8 +142,10 @@ theorem plain_step {env : MachEnv} {placement : Placement} {instrs : List Instr}
   rw [target_exec] at hafter; cases instr
   case label | j | branch | call | ret | ecall => exact absurd plain (by simp [target])
   all_goals
-    rw [step0 placed hrun hpc hget rfl rfl (by simp [fixedAsm, instrLength])]; simp only [exec,
-      execPlain]; rw [execBasic_next state state.pc _ state.pc _ (by nofun), hafter]; rfl
+    rw [step0 placed hrun hpc hget rfl rfl (by simp only [fixedAsm, instrLength])]
+    simp only [exec, execPlain]
+    rw [execBasic_next state state.pc _ state.pc _ (by nofun), hafter]
+    rfl
 
 /-- **A jump takes one step.** At a `j` of a placed function, the machine goes to the address of
 its label in one step. -/
@@ -225,8 +234,11 @@ theorem execBasic_kept {state after : MachState} {next : BitVec 64} {instr : Ins
     obtain ⟨_, -, _, ⟨_, -, _, hs, rfl⟩, rfl⟩ := h
     exact ⟨rfl, rfl, SelTarget.MemKept.of_storeWord hs⟩
   | _ =>
-    simp [execBasic, MachState.load, Option.bind_eq_some_iff] at h
-    (repeat (obtain ⟨_, _, h⟩ := h)); (try cases h); exact ⟨by simp, by simp, ⟨rfl, fun _ _ => rfl⟩⟩
+    simp only [execBasic, MachState.load, Option.bind_eq_bind, Option.pure_def] at h
+    (repeat (rw [Option.bind_eq_some_iff] at h; obtain ⟨_, -, h⟩ := h))
+    cases h
+    try (simp only [MachState.setReg]; split)
+    all_goals exact ⟨rfl, rfl, ⟨rfl, fun _ _ => rfl⟩⟩
 
 /-- The register numbers of liveness name the registers. -/
 theorem Reg.ofNum_num (r : Reg) : Reg.ofNum r.num = r := by cases r <;> rfl
@@ -317,8 +329,13 @@ theorem ret_step : ∀ env placement instrs asm state i retAddr (sp : BitVec 64)
   obtain ⟨hra, heven⟩ : state.get .ra = some retAddr ∧ retAddr &&& ~~~1 = retAddr := hret
   refine ⟨{ state with pc := retAddr }, ?_, rfl, by simpa [target, MachState.get] using hsp,
     fun _ _ => rfl, rfl, rfl, rfl, hrun⟩
-  change step env state = _; rw [step0 placed hrun hpc hget rfl rfl (by simp [fixedAsm,
-    instrLength, kit])]; simp at heven; simp [exec, execPlain, execBasic, hra, heven]; rfl
+  change step env state = _
+  rw [step0 placed hrun hpc hget rfl rfl (by rfl)]
+  simp only [exec, execPlain, execBasic, hra, Option.bind_eq_bind, Option.bind_some,
+    Option.pure_def]
+  rw [show (1 : BitVec 64) = BitVec.ofNat 64 1 from rfl] at heven ⊢
+  rw [heven]
+  rfl
 
 /-- **`jal ra` calls.** At a call, the machine jumps to the symbol's address, through the field the
 linker patched. A call of the entry of a C function is one step, `callC`, and otherwise the step

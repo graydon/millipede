@@ -225,82 +225,15 @@ The loader model of an object format gives the state a process starts in. For EL
 `Millipede/Object/ElfLoad.lean`, which maps each loadable segment at its address plus the load bias
 with the permissions its program header gives, and checks the stack the configuration asks for.
 
-A call of a C function is one step of the machine model, which makes one extern call against the
-oracle. It rests on the trusted assumption of `DECISIONS.md` 31, that the function returns, keeps
-the callee-saved registers, writes only the memory its signature passes and stays within its
-declared cost and stack, and `cCallMeaning` of `Compile/CCall.lean` is what such a
-call does. The assumption is stated once for every target as `ProgramCode.CFn` of
-`Link/Realise.lean`: the machine's environment marks the address of the function's symbol as the
-entry of a C function made from its signature by `LinkTarget.cMade` and `cCall`, its call realises
-Core's extern call of it up to the bytes above a narrow result as `Lower.RealisesC`, and its stack
-holds its return address. `Pending.CCall.Statement` is the claim that the model's call agrees with
-Core's. It is proved by `Lower.Sim.cCallMeaning_realises` of `Compile/CCallProof.lean`, which
-follows the parameters one at a time over references, slices of any element, the hidden result
-pointer and results of one or two words, and for each target by `Compose.x64_ccall`,
-`Compose.a64_ccall` and `Compose.rv64_ccall` through `Pending.CCall.of_table`, so that
-`CFn.of_claim` leaves the table of C entries, the trusted loader's, as the only assumption;
-`Tests/CCallRealises.lean` evaluates its conclusion on calls with a hidden result pointer, an
-exclusive reference, a byte slice and a result wider than its type. The cost and stack
-of a C function are what its `mp extern c` declaration says with its `cost` and `stack` clauses,
-and they are trusted too: the ledger lists them. The x86-64 machine
-environment of a loaded program, `X64.machEnv`, has no entries of C functions; `X64.withC` gives one
-the entries of the C functions a program links, and `LinkTarget.semanticsC` is the machine with
-them. A C function is an external symbol, as the design has it: Millipede's linker never parses or
-relocates a C compiler's objects, and the system linker, as in `scripts/test-abi.sh`, combines
-the objects, a step the ledger lists as trusted. The theorem sees C through a table of addresses
-supplied from outside and two hypotheses, that the machine holds `CEntry.ofSig` of each function
-there as `cEntries` at the build's addresses `Build.cAddress`, and takes conformance to the C
-convention, `DECISIONS.md` 31, as the machine model's one step. That the addresses are apart from
-Millipede's code is a check of the link, `Build.cAddress_apart`. A C function is either an object
-the linker places or given with its address, `LinkOptions.cSymbols`, which the resolution starts
-from as an export. This keeps the verified linker to Millipede's own objects, and C code is
-trusted anyway.
-`Headline.CStatement` is the headline under them, proved for x86-64, AArch64 and RISC-V 64 by
-`Compose.x64_cheadline`, `Compose.a64_cheadline` and `Compose.rv64_cheadline`.
-`Steps.noC` shows that a program linked from Millipede units alone calls no C, and
-`Steps.cDefined` is the fact with C units among the linked ones.
-`Tests/CLink.lean` runs a program that calls C on the machine model, with a stand-in object placed
-by `linkUnits` for the system linker's C object.
+A call of a C function is one step of the machine model that makes one extern call against the oracle. It trusts `DECISIONS.md` 31: the function returns, keeps callee-saved registers, writes only passed memory, and stays within its declared `cost` and `stack` bounds, which the ledger lists. `cCallMeaning` of `Compile/CCall.lean` models this call, and `ProgramCode.CFn` of `Link/Realise.lean` states the assumption per target using `LinkTarget.cMade`, `cCall`, and `Lower.RealisesC`.
 
-The meaning of a call of C, `cCallMeaning`, and the entry it is made from, `CEntry.ofSig`, are the
-same for every target. A target adds a machine step that calls an entry of its environment, with
-its own argument and result registers; `SelTarget.cCall`, which finds the entry at an address and
-gives it `cCallMeaning`; the pattern `ccall_step` of its selector; `LinkTarget.cMade`, which says
-that the entry at an address is `CEntry.ofSig` of a symbol and a signature; and the two facts
-`cCall_appends` and `cCall_keepsRegions` of `LinkTarget.Facts`, which `cCallMeaning_outcome`
-proves. x86-64's are `X64.callC`, `X64.target` and `X64.link`, and those of AArch64 and RISC-V 64 are
-`A64.callC` and `RV64.callC`, with `A64.target`, `RV64.target`, `A64.link` and `RV64.link`.
+`Pending.CCall.Statement` claims that the model's call agrees with Core's, which `Lower.Sim.cCallMeaning_realises` of `Compile/CCallProof.lean` proves over references, slices, hidden result pointers, and one- or two-word results. `Compose.x64_ccall`, `Compose.a64_ccall`, and `Compose.rv64_ccall` instantiate it via `Pending.CCall.of_table`, so `CFn.of_claim` leaves only the trusted loader's table of C entries, which `Tests/CCallRealises.lean` evaluates on concrete calls.
 
-AArch64 and RISC-V 64 call C in one step, a `bl` or a `jal ra` to the address of an entry of
-`Backend.MachEnv.cEntries`. The step passes the argument words in `x0` to `x7` or `a0` to `a7` and
-then from `sp` up, asks `cCallMeaning` of the entry on the machine's memory, and returns to the
-next instruction with the result words in `x0` and `x1` or `a0` and `a1`. It clobbers the
-caller-saved registers, `x0` to `x18`, `x30` and the flags or `ra`, `t0` to `t6` and `a0` to `a7`,
-and keeps `sp`, `x19` to `x29` or `s0` to `s11`. `A64.ccall_step` and `RV64.ccall_step`
-prove that the selector's call matches it, from `SelTarget.cCallMeaning_view` and
-`ExitOk.of_cCall` of `Backend/FixedCCall.lean`, which hold for every target whose call keeps no
-return address on the stack. The step is one machine step, as `ccall_step` states. A function whose result goes
-through a hidden pointer is an entry too. On A64 `callC` takes the pointer from `x8` and the other
-words from `x0`, on RV64 from `a0` as the first word, and on both it gives no result word back.
-A Millipede function whose result goes through a hidden pointer takes its words in the same
-registers, because the register convention gives the argument registers of each kind,
-`RegConv.argRegs`, from `hiddenArgs`: `x8` and then `x0` to `x7` on A64, `a0` to `a7` on RV64,
-and none on x86-64, where the kind changes no register. `SelTarget.ArgsAt`, `EntryOk`, `Realises`
-and `RealisesWithin` take the kind. A Lin function records its own kind in `hiddenResult` and lists,
-in `hiddenCalls`, the symbols it calls at such a signature, C or Millipede; `lower` computes both
-through `Lower.hiddenCalls`, and Linearize and the backend keep them. The entry pattern and the
-allocator's hints read the function's own kind. For a listed callee the selector emits
-`selectCallHidden`, which moves the words to those registers and the stack and calls, refusing a
-destination live after the call. `SelTarget.hcall_runs` and the hidden case of `call_pattern` prove
-it from the law `hccall_step` for a C entry, which `A64.hccall_step` and `RV64.hccall_step` prove
-with `ExitOk.of_cCallHidden`, and from `call_runs` at the hidden kind for a Millipede callee. The
-premise `CalleesRealise.hiddenAt` asks that the listed callees at C entries be exactly those whose
-entry returns through a hidden pointer, and `FnBuild.calleesWithin` proves it from
-`FnFacts.externs` and the fact `cHidden_made` of `LinkTarget.Facts`. In `Link/`, `CodeSite` carries
-the kind, which `ProgramCode.site` takes from the symbol's declared signature. What the models
-trust beyond `DECISIONS.md` 31 is that compiled C keeps each convention. `scripts/test-abi.sh` checks it in both directions against gcc on x86-64 and AArch64 and clang on
-RISC-V, including 64-bit sign-extension checks for 32-bit scalars on RISC-V, and
-`Tests/CCallTargets.lean` runs a selected call on each model.
+Millipede's linker does not parse or relocate C objects; the system linker combines them in `scripts/test-abi.sh`, and the theorem sees C through `LinkOptions.cSymbols`, `cEntries`, `CEntry.ofSig`, and `Build.cAddress`, with `Build.cAddress_apart` checking that C addresses are apart from Millipede's code. `X64.withC` adds C entries to `X64.machEnv`, giving `LinkTarget.semanticsC`. `Headline.CStatement` is proved for the three Linux targets by `Compose.x64_cheadline`, `Compose.a64_cheadline`, and `Compose.rv64_cheadline`, with `Steps.noC`, `Steps.cDefined`, and `Tests/CLink.lean` covering presence and execution of C units.
+
+Each target supplies a machine step for C entries, `X64.callC`, `A64.callC`, and `RV64.callC`, along with `SelTarget.cCall`, `ccall_step`, `LinkTarget.cMade`, and `cCall_appends` and `cCall_keepsRegions` proved by `cCallMeaning_outcome`. On AArch64 and RISC-V 64, `bl` or `jal ra` to `Backend.MachEnv.cEntries` passes arguments in `x0`–`x7` or `a0`–`a7` and on the stack, returns in `x0`–`x1` or `a0`–`a1`, clobbers caller-saved registers, and keeps `sp` and callee-saved registers; `A64.ccall_step` and `RV64.ccall_step` prove this from `SelTarget.cCallMeaning_view` and `ExitOk.of_cCall` in `Backend/FixedCCall.lean`.
+
+Functions returning through a hidden pointer use `RegConv.argRegs` with `hiddenArgs`, which passes `x8` then `x0`–`x7` on A64, `a0`–`a7` on RV64, and is unchanged on x86-64, parameterising `SelTarget.ArgsAt`, `EntryOk`, `Realises`, and `RealisesWithin`. `lower` computes `hiddenResult` and `hiddenCalls` via `Lower.hiddenCalls`, Linearize and the backend keep them, and the selector emits `selectCallHidden` for listed callees. `SelTarget.hcall_runs` and `call_pattern` prove it from `hccall_step`, proved by `A64.hccall_step`, `RV64.hccall_step`, and `ExitOk.of_cCallHidden`, and from `call_runs`, while `CalleesRealise.hiddenAt` is discharged by `FnBuild.calleesWithin` from `FnFacts.externs` and `cHidden_made`, with `CodeSite` carrying the kind from `ProgramCode.site`. Beyond `DECISIONS.md` 31, the models trust that compiled C keeps each convention, which `scripts/test-abi.sh` checks against gcc on x86-64 and AArch64 and clang on RISC-V, including 64-bit sign-extension on RISC-V, and `Tests/CCallTargets.lean` runs on each model.
 
 `bv_decide` is allowed only for lemmas about instruction encodings, and only the AArch64 and RISC-V
 encoders use it, in their `RoundTrip.lean` and `RoundTripReloc.lean`. Their round trips therefore
@@ -1272,60 +1205,11 @@ BLAKE2s's compression in `Examples/Crypto/Blake2s.lean` computes RFC 7693's, and
 operations of `Examples/Crypto/Field25519.lean` compute modulo `2^255 - 19`, while the loops over
 blocks and the X25519 ladder are tested against Python and OpenSSL rather than proved.
 
-DEFLATE and gzip are specified as RFC 1951 and 1952 read them: `Examples/Gzip/DeflateSpec.lean`
-decodes a stream of bits, least significant first, into stored, fixed and dynamic blocks over
-canonical Huffman codes, and `Examples/Gzip/GzipSpec.lean` reads a member's header, its DEFLATE
-body and its trailer and checks the CRC-32 and length. `Tests/Programs/Deflate.lean` checks the
-specification by kernel evaluation on streams that zlib wrote, one of each kind of block and one
-gzip member. On the writing side `Deflate.Spec.inflate_stream` of
-`Examples/Gzip/DeflateEncodeProof.lean` proves that a stream of fixed and stored blocks, as a
-compressor writes them, whose copies reach back only into what is already out, decodes by the
-specification to what its tokens expand to, with the bits after it left over. It rests on
-`decodeSymbol_symbolBits`, that the canonical code of a symbol decodes to that symbol when no
-shorter code starts it, on `decodeSymbol_fixedLit` and `decodeSymbol_fixedDist` for the fixed
-codes, and on `blocks_fixed` and `blocks_stored` for one block each. The contracts of `BitOut.put`
-and `BitOut.flush` in `Lib/BitCursor.lean` say which bytes they append, as a number read least
-significant byte first, and `Deflate.BitAppends` of `Examples/Gzip/DeflateWriteProof.lean` restates
-them as appending bits to the stream that the bytes written and the bits held make. The contract
-of `Deflate.putSymbol` states with it that the symbol written through the fixed table is the
-specification's code for it, and that of `Deflate.putCopy` that, with the tables that `tables`
-fills, `TablesOk`, a copy is written as the specification's `tokenBits` of it: its length symbol and
-extra bits, then its distance symbol and extra bits.
+DEFLATE and gzip are specified per RFC 1951 and 1952 in `Examples/Gzip/DeflateSpec.lean` and `Examples/Gzip/GzipSpec.lean`, and `Tests/Programs/Deflate.lean` checks the specification against zlib streams by kernel evaluation. On the writing side, `Deflate.Spec.inflate_stream` in `Examples/Gzip/DeflateEncodeProof.lean` proves that a stream of fixed and stored blocks with valid backward copies decodes to its expanded tokens, resting on `decodeSymbol_symbolBits`, `decodeSymbol_fixedLit`, `decodeSymbol_fixedDist`, `blocks_fixed`, and `blocks_stored`. `BitOut.put` and `BitOut.flush` in `Lib/BitCursor.lean` and `Deflate.BitAppends` in `Examples/Gzip/DeflateWriteProof.lean` relate written bytes to appended bits, so `Deflate.putSymbol` and `Deflate.putCopy` with `TablesOk` tables emit `tokenBits`.
 
-`Deflate.fixedBlock` drives the hash-table search `fixedSearch` and tail loop `fixedTail` to append
-a valid fixed-Huffman block expanding to the input slice. `Deflate.storedBlock` appends an
-uncompressed stored block expanding to the same bytes, and `Deflate.packBlock` joins both paths into
-a single specification contract. `Deflate.finishStream` closes the stream with an empty final fixed
-block, byte-alignment padding, and the eight-byte trailer of CRC-32 and byte count.
+`Deflate.fixedBlock` via `fixedSearch` and `fixedTail`, `Deflate.storedBlock`, `Deflate.packBlock`, and `Deflate.finishStream` produce valid blocks and the eight-byte trailer. `Examples/Gzip/GzipEncodeProof.lean` proves `Deflate.crc32_of_crcFold`, equating `Examples/Net/Udp.lean`'s CRC-32 to `Deflate.Spec.crc32`, and `Deflate.member_of_gzipStream` shows that the header, `BodyOk` blocks, and trailer satisfy `Deflate.Spec.MemberWellFormed` and decode via `Deflate.Spec.gunzip`. In `Examples/Gzip/GzipTool.lean`, `Deflate.gzip_traceObligations` and `Deflate.gzip_encodes` prove the prefix-closed `GzipTraceOk` property.
 
-`Examples/Gzip/GzipEncodeProof.lean` proves `Deflate.crc32_of_crcFold` from the linearity of one
-CRC bit step over XOR, equating the table-driven CRC-32 of `Examples/Net/Udp.lean` to
-`Deflate.Spec.crc32`. From `Deflate.Spec.inflate_stream`, `Deflate.member_of_gzipStream` shows that
-the ten-byte header, a `BodyOk` sequence of blocks, and `finishStream`'s trailer satisfy
-`Deflate.Spec.MemberWellFormed` and decode by `Deflate.Spec.gunzip` to the input bytes.
-
-In `Examples/Gzip/GzipTool.lean`, `Deflate.gzip_traceObligations` and `Deflate.gzip_encodes` prove
-the prefix-closed trace property `GzipTraceOk`. Every running prefix extends to a gzip stream
-decoding past standard input read so far, and every trace reaching exit decodes by
-`Deflate.Spec.gunzip` to standard input.
-
-On the decoding side `Examples/Gzip/Huffman.lean` proves `Deflate.fromLengths`,
-`Deflate.Huffman.search_correct` and `Deflate.Huffman.decode_correct` against RFC 1951 canonical
-decoding `Deflate.Spec.decodeSymbol`. `Deflate.fromLengths` checks `Deflate.Spec.fits` to populate
-tables satisfying `Deflate.Models`, `Huffman.search` matches the canonical code in a 15-bit prefix,
-and `Huffman.decode` advances the bit cursor by one symbol or clears `ok` when none matches.
-
-`Examples/Gzip/Inflate.lean` proves `Deflate.inflate` against an abstract `Deflate.Phase` machine
-whose transitions preserve `Deflate.StateInv` and `Deflate.Phase.eval`, and whose
-`Deflate.Phase.measure` decreases strictly on every non-terminal step.
-`Examples/Gzip/InflateProof.lean` drives `Deflate.start` and `Deflate.inflate` in
-`Deflate.runSliding` with a sliding window, and `Deflate.inflate_runSliding_correct` proves it
-agrees with `Deflate.Spec.inflate` on every byte slice. The equivalence lemmas
-`Deflate.inflate_runSliding_some_iff` and `Deflate.inflate_runSliding_none_iff` establish both
-matching outputs and matching rejection, while `Deflate.inflate_run_sound` and
-`Deflate.inflate_run_correct` prove the fixed-window driver `Deflate.run` up to `98046` bytes. The
-gzip member reader `readMember` in `Examples/Gzip/Gzip.lean` is proved safe rather than against
-`Deflate.Spec`.
+On the decoding side, `Examples/Gzip/Huffman.lean` proves `Deflate.fromLengths` using `Deflate.Spec.fits` and `Deflate.Models`, `Deflate.Huffman.search_correct`, and `Deflate.Huffman.decode_correct` against `Deflate.Spec.decodeSymbol`. `Examples/Gzip/Inflate.lean` proves `Deflate.inflate` against a `Deflate.Phase` machine preserving `Deflate.StateInv` and `Deflate.Phase.eval` with decreasing `Deflate.Phase.measure`. `Examples/Gzip/InflateProof.lean` proves `Deflate.inflate_runSliding_correct`, `Deflate.inflate_runSliding_some_iff`, and `Deflate.inflate_runSliding_none_iff` for `Deflate.start` and `Deflate.runSliding` against `Deflate.Spec.inflate` on every byte slice, and `Deflate.inflate_run_sound` and `Deflate.inflate_run_correct` for `Deflate.run` up to `98046` bytes; `readMember` in `Examples/Gzip/Gzip.lean` is proved safe rather than against `Deflate.Spec`.
 
 `Examples.Wg.wg_conforms` of `Examples/Wg/Wg.lean` proves that every prefix of the trace of the
 compiled WireGuard endpoint `wg` is accepted by the monitor `protocol` of

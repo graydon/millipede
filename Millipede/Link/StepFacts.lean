@@ -50,14 +50,13 @@ private theorem declareFns_cons_concrete {toolchain : Toolchain} {scope : DeclSc
     (declared : declareFns toolchain scope known (published :: rest) = .ok decls) :
     ∃ fn decl later, compiledFn toolchain scope.parts published = .ok fn ∧
       declare toolchain (known.exports ++ scope.imports ++ known.instances) fn = .ok decl ∧
-      declareFns toolchain scope { known with exports := known.exports ++ [decl] } rest = .ok later ∧
+      declareFns toolchain scope { known with exports := known.exports ++ [decl] }
+        rest = .ok later ∧
       decls = decl :: later := by
-  simp only [declareFns, concrete, ↓reduceIte, bind, Except.bind] at declared
-  split at declared; · cases declared
-  split at declared; · cases declared
-  split at declared; · cases declared
-  simp only [pure, Except.pure, Except.ok.injEq] at declared
-  exact ⟨_, _, _, ‹_›, stage_ok ‹_›, ‹_›, declared.symm⟩
+  simp only [declareFns, concrete, ↓reduceIte, bind_eq_ok, pure, Except.pure,
+    Except.ok.injEq] at declared
+  obtain ⟨fn, fnOk, decl, declOk, later, laterOk, rfl⟩ := declared
+  exact ⟨fn, decl, later, fnOk, stage_ok declOk, laterOk, rfl⟩
 
 /-- What `declareFns` gives a list of functions, generic or not: a declaration of each function's
 name, in order, a body published only of a function of the list, and a declaration that is not
@@ -73,15 +72,17 @@ theorem declareFns_decls {toolchain : Toolchain} {scope : DeclScope toolchain} :
   | _, [], _, declared => by
     simp only [declareFns, Except.ok.injEq] at declared
     subst declared
-    simp
+    simp only [List.map_nil, List.not_mem_nil, false_implies, implies_true,
+      List.getElem?_nil, reduceCtorEq, true_and]
   | known, published :: rest, decls, declared => by
     by_cases concrete : published.params.isEmpty = true
-    · obtain ⟨fn, decl, later, fnOk, declOk, laterOk, rfl⟩ := declareFns_cons_concrete concrete declared
+    · obtain ⟨fn, decl, later, fnOk, declOk, laterOk, rfl⟩ :=
+        declareFns_cons_concrete concrete declared
       obtain ⟨named, -, body⟩ := declare_name declOk
       obtain ⟨samePublished, coreName, -⟩ := compiledFn_core fnOk
       obtain ⟨laterNamed, laterBodies, laterGeneric⟩ := declareFns_decls laterOk
-      refine ⟨by simp [named, coreName, laterNamed], fun other member published' found => ?_,
-        fun index other found plain => ?_⟩
+      refine ⟨by simp only [List.map_cons, named, coreName, laterNamed],
+        fun other member published' found => ?_, fun index other found plain => ?_⟩
       · rcases List.mem_cons.mp member with rfl | inLater
         · rw [body] at found
           split at found
@@ -92,29 +93,28 @@ theorem declareFns_decls {toolchain : Toolchain} {scope : DeclScope toolchain} :
         · exact (laterBodies other inLater published' found).imp_left (List.mem_cons_of_mem _)
       · cases index with
         | zero => exact ⟨published, rfl, concrete⟩
-        | succ index => simpa using laterGeneric index other (by simpa using found) plain
-    · simp only [declareFns, concrete, Bool.false_eq_true, ↓reduceIte, bind, Except.bind]
-        at declared
-      split at declared; · cases declared
-      rename_i decl declOk
-      split at declared; · cases declared
-      split at declared; · cases declared
-      rename_i later laterOk
-      simp only [pure, Except.pure, Except.ok.injEq] at declared
-      subst declared
+        | succ index =>
+          simpa only [List.getElem?_cons_succ] using
+            laterGeneric index other (by simpa only [List.getElem?_cons_succ] using found) plain
+    · simp only [declareFns, concrete, Bool.false_eq_true, ↓reduceIte, bind_eq_ok, pure,
+        Except.pure, Except.ok.injEq] at declared
+      obtain ⟨decl, declOk, _, _, later, laterOk, rfl⟩ := declared
       obtain ⟨named, noBody, generic⟩ := declareGeneric_ok (stage_ok declOk)
       obtain ⟨laterNamed, laterBodies, laterGeneric⟩ := declareFns_decls laterOk
-      refine ⟨by simp [named, laterNamed], fun other member published' found => ?_,
-        fun index other found plain => ?_⟩
+      refine ⟨by simp only [List.map_cons, named, laterNamed],
+        fun other member published' found => ?_, fun index other found plain => ?_⟩
       · rcases List.mem_cons.mp member with rfl | inLater
-        · rw [noBody] at found; cases found
+        · rw [noBody] at found
+          cases found
         · exact (laterBodies other inLater published' found).imp_left (List.mem_cons_of_mem _)
       · cases index with
         | zero =>
           simp only [List.getElem?_cons_zero, Option.some.injEq] at found
           subst found
           simp [plain] at generic
-        | succ index => simpa using laterGeneric index other (by simpa using found) plain
+        | succ index =>
+          simpa only [List.getElem?_cons_succ] using
+            laterGeneric index other (by simpa only [List.getElem?_cons_succ] using found) plain
 
 /-- What `declareFns` gives the function at each position of a list none of which is generic:
 its compiled form and the declaration at that position, computed against the declarations before
@@ -268,7 +268,8 @@ theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List Compile
     obtain ⟨names, published, generic⟩ := Driver.declareFns_decls declared
     refine ⟨parts, partsOk, facts, instancesOk, separable, object, cImports, defines, names,
       published, generic, fun index src found concrete => ?_⟩
-    have allConcrete := CompileStep.separable_concrete separable (List.mem_of_getElem? found) concrete
+    have allConcrete :=
+      CompileStep.separable_concrete separable (List.mem_of_getElem? found) concrete
     obtain ⟨fn, decl, fnOk, exported, declOk⟩ :=
       Driver.declareFns_at allConcrete declared index src found
     simp only [List.nil_append, List.append_assoc] at declOk
@@ -305,10 +306,14 @@ theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List Compile
     · intro index decl found _
       cases index with
       | zero => exact ⟨build.instFn, rfl, concrete⟩
-      | succ index => simp at found
+      | succ index =>
+        simp only [List.getElem?_cons_succ, List.getElem?_nil] at found
+        cases found
     · intro index src found _
       cases index with
-      | succ index => simp [Driver.instanceModule] at found
+      | succ index =>
+        simp only [Driver.instanceModule, List.getElem?_cons_succ, List.getElem?_nil] at found
+        cases found
       | zero =>
       simp only [Driver.instanceModule, List.getElem?_cons_zero, Option.some.injEq] at found
       subst found
@@ -322,7 +327,7 @@ theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List Compile
         simp only [List.find?_cons, List.find?_nil] at found
         split at found
         · exact (Option.some.inj found).symm
-        · simp_all
+        · cases found
       have sigIs : build.promised.sig = build.fn.core.sig := by
         rw [coreIs]; exact build.sig.symm
       obtain ⟨ownName, ownSig, -⟩ := Driver.declare_name build.ownDeclared

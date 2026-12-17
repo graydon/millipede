@@ -24,36 +24,13 @@ untyped machine words, Flat and Lin. A program is a reactor, a root value that a
 sets up once and a function `step` updates again and again, and it reaches the outside world only
 through extern calls, which are system calls and calls of C functions.
 
-A Lean process holds two kinds of data that a conventional compiler keeps apart. An elaborator turns
-source into the terms of a logic, and Lean's elaborator and Millipede's, the code behind `mp def`,
-are Lean programs compiled to native code that run while a module is built. Their data are values,
-which this note places at the meta level, as the literature on staged languages does. Among those
-values are terms, values of the type `Expr` that represent Lean expressions, at the object level.
-The kernel takes `Expr` values alone, checks them, and keeps those it accepts as constants in the
-environment, Lean's table of declarations, which Lean saves for each module in `.olean` files.
+A Lean process holds two kinds of data that a conventional compiler keeps apart. Lean's elaborator and Millipede's elaborator, the code behind `mp def`, are compiled Lean programs whose values live at the meta level, while `Expr` values represent Lean expressions at the object level. The kernel checks `Expr` values and keeps accepted ones as constants in the environment, which Lean saves in `.olean` files.
 
-The kernel is the one trusted part of Lean, and a proof is a term like any other. Lean's elaborator,
-its tactics such as `simp`, and Millipede's elaborator only propose terms, which the kernel accepts
-or refuses. The kernel checks that each term is well typed, so a proof proves its statement and a
-definition has its declared type. Where the term is a proof of a theorem that relates the input and
-the output of a translation, as the theorem that a function's Core term agrees with its normal form
-does, the arrangement is that of translation validation, in which an untrusted translator produces a
-certificate that a small checker validates. Millipede's back end uses the arrangement of a verified
-compiler instead, whose passes are Lean functions proved correct once and then run as native code.
+The kernel is the one trusted part of Lean, and a proof is a term like any other. Elaborators and tactics only propose terms, which the kernel accepts or refuses. Where a theorem relates a translation's input and output, as `f.denote_eq` relates `f.core` and `f`, the arrangement is translation validation; Millipede's back end instead uses verified passes proved once and run as native code.
 
-The toolchain ships programs that check declarations again outside the process that built them.
-`leanchecker` replays a module's constants through Lean's kernel, and `nanoda_bin` is an independent
-checker that reads the files `leanexport` writes, and the repository's scripts run none of them.
-Such a check covers constants alone, so it would not cover the values that Millipede keeps in
-environment extensions, as described below.
+`leanchecker` replays a module's constants through Lean's kernel, and `nanoda_bin` checks `leanexport` files; neither is run by the repository's scripts, and neither covers values in environment extensions.
 
-Three evaluators run in a Lean process. The kernel's reduction rewrites a term to a term, and two
-terms are equal by definition when it reduces them to the same form, so `rfl` and `decide` are
-checked by it and it is how the logic computes. The elaborator has a reduction of its own, `whnf`,
-`reduce`, `simp` and `isDefEq`, which also rewrites terms, faster and untrusted, so a proof never
-rests on it. Compiled code runs values to values, and it is trusted as far as Lean's compiler is,
-together with Lean's runtime and the primitives that Lean's library implements outside Lean, such as
-arithmetic on large numbers through GMP. Millipede adds no such primitive of its own.
+Three evaluators run in a Lean process. Kernel reduction rewrites terms to check definitional equality in `rfl` and `decide`. Elaborator reduction, including `whnf`, `reduce`, `simp` and `isDefEq`, is faster and untrusted, so proofs never rest on it. Compiled code runs values to values, trusting Lean's compiler, runtime, and primitives such as GMP; Millipede adds no primitives of its own.
 
 A metaprogram moves between values, `Syntax`, `Expr` and constants, and Lean gives it an operator
 for each crossing.
@@ -76,23 +53,9 @@ for each crossing.
                                                             Millipede does not use it
 ```
 
-`Syntax` is the parser's trees. A metaprogram builds syntax with a quotation `` `(…) `` and splices
-a piece into it with `$x`, as Lisp's backquote and comma do. Elaboration turns syntax into an
-`Expr`, and a metaprogram can also build an `Expr` directly with constructors such as `mkApp`. `mp
-def` does both. It writes the normal form and the statements of the function's theorems as quoted
-commands, and it adds `f.core`, `f.sig` and the contract as `Expr` values it builds itself, as the
-translation builds a typed term. `toExpr` lifts a value of the running program into a term that
-denotes it, as Template Haskell's `lift` and MetaOCaml's cross-stage persistence do, and Millipede
-lifts a function's Core term into `f.core` and a module's interface into `M.interface`.
+`Syntax` is the parser's tree, built by metaprograms with `` `(…) `` and `$x`, and elaborated into `Expr`, which metaprograms can also build directly with `mkApp`. `mp def` writes the normal form and theorem statements as quoted commands, builds `f.core`, `f.sig`, contracts, and typed terms directly, and uses `toExpr` to lift Core terms into `f.core` and interfaces into `M.interface`.
 
-A value comes back from a term in one way in Millipede. When `mp def` needs a number known before
-the program runs, an array length, a loop bound or a declared cost, it elaborates the term, reduces
-it with the elaborator's reduction, and reads the literal off the result. `reduceStatic` first
-refuses a term that reaches the body of a Millipede function, so a number in one function's
-declaration cannot depend on another function's body. Millipede does not use `evalConst`, which runs
-a constant's compiled code. The values that one module's elaboration hands to another's, the
-declaration records and the compiled units, travel in environment extensions, which the `.olean`
-stores as values and the kernel never checks.
+When `mp def` needs a static number such as an array length, loop bound, or cost, `reduceStatic` refuses any term reaching a Millipede function's body, elaborates and reduces the term with the elaborator's reduction, and reads the literal. Millipede does not use `evalConst`; cross-module declaration records and compiled units travel in environment extensions saved in `.olean` files without kernel checks.
 
 Each representation is typed in its own way, and the same Millipede program can be well typed at one
 level and unchecked at another.
@@ -106,23 +69,9 @@ level and unchecked at another.
 | a typed term | intrinsically, by its indices | the kernel |
 | Flat, Lin and machine code | untyped words | the proofs of the passes |
 
-So `toExpr` turns a value whose type Lean knows into a term whose type nothing tracks until the
-kernel checks it. The kernel's check confirms that the term has the right type, but not that it
-denotes the value it came from. A round trip through a reader written in Lean could be proved for a
-type such as `Core.Fn`, which would show that `toExpr` loses nothing, though the repository has no
-such reader. The last step, from an `Expr` to what the kernel takes it to mean, is the kernel's own
-implementation, which no theorem in Lean describes. A general evaluator of Lean's terms written in
-Lean would amount to a truth predicate for Lean, which has the flavour of Tarski's undefinability of
-truth, so the faithfulness of `toExpr` is believed from outside Lean, as the correctness of Lean's
-compiler is.
+`toExpr` turns a typed meta-level value into an untyped `Expr` whose denotation the kernel does not verify against the source value. Because a general evaluator for Lean terms in Lean would amount to a truth predicate, the faithfulness of `toExpr` is trusted like Lean's compiler.
 
-The standard way to get such a property inside the logic is proof by reflection, which defines a
-small syntax as an inductive type, writes an evaluator for it in Lean, and proves theorems about
-that evaluator. Millipede does this twice. Core is a syntax whose evaluator is `Core.Exp.eval`, the
-typed term is another whose evaluator is `Exp.den`, and `Exp.agrees` is the proved law that relates
-the two. So Millipede has two bridges between representations. The lift from a value to `f.core` has
-no law and is trusted, and the erasure and denotation of the typed term have a law, proved once by
-induction.
+Inside the logic, proof by reflection defines a syntax as an inductive type, writes an evaluator, and proves theorems about it. Millipede does this twice: `Core.Exp.eval` for Core and `Exp.den` for typed terms, related by `Exp.agrees`, while the `toExpr` lift to `f.core` remains trusted.
 
 The following table gives the operators of conventional languages that these correspond to.
 
@@ -240,24 +189,7 @@ them have no value, so a constant with a name and a type and nothing else is ord
 | inductive type, constructor, recursor | none | gives them built-in rules, such as a recursor reducing at a constructor |
 | quotient | none | gives the quotient primitives built-in rules |
 
-Lean has three ways to evaluate a term, and Millipede uses each for a different job. The kernel
-reduces terms when it checks `rfl` and `decide`, which is trusted and slow, so proofs use it. The
-elaborator reduces terms with its own `whnf` and `simp`, which is faster and untrusted, so the
-partial evaluation that writes a normal form uses `dsimp` and leaves the kernel to check the result.
-Compiled code runs natively, or in Lean's interpreter when a module is not precompiled, and it runs
-`#eval`, tactics, elaborators and Millipede's compiler.
-
-Lean's compiler runs after the kernel and only on computable definitions. It turns every module's
-computable definitions into IR, and for a library that sets `precompileModules` it also turns them
-into C, which the bundled `clang` compiles and Lake links into a shared library. A definition marked
-`noncomputable`, or added with compilation turned off, has no compiled code, so it exists only for
-the kernel and for proofs.
-
-Lean distinguishes code that runs while a module is elaborated from code that runs in a final
-executable. A `meta import` makes the compiled IR of everything the imported module reaches
-available during elaboration, and elaborators are written in `meta` sections, whose code may run
-then. Millipede's elaborators use this, as `Millipede/Meta/Unit.lean` meta-imports the compiler's
-driver so that `mp unit` can call it.
+Lean's compiler runs after the kernel on computable definitions, turning them into IR, C when `precompileModules` is set, and native code via `clang`; `noncomputable` definitions have no compiled code and exist only for proofs. Code that runs during elaboration uses `meta import` and `meta` sections, as `Millipede/Meta/Unit.lean` meta-imports the compiler's driver so `mp unit` can call it.
 
 The module system splits each module's information into three levels, each of which includes the
 ones before it, and writes each to a file. The public `.olean` holds what an importer sees,
@@ -366,40 +298,7 @@ the kernel checks:  f.core's body = t.erase,  f = the denotation of t,
                     f.denote_eq := Exp.agrees at t,  then f.safe, f.contract, f.spec
 ```
 
-The Core term exists twice after this step. The registry keeps it as a value of the running
-elaborator, which is what `mp unit` later compiles, and `f.core` is the same value turned into a
-Lean term by `toExpr`, which is what the kernel and the theorems see. No theorem relates the two,
-and they agree because they are one value. `doc/PROOFS.md` says that no theorem yet assembles a
-program's source obligations from what the commands prove, and this crossing lies on that open link.
-
-`toExpr` comes from Lean's class `ToExpr`, which turns a value of a type into a Lean term that
-denotes it, for metaprograms that compute a value and then need to state something about it. The
-class has two fields, `toExpr`, the function from values to terms, and `toTypeExpr`, the term of the
-type, and it carries no law, so nothing in Lean proves that an instance is faithful. Millipede
-writes no instance for Core by hand. `Millipede/Meta/Ir.lean` derives one for every type that a
-`Core.Fn` contains, from `Core.Scalar` and `Core.Atom` up to `Core.Exp` and `Core.Fn` itself, with
-`deriving instance ToExpr`, and the deriving handler that writes them is part of Lean itself,
-maintained with the toolchain. The leaves of a Core term are natural numbers, strings, Booleans and
-lists, whose instances are written by hand in Lean's own library, a number becoming a numeral and a
-list a chain of `List.cons`.
-
-A derived instance is a `match` with one arm for each constructor of the type. The arm rebuilds the
-value as an application of the same constructor's constant to the terms of its fields, in order, and
-calls itself on a field of the same type. So the value `.atom (.var 3)` becomes the term
-`Core.Exp.atom (Core.Atom.var 3)`, and the term has the shape of the value node for node.
-
-The belief that `f.core` is the value `mp unit` compiles rests on the following evidence. The
-derived code is mechanical, one constructor to the same constructor, so a mistake would have to be
-in Lean's deriving handler or in one of the library's instances for the leaves, code that every user
-of `ToExpr` in Lean runs. The kernel checks `f.core` against the type `Core.Fn`, so a term with a
-field of the wrong type, a field missing or a constructor of another type is refused. The check
-accepts any term that is still a `Core.Fn`, so it cannot catch a wrong number or string, an element
-of a list dropped or reordered, a Boolean flipped or another constructor of the right type. Each
-copy is tested on its own, and no test compares the two. `Millipede/Tests/MetaPlaceA.lean` runs
-`f.core` in the kernel with `decide` on concrete arguments, and `scripts/test-examples.sh` runs the
-compiled code of the functions of `Millipede/Examples/Small/Basic.lean`, of the cursor parsers, of the
-arenas and of the example reactors on input corpora, and compares their output with an independent
-reference, `scripts/examples/reference.py`, or with liblz4 and OpenSSL.
+The Core term exists twice after this step: in the registry as a meta-level value for `mp unit`, and as `f.core` lifted by derived `ToExpr` instances in `Millipede/Meta/Ir.lean` for the kernel and theorems. No theorem connects the two copies; `f.core` is checked by the kernel against `Core.Fn`, which catches ill-typed terms but not wrong literals or reordered lists, and each copy is tested independently in `Millipede/Tests/MetaPlaceA.lean` and `scripts/test-examples.sh`.
 
 | name | where |
 |---|---|
@@ -479,22 +378,7 @@ bug that builds a well-typed term with the wrong meaning is not caught, since `f
 agree with each other while both differ from the source, and only the program's own proofs about `f`
 would show it.
 
-What the statements of a body mean is itself defined by `mp def`. A body is written in the spelling
-of Lean's `do` notation, and Lean's term elaborator handles only parts of it, the types in
-signatures, `let`s and ascriptions, the static values such as array lengths, loop bounds and named
-constants, and the contract. Its statements and operations are read by `checkBody` alone, so they
-have no meaning apart from the one Millipede's elaborator gives them, which `doc/REFERENCE.md`
-describes in prose. A proof can only start from the term that elaborator produces. If it read `a &&&
-b` as `a ||| b`, an operation that carries no obligation, the normal form, the Core term and the
-agreement between them would all be consistent, and the error would show only where something says
-what the function should do.
-
-A function's contract says it, as a specification written apart from the body, and its proof is
-about the normal form, so the proof fails on an elaborator error that changes what the contract
-constrains, though not in a function whose contract says little. Tests say it for chosen inputs, as
-`Millipede/Tests/MetaIndices.lean` checks `cycle 5 = some 5` against the normal form by `decide`,
-and as `scripts/test-examples.sh` compares compiled programs with an independent reference in
-Python.
+Because `checkBody` interprets statements and operations directly, their meaning is defined by `mp def` and documented in `doc/REFERENCE.md`, while Lean's term elaborator handles signatures, `let`s, static values, and contracts. An elaborator bug that writes a well-typed term with the wrong meaning makes `f` and `f.core` agree on the wrong behaviour, which is caught only by contracts that constrain the result or by tests such as `Millipede/Tests/MetaIndices.lean` and `scripts/test-examples.sh`.
 
 | name | where |
 |---|---|
@@ -864,7 +748,3 @@ compiler.
 | denotation | an evaluator into the values of the host language | a reference interpreter |
 | normal form | the denotation partially evaluated at one term | an interpreter specialised to one program |
 | kernel | Lean's small type checker, which checks every declaration | the one trusted verifier pass |
-
-## Questions
-
-Questions about this note and their answers are added here as they come.

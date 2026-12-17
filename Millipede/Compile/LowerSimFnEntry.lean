@@ -126,7 +126,7 @@ theorem targets_ok {width : Width} {mem : Memory} : ∀ {tys : List Ty} {vals : 
   | [], [], classes, words, _, _, en, cls, rep, entry => by
     obtain rfl : en = ⟨[], []⟩ := by simpa [entryCells] using entry.symm
     obtain rfl : classes = [] := by simpa [paramClasses] using cls.symm
-    cases words <;> simp_all [argsView, targetCells, TargetsOk]
+    cases words <;> simp only [argsView, targetCells, TargetsOk, Bool.false_eq_true] at rep ⊢
   | [], _ :: _, _, _, _, _, _, _, _, entry | _ :: _, [], _, _, _, _, _, _, _, entry => by
     simp [entryCells] at entry
   | ty :: tys, v :: vals, classes, words, index, next, en, cls, rep, entry => by
@@ -400,7 +400,9 @@ theorem Ok.baseInv (ok : e.Ok) {en : EntryCells}
       spans := fun c hc s hs => by
         obtain ⟨_, s', v, _, hs', tok⟩ := member c hc; obtain rfl := Option.some.inj (tok.span.symm.trans hs)
         exact ⟨tok.fits, access_cons.1 tok.access.1, fun w => ⟨access_cons.2 (tok.access.2 (tok.writable ▸ w)),
-          fun a ha => .inr ⟨s', by simp [run, spansEq, List.mem_of_getElem? hs'] at *, tok.writable ▸ w, ha⟩⟩⟩
+          fun a ha => .inr ⟨s', by
+            simp only [run, spansEq, List.mem_append, List.mem_of_getElem? hs', true_or],
+            tok.writable ▸ w, ha⟩⟩⟩
       hiddenBuf := fun bytes h => by
         obtain ⟨-, -, hs⟩ := ok.hiddenSpan h; obtain ⟨writable, fits⟩ := hiddenOk _ hs
         exact ⟨fits, access_cons.2 writable, fun a lo hi =>
@@ -572,6 +574,26 @@ theorem ParamsAt.frame {width : Width} {e : Entry width} {ty : Ty} {tys : List T
       fun n _ hi => by rw [fresh.slots n (Nat.lt_of_lt_of_le hi gH.slots), freshQ.slots n hi]⟩
     (by simp [ParamClass.wordCount]) (Nat.le_trans gH.slots g₂.slots) (targetCells_plain byRef)⟩
 
+private theorem lowerParams_frame_ok {width : Width} {body : Exp} {ty : Ty} {tys : List Ty}
+    {b : Nat} {classes : List ParamClass} {slot count : Nat} {a a' : Alloc} {params : Params}
+    (h : (do
+      let off ← allocData width ty
+      let t ← freshSlot
+      let store ← wordToBytes b (.slot slot) t 0
+      let nv : Var := ⟨ty, .frame off, false⟩
+      let rest ← lowerParams width body tys classes (slot + 1) count
+      pure ⟨nv :: rest.vars, .seq (seqs [.frameAddr t off, store]) rest.entry⟩ : M Params) a =
+        .ok (params, a')) :
+    ∃ off a₁ store a₂ rest, allocData width ty a = .ok (off, a₁) ∧
+      wordToBytes b (.slot slot) a₁.nextSlot 0 { a₁ with nextSlot := a₁.nextSlot + 1 } =
+        .ok (store, a₂) ∧
+      lowerParams width body tys classes (slot + 1) count a₂ = .ok (rest, a') ∧
+      params = ⟨⟨ty, .frame off, false⟩ :: rest.vars,
+        .seq (seqs [.frameAddr a₁.nextSlot off, store]) rest.entry⟩ := by
+  obtain ⟨off, a₁, alloc, t, a₂, ⟨rfl, rfl⟩, store, a₃, write, rest, _, restOk, rfl, rfl⟩ := by
+    simpa only [M.bind_ok, M.pure_ok, freshSlot_ok] using h
+  exact ⟨off, a₁, store, a₃, rest, alloc, write, restOk, rfl⟩
+
 /-- The code of one parameter binds it, leaving `ParamsAt` for the parameters after it, whose
 code is lowered from there. -/
 theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty}
@@ -636,11 +658,12 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
           (Nat.lt_of_lt_of_le lt (Layout.scalar_size_le width s)))⟩
       · simp [ok] at here
     simp only [lowerParams] at lowered; split at lowered
-    · obtain ⟨off, a₁, alloc, t, a₂, ⟨rfl, rfl⟩, store, a₃, write, _, _, ⟨rfl, rfl⟩, rest, _,
-        restOk, rfl, rfl⟩ := by simpa only [M.bind_ok, M.pure_ok, freshSlot_ok] using lowered
-      obtain ⟨fst₁, reach, nextAt⟩ := at_.frame (by simp [Ty.size, Ty.shape])
-        (by simpa [Ty.size, Ty.shape] using sBytes) rfl rfl nofun alloc write (fitsRest restOk)
-      exact ⟨_, _, rest, a₃, rfl, restOk, wcLe, rfl, rfl, fst₁, _, [], later, reach, laterOk, rfl, nextAt⟩
+    · obtain ⟨off, a₁, store, a₃, rest, alloc, write, restOk, rfl⟩ :=
+        lowerParams_frame_ok lowered
+      obtain ⟨fst₁, reach, nextAt⟩ := at_.frame (by simp only [Ty.size, Ty.shape])
+        (by simpa only [Ty.size, Ty.shape] using sBytes) rfl rfl nofun alloc write (fitsRest restOk)
+      exact ⟨_, _, rest, a₃, rfl, restOk, wcLe, rfl, rfl, fst₁, _, [], later, reach, laterOk, rfl,
+        nextAt⟩
     · obtain ⟨_, _, ⟨rfl, rfl⟩, rest, _, restOk, rfl, rfl⟩ := by
         simpa only [M.bind_ok, M.pure_ok] using lowered
       refine ⟨_, _, rest, a, rfl, restOk, wcLe, rfl, rfl, _, .scalar s n, [], later,
@@ -687,11 +710,15 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
     split at hc <;> try (cases hc; done)
     rename_i noRef fitsWord; cases hc
     obtain ⟨later, laterOk, rfl⟩ := entryCells_plain rfl entry
-    obtain ⟨off, a₁, alloc, t, a₂, ⟨rfl, rfl⟩, store, a₃, write, _, _, ⟨rfl, rfl⟩, rest, _,
-      restOk, rfl, rfl⟩ := by simpa only [lowerParams, M.bind_ok, M.pure_ok, freshSlot_ok] using lowered
-    obtain ⟨fst₁, reach, nextAt⟩ := at_.frame rfl (by simp [Width.bytes, bits] at fitsWord; omega)
-      (by simpa using noRef) rfl nofun alloc write (fitsRest restOk)
-    exact ⟨_, _, rest, a₃, rfl, restOk, wcLe, rfl, rfl, fst₁, _, [], later, reach, laterOk, rfl, nextAt⟩
+    simp only [lowerParams] at lowered
+    obtain ⟨off, a₁, store, a₃, rest, alloc, write, restOk, rfl⟩ :=
+      lowerParams_frame_ok lowered
+    obtain ⟨fst₁, reach, nextAt⟩ := at_.frame rfl
+      (by simp only [Width.bytes, bits] at fitsWord; omega)
+      (by simpa only [Lower.Ty.holdsRef, Bool.not_eq_true] using noRef) rfl nofun alloc write
+      (fitsRest restOk)
+    exact ⟨_, _, rest, a₃, rfl, restOk, wcLe, rfl, rfl, fst₁, _, [], later, reach, laterOk, rfl,
+      nextAt⟩
 
 /-- The code of the parameters binds each of them, as `Inv.push` binds a variable. -/
 theorem ParamsAt.entry {width : Width} {e : Entry width} : ∀ {tys : List Ty}

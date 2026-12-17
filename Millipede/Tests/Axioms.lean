@@ -94,6 +94,9 @@ list changes, so a `sorry` or a new axiom anywhere beneath one of these theorems
 /-- info: 'Millipede.Backend.Strength.check_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Backend.Strength.check_sound
 
+/-- info: 'Millipede.Backend.Peephole.rewriteCode_keeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Backend.Peephole.rewriteCode_keeps
+
 /-- info: 'Millipede.Backend.run_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Backend.run_ok
 

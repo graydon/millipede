@@ -134,11 +134,11 @@ mp def index (r : &(Ring T n)) (k : usize) requires k ≤ n
   let h := r.head.toUsize
   if k < n - h then h + k else k - (n - h)
 
-mp def get (r : &(Ring T n)) (i : usize) requires i < r.toList.length
+public mp def get (r : &(Ring T n)) (i : usize) requires i < r.toList.length
     ensures r.toList[i]? = some result : T := r.data[index (&r) i]
 
 set_option mp.autoProve false in
-mp def peekFront (r : &(Ring T n)) requires 0 < r.toList.length
+public mp def peekFront (r : &(Ring T n)) requires 0 < r.toList.length
     ensures r.toList.head? = some result : T := r.data[r.head.toUsize]
 
 set_option mp.autoProve false in

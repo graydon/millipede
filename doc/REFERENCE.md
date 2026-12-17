@@ -1171,22 +1171,9 @@ mp extern syscall 0 fdRead (fd : UInt64) (buf : &mut [UInt8]) : Int64
 mp extern syscall 1 fdWrite (fd : UInt64) (data : &[UInt8]) : Int64
 ```
 
-`let n := fdRead 0 (&mut block[0...<4096])` reads at most 4096 bytes into `block`, and answers the
-count or, on an error, the negated error number, so a program tests `n < 0` before it converts the
-count with `n.toUsize`. The event
-records the bytes of each shared slice a system call passes and of every slice a C function passes,
-and an exclusive slice afterwards holds the answer's bytes from its front and its old bytes past
-them. A system call passes only the slices that `SyscallSpec.linux` lists for it, as the address
-argument followed by the length: `read`, `write`, `connect`, `sendto` and `bind`. A count or a
-descriptor is whatever the system answers, so a program compares a count with the slice's length
-before using it. `Millipede/Lib/Sys.lean` declares these externs answering an `Int64`, such as
-`fdRead`, and keeps `sysSocket`, `sysBind`, `sysSendTo`, `recvFrom` and `sysExit`, which answer a
-word or a size, in which an error reads as a number of at least `2^63`. It also declares C functions
-of `scripts/examples/sys.c` for the system calls whose arguments a slice does not give, which are
-`openAt` for `openat`, `socketRecvFrom` and `recvFrom` for `recvfrom`, `clockGet` for
-`clock_gettime`, `fdPoll` and `fdIoctl` for `poll` and `ioctl`, and `fdNonblock` for `fcntl`.
-`Millipede/Lib/Io.lean` writes a whole slice, reads a block, and buffers single bytes, and
-`Millipede/Lib/Args.lean` reads the command line from `/proc/self/cmdline`.
+`let n := fdRead 0 (&mut block[0...<4096])` reads at most 4096 bytes into `block` and returns the count or, on error, the negated error number, so a program tests `n < 0` before calling `n.toUsize`. The event records the bytes of each shared slice a system call passes and of every slice a C function passes, and an exclusive slice afterwards holds the answer's bytes from its front and its old bytes past them. A system call passes only the slices that `SyscallSpec.linux` lists for it, as address then length: `read`, `write`, `connect`, `sendto`, and `bind`. Because a count or descriptor comes from the oracle, a program compares a count with the slice's length before using it.
+
+`Millipede/Lib/Sys.lean` declares these externs answering `Int64`, such as `fdRead`, alongside `sysSocket`, `sysBind`, `sysSendTo`, `recvFrom`, and `sysExit`, which answer a word or size where errors are at least `2^63`. It also declares C wrappers in `scripts/examples/sys.c` for system calls whose arguments a slice does not give: `openAt`, `socketRecvFrom` and `recvFrom`, `clockGet`, `fdPoll` and `fdIoctl`, and `fdNonblock`. `Millipede/Lib/Io.lean` writes a slice, reads a block, and buffers bytes, and `Millipede/Lib/Args.lean` reads `/proc/self/cmdline`.
 
 The clause `ensures Q` states a contract of the extern over its parameters and its `result`, which
 is a word, an `Int64`, a byte or `Unit`. The oracle may answer anything, so the contract is an assumption about
@@ -1664,17 +1651,7 @@ A module whose theorems are not all proved compiles with a warning that names th
 and `mp build` refuses its unit unless given `unproved`, as in `mp build p "path" unproved`, which
 builds an executable that no theorem covers.
 
-The backend folds constants within each function, so an index such as `k[keyLen - 1]` of a
-named constant `keyLen` equal to 32 computes as 31 when the module compiles, unrolls small
-constant-bound loops within its growth cap, reads a copied value from its source so a `let` that
-only renames a value costs no move, drops dead redundant stores, hoists pure loop-invariant
-computations before a loop's header when their operands are unchanged inside the loop and their
-destinations are dead on loop entry, fuses scaled element indexing where the target supports it,
-and on RISC-V computes an array element's address once before the loop and steps it with the
-index rather than multiplying and adding on every iteration.
-`set_option mp.optReport true` before `mp unit` makes it report, for each of the module's functions
-on the first target, how many Lin instructions each pass of the backend's optimiser leaves, how
-many register allocation leaves, and how many machine instructions selection gives.
+Within each function, the backend runs constant folding, loop unrolling, copy propagation, dead-store elimination, loop-invariant code motion, and target-specific scaled indexing or strength reduction. `set_option mp.optReport true` before `mp unit` reports, for each function on the first target, the Lin instruction counts after each optimiser pass, after register allocation, and after instruction selection.
 
 The ledger has one entry per line, so two ledgers compare with `diff`. It lists the C functions the
 program can call with their declared cost and stack, the stack bound, the bound on the instructions

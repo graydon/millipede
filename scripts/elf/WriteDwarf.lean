@@ -59,3 +59,5 @@ def main (args : List String) : IO Unit := do
       (Dwarf.relocatableBytes aarch64Sample (tinyObjDebug "a64.mp"))
     writeBytes s!"{dir}/rv64.o"
       (Dwarf.relocatableBytes riscv64Sample (tinyObjDebug "rv64.mp"))
+    writeBytes s!"{dir}/multi.o"
+      (Dwarf.relocatableBytes multiFnObj (multiFnDebug 0))

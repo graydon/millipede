@@ -32,12 +32,12 @@ the root after it, and each step runs it from the root before the step to the ro
 public theorem kv_serves_traces : Effect.ReactorTraces ⟨kvInit.Pre, kvInit.Post⟩
     ⟨kvStep.Pre, kvStep.Post⟩ kv.Assumed Serves where
   establishes _ r _ _ _ assumed post :=
-    ⟨⟨r.served.val.toNat, Trace.Monitor.Conforms.init
-      ((Spec.wire_run _ 0 _ _).trans (post.2.2.2 (assumed_reads assumed)))⟩, post.1, post.2.1⟩
+    ⟨⟨r.served.toNat, Trace.Monitor.Conforms.init
+      ((Spec.wire_run _ 0 _ _).trans (post.2.2.2.1 (assumed_reads assumed)))⟩, post.1, post.2.1⟩
   preserves _ _ _ _ _ inv _ assumed post :=
     have ⟨⟨n, conforms⟩, _, cfg⟩ := inv
     ⟨⟨n, conforms.step ((Spec.wire_run n 0 _ _).trans
-      (post.1.2.2.2 cfg (assumed_reads assumed)))⟩, post.1.1, post.1.2.1.trans cfg⟩
+      (post.2.2.2.1 cfg (assumed_reads assumed)))⟩, post.1, post.2.1.trans cfg⟩
   enables _ _ inv := inv.2.1
 
 open Link Sim in
@@ -60,9 +60,12 @@ public theorem kv_serves {toolchain : Toolchain} {meaning : Oracle → Core.Env}
     (starts : Reactor.start toolchain.width kv = some sourceStart) :
     ∀ trace, machine.PrefixTraces start trace → ∃ served c, Spec.Streams served trace c := by
   have gives : Trace.Gives Serves fun t => ∃ n, (Spec.wire n).Accepts t :=
-    { closed := fun _ _ pre ⟨n, accepts⟩ => ⟨n, (Spec.wire n).accepts_prefixClosed _ _ pre accepts⟩
+    { closed := fun _ _ pre ⟨n, accepts⟩ =>
+        ⟨n, (Spec.wire n).accepts_prefixClosed _ _ pre accepts⟩
       empty := ⟨0, _, rfl⟩
-      implies := fun _ _ inv => have ⟨⟨n, conforms⟩, _⟩ := inv; ⟨n, conforms.accepts⟩ }
+      implies := fun _ _ inv =>
+        have ⟨⟨n, conforms⟩, _⟩ := inv
+        ⟨n, conforms.accepts⟩ }
   intro trace prefixes
   obtain ⟨n, c, runs⟩ := holds.prefixTraces_of_invariant obligations
     (TraceObligations.ofReactor kv_serves_traces gives contracts) meets starts trace prefixes
