@@ -211,29 +211,45 @@ def windowsRun (env : MachEnv) (loaded : Loader.Loaded) : Nat → MachState → 
 
 /-- The premises of a call of a runtime function. This is proof-only evidence. -/
 structure RuntimeCall.Entered (call : RuntimeCall) : Prop where
-  /-- the function's code, patched for its placement, is in executable memory at `rip` -/
+  /-- the function's code, patched for its placement, is in read-only executable memory at `rip`,
+  below `2^64` and disjoint from every imported thunk -/
   code : ∃ symbol instrs asm bytes, (Os.windows.serviceCalls.getD []).lookup call.number = some symbol ∧
     runtimeFns.lookup symbol = some instrs ∧
     assemble instrs = .ok asm ∧ Backend.patchedBytes call.placement asm = some bytes ∧
     call.state.mem.readBytes call.placement.codeBase bytes.length = bytes ∧
     executable call.env call.placement.codeBase bytes.length ∧
-    call.state.rip = BitVec.ofNat 64 call.placement.codeBase
+    call.state.rip = BitVec.ofNat 64 call.placement.codeBase ∧
+    call.placement.codeBase + bytes.length < 2 ^ 64 ∧
+    (∀ offset < bytes.length, call.state.mem.writable (call.placement.codeBase + offset) 1 = false) ∧
+    ∀ offset < bytes.length, call.loaded.imports.find?
+      (fun imp => BitVec.ofNat 64 imp.entry == BitVec.ofNat 64 (call.placement.codeBase + offset)) = none
   /-- each function the code calls is reached at the thunk of the kernel32 function of its name -/
   thunks : ∀ symbol addr, call.placement.symbolAddr symbol = some addr →
     call.loaded.imports.find? (fun imp => BitVec.ofNat 64 imp.entry == BitVec.ofNat 64 addr) =
       some { symbol, entry := addr }
-  /-- `rsp` is 8 above a multiple of 16, the return address is on top of the stack, and the 128
-  bytes below it may be written -/
-  stack : ∃ rsp, call.state.regs .rsp = some rsp ∧ rsp.toNat % 16 = 8 ∧
-    call.state.mem.writable (rsp.toNat - 128) 136 ∧ (call.state.loadAt 8 rsp.toNat).isSome
-  /-- the argument words are defined, a stream's number is below 3 and a length below `2^32` -/
+  /-- the machine is running against Linux's system calls with no C entries -/
+  machine : call.state.exitStatus = none ∧ call.env.cEntries = [] ∧
+    call.env.syscalls = SyscallSpec.linux
+  /-- `rsp` is at least 128, below `2^64 - 8` and 8 above a multiple of 16, the defined return
+  address is on top of the stack, and the 128 bytes below it may be written -/
+  stack : ∃ rsp, call.state.regs .rsp = some rsp ∧ rsp.toNat % 16 = 8 ∧ 128 ≤ rsp.toNat ∧
+    rsp.toNat + 8 < 2 ^ 64 ∧ call.state.mem.writable (rsp.toNat - 128) 136 ∧
+    ∃ retAddr, call.state.loadAt 8 rsp.toNat = some (some retAddr)
+  /-- the argument words are defined, a stream's number is below 3, a length is below `2^32`, and
+  the buffer is valid and disjoint from the runtime's stack frame -/
   args : (call.state.regs .rdi).isSome ∧ (call.number ≠ 60 → (∃ fd, call.state.regs .rdi = some fd ∧
-    fd.toNat < 3) ∧ (call.state.regs .rsi).isSome ∧
-    ∃ length, call.state.regs .rdx = some length ∧ length.toNat < 2 ^ 32)
+    fd.toNat < 3) ∧ ∃ buf length, call.state.regs .rsi = some buf ∧
+    call.state.regs .rdx = some length ∧ length.toNat < 2 ^ 32 ∧
+    (call.number = 0 → call.state.mem.writable buf.toNat length.toNat = true) ∧
+    (call.number = 1 → call.state.mem.readable buf.toNat length.toNat = true ∧
+      !call.state.anyUndef buf.toNat length.toNat) ∧
+    ∀ rsp, call.state.regs .rsp = some rsp → 0 < length.toNat →
+      buf.toNat + length.toNat ≤ rsp.toNat - 128 ∨ rsp.toNat + 8 ≤ buf.toNat)
   /-- the frame-pointer chain and the callee-saved registers are defined -/
   saved : ∀ reg ∈ Reg.rbp :: calleeSaved, (call.state.regs reg).isSome
-  /-- the standard streams have three distinct handles -/
-  handles : call.loaded.stdHandles.length = 3 ∧ call.loaded.stdHandles.Nodup
+  /-- the standard streams have three distinct handles below `2^64` -/
+  handles : call.loaded.stdHandles.length = 3 ∧ call.loaded.stdHandles.Nodup ∧
+    ∀ h ∈ call.loaded.stdHandles, h < 2 ^ 64
 
 /-- The runtime makes each system call as Linux does: from the entry of the function of a system
 call, under the System V convention, the Windows model either ends the process after the event of
