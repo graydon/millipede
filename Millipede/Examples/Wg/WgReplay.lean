@@ -85,7 +85,7 @@ mp prove clearFrom by
     have := Range.split_usize hsplit
     grind [Window.slot, Vector.getElem_set, mod_ne_of_near]
   mp_case loop_exit =>
-    simp only [clearFrom.Post, clearFrom.Pre, length_range_usize, windowSize] at *
+    simp only [clearFrom.Post, clearFrom.Pre, length_range_usize] at *
     refine ⟨hinv.1, fun d lt near => hinv.2 d lt (by omega)⟩
   all_goals grind [Window.slot, clearFrom.Pre]
 
@@ -102,8 +102,9 @@ public mp def mark (w : &mut Window) (c : UInt64) requires c + 1 < 2 ^ 64
   w.seen[(c % 2048).toUsize] := 1
   w.next := c + 1
 
-/-- A counter blocked before the window moves from `next` forward to `c + 1` stays blocked: it is too old, or it keeps its mark, because the slots cleared on the
-way are those of the counters from `next` to `c`, each less than `windowSize` above it. -/
+/-- A counter blocked before the window moves from `next` forward to `c + 1` stays blocked: it is
+too old, or it keeps its mark, because the slots cleared on the way are those of the counters from
+`next` to `c`, each less than `windowSize` above it. -/
 theorem keeps_after_move {next c : Nat} {old mid : Vector UInt8 2048} (le : next ≤ c)
     (kept : ∀ d, d < next → next + (c - next) ≤ d + 2048 → mid[d % 2048] = old[d % 2048])
     (h : c % 2048 < 2048) : ∀ d, d < next ∧ (d + 2048 < next ∨ old[d % 2048] ≠ 0) →
