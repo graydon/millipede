@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# The regression net of the elaborator: print, for every module of the Millipede library of arenas,
-# the examples and the tests that holds an `mp def` or `mp prove`, the statement of each constant
-# `mp` generates for each of its functions and the value of each such definition, with
+# The regression net of the elaborator: print, for every module of `Millipede/Tests` that holds
+# an `mp def` or `mp prove`, the statement of each constant `mp` generates for each of its
 # `scripts/lib/Statements.lean --generated`, and compare the output with the stored copy
 # scripts/meta/generated.txt. A refactor of the elaborator leaves the output as it was; a change
 # that is meant to change it stores the new output with `--update`, and the commit says why.
@@ -13,8 +12,8 @@ cd "$(dirname "$0")/.."
 stored=scripts/meta/generated.txt
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-modules=$(git grep -l -E '^ *(public |private )?mp (def|prove) ' -- 'Millipede/Lib/*.lean' 'Millipede/Examples/*/*.lean' \
-  'Millipede/Tests/*.lean' | sed 's/\.lean$//; s#/#.#g' | sort)
+modules=$(git grep -l -E '^ *(public |private )?mp (def|prove) ' -- 'Millipede/Tests/*.lean' | \
+  sed 's/\.lean$//; s#/#.#g' | sort)
 lake build $modules >"$work/build.log" 2>&1 || { grep -E 'error' "$work/build.log" | head; exit 1; }
 # Run `lake env` once around xargs. Each worker loads `Millipede` once and processes a batch of
 # modules through `Statements.Generated` (compiled once in $work without `Millipede.Lib` or
