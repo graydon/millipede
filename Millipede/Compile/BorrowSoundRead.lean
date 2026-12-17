@@ -29,7 +29,7 @@ theorem placeTy_var {c : Check.Ctx} {idx : Nat} {t : Ty} :
 theorem placeTy_field {c : Check.Ctx} {base : Place} {k : Nat} {t : Ty}
     (h : Check.placeTy c (.field base k) = .ok t) :
     ∃ fs l, Check.placeTy c base = .ok (.struct fs l) ∧ fs.get? k = some t := by
-  simp only [Check.placeTy, Check.placeWritable.placeTy] at h ⊢; obtain ⟨tb, htb, h⟩ := bind_eq_ok h
+  simp only [Check.placeTy, Check.placeWritable.placeTy] at h ⊢; obtain ⟨_, htb, h⟩ := bind_eq_ok h
   split at h <;> (try split at h) <;> try exact absurd h throw_ne_ok
   exact ⟨_, _, htb, pure_eq_ok h ▸ by assumption⟩
 
@@ -38,16 +38,17 @@ theorem placeTy_index {c : Check.Ctx} {base : Place} {a : Atom} {t : Ty}
     (∃ n, Check.placeTy c base = .ok (.arr t n)) ∨
       ∃ ex, Check.placeTy c base = .ok (.slice ex t) := by
   simp only [Check.placeTy, Check.placeWritable.placeTy] at h ⊢
-  obtain ⟨tb, htb, h⟩ := bind_eq_ok (expectAtom_bind h); split at h
+  obtain ⟨_, htb, h⟩ := bind_eq_ok (expectAtom_bind h); split at h
   · exact .inl ⟨_, pure_eq_ok h ▸ htb⟩
   · exact .inr ⟨_, pure_eq_ok h ▸ htb⟩
   · exact absurd h throw_ne_ok
 
 theorem placeTy_deref {c : Check.Ctx} {base : Place} {t : Ty}
     (h : Check.placeTy c (.deref base) = .ok t) : ∃ ex, Check.placeTy c base = .ok (.ref ex t) := by
-  simp only [Check.placeTy, Check.placeWritable.placeTy] at h ⊢; obtain ⟨tb, htb, h⟩ := bind_eq_ok h
-  split at h <;> try exact absurd h throw_ne_ok
-  exact ⟨_, pure_eq_ok h ▸ htb⟩
+  simp only [Check.placeTy, Check.placeWritable.placeTy] at h ⊢; obtain ⟨_, htb, h⟩ := bind_eq_ok h
+  split at h
+  · exact ⟨_, pure_eq_ok h ▸ htb⟩
+  · exact absurd h throw_ne_ok
 
 /-! ## The places whose types hold references -/
 
@@ -76,31 +77,28 @@ theorem place_ref_cases {g : Ghost} {live : List Nat} {st : State} (h : g.Inv li
         ∃ idx k var a b, p = .field (.var idx) k ∧ g.ctx.vars[idx]? = some var ∧
           var.ty = .struct (.cons (.ref true a) (.cons (.ref true b) .nil)) false ∧
           ((k = 0 ∧ t = .ref true a) ∨ (k = 1 ∧ t = .ref true b)))
-  | .var idx, t, ht => by
+  | .var idx, _, ht => by
     obtain ⟨var, hvar, rfl⟩ := placeTy_var.mp ht; obtain ⟨v, _, hv⟩ := h.varCell hvar
     exact ⟨⟨v, hv⟩, fun _ => .inl ⟨idx, rfl⟩⟩
-  | .field base k, t, ht => by
-    obtain ⟨fs, l, htb, hk⟩ := placeTy_field ht; obtain ⟨hok, ih⟩ := place_ref_cases h htb
-    rcases hok.struct with ⟨a, b, hpair, ha, hb⟩ | hfree
+  | .field base k, _, ht => by
+    obtain ⟨_, _, htb, hk⟩ := placeTy_field ht; obtain ⟨hok, ih⟩ := place_ref_cases h htb
+    rcases hok.struct with ⟨a, b, hpair, _⟩ | hfree
     · obtain ⟨rfl, rfl⟩ := refPair_eq hpair; have hk' := pair_get hk
-      refine ⟨by
-        rcases hk' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨.ref ⟨0, []⟩, by simp [shapeOk, *]⟩,
+      refine ⟨by rcases hk' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨.ref ⟨0, []⟩, by simp [shapeOk, *]⟩,
         fun _ => .inr ?_⟩
-      -- the pair is a variable, since a field of a pair is a reference
       rcases ih (by simp [Lower.Ty.holdsRef, Lower.Ty.holdsRef.TyList.holdsRef]) with
         ⟨idx, rfl⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, ⟨⟩⟩ | ⟨_, ⟨⟩⟩⟩
       obtain ⟨var, hvar, hty⟩ := placeTy_var.mp htb; exact ⟨idx, k, var, a, b, rfl, hvar, hty, hk'⟩
-    · have ht' := holdsRef_fieldTy hfree hk
-      exact ⟨⟨.unit, shapeOk_of_refFree ht' rfl⟩, by simp [ht']⟩
-  | .index base a, t, ht => by
+    · have ht' := holdsRef_fieldTy hfree hk; exact ⟨⟨.unit, shapeOk_of_refFree ht' rfl⟩, by simp [ht']⟩
+  | .index base _, t, ht => by
     have hfree : Lower.Ty.holdsRef t = false := by
-      rcases placeTy_index ht with ⟨n, htb⟩ | ⟨ex, htb⟩
+      rcases placeTy_index ht with ⟨_, htb⟩ | ⟨_, htb⟩
       · simpa [Lower.Ty.holdsRef] using (place_ref_cases h htb).1.arr
       · exact (place_ref_cases h htb).1.slice
     exact ⟨⟨.unit, shapeOk_of_refFree hfree rfl⟩, by simp [hfree]⟩
-  | .deref base, t, ht => by
-    obtain ⟨ex, htb⟩ := placeTy_deref ht; have hfree := (place_ref_cases h htb).1.ref
-    exact ⟨⟨.unit, shapeOk_of_refFree hfree rfl⟩, by simp [hfree]⟩
+  | .deref _, _, ht =>
+    have hfree := (place_ref_cases h (placeTy_deref ht).choose_spec).1.ref
+    ⟨⟨.unit, shapeOk_of_refFree hfree rfl⟩, by simp [hfree]⟩
 
 /-! ## What the checker gives for a read -/
 
