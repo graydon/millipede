@@ -240,17 +240,13 @@ theorem ite_str_neg {α : Type} {a b : String} {x y : α} (h : a ≠ b) :
 theorem ne_of_contains_false {xs : List String} {sym target : String}
     (hmem : xs.contains target = true) (hnot : (!xs.contains sym) = true) :
     sym ≠ target := by
-  intro h; subst h
-  rw [Bool.not_eq_true'] at hnot
-  exact Bool.noConfusion (hmem.symm.trans hnot)
+  intro h; subst h; rw [hmem] at hnot; cases hnot
 
 /-- A string with prefix `pref` differs from a string without prefix `pref`. -/
 theorem ne_of_hasCharPrefix_false {pref sym target : String}
     (hmem : hasCharPrefix pref target = true) (hnot : (!hasCharPrefix pref sym) = true) :
     sym ≠ target := by
-  intro h; subst h
-  rw [Bool.not_eq_true'] at hnot
-  exact Bool.noConfusion (hmem.symm.trans hnot)
+  intro h; subst h; rw [hmem] at hnot; cases hnot
 
 /-- Transfer `sym ≠ a` across `a = b` to obtain `sym ≠ b`. -/
 theorem ne_of_ne_eq {sym a b : String} (hne : sym ≠ a) (heq : a = b) : sym ≠ b :=
@@ -599,6 +595,47 @@ def kernelDecideTrue (prop : Expr) : TermElabM Expr := do
   let hEq ← kernelEqRefl decEq (tc ``Bool.true)
   mkAppM ``of_decide_eq_true #[hEq]
 
+/-- Cast `prf` to `target` using kernel reflexivity between `inferType prf` and `target`. -/
+def castByRefl (prf target : Expr) : TermElabM Expr := do
+  mkAppM ``Eq.mp #[← kernelEqRefl (← inferType prf) target, prf]
+
+/-- Prepend a kernel-reflexivity step on the left-hand side of an equality proof `eq`. -/
+def eqTransReflL (lhs eq : Expr) : TermElabM Expr := do
+  mkEqTrans (← kernelEqRefl lhs (← eqLhsOf eq)) eq
+
+/-- Build `Option.some x` at type `ty`. -/
+def mkSomeExpr (ty x : Expr) : Expr :=
+  mkApp2 (tc ``Option.some [.zero]) ty x
+
+/-- Build `Option.none` at type `ty`. -/
+def mkNoneExpr (ty : Expr) : Expr :=
+  mkApp (tc ``Option.none [.zero]) ty
+
+/-- Build `lhs = Option.some rhs` at type `ty`. -/
+def mkEqSome (lhs ty rhs : Expr) : TermElabM Expr :=
+  mkEq lhs (mkSomeExpr ty rhs)
+
+/-- Build `(!b) = true`. -/
+def mkNotTrue (b : Expr) : TermElabM Expr :=
+  mkEq (mkApp (tc ``Bool.not) b) (tc ``Bool.true)
+
+/-- Build `∀ (sym : String) (sp : Core.Spec), body sym sp`. -/
+def mkSymSpForall (body : Expr → Expr → TermElabM Expr) : TermElabM Expr :=
+  withLocalDeclD `__mp_sym (tc ``String) fun sym =>
+    withLocalDeclD `__mp_sp (tc ``Core.Spec) fun sp => do
+      mkForallFVars #[sym, sp] (← body sym sp)
+
+/-- Introduce a list of named local declarations before running `k`. -/
+partial def withNamedDeclsD {α : Type} (decls : List (Name × Expr))
+    (vars : Array Expr := #[]) (k : Array Expr → TermElabM α) : TermElabM α := do
+  match decls with
+  | [] => k vars
+  | (n, ty) :: rest => withLocalDeclD n ty fun v => withNamedDeclsD rest (vars.push v) k
+
+/-- Add a private, noncomputable statement declaration. -/
+def addNoncompStmt (name : Name) (type value : Expr) : TermElabM Unit :=
+  addStatement name type value (expose := false) (noncomputable_ := true)
+
 /-- Run `tac` to prove `type`, returning `none` if any goal fails or remains, without leaking
 environments or postponed typeclass metavariables. -/
 def proveByTacticOpt (type : Expr) (tac : TSyntax `tactic) : TermElabM (Option Expr) := do
@@ -659,56 +696,50 @@ def proveFnTyped? (info : LocalFn) : TermElabM (Option Expr) := do
       | (simp only [Millipede.Data.toVal_arr]; exact Millipede.Meta.length_arr_eq_slice _ _)
       | (apply Millipede.Data.admits_of_fits; (try simp only [$layouts,*]);
           (first | done | mp_same_ty))))
+  let finishTac (dsimpLemmas : Array (TSyntax `Lean.Parser.Tactic.simpLemma)) := `(tactic| (
+    dsimp only [$dsimpLemmas,*]
+    rw [Millipede.Meta.sig_admitsResult_eq]
+    $unfoldFinalsTac:tactic
+    simp only [Bool.and_eq_true, Bool.and_true, decide_true]
+    repeat' apply And.intro
+    $dischargeTac:tactic))
+  let coreLemma ← `(Lean.Parser.Tactic.simpLemma| $coreSpecId:ident)
+  let sigLemma ← `(Lean.Parser.Tactic.simpLemma| $sigId:ident)
   if info.effectful then
     unless info.hasNormalForm do return none
+    let effLemma ← `(Lean.Parser.Tactic.simpLemma| Millipede.Effect.spec)
+    let tail ← finishTac #[coreLemma, effLemma, sigLemma]
     let tac ← `(tactic| (
       intro __mp_w __mp_set __mp_r __mp_hm
       rcases __mp_set.requires with ⟨__mp_p, __mp_hargs, __mp_hpre⟩
       obtain ⟨__mp_b, _, __mp_henc, -⟩ :=
         $contractId __mp_w __mp_set __mp_r __mp_hm __mp_p __mp_hargs __mp_hpre
       rcases Prod.mk.inj __mp_henc with ⟨__mp_hres, __mp_hfin⟩
-      dsimp only [$coreSpecId:ident, Millipede.Effect.spec, $sigId:ident]
-      rw [Millipede.Meta.sig_admitsResult_eq]
       simp only [← __mp_hres, ← __mp_hfin, __mp_hargs]
-      $unfoldFinalsTac:tactic
-      simp only [Bool.and_eq_true, Bool.and_true, decide_true]
-      repeat' apply And.intro
-      $dischargeTac:tactic))
+      $tail:tactic))
     proveByTacticOpt goalTy tac
   else
     unless env.contains (info.name ++ `spec) do return none
     let specId := mkCIdent (info.name ++ `spec)
-    let wId := mkIdent `__mp_w
-    let setId := mkIdent `__mp_set
-    let rId := mkIdent `__mp_r
-    let hmId := mkIdent `__mp_hm
-    let hargsId := mkIdent `__mp_hargs
-    let hpreId := mkIdent `__mp_hpre
-    let resId := mkIdent `__mp_res
-    let hsomeId := mkIdent `__mp_hsome
-    let hresId := mkIdent `__mp_hres
+    let (wId, setId, rId, hmId) := (mkIdent `__mp_w, mkIdent `__mp_set, mkIdent `__mp_r, mkIdent `__mp_hm)
+    let (hargsId, hpreId, resId, hsomeId, hresId) :=
+      (mkIdent `__mp_hargs, mkIdent `__mp_hpre, mkIdent `__mp_res, mkIdent `__mp_hsome, mkIdent `__mp_hres)
     let xs := (List.range info.params.length).toArray.map fun i => mkIdent (.mkSimple s!"__mp_x{i}")
     let pats ← (xs.push hargsId |>.push hpreId).mapM fun id => `(rcasesPat| $id:ident)
     let rpat : TSyntax `rcasesPat ← `(rcasesPat| ⟨$pats,*⟩)
-    let reqTac ← `(tactic| rcases ($setId:ident).requires with $rpat)
     let specApp ← if xs.isEmpty then `($specId) else `($specId $xs*)
-    let agreeTerm ← if info.hasEnsures then
-        `(($contractId $wId $setId $rId $hmId).1)
+    let agreeTerm ← if info.hasEnsures then `(($contractId $wId $setId $rId $hmId).1)
       else `($contractId $wId $setId $rId $hmId)
     let agreeApp ← if xs.isEmpty then `($agreeTerm $hargsId $resId $hsomeId)
       else `($agreeTerm $xs* $hargsId $resId $hsomeId)
+    let tail ← finishTac #[coreLemma, sigLemma]
     let tac ← `(tactic| (
       intro $wId $setId $rId $hmId
-      $reqTac:tactic
+      rcases ($setId:ident).requires with $rpat
       obtain ⟨$resId, $hsomeId, -⟩ := Millipede.Triple.option_some $specApp $hpreId
       have $hresId := $agreeApp
       rw [$hresId:term, $hargsId:term]
-      dsimp only [$coreSpecId:ident, $sigId:ident]
-      rw [Millipede.Meta.sig_admitsResult_eq]
-      $unfoldFinalsTac:tactic
-      simp only [Bool.and_eq_true, Bool.and_true, decide_true]
-      repeat' apply And.intro
-      $dischargeTac:tactic))
+      $tail:tactic))
     proveByTacticOpt goalTy tac
 
 /-- Metadata of the `Sources` bridge declarations generated for a unit. -/
@@ -816,7 +847,7 @@ partial def peelExtendSpecs (contracts before sym : Expr) (cores : List (LocalFn
         let hcSym ← mkCongrArg contracts (← mkEqSymm symEqName)
         let spEq ← mkAppM ``fnSpec_eq_of #[← mkEqRefl (mkApp (tc ``Core.Fn.sig) lastCore), hcSym]
         let someEq ← mkAppM ``congrArg #[someOptFn, spEq]
-        mkEqTrans out (← mkEqTrans (← kernelEqRefl (← eqRhsOf out) (← eqLhsOf someEq)) someEq)
+        mkEqTrans out (← eqTransReflL (← eqRhsOf out) someEq)
       | some hCovers =>
         let specExpr := tc (lastInfo.name ++ `coreSpec)
         let sigEq ← kernelEqRefl (mkApp (tc ``Core.Fn.sig) lastCore)
@@ -825,7 +856,7 @@ partial def peelExtendSpecs (contracts before sym : Expr) (cores : List (LocalFn
         let hcName ← mkEqTrans (← mkCongrArg contracts nameEqStr) hc
         let spEq ← mkAppM ``fnSpec_eq_of #[sigEq, hcName]
         let someEq ← mkAppM ``congrArg #[someOptFn, spEq]
-        mkEqTrans out (← mkEqTrans (← kernelEqRefl (← eqRhsOf out) (← eqLhsOf someEq)) someEq)
+        mkEqTrans out (← eqTransReflL (← eqRhsOf out) someEq)
     else
       let hNeStr ← match hNeStrs? with
         | some nes => pure nes[init.length]!
@@ -874,8 +905,7 @@ def proveSubSpecs (contracts impSpecsExpr importsExpr core : Expr) (info : Local
         let hc ← conjProj hImpContracts impIdx imports.length
         let spEq ← mkAppM ``fnSpec_eq_of #[sigEq, hc]
         let someEq ← mkAppM ``congrArg #[mkApp (tc ``Option.some [.zero]) (tc ``Core.Spec), spEq]
-        let baseProof ← mkEqTrans hImpLookup
-          (← mkEqTrans (← kernelEqRefl (← eqRhsOf hImpLookup) (← eqLhsOf someEq)) someEq)
+        let baseProof ← mkEqTrans hImpLookup (← eqTransReflL (← eqRhsOf hImpLookup) someEq)
         peelExtendSpecs contracts impSpecsExpr cSym prevCores totalFns baseProof none none none
       else
         return none
@@ -883,15 +913,14 @@ def proveSubSpecs (contracts impSpecsExpr importsExpr core : Expr) (info : Local
     steps := steps ++ [(cDecl, here)]
   let baseVal ← withLocalDeclD `__mp_sym (tc ``String) fun sym =>
     withLocalDeclD `__mp_sp (tc ``Core.Spec) fun sp => do
-      let noneOpt ← mkAppOptM ``Option.none #[tc ``Core.Spec]
-      let someOpt ← mkAppM ``Option.some #[sp]
-      withLocalDeclD `__mp_h (← mkEq noneOpt someOpt) fun h => do
-        let g ← mkEq (mkApp targetSpecs sym) someOpt
+      let hTy ← mkEq (mkNoneExpr (tc ``Core.Spec)) (mkSomeExpr (tc ``Core.Spec) sp)
+      withLocalDeclD `__mp_h hTy fun h => do
+        let g ← mkEq (mkApp targetSpecs sym) (mkSomeExpr (tc ``Core.Spec) sp)
         let absurdBody ← mkAppOptM ``absurd_none_some #[some (tc ``Core.Spec), some g, some sp, some h]
         mkLambdaFVars #[sym, sp, h] absurdBody
   let mut accProof := baseVal
-  let mut accFun ← withLocalDeclD `__mp_sym (tc ``String) fun sym => do
-    mkLambdaFVars #[sym] (← mkAppOptM ``Option.none #[tc ``Core.Spec])
+  let mut accFun ← withLocalDeclD `__mp_sym (tc ``String) fun sym =>
+    mkLambdaFVars #[sym] (mkNoneExpr (tc ``Core.Spec))
   for (cDecl, here) in steps.reverse do
     let cSym := mkStrLit cDecl.sym
     let cSpecExpr := tc (cDecl.name ++ `coreSpec)
@@ -899,12 +928,10 @@ def proveSubSpecs (contracts impSpecsExpr importsExpr core : Expr) (info : Local
       some accFun, some here, some accProof]
     accFun ← withLocalDeclD `__mp_sym (tc ``String) fun sym => do
       mkLambdaFVars #[sym] (← mkAppM ``ite #[← mkEq sym cSym,
-        ← mkAppM ``Option.some #[cSpecExpr], (mkApp accFun sym).headBeta])
-  let goalTy ← withLocalDeclD `__mp_sym (tc ``String) fun sym =>
-    withLocalDeclD `__mp_sp (tc ``Core.Spec) fun sp => do
-      let lhs ← mkEq (mkApp (tc (info.name ++ `specs)) sym) (← mkAppM ``Option.some #[sp])
-      let rhs ← mkEq (mkApp targetSpecs sym) (← mkAppM ``Option.some #[sp])
-      mkForallFVars #[sym, sp] (fnArrow lhs rhs)
+        mkSomeExpr (tc ``Core.Spec) cSpecExpr, (mkApp accFun sym).headBeta])
+  let goalTy ← mkSymSpForall fun sym sp =>
+    return fnArrow (← mkEqSome (mkApp (tc (info.name ++ `specs)) sym) (tc ``Core.Spec) sp)
+      (← mkEqSome (mkApp targetSpecs sym) (tc ``Core.Spec) sp)
   unless ← withTransparency .all (isDefEq (← inferType accProof) goalTy) do
     return none
   return some (← mkExpectedTypeHint accProof goalTy)
@@ -950,10 +977,7 @@ partial def proveFnsRealize (width contracts impSpecsExpr importsExpr : Expr)
       | return none
     let stepCallee := mkApp3 (tc ``unitExtendSpecs) contracts callees
       (← mkListLit (tc ``Core.Fn) [core])
-    let stepAligned ← kernelEqRefl
-      (mkApp4 (tc ``UnitFnsRealize) width contracts stepCallee tailList)
-      (← inferType tailReal)
-    let tailAligned ← mkAppM ``Eq.mp #[← mkEqSymm stepAligned, tailReal]
+    let tailAligned ← castByRefl tailReal (mkApp4 (tc ``UnitFnsRealize) width contracts stepCallee tailList)
     return some (mkAppN (tc ``fnsRealize_cons)
       #[width, contracts, callees, core, tailList, headReal, tailAligned])
 
@@ -990,7 +1014,7 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr)
   let importsExpr := toExpr coreModule.imports
   let mModVal := mkApp4 (tc ``Core.Module.mk) (mkStrLit coreModule.name) coresExpr
     importsExpr (toExpr coreModule.instances)
-  addStatement mModName (tc ``Core.Module) mModVal (expose := false) (noncomputable_ := true)
+  addNoncompStmt mModName (tc ``Core.Module) mModVal
   let mMod := tc mModName
   let widthTy := tc ``Core.Width
   let envFnTy := fnArrow (tc ``Millipede.Oracle) (tc ``Core.Env)
@@ -1002,14 +1026,14 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr)
     withLocalDeclD `__mp_before envFnTy fun before =>
       withLocalDeclD `__mp_o (tc ``Millipede.Oracle) fun o => do
         mkLambdaFVars #[w, before, o] (mkApp4 (tc ``Link.moduleEnv) w o (mkApp before o) mMod)
-  addStatement extMeaningName extMeaningTy extMeaningVal (expose := false) (noncomputable_ := true)
+  addNoncompStmt extMeaningName extMeaningTy extMeaningVal
   let extSpecsName := prefixName ++ `extendSpecs
   let extSpecsTy := fnArrow contractMapTy (fnArrow (tc ``Core.Specs) (tc ``Core.Specs))
   let extSpecsVal ← withLocalDeclD `__mp_c contractMapTy fun c =>
     withLocalDeclD `__mp_b (tc ``Core.Specs) fun b => do
       mkLambdaFVars #[c, b] (mkApp3 (tc ``unitExtendSpecs) c b
         (mkApp (tc ``Core.Module.fns) mMod))
-  addStatement extSpecsName extSpecsTy extSpecsVal (expose := false) (noncomputable_ := true)
+  addNoncompStmt extSpecsName extSpecsTy extSpecsVal
   let contractsName := prefixName ++ `contracts
   let contractsItems := fns.map fun info => (info.sym, mkApp (tc ``Core.Spec.contract)
     (tc (info.name ++ `coreSpec)))
@@ -1017,7 +1041,7 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr)
   let contractsVal ← withLocalDeclD `__mp_rest contractMapTy fun rest =>
     withLocalDeclD `__mp_sym (tc ``String) fun sym => do
       mkLambdaFVars #[rest, sym] (← iteChainExpr sym (mkApp rest sym) contractsItems)
-  addStatement contractsName contractsTy contractsVal (expose := false) (noncomputable_ := true)
+  addNoncompStmt contractsName contractsTy contractsVal
   let coversName := prefixName ++ `Covers
   let coversTy := fnArrow contractMapTy (mkSort .zero)
   let coversVal ← withLocalDeclD `__mp_c contractMapTy fun c => do
@@ -1025,50 +1049,45 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr)
       mkEq (mkApp c (mkStrLit info.sym))
         (mkApp (tc ``Core.Spec.contract) (tc (info.name ++ `coreSpec)))
     mkLambdaFVars #[c] (conjType eqs)
-  addStatement coversName coversTy coversVal (expose := false) (noncomputable_ := true)
+  addNoncompStmt coversName coversTy coversVal
   -- `contracts_preserves`
   let contractsPresName := prefixName ++ `contracts_preserves
   let privLit := mkStrLit privPrefix
   let containsExpr (sym : Expr) := mkAppM ``List.contains #[ifaceExportsExpr, sym]
   let hasPrefExpr (sym : Expr) := mkAppM ``hasCharPrefix #[privLit, sym]
+  let notMemHyps (sym : Expr) : TermElabM (Expr × Expr) := do
+    return (← mkNotTrue (← containsExpr sym), ← mkNotTrue (← hasPrefExpr sym))
   let contractsPresTy ← withLocalDeclD `__mp_rest contractMapTy fun rest =>
     withLocalDeclD `__mp_sym (tc ``String) fun sym => do
-      let h1 ← mkEq (mkApp (tc ``Bool.not) (← containsExpr sym)) (tc ``Bool.true)
-      let h2 ← mkEq (mkApp (tc ``Bool.not) (← hasPrefExpr sym)) (tc ``Bool.true)
+      let (h1, h2) ← notMemHyps sym
       let eq ← mkEq (mkApp2 (tc contractsName) rest sym) (mkApp rest sym)
       mkForallFVars #[rest, sym] (fnArrow h1 (fnArrow h2 eq))
   let contractsPresVal ← withLocalDeclD `__mp_rest contractMapTy fun rest =>
     withLocalDeclD `__mp_sym (tc ``String) fun sym => do
-      let h1Ty ← mkEq (mkApp (tc ``Bool.not) (← containsExpr sym)) (tc ``Bool.true)
-      let h2Ty ← mkEq (mkApp (tc ``Bool.not) (← hasPrefExpr sym)) (tc ``Bool.true)
+      let (h1Ty, h2Ty) ← notMemHyps sym
       withLocalDeclD `__mp_np h1Ty fun hNotPub =>
         withLocalDeclD `__mp_npriv h2Ty fun hNotPriv => do
           let nes ← fns.mapM fun info => do
             let hne ← proveSymNeInfo ifaceExportsExpr privPrefix sym hNotPub hNotPriv info
             pure (info.sym, mkApp (tc ``Core.Spec.contract) (tc (info.name ++ `coreSpec)), hne)
           let peel ← peelIteChain sym (mkApp rest sym) nes
-          let lhs := mkApp2 (tc contractsName) rest sym
-          let body ← mkEqTrans (← kernelEqRefl lhs (← eqLhsOf peel)) peel
+          let body ← eqTransReflL (mkApp2 (tc contractsName) rest sym) peel
           mkLambdaFVars #[rest, sym, hNotPub, hNotPriv] body
   addPublicTheorem contractsPresName contractsPresTy contractsPresVal
   -- `covers_of`
   let coversOfName := prefixName ++ `covers_of
+  let mkAgreeTy (c rest : Expr) : TermElabM Expr :=
+    withLocalDeclD `__mp_sym (tc ``String) fun sym => do
+      let hDisj := mkOr (← mkEq (← containsExpr sym) (tc ``Bool.true))
+        (← mkEq (← hasPrefExpr sym) (tc ``Bool.true))
+      let eq ← mkEq (mkApp c sym) (mkApp2 (tc contractsName) rest sym)
+      mkForallFVars #[sym] (fnArrow hDisj eq)
   let coversOfTy ← withLocalDeclD `__mp_c contractMapTy fun c =>
     withLocalDeclD `__mp_rest contractMapTy fun rest => do
-      let agreeTy ← withLocalDeclD `__mp_sym (tc ``String) fun sym => do
-        let hDisj := mkOr (← mkEq (← containsExpr sym) (tc ``Bool.true))
-          (← mkEq (← hasPrefExpr sym) (tc ``Bool.true))
-        let eq ← mkEq (mkApp c sym) (mkApp2 (tc contractsName) rest sym)
-        mkForallFVars #[sym] (fnArrow hDisj eq)
-      mkForallFVars #[c, rest] (fnArrow agreeTy (mkApp (tc coversName) c))
+      mkForallFVars #[c, rest] (fnArrow (← mkAgreeTy c rest) (mkApp (tc coversName) c))
   let coversOfVal ← withLocalDeclD `__mp_c contractMapTy fun c =>
     withLocalDeclD `__mp_rest contractMapTy fun rest => do
-      let agreeTy ← withLocalDeclD `__mp_sym (tc ``String) fun sym => do
-        let hDisj := mkOr (← mkEq (← containsExpr sym) (tc ``Bool.true))
-          (← mkEq (← hasPrefExpr sym) (tc ``Bool.true))
-        let eq ← mkEq (mkApp c sym) (mkApp2 (tc contractsName) rest sym)
-        mkForallFVars #[sym] (fnArrow hDisj eq)
-      withLocalDeclD `__mp_h agreeTy fun hAgree => do
+      withLocalDeclD `__mp_h (← mkAgreeTy c rest) fun hAgree => do
         let eqs ← (fns.zipIdx).mapM fun (info, idx) => do
           let sLit := mkStrLit info.sym
           let lhsDisj ← mkEq (← containsExpr sLit) (tc ``Bool.true)
@@ -1079,12 +1098,10 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr)
               pure <| mkApp3 (tc ``Or.inr) lhsDisj rhsDisj (← kernelDecideTrue rhsDisj)
           let h1 := mkApp2 hAgree sLit hIn
           let hHit ← hitIteChain sLit (mkApp rest sLit) contractsItems idx
-          let h2 ← mkEqTrans (← kernelEqRefl (mkApp2 (tc contractsName) rest sLit)
-            (← eqLhsOf hHit)) hHit
+          let h2 ← eqTransReflL (mkApp2 (tc contractsName) rest sLit) hHit
           mkEqTrans h1 h2
         let packed ← conjIntro eqs
-        let body ← mkAppM ``Eq.mp #[← mkEqSymm (← kernelEqRefl (mkApp (tc coversName) c)
-          (← inferType packed)), packed]
+        let body ← castByRefl packed (mkApp (tc coversName) c)
         mkLambdaFVars #[c, rest, hAgree] body
   addPublicTheorem coversOfName coversOfTy coversOfVal
   -- `covers_self`
@@ -1108,7 +1125,7 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr)
         let lhs := mkApp3 (tc extSpecsName) c b (mkStrLit info.sym)
         let sp := mkApp2 (tc ``Core.Spec.mk) (tc (info.name ++ `sig))
           (mkApp c (mkStrLit info.sym))
-        mkEq lhs (← mkAppM ``Option.some #[sp])
+        mkEqSome lhs (tc ``Core.Spec) sp
       mkForallFVars #[c, b] (conjType pubEqs)
   let extSpecsSelfVal ← withLocalDeclD `__mp_c contractMapTy fun c =>
     withLocalDeclD `__mp_b (tc ``Core.Specs) fun b => do
@@ -1117,9 +1134,7 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr)
         let sLit := mkStrLit info.sym
         let peelTop ← peelExtendSpecs c b sLit corePairs fns.length
           (← mkEqRefl (mkApp b sLit)) none (some info.sym) none
-        let lhs := mkApp3 (tc extSpecsName) c b sLit
-        let aligned ← kernelEqRefl lhs (← eqLhsOf peelTop)
-        mkEqTrans aligned peelTop
+        eqTransReflL (mkApp3 (tc extSpecsName) c b sLit) peelTop
       mkLambdaFVars #[c, b] (← conjIntro eqs)
   addPublicTheorem extSpecsSelfName extSpecsSelfTy extSpecsSelfVal
   -- `extendSpecs_preserves`
@@ -1127,35 +1142,36 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr)
   let extSpecsPresTy ← withLocalDeclD `__mp_c contractMapTy fun c =>
     withLocalDeclD `__mp_b (tc ``Core.Specs) fun b =>
       withLocalDeclD `__mp_sym (tc ``String) fun sym => do
-        let h1 ← mkEq (mkApp (tc ``Bool.not) (← containsExpr sym)) (tc ``Bool.true)
-        let h2 ← mkEq (mkApp (tc ``Bool.not) (← hasPrefExpr sym)) (tc ``Bool.true)
+        let (h1, h2) ← notMemHyps sym
         let eq ← mkEq (mkApp3 (tc extSpecsName) c b sym) (mkApp b sym)
         mkForallFVars #[c, b, sym] (fnArrow h1 (fnArrow h2 eq))
   let extSpecsPresVal ← withLocalDeclD `__mp_c contractMapTy fun c =>
     withLocalDeclD `__mp_b (tc ``Core.Specs) fun b =>
       withLocalDeclD `__mp_sym (tc ``String) fun sym => do
-        let h1Ty ← mkEq (mkApp (tc ``Bool.not) (← containsExpr sym)) (tc ``Bool.true)
-        let h2Ty ← mkEq (mkApp (tc ``Bool.not) (← hasPrefExpr sym)) (tc ``Bool.true)
+        let (h1Ty, h2Ty) ← notMemHyps sym
         withLocalDeclD `__mp_np h1Ty fun hNotPub =>
           withLocalDeclD `__mp_npriv h2Ty fun hNotPriv => do
             let nes ← fns.mapM (proveSymNeInfo ifaceExportsExpr privPrefix sym hNotPub hNotPriv)
             let corePairs := typedPairs.map fun (a, k, _) => (a, k)
             let peel ← peelExtendSpecs c b sym corePairs fns.length
               (← mkEqRefl (mkApp b sym)) none none (some nes)
-            let lhs := mkApp3 (tc extSpecsName) c b sym
-            mkLambdaFVars #[c, b, sym, hNotPub, hNotPriv]
-              (← mkEqTrans (← kernelEqRefl lhs (← eqLhsOf peel)) peel)
+            let body ← eqTransReflL (mkApp3 (tc extSpecsName) c b sym) peel
+            mkLambdaFVars #[c, b, sym, hNotPub, hNotPriv] body
   addPublicTheorem extSpecsPresName extSpecsPresTy extSpecsPresVal
   -- `unit_realizes`
   let unitRealizesName := prefixName ++ `unit_realizes
   let impSpecProps (c specs : Expr) : TermElabM (List Expr) :=
     imports.mapM fun (impSym, impSig, _) => do
       let sp := mkApp2 (tc ``Core.Spec.mk) (toExpr impSig) (mkApp c (mkStrLit impSym))
-      mkEq (mkApp specs (mkStrLit impSym)) (← mkAppM ``Option.some #[sp])
+      mkEqSome (mkApp specs (mkStrLit impSym)) (tc ``Core.Spec) sp
   let impContractProps (c : Expr) : TermElabM (List Expr) :=
     imports.mapM fun (impSym, _, impDecl) =>
       mkEq (mkApp c (mkStrLit impSym))
         (mkApp (tc ``Core.Spec.contract) (tc (impDecl.name ++ `coreSpec)))
+  let mkImpTy (c specs impList : Expr) : TermElabM Expr :=
+    mkSymSpForall fun sym sp =>
+      return fnArrow (← mkEqSome (mkApp3 (tc ``unitImportSpecs) c impList sym) (tc ``Core.Spec) sp)
+        (← mkEqSome (mkApp specs sym) (tc ``Core.Spec) sp)
   let mkExPred (w c m specs : Expr) : TermElabM Expr :=
     withLocalDeclD `__mp_mod (tc ``Core.Module) fun mod => do
       let eqMTy ← mkEq (mkApp2 (tc extMeaningName) w m)
@@ -1163,12 +1179,7 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr)
           mkLambdaFVars #[o] (mkApp4 (tc ``Link.moduleEnv) w o (mkApp m o) mod))
       let eqSTy ← mkEq (mkApp2 (tc extSpecsName) c specs)
         (mkApp3 (tc ``unitExtendSpecs) c specs (mkApp (tc ``Core.Module.fns) mod))
-      let impTy ← withLocalDeclD `__mp_sym (tc ``String) fun sym =>
-        withLocalDeclD `__mp_sp (tc ``Core.Spec) fun sp => do
-          mkForallFVars #[sym, sp] (fnArrow
-            (← mkEq (mkApp3 (tc ``unitImportSpecs) c (mkApp (tc ``Core.Module.imports) mod) sym)
-              (← mkAppM ``Option.some #[sp]))
-            (← mkEq (mkApp specs sym) (← mkAppM ``Option.some #[sp])))
+      let impTy ← mkImpTy c specs (mkApp (tc ``Core.Module.imports) mod)
       let fnsTy := mkApp4 (tc ``UnitFnsRealize) w c
         (mkApp2 (tc ``unitImportSpecs) c (mkApp (tc ``Core.Module.imports) mod))
         (mkApp (tc ``Core.Module.fns) mod)
@@ -1207,14 +1218,11 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr)
                 let mut restExpr ← mkListLit impPairTy []
                 let mut accImp ← withLocalDeclD `__mp_sym (tc ``String) fun sym =>
                   withLocalDeclD `__mp_sp (tc ``Core.Spec) fun sp => do
-                    let lhs ← mkEq (mkApp3 (tc ``unitImportSpecs) c restExpr sym)
-                      (← mkAppM ``Option.some #[sp])
+                    let lhs ← mkEqSome (mkApp3 (tc ``unitImportSpecs) c restExpr sym) (tc ``Core.Spec) sp
                     withLocalDeclD `__mp_h lhs fun h => do
-                      let g ← mkEq (mkApp specs sym) (← mkAppM ``Option.some #[sp])
-                      let noneOpt ← mkAppOptM ``Option.none #[tc ``Core.Spec]
-                      let someOpt ← mkAppM ``Option.some #[sp]
-                      let targetEq ← mkEq noneOpt someOpt
-                      let hCast ← mkAppM ``Eq.mp #[← kernelEqRefl lhs targetEq, h]
+                      let g ← mkEqSome (mkApp specs sym) (tc ``Core.Spec) sp
+                      let targetEq ← mkEq (mkNoneExpr (tc ``Core.Spec)) (mkSomeExpr (tc ``Core.Spec) sp)
+                      let hCast ← castByRefl h targetEq
                       let noConf ← mkAppOptM ``absurd_none_some
                         #[some (tc ``Core.Spec), some g, some sp, some hCast]
                       mkLambdaFVars #[sym, sp, h] noConf
@@ -1223,8 +1231,7 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr)
                   let stepProof ← withLocalDeclD `__mp_sym (tc ``String) fun sym =>
                     withLocalDeclD `__mp_sp (tc ``Core.Spec) fun sp => do
                       let newList ← mkListLit impPairTy ((impSym, impSig) :: restImports |>.map toExpr)
-                      let lhsExpr := mkApp3 (tc ``unitImportSpecs) c newList sym
-                      let hTy ← mkEq lhsExpr (← mkAppM ``Option.some #[sp])
+                      let hTy ← mkEqSome (mkApp3 (tc ``unitImportSpecs) c newList sym) (tc ``Core.Spec) sp
                       withLocalDeclD `__mp_h hTy fun h => do
                         let body ← mkAppOptM ``importSpecs_cons #[some c, some specs,
                           some (mkStrLit impSym), some sym, some (toExpr impSig),
@@ -1233,19 +1240,9 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr)
                   accImp := stepProof
                   restImports := (impSym, impSig) :: restImports
                   restExpr ← mkListLit impPairTy (restImports.map toExpr)
-                let impGoalTy ← withLocalDeclD `__mp_sym (tc ``String) fun sym =>
-                  withLocalDeclD `__mp_sp (tc ``Core.Spec) fun sp => do
-                    let lhs ← mkEq (mkApp3 (tc ``unitImportSpecs) c importsListExpr sym)
-                      (← mkAppM ``Option.some #[sp])
-                    let rhs ← mkEq (mkApp specs sym) (← mkAppM ``Option.some #[sp])
-                    mkForallFVars #[sym, sp] (fnArrow lhs rhs)
-                let impAlign ← kernelEqRefl (← inferType accImp) impGoalTy
-                let impResolve ← mkAppM ``Eq.mp #[impAlign, accImp]
-                let fnsGoalTy := mkApp4 (tc ``UnitFnsRealize) w c
-                  (mkApp2 (tc ``unitImportSpecs) c importsListExpr)
-                  (mkApp (tc ``Core.Module.fns) mMod)
-                let fnsAlign ← kernelEqRefl (← inferType fnsReal) fnsGoalTy
-                let fnsRealAligned ← mkAppM ``Eq.mp #[fnsAlign, fnsReal]
+                let impResolve ← castByRefl accImp (← mkImpTy c specs importsListExpr)
+                let fnsRealAligned ← castByRefl fnsReal (mkApp4 (tc ``UnitFnsRealize) w c
+                  (mkApp2 (tc ``unitImportSpecs) c importsListExpr) (mkApp (tc ``Core.Module.fns) mMod))
                 let eqM ← kernelEqRefl (mkApp2 (tc extMeaningName) w m)
                   (← withLocalDeclD `__mp_o (tc ``Millipede.Oracle) fun o =>
                     mkLambdaFVars #[o] (mkApp4 (tc ``Link.moduleEnv) w o (mkApp m o) mMod))
