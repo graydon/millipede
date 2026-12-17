@@ -133,7 +133,7 @@ theorem extendEnv_meets {width : Core.Width} {oracle : Oracle}
       (extendEnv width oracle env fns).Meets width (extendSpecs contracts before fns)
   | [], _, _, _, _, meets, _ => meets
   | f :: fns, callees, before, env, sub, meets, ⟨realizes, rest⟩ => by
-    apply extendEnv_meets fns (callees := extendSpecs contracts callees [f])
+    refine extendEnv_meets fns ?_ ?_ rest
     · intro sym spec found
       by_cases same : sym = f.name <;> simp_all [extendSpecs]
     · intro sym spec found
@@ -141,11 +141,12 @@ theorem extendEnv_meets {width : Core.Width} {oracle : Oracle}
       · simp only [same, ite_true, Option.some.injEq] at found
         subst found
         have own : ∀ sym spec, calleeSpecs f callees sym = some spec → callees sym = some spec :=
-          fun sym spec found => by unfold calleeSpecs at found; split at found <;> simp_all
+          fun sym spec found => by
+            unfold calleeSpecs at found
+            split at found <;> simp_all
         simpa [same] using realizes env oracle (meets_mono own (meets_mono sub meets))
       · simp only [same, ite_false] at found
         simpa [same] using meets sym spec found
-    · exact rest
 
 /-- The meanings of a program's source meet the specs the fold over its modules gives, for every
 oracle. -/
@@ -240,7 +241,8 @@ theorem reactorCall_of_holds {width : Core.Width} {entry : ProgramEntry}
   · cases typedFinals
   · exact ⟨root', world', called, by simpa [Core.admitsFinalList, Core.Ty.isExclusive,
       Core.Ty.admitsPassed] using typedFinals, ensures⟩
-  · simp [Core.admitsFinalList, Core.Ty.isExclusive] at typedFinals
+  · simp only [Core.admitsFinalList, Core.Ty.isExclusive, ite_true, List.isEmpty_cons,
+      Bool.and_false, Bool.false_eq_true] at typedFinals
 
 /-- What the source reactor knows at a state: before `init` the root is its starting value, and
 between calls of `step` it is a value of its type that meets the invariant. -/
@@ -272,11 +274,11 @@ theorem SourceObligations.progress {toolchain : Toolchain} {meaning : Oracle →
     intro sym root world spec admits requires keeps
     obtain ⟨root', world', called, admits', ensures⟩ :=
       reactorCall_of_holds (world := world) (meets sym _ spec) admits requires
-    refine ⟨_, _, by simp only [Reactor.call, called]; exact rfl, ?_⟩
+    refine ⟨_, _, by simp only [Reactor.call, called]; rfl, ?_⟩
     by_cases ends : (Reactor.cutAtExit toolchain.exits (world'.drop world.length)).2 = true
     · simp only [ends, ite_true, SourceObligations.AtState]
     · simp only [ends, Bool.false_eq_true, ite_false, SourceObligations.AtState]
-      exact ⟨admits', keeps root' _ ensures rfl (by simpa [Reactor.Continues] using ends)⟩
+      exact ⟨admits', keeps root' _ ensures rfl (Bool.eq_false_iff.mpr ends)⟩
   cases state with
   | beforeInit root world =>
     obtain ⟨admits, requires⟩ := obligations.initRequires root known
@@ -325,7 +327,7 @@ theorem SourceObligations.safe {toolchain : Toolchain} {meaning : Oracle → Cor
       start (SourceObligations.AtState toolchain entry program) := by
     refine ⟨atStart, fun {state next events} known step => ?_⟩
     rcases obligations.progress oracle known with ⟨world, rfl⟩ | ⟨events', next', taken, known'⟩
-    · simp [Reactor.transition] at step
+    · simp only [Reactor.transition, reduceCtorEq] at step
     · change Reactor.transition _ _ _ _ = _ at step
       rw [taken, Option.some.injEq, Reactor.Transition.mk.injEq] at step
       exact step.2 ▸ known'
