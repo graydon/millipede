@@ -33,11 +33,10 @@ theorem allPointBelow_of_mapM {α : Type} {f : Val → Option α}
     (hf : ∀ v c, f v = some c → refFree v = true) :
     ∀ {vs : List Val} {out : List α}, vs.mapM f = some out → allPointBelow 0 vs = true
   | [], _, _ => rfl
-  | v :: vs, out, h => by
+  | v :: vs, _, h => by
     simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-    obtain ⟨c, hc, cs, hcs, _⟩ := h
-    simp only [allPointBelow, Bool.and_eq_true]
-    exact ⟨hf v c hc, allPointBelow_of_mapM hf hcs⟩
+    obtain ⟨c, hc, _, hcs, _⟩ := h
+    exact Bool.and_eq_true _ _ |>.mpr ⟨hf v c hc, allPointBelow_of_mapM hf hcs⟩
 
 mutual
 theorem encode_refFree (width : Width) :
@@ -48,30 +47,27 @@ theorem encode_refFree (width : Width) :
     exact allPointBelow_of_mapM (encode_refFree width elem) h.2.choose_spec.1
   | .struct fields _, v, _, h => by
     cases v <;> simp [Ty.encode] at h
-    obtain ⟨enc, henc, _⟩ := h
-    exact encodeFields_refFree width fields _ 0 enc henc
+    exact encodeFields_refFree width fields _ 0 _ h.choose_spec.1
   | .enum payloads _, v, _, h => by
     cases v <;> simp [Ty.encode] at h
-    obtain ⟨_, enc, henc, _⟩ := h
-    exact (encodeAt_refFree width payloads _ _ enc henc :)
+    exact (encodeAt_refFree width payloads _ _ _ h.2.choose_spec.1 :)
   | .ref _ _, _, _, h | .slice _ _, _, _, h => by simp [Ty.encode] at h
   | .slots elem _, v, _, h => by
     cases v <;> simp [Ty.encode] at h
     refine allPointBelow_of_mapM (fun x c hc => ?_) h.2.choose_spec.1
-    unfold Layout.slotCellBytes at hc
-    split at hc <;> (try simp only [Option.map_eq_some_iff, reduceCtorEq] at hc)
+    unfold Layout.slotCellBytes at hc; split at hc
     · rfl
-    · exact (encode_refFree width elem _ _ hc.choose_spec.1 :)
+    · exact (encode_refFree width elem _ _ (Option.map_eq_some_iff.mp hc).choose_spec.1 :)
+    · cases hc
 theorem encodeFields_refFree (width : Width) :
     ∀ (fields : TyList) (vs : List Val) (offset : Nat) (bytes : List UInt8),
       fields.encodeFields width vs offset = some bytes → allPointBelow 0 vs = true
   | .nil, vs, _, _, h => by cases vs <;> simp [TyList.encodeFields] at h; rfl
   | .cons _ _, [], _, _, h => by simp [TyList.encodeFields] at h
   | .cons t ts, v :: rest, offset, _, h => by
-    simp only [TyList.encodeFields] at h
-    split at h <;> (try simp only [reduceCtorEq] at h)
-    simp only [allPointBelow, Bool.and_eq_true]
-    exact ⟨encode_refFree width t v _ ‹_›, encodeFields_refFree width ts rest _ _ ‹_›⟩
+    simp only [TyList.encodeFields] at h; split at h <;> (try simp only [reduceCtorEq] at h)
+    exact Bool.and_eq_true _ _ |>.mpr
+      ⟨encode_refFree width t v _ ‹_›, encodeFields_refFree width ts rest _ _ ‹_›⟩
 theorem encodeAt_refFree (width : Width) :
     ∀ (payloads : TyList) (tag : Nat) (v : Val) (bytes : List UInt8),
       payloads.encodeAt width tag v = some bytes → refFree v = true
@@ -82,39 +78,33 @@ end
 
 theorem ofBytes_refFree {width : Width} {ty : Ty} {bytes : List UInt8} {v : Val}
     (h : ty.ofBytes? width bytes = some v) : refFree v = true := by
-  unfold Ty.ofBytes? at h
-  split at h <;> (try split at h) <;> cases h
-  exact encode_refFree width ty _ bytes ‹_›
+  unfold Ty.ofBytes? at h; split at h <;> (try split at h) <;> cases h; exact encode_refFree width ty _ bytes ‹_›
 
 theorem externFinals_refFree {width : Width} :
     ∀ {params : List ExternParam} {out : List UInt8} {ef : ExternFinals},
       externFinals width params out = some ef → ∀ f ∈ ef.finals, refFree f = true
-  | [], _, ef, h => by simp [externFinals] at h; subst h; simp
-  | param :: params, out, ef, h => by
-    simp only [externFinals] at h
-    split at h
-    · split at h <;> cases h
-      exact List.forall_mem_cons.mpr ⟨ofBytes_refFree ‹_›, externFinals_refFree ‹_›⟩
+  | [], _, _, h => by simp [externFinals] at h; subst h; simp
+  | _ :: _, _, _, h => by
+    simp only [externFinals] at h; split at h
+    · split at h <;> cases h; exact List.forall_mem_cons.mpr ⟨ofBytes_refFree ‹_›, externFinals_refFree ‹_›⟩
     · exact externFinals_refFree h
 
 theorem callExtern_refFree {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
     {world : World} {r : CallResult} (h : ctx.callExtern name sig passed world = some r) :
     refFree r.result = true ∧ ∀ f ∈ r.finals, refFree f = true := by
-  unfold Ctx.callExtern at h
-  cases name <;> dsimp only at h <;> repeat' split at h
+  unfold Ctx.callExtern at h; cases name <;> dsimp only at h <;> repeat' split at h
   all_goals try cases h
-  all_goals refine ⟨?_, externFinals_refFree ‹_›⟩
   all_goals
+    refine ⟨?_, externFinals_refFree ‹_›⟩
     have hr := ‹externResult _ _ _ _ = some _›
-    simp only [externResult] at hr
-    split at hr <;> exact ofBytes_refFree hr
+    simp only [externResult] at hr; split at hr <;> exact ofBytes_refFree hr
 
 theorem heldElems_set_sublist {elem elem' : Val} (hsub : (held elem').Sublist (held elem)) :
     ∀ (elems : List Val) (k j : Nat), elems[k]? = some elem →
       (heldElems j (elems.set k elem')).Sublist (heldElems j elems)
-  | [], _, _, h => by simp at h
-  | e :: es, 0, j, h => by cases Option.some.inj h; exact (hsub.map _).append (.refl _)
-  | e :: es, k + 1, j, h =>
+  | [], _, _, h => by cases h
+  | _ :: _, 0, _, h => Option.some.inj h ▸ (hsub.map _).append (.refl _)
+  | _ :: es, k + 1, j, h =>
     (List.Sublist.refl _).append (heldElems_set_sublist hsub es k (j + 1) (by simpa using h))
 
 /-- Writing a value without references keeps only references the cell held. -/
@@ -122,9 +112,8 @@ theorem held_set_sublist {new : Val} (hnew : refFree new = true) :
     ∀ {cell : Val} {sel : List Nat} {c : Val}, cell.set sel new = some c →
       (held c).Sublist (held cell)
   | _, [], _, h => by simp_all [Val.set, held_of_refFree]
-  | .agg elems, k :: rest, c, h => by
-    simp only [Val.set] at h
-    split at h <;> (try split at h) <;> cases h
+  | .agg elems, k :: _, _, h => by
+    simp only [Val.set] at h; split at h <;> (try split at h) <;> cases h
     exact heldElems_set_sublist (held_set_sublist hnew ‹_›) elems k 0 ‹_›
   | .unit, _ :: _, _, h | .scalar .., _ :: _, _, h | .enum .., _ :: _, _, h
   | .ref _, _ :: _, _, h | .slice .., _ :: _, _, h => by simp [Val.set] at h
@@ -133,8 +122,8 @@ theorem heldApart_sublist {l l' : List Held} (hsub : l'.Sublist l) (h : heldApar
     heldApart l' = true := by
   induction hsub with
   | slnil => rfl
-  | cons a _ ih => simp_all [heldApart]
-  | cons_cons a hs ih => simp_all [heldApart]; exact fun x hx => h.1 x (hs.subset hx)
+  | cons _ _ ih => simp_all [heldApart]
+  | cons_cons _ hs ih => simp_all [heldApart]; exact fun x hx => h.1 x (hs.subset hx)
 
 /-- How writing a value without references into a cell without references changes the store:
 each cell keeps its value, or held no reference and still holds none, and keeps only references
@@ -150,28 +139,24 @@ structure SetFree (st st' : State) : Prop where
 theorem State.setFree {st st' : State} {path : Path} {v : Val}
     (hcell : (st.cellAt path.root).all refFree = true) (hv : refFree v = true)
     (h : st.set path v = some st') : SetFree st st' := by
-  unfold State.set at h
-  split at h <;> (try split at h) <;> cases h
+  unfold State.set at h; split at h <;> (try split at h) <;> cases h
   rename_i cell hc _ cell' hset
   have hlt : path.root < st.cells.length := by unfold State.cellAt at hc; split at hc <;> simp_all
-  refine ⟨by simp, fun lvl w' hw' => ?_⟩
-  by_cases hl : lvl = path.root
-  · subst hl
-    obtain rfl : cell' = w' := by simp only [State.cellAt, List.length_set] at hw'; grind
-    rw [hc] at hcell ⊢
+  refine ⟨by simp, fun lvl w' hw' => ?_⟩; by_cases hl : lvl = path.root
+  · subst hl; simp only [State.cellAt, List.length_set, hlt, ite_true] at hw'
+    rw [List.getElem?_set_self (by omega)] at hw'; cases hw'; rw [hc] at hcell ⊢
     have hfree : refFree cell = true := by simpa using hcell
     exact ⟨cell, rfl, held_set_sublist hv hset, .inr ⟨hfree, pointsBelow_of_held fun x hx => by
       simpa [held_of_refFree _ hfree] using (held_set_sublist hv hset).subset hx⟩⟩
   · refine ⟨w', ?_, List.Sublist.refl _, .inl rfl⟩
-    simp only [State.cellAt, List.length_set] at hw' ⊢
-    grind
+    simp only [State.cellAt, List.length_set] at hw' ⊢; split at hw'
+    · rw [List.getElem?_set_ne (by omega)] at hw'; simp [‹lvl < st.cells.length›, hw']
+    · cases hw'
 
 theorem SetFree.freeAt {st st' : State} (h : SetFree st st') {lvl : Nat}
     (hl : (st.cellAt lvl).all refFree = true) : (st'.cellAt lvl).all refFree = true := by
-  rcases hw' : st'.cellAt lvl with _ | w'
-  · rfl
-  obtain ⟨w, hw, -, hfree⟩ := h.cell lvl w' hw'
-  rcases hfree with rfl | ⟨-, hfree⟩ <;> simp_all
+  rcases hw' : st'.cellAt lvl with _ | w'; · rfl
+  obtain ⟨_, _, _, hfree⟩ := h.cell lvl w' hw'; rcases hfree with rfl | ⟨-, hf⟩ <;> simp_all
 
 /-- Writing a value without references at a path keeps the invariant, because it only removes
 references from the cell it writes. -/
@@ -179,35 +164,24 @@ theorem Ghost.Inv.setRefFree {g : Ghost} {live : List Nat} {st st' : State} {pat
     {v : Val} (h : g.Inv live st) (hcell : (st.cellAt path.root).all refFree = true)
     (hv : refFree v = true) (hset : st.set path v = some st') : g.Inv live st' := by
   have hs := State.setFree hcell hv hset
-  -- the variables hold only references they held
-  have hheld : ∀ a ∈ g.heldAt st', a ∈ g.heldAt st := by
-    intro a ha
+  have hheld : ∀ a ∈ g.heldAt st', a ∈ g.heldAt st := fun ⟨h', x⟩ ha => by
     simp only [Ghost.heldAt, List.mem_flatMap] at ha ⊢
-    obtain ⟨h', hh', ha⟩ := ha
-    refine ⟨h', hh', ?_⟩
-    split at ha <;> simp only [List.mem_map, List.not_mem_nil] at ha
-    obtain ⟨w, hw, hsub, -⟩ := hs.cell _ _ ‹_›
-    obtain ⟨x, hx, rfl⟩ := ha
-    simp only [hw, List.mem_map]; exact ⟨x, hsub.subset hx, rfl⟩
+    obtain ⟨_, hh', ha⟩ := ha; split at ha <;> simp only [List.mem_map, List.not_mem_nil] at ha
+    obtain ⟨w, hw, hsub, -⟩ := hs.cell _ _ ‹_›; obtain ⟨y, hy, e⟩ := ha
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj e
+    exact ⟨_, hh', by simp only [hw, List.mem_map]; exact ⟨y, hsub.subset hy, rfl⟩⟩
   refine ⟨hs.len ▸ h.len, ?_, fun lvl hl => hs.freeAt (h.targets lvl hl), fun w' hw' => ?_,
     fun hv' t w' ht hw' => ?_, h.scope, fun a ha => h.covered a (hheld a ha),
     fun a ha b hb => h.pairs a (hheld a ha) b (hheld b hb)⟩
-  · have hd := h.down
-    simp only [pointsDown, List.all_eq_true, List.mem_range] at hd ⊢
-    intro lvl hl
-    rcases hw' : st'.cellAt lvl with _ | w'
-    · rfl
+  · have hd := h.down; simp only [pointsDown, List.all_eq_true, List.mem_range] at hd ⊢
+    intro lvl hl; rcases hw' : st'.cellAt lvl with _ | w'; · rfl
     obtain ⟨w, hw, hsub, -⟩ := hs.cell _ _ hw'
-    have := hd lvl (by have := hs.len; omega)
-    rw [hw] at this
-    exact pointsBelow_of_held fun x hx => held_root_lt w this x (hsub.subset hx)
-  · obtain ⟨lvl, -, hc⟩ := State.mem_cells hw'
-    obtain ⟨w, hw, hsub, -⟩ := hs.cell _ _ hc
+    exact pointsBelow_of_held fun x hx => held_root_lt w
+      (by simpa [hw] using hd lvl (hs.len ▸ hl)) x (hsub.subset hx)
+  · obtain ⟨_, -, hc⟩ := State.mem_cells hw'; obtain ⟨w, hw, hsub, -⟩ := hs.cell _ _ hc
     obtain ⟨ha, hp⟩ := h.cells w (State.cellAt_mem hw)
     exact ⟨heldApart_sublist hsub ha, fun x hx => hs.freeAt (hp x (hsub.subset hx))⟩
-  · -- a written cell held no reference, so its variable's type holds none
-    obtain ⟨w, hw, -, hfree⟩ := hs.cell _ _ hw'
-    have := h.shapes hv' t w ht hw
+  · obtain ⟨w, hw, -, hfree⟩ := hs.cell _ _ hw'; have := h.shapes hv' t w ht hw
     exact hfree.elim (· ▸ this) fun hf => shapeOk_of_refFree (holdsRef_of_shapeOk this hf.1) hf.2
 
 /-! ## Writing back a call's final values -/
@@ -232,17 +206,16 @@ theorem WriteOk.set {g : Ghost} {live : List Nat} {st st' : State} {vals finals 
 theorem WriteOk.writeArg {g : Ghost} {live : List Nat} {st st' : State} {vals finals : List Val}
     (h : WriteOk g live st vals finals) {v final : Val} (hv : v ∈ vals) (hf : final ∈ finals)
     (hw : st.writeArg v final = some st') : WriteOk g live st' vals finals := by
-  unfold State.writeArg at hw
-  split at hw
+  unfold State.writeArg at hw; split at hw
   · exact h.set (h.pointsAt _ hv _ (List.Mem.head _)) (h.finals _ hf) hw
   · split at hw <;> (try split at hw) <;> try cases hw
-    -- the slice's array gets new elements without references among its old ones
-    have hcell := h.pointsAt _ hv _ (List.Mem.head _)
-    refine h.set hcell ?_ hw
-    have hall := State.get_refFree hcell ‹_›
-    have hnew := h.finals _ hf
+    have hcell := h.pointsAt _ hv _ (List.Mem.head _); refine h.set hcell ?_ hw
+    have hall := State.get_refFree hcell ‹_›; have hnew := h.finals _ hf
     simp only [refFree, pointsBelow, allPointBelow_iff, List.mem_append] at hall hnew ⊢
-    grind [List.mem_of_mem_take, List.mem_of_mem_drop]
+    rintro x ((hx | hx) | hx)
+    · exact hall x (List.mem_of_mem_take hx)
+    · exact hnew x hx
+    · exact hall x (List.mem_of_mem_drop hx)
   · cases hw
 
 /-- Writing back a call's final values keeps the invariant. -/
@@ -251,13 +224,12 @@ theorem WriteOk.writeBack {g : Ghost} {live : List Nat} {vals finals : List Val}
       (∀ v ∈ vs, v ∈ vals) → (∀ f ∈ fs, f ∈ finals) → st.writeBack tys vs fs = some st' →
       g.Inv live st'
   | [], [], [], _, _, h, _, _, hw => by simp [State.writeBack] at hw; subst hw; exact h.inv
-  | ty :: tys, v :: vs, fs, st, st', h, hvs, hfs, hw => by
-    simp only [State.writeBack] at hw
-    split at hw
+  | _ :: _, v :: _, _, _, _, h, hvs, hfs, hw => by
+    simp only [State.writeBack] at hw; split at hw
     · split at hw <;> (try split at hw) <;> try cases hw
       exact (h.writeArg (hvs v (.head _)) (hfs _ (.head _)) ‹_›).writeBack
-        (fun w hw => hvs w (by simp [hw])) (fun f hf => hfs f (by simp [hf])) hw
-    · exact h.writeBack (fun w hw => hvs w (by simp [hw])) hfs hw
+        (fun _ hw => hvs _ (.tail _ hw)) (fun _ hf => hfs _ (.tail _ hf)) hw
+    · exact h.writeBack (fun _ hw => hvs _ (.tail _ hw)) hfs hw
   | [], [], _ :: _, _, _, _, _, _, hw | [], _ :: _, _, _, _, _, _, _, hw
   | _ :: _, [], _, _, _, _, _, _, hw => by simp [State.writeBack] at hw
 
@@ -268,31 +240,18 @@ convention. -/
 theorem typeOf_call {c : Check.Ctx} {callee : Callee} {sig : Sig} {args : List Atom}
     {t : Option Ty} (h : Check.typeOf c (.call callee sig args) = .ok t) :
     t = some sig.result ∧ ∃ conv, Lower.Convention.ofSig c.width sig = .ok conv := by
-  simp only [Check.typeOf] at h
-  split at h
-  · exact absurd h throw_ne_ok
+  simp only [Check.typeOf] at h; split at h; · exact absurd h throw_ne_ok
   refine ⟨?_, _, ‹_›⟩
-  repeat' split at h
-  all_goals
-    first
-    | (obtain ⟨_, h, _⟩ := bind_eq_ok h; exact absurd h throw_ne_ok)
-    | (obtain ⟨_, _, h⟩ := bind_eq_ok h
-       first
-       | exact pure_eq_ok h
-       | (obtain ⟨_, _, h⟩ := bind_eq_ok h; exact pure_eq_ok h)
-       | (obtain ⟨_, h, _⟩ := bind_eq_ok h; exact absurd h throw_ne_ok)
-       | exact absurd h throw_ne_ok)
-    | exact absurd h throw_ne_ok
+  cases callee <;> dsimp only at h <;> repeat' first
+    | exact pure_eq_ok (bind_unit_ok h) | exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok | split at h
 
 /-- The references an argument holds point at cells without references. -/
 theorem args_pointAt {g : Ghost} {live : List Nat} {st : State} {width : Width}
     {args : List Atom} {vals : List Val} (h : g.Inv live st)
     (hvals : args.mapM (Atom.eval width st.cells) = some vals) :
     ∀ v ∈ vals, ∀ x ∈ held v, (st.cellAt x.span.path.root).all refFree = true := by
-  intro v hv x hx
-  obtain ⟨a, _, ha⟩ := mem_of_mapM hvals v hv
-  cases a with
-  | var idx => exact (h.cells v (List.mem_of_getElem? ha)).2 x hx
+  intro v hv x hx; obtain ⟨a, _, ha⟩ := mem_of_mapM hvals v hv; cases a with
+  | var _ => exact (h.cells v (List.mem_of_getElem? ha)).2 x hx
   | _ => simp only [Atom.eval] at ha; (try split at ha) <;> cases ha <;> simp [held] at hx
 
 /-- Whether a parameter type passes the signature check's rule about references: a reference or
@@ -307,15 +266,13 @@ references. -/
 theorem paramTyOk_of_classes {width : Width} :
     ∀ {index : Nat} {tys : List Ty} {cs : List Lower.ParamClass},
       Lower.paramClasses width index tys = .ok cs → ∀ ty ∈ tys, paramTyOk ty = true
-  | _, [], _, _, ty, hty => by simp at hty
-  | index, t :: ts, cs, h, ty, hty => by
+  | _, [], _, _, _, hty => by cases hty
+  | _, t :: _, _, h, ty, hty => by
     simp only [Lower.paramClasses] at h
-    obtain ⟨c, hc, h⟩ := bind_eq_ok h
-    obtain ⟨cs', hcs, _⟩ := bind_eq_ok h
+    obtain ⟨_, hc, h⟩ := bind_eq_ok h; obtain ⟨_, hcs, _⟩ := bind_eq_ok h
     rcases List.mem_cons.mp hty with rfl | hty
-    · unfold Lower.ParamClass.ofTy at hc
-      split at hc <;> (try split at hc) <;> (try cases hc) <;>
-        first | rfl | (simp_all [paramTyOk]; done) | (cases ty <;> simp_all [paramTyOk])
+    · cases ty <;> simp only [Lower.ParamClass.ofTy] at hc <;>
+        (try split at hc) <;> (try split at hc) <;> cases hc <;> first | rfl | simp_all [paramTyOk]
     · exact paramTyOk_of_classes hcs ty hty
 
 /-- A signature with a word convention has parameter types that pass the rule about references
@@ -327,19 +284,16 @@ theorem ofSig_ok {width : Width} {sig : Sig} {conv : Lower.Convention}
   split at h <;> try cases h
   split at h <;> try cases h
   refine ⟨paramTyOk_of_classes ‹_›, ?_⟩
-  rename_i hres
-  unfold Lower.ResultClass.ofTy at hres
-  split at hres <;> simp_all
+  rename_i hres; unfold Lower.ResultClass.ofTy at hres; split at hres <;> simp_all
 
 /-- An atom's value has the shape of its type. -/
 theorem shapeOk_atom {g : Ghost} {live : List Nat} {st : State} {width : Width} {a : Atom}
     {t : Ty} {v : Val} (hinv : g.Inv live st) (hty : Check.atomTy g.ctx a = .ok t)
     (hv : a.eval width st.cells = some v) : shapeOk t v = true := by
   cases a with
-  | var x =>
-    obtain ⟨var, hvar, rfl⟩ := atomTy_var hty
-    have hx : x < g.ctx.vars.length := (List.getElem?_eq_some_iff.mp hvar).1
-    exact hinv.shapes _ _ v (Ghost.varTy_level hvar) (by rw [cellAt_var hinv.len hx]; exact hv)
+  | var _ =>
+    obtain ⟨_, hvar, rfl⟩ := atomTy_var hty; exact hinv.shapes _ _ v (Ghost.varTy_level hvar)
+      (by rwa [cellAt_var hinv.len (List.getElem?_eq_some_iff.mp hvar).1])
   | _ =>
     simp only [Check.atomTy, Atom.eval] at hty hv
     (try split at hty) <;> (try split at hv) <;> cases hty <;> cases hv <;> rfl
@@ -347,27 +301,25 @@ theorem shapeOk_atom {g : Ghost} {live : List Nat} {st : State} {width : Width} 
 theorem mapM_getElem? {f : Atom → Option Val} :
     ∀ {args : List Atom} {vals : List Val}, args.mapM f = some vals →
       ∀ (i : Nat) (v : Val), vals[i]? = some v → ∃ a, args[i]? = some a ∧ f a = some v
-  | [], vals, h, i, v, hv => by simp at h; subst h; simp at hv
-  | a :: args, vals, h, i, v, hv => by
+  | [], _, h, _, _, hv => by cases h; cases hv
+  | a :: _, _, h, i, v, hv => by
     simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at h
-    obtain ⟨w, hw, ws, hws, rfl⟩ := h
-    cases i with
-    | zero => simp at hv; subst hv; exact ⟨a, rfl, hw⟩
-    | succ i => exact mapM_getElem? hws i v (by simpa using hv)
+    obtain ⟨_, hw, _, hws, rfl⟩ := h
+    rcases i with _ | i
+    · exact ⟨a, rfl, Option.some.inj hv ▸ hw⟩
+    · exact mapM_getElem? hws i v hv
 
 theorem passArgs_getElem? {st : State} :
     ∀ {tys : List Ty} {vals passed : List Val}, st.passArgs tys vals = some passed →
       ∀ w ∈ passed, ∃ (i : Nat) (ty : Ty) (v : Val), tys[i]? = some ty ∧ vals[i]? = some v ∧
         st.passArg ty v = some w
-  | [], [], passed, h, w, hw => by simp [State.passArgs] at h; subst h; simp at hw
-  | ty :: tys, v :: vs, passed, h, w, hw => by
-    simp only [State.passArgs] at h
-    split at h <;> cases h
+  | [], [], _, h, _, hw => by cases h; cases hw
+  | ty :: _, v :: _, _, h, w, hw => by
+    simp only [State.passArgs] at h; split at h <;> cases h
     rcases List.mem_cons.mp hw with rfl | hw
     · exact ⟨0, ty, v, rfl, rfl, ‹_›⟩
-    · obtain ⟨i, t, u, h1, h2, h3⟩ := passArgs_getElem? ‹_› w hw
-      exact ⟨i + 1, t, u, by simpa using h1, by simpa using h2, h3⟩
+    · obtain ⟨i, t, u, h1, h2, h3⟩ := passArgs_getElem? ‹_› w hw; exact ⟨i + 1, t, u, h1, h2, h3⟩
   | [], _ :: _, _, h, _, _ | _ :: _, [], _, h, _, _ => by simp [State.passArgs] at h
 
 /-- What a call passes, at a good visit of it: a reference for each reference parameter, a
@@ -382,81 +334,56 @@ theorem Good.callArgs {g : Ghost} {callee : Callee} {sig : Sig} {args : List Ato
       (∀ (i : Nat) (ex : Bool) (target : Ty) (v : Val), sig.params[i]? = some (.slice ex target) →
         vals[i]? = some v → ∃ array start len, v = .slice array start len) ∧
       ∀ passed, st.passArgs sig.params vals = some passed → ∀ v ∈ passed, refFree v = true := by
-  intro vals hvals
-  obtain ⟨t, ht⟩ := h.typed
-  obtain ⟨_, htys⟩ := checkArgs_ok (typeOf_call_ok ht)
-  -- each value has the shape of its parameter's type
-  have hshape : ∀ (i : Nat) (ty : Ty) (v : Val), sig.params[i]? = some ty → vals[i]? = some v →
-      shapeOk ty v = true := by
-    intro i ty v hty hv
-    obtain ⟨a, ha, hav⟩ := mapM_getElem? hvals i v hv
-    exact shapeOk_atom h.inv (htys (ty, a) (List.mem_iff_getElem?.mpr
-      ⟨i, List.getElem?_zip_eq_some.mpr ⟨hty, ha⟩⟩)) hav
-  refine ⟨fun i ex target v hty hv => (shapeOk_ref (hshape i _ v hty hv)).2,
-    fun i ex target v hty hv => (shapeOk_slice (hshape i _ v hty hv)).2, ?_⟩
-  intro passed hp w hw
+  intro vals hvals; obtain ⟨t, ht⟩ := h.typed; obtain ⟨_, htys⟩ := checkArgs_ok (typeOf_call_ok ht)
+  have hshape : ∀ {i ty v}, sig.params[i]? = some ty → vals[i]? = some v → shapeOk ty v = true :=
+    fun {i ty v} hty hv => by
+      obtain ⟨a, ha, hav⟩ := mapM_getElem? hvals i v hv
+      exact shapeOk_atom h.inv (htys (ty, a) (List.mem_iff_getElem?.mpr
+        ⟨i, List.getElem?_zip_eq_some.mpr ⟨hty, ha⟩⟩)) hav
+  refine ⟨fun _ _ _ _ hty hv => (shapeOk_ref (hshape hty hv)).2,
+    fun _ _ _ _ hty hv => (shapeOk_slice (hshape hty hv)).2, fun _ hp w hw => ?_⟩
   obtain ⟨i, ty, v, hty, hv, hpass⟩ := passArgs_getElem? hp w hw
   have hpoint := args_pointAt h.inv hvals v (List.mem_of_getElem? hv)
-  unfold State.passArg at hpass
-  split at hpass
-  · -- the value at the place a reference names
-    exact State.get_refFree (hpoint _ (List.Mem.head _)) hpass
-  · -- the elements of a slice
-    split at hpass <;> cases hpass
-    have hall := State.get_refFree (hpoint _ (List.Mem.head _)) ‹_›
+  unfold State.passArg at hpass; split at hpass
+  · exact State.get_refFree (hpoint _ (List.Mem.head _)) hpass
+  · split at hpass <;> cases hpass; have hall := State.get_refFree (hpoint _ (List.Mem.head _)) ‹_›
     exact allPointBelow_iff.mpr fun u hu =>
       allPointBelow_iff.mp hall u (List.mem_of_mem_drop (List.mem_of_mem_take hu))
   · cases hpass
-  · -- a value of a type without references
-    cases hpass
-    have := (ofSig_ok (typeOf_call ht).2.choose_spec).1 ty (List.mem_of_getElem? hty)
-    exact refFree_of_shapeOk (by cases ty <;> simp_all [paramTyOk, Ty.isByRef])
-      (hshape i ty _ hty hv)
+  · cases hpass
+    have hp := (ofSig_ok (typeOf_call ht).2.choose_spec).1 ty (List.mem_of_getElem? hty)
+    exact refFree_of_shapeOk (by cases ty <;> simp_all [paramTyOk, Ty.isByRef]) (hshape hty hv)
 
 /-- The levels live after a value is pushed, below the value's own, are those live before. -/
 theorem mem_live_push {live : List Nat} {n x : Nat} (hx : x ∈ live ++ [n]) (hlt : x < n) :
-    x ∈ live := by
-  simp only [List.mem_append, List.mem_singleton] at hx
-  exact hx.resolve_right (by omega)
+    x ∈ live := (List.mem_append.mp hx).resolve_right (by simp; omega)
 
 /-- A call keeps the invariant: it writes back final values without references into cells
 without references and gives a result without references. -/
 theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) :
     Keeps ctx (.call callee sig args) := by
-  intro g st hcalls hgood
-  have hgood := good_iff.mp hgood
+  intro g st hcalls hgood; have hgood := good_iff.mp hgood
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · simp only [cvisits, List.mem_singleton] at hcv; subst hcv; exact good_iff.mpr hgood
-  obtain ⟨t, ht⟩ := hgood.typed
-  obtain ⟨targets, hb⟩ := hgood.borrowed
+  obtain ⟨t, ht⟩ := hgood.typed; obtain ⟨targets, hb⟩ := hgood.borrowed
   obtain rfl := (typeOf_call ht).1
   obtain rfl : targets = [] := by
-    simp only [borrowExp] at hb
-    obtain ⟨_, _, hb⟩ := bind_eq_ok hb; obtain ⟨_, _, hb⟩ := bind_eq_ok hb; exact pure_eq_ok hb
+    simp only [borrowExp] at hb; obtain ⟨_, _, hb⟩ := bind_eq_ok hb; exact pure_eq_ok (bind_eq_ok hb).choose_spec.2
   simp only [Exp.eval] at hout
-  split at hout <;> try simp at hout
-  rename_i vals hvals
-  split at hout <;> try simp at hout
-  rename_i passed hpassed
-  split at hout <;> try simp at hout
-  rename_i r hr
-  obtain ⟨st', hwb, rfl⟩ := hout
-  -- a function of the program gives back values without references by `CallsRefFree`, and an
-  -- extern call because its values are decoded from bytes
+  (split at hout <;> try contradiction); rename_i vals hvals
+  (split at hout <;> try contradiction); rename_i passed hpassed
+  (split at hout <;> try contradiction); rename_i r hr
+  obtain ⟨st', hwb, rfl⟩ := Option.map_eq_some_iff.mp hout
   obtain ⟨hres, hfin⟩ : refFree r.result = true ∧ ∀ f ∈ r.finals, refFree f = true := by
-    unfold Ctx.call at hr
-    split at hr
+    unfold Ctx.call at hr; split at hr
     · exact hcalls _ (by simp [Exp.callees]) passed _ r
         ((hgood.callArgs ctx.width vals hvals).2.2 passed hpassed) hr
     all_goals exact callExtern_refFree hr
   have hinv := WriteOk.writeBack ⟨hgood.inv, args_pointAt hgood.inv hvals, hfin⟩
     (fun _ h => h) (fun _ h => h) hwb
-  refine post_normal.mpr ⟨sig.result, [], ht, hb, ?_⟩
-  have := (hinv.ofCells (st' := { st' with world := r.world, steps := st.steps + 1 })
-    rfl).pushRefFree hres (ofSig_ok (typeOf_call ht).2.choose_spec).2 .local
-    (g.liveAfter ++ [g.ctx.vars.length]) fun _ hx hlt =>
-      List.mem_append_left _ (mem_live_push hx hlt)
-  exact Ghost.Inv.congr this rfl (by simp [Ghost.value, Ghost.pushed, Ghost.pushVar]) rfl
+  exact (hinv.ofCells (st' := { st' with world := r.world, steps := st.steps + 1 })
+    rfl).postRefFree ht hb hres (ofSig_ok (typeOf_call ht).2.choose_spec).2
+    fun _ => List.mem_append_left _
 
 /-! ## Assignments -/
 
@@ -464,51 +391,33 @@ theorem typeOf_assign {c : Check.Ctx} {p : Place} {rhs : Exp} {tt : Option Ty}
     (h : Check.typeOf c (.assign p rhs) = .ok tt) :
     ∃ t tr, Check.placeTy c p = .ok t ∧ Lower.Ty.holdsRef t = false ∧
       Check.typeOf c rhs = .ok tr ∧ ∀ r, tr = some r → r = t ∧ tt = some .unit := by
-  simp only [Check.typeOf] at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨t, ht, h⟩ := bind_eq_ok h
-  split at h <;> try exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok
-  split at h <;> try exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok
-  rename_i hr _
+  simp only [Check.typeOf] at h; obtain ⟨t, ht, h⟩ := bind_eq_ok (bind_unit_ok h)
+  repeat' (split at h <;> try exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok)
   obtain ⟨tr, htr, h⟩ := bind_eq_ok h
-  refine ⟨t, tr, ht, by simpa using hr, htr, fun r hr' => ?_⟩
-  subst hr'
-  simp only at h
-  by_cases heq : (r == t) = true
-  · simp only [heq, ↓reduceIte] at h
-    exact ⟨eq_of_beq heq, by simpa [pure, Except.pure] using h.symm⟩
-  · simp only [heq] at h
-    exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok
+  refine ⟨t, tr, ht, by simpa using ‹¬Lower.Ty.holdsRef t = true›, htr, fun r hr' => ?_⟩
+  subst hr'; simp only at h; split at h
+  · exact ⟨eq_of_beq ‹_›, by simpa [pure, Except.pure] using h.symm⟩
+  · exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok
 
 /-- An assignment keeps the invariant when its right side does: the right side's value is of a
 type without references, so it holds none, and writing it only removes references. -/
 theorem assign_keeps (ctx : Ctx) (p : Place) (rhs : Exp) (hkr : Keeps ctx rhs) :
     Keeps ctx (.assign p rhs) := by
-  intro g st hcalls hgood
-  have hgood := good_iff.mp hgood
-  have hcr : CallsRefFree ctx rhs :=
-    callsRefFree_of_sub (fun s hs => by simpa [Exp.callees] using hs) hcalls
-  obtain ⟨tt, ht⟩ := hgood.typed
-  obtain ⟨targets, hb⟩ := hgood.borrowed
+  intro g st hcalls hgood; have hgood := good_iff.mp hgood
+  obtain ⟨tt, ht⟩ := hgood.typed; obtain ⟨targets, hb⟩ := hgood.borrowed
   obtain ⟨t, tr, hpt, hfree, htr, hsame⟩ := typeOf_assign ht
   obtain ⟨xr, hxr, hb'⟩ := bind_eq_ok (by simpa only [borrowExp] using hb)
   obtain rfl : targets = [] := by
-    obtain ⟨_, _, hb'⟩ := bind_eq_ok hb'; obtain ⟨_, _, hb'⟩ := bind_eq_ok hb'; exact pure_eq_ok hb'
-  -- the right side runs with the variables of the place live after it
+    obtain ⟨_, _, hb'⟩ := bind_eq_ok hb'; exact pure_eq_ok (bind_eq_ok hb').choose_spec.2
   let ga : Ghost := { g with liveAfter := g.liveAfter ++ placeLevels g.ctx p }
-  have hgoodR : CVisit.good ⟨⟨rhs, st.tick⟩, ga⟩ = true :=
-    good_iff.mpr ⟨(hgood.inv.tick.mono fun x hx => by simp_all [ga, usedLevels]).withLive _,
-      ⟨tr, htr⟩, ⟨xr, by rwa [placeLevels_congr (c := g.borrowCtx) (c' := g.ctx) rfl] at hxr⟩⟩
-  obtain ⟨hvis, hpost⟩ := hkr ga st.tick hcr hgoodR
-  refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
-  · simp only [cvisits, List.mem_cons] at hcv
-    exact hcv.elim (fun h => h ▸ good_iff.mpr hgood) (hvis cv)
-  simp only [Exp.eval] at hout
-  split at hout
-  · rename_i v st' hev
-    obtain ⟨ty, tgs, htyR, _, hinv⟩ := post_normal.mp (hpost _ hev)
+  obtain ⟨hvis, hpost⟩ := hkr ga st.tick (fun s hs => hcalls s (by simp [Exp.callees, hs]))
+    (good_iff.mpr ⟨(hgood.inv.tick.mono fun _ hx => by simp_all [ga, usedLevels]).withLive _,
+      ⟨tr, htr⟩, ⟨xr, by rwa [placeLevels_congr (c := g.borrowCtx) (c' := g.ctx) rfl] at hxr⟩⟩)
+  refine ⟨fun cv hcv => (List.mem_cons.mp (by simpa only [cvisits] using hcv)).elim
+    (by rintro rfl; exact good_iff.mpr hgood) (hvis cv), fun out hout => ?_⟩
+  simp only [Exp.eval] at hout; split at hout
+  · rename_i v st' hev; obtain ⟨ty, tgs, htyR, _, hinv⟩ := post_normal.mp (hpost _ hev)
     obtain ⟨rfl, rfl⟩ := hsame ty (by rw [htr] at htyR; cases htyR; rfl)
-    -- the value holds no reference, because its type holds none
     have hlen' : st'.cells.length = g.base + g.ctx.vars.length := by
       have := hinv.len
       simp [State.push, Ghost.value, Ghost.pushed, Ghost.pushVar, Check.Ctx.push, ga] at this; omega
@@ -516,25 +425,15 @@ theorem assign_keeps (ctx : Ctx) (p : Place) (rhs : Exp) (hkr : Keeps ctx rhs) :
       (Ghost.varTy_value_top ga ty tgs)
       (by simp [cellAt_push, hlen', Ghost.value, Ghost.pushed, Ghost.pushVar, ga]))
     have hst' : g.Inv g.liveAfter st' :=
-      ((Ghost.inv_pop (g := ga) (ty := ty) (binder := .local)
-        (extra := tgs.map (⟨g.ctx.vars.length, ·⟩)) (by simp; intros; rfl)
-        (fun l hl => (hgood.inv.scope l hl).1) hinv).mono
-        (fun x hx => List.mem_append_left _ (List.mem_append_left _ hx))).ofWithLive
-    split at hout <;> try simp at hout
-    obtain ⟨st'', hset, rfl⟩ := hout
-    -- the assigned place lies in a cell without references, because its type holds none
-    have := (hst'.setRefFree ((resolve_placeAt hst' hpt ‹_›).cell hfree) hv hset).pushRefFree
-      (v := .unit) rfl (ty := .unit) rfl .local (g.liveAfter ++ [g.ctx.vars.length])
-      fun x hx hlt => mem_live_push hx hlt
-    exact post_normal.mpr ⟨.unit, [], ht, hb,
-      Ghost.Inv.congr this rfl (by simp [Ghost.value, Ghost.pushed, Ghost.pushVar]) rfl⟩
-  · rename_i sig st' hne hev
-    cases hout
-    have hnorm : ∀ v, sig ≠ .normal v := fun v h => hne v (by subst h; rfl)
-    have := hpost _ hev
-    rw [post_exit hnorm] at this ⊢
-    exact Ghost.inv_iff.mpr ((Ghost.inv_iff.mp this).mono (fun x hx => by
-      simp only [ga, List.mem_append]; exact .inl hx)).ofWithLive
-  · simp at hout
+      ((hinv.popValue (g := ga) (fun l hl => (hgood.inv.scope l hl).1)).mono
+        fun _ hx => List.mem_append_left _ (List.mem_append_left _ hx)).ofWithLive
+    split at hout <;> try contradiction
+    obtain ⟨st'', hset, rfl⟩ := Option.map_eq_some_iff.mp hout
+    exact (hst'.setRefFree ((resolve_placeAt hst' hpt ‹_›).cell hfree) hv hset).postRefFree
+      ht hb rfl rfl fun _ => id
+  · rename_i sig st' hne hev; cases hout
+    have := hpost _ hev; rw [post_exit fun v h => hne v (by subst h; rfl)] at this ⊢
+    exact Ghost.inv_iff.mpr ((Ghost.inv_iff.mp this).mono fun _ => List.mem_append_left _).ofWithLive
+  · cases hout
 
 end Millipede.Borrow.NoAlias

@@ -34,16 +34,13 @@ theorem callC_events {env : MachEnv} {state next : MachState} {entry : CEntry}
     next.exitStatus = state.exitStatus ∧ ∃ event : Event,
       next.world = state.world ++ [event] ∧ Backend.linuxExits event.call = false := by
   simp only [callC, bind, Option.bind_eq_some_iff, pure] at called
-  obtain ⟨rsp, -, regArgs, -, stackArgs, -, pushed, pushedOk, rest⟩ := called
-  split at rest
-  · cases rest
-  · simp only [Option.some.injEq] at rest
-    subst rest
-    have pushedExit := MachState.pushOpt_exitStatus pushedOk
-    refine ⟨?_, _, rfl, rfl⟩
-    split <;> (try split) <;>
-      simp [MachState.setReg, MachState.forgetRegs, (MachState.writeBuffers_kept _ _ _ _).1,
-        pushedExit]
+  obtain ⟨_, -, _, -, _, -, _, pushedOk, rest⟩ := called
+  split at rest; · cases rest
+  cases rest
+  refine ⟨?_, _, rfl, rfl⟩
+  split <;> (try split) <;>
+    simp [MachState.setReg, MachState.forgetRegs, (MachState.writeBuffers_kept _ _ _ _).1,
+      MachState.pushOpt_exitStatus pushedOk]
 
 /-- A step that keeps the world and the exit status adds no event. -/
 theorem stepEvents_nil {next : MachState} (running : next.exitStatus = none) :
@@ -74,56 +71,39 @@ theorem step_events {env : MachEnv} {state next : MachState}
     · subst isSyscall
       simp only [exec, bind, Option.bind_eq_some_iff] at executed
       obtain ⟨effect, effectOk, rest⟩ := executed
-      split at rest
-      · cases rest
-      · simp only [pure, Option.some.injEq] at rest
-        subst rest
-        simp only [linuxSyscall, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at effectOk
-        obtain ⟨number, -, arity, -, args, -, outcome, performed, result, -, rfl⟩ := effectOk
-        unfold SyscallSpec.perform at performed
-        split at performed
-        · cases performed
-        · rename_i same
-          simp only [List.cons.injEq] at same
-          obtain ⟨rfl, rfl⟩ := same
-          simp only at performed
-          split at performed
-          · simp only [Option.some.injEq] at performed
-            subst performed
-            refine ⟨_, rfl, ?_⟩
-            -- the event's number is the number in `rax`, whose exit the step records
-            cases hexit : linuxSyscallExits number.toNat <;>
-              simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, hexit]
-          · cases performed
+      split at rest; · cases rest
+      cases rest
+      simp only [linuxSyscall, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at effectOk
+      obtain ⟨number, -, _, -, _, -, _, performed, _, -, rfl⟩ := effectOk
+      simp only [SyscallSpec.perform] at performed
+      split at performed <;> cases performed
+      refine ⟨_, rfl, ?_⟩
+      -- the event's number is the number in `rax`, whose exit the step records
+      cases hexit : linuxSyscallExits number.toNat <;>
+        simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, hexit]
     · have plain : exec env state (state.rip + BitVec.ofNat 64 decoded.length) (.plain instr) =
           execPlain state (state.rip + BitVec.ofNat 64 decoded.length) instr := by
         cases instr <;> first | rfl | exact absurd rfl isSyscall
       rw [plain] at executed
-      refine ⟨[], by rw [(MemKept.of_execPlain executed).2.2, List.append_nil], stepEvents_nil ?_⟩
-      rw [(MemKept.of_execPlain executed).2.1, running]
-  | jmpRel offset =>
-    simp only [exec, pure, Option.some.injEq] at executed
-    subst executed
-    exact ⟨[], by simp, stepEvents_nil running⟩
-  | jccRel cond offset =>
+      exact ⟨[], by rw [(MemKept.of_execPlain executed).2.2, List.append_nil],
+        stepEvents_nil (by rw [(MemKept.of_execPlain executed).2.1, running])⟩
+  | jmpRel _ | leaRel _ =>
+    simp only [exec, pure, Option.some.injEq] at executed; subst executed
+    exact ⟨[], by simp [MachState.setReg], stepEvents_nil running⟩
+  | jccRel _ _ =>
     simp only [exec, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at executed
     obtain ⟨_, -, rfl⟩ := executed
     exact ⟨[], by simp, stepEvents_nil running⟩
-  | callRel offset =>
+  | callRel _ =>
     simp only [exec] at executed
     split at executed
     · -- a call of a C entry adds the event of its extern call
       obtain ⟨exit, event, grown, notExit⟩ := callC_events executed
-      refine ⟨[event], grown, ?_⟩
-      simp [Link.StepEvents, Link.Reactor.cutAtExit, notExit, exit, running]
+      exact ⟨[event], grown, by simp [Link.StepEvents, Link.Reactor.cutAtExit, notExit, exit, running]⟩
     · simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at executed
-      obtain ⟨pushed, hpush, rfl⟩ := executed
+      obtain ⟨_, hpush, rfl⟩ := executed
       exact ⟨[], by simp [(MemKept.of_pushOpt hpush).2.2],
         stepEvents_nil (by rw [MachState.pushOpt_exitStatus hpush, running])⟩
-  | leaRel dst offset =>
-    simp only [exec, pure, Option.some.injEq] at executed
-    subst executed
-    exact ⟨[], by simp [MachState.setReg], stepEvents_nil running⟩
 
 
 /-! ## The assembled code and its patch -/
@@ -163,15 +143,11 @@ theorem patchedBytes_eq {instrs : List Instr} {asm : AsmOut} (placement : Backen
   | some target =>
     simp only [patchStep, h, bind, Option.bind, pc32, Linker.relocField, fitsSigned,
       Int.natCast_add]
-    by_cases inRange : -2 ^ 31 ≤ (target : Int) + reloc.addend - (placement.codeBase + reloc.offset) ∧
-        (target : Int) + reloc.addend - (placement.codeBase + reloc.offset) < 2 ^ 31
-    · have inRange' := inRange
-      simp only [Int.reducePow, Int.reduceNeg] at inRange'
-      simp [inRange', Except.toOption, Linker.patch]
-      rfl
-    · have outside := inRange
-      simp only [Int.reducePow, Int.reduceNeg] at outside
-      simp [outside, Except.toOption, throw, throwThe, MonadExceptOf.throw]
+    by_cases inRange : (-2147483648 : Int) ≤
+        (target : Int) + reloc.addend - (placement.codeBase + reloc.offset) ∧
+        (target : Int) + reloc.addend - (placement.codeBase + reloc.offset) < 2147483648 <;>
+      simp [inRange, Except.toOption, Linker.patch, throw, throwThe, MonadExceptOf.throw] <;>
+      try rfl
 
 @[simp] theorem target_assemble : target.assemble = assemble := rfl
 @[simp] theorem target_patch : target.patch = patchedBytes := rfl
@@ -199,16 +175,11 @@ theorem link_facts : link.Facts where
   withC_nil _ _ := rfl
   selectWithin := Backend.select_correct_within target Sel.laws Sel.patterns
   codeLength_ge fn count instrs counted selected := by
-    have selected : X64.select fn = .ok instrs := selected
-    have counted : X64.codeLength fn = .ok count := counted
-    simp only [X64.codeLength, selected, bind, Except.bind, pure, Except.pure,
-      Except.ok.injEq] at counted
+    simp only [X64.codeLength, show X64.select fn = .ok instrs from selected, bind, Except.bind,
+      pure, Except.pure, Except.ok.injEq] at counted
     exact Nat.le_of_eq counted
   retBytes_le := by decide
-  ended := fun env state halted => by
-    have halted : state.exitStatus.isSome = true := halted
-    show step env state = none
-    simp [step, halted]
+  ended _ state halted := by simp [target, step, show state.exitStatus.isSome = true from halted]
   stepEvents _ _ _ _ stepped := step_events stepped
   codeKept _ steps _ _ _ ran codeIn := codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN Sel.laws steps ran)
   loadEnv_oracle _ _ := rfl
@@ -217,13 +188,12 @@ theorem link_facts : link.Facts where
   loadEnv_noC _ _ _ := rfl
   cCall_appends _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).1
   cHidden_made env addr _ _ := fun ⟨_, found, ofSig⟩ => by
-    show (cEntryAt env addr).any (·.hiddenResult) = _
-    rw [found]; exact CEntry.ofSig_hiddenResult ofSig
+    simp [target, found, CEntry.ofSig_hiddenResult ofSig]
   cCall_keepsRegions _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).2
   offset_zero := Sel.laws.offset_zero
   relocs _ _ assembled reloc member :=
     let ⟨pc32, fits⟩ := assemble_relocs assembled reloc member
-    ⟨by rw [pc32]; decide, by rw [pc32]; exact fits⟩
+    ⟨by simp [pc32], by simp [pc32, Linker.fieldWidth, fits]⟩
   patch_eq _ _ placement assembled := patchedBytes_eq placement assembled
   fnAlign_pos := by decide
   fnAlign_dvd_page := by decide

@@ -74,7 +74,7 @@ theorem Exact.snoc : ∀ {steps : List Step} {sel : List Nat}, Exact steps sel �
   | _ :: _, _ :: _, ⟨hm, hl⟩, _, _, hs => by
     simp only [Exact, stepsMatch_cons, Bool.and_eq_true, List.cons_append] at hm ⊢
     have := Exact.snoc ⟨hm.2, by simpa using hl⟩ hs; exact ⟨⟨hm.1, this.1⟩, by simpa using this.2⟩
-  | [], _ :: _, ⟨_, hl⟩, _, _, _ | _ :: _, [], ⟨_, hl⟩, _, _, _ => by simp at hl
+  | [], _ :: _, ⟨_, hl⟩, _, _, _ | _ :: _, [], ⟨_, hl⟩, _, _, _ => by cases hl
 
 /-- Whether one list of selectors is a prefix of the other. -/
 def Comparable (a b : List Nat) : Prop := a <+: b ∨ b <+: a
@@ -90,12 +90,11 @@ theorem overlap_exact : ∀ {A B : List Step} {s1 s2 : List Nat}, stepsMatch A s
   | [], _, _, _, _, _, _ => by simp [overlap]
   | _ :: _, [], _, _, _, _, _ => overlap_nil_right _
   | _ :: _, _ :: _, [], _, hA, _, _ => by simp [stepsMatch_nil_right] at hA
-  | _ :: _, _ :: _, _ :: _, [], _, hB, _ => by simp [Exact] at hB
-  | a :: A, b :: B, j1 :: s1, j2 :: s2, hA, ⟨hBm, hBl⟩, hc => by
+  | _ :: _, _ :: _, _ :: _, [], _, hB, _ => by cases hB.2
+  | a :: A, b :: B, _ :: _, _ :: _, hA, ⟨hBm, hBl⟩, hc => by
     obtain ⟨rfl, hc'⟩ := hc.cons; simp only [stepsMatch_cons, Bool.and_eq_true] at hA hBm
     rw [overlap_cons, stepMeet_of_may hA.1 hBm.1,
-      overlap_exact hA.2 ⟨hBm.2, by simpa using hBl⟩ hc']
-    rfl
+      overlap_exact hA.2 ⟨hBm.2, by simpa using hBl⟩ hc']; rfl
 
 /-! ## Spans -/
 
@@ -110,12 +109,10 @@ theorem Span.touches_iff {a b : Span} : a.touches b = true ↔ a.path.root = b.p
     ((∃ t, b.path.sel = a.path.sel ++ t ∧ a.touchTail b t = true) ∨
       (∃ t, a.path.sel = b.path.sel ++ t ∧ b.touchTail a t = true)) := by
   have below : ∀ x y : Span, (x.path.sel.isPrefixOf y.path.sel && x.touchBelow y) = true ↔
-      ∃ t, y.path.sel = x.path.sel ++ t ∧ x.touchTail y t = true := by
-    intro x y; simp only [Bool.and_eq_true, List.isPrefixOf_iff_prefix, Span.touchBelow]
-    constructor
-    · rintro ⟨⟨t, ht⟩, h⟩; rw [← ht, List.drop_left] at h
-      exact ⟨t, ht.symm, by cases t <;> exact h⟩
-    · rintro ⟨t, ht, h⟩; rw [ht, List.drop_left]; exact ⟨⟨t, rfl⟩, by cases t <;> exact h⟩
+      ∃ t, y.path.sel = x.path.sel ++ t ∧ x.touchTail y t = true := fun x y => by
+    simp only [Bool.and_eq_true, List.isPrefixOf_iff_prefix, Span.touchBelow]
+    exact ⟨fun ⟨⟨t, ht⟩, h⟩ => ⟨t, ht.symm, by rw [← ht, List.drop_left] at h; cases t <;> exact h⟩,
+      fun ⟨t, ht, h⟩ => ⟨⟨t, ht.symm⟩, by rw [ht, List.drop_left]; cases t <;> exact h⟩⟩
   simp only [Span.touches, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, below]
 
 /-- How a new reference lies inside a reference or slice it is made through: below the place,
@@ -155,18 +152,15 @@ theorem touches_within {a X Y : Span} (hw : Within X Y) (h : a.touches X = true)
   | below j u hroot hsel helem =>
     rw [hsel] at h; rcases h with ⟨t, ht, hb⟩ | ⟨t, ht, hb⟩
     · rcases List.append_eq_append_iff.mp ht with ⟨c, hc, hct⟩ | ⟨m, hm, htm⟩
-      · -- `a` is at the place or below it
-        refine .inr ⟨c, hc, ?_⟩; rcases c with _ | ⟨j', c⟩ <;> simp at hct
+      · refine .inr ⟨c, hc, ?_⟩; rcases c with _ | ⟨_, c⟩ <;> simp at hct
         · subst hct; exact touchAtPath_of_elem helem hb
         · rw [Span.touchTail, ← hct.1]; exact helem
-      · -- `a` is above the place
-        refine .inl ⟨m, hm, ?_⟩; rcases m with _ | ⟨j', m⟩
+      · refine .inl ⟨m, hm, ?_⟩; rcases m with _ | ⟨_, m⟩
         · simp at htm; subst htm; exact touchAtPath_of_elem hb helem
         · subst htm; exact hb
     · exact .inr ⟨j :: u ++ t, by simp [ht], helem⟩
-  | whole hroot hsel hrun =>
-    rw [hsel] at h
-    exact h.imp (fun ⟨t, ht, hb⟩ => ⟨t, ht, (touchTail_within hrun).2 hb⟩)
+  | whole _ hsel hrun =>
+    rw [hsel] at h; exact h.imp (fun ⟨t, ht, hb⟩ => ⟨t, ht, (touchTail_within hrun).2 hb⟩)
       (fun ⟨t, ht, hb⟩ => ⟨t, ht, (touchTail_within hrun).1 hb⟩)
 
 /-- Two spans that touch have one root and comparable selectors. -/
@@ -227,16 +221,16 @@ theorem reachesVia_extend {y : Held} {L : List Step} {p p' : Path} (h : reachesV
 theorem overlap_afterSlot :
     ∀ {sel : List Nat} {A B tA tB : List Step}, afterSlot sel A = some tA →
       afterSlot sel B = some tB → overlap tA tB = true → overlap A B = true
-  | [], _, _, _, _, hA, hB, h => by simp_all [afterSlot]
-  | _ :: _, [], _, _, _, _, _, _ => by simp [overlap]
+  | [], _, _, _, _, hA, hB, h => by cases hA; cases hB; exact h
+  | _ :: _, [], B, _, _, _, _, _ => by cases B <;> simp [overlap]
   | _ :: _, _ :: _, [], _, _, _, _, _ => overlap_nil_right _
-  | k :: sel, .field j :: A, .field j' :: B, tA, tB, hA, hB, h => by
+  | k :: sel, .field j :: A, .field j' :: B, _, _, hA, hB, h => by
     simp only [afterSlot, beq_iff_eq] at hA hB; split at hA <;> split at hB <;> try contradiction
     subst_vars; simp [overlap_cons, stepMeet, overlap_afterSlot hA hB h]
   | _ :: _, .field _ :: _, .index _ :: _, _, _, _, hB, _
-  | _ :: _, .field _ :: _, .deref :: _, _, _, _, hB, _ => by simp [afterSlot] at hB
-  | _ :: _, .index _ :: _, _ :: _, _, _, hA, _, _
-  | _ :: _, .deref :: _, _ :: _, _, _, hA, _, _ => by simp [afterSlot] at hA
+  | _ :: _, .field _ :: _, .deref :: _, _, _, _, hB, _ => by cases hB
+  | _ :: _, .index _ :: _, _, _, _, hA, _, _
+  | _ :: _, .deref :: _, _, _, _, hA, _, _ => by cases hA
 
 theorem Comparable.drop {base a b : List Nat} (h : Comparable a b) (ha : base <+: a)
     (hb : base <+: b) : Comparable (a.drop base.length) (b.drop base.length) := by
@@ -257,16 +251,14 @@ theorem overlap_via {x : Held} {L S : List Step} {y p : Path} (hy : reachesVia x
     | copy => exact overlap_nil_right _
     | deref _ hexact => simpa [overlap_cons, stepMeet] using overlap_exact hm hexact hcd
     | index hrun' => simp [hrun] at hrun'
-  · rename_i a rest start len j sel heq hrun hsel
-    refine overlap_afterSlot heq hS ?_; simp only [Bool.and_eq_true] at hm
-    cases hte with
+  · rename_i a _ _ _ _ _ heq hrun hsel; refine overlap_afterSlot heq hS ?_
+    simp only [Bool.and_eq_true] at hm; cases hte with
     | copy => exact overlap_nil_right _
     | deref hrun' => simp [hrun] at hrun'
     | @index b _ _ _ _ _ hrun' _ hdrop hmay hexact =>
       simp only [hrun, Option.some.injEq, Prod.mk.injEq] at hrun'; obtain ⟨rfl, rfl⟩ := hrun'
       rw [hsel, hdrop] at hcd; obtain ⟨rfl, hcd'⟩ := hcd.cons
       rw [overlap_cons, overlap_exact hm.2 hexact hcd', Bool.and_true]
-      rcases a with _ | ⟨_, ia⟩ | _ <;> rcases b with _ | ⟨_, ib⟩ | _ <;>
-        simp_all [indexMay, stepMeet]
+      rcases a with _ | ⟨_, _⟩ | _ <;> rcases b with _ | ⟨_, _⟩ | _ <;> simp_all [indexMay, stepMeet]
 
 end Millipede.Borrow.NoAlias

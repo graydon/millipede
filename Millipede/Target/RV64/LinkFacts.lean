@@ -53,41 +53,30 @@ theorem step_events {env : MachEnv} {state next : MachState}
       obtain ⟨effect, effectOk, rfl⟩ := executed
       simp only [Backend.SyscallAbi.perform, Backend.performService, bind,
         Option.bind_eq_some_iff, pure, Option.some.injEq] at effectOk
-      obtain ⟨_, -, number, -, arity, known, args, -, outcome, performed, result, -, rfl⟩ := effectOk
-      unfold SyscallSpec.perform at performed
-      split at performed
-      · cases performed
-      · rename_i same
-        simp only [List.cons.injEq] at same
-        obtain ⟨rfl, rfl⟩ := same
-        simp only at performed
-        split at performed
-        · simp only [Option.some.injEq] at performed
-          subst performed
-          refine ⟨_, rfl, ?_⟩
-          simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (arity_lt known)]
-          cases hexit : linuxSyscallExits _ <;>
-            simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, hexit]
-        · cases performed
+      obtain ⟨_, -, number, -, _, known, _, -, _, performed, _, -, rfl⟩ := effectOk
+      simp only [SyscallSpec.perform] at performed
+      split at performed <;> cases performed
+      refine ⟨_, rfl, ?_⟩
+      simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (arity_lt known)]
+      cases hexit : linuxSyscallExits _ <;>
+        simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, hexit]
     · have plain : exec env state (state.pc + BitVec.ofNat 64 instrLength) (.plain instr) =
           execBasic state (state.pc + BitVec.ofNat 64 instrLength) instr := by
         cases instr <;> first | rfl | exact absurd rfl isEcall
       rw [plain] at executed
       obtain ⟨world, exit, -⟩ := execBasic_kept executed
       exact ⟨[], by rw [world, List.append_nil], stepEvents_nil (by rw [exit, running])⟩
-  | jalRel rd offset =>
+  | jalRel _ _ =>
     simp only [exec] at executed
     split at executed
     · -- a call of a C entry adds the event of its extern call
-      obtain ⟨_, outcome, meant, rfl⟩ := callC_outcome executed
+      obtain ⟨_, _, meant, rfl⟩ := callC_outcome executed
       obtain ⟨event, grown, named⟩ := cCallMeaning_event meant
-      refine ⟨[event], ?_, by simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits,
-        named, returned_exitStatus, running]⟩
-      split <;> exact grown
-    · simp only [pure, Option.some.injEq] at executed
-      subst executed
+      exact ⟨[event], by split <;> exact grown,
+        by simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, named, returned_exitStatus, running]⟩
+    · simp only [pure, Option.some.injEq] at executed; subst executed
       exact ⟨[], by simp, stepEvents_nil (by simpa using running)⟩
-  | branchRel cond lhs rhs offset =>
+  | branchRel _ _ _ _ =>
     simp only [exec, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at executed
     obtain ⟨_, -, _, -, rfl⟩ := executed
     exact ⟨[], by simp, stepEvents_nil running⟩
@@ -105,16 +94,11 @@ theorem link_facts : link.Facts where
   withC_nil _ _ := rfl
   selectWithin := Backend.select_correct_within target laws patterns
   codeLength_ge fn count instrs counted selected := by
-    have selected : RV64.select fn = .ok instrs := selected
-    have counted : RV64.codeLength fn = .ok count := counted
-    simp only [RV64.codeLength, selected, bind, Except.bind, pure, Except.pure,
-      Except.ok.injEq] at counted
+    simp only [RV64.codeLength, show RV64.select fn = .ok instrs from selected, bind, Except.bind,
+      pure, Except.pure, Except.ok.injEq] at counted
     exact Nat.le_of_eq counted
   retBytes_le := by decide
-  ended := fun env state halted => by
-    have halted : state.exitStatus.isSome = true := halted
-    show step env state = none
-    simp [step, halted]
+  ended _ state halted := by simp [target, step, show state.exitStatus.isSome = true from halted]
   stepEvents _ _ _ _ stepped := step_events stepped
   codeKept _ steps _ _ _ ran codeIn := codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN laws steps ran)
   loadEnv_oracle _ _ := rfl
@@ -124,13 +108,12 @@ theorem link_facts : link.Facts where
   offset_zero := laws.offset_zero
   relocs _ _ assembled reloc member :=
     let ⟨width, fits⟩ := Backend.FixedAsm.relocs_fit (fixedAsm_sound _) assembled reloc member
-    ⟨fun abs => by rw [abs] at width; simp [Linker.fieldWidth] at width, by rw [width]; exact fits⟩
+    ⟨fun abs => by simp [abs, Linker.fieldWidth] at width, by rw [width]; exact fits⟩
   patch_eq _ _ _ _ := rfl
   fnAlign_pos := by decide
   cCall_appends _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).1
   cHidden_made env addr _ _ := fun ⟨_, found, ofSig⟩ => by
-    show (env.cEntryAt addr).any (·.hiddenResult) = _
-    rw [found]; exact CEntry.ofSig_hiddenResult ofSig
+    simp [target, found, CEntry.ofSig_hiddenResult ofSig]
   cCall_keepsRegions _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).2
   fnAlign_dvd_page := by decide
   codeAlign_dvd := by decide

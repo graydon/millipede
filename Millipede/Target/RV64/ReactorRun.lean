@@ -43,6 +43,23 @@ open Millipede.Backend.SelTarget (SpWithin SpIn codeAddr PieceAt stepN)
 theorem oneStep : target.OneStep := fun _ _ _ _ _ _ _ _ placed hrun hpc hget plain ran =>
   Backend.SelTarget.runs_one_le (plain_step placed hrun hpc hget plain ran)
 
+private theorem ite_split {α : Type} (v : α) (f : Nat → α) (lo mid hi a : Nat)
+    (h : lo ≤ mid) (h' : mid ≤ hi) :
+    (if mid ≤ a ∧ a < hi then v else if lo ≤ a ∧ a < mid then v else f a) =
+      if lo ≤ a ∧ a < hi then v else f a := by
+  split <;> (try split) <;> (try split) <;> first | rfl | omega
+
+private theorem readBytes_zero_of {mem : Memory} {base len : Nat}
+    (h : ∀ a, base ≤ a → a < base + len → mem.bytes a = 0) :
+    mem.readBytes base len = List.replicate len 0 := by
+  refine List.ext_getElem (by simp [Memory.readBytes]) fun i lt _ => ?_
+  simp only [Memory.readBytes, List.getElem_map, List.getElem_range, List.getElem_replicate]
+  exact h _ (by omega) (by simp only [Memory.readBytes, List.length_map, List.length_range] at lt; omega)
+
+private theorem writable_of_regions {m m' : Memory} (h : m'.regions = m.regions)
+    {a n : Nat} (w : m.writable a n = true) : m'.writable a n = true := by
+  simpa [Memory.writable, h] using w
+
 /-! ## The prologue's pieces -/
 
 /-- **Setting registers to zero** with `addi r, zero, 0` writes those registers and no other. -/
@@ -59,8 +76,11 @@ theorem zeroRegs_runs (regs : List Reg) (notSp : Reg.sp ∉ regs) :
     obtain ⟨next, run, regsOf⟩ := ih notSpRest (state.setReg r (ImmOp.eval .addi 0 0))
     refine ⟨next, (head.append run).mono (by simp) (by simp), fun r' => ?_⟩
     rw [regsOf r']
-    by_cases member : r' ∈ rest <;> by_cases hz : r' = .zero <;> by_cases same : r' = r <;>
-      simp_all [ImmOp.eval]
+    by_cases hz : r' = .zero
+    · simp [hz, MachState.get]
+    · by_cases same : r' = r <;>
+        first | (subst same; simp [hz, MachState.get, MachState.setReg, ImmOp.eval]) |
+          (by_cases hr : r = .zero <;> simp [hz, same, hr, MachState.get, MachState.setReg])
 
 /-- **Stores of zero** of `width` bytes at `sp + start + width * i` for `i < count` write the
 bytes they cover and nothing else but `t4`, where they may be written. -/
@@ -72,35 +92,31 @@ theorem zeroStores_runs {rsp : BitVec 64} (width : Flat.Width) (start : Nat) :
         ∀ a, next.mem.bytes a = if rsp.toNat + start ≤ a ∧ a < rsp.toNat + start + width.bytes * count
           then 0 else state.mem.bytes a
   | 0, state, _, _, _ => ⟨state, [], .nil state, fun a => by
-    rw [ite_eq_right_iff.mpr (by omega)]⟩
+    rw [Nat.mul_zero, Nat.add_zero]; split <;> first | omega | rfl⟩
   | count + 1, state, held, fits, writable => by
-    obtain ⟨middle, words, run, bytes⟩ := zeroStores_runs width start count state held
-      (by rw [Nat.mul_succ] at fits; omega)
-      (Backend.SelTarget.writable_sub writable (by omega) (by rw [Nat.mul_succ]; omega))
-    have heldMiddle : middle.get .sp = some rsp := by rw [run.get (by simp)]; exact held
-    have byteFits : rsp.toNat + (start + width.bytes * count) < 2 ^ 64 := by
+    have fitsC : rsp.toNat + start + width.bytes * count < 2 ^ 64 := by
       rw [Nat.mul_succ] at fits; omega
+    obtain ⟨middle, words, run, bytes⟩ := zeroStores_runs width start count state held fitsC
+      (Backend.SelTarget.writable_sub writable (by omega) (by rw [Nat.mul_succ]; omega))
+    have heldM : middle.get .sp = some rsp := by rw [run.get (by simp)]; exact held
     have addr : (rsp + BitVec.ofNat 64 (start + width.bytes * count)).toNat =
-        rsp.toNat + (start + width.bytes * count) := Backend.SelTarget.wordAt_addr rsp byteFits
-    have writableMiddle : middle.mem.writable (rsp.toNat + (start + width.bytes * count))
-        width.bytes = true := by
-      have := Backend.SelTarget.writable_sub writable (at_ := rsp.toNat + (start + width.bytes * count))
-        (size := width.bytes) (by omega) (by rw [Nat.mul_succ]; omega)
-      rwa [(Backend.SelTarget.access_of_regions (mem := state.mem) (mem' := middle.mem)
-        run.writes.regions _ _).2]
+        rsp.toNat + (start + width.bytes * count) := Backend.SelTarget.wordAt_addr rsp (by omega)
     obtain ⟨stored, store, mem⟩ := storeAt_runs (width := width) (base := .sp) (src := .zero)
-      (value := 0) (by decide) (by decide) heldMiddle (by simp) (start + width.bytes * count)
-      (by rw [addr]; exact writableMiddle)
+      (value := 0) (by decide) (by decide) heldM (by simp) (start + width.bytes * count) (by
+        rw [addr]
+        exact writable_of_regions run.writes.regions
+          (Backend.SelTarget.writable_sub writable (by omega) (by rw [Nat.mul_succ]; omega)))
     refine ⟨stored, words ++ [(rsp + BitVec.ofNat 64 (start + width.bytes * count)).toNat], ?_,
       fun a => ?_⟩
     · rw [zeroStores, List.range_succ, List.flatMap_append, List.flatMap_singleton]
       exact (run.append store).mono (by simp) (by simp)
-    rw [mem, addr, Backend.SelTarget.writeNat_bytes, bytes a]
-    have zero : (0 : BitVec 64).toNat = 0 := rfl
-    have byteZero : UInt8.ofNat 0 = 0 := rfl
-    simp only [zero, Nat.zero_div, byteZero, Nat.mul_succ]
-    repeat' split
-    all_goals first | rfl | omega
+    · rw [mem, addr, Backend.SelTarget.writeNat_bytes, bytes a,
+        show (0 : BitVec 64).toNat = 0 from rfl, Nat.zero_div, show UInt8.ofNat 0 = 0 from rfl,
+        Nat.mul_succ, Nat.add_assoc rsp.toNat start (width.bytes * count),
+        show rsp.toNat + start + (width.bytes * count + width.bytes) =
+          rsp.toNat + (start + width.bytes * count) + width.bytes by omega]
+      exact ite_split _ _ (rsp.toNat + start) (rsp.toNat + (start + width.bytes * count))
+        (rsp.toNat + (start + width.bytes * count) + width.bytes) a (by omega) (by omega)
 
 /-- An address and a small offset add up, without wrapping. -/
 theorem addr_add {a k : Nat} (fits : a + k < 2 ^ 64) :
@@ -118,56 +134,40 @@ theorem pushRecord_runs {state : MachState} {T low high : Nat}
       next.get .sp = some (BitVec.ofNat 64 (T - 16)) := by
   obtain ⟨v0, h0⟩ := Option.isSome_iff_exists.mp s0
   obtain ⟨v1, h1⟩ := Option.isSome_iff_exists.mp ra
-  have sp' : state.get .sp = some (BitVec.ofNat 64 (if true = true then (T - 16) + 16 else T - 16)) := by
-    simpa [show T - 16 + 16 = T by omega] using sp
   obtain ⟨down, runDown, writesDown, spDown⟩ := moveSp_runs (down := true) (low := T - 16)
-    (bytes := 16) (by omega) sp'
+    (bytes := 16) (by omega) (by simpa [show T - 16 + 16 = T by omega] using sp)
   simp only [ite_true] at spDown
   have regsDown : ∀ r, r ≠ .sp → r ≠ .t4 → down.get r = state.get r :=
     fun r h h' => writesDown.regs r (show r ∉ ([Reg.sp, Reg.t4] : List Reg) by simp [h, h'])
-  have memDown : down.mem = state.mem := writesDown.mem_eq
-  have boundDown : target.SpIn low high down :=
-    spIn_of spDown (by omega) ⟨by omega, by omega⟩
-  have addr0 : (BitVec.ofNat 64 (T - 16) + BitVec.ofInt 64 0).toNat = T - 16 := by
-    have := addr_add (a := T - 16) (k := 0) (by omega); simpa using this
-  have addr8 : (BitVec.ofNat 64 (T - 16) + BitVec.ofInt 64 8).toNat = T - 8 := by
-    have := addr_add (a := T - 16) (k := 8) (by omega); rw [show T - 16 + 8 = T - 8 by omega] at this
-    simpa using this
-  have writable0 : down.mem.writable (BitVec.ofNat 64 (T - 16) + BitVec.ofInt 64 0).toNat 8 = true := by
-    rw [addr0, memDown]
-    exact Backend.SelTarget.writable_sub writable (by omega) (by omega)
-  obtain ⟨n0, store0⟩ : ∃ n0, Runs [.store .w8 .s0 .sp 0] [] [(BitVec.ofNat 64 (T - 16) +
-      BitVec.ofInt 64 0).toNat] down n0 :=
+  have boundDown : target.SpIn low high down := spIn_of spDown (by omega) ⟨by omega, by omega⟩
+  have w8 : Flat.Width.w8.bytes = 8 := rfl
+  have a0 : (BitVec.ofNat 64 (T - 16) + BitVec.ofInt 64 0).toNat = T - 16 := by
+    simpa using addr_add (a := T - 16) (k := 0) (by omega)
+  have a8 : (BitVec.ofNat 64 (T - 16) + BitVec.ofInt 64 8).toNat = T - 8 := by
+    have := addr_add (a := T - 16) (k := 8) (by omega); rwa [show T - 16 + 8 = T - 8 by omega] at this
+  obtain ⟨n0, store0⟩ : ∃ n0 : MachState, Runs [.store .w8 .s0 .sp 0] []
+      [(BitVec.ofNat 64 (T - 16) + BitVec.ofInt 64 0).toNat] down n0 :=
     ⟨_, Runs.store (width := .w8) (src := .s0) (base := .sp) (offset := 0) (value := v0)
-      (by rw [regsDown _ (by decide) (by decide)]; exact h0) spDown writable0⟩
+      (by rw [regsDown _ (by decide) (by decide)]; exact h0) spDown (by
+        rw [a0, w8]; exact writable_of_regions (congrArg Memory.regions writesDown.mem_eq)
+          (Backend.SelTarget.writable_sub writable (by omega) (by omega)))⟩
   have regs0 : ∀ r, n0.get r = down.get r := fun r => store0.writes.regs r (fun h => nomatch h)
-  have writable8 : n0.mem.writable (BitVec.ofNat 64 (T - 16) + BitVec.ofInt 64 8).toNat 8 = true := by
-    rw [(Backend.SelTarget.access_of_regions (mem := down.mem) (mem' := n0.mem) store0.writes.regions
-      _ _).2, addr8, memDown]
-    exact Backend.SelTarget.writable_sub writable (by omega) (by omega)
-  obtain ⟨n1, store1⟩ : ∃ n1, Runs [.store .w8 .ra .sp 8] [] [(BitVec.ofNat 64 (T - 16) +
-      BitVec.ofInt 64 8).toNat] n0 n1 :=
+  obtain ⟨n1, store1⟩ : ∃ n1 : MachState, Runs [.store .w8 .ra .sp 8] []
+      [(BitVec.ofNat 64 (T - 16) + BitVec.ofInt 64 8).toNat] n0 n1 :=
     ⟨_, Runs.store (width := .w8) (src := .ra) (base := .sp) (offset := 8) (value := v1)
-      (by rw [regs0, regsDown _ (by decide) (by decide)]; exact h1) (by rw [regs0]; exact spDown)
-      writable8⟩
+      (by rw [regs0, regsDown _ (by decide) (by decide)]; exact h1) (by rw [regs0]; exact spDown) (by
+        rw [a8, w8]; exact writable_of_regions (store0.writes.regions.trans
+            (congrArg Memory.regions writesDown.mem_eq))
+          (Backend.SelTarget.writable_sub writable (by omega) (by omega)))⟩
   have regs1 : ∀ r, n1.get r = down.get r := fun r => (store1.writes.regs r (fun h => nomatch h)).trans (regs0 r)
-  obtain ⟨n2, store2⟩ : ∃ n2, Runs [.imm .addi .s0 .sp 16] [.s0] [] n1 n2 :=
-    ⟨_, Runs.imm (op := .addi) (dst := .s0) (src := .sp) (imm := 16) (by rw [regs1]; exact spDown)
-      (by decide)⟩
-  have bound0 : target.SpIn low high n0 := boundDown.of_sp (by exact regs0 .sp)
-  have bound1 : target.SpIn low high n1 := boundDown.of_sp (by exact regs1 .sp)
-  have regs2 : n2.get .sp = down.get .sp :=
-    (store2.writes.regs .sp (show Reg.sp ∉ ([Reg.s0] : List Reg) by decide)).trans (regs1 .sp)
-  have push : pushRecord = moveSp true 16 ++ ([.store .w8 .s0 .sp 0] ++ [.store .w8 .ra .sp 8] ++
-      [.imm .addi .s0 .sp 16]) := rfl
-  refine ⟨n2, [(BitVec.ofNat 64 (T - 16) + BitVec.ofInt 64 0).toNat,
-      (BitVec.ofNat 64 (T - 16) + BitVec.ofInt 64 8).toNat], ?_,
-    (((writesDown.trans store0.writes).trans store1.writes).trans store2.writes).mono
-      (by decide) (by simp),
-    by rw [regs2]; exact spDown⟩
-  rw [push]
-  exact (runDown.widen bounds.1 (by omega)).append ((store0.straight.runsIn boundDown).append
-    ((store1.straight.runsIn bound0).append (store2.straight.runsIn bound1)))
+  have store2 := Runs.imm (op := .addi) (dst := .s0) (src := .sp) (imm := 16) (by rw [regs1]; exact spDown) (by decide)
+  exact ⟨_, [(BitVec.ofNat 64 (T - 16) + BitVec.ofInt 64 0).toNat,
+      (BitVec.ofNat 64 (T - 16) + BitVec.ofInt 64 8).toNat],
+    (runDown.widen bounds.1 (by omega)).append ((store0.straight.runsIn boundDown).append
+      ((store1.straight.runsIn (boundDown.of_sp (regs0 .sp))).append
+        (store2.straight.runsIn (boundDown.of_sp (regs1 .sp))))),
+    (((writesDown.trans store0.writes).trans store1.writes).trans store2.writes).mono (by decide) (by simp),
+    (store2.writes.regs .sp (show Reg.sp ∉ ([Reg.s0] : List Reg) by decide)).trans ((regs1 .sp).trans spDown)⟩
 
 /-- **The reactor's prologue runs** from a state whose registers but `sp` are undefined: it sets
 every register to zero, pushes the frame record, moves `sp` to the root and zeroes the root's
@@ -184,79 +184,52 @@ theorem prologue_state {start : MachState} {T stackLow rb : Nat}
   have stack : reactorStack rb = 16 + roundUp16 rb := rfl
   have roundUp : rb ≤ roundUp16 rb ∧ roundUp16 rb < rb + 16 := by simp only [roundUp16]; omega
   let low := T - reactorStack rb
-  have lowNat : (BitVec.ofNat 64 low).toNat = low := by
-    simp only [BitVec.toNat_ofNat]; rw [Nat.mod_eq_of_lt (by omega)]
-  -- every register but `sp` is set to zero
+  have lowNat : (BitVec.ofNat 64 low).toNat = low := Backend.SelTarget.ofNat_toNat_of_lt (by omega)
   obtain ⟨zeroed, runZ, getZ⟩ := zeroRegs_runs zeroedRegs (by decide) start
   have zeros : ∀ r, r ∈ zeroedRegs → zeroed.get r = some 0 := fun r h => by
-    have notZero : r ≠ .zero := by rintro rfl; revert h; decide
-    simp [getZ r, h, notZero]
-  have spZ : zeroed.get .sp = some (BitVec.ofNat 64 T) := by
-    have : Reg.sp ∉ zeroedRegs := by decide
-    simpa [getZ, this] using sp
-  have memZ : zeroed.mem = start.mem := runZ.writes.mem_eq
-  -- the frame record is pushed
+    have hz : r ≠ .zero := by rintro rfl; exact absurd h (by decide)
+    simp [getZ r, h, hz]
   obtain ⟨pushed, wordsPush, runPush, writesPush, spPush⟩ := pushRecord_runs (state := zeroed)
-    (T := T) (low := low) (high := T) spZ ⟨by omega, by omega⟩ ⟨by omega, Nat.le_refl _⟩
-    (by rw [zeros _ (by decide)]; rfl) (by rw [zeros _ (by decide)]; rfl)
-    (by rw [memZ]; exact Backend.SelTarget.writable_sub writable (by omega) (by omega))
-  -- the stack pointer moves to the root
-  have spPush' : pushed.get .sp = some (BitVec.ofNat 64
-      (if true = true then low + roundUp16 rb else low)) := by
-    simpa [show low + roundUp16 rb = T - 16 by omega] using spPush
+    (T := T) (low := low) (high := T) (by simpa [getZ, (by decide : Reg.sp ∉ zeroedRegs)] using sp)
+    ⟨by omega, by omega⟩ ⟨by omega, Nat.le_refl _⟩ (by rw [zeros _ (by decide)]; rfl)
+    (by rw [zeros _ (by decide)]; rfl) (writable_of_regions (congrArg Memory.regions runZ.writes.mem_eq)
+      (Backend.SelTarget.writable_sub writable (by omega) (by omega)))
   obtain ⟨moved, runMove, writesMove, spMove⟩ := moveSp_runs (down := true) (low := low)
-    (bytes := roundUp16 rb) (by omega) spPush'
+    (bytes := roundUp16 rb) (by omega) (by simpa [show low + roundUp16 rb = T - 16 by omega] using spPush)
   simp only [ite_true] at spMove
-  -- the root is set to zero, words and then bytes
-  have regionsMoved : moved.mem.regions = start.mem.regions := by
-    have := ((runZ.writes.trans writesPush).trans writesMove).regions
-    exact this
-  have writableMoved : moved.mem.writable stackLow (T - stackLow) = true := by
-    rwa [(Backend.SelTarget.access_of_regions (mem := start.mem) (mem' := moved.mem) regionsMoved
-      _ _).2]
+  have writableMoved := writable_of_regions ((runZ.writes.trans writesPush).trans writesMove).regions writable
   have w8 : Flat.Width.w8.bytes = 8 := rfl
   have w1 : Flat.Width.w1.bytes = 1 := rfl
   obtain ⟨wordsEnd, ws1, wordsRun, wordsBytes⟩ := zeroStores_runs (rsp := BitVec.ofNat 64 low) .w8 0
     (rb / 8) moved spMove (by rw [lowNat, w8]; omega)
     (by rw [lowNat, w8]; exact Backend.SelTarget.writable_sub writableMoved (by omega) (by omega))
-  have spWords : wordsEnd.get .sp = some (BitVec.ofNat 64 low) := by
-    rw [wordsRun.get (show Reg.sp ∉ ([Reg.t4] : List Reg) by decide)]; exact spMove
-  have writableWords : wordsEnd.mem.writable stackLow (T - stackLow) = true := by
-    rwa [(Backend.SelTarget.access_of_regions (mem := moved.mem) (mem' := wordsEnd.mem)
-      wordsRun.writes.regions _ _).2]
+  have spWords : wordsEnd.get .sp = some (BitVec.ofNat 64 low) := by rw [wordsRun.get (by decide)]; exact spMove
   obtain ⟨bytesEnd, ws2, bytesRun, bytesBytes⟩ := zeroStores_runs (rsp := BitVec.ofNat 64 low) .w1
-    (8 * (rb / 8)) (rb % 8) wordsEnd spWords (by rw [lowNat, w1]; omega)
-    (by rw [lowNat, w1]; exact Backend.SelTarget.writable_sub writableWords (by omega) (by omega))
-  have spBytes : bytesEnd.get .sp = some (BitVec.ofNat 64 low) := by
-    rw [bytesRun.get (show Reg.sp ∉ ([Reg.t4] : List Reg) by decide)]; exact spWords
-  -- the whole run
+    (8 * (rb / 8)) (rb % 8) wordsEnd spWords (by rw [lowNat, w1]; omega) (by
+      rw [lowNat, w1]
+      exact writable_of_regions wordsRun.writes.regions
+        (Backend.SelTarget.writable_sub writableMoved (by omega) (by omega)))
   have boundStart : target.SpIn low T start := spIn_of sp (by omega) ⟨by omega, Nat.le_refl _⟩
   have boundMoved : target.SpIn low T moved := spIn_of spMove (by omega) ⟨Nat.le_refl _, by omega⟩
-  have boundWords : target.SpIn low T wordsEnd :=
-    boundMoved.of_sp (by exact wordsRun.straight.sp)
   refine ⟨bytesEnd, _, _, ?_, ((((runZ.writes.trans writesPush).trans writesMove).trans
-    wordsRun.writes).trans bytesRun.writes), spBytes, ?_, ?_⟩
+    wordsRun.writes).trans bytesRun.writes), by rw [bytesRun.get (by decide)]; exact spWords,
+    fun (r : Reg) member => ((((writesPush.trans writesMove).trans wordsRun.writes).trans
+      bytesRun.writes).defRegs r (show (target.regs zeroed r).isSome = true from by
+        change (zeroed.get r).isSome = true
+        rw [zeros r ((by decide : ∀ r ∈ (Reg.s0 :: regConv.calleeSaved), r ∈ zeroedRegs) r member)]; rfl)),
+    readBytes_zero_of fun a lo hi => ?_⟩
   · show target.RunsIn low T (((zeroedRegs.map fun r => Instr.imm .addi r .zero 0) ++ pushRecord ++
       moveSp true (roundUp16 rb)) ++ (zeroStores .w8 0 (rb / 8) ++
         zeroStores .w1 (8 * (rb / 8)) (rb % 8))) start bytesEnd
     exact (((runZ.straight.runsIn boundStart).append runPush).append
       (runMove.widen (Nat.le_refl _) (by omega))).append
-      ((wordsRun.straight.runsIn boundMoved).append (bytesRun.straight.runsIn boundWords))
-  · intro r member
-    have inZeroed : r ∈ zeroedRegs := by
-      have : ∀ r ∈ (Reg.s0 :: regConv.calleeSaved), r ∈ zeroedRegs := by decide
-      exact this r member
-    have defZeroed : (zeroed.get r).isSome := by rw [zeros r inZeroed]; rfl
-    exact ((((writesPush.trans writesMove).trans wordsRun.writes).trans bytesRun.writes).defRegs r
-      defZeroed)
-  · apply List.ext_getElem (by simp [Memory.readBytes])
-    intro i lt _
-    have within : i < rb := by simpa [Memory.readBytes] using lt
-    have split8 := Nat.div_add_mod rb 8
-    simp only [Memory.readBytes, List.getElem_map, List.getElem_range, List.getElem_replicate]
-    rw [bytesBytes, wordsBytes, lowNat, w8, w1]
-    repeat' split
-    all_goals first | rfl | omega
+      ((wordsRun.straight.runsIn boundMoved).append
+        (bytesRun.straight.runsIn (boundMoved.of_sp (by exact wordsRun.straight.sp))))
+  · rw [bytesBytes, wordsBytes, lowNat, w8, w1, Nat.add_zero,
+      show low + 8 * (rb / 8) + 1 * (rb % 8) = low + rb by omega,
+      ite_split _ _ low (low + 8 * (rb / 8)) (low + rb) a (Nat.le_add_right _ _) (by omega)]
+    have hmem : low ≤ a ∧ a < low + rb := ⟨lo, hi⟩
+    simp [hmem]
 
 /-! ## The reactor's code on the machine -/
 
@@ -311,18 +284,15 @@ theorem reactorInstrs_labelIndex (stub : ReactorStub) :
   refine labelIndex_eq (reactorInstrs_tail stub 2) fun j length lt (instr : Instr) is l' => ?_
   have found : (reactorInstrs stub)[j]? = some instr := by rw [← is]; exact List.getElem?_eq_getElem length
   by_cases inPrefix : j < (reactorPrefix stub.rootBytes).length
-  · have get : (reactorInstrs stub)[j]? = (reactorPrefix stub.rootBytes)[j]? := by
-      simp only [reactorInstrs]; exact List.getElem?_append_left inPrefix
-    rw [get] at found
+  · simp only [reactorInstrs, List.getElem?_append_left inPrefix] at found
     exact fun hctl => (reactorPrefix_noLabel _).noLabels _ (List.mem_of_getElem? found) l' hctl
   · have get := reactorInstrs_tail stub (j - (reactorPrefix stub.rootBytes).length)
     rw [show initIndex stub.rootBytes + (j - (reactorPrefix stub.rootBytes).length) = j by
       simp only [initIndex]; omega, found] at get
     simp only [loopIndex, initIndex] at lt
-    have : j - (reactorPrefix stub.rootBytes).length = 0 ∨
-        j - (reactorPrefix stub.rootBytes).length = 1 := by omega
-    rcases this with same | same <;> rw [same] at get <;> simp at get <;> subst get <;>
-      simp [target]
+    rcases (by omega : j - (reactorPrefix stub.rootBytes).length = 0 ∨
+        j - (reactorPrefix stub.rootBytes).length = 1) with same | same <;>
+      rw [same] at get <;> simp at get <;> subst get <;> exact fun h => by cases h
 
 /-! ## The reactor's code placed -/
 
@@ -356,15 +326,11 @@ theorem reactor_aligned (assumptions : run.Assumptions link.target) (code : Reac
 theorem reactor_addr_loop (code : ReactorCode link run) :
     codeAddr code.placement code.asm (loopIndex run.rootBytes) =
       codeAddr code.placement code.asm (loopIndex run.rootBytes + 1) := by
-  have label : (reactorInstrs run.stub)[loopIndex run.rootBytes]? = some (.label 0) :=
-    reactorInstrs_tail run.stub 2
-  have link_assemble : link.assemble = target.assemble := rfl
-  have target_assemble : target.assemble = assemble := rfl
   have assembled : assemble (reactorInstrs run.stub) = .ok code.asm := by
-    simpa only [link_assemble, target_assemble, link_reactorInstrs] using code.assembled
-  have rwAsm : ∀ l, assemble l = (fixedAsm (asmLong l)).assemble l := fun _ => rfl
-  rw [rwAsm] at assembled
-  rw [Backend.FixedAsm.codeAddr_succ assembled label code.placement]
+    simpa only [show link.assemble = target.assemble from rfl,
+      show target.assemble = assemble from rfl, link_reactorInstrs] using code.assembled
+  rw [show ∀ l, assemble l = (fixedAsm (asmLong l)).assemble l from fun _ => rfl] at assembled
+  rw [Backend.FixedAsm.codeAddr_succ assembled (reactorInstrs_tail run.stub 2) code.placement]
   simp [fixedAsm]
 
 end Placed
@@ -386,20 +352,14 @@ theorem get_setA0_of_ne (state : MachState) (value pc : BitVec 64) {r : Reg} (h 
 /-- Putting the root's address in `a0` keeps the reactor's frame. -/
 theorem inFrame_setA0 {code : ReactorCode link run} {state : MachState}
     (frame : code.InFrame state) (value : BitVec 64) (pc : BitVec 64) :
-    code.InFrame { state.setReg .a0 value with pc } := by
-  have notKept : ∀ r ∈ link.keptRegs, r ≠ Reg.a0 := by
-    have : ∀ r ∈ (Reg.s0 :: regConv.calleeSaved), r ≠ Reg.a0 := by decide
-    exact this
-  refine ⟨?_, ?_, fun r member => ?_, ?_, fun _ => rfl, ?_⟩
-  · simpa using frame.running
-  · exact (get_setA0_of_ne state value pc (r := .sp) (by decide)).trans
-      (show state.get .sp = _ from frame.sp)
-  · have := frame.kept r member
-    have same := get_setA0_of_ne state value pc (notKept r member)
-    show (({ state.setReg .a0 value with pc } : MachState).get r).isSome = true
-    rw [same]; exact this
-  · simpa using frame.stack
-  · simpa using frame.code
+    code.InFrame { state.setReg .a0 value with pc } :=
+  ⟨frame.running,
+    by simpa using (get_setA0_of_ne state value pc (by decide)).trans (show state.get .sp = _ from frame.sp),
+    fun (r : Reg) member => by
+      have hne : r ≠ .a0 := (by decide : ∀ r ∈ (Reg.s0 :: regConv.calleeSaved), r ≠ .a0) r member
+      show (({ state.setReg .a0 value with pc } : MachState).get r).isSome = true
+      rw [get_setA0_of_ne state value pc hne]; exact frame.kept r member,
+    frame.stack, fun _ => rfl, frame.code⟩
 
 /-- **The reactor's `addi` and call enter the callee.** From a state in the reactor's frame at the
 `addi` that puts the root's address in `a0`, the `addi` and the call after it, two steps, enter the
@@ -416,46 +376,26 @@ theorem reactor_enter (assumptions : run.Assumptions link.target) (code : Reacto
       (∀ a, run.rootAddr link ≤ a → entry.mem.bytes a = state.mem.bytes a) ∧
       link.SpWithin (run.env link) state 2 (run.rootAddr link) (run.rootAddr link) := by
   have fits := reactor_stackFits assumptions code
-  have placed := reactor_placed code frame.code
-  have sp : state.get .sp = some (BitVec.ofNat 64 (run.rootAddr link)) := frame.sp
   have value : ImmOp.eval .addi (BitVec.ofNat 64 (run.rootAddr link)) 0 =
       BitVec.ofNat 64 (run.rootAddr link) := by simp [ImmOp.eval]
-  have exec : target.exec state (.imm .addi .a0 .sp 0) = some (state.setReg .a0
-      (ImmOp.eval .addi (BitVec.ofNat 64 (run.rootAddr link)) 0)) := by
-    exact Runs.execBasic_imm sp
-  have stepA := plain_step placed frame.running atA getA rfl exec
+  have stepA : target.step (run.env link) state = some _ := plain_step (reactor_placed code frame.code)
+    frame.running atA getA rfl (Runs.execBasic_imm (show state.get .sp = _ from frame.sp))
   let mid : MachState :=
     { state.setReg .a0 (ImmOp.eval .addi (BitVec.ofNat 64 (run.rootAddr link)) 0) with
       pc := codeAddr code.placement code.asm (pc + 1) }
   have frameMid : code.InFrame mid := inFrame_setA0 frame _ _
   obtain ⟨entry, stepped, entered, world, bytes, within⟩ := ReactorCode.call_enters (L := link) laws
     patterns code fits reaches (reactor_aligned assumptions code) (by decide) frameMid rfl
-    getCall ⟨.a0, rfl, by
-      show mid.get .a0 = _
-      rw [get_setA0_self, value]⟩
-  have stepA' : target.step (run.env link) state = some mid := stepA
-  have stepped' : target.step (run.env link) mid = some entry := stepped
+    getCall ⟨.a0, rfl, by show mid.get .a0 = _; rw [get_setA0_self, value]⟩
+  obtain ⟨-, -, below, -, root⟩ := fits
   have ran1 : link.stepN (run.env link) 1 state = some mid := by
-    show (target.step (run.env link) state).bind (fun s => some s) = _
-    rw [stepA']; rfl
-  have rootNat : (BitVec.ofNat 64 (run.rootAddr link)).toNat = run.rootAddr link := by
-    obtain ⟨-, -, below, -, root⟩ := fits
-    simp only [BitVec.toNat_ofNat]; rw [Nat.mod_eq_of_lt (by omega)]
-  have spState : link.SpIn (run.rootAddr link) (run.rootAddr link) state :=
-    ⟨_, frame.sp, by rw [rootNat]; exact Nat.le_refl _, by rw [rootNat]; exact Nat.le_refl _⟩
-  have spMid : link.SpIn (run.rootAddr link) (run.rootAddr link) mid :=
-    ⟨_, frameMid.sp, by rw [rootNat]; exact Nat.le_refl _, by rw [rootNat]; exact Nat.le_refl _⟩
-  refine ⟨entry, ?_, entered, world, bytes, ?_⟩
-  · show (target.step (run.env link) state).bind (link.stepN (run.env link) 1) = _
-    rw [stepA']
-    show (target.step (run.env link) mid).bind (fun s => some s) = _
-    rw [stepped']; rfl
-  · refine Backend.SelTarget.SpWithin.append (first := 1) (second := 1) (middle := mid)
-      (fun k reached hk ran => ?_) ran1 within
-    rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hk with rfl | rfl
-    · simp only [Backend.SelTarget.stepN] at ran
-      exact (Option.some.inj ran) ▸ spState
-    · exact (Option.some.inj (ran1.symm.trans ran)) ▸ spMid
+    show (target.step (run.env link) state).bind some = _; rw [stepA]; rfl
+  refine ⟨entry, ?_, entered, world, bytes,
+    Backend.SelTarget.SpWithin.append (Backend.SelTarget.SpWithin.one
+      (spIn_of frame.sp (by omega) ⟨Nat.le_refl _, Nat.le_refl _⟩) stepA
+      (spIn_of frameMid.sp (by omega) ⟨Nat.le_refl _, Nat.le_refl _⟩)) ran1 within⟩
+  show (target.step (run.env link) state).bind (link.stepN (run.env link) 1) = _
+  rw [stepA]; show (target.step (run.env link) mid).bind some = _; rw [stepped]; rfl
 
 end Calls
 
@@ -474,45 +414,31 @@ theorem reactor_prologue (assumptions : run.Assumptions link.target) (code : Rea
       state.mem.readBytes (run.rootAddr link) run.rootBytes = List.replicate run.rootBytes 0 ∧
       link.SpWithin (run.env link) (link.start run.loaded) steps (run.rootAddr link)
         run.config.stackTop := by
-  obtain ⟨aligned, sized, ⟨low, below⟩, pointer, writable⟩ :=
-    load_stack (L := link) assumptions.loads
-  have fits : reactorStack run.rootBytes + code.init.need ≤ run.config.stackSize :=
-    code.initCode.fits
+  obtain ⟨-, sized, ⟨low, below⟩, pointer, writable⟩ := load_stack (L := link) assumptions.loads
+  have fits : reactorStack run.rootBytes + code.init.need ≤ run.config.stackSize := code.initCode.fits
   let start : MachState := startState run.loaded
-  have sp : start.get .sp = some (BitVec.ofNat 64 run.config.stackTop) := by
-    simp [start, MachState.get, startState, pointer]
   have writableStart : start.mem.writable (run.config.stackTop - run.config.stackSize)
       (run.config.stackTop - (run.config.stackTop - run.config.stackSize)) = true := by
     show run.loaded.memory.writable _ _ = true
-    rw [show run.config.stackTop - (run.config.stackTop - run.config.stackSize) =
-      run.config.stackSize by omega]
-    exact writable
+    rwa [show run.config.stackTop - (run.config.stackTop - run.config.stackSize) = run.config.stackSize by omega]
   obtain ⟨final, regs, words, runPrefix, writes, spFinal, kept, root⟩ :=
     prologue_state (start := start) (T := run.config.stackTop)
-      (stackLow := run.config.stackTop - run.config.stackSize) (rb := run.rootBytes) sp
-      (by omega) below writableStart
-  have placed := reactor_placed code (mem := start.mem) code.codeIn
+      (stackLow := run.config.stackTop - run.config.stackSize) (rb := run.rootBytes)
+      (by simp [start, MachState.get, startState, pointer]) (by omega) below writableStart
   obtain ⟨steps, fewer, ran, within⟩ := Backend.SelTarget.RunsIn.machine_le laws oneStep
     (env := run.env link) (placement := code.placement) (instrs := reactorInstrs run.stub)
-    (asm := code.asm) runPrefix (start := 0) (reactorInstrs_pieceAt run.stub) placed rfl
+    (asm := code.asm) runPrefix (start := 0) (reactorInstrs_pieceAt run.stub)
+    (reactor_placed code (mem := start.mem) code.codeIn) rfl
   have atStart : target.withPc start (codeAddr code.placement code.asm 0) = start := by
     rw [code.start]; exact laws.withPc_pc start
   rw [atStart] at ran within
   rw [Nat.zero_add] at ran
   refine ⟨steps, target.withPc final (codeAddr code.placement code.asm (reactorPrefix run.rootBytes).length),
-    fewer, ran, ?_, laws.pc_withPc final _, ?_, ?_, within⟩
-  · refine ⟨?_, ?_, fun r member => ?_, ?_, fun _ => rfl, ?_⟩
-    · exact writes.exitStatus
-    · exact spFinal
-    · exact kept r member
-    · have regions : final.mem.regions = start.mem.regions := writes.regions
-      show final.mem.writable run.stackLow (run.config.stackTop - run.stackLow) = true
-      rw [(Backend.SelTarget.access_of_regions (mem := start.mem) (mem' := final.mem) regions
-        _ _).2]
-      exact writableStart
-    · exact code.codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN laws _ ran)
-  · exact writes.world
-  · exact root
+    fewer, ran, ⟨writes.exitStatus, spFinal, kept,
+      (by show final.mem.writable run.stackLow (run.config.stackTop - run.stackLow) = true
+          exact writable_of_regions writes.regions writableStart),
+      fun _ => rfl, code.codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN laws _ ran)⟩,
+    laws.pc_withPc final _, writes.world, root, within⟩
 
 end Prologue
 
@@ -533,56 +459,33 @@ def reactorRun : ReactorRun link where
     have fits := reactor_stackFits assumptions code
     obtain ⟨steps, state, fewer, ran, frame, pc, world, root, within⟩ :=
       reactor_prologue assumptions code
-    have getA : (reactorInstrs run.stub)[initIndex run.rootBytes]? = some (.imm .addi .a0 .sp 0) :=
-      reactorInstrs_tail run.stub 0
-    have getCall : (reactorInstrs run.stub)[initIndex run.rootBytes + 1]? =
-        some (.call code.init.sym) := by
-      rw [code.initSym]; exact reactorInstrs_tail run.stub 1
-    obtain ⟨entry, ran', entered, world', bytes', within'⟩ :=
-      reactor_enter assumptions code reaches frame pc getA getCall
-    refine ⟨steps + 2, entry, by omega, ?_, ?_, entered, world'.trans world, ?_, ?_⟩
-    · show steps + 2 ≤ (reactorPrefix run.rootBytes).length + 2
-      omega
+    obtain ⟨entry, ran', entered, world', bytes', within'⟩ := reactor_enter assumptions code reaches
+      frame pc (reactorInstrs_tail run.stub 0) (by rw [code.initSym]; exact reactorInstrs_tail run.stub 1)
+    refine ⟨steps + 2, entry, by omega, by show steps + 2 ≤ (reactorPrefix run.rootBytes).length + 2; omega,
+      ?_, entered, world'.trans world,
+      (Memory.readBytes_congr (mem := state.mem) fun i _ => bytes' _ (Nat.le_add_right _ _)).trans root,
+      ?_⟩
     · rw [Backend.SelTarget.stepN_add, ran]; exact ran'
-    · exact (Memory.readBytes_congr (mem := state.mem) fun i _ => bytes' _ (Nat.le_add_right _ _)).trans
-        root
-    · have root := fits.root
+    · have := fits.root
       exact Backend.SelTarget.SpWithin.append (within.widen (Nat.le_refl _) (Nat.le_refl _)) ran
         (within'.widen (Nat.le_refl _) (by omega))
-  stepEnters {run} assumptions code reaches := by
-    intro state frame atLoop
-    have getA : (reactorInstrs run.stub)[loopIndex run.rootBytes + 1]? =
-        some (.imm .addi .a0 .sp 0) := reactorInstrs_tail run.stub 3
-    have getCall : (reactorInstrs run.stub)[loopIndex run.rootBytes + 1 + 1]? =
-        some (.call code.step.sym) := by
-      rw [code.stepSym]; exact reactorInstrs_tail run.stub 4
+  stepEnters {run} assumptions code reaches state frame atLoop := by
     obtain ⟨entry, ran, entered, world, bytes, within⟩ := reactor_enter assumptions code reaches
-      frame (atLoop.trans (reactor_addr_loop code)) getA getCall
+      frame (atLoop.trans (reactor_addr_loop code)) (reactorInstrs_tail run.stub 3)
+      (by rw [code.stepSym]; exact reactorInstrs_tail run.stub 4)
     exact ⟨2, entry, by omega, by show 2 + 1 ≤ 3; omega, ran, entered, world, bytes, within⟩
-  stepReturns {run} assumptions code := by
-    intro state frame atRet
-    have fits := reactor_stackFits assumptions code
-    have getJump : (reactorInstrs run.stub)[loopIndex run.rootBytes + 3]? = some (.j 0) :=
-      reactorInstrs_tail run.stub 5
-    have placed := reactor_placed code frame.code
-    have stepped := j_step placed frame.running atRet getJump (reactorInstrs_labelIndex run.stub)
-    have rootNat : (BitVec.ofNat 64 (run.rootAddr link)).toNat = run.rootAddr link := by
-      obtain ⟨-, -, below, -, root⟩ := fits
-      simp only [BitVec.toNat_ofNat]; rw [Nat.mod_eq_of_lt (by omega)]
-    have spAt : link.SpIn (run.rootAddr link) (run.rootAddr link) state :=
-      ⟨_, frame.sp, by rw [rootNat]; exact Nat.le_refl _, by rw [rootNat]; exact Nat.le_refl _⟩
+  stepReturns {run} assumptions code state frame atRet := by
+    obtain ⟨-, -, below, -, root⟩ := reactor_stackFits assumptions code
+    have stepped := j_step (reactor_placed code frame.code) frame.running atRet
+      (reactorInstrs_tail run.stub 5) (reactorInstrs_labelIndex run.stub)
+    have spAt := spIn_of frame.sp (by omega) ⟨Nat.le_refl _, Nat.le_refl _⟩
     let next : MachState := { state with pc := codeAddr code.placement code.asm (loopIndex run.rootBytes) }
     have step' : target.step (run.env link) state = some next := stepped
     have ran : link.stepN (run.env link) 1 state = some next := by
-      show (target.step (run.env link) state).bind (fun s => some s) = _
-      rw [step']; rfl
-    refine ⟨1, next, Nat.le_refl _, ran, ⟨frame.running, frame.sp, frame.kept, frame.stack,
-      frame.defined, frame.code⟩, rfl, rfl, rfl, ?_⟩
-    intro k reached hk hrun
-    rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hk with rfl | rfl
-    · simp only [Backend.SelTarget.stepN] at hrun
-      exact (Option.some.inj hrun) ▸ spAt
-    · exact (Option.some.inj (ran.symm.trans hrun)) ▸ (show link.SpIn _ _ next from spAt)
+      show (target.step (run.env link) state).bind some = _; rw [step']; rfl
+    exact ⟨1, next, Nat.le_refl _, ran, ⟨frame.running, frame.sp, frame.kept, frame.stack,
+      frame.defined, frame.code⟩, rfl, rfl, rfl,
+      Backend.SelTarget.SpWithin.one spAt stepped spAt⟩
 
 end Millipede.RV64
 
