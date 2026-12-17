@@ -50,7 +50,8 @@ public instance (l : List (Keyed T)) : Decidable (Sorted l) :=
 
 /-- The number of entries whose key is at most `k`, which in a sorted list is the position just
 after the last of them. -/
-@[expose] public def rank (l : List (Keyed T)) (k : Nat) : Nat := l.countP (fun e => e.key.toNat ≤ k)
+@[expose] public def rank (l : List (Keyed T)) (k : Nat) : Nat :=
+  l.countP (fun e => e.key.toNat ≤ k)
 
 /-- In a sorted list an entry's key is at most the key of every later entry. -/
 theorem Sorted.key_le {l : List (Keyed T)} (hs : Sorted l) {i j : Nat} {a b : Keyed T}
@@ -62,8 +63,14 @@ theorem Sorted.key_le {l : List (Keyed T)} (hs : Sorted l) {i j : Nat} {a b : Ke
     simpa [UInt64.le_iff_toNat_le] using this
   · simp_all
 
+/-- In a non-empty sorted list the first entry's key is at most every later entry's key. -/
+@[grind →] public theorem Sorted.head_le {a : Keyed T} {l : List (Keyed T)}
+    (hs : Sorted (a :: l)) {e : Keyed T} (he : e ∈ l) : a.key ≤ e.key :=
+  (List.pairwise_cons.mp hs).1 e he
+
 /-- The rank is at most the length of the list. -/
-public theorem rank_le (l : List (Keyed T)) (k : Nat) : rank l k ≤ l.length := List.countP_le_length
+public theorem rank_le (l : List (Keyed T)) (k : Nat) : rank l k ≤ l.length :=
+  List.countP_le_length
 
 grind_pattern rank_le => rank l k
 
@@ -71,6 +78,16 @@ grind_pattern rank_le => rank l k
 @[grind =] public theorem mem_insertIdx_rank {l : List (Keyed T)} {k : Nat} {e x : Keyed T} :
     x ∈ l.insertIdx (rank l k) e ↔ x = e ∨ x ∈ l :=
   List.mem_insertIdx (rank_le l k)
+
+/-- Inserting an entry at its rank increases the length by one. -/
+@[simp, grind =] public theorem length_insertIdx_rank {l : List (Keyed T)} (k : Nat)
+    (e : Keyed T) : (l.insertIdx (rank l k) e).length = l.length + 1 := by
+  simp [List.length_insertIdx, rank_le]
+
+/-- Inserting an entry at its rank preserves all existing entries with their multiplicities. -/
+public theorem perm_insertIdx_rank {l : List (Keyed T)} (k : Nat) (e : Keyed T) :
+    (l.insertIdx (rank l k) e).Perm (e :: l) :=
+  List.perm_insertIdx e l (rank_le l k)
 
 /-- The empty list is sorted. -/
 @[simp, grind .] public theorem sorted_nil : Sorted ([] : List (Keyed T)) := List.Pairwise.nil
@@ -106,7 +123,7 @@ theorem rank_cons_of_lt {a : Keyed T} {l : List (Keyed T)} (hs : Sorted (a :: l)
   · have := hs.1 e he; simp [UInt64.le_iff_toNat_le] at this ⊢; omega
 
 /-- Every entry before the rank of `k` in a sorted list has a key at most `k`. -/
-theorem take_rank {l : List (Keyed T)} (hs : Sorted l) (k : Nat) :
+public theorem take_rank {l : List (Keyed T)} (hs : Sorted l) (k : Nat) :
     ∀ e ∈ l.take (rank l k), e.key.toNat ≤ k := by
   induction l with
   | nil => simp
@@ -119,7 +136,7 @@ theorem take_rank {l : List (Keyed T)} (hs : Sorted l) (k : Nat) :
     · simp [rank_cons_of_lt hs ha]
 
 /-- Every entry from the rank of `k` on in a sorted list has a key above `k`. -/
-theorem drop_rank {l : List (Keyed T)} (hs : Sorted l) (k : Nat) :
+public theorem drop_rank {l : List (Keyed T)} (hs : Sorted l) (k : Nat) :
     ∀ e ∈ l.drop (rank l k), k < e.key.toNat := by
   induction l with
   | nil => simp
@@ -279,7 +296,8 @@ variable {n : Nat}
 @[expose] public def toList (s : SortedVec T n) : List (Keyed T) := s.items.toList
 
 /-- A sorted vector holds at most `n` entries. -/
-public theorem length_toList_le (s : SortedVec T n) : s.toList.length ≤ n := Vec.length_toList_le _
+public theorem length_toList_le (s : SortedVec T n) : s.toList.length ≤ n :=
+  Vec.length_toList_le _
 
 /-- The entries of a sorted vector are sorted. -/
 public theorem sorted_toList (s : SortedVec T n) : Keyed.Sorted s.toList := s.sorted
@@ -295,7 +313,8 @@ attribute [local grind =] toList_eq
 
 /-! The operations. -/
 
-public mp def len (s : &(SortedVec T n)) ensures result = s.toList.length : usize := Vec.len (&s.items)
+public mp def len (s : &(SortedVec T n)) ensures result = s.toList.length : usize :=
+  Vec.len (&s.items)
 
 public mp def get (s : &(SortedVec T n)) (i : usize) requires i < s.toList.length
     ensures s.toList[i]? = some result : Keyed T := Vec.get (&s.items) i
@@ -305,7 +324,9 @@ mp def upperBound (s : &(SortedVec T n)) (k : UInt64)
     ensures result = Keyed.rank s.toList k : usize := do
   let mut lo : usize := 0
   let mut hi : usize := Vec.len (&s.items)
-  for _ in 0...<32 do
+  -- each round keeps what `Keyed.Bisect` says of the range left
+  for _ in 0...<32 invariant pref _ =>
+      Keyed.Bisect s.toList k.toNat lo' hi' pref.length do
     if lo < hi then
       let mid := lo + (hi - lo) / 2
       let e := Vec.get (&s.items) mid
@@ -316,27 +337,28 @@ mp def upperBound (s : &(SortedVec T n)) (k : UInt64)
   lo
 
 mp prove upperBound by
-  intro T n s k
-  have hs := s.sorted_toList
-  have hl : s.toList.length < 2 ^ 32 := by
-    have := s.length_toList_le; have := s.items.fits.2; simp [sizeMax] at *; omega
-  -- each round keeps what `Keyed.Bisect` says of the range left
-  vcgen [upperBound, upperBound.Pre, upperBound.Post] invariants
-    · fun pref _ (st : Option Empty × usize × usize) =>
-        Keyed.Bisect s.toList k.toNat st.2.1 st.2.2 pref.length
-  all_goals try have := Range.split_eq ‹_ = _ ++ _ :: _›
+  mp_vcgen
+  all_goals have hs := s.sorted_toList
+  all_goals
+    have hl : s.toList.length < 2 ^ 32 := by
+      have := s.length_toList_le
+      have := s.items.fits.2
+      simp only [sizeMax] at *
+      omega
+  all_goals try have := Range.split_eq hsplit
   all_goals try simp only [Range.toList, List.length_map, List.length_range', List.length_append,
     List.length_singleton, Scalar.toNat_usize, Vec.len.Post, Vec.get.Pre,
     Vec.get.Post, upperBound.Post, decide_eq_true_eq, UInt64.le_iff_toNat_le, ← toList_eq] at *
-  case vc1 => trivial
-  case vc2 => subst_vars; exact Keyed.bisect_init _ _
-  case vc3 => exact (Keyed.bisect_rank ‹_› hl).symm
-  case vc5 => exact Keyed.bisect_lo hs ‹_› ‹_› ‹_› ‹_›
-  case vc7 => exact Keyed.bisect_hi hs ‹_› ‹_› ‹_› (by omega)
-  case vc11 => exact Keyed.bisect_done ‹_› ‹_›
+  case pre.Millipede.Lib.Vec.len => trivial
+  case loop_entry => subst h_len; exact Keyed.bisect_init _ _
+  case loop_exit => exact (Keyed.bisect_rank hinv hl).symm
+  case loop_step.then.then => exact Keyed.bisect_lo hs hinv ‹_› ‹_› ‹_›
+  case loop_step.then.else => exact Keyed.bisect_hi hs hinv ‹_› ‹_› (by omega)
+  case loop_step.else => exact Keyed.bisect_done hinv ‹_›
   -- the middle is a position of the list, so its successor is a size
-  all_goals try have := Keyed.bisect_mid ‹_› ‹_›
-  all_goals (try simp only [sizeMax, Scalar.bound_usize] at *); omega
+  all_goals try have := Keyed.bisect_mid hinv ‹_›
+  all_goals try simp only [sizeMax, Scalar.bound_usize] at *
+  all_goals omega
 
 -- the first entry with the key `k`, found by binary search for the rank of `k - 1`
 set_option mp.autoProve false in
@@ -354,9 +376,8 @@ public mp def find (s : &(SortedVec T n)) (k : UInt64)
   return err ()
 
 mp prove find by
-  intro T n s k
-  have hs := s.sorted_toList
-  vcgen [find, find.Pre, find.Post]
+  mp_vcgen
+  all_goals have hs := s.sorted_toList
   all_goals simp only [upperBound.Post, Vec.len.Post, Vec.get.Pre, Vec.get.Post, find.Post,
     ← toList_eq, decide_eq_true_eq, beq_iff_eq, Scalar.toNat_u64, UInt64.lt_iff_toNat_lt,
     UInt64.toNat_ofNat, Nat.zero_mod] at *
@@ -372,7 +393,11 @@ mp prove find by
   all_goals first
     | trivial
     | omega
-    | exact ⟨by omega, by have := s.length_toList_le; have := s.items.fits.2; unfold sizeMax at *; omega⟩
+    | exact ⟨by omega, by
+        have := s.length_toList_le
+        have := s.items.fits.2
+        unfold sizeMax at *
+        omega⟩
     | refine ⟨fun i hi => ?_, fun h => nomatch h⟩
       cases hi
       refine ⟨?_, hb.1⟩
@@ -393,7 +418,7 @@ public mp def insert (s : &mut (SortedVec T n)) (e : &(Keyed T)) requires s.toLi
   let i := upperBound (&s) e.key
   Vec.insertAt (&mut s.items) i (&e)
 
-mp def remove (s : &mut (SortedVec T n)) (i : usize) requires i < s.toList.length
+public mp def remove (s : &mut (SortedVec T n)) (i : usize) requires i < s.toList.length
     ensures s.toList[i]? = some result ∧ s'.toList = s.toList.eraseIdx i : Keyed T :=
   Vec.removeAt (&mut s.items) i
 
