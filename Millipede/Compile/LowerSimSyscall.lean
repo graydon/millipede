@@ -167,11 +167,9 @@ theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : 
   | index, [], classes, vals, passed, ws, ps, pre, h => by
     obtain ⟨classesOk, holds, -, -, extern⟩ := h
     obtain rfl : classes = [] := by simpa [paramClasses] using classesOk.symm
-    cases vals with | cons _ _ => cases holds | nil =>
-    cases passed with | cons _ _ => cases extern | nil =>
+    cases vals with | cons _ _ => cases holds | nil => cases passed with | cons _ _ => cases extern | nil =>
     obtain rfl : ws = [] := holds; obtain rfl : ps = [] := (Option.some.inj extern).symm
-    refine ⟨fun _ _ => rfl, rfl, rfl, by simp [sliceSlots], fun out written mem' h _ _ => ?_⟩
-    simp only [externFinals, Option.some.injEq] at h; subst h; rfl
+    exact ⟨fun _ _ => rfl, rfl, rfl, by simp [sliceSlots], fun _ _ _ h _ _ => by cases h; rfl⟩
   | index, ty :: tys, classes, vals, passed, ws, ps, pre, h => by
     obtain ⟨classesOk, holds, view, form, extern⟩ := h
     simp only [paramClasses, except_bind_ok, pure, Except.pure, Except.ok.injEq] at classesOk
@@ -210,32 +208,22 @@ theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : 
       have pl : (pre ++ [w]).length = pre.length + 1 := by simp
       have pa : (pre ++ [w]) ++ ws = pre ++ w :: ws := by simp
       refine ⟨fun dropped same => ?_,
-        by simpa only [slots, ParamClass.wordCount, List.flatMap_cons, List.nil_append,
-          Bool.false_eq_true, ↓reduceIte, pl, pa] using ih.bytesIn,
-        by simpa only [argsView, paramView, enc', slots, ParamClass.wordCount, List.take_succ_cons,
-          List.take_zero, List.drop_succ_cons, List.drop_zero, Option.toList_none, List.nil_append,
-          pl, pa] using ih.spans,
+        by simpa only [slots, ParamClass.wordCount, List.flatMap_cons, List.nil_append, Bool.false_eq_true, ↓reduceIte, pl, pa] using ih.bytesIn,
+        by simpa only [argsView, paramView, enc', slots, ParamClass.wordCount, List.take_succ_cons, List.take_zero, List.drop_succ_cons, List.drop_zero, Option.toList_none, List.nil_append, pl, pa] using ih.spans,
         by simpa only [slots, ParamClass.wordCount, pl, pa] using ih.access,
-        fun out written mem' h => by
-          simp only [externFinals] at h
-          simpa only [ParamClass.wordCount, finalsRepresent, slots, pl, pa] using ih.finals out written mem' h⟩
+        fun out written mem' h => by simp only [externFinals] at h; simpa only [ParamClass.wordCount, finalsRepresent, slots, pl, pa] using ih.finals out written mem' h⟩
       rw [slots] at same
       have out : pre.length ∉ dropped := fun h => by
-        obtain ⟨_, mem, eq⟩ := List.mem_map.1 ((same _ (Nat.le_refl _)).1 h); have := sliceSlots_ge mem; omega
+        obtain ⟨_, mem, _⟩ := List.mem_map.1 ((same _ (Nat.le_refl _)).1 h); have := sliceSlots_ge mem; omega
       have rest := ih.events dropped fun x le => by simpa using same x (by simp at le ⊢; omega)
-      simp only [List.length_append, List.length_singleton, keepWords, out, ↓reduceIte, words,
-        List.flatMap_cons, List.singleton_append] at rest ⊢; rw [rest]
+      simp only [pl, keepWords, out, ↓reduceIte, words, List.flatMap_cons, List.singleton_append] at rest ⊢; rw [rest]
     · rename_i ex
       simp only [ParamClass.ofTy, Ty.holdsRef, Bool.false_eq_true, ↓reduceIte,
         Except.ok.injEq] at clsOk
       subst clsOk
       obtain ⟨addr, len, ws, rfl⟩ : ∃ addr len ws', ws = addr :: len :: ws' := by
-        rcases ws with _ | ⟨a, _ | ⟨b, rest⟩⟩
-        · cases v <;> simp only [ArgHolds, ParamClass.wordCount, List.take_nil,
-            reduceCtorEq, and_false, exists_false] at holdsHere
-        · cases v <;> simp only [ArgHolds, ParamClass.wordCount, List.take_succ_cons, List.take_nil,
-            List.cons.injEq, reduceCtorEq, and_false, exists_false] at holdsHere
-        · exact ⟨a, b, rest, rfl⟩
+        rcases ws with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> try exact ⟨a, b, rest, rfl⟩
+        all_goals cases v <;> simp only [ArgHolds, ParamClass.wordCount, List.take_nil, List.take_succ_cons, List.cons.injEq, reduceCtorEq, and_false, exists_false] at holdsHere
       simp only [ParamClass.wordCount, List.take_succ_cons, List.take_zero, List.drop_succ_cons,
         List.drop_zero] at view ih
       obtain ⟨elems, rfl⟩ : ∃ elems, p = .agg elems := by
@@ -271,44 +259,34 @@ theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : 
         simp only [preLen, keepWords, inD, ↓reduceIte, outD, List.flatMap_cons,
           List.singleton_append] at rest ⊢; rw [rest]
       · have hb := ih.bytesIn; simp only [preLen, preApp] at hb
-        cases ex <;> simp only [slots, List.filter_cons, Bool.not_false, Bool.not_true,
-          Bool.false_eq_true, ↓reduceIte, List.flatMap_cons, List.getD_eq_getElem?_getD,
-          at₀, at₁, read, List.nil_append]
+        cases ex <;> simp only [slots, List.filter_cons, Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+          List.flatMap_cons, List.getD_eq_getElem?_getD, at₀, at₁, read, List.nil_append]
         · exact congrArg (bytes ++ ·) hb
         · exact hb
       · have hs := ih.spans; simp only [preLen, preApp, List.getD_eq_getElem?_getD] at hs
-        simp only [argsView, paramView, enc, blen, Option.toList_some, List.take_succ_cons,
-          List.take_zero, List.drop_succ_cons, List.drop_zero, List.singleton_append, slots,
-          List.map_cons, List.getD_eq_getElem?_getD, ParamClass.wordCount, hs, at₀, at₁]
-      · rw [slots] at mem
-        rcases List.mem_cons.1 mem with rfl | mem
-        · cases ex <;> simpa only [List.getD_eq_getElem?_getD, at₀, at₁, Bool.false_eq_true,
-            ↓reduceIte, ite_true] using access
+        simp only [argsView, paramView, enc, blen, Option.toList_some, List.take_succ_cons, List.take_zero,
+          List.drop_succ_cons, List.drop_zero, List.singleton_append, slots, List.map_cons,
+          List.getD_eq_getElem?_getD, ParamClass.wordCount, hs, at₀, at₁]
+      · rcases List.mem_cons.1 (slots ▸ mem) with rfl | mem
+        · cases ex <;> simpa only [List.getD_eq_getElem?_getD, at₀, at₁, Bool.false_eq_true, ↓reduceIte, ite_true] using access
         · have ha := ih.access s; simp only [preLen, preApp] at ha; exact ha mem
       · rw [slots] at one hold ⊢; simp only [externFinals] at h
         cases ex
-        · simp only [finalsRepresent, List.map_cons, Bool.false_eq_true, ↓reduceIte]
-          simp only [List.filter_cons, Bool.false_eq_true, ↓reduceIte] at one
+        · simp only [finalsRepresent, List.map_cons, List.filter_cons, Bool.false_eq_true, ↓reduceIte] at one ⊢
           have ihF := ih.finals out written mem' h; simp only [preLen, preApp] at ihF
           exact ihF one fun s mem ex => hold s (List.mem_cons_of_mem _ mem) ex
         · dsimp only at h; split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
-          rename_i final later' finalOk laterOk'; subst h
-          have encF := ofBytes_encode finalOk
+          rename_i final later' finalOk laterOk'; subst h; have encF := ofBytes_encode finalOk
           obtain ⟨fe, rfl, feLen⟩ : ∃ fe, final = .agg fe ∧ fe.length = elems.length := by
             cases final <;> simp only [Ty.encode, reduceCtorEq] at encF
             split at encF <;> first | exact ⟨_, rfl, ‹_›⟩ | cases encF
-          have mine := hold _ (.head _) rfl
-          simp only [List.getD_eq_getElem?_getD, at₀, at₁, read, blen] at mine
+          have mine := hold _ (.head _) rfl; simp only [List.getD_eq_getElem?_getD, at₀, at₁, read, blen] at mine
           have empty : (sliceSlots (pre.length + 2) tys classes).filter (·.2) = [] :=
             List.length_eq_zero_iff.1 (by simp only [List.filter_cons, ↓reduceIte, List.length_cons] at one; omega)
-          simp only [finalsRepresent, List.map_cons, List.getD_eq_getElem?_getD, at₀, at₁, encF,
-            feLen, ↓reduceIte, Bool.and_eq_true, beq_iff_eq]
-          refine ⟨by rw [List.length_append, List.length_take, List.length_drop, blen,
-            show min elems.length out.length + (elems.length - min elems.length out.length) =
-              elems.length by omega, mine, List.length_take], ?_⟩
+          simp only [finalsRepresent, List.map_cons, List.getD_eq_getElem?_getD, at₀, at₁, encF, feLen, ↓reduceIte, Bool.and_eq_true, beq_iff_eq]
+          refine ⟨by rw [List.length_append, List.length_take, List.length_drop, blen, show min elems.length out.length + (elems.length - min elems.length out.length) = elems.length by omega, mine, List.length_take], ?_⟩
           have ihF := ih.finals _ _ mem' laterOk'; simp only [preLen, preApp] at ihF
-          exact ihF (by simp [empty]) fun s mem ex =>
-            absurd mem fun hm => by simp [List.filter_eq_nil_iff.1 empty s hm] at ex
+          exact ihF (by simp [empty]) fun s mem ex => absurd mem fun hm => by simp [List.filter_eq_nil_iff.1 empty s hm] at ex
     · cases tyForm
 
 /-! ## The system call -/
@@ -407,78 +385,45 @@ theorem syscall_perform {width : Width} {run : Run width} {number : Nat} {sig : 
   have ⟨wordsEq, hiddenNone⟩ : paramWords ⟨params, res⟩ ws = ws ∧
       hiddenSpan ⟨params, res⟩ ws = none := by
     rcases resultCls with ⟨rfl, -⟩ | ⟨_, -, rfl, -⟩ <;> simp [paramWords, hiddenSpan]
-  have spansEq : (callView width sig ⟨params, res⟩ passed ws mem).spans =
-      (argsView width mem params sig.params passed ws).spans := by
+  have spansEq : (callView width sig ⟨params, res⟩ passed ws mem).spans = (argsView width mem params sig.params passed ws).spans := by
     simp [callView, wordsEq, hiddenNone]
-  simp only [callView, wordsEq, hiddenNone, Option.toList_none, List.append_nil, Bool.and_eq_true,
-    beq_iff_eq] at view
+  simp only [callView, wordsEq, hiddenNone, Option.toList_none, List.append_nil, Bool.and_eq_true, beq_iff_eq] at view
   obtain ⟨⟨⟨lenOk, argsRep⟩, -⟩, -⟩ := view
   have agree := params_agree bits (pre := []) ⟨paramsOk, holds, argsRep, form.1, hps⟩
   obtain ⟨inputsEq, outputEq, noMore⟩ := agrees lenOk
   generalize hS : sliceSlots 0 sig.params params = S at inputsEq outputEq
-  have spans := agree.spans; have access := agree.access
-  simp only [List.nil_append, List.length_nil, hS] at spans access
-  have outputAt : ∀ s ∈ S, s.2 = true → ∃ buf, (run.flat.syscalls.buffers number ws).output =
-      some buf ∧ s.1 = buf.addrArg ∧ ws.getD (s.1 + 1) 0 = buf.len := fun s h ex => by
-    have m := List.mem_map_of_mem (f := fun s => (s.1, ws.getD (s.1 + 1) 0)) (List.mem_filter.2 ⟨h, ex⟩)
-    rw [← outputEq] at m
-    cases ho : (run.flat.syscalls.buffers number ws).output with
-    | none => simp [ho] at m | some buf => simp [ho] at m; exact ⟨buf, rfl, m.1, m.2⟩
-  have one : (S.filter (·.2)).length ≤ 1 := by
-    rw [← List.length_map (f := fun s => (s.1, ws.getD (s.1 + 1) 0)), ← outputEq]
-    cases (run.flat.syscalls.buffers number ws).output <;> simp
-  have argNats : (ws.map (BitVec.ofNat width.bits)).map BitVec.toNat = ws :=
-    List.ext_getElem (by simp) fun _ _ _ => by simp [Nat.mod_eq_of_lt (bounded _ (List.getElem_mem _))]
-  have numNat : (BitVec.ofNat width.bits number).toNat = number := by simp [Nat.mod_eq_of_lt fits]
+  have spans := agree.spans; have access := agree.access; simp only [List.nil_append, List.length_nil, hS] at spans access
   have addrs : ∀ x, x ∈ (run.flat.syscalls.buffers number ws).addrArgs ↔ x ∈ S.map Prod.fst := fun x => by
     have e₁ := congrArg (List.map Prod.fst) inputsEq; have e₂ := congrArg (List.map Prod.fst) outputEq
     simp only [List.map_map, Function.comp_def] at e₁ e₂
-    simp only [SyscallBuffers.addrArgs, SyscallBuffers.writes, noMore, List.append_nil,
-      List.mem_append, e₁, e₂, List.mem_map, List.mem_filter]
+    simp only [SyscallBuffers.addrArgs, SyscallBuffers.writes, noMore, List.append_nil, List.mem_append, e₁, e₂, List.mem_map, List.mem_filter]
     exact ⟨by rintro (⟨a, ⟨ha, -⟩, rfl⟩ | ⟨a, ⟨ha, -⟩, rfl⟩) <;> exact ⟨a, ha, rfl⟩,
       fun ⟨a, ha, h⟩ => if h2 : a.2 then .inr ⟨a, ⟨ha, h2⟩, h⟩ else .inl ⟨a, ⟨ha, by simp [h2]⟩, h⟩⟩
   have accessible : (run.flat.syscalls.buffers number ws).accessible ws mem = true := by
-    simp only [SyscallBuffers.accessible, SyscallBuffers.writes, noMore, List.append_nil,
-      Bool.and_eq_true, List.all_eq_true]
+    simp only [SyscallBuffers.accessible, SyscallBuffers.writes, noMore, List.append_nil, Bool.and_eq_true, List.all_eq_true]
     refine ⟨fun buf h => ?_, fun buf h => ?_⟩
     · obtain ⟨s, hs, ex, ha, hl⟩ := buffer_at inputsEq h
       simpa only [Buffer.addr, (by simpa using ex : s.2 = false), ← ha, ← hl, Bool.false_eq_true, ↓reduceIte] using access s hs
     · obtain ⟨s, hs, ex, ha, hl⟩ := buffer_at outputEq (by simpa [SyscallBuffers.writes, noMore] using h)
       simpa only [Buffer.addr, ex, ← ha, ← hl, ite_true] using access s hs
-  have bytesIn : (run.flat.syscalls.buffers number ws).inputs.flatMap
-      (fun buf => mem.readBytes (buf.addr ws) buf.len) =
-        ps.flatMap fun p => if p.exclusive then [] else p.bytes := by
-    have shared := agree.bytesIn; simp only [List.nil_append, List.length_nil, hS] at shared
-    rw [← shared]; simpa only [List.flatMap_map, Buffer.addr] using
-      congrArg (List.flatMap fun p => mem.readBytes (ws.getD p.1 0) p.2) inputsEq
-  have events : keepWords (run.flat.syscalls.buffers number ws).addrArgs 0 ws = ps.flatMap (·.words) :=
-    agree.events _ fun x _ => by simpa only [List.length_nil, hS] using addrs x
   let mem' : Memory := match (run.flat.syscalls.buffers number ws).output with
     | none => mem | some buf => mem.writeBytes (buf.addr ws) (out.answer.bytesOut.take buf.len)
-  have untouched : ∀ a, (∀ span ∈ (callView width sig ⟨params, res⟩ passed ws mem).spans,
-      span.exclusive = true → span.contains a = false) → mem'.bytes a = mem.bytes a := fun a apart => by
-    cases ho : (run.flat.syscalls.buffers number ws).output with
-    | none => simp [mem', ho]
-    | some buf =>
-      obtain ⟨s, hs, ex, ha, hl⟩ := buffer_at (buf := buf) outputEq (by simp [ho]); rw [ha] at hl
-      have := apart _ (by rw [spansEq, spans]; exact List.mem_map_of_mem hs) (by simpa using ex)
-      simp only [Span.contains, ha, hl, Bool.and_eq_false_iff, decide_eq_false_iff_not, Nat.not_le, Nat.not_lt] at this
-      simp only [mem', ho, Memory.writeBytes, Buffer.addr, List.length_take]; split <;> first | rfl | omega
-  have laid : ∀ s ∈ S, s.2 = true → mem'.readBytes (ws.getD s.1 0) (ws.getD (s.1 + 1) 0) =
-      let old := mem.readBytes (ws.getD s.1 0) (ws.getD (s.1 + 1) 0)
-      out.answer.bytesOut.take old.length ++ old.drop (out.answer.bytesOut.take old.length).length := by
-    intro s hs ex; obtain ⟨buf, ho, ha, hl⟩ := outputAt s hs ex
-    simp only [mem', ho, Buffer.addr, ← ha, ← hl, readBytes_length]
-    exact readBytes_writeBytes_prefix _ _ _ _ (by simp only [List.length_take]; omega)
-  have encR : sig.result.encode width result =
-      some (Memory.natBytes out.answer.result (sig.result.size width)) := by
+  have encR : sig.result.encode width result = some (Memory.natBytes out.answer.result (sig.result.size width)) := by
     simp only [externResult] at hres
-    rcases resultCls with ⟨-, hty⟩ | ⟨s, hty, -, small⟩ <;> rw [hty] at hres ⊢ <;>
-      simp only [Ty.size, Ty.shape, Width.bytes, bits] at hres ⊢
+    rcases resultCls with ⟨-, hty⟩ | ⟨s, hty, -, small⟩ <;> rw [hty] at hres ⊢ <;> simp only [Ty.size, Ty.shape, Width.bytes, bits] at hres ⊢
     · exact ofBytes_encode hres
     · exact ofBytes_encode (by simpa [show Scalar.bytes width s ≤ 2 * (64 / 8) by omega] using hres)
-  simp only [SyscallSpec.perform, argNats, numNat, accessible, ↓reduceIte, events, bytesIn,
-    callees.oracle, hout]
+  have bytesIn : (run.flat.syscalls.buffers number ws).inputs.flatMap (fun buf => mem.readBytes (buf.addr ws) buf.len) =
+      ps.flatMap fun p => if p.exclusive then [] else p.bytes := by
+    have sh := agree.bytesIn; simp only [List.nil_append, List.length_nil, hS] at sh
+    rw [← sh]; simpa only [List.flatMap_map, Buffer.addr] using congrArg (List.flatMap fun p => mem.readBytes (ws.getD p.1 0) p.2) inputsEq
+  have events : keepWords (run.flat.syscalls.buffers number ws).addrArgs 0 ws = ps.flatMap (·.words) :=
+    agree.events _ fun x _ => by simpa only [List.length_nil, hS] using addrs x
+  simp only [SyscallSpec.perform,
+    show (ws.map (BitVec.ofNat width.bits)).map BitVec.toNat = ws from
+      List.ext_getElem (by simp) fun _ _ _ => by simp [Nat.mod_eq_of_lt (bounded _ (List.getElem_mem _))],
+    show (BitVec.ofNat width.bits number).toNat = number by simp [Nat.mod_eq_of_lt fits],
+    accessible, ↓reduceIte, events, bytesIn, callees.oracle, hout]
   refine ⟨_, ⟨(cutResults width sig [BitVec.ofNat width.bits out.answer.result]).take res.wordCount,
     mem', out.world⟩, rfl, rfl, ⟨⟨rfl, ?_, ?_, ?_⟩, rfl, rfl, (cutTo_cutResults bits sig _).take _⟩⟩
   · rcases resultCls with ⟨rfl, hty⟩ | ⟨s, hty, rfl, small⟩ <;> rw [hty] at encR ⊢
@@ -486,22 +431,29 @@ theorem syscall_perform {width : Width} {run : Run width} {number : Nat} {sig : 
     · by_cases w32 : s = .i32 ∨ s = .u32
       · have sBytes : Scalar.bytes width s = 4 := by rcases w32 with rfl | rfl <;> simp [Scalar.bytes]
         have lt64 : Scalar.word .i32 (out.answer.result % 2 ^ 32) < 2 ^ 64 := by simp only [Scalar.word]; split <;> omega
-        simp [resultRepresents, encR, ResultClass.wordCount, resultWordsFor, cutResults, Ty.size,
-          Ty.shape, hty, bits, sBytes, w32, Layout.bytesToNat_natBytes, show (256 : Nat) ^ 4 = 2 ^ 32 by decide,
+        simp [resultRepresents, encR, ResultClass.wordCount, resultWordsFor, cutResults, Ty.size, Ty.shape, hty, bits,
+          sBytes, w32, Layout.bytesToNat_natBytes, show (256 : Nat) ^ 4 = 2 ^ 32 by decide,
           Nat.mod_mod_of_dvd _ (by decide : 2 ^ 32 ∣ 2 ^ 64), Nat.mod_eq_of_lt lt64]
-      · have pow : (256 : Nat) ^ s.bytes width = 2 ^ (8 * s.bytes width) := by
-          rw [show (256 : Nat) = 2 ^ 8 by decide, ← Nat.pow_mul]
+      · have pow : (256 : Nat) ^ s.bytes width = 2 ^ (8 * s.bytes width) := by rw [show (256 : Nat) = 2 ^ 8 by decide, ← Nat.pow_mul]
         have lt : out.answer.result % 2 ^ (8 * s.bytes width) < 18446744073709551616 :=
-          Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.pow_pos (by decide)))
-            (Nat.pow_le_pow_right (by decide) (show 8 * s.bytes width ≤ 64 by omega))
-        simp [resultRepresents, encR, ResultClass.wordCount, resultWordsFor, resultWords,
-          cutResults, Ty.size, Ty.shape, Layout.window, hty, bits, small, w32,
-          List.take_of_length_le (Memory.natBytes_length out.answer.result (s.bytes width) ▸ small),
-          Layout.bytesToNat_natBytes, pow,
-          Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 (show 8 * Scalar.bytes width s ≤ 64 by omega)),
+          Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.pow_pos (by decide))) (Nat.pow_le_pow_right (by decide) (show 8 * s.bytes width ≤ 64 by omega))
+        simp [resultRepresents, encR, ResultClass.wordCount, resultWordsFor, resultWords, cutResults, Ty.size, Ty.shape,
+          Layout.window, hty, bits, small, w32, List.take_of_length_le (Memory.natBytes_length out.answer.result (s.bytes width) ▸ small),
+          Layout.bytesToNat_natBytes, pow, Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 (show 8 * Scalar.bytes width s ≤ 64 by omega)),
           Nat.mod_eq_of_lt lt]
   · have fin := agree.finals out.answer.bytesOut written mem' hwr
-    simp only [List.nil_append, List.length_nil, hS] at fin; rw [spansEq, spans]; exact fin one laid
-  · exact ⟨by cases ho : (run.flat.syscalls.buffers number ws).output <;> simp [mem', ho]; rfl,
-      fun a _ apart => untouched a apart⟩
+    simp only [List.nil_append, List.length_nil, hS] at fin; rw [spansEq, spans]
+    refine fin (by rw [← List.length_map (f := fun s => (s.1, ws.getD (s.1 + 1) 0)), ← outputEq]; cases (run.flat.syscalls.buffers number ws).output <;> simp)
+      fun s hs ex => ?_
+    obtain ⟨buf, ho, ha, hl⟩ : ∃ buf, (run.flat.syscalls.buffers number ws).output = some buf ∧ s.1 = buf.addrArg ∧ ws.getD (s.1 + 1) 0 = buf.len := by
+      have m := List.mem_map_of_mem (f := fun s => (s.1, ws.getD (s.1 + 1) 0)) (List.mem_filter.2 ⟨hs, ex⟩)
+      rw [← outputEq] at m; cases ho : (run.flat.syscalls.buffers number ws).output <;> simp [ho] at m; exact ⟨_, rfl, m.1, m.2⟩
+    simp only [mem', ho, Buffer.addr, ← ha, ← hl, readBytes_length]
+    exact readBytes_writeBytes_prefix _ _ _ _ (by simp only [List.length_take]; omega)
+  · refine ⟨by cases ho : (run.flat.syscalls.buffers number ws).output <;> simp [mem', ho]; rfl, fun a _ apart => ?_⟩
+    cases ho : (run.flat.syscalls.buffers number ws).output with | none => simp [mem', ho] | some buf =>
+    obtain ⟨s, hs, ex, ha, hl⟩ := buffer_at (buf := buf) outputEq (by simp [ho]); rw [ha] at hl
+    have := apart _ (by rw [spansEq, spans]; exact List.mem_map_of_mem hs) (by simpa using ex)
+    simp only [Span.contains, ha, hl, Bool.and_eq_false_iff, decide_eq_false_iff_not, Nat.not_le, Nat.not_lt] at this
+    simp only [mem', ho, Memory.writeBytes, Buffer.addr, List.length_take]; split <;> first | rfl | omega
 end Millipede.Lower.Sim

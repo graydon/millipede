@@ -33,14 +33,14 @@ theorem typed_assign {ctx : Check.Ctx} {p : Core.Place} {rhs : Exp} {ty : Option
   cases hr : Lower.Ty.holdsRef t <;> simp only [hr, Bool.false_eq_true, ↓reduceIte] at rest
   · by_cases ha : Check.assignsOutside 0 rhs
     · simp [ha, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
-    · obtain ⟨tyR, htyR, rest⟩ := by simpa only [ha, Bool.false_eq_true, ↓reduceIte, except_bind_ok] using rest
-      cases tyR with
-      | none => simp only [pure, Except.pure, Except.ok.injEq] at rest; exact ⟨none, typedP, rfl, htyR, fun _ => rest.symm, nofun⟩
-      | some r =>
-        by_cases eq : r = t
-        · subst eq; simp only [beq_self_eq_true, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at rest
-          exact ⟨some _, typedP, rfl, htyR, nofun, fun _ h => by cases h; exact ⟨rfl, rest.symm⟩⟩
-        · simp [eq, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
+    obtain ⟨tyR, htyR, rest⟩ := by simpa only [ha, Bool.false_eq_true, ↓reduceIte, except_bind_ok] using rest
+    cases tyR with
+    | none => cases rest; exact ⟨none, typedP, rfl, htyR, fun _ => rfl, nofun⟩
+    | some r =>
+      by_cases eq : r = t
+      · subst eq; simp only [beq_self_eq_true, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at rest
+        exact ⟨some _, typedP, rfl, htyR, nofun, fun _ h => by cases h; exact ⟨rfl, rest.symm⟩⟩
+      · simp [eq, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
   · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
 
 /-- What storing at a place's home leaves alone is what every term leaves alone: the place is in
@@ -68,8 +68,7 @@ theorem Keeps.ofPlace {width : Width} {run : Run width} {scope : Scope} {alloc :
     cases dest <;> simp only [destCell, reduceCtorEq, Option.some.injEq] at hc <;> subst hc <;>
       simp only [Cell.span, reduceCtorEq, Option.some.injEq] at hs
     obtain ⟨⟨addr, home, at_⟩, -⟩ := ok.home; subst hs
-    rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
-    · simp [Span.contains, zero]
+    rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos; · simp [Span.contains, zero]
     obtain ⟨j, ty₀, base, cell, lo', hi'⟩ := homeIn_within home
     have := cells _ (List.mem_of_getElem? cell) _ rfl
     simp only [Span.contains, Bool.and_eq_false_imp, decide_eq_true_eq,
@@ -86,8 +85,7 @@ theorem LocAt.placeDest {width : Width} {run : Run width} {scope : Scope} {alloc
     PlaceDest run scope alloc fst ty loc.dest path := by
   have bits := inv.runOk.bits
   refine ⟨fun n hn => below n (by
-      cases loc <;> simp only [Loc.dest, destSlots, locSlots, List.not_mem_nil,
-        List.mem_cons] at hn ⊢ <;> exact hn),
+      cases loc <;> simp only [Loc.dest, destSlots, locSlots, List.not_mem_nil, List.mem_cons] at hn ⊢ <;> exact hn),
     ?_, ?_, noRef, fun a o hd pos => ?_⟩
   · cases loc with
     | mem _ _ => revert noRef; cases ty <;> intro noRef <;> simp [Loc.dest, destFits, Lower.Ty.holdsRef] at noRef ⊢
@@ -97,23 +95,20 @@ theorem LocAt.placeDest {width : Width} {run : Run width} {scope : Scope} {alloc
       have hbd : (cellsOf run scope).length - 1 - path.root < st.cells.length := by have := inv.cells.1; omega
       have holds := inv.cells.2 _ _ _ idx (List.getElem?_eq_getElem hbd)
       simp only [cellPlaceOf, Option.some.injEq] at place
-      simp only [Holds, ← place] at holds; rcases c with ⟨cty', _, _⟩; dsimp only at cty holds
-      subst cty; generalize st.cells[(cellsOf run scope).length - 1 - path.root]'hbd = val at holds
-      cases cty' <;> cases val <;>
-        simp [wordOf, Loc.dest, destFits, Ty.isWord, Lower.Ty.holdsRef] at holds noRef ⊢
+      simp only [Holds, ← place] at holds; rcases c with ⟨cty', _, _⟩; dsimp only at cty holds; subst cty
+      generalize st.cells[(cellsOf run scope).length - 1 - path.root]'hbd = val at holds
+      cases cty' <;> cases val <;> simp [wordOf, Loc.dest, destFits, Ty.isWord, Lower.Ty.holdsRef] at holds noRef ⊢
   · obtain ⟨c, hc, cw⟩ := writable
     cases loc with
     | mem a o =>
       obtain ⟨home, hh, rfl, addr, -, refs⟩ := at_; have fits := (inv.pathValue hh).1
-      refine ⟨⟨home.addr, by rw [hh, (RootWritable.home ⟨c, hc, cw⟩ hh : home.writable = true).symm],
+      exact ⟨⟨home.addr, by rw [hh, (RootWritable.home ⟨c, hc, cw⟩ hh : home.writable = true).symm],
         fun pos => by rw [effectiveAddr_of_fits pos (by rw [addr pos]; exact fits), addr pos]⟩, refs⟩
     | _ =>
       obtain ⟨sel, c', hc', place, cty⟩ := at_; rw [hc, Option.some.injEq] at hc'; subst hc'
-      simp only [cellPlaceOf, Option.some.injEq] at place
-      simp [Loc.dest, sel, hc, Cell.slots, ← place, cty, cw]
+      simp only [cellPlaceOf, Option.some.injEq] at place; simp [Loc.dest, sel, hc, Cell.slots, ← place, cty, cw]
   · cases loc <;> simp only [Loc.dest, reduceCtorEq, Dest.mem.injEq] at hd
-    obtain ⟨rfl, rfl⟩ := hd; obtain ⟨home, hh, rfl, addr, -⟩ := at_
-    have := (inv.pathValue hh).1; rw [addr pos]; omega
+    obtain ⟨rfl, rfl⟩ := hd; obtain ⟨home, hh, rfl, addr, -⟩ := at_; have := (inv.pathValue hh).1; rw [addr pos]; omega
 
 /-- Setting a value at a path keeps the steps. -/
 theorem State.set_steps {st st' : State} {path : Path} {v : Val} (h : st.set path v = some st') :
@@ -129,7 +124,7 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
   intro run low chk st fst out before eval
   obtain ⟨r₀, a₁, r₀Ok, ⟨tc, td, ts⟩, a₂, tempOk, c, a₃, cOk, r, a₄, rOk, cc, a₅, ccOk, codeEq,
     rfl⟩ := by simpa only [lowerExp_assign, M.bind_ok, M.pure_ok] using before.lowered
-  obtain ⟨wr, t, tyR, typedP, noRef, typedR, noneR, someR⟩ := typed_assign before.typed
+  obtain ⟨wr, t, tyR, typedP, noRef, typedR, -, someR⟩ := typed_assign before.typed
   obtain ⟨_, borrowed⟩ := before.borrowed
   obtain ⟨_, borrowR, -⟩ := by simpa only [Borrow.borrowExp, except_bind_ok] using borrowed
   have bits := before.inv.runOk.bits
@@ -138,46 +133,38 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
   have g₃ := lowerExp_grows _ _ _ _ _ _ cOk; have g₄ := grows_resolvePlace _ _ _ _ _ rOk
   have g₅ := grows_copy _ _ _ _ _ _ _ ccOk
   rw [resolvePlace_ty before.agrees p r₀Ok typedP] at tempOk
-  -- the temporary, a fresh destination of the place's type
   obtain ⟨home, shape, srcIs⟩ := tempFor_shape tempOk
-  -- the right side runs into the temporary
   simp only [Exp.eval] at eval
   cases evalR : rhs.eval run.core st.tick with | none => simp [evalR] at eval | some outR =>
   obtain ⟨fstH, temp, stops, normal⟩ := before.intoHome (nv := ⟨t, home, true⟩) g₁ shape
     (Nat.le_trans (g₃.trans (g₄.trans g₅)).size before.fits) codeEq.symm
-    (chkP := ⟨chk.ctx, tyR, chk.loans, chk.liveAfter ++ Borrow.placeLevels chk.ctx p⟩)
-    (fun t' ht => (someR t' ht).1)
+    (chkP := ⟨chk.ctx, tyR, chk.loans, chk.liveAfter ++ Borrow.placeLevels chk.ctx p⟩) (fun t' ht => (someR t' ht).1)
     (fun fstH inv dest =>
       { lowered := cOk, fits := Nat.le_trans (g₄.trans g₅).size before.fits, typed := typedR
-        workFits := Nat.le_trans (g₄.trans g₅).work before.workFits
-        borrowed := ⟨_, borrowR⟩, agrees := before.agrees
+        workFits := Nat.le_trans (g₄.trans g₅).work before.workFits, borrowed := ⟨_, borrowR⟩, agrees := before.agrees
         callees := before.callees.mono (by sites_within), inv, dest
-        sound := fun visit mem => before.sound visit (by
-          rw [Borrow.NoAlias.visits.eq_def]; exact List.mem_cons_of_mem _ mem) }) simRhs evalR
+        sound := fun visit mem => before.sound visit (by rw [Borrow.NoAlias.visits.eq_def]; exact List.mem_cons_of_mem _ mem) })
+    simRhs evalR
   rw [evalR] at eval; obtain ⟨signal, stR⟩ := outR
   cases signal with
   | brk | cont | ret v => simp only [Option.some.injEq] at eval; exact eval ▸ stops (by simp)
   | normal v =>
     obtain ⟨fstR, cont, keepsB, invR, slack, htR, unitImp, keptR, holdsR⟩ := normal v rfl
     have chkUnit := (someR t htR).2
-    -- Core resolves the place after the right side and sets it
     cases hres : p.resolve run.core.width stR with | none => simp [hres] at eval | some path =>
     cases hset : stR.set path v with | none => simp [hres, hset] at eval | some st₃ =>
     simp only [hres, hset, Option.map_some, Option.some.injEq] at eval; subst eval
     have invR' := invR.realloc (before.inv.allocated.grow (g₁.trans (g₂.trans g₃)))
-    obtain ⟨rTy, ⟨fstP, found⟩, writ⟩ := resolvePlace_found invR' before.agrees p
-      ⟨rOk, typedP, by rw [sw]; exact hres⟩
+    obtain ⟨rTy, ⟨fstP, found⟩, writ⟩ := resolvePlace_found invR' before.agrees p ⟨rOk, typedP, by rw [sw]; exact hres⟩
     have invP := found.fresh.inv invR'; have invP' := invP.realloc (invP.allocated.grow g₄)
     have destP := found.at_.placeDest invP' found.below (writ wr) (by rw [rTy]; exact noRef)
     rw [rTy] at destP ccOk; simp only at ccOk; rw [before.inv.scopeWidth] at ccOk
     generalize r.loc.dest = dl at ccOk destP
-    -- the temporary still holds the value, where its source says
     obtain ⟨srcR, srcIn⟩ := StoreReady.tempSrc (st := stR)
       ⟨invR, temp.dest.reframe keptR, Nat.le_trans (g₃.trans (g₄.trans g₅)).size before.fits⟩
       srcIs (fun h => by subst h; cases shape; exact ⟨‹_›, unitImp ‹_›⟩) holdsR
     have tempBelow : ∀ n ∈ srcSlots ts, n < a₃.nextSlot := fun n h =>
       Nat.lt_of_lt_of_le (temp.dest.below n (srcIn n h)).1 g₃.slots
-    -- the copy to the place's home
     obtain ⟨fstC, charged, le, reachC, stored⟩ := copy_stored (ctx := run.flat)
       { bits, grows := Nat.le_refl _, holds := srcR.fresh found.fresh tempBelow
         srcBelow := fun n h => Nat.lt_of_lt_of_le (tempBelow n h) g₄.slots
@@ -190,8 +177,7 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
           rcases srcIs with ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;> cases hs
           subst hd; obtain ⟨⟨addr, home', at_⟩, -⟩ := destP.home
           have := temp.dest.freshApart home' (y := addr) ⟨Nat.le_refl _, Nat.le_refl _⟩
-          rw [← keptR tSlot (by simp [destReads]),
-            ← found.fresh.slots tSlot (tempBelow tSlot (by simp [srcSlots]))] at this
+          rw [← keptR tSlot (by simp [destReads]), ← found.fresh.slots tSlot (tempBelow tSlot (by simp [srcSlots]))] at this
           dsimp only at this ⊢
           rcases Nat.eq_zero_or_pos (t.size width) with zero | pos
           · omega
@@ -204,10 +190,8 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
         (g₁.trans (g₂.trans (g₃.trans g₄))) (by simp [destReads])
     obtain ⟨-, fuel, ex⟩ := cont (Reaches.seqs_cons (ss := [cc]) found.reach reachC).ends
     refine ⟨fuel, ?_⟩; rw [ex, chkUnit]
-    -- the copy's word loops are paid for by the room the right side's run left
     have invPaid := (invC.realloc before.inv.allocated).withCost (cost := fstC.cost + charged) (by
-      have := g₅.work; have := before.workFits
-      simp only [stored.cost, found.fresh.cost, State.set_steps hset] at slack ⊢; omega)
+      have := g₅.work; have := before.workFits; simp only [stored.cost, found.fresh.cost, State.set_steps hset] at slack ⊢; omega)
     exact finish_unit invPaid ⟨keepsAll.slots, keepsAll.bytes⟩ (before.dest .unit chkUnit)
 
 end Millipede.Lower.Sim
