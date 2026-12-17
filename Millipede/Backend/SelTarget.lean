@@ -415,20 +415,16 @@ theorem RealisesWithin.realises {env : t.Env} {code : List CodePiece} {addr need
     {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
     (within : t.RealisesWithin env code addr need hiddenResult cost meaning) :
     t.Realises env code addr need hiddenResult meaning :=
-  fun entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
-    let ⟨steps, final, ran, exit, inside, _⟩ :=
-      within entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
-    ⟨steps, final, ran, exit, inside⟩
+  fun entry sp retAddr args linMem hidden outcome c e v d h =>
+    let ⟨s, f, r, ex, i, _⟩ := within entry sp retAddr args linMem hidden outcome c e v d h; ⟨s, f, r, ex, i⟩
 
 /-- Code that realises a meaning realises it within no cost. -/
 theorem Realises.within {env : t.Env} {code : List CodePiece} {addr need : Nat}
     {hiddenResult : Bool} {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
     (realises : t.Realises env code addr need hiddenResult meaning) :
     t.RealisesWithin env code addr need hiddenResult none meaning :=
-  fun entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
-    let ⟨steps, final, ran, exit, inside⟩ :=
-      realises entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
-    ⟨steps, final, ran, exit, inside, fun _ none => by cases none⟩
+  fun entry sp retAddr args linMem hidden outcome c e v d h =>
+    let ⟨s, f, r, ex, i⟩ := realises entry sp retAddr args linMem hidden outcome c e v d h; ⟨s, f, r, ex, i, fun _ none => by cases none⟩
 
 /-- **Code that realises a meaning within some bytes of stack realises it within more.** A call
 allowed more stack hides more of the caller's memory from the meaning, which the smaller
@@ -440,37 +436,22 @@ theorem RealisesWithin.mono_need {env : t.Env} {code : List CodePiece} {addr nee
     (more : need ≤ need') (realises : t.RealisesWithin env code addr need hiddenResult cost meaning) :
     t.RealisesWithin env code addr need' hiddenResult cost meaning := by
   intro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
-  let hidden' : Nat → Bool := fun a => hidden a || inRange (sp.toNat + t.retBytes - need') need' a
-  have inside : ∀ a, inRange (sp.toNat + t.retBytes - need) need a = true →
-      inRange (sp.toNat + t.retBytes - need') need' a = true := fun a w => by
-    have := entryOk.stackRoom.1
+  let hidden' a := hidden a || inRange (sp.toNat + t.retBytes - need') need' a; have hneed := entryOk.stackRoom.1
+  have inside a (w : inRange (sp.toNat + t.retBytes - need) need a = true) : inRange (sp.toNat + t.retBytes - need') need' a = true := by
     simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at w ⊢; omega
-  have sameView : (fun a => hidden' a || inRange (sp.toNat + t.retBytes - need) need a) =
-      fun a => hidden a || inRange (sp.toNat + t.retBytes - need') need' a := by
-    funext a; cases small : inRange (sp.toNat + t.retBytes - need) need a <;> simp [hidden', *]
-  have entryOk' : t.EntryOk addr hiddenResult args retAddr need entry sp :=
-    { entryOk with
-      stackRoom := ⟨Nat.le_trans more entryOk.stackRoom.1, by
-        have room := entryOk.stackRoom.2
-        simp only [Memory.writable, List.all_eq_true, List.mem_range] at room ⊢
-        intro i lt
-        have := room (i + (need' - need)) (by have := entryOk.stackRoom.1; omega)
-        rwa [show sp.toNat + t.retBytes - need' + (i + (need' - need)) =
-          sp.toNat + t.retBytes - need + i by have := entryOk.stackRoom.1; omega] at this⟩ }
-  obtain ⟨steps, final, ran, exit, within, bounded⟩ :=
-    realises entry sp retAddr args linMem hidden' outcome codeIn entryOk' (sameView ▸ view) defined
-      holds
-  refine ⟨steps, final, ran, ?_, fun k state le ran' => ?_, bounded⟩
-  · rcases exit with exit | early
-    · refine Or.inl { exit with mem := fun a outside => ?_, readable := fun a readable => ?_ }
-      · have small : inRange (sp.toNat + t.retBytes - need) need a = false :=
-          Bool.eq_false_iff.mpr fun h => by rw [inside a h] at outside; cases outside
-        rw [exit.mem a small]; simp [hidden', outside]
-      · obtain ⟨readable, notHidden⟩ := exit.readable a readable
-        exact ⟨readable, by simp only [hidden', Bool.or_eq_false_iff] at notHidden; exact notHidden.1⟩
-    · exact Or.inr early
-  · obtain ⟨sp', spIs, low, high⟩ := within k state le ran'
-    exact ⟨sp', spIs, by omega, high⟩
+  obtain ⟨steps, final, ran, exit, within, bounded⟩ := realises entry sp retAddr args linMem hidden' outcome codeIn
+    { entryOk with stackRoom := ⟨Nat.le_trans more hneed, by
+      have room := entryOk.stackRoom.2; simp only [Memory.writable, List.all_eq_true, List.mem_range] at room ⊢
+      exact fun i lt => by
+        rw [show sp.toNat + t.retBytes - need + i = sp.toNat + t.retBytes - need' + (i + (need' - need)) by omega]; exact room _ (by omega)⟩ }
+    (by rw [show (fun a => hidden' a || inRange (sp.toNat + t.retBytes - need) need a) = hidden' from funext fun a => by
+          cases e : inRange (sp.toNat + t.retBytes - need) need a; exact Bool.or_false _; simp only [hidden', inside a e, Bool.or_true]]
+        exact view) defined holds
+  refine ⟨steps, final, ran, exit.imp_left fun exit => { exit with
+    mem := fun a out => by
+      rw [exit.mem a (Bool.eq_false_iff.mpr fun h => Bool.false_ne_true (out ▸ inside a h))]; simp only [hidden', out, Bool.or_false]
+    readable := fun a r => let ⟨rd, nh⟩ := exit.readable a r; ⟨rd, (Bool.or_eq_false_iff.mp nh).1⟩ },
+    fun k s le hr => let ⟨sp', hsp, lo, hi⟩ := within k s le hr; ⟨sp', hsp, Nat.le_trans (Nat.sub_le_sub_left more _) lo, hi⟩, bounded⟩
 
 /-- The address of the data block of a selected function whose stack pointer at entry is `sp`. -/
 def dataAddrAt (frame : Frame t.Reg) (sp : BitVec 64) : Nat :=
@@ -578,17 +559,15 @@ theorem CalleesWithin.toRealise {env : t.Env} {placement : Placement} {calls : C
     {cost : String → Option Nat} {syms hidden : List String}
     (within : t.CalleesWithin env placement calls cost syms hidden) :
     t.CalleesRealise env placement calls syms hidden :=
-  { realise := fun sym member addr found noC => (within.realise sym member addr found noC).realises
-    realiseC := within.realiseC, appends := within.appends, keepsRegions := within.keepsRegions
-    stackRoom := within.stackRoom, hiddenAt := within.hiddenAt }
+  ⟨fun sym m addr found noC => (within.realise sym m addr found noC).realises,
+   within.realiseC, within.appends, within.keepsRegions, within.stackRoom, within.hiddenAt⟩
 
 /-- Callees that realise their meanings realise them within no costs. -/
 theorem CalleesRealise.within {env : t.Env} {placement : Placement} {calls : CallEnv 64}
     {syms hidden : List String} (callees : t.CalleesRealise env placement calls syms hidden) :
     t.CalleesWithin env placement calls (fun _ => none) syms hidden :=
-  { realise := fun sym member addr found noC => (callees.realise sym member addr found noC).within
-    realiseC := callees.realiseC, appends := callees.appends, keepsRegions := callees.keepsRegions
-    stackRoom := callees.stackRoom, hiddenAt := callees.hiddenAt }
+  ⟨fun sym m addr found noC => (callees.realise sym m addr found noC).within,
+   callees.realiseC, callees.appends, callees.keepsRegions, callees.stackRoom, callees.hiddenAt⟩
 
 /-- What selection achieves: when the selector accepts a Lin function and the assembler assembles
 its instructions, the patched bytes placed at an aligned address in executable memory realise the function's Lin
@@ -639,14 +618,11 @@ def SelectCorrectWithin : Prop :=
           perStep * linSteps
 
 /-- Selection correct in few steps is selection correct. -/
-theorem SelectCorrectWithin.selectCorrect (within : t.SelectCorrectWithin) : t.SelectCorrect := by
-  intro fn instrs asm env placement bytes calls hsel hasm haligned hpatch hpiece hcallees
-    entry sp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning
-  obtain ⟨linSteps, ticks, linWithin⟩ := t.linMeaning_within hmeaning
-  obtain ⟨steps, final, ran, exit, inside, -⟩ := within fn instrs asm env placement bytes calls
-    _ linSteps ticks hsel hasm haligned hpatch hpiece hcallees.within entry sp retAddr args linMem
-    hidden outcome hcode hentry hview hdefined linWithin
-  exact ⟨steps, final, ran, exit, inside⟩
+theorem SelectCorrectWithin.selectCorrect (within : t.SelectCorrectWithin) : t.SelectCorrect :=
+  fun fn instrs asm env placement bytes calls hsel hasm haligned hpatch hpiece hcallees entry sp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning =>
+    let ⟨linSteps, ticks, linWithin⟩ := t.linMeaning_within hmeaning
+    let ⟨steps, final, ran, exit, inside, _⟩ := within fn instrs asm env placement bytes calls _ linSteps ticks hsel hasm haligned hpatch hpiece hcallees.within entry sp retAddr args linMem hidden outcome hcode hentry hview hdefined linWithin
+    ⟨steps, final, ran, exit, inside⟩
 
 /-! ## What a target proves -/
 
