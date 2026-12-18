@@ -35,13 +35,19 @@ At `fc1376de` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100
 - **Active plan (`doc/plans/codec.md`):**
   - **Stage 1 (landed at `fc1376de`):** `Cursor` → `Reader`, `Sticky` → `StickyWriter`,
     `restSlice`/`takeSlice`/`takeReader`, `r.bytes`/`w.bytes` views, and `mp_norm` list lemmas.
-  - **Stage 2 (active):** `Lib/Parser.lean`, unified `{ℓ : Secrecy}` `Lib/Codec.lean`, and
-    `Tests/LibCodec.lean`.
-  - **Stages 3–4 (queued):** `Examples/Ssh/` migration + clean `Base64`/`Channel`/`Keys` (replacing
-    `archive/p3-10-keys-v1`, where `3563907e` is preserved), and repo-wide retirement of
-    `Lib/Wire.lean` and `Lib/Scan.lean`.
-- **In flight (draining):**
-  - `P2.2` (`2c6afee7`): `Gzip` elaboration speedup & `gunzip` RFC proof.
+    Modularity audit iteration 6 passed on `main` (`532` modules, `0` findings).
+  - **Paused cleanly for quota reset (zero stray subagents/cron; warm `.lake` on `main`):**
+    - `wip/stage2-parser-codec` (`52f3e48a`): WIP `Millipede/Lib/Parser.lean` + `Millipede/Lib/Codec.lean`.
+      Resume Stage 2 by finishing `Lib/Codec.lean`, exporting both in `Lib.lean`, adding
+      `Tests/LibCodec.lean`, updating `generated.txt`, and running `gate.sh`.
+    - `wip/p2-2-gzip` (`9508fc05`): WIP `Gzip` elaboration speedup + `GzipDecodeProof.lean`
+      (branched pre-Stage 1). Resume by rebasing onto `main` (adapting `Cursor` → `Reader`,
+      `Sticky` → `StickyWriter`, `BitCursor` → `BitReader`), finishing proofs, and running `gate.sh`.
+    - `archive/p3-10-keys-v1` (`3563907e`): reference specs/tests for rebuilding clean
+      `Examples/Ssh/{Base64,Channel,Keys}.lean` in Stage 3 of `doc/plans/codec.md`.
+  - **Stages 3–4 (queued):** `Examples/Ssh/` migration + clean `Base64`/`Channel`/`Keys` (retiring
+    `archive/p3-10-keys-v1`), and repo-wide retirement of `Lib/Wire.lean` and `Lib/Scan.lean`.
+  - **Resume reminder:** Re-enable the 6-hourly modularity audit cron (`0 */6 * * *`) when resuming.
 - **Deferred owner decision:**
   - Decide whether `lean-fmt` layout (at `~/.local/bin/lean-fmt`, `line-width = 100`) supersedes the
     100k compiler line count before merging the 6 compiler formatting branches.
