@@ -6,10 +6,9 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `044c6e10` (`main`, `gate: green` 27/27), `compiler` is `95,346` LOC (`<= 100,000`),
-`stdlib` is `23,004` LOC, `examples` is `38,384` LOC, and `tests` is `14,246` LOC.
-`scripts/test-generated.sh` is now scoped to `Millipede/Tests/*.lean` (`541` functions,
-`11,631` lines in `scripts/meta/generated.txt`).
+At `fc1376de` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100,000`),
+`stdlib` is `23,005` LOC, `examples` is `38,386` LOC, and `tests` is `14,394` LOC.
+`scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`552` functions).
 
 - **Phase 1 (complete):** 5-target backend parity (`x86_64-linux`, `aarch64-linux`,
   `riscv64-linux`, `arm64-macos`, `x86_64-windows`) has landed `W2.1` (`a64_macos_headline` +
@@ -34,11 +33,13 @@ At `044c6e10` (`main`, `gate: green` 27/27), `compiler` is `95,346` LOC (`<= 100
 ## In flight & next
 
 - **Active plan (`doc/plans/codec.md`):**
-  - **Stage 1 (active):** `Cursor` → `Reader` & `Sticky` → `StickyWriter` renames, `restSlice`/`takeSlice`/
-    `takeReader`, `r.bytes`/`w.bytes` views, and `mp_norm` list lemmas.
-  - **Stages 2–4 (queued):** `Lib/Parser.lean`, unified `{ℓ : Secrecy}` `Lib/Codec.lean`, `Examples/Ssh/`
-    migration + clean `Base64`/`Channel`/`Keys` (replacing `archive/p3-10-keys-v1`, where `3563907e`
-    is preserved), and repo-wide retirement of `Lib/Wire.lean` and `Lib/Scan.lean`.
+  - **Stage 1 (landed at `fc1376de`):** `Cursor` → `Reader`, `Sticky` → `StickyWriter`,
+    `restSlice`/`takeSlice`/`takeReader`, `r.bytes`/`w.bytes` views, and `mp_norm` list lemmas.
+  - **Stage 2 (active):** `Lib/Parser.lean`, unified `{ℓ : Secrecy}` `Lib/Codec.lean`, and
+    `Tests/LibCodec.lean`.
+  - **Stages 3–4 (queued):** `Examples/Ssh/` migration + clean `Base64`/`Channel`/`Keys` (replacing
+    `archive/p3-10-keys-v1`, where `3563907e` is preserved), and repo-wide retirement of
+    `Lib/Wire.lean` and `Lib/Scan.lean`.
 - **In flight (draining):**
   - `P2.2` (`2c6afee7`): `Gzip` elaboration speedup & `gunzip` RFC proof.
 - **Deferred owner decision:**
