@@ -1,8 +1,8 @@
 # Types, places and views
 
 These notes cover ghost data and refinements, type indices, linearity and units, places and aliases,
-slices, cursors and writers, and layout descriptions. `doc/REFERENCE.md` describes the forms under
-"Types", "References and borrowing", "Cursors and writers" and "Types that carry facts".
+slices, readers and writers, and layout descriptions. `doc/REFERENCE.md` describes the forms under
+"Types", "References and borrowing", "Readers and writers" and "Types that carry facts".
 
 ## Signed and 32-bit integers
 
@@ -125,7 +125,7 @@ slices, cursors and writers, and layout descriptions. `doc/REFERENCE.md` describ
   bug that binds the alias as a value, which then fails `denote_eq` and `safe`.
 - A call that lends an element of an array and another place at once is not covered by a typed term.
 
-## Slices and cursors
+## Slices and readers
 
 - A slice's normal form is a `Slice T`, a list with the ghost bound `len ≤ sizeMax`, because Core
   passes a slice to a call as the array of its elements, so the normal form needs no addresses.
@@ -136,11 +136,11 @@ slices, cursors and writers, and layout descriptions. `doc/REFERENCE.md` describ
 - A typed term holds a slice as a `Span` and reads an element when the read runs, as Core does. A
   callee with an exclusive slice parameter is seen through `Fun.via`, which passes elements at the
   callee's types and converts the final value back.
-- A cursor is a shared slice and a window, two `let` variables in Core and the normal form; a cursor
-  parameter is `c_data : &[T]` and `c : &mut Window`, which C calls as a pointer, a length and a
-  pointer to the window. Core refuses assigning a slice, so a cursor narrows by assigning its
+- A reader is a shared slice and a window, two `let` variables in Core and the normal form; a reader
+  parameter is `r_data : &[T]` and `r : &mut Window`, which C calls as a pointer, a length and a
+  pointer to the window. Core refuses assigning a slice, so a reader narrows by assigning its
   window.
-- `Window lo₀ hi₀` holds its bounds as ghost data, so a function that takes a cursor gives back a
+- `Window lo₀ hi₀` holds its bounds as ghost data, so a function that takes a reader gives back a
   `Window c.lo c.hi`, and the type states that the window only narrows. The window is passed whole
   with positions into the whole slice. A call recasts it with `Window.recastK`.
 - A loop `for x in s` is bounded by `s.len` at run time and by `sizeMax` statically, so its declared
@@ -148,7 +148,7 @@ slices, cursors and writers, and layout descriptions. `doc/REFERENCE.md` describ
 
 ## Writers
 
-- A writer is a cursor whose slice is exclusive, `w_data : &mut [T]` and `w : &mut Window`, so its
+- A writer is a reader whose slice is exclusive, `w_data : &mut [T]` and `w : &mut Window`, so its
   final window type says that the position only advances. The functions of `Meta/Slice.lean` take a
   kind, read, write or sticky, rather than a copy per kind.
 - A local writer names the array variable, the array of a `&mut` parameter, or the exclusive slice
@@ -161,10 +161,10 @@ slices, cursors and writers, and layout descriptions. `doc/REFERENCE.md` describ
   them, because unfolded terms doubled with each write or call and four calls took minutes. Their
   triples state the whole-array span apart, as an `if` branch, since a writer is lent whole and
   `take`/`drop` facts sent `grind` to its instance limit.
-- A writer refuses the cursor's moves because a position moved without a write would make
+- A writer refuses the reader's moves because a position moved without a write would make
   `w.written` hold bytes that no `put` wrote.
-- `Sticky T` is a writer and a flag `w_ok : &mut Bool`, so it is lent to a writer parameter as its
-  writer; a flag in every writer would add a parameter and a conjunct to every call. Its `put` calls
+- `StickyWriter T` is a writer and a flag `w_ok : &mut Bool`, so it is lent to a writer parameter as
+  its writer; a flag in every writer would add a parameter and a conjunct to every call. Its `put` calls
   the `inline` function `stickyPut` and is read through its contract, because an `if` in place
   makes a join the automation could not take apart. A precompiled module cannot import
   `Millipede.Lib.Writer`, so it cannot write through a sticky writer.

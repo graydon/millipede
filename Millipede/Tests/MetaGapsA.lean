@@ -186,7 +186,7 @@ mp def testLocalAndAliasFieldSlice : UInt64 := do
   let r := &mut localBuf
   writeSecond (&mut r.data[2...<5])
   let s := &localBuf.data[1...<4]
-  let mut cur := r.inner.arr.cursor
+  let mut cur := r.inner.arr.reader
   s[1] +% cur[0] +% sumSlice (&r.inner.arr[0...<3])
 
 /-- info: every theorem of this module's functions is proved -/

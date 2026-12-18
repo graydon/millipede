@@ -784,27 +784,31 @@ proof may use a statement about another function only when it is one of the cont
 `mp def` or `mp prove` made for it, so a change to a callee's body that keeps its contract never
 breaks a caller's proof.
 
-## Cursors and writers
+## Readers and writers
 
-### Cursors
+### Readers
 
-A cursor is a slice that a parser consumes from the front and the back, so it only narrows.
-`let mut c := s.cursor` makes a cursor over an array or slice place `s`, and a function takes one as
-`(c : &mut Cursor T)`, which a caller passes as `&mut c`. The window of `c` is the part of `s` not
-yet consumed, and these forms read and narrow it:
+A reader is a slice that a parser consumes from the front and the back, so it only narrows.
+`let mut r := s.reader` makes a reader over an array or slice place `s`, and a function takes one
+as `(r : &mut Reader T)`, which a caller passes as `&mut r`. The window of `r` is the part of `s`
+not yet consumed, and these forms read and narrow it:
 
-- `c.len` is the number of elements in the window;
-- `c[i]` is the element `i` of the window, with the obligation `i < c.len`, and `c.peek` is `c[0]`;
-- `c.rest` is the slice of the window;
-- `c.advance n` consumes `n` elements from the front, and `c.dropBack n` drops `n` from the back,
-  each with the obligation `n ≤ c.len`;
-- `let x := c.take n` binds the slice of the first `n` elements and consumes them.
+- `r.len` is the number of elements in the window;
+- `r[i]` is the element `i` of the window, with the obligation `i < r.len`, and `r.peek` is `r[0]`;
+- `r.restSlice` is the slice of the window;
+- `r.advance n` consumes `n` elements from the front, and `r.dropBack n` drops `n` from the back,
+  each with the obligation `n ≤ r.len`;
+- `let x := r.takeSlice n` binds the slice of the first `n` elements and consumes them;
+- `let mut sub := r.takeReader n` binds a reader over the first `n` elements and advances `r` past
+  them, with the obligation `n ≤ r.len`;
+- in a contract or a loop invariant, `r.bytes` is the list of unread elements in `r`'s window, and
+  `r'.bytes` is that list after the call.
 
-The function `digit` of `Examples/Features/CursorA.lean` reads a decimal digit, and `twoDigits` of
+The function `digit` of `Examples/Features/ReaderA.lean` reads a decimal digit, and `twoDigits` of
 another module bounds its result from the contract of `digit`:
 
 ```lean
-mp def digit (c : &mut Cursor UInt8) ensures result ≤ 10 : UInt64 := do
+mp def digit (c : &mut Reader UInt8) ensures result ≤ 10 : UInt64 := do
   if c.len == 0 then return 10
   let d := c.peek
   if d < 48 || d > 57 then return 10
@@ -812,21 +816,21 @@ mp def digit (c : &mut Cursor UInt8) ensures result ≤ 10 : UInt64 := do
   (d - 48).toUInt64
 
 mp def twoDigits (buf : &(Arr UInt8 16)) ensures result ≤ 110 : UInt64 := do
-  let mut c := buf.cursor
+  let mut c := buf.reader
   let hi := digit (&mut c)
   let lo := digit (&mut c)
   hi * 10 + lo
 ```
 
-A cursor `c` is the slice `c_data` it reads and its window, the two sizes `c.lo ≤ c.hi`, which a
-contract names together with those of the final window `c'`. The window carries the bounds `0 ≤ c.lo
-≤ c.hi ≤ c_data.len` as facts for proofs, so a loop that narrows a cursor needs no invariant for
-them, and a function that takes a cursor gives back a window inside the one it was given. A cursor
+A reader `r` is the slice `r_data` it reads and its window, the two sizes `r.lo ≤ r.hi`, which a
+contract names together with those of the final window `r'`. The window carries the bounds `0 ≤ r.lo
+≤ r.hi ≤ r_data.len` as facts for proofs, so a loop that narrows a reader needs no invariant for
+them, and a function that takes a reader gives back a window inside the one it was given. A reader
 is never assigned whole.
 
 ### Writers
 
-A writer is a cursor over an exclusive slice that writes elements in order from the front. The
+A writer is a reader over an exclusive slice that writes elements in order from the front. The
 statement `let mut w := out.writer` makes a writer over all of `out`, which is an exclusive slice
 parameter, a mutable array variable or the array of an `&mut` parameter, and a function takes one
 as `(w : &mut Writer T)`, which a caller passes as `&mut w`. The following forms use it:
@@ -835,8 +839,9 @@ as `(w : &mut Writer T)`, which a caller passes as `&mut w`. The following forms
   window has room;
 - `w.pos` is the position, the same as `w.lo`, `w.end` the end of the window, the same as `w.hi`,
   and `w.len` the room left;
-- in a contract or a loop invariant, `w.written` is the list of elements before the position, each
-  byte or word read as its number, and `w'.written` is that list after the call.
+- in a contract or a loop invariant, `w.bytes` is the list of elements written before the position
+  (preserving element type, e.g. `List UInt8`), `w.written` is that list coerced to natural numbers
+  for bytes and words, and `w'.bytes` / `w'.written` are those lists after the call.
 
 Each function of `Examples/Features/WireA.lean` writes one field of a response, and its contract
 appends an encoding to what was written before, so a function that writes several fields states what
@@ -857,11 +862,12 @@ mp def putU16 (w : &mut Writer UInt8) (v : UInt64) requires v < 65536 ∧ w.pos 
 learns where the position ends from the length of what the contract appends, so an encoding needs a
 lemma of its length tagged `@[grind =]`, as `length_be16` is, or no caller can show that its next
 write has room. A writer
-refuses `advance`, `dropBack`, `take`, `rest`, `peek` and `w[i]`, and it is not lent to a cursor
-parameter nor a cursor to a writer parameter. The automation proves a run of a few dozen writes in
-one function, so a longer run is split into helper functions.
+refuses `advance`, `dropBack`, `takeSlice`, `takeReader`, `restSlice`, `peek` and `w[i]`, and it is
+not lent to a reader parameter nor a reader to a writer parameter. The automation proves a run of
+a few dozen writes in one function, so a longer run is split into helper functions.
 
-A sticky writer, made by `let mut w := out.sticky` and taken as `(w : &mut Sticky UInt8)`, carries
+A sticky writer, made by `let mut w := out.stickyWriter` and taken as
+`(w : &mut StickyWriter UInt8)`, carries
 a flag `w.ok` that starts true and that only its own code writes. Its `put` writes a byte when the
 window has room and clears the flag otherwise, so it carries no obligation, and its contract
 `w'.ok → w.ok ∧ w'.written = w.written ++ [b]` composes by concatenation. `w.finish` gives
@@ -1082,7 +1088,7 @@ structure that counts its elements with a word is one.
 
 ### Views lent to instances
 
-A generic function may take slices, writers and cursors whose elements are of a type variable,
+A generic function may take slices, writers and readers whose elements are of a type variable,
 which a call binds through the elements of the view it lends, as `putArr` of
 `Examples/Features/CodecA.lean` lends its writer and all of its array to `putAll`:
 
@@ -1384,7 +1390,7 @@ A check refuses a body in which a write of an exclusive parameter may be followe
 callee's `ok` path, so a `match` that returns the callee's `err` unchanged is accepted. When the
 automation fails, `mp prove f` proves the whole postcondition, the clause included.
 
-An atomic function returns a `Result`, has an exclusive parameter and takes no cursor. An exclusive
+An atomic function returns a `Result`, has an exclusive parameter and takes no reader. An exclusive
 slice parameter `s` is kept in the sense `s' = s.toVector`. A cut `&mut a[lo...<hi]`, a field
 `&mut r.f` or a nested field of an exclusive parameter lent to an atomic callee leaves the whole
 parameter unchanged when the callee fails, as in `openRecord` of `Examples/Crypto/Record.lean`,
@@ -1691,17 +1697,17 @@ every target, so a trace means the same everywhere.
 
 C calls a public Millipede function through its symbol, which is the function's Lean name. Every
 function of a unit follows the target's C calling convention for its signature, so C declares it
-under that symbol, as `scripts/examples/harness.c` declares `kindOf` and a cursor parser:
+under that symbol, as `scripts/examples/harness.c` declares `kindOf` and a reader parser:
 
 ```c
 extern uint64_t kind_of(uint64_t c) __asm__("Millipede.Examples.kindOf");
 struct window { uint64_t lo; uint64_t hi; };
-extern uint64_t cursor_number(const uint8_t *data, uint64_t len, struct window *w)
-    __asm__("Millipede.Examples.Cursor.number");
+extern uint64_t reader_number(const uint8_t *data, uint64_t len, struct window *w)
+    __asm__("Millipede.Examples.Reader.number");
 ```
 
 A word, byte, `Bool` or size is one argument, a reference is a pointer, a slice is a pointer and a
-length, a cursor or a writer is its slice followed by a pointer to its window, and a sticky writer
+length, a reader or a writer is its slice followed by a pointer to its window, and a sticky writer
 adds a pointer to its flag. A structure is laid out as C lays it out, and a `Result` is a tag word,
 0 for `ok` and 1 for `err`, followed by its payload. A result of one or two words comes back in
 registers. A wider result goes through a hidden pointer that the caller passes as each C convention
@@ -1736,8 +1742,9 @@ loop calls a function. It is rounded up to a power of two, and the compile refus
 code is longer than the model allows for one pass over its body. A declared stack bound is the
 function's frame plus the largest declared stack of its callees, without rounding.
 
-A function whose loops run over a slice parameter, a subslice cut from a slice or array, a cursor's
-`rest` or `take`, or up to `min e N` for an argument `e`, also declares a cost linear in the sizes
+A function whose loops run over a slice parameter, a subslice cut from a slice or array, a reader's
+`restSlice`, `takeSlice` or `takeReader`, or up to `min e N` for an argument `e`, also declares a
+cost linear in the sizes
 of its arguments, where a size is a scalar's number or an array's or slice's length. A call whose
 arguments have static bounds, such as a literal, a constant or a slice cut to a literal length,
 charges the callee its cost at those bounds when that is less than its declared cost, which reaches
@@ -1753,7 +1760,7 @@ mp def recordCrc (buf : &(Arr UInt8 65536)) : UInt64 := do
 
 A loop over the elements of a slice has `sizeMax` as its static `f.cost` bound, while the linear
 cost in the declaration keeps the symbolic length of the slice, or of the base slice or array that
-a subslice or cursor views, so calls that statically bound the slice or array are charged at that
+a subslice or reader views, so calls that statically bound the slice or array are charged at that
 bound rather than `sizeMax`. The declaration of a generic function estimates the cost of its
 instances from its body, as terms in its size variables and in the words of its type variables, and
 the compile refuses an instance whose code exceeds the estimate. The estimates are loose, by a

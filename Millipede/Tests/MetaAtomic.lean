@@ -15,7 +15,7 @@ its result, bind it first, or return it as it is.
 The refusals name the write and the return of `err` after it: a write before a validation, the
 `ok` path of an atomic call before an `err`, the call of a function that is not atomic, and a write
 in a loop whose next iteration may return `err`. A function without a `Result`, without an
-exclusive parameter, or with a cursor is refused too.
+exclusive parameter, or with a reader is refused too.
 
 The suite catches a seeded bug: when the check took a loop's head to be the point before the
 loop, without the writes of the iterations before, `late` was accepted, its `#guard_msgs` failed,
@@ -151,7 +151,7 @@ public mp def atomic pure (v : UInt64) : Result Unit UInt64 := if v == 0 then er
 error: `Millipede.TestAtomic.span` is marked `atomic`, but `return err ()`, which may give `err`, can follow the assignment to `c`; validate before the first write, and call an atomic function last or `match` on its result
 -/
 #guard_msgs in
-public mp def atomic span (c : &mut Cursor UInt8) : Result Unit Unit := do
+public mp def atomic span (c : &mut Reader UInt8) : Result Unit Unit := do
   if 0 < c.len then
     c.advance 1
     return err ()

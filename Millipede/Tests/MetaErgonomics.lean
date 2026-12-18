@@ -11,14 +11,14 @@ set_option experimental.vcgen true
 
 Tests for ergonomic extensions over `Millipede/Meta/`:
 
-1. `Writer` and `Sticky` over struct array fields (single-level, nested, generic structs, local
-   mutable structs, loops with `invariant`, disjoint writers, passing `&mut w` to helpers, and
-   refusal on shared borrows, read-only aliases, and indexed fields).
-2. `atomic` functions taking `&mut Cursor`, `&mut Writer`, or `&mut Sticky` parameters (direct
-   validation, loops with invariants, `c.take` / `c.dropBack`, caller-to-callee `Window.recastK`
-   composition via `return` and `match`, mixed `Cursor` + struct parameters, struct-field
-   writers/cursors inside `atomic` callers, generic `atomic` cursors/writers, and refusals on
-   post-write `err`).
+1. `Writer` and `StickyWriter` over struct array fields (single-level, nested, generic structs,
+   local structs, passing `&mut w` to helpers, and refusal on shared borrows, read-only aliases,
+   and indexed fields).
+2. `atomic` functions taking `&mut Reader`, `&mut Writer`, or `&mut StickyWriter` parameters (direct
+   validation, loops with invariants, `c.takeSlice` / `c.dropBack`, caller-to-callee
+   `Window.recastK` composition via `return` and `match`, mixed `Reader` + struct parameters,
+   struct-field writers/readers inside `atomic` callers, generic `atomic` readers/writers, and
+   refusals on post-write `err`).
 3. Slicing struct array fields and mixed generic + concrete `mp def` definitions in a single
    compiled `mp unit`.
 -/
@@ -105,7 +105,7 @@ public mp def writeWholeBoxedField (b : &mut Boxed T n) (i : usize) (x : T)
 end
 
 -- =========================================================================
--- 2. Writer & Sticky over struct fields (positive + helpers + negative)
+-- 2. Writer & StickyWriter over struct fields (positive + helpers + negative)
 -- =========================================================================
 
 public mp def writePktField (p : &mut Pkt) : Unit := do
@@ -121,17 +121,17 @@ public mp def writeOuterField (o : &mut Outer) : Unit := do
   w.put 3
 
 public mp def stickyPktField (p : &mut Pkt) : Bool := do
-  let mut w := p.buf.sticky
+  let mut w := p.buf.stickyWriter
   w.put 7
   w.ok
 
 public mp def stickyInnerField (p : &mut Pkt) : Bool := do
-  let mut w := p.inner.arr.sticky
+  let mut w := p.inner.arr.stickyWriter
   w.put 9
   w.ok
 
 public mp def stickyFinishField (p : &mut Pkt) : Result Unit usize := do
-  let mut w := p.buf.sticky
+  let mut w := p.buf.stickyWriter
   w.put 1
   w.put 2
   return w.finish
@@ -148,12 +148,12 @@ public mp def writeInnerViaHelper (p : &mut Pkt) : Unit := do
   let mut w := p.inner.arr.writer
   writeTwoHelper (&mut w)
 
-public mp def stickyHelper (w : &mut Sticky UInt8) : Bool := do
+public mp def stickyHelper (w : &mut StickyWriter UInt8) : Bool := do
   w.put 5
   w.ok
 
 public mp def stickyPktViaHelper (p : &mut Pkt) : Bool := do
-  let mut w := p.buf.sticky
+  let mut w := p.buf.stickyWriter
   stickyHelper (&mut w)
 
 public mp def writeLocalStructField (x : UInt8) : UInt8 := do
@@ -189,8 +189,8 @@ public mp def writeBoxedFieldWriter (b : &mut Boxed UInt8 n) requires 1 ≤ n �
   w.put 1
 end
 
-public mp def readOuterCursor (o : &Outer) : UInt8 := do
-  let mut c := o.pkt.inner.arr.cursor
+public mp def readOuterReader (o : &Outer) : UInt8 := do
+  let mut c := o.pkt.inner.arr.reader
   if 0 < c.len then return c.peek
   return 0
 
@@ -222,16 +222,16 @@ public mp def badImmutableFieldWriter (p : &mut Pkt) : Unit := do
   w.put 1
 
 -- =========================================================================
--- 3. atomic combined with Cursor / Writer / Sticky
+-- 3. atomic combined with Reader / Writer / StickyWriter
 -- =========================================================================
 
-public mp def atomic atomicCursorPeek (c : &mut Cursor UInt8) : Result Unit UInt8 := do
+public mp def atomic atomicReaderPeek (c : &mut Reader UInt8) : Result Unit UInt8 := do
   if c.len == 0 then return err ()
   let v := c.peek
   c.advance 1
   return ok v
 
-public mp def atomic atomicCursorLoop (c : &mut Cursor UInt8) : Result Unit Unit := do
+public mp def atomic atomicReaderLoop (c : &mut Reader UInt8) : Result Unit Unit := do
   if c.len < 4 then return err ()
   for _ in 0...<4 invariant pref _ => c'.lo = c.lo + pref.length ∧ c'.hi = c.hi do
     c.advance 1
@@ -244,7 +244,7 @@ public mp def atomic atomicWriterTwo (w : &mut Writer UInt8)
   w.put 2
   return ok ()
 
-public mp def atomic atomicStickyTwo (w : &mut Sticky UInt8) : Result Unit Bool := do
+public mp def atomic atomicStickyTwo (w : &mut StickyWriter UInt8) : Result Unit Bool := do
   if w.len < 2 then return err ()
   w.put 1
   w.put 2
@@ -256,9 +256,9 @@ public mp def atomic atomicWriterLoop (w : &mut Writer UInt8) : Result Unit Unit
     w.put 1
   return ok ()
 
-public mp def atomic atomicCursorCaller (c : &mut Cursor UInt8) : Result Unit UInt8 := do
+public mp def atomic atomicReaderCaller (c : &mut Reader UInt8) : Result Unit UInt8 := do
   if c.len < 2 then return err ()
-  return atomicCursorPeek (&mut c)
+  return atomicReaderPeek (&mut c)
 
 public mp def atomic atomicPktDirectWriter (p : &mut Pkt) : Result Unit Unit := do
   if p.tag == 0 then return err ()
@@ -272,18 +272,18 @@ public mp def atomic atomicPktWriterCaller (p : &mut Pkt) : Result Unit Unit := 
   let mut w := p.buf.writer
   return atomicWriterTwo (&mut w)
 
-public mp def atomic atomicPktCursorCaller (p : &mut Pkt) : Result Unit UInt8 := do
+public mp def atomic atomicPktReaderCaller (p : &mut Pkt) : Result Unit UInt8 := do
   if p.tag == 0 then return err ()
-  let mut c := p.buf.cursor
-  return atomicCursorPeek (&mut c)
+  let mut c := p.buf.reader
+  return atomicReaderPeek (&mut c)
 
-public mp def atomic atomicStickyCaller (w : &mut Sticky UInt8) : Result Unit Bool := do
+public mp def atomic atomicStickyCaller (w : &mut StickyWriter UInt8) : Result Unit Bool := do
   if w.len < 2 then return err ()
   return atomicStickyTwo (&mut w)
 
-public mp def atomic atomicCursorTakeAndDrop (c : &mut Cursor UInt8) : Result Unit UInt8 := do
+public mp def atomic atomicReaderTakeAndDrop (c : &mut Reader UInt8) : Result Unit UInt8 := do
   if c.len < 3 then return err ()
-  let head := c.take 2
+  let head := c.takeSlice 2
   c.dropBack 1
   return ok head[0]
 
@@ -300,7 +300,7 @@ public mp def atomic atomicMatchWriterUnchecked (w : &mut Writer UInt8) : Result
   | err _ => return err ()
   | ok _ => return ok ()
 
-public mp def atomic atomicCursorAndPkt (c : &mut Cursor UInt8) (p : &mut Pkt) :
+public mp def atomic atomicReaderAndPkt (c : &mut Reader UInt8) (p : &mut Pkt) :
     Result Unit UInt8 := do
   if c.len == 0 then return err ()
   let v := c.peek
@@ -322,9 +322,9 @@ public mp def atomic badAtomicPktWriter (p : &mut Pkt) : Result Unit Unit := do
 error: `Millipede.TestErgonomics.badAtomicTakeBeforeErr` is marked `atomic`, but `return err ()`, which may give `err`, can follow the assignment to `c`; validate before the first write, and call an atomic function last or `match` on its result
 -/
 #guard_msgs in
-public mp def atomic badAtomicTakeBeforeErr (c : &mut Cursor UInt8) : Result Unit Unit := do
+public mp def atomic badAtomicTakeBeforeErr (c : &mut Reader UInt8) : Result Unit Unit := do
   if c.len < 2 then return err ()
-  let head := c.take 1
+  let head := c.takeSlice 1
   if c.len == 0 || head[0] == 0 then return err ()
   return ok ()
 
@@ -337,7 +337,7 @@ variable {T : Type}
 private mp def genPrivId (x : T) : T := x
 public mp def genIdentity (x : T) : T := genPrivId x
 
-public mp def atomic genAtomicCursorPeek (c : &mut Cursor T) : Result Unit T := do
+public mp def atomic genAtomicReaderPeek (c : &mut Reader T) : Result Unit T := do
   if c.len == 0 then return err ()
   let v := c.peek
   c.advance 1
@@ -365,10 +365,10 @@ variable {T : Type}
 public mp def genAfterConcrete (x : T) (y : UInt64) : UInt64 := concreteFirst y
 end
 
-public mp def atomic callGenCursorAndWriter (p : &mut Pkt) : Result Unit UInt8 := do
+public mp def atomic callGenReaderAndWriter (p : &mut Pkt) : Result Unit UInt8 := do
   if p.tag == 0 then return err ()
-  let mut c := p.inner.arr.cursor
-  match genAtomicCursorPeek (&mut c) with
+  let mut c := p.inner.arr.reader
+  match genAtomicReaderPeek (&mut c) with
   | err _ => return err ()
   | ok v =>
     let mut w := p.buf.writer
@@ -380,21 +380,21 @@ public mp def concreteCallsGeneric (x : UInt64) (y : UInt8) (p : &mut Pkt) : Res
   let t := genIdentity x
   let b := genIdentity y
   p.tag := concreteFirst t +% b.toUInt64
-  return callGenCursorAndWriter (&mut p)
+  return callGenReaderAndWriter (&mut p)
 
 -- =========================================================================
--- 5. mp_norm VC normalization for Cursor / Writer / Slice / Range
+-- 5. mp_norm VC normalization for Reader / Writer / Slice / Range
 -- =========================================================================
 
 set_option mp.autoProve false in
-public mp def normCursorRead (c : &mut Cursor UInt8)
+public mp def normReaderRead (c : &mut Reader UInt8)
     ensures c'.hi = c.hi : Result Unit UInt8 := do
   if c.len < 2 then return err ()
   let v := c.peek
   c.advance 2
   return ok v
 
-mp prove normCursorRead by
+mp prove normReaderRead by
   mp_vcgen
   all_goals mp_norm
   all_goals try (first | trivial | omega | grind)

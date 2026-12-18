@@ -113,7 +113,7 @@ structure LoopHint where
   world : Bool := false
   /-- the exclusive slice parameters, whose values the body writes as the arrays `toVector` gives -/
   slices : List Name := []
-  /-- the cursor/writer window parameters, whose initial value `Window.start` gives -/
+  /-- the reader/writer window parameters, whose initial value `Window.start` gives -/
   windows : List Name := []
 
 /-- What the check reads of the function. This is data. -/
@@ -132,7 +132,7 @@ structure Ctx where
   effectful : Bool := false
   /-- the exclusive slice parameters, whose values the body writes as arrays -/
   slices : List Name := []
-  /-- the cursor/writer window parameters, whose initial value `Window.start` gives -/
+  /-- the reader/writer window parameters, whose initial value `Window.start` gives -/
   windows : List Name := []
 
 /-- The check, which collects the hints of the loops it meets. -/

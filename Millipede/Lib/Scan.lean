@@ -3,10 +3,10 @@ module
 public import Millipede.Lib.Wire
 
 /-!
-# Cursor, slice, and framing combinators
+# Reader, slice, and framing combinators
 
 Reusable, verified primitives for bounded slice copying, non-sticky `Writer UInt8` encoding,
-length-prefixed `Cursor UInt8` framing, prefix matching, line-ending stripping, byte scanning,
+length-prefixed `Reader UInt8` framing, prefix matching, line-ending stripping, byte scanning,
 and constant-time byte-slice comparison.
 -/
 
@@ -261,11 +261,11 @@ mp prove putLengthPrefixed by
   simp_all [Nat.mod_eq_of_lt (by omega : src.toList.length < 18446744073709551616),
     List.append_assoc]
 
-/-! ## Cursor framing -/
+/-! ## Reader framing -/
 
 -- Read a 4-byte big-endian length prefix and copy that many bytes from `c` into `out`.
 -- Leaves `c` and `out` unchanged on error.
-public mp def takeLengthPrefixed (c : &mut Cursor UInt8) (out : &mut [UInt8]) ensures
+public mp def takeLengthPrefixed (c : &mut Reader UInt8) (out : &mut [UInt8]) ensures
   (∀ n,
       result = ok n →
         n ≤ out.len ∧
@@ -285,7 +285,7 @@ public mp def takeLengthPrefixed (c : &mut Cursor UInt8) (out : &mut [UInt8]) en
   if c.len - 4 < n then
     return err ()
   c.advance 4
-  let s := c.take n
+  let s := c.takeSlice n
   copySlice (&mut out) 0 s
   return ok n
 
@@ -437,7 +437,7 @@ mp prove sliceStartsWith by
 
 -- If the remaining bytes of `c` start with `pref`, advance `c` past `pref` and return `true`;
 -- otherwise leave `c` unchanged and return `false`.
-public mp def consumePrefix (c : &mut Cursor UInt8) (pref : &[UInt8]) ensures
+public mp def consumePrefix (c : &mut Reader UInt8) (pref : &[UInt8]) ensures
   (result = true →
       pref.toList.isPrefixOf (Window.rest c_data c) = true ∧
         pref.len ≤ c.len ∧

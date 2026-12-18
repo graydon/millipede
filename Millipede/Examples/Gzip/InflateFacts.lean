@@ -44,7 +44,7 @@ public theorem bytesBits_append (xs ys : List UInt8) :
     BitBuf.bytesBits (xs ++ ys) = BitBuf.bytesBits xs ++ BitBuf.bytesBits ys := by
   simp [BitBuf.bytesBits]
 
-/-- `BitBuf.take` preserved under cursor re-wrapping. -/
+/-- `BitBuf.take` preserved under reader re-wrapping. -/
 public theorem Took.repack {d d' : Slice UInt8} {c : Window 0 d.len} {w : Window 0 d'.len}
     {a : Window w.lo w.hi} {c' : Window c.lo c.hi} {b b' : BitBuf} {n v : Nat}
     (h : BitBuf.Took d' w b n v a b') (hd : d'.toList = d.toList)

@@ -34,7 +34,7 @@ trace invariants and monitors, two-party protocols, guarded places and failure a
   as `events.length ≤ 6` after five `if`s that may each call an extern, is not proved. The admission
   hypothesis is simplified before `vcgen` and only the goals after it, so the calls in
   `Spec.bind_ite`'s hypotheses keep the arguments that the facts of `effectHyps` name.
-- A function that calls an extern takes no exclusive slice or cursor, because its contract's results
+- A function that calls an extern takes no exclusive slice or reader, because its contract's results
   are a tuple whose types cannot name a parameter.
 
 ## Facts across calls, joins and loops
@@ -208,8 +208,8 @@ trace invariants and monitors, two-party protocols, guarded places and failure a
 - The clause `∀ e, result = err e → p' = p ∧ …` is conjoined into `f.Post` and stated alone as
   `f.atomic`, proved first, and `f.spec` follows by `Atomic.post_and`. There is no `mp prove` for
   `f.atomic`; when the automation fails, `mp prove` proves the whole postcondition.
-- An atomic function returns a `Result` and has an exclusive parameter. It takes no cursor, because
-  a cursor's final window is not of its parameter's type. An exclusive slice gives the clause `s' =
+- An atomic function returns a `Result` and has an exclusive parameter. It takes no reader, because
+  a reader's final window is not of its parameter's type. An exclusive slice gives the clause `s' =
   s.toVector`. A generic function that calls no extern may be atomic and publishes `keeps`; both
   statements bind the type and size parameters implicitly, and a caller reads them at the instance
   it calls.

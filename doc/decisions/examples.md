@@ -60,7 +60,7 @@ implementations each is tested against.
 
 ## DEFLATE and gzip
 
-- `Lib/BitCursor.lean` reads bits least significant first into a 64-bit `BitBuf` with a sticky flag,
+- `Lib/BitReader.lean` reads bits least significant first into a 64-bit `BitBuf` with a sticky flag,
   so a decoder checks once a part. `BitOut` keeps fewer than eight bits between calls, a ghost
   field.
 - A Huffman code keeps a canonical code's counts and symbols, as zlib's `puff` does, and a table of
@@ -71,7 +71,7 @@ implementations each is tested against.
   state is split into `Block`, `Codes` and `BitBuf`.
 - The gzip reader stops a step while fewer than 1024 bytes remain and input has not ended, since a
   dynamic header is about 570 bytes. The window is 98304 bytes: 32768 of history and 65536 of new
-  output, which one call of the CRC-32 covers. One bit cursor reads header, stream and trailer, so
+  output, which one call of the CRC-32 covers. One bit reader reads header, stream and trailer, so
   multi-member files decode with no bytes pushed back.
 - The compressor writes fixed-Huffman blocks of at most 65535 bytes from a hash table of 16384
   heads, falls back to a stored block, and reuses `Lz4.read4` and `Lz4.matchLength`. Its output is
@@ -122,7 +122,7 @@ implementations each is tested against.
   whole block are combined one at a time. `XorAt` in `AeadFacts.lean` says which bytes of the
   output are encrypted so far, so a loop's invariant is one `XorAt` and the step is `xorAt_word`
   or `xorAt_byte`. A writer, or a helper that takes the output as an exclusive slice, costs a
-  call and a cursor's bounds per byte, and its reborrows give each step a pair of equations a
+  call and a reader's bounds per byte, and its reborrows give each step a pair of equations a
   `rw` cannot use, because the slice's length is in a type.
 - Poly1305's `wordAt` reads a word with one `LE4` read when its four bytes are in the message,
   and falls back to the byte-wise `wordPad` at the end.
@@ -203,7 +203,7 @@ implementations each is tested against.
   table, `WgSetup` startup, and `Wg` the reactor. All but `WgProto` are checked in constant-time
   mode, and they target x86-64 only because the primitives they call do.
 - The parser of `WgText` and `WgConfig` reads the file as a slice, and each line, key and value
-  through a cursor over it, so its contracts name no positions. A value parser returns `Result`,
+  through a reader over it, so its contracts name no positions. A value parser returns `Result`,
   and one that writes its caller's place on success, such as `parseKey`, `parseEndpoint`,
   `setSection` and the setters of `[Interface]`, is atomic. `setPeer` is not, because the
   automation does not prove `atomic` of a function that lends a field of its parameter to an

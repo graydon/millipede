@@ -43,7 +43,7 @@ the cell of the array, so a read through a slice reads the array as it is when t
 Core's does. A slice parameter's array is a cell below the parameters', as a reference's target
 is. A call passes a slice as the elements it views and writes an exclusive slice's final elements
 back into the array with `Op.spanWrite`. A callee whose types name its arguments is seen through
-`Fun.via`, which converts the arguments to the callee's types and its results back. A cursor's
+`Fun.via`, which converts the arguments to the callee's types and its results back. A reader's
 window has the code `Code.window lo₀ hi₀` of its bounds, and a call recasts it to the callee's
 bounds and back with `Window.recastK`.
 -/
@@ -307,7 +307,7 @@ holds as a slice value of that path, in a slice parameter's own cell and in a `l
 def Code.span (exclusive : Bool) (path : Core.Path) (c : Code) : Code :=
   ⟨Span, ⟨.slice exclusive c.ty, fun sp => .slice path sp.start sp.len⟩⟩
 
-/-- The code of a cursor's window between `lo₀` and `hi₀`. -/
+/-- The code of a reader's window between `lo₀` and `hi₀`. -/
 def Code.window (lo₀ hi₀ : Nat) : Code := ⟨Window lo₀ hi₀, inferInstance⟩
 
 /-- The bound `lo` of a window, or `hi` when `hi` holds, replaced by the window's checked
@@ -466,7 +466,7 @@ def Code.slice (c : Code) : Code := ⟨Slice c.lean, @instDataSlice c.lean c.dat
 
 /-- A parameter: the value it passes and how. A parameter passed by reference or as a slice has a
 target cell, which holds the value the body sees, of code `inner`, given by `enter` from the value
-passed. The body of a function sees an exclusive slice as an array of its length, and a cursor's
+passed. The body of a function sees an exclusive slice as an array of its length, and a reader's
 window as a window inside the one passed, so their `inner` codes name the parameter's value. This
 is data. -/
 inductive Param where
@@ -748,7 +748,7 @@ def Fun.collect {T : Type} : (cs : List Code) → (Store cs → T) → Fun cs T
 /-- A callee seen through conversions: the function of the arguments `xs` that converts them to the
 callee's arguments, which `pre xs` passes on, calls `call` with them, and converts what the call
 gives back with `post`. A callee whose types name its arguments, as the final value of an
-exclusive slice and a cursor's window do, is called through such a view. -/
+exclusive slice and a reader's window do, is called through such a view. -/
 def Fun.via {cs : List Code} {T Y : Type} {R : Y → Type} (pre : Store cs → (Y → Option T) → Option T)
     (call : (y : Y) → Option (R y)) (post : (y : Y) → R y → Option T) : Fun cs (Option T) :=
   Fun.collect cs fun xs => pre xs fun y => bind (call y) (post y)

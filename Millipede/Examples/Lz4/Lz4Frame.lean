@@ -17,7 +17,7 @@ The functions of this module are pure, and each takes the arrays of a reactor's 
 needs as references: `raw` for one block of decompressed bytes, `packed` for one block as it is
 on the wire, `hashes` for the compressor's table and `field` for a field the decompressor has
 read. `putHeader`, `packBlock` and `putTrailer` write the parts of a frame through writers, and
-`checkHeader`, `blockLength`, `unpackBlock` and `checkTrailer` read them through read cursors,
+`checkHeader`, `blockLength`, `unpackBlock` and `checkTrailer` read them through read readers,
 each field through `takeField` as a byte-order field `LE4`. The CRC is `crc32` of
 `Millipede.Examples.Net.Udp`, over the table that `mp table` computes. Each tests the lengths it
 is given rather than requiring them, except that `packBlock` requires a block of at most
@@ -477,7 +477,7 @@ mp prove packBlock by
 /-! ## Reading a frame -/
 
 set_option mp.autoProve false in
-mp def takeField (c : &mut Cursor UInt8)
+mp def takeField (c : &mut Reader UInt8)
     ensures (fieldSize ≤ (Window.rest c_data c).length ↔ ∃ v, result = ok v) ∧
       ∀ v, result = ok v →
         fieldSize ≤ (Window.rest c_data c).length ∧
@@ -572,7 +572,7 @@ mp prove takeField by
 set_option mp.autoProve false in
 public mp def checkHeader (field : &(Arr UInt8 headerSize))
     ensures result = true ↔ field.toList = Spec.headerBytes : Bool := do
-  let mut c := field.cursor
+  let mut c := field.reader
   match takeField (&mut c) with
   | err _ => return false
   | ok magic =>
@@ -650,7 +650,7 @@ public mp def blockLength (field : &(Arr UInt8 headerSize))
     ensures ∃ v : UInt64, result = ok v ∧
       v.toNat = decodeLE (field.toList.take fieldSize) ∧
       v.toNat < fieldRange : Result Unit UInt64 := do
-  let mut c := field.cursor
+  let mut c := field.reader
   return takeField (&mut c)
 
 mp prove blockLength by
@@ -789,7 +789,7 @@ set_option mp.autoProve false in
 public mp def checkTrailer (packed : &(Arr UInt8 packedMax)) (crc : UInt64)
     ensures result = true ↔
       packed.toList.take fieldSize = Spec.le32 ((crc ^^^ crcMask.toNat) % fieldRange) : Bool := do
-  let mut c := packed.cursor
+  let mut c := packed.reader
   match takeField (&mut c) with
   | err _ => return false
   | ok check => return check == (crc ^^^ crcMask) % fieldRange

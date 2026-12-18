@@ -52,7 +52,7 @@ attribute [local grind =] Header.encode in
 public mp def answerSticky (out : &mut [UInt8]) (h : &Header) requires h.Fits
     ensures ∀ n, result = ok n → written (out'.toList.map UInt8.toNat) n = h.encode :
     Result Unit usize := do
-  let mut w := out.sticky
+  let mut w := out.stickyWriter
   putU16Sticky (&mut w) h.id
   putU16Sticky (&mut w) h.control
   putU16Sticky (&mut w) h.questions

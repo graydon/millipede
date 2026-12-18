@@ -8,7 +8,7 @@ public import Millipede.Examples.Features.MultiImporter
 public import Millipede.Examples.Features.MultiCiteB
 public import Millipede.Examples.Small.Tokens
 public import Millipede.Examples.Small.CapUpper
-public import Millipede.Examples.Features.CursorB
+public import Millipede.Examples.Features.ReaderB
 public import Millipede.Examples.Features.WireB
 public import Millipede.Examples.Net.Ipv4
 public import Millipede.Examples.Net.Udp

@@ -77,7 +77,7 @@ private theorem hash_idx_lt (v : UInt64) : ((v * 2654435761) >>> 20 % 4096).toNa
   rw [UInt64.toNat_mod]; exact Nat.mod_lt _ (by decide)
 
 set_option mp.autoProve false in
-mp def putExt (w : &mut Sticky UInt8) (rest : usize) requires rest ≤ blockMax
+mp def putExt (w : &mut StickyWriter UInt8) (rest : usize) requires rest ≤ blockMax
     ensures (w'.ok → w.ok ∧ w'.written = w.written ++ (Spec.extBytes rest).map UInt8.toNat) ∧
       (w.ok → w.pos + (rest / 255 + 1) ≤ w.end → w'.ok ∧ w'.pos = w.pos + (rest / 255 + 1)) ∧
       w'.end = w.end : Unit := do
@@ -137,7 +137,7 @@ mp prove putExt by
 
 -- The offset and the extension of the match length of a sequence.
 set_option mp.autoProve false in
-mp def putMatch (w : &mut Sticky UInt8) (offset : usize) (mlen : usize)
+mp def putMatch (w : &mut StickyWriter UInt8) (offset : usize) (mlen : usize)
     requires offset < 65536 ∧ 4 ≤ mlen ∧ mlen ≤ 65536
     ensures (w'.ok → w.ok ∧
         w'.written = w.written ++ (Spec.matchBytes offset mlen).map UInt8.toNat) ∧
@@ -251,7 +251,7 @@ mp prove matchLength by
 -- The token of a sequence with `litLen` literals and the match nibble `mTok`, then the extension
 -- of the literal length.
 set_option mp.autoProve false in
-mp def putToken (w : &mut Sticky UInt8) (litLen : usize) (mTok : UInt8)
+mp def putToken (w : &mut StickyWriter UInt8) (litLen : usize) (mTok : UInt8)
     requires litLen ≤ blockMax ∧ mTok < 16
     ensures (w'.ok → w.ok ∧
         w'.written = w.written ++ (Enc.tokenBytes litLen mTok).map UInt8.toNat) ∧
@@ -306,7 +306,7 @@ mp prove putToken by
 
 -- The literals of a sequence.
 set_option mp.autoProve false in
-mp def putRun (w : &mut Sticky UInt8) (lits : &[UInt8]) requires lits.len ≤ blockMax
+mp def putRun (w : &mut StickyWriter UInt8) (lits : &[UInt8]) requires lits.len ≤ blockMax
     ensures (w'.ok → w.ok ∧ w'.written = w.written ++ lits.toList.map UInt8.toNat) ∧
       (w.ok → w.pos + lits.len ≤ w.end → w'.ok ∧ w'.pos = w.pos + lits.len) ∧ w'.end = w.end :
     Unit := do
@@ -355,7 +355,7 @@ mp prove putRun by
 
 -- The token of a sequence, with the match nibble `mTok`, then its literals.
 set_option mp.autoProve false in
-mp def putLiterals (w : &mut Sticky UInt8) (lits : &[UInt8]) (mTok : UInt8)
+mp def putLiterals (w : &mut StickyWriter UInt8) (lits : &[UInt8]) (mTok : UInt8)
     requires lits.len ≤ 65536 ∧ mTok < 16
     ensures (w'.ok → w.ok ∧
         w'.written = w.written ++ (Spec.literalBytes lits.toList mTok).map UInt8.toNat) ∧
@@ -397,7 +397,7 @@ public mp def encodeBlock (src : &[UInt8]) (hashes : &mut (Arr UInt64 hashCount)
       ∀ k, result = ok k → k ≤ dst.len ∧ Spec.Encodes src.toList (dst'.toList.take k) :
     Result Unit usize := do
   let len := src.len
-  let mut w := dst.sticky
+  let mut w := dst.stickyWriter
   let mut anchor : usize := 0
   let mut pos : usize := 0
   if len > matchLimit then

@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Examples.Gzip.DeflateEncodeProof
-public import Millipede.Lib.BitCursor
+public import Millipede.Lib.BitReader
 
 /-!
 # The bits the compressor's writes append

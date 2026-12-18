@@ -81,9 +81,9 @@ and structures" and "Containers".
 
 ## Views lent to instances
 
-- A caller lends an instance a slice, a writer, a sticky writer or a cursor as it lends one to any
+- A caller lends an instance a slice, a writer, a sticky writer or a reader as it lends one to any
   function, and the instance compiles as a concrete function that takes one, so the headline needs
-  nothing new. `matchParams` binds through a slice's elements, a cursor's window matches any window,
+  nothing new. `matchParams` binds through a slice's elements, a reader's window matches any window,
   and an array lent to a slice parameter is checked again once the call has bound its parameters.
 - A contract reads a writer's bytes and words as numbers and other elements as themselves. A generic
   writer's contract reads its elements as values of `T`, and `written_map` relates the two at an

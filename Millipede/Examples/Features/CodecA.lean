@@ -5,7 +5,7 @@ public import Millipede.Meta
 /-!
 # A codec of arrays generic in the element type: the generic functions
 
-The functions of this module copy runs of elements of any type `T` through writers and cursors,
+The functions of this module copy runs of elements of any type `T` through writers and readers,
 which a caller lends as `&mut w` or `&mut c`, so one body serves a stream of bytes, of words or of
 records. Each is checked and proved once for every `T` and every length, and the driver compiles
 an instance for each type and length a program calls it at. `Millipede.Examples.Features.CodecB` calls
@@ -14,9 +14,9 @@ them at a structure of two words and at bytes.
 - `putAll` writes every element of a slice, and its contract is that the elements written are
   those written before followed by the slice's.
 - `putArr` writes every element of an array, by lending a slice of all of it to `putAll`.
-- `getAll` reads elements from a cursor into an exclusive slice until either runs out, and gives
+- `getAll` reads elements from a reader into an exclusive slice until either runs out, and gives
   how many it read.
-- `getArr` reads elements from a cursor into an array, by lending a slice of all of it to
+- `getArr` reads elements from a reader into an array, by lending a slice of all of it to
   `getAll`.
 -/
 
@@ -59,7 +59,7 @@ public mp def putArr (w : &mut Writer T) (a : &(Arr T n)) requires w.pos + n ≤
     ensures w'.written = w.written ++ a.toList : Unit := do
   putAll (&mut w) (&a[0...<n])
 
-mp def getAll (c : &mut Cursor T) (dst : &mut [T]) ensures result ≤ dst.len : usize := do
+mp def getAll (c : &mut Reader T) (dst : &mut [T]) ensures result ≤ dst.len : usize := do
   let mut k : usize := 0
   -- the count is at most the number of elements passed, also after a `break`, which asks for the
   -- invariant at the whole range
@@ -70,7 +70,7 @@ mp def getAll (c : &mut Cursor T) (dst : &mut [T]) ensures result ≤ dst.len : 
     k := k + 1
   k
 
-public mp def getArr (c : &mut Cursor T) (a : &mut (Arr T n)) requires n ≤ sizeMax
+public mp def getArr (c : &mut Reader T) (a : &mut (Arr T n)) requires n ≤ sizeMax
     ensures result ≤ n : usize := do
   getAll (&mut c) (&mut a[0...<n])
 

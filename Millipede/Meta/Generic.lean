@@ -117,7 +117,7 @@ partial def matchParams (bound : Array (Option MArg)) : MTy → MTy → Option (
     matchParams bound pattern actual
   | .ref x pattern, .ref y actual => if x == y then matchParams bound pattern actual else none
   | .slice x pattern, .slice y actual => if x == y then matchParams bound pattern actual else none
-  -- a cursor's window names the caller's slice, which the parameter's names the callee's
+  -- a reader's window names the caller's slice, which the parameter's names the callee's
   | .window _, .window _ => some bound
   | .result e o, .result e' o' | .pair e o, .pair e' o' => do
     matchParams (← matchParams bound e e') o o'

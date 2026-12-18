@@ -461,7 +461,7 @@ def` proves it as `f.denote_eq` and reports an error when it cannot.
 `mp def` proves it through the body's typed term, which it writes next to the Core term, in
 `Millipede/Meta/Translate.lean`. Typed terms cover straight-line code over scalars, structures with
 or without ghost data, refinements, enums and `Result`, `if`s, `match`es, loops, reference
-parameters, slices, cursors and their parameters, calls of functions, of instances of generic
+parameters, slices, readers and their parameters, calls of functions, of instances of generic
 functions and of externs that take one argument by reference, or several places without elements,
 and the bodies of generic functions, whose terms take the types and sizes, each type's `Data` and
 what they fit as parameters. A body that no typed term covers has no normal form, and `mp def`
@@ -535,7 +535,7 @@ that may precede an `err` and gives `vcgen` an invariant for each loop. The kern
 `f.atomic`, so a wrong check would leave it unproved. An effectful function may be atomic too, and
 its clause speaks of memory alone, since an event already made stays made. An exclusive slice gives
 back an array of its length, and a caller may lend a cut slice `buf[a...<b]` to an atomic callee and
-see the buffer unchanged on failure. A cursor cannot be lent to an atomic function.
+see the buffer unchanged on failure. A reader cannot be lent to an atomic function.
 
 ### Relations across steps
 
@@ -1205,7 +1205,7 @@ BLAKE2s's compression in `Examples/Crypto/Blake2s.lean` computes RFC 7693's, and
 operations of `Examples/Crypto/Field25519.lean` compute modulo `2^255 - 19`, while the loops over
 blocks and the X25519 ladder are tested against Python and OpenSSL rather than proved.
 
-DEFLATE and gzip are specified per RFC 1951 and 1952 in `Examples/Gzip/DeflateSpec.lean` and `Examples/Gzip/GzipSpec.lean`, and `Tests/Programs/Deflate.lean` checks the specification against zlib streams by kernel evaluation. On the writing side, `Deflate.Spec.inflate_stream` in `Examples/Gzip/DeflateEncodeProof.lean` proves that a stream of fixed and stored blocks with valid backward copies decodes to its expanded tokens, resting on `decodeSymbol_symbolBits`, `decodeSymbol_fixedLit`, `decodeSymbol_fixedDist`, `blocks_fixed`, and `blocks_stored`. `BitOut.put` and `BitOut.flush` in `Lib/BitCursor.lean` and `Deflate.BitAppends` in `Examples/Gzip/DeflateWriteProof.lean` relate written bytes to appended bits, so `Deflate.putSymbol` and `Deflate.putCopy` with `TablesOk` tables emit `tokenBits`.
+DEFLATE and gzip are specified per RFC 1951 and 1952 in `Examples/Gzip/DeflateSpec.lean` and `Examples/Gzip/GzipSpec.lean`, and `Tests/Programs/Deflate.lean` checks the specification against zlib streams by kernel evaluation. On the writing side, `Deflate.Spec.inflate_stream` in `Examples/Gzip/DeflateEncodeProof.lean` proves that a stream of fixed and stored blocks with valid backward copies decodes to its expanded tokens, resting on `decodeSymbol_symbolBits`, `decodeSymbol_fixedLit`, `decodeSymbol_fixedDist`, `blocks_fixed`, and `blocks_stored`. `BitOut.put` and `BitOut.flush` in `Lib/BitReader.lean` and `Deflate.BitAppends` in `Examples/Gzip/DeflateWriteProof.lean` relate written bytes to appended bits, so `Deflate.putSymbol` and `Deflate.putCopy` with `TablesOk` tables emit `tokenBits`.
 
 `Deflate.fixedBlock` via `fixedSearch` and `fixedTail`, `Deflate.storedBlock`, `Deflate.packBlock`, and `Deflate.finishStream` produce valid blocks and the eight-byte trailer. `Examples/Gzip/GzipEncodeProof.lean` proves `Deflate.crc32_of_crcFold`, equating `Examples/Net/Udp.lean`'s CRC-32 to `Deflate.Spec.crc32`, and `Deflate.member_of_gzipStream` shows that the header, `BodyOk` blocks, and trailer satisfy `Deflate.Spec.MemberWellFormed` and decode via `Deflate.Spec.gunzip`. In `Examples/Gzip/GzipTool.lean`, `Deflate.gzip_traceObligations` and `Deflate.gzip_encodes` prove the prefix-closed `GzipTraceOk` property.
 

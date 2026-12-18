@@ -48,7 +48,7 @@ mp def packTag (out : &mut (Arr UInt8 16)) (tag : &(Arr UInt8 3))
   putAll (&mut w) (&tag)
 
 mp def unpackSamples (packed : &(Arr Sample 8)) (back : &mut (Arr Sample 4)) : usize := do
-  let mut c := packed.cursor
+  let mut c := packed.reader
   c.advance 4
   getArr (&mut c) (&mut back)
 

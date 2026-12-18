@@ -5,12 +5,12 @@ public import Millipede.Lib.Bytes
 public import Millipede.Lib.Writer
 
 /-!
-# Wire serialization over writers and cursors
+# Wire serialization over writers and readers
 
-Reusable big-endian and little-endian wire codecs over `Writer UInt8` and `Cursor UInt8`, built on
+Reusable big-endian and little-endian wire codecs over `Writer UInt8` and `Reader UInt8`, built on
 `Millipede.Lib.Bytes` (`BE2`, `LE2`, `BE4`, `LE4`, `BE8`, `LE8`) and `Millipede.Lib.Writer`
 (`Writer.stickyPut`), together with pure `List UInt8` wire models (`encodeU32`, `encodeU64`,
-`takeU32`, `takeU64`) and cursor/slice list lemmas.
+`takeU32`, `takeU64`) and reader/slice list lemmas.
 -/
 
 set_option experimental.vcgen true
@@ -91,7 +91,7 @@ public theorem takeU64_length {b r : List UInt8} {v : UInt64} (h : takeU64 b = s
       | contradiction
       | (cases h; simp; omega))
 
-/-! ## Cursor and slice list lemmas -/
+/-! ## Reader and slice list lemmas -/
 
 public theorem nat_le_of_decide_lt_false {a b : Nat} (h : decide (b < a) = false) : a ≤ b := by
   by_cases hm : b < a <;>
@@ -356,7 +356,7 @@ mp prove putLE8 by
   all_goals grind only [Window.inside, Slice.bounded, Vector.length_toList]
 
 -- Copy at most `maxLen` bytes from `src` to `w`, clearing `ok` if `src.len > maxLen`.
-public mp def putSliceBounded (w : &mut Writer UInt8) (ok : &mut Bool) (src : &mut Cursor UInt8)
+public mp def putSliceBounded (w : &mut Writer UInt8) (ok : &mut Bool) (src : &mut Reader UInt8)
   (maxLen : usize) ensures
   (ok' = true →
     ok = true ∧
@@ -402,10 +402,10 @@ mp prove putSliceBounded by
   all_goals try (intro _hok; omega)
   all_goals grind only [Window.inside, Slice.bounded]
 
-/-! ## Cursor codecs -/
+/-! ## Reader codecs -/
 
 -- Read a 2-byte big-endian integer from `c` and advance by 2 bytes.
-public mp def takeBE2 (c : &mut Cursor UInt8) (ok : &mut Bool) ensures
+public mp def takeBE2 (c : &mut Reader UInt8) (ok : &mut Bool) ensures
   (ok' = true →
     ok = true ∧
       2 ≤ c.len ∧
@@ -442,7 +442,7 @@ mp prove takeBE2 by
         rw [← h_get.1]; exact h_get.2⟩
 
 -- Read a 2-byte little-endian integer from `c` and advance by 2 bytes.
-public mp def takeLE2 (c : &mut Cursor UInt8) (ok : &mut Bool) ensures
+public mp def takeLE2 (c : &mut Reader UInt8) (ok : &mut Bool) ensures
   (ok' = true →
     ok = true ∧
       2 ≤ c.len ∧
@@ -479,7 +479,7 @@ mp prove takeLE2 by
         rw [← h_get.1]; exact h_get.2⟩
 
 -- Read a 4-byte big-endian integer from `c` and advance by 4 bytes.
-public mp def takeBE4 (c : &mut Cursor UInt8) (ok : &mut Bool) ensures
+public mp def takeBE4 (c : &mut Reader UInt8) (ok : &mut Bool) ensures
   (ok' = true →
     ok = true ∧
       4 ≤ c.len ∧
@@ -516,7 +516,7 @@ mp prove takeBE4 by
         rw [← h_get.1]; exact h_get.2⟩
 
 -- Read a 4-byte little-endian integer from `c` and advance by 4 bytes.
-public mp def takeLE4 (c : &mut Cursor UInt8) (ok : &mut Bool) ensures
+public mp def takeLE4 (c : &mut Reader UInt8) (ok : &mut Bool) ensures
   (ok' = true →
     ok = true ∧
       4 ≤ c.len ∧
@@ -553,7 +553,7 @@ mp prove takeLE4 by
         rw [← h_get.1]; exact h_get.2⟩
 
 -- Read an 8-byte big-endian integer from `c` and advance by 8 bytes.
-public mp def takeBE8 (c : &mut Cursor UInt8) (ok : &mut Bool) ensures
+public mp def takeBE8 (c : &mut Reader UInt8) (ok : &mut Bool) ensures
   (ok' = true →
     ok = true ∧
       8 ≤ c.len ∧
@@ -588,7 +588,7 @@ mp prove takeBE8 by
     exact ⟨by omega, rfl⟩
 
 -- Read an 8-byte little-endian integer from `c` and advance by 8 bytes.
-public mp def takeLE8 (c : &mut Cursor UInt8) (ok : &mut Bool) ensures
+public mp def takeLE8 (c : &mut Reader UInt8) (ok : &mut Bool) ensures
   (ok' = true →
     ok = true ∧
       8 ≤ c.len ∧

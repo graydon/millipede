@@ -3,7 +3,7 @@ module
 public import Millipede.Meta.Refine
 
 /-!
-# Slices and cursors in normal forms
+# Slices and readers in normal forms
 
 A slice views a run of consecutive elements of an array, and the normal form reads it as a
 `Slice α`, the list of the elements it views, which has at most `sizeMax` of them because every
@@ -13,10 +13,10 @@ never about where the elements sit. An exclusive slice parameter becomes an `Arr
 the body, so its final value keeps the length the caller lent, and the caller writes it back into
 the array it was cut from with `Op.splice`.
 
-A cursor is a slice and a window into it that only narrows. The window is a `Window lo₀ hi₀`, two
+A reader is a slice and a window into it that only narrows. The window is a `Window lo₀ hi₀`, two
 sizes `lo ≤ hi` that stay between the bounds `lo₀` and `hi₀`, which are ghost data, so a window
-of a cursor over a slice `d` has the type `Window 0 d.len`. A function that takes a cursor
-gives its window back as a `Window c.lo c.hi`, so its type says that the window after the call
+of a reader over a slice `d` has the type `Window 0 d.len`. A function that takes a reader
+gives its window back as a `Window r.lo r.hi`, so its type says that the window after the call
 lies inside the window before it.
 
 A typed term holds a slice as a `Span`, the positions of its elements in the array it is cut
@@ -89,7 +89,7 @@ instance {α : Type} [Data α] : Data (Slice α) :=
 @[simp] theorem Data.toVal_slice {α : Type} [Data α] (s : Slice α) :
     Data.toVal s = .agg (s.toList.map Data.toVal) := (rfl)
 
-/-- The window of a cursor: the sizes `lo ≤ hi`, which stay between `lo₀` and `hi₀`. This is
+/-- The window of a reader: the sizes `lo ≤ hi`, which stay between `lo₀` and `hi₀`. This is
 data, the two sizes, with their bounds as a proof. -/
 structure Window (lo₀ hi₀ : Nat) where
   /-- the first element of the window -/
@@ -127,18 +127,18 @@ writer's run of `put`, would double the terms of the proof with each. -/
   vcgen [Window.mk?]
   all_goals grind
 
-/-- A cursor over a slice of `α`: the slice it reads and its window into it. `mp def` recognises
-this type in a parameter `(c : &mut Cursor α)`, which stands for the slice and the window as two
+/-- A reader over a slice of `α`: the slice it reads and its window into it. `mp def` recognises
+this type in a parameter `(r : &mut Reader α)`, which stands for the slice and the window as two
 parameters. -/
-def Cursor (α : Type) : Type := (data : Slice α) × Window 0 data.len
+def Reader (α : Type) : Type := (data : Slice α) × Window 0 data.len
 
-/-- A window as the bounds of the windows it narrows to, which a function that takes a cursor
+/-- A window as the bounds of the windows it narrows to, which a function that takes a reader
 starts from. -/
 def Window.start {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : Window w.lo w.hi :=
   ⟨w.lo, w.hi, by grind⟩
 
 /-- Pass the window `w` to `k` as a window between `lo₀` and `hi₀`, where it lies between them,
-as a call passes a cursor's window at the callee's bounds and gives it back at the caller's. -/
+as a call passes a reader's window at the callee's bounds and gives it back at the caller's. -/
 def Window.recastK {lo hi lo₀ hi₀ : Nat} {A : Type} (w : Window lo hi)
     (k : Window lo₀ hi₀ → Option A) : Option A :=
   bind (Window.mk? w.lo w.hi) k
@@ -165,12 +165,13 @@ abbrev Window.rest {α : Type} {lo₀ hi₀ : Nat} (d : Slice α) (w : Window lo
 /-- A writer over an exclusive slice of `α`: the slice it writes and its window, whose `lo` is the
 position of the next write and whose `hi` is its end. `mp def` recognises this type in a parameter
 `(w : &mut Writer α)`, which stands for the exclusive slice `w_data` and the window `w` as two
-parameters, so a writer is a cursor whose slice is exclusive. -/
-def Writer (α : Type) : Type := Cursor α
+parameters, so a writer is a reader whose slice is exclusive. -/
+def Writer (α : Type) : Type := Reader α
 
 /-- A writer with sticky failure: a writer and a flag `ok`, which a write past the end clears. A
-parameter `(w : &mut Sticky α)` stands for the writer's two parameters and the flag `w_ok`. -/
-def Sticky (α : Type) : Type := Writer α × Bool
+parameter `(w : &mut StickyWriter α)` stands for the writer's two parameters and the flag `w_ok`.
+-/
+def StickyWriter (α : Type) : Type := Writer α × Bool
 
 /-- The position of a writer, where it writes next, which is the low bound of its window. -/
 abbrev Window.pos {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : usize := w.lo
@@ -178,12 +179,133 @@ abbrev Window.pos {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : usize := w.lo
 /-- The end of a writer's window, past which it writes nothing. -/
 abbrev Window.end {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : usize := w.hi
 
-/-- The number of elements remaining in a cursor's or writer's window. -/
+/-- The number of elements remaining in a reader's or writer's window. -/
 abbrev Window.len {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : usize := w.hi - w.lo
 
+/-- `Window.rest` over `w.start` is `Window.rest` over `w`. -/
+theorem Window.rest_start {α : Type} {lo₀ hi₀ : Nat} (d : Slice α)
+    (w : Window lo₀ hi₀) : Window.rest d w.start = Window.rest d w := rfl
+
+grind_pattern Window.rest_start => Window.rest d w.start
+
+/-- Two slices with the same elements and two windows with the same bounds have the same
+`Window.rest`. -/
+theorem Window.rest_congr {α : Type} {lo₀ hi₀ lo₁ hi₁ : Nat} {d d' : Slice α}
+    {w : Window lo₀ hi₀} {w' : Window lo₁ hi₁}
+    (hd : d'.toList = d.toList) (hlo : w'.lo = w.lo) (hhi : w'.hi = w.hi) :
+    Window.rest d' w' = Window.rest d w := by
+  simp only [Window.rest, hd, hlo, hhi]
+
+/-- A window whose low and high bounds meet views no elements. -/
+theorem Window.rest_empty {α : Type} {lo₀ hi₀ : Nat} (d : Slice α) (w : Window lo₀ hi₀)
+    (h : w.lo = w.hi) : Window.rest d w = [] := by
+  simp [Window.rest, h]
+
+/-- A window spanning all of `d` views all elements of `d`. -/
+theorem Window.rest_whole {α : Type} {lo₀ hi₀ : Nat} (d : Slice α) (w : Window lo₀ hi₀)
+    (hlo : w.lo = 0) (hhi : w.hi = d.len) : Window.rest d w = d.toList := by
+  simp [Window.rest, Slice.len, hlo, hhi]
+
+/-- The number of elements in `Window.rest d w` when `w.hi ≤ d.len` is `w.hi - w.lo`. -/
+theorem Window.rest_length {α : Type} {lo₀ hi₀ : Nat} (d : Slice α) (w : Window lo₀ hi₀)
+    (h : w.hi ≤ d.len) : (Window.rest d w).length = w.hi - w.lo := by
+  simp only [Window.rest, List.length_take, List.length_drop]
+  exact Nat.min_eq_left (Nat.sub_le_sub_right h w.lo)
+
+/-- The number of elements in `Window.rest d w` for a window bounded by `d.len` is `w.hi - w.lo`. -/
+theorem Window.rest_length_of_slice {α : Type} (d : Slice α)
+    (w : Window 0 d.len) : (Window.rest d w).length = w.hi - w.lo :=
+  Window.rest_length d w w.inside.2.2.1
+
+grind_pattern Window.rest_length_of_slice => Window.rest d w
+
+/-- The number of elements in `Window.rest d w` in general. -/
+theorem Window.rest_length_min {α : Type} {lo₀ hi₀ : Nat} (d : Slice α)
+    (w : Window lo₀ hi₀) :
+    (Window.rest d w).length = min (w.hi - w.lo) (d.toList.length - w.lo) := by
+  simp [Window.rest, List.length_take, List.length_drop]
+
+/-- Dropping `n` elements from a slice window shifts its start forward by `n`. -/
+theorem list_drop_take_drop {α : Type} (l : List α) (lo hi n : Nat) :
+    ((l.drop lo).take (hi - lo)).drop n = (l.drop (lo + n)).take (hi - (lo + n)) := by
+  simp only [List.drop_take, List.drop_drop, Nat.sub_sub]
+
+/-- Taking `w.len - n` elements from a slice window drops `n` from its end. -/
+theorem list_take_take_sub {α : Type} (l : List α) (lo hi n : Nat) :
+    ((l.drop lo).take (hi - lo)).take ((hi - lo) - n) = (l.drop lo).take ((hi - n) - lo) := by
+  rw [List.take_take, Nat.min_eq_left (Nat.sub_le _ _), Nat.sub_right_comm]
+
+/-- Splitting a slice window at `lo + n ≤ hi` joins its `n`-prefix and remaining suffix. -/
+theorem list_take_append_drop_sub {α : Type} (l : List α) (lo hi n : Nat)
+    (hn : lo + n ≤ hi) :
+    (l.drop lo).take n ++ (l.drop (lo + n)).take (hi - (lo + n)) =
+      (l.drop lo).take (hi - lo) := by
+  rw [← list_drop_take_drop,
+    show (l.drop lo).take n = ((l.drop lo).take (hi - lo)).take n by
+      rw [List.take_take, Nat.min_eq_left (by omega)],
+    List.take_append_drop]
+
+/-- Advancing a reader's window by `n` drops `n` elements from `Window.rest`. -/
+theorem Window.rest_advance {α : Type} {lo₀ hi₀ lo₁ hi₁ : Nat} (d : Slice α)
+    (w : Window lo₀ hi₀) (w' : Window lo₁ hi₁) (n : Nat)
+    (hlo : w'.lo = w.lo + n) (hhi : w'.hi = w.hi) :
+    Window.rest d w' = (Window.rest d w).drop n := by
+  simp only [Window.rest, hlo, hhi, list_drop_take_drop]
+
+/-- Dropping `n` elements from the back of a reader's window takes the first `w.len - n`
+elements of `Window.rest`. -/
+theorem Window.rest_dropBack {α : Type} {lo₀ hi₀ lo₁ hi₁ : Nat} (d : Slice α)
+    (w : Window lo₀ hi₀) (w' : Window lo₁ hi₁) (n : Nat)
+    (hlo : w'.lo = w.lo) (hhi : w'.hi = w.hi - n) :
+    Window.rest d w' = (Window.rest d w).take (w.len - n) := by
+  simp only [Window.rest, Window.len, hlo, hhi]
+  exact (list_take_take_sub d.toList w.lo w.hi n).symm
+
+/-- The `n` elements taken from `d` starting at `w.lo` equal `(Window.rest d w).take n` when
+`n ≤ w.len`. -/
+theorem Window.rest_take_eq {α : Type} {lo₀ hi₀ : Nat} (d : Slice α)
+    (w : Window lo₀ hi₀) (n : Nat) (hn : n ≤ w.len) :
+    (d.toList.drop w.lo).take n = (Window.rest d w).take n := by
+  simp only [Window.rest, Window.len] at *
+  rw [List.take_take, Nat.min_eq_left hn]
+
+/-- Splitting a reader's window at `n` from the front joins the `n` taken elements and the
+remaining window's `Window.rest` into `Window.rest d w`. -/
+theorem Window.rest_take_split {α : Type} {lo₀ hi₀ lo₁ hi₁ : Nat} (d : Slice α)
+    (w : Window lo₀ hi₀) (w' : Window lo₁ hi₁) (n : Nat)
+    (hn : n ≤ w.len) (hlo : w'.lo = w.lo + n) (hhi : w'.hi = w.hi) :
+    (d.toList.drop w.lo).take n ++ Window.rest d w' = Window.rest d w := by
+  have hinside := w.inside
+  simp only [Window.rest, Window.len, hlo, hhi] at *
+  exact list_take_append_drop_sub d.toList w.lo w.hi n (by omega)
+
 /-- The elements a writer over `d` has written when its position is `pos`, which are those of `d`
-before `pos`. A contract names them `w.written`, each byte or word read as its natural number. -/
+before `pos`. A contract names them `w.bytes` at element type or `w.written` as natural numbers. -/
 def written {α : Type} (d : List α) (pos : Nat) : List α := d.take pos
+
+/-- At position zero, a writer has written no elements. -/
+theorem written_zero {α : Type} (d : List α) : written d 0 = [] := rfl
+
+grind_pattern written_zero => written d 0
+
+/-- Writing a slice `bs` at a writer's position appends `bs` to what it has written. -/
+theorem written_put_bytes {α : Type} (d bs rest : List α) (pos : Nat)
+    (h : pos ≤ d.length) :
+    written (d.take pos ++ bs ++ rest) (pos + bs.length) = written d pos ++ bs := by
+  simp only [written, List.append_assoc]
+  have hlen : (d.take pos).length = pos := List.length_take_of_le h
+  rw [List.take_append, List.take_of_length_le (by omega), hlen,
+    show pos + bs.length - pos = bs.length by omega, List.take_left' rfl]
+
+grind_pattern written_put_bytes => written (d.take pos ++ bs ++ rest) (pos + bs.length)
+
+/-- Writing a slice `bs` at the end of the written prefix appends `bs` without a trailing suffix. -/
+theorem written_append_bytes {α : Type} (d bs : List α) (pos : Nat)
+    (h : pos ≤ d.length) :
+    written (d.take pos ++ bs) (pos + bs.length) = written d pos ++ bs := by
+  simpa using written_put_bytes d bs [] pos h
+
+grind_pattern written_append_bytes => written (d.take pos ++ bs) (pos + bs.length)
 
 /-- A write at a writer's position appends to what it has written, as a contract reads each
 element by `f`. -/

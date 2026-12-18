@@ -356,13 +356,22 @@ syntax (name := mpCase) "mp_case " (ppSpace ident)+ " => " tacticSeq : tactic
     throwError "no goal is named {names.toList}; the goals are named {tags.toList.eraseDups}"
   setGoals kept.toList
 
-/-- The lemmas that `mp_norm` simplifies verification conditions of `Cursor`, `Writer`, `Slice`
+/-- The lemmas that `mp_norm` simplifies verification conditions of `Reader`, `Writer`, `Slice`
 and `Range` with. -/
 def normSimpLemmas : Array Name := #[
   ``Millipede.Slice.len, ``Millipede.Slice.toVector, ``Millipede.Slice.toList_ofVector,
+  ``Millipede.Slice.toList_toVector,
   ``Vector.length_toList, ``Vector.getElem_mk, ``List.getElem_toArray,
   ``Millipede.Window.pos, ``Millipede.Window.end,
   ``Millipede.Window.start_lo, ``Millipede.Window.start_hi,
+  ``Millipede.Window.rest_start, ``Millipede.Window.rest_empty,
+  ``Millipede.Window.rest_whole, ``Millipede.Window.rest_length,
+  ``Millipede.Window.rest_length_of_slice,
+  ``Millipede.list_drop_take_drop, ``Millipede.list_take_take_sub,
+  ``Millipede.written_zero, ``Millipede.written_set, ``Millipede.written_map,
+  ``Millipede.written_put_bytes, ``Millipede.written_append_bytes,
+  ``Millipede.length_written,
+  ``List.append_assoc, ``List.nil_append, ``List.append_nil,
   ``Millipede.Scalar.bound, ``Millipede.sizeMax_eq, ``Millipede.Scalar.toNat,
   ``id_eq, ``Nat.zero_add, ``decide_eq_true_eq, ``decide_eq_false_iff_not,
   ``Bool.not_eq_true', ``Bool.not_eq_false,
@@ -434,7 +443,7 @@ def injectVcFacts (goal : MVarId) : MetaM MVarId := do
         catch _ => pure ()
   return goal
 
-/-- `mp_norm [lemmas]` normalises a verification condition over `Cursor`, `Writer`, `Slice` and
+/-- `mp_norm [lemmas]` normalises a verification condition over `Reader`, `Writer`, `Slice` and
 `Range`: it injects `w.inside` / `w.start.inside` for `Window` hypotheses, `s.bounded` for
 `Slice` hypotheses and `Range.split_usize` for `Range.toList = ...` hypotheses without duplicating
 existing facts, simplifies with the standard view and scalar lemmas plus any extra `lemmas`,

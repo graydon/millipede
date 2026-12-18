@@ -20,7 +20,7 @@ term: one theorem, proved once, whose premises are the callees' agreements.
 The translation covers straight-line code over scalars, `()`, arrays, structures with or without
 ghost data, refinements and enums at any indices, with reads and assignments of their fields and
 elements, `if`, `match`, loops over a range, parameters passed by shared or exclusive reference,
-slices of arrays and of slices with their lengths and elements, slice parameters, cursors and
+slices of arrays and of slices with their lengths and elements, slice parameters, readers and
 their windows, and calls of functions, instances of generic functions and externs that pass
 arguments by reference, places whose indices are atoms and, when there are several, without
 elements, which Core borrows next to the call after it computes the other arguments. `mp def`
@@ -110,13 +110,14 @@ partial def codeOf : MTy → MetaM Expr
     mkData (mkApp2 (tc ``Millipede.Result) (← leanOf (← codeOf errTy)) (← leanOf (← codeOf okTy)))
   | .slice _ elem => return mkApp (tc ``Typed.Code.slice) (← codeOf elem)
   | .window _ => throwError "a window's code is the code of its place"
-  | _ => throwError "a typed term covers only scalars, `()`, arrays, structures, enums, slices and cursors"
+  | _ => throwError "a typed term covers only scalars, `()`, arrays, structures, enums, slices \
+      and readers"
 where
   mkData (t : Expr) : MetaM Expr := do
     return mkApp2 (tc ``Typed.Code.mk) t (← synthInstance (mkApp (tc ``Millipede.Data) t))
 
 /-- The `Typed.Param` of a parameter of type `ty` of a callee, as a caller passes it: the code of
-its value, the target's for a reference, and how it is passed. A cursor's window has the code
+its value, the target's for a reference, and how it is passed. A reader's window has the code
 `window?` of the caller's window. -/
 def paramOf (ty : MTy) (window? : Option Expr := none) : MetaM Expr := do
   match ty, window? with
@@ -133,7 +134,7 @@ structure Premise where
   deriving Inhabited
 
 /-- The parameters of the function `fn`, at the instance `inst?` when it is generic, as
-`Typed.Param`s with their types, as a caller passes them whose windows lent to cursor parameters
+`Typed.Param`s with their types, as a caller passes them whose windows lent to reader parameters
 have the codes `windows`, in order. -/
 def paramsOf (fn : Name) (windows : List Expr := []) (inst? : Option InstanceCall := none) :
     MetaM (List (Expr × MTy)) := do
@@ -145,7 +146,7 @@ def paramsOf (fn : Name) (windows : List Expr := []) (inst? : Option InstanceCal
     let ty := ty.instArgs args
     match ty, ws with
     | .ref _ (.window _), w :: ws => return (ps.push (← paramOf ty w, ty), ws)
-    | .ref _ (.window _), [] => throwError "a cursor passed without its window"
+    | .ref _ (.window _), [] => throwError "a reader passed without its window"
     | _, _ => return (ps.push (← paramOf ty, ty), ws)
   return ps.toList
 
@@ -241,7 +242,7 @@ def wfProof (generic : Bool) (params : Expr) : MetaM Expr := do
 
 /-- Whether a callee's types name its arguments, so that a body calls it through a view of
 conversions, `Typed.Fun.via`: it takes an exclusive slice, whose final value has the slice's
-length, or a cursor, whose window lies inside the window passed. -/
+length, or a reader, whose window lies inside the window passed. -/
 def needsView (decl : FnDecl) : Bool :=
   decl.params.any fun (_, ty) => ty matches .slice true _ | .ref _ (.window _)
 
@@ -753,7 +754,7 @@ def spanPlace (g0 : Env) (l : Nat) (name : String) (i : AtomAt) : MetaM PlaceAt 
     return (← mkAppM ``Typed.Place.span #[mkStrLit name, ← g.var l, ← g.var target.level,
       target.fields, ← reflTrue, (← i g).1], c)
 
-/-- The code of the window of the cursor place `p`, a variable or a cursor parameter's target. -/
+/-- The code of the window of the reader place `p`, a variable or a reader parameter's target. -/
 def windowCode (g : Env) (p : Pl) : MetaM Expr := do
   match p with
   | .var id _ _ => instantiateMVars g.codes[g.level id]!
@@ -1291,7 +1292,7 @@ def targetOf (ty : MTy) (x : Expr) : MetaM (Option Expr) := do
 
 /-- Run `k` under a local for the value of each of the parameters `params`, named as they are, of
 the type of the values of its code, with their `Typed.Param`s: a slice enters its body as the
-array of its elements, and a cursor's window, between 0 and the length of its slice, as the
+array of its elements, and a reader's window, between 0 and the length of its slice, as the
 window between its own bounds. -/
 def withParams {α : Type} (params : List (Name × MTy)) (k : Array Expr → Array Expr → MetaM α) :
     MetaM α :=
@@ -1302,8 +1303,8 @@ where
     | (n, ty) :: rest, xs, ps => do
       let p ← match ty with
         | .ref e (.window d) => do
-          let some i := params.findIdx? (·.1 == d) | throwError "a cursor without its slice"
-          let some x := xs[i]? | throwError "a cursor before its slice"
+          let some i := params.findIdx? (·.1 == d) | throwError "a reader without its slice"
+          let some x := xs[i]? | throwError "a reader before its slice"
           pure (mkApp2 (tc ``Typed.Param.byRef) (toExpr e) (winCode (mkNatLit 0) (← mkAppM ``Millipede.Slice.len #[x])))
         | _ => paramOf ty
       let t ← partialEval (mkApp (tc ``Typed.Code.lean) (mkApp (tc ``Typed.Param.code) p))

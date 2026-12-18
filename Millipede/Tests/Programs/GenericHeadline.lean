@@ -10,11 +10,12 @@ public import Millipede.Object.ElfLoad
 # The premises of the headline for programs with generic functions
 
 The programs `generic`, of `Examples/Features/GenericA.lean` to `GenericC.lean`, `stack`, of
-`Examples/Features/StackA.lean` to `StackC.lean`, and `codec`, of `Examples/Features/CodecA.lean` and `CodecB.lean`,
-call instances of generic functions, which `codec` lends writers, cursors and slices. `Driver.withInstances`
-compiles each instance in the unit of its generic function and places its unit after that unit
-and the units of the instances it calls. The headline covers such a program through
-`Link.Separate`, whose compiles of instances `Link.CompileStep.Compiles.inst` describes. `report`
+`Examples/Features/StackA.lean` to `StackC.lean`, and `codec`, of `Examples/Features/CodecA.lean`
+and `CodecB.lean`, call instances of generic functions, which `codec` lends writers, readers and
+slices. `Driver.withInstances` compiles each instance in the unit of its generic function and
+places its unit after that unit and the units of the instances it calls. The headline covers
+such a program through `Link.Separate`, whose compiles of instances
+`Link.CompileStep.Compiles.inst` describes. `report`
 checks, for each program, the premises of the headline that a computation decides: each unit of a
 module is compiled against declarations of earlier units, none of them generic or all of them,
 each unit of an instance is the compile of an instance the units call in an earlier unit that

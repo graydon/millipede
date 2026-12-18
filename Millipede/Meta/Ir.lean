@@ -97,9 +97,9 @@ inductive MTy where
   | param (name : Name) (idx : Nat)
   /-- `&[T]` or `&mut [T]`, a slice of elements of type `elem` -/
   | slice (exclusive : Bool) (elem : MTy)
-  /-- the window of a cursor over the slice variable `data`, a structure of two sizes -/
+  /-- the window of a reader over the slice variable `data`, a structure of two sizes -/
   | window (data : Name)
-  /-- the final value of the exclusive slice or cursor parameter `param` of type `ty`, whose Lean
+  /-- the final value of the exclusive slice or reader parameter `param` of type `ty`, whose Lean
   type depends on the parameter's value -/
   | final (param : Name) (ty : MTy)
   deriving BEq, Inhabited, Repr
@@ -215,7 +215,7 @@ partial def display : MTy → String
   | .param name _ => toString name
   | .slice true elem => s!"&mut [{elem.display}]"
   | .slice false elem => s!"&[{elem.display}]"
-  | .window _ => "Cursor"
+  | .window _ => "Reader"
   | .final _ ty => ty.display
 
 end MTy
@@ -263,7 +263,7 @@ inductive Ex where
   | slice (exclusive : Bool) (p : Pl) (lo hi : Ex)
   /-- `p.len`, the length of a slice place -/
   | len (p : Pl)
-  /-- element `i` of a slice `e` that is not a place, such as a cursor's window -/
+  /-- element `i` of a slice `e` that is not a place, such as a reader's window -/
   | elem (e : Ex) (i : Ex) (ty : MTy)
 
 /-- A typed place: a variable, a field of a place or an element of an array place. -/

@@ -13,7 +13,7 @@ the optional fields the flags name: extra bytes after their two-byte length, a f
 comment each ended by a zero byte, and a CRC of the header in two bytes.
 
 `readMember` reads members from a buffer of input into a window of output, through one bit
-cursor, so a header, a stream and a trailer are read alike and a member may start in the middle
+reader, so a header, a stream and a trailer are read alike and a member may start in the middle
 of a byte the stream's last block ended in. It stops where a decoder of a stream alone would, when the input
 runs short of the longest block header or the window of room for the longest copy, and after a
 trailer, so that a program writes out the member's bytes and checks them against the trailer
@@ -142,7 +142,7 @@ mp def headerByte (h : &mut GzHeader) (x : UInt64) : Bool := do
   return true
 
 -- The trailer, after the stream's last block, from the next whole byte.
-mp def readTrailer (c : &mut Cursor UInt8) (b : &mut BitBuf) (t : &mut Trailer) : Unit := do
+mp def readTrailer (c : &mut Reader UInt8) (b : &mut BitBuf) (t : &mut Trailer) : Unit := do
   BitBuf.align (&mut b)
   t.crc := BitBuf.take (&mut c) (&mut b) 32
   t.size := BitBuf.take (&mut c) (&mut b) 32
@@ -163,7 +163,7 @@ public mp def readMember (g : &mut Gunzip) (src : &(Arr UInt8 65536)) (win : &mu
   if p.inLen > 65536 || p.inPos > p.inLen || p.limit > 98304 || p.outPos > p.limit then
     g.phase := phaseError
     return
-  let mut c := src.cursor
+  let mut c := src.reader
   c.dropBack (65536 - p.inLen.toUsize)
   c.advance p.inPos.toUsize
   let limit := p.limit.toUsize

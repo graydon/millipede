@@ -125,7 +125,7 @@ partial def typeLabels (stx : Term) : SliceM (List Expr) := do
     if let some (_, target) ← refType? stx then return ← typeLabels target
     withRef stx <| (exprLabels (← elabTypeAt stx)).run' {}
 
-/-- The labels of each parameter of a signature, in the order of `readParams`: a cursor parameter
+/-- The labels of each parameter of a signature, in the order of `readParams`: a reader parameter
 is its slice, with the labels of its type, and its window, which has none. -/
 def paramLabels (binders : Array Syntax) : SliceM (List (List Expr)) := do
   let mut out := #[]
@@ -133,7 +133,7 @@ def paramLabels (binders : Array Syntax) : SliceM (List (List Expr)) := do
     let `(bracketedBinder| ($xs* : $ty)) := b | continue
     let labels ← typeLabels ty
     for x in xs do
-      if (← cursorParams? x.raw.getId ty fun _ => pure .unit).isSome then
+      if (← readerParams? x.raw.getId ty fun _ => pure .unit).isSome then
         out := out.push labels |>.push []
       else
         out := out.push labels

@@ -3,12 +3,12 @@ module
 public import Millipede.Lib.Writer
 
 /-!
-# Bit cursors
+# Bit readers
 
-A bit cursor reads a byte slice as a stream of bits, each byte's lowest bit first, as DEFLATE and
-most other compressed formats read their input. It is a read cursor over the bytes and a `BitBuf`
+A bit reader reads a byte slice as a stream of bits, each byte's lowest bit first, as DEFLATE and
+most other compressed formats read their input. It is a read reader over the bytes and a `BitBuf`
 of the bits loaded from them and not yet read, and a function that reads bits takes both, as
-`(c : &mut Cursor UInt8) (b : &mut BitBuf)`.
+`(c : &mut Reader UInt8) (b : &mut BitBuf)`.
 
 - `fill` loads whole bytes until the buffer holds at least 57 bits or the input ends.
 - `need` fills when fewer than `n` bits are held, and `peek` gives the next `n` bits without
@@ -16,7 +16,7 @@ of the bits loaded from them and not yet read, and a function that reads bits ta
 - `skip` reads `n` bits, and `take` reads them and gives their value, the first bit lowest.
 - `align` drops the bits up to the next byte boundary.
 
-The cursor fails as a sticky writer does: a read of more bits than the input holds clears the flag
+The reader fails as a sticky writer does: a read of more bits than the input holds clears the flag
 `b.ok`, reads nothing and gives zero, and no function sets the flag again, so a decoder reads a
 whole header and tests the flag once.
 
@@ -29,7 +29,7 @@ set_option experimental.vcgen true
 
 namespace Millipede.Lib
 
-/-- The bits a bit cursor has loaded from its bytes and not yet read. This is data. -/
+/-- The bits a bit reader has loaded from its bytes and not yet read. This is data. -/
 public structure BitBuf where
   /-- the loaded bits, the next one to read lowest -/
   bits : UInt64
@@ -63,7 +63,7 @@ namespace BitBuf
 @[expose] public def bytesBits (bytes : List UInt8) : List Bool :=
   bytes.flatMap fun b => toBits b.toNat 8
 
-/-- The bits held by a bit cursor and its unread bytes `bytes`: the buffered bits followed by the
+/-- The bits held by a bit reader and its unread bytes `bytes`: the buffered bits followed by the
 bytes' bits. -/
 @[expose] public def stream (bytes : List UInt8) (b : BitBuf) : List Bool :=
   toBits b.bits.toNat b.count.toNat ++ bytesBits bytes
@@ -72,34 +72,34 @@ bytes' bits. -/
 @[expose] public def Wf (b : BitBuf) : Prop :=
   b.count.toNat ≤ 64 ∧ b.bits.toNat < 2 ^ b.count.toNat
 
-/-- What `fill` establishes for a bit cursor. This is proof-only evidence. -/
+/-- What `fill` establishes for a bit reader. This is proof-only evidence. -/
 public structure Filled (c_data : Slice UInt8) (c : Window 0 c_data.len) (b : BitBuf)
     (c' : Window c.lo c.hi) (b' : BitBuf) : Prop where
   /-- the flag is unchanged -/
   ok : b'.ok = b.ok
-  /-- the end of the cursor's window is unchanged -/
+  /-- the end of the reader's window is unchanged -/
   hi : c'.hi = c.hi
   /-- a well-formed buffer stays well-formed -/
   wf : b.Wf → b'.Wf
   /-- the buffered and unread bits together are unchanged -/
   streamEq : b.Wf → stream (Window.rest c_data c') b' = stream (Window.rest c_data c) b
-  /-- at least 57 bits are buffered, or the cursor is empty -/
+  /-- at least 57 bits are buffered, or the reader is empty -/
   ready : b.Wf → 56 < b'.count.toNat ∨ c'.lo = c'.hi
   /-- the buffered bit count keeps its remainder modulo 8 -/
   mod8 : b.Wf → b'.count.toNat % 8 = b.count.toNat % 8
 
-/-- What `need` establishes for a bit cursor asking for `n` bits. This is proof-only evidence. -/
+/-- What `need` establishes for a bit reader asking for `n` bits. This is proof-only evidence. -/
 public structure Needed (c_data : Slice UInt8) (c : Window 0 c_data.len) (b : BitBuf)
     (n : Nat) (c' : Window c.lo c.hi) (b' : BitBuf) : Prop where
   /-- the flag is unchanged -/
   ok : b'.ok = b.ok
-  /-- the end of the cursor's window is unchanged -/
+  /-- the end of the reader's window is unchanged -/
   hi : c'.hi = c.hi
   /-- a well-formed buffer stays well-formed -/
   wf : b.Wf → b'.Wf
   /-- the buffered and unread bits together are unchanged -/
   streamEq : b.Wf → stream (Window.rest c_data c') b' = stream (Window.rest c_data c) b
-  /-- when at most 57 bits are asked for, either they are buffered or the cursor is empty -/
+  /-- when at most 57 bits are asked for, either they are buffered or the reader is empty -/
   ready : b.Wf → n ≤ 57 → n ≤ b'.count.toNat ∨ c'.lo = c'.hi
   /-- when enough bits were already buffered, nothing changes -/
   direct : n ≤ b.count.toNat → c'.lo = c.lo ∧ b' = b
@@ -109,13 +109,13 @@ public structure Peeked (c_data : Slice UInt8) (c : Window 0 c_data.len) (b : Bi
     (n result : Nat) (c' : Window c.lo c.hi) (b' : BitBuf) : Prop where
   /-- the flag is unchanged -/
   ok : b'.ok = b.ok
-  /-- the end of the cursor's window is unchanged -/
+  /-- the end of the reader's window is unchanged -/
   hi : c'.hi = c.hi
   /-- a well-formed buffer stays well-formed -/
   wf : b.Wf → b'.Wf
   /-- the buffered and unread bits together are unchanged -/
   streamEq : b.Wf → stream (Window.rest c_data c') b' = stream (Window.rest c_data c) b
-  /-- either `n` bits are buffered or the cursor is empty -/
+  /-- either `n` bits are buffered or the reader is empty -/
   ready : b.Wf → n ≤ b'.count.toNat ∨ c'.lo = c'.hi
   /-- the peeked bits are the next `n` bits of the stream, padded with zeros past the end -/
   bits : b.Wf → toBits result n = (stream (Window.rest c_data c) b ++ List.replicate n false).take n
@@ -139,7 +139,7 @@ public structure Took (c_data : Slice UInt8) (c : Window 0 c_data.len) (b : BitB
     (n result : Nat) (c' : Window c.lo c.hi) (b' : BitBuf) : Prop where
   /-- the flag never rises -/
   okMono : b'.ok = true → b.ok = true
-  /-- the end of the cursor's window is unchanged -/
+  /-- the end of the reader's window is unchanged -/
   hi : c'.hi = c.hi
   /-- a well-formed buffer stays well-formed -/
   wf : b.Wf → b'.Wf
@@ -151,7 +151,7 @@ public structure Took (c_data : Slice UInt8) (c : Window 0 c_data.len) (b : BitB
   takeShort : b.Wf → (stream (Window.rest c_data c) b).length < n →
     b'.ok = false ∧ result = 0 ∧ c'.lo = c'.hi ∧
       stream (Window.rest c_data c') b' = stream (Window.rest c_data c) b
-  /-- when `n` bits were already buffered, the cursor does not move and the count drops by `n` -/
+  /-- when `n` bits were already buffered, the reader does not move and the count drops by `n` -/
   direct : b.Wf → n ≤ b.count.toNat → c'.lo = c.lo ∧ b'.count.toNat = b.count.toNat - n
 
 /-- What `align` establishes when aligning to a byte boundary. This is proof-only evidence. -/
@@ -259,7 +259,7 @@ theorem pushByte_toNat (b : BitBuf) (hwf : b.Wf) (hc : b.count.toNat ≤ 56) (x 
   rw [UInt64.toNat_or, hsh, Nat.or_comm, Nat.mul_comm, ← Nat.two_pow_add_eq_or_of_lt hwf.2]
   omega
 
-/-- Advancing a cursor by one byte peels the first byte from `Window.rest`. -/
+/-- Advancing a reader by one byte peels the first byte from `Window.rest`. -/
 theorem rest_advance_one {d : Slice UInt8} {lo hi : usize} {c' c'' : Window lo hi}
     (hhi : c'.hi ≤ d.toList.length) (hlo : c'.lo < c'.hi)
     (h1 : c''.lo = c'.lo + 1) (h2 : c''.hi = c'.hi) :
@@ -284,7 +284,7 @@ attribute [local grind .] mask_lt
 
 set_option mp.autoProve false in
 -- Loads bytes from `c` until `b` holds at least 57 bits or `c` is empty.
-mp def fill (c : &mut Cursor UInt8) (b : &mut BitBuf)
+mp def fill (c : &mut Reader UInt8) (b : &mut BitBuf)
     ensures Filled c_data c b c' b' : Unit := do
   for _ in 0...<8 invariant pref _ =>
       b'.ok = b.ok ∧ c'.hi = c.hi ∧
@@ -384,8 +384,8 @@ mp prove fill by
       omega
 
 set_option mp.autoProve false in
--- Ensures at least `n` bits are buffered, when the cursor holds enough bytes.
-mp def need (c : &mut Cursor UInt8) (b : &mut BitBuf) (n : UInt64)
+-- Ensures at least `n` bits are buffered, when the reader holds enough bytes.
+mp def need (c : &mut Reader UInt8) (b : &mut BitBuf) (n : UInt64)
     ensures Needed c_data c b n c' b' : Unit := do
   if b.count < n then fill (&mut c) (&mut b)
 
@@ -445,7 +445,7 @@ private theorem Needed.repack {d d' : Slice UInt8} {c : Window 0 d.len} {w : Win
 
 set_option mp.autoProve false in
 -- Peeks the next `n` bits without advancing, zero beyond the end of input.
-public mp def peek (c : &mut Cursor UInt8) (b : &mut BitBuf) (n : UInt64) requires n ≤ 32
+public mp def peek (c : &mut Reader UInt8) (b : &mut BitBuf) (n : UInt64) requires n ≤ 32
     ensures result < 2 ^ n ∧ Peeked c_data c b n result c' b' : UInt64 := do
   need (&mut c) (&mut b) n
   b.bits &&& ((1 <<< n) -% 1)
@@ -529,7 +529,7 @@ mp prove skip by
 
 set_option mp.autoProve false in
 -- Reads `n` bits, lowest bit first, or clears `b.ok` and gives zero when fewer remain.
-public mp def take (c : &mut Cursor UInt8) (b : &mut BitBuf) (n : UInt64) requires n ≤ 32
+public mp def take (c : &mut Reader UInt8) (b : &mut BitBuf) (n : UInt64) requires n ≤ 32
     ensures result < 2 ^ n ∧ Took c_data c b n result c' b' : UInt64 := do
   need (&mut c) (&mut b) n
   if b.count < n then
@@ -709,7 +709,8 @@ set_option mp.autoProve false in
 -- Appends the low `n` bits of `v` to the bits `o` holds and writes out each byte they complete.
 -- The bits held stay below their count, and the bytes written and the bits held after it are the
 -- bits held before it followed by the `n` bits, read as one number.
-public mp def put (w : &mut Sticky UInt8) (o : &mut BitOut) (v : UInt64) (n : UInt64) requires n ≤ 32
+public mp def put (w : &mut StickyWriter UInt8) (o : &mut BitOut) (v : UInt64) (n : UInt64)
+    requires n ≤ 32
     ensures o'.count.toNat = (o.count.toNat + n) % 8 ∧ (o.bits.toNat < 2 ^ o.count.toNat →
         o'.bits.toNat < 2 ^ o'.count.toNat ∧
         (w'.ok → w.ok ∧ ∃ bytes : List UInt8, w'.written = w.written ++ bytes.map UInt8.toNat ∧
@@ -801,7 +802,7 @@ mp prove put by
 
 set_option mp.autoProve false in
 -- Pads the bits `o` holds with zeros to a byte and writes it, when it holds any, and empties `o`.
-public mp def flush (w : &mut Sticky UInt8) (o : &mut BitOut)
+public mp def flush (w : &mut StickyWriter UInt8) (o : &mut BitOut)
     ensures (o.bits.toNat < 2 ^ o.count.toNat →
         (w'.ok → w.ok ∧ ∃ bytes : List UInt8, w'.written = w.written ++ bytes.map UInt8.toNat ∧
           bytes.length = (o.count.toNat + 7) / 8 ∧ leValue bytes = o.bits.toNat)) ∧

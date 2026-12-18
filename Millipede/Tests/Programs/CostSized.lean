@@ -69,11 +69,11 @@ mp def sumSubExpr (s : &[UInt8]) requires 2 ≤ s.len : UInt64 := do
 
 example : sumSubExpr.core.sized.perArg = [6] := by decide +kernel
 
--- a loop over the rest of a cursor counts the underlying slice's length
+-- a loop over `restSlice` of a reader counts the underlying slice's length
 mp def sumRest (s : &[UInt8]) requires 1 ≤ s.len : UInt64 := do
-  let mut c := s.cursor
+  let mut c := s.reader
   c.advance 1
-  let body := c.rest
+  let body := c.restSlice
   let mut t : UInt64 := 0
   for b in body do
     t := t +% b.toUInt64
@@ -81,10 +81,10 @@ mp def sumRest (s : &[UInt8]) requires 1 ≤ s.len : UInt64 := do
 
 example : sumRest.core.sized.perArg = [6] := by decide +kernel
 
--- a loop over `take` of a cursor counts the underlying slice's length
+-- a loop over `takeSlice` of a reader counts the underlying slice's length
 mp def sumTake (s : &[UInt8]) (k : usize) requires k ≤ s.len : UInt64 := do
-  let mut c := s.cursor
-  let body := c.take k
+  let mut c := s.reader
+  let body := c.takeSlice k
   let mut t : UInt64 := 0
   for b in body do
     t := t +% b.toUInt64
@@ -92,11 +92,11 @@ mp def sumTake (s : &[UInt8]) (k : usize) requires k ≤ s.len : UInt64 := do
 
 example : sumTake.core.sized.perArg = [6] := by decide +kernel
 
--- a loop over `dropBack` then `rest` of a cursor counts the underlying slice's length
+-- a loop over `dropBack` then `restSlice` of a reader counts the underlying slice's length
 mp def sumDropBack (s : &[UInt8]) (k : usize) requires k ≤ s.len : UInt64 := do
-  let mut c := s.cursor
+  let mut c := s.reader
   c.dropBack k
-  let body := c.rest
+  let body := c.restSlice
   let mut t : UInt64 := 0
   for b in body do
     t := t +% b.toUInt64

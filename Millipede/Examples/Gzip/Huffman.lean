@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Lib.BitCursor
+public import Millipede.Lib.BitReader
 public import Millipede.Examples.Gzip.DeflateSpec
 
 /-!
@@ -1331,7 +1331,7 @@ mp prove fromLengths by
 proof-only evidence. -/
 public structure Huffman.Decoded (d : Slice UInt8) (c : Window 0 d.len) (b : BitBuf) (lens : List Nat)
     (result : Nat) (c' : Window c.lo c.hi) (b' : BitBuf) : Prop where
-  /-- the cursor's upper bound stays the same -/
+  /-- the reader's upper bound stays the same -/
   hi : c'.hi = c.hi
   /-- the bit buffer stays well-formed -/
   wf : b.Wf → b'.Wf
@@ -1607,7 +1607,7 @@ private theorem Decoded.ofSearchSkip {d : Slice UInt8} {c : Window 0 d.len} {b :
 
 set_option mp.autoProve false in
 -- Reads one symbol, or clears the flag and gives 65535 when the bits start no code.
-public mp def decode (c : &mut Cursor UInt8) (b : &mut BitBuf) (h : &Huffman)
+public mp def decode (c : &mut Reader UInt8) (b : &mut BitBuf) (h : &Huffman)
     ensures ∀ lens : List Nat, Models h lens → Huffman.Decoded c_data c b lens result c' b' : UInt64 := do
   let v := BitBuf.peek (&mut c) (&mut b) 15
   let e := h.fast[(v % 512).toUsize]

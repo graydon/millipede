@@ -13,13 +13,13 @@ type, so a type written through an `abbrev` or a name that `open … renaming` g
 stands for. Each function below has a twin, named with `Plain`, that writes the same types in their
 usual spelling, and the examples after them check that each pair has the same Core signature and,
 but for `say`, which calls an extern, the same type of its normal form. `bump` names a word through an `abbrev`, `first` a reference to an array through one,
-`second` an array through a renamed `Arr`, `say` a capability through one, which covers the class of the extern it calls, and `skip` a cursor
-through one. `fill` is generic over a size whose section variable has the type `Length`, an
-`abbrev` of `Nat`. The types that are not Millipede types stay refused, with the error at the
-type.
+`second` an array through a renamed `Arr`, `say` a capability through one, which covers the class
+of the extern it calls, and `skip` a reader through one. `fill` is generic over a size whose
+section variable has the type `Length`, an `abbrev` of `Nat`. The types that are not Millipede
+types stay refused, with the error at the type.
 
 Reading the head constant of a type without unfolding an `abbrev` refuses `bump`, `first` and
-`say`, and so does reading a cursor without unfolding one for `skip`. Reading a generic parameter's
+`say`, and so does reading a reader without unfolding one for `skip`. Reading a generic parameter's
 kind from its type without unfolding an `abbrev` makes `fill` not generic, so its length names an
 unknown variable.
 -/
@@ -34,8 +34,8 @@ public abbrev Word := UInt64
 public abbrev Buf := Arr UInt8 4
 /-- The capability to write to the standard output. -/
 public abbrev Out := Cap "stdio.out"
-/-- A cursor over bytes. -/
-public abbrev Bytes := Cursor UInt8
+/-- A reader over bytes. -/
+public abbrev Bytes := Reader UInt8
 /-- A size. -/
 public abbrev Length := Nat
 
@@ -64,7 +64,7 @@ mp def sayPlain (out : &Cap "stdio.out") : Unit := do
   let _ := put 1
 
 mp def skip (c : &mut Bytes) : Unit := c.advance 0
-mp def skipPlain (c : &mut Cursor UInt8) : Unit := c.advance 0
+mp def skipPlain (c : &mut Reader UInt8) : Unit := c.advance 0
 
 section
 -- the length of an array

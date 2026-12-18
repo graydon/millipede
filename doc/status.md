@@ -153,7 +153,7 @@ of a secret local array has a secret length over Core, since the check there see
 A `keeps` proof carries the relation and the callees' postconditions across a join, and around a
 loop only the relation and the loop's `invariant` clause, so a precondition inside a loop without a
 clause must follow from the relation. An atomic function takes no
-cursor, and a writer cannot be made over a structure field.
+reader, and a writer cannot be made over a structure field.
 
 Of the examples, the LZ4 frame and its CRC-32 are tested rather than proved, gzip reading is
 proved safe while its specification proof is open, the loops over blocks of BLAKE2s, HKDF and

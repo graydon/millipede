@@ -5,7 +5,7 @@ public import Millipede.Lib.Io
 /-!
 # Reusable buffered byte-stream and descriptor I/O
 
-Slice-backed cursor state (`RxState` and `TxState`) and 4096-byte descriptor buffers (`BufReader`
+Slice-backed reader state (`RxState` and `TxState`) and 4096-byte descriptor buffers (`BufReader`
 and `BufWriter`) built over `Millipede.Lib.Io`.
 -/
 
@@ -19,7 +19,7 @@ open Millipede.Lib.Sys Millipede.Lib.Io
 /-- Fixed capacity of the descriptor buffers, in bytes. -/
 public abbrev bufCap : Nat := 4096
 
-/-- Cursor and stream status over a readable byte slice. This is data. -/
+/-- Reader and stream status over a readable byte slice. This is data. -/
 public structure RxState where
   /-- next unread byte index -/
   pos : UInt64
@@ -38,7 +38,7 @@ public abbrev RxState.Valid (s : RxState) (cap : Nat) : Prop := s.pos.toNat ≤ 
 @[expose] public def RxState.unread (s : RxState) (buf : List UInt8) : List UInt8 :=
   (buf.take s.len.toNat).drop s.pos.toNat
 
-/-- Cursor and error status over a writable byte slice. This is data. -/
+/-- Reader and error status over a writable byte slice. This is data. -/
 public structure TxState where
   /-- number of staged bytes waiting at offset 0 -/
   len : UInt64
@@ -53,7 +53,7 @@ public abbrev TxState.Valid (s : TxState) (cap : Nat) : Prop := s.len.toNat ≤ 
 public structure BufReader where
   /-- file descriptor or socket -/
   fd : UInt64
-  /-- cursor state over `buf` -/
+  /-- reader state over `buf` -/
   rx : RxState
   /-- fixed 4096-byte staging array -/
   buf : Arr UInt8 bufCap
@@ -63,7 +63,7 @@ public structure BufReader where
 public structure BufWriter where
   /-- file descriptor or socket -/
   fd : UInt64
-  /-- cursor state over `buf` -/
+  /-- reader state over `buf` -/
   tx : TxState
   /-- fixed 4096-byte staging array -/
   buf : Arr UInt8 bufCap

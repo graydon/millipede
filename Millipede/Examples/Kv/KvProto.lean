@@ -16,10 +16,10 @@ This module holds the codec, which `KvStore`, `KvServer` and `KvClient` use, and
 monitor over the messages between the server and a client, with the protocol of each party as its
 projection.
 
-`parse` reads a request's body through a read cursor, with the header's fields as byte-order
+`parse` reads a request's body through a read reader, with the header's fields as byte-order
 fields, so a little-endian read of one is a type error, and it checks that the lengths the header
 gives add up to the body. Its contract is the model's `decode`: the request it reads, or the status
-and identifier of the refusal. `respond` writes a response through a write cursor, and its contract is
+and identifier of the refusal. `respond` writes a response through a writer, and its contract is
 the response's encoding, `encodeResp`, built from `be16` of `WireA`, whose serialisers it calls.
 
 The server reads and writes one byte per extern call, and it greets the client with a response
@@ -261,7 +261,7 @@ public mp def parse (f : &[UInt8]) (q : &mut Request)
     ensures q'.klen ≤ keyMax ∧ q'.vlen ≤ valMax ∧ q'.id.toNat < 2 ^ 32 ∧
       Spec.decode (f.toList.map UInt8.toNat) =
         if result = 0 then .ok q'.spec else .error ⟨result, q'.id.toNat, []⟩ : UInt8 := do
-  let mut c := f.cursor
+  let mut c := f.reader
   q.id := 0
   if c.len < headerLen then return statusBad
   let h : ReqHeader := ⟨c[0], ⟨#v[c[1], c[2], c[3], c[4]]⟩, ⟨#v[c[5], c[6]]⟩, ⟨#v[c[7], c[8]]⟩⟩

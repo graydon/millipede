@@ -8,7 +8,7 @@ public import Millipede.Lib.Wire
 
 This module specifies and implements the SSH Connection Protocol framing of RFC 4254 and the
 SFTP v3 packet layer of `draft-ietf-secsh-filexfer-02`. It pairs pure Lean wire models (`encode`
-and `decode` over byte lists) with Millipede codecs (`mp def` over writers and cursors), a
+and `decode` over byte lists) with Millipede codecs (`mp def` over writers and readers), a
 bounded SFTP handle table, and an SSH channel window state machine.
 -/
 
@@ -1168,7 +1168,7 @@ mp prove putU64 by
   all_goals grind only [Window.inside, Slice.bounded, Vector.length_toList]
 
 public mp def putSliceBounded (w : &mut Writer UInt8) (ok : &mut Bool)
-  (src : &mut Cursor UInt8) ensures
+  (src : &mut Reader UInt8) ensures
   (ok' = true →
     ok = true ∧
       src.len ≤ maxSftpPacketLen ∧
@@ -1183,7 +1183,7 @@ mp prove putSliceBounded by
       Lib.putSliceBounded.Post, Window.len]
   all_goals grind only [Window.inside, Slice.bounded, Vector.length_toList]
 
-public mp def putSshBytes (w : &mut Writer UInt8) (ok : &mut Bool) (src : &mut Cursor UInt8) ensures
+public mp def putSshBytes (w : &mut Writer UInt8) (ok : &mut Bool) (src : &mut Reader UInt8) ensures
   (ok' = true →
     ok = true ∧
       src.len ≤ maxSftpPacketLen ∧
@@ -1253,7 +1253,7 @@ mp prove putSftpHdr by
         omega)
   all_goals grind only [Window.inside, Slice.bounded, Vector.length_toList]
 
-public mp def takeU32BE (c : &mut Cursor UInt8) (ok : &mut Bool) ensures
+public mp def takeU32BE (c : &mut Reader UInt8) (ok : &mut Bool) ensures
   (ok' = true →
     ok = true ∧
       4 ≤ c.len ∧
@@ -1275,7 +1275,7 @@ mp prove takeU32BE by
         exact ⟨h4.1, h4.2.1, h4.2.2.2.1, h4.2.2.2.2⟩)
   all_goals grind only [Window.inside, Slice.bounded]
 
-public mp def takeU64BE (c : &mut Cursor UInt8) (ok : &mut Bool) ensures
+public mp def takeU64BE (c : &mut Reader UInt8) (ok : &mut Bool) ensures
   (ok' = true →
     ok = true ∧
       8 ≤ c.len ∧
@@ -1288,7 +1288,7 @@ mp prove takeU64BE by
   all_goals simp_all [takeU64BE.Pre, takeU64BE.Post, takeBE8.Pre, takeBE8.Post, Window.len]
   all_goals grind only [Window.inside, Slice.bounded]
 
-public mp def parseSftpHdr (c : &mut Cursor UInt8) (ok : &mut Bool) ensures
+public mp def parseSftpHdr (c : &mut Reader UInt8) (ok : &mut Bool) ensures
   (ok' = true → ok = true ∧ 5 ≤ result.length.toNat ∧ result.length.toNat ≤ maxSftpPacketLen) :
   SftpHdr := do
   if !ok || c.len < 9 then
@@ -1327,7 +1327,7 @@ mp prove parseSftpHdr by
       try rw [Nat.mod_eq_of_lt (by omega : 4 + len.toNat < sizeMax)] at *)
   all_goals omega
 
-public mp def checkPath (c : &mut Cursor UInt8) ensures
+public mp def checkPath (c : &mut Reader UInt8) ensures
   c'.lo = c.lo ∧
     c'.hi = c.hi ∧
     (result = true → 1 ≤ c.len ∧ c.len ≤ maxPathLen ∧ ∀ b ∈ Window.rest c_data c, b ≠ 0) :

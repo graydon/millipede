@@ -636,7 +636,7 @@ partial def sugarLiteral (ctx : CheckCtx) (stx : Syntax) (pieces : List Piece)
     | _, false => pure elems
   checkExpr ctx (← `(#v[$elems,*])) expected
 
-/-- The part of the checker that the checks of slices and cursors call back. -/
+/-- The part of the checker that the checks of slices and readers call back. -/
 partial def sliceChecker (ctx : CheckCtx) : SliceChecker :=
   { expr := checkExpr ctx, place := checkPlace ctx,
     var? := fun n => (ctx.find? n).map fun v =>
@@ -912,7 +912,7 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
         `mp def` or `mp extern` before this one are called"
   let fnName := info.name
   let params := info.surfaceParams
-  let args ← cursorArgs (sliceChecker ctx) params args
+  let args ← readerArgs (sliceChecker ctx) params args
   if args.size != params.length then
     throwErrorAt stx "`{fnName}` takes {params.length} arguments, but {args.size} are given"
   if !info.generic.isEmpty then
@@ -982,9 +982,30 @@ def requireMutable (ctx : CheckCtx) (ref : Syntax) (p : Pl) (checkKnown : Bool :
   | some v =>
     unless v.mutable do throwErrorAt ref "`{name}` is not mutable; declare it with `let mut`"
 
+/-- Extract `(root, fields)` from a static place `p` for loop-invariant view lookup. -/
+partial def windowDataPath? : Pl → Option (Name × List Name)
+  | .var _ n _ => some (n, [])
+  | .deref (.var _ n _) _ => some (n, [])
+  | .field base _ f _ => (windowDataPath? base).map fun (r, fs) => (r, fs ++ [f])
+  | .deref base _ => windowDataPath? base
+  | _ => none
+
+/-- The reader and writer windows in scope in `ctx` for a loop's `invariant` clause. -/
+def windowViews (ctx : CheckCtx) : Array LoopClause.WindowView := Id.run do
+  let k := sliceChecker ctx
+  let mut seen : List Name := []
+  let mut out := #[]
+  for v in ctx.vars do
+    if seen.contains v.name then continue
+    let some cur := readerOf? k v.name | continue
+    let some (dataRoot, fields) := windowDataPath? cur.data | continue
+    seen := v.name :: seen
+    out := out.push { name := v.name, isReader := cur.kind == .read, dataRoot, fields }
+  return out
+
 /-- Register an optional `invariant` clause on a loop, falling back to `dflt`. -/
-def regLoopName (clause? : Option Syntax) (tag dflt : Name) : CheckM Name :=
-  return (← clause?.mapM (LoopClause.register · tag dflt)).getD dflt
+def regLoopName (ctx : CheckCtx) (clause? : Option Syntax) (tag dflt : Name) : CheckM Name :=
+  return (← clause?.mapM fun c => LoopClause.register c tag dflt (windowViews ctx)).getD dflt
 
 mutual
 
@@ -1202,7 +1223,7 @@ partial def forStmt (ctx : CheckCtx) (stx : Syntax) : CheckM St := do
   for st in body do
     if let .assign p _ := st then
       if p.root.2 == v.id then throwErrorAt stx "the counter of a loop is not assigned"
-  let name ← regLoopName clause? (if x == `_counter then .anonymous else x) x
+  let name ← regLoopName ctx clause? (if x == `_counter then .anonymous else x) x
   return .loop v.id name s loE hiE limit body
 
 /-- Check a loop over the elements of an array, `for x in &mut a`, `for x in &a` or `for x in a`:
@@ -1228,7 +1249,7 @@ partial def elemLoop (ctx : CheckCtx) (x : Name) (src : Term) (body : List Synta
   let body ← checkBlock { (ctx.push i).push alias with inLoop := true } body .unit
   if (blockBinds body).contains root then
     throwErrorAt src "the body of this loop binds `{root}` again, while `{x}` names a part of it"
-  return .loop i.id (← regLoopName clause? x i.name) .usize (.lit .usize 0) hi limit body
+  return .loop i.id (← regLoopName ctx clause? x i.name) .usize (.lit .usize 0) hi limit body
 
 /-- Check a `match` statement, in `do` notation (`isDo`) or as a term whose arms are expressions.
 A `match` on an enum or a `Result` has an arm for each constructor or a last arm `_` for the

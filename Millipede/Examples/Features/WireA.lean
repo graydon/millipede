@@ -77,7 +77,7 @@ public mp def putU16 (w : &mut Writer UInt8) (v : UInt64) requires v < 65536 ∧
   w.put (v / 256).toUInt8
   w.put (v % 256).toUInt8
 
-public mp def putU16Sticky (w : &mut Sticky UInt8) (v : UInt64) requires v < 65536
+public mp def putU16Sticky (w : &mut StickyWriter UInt8) (v : UInt64) requires v < 65536
     ensures w'.ok → w.ok ∧ w'.written = w.written ++ be16 v : Unit := do
   w.put (v / 256).toUInt8
   w.put (v % 256).toUInt8

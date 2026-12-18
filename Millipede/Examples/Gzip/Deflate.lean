@@ -187,7 +187,7 @@ public theorem numBits_fixedLitCodes {sym : Nat} (h : sym < 288) :
 
 set_option mp.autoProve false in
 -- The fixed code of the literal or length symbol `sym`.
-mp def putSymbol (w : &mut Sticky UInt8) (o : &mut BitOut) (t : &Tables) (sym : usize)
+mp def putSymbol (w : &mut StickyWriter UInt8) (o : &mut BitOut) (t : &Tables) (sym : usize)
     requires sym < 288
     ensures w'.end = w.end ∧ (t.lit = fixedLitCodes →
       BitAppends ⟨w.ok, w.written, w.pos, o.bits.toNat, o.count.toNat⟩ w.end
@@ -264,7 +264,8 @@ public theorem distSlot_far {dist : Nat} (h1 : 1 ≤ dist) (h2 : dist ≤ 32768)
 set_option mp.autoProve false in
 -- A copy of `len` bytes from `dist` bytes back: its length code and extra bits, then its
 -- distance code and extra bits.
-mp def putCopy (w : &mut Sticky UInt8) (o : &mut BitOut) (t : &Tables) (len : usize) (dist : usize)
+mp def putCopy (w : &mut StickyWriter UInt8) (o : &mut BitOut) (t : &Tables) (len : usize)
+    (dist : usize)
     requires 3 ≤ len ∧ len ≤ 258 ∧ 1 ≤ dist ∧ dist ≤ 32768
     ensures w'.end = w.end ∧ (TablesOk t →
       BitAppends ⟨w.ok, w.written, w.pos, o.bits.toNat, o.count.toNat⟩ w.end
@@ -448,7 +449,7 @@ public theorem FixedSearchInv.stepTok {src : List UInt8} {t : Tables} {s₀ : Bi
 set_option mp.autoProve false in
 -- Emits a copy at `pos` from `cand` when the four bytes at `cand` match `v`, or the byte at
 -- `pos` as a literal otherwise; returns the new position.
-private mp def fixedEmitMatch (src : &[UInt8]) (t : &Tables) (w : &mut Sticky UInt8)
+private mp def fixedEmitMatch (src : &[UInt8]) (t : &Tables) (w : &mut StickyWriter UInt8)
     (o : &mut BitOut) (cand pos : usize) (v : UInt64)
     requires cand < pos ∧ pos - cand ≤ 32768 ∧ pos + 8 ≤ src.len ∧ src.len ≤ 65535 ∧
       v = Lz4.Enc.quad src.toList pos
@@ -514,7 +515,7 @@ set_option mp.autoProve false in
 -- The greedy hash search of `fixedBlock`: writes fixed-code literals and copies up to the last
 -- seven bytes of `src` and returns the position reached.
 private mp def fixedSearch (src : &[UInt8]) (hashes : &mut (Arr UInt64 16384)) (t : &Tables)
-    (w : &mut Sticky UInt8) (o : &mut BitOut) requires src.len ≤ 65535
+    (w : &mut StickyWriter UInt8) (o : &mut BitOut) requires src.len ≤ 65535
     ensures result ≤ src.len ∧ src.len - result < 8 ∧ w'.end = w.end ∧
       (TablesOk t → ∃ tokens : List Spec.Token,
         Spec.Valid [] tokens ∧ Spec.expand [] tokens = src.toList.take result ∧
@@ -607,7 +608,7 @@ mp prove fixedSearch by
 
 set_option mp.autoProve false in
 -- The last bytes of `src` from `pos`, written as literals.
-private mp def fixedTail (src : &[UInt8]) (pos : usize) (t : &Tables) (w : &mut Sticky UInt8)
+private mp def fixedTail (src : &[UInt8]) (pos : usize) (t : &Tables) (w : &mut StickyWriter UInt8)
     (o : &mut BitOut) requires pos ≤ src.len ∧ src.len - pos < 8 ∧ src.len ≤ 65535
     ensures w'.end = w.end ∧ (t.lit = fixedLitCodes →
       BitAppends ⟨w.ok, w.written, w.pos, o.bits.toNat, o.count.toNat⟩ w.end
@@ -692,7 +693,7 @@ mp def fixedBlock (src : &[UInt8]) (hashes : &mut (Arr UInt64 16384)) (t : &Tabl
           (Spec.Written.bits false (.fixed tokens))
           ⟨true, (dst'.toList.take k).map UInt8.toNat, k, o'.bits.toNat, o'.count.toNat⟩) :
     Result Unit usize := do
-  let mut w := dst.sticky
+  let mut w := dst.stickyWriter
   BitOut.put (&mut w) (&mut o) 2 3
   let pos := fixedSearch src (&mut hashes) (&t) (&mut w) (&mut o)
   fixedTail src pos (&t) (&mut w) (&mut o)
@@ -764,7 +765,7 @@ mp prove fixedBlock by
 
 set_option mp.autoProve false in
 -- Writes the four length and negated-length bytes of a stored block.
-private mp def putStoredHeader (len : usize) (w : &mut Sticky UInt8) requires len ≤ 65535
+private mp def putStoredHeader (len : usize) (w : &mut StickyWriter UInt8) requires len ≤ 65535
     ensures w'.end = w.end ∧
       (w_ok' → w_ok ∧ w'.written = w.written ++
         [(len % 256).toUInt8, (len / 256).toUInt8,
@@ -826,7 +827,7 @@ mp prove putStoredHeader by
 
 set_option mp.autoProve false in
 -- Appends the bytes of `src` through `w`.
-private mp def putBytes (src : &[UInt8]) (w : &mut Sticky UInt8) requires src.len ≤ 65535
+private mp def putBytes (src : &[UInt8]) (w : &mut StickyWriter UInt8) requires src.len ≤ 65535
     ensures w'.end = w.end ∧
       (w_ok' → w_ok ∧ w'.written = w.written ++ src.toList.map UInt8.toNat) ∧
       (w_ok → w.pos + src.len ≤ w.end → w_ok' ∧ w'.pos = w.pos + src.len) : Unit := do
@@ -910,7 +911,7 @@ mp def storedBlock (src : &[UInt8]) (o : &mut BitOut) (dst : &mut (Arr UInt8 819
       BitAppends ⟨true, [], 0, o.bits.toNat, o.count.toNat⟩ 81920
         (Spec.Written.bits last (.stored ((8 - (o.count.toNat + 3) % 8) % 8) src.toList))
         ⟨true, (dst'.toList.take k).map UInt8.toNat, k, 0, 0⟩ : Result Unit usize := do
-  let mut w := dst.sticky
+  let mut w := dst.stickyWriter
   BitOut.put (&mut w) (&mut o) (if last then 1 else 0) 3
   BitOut.flush (&mut w) (&mut o)
   putStoredHeader src.len (&mut w)
@@ -1042,7 +1043,7 @@ mp prove packBlock by
 
 set_option mp.autoProve false in
 -- Writes the low 32 bits of `val` as four little-endian bytes.
-private mp def putU32LE (w : &mut Sticky UInt8) (val : UInt64)
+private mp def putU32LE (w : &mut StickyWriter UInt8) (val : UInt64)
     ensures w'.end = w.end ∧
       (w_ok' → w_ok ∧ w'.written = w.written ++
         [(val % 256).toUInt8, (val / 256 % 256).toUInt8,
@@ -1125,7 +1126,7 @@ public mp def finishStream (o : &mut BitOut) (dst : &mut (Arr UInt8 81920)) (crc
           Spec.numBits ((crc ^^^ 4294967295) % 2 ^ 32) 32 ++
           Spec.numBits (size % 2 ^ 32) 32)
         ⟨true, (dst'.toList.take result).map UInt8.toNat, result, 0, 0⟩ : usize := do
-  let mut w := dst.sticky
+  let mut w := dst.stickyWriter
   BitOut.put (&mut w) (&mut o) 3 3
   BitOut.put (&mut w) (&mut o) 0 7
   BitOut.flush (&mut w) (&mut o)

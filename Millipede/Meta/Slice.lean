@@ -5,7 +5,7 @@ public import Millipede.Meta.SliceOps
 public meta import Millipede.Meta.Ir
 
 /-!
-# Slices and cursors in the elaborator
+# Slices and readers in the elaborator
 
 A slice is written `&a[lo...<hi]` or `&mut a[lo...<hi]` of an array or slice `a`, and has the type
 `&[T]` or `&mut [T]`. Its length is `s.len`, its elements are `s[i]`, and a loop `for x in s`
@@ -14,16 +14,18 @@ slice of all of it. A shared slice may be bound by `let`, and an exclusive one i
 call, so the normal form writes the callee's final value of it back into the array it was cut
 from, as the Core term's call does.
 
-A cursor is a slice that a parser consumes from the front and the back. `let mut c := s.cursor`
-binds the slice to `c_data` and the cursor `c` to its window, two sizes `lo ≤ hi` into it. `c.len`
-and `c[i]` read the window, `c.rest` is its slice, `c.advance n` and `c.dropBack n` narrow it, and
-`let x := c.take n` binds the slice of its first `n` elements and advances past them. Each of these
+A reader is a slice that a parser consumes from the front and the back. `let mut r := s.reader`
+binds the slice to `r_data` and the reader `r` to its window, two sizes `lo ≤ hi` into it. `r.len`
+and `r[i]` read the window, `r.restSlice` is its slice, `r.advance n` and `r.dropBack n` narrow
+it, `let x := r.takeSlice n` binds the slice of its first `n` elements and advances past them,
+and `let mut sub := r.takeReader n` binds a child reader over them and advances past them. Each of
+these
 reads or writes only the window, a structure of two sizes, and each slice of the window is a slice
-of `c_data`, which is already borrowed, so a cursor needs no reference that the borrow checker does
-not already know, and no assignment of a reference. A parameter `(c : &mut Cursor T)` is the two
-parameters `(c_data : &[T])` and `(c : &mut Window)`, and a call `f (&mut c)` passes both, so the
+of `r_data`, which is already borrowed, so a reader needs no reference that the borrow checker does
+not already know, and no assignment of a reference. A parameter `(r : &mut Reader T)` is the two
+parameters `(r_data : &[T])` and `(r : &mut Window)`, and a call `f (&mut r)` passes both, so the
 calling convention is a slice and a pointer. The final value of the window has the type
-`Window c.lo c.hi` in the normal form, so the declaration of a function that takes a cursor says
+`Window r.lo r.hi` in the normal form, so the declaration of a function that takes a reader says
 that the window after a call lies inside the window before it.
 
 The checks of a body call these functions with a `SliceChecker`, the part of the checker they
@@ -45,7 +47,7 @@ chain rather than a variable, drained per statement in `Check`. -/
 initialize writerTargetExt : EnvExtension (List (Nat × Pl)) ←
   registerEnvExtension (pure [])
 
-/-- A variable in scope, as the checks of slices and cursors see it. This is data. -/
+/-- A variable in scope, as the checks of slices and readers see it. This is data. -/
 structure SliceVar where
   /-- the variable's unique id -/
   id : Nat
@@ -56,7 +58,7 @@ structure SliceVar where
   /-- the target place written by this variable when it is a local writer over a subplace -/
   target? : Option Pl := none
 
-/-- The part of the checker of a body that the checks of slices and cursors call back. This is
+/-- The part of the checker of a body that the checks of slices and readers call back. This is
 data, four functions. -/
 structure SliceChecker where
   /-- check an expression against an optional expected type -/
@@ -80,40 +82,40 @@ partial def placeTerm? : Pl → SliceM (Option Term)
 instance : Nonempty SliceChecker :=
   ⟨{ expr := fun _ _ => throwError "", place := fun _ => throwError "", var? := fun _ => none }⟩
 
-/-- What a cursor does with its slice: a read cursor narrows over a shared slice, a writer writes
-an exclusive one from the front, and a sticky writer writes it too and keeps a flag that a write
-past the end clears. This is data. -/
-inductive CursorKind where
-  /-- a read cursor, `Cursor T` -/
+/-- What a reader or writer does with its slice: a reader narrows over a shared slice, a writer
+writes an exclusive one from the front, and a sticky writer writes it too and keeps a flag that a
+write past the end clears. This is data. -/
+inductive ReaderKind where
+  /-- a reader, `Reader T` -/
   | read
   /-- a writer, `Writer T` -/
   | write
-  /-- a writer with sticky failure, `Sticky T` -/
+  /-- a writer with sticky failure, `StickyWriter T` -/
   | sticky
   deriving BEq
 
-/-- The places of a cursor, which is data: its window, the slice or array it reads or writes, and
-a sticky writer's flag. -/
-structure CursorPlaces where
+/-- The places of a reader or writer, which is data: its window, the slice or array it reads or
+writes, and a sticky writer's flag. -/
+structure ReaderPlaces where
   /-- the window, a variable or the target of a window parameter -/
   window : Pl
-  /-- the slice variable `c_data` of a cursor or a writer parameter, or the array a local writer
+  /-- the slice variable `r_data` of a reader or a writer parameter, or the array a local writer
   writes -/
   data : Pl
-  /-- the flag `c_ok` of a sticky writer, a variable or the target of a reference parameter -/
+  /-- the flag `w_ok` of a sticky writer, a variable or the target of a reference parameter -/
   ok? : Option Pl := none
 
-/-- What the cursor whose places are `cur` does: a writer's slice or array is exclusive or
+/-- What the reader or writer whose places are `cur` does: a writer's slice or array is exclusive or
 mutable, and a sticky writer has a flag. -/
-def CursorPlaces.kind (cur : CursorPlaces) : CursorKind :=
+def ReaderPlaces.kind (cur : ReaderPlaces) : ReaderKind :=
   if cur.ok?.isSome then .sticky else if cur.data.ty matches .slice false _ then .read else .write
 
-/-- The name of the slice that the cursor `c` reads, `c_data`. -/
-def cursorData (c : Name) : Name := .mkSimple s!"{c}_data"
+/-- The name of the slice that the reader `r` reads, `r_data`. -/
+def readerData (r : Name) : Name := .mkSimple s!"{r}_data"
 
 /-- The parameters whose final values a function gives back, each with the type of its final
 value: the target of an exclusive reference, an exclusive slice's array of the same length, and a
-cursor's window inside the window it was given. -/
+reader's window inside the window it was given. -/
 def finalsOf (params : List (Name × MTy)) : List (Name × MTy) :=
   params.filterMap fun
     | (x, ty@(.ref true (.window _))) | (x, ty@(.slice true _)) => some (x, .final x ty)
@@ -131,7 +133,7 @@ partial def sliceType? (stx : Term) (elem : Term → SliceM MTy) : SliceM (Optio
   | _ => return none
 
 /-- The target of the reference type or term `stx`, `&mut T` or `&T`, with whether the reference
-is exclusive, when `stx` is one and not a slice. A reference, a slice and a cursor are read from
+is exclusive, when `stx` is one and not a slice. A reference, a slice and a reader are read from
 their syntax, because they have no Lean type that keeps their mutability: the normal form passes a
 reference's target by value, and `&` has no elaborator. The parser reads `&Cap c` as `&Cap` applied
 to `c`, since `&` takes one argument, so the target of such an application is rebuilt as `Cap c`,
@@ -157,55 +159,65 @@ def elabTypeAt (stx : Term) : TermElabM Expr := withRef stx <| withoutErrToSorry
 def MTy.leanExpr (ty : MTy) : TermElabM Expr := do elabTypeAt (← ty.lean)
 
 /-- The name of the flag of the sticky writer `w`, `w_ok`. -/
-def cursorOk (c : Name) : Name := .mkSimple s!"{c}_ok"
+def readerOk (c : Name) : Name := .mkSimple s!"{c}_ok"
 
-/-- The parameters that a parameter `(c : &mut Cursor T)`, `(c : &mut Writer T)` or
-`(c : &mut Sticky T)` stands for: the slice `c_data` it reads or writes, its window `c`, and a
-sticky writer's flag `c_ok`. `stx` is the parameter's type, and its target is a cursor when Lean
+/-- The parameters that a parameter `(r : &mut Reader T)`, `(w : &mut Writer T)` or
+`(w : &mut StickyWriter T)` stands for: the slice `r_data` it reads or writes, its window `r`, and
+a sticky writer's flag `w_ok`. `stx` is the parameter's type, and its target is a reader when Lean
 elaborates it to one of those types, under any name or alias. `elem` reads the element type `T`. -/
-def cursorParams? (c : Name) (stx : Term) (elem : Expr → MetaM MTy) :
+def readerParams? (c : Name) (stx : Term) (elem : Expr → MetaM MTy) :
     SliceM (Option (List (Name × MTy))) := do
   let some (true, target) ← refType? stx | return none
   if (← refType? target).isSome || target matches `(&[$_]) | `(&mut [$_]) then return none
   let ty ← whnfR (← elabTypeAt target)
-  let kinds := [(``Millipede.Cursor, CursorKind.read), (``Millipede.Writer, .write),
-    (``Millipede.Sticky, .sticky)]
+  let kinds := [(``Millipede.Reader, ReaderKind.read), (``Millipede.Writer, .write),
+    (``Millipede.StickyWriter, .sticky)]
   let some (_, kind) := kinds.find? fun (n, _) => ty.isAppOfArity n 1 | return none
-  let data := cursorData c
+  let data := readerData c
   let elemTy ← withRef target (elem ty.appArg!)
-  let flag := if kind == .sticky then [(cursorOk c, MTy.ref true .bool)] else []
+  let flag := if kind == .sticky then [(readerOk c, MTy.ref true .bool)] else []
   return some ([(data, .slice (kind != .read) elemTy), (c, .ref true (.window data))] ++ flag)
 
-/-- The names a contract reads writers by, besides the values `vars`, with their values over the
-locals `xs` of `vars`: for a writer parameter `w` and its final value `w'`, `w.written` and
-`w'.written` are the elements of its slice before its position, and for a sticky writer `w.ok`
-and `w'.ok` are its flag. -/
+/-- The names a contract reads readers and writers by, besides the values `vars`, with their values
+over the locals `xs` of `vars`: for a reader `r` and its final value `r'`, `r.bytes` and `r'.bytes`
+are `Window.rest r_data r` and `Window.rest r_data r'`; for a writer `w` and its final value `w'`,
+`w.bytes` and `w'.bytes` are the elements before its position at element type, `w.written` and
+`w'.written` read bytes and words as natural numbers, and `w.ok` and `w'.ok` are a sticky writer's
+flag. -/
 def writerViews (vars : List (Name × MTy)) (xs : Array Expr) : MetaM (List (Name × Expr)) := do
   let value? (x : Name) : Option (MTy × Expr) := do
     let i ← vars.findIdx? (·.1 == x)
     return (vars[i]!.2, ← xs[i]?)
   let views ← vars.filterMapM fun (x, ty) => do
-    -- a final value is named with a prime, and so are its slice and its flag
+    -- a final value is named with a prime, and so are a writer's slice and its flag
     let (base, prime, d) ← match ty with
       | .ref true (.window d) => pure (x, "", d)
       | .final base (.ref true (.window d)) => pure (base, "'", d)
       | _ => return none
-    let some (dataTy, data) := value? (d.appendAfter prime) | return none
-    let (elems, elem) ← match dataTy with
+    let some (_, window) := value? x | return none
+    let winName := base.appendAfter prime
+    let some (dataTy, data) := value? (d.appendAfter prime) <|>
+        (if prime == "'" then value? d else none)
+      | return none
+    if dataTy matches .slice false _ then
+      let bytes ← mkAppM ``Millipede.Window.rest #[data, window]
+      return some [(winName.str "bytes", bytes)]
+    let (rawElems, elem) ← match dataTy with
       | .slice true elem => pure (← mkAppM ``Millipede.Slice.toList #[data], elem)
       | .final _ (.slice true elem) => pure (← mkAppM ``Vector.toList #[data], elem)
       | _ => return none
+    let lo ← mkAppM ``Millipede.Window.lo #[window]
+    let bytes ← mkAppM ``Millipede.written #[rawElems, lo]
     -- each byte or word reads as its natural number, as the contract reads a value, and any other
     -- element as itself
-    let elems ← match elem with
-      | .scalar .u8 => mkAppM ``List.map #[Lean.mkConst ``UInt8.toNat, elems]
-      | .scalar .u64 => mkAppM ``List.map #[Lean.mkConst ``UInt64.toNat, elems]
-      | _ => pure elems
-    let some (_, window) := value? x | return none
-    let written ← mkAppM ``Millipede.written #[elems, ← mkAppM ``Millipede.Window.lo #[window]]
-    let ok := (value? ((cursorOk base).appendAfter prime)).map fun (_, v) =>
-      ((base.appendAfter prime).str "ok", v)
-    return some ([((base.appendAfter prime).str "written", written)] ++ ok.toList)
+    let natElems ← match elem with
+      | .scalar .u8 => mkAppM ``List.map #[Lean.mkConst ``UInt8.toNat, rawElems]
+      | .scalar .u64 => mkAppM ``List.map #[Lean.mkConst ``UInt64.toNat, rawElems]
+      | _ => pure rawElems
+    let written ← mkAppM ``Millipede.written #[natElems, lo]
+    let ok := (value? ((readerOk base).appendAfter prime)).map fun (_, v) =>
+      (winName.str "ok", v)
+    return some ([(winName.str "bytes", bytes), (winName.str "written", written)] ++ ok.toList)
   return views.flatten
 
 /-- Whether the parameter `x` of a function with the parameters `params` is the window of a writer
@@ -213,7 +225,7 @@ without sticky failure, whose end the function's postcondition then says stays w
 def isWriter (params : List (Name × MTy)) (x : Name) : Bool :=
   match params.lookup x with
   | some (.ref true (.window d)) =>
-    (params.lookup d matches some (.slice true _)) && (params.lookup (cursorOk x)).isNone
+    (params.lookup d matches some (.slice true _)) && (params.lookup (readerOk x)).isNone
   | _ => false
 
 /-- What every postcondition says of a writer without sticky failure besides what the user writes:
@@ -239,8 +251,8 @@ def wholeSlice (exclusive : Bool) (p : Pl) : Option Ex :=
   | _ => none
 
 /-- An argument for a parameter of type `expected` that is accepted as it is or as the slice of all
-of it: an array or a slice lent where a slice is expected, and a cursor's window lent where a
-cursor's window is expected. -/
+of it: an array or a slice lent where a slice is expected, and a reader's window lent where a
+reader's window is expected. -/
 def coerceSlice (expected : MTy) (e : Ex) : Option Ex :=
   match expected, e with
   | .slice x elem, .borrow y p => if p.ty.elemTy == elem && (y || !x) then wholeSlice x p else none
@@ -256,9 +268,9 @@ def varPlace (x : Name) (v : SliceVar) : Pl :=
   | .ref _ t => .deref (.var v.id x v.ty) t
   | _ => .var v.id x v.ty
 
-/-- The places of the cursor that the variable `c` holds. A writer's flag is `c_ok`, a `Bool`
-variable or reference parameter, when the slice or array is not shared. -/
-def cursorOf? (k : SliceChecker) (c : Name) : Option CursorPlaces := do
+/-- The places of the reader or writer that the variable `c` holds. A writer's flag is `c_ok`, a
+`Bool` variable or reference parameter, when the slice or array is not shared. -/
+def readerOf? (k : SliceChecker) (c : Name) : Option ReaderPlaces := do
   let v ← k.var? c
   let (window, data) ← match v.ty with
     | .window d => some (Pl.var v.id c v.ty, d)
@@ -268,40 +280,42 @@ def cursorOf? (k : SliceChecker) (c : Name) : Option CursorPlaces := do
     | some p => some p
     | none => varPlace data <$> k.var? data
   let ok? := if data.ty matches .slice false _ then none else
-    (k.var? (cursorOk c)).filter (·.ty matches .scalar .bool | .ref true (.scalar .bool)) |>.map
-      (varPlace (cursorOk c))
+    (k.var? (readerOk c)).filter (·.ty matches .scalar .bool | .ref true (.scalar .bool)) |>.map
+      (varPlace (readerOk c))
   return { window, data, ok? }
 
-/-- The bound `lo` or `hi` of a cursor's window. -/
+/-- The bound `lo` or `hi` of a reader's window. -/
 def windowBound (window : Pl) (hi : Bool) : Ex :=
   .read (.field window (if hi then 1 else 0) (if hi then `hi else `lo) .usize)
 
-/-- The slice of a cursor's window. -/
+/-- The slice of a reader's window. -/
 def windowSlice (window data : Pl) : Ex :=
   .slice false data (windowBound window false) (windowBound window true)
 
-/-- What a cursor of each kind offers, for a message. -/
-def CursorKind.members : CursorKind → String
-  | .read => "a cursor has `len`, `rest`, `peek`, `c[i]`, `advance`, `dropBack` and `take`"
+/-- What a reader or writer of each kind offers, for a message. -/
+def ReaderKind.members : ReaderKind → String
+  | .read => "a reader has `len`, `restSlice`, `peek`, `r[i]`, `advance`, `dropBack`, \
+      `takeSlice` and `takeReader`"
   | .write => "a writer has `len`, `pos`, `end` and `put`"
   | .sticky => "a sticky writer has `len`, `pos`, `end`, `ok`, `put` and `finish`"
 
 /-- `w.finish` of a sticky writer: `ok w.pos` when its flag holds, and `err ()` otherwise, a
 `Result Unit usize` that the caller must use. -/
-def finishEx (cur : CursorPlaces) (flag : Pl) : Ex :=
+def finishEx (cur : ReaderPlaces) (flag : Pl) : Ex :=
   let ty : MTy := .result .unit .usize
   .ite (.read flag) (.ctor ty 0 ``Millipede.Result.ok (windowBound cur.window false))
     (.ctor ty 1 ``Millipede.Result.err .unit) ty
 
-/-- Read the member `f` of the cursor `c`: `c.len` of any cursor, `c.rest` or `c.peek` of a read
-cursor, `c.pos` or `c.end` of a writer, and `c.ok` or `c.finish` of a sticky writer. -/
-def cursorMember? (k : SliceChecker) (stx : Syntax) (c f : Name) : SliceM (Option Ex) := do
-  let some cur := cursorOf? k c | return none
+/-- Read the member `f` of the reader or writer `c`: `c.len` of any reader or writer, `c.restSlice`
+or `c.peek` of a reader, `c.pos` or `c.end` of a writer, and `c.ok` or `c.finish` of a sticky
+writer. -/
+def readerMember? (k : SliceChecker) (stx : Syntax) (c f : Name) : SliceM (Option Ex) := do
+  let some cur := readerOf? k c | return none
   let lo := windowBound cur.window false
   let hi := windowBound cur.window true
   match f, cur.kind, cur.ok? with
   | `len, _, _ => return some (.bin .sub .usize hi lo)
-  | `rest, .read, _ => return some (windowSlice cur.window cur.data)
+  | `restSlice, .read, _ => return some (windowSlice cur.window cur.data)
   | `peek, .read, _ => return some (.elem (windowSlice cur.window cur.data) (sizeLit 0) cur.data.ty.elemTy)
   | `pos, .write, _ | `pos, .sticky, _ => return some lo
   | `end, .write, _ | `end, .sticky, _ => return some hi
@@ -315,20 +329,20 @@ def splitMember? (k : SliceChecker) (n : Name) : Option (Name × Name) :=
   | .str base f => if (k.var? base).isSome then some (base, .mkSimple f) else none
   | _ => none
 
-/-- Check an expression of slices or cursors: `&a[lo...<hi]`, `&mut a[lo...<hi]`, and the members
-and elements of a cursor. -/
+/-- Check an expression of slices or readers: `&a[lo...<hi]`, `&mut a[lo...<hi]`, and the members
+and elements of a reader. -/
 def sliceExpr? (k : SliceChecker) (stx : Term) : SliceM (Option Ex) := do
   match stx with
   | `(&mut $a[$lo...<$hi]) => some <$> sliceOf true a lo hi
   | `(&$a[$lo...<$hi]) => some <$> sliceOf false a lo hi
   | `($c:ident[$i]) =>
-    let some cur := cursorOf? k c.getId | return none
+    let some cur := readerOf? k c.getId | return none
     unless cur.kind == .read do throwErrorAt stx cur.kind.members
     return some (.elem (windowSlice cur.window cur.data) (← k.expr i (some .usize))
       cur.data.ty.elemTy)
   | `($c:ident) =>
     let some (c, f) := splitMember? k c.getId | return none
-    cursorMember? k stx c f
+    readerMember? k stx c f
   | _ => return none
 where
   /-- The slice `lo...<hi` of an array or slice place. -/
@@ -344,14 +358,14 @@ where
         throwErrorAt a "`{root}` is not mutable; declare it with `let mut`"
     return .slice exclusive base (← k.expr lo (some .usize)) (← k.expr hi (some .usize))
 
-/-- The window `lo...<hi` assigned to the cursor whose window is `window`. -/
+/-- The window `lo...<hi` assigned to the reader or writer whose window is `window`. -/
 def narrow (window : Pl) (lo hi : Ex) : St :=
   .assign window (.mk window.ty [lo, hi])
 
 /-- `w.put b` of a writer: element `w.pos` of its slice or array becomes `b`, and the position
 advances by one, with the obligation `w.pos < w.end`. A value that is not an atom is bound first,
 so the position is read after it is computed. -/
-def putStmts (cur : CursorPlaces) (b : Ex) (id : Nat) : List St :=
+def putStmts (cur : ReaderPlaces) (b : Ex) (id : Nat) : List St :=
   let (lo, hi) := (windowBound cur.window false, windowBound cur.window true)
   let elem := cur.data.ty.elemTy
   let (bind, b) : List St × Ex := match b with
@@ -364,17 +378,18 @@ clears the flag otherwise. A call is read through its contract, which a run of w
 where the branch of each write written in place would be a join for the proof to take apart. -/
 def stickyPutFn : Name := `Millipede.Lib.Writer.stickyPut
 
-/-- Check a statement about slices or cursors, which may stand for several: `let mut c := s.cursor`,
-`let mut w := s.writer`, `let mut w := s.sticky`, `let x := c.take n`, `c.advance n`,
-`c.dropBack n` and `w.put b`. A slice or a window is never assigned, and a sticky writer's flag is
-written only by `put`. -/
+/-- Check a statement about slices, readers or writers, which may stand for several:
+`let mut r := s.reader`, `let mut sub := r.takeReader n`, `let mut w := s.writer`,
+`let mut w := s.stickyWriter`, `let x := r.takeSlice n`, `r.advance n`, `r.dropBack n` and
+`w.put b`. A slice or a window is never assigned, and a sticky writer's flag is written only by
+`put`. -/
 def sliceStmts? (k : SliceChecker) (stx : Syntax) : SliceM (Option (List St)) := do
   match stx with
-  | `(doElem| let mut $c:ident := $e:term) => cursorLet c.getId e true
-  | `(doElem| let $c:ident := $e:term) => cursorLet c.getId e false
+  | `(doElem| let mut $c:ident := $e:term) => readerLet c.getId e true
+  | `(doElem| let $c:ident := $e:term) => readerLet c.getId e false
   | `(doElem| $f:ident $n:term) =>
     let some (c, op) := splitMember? k f.getId | return none
-    let some cur := cursorOf? k c | return none
+    let some cur := readerOf? k c | return none
     let (lo, hi) := (windowBound cur.window false, windowBound cur.window true)
     match op, cur.kind with
     | `advance, .read => return some [narrow cur.window (.bin .add .usize lo (← k.expr n (some .usize))) hi]
@@ -385,7 +400,7 @@ def sliceStmts? (k : SliceChecker) (stx : Syntax) : SliceM (Option (List St)) :=
     | `put, .sticky =>
       unless (← getEnv).contains stickyPutFn do
         throwErrorAt stx "a sticky writer's `put` calls `{stickyPutFn}`; import `Millipede.Lib.Writer`"
-      let call ← `($(mkCIdent stickyPutFn) (&mut $(mkIdent c)) (&mut $(mkIdent (cursorOk c))) $n)
+      let call ← `($(mkCIdent stickyPutFn) (&mut $(mkIdent c)) (&mut $(mkIdent (readerOk c))) $n)
       return some [.expr (← withRef stx (k.expr call (some .unit)))]
     | _, kind => throwErrorAt stx kind.members
   | `(doElem| $s:ident[$_] := $_) =>
@@ -398,29 +413,46 @@ def sliceStmts? (k : SliceChecker) (stx : Syntax) : SliceM (Option (List St)) :=
     if v.ty matches .slice .. then
       throwErrorAt stx "a slice is not assigned; bind a new one with `let`"
     if v.ty matches .window _ | .ref _ (.window _) then
-      if (cursorOf? k x.getId).any (·.kind != .read) then
+      if (readerOf? k x.getId).any (·.kind != .read) then
         throwErrorAt stx "a writer only advances, with `put`"
-      throwErrorAt stx "a cursor only narrows, with `advance`, `dropBack` and `take`"
+      throwErrorAt stx "a reader only narrows, with `advance`, `dropBack`, `takeSlice` and \
+        `takeReader`"
     if let .str .anonymous s := x.getId then
       let c : Name := .mkSimple (String.ofList (s.toList.take (s.length - 3)))
-      if cursorOk c == x.getId && ((cursorOf? k c).bind (·.ok?)).isSome then
+      if readerOk c == x.getId && ((readerOf? k c).bind (·.ok?)).isSome then
         throwErrorAt stx "the flag of a sticky writer is cleared only by `put`"
     return none
   | _ => return none
 where
-  /-- `let c := e` when `e` makes a cursor or a writer or takes from a cursor. -/
-  cursorLet (x : Name) (e : Term) (mutable : Bool) : SliceM (Option (List St)) := do
+  /-- `let r := e` when `e` makes a reader or a writer, or takes a slice or reader from a
+  reader. -/
+  readerLet (x : Name) (e : Term) (mutable : Bool) : SliceM (Option (List St)) := do
     match e with
     | `($f:ident $n:term) =>
-      let some (c, `take) := splitMember? k f.getId | return none
-      let some cur := cursorOf? k c | return none
+      let some (c, op) := splitMember? k f.getId | return none
+      unless op == `takeSlice || op == `takeReader do return none
+      let some cur := readerOf? k c | return none
       unless cur.kind == .read do throwErrorAt e cur.kind.members
+      if op == `takeReader && !mutable then
+        throwErrorAt e "a reader narrows, so it is bound by `let mut`"
       let n ← k.expr n (some .usize)
       let (lo, hi) := (windowBound cur.window false, windowBound cur.window true)
       let next := Ex.bin .add .usize lo n
-      let id ← modifyGet fun n => (n, n + 1)
-      return some [.letDecl id x (.slice false cur.data.ty.elemTy) mutable
-        (.slice false cur.data lo next), narrow cur.window next hi]
+      if op == `takeSlice then
+        let id ← modifyGet fun n => (n, n + 1)
+        return some [.letDecl id x (.slice false cur.data.ty.elemTy) mutable
+          (.slice false cur.data lo next), narrow cur.window next hi]
+      let fid ← modifyGet fun n => (n, n + 1)
+      let nextVar := Ex.var fid `__mp_frame .usize
+      let data := readerData x
+      let (did, cid) := (← modifyGet fun n => (n, n + 1), ← modifyGet fun n => (n, n + 1))
+      let dataTy : MTy := .slice false cur.data.ty.elemTy
+      let window : MTy := .window data
+      return some [
+        .letDecl fid `__mp_frame .usize false next,
+        .letDecl did data dataTy false (.slice false cur.data lo nextVar),
+        .letDecl cid x window true (.mk window [sizeLit 0, .len (.var did data dataTy)]),
+        narrow cur.window nextVar hi]
     | _ =>
       let made? : Option (Term × Name) ← match e with
         | `($s:ident) => pure <| match s.getId with
@@ -436,24 +468,25 @@ where
         | _ => pure none
       let some (source, kind) := made? | return none
       match kind with
-      | `cursor => some <$> cursorMade x e mutable source
+      | `reader => some <$> readerMade x e mutable source
       | `writer => some <$> writerMade x e mutable source false
-      | `sticky => some <$> writerMade x e mutable source true
+      | `stickyWriter => some <$> writerMade x e mutable source true
       | _ => return none
-  /-- `let mut c := source.cursor`, which binds the slice of all of `source` to `c_data`. -/
-  cursorMade (x : Name) (e : Term) (mutable : Bool) (source : Term) : SliceM (List St) := do
-    unless mutable do throwErrorAt e "a cursor narrows, so it is bound by `let mut`"
+  /-- `let mut r := source.reader`, which binds the slice of all of `source` to `r_data`. -/
+  readerMade (x : Name) (e : Term) (mutable : Bool) (source : Term) : SliceM (List St) := do
+    unless mutable do throwErrorAt e "a reader narrows, so it is bound by `let mut`"
     let base ← k.place source
     let some whole := wholeSlice false base
-      | throwErrorAt source "a cursor reads an array or a slice, but this has type {base.ty.display}"
-    let data := cursorData x
+      | throwErrorAt source "a reader reads an array or a slice, but this has type \
+          {base.ty.display}"
+    let data := readerData x
     let (did, cid) := (← modifyGet fun n => (n, n + 1), ← modifyGet fun n => (n, n + 1))
     let dataTy : MTy := .slice false base.ty.elemTy
     let window : MTy := .window data
     return [.letDecl did data dataTy false whole,
       .letDecl cid x window true (.mk window [sizeLit 0, .len (.var did data dataTy)])]
-  /-- `let mut w := source.writer` or `source.sticky`, a window over all of `source`, which is an
-  exclusive slice parameter, a mutable array variable or the array of a `&mut` parameter, and
+  /-- `let mut w := source.writer` or `source.stickyWriter`, a window over all of `source`, which
+  is an exclusive slice parameter, a mutable array variable or the array of a `&mut` parameter, and
   for a sticky writer the flag `w_ok`, which starts true. -/
   writerMade (x : Name) (e : Term) (mutable : Bool) (source : Term) (sticky : Bool) :
       SliceM (List St) := do
@@ -480,39 +513,39 @@ where
       modifyEnv fun env => writerTargetExt.setState env ((cid, target) :: writerTargetExt.getState env)
     let flag ← if sticky then do
         let fid ← modifyGet fun n => (n, n + 1)
-        pure [St.letDecl fid (cursorOk x) .bool true (.lit .bool 1)]
+        pure [St.letDecl fid (readerOk x) .bool true (.lit .bool 1)]
       else pure []
     return flag ++ [.letDecl cid x window true (.mk window [sizeLit 0, hi])]
 
-/-- The term that lends the slice or array a cursor reads or writes, or a sticky writer's flag, as
-an argument: a slice variable as it is, and anything else as `&mut p`. -/
+/-- The term that lends the slice or array a reader or writer reads or writes, or a sticky
+writer's flag, as an argument: a slice variable as it is, and anything else as `&mut p`. -/
 def lendTerm (p : Pl) : SliceM Term :=
   match p with
   | .var _ n (.slice ..) => pure (mkIdent n)
   | _ => do
-    let some t ← placeTerm? p | throwError "a cursor of no variable"
+    let some t ← placeTerm? p | throwError "a reader of no variable"
     `(&mut $t)
 
-/-- The arguments of a call as the callee's parameters take them: an argument `&mut c` for a
-cursor parameter stands for the cursor's slice and then its window, and for a sticky writer
+/-- The arguments of a call as the callee's parameters take them: an argument `&mut r` for a
+reader parameter stands for the reader's slice and then its window, and for a sticky writer
 parameter, for those and then the writer's flag. A sticky writer is lent to a writer parameter
-without its flag, and a writer to a cursor parameter not at all. -/
-def cursorArgs (k : SliceChecker) (params : List (Name × MTy)) (args : Array Term) :
+without its flag, and a writer to a reader parameter not at all. -/
+def readerArgs (k : SliceChecker) (params : List (Name × MTy)) (args : Array Term) :
     SliceM (Array Term) := do
   let rec go : List (Name × MTy) → List Term → SliceM (List Term)
     | (d, .slice exclusive _) :: w@(wn, .ref true (.window d')) :: ps, a :: as => do
       unless d == d' do return a :: (← go (w :: ps) as)
       let (kind, ps) := match exclusive, ps with
-        | false, _ => (CursorKind.read, ps)
-        | true, (f, .ref true (.scalar .bool)) :: rest => if f == cursorOk wn then (.sticky, rest)
+        | false, _ => (ReaderKind.read, ps)
+        | true, (f, .ref true (.scalar .bool)) :: rest => if f == readerOk wn then (.sticky, rest)
           else (.write, ps)
         | true, _ => (.write, ps)
       let a' : Term := match a with
         | `(($t)) => t
         | t => t
       let `(&mut $c:ident) := a'
-        | throwErrorAt a "a cursor parameter takes `&mut c` of a cursor `c`"
-      let some cur := cursorOf? k c.getId | throwErrorAt a "`{c.getId}` is not a cursor"
+        | throwErrorAt a "a reader parameter takes `&mut r` of a reader `r`"
+      let some cur := readerOf? k c.getId | throwErrorAt a "`{c.getId}` is not a reader"
       let fits := match kind, cur.kind with
         | .read, .read | .write, .write | .write, .sticky | .sticky, .sticky => true
         | _, _ => false
@@ -526,9 +559,9 @@ def cursorArgs (k : SliceChecker) (params : List (Name × MTy)) (args : Array Te
     | _, as => return as
   return (← go params args.toList).toArray
 where
-  /-- A kind of cursor as a message names it. -/
-  kindName : CursorKind → String
-    | .read => "a cursor"
+  /-- A kind of reader or writer as a message names it. -/
+  kindName : ReaderKind → String
+    | .read => "a reader"
     | .write => "a writer"
     | .sticky => "a sticky writer"
 

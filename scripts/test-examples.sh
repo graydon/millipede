@@ -3,9 +3,9 @@
 # Upper.lean and Http.lean and the arenas Millipede/Lib/Bump.lean and Pool.lean, each of which
 # ends with `mp unit` and so is compiled alone. A Lean file that imports them writes each
 # module's object with `mp emit` and links the reactors `upper` and `http` with Millipede's
-# linker through `mp build`. The script links the objects of Basic, of the cursor parsers of
-# CursorA.lean and CursorB.lean and of the arenas with the C harness scripts/examples/harness.c,
-# which calls each function through the C calling convention, a cursor as a pointer, a length
+# linker through `mp build`. The script links the objects of Basic, of the reader parsers of
+# ReaderA.lean and ReaderB.lean and of the arenas with the C harness scripts/examples/harness.c,
+# which calls each function through the C calling convention, a reader as a pointer, a length
 # and a pointer to its window, and runs each corpus scripts/examples/NAME.in through it. It links each reactor
 # with gcc too, with the C functions of scripts/examples/sys.c, and runs both executables on each
 # input of scripts/examples/upper and scripts/examples/http. The corpus `wire` writes DNS-style
@@ -157,7 +157,7 @@ wait "$build_pid" || { grep -E 'error' "$work/build.log" | head; exit 1; }
 # Write one Lean file per independent emit/build group so each runs in its own Lean process.
 cat >"$lean_dir/examples.lean" <<EOF
 import Millipede.Examples.Small.Basic
-import Millipede.Examples.Features.CursorB
+import Millipede.Examples.Features.ReaderB
 import Millipede.Examples.Features.WireB
 import Millipede.Examples.Crypto.Aead
 import Millipede.Examples.Crypto.Record
@@ -167,8 +167,8 @@ import Millipede.Examples.Wg.WgCookie
 import Millipede.Examples.Wg.WgResponder
 import Millipede.Lib
 mp emit Millipede.Examples.Small.Basic "$clean/examples/basic.o"
-mp emit Millipede.Examples.Features.CursorA "$clean/examples/cursora.o"
-mp emit Millipede.Examples.Features.CursorB "$clean/examples/cursorb.o"
+mp emit Millipede.Examples.Features.ReaderA "$clean/examples/readera.o"
+mp emit Millipede.Examples.Features.ReaderB "$clean/examples/readerb.o"
 mp emit Millipede.Examples.Features.WireA "$clean/examples/wirea.o"
 mp emit Millipede.Examples.Features.WireB "$clean/examples/wireb.o"
 mp emit Millipede.Examples.Crypto.CtA "$clean/examples/cta.o"
@@ -296,7 +296,7 @@ cat >"$lean_dir/gunzip.lean" <<EOF
 import Millipede.Examples.Gzip.GzipTool
 mp emit Millipede.Lib.Bytes "$clean/gzip/bytes.o"
 mp emit Millipede.Lib.Writer "$clean/gzip/writer.o"
-mp emit Millipede.Lib.BitCursor "$clean/gzip/bitcursor.o"
+mp emit Millipede.Lib.BitReader "$clean/gzip/bitreader.o"
 mp emit Millipede.Examples.Net.Ipv4 "$clean/gzip/ipv4.o"
 mp emit Millipede.Examples.Net.Udp "$clean/gzip/udp.o"
 mp emit Millipede.Examples.Lz4.Lz4Encode "$clean/gzip/lz4encode.o"

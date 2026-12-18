@@ -187,7 +187,7 @@ contract each word or byte reads as its natural number. -/
 def elabContract (vars : List (Name × MTy)) (prop? : Option Term)
     (extra : List (Name × Expr) := []) : TermElabM Expr := do
   -- each type is elaborated with the values before it in scope, which the type of a slice's or a
-  -- cursor's final value names
+  -- reader's final value names
   let typeOf (ty : MTy) : Array Expr → TermElabM Expr := fun _ => do elabType (← ty.lean)
   let decls : List (Name × (Array Expr → TermElabM Expr)) :=
     (vars.map fun (x, ty) => (x, typeOf ty)) ++ extra.map fun (x, t) => (x, fun _ => pure t)
@@ -195,7 +195,7 @@ def elabContract (vars : List (Name × MTy)) (prop? : Option Term)
     let viewDecls : Array (Name × (Array Expr → TermElabM Expr)) :=
       vars.toArray.map fun (x, ty) => (x, fun _ => contractViewTy ty)
     withLocalDeclsD viewDecls fun views => do
-    -- a writer's `w.written` and `w.ok`
+    -- a reader's `r.bytes` and a writer's `w.bytes`, `w.written` and `w.ok`
     let writers ← writerViews vars real
     withLocalDeclsD (writers.toArray.map fun (n, v) => (n, fun _ => inferType v)) fun wviews => do
       let body ← match prop? with
@@ -496,7 +496,7 @@ def preOfSomeStatement (info : FnDecl) : TermElabM Expr := withParamsOf info do
 result and the final values of its exclusive parameters: `∀ e, result = err e → p' = p ∧ …`. -/
 def atomicClause (info : FnDecl) : TermElabM Expr := do
   -- an exclusive slice's final value is an array of its length, which holds its elements unchanged
-  -- when it is the array `toVector` gives; a cursor's final window starts at its parameter's bounds
+  -- when it is the array `toVector` gives; a reader's final window starts at its parameter's bounds
   let eqs ← info.finals.mapM fun (x, ty) =>
     if ty matches .final _ (.slice ..) then
       `($(mkIdent (x.appendAfter "'")) = Millipede.Slice.toVector $(mkIdent x))

@@ -187,7 +187,7 @@ public theorem lensOf_fixedLengths_dist :
       reduceDIte, fixedLengths_get (288 + i) (by omega), h5, show 5 < 16 by omega, reduceIte,
       List.getElem_replicate]
 
-/-- `Huffman.Decoded` preserved under cursor re-wrapping. -/
+/-- `Huffman.Decoded` preserved under reader re-wrapping. -/
 public theorem Decoded.repack {d d' : Slice UInt8} {c : Window 0 d.len} {w : Window 0 d'.len}
     {a : Window w.lo w.hi} {c' : Window c.lo c.hi} {b b' : BitBuf} {lens : List Nat} {res : Nat}
     (h : Huffman.Decoded d' w b lens res a b') (hd : d'.toList = d.toList)
@@ -334,7 +334,7 @@ mp prove fixedCodes by
 
 -- The number of times a code-length symbol of 16, 17 or 18 repeats a length.
 set_option mp.autoProve false in
-mp def repeatOf (c : &mut Cursor UInt8) (b : &mut BitBuf) (sym : UInt64)
+mp def repeatOf (c : &mut Reader UInt8) (b : &mut BitBuf) (sym : UInt64)
     ensures 3 ≤ result ∧ result ≤ 138 ∧
       c'.hi = c.hi ∧ (b.Wf → b'.Wf) ∧ (b'.ok = true → b.ok = true) ∧
       (b.Wf → ∀ r, Spec.readExtra (repeatBase sym) (repeatBits sym)
@@ -1149,7 +1149,7 @@ private theorem readLengths_exit_some {d c b k total step i c' b' k' res}
 -- The lengths of a dynamic block's codes, coded with the code-length code in `k.dist`, into
 -- `k.lens`; gives false when they are malformed. Each iteration writes at least one length.
 set_option mp.autoProve false in
-mp def readLengths (c : &mut Cursor UInt8) (b : &mut BitBuf) (k : &mut Codes) (total : usize)
+mp def readLengths (c : &mut Reader UInt8) (b : &mut BitBuf) (k : &mut Codes) (total : usize)
     requires total ≤ 320
     ensures k'.lenTab = k.lenTab ∧ k'.distTab = k.distTab ∧ k'.dist = k.dist ∧
       (∀ cl, Models k.dist cl →
@@ -1287,7 +1287,7 @@ mp prove readLengths by
 -- The code-length code of a dynamic header into `k.dist`: the lengths of its first `count`
 -- symbols in the order of `lengthOrder`, three bits each.
 set_option mp.autoProve false in
-mp def lengthCode (c : &mut Cursor UInt8) (b : &mut BitBuf) (k : &mut Codes) (count : usize)
+mp def lengthCode (c : &mut Reader UInt8) (b : &mut BitBuf) (k : &mut Codes) (count : usize)
     requires count ≤ 19
     ensures c'.hi = c.hi ∧ (b.Wf → b'.Wf) ∧ (b'.ok = true → b.ok = true) ∧
       (b.Wf → b.ok = false → b'.ok = false) ∧
@@ -1938,7 +1938,7 @@ private theorem u64_add_4 {a : Nat} (h : a < 2 ^ 4) : (a + 4) % 2 ^ 64 = a + 4 :
 -- The header of a dynamic block after its first three bits: the numbers of codes, the
 -- code-length code, and the lengths of the literal and length code and of the distance code.
 set_option mp.autoProve false in
-mp def dynamicCodes (c : &mut Cursor UInt8) (b : &mut BitBuf) (k : &mut Codes)
+mp def dynamicCodes (c : &mut Reader UInt8) (b : &mut BitBuf) (k : &mut Codes)
     ensures DynamicCodesPost c_data c b k result c' b' k' :
     Bool := do
   let nlen := BitBuf.take (&mut c) (&mut b) 5 + 257
@@ -2345,7 +2345,7 @@ private theorem u64_xor_toNat (a b : UInt64) : (a ^^^ b).toNat = a.toNat ^^^ b.t
 
 -- A block's header: the flag of the last block, the kind, and what the kind puts before the data.
 set_option mp.autoProve false in
-mp def header (c : &mut Cursor UInt8) (b : &mut BitBuf) (blk : &mut Block) (k : &mut Codes)
+mp def header (c : &mut Reader UInt8) (b : &mut BitBuf) (blk : &mut Block) (k : &mut Codes)
     ensures HeaderPost c_data c b k c' b' blk' k' : Unit := do
   let last := BitBuf.take (&mut c) (&mut b) 1
   let kind := BitBuf.take (&mut c) (&mut b) 2
@@ -2471,7 +2471,7 @@ mp prove copyBytes by
 
 -- Copy `n` bytes directly from `c` into `win[out ..< out + n]`.
 set_option mp.autoProve false in
-mp def copyFromCursor (c : &mut Cursor UInt8) (win : &mut (Arr UInt8 98304))
+mp def copyFromReader (c : &mut Reader UInt8) (win : &mut (Arr UInt8 98304))
     (out n : usize) requires out + n ≤ 98304 ∧ n ≤ c.hi - c.lo
     ensures c'.lo = c.lo ∧ c'.hi = c.hi ∧
       (n ≤ 65536 → ∀ hist, WindowMatches hist out win →
@@ -2483,10 +2483,10 @@ mp def copyFromCursor (c : &mut Cursor UInt8) (win : &mut (Arr UInt8 98304))
           (out + min pref.length n) win' do
     win[out + j] := c[j]
 
-mp prove copyFromCursor by
+mp prove copyFromReader by
   mp_vcgen
   all_goals try have hsp := Range.split_usize hsplit
-  all_goals simp only [copyFromCursor.Pre, copyFromCursor.Post, Scalar.toNat_usize,
+  all_goals simp only [copyFromReader.Pre, copyFromReader.Post, Scalar.toNat_usize,
     Scalar.bound_usize, sizeMax, Millipede.length_range_usize, List.length_nil,
     List.length_append, List.length_singleton, decide_eq_true_eq, Nat.zero_min,
     List.take_zero, List.append_nil, Nat.add_zero, Nat.zero_add, Slice.len,
@@ -2955,7 +2955,7 @@ private theorem code_copy_ok {d : Slice UInt8} {c : Window 0 d.len} {b : BitBuf}
 -- One code of a Huffman block at `out`, where the window has room for the longest copy; gives the
 -- position after what it writes.
 set_option mp.autoProve false in
-mp def code (c : &mut Cursor UInt8) (b : &mut BitBuf) (blk : &mut Block) (k : &Codes)
+mp def code (c : &mut Reader UInt8) (b : &mut BitBuf) (blk : &mut Block) (k : &Codes)
     (win : &mut (Arr UInt8 98304)) (out : usize) requires out + 258 ≤ 98304
     ensures CodePost c_data c b blk k win out result c' b' blk' win' : usize := do
   let sym := decode (&mut c) (&mut b) (&k.lit)
@@ -3113,7 +3113,7 @@ private theorem u64_sub_ofNat {a : UInt64} {n : Nat} (hle : n ≤ a.toNat) (hn :
   rw [u64_sub_le (by rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt hn]; exact hle),
     UInt64.toNat_ofNat', Nat.mod_eq_of_lt hn]
 
-private theorem copyFromCursorPost_of {d d' : Slice UInt8} {lo hi lo₁ hi₁ : Nat}
+private theorem copyFromReaderPost_of {d d' : Slice UInt8} {lo hi lo₁ hi₁ : Nat}
     {c : Window lo hi} {w : Window 0 d'.len} {c1 : Window lo₁ hi₁}
     {win win' : Arr UInt8 98304} {out n : Nat}
     (hc : c1.lo = w.lo ∧ c1.hi = w.hi ∧
@@ -3278,9 +3278,9 @@ private theorem stored_copy {d : Slice UInt8} {c : Window 0 d.len} {b b' : BitBu
     · rw [← hdrop] at hrl; rw [hb_eq]; simp only [Phase.measure]; dsimp only at hrl; omega
 
 -- A stretch of a stored block at `out`, up to `room` bytes; gives the position after it. A byte
--- the bit buffer holds is read from it, and the rest straight from the cursor.
+-- the bit buffer holds is read from it, and the rest straight from the reader.
 set_option mp.autoProve false in
-mp def stored (c : &mut Cursor UInt8) (b : &mut BitBuf) (blk : &mut Block)
+mp def stored (c : &mut Reader UInt8) (b : &mut BitBuf) (blk : &mut Block)
     (win : &mut (Arr UInt8 98304)) (out : usize) (room : usize) requires out + room ≤ 98304
     ensures StoredPost c_data c b blk win out room result c' b' blk' win' : usize := do
   if blk.left == 0 then
@@ -3294,7 +3294,7 @@ mp def stored (c : &mut Cursor UInt8) (b : &mut BitBuf) (blk : &mut Block)
   let mut n := c.len
   if blk.left < n.toUInt64 then n := blk.left.toUsize
   if room < n then n := room
-  copyFromCursor (&mut c) (&mut win) out n
+  copyFromReader (&mut c) (&mut win) out n
   c.advance n
   blk.left := blk.left - n.toUInt64
   if n == 0 then b.ok := false
@@ -3303,7 +3303,7 @@ mp def stored (c : &mut Cursor UInt8) (b : &mut BitBuf) (blk : &mut Block)
 mp prove stored by
   mp_vcgen
   all_goals try simp only [stored.Pre, stored.Post, blockEnd.Pre, blockEnd.Post,
-    BitBuf.take.Pre, BitBuf.take.Post, copyFromCursor.Pre, copyFromCursor.Post,
+    BitBuf.take.Pre, BitBuf.take.Post, copyFromReader.Pre, copyFromReader.Post,
     Window.start_lo, Window.start_hi, Slice.toList_toVector,
     decide_eq_true_eq, nat_beq_iff, u64_beq_iff, and_self, ↓reduceIte,
     Scalar.toNat_usize, Scalar.bound_usize, Scalar.toNat_u64,
@@ -3319,7 +3319,7 @@ mp prove stored by
   all_goals try exact slice_start_bounds _ c
   all_goals try exact took_window_inside h_take.2 ‹_›
   all_goals try exact window_inside_step c _ (window_lo_hi_of_eq ‹_›)
-  all_goals try exact copy_advance_bounds c ‹_› h_copyFromCursor ‹_› (by omega)
+  all_goals try exact copy_advance_bounds c ‹_› h_copyFromReader ‹_› (by omega)
   all_goals try mp_case obligation => omega
   all_goals try mp_case pre => omega
   all_goals try (have hci := c.inside; simp only [sizeMax] at hci; omega)
@@ -3344,7 +3344,7 @@ mp prove stored by
     · assumption
     · assumption
     · omega
-    · exact copyFromCursorPost_of h_copyFromCursor ‹_› ‹_›
+    · exact copyFromReaderPost_of h_copyFromReader ‹_› ‹_›
     · exact ⟨by omega, by omega⟩
     · exact ⟨rfl, rfl, u64_sub_ofNat (by omega) (by omega)⟩
     · simp_all
@@ -3524,7 +3524,7 @@ private theorem inflate_done {d : Slice UInt8} {c : Window 0 d.len} {b : BitBuf}
 -- One part of a stream at `out`: a block's header, a stretch of a stored block up to `limit`, or
 -- one code; gives the position after what it writes.
 set_option mp.autoProve false in
-public mp def inflate (c : &mut Cursor UInt8) (b : &mut BitBuf) (blk : &mut Block) (k : &mut Codes)
+public mp def inflate (c : &mut Reader UInt8) (b : &mut BitBuf) (blk : &mut Block) (k : &mut Codes)
     (win : &mut (Arr UInt8 98304)) (out : usize) (limit : usize)
     requires out + 258 ≤ limit ∧ limit ≤ 98304
     ensures result ≤ 98304 ∧

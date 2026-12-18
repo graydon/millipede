@@ -241,7 +241,7 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   since x86-64 and AArch64 set `indexed` and run `fuseIndexPass` instead.
 - On RISC-V, each reduced address costs one or two Lin instructions once before its loop and saves
   one or two on each iteration. `Lz4Decode`'s `takeToken`, `takeLitLength` and `takeOffsetLow` are
-  unchanged because their loops step a cursor rather than an index.
+  unchanged because their loops step a reader rather than an index.
 - `Pad.lean` elaborates in 1.9 s, `StrengthCheck.lean` in 1.0 s, `StrengthSound.lean` in 3.6 s and
   `Strength.lean` in 1.0 s, and `scripts/bench.sh` times x86-64, where `Strength.pass` does not
   run.

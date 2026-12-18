@@ -16,15 +16,15 @@ extern uint64_t isqrt(uint64_t x) __asm__("Millipede.Examples.isqrt");
 extern uint64_t count_above(const uint8_t *buf, uint8_t t)
     __asm__("Millipede.Examples.countAbove");
 
-/* The cursor parsers of Millipede/Examples/Features/CursorA.lean and CursorB.lean. A cursor parameter is a
-   slice, a pointer and a length, and a pointer to its window, the positions `lo` and `hi` of the
-   bytes it has left. */
+/* The reader parsers of Millipede/Examples/Features/ReaderA.lean and ReaderB.lean. A reader parameter
+   is a slice, a pointer and a length, and a pointer to its window, the positions `lo` and `hi` of
+   the bytes it has left. */
 struct window { uint64_t lo; uint64_t hi; };
-extern uint64_t cursor_number(const uint8_t *data, uint64_t len, struct window *w)
-    __asm__("Millipede.Examples.Cursor.number");
-extern uint64_t sum_of_two(const uint8_t *buf) __asm__("Millipede.Examples.Cursor.sumOfTwo");
-extern uint64_t two_records(const uint8_t *buf) __asm__("Millipede.Examples.Cursor.twoRecords");
-extern uint64_t two_digits(const uint8_t *buf) __asm__("Millipede.Examples.Cursor.twoDigits");
+extern uint64_t reader_number(const uint8_t *data, uint64_t len, struct window *w)
+    __asm__("Millipede.Examples.Reader.number");
+extern uint64_t sum_of_two(const uint8_t *buf) __asm__("Millipede.Examples.Reader.sumOfTwo");
+extern uint64_t two_records(const uint8_t *buf) __asm__("Millipede.Examples.Reader.twoRecords");
+extern uint64_t two_digits(const uint8_t *buf) __asm__("Millipede.Examples.Reader.twoDigits");
 
 /* Run the parsers on a line that holds a length `n` and then up to 16 bytes: the three parsers
    of the 16 bytes, then `number` on the first `n` of them, with the window it leaves. */
@@ -33,7 +33,7 @@ static void run_cursor(const uint64_t *nums) {
   for (int i = 0; i < 16; i++) buf[i] = (uint8_t)nums[i + 1];
   uint64_t n = nums[0] < 16 ? nums[0] : 16;
   struct window w = {0, n};
-  uint64_t r = cursor_number(buf, n, &w);
+  uint64_t r = reader_number(buf, n, &w);
   printf("%" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
          sum_of_two(buf), two_records(buf), two_digits(buf), r, w.lo, w.hi);
 }

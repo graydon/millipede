@@ -10,7 +10,7 @@ The notes on each feature, what holds now, its limits and what turned out false,
 | file | what it covers |
 |---|---|
 | `elaborator.md` | the verified translation, the shape of normal forms, the proofs `mp def` attempts, sizes in proofs, loop invariants and the names of goals and hypotheses |
-| `types.md` | ghost data, type indices, linearity, units, accessors and aliases, slices, cursors, writers and layout descriptions |
+| `types.md` | ghost data, type indices, linearity, units, accessors and aliases, slices, readers, writers and layout descriptions |
 | `generics.md` | generic functions and structures, how instances are compiled and linked, and the containers |
 | `effects.md` | effectful normal forms, extern contracts, effect sets, capabilities, event budgets, monitors, two-party protocols, guarded places and failure atomicity |
 | `labels.md` | labels, label variables, lengths of slices, the label check over Core and its proof, and constant-time mode |

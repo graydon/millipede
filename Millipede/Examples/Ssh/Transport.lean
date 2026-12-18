@@ -603,9 +603,9 @@ mp prove putString by
       Slice.len, Window.pos, Window.end, encodeString, encodeU32, List.map_append, Nat.sub_zero]
   all_goals try omega
 
--- Read a `uint32` from `cr`, advancing the cursor on success and leaving it untouched on `err`.
+-- Read a `uint32` from `cr`, advancing the reader on success and leaving it untouched on `err`.
 set_option mp.autoProve false in
-public mp def getU32 (cr : &mut Cursor UInt8) ensures
+public mp def getU32 (cr : &mut Reader UInt8) ensures
   (∀ v,
       result = ok v →
         v < 2 ^ 32 ∧
@@ -646,7 +646,7 @@ mp prove getU32 by
 
 -- Read an SSH wire `string` into `out` bounded by `maxPacketLen`.
 set_option mp.autoProve false in
-public mp def getString (cr : &mut Cursor UInt8) (out : &mut [UInt8]) ensures
+public mp def getString (cr : &mut Reader UInt8) (out : &mut [UInt8]) ensures
   (∀ n,
       result = ok n →
         n ≤ out.len ∧

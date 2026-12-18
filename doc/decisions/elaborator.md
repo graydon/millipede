@@ -21,7 +21,7 @@ describes the proofs of the compiler.
   `f.denote_eq`. Typed terms cover scalars, `()`, arrays, structures with or without ghost data,
   refinements, enums and `Result`s at any indices; field and element reads and writes and `replace`;
   `if`, `match` and range loops with `break`, `continue` and `return`; reference parameters; slices,
-  cursors and writers; generic bodies; and calls of functions and externs.
+  readers and writers; generic bodies; and calls of functions and externs.
 - Symbolic evaluation of each Core term does not scale: it splits each `if` into both paths for the
   rest of the body, so its cost doubles with each `if` in sequence, and its proof terms make the
   kernel's check cost more than the tactic. These times of `scripts/bench/elaborate.sh` on modules
@@ -250,9 +250,9 @@ describes the proofs of the compiler.
   calling `mp_split_admits` only when an enum or `Result` without `Data.Fits` stays unclosed, so
   `calleeAgreement` does not split `Data.Fits` enums per callee.
 - `Core.CostSized.factOf` extracts slice bounds through `let` bindings, `seq` blocks, base places
-  of subslices, and array constructors, so `for x in s` over cursor views such as `rest` and
-  `take`, or over computed subslices, is costed linearly in the base slice's symbolic length instead
-  of `sizeMax`.
+  of subslices, and array constructors, so `for x in s` over reader views such as `restSlice` and
+  `takeSlice`, or over computed subslices, is costed linearly in the base slice's symbolic length
+  instead of `sizeMax`.
 - The automatic attempt at `spec` runs `grind` with `verbose := false`, because the diagnostics of a
   failed attempt at `putBytes` of `Examples/Features/WireA` ran to 7 MB and took 85 s to print.
 - Every module of a program loads the shared object of `MillipedeElab`, the modules the elaborator
@@ -260,7 +260,7 @@ describes the proofs of the compiler.
   build, while the proofs about the compiler build beside the programs. `scripts/build-profile.sh`
   prints the times and the critical path. The longest chain after the shared object runs through
   `Lib/Bytes`, `CtA`, `Poly1305`, `Aead` and the WireGuard modules, where `WgHandshake` and
-  `WgRecv` take about 105 and 90 s, and the next through `Lib/Writer`, `BitCursor`, `Huffman`, `Inflate`, `Deflate` and
+  `WgRecv` take about 105 and 90 s, and the next through `Lib/Writer`, `BitReader`, `Huffman`, `Inflate`, `Deflate` and
   `GzipTool`. The LZ4 codec has a function for each part of a sequence, and its modules
   `Lz4Decode` and `Lz4Encode` take about 35 and 120 s.
 

@@ -30,19 +30,34 @@ namespace Millipede.Meta.LoopClause
 
 open Lean Meta Elab Term
 
-/-- The `invariant` clauses of the function being checked, each with the name its goals carry,
-in the order the checker met them. A clause's number is its position. -/
-initialize clausesExt : EnvExtension (Array (Syntax × Name)) ← registerEnvExtension (pure #[])
+/-- A reader or writer window in scope at a loop, as its `invariant` clause sees it. This is
+data. -/
+structure WindowView where
+  /-- the window variable's name -/
+  name : Name
+  /-- whether it is a read-only `Reader` -/
+  isReader : Bool
+  /-- the root variable holding its underlying data -/
+  dataRoot : Name
+  /-- the structure field path from `dataRoot` to the slice or array -/
+  fields : List Name
+
+/-- The `invariant` clauses of the function being checked, each with the name its goals carry and
+the windows in scope, in the order the checker met them. A clause's number is its position. -/
+initialize clausesExt : EnvExtension (Array (Syntax × Name × Array WindowView)) ←
+  registerEnvExtension (pure #[])
 
 /-- What a loop's name carries after the name the normal form gives its counter, followed by the
 number of its clause. -/
 def marker : String := "__mp_invariant"
 
-/-- Record the clause `clause` of a loop whose goals are named after `tag`, and return the name
-that the loop's counter `counter` takes in the normal form, which carries the clause's number. -/
-def register (clause : Syntax) (tag counter : Name) : CoreM Name := do
+/-- Record the clause `clause` of a loop whose goals are named after `tag`, with the windows
+`windows` in scope, and return the name that the loop's counter `counter` takes in the normal
+form, which carries the clause's number. -/
+def register (clause : Syntax) (tag counter : Name) (windows : Array WindowView := #[]) :
+    CoreM Name := do
   let k := (clausesExt.getState (← getEnv)).size
-  modifyEnv (clausesExt.modifyState · (·.push (clause, tag)))
+  modifyEnv (clausesExt.modifyState · (·.push (clause, tag, windows)))
   return .mkSimple s!"{counter}{marker}{k}"
 
 /-- The counter's name and the clause's number that a loop's name `s` carries, if it carries one. -/
@@ -83,11 +98,11 @@ def carried (st b : Expr) : Array (Name × Expr) := Id.run do
     b := rest.instantiate1 proj
   return out
 
-/-- The views of the writers in scope, as a contract reads them: for a writer `w`, whose window
-`w` and slice `w_data` are in scope, and for the current value `w'` of one that the loop carries,
-`w.written` and `w'.written` are the elements of its slice before its position, each byte or word
-read as its natural number. -/
-def writerViews : MetaM (Array (Name × Expr)) := do
+/-- The views of the readers and writers in scope, as a contract reads them: for a reader `r`,
+`r.bytes` and `r'.bytes` are `Window.rest r_data r` and `Window.rest r_data r'`; for a writer `w`,
+`w.bytes` and `w'.bytes` are the elements before its position at element type, and `w.written` and
+`w'.written` read bytes and words as natural numbers. -/
+def writerViews (windows : Array WindowView) : MetaM (Array (Name × Expr)) := do
   let lctx ← getLCtx
   let mut out := #[]
   for d in lctx do
@@ -95,19 +110,40 @@ def writerViews : MetaM (Array (Name × Expr)) := do
     unless (← whnfR (← instantiateMVars d.type)).isAppOf `Millipede.Window do continue
     let s := d.userName.toString
     let (base, prime) := if s.endsWith "'" then ((s.dropEnd 1).toString, "'") else (s, "")
-    let some data := lctx.findFromUserName? (.mkSimple s!"{base}_data{prime}") | continue
-    let dataTy ← whnfR (← instantiateMVars data.type)
-    let (elems, elemTy) ← if dataTy.isAppOf `Millipede.Slice then
-        pure (← mkAppM `Millipede.Slice.toList #[data.toExpr], dataTy.appArg!)
+    let winName := Name.mkSimple s
+    let info? := windows.find? (·.name == Name.mkSimple base)
+    let (isReader, dataRoot, fields) := match info? with
+      | some info => (info.isReader, info.dataRoot, info.fields)
+      | none => (false, .mkSimple s!"{base}_data", [])
+    let root? := if isReader then lctx.findFromUserName? dataRoot
+      else lctx.findFromUserName? (.mkSimple s!"{dataRoot}{prime}") <|>
+        if prime == "'" then lctx.findFromUserName? dataRoot else none
+    let some root := root? | continue
+    let dataExpr ← try
+        fields.foldlM (fun e f => Lean.Meta.mkProjection e f) root.toExpr
+      catch _ => continue
+    let dataTy ← whnfR (← inferType dataExpr)
+    let (rawElems, elemTy) ← if dataTy.isAppOf `Millipede.Slice then
+        pure (← mkAppM `Millipede.Slice.toList #[dataExpr], dataTy.appArg!)
       else if dataTy.isAppOf ``Vector then
-        pure (← mkAppM ``Vector.toList #[data.toExpr], dataTy.appFn!.appArg!)
+        pure (← mkAppM ``Vector.toList #[dataExpr], dataTy.appFn!.appArg!)
       else continue
+    if isReader then
+      if dataTy.isAppOf `Millipede.Slice then
+        let bytes ← mkAppM `Millipede.Window.rest #[dataExpr, d.toExpr]
+        out := out.push (Name.str winName "bytes", bytes)
+      continue
+    let lo ← mkAppM `Millipede.Window.lo #[d.toExpr]
+    let bytes ← mkAppM `Millipede.written #[rawElems, lo]
+    out := out.push (Name.str winName "bytes", bytes)
     -- any element but a byte or a word reads as itself, as a contract reads it
-    let elems ← if elemTy.isConstOf ``UInt8 then mkAppM ``List.map #[Lean.mkConst ``UInt8.toNat, elems]
-      else if elemTy.isConstOf ``UInt64 then mkAppM ``List.map #[Lean.mkConst ``UInt64.toNat, elems]
-      else pure elems
-    let written ← mkAppM `Millipede.written #[elems, ← mkAppM `Millipede.Window.lo #[d.toExpr]]
-    out := out.push (Name.str (.mkSimple s) "written", written)
+    let natElems ← if elemTy.isConstOf ``UInt8 then
+        mkAppM ``List.map #[Lean.mkConst ``UInt8.toNat, rawElems]
+      else if elemTy.isConstOf ``UInt64 then
+        mkAppM ``List.map #[Lean.mkConst ``UInt64.toNat, rawElems]
+      else pure rawElems
+    let written ← mkAppM `Millipede.written #[natElems, lo]
+    out := out.push (Name.str winName "written", written)
   return out
 
 /-- The conjuncts of the proposition `p`. -/
@@ -140,8 +176,8 @@ def destruct (clause : Syntax) : TermElabM (Name × Name × Syntax) := do
 and carries a state of type `β`, whose body is `body`: the clause `clause` elaborated where the
 loop stands, as a function of the counter values done, those left and the pair of the value
 returned and the carried state. The `Loop.Names` of the loop come with it. -/
-def elabInvariant (clause : Syntax) (tag : Name) (α ρ β init body : Expr) :
-    TermElabM (Expr × Expr) := do
+def elabInvariant (clause : Syntax) (tag : Name) (windows : Array WindowView)
+    (α ρ β init body : Expr) : TermElabM (Expr × Expr) := do
   let (prefName, suffName, prop) ← destruct clause
   let .lam _ _ (.lam stName stTy b _) _ := body
     | throwErrorAt clause "the body of a loop with an `invariant` clause has no state"
@@ -167,7 +203,7 @@ def elabInvariant (clause : Syntax) (tag : Name) (α ρ β init body : Expr) :
     let result ← mkAppM ``Prod.fst #[s]
     let decls := if returns then decls.push (`result, result) else decls
     let inv ← withLetDecls decls fun lets => do
-      let views ← writerViews
+      let views ← writerViews windows
       withLetDecls views fun viewLets => do
       let p ← elabTermEnsuringType prop (mkSort .zero)
       synthesizeSyntheticMVarsNoPostponing
@@ -219,7 +255,8 @@ def hasMarked (e : Expr) : Bool :=
 and its invariant elaborated in the scope of the binders around it. A binder that names a
 variable of the program, a `let` of `Typed.named` or the counter of a loop, is in scope under its
 name; any other binder is hidden. -/
-partial def visit (clauses : Array (Syntax × Name)) (e : Expr) : TermElabM Expr := do
+partial def visit (clauses : Array (Syntax × Name × Array WindowView)) (e : Expr) :
+    TermElabM Expr := do
   unless hasMarked e do return e
   match e with
   | .lam n t b bi =>
@@ -245,11 +282,12 @@ partial def visit (clauses : Array (Syntax × Name)) (e : Expr) : TermElabM Expr
     | (``Millipede.Loop.run, #[α, ρ, β, inst, range, limit, init, body]) =>
       let some (s, .lam ..) := named? body | return ← visitApp e
       let some (_, k) := unmark? s | return ← visitApp e
-      let some (clause, tag) := clauses[k]? | throwError "a loop's clause {k} is not recorded"
+      let some (clause, tag, windows) := clauses[k]?
+        | throwError "a loop's clause {k} is not recorded"
       let body' ← visit clauses body
       let some (_, lam) := named? body' | throwError "a loop body lost its name"
       let init' ← visit clauses init
-      let (inv, names) ← withRef clause (elabInvariant clause tag α ρ β init' lam)
+      let (inv, names) ← withRef clause (elabInvariant clause tag windows α ρ β init' lam)
       return mkAppN (mkConst ``Millipede.Loop.runWith)
         #[α, ρ, β, inst, ← visit clauses range, limit, init', body', names, inv]
     | _ => visitApp e

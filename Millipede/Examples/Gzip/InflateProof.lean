@@ -25,23 +25,23 @@ open Millipede Millipede.Lib
 
 /-! ## Windows, state invariants, and bit streams -/
 
-/-- A cursor window spanning all bytes of `src`. -/
+/-- A reader window spanning all bytes of `src`. -/
 def sliceWindow (src : Slice UInt8) : Window 0 src.len :=
   ⟨0, src.len, Nat.le_refl _, Nat.zero_le _, Nat.le_refl _, src.bounded⟩
 
 /-- Re-wrap a sub-window returned by `inflate` back into `Window 0 src.len`. -/
-def repackCursor (src : Slice UInt8) {c : Window 0 src.len} (c' : Window c.lo c.hi) :
+def repackReader (src : Slice UInt8) {c : Window 0 src.len} (c' : Window c.lo c.hi) :
     Window 0 src.len :=
   ⟨c'.lo, c'.hi, by have := c.inside; have := c'.inside; omega⟩
 
-@[simp] theorem repackCursor_rest (src : Slice UInt8) {c : Window 0 src.len}
-    (c' : Window c.lo c.hi) : Window.rest src (repackCursor src c') = Window.rest src c' := rfl
+@[simp] theorem repackReader_rest (src : Slice UInt8) {c : Window 0 src.len}
+    (c' : Window c.lo c.hi) : Window.rest src (repackReader src c') = Window.rest src c' := rfl
 
-@[simp] theorem repackCursor_lo (src : Slice UInt8) {c : Window 0 src.len}
-    (c' : Window c.lo c.hi) : (repackCursor src c').lo = c'.lo := rfl
+@[simp] theorem repackReader_lo (src : Slice UInt8) {c : Window 0 src.len}
+    (c' : Window c.lo c.hi) : (repackReader src c').lo = c'.lo := rfl
 
-@[simp] theorem repackCursor_hi (src : Slice UInt8) {c : Window 0 src.len}
-    (c' : Window c.lo c.hi) : (repackCursor src c').hi = c'.hi := rfl
+@[simp] theorem repackReader_hi (src : Slice UInt8) {c : Window 0 src.len}
+    (c' : Window c.lo c.hi) : (repackReader src c').hi = c'.hi := rfl
 
 @[simp] theorem sliceWindow_rest (src : Slice UInt8) :
     Window.rest src (sliceWindow src) = src.toList := by
@@ -312,7 +312,7 @@ noncomputable def runLoop (src : Slice UInt8) :
       match inflate src c b blk k win out 98304 with
       | none => none
       | some (out', c', b', blk', k', win') =>
-        let cNext := repackCursor src c'
+        let cNext := repackReader src c'
         if !b'.ok || blk'.mode == modeError then none
         else if blk'.mode == modeEnd then some (win'.toList.take out', cNext, b')
         else runLoop src fuel cNext b' blk' k' win' out'
@@ -377,7 +377,7 @@ theorem inflate_runLoop_sound (src : Slice UInt8) :
           rfl
         · simp only [hdone, Bool.false_eq_true, ↓reduceIte] at hrun
           rw [heval]
-          exact inflate_runLoop_sound src fuel (repackCursor src c₁) b₁ blk₁ k₁ win₁ out₁ p' hs' hne
+          exact inflate_runLoop_sound src fuel (repackReader src c₁) b₁ blk₁ k₁ win₁ out₁ p' hs' hne
             heq_len bytes c' b' hrun
     · simp at hrun
 
@@ -429,7 +429,7 @@ theorem inflate_runLoop_complete (src : Slice UInt8) :
         | done _ _ _ _ _ hw => exact hw
       have heq_hist : win₁.toList.take out₁ = hist' :=
         hwin'.eq_hist (by simpa [Phase.hist] using heq_len)
-      refine ⟨repackCursor src c₁, b₁, ?_, ?_⟩
+      refine ⟨repackReader src c₁, b₁, ?_, ?_⟩
       · simp [runLoop, ho, hinf, herr, hdone, heq_hist, ← hev'_d]
       · simp [← hev'_d]
     · have hnd' : ∀ h, p' ≠ .done h := by
@@ -437,9 +437,10 @@ theorem inflate_runLoop_complete (src : Slice UInt8) :
         obtain ⟨_, hm⟩ := hdone_iff.mp ⟨h, hp'⟩
         simp [hm] at hdone
       have hm' := hlt hnd hne
-      obtain ⟨c', b', hrec, hrest⟩ := inflate_runLoop_complete src fuel (repackCursor src c₁) b₁ blk₁ k₁
-        win₁ out₁ p' d hs' hne hnd' heq_len (by simp only [repackCursor_rest]; omega)
-        (by simpa [repackCursor_rest] using hev'_d) hdlen
+      obtain ⟨c', b', hrec, hrest⟩ :=
+        inflate_runLoop_complete src fuel (repackReader src c₁) b₁ blk₁ k₁
+          win₁ out₁ p' d hs' hne hnd' heq_len (by simp only [repackReader_rest]; omega)
+          (by simpa [repackReader_rest] using hev'_d) hdlen
       refine ⟨c', b', ?_, hrest⟩
       simp [runLoop, ho, hinf, herr, hdone, hrec]
 
@@ -499,7 +500,7 @@ noncomputable def runSlidingLoop (src : Slice UInt8) :
       match inflate src c b blk k win out 98304 with
       | none => none
       | some (out', c', b', blk', k', win') =>
-        let cNext := repackCursor src c'
+        let cNext := repackReader src c'
         if !b'.ok || blk'.mode == modeError then none
         else
           let acc' := acc ++ (win'.toList.take out').drop out
@@ -566,16 +567,16 @@ theorem inflate_runSlidingLoop_correct (src : Slice UInt8) :
         · have ho32 : 32768 ≤ out₁ := by omega
           have hs_slide : StateInv b₁ blk₁ k₁ (slideWin win₁ out₁) 32768 p' :=
             hs'.slide ho32 fun i hi => slideWin_get ho32 hout₁ hi
-          have ih := inflate_runSlidingLoop_correct src fuel (repackCursor src c₁) b₁ blk₁ k₁
+          have ih := inflate_runSlidingLoop_correct src fuel (repackReader src c₁) b₁ blk₁ k₁
             (slideWin win₁ out₁) 32768 p' hs_slide hne hnd' (by omega)
-            (by simp only [repackCursor_rest]; omega)
+            (by simp only [repackReader_rest]; omega)
           simp only [hfull, ↓reduceIte, ← hadd]
-          simpa [heval, repackCursor_rest] using ih
-        · have ih := inflate_runSlidingLoop_correct src fuel (repackCursor src c₁) b₁ blk₁ k₁
+          simpa [heval, repackReader_rest] using ih
+        · have ih := inflate_runSlidingLoop_correct src fuel (repackReader src c₁) b₁ blk₁ k₁
             win₁ out₁ p' hs' hne hnd' (by omega)
-            (by simp only [repackCursor_rest]; omega)
+            (by simp only [repackReader_rest]; omega)
           simp only [hfull, ↓reduceIte, ← hadd]
-          simpa [heval, repackCursor_rest] using ih
+          simpa [heval, repackReader_rest] using ih
 
 /-- **Full end-to-end correctness of the DEFLATE decoder.** On every input byte slice `src`,
 `runSliding src` succeeds if and only if `Spec.inflate (Spec.bitsOf src.toList)` succeeds, and

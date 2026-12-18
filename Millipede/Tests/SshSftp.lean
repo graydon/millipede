@@ -9,7 +9,7 @@ Exercises byte-exact wire framing (`uint32 length`, `byte type`, `uint32 reqId` 
 kernel-checked round-trip tests (`rfl`, `decide`) for all 15 `SSH_FXP_*` SFTP v3 packet types and
 all 11 RFC 4254 `ChanMsg` channel message types (`90..100`) including the `"sftp"` subsystem
 request, negative validation checks for malformed/oversize/out-of-bounds inputs, and theorem/spec
-instantiations for the Millipede `HandleTable`, `Channel`, and cursor/writer codecs.
+instantiations for the Millipede `HandleTable`, `Channel`, and reader/writer codecs.
 -/
 
 namespace Millipede.Tests.SshSftp

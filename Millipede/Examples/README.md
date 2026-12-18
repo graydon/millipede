@@ -58,8 +58,8 @@ its callees only through their declarations. The table groups them by name.
 | `Features/MultiIdxA.lean`, `Features/MultiIdxB.lean`, `Features/MultiIdxC.lean` | type indices, units and linear tokens across modules |
 | `Features/GenericA.lean`, `Features/GenericB.lean`, `Features/GenericC.lean` | `generic`, whose generic functions are compiled once per instance in their own unit |
 | `Features/StackA.lean`, `Features/StackB.lean`, `Features/StackC.lean` | `stack`, a generic stack whose instances call further instances |
-| `Features/CodecA.lean`, `Features/CodecB.lean` | `codec`, generic functions over writers and cursors at a structure and at bytes |
-| `Features/CursorA.lean`, `Features/CursorB.lean` | parsers over a cursor whose window only narrows |
+| `Features/CodecA.lean`, `Features/CodecB.lean` | `codec`, generic functions over writers and readers at a structure and at bytes |
+| `Features/ReaderA.lean`, `Features/ReaderB.lean` | parsers over a reader whose window only narrows |
 | `Features/WireA.lean`, `Features/WireB.lean` | serialisers of DNS-style responses through writers, and `be16`, which the key-value server's protocol uses |
 
 The functions' contracts are proved, and `Features/MultiImporter.lean`, `Features/MultiCiteB.lean`,
@@ -71,7 +71,7 @@ premises of the headline theorem for `generic`, `stack` and `codec`.
 an edit of a body rebuilds no importer, and builds the `MultiCite` and `MultiIdx` modules.
 `scripts/test-link.sh` checks that a link of `multi` without its C object is refused and names the
 missing C function. `scripts/test-examples.sh` runs the
-cursor parsers and the serialisers from C on the corpora `cursor` and `wire`, and links `generic`
+reader parsers and the serialisers from C on the corpora `cursor` and `wire`, and links `generic`
 for each of the five targets.
 
 ## Cryptographic primitives

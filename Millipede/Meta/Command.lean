@@ -252,8 +252,8 @@ def readParams (binders : Array Syntax) : CheckM (List (Name × MTy)) := do
     let `(bracketedBinder| ($xs* : $ty)) := b
       | throwErrorAt b "a parameter is written `(x : T)`, with a type"
     for x in xs do
-      -- a cursor parameter is its slice and its window
-      if let some ps ← cursorParams? x.raw.getId ty mtyOfExpr then
+      -- a reader or writer parameter is its slice and its window
+      if let some ps ← readerParams? x.raw.getId ty mtyOfExpr then
         out := out ++ ps.toArray
       else
         out := out.push (x.raw.getId, ← checkType ty)
@@ -420,7 +420,7 @@ def withSizeBounds (params : List (Name × MTy)) (requires? : Option Term) : Mac
     else pure (info, ensures?)
   liftCoreM (refuseUntestedRequires name info.hasNormalForm body)
   if info.effectful && info.params.any (·.2 matches .slice true _ | .ref _ (.window _)) then
-    throwErrorAt id "a function that calls an extern takes no exclusive slice or cursor"
+    throwErrorAt id "a function that calls an extern takes no exclusive slice or reader"
   -- the Core term, which importers do not see, and the signature and the contract over Lean
   -- values, which they do; a primed name in the contract is the final value of a `&mut`
   -- parameter
