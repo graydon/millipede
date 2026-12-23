@@ -6,8 +6,8 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `6916cf68` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100,000`),
-`stdlib` is `25,026` LOC, `examples` is `48,524` LOC, and `tests` is `15,292` LOC.
+At `fa583ffa` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100,000`),
+`stdlib` is `25,182` LOC, `examples` is `48,524` LOC, and `tests` is `15,292` LOC.
 `scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`561` functions).
 `P2.2` (`Gzip` speedup + RFC 1952 `gunzip` proof, `dc1b803e`) is landed on `main`.
 
@@ -43,10 +43,10 @@ At `6916cf68` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100
       and landed at `6916cf68`; `Lib/Wire.lean` and `Lib/Scan.lean` deleted.
     - `3D` (`0374e7d3`, active): build clean `Examples/Ssh/{Base64,Channel,Keys}.lean` +
       `Tests/SshKeys.lean` on `Lib.Parser` + `Lib.Codec` (`archive/p3-10-keys-v1` `3563907e` ref).
-  - **Stage 4 (4A starting):**
-    - `4A`: polish `Millipede/Lib/Codec.lean` (0 warnings, expose reusable bridge lemmas).
-    - `4B`–`4E` (queued): migrate remaining callers (`Kv`, `Net`, `Lz4`, `Servers`, `Wg`) and
-      update `doc/REFERENCE.md` & `doc/status.md`.
+  - **Stage 4 (4A landed at `fa583ffa`, 4B–4E active):**
+    - `4A` (landed): `Millipede/Lib/Codec.lean` zero warnings (`657 → 0`) and public bridge helpers.
+    - `4B`–`4E` (active): migrate `Kv`, `Lz4`/`Net`, dedup `Ssh` + `Tests/LibCodec`, migrate
+      `LineProto`/`Wg`, and update `doc/REFERENCE.md`, `doc/status.md`, and `doc/plans/codec.md`.
 - **Deferred owner decision:**
   - Decide whether `lean-fmt` layout (at `~/.local/bin/lean-fmt`, `line-width = 100`) supersedes the
     100k compiler line count before merging the 6 compiler formatting branches.
