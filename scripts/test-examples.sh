@@ -296,6 +296,7 @@ cat >"$lean_dir/gunzip.lean" <<EOF
 import Millipede.Examples.Gzip.GzipTool
 mp emit Millipede.Lib.Bytes "$clean/gzip/bytes.o"
 mp emit Millipede.Lib.Writer "$clean/gzip/writer.o"
+mp emit Millipede.Lib.Codec "$clean/gzip/codec.o"
 mp emit Millipede.Lib.BitReader "$clean/gzip/bitreader.o"
 mp emit Millipede.Examples.Net.Ipv4 "$clean/gzip/ipv4.o"
 mp emit Millipede.Examples.Net.Udp "$clean/gzip/udp.o"

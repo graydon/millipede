@@ -1752,9 +1752,10 @@ mp prove gunzipStep by
               all_goals rfl))] at hr_cont
             exact hr_cont
 
-mp program gunzip units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.BitReader,
-  Millipede.Examples.Net.Ipv4, Millipede.Examples.Net.Udp, Millipede.Examples.Lz4.Lz4Encode,
-  Millipede.Examples.Gzip.Huffman, Millipede.Examples.Gzip.Inflate, Millipede.Examples.Gzip.Gzip,
+mp program gunzip units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Codec,
+  Millipede.Lib.BitReader, Millipede.Examples.Net.Ipv4, Millipede.Examples.Net.Udp,
+  Millipede.Examples.Lz4.Lz4Encode, Millipede.Examples.Gzip.Huffman,
+  Millipede.Examples.Gzip.Inflate, Millipede.Examples.Gzip.Gzip,
   Millipede.Examples.Gzip.Deflate]
   (root : GunzipRoot) init gunzipInit step gunzipStep
   trace (fun r t => GunzipStateOk r t)
@@ -2165,9 +2166,10 @@ public mp def gzipStep (r : &mut GzipRoot)
   if ended then
     gzipFinish (&mut r)
 
-mp program gzip units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.BitReader,
-  Millipede.Examples.Net.Ipv4, Millipede.Examples.Net.Udp, Millipede.Examples.Lz4.Lz4Encode,
-  Millipede.Examples.Gzip.Huffman, Millipede.Examples.Gzip.Inflate, Millipede.Examples.Gzip.Gzip,
+mp program gzip units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Codec,
+  Millipede.Lib.BitReader, Millipede.Examples.Net.Ipv4, Millipede.Examples.Net.Udp,
+  Millipede.Examples.Lz4.Lz4Encode, Millipede.Examples.Gzip.Huffman,
+  Millipede.Examples.Gzip.Inflate, Millipede.Examples.Gzip.Gzip,
   Millipede.Examples.Gzip.Deflate]
   (root : GzipRoot) init gzipInit step gzipStep
   trace (fun r t => GzipStateOk r.done (TablesOk r.tabs) r.bits r.crc r.size t)
