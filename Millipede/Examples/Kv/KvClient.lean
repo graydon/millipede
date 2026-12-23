@@ -666,7 +666,7 @@ public mp def clientStep (r : &mut Client) (io : &Cap "stdio") (proc : &Cap "pro
       clientProtocol.run (phaseOf r) events = some (phaseOf r')) ∧ StepEnds r r' events : Unit := do
   act (&mut r) (&io) (&proc)
 
-mp program kvClient units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Examples.Features.WireA,
+mp program kvClient units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Codec,
   Millipede.Examples.Kv.KvProto]
   (root : Client) init clientInit step clientStep
   trace (fun r t => clientProtocol.Conforms phaseOf r t ∧ r.Wf) invariant fun _ => True

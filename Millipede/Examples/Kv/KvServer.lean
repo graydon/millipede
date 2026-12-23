@@ -44,7 +44,7 @@ set_option experimental.vcgen true
 
 namespace Millipede.Examples.Kv
 
-open Millipede Millipede.Lib Millipede.Examples.Lru Millipede.Examples.Wire
+open Millipede Millipede.Lib Millipede.Examples.Lru
 
 /-- The bytes of the connection: the request being read and the response being written. This is
 data with ghost fields, the bounds of the counts. -/
@@ -609,6 +609,13 @@ private theorem respond_pre_of_handle {tx : Arr UInt8 64} {x : Slice UInt8} {q q
     respond.Pre tx rep'.status q'.id rep'.val rep'.vlen :=
   ⟨hp.2.2.1, hh.1.2.1, by have := hh.1.2.1; unfold valMax at *; omega⟩
 
+private theorem respond_post_nat {tx' : Arr UInt8 64} {n : Nat} {status : UInt8} {id : Nat}
+    {val : List UInt8} (h : written tx'.toList n = encodeRespBytes status id val) :
+    written (tx'.toList.map UInt8.toNat) n =
+      encodeResp status.toNat id (val.map UInt8.toNat) := by
+  rw [← encodeResp_bytes]
+  simpa only [written, List.map_take] using congrArg (List.map UInt8.toNat) h
+
 mp prove serve by
   vcgen [serve, serve.Pre, serve.Post, Millipede.Branch.arm_spec, -Millipede.Branch.arm]
   mp_name_vcs
@@ -630,37 +637,42 @@ mp prove serve by
   case pre.Millipede.Examples.Kv.respond.else.else.handle_ok =>
     exact respond_pre_of_handle h_parse h_handle
   case post.then =>
+    have hwr := respond_post_nat h_respond.2.1
     simp only [serve.Pre, respond.Post, decide_eq_true_eq, List.take_zero, List.map_nil,
-      UInt8.reduceToNat, UInt64.reduceToNat] at h_pre h_then h_respond
+      UInt8.reduceToNat, UInt64.reduceToNat] at h_pre h_then h_respond hwr
     exact serve_post_tooLarge h_pre.2.2.2.1 h_pre.1 h_pre.2.2.2.2 rfl rfl rfl rfl rfl rfl rfl
-      h_respond.1 h_respond.2.2 h_respond.2.1 h_then
+      h_respond.1 h_respond.2.2 hwr h_then
   case post.else =>
     have := h_pre.2.2.2.1.2.2.2.2.1
     unfold sizeMax
     omega
   case post.else.then =>
+    have hwr := respond_post_nat h_respond.2.1
     simp only [serve.Pre, respond.Post, decide_eq_true_eq, bne_iff_ne, ne_eq,
-      List.take_zero, List.map_nil] at h_pre h_else h_then h_respond
+      List.take_zero, List.map_nil, UInt8.ofNat_toNat] at h_pre h_else h_then h_respond hwr
     have hparse := decode_of_parse_post ‹_› h_parse
     exact serve_post_badParse h_pre.2.2.2.1 h_pre.1 ⟨h_pre.2.2.2.2.1, h_parse.1, h_parse.2.1⟩
       rfl rfl rfl rfl rfl rfl rfl
-      h_respond.1 h_respond.2.2 h_respond.2.1 h_else h_then hparse
+      h_respond.1 h_respond.2.2 hwr h_else h_then hparse
   case post.else.else.handle_err =>
+    have hwr := respond_post_nat h_respond.2.1
     simp only [serve.Pre, handle.Post, respond.Post, decide_eq_true_eq, bne_iff_ne, ne_eq,
-      Decidable.not_not, List.take_zero, List.map_nil] at h_pre h_else h_else_2 h_handle h_respond
+      Decidable.not_not, List.take_zero, List.map_nil,
+      UInt8.ofNat_toNat] at h_pre h_else h_else_2 h_handle h_respond hwr
     have hparse := decode_of_parse_post ‹_› h_parse
     simp only [h_else_2, ↓reduceIte] at hparse
     exact serve_post_handleErr h_handle_err h_handle.2 h_pre.2.2.2.1 h_pre.1
       ⟨h_handle.1.2.1, h_parse.1, h_parse.2.1⟩ rfl rfl rfl rfl rfl rfl
-      h_respond.1 h_respond.2.2 h_respond.2.1 h_else hparse h_handle.1.2.2
+      h_respond.1 h_respond.2.2 hwr h_else hparse h_handle.1.2.2
   case post.else.else.handle_ok =>
+    have hwr := respond_post_nat h_respond.2.1
     simp only [serve.Pre, handle.Post, respond.Post, decide_eq_true_eq, bne_iff_ne, ne_eq,
-      Decidable.not_not] at h_pre h_else h_else_2 h_handle h_respond
+      Decidable.not_not, UInt8.ofNat_toNat] at h_pre h_else h_else_2 h_handle h_respond hwr
     have hparse := decode_of_parse_post ‹_› h_parse
     simp only [h_else_2, ↓reduceIte] at hparse
     refine serve_post_ok h_pre.2.2.2.1 (h_handle.1.1 _ h_handle_ok)
       ⟨h_handle.1.2.1, h_parse.1, h_parse.2.1⟩ rfl rfl rfl rfl rfl rfl
-      h_respond.1 h_respond.2.2 (by simpa only [bytesOf] using h_respond.2.1) h_else hparse
+      h_respond.1 h_respond.2.2 (by simpa only [bytesOf] using hwr) h_else hparse
       ?_ (by simp only [opQuit])
     intro hk hv
     have h := h_handle.1.2.2 hk hv
@@ -1217,13 +1229,22 @@ private theorem kvInit_post_of {r r' : Server} {s : Store} {e : Event} {w : Worl
     kvInit.Post r () r' w [e] width := by
   obtain ⟨hinv, hview⟩ := hclear
   have hfr :
-      (r'.eng.io.tx[0]'idx0).toNat * 256 + (r'.eng.io.tx[1]'idx1).toNat + 2 = r'.eng.io.txLen :=
-    framed_of_written hwr (by simp only [htl, List.length_cons, List.length_nil])
+      (r'.eng.io.tx[0]'idx0).toNat * 256 + (r'.eng.io.tx[1]'idx1).toNat + 2 = r'.eng.io.txLen := by
+    have hwr_b : written r'.eng.io.tx.toList r'.eng.io.txLen =
+        encodeRespBytes 0 0 [107, 118, 49] := by
+      have hrb := encodeResp_bytes 0 0 [107, 118, 49]
+      simp only [List.map_cons, List.map_nil, UInt8.reduceToNat] at hrb
+      have hw' : (written r'.eng.io.tx.toList r'.eng.io.txLen).map UInt8.toNat =
+          (encodeRespBytes 0 0 [107, 118, 49]).map UInt8.toNat := by
+        simpa only [written, List.map_take, hrb] using hwr
+      exact Codec.list_map_u8_inj hw'
+    exact framed_of_written hwr_b (by simp only [htl, List.length_cons, List.length_nil])
   have htx0 : (r'.eng.io.tx[0]'idx0).toNat = (0 : UInt8).toNat := by
     have h0 := congrArg (·[0]?) hwr
-    simp only [written, htl, encodeResp, be16, List.getElem?_take, Nat.zero_lt_succ, ↓reduceIte,
-      List.getElem?_map, Vector.getElem?_toList, getElem?_pos, Option.map_some, List.cons_append,
-      List.nil_append, List.getElem?_cons_zero, Option.some.injEq] at h0
+    simp only [written, htl, encodeResp, encodeRespBytes, Parser.fmtBE, Parser.fmtU8, encodeBE,
+      List.getElem?_take, Nat.zero_lt_succ, ↓reduceIte, List.getElem?_map, Vector.getElem?_toList,
+      getElem?_pos, Option.map_some, List.cons_append, List.nil_append, List.getElem?_cons_zero,
+      Option.some.injEq] at h0
     exact h0
   have hbnd : r'.eng.io.Bounds :=
     ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩
@@ -1272,10 +1293,9 @@ mp prove kvInit by
       rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
       rfl rfl rfl rfl (by assumption) (by assumption)
 
-mp program kv units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Mono,
-  Millipede.Lib.Map,
-  Millipede.Lib.Links, Millipede.Examples.Lru.LruCache, Millipede.Examples.Features.WireA,
-  Millipede.Examples.Kv.KvProto, Millipede.Examples.Kv.KvStore]
+mp program kv units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Codec,
+  Millipede.Lib.Mono, Millipede.Lib.Map, Millipede.Lib.Links,
+  Millipede.Examples.Lru.LruCache, Millipede.Examples.Kv.KvProto, Millipede.Examples.Kv.KvStore]
   (root : Server) init kvInit step kvStep
   trace (fun r t => protocol.Conforms phaseOf r t ∧ r.Wf ∧ r.cfg = cfg0) invariant fun _ => True
 

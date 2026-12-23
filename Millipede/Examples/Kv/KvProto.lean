@@ -1,7 +1,8 @@
 module
 
 public import Millipede.Lib.Bytes
-public import Millipede.Examples.Features.WireA
+public import Millipede.Lib.Parser
+public import Millipede.Lib.Codec
 public import Millipede.Examples.Kv.KvModel
 
 /-!
@@ -16,11 +17,13 @@ This module holds the codec, which `KvStore`, `KvServer` and `KvClient` use, and
 monitor over the messages between the server and a client, with the protocol of each party as its
 projection.
 
-`parse` reads a request's body through a read reader, with the header's fields as byte-order
-fields, so a little-endian read of one is a type error, and it checks that the lengths the header
-gives add up to the body. Its contract is the model's `decode`: the request it reads, or the status
-and identifier of the refusal. `respond` writes a response through a writer, and its contract is
-the response's encoding, `encodeResp`, built from `be16` of `WireA`, whose serialisers it calls.
+`parse` reads a request's body through a `Reader UInt8` using `Codec.readU8`, `Codec.readBE4`,
+`Codec.readBE2`, `takeReader`, and `Codec.copyToSlice`, specified against the pure parser
+`parseHeaderSpec` over `Millipede.Lib.Parser`, and checks that the lengths the header gives add up
+to the body. Its contract is the model's `decode`: the request it reads, or the status and
+identifier of the refusal. `respond` writes a response through a `Writer UInt8` using
+`Codec.writeBE2`, `Codec.writeU8`, `Codec.writeBE4`, and `Codec.writeBytes`, and its contract is
+the response's encoding, `encodeRespBytes`, built from `Parser.fmtBE` and `Parser.fmtU8`.
 
 The server reads and writes one byte per extern call, and it greets the client with a response
 frame before it reads. `protocol` follows the frames in both directions: it reads the length of
@@ -42,7 +45,7 @@ set_option experimental.vcgen true
 
 namespace Millipede.Examples.Kv
 
-open Millipede Millipede.Lib Millipede.Examples.Wire
+open Millipede Millipede.Lib
 
 /-! ## The world -/
 
@@ -175,16 +178,16 @@ public abbrev opStats : UInt8 := 4
 /-- The opcode of a request that ends the session. -/
 public abbrev opQuit : UInt8 := 5
 
-/-- The header of a request as it lies at the start of the body. This is data. -/
+/-- The decoded header of a request. This is data. -/
 public structure ReqHeader where
   /-- what the request asks: `opGet`, `opPut`, `opDel`, `opStats` or `opQuit` -/
   op : UInt8
   /-- the request's identifier, which the response echoes -/
-  id : BE4
+  id : UInt64
   /-- the length of the key -/
-  klen : BE2
+  klen : UInt64
   /-- the length of the value -/
-  vlen : BE2
+  vlen : UInt64
   deriving Data
 
 /-- A request read from a frame, with its key and value in fixed-size buffers. This is data. -/
@@ -251,7 +254,240 @@ public theorem readByte_assumption_le {ctx : Millipede.Core.Ctx} {w : Millipede.
   have hp := Millipede.Effect.answers_of_called ⟨r, called⟩ e he ha 0 rfl
   simpa [readByte.Post, UInt64.le_iff_toNat_le, UInt64.reduceToNat] using hp
 
--- read the request in the body `f` into `q`, and give `statusOk`, or `statusBad` when the body is
+/-- Pure decoded fields of a request header. This is proof-only data. -/
+private structure HeaderSpec where
+  /-- the opcode byte -/
+  op : UInt8
+  /-- the request identifier -/
+  id : Nat
+  /-- the key length -/
+  klen : Nat
+  /-- the value length -/
+  vlen : Nat
+
+/-- Pure parser for a nine-byte request header over `Millipede.Lib.Parser`. -/
+private def parseHeaderSpec : Parser.Parser HeaderSpec :=
+  Parser.bindP Parser.u8 fun op =>
+    Parser.bindP Parser.be4 fun id =>
+      Parser.bindP Parser.be2 fun klen =>
+        Parser.bindP Parser.be2 fun vlen =>
+          Parser.pureP ⟨op, id, klen, vlen⟩
+
+private theorem parseHeaderSpec_eq_some {bs tail : List UInt8} {h : HeaderSpec}
+    (hp : parseHeaderSpec bs = some (h, tail)) :
+    ∃ (h9 : 9 ≤ bs.length),
+      h.op = bs[0]'(by omega) ∧
+      h.id = decodeBE [bs[1]'(by omega), bs[2]'(by omega), bs[3]'(by omega), bs[4]'(by omega)] ∧
+      h.klen = decodeBE [bs[5]'(by omega), bs[6]'(by omega)] ∧
+      h.vlen = decodeBE [bs[7]'(by omega), bs[8]'(by omega)] ∧
+      tail = bs.drop 9 := by
+  cases bs with
+  | nil => simp [parseHeaderSpec, Parser.bindP, Parser.u8] at hp
+  | cons b0 rest =>
+    cases rest with
+    | nil => simp [parseHeaderSpec, Parser.bindP, Parser.u8, Parser.be4, Parser.mapP,
+        Parser.take] at hp
+    | cons b1 rest =>
+      cases rest with
+      | nil => simp [parseHeaderSpec, Parser.bindP, Parser.u8, Parser.be4, Parser.mapP,
+          Parser.take] at hp
+      | cons b2 rest =>
+        cases rest with
+        | nil => simp [parseHeaderSpec, Parser.bindP, Parser.u8, Parser.be4, Parser.mapP,
+            Parser.take] at hp
+        | cons b3 rest =>
+          cases rest with
+          | nil => simp [parseHeaderSpec, Parser.bindP, Parser.u8, Parser.be4, Parser.mapP,
+              Parser.take] at hp
+          | cons b4 rest =>
+            cases rest with
+            | nil => simp [parseHeaderSpec, Parser.bindP, Parser.u8, Parser.be4, Parser.be2,
+                Parser.mapP, Parser.take] at hp
+            | cons b5 rest =>
+              cases rest with
+              | nil => simp [parseHeaderSpec, Parser.bindP, Parser.u8, Parser.be4, Parser.be2,
+                  Parser.mapP, Parser.take] at hp
+              | cons b6 rest =>
+                cases rest with
+                | nil => simp [parseHeaderSpec, Parser.bindP, Parser.u8, Parser.be4, Parser.be2,
+                    Parser.mapP, Parser.take] at hp
+                | cons b7 rest =>
+                  cases rest with
+                  | nil => simp [parseHeaderSpec, Parser.bindP, Parser.u8, Parser.be4, Parser.be2,
+                      Parser.mapP, Parser.take] at hp
+                  | cons b8 tail' =>
+                    simp only [parseHeaderSpec, Parser.bindP, Parser.pureP, Parser.u8, Parser.be4,
+                      Parser.be2, Parser.mapP, Parser.take, List.length_cons,
+                      show 4 ≤ tail'.length + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 by omega,
+                      show 2 ≤ tail'.length + 1 + 1 + 1 + 1 by omega,
+                      show 2 ≤ tail'.length + 1 + 1 by omega,
+                      ↓reduceIte, List.take_succ_cons, List.take_zero, List.drop_succ_cons,
+                      List.drop_zero, Option.some.injEq, Prod.mk.injEq] at hp
+                    rcases hp with ⟨rfl, rfl⟩
+                    exact ⟨by simp, rfl, rfl, rfl, rfl, rfl⟩
+
+private theorem parseHeaderSpec_eq_none {bs : List UInt8} (hp : parseHeaderSpec bs = none) :
+    bs.length < 9 := by
+  by_cases h9 : 9 ≤ bs.length
+  · rcases bs with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, _ | ⟨b4, _ | ⟨b5, _ | ⟨b6,
+      _ | ⟨b7, _ | ⟨b8, rest⟩⟩⟩⟩⟩⟩⟩⟩⟩
+    all_goals simp at h9
+    simp [parseHeaderSpec, Parser.bindP, Parser.pureP, Parser.u8, Parser.be4, Parser.be2,
+      Parser.mapP, Parser.take] at hp
+  · omega
+
+-- Read the nine-byte request header from `r` using `Millipede.Lib.Codec`.
+set_option mp.autoProve false in
+private mp def parseHeader (r : &mut Reader UInt8)
+    ensures
+      (∀ hdr, result = ok hdr →
+        parseHeaderSpec r.bytes =
+          some (⟨hdr.op, hdr.id.toNat, hdr.klen.toNat, hdr.vlen.toNat⟩, r'.bytes) ∧
+          hdr.id.toNat < 2 ^ 32 ∧ hdr.klen.toNat < 2 ^ 16 ∧ hdr.vlen.toNat < 2 ^ 16) ∧
+      (result = err () → parseHeaderSpec r.bytes = none) :
+    Result Unit ReqHeader := do
+  match Codec.readU8 (&mut r) with
+  | err _ => return err ()
+  | ok op =>
+    match Codec.readBE4 (&mut r) with
+    | err _ => return err ()
+    | ok id =>
+      match Codec.readBE2 (&mut r) with
+      | err _ => return err ()
+      | ok klen =>
+        match Codec.readBE2 (&mut r) with
+        | err _ => return err ()
+        | ok vlen =>
+          return ok ⟨op, id, klen, vlen⟩
+
+mp prove parseHeader by
+  mp_vcgen
+  all_goals try exact trivial
+  all_goals try simp only [parseHeader.Pre, Window.start_lo, Window.start_hi, Nat.zero_add,
+    sizeMax_eq, and_self, ↓reduceIte, Slice.toList_toVector] at *
+  all_goals
+    try (
+      fail_if_success show parseHeader.Post _ _ _ _
+      first
+      | exact Codec.slice_le_max _
+      | exact Codec.window_sub_bounds _ _
+      | exact Codec.window_sub_eq_bounds _ _ (by assumption) _
+      | exact Codec.window_nested_sub_eq_bounds _ _ _ (by assumption) _
+      | exact Codec.window_bounds_of_slice_eq _ (by assumption)
+      | exact Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)
+      | exact Codec.window_start_bounds_of_slice_eq _ (by assumption)
+      | exact Codec.window_start_sub_bounds_of_slice_eq _ _ (by assumption)
+      | (mp_split_hyps; omega))
+  case post.err =>
+    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
+    have h1 := h_readU8.1.2 (by assumption)
+    simp only [Window.rest] at h1 ⊢
+    simp_all only [parseHeaderSpec, Parser.bindP]
+  case post.ok.err =>
+    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
+    have h1 := h_readU8.1.1 _ h_ok
+    have h2 := h_readBE4.1.2 (by assumption)
+    simp only [Window.rest] at h1 h2 ⊢
+    simp_all only [parseHeaderSpec, Parser.bindP]
+  case post.ok.ok.err =>
+    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
+    have h1 := h_readU8.1.1 _ h_ok
+    have h2 := (h_readBE4.1.1 _ h_ok_2).1
+    have h3 := h_readBE2.1.2 (by assumption)
+    simp only [Window.rest] at h1 h2 h3 ⊢
+    simp_all only [parseHeaderSpec, Parser.bindP]
+  case post.ok.ok.ok.err =>
+    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
+    have h1 := h_readU8.1.1 _ h_ok
+    have h2 := (h_readBE4.1.1 _ h_ok_2).1
+    have h3 := (h_readBE2.1.1 _ h_ok_3).1
+    have h4 := h_readBE2_2.1.2 (by assumption)
+    simp only [Window.rest] at h1 h2 h3 h4 ⊢
+    simp_all only [parseHeaderSpec, Parser.bindP]
+  case post.ok.ok.ok.ok =>
+    refine ⟨fun hdr h => ?_, fun h => nomatch h⟩
+    injection h with h'
+    subst h'
+    have h1 := h_readU8.1.1 _ h_ok
+    obtain ⟨h2, hid⟩ := h_readBE4.1.1 _ h_ok_2
+    obtain ⟨h3, hklt⟩ := h_readBE2.1.1 _ h_ok_3
+    obtain ⟨h4, hvlt⟩ := h_readBE2_2.1.1 _ h_ok_4
+    refine ⟨?_, hid, hklt, hvlt⟩
+    simp only [Window.rest] at h1 h2 h3 h4 ⊢
+    simp_all only [parseHeaderSpec, Parser.bindP, Parser.pureP]
+
+private theorem header_rest_len {s : Slice UInt8} {w : Window 0 s.len}
+    {r : Result PUnit ReqHeader} {b : Window w.lo w.hi}
+    (_ : parseHeader.Post s w r b) (hhi : w.hi = s.toList.length) :
+    (Window.rest s b).length = b.hi - b.lo := by
+  have := b.inside
+  simp only [Window.rest, List.length_take, List.length_drop]
+  omega
+
+private theorem parseHeader_win_ok {s : Slice UInt8} {w : Window 0 s.len}
+    {r : Result PUnit ReqHeader} {b : Window w.lo w.hi} {m : Nat}
+    (_ : parseHeader.Post s w r b) (hhi : w.hi = m) (hm : m ≤ sizeMax) :
+    0 ≤ b.lo ∧ b.lo ≤ b.hi ∧ b.hi ≤ m ∧ m ≤ sizeMax :=
+  ⟨Nat.zero_le _, b.inside.2.1, hhi ▸ b.inside.2.2.1, hm⟩
+
+private theorem parseHeader_hi_le {s : Slice UInt8} {w : Window 0 s.len}
+    {r : Result PUnit ReqHeader} {b : Window w.lo w.hi}
+    (_ : parseHeader.Post s w r b) : b.hi ≤ w.hi :=
+  b.inside.2.2.1
+
+private theorem copyToSlice_win_ok {src dst : Slice UInt8} {w : Window 0 src.len}
+    {r : Result PUnit Nat} {b : Window w.lo w.hi} {d : Vector UInt8 dst.len} {m : Nat}
+    (_ : Codec.copyToSlice.Post src w dst r b d) (hhi : w.hi ≤ m) (hm : m ≤ sizeMax) :
+    0 ≤ b.lo ∧ b.lo ≤ b.hi ∧ b.hi ≤ m ∧ m ≤ sizeMax :=
+  ⟨Nat.zero_le _, b.inside.2.1, Nat.le_trans b.inside.2.2.1 hhi, hm⟩
+
+private theorem copy_err_false {src dst : Slice UInt8} {orig : List UInt8}
+    {n lo hi : Nat} {w : Window lo hi}
+    (hdst : dst.toList = orig) (horig : orig.length = n)
+    (hwle : w.hi - w.lo ≤ n) (herr : dst.len < (Window.rest src w).length) : False := by
+  simp only [Slice.len, hdst, horig, Window.rest, List.length_take, List.length_drop] at herr
+  omega
+
+private theorem copy_key_eq {f src dst dst' : List UInt8} {a k v : Nat}
+    (htail : (f.drop a).take (k + v) = f.drop 9)
+    (hsrc : if a = 0 ∧ k = f.length then src = f else src = (f.drop a).take k)
+    (hdst : dst' = dst) (hblen : f.length - 9 = k + v)
+    (hcopy : dst.take (min k src.length) = src.take k) :
+    ((f.map UInt8.toNat).drop 9).take k = (dst'.map UInt8.toNat).take k := by
+  subst hdst
+  have hs : src = (f.drop a).take k := by
+    split at hsrc
+    · simp_all
+    · exact hsrc
+  have h1 : src.take k = (f.drop 9).take k := by
+    rw [hs, List.take_take, Nat.min_self,
+      show (f.drop a).take k = ((f.drop a).take (k + v)).take k by
+        rw [List.take_take, Nat.min_eq_left (by omega)],
+      htail]
+  have hlen : k ≤ src.length := by
+    have := congrArg List.length h1
+    simp only [List.length_take, List.length_drop] at this
+    omega
+  rw [Nat.min_eq_left hlen, h1] at hcopy
+  simpa only [List.map_take, List.map_drop] using (congrArg (List.map UInt8.toNat) hcopy).symm
+
+private theorem copy_val_eq {f dst dst' : List UInt8} {a k v : Nat}
+    (htail : (f.drop a).take (k + v) = f.drop 9)
+    (hdst : dst' = dst) (hblen : f.length - 9 = k + v)
+    (hcopy : dst.take (min v (f.length - (a + k))) = (f.drop (a + k)).take v) :
+    (f.map UInt8.toNat).drop (9 + k) = (dst'.map UInt8.toNat).take v := by
+  subst hdst
+  have h1 : (f.drop (a + k)).take v = f.drop (9 + k) := by
+    rw [show v = k + v - k by omega, ← List.drop_drop, ← List.drop_take, htail,
+      List.drop_drop]
+  have hlen_r : f.length - (a + k) ≥ v := by
+    have := congrArg List.length htail
+    simp only [List.length_take, List.length_drop] at this
+    omega
+  rw [Nat.min_eq_left hlen_r, h1] at hcopy
+  simpa only [List.map_take, List.map_drop] using (congrArg (List.map UInt8.toNat) hcopy).symm
+
+-- Read the request in the body `f` into `q`, and give `statusOk`, or `statusBad` when the body is
 -- shorter than a header, the key or the value is longer than its buffer, or the lengths of the
 -- header do not add up to the body; a body shorter than a header leaves the identifier 0. The
 -- request read, or the refusal, is the one `Spec.decode` reads.
@@ -263,118 +499,211 @@ public mp def parse (f : &[UInt8]) (q : &mut Request)
         if result = 0 then .ok q'.spec else .error ⟨result, q'.id.toNat, []⟩ : UInt8 := do
   let mut c := f.reader
   q.id := 0
-  if c.len < headerLen then return statusBad
-  let h : ReqHeader := ⟨c[0], ⟨#v[c[1], c[2], c[3], c[4]]⟩, ⟨#v[c[5], c[6]]⟩, ⟨#v[c[7], c[8]]⟩⟩
-  c.advance headerLen
-  let k := (BE2.get h.klen).toUsize
-  let v := (BE2.get h.vlen).toUsize
-  q.op := h.op
-  q.id := BE4.get h.id
-  if k > keyMax || v > valMax then return statusBad
-  if c.len != k + v then return statusBad
-  q.klen := k
-  q.vlen := v
-  -- the bytes of the key before `j` are copied
-  for j in 0...<keyMax invariant pref _ => q'.op = h.op ∧
-      q'.id.toNat = decodeBE h.id.bytes.toList ∧ q'.klen = k ∧ q'.vlen = v ∧
-      q'.key.toList.take (min pref.length k) = (f.toList.drop headerLen).take (min pref.length k) do
-    if j < k then q.key[j] := c[j]
-  -- the bytes of the value before `j` are copied
-  for j in 0...<valMax invariant pref _ => q'.op = h.op ∧
-      q'.id.toNat = decodeBE h.id.bytes.toList ∧ q'.klen = k ∧ q'.vlen = v ∧
-      q'.key.toList.take k = (f.toList.drop headerLen).take k ∧
-      q'.val.toList.take (min pref.length v) =
-        (f.toList.drop (headerLen + k)).take (min pref.length v) do
-    if j < v then q.val[j] := c[k + j]
-  return statusOk
-
-/-- Writing element `j` of `m` over a list that agrees with `m` before `j` makes them agree before
-`j + 1`. -/
-theorem take_set_succ {α : Type} {l m : List α} {j : Nat} (hl : l.take j = m.take j)
-    (hj : j < l.length) (hm : j < m.length) :
-    (l.set j m[j]).take (j + 1) = m.take (j + 1) := by
-  apply List.ext_getElem?
-  intro i
-  have hi := congrArg (·[i]?) hl
-  simp only [List.getElem?_take, List.getElem?_set] at hi ⊢
-  by_cases h : i < j
-  · simp_all [Nat.lt_succ_of_lt h, Nat.ne_of_gt h]
-  · by_cases e : i = j
-    · subst e; simp [hj, hm]
-    · have : ¬ i < j + 1 := by omega
-      simp [this]
-
-/-- A copy's step that writes byte `j` of the `k` bytes from `d` makes the copy agree with them
-one byte further. -/
-theorem take_min_set {α : Type} {l l' : List α} {d j k : Nat}
-    (hl : l.take (min j k) = (l'.drop d).take (min j k)) (hjk : j < k) (hj : j < l.length)
-    (hm : d + j < l'.length) :
-    (l.set j l'[d + j]).take (min (j + 1) k) = (l'.drop d).take (min (j + 1) k) := by
-  rw [Nat.min_eq_left (by omega : j + 1 ≤ k)]
-  rw [Nat.min_eq_left (Nat.le_of_lt hjk)] at hl
-  have := take_set_succ hl hj (by simp; omega)
-  rwa [List.getElem_drop] at this
-
-/-- A copy's step past the `k` bytes it copies changes nothing. -/
-theorem take_min_le {α : Type} {l m : List α} {j k : Nat}
-    (hl : l.take (min j k) = m.take (min j k)) (hkj : k ≤ j) :
-    l.take (min (j + 1) k) = m.take (min (j + 1) k) := by
-  rwa [Nat.min_eq_right (by omega : k ≤ j + 1), ← Nat.min_eq_right hkj]
-
-/-- An element of a slice's array is the slice's. -/
-@[simp] theorem Slice.getElem_toVector {s : Slice UInt8} {i : Nat} (h : i < s.len) :
-    s.toVector[i] = s.toList[i] := rfl
+  match parseHeader (&mut c) with
+  | err _ => return statusBad
+  | ok h =>
+    let k := h.klen.toUsize
+    let v := h.vlen.toUsize
+    q.op := h.op
+    q.id := h.id
+    if k > keyMax then return statusBad
+    if v > valMax then return statusBad
+    if c.len != k + v then return statusBad
+    q.klen := k
+    q.vlen := v
+    let mut kr := c.takeReader k
+    match Codec.copyToSlice (&mut kr) (&mut q.key) with
+    | err _ => return statusBad
+    | ok _ =>
+      match Codec.copyToSlice (&mut c) (&mut q.val) with
+      | err _ => return statusBad
+      | ok _ => return statusOk
 
 mp prove parse by
   mp_vcgen
-  all_goals try simp only [parse.Post, parse.Pre, BE2.get.Post, BE4.get.Post, BE2.get.Pre,
-    BE4.get.Pre, Slice.getElem_toVector, decide_eq_true_eq, Nat.zero_add, Nat.add_zero,
-    Nat.sub_zero, Scalar.toNat, Scalar.bound, id, bne_iff_ne, ne_eq, UInt64.reduceToNat] at *
-  all_goals mp_split_hyps
-  all_goals try dsimp only at *
-  all_goals try subst_vars
-  all_goals try (have := f.bounded; unfold sizeMax at *; omega)
-  -- a body shorter than a header is refused with the identifier 0
-  case post.then =>
-    refine ⟨by omega, by omega, by omega, ?_⟩
-    simp [Spec.decode, show f.toList.length < 9 by omega]
-  -- the header's fields are the body's first nine bytes
-  all_goals try simp only [Vector.toList_mk] at *
-  all_goals try rw [decode_map (by omega)]
-  all_goals try simp_all
-  all_goals try omega
-  -- the bytes of the key and of the value are copied one at a time
-  all_goals try (
-    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-    first
-      | exact take_min_le ‹_› (by omega)
-      | (rw [Vector.toList_set]
-         exact take_min_set ‹_› (by omega) (by simp only [Vector.length_toList]; omega) (by omega))
-      | (rw [Vector.toList_set]
-         simp only [← Nat.add_assoc]
-         exact take_min_set ‹_› (by omega) (by simp only [Vector.length_toList]; omega) (by omega)))
-  -- the key is copied whole before the value is
-  all_goals try simp_all [Range.toList, Nat.min_eq_right]
-  -- a request whose lengths add up to its body is read whole
+  all_goals try exact trivial
+  all_goals try simp only [parse.Pre, parse.Post] at *
+  all_goals try simp only [
+    Slice.len, Slice.toList_toVector,
+    Slice.toList_ofVector, Vector.length_toList, Nat.zero_add, Nat.add_zero, Nat.sub_zero,
+    Scalar.toNat, Scalar.bound, id_eq, bne_iff_ne, ne_eq, Bool.or_eq_true, not_or, not_lt,
+    decide_eq_true_eq, sizeMax_eq, UInt64.reduceToNat, and_self, ↓reduceIte] at *
   all_goals
-    try refine ⟨by omega, by omega, by omega, ?_⟩
-    try rw [if_neg (by omega)]
-    rw [Request.spec]
-    simp_all [List.map_take, List.map_drop]
-    exact (List.take_of_length_le (by simp; omega)).symm
+    try (
+      fail_if_success show _ ≤ 16 ∧ _
+      first
+      | exact Codec.slice_bounds_self _
+      | exact Codec.slice_bounds_zero_self _
+      | exact Codec.slice_le_max _
+      | exact Codec.window_sub_bounds _ _
+      | exact Codec.window_sub_eq_bounds _ _ (by assumption) _
+      | exact Codec.window_bounds_of_slice_eq _ (by assumption)
+      | exact Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)
+      | exact Codec.window_bounds_of_vec_eq _ _ (by assumption)
+      | exact Codec.window_sub_bounds_of_vec_eq _ _ _ (by assumption)
+      | exact Codec.slice_len_eq_vec _ (by assumption)
+      | exact Codec.slice_ofVector_bounds _ (by assumption)
+      | exact Codec.slice_sub_witness_simp _ _ _ (by omega)
+      | exact Codec.take_reader_bounds _ _ (by omega) (by assumption) rfl rfl
+      | exact Codec.take_reader_sub_bounds _ _ _ (by omega) (by omega) (by assumption)
+      | (have := f.bounded
+         simp only [sizeMax_eq] at *
+         exact ⟨Nat.le_refl 0, Nat.zero_le _, Nat.le_refl _, this⟩)
+      | (simp only [Slice.toList_ofVector, Vector.length_toList]
+         exact ⟨Nat.le_refl _, rfl⟩)
+      | (have := f.bounded
+         try have := q.key.bounded
+         try have := q.val.bounded
+         simp only [sizeMax_eq] at *
+         mp_split_hyps
+         first
+         | (refine ⟨by omega, by omega, by omega, by omega⟩)
+         | (refine ⟨by omega, by omega⟩)
+         | (exfalso; omega)
+         | omega))
+  all_goals
+    try (
+      fail_if_success show _ ≤ 16 ∧ _
+      have := f.bounded
+      try have := q.key.bounded
+      try have := q.val.bounded
+      simp only [sizeMax_eq] at *
+      first
+      | exact (show ∀ {s x : Slice UInt8} {n : Nat} (w : Window 0 s.toList.length),
+            (if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
+             else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo)) →
+            n ≤ w.hi - w.lo →
+            0 ≤ 0 ∧ 0 ≤ w.lo + n - w.lo ∧ w.lo + n - w.lo ≤ x.toList.length ∧
+              x.toList.length ≤ 4294967295 from by
+          intro _ _ _ w ht hn
+          exact Codec.take_reader_bounds w (by assumption) hn ht rfl rfl)
+          _ (by assumption) (by omega)
+      | (exfalso; mp_split_hyps; omega)
+      | omega)
+  case post.err =>
+    have hlt := parseHeaderSpec_eq_none (h_parseHeader.2 (by assumption))
+    simp only [Window.rest, List.length_take, List.length_drop] at hlt
+    have hf : f.toList.length < 9 := by
+      simp_all
+    refine ⟨?_, ?_, ?_, ?_⟩
+    · omega
+    · omega
+    · simp
+    · simp [Spec.decode, hf]
+  case post.ok.then | post.ok.else.then | post.ok.else.else.then =>
+    have hblen := header_rest_len h_parseHeader (by simp_all [Slice.len])
+    obtain ⟨hps, hid, hklt, hvlt⟩ := h_parseHeader.1 _ h_ok
+    obtain ⟨h9, hop, hid_eq, hk_eq, hv_eq, htail⟩ := parseHeaderSpec_eq_some hps
+    simp only [Window.rest] at *
+    have h9f : 9 ≤ f.toList.length := by
+      simp only [List.length_take, List.length_drop] at h9
+      simp_all
+    have hlt_k : _ < 2 ^ 32 := Nat.lt_trans hklt (by decide)
+    have hlt_v : _ < 2 ^ 32 := Nat.lt_trans hvlt (by decide)
+    try simp only [Nat.mod_eq_of_lt hlt_k, Nat.mod_eq_of_lt hlt_v] at *
+    have hlen_tail := congrArg List.length htail
+    simp only [List.length_take, List.length_drop] at hlen_tail hblen
+    refine ⟨by omega, by omega, hid, ?_⟩
+    rw [decode_map h9f, if_pos]
+    · simp_all
+    · simp_all <;> first | (left; omega) | (right; left; omega) | (right; right; omega)
+  case post.ok.else.else.else.err =>
+    have herr := h_copyToSlice.1.2 (by assumption)
+    exact (copy_err_false (by assumption) Vector.length_toList (by simp_all) herr).elim
+  case post.ok.else.else.else.ok.err =>
+    have herr := h_copyToSlice_2.1.2 (by assumption)
+    simp only [true_and, and_self, ↓reduceIte, decide_eq_true_eq, Nat.not_lt, bne_iff_ne, ne_eq,
+      Decidable.not_not] at *
+    exact (copy_err_false (by assumption) Vector.length_toList (by omega) herr).elim
+  case post.ok.else.else.else.ok.ok =>
+    have hba := h_else_3
+    simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hba
+    have hv_sub : ∀ {a b k v : Nat}, b - a = k + v → b - (a + k) = v := by omega
+    have _hvk := hv_sub hba
+    have hblen := header_rest_len h_parseHeader (by simp_all [Slice.len])
+    obtain ⟨hps, hid, hklt, hvlt⟩ := h_parseHeader.1 _ h_ok
+    obtain ⟨h9, hop, hid_eq, hk_eq, hv_eq, htail⟩ := parseHeaderSpec_eq_some hps
+    simp only [Window.rest] at *
+    have hlt_k : _ < 2 ^ 32 := Nat.lt_trans hklt (by decide)
+    have hlt_v : _ < 2 ^ 32 := Nat.lt_trans hvlt (by decide)
+    try simp only [Nat.mod_eq_of_lt hlt_k, Nat.mod_eq_of_lt hlt_v] at *
+    have hlen_c := congrArg List.length htail
+    simp only [List.length_take, List.length_drop] at hlen_c hblen
+    have h9f : 9 ≤ f.toList.length := by
+      simp only [List.length_take, List.length_drop] at h9
+      simp_all
+    obtain ⟨hnk, _, hk_copy, _⟩ := h_copyToSlice.1.1 _ h_ok_2
+    obtain ⟨hnv, _, hv_copy, _⟩ := h_copyToSlice_2.1.1 _ h_ok_3
+    rw [hnk] at hk_copy
+    rw [hnv] at hv_copy
+    simp_all [List.getElem_take, List.take_of_length_le]
+    rw [decode_map h9f, if_neg (by omega), Request.spec]
+    simp only [Except.ok.injEq, Spec.Request.mk.injEq]
+    refine ⟨by simp_all, by simp_all, ?_, ?_⟩
+    · simp only [List.map_take, List.map_drop]
+      exact copy_key_eq htail (by assumption) (by assumption) hblen hk_copy
+    · simp only [List.map_take, List.map_drop]
+      exact copy_val_eq htail (by assumption) hblen hv_copy
+  all_goals
+    first
+    | (simp only [sizeMax_eq]; decide)
+    | (simp_all [Slice.len, Slice.toList_ofVector, Vector.length_toList]; done)
+    | (exfalso
+       obtain ⟨_, _, hklt, hvlt⟩ := h_parseHeader.1 _ h_ok
+       simp only [sizeMax_eq] at *
+       omega)
+    | (have := f.bounded
+       try have := w.inside
+       simp_all [sizeMax_eq] <;> omega)
+    | exact parseHeader_win_ok h_parseHeader (by simp_all) f.bounded
+    | (have := parseHeader_hi_le h_parseHeader
+       exact copyToSlice_win_ok h_copyToSlice_2 (by simp_all <;> omega) f.bounded)
+    | exact copyToSlice_win_ok h_copyToSlice (by simp_all <;> omega) f.bounded
+    | (have := f.bounded
+       simp_all [Nat.zero_add, Nat.add_sub_cancel_left, Nat.sub_zero, Slice.toList_toVector,
+         and_self, ↓reduceIte]
+       split at * <;>
+         (simp_all [List.length_take, List.length_drop]
+          first
+          | done
+          | (and_intros <;> omega)))
+    | (have win_le_ok : ∀ {lo hi m : Nat} (u : Window lo hi), u.hi ≤ m → m ≤ sizeMax →
+           0 ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ m ∧ m ≤ sizeMax :=
+         fun u h hm => ⟨Nat.zero_le _, u.inside.2.1, h, hm⟩
+       have := f.bounded
+       try have := parseHeader_hi_le h_parseHeader
+       exact win_le_ok _ (by simp_all [Slice.toList_toVector] <;> omega)
+         (by simp_all [Slice.toList_toVector] <;> omega))
 
 /-! ## Responses -/
 
-/-- The encoding of a response frame: its length, the status, the identifier as two 16-bit halves,
-the length of the value and the value. -/
+/-- The byte encoding of a response frame: its 16-bit length, status, 32-bit identifier,
+16-bit value length, and value bytes. -/
+@[expose] public def encodeRespBytes (status : UInt8) (id : Nat) (val : List UInt8) :
+    List UInt8 :=
+  Parser.fmtBE 2 (7 + val.length) ++ Parser.fmtU8 status ++ Parser.fmtBE 4 id ++
+    Parser.fmtBE 2 val.length ++ val
+
+/-- The encoding of a response frame as natural-number byte values. -/
 @[expose] public def encodeResp (status id : Nat) (val : List Nat) : List Nat :=
-  be16 (7 + val.length) ++ [status] ++ be16 (id / 65536) ++ be16 (id % 65536) ++
-    be16 val.length ++ val
+  (encodeRespBytes (UInt8.ofNat status) id (val.map UInt8.ofNat)).map UInt8.toNat
+
+/-- Converting `encodeRespBytes` to natural-number byte values matches `encodeResp`. -/
+public theorem encodeResp_bytes (status : UInt8) (id : Nat) (val : List UInt8) :
+    (encodeRespBytes status id val).map UInt8.toNat =
+      encodeResp status.toNat id (val.map UInt8.toNat) := by
+  simp [encodeResp, List.map_map, Function.comp_def, UInt8.ofNat_toNat]
+
+/-- A response frame is nine bytes and its value, which tells a caller where the position ends. -/
+@[grind =] public theorem length_encodeRespBytes (status : UInt8) (id : Nat) (val : List UInt8) :
+    (encodeRespBytes status id val).length = 9 + val.length := by
+  simp [encodeRespBytes, Parser.fmtU8]
+  omega
 
 /-- A response frame is nine bytes and its value, which tells a caller where the position ends. -/
 @[grind =] public theorem length_encodeResp (status id : Nat) (val : List Nat) :
     (encodeResp status id val).length = 9 + val.length := by
-  simp [encodeResp, be16]; omega
+  simp [encodeResp, length_encodeRespBytes]
 
 /-- A reply of the store to a request: its status and a value. This is data. -/
 public structure Reply where
@@ -389,18 +718,93 @@ public structure Reply where
 /-- The length of a reply's value fits its buffer. -/
 public abbrev Reply.Bounds (rep : Reply) : Prop := rep.vlen ≤ valMax
 
--- the proof of `putResp` reads the encoding of a response as the encodings of its fields
-attribute [local grind =] encodeResp in
+-- Write a response frame using `Millipede.Lib.Codec` writers.
+set_option mp.autoProve false in
 mp def putResp (w : &mut Writer UInt8) (status : UInt8) (id : UInt64) (val : &[UInt8])
     requires id < 2 ^ 32 ∧ val.len ≤ valMax ∧ w.pos + 9 + val.len ≤ w.end
-    ensures w'.written = w.written ++ encodeResp status id (val.toList.map UInt8.toNat) :
-    Unit := do
-  putU16 (&mut w) (7 + val.len.toUInt64)
-  w.put status
-  putU16 (&mut w) (id / 65536)
-  putU16 (&mut w) (id % 65536)
-  putU16 (&mut w) val.len.toUInt64
-  putBytes (&mut w) val
+    ensures w'.bytes = w.bytes ++ encodeRespBytes (UInt8.ofNat status) id val.toList ∧
+      w'.pos = w.pos + 9 + val.len ∧ w'.end = w.end : Unit := do
+  Codec.writeBE2 (&mut w) (7 + val.len.toUInt64)
+  Codec.writeU8 (&mut w) status
+  Codec.writeBE4 (&mut w) id
+  Codec.writeBE2 (&mut w) val.len.toUInt64
+  Codec.writeBytes (&mut w) val
+
+mp prove putResp by
+  mp_vcgen
+  all_goals try exact trivial
+  all_goals
+    try simp only [putResp.Pre, Codec.writeBE2.Pre, Codec.writeBE2.Post,
+      Codec.writeU8.Pre, Codec.writeU8.Post, Codec.writeBE4.Pre, Codec.writeBE4.Post,
+      Codec.writeBytes.Pre, Codec.writeBytes.Post, Window.pos, Window.end, Window.start_lo,
+      Window.start_hi, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
+      Vector.length_toList, Scalar.toNat, Scalar.bound, Nat.zero_add, Nat.add_zero, Nat.sub_zero,
+      sizeMax_eq, UInt64.toNat_add, UInt64.toNat_ofNat', UInt64.reduceToNat, and_self,
+      ↓reduceIte] at *
+  all_goals
+    try (
+      fail_if_success show putResp.Post _ _ _ _ _ _ _ _
+      first
+      | exact Codec.slice_bounds_self _
+      | exact Codec.slice_bounds_zero_self _
+      | exact Codec.slice_le_max _
+      | exact Codec.slice_len_eq_vec _ (by assumption)
+      | exact Codec.slice_len_eq_pair (by assumption)
+      | exact Codec.slice_ofVector_bounds _ (by assumption)
+      | exact Codec.window_sub_bounds _ _
+      | exact Codec.window_sub_eq_bounds _ _ (by assumption) _
+      | exact Codec.window_nested_sub_eq_bounds _ _ _ (by assumption) _
+      | exact Codec.window_bounds_of_slice_eq _ (by assumption)
+      | exact Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)
+      | exact Codec.window_bounds_of_vec_eq _ _ (by assumption)
+      | exact Codec.window_sub_bounds_of_vec_eq _ _ _ (by assumption)
+      | exact Codec.window_start_bounds_of_slice_eq _ (by assumption)
+      | exact Codec.window_start_sub_bounds_of_slice_eq _ _ (by assumption)
+      | exact Codec.add_le_of_slice_eq (by assumption) (by omega)
+      | (mp_split_hyps
+         first
+         | (refine ⟨?_, ?_⟩
+            · have := val.bounded; simp only [sizeMax_eq] at *; omega
+            · omega)
+         | (exfalso; have := val.bounded; simp only [sizeMax_eq] at *; omega)
+         | (have := w_data.bounded; simp only [sizeMax_eq] at *; omega)
+         | (have := val.bounded; simp only [sizeMax_eq] at *; omega)
+         | omega))
+  all_goals
+    try (
+      fail_if_success show putResp.Post _ _ _ _ _ _ _ _
+      exact ⟨Nat.le_refl _, by rw [show _ = _ from by assumption, Vector.length_toList]⟩)
+  all_goals
+    try (
+      fail_if_success show putResp.Post _ _ _ _ _ _ _ _
+      have hb := Window.inside ‹Window 0 w_data.toList.length›
+      have hlen : _ = w_data.toList.length := by
+        simpa [Vector.length_toList] using congrArg List.length (by assumption : _ = _)
+      simp only [sizeMax_eq] at hb
+      exact ⟨hb.1, hb.2.1, by omega, by omega⟩)
+  all_goals
+    try (
+      fail_if_success show putResp.Post _ _ _ _ _ _ _ _
+      simp only [putResp.Pre, valMax] at *
+      have hv : val.toList.length < 2 ^ 64 := by omega
+      have h7v : 7 + val.toList.length < 2 ^ 64 := by omega
+      exact ⟨by simp [Nat.mod_eq_of_lt hv, Nat.mod_eq_of_lt h7v]; omega, by omega⟩)
+  case post =>
+    have ⟨⟨_, _, _⟩, _⟩ := h_writeBE2
+    have ⟨⟨_, _, _⟩, _⟩ := h_writeU8
+    have ⟨⟨_, _, _⟩, _⟩ := h_writeBE4
+    have ⟨⟨_, _, _⟩, _⟩ := h_writeBE2_2
+    have ⟨⟨_, _, _⟩, _⟩ := h_writeBytes
+    have hv : val.toList.length < 2 ^ 64 := by omega
+    have h7v : 7 + val.toList.length < 2 ^ 64 := by omega
+    simp only [Nat.mod_eq_of_lt hv, Nat.mod_eq_of_lt h7v, UInt8.ofNat_toNat] at *
+    refine ⟨⟨?_, ?_, ?_⟩, ?_⟩
+    · simp only [encodeRespBytes, Parser.fmtU8, List.append_assoc, written] at *
+      simp_all
+    · simp only [Window.pos, Slice.len] at *
+      simp_all
+    · simp_all
+    · simp_all
 
 /-- The first byte of a response's buffer is in it. A public statement names this proof rather than
 one the elaborator makes, which would be private to this module. -/
@@ -410,31 +814,68 @@ public theorem idx0 : 0 < 64 := by decide
 public theorem idx1 : 1 < 64 := by decide
 
 /-- The response `respond` writes is a frame: its first two bytes give the length of the rest. -/
-public theorem framed_of_written {tx : Arr UInt8 64} {n status id : Nat} {val : List Nat}
-    (hw : written (tx.toList.map UInt8.toNat) n = encodeResp status id val)
+public theorem framed_of_written {tx : Arr UInt8 64} {n : Nat} {status : UInt8} {id : Nat}
+    {val : List UInt8}
+    (hw : written tx.toList n = encodeRespBytes status id val)
     (hn : n = 9 + val.length) : (tx[0]'idx0).toNat * 256 + (tx[1]'idx1).toNat + 2 = n := by
+  have hlen := congrArg List.length hw
+  simp only [written, List.length_take, Vector.length_toList, length_encodeRespBytes, hn] at hlen
   have h0 := congrArg (·[0]?) hw
   have h1 := congrArg (·[1]?) hw
-  simp [written, encodeResp, be16, List.getElem?_take, hn] at h0 h1
+  simp only [written, encodeRespBytes, Parser.fmtBE, Parser.fmtU8, encodeBE,
+    List.getElem?_take, List.cons_append, List.nil_append, Vector.getElem?_toList,
+    idx0, idx1, getElem?_pos, List.getElem?_cons_zero, List.getElem?_cons_succ,
+    Option.some.injEq, hn, show 0 < 9 + val.length by omega, show 1 < 9 + val.length by omega,
+    ↓reduceIte] at h0 h1
+  rw [h0, h1]
+  simp only [UInt8.toNat_ofNat']
   omega
 
--- write the response of status `status` and value the first `vlen` bytes of `val` to the request of
--- identifier `id` at the start of `tx`, and give its length
+-- Write the response of status `status` and value the first `vlen` bytes of `val` to the request
+-- of identifier `id` at the start of `tx`, and give its length.
 set_option mp.autoProve false in
-public mp def respond (tx : &mut Arr UInt8 64) (status : UInt8) (id : UInt64) (val : &Arr UInt8 valMax)
-    (vlen : usize) requires id < 2 ^ 32 ∧ vlen ≤ valMax
-    ensures result = 9 + vlen ∧ written (tx'.toList.map UInt8.toNat) result =
-      encodeResp status id ((val.toList.take vlen).map UInt8.toNat) ∧
+public mp def respond (tx : &mut Arr UInt8 64) (status : UInt8) (id : UInt64)
+    (val : &Arr UInt8 valMax) (vlen : usize) requires id < 2 ^ 32 ∧ vlen ≤ valMax
+    ensures result = 9 + vlen ∧
+      written tx'.toList result =
+        encodeRespBytes (UInt8.ofNat status) id (val.toList.take vlen) ∧
       (tx'[0]'idx0).toNat * 256 + (tx'[1]'idx1).toNat + 2 = result : usize := do
   let mut w := tx.writer
   putResp (&mut w) status id (&val[0...<vlen])
   return w.pos
 
 mp prove respond by
-  intro tx status id val vlen
-  vcgen [respond, respond.Pre, respond.Post]
-  all_goals simp only [respond.Pre, respond.Post, putResp.Pre, putResp.Post] at *
-  all_goals grind [framed_of_written]
+  mp_vcgen
+  all_goals try exact trivial
+  all_goals try simp only [respond.Pre, putResp.Pre, putResp.Post, Window.pos, Window.end,
+    Slice.len, Slice.toList_ofVector, Vector.length_toList, Nat.zero_add, Nat.sub_zero,
+    sizeMax_eq, and_self, ↓reduceIte] at *
+  all_goals
+    try (
+      fail_if_success show respond.Post _ _ _ _ _ _ _
+      mp_split_hyps
+      first
+      | decide
+      | (exact ⟨Nat.le_refl _, by simp_all⟩)
+      | (simp only [Slice.toList_ofVector, Vector.length_toList]; exact ⟨Nat.le_refl _, rfl⟩)
+      | (exfalso; omega)
+      | (simp_all; omega)
+      | (split at * <;> simp_all [List.length_take] <;> omega)
+      | (refine ⟨by omega, ?_, ?_⟩ <;> (simp_all; try omega))
+      | omega)
+  case post =>
+    simp only [respond.Post]
+    obtain ⟨⟨hbytes, hpos, _⟩, _⟩ := h_putResp
+    have hx : x.toList = val.toList.take vlen := by
+      split at * <;> simp_all [List.drop_zero, List.take_of_length_le]
+    rw [hx] at hbytes hpos
+    have hlen : (val.toList.take vlen).length = vlen := by
+      rw [List.length_take, Vector.length_toList, Nat.min_eq_left (by omega)]
+    refine ⟨by simp_all, ?_, ?_⟩
+    · simp_all [written, List.take_zero, List.nil_append, UInt8.ofNat_toNat]
+    · apply framed_of_written (status := status) (id := id.toNat) (val := val.toList.take vlen)
+      · simp_all [written, List.take_zero, List.nil_append, UInt8.ofNat_toNat]
+      · rw [List.length_take, Vector.length_toList]; omega
 
 end Millipede.Examples.Kv
 
