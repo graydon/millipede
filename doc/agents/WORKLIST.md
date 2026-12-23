@@ -6,8 +6,8 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `b9294aa2` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100,000`),
-`stdlib` is `26,601` LOC, `examples` is `46,444` LOC, and `tests` is `15,289` LOC.
+At `6916cf68` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100,000`),
+`stdlib` is `25,026` LOC, `examples` is `48,524` LOC, and `tests` is `15,292` LOC.
 `scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`561` functions).
 `P2.2` (`Gzip` speedup + RFC 1952 `gunzip` proof, `dc1b803e`) is landed on `main`.
 
@@ -38,14 +38,15 @@ At `b9294aa2` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100
     `restSlice`/`takeSlice`/`takeReader`, `r.bytes`/`w.bytes` views, and `mp_norm` list lemmas.
   - **Stage 2 (landed at `b9294aa2`):** `Millipede/Lib/Parser.lean`, unified `{ℓ : Secrecy}`
     `Millipede/Lib/Codec.lean`, and `Millipede/Tests/LibCodec.lean`.
-  - **Stage 3 (active):**
-    - `3A`: migrate `Examples/Ssh/Transport.lean` onto `Lib.Parser` + `Lib.Codec`.
-    - `3B`: migrate `Examples/Ssh/Sftp.lean` onto `Lib.Parser` + `Lib.Codec`.
-    - `3C`: migrate `Examples/Ssh/KexAuth.lean` onto `Lib.Parser` + `Lib.Codec`.
-    - `3D`: build clean `Examples/Ssh/{Base64,Channel,Keys}.lean` + `Tests/SshKeys.lean` on
-      `Lib.Parser` + `Lib.Codec` (using `archive/p3-10-keys-v1` `3563907e` as RFC/vector ref).
-  - **Stage 4 (queued):** retire `Lib/Wire.lean` & `Lib/Scan.lean` after Stage 3 lands, migrate
-    remaining callers (`Kv`, `Net`, `Lz4`, `Servers`, `Wg`), and update `doc/REFERENCE.md` & `doc/status.md`.
+  - **Stage 3 (3A–3C landed at `6916cf68`, `Lib/Wire.lean` & `Lib/Scan.lean` retired):**
+    - `3A`–`3C` (`Ssh/{Transport,Sftp,KexAuth}.lean`) migrated onto `Lib.Parser` + `Lib.Codec`
+      and landed at `6916cf68`; `Lib/Wire.lean` and `Lib/Scan.lean` deleted.
+    - `3D` (`0374e7d3`, active): build clean `Examples/Ssh/{Base64,Channel,Keys}.lean` +
+      `Tests/SshKeys.lean` on `Lib.Parser` + `Lib.Codec` (`archive/p3-10-keys-v1` `3563907e` ref).
+  - **Stage 4 (4A starting):**
+    - `4A`: polish `Millipede/Lib/Codec.lean` (0 warnings, expose reusable bridge lemmas).
+    - `4B`–`4E` (queued): migrate remaining callers (`Kv`, `Net`, `Lz4`, `Servers`, `Wg`) and
+      update `doc/REFERENCE.md` & `doc/status.md`.
 - **Deferred owner decision:**
   - Decide whether `lean-fmt` layout (at `~/.local/bin/lean-fmt`, `line-width = 100`) supersedes the
     100k compiler line count before merging the 6 compiler formatting branches.
