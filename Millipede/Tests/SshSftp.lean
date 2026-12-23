@@ -14,7 +14,7 @@ instantiations for the Millipede `HandleTable`, `Channel`, and reader/writer cod
 
 namespace Millipede.Tests.SshSftp
 
-open Millipede Millipede.Lib Millipede.Examples.Ssh.Sftp
+open Millipede Millipede.Lib Millipede.Lib.Parser Millipede.Examples.Ssh.Sftp
 
 private def bH0 : List UInt8 := [104, 48]                                              -- "h0"
 private def bH : List UInt8 := [104]                                                   -- "h"
@@ -59,7 +59,10 @@ private def sampleNameEntry : NameEntry :=
 example : encodeSftp (.close 7 bH0) =
     [0, 0, 0, 11, 4, 0, 0, 0, 7, 0, 0, 0, 2, 104, 48] := by rfl
 
-example : encodeU64 0x0102030405060708 = [1, 2, 3, 4, 5, 6, 7, 8] := by rfl
+example : fmtBE 8 0x0102030405060708 = [1, 2, 3, 4, 5, 6, 7, 8] := by rfl
+
+section
+set_option maxRecDepth 4096
 
 example : decodeSftp [0, 0, 0, 11, 4, 0, 0, 0, 7, 0, 0, 0, 2, 104, 48] =
     some (.close 7 bH0) := by rfl
@@ -85,6 +88,8 @@ example : let p := SftpPacket.data 21 [0xDE, 0xAD, 0xBE, 0xEF]; decodeSftp (enco
 example : let p := SftpPacket.name 22 [sampleNameEntry]; decodeSftp (encodeSftp p) = some p := by rfl
 example : let p := SftpPacket.attrs 23 ({} : FileAttrs); decodeSftp (encodeSftp p) = some p := by rfl
 example : let p := SftpPacket.attrs 24 sampleAttrs; decodeSftp (encodeSftp p) = some p := by rfl
+
+end
 
 /-! ## Kernel round-trips for RFC 4254 `ChanMsg` (`90..100`) and SFTP subsystem -/
 
@@ -135,9 +140,9 @@ example : decodeSftp (encodeSftp (.read 3 bH 0 32769)) = none := by decide
 example : decodeSftp [0, 0, 0, 9, 103, 0, 0, 0, 1, 0, 0, 128, 1] = none := by decide
 
 -- FileAttrs flag & extended count bounds
-example : takeAttrs (encodeU32 0x00000010) = none := by decide
-example : takeAttrs (encodeU32 attrFlagExt ++ encodeU32 0) = none := by decide
-example : takeAttrs (encodeU32 attrFlagExt ++ encodeU32 9) = none := by decide
+example : takeAttrs (fmtBE 4 0x00000010) = none := by decide
+example : takeAttrs (fmtBE 4 attrFlagExt.toNat ++ fmtBE 4 0) = none := by decide
+example : takeAttrs (fmtBE 4 attrFlagExt.toNat ++ fmtBE 4 9) = none := by decide
 
 -- RFC 4254 channel message bounds & non-sftp subsystem rejection
 example : decodeChanMsg (encodeChanMsg (.openChan bSession 0 65536 0)) = none := by decide
