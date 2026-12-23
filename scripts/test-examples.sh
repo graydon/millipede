@@ -211,11 +211,11 @@ cat >"$lean_dir/kv.lean" <<EOF
 import Millipede.Examples.Kv.KvServer
 mp emit Millipede.Lib.Bytes "$clean/kv/bytes.o"
 mp emit Millipede.Lib.Writer "$clean/kv/writer.o"
+mp emit Millipede.Lib.Codec "$clean/kv/codec.o"
 mp emit Millipede.Lib.Mono "$clean/kv/mono.o"
 mp emit Millipede.Lib.Map "$clean/kv/map.o"
 mp emit Millipede.Lib.Links "$clean/kv/links.o"
 mp emit Millipede.Examples.Lru.LruCache "$clean/kv/lrucache.o"
-mp emit Millipede.Examples.Features.WireA "$clean/kv/wirea.o"
 mp emit Millipede.Examples.Kv.KvProto "$clean/kv/kvproto.o"
 mp emit Millipede.Examples.Kv.KvStore "$clean/kv/kvstore.o"
 mp emit Millipede.Examples.Kv.KvServer "$clean/kv/kvserver.o"
