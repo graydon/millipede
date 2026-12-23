@@ -108,7 +108,7 @@ public mp def compressStep (r : &mut Lz4Root) : Unit := do
   if noRoom then finish exitNoRoom
   else if ended then finish exitOk
 
-mp program lz4c units [Millipede.Lib.Bytes, Millipede.Lib.Writer,
+mp program lz4c units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Codec,
   Millipede.Examples.Net.Ipv4, Millipede.Examples.Net.Udp,
   Millipede.Examples.Lz4.Lz4Decode, Millipede.Examples.Lz4.Lz4Encode,
   Millipede.Examples.Lz4.Lz4Frame]
@@ -157,7 +157,7 @@ public mp def decompressStep (r : &mut Lz4Root) : Unit := do
         let _ := putByte stdout r.raw[i].toUInt64
     | err _ => finish exitMalformed
 
-mp program lz4d units [Millipede.Lib.Bytes, Millipede.Lib.Writer,
+mp program lz4d units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Codec,
   Millipede.Examples.Net.Ipv4, Millipede.Examples.Net.Udp,
   Millipede.Examples.Lz4.Lz4Decode, Millipede.Examples.Lz4.Lz4Encode,
   Millipede.Examples.Lz4.Lz4Frame]

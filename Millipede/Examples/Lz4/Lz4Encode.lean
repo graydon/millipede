@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Lib.Writer
+public import Millipede.Lib.Codec
 public import Millipede.Examples.Lz4.Lz4EncodeProof
 
 /-!
@@ -40,12 +40,14 @@ public abbrev hashPrime : UInt64 := 2654435761
 /-- The shift that keeps the high bits of the product of the hash. -/
 public abbrev hashShift : UInt64 := 20
 
-private theorem sticky_chain {ok ok₁ ok₂ : Bool} {out out₁ out₂ : List Nat}
-    {lo lo₁ lo₂ hi hi₁ hi₂ : Nat} {b₁ b₂ : List Nat}
+private theorem sticky_chain {ok ok₁ ok₂ : Bool} {out out₁ out₂ : List UInt8}
+    {lo lo₁ lo₂ hi hi₁ hi₂ : Nat} {b₁ b₂ : List UInt8}
     (h₁ : (ok₁ = true → ok = true ∧ out₁ = out ++ b₁) ∧
-      (ok = true → lo + b₁.length ≤ hi → ok₁ = true ∧ lo₁ = lo + b₁.length) ∧ hi₁ = hi)
+      (ok = true → lo + b₁.length ≤ hi →
+        ok₁ = true ∧ lo₁ = lo + b₁.length) ∧ hi₁ = hi)
     (h₂ : (ok₂ = true → ok₁ = true ∧ out₂ = out₁ ++ b₂) ∧
-      (ok₁ = true → lo₁ + b₂.length ≤ hi₁ → ok₂ = true ∧ lo₂ = lo₁ + b₂.length) ∧ hi₂ = hi₁) :
+      (ok₁ = true → lo₁ + b₂.length ≤ hi₁ →
+        ok₂ = true ∧ lo₂ = lo₁ + b₂.length) ∧ hi₂ = hi₁) :
     (ok₂ = true → ok = true ∧ out₂ = out ++ (b₁ ++ b₂)) ∧
       (ok = true → lo + (b₁.length + b₂.length) ≤ hi →
         ok₂ = true ∧ lo₂ = lo + (b₁.length + b₂.length)) ∧ hi₂ = hi := by
@@ -57,14 +59,17 @@ private theorem sticky_chain {ok ok₁ ok₂ : Bool} {out out₁ out₂ : List N
     obtain ⟨h2, hl2⟩ := h₂.2.1 h1 (by omega)
     exact ⟨h2, by omega⟩
 
-private theorem sticky_loop_step {ok ok₁ ok₂ : Bool} {out out₁ out₂ : List Nat}
-    {lo lo₁ lo₂ hi hi₁ hi₂ need len₁ : Nat} {b₁ b₂ : List Nat} (hle : len₁ + b₂.length ≤ need)
+private theorem sticky_loop_step {ok ok₁ ok₂ : Bool} {out out₁ out₂ : List UInt8}
+    {lo lo₁ lo₂ hi hi₁ hi₂ need len₁ : Nat} {b₁ b₂ : List UInt8}
+    (hle : len₁ + b₂.length ≤ need)
     (h₁ : (ok₁ = true → ok = true ∧ out₁ = out ++ b₁) ∧
       (ok = true → lo + need ≤ hi → ok₁ = true ∧ lo₁ = lo + len₁) ∧ hi₁ = hi)
     (h₂ : (ok₂ = true → ok₁ = true ∧ out₂ = out₁ ++ b₂) ∧
-      (ok₁ = true → lo₁ + b₂.length ≤ hi₁ → ok₂ = true ∧ lo₂ = lo₁ + b₂.length) ∧ hi₂ = hi₁) :
+      (ok₁ = true → lo₁ + b₂.length ≤ hi₁ →
+        ok₂ = true ∧ lo₂ = lo₁ + b₂.length) ∧ hi₂ = hi₁) :
     (ok₂ = true → ok = true ∧ out₂ = out ++ (b₁ ++ b₂)) ∧
-      (ok = true → lo + need ≤ hi → ok₂ = true ∧ lo₂ = lo + (len₁ + b₂.length)) ∧ hi₂ = hi := by
+      (ok = true → lo + need ≤ hi →
+        ok₂ = true ∧ lo₂ = lo + (len₁ + b₂.length)) ∧ hi₂ = hi := by
   refine ⟨fun h => ?_, fun h hroom => ?_, h₂.2.2.trans h₁.2.2⟩
   · obtain ⟨h1, rfl⟩ := h₂.1 h
     obtain ⟨h0, rfl⟩ := h₁.1 h1
@@ -73,18 +78,43 @@ private theorem sticky_loop_step {ok ok₁ ok₂ : Bool} {out out₁ out₂ : Li
     obtain ⟨h2, hl2⟩ := h₂.2.1 h1 (by omega)
     exact ⟨h2, by omega⟩
 
+private theorem appends_of_bytes {ok ok' : Bool} {d d' : List UInt8}
+    {lo lo' hi : Nat} {bytes : List UInt8}
+    (h : (ok' = true → ok = true ∧ written d' lo' = written d lo ++ bytes) ∧
+      (ok = true → lo + bytes.length ≤ hi → ok' = true ∧ lo' = lo + bytes.length)) :
+    Enc.Appends ok (written (d.map UInt8.toNat) lo) lo hi bytes ok'
+      (written (d'.map UInt8.toNat) lo') lo' := by
+  refine ⟨fun hok => ?_, h.2⟩
+  obtain ⟨hok0, hw⟩ := h.1 hok
+  refine ⟨hok0, ?_⟩
+  rw [written_map, written_map, hw, List.map_append]
+
+private theorem fmtLE_two_eq (v : Nat) :
+    Lib.Parser.fmtLE 2 v = [(v % 256).toUInt8, (v / 256 % 256).toUInt8] := by
+  simp only [Lib.Parser.fmtLE, Lib.encodeLE, Lib.encodeBE, List.reverse_cons, List.reverse_nil,
+    List.nil_append, List.cons_append, List.cons.injEq, and_true]
+  constructor
+  · apply UInt8.toNat_inj.mp
+    simp
+  · apply UInt8.toNat_inj.mp
+    simp
+
+private theorem replicate_min_succ_u8 {a q : Nat} {x : UInt8} (h : a < q) :
+    List.replicate (min (a + 1) q) x = List.replicate (min a q) x ++ [x] := by
+  rw [show min (a + 1) q = min a q + 1 by omega, List.replicate_succ']
+
 private theorem hash_idx_lt (v : UInt64) : ((v * 2654435761) >>> 20 % 4096).toNat < 4096 := by
   rw [UInt64.toNat_mod]; exact Nat.mod_lt _ (by decide)
 
 set_option mp.autoProve false in
 mp def putExt (w : &mut StickyWriter UInt8) (rest : usize) requires rest ≤ blockMax
-    ensures (w'.ok → w.ok ∧ w'.written = w.written ++ (Spec.extBytes rest).map UInt8.toNat) ∧
-      (w.ok → w.pos + (rest / 255 + 1) ≤ w.end → w'.ok ∧ w'.pos = w.pos + (rest / 255 + 1)) ∧
+    ensures (w'.ok → w.ok ∧ w'.bytes = w.bytes ++ Spec.extBytes rest) ∧
+      (w.ok → w.pos + (rest / 255 + 1) ≤ w.end →
+        w'.ok ∧ w'.pos = w.pos + (rest / 255 + 1)) ∧
       w'.end = w.end : Unit := do
   for _ in 0...<min (rest / 255) 258 invariant pref _ =>
-      (w_ok' → w_ok ∧ written (w_data'.toList.map UInt8.toNat) w'.lo =
-        written (w_data.toList.map UInt8.toNat) w.lo ++
-          List.replicate (min pref.length (rest / 255)) 255) ∧
+      (w_ok' → w_ok ∧
+        w'.bytes = w.bytes ++ List.replicate (min pref.length (rest / 255)) 255) ∧
       (w_ok → w.lo + (rest / 255 + 1) ≤ w.hi →
         w_ok' ∧ w'.lo = w.lo + min pref.length (rest / 255)) ∧ w'.hi = w.hi do
     w.put extMore
@@ -94,10 +124,10 @@ mp prove putExt by
   mp_vcgen
   all_goals try have hsp := Range.split_usize hsplit
   all_goals try simp only [Lib.Writer.stickyPut.Post, Lib.Writer.stickyPut.Pre, putExt.Post,
-    putExt.Pre, Nat.zero_add, Nat.sub_zero, Millipede.length_range_usize, Slice.toList_ofVector,
-    and_self, ↓reduceIte, Nat.le_refl, Enc.map_extBytes, List.length_append, List.length_cons,
-    List.length_nil, decide_eq_true_eq, Nat.not_le, Window.start_lo, Window.start_hi, Window.pos,
-    Window.end, UInt8.reduceToNat, sizeMax] at *
+    putExt.Pre, Spec.extBytes, Nat.zero_add, Nat.sub_zero, Millipede.length_range_usize,
+    Slice.toList_ofVector, and_self, ↓reduceIte, Nat.le_refl, List.length_append,
+    List.length_cons, List.length_nil, decide_eq_true_eq, Nat.not_le, Window.start_lo,
+    Window.start_hi, Window.pos, Window.end, UInt8.reduceToNat, sizeMax] at *
   all_goals try
     fail_if_success show (_ = true → _) ∧ _
     first
@@ -115,23 +145,23 @@ mp prove putExt by
     revert hinv; revert h_stickyPut
     try simp only [*]
     intro h_stickyPut hinv
+    have hsp1 := Lib.Codec.stickyPut_bytes (b := 255) h_stickyPut.1
     have hs := sticky_loop_step (by simp only [List.length_cons, List.length_nil]; omega)
-      hinv h_stickyPut.1
-    rw [Enc.replicate_min_succ (show pref.length < rest / 255 by omega)]
+      hinv hsp1
+    rw [replicate_min_succ_u8 (show pref.length < rest / 255 by omega)]
     refine ⟨hs.1, fun h hr => ?_, hs.2.2⟩
     have := hs.2.1 h hr
     simp only [List.length_cons, List.length_nil] at this
     exact ⟨this.1, by omega⟩
   case loop_exit =>
-    have hb : (UInt8.ofNat (rest % 255)).toNat = rest % 255 := by
-      simp only [UInt8.toNat_ofNat']; omega
     have hmin : min 258 (rest / 255) = rest / 255 := by omega
     rw [hmin] at hinv
     revert hinv; revert h_stickyPut
     try simp only [*]
     intro h_stickyPut hinv
+    have hsp1 := Lib.Codec.stickyPut_bytes (b := UInt8.ofNat (rest % 255)) h_stickyPut.1
     have hs := sticky_loop_step (by simp only [List.length_cons, List.length_nil]; omega)
-      hinv h_stickyPut.1
+      hinv hsp1
     simp only [List.length_cons, List.length_nil] at hs
     exact hs
 
@@ -139,22 +169,20 @@ mp prove putExt by
 set_option mp.autoProve false in
 mp def putMatch (w : &mut StickyWriter UInt8) (offset : usize) (mlen : usize)
     requires offset < 65536 ∧ 4 ≤ mlen ∧ mlen ≤ 65536
-    ensures (w'.ok → w.ok ∧
-        w'.written = w.written ++ (Spec.matchBytes offset mlen).map UInt8.toNat) ∧
+    ensures (w'.ok → w.ok ∧ w'.bytes = w.bytes ++ Spec.matchBytes offset mlen) ∧
       (w.ok → w.pos + (Spec.matchBytes offset mlen).length ≤ w.end →
         w'.ok ∧ w'.pos = w.pos + (Spec.matchBytes offset mlen).length) ∧ w'.end = w.end :
     Unit := do
-  w.put (offset % 256).toUInt8
-  w.put (offset / 256 % 256).toUInt8
+  Lib.Codec.stickyLE2 (&mut w) offset.toUInt64
   if mlen - minMatch >= nibbleMax then putExt (&mut w) (mlen - minMatch - nibbleMax)
 
 mp prove putMatch by
   mp_vcgen
   all_goals simp only [putMatch.Pre, putMatch.Post, putExt.Pre, putExt.Post,
-    Lib.Writer.stickyPut.Pre, Lib.Writer.stickyPut.Post, Spec.matchBytes, Spec.lengthExt,
+    Lib.Codec.stickyLE2.Pre, Lib.Codec.stickyLE2.Post, Spec.matchBytes, Spec.lengthExt,
     Window.pos, Window.end, Window.start_lo, Window.start_hi, Nat.zero_add, Nat.sub_zero,
     Slice.toList_ofVector, Slice.toList_toVector, and_self, ↓reduceIte,
-    decide_eq_true_eq, sizeMax] at *
+    decide_eq_true_eq, UInt64.toNat_ofNat', sizeMax] at *
   all_goals try
     fail_if_success show (_ = true → _) ∧ _
     first
@@ -162,29 +190,25 @@ mp prove putMatch by
       | omega
       | grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
   case post.else =>
-    revert h_stickyPut; revert h_stickyPut_2
+    revert h_stickyLE2
     try simp only [*]
-    intro h_stickyPut_2 h_stickyPut
-    have hc := sticky_chain h_stickyPut.1 h_stickyPut_2.1
-    simp only [↓reduceIte, List.length_cons, List.length_nil, List.map_cons,
-      List.map_nil, List.cons_append, List.nil_append] at hc ⊢
-    exact hc
+    intro h_stickyLE2
+    rw [show offset % 18446744073709551616 = offset by omega, fmtLE_two_eq] at h_stickyLE2
+    have hlt : ¬ 15 ≤ mlen - 4 := by omega
+    simpa [hlt, List.length_cons, List.length_nil] using h_stickyLE2
   -- the extension of the match length, written after the offset
   case post.then =>
-    revert h_stickyPut; revert h_stickyPut_2; revert h_putExt
+    revert h_stickyLE2
+    revert h_putExt
     try simp only [*]
-    intro h_putExt h_stickyPut_2 h_stickyPut
-    have h_len : (List.map UInt8.toNat (Spec.extBytes (mlen - 4 - 15))).length =
-        (mlen - 4 - 15) / 255 + 1 := by simp only [List.length_map, Enc.length_extBytes]
-    rw [← h_len] at h_putExt
-    have h₁₂ := sticky_chain (b₁ := [(UInt8.ofNat (offset % 256)).toNat])
-      (b₂ := [(UInt8.ofNat (offset / 256 % 256)).toNat]) h_stickyPut.1 h_stickyPut_2.1
-    have hc := sticky_chain h₁₂ h_putExt
+    intro h_putExt h_stickyLE2
+    rw [show offset % 18446744073709551616 = offset by omega, fmtLE_two_eq] at h_stickyLE2
+    have hlen : (Spec.extBytes (mlen - 4 - 15)).length = (mlen - 4 - 15) / 255 + 1 :=
+      Enc.length_extBytes _
+    rw [← hlen] at h_putExt
+    have hc := sticky_chain h_stickyLE2 h_putExt
     simp only [↓reduceIte, List.length_cons, List.length_nil, Enc.length_extBytes,
-      List.map_cons, Enc.map_extBytes, List.cons_append, List.nil_append,
-      List.length_append, List.length_replicate, Nat.zero_add,
-      show (offset % 256).toUInt8 = UInt8.ofNat (offset % 256) from rfl,
-      show (offset / 256 % 256).toUInt8 = UInt8.ofNat (offset / 256 % 256) from rfl] at hc ⊢
+      List.cons_append, List.nil_append] at hc ⊢
     refine ⟨hc.1, fun h hr => ?_, hc.2.2⟩
     have := hc.2.1 h (by omega)
     exact ⟨this.1, by omega⟩
@@ -193,7 +217,8 @@ mp prove putMatch by
 set_option mp.autoProve false in
 public mp def read4 (s : &[UInt8]) (i : usize) requires i + 4 ≤ s.len
     ensures result = Enc.quad s.toList i : UInt64 :=
-  s[i].toUInt64 ||| s[i + 1].toUInt64 <<< 8 ||| s[i + 2].toUInt64 <<< 16 ||| s[i + 3].toUInt64 <<< 24
+  s[i].toUInt64 ||| s[i + 1].toUInt64 <<< 8 |||
+    s[i + 2].toUInt64 <<< 16 ||| s[i + 3].toUInt64 <<< 24
 
 mp prove read4 by
   mp_vcgen
@@ -253,8 +278,7 @@ mp prove matchLength by
 set_option mp.autoProve false in
 mp def putToken (w : &mut StickyWriter UInt8) (litLen : usize) (mTok : UInt8)
     requires litLen ≤ blockMax ∧ mTok < 16
-    ensures (w'.ok → w.ok ∧
-        w'.written = w.written ++ (Enc.tokenBytes litLen mTok).map UInt8.toNat) ∧
+    ensures (w'.ok → w.ok ∧ w'.bytes = w.bytes ++ Enc.tokenBytes litLen mTok) ∧
       (w.ok → w.pos + (Enc.tokenBytes litLen mTok).length ≤ w.end →
         w'.ok ∧ w'.pos = w.pos + (Enc.tokenBytes litLen mTok).length) ∧ w'.end = w.end :
     Unit := do
@@ -281,21 +305,24 @@ mp prove putToken by
     revert h_stickyPut
     try simp only [*]
     intro h_stickyPut
-    simp only [↓reduceIte, Nat.zero_add, List.length_cons, List.length_nil, List.map_cons,
-      List.map_nil, show min litLen 15 = litLen by omega] at h_stickyPut ⊢
-    exact h_stickyPut.1
+    have h1 := Lib.Codec.stickyPut_bytes (b := UInt8.ofNat (litLen * 16 + mTok.toNat))
+      h_stickyPut.1
+    simp only [↓reduceIte, List.length_cons, List.length_nil,
+      show min litLen 15 = litLen by omega] at h1 ⊢
+    exact ⟨h1.1, fun h hr => h1.2.1 h (by omega), h1.2.2⟩
   -- the extension of the literal length, written after the token
   case post.else.then =>
     revert h_stickyPut; revert h_putExt
     try simp only [*]
     intro h_putExt h_stickyPut
-    have h_len : (List.map UInt8.toNat (Spec.extBytes (litLen - 15))).length =
-        (litLen - 15) / 255 + 1 := by simp only [List.length_map, Enc.length_extBytes]
-    rw [← h_len] at h_putExt
-    have hc := sticky_chain h_stickyPut.1 h_putExt
+    have hlen : (Spec.extBytes (litLen - 15)).length = (litLen - 15) / 255 + 1 :=
+      Enc.length_extBytes _
+    rw [← hlen] at h_putExt
+    have h1 := Lib.Codec.stickyPut_bytes (b := UInt8.ofNat (15 * 16 + mTok.toNat))
+      h_stickyPut.1
+    have hc := sticky_chain h1 h_putExt
     simp only [↓reduceIte, List.length_cons, List.length_nil, Enc.length_extBytes,
-      List.map_cons, Enc.map_extBytes, List.cons_append, List.nil_append,
-      List.length_append, List.length_replicate, Nat.zero_add,
+      List.cons_append, List.nil_append,
       show (15 * 16 + mTok.toNat).toUInt8 = UInt8.ofNat (15 * 16 + mTok.toNat) from rfl,
       show min litLen 15 = 15 by omega] at hc ⊢
     refine ⟨hc.1, fun h hr => ?_, hc.2.2⟩
@@ -304,73 +331,24 @@ mp prove putToken by
   case post.else.else =>
     exfalso; omega
 
--- The literals of a sequence.
-set_option mp.autoProve false in
-mp def putRun (w : &mut StickyWriter UInt8) (lits : &[UInt8]) requires lits.len ≤ blockMax
-    ensures (w'.ok → w.ok ∧ w'.written = w.written ++ lits.toList.map UInt8.toNat) ∧
-      (w.ok → w.pos + lits.len ≤ w.end → w'.ok ∧ w'.pos = w.pos + lits.len) ∧ w'.end = w.end :
-    Unit := do
-  for k in 0...<min lits.len blockMax invariant pref _ =>
-      (w_ok' → w_ok ∧ written (w_data'.toList.map UInt8.toNat) w'.lo =
-        written (w_data.toList.map UInt8.toNat) w.lo ++
-          (lits.toList.take (min pref.length lits.toList.length)).map UInt8.toNat) ∧
-      (w_ok → w.lo + lits.toList.length ≤ w.hi →
-        w_ok' ∧ w'.lo = w.lo + min pref.length lits.toList.length) ∧ w'.hi = w.hi do
-    w.put lits[k]
-
-mp prove putRun by
-  mp_vcgen
-  all_goals try have hsp := Range.split_usize hsplit
-  all_goals try simp only [Lib.Writer.stickyPut.Post, Lib.Writer.stickyPut.Pre, putRun.Post,
-    putRun.Pre, Nat.zero_add, Nat.sub_zero, Millipede.length_range_usize, Slice.toList_ofVector,
-    and_self, ↓reduceIte, Nat.le_refl, List.length_append, List.length_cons, List.length_nil,
-    decide_eq_true_eq, Nat.not_le, Slice.toVector, Vector.getElem_mk, List.getElem_toArray,
-    Slice.len, Window.pos, Window.end, Window.start_lo, Window.start_hi, sizeMax] at *
-  all_goals try
-    fail_if_success show (_ = true → _) ∧ _
-    first
-      | (exfalso; (try simp only [Scalar.toNat_usize] at *); omega)
-      | omega
-      | grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
-  case loop_entry.k =>
-    rw [Nat.zero_min, List.take_zero, List.map_nil, List.append_nil, Nat.add_zero]
-    exact ⟨fun h => ⟨h, rfl⟩, fun h _ => ⟨h, rfl⟩, True.intro⟩
-  case loop_step.k.then =>
-    rw [show min 65536 lits.toList.length = min pref.length lits.toList.length by omega]
-    exact hinv
-  case loop_step.k.else =>
-    revert hinv; revert h_stickyPut
-    try simp only [*]
-    intro h_stickyPut hinv
-    have hs := sticky_loop_step (by simp only [List.length_cons, List.length_nil]; omega)
-      hinv h_stickyPut.1
-    rw [Enc.take_min_succ (show pref.length < lits.toList.length by omega)]
-    refine ⟨hs.1, fun h hr => ?_, hs.2.2⟩
-    have := hs.2.1 h hr
-    simp only [List.length_cons, List.length_nil] at this
-    exact ⟨this.1, by omega⟩
-  case loop_exit.k =>
-    rw [show min 65536 lits.toList.length = lits.toList.length by omega, List.take_length] at hinv
-    exact hinv
-
 -- The token of a sequence, with the match nibble `mTok`, then its literals.
 set_option mp.autoProve false in
 mp def putLiterals (w : &mut StickyWriter UInt8) (lits : &[UInt8]) (mTok : UInt8)
     requires lits.len ≤ 65536 ∧ mTok < 16
-    ensures (w'.ok → w.ok ∧
-        w'.written = w.written ++ (Spec.literalBytes lits.toList mTok).map UInt8.toNat) ∧
+    ensures (w'.ok → w.ok ∧ w'.bytes = w.bytes ++ Spec.literalBytes lits.toList mTok) ∧
       (w.ok → w.pos + (Spec.literalBytes lits.toList mTok).length ≤ w.end →
         w'.ok ∧ w'.pos = w.pos + (Spec.literalBytes lits.toList mTok).length) ∧ w'.end = w.end :
     Unit := do
   putToken (&mut w) lits.len mTok
-  putRun (&mut w) (&lits)
+  Lib.Codec.stickyBytes (&mut w) lits
 
 mp prove putLiterals by
   mp_vcgen
   all_goals simp only [putLiterals.Pre, putLiterals.Post, putToken.Pre, putToken.Post,
-    putRun.Pre, putRun.Post, Enc.literalBytes_eq, List.map_append, List.length_append,
-    Window.pos, Window.end, Window.start_lo, Window.start_hi, Nat.zero_add, Nat.sub_zero,
-    Slice.toList_ofVector, Slice.toList_toVector, Slice.len, and_self, ↓reduceIte, sizeMax] at *
+    Lib.Codec.stickyBytes.Pre, Lib.Codec.stickyBytes.Post, Enc.literalBytes_eq,
+    List.length_append, Window.pos, Window.end, Window.start_lo, Window.start_hi, Nat.zero_add,
+    Nat.sub_zero, Slice.toList_ofVector, Slice.toList_toVector, Slice.len, and_self, ↓reduceIte,
+    sizeMax] at *
   all_goals try
     fail_if_success show (_ = true → _) ∧ _
     first
@@ -378,20 +356,16 @@ mp prove putLiterals by
       | omega
       | grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
   case post =>
-    revert h_putToken; revert h_putRun
+    revert h_putToken
+    revert h_stickyBytes
     try simp only [*]
-    intro h_putRun h_putToken
-    have hc := sticky_chain
-      (b₁ := List.map UInt8.toNat (Enc.tokenBytes lits.toList.length mTok.toNat))
-      (b₂ := List.map UInt8.toNat lits.toList)
-      (by simp only [List.length_map]; exact h_putToken)
-      (by simp only [List.length_map]; exact h_putRun)
-    simp only [List.length_map] at hc
-    exact hc
+    intro h_stickyBytes h_putToken
+    exact sticky_chain h_putToken h_stickyBytes
 
 -- The literals start at `anchor` and the search is at `pos`. The invariant is `Enc.Progress`.
 set_option mp.autoProve false in
-public mp def encodeBlock (src : &[UInt8]) (hashes : &mut (Arr UInt64 hashCount)) (dst : &mut [UInt8])
+public mp def encodeBlock (src : &[UInt8])
+    (hashes : &mut (Arr UInt64 hashCount)) (dst : &mut [UInt8])
     requires src.len ≤ 65536
     ensures (Spec.compressBound src.len ≤ dst.len → ∃ k, result = ok k) ∧
       ∀ k, result = ok k → k ≤ dst.len ∧ Spec.Encodes src.toList (dst'.toList.take k) :
@@ -440,7 +414,8 @@ mp prove encodeBlock by
          try have := dst.bounded
          try have := w.inside
          try have := w'.inside
-         simp only [encodeBlock.Pre, putLiterals.Pre, putMatch.Pre, matchLength.Pre, matchLength.Post,
+         simp only [encodeBlock.Pre, putLiterals.Pre, putMatch.Pre, matchLength.Pre,
+           matchLength.Post,
            read4.Pre, sizeMax, hash_idx_lt, Slice.len, Nat.zero_add, Nat.sub_zero,
            Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, Enc.ite_slice,
            UInt8.toNat_ofNat', UInt8.reduceToNat, and_self, ↓reduceIte, UInt64.toNat_ofNat',
@@ -474,16 +449,17 @@ mp prove encodeBlock by
       UInt64.toNat_ofNat', UInt64.reduceToNat, Window.pos, Window.end, sizeMax] at *
     obtain ⟨hlong, hlimit, hrest⟩ := h_matchLength
     simp only [*] at h_putLiterals h_putMatch hrest ⊢
-    have w := Enc.Appends.trans ⟨h_putLiterals.1, h_putLiterals.2.1⟩
-      ⟨h_putMatch.1, h_putMatch.2.1⟩
+    have w := Enc.Appends.trans
+      (appends_of_bytes ⟨h_putLiterals.1, h_putLiterals.2.1⟩)
+      (appends_of_bytes ⟨h_putMatch.1, h_putMatch.2.1⟩)
     exact hinv.extend (Enc.Match.ofSearch (by omega) (by omega) (by grind only) (by omega) hlong
       hlimit hrest) w (by first | rfl | exact h_putMatch.2.2)
   -- the last literals, after the loop or without it, complete the block when the flag holds,
   -- and the flag holds when the output has the room of `compressBound`
   case loop_exit.then.then | loop_exit.then.else =>
-    have hw : Enc.Appends _ _ _ _ _ _ _ _ := ⟨h_putLiterals.1, h_putLiterals.2.1⟩
+    have hw := appends_of_bytes ⟨h_putLiterals.1, h_putLiterals.2.1⟩
     clear h_putLiterals
-    simp only [Window.pos, Window.end, UInt8.reduceToNat, *] at hw
+    simp only [Window.end, UInt8.reduceToNat, *] at hw
     have hc := hinv.close hw (List.take_of_length_le (by simp))
     clear hinv
     have := w.inside
@@ -497,10 +473,14 @@ mp prove encodeBlock by
         have := hc.2 hroom
         simp_all
   case post.else.then | post.else.else =>
-    have hw : Enc.Appends true _ _ _ _ _ _ _ :=
-      ⟨fun hb => ⟨rfl, h_putLiterals.1 hb⟩, fun _ hr => h_putLiterals.2.1 trivial hr⟩
+    have hw : Enc.Appends true (written (dst.toList.map UInt8.toNat) 0) _ _ _ _
+        (written (a.toList.map UInt8.toNat) w.lo) _ :=
+      ⟨fun hb => ⟨rfl, by
+          simpa [written_map, List.map_append, *] using
+            congrArg (List.map UInt8.toNat) (h_putLiterals.1 hb)⟩,
+        fun _ hr => h_putLiterals.2.1 trivial hr⟩
     clear h_putLiterals
-    simp only [Window.pos, Window.end, UInt8.reduceToNat, *] at hw
+    simp only [Window.end, UInt8.reduceToNat, *] at hw
     have hc := (Enc.Progress.init (src := src.toList) (by simp [written]) rfl rfl).close hw
       (by simp)
     have := w.inside
