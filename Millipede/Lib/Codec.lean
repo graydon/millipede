@@ -32,7 +32,9 @@ private theorem slice_elem_eq (s : Slice UInt8) (i : Nat) (h : i < s.len) :
 
 private theorem reader_elem_eq (d : Slice UInt8) (w : Window 0 d.len) (i : Nat) (hi : i < w.len) :
     d.toVector[w.lo + i]'(by
-          have := w.inside; simp [Window.len, Slice.len] at *; omega) =
+          have := w.inside
+          simp [Window.len, Slice.len] at *
+          omega) =
       (Window.rest d w)[i]'(by
           rw [Window.rest_length_of_slice]
           exact hi) := by
@@ -69,7 +71,8 @@ private theorem take_eight_eq (l : List UInt8) (h : 8 ≤ l.length) :
   · simp at h
   · rfl
 
-private theorem list_map_u8_inj : Function.Injective (List.map UInt8.toNat) := by
+-- `List.map UInt8.toNat` is injective.
+public theorem list_map_u8_inj : Function.Injective (List.map UInt8.toNat) := by
   intro a b h
   induction a generalizing b with
   | nil =>
@@ -83,8 +86,8 @@ private theorem list_map_u8_inj : Function.Injective (List.map UInt8.toNat) := b
       simp only [List.map_cons, List.cons.injEq] at h
       rw [UInt8.toNat_inj.mp h.1, ih h.2]
 
-private theorem stickyPut_bytes {d d' : List UInt8} {lo lo' hi hi' : Nat} {ok ok' : Bool}
-    {b : UInt8}
+-- Rewrite a `Writer.stickyPut` postcondition from `UInt8.toNat` lists back to `UInt8` lists.
+public theorem stickyPut_bytes {d d' : List UInt8} {lo lo' hi hi' : Nat} {ok ok' : Bool} {b : UInt8}
     (h :
       (ok' = true →
           ok = true ∧
@@ -99,10 +102,12 @@ private theorem stickyPut_bytes {d d' : List UInt8} {lo lo' hi hi' : Nat} {ok ok
     simpa [List.map_append] using hw
   exact ⟨hok0, list_map_u8_inj hw'⟩
 
-private theorem range_usize_length (n : Nat) :
+-- Length of a zero-based `usize` range.
+public theorem range_usize_length (n : Nat) :
     ({ lo := 0, hi := n } : Range usize).toList.length = n := by simp [Range.toList]
 
-private theorem window_rest_eq {lo₀ hi₀ : Nat} (d : Slice UInt8) (w : Window lo₀ hi₀) :
+-- Identify a window slice expression with `Window.rest`.
+public theorem window_rest_eq {lo₀ hi₀ : Nat} (d : Slice UInt8) (w : Window lo₀ hi₀) :
     (d.toList.drop w.lo).take (w.hi - w.lo) = Window.rest d w :=
   rfl
 
@@ -135,7 +140,8 @@ private theorem span_start_mk (a b : Nat) : ({ start := a, len := b } : Span).st
 private theorem span_len_mk (a b : Nat) : ({ start := a, len := b } : Span).len = b :=
   rfl
 
-private theorem slice_sub_eq_rest (d x : Slice UInt8) (w : Window 0 d.toList.length)
+-- Rewrite a `0 + w.lo` sub-slice postcondition to `Window.rest`.
+public theorem slice_sub_eq_rest (d x : Slice UInt8) (w : Window 0 d.toList.length)
     (h :
       if 0 + w.lo = 0 ∧ w.hi - w.lo = d.toList.length then x.toList = d.toList
       else x.toList = (d.toList.drop (0 + w.lo)).take (w.hi - w.lo)) :
@@ -150,7 +156,8 @@ private theorem slice_sub_eq_rest (d x : Slice UInt8) (w : Window 0 d.toList.len
   · simp only [hc, ↓reduceIte] at h
     simpa [Window.rest, Nat.zero_add] using h
 
-private theorem slice_sub_eq_rest_simp (d x : Slice UInt8) (w : Window 0 d.toList.length)
+-- Rewrite a simplified sub-slice postcondition to `Window.rest`.
+public theorem slice_sub_eq_rest_simp (d x : Slice UInt8) (w : Window 0 d.toList.length)
     (h :
       if w.lo = 0 ∧ w.hi - w.lo = d.toList.length then x.toList = d.toList
       else x.toList = (d.toList.drop w.lo).take (w.hi - w.lo)) :
@@ -164,7 +171,8 @@ private theorem slice_sub_eq_rest_simp (d x : Slice UInt8) (w : Window 0 d.toLis
     rw [h, hw]
   · simpa [Window.rest] using h
 
-private theorem slice_sub_eq_take (d x : Slice UInt8) (lo len : Nat)
+-- Rewrite a `0 + lo` sub-slice postcondition to `drop` then `take`.
+public theorem slice_sub_eq_take (d x : Slice UInt8) (lo len : Nat)
     (_hlen : lo + len ≤ d.toList.length)
     (h :
       if 0 + lo = 0 ∧ lo + len - lo = d.toList.length then x.toList = d.toList
@@ -177,7 +185,8 @@ private theorem slice_sub_eq_take (d x : Slice UInt8) (lo len : Nat)
   · simp only [hc, ↓reduceIte] at h
     simpa [Nat.zero_add, Nat.add_sub_cancel_left] using h
 
-private theorem slice_sub_eq_take_simp (d x : Slice UInt8) (lo len : Nat)
+-- Rewrite a simplified sub-slice postcondition to `drop` then `take`.
+public theorem slice_sub_eq_take_simp (d x : Slice UInt8) (lo len : Nat)
     (_hlen : lo + len ≤ d.toList.length)
     (h :
       if lo = 0 ∧ lo + len - lo = d.toList.length then x.toList = d.toList
@@ -198,12 +207,14 @@ private theorem mut_slice_full (d x : Slice UInt8) (v : Vector UInt8 d.toList.le
             List.drop (0 + 0 + (d.toList.length - 0)) d.toList) :
     v.toList = x.toList := by simpa using h
 
-private theorem slice_sub_witness (d : Slice UInt8) (lo len : Nat) (h0 : lo ≤ d.toList.length) :
+-- Witness a `0 + lo` sub-slice postcondition.
+public theorem slice_sub_witness (d : Slice UInt8) (lo len : Nat) (h0 : lo ≤ d.toList.length) :
     let s : Slice UInt8 :=
       ⟨(d.toList.drop lo).take len,
         Nat.le_trans
           (by
-            simp only [List.length_take, List.length_drop]; omega)
+            simp only [List.length_take, List.length_drop]
+            omega)
           d.bounded⟩
     if 0 + lo = 0 ∧ len = d.toList.length then s.toList = d.toList
     else s.toList = (d.toList.drop (0 + lo)).take len := by
@@ -214,13 +225,15 @@ private theorem slice_sub_witness (d : Slice UInt8) (lo len : Nat) (h0 : lo ≤ 
     exact List.take_of_length_le (by omega)
   · simp only [Nat.zero_add, s]
 
-private theorem slice_sub_witness_simp (d : Slice UInt8) (lo len : Nat)
+-- Witness a simplified sub-slice postcondition.
+public theorem slice_sub_witness_simp (d : Slice UInt8) (lo len : Nat)
     (h0 : lo ≤ d.toList.length) :
     let s : Slice UInt8 :=
       ⟨(d.toList.drop lo).take len,
         Nat.le_trans
           (by
-            simp only [List.length_take, List.length_drop]; omega)
+            simp only [List.length_take, List.length_drop]
+            omega)
           d.bounded⟩
     if lo = 0 ∧ len = d.toList.length then s.toList = d.toList
     else s.toList = (d.toList.drop lo).take len := by
@@ -231,7 +244,8 @@ private theorem slice_sub_witness_simp (d : Slice UInt8) (lo len : Nat)
     exact List.take_of_length_le (by omega)
   · rfl
 
-private theorem slice_sub_len_le {d x : Slice UInt8} {lo len : Nat}
+-- Bound the length of a simplified sub-slice result by `len`.
+public theorem slice_sub_len_le {d x : Slice UInt8} {lo len : Nat}
     (h :
       if lo = 0 ∧ lo + len - lo = d.toList.length then x.toList = d.toList
       else x.toList = (d.toList.drop lo).take (lo + len - lo)) :
@@ -241,6 +255,260 @@ private theorem slice_sub_len_le {d x : Slice UInt8} {lo len : Nat}
     omega
   · rw [h, List.length_take, Nat.add_sub_cancel_left]
     exact Nat.min_le_left _ _
+
+/-! ## Public slice, window, and takeReader bridge lemmas -/
+
+-- A slice's length is self-bounded and at most `2 ^ 32 - 1`.
+public theorem slice_le_max {α : Type} (s : Slice α) :
+    s.toList.length ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
+  have hb := s.bounded
+  simp only [sizeMax_eq] at hb
+  exact ⟨Nat.le_refl _, hb⟩
+
+-- Self-bound witness for a slice span starting at zero.
+public theorem slice_bounds_self {α : Type} (s : Slice α) :
+    0 + s.toList.length ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
+  have hb := s.bounded
+  simp only [sizeMax_eq] at hb
+  exact ⟨by omega, hb⟩
+
+-- Self-bound witness for a full `0 + 0 + (len - 0)` slice span.
+public theorem slice_bounds_zero_self {α : Type} (s : Slice α) :
+    0 + 0 + (s.toList.length - 0) ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
+  have hb := s.bounded
+  simp only [sizeMax_eq] at hb
+  exact ⟨by omega, hb⟩
+
+-- Length equality paired with reflexivity from equal backing lists.
+public theorem slice_len_eq_pair {α : Type} {a b : Slice α} (h : a.toList = b.toList) :
+    b.toList.length ≤ b.toList.length ∧ a.toList.length = b.toList.length :=
+  ⟨Nat.le_refl _, congrArg List.length h⟩
+
+-- Length equality paired with reflexivity when `x` equals a `Vector` of `s.len`.
+public theorem slice_len_eq_vec {α : Type} {s x : Slice α} (a : Vector α s.toList.length)
+    (h : x.toList = a.toList) :
+    s.toList.length ≤ s.toList.length ∧ x.toList.length = s.toList.length :=
+  ⟨Nat.le_refl _, by rw [h, Vector.length_toList]⟩
+
+-- Full-range bounds for `Slice.ofVector v` when backing lists match.
+public theorem slice_ofVector_bounds {α : Type} {a b : Slice α} (v : Vector α a.toList.length)
+    (h : a.toList = b.toList) :
+    0 + 0 + (b.toList.length - 0) ≤ b.toList.length ∧
+      (Slice.ofVector v).toList.length = b.toList.length - 0 := by
+  have := congrArg List.length h
+  simp only [Slice.toList_ofVector, Vector.length_toList]
+  exact ⟨by omega, by omega⟩
+
+-- Transfer `Window 0 a.len` bounds to an equal-content slice `b`.
+public theorem window_bounds_of_slice_eq {α : Type} {a b : Slice α} (w : Window 0 a.toList.length)
+    (h : b.toList = a.toList) :
+    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧
+      w.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 := by
+  have hw := w.inside
+  simp only [sizeMax_eq] at hw
+  have := congrArg List.length h
+  exact ⟨hw.1, hw.2.1, by omega, by omega⟩
+
+-- Transfer nested `Window r.lo r.hi` bounds to an equal-content slice `b`.
+public theorem window_sub_bounds_of_slice_eq {α : Type} {a b : Slice α}
+    (r : Window 0 a.toList.length) (w : Window r.lo r.hi) (h : b.toList = a.toList) :
+    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧
+      w.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 := by
+  have hr := r.inside
+  have hw := w.inside
+  simp only [sizeMax_eq] at hr
+  have := congrArg List.length h
+  exact ⟨by omega, hw.2.1, by omega, by omega⟩
+
+-- Lift a sub-window inside `r` to explicit `r.lo`/`r.hi` and `2 ^ 32 - 1` bounds.
+public theorem window_sub_bounds {α : Type} {a : Slice α} (r : Window 0 a.toList.length)
+    (w : Window r.lo r.hi) :
+    r.lo ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
+  have hr := r.inside
+  have hw := w.inside
+  simp only [sizeMax_eq] at hr
+  exact ⟨hw.1, hw.2.1, hw.2.2.1, by omega⟩
+
+-- Transfer `Window 0 s.len` bounds across a `Vector` equality `x.toList = a.toList`.
+public theorem window_bounds_of_vec_eq {α : Type} {s x : Slice α} (w : Window 0 s.toList.length)
+    (a : Vector α s.toList.length) (h : x.toList = a.toList) :
+    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧
+      w.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
+  have hw := w.inside
+  simp only [sizeMax_eq] at hw
+  have : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
+  exact ⟨hw.1, hw.2.1, by omega, by omega⟩
+
+-- Transfer nested `Window r.lo r.hi` bounds across a `Vector` equality `x.toList = a.toList`.
+public theorem window_sub_bounds_of_vec_eq {α : Type} {s x : Slice α}
+    (r : Window 0 s.toList.length)
+    (w : Window r.lo r.hi) (a : Vector α s.toList.length) (h : x.toList = a.toList) :
+    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧
+      w.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
+  have hr := r.inside
+  have hw := w.inside
+  simp only [sizeMax_eq] at hr
+  have : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
+  exact ⟨by omega, hw.2.1, by omega, by omega⟩
+
+-- Lift a sub-window of a matching-endpoint window `w` back into `r`'s bounds.
+public theorem window_sub_eq_bounds {lo hi lo' hi' : Nat} (r : Window lo hi) (w : Window lo' hi')
+    (heq : w.lo = r.lo ∧ w.hi = r.hi) (sub : Window w.lo w.hi) :
+    r.lo ≤ sub.lo ∧ sub.lo ≤ sub.hi ∧ sub.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
+  have hr := r.inside
+  have hs := sub.inside
+  simp only [sizeMax_eq] at hr
+  exact ⟨by omega, hs.2.1, by omega, by omega⟩
+
+-- Lift a doubly nested sub-window matching `w'` back into `r`'s bounds.
+public theorem window_nested_sub_eq_bounds {lo hi lo' hi' : Nat} (r : Window lo hi)
+    (w' : Window r.lo r.hi) (w : Window lo' hi') (heq : w.lo = w'.lo ∧ w.hi = w'.hi)
+    (sub : Window w.lo w.hi) :
+    r.lo ≤ sub.lo ∧ sub.lo ≤ sub.hi ∧ sub.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
+  have hr := r.inside
+  have := w'.inside
+  have hs := sub.inside
+  simp only [sizeMax_eq] at hr
+  exact ⟨by omega, hs.2.1, by omega, by omega⟩
+
+-- Transfer `w.start` bounds to an equal-content slice `b`.
+public theorem window_start_bounds_of_slice_eq {α : Type} {a b : Slice α}
+    (w : Window 0 a.toList.length) (h : b.toList = a.toList) :
+    0 ≤ w.start.lo ∧
+      w.start.lo ≤ w.start.hi ∧
+      w.start.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 :=
+  window_bounds_of_slice_eq w h
+
+-- Transfer nested `w.start` bounds to an equal-content slice `b`.
+public theorem window_start_sub_bounds_of_slice_eq {α : Type} {a b : Slice α}
+    (r : Window 0 a.toList.length) (w : Window r.lo r.hi) (h : b.toList = a.toList) :
+    0 ≤ w.start.lo ∧
+      w.start.lo ≤ w.start.hi ∧
+      w.start.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 :=
+  window_sub_bounds_of_slice_eq r w h
+
+-- Length of `Window.rest s w` when `hi ≤ s.toList.length`.
+public theorem window_rest_len {α : Type} {s : Slice α} {lo hi : Nat} (w : Window lo hi)
+    (hhi : hi ≤ s.toList.length) : (Window.rest s w).length = w.hi - w.lo := by
+  have := w.inside
+  change ((s.toList.drop w.lo).take (w.hi - w.lo)).length = w.hi - w.lo
+  simp only [List.length_take, List.length_drop]
+  omega
+
+-- Congruence for `Window.rest` from backing-list equality and matching window endpoints.
+public theorem window_rest_eq_of_eq {α : Type} {s1 s2 : Slice α} {lo1 hi1 lo2 hi2 : Nat}
+    (w1 : Window lo1 hi1) (w2 : Window lo2 hi2) (hs : s1.toList = s2.toList)
+    (hw : w1.lo = w2.lo ∧ w1.hi = w2.hi) : Window.rest s1 w1 = Window.rest s2 w2 :=
+  Window.rest_congr hs hw.1 hw.2
+
+-- Rewrite an upper bound on `lo + b.toList.length` to `lo + a.toList.length`.
+public theorem add_le_of_slice_eq {α : Type} {a b : Slice α} {lo hi : Nat}
+    (h : a.toList = b.toList)
+    (hle : lo + b.toList.length ≤ hi) : lo + a.toList.length ≤ hi := by
+  rw [h]
+  exact hle
+
+-- Exact length of a simplified sub-slice when `lo + len ≤ d.toList.length`.
+public theorem sub_slice_len_eq {d x : Slice UInt8} {lo len : Nat}
+    (hsub :
+      if lo = 0 ∧ lo + len - lo = d.toList.length then x.toList = d.toList
+      else x.toList = (d.toList.drop lo).take (lo + len - lo))
+    (hle : lo + len ≤ d.toList.length) : x.toList.length = len := by
+  rw [slice_sub_eq_take_simp d x lo len hle hsub, List.length_take, List.length_drop]
+  omega
+
+-- Bounds witness for the child window returned by `Reader.takeReader`.
+public theorem take_reader_bounds {α : Type} {s x : Slice α} {lo hi n : Nat}
+    (r : Window 0 s.toList.length) (w : Window r.lo r.hi) (hn : n ≤ w.hi - w.lo)
+    (ht :
+      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
+      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
+    (hlo : lo = 0) (hhi : hi = w.lo + n - w.lo) :
+    0 ≤ lo ∧ lo ≤ hi ∧ hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
+  have hr := r.inside
+  have := w.inside
+  simp only [sizeMax_eq] at hr
+  split at ht
+  · rw [ht]
+    exact ⟨by omega, by omega, by omega, by omega⟩
+  · rw [ht, List.length_take, List.length_drop]
+    exact ⟨by omega, by omega, by omega, by omega⟩
+
+-- Bounds witness for a sub-window inside a `Reader.takeReader` child window.
+public theorem take_reader_sub_bounds {α : Type} {s x : Slice α} {n : Nat}
+    (r : Window 0 s.toList.length) (w : Window r.lo r.hi) (sub : Window 0 s.toList.length)
+    (hn : n ≤ w.hi - w.lo) (hsub : sub.hi ≤ w.lo + n - w.lo)
+    (ht :
+      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
+      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo)) :
+    0 ≤ sub.lo ∧ sub.lo ≤ sub.hi ∧
+      sub.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
+  have hr := r.inside
+  have := w.inside
+  have hs := sub.inside
+  simp only [sizeMax_eq] at hr
+  split at ht
+  · rw [ht]
+    exact ⟨by omega, hs.2.1, by omega, by omega⟩
+  · rw [ht, List.length_take, List.length_drop]
+    exact ⟨by omega, hs.2.1, by omega, by omega⟩
+
+-- Child view equality for `Reader.takeReader`: `sub.bytes = w.bytes.take n`.
+public theorem take_reader_sub {α : Type} {s x : Slice α} {n : Nat} (w : Window 0 s.toList.length)
+    (sub : Window 0 s.toList.length)
+    (ht :
+      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
+      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
+    (hsub : sub.lo = 0 ∧ sub.hi = w.lo + n - w.lo) (hn : n ≤ w.hi - w.lo) :
+    Window.rest x sub = (Window.rest s w).take n := by
+  have := w.inside
+  have htake : x.toList = (s.toList.drop w.lo).take n := by
+    split at ht
+    · rename_i hc
+      simp [ht, hc.1, show n = s.toList.length by omega]
+    · simpa using ht
+  change
+    (x.toList.drop sub.lo).take (sub.hi - sub.lo) = ((s.toList.drop w.lo).take (w.hi - w.lo)).take n
+  rw [htake, hsub.1, hsub.2, List.drop_zero, List.take_take, Nat.min_eq_left (by omega),
+    List.take_take, Nat.min_eq_left hn]
+  simp
+
+-- Remainder view equality for `Reader.takeReader`: `rem.bytes = w.bytes.drop n`.
+public theorem take_reader_rem {α : Type} {s : Slice α} {n : Nat} (w : Window 0 s.toList.length)
+    (rem : Window 0 s.toList.length) (hrem : rem.lo = w.lo + n ∧ rem.hi = w.hi) :
+    Window.rest s rem = (Window.rest s w).drop n := by
+  change
+    (s.toList.drop rem.lo).take (rem.hi - rem.lo) = ((s.toList.drop w.lo).take (w.hi - w.lo)).drop n
+  rw [hrem.1, hrem.2, List.drop_take, List.drop_drop, Nat.sub_sub]
+
+-- Combined child and remainder view equalities for `Reader.takeReader`.
+public theorem take_reader_rest {α : Type} {s x : Slice α} {n : Nat}
+    (r : Window 0 s.toList.length)
+    (w : Window r.lo r.hi) (sub : Window 0 s.toList.length) (rem : Window r.lo r.hi)
+    (hn : n ≤ w.hi - w.lo)
+    (ht :
+      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
+      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
+    (hsub : sub.lo = 0 ∧ sub.hi = w.lo + n - w.lo) (hrem : rem.lo = w.lo + n ∧ rem.hi = w.hi) :
+    Window.rest x sub = (Window.rest s w).take n ∧
+      Window.rest s rem = (Window.rest s w).drop n := by
+  have := w.inside
+  have htake : x.toList = (s.toList.drop w.lo).take n := by
+    split at ht
+    · rename_i hc
+      simp [ht, hc.1, show n = s.toList.length by omega]
+    · simpa using ht
+  constructor
+  · change
+      (x.toList.drop sub.lo).take (sub.hi - sub.lo) =
+        ((s.toList.drop w.lo).take (w.hi - w.lo)).take n
+    rw [htake, hsub.1, hsub.2, List.drop_zero, List.take_take, Nat.min_eq_left (by omega),
+      List.take_take, Nat.min_eq_left hn]
+    simp
+  · change
+      (s.toList.drop rem.lo).take (rem.hi - rem.lo) =
+        ((s.toList.drop w.lo).take (w.hi - w.lo)).drop n
+    rw [hrem.1, hrem.2, List.drop_take, List.drop_drop, Nat.sub_sub]
 
 private theorem isPrefixOf_congr {a a' b b' : List UInt8} (ha : a = a') (hb : b = b') :
     a.isPrefixOf b = a'.isPrefixOf b' := by rw [ha, hb]
@@ -267,9 +535,8 @@ mp prove copySlice by
         try have := src.bounded
         try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
         try
-          simp only [copySlice.Pre, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
-            Vector.length_toList, Nat.zero_add, Nat.add_zero, Nat.sub_zero, range_usize_length,
-            Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk, span_len_mk] at *
+          simp only [copySlice.Pre, Slice.len, Nat.zero_add, Nat.sub_zero, Scalar.toNat, id_eq,
+            Scalar.bound, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -279,14 +546,12 @@ mp prove copySlice by
         | grind [Window.inside, Slice.bounded])
   case loop_entry.b => simp
   case loop_step.b =>
-    obtain ⟨hi_eq, hi_le, htake⟩ := hinv
+    obtain ⟨hi_eq, _, htake⟩ := hinv
     mp_split_hyps
     try dsimp only at *
     try
-      simp only [copySlice.Pre, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
-        Vector.length_toList, Nat.zero_add, range_usize_length, List.length_append,
-        List.length_singleton, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk,
-        span_len_mk] at *
+      simp only [copySlice.Pre, Slice.len, Nat.zero_add, List.length_append, List.length_singleton,
+        Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
     have h1 : i' < dst'.toList.length := by
       simp only [Vector.length_toList]
       omega
@@ -298,7 +563,8 @@ mp prove copySlice by
     rw [List.take_set,
       List.set_eq_of_length_le
         (by
-          simp; omega)]
+          simp
+          omega)]
     rw [htake, hbi, List.take_add_one, List.getElem?_eq_getElem h2, Option.toList_some]
   case loop_exit.b =>
     try unfold copySlice.Post
@@ -331,11 +597,10 @@ mp prove sliceIsPrefix by
         mp_split_hyps
         try have := s.bounded
         try have := pref.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+        try simp only [bne_iff_ne] at *
         try
-          simp only [sliceIsPrefix.Pre, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
-            Vector.length_toList, Nat.zero_add, Nat.add_zero, Nat.sub_zero, range_usize_length,
-            Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk, span_len_mk] at *
+          simp only [sliceIsPrefix.Pre, Slice.len, Nat.zero_add, Nat.sub_zero, Scalar.toNat, id_eq,
+            Scalar.bound, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -345,12 +610,12 @@ mp prove sliceIsPrefix by
         | grind [Window.inside, Slice.bounded])
   case loop_entry.b => simp
   case loop_step.b.then =>
-    obtain ⟨hi_eq, hi_le, heq_inv⟩ := hinv
+    obtain ⟨hi_eq, _, _⟩ := hinv
     mp_split_hyps
     try dsimp only at *
     try
       simp only [sliceIsPrefix.Pre, Slice.len, slice_elem_eq, Nat.zero_add, List.length_append,
-        List.length_singleton, bne_iff_ne, span_start_mk, span_len_mk] at *
+        List.length_singleton, bne_iff_ne] at *
     refine ⟨by omega, by omega, ?_⟩
     constructor
     · intro h
@@ -368,7 +633,7 @@ mp prove sliceIsPrefix by
     try dsimp only at *
     try
       simp only [sliceIsPrefix.Pre, Slice.len, slice_elem_eq, Nat.zero_add, List.length_append,
-        List.length_singleton, bne_iff_ne, span_start_mk, span_len_mk] at *
+        List.length_singleton, bne_iff_ne] at *
     refine ⟨by omega, by omega, ?_⟩
     constructor
     · intro heq j hj
@@ -390,7 +655,8 @@ mp prove sliceIsPrefix by
         apply
           List.ext_getElem
             (by
-              simp; omega)
+              simp
+              omega)
         intro j hj _
         simp only [List.length_take] at hj
         have hj' : j < pref.toList.length := by omega
@@ -434,11 +700,10 @@ mp prove readU8 by
         mp_split_hyps
         try have := r.inside
         try have := r_data.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+        try simp only [beq_iff_eq] at *
         try
-          simp only [readU8.Pre, Window.pos, Window.end, Window.start_lo, Window.start_hi,
-            Slice.len, Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero,
-            Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk, span_len_mk] at *
+          simp only [readU8.Pre, Window.start_lo, Window.start_hi, Nat.zero_add, Nat.add_zero,
+            Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -454,7 +719,7 @@ mp prove readU8 by
       rw [window_rest_eq, Parser.u8_eq_none, ← List.length_eq_zero_iff,
         Window.rest_length_of_slice]
       simp only [beq_iff_eq] at *
-      simp only [Window.pos, Window.end, Window.start_lo, Window.start_hi] at *
+      simp only [Window.start_lo, Window.start_hi] at *
       omega
   case post.else =>
     constructor
@@ -462,12 +727,13 @@ mp prove readU8 by
       injection hv with hv'
       subst hv'
       have hx := ‹_ ∧ _›
-      have h0 := r.inside
+      have := r.inside
       simp only [Window.start_lo, Window.start_hi, beq_iff_eq] at *
       rw [window_rest_eq, window_rest_eq, Window.rest_advance r_data r _ 1 hx.1 hx.2]
       rw [list_take_one_drop r_data r
           (by
-            simp only [Window.len]; omega),
+            simp only [Window.len]
+            omega),
         Parser.u8_eq_some]
       simp only [Nat.zero_add, Nat.add_zero]
       rfl
@@ -494,12 +760,10 @@ mp prove readBE2 by
         mp_split_hyps
         try have := Window.inside ‹Window 0 r_data.toList.length›
         try have := r_data.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+        try simp only [decide_eq_true_eq] at *
         try
-          simp only [readBE2.Pre, BE2.get.Pre, Window.pos, Window.end, Window.start_lo,
-            Window.start_hi, Slice.len, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-            Nat.sub_zero, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk,
-            span_len_mk] at *
+          simp only [readBE2.Pre, Window.start_lo, Window.start_hi, Nat.zero_add, Nat.add_zero,
+            Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -514,9 +778,7 @@ mp prove readBE2 by
     · intro _
       rw [window_rest_eq, Parser.be2_eq_none, Window.rest_length_of_slice]
       have hlt := of_decide_eq_true h_then
-      try
-        simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi,
-          Scalar.toNat, id_eq] at hlt
+      try simp only [Window.start_lo, Window.start_hi] at hlt
       omega
   case post.else =>
     constructor
@@ -526,7 +788,7 @@ mp prove readBE2 by
       have hx :
         _ = ‹Window 0 r_data.toList.length›.lo + 2 ∧
           _ = ‹Window 0 r_data.toList.length›.hi := ‹_›
-      have h0 := Window.inside ‹Window 0 r_data.toList.length›
+      have := Window.inside ‹Window 0 r_data.toList.length›
       try simp only [Window.start_lo, Window.start_hi] at *
       rw [window_rest_eq, window_rest_eq, Window.rest_advance r_data _ _ 2 hx.1 hx.2,
         Parser.be2_eq_some]
@@ -539,7 +801,7 @@ mp prove readBE2 by
       have he1 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 1 (by omega)
       try simp only [Nat.add_zero] at he0
       rw [htake, ← he0, ← he1]
-      simp only [BE2.get.Post, Slice.toList_ofVector, List.map_cons, List.map_nil] at h_get
+      simp only [BE2.get.Post] at h_get
       exact ⟨⟨hlt2, by simpa [Slice.toVector, Window.start_lo] using h_get.1.symm, rfl⟩,
         h_get.2⟩
     · intro h
@@ -565,12 +827,10 @@ mp prove readLE2 by
         mp_split_hyps
         try have := Window.inside ‹Window 0 r_data.toList.length›
         try have := r_data.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+        try simp only [decide_eq_true_eq] at *
         try
-          simp only [readLE2.Pre, LE2.get.Pre, Window.pos, Window.end, Window.start_lo,
-            Window.start_hi, Slice.len, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-            Nat.sub_zero, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk,
-            span_len_mk] at *
+          simp only [readLE2.Pre, Window.start_lo, Window.start_hi, Nat.zero_add, Nat.add_zero,
+            Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -585,9 +845,7 @@ mp prove readLE2 by
     · intro _
       rw [window_rest_eq, Parser.le2_eq_none, Window.rest_length_of_slice]
       have hlt := of_decide_eq_true h_then
-      try
-        simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi,
-          Scalar.toNat, id_eq] at hlt
+      try simp only [Window.start_lo, Window.start_hi] at hlt
       omega
   case post.else =>
     constructor
@@ -597,7 +855,7 @@ mp prove readLE2 by
       have hx :
         _ = ‹Window 0 r_data.toList.length›.lo + 2 ∧
           _ = ‹Window 0 r_data.toList.length›.hi := ‹_›
-      have h0 := Window.inside ‹Window 0 r_data.toList.length›
+      have := Window.inside ‹Window 0 r_data.toList.length›
       try simp only [Window.start_lo, Window.start_hi] at *
       rw [window_rest_eq, window_rest_eq, Window.rest_advance r_data _ _ 2 hx.1 hx.2,
         Parser.le2_eq_some]
@@ -610,7 +868,7 @@ mp prove readLE2 by
       have he1 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 1 (by omega)
       try simp only [Nat.add_zero] at he0
       rw [htake, ← he0, ← he1]
-      simp only [LE2.get.Post, Slice.toList_ofVector, List.map_cons, List.map_nil] at h_get
+      simp only [LE2.get.Post] at h_get
       exact ⟨⟨hlt2, by simpa [Slice.toVector, Window.start_lo] using h_get.1.symm, rfl⟩,
         h_get.2⟩
     · intro h
@@ -636,12 +894,10 @@ mp prove readBE4 by
         mp_split_hyps
         try have := Window.inside ‹Window 0 r_data.toList.length›
         try have := r_data.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+        try simp only [decide_eq_true_eq] at *
         try
-          simp only [readBE4.Pre, BE4.get.Pre, Window.pos, Window.end, Window.start_lo,
-            Window.start_hi, Slice.len, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-            Nat.sub_zero, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk,
-            span_len_mk] at *
+          simp only [readBE4.Pre, Window.start_lo, Window.start_hi, Nat.zero_add, Nat.add_zero,
+            Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -656,9 +912,7 @@ mp prove readBE4 by
     · intro _
       rw [window_rest_eq, Parser.be4_eq_none, Window.rest_length_of_slice]
       have hlt := of_decide_eq_true h_then
-      try
-        simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi,
-          Scalar.toNat, id_eq] at hlt
+      try simp only [Window.start_lo, Window.start_hi] at hlt
       omega
   case post.else =>
     constructor
@@ -668,7 +922,7 @@ mp prove readBE4 by
       have hx :
         _ = ‹Window 0 r_data.toList.length›.lo + 4 ∧
           _ = ‹Window 0 r_data.toList.length›.hi := ‹_›
-      have h0 := Window.inside ‹Window 0 r_data.toList.length›
+      have := Window.inside ‹Window 0 r_data.toList.length›
       try simp only [Window.start_lo, Window.start_hi] at *
       rw [window_rest_eq, window_rest_eq, Window.rest_advance r_data _ _ 4 hx.1 hx.2,
         Parser.be4_eq_some]
@@ -683,7 +937,7 @@ mp prove readBE4 by
       have he3 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 3 (by omega)
       try simp only [Nat.add_zero] at he0
       rw [htake, ← he0, ← he1, ← he2, ← he3]
-      simp only [BE4.get.Post, Slice.toList_ofVector, List.map_cons, List.map_nil] at h_get
+      simp only [BE4.get.Post] at h_get
       exact ⟨⟨hlt4, by simpa [Slice.toVector, Window.start_lo] using h_get.1.symm, rfl⟩,
         h_get.2⟩
     · intro h
@@ -709,12 +963,10 @@ mp prove readLE4 by
         mp_split_hyps
         try have := Window.inside ‹Window 0 r_data.toList.length›
         try have := r_data.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+        try simp only [decide_eq_true_eq] at *
         try
-          simp only [readLE4.Pre, LE4.get.Pre, Window.pos, Window.end, Window.start_lo,
-            Window.start_hi, Slice.len, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-            Nat.sub_zero, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk,
-            span_len_mk] at *
+          simp only [readLE4.Pre, Window.start_lo, Window.start_hi, Nat.zero_add, Nat.add_zero,
+            Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -729,9 +981,7 @@ mp prove readLE4 by
     · intro _
       rw [window_rest_eq, Parser.le4_eq_none, Window.rest_length_of_slice]
       have hlt := of_decide_eq_true h_then
-      try
-        simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi,
-          Scalar.toNat, id_eq] at hlt
+      try simp only [Window.start_lo, Window.start_hi] at hlt
       omega
   case post.else =>
     constructor
@@ -741,7 +991,7 @@ mp prove readLE4 by
       have hx :
         _ = ‹Window 0 r_data.toList.length›.lo + 4 ∧
           _ = ‹Window 0 r_data.toList.length›.hi := ‹_›
-      have h0 := Window.inside ‹Window 0 r_data.toList.length›
+      have := Window.inside ‹Window 0 r_data.toList.length›
       try simp only [Window.start_lo, Window.start_hi] at *
       rw [window_rest_eq, window_rest_eq, Window.rest_advance r_data _ _ 4 hx.1 hx.2,
         Parser.le4_eq_some]
@@ -756,7 +1006,7 @@ mp prove readLE4 by
       have he3 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 3 (by omega)
       try simp only [Nat.add_zero] at he0
       rw [htake, ← he0, ← he1, ← he2, ← he3]
-      simp only [LE4.get.Post, Slice.toList_ofVector, List.map_cons, List.map_nil] at h_get
+      simp only [LE4.get.Post] at h_get
       exact ⟨⟨hlt4, by simpa [Slice.toVector, Window.start_lo] using h_get.1.symm, rfl⟩,
         h_get.2⟩
     · intro h
@@ -782,12 +1032,10 @@ mp prove readBE8 by
         mp_split_hyps
         try have := Window.inside ‹Window 0 r_data.toList.length›
         try have := r_data.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+        try simp only [decide_eq_true_eq] at *
         try
-          simp only [readBE8.Pre, BE8.get.Pre, Window.pos, Window.end, Window.start_lo,
-            Window.start_hi, Slice.len, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-            Nat.sub_zero, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk,
-            span_len_mk] at *
+          simp only [readBE8.Pre, Window.start_lo, Window.start_hi, Nat.zero_add, Nat.add_zero,
+            Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -802,9 +1050,7 @@ mp prove readBE8 by
     · intro _
       rw [window_rest_eq, Parser.be8_eq_none, Window.rest_length_of_slice]
       have hlt := of_decide_eq_true h_then
-      try
-        simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi,
-          Scalar.toNat, id_eq] at hlt
+      try simp only [Window.start_lo, Window.start_hi] at hlt
       omega
   case post.else =>
     constructor
@@ -814,7 +1060,7 @@ mp prove readBE8 by
       have hx :
         _ = ‹Window 0 r_data.toList.length›.lo + 8 ∧
           _ = ‹Window 0 r_data.toList.length›.hi := ‹_›
-      have h0 := Window.inside ‹Window 0 r_data.toList.length›
+      have := Window.inside ‹Window 0 r_data.toList.length›
       try simp only [Window.start_lo, Window.start_hi] at *
       rw [window_rest_eq, window_rest_eq, Window.rest_advance r_data _ _ 8 hx.1 hx.2,
         Parser.be8_eq_some]
@@ -833,7 +1079,7 @@ mp prove readBE8 by
       have he7 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 7 (by omega)
       try simp only [Nat.add_zero] at he0
       rw [htake, ← he0, ← he1, ← he2, ← he3, ← he4, ← he5, ← he6, ← he7]
-      simp only [BE8.get.Post, Slice.toList_ofVector, List.map_cons, List.map_nil] at h_get
+      simp only [BE8.get.Post] at h_get
       exact ⟨hlt8, by simpa [Slice.toVector, Window.start_lo] using h_get.symm, rfl⟩
     · intro h
       cases h
@@ -858,12 +1104,10 @@ mp prove readLE8 by
         mp_split_hyps
         try have := Window.inside ‹Window 0 r_data.toList.length›
         try have := r_data.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+        try simp only [decide_eq_true_eq] at *
         try
-          simp only [readLE8.Pre, LE8.get.Pre, Window.pos, Window.end, Window.start_lo,
-            Window.start_hi, Slice.len, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-            Nat.sub_zero, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk,
-            span_len_mk] at *
+          simp only [readLE8.Pre, Window.start_lo, Window.start_hi, Nat.zero_add, Nat.add_zero,
+            Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -878,9 +1122,7 @@ mp prove readLE8 by
     · intro _
       rw [window_rest_eq, Parser.le8_eq_none, Window.rest_length_of_slice]
       have hlt := of_decide_eq_true h_then
-      try
-        simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi,
-          Scalar.toNat, id_eq] at hlt
+      try simp only [Window.start_lo, Window.start_hi] at hlt
       omega
   case post.else =>
     constructor
@@ -890,7 +1132,7 @@ mp prove readLE8 by
       have hx :
         _ = ‹Window 0 r_data.toList.length›.lo + 8 ∧
           _ = ‹Window 0 r_data.toList.length›.hi := ‹_›
-      have h0 := Window.inside ‹Window 0 r_data.toList.length›
+      have := Window.inside ‹Window 0 r_data.toList.length›
       try simp only [Window.start_lo, Window.start_hi] at *
       rw [window_rest_eq, window_rest_eq, Window.rest_advance r_data _ _ 8 hx.1 hx.2,
         Parser.le8_eq_some]
@@ -909,7 +1151,7 @@ mp prove readLE8 by
       have he7 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 7 (by omega)
       try simp only [Nat.add_zero] at he0
       rw [htake, ← he0, ← he1, ← he2, ← he3, ← he4, ← he5, ← he6, ← he7]
-      simp only [LE8.get.Post, Slice.toList_ofVector, List.map_cons, List.map_nil] at h_get
+      simp only [LE8.get.Post] at h_get
       exact ⟨hlt8, by simpa [Slice.toVector, Window.start_lo] using h_get.symm, rfl⟩
     · intro h
       cases h
@@ -937,12 +1179,10 @@ mp prove expectTag by
         try have := Window.inside ‹Window 0 r_data.toList.length›
         try have := r_data.bounded
         try have := lit.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+        try simp only [decide_eq_true_eq] at *
         try
-          simp only [expectTag.Pre, sliceIsPrefix.Pre, Window.pos, Window.end, Window.start_lo,
-            Window.start_hi, Slice.len, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-            Nat.sub_zero, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk,
-            span_len_mk] at *
+          simp only [expectTag.Pre, sliceIsPrefix.Pre, Window.start_lo, Window.start_hi, Slice.len,
+            Slice.toList_toVector, Nat.zero_add, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -969,19 +1209,18 @@ mp prove expectTag by
       rw [window_rest_eq, Parser.tag_eq_none, Bool.eq_false_iff]
       intro hp
       rw [Parser.isPrefixOf_iff_take, Window.rest_length_of_slice] at hp
-      have h0 := Window.inside ‹Window 0 r_data.toList.length›
+      have := Window.inside ‹Window 0 r_data.toList.length›
       try simp only [decide_eq_true_eq] at *
-      try simp only [Window.pos, Window.end, Window.start_lo, Window.start_hi, Slice.len] at *
+      try simp only [Window.start_lo, Window.start_hi, Slice.len] at *
       omega
   case post.else.then =>
     constructor
     · intro h
       cases h
     · intro _
-      have h0 := Window.inside ‹Window 0 r_data.toList.length›
-      simp only [sliceIsPrefix.Post, Window.start_lo, Window.start_hi, Slice.toList_ofVector,
-        Slice.toList_toVector, Slice.len, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self,
-        ↓reduceIte] at *
+      have := Window.inside ‹Window 0 r_data.toList.length›
+      simp only [sliceIsPrefix.Post, Window.start_lo, Window.start_hi, Slice.toList_toVector,
+        Nat.zero_add, and_self, ↓reduceIte] at *
       have hsub := slice_sub_eq_rest_simp r_data _ ‹Window 0 r_data.toList.length› ‹_›
       have hpc := isPrefixOf_congr (‹Slice.toList _ = lit.toList›) hsub
       have hfalse : ‹Bool› = false := by
@@ -993,10 +1232,9 @@ mp prove expectTag by
   case post.else.else =>
     constructor
     · intro _
-      have h0 := Window.inside ‹Window 0 r_data.toList.length›
-      simp only [sliceIsPrefix.Post, Window.start_lo, Window.start_hi, Slice.toList_ofVector,
-        Slice.toList_toVector, Slice.len, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self,
-        ↓reduceIte] at *
+      have := Window.inside ‹Window 0 r_data.toList.length›
+      simp only [sliceIsPrefix.Post, Window.start_lo, Window.start_hi, Slice.toList_toVector,
+        Nat.zero_add, and_self, ↓reduceIte] at *
       have hx :
         _ = ‹Window 0 r_data.toList.length›.lo + lit.toList.length ∧
           _ = ‹Window 0 r_data.toList.length›.hi :=
@@ -1051,9 +1289,8 @@ mp prove stripLineEnd by
         try have := r_data.bounded
         try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
         try
-          simp only [stripLineEnd.Pre, Window.pos, Window.end, Window.start_lo, Window.start_hi,
-            Slice.len, Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero,
-            Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk, span_len_mk] at *
+          simp only [stripLineEnd.Pre, Window.start_lo, Window.start_hi, Nat.zero_add, Scalar.toNat,
+            id_eq, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -1066,7 +1303,6 @@ mp prove stripLineEnd by
         | grind [Window.inside, Slice.bounded])
   try
     (case post.then =>
-        simp only [stripLineEnd.Post]
         constructor
         · intro h
           cases h
@@ -1074,12 +1310,9 @@ mp prove stripLineEnd by
           apply Parser.takeLine_eq_none
           left
           rw [window_rest_eq, Window.rest_length_of_slice]
-          try
-            simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi,
-              Scalar.toNat, id_eq, beq_iff_eq] at *
+          try simp only [Window.start_lo, Window.start_hi, Scalar.toNat, id_eq, beq_iff_eq] at *
           omega)
   case post.else.then =>
-    simp only [stripLineEnd.Post]
     constructor
     · intro h
       cases h
@@ -1089,10 +1322,9 @@ mp prove stripLineEnd by
       left
       rw [window_rest_eq, Window.rest_length_of_slice]
       have h := @of_decide_eq_true _ _ h_then
-      simp only [Window.start_lo, Window.start_hi, Scalar.toNat_usize] at h
+      simp only [Window.start_lo, Window.start_hi] at h
       exact h
   case post.else.else.then =>
-    simp only [stripLineEnd.Post]
     constructor
     · intro h
       cases h
@@ -1102,13 +1334,13 @@ mp prove stripLineEnd by
       right
       have := r.inside
       try
-        simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi,
-          Scalar.toNat, id_eq, span_start_mk, span_len_mk, decide_eq_true_eq, beq_iff_eq,
-          bne_iff_ne, Nat.zero_add] at *
+        simp only [Window.start_lo, Window.start_hi, Scalar.toNat, id_eq, beq_iff_eq, bne_iff_ne,
+          Nat.zero_add] at *
       have he := reader_elem_eq r_data r (r.hi - r.lo - 1) (by omega)
       rw [List.getElem?_eq_getElem
           (by
-            rw [Window.rest_length_of_slice]; omega)]
+            rw [Window.rest_length_of_slice]
+            omega)]
       simp only [ne_eq, Option.some.injEq]
       intro hlf
       have hne : _ ≠ ('\n' : UInt8) := ‹_›
@@ -1118,19 +1350,19 @@ mp prove stripLineEnd by
         rw [← hrestlen,
           List.getElem?_eq_getElem
             (by
-              rw [hrestlen]; omega)]
+              rw [hrestlen]
+              omega)]
         exact congrArg some hlf
       rw [List.getElem?_eq_getElem
           (by
-            rw [hrestlen]; omega),
+            rw [hrestlen]
+            omega),
         Option.some.injEq, ← he] at hq1
       exact hne (by simpa [show (10 : UInt8) = 0x0a from rfl] using hq1)
   case post.else.else.else.then.then =>
-    simp only [stripLineEnd.Post]
     have := r.inside
     try
-      simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi, Scalar.toNat,
-        id_eq, span_start_mk, span_len_mk, decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+      simp only [Window.start_lo, Window.start_hi, Scalar.toNat, id_eq, beq_iff_eq, bne_iff_ne] at *
     have hrestlen : (Window.rest r_data r).length = r.hi - r.lo :=
       Window.rest_length_of_slice r_data r
     constructor
@@ -1143,7 +1375,8 @@ mp prove stripLineEnd by
         have hnot : ¬(maxLen < r.hi - r.lo) := fun hlt => h_else_2 (decide_eq_true hlt)
         omega
       have hpos : 1 ≤ (Window.rest r_data r).length := by
-        rw [hrestlen]; omega
+        rw [hrestlen]
+        omega
       have hlf : (Window.rest r_data r)[(Window.rest r_data r).length - 1]? = some 0x0a := by
         have he := reader_elem_eq r_data r (r.hi - r.lo - 1) (by omega)
         rw [List.getElem?_eq_getElem (by omega)]
@@ -1151,7 +1384,8 @@ mp prove stripLineEnd by
         rw [← he]
         simp_all [Slice.toVector]
       have h2 : 2 ≤ (Window.rest r_data r).length := by
-        rw [hrestlen]; omega
+        rw [hrestlen]
+        omega
       have hcr : (Window.rest r_data r)[(Window.rest r_data r).length - 2]? = some 0x0d := by
         have he2 := reader_elem_eq r_data r (r.hi - r.lo - 2) (by omega)
         rw [List.getElem?_eq_getElem (by omega)]
@@ -1165,11 +1399,9 @@ mp prove stripLineEnd by
     · intro h
       cases h
   case post.else.else.else.then.else =>
-    simp only [stripLineEnd.Post]
     have := r.inside
     try
-      simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi, Scalar.toNat,
-        id_eq, span_start_mk, span_len_mk, decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+      simp only [Window.start_lo, Window.start_hi, Scalar.toNat, id_eq, beq_iff_eq, bne_iff_ne] at *
     have hrestlen : (Window.rest r_data r).length = r.hi - r.lo :=
       Window.rest_length_of_slice r_data r
     constructor
@@ -1182,7 +1414,8 @@ mp prove stripLineEnd by
         have hnot : ¬(maxLen < r.hi - r.lo) := fun hlt => h_else_2 (decide_eq_true hlt)
         omega
       have hpos : 1 ≤ (Window.rest r_data r).length := by
-        rw [hrestlen]; omega
+        rw [hrestlen]
+        omega
       have hlf : (Window.rest r_data r)[(Window.rest r_data r).length - 1]? = some 0x0a := by
         have he := reader_elem_eq r_data r (r.hi - r.lo - 1) (by omega)
         rw [List.getElem?_eq_getElem (by omega)]
@@ -1207,11 +1440,9 @@ mp prove stripLineEnd by
     · intro h
       cases h
   case post.else.else.else.else =>
-    simp only [stripLineEnd.Post]
     have := r.inside
     try
-      simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi, Scalar.toNat,
-        id_eq, span_start_mk, span_len_mk, decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+      simp only [Window.start_lo, Window.start_hi, Scalar.toNat, id_eq, beq_iff_eq, bne_iff_ne] at *
     have hrestlen : (Window.rest r_data r).length = r.hi - r.lo :=
       Window.rest_length_of_slice r_data r
     constructor
@@ -1224,7 +1455,8 @@ mp prove stripLineEnd by
         have hnot : ¬(maxLen < r.hi - r.lo) := fun hlt => h_else_2 (decide_eq_true hlt)
         omega
       have hpos : 1 ≤ (Window.rest r_data r).length := by
-        rw [hrestlen]; omega
+        rw [hrestlen]
+        omega
       have hlf : (Window.rest r_data r)[(Window.rest r_data r).length - 1]? = some 0x0a := by
         have he := reader_elem_eq r_data r (r.hi - r.lo - 1) (by omega)
         rw [List.getElem?_eq_getElem (by omega)]
@@ -1280,25 +1512,26 @@ mp prove readLengthPrefixed by
         try have := Window.inside ‹Window 0 r_data.toList.length›
         try have := r_data.bounded
         try have := out.bounded
-        simp only [readLengthPrefixed.Pre, BE4.get.Post, Window.pos, Window.end, Window.len,
-          Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
-          Nat.zero_add, Nat.add_zero, Nat.sub_zero, Scalar.toNat_usize, Scalar.toNat, id_eq,
-          Scalar.bound, sizeMax_eq, span_start_mk, span_len_mk, decide_eq_true_eq] at *
+        simp only [readLengthPrefixed.Pre, BE4.get.Post, Window.start_lo, Window.start_hi,
+          Slice.len, Slice.toList_toVector, Slice.toList_ofVector, Nat.zero_add, Nat.add_zero,
+          Nat.sub_zero, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, decide_eq_true_eq] at *
         try
           (have :
               ¬(‹Window 0 r_data.toList.length›.hi -
-                  ‹Window 0 r_data.toList.length›.lo - 4 <
+                ‹Window 0 r_data.toList.length›.lo - 4 <
                   ‹UInt64›.toNat) :=
               fun h => h_else_4 (decide_eq_true h))
         first
-        | (repeat' apply And.intro; all_goals omega)
+        | repeat' (
+            apply And.intro
+            all_goals omega)
         | grind [Window.inside, Slice.bounded])
   case pre.Millipede.Lib.Codec.copySlice.else.else.else.else =>
     unfold copySlice.Pre
-    have h0 := Window.inside ‹Window 0 r_data.toList.length›
-    simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi, Slice.len,
-      Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, Scalar.toNat_usize,
-      Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, decide_eq_true_eq, and_self, ↓reduceIte] at *
+    have := Window.inside ‹Window 0 r_data.toList.length›
+    simp only [Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector, Nat.zero_add,
+      Nat.add_zero, Nat.sub_zero, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, decide_eq_true_eq,
+      and_self, ↓reduceIte] at *
     have hdst : _ = out.toList := ‹_ = out.toList›
     rw [hdst]
     have hsrc_le := slice_sub_len_le ‹if _ = 0 ∧ _ then _ else _›
@@ -1306,7 +1539,7 @@ mp prove readLengthPrefixed by
   all_goals
     try (
         show _ ≤ out.toList.length ∧ _
-        try simp only [Slice.toList_ofVector, Vector.length_toList, Nat.sub_zero, Nat.zero_add]
+        try simp only [Vector.length_toList]
         exact ⟨Nat.le_refl _, by rw [‹Slice.toList _ = out.toList›]⟩)
   · constructor
     · intro _ h
@@ -1321,7 +1554,7 @@ mp prove readLengthPrefixed by
         simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi,
           Scalar.toNat, id_eq] at hlt
       omega
-  · have h0 := Window.inside ‹Window 0 r_data.toList.length›
+  · have := Window.inside ‹Window 0 r_data.toList.length›
     try
       simp only [Window.pos, Window.end, Window.start_lo, Window.start_hi, Scalar.toNat, id_eq,
         decide_eq_true_eq, Slice.toList_ofVector, List.map_cons, List.map_nil] at *
@@ -1335,12 +1568,14 @@ mp prove readLengthPrefixed by
       let w0 : Window 0 r_data.toList.length := ‹Window 0 r_data.toList.length›
       let lenVal : Nat := ‹UInt64›.toNat
       have hw4 : 4 ≤ w0.hi - w0.lo := by
-        dsimp only [w0] at *; omega
+        dsimp only [w0] at *
+        omega
       refine ⟨lenVal, (Window.rest r_data w0).drop 4, ?_, ?_⟩
       · have htake :=
           take_four_eq (Window.rest r_data w0)
             (by
-              rw [Window.rest_length_of_slice]; exact hw4)
+              rw [Window.rest_length_of_slice]
+              exact hw4)
         have he0 := reader_elem_eq r_data w0 0 (by omega)
         have he1 := reader_elem_eq r_data w0 1 (by omega)
         have he2 := reader_elem_eq r_data w0 2 (by omega)
@@ -1348,20 +1583,22 @@ mp prove readLengthPrefixed by
         try simp only [Nat.add_zero] at he0
         rw [Parser.be4_eq_some, htake, ← he0, ← he1, ← he2, ← he3]
         have hlen4 : 4 ≤ (Window.rest r_data w0).length := by
-          rw [Window.rest_length_of_slice]; exact hw4
+          rw [Window.rest_length_of_slice]
+          exact hw4
         refine ⟨hlen4, ?_, rfl⟩
         simpa [lenVal, Slice.toVector] using h_get.1.symm
       · left
         dsimp only [w0, lenVal] at *
         omega
-  · have h0 := Window.inside ‹Window 0 r_data.toList.length›
+  · have := Window.inside ‹Window 0 r_data.toList.length›
     let w0 : Window 0 r_data.toList.length := ‹Window 0 r_data.toList.length›
     let lenVal : Nat := ‹UInt64›.toNat
     try
       simp only [Window.pos, Window.end, Window.start_lo, Window.start_hi, Scalar.toNat, id_eq,
         Slice.len, decide_eq_true_eq, Slice.toList_ofVector, List.map_cons, List.map_nil] at *
     have hw4 : 4 ≤ w0.hi - w0.lo := by
-      dsimp only [w0] at *; omega
+      dsimp only [w0] at *
+      omega
     constructor
     · intro _ h
       cases h
@@ -1369,7 +1606,8 @@ mp prove readLengthPrefixed by
       have htake :=
         take_four_eq (Window.rest r_data w0)
           (by
-            rw [Window.rest_length_of_slice]; exact hw4)
+            rw [Window.rest_length_of_slice]
+            exact hw4)
       have he0 := reader_elem_eq r_data w0 0 (by omega)
       have he1 := reader_elem_eq r_data w0 1 (by omega)
       have he2 := reader_elem_eq r_data w0 2 (by omega)
@@ -1379,8 +1617,9 @@ mp prove readLengthPrefixed by
         Parser.be4 (Window.rest r_data w0) = some (lenVal, (Window.rest r_data w0).drop 4) := by
         rw [Parser.be4_eq_some, htake, ← he0, ← he1, ← he2, ← he3]
         refine
-          ⟨by
-            rw [Window.rest_length_of_slice]; exact hw4, ?_, rfl⟩
+          ⟨(by
+              rw [Window.rest_length_of_slice]
+              exact hw4), ?_, rfl⟩
         simpa [lenVal, Slice.toVector] using h_get.1.symm
       rw [window_rest_eq]
       by_cases hfit : lenVal ≤ (Window.rest r_data w0).length - 4
@@ -1390,13 +1629,16 @@ mp prove readLengthPrefixed by
             ((Window.rest r_data w0).drop 4).drop lenVal, ?_, ?_⟩
         · rw [Parser.lengthPrefixed_eq_some]
           refine
-            ⟨lenVal, (Window.rest r_data w0).drop 4, hbe4, ?_, by
-              rw [List.length_drop]; exact hfit, rfl, rfl⟩
+            ⟨lenVal, (Window.rest r_data w0).drop 4, hbe4, ?_,
+              (by
+                rw [List.length_drop]
+                exact hfit), rfl, rfl⟩
           dsimp only [w0, lenVal] at *
           omega
         · rw [List.length_take_of_le
               (by
-                rw [List.length_drop]; exact hfit)]
+                rw [List.length_drop]
+                exact hfit)]
           dsimp only [lenVal] at *
           omega
       · left
@@ -1406,14 +1648,15 @@ mp prove readLengthPrefixed by
         dsimp only [w0, lenVal] at *
         simp only [List.length_drop, Window.rest_length_of_slice] at *
         omega
-  · have h0 := Window.inside ‹Window 0 r_data.toList.length›
+  · have := Window.inside ‹Window 0 r_data.toList.length›
     let w0 : Window 0 r_data.toList.length := ‹Window 0 r_data.toList.length›
     let lenVal : Nat := ‹UInt64›.toNat
     try
       simp only [Window.pos, Window.end, Window.start_lo, Window.start_hi, Scalar.toNat, id_eq,
         Slice.len, decide_eq_true_eq, Slice.toList_ofVector, List.map_cons, List.map_nil] at *
     have hw4 : 4 ≤ w0.hi - w0.lo := by
-      dsimp only [w0] at *; omega
+      dsimp only [w0] at *
+      omega
     constructor
     · intro _ h
       cases h
@@ -1424,7 +1667,8 @@ mp prove readLengthPrefixed by
       have htake :=
         take_four_eq (Window.rest r_data w0)
           (by
-            rw [Window.rest_length_of_slice]; exact hw4)
+            rw [Window.rest_length_of_slice]
+            exact hw4)
       have he0 := reader_elem_eq r_data w0 0 (by omega)
       have he1 := reader_elem_eq r_data w0 1 (by omega)
       have he2 := reader_elem_eq r_data w0 2 (by omega)
@@ -1434,8 +1678,9 @@ mp prove readLengthPrefixed by
         Parser.be4 (Window.rest r_data w0) = some (lenVal, (Window.rest r_data w0).drop 4) := by
         rw [Parser.be4_eq_some, htake, ← he0, ← he1, ← he2, ← he3]
         refine
-          ⟨by
-            rw [Window.rest_length_of_slice]; exact hw4, ?_, rfl⟩
+          ⟨(by
+              rw [Window.rest_length_of_slice]
+              exact hw4), ?_, rfl⟩
         simpa [lenVal, Slice.toVector] using h_get.1.symm
       refine ⟨lenVal, (Window.rest r_data w0).drop 4, hbe4, ?_⟩
       right
@@ -1445,30 +1690,34 @@ mp prove readLengthPrefixed by
   · have h0 := Window.inside ‹Window 0 r_data.toList.length›
     let w0 : Window 0 r_data.toList.length := ‹Window 0 r_data.toList.length›
     let lenVal : Nat := ‹UInt64›.toNat
-    try
-      simp only [Window.pos, Window.end, Window.start_lo, Window.start_hi, Scalar.toNat, id_eq,
-        Slice.len, decide_eq_true_eq, Slice.toList_ofVector, Slice.toList_toVector, List.map_cons,
-        List.map_nil, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte] at *
+    try simp only [and_self, ↓reduceIte] at *
     have hw4 : 4 ≤ w0.hi - w0.lo := by
-      dsimp only [w0] at *; omega
+      dsimp only [w0] at *
+      omega
     have hw_bounds : w0.lo ≤ w0.hi ∧ w0.hi ≤ r_data.toList.length := ⟨h0.2.1, h0.2.2.1⟩
     have hlen_max : lenVal ≤ maxLen := by
-      dsimp only [lenVal] at *; omega
+      dsimp only [lenVal] at *
+      omega
     have hlen_out : lenVal ≤ out.toList.length := by
-      dsimp only [lenVal] at *; omega
+      dsimp only [lenVal] at *
+      omega
     have hlen_fit : lenVal ≤ w0.hi - w0.lo - 4 := by
       dsimp only [w0, lenVal] at *
-      have hnot :
+      have :
         ¬(‹Window 0 r_data.toList.length›.hi - ‹Window 0 r_data.toList.length›.lo - 4 <
             ‹UInt64›.toNat) :=
         fun hlt => h_else_4 (decide_eq_true hlt)
       omega
     constructor
-    · try (intro nVal hn; injection hn with hn; subst hn)
+    · try
+        intro nVal hn
+        injection hn with hn
+        subst hn
       have htake :=
         take_four_eq (Window.rest r_data w0)
           (by
-            rw [Window.rest_length_of_slice]; exact hw4)
+            rw [Window.rest_length_of_slice]
+            exact hw4)
       have he0 := reader_elem_eq r_data w0 0 (by omega)
       have he1 := reader_elem_eq r_data w0 1 (by omega)
       have he2 := reader_elem_eq r_data w0 2 (by omega)
@@ -1478,8 +1727,9 @@ mp prove readLengthPrefixed by
         Parser.be4 (Window.rest r_data w0) = some (lenVal, (Window.rest r_data w0).drop 4) := by
         rw [Parser.be4_eq_some, htake, ← he0, ← he1, ← he2, ← he3]
         refine
-          ⟨by
-            rw [Window.rest_length_of_slice]; exact hw4, ?_, rfl⟩
+          ⟨(by
+              rw [Window.rest_length_of_slice]
+              exact hw4), ?_, rfl⟩
         simpa [lenVal, Slice.toVector] using h_get.1.symm
       have hstep :
         ∀ (w2 w1 : Window w0.lo w0.hi) (xs : Slice UInt8),
@@ -1499,8 +1749,8 @@ mp prove readLengthPrefixed by
             hsub
         have hw4_in :
           0 ≤ w0.lo + 4 ∧
-            w0.lo + 4 ≤ w0.hi ∧ w0.hi ≤ r_data.toList.length ∧
-              r_data.toList.length ≤ sizeMax :=
+            w0.lo + 4 ≤ w0.hi ∧
+              w0.hi ≤ r_data.toList.length ∧ r_data.toList.length ≤ sizeMax :=
           ⟨by omega, by omega, hw_bounds.2, h0.2.2.2⟩
         have hslice :
           (r_data.toList.drop (w0.lo + 4)).take lenVal =
@@ -1509,7 +1759,8 @@ mp prove readLengthPrefixed by
           exact
             Window.rest_take_eq r_data ⟨w0.lo + 4, w0.hi, hw4_in⟩ lenVal
               (by
-                simp only [Window.len]; omega)
+                simp only [Window.len]
+                omega)
         have hrest : Window.rest r_data w1 = ((Window.rest r_data w0).drop 4).drop lenVal := by
           rw [Window.rest_advance r_data ⟨w0.lo + 4, w0.hi, hw4_in⟩ w1 lenVal
             (by rw [hlo1, hlo2])
@@ -1538,7 +1789,8 @@ mp prove readLengthPrefixed by
         | assumption
         | exact ⟨by assumption, by assumption⟩
       · assumption
-      · rw [‹a.toList = _›]; exact h_copySlice
+      · rw [‹a.toList = _›]
+        exact h_copySlice
     · intro h
       cases h
   all_goals
@@ -1547,11 +1799,9 @@ mp prove readLengthPrefixed by
       try have := out.bounded
       try
         (have : ¬(‹Window 0 r_data.toList.length›.hi -
-              ‹Window 0 r_data.toList.length›.lo < 4) :=
+            ‹Window 0 r_data.toList.length›.lo < 4) :=
             fun h => h_else (decide_eq_true h))
-      simp only [readLengthPrefixed.Pre, Window.pos, Window.end, Window.len, Window.start_lo,
-        Window.start_hi, Slice.len, Scalar.toNat_usize, Scalar.toNat, id_eq, Scalar.bound,
-        sizeMax_eq, span_start_mk, span_len_mk, decide_eq_true_eq, Nat.zero_add, Nat.add_zero] at *
+      simp only [sizeMax_eq] at *
       exfalso
       first
       | omega
@@ -1582,19 +1832,20 @@ mp prove copyToSlice by
         try have := r.inside
         try have := r_data.bounded
         try have := out.bounded
-        simp only [copyToSlice.Pre, Window.pos, Window.end, Window.len, Window.start_lo,
-          Window.start_hi, Slice.len, Slice.toList_toVector, Slice.toList_ofVector, Nat.zero_add,
-          Nat.add_zero, Nat.sub_zero, Scalar.toNat_usize, Scalar.toNat, id_eq, Scalar.bound,
-          sizeMax_eq, span_start_mk, span_len_mk, decide_eq_true_eq] at *
+        simp only [copyToSlice.Pre, Window.start_lo, Window.start_hi, Slice.len,
+          Slice.toList_toVector, Slice.toList_ofVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero,
+          Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
         first
-        | (repeat' apply And.intro; all_goals omega)
+        | repeat' (
+            apply And.intro
+            all_goals omega)
         | grind [Window.inside, Slice.bounded])
   case pre.Millipede.Lib.Codec.copySlice.else =>
     unfold copySlice.Pre
     have := r.inside
-    simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi, Slice.len,
-      Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, Scalar.toNat_usize,
-      Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, decide_eq_true_eq, and_self, ↓reduceIte] at *
+    simp only [Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector, Nat.zero_add,
+      Nat.add_zero, Nat.sub_zero, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, and_self,
+      ↓reduceIte] at *
     have hdst : _ = out.toList := ‹Slice.toList _ = out.toList›
     rw [hdst]
     exact
@@ -1615,9 +1866,7 @@ mp prove copyToSlice by
     try (
         show _ ≤ out.toList.length ∧ _
         have := out.bounded
-        try
-          simp only [Slice.toList_ofVector, Vector.length_toList, Nat.sub_zero, Nat.zero_add,
-            Nat.add_zero, sizeMax_eq] at *
+        try simp only [Vector.length_toList, sizeMax_eq] at *
         refine ⟨by omega, ?_⟩
         first
         | omega
@@ -1625,13 +1874,11 @@ mp prove copyToSlice by
   case post.else =>
     simp only [copySlice.Post] at *
     have := r.inside
-    simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi,
-      Scalar.toNat_usize, Scalar.toNat, id_eq, Slice.len, Slice.toList_toVector,
-      Slice.toList_ofVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
-      decide_eq_true_eq] at *
+    simp only [Slice.len, and_self, ↓reduceIte] at *
     refine
       ⟨?_, by
-        intro h; cases h⟩
+        intro h
+        cases h⟩
     intro nVal hn
     injection hn with hn
     subst hn
@@ -1640,7 +1887,7 @@ mp prove copyToSlice by
         else _ = List.take (r.lo + (r.hi - r.lo) - r.lo) (List.drop r.lo r_data.toList)›
     have hs := slice_sub_eq_take_simp r_data _ r.lo (r.hi - r.lo) (by omega) hsub
     have hslen := congrArg List.length hs
-    simp only [List.length_take, List.length_drop, Window.rest_length_of_slice,
+    simp only [List.length_take, List.length_drop,
       Nat.min_eq_left (by omega : r.hi - r.lo ≤ r_data.toList.length - r.lo)] at hslen
     rw [window_rest_eq, window_rest_eq, Window.rest_length_of_slice]
     refine ⟨rfl, Nat.le_of_not_lt (fun hlt => h_else (decide_eq_true hlt)), ?_, ?_⟩
@@ -1650,9 +1897,7 @@ mp prove copyToSlice by
     ( try have := r.inside
       try have := r_data.bounded
       try have := out.bounded
-      simp only [copyToSlice.Pre, Window.pos, Window.end, Window.len, Window.start_lo,
-        Window.start_hi, Slice.len, Scalar.toNat_usize, Scalar.toNat, id_eq, Scalar.bound,
-        sizeMax_eq, span_start_mk, span_len_mk, decide_eq_true_eq] at *
+      simp only [sizeMax_eq] at *
       exfalso
       first
       | omega
@@ -1689,41 +1934,38 @@ mp prove findByte by
     omega
   case loop_entry.x => simp [Window.start_lo, Window.start_hi]
   case loop_step.x.then.then =>
-    obtain ⟨hi_eq, hi_le, hidx_le, hhit, hprev⟩ := hinv
+    obtain ⟨hi_eq, hi_le, _, _, hprev⟩ := hinv
     have := hsp
     have := r.inside
-    simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi, Slice.len,
-      Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, range_usize_length,
-      List.length_append, List.length_singleton, beq_iff_eq, Nat.zero_add, Nat.add_zero,
-      Nat.sub_zero, and_self, ↓reduceIte, Scalar.toNat_usize, Scalar.toNat, id_eq, Scalar.bound,
-      sizeMax_eq, span_start_mk, span_len_mk] at *
+    simp only [Window.start_lo, Window.start_hi, List.length_append, List.length_singleton,
+      beq_iff_eq, Nat.zero_add, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
     refine ⟨by omega, by omega, by omega, fun _ => ⟨by omega, ?_⟩, fun j hj => ?_⟩
     · have he :=
         reader_elem_eq r_data r pref.length
           (by
-            simp only [Window.len]; omega)
+            simp only [Window.len]
+            omega)
       rw [List.getElem?_eq_getElem
           (by
-            rw [Window.rest_length_of_slice]; omega)]
+            rw [Window.rest_length_of_slice]
+            omega)]
       simp only [Option.some.injEq, hi_eq]
       change
         (Window.rest r_data r)[pref.length]'(by
-              rw [Window.rest_length_of_slice]; omega) =
+              rw [Window.rest_length_of_slice]
+              omega) =
           b
       rw [← he]
       simpa [Slice.toVector, hsp.1] using h_then_2
     · exact hprev j (by omega)
   case loop_step.x.then.else =>
-    obtain ⟨hi_eq, hi_le, hidx_le, hhit, hprev⟩ := hinv
+    obtain ⟨hi_eq, _, hidx_le, hhit, hprev⟩ := hinv
     have := hsp
     have := r.inside
-    simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi, Slice.len,
-      Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, range_usize_length,
-      List.length_append, List.length_singleton, beq_iff_eq, Nat.zero_add, Nat.add_zero,
-      Nat.sub_zero, and_self, ↓reduceIte, Scalar.toNat_usize, Scalar.toNat, id_eq, Scalar.bound,
-      sizeMax_eq, span_start_mk, span_len_mk] at *
+    simp only [Window.start_lo, Window.start_hi, List.length_append, List.length_singleton,
+      beq_iff_eq, Nat.zero_add, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
     refine ⟨by omega, by omega, by omega, fun h => ?_, fun j hj => ?_⟩
-    · obtain ⟨hlt, hget⟩ := hhit h
+    · obtain ⟨_, hget⟩ := hhit h
       exact ⟨by omega, hget⟩
     · rw [hi_eq] at hj
       have hmin : min idx' (pref.length + 1) = pref.length + 1 := Nat.min_eq_right (by omega)
@@ -1733,10 +1975,12 @@ mp prove findByte by
       · have he :=
           reader_elem_eq r_data r pref.length
             (by
-              simp only [Window.len]; omega)
+              simp only [Window.len]
+              omega)
         rw [List.getElem?_eq_getElem
             (by
-              rw [Window.rest_length_of_slice]; omega)]
+              rw [Window.rest_length_of_slice]
+              omega)]
         simp only [ne_eq, Option.some.injEq]
         intro hx
         rw [← he] at hx
@@ -1745,22 +1989,18 @@ mp prove findByte by
     obtain ⟨hi_eq, hi_le, hidx_le, hhit, hprev⟩ := hinv
     have := hsp
     have := r.inside
-    simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi, Slice.len,
-      Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, range_usize_length,
-      List.length_append, List.length_singleton, beq_iff_eq, Nat.zero_add, Nat.add_zero,
-      Nat.sub_zero, and_self, ↓reduceIte, Scalar.toNat_usize, Scalar.toNat, id_eq, Scalar.bound,
-      sizeMax_eq, span_start_mk, span_len_mk] at *
+    simp only [Window.start_lo, Window.start_hi, List.length_append, List.length_singleton,
+      beq_iff_eq, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
     refine ⟨by omega, by omega, by omega, fun h => ?_, fun j hj => ?_⟩
-    · obtain ⟨hlt, hget⟩ := hhit h
+    · obtain ⟨_, hget⟩ := hhit h
       exact ⟨by omega, hget⟩
     · obtain ⟨hlt, _⟩ := hhit (by omega)
       exact hprev j (by omega)
   case
     loop_exit.x =>
-    simp only [findByte.Post, Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi,
-      Slice.len, Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList,
-      range_usize_length, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte] at *
-    obtain ⟨hi_eq, hi_le, hidx_le, hhit, hprev⟩ := hinv
+    simp only [findByte.Post, Window.len, Window.start_lo, Window.start_hi, Slice.len,
+      range_usize_length] at *
+    obtain ⟨hi_eq, _, hidx_le, hhit, hprev⟩ := hinv
     refine ⟨hidx_le, ?_, trivial⟩
     have hfull : (Window.rest r_data r).length = r.hi - r.lo := Window.rest_length_of_slice r_data r
     have htake :
@@ -1796,11 +2036,11 @@ mp prove findByte by
     simpa only [UInt8.ofNat_toNat] using hr.symm
   all_goals
     ( try have := hsp
-      try obtain ⟨hi_eq, hi_le, hidx_le, hhit, hprev⟩ := hinv
+      try obtain ⟨hi_eq, hi_le, hidx_le, hhit, _⟩ := hinv
       have := r.inside
       have := r_data.bounded
-      simp only [Window.start_lo, Window.start_hi, Scalar.toNat_usize, Scalar.toNat, id_eq,
-        Scalar.bound, sizeMax_eq] at *
+      simp only [Window.start_lo, Window.start_hi, Scalar.toNat, id_eq, Scalar.bound,
+        sizeMax_eq] at *
       exfalso
       omega)
 
@@ -1832,13 +2072,10 @@ mp prove allInRange by
         try have := r.inside
         try have := r_data.bounded
         try dsimp only at *
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+        try simp only [decide_eq_true_eq] at *
         try
-          simp only [allInRange.Pre, Window.pos, Window.end, Window.len, Window.start_lo,
-            Window.start_hi, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
-            Vector.length_toList, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
-            range_usize_length, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk,
-            span_len_mk] at *
+          simp only [allInRange.Pre, Window.start_lo, Window.start_hi, Nat.zero_add, Nat.sub_zero,
+            Scalar.toNat, id_eq, sizeMax_eq] at *
         try rw [window_rest_eq] at *
         subst_vars
         first
@@ -1855,11 +2092,8 @@ mp prove allInRange by
     have := r.inside
     try dsimp only at *
     try
-      simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi, Slice.len,
-        Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, range_usize_length,
-        List.length_append, List.length_singleton, Nat.zero_add, Nat.add_zero, Nat.sub_zero,
-        and_self, ↓reduceIte, span_start_mk, span_len_mk, decide_eq_true_eq,
-        UInt8.lt_iff_toNat_lt,
+      simp only [Window.start_lo, Window.start_hi, Slice.len, List.length_append,
+        List.length_singleton, Nat.zero_add, decide_eq_true_eq, UInt8.lt_iff_toNat_lt,
         UInt8.le_iff_toNat_le, Slice.toVector, Vector.getElem_mk, List.getElem_toArray,
         ‹_ = pref.length›] at *
     rw [window_rest_eq] at *
@@ -1877,19 +2111,15 @@ mp prove allInRange by
       intro hlo
       exfalso
       rw [← he] at hlo
-      simp only [Slice.toVector, Vector.getElem_mk, List.getElem_toArray,
-        ‹_ = pref.length›] at hlo
+      simp only [Slice.toVector, Vector.getElem_mk, List.getElem_toArray] at hlo
       omega
     rw [hbad, Bool.and_false]
   · mp_split_hyps
     have := r.inside
     try dsimp only at *
     try
-      simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi, Slice.len,
-        Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, range_usize_length,
-        List.length_append, List.length_singleton, Nat.zero_add, Nat.add_zero, Nat.sub_zero,
-        and_self, ↓reduceIte, span_start_mk, span_len_mk, decide_eq_true_eq,
-        UInt8.lt_iff_toNat_lt,
+      simp only [Window.start_lo, Window.start_hi, Slice.len, List.length_append,
+        List.length_singleton, Nat.zero_add, decide_eq_true_eq, UInt8.lt_iff_toNat_lt,
         UInt8.le_iff_toNat_le, Slice.toVector, Vector.getElem_mk, List.getElem_toArray,
         ‹_ = pref.length›] at *
     rw [window_rest_eq] at *
@@ -1906,19 +2136,15 @@ mp prove allInRange by
       simp only [decide_eq_false_iff_not, not_and]
       intro _ hhi
       rw [← he] at hhi
-      simp only [Slice.toVector, Vector.getElem_mk, List.getElem_toArray,
-        ‹_ = pref.length›] at hhi
+      simp only [Slice.toVector, Vector.getElem_mk, List.getElem_toArray] at hhi
       omega
     rw [hbad, Bool.and_false]
   · mp_split_hyps
     have := r.inside
     try dsimp only at *
     try
-      simp only [Window.pos, Window.end, Window.len, Window.start_lo, Window.start_hi, Slice.len,
-        Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, range_usize_length,
-        List.length_append, List.length_singleton, Nat.zero_add, Nat.add_zero, Nat.sub_zero,
-        and_self, ↓reduceIte, span_start_mk, span_len_mk, decide_eq_true_eq,
-        UInt8.lt_iff_toNat_lt,
+      simp only [Window.start_lo, Window.start_hi, Slice.len, List.length_append,
+        List.length_singleton, Nat.zero_add, decide_eq_true_eq, UInt8.lt_iff_toNat_lt,
         UInt8.le_iff_toNat_le, Slice.toVector, Vector.getElem_mk, List.getElem_toArray,
         ‹_ = pref.length›] at *
     rw [window_rest_eq] at *
@@ -1934,13 +2160,12 @@ mp prove allInRange by
         true := by
       simp only [decide_eq_true_eq]
       rw [← he]
-      simp only [Slice.toVector, Vector.getElem_mk, List.getElem_toArray, ‹_ = pref.length›]
+      simp only [Slice.toVector, Vector.getElem_mk, List.getElem_toArray]
       omega
     rw [hok, Bool.and_true]
     exact hinv
-  · simp only [allInRange.Post, Window.len, Window.start_lo, Window.start_hi, Slice.len,
-      Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, range_usize_length,
-      Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte] at *
+  · simp only [allInRange.Post, Window.start_lo, Window.start_hi, Slice.len,
+      range_usize_length] at *
     rw [window_rest_eq] at *
     have hlen : (Window.rest r_data r).length = r.hi - r.lo := Window.rest_length_of_slice r_data r
     refine
@@ -1969,12 +2194,10 @@ mp prove readerEq by
         try have := Window.inside ‹Window 0 r_data.toList.length›
         try have := r_data.bounded
         try have := lit.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+        try simp only [bne_iff_ne] at *
         try
-          simp only [readerEq.Pre, sliceIsPrefix.Pre, Window.pos, Window.end, Window.start_lo,
-            Window.start_hi, Slice.len, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-            Nat.sub_zero, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk,
-            span_len_mk] at *
+          simp only [readerEq.Pre, sliceIsPrefix.Pre, Window.start_lo, Window.start_hi, Slice.len,
+            Slice.toList_toVector, Nat.zero_add, Scalar.toNat, id_eq, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -1993,16 +2216,15 @@ mp prove readerEq by
               | contradiction)
         | exact slice_sub_witness _ _ _ (by omega)
         | exact slice_sub_witness_simp _ _ _ (by omega))
-  · simp only [readerEq.Post, Window.pos, Window.end, Slice.len, bne_iff_ne] at *
+  · simp only [readerEq.Post, Slice.len, bne_iff_ne] at *
     have hne : Window.rest r_data ‹Window 0 r_data.toList.length› ≠ lit.toList := fun h => by
       have := congrArg List.length h
       rw [Window.rest_length_of_slice] at this
       exact h_then this
     simp [hne]
-  · simp only [readerEq.Post, sliceIsPrefix.Post, Window.pos, Window.end, Window.start_lo,
-      Window.start_hi, Slice.len, Slice.toList_ofVector, Slice.toList_toVector, Nat.zero_add,
-      Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte, bne_iff_ne] at *
-    have h0 := Window.inside ‹Window 0 r_data.toList.length›
+  · simp only [readerEq.Post, sliceIsPrefix.Post, Window.start_lo, Window.start_hi, Slice.len,
+      Slice.toList_toVector, Nat.zero_add, and_self, ↓reduceIte, bne_iff_ne] at *
+    have := Window.inside ‹Window 0 r_data.toList.length›
     have hlen :
       lit.toList.length = (Window.rest r_data ‹Window 0 r_data.toList.length›).length := by
       rw [Window.rest_length_of_slice]
@@ -2046,7 +2268,7 @@ mp prove writeU8 by
         try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
         try
           simp only [writeU8.Pre, Window.pos, Window.end, Window.start_lo, Window.start_hi,
-            Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk, span_len_mk] at *
+            Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -2085,7 +2307,7 @@ mp prove writeBE2 by
         try
           simp only [writeBE2.Pre, Window.pos, Window.end, Window.start_lo, Window.start_hi,
             Scalar.toNat, id_eq, Scalar.bound, UInt64.toNat_and, UInt64.toNat_shiftRight,
-            UInt64.reduceToNat, and_255_lt, sizeMax_eq, span_start_mk, span_len_mk] at *
+            UInt64.reduceToNat, and_255_lt, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -2124,7 +2346,7 @@ mp prove writeLE2 by
         try
           simp only [writeLE2.Pre, Window.pos, Window.end, Window.start_lo, Window.start_hi,
             Scalar.toNat, id_eq, Scalar.bound, UInt64.toNat_and, UInt64.toNat_shiftRight,
-            UInt64.reduceToNat, and_255_lt, sizeMax_eq, span_start_mk, span_len_mk] at *
+            UInt64.reduceToNat, and_255_lt, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -2166,7 +2388,7 @@ mp prove writeBE4 by
         try
           simp only [writeBE4.Pre, Window.pos, Window.end, Window.start_lo, Window.start_hi,
             Scalar.toNat, id_eq, Scalar.bound, UInt64.toNat_and, UInt64.toNat_shiftRight,
-            UInt64.reduceToNat, and_255_lt, sizeMax_eq, span_start_mk, span_len_mk] at *
+            UInt64.reduceToNat, and_255_lt, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -2207,7 +2429,7 @@ mp prove writeLE4 by
         try
           simp only [writeLE4.Pre, Window.pos, Window.end, Window.start_lo, Window.start_hi,
             Scalar.toNat, id_eq, Scalar.bound, UInt64.toNat_and, UInt64.toNat_shiftRight,
-            UInt64.reduceToNat, and_255_lt, sizeMax_eq, span_start_mk, span_len_mk] at *
+            UInt64.reduceToNat, and_255_lt, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -2253,7 +2475,7 @@ mp prove writeBE8 by
         try
           simp only [writeBE8.Pre, Window.pos, Window.end, Window.start_lo, Window.start_hi,
             Scalar.toNat, id_eq, Scalar.bound, UInt64.toNat_and, UInt64.toNat_shiftRight,
-            UInt64.reduceToNat, and_255_lt, sizeMax_eq, span_start_mk, span_len_mk] at *
+            UInt64.reduceToNat, and_255_lt, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -2298,7 +2520,7 @@ mp prove writeLE8 by
         try
           simp only [writeLE8.Pre, Window.pos, Window.end, Window.start_lo, Window.start_hi,
             Scalar.toNat, id_eq, Scalar.bound, UInt64.toNat_and, UInt64.toNat_shiftRight,
-            UInt64.reduceToNat, and_255_lt, sizeMax_eq, span_start_mk, span_len_mk] at *
+            UInt64.reduceToNat, and_255_lt, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -2342,10 +2564,8 @@ mp prove writeBytes by
         try have := src.bounded
         try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
         try
-          simp only [writeBytes.Pre, Window.pos, Window.end, Window.start_lo, Window.start_hi,
-            Slice.len, Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList,
-            Nat.zero_add, Nat.add_zero, Nat.sub_zero, range_usize_length, Scalar.toNat, id_eq,
-            Scalar.bound, sizeMax_eq, span_start_mk, span_len_mk] at *
+          simp only [writeBytes.Pre, Window.pos, Window.end, Slice.len, Nat.zero_add, Nat.sub_zero,
+            Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -2362,27 +2582,20 @@ mp prove writeBytes by
     have := w.inside
     have := w_data.bounded
     have := src.bounded
-    simp only [writeBytes.Pre, Window.pos, Window.end, Window.start_lo, Window.start_hi, Slice.len,
-      Slice.toList_toVector, Nat.zero_add, range_usize_length, List.length_append,
-      List.length_singleton, span_start_mk, span_len_mk] at *
+    simp only [writeBytes.Pre, Window.pos, Window.end, Slice.len, Nat.zero_add, List.length_append,
+      List.length_singleton] at *
     refine ⟨by omega, by omega, ?_⟩
     have hlt : pref.length < src.toList.length := by omega
     rw [List.take_add_one, List.getElem?_eq_getElem hlt, Option.toList_some,
       ← List.append_assoc, ←
       hbytes]
-    have hset :=
-      written_set w_data' w'.lo src.toVector[b]
-        (by
-          simp only [Vector.length_toList] at *
-          omega)
+    have hset := written_set w_data' w'.lo src.toVector[b] (by omega)
     rw [‹x.lo = w'.lo + 1›, hset]
     congr 1
     simp [Slice.toVector, ‹b = pref.length›]
   case loop_exit.b =>
     try unfold writeBytes.Post
-    try
-      simp only [writeBytes.Pre, Window.pos, Window.end, Slice.len, range_usize_length,
-        Nat.sub_zero] at *
+    try simp only [writeBytes.Pre, Window.pos, Window.end, Slice.len, range_usize_length] at *
     obtain ⟨hlo, hhi, hbytes⟩ := hinv
     refine ⟨⟨?_, by omega, by omega⟩, by omega⟩
     rw [hbytes, List.take_length]
@@ -2470,11 +2683,10 @@ mp prove ctEqMask by
         mp_split_hyps
         try have := a.bounded
         try have := b.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
+        try simp only [decide_eq_true_eq, bne_iff_ne] at *
         try
-          simp only [ctEqMask.Pre, Slice.len, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-            Nat.sub_zero, range_usize_length, Scalar.toNat, id_eq, Scalar.bound, UInt64.reduceToNat,
-            sizeMax_eq, span_start_mk, span_len_mk] at *
+          simp only [ctEqMask.Pre, Slice.len, Nat.zero_add, range_usize_length, Scalar.toNat,
+            UInt64.reduceToNat, sizeMax_eq] at *
         subst_vars
         first
         |
@@ -2482,22 +2694,21 @@ mp prove ctEqMask by
               repeat' apply And.intro
               all_goals omega)
         | grind [Window.inside, Slice.bounded])
-  · simp only [ctEqMask.Post, Slice.len, bne_iff_ne] at *
+  · simp only [ctEqMask.Post, bne_iff_ne] at *
     have hne : a.toList ≠ b.toList := fun h => h_then (congrArg List.length h)
     simp [hne]
   · simp only [ctEqMask.Post, ctEqMask.Pre, Slice.len, decide_eq_true_eq] at *
     omega
   · simp
   · have := a.bounded
-    simp only [Slice.len, range_usize_length, sizeMax_eq, decide_eq_true_eq] at *
+    simp only [range_usize_length, sizeMax_eq, decide_eq_true_eq] at *
     rw [Nat.min_eq_right (by omega)] at *
     exact hinv
   · mp_split_hyps
     have := a.bounded
     have := b.bounded
-    simp only [Slice.len, slice_elem_eq, range_usize_length, List.length_append,
-      List.length_singleton, bne_iff_ne, decide_eq_true_eq, sizeMax_eq, span_start_mk,
-      span_len_mk] at *
+    simp only [slice_elem_eq, List.length_append, List.length_singleton, bne_iff_ne,
+      decide_eq_true_eq, sizeMax_eq] at *
     have hmin1 : min pref.length a.toList.length = pref.length := Nat.min_eq_left (by omega)
     have hmin2 : min (pref.length + 1) a.toList.length = pref.length + 1 :=
       Nat.min_eq_left (by omega)
@@ -2505,7 +2716,7 @@ mp prove ctEqMask by
     rw [hmin2, or_xor_eq_zero]
     rw [List.take_add_one, List.take_add_one, List.getElem?_eq_getElem (by omega),
       List.getElem?_eq_getElem (by omega)]
-    simp only [Option.toList_some, Nat.zero_add, ‹i = pref.length›, Slice.toVector] at *
+    simp only [Option.toList_some, Nat.zero_add, ‹i = pref.length›] at *
     rw [hinv]
     have hl : (a.toList.take pref.length).length = (b.toList.take pref.length).length := by
       simp [Nat.min_eq_left (by omega : pref.length ≤ a.toList.length),
@@ -2517,9 +2728,8 @@ mp prove ctEqMask by
       exact ⟨(List.append_inj heq hl).1, List.singleton_inj.mp (List.append_inj heq hl).2⟩
   · have := a.bounded
     have := b.bounded
-    simp only [ctEqMask.Post, Slice.len, bne_iff_ne, decide_eq_true_eq, range_usize_length,
-      sizeMax_eq] at *
-    have hlen : a.toList.length = b.toList.length := Classical.not_not.mp h_else
+    simp only [ctEqMask.Post, bne_iff_ne, decide_eq_true_eq, range_usize_length, sizeMax_eq] at *
+    have : a.toList.length = b.toList.length := Classical.not_not.mp h_else
     have hacc : acc' = 0 ↔ a.toList = b.toList := by
       rw [hinv, Nat.min_eq_right (by omega)]
       rw [List.take_of_length_le (by omega), List.take_of_length_le (by omega)]
@@ -2558,7 +2768,7 @@ mp prove ctEq by
       have hne : r ≠ 0 := fun hz => by simp [hz] at ht
       simp [h, hne]
     · have hf : r.toNat = 0 := by
-        have hne : b.toList ≠ a.toList := Ne.symm h
+        have : b.toList ≠ a.toList := Ne.symm h
         simp_all only [↓reduceIte]
       have hz : r = 0 := UInt64.toNat_inj.mp hf
       simp [h, hz]
@@ -2585,13 +2795,11 @@ mp prove stickyBE2 by
         mp_split_hyps
         try have := w.inside
         try have := w_data.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
         try
-          simp only [stickyBE2.Pre, BE2.of.Pre, BE2.of.Post, Writer.stickyPut.Pre,
-            Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi,
-            Slice.len, Slice.toList_ofVector, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-            Nat.sub_zero, and_self, ↓reduceIte, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq,
-            span_start_mk, span_len_mk, Vector.length_toList] at *
+          simp only [stickyBE2.Pre, BE2.of.Pre, BE2.of.Post, Writer.stickyPut.Post, Window.pos,
+            Window.end, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
+            Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
+            sizeMax_eq, Vector.length_toList] at *
         subst_vars
         first
         |
@@ -2602,15 +2810,17 @@ mp prove stickyBE2 by
   case post =>
     try unfold stickyBE2.Post
     simp only [BE2.of.Post, Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo,
-      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-      Nat.sub_zero, and_self, ↓reduceIte] at *
+      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero,
+      and_self, ↓reduceIte] at *
     have h1 := stickyPut_bytes h_stickyPut.1
     have h2 := stickyPut_bytes h_stickyPut_2.1
     rw [toList_two] at h_of
     refine ⟨fun hok => ?_, fun hok hroom => ?_, by omega⟩
-    · obtain ⟨hb, hw2⟩ := h2.1 hok
-      obtain ⟨hok0, hw1⟩ := h1.1 hb
-      refine ⟨hok0, ?_⟩
+    · have hb2 := h2.1 hok
+      have hb1 := h1.1 hb2.1
+      refine ⟨hb1.1, ?_⟩
+      have := hb2.2
+      have := hb1.2
       rw [Parser.fmtBE, ← h_of]
       grind only [List.append_assoc, List.cons_append, List.nil_append]
     · obtain ⟨hok1, hp1⟩ := h1.2.1 hok (by omega)
@@ -2635,13 +2845,11 @@ mp prove stickyLE2 by
         mp_split_hyps
         try have := w.inside
         try have := w_data.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
         try
-          simp only [stickyLE2.Pre, LE2.of.Pre, LE2.of.Post, Writer.stickyPut.Pre,
-            Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi,
-            Slice.len, Slice.toList_ofVector, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-            Nat.sub_zero, and_self, ↓reduceIte, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq,
-            span_start_mk, span_len_mk, Vector.length_toList] at *
+          simp only [stickyLE2.Pre, LE2.of.Pre, LE2.of.Post, Writer.stickyPut.Post, Window.pos,
+            Window.end, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
+            Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
+            sizeMax_eq, Vector.length_toList] at *
         subst_vars
         first
         |
@@ -2652,15 +2860,17 @@ mp prove stickyLE2 by
   case post =>
     try unfold stickyLE2.Post
     simp only [LE2.of.Post, Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo,
-      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-      Nat.sub_zero, and_self, ↓reduceIte] at *
+      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero,
+      and_self, ↓reduceIte] at *
     have h1 := stickyPut_bytes h_stickyPut.1
     have h2 := stickyPut_bytes h_stickyPut_2.1
     rw [toList_two] at h_of
     refine ⟨fun hok => ?_, fun hok hroom => ?_, by omega⟩
-    · obtain ⟨hb, hw2⟩ := h2.1 hok
-      obtain ⟨hok0, hw1⟩ := h1.1 hb
-      refine ⟨hok0, ?_⟩
+    · have hb2 := h2.1 hok
+      have hb1 := h1.1 hb2.1
+      refine ⟨hb1.1, ?_⟩
+      have := hb2.2
+      have := hb1.2
       rw [Parser.fmtLE, ← h_of]
       grind only [List.append_assoc, List.cons_append, List.nil_append]
     · obtain ⟨hok1, hp1⟩ := h1.2.1 hok (by omega)
@@ -2687,13 +2897,11 @@ mp prove stickyBE4 by
         mp_split_hyps
         try have := w.inside
         try have := w_data.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
         try
-          simp only [stickyBE4.Pre, BE4.of.Pre, BE4.of.Post, Writer.stickyPut.Pre,
-            Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi,
-            Slice.len, Slice.toList_ofVector, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-            Nat.sub_zero, and_self, ↓reduceIte, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq,
-            span_start_mk, span_len_mk, Vector.length_toList] at *
+          simp only [stickyBE4.Pre, BE4.of.Pre, BE4.of.Post, Writer.stickyPut.Post, Window.pos,
+            Window.end, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
+            Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
+            sizeMax_eq, Vector.length_toList] at *
         subst_vars
         first
         |
@@ -2704,19 +2912,23 @@ mp prove stickyBE4 by
   case post =>
     try unfold stickyBE4.Post
     simp only [BE4.of.Post, Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo,
-      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-      Nat.sub_zero, and_self, ↓reduceIte] at *
+      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero,
+      and_self, ↓reduceIte] at *
     have h1 := stickyPut_bytes h_stickyPut.1
     have h2 := stickyPut_bytes h_stickyPut_2.1
     have h3 := stickyPut_bytes h_stickyPut_3.1
     have h4 := stickyPut_bytes h_stickyPut_4.1
     rw [toList_four] at h_of
     refine ⟨fun hok => ?_, fun hok hroom => ?_, by omega⟩
-    · obtain ⟨hb3, hw4⟩ := h4.1 hok
-      obtain ⟨hb2, hw3⟩ := h3.1 hb3
-      obtain ⟨hb1, hw2⟩ := h2.1 hb2
-      obtain ⟨hok0, hw1⟩ := h1.1 hb1
-      refine ⟨hok0, ?_⟩
+    · have hb4 := h4.1 hok
+      have hb3 := h3.1 hb4.1
+      have hb2 := h2.1 hb3.1
+      have hb1 := h1.1 hb2.1
+      refine ⟨hb1.1, ?_⟩
+      have := hb4.2
+      have := hb3.2
+      have := hb2.2
+      have := hb1.2
       rw [Parser.fmtBE, ← h_of]
       grind only [List.append_assoc, List.cons_append, List.nil_append]
     · obtain ⟨hok1, hp1⟩ := h1.2.1 hok (by omega)
@@ -2745,13 +2957,11 @@ mp prove stickyLE4 by
         mp_split_hyps
         try have := w.inside
         try have := w_data.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
         try
-          simp only [stickyLE4.Pre, LE4.of.Pre, LE4.of.Post, Writer.stickyPut.Pre,
-            Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi,
-            Slice.len, Slice.toList_ofVector, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-            Nat.sub_zero, and_self, ↓reduceIte, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq,
-            span_start_mk, span_len_mk, Vector.length_toList] at *
+          simp only [stickyLE4.Pre, LE4.of.Pre, LE4.of.Post, Writer.stickyPut.Post, Window.pos,
+            Window.end, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
+            Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
+            sizeMax_eq, Vector.length_toList] at *
         subst_vars
         first
         |
@@ -2762,19 +2972,23 @@ mp prove stickyLE4 by
   case post =>
     try unfold stickyLE4.Post
     simp only [LE4.of.Post, Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo,
-      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-      Nat.sub_zero, and_self, ↓reduceIte] at *
+      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero,
+      and_self, ↓reduceIte] at *
     have h1 := stickyPut_bytes h_stickyPut.1
     have h2 := stickyPut_bytes h_stickyPut_2.1
     have h3 := stickyPut_bytes h_stickyPut_3.1
     have h4 := stickyPut_bytes h_stickyPut_4.1
     rw [toList_four] at h_of
     refine ⟨fun hok => ?_, fun hok hroom => ?_, by omega⟩
-    · obtain ⟨hb3, hw4⟩ := h4.1 hok
-      obtain ⟨hb2, hw3⟩ := h3.1 hb3
-      obtain ⟨hb1, hw2⟩ := h2.1 hb2
-      obtain ⟨hok0, hw1⟩ := h1.1 hb1
-      refine ⟨hok0, ?_⟩
+    · have hb4 := h4.1 hok
+      have hb3 := h3.1 hb4.1
+      have hb2 := h2.1 hb3.1
+      have hb1 := h1.1 hb2.1
+      refine ⟨hb1.1, ?_⟩
+      have := hb4.2
+      have := hb3.2
+      have := hb2.2
+      have := hb1.2
       rw [Parser.fmtLE, ← h_of]
       grind only [List.append_assoc, List.cons_append, List.nil_append]
     · obtain ⟨hok1, hp1⟩ := h1.2.1 hok (by omega)
@@ -2807,13 +3021,11 @@ mp prove stickyBE8 by
         mp_split_hyps
         try have := w.inside
         try have := w_data.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
         try
-          simp only [stickyBE8.Pre, BE8.of.Pre, BE8.of.Post, Writer.stickyPut.Pre,
-            Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi,
-            Slice.len, Slice.toList_ofVector, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-            Nat.sub_zero, and_self, ↓reduceIte, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq,
-            span_start_mk, span_len_mk, Vector.length_toList] at *
+          simp only [stickyBE8.Pre, BE8.of.Post, Writer.stickyPut.Post, Window.pos, Window.end,
+            Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
+            Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
+            sizeMax_eq, Vector.length_toList] at *
         subst_vars
         first
         |
@@ -2824,8 +3036,8 @@ mp prove stickyBE8 by
   case post =>
     try unfold stickyBE8.Post
     simp only [BE8.of.Post, Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo,
-      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-      Nat.sub_zero, and_self, ↓reduceIte] at *
+      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero,
+      and_self, ↓reduceIte] at *
     have h1 := stickyPut_bytes h_stickyPut.1
     have h2 := stickyPut_bytes h_stickyPut_2.1
     have h3 := stickyPut_bytes h_stickyPut_3.1
@@ -2836,15 +3048,23 @@ mp prove stickyBE8 by
     have h8 := stickyPut_bytes h_stickyPut_8.1
     rw [toList_eight] at h_of
     refine ⟨fun hok => ?_, fun hok hroom => ?_, by omega⟩
-    · obtain ⟨hb7, hw8⟩ := h8.1 hok
-      obtain ⟨hb6, hw7⟩ := h7.1 hb7
-      obtain ⟨hb5, hw6⟩ := h6.1 hb6
-      obtain ⟨hb4, hw5⟩ := h5.1 hb5
-      obtain ⟨hb3, hw4⟩ := h4.1 hb4
-      obtain ⟨hb2, hw3⟩ := h3.1 hb3
-      obtain ⟨hb1, hw2⟩ := h2.1 hb2
-      obtain ⟨hok0, hw1⟩ := h1.1 hb1
-      refine ⟨hok0, ?_⟩
+    · have hb8 := h8.1 hok
+      have hb7 := h7.1 hb8.1
+      have hb6 := h6.1 hb7.1
+      have hb5 := h5.1 hb6.1
+      have hb4 := h4.1 hb5.1
+      have hb3 := h3.1 hb4.1
+      have hb2 := h2.1 hb3.1
+      have hb1 := h1.1 hb2.1
+      refine ⟨hb1.1, ?_⟩
+      have := hb8.2
+      have := hb7.2
+      have := hb6.2
+      have := hb5.2
+      have := hb4.2
+      have := hb3.2
+      have := hb2.2
+      have := hb1.2
       rw [Parser.fmtBE, ← h_of]
       grind only [List.append_assoc, List.cons_append, List.nil_append]
     · obtain ⟨hok1, hp1⟩ := h1.2.1 hok (by omega)
@@ -2881,13 +3101,11 @@ mp prove stickyLE8 by
         mp_split_hyps
         try have := w.inside
         try have := w_data.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
         try
-          simp only [stickyLE8.Pre, LE8.of.Pre, LE8.of.Post, Writer.stickyPut.Pre,
-            Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi,
-            Slice.len, Slice.toList_ofVector, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-            Nat.sub_zero, and_self, ↓reduceIte, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq,
-            span_start_mk, span_len_mk, Vector.length_toList] at *
+          simp only [stickyLE8.Pre, LE8.of.Post, Writer.stickyPut.Post, Window.pos, Window.end,
+            Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
+            Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
+            sizeMax_eq, Vector.length_toList] at *
         subst_vars
         first
         |
@@ -2898,8 +3116,8 @@ mp prove stickyLE8 by
   case post =>
     try unfold stickyLE8.Post
     simp only [LE8.of.Post, Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo,
-      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-      Nat.sub_zero, and_self, ↓reduceIte] at *
+      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero,
+      and_self, ↓reduceIte] at *
     have h1 := stickyPut_bytes h_stickyPut.1
     have h2 := stickyPut_bytes h_stickyPut_2.1
     have h3 := stickyPut_bytes h_stickyPut_3.1
@@ -2910,15 +3128,23 @@ mp prove stickyLE8 by
     have h8 := stickyPut_bytes h_stickyPut_8.1
     rw [toList_eight] at h_of
     refine ⟨fun hok => ?_, fun hok hroom => ?_, by omega⟩
-    · obtain ⟨hb7, hw8⟩ := h8.1 hok
-      obtain ⟨hb6, hw7⟩ := h7.1 hb7
-      obtain ⟨hb5, hw6⟩ := h6.1 hb6
-      obtain ⟨hb4, hw5⟩ := h5.1 hb5
-      obtain ⟨hb3, hw4⟩ := h4.1 hb4
-      obtain ⟨hb2, hw3⟩ := h3.1 hb3
-      obtain ⟨hb1, hw2⟩ := h2.1 hb2
-      obtain ⟨hok0, hw1⟩ := h1.1 hb1
-      refine ⟨hok0, ?_⟩
+    · have hb8 := h8.1 hok
+      have hb7 := h7.1 hb8.1
+      have hb6 := h6.1 hb7.1
+      have hb5 := h5.1 hb6.1
+      have hb4 := h4.1 hb5.1
+      have hb3 := h3.1 hb4.1
+      have hb2 := h2.1 hb3.1
+      have hb1 := h1.1 hb2.1
+      refine ⟨hb1.1, ?_⟩
+      have := hb8.2
+      have := hb7.2
+      have := hb6.2
+      have := hb5.2
+      have := hb4.2
+      have := hb3.2
+      have := hb2.2
+      have := hb1.2
       rw [Parser.fmtLE, ← h_of]
       grind only [List.append_assoc, List.cons_append, List.nil_append]
     · obtain ⟨hok1, hp1⟩ := h1.2.1 hok (by omega)
@@ -2955,13 +3181,10 @@ mp prove stickyBytes by
         try have := w.inside
         try have := w_data.bounded
         try have := src.bounded
-        try simp only [decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at *
         try
-          simp only [stickyBytes.Pre, Writer.stickyPut.Pre, Window.pos, Window.end, Window.start_lo,
-            Window.start_hi, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
-            Vector.length_toList, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
-            range_usize_length, Scalar.toNat, id_eq, Scalar.bound, sizeMax_eq, span_start_mk,
-            span_len_mk] at *
+          simp only [stickyBytes.Pre, Slice.len, Slice.toList_ofVector, Vector.length_toList,
+            Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte, Scalar.toNat, id_eq,
+            sizeMax_eq] at *
         subst_vars
         first
         |
@@ -2976,15 +3199,16 @@ mp prove stickyBytes by
     obtain ⟨hhi, hok_inv, hroom_inv⟩ := hinv
     mp_split_hyps
     have := w.inside
-    simp only [Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi,
-      Slice.len, Slice.toList_ofVector, Slice.toList_toVector, Nat.zero_add, Nat.add_zero,
-      Nat.sub_zero, and_self, ↓reduceIte, range_usize_length, List.length_append,
+    simp only [Writer.stickyPut.Post, Window.pos, Window.end, Slice.len, Slice.toList_ofVector,
+      Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte, List.length_append,
       List.length_singleton] at *
     have hs := stickyPut_bytes h_stickyPut.1
     refine ⟨by omega, fun hok => ?_, fun hok hroom => ?_⟩
-    · obtain ⟨hb, hw⟩ := hs.1 hok
-      obtain ⟨hok0, hw0⟩ := hok_inv hb
-      refine ⟨hok0, ?_⟩
+    · have hb := hs.1 hok
+      have h0 := hok_inv hb.1
+      refine ⟨h0.1, ?_⟩
+      have := hb.2
+      have := h0.2
       have hlt : pref.length < src.toList.length := by omega
       rw [List.take_add_one, List.getElem?_eq_getElem hlt, Option.toList_some]
       have hbi : src.toVector[b]'(by omega) = src.toList[pref.length] := by
@@ -2995,7 +3219,7 @@ mp prove stickyBytes by
       exact ⟨hok'', by omega⟩
   case loop_exit.b =>
     try unfold stickyBytes.Post
-    simp only [Window.pos, Window.end, Slice.len, range_usize_length, Nat.sub_zero] at *
+    simp only [Window.pos, Window.end, Slice.len, range_usize_length] at *
     obtain ⟨hhi, hok_inv, hroom_inv⟩ := hinv
     refine ⟨fun hok => ?_, fun hok hroom => ?_, by omega⟩
     · obtain ⟨hok0, hw⟩ := hok_inv hok
@@ -3026,9 +3250,8 @@ mp prove stickyLengthPrefixed by
         fail_if_success show stickyLengthPrefixed.Post _ _ _ _ _ _ _ _
         mp_norm
         simp only [stickyLengthPrefixed.Pre, stickyBE4.Pre, stickyBE4.Post, Window.pos, Window.end,
-          Slice.len, UInt64.toNat_ofNat', Vector.toList_mk, Vector.length_toList,
-          Slice.toList_ofVector, Slice.toList_toVector, Nat.sub_zero, true_and, and_self,
-          ↓reduceIte, sizeMax_eq] at *
+          Slice.len, UInt64.toNat_ofNat', Vector.toList_mk, Nat.sub_zero,
+          and_self, ↓reduceIte] at *
         first
         | ( have := src.bounded
             simp only [sizeMax_eq] at this
@@ -3051,8 +3274,7 @@ mp prove stickyLengthPrefixed by
     mp_norm
     simp only [stickyLengthPrefixed.Post, stickyBE4.Post, stickyBytes.Post,
       Parser.fmtLengthPrefixed, UInt64.toNat_ofNat', Window.pos, Window.end, Slice.len,
-      Vector.toList_mk, Slice.toList_ofVector, Slice.toList_toVector, Nat.sub_zero, true_and,
-      and_self, ↓reduceIte] at *
+      Vector.toList_mk, Nat.sub_zero, and_self, ↓reduceIte] at *
     have hlt : src.toList.length < 18446744073709551616 := by
       have := src.bounded
       simp only [sizeMax_eq] at *
@@ -3090,9 +3312,8 @@ mp prove stickyReader by
         have := w_data.bounded
         have := r.inside
         have := r_data.bounded
-        simp only [stickyReader.Pre, stickyBytes.Pre, Window.pos, Window.end, Window.len, Slice.len,
-          Vector.toList_mk, Vector.length_toList, Slice.toList_ofVector, Slice.toList_toVector,
-          Nat.sub_zero, Nat.add_sub_cancel_left, true_and, and_self, ↓reduceIte, sizeMax_eq] at *
+        simp only [stickyReader.Pre, Window.len, Slice.len, Vector.toList_mk, Nat.sub_zero,
+          Nat.add_sub_cancel_left, and_self, ↓reduceIte, sizeMax_eq] at *
         simp_all only
         repeat'
           (first
@@ -3101,9 +3322,7 @@ mp prove stickyReader by
             | apply And.intro))
   case post.left =>
     mp_norm
-    simp only [stickyBytes.Post, Window.pos, Window.end, Window.len, Slice.len, Vector.toList_mk,
-      Slice.toList_ofVector, Slice.toList_toVector, Nat.sub_zero, Nat.add_sub_cancel_left, true_and,
-      and_self, ↓reduceIte] at *
+    simp only [stickyBytes.Post, Window.pos, Window.end, Slice.len] at *
     obtain ⟨hbOk, _, _⟩ := h_stickyBytes
     have hsub : _ = Window.rest r_data r := slice_sub_eq_rest_simp r_data _ r ‹_›
     rw [hsub] at hbOk
@@ -3116,9 +3335,7 @@ mp prove stickyReader by
       (congrArg (written _) ‹_ = _›)
   case post.right.left =>
     mp_norm
-    simp only [stickyBytes.Post, Window.pos, Window.end, Window.len, Slice.len, Vector.toList_mk,
-      Slice.toList_ofVector, Slice.toList_toVector, Nat.sub_zero, Nat.add_sub_cancel_left, true_and,
-      and_self, ↓reduceIte] at *
+    simp only [stickyBytes.Post, Window.pos, Window.end, Window.len, Slice.len] at *
     obtain ⟨_, hbRoom, _⟩ := h_stickyBytes
     have hlen : (Window.rest r_data r).length = r.hi - r.lo := Window.rest_length_of_slice r_data r
     have hsub : _ = Window.rest r_data r := slice_sub_eq_rest_simp r_data _ r ‹_›
@@ -3127,15 +3344,15 @@ mp prove stickyReader by
     obtain ⟨hok', hp'⟩ :=
       hbRoom hok
         (by
-          rw [hlen]; omega)
+          rw [hlen]
+          omega)
     exact
       ⟨hok', by
-        rw [hlen] at hp'; omega⟩
+        rw [hlen] at hp'
+        omega⟩
   case post.right.right.left =>
     mp_norm
-    simp only [stickyBytes.Post, Window.pos, Window.end, Window.len, Slice.len, Vector.toList_mk,
-      Slice.toList_ofVector, Slice.toList_toVector, Nat.sub_zero, Nat.add_sub_cancel_left, true_and,
-      and_self, ↓reduceIte] at *
+    simp only [stickyBytes.Post, Window.pos, Window.end, Slice.len] at *
     obtain ⟨_, _, hbEnd⟩ := h_stickyBytes
     omega
   case post.right.right.right =>
