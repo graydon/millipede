@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Lib.Bytes
+public import Millipede.Lib.Parser
 public import Millipede.Meta.Trace
 
 /-!
@@ -171,12 +171,17 @@ def protocol : Trace.Monitor Phase where
 
 /-- Moving a peer to the state it has leaves the state as it was. -/
 @[simp] theorem Phase.setPeer_self (g : Phase) (i : Nat) : g.setPeer i (g.peers i) = g := by
-  cases g; simp only [Phase.setPeer, Phase.mk.injEq, and_true]; funext j; split <;> simp_all
+  cases g
+  simp only [Phase.setPeer, Phase.mk.injEq, and_true]
+  funext j
+  split <;> simp_all
 
 /-- Moving a peer twice is moving it to the second state. -/
 @[simp] theorem Phase.setPeer_setPeer (g : Phase) (i : Nat) (p q : PeerPhase) :
     (g.setPeer i p).setPeer i q = g.setPeer i q := by
-  simp only [Phase.setPeer, Phase.mk.injEq, and_true]; funext j; split <;> simp_all
+  simp only [Phase.setPeer, Phase.mk.injEq, and_true]
+  funext j
+  split <;> simp_all
 
 @[simp] theorem Phase.setPeer_peers (g : Phase) (i : Nat) (p : PeerPhase) :
     (g.setPeer i p).peers i = p := by
@@ -187,47 +192,53 @@ def protocol : Trace.Monitor Phase where
 
 /-- A step of the peer in slot `i` alone is a step of `protocol` that moves that peer. -/
 theorem step_lift {i : Nat} {g : Phase} {p : PeerPhase} {e : Event}
-    (h : (peerMon i g.ctx).step (g.peers i) e = some p) : protocol.step g e = some (g.setPeer i p) := by
+    (h : (peerMon i g.ctx).step (g.peers i) e = some p) :
+    protocol.step g e = some (g.setPeer i p) := by
   simp only [peerMon_step] at h
   simp only [protocol]
   by_cases hs : e.call.name = sendName
   · simp only [hs, ↓reduceIte] at h ⊢
     split at h
-    · subst_vars; rw [h]; rfl
+    · subst_vars
+      rw [h]
+      rfl
     · cases h
   · by_cases hr : e.call.name = recvName
     · simp [hr] at h
     · simp only [hs, hr, ↓reduceIte] at h ⊢
       split at h
       · split at h
-        · rename_i hl _; subst_vars; rw [ite_eq_left_of_eq_true _ _ (eq_true hl), h]; rfl
+        · rename_i hl _
+          subst_vars
+          rw [ite_eq_left_of_eq_true _ _ (eq_true hl), h]
+          rfl
         · cases h
-      · rename_i hl; rw [ite_eq_right_of_eq_false _ _ (eq_false hl)]; cases h; simp
+      · rename_i hl
+        rw [ite_eq_right_of_eq_false _ _ (eq_false hl)]
+        cases h
+        simp
 
 /-- A run of the peer in slot `i` alone is a run of `protocol` that moves only that peer. -/
 theorem run_lift {i : Nat} {t : List Event} :
     ∀ {g : Phase} {p : PeerPhase}, (peerMon i g.ctx).run (g.peers i) t = some p →
       protocol.run g t = some (g.setPeer i p) := by
   induction t with
-  | nil => intro g p h; cases h; simp
+  | nil =>
+    intro g p h
+    cases h
+    simp
   | cons e t ih =>
     intro g p h
     rw [Trace.Monitor.run_cons] at h ⊢
     cases hs : (peerMon i g.ctx).step (g.peers i) e with
-    | none => rw [hs] at h; cases h
+    | none =>
+      rw [hs] at h
+      cases h
     | some q =>
       rw [hs, Option.bind_some] at h
       rw [step_lift hs, Option.bind_some]
       have := @ih (g.setPeer i q) p (by simpa using h)
       simpa using this
-
-/-- The `w` bytes of a number are `w` bytes. -/
-theorem length_encodeBE (w v : Nat) : (encodeBE w v).length = w := by
-  induction w generalizing v <;> simp_all [encodeBE]
-
-/-- The `w` little-endian bytes of a number are `w` bytes. -/
-theorem length_encodeLE (w v : Nat) : (encodeLE w v).length = w := by
-  simp [encodeLE, length_encodeBE]
 
 /-- The header of the transport message `c` to the receiver `receiver`. -/
 def header (receiver c : Nat) : List UInt8 := [4, 0, 0, 0] ++ encodeLE 4 receiver ++ encodeLE 8 c
@@ -238,8 +249,9 @@ def header (receiver c : Nat) : List UInt8 := [4, 0, 0, 0] ++ encodeLE 4 receive
 /-- The counter of a transport message is its counter modulo `2^64`. -/
 @[grind =] theorem decodeLE_header (receiver c : Nat) :
     decodeLE ((header receiver c).drop 8) = c % 2 ^ 64 := by
+  have hlen : (encodeLE 4 receiver).length = 4 := Parser.length_fmtLE 4 receiver
   simp only [header, List.cons_append, List.drop_succ_cons, List.nil_append,
-    List.drop_left' (length_encodeLE 4 receiver), decodeLE_encodeLE]
+    List.drop_left' hlen, decodeLE_encodeLE]
 
 /-- The counter of a transport message whose counter is a word is that word. -/
 theorem decodeLE_header_u64 (receiver : Nat) (c : UInt64) :
@@ -251,7 +263,9 @@ theorem decodeLE_header_u64 (receiver : Nat) (c : UInt64) :
     (v.toList.take k).headD 0 = v[0] := by
   rcases v with ⟨⟨l⟩, h⟩
   cases l with
-  | nil => simp at h; omega
+  | nil =>
+    simp at h
+    omega
   | cons a l => cases k with
     | zero => omega
     | succ k => rfl
@@ -261,7 +275,9 @@ theorem decodeLE_header_u64 (receiver : Nat) (c : UInt64) :
     v.toList.headD 0 = v[0] := by
   rcases v with ⟨⟨l⟩, h⟩
   cases l with
-  | nil => simp at h; omega
+  | nil =>
+    simp at h
+    omega
   | cons a l => rfl
 
 /-- The first byte of a buffer is the head of its bytes. -/
@@ -269,20 +285,29 @@ theorem getElem_zero_eq {n : Nat} (v : Vector UInt8 n) (hn : 0 < n) :
     v[0] = v.toList.headD 0 := by
   rcases v with ⟨⟨l⟩, h⟩
   cases l with
-  | nil => simp at h; omega
+  | nil =>
+    simp at h
+    omega
   | cons a l => rfl
 
 /-- The first `k` bytes of a message sent from the first `n` bytes of a buffer, with `k ≤ n`, are
 the buffer's first `k`. -/
-theorem take_take_append {α : Type} {k n : Nat} {l a : List α} (h : k ≤ n) (hl : k ≤ l.length) :
+theorem take_take_append {α : Type} {k n : Nat} {l a : List α}
+    (h : k ≤ n) (hl : k ≤ l.length) :
     List.take k (List.take n l ++ a) = List.take k l := by
-  rw [List.take_append_of_le_length (by simp; omega), List.take_take, Nat.min_eq_left h]
+  have hlen : k ≤ (List.take n l).length := by
+    simp
+    omega
+  rw [List.take_append_of_le_length hlen, List.take_take, Nat.min_eq_left h]
 
 /-- The byte at `k` of the first `n` bytes of a buffer, followed by anything, with `k < n`, is the
 buffer's byte at `k`. -/
 theorem getD_take_append {k n m : Nat} {v : Vector UInt8 m} {a : List UInt8} (h : k < n)
     (hm : k < m) : (List.take n v.toList ++ a).getD k 0 = v[k] := by
-  rw [List.getD_eq_getElem?_getD, List.getElem?_append_left (by simp; omega)]
+  have hlt : k < (List.take n v.toList).length := by
+    simp
+    omega
+  rw [List.getD_eq_getElem?_getD, List.getElem?_append_left hlt]
   simp [h, hm]
 
 /-- An event that neither sends nor receives a datagram nor starts a session, which the monitor
@@ -318,7 +343,10 @@ theorem protocol_run_quiet {g : Phase} {t : List Event} (quiet : Trace.Always Qu
 /-- The first sixteen elements of an array of at least sixteen, one by one. -/
 theorem take_sixteen {α : Type} {n : Nat} (v : Vector α n) (h : 16 ≤ n) :
     v.toList.take 16 = List.ofFn fun i : Fin 16 => v[i.val] := by
-  apply List.ext_getElem (by simp; omega)
+  have hlen : (v.toList.take 16).length = (List.ofFn fun i : Fin 16 => v[i.val]).length := by
+    simp
+    omega
+  apply List.ext_getElem hlen
   intro i _ _
   simp only [List.getElem_take, Vector.getElem_toList, List.getElem_ofFn]
 

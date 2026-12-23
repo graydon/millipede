@@ -37,7 +37,10 @@ the unsigned `UInt32`. Core holds each as a number in a word, signed integers as
 bit patterns, and lowering gives signed types signed division, remainder, right shift and
 comparison, which every target selects and every proof of the compiler covers. The system calls of
 `Lib/Sys.lean` have forms that answer an `Int64`, so an error reads as a negative number, and
-`Lib/Io.lean`, `Lib/Args.lean` and some examples use them. A byte string may be written as a
+`Lib/Io.lean`, `Lib/Args.lean` and some examples use them. `Lib/Parser.lean` provides pure byte
+parsers and formats over `List UInt8`, and `Lib/Codec.lean` implements executable `Reader`,
+`{ℓ : Secrecy}`-polymorphic `Writer`, constant-time equality, and `StickyWriter` combinators
+proved against those specifications and tested by `Millipede/Tests/LibCodec.lean`. A byte string may be written as a
 literal, `"text"`, `#b"…"` or `#x"…"`, which the elaborator expands to the array literal of its
 bytes before anything else sees it, so no proof depends on literals.
 
@@ -101,10 +104,10 @@ and `kvClient` run against each other over pipes.
 ## Size and build time
 
 `scripts/loc.sh` counts lines of Lean code without blanks or comments. The compiler, which has a
-budget of 100,000 lines with its proofs, holds 91,098, of which `Compile` has 27,584, `Backend`
-16,098, `Target` 11,797, `Meta` 11,411, `Object` 9,110, `Link` 7,135, `Core` 5,130 and
-`Translate` 2,706. The standard library (`Millipede/Lib/`, 4,612 lines), the examples (26,983 lines)
-and the tests (11,419 lines) are counted apart.
+budget of 100,000 lines with its proofs, holds 95,507, of which `Compile` has 26,027, `Target`
+18,561, `Backend` 15,257, `Meta` 13,371, `Object` 8,181, `Link` 6,554, `Core` 4,720 and
+`Translate` 2,706. The standard library (`Millipede/Lib/`, 25,182 lines), the examples (48,556 lines)
+and the tests (15,292 lines) are counted apart.
 
 A clean build of the library and the examples takes about ten minutes on the development
 machine's 72 cores while other builds share them, and the tests take about one minute more, so a
@@ -152,8 +155,8 @@ a program, a function that releases a secret is trusted, and constant time has n
 of a secret local array has a secret length over Core, since the check there sees no types.
 A `keeps` proof carries the relation and the callees' postconditions across a join, and around a
 loop only the relation and the loop's `invariant` clause, so a precondition inside a loop without a
-clause must follow from the relation. An atomic function takes no
-reader, and a writer cannot be made over a structure field.
+clause must follow from the relation. The reader and sticky-writer combinators of `Lib/Codec.lean`
+are not checked under `mp.constantTime true`, so constant-time callers cannot call them directly.
 
 Of the examples, the LZ4 frame and its CRC-32 are tested rather than proved, gzip reading is
 proved safe while its specification proof is open, the loops over blocks of BLAKE2s, HKDF and

@@ -795,12 +795,14 @@ not yet consumed, and these forms read and narrow it:
 
 - `r.len` is the number of elements in the window;
 - `r[i]` is the element `i` of the window, with the obligation `i < r.len`, and `r.peek` is `r[0]`;
-- `r.restSlice` is the slice of the window;
+- `r.restSlice` is the immutable slice of the unread window;
 - `r.advance n` consumes `n` elements from the front, and `r.dropBack n` drops `n` from the back,
   each with the obligation `n ≤ r.len`;
-- `let x := r.takeSlice n` binds the slice of the first `n` elements and consumes them;
-- `let mut sub := r.takeReader n` binds a reader over the first `n` elements and advances `r` past
-  them, with the obligation `n ≤ r.len`;
+- `let x := r.takeSlice n` binds the immutable slice of the first `n` elements and consumes them,
+  with the obligation `n ≤ r.len`;
+- `let mut sub := r.takeReader n` binds a mutable child reader over the first `n` elements and
+  advances `r` past them, with the obligation `n ≤ r.len`, so `r.bytes = sub.bytes ++ r'.bytes`
+  and `sub.bytes.length = n` for nested frames;
 - in a contract or a loop invariant, `r.bytes` is the list of unread elements in `r`'s window, and
   `r'.bytes` is that list after the call.
 
@@ -822,26 +824,26 @@ mp def twoDigits (buf : &(Arr UInt8 16)) ensures result ≤ 110 : UInt64 := do
   hi * 10 + lo
 ```
 
-A reader `r` is the slice `r_data` it reads and its window, the two sizes `r.lo ≤ r.hi`, which a
-contract names together with those of the final window `r'`. The window carries the bounds `0 ≤ r.lo
-≤ r.hi ≤ r_data.len` as facts for proofs, so a loop that narrows a reader needs no invariant for
-them, and a function that takes a reader gives back a window inside the one it was given. A reader
-is never assigned whole.
+A reader `r` expands in the normal form to the slice `r_data` it reads and its window, the two
+sizes `r.lo ≤ r.hi`, while contracts and loop invariants refer to `r.bytes` and `r'.bytes` without
+naming `r_data`. The window carries the bounds `0 ≤ r.lo ≤ r.hi ≤ r_data.len` as facts for proofs,
+so a loop that narrows a reader needs no invariant for them, and a function that takes a reader
+gives back a window inside the one it was given. A reader is never assigned whole.
 
 ### Writers
 
 A writer is a reader over an exclusive slice that writes elements in order from the front. The
 statement `let mut w := out.writer` makes a writer over all of `out`, which is an exclusive slice
-parameter, a mutable array variable or the array of an `&mut` parameter, and a function takes one
-as `(w : &mut Writer T)`, which a caller passes as `&mut w`. The following forms use it:
+parameter, a mutable array variable or the array field of an `&mut` parameter, and a function takes
+one as `(w : &mut Writer T)`, which a caller passes as `&mut w`. The following forms use it:
 
 - `w.put x` writes `x` at the position and advances the position, with the obligation that the
   window has room;
 - `w.pos` is the position, the same as `w.lo`, `w.end` the end of the window, the same as `w.hi`,
   and `w.len` the room left;
 - in a contract or a loop invariant, `w.bytes` is the list of elements written before the position
-  (preserving element type, e.g. `List UInt8`), `w.written` is that list coerced to natural numbers
-  for bytes and words, and `w'.bytes` / `w'.written` are those lists after the call.
+  at the element's own type, `w.written` is that list coerced to natural numbers for bytes and
+  words, and `w'.bytes` and `w'.written` are those lists after the call.
 
 Each function of `Examples/Features/WireA.lean` writes one field of a response, and its contract
 appends an encoding to what was written before, so a function that writes several fields states what
@@ -868,13 +870,52 @@ a few dozen writes in one function, so a longer run is split into helper functio
 
 A sticky writer, made by `let mut w := out.stickyWriter` and taken as
 `(w : &mut StickyWriter UInt8)`, carries
-a flag `w.ok` that starts true and that only its own code writes. Its `put` writes a byte when the
-window has room and clears the flag otherwise, so it carries no obligation, and its contract
-`w'.ok → w.ok ∧ w'.written = w.written ++ [b]` composes by concatenation. `w.finish` gives
+a flag `w.ok` that starts true and that only `w.put` clears when the window has no room. Its `put`
+writes a byte when room remains and clears the flag otherwise, so it carries no obligation, and its
+contract composes by concatenation over `w.bytes` or `w.written`. `w.finish` gives
 `ok w.pos` when the flag holds and `err ()` otherwise. A sticky writer may be lent to a writer
 parameter, so a function can test the room once and write a field of known size with obligations.
 Its `put` calls the inline function `Millipede.Lib.Writer.stickyPut`, which takes bytes, so a module
 that uses a sticky writer imports `Millipede.Lib.Writer`.
+
+### Pure parsers and codec combinators
+
+`Millipede.Lib.Parser` defines pure byte parsers and formats over `List UInt8` for use in contracts
+and specifications. `Parser α` is `List UInt8 → Option (α × List UInt8)`, `Format α` is
+`α → List UInt8`, and `CharClass` is `UInt8 → Bool`. Every combinator recurses structurally on lists
+or explicit fuel, so kernel reduction and `decide` evaluate it directly:
+
+- combinators `pureP`, `failP`, `bindP`, `mapP`, `seqRightP`, `guardP`, `eofP`, `orElseP`, and
+  `optionalP`;
+- primitives `u8`, `take`, `rest`, `be2`, `be4`, `be8`, `le2`, `le4`, `le8`, `u32BE`, `u64BE`,
+  `tag`, `fmtU8`, `fmtBE`, `fmtLE`, and `fmtTag`, built over `decodeBE`, `decodeLE`, `encodeBE`,
+  and `encodeLE` from `Millipede.Lib.Bytes`;
+- framing and scanning combinators `within`, `framed`, `lengthPrefixed`, `fmtLengthPrefixed`,
+  `takeWhile`, `splitByte`, `takeLine`, `allSat`, `sepByTail`, and `sepBy`.
+
+The module proves format lengths, round trips, ranges, and success or failure characterisations,
+including `be2_encode` through `le8_encode`, `u32BE_encode`, `u64BE_encode`, `tag_append`,
+`take_append`, `within_some`, `framed_append`, `lengthPrefixed_fmt`, `takeWhile_append`,
+`splitByte_append`, `takeLine_crlf`, `takeLine_lf`, and `allSat_iff`.
+
+`Millipede.Lib.Codec` implements executable combinators over `Reader UInt8`,
+`Writer (Labeled ℓ UInt8)`, and `StickyWriter UInt8` whose contracts state refinement against
+`Millipede.Lib.Parser` over `r.bytes` and `w.bytes`:
+
+- atomic readers `readU8`, `readBE2`, `readLE2`, `readBE4`, `readLE4`, `readBE8`, `readLE8`,
+  `expectTag`, `stripLineEnd`, `readLengthPrefixed`, and `copyToSlice`, which leave the reader and
+  output slice unchanged on `err ()`;
+- scanners `findByte`, `allInRange`, and `readerEq`, which leave the reader unchanged;
+- writers `writeU8`, `writeBE2`, `writeLE2`, `writeBE4`, `writeLE4`, `writeBE8`, `writeLE8`,
+  `writeBytes`, and `writeLengthPrefixed`, polymorphic over `{ℓ : Secrecy}`, together with
+  constant-time equality `ctEqMask` and `ctEq`, all checked under `mp.constantTime true`;
+- sticky writers `stickyBE2`, `stickyLE2`, `stickyBE4`, `stickyLE4`, `stickyBE8`, `stickyLE8`,
+  `stickyBytes`, `stickyLengthPrefixed`, and `stickyReader`.
+
+The reader and sticky-writer combinators of `Millipede.Lib.Codec` are not checked under
+`mp.constantTime true`, so constant-time callers cannot call them directly. The module also exports
+slice, window, and `takeReader` bridge lemmas for refinement proofs, and
+`Millipede/Tests/LibCodec.lean` tests both modules.
 
 ## Types that carry facts
 
@@ -1390,7 +1431,7 @@ A check refuses a body in which a write of an exclusive parameter may be followe
 callee's `ok` path, so a `match` that returns the callee's `err` unchanged is accepted. When the
 automation fails, `mp prove f` proves the whole postcondition, the clause included.
 
-An atomic function returns a `Result`, has an exclusive parameter and takes no reader. An exclusive
+An atomic function returns a `Result` and has an exclusive parameter. An exclusive
 slice parameter `s` is kept in the sense `s' = s.toVector`. A cut `&mut a[lo...<hi]`, a field
 `&mut r.f` or a nested field of an exclusive parameter lent to an atomic callee leaves the whole
 parameter unchanged when the callee fails, as in `openRecord` of `Examples/Crypto/Record.lean`,
