@@ -6,9 +6,10 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `fc1376de` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100,000`),
-`stdlib` is `23,005` LOC, `examples` is `38,386` LOC, and `tests` is `14,394` LOC.
-`scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`552` functions).
+At `b9294aa2` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100,000`),
+`stdlib` is `26,601` LOC, `examples` is `46,444` LOC, and `tests` is `15,289` LOC.
+`scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`561` functions).
+`P2.2` (`Gzip` speedup + RFC 1952 `gunzip` proof, `dc1b803e`) is landed on `main`.
 
 - **Phase 1 (complete):** 5-target backend parity (`x86_64-linux`, `aarch64-linux`,
   `riscv64-linux`, `arm64-macos`, `x86_64-windows`) has landed `W2.1` (`a64_macos_headline` +
@@ -35,19 +36,16 @@ At `fc1376de` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100
 - **Active plan (`doc/plans/codec.md`):**
   - **Stage 1 (landed at `fc1376de`):** `Cursor` → `Reader`, `Sticky` → `StickyWriter`,
     `restSlice`/`takeSlice`/`takeReader`, `r.bytes`/`w.bytes` views, and `mp_norm` list lemmas.
-    Modularity audit iteration 6 passed on `main` (`532` modules, `0` findings).
-  - **Paused cleanly for quota reset (zero stray subagents/cron; warm `.lake` on `main`):**
-    - `wip/stage2-parser-codec` (`52f3e48a`): WIP `Millipede/Lib/Parser.lean` + `Millipede/Lib/Codec.lean`.
-      Resume Stage 2 by finishing `Lib/Codec.lean`, exporting both in `Lib.lean`, adding
-      `Tests/LibCodec.lean`, updating `generated.txt`, and running `gate.sh`.
-    - `wip/p2-2-gzip` (`9508fc05`): WIP `Gzip` elaboration speedup + `GzipDecodeProof.lean`
-      (branched pre-Stage 1). Resume by rebasing onto `main` (adapting `Cursor` → `Reader`,
-      `Sticky` → `StickyWriter`, `BitCursor` → `BitReader`), finishing proofs, and running `gate.sh`.
-    - `archive/p3-10-keys-v1` (`3563907e`): reference specs/tests for rebuilding clean
-      `Examples/Ssh/{Base64,Channel,Keys}.lean` in Stage 3 of `doc/plans/codec.md`.
-  - **Stages 3–4 (queued):** `Examples/Ssh/` migration + clean `Base64`/`Channel`/`Keys` (retiring
-    `archive/p3-10-keys-v1`), and repo-wide retirement of `Lib/Wire.lean` and `Lib/Scan.lean`.
-  - **Resume reminder:** Re-enable the 6-hourly modularity audit cron (`0 */6 * * *`) when resuming.
+  - **Stage 2 (landed at `b9294aa2`):** `Millipede/Lib/Parser.lean`, unified `{ℓ : Secrecy}`
+    `Millipede/Lib/Codec.lean`, and `Millipede/Tests/LibCodec.lean`.
+  - **Stage 3 (active):**
+    - `3A`: migrate `Examples/Ssh/Transport.lean` onto `Lib.Parser` + `Lib.Codec`.
+    - `3B`: migrate `Examples/Ssh/Sftp.lean` onto `Lib.Parser` + `Lib.Codec`.
+    - `3C`: migrate `Examples/Ssh/KexAuth.lean` onto `Lib.Parser` + `Lib.Codec`.
+    - `3D`: build clean `Examples/Ssh/{Base64,Channel,Keys}.lean` + `Tests/SshKeys.lean` on
+      `Lib.Parser` + `Lib.Codec` (using `archive/p3-10-keys-v1` `3563907e` as RFC/vector ref).
+  - **Stage 4 (queued):** retire `Lib/Wire.lean` & `Lib/Scan.lean` after Stage 3 lands, migrate
+    remaining callers (`Kv`, `Net`, `Lz4`, `Servers`, `Wg`), and update `doc/REFERENCE.md` & `doc/status.md`.
 - **Deferred owner decision:**
   - Decide whether `lean-fmt` layout (at `~/.local/bin/lean-fmt`, `line-width = 100`) supersedes the
     100k compiler line count before merging the 6 compiler formatting branches.
