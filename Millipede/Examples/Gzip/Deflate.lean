@@ -30,11 +30,6 @@ open Millipede Millipede.Lib
 
 /-! ## The fixed codes -/
 
-/-- The fixed code of the literal or length symbol `i`, RFC 1951 section 3.2.6. -/
-@[expose] public def fixedCode (i : Nat) : Nat :=
-  if i < 144 then 48 + i else if i < 256 then 400 + (i - 144) else if i < 280 then i - 256
-  else 192 + (i - 280)
-
 /-- Each literal and length symbol's fixed code as the bit writer sends it, with its length
 above bit 16. -/
 mp table fixedLitCodes : Arr UInt64 288 :=
@@ -43,16 +38,14 @@ mp table fixedLitCodes : Arr UInt64 288 :=
 /-- Each distance code's fixed code of five bits as the bit writer sends it. -/
 mp table fixedDistCodes : Arr UInt64 30 := Arr.ofFn fun i => (reverseBits i 5).toUInt64
 
-/-- The index of the last entry of `bases` that is at most `x`. -/
-@[expose] public def slotOf (bases : List Nat) (x : Nat) : Nat := (bases.filter (· ≤ x)).length - 1
-
 /-- The length code, less 257, of each length from 0 to 258. -/
-mp table lengthSlots : Arr UInt8 259 := Arr.ofFn fun i => (slotOf lengthBase i).toUInt8
+mp table lengthSlots : Arr UInt8 259 :=
+  Arr.ofFn fun i => (lenSlotFast i).toUInt8
 
 /-- The distance code of each distance `d`, at `d - 1` when it is at most 256 and at
 `256 + (d - 1) / 128` otherwise, since the codes above 256 change only at multiples of 128. -/
 mp table distSlots : Arr UInt8 512 :=
-  Arr.ofFn fun i => (slotOf distBase (if i < 256 then i + 1 else (i - 256) * 128 + 1)).toUInt8
+  Arr.ofFn fun i => (distSlotFast (distIdx i)).toUInt8
 
 /-- The tables the compressor reads. This is data. -/
 public structure Tables where
@@ -89,11 +82,11 @@ public structure TablesOk (t : Tables) : Prop where
 
 set_option mp.autoProve false in
 public mp def tables (t : &mut Tables) ensures TablesOk t' : Unit := do
+  t.lens := lengthCodes.make ()
+  t.lenSlot := lengthSlots.make ()
   t.lit := fixedLitCodes.make ()
   t.dist := fixedDistCodes.make ()
-  t.lenSlot := lengthSlots.make ()
   t.distSlot := distSlots.make ()
-  t.lens := lengthCodes.make ()
   t.dists := distCodes.make ()
 
 mp prove tables by
@@ -103,22 +96,22 @@ mp prove tables by
     simp only [tables.Post, fixedLitCodes.make.Post, fixedDistCodes.make.Post,
       lengthSlots.make.Post, distSlots.make.Post, lengthCodes.make.Post,
       distCodes.make.Post] at *
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp_all
+    exact ⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩
 
 public theorem lengthSlots_entry {len : Nat} (h1 : 3 ≤ len) (h2 : len ≤ 258) :
     lengthSlots[len].toNat % 29 = Spec.slotOf Spec.lengthBase len := by
   have := (Spec.slotOk_length h1 h2).lt
   rw [lengthSlots.get len (by omega)]
-  show (Spec.slotOf Spec.lengthBase len).toUInt8.toNat % 29 = _
-  simp only [Nat.toUInt8, UInt8.toNat_ofNat']
+  show (lenSlotFast len).toUInt8.toNat % 29 = _
+  simp only [lenSlotFast_eq h1 h2, Nat.toUInt8, UInt8.toNat_ofNat']
   omega
 
 public theorem distSlots_low {d : Nat} (h : d < 256) :
     distSlots[d].toNat % 30 = Spec.slotOf Spec.distBase (d + 1) := by
   have := (Spec.slotOk_dist (d := d + 1) (by omega) (by omega)).lt
   rw [distSlots.get d (by omega)]
-  show (Spec.slotOf Spec.distBase (if d < 256 then d + 1 else (d - 256) * 128 + 1)).toUInt8.toNat %
-    30 = _
+  show (distSlotFast (distIdx d)).toUInt8.toNat % 30 = _
+  rw [distSlotFast_idx (by omega : d < 512), distIdx]
   simp only [h, ↓reduceIte, Nat.toUInt8, UInt8.toNat_ofNat']
   omega
 
@@ -126,9 +119,9 @@ public theorem distSlots_high {d : Nat} (h1 : 256 ≤ d) (h2 : d < 32768) :
     distSlots[256 + d / 128].toNat % 30 = Spec.slotOf Spec.distBase (d + 1) := by
   have := (Spec.slotOk_dist (d := d + 1) (by omega) (by omega)).lt
   rw [distSlots.get (256 + d / 128) (by omega)]
-  show (Spec.slotOf Spec.distBase (if 256 + d / 128 < 256 then 256 + d / 128 + 1
-    else (256 + d / 128 - 256) * 128 + 1)).toUInt8.toNat % 30 = _
-  simp only [show ¬256 + d / 128 < 256 by omega, ↓reduceIte, Nat.add_sub_cancel_left,
+  show (distSlotFast (distIdx (256 + d / 128))).toUInt8.toNat % 30 = _
+  rw [distSlotFast_idx (by omega : 256 + d / 128 < 512), distIdx]
+  simp only [show ¬ 256 + d / 128 < 256 by omega, ↓reduceIte, Nat.add_sub_cancel_left,
     slotOf_distBase_high h1, Nat.toUInt8, UInt8.toNat_ofNat']
   omega
 
@@ -161,17 +154,15 @@ public theorem numBits_fixedDistCodes {j : Nat} (h : j < 30) :
 /-- The fixed code of each literal and length symbol, as `fixedLitCodes` holds it: the code
 reversed in its low bits and its length above bit 16. -/
 public theorem fixedLitCodes_entry {sym : Nat} (h : sym < 288) :
-    (fixedLitCodes[sym] % 65536).toNat = reverseBits (Spec.fixedLitCode sym) (Spec.fixedLitLength sym) ∧
+    (fixedLitCodes[sym] % 65536).toNat =
+        reverseBits (Spec.fixedLitCode sym) (Spec.fixedLitLength sym) ∧
       (fixedLitCodes[sym] / 65536 % 32).toNat = Spec.fixedLitLength sym := by
   have hlen : fixedLength sym = Spec.fixedLitLength sym := by
     unfold fixedLength Spec.fixedLitLength
     repeat' split
     all_goals omega
   have hcode : fixedCode sym = Spec.fixedLitCode sym := rfl
-  have hl : Spec.fixedLitLength sym ≤ 9 := by
-    unfold Spec.fixedLitLength
-    repeat' split
-    all_goals omega
+  have hl := fixedLitLen_le9 sym
   have hr := reverseBits_lt (Spec.fixedLitCode sym) (Spec.fixedLitLength sym)
   have hr' : 2 ^ Spec.fixedLitLength sym ≤ 2 ^ 9 := Nat.pow_le_pow_right (by decide) hl
   rw [fixedLitCodes.get sym h]
@@ -185,162 +176,209 @@ public theorem numBits_fixedLitCodes {sym : Nat} (h : sym < 288) :
   rw [(fixedLitCodes_entry h).1, (fixedLitCodes_entry h).2, numBits_reverseBits, Spec.symbolBits,
     Spec.codeOf_fixedLit h, Spec.getD_fixedLit h]
 
+private theorem putCopy_aux {t : Tables} {len dist j : Nat} {lc le dc dv : UInt64}
+    (h1 : 3 ≤ len) (h2 : len ≤ 258) (hd1 : 1 ≤ dist) (hd2 : dist ≤ 32768) (hj_lt : j < 30)
+    (hlc_eq : lc = t.lens[t.lenSlot[len].toNat % 29]'(Nat.mod_lt _ (by decide)))
+    (hle_eq : le = t.lit[257 + t.lenSlot[len].toNat % 29]'(by
+      have := Nat.mod_lt t.lenSlot[len].toNat (by decide : 0 < 29)
+      omega))
+    (hdc_eq : dc = t.dists[j]'hj_lt) (hdv_eq : dv = t.dist[j]'hj_lt)
+    (hj_eq : TablesOk t → j = Spec.slotOf Spec.distBase dist) (ht : TablesOk t) :
+    Spec.numBits
+      (((le % (65536 : UInt64)) + ((UInt64.ofNat len - lc % 65536) <<< (le / 65536 % 32))) +
+        ((dv + ((UInt64.ofNat dist - dc % 65536) <<< 5)) <<<
+          ((le / 65536 % 32) + (lc / 65536 % 32)))).toNat
+      (((le / 65536 % 32 + lc / 65536 % 32 + 5 + dc / 65536 % 32)).toNat % 33) =
+      Spec.tokenBits Spec.fixedLit Spec.fixedDist (.copy len dist) := by
+  have hsl := Spec.slotOk_length h1 h2
+  have hsd := Spec.slotOk_dist hd1 hd2
+  have hi_eq : (t.lenSlot[len]'(by omega)).toNat % 29 = Spec.slotOf Spec.lengthBase len :=
+    ht.lenSlot ▸ lengthSlots_entry h1 h2
+  have hj_s := hj_eq ht
+  have hlc : (lc % 65536).toNat =
+        Spec.lengthBase.getD (Spec.slotOf Spec.lengthBase len) 0 ∧
+      (lc / 65536 % 32).toNat =
+        Spec.lengthExtra.getD (Spec.slotOf Spec.lengthBase len) 0 := by
+    rw [hlc_eq, ht.lens]
+    simp only [hi_eq]
+    exact lengthCodes_entry hsl.lt
+  have hle : (le % 65536).toNat =
+        reverseBits (Spec.fixedLitCode (257 + Spec.slotOf Spec.lengthBase len))
+          (Spec.fixedLitLength (257 + Spec.slotOf Spec.lengthBase len)) ∧
+      (le / 65536 % 32).toNat =
+        Spec.fixedLitLength (257 + Spec.slotOf Spec.lengthBase len) := by
+    rw [hle_eq, ht.lit]
+    simp only [hi_eq]
+    exact fixedLitCodes_entry (by omega)
+  have hdc : (dc % 65536).toNat =
+        Spec.distBase.getD (Spec.slotOf Spec.distBase dist) 0 ∧
+      (dc / 65536 % 32).toNat =
+        Spec.distExtra.getD (Spec.slotOf Spec.distBase dist) 0 := by
+    rw [hdc_eq, ht.dists]
+    simp only [hj_s]
+    exact distCodes_entry hsd.lt
+  have hdv : dv = fixedDistCodes[Spec.slotOf Spec.distBase dist]'hsd.lt := by
+    rw [hdv_eq, ht.dist]
+    simp only [hj_s]
+  have hlx : (lc / 65536 % 32).toNat ≤ 5 := hlc.2 ▸ lenExtra_le5 hsl.lt
+  have hdx : (dc / 65536 % 32).toNat ≤ 13 := hdc.2 ▸ distExtra_le13 hsd.lt
+  have hln : (le / 65536 % 32).toNat ≤ 9 :=
+    hle.2 ▸ fixedLitLen_le9 (257 + Spec.slotOf Spec.lengthBase len)
+  have hlv_lt : (le % (65536 : UInt64)).toNat < 2 ^ (le / 65536 % 32).toNat := by
+    rw [hle.1, hle.2]
+    exact reverseBits_lt _ _
+  have hle_b := hsl.baseLe
+  rw [← hlc.1] at hle_b
+  have hlen_sub : (UInt64.ofNat len - lc % 65536).toNat = len - (lc % 65536).toNat :=
+    toNat_ofNat_sub (by omega) hle_b
+  have hlen_lt : (UInt64.ofNat len - lc % 65536).toNat < 2 ^ (lc / 65536 % 32).toNat := by
+    have := hsl.ltExtra
+    rw [← hlc.1, ← hlc.2] at this
+    rw [hlen_sub]
+    omega
+  have hde_b := hsd.baseLe
+  rw [← hdc.1] at hde_b
+  have hdist_sub : (UInt64.ofNat dist - dc % 65536).toNat = dist - (dc % 65536).toNat :=
+    toNat_ofNat_sub (by omega) hde_b
+  have hdist_lt : (UInt64.ofNat dist - dc % 65536).toNat < 2 ^ (dc / 65536 % 32).toNat := by
+    have := hsd.ltExtra
+    rw [← hdc.1, ← hdc.2] at this
+    rw [hdist_sub]
+    omega
+  have hdv_lt : dv.toNat < 2 ^ 5 := by
+    have hr5 := reverseBits_lt (Spec.slotOf Spec.distBase dist) 5
+    rw [hdv, fixedDistCodes.get _ hsd.lt, toNat_ofNat_small (by omega)]
+    exact hr5
+  have hl := packPair_toNat rfl hlv_lt hlen_lt (by omega)
+  have hd := packPair_toNat (n64 := 5) (n := 5) (by decide) hdv_lt hdist_lt (by omega)
+  have hlx_u64 : (le / 65536 % 32 + lc / 65536 % 32).toNat =
+      (le / 65536 % 32).toNat + (lc / 65536 % 32).toNat := by
+    rw [UInt64.toNat_add, Nat.mod_eq_of_lt (by omega)]
+  have hall := packPair_toNat hlx_u64 hl.2 hd.2 (by omega)
+  have hnb_toNat : (le / 65536 % 32 + lc / 65536 % 32 + 5 + dc / 65536 % 32).toNat =
+      (le / 65536 % 32).toNat + (lc / 65536 % 32).toNat +
+        (5 + (dc / 65536 % 32).toNat) := by
+    simp only [UInt64.toNat_add, UInt64.reduceToNat]
+    rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+    omega
+  rw [Nat.mod_eq_of_lt (by omega), hall.1, hnb_toNat, numBits_add_mul _ hl.2, hl.1, hd.1,
+    hlen_sub, hdist_sub, numBits_add_mul _ hlv_lt, numBits_add_mul _ hdv_lt, hle.1, hle.2,
+    numBits_reverseBits, ← Spec.codeOf_fixedLit (by omega), ← Spec.getD_fixedLit (by omega),
+    ← Spec.symbolBits, hlc.1, hlc.2, hdc.1, hdc.2, hdv, numBits_fixedDistCodes hsd.lt]
+  simp only [Spec.tokenBits, List.append_assoc]
+
 set_option mp.autoProve false in
--- The fixed code of the literal or length symbol `sym`.
-mp def putSymbol (w : &mut StickyWriter UInt8) (o : &mut BitOut) (t : &Tables) (sym : usize)
-    requires sym < 288
-    ensures w'.end = w.end ∧ (t.lit = fixedLitCodes →
-      BitAppends ⟨w.ok, w.written, w.pos, o.bits.toNat, o.count.toNat⟩ w.end
-        (Spec.symbolBits Spec.fixedLit sym) ⟨w'.ok, w'.written, w'.pos, o'.bits.toNat, o'.count.toNat⟩) :
-    Unit := do
-  let e := t.lit[sym]
-  BitOut.put (&mut w) (&mut o) (e % 65536) (e / 65536 % 32)
-
-mp prove putSymbol by
-  mp_vcgen
-  all_goals try simp only [putSymbol.Pre, BitOut.put.Pre, Nat.zero_add, Nat.add_zero, Nat.sub_zero,
-    and_self, ↓reduceIte, Window.start_lo, Window.start_hi,
-    Slice.toList_toVector, Slice.toList_ofVector] at *
-  -- the precondition of the write and the bounds of the windows hold on every path
-  all_goals try (mp_split_hyps; subst_vars; (first | omega | (simp_all; done) | grind [sizeMax]); done)
-  -- the write appends the fixed code that the table holds
-  case post =>
-    have key := BitAppends.ofPut h_put
-    have hend := h_put.2.2.2
-    clear h_put
-    simp only [putSymbol.Post]
-    mp_split_hyps
-    simp only [Window.pos, Window.end] at hend key ⊢
-    refine ⟨by omega, fun hlit => ?_⟩
-    rw [hlit, numBits_fixedLitCodes ‹sym < 288›] at key
-    -- the writer's slice and windows before and after the call are the caller's
-    refine key.congr ?_ (by omega) ?_ <;>
-      simp only [*]
-
-/-- A word subtracted from a number below `2 ^ 64` that it does not exceed. -/
-public theorem toNat_ofNat_sub {x : Nat} {e : UInt64} (hx : x < 2 ^ 64) (h : e.toNat ≤ x) :
-    (UInt64.ofNat x - e).toNat = x - e.toNat := by
-  have hle : e ≤ UInt64.ofNat x := UInt64.le_iff_toNat_le.mpr (by rw [toNat_ofNat_small hx]; exact h)
-  rw [UInt64.toNat_sub_of_le _ _ hle, toNat_ofNat_small hx]
-
-/-- The extra bits of a length, as `putCopy` sends them from `lengthCodes`. -/
-public theorem lengthExtra_bits {len i : Nat} (h1 : 3 ≤ len) (h2 : len ≤ 258) (hi : i < 29)
-    (hs : i = Spec.slotOf Spec.lengthBase len) :
-    Spec.numBits (UInt64.ofNat len - lengthCodes[i] % 65536).toNat (lengthCodes[i] / 65536 % 32).toNat =
-      Spec.numBits (len - Spec.lengthBase.getD (Spec.slotOf Spec.lengthBase len) 0)
-        (Spec.lengthExtra.getD (Spec.slotOf Spec.lengthBase len) 0) := by
-  have hb := (Spec.slotOk_length h1 h2).baseLe
-  rw [← hs] at hb ⊢
-  have he := lengthCodes_entry hi
-  rw [he.2, toNat_ofNat_sub (by omega) (by rw [he.1]; exact hb), he.1]
-
-/-- The extra bits of a distance, as `putCopy` sends them from `distCodes`. -/
-public theorem distExtra_bits {dist j : Nat} (h1 : 1 ≤ dist) (h2 : dist ≤ 32768) (hj : j < 30)
-    (hs : j = Spec.slotOf Spec.distBase dist) :
-    Spec.numBits (UInt64.ofNat dist - distCodes[j] % 65536).toNat (distCodes[j] / 65536 % 32).toNat =
-      Spec.numBits (dist - Spec.distBase.getD (Spec.slotOf Spec.distBase dist) 0)
-        (Spec.distExtra.getD (Spec.slotOf Spec.distBase dist) 0) := by
-  have hb := (Spec.slotOk_dist h1 h2).baseLe
-  rw [← hs] at hb ⊢
-  have he := distCodes_entry hj
-  rw [he.2, toNat_ofNat_sub (by omega) (by rw [he.1]; exact hb), he.1]
-
-/-- The code of a distance symbol, as `putCopy` sends it from `fixedDistCodes`. -/
-public theorem distSymbol_bits {dist j : Nat} (hj : j < 30) (hs : j = Spec.slotOf Spec.distBase dist) :
-    Spec.numBits fixedDistCodes[j].toNat 5 = Spec.symbolBits Spec.fixedDist (Spec.slotOf Spec.distBase dist) := by
-  subst hs
-  exact numBits_fixedDistCodes hj
-
-public theorem distSlot_near {dist : Nat} (h1 : 1 ≤ dist) (h : dist - 1 < 256) :
-    distSlots[dist - 1].toNat % 30 = Spec.slotOf Spec.distBase dist := by
-  have := distSlots_low h
-  rwa [Nat.sub_add_cancel h1] at this
-
-public theorem distSlot_far {dist : Nat} (h1 : 1 ≤ dist) (h2 : dist ≤ 32768) (h : ¬dist - 1 < 256) :
-    distSlots[256 + (dist - 1) / 128].toNat % 30 = Spec.slotOf Spec.distBase dist := by
-  have := distSlots_high (d := dist - 1) (by omega) (by omega)
-  rwa [Nat.sub_add_cancel h1] at this
-
-set_option mp.autoProve false in
--- A copy of `len` bytes from `dist` bytes back: its length code and extra bits, then its
--- distance code and extra bits.
-mp def putCopy (w : &mut StickyWriter UInt8) (o : &mut BitOut) (t : &Tables) (len : usize)
-    (dist : usize)
-    requires 3 ≤ len ∧ len ≤ 258 ∧ 1 ≤ dist ∧ dist ≤ 32768
-    ensures w'.end = w.end ∧ (TablesOk t →
-      BitAppends ⟨w.ok, w.written, w.pos, o.bits.toNat, o.count.toNat⟩ w.end
-        (Spec.tokenBits Spec.fixedLit Spec.fixedDist (.copy len dist))
-        ⟨w'.ok, w'.written, w'.pos, o'.bits.toNat, o'.count.toNat⟩) : Unit := do
-  let i := t.lenSlot[len].toUsize % 29
-  putSymbol (&mut w) (&mut o) (&t) (257 + i)
-  let lc := t.lens[i]
-  BitOut.put (&mut w) (&mut o) (len.toUInt64 -% lc % 65536) (lc / 65536 % 32)
+-- The distance slot of `dist`.
+private mp def distSlotOf (dSlot : &(Arr UInt8 512)) (dist : usize)
+    requires 1 ≤ dist ∧ dist ≤ 32768
+    ensures result < 30 ∧ (dSlot = distSlots → result = Spec.slotOf Spec.distBase dist) :
+    usize := do
   let d := dist - 1
-  let j := (if d < 256 then t.distSlot[d] else t.distSlot[256 + d / 128]).toUsize % 30
-  BitOut.put (&mut w) (&mut o) t.dist[j] 5
+  if d < 256 then
+    return dSlot[d].toUsize % 30
+  else
+    return dSlot[256 + d / 128].toUsize % 30
+
+mp prove distSlotOf by
+  mp_vcgen
+  all_goals try (first | exact trivial | exact rfl | exact Nat.le_refl _)
+  all_goals try (
+    fail_if_success unfold distSlotOf.Post
+    simp only [distSlotOf.Pre, Scalar.toNat_usize, Scalar.bound_usize, sizeMax_eq,
+      decide_eq_true_eq, Nat.not_lt] at *
+    omega)
+  case post.then =>
+    simp only [distSlotOf.Post, distSlotOf.Pre, Scalar.toNat_usize, decide_eq_true_eq] at *
+    exact ⟨Nat.mod_lt _ (by decide), fun h => by
+      rw [h, distSlots_low (by omega), Nat.sub_add_cancel (by omega)]⟩
+  case post.else =>
+    simp only [distSlotOf.Post, distSlotOf.Pre, Scalar.toNat_usize,
+      decide_eq_true_eq, Nat.not_lt] at *
+    exact ⟨Nat.mod_lt _ (by decide), fun h => by
+      rw [h, distSlots_high (by omega) (by omega), Nat.sub_add_cancel (by omega)]⟩
+
+@[irreducible] public def PutCopyPost (wEnd wEnd' : Nat) (t : Tables)
+    (wOk wOk' : Bool) (wWritten wWritten' : List Nat) (wPos wPos' : Nat)
+    (o o' : BitOut) (len dist : Nat) : Prop :=
+  wEnd' = wEnd ∧ (TablesOk t →
+    BitAppends ⟨wOk, wWritten, wPos, o.bits.toNat, o.count.toNat⟩ wEnd
+      (Spec.tokenBits Spec.fixedLit Spec.fixedDist (.copy len dist))
+      ⟨wOk', wWritten', wPos', o'.bits.toNat, o'.count.toNat⟩)
+
+set_option mp.autoProve false in
+-- A copy of `len` bytes from `dist` bytes back.
+private mp def putCopy (w : &mut StickyWriter UInt8) (o : &mut BitOut) (t : &Tables)
+    (len dist : usize)
+    requires 3 ≤ len ∧ len ≤ 258 ∧ 1 ≤ dist ∧ dist ≤ 32768
+    ensures PutCopyPost w.end w'.end t w.ok w'.ok w.written w'.written w.pos w'.pos
+      o o' len dist : Unit := do
+  let i := t.lenSlot[len].toUsize % 29
+  let lc := t.lens[i]
+  let le := t.lit[257 + i]
+  let j := distSlotOf (&t.distSlot) dist
   let dc := t.dists[j]
-  BitOut.put (&mut w) (&mut o) (dist.toUInt64 -% dc % 65536) (dc / 65536 % 32)
+  let ln := le / 65536 % 32
+  let lBitsLen := ln +% (lc / 65536 % 32)
+  let packed := ((le % 65536) +% ((len.toUInt64 -% lc % 65536) <<< ln)) +%
+    ((t.dist[j] +% ((dist.toUInt64 -% dc % 65536) <<< 5)) <<< lBitsLen)
+  BitOut.put (&mut w) (&mut o) packed ((lBitsLen +% 5 +% (dc / 65536 % 32)) % 33)
 
 mp prove putCopy by
-  mp_vcgen
-  all_goals try simp only [putCopy.Pre, putSymbol.Pre, BitOut.put.Pre, Nat.zero_add, Nat.add_zero,
-    Nat.sub_zero, and_self, ↓reduceIte, Window.start_lo, Window.start_hi,
-    Slice.toList_toVector, Slice.toList_ofVector] at *
-  all_goals try (mp_split_hyps; subst_vars; (first | omega | (simp_all; done) | grind [sizeMax]); done)
-  case post.then =>
-    have hd := of_decide_eq_true h_then
-    have k1 := h_putSymbol
-    have k2 := BitAppends.ofPut h_put
-    have e2 := h_put.2.2.2
-    have k3 := BitAppends.ofPut h_put_2
-    have e3 := h_put_2.2.2.2
-    have k4 := BitAppends.ofPut h_put_3
-    have e4 := h_put_3.2.2.2
-    clear h_put h_put_2 h_put_3 h_putSymbol
-    simp only [putSymbol.Post, putCopy.Post] at k1 ⊢
-    obtain ⟨e1, k1⟩ := k1
-    mp_split_hyps
-    simp only [Window.pos, Window.end] at e1 e2 e3 e4 k1 k2 k3 k4 ⊢
-    refine ⟨by omega, fun ht => ?_⟩
-    have k1 := k1 ht.lit
-    simp only [ht.lens, ht.lenSlot, ht.dist, ht.distSlot, ht.dists] at k1 k2 k3 k4
-    have hs1 := lengthSlots_entry (len := len) (by omega) (by omega)
-    have hs3 := distSlot_near (dist := dist) (by omega) hd
-    rw [hs1] at k1
-    rw [lengthExtra_bits (by omega) (by omega) (by omega) hs1] at k2
-    simp only [UInt64.reduceToNat] at k3
-    rw [distSymbol_bits (by omega) hs3] at k3
-    rw [distExtra_bits (by omega) (by omega) (by omega) hs3] at k4
-    simp only [Spec.tokenBits]
-    simp only [*] at k1 k2 k3 k4 ⊢
-    exact ((k1.trans k2).trans k3).trans k4
-  case post.else =>
-    have hd := fun h => h_else (decide_eq_true h)
-    have k1 := h_putSymbol
-    have k2 := BitAppends.ofPut h_put
-    have e2 := h_put.2.2.2
-    have k3 := BitAppends.ofPut h_put_2
-    have e3 := h_put_2.2.2.2
-    have k4 := BitAppends.ofPut h_put_3
-    have e4 := h_put_3.2.2.2
-    clear h_put h_put_2 h_put_3 h_putSymbol
-    simp only [putSymbol.Post, putCopy.Post] at k1 ⊢
-    obtain ⟨e1, k1⟩ := k1
-    mp_split_hyps
-    simp only [Window.pos, Window.end] at e1 e2 e3 e4 k1 k2 k3 k4 ⊢
-    refine ⟨by omega, fun ht => ?_⟩
-    have k1 := k1 ht.lit
-    simp only [ht.lens, ht.lenSlot, ht.dist, ht.distSlot, ht.dists] at k1 k2 k3 k4
-    have hs1 := lengthSlots_entry (len := len) (by omega) (by omega)
-    have hs3 := distSlot_far (dist := dist) (by omega) (by omega) hd
-    rw [hs1] at k1
-    rw [lengthExtra_bits (by omega) (by omega) (by omega) hs1] at k2
-    simp only [UInt64.reduceToNat] at k3
-    rw [distSymbol_bits (by omega) hs3] at k3
-    rw [distExtra_bits (by omega) (by omega) (by omega) hs3] at k4
-    simp only [Spec.tokenBits]
-    simp only [*] at k1 k2 k3 k4 ⊢
-    exact ((k1.trans k2).trans k3).trans k4
+  intro w_data w w_ok o t len dist
+  vcgen [putCopy, putCopy.Pre, putCopy.Post, Millipede.Branch.arm_spec, -Millipede.Branch.arm]
+  all_goals try (with_reducible first
+    | exact trivial
+    | exact rfl
+    | exact Nat.le_refl _
+    | exact Window.inside _
+    | exact win_inside_all
+    | exact Slice.bounded _
+    | exact ⟨Nat.le_refl _, Slice.bounded _⟩
+    | exact bitPutPre_mod33 _ _ _ _ _ _)
+  all_goals try (
+    with_reducible apply bot_false
+    simp only [Scalar.toNat_u64, Scalar.toNat_usize, UInt64.toNat_add,
+      UInt64.toNat_mod, UInt64.reduceToNat] at *
+    try have := ‹distSlotOf.Post _ _ _›.1
+    omega)
+  all_goals try (
+    fail_if_success (with_reducible unfold putCopy.Post)
+    try dsimp only at *
+    first
+      | exact bitPutPre_mod33 _ _ _ _ _ _
+      | (simp only [and_self, ↓reduceIte, eq_self, Window.start_lo, Window.start_hi,
+           Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, Slice.len,
+           Nat.zero_add, Nat.add_zero, Nat.sub_zero, putCopy.Pre, distSlotOf.Pre,
+           Scalar.toNat_usize, Scalar.bound_usize, sizeMax_eq] at *
+         try rw [len_step ‹_›]
+         first
+           | exact rfl
+           | exact ⟨Nat.le_refl _, Slice.bounded _⟩
+           | omega
+           | (refine ⟨Nat.le_refl _, ?_⟩
+              simp only [*]
+              done)
+           | exact win_repack_sub _ ‹_›
+           | (refine win_inside_of_len _ ?_
+              simp only [*]
+              done)
+           | (refine win_inside_step_of _ (win_inside_of_len _ ?_)
+              simp only [*]
+              done)))
+  have key := BitAppends.ofPut ‹BitOut.put.Post _ _ _ _ _ _ _ _ _ _ _›
+  have hend := ‹BitOut.put.Post _ _ _ _ _ _ _ _ _ _ _›.2.2.2
+  obtain ⟨hr_lt, hr_eq⟩ := ‹distSlotOf.Post _ _ _›
+  unfold putCopy.Post PutCopyPost
+  dsimp only at *
+  simp only [putCopy.Pre, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero,
+    Window.start_lo, Window.start_hi, Window.pos, Window.end,
+    UInt64.toNat_mod, UInt64.reduceToNat, and_self, ↓reduceIte] at *
+  have := len_step ‹_ = w_data.toList›
+  refine ⟨by omega, fun ht => ?_⟩
+  rw [putCopy_aux (len := len) (dist := dist) (by omega) (by omega) (by omega) (by omega) hr_lt
+    rfl rfl rfl rfl (fun ht => hr_eq ht.distSlot) ht] at key
+  exact key.congr (by simp only [*, written]) (by omega)
+    (by simp only [*, written, Slice.toList_ofVector])
 
 /-! ## Blocks -/
 
@@ -352,8 +390,8 @@ public structure FixedSearchInv (src : List UInt8) (t : Tables) (s₀ : BitState
     (stepIdx pos : Nat) (wOk : Bool) (wOut : List Nat) (wPos wHi : Nat) (o : BitOut) : Prop where
   /-- the search position is within the input -/
   posLe : pos ≤ src.length
-  /-- each iteration advances the search position unless fewer than eight bytes remain -/
-  progress : stepIdx ≤ pos ∨ src.length - pos < 8
+  /-- each iteration advances the search position unless the end is reached -/
+  progress : stepIdx ≤ pos ∨ pos = src.length
   /-- the writer's end stays where it started -/
   atEnd : wHi = wend
   /-- when the tables hold, valid tokens expanding to the input so far were written -/
@@ -382,7 +420,7 @@ public theorem FixedSearchInv.stepLiteral {src : List UInt8} {t : Tables} {s₀ 
   refine ⟨hlt, ?_, hend.trans h.atEnd, fun ht => ?_⟩
   · rcases h.progress with hp | hp
     · exact Or.inl (by omega)
-    · exact Or.inr (by omega)
+    · omega
   · obtain ⟨tokens, hv, hexp, happ⟩ := h.appends ht
     refine ⟨tokens ++ [.literal src[pos]],
       Spec.valid_append [] tokens [.literal src[pos]] hv (by simp [Spec.Valid]), ?_, ?_⟩
@@ -409,7 +447,7 @@ public theorem FixedSearchInv.stepCopy {src : List UInt8} {t : Tables} {s₀ : B
   refine ⟨by omega, ?_, hend.trans h.atEnd, fun ht => ?_⟩
   · rcases h.progress with hp | hp
     · exact Or.inl (by omega)
-    · exact Or.inr (by omega)
+    · omega
   · obtain ⟨tokens, hv, hexp, happ⟩ := h.appends ht
     have hpos : pos ≤ src.length := h.posLe
     have hvalidTok : Spec.Valid (Spec.expand [] tokens) [.copy mlen (pos - cand)] := by
@@ -424,702 +462,686 @@ public theorem FixedSearchInv.stepCopy {src : List UInt8} {t : Tables} {s₀ : B
     · rw [List.flatMap_append, List.flatMap_singleton]
       exact happ.trans ((hput ht).congr rfl h.atEnd rfl)
 
-public theorem FixedSearchInv.stepTok {src : List UInt8} {t : Tables} {s₀ : BitState}
-    {wend stepIdx pos pos' : Nat} {wOk wOk' : Bool} {wOut wOut' : List Nat}
-    {wPos wPos' wHi wHi' : Nat} {o o' : BitOut}
-    (h : FixedSearchInv src t s₀ wend stepIdx pos wOk wOut wPos wHi o)
-    (hgt : pos < pos') (hle : pos' ≤ src.length) (hend : wHi' = wHi)
-    (htok : TablesOk t → ∃ tok : Spec.Token,
-      Spec.Valid (src.take pos) [tok] ∧ Spec.expand (src.take pos) [tok] = src.take pos' ∧
-      BitAppends ⟨wOk, wOut, wPos, o.bits.toNat, o.count.toNat⟩ wHi
-        (Spec.tokenBits Spec.fixedLit Spec.fixedDist tok)
-        ⟨wOk', wOut', wPos', o'.bits.toNat, o'.count.toNat⟩) :
-    FixedSearchInv src t s₀ wend (stepIdx + 1) pos' wOk' wOut' wPos' wHi' o' := by
-  refine ⟨hle, ?_, hend.trans h.atEnd, fun ht => ?_⟩
-  · rcases h.progress with hp | hp
-    · exact Or.inl (by omega)
-    · exact Or.inr (by omega)
-  · obtain ⟨tokens, hv, hexp, happ⟩ := h.appends ht
-    obtain ⟨tok, hvt, hexpt, hput⟩ := htok ht
-    refine ⟨tokens ++ [tok], Spec.valid_append [] tokens [tok] hv (by rwa [hexp]), ?_, ?_⟩
-    · rw [Spec.expand_append, hexp, hexpt]
-    · rw [List.flatMap_append, List.flatMap_singleton]
-      exact happ.trans (hput.congr rfl h.atEnd rfl)
+@[irreducible] public def FindMatchPost (src : List UInt8) (pos result : Nat) : Prop :=
+  result = 0 ∨
+    ∃ cand mlen, cand < pos ∧ 1 ≤ pos - cand ∧ pos - cand ≤ 32768 ∧
+      Lz4.Enc.quad src cand = Lz4.Enc.quad src pos ∧
+      4 ≤ mlen ∧ mlen ≤ src.length - pos ∧ mlen ≤ 258 ∧
+      (∀ j, 4 ≤ j → j < mlen → src[cand + j]? = src[pos + j]?) ∧
+      result = mlen * 65536 + (pos - cand)
 
 set_option mp.autoProve false in
--- Emits a copy at `pos` from `cand` when the four bytes at `cand` match `v`, or the byte at
--- `pos` as a literal otherwise; returns the new position.
-private mp def fixedEmitMatch (src : &[UInt8]) (t : &Tables) (w : &mut StickyWriter UInt8)
-    (o : &mut BitOut) (cand pos : usize) (v : UInt64)
-    requires cand < pos ∧ pos - cand ≤ 32768 ∧ pos + 8 ≤ src.len ∧ src.len ≤ 65535 ∧
-      v = Lz4.Enc.quad src.toList pos
-    ensures pos < result ∧ result ≤ src.len ∧ w'.end = w.end ∧
-      (TablesOk t → ∃ tok : Spec.Token,
-        Spec.Valid (src.toList.take pos) [tok] ∧
-        Spec.expand (src.toList.take pos) [tok] = src.toList.take result ∧
-        BitAppends ⟨w.ok, w.written, w.pos, o.bits.toNat, o.count.toNat⟩ w.end
-          (Spec.tokenBits Spec.fixedLit Spec.fixedDist tok)
-          ⟨w'.ok, w'.written, w'.pos, o'.bits.toNat, o'.count.toNat⟩) : usize := do
-  if Lz4.read4 src cand == v then
-    let limit := if src.len - pos < 258 then src.len - pos else 258
-    let mlen := Lz4.matchLength src cand pos limit
-    putCopy (&mut w) (&mut o) (&t) mlen (pos - cand)
-    return pos + mlen
-  else
-    putSymbol (&mut w) (&mut o) (&t) src[pos].toUsize
-    return pos + 1
+-- Looks up the hash of `src` at `pos`, updates `hashes`, and returns `mlen * 65536 + (pos - cand)`
+-- for a valid match or `0` otherwise.
+private mp def findMatch (src : &[UInt8]) (hashes : &mut (Arr UInt64 16384)) (pos : usize)
+    requires pos < src.len ∧ src.len ≤ 65535
+    ensures FindMatchPost src.toList pos result : usize := do
+  if pos + 8 > src.len then return 0
+  let v := Lz4.read4 src pos
+  let h := ((v *% 2654435761) >>> 18) % 16384
+  let cand := hashes[h.toUsize]
+  hashes[h.toUsize] := pos.toUInt64
+  if cand < pos.toUInt64 then
+    let c := cand.toUsize
+    if pos - c ≤ 32768 then
+      if Lz4.read4 src c == v then
+        let limit := if src.len - pos < 258 then src.len - pos else 258
+        let mlen := Lz4.matchLength src c pos limit
+        return mlen * 65536 + (pos - c)
+  return 0
 
-mp prove fixedEmitMatch by
-  mp_vcgen
-  all_goals try exact trivial
+private theorem read4Pre_of_eq {s t : Slice UInt8} {p : usize}
+    (h : s.toList = t.toList) (hp : Lz4.read4.Pre t p) : Lz4.read4.Pre s p := by
+  simpa [Lz4.read4.Pre, Slice.len, h] using hp
+
+private theorem matchLengthPre_of_eq {s t : Slice UInt8} {a b c : usize}
+    (h : s.toList = t.toList) (hp : Lz4.matchLength.Pre t a b c) :
+    Lz4.matchLength.Pre s a b c := by
+  simpa [Lz4.matchLength.Pre, Slice.len, h] using hp
+
+mp prove findMatch by
+  vcgen [findMatch, findMatch.Pre, findMatch.Post, Millipede.Branch.arm_spec, -Millipede.Branch.arm]
+  all_goals try (with_reducible first
+    | exact trivial
+    | exact rfl
+    | exact Nat.le_refl _
+    | exact ⟨Nat.le_of_eq (Nat.zero_add _), Slice.bounded _⟩)
   all_goals try (
-    fail_if_success unfold fixedEmitMatch.Post
-    mp_split_hyps
-    simp only [fixedEmitMatch.Pre, Lz4.read4.Pre, Lz4.matchLength.Pre, Lz4.matchLength.Post,
-      putCopy.Pre, putSymbol.Pre, Slice.toList_ofVector, Slice.toList_toVector, Slice.len,
-      Window.start_lo, Window.start_hi, Nat.zero_add, Nat.add_zero, Nat.sub_zero, sizeMax] at *
-    subst_vars
-    first | omega | (exfalso; first | omega | grind [sizeMax]) | grind [sizeMax])
+    with_reducible apply bot_false
+    simp only [findMatch.Pre, Scalar.toNat_usize, decide_eq_true_eq, sizeMax_eq] at *
+    omega)
+  all_goals try (
+    fail_if_success (with_reducible unfold findMatch.Post)
+    try dsimp only at *
+    simp only [findMatch.Pre, Lz4.matchLength.Post,
+      Slice.toList_toVector, Slice.len, sizeMax_eq, Scalar.toNat_usize, Scalar.bound_usize,
+      Scalar.toNat_u64, UInt64.lt_iff_toNat_lt, decide_eq_true_eq, Nat.not_lt, beq_iff_eq,
+      UInt64.toNat_mod, UInt64.toNat_ofNat, Nat.reducePow, Nat.reduceMod,
+      and_self, ↓reduceIte, eq_self] at *
+    try rw [toNat_ofNat_small (by omega)] at *
+    try (first
+      | apply read4Pre_of_eq ‹_›
+      | apply matchLengthPre_of_eq ‹_›)
+    try simp only [Lz4.read4.Pre, Lz4.matchLength.Pre, Slice.len] at *
+    first
+      | omega
+      | exact ⟨Nat.le_of_eq (Nat.zero_add _), Slice.bounded _⟩
+      | exact ⟨Nat.le_refl _, by simp only [*]⟩)
+  all_goals try (
+    unfold findMatch.Post FindMatchPost
+    exact Or.inl rfl)
   all_goals
-    mp_split_hyps
-    simp only [fixedEmitMatch.Pre, fixedEmitMatch.Post, Lz4.read4.Post, Lz4.matchLength.Post,
-      putCopy.Post, putSymbol.Post, Slice.toList_ofVector, Slice.toList_toVector, Slice.len,
-      Window.pos, Window.end, Window.start_lo, Window.start_hi, Nat.zero_add, Nat.add_zero,
-      Nat.sub_zero, beq_iff_eq, and_self, ↓reduceIte, decide_eq_true_eq] at *
-  case post.then.then | post.then.else =>
-    obtain ⟨h4, hlim, hagree⟩ := h_matchLength
-    refine ⟨by omega, by omega, by omega, fun ht => ?_⟩
-    have hquad : Lz4.Enc.quad src.toList cand = Lz4.Enc.quad src.toList pos := by
-      rw [← h_pre.2.2.2.2.1, ← h_then]
-      simpa only [*] using h_read4.symm
-    have hagree' : ∀ j, 4 ≤ j → j < r → src.toList[cand + j]? = src.toList[pos + j]? :=
-      fun j hj1 hj2 => by simpa only [*] using hagree j hj1 hj2
-    refine ⟨.copy r (pos - cand), ?_, ?_,
-        (h_putCopy.2 ht).congr (by simp only [*, written]) (by omega)
-          (by simp only [*, written])⟩
-    · simp only [Spec.Valid, List.length_take, Nat.min_eq_left (by omega : pos ≤ src.toList.length)]
-      exact ⟨by omega, by omega, by omega, by omega, by omega, trivial⟩
-    · exact Spec.copy_take h_pre.1 (by omega)
-        (Lz4.Enc.agree_of_quad hquad h_pre.1 (by omega) hagree')
-  case post.else =>
-    refine ⟨by omega, by omega, by omega, fun ht => ?_⟩
-    refine ⟨.literal src.toList[pos], trivial, ?_, ?_⟩
-    · rw [Spec.expand, Spec.expand, List.take_add_one,
-        List.getElem?_eq_getElem (by omega : pos < src.toList.length)]
-      rfl
-    · simpa [*, Slice.toVector, Spec.tokenBits] using
-        (h_putSymbol.2 ht.lit).congr (by simp only [*, written]) (by omega)
-          (by simp only [*, written])
+    obtain ⟨h4, hlim, hagree⟩ := ‹Lz4.matchLength.Post _ _ _ _ _›
+    unfold findMatch.Post FindMatchPost
+    simp only [findMatch.Pre, Lz4.read4.Post, Slice.toList_toVector, Slice.len,
+      Scalar.toNat_usize, Scalar.toNat_u64, sizeMax_eq, UInt64.lt_iff_toNat_lt,
+      decide_eq_true_eq, Nat.not_lt, beq_iff_eq, and_self, ↓reduceIte] at *
+    try rw [toNat_ofNat_small (by omega)] at *
+    refine Or.inr ⟨_, _, by omega, by omega, by omega, ?_, h4, by omega, by omega, ?_, rfl⟩
+    · simp only [*] at *
+      first
+        | exact ‹Lz4.Enc.quad _ _ = Lz4.Enc.quad _ _›
+        | exact ‹Lz4.Enc.quad _ _ = Lz4.Enc.quad _ _›.symm
+    · intro j hj1 hj2
+      simpa [*] using hagree j hj1 hj2
+
+@[irreducible] public def FixedSearchPost (src : List UInt8) (t : Tables)
+    (wEnd wEnd' : Nat) (wOk wOk' : Bool) (wWritten wWritten' : List Nat) (wPos wPos' : Nat)
+    (o o' : BitOut) : Prop :=
+  wEnd' = wEnd ∧
+    (TablesOk t → ∃ tokens : List Spec.Token,
+      Spec.Valid [] tokens ∧ Spec.expand [] tokens = src ∧
+      BitAppends ⟨wOk, wWritten, wPos, o.bits.toNat, o.count.toNat⟩ wEnd
+        (tokens.flatMap (Spec.tokenBits Spec.fixedLit Spec.fixedDist))
+        ⟨wOk', wWritten', wPos', o'.bits.toNat, o'.count.toNat⟩)
 
 set_option mp.autoProve false in
--- The greedy hash search of `fixedBlock`: writes fixed-code literals and copies up to the last
--- seven bytes of `src` and returns the position reached.
+-- The greedy hash search of `fixedBlock`: writes fixed-code literals and copies for all of `src`.
 private mp def fixedSearch (src : &[UInt8]) (hashes : &mut (Arr UInt64 16384)) (t : &Tables)
     (w : &mut StickyWriter UInt8) (o : &mut BitOut) requires src.len ≤ 65535
-    ensures result ≤ src.len ∧ src.len - result < 8 ∧ w'.end = w.end ∧
-      (TablesOk t → ∃ tokens : List Spec.Token,
-        Spec.Valid [] tokens ∧ Spec.expand [] tokens = src.toList.take result ∧
-        BitAppends ⟨w.ok, w.written, w.pos, o.bits.toNat, o.count.toNat⟩ w.end
-          (tokens.flatMap (Spec.tokenBits Spec.fixedLit Spec.fixedDist))
-          ⟨w'.ok, w'.written, w'.pos, o'.bits.toNat, o'.count.toNat⟩) : usize := do
+    ensures FixedSearchPost src.toList t w.end w'.end w.ok w'.ok w.written w'.written w.pos w'.pos
+      o o' : Unit := do
   let len := src.len
   let mut pos : usize := 0
   for _ in 0...<min len 65535 invariant pref _ =>
       FixedSearchInv src.toList t
         ⟨w_ok, written (w_data.toList.map UInt8.toNat) w.lo, w.lo, o.bits.toNat, o.count.toNat⟩
-        w.hi pref.length pos' w_ok' (written (w_data'.toList.map UInt8.toNat) w'.lo) w'.lo w'.hi o' do
-    if pos + 8 > len then break
-    let v := Lz4.read4 src pos
-    let h := ((v *% 2654435761) >>> 18) % 16384
-    let cand := hashes[h.toUsize]
-    hashes[h.toUsize] := pos.toUInt64
-    if cand < pos.toUInt64 && pos.toUInt64 - cand ≤ 32768 then
-      pos := fixedEmitMatch src (&t) (&mut w) (&mut o) cand.toUsize pos v
-    else
-      putSymbol (&mut w) (&mut o) (&t) src[pos].toUsize
+        w.hi pref.length pos' w_ok'
+        (written (w_data'.toList.map UInt8.toNat) w'.lo) w'.lo w'.hi o' do
+    if pos ≥ len then break
+    let m := findMatch src (&mut hashes) pos
+    if m == 0 then
+      let e := t.lit[src[pos].toUsize]
+      BitOut.put (&mut w) (&mut o) (e % 65536) (e / 65536 % 32)
       pos := pos + 1
-  pos
+    else
+      putCopy (&mut w) (&mut o) (&t) (m / 65536) (m % 65536)
+      pos := pos + (m / 65536)
+
+private theorem findMatchPre_of_eq {s t : Slice UInt8} {h : Arr UInt64 16384} {p : usize}
+    (hs : s.toList = t.toList) (hp : findMatch.Pre t h p) : findMatch.Pre s h p := by
+  simpa [findMatch.Pre, Slice.len, hs] using hp
 
 mp prove fixedSearch by
-  mp_vcgen
-  all_goals try exact trivial
-  all_goals try contradiction
-  all_goals try have hsp := Range.split_usize hsplit
+  intro src hashes t w_data w w_ok o
+  vcgen [fixedSearch, fixedSearch.Pre, fixedSearch.Post, Millipede.Branch.arm_spec,
+    -Millipede.Branch.arm]
+  all_goals try (with_reducible first
+    | exact trivial
+    | exact rfl
+    | exact Nat.le_refl _
+    | exact win81920_init
+    | exact slice81920_span
+    | exact range_0_65535_le
+    | exact bitPutPre_mod32 _ _ _ _ _ _
+    | exact Window.inside _
+    | exact win_inside_all
+    | exact Slice.bounded _
+    | exact ⟨Nat.le_refl _, Slice.bounded _⟩)
   all_goals try (
-    fail_if_success apply FixedSearchInv.mk
-    fail_if_success refine ⟨?_, ?_, ?_, fun _ => ?_⟩
-    try (have := hinv.posLe; have := hinv.progress; have := hinv.atEnd; clear hinv)
-    mp_split_hyps
-    simp only [fixedSearch.Pre, fixedEmitMatch.Pre, Lz4.read4.Pre, Lz4.read4.Post,
-      putSymbol.Pre, Slice.toList_ofVector, Slice.toList_toVector, Slice.len,
-      Scalar.toNat_usize, Scalar.toNat_u64, Scalar.bound_usize, UInt64.toNat_mod,
-      UInt64.le_iff_toNat_le, UInt64.toNat_ofNat', UInt64.reduceToNat, UInt64.lt_iff_toNat_lt,
-      decide_eq_true_eq, Nat.not_lt, and_self, ↓reduceIte, sizeMax_eq] at *
-    try contradiction
-    try rw [UInt64.toNat_sub_of_le _ _
-      (UInt64.le_iff_toNat_le.mpr (by try rw [UInt64.toNat_ofNat']; omega))] at h_then_2
-    try simp only [UInt64.toNat_ofNat'] at h_then_2
-    try have := UInt8.toNat_lt src.toVector[pos']
+    exfalso
+    try simp only [show ∀ b : UInt8, (b.toNat < 288) = True from
+      fun b => eq_true (Nat.lt_trans b.toNat_lt (by decide))] at *
+    try (
+      have hinv := ‹FixedSearchInv _ _ _ _ _ _ _ _ _ _ _›
+      have hpos := hinv.posLe
+      clear hinv
+      have hfm := ‹findMatch.Post _ _ _ _ _›
+      unfold findMatch.Post FindMatchPost at hfm
+      have hne := ‹¬ (_ == 0) = true›
+      simp only [beq_iff_eq] at hne
+      obtain ⟨_, mlen, _, hd1, hd2, _, _, _, hl2, _, hm⟩ := hfm.resolve_left hne
+      have hnot := ‹¬ Scalar.toNat _ + Scalar.toNat (_ / 65536) < Scalar.bound Nat›
+      have hdiv : ∀ d, 1 ≤ d → d ≤ 32768 →
+          (mlen * 65536 + d) / 65536 = mlen := fun _ _ _ => by omega
+      have hpre := ‹fixedSearch.Pre _ _ _ _ _ _ _›
+      rw [hm] at hnot
+      rw [hdiv _ hd1 hd2] at hnot
+      simp only [fixedSearch.Pre, Slice.len, Scalar.toNat_usize,
+        Scalar.bound_usize, sizeMax_eq] at hnot hpos hpre
+      omega)
+    try simp only [fixedSearch.Pre, Slice.len, Scalar.toNat_usize, Scalar.toNat_u64,
+      Scalar.bound_usize, UInt64.reduceToNat, decide_eq_true_eq, sizeMax_eq,
+      not_true_eq_false] at *
+    try have _ := Range.split_usize ‹_›
+    first | done | omega)
+  all_goals try (
+    fail_if_success (
+      with_reducible first
+        | unfold fixedSearch.Post
+        | unfold FixedSearchInv
+        | refine (?_ : (_ → _) ∧ FixedSearchInv _ _ _ _ _ _ _ _ _ _ _))
+    try dsimp only at *
+    simp only [and_self, ↓reduceIte, eq_self, sizeMax_eq, Window.start_lo, Window.start_hi,
+      Slice.toList_ofVector, Slice.len, Vector.length_toList, Nat.sub_zero, Nat.zero_add] at *
     first
-      | omega
-      | (exfalso; omega)
-      | (refine ⟨by omega, by omega, ?_, ?_, ?_, by omega, by omega⟩
-         · simpa only [*] using (by omega : pos' + 8 ≤ src.toList.length)
-         · simpa only [*] using (by omega : src.toList.length ≤ 65535)
-         · simpa only [*] using h_read4)
-      | (try clear h_read4
-         try clear h_fixedEmitMatch
-         try clear h_putSymbol
-         try clear hashes
-         try clear hashes'
-         try clear t
-         try clear o
-         try clear o'
-         grind [sizeMax]))
+      | exact rfl
+      | exact ⟨Nat.le_refl _, Slice.bounded _⟩
+      | exact win_repack_sub _ ‹_›
+      | exact win_inside_429 _
+      | exact win_loop_429 _ _ ‹_›
+      | (refine ⟨Nat.le_refl _, ?_⟩
+         simp only [*, Vector.length_toList]
+         done)
+      | (refine win_inside_of_len _ ?_
+         simp only [*, Vector.length_toList]
+         done)
+      | (refine win_inside_step_of _ (win_inside_of_len _ ?_)
+         simp only [*, Vector.length_toList]
+         done)
+      | (try (
+           have hinv := ‹FixedSearchInv _ _ _ _ _ _ _ _ _ _ _›
+           have := hinv.posLe
+           have := hinv.progress
+           have := hinv.atEnd
+           clear hinv)
+         try have _ := Range.split_usize ‹_›
+         try apply findMatchPre_of_eq ‹_›
+         simp only [fixedSearch.Pre, findMatch.Pre, findMatch.Post, putCopy.Pre,
+           Slice.toList_toVector, Slice.len, Scalar.toNat_usize, Scalar.bound_usize,
+           Scalar.toNat_u64, decide_eq_true_eq, beq_iff_eq] at *
+         try (
+           unfold FindMatchPost at *
+           simp only [*, false_or] at *)
+         try rw [len_step ‹_›]
+         first
+           | omega
+           | (have := UInt8.toNat_lt (src.toVector[_]'(by omega))
+              omega)))
   all_goals
-    mp_split_hyps
-    simp only [fixedSearch.Pre, fixedSearch.Post, fixedEmitMatch.Post, putSymbol.Post,
-      Slice.toList_ofVector, Slice.toList_toVector, Slice.len, Window.pos,
-      Window.end, Window.start_lo, Window.start_hi, Nat.zero_add, Nat.add_zero, Nat.sub_zero,
-      Scalar.toNat_usize, Scalar.toNat_u64, Millipede.length_range_usize, decide_eq_true_eq,
-      Nat.not_lt, and_self, ↓reduceIte, List.length_append, List.length_singleton] at *
-  case loop_entry => exact FixedSearchInv.init
-  case loop_step.then =>
-    have := hinv.posLe
-    have := hinv.progress
-    exact ⟨by omega, Or.inr (by omega), hinv.atEnd, hinv.appends⟩
-  case loop_step.else.then =>
-    have := hinv.posLe
-    exact ⟨by omega, Or.inr (by omega), hinv.atEnd, hinv.appends⟩
-  case loop_step.else.else.then.then =>
-    obtain ⟨hgt, hle, hend, htok⟩ := h_fixedEmitMatch
-    refine hinv.stepTok hgt (by simpa only [*] using hle) (by omega) fun ht => ?_
-    obtain ⟨tok, hv, hexp, happ⟩ := htok ht
-    refine ⟨tok, by simpa only [*] using hv, by simpa only [*] using hexp,
-      happ.congr (by simp only [*, written]) (by omega) (by simp only [*, written])⟩
-  case loop_step.else.else.then.else | loop_step.else.else.else.else =>
-    refine hinv.stepLiteral (by omega) (by omega) fun hlit => ?_
-    simpa only [*, Slice.toVector, Vector.getElem_mk, List.getElem_toArray] using
-      (h_putSymbol.2 hlit).congr (by simp only [*, written]) (by omega) (by simp only [*, written])
-  all_goals
-    have := hinv.posLe
-    have := hinv.progress
-    exact ⟨by omega, by omega, hinv.atEnd, hinv.appends⟩
+    first
+      | exact FixedSearchInv.init
+      | (have ha := BitAppends.ofPut ‹BitOut.put.Post _ _ _ _ _ _ _ _ _ _ _›
+         have hend := ‹BitOut.put.Post _ _ _ _ _ _ _ _ _ _ _›.2.2.2
+         have hinv := ‹FixedSearchInv _ _ _ _ _ _ _ _ _ _ _›
+         have _ := Range.split_usize ‹_›
+         try dsimp only at *
+         simp only [fixedSearch.Pre, findMatch.Post, Slice.toList_ofVector,
+           Slice.toList_toVector, Slice.len, Window.end,
+           Nat.zero_add, Nat.add_zero, Nat.sub_zero,
+           Scalar.toNat_usize, Scalar.toNat_u64, decide_eq_true_eq, beq_iff_eq,
+           and_self, ↓reduceIte, List.length_append] at *
+         simpa only [List.length_singleton, *] using
+           hinv.stepLiteral (by omega) (by omega) fun hlit => by
+             rw [hlit, numBits_fixedLitCodes (Nat.lt_trans (UInt8.toNat_lt _) (by decide))] at ha
+             simpa [Slice.toVector] using ha.congr (by simp only [*, written]) (by omega)
+               (by simp only [*, written]))
+      | (have hinv := ‹FixedSearchInv _ _ _ _ _ _ _ _ _ _ _›
+         have _ := Range.split_usize ‹_›
+         unfold findMatch.Post FindMatchPost at *
+         unfold putCopy.Post PutCopyPost at *
+         obtain ⟨-, ha⟩ := ‹_ ∧ (_ → BitAppends _ _ _ _)›
+         try dsimp only at *
+         simp only [fixedSearch.Pre, Slice.toList_ofVector, Slice.toList_toVector,
+           Slice.len, Window.pos, Window.end, Nat.add_zero, Nat.sub_zero,
+           Scalar.toNat_usize, decide_eq_true_eq, beq_iff_eq, and_self, ↓reduceIte] at *
+         rcases ‹_ = 0 ∨ _› with
+           h0 | ⟨cand, mlen, hcand, hd1, hd2, hquad, h4, hl1, hl2, hagree, hm⟩
+         · omega
+         · rw [hm] at ha ⊢
+           have hdiv : ∀ d, 1 ≤ d → d ≤ 32768 →
+               (mlen * 65536 + d) / 65536 = mlen := fun _ _ _ => by omega
+           have hmod : ∀ d, 1 ≤ d → d ≤ 32768 →
+               (mlen * 65536 + d) % 65536 = d := fun _ _ _ => by omega
+           rw [hdiv _ hd1 hd2] at ha ⊢
+           rw [hmod _ hd1 hd2] at ha
+           simp only [*] at hl1 hquad hagree
+           simpa only [List.length_append, List.length_singleton, *] using
+             hinv.stepCopy hcand ⟨hd1, hd2⟩ hquad h4 ⟨hl1, hl2⟩ hagree (by omega) fun ht =>
+               (ha ht).congr (by simp only [*, written]) (by omega) (by simp only [*, written]))
+      | (have hinv := ‹FixedSearchInv _ _ _ _ _ _ _ _ _ _ _›
+         try have _ := Range.split_usize ‹_›
+         try unfold fixedSearch.Post FixedSearchPost
+         try dsimp only at *
+         try simp only [fixedSearch.Pre, Slice.len, Window.pos, Window.end,
+           Millipede.length_range_usize, decide_eq_true_eq] at *
+         have hposLe := hinv.posLe
+         have hprog := hinv.progress
+         first
+           | exact ⟨by omega, Or.inr (by omega), hinv.atEnd, hinv.appends⟩
+           | (refine ⟨hinv.atEnd, fun ht => ?_⟩
+              obtain ⟨tokens, hv, hexp, hba⟩ := hinv.appends ht
+              rw [List.take_of_length_le (by omega)] at hexp
+              exact ⟨tokens, hv, hexp, hba⟩))
+
+@[irreducible] public def StoredLoopInv (src : List UInt8) (o : BitOut) (n : Nat)
+    (wOk' : Bool) (wOut' : List Nat) (wPos' wHi' : Nat) : Prop :=
+  wHi' = 81920 ∧
+    BitAppends ⟨true, [], 0, o.bits.toNat, o.count.toNat⟩ 81920
+      (Spec.numBits 0 3 ++ List.replicate ((8 - (o.count.toNat + 3) % 8) % 8) false ++
+        Spec.numBits src.length 16 ++ Spec.numBits (65535 - src.length) 16 ++
+        Spec.bitsOf (src.take n))
+      ⟨wOk', wOut', wPos', 0, 0⟩
+
+@[irreducible] public def StoredBlockPost (src : List UInt8)
+    (o o' : BitOut) (dst' : Vector UInt8 81920) (result : Result Unit usize) : Prop :=
+  ∃ k, result = ok k ∧ k ≤ 81920 ∧ o'.bits.toNat = 0 ∧ o'.count.toNat = 0 ∧
+    BitAppends ⟨true, [], 0, o.bits.toNat, o.count.toNat⟩ 81920
+      (Spec.Written.bits false (.stored ((8 - (o.count.toNat + 3) % 8) % 8) src))
+      ⟨true, (dst'.toList.take k).map UInt8.toNat, k, 0, 0⟩
 
 set_option mp.autoProve false in
--- The last bytes of `src` from `pos`, written as literals.
-private mp def fixedTail (src : &[UInt8]) (pos : usize) (t : &Tables) (w : &mut StickyWriter UInt8)
-    (o : &mut BitOut) requires pos ≤ src.len ∧ src.len - pos < 8 ∧ src.len ≤ 65535
-    ensures w'.end = w.end ∧ (t.lit = fixedLitCodes →
-      BitAppends ⟨w.ok, w.written, w.pos, o.bits.toNat, o.count.toNat⟩ w.end
-        ((Spec.literalTokens (src.toList.drop pos)).flatMap (Spec.tokenBits Spec.fixedLit Spec.fixedDist))
-        ⟨w'.ok, w'.written, w'.pos, o'.bits.toNat, o'.count.toNat⟩) : Unit := do
-  for k in 0...<min (src.len - pos) 8 invariant pref _ =>
-      w'.hi = w.hi ∧ (t.lit = fixedLitCodes →
-        BitAppends
-          ⟨w_ok, written (w_data.toList.map UInt8.toNat) w.lo, w.lo, o.bits.toNat, o.count.toNat⟩
-          w.hi
-          ((Spec.literalTokens ((src.toList.drop pos).take (min pref.length (src.len - pos)))).flatMap
-            (Spec.tokenBits Spec.fixedLit Spec.fixedDist))
-          ⟨w_ok', written (w_data'.toList.map UInt8.toNat) w'.lo, w'.lo, o'.bits.toNat, o'.count.toNat⟩) do
-    putSymbol (&mut w) (&mut o) (&t) src[pos + k].toUsize
-
-mp prove fixedTail by
-  mp_vcgen
-  all_goals try exact trivial
-  all_goals try have hsp := Range.split_usize hsplit
-  all_goals try (
-    fail_if_success unfold Spec.literalTokens
-    fail_if_success unfold fixedTail.Post
-    mp_split_hyps
-    simp only [fixedTail.Pre, putSymbol.Pre, Slice.toList_ofVector, Slice.len,
-      Nat.zero_add, Nat.add_zero, Nat.sub_zero, decide_eq_true_eq, sizeMax] at *
-    subst_vars
-    first | omega | (exfalso; first | omega | grind [sizeMax]) | grind [sizeMax])
-  case loop_entry.k =>
-    simp only [fixedTail.Pre, Slice.len, Window.start_hi, Window.start_lo, Slice.toVector,
-      Spec.literalTokens] at *
-    exact ⟨trivial, fun _ => by simpa using BitAppends.refl o.small⟩
-  case loop_step.k.then =>
-    obtain ⟨hend, happ⟩ := hinv
-    simp only [fixedTail.Pre, Slice.len, Millipede.length_range_usize, decide_eq_true_eq] at *
-    refine ⟨hend, fun hlit => ?_⟩
-    rw [show min 8 (src.toList.length - pos) = min pref.length (src.toList.length - pos) by omega]
-    exact happ hlit
-  case loop_step.k.else =>
-    obtain ⟨hend, happ⟩ := hinv
-    simp only [fixedTail.Pre, putSymbol.Post, Slice.toList_ofVector, Slice.len,
-      Window.pos, Window.end, Nat.zero_add, Nat.add_zero, Nat.sub_zero, decide_eq_true_eq,
-      and_self, ↓reduceIte, List.length_append, List.length_singleton] at *
-    refine ⟨by omega, fun hlit => ?_⟩
-    have hlt : pos + pref.length < src.toList.length := by omega
-    have htake : (src.toList.drop pos).take (min (pref.length + 1) (src.toList.length - pos)) =
-        (src.toList.drop pos).take (min pref.length (src.toList.length - pos)) ++
-          [src.toList[pos + pref.length]] := by
-      rw [show min (pref.length + 1) (src.toList.length - pos) = pref.length + 1 by omega,
-        show min pref.length (src.toList.length - pos) = pref.length by omega,
-        List.take_add_one, List.getElem?_drop, List.getElem?_eq_getElem hlt]
-      rfl
-    have hbits : (Spec.literalTokens ((src.toList.drop pos).take
-          (min (pref.length + 1) (src.toList.length - pos)))).flatMap
-          (Spec.tokenBits Spec.fixedLit Spec.fixedDist) =
-        (Spec.literalTokens ((src.toList.drop pos).take
-          (min pref.length (src.toList.length - pos)))).flatMap
-          (Spec.tokenBits Spec.fixedLit Spec.fixedDist) ++
-        Spec.symbolBits Spec.fixedLit src.toList[pos + pref.length].toNat := by
-      rw [htake]
-      simp only [Spec.literalTokens, List.map_append, List.flatMap_append, List.map_cons,
-        List.map_nil, List.flatMap_cons, List.flatMap_nil, List.append_nil, Spec.tokenBits]
-    rw [hbits]
-    have hs := h_putSymbol.2 hlit
-    simpa [*, Slice.toVector, hsp.1, Spec.tokenBits] using
-      (happ hlit).trans (hs.congr (by simp [*, written]) (by omega) (by simp [*, written]))
-  case loop_exit.k =>
-    obtain ⟨hend, happ⟩ := hinv
-    simp only [fixedTail.Post, fixedTail.Pre, Slice.len, Millipede.length_range_usize] at *
-    refine ⟨hend, fun hlit => ?_⟩
-    rw [show min 8 (src.toList.length - pos) = src.toList.length - pos by omega,
-      List.take_of_length_le (by simp)] at happ
-    exact happ hlit
-
-set_option mp.autoProve false in
--- The bytes of `src` as one block of fixed codes, which is not the last, written after the bits
--- `o` holds; gives the number of bytes written, or an error when `dst` is too short.
-mp def fixedBlock (src : &[UInt8]) (hashes : &mut (Arr UInt64 16384)) (t : &Tables)
-    (o : &mut BitOut) (dst : &mut (Arr UInt8 81920)) requires src.len ≤ 65535
-    ensures ∀ k, result = ok k → k ≤ 81920 ∧ (TablesOk t →
-      ∃ tokens : List Spec.Token, Spec.Valid [] tokens ∧ Spec.expand [] tokens = src.toList ∧
-        BitAppends ⟨true, [], 0, o.bits.toNat, o.count.toNat⟩ 81920
-          (Spec.Written.bits false (.fixed tokens))
-          ⟨true, (dst'.toList.take k).map UInt8.toNat, k, o'.bits.toNat, o'.count.toNat⟩) :
-    Result Unit usize := do
-  let mut w := dst.stickyWriter
-  BitOut.put (&mut w) (&mut o) 2 3
-  let pos := fixedSearch src (&mut hashes) (&t) (&mut w) (&mut o)
-  fixedTail src pos (&t) (&mut w) (&mut o)
-  putSymbol (&mut w) (&mut o) (&t) 256
-  w.finish
-
-private theorem fixedBlock_combine {pos pos0 limit pos4 pos4' : Nat} {ok4 : Bool}
-    {src src1 src2 out0 out4 outF : List UInt8}
-    {oBits oCount bBits bCount : Nat} {tokens : List Spec.Token}
-    (hv : Spec.Valid [] tokens)
-    (hexp : Spec.expand [] tokens = src1.take pos)
-    (hfull : BitAppends ⟨true, written (out0.map UInt8.toNat) pos0, pos0, oBits, oCount⟩ limit
-      ((([false, true, false] ++ tokens.flatMap (Spec.tokenBits Spec.fixedLit Spec.fixedDist)) ++
-          (Spec.literalTokens (src2.drop pos)).flatMap
-            (Spec.tokenBits Spec.fixedLit Spec.fixedDist)) ++
-        Spec.symbolBits Spec.fixedLit 256)
-      ⟨ok4, written (out4.map UInt8.toNat) pos4, pos4, bBits, bCount⟩)
-    (hok4 : ok4 = true)
-    (hsrc1 : src1 = src) (hsrc2 : src2 = src) (hpos0 : pos0 = 0) (hlim : limit = 81920)
-    (hpos4 : pos4 = pos4') (hout4 : out4 = outF) :
-    ∃ tokens', Spec.Valid [] tokens' ∧ Spec.expand [] tokens' = src ∧
-      BitAppends ⟨true, [], 0, oBits, oCount⟩ 81920
-        (Spec.Written.bits false (.fixed tokens'))
-        ⟨true, (outF.take pos4').map UInt8.toNat, pos4', bBits, bCount⟩ := by
-  rw [hsrc1] at hexp
-  rw [hsrc2] at hfull
-  subst hok4 hpos0 hlim hpos4 hout4
-  refine ⟨tokens ++ Spec.literalTokens (src.drop pos),
-    Spec.valid_append [] tokens _ hv (Spec.valid_literalTokens _ _), ?_, ?_⟩
-  · rw [Spec.expand_append]
-    simpa [Spec.expand_literalTokens, List.take_append_drop] using
-      congrArg (· ++ src.drop pos) hexp
-  · simp only [Spec.Written.bits, Spec.fixedBlockBits, List.flatMap_append, List.append_assoc]
-    simpa [written, List.map_take, List.append_assoc] using hfull
-
-mp prove fixedBlock by
-  mp_vcgen
-  all_goals try exact trivial
-  all_goals try (
-    fail_if_success unfold fixedBlock.Post
-    simp only [fixedBlock.Pre, BitOut.put.Pre, fixedSearch.Pre, fixedTail.Pre, putSymbol.Pre] at *
-    try (have := h_fixedSearch.1; have := h_fixedSearch.2.1; clear h_fixedSearch)
-    try clear h_fixedTail h_putSymbol h_put
-    mp_split_hyps
-    first | omega | (exfalso; first | omega | grind [sizeMax]) | grind [sizeMax])
-  case post.then =>
-    intro k hk; cases hk
-    have hwin := w.inside
-    have ha1 := BitAppends.ofPut h_put
-    have e1 := h_put.2.2.2
-    obtain ⟨-, -, e2, ha2⟩ := h_fixedSearch
-    obtain ⟨e3, ha3⟩ := h_fixedTail
-    obtain ⟨e4, ha4⟩ := h_putSymbol
-    simp only [Window.pos, Window.end, Nat.sub_zero, Slice.toList_ofVector,
-      Slice.toList_toVector, Slice.len, UInt64.reduceToNat, and_self, ↓reduceIte,
-      numBits_2_3] at *
-    mp_split_hyps
-    refine ⟨by omega, fun ht => ?_⟩
-    obtain ⟨tokens, hv, hexp, hsearch⟩ := ha2 ht
-    have htail := ha3 ht.lit
-    have heob := ha4 ht.lit
-    have hfull := ((ha1.trans (hsearch.congr (by simp only [*, written]) (by omega) rfl)).trans
-      (htail.congr (by simp only [*, written]) (by omega) rfl)).trans
-      (heob.congr (by simp only [*, written]) (by omega) rfl)
-    refine fixedBlock_combine hv hexp hfull ?_ ?_ ?_ ?_ ?_ ?_ ?_ <;>
-      first | omega | simp only [*]
-  case post.else =>
-    intro k hk; cases hk
-
-set_option mp.autoProve false in
--- Writes the four length and negated-length bytes of a stored block.
-private mp def putStoredHeader (len : usize) (w : &mut StickyWriter UInt8) requires len ≤ 65535
-    ensures w'.end = w.end ∧
-      (w_ok' → w_ok ∧ w'.written = w.written ++
-        [(len % 256).toUInt8, (len / 256).toUInt8,
-         ((len ^^^ 65535) % 256).toUInt8, ((len ^^^ 65535) / 256 % 256).toUInt8].map UInt8.toNat) ∧
-      (w_ok → w.pos + 4 ≤ w.end → w_ok' ∧ w'.pos = w.pos + 4) : Unit := do
-  let n := len.toUInt64
-  w.put (n % 256).toUInt8
-  w.put (n / 256).toUInt8
-  w.put ((n ^^^ 65535) % 256).toUInt8
-  w.put ((n ^^^ 65535) / 256 % 256).toUInt8
-
-mp prove putStoredHeader by
-  mp_vcgen
-  all_goals try exact trivial
-  all_goals try (
-    fail_if_success unfold putStoredHeader.Post
-    mp_split_hyps
-    simp only [putStoredHeader.Pre, Lib.Writer.stickyPut.Post,
-      Window.pos, Window.end, Window.start_lo, Window.start_hi, Nat.zero_add, Nat.add_zero,
-      Nat.sub_zero, Slice.toList_ofVector, Slice.toList_toVector, sizeMax] at *
-    subst_vars
-    first | omega | (exfalso; first | omega | grind [sizeMax]) | grind [sizeMax])
-  case post =>
-    mp_split_hyps
-    simp only [putStoredHeader.Pre, putStoredHeader.Post, Lib.Writer.stickyPut.Post,
-      Window.pos, Window.end, Window.start_lo, Window.start_hi, Slice.toList_ofVector,
-      Slice.toList_toVector, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte] at *
-    obtain ⟨⟨hput1, hroom1, hend1⟩, -⟩ := h_stickyPut
-    obtain ⟨⟨hput2, hroom2, hend2⟩, -⟩ := h_stickyPut_2
-    obtain ⟨⟨hput3, hroom3, hend3⟩, -⟩ := h_stickyPut_3
-    obtain ⟨⟨hput4, hroom4, hend4⟩, -⟩ := h_stickyPut_4
-    have hlen : (UInt64.ofNat len).toNat = len := Nat.mod_eq_of_lt (by omega)
-    have hxor : (UInt64.ofNat len ^^^ 65535).toNat = len ^^^ 65535 := by
-      simp [UInt64.toNat_xor, hlen]
-    have hb1 : (UInt64.ofNat len % 256).toUInt8.toNat = (len % 256).toUInt8.toNat := by
-      simp [UInt64.toNat_toUInt8, UInt64.toNat_mod, hlen]
-    have hb2 : (UInt64.ofNat len / 256).toUInt8.toNat = (len / 256).toUInt8.toNat := by
-      simp [UInt64.toNat_toUInt8, UInt64.toNat_div, hlen]
-    have hb3 : ((UInt64.ofNat len ^^^ 65535) % 256).toUInt8.toNat =
-        ((len ^^^ 65535) % 256).toUInt8.toNat := by
-      simp [UInt64.toNat_toUInt8, UInt64.toNat_mod, hxor]
-    have hb4 : ((UInt64.ofNat len ^^^ 65535) / 256 % 256).toUInt8.toNat =
-        ((len ^^^ 65535) / 256 % 256).toUInt8.toNat := by
-      simp [UInt64.toNat_toUInt8, UInt64.toNat_div, UInt64.toNat_mod, hxor]
-    refine ⟨by omega, fun hok4 => ?_, fun hok hroom => ?_⟩
-    · obtain ⟨hok3, hw4⟩ := hput4 hok4
-      obtain ⟨hok2, hw3⟩ := hput3 hok3
-      obtain ⟨hok1, hw2⟩ := hput2 hok2
-      obtain ⟨hok0, hw1⟩ := hput1 hok1
-      simp only [written] at hw1 hw2 hw3 hw4
-      refine ⟨hok0, ?_⟩
-      simp only [List.map_cons, List.map_nil, List.cons_append, List.nil_append,
-        List.append_assoc, *]
-    · obtain ⟨hok1, hp1⟩ := hroom1 hok (by omega)
-      obtain ⟨hok2, hp2⟩ := hroom2 hok1 (by omega)
-      obtain ⟨hok3, hp3⟩ := hroom3 hok2 (by omega)
-      obtain ⟨hok4, hp4⟩ := hroom4 hok3 (by omega)
-      exact ⟨hok4, by omega⟩
-
-set_option mp.autoProve false in
--- Appends the bytes of `src` through `w`.
-private mp def putBytes (src : &[UInt8]) (w : &mut StickyWriter UInt8) requires src.len ≤ 65535
-    ensures w'.end = w.end ∧
-      (w_ok' → w_ok ∧ w'.written = w.written ++ src.toList.map UInt8.toNat) ∧
-      (w_ok → w.pos + src.len ≤ w.end → w_ok' ∧ w'.pos = w.pos + src.len) : Unit := do
-  for k in 0...<min src.len 65535 invariant pref _ =>
-      w'.hi = w.hi ∧
-      (w_ok' → w_ok ∧ written (w_data'.toList.map UInt8.toNat) w'.lo =
-        written (w_data.toList.map UInt8.toNat) w.lo ++
-          (src.toList.take (min pref.length src.len)).map UInt8.toNat) ∧
-      (w_ok → w.lo + min pref.length src.len ≤ w.hi →
-        w_ok' ∧ w'.lo = w.lo + min pref.length src.len) do
-    w.put src[k]
-
-mp prove putBytes by
-  mp_vcgen
-  all_goals try exact trivial
-  all_goals try have hsp := Range.split_usize hsplit
-  all_goals try (
-    fail_if_success unfold written
-    fail_if_success unfold putBytes.Post
-    mp_split_hyps
-    simp only [putBytes.Pre, Slice.toList_ofVector, Slice.len,
-      Nat.zero_add, Nat.add_zero, Nat.sub_zero, decide_eq_true_eq, sizeMax] at *
-    subst_vars
-    first | omega | (exfalso; first | omega | grind [sizeMax]) | grind [sizeMax])
-  case loop_entry.k =>
-    simp only [Slice.len, Window.start_hi, Window.start_lo, Slice.toVector] at *
-    exact ⟨trivial, fun hok => ⟨hok, by simp [written]⟩, fun hok _ => ⟨hok, rfl⟩⟩
-  case loop_step.k.then =>
-    obtain ⟨hend, hout, hroom⟩ := hinv
-    simp only [putBytes.Pre, Slice.len, Millipede.length_range_usize, decide_eq_true_eq] at *
-    rw [show min 65535 src.toList.length = min pref.length src.toList.length by omega]
-    exact ⟨hend, hout, hroom⟩
-  case loop_step.k.else =>
-    obtain ⟨hend, hout, hroom⟩ := hinv
-    obtain ⟨⟨hput, hputRoom, hputEnd⟩, -⟩ := h_stickyPut
-    simp only [putBytes.Pre, Slice.toList_ofVector, Slice.len,
-      Window.pos, Window.end, Nat.zero_add, Nat.add_zero,
-      Nat.sub_zero, decide_eq_true_eq,
-      and_self, ↓reduceIte, List.length_append, List.length_singleton] at *
-    have hlt : pref.length < src.toList.length := by omega
-    have htake : src.toList.take (min (pref.length + 1) src.toList.length) =
-        src.toList.take (min pref.length src.toList.length) ++ [src.toList[pref.length]] := by
-      rw [show min (pref.length + 1) src.toList.length = pref.length + 1 by omega,
-        show min pref.length src.toList.length = pref.length by omega,
-        List.take_add_one, List.getElem?_eq_getElem hlt]
-      rfl
-    refine ⟨by omega, fun hok' => ?_, fun hok hle => ?_⟩
-    · obtain ⟨hokMid, hw⟩ := hput hok'
-      obtain ⟨hok0, hw0⟩ := hout hokMid
-      refine ⟨hok0, ?_⟩
-      rw [htake, List.map_append, ← List.append_assoc, ← hw0]
-      simpa [Slice.toVector, written, hsp.1, *] using hw
-    · obtain ⟨hokMid, hpos⟩ := hroom hok (by omega)
-      obtain ⟨hok', hpos'⟩ := hputRoom hokMid (by omega)
-      exact ⟨hok', by omega⟩
-  case loop_exit.k =>
-    obtain ⟨hend, hout, hroom⟩ := hinv
-    simp only [putBytes.Post, putBytes.Pre, Slice.len, Window.pos, Window.end,
-      Millipede.length_range_usize] at *
-    rw [show min 65535 src.toList.length = src.toList.length by omega] at hout hroom
-    rw [List.take_of_length_le (by simp)] at hout
-    exact ⟨hend, hout, hroom⟩
-
-private theorem bitAppends_ofSticky {ok₁ ok₂ : Bool} {d₁ d₂ : List UInt8}
-    {pos₁ pos₂ hi₁ hi₂ : Nat} {o : BitOut} {bytes : List UInt8}
-    (hb : o.bits.toNat = 0) (hc : o.count.toNat = 0)
-    (h : hi₂ = hi₁ ∧
-      (ok₂ = true → ok₁ = true ∧ written (d₂.map UInt8.toNat) pos₂ =
-        written (d₁.map UInt8.toNat) pos₁ ++ bytes.map UInt8.toNat) ∧
-      (ok₁ = true → pos₁ + bytes.length ≤ hi₁ → ok₂ = true ∧ pos₂ = pos₁ + bytes.length)) :
-    BitAppends ⟨ok₁, written (d₁.map UInt8.toNat) pos₁, pos₁, o.bits.toNat, o.count.toNat⟩ hi₁
-      (Spec.bitsOf bytes)
-      ⟨ok₂, written (d₂.map UInt8.toNat) pos₂, pos₂, o.bits.toNat, o.count.toNat⟩ :=
-  BitAppends.ofBytes hb hc hb hc h.2.1 h.2.2
-
-set_option mp.autoProve false in
--- The bytes of `src` as one stored block, the last one when `last` holds.
-mp def storedBlock (src : &[UInt8]) (o : &mut BitOut) (dst : &mut (Arr UInt8 81920)) (last : Bool)
+-- The bytes of `src` as one non-final stored block.
+mp def storedBlock (src : &[UInt8]) (o : &mut BitOut) (dst : &mut (Arr UInt8 81920))
     requires src.len ≤ 65535
-    ensures ∃ k, result = ok k ∧ k ≤ 81920 ∧ o'.bits.toNat = 0 ∧ o'.count.toNat = 0 ∧
-      BitAppends ⟨true, [], 0, o.bits.toNat, o.count.toNat⟩ 81920
-        (Spec.Written.bits last (.stored ((8 - (o.count.toNat + 3) % 8) % 8) src.toList))
-        ⟨true, (dst'.toList.take k).map UInt8.toNat, k, 0, 0⟩ : Result Unit usize := do
+    ensures StoredBlockPost src.toList o o' dst' result : Result Unit usize := do
+  let mut b := o
   let mut w := dst.stickyWriter
-  BitOut.put (&mut w) (&mut o) (if last then 1 else 0) 3
-  BitOut.flush (&mut w) (&mut o)
-  putStoredHeader src.len (&mut w)
-  putBytes src (&mut w)
+  BitOut.put (&mut w) (&mut b) 0 3
+  BitOut.flush (&mut w) (&mut b)
+  let n := src.len.toUInt64
+  BitOut.put (&mut w) (&mut b) (n +% (65535 -% n) *% 65536) 32
+  for k in 0...<min src.len 65535 invariant pref _ =>
+      StoredLoopInv src.toList o (min pref.length src.len) w_ok'
+        (written (dst'.toList.map UInt8.toNat) w'.lo) w'.lo w'.hi do
+    w.put src[k]
+  o := b
   w.finish
+
+private theorem storedBlock_entry {src : List UInt8} {o b1 b2 b3 : BitOut}
+    {x1 x2 x3 : Slice UInt8} {w0 w1_ w2_ : Window 0 81920}
+    {d1 : Vector UInt8 x1.toList.length} {v1 : Vector UInt8 81920}
+    {d2 : Vector UInt8 x2.toList.length} {v2 : Vector UInt8 81920}
+    {d3 : Vector UInt8 x3.toList.length} {dOut : Vector UInt8 81920}
+    {u1 u2 u3 : PUnit} {ok1 ok2 ok3 : Bool}
+    {w1 : Window 0 x1.toList.length} {w1' : Window w1.lo w1.hi}
+    {w2 : Window 0 x2.toList.length} {w2' : Window w2.lo w2.hi}
+    {w3 : Window 0 x3.toList.length} {w3' : Window w3.lo w3.hi}
+    {wOut : Window 0 81920}
+    (hs : src.length ≤ 65535)
+    (hp1 : BitOut.put.Post x1 w1 true o 0 3 u1 d1 w1' ok1 b1)
+    (hf2 : BitOut.flush.Post x2 w2 ok1 b1 u2 d2 w2' ok2 b2)
+    (hp3 : BitOut.put.Post x3 w3 ok2 b2
+      (UInt64.ofNat src.length + ((65535 : UInt64) - UInt64.ofNat src.length) * 65536) 32
+      u3 d3 w3' ok3 b3)
+    (hw1 : w1.lo = w0.lo ∧ w1.hi = w0.hi) (hw0 : w0.lo = 0 ∧ w0.hi = 81920)
+    (hw2 : w2.lo = w1_.lo ∧ w2.hi = w1_.hi) (hw1' : w1_.lo = w1'.lo ∧ w1_.hi = w1'.hi)
+    (hw3 : w3.lo = w2_.lo ∧ w3.hi = w2_.hi) (hw2' : w2_.lo = w2'.lo ∧ w2_.hi = w2'.hi)
+    (hwOut : wOut.lo = w3'.lo ∧ wOut.hi = w3'.hi)
+    (hx2 : x2.toList = v1.toList) (hd1 : v1.toList = d1.toList)
+    (hx3 : x3.toList = v2.toList) (hd2 : v2.toList = d2.toList)
+    (hd3 : dOut.toList = d3.toList) :
+    StoredLoopInv src o (min 0 src.length) ok3
+      (written (dOut.toList.map UInt8.toNat) wOut.lo) wOut.lo wOut.hi := by
+  have hb2 := hf2.2.1
+  have hc2 := hf2.2.2.1
+  have he1 : w1'.hi = w1.hi := hp1.2.2.2
+  have he2 : w2'.hi = w2.hi := hf2.2.2.2.2
+  have he3 : w3'.hi = w3.hi := hp3.2.2.2
+  have ha1' : BitAppends
+      ⟨true, [], 0, o.bits.toNat, o.count.toNat⟩ 81920 (Spec.numBits 0 3)
+      ⟨ok1, written (d1.toList.map UInt8.toNat) w1'.lo, w1'.lo,
+        b1.bits.toNat, b1.count.toNat⟩ := by
+    have := BitAppends.ofPut hp1
+    simpa only [hw1.1, hw0.1, hw1.2, hw0.2, he1, written, List.take_zero,
+      UInt64.reduceToNat] using this
+  have ha2' : BitAppends
+      ⟨ok1, written (d1.toList.map UInt8.toNat) w1'.lo, w1'.lo, b1.bits.toNat, b1.count.toNat⟩
+      81920 (List.replicate ((8 - b1.count.toNat) % 8) false)
+      ⟨ok2, written (d2.toList.map UInt8.toNat) w2'.lo, w2'.lo,
+        b2.bits.toNat, b2.count.toNat⟩ := by
+    have := BitAppends.ofFlush hf2
+    simpa only [hw2.1, hw1'.1, hw2.2, hw1'.2, he1, hw1.2, hw0.2, he2, hx2, hd1] using this
+  have ha3' : BitAppends
+      ⟨ok2, written (d2.toList.map UInt8.toNat) w2'.lo, w2'.lo, b2.bits.toNat, b2.count.toNat⟩
+      81920 (Spec.numBits (UInt64.ofNat src.length +
+        ((65535 : UInt64) - UInt64.ofNat src.length) * 65536).toNat 32)
+      ⟨ok3, written (dOut.toList.map UInt8.toNat) wOut.lo,
+        wOut.lo, b3.bits.toNat, b3.count.toNat⟩ := by
+    have := BitAppends.ofPut hp3
+    simpa only [hw3.1, hw2'.1, hw3.2, hw2'.2, he2, hw2.2, hw1'.2, he1, hw1.2, hw0.2, he3,
+      hx3, hd2, ← hwOut.1, ← hd3, UInt64.reduceToNat] using this
+  have hc3 := ha3'.2.1
+  dsimp only at hc3
+  simp only [Spec.length_numBits, hc2] at hc3
+  have hb3 := bitAppends_bits_zero ha3' (by simp [hb2, hc2]) hc3
+  rw [numBits_storedLen hs] at ha3'
+  have hc1 := ha1'.2.1
+  simp only [Spec.length_numBits] at hc1
+  unfold StoredLoopInv
+  refine ⟨by omega, ?_⟩
+  have h123 := (ha1'.trans ha2').trans ha3'
+  rw [Nat.zero_min, List.take_zero, Spec.bitsOf, List.flatMap_nil, List.append_nil, ← hc1]
+  simp only [List.append_assoc] at h123 ⊢
+  simpa only [hb3, hc3] using h123
+
+private theorem storedBlock_post {src : List UInt8} {o b1 b2 b3 : BitOut}
+    {x2 x3 : Slice UInt8} {d2 : Vector UInt8 x2.toList.length}
+    {d3 : Vector UInt8 x3.toList.length} {dOut : Vector UInt8 81920}
+    {u2 u3 : PUnit} {ok1 ok2 ok3 : Bool}
+    {w2 : Window 0 x2.toList.length} {w2' : Window w2.lo w2.hi}
+    {w3 : Window 0 x3.toList.length} {w3' : Window w3.lo w3.hi}
+    {bOut : Window 0 81920} {wOk : Bool}
+    (hs : src.length ≤ 65535)
+    (hf2 : BitOut.flush.Post x2 w2 ok1 b1 u2 d2 w2' ok2 b2)
+    (hp3 : BitOut.put.Post x3 w3 ok2 b2
+      (UInt64.ofNat src.length + ((65535 : UInt64) - UInt64.ofNat src.length) * 65536) 32
+      u3 d3 w3' ok3 b3)
+    (hinv : StoredLoopInv src o (min 65535 src.length) wOk
+      (written (dOut.toList.map UInt8.toNat) bOut.lo) bOut.lo bOut.hi)
+    (hok : wOk = true) :
+    StoredBlockPost src o b3 dOut ((ok bOut.lo : Result Unit usize)) := by
+  unfold StoredBlockPost
+  have ha3 := BitAppends.ofPut hp3
+  have hb2 := hf2.2.1
+  have hc2 := hf2.2.2.1
+  have hc3 := ha3.2.1
+  dsimp only at hc3
+  simp only [Spec.length_numBits, hc2] at hc3
+  have hb3 := bitAppends_bits_zero ha3 (by simp [hb2, hc2]) hc3
+  unfold StoredLoopInv at hinv
+  obtain ⟨hhi, hba⟩ := hinv
+  have hle : bOut.lo ≤ 81920 := by
+    have := bOut.inside
+    omega
+  refine ⟨bOut.lo, rfl, hle, hb3, hc3, ?_⟩
+  have h03 : Spec.numBits 0 3 = [false, false, false] := rfl
+  rw [Nat.min_eq_right hs, List.take_length, hok, written, ← List.map_take] at hba
+  simpa only [Spec.Written.bits, Spec.storedBlockBits, h03, List.append_assoc] using hba
+
+private theorem storedBlock_err {src : List UInt8} {o bOut : BitOut}
+    {dOut : Vector UInt8 81920} {wOut : Window 0 81920} {wOk : Bool}
+    (hs : src.length ≤ 65535)
+    (hinv : StoredLoopInv src o (min 65535 src.length) wOk
+      (written (dOut.toList.map UInt8.toNat) wOut.lo) wOut.lo wOut.hi)
+    (hok : ¬ wOk = true) :
+    StoredBlockPost src o bOut dOut (err PUnit.unit) := by
+  unfold StoredLoopInv at hinv
+  have ho := o.small
+  have hlen :
+      (Spec.numBits 0 3 ++ List.replicate ((8 - (o.count.toNat + 3) % 8) % 8) false ++
+        Spec.numBits src.length 16 ++ Spec.numBits (65535 - src.length) 16 ++
+        Spec.bitsOf (src.take (min 65535 src.length))).length ≤ 42 + 8 * 65535 := by
+    simp only [List.length_append, Spec.length_numBits, List.length_replicate,
+      Spec.length_bitsOf, Nat.min_eq_right hs, List.take_length]
+    omega
+  have hwok := (hinv.2.2.2 rfl (by
+    dsimp only
+    omega)).1
+  exact False.elim (hok hwok)
+
+private theorem storedLoopInv_step {src : List UInt8} {o : BitOut} {pref : List Nat} {cur : Nat}
+    {suff : List Nat} {x1 : Slice UInt8} {w1 : Window 0 x1.toList.length}
+    {u : PUnit} {d0 d3 : Vector UInt8 81920} {d2 : Vector UInt8 x1.toList.length}
+    {w2 : Window w1.lo w1.hi} {wOut : Window 0 81920} {w0 : Window 0 81920}
+    {wOk₁ wOk₂ : Bool} {b : UInt8}
+    (hinv : StoredLoopInv src o (min pref.length src.length) wOk₁
+      (written (d0.toList.map UInt8.toNat) w0.lo) w0.lo w0.hi)
+    (hsp : Writer.stickyPut.Post x1 w1 wOk₁ b u d2 w2 wOk₂)
+    (hsplit : ({ lo := 0, hi := 65535 } : Range usize).toList = pref ++ cur :: suff)
+    (hlt : cur < src.length) (hb : b = src[cur]'hlt)
+    (hx : x1.toList = d0.toList) (hd : d3.toList = d2.toList)
+    (hw1 : w1.lo = w0.lo ∧ w1.hi = w0.hi)
+    (hwOut : wOut.lo = w2.lo ∧ wOut.hi = w2.hi) :
+    StoredLoopInv src o (min (pref.length + 1) src.length) wOk₂
+      (written (d3.toList.map UInt8.toNat) wOut.lo) wOut.lo wOut.hi := by
+  obtain ⟨rfl, _⟩ := Range.split_usize hsplit
+  simp only [Writer.stickyPut.Post, Window.pos, Window.end] at hsp
+  obtain ⟨⟨hput, hputRoom, hputEnd⟩, -⟩ := hsp
+  unfold StoredLoopInv at hinv ⊢
+  obtain ⟨hend, ha⟩ := hinv
+  have htake : src.take (min (pref.length + 1) src.length) =
+      src.take (min pref.length src.length) ++ [src[pref.length]] := by
+    rw [show min (pref.length + 1) src.length = pref.length + 1 by omega,
+      show min pref.length src.length = pref.length by omega,
+      List.take_add_one, List.getElem?_eq_getElem hlt]
+    rfl
+  have hstep := bitAppends_ofSticky (o := ⟨0, 0, by decide⟩) (bytes := [b])
+    (d₁ := d0.toList) (d₂ := d3.toList) (pos₁ := w0.lo) (pos₂ := wOut.lo)
+    (hi₁ := w0.hi) (hi₂ := wOut.hi)
+    rfl rfl ⟨by omega,
+      fun hok => by
+        obtain ⟨hok0, hw⟩ := hput hok
+        refine ⟨hok0, ?_⟩
+        rw [hwOut.1, hd]
+        simpa [hx, hw1.1, List.map_append] using hw,
+      fun hok hroom => by
+        simp only [List.length_singleton] at hroom ⊢
+        obtain ⟨hok0, hpos⟩ := hputRoom hok (by omega)
+        exact ⟨hok0, by omega⟩⟩
+  refine ⟨by omega, ?_⟩
+  have hbit : Spec.bitsOf [src[pref.length]] = List.flatMap Spec.byteBits [src[pref.length]] := rfl
+  rw [htake, Spec.bitsOf, List.flatMap_append, ← Spec.bitsOf, ← hbit, ← List.append_assoc]
+  exact ha.trans (by
+    simpa only [hb, List.append_nil, hend, UInt64.reduceToNat] using hstep)
 
 mp prove storedBlock by
-  mp_vcgen
-  all_goals try exact trivial
+  intro src o dst
+  vcgen [storedBlock, storedBlock.Pre, storedBlock.Post, Millipede.Branch.arm_spec,
+    -Millipede.Branch.arm]
+  all_goals try (with_reducible first
+    | exact trivial
+    | exact rfl
+    | exact Nat.le_refl _
+    | exact win81920_init
+    | exact slice81920_span
+    | exact range_0_65535_le
+    | exact flushPre_ok _ _ _ _
+    | exact stickyPutPre_ok _ _ _ _
+    | exact Window.inside _
+    | exact win_inside_all
+    | exact Slice.bounded _
+    | exact ⟨Nat.le_refl _, Slice.bounded _⟩
+    | exact ⟨Nat.le_refl _, dst.bounded⟩)
   all_goals try (
-    fail_if_success unfold storedBlock.Post
-    mp_split_hyps
-    simp only [storedBlock.Pre, BitOut.put.Pre, putStoredHeader.Pre,
-      putBytes.Pre, Slice.toList_ofVector, Slice.toList_toVector, Slice.len,
-      Nat.zero_add, Nat.sub_zero, sizeMax] at *
-    subst_vars
-    first | omega | (exfalso; first | omega | grind [sizeMax]) | grind [sizeMax])
-  all_goals
-    have ha1 := BitAppends.ofPut h_put
-    have hpe := h_put.2.2.2
-    have ha2 := BitAppends.ofFlush h_flush
-    obtain ⟨-, hb2, hc2, -, hfe⟩ := h_flush
-    have ha3 := bitAppends_ofSticky hb2 hc2 h_putStoredHeader
-    have heh := h_putStoredHeader.1
-    have ha4 := bitAppends_ofSticky hb2 hc2 h_putBytes
-    have heb := h_putBytes.1
-    simp only [storedBlock.Pre, storedBlock.Post, BitOut.put.Post, Window.pos, Window.end,
-      Nat.sub_zero, Slice.toList_ofVector, Slice.toList_toVector, Slice.len, UInt64.reduceToNat,
-      Bool.not_eq_true, and_self, true_and, ↓reduceIte] at *
-    mp_split_hyps
-    have h4 : src.toList.length < 65536 := by omega
-    have hbits : Spec.bitsOf [(src.toList.length % 256).toUInt8, (src.toList.length / 256).toUInt8,
-          ((src.toList.length ^^^ 65535) % 256).toUInt8,
-          ((src.toList.length ^^^ 65535) / 256 % 256).toUInt8] =
-        Spec.numBits src.toList.length 16 ++ Spec.numBits (65535 - src.toList.length) 16 := by
-      have hx := xor_65535 h4
-      have hsplit4 : [(src.toList.length % 256).toUInt8, (src.toList.length / 256).toUInt8,
-          ((src.toList.length ^^^ 65535) % 256).toUInt8,
-          ((src.toList.length ^^^ 65535) / 256 % 256).toUInt8] =
-        [(src.toList.length % 256).toUInt8, (src.toList.length / 256).toUInt8] ++
-          [((65535 - src.toList.length) % 256).toUInt8,
-           ((65535 - src.toList.length) / 256 % 256).toUInt8] := by simp [hx]
-      rw [hsplit4, show Spec.bitsOf (_ ++ _) = Spec.bitsOf _ ++ Spec.bitsOf _ from
-          List.flatMap_append, bitsOf_u16 h4, bitsOf_u16_mod (by omega)]
-    rw [hbits] at ha3
-    have hc1 := ha1.2.1
-    simp only [Spec.length_numBits] at hc1
-    have hif1 : Spec.numBits 1 3 = [true, false, false] := numBits_if_last_3 true
-    have hif0 : Spec.numBits 0 3 = [false, false, false] := numBits_if_last_3 false
-    have hsm := o.small
-    have hall := (((ha1.trans (ha2.congr (by simp only [*, written]) (by omega) rfl)).trans
-      (ha3.congr (by simp only [*, written]) (by omega) rfl)).trans
-      (ha4.congr (by simp only [*, written]) (by omega) rfl))
-    have hroom := hall.2.2 rfl (by
-      simp only [List.length_append, List.length_replicate, List.length_cons, List.length_nil,
-        Spec.length_numBits, Spec.length_bitsOf, *]
-      omega)
-    simp only [List.length_append, List.length_replicate, List.length_cons, List.length_nil,
-      Spec.length_numBits, Spec.length_bitsOf, *] at hroom
-  case post.then.then | post.else.then =>
-    refine ⟨_, rfl, by omega, hb2, hc2, ?_⟩
-    simpa only [Spec.Written.bits, Spec.storedBlockBits, hif1, hif0, hc1, hb2, hc2,
-      written, List.take_zero, List.map_take, List.append_assoc, hroom.1, *] using
-      hall.congr (by simp only [*, written, List.take_zero]) (by omega)
-        (by simp only [*, written])
-  case post.then.else | post.else.else =>
-    exact False.elim (Bool.false_ne_true hroom.1)
+    with_reducible apply bot_false
+    simp only [storedBlock.Pre, Slice.len, decide_eq_true_eq, sizeMax_eq] at *
+    try have _ := Range.split_usize ‹_›
+    omega)
+  all_goals try (
+    fail_if_success (with_reducible first | unfold StoredLoopInv | unfold storedBlock.Post)
+    try dsimp only at *
+    first
+      | exact bitPutPre_lit _ _ _ _ _ (by decide)
+      | (simp only [and_self, ↓reduceIte, eq_self, sizeMax_eq, Slice.toList_ofVector,
+           Slice.len, Vector.length_toList, Nat.sub_zero, Nat.zero_add] at *
+         first
+           | exact rfl
+           | (refine ⟨Nat.le_refl _, ?_⟩
+              simp only [*, Vector.length_toList]
+              done)
+           | exact win_repack_sub _ ‹_›
+           | (refine win_inside_of_len _ ?_
+              simp only [*, Vector.length_toList]
+              done)
+           | (refine win_inside_step_of _ (win_inside_of_len _ ?_)
+              simp only [*, Vector.length_toList]
+              done)))
+  all_goals (
+    try dsimp only
+    try simp only [Slice.len, Nat.sub_zero,
+      and_self, ↓reduceIte, eq_self, Slice.toList_ofVector,
+      List.length_nil, List.length_append, List.length_singleton,
+      Millipede.length_range_usize, decide_eq_true_eq] at *
+    first
+      | (unfold storedBlock.Post
+         exact storedBlock_post
+           (by simpa only [storedBlock.Pre, Slice.len, decide_eq_true_eq] using
+             ‹storedBlock.Pre _ _ _›)
+           ‹BitOut.flush.Post _ _ _ _ _ _ _ _ _›
+           ‹BitOut.put.Post _ _ _ _ (_ + _) 32 _ _ _ _ _›
+           ‹StoredLoopInv _ _ _ _ _ _ _› ‹_ = true›)
+      | (unfold storedBlock.Post
+         exact storedBlock_err
+           (by simpa only [storedBlock.Pre, Slice.len, decide_eq_true_eq] using
+             ‹storedBlock.Pre _ _ _›)
+           ‹StoredLoopInv _ _ _ _ _ _ _› ‹¬ _ = true›)
+      | (obtain ⟨rfl, _⟩ := Range.split_usize ‹_›
+         rw [Nat.min_eq_right (by omega : src.toList.length ≤ 65535),
+           ← Nat.min_eq_right ‹src.toList.length ≤ _›]
+         exact ‹StoredLoopInv _ _ _ _ _ _ _›)
+      | exact storedLoopInv_step ‹StoredLoopInv _ _ _ _ _ _ _›
+          ‹Writer.stickyPut.Post _ _ _ _ _ _ _ _› ‹_› ‹_›
+          (by simp only [← Slice.toList_toVector, Vector.getElem_toList, Nat.zero_add])
+          ‹_› ‹_› ‹_› ‹_›
+      | exact storedBlock_entry
+          (by simpa only [storedBlock.Pre, Slice.len, decide_eq_true_eq] using
+            ‹storedBlock.Pre _ _ _›)
+          ‹BitOut.put.Post _ _ true o 0 3 _ _ _ _ _›
+          ‹BitOut.flush.Post _ _ _ _ _ _ _ _ _›
+          ‹BitOut.put.Post _ _ _ _ (_ + _) 32 _ _ _ _ _›
+          ‹_› ‹_› ‹_› ‹_› ‹_› ‹_›
+          ‹_› ‹_› ‹_› ‹_› ‹_› ‹_›)
 
 set_option mp.autoProve false in
 -- One block of the first `len` bytes of `raw`, the shorter of their fixed codes and the bytes
--- stored, into `dst`; gives the number of bytes written.
+-- stored, into `dst`. Gives the number of bytes written.
 public mp def packBlock (raw : &(Arr UInt8 65535)) (len : usize) (hashes : &mut (Arr UInt64 16384))
     (t : &Tables) (o : &mut BitOut) (dst : &mut (Arr UInt8 81920)) requires len ≤ 65535
     ensures result ≤ 81920 ∧ (TablesOk t → ∃ b : Spec.Written,
       Spec.BlockValid (raw.toList.take len) o'.count.toNat b ∧
       BitAppends ⟨true, [], 0, o.bits.toNat, o.count.toNat⟩ 81920 (b.bits false)
-        ⟨true, (dst'.toList.take result).map UInt8.toNat, result, o'.bits.toNat, o'.count.toNat⟩) :
+        ⟨true, (dst'.toList.take result).map UInt8.toNat, result,
+          o'.bits.toNat, o'.count.toNat⟩) :
     usize := do
   let saved := o
-  match fixedBlock (&raw[0...<len]) (&mut hashes) (&t) (&mut o) (&mut dst) with
+  let mut w := dst.stickyWriter
+  BitOut.put (&mut w) (&mut o) 2 3
+  fixedSearch (&raw[0...<len]) (&mut hashes) (&t) (&mut w) (&mut o)
+  BitOut.put (&mut w) (&mut o) 0 7
+  match w.finish with
   | ok k => if k ≤ len + 5 then return k
   | err _ => ()
   o := saved
-  match storedBlock (&raw[0...<len]) (&mut o) (&mut dst) false with
+  match storedBlock (&raw[0...<len]) (&mut o) (&mut dst) with
   | ok k => return k
   | err _ => return 0
 
+private theorem packBlock_stored_ok {raw : Arr UInt8 65535} {len p : Nat} {t : Tables}
+    {o o' : BitOut} {d' : Arr UInt8 81920} {x : Slice UInt8} {r : Result Unit Nat}
+    {cond : Prop} [Decidable cond] (hcond : cond ↔ len = 65535) (hlen : len ≤ 65535)
+    (hxs : if cond then x.toList = raw.toList
+      else x.toList = List.take (len - 0) (List.drop 0 raw.toList))
+    (hs : StoredBlockPost x.toList o o' d' r) (hok2 : r = ok p) :
+    p ≤ 81920 ∧ (TablesOk t → ∃ b : Spec.Written,
+      Spec.BlockValid (raw.toList.take len) o'.count.toNat b ∧
+      BitAppends ⟨true, [], 0, o.bits.toNat, o.count.toNat⟩ 81920 (b.bits false)
+        ⟨true, (d'.toList.take p).map UInt8.toNat, p, o'.bits.toNat, o'.count.toNat⟩) := by
+  have hx := packBlock_slice hcond hxs
+  unfold StoredBlockPost at hs
+  obtain ⟨k, hok, hk, hb0, hc0, hst⟩ := hs
+  rw [hok] at hok2
+  cases hok2
+  rw [hx] at hst
+  refine ⟨hk, fun _ => ?_⟩
+  refine ⟨.stored ((8 - (o.count.toNat + 3) % 8) % 8) (raw.toList.take len),
+    ⟨rfl, by omega, by
+      simp [List.length_take]
+      omega, hc0⟩, ?_⟩
+  simpa [hb0, hc0] using hst
+
 mp prove packBlock by
-  mp_vcgen
-  all_goals try exact trivial
+  intro raw len hashes t o dst
+  vcgen [packBlock, packBlock.Pre, packBlock.Post, Millipede.Branch.arm_spec, -Millipede.Branch.arm]
+  all_goals try (with_reducible first
+    | exact trivial
+    | exact rfl
+    | exact Nat.le_refl _
+    | exact win81920_init
+    | exact slice81920_span
+    | exact Window.inside _
+    | exact win_inside_all
+    | exact Slice.bounded _
+    | exact ⟨Nat.le_refl _, Slice.bounded _⟩
+    | exact ⟨Nat.le_refl _, dst.bounded⟩)
   all_goals try (
-    fail_if_success unfold packBlock.Post
-    try clear h_fixedBlock
-    simp only [packBlock.Pre, fixedBlock.Pre, storedBlock.Pre, Slice.len,
-      Nat.zero_add, Nat.sub_zero, List.drop_zero, true_and,
-      sizeMax_eq, Scalar.toNat_usize, Scalar.bound_usize] at *
-    mp_split_hyps
-    first | omega | (exfalso; omega) |
-      (by_cases h65 : len = 65535 <;> simp_all [Vector.length_toList, List.length_take] <;> omega))
-  case post.fixedBlock_ok.then =>
-    mp_split_hyps
-    simp only [packBlock.Post, packBlock.Pre, Nat.sub_zero, List.drop_zero, true_and] at *
-    have hx : x.toList = List.take len raw.toList := by
-      by_cases h65 : len = 65535 <;>
-        simp_all [List.take_of_length_le, Vector.length_toList]
-    obtain ⟨hk, hfx⟩ := h_fixedBlock _ ‹_›
-    refine ⟨hk, fun ht => ?_⟩
-    obtain ⟨tokens, hv, hexp, happ⟩ := hfx ht
-    refine ⟨.fixed tokens, ⟨hv, by simpa [hx] using hexp⟩, ?_⟩
-    exact happ
-  case post.fixedBlock_ok.else.storedBlock_err | post.fixedBlock_err.storedBlock_err =>
-    obtain ⟨k, hok, -⟩ := h_storedBlock
-    rw [hok] at h_storedBlock_err
-    cases h_storedBlock_err
-  case post.fixedBlock_ok.else.storedBlock_ok | post.fixedBlock_err.storedBlock_ok =>
-    mp_split_hyps
-    simp only [packBlock.Post, packBlock.Pre, Nat.sub_zero, List.drop_zero, true_and] at *
-    have hx : x.toList = List.take len raw.toList := by
-      by_cases h65 : len = 65535 <;>
-        simp_all [List.take_of_length_le, Vector.length_toList]
-    obtain ⟨k, hok, hk, hb0, hc0, hst⟩ := h_storedBlock
-    rw [hok] at h_storedBlock_ok
-    cases h_storedBlock_ok
-    rw [hx] at hst
-    refine ⟨hk, fun _ => ?_⟩
-    refine ⟨.stored ((8 - (o.count.toNat + 3) % 8) % 8) (raw.toList.take len),
-      ⟨rfl, by omega, by simp [List.length_take]; omega, hc0⟩, ?_⟩
-    simpa [hb0, hc0] using hst
-
-set_option mp.autoProve false in
--- Writes the low 32 bits of `val` as four little-endian bytes.
-private mp def putU32LE (w : &mut StickyWriter UInt8) (val : UInt64)
-    ensures w'.end = w.end ∧
-      (w_ok' → w_ok ∧ w'.written = w.written ++
-        [(val % 256).toUInt8, (val / 256 % 256).toUInt8,
-         (val / 65536 % 256).toUInt8, (val / 16777216 % 256).toUInt8].map UInt8.toNat) ∧
-      (w_ok → w.pos + 4 ≤ w.end → w_ok' ∧ w'.pos = w.pos + 4) : Unit := do
-  for k in 0...<4 invariant pref _ =>
-      w'.hi = w.hi ∧
-      (w_ok' → w_ok ∧ written (w_data'.toList.map UInt8.toNat) w'.lo =
-        written (w_data.toList.map UInt8.toNat) w.lo ++
-          ([(val % 256).toUInt8, (val / 256 % 256).toUInt8,
-            (val / 65536 % 256).toUInt8, (val / 16777216 % 256).toUInt8].take pref.length).map
-            UInt8.toNat) ∧
-      (w_ok → w.lo + pref.length ≤ w.hi → w_ok' ∧ w'.lo = w.lo + pref.length) do
-    w.put (val >>> (8 * k.toUInt64) % 256).toUInt8
-
-mp prove putU32LE by
-  mp_vcgen
-  all_goals try exact trivial
-  all_goals try have hsp := Range.split_usize hsplit
+    with_reducible apply bot_false
+    simp only [packBlock.Pre, Scalar.toNat_usize, decide_eq_true_eq] at *
+    omega)
   all_goals try (
-    fail_if_success unfold written
-    fail_if_success unfold putU32LE.Post
-    try have := w_data.bounded
-    mp_split_hyps
-    simp only [sizeMax_eq, Scalar.toNat_u64, UInt64.reduceToNat,
-      Nat.zero_le, Nat.le_refl, and_self, not_true_eq_false] at *
-    try contradiction
-    subst_vars
-    first | omega | (exfalso; first | omega | grind [sizeMax]) | grind [sizeMax])
-  case loop_entry =>
-    simp only [Window.start_hi, Window.start_lo, Slice.toVector] at *
-    exact ⟨trivial, fun hok => ⟨hok, by simp [written]⟩, fun hok _ => ⟨hok, rfl⟩⟩
-  case loop_step =>
-    obtain ⟨hend, hout, hroom⟩ := hinv
-    obtain ⟨⟨hput, hputRoom, hputEnd⟩, -⟩ := h_stickyPut
-    simp only [Slice.toList_ofVector, Window.pos, Window.end, Nat.add_zero, Nat.sub_zero,
-      and_self, ↓reduceIte, List.length_append, List.length_cons, List.length_nil] at *
-    have hbyte : (val >>> (8 * k.toUInt64) % 256).toUInt8 =
-        [(val % 256).toUInt8, (val / 256 % 256).toUInt8,
-         (val / 65536 % 256).toUInt8, (val / 16777216 % 256).toUInt8][k]'(by simp; omega) := by
-      rcases (show k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 by omega) with rfl | rfl | rfl | rfl <;>
-        apply UInt8.toNat_inj.mp <;>
-        simp [Nat.shiftRight_eq_div_pow] <;> omega
-    have htake : ([(val % 256).toUInt8, (val / 256 % 256).toUInt8,
-          (val / 65536 % 256).toUInt8, (val / 16777216 % 256).toUInt8].take (pref.length + 1)).map
-          UInt8.toNat =
-        ([(val % 256).toUInt8, (val / 256 % 256).toUInt8,
-          (val / 65536 % 256).toUInt8, (val / 16777216 % 256).toUInt8].take pref.length).map
-          UInt8.toNat ++
-        [(val >>> (8 * k.toUInt64) % 256).toUInt8.toNat] := by
-      have hp : pref.length = k := by omega
-      rw [hp, List.take_add_one, List.getElem?_eq_getElem (by simp; omega), Option.toList_some,
-        hbyte, List.map_append]
-      rfl
-    refine ⟨by omega, fun hok' => ?_, fun hok hle => ?_⟩
-    · obtain ⟨hokMid, hw⟩ := hput hok'
-      obtain ⟨hok0, hw0⟩ := hout hokMid
-      refine ⟨hok0, ?_⟩
-      rw [htake, ← List.append_assoc, ← hw0]
-      simpa [Slice.toVector, written, hsp.1, *] using hw
-    · obtain ⟨hokMid, hpos⟩ := hroom hok (by omega)
-      obtain ⟨hok', hpos'⟩ := hputRoom hokMid (by omega)
-      exact ⟨hok', by omega⟩
-  case loop_exit =>
-    obtain ⟨hend, hout, hroom⟩ := hinv
-    simp only [putU32LE.Post, Window.pos, Window.end, Millipede.length_range_usize] at *
-    exact ⟨hend, hout, hroom⟩
+    fail_if_success (with_reducible unfold packBlock.Post)
+    try dsimp only at *
+    first
+      | exact bitPutPre_lit _ _ _ _ _ (by decide)
+      | (have hx := packBlock_slice (by simp : (0 = 0 ∧ len - 0 = 65535) ↔ len = 65535) ‹_›
+         simp only [fixedSearch.Pre, storedBlock.Pre, packBlock.Pre, Slice.len,
+           hx, List.length_take, Vector.length_toList, decide_eq_true_eq] at *
+         omega)
+      | (simp only [and_self, ↓reduceIte, eq_self, sizeMax_eq, Slice.toList_ofVector, Slice.len,
+           Vector.length_toList, Nat.sub_zero, Nat.zero_add, List.drop_zero,
+           packBlock.Pre, decide_eq_true_eq, Scalar.toNat_usize, Scalar.bound_usize] at *
+         try rw [len_step ‹_›]
+         first
+           | exact rfl
+           | exact ⟨Nat.le_refl _, Slice.bounded _⟩
+           | (refine ⟨Nat.le_refl _, ?_⟩
+              simp only [*, Vector.length_toList]
+              done)
+           | exact win_repack_sub _ ‹_›
+           | (refine win_inside_of_len _ ?_
+              simp only [*, Vector.length_toList]
+              done)
+           | (refine win_inside_step_of _ (win_inside_of_len _ ?_)
+              simp only [*, Vector.length_toList]
+              done)
+           | (try rw [List.length_take] at *
+              omega)))
   all_goals
-    exfalso
-    first | omega | (simp only [Scalar.toNat_u64, UInt64.reduceToNat] at *; omega)
+    try dsimp only at *
+    first
+      | (have hs := ‹storedBlock.Post _ _ _ _ _ _›
+         unfold storedBlock.Post StoredBlockPost at hs
+         obtain ⟨k, hok, -⟩ := hs
+         have he := ‹_ = Result.err _›
+         rw [hok] at he
+         cases he)
+      | (fail_if_success (have := ‹storedBlock.Post _ _ _ _ _ _›)
+         have ha1 := BitAppends.ofPut ‹BitOut.put.Post _ _ _ _ 2 3 _ _ _ _ _›
+         have e1 := ‹BitOut.put.Post _ _ _ _ 2 3 _ _ _ _ _›.2.2.2
+         have hf := ‹fixedSearch.Post _ _ _ _ _ _ _ _ _ _ _ _ _›
+         unfold fixedSearch.Post FixedSearchPost at hf
+         obtain ⟨e2, ha2⟩ := hf
+         have ha3 := BitAppends.ofPut ‹BitOut.put.Post _ _ _ _ 0 7 _ _ _ _ _›
+         have hx := packBlock_slice (by simp : (0 = 0 ∧ len - 0 = 65535) ↔ len = 65535) ‹_›
+         mp_split_hyps
+         simp only [packBlock.Post, packBlock.Pre, Window.end, Window.pos,
+           Nat.sub_zero, Slice.len, Slice.toList_ofVector,
+           decide_eq_true_eq, and_self, ↓reduceIte] at *
+         have := len_step ‹_›
+         refine ⟨by omega, fun ht => ?_⟩
+         obtain ⟨tokens, hv, hexp, hsearch⟩ := ha2 ht
+         refine ⟨.fixed tokens, ⟨hv, by simpa [hx] using hexp⟩, ?_⟩
+         simp only [UInt64.reduceToNat, numBits_2_3] at ha1
+         simp only [UInt64.reduceToNat, numBits_0_7] at ha3
+         simpa only [Spec.Written.bits, Spec.fixedBlockBits, List.append_assoc,
+           written, List.take_zero, List.map_take, *] using
+           ((ha1.congr (by simp only [*, written, List.take_zero]) (by omega) rfl).trans
+             (hsearch.congr (by simp only [*, written]) (by omega) rfl)).trans
+             (ha3.congr (by simp only [*, written]) (by omega) (by simp only [*, written])))
+      | (unfold packBlock.Post
+         have hlen : len ≤ 65535 :=
+           (by simpa only [packBlock.Pre, decide_eq_true_eq] using ‹packBlock.Pre _ _ _ _ _ _› :
+             len ≤ 65535 ∧ _).1
+         refine packBlock_stored_ok (by simp : (0 = 0 ∧ len - 0 = 65535) ↔ len = 65535)
+           hlen ?_ ‹storedBlock.Post _ _ _ _ _ _› ‹_›
+         assumption)
 
 set_option mp.autoProve false in
 -- An empty last block of fixed codes, the bits left padded to a byte, and the gzip trailer of
--- the CRC `crc`, before its final complement, and the length `size`; gives the number of bytes
+-- the CRC `crc`, before its final complement, and the length `size`. Gives the number of bytes
 -- written.
-public mp def finishStream (o : &mut BitOut) (dst : &mut (Arr UInt8 81920)) (crc : UInt64) (size : UInt64)
+public mp def finishStream (o : &mut BitOut) (dst : &mut (Arr UInt8 81920))
+    (crc : UInt64) (size : UInt64)
     ensures result ≤ 81920 ∧ o'.bits.toNat = 0 ∧ o'.count.toNat = 0 ∧
       BitAppends ⟨true, [], 0, o.bits.toNat, o.count.toNat⟩ 81920
         (Spec.fixedBlockBits true [] ++ List.replicate ((8 - (o.count.toNat + 10) % 8) % 8) false ++
@@ -1127,69 +1149,97 @@ public mp def finishStream (o : &mut BitOut) (dst : &mut (Arr UInt8 81920)) (crc
           Spec.numBits (size % 2 ^ 32) 32)
         ⟨true, (dst'.toList.take result).map UInt8.toNat, result, 0, 0⟩ : usize := do
   let mut w := dst.stickyWriter
-  BitOut.put (&mut w) (&mut o) 3 3
-  BitOut.put (&mut w) (&mut o) 0 7
+  BitOut.put (&mut w) (&mut o) 3 10
   BitOut.flush (&mut w) (&mut o)
   let check := (crc ^^^ 4294967295) % 4294967296
-  putU32LE (&mut w) check
-  putU32LE (&mut w) size
+  BitOut.put (&mut w) (&mut o) check 32
+  BitOut.put (&mut w) (&mut o) size 32
   match w.finish with
   | ok k => return k
   | err _ => return 0
 
 mp prove finishStream by
-  mp_vcgen
-  all_goals try exact trivial
+  intro o dst crc size
+  vcgen [finishStream, finishStream.Pre, finishStream.Post, Millipede.Branch.arm_spec,
+    -Millipede.Branch.arm]
+  all_goals try (with_reducible first
+    | exact trivial
+    | exact rfl
+    | exact Nat.le_refl _
+    | exact win81920_init
+    | exact slice81920_span
+    | exact flushPre_ok _ _ _ _
+    | exact Window.inside _
+    | exact win_inside_all
+    | exact Slice.bounded _
+    | exact ⟨Nat.le_refl _, Slice.bounded _⟩
+    | exact ⟨Nat.le_refl _, dst.bounded⟩)
   all_goals try (
-    fail_if_success unfold finishStream.Post
-    mp_split_hyps
-    simp only [finishStream.Pre, BitOut.put.Pre, Nat.zero_add,
-      Nat.sub_zero, Slice.toList_ofVector, sizeMax] at *
-    subst_vars
-    first | omega | (exfalso; first | omega | grind [sizeMax]) | grind [sizeMax])
+    exfalso
+    try simp only [Scalar.toNat_u64, UInt64.reduceToNat] at *
+    omega)
+  all_goals try (
+    fail_if_success (with_reducible unfold finishStream.Post)
+    try dsimp only at *
+    first
+      | exact bitPutPre_lit _ _ _ _ _ (by decide)
+      | (simp only [and_self, ↓reduceIte, eq_self, sizeMax_eq, Slice.toList_ofVector,
+           Slice.len, Vector.length_toList, Nat.sub_zero, Nat.zero_add] at *
+         first
+           | exact rfl
+           | (refine ⟨Nat.le_refl _, ?_⟩
+              simp only [*, Vector.length_toList]
+              done)
+           | exact win_repack_sub _ ‹_›
+           | (refine win_inside_of_len _ ?_
+              simp only [*, Vector.length_toList]
+              done)
+           | (refine win_inside_step_of _ (win_inside_of_len _ ?_)
+              simp only [*, Vector.length_toList]
+              done)))
   all_goals
-    have hwin := w.inside
-    have ha1 := BitAppends.ofPut h_put
-    have hpe1 := h_put.2.2.2
-    have ha2 := BitAppends.ofPut h_put_2
-    have hpe2 := h_put_2.2.2.2
-    have ha3 := BitAppends.ofFlush h_flush
-    obtain ⟨-, hb3, hc3, -, hfe⟩ := h_flush
-    have ha4 := bitAppends_ofSticky hb3 hc3 h_putU32LE
-    have hec := h_putU32LE.1
-    have ha5 := bitAppends_ofSticky hb3 hc3 h_putU32LE_2
-    have hes := h_putU32LE_2.1
-    simp only [finishStream.Post, BitOut.put.Post, Window.pos, Window.end,
-      Nat.sub_zero, Slice.toList_ofVector, UInt64.reduceToNat, and_self, true_and,
-      ↓reduceIte] at *
+    try dsimp only at *
+    have ha1 := BitAppends.ofPut ‹BitOut.put.Post _ _ _ _ 3 10 _ _ _ _ _›
+    have e1 := ‹BitOut.put.Post _ _ _ _ 3 10 _ _ _ _ _›.2.2.2
+    have ha2 := BitAppends.ofFlush ‹BitOut.flush.Post _ _ _ _ _ _ _ _ _›
+    have hb2 := ‹BitOut.flush.Post _ _ _ _ _ _ _ _ _›.2.1
+    have hc2 := ‹BitOut.flush.Post _ _ _ _ _ _ _ _ _›.2.2.1
+    have e2 := ‹BitOut.flush.Post _ _ _ _ _ _ _ _ _›.2.2.2.2
+    have ha3 := BitAppends.ofPut ‹BitOut.put.Post _ _ _ _ (_ % _) 32 _ _ _ _ _›
+    have e3 := ‹BitOut.put.Post _ _ _ _ (_ % _) 32 _ _ _ _ _›.2.2.2
+    have ha4 := BitAppends.ofPut ‹BitOut.put.Post _ _ _ _ size 32 _ _ _ _ _›
+    have e4 := ‹BitOut.put.Post _ _ _ _ size 32 _ _ _ _ _›.2.2.2
     mp_split_hyps
-    have hcheck : ((crc ^^^ 4294967295) % 4294967296).toNat % 2 ^ 32 =
-        (crc.toNat ^^^ 4294967295) % 2 ^ 32 := by
+    simp only [finishStream.Post, Window.end, Nat.sub_zero, Slice.toList_ofVector,
+      UInt64.reduceToNat, Nat.reducePow, and_self, ↓reduceIte] at *
+    have hcheck : ((crc ^^^ 4294967295) % 4294967296).toNat =
+        (crc.toNat ^^^ 4294967295) % 4294967296 := by
       simp [UInt64.toNat_mod, UInt64.toNat_xor]
-    rw [bitsOf_u32, hcheck] at ha4
-    rw [bitsOf_u32] at ha5
-    have ha12 := ha1.trans (ha2.congr (by simp only [*, written]) (by omega) rfl)
-    have hc12 := ha12.2.1
-    simp only [List.length_append, Spec.length_numBits] at hc12
-    have hall := ((ha12.trans (ha3.congr (by simp only [*, written]) (by omega) rfl)).trans
-      (ha4.congr (by simp only [*, written]) (by omega) rfl)).trans
-      (ha5.congr (by simp only [*, written]) (by omega) rfl)
+    rw [hcheck] at ha3
+    rw [← numBits_mod size.toNat 32] at ha4
+    have ha34 := (ha3.congr rfl rfl rfl).trans
+      (ha4.congr (by simp only [*, written]) (by omega) rfl)
+    have hc4 := ha34.2.1
+    dsimp only at hc4
+    simp only [List.length_append, Spec.length_numBits, hc2] at hc4
+    have hb4 := bitAppends_bits_zero ha34 (by simp [hb2, hc2]) hc4
+    have hc1 := ha1.2.1
+    simp only [Spec.length_numBits] at hc1
     have hs := o.small
-    have hroom := hall.2.2 rfl (by
-      simp only [List.length_append, List.length_replicate, Spec.length_numBits]
-      omega)
-    simp only [List.length_append, List.length_replicate, Spec.length_numBits] at hroom
-  case post.then =>
-    refine ⟨by omega, hb3, hc3, ?_⟩
-    have hmod : ((o.count.toNat + 3) % 8 + 7) % 8 = (o.count.toNat + (3 + 7)) % 8 := by omega
-    have h37 : (3 : Nat) + 7 = 10 := rfl
-    simpa only [Spec.fixedBlockBits, numBits_3_3, numBits_0_7, List.flatMap_nil, List.nil_append,
-      h37, hc12, hb3, hc3, written, List.take_zero, List.map_take, List.append_assoc, hroom.1,
-      *] using
-      hall.congr (by simp only [*, written, List.take_zero]) (by omega)
-        (by simp only [*, written])
-  case post.else =>
-    exact False.elim (h_else hroom.1)
+    have ⟨hall, hroom⟩ := bitAppends_flush4_room ha1 (Spec.length_numBits 3 10) hc1 ha2
+      (List.length_replicate) ha3 ha4 (by omega) (by omega) (by omega)
+      (by simp only [*, written]) (by simp only [*, written]) (by simp only [*, written]) rfl
+      (by
+        simp only [Spec.length_numBits]
+        omega)
+    simp only [Spec.length_numBits] at hroom
+    first
+      | exact False.elim (‹¬ _ = true› hroom.1)
+      | (refine ⟨by omega, hb4, hc4, ?_⟩
+         simpa only [← numBits_3_10, hc1, hb4, hc4, written, List.take_zero, List.map_take,
+           List.append_assoc, hroom.1, *] using
+           hall.congr (by simp only [*, written, List.take_zero]) (by omega)
+             (by simp only [*, written]))
 
 end Millipede.Examples.Deflate
 

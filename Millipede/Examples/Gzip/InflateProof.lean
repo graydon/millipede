@@ -25,14 +25,17 @@ open Millipede Millipede.Lib
 
 /-! ## Windows, state invariants, and bit streams -/
 
-/-- A reader window spanning all bytes of `src`. -/
+/-- A cursor window spanning all bytes of `src`. -/
 def sliceWindow (src : Slice UInt8) : Window 0 src.len :=
   ⟨0, src.len, Nat.le_refl _, Nat.zero_le _, Nat.le_refl _, src.bounded⟩
 
 /-- Re-wrap a sub-window returned by `inflate` back into `Window 0 src.len`. -/
 def repackReader (src : Slice UInt8) {c : Window 0 src.len} (c' : Window c.lo c.hi) :
     Window 0 src.len :=
-  ⟨c'.lo, c'.hi, by have := c.inside; have := c'.inside; omega⟩
+  ⟨c'.lo, c'.hi, by
+    have := c.inside
+    have := c'.inside
+    omega⟩
 
 @[simp] theorem repackReader_rest (src : Slice UInt8) {c : Window 0 src.len}
     (c' : Window c.lo c.hi) : Window.rest src (repackReader src c') = Window.rest src c' := rfl
@@ -91,8 +94,10 @@ theorem stateInv_done_iff {b blk k win out p} (hs : StateInv b blk k win out p) 
   | done _ hok _ _ hm => exact ⟨fun _ => ⟨hok, hm⟩, fun _ => ⟨_, rfl⟩⟩
   | error _ _ _ herr =>
     constructor
-    · rintro ⟨_, h⟩; cases h
-    · rintro ⟨hok, hm⟩; rcases herr with h | h <;> simp [hok, hm, modeEnd, modeError] at h
+    · rintro ⟨_, h⟩
+      cases h
+    · rintro ⟨hok, hm⟩
+      rcases herr with h | h <;> simp [hok, hm, modeEnd, modeError] at h
 
 theorem stepOut_added {p p' : Phase} {win' : Arr UInt8 98304} {out out' : Nat}
     {b' blk' k'} (hs : StateInv b' blk' k' win' out' p') (hne : p' ≠ .error)
@@ -117,7 +122,8 @@ theorem stepOut_added {p p' : Phase} {win' : Arr UInt8 98304} {out out' : Nat}
     rw [show p.hist.length + added.length - (out + added.length) = p.hist.length - out by omega,
       List.drop_append_of_le_length (by omega)] at hbytes
     have hdlen : (p.hist.drop (p.hist.length - out)).length = out := by
-      simp only [List.length_drop]; omega
+      simp only [List.length_drop]
+      omega
     rw [hbytes, List.drop_append_of_le_length (Nat.le_of_eq hdlen.symm),
       List.drop_of_length_le (Nat.le_of_eq hdlen), List.nil_append]
 
@@ -146,7 +152,10 @@ private theorem stored_out_le {bits : List Bool} {out : List UInt8} {d : Spec.De
       split at h
       · cases h3 : Spec.readBytes len.value nlen.rest with
         | none => simp [h3] at h
-        | some data => simp [h3] at h; cases h; simp
+        | some data =>
+          simp [h3] at h
+          cases h
+          simp
       · cases h
 
 private theorem codes_out_le (lit dist : List Nat) :
@@ -165,11 +174,14 @@ private theorem codes_out_le (lit dist : List Nat) :
         simp only [List.length_append, List.length_singleton] at ih
         omega
       · split at h
-        · cases h; simp
+        · cases h
+          simp
         · split at h
           · cases hr1 : Spec.readExtra (Spec.lengthBase.getD (sym.value - 257) 0)
                 (Spec.lengthExtra.getD (sym.value - 257) 0) sym.rest with
-            | none => rw [hr1] at h; cases h
+            | none =>
+              rw [hr1] at h
+              cases h
             | some len =>
               simp only [hr1, Option.bind_some] at h
               cases hd2 : Spec.decodeSymbol dist len.rest with
@@ -179,11 +191,14 @@ private theorem codes_out_le (lit dist : List Nat) :
                 split at h
                 · cases hr2 : Spec.readExtra (Spec.distBase.getD dsym.value 0)
                       (Spec.distExtra.getD dsym.value 0) dsym.rest with
-                  | none => rw [hr2] at h; cases h
+                  | none =>
+                    rw [hr2] at h
+                    cases h
                   | some distv =>
                     simp only [hr2, Option.bind_some] at h
                     split at h
-                    · have ih := codes_out_le lit dist fuel distv.rest (Spec.copy distv.value out len.value) d h
+                    · have ih := codes_out_le lit dist fuel distv.rest
+                        (Spec.copy distv.value out len.value) d h
                       exact Nat.le_trans (copy_length_ge _ _ out) ih
                     · cases h
                 · cases h
@@ -225,7 +240,8 @@ private theorem blocks_out_le :
         simp only [hb, Option.bind_some] at h
         have h1 := block_out_le hb
         split at h
-        · cases h; exact h1
+        · cases h
+          exact h1
         · exact Nat.le_trans h1 (blocks_out_le fuel _ _ d h)
 
 private theorem phase_eval_hist_le {p : Phase} {bits : List Bool} {d : Spec.Decoded}
@@ -247,7 +263,8 @@ private theorem phase_eval_hist_le {p : Phase} {bits : List Bool} {d : Spec.Deco
     | some data =>
       simp only [hr, Option.bind_some] at he
       split at he
-      · cases he; simp [Phase.hist]
+      · cases he
+        simp [Phase.hist]
       · have hle := blocks_out_le _ _ _ d he
         simp only [List.length_append, Phase.hist] at hle ⊢
         omega
@@ -259,19 +276,25 @@ private theorem phase_eval_hist_le {p : Phase} {bits : List Bool} {d : Spec.Deco
       simp only [hc, Option.bind_some] at he
       have h1 := codes_out_le _ _ _ _ _ _ hc
       split at he
-      · cases he; simpa [Phase.hist] using h1
+      · cases he
+        simpa [Phase.hist] using h1
       · exact Nat.le_trans h1 (blocks_out_le _ _ _ d he)
 
 /-! ## Single step and initial state -/
 
 /-- `start initState` produces an initial `StateInv` at `.header []`. -/
 theorem stateInv_start (win : Arr UInt8 98304) :
-    ∃ u z, start initState = some (u, z) ∧ StateInv z.bits z.block z.codes win 0 (.header []) := by
+    ∃ u z, start initState = some (u, z) ∧
+      StateInv z.bits z.block z.codes win 0 (.header []) := by
   obtain ⟨⟨u, z⟩, hr, hpost⟩ := Triple.option_some (start.spec initState) trivial
   simp only [start.Post] at hpost
   obtain ⟨hblk, hbits, hcodes⟩ := hpost
-  have hwf : z.bits.Wf := by rw [hbits]; simp [initState, BitBuf.Wf]
-  have hok : z.bits.ok = true := by rw [hbits]; rfl
+  have hwf : z.bits.Wf := by
+    rw [hbits]
+    simp [initState, BitBuf.Wf]
+  have hok : z.bits.ok = true := by
+    rw [hbits]
+    rfl
   exact ⟨u, z, hr, .header hwf hok hcodes (by omega) (by rw [hblk]) (WindowMatches.init win)⟩
 
 /-- One call to `Deflate.inflate` under `out + 258 ≤ limit ≤ 98304` succeeds and simulates one
@@ -296,8 +319,10 @@ theorem inflate_step_correct (src : Slice UInt8) (c : Window 0 src.len)
   obtain ⟨⟨out', c', b', blk', k', win'⟩, hsome, hpost⟩ :=
     Triple.option_some (inflate.spec src c b blk k win out limit) hpre
   simp only [inflate.Post] at hpost
-  obtain ⟨hout', hstep⟩ := hpost
-  exact ⟨out', c', b', blk', k', win', hsome, hout', hstep p hp hs⟩
+  obtain ⟨_, hout', hstep⟩ := hpost
+  rw [InflateStepPost] at hstep
+  obtain ⟨p', hs', hci, hst, hev, hmeas, -⟩ := hstep p hp hs
+  exact ⟨out', c', b', blk', k', win', hsome, hout', p', hs', hci, hst, hev, hmeas⟩
 
 /-! ## Bounded-window decoder -/
 
@@ -362,7 +387,8 @@ theorem inflate_runLoop_sound (src : Slice UInt8) :
         · have hm : blk₁.mode = modeEnd := by simpa [beq_iff_eq] using hdone
           have hok : b₁.ok = true := by
             cases hb : b₁.ok
-            · exfalso; exact hne (herr_iff.mpr (Or.inl hb))
+            · exfalso
+              exact hne (herr_iff.mpr (Or.inl hb))
             · rfl
           obtain ⟨hist', hp'⟩ := hdone_iff.mpr ⟨hok, hm⟩
           rw [hp'] at hs' heval heq_len
@@ -377,8 +403,8 @@ theorem inflate_runLoop_sound (src : Slice UInt8) :
           rfl
         · simp only [hdone, Bool.false_eq_true, ↓reduceIte] at hrun
           rw [heval]
-          exact inflate_runLoop_sound src fuel (repackReader src c₁) b₁ blk₁ k₁ win₁ out₁ p' hs' hne
-            heq_len bytes c' b' hrun
+          exact inflate_runLoop_sound src fuel (repackReader src c₁) b₁ blk₁ k₁ win₁
+            out₁ p' hs' hne heq_len bytes c' b' hrun
     · simp at hrun
 
 theorem inflate_runLoop_complete (src : Slice UInt8) :
@@ -438,8 +464,10 @@ theorem inflate_runLoop_complete (src : Slice UInt8) :
         simp [hm] at hdone
       have hm' := hlt hnd hne
       obtain ⟨c', b', hrec, hrest⟩ :=
-        inflate_runLoop_complete src fuel (repackReader src c₁) b₁ blk₁ k₁
-          win₁ out₁ p' d hs' hne hnd' heq_len (by simp only [repackReader_rest]; omega)
+        inflate_runLoop_complete src fuel (repackReader src c₁) b₁
+          blk₁ k₁ win₁ out₁ p' d hs' hne hnd' heq_len (by
+            simp only [repackReader_rest]
+            omega)
           (by simpa [repackReader_rest] using hev'_d) hdlen
       refine ⟨c', b', ?_, hrest⟩
       simp [runLoop, ho, hinf, herr, hdone, hrec]
@@ -448,7 +476,8 @@ theorem inflate_runLoop_complete (src : Slice UInt8) :
 `Spec.bitsOf src.toList` with the exact same bytes and remaining bit stream. -/
 theorem inflate_run_sound (src : Slice UInt8) (bytes : List UInt8) (c' : Window 0 src.len)
     (b' : BitBuf) (h : run src = some (bytes, c', b')) :
-    Spec.inflate (Spec.bitsOf src.toList) = some ⟨bytes, BitBuf.stream (Window.rest src c') b'⟩ := by
+    Spec.inflate (Spec.bitsOf src.toList) =
+      some ⟨bytes, BitBuf.stream (Window.rest src c') b'⟩ := by
   obtain ⟨u, z, hstart, hinv⟩ := stateInv_start zeroWin
   have hbz : z.bits = ⟨0, 0, true⟩ := by
     have hpost := Triple.post_of_eq_some (u, z) (start.spec initState)
@@ -466,14 +495,16 @@ remaining bit stream whenever the decompressed output fits in `98046` bytes (`98
 theorem inflate_run_correct (src : Slice UInt8) (d : Spec.Decoded)
     (hspec : Spec.inflate (Spec.bitsOf src.toList) = some d)
     (hfit : d.out.length + 258 ≤ 98304) :
-    ∃ c' b', run src = some (d.out, c', b') ∧ BitBuf.stream (Window.rest src c') b' = d.rest := by
+    ∃ c' b', run src = some (d.out, c', b') ∧
+      BitBuf.stream (Window.rest src c') b' = d.rest := by
   obtain ⟨u, z, hstart, hinv⟩ := stateInv_start zeroWin
   have hbz : z.bits = ⟨0, 0, true⟩ := by
     have hpost := Triple.post_of_eq_some (u, z) (start.spec initState)
       (start.pre_of_isSome initState) hstart
     simp only [start.Post] at hpost
     simpa [initState] using hpost.2.1
-  have hmeas : Phase.measure (.header []) (BitBuf.stream (Window.rest src (sliceWindow src)) z.bits) <
+  have hmeas :
+      Phase.measure (.header []) (BitBuf.stream (Window.rest src (sliceWindow src)) z.bits) <
       16 * src.toList.length + 2 := by
     rw [hbz, sliceWindow_rest, bitBuf_stream_init, Phase.measure, ← bytesBits_eq_bitsOf,
       BitBuf.length_bytesBits]
@@ -492,8 +523,8 @@ theorem inflate_run_correct (src : Slice UInt8) (d : Spec.Decoded)
 /-- Run up to `fuel` steps of `inflate`, sliding the `98304`-byte window back to `32768` bytes
 whenever `out' + 258 > 98304` and collecting emitted bytes into `acc`. -/
 noncomputable def runSlidingLoop (src : Slice UInt8) :
-    Nat → Window 0 src.len → BitBuf → Block → Codes → Arr UInt8 98304 → Nat → List UInt8 →
-      Option (List UInt8 × Window 0 src.len × BitBuf)
+    Nat → Window 0 src.len → BitBuf → Block → Codes → Arr UInt8 98304 → Nat →
+      List UInt8 → Option (List UInt8 × Window 0 src.len × BitBuf)
   | 0, _, _, _, _, _, _, _ => none
   | fuel + 1, c, b, blk, k, win, out, acc =>
     if _h : out + 258 ≤ 98304 then
@@ -531,7 +562,8 @@ theorem inflate_runSlidingLoop_correct (src : Slice UInt8) :
         Phase.eval p (BitBuf.stream (Window.rest src c) b)
   | 0, _, _, _, _, _, _, _, _, _, _, _, hmeas => by omega
   | fuel + 1, c, b, blk, k, win, out, p, hs, hp, hnd, ho, hmeas => by
-    obtain ⟨out₁, c₁, b₁, blk₁, k₁, win₁, hinf, hout₁, p', hs', _, hstep, heval, hlt⟩ :=
+    obtain ⟨out₁, c₁, b₁, blk₁, k₁, win₁, hinf, hout₁, p', hs', _, hstep,
+        heval, hlt⟩ :=
       inflate_step_correct src c b blk k win out 98304 ⟨ho, Nat.le_refl _⟩ hp hs
     simp only [runSlidingLoop, ho, reduceDIte, hinf]
     have herr_iff := stateInv_error_iff hs'
@@ -567,14 +599,18 @@ theorem inflate_runSlidingLoop_correct (src : Slice UInt8) :
         · have ho32 : 32768 ≤ out₁ := by omega
           have hs_slide : StateInv b₁ blk₁ k₁ (slideWin win₁ out₁) 32768 p' :=
             hs'.slide ho32 fun i hi => slideWin_get ho32 hout₁ hi
-          have ih := inflate_runSlidingLoop_correct src fuel (repackReader src c₁) b₁ blk₁ k₁
-            (slideWin win₁ out₁) 32768 p' hs_slide hne hnd' (by omega)
-            (by simp only [repackReader_rest]; omega)
+          have ih := inflate_runSlidingLoop_correct src fuel (repackReader src c₁)
+            b₁ blk₁ k₁ (slideWin win₁ out₁) 32768 p' hs_slide hne hnd' (by omega)
+            (by
+              simp only [repackReader_rest]
+              omega)
           simp only [hfull, ↓reduceIte, ← hadd]
           simpa [heval, repackReader_rest] using ih
-        · have ih := inflate_runSlidingLoop_correct src fuel (repackReader src c₁) b₁ blk₁ k₁
-            win₁ out₁ p' hs' hne hnd' (by omega)
-            (by simp only [repackReader_rest]; omega)
+        · have ih := inflate_runSlidingLoop_correct src fuel (repackReader src c₁)
+            b₁ blk₁ k₁ win₁ out₁ p' hs' hne hnd' (by omega)
+            (by
+              simp only [repackReader_rest]
+              omega)
           simp only [hfull, ↓reduceIte, ← hadd]
           simpa [heval, repackReader_rest] using ih
 
@@ -591,7 +627,8 @@ theorem inflate_runSliding_correct (src : Slice UInt8) :
       (start.pre_of_isSome initState) hstart
     simp only [start.Post] at hpost
     simpa [initState] using hpost.2.1
-  have hmeas : Phase.measure (.header []) (BitBuf.stream (Window.rest src (sliceWindow src)) z.bits) <
+  have hmeas :
+      Phase.measure (.header []) (BitBuf.stream (Window.rest src (sliceWindow src)) z.bits) <
       16 * src.toList.length + 2 := by
     rw [hbz, sliceWindow_rest, bitBuf_stream_init, Phase.measure, ← bytesBits_eq_bitsOf,
       BitBuf.length_bytesBits]
