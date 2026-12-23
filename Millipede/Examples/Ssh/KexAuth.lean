@@ -184,10 +184,8 @@ public def KexInitOk (bound : Nat) (v : KexInitView) : Prop :=
     OkSpan bound v.hostKey ∧
     OkSpan bound v.encC2s ∧
     OkSpan bound v.encS2c ∧
-    OkSpan bound v.macC2s ∧
-    OkSpan bound v.macS2c ∧
-    OkSpan bound v.compC2s ∧
-    OkSpan bound v.compS2c
+    OkSpan bound v.macC2s ∧ OkSpan bound v.macS2c ∧
+    OkSpan bound v.compC2s ∧ OkSpan bound v.compS2c
 
 @[expose]
 public def sliceSpan (buf : List UInt8) (sp : SpanRange) : List UInt8 :=
@@ -269,8 +267,8 @@ public theorem encodeEd25519Blob_parse {n : Nat} {bs payload : List Nat}
     rename_i hc
     have hplen : (bs.drop 19).length = n := by simp [hc.1.1]
     rw [encodeEd25519Blob,
-      show sshStr (bs.drop 19) = u32 (bs.drop 19).length ++ bs.drop 19 from rfl,
-      hplen, ← hc.2, ← hc.1.2, show (19 : Nat) = 15 + 4 from rfl, ← List.drop_drop,
+      show sshStr (bs.drop 19) = u32 (bs.drop 19).length ++ bs.drop 19 from rfl, hplen,
+      ← hc.2, ← hc.1.2, show (19 : Nat) = 15 + 4 from rfl, ← List.drop_drop,
       List.take_append_drop, List.take_append_drop]
     exact ⟨rfl, rfl⟩
   · cases h
@@ -489,43 +487,6 @@ private theorem fmtLengthPrefixed_map_toNat (bs : List UInt8) :
     (Parser.fmtLengthPrefixed bs).map UInt8.toNat = Spec.sshStr (bs.map UInt8.toNat) := by
   simp [Parser.fmtLengthPrefixed, Spec.sshStr, Spec.u32, Parser.fmtBE]
 
-private theorem written_bytes_eq {l : List UInt8} {pos : Nat} :
-    written (l.map UInt8.toNat) pos = (written l pos).map UInt8.toNat :=
-  written_map UInt8.toNat l pos
-
-private theorem sub_slice_eq_take {d x : Slice UInt8} {lo len : Nat}
-    (h :
-      if lo = 0 ∧ lo + len - lo = d.toList.length then x.toList = d.toList
-      else x.toList = (d.toList.drop lo).take (lo + len - lo)) :
-    x.toList = (d.toList.drop lo).take len := by
-  split at h
-  · rename_i hc
-    rw [h, hc.1, List.drop_zero]
-    exact (List.take_of_length_le (by omega)).symm
-  · simpa [Nat.add_sub_cancel_left] using h
-
-private theorem sub_slice_len_eq {d x : Slice UInt8} {lo len : Nat}
-    (hsub :
-      if lo = 0 ∧ lo + len - lo = d.toList.length then x.toList = d.toList
-      else x.toList = (d.toList.drop lo).take (lo + len - lo))
-    (hle : lo + len ≤ d.toList.length) : x.toList.length = len := by
-  rw [sub_slice_eq_take hsub, List.length_take, List.length_drop]
-  omega
-
-private theorem sub_slice_len_eq0 {d x : Slice UInt8} {lo len : Nat}
-    (hsub :
-      if 0 + lo = 0 ∧ lo + len - lo = d.toList.length then x.toList = d.toVector.toList
-      else x.toList = (d.toVector.toList.drop (0 + lo)).take (lo + len - lo))
-    (hle : lo + len ≤ d.toList.length) : x.toList.length = len := by
-  split at hsub
-  · rename_i hc
-    simp only [Slice.toList_toVector, Nat.zero_add] at hc hsub
-    rw [hsub]
-    omega
-  · simp only [Slice.toList_toVector, Nat.zero_add, Nat.add_sub_cancel_left] at hsub
-    rw [hsub, List.length_take, List.length_drop]
-    omega
-
 private theorem be4_sub_slice {d x : Slice UInt8} {hi₀ lo lo' v : Nat} {w : Window 0 hi₀}
     {w' : Window w.lo w.hi} (hbe : Parser.be4 (Window.rest x w) = some (v, Window.rest x w'))
     (hsub :
@@ -534,11 +495,12 @@ private theorem be4_sub_slice {d x : Slice UInt8} {hi₀ lo lo' v : Nat} {w : Wi
     (hle : lo + 4 ≤ d.toList.length) (hlo : w.lo = 0) (hhi : w.hi = 4) (hlo_eq : lo = lo') :
     v = decodeBE ((d.toList.drop lo').take 4) := by
   subst hlo_eq
-  have hlen := sub_slice_len_eq hsub hle
+  have hlen := Codec.sub_slice_len_eq hsub hle
   have hwr : Window.rest x w = x.toList := by
     simp only [Window.rest, hlo, hhi, List.drop_zero]
     exact List.take_of_length_le (by omega)
-  rw [Parser.be4_eq_some, hwr, sub_slice_eq_take hsub, List.take_take, Nat.min_self] at hbe
+  rw [Parser.be4_eq_some, hwr, Codec.slice_sub_eq_take_simp d x lo 4 hle hsub, List.take_take,
+    Nat.min_self] at hbe
   exact hbe.2.1.symm
 
 private theorem be4_sub_slice_none {d x : Slice UInt8} {hi₀ lo : Nat} {w : Window 0 hi₀}
@@ -547,7 +509,7 @@ private theorem be4_sub_slice_none {d x : Slice UInt8} {hi₀ lo : Nat} {w : Win
       if lo = 0 ∧ lo + 4 - lo = d.toList.length then x.toList = d.toList
       else x.toList = (d.toList.drop lo).take (lo + 4 - lo))
     (hle : lo + 4 ≤ d.toList.length) (hlo : w.lo = 0) (hhi : w.hi = 4) : False := by
-  have hlen := sub_slice_len_eq hsub hle
+  have hlen := Codec.sub_slice_len_eq hsub hle
   have hwr : Window.rest x w = x.toList := by
     simp only [Window.rest, hlo, hhi, List.drop_zero]
     exact List.take_of_length_le (by omega)
@@ -563,13 +525,14 @@ private theorem tag_sub_slice {d x : Slice UInt8} {lit : List UInt8} {hi₀ lo l
     (hle : lo + lit.length ≤ d.toList.length) (hlo : w.lo = 0) (hhi : w.hi = lit.length)
     (hlo_eq : lo = lo') : (d.toList.drop lo').take lit.length = lit := by
   subst hlo_eq
-  have hlen := sub_slice_len_eq hsub hle
+  have hlen := Codec.sub_slice_len_eq hsub hle
   have hwr : Window.rest x w = x.toList := by
     simp only [Window.rest, hlo, hhi, List.drop_zero]
     exact List.take_of_length_le (by omega)
   have h1 := ((Parser.tag_eq_some _ _ _).mp htag).1
   have h2 := ((Parser.isPrefixOf_iff_take _ _).mp h1).2
-  rw [hwr, sub_slice_eq_take hsub, List.take_take, Nat.min_self] at h2
+  rw [hwr, Codec.slice_sub_eq_take_simp d x lo lit.length hle hsub, List.take_take,
+    Nat.min_self] at h2
   exact h2
 
 private theorem tag_sub_slice_ed25519 {d x : Slice UInt8} {lit : List UInt8} {hi₀ lo : Nat}
@@ -592,20 +555,17 @@ private theorem u8_sub_slice {d x : Slice UInt8} {hi₀ lo : Nat} {b : UInt8} {w
     (hlo0 : lo = 0) (hle : 1 ≤ d.toList.length) (hlo : w.lo = 0) (hhi : w.hi = 1) :
     d.toList[0]? = some b := by
   subst hlo0
-  have hlen := sub_slice_len_eq hsub (by omega)
+  have hlen := Codec.sub_slice_len_eq hsub (by omega)
   have hwr : Window.rest x w = x.toList := by
     simp only [Window.rest, hlo, hhi, List.drop_zero]
     exact List.take_of_length_le (by omega)
-  rw [Parser.u8_eq_some, hwr, sub_slice_eq_take hsub, List.drop_zero] at hu
+  rw [Parser.u8_eq_some, hwr, Codec.slice_sub_eq_take_simp d x 0 1 (by omega) hsub,
+    List.drop_zero] at hu
   cases hd : d.toList with
   | nil => simp [hd] at hu
   | cons head tail =>
     simp [hd] at hu
     exact congrArg some hu.1
-
-private theorem slice_len_eq {a b : Slice UInt8} (h : a.toList = b.toList) :
-    a.toList.length = b.toList.length :=
-  congrArg List.length h
 
 theorem sliceSpan_len (buf : List UInt8) (off len : Nat) (h : off + len ≤ buf.length) :
     (Spec.sliceSpan buf ⟨off, len⟩).length = len := by
@@ -650,11 +610,11 @@ mp prove putU32 by
       omega
   all_goals
     try
-      have := slice_len_eq (by assumption)
+      have := congrArg List.length (by assumption)
       omega
   case post =>
     have hw := h_writeBE4.1.1
-    simp_all only [written_bytes_eq, List.map_append, Spec.u32, Parser.fmtBE, fmtBE4_mask, and_self]
+    simp_all only [written_map, List.map_append, Spec.u32, Parser.fmtBE, fmtBE4_mask, and_self]
 
 -- Write a length-prefixed SSH string with compatible secrecy label via `Codec.writeLengthPrefixed`.
 set_option mp.autoProve false in
@@ -678,7 +638,7 @@ mp prove putSshStr by
   all_goals try grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
   all_goals
     mp_split_hyps
-    rw [written_bytes_eq, written_bytes_eq]
+    rw [written_map, written_map]
     simp_all only [List.map_append, fmtLengthPrefixed_map_toNat, and_self]
 
 -- Serialize the exchange hash `H` preimage for `mlkem768x25519-sha256` without leaking `rawK`.
@@ -713,7 +673,7 @@ mp prove buildHybridKexTranscript by
   all_goals try omega
   all_goals try grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
   mp_split_hyps
-  rw [written_bytes_eq, written_bytes_eq]
+  rw [written_map, written_map]
   simp_all only [Spec.exchangeTranscript, Spec.sharedSecretWire, List.map_append,
     fmtLengthPrefixed_map_toNat, List.append_assoc, and_self]
 
@@ -751,7 +711,7 @@ mp prove encodeUserAuthPassword by
   all_goals try omega
   all_goals try grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
   mp_split_hyps
-  rw [written_bytes_eq, written_bytes_eq]
+  rw [written_map, written_map]
   simp_all only [List.map_append, List.map_cons, List.map_nil, fmtLengthPrefixed_map_toNat,
     UInt8.toNat_ofNat', Nat.reducePow, Vector.toList_mk, List.append_assoc,
     show UInt8.toNat 50 % 256 = 50 from rfl, show UInt8.toNat 0 % 256 = 0 from rfl, and_self]
@@ -828,7 +788,7 @@ mp prove encodeUserAuthFailure by
   all_goals try grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
   all_goals try split
   all_goals mp_split_hyps
-  all_goals rw [written_bytes_eq, written_bytes_eq]
+  all_goals rw [written_map, written_map]
   all_goals
     simp_all only [List.map_append, List.map_cons, List.map_nil, fmtLengthPrefixed_map_toNat,
       List.append_assoc, and_true]
@@ -863,7 +823,7 @@ mp prove readU32At by
   all_goals try omega
   all_goals
     try
-      have := sub_slice_len_eq (d := buf) (by assumption) (by omega)
+      have := Codec.sub_slice_len_eq (d := buf) (by assumption) (by omega)
       omega
   all_goals
     try
@@ -888,7 +848,7 @@ public mp def takeSshSpan (buf : &[UInt8]) (off maxLen : usize) requires off ≤
     result = ok sp →
       Spec.SpanOk buf.len sp ∧
         sp.off = off + 4 ∧ sp.len ≤ maxLen ∧
-          sp.len = decodeBE ((buf.toList.drop off).take 4) :
+        sp.len = decodeBE ((buf.toList.drop off).take 4) :
   Result Unit SpanRange := do
   let mut r := buf.reader
   r.advance off
@@ -921,7 +881,7 @@ mp prove takeSshSpan by
       skip
   all_goals
     try
-      have := sub_slice_len_eq (d := buf) (by assumption) (by omega)
+      have := Codec.sub_slice_len_eq (d := buf) (by assumption) (by omega)
       omega
   all_goals
     try
@@ -1002,7 +962,8 @@ mp prove nextSpan by
       skip
   all_goals
     try
-      have := sub_slice_len_eq0 (by assumption) (by omega)
+      simp only [Slice.toList_toVector, Nat.zero_add] at *
+      have := Codec.sub_slice_len_eq (by assumption) (by omega)
       omega
   all_goals
     try
@@ -1104,7 +1065,7 @@ mp prove parseEd25519Blob by
       skip
   all_goals
     try
-      have := sub_slice_len_eq (d := blob) (by assumption) (by omega)
+      have := Codec.sub_slice_len_eq (d := blob) (by assumption) (by omega)
       omega
   all_goals
     try
@@ -1282,8 +1243,8 @@ mp prove parseTwoSpans by
 
 -- Parse an RFC 4253 `SSH_MSG_KEXINIT` packet into bounded algorithm-list spans.
 set_option mp.autoProve false in
-public mp def parseKexInit (pkt : &[UInt8])
-  ensures ∀ v, result = ok v → Spec.KexInitOk pkt.len v :
+public mp def parseKexInit (pkt : &[UInt8]) ensures
+  ∀ v, result = ok v → Spec.KexInitOk pkt.len v :
   Result Unit KexInitView := do
   let mut r := pkt.reader
   if r.len < 17 then
@@ -1338,7 +1299,7 @@ mp prove parseKexInit by
   all_goals try trivial
   all_goals
     try
-      have := sub_slice_len_eq (d := pkt) (by assumption) (by omega)
+      have := Codec.sub_slice_len_eq (d := pkt) (by assumption) (by omega)
       omega
   all_goals try grind only [Window.inside, Slice.bounded, Slice.toList_toVector, sizeMax]
   all_goals
@@ -1347,8 +1308,8 @@ mp prove parseKexInit by
 
 set_option mp.autoProve false in
 private mp def candPos (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (tok : &[UInt8]) requires
-  Spec.OkSpan cPkt.len cSp ∧ Spec.OkSpan sPkt.len sSp ∧ 0 < tok.len ∧ tok.len ≤ maxListBytes
-  ensures
+  Spec.OkSpan cPkt.len cSp ∧ Spec.OkSpan sPkt.len sSp ∧
+    0 < tok.len ∧ tok.len ≤ maxListBytes ensures
   Spec.candPos (Spec.sliceSpan cPkt.toList cSp) (Spec.sliceSpan sPkt.toList sSp) tok.toList =
     result :
   usize := do
@@ -1452,8 +1413,8 @@ mp prove pick2 by
 
 set_option mp.autoProve false in
 private mp def isBothFirst (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (tok : &[UInt8]) requires
-  Spec.OkSpan cPkt.len cSp ∧ Spec.OkSpan sPkt.len sSp ∧ 0 < tok.len ∧ tok.len ≤ maxListBytes
-  ensures
+  Spec.OkSpan cPkt.len cSp ∧ Spec.OkSpan sPkt.len sSp ∧
+    0 < tok.len ∧ tok.len ≤ maxListBytes ensures
   Spec.bothFirst (Spec.sliceSpan cPkt.toList cSp) (Spec.sliceSpan sPkt.toList sSp) tok.toList =
     result :
   Bool :=
@@ -1863,7 +1824,7 @@ mp prove parseUserAuthReq by
   all_goals try trivial
   all_goals
     try
-      have := sub_slice_len_eq (d := pkt) (by assumption) (by omega)
+      have := Codec.sub_slice_len_eq (d := pkt) (by assumption) (by omega)
       omega
   all_goals
     try
@@ -1949,8 +1910,9 @@ mp prove stepUserAuth by
   all_goals
     simp only [stepUserAuth.Pre, stepUserAuth.Post, Spec.UserAuthWf, beq_iff_eq, Bool.not_eq_true,
       ← UInt64.toNat_inj, UInt64.toNat_add, UInt64.toNat_ofNat, Scalar.toNat_u64,
-      Scalar.bound_u64, Nat.reducePow, reduceCtorEq, false_implies, true_implies, true_or,
-      or_true, or_self, and_self] at *
+      Scalar.bound_u64,
+      Nat.reducePow, reduceCtorEq, false_implies, true_implies, true_or, or_true, or_self,
+      and_self] at *
   all_goals try subst phase
   all_goals
     simp only [reduceCtorEq, false_implies, true_implies, true_or, or_true, or_self, and_self] at *

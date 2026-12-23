@@ -216,8 +216,8 @@ public def bannerBodySpec (body : List UInt8) : Option BannerSpec :=
         some ⟨soft, some comm⟩
       else none
     | none =>
-      if body ≠ [] ∧ (Parser.allSat isSoftwareByte body).isSome then some ⟨body, none⟩
-      else none
+      if body ≠ [] ∧ (Parser.allSat isSoftwareByte body).isSome
+      then some ⟨body, none⟩ else none
   else none
 
 /-- Specification of RFC 4253 §4.2 banner parsing (`bannerSpec`). -/
@@ -262,7 +262,7 @@ private theorem takeWhile_ne_eq_len_iff (target : UInt8) (bs : List UInt8) :
 private theorem takeLine_some_info {maxLen : Nat} {bs line tail : List UInt8}
     (h : Parser.takeLine maxLen bs = some (line, tail)) :
     bs.length ≤ maxLen ∧ line = bs.take line.length ∧
-    line.length + 1 ≤ bs.length ∧ tail = [] := by
+      line.length + 1 ≤ bs.length ∧ tail = [] := by
   unfold Parser.takeLine at h
   split at h
   · split at h
@@ -352,8 +352,8 @@ public def packetWireSpec (wire : List UInt8) : Option PacketSpec :=
         let padLen := padByte.toNat
         if
             minPacketBodyLen ≤ packetLen ∧
-              4 + packetLen = wire.length ∧ minPaddingLen ≤ padLen ∧
-              1 + padLen ≤ packetLen then
+              4 + packetLen = wire.length ∧
+              minPaddingLen ≤ padLen ∧ 1 + padLen ≤ packetLen then
           match Parser.take (packetLen - 1 - padLen) body with
           | none => none
           | some (payload, padding) => some ⟨payload, padding⟩
@@ -633,127 +633,6 @@ set_option mp.constantTime false
 
 /-! ## Shared slice and window proof helpers -/
 
-private theorem slice_le_max {α : Type} (s : Slice α) :
-    s.toList.length ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
-  have hb := s.bounded
-  simp only [sizeMax_eq] at hb
-  exact ⟨Nat.le_refl _, hb⟩
-
-private theorem slice_bounds_self {α : Type} (s : Slice α) :
-    0 + s.toList.length ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
-  have hb := s.bounded
-  simp only [sizeMax_eq] at hb
-  exact ⟨by omega, hb⟩
-
-private theorem slice_bounds_zero_self {α : Type} (s : Slice α) :
-    0 + 0 + (s.toList.length - 0) ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
-  have hb := s.bounded
-  simp only [sizeMax_eq] at hb
-  exact ⟨by omega, hb⟩
-
-private theorem window_sub_bounds_of_slice_eq {α : Type} {a b : Slice α}
-    (r : Window 0 a.toList.length) (w : Window r.lo r.hi) (h : a.toList = b.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧
-    w.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  simp only [sizeMax_eq] at hr
-  have hl := congrArg List.length h
-  exact ⟨by omega, hw.2.1, by omega, by omega⟩
-
-private theorem window_bounds_of_slice_eq {α : Type} {a b : Slice α}
-    (w : Window 0 a.toList.length)
-    (h : b.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧
-    w.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 := by
-  have hw := w.inside
-  simp only [sizeMax_eq] at hw
-  have hl := congrArg List.length h
-  exact ⟨hw.1, hw.2.1, by omega, by omega⟩
-
-private theorem window_sub_bounds {α : Type} {a : Slice α} (r : Window 0 a.toList.length)
-    (w : Window r.lo r.hi) :
-    r.lo ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  simp only [sizeMax_eq] at hr
-  exact ⟨hw.1, hw.2.1, hw.2.2.1, by omega⟩
-
-private theorem window_bounds_of_vec_eq {α : Type} {s x : Slice α} (w : Window 0 s.toList.length)
-    (a : Vector α s.toList.length) (h : x.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧
-    w.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
-  have hw := w.inside
-  simp only [sizeMax_eq] at hw
-  have hl : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
-  exact ⟨hw.1, hw.2.1, by omega, by omega⟩
-
-private theorem window_sub_bounds_of_vec_eq {α : Type} {s x : Slice α}
-    (r : Window 0 s.toList.length) (w : Window r.lo r.hi) (a : Vector α s.toList.length)
-    (h : x.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧
-    w.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  simp only [sizeMax_eq] at hr
-  have hl : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
-  exact ⟨by omega, hw.2.1, by omega, by omega⟩
-
-private theorem slice_len_eq_pair {α : Type} {a b : Slice α} (h : a.toList = b.toList) :
-    b.toList.length ≤ b.toList.length ∧ a.toList.length = b.toList.length :=
-  ⟨Nat.le_refl _, congrArg List.length h⟩
-
-private theorem window_sub_bounds_eq {lo hi lo' hi' : Nat} (r : Window lo hi) (w : Window lo' hi')
-    (heq : w.lo = r.lo ∧ w.hi = r.hi) (sub : Window w.lo w.hi) :
-    r.lo ≤ sub.lo ∧ sub.lo ≤ sub.hi ∧ sub.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
-  have hr := r.inside
-  have hs := sub.inside
-  simp only [sizeMax_eq] at hr
-  exact ⟨by omega, hs.2.1, by omega, by omega⟩
-
-private theorem window_nested_sub_bounds_eq {lo hi lo' hi' : Nat} (r : Window lo hi)
-    (w' : Window r.lo r.hi) (w : Window lo' hi') (heq : w.lo = w'.lo ∧ w.hi = w'.hi)
-    (sub : Window w.lo w.hi) :
-    r.lo ≤ sub.lo ∧ sub.lo ≤ sub.hi ∧ sub.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
-  have hr := r.inside
-  have hw' := w'.inside
-  have hs := sub.inside
-  simp only [sizeMax_eq] at hr
-  exact ⟨by omega, hs.2.1, by omega, by omega⟩
-
-private theorem slice_ofVector_bounds {α : Type} {a b : Slice α} (v : Vector α a.toList.length)
-    (h : a.toList = b.toList) :
-    0 + 0 + (b.toList.length - 0) ≤ b.toList.length ∧
-      (Slice.ofVector v).toList.length = b.toList.length - 0 := by
-  have hl := congrArg List.length h
-  simp only [Slice.toList_ofVector, Vector.length_toList]
-  exact ⟨by omega, by omega⟩
-
-private theorem slice_len_eq_vec {α : Type} {s x : Slice α} (a : Vector α s.toList.length)
-    (h : x.toList = a.toList) :
-    s.toList.length ≤ s.toList.length ∧ x.toList.length = s.toList.length :=
-  ⟨Nat.le_refl _, by rw [h, Vector.length_toList]⟩
-
-private theorem window_start_bounds_of_slice_eq {α : Type} {a b : Slice α}
-    (w : Window 0 a.toList.length) (h : b.toList = a.toList) :
-    0 ≤ w.start.lo ∧
-      w.start.lo ≤ w.start.hi ∧ w.start.hi ≤ b.toList.length ∧
-      b.toList.length ≤ 4294967295 :=
-  window_bounds_of_slice_eq w h
-
-private theorem window_start_sub_bounds_of_slice_eq {α : Type} {a b : Slice α}
-    (r : Window 0 a.toList.length) (w : Window r.lo r.hi) (h : b.toList = a.toList) :
-    0 ≤ w.start.lo ∧
-      w.start.lo ≤ w.start.hi ∧ w.start.hi ≤ b.toList.length ∧
-      b.toList.length ≤ 4294967295 :=
-  window_sub_bounds_of_slice_eq r w h.symm
-
-private theorem add_le_of_slice_eq {α : Type} {a b : Slice α} {lo hi : Nat}
-    (h : a.toList = b.toList) (hle : lo + b.toList.length ≤ hi) :
-    lo + a.toList.length ≤ hi := by
-  rw [h]
-  exact hle
-
 private theorem window_lo_le_hi {lo hi : Nat} (w : Window lo hi) : w.lo ≤ w.hi :=
   w.inside.2.1
 
@@ -762,44 +641,10 @@ private theorem window_lo_hi_le {lo hi : Nat} (w : Window lo hi) :
   have := w.inside
   exact ⟨this.2.1, this.2.2.1⟩
 
-private theorem window_bounds_of_slice_eq_symm {α : Type} {a b : Slice α}
-    (w : Window 0 a.toList.length) (h : a.toList = b.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 :=
-  window_bounds_of_slice_eq w h.symm
-
-private theorem window_sub_bounds_of_slice_eq_symm {α : Type} {a b : Slice α}
-    (r : Window 0 a.toList.length) (w : Window r.lo r.hi) (h : b.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 :=
-  window_sub_bounds_of_slice_eq r w h.symm
-
 private theorem slice_len_vec_to_out {α : Type} {x y z out : Slice α}
     (v : Vector α z.toList.length)
     (h1 : x.toList = y.toList) (h2 : y.toList = v.toList) (h3 : z.toList = out.toList) :
     x.toList.length = out.toList.length := by rw [h1, h2, Vector.length_toList, h3]
-
-private theorem window_bounds_3 {α : Type} {a b : Slice α} (w : Window 0 a.toList.length)
-    (h : b.toList = a.toList) :
-    w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 :=
-  (window_bounds_of_slice_eq w h).2
-
-private theorem window_bounds_3_symm {α : Type} {a b : Slice α} (w : Window 0 a.toList.length)
-    (h : a.toList = b.toList) :
-    w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 :=
-  (window_bounds_of_slice_eq w h.symm).2
-
-private theorem window_sub_bounds_3 {α : Type} {a b : Slice α} (r : Window 0 a.toList.length)
-    (w : Window r.lo r.hi) (h : a.toList = b.toList) :
-    w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 :=
-  (window_sub_bounds_of_slice_eq r w h).2
-
-private theorem window_sub_hi_le {α : Type} {a b : Slice α} {r : Window 0 a.toList.length}
-    (w : Window r.lo r.hi) (h : a.toList = b.toList) : w.hi ≤ b.toList.length :=
-  (window_sub_bounds_3 r w h).2.1
-
-private theorem window_sub_bounds_3_symm {α : Type} {a b : Slice α} (r : Window 0 a.toList.length)
-    (w : Window r.lo r.hi) (h : b.toList = a.toList) :
-    w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 :=
-  (window_sub_bounds_of_slice_eq r w h.symm).2
 
 private theorem window_sub_bounds_3_vec {α : Type} {a c : Slice α} (r : Window 0 a.toList.length)
     (w : Window r.lo r.hi) (v : Vector α c.toList.length) (h : a.toList = v.toList) :
@@ -820,16 +665,6 @@ private theorem window_bounds_3_vec {α : Type} {a c : Slice α} (w : Window 0 a
 
 private theorem slice_len_eq_of_vec {α : Type} {a c : Slice α} (v : Vector α c.toList.length)
     (h : a.toList = v.toList) : a.toList.length = c.toList.length := by rw [h, Vector.length_toList]
-
-private theorem window_bounds_vec_3 {α : Type} {s x : Slice α} (w : Window 0 s.toList.length)
-    (a : Vector α s.toList.length) (h : x.toList = a.toList) :
-    w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 :=
-  (window_bounds_of_vec_eq w a h).2
-
-private theorem window_sub_bounds_vec_3 {α : Type} {s x : Slice α} (r : Window 0 s.toList.length)
-    (w : Window r.lo r.hi) (a : Vector α s.toList.length) (h : x.toList = a.toList) :
-    w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 :=
-  (window_sub_bounds_of_vec_eq r w a h).2
 
 private theorem vec_len_of_eq_ofVector {α : Type} {b c : Slice α} {a : Vector α c.toList.length}
     {v : Vector α b.toList.length} (h1 : a.toList = (Slice.ofVector v).toList)
@@ -862,11 +697,11 @@ private theorem window_lo_hi_max_vec3 {α : Type} {a b c d : Slice α}
     w.lo ≤ w.hi ∧ w.hi ≤ d.toList.length ∧ d.toList.length ≤ 4294967295 :=
   window_lo_hi_max_vec2 w v h1 (h2.trans h3)
 
-private theorem window_add_bounds {α : Type} {a : Slice α}
-    (w : Window 0 a.toList.length) (k : Nat)
+private theorem window_add_bounds {α : Type} {a : Slice α} (w : Window 0 a.toList.length)
+    (k : Nat)
     (hk : w.lo + k ≤ w.hi) :
     0 ≤ w.lo + k ∧ w.lo + k ≤ w.hi ∧
-    w.hi ≤ a.toList.length ∧ a.toList.length ≤ 4294967295 := by
+      w.hi ≤ a.toList.length ∧ a.toList.length ≤ 4294967295 := by
   have hw := w.inside
   simp only [sizeMax_eq] at hw
   exact ⟨Nat.zero_le _, hk, hw.2.2.1, hw.2.2.2⟩
@@ -874,7 +709,7 @@ private theorem window_add_bounds {α : Type} {a : Slice α}
 private theorem window_add_bounds_sub {α : Type} {a : Slice α} (r : Window 0 a.toList.length)
     (w : Window r.lo r.hi) (k : Nat) (hk : w.lo + k ≤ w.hi) :
     0 ≤ w.lo + k ∧ w.lo + k ≤ w.hi ∧
-    w.hi ≤ a.toList.length ∧ a.toList.length ≤ 4294967295 := by
+      w.hi ≤ a.toList.length ∧ a.toList.length ≤ 4294967295 := by
   have hr := r.inside
   have hw := w.inside
   simp only [sizeMax_eq] at hr
@@ -901,17 +736,6 @@ private theorem window_rest_eq_pair {α : Type} {d : List α} {x y : Slice α}
     (hlo : w₀.lo = w₁.lo) (hhi : w₀.hi = w₁.hi) : Window.rest x w₀ = Window.rest y w₁ :=
   Window.rest_congr (hx.trans hy.symm) hlo hhi
 
-private theorem window_rest_congr_and_symm {α : Type} {d d' : Slice α}
-    {lo₀ hi₀ lo₁ hi₁ : Nat}
-    {w : Window lo₀ hi₀} {w' : Window lo₁ hi₁} (hd : d'.toList = d.toList)
-    (h : w.lo = w'.lo ∧ w.hi = w'.hi) : Window.rest d' w' = Window.rest d w :=
-  Window.rest_congr hd h.1.symm h.2.symm
-
-private theorem window_rest_congr_and {α : Type} {d d' : Slice α} {lo₀ hi₀ lo₁ hi₁ : Nat}
-    {w : Window lo₀ hi₀} {w' : Window lo₁ hi₁} (hd : d'.toList = d.toList)
-    (h : w'.lo = w.lo ∧ w'.hi = w.hi) : Window.rest d' w' = Window.rest d w :=
-  Window.rest_congr hd h.1 h.2
-
 private theorem take_reader_sub_eq {α : Type} {s x : Slice α} {n lo hi : Nat}
     (w : Window 0 s.toList.length) (sub : Window lo hi)
     (ht :
@@ -931,18 +755,12 @@ private theorem take_reader_sub_eq {α : Type} {s x : Slice α} {n lo hi : Nat}
     Nat.min_eq_left hn]
   simp
 
-private theorem window_rest_len {α : Type} {x : Slice α} {lo hi : Nat} (w : Window lo hi)
-    (h : w.hi ≤ x.toList.length) : (Window.rest x w).length = w.hi - w.lo := by
-  change ((x.toList.drop w.lo).take (w.hi - w.lo)).length = w.hi - w.lo
-  rw [List.length_take, List.length_drop]
-  omega
-
 private theorem window_rest_len_eq {α : Type} {x : Slice α} {d : List α} {lo hi : Nat}
     (w : Window lo hi) (hx : x.toList = d) (h : w.hi ≤ d.length) :
-    (Window.rest x w).length = w.hi - w.lo :=
-  window_rest_len w
-    (by
-      rw [hx]; exact h)
+    (Window.rest x w).length = w.hi - w.lo := by
+  change ((x.toList.drop w.lo).take (w.hi - w.lo)).length = w.hi - w.lo
+  rw [hx, List.length_take, List.length_drop]
+  omega
 
 private theorem take_rest_len_eq {α : Type} {x : Slice α} {d : List α} {lo hi n : Nat}
     (w : Window lo hi) (hx : x.toList = d) (hw : w.hi ≤ d.length) (hn : n ≤ w.hi - w.lo) :
@@ -950,8 +768,9 @@ private theorem take_rest_len_eq {α : Type} {x : Slice α} {d : List α} {lo hi
   rw [List.length_take, window_rest_len_eq w hx hw, Nat.min_eq_left hn]
 
 private theorem take_list_eq_of_eq {α : Type} {d : List α} {x y : Slice α}
-    {lo₀ hi₀ lo₁ hi₁ m₁ m₂ k j : Nat} {w₀ : Window lo₀ hi₀}
-    {w₁ : Window lo₁ hi₁} {v₁ : Vector α m₁}
+    {lo₀ hi₀ lo₁ hi₁ m₁ m₂ k j : Nat}
+    {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁}
+    {v₁ : Vector α m₁}
     {v₂ : Vector α m₂} (ha : v₁.toList = v₂.toList)
     (h : List.take k v₂.toList = List.take j (Window.rest x w₀)) (hx : x.toList = d)
     (hy : y.toList = d) (hlo : w₀.lo = w₁.lo) (hhi : w₀.hi = w₁.hi) :
@@ -1072,8 +891,8 @@ private theorem takeWhile_ne_eq_of_rest_rev_len {d : List UInt8} {x y : Slice UI
     (hm : m = k) :
     (List.takeWhile (fun c => c != b) (List.take k (Window.rest y w₁))).length =
       (List.take k (Window.rest y w₁)).length := by
-  rw [take_rest_len_eq w₁ hy hw₁ hk,
-    ← Window.rest_congr (hx.trans hy.symm) hlo hhi, ← hd, hm]
+  rw [take_rest_len_eq w₁ hy hw₁ hk, ← Window.rest_congr (hx.trans hy.symm) hlo hhi,
+    ← hd, hm]
 
 private theorem vec_eq_toVector {α : Type} {b c : Slice α} {v₁ : Vector α c.toList.length}
     {v₂ : Vector α b.toList.length} (h1 : v₁.toList = v₂.toList) (h2 : v₂ = b.toVector)
@@ -1088,66 +907,21 @@ private theorem window_rest_eq_self {α : Type} {d x : Slice α} {lo hi : Nat} {
     Window.rest x w = d.toList := by
   rw [Window.rest_whole x w hlo (by simpa [Slice.len, hx] using hhi), hx]
 
-private theorem take_reader_bounds {α : Type} {s x : Slice α} {lo hi n : Nat}
-    (r : Window 0 s.toList.length) (w : Window r.lo r.hi)
-    (ht :
-      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
-    (hlo : lo = 0) (hhi : hi = w.lo + n - w.lo) (hn : n ≤ w.hi - w.lo) :
-    0 ≤ lo ∧ lo ≤ hi ∧ hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  simp only [sizeMax_eq] at hr
-  split at ht
-  · rw [ht]
-    exact ⟨by omega, by omega, by omega, by omega⟩
-  · rw [ht, List.length_take, List.length_drop]
-    exact ⟨by omega, by omega, by omega, by omega⟩
-
-private theorem take_reader_bounds_and {α : Type} {s x : Slice α} {lo hi n : Nat}
-    (w : Window 0 s.toList.length) (sub : Window lo hi)
-    (hsub : sub.lo = 0 ∧ sub.hi = w.lo + n - w.lo)
+private theorem take_reader_bounds_0 {α : Type} {s x : Slice α} {lo hi n : Nat}
+    (w : Window 0 s.toList.length) (hsub : lo = 0 ∧ hi = w.lo + n - w.lo)
     (ht :
       if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
       else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
     (hn : n ≤ w.hi - w.lo) :
-    0 ≤ sub.lo ∧ sub.lo ≤ sub.hi ∧
-    sub.hi ≤ x.toList.length ∧ x.toList.length ≤ sizeMax := by
-  have hw := w.inside
-  simp only [sizeMax_eq] at *
-  split at ht
-  · rw [ht]
-    exact ⟨by omega, by omega, by omega, by omega⟩
-  · rw [ht, List.length_take, List.length_drop]
-    exact ⟨by omega, by omega, by omega, by omega⟩
-
-private theorem take_reader_sub {α : Type} {s x : Slice α} {n : Nat}
-    (w : Window 0 s.toList.length)
-    (sub : Window 0 s.toList.length)
-    (ht :
-      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
-    (hsub : sub.lo = 0 ∧ sub.hi = w.lo + n - w.lo) (hn : n ≤ w.hi - w.lo) :
-    Window.rest x sub = (Window.rest s w).take n := by
-  have hw := w.inside
-  have htake : x.toList = (s.toList.drop w.lo).take n := by
-    split at ht
-    · rename_i hc
-      simp [ht, hc.1, show n = s.toList.length by omega]
-    · simpa using ht
-  change
-    (x.toList.drop sub.lo).take (sub.hi - sub.lo) = ((s.toList.drop w.lo).take (w.hi - w.lo)).take n
-  rw [htake, hsub.1, hsub.2, List.drop_zero, List.take_take, Nat.min_eq_left (by omega),
-    List.take_take, Nat.min_eq_left hn]
-  simp
-
-private theorem take_reader_rem {α : Type} {s : Slice α} {n : Nat} (w : Window 0 s.toList.length)
-    (rem : Window 0 s.toList.length) (hrem : rem.lo = w.lo + n ∧ rem.hi = w.hi) :
-    Window.rest s rem = (Window.rest s w).drop n := by
-  change
-    (s.toList.drop rem.lo).take (rem.hi - rem.lo) = ((s.toList.drop w.lo).take (w.hi - w.lo)).drop n
-  rw [hrem.1, hrem.2, List.drop_take, List.drop_drop]
-  simp [Nat.sub_sub]
+    0 ≤ lo ∧ lo ≤ hi ∧ hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 :=
+  let r : Window 0 s.toList.length :=
+    { lo := 0
+      hi := s.toList.length
+      inside := by
+        have := s.bounded
+        simp only [sizeMax_eq] at this
+        exact ⟨Nat.le_refl _, Nat.zero_le _, Nat.le_refl _, this⟩ }
+  Codec.take_reader_bounds r { lo := w.lo, hi := w.hi, inside := w.inside } hn ht hsub.1 hsub.2
 
 /-! ## Wire codec implementations -/
 
@@ -1217,20 +991,20 @@ mp prove getString by
       | exact window_lo_hi_le _
       | exact window_lo_hi_max _
       | exact Slice.bounded _
-      | exact slice_le_max _
-      | exact slice_bounds_self _
-      | exact slice_bounds_zero_self _
-      | exact window_bounds_of_slice_eq _ (by assumption)
-      | exact window_bounds_of_slice_eq_symm _ (by assumption)
-      | exact window_sub_bounds_of_slice_eq _ _ (by assumption)
-      | exact window_sub_bounds_of_slice_eq_symm _ _ (by assumption)
-      | exact window_start_bounds_of_slice_eq _ (by assumption)
-      | exact window_start_sub_bounds_of_slice_eq _ _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact window_sub_bounds_eq _ _ (by assumption) _
-      | exact window_nested_sub_bounds_eq _ _ _ (by assumption) _
-      | exact slice_len_eq_pair (by assumption)
-      | exact slice_ofVector_bounds _ (by assumption)
+      | exact Codec.slice_le_max _
+      | exact Codec.slice_bounds_self _
+      | exact Codec.slice_bounds_zero_self _
+      | exact Codec.window_bounds_of_slice_eq _ (by assumption)
+      | exact Codec.window_bounds_of_slice_eq _ (Eq.symm (by assumption))
+      | exact Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)
+      | exact Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))
+      | exact Codec.window_start_bounds_of_slice_eq _ (by assumption)
+      | exact Codec.window_start_sub_bounds_of_slice_eq _ _ (by assumption)
+      | exact Codec.window_sub_bounds _ _
+      | exact Codec.window_sub_eq_bounds _ _ (by assumption) _
+      | exact Codec.window_nested_sub_eq_bounds _ _ _ (by assumption) _
+      | exact Codec.slice_len_eq_pair (by assumption)
+      | exact Codec.slice_ofVector_bounds _ (by assumption)
       | decide
       | omega
   all_goals
@@ -1240,10 +1014,10 @@ mp prove getString by
         fail_if_success show ∀ _, _
         fail_if_success show (∀ _, _) ∧ _
         first
-        | exact window_bounds_3 _ (by assumption)
-        | exact window_bounds_3_symm _ (by assumption)
-        | exact window_sub_bounds_3 _ _ (by assumption)
-        | exact window_sub_bounds_3_symm _ _ (by assumption)
+        | exact (Codec.window_bounds_of_slice_eq _ (by assumption)).2
+        | exact (Codec.window_bounds_of_slice_eq _ (Eq.symm (by assumption))).2
+        | exact (Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)).2
+        | exact (Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2
         | exact congrArg List.length (by assumption)
         | ( rw [Slice.toList_ofVector, Vector.length_toList]
             exact congrArg List.length (by assumption)))
@@ -1260,8 +1034,8 @@ mp prove getString by
           rw [Slice.len]; omega, List.take n a.toList, Window.rest cr_data w, ?_, hlen.symm, rfl,
           rfl⟩
       rw [vec_take_of_eq_ofVector (by assumption) rfl, ←
-        window_rest_congr_and (d := cr_data) (by assumption) (by assumption), ←
-        window_rest_congr_and_symm (d := cr_data) (by assumption) (by assumption)]
+        Codec.window_rest_eq_of_eq (s2 := cr_data) _ _ (by assumption) (by assumption),
+        Codec.window_rest_eq_of_eq (s1 := cr_data) _ _ (Eq.symm (by assumption)) (by assumption)]
       exact h1
     · have h := h_readLengthPrefixed.2 () he
       have hstart := h.1
@@ -1346,8 +1120,8 @@ private theorem bannerBodySpec_none_of_bad {body : List UInt8} {sp : Nat}
       rw [← hsp] at hsplit
       rcases hbad with h0 | hsoft | ⟨_, hcomm⟩
       · have hnil : body.take sp = [] := by simp [h0]
-        simp only [hsplit, hnil, allSat_isSome_iff,
-          ne_eq, not_true_eq_false, false_and, ↓reduceIte]
+        simp only [hsplit, hnil, allSat_isSome_iff, ne_eq, not_true_eq_false, false_and,
+          ↓reduceIte]
       · simp only [hsplit, allSat_isSome_iff, hsoft, Bool.false_eq_true, false_and, and_false,
           ↓reduceIte]
       · simp only [hsplit, allSat_isSome_iff, hcomm, Bool.false_eq_true, and_false, ↓reduceIte]
@@ -1368,7 +1142,7 @@ private theorem bannerSpec_of_strip_tag {wire line body : List UInt8}
     (htag : Parser.tag ssh20Prefix line = some ((), body)) :
     bannerSpec wire = bannerBodySpec body ∧
       body.length ≤ bannerLineBodyMax ∧
-      body = (wire.drop bannerPrefixLen).take body.length := by
+        body = (wire.drop bannerPrefixLen).take body.length := by
   have ⟨_, hlineTake, hlineLt, _⟩ := takeLine_some_info hline
   have ⟨_, hbodyDrop⟩ := (Parser.tag_eq_some _ _ _).mp htag
   have hlen8 : ssh20Prefix.length = bannerPrefixLen := rfl
@@ -1504,22 +1278,25 @@ mp prove parseBanner by
         fail_if_success show _ ∧ (_ → _)
         first
         | exact trivial
-        | exact slice_le_max _
-        | exact slice_bounds_self _
-        | exact slice_bounds_zero_self _
+        | exact Codec.slice_le_max _
+        | exact Codec.slice_bounds_self _
+        | exact Codec.slice_bounds_zero_self _
         | exact window_lo_le_hi _
         | exact window_lo_hi_le _
         | exact window_lo_hi_max _
-        | exact window_bounds_of_slice_eq _ (by assumption)
-        | exact window_bounds_of_slice_eq_symm _ (by assumption)
-        | exact window_sub_bounds_of_slice_eq _ _ (by assumption)
-        | exact window_sub_bounds_of_slice_eq_symm _ _ (by assumption)
-        | exact window_sub_bounds _ _
-        | exact window_sub_bounds_eq _ _ (by assumption) _
-        | exact window_nested_sub_bounds_eq _ _ _ (by assumption) _
-        | exact slice_len_eq_pair (by assumption)
-        | exact take_reader_bounds_and _ _ (by assumption) (by assumption) (by omega)
-        | (apply take_reader_bounds _ _ (by assumption) rfl rfl; omega)
+        | exact Codec.window_bounds_of_slice_eq _ (by assumption)
+        | exact Codec.window_bounds_of_slice_eq _ (Eq.symm (by assumption))
+        | exact Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)
+        | exact Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))
+        | exact Codec.window_sub_bounds _ _
+        | exact Codec.window_sub_eq_bounds _ _ (by assumption) _
+        | exact Codec.window_nested_sub_eq_bounds _ _ _ (by assumption) _
+        | exact Codec.slice_len_eq_pair (by assumption)
+        | exact take_reader_bounds_0 _ (by assumption) (by assumption) (by omega)
+        |
+          exact
+            (fun r w ht hn => Codec.take_reader_bounds r w hn ht rfl rfl) _ _ (by assumption)
+              (by omega)
         | (apply window_add_bounds _ _; omega)
         | (apply window_add_bounds_sub _ _ _; omega)
         | ( show Lean.Order.bot PUnit.unit
@@ -1536,7 +1313,8 @@ mp prove parseBanner by
                     hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega)
                     (by omega)
                 rw [window_rest_len_eq _ (by assumption)
-                    (window_sub_hi_le _ (by assumption))] at hbodyMax
+                    ((Codec.window_sub_bounds_of_slice_eq _ _
+                        (Eq.symm (by assumption))).2.2.1)] at hbodyMax
                 unfold bannerLineBodyMax at hbodyMax
                 omega))
         | decide
@@ -1550,15 +1328,12 @@ mp prove parseBanner by
   case post.else.ok.ok.else =>
     have := window_lo_hi_max w
     exact ⟨by omega, by omega, by omega, by omega⟩
-  case
-    post.else.ok.ok.else =>
-    have htb := take_reader_bounds_and _ _ (by assumption) (by assumption) (by omega)
-    simp only [sizeMax_eq] at htb
-    exact htb
+  case post.else.ok.ok.else =>
+    try simp only [sizeMax_eq]
+    exact take_reader_bounds_0 _ (by assumption) (by assumption) (by omega)
   case
     post.else.ok.ok.else.else =>
-    have htb := take_reader_bounds_and _ _ (by assumption) (by assumption) (by omega)
-    simp only [sizeMax_eq] at htb
+    have htb := take_reader_bounds_0 _ (by assumption) (by assumption) (by omega)
     exact ⟨by omega, by omega, by omega, by omega⟩
   case obligation.else.ok.ok.else.else.else.then.else =>
     exfalso
@@ -1570,7 +1345,8 @@ mp prove parseBanner by
         (by
           unfold bannerMaxLen; omega)
         hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)
-    rw [window_rest_len_eq _ (by assumption) (window_sub_hi_le _ (by assumption))] at hbodyMax
+    rw [window_rest_len_eq _ (by assumption)
+        ((Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1)] at hbodyMax
     unfold bannerLineBodyMax at hbodyMax
     try simp only [decide_eq_false_iff_not] at *
     omega
@@ -1584,7 +1360,8 @@ mp prove parseBanner by
         (by
           unfold bannerMaxLen; omega)
         hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)
-    rw [window_rest_len_eq _ (by assumption) (window_sub_hi_le _ (by assumption))] at hbodyMax
+    rw [window_rest_len_eq _ (by assumption)
+        ((Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1)] at hbodyMax
     unfold bannerLineBodyMax at hbodyMax
     try simp only [decide_eq_false_iff_not] at *
     omega
@@ -1657,8 +1434,8 @@ mp prove parseBanner by
         hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)
     rw [hspec]
     simp only [Bool.not_eq_true'] at h_then
-    rw [h_allInRange, window_rest_congr_and rfl (by assumption),
-      take_reader_sub _ _ (by assumption) (by assumption) (by omega)] at h_then
+    rw [h_allInRange, Codec.window_rest_eq_of_eq _ _ rfl (by assumption),
+      Codec.take_reader_sub _ _ (by assumption) (by assumption) (by omega)] at h_then
     refine
       bannerBodySpec_none_of_rest hsp (by assumption) (by assumption) (by omega) (by omega)
         (Or.inr
@@ -1704,8 +1481,9 @@ mp prove parseBanner by
                     first
                     | rfl
                     | assumption)
-                  (by omega) (by omega) (window_sub_hi_le _ (by assumption)) (by omega) hdash
-                  ((all_software_iff _).mp hs).2
+                  (by omega) (by omega)
+                  ((Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1)
+                  (by omega) hdash ((all_software_iff _).mp hs).2
               omega)))
   case
     post.else.ok.ok.else.else.else.then.then =>
@@ -1721,15 +1499,16 @@ mp prove parseBanner by
         hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)
     rw [hspec]
     simp only [Bool.not_eq_true'] at h_then_2
-    rw [h_allInRange_2, window_rest_congr_and (by assumption) (by assumption),
-      window_rest_advance_and (by assumption), take_reader_rem _ _ (by assumption),
+    rw [h_allInRange_2, Codec.window_rest_eq_of_eq _ _ (by assumption) (by assumption),
+      window_rest_advance_and (by assumption), Codec.take_reader_rem _ _ (by assumption),
       List.drop_drop] at h_then_2
     refine
       bannerBodySpec_none_of_rest hsp (by assumption) (by assumption) (by omega) (by omega)
         (Or.inr
           (Or.inr
             ⟨by
-              rw [window_rest_len_eq _ (by assumption) (window_sub_hi_le _ (by assumption))]
+              rw [window_rest_len_eq _ (by assumption)
+                  ((Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1)]
               omega,
               Bool.eq_false_iff.mpr fun hc =>
                 not_all_range_drop_of_rest
@@ -1755,13 +1534,13 @@ mp prove parseBanner by
           unfold bannerMaxLen; omega)
         hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)
     have hrange := eq_true_of_not_bang_eq h_else_3
-    rw [h_allInRange, window_rest_congr_and rfl (by assumption),
-      take_reader_sub _ _ (by assumption) (by assumption) (by omega)] at hrange
+    rw [h_allInRange, Codec.window_rest_eq_of_eq _ _ rfl (by assumption),
+      Codec.take_reader_sub _ _ (by assumption) (by assumption) (by omega)] at hrange
     have hdash := h_findByte_2.2
     rw [take_reader_sub_eq _ _ (by assumption) (by omega) (by omega) (by omega)] at hdash
     have hcrange := eq_true_of_not_bang_eq h_else_5
-    rw [h_allInRange_2, window_rest_congr_and (by assumption) (by assumption),
-      window_rest_advance_and (by assumption), take_reader_rem _ _ (by assumption),
+    rw [h_allInRange_2, Codec.window_rest_eq_of_eq _ _ (by assumption) (by assumption),
+      window_rest_advance_and (by assumption), Codec.take_reader_rem _ _ (by assumption),
       List.drop_drop] at hcrange
     rw [hspec]
     refine
@@ -1790,8 +1569,9 @@ mp prove parseBanner by
                 first
                 | rfl
                 | assumption)
-              (by omega) (by omega) (window_sub_hi_le _ (by assumption)) (by omega) hdash
-              (by omega)⟩
+              (by omega) (by omega)
+              ((Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1) (by omega)
+              hdash (by omega)⟩
     · intro _
       exact
         (all_comment_iff _).mpr
@@ -1806,7 +1586,9 @@ mp prove parseBanner by
               | assumption)
             (by omega) (by omega) hcrange)
     · dsimp only at *
-      rw [window_rest_len_eq _ (by assumption) (window_sub_hi_le _ (by assumption))] at hbodyEq ⊢
+      rw [window_rest_len_eq _ (by assumption)
+          (Codec.window_sub_bounds_of_slice_eq _ _
+            (Eq.symm (by assumption))).2.2.1] at hbodyEq ⊢
       rw [hbodyEq, List.take_take, Nat.min_eq_left (by omega), if_pos (by omega), if_pos (by omega)]
       simp only [bannerPrefixLen, BannerSpec.mk.injEq, Option.some.injEq, true_and]
       exact drop_take_eq_of_eq (by omega)
@@ -1823,8 +1605,8 @@ mp prove parseBanner by
           unfold bannerMaxLen; omega)
         hline htag (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)
     have hrange := eq_true_of_not_bang_eq h_else_3
-    rw [h_allInRange, window_rest_congr_and rfl (by assumption),
-      take_reader_sub _ _ (by assumption) (by assumption) (by omega)] at hrange
+    rw [h_allInRange, Codec.window_rest_eq_of_eq _ _ rfl (by assumption),
+      Codec.take_reader_sub _ _ (by assumption) (by assumption) (by omega)] at hrange
     have hdash := h_findByte_2.2
     rw [take_reader_sub_eq _ _ (by assumption) (by omega) (by omega) (by omega)] at hdash
     rw [hspec]
@@ -1833,7 +1615,8 @@ mp prove parseBanner by
         bannerBodySpec_of_rest hbodyMax (by omega) hsp (by assumption) (by assumption) (by omega)
           (by omega) ?_
           (fun hlt => by
-            rw [window_rest_len_eq _ (by assumption) (window_sub_hi_le _ (by assumption))] at hlt
+            rw [window_rest_len_eq _ (by assumption)
+                ((Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1)] at hlt
             omega),
         ?_⟩
     · exact
@@ -1857,10 +1640,13 @@ mp prove parseBanner by
                 first
                 | rfl
                 | assumption)
-              (by omega) (by omega) (window_sub_hi_le _ (by assumption)) (by omega) hdash
-              (by omega)⟩
+              (by omega) (by omega)
+              ((Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1) (by omega)
+              hdash (by omega)⟩
     · dsimp only at *
-      rw [window_rest_len_eq _ (by assumption) (window_sub_hi_le _ (by assumption))] at hbodyEq ⊢
+      rw [window_rest_len_eq _ (by assumption)
+          (Codec.window_sub_bounds_of_slice_eq _ _
+            (Eq.symm (by assumption))).2.2.1] at hbodyEq ⊢
       rw [hbodyEq, List.take_take, Nat.min_eq_left (by omega), if_neg (by omega), if_neg (by omega)]
 
 private theorem slice_eq_vec_t {α : Type} {x : Slice α} {n m : Nat} {v1 : Vector α n}
@@ -1977,25 +1763,25 @@ mp prove formatBanner by
       | exact window_lo_hi_le _
       | exact window_lo_hi_max _
       | exact Slice.bounded _
-      | exact slice_le_max _
-      | exact slice_bounds_self _
-      | exact slice_bounds_zero_self _
-      | exact window_bounds_of_slice_eq _ (by assumption)
-      | exact window_bounds_of_slice_eq_symm _ (by assumption)
-      | exact window_bounds_of_vec_eq _ _ (by assumption)
-      | exact window_sub_bounds_of_slice_eq _ _ (by assumption)
-      | exact window_sub_bounds_of_slice_eq_symm _ _ (by assumption)
-      | exact window_sub_bounds_of_vec_eq _ _ _ (by assumption)
-      | exact window_start_bounds_of_slice_eq _ (by assumption)
-      | exact window_start_sub_bounds_of_slice_eq _ _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact window_sub_bounds_eq _ _ (by assumption) _
-      | exact window_nested_sub_bounds_eq _ _ _ (by assumption) _
-      | exact slice_len_eq_pair (by assumption)
-      | exact slice_len_eq_vec _ (by assumption)
-      | exact slice_ofVector_bounds _ (by assumption)
-      | exact add_le_of_slice_eq (by assumption) (by omega)
-      | exact add_le_of_slice_eq (Eq.symm (by assumption)) (by omega)
+      | exact Codec.slice_le_max _
+      | exact Codec.slice_bounds_self _
+      | exact Codec.slice_bounds_zero_self _
+      | exact Codec.window_bounds_of_slice_eq _ (by assumption)
+      | exact Codec.window_bounds_of_slice_eq _ (Eq.symm (by assumption))
+      | exact Codec.window_bounds_of_vec_eq _ _ (by assumption)
+      | exact Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)
+      | exact Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))
+      | exact Codec.window_sub_bounds_of_vec_eq _ _ _ (by assumption)
+      | exact Codec.window_start_bounds_of_slice_eq _ (by assumption)
+      | exact Codec.window_start_sub_bounds_of_slice_eq _ _ (by assumption)
+      | exact Codec.window_sub_bounds _ _
+      | exact Codec.window_sub_eq_bounds _ _ (by assumption) _
+      | exact Codec.window_nested_sub_eq_bounds _ _ _ (by assumption) _
+      | exact Codec.slice_len_eq_pair (by assumption)
+      | exact Codec.slice_len_eq_vec _ (by assumption)
+      | exact Codec.slice_ofVector_bounds _ (by assumption)
+      | exact Codec.add_le_of_slice_eq (by assumption) (by omega)
+      | exact Codec.add_le_of_slice_eq (Eq.symm (by assumption)) (by omega)
       | decide
       | omega
   all_goals
@@ -2005,12 +1791,12 @@ mp prove formatBanner by
         fail_if_success show ∀ _, _
         fail_if_success show (∀ _, _) ∧ _
         first
-        | exact window_bounds_3 _ (by assumption)
-        | exact window_bounds_3_symm _ (by assumption)
-        | exact window_sub_bounds_3 _ _ (by assumption)
-        | exact window_sub_bounds_3_symm _ _ (by assumption)
-        | exact window_bounds_vec_3 _ _ (by assumption)
-        | exact window_sub_bounds_vec_3 _ _ _ (by assumption)
+        | exact (Codec.window_bounds_of_slice_eq _ (by assumption)).2
+        | exact (Codec.window_bounds_of_slice_eq _ (Eq.symm (by assumption))).2
+        | exact (Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)).2
+        | exact (Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2
+        | exact (Codec.window_bounds_of_vec_eq _ _ (by assumption)).2
+        | exact (Codec.window_sub_bounds_of_vec_eq _ _ _ (by assumption)).2
         | exact window_bounds_3_vec _ _ (by assumption)
         | exact window_sub_bounds_3_vec _ _ _ (by assumption)
         | exact slice_len_eq_of_vec _ (by assumption)
@@ -2093,7 +1879,7 @@ public mp def atomic encodePacket (payload : &[UInt8]) (padding : &[UInt8])
           out'.toList.take n = encodePacketSpec ⟨payload.toList, padding.toList⟩) ∧
     (result = err () →
       ¬PacketSpec.Wf ⟨payload.toList, padding.toList⟩ ∨
-      out.len < 5 + payload.len + padding.len) :
+        out.len < 5 + payload.len + padding.len) :
   Result Unit usize := do
   if padding.len < minPaddingLen then
     return err ()
@@ -2138,25 +1924,25 @@ mp prove encodePacket by
       | exact window_lo_hi_le _
       | exact window_lo_hi_max _
       | exact Slice.bounded _
-      | exact slice_le_max _
-      | exact slice_bounds_self _
-      | exact slice_bounds_zero_self _
-      | exact window_bounds_of_slice_eq _ (by assumption)
-      | exact window_bounds_of_slice_eq_symm _ (by assumption)
-      | exact window_bounds_of_vec_eq _ _ (by assumption)
-      | exact window_sub_bounds_of_slice_eq _ _ (by assumption)
-      | exact window_sub_bounds_of_slice_eq_symm _ _ (by assumption)
-      | exact window_sub_bounds_of_vec_eq _ _ _ (by assumption)
-      | exact window_start_bounds_of_slice_eq _ (by assumption)
-      | exact window_start_sub_bounds_of_slice_eq _ _ (by assumption)
-      | exact window_sub_bounds _ _
-      | exact window_sub_bounds_eq _ _ (by assumption) _
-      | exact window_nested_sub_bounds_eq _ _ _ (by assumption) _
-      | exact slice_len_eq_pair (by assumption)
-      | exact slice_len_eq_vec _ (by assumption)
-      | exact slice_ofVector_bounds _ (by assumption)
-      | exact add_le_of_slice_eq (by assumption) (by omega)
-      | exact add_le_of_slice_eq (Eq.symm (by assumption)) (by omega)
+      | exact Codec.slice_le_max _
+      | exact Codec.slice_bounds_self _
+      | exact Codec.slice_bounds_zero_self _
+      | exact Codec.window_bounds_of_slice_eq _ (by assumption)
+      | exact Codec.window_bounds_of_slice_eq _ (Eq.symm (by assumption))
+      | exact Codec.window_bounds_of_vec_eq _ _ (by assumption)
+      | exact Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)
+      | exact Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))
+      | exact Codec.window_sub_bounds_of_vec_eq _ _ _ (by assumption)
+      | exact Codec.window_start_bounds_of_slice_eq _ (by assumption)
+      | exact Codec.window_start_sub_bounds_of_slice_eq _ _ (by assumption)
+      | exact Codec.window_sub_bounds _ _
+      | exact Codec.window_sub_eq_bounds _ _ (by assumption) _
+      | exact Codec.window_nested_sub_eq_bounds _ _ _ (by assumption) _
+      | exact Codec.slice_len_eq_pair (by assumption)
+      | exact Codec.slice_len_eq_vec _ (by assumption)
+      | exact Codec.slice_ofVector_bounds _ (by assumption)
+      | exact Codec.add_le_of_slice_eq (by assumption) (by omega)
+      | exact Codec.add_le_of_slice_eq (Eq.symm (by assumption)) (by omega)
       | decide
       | omega
   all_goals
@@ -2166,12 +1952,12 @@ mp prove encodePacket by
         fail_if_success show ∀ _, _
         fail_if_success show (∀ _, _) ∧ _
         first
-        | exact window_bounds_3 _ (by assumption)
-        | exact window_bounds_3_symm _ (by assumption)
-        | exact window_sub_bounds_3 _ _ (by assumption)
-        | exact window_sub_bounds_3_symm _ _ (by assumption)
-        | exact window_bounds_vec_3 _ _ (by assumption)
-        | exact window_sub_bounds_vec_3 _ _ _ (by assumption)
+        | exact (Codec.window_bounds_of_slice_eq _ (by assumption)).2
+        | exact (Codec.window_bounds_of_slice_eq _ (Eq.symm (by assumption))).2
+        | exact (Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)).2
+        | exact (Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2
+        | exact (Codec.window_bounds_of_vec_eq _ _ (by assumption)).2
+        | exact (Codec.window_sub_bounds_of_vec_eq _ _ _ (by assumption)).2
         | exact window_bounds_3_vec _ _ (by assumption)
         | exact window_sub_bounds_3_vec _ _ _ (by assumption)
         | exact slice_len_eq_of_vec _ (by assumption)
@@ -2264,7 +2050,7 @@ mp prove encodePacket by
 private theorem packetWireSpec_of_parts {wire body : List UInt8} {pktLen : Nat} {padByte : UInt8}
     (hb :
       minPacketLen ≤ wire.length ∧ wire.length ≤ maxPacketLen ∧
-      wire.length % packetBlockSize = 0)
+        wire.length % packetBlockSize = 0)
     (hbe4 : Parser.be4 wire = some (pktLen, padByte :: body)) :
     packetWireSpec wire =
       if
@@ -2290,7 +2076,7 @@ private theorem packetWireSpec_of_be4_u8_none {wire : List UInt8} {x1 x2 : Slice
     {l1 h1 l2 h2 : Nat} {w1 : Window l1 h1} {w2 : Window l2 h2} {pktLen : Nat}
     (hb :
       minPacketLen ≤ wire.length ∧ wire.length ≤ maxPacketLen ∧
-      wire.length % packetBlockSize = 0)
+        wire.length % packetBlockSize = 0)
     (hbe4 : Parser.be4 wire = some (pktLen, Window.rest x2 w2))
     (hu8 : Parser.u8 (Window.rest x1 w1) = none) (hx1 : x1.toList = wire) (hx2 : x2.toList = wire)
     (hlo : w1.lo = w2.lo) (hhi : w1.hi = w2.hi) : packetWireSpec wire = none := by
@@ -2303,7 +2089,7 @@ private theorem packetWireSpec_of_be4_u8_some {wire : List UInt8} {x1 x2 : Slice
     {pktLen : Nat} {padByte : UInt8}
     (hb :
       minPacketLen ≤ wire.length ∧ wire.length ≤ maxPacketLen ∧
-      wire.length % packetBlockSize = 0)
+        wire.length % packetBlockSize = 0)
     (hbe4 : Parser.be4 wire = some (pktLen, Window.rest x2 w2))
     (hu8 : Parser.u8 (Window.rest x1 w1) = some (padByte, Window.rest x1 b))
     (hx1 : x1.toList = wire) (hx2 : x2.toList = wire) (hlo : w1.lo = w2.lo) (hhi : w1.hi = w2.hi) :
@@ -2381,20 +2167,23 @@ mp prove decodePacket by
           ↓reduceIte, decide_eq_true_eq] at *
         first
         | exact trivial
-        | exact slice_le_max _
-        | exact slice_bounds_self _
-        | exact slice_bounds_zero_self _
-        | exact window_bounds_of_slice_eq _ (by assumption)
-        | exact window_bounds_of_slice_eq_symm _ (by assumption)
-        | exact window_sub_bounds_of_slice_eq _ _ (by assumption)
-        | exact window_sub_bounds_of_slice_eq_symm _ _ (by assumption)
-        | exact window_sub_bounds _ _
-        | exact window_sub_bounds_eq _ _ (by assumption) _
-        | exact window_nested_sub_bounds_eq _ _ _ (by assumption) _
-        | exact slice_len_eq_pair (by assumption)
-        | exact slice_ofVector_bounds _ (by assumption)
+        | exact Codec.slice_le_max _
+        | exact Codec.slice_bounds_self _
+        | exact Codec.slice_bounds_zero_self _
+        | exact Codec.window_bounds_of_slice_eq _ (by assumption)
+        | exact Codec.window_bounds_of_slice_eq _ (Eq.symm (by assumption))
+        | exact Codec.window_sub_bounds_of_slice_eq _ _ (by assumption)
+        | exact Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))
+        | exact Codec.window_sub_bounds _ _
+        | exact Codec.window_sub_eq_bounds _ _ (by assumption) _
+        | exact Codec.window_nested_sub_eq_bounds _ _ _ (by assumption) _
+        | exact Codec.slice_len_eq_pair (by assumption)
+        | exact Codec.slice_ofVector_bounds _ (by assumption)
         | exact fun _ h => Result.noConfusion h
-        | (apply take_reader_bounds _ _ (by assumption) rfl rfl; omega)
+        |
+          exact
+            (fun r w ht hn => Codec.take_reader_bounds r w hn ht rfl rfl) _ _ (by assumption)
+              (by omega)
         | (apply window_add_bounds _ _; omega)
         | (apply window_add_bounds_sub _ _ _; omega)
         | omega)
@@ -2418,8 +2207,8 @@ mp prove decodePacket by
     have hbe4 := (h_readBE4.1.1 _ h_ok).1
     have hu8 := h_readU8.1.1 _ h_ok_2
     rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption)
-      (by omega) (by omega)
+    have ⟨_, _⟩ :=
+      be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
     have := window_lo_hi_max w
     simp only [Scalar.bound, sizeMax_eq] at *
     omega
@@ -2428,8 +2217,8 @@ mp prove decodePacket by
     have hbe4 := (h_readBE4.1.1 _ h_ok).1
     have hu8 := h_readU8.1.1 _ h_ok_2
     rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption)
-      (by omega) (by omega)
+    have ⟨_, _⟩ :=
+      be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
     have := window_lo_hi_max w
     simp only [Scalar.bound, sizeMax_eq] at *
     omega
@@ -2437,8 +2226,8 @@ mp prove decodePacket by
     have hbe4 := (h_readBE4.1.1 _ h_ok).1
     have hu8 := h_readU8.1.1 _ h_ok_2
     rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption)
-      (by omega) (by omega)
+    have ⟨_, _⟩ :=
+      be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
     have := window_lo_hi_max w
     simp only [sizeMax_eq] at *
     exact ⟨by omega, by omega, by omega, by omega⟩
@@ -2446,16 +2235,16 @@ mp prove decodePacket by
     have hbe4 := (h_readBE4.1.1 _ h_ok).1
     have hu8 := h_readU8.1.1 _ h_ok_2
     rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption)
-      (by omega) (by omega)
+    have ⟨_, _⟩ :=
+      be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
     have := window_lo_hi_max w
-    exact take_reader_bounds_and _ _ (by assumption) (by assumption) (by omega)
+    exact take_reader_bounds_0 _ (by assumption) (by assumption) (by omega)
   case post.else.else.else.ok.ok.else.else.else.else.else =>
     have hbe4 := (h_readBE4.1.1 _ h_ok).1
     have hu8 := h_readU8.1.1 _ h_ok_2
     rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption)
-      (by omega) (by omega)
+    have ⟨_, _⟩ :=
+      be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
     exact window_in_sub_bounds (by assumption) (by assumption) (by assumption) (by omega)
   case post.then =>
     refine ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl ?_⟩, fun _ _ => trivial⟩

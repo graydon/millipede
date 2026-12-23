@@ -156,118 +156,8 @@ section SmokeWrappers
 
 set_option mp.autoProve false
 
-private theorem slice_le_max {α : Type} (s : Slice α) :
-    s.toList.length ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
-  have hb := s.bounded
-  simp only [sizeMax_eq] at hb
-  exact ⟨Nat.le_refl _, hb⟩
-
-private theorem slice_bounds_self {α : Type} (s : Slice α) :
-    0 + s.toList.length ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
-  have hb := s.bounded
-  simp only [sizeMax_eq] at hb
-  exact ⟨by omega, hb⟩
-
-private theorem slice_bounds_zero_self {α : Type} (s : Slice α) :
-    0 + 0 + (s.toList.length - 0) ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
-  have hb := s.bounded
-  simp only [sizeMax_eq] at hb
-  exact ⟨by omega, hb⟩
-
-private theorem slice_len_eq_pair {α : Type} {a b : Slice α} (h : a.toList = b.toList) :
-    b.toList.length ≤ b.toList.length ∧ a.toList.length = b.toList.length :=
-  ⟨Nat.le_refl _, congrArg List.length h⟩
-
 private theorem slice_len_le {α : Type} {a b : Slice α} {n : Nat} (h : a.toList = b.toList)
     (hle : b.toList.length ≤ n) : a.toList.length ≤ n := by
-  rw [h]
-  exact hle
-
-private theorem window_bounds_of_slice_eq {α : Type} {a b : Slice α}
-    (w : Window 0 a.toList.length) (h : b.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧
-      b.toList.length ≤ 4294967295 := by
-  have hw := w.inside
-  simp only [sizeMax_eq] at hw
-  have hl := congrArg List.length h
-  exact ⟨hw.1, hw.2.1, by omega, by omega⟩
-
-private theorem window_sub_bounds_of_slice_eq {α : Type} {a b : Slice α}
-    (r : Window 0 a.toList.length) (w : Window r.lo r.hi) (h : b.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧
-      b.toList.length ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  simp only [sizeMax_eq] at hr
-  have hl := congrArg List.length h
-  exact ⟨by omega, hw.2.1, by omega, by omega⟩
-
-private theorem window_sub_bounds {α : Type} {a : Slice α} (r : Window 0 a.toList.length)
-    (w : Window r.lo r.hi) :
-    r.lo ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  simp only [sizeMax_eq] at hr
-  exact ⟨hw.1, hw.2.1, hw.2.2.1, by omega⟩
-
-private theorem window_sub_eq_bounds {lo hi lo' hi' : Nat} (r : Window lo hi) (w : Window lo' hi')
-    (heq : w.lo = r.lo ∧ w.hi = r.hi) (sub : Window w.lo w.hi) :
-    r.lo ≤ sub.lo ∧ sub.lo ≤ sub.hi ∧ sub.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
-  have hr := r.inside
-  have hs := sub.inside
-  simp only [sizeMax_eq] at hr
-  exact ⟨by omega, hs.2.1, by omega, by omega⟩
-
-private theorem window_nested_sub_eq_bounds {lo hi lo' hi' : Nat} (r : Window lo hi)
-    (w' : Window r.lo r.hi) (w : Window lo' hi') (heq : w.lo = w'.lo ∧ w.hi = w'.hi)
-    (sub : Window w.lo w.hi) :
-    r.lo ≤ sub.lo ∧ sub.lo ≤ sub.hi ∧ sub.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
-  have hr := r.inside
-  have hw' := w'.inside
-  have hs := sub.inside
-  simp only [sizeMax_eq] at hr
-  exact ⟨by omega, hs.2.1, by omega, by omega⟩
-
-private theorem window_start_bounds_of_slice_eq {α : Type} {a b : Slice α}
-    (w : Window 0 a.toList.length) (h : b.toList = a.toList) :
-    0 ≤ w.start.lo ∧ w.start.lo ≤ w.start.hi ∧ w.start.hi ≤ b.toList.length ∧
-      b.toList.length ≤ 4294967295 :=
-  window_bounds_of_slice_eq w h
-
-private theorem window_start_sub_bounds_of_slice_eq {α : Type} {a b : Slice α}
-    (r : Window 0 a.toList.length) (w : Window r.lo r.hi) (h : b.toList = a.toList) :
-    0 ≤ w.start.lo ∧ w.start.lo ≤ w.start.hi ∧ w.start.hi ≤ b.toList.length ∧
-      b.toList.length ≤ 4294967295 :=
-  window_sub_bounds_of_slice_eq r w h
-
-private theorem slice_len_eq_vec {α : Type} {s x : Slice α} (a : Vector α s.toList.length)
-    (h : x.toList = a.toList) :
-    s.toList.length ≤ s.toList.length ∧ x.toList.length = s.toList.length :=
-  ⟨Nat.le_refl _, by rw [h, Vector.length_toList]⟩
-
-private theorem window_sub_bounds_of_vec_eq {α : Type} {s x : Slice α}
-    (r : Window 0 s.toList.length) (w : Window r.lo r.hi) (a : Vector α s.toList.length)
-    (h : x.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧
-      x.toList.length ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  simp only [sizeMax_eq] at hr
-  have hl : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
-  exact ⟨by omega, hw.2.1, by omega, by omega⟩
-
-private theorem window_bounds_of_vec_eq {α : Type} {s x : Slice α} (w : Window 0 s.toList.length)
-    (a : Vector α s.toList.length) (h : x.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧
-      x.toList.length ≤ 4294967295 := by
-  have hw := w.inside
-  simp only [sizeMax_eq] at hw
-  have hl : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
-  exact ⟨hw.1, hw.2.1, by omega, by omega⟩
-
-private theorem add_le_of_slice_eq {α : Type} {a b : Slice α} {lo hi : Nat}
-    (h : a.toList = b.toList) (hle : lo + b.toList.length ≤ hi) :
-    lo + a.toList.length ≤ hi := by
   rw [h]
   exact hle
 
@@ -276,88 +166,6 @@ private theorem add4_le_of_slice_eq {α : Type} {a b : Slice α} {lo hi : Nat}
     lo + 4 + a.toList.length ≤ hi := by
   rw [h]
   exact hle
-
-private theorem take_reader_bounds {α : Type} {s x : Slice α} {lo hi n : Nat}
-    (r : Window 0 s.toList.length) (w : Window r.lo r.hi) (hn : n ≤ w.hi - w.lo)
-    (ht :
-      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
-    (hlo : lo = 0) (hhi : hi = w.lo + n - w.lo) :
-    0 ≤ lo ∧ lo ≤ hi ∧ hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  simp only [sizeMax_eq] at hr
-  by_cases hc : w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length
-  · rw [ite_eq_left hc] at ht
-    rw [ht]
-    exact ⟨by omega, by omega, by omega, by omega⟩
-  · rw [ite_eq_right hc] at ht
-    rw [ht, List.length_take, List.length_drop]
-    exact ⟨by omega, by omega, by omega, by omega⟩
-
-private theorem take_reader_sub_bounds {α : Type} {s x : Slice α} {n : Nat}
-    (r : Window 0 s.toList.length) (w : Window r.lo r.hi) (sub : Window 0 s.toList.length)
-    (hn : n ≤ w.hi - w.lo) (hsub : sub.hi ≤ w.lo + n - w.lo)
-    (ht :
-      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo)) :
-    0 ≤ sub.lo ∧ sub.lo ≤ sub.hi ∧ sub.hi ≤ x.toList.length ∧
-      x.toList.length ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  have hs := sub.inside
-  simp only [sizeMax_eq] at hr
-  by_cases hc : w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length
-  · rw [ite_eq_left hc] at ht
-    rw [ht]
-    exact ⟨by omega, hs.2.1, by omega, by omega⟩
-  · rw [ite_eq_right hc] at ht
-    rw [ht, List.length_take, List.length_drop]
-    exact ⟨by omega, hs.2.1, by omega, by omega⟩
-
-private theorem take_reader_rest {α : Type} {s x : Slice α} {n : Nat}
-    (r : Window 0 s.toList.length)
-    (w : Window r.lo r.hi) (sub : Window 0 s.toList.length) (rem : Window r.lo r.hi)
-    (hn : n ≤ w.hi - w.lo)
-    (ht :
-      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
-    (hsub : sub.lo = 0 ∧ sub.hi = w.lo + n - w.lo) (hrem : rem.lo = w.lo + n ∧ rem.hi = w.hi) :
-    Window.rest x sub = (Window.rest s w).take n ∧
-      Window.rest s rem = (Window.rest s w).drop n := by
-  have hw := w.inside
-  have htake : x.toList = (s.toList.drop w.lo).take n := by
-    by_cases hc : w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length
-    · rw [ite_eq_left hc] at ht
-      have hlen : n = s.toList.length := by omega
-      simp [ht, hc.1, hlen]
-    · rw [ite_eq_right hc] at ht
-      simpa using ht
-  constructor
-  · change
-      (x.toList.drop sub.lo).take (sub.hi - sub.lo) =
-        ((s.toList.drop w.lo).take (w.hi - w.lo)).take n
-    rw [htake, hsub.1, hsub.2, List.drop_zero, List.take_take, Nat.min_eq_left (by omega)]
-    rw [List.take_take, Nat.min_eq_left hn]
-    simp
-  · change
-      (s.toList.drop rem.lo).take (rem.hi - rem.lo) =
-        ((s.toList.drop w.lo).take (w.hi - w.lo)).drop n
-    rw [hrem.1, hrem.2, List.drop_take, List.drop_drop]
-    simp [Nat.sub_sub]
-
-private theorem window_rest_len {α : Type} {s : Slice α} {lo hi : Nat} (w : Window lo hi)
-    (hhi : hi ≤ s.toList.length) : (Window.rest s w).length = w.hi - w.lo := by
-  have hw := w.inside
-  change ((s.toList.drop w.lo).take (w.hi - w.lo)).length = w.hi - w.lo
-  simp only [List.length_take, List.length_drop]
-  omega
-
-private theorem window_rest_eq_of_eq {α : Type} {s1 s2 : Slice α} {lo1 hi1 lo2 hi2 : Nat}
-    (w1 : Window lo1 hi1) (w2 : Window lo2 hi2) (hs : s1.toList = s2.toList)
-    (hw : w1.lo = w2.lo ∧ w1.hi = w2.hi) : Window.rest s1 w1 = Window.rest s2 w2 := by
-  change (s1.toList.drop w1.lo).take (w1.hi - w1.lo) = (s2.toList.drop w2.lo).take (w2.hi - w2.lo)
-  rw [hs, hw.1, hw.2]
 
 private theorem be4_of_take_eq_some {bs tail : List UInt8} {k v : Nat}
     (h : be4 (bs.take k) = some (v, tail)) : be4 bs = some (v, bs.drop 4) := by
@@ -457,17 +265,9 @@ private theorem decode_demo_post {r_data out x4 x1 x2 x_out : Slice UInt8}
   · rw [← hdrop1, Nat.add_sub_cancel' (show 4 ≤ fl.toNat by omega)]
     exact hbe1
   · rwa [hdrop1, List.drop_drop, show 4 + 4 = 8 by decide] at hbe2_w3
-  · rw [ha, ← hn_eq_p, hcp.2.2.1, hrest_cp, hdrop2, List.drop_take, hdrop1,
-      List.drop_drop, hn_eq_p]
+  · rw [ha, ← hn_eq_p, hcp.2.2.1, hrest_cp, hdrop2, List.drop_take, hdrop1, List.drop_drop,
+      hn_eq_p]
   · rw [hrem_eq, hdrop1, List.drop_drop, show 4 + fl.toNat = 8 + (fl.toNat - 4) by omega]
-
-private theorem slice_ofVector_bounds {α : Type} {a b : Slice α} (v : Vector α a.toList.length)
-    (h : a.toList = b.toList) :
-    0 + 0 + (b.toList.length - 0) ≤ b.toList.length ∧
-      (Slice.ofVector v).toList.length = b.toList.length - 0 := by
-  have hl := congrArg List.length h
-  simp only [Slice.toList_ofVector, Vector.length_toList]
-  exact ⟨by omega, by omega⟩
 
 -- Exercise tag, line-end, scan, and predicate `Reader` combinators.
 mp def readTagAndScan (r : &mut Reader UInt8) (tagLit : &[UInt8]) : Result Unit usize := do
@@ -712,9 +512,9 @@ set_option mp.constantTime true
 set_option mp.autoProve false
 
 -- Exercise `Writer (Secret UInt8)` combinators and `ctEqMask` on secret slices.
-public mp def writeSecretFrame (w : &mut Writer (Secret UInt8)) (tag key : &[Secret UInt8])
-    requires w.pos + 33 + key.len + tag.len ≤ w.end ∧ tag.len ≤ 64 ∧ key.len ≤ 64 :
-    Secret UInt64 := do
+public mp def writeSecretFrame (w : &mut Writer (Secret UInt8)) (tag key : &[Secret UInt8]) requires
+  w.pos + 33 + key.len + tag.len ≤ w.end ∧ tag.len ≤ 64 ∧ key.len ≤ 64 :
+  Secret UInt64 := do
   let hdr : Secret UInt64 := 0x0102030405060708
   let b : Secret UInt8 := 0x42
   writeU8 (&mut w) b
@@ -773,8 +573,9 @@ error: `Millipede.Tests.LibCodec.ctBranchOnMask` is checked in constant-time mod
 of an `if` has the label `Secrecy.secret`, so its time would depend on a secret
 -/
 #guard_msgs (whitespace := lax) in
-public mp def ctBranchOnMask (tag key : &[Secret UInt8])
-    requires tag.len ≤ 64 ∧ key.len ≤ 64 : Secret UInt64 := do
+public mp def ctBranchOnMask (tag key : &[Secret UInt8]) requires
+  tag.len ≤ 64 ∧ key.len ≤ 64 :
+  Secret UInt64 := do
   let m := ctEqMask tag key 64
   if m == 1 then
     return 1
@@ -803,9 +604,10 @@ private abbrev demoBannerMax : usize :=
 
 -- Parse a `"MP-1.0-<name>[ <comment>](\r\n|\n)"` banner using `stripLineEnd`, `expectTag`,
 -- `findByte`, `takeReader`, and `allInRange`. Returns the byte length of `<name>`.
-public mp def parseDemoBanner (r : &mut Reader UInt8) (prefixLit : &[UInt8])
-    requires prefixLit.len = 7
-    ensures ∀ n, result = ok n → 1 ≤ n ∧ n ≤ r.bytes.length : Result Unit usize := do
+public mp def parseDemoBanner (r : &mut Reader UInt8) (prefixLit : &[UInt8]) requires
+  prefixLit.len = 7 ensures ∀ n, result = ok n → 1 ≤ n ∧ n ≤ r.bytes.length :
+  Result Unit usize :=
+  do
   match stripLineEnd (&mut r) demoBannerMax with
   | err _ =>
     return err ()

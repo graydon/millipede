@@ -232,8 +232,8 @@ private theorem bindP_eq_some {α β : Type} {p : Parser α} {k : α → Parser 
         cases e
         exact h⟩
 
-private theorem seqRightP_eq_some {α β : Type} {p : Parser α} {q : Parser β}
-    {b r : List UInt8} {v : β} :
+private theorem seqRightP_eq_some {α β : Type} {p : Parser α} {q : Parser β} {b r : List UInt8}
+    {v : β} :
     seqRightP p q b = some (v, r) ↔ ∃ a r1, p b = some (a, r1) ∧ q r1 = some (v, r) := by
   simp only [seqRightP]
   cases p b with
@@ -1079,7 +1079,7 @@ public def encodeChanMsg : ChanMsg → List UInt8
 public def ChanMsg.WellFormed : ChanMsg → Prop
   | .openChan ct _ _ maxPkt =>
     1 ≤ ct.length ∧ ct.length ≤ maxChanTextLen ∧
-      0 < maxPkt.toNat ∧ maxPkt.toNat ≤ sshMaxPacket
+    0 < maxPkt.toNat ∧ maxPkt.toNat ≤ sshMaxPacket
   | .openConfirm _ _ _ maxPkt => 0 < maxPkt.toNat ∧ maxPkt.toNat ≤ sshMaxPacket
   | .openFailure _ _ d l => d.length ≤ maxChanTextLen ∧ l.length ≤ maxChanTextLen
   | .windowAdjust _ _ | .eof _ | .close _ | .success _ | .failure _ => True
@@ -1302,139 +1302,6 @@ public theorem decodeSubsystemName_sftp (recipChan : UInt32) (wantReply : Bool) 
 
 /-! ## Millipede wire codecs, bounded handle table, and channel window state machine -/
 
-private theorem list_map_u8_inj : Function.Injective (List.map UInt8.toNat) := by
-  intro a b h
-  induction a generalizing b with
-  | nil =>
-    cases b with
-    | nil => rfl
-    | cons _ _ => simp at h
-  | cons x xs ih =>
-    cases b with
-    | nil => simp at h
-    | cons y ys =>
-      simp only [List.map_cons, List.cons.injEq] at h
-      rw [UInt8.toNat_inj.mp h.1, ih h.2]
-
-private theorem stickyPut_bytes {d d' : List UInt8} {lo lo' hi hi' : Nat} {ok ok' : Bool}
-    {b : UInt8}
-    (h :
-      (ok' = true →
-          ok = true ∧
-            written (d'.map UInt8.toNat) lo' = written (d.map UInt8.toNat) lo ++ [b.toNat]) ∧
-        (ok = true → lo < hi → ok' = true ∧ lo' = lo + 1) ∧ hi' = hi) :
-    (ok' = true → ok = true ∧ written d' lo' = written d lo ++ [b]) ∧
-      (ok = true → lo < hi → ok' = true ∧ lo' = lo + 1) ∧ hi' = hi := by
-  refine ⟨fun hok => ?_, h.2⟩
-  obtain ⟨hok0, hw⟩ := h.1 hok
-  simp only [written_map] at hw
-  have hw' : (written d' lo').map UInt8.toNat = (written d lo ++ [b]).map UInt8.toNat := by
-    simpa [List.map_append] using hw
-  exact ⟨hok0, list_map_u8_inj hw'⟩
-
-private theorem slice_sub_eq_rest_simp (d x : Slice UInt8) (w : Window 0 d.toList.length)
-    (h :
-      if w.lo = 0 ∧ w.hi - w.lo = d.toList.length then x.toList = d.toList
-      else x.toList = (d.toList.drop w.lo).take (w.hi - w.lo)) :
-    x.toList = Window.rest d w := by
-  split at h
-  · rename_i hc
-    have hw : Window.rest d w = d.toList := by
-      have hi := w.inside
-      simp only [Window.rest, hc.1, List.drop_zero]
-      exact List.take_of_length_le (by omega)
-    rw [h, hw]
-  · simpa [Window.rest] using h
-
-private theorem slice_sub_eq_take_simp (d x : Slice UInt8) (lo len : Nat)
-    (_hlen : lo + len ≤ d.toList.length)
-    (h :
-      if lo = 0 ∧ lo + len - lo = d.toList.length then x.toList = d.toList
-      else x.toList = (d.toList.drop lo).take (lo + len - lo)) :
-    x.toList = (d.toList.drop lo).take len := by
-  split at h
-  · rename_i hc
-    rw [h, hc.1, List.drop_zero]
-    exact (List.take_of_length_le (by omega)).symm
-  · simpa [Nat.add_sub_cancel_left] using h
-
-private theorem slice_le_max {α : Type} (s : Slice α) :
-    s.toList.length ≤ s.toList.length ∧ s.toList.length ≤ 4294967295 := by
-  have hb := s.bounded
-  simp only [sizeMax_eq] at hb
-  exact ⟨Nat.le_refl _, hb⟩
-
-private theorem slice_len_eq_vec {α : Type} {s x : Slice α} (a : Vector α s.toList.length)
-    (h : x.toList = a.toList) :
-    s.toList.length ≤ s.toList.length ∧ x.toList.length = s.toList.length :=
-  ⟨Nat.le_refl _, by rw [h, Vector.length_toList]⟩
-
-private theorem slice_len_eq_pair {α : Type} {a b : Slice α} (h : a.toList = b.toList) :
-    b.toList.length ≤ b.toList.length ∧ a.toList.length = b.toList.length :=
-  ⟨Nat.le_refl _, congrArg List.length h⟩
-
-private theorem slice_ofVector_bounds {α : Type} {a b : Slice α} (v : Vector α a.toList.length)
-    (h : a.toList = b.toList) :
-    0 + 0 + (b.toList.length - 0) ≤ b.toList.length ∧
-      (Slice.ofVector v).toList.length = b.toList.length - 0 := by
-  have hl := congrArg List.length h
-  simp only [Slice.toList_ofVector, Vector.length_toList]
-  exact ⟨by omega, by omega⟩
-
-private theorem window_bounds_eq {α : Type} {a b : Slice α} (w : Window 0 a.toList.length)
-    (h : b.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧
-      b.toList.length ≤ 4294967295 := by
-  have hw := w.inside
-  simp only [sizeMax_eq] at hw
-  have hl := congrArg List.length h
-  exact ⟨hw.1, hw.2.1, by omega, by omega⟩
-
-private theorem window_bounds_of_vec {α : Type} {s x : Slice α} (w : Window 0 s.toList.length)
-    (a : Vector α s.toList.length) (h : x.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧
-      x.toList.length ≤ 4294967295 := by
-  have hw := w.inside
-  simp only [sizeMax_eq] at hw
-  have hl : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
-  exact ⟨hw.1, hw.2.1, by omega, by omega⟩
-
-private theorem window_sub_bounds {α : Type} {a : Slice α} (r : Window 0 a.toList.length)
-    (w : Window r.lo r.hi) :
-    r.lo ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  simp only [sizeMax_eq] at hr
-  exact ⟨hw.1, hw.2.1, hw.2.2.1, by omega⟩
-
-private theorem window_sub_eq_bounds {lo hi lo' hi' : Nat} (r : Window lo hi) (w : Window lo' hi')
-    (heq : w.lo = r.lo ∧ w.hi = r.hi) (sub : Window w.lo w.hi) :
-    r.lo ≤ sub.lo ∧ sub.lo ≤ sub.hi ∧ sub.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
-  have hr := r.inside
-  have hs := sub.inside
-  simp only [sizeMax_eq] at hr
-  exact ⟨by omega, hs.2.1, by omega, by omega⟩
-
-private theorem window_nested_sub_eq_bounds {lo hi lo' hi' : Nat} (r : Window lo hi)
-    (w' : Window r.lo r.hi) (w : Window lo' hi') (heq : w.lo = w'.lo ∧ w.hi = w'.hi)
-    (sub : Window w.lo w.hi) :
-    r.lo ≤ sub.lo ∧ sub.lo ≤ sub.hi ∧ sub.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
-  have hr := r.inside
-  have hw' := w'.inside
-  have hs := sub.inside
-  simp only [sizeMax_eq] at hr
-  exact ⟨by omega, hs.2.1, by omega, by omega⟩
-
-private theorem window_sub_bounds_of_vec {α : Type} {s x : Slice α} (r : Window 0 s.toList.length)
-    (w : Window r.lo r.hi) (a : Vector α s.toList.length) (h : x.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧
-      x.toList.length ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  simp only [sizeMax_eq] at hr
-  have hl : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
-  exact ⟨by omega, hw.2.1, by omega, by omega⟩
-
 private theorem take_reader5_len {α : Type} {d x : Slice α} {lo : Nat}
     (hl : lo + 5 ≤ d.toList.length)
     (ht :
@@ -1452,8 +1319,8 @@ private theorem take5_b1 {α : Type} {d x : Slice α} {lo : Nat} (hdr : Window 0
     (ht :
       if lo = 0 ∧ lo + 5 - lo = d.toList.length then x.toList = d.toList
       else x.toList = (d.toList.drop lo).take (lo + 5 - lo)) :
-    0 ≤ hdr.lo ∧ hdr.lo ≤ hdr.hi ∧ hdr.hi ≤ x.toList.length ∧
-      x.toList.length ≤ 4294967295 := by
+    0 ≤ hdr.lo ∧ hdr.lo ≤ hdr.hi ∧
+      hdr.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
   have hx := take_reader5_len h5 ht
   have hi := hdr.inside
   simp only [sizeMax_eq] at hi
@@ -1463,8 +1330,8 @@ private theorem take5_b2 {α : Type} {d x : Slice α} {lo : Nat} {w : Window 0 x
     (hdr : Window 0 d.toList.length) (b : Window w.lo w.hi)
     (hlo : hdr.lo = 0 ∧ hdr.hi = lo + 5 - lo) (hw : w.lo = hdr.lo ∧ w.hi = hdr.hi)
     (h5 : lo + 5 ≤ d.toList.length) :
-    0 ≤ b.lo ∧ b.lo ≤ b.hi ∧ b.hi ≤ d.toList.length ∧
-      d.toList.length ≤ 4294967295 := by
+    0 ≤ b.lo ∧ b.lo ≤ b.hi ∧
+      b.hi ≤ d.toList.length ∧ d.toList.length ≤ 4294967295 := by
   have hb := b.inside
   have hd := d.bounded
   simp only [sizeMax_eq] at hd
@@ -1477,8 +1344,8 @@ private theorem take5_b3 {α : Type} {d x1 x2 : Slice α} {lo : Nat} (w : Window
     (ht2 :
       if lo = 0 ∧ lo + 5 - lo = d.toList.length then x2.toList = d.toList
       else x2.toList = (d.toList.drop lo).take (lo + 5 - lo)) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x2.toList.length ∧
-      x2.toList.length ≤ 4294967295 := by
+    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧
+      w.hi ≤ x2.toList.length ∧ x2.toList.length ≤ 4294967295 := by
   have hx := take_reader5_len h5 ht2
   have hb := b1.inside
   have hd := x2.bounded
@@ -1486,13 +1353,14 @@ private theorem take5_b3 {α : Type} {d x1 x2 : Slice α} {lo : Nat} (w : Window
   exact ⟨by omega, by omega, by omega, hd⟩
 
 private theorem take5_b4 {α : Type} {d x1 x2 : Slice α} {lo : Nat}
-    {w2 : Window 0 x2.toList.length} (b2 : Window w2.lo w2.hi) {w : Window 0 d.toList.length}
-    {w1 : Window 0 x1.toList.length} {b1 : Window w1.lo w1.hi} (hdr : Window 0 d.toList.length)
+    {w2 : Window 0 x2.toList.length}
+    (b2 : Window w2.lo w2.hi) {w : Window 0 d.toList.length} {w1 : Window 0 x1.toList.length}
+    {b1 : Window w1.lo w1.hi} (hdr : Window 0 d.toList.length)
     (hlo : hdr.lo = 0 ∧ hdr.hi = lo + 5 - lo) (hw1 : w1.lo = hdr.lo ∧ w1.hi = hdr.hi)
     (hw : w.lo = b1.lo ∧ w.hi = b1.hi) (hw2 : w2.lo = w.lo ∧ w2.hi = w.hi)
     (h5 : lo + 5 ≤ d.toList.length) :
-    0 ≤ b2.lo ∧ b2.lo ≤ b2.hi ∧ b2.hi ≤ d.toList.length ∧
-      d.toList.length ≤ 4294967295 := by
+    0 ≤ b2.lo ∧ b2.lo ≤ b2.hi ∧
+      b2.hi ≤ d.toList.length ∧ d.toList.length ≤ 4294967295 := by
   have hb1 := b1.inside
   have hb2 := b2.inside
   have hd := d.bounded
@@ -1518,8 +1386,7 @@ private theorem take_reader5_slice_eq {α : Type} {d x1 x2 : Slice α} {lo : Nat
     (h2 :
       if lo = 0 ∧ lo + 5 - lo = d.toList.length then x2.toList = d.toList
       else x2.toList = (d.toList.drop lo).take (lo + 5 - lo)) :
-    x2.toList = x1.toList := by
-  split at h1 <;> split at h2 <;> simp_all
+    x2.toList = x1.toList := by split at h1 <;> split at h2 <;> simp_all
 
 public mp def putU32 (w : &mut StickyWriter UInt8) (v : UInt32) ensures
   (w'.ok → w.ok ∧ w'.bytes = w.bytes ++ fmtBE 4 v) ∧
@@ -1604,7 +1471,7 @@ mp prove putSshBytes by
       first
       | exact trivial
       | exact slice_le_max _
-      | exact window_bounds_eq _ (by assumption)
+      | exact window_bounds_of_slice_eq _ (by assumption)
       | exact window_sub_bounds _ _
       | exact window_sub_eq_bounds _ _ (by assumption) _
       | exact slice_len_eq_pair (by assumption)
@@ -1689,12 +1556,12 @@ mp prove putSftpHdr by
       first
       | exact trivial
       | exact slice_le_max _
-      | exact window_bounds_eq _ (by assumption)
-      | exact window_bounds_of_vec _ _ (by assumption)
+      | exact window_bounds_of_slice_eq _ (by assumption)
+      | exact window_bounds_of_vec_eq _ _ (by assumption)
       | exact window_sub_bounds _ _
       | exact window_sub_eq_bounds _ _ (by assumption) _
       | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
-      | exact window_sub_bounds_of_vec _ _ _ (by assumption)
+      | exact window_sub_bounds_of_vec_eq _ _ _ (by assumption)
       | exact slice_len_eq_pair (by assumption)
       | exact slice_len_eq_vec _ (by assumption)
       | exact slice_ofVector_bounds _ (by assumption)
@@ -1761,7 +1628,7 @@ mp prove takeU32BE by
       first
       | exact trivial
       | exact slice_le_max _
-      | exact window_bounds_eq _ (by assumption)
+      | exact window_bounds_of_slice_eq _ (by assumption)
       | exact window_sub_bounds _ _
       | exact window_sub_eq_bounds _ _ (by assumption) _
   case post.ok =>
@@ -1812,8 +1679,8 @@ private theorem parse_hdr_post (r_data : Slice UInt8) (r : Window 0 r_data.len) 
     (h5 : 5 ≤ len64.toNat)
     (hmax : len64.toNat ≤ maxSftpPacketLen) (hlen : len64.toNat ≤ b_r.hi - b_r.lo)
     (htake :
-      if b_r.lo = 0 ∧ b_r.lo + 5 - b_r.lo = r_data.toList.length then
-        hdrData.toList = r_data.toList
+      if b_r.lo = 0 ∧ b_r.lo + 5 - b_r.lo = r_data.toList.length
+      then hdrData.toList = r_data.toList
       else hdrData.toList = (r_data.toList.drop b_r.lo).take (b_r.lo + 5 - b_r.lo))
     (hxd : hdrData2.toList = hdrData.toList) (hw2 : w2.lo = 0 ∧ w2.hi = 5)
     (hw2' : w2'.lo = b1.lo ∧ w2'.hi = b1.hi) (hrem : rem.lo = b_r.lo + 5 ∧ rem.hi = b_r.hi)
@@ -1953,7 +1820,7 @@ mp prove parseSftpHdr by
       first
       | exact trivial
       | exact slice_le_max _
-      | exact window_bounds_eq _ (by assumption)
+      | exact window_bounds_of_slice_eq _ (by assumption)
       | exact window_sub_bounds _ _
       | exact window_sub_eq_bounds _ _ (by assumption) _
       | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
@@ -1968,8 +1835,8 @@ mp prove parseSftpHdr by
           rw [UInt64.lt_iff_toNat_lt, show (2 ^ 32 : UInt64).toNat = 2 ^ 32 by decide] at hlt32
           have hmod : ∀ v : UInt64, v.toNat < 2 ^ 32 → v.toUInt32.toNat = v.toNat :=
             fun v hv => by
-              have hm : v.toUInt32.toNat = v.toNat % 2 ^ 32 := rfl
-              rw [hm, Nat.mod_eq_of_lt hv]
+            have hm : v.toUInt32.toNat = v.toNat % 2 ^ 32 := rfl
+            rw [hm, Nat.mod_eq_of_lt hv]
           have _ := hmod _ hlt32
           have hri := r.inside
           simp only [sizeMax_eq] at hri
@@ -1990,9 +1857,10 @@ mp prove parseSftpHdr by
               have hlt32 := hlen64.2
               rw [UInt64.lt_iff_toNat_lt, show (2 ^ 32 : UInt64).toNat = 2 ^ 32 by decide] at hlt32
               have hmod : ∀ v : UInt64, v.toNat < 2 ^ 32 → v.toUInt32.toNat = v.toNat :=
-                fun v hv => by
-                  have hm : v.toUInt32.toNat = v.toNat % 2 ^ 32 := rfl
-                  rw [hm, Nat.mod_eq_of_lt hv]
+                fun v hv =>
+                by
+                have hm : v.toUInt32.toNat = v.toNat % 2 ^ 32 := rfl
+                rw [hm, Nat.mod_eq_of_lt hv]
               have _ := hmod _ hlt32
               have hwi := (by assumption : Window r.lo r.hi).inside
               omega))
@@ -2080,7 +1948,7 @@ mp prove checkPath by
       first
       | exact trivial
       | exact slice_le_max _
-      | exact window_bounds_eq _ (by assumption)
+      | exact window_bounds_of_slice_eq _ (by assumption)
       | exact window_sub_bounds _ _
       | exact window_sub_eq_bounds _ _ (by assumption) _
   case obligation =>
@@ -2443,8 +2311,8 @@ mp prove Channel.adjust by
   all_goals omega
 
 public mp def Channel.closeChan (ch : &mut Channel) requires Channel.Wf ch ensures
-  Channel.Wf ch' ∧ ch'.phase.toNat = 3 ∧
-    ch'.eofLocal = true ∧ ch'.eofRemote = true : Unit := do
+  Channel.Wf ch' ∧ ch'.phase.toNat = 3 ∧ ch'.eofLocal = true ∧ ch'.eofRemote = true :
+  Unit := do
   ch.phase := 3
   ch.eofLocal := true
   ch.eofRemote := true
