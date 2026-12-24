@@ -66,12 +66,20 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
   - **Wave 2B (`50b7eca1`):** Applied `~/.local/bin/lean-fmt` (`line-width = 100`) across 351
     compiler files (`compiler 122,738` LOC) and removed the 6 stale pre-batch formatting branches.
 - **Active workstreams (Wave 2C — tighten compiler `public section`s from `50b7eca1`):**
-  - `Core` + `Translate` (25 files, `taskset -c 0-5`)
-  - `Object` (27 files, `taskset -c 6-11`)
-  - `Link` (27 files, `taskset -c 12-17`)
-  - `Backend` (56 files, `taskset -c 18-23`)
-  - `Compile` (81 files, `taskset -c 24-29`)
-  - `Target` (84 files, `taskset -c 30-35`)
+  - `Core` + `Translate` (25 files, `taskset -c 0-5`) — running
+  - `Object` (27 files, `taskset -c 6-11`) — **done** (`bc258445`, 191 public / 238 private theorems)
+  - `Link` (27 files, `taskset -c 12-17`) — **done** (`40f9713c`, 191 public / 136 private theorems)
+  - `Backend` (56 files, `taskset -c 18-23`) — running
+  - `Compile` (81 files, `taskset -c 24-29`) — running
+  - `Target` (84 files, `taskset -c 30-35`) — running
+- **Active workstreams (Wave 2D — `Monad Parser` + Swift-like `try` migration from `50b7eca1`):**
+  - **Sugar Migration 1 (`Examples/Ssh/*`, `taskset -c 36-41`):** migrate remaining
+    `bindP`/`pureP`/`failP`/`seqRightP` pure specs in `Channel`, `Keys`, `Sftp` to `do` notation,
+    and flatten manual `| err ... => return err ...` pyramids across `Ssh/*` using Swift-like `try`.
+  - **Sugar Migration 2 (`Examples/{Kv,Lz4,Wg,Lru,Crypto}/*` + `Lib/BufIo.lean` + `Tests/LibCodec.lean`, `taskset -c 42-47`):**
+    migrate `bindP`/`pureP`/`failP`/`seqRightP` pure specs in `KvProto` and demo specs in
+    `Tests/LibCodec` to `do` notation, and flatten manual `| err ... => return err ...` pyramids
+    using Swift-like `try`.
 - **Modularity audit:**
   - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `6ee3eee9` (2026-12-24T06:34Z,
     covering `dc1b803e..6ee3eee9`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
