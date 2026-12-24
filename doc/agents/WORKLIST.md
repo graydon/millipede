@@ -65,8 +65,9 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
     `Tests/LibCodec.lean`, `Examples/Ssh/Channel.lean`).
   - **Wave 2B (`50b7eca1`):** Applied `~/.local/bin/lean-fmt` (`line-width = 100`) across 351
     compiler files (`compiler 122,738` LOC) and removed the 6 stale pre-batch formatting branches.
-  - **Wave 2C (`dfa29fde`):** Tightened `Link` (27 files), `Object` (27 files), and `Backend` (56 files)
-    off blanket `@[expose] public section`.
+  - **Wave 2C (`dfa29fde`, `e47b79be`):** Tightened `Link` (27 files), `Object` (27 files),
+    `Backend` (56 files), `Core` (22 files), and `Translate` (3 files) off blanket
+    `@[expose] public section`.
   - **Wave 2D — Sugar Migration 1 (`fb854b28`):** Migrated `Examples/Ssh/*` (`Channel`, `Keys`,
     `Sftp`, `Transport`, `KexAuth`, `Session`, `SshServer`, `SshClient`) to `Monad Parser` `do`
     notation and Swift-like `try`.
@@ -74,7 +75,6 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
     `Wg/{WgConfig,WgText}`, `LruCache`, `Crypto/Record`, `Lib/BufIo`, and `Tests/LibCodec` to
     `Monad Parser` `do` notation and Swift-like `try`.
 - **Active workstreams (Wave 2C — tighten compiler `public section`s from `50b7eca1`, plus `try` → `try?`):**
-  - `Core` + `Translate` (25 files, `d25e87b2`) — in merge gate (`task-580`)
   - `Compile` (81 files, `taskset -c 24-29`) — running
   - `Target` (84 files, `taskset -c 30-35`) — running
   - **Prefix `try?` syntax (`taskset -c 36-41`):** switch `Result` early-return sugar in
