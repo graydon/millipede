@@ -160,7 +160,12 @@ example : pairU8Do [0x10] = none :=
   rfl
 
 private def taggedChoiceDo : Parser UInt8 :=
-  (do tag [0x41]; u8) <|> (do tag [0x42]; u8)
+  (do
+      tag [0x41];
+      u8) <|>
+    (do
+      tag [0x42];
+      u8)
 
 example : taggedChoiceDo [0x41, 0x05] = some (0x05, []) :=
   rfl
@@ -171,7 +176,12 @@ example : taggedChoiceDo [0x42, 0x09, 0x00] = some (0x09, [0x00]) :=
 example : taggedChoiceDo [0x43, 0x09] = none :=
   rfl
 
-example : (do guardP false; u8) [0x01] = none :=
+example :
+    (do
+          guardP false;
+          u8)
+        [0x01] =
+      none :=
   rfl
 
 example : ((failure : Parser UInt8) <|> pure 42) [0x01] = some (42, [0x01]) :=
@@ -221,12 +231,10 @@ private theorem decode_demo_post {r_data out x4 x1 x2 x_out : Slice UInt8}
     (hw1 : w1.lo = b1.lo ∧ w1.hi = b1.hi) (hw_cp : w_cp.lo = w1.lo ∧ w_cp.hi = w1.hi)
     (hge4 : ¬fl.toNat < 4) (hmax : ¬maxPayload < fl.toNat - 4) (hlen : ¬w3.hi - w3.lo < fl.toNat)
     (ht1 :
-      if w3.lo = 0 ∧ w3.lo + fl.toNat - w3.lo = r_data.toList.length
-      then x1.toList = r_data.toList
+      if w3.lo = 0 ∧ w3.lo + fl.toNat - w3.lo = r_data.toList.length then x1.toList = r_data.toList
       else x1.toList = (r_data.toList.drop w3.lo).take (w3.lo + fl.toNat - w3.lo))
     (ht2 :
-      if w3.lo = 0 ∧ w3.lo + fl.toNat - w3.lo = r_data.toList.length
-      then x2.toList = r_data.toList
+      if w3.lo = 0 ∧ w3.lo + fl.toNat - w3.lo = r_data.toList.length then x2.toList = r_data.toList
       else x2.toList = (r_data.toList.drop w3.lo).take (w3.lo + fl.toNat - w3.lo))
     (hout : x_out.toList = out.toList) (ha : a_vec.toList = b_vec.toList)
     (hb1 : be4 (Window.rest x4 w4) = some (fl.toNat, Window.rest x4 b2) ∧ fl < 2 ^ 32)
@@ -299,68 +307,52 @@ private theorem decode_demo_post {r_data out x4 x1 x2 x_out : Slice UInt8}
   · rw [← hdrop1, Nat.add_sub_cancel' (show 4 ≤ fl.toNat by omega)]
     exact hbe1
   · rwa [hdrop1, List.drop_drop, show 4 + 4 = 8 by decide] at hbe2_w3
-  · rw [ha, ← hn_eq_p, hcp.2.2.1, hrest_cp, hdrop2, List.drop_take, hdrop1, List.drop_drop,
-      hn_eq_p]
+  · rw [ha, ← hn_eq_p, hcp.2.2.1, hrest_cp, hdrop2, List.drop_take, hdrop1, List.drop_drop, hn_eq_p]
   · rw [hrem_eq, hdrop1, List.drop_drop, show 4 + fl.toNat = 8 + (fl.toNat - 4) by omega]
 
 -- Exercise tag, line-end, scan, and predicate `Reader` combinators.
 mp def readTagAndScan (r : &mut Reader UInt8) (tagLit : &[UInt8]) : Result Unit usize := do
-  match stripLineEnd (&mut r) 256 with
-  | err _ =>
-    return err ()
-  | ok _ =>
-    match expectTag (&mut r) tagLit with
-    | err _ =>
-      return err ()
-    | ok _ =>
-      let sp := findByte (&mut r) ' '
-      let _ := allInRange (&mut r) 0x21 0x7e
-      let _ := readerEq (&mut r) tagLit
-      return ok sp
+  try
+    stripLineEnd (&mut r) 256
+  try
+    expectTag (&mut r) tagLit
+  let sp := findByte (&mut r) ' '
+  let _ := allInRange (&mut r) 0x21 0x7e
+  let _ := readerEq (&mut r) tagLit
+  return ok sp
 
 -- Exercise big-endian `Reader` combinators.
 mp def readAllBE (r : &mut Reader UInt8) : Result Unit UInt64 := do
-  match readU8 (&mut r) with
-  | err _ =>
-    return err ()
-  | ok b =>
-    match readBE2 (&mut r) with
-    | err _ =>
-      return err ()
-    | ok a2 =>
-      match readBE4 (&mut r) with
-      | err _ =>
-        return err ()
-      | ok a4 =>
-        match readBE8 (&mut r) with
-        | err _ =>
-          return err ()
-        | ok a8 =>
-          return ok (b.toUInt64 +% a2 +% a4 +% a8)
+  let b :=
+    try
+      readU8 (&mut r)
+  let a2 :=
+    try
+      readBE2 (&mut r)
+  let a4 :=
+    try
+      readBE4 (&mut r)
+  let a8 :=
+    try
+      readBE8 (&mut r)
+  return ok (b.toUInt64 +% a2 +% a4 +% a8)
 
 -- Exercise little-endian, length-prefixed, and copy `Reader` combinators.
 mp def readAllLEAndPrefixed (r : &mut Reader UInt8) (dst : &mut [UInt8]) : Result Unit UInt64 := do
-  match readLE2 (&mut r) with
-  | err _ =>
-    return err ()
-  | ok l2 =>
-    match readLE4 (&mut r) with
-    | err _ =>
-      return err ()
-    | ok l4 =>
-      match readLE8 (&mut r) with
-      | err _ =>
-        return err ()
-      | ok l8 =>
-        match readLengthPrefixed (&mut r) 64 (&mut dst) with
-        | err _ =>
-          return err ()
-        | ok _ =>
-          match copyToSlice (&mut r) (&mut dst) with
-          | err _ =>
-            return err ()
-          | ok _ =>
-            return ok (l2 +% l4 +% l8)
+  let l2 :=
+    try
+      readLE2 (&mut r)
+  let l4 :=
+    try
+      readLE4 (&mut r)
+  let l8 :=
+    try
+      readLE8 (&mut r)
+  try
+    readLengthPrefixed (&mut r) 64 (&mut dst)
+  try
+    copyToSlice (&mut r) (&mut dst)
+  return ok (l2 +% l4 +% l8)
 
 mp prove readTagAndScan by
   mp_vcgen
@@ -547,8 +539,7 @@ set_option mp.autoProve false
 
 -- Exercise `Writer (Secret UInt8)` combinators and `ctEqMask` on secret slices.
 public mp def writeSecretFrame (w : &mut Writer (Secret UInt8)) (tag key : &[Secret UInt8]) requires
-  w.pos + 33 + key.len + tag.len ≤ w.end ∧ tag.len ≤ 64 ∧ key.len ≤ 64 :
-  Secret UInt64 := do
+  w.pos + 33 + key.len + tag.len ≤ w.end ∧ tag.len ≤ 64 ∧ key.len ≤ 64 : Secret UInt64 := do
   let hdr : Secret UInt64 := 0x0102030405060708
   let b : Secret UInt8 := 0x42
   writeU8 (&mut w) b
@@ -607,8 +598,7 @@ error: `Millipede.Tests.LibCodec.ctBranchOnMask` is checked in constant-time mod
 of an `if` has the label `Secrecy.secret`, so its time would depend on a secret
 -/
 #guard_msgs (whitespace := lax) in
-public mp def ctBranchOnMask (tag key : &[Secret UInt8]) requires
-  tag.len ≤ 64 ∧ key.len ≤ 64 :
+public mp def ctBranchOnMask (tag key : &[Secret UInt8]) requires tag.len ≤ 64 ∧ key.len ≤ 64 :
   Secret UInt64 := do
   let m := ctEqMask tag key 64
   if m == 1 then
@@ -626,14 +616,13 @@ public mp def ctLeakMask (tag key : &[Secret UInt8]) requires tag.len ≤ 64 ∧
 
 -- Positive CT check: `Reader (Secret UInt8)` and `StickyWriter (Secret UInt8)` combinators.
 public mp def secretReaderSticky (r : &mut Reader (Secret UInt8))
-    (w : &mut StickyWriter (Secret UInt8)) (src : &[Secret UInt8])
-    (out : &mut [Secret UInt8]) (v : Secret UInt64) requires v < 2 ^ 16 :
-    Result Unit usize := do
+  (w : &mut StickyWriter (Secret UInt8)) (src : &[Secret UInt8]) (out : &mut [Secret UInt8])
+  (v : Secret UInt64) requires v < 2 ^ 16 : Result Unit usize := do
   stickyBE2 (&mut w) v
   stickyBytes (&mut w) src
-  match copyToSlice (&mut r) (&mut out) with
-  | err _ => return err ()
-  | ok _ => return w.finish
+  try
+    copyToSlice (&mut r) (&mut out)
+  return w.finish
 
 -- Negative CT check: branching on a byte read from `Reader (Secret UInt8)` is rejected.
 /--
@@ -643,8 +632,13 @@ value a `match` takes apart has the label `Secrecy.secret`, so its time would de
 #guard_msgs (whitespace := lax) in
 public mp def ctBranchSecretReadU8 (r : &mut Reader (Secret UInt8)) : Secret UInt8 := do
   match readU8 (&mut r) with
-  | err _ => 0
-  | ok b => if b == 0 then 1 else 2
+  | err _ =>
+    0
+  | ok b =>
+    if b == 0 then
+      1
+    else
+      2
 
 -- Negative CT check: indexing with a byte read from `Reader (Secret UInt8)` is rejected.
 /--
@@ -653,10 +647,12 @@ value a `match` takes apart has the label `Secrecy.secret`, so its time would de
 -/
 #guard_msgs (whitespace := lax) in
 public mp def ctIndexSecretReadU8 (r : &mut Reader (Secret UInt8)) (tbl : &Arr UInt8 256) :
-    Secret UInt8 := do
+  Secret UInt8 := do
   match readU8 (&mut r) with
-  | err _ => 0
-  | ok b => tbl[b.toUsize]
+  | err _ =>
+    0
+  | ok b =>
+    tbl[b.toUsize]
 
 end SecretCodec
 
@@ -673,30 +669,25 @@ private abbrev demoBannerMax : usize :=
 -- Parse a `"MP-1.0-<name>[ <comment>](\r\n|\n)"` banner using `stripLineEnd`, `expectTag`,
 -- `findByte`, `takeReader`, and `allInRange`. Returns the byte length of `<name>`.
 public mp def parseDemoBanner (r : &mut Reader UInt8) (prefixLit : &[UInt8]) requires
-  prefixLit.len = 7 ensures ∀ n, result = ok n → 1 ≤ n ∧ n ≤ r.bytes.length :
-  Result Unit usize :=
+  prefixLit.len = 7 ensures ∀ n, result = ok n → 1 ≤ n ∧ n ≤ r.bytes.length : Result Unit usize :=
   do
-  match stripLineEnd (&mut r) demoBannerMax with
-  | err _ =>
+  try
+    stripLineEnd (&mut r) demoBannerMax
+  try
+    expectTag (&mut r) prefixLit
+  if r.len == 0 then
     return err ()
-  | ok _ =>
-    match expectTag (&mut r) prefixLit with
-    | err _ =>
+  let sp := findByte (&mut r) ' '
+  if sp == 0 then
+    return err ()
+  let mut name := r.takeReader sp
+  if !allInRange (&mut name) 0x21 0x7e then
+    return err ()
+  if r.len > 0 then
+    r.advance 1
+    if !allInRange (&mut r) 0x20 0x7e then
       return err ()
-    | ok _ =>
-      if r.len == 0 then
-        return err ()
-      let sp := findByte (&mut r) ' '
-      if sp == 0 then
-        return err ()
-      let mut name := r.takeReader sp
-      if !allInRange (&mut name) 0x21 0x7e then
-        return err ()
-      if r.len > 0 then
-        r.advance 1
-        if !allInRange (&mut r) 0x20 0x7e then
-          return err ()
-      return ok sp
+  return ok sp
 
 mp prove parseDemoBanner by
   mp_vcgen
@@ -791,9 +782,8 @@ mp prove encodeDemoPacket by
           | ( have hl := congrArg List.length (by assumption : _ = payload.toList)
               refine ⟨⟨?_, by omega, by omega⟩, by omega⟩
               simp_all only []
-              rw [← h_writeBytes.1.2.1, h_writeBytes.1.1, ← h_writeBE4_2.1.2.1,
-                h_writeBE4_2.1.1, ← h_writeBE4.1.2.1, h_writeBE4.1.1, List.append_assoc,
-                List.append_assoc]))
+              rw [← h_writeBytes.1.2.1, h_writeBytes.1.1, ← h_writeBE4_2.1.2.1, h_writeBE4_2.1.1, ←
+                h_writeBE4.1.2.1, h_writeBE4.1.1, List.append_assoc, List.append_assoc]))
       | omega
 
 -- Decode a nested packet from `r` using `readBE4`, `takeReader`, and `copyToSlice`.
@@ -810,27 +800,23 @@ public mp def decodeDemoPacket (r : &mut Reader UInt8) (maxPayload : usize)
             be4 (r.bytes.drop 4) = some (ver.toNat, r.bytes.drop 8) ∧
             out'.toList.take n = (r.bytes.drop 8).take n ∧ r'.bytes = r.bytes.drop (8 + n) :
   Result Unit UInt64 := do
-  match readBE4 (&mut r) with
-  | err _ =>
+  let frameLen64 :=
+    try
+      readBE4 (&mut r)
+  let frameLen := frameLen64.toUsize
+  if frameLen < 4 then
     return err ()
-  | ok frameLen64 =>
-    let frameLen := frameLen64.toUsize
-    if frameLen < 4 then
-      return err ()
-    if frameLen - 4 > maxPayload then
-      return err ()
-    if r.len < frameLen then
-      return err ()
-    let mut frame := r.takeReader frameLen
-    match readBE4 (&mut frame) with
-    | err _ =>
-      return err ()
-    | ok ver =>
-      match copyToSlice (&mut frame) (&mut out) with
-      | err _ =>
-        return err ()
-      | ok _ =>
-        return ok ver
+  if frameLen - 4 > maxPayload then
+    return err ()
+  if r.len < frameLen then
+    return err ()
+  let mut frame := r.takeReader frameLen
+  let ver :=
+    try
+      readBE4 (&mut frame)
+  try
+    copyToSlice (&mut frame) (&mut out)
+  return ok ver
 
 mp prove decodeDemoPacket by
   mp_vcgen
