@@ -76,8 +76,13 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
     `Monad Parser` `do` notation and Swift-like `try`.
   - **Prefix `try?` syntax (`3b3d5382`):** Switched `Result` early-return sugar in `mp def` from
     3-line `try` to 1-line prefix `try?` (`Meta/{Ops,Check}.lean`, `Tests/`, `Lib/`, `Examples/`).
-- **Active workstreams (Wave 2C — tighten compiler `public section`s from `50b7eca1`):**
-  - `Compile` (81 files, `taskset -c 24-29`) — running
+- **Active workstreams:**
+  - **Wave 2C (`Compile`):** 81 files (`taskset -c 24-29`) — running
+  - **SSH Stage 1 (`doc/plans/ssh.md`):** deduplication, named constants, and `mp guard`
+    state-machine / coupled invariants in `Examples/Ssh/` (`taskset -c 0-5`) — running
+  - **32-bit Stage 2 (`doc/plans/32bit.md`):** `Obj.Machine.riscv32`, ELF32 codecs/loader
+    proofs in `Millipede/Object/`, and `RelocKind.abs32` in `Millipede/Object/Link.lean`
+    (`taskset -c 6-11`) — running
 - **Modularity audit:**
   - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `fdd3b9ce` (2026-12-24T18:34Z,
     covering `6ee3eee9..fdd3b9ce`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
@@ -88,11 +93,13 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
     `scripts/githooks` and no guard files changed since `6ee3eee9` or differ from `HEAD`.
 - **Queued after active workstreams:**
-  1. **Wave 2C follow-up:** Fix `scripts/loc.sh --breakdown` to track `public section` state so
-     unadorned `theorem` outside `public section` counts under `Priv`, and record before/after
-     `scripts/audit-surface.sh` numbers here.
-  2. **Stage 2+ of `doc/plans/32bit.md`:** `Obj.Machine.riscv32`, ELF32 encoding/decoding/loader
-     proofs in `Millipede/Object/`, and `RelocKind.abs32` in `Millipede/Object/Link.lean`.
+  1. **Wave 2C follow-up:** Run final `scripts/audit-surface.sh` on `main` after `Compile` lands and
+     record before/after numbers here.
+  2. **SSH Stage 2 (`doc/plans/ssh.md`):** End-to-end verified cryptography (`getrandom`,
+     `mlkem768x25519-sha256` KEX, `NEWKEYS`, AEAD framing, Ed25519 host/user auth under
+     `Secret UInt8` + `mp.constantTime`).
+  3. **32-bit Stage 3 (`doc/plans/32bit.md`):** Generalize `Millipede/Compile/Lower.lean` and
+     `LowerScalar.lean` to `Core.Width.w32`.
 - **Deferred owner decision:**
   - SIMD (`doc/plans/simd.md`) remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
 
