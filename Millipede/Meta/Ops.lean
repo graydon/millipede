@@ -649,6 +649,9 @@ syntax :max (name := byteStr) "#b" noWs str : term
 /-- `#x"…"`, the bytes that pairs of hex digits spell, with whitespace between them ignored. -/
 syntax :max (name := hexStr) "#x" noWs str : term
 
+/-- `try? e`, early-return propagation for a `Result`-returning call inside `mp def`. -/
+syntax (name := mpTry) "try? " term : term
+
 macro_rules
   | `($a +% $b) => `($a + $b)
   | `($a -% $b) => `($a - $b)

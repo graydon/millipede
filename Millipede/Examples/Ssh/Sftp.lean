@@ -1636,9 +1636,7 @@ public mp def atomic takeU32BE (r : &mut Reader UInt8) ensures
   (∀ v, result = ok v → u32BE r.bytes = some (v, r'.bytes)) ∧
     (result = err () → u32BE r.bytes = none) :
   Result Unit UInt32 := do
-  let u :=
-    try
-      readBE4 (&mut r)
+  let u := try? readBE4 (&mut r)
   return ok u.toUInt32
 
 mp prove takeU32BE by
@@ -1807,9 +1805,7 @@ public mp def parseSftpHdr (r : &mut Reader UInt8) ensures
         u8 (r.bytes.drop 4) = some (hdr.pktType, r.bytes.drop 5) ∧
         u32BE (r.bytes.drop 5) = some (hdr.reqId, r.bytes.drop 9) ∧ r'.bytes = r.bytes.drop 9 :
   Result Unit SftpHdr := do
-  let len64 :=
-    try
-      readBE4 (&mut r)
+  let len64 := try? readBE4 (&mut r)
   let len := len64.toUInt32
   if len < 5 then
     return err ()
@@ -1818,12 +1814,8 @@ public mp def parseSftpHdr (r : &mut Reader UInt8) ensures
   if r.len < len.toUsize then
     return err ()
   let mut hdr := r.takeReader 5
-  let pt :=
-    try
-      readU8 (&mut hdr)
-  let rid :=
-    try
-      readBE4 (&mut hdr)
+  let pt := try? readU8 (&mut hdr)
+  let rid := try? readBE4 (&mut hdr)
   return ok (SftpHdr.mk len pt rid.toUInt32)
 
 mp prove parseSftpHdr by

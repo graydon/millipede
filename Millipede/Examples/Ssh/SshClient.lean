@@ -53,8 +53,7 @@ public mp def clientReadBanner (io : &mut IoStream) (bufA : &mut Arr UInt8 256) 
   if rlen == 0 || rlen > 256 then
     return err ()
   let mut span : BannerSpan := ⟨1, 1, false⟩
-  try
-    parseBanner (&bufA[0...<rlen]) (&mut span)
+  try? parseBanner (&bufA[0...<rlen]) (&mut span)
   return ok ()
 
 private theorem clientBanner_wf :
@@ -85,9 +84,7 @@ mp prove clientFormatBanner by
 
 /- Format and write the client's SSH-2.0 banner. -/
 public mp def clientSendBanner (bufB : &mut Arr UInt8 256) ensures True : Result Unit Unit := do
-  let n :=
-    try
-      clientFormatBanner (&mut bufB)
+  let n := try? clientFormatBanner (&mut bufB)
   if n > 256 then
     return err ()
   if !writeAll stdoutFd (&bufB[0...<n]) then
@@ -97,13 +94,9 @@ public mp def clientSendBanner (bufB : &mut Arr UInt8 256) ensures True : Result
 /- Stage 1: exchange SSH-2.0 banners and step transport. -/
 public mp def clientStageBanner (io : &mut IoStream) (tr : &mut TransportSession)
   (bufA bufB : &mut Arr UInt8 256) ensures True : Result Unit Unit := do
-  try
-    clientReadBanner (&mut io) (&mut bufA)
-  try
-    clientSendBanner (&mut bufB)
-  let _ :=
-    try
-      stepSession (&mut tr) true 0
+  try? clientReadBanner (&mut io) (&mut bufA)
+  try? clientSendBanner (&mut bufB)
+  let _ := try? stepSession (&mut tr) true 0
   return ok ()
 
 /- Send a 2-byte transport control packet and advance `transport`. -/
@@ -111,11 +104,8 @@ public mp def clientSendCtrl (io : &mut IoStream) (tr : &mut TransportSession)
   (bufB : &mut Arr UInt8 256) (msgType subType : UInt8) ensures True : Result Unit Unit := do
   bufB[0] := msgType
   bufB[1] := subType
-  try
-    sendStreamPacket stdoutFd (&bufB[0...<2]) (&mut io)
-  let _ :=
-    try
-      stepSession (&mut tr) false msgType
+  try? sendStreamPacket stdoutFd (&bufB[0...<2]) (&mut io)
+  let _ := try? stepSession (&mut tr) false msgType
   return ok ()
 
 private theorem _root_.Millipede.Examples.Ssh.KexAuth.negotiateKex.admits_mp (width : Core.Width)
@@ -145,15 +135,9 @@ private theorem _root_.Millipede.Examples.Ssh.KexAuth.negotiateKex.admits_mp (wi
 set_option mp.autoProve false in
 public mp def clientNegotiateKex (cPkt sPkt : &[UInt8]) requires
   17 ≤ cPkt.len ∧ 17 ≤ sPkt.len ensures True : Result Unit Unit := do
-  let cv :=
-    try
-      parseKexInit cPkt
-  let sv :=
-    try
-      parseKexInit sPkt
-  let _ :=
-    try
-      negotiateKex cPkt sPkt (&cv) (&sv)
+  let cv := try? parseKexInit cPkt
+  let sv := try? parseKexInit sPkt
+  let _ := try? negotiateKex cPkt sPkt (&cv) (&sv)
   return ok ()
 
 mp prove
@@ -169,32 +153,23 @@ mp prove
 /- Receive server `KEXINIT`, send client `KEXINIT`, and negotiate algorithms. -/
 public mp def clientExchangeKexInit (io : &mut IoStream) (tr : &mut TransportSession)
   (bufA : &mut Arr UInt8 256) ensures True : Result Unit Unit := do
-  let sLen :=
-    try
-      recvStreamPacket (&mut io)
+  let sLen := try? recvStreamPacket (&mut io)
   if sLen < 17 || sLen > 960 then
     return err ()
   let cLen := buildKexInitPayload (&mut bufA)
   if cLen < 17 || cLen > 256 then
     return err ()
-  try
-    sendStreamPacket stdoutFd (&bufA[0...<cLen]) (&mut io)
-  try
-    clientNegotiateKex (&bufA[0...<cLen]) (&io.pkt[0...<sLen])
-  let _ :=
-    try
-      stepSession (&mut tr) false KexAuth.msgKexInit
+  try? sendStreamPacket stdoutFd (&bufA[0...<cLen]) (&mut io)
+  try? clientNegotiateKex (&bufA[0...<cLen]) (&io.pkt[0...<sLen])
+  let _ := try? stepSession (&mut tr) false KexAuth.msgKexInit
   return ok ()
 
 /- Stage 2: exchange `KEXINIT` and send KEX, `NEWKEYS`, and `SSH_MSG_SERVICE_REQUEST`. -/
 public mp def clientStageKex (io : &mut IoStream) (tr : &mut TransportSession)
   (bufA bufB : &mut Arr UInt8 256) ensures True : Result Unit Unit := do
-  try
-    clientExchangeKexInit (&mut io) (&mut tr) (&mut bufA)
-  try
-    clientSendCtrl (&mut io) (&mut tr) (&mut bufB) 30 0
-  try
-    clientSendCtrl (&mut io) (&mut tr) (&mut bufB) msgNewKeys 0
+  try? clientExchangeKexInit (&mut io) (&mut tr) (&mut bufA)
+  try? clientSendCtrl (&mut io) (&mut tr) (&mut bufB) 30 0
+  try? clientSendCtrl (&mut io) (&mut tr) (&mut bufB) msgNewKeys 0
   return clientSendCtrl (&mut io) (&mut tr) (&mut bufB) 5 0
 
 /- Stage 3: send Ed25519 `SSH_MSG_USERAUTH_REQUEST` and await `SSH_MSG_USERAUTH_SUCCESS`. -/
@@ -204,16 +179,11 @@ public mp def clientStageAuth (io : &mut IoStream) (tr : &mut TransportSession)
   let rlen := buildPubkeyAuthPayload (&pk[0...<32]) (&mut bufA)
   if rlen == 0 || rlen > 256 then
     return err ()
-  try
-    sendStreamPacket stdoutFd (&bufA[0...<rlen]) (&mut io)
-  let n :=
-    try
-      recvStreamPacket (&mut io)
+  try? sendStreamPacket stdoutFd (&bufA[0...<rlen]) (&mut io)
+  let n := try? recvStreamPacket (&mut io)
   if n < 1 || n > 960 || io.pkt[0] != msgUserauthSuccess then
     return err ()
-  let _ :=
-    try
-      stepSession (&mut tr) false msgUserauthSuccess
+  let _ := try? stepSession (&mut tr) false msgUserauthSuccess
   return ok ()
 
 /- Encode `SSH_MSG_CHANNEL_OPEN` for `"session"` into `openBuf`. -/
@@ -229,9 +199,7 @@ public mp def encodeChannelOpen (openBuf : &mut Arr UInt8 24) ensures result ≤
 /- Await `SSH_MSG_CHANNEL_OPEN_CONFIRMATION` and confirm `ch`. -/
 public mp def clientRecvOpenConfirm (io : &mut IoStream) (ch : &mut Sftp.Channel) requires
   Sftp.Channel.Wf ch ensures Sftp.Channel.Wf ch' : Result Unit Unit := do
-  let n :=
-    try
-      recvStreamPacket (&mut io)
+  let n := try? recvStreamPacket (&mut io)
   if n < 1 || n > 960 || io.pkt[0] != sshMsgChannelOpenConfirm then
     return err ()
   let mut okFlag := false
@@ -252,8 +220,7 @@ public mp def clientOpenChannel (io : &mut IoStream) (ch : &mut Sftp.Channel) re
   let olen := encodeChannelOpen (&mut openBuf)
   if olen == 0 || olen > 24 then
     return err ()
-  try
-    sendStreamPacket stdoutFd (&openBuf[0...<olen]) (&mut io)
+  try? sendStreamPacket stdoutFd (&openBuf[0...<olen]) (&mut io)
   return clientRecvOpenConfirm (&mut io) (&mut ch)
 
 /- Stage 4b: encode `SSH_MSG_CHANNEL_REQUEST` for `"sftp"` into `reqBuf`. -/
@@ -269,9 +236,7 @@ public mp def encodeSftpSubsysReq (reqBuf : &mut Arr UInt8 512) ensures result �
 /- Await `SSH_MSG_CHANNEL_SUCCESS` and transition `ch` to SFTP-ready. -/
 public mp def clientRecvChannelSuccess (io : &mut IoStream) (ch : &mut Sftp.Channel) requires
   Sftp.Channel.Wf ch ensures Sftp.Channel.Wf ch' : Result Unit Unit := do
-  let n :=
-    try
-      recvStreamPacket (&mut io)
+  let n := try? recvStreamPacket (&mut io)
   if n < 1 || n > 960 || io.pkt[0] != sshMsgChannelSuccess then
     return err ()
   let mut okFlag := false
@@ -286,15 +251,13 @@ public mp def clientRequestSftp (io : &mut IoStream) (ch : &mut Sftp.Channel)
   let reqLen := encodeSftpSubsysReq (&mut reqBuf)
   if reqLen == 0 || reqLen > 512 then
     return err ()
-  try
-    sendStreamPacket stdoutFd (&reqBuf[0...<reqLen]) (&mut io)
+  try? sendStreamPacket stdoutFd (&reqBuf[0...<reqLen]) (&mut io)
   return clientRecvChannelSuccess (&mut io) (&mut ch)
 
 /- Stage 4: open channel and request `"sftp"` subsystem. -/
 public mp def clientStageChannel (r : &mut ClientRoot) requires Sftp.Channel.Wf r.chan ensures
   Sftp.Channel.Wf r'.chan : Result Unit Unit := do
-  try
-    clientOpenChannel (&mut r.io) (&mut r.chan)
+  try? clientOpenChannel (&mut r.io) (&mut r.chan)
   return clientRequestSftp (&mut r.io) (&mut r.chan) (&mut r.reqBuf)
 
 /- Send an SFTP packet of length `sLen` from `bufA` wrapped in `SSH_MSG_CHANNEL_DATA`. -/
@@ -309,21 +272,15 @@ public mp def clientSftpSend (io : &mut IoStream) (bufA bufB : &mut Arr UInt8 25
 public mp def clientSftpRecv (io : &mut IoStream) (bufC : &mut Arr UInt8 256)
   (minReplyLen : usize) requires 9 ≤ minReplyLen ∧ minReplyLen ≤ 256 ensures
   (∀ pt, result = ok pt → True) : Result Unit UInt8 := do
-  let n :=
-    try
-      recvStreamPacket (&mut io)
+  let n := try? recvStreamPacket (&mut io)
   if n < 1 || n > 960 then
     return err ()
-  let sl :=
-    try
-      parseChannelDataPayload (&io.pkt[0...<n]) (&mut bufC)
+  let sl := try? parseChannelDataPayload (&io.pkt[0...<n]) (&mut bufC)
   if sl < minReplyLen || sl > 256 then
     return err ()
   let hrSlice := &bufC[0...<sl]
   let mut hr := hrSlice.reader
-  let hdr :=
-    try
-      parseSftpHdr (&mut hr)
+  let hdr := try? parseSftpHdr (&mut hr)
   return ok hdr.pktType
 
 /- Send an SFTP packet of length `sLen` from `bufA` wrapped in `SSH_MSG_CHANNEL_DATA` and
@@ -332,19 +289,15 @@ public mp def clientSftpRpc (io : &mut IoStream) (bufA bufB bufC : &mut Arr UInt
   (sLen : usize) (minReplyLen : usize) requires
   sLen ≤ 200 ∧ 9 ≤ minReplyLen ∧ minReplyLen ≤ 256 ensures (∀ pt, result = ok pt → True) :
   Result Unit UInt8 := do
-  try
-    clientSftpSend (&mut io) (&mut bufA) (&mut bufB) sLen
+  try? clientSftpSend (&mut io) (&mut bufA) (&mut bufB) sLen
   return clientSftpRecv (&mut io) (&mut bufC) minReplyLen
 
 /- Stage 5a: SFTP `INIT` -> `VERSION`. -/
 public mp def clientSftpInit (io : &mut IoStream) (bufA bufB bufC : &mut Arr UInt8 256) ensures
   True : Result Unit Unit := do
   let mut sw := bufA.stickyWriter
-  try
-    putSftpHdr (&mut sw) fxpInit 3 0
-  let pt :=
-    try
-      clientSftpRpc (&mut io) (&mut bufA) (&mut bufB) (&mut bufC) 9 9
+  try? putSftpHdr (&mut sw) fxpInit 3 0
+  let pt := try? clientSftpRpc (&mut io) (&mut bufA) (&mut bufB) (&mut bufC) 9 9
   if pt != fxpVersion then
     return err ()
   return ok ()
@@ -352,19 +305,15 @@ public mp def clientSftpInit (io : &mut IoStream) (bufA bufB bufC : &mut Arr UIn
 /- Encode an SFTP v3 `OPEN` packet for `"/test.txt"` into `bufA`. -/
 public mp def encodeSftpOpen (bufA : &mut Arr UInt8 256) ensures True : Result Unit Unit := do
   let mut sw := bufA.stickyWriter
-  try
-    putSftpHdr (&mut sw) fxpOpen 1 13
+  try? putSftpHdr (&mut sw) fxpOpen 1 13
   Codec.stickyLengthPrefixed (&mut sw) (&"/test.txt")
   return ok ()
 
 /- Stage 5b: SFTP `OPEN` -> `HANDLE`. -/
 public mp def clientSftpOpen (io : &mut IoStream) (bufA bufB bufC : &mut Arr UInt8 256)
   (handleSlot : &mut UInt32) ensures True : Result Unit Unit := do
-  try
-    encodeSftpOpen (&mut bufA)
-  let pt :=
-    try
-      clientSftpRpc (&mut io) (&mut bufA) (&mut bufB) (&mut bufC) 22 17
+  try? encodeSftpOpen (&mut bufA)
+  let pt := try? clientSftpRpc (&mut io) (&mut bufA) (&mut bufB) (&mut bufC) 22 17
   if pt != fxpHandle then
     return err ()
   handleSlot := 0
@@ -382,11 +331,8 @@ public mp def clientCloseChannel (io : &mut IoStream) (ch : &mut Sftp.Channel) r
   Sftp.Channel.closeChan (&mut ch)
   let mut cl : Arr UInt8 5 := .replicate _ 0
   encodeChannelClose (&mut cl)
-  try
-    sendStreamPacket stdoutFd (&cl[0...<5]) (&mut io)
-  let n :=
-    try
-      recvStreamPacket (&mut io)
+  try? sendStreamPacket stdoutFd (&cl[0...<5]) (&mut io)
+  let n := try? recvStreamPacket (&mut io)
   if n < 1 || n > 960 || io.pkt[0] != sshMsgChannelClose then
     return err ()
   return ok ()
@@ -396,13 +342,10 @@ public mp def clientSftpClose (io : &mut IoStream) (ch : &mut Sftp.Channel)
   (bufA bufB bufC : &mut Arr UInt8 256) (slot : UInt32) requires Sftp.Channel.Wf ch ensures
   Sftp.Channel.Wf ch' : Result Unit Unit := do
   let mut sw := bufA.stickyWriter
-  try
-    putSftpHdr (&mut sw) fxpClose 2 8
+  try? putSftpHdr (&mut sw) fxpClose 2 8
   Codec.stickyBE4 (&mut sw) 4
   Codec.stickyBE4 (&mut sw) slot.toUInt64
-  let pt :=
-    try
-      clientSftpRpc (&mut io) (&mut bufA) (&mut bufB) (&mut bufC) 17 13
+  let pt := try? clientSftpRpc (&mut io) (&mut bufA) (&mut bufB) (&mut bufC) 17 13
   if pt != fxpStatus then
     return err ()
   return clientCloseChannel (&mut io) (&mut ch)

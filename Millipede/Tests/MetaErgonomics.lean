@@ -425,7 +425,7 @@ mp prove normSliceExtra by
   all_goals (first | trivial | omega)
 
 -- =========================================================================
--- 6. Swift-like leading `try` for `Result` propagation
+-- 6. Prefix `try?` for `Result` propagation
 -- =========================================================================
 
 private mp def tryHelper (x : UInt32) : Result UInt8 UInt32 := do
@@ -437,23 +437,23 @@ private mp def tryUnitHelper (x : UInt32) : Result UInt8 Unit := do
   return ok ()
 
 public mp def tryChain (a b : UInt32) : Result UInt8 UInt32 := do
-  let x := try tryHelper a
-  let mut y : UInt32 := try tryHelper b
-  try tryUnitHelper x
-  let _ := try tryHelper y
+  let x := try? tryHelper a
+  let mut y : UInt32 := try? tryHelper b
+  try? tryUnitHelper x
+  let _ := try? tryHelper y
   y := y +% x
   return ok y
 
 public mp def tryInBranch (flag : Bool) (a : UInt32) : Result UInt8 UInt32 := do
   let mut acc : UInt32 := 1
   if flag then
-    try tryUnitHelper a
+    try? tryUnitHelper a
     acc := acc +% 2
   return ok acc
 
 set_option mp.autoProve false in
 public mp def tryWithReader (c : &mut Reader UInt8) : Result Unit UInt8 := do
-  let x := try atomicReaderPeek (&mut c)
+  let x := try? atomicReaderPeek (&mut c)
   return ok x
 
 mp prove tryWithReader by
@@ -464,27 +464,27 @@ mp prove tryWithReader by
 mp unit
 
 /--
-error: `try` can only be used in a function returning `Result`, but UInt64 is returned
+error: `try?` can only be used in a function returning `Result`, but UInt64 is returned
 -/
 #guard_msgs in
 mp def tryNonResultFn (x : UInt32) : UInt64 := do
-  let y := try tryHelper x
+  let y := try? tryHelper x
   return y.toUInt64
 
 /--
-error: `try` expects a `Result`, but this expression has type UInt32
+error: `try?` expects a `Result`, but this expression has type UInt32
 -/
 #guard_msgs in
 mp def tryNonResultExpr (x : UInt32) : Result UInt8 UInt32 := do
-  let y := try (x +% 1)
+  let y := try? (x +% 1)
   return ok y
 
 /--
-error: `try` expects error type Unit, but this expression has error type UInt8
+error: `try?` expects error type Unit, but this expression has error type UInt8
 -/
 #guard_msgs in
 mp def tryErrMismatch (x : UInt32) : Result Unit UInt32 := do
-  let y := try tryHelper x
+  let y := try? tryHelper x
   return ok y
 
 /--
@@ -492,7 +492,15 @@ error: the block ends here without a value of type Result UInt8 UInt32
 -/
 #guard_msgs in
 mp def tryEndsBlock (x : UInt32) : Result UInt8 UInt32 := do
+  let y := try? tryHelper x
+
+/--
+error: this expression is not part of Millipede
+-/
+#guard_msgs in
+mp def tryBareRefused (x : UInt32) : Result UInt8 UInt32 := do
   let y := try tryHelper x
+  return ok y
 
 /--
 error: `try` is not part of Millipede, which has no exceptions; a function that can fail returns a `Result`

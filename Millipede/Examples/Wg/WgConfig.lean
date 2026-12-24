@@ -263,21 +263,16 @@ mp def setInterface (name : &[UInt8]) (s : &[UInt8]) (priv : &mut Arr UInt8 32)
   (limits : &mut Limits) (opts : &mut Opts) : Result Unit Unit := do
   let code := interfaceCode name
   if code == 0 then
-    try
-      parseKey s (&mut priv)
+    try? parseKey s (&mut priv)
     opts.seen := opts.seen ||| sawPrivateKey
     return ok ()
   if code == 1 then
-    let v :=
-      try
-        parseNum s portMax
+    let v := try? parseNum s portMax
     opts.listenPort := v
     return ok ()
   if code ≥ 9 then
     return ok ()
-  let v :=
-    try
-      parseNum s numberMax
+  let v := try? parseNum s numberMax
   if code < 5 then
     if code == 2 then
       if v < firstFd then
@@ -330,19 +325,14 @@ mp def parseNet (s : &[UInt8]) (routes : &mut Routes) (slot : UInt64) : Result U
   if slash < s.len then
     let rawPfx := &s[slash + 1...<s.len]
     let p := trimSpan rawPfx
-    let b :=
-      try
-        parseNum (&rawPfx[p.lo...<p.hi]) bits
+    let b := try? parseNum (&rawPfx[p.lo...<p.hi]) bits
     bits := b
   let mut k : Key := ⟨false, 0, 0⟩
   if v6 then
-    try
-      parseIp6 addr (&mut k)
+    try? parseIp6 addr (&mut k)
     k.v6 := true
   else
-    let ip :=
-      try
-        parseIp addr
+    let ip := try? parseIp addr
     k.lo := ip
   if addRoute (&mut routes) k.v6 k.hi k.lo bits slot then
     return ok ()
@@ -490,9 +480,7 @@ mp def setPeer (name : &[UInt8]) (s : &[UInt8]) (pc : &mut PeerConf) (peerSeen :
     if spanIs s (&"off") then
       pc.keepalive := 0
       return ok ()
-    let v :=
-      try
-        parseNum s keepaliveMax
+    let v := try? parseNum s keepaliveMax
     pc.keepalive := v * msPerSecond
     return ok ()
   return ok ()
@@ -526,8 +514,7 @@ mp def setPeerKey (name : &[UInt8]) (value : &[UInt8]) (c : &mut Conf) : Result 
   let k := c.opts.peers.toUsize - 1
   let mut pc : PeerConf := c.peers[k]
   let mut seen := c.opts.peerSeen
-  try
-    setPeer name value (&mut pc) (&mut seen)
+  try? setPeer name value (&mut pc) (&mut seen)
   c.peers[k] := pc
   c.opts.peerSeen := seen
   return ok ()

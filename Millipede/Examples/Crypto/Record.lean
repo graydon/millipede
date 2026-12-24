@@ -48,9 +48,9 @@ public mp def atomic openRecord (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3)
     return err ()
   let start := used
   let n :=
-    try
+    try?
       (aeadOpen (&key) (&nonce) (&rec[0...<headerLen]) (&rec[headerLen...<headerLen + len])
-          (&rec[headerLen + len...<rec.len]) (&mut buf[start...<start + len]))
+        (&rec[headerLen + len...<rec.len]) (&mut buf[start...<start + len]))
   used := start + len
   return ok n
 

@@ -331,9 +331,7 @@ public mp def BufReader.fillUntil (r : &mut BufReader) (need : usize) requires
 public mp def BufReader.readByte (r : &mut BufReader) requires RxState.Valid r.rx bufCap ensures
   RxState.Valid r'.rx bufCap ∧ Trace.Always (Trace.Calls (.syscall 0)) events :
   Result Int64 UInt8 := do
-  let avail :=
-    try
-      BufReader.fillUntil (&mut r) 1
+  let avail := try? BufReader.fillUntil (&mut r) 1
   if avail < 1 then
     return err 0
   let b := r.buf[r.rx.pos.toUsize];
@@ -383,8 +381,7 @@ public mp def BufWriter.writeByte (w : &mut BufWriter) (b : UInt8) requires
   TxState.Valid w.tx bufCap ensures
   TxState.Valid w'.tx bufCap ∧ Trace.Always (Trace.Calls (.syscall 1)) events : Result Int64 Unit :=
   do
-  try
-    BufWriter.ensureRoom (&mut w) 1
+  try? BufWriter.ensureRoom (&mut w) 1
   w.buf[w.tx.len.toUsize] := b;
   w.tx.len := w.tx.len + 1;
   return ok ()
@@ -400,8 +397,7 @@ public mp def BufWriter.writeSlice (w : &mut BufWriter) (src : &[UInt8]) require
     copySlice (&mut w.buf[0...<bufCap]) w.tx.len.toUsize src;
     w.tx.len := w.tx.len + src.len.toUInt64;
     return ok ()
-  try
-    BufWriter.flush (&mut w)
+  try? BufWriter.flush (&mut w)
   if src.len ≤ bufCap then
     copySlice (&mut w.buf[0...<bufCap]) w.tx.len.toUsize src;
     w.tx.len := w.tx.len + src.len.toUInt64;
