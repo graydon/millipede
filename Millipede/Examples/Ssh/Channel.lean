@@ -2861,7 +2861,8 @@ mp prove writeWinDims by
 -- Encode a valid `ChannelReqData` and its variable strings into `w` using `Codec` writers.
 public mp def encodeChannelRequestExec (w : &mut Writer UInt8) (d : &ChannelReqData)
   (str1 str2 : &[UInt8]) requires
-  chanReqValid d str1.toList str2.toList ∧ w.pos + maxChanReqWireLen ≤ w.end ensures
+  chanReqValid d str1.toList str2.toList ∧ w.pos + maxChanReqWireLen ≤ w.end ∧
+    d.str1Len ≤ sizeMax ∧ d.str2Len ≤ sizeMax ensures
   w'.bytes = w.bytes ++ encodeChannelRequest (d.toSpec str1.toList str2.toList) ∧
     w'.pos = w.pos + (encodeChannelRequest (d.toSpec str1.toList str2.toList)).length ∧
     w'.end = w.end :

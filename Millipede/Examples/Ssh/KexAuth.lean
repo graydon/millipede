@@ -16,8 +16,23 @@ namespace Millipede.Examples.Ssh.KexAuth
 
 open Millipede Millipede.Lib
 
+public abbrev msgServiceRequest : UInt8 :=
+  5
+
+public abbrev msgServiceAccept : UInt8 :=
+  6
+
 public abbrev msgKexInit : UInt8 :=
   20
+
+public abbrev msgKexDhInit : UInt8 :=
+  30
+
+public abbrev msgKexMin : UInt8 :=
+  30
+
+public abbrev msgKexMax : UInt8 :=
+  49
 
 public abbrev msgUserAuthReq : UInt8 :=
   50

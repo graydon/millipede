@@ -71,4 +71,16 @@ def fullGlobalTrace : List (Msg SessionMsg) :=
 
 example : sshGlobal.run sshGlobal.start fullGlobalTrace = some .closed := by decide +kernel
 
+example : ¬ SessionPhase.Step .init .authenticated := by
+  intro h; cases h
+
+example : ¬ SessionPhase.Step .bannerExchanged .channelOpen := by
+  intro h; cases h
+
+example : ¬ SessionPhase.Step .userAuth .sftpReady := by
+  intro h; cases h
+
+example : ¬ SessionPhase.Step .closed .authenticated := by
+  intro h; cases h
+
 end Millipede.Tests.Programs.SshSession
