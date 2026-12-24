@@ -18,38 +18,36 @@ enum lie, `Layout.mapM_windows` reads the elements of an array or the cells of a
 from their concatenated encodings, and `Layout.slotCell_roundTrip` reads one cell back.
 -/
 
-@[expose] public section
-
 namespace Millipede.Core
 
 /-- A word holds at least one byte. -/
-theorem Width.bytes_pos (width : Width) : 0 < width.bytes := by
+public theorem Width.bytes_pos (width : Width) : 0 < width.bytes := by
   rcases width with ⟨bits, h | h⟩ <;> simp [Width.bytes, h]
 
 /-- A word of `bytes` bytes holds the numbers below `2 ^ bits`. -/
-theorem Width.pow_bytes (width : Width) : 256 ^ width.bytes = 2 ^ width.bits := by
+public theorem Width.pow_bytes (width : Width) : 256 ^ width.bytes = 2 ^ width.bits := by
   rcases width with ⟨bits, h | h⟩ <;> simp [Width.bytes, h]
 
 /-- The bytes of a number begin with its low byte, followed by the bytes of the number shifted
 right by one byte. -/
-theorem _root_.Millipede.Memory.natBytes_succ (value count : Nat) :
+public theorem _root_.Millipede.Memory.natBytes_succ (value count : Nat) :
     Memory.natBytes value (count + 1) =
       UInt8.ofNat value :: Memory.natBytes (value / 256) count := by
   simp [Memory.natBytes, List.range_succ_eq_map, Nat.pow_succ, Nat.div_div_eq_div_mul, Nat.mul_comm]
 
 @[simp]
-theorem _root_.Millipede.Memory.natBytes_length (value count : Nat) :
+public theorem _root_.Millipede.Memory.natBytes_length (value count : Nat) :
     (Memory.natBytes value count).length = count := by simp [Memory.natBytes]
 
 namespace Layout
 
 /-- Every value of a scalar type fits in the scalar's bytes. -/
-theorem scalar_size_le (width : Width) (scalar : Scalar) :
+public theorem scalar_size_le (width : Width) (scalar : Scalar) :
     scalar.size width ≤ 256 ^ scalar.bytes width := by
   cases scalar <;> simp [Scalar.size, Scalar.bytes, Width.pow_bytes]
 
 /-- Reading back the `count` bytes of a number gives the number modulo `256 ^ count`. -/
-theorem bytesToNat_natBytes (value count : Nat) :
+public theorem bytesToNat_natBytes (value count : Nat) :
     bytesToNat (Memory.natBytes value count) = value % 256 ^ count := by
   induction count generalizing value with
   | zero => simp [Memory.natBytes, bytesToNat, Nat.mod_one]
@@ -60,36 +58,36 @@ theorem bytesToNat_natBytes (value count : Nat) :
 
 /-- Reading the first `count` bytes of a number's bytes followed by others gives the number,
 when it fits in `count` bytes. -/
-theorem bytesToNat_natBytes_append {value count : Nat} (h : value < 256 ^ count)
+private theorem bytesToNat_natBytes_append {value count : Nat} (h : value < 256 ^ count)
     (rest : List UInt8) :
     bytesToNat ((Memory.natBytes value count ++ rest).take count) = value := by
   rw [List.take_append_of_le_length (by simp), List.take_of_length_le (by simp),
     bytesToNat_natBytes, Nat.mod_eq_of_lt h]
 
 @[simp]
-theorem zeros_length (count : Nat) : (zeros count).length = count := by simp [zeros]
+public theorem zeros_length (count : Nat) : (zeros count).length = count := by simp [zeros]
 
 /-- Rounding up to a positive alignment never lowers a number. -/
-theorem roundUp_ge (n align : Nat) (h : 0 < align) : n ≤ roundUp n align := by
+public theorem roundUp_ge (n align : Nat) (h : 0 < align) : n ≤ roundUp n align := by
   unfold roundUp; have := Nat.lt_div_mul_add (a := n + align - 1) h; omega
 
 /-- The largest alignment of a list of shapes is at least 1. -/
-theorem maxAlign_pos : (shapes : List Shape) → 0 < maxAlign shapes
+public theorem maxAlign_pos : (shapes : List Shape) → 0 < maxAlign shapes
   | [] => by simp [maxAlign]
   | s :: ss => by
     have := maxAlign_pos ss; simp [maxAlign]; omega
 
 /-- A window past a prefix is a window of what follows the prefix. -/
-theorem window_append (pre rest : List UInt8) (start count : Nat) :
+private theorem window_append (pre rest : List UInt8) (start count : Nat) :
     window (pre ++ rest) (pre.length + start) count = window rest start count := by simp [window]
 
 /-- The window at 0 as long as a list's prefix is the prefix. -/
-theorem window_self (bytes rest : List UInt8) : window (bytes ++ rest) 0 bytes.length = bytes := by
+private theorem window_self (bytes rest : List UInt8) : window (bytes ++ rest) 0 bytes.length = bytes := by
   simp [window]
 
 /-- Where the bytes of an enum value put its parts, read from those bytes followed by any bytes
 `extra`. This is proof-only evidence. -/
-structure EnumBytesRead (width : Width) (payloads : List Shape) (tag : Nat) (payload : List UInt8) :
+public structure EnumBytesRead (width : Width) (payloads : List Shape) (tag : Nat) (payload : List UInt8) :
     Prop where
   /-- the bytes take the enum's size -/
   size : (enumBytes width payloads tag payload).length = (enumShape width payloads).size
@@ -105,7 +103,7 @@ structure EnumBytesRead (width : Width) (payloads : List Shape) (tag : Nat) (pay
 
 /-- The bytes of an enum value take the enum's size, start with the tag and hold the payload at
 the payload's offset, when the tag fits in a word and the payload in the largest payload. -/
-theorem enumBytes_spec (width : Width) (payloads : List Shape) {tag : Nat} {payload : List UInt8}
+public theorem enumBytes_spec (width : Width) (payloads : List Shape) {tag : Nat} {payload : List UInt8}
     (htag : tag < 2 ^ width.bits) (hpayload : payload.length ≤ maxSize payloads) :
     EnumBytesRead width payloads tag payload := by
   -- The bytes are the tag word, padding up to the payload's offset, the payload and padding up to
@@ -137,7 +135,7 @@ theorem enumBytes_spec (width : Width) (payloads : List Shape) {tag : Nat} {payl
 /-- Values whose encodings all take `stride` bytes are read back, each from its window, from the
 concatenation of their encodings followed by any bytes. This is how the elements of an array and
 the cells of a `Slots` row are read. -/
-theorem mapM_windows {α : Type} (enc : α → Option (List UInt8)) (dec : List UInt8 → Option α)
+private theorem mapM_windows {α : Type} (enc : α → Option (List UInt8)) (dec : List UInt8 → Option α)
     (stride : Nat) (extra : List UInt8) :
     (xs : List α) →
       (chunks : List (List UInt8)) →
@@ -180,7 +178,7 @@ structure ElemCodec (elem : Shape) where
 
 /-- A `Slots` cell's bytes take the cell's size and read back as the cell, when the element's
 encoding reads back as `codec` says. -/
-theorem slotCell_roundTrip (width : Width) (elem : Shape) (codec : ElemCodec elem) :
+private theorem slotCell_roundTrip (width : Width) (elem : Shape) (codec : ElemCodec elem) :
     ∀ (cell : Val) (bytes : List UInt8),
       slotCellBytes width elem codec.encode cell = some bytes →
         bytes.length = (enumShape width (slotPayloads elem)).size ∧
@@ -212,7 +210,7 @@ theorem slotCell_roundTrip (width : Width) (elem : Shape) (codec : ElemCodec ele
 end Layout
 
 /-- Every type's alignment is at least 1. -/
-theorem Ty.align_pos (width : Width) : (ty : Ty) → 0 < ty.align width
+public theorem Ty.align_pos (width : Width) : (ty : Ty) → 0 < ty.align width
   | .unit | .ref _ _ | .slice _ _ => by simp [Ty.align, Ty.shape, Width.bytes_pos]
   | .scalar s => by cases s <;> simp [Ty.align, Ty.shape, Scalar.bytes, Width.bytes_pos]
   | .arr elem _ => by simpa [Ty.align, Ty.shape] using Ty.align_pos width elem
@@ -224,7 +222,7 @@ theorem Ty.align_pos (width : Width) : (ty : Ty) → 0 < ty.align width
 mutual
 /-- The encoding of a value takes its type's size, and decoding it followed by any bytes gives
 the value. Each case reads the parts back from where the encoding put them. -/
-theorem Ty.encode_roundTrip (width : Width) :
+public theorem Ty.encode_roundTrip (width : Width) :
     (ty : Ty) →
       (v : Val) →
       (bytes : List UInt8) →
@@ -294,7 +292,7 @@ theorem Ty.encode_roundTrip (width : Width) :
     · simp [Ty.decode, (Layout.mapM_windows _ _ _ extra _ _ hchunks fun x _ => hcell x).2]
 /-- The encoding of a structure's fields from `offset` ends where the last field ends, and the
 fields read back from it when it lies at `offset` among other bytes. -/
-theorem TyList.encodeFields_roundTrip (width : Width) :
+private theorem TyList.encodeFields_roundTrip (width : Width) :
     (fields : TyList) →
       (vs : List Val) →
       (offset : Nat) →
@@ -338,7 +336,7 @@ theorem TyList.encodeFields_roundTrip (width : Width) :
     · simp at h
 /-- The encoding of the payload of constructor `tag` fits in the largest payload, and reads back
 from itself followed by any bytes. -/
-theorem TyList.encodeAt_roundTrip (width : Width) :
+private theorem TyList.encodeAt_roundTrip (width : Width) :
     (payloads : TyList) →
       (tag : Nat) →
       (v : Val) →
@@ -364,7 +362,7 @@ end
 /-- The encoding of a value takes exactly its type's size and decodes back to the value. A type
 that holds a reference or a slice, and an enum value whose tag does not fit in a word, have no
 encoding, which is why the encoding is assumed to exist. -/
-theorem Layout.roundTrip (width : Width) (ty : Ty) (v : Val) (bytes : List UInt8)
+public theorem Layout.roundTrip (width : Width) (ty : Ty) (v : Val) (bytes : List UInt8)
     (h : ty.encode width v = some bytes) :
     bytes.length = ty.size width ∧ ty.decode width bytes = some v := by
   have ⟨hlen, hdec⟩ := Ty.encode_roundTrip width ty v bytes h

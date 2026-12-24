@@ -23,14 +23,12 @@ values within its site's bound. A callee then needs to keep its cost only for ca
 bounds, which `SizeLin.evalWithin` bounds from its cost in the sizes of its arguments.
 -/
 
-@[expose] public section
-
 namespace Millipede.Core
 
 /-! ## Static bounds on the sizes passed -/
 
 /-- Whether a value is a reference. -/
-def Val.isRef : Val → Bool
+@[expose] public def Val.isRef : Val → Bool
   | .ref _ => true
   | _ => false
 
@@ -40,27 +38,27 @@ abbrev PassOk (sizes : List Nat) (b : SizeLin) (v : Val) : Prop :=
 
 /-- Whether sizes are within static bounds: each size with a bound is at most the bound, and a
 missing bound or size allows any. -/
-def Within : List (Option Nat) → List Nat → Bool
+@[expose] public def Within : List (Option Nat) → List Nat → Bool
   | some n :: bs, s :: ss => decide (s ≤ n) && Within bs ss
   | none :: bs, _ :: ss => Within bs ss
   | _, _ => true
 
 /-- The static bound on the size of the value a call passes for an argument `a` of parameter type
 `ty`: a constant fact of the atom, except for a reference, which passes the value it names. -/
-def argBound (facts : Facts) (ty : Ty) (a : Atom) : Option Nat :=
+@[expose] public def argBound (facts : Facts) (ty : Ty) (a : Atom) : Option Nat :=
   match ty with
   | .ref .. => none
   | _ => (atomFact facts a).bind fun b => if b.isConst then some b.const else none
 
 /-- The static bounds on the sizes of the values a call passes, parameter by parameter. -/
-def argBounds (facts : Facts) : List Ty → List Atom → List (Option Nat)
+@[expose] public def argBounds (facts : Facts) : List Ty → List Atom → List (Option Nat)
   | ty :: tys, a :: as => argBound facts ty a :: argBounds facts tys as
   | _, _ => []
 
 mutual
 /-- The calls of Millipede functions a run of a term from a store of which `facts` holds may make,
 each with the static bounds on the sizes of the values it passes. -/
-def Exp.sites (facts : Facts) : Exp → List (String × List (Option Nat))
+@[expose] public def Exp.sites (facts : Facts) : Exp → List (String × List (Option Nat))
   | .call (.fn sym) sig args => [(sym, argBounds facts sig.params args)]
   | .letIn _ bound body =>
     bound.sites facts ++ body.sites (letFact facts bound body :: Facts.after facts bound)
@@ -73,40 +71,40 @@ def Exp.sites (facts : Facts) : Exp → List (String × List (Option Nat))
   | .call .. | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. |
     .slice .. | .len _ | .mk .. | .ctor .. | .brk | .cont | .ret _ => []
 /-- The calls of the arms of a list. -/
-def ExpList.sites (facts : Facts) : ExpList → List (String × List (Option Nat))
+@[expose] public def ExpList.sites (facts : Facts) : ExpList → List (String × List (Option Nat))
   | .nil => []
   | .cons arm rest => arm.sites facts ++ rest.sites facts
 end
 
 /-- The facts at a function's entry that `PassOk` reads: a parameter that is not a reference is no
 larger than its argument. -/
-def passFacts (tys : List Ty) : Facts :=
+@[expose] public def passFacts (tys : List Ty) : Facts :=
   (List.range tys.length).reverse.map fun k =>
     match tys[k]? with
     | some (Ty.ref ..) => none
     | _ => some (SizeLin.single k 1)
 
 /-- The calls of a function's body, from its entry. -/
-def Fn.sites (f : Fn) : List (String × List (Option Nat)) :=
+@[expose] public def Fn.sites (f : Fn) : List (String × List (Option Nat)) :=
   f.body.sites (passFacts f.sig.params)
 
 /-- The bounds of the calls of `sym` that a function's body makes. -/
-def Fn.allowed (f : Fn) (sym : String) : List (List (Option Nat)) :=
+@[expose] public def Fn.allowed (f : Fn) (sym : String) : List (List (Option Nat)) :=
   (f.sites.filter (·.1 == sym)).map (·.2)
 
 /-- A meaning narrowed to calls whose passed values are within one of the bounds `allowed`. -/
-def FnMeaning.restrict (allowed : List (List (Option Nat))) (m : FnMeaning) : FnMeaning :=
+@[expose] public def FnMeaning.restrict (allowed : List (List (Option Nat))) (m : FnMeaning) : FnMeaning :=
   fun vals world => if allowed.any (Within · (vals.map Val.size)) then m vals world else none
 
 /-- An environment with the meaning of each symbol `narrow` gives bounds for narrowed to them. -/
-def Env.restrict (env : Env) (narrow : String → Option (List (List (Option Nat)))) : Env :=
+@[expose] public def Env.restrict (env : Env) (narrow : String → Option (List (List (Option Nat)))) : Env :=
   fun sym =>
   match narrow sym with
   | some allowed => (env sym).restrict allowed
   | none => env sym
 
 /-- A narrowed meaning gives only what the meaning gives. -/
-theorem FnMeaning.restrict_some {allowed : List (List (Option Nat))} {m : FnMeaning}
+public theorem FnMeaning.restrict_some {allowed : List (List (Option Nat))} {m : FnMeaning}
     {vals : List Val} {world : World} {r : CallResult}
     (h : m.restrict allowed vals world = some r) :
     m vals world = some r ∧ allowed.any (Within · (vals.map Val.size)) = true := by
@@ -119,7 +117,7 @@ theorem FnMeaning.restrict_some {allowed : List (List (Option Nat))} {m : FnMean
 
 /-- A function's value at the largest sizes within static bounds, when every argument it grows with
 has a bound: none otherwise. -/
-def SizeLin.evalWithin (b : SizeLin) (bounds : List (Option Nat)) : Option Nat :=
+@[expose] public def SizeLin.evalWithin (b : SizeLin) (bounds : List (Option Nat)) : Option Nat :=
   let rec go : List Nat → List (Option Nat) → Option Nat
     | c :: cs, some n :: bs => (go cs bs).map (c * n + ·)
     | c :: cs, none :: bs => if c = 0 then go cs bs else none
@@ -127,7 +125,7 @@ def SizeLin.evalWithin (b : SizeLin) (bounds : List (Option Nat)) : Option Nat :
     | [], _ => some 0
   (go b.perArg bounds).map (b.const + ·)
 
-theorem SizeLin.evalWithin_go_le :
+private theorem SizeLin.evalWithin_go_le :
     ∀ (cs : List Nat) (bs : List (Option Nat)) (ss : List Nat) (n : Nat),
       Within bs ss = true → SizeLin.evalWithin.go cs bs = some n → dotNat cs ss ≤ n
   | [], _, _, n, _, _ => by simp [dotNat]
@@ -155,7 +153,7 @@ theorem SizeLin.evalWithin_go_le :
   | _ :: _, [], [], n, _, _ => by simp [dotNat]
 
 /-- Sizes within static bounds give a function at most its value at the bounds. -/
-theorem SizeLin.eval_le_evalWithin {b : SizeLin} {bounds : List (Option Nat)} {sizes : List Nat}
+public theorem SizeLin.eval_le_evalWithin {b : SizeLin} {bounds : List (Option Nat)} {sizes : List Nat}
     {n : Nat} (within : Within bounds sizes = true) (h : b.evalWithin bounds = some n) :
     b.eval sizes ≤ n := by
   simp only [SizeLin.evalWithin, Option.map_eq_some_iff] at h
@@ -167,7 +165,7 @@ theorem SizeLin.eval_le_evalWithin {b : SizeLin} {bounds : List (Option Nat)} {s
 
 /-- Writing a part of a value that is no reference gives a value that is no reference, of the
 same size. -/
-theorem passOk_set {sizes : List Nat} : PartsKeep (PassOk sizes) := fun _ v _ _ _ _ changed ok => by
+private theorem passOk_set {sizes : List Nat} : PartsKeep (PassOk sizes) := fun _ v _ _ _ _ changed ok => by
   refine
     ⟨?_, by
       rw [Val.set_cons_size changed]; exact ok.2⟩
@@ -176,12 +174,12 @@ theorem passOk_set {sizes : List Nat} : PartsKeep (PassOk sizes) := fun _ v _ _ 
   cases changed; rfl
 
 /-- `PassOk` facts are `SizeOk` facts. -/
-theorem FactsHold.sizeOk {sizes : List Nat} {facts : Facts} {cells : List Val}
+private theorem FactsHold.sizeOk {sizes : List Nat} {facts : Facts} {cells : List Val}
     (holds : FactsHold (PassOk sizes) facts cells) : FactsHold (SizeOk sizes) facts cells :=
   fun i b v known found => (holds i b v known found).2
 
 /-- An atom's value is no reference and no larger than what `atomFact` says of it. -/
-theorem atomFact_passOk {width : Width} {sizes : List Nat} {facts : Facts} {cells : List Val}
+private theorem atomFact_passOk {width : Width} {sizes : List Nat} {facts : Facts} {cells : List Val}
     {a : Atom} {v : Val} {b : SizeLin} (holds : FactsHold (PassOk sizes) facts cells)
     (known : atomFact facts a = some b) (found : a.eval width cells = some v) :
     PassOk sizes b v := by
@@ -195,7 +193,7 @@ theorem atomFact_passOk {width : Width} {sizes : List Nat} {facts : Facts} {cell
   | unit => cases known
 
 /-- The value a variable is bound to is no reference when `factOf` knows it. -/
-theorem factOf_passOk {ctx : Ctx} {sizes : List Nat} {facts : Facts} {bound : Exp} {st st' : State}
+private theorem factOf_passOk {ctx : Ctx} {sizes : List Nat} {facts : Facts} {bound : Exp} {st st' : State}
     {v : Val} {k : SizeLin} (holds : FactsHold (PassOk sizes) facts st.cells)
     (known : factOf facts bound = some k) (ran : bound.eval ctx st = some ⟨.normal v, st'⟩) :
     PassOk sizes k v := by
@@ -275,7 +273,7 @@ theorem factOf_passOk {ctx : Ctx} {sizes : List Nat} {facts : Facts} {bound : Ex
 
 /-- The value a call passes for an argument that is no reference, of a parameter that is not a
 reference, is no larger than the argument. -/
-theorem passArg_size {st : State} {ty : Ty} {v w : Val} (notRef : v.isRef = false)
+private theorem passArg_size {st : State} {ty : Ty} {v w : Val} (notRef : v.isRef = false)
     (h : st.passArg ty v = some w) : w.size ≤ v.size := by
   unfold State.passArg at h
   split at h
@@ -286,7 +284,7 @@ theorem passArg_size {st : State} {ty : Ty} {v w : Val} (notRef : v.isRef = fals
   · cases h; exact Nat.le_refl _
 
 /-- The values a call passes are within the static bounds its site knows. -/
-theorem passArgs_within {width : Width} {sizes : List Nat} {facts : Facts} {st : State} :
+private theorem passArgs_within {width : Width} {sizes : List Nat} {facts : Facts} {st : State} :
     ∀ (tys : List Ty) (args : List Atom) (vals passed : List Val),
       FactsHold (PassOk sizes) facts st.cells →
         args.mapM (Atom.eval width st.cells) = some vals →
@@ -327,7 +325,7 @@ theorem passArgs_within {width : Width} {sizes : List Nat} {facts : Facts} {st :
 
 /-- A loop body that runs alike in two settings from states of which an invariant holds, and
 keeps it, runs its iterations alike. -/
-theorem Exp.iterate_congr {body body' : Nat → State → Option Outcome} {P : State → Prop}
+private theorem Exp.iterate_congr {body body' : Nat → State → Option Outcome} {P : State → Prop}
     (same : ∀ i st out, P st → body i st = some out → body' i st = some out)
     (keeps : ∀ i st out, P st → body i st = some out → P out.state) :
     ∀ (count counter : Nat) (st : State) (out : Outcome),
@@ -345,7 +343,7 @@ theorem Exp.iterate_congr {body body' : Nat → State → Option Outcome} {P : S
 
 /-- The settings of a run in which some callees' meanings agree with the context's on calls
 within their sites' bounds. This is a `Prop`. -/
-def SitesAgree (ctx : Ctx) (env' : Env) (sites : List (String × List (Option Nat))) : Prop :=
+@[expose] public def SitesAgree (ctx : Ctx) (env' : Env) (sites : List (String × List (Option Nat))) : Prop :=
   ∀ sym bounds,
     (sym, bounds) ∈ sites →
       ∀ passed world,
@@ -355,7 +353,7 @@ def SitesAgree (ctx : Ctx) (env' : Env) (sites : List (String × List (Option Na
 mutual
 /-- **A run makes only calls within its sites' bounds**: in an environment that agrees with the
 context's on such calls, a term runs as it does in the context. -/
-theorem Exp.eval_restrict (ctx : Ctx) (env' : Env) (sizes : List Nat) :
+private theorem Exp.eval_restrict (ctx : Ctx) (env' : Env) (sizes : List Nat) :
     ∀ (e : Exp) (facts : Facts) (st : State) (out : Outcome),
       FactsHold (PassOk sizes) facts st.cells →
         SitesAgree ctx env' (e.sites facts) →
@@ -520,7 +518,7 @@ theorem Exp.eval_restrict (ctx : Ctx) (env' : Env) (sizes : List Nat) :
     .ctor .., _, _, _, _, _, h | .brk, _, _, _, _, _, h | .cont, _, _, _, _, _, h | .ret _, _, _, _,
     _, _, h => h
 /-- An arm runs alike, as `Exp.eval_restrict` says of a term. -/
-theorem ExpList.evalArm_restrict (ctx : Ctx) (env' : Env) (sizes : List Nat) :
+private theorem ExpList.evalArm_restrict (ctx : Ctx) (env' : Env) (sizes : List Nat) :
     ∀ (arms : ExpList) (facts : Facts) (k : Nat) (st : State) (out : Outcome),
       FactsHold (PassOk sizes) facts st.cells →
         SitesAgree ctx env' (arms.sites facts) →
@@ -544,7 +542,7 @@ end
 
 /-- The cell of each parameter that is not a reference is no reference and no larger than its
 argument, when no argument is a reference. -/
-theorem entryCells_passOk :
+private theorem entryCells_passOk :
     ∀ (tys : List Ty) (vals : List Val) (next : Nat) (en : EntryCells),
       entryCells tys vals next = some en →
         (∀ v ∈ vals, v.isRef = false) →
@@ -587,7 +585,7 @@ theorem entryCells_passOk :
             (by simpa using atV)
 
 /-- The facts of `passFacts` hold of a call's entry cells, when no argument is a reference. -/
-theorem passFacts_hold {tys : List Ty} {vals : List Val} {en : EntryCells}
+private theorem passFacts_hold {tys : List Ty} {vals : List Val} {en : EntryCells}
     (entry : entryCells tys vals 0 = some en) (free : ∀ v ∈ vals, v.isRef = false) :
     FactsHold (PassOk (vals.map Val.size)) (passFacts tys)
       (en.params.reverse ++ en.targets.reverse) := by
@@ -626,7 +624,7 @@ theorem passFacts_hold {tys : List Ty} {vals : List Val} {en : EntryCells}
 /-- **A function's meaning is the same in an environment narrowed to its calls' bounds**, for
 arguments none of which is a reference: every call its body makes passes values within its site's
 bounds, where the narrowed environment agrees with the context's. -/
-theorem Fn.meaning_restrict (ctx : Ctx) (f : Fn) (env' : Env) (agree : SitesAgree ctx env' f.sites)
+public theorem Fn.meaning_restrict (ctx : Ctx) (f : Fn) (env' : Env) (agree : SitesAgree ctx env' f.sites)
     {vals : List Val} {world : World} {r : CallResult} (free : ∀ v ∈ vals, v.isRef = false)
     (h : f.meaning ctx vals world = some r) :
     f.meaning { ctx with env := env' } vals world = some r := by
@@ -641,7 +639,7 @@ theorem Fn.meaning_restrict (ctx : Ctx) (f : Fn) (env' : Env) (agree : SitesAgre
 
 /-- The environment narrowed to a function's calls' bounds, for some of its callees, agrees with
 the context's on those calls. -/
-theorem Fn.sitesAgree (ctx : Ctx) (f : Fn) (narrow : String → Option (List (List (Option Nat))))
+public theorem Fn.sitesAgree (ctx : Ctx) (f : Fn) (narrow : String → Option (List (List (Option Nat))))
     (only : ∀ sym allowed, narrow sym = some allowed → allowed = f.allowed sym) :
     SitesAgree ctx (ctx.env.restrict narrow) f.sites := by
   intro sym bounds member passed world within

@@ -15,23 +15,21 @@ variable is a place that may be assigned, and the checks enforce that only `let 
 are.
 -/
 
-@[expose] public section
-
 namespace Millipede.Core
 
 /-- An atom, the operand of an operation: a variable or a literal of a scalar type. -/
-inductive Atom where
+public inductive Atom where
   /-- the variable with de Bruijn index `idx` -/
   | var (idx : Nat)
   /-- a literal of scalar type `ty`; a `Bool` literal is 0 or 1 -/
   | lit (ty : Scalar) (value : Nat)
   /-- the unit value `()` -/
   | unit
-  deriving DecidableEq, Repr, Inhabited
+  deriving @[expose] DecidableEq, Repr, Inhabited
 
 /-- The binary operations on scalars. The plain arithmetic forms carry an obligation that the
 result fits, the `W` forms wrap, and the comparisons return `Bool`. -/
-inductive BinOp where
+public inductive BinOp where
   /-- `+`, defined when the result fits -/
   | add
   /-- `-`, defined when the result is not negative -/
@@ -69,20 +67,20 @@ inductive BinOp where
   | lt
   /-- `≤`, signed on a signed type -/
   | le
-  deriving DecidableEq, Repr, Inhabited
+  deriving @[expose] DecidableEq, Repr, Inhabited
 
 /-- The checked forms of arithmetic, which test at run time and return a `Result`. -/
-inductive CheckedOp where
+public inductive CheckedOp where
   /-- `+?` -/
   | add
   /-- `-?` -/
   | sub
   /-- `*?` -/
   | mul
-  deriving DecidableEq, Repr, Inhabited
+  deriving @[expose] DecidableEq, Repr, Inhabited
 
 /-- The unary operations on scalars, among them the conversions between scalar types. -/
-inductive UnOp where
+public inductive UnOp where
   /-- bitwise not on words and bytes, logical not on `Bool` -/
   | not
   /-- `toUInt64`, which never fails -/
@@ -100,44 +98,44 @@ inductive UnOp where
   /-- a conversion to `target` that keeps the integer modulo the target's size, which reinterprets
   the bits between types of one width and keeps the low bits when narrowing -/
   | convW (target : Scalar)
-  deriving DecidableEq, Repr, Inhabited
+  deriving @[expose] DecidableEq, Repr, Inhabited
 
 /-- The signature of a function, which is all that a caller sees of it besides its contract and
 its bounds. The calling convention is computed from it. -/
-structure Sig where
+public structure Sig where
   /-- the types of the parameters; a reference or slice parameter has a `ref` or `slice` type -/
   params : List Ty
   /-- the type of the result -/
   result : Ty
-  deriving DecidableEq, Repr, Inhabited
+  deriving @[expose] DecidableEq, Repr, Inhabited
 
 /-- What a call calls: a Millipede function by symbol, or an extern. -/
-inductive Callee where
+public inductive Callee where
   /-- a Millipede function, of this module or an import, named by its symbol -/
   | fn (sym : String)
   /-- a C function declared with `mp extern c` -/
   | externC (sym : String)
   /-- a direct system call with this number -/
   | syscall (number : Nat)
-  deriving DecidableEq, Repr, Inhabited
+  deriving @[expose] DecidableEq, Repr, Inhabited
 
 /-- A label of a function's signature over the two labels public and secret, which Core's label
 check reads: secret when `secret` is, or when one of the function's label variables `vars` is
 instantiated secret. This is data. -/
-structure SigLabel where
+public structure SigLabel where
   /-- whether the label is secret whatever its variables are -/
   secret : Bool := false
   /-- the label variables it joins, by number -/
   vars : List Nat := []
-  deriving DecidableEq, Repr, Inhabited
+  deriving @[expose] DecidableEq, Repr, Inhabited
 
 /-- The label at an instantiation `inst` of the label variables. -/
-def SigLabel.at (inst : Nat → Bool) (label : SigLabel) : Bool :=
+@[expose] public def SigLabel.at (inst : Nat → Bool) (label : SigLabel) : Bool :=
   label.secret || label.vars.any inst
 
 /-- The labels of a function's parameters and results, which its declaration publishes to callers.
 This is data. -/
-structure FnLabels where
+public structure FnLabels where
   /-- the number of label variables -/
   vars : Nat := 0
   /-- the label of each parameter, in order -/
@@ -150,12 +148,12 @@ structure FnLabels where
   effectful : Bool := true
   /-- whether each parameter is a slice, whose length is public whatever its elements' label -/
   slices : List Bool := []
-  deriving DecidableEq, Repr, Inhabited
+  deriving @[expose] DecidableEq, Repr, Inhabited
 
 /-- What Core's label check reads of a function: its own labels, the labels the declaration of
 each function and extern it calls publishes, and whether it releases information with `declassify`
 or `endorse`, which makes its labels trusted as an extern's are. This is data. -/
-structure LabelInfo where
+public structure LabelInfo where
   /-- the function's own labels -/
   own : FnLabels
   /-- the labels of each callee, as the elaborator read them from its declaration -/
@@ -166,7 +164,7 @@ structure LabelInfo where
 
 mutual
 /-- A place, a variable or a part of one. -/
-inductive Place where
+public inductive Place where
     /-- a variable -/
   | var (idx : Nat)
     /-- field `k` of a structure -/
@@ -176,7 +174,7 @@ inductive Place where
     /-- the place a reference points at -/
   | deref (base : Place)
 /-- A Core term. Its value is the value of the term, and a statement has the value `()`. -/
-inductive Exp where
+public inductive Exp where
     /-- the value of an atom -/
   | atom (a : Atom)
     /-- a binary operation on two atoms -/
@@ -224,45 +222,45 @@ inductive Exp where
     /-- leave the function with the value of an atom -/
   | ret (a : Atom)
 /-- A list of Core terms, the arms of a `match`. -/
-inductive ExpList where
+public inductive ExpList where
   | nil
   | cons (head : Exp) (tail : ExpList)
 end
 
 /-- Convert a Lean list of terms to an `ExpList`. -/
-def ExpList.ofList : List Exp → ExpList
+@[expose] public def ExpList.ofList : List Exp → ExpList
   | [] => .nil
   | e :: es => .cons e (ExpList.ofList es)
 
 /-- A parameter of a generic function: a type or a size, named as the program names it. -/
-inductive GenericParam where
+public inductive GenericParam where
   /-- a type parameter, which stands for a type that is not linear -/
   | type (name : String)
   /-- a size parameter, which stands for a number known before the program runs -/
   | size (name : String)
-  deriving DecidableEq, Repr, Inhabited
+  deriving @[expose] DecidableEq, Repr, Inhabited
 
 /-- An argument of an instance of a generic function, given for one of its parameters. -/
-inductive GenericArg where
+public inductive GenericArg where
   /-- the type given for a type parameter -/
   | type (ty : Ty)
   /-- the number given for a size parameter -/
   | size (n : Nat)
-  deriving DecidableEq, Repr, Inhabited
+  deriving @[expose] DecidableEq, Repr, Inhabited
 
 /-- An instance of a generic function that a module calls: the generic function's symbol and an
 argument for each of its parameters. This is data. -/
-structure Instance where
+public structure Instance where
   /-- the symbol of the generic function -/
   generic : String
   /-- the arguments, one for each parameter, in order -/
   args : List GenericArg
-  deriving DecidableEq, Repr, Inhabited
+  deriving @[expose] DecidableEq, Repr, Inhabited
 
 /-- A Millipede function as Core: its symbol, its signature and its body. The body sees the
 parameters as variables, the last parameter at index 0. This is data the compiler
 translates. -/
-structure Fn where
+public structure Fn where
   /-- the symbol under which the function is compiled and called -/
   name : String
   /-- the function's signature -/
@@ -281,7 +279,7 @@ structure Fn where
 /-- A Millipede module as Core: its functions in order of definition, and the signatures of the
 functions it imports. A function calls only functions before it or imports. This is data, the
 input of the compiler. -/
-structure Module where
+public structure Module where
   /-- the module's name, used for its object file -/
   name : String
   /-- the functions defined by the module, in order of definition -/

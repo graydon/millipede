@@ -18,48 +18,46 @@ The lemmas `binK_some` and `unK_some` relate each operation on Lean values to Co
 on their numbers, and `Vars.restore_pick` says that a join gives back what its branches left.
 -/
 
-@[expose] public section
-
 namespace Millipede.Typed
 
 open Millipede.Core (Val State Outcome Signal Ctx Width BinOp CheckedOp UnOp)
 
 /-! ## Values and stores -/
 
-theorem scalar_val (s : Core.Scalar) (x : s.code.lean) : s.code.val x = .scalar s (s.nat x) := by
+private theorem scalar_val (s : Core.Scalar) (x : s.code.lean) : s.code.val x = .scalar s (s.nat x) := by
   cases s <;> rfl
 
-theorem Store.length_cells : {codes : List Code} → (s : Store codes) → s.cells.length = codes.length
+private theorem Store.length_cells : {codes : List Code} → (s : Store codes) → s.cells.length = codes.length
   | [], _ => rfl
   | _ :: _, s => by simp [Store.cells, Store.length_cells s.2]
 
-theorem Var.idx_lt {scope : List Code} {c : Code} (v : Var scope c) : v.idx < scope.length := by
+private theorem Var.idx_lt {scope : List Code} {c : Code} (v : Var scope c) : v.idx < scope.length := by
   induction v <;> simp [Var.idx, *]
 
-theorem Var.getElem_cells {scope : List Code} {c : Code} (v : Var scope c) (s : Store scope) :
+private theorem Var.getElem_cells {scope : List Code} {c : Code} (v : Var scope c) (s : Store scope) :
     s.cells[v.idx]? = some (c.val (v.get s)) := by
   induction v <;> simp [Var.idx, Var.get, Store.cells, *]
 
-theorem Var.set_get {scope : List Code} {c : Code} (v : Var scope c) (s : Store scope) :
+private theorem Var.set_get {scope : List Code} {c : Code} (v : Var scope c) (s : Store scope) :
     v.set s (v.get s) = s := by
   induction v with
   | zero => rfl
   | succ _ ih => exact congrArg (Prod.mk _) (ih _)
 
-theorem Var.set_frame {scope : List Code} {c : Code} (v : Var scope c) (s : Store scope)
+private theorem Var.set_frame {scope : List Code} {c : Code} (v : Var scope c) (s : Store scope)
     (x : c.lean) {i : Nat} (hi : i ≠ v.idx) : (v.set s x).cells[i]? = s.cells[i]? := by
   induction v generalizing i <;> cases i <;> simp_all [Var.idx, Var.set, Store.cells]
 
-theorem Var.set_cells {scope : List Code} {c : Code} (v : Var scope c) (s : Store scope)
+private theorem Var.set_cells {scope : List Code} {c : Code} (v : Var scope c) (s : Store scope)
     (x : c.lean) : (v.set s x).cells = s.cells.set v.idx (c.val x) := by
   induction v <;> simp [Var.idx, Var.set, Store.cells, *]
 
 /-- A numeral below the size of its type on a 32-bit target is below it on every target. -/
-theorem size_w32_le (s : Core.Scalar) (width : Width) : s.size .w32 ≤ s.size width := by
+private theorem size_w32_le (s : Core.Scalar) (width : Width) : s.size .w32 ≤ s.size width := by
   cases s <;> simp only [Core.Scalar.size, Width.w32, Nat.le_refl]
   rcases width.valid with h | h <;> simp [h]
 
-theorem ofNat_val (s : Core.Scalar) {n : Nat} (fits : n < s.size .w32) :
+private theorem ofNat_val (s : Core.Scalar) {n : Nat} (fits : n < s.size .w32) :
     s.code.val (ofNat s n) = .scalar s n := by
   cases s with
   | bool =>
@@ -71,7 +69,7 @@ theorem ofNat_val (s : Core.Scalar) {n : Nat} (fits : n < s.size .w32) :
       UInt8.toNat_ofNat, UInt32.toNat_ofNat, Nat.mod_eq_of_lt];
     try rfl
 
-theorem Atom.eval_erase (width : Width) {scope : List Code} {c : Code} (a : Atom scope c)
+private theorem Atom.eval_erase (width : Width) {scope : List Code} {c : Code} (a : Atom scope c)
     (s : Store scope) : a.erase.eval width s.cells = some (c.val (a.den s)) := by
   cases a with
   | var v => exact v.getElem_cells s
@@ -80,14 +78,14 @@ theorem Atom.eval_erase (width : Width) {scope : List Code} {c : Code} (a : Atom
       Nat.lt_of_lt_of_le fits (size_w32_le ty width)]
   | unit => rfl
 
-theorem Atom.evalScalar_erase (width : Width) {scope : List Code} {s : Core.Scalar}
+private theorem Atom.evalScalar_erase (width : Width) {scope : List Code} {s : Core.Scalar}
     (a : Atom scope s.code) (st : Store scope) :
     a.erase.evalScalar width st.cells s = some (s.nat (a.den st)) := by
   simp [Core.Atom.evalScalar, a.eval_erase, scalar_val]
 
 /-! ## Operations -/
 
-theorem binK_some {A : Type} {op : BinOp} {s : Core.Scalar} {a b : s.code.lean}
+private theorem binK_some {A : Type} {op : BinOp} {s : Core.Scalar} {a b : s.code.lean}
     {k : (binResult op s).code.lean → Option A} {r : A} (width : Width)
     (h : binK op s a b k = some r) :
     ∃ x,
@@ -131,7 +129,7 @@ private theorem ite_throw_eq_some {α : Type} {P : Prop} [Decidable P] {v a : α
     (h : (if P then (pure v : Option α) else throw ()) = some a) : P ∧ v = a := by
   split at h <;> simp_all [pure, throw, throwThe, MonadExceptOf.throw]
 
-theorem checkedK_some {A : Type} {op : CheckedOp} {s : Core.Scalar} {a b : s.code.lean}
+private theorem checkedK_some {A : Type} {op : CheckedOp} {s : Core.Scalar} {a b : s.code.lean}
     {k : (checkedResult s).lean → Option A} {r : A} (width : Width)
     (h : checkedK op s a b k = some r) :
     ∃ x, op.apply width s (s.nat a) (s.nat b) = some ((checkedResult s).val x) ∧ k x = some r := by
@@ -169,7 +167,7 @@ theorem checkedK_some {A : Type} {op : CheckedOp} {s : Core.Scalar} {a b : s.cod
          have : b.toNat < 18446744073709551616 := b.toNat_lt_size; omega)
       | (have : a.toNat < 256 := a.toNat_lt_size; have : b.toNat < 256 := b.toNat_lt_size; omega)
 
-theorem unK_some {A : Type} {op : UnOp} {s : Core.Scalar} {a : s.code.lean}
+private theorem unK_some {A : Type} {op : UnOp} {s : Core.Scalar} {a : s.code.lean}
     {k : (unResult op s).code.lean → Option A} {r : A} (width : Width) (h : unK op s a k = some r) :
     ∃ x, op.apply width s (s.nat a) = some ((unResult op s).code.val x) ∧ k x = some r := by
   -- the conversions of the signed and 32-bit types have their own lemmas
@@ -203,17 +201,17 @@ theorem unK_some {A : Type} {op : UnOp} {s : Core.Scalar} {a : s.code.lean}
 
 /-! ## Places and calls -/
 
-theorem resolve_var (width : Width) (st : State) {i : Nat} (h : i < st.cells.length) :
+private theorem resolve_var (width : Width) (st : State) {i : Nat} (h : i < st.cells.length) :
     (Core.Place.var i).resolve width st = some ⟨st.cells.length - 1 - i, []⟩ := by
   simp [Core.Place.resolve, h]
 
-theorem get_var (st : State) {i : Nat} (h : i < st.cells.length) :
+private theorem get_var (st : State) {i : Nat} (h : i < st.cells.length) :
     st.get ⟨st.cells.length - 1 - i, []⟩ = st.cells[i]? := by
   simp only [State.get, State.cellAt]
   rw [ite_eq_left (by omega), show st.cells.length - 1 - (st.cells.length - 1 - i) = i by omega]
   cases st.cells[i]? <;> rfl
 
-theorem set_var (st : State) {i : Nat} (h : i < st.cells.length) (v : Val) :
+private theorem set_var (st : State) {i : Nat} (h : i < st.cells.length) (v : Val) :
     st.set ⟨st.cells.length - 1 - i, []⟩ v = some { st with cells := st.cells.set i v } := by
   simp only [State.set, State.cellAt]
   rw [ite_eq_left (by omega), show st.cells.length - 1 - (st.cells.length - 1 - i) = i by omega]
@@ -222,7 +220,7 @@ theorem set_var (st : State) {i : Nat} (h : i < st.cells.length) (v : Val) :
 
 /-- Replacing a part one step below a path replaces, at the path, the value there by that value
 with the part replaced. -/
-theorem Val.set_snoc :
+private theorem Val.set_snoc :
     ∀ (v : Val) (sel : List Nat) (k : Nat) (new : Val),
       v.set (sel ++ [k]) new = (v.get sel).bind fun w => (w.set [k] new).bind (v.set sel)
   | v, [], k, new => by cases v.set [k] new <;> simp [Core.Val.get, Core.Val.set]
@@ -239,11 +237,11 @@ theorem Val.set_snoc :
   | .unit, _ :: _, _, _ | .scalar .., _ :: _, _, _ | .enum .., _ :: _, _, _ | .ref _, _ :: _, _, _ |
     .slice .., _ :: _, _, _ => rfl
 
-theorem State.get_snoc (st : State) (path : Core.Path) (k : Nat) :
+private theorem State.get_snoc (st : State) (path : Core.Path) (k : Nat) :
     st.get { path with sel := path.sel ++ [k] } = (st.get path).bind (·.get [k]) := by
   simp only [State.get]; split <;> simp [Core.Val.get_append]
 
-theorem State.set_snoc (st : State) (path : Core.Path) (k : Nat) (v : Val) :
+private theorem State.set_snoc (st : State) (path : Core.Path) (k : Nat) (v : Val) :
     st.set { path with sel := path.sel ++ [k] } v =
       (st.get path).bind fun w => (w.set [k] v).bind (st.set path) := by
   simp only [State.set, State.get]
@@ -256,7 +254,7 @@ theorem State.set_snoc (st : State) (path : Core.Path) (k : Nat) (v : Val) :
   · rfl
 
 /-- The place a reference parameter names resolves to the path of its target cell. -/
-theorem resolve_deref (width : Width) {scope : List Code} {c : Code} {exclusive : Bool}
+private theorem resolve_deref (width : Width) {scope : List Code} {c : Code} {exclusive : Bool}
     {level : Nat} (ref : Var scope (Code.ref exclusive level c)) (target : Var scope c)
     (located : (target.idx + level + 1 == scope.length) = true) {s : Store scope} {st : State}
     (hst : st.cells = s.cells) :
@@ -271,14 +269,14 @@ theorem resolve_deref (width : Width) {scope : List Code} {c : Code} {exclusive 
   rw [show level = st.cells.length - 1 - target.idx by omega, hst]
 
 /-- A Core place under no more binders is itself. -/
-theorem shiftPlace_zero : ∀ p : Core.Place, shiftPlace 0 p = p
+private theorem shiftPlace_zero : ∀ p : Core.Place, shiftPlace 0 p = p
   | .var _ => rfl
   | .field base _ => by rw [shiftPlace, shiftPlace_zero base]
   | .index base a => by cases a <;> simp [shiftPlace, shiftAtom, shiftPlace_zero base]
   | .deref base => by rw [shiftPlace, shiftPlace_zero base]
 
 /-- A place resolves alike in two states with the same cells. -/
-theorem resolve_cells (width : Width) {st st' : State} (h : st.cells = st'.cells) :
+private theorem resolve_cells (width : Width) {st st' : State} (h : st.cells = st'.cells) :
     ∀ p : Core.Place, p.resolve width st = p.resolve width st'
   | .var _ => by simp [Core.Place.resolve, h]
   | .field base _ => by simp [Core.Place.resolve, resolve_cells width h base]
@@ -289,7 +287,7 @@ theorem resolve_cells (width : Width) {st st' : State} (h : st.cells = st'.cells
 
 /-- A place without an element resolves to its static path in a state that holds a store of its
 scope under more cells innermost, read under as many more binders. -/
-theorem Place.resolve_static (width : Width) {scope : List Code} {c : Code} (p : Place scope c)
+private theorem Place.resolve_static (width : Width) {scope : List Code} {c : Code} (p : Place scope c)
     (hp : p.static = true) {s : Store scope} {st : State} {pre : List Val}
     (hst : st.cells = pre ++ s.cells) :
     (shiftPlace pre.length p.erase).resolve width st = some p.staticPath := by
@@ -314,22 +312,22 @@ theorem Place.resolve_static (width : Width) {scope : List Code} {c : Code} (p :
     simp only [Place.erase, shiftPlace, Core.Place.resolve, hi, ite_true, hg, Place.staticPath]
     congr 2; omega
 
-theorem span_val {e : Bool} {path : Core.Path} {c : Code} (sp : (Code.span e path c).lean) :
+private theorem span_val {e : Bool} {path : Core.Path} {c : Code} (sp : (Code.span e path c).lean) :
     (Code.span e path c).val sp = .slice path sp.start sp.len :=
   (rfl)
 
-theorem slice_val {c : Code} (x : (Code.slice c).lean) :
+private theorem slice_val {c : Code} (x : (Code.slice c).lean) :
     (Code.slice c).val x = .agg (x.toList.map c.val) :=
   (rfl)
 
-theorem arr_val {c : Code} {n : Nat} (a : (Code.arr c n).lean) :
+private theorem arr_val {c : Code} {n : Nat} (a : (Code.arr c n).lean) :
     (Code.arr c n).val a = .agg (a.toList.map c.val) :=
   (rfl)
 
-theorem arr_getElem? {α : Type} {n : Nat} (a : Arr α n) (i : usize) (h : i < n) :
+private theorem arr_getElem? {α : Type} {n : Nat} (a : Arr α n) (i : usize) (h : i < n) :
     a.toList[i]? = some a[i] := by simp [h]
 
-theorem Fields.get_val {c d : Code} (fs : Fields c d) (x : c.lean) {st : State} {path : Core.Path}
+private theorem Fields.get_val {c d : Code} (fs : Fields c d) (x : c.lean) {st : State} {path : Core.Path}
     (hg : st.get path = some (c.val x)) :
     st.get { path with sel := path.sel ++ fs.sel } = some (d.val (fs.get x)) := by
   induction fs generalizing path with
@@ -339,7 +337,7 @@ theorem Fields.get_val {c d : Code} (fs : Fields c d) (x : c.lean) {st : State} 
       State.get_snoc st { path with sel := path.sel ++ base.sel } f.idx, ih hg, Option.bind_some,
       f.get_val]
 
-theorem Fields.setK_val {c d : Code} (fs : Fields c d) (x : c.lean) (y : d.lean) {st : State}
+private theorem Fields.setK_val {c d : Code} (fs : Fields c d) (x : c.lean) (y : d.lean) {st : State}
     {path : Core.Path} (hg : st.get path = some (c.val x)) {A : Type} (k : c.lean → Option A)
     {a : A} (h : fs.setK x y k = some a) :
     ∃ z,
@@ -356,7 +354,7 @@ theorem Fields.setK_val {c d : Code} (fs : Fields c d) (x : c.lean) (y : d.lean)
     simp only [Option.bind_some, hw, hz]
 
 /-- A chain of fields below a cell variable reads that cell's part at `path`. -/
-theorem Fields.span_at {scope : List Code} {root d : Code} {path : Core.Path}
+private theorem Fields.span_at {scope : List Code} {root d : Code} {path : Core.Path}
     (base : Var scope root) (fs : Fields root d)
     (located : ((base.idx + path.root + 1 == scope.length) && (fs.sel == path.sel)) = true)
     {s : Store scope} {st : State} (hst : st.cells = s.cells) :
@@ -376,7 +374,7 @@ theorem Fields.span_at {scope : List Code} {root d : Code} {path : Core.Path}
 
 /-- Replace the part along `fields` below a cell variable, yielding the updated root value and
 translating the state update at `path` to the root cell. -/
-theorem Fields.setK_span_at {scope : List Code} {root d : Code} {path : Core.Path}
+private theorem Fields.setK_span_at {scope : List Code} {root d : Code} {path : Core.Path}
     (base : Var scope root) (fs : Fields root d)
     (located : ((base.idx + path.root + 1 == scope.length) && (fs.sel == path.sel)) = true)
     {s : Store scope} {st : State} (hst : st.cells = s.cells) (y : d.lean) {A : Type}
@@ -388,7 +386,7 @@ theorem Fields.setK_span_at {scope : List Code} {root d : Code} {path : Core.Pat
   refine ⟨z, ?_, hk⟩; cases path; simpa [located.2] using hz
 
 /-- The cell of a slice variable holds a slice of `path`. -/
-theorem span_cells (width : Width) {scope : List Code} {c : Code} {e : Bool} {path : Core.Path}
+private theorem span_cells (width : Width) {scope : List Code} {c : Code} {e : Bool} {path : Core.Path}
     (sv : Var scope (Code.span e path c)) {s : Store scope} {st : State}
     (hst : st.cells = s.cells) :
     (Core.Place.var sv.idx).resolve width st = some ⟨st.cells.length - 1 - sv.idx, []⟩ ∧
@@ -445,7 +443,7 @@ private theorem var_at_cells {scope : List Code} {c : Code} (v : Var scope c) {s
 
 /-- Where a place's value, passed to `k`, gives an answer, Core resolves the place to a path of
 the place's variable that holds the value's encoding. -/
-theorem Place.getK_sound (width : Width) {scope : List Code} {c : Code} (p : Place scope c)
+private theorem Place.getK_sound (width : Width) {scope : List Code} {c : Code} (p : Place scope c)
     {s : Store scope} {st : State} (hst : st.cells = s.cells) :
     ∀ {A : Type} {k : c.lean → Option A} {a : A},
       p.getK s k = some a →
@@ -488,7 +486,7 @@ theorem Place.getK_sound (width : Width) {scope : List Code} {c : Code} (p : Pla
 /-- Where replacing a place's value by `y` in a store, and passing the store to `k`, gives an
 answer, Core resolves the place to a path, and replacing the value there by the encoding of `y`
 gives the cells of that store, which differs from the first only at the place's variable. -/
-theorem Place.setK_sound (width : Width) {scope : List Code} {c : Code} (p : Place scope c)
+private theorem Place.setK_sound (width : Width) {scope : List Code} {c : Code} (p : Place scope c)
     {s : Store scope} {st : State} (hst : st.cells = s.cells) :
     ∀ {A : Type} (y : c.lean) {k : Store scope → Option A} {a : A},
       p.setK s y k = some a →
@@ -545,18 +543,18 @@ theorem Place.setK_sound (width : Width) {scope : List Code} {c : Code} (p : Pla
           Var.set_cells],
         fun _ hj => Var.set_frame base s _ hj, hk'⟩
 
-theorem Atoms.mapM_eval (width : Width) {scope cs : List Code} (args : Atoms scope cs)
+private theorem Atoms.mapM_eval (width : Width) {scope cs : List Code} (args : Atoms scope cs)
     (s : Store scope) :
     args.erase.mapM (Core.Atom.eval width s.cells) = some (args.store s).cells := by
   induction args <;> simp_all [Atoms.erase, Atoms.store, Store.cells, Atom.eval_erase]
 
 /-- An atom under more binders, in cells with more variables innermost, has its value. -/
-theorem shiftAtom_eval (width : Width) (pre cells : List Val) (a : Core.Atom) :
+private theorem shiftAtom_eval (width : Width) (pre cells : List Val) (a : Core.Atom) :
     (shiftAtom pre.length a).eval width (pre ++ cells) = a.eval width cells := by
   cases a <;> simp [shiftAtom, Core.Atom.eval, List.getElem?_append_right]
 
 /-- The value at a path of a state with more cells innermost. -/
-theorem State.get_pre {st st' : State} {pre : List Val} (hcells : st'.cells = pre ++ st.cells)
+private theorem State.get_pre {st st' : State} {pre : List Val} (hcells : st'.cells = pre ++ st.cells)
     {path : Core.Path} (h : path.root < st.cells.length) : st'.get path = st.get path := by
   have hidx :
     pre.length + st.cells.length - 1 - path.root - pre.length =
@@ -567,7 +565,7 @@ theorem State.get_pre {st st' : State} {pre : List Val} (hcells : st'.cells = pr
   rw [List.getElem?_append_right (by omega), hidx]
 
 /-- Replacing the value at a path of a state with more cells innermost. -/
-theorem State.set_pre {st st' : State} {pre : List Val} (hcells : st'.cells = pre ++ st.cells)
+private theorem State.set_pre {st st' : State} {pre : List Val} (hcells : st'.cells = pre ++ st.cells)
     {path : Core.Path} (h : path.root < st.cells.length) (v : Val) :
     st'.set path v = (st.set path v).map fun st'' => { st' with cells := pre ++ st''.cells } := by
   have hidx :
@@ -582,15 +580,15 @@ theorem State.set_pre {st st' : State} {pre : List Val} (hcells : st'.cells = pr
           (by omega : pre.length ≤ pre.length + st.cells.length - 1 - path.root),
       hidx]
 
-theorem State.root_lt_of_get {st : State} {path : Core.Path} {v : Val} (h : st.get path = some v) :
+private theorem State.root_lt_of_get {st : State} {path : Core.Path} {v : Val} (h : st.get path = some v) :
     path.root < st.cells.length := by
   simp only [State.get, State.cellAt] at h; split at h <;> (try split at h) <;> simp_all
 
-theorem State.root_lt_of_set {st st' : State} {path : Core.Path} {v : Val}
+private theorem State.root_lt_of_set {st st' : State} {path : Core.Path} {v : Val}
     (h : st.set path v = some st') : path.root < st.cells.length := by
   simp only [State.set, State.cellAt] at h; split at h <;> (try split at h) <;> simp_all
 
-theorem Param.cells_codes {p : Param} {ps : List Param} (xs : Store (Param.codes (p :: ps))) :
+private theorem Param.cells_codes {p : Param} {ps : List Param} (xs : Store (Param.codes (p :: ps))) :
     xs.cells = p.code.val xs.1 :: Store.cells (codes := Param.codes ps) xs.2 :=
   rfl
 
@@ -644,23 +642,23 @@ def Pass (st : State) (s : Store scope) :
           (Code.slice c).val xs.1 = .agg ((elems.drop (sv.get s).start).take (sv.get s).len)) ∧
       rest.Pass st s paths xs.2
 
-theorem Resolve.length {width : Width} {st : State} {args : Args scope ps} {paths : List Core.Path}
+private theorem Resolve.length {width : Width} {st : State} {args : Args scope ps} {paths : List Core.Path}
     (h : args.Resolve width st paths) : paths.length = args.refs := by
   induction h <;> simp_all [refs]
 
-theorem static_of_lent {args : Args scope ps} (h : args.lent = 0) : args.static = true := by
+private theorem static_of_lent {args : Args scope ps} (h : args.lent = 0) : args.static = true := by
   induction args with
   | span e _ _ _ _ _ _ => cases e <;> simp_all [lent, static]
   | _ => simp_all [lent, static]
 
-theorem refs_le_lent (args : Args scope ps) : args.refs ≤ args.lent := by
+private theorem refs_le_lent (args : Args scope ps) : args.refs ≤ args.lent := by
   induction args with
   | span e _ _ _ _ _ _ => cases e <;> simp [refs, lent] <;> omega
   | _ => simp [refs, lent] <;> omega
 
 /-- After a place passed by reference, the arguments of a call that is `ok` are `ok` and pass
 places without elements, and the place has none either or is the only one. -/
-theorem ok_ref {exclusive : Bool} {c : Code} {p : Place scope c} {rest : Args scope ps}
+private theorem ok_ref {exclusive : Bool} {c : Code} {p : Place scope c} {rest : Args scope ps}
     (h : (Args.ref exclusive p rest).ok = true) :
     rest.ok = true ∧ rest.static = true ∧ (p.static = true ∨ rest.refs = 0) := by
   simp only [ok, lent, static, Bool.or_eq_true, Bool.and_eq_true] at h
@@ -672,7 +670,7 @@ theorem ok_ref {exclusive : Bool} {c : Code} {p : Place scope c} {rest : Args sc
 
 /-- After a slice, the arguments of a call that is `ok` are `ok`, and after an exclusive slice
 they pass places without elements. -/
-theorem ok_span {c root : Code} {e exclusive : Bool} {path : Core.Path} {n : Nat}
+private theorem ok_span {c root : Code} {e exclusive : Bool} {path : Core.Path} {n : Nat}
     {sv : Var scope (Code.span e path c)} {base : Var scope root} {fs : Fields root (Code.arr c n)}
     {located : ((base.idx + path.root + 1 == scope.length) && (fs.sel == path.sel)) = true}
     {rest : Args scope ps} (h : (Args.span exclusive sv base fs located rest).ok = true) :
@@ -688,7 +686,7 @@ theorem ok_span {c root : Code} {e exclusive : Bool} {path : Core.Path} {n : Nat
 
 /-- Places without elements resolve to the same paths in any state that holds a store of the
 scope. -/
-theorem Resolve.move {width : Width} {st st' : State} {s s' : Store scope}
+private theorem Resolve.move {width : Width} {st st' : State} {s s' : Store scope}
     (hst : st.cells = s.cells) (hst' : st'.cells = s'.cells) :
     ∀ {ps : List Param} {args : Args scope ps} {paths : List Core.Path},
       args.static = true → args.Resolve width st paths → args.Resolve width st' paths
@@ -705,7 +703,7 @@ theorem Resolve.move {width : Width} {st st' : State} {s s' : Store scope}
 /-- Where the arguments pass their values to `k`, each place resolves, in a Core state that holds
 the store, to a path at which the place's value is, and `k` takes the values passed to the
 answer. -/
-theorem storeK_sound (width : Width) (args : Args scope ps) {s : Store scope} {st : State}
+private theorem storeK_sound (width : Width) (args : Args scope ps) {s : Store scope} {st : State}
     (hst : st.cells = s.cells) {A : Type} {k : Store (Param.codes ps) → Option A} {a : A}
     (h : args.storeK s k = some a) :
     ∃ xs paths, k xs = some a ∧ args.Pass st s paths xs ∧ args.Resolve width st paths := by
@@ -725,7 +723,7 @@ theorem storeK_sound (width : Width) (args : Args scope ps) {s : Store scope} {s
     obtain ⟨-, rfl⟩ := Op.sliceArr_eq_some.mp hx;
     exact congrArg Val.agg (by simp [List.map_take, List.map_drop])
 
-theorem atoms_eval (width : Width) (s : Store scope) (pre : List Val) :
+private theorem atoms_eval (width : Width) (s : Store scope) (pre : List Val) :
     ∀ {ps : List Param} (args : Args scope ps) (paths : List Core.Path),
       paths.length = args.refs →
         (∀ i (h : i < paths.length), pre[paths.length - 1 - i]? = some (.ref paths[i])) →
@@ -755,7 +753,7 @@ theorem atoms_eval (width : Width) (s : Store scope) (pre : List Val) :
         rwa [show paths.length + 1 - 1 - (i + 1) = paths.length - 1 - i by omega] at this
     simp [atoms, coreVals, Core.Atom.eval, List.getElem?_append_left hlt, h0, ih]
 
-theorem passArgs (args : Args scope ps) (wf : Param.wf ps = true) {st st' : State} {s : Store scope}
+private theorem passArgs (args : Args scope ps) (wf : Param.wf ps = true) {st st' : State} {s : Store scope}
     {paths : List Core.Path} {xs : Store (Param.codes ps)} (pass : args.Pass st s paths xs)
     (hget : ∀ path v, st.get path = some v → st'.get path = some v) :
     st'.passArgs (ps.map Param.ty) (args.coreVals s paths) = some xs.cells := by
@@ -804,7 +802,7 @@ state with more cells innermost than one that holds the store, writes the cells 
 `k` takes to the answer. The values Core passed, `coreVals` of any store `s0`, matter only at the
 places passed by reference, and each place resolves where Core borrowed it, because it is the one
 place or it has no element. -/
-theorem writeK_sound (width : Width) {s0 : Store scope} :
+private theorem writeK_sound (width : Width) {s0 : Store scope} :
     ∀ {ps : List Param} (args : Args scope ps),
       Param.wf ps = true →
         args.ok = true →
@@ -916,7 +914,7 @@ inductive BorrowsResolve (width : Width) (cells : List Val) :
 
 /-- The places passed by reference resolve as Core borrows them: the one place where Core borrows
 it, and each place without an element whatever cells the borrows before it push. -/
-theorem Resolve.borrows {width : Width} {st : State} {s : Store scope} (hst : st.cells = s.cells) :
+private theorem Resolve.borrows {width : Width} {st : State} {s : Store scope} (hst : st.cells = s.cells) :
     ∀ {ps : List Param} {args : Args scope ps} {paths : List Core.Path} (n : Nat),
       (n = 0 ∧ args.ok = true) ∨ args.static = true →
         args.Resolve width st paths → BorrowsResolve width s.cells n args.borrows paths
@@ -940,7 +938,7 @@ theorem Resolve.borrows {width : Width} {st : State} {s : Store scope} (hst : st
 /-- The borrows of `bs` around a call, each place resolving to its path: the borrows push
 references to the paths, and the call then runs on them and leaves the cells below them as it
 leaves them. -/
-theorem eval_borrowLets (ctx : Ctx) {body : Core.Exp} {cells cells' : List Val} {v : Val}
+private theorem eval_borrowLets (ctx : Ctx) {body : Core.Exp} {cells cells' : List Val} {v : Val}
     {w : World} :
     ∀ (bs : List (Bool × Core.Ty × Core.Place)) (paths : List Core.Path) (pre : List Val)
       (st : State),
@@ -972,7 +970,7 @@ theorem eval_borrowLets (ctx : Ctx) {body : Core.Exp} {cells cells' : List Val} 
 /-- Where the arguments pass their values to `k`, the Core term of a call of them gives back what
 a Core call of those values gives back, with its final values written back as `writeK` writes
 them. -/
-theorem eval_erase (ctx : Ctx) (callee : Core.Callee) (sig : Core.Sig) (args : Args scope ps)
+private theorem eval_erase (ctx : Ctx) (callee : Core.Callee) (sig : Core.Sig) (args : Args scope ps)
     (hsig : sig.params = ps.map Param.ty) (wf : Param.wf ps = true) (hok : args.ok = true)
     {s : Store scope} {st : State} (hst : st.cells = s.cells) {A : Type}
     {k : Store (Param.codes ps) → Option A} {a : A} (h : args.storeK s k = some a) :
@@ -1023,7 +1021,7 @@ all arguments and worlds on which the function gives a result `x`, the meaning g
 the world. The arguments are taken one by one, after the encoded values `vals` of those taken
 before, so that `f.Agrees` of a function `f` that `mp def` made is this statement at `f`'s
 parameters. -/
-def Agree (m : Core.FnMeaning) {T : Type} (read : T → World → Core.CallResult) :
+@[expose] public def Agree (m : Core.FnMeaning) {T : Type} (read : T → World → Core.CallResult) :
     (params : List Code) → (World → Fun params (Option T)) → List Val → Prop
   | [], f, vals =>
     ∀ world : World,
@@ -1033,34 +1031,34 @@ def Agree (m : Core.FnMeaning) {T : Type} (read : T → World → Core.CallResul
 
 /-- What a function without effects gives back: its result's encoding and those of the final
 values of its exclusive reference parameters, with the world as it was. -/
-def outRead (result : Code) (ps : List Param) (o : Out result ps) (world : World) :
+@[expose] public def outRead (result : Code) (ps : List Param) (o : Out result ps) (world : World) :
     Core.CallResult :=
   ⟨result.val o.result, o.finals.cells, world⟩
 
 /-- The values of what an effectful call gives back, before the world. -/
-def OutFx.store : {cs : List Code} → OutFx cs → Store cs
+@[expose] public def OutFx.store : {cs : List Code} → OutFx cs → Store cs
   | [], _ => ()
   | _ :: _, o => (o.1, OutFx.store o.2)
 
 /-- The world after an effectful call. -/
-def OutFx.world : {cs : List Code} → OutFx cs → World
+@[expose] public def OutFx.world : {cs : List Code} → OutFx cs → World
   | [], w => w
   | _ :: _, o => OutFx.world o.2
 
 /-- What an effectful function gives back: what `outRead` reads, with the world after the call. -/
-def fxRead (result : Code) (ps : List Param) (o : OutFx (result :: Param.finals ps)) (_ : World) :
+@[expose] public def fxRead (result : Code) (ps : List Param) (o : OutFx (result :: Param.finals ps)) (_ : World) :
     Core.CallResult :=
   ⟨result.val (OutFx.store o).1, (OutFx.store o).2.cells, OutFx.world o⟩
 
-theorem OutFx.store_mk : {cs : List Code} → (s : Store cs) → (w : World) → (OutFx.mk s w).store = s
+private theorem OutFx.store_mk : {cs : List Code} → (s : Store cs) → (w : World) → (OutFx.mk s w).store = s
   | [], (), _ => rfl
   | _ :: _, (_, s), w => congrArg (Prod.mk _) (OutFx.store_mk s w)
 
-theorem OutFx.world_mk : {cs : List Code} → (s : Store cs) → (w : World) → (OutFx.mk s w).world = w
+private theorem OutFx.world_mk : {cs : List Code} → (s : Store cs) → (w : World) → (OutFx.mk s w).world = w
   | [], (), _ => rfl
   | _ :: _, (_, s), w => OutFx.world_mk s w
 
-theorem Fun.apply_agree {m : Core.FnMeaning} {T : Type} {read : T → World → Core.CallResult} :
+private theorem Fun.apply_agree {m : Core.FnMeaning} {T : Type} {read : T → World → Core.CallResult} :
     ∀ {cs : List Code} {f : Fun cs (Option T)} {vals : List Val} (xs : Store cs),
       Agree m read cs (fun _ => f) vals →
         ∀ {x : T},
@@ -1072,13 +1070,13 @@ theorem Fun.apply_agree {m : Core.FnMeaning} {T : Type} {read : T → World → 
     simpa [Store.cells] using Fun.apply_agree xs.2 (agree xs.1) h world
 
 /-- Every callee of a list agrees in an environment with its normal form. -/
-def CalleesAgree (env : Core.Env) : List Callee → Prop
+@[expose] public def CalleesAgree (env : Core.Env) : List Callee → Prop
   | [] => True
   | g :: gs =>
     Agree (env g.sym) (outRead g.result g.params) (Param.codes g.params) (fun _ => g.fn) [] ∧
       CalleesAgree env gs
 
-theorem CalleesAgree.of_mem {env : Core.Env} {callees : List Callee} {g : Callee}
+private theorem CalleesAgree.of_mem {env : Core.Env} {callees : List Callee} {g : Callee}
     (agree : CalleesAgree env callees) (mem : g ∈ callees) :
     Agree (env g.sym) (outRead g.result g.params) (Param.codes g.params) (fun _ => g.fn) [] := by
   induction mem with
@@ -1087,7 +1085,7 @@ theorem CalleesAgree.of_mem {env : Core.Env} {callees : List Callee} {g : Callee
 
 /-! ## Joins and loops -/
 
-theorem afterJoin_next {result c : Code} {A : Type} (returns leaves : Bool) (x : c.lean)
+private theorem afterJoin_next {result c : Code} {A : Type} (returns leaves : Bool) (x : c.lean)
     (ret : result.lean → Option A) (brk cont : Option A) (next : c.lean → Option A) :
     afterJoin returns leaves (joinNext returns leaves x) ret brk cont next = next x := by
   cases leaves <;> cases returns <;> rfl
@@ -1097,11 +1095,11 @@ def Vars.restore {scope cs : List Code} : Vars scope cs → Store cs → Store s
   | .nil, _, s => s
   | .cons _ v rest, p, s => rest.restore p.2 (v.set s p.1)
 
-theorem Vars.unpick_eq {scope cs : List Code} {A : Type} (vars : Vars scope cs) (p : Store cs)
+private theorem Vars.unpick_eq {scope cs : List Code} {A : Type} (vars : Vars scope cs) (p : Store cs)
     (s : Store scope) (k : Store scope → Option A) : vars.unpick p s k = k (vars.restore p s) := by
   induction vars generalizing s <;> simp [Vars.unpick, Vars.restore, *]
 
-theorem Tuple.toStore_ofStore : {cs : List Code} → (s : Store cs) → toStore (ofStore s) = s
+private theorem Tuple.toStore_ofStore : {cs : List Code} → (s : Store cs) → toStore (ofStore s) = s
   | [], () => rfl
   | [_], (_, ()) => rfl
   | _ :: _ :: _, (_, s) => congrArg (Prod.mk _) (Tuple.toStore_ofStore s)
@@ -1111,24 +1109,24 @@ namespace Carried
 variable {T : Type} {world : Bool}
 
 @[simp]
-theorem val_mk (w : World) (x : T) : (mk w x : Carried world T).val = x := by cases world <;> rfl
+private theorem val_mk (w : World) (x : T) : (mk w x : Carried world T).val = x := by cases world <;> rfl
 
 /-- A state that holds the world `w'` gives it back, and one without the world gives `w`. -/
-theorem world_mk {w w' : World} (x : T) (h : world = true ∨ w' = w) :
+private theorem world_mk {w w' : World} (x : T) (h : world = true ∨ w' = w) :
     (mk w' x : Carried world T).world w = w' := by
   cases world; exact (h.resolve_left Bool.false_ne_true).symm; rfl
 
-theorem world_of_false (h : world = false) (p : Carried world T) (w : World) : p.world w = w := by
+private theorem world_of_false (h : world = false) (p : Carried world T) (w : World) : p.world w = w := by
   subst h; rfl
 
 end Carried
 
-theorem joinThen_eq {T B : Type} (world : Bool) (w : World) (x : Option (Carried world T))
+private theorem joinThen_eq {T B : Type} (world : Bool) (w : World) (x : Option (Carried world T))
     (k : World → T → Option B) : joinThen world w x k = bind x fun p => k (p.world w) p.val := by
   cases world <;> rfl
 
 /-- Restoring the variables changes no other variable. -/
-theorem Vars.restore_other {scope cs : List Code} (vars : Vars scope cs) {i : Nat}
+private theorem Vars.restore_other {scope cs : List Code} (vars : Vars scope cs) {i : Nat}
     (hi : i ∉ vars.idxs) :
     ∀ (p : Store cs) (s : Store scope), (vars.restore p s).cells[i]? = s.cells[i]? := by
   induction vars with
@@ -1140,7 +1138,7 @@ theorem Vars.restore_other {scope cs : List Code} (vars : Vars scope cs) {i : Na
 
 /-- A join gives back what its branches left: restoring the variables a store `s'` holds, over a
 store `s` that differs from it only at those variables, gives `s'`. -/
-theorem Vars.restore_pick {scope cs : List Code} (vars : Vars scope cs) {s' : Store scope} :
+private theorem Vars.restore_pick {scope cs : List Code} (vars : Vars scope cs) {s' : Store scope} :
     ∀ (s : Store scope),
       (∀ i, i ∉ vars.idxs → s'.cells[i]? = s.cells[i]?) →
         (vars.restore (vars.pick s') s).cells = s'.cells := by
@@ -1156,7 +1154,7 @@ theorem Vars.restore_pick {scope cs : List Code} (vars : Vars scope cs) {s' : St
 /-- The variables of a store `s'` that keeps each variable `keeps` holds of, given back as a tuple
 over a store `s` that it agrees with there, give `s'`, when the variables and `keeps` cover the
 scope. -/
-theorem Vars.restore_tuple {scope cs : List Code} (vars : Vars scope cs) {keeps : Nat → Bool}
+private theorem Vars.restore_tuple {scope cs : List Code} (vars : Vars scope cs) {keeps : Nat → Bool}
     (covers : vars.covers keeps = true) {s s' : Store scope}
     (frame : ∀ i, i ∉ vars.idxs → keeps i = true → s'.cells[i]? = s.cells[i]?) :
     (vars.restore (Tuple.toStore (Tuple.ofStore (vars.pick s'))) s).cells = s'.cells := by
@@ -1171,14 +1169,14 @@ def Vars.frame {scope cs : List Code} (vars : Vars scope cs) (world : Bool) (s :
     (w : World) : Loop.Frame (Carried world (Tuple cs)) :=
   ⟨fun p => (vars.restore (Tuple.toStore p.val) s).cells, fun p => p.world w⟩
 
-theorem retStep_some {result : Code} {β : Type} {returns : Bool} {x : result.lean} {b : β}
+private theorem retStep_some {result : Code} {β : Type} {returns : Bool} {x : result.lean} {b : β}
     {step : Loop.Step (retCode returns result).lean β} (h : retStep returns x b = some step) :
     ∃ y, step = .ret y b ∧ (retCode returns result).val y = result.val x := by
   cases returns
   · cases h
   · exact ⟨x, (Option.some.inj h).symm, rfl⟩
 
-theorem afterLoop_some {result : Code} {A : Type} {returns : Bool}
+private theorem afterLoop_some {result : Code} {A : Type} {returns : Bool}
     {v : (retCode returns result).lean} {ret : result.lean → Option A} {next : Option A} {a : A}
     (h : afterLoop returns (some v) ret next = some a) :
     ∃ x, (retCode returns result).val v = result.val x ∧ ret x = some a := by
@@ -1186,22 +1184,22 @@ theorem afterLoop_some {result : Code} {A : Type} {returns : Bool}
   · exact (v : Empty).elim
   · exact ⟨v, rfl, h⟩
 
-theorem afterLoop_none {result : Code} {A : Type} (returns : Bool) (ret : result.lean → Option A)
+private theorem afterLoop_none {result : Code} {A : Type} (returns : Bool) (ret : result.lean → Option A)
     (next : Option A) : afterLoop returns none ret next = next := by cases returns <;> rfl
 
 /-- The loop counter's number is the scalar's. -/
-theorem counter_toNat (s : Core.Scalar) (x : s.code.lean) :
+private theorem counter_toNat (s : Core.Scalar) (x : s.code.lean) :
     @Scalar.toNat _ s.counter.toScalar x = s.nat x := by cases s <;> rfl
 
 /-! ## Arms of a `match` -/
 
-theorem evalArm_pad (ctx : Ctx) (a : Core.Exp) (rest : Core.ExpList) (st : State) :
+private theorem evalArm_pad (ctx : Ctx) (a : Core.Exp) (rest : Core.ExpList) (st : State) :
     ∀ n, (padArms n (.cons a rest)).evalArm ctx n st = a.eval ctx st
   | 0 => by simp [padArms, Core.ExpList.evalArm]
   | n + 1 => by simp [padArms, Core.ExpList.evalArm, evalArm_pad ctx a rest st n]
 
 /-- An arm before the arm of tag `n`, or after it, is the same arm of the arms without arm `n`. -/
-theorem evalArm_pad_ne (ctx : Ctx) (a : Core.Exp) (rest : Core.ExpList) (st : State) :
+private theorem evalArm_pad_ne (ctx : Ctx) (a : Core.Exp) (rest : Core.ExpList) (st : State) :
     ∀ {t : Nat} (n : Nat),
       t ≠ n → (padArms n (.cons a rest)).evalArm ctx t st = (padArms (n + 1) rest).evalArm ctx t st
   | 0, 0, h => absurd rfl h
@@ -1209,19 +1207,19 @@ theorem evalArm_pad_ne (ctx : Ctx) (a : Core.Exp) (rest : Core.ExpList) (st : St
   | _ + 1, n + 1, h => by
     simp only [padArms, Core.ExpList.evalArm]; exact evalArm_pad_ne ctx a rest st n (by omega)
 
-theorem dropArms_pad (arms : Core.ExpList) : ∀ n, dropArms n (padArms n arms) = arms
+private theorem dropArms_pad (arms : Core.ExpList) : ∀ n, dropArms n (padArms n arms) = arms
   | 0 => rfl
   | n + 1 => dropArms_pad arms n
 
 /-! ## The theorem -/
 
-theorem bindName_eq {α β : Type} (name : Option String) (x : α) (k : α → β) :
+private theorem bindName_eq {α β : Type} (name : Option String) (x : α) (k : α → β) :
     bindName name x k = k x := by cases name <;> rfl
 
 /-- The setting of a run of a body: the context Core terms are evaluated in, and the evidence
 that each callee agrees there with its normal form. This is a mix: `ctx` is data and `agree` is
 evidence. -/
-structure Setting (callees : List Callee) where
+public structure Setting (callees : List Callee) where
   /-- the width, the environment of meanings and the oracle -/
   ctx : Ctx
   /-- each callee's meaning agrees with its normal form -/
@@ -1260,7 +1258,7 @@ def Ran.Reaches {result : Code} {scope : List Code} {c : Code} {A : Type}
 variable {result : Code} {scope : List Code} {c : Code} {A : Type}
 
 /-- A run reaches an outcome from a store `s1` that agrees with its own where `keeps1` holds. -/
-theorem Ran.Reaches.from {run : Ran result scope c A} {s1 : Store scope}
+private theorem Ran.Reaches.from {run : Ran result scope c A} {s1 : Store scope}
     {keeps1 keeps2 fewer : Nat → Bool} {out : Outcome}
     (reach : (⟨s1, run.kont, run.answer⟩ : Ran result scope c A).Reaches keeps2 out)
     (frame : ∀ i, keeps1 i = true → s1.cells[i]? = run.store.cells[i]?)
@@ -1270,7 +1268,7 @@ theorem Ran.Reaches.from {run : Ran result scope c A} {s1 : Store scope}
 
 /-- A term that leaves before its end leaves the term around it as it is: the continuations of
 the term around it take its signal alike. -/
-theorem Ran.Reaches.abrupt {run : Ran result scope c A} {d : Code}
+private theorem Ran.Reaches.abrupt {run : Ran result scope c A} {d : Code}
     {n : Store scope → World → d.lean → Option A} {keeps fewer : Nat → Bool} {sig : Signal}
     {st : State}
     (reach :
@@ -1284,7 +1282,7 @@ theorem Ran.Reaches.abrupt {run : Ran result scope c A} {d : Code}
 
 /-- A run under the binder of one more variable reaches, once the binder is popped, what the run
 around it reaches. -/
-theorem Ran.Reaches.pop {run : Ran result scope c A} {d : Code} {x : d.lean} {keeps : Nat → Bool}
+private theorem Ran.Reaches.pop {run : Ran result scope c A} {d : Code} {x : d.lean} {keeps : Nat → Bool}
     {out : Outcome}
     (reach :
       (⟨(x, run.store), run.kont.under, run.answer⟩ : Ran result (d :: scope) c A).Reaches keeps
@@ -1649,7 +1647,7 @@ state that holds its cells, the Core meaning of its erasure gives an outcome tha
 answer, and that leaves the world as it was when the term does not call it. The proof is by
 induction on the term, with each callee without effects read through its agreement and each call
 of the world through Core's call. -/
-theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : List Code} {c : Code}
+private theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : List Code} {c : Code}
     (t : Exp callees result scope c) :
     t.ok = true →
       ∀ {A : Type} (run : Ran result scope c A) (st : State),
@@ -1802,19 +1800,19 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
 
 /-! ## Functions -/
 
-theorem Store.revOnto_cells :
+private theorem Store.revOnto_cells :
     ∀ {as bs : List Code} (a : Store as) (b : Store bs),
       (Store.revOnto a b).cells = a.cells.reverseAux b.cells
   | [], _, _, _ => rfl
   | _ :: _, _, a, b => Store.revOnto_cells (bs := _ :: _) a.2 (a.1, b)
 
-theorem Store.unrevK_revOnto {T : Type} :
+private theorem Store.unrevK_revOnto {T : Type} :
     ∀ (as : List Code) {bs : List Code} (a : Store as) (b : Store bs) (k : Store as → Store bs → T),
       Store.unrevK as (Store.revOnto a b) k = k a b
   | [], _, _, _, _ => rfl
   | _ :: as, _, a, b, _ => Store.unrevK_revOnto as (bs := _ :: _) a.2 (a.1, b) _
 
-theorem Store.revOnto_surj :
+private theorem Store.revOnto_surj :
     ∀ (as : List Code) {bs : List Code} (s : Store (as.reverseAux bs)),
       ∃ (a : Store as) (b : Store bs), s = Store.revOnto a b
   | [], _, s => ⟨(), s, rfl⟩
@@ -1833,7 +1831,7 @@ private theorem entryCells_byVal {ty : Core.Ty} {tys : List Core.Ty} {v : Val} {
 
 /-- Core lays out the arguments of a call as the cells and the targets of the parameters, when the
 target cells start with the encodings of the values passed. -/
-theorem entryCells_params :
+private theorem entryCells_params :
     ∀ (ps : List Param) (xs : Store (Param.codes ps)) (next : Nat),
       Param.wf ps = true →
         Param.Enters ps xs →
@@ -1871,7 +1869,7 @@ theorem entryCells_params :
 
 /-- Core reads the final values of the exclusive reference and slice parameters from the target
 cells. -/
-theorem finalValues_params (st : State) :
+private theorem finalValues_params (st : State) :
     ∀ (ps : List Param) (next : Nat) (t : Store (Param.targetCodes ps)),
       Param.wf ps = true →
         (∀ j, j < t.cells.length → st.cellAt (next + j) = t.cells[j]?) →
@@ -1902,7 +1900,7 @@ theorem finalValues_params (st : State) :
 
 /-- In cells that hold the cells `P` over the targets `T`, both last innermost, the level of each
 target is its position in `T`. -/
-theorem cellAt_targets {st : State} {P T : List Val}
+private theorem cellAt_targets {st : State} {P T : List Val}
     (h : st.cells = P.reverseAux (T.reverseAux [])) : ∀ j, j < T.length → st.cellAt j = T[j]? := by
   intro j hj
   simp only [State.cellAt, h, List.reverseAux_eq, List.append_nil, List.length_append,
@@ -1918,7 +1916,7 @@ theorem cellAt_targets {st : State} {P T : List Val}
 
 /-- A function of the normal form agrees with a meaning when its body does on every store of its
 arguments: `Fun.collect` takes the arguments one by one, as `Agree` does. -/
-theorem Fun.collect_agree {m : Core.FnMeaning} {T : Type} {read : T → World → Core.CallResult} :
+private theorem Fun.collect_agree {m : Core.FnMeaning} {T : Type} {read : T → World → Core.CallResult} :
     ∀ (cs : List Code) (body : World → Store cs → Option T) (vals : List Val),
       (∀ (xs : Store cs) (world : World),
           (body world xs).isSome = true →
@@ -1933,7 +1931,7 @@ theorem Fun.collect_agree {m : Core.FnMeaning} {T : Type} {read : T → World �
 /-- A callee seen through conversions agrees with a meaning when the callee does at the arguments
 the conversions give, those arguments encode as the arguments of the view do, and what the view
 gives back encodes as what the callee gave back. -/
-theorem Fun.via_agree {m : Core.FnMeaning} {cs : List Code} {T Y : Type} {R : Y → Type}
+public theorem Fun.via_agree {m : Core.FnMeaning} {cs : List Code} {T Y : Type} {R : Y → Type}
     {read : T → World → Core.CallResult} (pre : Store cs → (Y → Option T) → Option T)
     (call : (y : Y) → Option (R y)) (post : (y : Y) → R y → Option T) (enc : Y → List Val)
     (readR : (y : Y) → R y → World → Core.CallResult)
@@ -1952,7 +1950,7 @@ theorem Fun.via_agree {m : Core.FnMeaning} {cs : List Code} {T Y : Type} {R : Y 
 term's erasure, its parameters are those of the term, each passed by value has a type that Core
 passes by value, and each join of the term covers what its branches assign. Each is checked by the
 kernel's evaluation. -/
-structure Erases {callees : List Callee} {result : Code} (fn : Core.Fn) (params : List Param)
+public structure Erases {callees : List Callee} {result : Code} (fn : Core.Fn) (params : List Param)
     (body : Exp callees result (entryScope params) result) : Prop where
   /-- the Core body is the erasure -/
   erasure : fn.body = body.erase
@@ -1967,7 +1965,7 @@ structure Erases {callees : List Callee} {result : Code} (fn : Core.Fn) (params 
 lay out and a world, the Core meaning of the function gives back the encoding of a value `x`, final
 values `fs` and a world that `finish` takes, with `x` and `fs`, to the answer, and that is the world
 before the call when the body does not call the world. -/
-theorem Exp.call_body {callees : List Callee} {result : Code} (setting : Setting callees)
+private theorem Exp.call_body {callees : List Callee} {result : Code} (setting : Setting callees)
     {params : List Param} {body : Exp callees result (entryScope params) result} {fn : Core.Fn}
     (erases : Erases fn params body) {T : Type}
     {finish : result.lean → Store (Param.finals params) → World → T}
@@ -2015,7 +2013,7 @@ with the normal form the term denotes at the arguments `xs`, in every setting wh
 with theirs: where the normal form gives a result, the meaning gives its encoding. This is
 `f.Agrees` of the function at its parameters, so `f.denote_eq` is this theorem at the function's
 typed term. -/
-theorem Exp.agrees {callees : List Callee} {result : Code} (setting : Setting callees)
+public theorem Exp.agrees {callees : List Callee} {result : Code} (setting : Setting callees)
     {params : List Param} {body : Exp callees result (entryScope params) result} {fn : Core.Fn}
     (erases : Erases fn params body) (pure : body.fx = false) (xs : Store (Param.codes params))
     (enters : Param.Enters params xs) (world : World)
@@ -2033,7 +2031,7 @@ theorem Exp.agrees {callees : List Callee} {result : Code} (setting : Setting ca
 /-- The Core meaning of an effectful function whose body is the erasure of a typed term agrees
 with the normal form the term denotes at the arguments `xs`, in every setting whose callees without
 effects agree with theirs. This is `f.Agrees` of the function at the setting's context. -/
-theorem Exp.agreesFx {callees : List Callee} {result : Code} (setting : Setting callees)
+public theorem Exp.agreesFx {callees : List Callee} {result : Code} (setting : Setting callees)
     {params : List Param} {body : Exp callees result (entryScope params) result} {fn : Core.Fn}
     (erases : Erases fn params body) (xs : Store (Param.codes params))
     (enters : Param.Enters params xs) (world : World)

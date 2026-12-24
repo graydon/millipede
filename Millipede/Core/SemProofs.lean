@@ -24,25 +24,23 @@ The proofs that a function with extern calls is safe evaluate its term step by s
 scalars records and gives back at every width.
 -/
 
-@[expose] public section
-
 namespace Millipede.Core
 
 /-- The environment `larger` gives every call of the symbols `syms` that `smaller` gives, with
 the same result. This is a `Prop`. -/
-def Env.Extends (syms : List String) (smaller larger : Env) : Prop :=
+private def Env.Extends (syms : List String) (smaller larger : Env) : Prop :=
   ∀ sym ∈ syms, ∀ args world r, smaller sym args world = some r → larger sym args world = some r
 
-theorem Env.Extends.left {syms more : List String} {smaller larger : Env}
+private theorem Env.Extends.left {syms more : List String} {smaller larger : Env}
     (ext : Env.Extends (syms ++ more) smaller larger) : Env.Extends syms smaller larger :=
   fun sym member => ext sym (List.mem_append_left _ member)
 
-theorem Env.Extends.right {syms more : List String} {smaller larger : Env}
+private theorem Env.Extends.right {syms more : List String} {smaller larger : Env}
     (ext : Env.Extends (syms ++ more) smaller larger) : Env.Extends more smaller larger :=
   fun sym member => ext sym (List.mem_append_right _ member)
 
 /-- Iterating a loop body that gives at least the outcomes of another gives at least theirs. -/
-theorem Exp.iterate_extends {small large : Nat → State → Option Outcome}
+private theorem Exp.iterate_extends {small large : Nat → State → Option Outcome}
     (sub : ∀ i st out, small i st = some out → large i st = some out) :
     ∀ (count counter : Nat) (st : State) (out : Outcome),
       Exp.iterate small count counter st = some out → Exp.iterate large count counter st = some out
@@ -60,7 +58,7 @@ theorem Exp.iterate_extends {small large : Nat → State → Option Outcome}
         | exact Exp.iterate_extends sub count (counter + 1) st' out h
 
 /-- A call in an environment that gives the callee's results gives the same result. -/
-theorem Ctx.call_extends {ctx : Ctx} {larger : Env} {callee : Callee} {sig : Sig}
+private theorem Ctx.call_extends {ctx : Ctx} {larger : Env} {callee : Callee} {sig : Sig}
     {passed : List Val} {world : World} {r : CallResult}
     (ext :
       ∀ sym,
@@ -78,7 +76,7 @@ mutual
 environment evaluates to the same outcome in an environment that gives every call of its callees
 at least the results the first gives. The proof follows the term: every node but a call of a
 function reads only the width and the oracle, and a call reads its callee's meaning. -/
-theorem Exp.eval_extends (ctx : Ctx) (larger : Env) :
+private theorem Exp.eval_extends (ctx : Ctx) (larger : Env) :
     ∀ (e : Exp) (st : State) (out : Outcome),
       Env.Extends e.callees ctx.env larger →
         e.eval ctx st = some out → e.eval { ctx with env := larger } st = some out
@@ -151,7 +149,7 @@ theorem Exp.eval_extends (ctx : Ctx) (larger : Env) :
     obtain ⟨o', ran, rfl⟩ := ran
     exact ⟨o', Exp.eval_extends ctx larger body _ _ ext ran, rfl⟩
 /-- Evaluating an arm needs only the callees' meanings, as `Exp.eval_extends` says of a term. -/
-theorem ExpList.evalArm_extends (ctx : Ctx) (larger : Env) :
+private theorem ExpList.evalArm_extends (ctx : Ctx) (larger : Env) :
     ∀ (arms : ExpList) (k : Nat) (st : State) (out : Outcome),
       Env.Extends arms.callees ctx.env larger →
         arms.evalArm ctx k st = some out → arms.evalArm { ctx with env := larger } k st = some out
@@ -164,7 +162,7 @@ end
 /-- **A function's meaning needs only its callees' meanings.** A call of a function that gives a
 result in one environment gives the same result in an environment that gives every call of the
 function's callees at least the results the first gives. -/
-theorem Fn.meaning_extends {ctx : Ctx} {larger : Env} {f : Fn} {args : List Val} {world : World}
+private theorem Fn.meaning_extends {ctx : Ctx} {larger : Env} {f : Fn} {args : List Val} {world : World}
     {r : CallResult} (ext : Env.Extends f.body.callees ctx.env larger)
     (called : f.meaning ctx args world = some r) :
     f.meaning { ctx with env := larger } args world = some r := by
@@ -176,7 +174,7 @@ theorem Fn.meaning_extends {ctx : Ctx} {larger : Env} {f : Fn} {args : List Val}
   rw [Exp.eval_extends ctx larger f.body _ _ ext ran]; exact called
 
 /-- A function has the same meaning in two environments that agree on its callees. -/
-theorem Fn.meaning_congr {ctx : Ctx} {other : Env} {f : Fn}
+public theorem Fn.meaning_congr {ctx : Ctx} {other : Env} {f : Fn}
     (agree : ∀ sym ∈ f.body.callees, ctx.env sym = other sym) :
     f.meaning { ctx with env := other } = f.meaning ctx := by
   funext args world
@@ -205,7 +203,7 @@ theorem Fn.meaning_congr {ctx : Ctx} {other : Env} {f : Fn}
 
 /-- A relation between the world before a run and the world after it that runs in sequence keep:
 it is reflexive and transitive. This is a `Prop`. -/
-structure WorldOrder (keep : World → World → Prop) : Prop where
+public structure WorldOrder (keep : World → World → Prop) : Prop where
   /-- a run that calls nothing keeps it -/
   refl : ∀ world, keep world world
   /-- two runs in sequence keep it -/
@@ -213,22 +211,22 @@ structure WorldOrder (keep : World → World → Prop) : Prop where
 
 /-- The meanings `env` gives the symbols `syms` keep the relation `keep` between the world
 before a call and the world after it. -/
-def Env.Keeps (keep : World → World → Prop) (syms : List String) (env : Env) : Prop :=
+@[expose] public def Env.Keeps (keep : World → World → Prop) (syms : List String) (env : Env) : Prop :=
   ∀ sym ∈ syms, ∀ args world r, env sym args world = some r → keep world r.world
 
 /-- The meanings `env` gives the symbols `syms` only append events to the world. -/
-abbrev Env.Appends (syms : List String) (env : Env) : Prop :=
+public abbrev Env.Appends (syms : List String) (env : Env) : Prop :=
   Env.Keeps (· <+: ·) syms env
 
 /-- The calls of the externs `names` keep the relation `keep` between the world before a call
 and the world after it. -/
-def Ctx.ExternsKeep (keep : World → World → Prop) (names : List ExternName) (ctx : Ctx) : Prop :=
+@[expose] public def Ctx.ExternsKeep (keep : World → World → Prop) (names : List ExternName) (ctx : Ctx) : Prop :=
   ∀ name ∈ names,
     ∀ sig passed world r, ctx.callExtern name sig passed world = some r → keep world r.world
 
 mutual
 /-- The externs a term calls, each once for every call. -/
-def Exp.externs : Exp → List ExternName
+@[expose] public def Exp.externs : Exp → List ExternName
   | .call (.externC sym) _ _ => [.cfn sym]
   | .call (.syscall number) _ _ => [.syscall number]
   | .letIn _ bound body => bound.externs ++ body.externs
@@ -240,13 +238,13 @@ def Exp.externs : Exp → List ExternName
   | .loop _ _ _ _ body => body.externs
   | _ => []
 /-- The externs a list of arms calls. -/
-def ExpList.externs : ExpList → List ExternName
+@[expose] public def ExpList.externs : ExpList → List ExternName
   | .nil => []
   | .cons arm rest => arm.externs ++ rest.externs
 end
 
 /-- An extern call appends one event, a call of that extern. -/
-theorem Ctx.callExtern_event {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
+public theorem Ctx.callExtern_event {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
     {world : World} {r : CallResult} (h : ctx.callExtern name sig passed world = some r) :
     ∃ event : Event, event.call.name = name ∧ r.world = world ++ [event] := by
   unfold Ctx.callExtern at h
@@ -256,14 +254,14 @@ theorem Ctx.callExtern_event {ctx : Ctx} {name : ExternName} {sig : Sig} {passed
     | cases h
 
 /-- An extern call appends one event to the world. -/
-theorem Ctx.callExtern_world {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
+private theorem Ctx.callExtern_world {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
     {world : World} {r : CallResult} (h : ctx.callExtern name sig passed world = some r) :
     world <+: r.world := by
   obtain ⟨_, _, eq⟩ := Ctx.callExtern_event h
   exact eq ▸ List.prefix_append _ _
 
 /-- Iterating a loop body that keeps a relation of worlds keeps it. -/
-theorem Exp.iterate_keeps {keep : World → World → Prop} (order : WorldOrder keep)
+private theorem Exp.iterate_keeps {keep : World → World → Prop} (order : WorldOrder keep)
     {body : Nat → State → Option Outcome}
     (keeps : ∀ i st out, body i st = some out → keep st.world out.state.world) :
     ∀ (count counter : Nat) (st : State) (out : Outcome),
@@ -284,7 +282,7 @@ mutual
 context whose callees and externs keep a reflexive and transitive relation between the world
 before a call and after it, ends in a world related to the one it started in. Only a call
 changes the world, and the relation holds across each call and composes along the run. -/
-theorem Exp.eval_keeps {keep : World → World → Prop} (order : WorldOrder keep) (ctx : Ctx) :
+private theorem Exp.eval_keeps {keep : World → World → Prop} (order : WorldOrder keep) (ctx : Ctx) :
     ∀ (e : Exp) (st : State) (out : Outcome),
       Env.Keeps keep e.callees ctx.env →
         ctx.ExternsKeep keep e.externs → e.eval ctx st = some out → keep st.world out.state.world
@@ -367,7 +365,7 @@ theorem Exp.eval_keeps {keep : World → World → Prop} (order : WorldOrder kee
     obtain ⟨o', ran, rfl⟩ := ran
     exact (Exp.eval_keeps order ctx body _ _ fns externs ran :)
 /-- Evaluating an arm keeps a relation of worlds, as `Exp.eval_keeps` says of a term. -/
-theorem ExpList.evalArm_keeps {keep : World → World → Prop} (order : WorldOrder keep) (ctx : Ctx) :
+private theorem ExpList.evalArm_keeps {keep : World → World → Prop} (order : WorldOrder keep) (ctx : Ctx) :
     ∀ (arms : ExpList) (k : Nat) (st : State) (out : Outcome),
       Env.Keeps keep arms.callees ctx.env →
         ctx.ExternsKeep keep arms.externs →
@@ -382,7 +380,7 @@ theorem ExpList.evalArm_keeps {keep : World → World → Prop} (order : WorldOr
 end
 
 /-- **A function's meaning keeps a relation of worlds** that its callees and externs keep. -/
-theorem Fn.meaning_keeps {keep : World → World → Prop} (order : WorldOrder keep) {ctx : Ctx}
+public theorem Fn.meaning_keeps {keep : World → World → Prop} (order : WorldOrder keep) {ctx : Ctx}
     {f : Fn} {args : List Val} {world : World} {r : CallResult}
     (fns : Env.Keeps keep f.body.callees ctx.env) (externs : ctx.ExternsKeep keep f.body.externs)
     (called : f.meaning ctx args world = some r) : keep world r.world := by
@@ -394,7 +392,7 @@ theorem Fn.meaning_keeps {keep : World → World → Prop} (order : WorldOrder k
   split at called <;> cases called; exact (Exp.eval_keeps order ctx f.body _ _ fns externs ran :)
 
 /-- **A function's meaning only appends events**, when its callees' meanings do. -/
-theorem Fn.meaning_world {ctx : Ctx} {f : Fn} {args : List Val} {world : World} {r : CallResult}
+public theorem Fn.meaning_world {ctx : Ctx} {f : Fn} {args : List Val} {world : World} {r : CallResult}
     (appends : Env.Appends f.body.callees ctx.env) (called : f.meaning ctx args world = some r) :
     world <+: r.world :=
   Fn.meaning_keeps ⟨List.prefix_refl, List.IsPrefix.trans⟩ appends
@@ -402,11 +400,11 @@ theorem Fn.meaning_world {ctx : Ctx} {f : Fn} {args : List Val} {world : World} 
 
 /-- The world `after` is the world `before` followed by events, each of which calls an extern
 that `allowed` admits. -/
-def World.AppendsOnly (allowed : ExternName → Prop) (before after : World) : Prop :=
+@[expose] public def World.AppendsOnly (allowed : ExternName → Prop) (before after : World) : Prop :=
   ∃ events : List Event, after = before ++ events ∧ ∀ event ∈ events, allowed event.call.name
 
 /-- Appending only admitted events is reflexive and transitive. -/
-theorem World.appendsOnly_order (allowed : ExternName → Prop) :
+private theorem World.appendsOnly_order (allowed : ExternName → Prop) :
     WorldOrder (World.AppendsOnly allowed)
     where
   refl _ := ⟨[], by simp, by simp⟩
@@ -418,7 +416,7 @@ theorem World.appendsOnly_order (allowed : ExternName → Prop) :
 that `allowed` admits, and whose callees' meanings append only events that it admits, appends
 only such events: a function whose effect set excludes a class adds no event of that class, when
 `allowed` admits exactly the externs outside it. -/
-theorem Fn.meaning_appendsOnly {allowed : ExternName → Prop} {ctx : Ctx} {f : Fn} {args : List Val}
+public theorem Fn.meaning_appendsOnly {allowed : ExternName → Prop} {ctx : Ctx} {f : Fn} {args : List Val}
     {world : World} {r : CallResult}
     (fns : Env.Keeps (World.AppendsOnly allowed) f.body.callees ctx.env)
     (externs : ∀ name ∈ f.body.externs, allowed name) (called : f.meaning ctx args world = some r) :
@@ -432,7 +430,7 @@ theorem Fn.meaning_appendsOnly {allowed : ExternName → Prop} {ctx : Ctx} {f : 
 /-! ## Extern calls of scalars -/
 
 /-- The bytes of a number depend only on the number modulo the bytes' range. -/
-theorem _root_.Millipede.Memory.natBytes_mod (value count : Nat) :
+public theorem _root_.Millipede.Memory.natBytes_mod (value count : Nat) :
     Memory.natBytes (value % 256 ^ count) count = Memory.natBytes value count := by
   induction count generalizing value with
   | zero => rfl
@@ -445,7 +443,7 @@ theorem _root_.Millipede.Memory.natBytes_mod (value count : Nat) :
 
 /-- A scalar passed by value to an extern crosses in the words `scalarWords` gives and passes no
 memory, when it fits its type. -/
-theorem externParam_scalar (width : Width) (s : Scalar) (n : Nat) :
+public theorem externParam_scalar (width : Width) (s : Scalar) (n : Nat) :
     externParam width (.scalar s) (.scalar s n) =
       if n < s.size width then
         some ⟨scalarWords width (Memory.natBytes n (s.bytes width)), none, [], false⟩
@@ -454,7 +452,7 @@ theorem externParam_scalar (width : Width) (s : Scalar) (n : Nat) :
 
 /-- An extern's result of a scalar type other than `Bool` is the answer's word modulo the type's
 size, whatever the answer. -/
-theorem externResult_scalar {width : Width} {s : Scalar} (notBool : s ≠ .bool)
+public theorem externResult_scalar {width : Width} {s : Scalar} (notBool : s ≠ .bool)
     (answer : ExternAnswer) (rest : List UInt8) :
     externResult width (.scalar s) answer rest =
       some (.scalar s (answer.result % s.size width)) := by
@@ -469,13 +467,13 @@ theorem externResult_scalar {width : Width} {s : Scalar} (notBool : s ≠ .bool)
     range, lt, Ty.encode, and_self, Memory.natBytes_mod]
 
 /-- A value admitted by a scalar type is a scalar of that type below its size. -/
-theorem Ty.admits_scalar_iff {width : Width} {s : Scalar} {v : Val} :
+public theorem Ty.admits_scalar_iff {width : Width} {s : Scalar} {v : Val} :
     (Ty.scalar s).admits width v = true ↔ ∃ n, v = .scalar s n ∧ n < s.size width := by
   cases v <;> simp [Ty.admits]
   grind
 
 /-- The only value admitted by `Unit` is `()`. -/
-theorem Ty.admits_unit_iff {width : Width} {v : Val} :
+public theorem Ty.admits_unit_iff {width : Width} {v : Val} :
     Ty.unit.admits width v = true ↔ v = .unit := by cases v <;> simp [Ty.admits]
 
 end Millipede.Core
