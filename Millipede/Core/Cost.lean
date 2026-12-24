@@ -25,26 +25,24 @@ functions it calls. The size of the frame is the one the compiled function has, 
 values live in the frame is decided by the backend, so `Fn.stackBound` takes it as a number.
 -/
 
-@[expose] public section
-
 namespace Millipede.Core
 
 /-- A linear function in named quantities with natural coefficients: a constant plus a sum of
 terms, each a coefficient times a quantity. This is data. -/
-structure LinExpr where
+public structure LinExpr where
   /-- the constant -/
   const : Nat
   /-- the terms, each a quantity's name and its coefficient -/
   terms : List (String × Nat)
-  deriving DecidableEq, Repr, Inhabited
+  deriving @[expose] DecidableEq, Repr, Inhabited
 
 /-- The value of a linear function when each quantity has the value `quantity` gives it. -/
-def LinExpr.eval (e : LinExpr) (quantity : String → Nat) : Nat :=
+@[expose] public def LinExpr.eval (e : LinExpr) (quantity : String → Nat) : Nat :=
   e.const + (e.terms.map fun term => term.2 * quantity term.1).sum
 
 /-- A cost model of a target, which is data: the instructions one evaluation of a node may take,
 not counting the nodes inside it and not counting the body of a called function. -/
-structure CostModel where
+public structure CostModel where
   /-- the instructions of one evaluation of a node, given the width of a word and the node -/
   node : Width → Exp → Nat
   /-- the instructions of a function's entry and exit, around its body -/
@@ -52,13 +50,13 @@ structure CostModel where
 
 /-- The cost model that charges one instruction for every node, whose bound counts the steps of
 the semantics. -/
-def CostModel.unit : CostModel :=
+@[expose] public def CostModel.unit : CostModel :=
   ⟨fun _ _ => 1, 0⟩
 
 mutual
 /-- The instructions on the worst path through a term, not counting the bodies of called
 functions. -/
-def Exp.localBound (model : CostModel) (width : Width) : Exp → Nat
+@[expose] public def Exp.localBound (model : CostModel) (width : Width) : Exp → Nat
   | .letIn ty bound body =>
     model.node width (.letIn ty bound body) + bound.localBound model width +
       body.localBound model width
@@ -77,14 +75,14 @@ def Exp.localBound (model : CostModel) (width : Width) : Exp → Nat
     model.node width (.loop ty lo hi limit body) + limit * body.localBound model width
   | e => model.node width e
 /-- The largest bound of a list of arms. -/
-def ExpList.localBound (model : CostModel) (width : Width) : ExpList → Nat
+@[expose] public def ExpList.localBound (model : CostModel) (width : Width) : ExpList → Nat
   | .nil => 0
   | .cons arm rest => max (arm.localBound model width) (rest.localBound model width)
 end
 
 mutual
 /-- The number of calls of `callee` on the worst path through a term. -/
-def Exp.callCount (callee : Callee) : Exp → Nat
+@[expose] public def Exp.callCount (callee : Callee) : Exp → Nat
   | .call called _ _ => if called = callee then 1 else 0
   | .letIn _ bound body => bound.callCount callee + body.callCount callee
   | .assign _ rhs => rhs.callCount callee
@@ -95,14 +93,14 @@ def Exp.callCount (callee : Callee) : Exp → Nat
   | .loop _ _ _ limit body => limit * body.callCount callee
   | _ => 0
 /-- The largest number of calls of `callee` in an arm of a list. -/
-def ExpList.callCount (callee : Callee) : ExpList → Nat
+@[expose] public def ExpList.callCount (callee : Callee) : ExpList → Nat
   | .nil => 0
   | .cons arm rest => max (arm.callCount callee) (rest.callCount callee)
 end
 
 mutual
 /-- The symbols of the functions a term calls, each once for every call. -/
-def Exp.callees : Exp → List String
+@[expose] public def Exp.callees : Exp → List String
   | .call (.fn sym) _ _ => [sym]
   | .letIn _ bound body => bound.callees ++ body.callees
   | .assign _ rhs => rhs.callees
@@ -113,14 +111,14 @@ def Exp.callees : Exp → List String
   | .loop _ _ _ _ body => body.callees
   | _ => []
 /-- The symbols of the functions a list of arms calls. -/
-def ExpList.callees : ExpList → List String
+@[expose] public def ExpList.callees : ExpList → List String
   | .nil => []
   | .cons arm rest => arm.callees ++ rest.callees
 end
 
 mutual
 /-- The symbols of the C functions a term calls, each once for every call. -/
-def Exp.cCallees : Exp → List String
+@[expose] public def Exp.cCallees : Exp → List String
   | .call (.externC sym) _ _ => [sym]
   | .letIn _ bound body => bound.cCallees ++ body.cCallees
   | .assign _ rhs => rhs.cCallees
@@ -131,7 +129,7 @@ def Exp.cCallees : Exp → List String
   | .loop _ _ _ _ body => body.cCallees
   | _ => []
 /-- The symbols of the C functions a list of arms calls. -/
-def ExpList.cCallees : ExpList → List String
+@[expose] public def ExpList.cCallees : ExpList → List String
   | .nil => []
   | .cons arm rest => arm.cCallees ++ rest.cCallees
 end
@@ -139,44 +137,44 @@ end
 /-- The bound on the instructions of a run of a term, as a linear function in the declared
 costs of the functions it calls, each named by its symbol: the Millipede functions and the C
 functions, whose declared costs are trusted. -/
-def Exp.costBound (model : CostModel) (width : Width) (e : Exp) : LinExpr :=
+@[expose] public def Exp.costBound (model : CostModel) (width : Width) (e : Exp) : LinExpr :=
   { const := e.localBound model width,
     terms :=
       e.callees.eraseDups.map (fun sym => (sym, e.callCount (.fn sym))) ++
         e.cCallees.eraseDups.map fun sym => (sym, e.callCount (.externC sym)) }
 
 /-- The bound on the instructions of a call of a function, its entry and exit included. -/
-def Fn.costBound (model : CostModel) (width : Width) (f : Fn) : LinExpr :=
+@[expose] public def Fn.costBound (model : CostModel) (width : Width) (f : Fn) : LinExpr :=
   let body := f.body.costBound model width
   { body with const := model.entry + body.const }
 
 /-- The bound on the steps of a run of a term: one for every node on the worst path. -/
-abbrev Exp.stepBound (width : Width) (e : Exp) : Nat :=
+public abbrev Exp.stepBound (width : Width) (e : Exp) : Nat :=
   e.localBound .unit width
 
 /-- A bound on stack: the bytes of a function's own frame and the functions it calls, whose
 largest declared stack is added. This is data. -/
-structure StackBound where
+public structure StackBound where
   /-- the bytes of the function's own frame, its return address included -/
   frame : Nat
   /-- the symbols of the functions it calls -/
   callees : List String
-  deriving DecidableEq, Repr, Inhabited
+  deriving @[expose] DecidableEq, Repr, Inhabited
 
 /-- The value of a stack bound when each callee's declared stack is given by `stack`. -/
-def StackBound.eval (bound : StackBound) (stack : String → Nat) : Nat :=
+@[expose] public def StackBound.eval (bound : StackBound) (stack : String → Nat) : Nat :=
   bound.frame + (bound.callees.map stack).foldl max 0
 
 /-- The stack bound of a function whose compiled frame takes `frameBytes` bytes. The size of the
 frame is the compiler's, because only the backend decides which values live in it. -/
-def Fn.stackBound (frameBytes : Nat) (f : Fn) : StackBound :=
+@[expose] public def Fn.stackBound (frameBytes : Nat) (f : Fn) : StackBound :=
   ⟨frameBytes, f.body.callees.eraseDups⟩
 
 /-! ## The steps of a run stay within the bound -/
 
 /-- Each run of `iterate` raises a measure of the state by at most `count` times what one
 iteration raises it by, as the steps of a run and the events of a class are raised. -/
-theorem Exp.iterate_le (measure : State → Nat) {body : Nat → State → Option Outcome}
+public theorem Exp.iterate_le (measure : State → Nat) {body : Nat → State → Option Outcome}
     {perIteration : Nat}
     (bodyLe : ∀ i st out, body i st = some out → measure out.state ≤ measure st + perIteration) :
     ∀ (count counter : Nat) (st : State) (out : Outcome),
@@ -197,7 +195,7 @@ theorem Exp.iterate_le (measure : State → Nat) {body : Nat → State → Optio
       | (simp at *; omega)
 
 /-- The step bound is the bound of the unit cost model. -/
-theorem Exp.stepBound_unfold (width : Width) (e : Exp) :
+private theorem Exp.stepBound_unfold (width : Width) (e : Exp) :
     e.stepBound width = e.localBound .unit width :=
   rfl
 
@@ -207,7 +205,7 @@ mutual
 /-- Every outcome of a run of a term from `st` stays within the term's step bound. The proof
 follows `Exp.eval` arm by arm: a node adds one step, a choice adds the steps of the branch taken,
 which are within the larger bound, and a loop adds the steps of at most `limit` iterations. -/
-theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) :
+public theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) :
     ∀ out ∈ e.eval ctx st, out.state.steps ≤ st.steps + e.stepBound ctx.width := by
   intro out (h : e.eval ctx st = some out)
   -- each arm gathers the bounds of the parts that ran, and arithmetic closes the goal
@@ -283,7 +281,7 @@ theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) :
     all_goals (try (obtain ⟨_, _, rfl⟩ := h; simp))
     all_goals (try (obtain ⟨_, rfl⟩ := h; simp))
 /-- Every outcome of a run of arm `k` from `st` stays within the largest bound of the arms. -/
-theorem ExpList.evalArm_steps_le (ctx : Ctx) (arms : ExpList) (k : Nat) (st : State) :
+private theorem ExpList.evalArm_steps_le (ctx : Ctx) (arms : ExpList) (k : Nat) (st : State) :
     ∀ out ∈ arms.evalArm ctx k st,
       out.state.steps ≤ st.steps + arms.localBound .unit ctx.width := by
   intro out (h : arms.evalArm ctx k st = some out)

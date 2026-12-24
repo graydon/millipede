@@ -48,14 +48,12 @@ window has the code `Code.window lo₀ hi₀` of its bounds, and a call recasts 
 bounds and back with `Window.recastK`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Typed
 
 open Millipede.Core (BinOp CheckedOp UnOp Width)
 
 /-- A type code: a Lean type and its encoding as a Core value. This is data. -/
-structure Code where
+public structure Code where
   /-- the Lean type -/
   lean : Type
   /-- its Core type and the Core value of each of its values -/
@@ -64,21 +62,21 @@ structure Code where
 namespace Code
 
 /-- The Core type of a code. -/
-abbrev ty (c : Code) : Core.Ty :=
+public abbrev ty (c : Code) : Core.Ty :=
   @Data.ty c.lean c.data
 
 /-- The Core value of a Lean value of a code. -/
-abbrev val (c : Code) (x : c.lean) : Core.Val :=
+public abbrev val (c : Code) (x : c.lean) : Core.Val :=
   @Data.toVal c.lean c.data x
 
 /-- `Unit`. -/
-def unit : Code :=
+@[expose] public def unit : Code :=
   ⟨Unit, inferInstance⟩
 
 end Code
 
 /-- The Lean type of a scalar. -/
-abbrev _root_.Millipede.Core.Scalar.lean : Core.Scalar → Type
+public abbrev _root_.Millipede.Core.Scalar.lean : Core.Scalar → Type
   | .u64 => UInt64
   | .u8 => UInt8
   | .bool => Bool
@@ -88,7 +86,7 @@ abbrev _root_.Millipede.Core.Scalar.lean : Core.Scalar → Type
   | .i32 => Int32
 
 /-- The code of a scalar. -/
-abbrev _root_.Millipede.Core.Scalar.code : Core.Scalar → Code
+public abbrev _root_.Millipede.Core.Scalar.code : Core.Scalar → Code
   | .u64 => ⟨UInt64, inferInstance⟩
   | .u8 => ⟨UInt8, inferInstance⟩
   | .bool => ⟨Bool, inferInstance⟩
@@ -99,7 +97,7 @@ abbrev _root_.Millipede.Core.Scalar.code : Core.Scalar → Code
 
 /-- The value of a numeral of a scalar type; a `Bool` numeral is 0 or 1. The `Bool` cases are
 equations, which `dsimp` rewrites with at a literal, where it leaves a `match` on one as it is. -/
-def ofNat : (s : Core.Scalar) → Nat → s.code.lean
+@[expose] public def ofNat : (s : Core.Scalar) → Nat → s.code.lean
   | .u64, n => (OfNat.ofNat n : UInt64)
   | .u8, n => (OfNat.ofNat n : UInt8)
   | .bool, 0 => false
@@ -111,22 +109,22 @@ def ofNat : (s : Core.Scalar) → Nat → s.code.lean
 
 /-- The values of a list of codes, the innermost variable first. A store of the cells a body
 sees, and the tuple a join gives back. -/
-def Store : List Code → Type
+@[expose] public def Store : List Code → Type
   | [] => Unit
   | c :: cs => c.lean × Store cs
 
 /-- The Core cells that hold a store's values, innermost first. -/
-def Store.cells : {codes : List Code} → Store codes → List Core.Val
+@[expose] public def Store.cells : {codes : List Code} → Store codes → List Core.Val
   | [], _ => []
   | c :: _, s => c.val s.1 :: Store.cells s.2
 
 /-- The code of the payload of a constructor of several fields: the store of their values, which
 Core lays out as a structure of the fields. -/
-def Code.fields (cs : List Code) : Code :=
+@[expose] public def Code.fields (cs : List Code) : Code :=
   ⟨Store cs, ⟨.struct (Core.TyList.ofList (cs.map Code.ty)) false, fun s => .agg s.cells⟩⟩
 
 /-- A variable of a scope, by de Bruijn index, with its code. -/
-inductive Var : List Code → Code → Type 1
+public inductive Var : List Code → Code → Type 1
   /-- the innermost variable -/
   | zero {c : Code} {scope : List Code} : Var (c :: scope) c
   /-- a variable bound outside the innermost one -/
@@ -135,17 +133,17 @@ inductive Var : List Code → Code → Type 1
 namespace Var
 
 /-- The de Bruijn index of a variable. -/
-def idx {scope : List Code} {c : Code} : Var scope c → Nat
+@[expose] public def idx {scope : List Code} {c : Code} : Var scope c → Nat
   | .zero => 0
   | .succ v => v.idx + 1
 
 /-- The value of a variable in a store. -/
-def get {scope : List Code} {c : Code} : Var scope c → Store scope → c.lean
+@[expose] public def get {scope : List Code} {c : Code} : Var scope c → Store scope → c.lean
   | .zero, s => s.1
   | .succ v, s => v.get s.2
 
 /-- A store with a variable's value replaced. -/
-def set {scope : List Code} {c : Code} : Var scope c → Store scope → c.lean → Store scope
+@[expose] public def set {scope : List Code} {c : Code} : Var scope c → Store scope → c.lean → Store scope
   | .zero, s, x => (x, s.2)
   | .succ v, s, x => (s.1, v.set s.2 x)
 
@@ -153,13 +151,13 @@ end Var
 
 /-- `named n x` is `x`. The denotation binds each variable of the program as `let y := named n x`,
 and `mp def` gives the `let` the variable's name `n` and drops `named`. -/
-@[reducible]
-def named {α : Type} (_name : String) (x : α) : α :=
+@[expose, reducible]
+public def named {α : Type} (_name : String) (x : α) : α :=
   x
 
 /-- Run `k` on `x`, bound by a `let` that carries the name of a variable of the program, or passed
 as it is for a temporary. -/
-def bindName {α β : Type} (name : Option String) (x : α) (k : α → β) : β :=
+@[expose] public def bindName {α β : Type} (name : Option String) (x : α) (k : α → β) : β :=
   match name with
   | some n =>
     let y := named n x;
@@ -167,7 +165,7 @@ def bindName {α β : Type} (name : Option String) (x : α) (k : α → β) : β
   | none => k x
 
 /-- An atom of a typed term: a variable, a numeral that fits its type on every target, or `()`. -/
-inductive Atom (scope : List Code) : Code → Type 1
+public inductive Atom (scope : List Code) : Code → Type 1
   /-- a variable -/
   | var {c : Code} (v : Var scope c) : Atom scope c
   /-- a numeral of a scalar type -/
@@ -178,13 +176,13 @@ inductive Atom (scope : List Code) : Code → Type 1
 namespace Atom
 
 /-- The Core atom. -/
-def erase {scope : List Code} {c : Code} : Atom scope c → Core.Atom
+@[expose] public def erase {scope : List Code} {c : Code} : Atom scope c → Core.Atom
   | .var v => .var v.idx
   | .lit s n _ => .lit s n
   | .unit => .unit
 
 /-- The value of an atom in a store. -/
-def den {scope : List Code} {c : Code} : Atom scope c → Store scope → c.lean
+@[expose] public def den {scope : List Code} {c : Code} : Atom scope c → Store scope → c.lean
   | .var v, s => v.get s
   | .lit s n _, _ => ofNat s n
   | .unit, _ => ()
@@ -192,16 +190,16 @@ def den {scope : List Code} {c : Code} : Atom scope c → Store scope → c.lean
 end Atom
 
 /-- `Arr`, the code of an array of `n` values of code `c`. -/
-def Code.arr (c : Code) (n : Nat) : Code :=
+@[expose] public def Code.arr (c : Code) (n : Nat) : Code :=
   ⟨Arr c.lean n, @instDataArr c.lean n c.data⟩
 
 /-- A function of the normal form, curried over its parameters' codes, with values in `T`. -/
-def Fun : List Code → Type → Type
+@[expose] public def Fun : List Code → Type → Type
   | [], T => T
   | p :: ps, T => p.lean → Fun ps T
 
 /-- Apply a function to the values of a store, first value first. -/
-def Fun.apply {T : Type} : {cs : List Code} → Fun cs T → Store cs → T
+@[expose] public def Fun.apply {T : Type} : {cs : List Code} → Fun cs T → Store cs → T
   | [], f, _ => f
   | _ :: _, f, s => Fun.apply (f s.1) s.2
 
@@ -210,7 +208,7 @@ with the evidence that they select and update the same field of the encoding as 
 update passes the structure with the field replaced to a continuation, and has no answer where the
 new value breaks a proposition of the structure's ghost data. This is a mix: `idx`, `get` and
 `setK` are data and the rest is evidence. -/
-structure Field (c d : Code) where
+public structure Field (c d : Code) where
   /-- the field's number, which Core selects -/
   idx : Nat
   /-- the field's value -/
@@ -229,24 +227,24 @@ namespace Field
 variable {c d : Code}
 
 /-- The update by `set`, which always succeeds. -/
-def totalK (set : c.lean → d.lean → c.lean) {A : Type} (x : c.lean) (y : d.lean)
+@[expose] public def totalK (set : c.lean → d.lean → c.lean) {A : Type} (x : c.lean) (y : d.lean)
     (k : c.lean → Option A) : Option A :=
   k (set x y)
 
 /-- The update by `upd`, which builds the structure again and fails where a proposition of its
 ghost data does. -/
-def partialK (upd : c.lean → d.lean → Option c.lean) {A : Type} (x : c.lean) (y : d.lean)
+@[expose] public def partialK (upd : c.lean → d.lean → Option c.lean) {A : Type} (x : c.lean) (y : d.lean)
     (k : c.lean → Option A) : Option A :=
   bind (upd x y) k
 
-theorem totalK_val {idx : Nat} {set : c.lean → d.lean → c.lean}
+public theorem totalK_val {idx : Nat} {set : c.lean → d.lean → c.lean}
     (h : ∀ x y, (c.val x).set [idx] (d.val y) = some (c.val (set x y))) :
     ∀ {A : Type} (x : c.lean) (y : d.lean) (k : c.lean → Option A) {a : A},
       totalK set x y k = some a →
         ∃ z, (c.val x).set [idx] (d.val y) = some (c.val z) ∧ k z = some a :=
   fun x y _ _ hk => ⟨_, h x y, hk⟩
 
-theorem partialK_val {idx : Nat} {upd : c.lean → d.lean → Option c.lean}
+public theorem partialK_val {idx : Nat} {upd : c.lean → d.lean → Option c.lean}
     (h : ∀ x y z, upd x y = some z → (c.val x).set [idx] (d.val y) = some (c.val z)) :
     ∀ {A : Type} (x : c.lean) (y : d.lean) (k : c.lean → Option A) {a : A},
       partialK upd x y k = some a →
@@ -258,12 +256,12 @@ theorem partialK_val {idx : Nat} {upd : c.lean → d.lean → Option c.lean}
 end Field
 
 /-- A function that builds a value of code `c` from values of the codes `cs`, curried. -/
-def Build : List Code → Code → Type
+@[expose] public def Build : List Code → Code → Type
   | [], c => c.lean
   | p :: ps, c => p.lean → Build ps c
 
 /-- Apply a function that builds a value to the values of a store, first value first. -/
-def Build.apply {c : Code} : {cs : List Code} → Build cs c → Store cs → c.lean
+@[expose] public def Build.apply {c : Code} : {cs : List Code} → Build cs c → Store cs → c.lean
   | [], f, _ => f
   | _ :: _, f, s => Build.apply (f s.1) s.2
 
@@ -271,7 +269,7 @@ def Build.apply {c : Code} : {cs : List Code} → Build cs c → Store cs → c.
 an array from its elements, with the evidence that its encoding is the aggregate of theirs. The
 value built is passed to a continuation, and a structure with ghost data has none where a
 proposition fails. This is a mix: `buildK` is data and `buildK_val` evidence. -/
-structure Shape (cs : List Code) (c : Code) where
+public structure Shape (cs : List Code) (c : Code) where
   /-- pass the value built from the parts to the continuation -/
   buildK : {A : Type} → Store cs → (c.lean → Option A) → Option A
   /-- where the value built has an answer, its encoding is the aggregate of its parts' -/
@@ -284,21 +282,21 @@ namespace Shape
 variable {cs : List Code} {c : Code}
 
 /-- Building by the constructor `build`, curried, which always succeeds. -/
-def totalK (build : Build cs c) {A : Type} (s : Store cs) (k : c.lean → Option A) : Option A :=
+@[expose] public def totalK (build : Build cs c) {A : Type} (s : Store cs) (k : c.lean → Option A) : Option A :=
   k (build.apply s)
 
 /-- Building by the checked constructor `mk`, curried, which fails where a proposition of the
 ghost data does. -/
-def partialK (mk : Fun cs (Option c.lean)) {A : Type} (s : Store cs) (k : c.lean → Option A) :
+@[expose] public def partialK (mk : Fun cs (Option c.lean)) {A : Type} (s : Store cs) (k : c.lean → Option A) :
     Option A :=
   bind (mk.apply s) k
 
-theorem totalK_val {build : Build cs c} (h : ∀ s, c.val (build.apply s) = .agg s.cells) :
+public theorem totalK_val {build : Build cs c} (h : ∀ s, c.val (build.apply s) = .agg s.cells) :
     ∀ {A : Type} (s : Store cs) (k : c.lean → Option A) {a : A},
       totalK build s k = some a → ∃ z, c.val z = .agg s.cells ∧ k z = some a :=
   fun s _ _ hk => ⟨_, h s, hk⟩
 
-theorem partialK_val {mk : Fun cs (Option c.lean)}
+public theorem partialK_val {mk : Fun cs (Option c.lean)}
     (h : ∀ s z, mk.apply s = some z → c.val z = .agg s.cells) :
     ∀ {A : Type} (s : Store cs) (k : c.lean → Option A) {a : A},
       partialK mk s k = some a → ∃ z, c.val z = .agg s.cells ∧ k z = some a :=
@@ -311,21 +309,21 @@ end Shape
 /-- The code of a parameter's cell that holds a reference to the cell at level `level`, whose
 value has code `c`. Its one Lean value is `()`, and its Core value is the reference, so the store
 of a body holds the referenced value in the cell at that level and nothing in this one. -/
-def Code.ref (exclusive : Bool) (level : Nat) (c : Code) : Code :=
+@[expose] public def Code.ref (exclusive : Bool) (level : Nat) (c : Code) : Code :=
   ⟨Unit, ⟨.ref exclusive c.ty, fun _ => .ref ⟨level, []⟩⟩⟩
 
 /-- The code of a slice of the array at `path`, whose elements have code `c`: a span, which Core
 holds as a slice value of that path, in a slice parameter's own cell and in a `let`. -/
-def Code.span (exclusive : Bool) (path : Core.Path) (c : Code) : Code :=
+@[expose] public def Code.span (exclusive : Bool) (path : Core.Path) (c : Code) : Code :=
   ⟨Span, ⟨.slice exclusive c.ty, fun sp => .slice path sp.start sp.len⟩⟩
 
 /-- The code of a reader's window between `lo₀` and `hi₀`. -/
-def Code.window (lo₀ hi₀ : Nat) : Code :=
+@[expose] public def Code.window (lo₀ hi₀ : Nat) : Code :=
   ⟨Window lo₀ hi₀, inferInstance⟩
 
 /-- The bound `lo` of a window, or `hi` when `hi` holds, replaced by the window's checked
 constructor. -/
-def Field.window (lo₀ hi₀ : Nat) (hi : Bool) : Field (Code.window lo₀ hi₀) (Core.Scalar.code .usize)
+@[expose] public def Field.window (lo₀ hi₀ : Nat) (hi : Bool) : Field (Code.window lo₀ hi₀) (Core.Scalar.code .usize)
     where
   idx := if hi then 1 else 0
   get w :=
@@ -343,7 +341,7 @@ def Field.window (lo₀ hi₀ : Nat) (hi : Bool) : Field (Code.window lo₀ hi�
       cases hi <;> obtain ⟨_, h⟩ := Op.ghost_eq_some.mp h <;> cases h <;> rfl
 
 /-- A window built from its two bounds by its checked constructor. -/
-def Shape.window (lo₀ hi₀ : Nat) :
+@[expose] public def Shape.window (lo₀ hi₀ : Nat) :
     Shape [Core.Scalar.code .usize, Core.Scalar.code .usize] (Code.window lo₀ hi₀)
     where
   buildK :=
@@ -356,7 +354,7 @@ def Shape.window (lo₀ hi₀ : Nat) :
       rfl
 
 /-- A chain of structure fields from a root value of code `c` to a part of code `d`. -/
-inductive Fields : Code → Code → Type 1
+public inductive Fields : Code → Code → Type 1
   /-- the root value itself -/
   | nil {c : Code} : Fields c c
   /-- a field appended to a chain -/
@@ -365,17 +363,17 @@ inductive Fields : Code → Code → Type 1
 namespace Fields
 
 /-- The field indices along the chain, outermost first. -/
-def sel {c d : Code} : Fields c d → List Nat
+@[expose] public def sel {c d : Code} : Fields c d → List Nat
   | .nil => []
   | .cons base f => base.sel ++ [f.idx]
 
 /-- Read the part along `fields` from `x`. -/
-def get {c d : Code} : Fields c d → c.lean → d.lean
+@[expose] public def get {c d : Code} : Fields c d → c.lean → d.lean
   | .nil, x => x
   | .cons base f, x => f.get (base.get x)
 
 /-- Replace the part along `fields` inside `x` by `y`, passing the updated root value to `k`. -/
-def setK {A : Type} {c d : Code} : Fields c d → c.lean → d.lean → (c.lean → Option A) → Option A
+@[expose] public def setK {A : Type} {c d : Code} : Fields c d → c.lean → d.lean → (c.lean → Option A) → Option A
   | .nil, _, y, k => k y
   | .cons base f, x, y, k => f.setK (base.get x) y fun x' => base.setK x x' k
 
@@ -383,7 +381,7 @@ end Fields
 
 /-- A place of a typed term: a variable, which carries its name, a field of a structure place, an
 element of an array place, the target of a reference parameter, or an element of a slice. -/
-inductive Place (scope : List Code) : Code → Type 1
+public inductive Place (scope : List Code) : Code → Type 1
   /-- a variable and its name -/
   | var {c : Code} (name : String) (v : Var scope c) : Place scope c
   /-- a field of a structure place -/
@@ -412,7 +410,7 @@ namespace Place
 variable {scope : List Code}
 
 /-- The Core place. -/
-def erase {c : Code} : Place scope c → Core.Place
+@[expose] public def erase {c : Code} : Place scope c → Core.Place
   | .var _ v => .var v.idx
   | .field base f => .field base.erase f.idx
   | .elem base i => .index base.erase i.erase
@@ -421,13 +419,13 @@ def erase {c : Code} : Place scope c → Core.Place
 
 /-- Whether the place has no element, so that Core resolves it to one path, `staticPath`, in
 every state that holds a store of the scope. -/
-def static {c : Code} : Place scope c → Bool
+@[expose] public def static {c : Code} : Place scope c → Bool
   | .var .. | .deref .. => true
   | .field base _ => base.static
   | .elem .. | .span .. => false
 
 /-- The path of a place without an element, as a level and the fields below it. -/
-def staticPath {c : Code} : Place scope c → Core.Path
+@[expose] public def staticPath {c : Code} : Place scope c → Core.Path
   | .var _ v => ⟨scope.length - 1 - v.idx, []⟩
   | .field base f => { base.staticPath with sel := base.staticPath.sel ++ [f.idx] }
   | .elem base _ => base.staticPath
@@ -435,7 +433,7 @@ def staticPath {c : Code} : Place scope c → Core.Path
   | .span (path := path) .. => path
 
 /-- The de Bruijn index of the variable that holds the place's value. -/
-def root {c : Code} : Place scope c → Nat
+@[expose] public def root {c : Code} : Place scope c → Nat
   | .var _ v => v.idx
   | .field base _ => base.root
   | .elem base _ => base.root
@@ -443,7 +441,7 @@ def root {c : Code} : Place scope c → Nat
   | .span _ _ base _ _ _ => base.idx
 
 /-- Pass the place's value in a store to `k`; an element out of range has none. -/
-def getK {A : Type} {c : Code} : Place scope c → Store scope → (c.lean → Option A) → Option A
+@[expose] public def getK {A : Type} {c : Code} : Place scope c → Store scope → (c.lean → Option A) → Option A
   | .var _ v, s, k => k (v.get s)
   | .field base f, s, k => base.getK s fun x => k (f.get x)
   | .elem base i, s, k => base.getK s fun a => bind (Op.idx a (i.den s)) k
@@ -452,7 +450,7 @@ def getK {A : Type} {c : Code} : Place scope c → Store scope → (c.lean → O
 
 /-- Pass the store with the place's value replaced by `y` to `k`, binding the variable's new value
 by a `let` that carries its name; an element out of range has none. -/
-def setK {A : Type} {c : Code} :
+@[expose] public def setK {A : Type} {c : Code} :
     Place scope c → Store scope → c.lean → (Store scope → Option A) → Option A
   | .var n v, s, y, k =>
     let x := named n y;
@@ -472,7 +470,7 @@ def setK {A : Type} {c : Code} :
 end Place
 
 /-- The atoms that build a structure or an array, one for each part's code. -/
-inductive Atoms (scope : List Code) : List Code → Type 1
+public inductive Atoms (scope : List Code) : List Code → Type 1
   /-- no atoms -/
   | nil : Atoms scope []
   /-- an atom, then the rest -/
@@ -481,17 +479,17 @@ inductive Atoms (scope : List Code) : List Code → Type 1
     Atoms scope (c :: cs)
 
 /-- The Core atoms of a structure or an array. -/
-def Atoms.erase {scope : List Code} {cs : List Code} : Atoms scope cs → List Core.Atom
+@[expose] public def Atoms.erase {scope : List Code} {cs : List Code} : Atoms scope cs → List Core.Atom
   | .nil => []
   | .cons a rest => a.erase :: rest.erase
 
 /-- The store of the atoms' values, first atom first. -/
-def Atoms.store {scope cs : List Code} : Atoms scope cs → Store scope → Store cs
+@[expose] public def Atoms.store {scope cs : List Code} : Atoms scope cs → Store scope → Store cs
   | .nil, _ => ()
   | .cons a rest, s => (a.den s, rest.store s)
 
 /-- The code of a slice of elements of code `c`, the value a slice parameter passes. -/
-def Code.slice (c : Code) : Code :=
+@[expose] public def Code.slice (c : Code) : Code :=
   ⟨Slice c.lean, @instDataSlice c.lean c.data⟩
 
 /-- A parameter: the value it passes and how. A parameter passed by reference or as a slice has a
@@ -499,7 +497,7 @@ target cell, which holds the value the body sees, of code `inner`, given by `ent
 passed. The body of a function sees an exclusive slice as an array of its length, and a reader's
 window as a window inside the one passed, so their `inner` codes name the parameter's value. This
 is data. -/
-inductive Param where
+public inductive Param where
   /-- a value passed by value -/
   | val (code : Code)
   /-- a reference to a value of code `code`, exclusive when `exclusive` holds -/
@@ -510,32 +508,32 @@ inductive Param where
 namespace Param
 
 /-- A reference parameter whose target holds the value passed. -/
-abbrev byRef (exclusive : Bool) (c : Code) : Param :=
+public abbrev byRef (exclusive : Bool) (c : Code) : Param :=
   .ref exclusive c c fun x => x
 
 /-- A slice parameter whose target holds the slice passed. -/
-abbrev bySlice (exclusive : Bool) (c : Code) : Param :=
+public abbrev bySlice (exclusive : Bool) (c : Code) : Param :=
   .slice exclusive c (Code.slice c) fun x => x
 
 /-- The code of the value a parameter passes. -/
-def code : Param → Code
+@[expose] public def code : Param → Code
   | .val c | .ref _ c _ _ => c
   | .slice _ elem _ _ => Code.slice elem
 
 /-- The Core type of a parameter. -/
-def ty : Param → Core.Ty
+@[expose] public def ty : Param → Core.Ty
   | .val c => c.ty
   | .ref exclusive c _ _ => .ref exclusive c.ty
   | .slice exclusive elem _ _ => .slice exclusive elem.ty
 
 /-- The codes of the values the parameters pass. -/
-def codes : List Param → List Code
+@[expose] public def codes : List Param → List Code
   | [] => []
   | p :: ps => p.code :: codes ps
 
 /-- The codes of the final values of the exclusive reference and slice parameters, which a call
 gives back from their target cells. -/
-def finals : List Param → List Code
+@[expose] public def finals : List Param → List Code
   | [] => []
   | .ref true _ inner _ :: ps | .slice true _ inner _ :: ps => inner :: finals ps
   | _ :: ps => finals ps
@@ -543,7 +541,7 @@ def finals : List Param → List Code
 /-- The codes of the parameters' own cells, first parameter first: a reference parameter's cell
 holds a reference to its target cell, and a slice parameter's the span of all of its target, the
 targets numbered from level `next`. -/
-def cellCodes : List Param → Nat → List Code
+@[expose] public def cellCodes : List Param → Nat → List Code
   | [], _ => []
   | .val c :: ps, next => c :: cellCodes ps next
   | .ref exclusive _ inner _ :: ps, next => Code.ref exclusive next inner :: cellCodes ps (next + 1)
@@ -551,27 +549,27 @@ def cellCodes : List Param → Nat → List Code
     Code.span exclusive ⟨next, []⟩ elem :: cellCodes ps (next + 1)
 
 /-- The codes of the target cells of the reference and slice parameters, first parameter first. -/
-def targetCodes : List Param → List Code
+@[expose] public def targetCodes : List Param → List Code
   | [] => []
   | .val _ :: ps => targetCodes ps
   | .ref _ _ inner _ :: ps | .slice _ _ inner _ :: ps => inner :: targetCodes ps
 
 /-- The values of the parameters' cells, from the values the parameters pass. -/
-def cellsOf : (ps : List Param) → (next : Nat) → Store (codes ps) → Store (cellCodes ps next)
+@[expose] public def cellsOf : (ps : List Param) → (next : Nat) → Store (codes ps) → Store (cellCodes ps next)
   | [], _, _ => ()
   | .val _ :: ps, next, s => (s.1, cellsOf ps next s.2)
   | .ref .. :: ps, next, s => ((), cellsOf ps (next + 1) s.2)
   | .slice .. :: ps, next, s => (⟨0, Slice.len s.1⟩, cellsOf ps (next + 1) s.2)
 
 /-- The values of the target cells, from the values the parameters pass. -/
-def targetsOf : (ps : List Param) → Store (codes ps) → Store (targetCodes ps)
+@[expose] public def targetsOf : (ps : List Param) → Store (codes ps) → Store (targetCodes ps)
   | [], _ => ()
   | .val _ :: ps, s => targetsOf ps s.2
   | .ref _ _ _ enter :: ps, s => (enter s.1, targetsOf ps s.2)
   | .slice _ _ _ enter :: ps, s => (enter s.1, targetsOf ps s.2)
 
 /-- The final values of the exclusive reference and slice parameters, from the target cells. -/
-def finalsOf : (ps : List Param) → Store (targetCodes ps) → Store (finals ps)
+@[expose] public def finalsOf : (ps : List Param) → Store (targetCodes ps) → Store (finals ps)
   | [], _ => ()
   | .val _ :: ps, t => finalsOf ps t
   | .ref false .. :: ps, t | .slice false .. :: ps, t => finalsOf ps t.2
@@ -579,7 +577,7 @@ def finalsOf : (ps : List Param) → Store (targetCodes ps) → Store (finals ps
 
 /-- Whether the target cells start with the encodings of the values passed: `enter` keeps the
 encoding of the arguments `xs`. -/
-def Enters : (ps : List Param) → Store (codes ps) → Prop
+@[expose] public def Enters : (ps : List Param) → Store (codes ps) → Prop
   | [], _ => True
   | .val _ :: ps, xs => Enters ps xs.2
   | .ref _ c inner enter :: ps, xs => inner.val (enter xs.1) = c.val xs.1 ∧ Enters ps xs.2
@@ -587,46 +585,46 @@ def Enters : (ps : List Param) → Store (codes ps) → Prop
     inner.val (enter xs.1) = (Code.slice elem).val xs.1 ∧ Enters ps xs.2
 
 /-- Whether a parameter passed by value has a type that Core passes by value. -/
-def byValueOk : Param → Bool
+@[expose] public def byValueOk : Param → Bool
   | .val c => !c.ty.isByRef
   | _ => true
 
 /-- Whether each parameter passed by value has a type that Core passes by value. -/
-def wf (ps : List Param) : Bool :=
+@[expose] public def wf (ps : List Param) : Bool :=
   ps.all byValueOk
 
 end Param
 
 /-- The store `a`, last value innermost, on top of the store `b`. -/
-def Store.revOnto : {as bs : List Code} → Store as → Store bs → Store (as.reverseAux bs)
+@[expose] public def Store.revOnto : {as bs : List Code} → Store as → Store bs → Store (as.reverseAux bs)
   | [], _, _, b => b
   | c :: as, bs, a, b => revOnto (as := as) (bs := c :: bs) a.2 (a.1, b)
 
 /-- Pass a store built by `revOnto` to `k` as its two parts. -/
-def Store.unrevK {T : Type} :
+@[expose] public def Store.unrevK {T : Type} :
     (as : List Code) → {bs : List Code} → Store (as.reverseAux bs) → (Store as → Store bs → T) → T
   | [], _, s, k => k () s
   | _ :: as, _, s, k => unrevK as s fun x y => k (y.1, x) y.2
 
 /-- The scope a body starts in: the parameters' cells, the last innermost, over the target cells
 of the reference parameters, the last innermost, as a Core function lays them out. -/
-def entryScope (ps : List Param) : List Code :=
+@[expose] public def entryScope (ps : List Param) : List Code :=
   (Param.cellCodes ps 0).reverseAux ((Param.targetCodes ps).reverseAux [])
 
 /-- The store a body starts with, from the values the parameters pass. -/
-def entryStore (ps : List Param) (xs : Store (Param.codes ps)) : Store (entryScope ps) :=
+@[expose] public def entryStore (ps : List Param) (xs : Store (Param.codes ps)) : Store (entryScope ps) :=
   Store.revOnto (Param.cellsOf ps 0 xs) (Store.revOnto (Param.targetsOf ps xs) ())
 
 /-- Pass the final values of the exclusive reference parameters, read from the target cells of a
 store of the scope a body starts in, to `k`. -/
-def exitK {T : Type} (ps : List Param) (s : Store (entryScope ps))
+@[expose] public def exitK {T : Type} (ps : List Param) (s : Store (entryScope ps))
     (k : Store (Param.finals ps) → T) : T :=
   Store.unrevK _ s fun _ t => Store.unrevK _ t fun targets _ => k (Param.finalsOf ps targets)
 
 /-- The values of a list of codes as a program writes their tuple: `()`, the value, or the first
 value paired with the tuple of the rest. A join gives back the variables it assigns as a tuple, and
 a loop carries them as one. -/
-def Tuple : List Code → Type
+@[expose] public def Tuple : List Code → Type
   | [] => Unit
   | [c] => c.lean
   | c :: cs => c.lean × Tuple cs
@@ -634,13 +632,13 @@ def Tuple : List Code → Type
 namespace Tuple
 
 /-- The tuple of a store's values. -/
-def ofStore : {cs : List Code} → Store cs → Tuple cs
+@[expose] public def ofStore : {cs : List Code} → Store cs → Tuple cs
   | [], _ => ()
   | [_], s => s.1
   | _ :: _ :: _, s => (s.1, ofStore s.2)
 
 /-- The store of a tuple's values. -/
-def toStore : {cs : List Code} → Tuple cs → Store cs
+@[expose] public def toStore : {cs : List Code} → Tuple cs → Store cs
   | [], _ => ()
   | [_], x => (x, ())
   | _ :: _ :: _, x => (x.1, toStore x.2)
@@ -649,7 +647,7 @@ end Tuple
 
 /-- The argument of a call for each parameter: an atom passed by value, or a place passed by
 reference, which Core borrows next to the call. -/
-inductive Args (scope : List Code) : List Param → Type 1
+public inductive Args (scope : List Code) : List Param → Type 1
   /-- no arguments -/
   | nil : Args scope []
   /-- an atom passed by value, then the rest -/
@@ -669,12 +667,12 @@ inductive Args (scope : List Code) : List Param → Type 1
     (rest : Args scope ps) : Args scope (Param.bySlice exclusive c :: ps)
 
 /-- A Core atom under `n` more binders. -/
-def shiftAtom (n : Nat) : Core.Atom → Core.Atom
+@[expose] public def shiftAtom (n : Nat) : Core.Atom → Core.Atom
   | .var i => .var (i + n)
   | a => a
 
 /-- A Core place under `n` more binders. -/
-def shiftPlace (n : Nat) : Core.Place → Core.Place
+@[expose] public def shiftPlace (n : Nat) : Core.Place → Core.Place
   | .var i => .var (i + n)
   | .field base k => .field (shiftPlace n base) k
   | .index base a => .index (shiftPlace n base) (shiftAtom n a)
@@ -683,7 +681,7 @@ def shiftPlace (n : Nat) : Core.Place → Core.Place
 /-- Each borrow of `bs`, whether it is exclusive, its Core type and its place, bound by a `let`
 around `body`, the first outermost, each place under the binders of the borrows before it, which
 are `n` in all before the first. -/
-def borrowLets : Nat → List (Bool × Core.Ty × Core.Place) → Core.Exp → Core.Exp
+@[expose] public def borrowLets : Nat → List (Bool × Core.Ty × Core.Place) → Core.Exp → Core.Exp
   | _, [], body => body
   | n, (exclusive, ty, p) :: rest, body =>
     .letIn ty (.borrow exclusive (shiftPlace n p)) (borrowLets (n + 1) rest body)
@@ -693,7 +691,7 @@ namespace Args
 variable {scope : List Code}
 
 /-- The number of arguments passed by reference. -/
-def refs {ps : List Param} : Args scope ps → Nat
+@[expose] public def refs {ps : List Param} : Args scope ps → Nat
   | .nil => 0
   | .val _ rest => rest.refs
   | .ref _ _ rest => rest.refs + 1
@@ -701,7 +699,7 @@ def refs {ps : List Param} : Args scope ps → Nat
 
 /-- The Core atoms of a call whose arguments passed by reference Core binds by `let`s next to the
 call, the last innermost, so that the atoms passed by value are `shift` binders further out. -/
-def atoms {ps : List Param} (shift : Nat) : Args scope ps → List Core.Atom
+@[expose] public def atoms {ps : List Param} (shift : Nat) : Args scope ps → List Core.Atom
   | .nil => []
   | .val a rest => shiftAtom shift a.erase :: rest.atoms shift
   | .ref _ _ rest => .var rest.refs :: rest.atoms shift
@@ -709,7 +707,7 @@ def atoms {ps : List Param} (shift : Nat) : Args scope ps → List Core.Atom
 
 /-- The arguments passed by reference, in order: whether each is exclusive, its Core type and its
 Core place. -/
-def borrows {ps : List Param} : Args scope ps → List (Bool × Core.Ty × Core.Place)
+@[expose] public def borrows {ps : List Param} : Args scope ps → List (Bool × Core.Ty × Core.Place)
   | .nil => []
   | .val _ rest => rest.borrows
   | .ref (c := c) exclusive p rest => (exclusive, .ref exclusive c.ty, p.erase) :: rest.borrows
@@ -717,11 +715,11 @@ def borrows {ps : List Param} : Args scope ps → List (Bool × Core.Ty × Core.
 
 /-- The Core term of a call `call atoms`, with the arguments passed by reference borrowed by
 `let`s around it. -/
-def erase {ps : List Param} (args : Args scope ps) (call : List Core.Atom → Core.Exp) : Core.Exp :=
+@[expose] public def erase {ps : List Param} (args : Args scope ps) (call : List Core.Atom → Core.Exp) : Core.Exp :=
   borrowLets 0 args.borrows (call (args.atoms args.refs))
 
 /-- Whether each argument passed by reference is a place without an element. -/
-def static {ps : List Param} : Args scope ps → Bool
+@[expose] public def static {ps : List Param} : Args scope ps → Bool
   | .nil => true
   | .val _ rest => rest.static
   | .ref _ p rest => p.static && rest.static
@@ -729,7 +727,7 @@ def static {ps : List Param} : Args scope ps → Bool
 
 /-- The number of arguments that a call borrows or writes back: the places passed by reference
 and the exclusive slices. -/
-def lent {ps : List Param} : Args scope ps → Nat
+@[expose] public def lent {ps : List Param} : Args scope ps → Nat
   | .nil => 0
   | .val _ rest | .span false _ _ _ _ rest => rest.lent
   | .ref _ _ rest | .span true _ _ _ _ rest => rest.lent + 1
@@ -737,12 +735,12 @@ def lent {ps : List Param} : Args scope ps → Nat
 /-- Whether Core's write-back of the final values and the denotation's agree: there is at most
 one argument that is borrowed or written back, or each place passed by reference is without an
 element, so that writing one leaves the others resolving to the paths Core borrowed. -/
-def ok {ps : List Param} (args : Args scope ps) : Bool :=
+@[expose] public def ok {ps : List Param} (args : Args scope ps) : Bool :=
   args.lent ≤ 1 || args.static
 
 /-- Pass the values the arguments pass, the values of the atoms and of the places, to `k`; a
 place out of range has none. -/
-def storeK {A : Type} {ps : List Param} :
+@[expose] public def storeK {A : Type} {ps : List Param} :
     Args scope ps → Store scope → (Store (Param.codes ps) → Option A) → Option A
   | .nil, _, k => k ()
   | .val a rest, s, k => rest.storeK s fun xs => k (a.den s, xs)
@@ -753,7 +751,7 @@ def storeK {A : Type} {ps : List Param} :
 /-- Pass the store with the final values `fs` written to the places passed by exclusive
 reference and to the arrays of the exclusive slices to `k`, writing each to the store as the ones
 before it left it, where the slices are those of the store `s0` of the call. -/
-def writeK {A : Type} {ps : List Param} :
+@[expose] public def writeK {A : Type} {ps : List Param} :
     Args scope ps →
       Store scope → Store scope → Store (Param.finals ps) → (Store scope → Option A) → Option A
   | .nil, _, s, _, k => k s
@@ -767,7 +765,7 @@ def writeK {A : Type} {ps : List Param} :
 
 /-- Whether the arguments keep the variable of de Bruijn index `i`, which a call assigns when it
 passes a place of it by exclusive reference. -/
-def keeps {ps : List Param} : Args scope ps → Nat → Bool
+@[expose] public def keeps {ps : List Param} : Args scope ps → Nat → Bool
   | .nil, _ => true
   | .val _ rest, i => rest.keeps i
   | .ref false _ rest, i => rest.keeps i
@@ -778,7 +776,7 @@ def keeps {ps : List Param} : Args scope ps → Nat → Bool
 end Args
 
 /-- The function of its arguments whose body takes them as a store, first argument first. -/
-def Fun.collect {T : Type} : (cs : List Code) → (Store cs → T) → Fun cs T
+@[expose] public def Fun.collect {T : Type} : (cs : List Code) → (Store cs → T) → Fun cs T
   | [], body => body ()
   | _ :: cs, body => fun x => Fun.collect cs fun xs => body (x, xs)
 
@@ -786,37 +784,37 @@ def Fun.collect {T : Type} : (cs : List Code) → (Store cs → T) → Fun cs T
 callee's arguments, which `pre xs` passes on, calls `call` with them, and converts what the call
 gives back with `post`. A callee whose types name its arguments, as the final value of an
 exclusive slice and a reader's window do, is called through such a view. -/
-def Fun.via {cs : List Code} {T Y : Type} {R : Y → Type}
+@[expose] public def Fun.via {cs : List Code} {T Y : Type} {R : Y → Type}
     (pre : Store cs → (Y → Option T) → Option T) (call : (y : Y) → Option (R y))
     (post : (y : Y) → R y → Option T) : Fun cs (Option T) :=
   Fun.collect cs fun xs => pre xs fun y => bind (call y) (post y)
 
 /-- What a call of a function whose parameters are `ps` gives back: its result, then the final
 values of its exclusive reference parameters. -/
-abbrev Out (result : Code) (ps : List Param) : Type :=
+public abbrev Out (result : Code) (ps : List Param) : Type :=
   Tuple (result :: Param.finals ps)
 
 /-- The result of what a call gives back. -/
-def Out.result {result : Code} {ps : List Param} (o : Out result ps) : result.lean :=
+@[expose] public def Out.result {result : Code} {ps : List Param} (o : Out result ps) : result.lean :=
   (Tuple.toStore (cs := result :: Param.finals ps) o).1
 
 /-- The final values of what a call gives back. -/
-def Out.finals {result : Code} {ps : List Param} (o : Out result ps) : Store (Param.finals ps) :=
+@[expose] public def Out.finals {result : Code} {ps : List Param} (o : Out result ps) : Store (Param.finals ps) :=
   (Tuple.toStore (cs := result :: Param.finals ps) o).2
 
 /-- What a call of an effectful function gives back: `Out`, then the world after the call. -/
-def OutFx : List Code → Type
+@[expose] public def OutFx : List Code → Type
   | [] => World
   | c :: cs => c.lean × OutFx cs
 
 /-- `OutFx` of a store's values and a world. -/
-def OutFx.mk : {cs : List Code} → Store cs → World → OutFx cs
+@[expose] public def OutFx.mk : {cs : List Code} → Store cs → World → OutFx cs
   | [], _, w => w
   | _ :: _, s, w => (s.1, OutFx.mk s.2 w)
 
 /-- A function that a body calls: its normal form, which a call names as a constant, and its
 symbol. This is a mix: `paramsWf` is evidence and the rest is data. -/
-structure Callee where
+public structure Callee where
   /-- the parameters -/
   params : List Param
   /-- the code of the result -/
@@ -829,13 +827,13 @@ structure Callee where
   paramsWf : Param.wf params = true
 
 /-- The Core signature of a callee. -/
-def Callee.sig (g : Callee) : Core.Sig :=
+@[expose] public def Callee.sig (g : Callee) : Core.Sig :=
   ⟨g.params.map Param.ty, g.result.ty⟩
 
 /-- An extern or an effectful function that a body calls, which a call reaches through the run's
 context rather than through a normal form. This is a mix: `sigParams` and `paramsWf` are evidence
 and the rest is data. -/
-structure FxCallee where
+public structure FxCallee where
   /-- the parameters -/
   params : List Param
   /-- the code of the result -/
@@ -850,12 +848,12 @@ structure FxCallee where
   paramsWf : Param.wf params = true
 
 /-- The result type of a binary operation on a scalar type: `Bool` for a comparison. -/
-abbrev binResult : BinOp → Core.Scalar → Core.Scalar
+public abbrev binResult : BinOp → Core.Scalar → Core.Scalar
   | .eq, _ | .ne, _ | .lt, _ | .le, _ => .bool
   | _, s => s
 
 /-- The result type of a unary operation on a scalar type. -/
-abbrev unResult : UnOp → Core.Scalar → Core.Scalar
+public abbrev unResult : UnOp → Core.Scalar → Core.Scalar
   | .not, s => s
   | .toU64, _ => .u64
   | .toU8, _ | .toU8W, _ => .u8
@@ -863,7 +861,7 @@ abbrev unResult : UnOp → Core.Scalar → Core.Scalar
   | .conv t, _ | .convW t, _ => t
 
 /-- The code of the `Result` returned by a checked operation on a scalar type. -/
-abbrev checkedResult : Core.Scalar → Code
+public abbrev checkedResult : Core.Scalar → Code
   | .u64 => ⟨Result Unit UInt64, inferInstance⟩
   | .u8 => ⟨Result Unit UInt8, inferInstance⟩
   | .bool => ⟨Result Unit Bool, inferInstance⟩
@@ -875,7 +873,7 @@ abbrev checkedResult : Core.Scalar → Code
 /-- A checked operation on Lean values, passed to `k`: a `Result` holding `ok` when the result
 fits or `err ()` when it does not, or `none` for a type without checked arithmetic or a size
 addition or multiplication that exceeds `sizeMax` and would depend on the width of a word. -/
-def checkedK {A : Type} (op : CheckedOp) (s : Core.Scalar) (a b : s.code.lean)
+@[expose] public def checkedK {A : Type} (op : CheckedOp) (s : Core.Scalar) (a b : s.code.lean)
     (k : (checkedResult s).lean → Option A) : Option A :=
   match op with
   | .add =>
@@ -899,7 +897,7 @@ def checkedK {A : Type} (op : CheckedOp) (s : Core.Scalar) (a b : s.code.lean)
 
 /-- A binary operation on Lean values, passed to `k`: a partial one through `bind`, and `none`
 for an operation a type does not have. -/
-def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
+@[expose] public def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     (k : (binResult op s).code.lean → Option A) : Option A :=
   match op with
   | .add =>
@@ -1067,7 +1065,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
 
 /-- A unary operation on a Lean value, passed to `k`: a partial one through `bind`, and `none` for
 an operation a type does not have. -/
-def unK {A : Type} (op : UnOp) (s : Core.Scalar) (a : s.code.lean)
+@[expose] public def unK {A : Type} (op : UnOp) (s : Core.Scalar) (a : s.code.lean)
     (k : (unResult op s).code.lean → Option A) : Option A :=
   match op with
   | .not =>
@@ -1138,7 +1136,7 @@ def unK {A : Type} (op : UnOp) (s : Core.Scalar) (a : s.code.lean)
 
 /-- The variables an `if` or a loop assigns, each with the name the program gives it, which a join
 gives back and a loop carries from one iteration to the next. -/
-inductive Vars (scope : List Code) : List Code → Type 1
+public inductive Vars (scope : List Code) : List Code → Type 1
   /-- no variables -/
   | nil : Vars scope []
   /-- a variable and its name, then the rest -/
@@ -1149,18 +1147,18 @@ inductive Vars (scope : List Code) : List Code → Type 1
 namespace Vars
 
 /-- The de Bruijn indices of the variables. -/
-def idxs {scope cs : List Code} : Vars scope cs → List Nat
+@[expose] public def idxs {scope cs : List Code} : Vars scope cs → List Nat
   | .nil => []
   | .cons _ v rest => v.idx :: rest.idxs
 
 /-- The variables' values in a store. -/
-def pick {scope cs : List Code} : Vars scope cs → Store scope → Store cs
+@[expose] public def pick {scope cs : List Code} : Vars scope cs → Store scope → Store cs
   | .nil, _ => ()
   | .cons _ v rest, s => (v.get s, rest.pick s)
 
 /-- Run `k` on a store with the variables' values replaced by those of a tuple, each bound by a
 `let` that carries its name. -/
-def unpick {scope cs : List Code} {A : Type} :
+@[expose] public def unpick {scope cs : List Code} {A : Type} :
     Vars scope cs → Store cs → Store scope → (Store scope → Option A) → Option A
   | .nil, _, s, k => k s
   | .cons n v rest, p, s, k =>
@@ -1169,13 +1167,13 @@ def unpick {scope cs : List Code} {A : Type} :
 
 /-- Whether each variable of the scope is one of the variables or one that `keeps` holds of, so
 that a term which keeps the others changes nothing but the variables. -/
-def covers {scope cs : List Code} (vars : Vars scope cs) (keeps : Nat → Bool) : Bool :=
+@[expose] public def covers {scope cs : List Code} (vars : Vars scope cs) (keeps : Nat → Bool) : Bool :=
   (List.range scope.length).all fun i => vars.idxs.contains i || keeps i
 
 end Vars
 
 /-- What a join gives back or a loop carries, `T`, after the world when `world` holds. -/
-def Carried : Bool → Type → Type
+@[expose] public def Carried : Bool → Type → Type
   | false, T => T
   | true, T => World × T
 
@@ -1184,17 +1182,17 @@ namespace Carried
 variable {T : Type}
 
 /-- `x`, after the world `w` when the state holds the world. -/
-def mk : {world : Bool} → World → T → Carried world T
+@[expose] public def mk : {world : Bool} → World → T → Carried world T
   | false, _, x => x
   | true, w, x => (w, x)
 
 /-- The state without the world. -/
-def val : {world : Bool} → Carried world T → T
+@[expose] public def val : {world : Bool} → Carried world T → T
   | false, x => x
   | true, p => p.2
 
 /-- The world the state holds, or `w` for a state without one. -/
-def world : {world : Bool} → Carried world T → World → World
+@[expose] public def world : {world : Bool} → Carried world T → World → World
   | false, _, w => w
   | true, p, _ => p.1
 
@@ -1203,7 +1201,7 @@ end Carried
 /-- What follows a join from the world `w` whose branches are `x`: `k` of the world the branches
 give back, or `w` when they do not, and the rest of their result. A join that gives back the world
 is `Effect.bindJoin`. -/
-def joinThen {T B : Type} :
+@[expose] public def joinThen {T B : Type} :
     (world : Bool) → World → Option (Carried world T) → (World → T → Option B) → Option B
   | false, w, x, k => bind x (k w)
   | true, w, x, k => Effect.bindJoin w x k
@@ -1211,7 +1209,7 @@ def joinThen {T B : Type} :
 /-- What a run of a term goes on to from the store and the world with which it leaves the term:
 a `return` with its value, a `break`, a `continue`, or the end of the term with its value. This
 is data. -/
-structure Kont (result : Code) (scope : List Code) (c : Code) (A : Type) where
+public structure Kont (result : Code) (scope : List Code) (c : Code) (A : Type) where
   /-- what a `return` goes on to -/
   ret : Store scope → World → result.lean → Option A
   /-- what a `break` goes on to -/
@@ -1222,12 +1220,12 @@ structure Kont (result : Code) (scope : List Code) (c : Code) (A : Type) where
   next : Store scope → World → c.lean → Option A
 
 /-- `Empty`, the type of what a loop without `return` returns. -/
-def Code.empty : Code :=
+@[expose] public def Code.empty : Code :=
   ⟨Empty, inferInstance⟩
 
 /-- The code of the value with which a loop leaves the function: the result's, or `Empty` for a
 loop without `return`. -/
-def retCode (returns : Bool) (result : Code) : Code :=
+@[expose] public def retCode (returns : Bool) (result : Code) : Code :=
   match returns with
   | true => result
   | false => Code.empty
@@ -1235,13 +1233,13 @@ def retCode (returns : Bool) (result : Code) : Code :=
 /-- The step with which an iteration returns `x` with the carried state `s`, in a loop that
 returns; a loop without `return` has none, and fails as a failed check does, which `vcgen` reads
 in a branch that never runs. -/
-def retStep {result : Code} {β : Type} :
+@[expose] public def retStep {result : Code} {β : Type} :
     (returns : Bool) → result.lean → β → Option (Loop.Step (retCode returns result).lean β)
   | true, x, s => pure (.ret x s)
   | false, _, _ => throw ()
 
 /-- What follows a loop: the function's return when the loop returned, and otherwise `next`. -/
-def afterLoop {result : Code} {A : Type} :
+@[expose] public def afterLoop {result : Code} {A : Type} :
     (returns : Bool) →
       Option (retCode returns result).lean → (result.lean → Option A) → Option A → Option A
   | true, r, ret, next => Loop.after r ret next
@@ -1250,7 +1248,7 @@ def afterLoop {result : Code} {A : Type} :
 /-- The value a joined branch gives back: its own; in a join whose branch may return, either the
 value it returns or its own; and in a join whose branch may `break` or `continue`, either how it
 left the block or its own value. -/
-def joinVal (returns leaves : Bool) (result c : Code) : Type :=
+@[expose] public def joinVal (returns leaves : Bool) (result c : Code) : Type :=
   match leaves, returns with
   | true, _ => Loop.Leave result.lean ⊕ c.lean
   | false, true => result.lean ⊕ c.lean
@@ -1258,7 +1256,7 @@ def joinVal (returns leaves : Bool) (result c : Code) : Type :=
 
 /-- A joined branch's return of `x`, which `mk` gives back with the variables; a join whose
 branches never leave the block has none. -/
-def joinRet {result c : Code} {β : Type} :
+@[expose] public def joinRet {result c : Code} {β : Type} :
     (returns leaves : Bool) → result.lean → (joinVal returns leaves result c → β) → Option β
   | _, true, x, mk => pure (mk (.inl (.ret x)))
   | true, false, x, mk => pure (mk (.inl x))
@@ -1266,20 +1264,20 @@ def joinRet {result c : Code} {β : Type} :
 
 /-- A joined branch's `break` or `continue`, `l`, which `mk` gives back with the variables; a join
 whose branches never `break` or `continue` has none. -/
-def joinLeave {result c : Code} {β : Type} {returns : Bool} :
+@[expose] public def joinLeave {result c : Code} {β : Type} {returns : Bool} :
     (leaves : Bool) → Loop.Leave result.lean → (joinVal returns leaves result c → β) → Option β
   | true, l, mk => pure (mk (.inl l))
   | false, _, _ => none
 
 /-- A joined branch's own value `x`. -/
-def joinNext {result c : Code} : (returns leaves : Bool) → c.lean → joinVal returns leaves result c
+@[expose] public def joinNext {result c : Code} : (returns leaves : Bool) → c.lean → joinVal returns leaves result c
   | _, true, x => .inr x
   | true, false, x => .inr x
   | false, false, x => x
 
 /-- What follows a join: the function's return when the branch returned, the loop's `brk` or
 `cont` when it broke or continued, and otherwise `next`. -/
-def afterJoin {result c : Code} {A : Type} :
+@[expose] public def afterJoin {result c : Code} {A : Type} :
     (returns leaves : Bool) →
       joinVal returns leaves result c →
         (result.lean → Option A) → Option A → Option A → (c.lean → Option A) → Option A
@@ -1293,25 +1291,25 @@ variable {result : Code} {scope : List Code} {c : Code} {A : Type}
 
 /-- The continuations of a function's body: a `return` and the end of the body give `finish` of
 their value, the store and the world. -/
-def body {T : Type} (result : Code) (scope : List Code)
+@[expose] public def body {T : Type} (result : Code) (scope : List Code)
     (finish : result.lean → Store scope → World → T) : Kont result scope result T :=
   ⟨fun s w x => pure (finish x s w), fun _ _ => none, fun _ _ => none, fun s w x =>
     pure (finish x s w)⟩
 
 /-- The continuations inside the binder of one more variable, which they drop. -/
-def under {d : Code} (k : Kont result scope c A) : Kont result (d :: scope) c A :=
+@[expose] public def under {d : Code} (k : Kont result scope c A) : Kont result (d :: scope) c A :=
   ⟨fun s w x => k.ret s.2 w x, fun s w => k.brk s.2 w, fun s w => k.cont s.2 w, fun s w x =>
     k.next s.2 w x⟩
 
 /-- The continuations with another end. -/
-def withNext {d : Code} (k : Kont result scope c A)
+@[expose] public def withNext {d : Code} (k : Kont result scope c A)
     (next : Store scope → World → d.lean → Option A) : Kont result scope d A :=
   ⟨k.ret, k.brk, k.cont, next⟩
 
 /-- The continuations of a joined branch, which gives back the world when `world` holds, then its
 value, or the value it returns when `returns` holds, or its `break` or `continue` when `leaves`
 holds, with the variables `vars`. -/
-def join {cs : List Code} (vars : Vars scope cs) (returns leaves world : Bool) :
+@[expose] public def join {cs : List Code} (vars : Vars scope cs) (returns leaves world : Bool) :
     Kont result scope c (Carried world (joinVal returns leaves result c × Tuple cs)) :=
   ⟨fun s w x => joinRet returns leaves x fun v => Carried.mk w (v, Tuple.ofStore (vars.pick s)),
     fun s w => joinLeave leaves .brk fun v => Carried.mk w (v, Tuple.ofStore (vars.pick s)),
@@ -1321,7 +1319,7 @@ def join {cs : List Code} (vars : Vars scope cs) (returns leaves world : Bool) :
 /-- The continuations of the body of a loop that carries the world when `world` holds and the
 variables `vars`, under the binder of its counter: each iteration ends in a step with the carried
 state as it leaves it. -/
-def loop {cs : List Code} {d e : Code} (vars : Vars scope cs) (returns world : Bool) :
+@[expose] public def loop {cs : List Code} {d e : Code} (vars : Vars scope cs) (returns world : Bool) :
     Kont result (d :: scope) e
       (Loop.Step (retCode returns result).lean (Carried world (Tuple cs))) :=
   ⟨fun s w x => retStep returns x (Carried.mk w (Tuple.ofStore (vars.pick s.2))), fun s w =>
@@ -1333,8 +1331,8 @@ end Kont
 
 /-- The counter of a loop over a scalar type, as the normal form steps it. `Bool` is never a
 counter, and its instance here only makes the function total. -/
-@[instance_reducible]
-def _root_.Millipede.Core.Scalar.counter : (s : Core.Scalar) → Counter s.code.lean
+@[expose, instance_reducible]
+public def _root_.Millipede.Core.Scalar.counter : (s : Core.Scalar) → Counter s.code.lean
   | .u64 => inferInstanceAs (Counter UInt64)
   | .u8 => inferInstanceAs (Counter UInt8)
   | .usize => inferInstanceAs (Counter usize)
@@ -1347,7 +1345,7 @@ def _root_.Millipede.Core.Scalar.counter : (s : Core.Scalar) → Counter s.code.
 
 /-- The head of a loop `for name in lo...<hi` over a counter of scalar type `ty`, which runs at
 most `limit` times, whether its body returns, and whether it carries the world. This is data. -/
-structure LoopHead (scope : List Code) where
+public structure LoopHead (scope : List Code) where
   /-- the counter's type -/
   ty : Core.Scalar
   /-- the counter's first value -/
@@ -1368,7 +1366,7 @@ structure LoopHead (scope : List Code) where
 each of the other constructors in an arm of its own, with the evidence that the encoding of a value of the constructor is the tag and the
 payload's. The evidence holds by evaluation of the enum's `Data` instance at each constructor.
 This is a mix: `build_val` and `split` are evidence and the rest is data. -/
-structure Ctor (c d : Code) where
+public structure Ctor (c d : Code) where
   /-- the constructor's tag -/
   tag : Nat
   /-- the arm of the constructor and the rest of a `match`, which takes the value -/
@@ -1384,18 +1382,18 @@ structure Ctor (c d : Code) where
         (∃ t v, t ≠ tag ∧ c.val x = .enum t v ∧ case x f g = g x)
 
 /-- `n` arms that never run, before the arms `arms`, so that the arm at `arms`' head is arm `n`. -/
-def padArms : Nat → Core.ExpList → Core.ExpList
+@[expose] public def padArms : Nat → Core.ExpList → Core.ExpList
   | 0, arms => arms
   | n + 1, arms => .cons .brk (padArms n arms)
 
 /-- The arms of a Core `match` after the first `n`. -/
-def dropArms : Nat → Core.ExpList → Core.ExpList
+@[expose] public def dropArms : Nat → Core.ExpList → Core.ExpList
   | 0, arms => arms
   | _ + 1, .nil => .nil
   | n + 1, .cons _ rest => dropArms n rest
 
 /-- The arms after the first `n` of a Core term that is a `match`, and none of any other term. -/
-def armsAfter (n : Nat) : Core.Exp → Core.ExpList
+@[expose] public def armsAfter (n : Nat) : Core.Exp → Core.ExpList
   | .matchEnum _ arms => dropArms n arms
   | _ => .nil
 
@@ -1405,7 +1403,7 @@ has code `result` and which calls the functions `callees`. Each constructor but 
 loop carry what the denotation needs to write the normal form. The arms of a `match` are a chain
 of terms, one for each constructor, each of which erases to the Core `match` whose arms before
 its own never run, so that a proof by induction on terms reaches each arm. -/
-inductive Exp (callees : List Callee) (result : Code) : List Code → Code → Type 1
+public inductive Exp (callees : List Callee) (result : Code) : List Code → Code → Type 1
   /-- the value of an atom -/
   | atom {scope : List Code} {c : Code} (a : Atom scope c) : Exp callees result scope c
   /-- a binary operation on scalars -/
@@ -1506,7 +1504,7 @@ namespace Exp
 variable {callees : List Callee} {result : Code}
 
 /-- The Core term. -/
-def erase {scope : List Code} {c : Code} : Exp callees result scope c → Core.Exp
+@[expose] public def erase {scope : List Code} {c : Code} : Exp callees result scope c → Core.Exp
   | .atom a => .atom a.erase
   | .bin op s a b => .bin op s a.erase b.erase
   | .checked op s a b => .checked op s a.erase b.erase
@@ -1536,7 +1534,7 @@ def erase {scope : List Code} {c : Code} : Exp callees result scope c → Core.E
 
 /-- Whether a term never assigns the variable of de Bruijn index `i`; a loop is taken to assign
 each variable it carries. -/
-def keeps {scope : List Code} {c : Code} : Exp callees result scope c → Nat → Bool
+@[expose] public def keeps {scope : List Code} {c : Code} : Exp callees result scope c → Nat → Bool
   | .letIn _ bound body, i => bound.keeps i && body.keeps (i + 1)
   | .assign p rhs, i => p.root != i && rhs.keeps i
   | .seq first second, i => first.keeps i && second.keeps i
@@ -1550,7 +1548,7 @@ def keeps {scope : List Code} {c : Code} : Exp callees result scope c → Nat �
   | _, _ => true
 
 /-- Whether a term calls the world, with a call of an extern or of an effectful function. -/
-def fx {scope : List Code} {c : Code} : Exp callees result scope c → Bool
+@[expose] public def fx {scope : List Code} {c : Code} : Exp callees result scope c → Bool
   | .callFx .. => true
   | .letIn _ bound body => bound.fx || body.fx
   | .assign _ rhs => rhs.fx
@@ -1564,7 +1562,7 @@ def fx {scope : List Code} {c : Code} : Exp callees result scope c → Bool
 
 /-- Whether a term is the arms of a `match` on the variable of de Bruijn index `i` from the arm
 of the constructor of tag `tag`. -/
-def armsAt {scope : List Code} {c : Code} : Exp callees result scope c → Nat → Nat → Bool
+@[expose] public def armsAt {scope : List Code} {c : Code} : Exp callees result scope c → Nat → Nat → Bool
   | .armsCons v con _ _, i, tag => v.idx == i && con.tag == tag
   | .armsNil v, i, _ => v.idx == i
   | _, _, _ => false
@@ -1572,7 +1570,7 @@ def armsAt {scope : List Code} {c : Code} : Exp callees result scope c → Nat �
 /-- Whether the branches of each join, and the body of each loop, assign only the variables the
 join gives back or the loop carries among those of the scope, and give back the world exactly
 when they call it. The denotation of a term for which this fails may lose an assignment. -/
-def ok {scope : List Code} {c : Code} : Exp callees result scope c → Bool
+@[expose] public def ok {scope : List Code} {c : Code} : Exp callees result scope c → Bool
   | .letIn _ bound body => bound.ok && body.ok
   | .assign _ rhs => rhs.ok
   | .seq first second => first.ok && second.ok
@@ -1589,7 +1587,7 @@ def ok {scope : List Code} {c : Code} : Exp callees result scope c → Bool
 /-- The denotation in continuation-passing style, against the context `ctx` of a run: run the
 term on a store and a world, and pass the store and the world with which it leaves, and its value,
 to the continuation of `k` for the way it leaves. -/
-noncomputable def den {A : Type} (ctx : Core.Ctx) {scope : List Code} {c : Code} :
+@[expose] public noncomputable def den {A : Type} (ctx : Core.Ctx) {scope : List Code} {c : Code} :
     Exp callees result scope c → Store scope → World → Kont result scope c A → Option A
   | .atom a, s, w, k => k.next s w (a.den s)
   | .bin op ty a b, s, w, k => binK op ty (a.den s) (b.den s) (k.next s w)
@@ -1651,7 +1649,7 @@ the value the body returns or finishes with and the final values of the exclusiv
 slice parameters. The context and the world are any run's, which the denotation of a body that
 calls no extern never reads, so that its partial evaluation leaves them out. `mp def` writes the
 normal form over the parameters as Lean variables, which the codes of `params` may name. -/
-noncomputable def normalForm {callees : List Callee} {result : Code} (ctx : Core.Ctx)
+@[expose] public noncomputable def normalForm {callees : List Callee} {result : Code} (ctx : Core.Ctx)
     (world : World) (params : List Param) (body : Exp callees result (entryScope params) result)
     (xs : Store (Param.codes params)) : Option (Out result params) :=
   body.den ctx (entryStore params xs) world
@@ -1659,7 +1657,7 @@ noncomputable def normalForm {callees : List Callee} {result : Code} (ctx : Core
 
 /-- The normal form of an effectful function, over the context of a run and the world before the
 call: the denotation, which gives back what `normalForm` gives and the world after the call. -/
-noncomputable def normalFormFx {callees : List Callee} {result : Code} (params : List Param)
+@[expose] public noncomputable def normalFormFx {callees : List Callee} {result : Code} (params : List Param)
     (body : Exp callees result (entryScope params) result) (ctx : Core.Ctx) (world : World)
     (xs : Store (Param.codes params)) : Option (OutFx (result :: Param.finals params)) :=
   body.den ctx (entryStore params xs) world
