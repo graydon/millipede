@@ -73,10 +73,13 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
   - **Wave 2D — Sugar Migration 2 (`093a3646`):** Migrated `Kv/{KvProto,KvStore}`, `Lz4Frame`,
     `Wg/{WgConfig,WgText}`, `LruCache`, `Crypto/Record`, `Lib/BufIo`, and `Tests/LibCodec` to
     `Monad Parser` `do` notation and Swift-like `try`.
-- **Active workstreams (Wave 2C — tighten compiler `public section`s from `50b7eca1`):**
-  - `Core` + `Translate` (25 files, `taskset -c 0-5`) — running
+- **Active workstreams (Wave 2C — tighten compiler `public section`s from `50b7eca1`, plus `try` → `try?`):**
+  - `Core` + `Translate` (25 files, `d25e87b2`) — in merge gate (`task-580`)
   - `Compile` (81 files, `taskset -c 24-29`) — running
   - `Target` (84 files, `taskset -c 30-35`) — running
+  - **Prefix `try?` syntax (`taskset -c 36-41`):** switch `Result` early-return sugar in
+    `mp def` from `try` to 1-line prefix `try?` (`Meta/{Ops,Check}.lean`, `Tests/`, `Lib/`,
+    `Examples/`) — running
 - **Modularity audit:**
   - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `6ee3eee9` (2026-12-24T06:34Z,
     covering `dc1b803e..6ee3eee9`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
@@ -87,7 +90,10 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
     `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is `scripts/githooks` and no guard
     files differ from `HEAD`.
 - **Queued after active workstreams:**
-  1. **Stage 2+ of `doc/plans/32bit.md`:** `Obj.Machine.riscv32`, ELF32 encoding/decoding/loader
+  1. **Wave 2C follow-up:** Fix `scripts/loc.sh --breakdown` to track `public section` state so
+     unadorned `theorem` outside `public section` counts under `Priv`, and record before/after
+     `scripts/audit-surface.sh` numbers here.
+  2. **Stage 2+ of `doc/plans/32bit.md`:** `Obj.Machine.riscv32`, ELF32 encoding/decoding/loader
      proofs in `Millipede/Object/`, and `RelocKind.abs32` in `Millipede/Object/Link.lean`.
 - **Deferred owner decision:**
   - SIMD (`doc/plans/simd.md`) remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
