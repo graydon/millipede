@@ -6,8 +6,8 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `50b7eca1` (`main`, `gate: green` 27/27), `compiler` is `122,738` LOC (`<= 150,000`, `lean-fmt`
-formatted), `stdlib` is `25,285` LOC, `examples` is `59,379` LOC, and `tests` is `15,796` LOC.
+At `093a3646` (`main`, `gate: green` 27/27), `compiler` is `122,549` LOC (`<= 150,000`, `lean-fmt`
+formatted), `stdlib` is `25,380` LOC, `examples` is `59,666` LOC, and `tests` is `15,794` LOC.
 Baseline `audit-surface.sh`: `3,977` non-private / `590` private compiler theorems (`14,742`
 non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-headline closure).
 `scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`572` functions).
@@ -65,21 +65,19 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
     `Tests/LibCodec.lean`, `Examples/Ssh/Channel.lean`).
   - **Wave 2B (`50b7eca1`):** Applied `~/.local/bin/lean-fmt` (`line-width = 100`) across 351
     compiler files (`compiler 122,738` LOC) and removed the 6 stale pre-batch formatting branches.
+  - **Wave 2C (`dfa29fde`):** Tightened `Link` (27 files), `Object` (27 files), and `Backend` (56 files)
+    off blanket `@[expose] public section`.
+  - **Wave 2D — Sugar Migration 2 (`093a3646`):** Migrated `Kv/{KvProto,KvStore}`, `Lz4Frame`,
+    `Wg/{WgConfig,WgText}`, `LruCache`, `Crypto/Record`, `Lib/BufIo`, and `Tests/LibCodec` to
+    `Monad Parser` `do` notation and Swift-like `try`.
 - **Active workstreams (Wave 2C — tighten compiler `public section`s from `50b7eca1`):**
   - `Core` + `Translate` (25 files, `taskset -c 0-5`) — running
-  - `Object` (27 files, `taskset -c 6-11`) — **done** (`bc258445`, 191 public / 238 private theorems)
-  - `Link` (27 files, `taskset -c 12-17`) — **done** (`40f9713c`, 191 public / 136 private theorems)
-  - `Backend` (56 files, `taskset -c 18-23`) — running
   - `Compile` (81 files, `taskset -c 24-29`) — running
   - `Target` (84 files, `taskset -c 30-35`) — running
 - **Active workstreams (Wave 2D — `Monad Parser` + Swift-like `try` migration from `50b7eca1`):**
   - **Sugar Migration 1 (`Examples/Ssh/*`, `taskset -c 36-41`):** migrate remaining
     `bindP`/`pureP`/`failP`/`seqRightP` pure specs in `Channel`, `Keys`, `Sftp` to `do` notation,
     and flatten manual `| err ... => return err ...` pyramids across `Ssh/*` using Swift-like `try`.
-  - **Sugar Migration 2 (`Examples/{Kv,Lz4,Wg,Lru,Crypto}/*` + `Lib/BufIo.lean` + `Tests/LibCodec.lean`, `taskset -c 42-47`):**
-    migrate `bindP`/`pureP`/`failP`/`seqRightP` pure specs in `KvProto` and demo specs in
-    `Tests/LibCodec` to `do` notation, and flatten manual `| err ... => return err ...` pyramids
-    using Swift-like `try`.
 - **Modularity audit:**
   - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `6ee3eee9` (2026-12-24T06:34Z,
     covering `dc1b803e..6ee3eee9`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
