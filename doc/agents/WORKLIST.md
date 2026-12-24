@@ -76,13 +76,12 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
     `Monad Parser` `do` notation and Swift-like `try`.
   - **Prefix `try?` syntax (`3b3d5382`):** Switched `Result` early-return sugar in `mp def` from
     3-line `try` to 1-line prefix `try?` (`Meta/{Ops,Check}.lean`, `Tests/`, `Lib/`, `Examples/`).
+  - **32-bit Stage 2 (`3e7e4d50`):** `Obj.Machine.riscv32`, `RelocKind.abs32`, and ELF32
+    codecs/decoder/loader proofs in `Millipede/Object/`.
 - **Active workstreams:**
   - **Wave 2C (`Compile`):** 81 files (`taskset -c 24-29`) — running
   - **SSH Stage 1 (`doc/plans/ssh.md`):** deduplication, named constants, and `mp guard`
     state-machine / coupled invariants in `Examples/Ssh/` (`taskset -c 0-5`) — running
-  - **32-bit Stage 2 (`doc/plans/32bit.md`):** `Obj.Machine.riscv32`, ELF32 codecs/loader
-    proofs in `Millipede/Object/`, and `RelocKind.abs32` in `Millipede/Object/Link.lean`
-    (`taskset -c 6-11`) — running
 - **Modularity audit:**
   - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `fdd3b9ce` (2026-12-24T18:34Z,
     covering `6ee3eee9..fdd3b9ce`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
