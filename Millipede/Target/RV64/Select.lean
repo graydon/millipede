@@ -18,8 +18,6 @@ Lin divides by zero to 0, where `divu` gives all ones and `remu` the dividend, s
 multiply the machine's result by whether the divisor is nonzero.
 -/
 
-@[expose] public section
-
 namespace Millipede.RV64
 
 open Millipede.Lin (Loc)
@@ -27,43 +25,43 @@ open Millipede.Flat (BinOp Width)
 open Millipede.Backend (MoveKit SelKit InReg wordOf regMoves)
 
 /-- Where a word lives while the selected code runs. -/
-abbrev Spot :=
+public abbrev Spot :=
   Backend.Spot Reg
 
 /-- A source of a word: a spot, or an immediate taken modulo `2^64`. -/
-abbrev Src :=
+public abbrev Src :=
   Backend.Src Spot
 
 /-- The first scratch register: an operand or result not in a register; it breaks move cycles. -/
-def scratch0 : Reg :=
+@[expose] public def scratch0 : Reg :=
   .t5
 
 /-- The second scratch register: a second operand, or a move between two frame words. -/
-def scratch1 : Reg :=
+@[expose] public def scratch1 : Reg :=
   .t6
 
 /-- The scratch register that holds the address of a word beyond the reach of a 12-bit offset. -/
-def addrScratch : Reg :=
+@[expose] public def addrScratch : Reg :=
   .t4
 
 /-! ## Constants and addresses -/
 
 /-- A 64-bit word read as a signed number. -/
-def signedOf (word : Nat) : Int :=
+@[expose] public def signedOf (word : Nat) : Int :=
   if word < 2 ^ 63 then word else (word : Int) - 2 ^ 64
 
 /-- The low 12 bits of a number as the signed `addi` immediate, leaving a multiple of 4096. -/
-def low12 (value : Int) : Int :=
+@[expose] public def low12 (value : Int) : Int :=
   (value + 2048) % 4096 - 2048
 
 /-- The digits of a word in base `2^11`, the most significant first, without leading zeros. -/
-def digits11 (word : Nat) : List Nat :=
+@[expose] public def digits11 (word : Nat) : List Nat :=
   ((List.range 6).reverse.map fun i => word / 2 ^ (11 * i) % 2 ^ 11).dropWhile (· == 0)
 
 /-- Build a constant in a register: `addi` from `zero` when it fits a signed 12-bit immediate,
 `lui` and `addi` when it fits a signed 32-bit number, and otherwise its digits in base `2^11`,
 each shifted in with `slli` and added with `addi`. -/
-def movImm (dst : Reg) (value : Nat) : List Instr :=
+@[expose] public def movImm (dst : Reg) (value : Nat) : List Instr :=
   let word : Nat := wordOf value
   let signed : Int := signedOf word
   if -2048 ≤ signed ∧ signed < 2048 then [.imm .addi dst .zero signed]
@@ -80,7 +78,7 @@ def movImm (dst : Reg) (value : Nat) : List Instr :=
             .slli dst dst 11 :: (if digit = 0 then [] else [.imm .addi dst dst (digit : Int)])
 
 /-- `base + offset` as a base register and a 12-bit offset, with code for the base. This is data. -/
-structure Addressed where
+public structure Addressed where
   /-- the code that computes the base -/
   code : List Instr
   /-- the base register -/
@@ -89,24 +87,24 @@ structure Addressed where
   offset : Int
 
 /-- Address `base + offset`, computing it into `t4` when the offset does not fit 12 signed bits. -/
-def addressFor (base : Reg) (offset : Nat) : Addressed :=
+@[expose] public def addressFor (base : Reg) (offset : Nat) : Addressed :=
   if offset < 2048 then { code := [], base, offset }
   else
     { code := movImm addrScratch offset ++ [.reg .add addrScratch base addrScratch],
       base := addrScratch, offset := 0 }
 
 /-- Load the word of the frame at `offset` from `sp` into `dst`. -/
-def loadSlot (dst : Reg) (offset : Nat) : List Instr :=
+@[expose] public def loadSlot (dst : Reg) (offset : Nat) : List Instr :=
   let at_ := addressFor .sp offset
   at_.code ++ [.load .w8 dst at_.base at_.offset]
 
 /-- Store `src` to the word of the frame at `offset` from `sp`. -/
-def storeSlot (src : Reg) (offset : Nat) : List Instr :=
+@[expose] public def storeSlot (src : Reg) (offset : Nat) : List Instr :=
   let at_ := addressFor .sp offset
   at_.code ++ [.store .w8 src at_.base at_.offset]
 
 /-- Move `sp` by `bytes`, down when `down` holds, through `t4` when `addi` cannot. -/
-def moveSp (down : Bool) (bytes : Nat) : List Instr :=
+@[expose] public def moveSp (down : Bool) (bytes : Nat) : List Instr :=
   if bytes = 0 then []
   else
     if bytes < 2048 then [.imm .addi .sp .sp (if down then -(bytes : Int) else bytes)]
@@ -116,7 +114,7 @@ def moveSp (down : Bool) (bytes : Nat) : List Instr :=
 
 /-- Move a word from `src` to `dst`. A move from memory to memory or of a nonzero immediate to
 memory goes through `t6`, and a move of a spot to itself is no code. -/
-def moveTo (dst : Spot) (src : Src) : List Instr :=
+@[expose] public def moveTo (dst : Spot) (src : Src) : List Instr :=
   match dst, src with
   | .reg d, .loc (.reg s) => if d = s then [] else [.imm .addi d s 0]
   | .reg d, .loc (.slot offset) => loadSlot d offset
@@ -130,7 +128,7 @@ def moveTo (dst : Spot) (src : Src) : List Instr :=
 
 /-- Bring a source into a register: a register source stays where it is, the constant 0 is
 `zero`, and any other source is loaded into `scratch`. -/
-def toReg (scratch : Reg) : Src → InReg Reg Instr
+@[expose] public def toReg (scratch : Reg) : Src → InReg Reg Instr
   | .loc (.reg r) => { code := [], reg := r }
   | src@(.imm value) =>
     if wordOf value = 0 then { code := [], reg := .zero }
@@ -138,26 +136,26 @@ def toReg (scratch : Reg) : Src → InReg Reg Instr
   | src => { code := moveTo (.reg scratch) src, reg := scratch }
 
 /-- How RISC-V moves words: through `t6` into a frame word. -/
-def moves : MoveKit Reg Instr :=
+@[expose] public def moves : MoveKit Reg Instr :=
   { conv := regConv, moveScratch := scratch1, moveTo }
 
 /-- The register a pattern computes in: the destination's, or `t5` for one in memory. -/
-def resultReg : Spot → Reg
+@[expose] public def resultReg : Spot → Reg
   | .reg r => r
   | .slot _ => scratch0
 
 /-- Store the result held in `resultReg dst` to the destination, the last step of a pattern. -/
-def finish (dst : Spot) : List Instr :=
+@[expose] public def finish (dst : Spot) : List Instr :=
   moveTo dst (.loc (.reg (resultReg dst)))
 
 /-- What every pattern of one function needs to know. -/
-abbrev SelCtx :=
+public abbrev SelCtx :=
   Backend.SelCtx Reg
 
 /-! ## Patterns -/
 
 /-- The register operation of a Lin binary operation that is one machine instruction. -/
-def regOpOf : BinOp → Option RegOp
+@[expose] public def regOpOf : BinOp → Option RegOp
   | .add => some .add
   | .sub => some .sub
   | .mul => some .mul
@@ -174,14 +172,14 @@ def regOpOf : BinOp → Option RegOp
 
 /-- The immediate that adds the constant `rhs` for `op`, when there is one: the constant itself
 for an addition and its negation for a subtraction, when `addi` can take it. -/
-def addImmOf (op : BinOp) (rhs : Src) : Option Int :=
+@[expose] public def addImmOf (op : BinOp) (rhs : Src) : Option Int :=
   match op, rhs with
   | .add, .imm value => if wordOf value < 2048 then some (wordOf value) else none
   | .sub, .imm value => if wordOf value ≤ 2048 then some (-(wordOf value : Int)) else none
   | _, _ => none
 
 /-- The machine instructions of `target := lhs op rhs` with both operands in registers. -/
-def binOpCode (op : BinOp) (target lhs rhs : Reg) : List Instr :=
+@[expose] public def binOpCode (op : BinOp) (target lhs rhs : Reg) : List Instr :=
   match regOpOf op with
   | some regOp => [.reg regOp target lhs rhs]
   | none =>
@@ -211,7 +209,7 @@ def binOpCode (op : BinOp) (target lhs rhs : Reg) : List Instr :=
 
 /-- The pattern of a binary operation: the operands into registers, the operation, and the result
 to the destination. An addition or subtraction of a small constant takes `addi`. -/
-def selectBin (dst : Spot) (op : BinOp) (lhs rhs : Src) : List Instr :=
+@[expose] public def selectBin (dst : Spot) (op : BinOp) (lhs rhs : Src) : List Instr :=
   let lhsIn := toReg scratch0 lhs
   let target := resultReg dst
   match addImmOf op rhs with
@@ -221,7 +219,7 @@ def selectBin (dst : Spot) (op : BinOp) (lhs rhs : Src) : List Instr :=
     lhsIn.code ++ rhsIn.code ++ binOpCode op target lhsIn.reg rhsIn.reg ++ finish dst
 
 /-- The branch of a Lin comparison of two registers to a label. -/
-def branchOf (cmp : Lin.Cmp) (lhs rhs : Reg) (l : Nat) : Instr :=
+@[expose] public def branchOf (cmp : Lin.Cmp) (lhs rhs : Reg) (l : Nat) : Instr :=
   match cmp with
   | .eq => .branch .eq lhs rhs l
   | .ne => .branch .ne lhs rhs l
@@ -231,20 +229,20 @@ def branchOf (cmp : Lin.Cmp) (lhs rhs : Reg) (l : Nat) : Instr :=
   | .ule => .branch .geu rhs lhs l
 
 /-- The pattern of `dst := sp + total`, the address of a word of the frame. -/
-def selectFrameAddr (dst : Spot) (total : Nat) : List Instr :=
+@[expose] public def selectFrameAddr (dst : Spot) (total : Nat) : List Instr :=
   let target := resultReg dst
   (if total < 2048 then [.imm .addi target .sp total]
     else movImm scratch1 total ++ [.reg .add target .sp scratch1]) ++
     finish dst
 
 /-- The pattern of a load of `width` bytes from `addr + offset`. -/
-def selectLoad (dst : Spot) (width : Width) (addr : Src) (offset : Nat) : List Instr :=
+@[expose] public def selectLoad (dst : Spot) (width : Width) (addr : Src) (offset : Nat) : List Instr :=
   let addrIn := toReg scratch0 addr
   let at_ := addressFor addrIn.reg offset
   addrIn.code ++ at_.code ++ [.load width (resultReg dst) at_.base at_.offset] ++ finish dst
 
 /-- The pattern of a store of the low `width` bytes of `src` to `addr + offset`. -/
-def selectStore (width : Width) (addr : Src) (offset : Nat) (src : Src) : List Instr :=
+@[expose] public def selectStore (width : Width) (addr : Src) (offset : Nat) (src : Src) : List Instr :=
   let srcIn := toReg scratch1 src
   let addrIn := toReg scratch0 addr
   let at_ := addressFor addrIn.reg offset
@@ -252,7 +250,7 @@ def selectStore (width : Width) (addr : Src) (offset : Nat) (src : Src) : List I
 
 /-- The code that puts a system call's arguments in `a0` to `a5` and its RISC-V number in `a7`.
 The number must be a constant that the model supports with as many arguments as the call passes. -/
-def syscallSetup (ctx : SelCtx) (args : List Src) : Except String (List Instr) := do
+@[expose] public def syscallSetup (ctx : SelCtx) (args : List Src) : Except String (List Instr) := do
   let native ←
     match args.head? with
     | some (.imm number) =>
@@ -270,25 +268,25 @@ def syscallSetup (ctx : SelCtx) (args : List Src) : Except String (List Instr) :
   return argCode ++ movImm .a7 native
 
 /-- The start of the prologue: push the frame record of `s0` and `ra` and point `s0` at the caller's `sp`. -/
-def pushRecord : List Instr :=
+@[expose] public def pushRecord : List Instr :=
   [.imm .addi .sp .sp (-16), .store .w8 .s0 .sp 0, .store .w8 .ra .sp 8, .imm .addi .s0 .sp 16]
 
 /-- The head of the prologue: push the frame record, point `s0` at the caller's `sp`, reserve the
 rest of the frame and save the callee-saved registers the function writes at its top. -/
-def enter (frame : Frame) : List Instr :=
+@[expose] public def enter (frame : Frame) : List Instr :=
   pushRecord ++ moveSp true (frame.bodyBytes + 8 * frame.savedRegs.length) ++
     frame.savedRegs.zipIdx.flatMap (fun (r, i) => storeSlot r (frame.bodyBytes + 8 * i))
 
 /-- The epilogue but its return: restore the saved registers, release the frame and pop its
 record. -/
-def leave (frame : Frame) : List Instr :=
+@[expose] public def leave (frame : Frame) : List Instr :=
   frame.savedRegs.zipIdx.flatMap (fun (r, i) => loadSlot r (frame.bodyBytes + 8 * i)) ++
     moveSp false (frame.bodyBytes + 8 * frame.savedRegs.length) ++
     [.load .w8 .s0 .sp 0, .load .w8 .ra .sp 8, .imm .addi .sp .sp 16]
 
 /-- The pieces RISC-V gives selection. A system call puts its generic number in `a7` and traps
 with `ecall`. -/
-def kit : SelKit Reg Instr where
+@[expose] public def kit : SelKit Reg Instr where
   toMoveKit := moves
   regNum := Reg.num
   regCount := 32
@@ -319,7 +317,7 @@ def kit : SelKit Reg Instr where
   ret := .ret
 
 /-- Select a Lin function. -/
-def select (fn : Lin.Fn (Loc Reg)) : Except String (List Instr) :=
+@[expose] public def select (fn : Lin.Fn (Loc Reg)) : Except String (List Instr) :=
   kit.select fn
 
 end Millipede.RV64

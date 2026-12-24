@@ -9,8 +9,6 @@ public import Millipede.Target.X64.SelOkPieces
 `head_run` runs `enter` to `HeadDone`, and the words `pops_run` pops are those `pushes_run` pushed.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64.Sel
 
 open Millipede.Backend
@@ -20,7 +18,7 @@ open Millipede.Backend.SelTarget (Writes)
 /-! ## Tools -/
 
 /-- A run within bounds is a run: `exec` is a function. -/
-theorem run_of_runsIn {low high : Nat} {code : List target.Instr} {state final : target.State}
+private theorem run_of_runsIn {low high : Nat} {code : List target.Instr} {state final : target.State}
     (ran : target.RunsIn low high code state final) : run code state = some final := by
   induction ran with
   | nil => rfl
@@ -30,7 +28,7 @@ theorem run_of_runsIn {low high : Nat} {code : List target.Instr} {state final :
         rw [show execPlain _ _ _ = _ from step]; exact ih)
 
 /-- `rsp` holding a number between the bounds is in them. -/
-theorem spIn_ofNat {low high n : Nat} {state : MachState}
+public theorem spIn_ofNat {low high n : Nat} {state : MachState}
     (held : state.regs .rsp = some (BitVec.ofNat 64 n)) (fits : n < 2 ^ 64) (lo : low ≤ n)
     (hi : n ≤ high) : target.SpIn low high state :=
   ⟨_, held, by
@@ -38,7 +36,7 @@ theorem spIn_ofNat {low high n : Nat} {state : MachState}
     simp only [target, BitVec.toNat_ofNat]; omega⟩
 
 /-- A load apart from the words a run writes, all bytes defined, reads what it read before. -/
-theorem loadAt_writes {regs : List Reg} {words : List Nat} {state next : MachState}
+private theorem loadAt_writes {regs : List Reg} {words : List Nat} {state next : MachState}
     (writes : target.Writes regs words state next) (defined : ∀ a, state.undef a = false) {a : Nat}
     (apart : ∀ w ∈ words, w + 8 ≤ a ∨ a + 8 ≤ w) : next.loadAt 8 a = state.loadAt 8 a :=
   loadAt_congr writes.regions
@@ -48,12 +46,12 @@ theorem loadAt_writes {regs : List Reg} {words : List Nat} {state next : MachSta
     (fun i _ => (writes.defined defined (a + i)).trans (defined (a + i)).symm)
 
 /-- The word a return finds is the one at `rsp`. -/
-theorem load_rsp {state : MachState} {a : Nat} (held : state.regs .rsp = some (BitVec.ofNat 64 a))
+private theorem load_rsp {state : MachState} {a : Nat} (held : state.regs .rsp = some (BitVec.ofNat 64 a))
     (fits : a < 2 ^ 64) : state.load 8 (Sel.slotMem 0) = (state.loadAt 8 a).bind id := by
   simp [MachState.load, MachState.addr, Sel.slotMem, held, Nat.mod_eq_of_lt fits]; rfl
 
 /-- Adding a number of bytes to `rsp`, or subtracting it, moves `rsp` and writes nothing else. -/
-theorem adjust_run {op : AluOp} {bytes a b : Nat} {state : MachState}
+private theorem adjust_run {op : AluOp} {bytes a b : Nat} {state : MachState}
     (held : state.regs .rsp = some (BitVec.ofNat 64 a))
     (eval : (op.eval (BitVec.ofNat 64 a) (BitVec.ofNat 64 bytes)).value = some (BitVec.ofNat 64 b))
     (zero : bytes = 0 → a = b) :
@@ -85,7 +83,7 @@ theorem adjust_run {op : AluOp} {bytes a b : Nat} {state : MachState}
 /-! ## Pushes and pops -/
 
 /-- A state ready for pushes of `regs` holding `value`. This is proof-only evidence. -/
-structure PushReady (top start : Nat) (regs : List Reg) (value : Reg → BitVec 64)
+private structure PushReady (top start : Nat) (regs : List Reg) (value : Reg → BitVec 64)
     (state : MachState) : Prop where
   /-- `rsp` is at `top - 8 * start` -/
   rsp : state.regs .rsp = some (BitVec.ofNat 64 (top - 8 * start))
@@ -99,7 +97,7 @@ structure PushReady (top start : Nat) (regs : List Reg) (value : Reg → BitVec 
   defined : ∀ a, state.undef a = false
 
 /-- A state ready for pops of `regs.reverse`. This is proof-only evidence. -/
-structure PopReady (top start : Nat) (regs : List Reg) (value : Reg → BitVec 64)
+private structure PopReady (top start : Nat) (regs : List Reg) (value : Reg → BitVec 64)
     (state : MachState) : Prop where
   /-- `rsp` is at the last pushed word -/
   rsp : state.regs .rsp = some (BitVec.ofNat 64 (top - 8 * (start + regs.length)))
@@ -115,7 +113,7 @@ structure PopReady (top start : Nat) (regs : List Reg) (value : Reg → BitVec 6
   defined : ∀ a, state.undef a = false
 
 /-- **Pushes run**, writing only `rsp` and the pushed words, ready for the pops that undo them. -/
-theorem pushes_run (top : Nat) (value : Reg → BitVec 64) :
+private theorem pushes_run (top : Nat) (value : Reg → BitVec 64) :
     ∀ (regs : List Reg) (start : Nat) (state : MachState),
       PushReady top start regs value state →
         ∃ final : MachState,
@@ -199,7 +197,7 @@ theorem pushes_run (top : Nat) (value : Reg → BitVec 64) :
       exact done.loads i (by simpa using h)
 
 /-- What pops leave. This is proof-only evidence. -/
-structure PopsDone (top start : Nat) (regs : List Reg) (value : Reg → BitVec 64)
+private structure PopsDone (top start : Nat) (regs : List Reg) (value : Reg → BitVec 64)
     (state final : MachState) : Prop where
   /-- `rsp` is raised by a word a pop -/
   rsp : final.regs .rsp = some (BitVec.ofNat 64 (top - 8 * start))
@@ -209,7 +207,7 @@ structure PopsDone (top start : Nat) (regs : List Reg) (value : Reg → BitVec 6
   writes : target.Writes (Reg.rsp :: regs : List Reg) [] state final
 
 /-- **Pops run**, popping `regs.reverse` back into the registers. -/
-theorem pops_run (top : Nat) (value : Reg → BitVec 64) :
+private theorem pops_run (top : Nat) (value : Reg → BitVec 64) :
     ∀ (regs : List Reg) (start : Nat) (state : MachState),
       PopReady top start regs value state →
         ∃ final : MachState,
@@ -273,7 +271,7 @@ theorem pops_run (top : Nat) (value : Reg → BitVec 64) :
 /-! ## The prologue's head and the epilogue -/
 
 /-- What `enter_runs` and `leave_runs` assume of the entry. This is proof-only evidence. -/
-structure EnterReady (frame : Frame) (top : Nat) (entry : MachState) : Prop where
+public structure EnterReady (frame : Frame) (top : Nat) (entry : MachState) : Prop where
   /-- `rsp` points at the return address, below `top` -/
   rsp : entry.regs .rsp = some (BitVec.ofNat 64 (top - 8))
   /-- the frame fits below `top`, which is an address -/
@@ -290,7 +288,7 @@ structure EnterReady (frame : Frame) (top : Nat) (entry : MachState) : Prop wher
   wordBytes : frame.wordBytes = 8
 
 /-- `rbp` and the saved registers are not `rsp` and hold their values at entry. -/
-theorem EnterReady.value {frame : Frame} {top : Nat} {entry : MachState}
+public theorem EnterReady.value {frame : Frame} {top : Nat} {entry : MachState}
     (ready : EnterReady frame top entry) :
     ∀ r ∈ Reg.rbp :: frame.savedRegs, r ≠ .rsp ∧ entry.regs r = some ((entry.regs r).getD 0) := by
   intro r hr
@@ -303,7 +301,7 @@ theorem EnterReady.value {frame : Frame} {top : Nat} {entry : MachState}
       revert mem; cases r <;> decide, by cases h : entry.regs r <;> simp_all⟩
 
 /-- What `enter` leaves. This is proof-only evidence. -/
-structure HeadDone (frame : Frame) (top : Nat) (entry headed : MachState) : Prop where
+private structure HeadDone (frame : Frame) (top : Nat) (entry headed : MachState) : Prop where
   /-- `rsp` is the body's -/
   rsp : headed.regs .rsp = some (BitVec.ofNat 64 (top - frame.stackBytes))
   /-- `rbp` holds a value -/
@@ -319,7 +317,7 @@ structure HeadDone (frame : Frame) (top : Nat) (entry headed : MachState) : Prop
         some (some ((entry.regs (Reg.rbp :: frame.savedRegs)[i]).getD 0))
 
 /-- **`enter` runs**: the push of `rbp`, `mov rbp, rsp`, the saved registers' pushes and `sub`. -/
-theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
+private theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
     (ready : EnterReady frame top entry) :
     ∃ headed : MachState,
       target.RunsIn (top - frame.stackBytes) top (enter frame) entry headed ∧
@@ -409,7 +407,7 @@ theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
     rw [show 1 + (i + 1) + 1 = 2 + i + 1 by omega]; exact savedDone.loads i (by simpa using h)
 
 /-- **`enter` runs**, as `SelTarget.Patterns.enter_runs` states it, read off `head_run`. -/
-theorem enter_runs :
+public theorem enter_runs :
     ∀ (frame : Frame) (state : MachState) (top : Nat) (retAddr : BitVec 64),
       frame.wordBytes = 8 →
         state.regs .rsp = some (BitVec.ofNat 64 (top - 8)) →
@@ -450,7 +448,7 @@ theorem enter_runs :
   omega
 
 /-- **`leave` runs**, popping back the words `HeadDone.loads` reads. -/
-theorem leave_runs :
+public theorem leave_runs :
     ∀ (frame : Frame) (entry headed state : MachState) (top : Nat) (retAddr : BitVec 64),
       frame.wordBytes = 8 →
         entry.regs .rsp = some (BitVec.ofNat 64 (top - 8)) →

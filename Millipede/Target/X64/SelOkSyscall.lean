@@ -9,8 +9,6 @@ public import Millipede.Target.X64.SelOkPieces
 is one parallel move through `r11` (`regMoves_runs`), and the trap one step at a `syscall`.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64.Sel
 
 open Millipede.Backend
@@ -20,7 +18,7 @@ open Millipede.Lin (Loc)
 /-! ## Moves into registers -/
 
 /-- Where a sequence of moves into registers starts. This is proof-only evidence. -/
-structure RegMovesStart (known : List Spot) (seq : List (Backend.Move Spot)) (state : MachState)
+private structure RegMovesStart (known : List Spot) (seq : List (Backend.Move Spot)) (state : MachState)
     (store : Spot → BitVec 64) : Prop where
   /-- every destination is a register of the save order or a scratch register -/
   regs : ∀ m ∈ seq, ∃ d, m.dst = .reg d ∧ (d ∈ saveOrder ∨ d ∈ scratchRegs)
@@ -32,7 +30,7 @@ structure RegMovesStart (known : List Spot) (seq : List (Backend.Move Spot)) (st
   defined : ∀ a, state.undef a = false
 
 /-- **Moves into registers run as `execMoves` says**, writing only the destinations. -/
-theorem run_regMoves :
+private theorem run_regMoves :
     ∀ (known : List Spot) (seq : List (Backend.Move Spot)) (state : MachState)
       (store : Spot → BitVec 64),
       RegMovesStart known seq state store →
@@ -87,13 +85,13 @@ theorem run_regMoves :
 /-! ## The setup of a system call -/
 
 /-- A modelled system call's number is below `2^64` and it takes at most six arguments. -/
-theorem linuxSyscallArity_lt {number arity : Nat} (h : linuxSyscallArity number = some arity) :
+private theorem linuxSyscallArity_lt {number arity : Nat} (h : linuxSyscallArity number = some arity) :
     number < 2 ^ 64 ∧ arity ≤ 6 := by
   unfold linuxSyscallArity at h; split at h <;> cases h <;> decide
 
 /-- What `syscallSetup` checked: a modelled call's number, its arguments, the parallel move, and
 the copy into `r10` after it. -/
-theorem syscallSetup_ok {ctx : SelCtx} {srcs : List Src} {code : List Instr}
+public theorem syscallSetup_ok {ctx : SelCtx} {srcs : List Src} {code : List Instr}
     (h : syscallSetup ctx srcs = .ok code) :
     ∃ number argCode,
       srcs.head? = some (.imm number) ∧
@@ -107,7 +105,7 @@ theorem syscallSetup_ok {ctx : SelCtx} {srcs : List Src} {code : List Instr}
   exact ⟨_, _, ‹_›, by simpa using ‹¬_ ≠ _›, ‹_›, rfl⟩
 
 /-- **The parallel move of a system call's setup runs**, leaving each word in its register. -/
-theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List Instr}
+private theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List Instr}
     (defined : ∀ a, state.undef a = false)
     (held : ∀ src ∈ srcs, ∃ value, target.srcValue state src = some value)
     (ran : moves.parallelMove .r11 (regMoves syscallStageRegs srcs) = .ok code) :
@@ -190,7 +188,7 @@ theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List Instr}
 
 /-- The copy into `r10` runs, after which `r10` holds what `rcx` held when the call has a fourth
 argument. It writes only `r10`. -/
-theorem r10Copy_runs (srcs : List Src) (final : MachState)
+private theorem r10Copy_runs (srcs : List Src) (final : MachState)
     (rcx : 4 < srcs.length → ∃ v, final.regs .rcx = some v) :
     ∃ next,
       target.Straight (r10Copy srcs) final next ∧
@@ -209,7 +207,7 @@ theorem r10Copy_runs (srcs : List Src) (final : MachState)
   · exact ⟨final, .nil _, fun h => absurd h ‹_›, (Writes.refl _).mono (by simp) (by simp)⟩
 
 /-- **The setup of a system call puts its number and arguments where `syscall` reads them.** -/
-theorem setup_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState)
+public theorem setup_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState)
     (args : List (Lin.Operand (Loc Reg))) (code : List Instr) (vals : List (BitVec 64))
     (selected : syscallSetup ctx (args.map ctx.src) = .ok code)
     (body : target.InBody base ctx.frame.stackBytes state)
@@ -291,7 +289,7 @@ theorem setup_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState)
 /-! ## The trap -/
 
 /-- **The trap makes the system call** in one step at an assembled `syscall`. -/
-theorem trap_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
+public theorem trap_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (state : MachState) (i : Nat) (vals : List (BitVec 64)) (outcome : CallOutcome 64)
     (placed : target.Placed env placement instrs asm state.mem) (hget : instrs[i]? = some .syscall)
     (hrip : state.rip = codeAddr placement asm i) (hrun : state.exitStatus = none)

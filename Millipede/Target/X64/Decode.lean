@@ -10,19 +10,17 @@ opcode and its operand bytes. It refuses bytes outside the subset, so the semant
 them, and reads the pairs that `div` and `setcc` encode to as one instruction.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 /-- A value read from the front of a list of bytes, and the bytes after it. This is data. -/
-structure Parsed (α : Type) where
+public structure Parsed (α : Type) where
   /-- the value read -/
   value : α
   /-- the bytes that follow it -/
   rest : List UInt8
 
 /-- The register with a number from 0 to 15. -/
-def Reg.ofNum : Nat → Reg
+@[expose] public def Reg.ofNum : Nat → Reg
   | 0 => .rax
   | 1 => .rcx
   | 2 => .rdx
@@ -41,7 +39,7 @@ def Reg.ofNum : Nat → Reg
   | _ => .r15
 
 /-- The condition with a number, among those of the subset. -/
-def Cond.ofCode : Nat → Option Cond
+@[expose] public def Cond.ofCode : Nat → Option Cond
   | 2 => some .b
   | 3 => some .ae
   | 4 => some .e
@@ -53,7 +51,7 @@ def Cond.ofCode : Nat → Option Cond
   | _ => none
 
 /-- The operation of the subset that a reg field selects in the immediate forms. -/
-def AluOp.ofExt : Nat → Option AluOp
+@[expose] public def AluOp.ofExt : Nat → Option AluOp
   | 0 => some .add
   | 1 => some .or
   | 4 => some .and
@@ -63,7 +61,7 @@ def AluOp.ofExt : Nat → Option AluOp
   | _ => none
 
 /-- The operation of the subset with an `op r/m64, r64` opcode. -/
-def AluOp.ofOpcodeRM : Nat → Option AluOp
+@[expose] public def AluOp.ofOpcodeRM : Nat → Option AluOp
   | 0x01 => some .add
   | 0x09 => some .or
   | 0x21 => some .and
@@ -73,21 +71,21 @@ def AluOp.ofOpcodeRM : Nat → Option AluOp
   | _ => none
 
 /-- The shift that a reg field selects in the shift group. -/
-def ShiftOp.ofExt : Nat → Option ShiftOp
+@[expose] public def ShiftOp.ofExt : Nat → Option ShiftOp
   | 4 => some .shl
   | 5 => some .shr
   | 7 => some .sar
   | _ => none
 
 /-- The little-endian number in the first `count` bytes. -/
-def readLE : Nat → List UInt8 → Option (Parsed Nat)
+@[expose] public def readLE : Nat → List UInt8 → Option (Parsed Nat)
   | 0, bytes => some { value := 0, rest := bytes }
   | _ + 1, [] => none
   | count + 1, byte :: bytes =>
     (readLE count bytes).map fun high => { high with value := byte.toNat + 256 * high.value }
 
 /-- The two's complement number in the first `count` bytes. -/
-def readSigned (count : Nat) (bytes : List UInt8) : Option (Parsed Int) :=
+@[expose] public def readSigned (count : Nat) (bytes : List UInt8) : Option (Parsed Int) :=
   (readLE count bytes).map fun raw =>
     { raw with
       value :=
@@ -95,7 +93,7 @@ def readSigned (count : Nat) (bytes : List UInt8) : Option (Parsed Int) :=
         else (raw.value : Int) - (2 ^ (8 * count) : Int) }
 
 /-- The bits of a REX prefix: W, R, X and B. A missing prefix has all four clear. This is data. -/
-structure Rex where
+public structure Rex where
   /-- whether a REX prefix is present -/
   present : Bool
   /-- REX.W -/
@@ -108,19 +106,19 @@ structure Rex where
   b : Nat
 
 /-- The prefix bytes: an optional `0x66`, then an optional REX. -/
-structure Prefixes where
+public structure Prefixes where
   /-- whether `0x66` is present -/
   opsize : Bool
   /-- the REX bits -/
   rex : Rex
 
 /-- An operand that a ModRM byte names: a register or memory. -/
-inductive Operand where
+public inductive Operand where
   | reg (reg : Reg)
   | mem (mem : Mem)
 
 /-- The fields of a ModRM byte with the operand it names. This is data. -/
-structure ModRM where
+public structure ModRM where
   /-- the reg field, with REX.R as its high bit -/
   reg : Nat
   /-- the reg field without REX.R, which some opcodes use to select an operation -/
@@ -129,7 +127,7 @@ structure ModRM where
   operand : Operand
 
 /-- Read the REX prefix, if the first byte is one. -/
-def readRex : List UInt8 → Parsed Rex
+@[expose] public def readRex : List UInt8 → Parsed Rex
   | byte :: rest =>
     if byte.toNat / 16 = 4 then
       {
@@ -141,7 +139,7 @@ def readRex : List UInt8 → Parsed Rex
   | [] => { value := { present := false, w := 0, r := 0, x := 0, b := 0 }, rest := [] }
 
 /-- Read the prefixes. -/
-def readPrefixes : List UInt8 → Parsed Prefixes
+@[expose] public def readPrefixes : List UInt8 → Parsed Prefixes
   | byte :: rest =>
     if byte.toNat = 0x66 then
       let rex := readRex rest
@@ -154,7 +152,7 @@ def readPrefixes : List UInt8 → Parsed Prefixes
 /-- The base, the index and the bytes after them that the rm field `rm` in mode `mode` names: the
 base alone, or a SIB byte's base and index when `rm` is 4. A SIB index of 4 without REX.X means
 no index. The forms without a base, and RIP-relative addressing, are refused. -/
-def readSib (rex : Rex) (mode rm : Nat) (rest : List UInt8) :
+@[expose] public def readSib (rex : Rex) (mode rm : Nat) (rest : List UInt8) :
     Option (Reg × Option (Reg × Nat) × List UInt8) :=
   if rm = 4 then
     match rest with
@@ -173,7 +171,7 @@ def readSib (rex : Rex) (mode rm : Nat) (rest : List UInt8) :
 
 /-- Read a ModRM byte and the SIB byte and displacement that follow it. RIP-relative addressing
 is refused. -/
-def readModRM (rex : Rex) : List UInt8 → Option (Parsed ModRM)
+@[expose] public def readModRM (rex : Rex) : List UInt8 → Option (Parsed ModRM)
   | [] => none
   | byte :: rest =>
     let mode := byte.toNat / 64
@@ -192,11 +190,11 @@ def readModRM (rex : Rex) : List UInt8 → Option (Parsed ModRM)
               rest := disp.rest }
 
 /-- A plain instruction followed by the bytes after it. -/
-def plainAt (instr : Instr) (rest : List UInt8) : Option (Parsed MachInstr) :=
+@[expose] public def plainAt (instr : Instr) (rest : List UInt8) : Option (Parsed MachInstr) :=
   some { value := .plain instr, rest }
 
 /-- An opcode with a ModRM byte, after `0x0F` when `twoByte` holds. This is data. -/
-structure Opcode where
+public structure Opcode where
   /-- whether the escape byte `0x0F` came first -/
   twoByte : Bool
   /-- the opcode byte, after the escape byte if there is one -/
@@ -204,7 +202,7 @@ structure Opcode where
 
 /-- Decode an instruction of the subset with a ModRM byte in register-direct mode, whose rm field
 names `dst`, from its opcode and its parsed ModRM byte with the bytes after it. -/
-def decodeRegForm (rex : Rex) (opcode : Opcode) (modrm : Parsed ModRM) (dst : Reg) :
+@[expose] public def decodeRegForm (rex : Rex) (opcode : Opcode) (modrm : Parsed ModRM) (dst : Reg) :
     Option (Parsed MachInstr) :=
   let op := opcode.byte
   let rest := modrm.rest
@@ -262,7 +260,7 @@ def decodeRegForm (rex : Rex) (opcode : Opcode) (modrm : Parsed ModRM) (dst : Re
                     plainAt (.aluRR aluOp dst (Reg.ofNum modrm.reg)) rest
 
 /-- Decode an instruction with the memory operand `mem` from its opcode and parsed ModRM byte. -/
-def decodeMemForm (pre : Prefixes) (opcode : Opcode) (modrm : Parsed ModRM) (mem : Mem) :
+@[expose] public def decodeMemForm (pre : Prefixes) (opcode : Opcode) (modrm : Parsed ModRM) (mem : Mem) :
     Option (Parsed MachInstr) :=
   let op := opcode.byte
   let rest := modrm.rest
@@ -287,7 +285,7 @@ def decodeMemForm (pre : Prefixes) (opcode : Opcode) (modrm : Parsed ModRM) (mem
             else none
 
 /-- Decode `setcc`'s second half, `movzx dst32, dst8`, when it names the register the first set. -/
-def decodeSetccTail (c : Cond) (dst : Reg) (bytes : List UInt8) : Option (Parsed MachInstr) :=
+@[expose] public def decodeSetccTail (c : Cond) (dst : Reg) (bytes : List UInt8) : Option (Parsed MachInstr) :=
   let pre := readPrefixes bytes
   match pre.rest with
   | op1 :: op2 :: tail =>
@@ -306,13 +304,13 @@ def decodeSetccTail (c : Cond) (dst : Reg) (bytes : List UInt8) : Option (Parsed
   | _ => none
 
 /-- Whether the bytes start with a ModRM byte that names `[rip + disp32]`: mode 0 and rm 5. -/
-def isRipModRM : List UInt8 → Bool
+@[expose] public def isRipModRM : List UInt8 → Bool
   | modrm :: _ => modrm.toNat / 64 = 0 && modrm.toNat % 8 = 5
   | [] => false
 
 /-- Decode `div src` after its leading `xor edx, edx`, or `idiv src` after its leading `cqo` when
 `signed` holds. -/
-def decodeDivTail (signed : Bool) (bytes : List UInt8) : Option (Parsed MachInstr) :=
+@[expose] public def decodeDivTail (signed : Bool) (bytes : List UInt8) : Option (Parsed MachInstr) :=
   let pre := readPrefixes bytes
   match pre.rest with
   | op :: tail =>
@@ -332,7 +330,7 @@ def decodeDivTail (signed : Bool) (bytes : List UInt8) : Option (Parsed MachInst
   | _ => none
 
 /-- Decode the instruction after the prefixes. -/
-def decodeOpcode (pre : Prefixes) : List UInt8 → Option (Parsed MachInstr)
+@[expose] public def decodeOpcode (pre : Prefixes) : List UInt8 → Option (Parsed MachInstr)
   | [] => none
   | opByte :: rest =>
     let op := opByte.toNat
@@ -447,7 +445,7 @@ def decodeOpcode (pre : Prefixes) : List UInt8 → Option (Parsed MachInstr)
                                   decodeMemForm pre { twoByte := false, byte := op } modrm mem
 
 /-- Decode one instruction from the front of `bytes`, giving it and the bytes after it. -/
-def decodeParsed (bytes : List UInt8) : Option (Parsed MachInstr) :=
+@[expose] public def decodeParsed (bytes : List UInt8) : Option (Parsed MachInstr) :=
   match bytes with
   | first :: second :: rest =>
     if first.toNat = 0x31 && second.toNat = 0xD2 then decodeDivTail false rest
@@ -455,11 +453,11 @@ def decodeParsed (bytes : List UInt8) : Option (Parsed MachInstr) :=
   | _ => decodeOpcode (readPrefixes bytes).value (readPrefixes bytes).rest
 
 /-- The longest x86-64 instruction, in bytes. -/
-def maxInstrLength : Nat :=
+@[expose] public def maxInstrLength : Nat :=
   15
 
 /-- A decoded instruction and the number of bytes it takes. This is data. -/
-structure Decoded where
+public structure Decoded where
   /-- the instruction -/
   instr : MachInstr
   /-- its length in bytes -/
@@ -467,7 +465,7 @@ structure Decoded where
   deriving DecidableEq, Repr
 
 /-- Decode one instruction from the front of `bytes`, giving it and its length. -/
-def decode (bytes : List UInt8) : Option Decoded :=
+@[expose] public def decode (bytes : List UInt8) : Option Decoded :=
   (decodeParsed bytes).map fun parsed =>
     { instr := parsed.value, length := bytes.length - parsed.rest.length }
 

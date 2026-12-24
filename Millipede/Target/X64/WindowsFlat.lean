@@ -11,8 +11,6 @@ import Millipede.Core.SemProofs
 # Windows IO assumptions and flat/core realisation
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 open Millipede.Backend
@@ -21,7 +19,7 @@ open Millipede.Core
 /-! ## Section 4: Windows IO assumptions, flat/core realisation, and `ReactorCode` -/
 
 /-- Honest platform assumptions for `x86_64-windows` (`X64.windows`). -/
-structure WindowsIO (env : Core.Env) (oracle : Oracle) (units : List CompiledUnit)
+public structure WindowsIO (env : Core.Env) (oracle : Oracle) (units : List CompiledUnit)
     (built : Link.Build) (config : Loader.LoadConfig) : Prop where
   /-- Windows `ReadFile` / `WriteFile` return a 32-bit byte count (`DWORD`). -/
   oracleResult : ∀ w c, (c.name = .syscall 0 ∨ c.name = .syscall 1) → (oracle w c).result < 2 ^ 32
@@ -47,7 +45,7 @@ structure WindowsIO (env : Core.Env) (oracle : Oracle) (units : List CompiledUni
   /-- The three standard Win32 handles fit in 64 bits. -/
   handles64 : ∀ h ∈ config.stdHandles, h < 2 ^ 64
 
-theorem perform_appends_regions {oracle : Oracle} {world : World} {mem : Memory}
+public theorem perform_appends_regions {oracle : Oracle} {world : World} {mem : Memory}
     {args : List (BitVec 64)} {out : CallOutcome 64}
     (h : SyscallSpec.linux.perform oracle world mem args = some out) :
     world <+: out.world ∧ out.mem.regions = mem.regions := by
@@ -349,7 +347,7 @@ private theorem callServiceFn_sameSetting_runs {table : List (Nat × String)} {f
 
 /-- A Flat function compiled through `Os.windows` service lowering, `X64.regConv` register
 allocation, and `X64.assemble`/`patchedBytes`. -/
-structure WindowsFlatCompiled (flatFn : Flat.Fn) (servicedFn : Lin.Fn Nat)
+public structure WindowsFlatCompiled (flatFn : Flat.Fn) (servicedFn : Lin.Fn Nat)
     (allocated : Lin.Fn (Lin.Loc Reg)) (placement : Placement) : Prop where
   serviced :
     Backend.callServiceFn (Os.windows.serviceCalls.getD []) (Linearize.fn flatFn) = .ok servicedFn
@@ -398,7 +396,7 @@ private theorem windows_allocated_runs {oracle : Oracle} {flatFn : Flat.Fn}
       ⟨args, _, world⟩ hio (Linearize.correct 64 ⟨_, _, ⟨args, _, world⟩⟩ flatFn fuel out hflat))
 
 /-- A Core function compiled to a placed x86-64 Windows binary. -/
-structure WindowsCoreCompiled (core : Core.Ctx) (f : Core.Fn) (flatFn : Flat.Fn)
+public structure WindowsCoreCompiled (core : Core.Ctx) (f : Core.Fn) (flatFn : Flat.Fn)
     (servicedFn : Lin.Fn Nat) (allocated : Lin.Fn (Lin.Loc Reg)) (env : windowsTarget.Env)
     (placement : Placement) (calls : CallEnv 64) : Prop where
   lowered : Lower.lowerFn .w64 f = .ok flatFn
@@ -544,7 +542,7 @@ private theorem windows_core_realises_of_flat {core : Core.Ctx} {f : Core.Fn} {f
       hstepN, hexit, hspWithin, hcost⟩
 
 /-- Machine realisation of a compiled Flat function on `X64.windowsTarget` without a step bound. -/
-theorem windows_flat_realises {flatFn : Flat.Fn} {servicedFn : Lin.Fn Nat}
+private theorem windows_flat_realises {flatFn : Flat.Fn} {servicedFn : Lin.Fn Nat}
     {allocated : Lin.Fn (Lin.Loc Reg)} {env : windowsTarget.Env} {placement : Placement}
     {calls : CallEnv 64} (hsys : windowsTarget.syscalls env = SyscallSpec.linux)
     (hCalls : ∀ sym w args mem out, calls sym w args mem = some out → w <+: out.world)
@@ -599,7 +597,7 @@ theorem windows_flat_realises {flatFn : Flat.Fn} {servicedFn : Lin.Fn Nat}
           rfl⟩)
 
 /-- Machine realisation of a compiled Flat function on `X64.windowsTarget` within `bound` steps. -/
-theorem windows_flat_realises_within {flatFn : Flat.Fn} {servicedFn : Lin.Fn Nat}
+private theorem windows_flat_realises_within {flatFn : Flat.Fn} {servicedFn : Lin.Fn Nat}
     {allocated : Lin.Fn (Lin.Loc Reg)} {env : windowsTarget.Env} {placement : Placement}
     {calls : CallEnv 64} {cost : String → Option Nat} {span ticks : Nat} {callCost : String → Nat}
     {callBound : Lin.CallBound} (hsys : windowsTarget.syscalls env = SyscallSpec.linux)
@@ -677,7 +675,7 @@ theorem windows_flat_realises_within {flatFn : Flat.Fn} {servicedFn : Lin.Fn Nat
       (Nat.le_trans (Nat.add_le_add_right (Nat.add_le_add_right hMul _) _) hMach)
 
 /-- `Link.RealisesCore` for a compiled Core function on `windowsLink` without a step bound. -/
-theorem windows_core_realises {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
+public theorem windows_core_realises {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
     {servicedFn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc Reg)} {env : windowsTarget.Env}
     {placement : Placement} {calls : CallEnv 64}
     (hsys : windowsTarget.syscalls env = SyscallSpec.linux)
@@ -712,7 +710,7 @@ theorem windows_core_realises {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
     hsub hio
 
 /-- `Link.RealisesCoreAt` for a compiled Core function on `windowsLink` within `bound`. -/
-theorem windows_core_realises_within {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
+public theorem windows_core_realises_within {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
     {servicedFn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc Reg)} {env : windowsTarget.Env}
     {placement : Placement} {calls : CallEnv 64} {cost : String → Option Nat} {span : Nat}
     {bound : List Core.Val → Nat} {callCost : String → Nat} {callBound : Lin.CallBound}

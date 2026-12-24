@@ -9,8 +9,6 @@ public import Millipede.Target.X64.CallEntry
 `Straight` when every instruction keeps `rsp`; `run_moveTo` runs a move between spots.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64.Sel
 
 open Millipede.Backend
@@ -20,7 +18,7 @@ open MachState (stored storeAt_some loadAt_stored_same8)
 /-! ## Runs of straight-line code -/
 
 /-- Whether an instruction runs as `exec` gives it and leaves `rsp` alone. -/
-def keepsRsp : Instr → Bool
+@[expose] public def keepsRsp : Instr → Bool
   | .movRR dst _ | .movRR32 dst _ | .movRI dst _ | .load64 dst _ | .load32 dst _ | .load16 dst _ |
     .load8 dst _ | .lea dst _ | .aluRR _ dst _ | .aluRI _ dst _ | .imulRR dst _ | .shiftCL _ dst |
     .shiftI _ dst _ | .rotl32CL dst | .rotl32I dst _ | .notR dst | .setcc _ dst => dst != .rsp
@@ -29,11 +27,11 @@ def keepsRsp : Instr → Bool
   | _ => false
 
 /-- An instruction that `keepsRsp` accepts is plain. -/
-theorem ctl_of_keepsRsp {instr : Instr} (keeps : keepsRsp instr = true) : ctlOf instr = .plain := by
+public theorem ctl_of_keepsRsp {instr : Instr} (keeps : keepsRsp instr = true) : ctlOf instr = .plain := by
   cases instr <;> simp_all [keepsRsp, ctlOf]
 
 /-- An instruction that `keepsRsp` accepts leaves `rsp` as it was. -/
-theorem execPlain_rsp {state next : MachState} {rip : BitVec 64} {instr : Instr}
+private theorem execPlain_rsp {state next : MachState} {rip : BitVec 64} {instr : Instr}
     (keeps : keepsRsp instr = true) (ran : execPlain state rip instr = some next) :
     next.regs .rsp = state.regs .rsp := by
   cases instr <;> simp only [keepsRsp, bne_iff_ne, Bool.false_eq_true] at keeps <;>
@@ -62,30 +60,30 @@ theorem execPlain_rsp {state next : MachState} {rip : BitVec 64} {instr : Instr}
     | (split <;> simp [MachState.setReg, Ne.symm keeps])
 
 /-- Run instructions one after another as `exec` runs each, leaving `rip` as it is. -/
-def run : List Instr → MachState → Option MachState
+@[expose] public def run : List Instr → MachState → Option MachState
   | [], state => some state
   | instr :: rest, state => (execPlain state state.rip instr).bind (run rest)
 
 /-- No instruction runs to the state itself. -/
 @[simp]
-theorem run_nil (state : MachState) : run [] state = some state :=
+public theorem run_nil (state : MachState) : run [] state = some state :=
   rfl
 
 /-- A run of a list runs its first instruction, then the rest. -/
 @[simp]
-theorem run_cons (instr : Instr) (rest : List Instr) (state : MachState) :
+public theorem run_cons (instr : Instr) (rest : List Instr) (state : MachState) :
     run (instr :: rest) state = (execPlain state state.rip instr).bind (run rest) :=
   rfl
 
 /-- A run of two lists one after the other runs the first, then the second. -/
-theorem run_append (first second : List Instr) (state : MachState) :
+public theorem run_append (first second : List Instr) (state : MachState) :
     run (first ++ second) state = (run first state).bind (run second) := by
   induction first generalizing state with
   | nil => rfl
   | cons instr rest ih => cases h : execPlain state state.rip instr <;> simp [h, ih]
 
 /-- **A run of instructions that `keepsRsp` accepts is straight.** -/
-theorem straight_of_run :
+public theorem straight_of_run :
     ∀ {code : List Instr} {state final : MachState},
       code.all keepsRsp = true → run code state = some final → target.Straight code state final
   | [], _, _, _, ran => by
@@ -101,31 +99,31 @@ theorem straight_of_run :
 /-! ## What instructions write -/
 
 /-- `Writes.trans` over x86-64's registers. -/
-theorem writes_trans {regs regs' : List Reg} {words words' : List Nat}
+public theorem writes_trans {regs regs' : List Reg} {words words' : List Nat}
     {first second third : MachState} (one : target.Writes regs words first second)
     (two : target.Writes regs' words' second third) :
     target.Writes (regs ++ regs') (words ++ words') first third :=
   one.trans two
 
 /-- `Writes.mono` over x86-64's registers. -/
-theorem writes_mono {regs regs' : List Reg} {words words' : List Nat} {state next : MachState}
+public theorem writes_mono {regs regs' : List Reg} {words words' : List Nat} {state next : MachState}
     (writes : target.Writes regs words state next) (subRegs : ∀ r ∈ regs, r ∈ regs')
     (subWords : ∀ w ∈ words, w ∈ words') : target.Writes regs' words' state next :=
   writes.mono subRegs subWords
 
 /-- A register outside those written keeps its value. -/
-theorem writes_kept {regs : List Reg} {words : List Nat} {state next : MachState}
+public theorem writes_kept {regs : List Reg} {words : List Nat} {state next : MachState}
     (writes : target.Writes regs words state next) {r : Reg} (h : r ∉ regs) :
     next.regs r = state.regs r :=
   writes.regs r h
 
 /-- Code that writes no word leaves memory as it was. -/
-theorem writes_mem {regs : List Reg} {state next : MachState}
+public theorem writes_mem {regs : List Reg} {state next : MachState}
     (writes : target.Writes regs [] state next) : next.mem = state.mem :=
   writes.mem_eq
 
 /-- Setting the next address and the flags writes nothing `Writes` tracks. -/
-theorem writes_ripFlags {regs : List Reg} {words : List Nat} {state next : MachState}
+public theorem writes_ripFlags {regs : List Reg} {words : List Nat} {state next : MachState}
     (writes : target.Writes regs words state next) (rip : BitVec 64) (flags : Flags) :
     target.Writes regs words state
       { next with
@@ -134,13 +132,13 @@ theorem writes_ripFlags {regs : List Reg} {words : List Nat} {state next : MachS
     writes.defined⟩
 
 /-- Setting the next address writes nothing `Writes` tracks. -/
-theorem writes_rip {regs : List Reg} {words : List Nat} {state next : MachState}
+public theorem writes_rip {regs : List Reg} {words : List Nat} {state next : MachState}
     (writes : target.Writes regs words state next) (rip : BitVec 64) :
     target.Writes regs words state { next with rip } :=
   writes_ripFlags writes rip next.flags
 
 /-- Setting a register to a value writes that register. -/
-theorem writes_setReg (state : MachState) (r : Reg) (value : BitVec 64) :
+public theorem writes_setReg (state : MachState) (r : Reg) (value : BitVec 64) :
     target.Writes ([r] : List Reg) [] state (state.setReg r value) :=
   ⟨⟨fun _ h =>
       ite_eq_right fun e =>
@@ -154,7 +152,7 @@ theorem writes_setReg (state : MachState) (r : Reg) (value : BitVec 64) :
     fun _ _ => rfl, rfl, fun h => h⟩
 
 /-- A store of at most eight bytes writes its word. -/
-theorem writes_storedWidth {state : MachState} {count addr : Nat} (hle : count ≤ 8)
+private theorem writes_storedWidth {state : MachState} {count addr : Nat} (hle : count ≤ 8)
     (value : BitVec 64) : target.Writes [] [addr] state (stored state count addr value) :=
   ⟨⟨fun _ _ => rfl, fun _ h => h, rfl, rfl⟩, fun _ h =>
     SelTarget.writeNat_bytes_apart _ _
@@ -165,20 +163,20 @@ theorem writes_storedWidth {state : MachState} {count addr : Nat} (hle : count �
     split; rfl; exact defined a⟩
 
 /-- A store of a word writes its eight bytes. -/
-theorem writes_stored (state : MachState) (addr : Nat) (value : BitVec 64) :
+public theorem writes_stored (state : MachState) (addr : Nat) (value : BitVec 64) :
     target.Writes [] [addr] state (stored state 8 addr value) :=
   writes_storedWidth (Nat.le_refl 8) value
 
 /-! ## Loads and stores -/
 
 /-- The address of a word addressed from `rsp`, when it does not wrap. -/
-theorem addr_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
+public theorem addr_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
     {offset : Nat} (fits : rsp.toNat + offset < 2 ^ 64) :
     state.addr (slotMem offset) = some (rsp.toNat + offset) :=
   MachState.addr_rsp held offset fits
 
 /-- A frame word is the word of the operand `[rsp + offset]`. -/
-theorem spotValue_slot (state : MachState) (offset : Nat) :
+public theorem spotValue_slot (state : MachState) (offset : Nat) :
     target.spotValue state (.slot offset) = state.load 8 (slotMem offset) := by
   have ofInt : BitVec.ofInt 64 (offset : Int) = BitVec.ofNat 64 offset :=
     BitVec.eq_of_toNat_eq (by simp)
@@ -195,12 +193,12 @@ theorem spotValue_slot (state : MachState) (offset : Nat) :
 /-! ## Moves -/
 
 /-- The word of a Lin immediate is the immediate truncated to 64 bits. -/
-theorem ofNat_wordOf (value : Nat) :
+public theorem ofNat_wordOf (value : Nat) :
     BitVec.ofNat 64 (Backend.wordOf value) = BitVec.ofNat 64 value :=
   BitVec.eq_of_toNat_eq (by simp [Backend.wordOf])
 
 /-- A move into a register but `rsp` leaves the source's word there, writing nothing else. -/
-theorem run_moveTo_reg (d : Reg) (src : Src) {state : MachState} {value : BitVec 64}
+public theorem run_moveTo_reg (d : Reg) (src : Src) {state : MachState} {value : BitVec 64}
     (held : target.srcValue state src = some value) :
     ∃ next,
       run (moveTo (.reg d) src) state = some next ∧
@@ -225,7 +223,7 @@ theorem run_moveTo_reg (d : Reg) (src : Src) {state : MachState} {value : BitVec
         simp [MachState.setReg, ofNat_wordOf, ← held]; rfl, writes_rip (writes_setReg state d _) _⟩
 
 /-- Storing a register to a writable frame word leaves its word there, writing only the word. -/
-theorem run_store {state : MachState} {offset a : Nat} {s : Reg} {value : BitVec 64}
+public theorem run_store {state : MachState} {offset a : Nat} {s : Reg} {value : BitVec 64}
     (addr : state.addr (slotMem offset) = some a) (writable : state.mem.writable a 8 = true)
     (held : state.regs s = some value) :
     ∃ next,
@@ -248,7 +246,7 @@ theorem run_store {state : MachState} {offset a : Nat} {s : Reg} {value : BitVec
   rfl
 
 /-- **A move runs**, writing nothing but the destination and, for a word, `r11`. -/
-theorem run_moveTo {state : MachState} {rsp : BitVec 64} (sp : state.regs .rsp = some rsp)
+public theorem run_moveTo {state : MachState} {rsp : BitVec 64} (sp : state.regs .rsp = some rsp)
     (dst : Spot) (src : Src) {value : BitVec 64} (held : target.srcValue state src = some value)
     (ok :
       ∀ offset,
@@ -300,7 +298,7 @@ theorem run_moveTo {state : MachState} {rsp : BitVec 64} (sp : state.regs .rsp =
 
 /-- A straight run of instructions that leave `rsp` alone, paired with the registers and frame
 words it writes. This is proof-only evidence. -/
-structure KRun (code : List Instr) (regs : List Reg) (words : List Nat) (state next : MachState) :
+public structure KRun (code : List Instr) (regs : List Reg) (words : List Nat) (state next : MachState) :
     Prop where
   /-- every instruction leaves `rsp` alone -/
   keeps : code.all keepsRsp = true
@@ -310,20 +308,20 @@ structure KRun (code : List Instr) (regs : List Reg) (words : List Nat) (state n
   writes : target.Writes regs words state next
 
 /-- A `KRun` is a `SelTarget.Straight` run. -/
-theorem KRun.straight {code : List Instr} {regs : List Reg} {words : List Nat}
+public theorem KRun.straight {code : List Instr} {regs : List Reg} {words : List Nat}
     {state next : MachState} (k : KRun code regs words state next) :
     target.Straight code state next :=
   straight_of_run k.keeps k.ran
 
 /-- Two `KRun`s one after the other join into one. -/
-theorem KRun.append {c1 c2 : List Instr} {r1 r2 : List Reg} {w1 w2 : List Nat}
+public theorem KRun.append {c1 c2 : List Instr} {r1 r2 : List Reg} {w1 w2 : List Nat}
     {state mid next : MachState} (one : KRun c1 r1 w1 state mid) (two : KRun c2 r2 w2 mid next) :
     KRun (c1 ++ c2) (r1 ++ r2) (w1 ++ w2) state next :=
   ⟨by simp [one.keeps, two.keeps], by rw [run_append, one.ran, Option.bind_some, two.ran],
     one.writes.trans two.writes⟩
 
 /-- One instruction that sets a register other than `rsp` and the flags runs as `KRun`. -/
-theorem KRun.setReg (instr : Instr) (state : MachState) (d : Reg) (v : BitVec 64) (fl : Flags)
+public theorem KRun.setReg (instr : Instr) (state : MachState) (d : Reg) (v : BitVec 64) (fl : Flags)
     (keeps : keepsRsp instr = true)
     (ran :
       execPlain state state.rip instr =
@@ -336,7 +334,7 @@ theorem KRun.setReg (instr : Instr) (state : MachState) (d : Reg) (v : BitVec 64
   ⟨by simp [keeps], by simp [ran], writes_ripFlags (writes_setReg state d v) _ fl⟩
 
 /-- One instruction that sets only the flags runs as `KRun`. -/
-theorem KRun.flags (instr : Instr) (state : MachState) (fl : Flags) (keeps : keepsRsp instr = true)
+public theorem KRun.flags (instr : Instr) (state : MachState) (fl : Flags) (keeps : keepsRsp instr = true)
     (ran :
       execPlain state state.rip instr =
         some
@@ -348,7 +346,7 @@ theorem KRun.flags (instr : Instr) (state : MachState) (fl : Flags) (keeps : kee
   ⟨by simp [keeps], by simp [ran], writes_ripFlags (Writes.refl (t := target) state) _ fl⟩
 
 /-- One store instruction of at most eight bytes runs as `KRun`. -/
-theorem KRun.store (instr : Instr) (state : MachState) {count : Nat} (hle : count ≤ 8) (addr : Nat)
+public theorem KRun.store (instr : Instr) (state : MachState) {count : Nat} (hle : count ≤ 8) (addr : Nat)
     (v : BitVec 64) (keeps : keepsRsp instr = true)
     (ran :
       execPlain state state.rip instr = some { stored state count addr v with rip := state.rip }) :
@@ -356,7 +354,7 @@ theorem KRun.store (instr : Instr) (state : MachState) {count : Nat} (hle : coun
   ⟨by simp [keeps], by simp [ran], writes_rip (writes_storedWidth hle v) _⟩
 
 /-- Moving a source into a register other than `rsp` runs as `KRun`. -/
-theorem KRun.ofMoveToReg (d : Reg) (notRsp : d ≠ .rsp) (src : Src) {state : MachState}
+public theorem KRun.ofMoveToReg (d : Reg) (notRsp : d ≠ .rsp) (src : Src) {state : MachState}
     {value : BitVec 64} (held : target.srcValue state src = some value) :
     ∃ next, KRun (moveTo (.reg d) src) [d] [] state next ∧ next.regs d = some value := by
   obtain ⟨next, ran, h, w⟩ := run_moveTo_reg d src held

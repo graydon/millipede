@@ -12,8 +12,6 @@ public import Millipede.Target.RV64.Decode
 extraction.
 -/
 
-@[expose] public section
-
 namespace Millipede.RV64
 
 open Millipede.Backend (immField_toNat simmField_toInt scaledField_toInt readWord_wordBytes
@@ -22,20 +20,21 @@ open Millipede.Backend (immField_toNat simmField_toInt scaledField_toInt readWor
 /-! ## Finding the form -/
 
 /-- No two forms of the subset match one word. -/
-theorem Form.all_apart : Form.table.forms.Pairwise Form.table.Apart := by decide
+private theorem Form.all_apart : Form.table.forms.Pairwise Form.table.Apart := by decide
 
 /-- A form's pattern holds no bit of its shape's fields. -/
-theorem Form.free {form : Form} {shape : Shape} (hs : form.shape = shape) :
+public theorem Form.free {form : Form} {shape : Shape} (hs : form.shape = shape) :
     form.pattern &&& shape.fields = 0 := by
   subst hs; cases form <;> (try rename_i x; cases x) <;> decide
 
 /-- A word that holds a form's pattern in the bits its shape fixes decodes as that form reads it. -/
-theorem decodeWord_of_matches {word : BitVec 32} (form : Form) {shape : Shape}
+private theorem decodeWord_of_matches {word : BitVec 32} (form : Form) {shape : Shape}
     (hs : form.shape = shape) (holds : word &&& shape.mask = form.pattern) :
     decodeWord word = some (form.read word) := by
   subst hs
   simp [decodeWord,
-    Form.table.find?_eq Form.all_apart (by cases form <;> (try rename_i x; cases x) <;> decide)
+    Form.table.find?_eq Form.all_apart
+      (by cases form <;> (try rename_i x; cases x) <;> simp [Form.table, Form.all])
         holds]
 
 /-! ## Shapes -/
@@ -92,7 +91,7 @@ private theorem ext_merge {n s1 l1 s2 l2 : Nat} (x : BitVec n) (hs : s1 = s2 + l
       show ¬i < l2 → s2 + l2 + (i - l2) = s2 + i by omega]
 
 /-- Shape R keeps `pattern` under its mask and reads back `rd`, `rs1` and `rs2`. -/
-theorem packR_reads (pattern : BitVec 32) (rd rs1 rs2 : BitVec 5)
+private theorem packR_reads (pattern : BitVec 32) (rd rs1 rs2 : BitVec 5)
     (free : pattern &&& Shape.r.fields = 0) :
     packR pattern rd rs1 rs2 &&& Shape.r.mask = pattern ∧
       rdOf (packR pattern rd rs1 rs2) = rd ∧
@@ -106,7 +105,7 @@ theorem packR_reads (pattern : BitVec 32) (rd rs1 rs2 : BitVec 5)
     BitVec.zero_or, and_self]
 
 /-- Shape I keeps `pattern` under its mask and reads back `rd`, `rs1` and `imm`. -/
-theorem packI_reads (pattern : BitVec 32) (rd rs1 : BitVec 5) (imm : BitVec 12)
+private theorem packI_reads (pattern : BitVec 32) (rd rs1 : BitVec 5) (imm : BitVec 12)
     (free : pattern &&& Shape.i.fields = 0) :
     packI pattern rd rs1 imm &&& Shape.i.mask = pattern ∧
       rdOf (packI pattern rd rs1 imm) = rd ∧
@@ -120,7 +119,7 @@ theorem packI_reads (pattern : BitVec 32) (rd rs1 : BitVec 5) (imm : BitVec 12)
     BitVec.zero_or, and_self]
 
 /-- Shift shape keeps `pattern` under its mask and reads back `rd`, `rs1` and `shamt`. -/
-theorem packShift_reads (pattern : BitVec 32) (rd rs1 : BitVec 5) (shamt : BitVec 6)
+private theorem packShift_reads (pattern : BitVec 32) (rd rs1 : BitVec 5) (shamt : BitVec 6)
     (free : pattern &&& Shape.shift.fields = 0) :
     packShift pattern rd rs1 shamt &&& Shape.shift.mask = pattern ∧
       rdOf (packShift pattern rd rs1 shamt) = rd ∧
@@ -135,7 +134,7 @@ theorem packShift_reads (pattern : BitVec 32) (rd rs1 : BitVec 5) (shamt : BitVe
     BitVec.zero_or, and_self]
 
 /-- Shape S keeps `pattern` under its mask and reads back `rs1`, `rs2` and `imm`. -/
-theorem packS_reads (pattern : BitVec 32) (rs1 rs2 : BitVec 5) (imm : BitVec 12)
+private theorem packS_reads (pattern : BitVec 32) (rs1 rs2 : BitVec 5) (imm : BitVec 12)
     (free : pattern &&& Shape.s.fields = 0) :
     packS pattern rs1 rs2 imm &&& Shape.s.mask = pattern ∧
       rs1Of (packS pattern rs1 rs2 imm) = rs1 ∧
@@ -149,7 +148,7 @@ theorem packS_reads (pattern : BitVec 32) (rs1 rs2 : BitVec 5) (imm : BitVec 12)
     BitVec.zero_or, ext_merge, BitVec.extractLsb'_eq_self, and_self]
 
 /-- Shape B keeps `pattern` under its mask and reads back `rs1`, `rs2` and `imm`. -/
-theorem packB_reads (pattern : BitVec 32) (rs1 rs2 : BitVec 5) (imm : BitVec 12)
+private theorem packB_reads (pattern : BitVec 32) (rs1 rs2 : BitVec 5) (imm : BitVec 12)
     (free : pattern &&& Shape.b.fields = 0) :
     packB pattern rs1 rs2 imm &&& Shape.b.mask = pattern ∧
       rs1Of (packB pattern rs1 rs2 imm) = rs1 ∧
@@ -163,7 +162,7 @@ theorem packB_reads (pattern : BitVec 32) (rs1 rs2 : BitVec 5) (imm : BitVec 12)
     BitVec.zero_or, ext_merge, BitVec.extractLsb'_eq_self, and_self]
 
 /-- Shape U keeps `pattern` under its mask and reads back `rd` and `imm`. -/
-theorem packU_reads (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20)
+private theorem packU_reads (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20)
     (free : pattern &&& Shape.u.fields = 0) :
     packU pattern rd imm &&& Shape.u.mask = pattern ∧
       rdOf (packU pattern rd imm) = rd ∧ uImmOf (packU pattern rd imm) = imm := by
@@ -175,7 +174,7 @@ theorem packU_reads (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20)
     place_not, ext_place, ext_disj, ext_pat free, BitVec.or_zero, BitVec.zero_or, and_self]
 
 /-- Shape J keeps `pattern` under its mask and reads back `rd` and `imm`. -/
-theorem packJ_reads (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20)
+private theorem packJ_reads (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20)
     (free : pattern &&& Shape.j.fields = 0) :
     packJ pattern rd imm &&& Shape.j.mask = pattern ∧
       rdOf (packJ pattern rd imm) = rd ∧ jImmOf (packJ pattern rd imm) = imm := by
@@ -190,7 +189,7 @@ theorem packJ_reads (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20)
 /-! ## Fields -/
 
 /-- A register reads back from its field. -/
-theorem Reg.ofBits_bits (reg : Reg) : Reg.ofBits reg.bits = reg := by cases reg <;> rfl
+private theorem Reg.ofBits_bits (reg : Reg) : Reg.ofBits reg.bits = reg := by cases reg <;> rfl
 
 /-! ## The round trip -/
 
@@ -198,7 +197,7 @@ attribute [local simp] Form.read Reg.ofBits_bits
 
 /-- Decoding the word of an encoded plain instruction gives it back. Each case finds the form
 with `decodeWord_of_matches` and reads the fields back with its shape's lemma. -/
-theorem decode_encodeInstr {instr : Instr} {word : BitVec 32} (h : encodeInstr instr = some word) :
+private theorem decode_encodeInstr {instr : Instr} {word : BitVec 32} (h : encodeInstr instr = some word) :
     decodeWord word = some (.plain instr) := by
   cases instr <;>
     simp only [encodeInstr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
@@ -231,7 +230,7 @@ theorem decode_encodeInstr {instr : Instr} {word : BitVec 32} (h : encodeInstr i
     subst h; exact decodeWord_of_matches .ecall rfl (by decide)
 
 /-- **The decoder inverts the encoder.** Decoding an encoded instruction's word gives it back. -/
-theorem decode_encode {instr : MachInstr} {word : BitVec 32} (h : encode instr = some word) :
+public theorem decode_encode {instr : MachInstr} {word : BitVec 32} (h : encode instr = some word) :
     decodeWord word = some instr := by
   cases instr <;> simp only [encode, Option.map_eq_some_iff] at h
   case plain => exact decode_encodeInstr h
@@ -244,7 +243,7 @@ theorem decode_encode {instr : MachInstr} {word : BitVec 32} (h : encode instr =
     simp [decodeWord_of_matches (.branch cond) rfl p.1, p.2, scaledField_toInt hi]
 
 /-- Decoding the bytes of an encoded instruction, followed by any bytes, gives it back. -/
-theorem decode_encodeBytes {instr : MachInstr} {bytes : List UInt8}
+public theorem decode_encodeBytes {instr : MachInstr} {bytes : List UInt8}
     (h : encodeBytes instr = some bytes) (rest : List UInt8) :
     decode (bytes ++ rest) = some instr := by
   simp only [encodeBytes, Option.map_eq_some_iff] at h; obtain ⟨w, hw, rfl⟩ := h;

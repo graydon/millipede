@@ -14,12 +14,10 @@ name realise theirs. It is `Backend.select_correct` for `target`, from `laws` an
 which gathers the proofs of each piece of the selector on the model.
 -/
 
-@[expose] public section
-
 namespace Millipede.RV64
 
 /-- **Each piece of RISC-V selection runs on the model** as `Backend.SelTarget.Patterns` asks. -/
-theorem patterns : target.Patterns where
+public theorem patterns : target.Patterns where
   moveTo_runs := moveTo_runs
   moveTo_noLabels := moveTo_noLabels
   bin_runs ctx pc base state dst op lhs rhs x y hin hdst hlhs hrhs hx hy hkept hneeds _ :=
@@ -46,7 +44,7 @@ theorem patterns : target.Patterns where
 
 /-- **RISC-V selection is correct**: the patched bytes of a selected and assembled Lin function
 realise its Lin meaning, provided the symbols it calls realise theirs. -/
-theorem select_correct : target.SelectCorrect :=
+public theorem select_correct : target.SelectCorrect :=
   Backend.select_correct target laws patterns
 
 end Millipede.RV64

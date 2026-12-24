@@ -10,18 +10,16 @@ import Millipede.Link.Placed
 # Windows program context and runtime stub placement
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 open Millipede.Backend
 open Millipede.Core
 
-def winStackPad (built : Link.Build) : Nat :=
+@[expose] public def winStackPad (built : Link.Build) : Nat :=
   if built.stackBound.isSome then 0 else 120
 
 /-- The `Link.ProgramCode` view of a PE-linked `HeadlineRun`. -/
-def windowsProgram (run : Link.HeadlineRun) {objects : List Obj.Object} {opts : Linker.LinkOptions}
+@[expose] public def windowsProgram (run : Link.HeadlineRun) {objects : List Obj.Object} {opts : Linker.LinkOptions}
     {image : Obj.Image} (m : PeLoadedLink objects opts image run.config run.loaded) :
     Link.ProgramCode windowsLink
     where
@@ -126,7 +124,7 @@ private theorem resolve_no_dup_global :
       exact hfalse.1 ex hex (by rw [heq, hname'])
     · exact resolve_no_dup_global hl htail hsym hglob hdef ex (List.mem_append.mpr (.inl hex))
 
-structure WindowsProgCtx (run : Link.HeadlineRun) where
+public structure WindowsProgCtx (run : Link.HeadlineRun) where
   objects : List Obj.Object
   opts : Linker.LinkOptions
   image : Obj.Image
@@ -197,7 +195,7 @@ private theorem patchedBytes_congr {p1 p2 : Placement} {asm : AsmOut}
         simpa only [hbase, bind, Option.bind, hr2] using
           ih (Linker.patch b r.offset f) fun r' hr' => hrs r' (.tail _ hr')
 
-theorem windows_rtStub_placed {run : Link.HeadlineRun} (ctx : WindowsProgCtx run) {sym : String}
+public theorem windows_rtStub_placed {run : Link.HeadlineRun} (ctx : WindowsProgCtx run) {sym : String}
     {num : Nat} (hsvc : windowsService sym = some num) :
     ∃ addr,
       (windowsProgram run ctx.m).symbolAddr sym = some addr ∧
@@ -354,7 +352,7 @@ theorem windows_rtStub_placed {run : Link.HeadlineRun} (ctx : WindowsProgCtx run
       exact ctx.m.find_import hImpMem
     · cases hImp
 
-theorem svc_not_plain {run : Link.HeadlineRun} (ctx : WindowsProgCtx run) {d : Core.Decl}
+public theorem svc_not_plain {run : Link.HeadlineRun} (ctx : WindowsProgCtx run) {d : Core.Decl}
     {sym : String} (hmem : d ∈ CompiledUnit.exports run.units) (hn : d.name = sym)
     (hsvc : sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd) : d.generic ≠ none := by
   intro hg
@@ -452,17 +450,17 @@ theorem svc_not_plain {run : Link.HeadlineRun} (ctx : WindowsProgCtx run) {d : C
       (by
         rw [hnameRt, hRtName, hsymEq]; dsimp only; rw [hpfnName, allocName, hfnName, hn])
 
-theorem windowsServiceCalls_eq_self {oracle : Oracle} {calls : CallEnv 64} {sym : String}
+public theorem windowsServiceCalls_eq_self {oracle : Oracle} {calls : CallEnv 64} {sym : String}
     (notSvc : windowsService sym = none) : windowsServiceCalls oracle calls sym = calls sym := by
   funext _ _ _; simp [windowsServiceCalls, notSvc]
 
-theorem windowsService_none_of_not_mem {sym : String}
+public theorem windowsService_none_of_not_mem {sym : String}
     (hnot : sym ∉ (Os.windows.serviceCalls.getD []).map Prod.snd) : windowsService sym = none := by
   cases h : windowsService sym with
   | none => rfl
   | some n => exact absurd (windowsService_mem_of_some h) hnot
 
-theorem windows_allocated_of_compileUnitParts {imports : List Core.Decl} {module : Core.Module}
+public theorem windows_allocated_of_compileUnitParts {imports : List Core.Decl} {module : Core.Module}
     {parts : Driver.UnitParts windowsToolchain}
     (partsOk : Driver.compileUnitParts windowsToolchain imports module = .ok parts) :
     ∃ flatModule servicedModule,
@@ -481,7 +479,7 @@ theorem windows_allocated_of_compileUnitParts {imports : List Core.Decl} {module
     simp only [hserv, Bind.bind, Except.bind] at halloc
     exact ⟨flatModule, servicedModule, hlower, halign, hserv, halloc⟩
 
-theorem step_decl_in_exports {units : List CompiledUnit} {steps : List Link.CompileStep}
+public theorem step_decl_in_exports {units : List CompiledUnit} {steps : List Link.CompileStep}
     {stepIdx : Nat} {step : Link.CompileStep} (hunitsEq : units = steps.map (·.unit))
     (hcompiles : Link.Steps windowsToolchain units steps) (hstepAt : steps[stepIdx]? = some step)
     {decl : Core.Decl} (hmem : decl ∈ step.unit.interface.exports ++ step.known) :
@@ -495,7 +493,7 @@ theorem step_decl_in_exports {units : List CompiledUnit} {steps : List Link.Comp
     obtain ⟨u, ⟨s, hs, rfl⟩, hu⟩ := himp
     exact ⟨s.unit, ⟨s, List.mem_of_mem_take hs, rfl⟩, hu⟩
 
-theorem decl_find?_of_nodup {decls : List Core.Decl} (nodup : (decls.map (·.name)).Nodup)
+public theorem decl_find?_of_nodup {decls : List Core.Decl} (nodup : (decls.map (·.name)).Nodup)
     {d : Core.Decl} (hmem : d ∈ decls) : Core.Decl.find? decls d.name = some d := by
   cases hf : Core.Decl.find? decls d.name with
   | none => exact absurd (beq_self_eq_true d.name) (List.find?_eq_none.mp hf d hmem)
@@ -505,7 +503,7 @@ theorem decl_find?_of_nodup {decls : List Core.Decl} (nodup : (decls.map (·.nam
         (Link.eq_of_key nodup (List.mem_of_find?_eq_some hf) hmem
           (by simpa [Core.Decl.find?] using List.find?_some hf))
 
-theorem canonicalCalls_keepsRegions {core : Core.Env} {sigs : String → Option Core.Sig}
+public theorem canonicalCalls_keepsRegions {core : Core.Env} {sigs : String → Option Core.Sig}
     {sym : String} {world : World} {args : List (BitVec 64)} {mem : Memory}
     {outcome : CallOutcome 64}
     (hcall : Link.canonicalCalls .w64 core sigs sym world args mem = some outcome) :
@@ -592,7 +590,7 @@ private theorem declareFns_generic_meta (toolchain : Toolchain)
             cases fk; exact absurd hp hconc
           | succ k' => exact ih.2 k' f d fk dk hp⟩
 
-theorem compileStep_generic_meta {toolchain : Toolchain} {units : List CompiledUnit}
+public theorem compileStep_generic_meta {toolchain : Toolchain} {units : List CompiledUnit}
     {step : Link.CompileStep} (compiles : Link.CompileStep.Compiles toolchain units step) :
     (∀ d ∈ step.unit.interface.exports,
         d.generic ≠ none → d.stack = 0 ∧ d.sizeCost = none ∧ 1 ≤ d.cost.const) ∧

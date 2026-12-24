@@ -18,8 +18,6 @@ the loop is `Sel.codeStep`. `Compose.x64_headline` is the headline theorem of x8
 `Compose.link_headline` for `X64.link` with the simulation `reactorSim` builds from `reactorRun`.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 open Millipede.Backend (roundUp16)
@@ -30,7 +28,7 @@ open Millipede.Link
 
 /-- What a store of `rax`, holding zero, at `[rsp + disp]` leaves, and what it keeps. This is
 proof-only evidence. -/
-structure ZeroStored (state next : MachState) (addr width : Nat) : Prop where
+private structure ZeroStored (state next : MachState) (addr width : Nat) : Prop where
   /-- the registers, the rip, the events and the exit status are kept -/
   same :
     next.regs = state.regs ∧
@@ -62,7 +60,7 @@ private theorem readBytes_zero_of {mem : Memory} {base len : Nat}
         simp only [Memory.readBytes, List.length_map, List.length_range] at lt; omega)
 
 /-- A store of zero of `width` bytes at `[rsp + offset]`, which may be written. -/
-theorem store_zero {state : MachState} {rsp : BitVec 64} {offset width : Nat}
+private theorem store_zero {state : MachState} {rsp : BitVec 64} {offset width : Nat}
     (held : state.regs .rsp = some rsp) (fits : rsp.toNat + offset < 2 ^ 64)
     (writable : state.mem.writable (rsp.toNat + offset) width = true) :
     ∃ next,
@@ -79,7 +77,7 @@ theorem store_zero {state : MachState} {rsp : BitVec 64} {offset width : Nat}
 /-- A run of stores of zero, `width` bytes each, at `[rsp + start + width * i]` for `i < count`
 sets the bytes they cover to zero and keeps everything else but the marks of those bytes, which it
 clears. `store` is the store instruction of the width, and `disp i` the displacement of store `i`. -/
-theorem zeroStores_runs {low high start width : Nat} (store : Mem → Reg → Instr) (disp : Nat → Int)
+private theorem zeroStores_runs {low high start width : Nat} (store : Mem → Reg → Instr) (disp : Nat → Int)
     (atDisp : ∀ i, disp i = ((start + width * i : Nat) : Int))
     (storeExec :
       ∀ (state st : MachState) (rip value : BitVec 64) (m : Mem),
@@ -157,33 +155,33 @@ theorem zeroStores_runs {low high start width : Nat} (store : Mem → Reg → In
 
 /-- The reactor's prologue: zero `rbp` and the callee-saved registers, push `rbp` as the null link,
 link the frame, reserve the root and set it to zero. -/
-def prologue (rootBytes : Nat) : List Instr :=
+@[expose] public def prologue (rootBytes : Nat) : List Instr :=
   [.movRI .rbp 0, .movRI .rbx 0, .movRI .r12 0, .movRI .r13 0, .movRI .r14 0, .movRI .r15 0,
       .push .rbp, .movRR .rbp .rsp, .aluRI .sub .rsp (rootReserve rootBytes), .movRI .rax 0] ++
     zeroRoot rootBytes
 
 /-- The index of the move of the root's address before the call of `init`. -/
-abbrev initIndex (rootBytes : Nat) : Nat :=
+public abbrev initIndex (rootBytes : Nat) : Nat :=
   (prologue rootBytes).length
 
 /-- The index of the loop's label. -/
-abbrev loopIndex (rootBytes : Nat) : Nat :=
+public abbrev loopIndex (rootBytes : Nat) : Nat :=
   initIndex rootBytes + 2
 
 /-- The reactor's instructions are its prologue, the call of `init` and the loop. -/
-theorem reactorInstrs_eq (stub : ReactorStub) :
+private theorem reactorInstrs_eq (stub : ReactorStub) :
     reactorInstrs stub =
       prologue stub.rootBytes ++ [.movRR .rdi .rsp, .call stub.init] ++ [.label 0] ++
         [.movRR .rdi .rsp, .call stub.step, .jmp 0] := by
   simp [reactorInstrs, prologue]
 
 /-- The prologue has ten instructions and one store of zero per word and per byte of the root. -/
-theorem prologue_length (rootBytes : Nat) :
+public theorem prologue_length (rootBytes : Nat) :
     (prologue rootBytes).length = 10 + rootBytes / 8 + rootBytes % 8 := by
   simp [prologue, zeroRoot]; omega
 
 /-- The reactor's instructions from the move before the call of `init` on. -/
-theorem reactorInstrs_tail (stub : ReactorStub) (k : Nat) :
+public theorem reactorInstrs_tail (stub : ReactorStub) (k : Nat) :
     (reactorInstrs stub)[initIndex stub.rootBytes + k]? =
       ([.movRR .rdi .rsp, .call stub.init, .label 0, .movRR .rdi .rsp, .call stub.step, .jmp 0] :
           List Instr)[k]? := by
@@ -192,13 +190,13 @@ theorem reactorInstrs_tail (stub : ReactorStub) (k : Nat) :
   simp
 
 /-- The reactor's prologue is where the instructions say. -/
-theorem reactorInstrs_pieceAt (stub : ReactorStub) :
+public theorem reactorInstrs_pieceAt (stub : ReactorStub) :
     PieceAt (reactorInstrs stub) (prologue stub.rootBytes) 0 := fun i lt => by
   rw [reactorInstrs_eq, Nat.zero_add, List.append_assoc, List.append_assoc,
     List.getElem?_append_left lt, List.getElem?_eq_getElem lt]
 
 /-- The loop's label is the first label of the reactor. -/
-theorem reactorInstrs_labelIndex (stub : ReactorStub) :
+public theorem reactorInstrs_labelIndex (stub : ReactorStub) :
     target.labelIndex (reactorInstrs stub) 0 = some (loopIndex stub.rootBytes) := by
   have noLabel :
     ∀ i ∈ prologue stub.rootBytes ++ [.movRR .rdi .rsp, .call stub.init], ctlOf i ≠ .label 0 := by
@@ -217,7 +215,7 @@ theorem reactorInstrs_labelIndex (stub : ReactorStub) :
 
 /-- Zeroing a list of registers other than `rsp` leaves them `0` and keeps every other register,
 the memory, the definedness, the world and the exit status. -/
-theorem zeroRegs_runs :
+private theorem zeroRegs_runs :
     ∀ (regs : List Reg) (state : MachState),
       .rsp ∉ regs →
         ∃ next : MachState,
@@ -240,7 +238,7 @@ theorem zeroRegs_runs :
     · simp [MachState.setReg, e]
 
 /-- The reactor's frame holds the root. -/
-theorem frameHoldsRoot (rootBytes : Nat) : rootBytes ≤ reactorStack rootBytes := by
+public theorem frameHoldsRoot (rootBytes : Nat) : rootBytes ≤ reactorStack rootBytes := by
   simp only [reactorStack, rootReserve, roundUp16]; omega
 
 /-! ## The prologue -/
@@ -249,7 +247,7 @@ theorem frameHoldsRoot (rootBytes : Nat) : rootBytes ≤ reactorStack rootBytes 
 with no undefined byte: it keeps `rsp` between the root and the top of the stack, and ends with
 `rsp` at the root, `rbp` and the callee-saved registers defined, the root's bytes zero, no byte
 undefined, and the regions, the events and the exit status kept. -/
-theorem prologue_state {start : MachState} {top low rootBytes : Nat}
+public theorem prologue_state {start : MachState} {top low rootBytes : Nat}
     (rsp : start.regs .rsp = some (BitVec.ofNat 64 top)) (below : top < 2 ^ 63)
     (frame : low + reactorStack rootBytes ≤ top) (stack : start.mem.writable low (top - low) = true)
     (defined : ∀ a, start.undef a = false) :
@@ -388,14 +386,14 @@ section Placed
 variable {run : HeadlineRun}
 
 /-- The reactor's code is placed in any memory that holds the program's code. -/
-theorem reactor_placed (code : ReactorCode link run) {mem : Memory}
+private theorem reactor_placed (code : ReactorCode link run) {mem : Memory}
     (codeIn : link.CodeIn (run.env link) mem code.placement.code) :
     target.Placed (run.env link) code.placement (reactorInstrs run.stub) code.asm mem :=
   ⟨code.assembled, code.aligned, ⟨code.bytes, code.patched, code.piece⟩, codeIn⟩
 
 /-- The root's address is a multiple of 16, since the top of the stack and the reactor's frame
 are. -/
-theorem reactor_aligned (assumptions : run.Assumptions link.target) (code : ReactorCode link run) :
+private theorem reactor_aligned (assumptions : run.Assumptions link.target) (code : ReactorCode link run) :
     run.rootAddr link % 16 = 0 := by
   obtain ⟨aligned, sized, -, -, -⟩ := load_stack (L := link) assumptions.loads
   have fits := code.initCode.fits
@@ -403,7 +401,7 @@ theorem reactor_aligned (assumptions : run.Assumptions link.target) (code : Reac
   omega
 
 /-- The loop's label takes no bytes, so it sits where the move after it does. -/
-theorem reactor_addr_loop (code : ReactorCode link run) :
+private theorem reactor_addr_loop (code : ReactorCode link run) :
     codeAddr code.placement code.asm (loopIndex run.rootBytes) =
       codeAddr code.placement code.asm (loopIndex run.rootBytes + 1) := by
   have assembled : assemble (reactorInstrs run.stub) = .ok code.asm := by
@@ -426,7 +424,7 @@ variable {run : HeadlineRun}
 move of `rsp` into `rdi`, the move and the call after it, at most two steps, enter the callee under
 the C convention with the root's address as the one argument word, keeping the events and every
 byte from the root up. -/
-theorem reactor_enter (assumptions : run.Assumptions link.target) (code : ReactorCode link run)
+private theorem reactor_enter (assumptions : run.Assumptions link.target) (code : ReactorCode link run)
     {callee : Callee} (reaches : code.CallReaches callee) {state : MachState}
     (frame : code.InFrame state) {pc : Nat}
     (atMove : state.rip = codeAddr code.placement code.asm pc)
@@ -482,7 +480,7 @@ open Millipede.Backend.SelTarget (SpWithin)
 /-- **x86-64 runs its own reactor.** The prologue is `reactor_prologue`, the move of the root's
 address and the call of `init` or `step` are `reactor_enter`, and the jump back to the loop's label
 is one step of `Sel.codeStep`. -/
-def X64.reactorRun : ReactorRun X64.link where
+public def X64.reactorRun : ReactorRun X64.link where
   loopAddr {run} code :=
     Backend.SelTarget.codeAddr code.placement code.asm (loopIndex run.rootBytes)
   stepRet {run} code :=
@@ -592,13 +590,13 @@ def X64.reactorRun : ReactorRun X64.link where
 /-- **The machine's call of C on x86-64 is Core's extern call.** The entry the table marks at an
 address for a symbol and signature is `CEntry.ofSig` of them, and the target's call of it means
 `cCallMeaning`, so `Pending.CCall.of_table` gives the claim. -/
-theorem Compose.x64_ccall : Pending.CCall.Statement X64.link :=
+public theorem Compose.x64_ccall : Pending.CCall.Statement X64.link :=
   Pending.CCall.of_table X64.cEntryAt (fun _ _ _ _ made => made) (fun _ _ => rfl) rfl
 
 /-- **The headline theorem of x86-64 Linux**: it is
 `Compose.link_headline` for `X64.link`, whose machine `reactorSim` proves simulates the source
 reactor. -/
-theorem Compose.x64_headline : Headline.Statement X64.linux :=
+public theorem Compose.x64_headline : Headline.Statement X64.linux :=
   Compose.link_headline X64.link_facts (fun h => reactorSim X64.link_facts X64.reactorRun h rfl) rfl
 
 end Millipede.Link

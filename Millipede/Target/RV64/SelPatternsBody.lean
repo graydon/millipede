@@ -12,8 +12,6 @@ and ends with `finish_runs`, a move of the result that says what the pattern cha
 `binOpCode_runs` computes a binary operation.
 -/
 
-@[expose] public section
-
 namespace Millipede.RV64
 
 open Millipede.Lin (Loc)
@@ -23,20 +21,20 @@ open Millipede.Backend (SelTarget Spot Src wordOf)
 /-! ## Operands -/
 
 /-- A register an operand selection accepts is allocatable. -/
-theorem operandOk_reg {ctx : SelCtx} {op : Lin.Operand (Loc Reg)}
+private theorem operandOk_reg {ctx : SelCtx} {op : Lin.Operand (Loc Reg)}
     (ok : target.OperandOk ctx.frame op) :
     ∀ r, ctx.src op = .loc (.reg r) → r ∈ regConv.allocatable := by
   intro r e; rcases op with (_ | _) | _ <;> simp [Backend.SelCtx.src, Backend.SelCtx.spot] at e
   subst e; exact ok
 
 /-- The scratch registers are `t4`, `t5` and `t6`. -/
-theorem mem_scratch {r : Reg} (h : r ∈ [Reg.t4, .t5, .t6]) : r ∈ target.kit.conv.scratch := by
+private theorem mem_scratch {r : Reg} (h : r ∈ [Reg.t4, .t5, .t6]) : r ∈ target.kit.conv.scratch := by
   simp only [List.mem_cons, List.not_mem_nil, or_false] at h
   rcases h with rfl | rfl | rfl <;> exact show _ ∈ regConv.scratch by decide
 
 /-- A location selection accepts is a spot a move may write, whose register is neither `sp`,
 `zero` nor scratch. -/
-theorem locOk_spot {ctx : SelCtx} {loc : Loc Reg} (ok : target.LocOk ctx.frame loc) :
+private theorem locOk_spot {ctx : SelCtx} {loc : Loc Reg} (ok : target.LocOk ctx.frame loc) :
     target.DstOk ctx.frame.stackBytes (ctx.spot loc) ∧
       resultReg (ctx.spot loc) ≠ .sp ∧
       resultReg (ctx.spot loc) ≠ .zero ∧ ∀ r, ctx.spot loc = .reg r → r ∉ regConv.scratch := by
@@ -54,7 +52,7 @@ theorem locOk_spot {ctx : SelCtx} {loc : Loc Reg} (ok : target.LocOk ctx.frame l
       simp [Backend.SelCtx.spot, resultReg, scratch0]
 
 /-- The register `toReg` brings an operand into is no scratch register but `scratch`. -/
-theorem toReg_not_mem {scratch : Reg} {src : Src}
+private theorem toReg_not_mem {scratch : Reg} {src : Src}
     (regOk : ∀ r, src = .loc (.reg r) → r ∈ regConv.allocatable) {regs : List Reg}
     (others : ∀ r ∈ regs, r ∈ [Reg.t4, .t5, .t6] ∧ r ≠ scratch) : (toReg scratch src).reg ∉ regs :=
   fun mem => by
@@ -70,7 +68,7 @@ theorem toReg_not_mem {scratch : Reg} {src : Src}
 /-- **Two operands come into registers**, the first through `first` and then the second through
 `second`, the other scratch register: the second reads its source as before, and does not write
 the first's register. -/
-theorem toReg_two {state : MachState} {first second : Reg}
+private theorem toReg_two {state : MachState} {first second : Reg}
     (scratch : first = .t5 ∧ second = .t6 ∨ first = .t6 ∧ second = .t5) {a b : Src}
     {x y : BitVec 64} (aReg : ∀ r, a = .loc (.reg r) → r ∈ regConv.allocatable)
     (bReg : ∀ r, b = .loc (.reg r) → r ∈ regConv.allocatable)
@@ -98,7 +96,7 @@ theorem toReg_two {state : MachState} {first second : Reg}
 /-- **A result goes to its destination**: code that leaves a word in the pattern's register and
 writes only scratch registers and that register, then the move that ends the pattern, puts the
 word in the destination and changes what such a pattern may change. -/
-theorem finish_runs {ctx : SelCtx} (pc : Nat) {loc : Loc Reg} {base : BitVec 64} {code : List Instr}
+private theorem finish_runs {ctx : SelCtx} (pc : Nat) {loc : Loc Reg} {base : BitVec 64} {code : List Instr}
     {state computed : MachState} {value : BitVec 64}
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame loc)
     (compute : Runs code [.t4, .t5, .t6, resultReg (ctx.spot loc)] [] state computed)
@@ -152,7 +150,7 @@ theorem finish_runs {ctx : SelCtx} (pc : Nat) {loc : Loc Reg} {base : BitVec 64}
 /-- **A binary operation on two registers** leaves its value in the target register, writing only
 it, `t5` and `t6`. A division multiplies the machine's quotient by whether the divisor is nonzero,
 which `sltu t6, zero, divisor` gives, signed or not; an equality asks whether the exclusive or is below 1. -/
-theorem binOpCode_runs {state : MachState} {op : BinOp} {dst lhs rhs : Reg} {x y : BitVec 64}
+private theorem binOpCode_runs {state : MachState} {op : BinOp} {dst lhs rhs : Reg} {x y : BitVec 64}
     (hx : state.get lhs = some x) (hy : state.get rhs = some y) (notZero : dst ≠ .zero)
     (notSp : dst ≠ .sp) (rhsNotT5 : rhs ≠ .t5) (lhsNotT4 : lhs ≠ .t4) (rhsNotT4 : rhs ≠ .t4) :
     ∃ next,
@@ -331,7 +329,7 @@ theorem binOpCode_runs {state : MachState} {op : BinOp} {dst lhs rhs : Reg} {x y
       simp [notZero, RegOp.eval, hval]
 
 /-- An addition or subtraction of a small constant by `addi` computes the operation. -/
-theorem addImmOf_eval {state : MachState} {op : BinOp} {rhs : Src} {imm : Int} {y : BitVec 64}
+private theorem addImmOf_eval {state : MachState} {op : BinOp} {rhs : Src} {imm : Int} {y : BitVec 64}
     (h : addImmOf op rhs = some imm) (hy : target.srcValue state rhs = some y) (x : BitVec 64) :
     ImmOp.addi.eval x imm = op.eval x y := by
   rcases rhs with _ | v
@@ -351,7 +349,7 @@ theorem addImmOf_eval {state : MachState} {op : BinOp} {rhs : Src} {imm : Int} {
 
 /-- **A binary operation runs**, as `Patterns.bin_runs` says for RISC-V: the operands into
 registers, the operation, or `addi` of a small constant, and the result to the destination. -/
-theorem bin_runs :
+public theorem bin_runs :
     ∀ (ctx : SelCtx) pc base state dst op lhs rhs x y,
       target.InBody base ctx.frame.stackBytes state →
         target.LocOk ctx.frame dst →
@@ -411,7 +409,7 @@ theorem bin_runs :
 
 /-- **The address of a frame word goes to the destination**, through `t6` when the offset does not
 fit 12 bits. -/
-theorem frameAddr_runs :
+public theorem frameAddr_runs :
     ∀ (ctx : SelCtx) pc base state dst total code,
       target.kit.frameAddr ctx (ctx.spot dst) total = .ok code →
         target.InBody base ctx.frame.stackBytes state →
@@ -439,7 +437,7 @@ theorem frameAddr_runs :
 
 /-- **A load puts the word it reads in the destination**: the address into a register, the load
 through `addressFor`, and the result to the destination. -/
-theorem load_runs :
+public theorem load_runs :
     ∀ (ctx : SelCtx) pc base state dst width addr offset code a value,
       target.kit.load ctx (ctx.spot dst) width (ctx.src addr) offset = .ok code →
         target.InBody base ctx.frame.stackBytes state →
@@ -464,7 +462,7 @@ theorem load_runs :
 
 /-- **A store writes the memory as Lin's store does**: the stored word into `t6` or its own
 register, the address into `t5` or its own, and the store through `addressFor`. -/
-theorem store_runs :
+public theorem store_runs :
     ∀ (ctx : SelCtx) base state width addr offset src code a value mem,
       target.kit.store ctx width (ctx.src addr) offset (ctx.src src) = .ok code →
         target.InBody base ctx.frame.stackBytes state →
@@ -495,7 +493,7 @@ theorem store_runs :
 
 /-- **A conditional jump on a register or frame word** branches when it is nonzero, after
 bringing it into a register. -/
-theorem jnz_runs :
+public theorem jnz_runs :
     ∀ (ctx : SelCtx) base state loc l value,
       target.InBody base ctx.frame.stackBytes state →
         target.LocOk ctx.frame loc →
@@ -517,7 +515,7 @@ theorem jnz_runs :
 
 /-- **A comparison and jump** branches when the comparison holds, after bringing both operands
 into registers. -/
-theorem jcmp_runs :
+public theorem jcmp_runs :
     ∀ (ctx : SelCtx) base state cmp lhs rhs l x y,
       target.InBody base ctx.frame.stackBytes state →
         target.OperandOk ctx.frame lhs →

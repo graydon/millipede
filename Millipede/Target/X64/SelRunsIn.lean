@@ -11,8 +11,6 @@ The facts about x86-64's steps that the laws of selection use: a machine step ke
 (`MemKept.of_step`), and a plain instruction does not read `rip` (`execPlain_withRip`).
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 open Millipede.Backend
@@ -22,11 +20,11 @@ open Millipede.Backend
 /-! ## Code stays placed -/
 
 /-- A change of memory that keeps the code, as `SelTarget.MemKept` says. -/
-abbrev MemKept :=
+public abbrev MemKept :=
   SelTarget.MemKept
 
 /-- A store, defined or not, keeps the code and the exit status. -/
-theorem MemKept.of_storeAt {state next : MachState} {count addr : Nat} {value : Option (BitVec 64)}
+public theorem MemKept.of_storeAt {state next : MachState} {count addr : Nat} {value : Option (BitVec 64)}
     (hstore : state.storeAt count addr value = some next) :
     MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus ∧ next.world = state.world := by
   unfold MachState.storeAt storeWord at hstore
@@ -41,7 +39,7 @@ theorem MemKept.of_storeAt {state next : MachState} {count addr : Nat} {value : 
     | (subst hstore; exact ⟨SelTarget.MemKept.refl _, rfl, rfl⟩)
 
 /-- A push keeps the code, the exit status and the world. -/
-theorem MemKept.of_pushOpt {state next : MachState} {value : Option (BitVec 64)}
+public theorem MemKept.of_pushOpt {state next : MachState} {value : Option (BitVec 64)}
     (hpush : state.pushOpt value = some next) :
     MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus ∧ next.world = state.world := by
   simp only [MachState.pushOpt, bind, Option.bind_eq_some_iff] at hpush
@@ -50,7 +48,7 @@ theorem MemKept.of_pushOpt {state next : MachState} {value : Option (BitVec 64)}
   exact kept
 
 /-- A plain instruction keeps the code, the exit status and the world. -/
-theorem MemKept.of_execPlain {state next : MachState} {nextRip : BitVec 64} {instr : Instr}
+public theorem MemKept.of_execPlain {state next : MachState} {nextRip : BitVec 64} {instr : Instr}
     (hexec : execPlain state nextRip instr = some next) :
     MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus ∧ next.world = state.world := by
   cases instr <;>
@@ -65,7 +63,7 @@ theorem MemKept.of_execPlain {state next : MachState} {nextRip : BitVec 64} {ins
   all_goals grind [SelTarget.MemKept.refl, MemKept.of_storeAt, MemKept.of_pushOpt]
 
 /-- A system call as the shared model makes it keeps the code. -/
-theorem MemKept.of_perform {width : Nat} {spec : SyscallSpec} {oracle : Oracle} {world : World}
+private theorem MemKept.of_perform {width : Nat} {spec : SyscallSpec} {oracle : Oracle} {world : World}
     {mem : Memory} {args : List (Word width)} {out : CallOutcome width}
     (hperform : spec.perform oracle world mem args = some out) : MemKept mem out.mem := by
   unfold SyscallSpec.perform at hperform
@@ -85,7 +83,7 @@ theorem MemKept.of_perform {width : Nat} {spec : SyscallSpec} {oracle : Oracle} 
     · cases hperform
 
 /-- A system call on the machine keeps the code. -/
-theorem MemKept.of_linuxSyscall {spec : SyscallSpec} {oracle : Oracle} {world : World}
+public theorem MemKept.of_linuxSyscall {spec : SyscallSpec} {oracle : Oracle} {world : World}
     {mem : Memory} {regs : Reg → Option (BitVec 64)} {effect : SyscallEffect}
     (hcall : linuxSyscall spec oracle world mem regs = some effect) : MemKept mem effect.mem := by
   simp only [linuxSyscall, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hcall
@@ -93,7 +91,7 @@ theorem MemKept.of_linuxSyscall {spec : SyscallSpec} {oracle : Oracle} {world : 
   exact MemKept.of_perform hout
 
 /-- Writing the answer of a call of C over buffers that may be written keeps the code. -/
-theorem MemKept.of_writeBuffers (args : List Nat) :
+private theorem MemKept.of_writeBuffers (args : List Nat) :
     ∀ (bufs : List Buffer) (state : MachState) (out : List UInt8),
       (∀ buf ∈ bufs, state.mem.writable (buf.addr args) buf.len = true) →
         MemKept state.mem (state.writeBuffers args bufs out).mem
@@ -113,7 +111,7 @@ theorem MemKept.of_writeBuffers (args : List Nat) :
     exact hwritable other (List.mem_cons_of_mem _ hother)
 
 /-- A call of C keeps the code. -/
-theorem MemKept.of_callC {env : MachEnv} {state next : MachState} {entry : CEntry}
+private theorem MemKept.of_callC {env : MachEnv} {state next : MachState} {entry : CEntry}
     {nextRip : BitVec 64} (hcall : callC env state entry nextRip = some next) :
     MemKept state.mem next.mem := by
   simp only [callC, bind, Option.bind_eq_some_iff, pure] at hcall
@@ -133,7 +131,7 @@ theorem MemKept.of_callC {env : MachEnv} {state next : MachState} {entry : CEntr
     split <;> (try split) <;> exact MemKept.of_writeBuffers _ _ pushed _ hwritable
 
 /-- A step of the machine keeps the code. -/
-theorem MemKept.of_step {env : MachEnv} {state next : MachState}
+public theorem MemKept.of_step {env : MachEnv} {state next : MachState}
     (hstep : step env state = some next) : MemKept state.mem next.mem := by
   simp only [step, bind] at hstep
   split at hstep
@@ -160,7 +158,7 @@ theorem MemKept.of_step {env : MachEnv} {state next : MachState}
 /-! ## Selected code on the machine -/
 
 /-- A plain instruction does not read `rip`, only the next address it is given. -/
-theorem execPlain_withRip (state : MachState) (rip next : BitVec 64) (instr : Instr) :
+public theorem execPlain_withRip (state : MachState) (rip next : BitVec 64) (instr : Instr) :
     execPlain { state with rip } next instr = execPlain state next instr := by
   cases instr
   case push
@@ -186,7 +184,7 @@ theorem execPlain_withRip (state : MachState) (rip next : BitVec 64) (instr : In
     | (simp only [execPlain, bind]; congr 1; funext a; split <;> rfl)
 
 /-- A push keeps the exit status. -/
-theorem MachState.pushOpt_exitStatus {state next : MachState} {value : Option (BitVec 64)}
+public theorem MachState.pushOpt_exitStatus {state next : MachState} {value : Option (BitVec 64)}
     (hpush : state.pushOpt value = some next) : next.exitStatus = state.exitStatus :=
   (MemKept.of_pushOpt hpush).2.1
 

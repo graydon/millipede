@@ -20,15 +20,13 @@ instructions do. `codeStep` and `assembledRuns` rest on the shared `FixedAsm.Pla
 `callC`, whose result `ccall_step` states with the shared `ExitOk.of_cCall`.
 -/
 
-@[expose] public section
-
 namespace Millipede.A64
 
 open Millipede.Backend
 
 /-- An instruction other than `ret` runs alike from any address, and sets the next address to the
 one it is given. -/
-theorem execBasic_withPc (state : MachState) (pc next next' : BitVec 64) (instr : Instr)
+private theorem execBasic_withPc (state : MachState) (pc next next' : BitVec 64) (instr : Instr)
     (hret : instr ≠ .ret) :
     execBasic { state with pc } next instr =
       (execBasic state next' instr).map ({ · with pc := next }) := by
@@ -47,7 +45,7 @@ theorem execBasic_withPc (state : MachState) (pc next next' : BitVec 64) (instr 
       Option.map_some, Option.bind_some, Function.comp_def]
 
 /-- The AArch64 assembler keeps the facts the shared proof of fetching needs. -/
-theorem fixedAsm_sound : fixedAsm.Sound where
+public theorem fixedAsm_sound : fixedAsm.Sound where
   encode_length _ _ h := by
     obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; rfl
   machInstrs_size labels instr _ _ h := by
@@ -62,14 +60,14 @@ theorem fixedAsm_sound : fixedAsm.Sound where
     cases instr <;> cases h; exact ⟨rfl, rfl, rfl⟩
 
 /-- An assembled function placed for the target is placed for the shared proof of fetching. -/
-theorem placedFixed {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
+public theorem placedFixed {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
     {mem : Memory} (placed : target.Placed env placement instrs asm mem) :
     fixedAsm.Placed env mem placement instrs asm :=
   let ⟨bytes, hpatch, hpiece⟩ := placed.placed
   ⟨placed.assembled, bytes, hpatch, { placed.codeIn _ hpiece with aligned := placed.aligned }⟩
 
 /-- The machine steps by executing a machine instruction whose encoding it fetches. -/
-theorem step_fetched {env : MachEnv} {state : MachState} {word : List UInt8} {machInstr : MachInstr}
+private theorem step_fetched {env : MachEnv} {state : MachState} {word : List UInt8} {machInstr : MachInstr}
     (hrun : state.exitStatus = none) (hfetch : env.fetchBytes state.mem state.pc = some word)
     (henc : encodeBytes machInstr = some word) :
     step env state = exec env state (state.pc + BitVec.ofNat 64 instrLength) machInstr := by
@@ -79,12 +77,12 @@ theorem step_fetched {env : MachEnv} {state : MachState} {word : List UInt8} {ma
         simpa only [List.append_nil] using decode_encodeBytes henc []]
 
 /-- The index `labelIndex` finds holds the label. -/
-theorem labelIndex_label {code : List Instr} {l k : Nat} (h : target.labelIndex code l = some k) :
+private theorem labelIndex_label {code : List Instr} {l k : Nat} (h : target.labelIndex code l = some k) :
     code[k]? = some (.label l) := by
   obtain ⟨instr, hget, hctl⟩ := SelTarget.labelIndex_ctl h; cases instr <;> cases hctl; exact hget
 
 /-- The machine running at instruction `pc` of a placed function. This is proof-only evidence. -/
-structure At (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
+public structure At (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (state : MachState) (pc : Nat) : Prop where
   /-- the function is placed in the state's memory -/
   placed : target.Placed env placement instrs asm state.mem
@@ -95,7 +93,7 @@ structure At (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm 
 
 /-- At an instruction without a relocation that stands for one machine instruction, the machine
 executes that machine instruction, with the next instruction's address as the next. -/
-theorem At.step {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
+public theorem At.step {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
     {state : MachState} {pc : Nat} (at_ : At env placement instrs asm state pc) {instr : Instr}
     (hget : instrs[pc]? = some instr) {machInstr : MachInstr}
     (hmach : fixedAsm.machInstrsAt asm.labels instr (asm.offsets.getD pc 0) = .ok [machInstr])
@@ -115,7 +113,7 @@ theorem At.step {env : MachEnv} {placement : Placement} {instrs : List Instr} {a
 /-- **AArch64's assembled bytes run as its instructions, one machine step for each.** From the
 address of an instruction of a placed function, the machine takes the step `stepCode` takes, in one
 step or, for a label, none. -/
-theorem codeStep {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
+public theorem codeStep {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
     {state : MachState} {pc : Nat} {next : target.CodeStep}
     (placed : target.Placed env placement instrs asm state.mem) (hrun : state.exitStatus = none)
     (hpc : state.pc = SelTarget.codeAddr placement asm pc)
@@ -176,12 +174,12 @@ theorem codeStep {env : MachEnv} {placement : Placement} {instrs : List Instr} {
                 (congrArg (Option.map _) hafter)))
 
 /-- Each plain instruction of AArch64 is at most one machine step. -/
-theorem oneStep : target.OneStep := fun _ _ _ _ _ _ _ _ placed hrun hpc hget plain ran =>
+public theorem oneStep : target.OneStep := fun _ _ _ _ _ _ _ _ placed hrun hpc hget plain ran =>
   codeStep placed hrun hpc (SelTarget.stepCode_plain hget plain ran)
 
 /-- A plain instruction keeps the exit status, the events, the regions and every byte that may not
 be written. -/
-theorem execBasic_kept {state after : MachState} {next : BitVec 64} {instr : Instr}
+public theorem execBasic_kept {state after : MachState} {next : BitVec 64} {instr : Instr}
     (h : execBasic state next instr = some after) :
     after.exitStatus = state.exitStatus ∧
       after.world = state.world ∧ SelTarget.MemKept state.mem after.mem := by
@@ -215,7 +213,7 @@ theorem execBasic_kept {state after : MachState} {next : BitVec 64} {instr : Ins
     exact ⟨rfl, rfl, ⟨rfl, fun _ _ => rfl⟩⟩
 
 /-- A call of C is the entry's meaning on the memory, followed by the return. -/
-theorem callC_outcome {env : MachEnv} {state final : MachState} {entry : CEntry} {next : BitVec 64}
+public theorem callC_outcome {env : MachEnv} {state final : MachState} {entry : CEntry} {next : BitVec 64}
     (h : callC env state entry next = some final) :
     ∃ args outcome,
       cCallMeaning env.oracle entry state.world args state.mem = some outcome ∧
@@ -229,7 +227,7 @@ theorem callC_outcome {env : MachEnv} {state final : MachState} {entry : CEntry}
   exact ⟨_, o, hc, rfl⟩
 
 /-- A step of the machine keeps the regions and every byte that may not be written. -/
-theorem step_kept {env : MachEnv} {state next : MachState} (h : step env state = some next) :
+public theorem step_kept {env : MachEnv} {state next : MachState} (h : step env state = some next) :
     SelTarget.MemKept state.mem next.mem := by
   simp only [step, Option.bind_eq_bind] at h; split at h; · cases h
   obtain ⟨machInstr, -, hexec⟩ := Option.bind_eq_some_iff.mp h;
@@ -249,7 +247,7 @@ theorem step_kept {env : MachEnv} {state next : MachState} (h : step env state =
     cases hexec; exact ⟨rfl, fun _ _ => rfl⟩
 
 /-- The register numbers of liveness name the registers. -/
-theorem Reg.ofNum_num (r : Reg) : Reg.ofNum r.num = r := by cases r <;> rfl
+private theorem Reg.ofNum_num (r : Reg) : Reg.ofNum r.num = r := by cases r <;> rfl
 
 private theorem reg_all {p : Reg → Bool} (h : (List.range 32).all (fun i => p (Reg.ofNum i)) = true)
     (r : Reg) : p r = true := by
@@ -257,7 +255,7 @@ private theorem reg_all {p : Reg → Bool} (h : (List.range 32).all (fun i => p 
   exact List.all_eq_true.mp h r.num (List.mem_range.mpr (by cases r <;> decide))
 
 /-- **AArch64's machine and registers obey the laws selection needs.** -/
-theorem laws : target.Laws := by
+public theorem laws : target.Laws := by
   constructor
   case exec_withPc =>
     exact fun state addr instr hctl =>
@@ -301,7 +299,7 @@ theorem laws : target.Laws := by
 
 /-- **`ret` returns.** At `ret`, the machine goes to the address in `x30` and changes nothing
 else. -/
-theorem ret_step :
+public theorem ret_step :
     ∀ env placement instrs asm state i retAddr (sp : BitVec 64),
       target.Placed env placement instrs asm (target.mem state) →
         instrs[i]? = some target.kit.ret →
@@ -328,7 +326,7 @@ theorem ret_step :
 /-- **`bl` calls.** At `bl sym`, the machine jumps to the symbol's address, through the field the
 linker patched. A call of the entry of a C function is one step, `callC`, and otherwise the step
 puts the return address, the next instruction's, in `x30`. -/
-theorem bl_step {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
+private theorem bl_step {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
     {state : MachState} {i : Nat} {sym : String} {callee : Nat}
     (placed : target.Placed env placement instrs asm state.mem)
     (hget : instrs[i]? = some (target.kit.call sym))
@@ -364,7 +362,7 @@ theorem bl_step {env : MachEnv} {placement : Placement} {instrs : List Instr} {a
 
 /-- **`bl` calls.** At `bl sym` to an address that is no entry of a C function, the machine jumps
 to the symbol's address with the return address, the next instruction's, in `x30`. -/
-theorem call_step :
+public theorem call_step :
     ∀ env placement instrs asm state i sym callee (sp : BitVec 64),
       target.Placed env placement instrs asm (target.mem state) →
         instrs[i]? = some (target.kit.call sym) →
@@ -404,7 +402,7 @@ theorem call_step :
       fun _ _ => rfl, rfl, fun _ => rfl, rfl, hrun⟩
 
 /-- The registers a call of C does not clobber keep their values. -/
-theorem returned_regs (state : MachState) (outcome : CallOutcome 64) (next : BitVec 64) {r : Reg}
+private theorem returned_regs (state : MachState) (outcome : CallOutcome 64) (next : BitVec 64) {r : Reg}
     (kept : r ∉ callerSavedRegs) : (state.returned outcome next).regs r = state.regs r := by
   have x0 : r ≠ .x0 :=
     (by
@@ -416,13 +414,13 @@ theorem returned_regs (state : MachState) (outcome : CallOutcome 64) (next : Bit
   split <;> simp [MachState.setReg, MachState.forgetRegs, kept, x0, x1]
 
 /-- A call of C leaves the exit status as it was. -/
-theorem returned_exitStatus (state : MachState) (outcome : CallOutcome 64) (next : BitVec 64) :
+public theorem returned_exitStatus (state : MachState) (outcome : CallOutcome 64) (next : BitVec 64) :
     (state.returned outcome next).exitStatus = state.exitStatus := by
   unfold MachState.returned
   split <;> rfl
 
 /-- A call of C leaves its result words in `x0` and `x1`. -/
-theorem returned_results (state : MachState) (outcome : CallOutcome 64) (next : BitVec 64) (i : Nat)
+private theorem returned_results (state : MachState) (outcome : CallOutcome 64) (next : BitVec 64) (i : Nat)
     (h : i < outcome.results.length) (h' : i < 2) :
     (state.returned outcome next).regs [Reg.x0, .x1][i] = some outcome.results[i] := by
   unfold MachState.returned; split
@@ -439,7 +437,7 @@ theorem returned_results (state : MachState) (outcome : CallOutcome 64) (next : 
 
 /-- The argument words that `ArgsAt` places in registers `regs` and on the stack from `sp` up are
 those `callC` reads. -/
-theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)} {regs : List Reg}
+private theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)} {regs : List Reg}
     (hsp : state.regs .sp = some sp) (aligned : sp.toNat % 16 = 0)
     (regArgs : ∀ i (h : i < regs.length) (h' : i < args.length), state.regs regs[i] = some args[i])
     (stackArgs :
@@ -532,7 +530,7 @@ private theorem ccall_step_aux
 `callC`: it reads the argument words that `ArgsAt` places in `x0` to `x7` and on the stack, makes
 the call that `cCallMeaning` gives on the machine's memory, which is the call Lin's view makes, and
 returns with the results in `x0` and `x1`, the callee-saved registers and `sp` as they were. -/
-theorem ccall_step :
+public theorem ccall_step :
     ∀ env placement instrs asm state i sym callee (sp : BitVec 64) meaning args linMem hidden
       outcome,
       target.Placed env placement instrs asm (target.mem state) →
@@ -564,7 +562,7 @@ theorem ccall_step :
 reads the pointer from `x8`, the other argument words from `x0` to `x7` and the rest from the
 stack, and returns with no result word in a register, the callee-saved registers and `sp` as they
 were. -/
-theorem hccall_step :
+public theorem hccall_step :
     ∀ env placement instrs asm state i sym callee (sp : BitVec 64) meaning args linMem hidden
       outcome,
       target.kit.conv.hiddenArgs.isSome →
@@ -597,7 +595,7 @@ theorem hccall_step :
 /-- **`svc` makes the system call.** At `svc` with the registers ready, the machine makes the call
 the shared model makes, which ends the process at an exit and otherwise leaves its result in `x0`,
 which `add x16, x0, #0` copies to `x16`. -/
-theorem trap_step :
+public theorem trap_step :
     ∀ env placement instrs asm state i vals outcome,
       target.Placed env placement instrs asm (target.mem state) →
         instrs[i]? = some target.kit.trap →

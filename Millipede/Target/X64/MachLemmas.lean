@@ -10,29 +10,27 @@ The state a store leaves, `MachState.stored`, and what a load reads after it; th
 are `Backend.SelMem`'s, restated under the names the reactor uses.
 -/
 
-@[expose] public section
-
 namespace Millipede
 
 namespace Memory
 
 @[simp]
-theorem writeBytes_regions (mem : Memory) (addr : Nat) (data : List UInt8) :
+public theorem writeBytes_regions (mem : Memory) (addr : Nat) (data : List UInt8) :
     (mem.writeBytes addr data).regions = mem.regions :=
   rfl
 
 @[simp]
-theorem writeNat_regions (mem : Memory) (addr count value : Nat) :
+public theorem writeNat_regions (mem : Memory) (addr count value : Nat) :
     (mem.writeNat addr count value).regions = mem.regions :=
   rfl
 
 @[simp]
-theorem readable_writeNat (mem : Memory) (addr count value at_ size : Nat) :
+public theorem readable_writeNat (mem : Memory) (addr count value at_ size : Nat) :
     (mem.writeNat addr count value).readable at_ size = mem.readable at_ size :=
   rfl
 
 @[simp]
-theorem writable_writeNat (mem : Memory) (addr count value at_ size : Nat) :
+public theorem writable_writeNat (mem : Memory) (addr count value at_ size : Nat) :
     (mem.writeNat addr count value).writable at_ size = mem.writable at_ size :=
   rfl
 
@@ -43,53 +41,53 @@ namespace X64
 namespace MachState
 
 /-- The state a store of a defined word leaves: the bytes written and marked defined. -/
-def stored (state : MachState) (count addr : Nat) (value : BitVec 64) : MachState :=
+@[expose] public def stored (state : MachState) (count addr : Nat) (value : BitVec 64) : MachState :=
   { state.markBytes addr count false with mem := state.mem.writeNat addr count value.toNat }
 
 @[simp]
-theorem stored_regs (state : MachState) (count addr : Nat) (value : BitVec 64) :
+public theorem stored_regs (state : MachState) (count addr : Nat) (value : BitVec 64) :
     (state.stored count addr value).regs = state.regs :=
   rfl
 
 @[simp]
-theorem stored_rip (state : MachState) (count addr : Nat) (value : BitVec 64) :
+public theorem stored_rip (state : MachState) (count addr : Nat) (value : BitVec 64) :
     (state.stored count addr value).rip = state.rip :=
   rfl
 
 @[simp]
-theorem stored_flags (state : MachState) (count addr : Nat) (value : BitVec 64) :
+public theorem stored_flags (state : MachState) (count addr : Nat) (value : BitVec 64) :
     (state.stored count addr value).flags = state.flags :=
   rfl
 
 @[simp]
-theorem stored_world (state : MachState) (count addr : Nat) (value : BitVec 64) :
+public theorem stored_world (state : MachState) (count addr : Nat) (value : BitVec 64) :
     (state.stored count addr value).world = state.world :=
   rfl
 
 @[simp]
-theorem stored_exitStatus (state : MachState) (count addr : Nat) (value : BitVec 64) :
+public theorem stored_exitStatus (state : MachState) (count addr : Nat) (value : BitVec 64) :
     (state.stored count addr value).exitStatus = state.exitStatus :=
   rfl
 
 @[simp]
-theorem stored_mem (state : MachState) (count addr : Nat) (value : BitVec 64) :
+public theorem stored_mem (state : MachState) (count addr : Nat) (value : BitVec 64) :
     (state.stored count addr value).mem = state.mem.writeNat addr count value.toNat :=
   rfl
 
 /-- A store marks the bytes it writes defined and leaves the marks of the others. -/
-theorem stored_undef (state : MachState) (count addr : Nat) (value : BitVec 64) (a : Nat) :
+public theorem stored_undef (state : MachState) (count addr : Nat) (value : BitVec 64) (a : Nat) :
     (state.stored count addr value).undef a =
       if addr ≤ a ∧ a < addr + count then false else state.undef a :=
   rfl
 
 /-- A store of a defined word at writable bytes gives `stored`. -/
-theorem storeAt_some {state : MachState} {count addr : Nat} (value : BitVec 64)
+public theorem storeAt_some {state : MachState} {count addr : Nat} (value : BitVec 64)
     (writable : state.mem.writable addr count = true) :
     state.storeAt count addr (some value) = some (state.stored count addr value) := by
   simp [storeAt, storeWord, writable, stored]
 
 /-- A load depends only on the regions and on the bytes it reads and their marks. -/
-theorem loadAt_congr {state state' : MachState} {count addr : Nat}
+public theorem loadAt_congr {state state' : MachState} {count addr : Nat}
     (regions : state'.mem.regions = state.mem.regions)
     (bytes : ∀ i, i < count → state'.mem.bytes (addr + i) = state.mem.bytes (addr + i))
     (marks : ∀ i, i < count → state'.undef (addr + i) = state.undef (addr + i)) :
@@ -102,7 +100,7 @@ theorem loadAt_congr {state state' : MachState} {count addr : Nat}
     Backend.SelTarget.readNat_congr bytes, undef]
 
 /-- **A load of the word just stored reads it.** -/
-theorem loadAt_stored_same8 (state : MachState) {addr : Nat} (value : BitVec 64)
+public theorem loadAt_stored_same8 (state : MachState) {addr : Nat} (value : BitVec 64)
     (writable : state.mem.writable addr 8 = true) :
     (state.stored 8 addr value).loadAt 8 addr = some (some value) := by
   have undef : (state.stored 8 addr value).anyUndef addr 8 = false := by
@@ -110,7 +108,7 @@ theorem loadAt_stored_same8 (state : MachState) {addr : Nat} (value : BitVec 64)
   simp [loadAt, Backend.loadWord_writeNat writable value, undef]
 
 /-- The address of a word addressed from `rsp`, when it does not wrap. -/
-theorem addr_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
+public theorem addr_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
     (offset : Nat) (fits : rsp.toNat + offset < 2 ^ 64) :
     state.addr { base := .rsp, disp := (offset : Int) } = some (rsp.toNat + offset) := by
   simp only [addr, held, Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq]

@@ -13,8 +13,6 @@ writes `[base, index, lsl #k]`; `idxShift_some` says the shift it takes is Lin's
 through it, as `load_runs` and `store_runs` do.
 -/
 
-@[expose] public section
-
 namespace Millipede.A64
 
 open Millipede.Backend
@@ -25,7 +23,7 @@ variable {ctx : SelCtx} {base : BitVec 64} {size : Nat} {state : MachState}
 
 /-- A register offset that reaches the address has no offset beside it, and the index's factor
 is `2^scale`. -/
-theorem idxShift_some {width : Width} {scale offset : Nat} {scaled : Bool}
+private theorem idxShift_some {width : Width} {scale offset : Nat} {scaled : Bool}
     (h : idxShift width scale offset = some scaled) :
     offset = 0 ∧ (if scaled then width.bytes else 1) = 2 ^ scale := by
   simp only [idxShift] at h; split at h; · cases h
@@ -35,13 +33,13 @@ theorem idxShift_some {width : Width} {scale offset : Nat} {scaled : Bool}
     | (split at h <;> cases h; simp_all)
 
 /-- The register that holds a Lin operand after `toReg` into `x17` is not `sp` or `x16`. -/
-theorem toReg1_ne {op : Lin.Operand (Loc Reg)} (ok : target.OperandOk ctx.frame op) :
+private theorem toReg1_ne {op : Lin.Operand (Loc Reg)} (ok : target.OperandOk ctx.frame op) :
     (A64.toReg scratch1 (ctx.src op)).reg ≠ .sp ∧ (A64.toReg scratch1 (ctx.src op)).reg ≠ .x16 :=
   ⟨toReg_ne_of ok (by decide) (by decide), toReg_ne_of ok (by decide) (by decide)⟩
 
 /-- An address in a register other than `sp` and `x17` brought into a base register other than
 `sp` and `x17` that holds it less the offset of the access, writing only `x16` and `x17`. -/
-theorem Runs.addressAt {r : Reg} {a : BitVec 64} (held : state.regs r = some a)
+private theorem Runs.addressAt {r : Reg} {a : BitVec 64} (held : state.regs r = some a)
     (ne : r ≠ .sp ∧ r ≠ .x17) (width : Width) (offset : Nat) :
     let at_ := addressFor width r offset
     ∃ next b,
@@ -52,7 +50,7 @@ theorem Runs.addressAt {r : Reg} {a : BitVec 64} (held : state.regs r = some a)
   addressAt_runs held ne width offset
 
 /-- **`addrIdx` puts `base + index * 2^scale` in `x16`**, writing only `x16` and `x17`. -/
-theorem Runs.addrIdx (body : InBody target base size state) {b i : Lin.Operand (Loc Reg)}
+private theorem Runs.addrIdx (body : InBody target base size state) {b i : Lin.Operand (Loc Reg)}
     (bOk : target.OperandOk ctx.frame b) (iOk : target.OperandOk ctx.frame i) {x y : BitVec 64}
     (bHeld : target.srcValue state (ctx.src b) = some x)
     (iHeld : target.srcValue state (ctx.src i) = some y) (scale : Nat) :
@@ -88,7 +86,7 @@ theorem Runs.addrIdx (body : InBody target base size state) {b i : Lin.Operand (
       by simp⟩
 
 /-- The base brought into `x16` and the index into `x17`, writing only `x16` and `x17`. -/
-theorem Runs.baseIndex (body : InBody target base size state) {b i : Lin.Operand (Loc Reg)}
+private theorem Runs.baseIndex (body : InBody target base size state) {b i : Lin.Operand (Loc Reg)}
     (bOk : target.OperandOk ctx.frame b) (iOk : target.OperandOk ctx.frame i) {x y : BitVec 64}
     (bHeld : target.srcValue state (ctx.src b) = some x)
     (iHeld : target.srcValue state (ctx.src i) = some y) :
@@ -106,7 +104,7 @@ theorem Runs.baseIndex (body : InBody target base size state) {b i : Lin.Operand
       (run2.2.regs _ (by simpa [scratch1] using (toReg_ne bOk).2)).trans bIn, iIn⟩
 
 /-- The address of a register-offset access is Lin's indexed address. -/
-theorem idx_addr {state : MachState} {r ri : Reg} {x y : BitVec 64} {width : Width}
+private theorem idx_addr {state : MachState} {r ri : Reg} {x y : BitVec 64} {width : Width}
     {scale offset : Nat} {scaled : Bool} (shift : idxShift width scale offset = some scaled)
     (notSp : r ≠ .sp) (hb : state.regs r = some x) (hi : state.regs ri = some y) :
     (state.idxOffset width ri scaled).bind (state.addr r) =
@@ -135,7 +133,7 @@ private theorem addrIdxAt (body : InBody target base size state) {b i : Lin.Oper
       bHeld', eq, ne'⟩
 
 /-- **An indexed load puts the word it reads in the destination.** -/
-theorem loadIdx_runs :
+public theorem loadIdx_runs :
     ∀ (ctx : SelCtx) pc base state dst width b i scale offset code x y value,
       target.kit.loadIdx ctx (ctx.spot dst) width (ctx.src b) (ctx.src i) scale offset = .ok code →
         target.InBody base ctx.frame.stackBytes state →
@@ -169,7 +167,7 @@ theorem loadIdx_runs :
           simp [execBasic, MachState.load, MachState.addr_reg notSp bHeld', eq, loaded]; rfl⟩
 
 /-- **An indexed store writes the memory as Lin's does**, and changes only scratch registers. -/
-theorem storeIdx_runs :
+public theorem storeIdx_runs :
     ∀ (ctx : SelCtx) base state width b i scale offset src code x y value mem,
       target.kit.storeIdx ctx width (ctx.src b) (ctx.src i) scale offset (ctx.src src) = .ok code →
         target.InBody base ctx.frame.stackBytes state →
@@ -219,7 +217,7 @@ theorem storeIdx_runs :
             eq, srcIn, stored'])
 
 /-- **The indexed accesses define no label.** -/
-theorem idx_noLabels (ctx : SelCtx) :
+public theorem idx_noLabels (ctx : SelCtx) :
     (∀ dst width b i scale offset code,
         target.kit.loadIdx ctx dst width b i scale offset = .ok code → target.NoLabels code) ∧
       (∀ width b i scale offset src code,

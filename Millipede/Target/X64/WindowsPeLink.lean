@@ -8,8 +8,6 @@ public import Millipede.Object.PeLoadProofs
 # PE linked executables and runtime placement
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 open Millipede.Backend
@@ -18,8 +16,7 @@ open Millipede.Core
 /-! ## PE linked executables and runtime placement -/
 
 /-- The Windows `LinkTarget`, built from `windowsTarget` with `X64.windowsToolchain.bounds`. -/
-@[reducible]
-def windowsLink : Link.LinkTarget :=
+@[reducible, expose] public def windowsLink : Link.LinkTarget :=
   { toSelTarget := windowsTarget
     inhabited := (inferInstance : Inhabited Reg)
     name := "x86_64-windows"
@@ -39,7 +36,7 @@ def windowsLink : Link.LinkTarget :=
     cMade := fun env addr sym sig =>
       ∃ entry, cEntryAt env.1 addr = some entry ∧ CEntry.ofSig addr sym sig = .ok entry }
 
-def transferAsm (tf : String) : AsmOut :=
+@[expose] public def transferAsm (tf : String) : AsmOut :=
   {
     bytes :=
       [85, 72, 137, 229, 83, 65, 84, 72, 131, 236, 48, 72, 137, 243, 73, 137, 212, 72, 199, 193,
@@ -55,12 +52,12 @@ def transferAsm (tf : String) : AsmOut :=
       [0, 1, 4, 5, 7, 11, 14, 17, 24, 27, 32, 35, 38, 41, 46, 51, 56, 61, 65, 70, 74, 79, 84, 89,
         93, 95, 96, 97, 98] }
 
-def exitAsm : AsmOut :=
+@[expose] public def exitAsm : AsmOut :=
   { bytes := [85, 72, 137, 229, 72, 131, 236, 32, 72, 137, 249, 232, 0, 0, 0, 0, 235, 254],
     relocs := [{ offset := 12, symbol := "ExitProcess", kind := .pc32, addend := -4 }],
     labels := [{ label := 0, offset := 16 }], offsets := [0, 1, 4, 8, 11, 16, 16, 18] }
 
-private def emitList (labels : List LabelOffset) :
+@[expose] public def emitList (labels : List LabelOffset) :
     List (AsmItem × Nat) → Except String (List UInt8 × List AsmReloc)
   | [] => .ok ([], [])
   | (item, offset) :: rest => do
@@ -185,16 +182,16 @@ private theorem assemble_eq_of_fast {instrs : List Instr} {out : AsmOut}
       rw [hholds]
       rfl
 
-theorem assemble_transfer_eq (tf : String) (htf : tf = "ReadFile" ∨ tf = "WriteFile") :
+public theorem assemble_transfer_eq (tf : String) (htf : tf = "ReadFile" ∨ tf = "WriteFile") :
     assemble (transferInstrs tf) = .ok (transferAsm tf) := by
   rcases htf with rfl | rfl
   · exact assemble_eq_of_fast (by decide)
   · exact assemble_eq_of_fast (by decide)
 
-theorem assemble_exit_eq : assemble exitInstrs = .ok exitAsm :=
+public theorem assemble_exit_eq : assemble exitInstrs = .ok exitAsm :=
   assemble_eq_of_fast (by decide)
 
-theorem runtimeObject_ok : ∃ rtObj, runtimeObject = .ok rtObj := by
+public theorem runtimeObject_ok : ∃ rtObj, runtimeObject = .ok rtObj := by
   have hplace :
     (Backend.placeObject textLayout
           [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
@@ -230,7 +227,7 @@ theorem runtimeObject_ok : ∃ rtObj, runtimeObject = .ok rtObj := by
 
 /-- Proof-only evidence relating a PE `ObjectFormat.pe runtimePrelude` link and `Pe.load`
 to the underlying `Link.LoadedLink`. -/
-structure PeLoadedLink (objects : List Obj.Object) (opts : Linker.LinkOptions) (image : Obj.Image)
+public structure PeLoadedLink (objects : List Obj.Object) (opts : Linker.LinkOptions) (image : Obj.Image)
     (config : Loader.LoadConfig) (loaded : Loader.Loaded) where
   thunk : Linker.Thunk
   rtObj : Obj.Object
@@ -269,7 +266,7 @@ structure PeLoadedLink (objects : List Obj.Object) (opts : Linker.LinkOptions) (
   stdHandlesOk : loaded.stdHandles.length = 3 ∧ loaded.stdHandles.Nodup
 
 /-- Construct `PeLoadedLink` from `ObjectFormat.pe` linking and loading. -/
-theorem peLoadedLink_of {objects : List Obj.Object} {opts : Linker.LinkOptions} {image : Obj.Image}
+public theorem peLoadedLink_of {objects : List Obj.Object} {opts : Linker.LinkOptions} {image : Obj.Image}
     {config : Loader.LoadConfig} {loaded : Loader.Loaded}
     (hlink : (ObjectFormat.pe runtimePrelude).link objects opts = .ok image)
     (hload :
@@ -382,7 +379,7 @@ variable {objects : List Obj.Object} {opts : Linker.LinkOptions} {image : Obj.Im
   (m : PeLoadedLink objects opts image config loaded)
 
 /-- All code pieces above the 4 kernel32 thunks (`m.link.bias + m.code + 32`). -/
-def userCode : List CodePiece :=
+@[expose] public def userCode : List CodePiece :=
   m.link.textCode.filter fun p => decide (m.link.bias + m.code + 32 ≤ p.base)
 
 private theorem imports_four (m : PeLoadedLink objects opts image config loaded) :
@@ -504,7 +501,7 @@ private theorem importSec_in_seg (m : PeLoadedLink objects opts image config loa
       rw [hbl, hsecEq.2] at hhi; rw [← haddr]; exact hhi⟩
 
 /-- Bounds and exact addresses of the four loaded kernel32 thunks. -/
-theorem imports_bounds (m : PeLoadedLink objects opts image config loaded) :
+public theorem imports_bounds (m : PeLoadedLink objects opts image config loaded) :
     loaded.imports.length = 4 ∧
       (∀ (i : Nat) (hi4 : i < 4) (hi : i < loaded.imports.length),
         loaded.imports[i].symbol = Pe.kernel32Imports[i].symbol ∧
@@ -525,7 +522,7 @@ theorem imports_bounds (m : PeLoadedLink objects opts image config loaded) :
     omega
 
 /-- Finding a loaded PE import by its 64-bit entry address uniquely returns `imp`. -/
-theorem find_import (m : PeLoadedLink objects opts image config loaded) {imp : Loader.LoadedImport}
+public theorem find_import (m : PeLoadedLink objects opts image config loaded) {imp : Loader.LoadedImport}
     (hmem : imp ∈ loaded.imports) :
     loaded.imports.find? (fun x => BitVec.ofNat 64 x.entry == BitVec.ofNat 64 imp.entry) =
       some imp := by
@@ -544,7 +541,7 @@ theorem find_import (m : PeLoadedLink objects opts image config loaded) {imp : L
 
 /-- Text bytes in `loaded.memory` agree with `m.link.loaded.memory` (import slots live in
   `.data`). -/
-theorem text_bytes_eq {seg : Obj.Segment} (hseg : seg ∈ m.link.image.segments)
+private theorem text_bytes_eq {seg : Obj.Segment} (hseg : seg ∈ m.link.image.segments)
     (hk : seg.kind = .text) {addr : Nat} (hlo : m.link.bias + seg.vaddr ≤ addr)
     (hhi : addr < m.link.bias + seg.vaddr + seg.bytes.length) :
     loaded.memory.bytes addr = m.link.loaded.memory.bytes addr := by
@@ -607,7 +604,7 @@ theorem text_bytes_eq {seg : Obj.Segment} (hseg : seg ∈ m.link.image.segments)
 
 /-- Every piece of `m.userCode` is placed and executable under `windowsTarget` on `(env,
   loaded)`. -/
-theorem userCode_in {env : MachEnv}
+public theorem userCode_in {env : MachEnv}
     (hexec :
       ∀ addr count,
         X64.executable env addr count =
@@ -661,7 +658,7 @@ theorem userCode_in {env : MachEnv}
   exact ⟨by simpa [X64.link, X64.target] using hf, rfl⟩
 
 /-- Every piece of `m.userCode` lies strictly below `2 ^ 64`. -/
-theorem fn_placed_user {position : Nat} {obj : Obj.Object} {fn : PlacedFn}
+public theorem fn_placed_user {position : Nat} {obj : Obj.Object} {fn : PlacedFn}
     (hobj : objects[position]? = some obj) (hfn : FnPlaced X64.link.textLayout obj fn)
     (hrelocs :
       ∀ r : AsmReloc,
@@ -715,7 +712,7 @@ theorem fn_placed_user {position : Nat} {obj : Obj.Object} {fn : PlacedFn}
   omega
 
 /-- Each loaded PE import symbol resolves to `imp.entry` in `m.link.symbolAddr`. -/
-theorem import_symbolAddr {imp : Loader.LoadedImport} (hmem : imp ∈ loaded.imports) :
+public theorem import_symbolAddr {imp : Loader.LoadedImport} (hmem : imp ∈ loaded.imports) :
     m.link.symbolAddr imp.symbol = some imp.entry := by
   obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hmem
   have hmemEq := congrArg (·[i]?) m.impList_eq
@@ -732,7 +729,7 @@ theorem import_symbolAddr {imp : Loader.LoadedImport} (hmem : imp ∈ loaded.imp
   exact congrArg (m.link.bias + ·) hexAddr |> congrArg some
 
 /-- The entry symbol `opts.entry` resolves to `loaded.entry` in `m.link.symbolAddr`. -/
-theorem entry_symbolAddr : m.link.symbolAddr opts.entry = some loaded.entry := by
+public theorem entry_symbolAddr : m.link.symbolAddr opts.entry = some loaded.entry := by
   obtain ⟨_, res, hresOk, _, -, ex, hexFind, -, hexEntry, -, _⟩ :=
     Linker.link_ok ⟨_, _, _, m.linkedImports.baseOk⟩
   have hres1 := m.link.resolved

@@ -16,14 +16,12 @@ selector saves around the pattern, so they stay allocatable. The argument regist
 the order of preference and the callee-saved registers last.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 open Millipede.Backend (RegConv)
 
 /-- The registers of x86-64 under the System V convention, as register allocation sees them. -/
-def regConv : RegConv Reg where
+@[expose] public def regConv : RegConv Reg where
   allocatable := [.rdi, .rsi, .rdx, .rcx, .r8, .r9, .rax, .rbx, .r12, .r13, .r14, .r15]
   calleeSaved := calleeSaved
   callerSaved := [.rax, .rcx, .rdx, .rsi, .rdi, .r8, .r9, .r10, .r11]
@@ -36,7 +34,7 @@ def regConv : RegConv Reg where
 
 /-- The allocatable registers are the frame model's and none is reserved or scratch; every register
 is caller-saved, callee-saved or reserved, and none is both of the first two. -/
-theorem regConv_ok (r : Reg) :
+private theorem regConv_ok (r : Reg) :
     regConv.allocatable.contains r = allocatable.contains r ∧
       (regConv.allocatable.contains r →
         ¬regConv.scratch.contains r ∧ ¬regConv.reserved.contains r) ∧

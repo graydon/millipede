@@ -13,8 +13,6 @@ which only sets `rip`, register facts that `decide` checks, `X64.MemKept`'s memo
 `stepCode_eq` and also gives `oneStep`.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64.Sel
 
 open Millipede.Backend
@@ -22,14 +20,14 @@ open Millipede.Backend.SelTarget (MemKept codeAddr)
 
 /-- How the target runs a plain instruction. -/
 @[simp]
-theorem exec_eq (state : target.State) (instr : target.Instr) :
+public theorem exec_eq (state : target.State) (instr : target.Instr) :
     target.exec state instr = execPlain state state.rip instr :=
   rfl
 
 /-! ## The next address -/
 
 /-- A plain instruction runs alike from any next address and keeps it. -/
-theorem exec_withPc (state : MachState) (addr : BitVec 64) (instr : Instr)
+public theorem exec_withPc (state : MachState) (addr : BitVec 64) (instr : Instr)
     (plain : ctlOf instr = .plain) :
     target.exec { state with rip := addr } instr =
       (target.exec state instr).map ({ · with rip := addr }) := by
@@ -43,13 +41,13 @@ theorem exec_withPc (state : MachState) (addr : BitVec 64) (instr : Instr)
 /-! ## Assembled bytes run as their instructions -/
 
 /-- x86-64's machine runs are the target's. -/
-theorem stepN_eq (env : MachEnv) :
+public theorem stepN_eq (env : MachEnv) :
     ∀ steps state, stepN env steps state = target.stepN env steps state
   | 0, _ => rfl
   | steps + 1, state => congrArg (step env state).bind (funext (stepN_eq env steps))
 
 /-- A placed function in the sense of `SelTarget.Placed` is assembled at its address. -/
-theorem assembledAt {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
+public theorem assembledAt {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
     {mem : Memory} (placed : target.Placed env placement instrs asm mem) :
     ∃ bytes, AssembledAt env placement instrs asm bytes mem := by
   obtain ⟨bytes, hpatch, hmem⟩ := placed.placed
@@ -59,7 +57,7 @@ theorem assembledAt {env : MachEnv} {placement : Placement} {instrs : List Instr
       ⟨piece.bytesAt, piece.fetchable, piece.readOnly, piece.noWrap⟩, piece.noWrap⟩
 
 /-- At an instruction with no relocation and no label, the machine runs what it stands for. -/
-theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement : Placement}
+public theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement : Placement}
     {state : MachState} {pc : Nat} {instr : Instr} {expected : MachInstr}
     (placed : target.Placed env placement instrs asm state.mem) (hrun : state.exitStatus = none)
     (hrip : state.rip = codeAddr placement asm pc) (hget : instrs[pc]? = some instr)
@@ -73,7 +71,7 @@ theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement 
       code.placed hrun hrip hget hnotLabel hreloc hexp
 
 /-- The index of a label in a list of instructions is where it first is. -/
-theorem labelIndex_eq (code : List Instr) (l : Nat) :
+public theorem labelIndex_eq (code : List Instr) (l : Nat) :
     target.labelIndex code l =
       code.findIdx? fun i =>
         match ctlOf i with
@@ -82,7 +80,7 @@ theorem labelIndex_eq (code : List Instr) (l : Nat) :
   unfold SelTarget.labelIndex; congr 1; funext i; cases i <;> rfl
 
 /-- The target's `stepCode` steps as x86-64's own. -/
-theorem stepCode_eq (code : List Instr) (pc : Nat) (state : MachState) :
+private theorem stepCode_eq (code : List Instr) (pc : Nat) (state : MachState) :
     target.stepCode code pc state =
       (stepCode code pc state).map fun next => ⟨next.pc, next.state⟩ := by
   have hlabel : ∀ l, target.labelIndex code l = labelIndex code l := fun l => by
@@ -101,7 +99,7 @@ theorem stepCode_eq (code : List Instr) (pc : Nat) (state : MachState) :
 
 /-- **The assembler's bytes run as its instructions do**, in at most one machine step each, by
 `X64.assembledRuns`. -/
-theorem codeStep {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
+public theorem codeStep {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
     {state : MachState} {pc : Nat} {next : target.CodeStep}
     (placed : target.Placed env placement instrs asm state.mem) (hrun : state.exitStatus = none)
     (hrip : state.rip = codeAddr placement asm pc)
@@ -116,11 +114,11 @@ theorem codeStep {env : MachEnv} {placement : Placement} {instrs : List Instr} {
   cases h; rfl
 
 /-- Each plain instruction of x86-64 is at most one machine step. -/
-theorem oneStep : target.OneStep := fun _ _ _ _ _ _ _ _ placed hrun hpc hget plain ran =>
+public theorem oneStep : target.OneStep := fun _ _ _ _ _ _ _ _ placed hrun hpc hget plain ran =>
   codeStep placed hrun hpc (SelTarget.stepCode_plain hget plain ran)
 
 /-- An assembled function's first instruction is at offset zero. -/
-theorem offset_zero (instrs : List Instr) (asm : AsmOut) (h : assemble instrs = .ok asm) :
+public theorem offset_zero (instrs : List Instr) (asm : AsmOut) (h : assemble instrs = .ok asm) :
     asm.offsets.getD 0 0 = 0 := by
   unfold assemble at h; split at h; · cases h
   rename_i out hout; split at h <;> cases h
@@ -137,7 +135,7 @@ theorem offset_zero (instrs : List Instr) (asm : AsmOut) (h : assemble instrs = 
   | cons _ _ => simp [itemOffsets]
 
 /-- A register that is neither reserved nor scratch is caller-saved or callee-saved, not both. -/
-theorem saved_ok (r : Reg) :
+public theorem saved_ok (r : Reg) :
     r ∉ regConv.reserved →
       r ∉ regConv.scratch →
       (r ∈ regConv.callerSaved ∨ r ∈ regConv.calleeSaved) ∧
@@ -145,7 +143,7 @@ theorem saved_ok (r : Reg) :
   cases r <;> decide
 
 /-- **A symbol a call names has an address** in every placement whose patch succeeds. -/
-theorem call_symbol (placement : Placement) (instrs : List Instr) (asm : AsmOut)
+public theorem call_symbol (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (bytes : List UInt8) (i : Nat) (sym : String) (assembled : assemble instrs = .ok asm)
     (patched : patchedBytes placement asm = some bytes) (hget : instrs[i]? = some (.call sym)) :
     ∃ addr, placement.symbolAddr sym = some addr := by
@@ -156,7 +154,7 @@ theorem call_symbol (placement : Placement) (instrs : List Instr) (asm : AsmOut)
   cases ha : placement.symbolAddr sym <;> simp_all
 
 /-- The laws of x86-64 that the proof of selection uses. -/
-theorem laws : target.Laws where
+public theorem laws : target.Laws where
   -- `withPc` sets only `rip`
   pc_withPc _ _ := rfl; regs_withPc _ _ := rfl; mem_withPc _ _ := rfl; undef_withPc _ _ := rfl
   wordBits_kit := rfl; wordBits_eq := Or.inr rfl; frameConv_wordBytes := rfl

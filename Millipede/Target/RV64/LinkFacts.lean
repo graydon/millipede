@@ -13,17 +13,15 @@ call leaves its return address in `ra` and pushes nothing, an ended process take
 process exactly when Linux's `exit` or `exit_group` does, or of a call of C, which does not.
 -/
 
-@[expose] public section
-
 namespace Millipede.RV64
 
 /-- A step that keeps the world and the exit status adds no event. -/
-theorem stepEvents_nil {next : MachState} (running : next.exitStatus = none) :
+private theorem stepEvents_nil {next : MachState} (running : next.exitStatus = none) :
     Link.StepEvents [] next.exitStatus.isSome := by
   simp [Link.StepEvents, Link.Reactor.cutAtExit, running]
 
 /-- A system call the model supports has a number below `2^64`. -/
-theorem arity_lt {number arity : Nat} (h : linuxSyscallArity number = some arity) :
+private theorem arity_lt {number arity : Nat} (h : linuxSyscallArity number = some arity) :
     number < 2 ^ 64 := by
   unfold linuxSyscallArity at h
   split at h <;>
@@ -35,7 +33,7 @@ theorem arity_lt {number arity : Nat} (h : linuxSyscallArity number = some arity
 from a running state either keeps the world and the exit status, or makes a system call, whose one
 event ends the process when the call is `exit` or `exit_group`, and the step then records the exit
 status, or calls a C entry, whose one event does not end it. -/
-theorem step_events {env : MachEnv} {state next : MachState}
+public theorem step_events {env : MachEnv} {state next : MachState}
     (stepped : step env state = some next) :
     state.exitStatus = none ∧
       ∃ events,
@@ -93,7 +91,7 @@ theorem step_events {env : MachEnv} {state next : MachState}
       exact ⟨[], by simp, stepEvents_nil running⟩
 
 /-- A call of a C entry on the machine appends one event to the world and keeps the regions. -/
-theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
+private theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
     (isC : target.cCall env addr = some meaning) {world args mem outcome}
     (called : meaning world args mem = some outcome) :
     world <+: outcome.world ∧ outcome.mem.regions = mem.regions := by
@@ -101,7 +99,7 @@ theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
   exact cCallMeaning_outcome called
 
 /-- **RISC-V gives the composition what it needs.** -/
-theorem link_facts : link.Facts where
+public theorem link_facts : link.Facts where
   withC_nil _ _ := rfl
   selectWithin := Backend.select_correct_within target laws patterns
   codeLength_ge fn count instrs counted selected := by

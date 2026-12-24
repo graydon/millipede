@@ -23,12 +23,10 @@ the System V convention, touches only the memory its contract names besides its 
 follows from the function's Core signature by `CEntry.ofSig`.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 /-- The four flags the subset uses, each `none` when undefined. This is data. -/
-structure Flags where
+public structure Flags where
   /-- the zero flag -/
   zf : Option Bool
   /-- the carry flag -/
@@ -40,12 +38,12 @@ structure Flags where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Flags that are all undefined. -/
-def Flags.undefined : Flags :=
+public def Flags.undefined : Flags :=
   { zf := none, cf := none, sf := none, of := none }
 
 /-- The state of the machine: registers, instruction pointer, flags, memory, the world of events
 so far, and the exit status once the process has ended. This is data. -/
-structure MachState where
+public structure MachState where
   /-- each register's value, or `none` when it is undefined -/
   regs : Reg → Option (BitVec 64)
   /-- the address of the next instruction -/
@@ -63,7 +61,7 @@ structure MachState where
 
 /-- What the machine runs against: the executable regions, the entries of C functions, the
 system-call model and the oracle. This is data, fixed for a whole run. -/
-structure MachEnv where
+public structure MachEnv where
   /-- the regions from which instructions may be fetched -/
   code : List Region
   /-- the entries of the C functions the program calls -/
@@ -74,34 +72,34 @@ structure MachEnv where
   oracle : Oracle
 
 /-- The registers that a call of C may change, besides `rax`, which holds its result. -/
-def callerSavedRegs : List Reg :=
+@[expose] public def callerSavedRegs : List Reg :=
   [.rcx, .rdx, .rsi, .rdi, .r8, .r9, .r10, .r11]
 
 namespace MachState
 
 /-- The state with register `reg` set to `value`. -/
-def setReg (state : MachState) (reg : Reg) (value : BitVec 64) : MachState :=
+@[expose] public def setReg (state : MachState) (reg : Reg) (value : BitVec 64) : MachState :=
   { state with regs := fun other => if other = reg then some value else state.regs other }
 
 /-- The state with register `reg` set to `value`, which may be undefined. -/
-def setRegOpt (state : MachState) (reg : Reg) (value : Option (BitVec 64)) : MachState :=
+@[expose] public def setRegOpt (state : MachState) (reg : Reg) (value : Option (BitVec 64)) : MachState :=
   { state with regs := fun other => if other = reg then value else state.regs other }
 
 /-- Whether any of the `count` bytes from `addr` is undefined. -/
-def anyUndef (state : MachState) (addr count : Nat) : Bool :=
+@[expose] public def anyUndef (state : MachState) (addr count : Nat) : Bool :=
   (List.range count).any fun i => state.undef (addr + i)
 
 /-- The state with `[addr, addr + count)` defined, or undefined when `undefined` holds. -/
-def markBytes (state : MachState) (addr count : Nat) (undefined : Bool) : MachState :=
+@[expose] public def markBytes (state : MachState) (addr count : Nat) (undefined : Bool) : MachState :=
   { state with undef := fun a => if addr ≤ a ∧ a < addr + count then undefined else state.undef a }
 
 /-- The state with every register of `regs` undefined. -/
-def forgetRegs (state : MachState) (regs : List Reg) : MachState :=
+@[expose] public def forgetRegs (state : MachState) (regs : List Reg) : MachState :=
   { state with regs := fun other => if regs.contains other then none else state.regs other }
 
 /-- The address `[base + index * 2^scale + disp]` names, wrapping at 64 bits as the processor
 does. -/
-def addr (state : MachState) (mem : Mem) : Option Nat := do
+@[expose] public def addr (state : MachState) (mem : Mem) : Option Nat := do
   let base ← state.regs mem.base
   match mem.index with
   | none =>
@@ -111,7 +109,7 @@ def addr (state : MachState) (mem : Mem) : Option Nat := do
     return (base + idx * BitVec.ofNat 64 (2 ^ s) + BitVec.ofInt 64 mem.disp).toNat
 
 /-- The address of an indexed operand, when its base and index registers are defined. -/
-theorem addr_index (state : MachState) {base index : Reg} {scale : Nat} {disp : Int}
+public theorem addr_index (state : MachState) {base index : Reg} {scale : Nat} {disp : Int}
     {b x : BitVec 64} (hb : state.regs base = some b) (hx : state.regs index = some x) :
     state.addr { base, disp, index := some (index, scale) } =
       some (b + x * BitVec.ofNat 64 (2 ^ scale) + BitVec.ofInt 64 disp).toNat := by
@@ -119,18 +117,18 @@ theorem addr_index (state : MachState) {base index : Reg} {scale : Nat} {disp : 
 
 /-- The zero-extended value of `count` bytes at `addr`: `none` when they are not readable,
 `some none` when one of them is undefined. -/
-def loadAt (state : MachState) (count addr : Nat) : Option (Option (BitVec 64)) := do
+@[expose] public def loadAt (state : MachState) (count addr : Nat) : Option (Option (BitVec 64)) := do
   let value ← loadWord 64 state.mem count addr
   return if state.anyUndef addr count then none else some value
 
 /-- The zero-extended value of `count` bytes at `[base + disp]`, or `none` when they are not
 readable or one of them is undefined. -/
-def load (state : MachState) (count : Nat) (mem : Mem) : Option (BitVec 64) := do
+@[expose] public def load (state : MachState) (count : Nat) (mem : Mem) : Option (BitVec 64) := do
   (← state.loadAt count (← state.addr mem))
 
 /-- The state after storing the low `count` bytes of `value` at `addr`, which may be undefined;
 storing an undefined value leaves the bytes as they are and marks them undefined. -/
-def storeAt (state : MachState) (count addr : Nat) (value : Option (BitVec 64)) :
+@[expose] public def storeAt (state : MachState) (count addr : Nat) (value : Option (BitVec 64)) :
     Option MachState :=
   match value with
   | some word => do
@@ -139,28 +137,28 @@ def storeAt (state : MachState) (count addr : Nat) (value : Option (BitVec 64)) 
   | none => if state.mem.writable addr count then some (state.markBytes addr count true) else none
 
 /-- The state after storing the low `count` bytes of `value` at `[base + disp]`. -/
-def store (state : MachState) (count : Nat) (mem : Mem) (value : BitVec 64) : Option MachState := do
+@[expose] public def store (state : MachState) (count : Nat) (mem : Mem) (value : BitVec 64) : Option MachState := do
   state.storeAt count (← state.addr mem) (some value)
 
 /-- The state after pushing a word, which may be undefined. -/
-def pushOpt (state : MachState) (value : Option (BitVec 64)) : Option MachState := do
+@[expose] public def pushOpt (state : MachState) (value : Option (BitVec 64)) : Option MachState := do
   let rsp ← state.regs .rsp
   let stored ← (state.setReg .rsp (rsp - 8)).storeAt 8 (rsp - 8).toNat value
   return stored
 
 /-- The state after pushing a word. -/
-def push (state : MachState) (value : BitVec 64) : Option MachState :=
+@[expose] public def push (state : MachState) (value : BitVec 64) : Option MachState :=
   state.pushOpt (some value)
 
 /-- The word on top of the stack, maybe undefined, and the state after popping it. This is data. -/
-structure Popped where
+public structure Popped where
   /-- the word popped, or `none` when it is undefined -/
   value : Option (BitVec 64)
   /-- the state after the pop, with `rsp` advanced -/
   state : MachState
 
 /-- Pop a word. -/
-def pop (state : MachState) : Option Popped := do
+@[expose] public def pop (state : MachState) : Option Popped := do
   let rsp ← state.regs .rsp
   let value ← state.loadAt 8 rsp.toNat
   return { value, state := state.setReg .rsp (rsp + 8) }
@@ -168,18 +166,18 @@ def pop (state : MachState) : Option Popped := do
 end MachState
 
 /-- Flags set from a result whose carry and overflow are given. -/
-def resultFlags (result : BitVec 64) (cf overflow : Bool) : Flags :=
+@[expose] public def resultFlags (result : BitVec 64) (cf overflow : Bool) : Flags :=
   { zf := some (result == 0), cf := some cf, sf := some result.msb, of := some overflow }
 
 /-- A two-operand operation's result, `none` for `cmp`, and the flags it sets. This is data. -/
-structure AluResult where
+public structure AluResult where
   /-- the value written to the destination, if any -/
   value : Option (BitVec 64)
   /-- the flags after the operation -/
   flags : Flags
 
 /-- The effect of `op dst, src` on 64-bit operands. -/
-def AluOp.eval (op : AluOp) (dst src : BitVec 64) : AluResult :=
+@[expose] public def AluOp.eval (op : AluOp) (dst src : BitVec 64) : AluResult :=
   let difference := dst - src
   let subFlags : Flags :=
     resultFlags difference (dst.toNat < src.toNat) (dst.msb != src.msb && difference.msb != dst.msb)
@@ -197,7 +195,7 @@ def AluOp.eval (op : AluOp) (dst src : BitVec 64) : AluResult :=
   | .xor => { value := some (dst ^^^ src), flags := resultFlags (dst ^^^ src) false false }
 
 /-- The result of a shift and the flags it leaves. This is data. -/
-structure Shifted where
+public structure Shifted where
   /-- the shifted value -/
   value : BitVec 64
   /-- the flags after the shift -/
@@ -205,7 +203,7 @@ structure Shifted where
 
 /-- The effect of shifting `value` by `count`, already masked to six bits. A shift by zero
 leaves the flags alone, and the overflow flag is defined only for a shift by one. -/
-def ShiftOp.eval (op : ShiftOp) (value : BitVec 64) (count : Nat) (flags : Flags) : Shifted :=
+@[expose] public def ShiftOp.eval (op : ShiftOp) (value : BitVec 64) (count : Nat) (flags : Flags) : Shifted :=
   if count = 0 then { value, flags }
   else
     match op with
@@ -230,7 +228,7 @@ def ShiftOp.eval (op : ShiftOp) (value : BitVec 64) (count : Nat) (flags : Flags
             of := if count = 1 then some false else none } }
 
 /-- Whether a condition holds, or `none` when a flag it reads is undefined. -/
-def Cond.eval (cond : Cond) (flags : Flags) : Option Bool := do
+@[expose] public def Cond.eval (cond : Cond) (flags : Flags) : Option Bool := do
   match cond with
   | .e =>
     flags.zf
@@ -250,7 +248,7 @@ def Cond.eval (cond : Cond) (flags : Flags) : Option Bool := do
     return (← flags.zf) || ((← flags.sf) != (← flags.of))
 
 /-- The quotient and remainder of a division. This is data. -/
-structure Divided where
+public structure Divided where
   /-- the quotient -/
   quotient : BitVec 64
   /-- the remainder -/
@@ -259,7 +257,7 @@ structure Divided where
 /-- What `cqo; idiv src` computes: `rax` sign-extended into `rdx` and divided by `src`, truncating,
 or `none` for a zero divisor or a quotient that does not fit, the smallest integer by -1, on which
 the processor faults. -/
-def MachState.idiv (state : MachState) (src : Reg) : Option Divided := do
+@[expose] public def MachState.idiv (state : MachState) (src : Reg) : Option Divided := do
   let dividend ← state.regs .rax
   let divisor ←
     if src = .rdx then
@@ -272,7 +270,7 @@ def MachState.idiv (state : MachState) (src : Reg) : Option Divided := do
     return { quotient := dividend.sdiv divisor, remainder := dividend.srem divisor }
 
 /-- The state after a plain instruction, never a label, jump or call, given the next address. -/
-def execPlain (state : MachState) (next : BitVec 64) : Instr → Option MachState
+@[expose] public def execPlain (state : MachState) (next : BitVec 64) : Instr → Option MachState
   | .movRR dst src => do
     return { (state.setReg dst (← state.regs src)) with rip := next }
   | .movRR32 dst src => do
@@ -396,13 +394,13 @@ def execPlain (state : MachState) (next : BitVec 64) : Instr → Option MachStat
   | .leaSym _ _ _ => none
 
 /-- Whether every byte of the input buffers of a call is defined. -/
-def _root_.Millipede.SyscallBuffers.definedIn (buffers : SyscallBuffers) (args : List Nat)
+@[expose] public def _root_.Millipede.SyscallBuffers.definedIn (buffers : SyscallBuffers) (args : List Nat)
     (state : MachState) : Bool :=
   buffers.inputs.all fun buf => !state.anyUndef (buf.addr args) buf.len
 
 /-- The state after the answer's bytes `out` are written over the buffers `bufs` in order, each
 taking at most its length, with every byte of each buffer defined. -/
-def MachState.writeBuffers (state : MachState) (args : List Nat) :
+@[expose] public def MachState.writeBuffers (state : MachState) (args : List Nat) :
     List Buffer → List UInt8 → MachState
   | [], _ => state
   | buf :: bufs, out =>
@@ -418,7 +416,7 @@ return address written below `rsp`. The answer's bytes fill the buffers the call
 Two result words return in `rax` and `rdx` as the number `rax + 2^64 * rdx`, and a hidden result
 pointer returns in `rax`. The event records the argument words as a system call's does, cut to
 `entry.argBytes`. The call is stuck unless `rsp` is 16-byte aligned. -/
-def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64) :
+@[expose] public def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64) :
     Option MachState := do
   let rsp ← state.regs .rsp
   let regArgs ← (cArgRegs.take entry.arity).mapM state.regs
@@ -454,7 +452,7 @@ def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64
         world := outcome.world, flags := Flags.undefined, rip := next }
 
 /-- The state after the instruction at `state.rip`, given the next instruction's address. -/
-def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState
+@[expose] public def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState
   | .plain .syscall => do
     let effect ← linuxSyscall env.syscalls env.oracle state.world state.mem state.regs
     if !effect.buffers.definedIn effect.args state then
@@ -482,11 +480,11 @@ def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → 
     return { (state.setReg dst (state.rip + BitVec.ofInt 64 offset)) with rip := next }
 
 /-- Whether every byte of `[addr, addr + count)` lies in an executable region. -/
-def executable (env : MachEnv) (addr count : Nat) : Bool :=
+@[expose] public def executable (env : MachEnv) (addr count : Nat) : Bool :=
   (List.range count).all fun i => env.code.any fun region => region.contains (addr + i)
 
 /-- The instruction at `rip`, when its bytes are executable and decode. -/
-def fetch (env : MachEnv) (state : MachState) : Option Decoded := do
+@[expose] public def fetch (env : MachEnv) (state : MachState) : Option Decoded := do
   let decoded ← decode (state.mem.readBytes state.rip.toNat maxInstrLength)
   if executable env state.rip.toNat decoded.length then
     some decoded
@@ -494,20 +492,20 @@ def fetch (env : MachEnv) (state : MachState) : Option Decoded := do
     none
 
 /-- One step of the machine, or `none` when it is stuck or the process has ended. -/
-def step (env : MachEnv) (state : MachState) : Option MachState := do
+@[expose] public def step (env : MachEnv) (state : MachState) : Option MachState := do
   if state.exitStatus.isSome then
     none
   let decoded ← fetch env state
   exec env state (state.rip + BitVec.ofNat 64 decoded.length) decoded.instr
 
 /-- How a run ends: an exit, a stuck step, or no steps left, each with the last state. -/
-inductive RunEnd where
+public inductive RunEnd where
   | exited (state : MachState)
   | stuck (state : MachState)
   | running (state : MachState)
 
 /-- Run the machine for at most `fuel` steps. -/
-def run (env : MachEnv) : Nat → MachState → RunEnd
+public def run (env : MachEnv) : Nat → MachState → RunEnd
   | 0, state => .running state
   | fuel + 1, state =>
     if state.exitStatus.isSome then .exited state

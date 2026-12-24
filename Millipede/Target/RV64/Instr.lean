@@ -12,15 +12,13 @@ symbols, on 64-bit registers except the loads and stores of fewer bytes, none co
 sign-extends it.
 -/
 
-@[expose] public section
-
 namespace Millipede.RV64
 
 /-- A register, by its name in the standard calling convention, in the order of its number:
 `zero`, the return address `ra`, the stack pointer `sp`, the global and thread pointers `gp` and
 `tp`, the temporaries `t0` to `t6`, the saved registers `s0` to `s11`, of which `s0` is the frame
 pointer, and the argument registers `a0` to `a7`. -/
-inductive Reg where
+public inductive Reg where
   | zero
   | ra
   | sp
@@ -56,15 +54,15 @@ inductive Reg where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The register's number in the encoding, 0 to 31, which is its position in `Reg`. -/
-def Reg.num (reg : Reg) : Nat :=
+@[expose] public def Reg.num (reg : Reg) : Nat :=
   reg.ctorIdx
 
 /-- The register with a number from 0 to 31; a larger number gives `t6`. -/
-def Reg.ofNum (n : Nat) : Reg :=
+@[expose] public def Reg.ofNum (n : Nat) : Reg :=
   Reg.ofNat n
 
 /-- The condition of a conditional branch, which compares two registers. -/
-inductive Cond where
+public inductive Cond where
   /-- `beq`, equal -/
   | eq
   /-- `bne`, not equal -/
@@ -76,14 +74,14 @@ inductive Cond where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The condition that holds exactly when this one does not. -/
-def Cond.invert : Cond → Cond
+@[expose] public def Cond.invert : Cond → Cond
   | .eq => .ne
   | .ne => .eq
   | .ltu => .geu
   | .geu => .ltu
 
 /-- An operation on two registers into a third. -/
-inductive RegOp where
+public inductive RegOp where
   | add
   | sub
   | and
@@ -114,7 +112,7 @@ inductive RegOp where
   deriving DecidableEq, Repr, Inhabited
 
 /-- An operation on a register and a sign-extended 12-bit immediate into a register. -/
-inductive ImmOp where
+public inductive ImmOp where
   | addi
   | xori
   /-- `sltiu`: 1 when the register is below the sign-extended immediate, unsigned, else 0 -/
@@ -124,7 +122,7 @@ inductive ImmOp where
 /-- A RISC-V instruction. A branch names a label local to its function, and a call names a
 symbol, which the assembler turns into a relocation. A load or store of `width` bytes addresses
 `base + offset`, where `offset` is a signed 12-bit number. -/
-inductive Instr where
+public inductive Instr where
   /-- `op dst, lhs, rhs` on registers -/
   | reg (op : RegOp) (dst lhs rhs : Reg)
   /-- `op dst, src, imm` with `imm` a signed 12-bit number -/

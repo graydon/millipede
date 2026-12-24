@@ -12,8 +12,6 @@ public import Millipede.Target.A64.LinkFacts
 AArch64 machine model.
 -/
 
-@[expose] public section
-
 namespace Millipede.A64
 
 open Millipede.Backend
@@ -48,7 +46,7 @@ private theorem readBytes_zero_of {mem : Memory} {base len : Nat}
 
 /-- One store of `x0`, holding zero, at `[x16 + offset]` writes `width` zero bytes there and
 keeps every register, flag, event, exit status and memory region. -/
-theorem str_x16_zero {state : MachState} {base : Nat} {width : Flat.Width} {offset : Nat}
+private theorem str_x16_zero {state : MachState} {base : Nat} {width : Flat.Width} {offset : Nat}
     (held : state.regs .x16 = some (BitVec.ofNat 64 base)) (zero : state.regs .x0 = some 0)
     (fits : base + offset + width.bytes < 2 ^ 64)
     (writable : state.mem.writable (base + offset) width.bytes = true) :
@@ -64,7 +62,7 @@ theorem str_x16_zero {state : MachState} {base : Nat} {width : Flat.Width} {offs
 /-- **A chunk of stores of zero** through `x16` clears `count` values of `width` bytes from `base`,
 keeping every register, region, event and exit status. The proof runs by induction on `count`,
 clearing the prefix first and storing the final value with `str_x16_zero`. -/
-theorem zeroChunk_runs (width : Flat.Width) (base : Nat) :
+private theorem zeroChunk_runs (width : Flat.Width) (base : Nat) :
     ∀ (count : Nat) (state : MachState),
       state.regs .x16 = some (BitVec.ofNat 64 base) →
         state.regs .x0 = some 0 →
@@ -111,7 +109,7 @@ theorem zeroChunk_runs (width : Flat.Width) (base : Nat) :
 
 /-- **Stepping `x16` forward** by `bytes` through `x17` adds `bytes` to `x16` and keeps memory,
 events, exit status and every register other than `x16` and `x17`. -/
-theorem stepBase_runs {state : MachState} {base : Nat} (bytes : Nat)
+private theorem stepBase_runs {state : MachState} {base : Nat} (bytes : Nat)
     (held : state.regs .x16 = some (BitVec.ofNat 64 base)) :
     ∃ next,
       target.Straight (stepBase bytes) state next ∧
@@ -139,7 +137,7 @@ theorem stepBase_runs {state : MachState} {base : Nat} (bytes : Nat)
 from `base` and leaves `x16` at `base + 32768 * chunks`, keeping every register other than `x16`
 and `x17`, memory regions, events and exit status. Each step runs `zeroChunk_runs` and then
 `stepBase_runs`. -/
-theorem zeroChunks_runs (base : Nat) :
+private theorem zeroChunks_runs (base : Nat) :
     ∀ (chunks : Nat) (state : MachState),
       state.regs .x16 = some (BitVec.ofNat 64 base) →
         state.regs .x0 = some 0 →
@@ -203,31 +201,31 @@ theorem zeroChunks_runs (base : Nat) :
 
 /-- The instructions before the call of `init`: zero the registers, push the frame record, reserve
 and zero the root, and put the root's address in `x0`. -/
-def prologue (rootBytes : Nat) : List Instr :=
+@[expose] public def prologue (rootBytes : Nat) : List Instr :=
   zeroedRegs.map (fun r => .movz r 0 0) ++ pushRecord ++ moveSp true (roundUp16 rootBytes) ++
     zeroRoot rootBytes ++
     [.addImm .x0 .sp 0]
 
 /-- The reactor's instructions are the prologue, the call of `init`, and the loop. -/
-theorem reactorInstrs_eq (stub : ReactorStub) :
+public theorem reactorInstrs_eq (stub : ReactorStub) :
     reactorInstrs stub =
       prologue stub.rootBytes ++
         [.bl stub.init, .label 0, .addImm .x0 .sp 0, .bl stub.step, .b 0] := by
   simp [reactorInstrs, prologue]
 
 /-- The frame of the reactor: the record and the root, which is its data block. -/
-def reactorFrame (rootBytes : Nat) : Frame :=
+@[expose] public def reactorFrame (rootBytes : Nat) : Frame :=
   { savedRegs := [], outArgWords := 0, saveSlots := 0, spillSlots := 0, dataBytes := rootBytes }
 
 /-- The reactor's frame occupies the bytes `reactorStack` gives. -/
-theorem reactorFrame_stackBytes (rootBytes : Nat) :
+public theorem reactorFrame_stackBytes (rootBytes : Nat) :
     (reactorFrame rootBytes).stackBytes = reactorStack rootBytes := by
   simp [reactorFrame, Frame.stackBytes, Frame.rbpOffset, Frame.bodyBytes, Frame.dataOffset,
     reactorStack, roundUp16]
   omega
 
 /-- The head of the reactor's prologue is the prologue of its frame. -/
-theorem enter_reactorFrame (rootBytes : Nat) :
+public theorem enter_reactorFrame (rootBytes : Nat) :
     target.kit.enter (reactorFrame rootBytes) =
       pushRecord ++ moveSp true (roundUp16 rootBytes) := by
   simp [kit, enter, reactorFrame, Frame.bodyBytes, Frame.dataOffset, roundUp16]
@@ -235,7 +233,7 @@ theorem enter_reactorFrame (rootBytes : Nat) :
 /-! ## The prologue -/
 
 /-- **Moves of zero** into registers other than `sp` run straight and set those registers. -/
-theorem zeroRegs_runs :
+public theorem zeroRegs_runs :
     ∀ (regs : List Reg) (state : MachState),
       .sp ∉ regs →
         ∃ regs',
@@ -254,14 +252,14 @@ theorem zeroRegs_runs :
         simp [head, member, MachState.setReg]
 
 /-- Every register but `sp` is zeroed by the reactor. -/
-theorem mem_zeroedRegs (r : Reg) (notSp : r ≠ .sp) : r ∈ zeroedRegs := by
+public theorem mem_zeroedRegs (r : Reg) (notSp : r ≠ .sp) : r ∈ zeroedRegs := by
   cases r <;>
     first
     | exact absurd rfl notSp
     | decide
 
 /-- The number of instructions `zeroRoot` emits. -/
-theorem zeroRoot_length (rootBytes : Nat) :
+public theorem zeroRoot_length (rootBytes : Nat) :
     (zeroRoot rootBytes).length =
       1 + rootBytes / 8 / zeroChunkWords * (zeroChunkWords + 2) + rootBytes / 8 % zeroChunkWords +
         if rootBytes % 8 = 0 then 0 else 2 + rootBytes % 8 := by
@@ -279,7 +277,7 @@ theorem zeroRoot_length (rootBytes : Nat) :
 keeps `sp`, memory regions, events, exit status and every register other than `x16` and `x17`. The
 proof copies `sp` into `x16`, runs `zeroChunks_runs` for the full 32 KiB chunks, `zeroChunk_runs`
 for the remaining words, and `stepBase_runs` plus `zeroChunk_runs` for any trailing bytes. -/
-theorem zeroRoot_runs (rootAddr rootBytes : Nat) (state : MachState)
+public theorem zeroRoot_runs (rootAddr rootBytes : Nat) (state : MachState)
     (sp : state.regs .sp = some (BitVec.ofNat 64 rootAddr)) (zero : state.regs .x0 = some 0)
     (fits : rootAddr + rootBytes < 2 ^ 64)
     (writable : state.mem.writable rootAddr rootBytes = true) :
@@ -376,7 +374,7 @@ first instruction with `sp` at the top of the stack, the prologue takes at most 
 has instructions. It leaves the process running at the call of `init`, with `sp` and `x0` at the
 root, the root's bytes zero, every register that a call keeps defined, and no event, keeping `sp`
 between the root and the top of the stack. -/
-theorem prologue_runs {env : MachEnv} {placement : Placement} {asm : AsmOut} {stub : ReactorStub}
+private theorem prologue_runs {env : MachEnv} {placement : Placement} {asm : AsmOut} {stub : ReactorStub}
     {top stackLow : Nat} {start : MachState}
     (placed : target.Placed env placement (reactorInstrs stub) asm start.mem)
     (pc : start.pc = SelTarget.codeAddr placement asm 0) (running : start.exitStatus = none)
@@ -504,7 +502,7 @@ theorem prologue_runs {env : MachEnv} {placement : Placement} {asm : AsmOut} {st
     simp [hmem]
 
 /-- No instruction of the prologue is a label. -/
-theorem prologue_noLabel (rootBytes l : Nat) : Instr.label l ∉ prologue rootBytes := by
+private theorem prologue_noLabel (rootBytes l : Nat) : Instr.label l ∉ prologue rootBytes := by
   have moveSp : Instr.label l ∉ moveSp true (roundUp16 rootBytes) := by
     rw [(moveSp_eq true _).1]; simp
   simp only [prologue, List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil, or_false]
@@ -512,7 +510,7 @@ theorem prologue_noLabel (rootBytes l : Nat) : Instr.label l ∉ prologue rootBy
 
 /-- The loop's label is the first label of the reactor, after the prologue and the call of
 `init`. -/
-theorem labelIndex_loop (stub : ReactorStub) :
+public theorem labelIndex_loop (stub : ReactorStub) :
     target.labelIndex (reactorInstrs stub) 0 = some ((prologue stub.rootBytes).length + 1) := by
   unfold SelTarget.labelIndex
   rw [List.findIdx?_eq_some_iff_getElem]
@@ -543,21 +541,21 @@ namespace ReactorCode
 variable {run : HeadlineRun}
 
 /-- The reactor's code is placed in a memory that holds the program's code. -/
-theorem placed (code : ReactorCode A64.link run) {mem : Memory}
+public theorem placed (code : ReactorCode A64.link run) {mem : Memory}
     (codeIn : target.CodeIn (run.env A64.link) mem code.placement.code) :
     target.Placed (run.env A64.link) code.placement (reactorInstrs run.stub) code.asm mem :=
   ⟨code.assembled, code.aligned, ⟨code.bytes, code.patched, code.piece⟩, codeIn⟩
 
 /-- The callee's stack pointer at its entry is the root's address, since a call takes no stack for
 its return address. -/
-theorem _root_.Millipede.Link.HeadlineRun.entrySp_eq (run : HeadlineRun) :
+private theorem _root_.Millipede.Link.HeadlineRun.entrySp_eq (run : HeadlineRun) :
     run.entrySp A64.link = BitVec.ofNat 64 (run.rootAddr A64.link) := by simp [HeadlineRun.entrySp]
 
 /-- **The reactor's call enters its callee.** From a state in the reactor's frame, with `x0` at the
 root, at a `bl` of the callee's symbol, one step reaches the callee's entry under AAPCS64, with
 the root's address as the one argument and the instruction after the call as the return address.
 The step keeps the events and every byte. -/
-theorem call_entered (code : ReactorCode A64.link run)
+private theorem call_entered (code : ReactorCode A64.link run)
     (loads : Loader.StackPlaced 0 run.config run.loaded) {callee : Callee}
     (reaches : code.CallReaches callee) {state : MachState} {i : Nat}
     (running : state.exitStatus = none)
@@ -631,15 +629,15 @@ open Millipede.Link
 open Millipede.Backend
 
 /-- The address of the reactor's loop, the label after the call of `init`. -/
-def loopAddr {run : HeadlineRun} (code : ReactorCode link run) : BitVec 64 :=
+public def loopAddr {run : HeadlineRun} (code : ReactorCode link run) : BitVec 64 :=
   SelTarget.codeAddr code.placement code.asm ((prologue run.rootBytes).length + 1)
 
 /-- The address `step` returns to, the jump back to the loop. -/
-def stepRet {run : HeadlineRun} (code : ReactorCode link run) : BitVec 64 :=
+public def stepRet {run : HeadlineRun} (code : ReactorCode link run) : BitVec 64 :=
   SelTarget.codeAddr code.placement code.asm ((prologue run.rootBytes).length + 4)
 
 /-- **The reactor's prologue and call of `init` are run.** -/
-theorem initEnters {run : HeadlineRun} (assumptions : run.Assumptions link.target)
+public theorem initEnters {run : HeadlineRun} (assumptions : run.Assumptions link.target)
     (code : ReactorCode link run) (reaches : code.CallReaches code.init) :
     InitEnters code (loopAddr code) := by
   have loads := load_stack (L := link) assumptions.loads
@@ -703,7 +701,7 @@ theorem initEnters {run : HeadlineRun} (assumptions : run.Assumptions link.targe
   rw [SelTarget.stepN_add, ran, Option.bind_some]; simp [SelTarget.stepN, stepped]
 
 /-- The reactor's instructions, with the size of the root as the run has it. -/
-theorem instrs_eq (run : HeadlineRun) :
+private theorem instrs_eq (run : HeadlineRun) :
     reactorInstrs run.stub =
       prologue run.rootBytes ++
         [.bl run.stub.init, .label 0, .addImm .x0 .sp 0, .bl run.stub.step, .b 0] :=
@@ -711,7 +709,7 @@ theorem instrs_eq (run : HeadlineRun) :
 
 /-- The reactor's loop starts with a label, which takes no bytes, so the instruction after it is
 where the label is. -/
-theorem addr_label {run : HeadlineRun} (code : ReactorCode link run) :
+private theorem addr_label {run : HeadlineRun} (code : ReactorCode link run) :
     SelTarget.codeAddr code.placement code.asm ((prologue run.rootBytes).length + 2) =
       loopAddr code := by
   have labelAt :
@@ -721,7 +719,7 @@ theorem addr_label {run : HeadlineRun} (code : ReactorCode link run) :
   simp [fixedAsm]
 
 /-- **The reactor's call of `step` is run.** -/
-theorem stepEnters {run : HeadlineRun} (assumptions : run.Assumptions link.target)
+public theorem stepEnters {run : HeadlineRun} (assumptions : run.Assumptions link.target)
     (code : ReactorCode link run) (reaches : code.CallReaches code.step) :
     StepEnters code (loopAddr code) (stepRet code) 1 := by
   intro state frame atLoop
@@ -779,7 +777,7 @@ theorem stepEnters {run : HeadlineRun} (assumptions : run.Assumptions link.targe
 
 /-- **The reactor's return to its loop is run**: `step` returns to the jump back to the loop's
 label, which one step takes. -/
-theorem stepReturns {run : HeadlineRun} (assumptions : run.Assumptions link.target)
+public theorem stepReturns {run : HeadlineRun} (assumptions : run.Assumptions link.target)
     (code : ReactorCode link run) : StepReturns code (stepRet code) (loopAddr code) 1 := by
   intro state frame atRet
   obtain ⟨-, -, ⟨_, below⟩, -, -⟩ := load_stack (L := link) assumptions.loads
@@ -806,7 +804,7 @@ theorem stepReturns {run : HeadlineRun} (assumptions : run.Assumptions link.targ
 
 /-- **The loader starts the machine** with the process running, no event and `sp` at the top of the
 stack. -/
-theorem start {run : HeadlineRun} (assumptions : run.Assumptions link.target) :
+public theorem start {run : HeadlineRun} (assumptions : run.Assumptions link.target) :
     StartOk link run := by
   obtain ⟨-, -, -, pointer, -⟩ := load_stack (L := link) assumptions.loads
   exact ⟨rfl, rfl, by simp [startState, pointer]⟩
@@ -814,7 +812,7 @@ theorem start {run : HeadlineRun} (assumptions : run.Assumptions link.target) :
 /-- **AArch64 runs its own reactor.** The prologue is `prologue_runs` and the calls are
 `call_entered`, whose steps the instructions of the reactor add up to, and the jump back to the
 loop's label is one step of `codeStep`. -/
-def reactorRun : ReactorRun link where
+public def reactorRun : ReactorRun link where
   loopAddr := loopAddr
   stepRet := stepRet
   tailSteps _ := 1
@@ -832,13 +830,13 @@ namespace Millipede.Link.Compose
 /-- **The headline theorem of AArch64 Linux**: it is
 `Compose.link_headline` for `A64.link`, whose machine `reactorSim` proves simulates the source
 reactor. -/
-theorem a64_headline : Headline.Statement A64.linux :=
+public theorem a64_headline : Headline.Statement A64.linux :=
   Compose.link_headline A64.link_facts (fun h => reactorSim A64.link_facts A64.reactorRun h rfl) rfl
 
 /-- **The machine's call of C on AArch64 is Core's extern call.** The entry the table marks at an
 address for a symbol and signature is `CEntry.ofSig` of them, and the target's call of it means
 `cCallMeaning`, so `Pending.CCall.of_table` gives the claim. -/
-theorem a64_ccall : Pending.CCall.Statement A64.link :=
+public theorem a64_ccall : Pending.CCall.Statement A64.link :=
   Pending.CCall.of_table Backend.MachEnv.cEntryAt (fun _ _ _ _ made => made) (fun _ _ => rfl) rfl
 
 end Millipede.Link.Compose

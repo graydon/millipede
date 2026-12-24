@@ -13,13 +13,11 @@ in `ra` and keeps `s0` to `s11`, and the code of a function sits at an address t
 four. `SelProof.lean` proves `target.SelectCorrect` from `Backend.select_correct`.
 -/
 
-@[expose] public section
-
 namespace Millipede.RV64
 
 /-- The registers of a system call's number and arguments, as `ecall` reads them: the number of the
 kernel's generic table in `a7` for the x86-64 number Lin names, and the arguments from `a0`. -/
-def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
+@[expose] public def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
   ∃ number rest native,
     vals = number :: rest ∧
       Backend.genericCanonical native = some number.toNat ∧
@@ -31,7 +29,7 @@ def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
 /-- RISC-V under its standard convention, as the statement and the proof of selection see it. A call leaves its
 return address in `ra`, and a call of the entry of a C function is one step of the machine, which
 means what `cCallMeaning` gives. -/
-abbrev target : Backend.SelTarget where
+public abbrev target : Backend.SelTarget where
   Reg := Reg
   Instr := Instr
   State := MachState
@@ -71,11 +69,11 @@ abbrev target : Backend.SelTarget where
   patch := Backend.patchedBytes
 
 @[simp]
-theorem target_wordBits : target.wordBits = 64 :=
+public theorem target_wordBits : target.wordBits = 64 :=
   rfl
 
 @[simp]
-theorem target_wordBytes : target.wordBytes = 8 :=
+public theorem target_wordBytes : target.wordBytes = 8 :=
   rfl
 
 end Millipede.RV64

@@ -18,14 +18,12 @@ Calls between Millipede's functions keep the System V convention on Windows, and
 functions take their arguments as System V passes them, so only the runtime makes Win64 calls.
 -/
 
-@[expose] public section
-
 namespace Millipede
 
 /-- Windows on x86-64, where a program makes each system call through a function of its runtime:
 `__mp_read`, `__mp_write` and `__mp_exit`. The process starts at `_start`, which Windows calls,
 and imports the functions of kernel32 the runtime calls. -/
-def Os.windows : Os where
+@[expose] public def Os.windows : Os where
   name := "windows"
   serviceCalls := some [(0, "__mp_read"), (1, "__mp_write"), (60, "__mp_exit")]
   entrySymbol := "_start"
@@ -41,7 +39,7 @@ the buffer in `rsi` and the length in `rdx`, it saves `rbx` and `r12`, which kee
 the length across the call of `GetStdHandle(-10 - fd)`, and then calls
 `transfer(handle, buffer, length, &count, 0)` with the count in its frame, the fifth argument
 above the 32 bytes of shadow space and `rsp` 16-byte aligned, and returns the 32-bit count. -/
-def transferInstrs (transfer : String) : List Instr :=
+@[expose] public def transferInstrs (transfer : String) : List Instr :=
   [.push .rbp, .movRR .rbp .rsp, .push .rbx, .push .r12, .aluRI .sub .rsp 48, .movRR .rbx .rsi,
     .movRR .r12 .rdx, .movRI .rcx (2 ^ 64 - 10), .aluRR .sub .rcx .rdi, .call "GetStdHandle",
     .movRR .rcx .rax, .movRR .rdx .rbx, .movRR .r8 .r12, .lea .r9 { base := .rsp, disp := 40 },
@@ -53,24 +51,24 @@ def transferInstrs (transfer : String) : List Instr :=
 
 /-- The instructions of `__mp_exit`, which calls `ExitProcess` with the status in `rdi`, above 32
 bytes of shadow space, and never returns. -/
-def exitInstrs : List Instr :=
+@[expose] public def exitInstrs : List Instr :=
   [.push .rbp, .movRR .rbp .rsp, .aluRI .sub .rsp 32, .movRR .rcx .rdi, .call "ExitProcess",
     .label 0, .jmp 0]
 
 /-- The runtime's functions: each symbol with its instructions. -/
-def runtimeFns : List (String × List Instr) :=
+@[expose] public def runtimeFns : List (String × List Instr) :=
   [("__mp_read", transferInstrs "ReadFile"), ("__mp_write", transferInstrs "WriteFile"),
     ("__mp_exit", exitInstrs)]
 
 /-- The object of the runtime, which defines its three functions and imports kernel32's. -/
-def runtimeObject : Except String Obj.Object := do
+@[expose] public def runtimeObject : Except String Obj.Object := do
   let assembled ←
     runtimeFns.mapM fun (symbol, instrs) => do
         pure (symbol, ← assemble instrs)
   Backend.placeObject textLayout assembled (Pe.kernel32Imports.map (·.symbol))
 
 /-- The runtime's objects, which every link for Windows puts after the thunks. -/
-def runtimePrelude : List Obj.Object :=
+@[expose] public def runtimePrelude : List Obj.Object :=
   match runtimeObject with
   | .ok obj => [obj]
   | .error _ => []
@@ -79,7 +77,7 @@ def runtimePrelude : List Obj.Object :=
 
 /-- The object of the reactor for Windows, which calls the entry with `rsp` 8 above a multiple
 of 16: the Linux reactor after `sub rsp, 8`, so that its frame is aligned as on Linux. -/
-def windowsReactorObject (stub : ReactorStub) : Except String Obj.Object := do
+@[expose] public def windowsReactorObject (stub : ReactorStub) : Except String Obj.Object := do
   if 2 ^ 31 ≤ rootReserve stub.rootBytes then
     throw "the root is too large for the reactor's frame"
   let asm ← assemble (.aluRI .sub .rsp 8 :: reactorInstrs stub)
@@ -88,7 +86,7 @@ def windowsReactorObject (stub : ReactorStub) : Except String Obj.Object := do
 /-- The toolchain of x86-64 Windows: the x86-64 backend, whose system calls become calls of the
 runtime's functions before register allocation, the reactor after one more instruction, and PE
 files linked with the runtime. -/
-def windowsToolchain : Toolchain where
+@[expose] public def windowsToolchain : Toolchain where
   name := "x86_64-windows"
   width := Core.Width.w64
   syscalls := SyscallSpec.linux
@@ -113,18 +111,18 @@ def windowsToolchain : Toolchain where
 /-! ## The machine -/
 
 /-- The registers a Win64 function may change besides its result in `rax`. -/
-def win64Volatile : List Reg :=
+@[expose] public def win64Volatile : List Reg :=
   [.rcx, .rdx, .r8, .r9, .r10, .r11]
 
 /-- The standard stream that `GetStdHandle` names by its 32-bit argument: `-10`, `-11` and `-12`
 name the input, the output and the error streams, 0, 1 and 2. -/
-def stdStream (arg : BitVec 64) : Option Nat :=
+@[expose] public def stdStream (arg : BitVec 64) : Option Nat :=
   let value : Nat := arg.toNat % 2 ^ 32
   if 2 ^ 32 - 12 ≤ value then some (2 ^ 32 - 10 - value) else none
 
 /-- The state after the Linux system call `number` with the argument words `args`, made as Linux
 makes it at the `syscall` instruction, with its result in `rax`. -/
-def systemCall (env : MachEnv) (state : MachState) (number : Nat) (args : List (BitVec 64)) :
+@[expose] public def systemCall (env : MachEnv) (state : MachState) (number : Nat) (args : List (BitVec 64)) :
     Option MachState := do
   let regs : Reg → Option (BitVec 64) := fun reg =>
     if reg = .rax then some (BitVec.ofNat 64 number) else (syscallArgRegs.zip args).lookup reg
@@ -146,7 +144,7 @@ the 32-bit count and a null fifth argument above the shadow space, make Linux's 
 on the stream with the handle's number, store the count and return 1. `ExitProcess` makes Linux's
 `exit` and ends the process. A function leaves the registers `win64Volatile` names, the flags and
 the 32 bytes of shadow space above its return address undefined, and returns to that address. -/
-def kernel32Call (env : MachEnv) (handles : List Nat) (symbol : String) (state : MachState) :
+@[expose] public def kernel32Call (env : MachEnv) (handles : List Nat) (symbol : String) (state : MachState) :
     Option MachState := do
   let rsp ← state.regs .rsp
   if rsp.toNat % 16 ≠ 8 || !state.mem.writable (rsp.toNat + 8) 32 then
@@ -181,7 +179,7 @@ that function of kernel32, and elsewhere a step of the processor. This is the tr
 kernel32's entry points, which `kernel32Call` describes. A count that does not fit 32 bits cannot
 be returned, so a run matches its source's only while every read and write moves fewer than
 `2^32` bytes. -/
-def windowsStep (env : MachEnv) (loaded : Loader.Loaded) (state : MachState) : Option MachState :=
+@[expose] public def windowsStep (env : MachEnv) (loaded : Loader.Loaded) (state : MachState) : Option MachState :=
   do
   if state.exitStatus.isSome then
     none
@@ -192,18 +190,18 @@ def windowsStep (env : MachEnv) (loaded : Loader.Loaded) (state : MachState) : O
     kernel32Call env loaded.stdHandles imp.symbol state
 
 /-- The x86-64 Windows machine as a semantics, whose steps are those of `windowsStep`. -/
-def windowsSemantics (oracle : Oracle) (loaded : Loader.Loaded) : Sim.Semantics :=
+@[expose] public def windowsSemantics (oracle : Oracle) (loaded : Loader.Loaded) : Sim.Semantics :=
   Backend.stepSemantics (windowsStep (machEnv oracle loaded) loaded) (·.world) (·.exitStatus.isSome)
 
 /-- The machine model of x86-64 Windows, which starts a program as Windows calls its entry: `rip`
 at the entry, `rsp` at the top of the stack and every other register and flag undefined. -/
-def windowsMachine : MachineModel where
+@[expose] public def windowsMachine : MachineModel where
   semantics := windowsSemantics
   start _ loaded := startState loaded
   stackPointer _ _ state := ((state.regs .rsp).map BitVec.toNat).getD 0
 
 /-- The target x86-64 Windows. -/
-def windows : Target :=
+@[expose] public def windows : Target :=
   { toolchain := windowsToolchain, machine := windowsMachine }
 
 /-! ## The runtime's open claim -/
@@ -211,7 +209,7 @@ def windows : Target :=
 /-- One call of a runtime function on the Windows model: the system call it makes, what the
 machine runs against, the function's placement, whose callees are kernel32's thunks, and the
 state at its entry. This is data. -/
-structure RuntimeCall where
+public structure RuntimeCall where
   /-- the system call the function makes, by its Linux number: 0, 1 or 60 -/
   number : Nat
   /-- what the machine runs against -/
@@ -224,13 +222,13 @@ structure RuntimeCall where
   state : MachState
 
 /-- The state `steps` steps of the Windows model after `state`, or `none` when it stops first. -/
-def windowsRun (env : MachEnv) (loaded : Loader.Loaded) : Nat → MachState → Option MachState
+@[expose] public def windowsRun (env : MachEnv) (loaded : Loader.Loaded) : Nat → MachState → Option MachState
   | 0, state => some state
   | steps + 1, state => do
     windowsRun env loaded steps (← windowsStep env loaded state)
 
 /-- The premises of a call of a runtime function. This is proof-only evidence. -/
-structure RuntimeCall.Entered (call : RuntimeCall) : Prop where
+public structure RuntimeCall.Entered (call : RuntimeCall) : Prop where
   /-- the function's code, patched for its placement, is in read-only executable memory at `rip`,
   below `2^64` and disjoint from every imported thunk -/
   code :
@@ -298,7 +296,7 @@ structure RuntimeCall.Entered (call : RuntimeCall) : Prop where
 call, under the System V convention, the Windows model either ends the process after the event of
 `exit`, or returns to the caller after the event of the call, with the result in `rax` when it
 fits 32 bits, `rsp` 8 higher and `rbp`, `rbx` and `r12` to `r15` as they were. -/
-def RuntimeCall.Statement : Prop :=
+@[expose] public def RuntimeCall.Statement : Prop :=
   ∀ call : RuntimeCall,
     call.Entered →
       ∃ steps final,

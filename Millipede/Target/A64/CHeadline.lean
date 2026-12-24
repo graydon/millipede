@@ -13,12 +13,10 @@ Core's extern call by `Compose.a64_ccall`. `Compose.a64_cheadline` is then
 `Compose.link_cheadline` for `A64.link`.
 -/
 
-@[expose] public section
-
 namespace Millipede.A64
 
 /-- **What AArch64 proves of the entries of C functions in its machine.** -/
-theorem link_cfacts : link.CFacts where
+private theorem link_cfacts : link.CFacts where
   oracle _ _ := rfl
   syscalls _ _ := rfl
   executable _ _ _ _ := rfl
@@ -42,7 +40,7 @@ namespace Millipede.Link
 `Compose.link_cheadline` for `A64.link`, whose machine `reactorSim` proves simulates the source
 reactor, and for whose entries of C functions `A64.link_cfacts` proves what the composition
 needs. -/
-theorem Compose.a64_cheadline : Headline.CStatement A64.link :=
+public theorem Compose.a64_cheadline : Headline.CStatement A64.link :=
   Compose.link_cheadline A64.link_facts A64.link_cfacts
     (fun h => reactorSim A64.link_facts A64.reactorRun h rfl) rfl
 

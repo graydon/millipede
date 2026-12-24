@@ -13,13 +13,11 @@ it. A call of the entry of a C function is one step of the machine, which means 
 `cCallMeaning` gives.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 /-- The registers of a system call's number and arguments, as `syscall` reads them: the number in
 `rax` and the arguments in `rdi`, `rsi`, `rdx`, `r10`, `r8` and `r9`, as many as the call takes. -/
-def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
+@[expose] public def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
   ∃ number rest,
     vals = number :: rest ∧
       linuxSyscallArity number.toNat = some rest.length ∧
@@ -29,7 +27,7 @@ def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
 
 /-- How an instruction moves control on its own: labels, jumps and conditional jumps as such, and
 calls, returns and system calls only on the machine. -/
-def ctlOf : Instr → Backend.Ctl MachState
+@[expose] public def ctlOf : Instr → Backend.Ctl MachState
   | .label l => .label l
   | .jmp l => .jump l
   | .jcc cond l => .branch (fun state => cond.eval state.flags) l
@@ -37,7 +35,7 @@ def ctlOf : Instr → Backend.Ctl MachState
   | _ => .plain
 
 /-- x86-64 under the System V convention, as the statement and the proof of selection see it. -/
-def target : Backend.SelTarget where
+@[expose] public def target : Backend.SelTarget where
   Reg := Reg
   Instr := Instr
   State := MachState
