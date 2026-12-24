@@ -142,6 +142,7 @@ theorem call_symbol (placement : Placement) (instrs : List Instr) (asm : AsmOut)
 theorem laws : target.Laws where
   -- `withPc` sets only `rip`
   pc_withPc _ _ := rfl; regs_withPc _ _ := rfl; mem_withPc _ _ := rfl; undef_withPc _ _ := rfl
+  wordBits_kit := rfl; wordBits_eq := Or.inr rfl; frameConv_wordBytes := rfl
   world_withPc _ _ := rfl; exitStatus_withPc _ _ := rfl; withPc_withPc _ _ _ := rfl
   withPc_pc _ := rfl; exec_withPc := exec_withPc
   retAt_withPc _ _ _ := Iff.rfl; trapReady_withPc _ _ _ := Iff.rfl

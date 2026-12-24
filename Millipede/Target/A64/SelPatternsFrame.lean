@@ -79,7 +79,8 @@ def frameCode : target.FrameCode where
 
 /-- **AArch64's frame code runs as the shared proofs of the prologue and the epilogue need.** -/
 theorem frameFacts : frameCode.Facts where
-  enter _ := rfl; leave _ := rfl; retBytes := rfl; retAt _ _ h := h; retAt_of _ _ _ _ h := h
+  enter _ _ := rfl; leave _ _ := rfl; retBytes := rfl; retAt _ _ h := h; retAt_of _ _ _ _ h := h
+  wordBytes_le := by decide
   scratch := (by simp [frameCode]); raReserved := (by decide); kept := (by decide); callee := (by decide)
   setFp state sp held :=
     ⟨_, Runs.setReg (value := sp + BitVec.ofNat 64 0) rfl (by simp [execBasic, show state.regs .sp = some sp from held]; rfl) (by decide), by simp⟩
@@ -95,6 +96,7 @@ theorem frameFacts : frameCode.Facts where
 /-- **The head of the prologue moves `sp` to the body's**, writes only the saved area at the top
 of the frame, and changes no register but `sp`, `x29` and scratch registers. -/
 theorem enter_runs : ∀ (frame : Frame) state (top : Nat) (retAddr : BitVec 64),
+    frame.wordBytes = target.wordBytes →
     target.regs state target.sp = some (BitVec.ofNat 64 (top - target.retBytes)) →
     target.retAt state retAddr → top < 2 ^ 64 →
     frame.stackBytes ≤ top → top % 16 = 0 →
@@ -118,6 +120,7 @@ theorem enter_runs : ∀ (frame : Frame) state (top : Nat) (retAddr : BitVec 64)
 back**, moves `sp` to the caller's and writes no memory, from a state whose saved area holds what
 the head of the prologue left there. -/
 theorem leave_runs : ∀ (frame : Frame) entry headed state (top : Nat) (retAddr : BitVec 64),
+    frame.wordBytes = target.wordBytes →
     target.regs entry target.sp = some (BitVec.ofNat 64 (top - target.retBytes)) → top < 2 ^ 64 →
     frame.stackBytes ≤ top → top % 16 = 0 →
     (target.mem entry).writable (top - frame.stackBytes) frame.stackBytes = true →
@@ -157,11 +160,12 @@ theorem syscallSetupWith_ok (ctx : SelCtx) (args : List Src) (code : List Instr)
 
 /-- What a parallel move needs of AArch64. -/
 theorem moveLaws : target.MoveLaws :=
-  ⟨fun b s st d src v body ok _ h => moveTo_runs b s st d src v body ok h, by decide, by decide, by decide⟩
+  ⟨fun b s st d src v body ok _ h => moveTo_runs b s st d src v body ok h, by decide, by decide, by decide, by decide⟩
 
 /-- **The setup of a system call puts its number and arguments where `svc` reads them**,
 changing only registers of the save order and scratch registers. -/
 theorem setup_runs : ∀ (ctx : SelCtx) base state (args : List (Lin.Operand (Loc Reg))) code vals,
+    ctx.frame.wordBytes = target.wordBytes →
     target.kit.syscallSetup ctx (args.map ctx.src) = .ok code →
     target.InBody base ctx.frame.stackBytes state → (∀ arg ∈ args, target.OperandOk ctx.frame arg) →
     (args.map ctx.src).mapM (target.srcValue state) = some vals →

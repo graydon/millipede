@@ -69,7 +69,7 @@ theorem SpWithin.of_keeps {t : SelTarget} {env : t.Env} {state middle : t.State}
 /-- A run whose first piece keeps the stack pointer as at its start before each step and whose
 rest stays in bounds keeps the stack pointer in bounds. -/
 theorem SpWithin.append_keeps {t : SelTarget} (laws : t.Laws) {env : t.Env}
-    {state middle : t.State} {addr : BitVec 64} {first rest low high : Nat}
+    {state middle : t.State} {addr : BitVec t.wordBits} {first rest low high : Nat}
     (bound : t.SpIn low high state)
     (hfirst : t.stepN env first (t.withPc state addr) = some middle)
     (hinner : ∀ k inner, k < first → t.stepN env k (t.withPc state addr) = some inner →
@@ -121,7 +121,7 @@ theorem Placed.of_kept {t : SelTarget} {env : t.Env} {placement : Placement}
 
 /-- `stepCode` does not read the next address, and leaves it as it was. -/
 theorem stepCode_withPc {t : SelTarget} (laws : t.Laws) (code : List t.Instr) (pc : Nat)
-    (state : t.State) (addr : BitVec 64) :
+    (state : t.State) (addr : BitVec t.wordBits) :
     t.stepCode code pc (t.withPc state addr) =
       (t.stepCode code pc state).map fun next => { next with state := t.withPc next.state addr } := by
   unfold stepCode
@@ -325,17 +325,17 @@ theorem CodeStepsIn.machine {t : SelTarget} (laws : t.Laws) {env : t.Env} {place
     (run : t.CodeStepsIn instrs low high count pc state pc' state') :
     t.Placed env placement instrs asm (t.mem state) → t.exitStatus state = none →
     t.SpIn low high state' →
-    ∃ steps, steps ≤ 2 * count ∧ t.stepN env steps (t.withPc state (codeAddr placement asm pc)) =
-        some (t.withPc state' (codeAddr placement asm pc')) ∧
-      t.SpWithin env (t.withPc state (codeAddr placement asm pc)) steps low high := by
+    ∃ steps, steps ≤ 2 * count ∧ t.stepN env steps (t.withPc state (codeAddr placement asm pc t.wordBits)) =
+        some (t.withPc state' (codeAddr placement asm pc' t.wordBits)) ∧
+      t.SpWithin env (t.withPc state (codeAddr placement asm pc t.wordBits)) steps low high := by
   induction run with
   | refl pc state =>
     exact fun _ _ hend => ⟨0, by omega, rfl, SpWithin.zero (hend.of_sp (by rw [laws.regs_withPc]))⟩
   | step count pc state next pc' state' hin hstep _ ih =>
     intro hplaced hrun hend
     -- the first step, on the machine, from the address of its instruction
-    let start := t.withPc state (codeAddr placement asm pc)
-    have hstepAt := stepCode_withPc laws instrs pc state (codeAddr placement asm pc)
+    let start := t.withPc state (codeAddr placement asm pc t.wordBits)
+    have hstepAt := stepCode_withPc laws instrs pc state (codeAddr placement asm pc t.wordBits)
     rw [hstep, Option.map_some] at hstepAt
     obtain ⟨first, hle, hfirst, hinner⟩ := laws.assembledRuns env placement instrs asm start pc _
       (by rw [show t.mem start = t.mem state from laws.mem_withPc _ _]; exact hplaced)

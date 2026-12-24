@@ -29,8 +29,8 @@ def patternStart (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (pc : Nat) : Nat :=
 
 /-- The address of the start of the pattern of the Lin instruction at `pc` in placed code. -/
 def patternAddr (t : SelTarget) (placement : Placement) (asm : AsmOut) (fn : Lin.Fn (Loc t.Reg))
-    (pc : Nat) : BitVec 64 :=
-  codeAddr placement asm (t.patternStart fn pc)
+    (pc : Nat) : BitVec t.wordBits :=
+  codeAddr placement asm (t.patternStart fn pc) t.wordBits
 
 /-- What `select` checked of a function it accepts, and the prologue and the patterns its
 instructions are made of. This is proof-only evidence. -/
@@ -40,7 +40,8 @@ structure SelectOk (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.In
   /-- the results fit the result registers -/
   results : fn.results ≤ t.kit.conv.results.length
   /-- the frame and the parameters' stack words stay far below the size of the address space -/
-  paramsFit : (t.frameOf fn).stackBytes + 8 * fn.params.length < 2 ^ 63
+  paramsFit : (t.frameOf fn).stackBytes + t.kit.frameConv.wordBytes * fn.params.length <
+    2 ^ (t.kit.wordBits - 1)
   /-- the liveness passed its check -/
   live : (t.kit.ctxOf fn).live.check (t.kit.conv.callerSaved.map t.kit.regNum)
     (fn.params.map t.kit.locIndex) = none

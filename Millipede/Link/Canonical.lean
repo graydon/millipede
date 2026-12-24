@@ -89,19 +89,20 @@ def writeFinals (width : Core.Width) (mem : Memory) : List Core.Ty → List Span
 /-- The result words a Core result determines and the memory after its bytes go through the
 hidden pointer, if the convention passes one, starting from the memory `written`. -/
 def placeResult (width : Core.Width) (sig : Core.Sig) (conv : Convention) (words : List Nat)
-    (written : Memory) (result : Core.Val) : Option (List (BitVec 64) × Memory) :=
+    (written : Memory) (result : Core.Val) : Option (List (BitVec width.bits) × Memory) :=
   match conv.result, sig.result.encode width result, words.head? with
   | .none, _, _ => some ([], written)
   | .words count _, some bytes, _ =>
-    some ((Lower.resultWordsFor sig.result bytes count).map (BitVec.ofNat 64), written)
-  | .hidden _, some bytes, some addr => some ([BitVec.ofNat 64 addr], written.writeBytes addr bytes)
+    some ((Lower.resultWordsFor sig.result bytes count).map (BitVec.ofNat width.bits), written)
+  | .hidden _, some bytes, some addr =>
+    some ([BitVec.ofNat width.bits addr], written.writeBytes addr bytes)
   | _, _, _ => none
 
 /-- The outcome of a call that the Core result `result` determines: the result's words or its
 bytes through the hidden pointer, the memory with the finals written, and the result's world. -/
 def canonicalOutcome (width : Core.Width) (sig : Core.Sig) (conv : Convention)
     (words : List Nat) (mem : Memory) (spans : List Span) (result : Core.CallResult) :
-    Option (CallOutcome 64) := do
+    Option (CallOutcome width.bits) := do
   let written ← writeFinals width mem sig.params spans result.finals
   let placed ← placeResult width sig conv words written result.result
   return { results := placed.1, mem := placed.2, world := result.world }
@@ -111,7 +112,7 @@ a call reads its Core arguments back, which must be represented as `Lower.callVi
 runs the Core meaning, whose world must extend the call's, and gives the outcome the result
 determines. Any other call is stuck. -/
 def canonicalCalls (width : Core.Width) (core : Core.Env) (sigs : String → Option Core.Sig) :
-    CallEnv 64 := fun sym world args mem => do
+    CallEnv width.bits := fun sym world args mem => do
   let sig ← sigs sym
   let conv ← (Convention.ofSig width sig).toOption
   let words : List Nat := args.map BitVec.toNat
@@ -146,7 +147,7 @@ theorem writeFinals_regions {width : Core.Width} :
 /-- Placing the result keeps the regions. -/
 theorem placeResult_regions {width : Core.Width} {sig : Core.Sig} {conv : Convention}
     {words : List Nat} {written : Memory} {result : Core.Val}
-    {placed : List (BitVec 64) × Memory}
+    {placed : List (BitVec width.bits) × Memory}
     (h : placeResult width sig conv words written result = some placed) :
     placed.2.regions = written.regions := by
   unfold placeResult at h
@@ -155,8 +156,8 @@ theorem placeResult_regions {width : Core.Width} {sig : Core.Sig} {conv : Conven
 /-- What a call of the canonical environment gives is the outcome of a Core result of a
 represented call whose world extends the call's. -/
 theorem canonicalCalls_some {width : Core.Width} {core : Core.Env}
-    {sigs : String → Option Core.Sig} {sym : String} {world : World} {args : List (BitVec 64)}
-    {mem : Memory} {outcome : CallOutcome 64}
+    {sigs : String → Option Core.Sig} {sym : String} {world : World} {args : List (BitVec width.bits)}
+    {mem : Memory} {outcome : CallOutcome width.bits}
     (call : canonicalCalls width core sigs sym world args mem = some outcome) :
     ∃ (sig : Core.Sig) (conv : Convention) (vals : List Core.Val) (result : Core.CallResult),
       world <+: result.world ∧
@@ -178,7 +179,7 @@ theorem canonicalCalls_some {width : Core.Width} {core : Core.Env}
 the call starts from. -/
 theorem canonicalOutcome_facts {width : Core.Width} {sig : Core.Sig} {conv : Convention}
     {words : List Nat} {mem : Memory} {spans : List Span} {result : Core.CallResult}
-    {outcome : CallOutcome 64}
+    {outcome : CallOutcome width.bits}
     (h : canonicalOutcome width sig conv words mem spans result = some outcome) :
     outcome.world = result.world ∧ outcome.mem.regions = mem.regions := by
   simp only [canonicalOutcome, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
@@ -187,8 +188,8 @@ theorem canonicalOutcome_facts {width : Core.Width} {sig : Core.Sig} {conv : Con
 
 /-- A call of the canonical environment keeps the regions of the memory it starts from. -/
 theorem canonicalCalls_keepsRegions {width : Core.Width} {core : Core.Env}
-    {sigs : String → Option Core.Sig} {sym : String} {world : World} {args : List (BitVec 64)}
-    {mem : Memory} {outcome : CallOutcome 64}
+    {sigs : String → Option Core.Sig} {sym : String} {world : World} {args : List (BitVec width.bits)}
+    {mem : Memory} {outcome : CallOutcome width.bits}
     (call : canonicalCalls width core sigs sym world args mem = some outcome) :
     outcome.mem.regions = mem.regions := by
   obtain ⟨_, _, _, _, -, h⟩ := canonicalCalls_some call
@@ -196,8 +197,8 @@ theorem canonicalCalls_keepsRegions {width : Core.Width} {core : Core.Env}
 
 /-- A call of the canonical environment extends the world it starts from. -/
 theorem canonicalCalls_appends {width : Core.Width} {core : Core.Env}
-    {sigs : String → Option Core.Sig} {sym : String} {world : World} {args : List (BitVec 64)}
-    {mem : Memory} {outcome : CallOutcome 64}
+    {sigs : String → Option Core.Sig} {sym : String} {world : World} {args : List (BitVec width.bits)}
+    {mem : Memory} {outcome : CallOutcome width.bits}
     (call : canonicalCalls width core sigs sym world args mem = some outcome) :
     world <+: outcome.world := by
   obtain ⟨_, _, _, _, extending, h⟩ := canonicalCalls_some call

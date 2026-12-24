@@ -520,15 +520,16 @@ theorem MemKept.of_writeBytes {mem : Memory} {addr count : Nat} (data : List UIn
   · rfl
 
 /-- A store keeps the regions and every byte that may not be written. -/
-theorem MemKept.of_storeWord {mem mem' : Memory} {count addr : Nat} {value : BitVec 64}
+theorem MemKept.of_storeWord {wordBits : Nat} {mem mem' : Memory} {count addr : Nat}
+    {value : BitVec wordBits}
     (h : storeWord mem count addr value = some mem') : MemKept mem mem' := by
   obtain ⟨hwritable, rfl⟩ := storeWord_some.mp h
   exact MemKept.of_writeBytes _ hwritable (by simp [Memory.natBytes])
 
 /-- A system call keeps the regions and every byte that may not be written, since it writes only
 an output buffer that may be written. -/
-theorem MemKept.of_perform {R : Type} {abi : SyscallAbi R} {spec : SyscallSpec} {oracle : Oracle}
-    {machine : SyscallMachine R} {effect : SyscallEffect}
+theorem MemKept.of_perform {R : Type} {wordBits : Nat} {abi : SyscallAbi R} {spec : SyscallSpec}
+    {oracle : Oracle} {machine : SyscallMachine R wordBits} {effect : SyscallEffect wordBits}
     (h : abi.perform spec oracle machine = some effect) : MemKept machine.mem effect.mem := by
   simp only [SyscallAbi.perform, performService, Option.bind_eq_bind, Option.bind_eq_some_iff,
     Option.pure_def, Option.some.injEq] at h
@@ -580,11 +581,12 @@ end SelTarget
 /-- The registers `regs` hold the number and arguments of a system call as `abi` reads them: the
 number register a number of the kernel's that names `number`, and the argument registers the
 words `rest`, as many as the call takes. This is proof-only evidence. -/
-structure SyscallAbi.Ready {R : Type} (abi : SyscallAbi R) (regs : R → Option (BitVec 64))
-    (number : BitVec 64) (rest : List (BitVec 64)) : Prop where
+structure SyscallAbi.Ready {R : Type} {wordBits : Nat} (abi : SyscallAbi R)
+    (regs : R → Option (BitVec wordBits)) (number : BitVec wordBits) (rest : List (BitVec wordBits)) :
+    Prop where
   /-- the number register holds a number of the kernel's that names `number` -/
-  numberReg : ∃ native, native < 2 ^ 64 ∧ abi.canonical native = some number.toNat ∧
-    regs abi.numberReg = some (BitVec.ofNat 64 native)
+  numberReg : ∃ native, native < 2 ^ wordBits ∧ abi.canonical native = some number.toNat ∧
+    regs abi.numberReg = some (BitVec.ofNat wordBits native)
   /-- the call takes as many arguments as `rest` holds -/
   arity : linuxSyscallArity number.toNat = some rest.length
   /-- there are enough argument registers -/
@@ -593,8 +595,8 @@ structure SyscallAbi.Ready {R : Type} (abi : SyscallAbi R) (regs : R → Option 
   args : ∀ i (h : i < rest.length) (h' : i < abi.argRegs.length), regs abi.argRegs[i] = some rest[i]
 
 /-- Reading registers that hold given words, one by one, gives the words. -/
-theorem mapM_regs {R : Type} (regs : R → Option (BitVec 64)) :
-    ∀ (names : List R) (words : List (BitVec 64)), names.length = words.length →
+theorem mapM_regs {R : Type} {wordBits : Nat} (regs : R → Option (BitVec wordBits)) :
+    ∀ (names : List R) (words : List (BitVec wordBits)), names.length = words.length →
       (∀ i (h : i < names.length) (h' : i < words.length), regs names[i] = some words[i]) →
       names.mapM regs = some words
   | [], [], _, _ => rfl
@@ -605,8 +607,8 @@ theorem mapM_regs {R : Type} (regs : R → Option (BitVec 64)) :
   | [], _ :: _, hlen, _ | _ :: _, [], hlen, _ => by simp at hlen
 
 /-- A system call that `SyscallSpec.perform` makes gives one result word. -/
-theorem perform_results {spec : SyscallSpec} {oracle : Oracle} {world : World} {mem : Memory}
-    {vals : List (BitVec 64)} {outcome : CallOutcome 64}
+theorem perform_results {wordBits : Nat} {spec : SyscallSpec} {oracle : Oracle} {world : World}
+    {mem : Memory} {vals : List (BitVec wordBits)} {outcome : CallOutcome wordBits}
     (h : spec.perform oracle world mem vals = some outcome) :
     outcome.results = [outcome.results.headD 0] := by
   unfold SyscallSpec.perform at h; split at h; · cases h
@@ -615,9 +617,10 @@ theorem perform_results {spec : SyscallSpec} {oracle : Oracle} {world : World} {
 /-- **A trap makes the system call the registers name.** From registers ready for a system call
 that the shared model makes, the kernel's call has the model's result, memory and world, and it
 ends the process exactly at an exit. -/
-theorem SyscallAbi.perform_ready {R : Type} {abi : SyscallAbi R} {spec : SyscallSpec}
-    {oracle : Oracle} {machine : SyscallMachine R} {number : BitVec 64} {rest : List (BitVec 64)}
-    {outcome : CallOutcome 64} (ready : abi.Ready machine.regs number rest)
+theorem SyscallAbi.perform_ready {R : Type} {wordBits : Nat} {abi : SyscallAbi R} {spec : SyscallSpec}
+    {oracle : Oracle} {machine : SyscallMachine R wordBits} {number : BitVec wordBits}
+    {rest : List (BitVec wordBits)} {outcome : CallOutcome wordBits}
+    (ready : abi.Ready machine.regs number rest)
     (h : spec.perform oracle machine.world machine.mem (number :: rest) = some outcome) :
     abi.perform spec oracle machine =
       some { result := outcome.results.headD 0, mem := outcome.mem, world := outcome.world,
@@ -634,19 +637,22 @@ theorem SyscallAbi.perform_ready {R : Type} {abi : SyscallAbi R} {spec : Syscall
 
 /-- Registers ready for `svc` or `ecall`, under the kernel's generic numbering with six argument
 registers, are ready for the kernel. -/
-theorem SyscallAbi.ready_of {R : Type} {abi : SyscallAbi R} {regs : R → Option (BitVec 64)}
-    {vals : List (BitVec 64)} (hcanon : abi.canonical = genericCanonical)
-    (hlen : abi.argRegs.length = 6)
+theorem SyscallAbi.ready_of {R : Type} {wordBits : Nat} {abi : SyscallAbi R}
+    {regs : R → Option (BitVec wordBits)} {vals : List (BitVec wordBits)}
+    (hcanon : abi.canonical = genericCanonical) (hlen : abi.argRegs.length = 6)
     (h : ∃ number rest native, vals = number :: rest ∧
       genericCanonical native = some number.toNat ∧
-      regs abi.numberReg = some (BitVec.ofNat 64 native) ∧
+      regs abi.numberReg = some (BitVec.ofNat wordBits native) ∧
       linuxSyscallArity number.toNat = some rest.length ∧
-      ∀ i (h : i < rest.length) (h' : i < abi.argRegs.length), regs abi.argRegs[i] = some rest[i]) :
+      ∀ i (h : i < rest.length) (h' : i < abi.argRegs.length), regs abi.argRegs[i] = some rest[i])
+    (h32 : 32 ≤ wordBits) :
     ∃ number rest, vals = number :: rest ∧ abi.Ready regs number rest := by
   obtain ⟨number, rest, native, rfl, hgeneric, hreg, harity, hargs⟩ := h
-  have hlt : native < 2 ^ 64 := by
+  have hlt32 : native < 2 ^ 32 := by
     revert hgeneric; unfold genericCanonical; split <;> intro hgeneric <;>
       first | (simp only [Option.some.injEq] at hgeneric; omega) | cases hgeneric | omega
+  have hlt : native < 2 ^ wordBits :=
+    Nat.lt_of_lt_of_le hlt32 (Nat.pow_le_pow_right (by decide) h32)
   have : rest.length ≤ 6 := by
     unfold linuxSyscallArity at harity; split at harity <;> simp at harity <;> omega
   exact ⟨number, rest, rfl, ⟨native, hlt, hcanon ▸ hgeneric, hreg⟩, harity, by omega, hargs⟩

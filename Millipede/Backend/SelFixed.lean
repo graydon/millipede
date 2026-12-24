@@ -47,11 +47,18 @@ theorem loadWord_writeNat {mem : Memory} {addr : Nat} (writable : mem.writable a
     rfl addr 8).1
   simp [loadWord, readable, Memory.readable_of_writable writable, read]
 
+/-- A word read depends only on the regions and its bytes. -/
+theorem loadWord_congr_w {wordBits count : Nat} {mem mem' : Memory} {addr : Nat}
+    (regions : mem'.regions = mem.regions)
+    (bytes : ∀ i, i < count → mem'.bytes (addr + i) = mem.bytes (addr + i)) :
+    loadWord wordBits mem' count addr = loadWord wordBits mem count addr := by
+  simp [loadWord, (SelTarget.access_of_regions regions _ _).1, SelTarget.readNat_congr bytes]
+
 /-- A word read depends only on the regions and its eight bytes. -/
 theorem loadWord_congr {mem mem' : Memory} {addr : Nat} (regions : mem'.regions = mem.regions)
     (bytes : ∀ i, i < 8 → mem'.bytes (addr + i) = mem.bytes (addr + i)) :
-    loadWord 64 mem' 8 addr = loadWord 64 mem 8 addr := by
-  simp [loadWord, (SelTarget.access_of_regions regions _ _).1, SelTarget.readNat_congr bytes]
+    loadWord 64 mem' 8 addr = loadWord 64 mem 8 addr :=
+  loadWord_congr_w regions bytes
 
 /-- A `mapM` that succeeds gives each element's image. -/
 theorem mapM_getElem {α β : Type} {f : α → Option β} : ∀ {xs : List α} {ys : List β},
@@ -78,13 +85,14 @@ namespace SelTarget
 open Millipede.Lin (Loc)
 
 /-- The spots of a set of moves are apart when their registers are not scratch registers but the
-temporary and their frame words are multiples of eight within the frame. -/
+temporary and their frame words are multiples of `t.wordBytes` within the frame. -/
 theorem SpotsApart.of_frame {t : SelTarget} {place : t.MoveSpots}
-    (noWrap : place.base.toNat + place.size < 2 ^ 64)
+    (hbits : t.wordBits = 32 ∨ t.wordBits = 64)
+    (noWrap : place.base.toNat + place.size < 2 ^ t.wordBits)
     (regs : ∀ r, Spot.reg r ∈ place.spots → r ∉ t.kit.conv.scratch ∨ r = t.kit.temp)
-    (slots : ∀ o, Spot.slot o ∈ place.spots → o % 8 = 0 ∧ o + 8 ≤ place.size) :
+    (slots : ∀ o, Spot.slot o ∈ place.spots → o % t.wordBytes = 0 ∧ o + t.wordBytes ≤ place.size) :
     t.SpotsApart place :=
-  of_words noWrap regs fun o ho => ⟨(slots o ho).1, .inl (slots o ho).2⟩
+  of_words hbits noWrap regs fun o ho => ⟨(slots o ho).1, .inl (slots o ho).2⟩
 
 variable {t : SelTarget}
 
@@ -119,9 +127,10 @@ theorem Runs.mono {code : List t.Instr} {regs regs' : List t.Reg} {words words' 
 /-- A word apart from every word code writes reads as before. -/
 theorem loadWord_kept {regs : List t.Reg} {words : List Nat} {state next : t.State}
     (writes : t.Writes regs words state next) {addr : Nat}
-    (apart : ∀ w ∈ words, addr + 8 ≤ w ∨ w + 8 ≤ addr) :
-    loadWord 64 (t.mem next) 8 addr = loadWord 64 (t.mem state) 8 addr :=
-  loadWord_congr writes.regions fun i _ => writes.bytes _ fun w hw => by
+    (apart : ∀ w ∈ words, addr + t.wordBytes ≤ w ∨ w + t.wordBytes ≤ addr) :
+    loadWord t.wordBits (t.mem next) t.wordBytes addr =
+      loadWord t.wordBits (t.mem state) t.wordBytes addr :=
+  loadWord_congr_w writes.regions fun i _ => writes.bytes _ fun w hw => by
     have := apart w hw; omega
 
 /-- A run without jumps is determined by its start. -/
@@ -151,7 +160,7 @@ structure SetupFacts (t : SelTarget) (argRegs : List t.Reg) (numReg : t.Reg)
       code = argCode ++ numCode native
   /-- the number goes to its register -/
   number : ∀ native state, ∃ next, t.Runs (numCode native) [numReg] [] state next ∧
-    t.regs next numReg = some (BitVec.ofNat 64 native)
+    t.regs next numReg = some (BitVec.ofNat t.wordBits native)
   /-- the argument registers are allocatable, saved, and not the number's -/
   regsOk : ∀ r ∈ argRegs, r ∈ t.kit.conv.allocatable ∧ r ∈ t.kit.saveOrder ∧ r ≠ numReg
   /-- they are distinct -/
@@ -167,17 +176,18 @@ only registers of the save order and scratch registers: the parallel move of
 theorem SetupFacts.runs {argRegs : List t.Reg} {numReg : t.Reg} {numCode : Nat → List t.Instr}
     (facts : t.SetupFacts argRegs numReg numCode) :
     ∀ (ctx : SelCtx t.Reg) base state (args : List (Lin.Operand (Loc t.Reg))) code vals,
+    ctx.frame.wordBytes = t.wordBytes →
     t.kit.syscallSetup ctx (args.map ctx.src) = .ok code →
     t.InBody base ctx.frame.stackBytes state → (∀ arg ∈ args, t.OperandOk ctx.frame arg) →
     (args.map ctx.src).mapM (t.srcValue state) = some vals →
     ∃ next, t.Straight code state next ∧
       (∃ number rest native, vals = number :: rest ∧ genericCanonical native = some number.toNat ∧
-        t.regs next numReg = some (BitVec.ofNat 64 native) ∧
+        t.regs next numReg = some (BitVec.ofNat t.wordBits native) ∧
         linuxSyscallArity number.toNat = some rest.length ∧
         ∀ i (h : i < rest.length) (h' : i < argRegs.length), t.regs next argRegs[i] = some rest[i]) ∧
       ∃ regs, t.Writes regs [] state next ∧
         ∀ r ∈ regs, r ∈ t.kit.saveOrder ∨ r ∈ t.kit.conv.scratch := by
-  intro ctx base state args code vals selected body argsOk held
+  intro ctx base state args code vals hwb selected body argsOk held
   obtain ⟨number, srcs, native, argCode, hargs, hnative, arity, moved, rfl⟩ :=
     facts.accepts ctx _ code selected
   obtain ⟨canonical, small⟩ := genericNumber_canonical hnative
@@ -189,14 +199,18 @@ theorem SetupFacts.runs {argRegs : List t.Reg} {numReg : t.Reg} {numCode : Nat �
   obtain ⟨lengths, each⟩ := mapM_getElem restHeld
   simp only [List.length_map] at lengths arity
   obtain ⟨moved', run, regsHeld, regs, writes, which⟩ := regMoves_run facts.moveLaws facts.alloc
-    ctx body facts.nodup (fun r h => (facts.regsOk r h).1)
+    ctx hwb body facts.nodup (fun r h => (facts.regsOk r h).1)
     (fun arg h => argsOk arg (List.mem_cons_of_mem _ h)) lengths
     (fun i hi hi' => by have := each i (by simpa using hi) hi'; simpa [List.getElem_map] using this)
     moved
   obtain ⟨next, runNum, numHeld⟩ := facts.number native moved'
+  have hltNum : number < 2 ^ t.wordBits := by
+    have h32 : number < 2 ^ 32 := by
+      unfold genericNumber at hnative; split at hnative <;> cases hnative <;> decide
+    rcases facts.moveLaws.wordBits_eq with h | h <;> rw [h] <;> omega
   refine ⟨next, run.append runNum.straight, ⟨_, restVals, native, rfl,
-    by simpa [Nat.mod_eq_of_lt small] using canonical, numHeld,
-    by simpa [Nat.mod_eq_of_lt small, ← lengths] using arity, fun i h h' => ?_⟩,
+    by simpa [Nat.mod_eq_of_lt hltNum] using canonical, numHeld,
+    by simpa [Nat.mod_eq_of_lt hltNum, ← lengths] using arity, fun i h h' => ?_⟩,
     regs ++ [numReg], (writes.trans runNum.writes).mono (fun r h => h) (by simp),
     fun r hr => ?_⟩
   · rw [runNum.writes.regs _ (by simpa using (facts.regsOk _ (List.getElem_mem h')).2.2)]
@@ -209,9 +223,9 @@ theorem SetupFacts.runs {argRegs : List t.Reg} {numReg : t.Reg} {numCode : Nat �
 
 /-- A frame word through a stack pointer at `base` reads the eight bytes at `base` plus its offset,
 when they lie below the end of the address space and every byte is defined. -/
-theorem spotValue_slot_at {state : t.State} {base : BitVec 64} (held : t.regs state t.sp = some base)
-    (defined : ∀ a, t.undef state a = false) {offset : Nat} (fits : base.toNat + offset < 2 ^ 64) :
-    t.spotValue state (.slot offset) = loadWord 64 (t.mem state) 8 (base.toNat + offset) := by
+theorem spotValue_slot_at {state : t.State} {base : BitVec t.wordBits} (held : t.regs state t.sp = some base)
+    (defined : ∀ a, t.undef state a = false) {offset : Nat} (fits : base.toNat + offset < 2 ^ t.wordBits) :
+    t.spotValue state (.slot offset) = loadWord t.wordBits (t.mem state) t.wordBytes (base.toNat + offset) := by
   simp only [spotValue, held, Option.bind_some, wordAt, wordAt_addr base fits]
   simp [load8, anyUndef, defined]
 
@@ -235,8 +249,8 @@ the frame below it writable, every byte defined, and the frame pointer, the retu
 the registers to save, which are callee-saved, holding values. This is proof-only evidence. -/
 structure EnterFrom (code : t.FrameCode) (frame : Frame t.Reg) (top : Nat) (state : t.State) :
     Prop where
-  sp : t.regs state t.sp = some (BitVec.ofNat 64 top)
-  fits : frame.stackBytes ≤ top ∧ top < 2 ^ 64
+  sp : t.regs state t.sp = some (BitVec.ofNat t.wordBits top)
+  fits : frame.stackBytes ≤ top ∧ top < 2 ^ t.wordBits
   aligned : top % 16 = 0
   writable : (t.mem state).writable (top - frame.stackBytes) frame.stackBytes = true
   defined : ∀ a, t.undef state a = false
@@ -249,15 +263,18 @@ is proof-only evidence. -/
 structure FrameCode.Facts (code : t.FrameCode) : Prop where
   /-- the head of the prologue moves `sp` down to the record, saves the frame pointer and `ra`
   there, sets the frame pointer, moves `sp` down to the body and saves the registers -/
-  enter : ∀ frame : Frame t.Reg, t.kit.enter frame = code.moveSp true 16 ++
-    ([t.fp, code.ra].zipIdx.flatMap fun (r, i) => code.store r (0 + 8 * i)) ++ code.setFp ++
-    code.moveSp true (frame.bodyBytes + 8 * frame.savedRegs.length) ++
-    (frame.savedRegs.zipIdx).flatMap fun (r, i) => code.store r (frame.bodyBytes + 8 * i)
+  enter : ∀ frame : Frame t.Reg, frame.wordBytes = t.wordBytes →
+    t.kit.enter frame = code.moveSp true 16 ++
+      ([t.fp, code.ra].zipIdx.flatMap fun (r, i) => code.store r (0 + t.wordBytes * i)) ++
+      code.setFp ++ code.moveSp true (frame.bodyBytes + t.wordBytes * frame.savedRegs.length) ++
+      (frame.savedRegs.zipIdx).flatMap fun (r, i) => code.store r (frame.bodyBytes + t.wordBytes * i)
   /-- the epilogue but its return undoes it, but for setting the frame pointer -/
-  leave : ∀ frame : Frame t.Reg, t.kit.leave frame =
-    (frame.savedRegs.zipIdx).flatMap (fun (r, i) => code.load r (frame.bodyBytes + 8 * i)) ++
-    code.moveSp false (frame.bodyBytes + 8 * frame.savedRegs.length) ++
-    (([t.fp, code.ra].zipIdx.flatMap fun (r, i) => code.load r (0 + 8 * i)) ++ code.moveSp false 16)
+  leave : ∀ frame : Frame t.Reg, frame.wordBytes = t.wordBytes →
+    t.kit.leave frame =
+      (frame.savedRegs.zipIdx).flatMap (fun (r, i) => code.load r (frame.bodyBytes + t.wordBytes * i)) ++
+      code.moveSp false (frame.bodyBytes + t.wordBytes * frame.savedRegs.length) ++
+      (([t.fp, code.ra].zipIdx.flatMap fun (r, i) => code.load r (0 + t.wordBytes * i)) ++
+        code.moveSp false 16)
   /-- a call leaves the return address in `ra` -/
   retBytes : t.retBytes = 0
   retAt : ∀ state a, t.retAt state a → t.regs state code.ra = some a
@@ -272,14 +289,16 @@ structure FrameCode.Facts (code : t.FrameCode) : Prop where
   /-- `setFp` gives the frame pointer a value -/
   setFp : ∀ state v, t.regs state t.sp = some v →
     ∃ next, t.Runs code.setFp [t.fp] [] state next ∧ (t.regs next t.fp).isSome
+  /-- the word size is at most 8 bytes -/
+  wordBytes_le : t.wordBytes ≤ 8
   /-- `moveSp` moves `sp` between `low` and `low + bytes` -/
-  moveSp : ∀ down low bytes state, low + bytes < 2 ^ 64 →
-    t.regs state t.sp = some (BitVec.ofNat 64 (if down then low + bytes else low)) →
+  moveSp : ∀ down low bytes state, low + bytes < 2 ^ t.wordBits →
+    t.regs state t.sp = some (BitVec.ofNat t.wordBits (if down then low + bytes else low)) →
     ∃ next, t.RunsIn low (low + bytes) (code.moveSp down bytes) state next ∧
       t.Writes (t.sp :: code.scratch) [] state next ∧
-      t.regs next t.sp = some (BitVec.ofNat 64 (if down then low else low + bytes))
+      t.regs next t.sp = some (BitVec.ofNat t.wordBits (if down then low else low + bytes))
   /-- one of those registers goes to a frame word, and back -/
-  store : ∀ base size state r offset value, t.InBody base size state → offset + 8 ≤ size →
+  store : ∀ base size state r offset value, t.InBody base size state → offset + t.wordBytes ≤ size →
     t.regs state r = some value → r ∈ t.fp :: code.ra :: t.kit.conv.calleeSaved →
     ∃ next, t.Runs (code.store r offset) code.scratch [base.toNat + offset] state next ∧
       t.spotValue next (.slot offset) = some value
@@ -294,55 +313,67 @@ variable {code : t.FrameCode}
 
 /-- **The saves store each register at its word**, from the word of index `k`, the values the
 registers hold at `entry`. -/
-theorem saves (facts : code.Facts) {base : BitVec 64} {size offset : Nat} (entry : t.State) :
+theorem saves (facts : code.Facts) {base : BitVec t.wordBits} {size offset : Nat} (entry : t.State) :
     ∀ (regs : List t.Reg) (k : Nat) (state : t.State), t.InBody base size state →
-    offset + 8 * (k + regs.length) ≤ size →
+    offset + t.wordBytes * (k + regs.length) ≤ size →
     (∀ r ∈ regs, r ∈ t.fp :: code.ra :: t.kit.conv.calleeSaved ∧ (t.regs entry r).isSome) →
     (∀ r ∈ regs, t.regs state r = t.regs entry r) →
-    ∃ next, t.Straight ((regs.zipIdx k).flatMap fun (r, i) => code.store r (offset + 8 * i))
+    ∃ next, t.Straight ((regs.zipIdx k).flatMap fun (r, i) => code.store r (offset + t.wordBytes * i))
         state next ∧
       (∃ words, t.Writes code.scratch words state next ∧ ∀ w ∈ words,
-        base.toNat + offset + 8 * k ≤ w ∧ w + 8 ≤ base.toNat + offset + 8 * (k + regs.length)) ∧
+        base.toNat + offset + t.wordBytes * k ≤ w ∧
+          w + t.wordBytes ≤ base.toNat + offset + t.wordBytes * (k + regs.length)) ∧
       ∀ j (h : j < regs.length),
-        loadWord 64 (t.mem next) 8 (base.toNat + (offset + 8 * (k + j))) = t.regs entry regs[j]
+        loadWord t.wordBits (t.mem next) t.wordBytes
+          (base.toNat + (offset + t.wordBytes * (k + j))) = t.regs entry regs[j]
   | [], k, state, _, _, _, _ =>
     ⟨state, .nil _, ⟨[], (Writes.refl state).mono (by simp) (by simp), by simp⟩, by simp⟩
   | r :: rest, k, state, body, fits, ok, same => by
     simp only [List.length_cons] at fits
     obtain ⟨value, holds⟩ := Option.isSome_iff_exists.mp (ok r (List.mem_cons_self ..)).2
     have := body.noWrap
-    obtain ⟨stored, store, at_⟩ := facts.store _ _ _ _ (offset + 8 * k) value body (by omega)
+    have hmul : offset + t.wordBytes * k + t.wordBytes ≤ offset + t.wordBytes * (k + (rest.length + 1)) := by
+      have := Nat.mul_le_mul_left t.wordBytes (show k + 1 ≤ k + (rest.length + 1) by omega)
+      rw [Nat.mul_add_one] at this; omega
+    obtain ⟨stored, store, at_⟩ := facts.store _ _ _ _ (offset + t.wordBytes * k) value body (by omega)
       ((same r (List.mem_cons_self ..)).trans holds) (ok r (List.mem_cons_self ..)).1
     have bodyStored := body.of_writes store.writes store.straight.sp
+    have hkl : t.wordBytes * (k + 1 + rest.length) = t.wordBytes * (k + (rest.length + 1)) := by
+      rw [show k + 1 + rest.length = k + (rest.length + 1) by omega]
     obtain ⟨next, run, ⟨words, writes, within⟩, values⟩ := saves facts (offset := offset) entry rest
-      (k + 1) stored bodyStored (by omega) (fun r' h => ok r' (List.mem_cons_of_mem _ h)) fun r' h =>
+      (k + 1) stored bodyStored (by rw [hkl]; omega) (fun r' h => ok r' (List.mem_cons_of_mem _ h)) fun r' h =>
         (store.writes.regs r' (facts.kept r' (ok r' (List.mem_cons_of_mem _ h)).1).2).trans
           (same r' (List.mem_cons_of_mem _ h))
     refine ⟨next, store.straight.append run, ⟨_, (store.writes.trans writes).mono (by simp)
       (fun _ h => h), fun w hw => by
       simp only [List.length_cons] at *; rcases List.mem_append.mp hw with hw | hw
       · simp at hw; omega
-      · have := within w hw; omega⟩, fun j h => ?_⟩
+      · have := within w hw
+        have hstep : t.wordBytes * k + t.wordBytes ≤ t.wordBytes * (k + 1) := by simp [Nat.mul_add_one]
+        omega⟩, fun j h => ?_⟩
     cases j with
     | zero =>
-      rw [loadWord_kept writes fun w hw => by have := within w hw; omega]
+      rw [loadWord_kept writes fun w hw => by
+        have := within w hw
+        have hstep : t.wordBytes * k + t.wordBytes ≤ t.wordBytes * (k + 1) := by simp [Nat.mul_add_one]
+        simp only [Nat.add_zero] at *; omega]
       rw [spotValue_slot_at bodyStored.sp bodyStored.defined (by omega)] at at_
       simpa [holds] using at_
     | succ j => rw [show k + (j + 1) = k + 1 + j by omega]; exact values j (by simpa using h)
 
 /-- **The restores give each register the value its word holds**, from the word of index `k`. -/
-theorem restores (facts : code.Facts) {base : BitVec 64} {size offset : Nat} (entry : t.State) :
+theorem restores (facts : code.Facts) {base : BitVec t.wordBits} {size offset : Nat} (entry : t.State) :
     ∀ (regs : List t.Reg) (k : Nat) (state : t.State), t.InBody base size state →
     (∀ r ∈ regs, r ∈ t.fp :: code.ra :: t.kit.conv.calleeSaved ∧ (t.regs entry r).isSome) →
     (∀ j (h : j < regs.length),
-      t.spotValue state (.slot (offset + 8 * (k + j))) = t.regs entry regs[j]) →
-    ∃ next, t.Runs ((regs.zipIdx k).flatMap fun (r, i) => code.load r (offset + 8 * i))
+      t.spotValue state (.slot (offset + t.wordBytes * (k + j))) = t.regs entry regs[j]) →
+    ∃ next, t.Runs ((regs.zipIdx k).flatMap fun (r, i) => code.load r (offset + t.wordBytes * i))
         (regs ++ code.scratch) [] state next ∧ ∀ r ∈ regs, t.regs next r = t.regs entry r
   | [], k, state, _, _, _ => ⟨state, .nil state, by simp⟩
   | r :: rest, k, state, body, ok, holds => by
     obtain ⟨callee, defined⟩ := ok r (List.mem_cons_self ..)
     obtain ⟨value, hvalue⟩ := Option.isSome_iff_exists.mp defined
-    obtain ⟨loaded, load, holdsR⟩ := facts.load _ _ _ r (offset + 8 * k) value body
+    obtain ⟨loaded, load, holdsR⟩ := facts.load _ _ _ r (offset + t.wordBytes * k) value body
       ((holds 0 (by simp)).trans hvalue) callee
     obtain ⟨next, run, values⟩ := restores facts entry rest (k + 1) loaded
       (body.of_writes load.writes load.straight.sp) (fun r' h => ok r' (List.mem_cons_of_mem _ h))
@@ -365,46 +396,51 @@ proof-only evidence. -/
 structure Headed (code : t.FrameCode) (frame : Frame t.Reg) (top : Nat) (entry headed : t.State) :
     Prop where
   writes : ∃ words, t.Writes (t.sp :: t.fp :: code.scratch) words entry headed ∧
-    ∀ w ∈ words, top - frame.stackBytes + frame.bodyBytes ≤ w ∧ w + 8 ≤ top
-  sp : t.regs headed t.sp = some (BitVec.ofNat 64 (top - frame.stackBytes))
+    ∀ w ∈ words, top - frame.stackBytes + frame.bodyBytes ≤ w ∧ w + t.wordBytes ≤ top
+  sp : t.regs headed t.sp = some (BitVec.ofNat t.wordBits (top - frame.stackBytes))
   fp : (t.regs headed t.fp).isSome
-  record : ∀ j (h : j < [t.fp, code.ra].length), loadWord 64 (t.mem headed) 8
-    ((BitVec.ofNat 64 (top - 16)).toNat + (0 + 8 * (0 + j))) = t.regs entry [t.fp, code.ra][j]
-  saved : ∀ j (h : j < frame.savedRegs.length), loadWord 64 (t.mem headed) 8
-    ((BitVec.ofNat 64 (top - frame.stackBytes)).toNat + (frame.bodyBytes + 8 * (0 + j))) =
+  record : ∀ j (h : j < [t.fp, code.ra].length), loadWord t.wordBits (t.mem headed) t.wordBytes
+    ((BitVec.ofNat t.wordBits (top - 16)).toNat + (0 + t.wordBytes * (0 + j))) =
+      t.regs entry [t.fp, code.ra][j]
+  saved : ∀ j (h : j < frame.savedRegs.length), loadWord t.wordBits (t.mem headed) t.wordBytes
+    ((BitVec.ofNat t.wordBits (top - frame.stackBytes)).toNat +
+      (frame.bodyBytes + t.wordBytes * (0 + j))) =
       t.regs entry frame.savedRegs[j]
 
 private theorem inBody_sub {s entry : t.State} {top k size : Nat}
-    (sp : t.regs s t.sp = some (BitVec.ofNat 64 (top - k))) (lt : top < 2 ^ 64)
+    (sp : t.regs s t.sp = some (BitVec.ofNat t.wordBits (top - k))) (lt : top < 2 ^ t.wordBits)
     (aligned : (top - k) % 16 = 0) (regions : (t.mem s).regions = (t.mem entry).regions)
     (writable : (t.mem entry).writable (top - k) size = true) (fit : top - k + size ≤ top)
     (defined : ∀ a, t.undef s a = false) :
-    t.InBody (BitVec.ofNat 64 (top - k)) size s :=
-  have h := ofNat_toNat_of_lt (n := top - k) (by omega)
+    t.InBody (BitVec.ofNat t.wordBits (top - k)) size s :=
+  have h := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := top - k) (by omega)
   ⟨sp, by rw [h]; exact aligned,
     by rw [h, (access_of_regions regions _ _).2]; exact writable, by rw [h]; omega, defined⟩
 
 private theorem straight_runsIn {code : List t.Instr} {s next : t.State}
     {low top k : Nat} (run : t.Straight code s next)
-    (sp : t.regs s t.sp = some (BitVec.ofNat 64 (top - k)))
-    (lt : top < 2 ^ 64) (lo : low ≤ top - k) (hi : top - k ≤ top) :
+    (sp : t.regs s t.sp = some (BitVec.ofNat t.wordBits (top - k)))
+    (lt : top < 2 ^ t.wordBits) (lo : low ≤ top - k) (hi : top - k ≤ top) :
     t.RunsIn low top code s next :=
-  have h := ofNat_toNat_of_lt (n := top - k) (by omega)
+  have h := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := top - k) (by omega)
   run.runsIn ⟨_, sp, by rw [h]; exact lo, by rw [h]; exact hi⟩
 
 /-- **The head of the prologue runs** within the frame and leaves what `Headed` says: `sp` moved
 down to the record, the frame pointer and `ra` saved there, the frame pointer set, `sp` moved down
 to the body, and the registers saved. -/
 theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat} {entry : t.State}
-    (start : EnterFrom code frame top entry) :
+    (hwb : frame.wordBytes = t.wordBytes) (start : EnterFrom code frame top entry) :
     ∃ headed, t.RunsIn (top - frame.stackBytes) top (t.kit.enter frame) entry headed ∧
       Headed code frame top entry headed := by
-  have size : frame.stackBytes = frame.bodyBytes + 8 * frame.savedRegs.length + 16 := rfl
+  have size : frame.stackBytes = frame.bodyBytes + t.wordBytes * frame.savedRegs.length + 16 := by
+    simp [Frame.stackBytes, Frame.rbpOffset, hwb]
   have := frame.stackBytes_aligned
   have := start.aligned
+  have hwb8 : t.wordBytes ≤ 8 := facts.wordBytes_le
+  have h2w : 0 + t.wordBytes * (0 + 2) ≤ 16 := by omega
   obtain ⟨fits, noWrap⟩ := start.fits
-  have record := ofNat_toNat_of_lt (n := top - 16) (by omega)
-  have low := ofNat_toNat_of_lt (n := top - frame.stackBytes) (by omega)
+  have record := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := top - 16) (by omega)
+  have low := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := top - frame.stackBytes) (by omega)
   have keep := fun r h => facts.kept r (start.held r h).1
   obtain ⟨pushed, push, pushWrites, spPushed⟩ := facts.moveSp true (top - 16) 16 entry (by omega)
     (by simpa [show top - 16 + 16 = top by omega] using start.sp)
@@ -413,14 +449,14 @@ theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat} {entry
     facts.saves (size := 16) (offset := 0) entry [t.fp, code.ra] 0 pushed
       (inBody_sub spPushed noWrap (by omega) pushWrites.regions
         (writable_sub start.writable (by omega) (by omega)) (by omega) (pushWrites.defined start.defined))
-      (by simp) (fun r h => start.held r (List.subset_append_left _ _ h))
+      (by simpa using h2w) (fun r h => start.held r (List.subset_append_left _ _ h))
       fun r h => pushWrites.regs r (by simp [keep r (List.subset_append_left _ _ h)])
   have spRecorded := saveRecord.sp.trans spPushed
   obtain ⟨set, setFp, fpSet⟩ := facts.setFp recorded _ spRecorded
   obtain ⟨moved, move, moveWrites, spMoved⟩ := facts.moveSp true (top - frame.stackBytes)
-    (frame.bodyBytes + 8 * frame.savedRegs.length) set (by omega) (by
+    (frame.bodyBytes + t.wordBytes * frame.savedRegs.length) set (by omega) (by
       simp only [↓reduceIte, show top - frame.stackBytes + (frame.bodyBytes +
-        8 * frame.savedRegs.length) = top - 16 by omega]
+        t.wordBytes * frame.savedRegs.length) = top - 16 by omega]
       exact setFp.straight.sp.trans spRecorded)
   simp only [↓reduceIte] at spMoved
   have toMoved := ((pushWrites.trans recordWrites).trans setFp.writes).trans moveWrites
@@ -428,7 +464,7 @@ theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat} {entry
     facts.saves (size := frame.stackBytes) (offset := frame.bodyBytes) entry frame.savedRegs 0 moved
       (inBody_sub spMoved noWrap (by omega) toMoved.regions start.writable (by omega)
         (toMoved.defined start.defined))
-      (by omega) (fun r h => start.held r (by simp [h])) fun r h => toMoved.regs r (by
+      (by simp only [Nat.zero_add]; omega) (fun r h => start.held r (by simp [h])) fun r h => toMoved.regs r (by
         simp [keep r (by simp [h]), (facts.callee r (start.saved r h)).1])
   have h16 : top - frame.stackBytes ≤ top - 16 := by omega
   refine ⟨headed, ?_, ⟨_, (toMoved.trans savesWrites).mono (fun r hr => by
@@ -437,7 +473,7 @@ theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat} {entry
       by_cases hfp : r = t.fp; · exact .inr (.inl hfp)
       exact .inr (.inr (by simpa [hsp, hfp] using hr))) (fun _ h => h), fun w hw => ?_⟩,
     saves.sp.trans spMoved, savesWrites.defRegs _ (moveWrites.defRegs _ fpSet), fun j h => ?_, values⟩
-  · rw [facts.enter]
+  · rw [facts.enter frame hwb]
     exact ((((push.widen h16 (by omega)).append
       (straight_runsIn saveRecord spPushed noWrap h16 (Nat.sub_le _ _))).append
       (straight_runsIn setFp.straight spRecorded noWrap h16 (Nat.sub_le _ _))).append
@@ -445,14 +481,20 @@ theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat} {entry
       (straight_runsIn saves spMoved noWrap (Nat.le_refl _) (Nat.sub_le _ _))
   · rcases List.mem_append.mp (by simpa using hw) with hw | hw
     · have := recordWithin w hw; simp only [record, List.length_cons, List.length_nil] at this; omega
-    · have := within w hw; rw [low] at this; omega
+    · have := within w hw; rw [low] at this; simp only [Nat.zero_add] at this; omega
   · rw [← recordValues j h]
     exact loadWord_kept ((setFp.writes.trans moveWrites).trans savesWrites) fun w hw => by
-      have := within w (by simpa using hw); rw [low] at this; rw [record]; simp at h; omega
+      have := within w (by simpa using hw); rw [low] at this; rw [record]
+      simp only [Nat.zero_add, List.length_cons, List.length_nil] at h this ⊢
+      have hle : t.wordBytes * j + t.wordBytes ≤ t.wordBytes * 2 := by
+        have := Nat.mul_le_mul_left t.wordBytes (show j + 1 ≤ 2 by omega)
+        rwa [Nat.mul_add_one] at this
+      omega
 
 /-- The frame pointer, `ra` and the registers to save, from the hypotheses of `enter_runs`, are
 registers the frame code saves, and they hold values. -/
-theorem held_of (facts : code.Facts) {frame : Frame t.Reg} {state : t.State} {retAddr : BitVec 64}
+theorem held_of (facts : code.Facts) {frame : Frame t.Reg} {state : t.State}
+    {retAddr : BitVec t.wordBits}
     (retAt : t.retAt state retAddr) (kept : ∀ r ∈ t.keptRegs, (t.regs state r).isSome)
     (saved : ∀ r ∈ frame.savedRegs, r ∈ t.kit.conv.calleeSaved) :
     ∀ r ∈ t.fp :: code.ra :: frame.savedRegs,
@@ -466,14 +508,15 @@ theorem held_of (facts : code.Facts) {frame : Frame t.Reg} {state : t.State} {re
 /-- **The head of the prologue moves `sp` to the body's**, writes only the saved area at the top of
 the frame, and changes no register but `sp`, the frame pointer and scratch registers: `enter_core`
 from the entry the hypotheses describe. -/
-theorem enter_runs (facts : code.Facts) : ∀ (frame : Frame t.Reg) state (top : Nat) (retAddr : BitVec 64),
-    t.regs state t.sp = some (BitVec.ofNat 64 (top - t.retBytes)) → t.retAt state retAddr →
-    top < 2 ^ 64 → frame.stackBytes ≤ top → top % 16 = 0 →
+theorem enter_runs (facts : code.Facts) : ∀ (frame : Frame t.Reg) state (top : Nat)
+    (retAddr : BitVec t.wordBits), frame.wordBytes = t.wordBytes →
+    t.regs state t.sp = some (BitVec.ofNat t.wordBits (top - t.retBytes)) → t.retAt state retAddr →
+    top < 2 ^ t.wordBits → frame.stackBytes ≤ top → top % 16 = 0 →
     (t.mem state).writable (top - frame.stackBytes) frame.stackBytes = true →
     (∀ a, t.undef state a = false) → (∀ r ∈ t.keptRegs, (t.regs state r).isSome) →
     (∀ r ∈ frame.savedRegs, r ∈ t.kit.conv.calleeSaved) →
     ∃ next, t.RunsIn (top - frame.stackBytes) top (t.kit.enter frame) state next ∧
-      t.regs next t.sp = some (BitVec.ofNat 64 (top - frame.stackBytes)) ∧
+      t.regs next t.sp = some (BitVec.ofNat t.wordBits (top - frame.stackBytes)) ∧
       (t.regs next t.fp).isSome ∧
       (∀ r, r ≠ t.sp → r ≠ t.fp → r ∉ t.kit.conv.scratch → t.regs next r = t.regs state r) ∧
       (∀ r, (t.regs state r).isSome → (t.regs next r).isSome) ∧
@@ -482,9 +525,9 @@ theorem enter_runs (facts : code.Facts) : ∀ (frame : Frame t.Reg) state (top :
         (t.mem next).bytes a = (t.mem state).bytes a) ∧
       (t.mem next).regions = (t.mem state).regions ∧ (∀ a, t.undef next a = false) ∧
       t.world next = t.world state ∧ t.exitStatus next = t.exitStatus state := by
-  intro frame state top retAddr sp retAt noWrap fits aligned writable defined kept saved
+  intro frame state top retAddr hwb sp retAt noWrap fits aligned writable defined kept saved
   rw [facts.retBytes, Nat.sub_zero] at sp
-  obtain ⟨next, run, ⟨words, writes, within⟩, spNext, fpNext, -⟩ := facts.enter_core
+  obtain ⟨next, run, ⟨words, writes, within⟩, spNext, fpNext, -⟩ := facts.enter_core hwb
     ⟨sp, ⟨fits, noWrap⟩, aligned, writable, defined, facts.held_of retAt kept saved, saved⟩
   refine ⟨next, run, spNext, fpNext, fun r notSp notFp notScratch => writes.regs r ?_,
     writes.defRegs, fun a outside => writes.bytes a fun w hw => ?_, writes.regions,
@@ -502,60 +545,70 @@ what the head of the prologue left there, which `enter_core` describes since a r
 by its start. It restores the registers, moves `sp` up to the record, restores the frame pointer
 and `ra` from it and moves `sp` past it. -/
 theorem leave_runs (facts : code.Facts) :
-    ∀ (frame : Frame t.Reg) entry headed state (top : Nat) (retAddr : BitVec 64),
-    t.regs entry t.sp = some (BitVec.ofNat 64 (top - t.retBytes)) → top < 2 ^ 64 →
+    ∀ (frame : Frame t.Reg) entry headed state (top : Nat) (retAddr : BitVec t.wordBits),
+    frame.wordBytes = t.wordBytes →
+    t.regs entry t.sp = some (BitVec.ofNat t.wordBits (top - t.retBytes)) → top < 2 ^ t.wordBits →
     frame.stackBytes ≤ top → top % 16 = 0 →
     (t.mem entry).writable (top - frame.stackBytes) frame.stackBytes = true →
     (∀ a, t.undef entry a = false) → (∀ r ∈ t.keptRegs, (t.regs entry r).isSome) →
     (∀ r ∈ frame.savedRegs, r ∈ t.kit.conv.calleeSaved) → t.retAt entry retAddr →
     t.RunsIn (top - frame.stackBytes) top (t.kit.enter frame) entry headed →
-    t.regs state t.sp = some (BitVec.ofNat 64 (top - frame.stackBytes)) →
+    t.regs state t.sp = some (BitVec.ofNat t.wordBits (top - frame.stackBytes)) →
     (∀ a, inRange (top - frame.stackBytes + frame.bodyBytes)
         (frame.stackBytes - frame.bodyBytes) a = true →
       (t.mem state).bytes a = (t.mem headed).bytes a) →
     (t.mem state).regions = (t.mem entry).regions → (∀ a, t.undef state a = false) →
     ∃ next, t.RunsIn (top - frame.stackBytes) top (t.kit.leave frame) state next ∧
-      t.regs next t.sp = some (BitVec.ofNat 64 (top - t.retBytes)) ∧ t.retAt next retAddr ∧
+      t.regs next t.sp = some (BitVec.ofNat t.wordBits (top - t.retBytes)) ∧ t.retAt next retAddr ∧
       (∀ r ∈ t.fp :: frame.savedRegs, t.regs next r = t.regs entry r) ∧
       (∀ r, r ≠ t.sp → r ∉ t.fp :: frame.savedRegs → r ∉ t.kit.conv.scratch →
         r ∉ t.kit.conv.reserved → t.regs next r = t.regs state r) ∧
       t.mem next = t.mem state ∧ (∀ a, t.undef next a = false) ∧
       t.world next = t.world state ∧ t.exitStatus next = t.exitStatus state := by
-  intro frame entry headed state top retAddr spEntry noWrap fits aligned writable defined kept saved
+  intro frame entry headed state top retAddr hwb spEntry noWrap fits aligned writable defined kept saved
     retAt ran spState area regions stateDefined
   rw [facts.retBytes, Nat.sub_zero] at spEntry ⊢
   have held := facts.held_of retAt kept saved
-  obtain ⟨headed', run, head⟩ := facts.enter_core (code := code)
+  obtain ⟨headed', run, head⟩ := facts.enter_core (code := code) hwb
     ⟨spEntry, ⟨fits, noWrap⟩, aligned, writable, defined, held, saved⟩
   obtain rfl := RunsIn.det ran run
   obtain ⟨_, headWrites, -⟩ := head.writes
-  have size : frame.stackBytes = frame.bodyBytes + 8 * frame.savedRegs.length + 16 := rfl
+  have size : frame.stackBytes = frame.bodyBytes + t.wordBytes * frame.savedRegs.length + 16 := by
+    simp [Frame.stackBytes, Frame.rbpOffset, hwb]
   have := frame.stackBytes_aligned
-  have low := ofNat_toNat_of_lt (n := top - frame.stackBytes) (by omega)
-  have record := ofNat_toNat_of_lt (n := top - 16) (by omega)
+  have low := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := top - frame.stackBytes) (by omega)
+  have record := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := top - 16) (by omega)
   -- each word of the saved area reads in `state` as at the end of the head of the prologue
-  have word : ∀ a, top - frame.stackBytes + frame.bodyBytes ≤ a → a + 8 ≤ top →
-      loadWord 64 (t.mem state) 8 a = loadWord 64 (t.mem headed) 8 a := fun a lo hi =>
-    loadWord_congr (regions.trans headWrites.regions.symm) fun i lt => area _ (by
+  have word : ∀ a, top - frame.stackBytes + frame.bodyBytes ≤ a → a + t.wordBytes ≤ top →
+      loadWord t.wordBits (t.mem state) t.wordBytes a =
+        loadWord t.wordBits (t.mem headed) t.wordBytes a := fun a lo hi =>
+    loadWord_congr_w (regions.trans headWrites.regions.symm) fun i lt => area _ (by
       simp [inRange]; omega)
   have body := inBody_sub spState noWrap (by omega) regions writable (by omega) stateDefined
   -- the saved registers, `sp` up to the record, the record, and `sp` past it
   obtain ⟨restored, restores, restoredHeld⟩ := facts.restores (offset := frame.bodyBytes) entry
     frame.savedRegs 0 state body (fun r h => held r (by simp [h])) fun j h => by
+      have hj : t.wordBytes * (0 + j) + t.wordBytes ≤ t.wordBytes * frame.savedRegs.length := by
+        have := Nat.mul_le_mul_left t.wordBytes (show 0 + j + 1 ≤ frame.savedRegs.length by omega)
+        rwa [Nat.mul_add_one] at this
       rw [spotValue_slot_at spState stateDefined (by rw [low]; omega),
         word _ (by rw [low]; omega) (by rw [low]; omega)]
       exact head.saved j h
   obtain ⟨moved, move, moveWrites, spMoved⟩ := facts.moveSp false (top - frame.stackBytes)
-    (frame.bodyBytes + 8 * frame.savedRegs.length) restored (by omega) (by
+    (frame.bodyBytes + t.wordBytes * frame.savedRegs.length) restored (by omega) (by
       simpa using restores.straight.sp.trans spState)
   simp only [Bool.false_eq_true, ↓reduceIte, show top - frame.stackBytes + (frame.bodyBytes +
-    8 * frame.savedRegs.length) = top - 16 by omega] at spMoved move
+    t.wordBytes * frame.savedRegs.length) = top - 16 by omega] at spMoved move
   have toMoved := restores.writes.trans moveWrites
   have bodyMoved := inBody_sub (size := 16) spMoved noWrap (by omega) (toMoved.regions.trans regions)
     (writable_sub writable (by omega) (by omega)) (by omega) (toMoved.defined stateDefined)
+  have hwb8 : t.wordBytes ≤ 8 := facts.wordBytes_le
   obtain ⟨popped, pop, poppedHeld⟩ := facts.restores (offset := 0) entry [t.fp, code.ra] 0 moved
     bodyMoved (fun r h => held r (List.subset_append_left _ _ h)) fun j h => by
       simp only [List.length_cons, List.length_nil] at h
+      have hj : t.wordBytes * (0 + j) + t.wordBytes ≤ 16 := by
+        have := Nat.mul_le_mul_left t.wordBytes (show 0 + j + 1 ≤ 2 by omega)
+        rw [Nat.mul_add_one] at this; exact Nat.le_trans this (by omega)
       rw [spotValue_slot_at spMoved bodyMoved.defined (by rw [record]; omega), toMoved.mem_eq,
         word _ (by rw [record]; omega) (by rw [record]; omega)]
       exact head.record j (by simpa using h)
@@ -579,7 +632,7 @@ theorem leave_runs (facts : code.Facts) :
       exact ⟨⟨⟨⟨notSaved.2, ns⟩, ⟨notSp, ns⟩⟩,
         ⟨⟨notSaved.1, fun e => notReserved (e ▸ facts.raReserved)⟩, ns⟩⟩, ⟨notSp, ns⟩⟩),
     writes.mem_eq, writes.defined stateDefined, writes.world, writes.exitStatus⟩
-  rw [facts.leave]
+  rw [facts.leave frame hwb]
   have h16 : top - frame.stackBytes ≤ top - 16 := by omega
   exact ((straight_runsIn restores.straight spState noWrap (Nat.le_refl _) (Nat.sub_le _ _)).append
     (move.widen (Nat.le_refl _) (by omega))).append

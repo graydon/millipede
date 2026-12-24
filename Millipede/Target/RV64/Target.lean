@@ -30,7 +30,7 @@ def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
 /-- RISC-V under its standard convention, as the statement and the proof of selection see it. A call leaves its
 return address in `ra`, and a call of the entry of a C function is one step of the machine, which
 means what `cCallMeaning` gives. -/
-def target : Backend.SelTarget where
+abbrev target : Backend.SelTarget where
   Reg := Reg
   Instr := Instr
   State := MachState
@@ -65,5 +65,8 @@ def target : Backend.SelTarget where
   codeAlign := 4
   assemble := assemble
   patch := Backend.patchedBytes
+
+@[simp] theorem target_wordBits : target.wordBits = 64 := rfl
+@[simp] theorem target_wordBytes : target.wordBytes = 8 := rfl
 
 end Millipede.RV64

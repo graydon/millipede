@@ -54,6 +54,6 @@ namespace Millipede.Link
 the source reactor and whose entries of C functions `X64.link_cfacts` proves what it needs of. -/
 theorem Compose.x64_cheadline : Headline.CStatement X64.link :=
   Compose.link_cheadline X64.link_facts X64.link_cfacts
-    (reactorSim X64.link_facts X64.reactorRun)
+    (fun h => reactorSim X64.link_facts X64.reactorRun h rfl) rfl
 
 end Millipede.Link

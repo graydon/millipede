@@ -110,6 +110,7 @@ theorem placed_rip_eq_step {env : windowsTarget.Env} {placement : Placement}
       have := (patched_keeps hlayout hpatch asm.bytes.length fun _ hr =>
         .inr (hlayout.reloc_fit _ hr)).1
       omega
+  have hnw : placement.codeBase + bytes.length < 2 ^ 64 := hnoWrap
   have hlt : asm.offsets.getD i 0 < bytes.length := by omega
   have hripNat : state.rip.toNat = placement.codeBase + asm.offsets.getD i 0 := by
     rw [hrip, SelTarget.codeAddr, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
@@ -248,6 +249,9 @@ theorem windows_laws : windowsTarget.Laws where
   exitStatus_withPc := X64.Sel.laws.exitStatus_withPc
   withPc_withPc := X64.Sel.laws.withPc_withPc
   withPc_pc := X64.Sel.laws.withPc_pc
+  wordBits_kit := X64.Sel.laws.wordBits_kit
+  wordBits_eq := X64.Sel.laws.wordBits_eq
+  frameConv_wordBytes := X64.Sel.laws.frameConv_wordBytes
   exec_withPc := X64.Sel.laws.exec_withPc
   retAt_withPc := X64.Sel.laws.retAt_withPc
   trapReady_withPc := X64.Sel.laws.trapReady_withPc
@@ -336,7 +340,7 @@ private theorem spotValue_pt s x : windowsTarget.spotValue s x = X64.target.spot
 private theorem spotValue_eq : windowsTarget.spotValue = X64.target.spotValue :=
   funext fun s => funext (spotValue_pt s)
 private theorem srcValue_eq : windowsTarget.srcValue = X64.target.srcValue := by
-  funext s x; cases x <;> simp [SelTarget.srcValue, spotValue_eq]
+  funext s x; cases x <;> simp [SelTarget.srcValue, spotValue_eq] <;> rfl
 private theorem spotWords_eq : windowsTarget.spotWords = X64.target.spotWords := by
   funext b x; cases x <;> rfl
 private theorem spotRegs_pt x : windowsTarget.spotRegs x = X64.target.spotRegs x := by
@@ -377,10 +381,10 @@ theorem windows_patterns : windowsTarget.Patterns where
     exact ⟨n, lift_straight hst, (spotValue_pt _ _).trans hv, r, spotWords_eq ▸ lift_writes hw,
       spotRegs_eq ▸ hr⟩
   moveTo_noLabels := X64.Sel.patterns.moveTo_noLabels
-  bin_runs ctx pc base state dst op lhs rhs x y hin hdst hlhs hrhs hx hy hkept hneeds := by
+  bin_runs ctx pc base state dst op lhs rhs x y hin hdst hlhs hrhs hx hy hkept hneeds hwb := by
     rw [locOk_eq] at hdst; rw [operandOk_eq] at hlhs hrhs; rw [srcValue_eq] at hx hy
     obtain ⟨s, n, hle, hs, hsp, hv, hp⟩ := X64.Sel.patterns.bin_runs ctx pc base state dst op lhs
-      rhs x y (lift_inBody hin) hdst hlhs hrhs hx hy hkept hneeds
+      rhs x y (lift_inBody hin) hdst hlhs hrhs hx hy hkept hneeds hwb
     exact ⟨s, n, hle, lift_codeStepsIn hs, hsp, (spotValue_pt _ _).trans hv, lift_patDone hp⟩
   bin_labels := X64.Sel.patterns.bin_labels
   frameAddr_runs ctx pc base state dst total code hc hin hdst := by
@@ -423,13 +427,13 @@ theorem windows_patterns : windowsTarget.Patterns where
       X64.Sel.patterns.jcmp_runs ctx base state cmp lhs rhs l x y (lift_inBody hin) hlhs hrhs hx hy
     exact ⟨pre, br, holds, n, heq, hctl, lift_straight hs, hh, r, lift_writes hw, hscr⟩
   pieces_noLabels := X64.Sel.patterns.pieces_noLabels
-  enter_runs frame state top retAddr hsp hret hlt hst hal hw hdef hkept hsav :=
-    have ⟨n, hr, h⟩ := X64.Sel.patterns.enter_runs frame state top retAddr hsp hret hlt hst hal hw
+  enter_runs frame state top retAddr hwb hsp hret hlt hst hal hw hdef hkept hsav :=
+    have ⟨n, hr, h⟩ := X64.Sel.patterns.enter_runs frame state top retAddr hwb hsp hret hlt hst hal hw
       hdef hkept hsav
     ⟨n, lift_runsIn hr, h⟩
-  leave_runs frame entry headed state top retAddr hsp hlt hst hal hw hdef hkept hsav hret hruns hsp'
+  leave_runs frame entry headed state top retAddr hwb hsp hlt hst hal hw hdef hkept hsav hret hruns hsp'
       hmem hreg hdef' :=
-    have ⟨n, hr, h⟩ := X64.Sel.patterns.leave_runs frame entry headed state top retAddr hsp hlt hst
+    have ⟨n, hr, h⟩ := X64.Sel.patterns.leave_runs frame entry headed state top retAddr hwb hsp hlt hst
       hal hw hdef hkept hsav hret (lower_runsIn hruns) hsp' hmem hreg hdef'
     ⟨n, lift_runsIn hr, h⟩
   ret_step env pl instrs asm state i retAddr sp hpl hi hpc hex hret hsp := by
@@ -457,9 +461,9 @@ theorem windows_patterns : windowsTarget.Patterns where
       lm hid out hha x64Pl hi hpc hex hsym hc hhid hsp hal hr hw hdef hkept
       ⟨hargs.regArgs, hargs.stackArgs⟩ hview hm
     exact ⟨n, by change windowsStep env.1 env.2 state = some n; rw [hpeq]; exact hs, lift_exitOk hx⟩
-  setup_runs ctx base state args code vals hc hin hargs hvals := by
+  setup_runs ctx base state args code vals hwb hc hin hargs hvals := by
     rw [srcValue_eq] at hvals; simp only [operandOk_eq] at hargs
-    obtain ⟨n, hs, ht, r, hw, hr⟩ := X64.Sel.patterns.setup_runs ctx base state args code vals hc
+    obtain ⟨n, hs, ht, r, hw, hr⟩ := X64.Sel.patterns.setup_runs ctx base state args code vals hwb hc
       (lift_inBody hin) hargs hvals
     exact ⟨n, lift_straight hs, ht, r, lift_writes hw, hr⟩
   trap_step env pl instrs asm state i vals out hpl hi hpc hex htrap hdef hperf := by
@@ -681,18 +685,22 @@ theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
     SelTarget.writable_sub hroom.2 (by omega) (by omega)
   have hretAt : entry.loadAt 8 sp.toNat = some (some retAddr) := by
     have hr := hentry.retAt; change entry.load 8 (Sel.slotMem 0) = some retAddr at hr
-    have hspEq : entry.regs .rsp = some sp := hentry.spAt
-    simp only [MachState.load, MachState.addr, hspEq, Sel.slotMem, Int.ofNat_zero,
-      bind, Option.bind_some] at hr
+    have hspEq : entry.regs .rsp = some (sp : BitVec 64) := hentry.spAt
+    have haddr0 : entry.addr (Sel.slotMem 0) = some sp.toNat := by
+      simp [MachState.addr, hspEq, Sel.slotMem]; rfl
+    have hr := hentry.retAt
+    change (entry.addr (Sel.slotMem 0)).bind (fun a => (entry.loadAt 8 a).bind id) = some retAddr at hr
+    rw [haddr0, Option.bind_some] at hr
     cases hld : entry.loadAt 8 sp.toNat with
     | none => simp [hld] at hr
-    | some v => simp [hld] at hr; simp [hr]
+    | some v => simp [hld] at hr; subst hr; rfl
   have hargRegs := hentry.args.regArgs
-  have hregRdi : entry.regs .rdi = some (args[0]'(by
-      rcases hbounds with rfl | ⟨_, _, _, rfl, _⟩ <;>
-        simp [linuxSyscallArity] at har ⊢ <;> omega)) :=
-    hargRegs 0 (by decide) (by
-      rcases hbounds with rfl | ⟨_, _, _, rfl, _⟩ <;> simp [linuxSyscallArity] at har ⊢ <;> omega)
+  have hargsPos : 0 < args.length := by
+    rcases hbounds with rfl | ⟨_, _, _, rfl, _⟩
+    · simp [linuxSyscallArity] at har; erw [hlen, ← har]; exact Nat.zero_lt_one
+    · exact Nat.zero_lt_succ 2
+  have hregRdi : entry.regs .rdi = some args[0] :=
+    hargRegs 0 (by decide) hargsPos
   have hargsEntered : (entry.regs .rdi).isSome ∧ (number ≠ 60 →
       (∃ fd, entry.regs .rdi = some fd ∧ fd.toNat < 3) ∧
       ∃ buf len, entry.regs .rsi = some buf ∧ entry.regs .rdx = some len ∧ len.toNat < 2 ^ 32 ∧
@@ -734,9 +742,15 @@ theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
       exact Classical.byContradiction fun hnot => by
         let a := if buf.toNat ≤ sp.toNat - 128 then sp.toNat - 128 else buf.toNat
         have ha1 : buf.toNat ≤ a := by dsimp [a]; split <;> omega
-        have ha2 : a < buf.toNat + len.toNat := by dsimp [a]; split <;> omega
+        have ha2 : a < buf.toNat + len.toNat := by
+          dsimp [a]; split
+          · exact Nat.lt_of_not_ge fun h => hnot (.inl h)
+          · exact Nat.lt_add_of_pos_right hpos
         have ha3 : sp.toNat - 128 ≤ a := by dsimp [a]; split <;> omega
-        have ha4 : a < sp.toNat + 8 := by dsimp [a]; split <;> omega
+        have ha4 : a < sp.toNat + 8 := by
+          dsimp [a]; split
+          · have : 128 ≤ (sp : BitVec 64).toNat := hspMin; omega
+          · exact Nat.lt_of_not_ge fun h => hnot (.inr h)
         have hlinRead : linMem.readable a 1 = true := by
           rcases hnum01 with rfl | rfl
           · simp only [SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.accessible,
@@ -753,6 +767,8 @@ theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
         have hnotHid := (hview.readable a hlinRead).2
         simp only [Bool.or_eq_false_iff, Backend.inRange, Bool.and_eq_false_iff,
           decide_eq_false_iff_not] at hnotHid
+        change hidden a = false ∧
+          (¬(sp : BitVec 64).toNat + 8 - need ≤ a ∨ ¬a < (sp : BitVec 64).toNat + 8 - need + need) at hnotHid
         rcases hnotHid.2 with hlt | hge <;> omega
     refine ⟨⟨fd, hregRdi, hfd3⟩, buf, len, h1, h2, hlen32, fun hn0 => ?_, fun hn1 => ?_, hdisj⟩
     · subst hn0
@@ -815,9 +831,11 @@ theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
     rcases hbounds with rfl | ⟨fd, buf, len, rfl, -⟩
     · simp only [linuxSyscallArity, Option.some.injEq] at har
       rcases args with _ | ⟨a0, _ | _⟩
-      · simp [← har] at hlen
-      · simp [hregRdi]
-      · simp [← har] at hlen
+      · have h0' : ([] : List (BitVec 64)).length = arity := hlen
+        rw [← har] at h0'; cases h0'
+      · simp [hregRdi]; rfl
+      · have h2' : (a0 :: _ :: _ : List (BitVec 64)).length = arity := hlen
+        rw [← har] at h2'; cases h2'
     · have hne : number ≠ 60 := hnumSet.elim (fun h => by omega) fun h => h.elim (fun h => by omega)
         (fun h => by exfalso; rw [h] at har; simp [linuxSyscallArity] at har; simp at hlen; omega)
       obtain ⟨buf', len', h1, h2, -⟩ := (hargsEntered.2 hne).2
@@ -898,13 +916,15 @@ theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
               change r ∈ Reg.rbp :: calleeSaved at hr
               exact hfinSaved r hr
             results := fun i hi _ => by
-              obtain rfl : i = 0 := by rw [hres0] at hi; simp at hi; omega
-              change final.regs .rax = some (outcome.results[0]'(by rw [hres0]; simp))
+              have hlenRes : outcome.results.length = 1 := by erw [hres0]; rfl
+              obtain rfl : i = 0 := by omega
+              change final.regs .rax = some (outcome.results[0]'(by omega))
               have hrax := hfinRax hevLt
-              simp only [hrax, hres0, List.getElem_cons_zero, hcallShape.2, hevEq]
+              simp only [hrax, hres0, hcallShape.2, hevEq]; rfl
             world := hworldR.2.1.trans hworld
             mem := fun a ha => by
-              dsimp only [windowsTarget, X64.target] at ha
+              have hrb8 : windowsTarget.retBytes = 8 := rfl
+              rw [hrb8] at ha
               simp only [Backend.inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not] at ha
               have hnotIn : a < sp.toNat - 128 ∨ sp.toNat ≤ a := by omega
               have hm1 := hmemOut a hnotIn
@@ -938,9 +958,14 @@ theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
     let callObj : RuntimeCall := ⟨number, env, loaded, rtPlacement, entry⟩
     have hrsp0 : (callObj.state.regs .rsp).getD 0 = sp := by
       change (entry.regs .rsp).getD 0 = sp
-      rw [show entry.regs .rsp = some sp from hentry.spAt]; rfl
+      rw [show entry.regs .rsp = some sp from hentry.spAt]
+      try rfl
     rw [hrsp0] at hlo hhi
-    exact ⟨spMid, hspMid, by change sp.toNat + 8 - need ≤ spMid.toNat; omega,
-      by change spMid.toNat ≤ sp.toNat + 8; omega⟩
+    have hrb8 : windowsTarget.retBytes = 8 := rfl
+    rw [hrb8]
+    let spW : BitVec windowsTarget.wordBits := spMid
+    have hlo' : (sp : BitVec windowsTarget.wordBits).toNat - 128 ≤ spW.toNat := hlo
+    have hhi' : spW.toNat ≤ (sp : BitVec windowsTarget.wordBits).toNat + 8 := hhi
+    exact ⟨spW, hspMid, by omega, by omega⟩
 
 end Millipede.X64

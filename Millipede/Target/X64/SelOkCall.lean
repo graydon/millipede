@@ -190,17 +190,25 @@ theorem ccall_step (env : MachEnv) (placement : Placement) (instrs : List Instr)
              regions := regions, defined := fun a => writtenDefined (fun a => by
                simp [pushed, stored, MachState.markBytes, MachState.setReg, defined]) a
              readable := fun a h => ?_, writable := fun a h => ?_ }
-    · simp [regsEq, show target.sp = .rsp from rfl, show target.retBytes = 8 from rfl,
-        MachState.setReg, BitVec.sub_add_cancel]
+    · simp [regsEq, show target.sp = .rsp from rfl, show target.retBytes = 8 from rfl, MachState.setReg]
+      try (change some sp = some (sp - 8#64 + 8#64); rw [BitVec.sub_add_cancel])
     · have := (by decide : ∀ r ∈ Reg.rbp :: calleeSaved,
         r ∉ callerSavedRegs ∧ r ≠ .rsp ∧ r ≠ .rax ∧ r ≠ .rdx) r hr
-      simp [regsEq, pushed, stored, MachState.markBytes, MachState.setReg, MachState.forgetRegs, this]
+      simp [regsEq, pushed, stored, MachState.markBytes, MachState.setReg, MachState.forgetRegs, this]; rfl
     · rcases j with _ | _ | j
       · rw [regsEq, show target.kit.conv.results[0]'h' = Reg.rax from rfl]
-        simp_all [cResults, MachState.setReg]
+        rcases hw : entry.resultWords with _ | n
+        · simp [cResults, hw] at h; exact absurd h (by decide)
+        · simp_all [cResults, MachState.setReg]; rfl
       · rw [regsEq, show target.kit.conv.results[1]'h' = Reg.rdx from rfl]
-        simp only [cResults] at h ⊢
-        split at h <;> (try split at h) <;> simp_all [MachState.setReg] <;> omega
+        simp only [cResults, hres, two, ite_true, ite_false, Bool.false_eq_true] at h ⊢
+        have h1 : ∀ (x : BitVec 64), (List.take entry.resultWords [x]).length ≤ 1 := fun x => by
+          rw [List.length_take, List.length_singleton]; exact Nat.min_le_right _ _
+        first
+        | exact absurd (Nat.lt_of_lt_of_le h (h1 _)) (by decide)
+        | (have hle : (List.take 2 [BitVec.ofNat 64 (words.headD 0)]).length ≤ 1 := by simp
+           exact absurd (Nat.lt_of_lt_of_le h hle) (by decide))
+        | (simp [MachState.setReg]; rfl)
       · exact absurd h' (Nat.not_lt.mpr (Nat.le_add_left 2 j))
     · change inRange ((sp - 8).toNat + 8 - 8) 8 a = false at outside
       simp only [hsub, inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not] at outside

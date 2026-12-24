@@ -99,18 +99,19 @@ structure CEntry where
   hiddenResult : Bool := false
 
 /-- The entry at `addr` of the C function `symbol` with Core signature `sig` under the C
-convention, or the refusal of a signature that cannot cross a call. -/
-def CEntry.ofSig (addr : Nat) (symbol : String) (sig : Core.Sig) : Except String CEntry := do
-  let conv ← Lower.Convention.ofSig .w64 sig
-  return { addr, symbol, arity := conv.argWords, buffers := Lower.cBuffers .w64 sig conv,
-           resultWords := conv.resultWords, argBytes := conv.argBytes .w64,
+convention at word width `width`, or the refusal of a signature that cannot cross a call. -/
+def CEntry.ofSig (addr : Nat) (symbol : String) (sig : Core.Sig) (width : Core.Width := .w64) :
+    Except String CEntry := do
+  let conv ← Lower.Convention.ofSig width sig
+  return { addr, symbol, arity := conv.argWords, buffers := Lower.cBuffers width sig conv,
+           resultWords := conv.resultWords, argBytes := conv.argBytes width,
            hiddenResult := conv.result.isHidden }
 
 /-- The entry of a C function passes a hidden result pointer exactly when its signature's
 convention does. -/
 theorem CEntry.ofSig_hiddenResult {addr : Nat} {symbol : String} {sig : Core.Sig} {entry : CEntry}
-    (made : CEntry.ofSig addr symbol sig = .ok entry) :
-    entry.hiddenResult = Lower.Convention.hiddenOf .w64 sig := by
+    {width : Core.Width} (made : CEntry.ofSig addr symbol sig width = .ok entry) :
+    entry.hiddenResult = Lower.Convention.hiddenOf width sig := by
   simp only [CEntry.ofSig, bind, Except.bind, pure, Except.pure] at made
   unfold Lower.Convention.hiddenOf
   split at made
@@ -135,10 +136,12 @@ def Memory.writeBuffers (mem : Memory) (args : List Nat) : List Buffer → List 
 /-- The result words a call of the C function `entry` leaves in the result registers, as a
 machine's call of C sets them from the oracle's result: the hidden pointer, or the result's low word and, for a
 result of two words, its high word. -/
-def cResults (entry : CEntry) (argWords : List Nat) (result : Nat) : List (BitVec 64) :=
-  if entry.hiddenResult then [BitVec.ofNat 64 (argWords.headD 0)].take entry.resultWords
-  else if entry.resultWords = 2 then [BitVec.ofNat 64 result, BitVec.ofNat 64 (result / 2 ^ 64)]
-  else [BitVec.ofNat 64 result].take entry.resultWords
+def cResults (entry : CEntry) (argWords : List Nat) (result : Nat) (wordBits : Nat := 64) :
+    List (BitVec wordBits) :=
+  if entry.hiddenResult then [BitVec.ofNat wordBits (argWords.headD 0)].take entry.resultWords
+  else if entry.resultWords = 2 then
+    [BitVec.ofNat wordBits result, BitVec.ofNat wordBits (result / 2 ^ wordBits)]
+  else [BitVec.ofNat wordBits result].take entry.resultWords
 
 /-- What a call of the C function `entry` with the argument words `args` does to the memory
 `mem` and the world, as a machine's call of C does it, read on Lin's memory: the call reads its
@@ -146,8 +149,8 @@ input buffers, the oracle answers one extern call, the answer's bytes fill the b
 writes, and the result words are what the call leaves in the result registers, each holding the
 oracle's whole result. The call is stuck when the number of words is not the entry's or a buffer is not
 accessible. -/
-def cCallMeaning (oracle : Oracle) (entry : CEntry) (world : World) (args : List (BitVec 64))
-    (mem : Memory) : Option (CallOutcome 64) :=
+def cCallMeaning {wordBits : Nat} (oracle : Oracle) (entry : CEntry) (world : World)
+    (args : List (BitVec wordBits)) (mem : Memory) : Option (CallOutcome wordBits) :=
   let argWords : List Nat := args.map (·.toNat)
   let buffers : SyscallBuffers := entry.buffers argWords
   if args.length = entry.arity ∧ buffers.accessible argWords mem = true then
@@ -156,7 +159,7 @@ def cCallMeaning (oracle : Oracle) (entry : CEntry) (world : World) (args : List
     let outcome : ExternOutcome := World.callExtern oracle world
       { name := .cfn entry.symbol, args := keepWords buffers.addrArgs 0
           (maskWords entry.argBytes argWords), bytesIn }
-    some { results := cResults entry argWords outcome.answer.result,
+    some { results := cResults entry argWords outcome.answer.result wordBits,
            mem := mem.writeBuffers argWords buffers.writes outcome.answer.bytesOut,
            world := outcome.world }
   else none
@@ -169,8 +172,8 @@ theorem Memory.writeBuffers_regions (args : List Nat) :
   | _ :: bufs, _, _ => (Memory.writeBuffers_regions args bufs _ _).trans rfl
 
 /-- A call of a C function appends one event to the world and keeps the memory's regions. -/
-theorem cCallMeaning_outcome {oracle : Oracle} {entry : CEntry} {world : World}
-    {args : List (BitVec 64)} {mem : Memory} {outcome : CallOutcome 64}
+theorem cCallMeaning_outcome {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {world : World}
+    {args : List (BitVec wordBits)} {mem : Memory} {outcome : CallOutcome wordBits}
     (called : cCallMeaning oracle entry world args mem = some outcome) :
     world <+: outcome.world ∧ outcome.mem.regions = mem.regions := by
   unfold cCallMeaning at called
@@ -182,8 +185,8 @@ theorem cCallMeaning_outcome {oracle : Oracle} {entry : CEntry} {world : World}
   · cases called
 
 /-- The one event a call of a C function appends is a call of that function. -/
-theorem cCallMeaning_event {oracle : Oracle} {entry : CEntry} {world : World}
-    {args : List (BitVec 64)} {mem : Memory} {outcome : CallOutcome 64}
+theorem cCallMeaning_event {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {world : World}
+    {args : List (BitVec wordBits)} {mem : Memory} {outcome : CallOutcome wordBits}
     (called : cCallMeaning oracle entry world args mem = some outcome) :
     ∃ event : Event, outcome.world = world ++ [event] ∧ event.call.name = .cfn entry.symbol := by
   unfold cCallMeaning at called
@@ -213,8 +216,8 @@ theorem mapM_some_iff {α β : Type} {f : α → Option β} : ∀ {xs : List α}
           fun i h h' => each (i + 1) (by simp; omega) (by simp; omega)⟩, rfl⟩
 
 /-- A call of a C function that means anything has as many argument words as the entry says. -/
-theorem cCallMeaning_arity {oracle : Oracle} {entry : CEntry} {world : World}
-    {args : List (BitVec 64)} {mem : Memory} {outcome : CallOutcome 64}
+theorem cCallMeaning_arity {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {world : World}
+    {args : List (BitVec wordBits)} {mem : Memory} {outcome : CallOutcome wordBits}
     (called : cCallMeaning oracle entry world args mem = some outcome) :
     args.length = entry.arity ∧ (entry.buffers (args.map (·.toNat))).accessible
       (args.map (·.toNat)) mem = true := by

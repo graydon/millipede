@@ -164,6 +164,8 @@ theorem locOk_dst {ctx : SelCtx} {dst : Loc Reg} (ok : target.LocOk ctx.frame ds
       by rintro rfl; simp [SelTarget.LocOk, kit, moves, regConv] at ok,
       by rintro rfl; simp [SelTarget.LocOk, kit, moves, regConv] at ok⟩
   · have := SelTarget.dataOffset_le ctx.frame; have := ctx.frame.spill_below_data n ok
+    have hstack : ctx.frame.bodyBytes + 16 ≤ ctx.frame.stackBytes := by
+      simp [Backend.Frame.stackBytes, Backend.Frame.rbpOffset]
     exact ⟨show ctx.frame.spillOffset n + 8 ≤ ctx.frame.stackBytes by omega, by simp [SelCtx.spot, resultReg, scratch0, SelTarget.spotRegs]⟩
 
 /-! ## The result -/

@@ -57,11 +57,14 @@ private theorem windows_stackFits {run : Link.HeadlineRun}
     WindowsStackFits run := by
   obtain ⟨-, sized, ⟨low, below⟩, -, -⟩ := Pe.load_stackPlaced assumptions.loads
   have hfits := code.initCode.fits
+  have hrb : run.rootBytes windowsLink.width = run.rootBytes := rfl
+  rw [hrb] at hfits
   have hroot : run.rootBytes ≤ reactorStack run.rootBytes + 8 := by
     simp [reactorStack, rootReserve, Backend.roundUp16]; omega
   refine ⟨sized, Nat.le_trans (by decide) low, below, ?_, ?_⟩ <;>
-    simp only [Link.HeadlineRun.rootAddr, Link.HeadlineRun.stackLow, windowsLink] at hfits ⊢ <;>
-      omega
+    (simp only [Link.HeadlineRun.rootAddr, Link.HeadlineRun.stackLow] at hfits ⊢
+     try rw [hrb]
+     omega)
 
 private theorem windows_callee_ok {run : Link.HeadlineRun}
     (assumptions : run.Assumptions X64.windows) (code : Link.ReactorCode windowsLink run)
@@ -71,14 +74,20 @@ private theorem windows_callee_ok {run : Link.HeadlineRun}
   obtain ⟨-, -, -, linked⟩ := Link.linkUnits_root assumptions.links
   obtain ⟨-, sized, ⟨low, below⟩, -, -⟩ := Pe.load_stackPlaced assumptions.loads
   have hfits := entryCode.fits
-  refine ⟨⟨entryCode.placed, entryCode.noC, entryCode.room, ?_, ?_⟩, entryCode.realises, linked⟩ <;>
-    simp only [Link.HeadlineRun.rootAddr, Link.HeadlineRun.stackLow] at hfits ⊢ <;> omega
+  have hrb : run.rootBytes windowsLink.width = run.rootBytes := rfl
+  rw [hrb] at hfits
+  refine ⟨⟨entryCode.placed, entryCode.noC, entryCode.room, ?_, ?_⟩, entryCode.hbits, entryCode.realises, linked⟩ <;>
+    (simp only [Link.HeadlineRun.rootAddr, Link.HeadlineRun.stackLow] at hfits ⊢
+     try rw [hrb]
+     omega)
 
 private theorem windows_reactor_aligned {run : Link.HeadlineRun}
     (assumptions : run.Assumptions X64.windows) (code : Link.ReactorCode windowsLink run) :
     run.rootAddr windowsLink % 16 = 0 := by
   obtain ⟨aligned, sized, -, -, -⟩ := Pe.load_stackPlaced assumptions.loads
   have hfits := code.initCode.fits
+  have hrb : run.rootBytes windowsLink.width = run.rootBytes := rfl
+  rw [hrb] at hfits
   have hMod : reactorStack run.rootBytes % 16 = 0 := by
     simp only [reactorStack, rootReserve, Backend.roundUp16]
     omega
@@ -128,7 +137,7 @@ private theorem windows_reactor_enter {run : Link.HeadlineRun}
       rip := Backend.SelTarget.codeAddr code.placement code.asm (pc + 2) }
   have sp : state.regs .rsp = some (BitVec.ofNat 64 (run.rootAddr windowsLink)) := frame.sp
   have frameMid : code.InFrame mid := by
-    refine ⟨frame.running, by show mid.regs .rsp = _; simp [mid, MachState.setReg, sp],
+    refine ⟨frame.running, by show mid.regs .rsp = _; simp [mid, MachState.setReg, sp]; rfl,
       fun r member => ?_, frame.stack, frame.defined, frame.code⟩
     have member' : r ∈ Reg.rbp :: calleeSaved := member
     have notRdi : r ≠ .rdi := by rintro rfl; exact absurd member' (by decide)
@@ -140,7 +149,7 @@ private theorem windows_reactor_enter {run : Link.HeadlineRun}
     · exact kept
   have spIn : ∀ st : MachState, st.regs .rsp = some (BitVec.ofNat 64 (run.rootAddr windowsLink)) →
       windowsLink.SpIn (run.rootAddr windowsLink - 8) (run.rootAddr windowsLink) st :=
-    fun st held => ⟨_, held, by rw [rootNat]; omega, by rw [rootNat]; omega⟩
+    fun st held => ⟨_, held, by erw [rootNat]; omega, by erw [rootNat]; omega⟩
   have movExec : windowsTarget.exec state (.movRR .rdi .rsp) =
       some { state.setReg .rdi (BitVec.ofNat 64 (run.rootAddr windowsLink)) with rip :=
         state.rip } := by
@@ -154,10 +163,10 @@ private theorem windows_reactor_enter {run : Link.HeadlineRun}
     (spIn _ frameMid.sp)
   obtain ⟨entry, stepped, entered, world, bytes, within'⟩ := Link.ReactorCode.call_enters
     windows_laws windows_patterns code hFits reaches (windows_reactor_aligned assumptions code)
-    (by decide) frameMid rfl
+    (by decide) (h64 := rfl) frameMid rfl
     (by change (.aluRI .sub .rsp 8 :: reactorInstrs run.stub : List Instr)[pc + 2]? = _
         rw [List.getElem?_cons_succ]; exact getCall)
-    ⟨.rdi, rfl, by show mid.regs .rdi = _; simp [mid, MachState.setReg]⟩
+    ⟨.rdi, rfl, by show mid.regs .rdi = _; simp [mid, MachState.setReg]; rfl⟩
   refine ⟨first + 1, entry, by omega, by omega, ?_, entered, world, fun a above => ?_,
     Backend.SelTarget.SpWithin.append within moved within'⟩
   · refine (Backend.SelTarget.stepN_add windowsTarget (run.env windowsLink) first 1 state).trans ?_
@@ -232,7 +241,8 @@ def windowsReactorRun : WindowsReactorRun where
     have initFits := code.initCode.fits
     have rootIs : run.rootAddr windowsLink =
         run.config.stackTop - 8 - reactorStack run.rootBytes := by
-      simp only [Link.HeadlineRun.rootAddr, windowsLink]; omega
+      have hrb : run.rootBytes windowsLink.width = run.rootBytes := rfl
+      simp only [Link.HeadlineRun.rootAddr, windowsLink, hrb]; omega
     have stackStart : (startState run.loaded).mem.writable run.stackLow
         (run.config.stackTop - run.stackLow) = true := by
       show run.loaded.memory.writable (run.config.stackTop - run.config.stackSize)
@@ -279,11 +289,11 @@ def windowsReactorRun : WindowsReactorRun where
       code.placement _ code.asm (startState run.loaded) 0 (.aluRI .sub .rsp 8) _
       (windows_reactor_placed code code.codeIn) rfl atStart rfl rfl subExec).within
         (low := run.config.stackTop - 8 - reactorStack run.rootBytes) (high := run.config.stackTop)
-        ⟨_, sp0, by rw [topNat]; exact Nat.le_trans (Nat.sub_le _ _) (Nat.sub_le _ _),
-          by rw [topNat]; exact Nat.le_refl _⟩
+        ⟨_, sp0, by erw [topNat]; exact Nat.le_trans (Nat.sub_le _ _) (Nat.sub_le _ _),
+          by erw [topNat]; exact Nat.le_refl _⟩
         ⟨BitVec.ofNat 64 (run.config.stackTop - 8),
-          by show afterSub.regs .rsp = _; simp [afterSub, MachState.setReg],
-          by rw [top8Nat]; exact Nat.sub_le _ _, by rw [top8Nat]; omega⟩
+          by show afterSub.regs .rsp = _; simp [afterSub, MachState.setReg]; rfl,
+          by erw [top8Nat]; exact Nat.sub_le _ _, by erw [top8Nat]; omega⟩
     have stackAfterSub : afterSub.mem.writable run.stackLow
         ((run.config.stackTop - 8) - run.stackLow) = true :=
       Backend.SelTarget.writable_sub stackStart (by omega) (by omega)
@@ -311,7 +321,7 @@ def windowsReactorRun : WindowsReactorRun where
         (Backend.SelTarget.codeAddr code.placement code.asm 1) = afterSub := rfl
     have hidx : 1 + (prologue run.rootBytes).length = initIndex run.rootBytes + 1 :=
       Nat.add_comm 1 _
-    rw [at1] at ran1 within1
+    erw [at1] at ran1 within1
     have ranSub' : windowsTarget.stepN (run.env windowsLink) subSteps (startState run.loaded) =
         some afterSub := ranSub
     have ran1' : windowsTarget.stepN (run.env windowsLink) steps1 afterSub =
@@ -391,7 +401,7 @@ def windowsReactorRun : WindowsReactorRun where
         run.rootAddr windowsLink := by
       simp only [BitVec.toNat_ofNat]; rw [Nat.mod_eq_of_lt (by omega)]
     have spAt : windowsLink.SpIn (run.rootAddr windowsLink) (run.rootAddr windowsLink) state :=
-      ⟨_, frame.sp, by rw [rootNat]; exact Nat.le_refl _, by rw [rootNat]; exact Nat.le_refl _⟩
+      ⟨_, frame.sp, by erw [rootNat]; exact Nat.le_refl _, by erw [rootNat]; exact Nat.le_refl _⟩
     obtain ⟨steps, fewer, ran, within⟩ :=
       (windows_codeStep (windows_reactor_placed code frame.code) frame.running atRet
         stepped).within spAt spAt
@@ -548,15 +558,15 @@ private theorem windows_answers {run : Link.HeadlineRun}
           true⟩]⟩ :=
       Link.callView_root encoded ((Link.Memory.readBytes_congr fun _ _ => rfl).trans held)
         (by simp [linMem, Link.rootView, Memory.writable, Region.contains, length])
-        (by rw [length]; simp only [Core.Width.w64]; omega)
-    have notHidden : Lower.Convention.hiddenOf .w64 run.entry.reactorSig = false := by
-      simp [Lower.Convention.hiddenOf, ok.conv, Link.reactorConvention, Lower.ResultClass.isHidden]
+        (by rw [length]; have hwb : Core.Width.w64.bits = 64 := rfl; rw [hwb]; omega)
+    have notHidden : Lower.Convention.hiddenOf windowsLink.width run.entry.reactorSig = false := by
+      erw [Lower.Convention.hiddenOf, ok.conv]; rfl
     obtain ⟨outcome, steps, final, represents, ran, exit, within, cost⟩ :=
       ok.realises entry (run.entrySp windowsLink) ret [BitVec.ofNat 64 (run.rootAddr windowsLink)]
         linMem (fun _ => false) Link.reactorConvention [root] r entered.code
         (notHidden ▸ entered.entryOk) view entered.defined ok.conv
-        (by rw [argsNat, viewIs]) (hworld ▸ called)
-    rw [argsNat, viewIs] at represents
+        (by erw [argsNat, viewIs]) (hworld ▸ called)
+    erw [argsNat, viewIs] at represents
     rw [spNat, show run.rootAddr windowsLink - 8 + windowsLink.retBytes - callee.need =
         run.rootAddr windowsLink - callee.need by change _ + 8 - _ = _; omega,
       show run.rootAddr windowsLink - 8 + windowsLink.retBytes = run.rootAddr windowsLink by
@@ -739,8 +749,8 @@ private theorem windows_spIn_ofNat {state : MachState} {low high n : Nat}
     (sp : state.regs .rsp = some (BitVec.ofNat 64 n))
     (lt : n < 2 ^ 64) (lo : low ≤ n) (hi : n ≤ high) :
     windowsLink.SpIn low high state :=
-  ⟨_, sp, by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt]; exact lo,
-    by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt]; exact hi⟩
+  ⟨_, sp, by erw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt]; exact lo,
+    by erw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt]; exact hi⟩
 
 private theorem windows_match_spIn {run : Link.HeadlineRun}
     (assumptions : Link.HeadlineRun.Assumptions X64.windows run)

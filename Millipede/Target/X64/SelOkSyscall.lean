@@ -139,10 +139,10 @@ theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List Instr}
       obtain ⟨m', hm', e⟩ := List.mem_map.mp h
       cases nodup_map_inj distinct (keptIn m' hm') hm e
       rw [← hkept] at hm'; simp [self] at hm'
-    rw [holdsFinal m.dst (by simp [(hknown _).mpr (srcIs ▸ hsrc)]),
+    erw [holdsFinal m.dst (by simp [(hknown _).mpr (srcIs ▸ hsrc)]),
       done.others m.dst notKept (noTemp m hm), srcIs]; rfl
   · have hk : m ∈ kept := hkept ▸ List.mem_filter.mpr ⟨hm, by simpa using self⟩
-    exact (holdsFinal m.dst (by simp [writtenSeq m hk])).trans (by rw [done.dsts m hk])
+    exact (holdsFinal m.dst (by simp [writtenSeq m hk])).trans (by erw [done.dsts m hk]; rfl)
 
 /-- The copy into `r10` runs, after which `r10` holds what `rcx` held when the call has a fourth
 argument. It writes only `r10`. -/
@@ -175,7 +175,7 @@ theorem setup_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState)
     (fun _ hs => by obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs; exact ⟨_, each j hj (by omega)⟩)
     ran
   have atIndex : ∀ j (h : j < srcs.length) (h7 : j < 7),
-      final.regs syscallStageRegs[j] = some vals[j] := by
+      final.regs syscallStageRegs[j] = some (vals[j]'(by erw [← len]; exact h)) := by
     intro j h h7
     have := dsts _ (List.getElem_mem (l := regMoves syscallStageRegs srcs) (n := j)
       (by simp [regMoves, syscallStageRegs]; omega))
@@ -188,15 +188,19 @@ theorem setup_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState)
   rcases srcs with _ | ⟨src, tail⟩; · simp at head
   obtain rfl : src = .imm number := Option.some.inj head
   rcases vals with _ | ⟨word, rest⟩; · simp at len
-  have hword : word = BitVec.ofNat 64 number := (Option.some.inj (each 0 (by simp) (by simp))).symm
+  have hword : word = BitVec.ofNat 64 number := by
+    have h0 := each 0 (Nat.zero_lt_succ _) (by rw [← len]; exact Nat.zero_lt_succ _)
+    erw [SelTarget.srcValue] at h0; cases h0; rfl
   obtain ⟨small, few⟩ := linuxSyscallArity_lt arity
-  simp only [List.length_cons, Nat.add_right_cancel_iff] at len few arity
+  have hlen : tail.length = rest.length := by
+    have := len; erw [List.length_cons, List.length_cons] at this; exact Nat.add_right_cancel this
+  simp only [List.length_cons] at few arity
   refine ⟨next, straight.append copied, ⟨word, rest, rfl, ?_,
       by rw [kept .rax (by decide)]; exact atIndex 0 (by simp) (by decide), fun i h h' => ?_⟩,
     regs ++ [.r10], writes_trans writes writesCopy, fun r hr =>
       (List.mem_append.mp hr).elim (which r) fun hr => by
         simp at hr; subst hr; exact .inr (by decide)⟩
-  · rw [hword, BitVec.toNat_ofNat, Nat.mod_eq_of_lt small, ← len]; simpa using arity
+  · rw [hword, BitVec.toNat_ofNat, Nat.mod_eq_of_lt small, ← hlen]; simpa using arity
   · have h6 : i < 6 := by simpa [syscallArgRegs] using h'
     have at' := atIndex (i + 1) (by simp; omega) (by omega)
     rcases i with _ | _ | _ | _ | _ | _ | i

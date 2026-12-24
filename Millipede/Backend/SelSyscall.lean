@@ -62,7 +62,7 @@ machine's, a system call that Lin's memory lets through is let through by the ma
 the same bytes, and so makes the same event and writes the same answer, where Lin sees it. -/
 theorem perform_view {spec : SyscallSpec} {oracle : Oracle} {world : World}
     {linMem machMem : Memory} {hidden : Nat → Bool} (view : MemView linMem machMem hidden)
-    {args : List (BitVec 64)} {out : CallOutcome 64}
+    {wordBits : Nat} {args : List (BitVec wordBits)} {out : CallOutcome wordBits}
     (perform : spec.perform oracle world linMem args = some out) :
     ∃ out', spec.perform oracle world machMem args = some out' ∧ out'.results = out.results ∧
       out'.world = out.world ∧ MemView out.mem out'.mem hidden ∧
@@ -103,8 +103,8 @@ theorem perform_view {spec : SyscallSpec} {oracle : Oracle} {world : World}
 
 /-- What Lin's step at a system call does: the system call gives an outcome with one result word,
 which the destination takes, and the memory and the events are the outcome's. -/
-theorem lin_step_syscall {L : Type} [DecidableEq L] {setting : Lin.Setting L 64}
-    {code : List (Lin.Instr L)} {lin lin' : Lin.State L 64} {args : List (Lin.Operand L)} {dst : L}
+theorem lin_step_syscall {L : Type} [DecidableEq L] {wordBits : Nat} {setting : Lin.Setting L wordBits}
+    {code : List (Lin.Instr L)} {lin lin' : Lin.State L wordBits} {args : List (Lin.Operand L)} {dst : L}
     (hget : code[lin.pc]? = some (.syscall args dst))
     (h : Lin.step setting code lin = some (.running lin')) :
     ∃ outcome result, setting.syscalls.perform setting.oracle lin.world lin.mem
@@ -150,7 +150,7 @@ theorem mapM_map_of_each {α β γ : Type} {f : β → Option γ} {h : α → β
 /-- **Loads of registers from frame words run**: each register gets the word its frame word holds,
 and only the registers and scratch registers other than the temporary and `moveScratch` are
 written, which keeps a result waiting in `resultScratch`. -/
-theorem restores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {base : BitVec 64}
+theorem restores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {base : BitVec t.wordBits}
     {size : Nat} (offset : t.Reg → Nat) :
     ∀ (regs : List t.Reg) (state : t.State), t.InBody base size state →
       (∀ r ∈ regs, r ∈ t.kit.conv.allocatable) →
@@ -192,7 +192,7 @@ theorem restores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {ba
 live after the call, places the number and the arguments and traps, and unless the call ends the
 process, loads the saved registers back and stores the result to the destination. -/
 theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
-    {image : t.SelImage} {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) 64}
+    {image : t.SelImage} {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) t.wordBits}
     {mach : t.State} (at_ : t.CallStepAt image frameAt lin lin' mach)
     {args : List (Lin.Operand (Loc t.Reg))} {dst : Loc t.Reg}
     (hget : image.fn.code[lin.pc]? = some (.syscall args dst)) :
@@ -218,12 +218,21 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   have keptAlloc := fun r (hr : r ∈ kept) => (laws.saveOrder_ok r (inOrder r hr)).1
   have dstOk := h.locOk (loc := dst) (.inr (by simp [defsOf]))
   -- a save slot is below the spill slots
-  have saveAt : ∀ r ∈ kept, ∀ n, t.kit.saveOffset ctx r % 8 = 0 ∧
-      t.kit.saveOffset ctx r + 8 ≤ (t.frameOf image.fn).spillOffset n := fun r hr n => by
+  have hwb : (t.frameOf image.fn).wordBytes = t.wordBytes := laws.frameConv_wordBytes
+  have hwbEq : t.wordBytes = 4 ∨ t.wordBytes = 8 := by
+    rcases laws.wordBits_eq with h | h <;> simp [wordBytes, h]
+  have saveAt : ∀ r ∈ kept, ∀ n, t.kit.saveOffset ctx r % t.wordBytes = 0 ∧
+      t.kit.saveOffset ctx r + t.wordBytes ≤ (t.frameOf image.fn).spillOffset n := fun r hr n => by
     have := List.idxOf_lt_length_of_mem (inOrder r hr)
     have slots := h.saveSlots laws (laws.frameConv_syscall args dst)
-    simp only [SelKit.saveOffset, Frame.saveOffset, Frame.spillOffset, ctx, ctxOf_frame] at slots ⊢
-    omega
+    rw [ctxOf_frame] at slots
+    have hmul : t.wordBytes * t.kit.saveOrder.idxOf r + t.wordBytes ≤
+        t.wordBytes * (t.frameOf image.fn).saveSlots := by
+      have := Nat.mul_le_mul_left t.wordBytes (show t.kit.saveOrder.idxOf r < (t.frameOf image.fn).saveSlots by omega)
+      rwa [Nat.mul_add_one] at this
+    simp only [SelKit.saveOffset, Frame.saveOffset, Frame.spillOffset, ctx, ctxOf_frame, hwb] at slots ⊢
+    refine ⟨?_, by omega⟩
+    rcases hwbEq with hwb' | hwb' <;> rw [hwb'] <;> omega
   -- the saves, to distinct save slots, which keep every location's spot
   have idxAt : ∀ r ∈ kept, t.kit.saveOrder[t.kit.saveOrder.idxOf r]? = some r := fun r hr => by
     rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem (inOrder r hr)), List.getElem_idxOf]
@@ -237,13 +246,16 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
         rw [List.Nodup, List.pairwise_map]
         refine (laws.saveOrder_nodup.sublist List.filter_sublist).imp_of_mem fun {a b} ha hb ne e => ne ?_
         have idx : t.kit.saveOrder.idxOf a = t.kit.saveOrder.idxOf b := by
-          simp only [SelKit.saveOffset, Frame.saveOffset] at e; omega
+          have hwbPos : 0 < ctx.frame.wordBytes := by
+            rw [show ctx.frame.wordBytes = t.wordBytes from laws.frameConv_wordBytes]
+            rcases hwbEq with hwb' | hwb' <;> omega
+          exact Nat.eq_of_mul_eq_mul_left hwbPos (by simpa [SelKit.saveOffset, Frame.saveOffset] using e)
         have := idxAt a ha; rw [idx, idxAt b hb] at this; exact (Option.some.inj this).symm)
   have savedSlots : ∀ r ∈ kept, t.spotValue saved (.slot (t.kit.saveOffset ctx r)) = t.regs mach r := savedSlots
   -- the setup, from the operands, which the saves kept
   have bodySaved := agrees.inBody.of_writes savesWrites runSaves.sp
   obtain ⟨set, runSetup, ready, setupRegs, setupWrites, setupWhich⟩ := patterns.setup_runs ctx
-    frameAt.sp saved args setup (Lin.Operand.evalList lin.vals args) hsetup bodySaved
+    frameAt.sp saved args setup (Lin.Operand.evalList lin.vals args) laws.frameConv_wordBytes hsetup bodySaved
     (fun a ha => h.operandOk a (used a ha))
     (mapM_map_of_each fun a ha => by
       rw [← h.srcValue laws a (used a ha)]
@@ -341,7 +353,7 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     rw [writesR.regs r fun h => (whichR r h).elim inK fun h => notScratch h.1, regsKept r notSave notScratch,
       laws.regs_withPc, preWrites.regs r fun h => (List.mem_append.mp h).elim (fun h => notScratch (savesScratch r h))
         fun h => (setupWhich r h).elim notSave notScratch]
-  | stack n => exact around.slot (by simpa using isDst) ((locOk_spot laws locOk).2.2 n rfl).1
+  | stack n => exact around.slot laws (by simpa using isDst) ((locOk_spot laws locOk).2.2 n rfl).1
 
 end SelTarget
 

@@ -266,7 +266,7 @@ theorem bin_shift {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachStat
     let res := resultReg (ctx.spot dst)
     obtain ⟨m1, k1, held1⟩ := KRun.ofMoveToReg res resNotRsp (ctx.src lhs) operands.lhsHeld
     obtain rfl : y = BitVec.ofNat 64 count := by
-      simpa [hrhs, SelTarget.srcValue] using operands.rhsHeld.symm
+      have h := operands.rhsHeld; rw [hrhs] at h; erw [SelTarget.srcValue] at h; cases h; rfl
     have val := shiftVal x (BitVec.ofNat 64 count) m1.flags
     simp only [BitVec.toNat_ofNat, show count % 2 ^ 64 % 64 = count % 64 by omega] at val
     have k2 := KRun.setReg (.shiftI sop res (count % 64)) m1 res (op.eval x (BitVec.ofNat 64 count))
@@ -311,7 +311,7 @@ theorem bin_shift {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachStat
         flags := (sop.eval x (y.toNat % 64) m3.flags).flags, rip := m3.rip }
       have saved : m4.regs .r10 = some c := by
         simp only [m4, MachState.setReg]
-        rw [ite_eq_right (by decide), writes_kept k3.writes (by decide)]; simp [MachState.setReg]
+        rw [ite_eq_right (by decide), writes_kept k3.writes (by decide)]; simp [m2, MachState.setReg]; rfl
       have k := k1.append (k2.append (k3.append ((sh m3 held1' held3).append
         (KRun.setReg (.movRR .rcx .r10) m4 .rcx c m4.flags (by decide)
           (by simp [execPlain, saved]; rfl)))))
@@ -377,7 +377,7 @@ theorem bin_rol32 {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachStat
     let res := resultReg (ctx.spot dst)
     obtain ⟨m1, k1, held1⟩ := KRun.ofMoveToReg res resNotRsp (ctx.src lhs) operands.lhsHeld
     obtain rfl : y = BitVec.ofNat 64 count := by
-      simpa [hrhs, SelTarget.srcValue] using operands.rhsHeld.symm
+      have h := operands.rhsHeld; rw [hrhs] at h; erw [SelTarget.srcValue] at h; cases h; rfl
     have hlt32 : count % 32 < 32 := Nat.mod_lt count (by omega)
     by_cases hz : count % 32 = 0
     · have k2 := KRun.setReg (.movRR32 res res) m1 res (BinOp.eval .rol32 x (BitVec.ofNat 64 count))
@@ -456,7 +456,7 @@ theorem bin_rol32 {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachStat
       let m4 := { m3.setReg .r11 (BinOp.eval .rol32 x y) with flags := Flags.undefined, rip := m3.rip }
       have saved : m4.regs .r10 = some c := by
         simp only [m4, MachState.setReg]
-        rw [ite_eq_right (by decide), writes_kept k3.writes (by decide)]; simp [MachState.setReg]
+        rw [ite_eq_right (by decide), writes_kept k3.writes (by decide)]; simp [m2, MachState.setReg]; rfl
       have k := k1.append (k2.append (k3.append ((rotPair m3 held1' held3).append
         (KRun.setReg (.movRR .rcx .r10) m4 .rcx c m4.flags (by decide)
           (by simp [execPlain, saved]; rfl)))))

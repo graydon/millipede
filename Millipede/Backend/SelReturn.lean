@@ -19,9 +19,9 @@ open Millipede.Lin (Loc)
 
 /-- Lin returns only at a `ret`, with the words of its operands, its memory without the data
 block's region, and its events. -/
-theorem step_returned {L : Type} [DecidableEq L] {setting : Lin.Setting L 64}
-    {code : List (Lin.Instr L)} {state : Lin.State L 64} {dataAddr dataBytes : Nat}
-    {out : Lin.Returned 64}
+theorem step_returned {L : Type} [DecidableEq L] {wordBits : Nat} {setting : Lin.Setting L wordBits}
+    {code : List (Lin.Instr L)} {state : Lin.State L wordBits} {dataAddr dataBytes : Nat}
+    {out : Lin.Returned wordBits}
     (h : (Lin.step setting code state).map (Lin.Config.leave dataAddr dataBytes) =
       some (.returned out)) :
     ∃ vals, code[state.pc]? = some (.ret vals) ∧
@@ -78,7 +78,7 @@ the result words leaves each in its result register, writing no memory and nothi
 result registers and scratch registers. -/
 theorem return_moves {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr} (ok : t.SelectOk fn instrs)
-    {frameAt : t.FrameAt} {lin : Lin.State (Loc t.Reg) 64} {mach : t.State}
+    {frameAt : t.FrameAt} {lin : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State}
     (agrees : t.Agrees (t.kit.ctxOf fn) frameAt lin mach) {vals : List (Lin.Operand (Loc t.Reg))}
     (hget : fn.code[lin.pc]? = some (.ret vals)) {code : List t.Instr}
     (hcode : t.kit.parallelMove t.kit.temp
@@ -98,7 +98,7 @@ theorem return_moves {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       have hok := live_locOk laws ok (live l (useIn _ harg l rfl))
       cases l <;> simpa [OperandOk, LocOk, SelKit.locOk, ctxOf_frame, frameOf, Frame.layout] using hok
   obtain ⟨moved, run, dsts, writes⟩ := regMoves_run (laws.moveLaws patterns)
-    (fun r hr => (laws.allocatable_ok r hr).2) (t.kit.ctxOf fn) agrees.inBody
+    (fun r hr => (laws.allocatable_ok r hr).2) (t.kit.ctxOf fn) laws.frameConv_wordBytes agrees.inBody
     laws.results_nodup (fun r hr => (laws.results_ok r hr).1) argsOk
     (vals := vals.map (·.eval lin.vals)) (by simp) (fun i hi _ => by
       simp only [List.getElem_map]
@@ -139,7 +139,7 @@ theorem SpWithin.one {t : SelTarget} {env : t.Env} {state next : t.State} {low h
 the machine agrees with Lin, and the next address is the pattern's. This is proof-only
 evidence. -/
 structure AtPattern (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt)
-    (lin : Lin.State (Loc t.Reg) 64) (mach : t.State) : Prop where
+    (lin : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State) : Prop where
   /-- the code is in executable memory -/
   codeIn : t.CodeIn image.env (t.mem mach) image.placement.code
   /-- the machine agrees with Lin -/
@@ -153,7 +153,7 @@ says, with the outcome Lin's return leaves, keeping the stack pointer within the
 at most two steps for each instruction of the selected code. -/
 theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
     (placed : t.SelPlaced image) (run : t.EntryRun) (need : Nat) (headed : t.State)
-    {lin : Lin.State (Loc t.Reg) 64} {mach : t.State} {out : Lin.Returned 64}
+    {lin : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State} {out : Lin.Returned t.wordBits}
     (at_ : t.AtPattern image (run.frameAt (t.frameOf image.fn) need headed) lin mach)
     (step : (Lin.step (run.setting image) image.fn.code lin).map
       (Lin.Config.leave (t.dataAddrAt (t.frameOf image.fn) run.sp) (t.frameOf image.fn).dataBytes) =
@@ -165,7 +165,7 @@ theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
   have frameTop := agrees.frameTop; have noWrap := agrees.noWrap
   have stackLe := agrees.stackWritable.1; have dl := dataOffset_le (t.frameOf image.fn)
   simp only [ctxOf_frame, EntryRun.frameAt] at frameTop stackLe noWrap
-  have spNat := ofNat_toNat_of_lt (n := run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes) (by omega)
+  have spNat := ofNat_toNat_of_lt (wordBits := t.wordBits) (n := run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes) (by omega)
   rw [spNat] at frameTop stackLe
   obtain ⟨vals, hget, outResults, outMem, outWorld⟩ := step_returned step
   obtain ⟨pat, hpat, -, hat, -⟩ := pattern_at placed.selected hget
@@ -176,7 +176,7 @@ theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
   -- the epilogue but its return
   obtain ⟨left, runLeave, spLeft, retLeft, savedLeft, otherLeft, memLeft, undefLeft, worldLeft,
       exitLeft⟩ := patterns.leave_runs (t.frameOf image.fn) run.entry headed moved
-    (run.sp.toNat + t.retBytes) run.retAddr entered.sp noWrap (by omega) agrees.aligned
+    (run.sp.toNat + t.retBytes) run.retAddr laws.frameConv_wordBytes entered.sp noWrap (by omega) agrees.aligned
     entered.writable entered.defined entered.keptDefined entered.savedCallee entered.retAt entered.ran
     (runMoves.sp.trans agrees.sp)
     (fun a h => movedMem ▸ agrees.savedKept a (by
@@ -191,7 +191,7 @@ theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
   obtain ⟨count, countLe, machine, within⟩ := codeRun.machine laws (placed.placedIn at_.codeIn)
     agrees.running leftIn
   have patLength := hat.length_le
-  have self : t.withPc mach (codeAddr image.placement image.asm (t.patternStart image.fn lin.pc)) =
+  have self : t.withPc mach (codeAddr image.placement image.asm (t.patternStart image.fn lin.pc) t.wordBits) =
       mach := by rw [← laws.withPc_pc mach, at_.pc, laws.withPc_withPc]; rfl
   rw [self] at machine within
   -- the return, to the return address
@@ -206,9 +206,9 @@ theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
       ((laws.retAt_withPc _ _ _).mpr retLeft) (by rw [laws.regs_withPc]; exact spLeft)
   simp only [laws.regs_withPc, laws.mem_withPc, laws.undef_withPc,
     laws.world_withPc] at regsFinal memFinal undefFinal worldFinal
-  have spTop : BitVec.ofNat 64 (run.sp.toNat + t.retBytes - t.retBytes) + BitVec.ofNat 64 t.retBytes =
-      run.sp + BitVec.ofNat 64 t.retBytes := by simp
-  have spTopNat : (run.sp + BitVec.ofNat 64 t.retBytes).toNat = run.sp.toNat + t.retBytes := by
+  have spTop : BitVec.ofNat t.wordBits (run.sp.toNat + t.retBytes - t.retBytes) +
+      BitVec.ofNat t.wordBits t.retBytes = run.sp + BitVec.ofNat t.wordBits t.retBytes := by simp
+  have spTopNat : (run.sp + BitVec.ofNat t.wordBits t.retBytes).toNat = run.sp.toNat + t.retBytes := by
     rw [BitVec.toNat_add, ofNat_toNat_of_lt (by omega), Nat.mod_eq_of_lt noWrap]
   refine ⟨count + 1, final, by simp [ctxOf_frame] at patLength countLe ⊢; omega,
     by rw [stepN_add, machine, Option.bind_some]; simp [stepN, stepRet],

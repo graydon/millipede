@@ -29,16 +29,18 @@ open Millipede.Lin (Loc)
 /-- A Lin function takes few steps for each unit of cost it charges: whenever it returns, it
 returns after at most `span` steps before the first unit of cost, between two units, and after the
 last. This is a `Prop`. -/
-def TickBounded {R : Type} [DecidableEq R] (allocated : Lin.Fn R) (span : Nat) : Prop :=
-  ∀ (setting : Lin.Setting R 64) (args : List (Word 64)) (mem : Memory) (world : World)
-    (out : Lin.Returned 64), allocated.Runs setting args mem world out →
+def TickBounded {R : Type} [DecidableEq R] {wordBits : Nat} (allocated : Lin.Fn R) (span : Nat) :
+    Prop :=
+  ∀ (setting : Lin.Setting R wordBits) (args : List (Word wordBits)) (mem : Memory) (world : World)
+    (out : Lin.Returned wordBits), allocated.Runs setting args mem world out →
     ∃ steps, steps ≤ (out.cost + 1) * span ∧
       allocated.run setting args mem world steps = some (.returned out)
 
 /-- **The check of the build bounds the steps of a function**: when every cycle of the allocated
 code charges cost, a function that returns does so in at most `cost + 1` spans of steps. -/
-theorem tickBounded_of_span {R : Type} [DecidableEq R] {allocated : Lin.Fn R} {span : Nat}
-    (checked : Lin.tickSpan allocated.code = some span) : TickBounded allocated span :=
+theorem tickBounded_of_span {R : Type} [DecidableEq R] {wordBits : Nat} {allocated : Lin.Fn R}
+    {span : Nat} (checked : Lin.tickSpan allocated.code = some span) :
+    TickBounded (wordBits := wordBits) allocated span :=
   let ⟨_, ranked⟩ := Lin.tickSpan_ranked checked
   fun _ _ _ _ _ runs => Lin.Fn.runs_bounded ranked runs
 
@@ -51,12 +53,13 @@ def machineBound (ticks span length : Nat) (calls : Lin.CallBound) : Nat :=
 
 /-- The meaning a Flat function gives a call as `flatMeaning` says, with the cost the run charges at
 most `ticks`. -/
-def flatMeaningWithin (L : LinkTarget) (ctx : Flat.Ctx 64) (flatFn : Flat.Fn)
-    (allocated : Lin.Fn (Lin.Loc L.Reg)) (ticks : Nat) (sp : BitVec 64) (machMem : Memory)
-    (world : World) (args : List (BitVec 64)) (linMem : Memory) (outcome : CallOutcome 64) : Prop :=
+def flatMeaningWithin (L : LinkTarget) (ctx : Flat.Ctx L.wordBits) (flatFn : Flat.Fn)
+    (allocated : Lin.Fn (Lin.Loc L.Reg)) (ticks : Nat) (sp : BitVec L.wordBits) (machMem : Memory)
+    (world : World) (args : List (BitVec L.wordBits)) (linMem : Memory)
+    (outcome : CallOutcome L.wordBits) : Prop :=
   let frame : Backend.Frame L.Reg := L.frameOf allocated
   let dataAddr : Nat := L.dataAddrAt frame sp
-  ∃ (fuel : Nat) (out : Flat.Returned 64),
+  ∃ (fuel : Nat) (out : Flat.Returned L.wordBits),
     flatFn.run ctx fuel dataAddr world args
         (Backend.withMachineBlock linMem machMem dataAddr frame.dataBytes) = .returned out ∧
     out.cost ≤ ticks ∧ outcome = out.outcome
@@ -68,7 +71,7 @@ realise their meanings each within a cost at most `callCost`. The steps are at m
 the bound `Lin.callBound` finds for the callees. -/
 theorem flat_realises_within {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.Fn}
     {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
-    {calls : CallEnv 64} {cost : String → Option Nat} {span ticks : Nat}
+    {calls : CallEnv L.wordBits} {cost : String → Option Nat} {span ticks : Nat}
     {callCost : String → Nat} {callBound : Lin.CallBound}
     (compiled : FlatCompiled flatFn allocated env placement)
     (callees : L.CalleesWithin env placement calls cost (Backend.callSyms allocated.code)
@@ -88,17 +91,17 @@ theorem flat_realises_within {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.
   rintro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined
     ⟨fuel, out, ran, costLe, rfl⟩
   -- Lin returns what Flat returns, under the setting `linMeaning` uses with zero junk words
-  let setting : Lin.Setting (Lin.Loc L.Reg) 64 :=
+  let setting : Lin.Setting (Lin.Loc L.Reg) L.wordBits :=
     { oracle := L.oracle env, syscalls := L.syscalls env, calls := calls,
       dataAddr := L.dataAddrAt (L.frameOf allocated) sp, junk := fun _ _ => 0,
       clobbered := L.kit.conv.callClobbers }
   have runs : Lin.Fn.Runs setting allocated args
       (Backend.withMachineBlock linMem (L.mem entry) (L.dataAddrAt (L.frameOf allocated) sp)
         (L.frameOf allocated).dataBytes) (L.world entry) out :=
-    Backend.runFn_sound (by decide) ⟨_, _, compiled.backend⟩
+    Backend.runFn_sound (by rcases proved.wordBits_eq with h | h <;> omega) ⟨_, _, compiled.backend⟩
       ⟨_, _, { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl,
                srcKeeps := fun _ => rfl, dstClobbers := fun _ clobbers => clobbers }⟩
-      ⟨args, _, L.world entry⟩ out (Linearize.correct 64 ⟨_, _, ⟨args, _, L.world entry⟩⟩ flatFn fuel out ran)
+      ⟨args, _, L.world entry⟩ out (Linearize.correct L.wordBits ⟨_, _, ⟨args, _, L.world entry⟩⟩ flatFn fuel out ran)
   obtain ⟨linSteps, linLe, linRun⟩ := tickBounded_of_span checked _ _ _ _ _ runs
   obtain ⟨steps, final, stepped, exit, inside, stepsLe⟩ := proved.selectWithin allocated instrs asm env
     placement bytes calls cost linSteps out.cost selected assembled aligned patched placed callees
@@ -125,10 +128,10 @@ bounded by its units of cost. The steps of a call are at most `machineBound` of
 `Lower.tickBoundAt` at its arguments, by `core_realises_of_flat` with the machine run `flat_realises_within` gives. -/
 theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.Statement)
     {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)}
-    {env : L.Env} {placement : Backend.Placement} {calls : CallEnv 64}
+    {env : L.Env} {placement : Backend.Placement} {calls : CallEnv L.wordBits}
     {cost : String → Option Nat} {span : Nat} {bound : List Core.Val → Nat}
     {callCost : String → Nat} {callBound : Lin.CallBound}
-    (compiled : CoreCompiled core f flatFn allocated env placement calls)
+    (compiled : CoreCompiled (L.width_bits proved.wordBits_eq) core f flatFn allocated env placement calls)
     (callees : L.CalleesWithin env placement calls cost (Backend.callSyms allocated.code)
       allocated.hiddenCalls)
     (checked : Lin.tickSpan allocated.code = some span)
@@ -136,11 +139,11 @@ theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.
       ∃ bound, cost sym = some bound ∧ bound ≤ callCost sym)
     (callsChecked : Lin.callBound allocated.code callCost = some callBound)
     (boundHolds : ∀ vals instrs, L.kit.select allocated = .ok instrs →
-      machineBound (Lower.tickBoundAt .w64 f flatFn vals) span instrs.length callBound ≤
+      machineBound (Lower.tickBoundAt L.width f flatFn vals) span instrs.length callBound ≤
         bound vals) :
-    RealisesCoreAt L env placement.code placement.codeBase (L.stackNeed placement allocated)
-      (fun vals => some (bound vals)) f.sig (f.meaning core) :=
-  core_realises_of_flat lower compiled fun vals entry sp retAddr args linMem hidden out fuel
+    RealisesCoreAt L (L.width_bits proved.wordBits_eq) env placement.code placement.codeBase
+      (L.stackNeed placement allocated) (fun vals => some (bound vals)) f.sig (f.meaning core) :=
+  core_realises_of_flat lower (L.width_bits proved.wordBits_eq) compiled fun vals entry sp retAddr args linMem hidden out fuel
       flatCost codeIn entryOk view defined ran costLe =>
     flat_realises_within proved compiled.compiled callees checked costsLe callsChecked
       (boundHolds vals) entry sp retAddr args linMem hidden out codeIn entryOk view defined

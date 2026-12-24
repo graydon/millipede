@@ -36,12 +36,13 @@ theorem syscallSetup_ok {ctx : SelCtx} {args : List Src} {code : List Instr}
   exact ⟨number, rest, native, _, rfl, hn, same ▸ ha, hm, h.symm⟩
 
 /-- RISC-V's moves run, as the parallel move needs. -/
-theorem moveLaws : target.MoveLaws := ⟨moveTo_runs, by decide, by decide, by decide⟩
+theorem moveLaws : target.MoveLaws := ⟨moveTo_runs, by decide, by decide, by decide, by decide⟩
 
 /-- **The setup of a system call** puts its arguments in `a0` to `a5` and the model's number in
 `a7`, where `ecall` reads them, writing only those, which are in the save order, and scratch
 registers. -/
 theorem setup_runs : ∀ (ctx : SelCtx) base state (args : List (Lin.Operand (Loc Reg))) code vals,
+    ctx.frame.wordBytes = target.wordBytes →
     target.kit.syscallSetup ctx (args.map ctx.src) = .ok code →
     target.InBody base ctx.frame.stackBytes state → (∀ arg ∈ args, target.OperandOk ctx.frame arg) →
     (args.map ctx.src).mapM (target.srcValue state) = some vals →

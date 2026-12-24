@@ -31,13 +31,13 @@ theorem run_of_runsIn {low high : Nat} {code : List target.Instr} {state final :
 theorem spIn_ofNat {low high n : Nat} {state : MachState}
     (held : state.regs .rsp = some (BitVec.ofNat 64 n)) (fits : n < 2 ^ 64) (lo : low ≤ n)
     (hi : n ≤ high) : target.SpIn low high state :=
-  ⟨_, held, by simp only [BitVec.toNat_ofNat]; omega, by simp only [BitVec.toNat_ofNat]; omega⟩
+  ⟨_, held, by simp only [target, BitVec.toNat_ofNat]; omega, by simp only [target, BitVec.toNat_ofNat]; omega⟩
 
 /-- A load apart from the words a run writes, all bytes defined, reads what it read before. -/
 theorem loadAt_writes {regs : List Reg} {words : List Nat} {state next : MachState}
     (writes : target.Writes regs words state next) (defined : ∀ a, state.undef a = false) {a : Nat}
     (apart : ∀ w ∈ words, w + 8 ≤ a ∨ a + 8 ≤ w) : next.loadAt 8 a = state.loadAt 8 a :=
-  loadAt_congr writes.regions (fun _ _ => writes.bytes _ fun w hw => by have := apart w hw; omega)
+  loadAt_congr writes.regions (fun _ _ => writes.bytes _ fun w hw => by have := apart w hw; have hwb : target.wordBytes = 8 := rfl; rw [hwb]; omega)
     (fun i _ => (writes.defined defined (a + i)).trans (defined (a + i)).symm)
 
 /-- The word a return finds is the one at `rsp`. -/
@@ -209,6 +209,8 @@ structure EnterReady (frame : Frame) (top : Nat) (entry : MachState) : Prop wher
   kept : ∀ r ∈ Reg.rbp :: calleeSaved, (entry.regs r).isSome
   /-- the saved registers are callee-saved -/
   saved : ∀ r ∈ frame.savedRegs, r ∈ calleeSaved
+  /-- the frame uses 8-byte words -/
+  wordBytes : frame.wordBytes = 8
 
 /-- `rbp` and the saved registers are not `rsp` and hold their values at entry. -/
 theorem EnterReady.value {frame : Frame} {top : Nat} {entry : MachState}
@@ -238,8 +240,10 @@ theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
     (ready : EnterReady frame top entry) : ∃ headed : MachState,
       target.RunsIn (top - frame.stackBytes) top (enter frame) entry headed ∧
       HeadDone frame top entry headed := by
-  have stack : frame.stackBytes = frame.bodyBytes + 8 * frame.savedRegs.length + 16 := rfl
+  have stack : frame.stackBytes = frame.bodyBytes + 8 * frame.savedRegs.length + 16 := by
+    simp [Frame.stackBytes, Frame.rbpOffset, ready.wordBytes]
   have room := ready.room
+  rw [stack] at room
   obtain ⟨pushed, runRbp, rbpDone, rbpWrites⟩ := pushes_run top (fun r => (entry.regs r).getD 0) [.rbp] 1
     entry ⟨by simpa using ready.rsp, fun r hr => ready.value r (by simp at hr; simp [hr]),
       ⟨by simp; omega, room.2⟩,
@@ -286,6 +290,7 @@ theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
 
 /-- **`enter` runs**, as `SelTarget.Patterns.enter_runs` states it, read off `head_run`. -/
 theorem enter_runs : ∀ (frame : Frame) (state : MachState) (top : Nat) (retAddr : BitVec 64),
+    frame.wordBytes = 8 →
     state.regs .rsp = some (BitVec.ofNat 64 (top - 8)) → state.load 8 (Sel.slotMem 0) = some retAddr →
     top < 2 ^ 64 → frame.stackBytes ≤ top → top % 16 = 0 →
     state.mem.writable (top - frame.stackBytes) frame.stackBytes = true →
@@ -299,19 +304,23 @@ theorem enter_runs : ∀ (frame : Frame) (state : MachState) (top : Nat) (retAdd
           (frame.stackBytes - frame.bodyBytes) a = false → next.mem.bytes a = state.mem.bytes a) ∧
       next.mem.regions = state.mem.regions ∧ (∀ a, next.undef a = false) ∧
       next.world = state.world ∧ next.exitStatus = state.exitStatus := by
-  intro frame state top retAddr rsp _ fits room _ writable defined kept saved
-  obtain ⟨headed, ran, done⟩ := head_run ⟨rsp, ⟨room, fits⟩, writable, defined, kept, saved⟩
-  have stack : frame.stackBytes = frame.bodyBytes + 8 * frame.savedRegs.length + 16 := rfl
+  intro frame state top retAddr hwb rsp _ fits room _ writable defined kept saved
+  obtain ⟨headed, ran, done⟩ := head_run ⟨rsp, ⟨room, fits⟩, writable, defined, kept, saved, hwb⟩
+  have stack : frame.stackBytes = frame.bodyBytes + 8 * frame.savedRegs.length + 16 := by
+    simp [Frame.stackBytes, Frame.rbpOffset, hwb]
+  rw [stack] at room
   refine ⟨headed, ran, done.rsp, done.rbp, fun r ne ne' _ => writes_kept done.writes
     (by simp [ne, ne']), done.writes.defRegs, fun a out => done.writes.bytes a fun w hw => ?_,
     done.writes.regions, done.writes.defined defined, done.writes.world, done.writes.exitStatus⟩
   obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hw
   simp [inRange] at out hi
+  have : target.wordBytes = 8 := rfl
   omega
 
 /-- **`leave` runs**, popping back the words `HeadDone.loads` reads. -/
 theorem leave_runs : ∀ (frame : Frame) (entry headed state : MachState) (top : Nat)
     (retAddr : BitVec 64),
+    frame.wordBytes = 8 →
     entry.regs .rsp = some (BitVec.ofNat 64 (top - 8)) → top < 2 ^ 64 →
     frame.stackBytes ≤ top → top % 16 = 0 →
     entry.mem.writable (top - frame.stackBytes) frame.stackBytes = true →
@@ -329,12 +338,14 @@ theorem leave_runs : ∀ (frame : Frame) (entry headed state : MachState) (top :
         r ∉ regConv.reserved → next.regs r = state.regs r) ∧
       next.mem = state.mem ∧ (∀ a, next.undef a = false) ∧
       next.world = state.world ∧ next.exitStatus = state.exitStatus := by
-  intro frame entry headed state top retAddr rsp fits room _ writable defined kept saved ret ran
+  intro frame entry headed state top retAddr hwb rsp fits room _ writable defined kept saved ret ran
     stateRsp bytes regions stateDefined
-  have ready : EnterReady frame top entry := ⟨rsp, ⟨room, fits⟩, writable, defined, kept, saved⟩
+  have ready : EnterReady frame top entry := ⟨rsp, ⟨room, fits⟩, writable, defined, kept, saved, hwb⟩
   obtain ⟨headed', ran', done⟩ := head_run ready
   obtain rfl := ran.det ran'
-  have stack : frame.stackBytes = frame.bodyBytes + 8 * frame.savedRegs.length + 16 := rfl
+  have stack : frame.stackBytes = frame.bodyBytes + 8 * frame.savedRegs.length + 16 := by
+    simp [Frame.stackBytes, Frame.rbpOffset, hwb]
+  rw [stack] at room
   have same : ∀ a, top - 8 * (frame.savedRegs.length + 2) ≤ a → a + 8 ≤ top →
       state.loadAt 8 a = headed.loadAt 8 a := fun a lo hi =>
     loadAt_congr (regions.trans done.writes.regions.symm)

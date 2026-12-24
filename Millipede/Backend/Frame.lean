@@ -38,6 +38,8 @@ structure Frame (R : Type) where
   spillSlots : Nat
   /-- the size of the data block in bytes -/
   dataBytes : Nat
+  /-- the bytes per machine word -/
+  wordBytes : Nat := 8
   deriving DecidableEq, Repr, Inhabited
 
 namespace Frame
@@ -45,26 +47,29 @@ namespace Frame
 variable {R : Type}
 
 /-- The offset from the stack pointer of save slot `i`, above the outgoing arguments. -/
-def saveOffset (frame : Frame R) (i : Nat) : Nat := 8 * frame.outArgWords + 8 * i
+def saveOffset (frame : Frame R) (i : Nat) : Nat :=
+  frame.wordBytes * frame.outArgWords + frame.wordBytes * i
 
 /-- The offset from the stack pointer of spill slot `n`, above the save slots. -/
 def spillOffset (frame : Frame R) (n : Nat) : Nat :=
-  8 * frame.outArgWords + 8 * frame.saveSlots + 8 * n
+  frame.wordBytes * frame.outArgWords + frame.wordBytes * frame.saveSlots + frame.wordBytes * n
 
 /-- The offset from the stack pointer of the data block, above the spill slots, 16-aligned. -/
 def dataOffset (frame : Frame R) : Nat :=
-  roundUp16 (8 * frame.outArgWords + 8 * frame.saveSlots + 8 * frame.spillSlots)
+  roundUp16 (frame.wordBytes * frame.outArgWords + frame.wordBytes * frame.saveSlots +
+    frame.wordBytes * frame.spillSlots)
 
 /-- The bytes below the saved registers, with them a multiple of 16, so the body's `sp` aligns. -/
 def bodyBytes (frame : Frame R) : Nat :=
-  roundUp16 (frame.dataOffset + frame.dataBytes + 8 * frame.savedRegs.length)
-    - 8 * frame.savedRegs.length
+  roundUp16 (frame.dataOffset + frame.dataBytes + frame.wordBytes * frame.savedRegs.length)
+    - frame.wordBytes * frame.savedRegs.length
 
 /-- The offset from the stack pointer of the saved frame pointer, where the frame pointer points. -/
-def rbpOffset (frame : Frame R) : Nat := frame.bodyBytes + 8 * frame.savedRegs.length
+def rbpOffset (frame : Frame R) : Nat := frame.bodyBytes + frame.wordBytes * frame.savedRegs.length
 
 /-- The offset from `sp` of incoming stack argument word `i`, above the frame record. -/
-def incomingOffset (frame : Frame R) (i : Nat) : Nat := frame.rbpOffset + 16 + 8 * i
+def incomingOffset (frame : Frame R) (i : Nat) : Nat :=
+  frame.rbpOffset + 16 + frame.wordBytes * i
 
 /-- The stack one call of the function occupies: the bytes between the caller's stack pointer at
 the call and the function's stack pointer in its body. -/
@@ -77,7 +82,9 @@ theorem stackBytes_aligned (frame : Frame R) : frame.stackBytes % 16 = 0 := by
 
 /-- The data block lies above the spill and save slots, so no spill or save touches it. -/
 theorem spill_below_data (frame : Frame R) (n : Nat) (h : n < frame.spillSlots) :
-    frame.spillOffset n + 8 ≤ frame.dataOffset := by
+    frame.spillOffset n + frame.wordBytes ≤ frame.dataOffset := by
+  have := Nat.mul_le_mul_left frame.wordBytes h
+  rw [Nat.mul_add_one] at this
   simp only [spillOffset, dataOffset, roundUp16]
   omega
 
@@ -117,6 +124,8 @@ structure FrameConv (R : Type) where
   syscallSaves : Nat
   /-- whether an instruction's pattern needs the save slots, by default a system call -/
   needsSaves : Lin.Instr (Loc R) → Bool := fun | .syscall _ _ => true | _ => false
+  /-- the bytes per machine word -/
+  wordBytes : Nat := 8
 
 /-- The stack argument words of one Lin instruction, nonzero only for a call with many arguments. -/
 def stackArgWords {R : Type} (argRegCount : Nat) : Lin.Instr (Loc R) → Nat
@@ -130,5 +139,6 @@ def Frame.layout {R : Type} [BEq R] (conv : FrameConv R) (fn : Lin.Fn (Loc R)) :
   saveSlots := if fn.code.any conv.needsSaves then conv.syscallSaves else 0
   spillSlots := fn.stackSlots
   dataBytes := fn.dataBytes
+  wordBytes := conv.wordBytes
 
 end Millipede.Backend

@@ -44,6 +44,8 @@ theorem locOk_spot {ctx : SelCtx} {loc : Loc Reg} (ok : target.LocOk ctx.frame l
     have h := allocatable_ne ok; exact ⟨.inl ok, h.2.1, h.1, fun _ e => by cases e; exact h.2.2⟩
   | stack n =>
     have := ctx.frame.spill_below_data n ok; have := SelTarget.dataOffset_le ctx.frame
+    have hstack : ctx.frame.bodyBytes + 16 ≤ ctx.frame.stackBytes := by
+      simp [Backend.Frame.stackBytes, Backend.Frame.rbpOffset]
     refine ⟨show _ + 8 ≤ _ by omega, ?_, ?_, fun _ e => by cases e⟩ <;>
       simp [Backend.SelCtx.spot, resultReg, scratch0]
 

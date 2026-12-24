@@ -73,7 +73,8 @@ def frameCode : target.FrameCode :=
 
 /-- **RISC-V's frame code runs as the shared proofs of the prologue and the epilogue need.** -/
 theorem frameFacts : frameCode.Facts :=
-  { enter := fun _ => rfl, leave := fun _ => rfl, retBytes := rfl, retAt := fun _ _ h => h.1,
+  { enter := fun _ _ => rfl, leave := fun _ _ => rfl, retBytes := rfl, retAt := fun _ _ h => h.1,
+    wordBytes_le := by decide,
     retAt_of := fun _ _ _ h h' => ⟨h', h.2⟩, scratch := by decide, raReserved := by decide,
     kept := by decide, callee := by decide,
     setFp := fun (_ : MachState) _ held =>
@@ -88,6 +89,7 @@ theorem frameFacts : frameCode.Facts :=
 
 /-- **The head of the prologue runs**, as `Patterns.enter_runs` says for RISC-V. -/
 theorem enter_runs : ∀ (frame : Frame) state (top : Nat) (retAddr : BitVec 64),
+    frame.wordBytes = target.wordBytes →
     target.regs state target.sp = some (BitVec.ofNat 64 (top - target.retBytes)) →
     target.retAt state retAddr → top < 2 ^ 64 → frame.stackBytes ≤ top → top % 16 = 0 →
     (target.mem state).writable (top - frame.stackBytes) frame.stackBytes = true →
@@ -108,6 +110,7 @@ theorem enter_runs : ∀ (frame : Frame) state (top : Nat) (retAddr : BitVec 64)
 the saved registers from the saved area, moves `sp` up to the frame record, reloads `s0` and `ra`
 from it and pops it. -/
 theorem leave_runs : ∀ (frame : Frame) entry headed state (top : Nat) (retAddr : BitVec 64),
+    frame.wordBytes = target.wordBytes →
     target.regs entry target.sp = some (BitVec.ofNat 64 (top - target.retBytes)) → top < 2 ^ 64 →
     frame.stackBytes ≤ top → top % 16 = 0 →
     (target.mem entry).writable (top - frame.stackBytes) frame.stackBytes = true →

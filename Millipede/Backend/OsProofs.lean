@@ -233,9 +233,9 @@ theorem callServiceFn_ranked {table : List (Nat × String)} {fn fn' : Lin.Fn Nat
 
 /-- What a run of a Lin function before and after `callServiceFn` requires of the source and target
 settings. This is proof-only evidence. -/
-structure ServiceSettingsAgree (table : List (Nat × String))
-    (Allowed : Nat → List (BitVec 64) → CallOutcome 64 → Prop)
-    (src dst : Setting Nat 64) : Prop where
+structure ServiceSettingsAgree {wordBits : Nat} (table : List (Nat × String))
+    (Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop)
+    (src dst : Setting Nat wordBits) : Prop where
   /-- both settings place the frame's data block at the same address -/
   dataAddr : dst.dataAddr = src.dataAddr
   /-- both settings initialize non-parameter slots with the same words at entry -/
@@ -249,21 +249,21 @@ structure ServiceSettingsAgree (table : List (Nat × String))
   /-- each `(num, sym)` in `table` implements `src`'s system call `num` when `Allowed` holds -/
   implements : ∀ num sym, (num, sym) ∈ table →
     ∀ world args mem out,
-      src.syscalls.perform src.oracle world mem (BitVec.ofNat 64 num :: args) = some out →
+      src.syscalls.perform src.oracle world mem (BitVec.ofNat wordBits num :: args) = some out →
       Allowed num args out →
       dst.calls sym world args mem = some out
 
 /-- Two settings differing only in `calls` agree whenever the source destroys no frame slot,
 `calls'` agrees with `src.calls` on non-service symbols, and `calls'` implements every table entry
 under `Allowed`. -/
-theorem ServiceSettingsAgree.withCalls {table : List (Nat × String)}
-    {Allowed : Nat → List (BitVec 64) → CallOutcome 64 → Prop}
-    {src : Setting Nat 64} {calls' : CallEnv 64}
+theorem ServiceSettingsAgree.withCalls {wordBits : Nat} {table : List (Nat × String)}
+    {Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop}
+    {src : Setting Nat wordBits} {calls' : CallEnv wordBits}
     (srcKeeps : ∀ slot, src.clobbered slot = false)
     (nonService : ∀ sym, sym ∉ table.map Prod.snd → calls' sym = src.calls sym)
     (implements : ∀ num sym, (num, sym) ∈ table →
       ∀ world args mem out,
-        src.syscalls.perform src.oracle world mem (BitVec.ofNat 64 num :: args) = some out →
+        src.syscalls.perform src.oracle world mem (BitVec.ofNat wordBits num :: args) = some out →
         Allowed num args out →
         calls' sym world args mem = some out) :
     ServiceSettingsAgree table Allowed src { src with calls := calls' } :=
@@ -271,31 +271,31 @@ theorem ServiceSettingsAgree.withCalls {table : List (Nat × String)}
 
 /-- Every system call executed during the first `steps` steps of running `fn` on `call` under
 `setting` satisfies `Allowed`. This is proof-only evidence. -/
-def SyscallsAllowed (Allowed : Nat → List (BitVec 64) → CallOutcome 64 → Prop)
-    (setting : Setting Nat 64) (fn : Fn Nat) (call : CallInputs 64) (steps : Nat) : Prop :=
+def SyscallsAllowed {wordBits : Nat} (Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop)
+    (setting : Setting Nat wordBits) (fn : Fn Nat) (call : CallInputs wordBits) (steps : Nat) : Prop :=
   ∀ entryState, fn.entry setting call.args call.mem call.world = some entryState →
     ∀ stepIdx mid, stepIdx < steps →
       runSteps setting fn.code stepIdx (.running entryState) = some (.running mid) →
       ∀ num rest dst out, fn.code[mid.pc]? = some (.syscall (.imm num :: rest) dst) →
         setting.syscalls.perform setting.oracle mid.world mid.mem
-          (BitVec.ofNat 64 num :: Operand.evalList mid.vals rest) = some out →
+          (BitVec.ofNat wordBits num :: Operand.evalList mid.vals rest) = some out →
         Allowed num (Operand.evalList mid.vals rest) out
 
-private theorem noClobber_vals {st : Setting Nat 64} (keeps : ∀ slot, st.clobbered slot = false)
-    (count : Nat) (vals : Nat → Word 64) :
+private theorem noClobber_vals {wordBits : Nat} {st : Setting Nat wordBits}
+    (keeps : ∀ slot, st.clobbered slot = false) (count : Nat) (vals : Nat → Word wordBits) :
     (fun slot => if st.clobbered slot then st.junk count slot else vals slot) = vals := by
   funext slot; simp [keeps slot]
 
-private theorem step_callService {table : List (Nat × String)}
-    {Allowed : Nat → List (BitVec 64) → CallOutcome 64 → Prop}
+private theorem step_callService {wordBits : Nat} {table : List (Nat × String)}
+    {Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop}
     {fn fn' : Fn Nat} (ok : callServiceFn table fn = .ok fn')
-    {src dst : Setting Nat 64} (agree : ServiceSettingsAgree table Allowed src dst)
+    {src dst : Setting Nat wordBits} (agree : ServiceSettingsAgree table Allowed src dst)
     (agreeCode : ∀ sym ∈ callSyms fn.code, dst.calls sym = src.calls sym)
-    {state : State Nat 64} {config : Config Nat 64}
+    {state : State Nat wordBits} {config : Config Nat wordBits}
     (stepAllowed : ∀ num rest dstLoc out,
       fn.code[state.pc]? = some (.syscall (.imm num :: rest) dstLoc) →
       src.syscalls.perform src.oracle state.world state.mem
-        (BitVec.ofNat 64 num :: Operand.evalList state.vals rest) = some out →
+        (BitVec.ofNat wordBits num :: Operand.evalList state.vals rest) = some out →
       Allowed num (Operand.evalList state.vals rest) out)
     (hstep : step src fn.code state = some config) :
     step dst fn'.code state = some config := by
@@ -309,7 +309,7 @@ private theorem step_callService {table : List (Nat × String)}
       rw [step_syscall src found] at hstep
       obtain ⟨outcome, perf, rest⟩ := Option.bind_eq_some_iff.mp hstep
       have perf' : src.syscalls.perform src.oracle state.world state.mem
-          (BitVec.ofNat 64 number :: Operand.evalList state.vals args) = some outcome := by
+          (BitVec.ofNat wordBits number :: Operand.evalList state.vals args) = some outcome := by
         simpa [Operand.evalList, Operand.eval] using perf
       obtain ⟨_, _, memTable, _⟩ := List.lookup_eq_some_iff.mp looked
       have callEq := agree.implements number symbol (by simp [memTable]) state.world
@@ -333,17 +333,17 @@ private theorem step_callService {table : List (Nat × String)}
       | store _ _ _ _ | loadIdx _ _ _ _ _ _ | storeIdx _ _ _ _ _ _ | label _ | tick _ | ret _ =>
         simpa [step, found, found', State.jump, callServiceFn_findLabel ok] using hstep
 
-private theorem runSteps_callService {table : List (Nat × String)}
-    {Allowed : Nat → List (BitVec 64) → CallOutcome 64 → Prop}
+private theorem runSteps_callService {wordBits : Nat} {table : List (Nat × String)}
+    {Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop}
     {fn fn' : Fn Nat} (ok : callServiceFn table fn = .ok fn')
-    {src dst : Setting Nat 64} (agree : ServiceSettingsAgree table Allowed src dst)
+    {src dst : Setting Nat wordBits} (agree : ServiceSettingsAgree table Allowed src dst)
     (agreeCode : ∀ sym ∈ callSyms fn.code, dst.calls sym = src.calls sym) :
-    ∀ (steps : Nat) (state : State Nat 64) (config : Config Nat 64),
+    ∀ (steps : Nat) (state : State Nat wordBits) (config : Config Nat wordBits),
       (∀ stepIdx mid, stepIdx < steps →
         runSteps src fn.code stepIdx (.running state) = some (.running mid) →
         ∀ num rest dstLoc out, fn.code[mid.pc]? = some (.syscall (.imm num :: rest) dstLoc) →
           src.syscalls.perform src.oracle mid.world mid.mem
-            (BitVec.ofNat 64 num :: Operand.evalList mid.vals rest) = some out →
+            (BitVec.ofNat wordBits num :: Operand.evalList mid.vals rest) = some out →
           Allowed num (Operand.evalList mid.vals rest) out) →
       runSteps src fn.code steps (.running state) = some config →
       runSteps dst fn'.code steps (.running state) = some config
@@ -367,14 +367,14 @@ private theorem runSteps_callService {table : List (Nat × String)}
 implements each `(num, sym)` in `table` under `Allowed`, and `fn` calls no service symbol directly,
 every terminating `Lin.Fn.run` of `fn` whose executed syscalls satisfy `Allowed` is matched by
 `Lin.Fn.run` of `fn'` with the same outcome, cost and step count. -/
-theorem callServiceFn_sound
-    (Allowed : Nat → List (BitVec 64) → CallOutcome 64 → Prop)
+theorem callServiceFn_sound {wordBits : Nat}
+    (Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop)
     {table : List (Nat × String)} {fn fn' : Fn Nat}
     (ok : callServiceFn table fn = .ok fn')
-    {src dst : Setting Nat 64}
+    {src dst : Setting Nat wordBits}
     (agree : ServiceSettingsAgree table Allowed src dst)
     (noServiceCalls : ∀ sym ∈ callSyms fn.code, sym ∉ table.map Prod.snd)
-    (call : CallInputs 64) {steps : Nat} {out : Returned 64}
+    (call : CallInputs wordBits) {steps : Nat} {out : Returned wordBits}
     (ran : fn.run src call.args call.mem call.world steps = some (.returned out))
     (syscallsOk : SyscallsAllowed Allowed src fn call steps) :
     fn'.run dst call.args call.mem call.world steps = some (.returned out) := by
@@ -391,14 +391,14 @@ theorem callServiceFn_sound
 
 /-- When `fn` returns `out` under `src` and every step-bounded execution returning `out` satisfies
 `Allowed`, `fn'` returns `out` under `dst` as well. -/
-theorem callServiceFn_runs
-    (Allowed : Nat → List (BitVec 64) → CallOutcome 64 → Prop)
+theorem callServiceFn_runs {wordBits : Nat}
+    (Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop)
     {table : List (Nat × String)} {fn fn' : Fn Nat}
     (ok : callServiceFn table fn = .ok fn')
-    {src dst : Setting Nat 64}
+    {src dst : Setting Nat wordBits}
     (agree : ServiceSettingsAgree table Allowed src dst)
     (noServiceCalls : ∀ sym ∈ callSyms fn.code, sym ∉ table.map Prod.snd)
-    (call : CallInputs 64) {out : Returned 64}
+    (call : CallInputs wordBits) {out : Returned wordBits}
     (runs : fn.Runs src call.args call.mem call.world out)
     (syscallsOk : ∀ steps,
       fn.run src call.args call.mem call.world steps = some (.returned out) →

@@ -409,7 +409,7 @@ private theorem windows_core_realises_of_flat {core : Core.Ctx} {f : Core.Fn} {f
     (hio : ∀ vals w r, smaller vals w = some r →
       ∀ ev ∈ r.world.drop w.length, ev.call.name = .syscall 0 ∨ ev.call.name = .syscall 1 →
         ∃ fd len, ev.call.args = [fd, len] ∧ fd < 3 ∧ len < 2 ^ 32) :
-    Link.RealisesCoreAt windowsLink env placement.code placement.codeBase
+    Link.RealisesCoreAt windowsLink (hbits := rfl) env placement.code placement.codeBase
       (windowsLink.stackNeed placement allocated) cost f.sig smaller := by
   intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined
     convOk represents coreReturns
@@ -435,7 +435,7 @@ private theorem windows_core_realises_of_flat {core : Core.Ctx} {f : Core.Fn} {f
     simp [flatMem, withMachineBlock, notBlock]
   have agree : Link.AgreeAccessible linMem flatMem :=
     { regions := rfl, bytes := fun a r => outside a (notStack a r) }
-  have sameView := agree.callView .w64 f.sig conv vals (args.map BitVec.toNat)
+  have sameView := agree.callView windowsLink.width f.sig conv vals (args.map BitVec.toNat)
   have noRegion : ∀ addr, Link.callStack windowsLink sp need addr = true →
       (flatMem.regions.any (·.contains addr)) = false := fun addr free => by
     cases hcov : flatMem.regions.any (·.contains addr) with
@@ -444,15 +444,14 @@ private theorem windows_core_realises_of_flat {core : Core.Ctx} {f : Core.Fn} {f
       have hF := notStack addr (by rw [Link.Memory.readable_one]; exact hcov)
       rw [free] at hF
       cases hF
-  obtain ⟨out, ⟨fuel, flatCost, ran, flatCostLe⟩, outRepresents⟩ := Lower.statement .w64 core
+  obtain ⟨out, ⟨fuel, flatCost, ran, flatCostLe⟩, outRepresents⟩ := Lower.statement windowsLink.width core
     (Link.flatCtx windowsLink env (windowsServiceCalls (windowsTarget.oracle env) calls))
     f flatFn dataAddr (Link.callStack windowsLink sp need) compiled.lowered
     (compiled.premises sp entryOk.aligned entryOk.stackRoom.1 entryOk.noWrap) conv convOk vals
     (windowsLink.world entry) result (args.map BitVec.toNat) flatMem (Link.map_toNat_lt args)
     (by rw [congrArg (·.represents) sameView]; exact represents) noRegion
     (hsub vals (windowsLink.world entry) result (Lower.callView_refFree represents) coreReturns)
-  change Flat.Fn.run _ _ _ _ _ ((args.map BitVec.toNat).map (BitVec.ofNat 64)) _ = _ at ran
-  rw [Link.map_ofNat_toNat args] at ran
+  erw [Link.map_ofNat_toNat args] at ran
   have hioOut : ∀ ev ∈ out.world.drop (windowsLink.world entry).length,
       ev.call.name = .syscall 0 ∨ ev.call.name = .syscall 1 →
       ∃ fd len, ev.call.args = [fd, len] ∧ fd < 3 ∧ len < 2 ^ 32 := by
@@ -589,7 +588,7 @@ theorem windows_core_realises {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
     (hio : ∀ vals w r, smaller vals w = some r →
       ∀ ev ∈ r.world.drop w.length, ev.call.name = .syscall 0 ∨ ev.call.name = .syscall 1 →
         ∃ fd len, ev.call.args = [fd, len] ∧ fd < 3 ∧ len < 2 ^ 32) :
-    Link.RealisesCore windowsLink env placement.code placement.codeBase
+    Link.RealisesCore windowsLink (hbits := rfl) env placement.code placement.codeBase
       (windowsLink.stackNeed placement allocated) none f.sig smaller :=
   windows_core_realises_of_flat compiled (fun _ entry sp retAddr args linMem hidden out fuel
       flatCost codeIn entryOk view defined hioOut ran _ =>
@@ -623,7 +622,7 @@ theorem windows_core_realises_within {core : Core.Ctx} {f : Core.Fn} {flatFn : F
     (hio : ∀ vals w r, smaller vals w = some r →
       ∀ ev ∈ r.world.drop w.length, ev.call.name = .syscall 0 ∨ ev.call.name = .syscall 1 →
         ∃ fd len, ev.call.args = [fd, len] ∧ fd < 3 ∧ len < 2 ^ 32) :
-    Link.RealisesCoreAt windowsLink env placement.code placement.codeBase
+    Link.RealisesCoreAt windowsLink (hbits := rfl) env placement.code placement.codeBase
       (windowsLink.stackNeed placement allocated) (fun vals => some (bound vals)) f.sig smaller :=
   windows_core_realises_of_flat compiled (fun vals entry sp retAddr args linMem hidden out fuel
       flatCost codeIn entryOk view defined hioOut ran flatCostLe =>

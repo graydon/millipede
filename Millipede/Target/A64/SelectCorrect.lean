@@ -65,4 +65,7 @@ abbrev target : Backend.SelTarget where
   assemble := assemble
   patch := Backend.patchedBytes
 
+@[simp] theorem target_wordBits : target.wordBits = 64 := rfl
+@[simp] theorem target_wordBytes : target.wordBytes = 8 := rfl
+
 end Millipede.A64

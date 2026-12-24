@@ -100,7 +100,7 @@ address. This is proof-only evidence, the facts the build and the loader establi
 structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc L.Reg))
     (env : L.Env) (placement : Backend.Placement) : Prop where
   /-- the branch pass, register allocation and their checkers accept the linearized function -/
-  backend : Backend.runFn L.kit.conv 64 (Linearize.fn flatFn) = .ok allocated
+  backend : Backend.runFn L.kit.conv L.wordBits (Linearize.fn flatFn) = .ok allocated
   /-- selection and the assembler accept the allocated function, and its calls are patched -/
   emitted : ∃ (instrs : List L.Instr) (asm : Backend.AsmOut) (bytes : List UInt8),
     L.kit.select allocated = .ok instrs ∧ L.assemble instrs = .ok asm ∧
@@ -111,12 +111,12 @@ structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn) (allocated : Lin.Fn (
 data block where the frame of the allocated function `allocated` puts it, holding the machine's
 bytes there: the function returns `out`, its run adding the block's region at entry and removing
 it at return. -/
-def flatMeaning (L : LinkTarget) (ctx : Flat.Ctx 64) (flatFn : Flat.Fn)
-    (allocated : Lin.Fn (Lin.Loc L.Reg)) (sp : BitVec 64) (machMem : Memory) (world : World)
-    (args : List (BitVec 64)) (linMem : Memory) (outcome : CallOutcome 64) : Prop :=
+def flatMeaning (L : LinkTarget) (ctx : Flat.Ctx L.wordBits) (flatFn : Flat.Fn)
+    (allocated : Lin.Fn (Lin.Loc L.Reg)) (sp : BitVec L.wordBits) (machMem : Memory) (world : World)
+    (args : List (BitVec L.wordBits)) (linMem : Memory) (outcome : CallOutcome L.wordBits) : Prop :=
   let frame : Backend.Frame L.Reg := L.frameOf allocated
   let dataAddr : Nat := L.dataAddrAt frame sp
-  ∃ (fuel : Nat) (out : Flat.Returned 64),
+  ∃ (fuel : Nat) (out : Flat.Returned L.wordBits),
     flatFn.run ctx fuel dataAddr world args
         (Backend.withMachineBlock linMem machMem dataAddr frame.dataBytes) =
       .returned out ∧
@@ -126,7 +126,7 @@ def flatMeaning (L : LinkTarget) (ctx : Flat.Ctx 64) (flatFn : Flat.Fn)
 theorem realises_mono {L : LinkTarget} {env : L.Env} {code : List Backend.CodePiece}
     {addr need : Nat} {hiddenResult : Bool}
     {weaker stronger :
-      BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
+      BitVec L.wordBits → Memory → World → List (BitVec L.wordBits) → Memory → CallOutcome L.wordBits → Prop}
     (sub : ∀ sp machMem world args mem outcome, weaker sp machMem world args mem outcome →
       stronger sp machMem world args mem outcome)
     (realises : L.Realises env code addr need hiddenResult stronger) :
@@ -142,7 +142,7 @@ backend's passes keep it under the setting in which calls destroy the caller-sav
 meaning, by the target's `SelectCorrect`. -/
 theorem flat_realises {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.Fn}
     {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
-    {calls : CallEnv 64} (compiled : FlatCompiled flatFn allocated env placement)
+    {calls : CallEnv L.wordBits} (compiled : FlatCompiled flatFn allocated env placement)
     (callees : L.CalleesRealise env placement calls (Backend.callSyms allocated.code)
       allocated.hiddenCalls) :
     L.Realises env placement.code placement.codeBase (L.stackNeed placement allocated)
@@ -154,9 +154,9 @@ theorem flat_realises {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.Fn}
   -- a Flat return is a Lin return of the linearized function, and then of the allocated one
   rintro sp machMem world args linMem outcome ⟨fuel, out, ran, rfl⟩
   refine ⟨fun _ _ => 0, out, ?_, rfl⟩
-  exact Backend.runFn_sound (by decide) ⟨_, _, compiled.backend⟩
+  exact Backend.runFn_sound (by rcases proved.wordBits_eq with h | h <;> omega) ⟨_, _, compiled.backend⟩
     ⟨_, _, { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl,
              srcKeeps := fun _ => rfl, dstClobbers := fun _ clobbers => clobbers }⟩
-    ⟨args, _, world⟩ out (Linearize.correct 64 ⟨_, _, ⟨args, _, world⟩⟩ flatFn fuel out ran)
+    ⟨args, _, world⟩ out (Linearize.correct L.wordBits ⟨_, _, ⟨args, _, world⟩⟩ flatFn fuel out ran)
 
 end Millipede.Link

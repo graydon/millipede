@@ -38,11 +38,11 @@ def rootView (mem : Memory) (addr bytes : Nat) : Memory :=
 /-- What a call of a function of the reactor's signature shows when the root's address is its
 argument and the root's bytes hold its value: the argument represents the root, and the one span
 is the root's. -/
-theorem callView_root {rootTy : Core.Ty} {root : Core.Val} {bytes : List UInt8} {mem : Memory}
-    {addr : Nat} (encoded : rootTy.encode .w64 root = some bytes)
+theorem callView_root {width : Core.Width} {rootTy : Core.Ty} {root : Core.Val} {bytes : List UInt8}
+    {mem : Memory} {addr : Nat} (encoded : rootTy.encode width root = some bytes)
     (held : mem.readBytes addr bytes.length = bytes) (writable : mem.writable addr bytes.length = true)
-    (fits : addr + bytes.length ≤ 2 ^ Core.Width.w64.bits) :
-    Lower.callView .w64 { params := [.ref true rootTy], result := .unit } reactorConvention [root]
+    (fits : addr + bytes.length ≤ 2 ^ width.bits) :
+    Lower.callView width { params := [.ref true rootTy], result := .unit } reactorConvention [root]
         [addr] mem = ⟨true, [⟨addr, bytes.length, true⟩]⟩ := by
   simp [Lower.callView, Lower.argsView, Lower.paramView, Lower.holdsBytes, encoded, held, writable,
     fits, reactorConvention, Lower.paramWords, Lower.hiddenSpan, Lower.exclusiveApart,
@@ -50,10 +50,10 @@ theorem callView_root {rootTy : Core.Ty} {root : Core.Val} {bytes : List UInt8} 
 
 /-- Memory holds the final value of the root, the one exclusive reference of the reactor's
 signature, when it holds its encoding at the root's span. -/
-theorem finalsRepresent_root {rootTy : Core.Ty} {mem : Memory} {span : Lower.Span}
-    {root : Core.Val}
-    (represents : Lower.finalsRepresent .w64 mem [.ref true rootTy] [span] [root] = true) :
-    ∃ bytes, rootTy.encode .w64 root = some bytes ∧ mem.readBytes span.addr bytes.length = bytes := by
+theorem finalsRepresent_root {width : Core.Width} {rootTy : Core.Ty} {mem : Memory}
+    {span : Lower.Span} {root : Core.Val}
+    (represents : Lower.finalsRepresent width mem [.ref true rootTy] [span] [root] = true) :
+    ∃ bytes, rootTy.encode width root = some bytes ∧ mem.readBytes span.addr bytes.length = bytes := by
   simp only [Lower.finalsRepresent, ite_true, Bool.and_eq_true] at represents
   obtain ⟨found, -⟩ := represents
   split at found
@@ -202,11 +202,12 @@ abbrev Assumptions (target : Target) (run : HeadlineRun) : Prop :=
     run.config run.loaded run.sourceStart
 
 /-- The size of the root. -/
-abbrev rootBytes (run : HeadlineRun) : Nat := run.entry.root.size .w64
+abbrev rootBytes (run : HeadlineRun) (width : Core.Width := .w64) : Nat :=
+  run.entry.root.size width
 
 /-- The reactor's stub of the run's program. -/
-abbrev stub (run : HeadlineRun) : ReactorStub :=
-  { init := run.entry.init, step := run.entry.step, rootBytes := run.rootBytes }
+abbrev stub (run : HeadlineRun) (width : Core.Width := .w64) : ReactorStub :=
+  { init := run.entry.init, step := run.entry.step, rootBytes := run.rootBytes width }
 
 /-- The machine the run runs on: the loaded program's, with the entries of its C functions. -/
 abbrev env (run : HeadlineRun) (L : LinkTarget) : L.Env :=
@@ -237,7 +238,7 @@ structure HeadlineRun.CLinked (L : LinkTarget) (run : HeadlineRun) : Prop where
   stepEvents : L.StepsAddEvent (run.env L)
   /-- no symbol a unit declares is at a C entry -/
   apart : ∀ sym ∈ declaredSymbols (run.cUnits ++ run.units), ∀ addr,
-    run.built.cAddress L.toolchain run.config sym = some addr → addr < 2 ^ 64 →
+    run.built.cAddress L.toolchain run.config sym = some addr → addr < 2 ^ L.wordBits →
       L.cCall (run.env L) addr = none
   /-- each C function a compile calls has its entry at its symbol's address -/
   sites : ∀ steps, Steps L.toolchain run.units steps → ∀ step ∈ steps,
@@ -246,13 +247,16 @@ structure HeadlineRun.CLinked (L : LinkTarget) (run : HeadlineRun) : Prop where
     ∀ fn ∈ parts.rewritten.fns, ∀ site ∈ Lower.externSites fn.body, ∃ addr,
       run.built.cAddress L.toolchain run.config site.1 = some addr ∧
         L.cMade (run.env L) addr site.1 site.2 ∧ ∃ meaning, L.cCall (run.env L) addr = some meaning
+  /-- the word width matches `L.width.bits` -/
+  hbits : L.width.bits = L.wordBits
   /-- the machine's call of a C entry is Core's extern call -/
   agrees : ∀ (addr : Nat) (sym : String) (sig : Core.Sig) (meaning) (core : Core.Env)
     (free : Nat → Bool), L.cMade (run.env L) addr sym sig → L.cCall (run.env L) addr = some meaning →
-    Lower.RealisesC .w64 free sig
-      (({ width := .w64, env := core, oracle := L.oracle (run.env L) } : Core.Ctx).callExtern
+    Lower.RealisesC L.width free sig
+      (({ width := L.width, env := core, oracle := L.oracle (run.env L) } : Core.Ctx).callExtern
         (.cfn sym) sig)
-      fun world words mem out => meaning world (words.map (BitVec.ofNat 64)) mem = some out
+      fun world words mem out =>
+        meaning world (words.map (BitVec.ofNat L.wordBits)) mem = some (hbits ▸ out)
 
 /-- What the build places for `init` or `step`, which the reactor reaches after `stubSteps` of its
 own instructions: the symbol's meaning is the source's, its code sits where the reactor's call
@@ -264,15 +268,18 @@ structure EntryCode (L : LinkTarget) (run : HeadlineRun) (placement : Backend.Pl
   meaning : callee.meaning = run.meaning run.oracle callee.sym
   /-- the call reaches the code -/
   placed : placement.symbolAddr callee.sym = some callee.addr
+  /-- the word width matches `L.width.bits` -/
+  hbits : L.width.bits = L.wordBits
   /-- the code realises the meaning -/
-  realises : RealisesCore L (run.env L) placement.code callee.addr callee.need callee.cost
+  realises : RealisesCore L hbits (run.env L) placement.code callee.addr callee.need callee.cost
     run.entry.reactorSig callee.meaning
   /-- the stack holds at least the return address -/
   room : L.retBytes ≤ callee.need
   /-- the reactor's frame and the callee's stack fit the stack region -/
-  fits : L.stubStack run.rootBytes + callee.need ≤ run.config.stackSize
+  fits : L.stubStack (run.rootBytes L.width) + callee.need ≤ run.config.stackSize
   /-- they fit the stack bound -/
-  stack : ∀ bound, run.built.stackBound = some bound → L.stubStack run.rootBytes + callee.need ≤ bound
+  stack : ∀ bound, run.built.stackBound = some bound →
+    L.stubStack (run.rootBytes L.width) + callee.need ≤ bound
   /-- the reactor's instructions and the callee's fit the step bound -/
   steps : ∀ bound, run.built.stepBound = some bound →
     ∃ cost, callee.cost = some cost ∧ stubSteps + cost ≤ bound
@@ -295,7 +302,7 @@ structure ReactorCode (L : LinkTarget) (run : HeadlineRun) where
   /-- `step` -/
   step : Callee
   /-- the reactor assembles -/
-  assembled : L.assemble (L.reactorInstrs run.stub) = .ok asm
+  assembled : L.assemble (L.reactorInstrs (run.stub L.width)) = .ok asm
   /-- it is at an address the code's alignment divides -/
   aligned : placement.codeBase % L.codeAlign = 0
   /-- its calls are patched -/
@@ -303,7 +310,7 @@ structure ReactorCode (L : LinkTarget) (run : HeadlineRun) where
   /-- its bytes are a piece of the program's code -/
   piece : ⟨placement.codeBase, bytes⟩ ∈ placement.code
   /-- its first instruction is the entry -/
-  start : Backend.SelTarget.codeAddr placement asm 0 = BitVec.ofNat 64 run.loaded.entry
+  start : Backend.SelTarget.codeAddr placement asm 0 L.wordBits = BitVec.ofNat L.wordBits run.loaded.entry
   /-- the loaded memory holds the program's code -/
   codeIn : L.CodeIn (run.env L) run.loaded.memory placement.code
   /-- `init`'s symbol -/
@@ -311,9 +318,9 @@ structure ReactorCode (L : LinkTarget) (run : HeadlineRun) where
   /-- `step`'s symbol -/
   stepSym : step.sym = run.entry.step
   /-- `init`'s code -/
-  initCode : EntryCode L run placement (L.stubSteps run.rootBytes).1 init
+  initCode : EntryCode L run placement (L.stubSteps (run.rootBytes L.width)).1 init
   /-- `step`'s code -/
-  stepCode : EntryCode L run placement (L.stubSteps run.rootBytes).2 step
+  stepCode : EntryCode L run placement (L.stubSteps (run.rootBytes L.width)).2 step
 
 /-- The build and the loader place every program's reactor and the code of its `init` and `step`
 as `ReactorCode` says. `Millipede.Link.reactorCode_holds` proves it from the claims of the

@@ -21,8 +21,8 @@ open Millipede.Lin (Loc)
 /-! ## Lin's entry -/
 
 /-- Setting distinct destinations sets each to its own word. -/
-theorem setVals_getElem {L : Type} [DecidableEq L] {vals vals' : L → Word 64} :
-    ∀ {dsts : List L} {values : List (Word 64)},
+theorem setVals_getElem {L : Type} [DecidableEq L] {wordBits : Nat} {vals vals' : L → Word wordBits} :
+    ∀ {dsts : List L} {values : List (Word wordBits)},
       Lin.setVals vals dsts values = some vals' → dsts.Nodup →
       dsts.length = values.length ∧
         ∀ i (h : i < dsts.length) (h' : i < values.length), vals' dsts[i] = values[i]
@@ -38,8 +38,9 @@ theorem setVals_getElem {L : Type} [DecidableEq L] {vals vals' : L → Word 64} 
 
 /-- Lin's entry state: the parameters set to the argument words, and the caller's memory with the
 data block's region added. -/
-theorem fn_entry_some {L : Type} [DecidableEq L] {setting : Lin.Setting L 64} {fn : Lin.Fn L}
-    {args : List (Word 64)} {mem : Memory} {world : World} {lin : Lin.State L 64}
+theorem fn_entry_some {L : Type} [DecidableEq L] {wordBits : Nat}
+    {setting : Lin.Setting L wordBits} {fn : Lin.Fn L}
+    {args : List (Word wordBits)} {mem : Memory} {world : World} {lin : Lin.State L wordBits}
     (h : fn.entry setting args mem world = some lin) :
     Lin.setVals (setting.junk 0) fn.params args = some lin.vals ∧ lin.pc = 0 ∧
       lin.world = world ∧ lin.mem.bytes = mem.bytes ∧
@@ -51,7 +52,7 @@ theorem fn_entry_some {L : Type} [DecidableEq L] {setting : Lin.Setting L 64} {f
 /-- The Lin setting of a run's entry: calls destroy the caller-saved registers, and the data
 block is where the selected frame puts it. -/
 def EntryRun.setting {t : SelTarget} (run : t.EntryRun) (image : t.SelImage) :
-    Lin.Setting (Loc t.Reg) 64 :=
+    Lin.Setting (Loc t.Reg) t.wordBits :=
   { oracle := t.oracle image.env, syscalls := t.syscalls image.env, calls := image.calls,
     dataAddr := t.dataAddrAt (t.frameOf image.fn) run.sp, junk := run.junk,
     clobbered := t.kit.conv.callClobbers }
@@ -111,17 +112,23 @@ theorem paramMoves_dsts {t : SelTarget} (hiddenResult : Bool) (frame : Frame t.R
 
 /-- The offset of an incoming stack word is past the frame. -/
 theorem incomingOffset_eq {R : Type} (frame : Frame R) (j : Nat) :
-    frame.incomingOffset j = frame.stackBytes + 8 * j := rfl
+    frame.incomingOffset j = frame.stackBytes + frame.wordBytes * j := rfl
 
-/-- A frame word a parameter names is a spill slot, at a multiple of eight below the data block,
-and one a parameter arrives in is past the frame, at a multiple of eight below `2 ^ 63`. -/
-theorem param_slots {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
-    (ok : t.SelectOk fn instrs) {o : Nat} :
+/-- A frame word a parameter names is a spill slot, at a multiple of `t.wordBytes` below the data
+block, and one a parameter arrives in is past the frame, at a multiple of `t.wordBytes` below
+`2 ^ (t.wordBits - 1)`. -/
+theorem param_slots {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
+    {instrs : List t.Instr} (ok : t.SelectOk fn instrs) {o : Nat} :
     (Spot.slot o ∈ fn.params.map (t.kit.ctxOf fn).spot →
-      o % 8 = 0 ∧ o + 8 ≤ (t.frameOf fn).dataOffset) ∧
+      o % t.wordBytes = 0 ∧ o + t.wordBytes ≤ (t.frameOf fn).dataOffset) ∧
     (Spot.slot o ∈ (List.range fn.params.length).map (t.srcSpot fn.hiddenResult (t.frameOf fn)) →
-      o % 8 = 0 ∧ (t.frameOf fn).stackBytes ≤ o ∧ o < 2 ^ 63) := by
-  have := ok.paramsFit; have := (t.frameOf fn).stackBytes_aligned
+      o % t.wordBytes = 0 ∧ (t.frameOf fn).stackBytes ≤ o ∧ o < 2 ^ (t.wordBits - 1)) := by
+  have hfit := ok.paramsFit; have haligned := (t.frameOf fn).stackBytes_aligned
+  have hwb : (t.frameOf fn).wordBytes = t.wordBytes := laws.frameConv_wordBytes
+  have hbits : t.kit.wordBits = t.wordBits := laws.wordBits_kit
+  rw [hbits] at hfit
+  have hwbEq : t.wordBytes = 4 ∨ t.wordBytes = 8 := by
+    rcases laws.wordBits_eq with h | h <;> simp [wordBytes, h]
   refine ⟨fun h => ?_, fun h => ?_⟩
   · obtain ⟨loc, hloc, e⟩ := List.mem_map.mp h
     have locOk := ok.locs loc (List.mem_append_left _ hloc)
@@ -129,13 +136,21 @@ theorem param_slots {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.I
     | reg _ => cases e
     | stack n =>
       simp only [SelCtx.spot, Spot.slot.injEq, SelKit.locOk, decide_eq_true_eq] at e locOk; subst e
-      have := (t.frameOf fn).spill_below_data n locOk
-      exact ⟨by simp only [ctxOf_frame, Frame.spillOffset]; omega, this⟩
+      have := hwb ▸ (t.frameOf fn).spill_below_data n locOk
+      refine ⟨?_, this⟩
+      simp only [ctxOf_frame, Frame.spillOffset, hwb]
+      rcases hwbEq with hwb' | hwb' <;> rw [hwb'] <;> omega
   · obtain ⟨i, hi, e⟩ := List.mem_map.mp h
     simp only [List.mem_range, srcSpot] at hi e
     split at e
     · cases e
-    · simp only [Spot.slot.injEq, incomingOffset_eq] at e; subst e; omega
+    · simp only [Spot.slot.injEq, incomingOffset_eq, hwb] at e; subst e
+      have hmul : t.wordBytes * (i - (t.kit.conv.argRegs fn.hiddenResult).length) ≤
+          t.kit.frameConv.wordBytes * fn.params.length := by
+        rw [laws.frameConv_wordBytes]
+        exact Nat.mul_le_mul_left _ (by omega)
+      refine ⟨?_, by omega, by omega⟩
+      rcases hwbEq with hwb' | hwb' <;> rw [hwb'] <;> omega
 
 /-- **The parameter moves run.** From a state in the body of the frame where each parameter word
 is in the spot it arrives in, the parallel move of the prologue leaves each in its parameter's
@@ -147,8 +162,8 @@ theorem params_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       (SelKit.paramMoves (t.kit.conv.argRegs fn.hiddenResult) (t.frameOf fn)
         (fn.params.map (t.kit.ctxOf fn).spot)) = .ok paramCode)
     (distinct : allDistinct (fn.params.map (t.kit.ctxOf fn).spot) = true)
-    {base : BitVec 64} {headed : t.State} (body : t.InBody base (t.frameOf fn).stackBytes headed)
-    {word : Nat → BitVec 64} (values : ∀ i, i < fn.params.length →
+    {base : BitVec t.wordBits} {headed : t.State} (body : t.InBody base (t.frameOf fn).stackBytes headed)
+    {word : Nat → BitVec t.wordBits} (values : ∀ i, i < fn.params.length →
       t.spotValue headed (t.srcSpot fn.hiddenResult (t.frameOf fn) i) = some (word i)) :
     ∃ mach, t.Straight paramCode headed mach ∧
       (∀ i (h : i < fn.params.length),
@@ -156,7 +171,7 @@ theorem params_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       t.MovesWrite base (fn.params.map (t.kit.ctxOf fn).spot) headed mach := by
   let moves := SelKit.paramMoves (t.kit.conv.argRegs fn.hiddenResult) (t.frameOf fn)
     (fn.params.map (t.kit.ctxOf fn).spot)
-  let store : Spot t.Reg → BitVec 64 := fun s => (t.spotValue headed s).getD 0
+  let store : Spot t.Reg → BitVec t.wordBits := fun s => (t.spotValue headed s).getD 0
   obtain ⟨mach, run, dsts, writes⟩ := spotMoves_run laws patterns body
     (fun loc hl => ok.locs loc (List.mem_append_left _ hl)) (allDistinct_nodup distinct)
     ((List.range fn.params.length).map (t.srcSpot fn.hiddenResult (t.frameOf fn)))
@@ -165,7 +180,7 @@ theorem params_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       split at e
       · cases e; exact (laws.argRegs_ok _ _ (List.getElem_mem _)).1
       · cases e)
-    (fun o ho => ⟨((param_slots ok).2 ho).1, .inr ((param_slots ok).2 ho).2⟩)
+    (fun o ho => ⟨((param_slots laws ok).2 ho).1, .inr ((param_slots laws ok).2 ho).2⟩)
     moves (paramMoves_dsts _ _ _)
     (fun m hm s hs => by
       obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hm
@@ -242,7 +257,7 @@ says. This is proof-only evidence. -/
 structure HeadRan (t : SelTarget) (frame : Frame t.Reg) (top : Nat) (entry headed : t.State) :
     Prop where
   /-- the stack pointer is the body's -/
-  sp : t.regs headed t.sp = some (BitVec.ofNat 64 (top - frame.stackBytes))
+  sp : t.regs headed t.sp = some (BitVec.ofNat t.wordBits (top - frame.stackBytes))
   /-- no register but the stack and frame pointers and scratch registers is written -/
   regs : ∀ r, r ≠ t.sp → r ≠ t.fp → r ∉ t.kit.conv.scratch → t.regs headed r = t.regs entry r
   /-- no byte outside the saved area is written -/
@@ -260,13 +275,15 @@ theorem savedRegs_callee {t : SelTarget} (laws : t.Laws) (fn : Lin.Fn (Loc t.Reg
   exact laws.frameConv_calleeSaved ▸ hr.1
 
 /-- An incoming stack word above the frame lies outside the frame's saved area. -/
-private theorem incoming_apart_saved {top stackBytes bodyBytes idx j : Nat}
-    (hbody : bodyBytes ≤ stackBytes) (hfit : stackBytes + 8 * idx < 2 ^ 63)
-    (hle : stackBytes ≤ top) (htop : top < 2 ^ 64) (hj : j < 8) :
+private theorem incoming_apart_saved {wordBits wordBytes top stackBytes bodyBytes idx j : Nat}
+    (hbody : bodyBytes ≤ stackBytes) (hfit : stackBytes + wordBytes * idx < 2 ^ (wordBits - 1))
+    (hle : stackBytes ≤ top) (htop : top < 2 ^ wordBits) (hj : j < wordBytes)
+    (hbits : wordBits = 32 ∨ wordBits = 64) (hwb : wordBytes = wordBits / 8) :
     inRange (top - stackBytes + bodyBytes) (stackBytes - bodyBytes)
-      ((BitVec.ofNat 64 top + BitVec.ofNat 64 (8 * idx)).toNat + j) = false := by
+      ((BitVec.ofNat wordBits top + BitVec.ofNat wordBits (wordBytes * idx)).toNat + j) = false := by
   rw [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
-  simp only [inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not]; omega
+  simp only [inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+  rcases hbits with rfl | rfl <;> simp only [hwb, Nat.reduceDiv, Nat.reduceSub, Nat.reducePow] at hfit htop hj ⊢ <;> omega
 
 /-- **After the head of the prologue, each parameter word is where it arrives**: in its argument
 register, which the head keeps, or in the caller's stack word above the frame, which it does not
@@ -293,20 +310,27 @@ theorem head_args {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {ins
   · -- a stack word past the frame, which the head does not write even when its address wraps
     rw [← ready.ok.args.stackArgs i (by omega) (by omega)]
     simp only [spotValue, head.sp, Option.bind_some, wordAt, incomingOffset_eq]
-    have topEq : run.sp + BitVec.ofNat 64 t.retBytes = BitVec.ofNat 64 (run.sp.toNat + t.retBytes) :=
+    have topEq : run.sp + BitVec.ofNat t.wordBits t.retBytes =
+        BitVec.ofNat t.wordBits (run.sp.toNat + t.retBytes) :=
       BitVec.eq_of_toNat_eq (by
         rw [BitVec.toNat_add, ofNat_toNat_of_lt (by omega), ofNat_toNat_of_lt noWrap,
           Nat.mod_eq_of_lt noWrap])
-    have addr : BitVec.ofNat 64 (run.sp.toNat + t.retBytes - (t.frameOf fn).stackBytes) +
-        BitVec.ofNat 64 ((t.frameOf fn).stackBytes +
-          8 * (i - (t.kit.conv.argRegs fn.hiddenResult).length)) =
-        run.sp + BitVec.ofNat 64 t.retBytes +
-          BitVec.ofNat 64 (8 * (i - (t.kit.conv.argRegs fn.hiddenResult).length)) := by
-      rw [← BitVec.ofNat_add, ← Nat.add_assoc, Nat.sub_add_cancel (by omega), topEq,
-        ← BitVec.ofNat_add]
+    have addr : BitVec.ofNat t.wordBits (run.sp.toNat + t.retBytes - (t.frameOf fn).stackBytes) +
+        BitVec.ofNat t.wordBits ((t.frameOf fn).stackBytes +
+          (t.frameOf fn).wordBytes * (i - (t.kit.conv.argRegs fn.hiddenResult).length)) =
+        run.sp + BitVec.ofNat t.wordBits t.retBytes +
+          BitVec.ofNat t.wordBits (t.wordBytes * (i - (t.kit.conv.argRegs fn.hiddenResult).length)) := by
+      rw [show (t.frameOf fn).wordBytes = t.wordBytes from laws.frameConv_wordBytes, ← BitVec.ofNat_add, ← Nat.add_assoc, Nat.sub_add_cancel (by omega),
+        topEq, ← BitVec.ofNat_add]
     rw [addr, topEq]
+    have hmul : t.wordBytes * (i - (t.kit.conv.argRegs fn.hiddenResult).length) ≤
+        t.kit.frameConv.wordBytes * fn.params.length := by
+      rw [laws.frameConv_wordBytes]; exact Nat.mul_le_mul_left _ (by omega)
+    have hfit' : (t.frameOf fn).stackBytes +
+        t.wordBytes * (i - (t.kit.conv.argRegs fn.hiddenResult).length) < 2 ^ (t.wordBits - 1) := by
+      rw [← laws.wordBits_kit]; omega
     exact load8_congr head.regions (fun j lt => head.bytes _
-        (incoming_apart_saved this.2 (by omega) (by omega) noWrap lt))
+        (incoming_apart_saved this.2 hfit' (by omega) noWrap lt laws.wordBits_eq rfl))
       (fun j _ => by rw [head.defined, ready.defined])
 
 /-! ## The prologue simulates Lin's entry -/
@@ -317,7 +341,7 @@ with Lin's entry state on the caller's memory with the machine's bytes in the da
 frame records the state the head of the prologue leaves, which the epilogue reads. The run takes
 at most as many steps of `stepCode` as the selected code has instructions. -/
 theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
-    (run : t.EntryRun) (need : Nat) {addr : Nat} {linMem : Memory} {lin : Lin.State (Loc t.Reg) 64}
+    (run : t.EntryRun) (need : Nat) {addr : Nat} {linMem : Memory} {lin : Lin.State (Loc t.Reg) t.wordBits}
     (sel : t.kit.select image.fn = .ok image.instrs)
     (needLe : (t.frameOf image.fn).stackBytes ≤ need)
     (ready : t.EntryReady run need addr image.fn.hiddenResult linMem)
@@ -340,7 +364,7 @@ theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (ima
   -- the head of the prologue
   obtain ⟨headed, hRan, hSp, hFp, hRegs, hDef, hBytes, hRegions, hUndef, hWorld, hExit⟩ :=
     patterns.enter_runs (t.frameOf image.fn) run.entry (run.sp.toNat + t.retBytes) run.retAddr
-      (by simp [ready.ok.spAt]) ready.ok.retAt noWrap (by omega) aligned
+      laws.frameConv_wordBytes (by simp [ready.ok.spAt]) ready.ok.retAt noWrap (by omega) aligned
       (writable_sub room.2 (by omega) (by omega)) ready.defined ready.ok.keptDefined
       (savedRegs_callee laws image.fn)
   -- the parameter moves
@@ -348,10 +372,10 @@ theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (ima
   have nodup : image.fn.params.Nodup :=
     List.Pairwise.of_map _ (fun _ _ h e => h (e ▸ rfl)) (allDistinct_nodup distinct)
   have len := (setVals_getElem linVals nodup).1
-  have spNat : (BitVec.ofNat 64 (run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes)).toNat =
+  have spNat : (BitVec.ofNat t.wordBits (run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes)).toNat =
       run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes :=
     ofNat_toNat_of_lt (by omega)
-  have body : t.InBody (BitVec.ofNat 64 (run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes))
+  have body : t.InBody (BitVec.ofNat t.wordBits (run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes))
       (t.frameOf image.fn).stackBytes headed :=
     ⟨hSp, by rw [spNat]; omega, by
       rw [spNat, (access_of_regions hRegions _ _).2]; exact writable_sub room.2 (by omega) (by omega),
@@ -369,16 +393,16 @@ theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (ima
       rw [hinstrs, Nat.zero_add]; exact (List.getElem?_append_left h).trans (List.getElem?_eq_getElem h)
   -- what the moves write: the parameters' spill slots, below the data block
   have wordsIn : ∀ w ∈ (image.fn.params.map (t.kit.ctxOf image.fn).spot).flatMap
-      (t.spotWords (BitVec.ofNat 64 (run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes))),
+      (t.spotWords (BitVec.ofNat t.wordBits (run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes))),
       run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes ≤ w ∧
-        w + 8 ≤ run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes +
+        w + t.wordBytes ≤ run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes +
           (t.frameOf image.fn).dataOffset := fun w hw => by
     obtain ⟨s, hs, hw⟩ := List.mem_flatMap.mp hw
     cases s with
     | reg _ => simp [spotWords] at hw
     | slot o =>
       simp only [spotWords, List.mem_singleton] at hw; subst hw
-      have := (param_slots ok).1 hs; rw [spNat]; omega
+      have := (param_slots laws ok).1 hs; rw [spNat]; omega
   have machEntry : ∀ a, a < run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes ∨
       (run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes + (t.frameOf image.fn).dataOffset ≤ a ∧
         a < run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes + (t.frameOf image.fn).bodyBytes) ∨

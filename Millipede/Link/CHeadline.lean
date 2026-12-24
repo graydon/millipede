@@ -37,12 +37,12 @@ structure LinkTarget.CFacts (L : LinkTarget) : Prop where
   /-- a step adds at most one event -/
   stepEvents : ∀ oracle loaded entries, L.StepsAddEvent (L.withC (L.loadEnv oracle loaded) entries)
   /-- an address no entry is at is no C entry -/
-  noC : ∀ oracle loaded entries addr, addr < 2 ^ 64 → (∀ entry ∈ entries, entry.addr ≠ addr) →
+  noC : ∀ oracle loaded entries addr, addr < 2 ^ L.wordBits → (∀ entry ∈ entries, entry.addr ≠ addr) →
     L.cCall (L.withC (L.loadEnv oracle loaded) entries) addr = none
   /-- an entry alone at its address is the C entry of its function -/
   made : ∀ oracle loaded entries, ∀ entry ∈ entries,
-    (∀ other ∈ entries, other.addr = entry.addr → other = entry) → entry.addr < 2 ^ 64 →
-    ∀ sym sig, CEntry.ofSig entry.addr sym sig = .ok entry →
+    (∀ other ∈ entries, other.addr = entry.addr → other = entry) → entry.addr < 2 ^ L.wordBits →
+    ∀ sym sig, CEntry.ofSig entry.addr sym sig L.width = .ok entry →
       L.cMade (L.withC (L.loadEnv oracle loaded) entries) entry.addr sym sig ∧
         ∃ meaning, L.cCall (L.withC (L.loadEnv oracle loaded) entries) entry.addr = some meaning
   /-- the machine's call of C is Core's extern call -/
@@ -58,7 +58,7 @@ C entry of the function at the call's signature. -/
 theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) (cProved : L.CFacts)
     {run : HeadlineRun} {calls : List (String × Core.Sig)}
     (sites : ∀ steps, Steps L.toolchain run.units steps → CallSites L.toolchain steps calls)
-    (table : cEntries (run.built.cAddress L.toolchain run.config) calls = .ok run.entries)
+    (table : cEntries (run.built.cAddress L.toolchain run.config) calls L.width = .ok run.entries)
     (assumptions : run.Assumptions L.target) :
     run.CLinked L := by
   have facts := cEntries_facts table
@@ -79,7 +79,7 @@ theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) (cProve
   refine ⟨by rw [HeadlineRun.env, cProved.oracle, proved.loadEnv_oracle],
     by rw [HeadlineRun.env, cProved.syscalls, proved.loadEnv_syscalls],
     fun addr count => by rw [HeadlineRun.env, cProved.executable, proved.loadEnv_executable],
-    cProved.stepEvents _ _ _, ?_, ?_, ?_⟩
+    cProved.stepEvents _ _ _, ?_, ?_, L.width_bits proved.wordBits_eq, ?_⟩
   · -- a declared symbol is not at an entry's address
     intro sym declared addr placed below
     refine cProved.noC _ _ _ addr below fun entry member same => ?_
@@ -92,23 +92,24 @@ theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) (cProve
     have called := ((sites steps compiles) site).mpr
       ⟨step, member, parts, partsOk, fn, fnMember, siteMember⟩
     obtain ⟨entry, entryMember, addrIs, below, ofSig⟩ := facts.site site called
+    rw [L.width_bits proved.wordBits_eq] at below
     exact ⟨entry.addr, addrIs, cProved.made _ _ _ entry entryMember
       (facts.unique entry entryMember) below site.1 site.2 ofSig⟩
   · intro addr sym sig meaning core free made isC
-    exact cProved.ccall _ addr sym sig meaning core free made isC
+    exact cProved.ccall _ addr sym sig meaning core free (L.width_bits proved.wordBits_eq) made isC
 
 /-- **The headline theorem for programs that call C, of a Linux target**, from the theorems of the
 passes, the target's proof that its machine simulates the reactor and what it proves of the
 entries of C functions: it is `Compose.link_run` for the run whose machine holds the entries the
 table makes, which has what `CLinked` asks by `HeadlineRun.CLinked.of_table`. -/
 theorem Compose.link_cheadline {L : LinkTarget} (proved : L.Facts) (cProved : L.CFacts)
-    (reactorSim : ReactorCode.Holds L → ReactorSim L) :
+    (reactorSim : ReactorCode.Holds L → ReactorSim L) (h64 : L.wordBits = 64) :
     Headline.CStatement L := by
   intro meaning cUnits units cSymbols entry built oracle config loaded sourceStart calls entries
     assumptions sites table
   exact Compose.link_run proved reactorSim
     (run := { meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits, cSymbols,
               entries })
-    assumptions (HeadlineRun.CLinked.of_table proved cProved sites table assumptions)
+    assumptions (HeadlineRun.CLinked.of_table proved cProved sites table assumptions) h64
 
 end Millipede.Link

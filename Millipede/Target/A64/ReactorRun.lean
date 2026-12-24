@@ -291,14 +291,14 @@ theorem prologue_runs {env : MachEnv} {placement : Placement} {asm : AsmOut} {st
   have stackBytes := reactorFrame_stackBytes stub.rootBytes
   have reserve : reactorStack stub.rootBytes = 16 + roundUp16 stub.rootBytes := rfl
   have roundUp : stub.rootBytes ≤ roundUp16 stub.rootBytes := by simp [roundUp16]; omega
-  have rootNat := SelTarget.ofNat_toNat_of_lt (n := top - reactorStack stub.rootBytes) (by omega)
+  have rootNat := SelTarget.ofNat_toNat_of_lt (wordBits := 64) (n := top - reactorStack stub.rootBytes) (by omega)
   obtain ⟨zregs, zrun, zval⟩ := zeroRegs_runs zeroedRegs start (by decide)
   have zeroed : ∀ r, r ≠ .sp → zregs r = some 0 := fun r notSp => by rw [zval]; simp [mem_zeroedRegs r notSp]
   have zsp : zregs .sp = some (BitVec.ofNat 64 top) := by
     rw [zval]; simpa [show Reg.sp ∉ zeroedRegs by decide] using sp
   obtain ⟨entered, enterRun, enterSp, enterFp, enterRegs, -, -, enterRegions, -, enterWorld,
     enterExit⟩ := enter_runs (reactorFrame stub.rootBytes) { start with regs := zregs } top 0
-    (by simpa [SelTarget.retBytes] using zsp)
+    rfl (by simpa [SelTarget.retBytes] using zsp)
     (zeroed .x30 (by decide)) (by omega) (by omega) aligned
     (by rw [stackBytes]; exact SelTarget.writable_sub stack (by omega) (by omega)) (fun _ => rfl)
     (fun (r : Reg) member => by
@@ -322,8 +322,8 @@ theorem prologue_runs {env : MachEnv} {placement : Placement} {asm : AsmOut} {st
     rw [show prologue stub.rootBytes = zeroedRegs.map (fun r => .movz r 0 0) ++
         ((pushRecord ++ moveSp true (roundUp16 stub.rootBytes)) ++
           (zeroRoot stub.rootBytes ++ [.addImm .x0 .sp 0])) from by simp [prologue]]
-    exact (zrun.runsIn ⟨_, sp, by rw [SelTarget.ofNat_toNat_of_lt (by omega)]; omega,
-        by rw [SelTarget.ofNat_toNat_of_lt (by omega)]; omega⟩).append
+    exact (zrun.runsIn ⟨_, sp, by rw [SelTarget.ofNat_toNat_of_lt (wordBits := 64) (by omega)]; omega,
+        by rw [SelTarget.ofNat_toNat_of_lt (wordBits := 64) (by omega)]; omega⟩).append
       (enterRun.append ((zeroRun.runsIn (spIn _ enterSp)).append
         (.cons _ _ _ _ _ (spIn _ storedSp) rfl (by simp [execBasic, final, storedSp]; rfl)
           (.nil _ (spIn _ (by simp [final, MachState.setReg, storedSp]))))))
@@ -438,7 +438,7 @@ theorem call_entered (code : ReactorCode A64.link run) (loads : Loader.StackPlac
       exact (kept' false .x0 (.inl (by decide))).trans x0),
     (fun j hj _ => absurd hj (by
       have : (link.kit.conv.argRegs false).length = 8 := rfl
-      have : [BitVec.ofNat 64 (run.rootAddr A64.link)].length = 1 := rfl; omega))⟩,
+      have : [BitVec.ofNat link.wordBits (run.rootAddr A64.link)].length = 1 := rfl; omega))⟩,
     (fun r member => by rw [show link.regs entry r = state.regs r from kept' false r (.inr member)]; exact kept r member),
     ⟨(by rw [entryNat]; simp only [HeadlineRun.stackLow] at *; omega),
       (by rw [entryNat, retZero]; simp only [HeadlineRun.stackLow] at *
@@ -491,6 +491,9 @@ theorem initEnters {run : HeadlineRun} (assumptions : run.Assumptions link.targe
   have rootNat : (BitVec.ofNat 64 (run.rootAddr link)).toNat = run.rootAddr link :=
     SelTarget.ofNat_toNat_of_lt (by omega)
   have fewer' : steps ≤ (prologue run.rootBytes).length := fewer
+  have stubStepsEq : (link.stubSteps (run.rootBytes link.width)).1 = (prologue run.rootBytes).length + 1 := by
+    have : link.width = .w64 := by simp [LinkTarget.width]
+    rw [this]; exact stubSteps
   refine ⟨steps + 1, entry, by omega, by omega, ?_, entered, worldE.trans worldM,
     (Memory.readBytes_congr (mem := started.mem) fun i _ => bytesE _).trans rootM,
     SelTarget.SpWithin.append (within.widen (Nat.le_of_eq (by simp [HeadlineRun.rootAddr])) (Nat.le_refl _))
@@ -568,7 +571,7 @@ theorem stepReturns {run : HeadlineRun} (assumptions : run.Assumptions link.targ
     have jumpAt : (reactorInstrs run.stub)[(prologue run.rootBytes).length + 4]? = some (.b 0) := by
       rw [instrs_eq run, List.getElem?_append_right (by omega)]; simp
     simp [SelTarget.stepCode, jumpAt, target, labelIndex_loop]
-  have rootNat := SelTarget.ofNat_toNat_of_lt (n := run.rootAddr link) (by simp only [HeadlineRun.rootAddr]; omega)
+  have rootNat := SelTarget.ofNat_toNat_of_lt (wordBits := 64) (n := run.rootAddr link) (by simp only [HeadlineRun.rootAddr]; omega)
   have spIn : target.SpIn (run.rootAddr link) (run.rootAddr link) state :=
     ⟨_, frame.sp, by rw [rootNat]; exact Nat.le_refl _, by rw [rootNat]; exact Nat.le_refl _⟩
   obtain ⟨steps, fewer, ran, within⟩ :=
@@ -603,12 +606,12 @@ namespace Millipede.Link.Compose
 `Compose.link_headline` for `A64.link`, whose machine `reactorSim` proves simulates the source
 reactor. -/
 theorem a64_headline : Headline.Statement A64.linux :=
-  Compose.link_headline A64.link_facts (reactorSim A64.link_facts A64.reactorRun)
+  Compose.link_headline A64.link_facts (fun h => reactorSim A64.link_facts A64.reactorRun h rfl) rfl
 
 /-- **The machine's call of C on AArch64 is Core's extern call.** The entry the table marks at an
 address for a symbol and signature is `CEntry.ofSig` of them, and the target's call of it means
 `cCallMeaning`, so `Pending.CCall.of_table` gives the claim. -/
 theorem a64_ccall : Pending.CCall.Statement A64.link :=
-  Pending.CCall.of_table Backend.MachEnv.cEntryAt (fun _ _ _ _ made => made) fun _ _ => rfl
+  Pending.CCall.of_table Backend.MachEnv.cEntryAt (fun _ _ _ _ made => made) (fun _ _ => rfl) rfl
 
 end Millipede.Link.Compose

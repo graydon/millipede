@@ -33,13 +33,14 @@ the root up, and the stack pointer stays between the callee's entry and the root
 theorem call_enters (laws : L.Laws) (patterns : L.Patterns) (code : ReactorCode L run)
     (fits : StackFits L run) {callee : Callee} (reaches : code.CallReaches callee)
     (aligned : run.rootAddr L % 16 = 0) (retBytes_le : L.retBytes ≤ 8)
+    (h64 : L.wordBits = 64)
     {state : L.State} {pc : Nat} (frame : code.InFrame state)
-    (atCall : L.pc state = codeAddr code.placement code.asm pc)
-    (getAt : (L.reactorInstrs run.stub)[pc]? = some (L.kit.call callee.sym))
+    (atCall : L.pc state = codeAddr code.placement code.asm pc L.wordBits)
+    (getAt : (L.reactorInstrs (run.stub L.width))[pc]? = some (L.kit.call callee.sym))
     (argument : ∃ r, L.kit.conv.args[0]? = some r ∧
-      L.regs state r = some (BitVec.ofNat 64 (run.rootAddr L))) :
+      L.regs state r = some (BitVec.ofNat L.wordBits (run.rootAddr L))) :
     ∃ entry, L.step (run.env L) state = some entry ∧
-      code.Entered callee (codeAddr code.placement code.asm (pc + 1)) entry ∧
+      code.Entered callee (codeAddr code.placement code.asm (pc + 1) L.wordBits) entry ∧
       L.world entry = L.world state ∧
       (∀ a, run.rootAddr L ≤ a → (L.mem entry).bytes a = (L.mem state).bytes a) ∧
       L.SpWithin (run.env L) state 1 (run.rootAddr L - L.retBytes) (run.rootAddr L) := by
@@ -47,26 +48,27 @@ theorem call_enters (laws : L.Laws) (patterns : L.Patterns) (code : ReactorCode 
   have room := reaches.room
   have calleeFits := reaches.fits
   have stackAbove := reaches.above
-  have rootNat : (BitVec.ofNat 64 (run.rootAddr L)).toNat = run.rootAddr L := by
-    simp only [BitVec.toNat_ofNat]; rw [Nat.mod_eq_of_lt (by omega)]
-  have placed : L.Placed (run.env L) code.placement (L.reactorInstrs run.stub) code.asm
+  have rootNat : (BitVec.ofNat L.wordBits (run.rootAddr L)).toNat = run.rootAddr L := by
+    simp only [BitVec.toNat_ofNat]; rw [Nat.mod_eq_of_lt (by rw [h64]; omega)]
+  have placed : L.Placed (run.env L) code.placement (L.reactorInstrs (run.stub L.width)) code.asm
       (L.mem state) :=
     ⟨code.assembled, code.aligned, ⟨code.bytes, code.patched, code.piece⟩, frame.code⟩
-  have writable : (L.mem state).writable ((BitVec.ofNat 64 (run.rootAddr L)).toNat - L.retBytes)
+  have writable : (L.mem state).writable ((BitVec.ofNat L.wordBits (run.rootAddr L)).toNat - L.retBytes)
       L.retBytes = true := by
     rw [rootNat]
     exact Backend.SelTarget.writable_sub frame.stack (by simp only [HeadlineRun.stackLow] at *; omega)
       (by simp only [HeadlineRun.stackLow] at *; omega)
   obtain ⟨entry, stepped, pcEntry, spEntry, retAt, keptRegs, bytes, regions, defined, world, exit⟩ :=
     patterns.call_step (run.env L) code.placement _ code.asm state pc callee.sym callee.addr
-      (BitVec.ofNat 64 (run.rootAddr L)) placed getAt atCall frame.running reaches.placed
+      (BitVec.ofNat L.wordBits (run.rootAddr L)) placed getAt atCall frame.running reaches.placed
       reaches.noC frame.sp (by rw [rootNat]; exact aligned) (by rw [rootNat]; omega) writable
       frame.defined
   obtain ⟨argReg, argAt, argHeld⟩ := argument
   have entrySpNat : (run.entrySp L).toNat = run.rootAddr L - L.retBytes := by
     simp only [HeadlineRun.entrySp]
-    rw [ofNat_sub_ofNat (by omega) (by omega), BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
-  have entrySpNat' : (BitVec.ofNat 64 (run.rootAddr L) - BitVec.ofNat 64 L.retBytes).toNat =
+    rw [ofNat_sub_ofNat (by omega) (by rw [h64]; omega), BitVec.toNat_ofNat,
+      Nat.mod_eq_of_lt (by rw [h64]; omega)]
+  have entrySpNat' : (BitVec.ofNat L.wordBits (run.rootAddr L) - BitVec.ofNat L.wordBits L.retBytes).toNat =
       run.rootAddr L - L.retBytes := entrySpNat
   have stateRegions : (L.mem entry).regions = (L.mem state).regions := regions
   have stackWritable : (L.mem entry).writable run.stackLow (run.config.stackTop - run.stackLow) =

@@ -213,7 +213,7 @@ private theorem Trace.mk0 {ctx : RunCtx} {rsp0 : BitVec 64} (hrun0 : ctx.base.ex
     Trace ctx rsp0 0 0 ctx.base :=
   ⟨rfl, hrun0, ⟨hbs, hex, hro, ctx.noWrap⟩,
    (by dsimp [RunCtx.pcAddr]; rw [Sel.offset_zero ctx.instrs ctx.asm ctx.assembled]; exact hrip),
-   fun _ _ hk h => by cases Nat.le_zero.mp hk; cases h; exact ⟨_, hrsp, by omega, by omega⟩⟩
+   fun _ _ hk h => by cases Nat.le_zero.mp hk; cases h; exact ⟨_, hrsp, Nat.sub_le _ _, Nat.le_add_right _ _⟩⟩
 private theorem spIn_of {lo hi : Nat} {s : MachState} {r : BitVec 64} (h : s.regs .rsp = some r)
     (hlo : lo ≤ r.toNat) (hhi : r.toNat ≤ hi) : target.SpIn lo hi s := ⟨r, h, hlo, hhi⟩
 private theorem spIn_sub {rsp0 : BitVec 64} {s : MachState} (k : Nat) (hm : 128 ≤ rsp0.toNat)

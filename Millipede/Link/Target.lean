@@ -70,17 +70,27 @@ attribute [instance] LinkTarget.inhabited
 
 variable (L : LinkTarget)
 
+/-- The Core word width corresponding to `L.wordBits`. -/
+@[simp] def width (L : LinkTarget) : Core.Width :=
+  if L.wordBits = 32 then .w32 else .w64
+
+theorem width_bits (h : L.wordBits = 32 ∨ L.wordBits = 64) : L.width.bits = L.wordBits := by
+  rcases h with h | h <;> simp [width, h] <;> rfl
+
+theorem width_bytes (h : L.wordBits = 32 ∨ L.wordBits = 64) : L.width.bytes = L.wordBytes := by
+  rcases h with h | h <;> simp [width, h, Core.Width.bytes, SelTarget.wordBytes] <;> rfl
+
 /-- The toolchain of a Linux target: the backend's passes against the selector's convention, the
 selector and the assembler, the ELF format of the object's machine, and the reactor's object, which
 holds the assembled reactor as `_start` and imports `init` and `step`. -/
 abbrev toolchain : Toolchain where
   name := L.name
-  width := Core.Width.w64
+  width := L.width
   syscalls := SyscallSpec.linux
-  syscallAgrees := SyscallSpec.linuxAgrees .w64
+  syscallAgrees := SyscallSpec.linuxAgrees L.width
   Reg := L.Reg
-  allocate := run L.kit.conv 64
-  optReport := optReport L.kit.conv 64
+  allocate := run L.kit.conv L.wordBits
+  optReport := optReport L.kit.conv L.wordBits
   emit := emitModule L.textLayout fun fn => do L.assemble (← L.kit.select fn)
   frameBytes fn := (L.frameOf fn).stackBytes
   objectFormat := .elf L.textLayout.machine
@@ -133,6 +143,8 @@ def target : Target := { toolchain := L.toolchain, machine := L.machineModel }
 evidence about the target's machine, assembler and loader, and none of it is about the passes
 before selection. -/
 structure Facts : Prop where
+  /-- the word size is 32 or 64 bits -/
+  wordBits_eq : L.wordBits = 32 ∨ L.wordBits = 64
   /-- selection is correct and takes few machine steps, as `Backend.select_correct_within` proves it
   from the target's laws -/
   selectWithin : L.SelectCorrectWithin
@@ -172,7 +184,7 @@ structure Facts : Prop where
   /-- a C entry made for a signature returns through a hidden pointer exactly when the signature's
   result does -/
   cHidden_made : ∀ env addr sym sig, L.cMade env addr sym sig →
-    L.cHiddenAt env addr = Lower.Convention.hiddenOf .w64 sig
+    L.cHiddenAt env addr = Lower.Convention.hiddenOf L.width sig
   /-- the first instruction of an assembled function is at its first byte -/
   offset_zero : ∀ instrs asm, L.assemble instrs = .ok asm → asm.offsets.getD 0 0 = 0
   /-- the relocations of assembled code patch fields inside the code, and none is absolute, so
