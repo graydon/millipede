@@ -65,9 +65,9 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
     `Tests/LibCodec.lean`, `Examples/Ssh/Channel.lean`).
   - **Wave 2B (`50b7eca1`):** Applied `~/.local/bin/lean-fmt` (`line-width = 100`) across 351
     compiler files (`compiler 122,738` LOC) and removed the 6 stale pre-batch formatting branches.
-  - **Wave 2C (`dfa29fde`, `e47b79be`):** Tightened `Link` (27 files), `Object` (27 files),
-    `Backend` (56 files), `Core` (22 files), and `Translate` (3 files) off blanket
-    `@[expose] public section`.
+  - **Wave 2C (`dfa29fde`, `e47b79be`, `c2421bc7`):** Tightened `Link` (27 files),
+    `Object` (27 files), `Backend` (56 files), `Core` (22 files), `Translate` (3 files), and
+    `Target` (84 files) off blanket `@[expose] public section`.
   - **Wave 2D — Sugar Migration 1 (`fb854b28`):** Migrated `Examples/Ssh/*` (`Channel`, `Keys`,
     `Sftp`, `Transport`, `KexAuth`, `Session`, `SshServer`, `SshClient`) to `Monad Parser` `do`
     notation and Swift-like `try`.
@@ -77,7 +77,6 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
   - **Prefix `try?` syntax (`3b3d5382`):** Switched `Result` early-return sugar in `mp def` from
     3-line `try` to 1-line prefix `try?` (`Meta/{Ops,Check}.lean`, `Tests/`, `Lib/`, `Examples/`).
 - **Active workstreams (Wave 2C — tighten compiler `public section`s from `50b7eca1`):**
-  - `Target` (84 files, `50ef4a52`) — in merge gate
   - `Compile` (81 files, `taskset -c 24-29`) — running
 - **Modularity audit:**
   - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `fdd3b9ce` (2026-12-24T18:34Z,
