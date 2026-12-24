@@ -312,6 +312,19 @@ change that adds to it adds a line.
   refuses the class, because it lowers only for 64-bit words, and no 32-bit target is built.
 - `doc/decisions/backends.md` holds each target's choices.
 
+## Reviewable surface
+
+`scripts/audit-surface.sh` reports the size of the compiler's reviewable surface by running
+`scripts/loc.sh --breakdown` and `scripts/lib/Statements.lean --surface`.
+
+- `scripts/loc.sh --breakdown` classifies non-comment Lean lines per compiler directory into
+  definitions and code, theorem statements, and proof bodies, and counts non-private and private
+  theorems. Default `scripts/loc.sh` keeps its single-column output for `scripts/gate.sh`.
+- `scripts/lib/Statements.lean --surface` loads `Millipede` read-only and walks the transitive
+  statement-type closure from the nine headline theorems in `Millipede.Link.Compose`, skipping
+  proof bodies of theorems and opaque constants. It exists to measure the types, definitions, and
+  contracts a reviewer must trust independently of proof length.
+
 ## Tests that import programs
 
 A test that imports a module of `Millipede/Lib/` or `Millipede/Examples/` is not precompiled.
