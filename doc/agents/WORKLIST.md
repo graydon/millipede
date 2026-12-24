@@ -6,8 +6,8 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `dfb7c20d` (`main`, `gate: green` 27/27), `compiler` is `95,514` LOC (`<= 150,000`),
-`stdlib` is `25,254` LOC, `examples` is `58,159` LOC, and `tests` is `15,624` LOC.
+At `a36f54ca` (`main`, `gate: green` 27/27), `compiler` is `96,104` LOC (`<= 150,000`),
+`stdlib` is `25,254` LOC, `examples` is `58,159` LOC, and `tests` is `15,635` LOC.
 `scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`567` functions).
 `P2.2` (`Gzip` speedup + RFC 1952 `gunzip` proof, `dc1b803e`) and all stages of
 `doc/plans/codec.md` (`Stage 1`–`Stage 4`, ending at `fa948592`) are landed on `main`.
@@ -49,11 +49,11 @@ At `dfb7c20d` (`main`, `gate: green` 27/27), `compiler` is `95,514` LOC (`<= 150
 - **Completed (current batch):**
   - **Workstream A (`dfb7c20d`):** `mp.constantTime` support for `Reader` and `StickyWriter`
     (`Meta/{Label,Ir,Translate}.lean`, `Lib/{Writer,Codec}.lean`, `Tests/{MetaLabels,LibCodec}.lean`).
+  - **Workstream C (`a36f54ca`):** Stage 1 of `doc/plans/32bit.md` (width parameterization of
+    `Backend/`, `Compile/CCall.lean`, `Link/`, and 64-bit `Target/` proofs).
 - **Active workstreams (launched from `ad331303`):**
   - **Workstream B (`subagent-Declarative-mp-codec-Engineer-self-5eca761d`, `taskset -c 6-11`):**
     Declarative `mp codec` command (`Meta/Codec.lean`, `Meta.lean`, `Tests/Programs/MetaCodec.lean`).
-  - **Workstream C (`subagent-32-bit-Width-Parameterization-Engineer-self-56c99763`, `taskset -c 12-17`):**
-    Stage 1 of `doc/plans/32bit.md` (width parameterization of `Backend/`, `Compile/CCall.lean`, `Link/`).
   - **Workstream D (`subagent-End-to-End-SSH-Wiring-Engineer-self-447216a8`, `taskset -c 18-23`):**
     End-to-end SSH server/client wiring (`Examples/Ssh/Session.lean`, `SshServer.lean`,
     `SshClient.lean`, `Tests/Programs/SshSession.lean`, `scripts/examples/ssh/run.sh`).
