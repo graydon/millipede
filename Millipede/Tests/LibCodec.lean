@@ -590,6 +590,40 @@ error: in `Millipede.Tests.LibCodec.ctLeakMask`, the value of the body has the l
 public mp def ctLeakMask (tag key : &[Secret UInt8]) requires tag.len ≤ 64 ∧ key.len ≤ 64 :
   UInt64 := ctEqMask tag key 64
 
+-- Positive CT check: `Reader (Secret UInt8)` and `StickyWriter (Secret UInt8)` combinators.
+public mp def secretReaderSticky (r : &mut Reader (Secret UInt8))
+    (w : &mut StickyWriter (Secret UInt8)) (src : &[Secret UInt8])
+    (out : &mut [Secret UInt8]) (v : Secret UInt64) requires v < 2 ^ 16 :
+    Result Unit usize := do
+  stickyBE2 (&mut w) v
+  stickyBytes (&mut w) src
+  match copyToSlice (&mut r) (&mut out) with
+  | err _ => return err ()
+  | ok _ => return w.finish
+
+-- Negative CT check: branching on a byte read from `Reader (Secret UInt8)` is rejected.
+/--
+error: `Millipede.Tests.LibCodec.ctBranchSecretReadU8` is checked in constant-time mode, but the
+value a `match` takes apart has the label `Secrecy.secret`, so its time would depend on a secret
+-/
+#guard_msgs (whitespace := lax) in
+public mp def ctBranchSecretReadU8 (r : &mut Reader (Secret UInt8)) : Secret UInt8 := do
+  match readU8 (&mut r) with
+  | err _ => 0
+  | ok b => if b == 0 then 1 else 2
+
+-- Negative CT check: indexing with a byte read from `Reader (Secret UInt8)` is rejected.
+/--
+error: `Millipede.Tests.LibCodec.ctIndexSecretReadU8` is checked in constant-time mode, but the
+value a `match` takes apart has the label `Secrecy.secret`, so its time would depend on a secret
+-/
+#guard_msgs (whitespace := lax) in
+public mp def ctIndexSecretReadU8 (r : &mut Reader (Secret UInt8)) (tbl : &Arr UInt8 256) :
+    Secret UInt8 := do
+  match readU8 (&mut r) with
+  | err _ => 0
+  | ok b => tbl[b.toUsize]
+
 end SecretCodec
 
 /-! ## End-to-end nested-frame banner and length-prefixed packet demo -/

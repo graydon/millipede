@@ -477,6 +477,9 @@ partial def genBlock (g : GenEnv) : List St → Exp
     genPlace g p fun g p =>
       let g := g.bind id
       .letIn ty.core (.read p) (.seq (.assign p (genExp g rhs)) (genBlock g rest))
+  | .letDecl id _ ty _ (.slice x p lo hi) :: rest =>
+    genPlace g p fun g p => genAtom g lo fun g lo => genAtom g hi fun g hi =>
+      .letIn ty.core (.slice x p lo hi) (genBlock (g.bind id) rest)
   | .letDecl id _ ty _ rhs :: rest => .letIn ty.core (genExp g rhs) (genBlock (g.bind id) rest)
   | [s] => genStmt g s
   | s :: rest => .seq (genStmt g s) (genBlock g rest)

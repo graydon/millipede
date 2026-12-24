@@ -133,8 +133,9 @@ def paramLabels (binders : Array Syntax) : SliceM (List (List Expr)) := do
     let `(bracketedBinder| ($xs* : $ty)) := b | continue
     let labels ← typeLabels ty
     for x in xs do
-      if (← readerParams? x.raw.getId ty fun _ => pure .unit).isSome then
-        out := out.push labels |>.push []
+      if let some ps ← readerParams? x.raw.getId ty fun _ => pure .unit then
+        out := out.push labels
+        for _ in ps.tail do out := out.push []
       else
         out := out.push labels
   return out.toList

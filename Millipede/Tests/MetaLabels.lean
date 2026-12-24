@@ -2,6 +2,7 @@ module
 
 public import Millipede.Meta
 public import Millipede.Target.Target
+public import Millipede.Lib.Writer
 
 set_option experimental.vcgen true
 
@@ -390,6 +391,57 @@ mp def ascribed (k : UInt64) : Secret UInt64 := (k : Secret UInt64)
 /-! ## Targets -/
 
 #guard toolchains.all fun t => t.variableLatency.all (ctVariableLatency.contains ·)
+
+/-! ## Constant-time `Reader` and `StickyWriter` -/
+
+section ReaderStickyCT
+
+set_option mp.constantTime true
+
+variable {ℓ : Secrecy}
+
+-- A `Reader (Labeled ℓ UInt8)` parameter and `r.takeReader n` keep public window bounds while
+-- element reads (`r.peek`, `r[i]`) carry `ℓ`.
+mp def ctReaderSum (r : &mut Reader (Labeled ℓ UInt8)) (n : usize) requires n ≤ r.len :
+    Labeled ℓ UInt8 := do
+  let mut sub := r.takeReader n
+  let mut acc : Labeled ℓ UInt8 := 0
+  if sub.len > 0 then
+    acc := acc ^^^ sub.peek
+    for i in 0...<min sub.len 16 do
+      acc := acc ^^^ sub[i]
+  acc
+
+-- Local `s.reader` and `s.stickyWriter` over secret bytes: `r.len`, `w.put`, `w.ok`, and `w.finish`
+-- all work in constant-time mode.
+mp def ctLocalReaderSticky (s : &[Secret UInt8]) (out : &mut [Secret UInt8]) :
+    Result Unit usize := do
+  let mut r := s.reader
+  let mut w := out.stickyWriter
+  for i in 0...<min r.len 16 do
+    w.put r[i]
+  w.finish
+
+/-- error: `MetaLabels.ctBranchReaderPeek` is checked in constant-time mode, but the condition of an `if` has the label `Secrecy.secret`, so its time would depend on a secret -/
+#guard_msgs in
+public mp def ctBranchReaderPeek (r : &mut Reader (Secret UInt8)) requires 1 ≤ r.len :
+    Secret UInt8 :=
+  if r.peek == 0 then 1 else 0
+
+/-- error: `MetaLabels.ctIndexReaderElem` is checked in constant-time mode, but an array index has the label `Secrecy.secret`, so its time would depend on a secret -/
+#guard_msgs in
+public mp def ctIndexReaderElem (r : &mut Reader (Secret UInt8)) (tbl : &Arr UInt8 256)
+    requires 1 ≤ r.len : Secret UInt8 :=
+  tbl[r[0].toUsize]
+
+/-- error: `MetaLabels.ctBranchSubReader` is checked in constant-time mode, but the condition of an `if` has the label `Secrecy.secret`, so its time would depend on a secret -/
+#guard_msgs in
+public mp def ctBranchSubReader (r : &mut Reader (Secret UInt8)) (n : usize)
+    requires 1 ≤ n ∧ n ≤ r.len : Secret UInt8 := do
+  let mut sub := r.takeReader n
+  if sub[0] == 0 then 1 else 0
+
+end ReaderStickyCT
 
 end MetaLabels
 
