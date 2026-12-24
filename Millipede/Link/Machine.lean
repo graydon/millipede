@@ -16,12 +16,10 @@ the first event that ends it, which is how the source reactor cuts a call's even
 the events they add.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 /-- The subtraction of numbers whose difference does not wrap. -/
-theorem ofNat_sub_ofNat {wordBits : Nat} {a b : Nat} (le : b ≤ a) (lt : a < 2 ^ wordBits) :
+public theorem ofNat_sub_ofNat {wordBits : Nat} {a b : Nat} (le : b ≤ a) (lt : a < 2 ^ wordBits) :
     BitVec.ofNat wordBits a - BitVec.ofNat wordBits b = BitVec.ofNat wordBits (a - b) := by
   apply BitVec.eq_of_toNat_eq
   have hb : b < 2 ^ wordBits := by omega
@@ -31,7 +29,7 @@ theorem ofNat_sub_ofNat {wordBits : Nat} {a b : Nat} (le : b ≤ a) (lt : a < 2 
 
 /-- Events whose cut keeps them all and finds no end are followed by the cut of what comes after
 them. -/
-theorem cutAtExit_append {exits : ExternCall → Bool} :
+public theorem cutAtExit_append {exits : ExternCall → Bool} :
     ∀ {first : List Event} (rest : List Event),
       Reactor.cutAtExit exits first = (first, false) →
         Reactor.cutAtExit exits (first ++ rest) =
@@ -49,7 +47,7 @@ theorem cutAtExit_append {exits : ExternCall → Bool} :
 /-- **The process ends at the first event that ends it.** From a running state, a run on a machine
 whose steps add events as `StepsAddEvent` says adds events whose cut at the first event that ends
 the process keeps them all, and finds such an event exactly when the run has ended. -/
-theorem stepN_events {L : LinkTarget} (proved : L.Facts) {env : L.Env}
+public theorem stepN_events {L : LinkTarget} (proved : L.Facts) {env : L.Env}
     (adds : L.StepsAddEvent env) :
     ∀ {steps : Nat} {state last : L.State},
       L.exitStatus state = none →
@@ -85,7 +83,7 @@ theorem stepN_events {L : LinkTarget} (proved : L.Facts) {env : L.Env}
 
 /-- A run of `stepN` on a machine whose steps add events as `StepsAddEvent` says is a run of its
 semantics, whose trace is the events the run adds. -/
-theorem starN_of_stepN {L : LinkTarget} {env : L.Env} (adds : L.StepsAddEvent env) :
+public theorem starN_of_stepN {L : LinkTarget} {env : L.Env} (adds : L.StepsAddEvent env) :
     ∀ {steps : Nat} {state last : L.State},
       L.stepN env steps state = some last →
         ∃ events,
@@ -102,7 +100,7 @@ theorem starN_of_stepN {L : LinkTarget} {env : L.Env} (adds : L.StepsAddEvent en
     exact ⟨first ++ later, by rw [grown', grown, List.append_assoc], .step ⟨stepped, grown⟩ run⟩
 
 /-- A run of a machine's semantics is a run of `stepN` on it. -/
-theorem stepN_of_starN {L : LinkTarget} {env : L.Env} :
+public theorem stepN_of_starN {L : LinkTarget} {env : L.Env} :
     ∀ {steps : Nat} {state last : L.State} {trace : List Event},
       (L.semanticsOn env).StarN steps state trace last → L.stepN env steps state = some last
   | _, _, _, _, .refl _ => rfl

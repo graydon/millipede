@@ -19,8 +19,6 @@ for every position, and `Compiled.rewritten_sig` gives from them the signature o
 the module after the Core passes.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 open Millipede.Core
@@ -35,7 +33,7 @@ places its symbols, is a piece of the program's code at its symbol's address, wh
 sits; each declaration of the unit and of the compile gives its symbol's signature, stack and
 cost; and the machine's system calls are the toolchain's. This is proof-only evidence about the
 module's own symbols and the declarations it is compiled against. -/
-structure UnitPlaced {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop where
+public structure UnitPlaced {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop where
   /-- each function's code is placed at its symbol's address, which the code's alignment
   divides -/
   code :
@@ -64,7 +62,7 @@ instance, none of whose functions is generic, its functions have distinct names,
 a C function the unit calls the stack the compile charges it, and the setting places the module and
 gives its symbols and the bodies its imports publish their meanings. The link gives each of these.
 This is proof-only evidence. -/
-structure UnitSetting {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop where
+public structure UnitSetting {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop where
   /-- it gives its unit as a compile of a program does -/
   compiles : ∃ parts, StepFacts L.toolchain step parts
   /-- its functions are not generic -/
@@ -81,7 +79,7 @@ structure UnitSetting {L : LinkTarget} (program : ProgramCode L) (step : Compile
 /-! ## Lists -/
 
 /-- Two elements of a list whose keys are distinct are the same when their keys are. -/
-theorem eq_of_key {α β : Type} {key : α → β} :
+public theorem eq_of_key {α β : Type} {key : α → β} :
     ∀ {items : List α},
       (items.map key).Nodup → ∀ {a b : α}, a ∈ items → b ∈ items → key a = key b → a = b
   | [], _, _, _, member, _, _ => nomatch member
@@ -97,7 +95,7 @@ theorem eq_of_key {α β : Type} {key : α → β} :
 
 /-- In a list whose keys are distinct, `find?` of a test that holds exactly at one element's key
 finds that element. -/
-theorem find?_key {α β : Type} {key : α → β} {test : α → Bool} {items : List α} {item : α}
+public theorem find?_key {α β : Type} {key : α → β} {test : α → Bool} {items : List α} {item : α}
     (distinct : (items.map key).Nodup) (member : item ∈ items)
     (holds : ∀ other, test other = true ↔ key other = key item) : items.find? test = some item := by
   cases found : items.find? test with
@@ -132,7 +130,7 @@ theorem exists_list {α β : Type} :
 
 /-- Each function of a module that passes `Check.module` passes the type checker with the
 module's imports and the functions before it. -/
-theorem check_module_at {width : Width} {m : Module} (checked : Check.module width m = .ok ()) :
+public theorem check_module_at {width : Width} {m : Module} (checked : Check.module width m = .ok ()) :
     ∀ index f,
       m.fns[index]? = some f →
         Check.fn width (m.imports ++ (m.fns.take index).map fun g => (g.name, g.sig)) f =
@@ -153,7 +151,7 @@ theorem check_module_at {width : Width} {m : Module} (checked : Check.module wid
     | succ index => simpa [List.take_succ_cons, List.append_assoc] using ih _ restOk index f found
 
 /-- Each function of a module that passes `Borrow.module` passes the borrow checker. -/
-theorem borrow_module_fn {width : Width} {m : Module} (checked : Borrow.module width m = .ok ()) :
+public theorem borrow_module_fn {width : Width} {m : Module} (checked : Borrow.module width m = .ok ()) :
     ∀ f ∈ m.fns, Borrow.fn width f = .ok () := by
   unfold Borrow.module at checked; generalize m.fns = fns at checked ⊢
   induction fns with
@@ -165,7 +163,7 @@ theorem borrow_module_fn {width : Width} {m : Module} (checked : Borrow.module w
     exact fun f mem => (List.mem_cons.mp mem).elim (· ▸ h1) (ih h2 f)
 
 /-- A symbol a list of functions gives a signature in `lookup` is one of the functions'. -/
-theorem lookup_fns {sym : String} {sig : Sig} :
+public theorem lookup_fns {sym : String} {sig : Sig} :
     ∀ {fns : List Fn},
       (fns.map fun f => (f.name, f.sig)).lookup sym = some sig →
         ∃ f ∈ fns, f.name = sym ∧ f.sig = sig
@@ -180,7 +178,7 @@ theorem lookup_fns {sym : String} {sig : Sig} :
 
 /-- The code that passes `checkCodeCalls` for a toolchain calls only the functions its term calls,
 of Millipede or of C, or the functions through which the operating system takes system calls. -/
-theorem checkCodeCalls_os {toolchain : Toolchain} {core : Fn}
+public theorem checkCodeCalls_os {toolchain : Toolchain} {core : Fn}
     {code : List (Lin.Instr (Lin.Loc toolchain.Reg))}
     (checked : checkCodeCalls toolchain core code = .ok ()) :
     ∀ sym ∈ Backend.callSyms code,
@@ -210,7 +208,7 @@ theorem checkCodeCalls_linux {L : LinkTarget} {core : Fn} {code : List (Lin.Inst
 
 /-- Each function a body that an import publishes calls is declared by an import that is not
 generic, when the imports pass `checkPublishedCalls`. -/
-theorem checkPublishedCalls_mem {imports : List Decl}
+public theorem checkPublishedCalls_mem {imports : List Decl}
     (checked : checkPublishedCalls imports = .ok ()) :
     ∀ decl ∈ imports,
       ∀ body,
@@ -226,14 +224,14 @@ theorem checkPublishedCalls_mem {imports : List Decl}
 
 /-- Each function of a Flat module that passes `checkDataAlign` needs an alignment of its data
 block that divides 16. -/
-theorem checkDataAlign_mem {flatModule : Flat.Module}
+public theorem checkDataAlign_mem {flatModule : Flat.Module}
     (checked : checkDataAlign flatModule = .ok ()) : ∀ fn ∈ flatModule.fns, 16 % fn.dataAlign = 0 :=
   fun fn member => by
   unfold checkDataAlign at checked; split at checked; · cases checked
   rename_i none; have h := List.find?_eq_none.mp none fn member; simpa using h
 
 /-- `lower` lowers each function of a module on its own. -/
-theorem lower_fns {width : Width} {module : Module} {flatModule : Flat.Module}
+public theorem lower_fns {width : Width} {module : Module} {flatModule : Flat.Module}
     (lowered : Lower.lower width module = .ok flatModule) :
     module.fns.mapM (Lower.lowerFn width) = .ok flatModule.fns := by
   simp only [Lower.lower, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at lowered
@@ -243,7 +241,7 @@ theorem lower_fns {width : Width} {module : Module} {flatModule : Flat.Module}
 
 /-- The stack a declaration gives a function is its frame and the largest stack that the
 declarations before it give the functions its code calls, `cStack` for a function without one. -/
-theorem declare_stack {toolchain : Toolchain} {known : List Decl} {fn : CompiledFn toolchain}
+public theorem declare_stack {toolchain : Toolchain} {known : List Decl} {fn : CompiledFn toolchain}
     {decl : Decl} (declared : declare toolchain known fn = .ok decl) :
     decl.stack =
       toolchain.frameBytes fn.allocated +
@@ -257,7 +255,7 @@ theorem declare_stack {toolchain : Toolchain} {known : List Decl} {fn : Compiled
 
 /-- The stack a call of selected code needs is its frame and the largest stack that the
 placement gives the functions it calls. -/
-theorem stackNeed_callSyms (L : LinkTarget) (placement : Backend.Placement)
+public theorem stackNeed_callSyms (L : LinkTarget) (placement : Backend.Placement)
     (fn : Lin.Fn (Lin.Loc L.Reg)) :
     L.stackNeed placement fn =
       (L.frameOf fn).stackBytes +
@@ -272,7 +270,7 @@ theorem stackNeed_callSyms (L : LinkTarget) (placement : Backend.Placement)
 
 /-- The data block of selected code, entered below a caller whose stack pointer is a multiple of
 16, starts at a multiple of any alignment that divides 16. -/
-theorem dataAddrAt_aligned {L : LinkTarget} (frame : Backend.Frame L.Reg) {sp : BitVec L.wordBits}
+public theorem dataAddrAt_aligned {L : LinkTarget} (frame : Backend.Frame L.Reg) {sp : BitVec L.wordBits}
     (aligned : (sp.toNat + L.retBytes) % 16 = 0) {align : Nat} (divides : 16 % align = 0) :
     L.dataAddrAt frame sp % align = 0 :=
   have _ := Backend.Frame.stackBytes_aligned frame
@@ -327,15 +325,15 @@ theorem UnitSetting.known_of (setting : UnitSetting program step) {index : Nat} 
 
 /-- The inliner's output from the function `f` at position `index` of a module's functions
 `fns`, from the bodies the imports publish and the `inline` functions before it. -/
-def inlinedAt (imports : List Decl) (fns : List Fn) (index : Nat) (f : Fn) : Fn :=
+@[expose] public def inlinedAt (imports : List Decl) (fns : List Fn) (index : Nat) (f : Fn) : Fn :=
   { f with body := Inline.inlineExp (Inline.visible imports (fns.take index)) f.body }
 
 /-- The inliner's output from a module's functions. -/
-def inlined (imports : List Decl) (fns : List Fn) : List Fn :=
+@[expose] public def inlined (imports : List Decl) (fns : List Fn) : List Fn :=
   fns.mapIdx (inlinedAt imports fns)
 
 /-- The inliner keeps the names of a module's functions. -/
-theorem inlined_names (imports : List Decl) (fns : List Fn) :
+public theorem inlined_names (imports : List Decl) (fns : List Fn) :
     (inlined imports fns).map (·.name) = fns.map (·.name) :=
   List.ext_getElem? fun i => by
     simp only [inlined, List.getElem?_map, List.getElem?_mapIdx]; cases fns[i]? <;> rfl
@@ -343,7 +341,7 @@ theorem inlined_names (imports : List Decl) (fns : List Fn) :
 /-- What the compile of a concrete module gives as a whole: the compile up to its object, what it
 checked, the declarations of its functions in order, and its functions after the Core passes.
 This is proof-only evidence. -/
-structure Compiled {L : LinkTarget} (step : CompileStep) (parts : UnitParts L.toolchain) :
+public structure Compiled {L : LinkTarget} (step : CompileStep) (parts : UnitParts L.toolchain) :
     Prop where
   /-- what the compile gives -/
   stepFacts : StepFacts L.toolchain step parts
@@ -365,7 +363,7 @@ namespace Compiled
 variable {parts : UnitParts L.toolchain}
 
 /-- The functions of a module after the Core passes have distinct names. -/
-theorem distinct (setting : UnitSetting program step) (compiled : Compiled step parts) :
+public theorem distinct (setting : UnitSetting program step) (compiled : Compiled step parts) :
     (parts.rewritten.fns.map (·.name)).Nodup := by
   rw [compiled.rewritten, inlined_names]; exact setting.distinct
 
@@ -374,7 +372,7 @@ compiled form, whose term after the Core passes is the inliner's output from it,
 `declare` computes for it against the declarations before it and those of the compile, and the
 unit's declaration at that position, which covers it. This is a mix: the first four fields are
 data, the rest proofs. -/
-structure At (step : CompileStep) (parts : UnitParts L.toolchain) (index : Nat) where
+public structure At (step : CompileStep) (parts : UnitParts L.toolchain) (index : Nat) where
   /-- the function as its module defines it -/
   src : Fn
   /-- its compiled form -/
@@ -405,7 +403,7 @@ private theorem inlined_mem {imports : List Decl} {fns : List Fn} {g : Fn}
   exact ⟨i, f, hf, rfl⟩
 
 /-- The compile gives the function at each position of a concrete module as `At` says. -/
-theorem at_ (setting : UnitSetting program step) (compiled : Compiled step parts) {index : Nat}
+public theorem at_ (setting : UnitSetting program step) (compiled : Compiled step parts) {index : Nat}
     {src : Fn} (found : step.module.fns[index]? = some src) :
     ∃ fnAt : At step parts index, fnAt.src = src := by
   obtain ⟨fn, own, decl, fnOk, exported, declOk, covers⟩ :=
@@ -435,7 +433,7 @@ theorem rewritten_sig (setting : UnitSetting program step) (compiled : Compiled 
 
 /-- The calls of the function at a position of a module, after the Core passes, pass
 `checkFnCalls` against the functions before it and the declarations of the compile. -/
-theorem recheck (setting : UnitSetting program step) (compiled : Compiled step parts) {index : Nat}
+public theorem recheck (setting : UnitSetting program step) (compiled : Compiled step parts) {index : Nat}
     (fnAt : At step parts index) :
     Driver.checkFnCalls ⟨step.known, parts.rewritten, parts.rewritten.fns.take index, []⟩
         fnAt.fn.core =
@@ -483,13 +481,13 @@ theorem UnitSetting.concreteFns (setting : UnitSetting program step) :
 
 /-- The signatures the function at a position of a module is checked with: the imports and the
 functions before it. -/
-def callableAt (step : CompileStep) (index : Nat) : List (String × Sig) :=
+@[expose] public def callableAt (step : CompileStep) (index : Nat) : List (String × Sig) :=
   (Driver.concreteModule step.imports step.module).imports ++
     (step.module.fns.take index).map fun g => (g.name, g.sig)
 
 /-- The function at a position of a concrete module passes the checks, with the imports and the
 functions before it. -/
-theorem UnitSetting.checked (setting : UnitSetting program step) {parts : UnitParts L.toolchain}
+public theorem UnitSetting.checked (setting : UnitSetting program step) {parts : UnitParts L.toolchain}
     (compiled : Compiled step parts) {index : Nat} {f : Fn}
     (found : step.module.fns[index]? = some f) : Inline.checked L.width (callableAt step index) f :=
   ⟨by
@@ -511,7 +509,7 @@ theorem UnitSetting.src_callees (setting : UnitSetting program step) {parts : Un
 
 /-- Each `inline` function the inliner may substitute into the function at a position of a
 module is a body an import publishes or a function of the module before it. -/
-theorem visible_cases {imports : List Decl} {fns : List Fn} {index : Nat} {g : Fn}
+public theorem visible_cases {imports : List Decl} {fns : List Fn} {index : Nat} {g : Fn}
     (member : g ∈ Inline.visible imports (fns.take index)) :
     (∃ decl ∈ imports, decl.inlineBody = some g) ∨ ∃ earlier < index, fns[earlier]? = some g :=
   (List.mem_append.mp member).imp List.mem_filterMap.mp fun early =>
@@ -520,7 +518,7 @@ theorem visible_cases {imports : List Decl} {fns : List Fn} {index : Nat} {g : F
 
 /-- A declaration that covers another bounds a call by a number only when the other does, by one
 no larger. -/
-theorem _root_.Millipede.Driver.DeclCovers.bound {own decl : Decl} (covers : DeclCovers own decl) :
+public theorem _root_.Millipede.Driver.DeclCovers.bound {own decl : Decl} (covers : DeclCovers own decl) :
     ∀ n, decl.bound = some n → ∃ b, own.bound = some b ∧ b ≤ n := by
   intro n isSome; simp only [Decl.bound, Bool.and_eq_true, List.isEmpty_iff] at isSome
   split at isSome <;> cases isSome; rename_i plain
@@ -531,7 +529,7 @@ theorem _root_.Millipede.Driver.DeclCovers.bound {own decl : Decl} (covers : Dec
 module's function there, it was inlined from the bodies before it, its term after the Core passes
 is the module's, and its body calls only functions before it and declarations of the compile. This
 is proof-only evidence. -/
-structure FnBuild.At (fn : FnBuild program) (step : CompileStep) (parts : UnitParts L.toolchain)
+public structure FnBuild.At (fn : FnBuild program) (step : CompileStep) (parts : UnitParts L.toolchain)
     (index : Nat) : Prop where
   /-- it is the module's function at the position -/
   src : step.module.fns[index]? = some fn.src
@@ -666,7 +664,7 @@ distinct names and that compiles to a unit, in a setting that places it, gives t
 calls the stack the compile charges them, and gives its symbols and the bodies its imports publish
 their meanings, has a `UnitBuild` of that compile. The build of each function is `fnBuild_at`, and
 `exists_list` gathers them in order. -/
-theorem unitBuilt (setting : UnitSetting program step) :
+public theorem unitBuilt (setting : UnitSetting program step) :
     ∃ unit : UnitBuild program, unit.step = step := by
   obtain ⟨parts, compiled⟩ := setting.compiledParts
   obtain ⟨fns, length, each⟩ :=

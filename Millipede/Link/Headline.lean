@@ -25,8 +25,6 @@ they hold for every program a target compiles and links. `Millipede.Link.Compose
 theorems of the passes.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 open Sim
@@ -34,7 +32,7 @@ open Sim
 /-- The four properties of the headline theorem for one run, of the machine semantics `machine`
 from `start` against the source reactor `source` from `sourceStart`. This is proof-only
 evidence. -/
-structure Headline.Holds (source machine : Semantics) (sourceStart : source.State)
+public structure Headline.Holds (source machine : Semantics) (sourceStart : source.State)
     (start : machine.State) (stackPointer : machine.State → Nat) (stackTop : Nat)
     (stackBound stepBound : Option Nat) : Prop where
   /-- the machine never gets stuck -/
@@ -62,30 +60,30 @@ structure Headline.Holds (source machine : Semantics) (sourceStart : source.Stat
 
 /-- The source reactor of a program under one oracle: the reactor of `entry` over the meanings
 `meaning` gives under that oracle. -/
-abbrev sourceReactor (target : Target) (meaning : Oracle → Core.Env) (entry : ProgramEntry)
+public abbrev sourceReactor (target : Target) (meaning : Oracle → Core.Env) (entry : ProgramEntry)
     (oracle : Oracle) : Semantics :=
   Reactor.semantics target.toolchain.exits (meaning oracle) entry
 
 /-! ## The source side, one function at a time -/
 
 /-- The spec a function gives its callers: its signature and the contract its symbol has. -/
-def fnSpec (contracts : String → Core.Contract) (f : Core.Fn) : Core.Spec :=
+@[expose] public def fnSpec (contracts : String → Core.Contract) (f : Core.Fn) : Core.Spec :=
   { sig := f.sig, contract := contracts f.name }
 
 /-- The specs `before` extended by each function of a list, a later function replacing an
 earlier one of the same symbol, as `extendEnv` extends meanings. -/
-def extendSpecs (contracts : String → Core.Contract) (before : Core.Specs) (fns : List Core.Fn) :
+@[expose] public def extendSpecs (contracts : String → Core.Contract) (before : Core.Specs) (fns : List Core.Fn) :
     Core.Specs :=
   fns.foldl (fun before fn sym => if sym = fn.name then some (fnSpec contracts fn) else before sym)
     before
 
 /-- The specs of a module's imports: the signature the module imports each symbol at, and the
 contract the symbol has. -/
-def importSpecs (contracts : String → Core.Contract) (imports : List (String × Core.Sig)) :
+@[expose] public def importSpecs (contracts : String → Core.Contract) (imports : List (String × Core.Sig)) :
     Core.Specs := fun sym => (imports.lookup sym).map fun sig => { sig, contract := contracts sym }
 
 /-- The specs, out of `specs`, of the functions a function's body calls, and of no other. -/
-def calleeSpecs (f : Core.Fn) (specs : Core.Specs) : Core.Specs := fun sym =>
+@[expose] public def calleeSpecs (f : Core.Fn) (specs : Core.Specs) : Core.Specs := fun sym =>
   if sym ∈ f.body.callees then specs sym else none
 
 /-- Each function of a module realises its spec against the specs of the functions its body
@@ -93,7 +91,7 @@ calls, which it finds among the specs `callees` of the module's imports, extende
 functions before it in the module, each called exactly as an import is. This is what the proofs
 of a module's functions give, as `mp def` states them, by `Core.Fn.realizes_of` from
 `Core.Fn.Safe`, `Core.Fn.Satisfies` and `Core.Fn.Typed`. -/
-def FnsRealize (width : Core.Width) (contracts : String → Core.Contract) :
+@[expose] public def FnsRealize (width : Core.Width) (contracts : String → Core.Contract) :
     Core.Specs → List Core.Fn → Prop
   | _, [] => True
   | callees, f :: fns =>
@@ -106,7 +104,7 @@ imports, at the signatures `Driver.checkImports` checks against their declaratio
 functions of earlier modules, and each function of the module realises its spec against the specs
 of the functions it calls, among its module's imports and the functions before it, and of nothing
 else. This is proof-only evidence. -/
-inductive Sources (width : Core.Width) (contracts : String → Core.Contract) :
+public inductive Sources (width : Core.Width) (contracts : String → Core.Contract) :
     (Oracle → Core.Env) → Core.Specs → Prop where
   /-- the program with no modules -/
   | empty : Sources width contracts (fun _ _ _ _ => none) (fun _ => none)
@@ -155,7 +153,7 @@ theorem extendEnv_meets {width : Core.Width} {oracle : Oracle}
 
 /-- The meanings of a program's source meet the specs the fold over its modules gives, for every
 oracle. -/
-theorem Sources.meets {width : Core.Width} {contracts : String → Core.Contract}
+public theorem Sources.meets {width : Core.Width} {contracts : String → Core.Contract}
     {meaning : Oracle → Core.Env} {specs : Core.Specs}
     (sources : Sources width contracts meaning specs) (oracle : Oracle) :
     (meaning oracle).Meets width specs := by
@@ -168,11 +166,11 @@ theorem Sources.meets {width : Core.Width} {contracts : String → Core.Contract
 
 /-- Whether a call that started in `world` and gave back `r` lets the reactor go on: none of its
 events ends the process. -/
-def Reactor.Continues (exits : ExternCall → Bool) (world : World) (r : Core.CallResult) : Prop :=
+@[expose] public def Reactor.Continues (exits : ExternCall → Bool) (world : World) (r : Core.CallResult) : Prop :=
   (Reactor.cutAtExit exits (r.world.drop world.length)).2 = false
 
 /-- The events up to the first that ends the process are a prefix of the events. -/
-theorem Reactor.cutAtExit_prefix (exits : ExternCall → Bool) :
+public theorem Reactor.cutAtExit_prefix (exits : ExternCall → Bool) :
     ∀ events, (Reactor.cutAtExit exits events).1 <+: events
   | [] => List.prefix_refl _
   | e :: rest => by
@@ -183,7 +181,7 @@ theorem Reactor.cutAtExit_prefix (exits : ExternCall → Bool) :
 
 /-- The contracts of a program's functions, by symbol, the specs its fold over modules gives, and
 an invariant of the root. This is data, with proof-only contracts and invariant. -/
-structure ProgramSpecs where
+public structure ProgramSpecs where
   /-- the contract of each symbol, as its declaration states it -/
   contracts : String → Core.Contract
   /-- the specs of the program's functions -/
@@ -197,7 +195,7 @@ specs of the functions its body calls (`calleeSpecs`), `init` and `step` have th
 of the root's starting value and its postcondition establishes the invariant, and `step`'s
 precondition holds under the invariant and its postcondition preserves it, whenever the reactor
 goes on. This is proof-only evidence. -/
-structure SourceObligations (toolchain : Toolchain) (meaning : Oracle → Core.Env)
+public structure SourceObligations (toolchain : Toolchain) (meaning : Oracle → Core.Env)
     (entry : ProgramEntry) (program : ProgramSpecs) : Prop where
   /-- the functions of every module realise their specs -/
   functions : Sources toolchain.width program.contracts meaning program.specs
@@ -234,7 +232,7 @@ structure SourceObligations (toolchain : Toolchain) (meaning : Oracle → Core.E
 /-- What a call of a function whose spec has the reactor's signature gives back on a root of the
 root's type that meets its precondition: a unit result, one final root of the root's type, and
 an outcome that meets its postcondition. -/
-theorem reactorCall_of_holds {width : Core.Width} {entry : ProgramEntry} {contract : Core.Contract}
+public theorem reactorCall_of_holds {width : Core.Width} {entry : ProgramEntry} {contract : Core.Contract}
     {meaning : Core.FnMeaning} {root : Core.Val} {world : World}
     (holds : Core.Spec.Holds { sig := entry.reactorSig, contract } width meaning)
     (admits : entry.root.admits width root = true) (requires : contract.requires width [root]) :
@@ -264,7 +262,7 @@ theorem reactorCall_of_holds {width : Core.Width} {entry : ProgramEntry} {contra
 
 /-- What the source reactor knows at a state: before `init` the root is its starting value, and
 between calls of `step` it is a value of its type that meets the invariant. -/
-def SourceObligations.AtState (toolchain : Toolchain) (entry : ProgramEntry)
+@[expose] public def SourceObligations.AtState (toolchain : Toolchain) (entry : ProgramEntry)
     (program : ProgramSpecs) : Reactor.State → Prop
   | .beforeInit root _ => entry.rootStart toolchain.width = some root
   | .running root _ => entry.root.admits toolchain.width root = true ∧ program.invariant root
@@ -272,7 +270,7 @@ def SourceObligations.AtState (toolchain : Toolchain) (entry : ProgramEntry)
 
 /-- From a state where the reactor knows what `AtState` says, it has ended, or it has a step to a
 state where it knows it again. -/
-theorem SourceObligations.progress {toolchain : Toolchain} {meaning : Oracle → Core.Env}
+public theorem SourceObligations.progress {toolchain : Toolchain} {meaning : Oracle → Core.Env}
     {entry : ProgramEntry} {program : ProgramSpecs}
     (obligations : SourceObligations toolchain meaning entry program) (oracle : Oracle)
     {state : Reactor.State} (known : SourceObligations.AtState toolchain entry program state) :
@@ -345,7 +343,7 @@ spec against its imports' specs and the entry functions' contracts keep the inva
 reactor of the program never gets stuck, under every oracle. What it knows at each state,
 `AtState`, holds at the start and is kept by every step, and from such a state it has a step or
 has ended. -/
-theorem SourceObligations.safe {toolchain : Toolchain} {meaning : Oracle → Core.Env}
+public theorem SourceObligations.safe {toolchain : Toolchain} {meaning : Oracle → Core.Env}
     {entry : ProgramEntry} {program : ProgramSpecs}
     (obligations : SourceObligations toolchain meaning entry program) (oracle : Oracle)
     {start : Reactor.State} (starts : Reactor.start toolchain.width entry = some start) :
@@ -377,7 +375,7 @@ the C functions' objects `cUnits`, which declare no Millipede function, and the 
 the reactor has its starting state, the proofs of the program's obligations hold one function at a
 time, the loader loads the executable, and the loader's stack region holds the stack the program's
 code needs. This is proof-only evidence. -/
-structure Headline.CAssumptions (target : Target) (meaning : Oracle → Core.Env)
+public structure Headline.CAssumptions (target : Target) (meaning : Oracle → Core.Env)
     (cUnits units : List CompiledUnit) (cSymbols : List (String × Nat)) (entry : ProgramEntry)
     (built : Build) (oracle : Oracle) (config : Loader.LoadConfig) (loaded : Loader.Loaded)
     (sourceStart : Reactor.State) : Prop where
@@ -399,14 +397,14 @@ structure Headline.CAssumptions (target : Target) (meaning : Oracle → Core.Env
 
 /-- The assumptions of the headline theorem about one run of a program that calls no C: those of
 `Headline.CAssumptions` with no C unit. -/
-abbrev Headline.Assumptions (target : Target) (meaning : Oracle → Core.Env)
+public abbrev Headline.Assumptions (target : Target) (meaning : Oracle → Core.Env)
     (units : List CompiledUnit) (entry : ProgramEntry) (built : Build) (oracle : Oracle)
     (config : Loader.LoadConfig) (loaded : Loader.Loaded) (sourceStart : Reactor.State) : Prop :=
   Headline.CAssumptions target meaning [] units [] entry built oracle config loaded sourceStart
 
 /-- The source reactor never gets stuck under the headline's assumptions, by
 `SourceObligations.safe`. -/
-theorem Headline.CAssumptions.safe {target : Target} {meaning : Oracle → Core.Env}
+public theorem Headline.CAssumptions.safe {target : Target} {meaning : Oracle → Core.Env}
     {cUnits units : List CompiledUnit} {cSymbols : List (String × Nat)} {entry : ProgramEntry}
     {built : Build} {oracle : Oracle} {config : Loader.LoadConfig} {loaded : Loader.Loaded}
     {sourceStart : Reactor.State}
@@ -420,7 +418,7 @@ theorem Headline.CAssumptions.safe {target : Target} {meaning : Oracle → Core.
 /-- The headline theorem: for every program a target compiles one module at a time and links,
 every oracle and every way the loader starts the executable, the machine's run from the loaded
 state has the four properties of `Headline.Holds` against the source reactor. -/
-def Headline.Statement (target : Target) : Prop :=
+@[expose] public def Headline.Statement (target : Target) : Prop :=
   ∀ (meaning : Oracle → Core.Env) (units : List CompiledUnit) (entry : ProgramEntry) (built : Build)
     (oracle : Oracle) (config : Loader.LoadConfig) (loaded : Loader.Loaded)
     (sourceStart : Reactor.State),

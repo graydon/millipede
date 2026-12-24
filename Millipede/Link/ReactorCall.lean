@@ -14,8 +14,6 @@ proves the call of its reactor by it. What a target adds is the instructions bef
 put the root's address in the argument register.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 open Millipede.Backend (inRange)
@@ -30,7 +28,7 @@ the callee's symbol, whose first argument register holds the root's address, one
 callee's entry under the C convention, with the root's address as the one argument word and the
 instruction after the call as the return address. The step keeps the events and every byte from
 the root up, and the stack pointer stays between the callee's entry and the root. -/
-theorem call_enters (laws : L.Laws) (patterns : L.Patterns) (code : ReactorCode L run)
+public theorem call_enters (laws : L.Laws) (patterns : L.Patterns) (code : ReactorCode L run)
     (fits : StackFits L run) {callee : Callee} (reaches : code.CallReaches callee)
     (aligned : run.rootAddr L % 16 = 0) (retBytes_le : L.retBytes ≤ 8) (h64 : L.wordBits = 64)
     {state : L.State} {pc : Nat} (frame : code.InFrame state)

@@ -14,8 +14,6 @@ function a function calls after the Core passes. `checkDefines_mem` says that an
 symbol the unit does not declare.
 -/
 
-@[expose] public section
-
 namespace Millipede.Driver
 
 open Millipede.Core
@@ -24,7 +22,7 @@ open Millipede.Core
 
 /-- The symbols of the calls `Lower.callSites` lists are the term's callees. The proof follows
 the term, with the arms of a `match` by the same induction. -/
-theorem callSites_callees (e : Exp) : (Lower.callSites e).map Prod.fst = e.callees := by
+public theorem callSites_callees (e : Exp) : (Lower.callSites e).map Prod.fst = e.callees := by
   induction e using
     Exp.rec (motive_1 := fun _ => True) (motive_3 := fun arms =>
       (Lower.callSites.armSites arms).map Prod.fst = arms.callees) with
@@ -35,12 +33,12 @@ theorem callSites_callees (e : Exp) : (Lower.callSites e).map Prod.fst = e.calle
       List.map_nil, List.map_append, *]
 
 /-- A symbol a term calls at some signature is one of its callees. -/
-theorem mem_callees_of_callSites {e : Exp} {sym : String} {sig : Sig}
+public theorem mem_callees_of_callSites {e : Exp} {sym : String} {sig : Sig}
     (member : (sym, sig) ∈ Lower.callSites e) : sym ∈ e.callees :=
   callSites_callees e ▸ List.mem_map_of_mem member
 
 /-- A callee of a term is called at some signature. -/
-theorem exists_callSites_of_callees {e : Exp} {sym : String} (member : sym ∈ e.callees) :
+public theorem exists_callSites_of_callees {e : Exp} {sym : String} (member : sym ∈ e.callees) :
     ∃ sig, (sym, sig) ∈ Lower.callSites e := by
   obtain ⟨⟨_, sig⟩, site, rfl⟩ := List.mem_map.mp (callSites_callees e ▸ member)
   exact ⟨sig, site⟩
@@ -49,7 +47,7 @@ theorem exists_callSites_of_callees {e : Exp} {sym : String} (member : sym ∈ e
 
 /-- A function that passes the checks after the Core passes passes the type checker with the
 signatures of its own calls, and the borrow checker. -/
-theorem recheckFn_ok {toolchain : Toolchain} {fn : Fn} (checked : recheckFn toolchain fn = .ok ()) :
+public theorem recheckFn_ok {toolchain : Toolchain} {fn : Fn} (checked : recheckFn toolchain fn = .ok ()) :
     (Check.fn toolchain.width (Lower.callSites fn.body) fn = .ok () ∧
         Borrow.fn toolchain.width fn = .ok ()) ∧
       ∀ number sig,
@@ -62,7 +60,7 @@ theorem recheckFn_ok {toolchain : Toolchain} {fn : Fn} (checked : recheckFn tool
       have h := List.find?_eq_none.mp ‹_› (n, s) m; simpa using h⟩
 
 /-- Each function of a list that passes the checks after the Core passes passes them. -/
-theorem recheckFns_mem {toolchain : Toolchain} :
+public theorem recheckFns_mem {toolchain : Toolchain} :
     ∀ {fns : List Fn},
       recheckFns toolchain fns = .ok () → ∀ fn ∈ fns, recheckFn toolchain fn = .ok ()
   | [], _, _, member => nomatch member
@@ -79,7 +77,7 @@ theorem linuxBufferSlots_writes {number count : Nat} {slots : List (Nat × Bool)
 call that `linuxBufferSlots` lists, made with as many words as it takes, passes the slices the
 table lists at the words the table names, which are the buffers of the model, and every other
 call passes no slice, which the model gives no buffer. -/
-theorem linuxAgrees_sound {width : Width} {number : Nat} {sig : Sig}
+public theorem linuxAgrees_sound {width : Width} {number : Nat} {sig : Sig}
     (agrees : SyscallSpec.linuxAgrees width number sig = true) :
     Lower.SyscallAgrees width SyscallSpec.linux number sig := by
   intro conv convOk words length
@@ -108,7 +106,7 @@ theorem linuxAgrees_sound {width : Width} {number : Nat} {sig : Sig}
 
 /-- The functions of a list of functions none of which is generic, whose calls pass
 `checkFnsCalls`, each pass `checkFnCalls` against the functions before them. -/
-theorem checkFnsCalls_at :
+public theorem checkFnsCalls_at :
     ∀ {scope : CallScope} {fns : List Fn},
       (∀ fn ∈ fns, fn.params.isEmpty = true) →
         checkFnsCalls scope fns = .ok () →
@@ -129,7 +127,7 @@ theorem checkFnsCalls_at :
           found
 
 /-- A function's calls pass `checkFnCalls` only when their signatures pass `checkCallSigs`. -/
-theorem checkFnCalls_sigs {scope : CallScope} {fn : Fn} (checked : checkFnCalls scope fn = .ok ()) :
+public theorem checkFnCalls_sigs {scope : CallScope} {fn : Fn} (checked : checkFnCalls scope fn = .ok ()) :
     checkCallSigs scope fn (Lower.callSites fn.body) = .ok () := by
   unfold checkFnCalls at checked;
   split at checked <;>
@@ -140,7 +138,7 @@ theorem checkFnCalls_sigs {scope : CallScope} {fn : Fn} (checked : checkFnCalls 
 /-- Each call that passes `checkCallSigs` is made at the signature of a function or instance
 before the function, or at the declaration's when the callee is none of those, which is not
 generic. -/
-theorem checkCallSigs_mem {scope : CallScope} {fn : Fn} :
+public theorem checkCallSigs_mem {scope : CallScope} {fn : Fn} :
     ∀ {sites : List (String × Sig)},
       checkCallSigs scope fn sites = .ok () →
         ∀ sym sig,
@@ -170,7 +168,7 @@ theorem checkCallSigs_mem {scope : CallScope} {fn : Fn} :
 
 /-- A function whose calls pass `checkFnCalls` calls only functions before it, instances in its
 scope and declarations that are not generic. -/
-theorem checkFnCalls_callees {scope : CallScope} {fn : Fn}
+public theorem checkFnCalls_callees {scope : CallScope} {fn : Fn}
     (checked : checkFnCalls scope fn = .ok ()) {sym : String} (member : sym ∈ fn.body.callees) :
     sym ∈ scope.earlier.map (·.name) ∨
       sym ∈ scope.instances.map (·.1) ∨
@@ -197,7 +195,7 @@ them and declared imports.** When `checkImports` accepts a module none of whose 
 generic and which calls instances only at closed arguments, each symbol a function's body calls is
 the symbol of a function of the module before it or of a declaration the module is compiled with
 that is not generic. -/
-theorem checkImports_callees {imports : List Decl} {module : Module}
+public theorem checkImports_callees {imports : List Decl} {module : Module}
     (concrete : module.fns.all (·.params.isEmpty) = true)
     (closed : module.instances.all (·.closed) = true)
     (checked : checkImports imports module = .ok ()) (index : Nat) (fn : Fn)
@@ -225,7 +223,7 @@ theorem checkImports_callees {imports : List Decl} {module : Module}
 declarations of the instances it calls too, the bodies its imports publish, and the module after
 the Core passes, which is the inliner's output from the module's functions that are not generic.
 This is proof-only evidence. -/
-structure PartsFacts (toolchain : Toolchain) (imports : List Decl) (module : Module)
+public structure PartsFacts (toolchain : Toolchain) (imports : List Decl) (module : Module)
     (parts : UnitParts toolchain) : Prop where
   /-- the imports and calls are checked -/
   importsOk :
@@ -263,7 +261,7 @@ structure PartsFacts (toolchain : Toolchain) (imports : List Decl) (module : Mod
   emitted : toolchain.emit parts.allocated = .ok parts.object
 
 /-- A stage that gives a value gives it without the stage's name. -/
-theorem stage_ok {α : Type} {name : String} {result : Except String α} {value : α}
+public theorem stage_ok {α : Type} {name : String} {result : Except String α} {value : α}
     (ok : stage name result = .ok value) : result = .ok value := by
   unfold stage at ok; split at ok <;> cases ok; rfl
 
@@ -282,7 +280,7 @@ theorem compileFlatParts_allocate {toolchain : Toolchain} {flatModule : Flat.Mod
   obtain ⟨_, h1, _, h2, rfl, rfl⟩ := compiled; exact ⟨h1, h2⟩
 
 /-- What a compile of a module up to its object checked, as `PartsFacts` lists it. -/
-theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl} {module : Module}
+public theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl} {module : Module}
     {parts : UnitParts toolchain}
     (compiled : compileUnitParts toolchain imports module = .ok parts) :
     PartsFacts toolchain imports module parts := by
@@ -311,7 +309,7 @@ theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl} {mo
 
 /-- What a compile of a module that gives a unit checked and gives. This is proof-only
 evidence. -/
-structure UnitFacts (toolchain : Toolchain) (imports : List Decl) (module : Module)
+public structure UnitFacts (toolchain : Toolchain) (imports : List Decl) (module : Module)
     (unit : CompiledUnit) : Prop where
   /-- the compile up to the object -/
   parts :
@@ -329,7 +327,7 @@ structure UnitFacts (toolchain : Toolchain) (imports : List Decl) (module : Modu
   defines : checkDefines unit.object unit.interface.exports = .ok ()
 
 /-- What a compile of a module that gives a unit checked, as `UnitFacts` lists it. -/
-theorem compileUnit_facts {toolchain : Toolchain} {imports : List Decl} {module : Module}
+public theorem compileUnit_facts {toolchain : Toolchain} {imports : List Decl} {module : Module}
     {unit : CompiledUnit} (compiled : compileUnit toolchain imports module = .ok unit) :
     UnitFacts toolchain imports module unit := by
   simp only [compileUnit, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at compiled
@@ -339,7 +337,7 @@ theorem compileUnit_facts {toolchain : Toolchain} {imports : List Decl} {module 
       definesOk⟩
 
 /-- `declare` gives a declaration of the function's name and signature. -/
-theorem declare_name {toolchain : Toolchain} {known : List Decl} {fn : CompiledFn toolchain}
+public theorem declare_name {toolchain : Toolchain} {known : List Decl} {fn : CompiledFn toolchain}
     {decl : Decl} (declared : declare toolchain known fn = .ok decl) :
     decl.name = fn.core.name ∧
       decl.sig = fn.core.sig ∧
@@ -351,7 +349,7 @@ theorem declare_name {toolchain : Toolchain} {known : List Decl} {fn : CompiledF
 allocated code, found by its name among the module's, the cost model of the term, and the checks
 that the code calls only what the term calls and is no longer than the model allows. This is
 proof-only evidence. -/
-structure CompiledFnFacts (toolchain : Toolchain) (parts : UnitParts toolchain) (src : Fn)
+public structure CompiledFnFacts (toolchain : Toolchain) (parts : UnitParts toolchain) (src : Fn)
     (fn : CompiledFn toolchain) : Prop where
   /-- it is of the function -/
   published : fn.published = src
@@ -367,7 +365,7 @@ structure CompiledFnFacts (toolchain : Toolchain) (parts : UnitParts toolchain) 
   codeLength : checkCodeLength toolchain fn.model fn.core fn.allocated = .ok ()
 
 /-- What `compiledFn` gives, as `CompiledFnFacts` lists it. -/
-theorem compiledFn_facts {toolchain : Toolchain} {parts : UnitParts toolchain} {published : Fn}
+public theorem compiledFn_facts {toolchain : Toolchain} {parts : UnitParts toolchain} {published : Fn}
     {fn : CompiledFn toolchain} (compiled : compiledFn toolchain parts published = .ok fn) :
     CompiledFnFacts toolchain parts published fn := by
   unfold compiledFn at compiled
@@ -379,27 +377,27 @@ theorem compiledFn_facts {toolchain : Toolchain} {parts : UnitParts toolchain} {
 
 /-- The compiled form of a function is of that function, and its Core term is one of the module
 after the Core passes, of the function's name. -/
-theorem compiledFn_core {toolchain : Toolchain} {parts : UnitParts toolchain} {published : Fn}
+public theorem compiledFn_core {toolchain : Toolchain} {parts : UnitParts toolchain} {published : Fn}
     {fn : CompiledFn toolchain} (compiled : compiledFn toolchain parts published = .ok fn) :
     fn.published = published ∧ fn.core.name = published.name ∧ fn.core ∈ parts.rewritten.fns :=
   have f := compiledFn_facts compiled
   ⟨f.published, by simpa using List.find?_some f.core, List.mem_of_find?_eq_some f.core⟩
 
 /-- A unit that lists the C functions of a module, and lists none, has functions that call none. -/
-theorem cImports_none {unit : CompiledUnit} {module : Module}
+public theorem cImports_none {unit : CompiledUnit} {module : Module}
     (listed : unit.cImports = cImports module) (none : unit.cImports = []) :
     ∀ fn ∈ module.fns, Lower.externSites fn.body = [] := fun fn member =>
   List.map_eq_nil_iff.mp (List.flatMap_eq_nil_iff.mp (none ▸ listed).symm fn member)
 
 /-- A C function a function of a module calls is one a unit that lists those of the module lists. -/
-theorem cImports_externs {unit : CompiledUnit} {module : Module}
+public theorem cImports_externs {unit : CompiledUnit} {module : Module}
     (listed : unit.cImports = cImports module) {fn : Fn} (member : fn ∈ module.fns) {sym : String}
     (extern : sym ∈ (Lower.externSites fn.body).map (·.1)) : sym ∈ unit.cImports :=
   listed ▸ List.mem_flatMap.mpr ⟨fn, member, extern⟩
 
 /-- An object that passes `checkDefines` defines, as global symbols, only the functions of the
 declarations. -/
-theorem checkDefines_mem {object : Obj.Object} {exports : List Decl}
+public theorem checkDefines_mem {object : Obj.Object} {exports : List Decl}
     (defines : checkDefines object exports = .ok ()) :
     ∀ sym ∈ object.definedGlobals, ∃ decl ∈ exports, decl.name = sym := by
   intro sym member; unfold checkDefines at defines

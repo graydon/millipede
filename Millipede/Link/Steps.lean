@@ -24,8 +24,6 @@ leaves no C function to call: an object of such a unit defines only what the uni
 `Driver.checkDefines_mem`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 /-! ## Meanings extended by functions -/
@@ -101,13 +99,13 @@ theorem extendEnv_self {width : Core.Width} {oracle : Oracle} {before : Core.Env
 /-! ## The compiles of a program -/
 
 /-- The symbols of the functions of the modules of a list of compiles, in order. -/
-def stepNames (steps : List CompileStep) : List String :=
+@[expose] public def stepNames (steps : List CompileStep) : List String :=
   steps.flatMap fun step => step.module.fns.map (·.name)
 
 /-- The compiles of a program, in link order, as `Separate` makes them: each module compiles
 against declarations of the units before it, and the units are the program's. This is
 proof-only evidence. -/
-structure Steps (toolchain : Toolchain) (units : List CompiledUnit) (steps : List CompileStep) :
+public structure Steps (toolchain : Toolchain) (units : List CompiledUnit) (steps : List CompileStep) :
     Prop where
   /-- each module compiles against declarations of the units before it -/
   compile :
@@ -120,7 +118,7 @@ structure Steps (toolchain : Toolchain) (units : List CompiledUnit) (steps : Lis
 symbol of each function that is not generic means the function in the meanings of the whole
 program, and each such function calls only functions of the program. This is proof-only
 evidence. -/
-structure StepsMean (width : Core.Width) (meaning : Oracle → Core.Env) (steps : List CompileStep) :
+public structure StepsMean (width : Core.Width) (meaning : Oracle → Core.Env) (steps : List CompileStep) :
     Prop where
   /-- each function's symbol means the function -/
   self :
@@ -137,7 +135,7 @@ structure StepsMean (width : Core.Width) (meaning : Oracle → Core.Env) (steps 
 
 /-- The functions of a compile none of whose functions is generic call only functions before them
 and declarations of the compile that are not generic. -/
-theorem StepFacts.callees {toolchain : Toolchain} {step : CompileStep}
+public theorem StepFacts.callees {toolchain : Toolchain} {step : CompileStep}
     {parts : Driver.UnitParts toolchain} (facts : StepFacts toolchain step parts)
     (concrete : ∀ fn ∈ step.module.fns, fn.params.isEmpty = true) (index : Nat) (fn : Core.Fn)
     (found : step.module.fns[index]? = some fn) :
@@ -156,7 +154,7 @@ theorem StepFacts.callees {toolchain : Toolchain} {step : CompileStep}
 
 /-- The declared symbols of units compiled from the steps' modules are the modules'
 functions'. -/
-theorem declaredSymbols_steps {toolchain : Toolchain} :
+public theorem declaredSymbols_steps {toolchain : Toolchain} :
     ∀ {steps : List CompileStep},
       (∀ step ∈ steps, ∃ units, step.After toolchain units) →
         declaredSymbols (steps.map (·.unit)) = stepNames steps
@@ -177,7 +175,7 @@ function in the program's meanings. The proof follows `Separate`: a new module's
 functions before them or imports, which are earlier modules' functions, and no name of the new
 module is an earlier one's, so the earlier functions' meanings stay and `extendEnv_self` gives
 the new ones. -/
-theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
+public theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
     {units : List CompiledUnit} (separate : Separate toolchain meaning units) :
     ∃ steps,
       Steps toolchain units steps ∧
@@ -286,7 +284,7 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
 /-- What `linkUnits` checks of the units' symbols: each is declared by one unit, and each C
 function a unit calls is declared by no unit and defined by the object of some unit or given an
 address. -/
-theorem linkUnits_symbols {toolchain : Toolchain} {units : List CompiledUnit} {entry : ProgramEntry}
+public theorem linkUnits_symbols {toolchain : Toolchain} {units : List CompiledUnit} {entry : ProgramEntry}
     {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) :
     (declaredSymbols units).Nodup ∧
@@ -348,7 +346,7 @@ private theorem linkUnits_apart_ok {toolchain : Toolchain} {units : List Compile
 
 /-- **The link keeps Millipede's symbols apart from C's**: no symbol a unit declares is at the
 address the link gives a C function a unit calls. -/
-theorem linkUnits_apart {toolchain : Toolchain} {units : List CompiledUnit} {entry : ProgramEntry}
+public theorem linkUnits_apart {toolchain : Toolchain} {units : List CompiledUnit} {entry : ProgramEntry}
     {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) :
     let resolved :=
@@ -366,7 +364,7 @@ theorem linkUnits_apart {toolchain : Toolchain} {units : List CompiledUnit} {ent
 
 /-- Every OS service symbol of `toolchain` lies apart from every C function a unit calls: under
 `resolveInputs`, no OS service symbol shares an address with any C import of `units`. -/
-theorem linkUnits_osApart {toolchain : Toolchain} {units : List CompiledUnit} {entry : ProgramEntry}
+public theorem linkUnits_osApart {toolchain : Toolchain} {units : List CompiledUnit} {entry : ProgramEntry}
     {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) :
     let resolved :=
@@ -389,7 +387,7 @@ defined by the object of some C object or given an address: the object of a comp
 only what the unit declares, by `Driver.checkDefines_mem`, and the link refuses a C function a
 unit declares. So the functions the program's Millipede units call and define are separate from
 its C functions: no symbol of a Millipede function is a C function's. -/
-theorem Steps.cDefined {toolchain : Toolchain} {cUnits units : List CompiledUnit}
+public theorem Steps.cDefined {toolchain : Toolchain} {cUnits units : List CompiledUnit}
     {steps : List CompileStep} (compiles : Steps toolchain units steps) {entry : ProgramEntry}
     {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain (cUnits ++ units) entry cSymbols = .ok built) :
@@ -429,7 +427,7 @@ theorem Steps.cDefined {toolchain : Toolchain} {cUnits units : List CompiledUnit
 /-- **A linked program of Millipede modules alone calls no C function.** With no C object and no
 address given, each unit lists no C function: a C function must be defined by a C object or given
 an address. -/
-theorem Steps.noC {toolchain : Toolchain} {units : List CompiledUnit} {steps : List CompileStep}
+public theorem Steps.noC {toolchain : Toolchain} {units : List CompiledUnit} {steps : List CompileStep}
     (compiles : Steps toolchain units steps) {entry : ProgramEntry} {built : Build}
     (links : linkUnits toolchain units entry = .ok built) :
     ∀ step ∈ steps, step.unit.cImports = [] := by

@@ -33,13 +33,11 @@ call, which the linker places. Either way `Build.cAddress` reads its address, an
 puts the entry there in place of its code.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 /-- The entry of the C function `sym` called at `sig`, at the address `addr` gives `sym`, which
 must be below `2^64`. -/
-def cEntryOf (addr : String → Option Nat) (site : String × Core.Sig) (width : Core.Width := .w64) :
+@[expose] public def cEntryOf (addr : String → Option Nat) (site : String × Core.Sig) (width : Core.Width := .w64) :
     Except String CEntry := do
   let some address := addr site.1
     | throw s!"no address for the C function {site.1}"
@@ -51,7 +49,7 @@ def cEntryOf (addr : String → Option Nat) (site : String × Core.Sig) (width :
 its symbol, `CEntry.ofSig` of the signature. It is refused when a symbol has no address, a
 signature cannot cross a call, or two calls at one address differ in their symbol or signature,
 because the machine finds an entry by its address alone. -/
-def cEntries (addr : String → Option Nat) (calls : List (String × Core.Sig))
+@[expose] public def cEntries (addr : String → Option Nat) (calls : List (String × Core.Sig))
     (width : Core.Width := .w64) : Except String (List CEntry) := do
   unless
     calls.all (fun site => calls.all fun other => addr site.1 != addr other.1 || site == other) do
@@ -60,7 +58,7 @@ def cEntries (addr : String → Option Nat) (calls : List (String × Core.Sig))
 
 /-- The address of a symbol as a run gives it: where the linker placed it in the built image, or the
 address the link gave a C function, plus the load bias of a position independent image. -/
-def Build.cAddress (toolchain : Toolchain) (built : Build) (config : Loader.LoadConfig)
+@[expose] public def Build.cAddress (toolchain : Toolchain) (built : Build) (config : Loader.LoadConfig)
     (sym : String) : Option Nat :=
   let resolved :=
     toolchain.objectFormat.resolveInputs built.objects
@@ -71,7 +69,7 @@ def Build.cAddress (toolchain : Toolchain) (built : Build) (config : Loader.Load
 /-- The signatures at which a program's functions call C are `calls`: each pair of a C symbol and
 a signature that a function of a compile calls, after the Core passes, is in the list, and each
 pair in the list is such a call. This is proof-only evidence. -/
-def CallSites (toolchain : Toolchain) (steps : List CompileStep)
+@[expose] public def CallSites (toolchain : Toolchain) (steps : List CompileStep)
     (calls : List (String × Core.Sig)) : Prop :=
   ∀ site,
     site ∈ calls ↔
@@ -83,7 +81,7 @@ def CallSites (toolchain : Toolchain) (steps : List CompileStep)
 /-- **The addresses of the C functions are apart from Millipede's code.** No symbol a unit declares
 is at the address a run gives a C function a unit calls, so no Millipede function is a C entry:
 the link refuses one that is, before the load bias, which moves both alike. -/
-theorem Build.cAddress_apart {toolchain : Toolchain} {units : List CompiledUnit}
+public theorem Build.cAddress_apart {toolchain : Toolchain} {units : List CompiledUnit}
     {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) (config : Loader.LoadConfig) :
     ∀ sym ∈ declaredSymbols units,
@@ -104,7 +102,7 @@ theorem Build.cAddress_apart {toolchain : Toolchain} {units : List CompiledUnit}
 /-- **The addresses of the C functions are apart from the OS service symbols.** No OS service
 symbol of `toolchain` is at the address a run gives a C function a unit calls, so no OS service
 stub collides with an external C entry. -/
-theorem Build.cAddress_osApart {toolchain : Toolchain} {units : List CompiledUnit}
+public theorem Build.cAddress_osApart {toolchain : Toolchain} {units : List CompiledUnit}
     {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) (config : Loader.LoadConfig) :
     ∀ sym ∈ serviceSymbols toolchain,
@@ -147,7 +145,7 @@ theorem cEntryOf_ok {addr : String → Option Nat} {site : String × Core.Sig} {
 /-- What a table `cEntries` makes holds: each call has an entry at its symbol's address, below
 `2^64`, which `CEntry.ofSig` makes there, each entry is at the address of a call's symbol, and
 two entries at one address are one. This is proof-only evidence. -/
-structure CEntries.Facts (addr : String → Option Nat) (calls : List (String × Core.Sig))
+public structure CEntries.Facts (addr : String → Option Nat) (calls : List (String × Core.Sig))
     (entries : List CEntry) (width : Core.Width := .w64) : Prop where
   /-- each call has its entry -/
   site :
@@ -163,7 +161,7 @@ structure CEntries.Facts (addr : String → Option Nat) (calls : List (String ×
 /-- **A table `cEntries` makes has its facts.** Each entry is the image of a call by `cEntryOf`,
 by `Linker.mapM_ok_result`, and two calls whose symbols have one address are one call, by the
 check of the table, so their entries are one. -/
-theorem cEntries_facts {addr : String → Option Nat} {calls : List (String × Core.Sig)}
+public theorem cEntries_facts {addr : String → Option Nat} {calls : List (String × Core.Sig)}
     {entries : List CEntry} {width : Core.Width} (made : cEntries addr calls width = .ok entries) :
     CEntries.Facts addr calls entries width := by
   unfold cEntries at made
@@ -197,7 +195,7 @@ buffers of its references and slices read and the answer's bytes written to the 
 that the C code does this is its conformance to the C convention, `DECISIONS.md` 31, listed in the
 ledger with each function's declared cost and stack. The stack bound and the step bound exist when
 the declarations bound them. -/
-def Headline.CStatement (L : LinkTarget) : Prop :=
+@[expose] public def Headline.CStatement (L : LinkTarget) : Prop :=
   ∀ (meaning : Oracle → Core.Env) (cUnits units : List CompiledUnit)
     (cSymbols : List (String × Nat)) (entry : ProgramEntry) (built : Build) (oracle : Oracle)
     (config : Loader.LoadConfig) (loaded : Loader.Loaded) (sourceStart : Reactor.State)

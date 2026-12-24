@@ -20,8 +20,6 @@ composition of `Millipede.Link` is stated once, over a `LinkTarget`, for every t
 about the target's machine, assembler or loader, and none is about the passes before selection.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 open Millipede.Lin (Loc)
@@ -29,12 +27,12 @@ open Millipede.Backend
 
 /-- The events of a step, cut where the process ends: none, or one event that ends the process
 exactly when the step leaves the process ended. -/
-def StepEvents (events : List Event) (ended : Bool) : Prop :=
+@[expose] public def StepEvents (events : List Event) (ended : Bool) : Prop :=
   Reactor.cutAtExit linuxExits events = (events, ended)
 
 /-- What the composition needs of a Linux target: the selector's machine and the link's data.
 This is data, one value per target. -/
-structure LinkTarget extends SelTarget where
+public structure LinkTarget extends SelTarget where
   [inhabited : Inhabited Reg]
   /-- the target's name, such as `x86_64-linux` -/
   name : String
@@ -71,11 +69,10 @@ attribute [instance] LinkTarget.inhabited
 variable (L : LinkTarget)
 
 /-- The Core word width corresponding to `L.wordBits`. -/
-@[simp]
-def width (L : LinkTarget) : Core.Width :=
+@[simp, expose] public def width (L : LinkTarget) : Core.Width :=
   if L.wordBits = 32 then .w32 else .w64
 
-theorem width_bits (h : L.wordBits = 32 ∨ L.wordBits = 64) : L.width.bits = L.wordBits := by
+public theorem width_bits (h : L.wordBits = 32 ∨ L.wordBits = 64) : L.width.bits = L.wordBits := by
   rcases h with h | h <;> simp [width, h] <;> rfl
 
 theorem width_bytes (h : L.wordBits = 32 ∨ L.wordBits = 64) : L.width.bytes = L.wordBytes := by
@@ -84,7 +81,7 @@ theorem width_bytes (h : L.wordBits = 32 ∨ L.wordBits = 64) : L.width.bytes = 
 /-- The toolchain of a Linux target: the backend's passes against the selector's convention, the
 selector and the assembler, the ELF format of the object's machine, and the reactor's object, which
 holds the assembled reactor as `_start` and imports `init` and `step`. -/
-abbrev toolchain : Toolchain where
+public abbrev toolchain : Toolchain where
   name := L.name
   width := L.width
   syscalls := SyscallSpec.linux
@@ -113,23 +110,23 @@ abbrev toolchain : Toolchain where
 /-- The machine of a Linux target running against `env` as a semantics: a step is one machine
 step, its events are the ones it appends to the world, and the machine has halted when the process
 has exited. -/
-abbrev semanticsOn (env : L.Env) : Sim.Semantics :=
+public abbrev semanticsOn (env : L.Env) : Sim.Semantics :=
   stepSemantics (L.step env) L.world (fun state => (L.exitStatus state).isSome)
 
 /-- The machine a loaded program runs on, as a semantics. -/
-abbrev semantics (oracle : Oracle) (loaded : Loader.Loaded) : Sim.Semantics :=
+public abbrev semantics (oracle : Oracle) (loaded : Loader.Loaded) : Sim.Semantics :=
   L.semanticsOn (L.loadEnv oracle loaded)
 
 /-- The machine a loaded program runs on, as a semantics, with the entries of the C functions the
 program links placed in its environment: a call of the address of one is one step that makes one
 extern call. Without entries it is `semantics`. -/
-abbrev semanticsC (oracle : Oracle) (loaded : Loader.Loaded) (entries : List CEntry) :
+public abbrev semanticsC (oracle : Oracle) (loaded : Loader.Loaded) (entries : List CEntry) :
     Sim.Semantics :=
   L.semanticsOn (L.withC (L.loadEnv oracle loaded) entries)
 
 /-- On the machine `env`, a step from a running state adds at most one event, the event of an
 extern call, which ends the process exactly when the step leaves it ended. -/
-def StepsAddEvent (env : L.Env) : Prop :=
+@[expose] public def StepsAddEvent (env : L.Env) : Prop :=
   ∀ state next,
     L.step env state = some next →
       L.exitStatus state = none ∧
@@ -137,19 +134,19 @@ def StepsAddEvent (env : L.Env) : Prop :=
           L.world next = L.world state ++ events ∧ StepEvents events (L.exitStatus next).isSome
 
 /-- The machine model of a Linux target. -/
-def machineModel : MachineModel where
+@[expose] public def machineModel : MachineModel where
   semantics := L.semantics
   start _ loaded := L.start loaded
   stackPointer _ _ state := ((L.regs state L.sp).map BitVec.toNat).getD 0
 
 /-- The target of a Linux target's headline theorem. -/
-def target : Target :=
+@[expose] public def target : Target :=
   { toolchain := L.toolchain, machine := L.machineModel }
 
 /-- What the composition needs a Linux target to prove, beyond its data. This is proof-only
 evidence about the target's machine, assembler and loader, and none of it is about the passes
 before selection. -/
-structure Facts : Prop where
+public structure Facts : Prop where
   /-- the word size is 32 or 64 bits -/
   wordBits_eq : L.wordBits = 32 ∨ L.wordBits = 64
   /-- selection is correct and takes few machine steps, as `Backend.select_correct_within` proves it
@@ -227,7 +224,7 @@ structure Facts : Prop where
   codeAlign_dvd : L.codeAlign ∣ L.textLayout.fnAlign
 
 /-- Selection is correct, as `Backend.select_correct` proves it from the target's laws. -/
-theorem Facts.select {L : LinkTarget} (proved : L.Facts) : L.SelectCorrect :=
+public theorem Facts.select {L : LinkTarget} (proved : L.Facts) : L.SelectCorrect :=
   Backend.SelTarget.SelectCorrectWithin.selectCorrect _ proved.selectWithin
 
 end LinkTarget

@@ -21,8 +21,6 @@ address the caller's memory covers. `callView_congr` and `Represents.of_agree` s
 Lower reads and promises depends only on those addresses.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 open Millipede.Lower
@@ -30,7 +28,7 @@ open Millipede.Lower
 /-! ## Memory that agrees where it is accessible -/
 
 /-- An address a region of a memory covers, which is an address one byte of may be read. -/
-theorem Memory.readable_one {mem : Memory} {addr : Nat} :
+public theorem Memory.readable_one {mem : Memory} {addr : Nat} :
     mem.readable addr 1 = (mem.regions.any fun region => region.contains addr) := by
   simp [Memory.readable]
 
@@ -43,22 +41,22 @@ theorem Memory.readable_of_readable {mem : Memory} {addr count i : Nat}
 
 /-- Two memories agree where the first is accessible: they have the same regions, and the same
 byte at every address a region covers. This is proof-only evidence. -/
-structure AgreeAccessible (mem mem' : Memory) : Prop where
+public structure AgreeAccessible (mem mem' : Memory) : Prop where
   /-- the same regions -/
   regions : mem'.regions = mem.regions
   /-- the same byte at every readable address -/
   bytes : ∀ addr, mem.readable addr 1 = true → mem'.bytes addr = mem.bytes addr
 
-theorem AgreeAccessible.readable {mem mem' : Memory} (agree : AgreeAccessible mem mem')
+public theorem AgreeAccessible.readable {mem mem' : Memory} (agree : AgreeAccessible mem mem')
     (addr count : Nat) : mem'.readable addr count = mem.readable addr count := by
   simp [Memory.readable, agree.regions]
 
-theorem AgreeAccessible.writable {mem mem' : Memory} (agree : AgreeAccessible mem mem')
+public theorem AgreeAccessible.writable {mem mem' : Memory} (agree : AgreeAccessible mem mem')
     (addr count : Nat) : mem'.writable addr count = mem.writable addr count := by
   simp [Memory.writable, agree.regions]
 
 /-- Reading accessible bytes gives the same bytes from either memory. -/
-theorem AgreeAccessible.readBytes {mem mem' : Memory} (agree : AgreeAccessible mem mem')
+public theorem AgreeAccessible.readBytes {mem mem' : Memory} (agree : AgreeAccessible mem mem')
     {addr count : Nat} (readable : mem.readable addr count = true) :
     mem'.readBytes addr count = mem.readBytes addr count := by
   simp only [Memory.readBytes, List.map_inj_left, List.mem_range]
@@ -67,7 +65,7 @@ theorem AgreeAccessible.readBytes {mem mem' : Memory} (agree : AgreeAccessible m
 
 /-- Whether memory holds bytes as a span says is the same in two memories that agree where the
 first is accessible: when the span's access fails both say no, and otherwise its bytes agree. -/
-theorem AgreeAccessible.holdsBytes {mem mem' : Memory} (agree : AgreeAccessible mem mem')
+public theorem AgreeAccessible.holdsBytes {mem mem' : Memory} (agree : AgreeAccessible mem mem')
     (addr : Nat) (bytes : List UInt8) (exclusive : Bool) :
     Lower.holdsBytes mem' addr bytes exclusive = Lower.holdsBytes mem addr bytes exclusive := by
   unfold Lower.holdsBytes
@@ -81,13 +79,13 @@ theorem AgreeAccessible.holdsBytes {mem mem' : Memory} (agree : AgreeAccessible 
     · simp [agree.writable, writable]
     · simp [agree.writable, writable, agree.readBytes (Memory.readable_of_writable writable)]
 
-theorem AgreeAccessible.paramView {mem mem' : Memory} (agree : AgreeAccessible mem mem')
+public theorem AgreeAccessible.paramView {mem mem' : Memory} (agree : AgreeAccessible mem mem')
     (width : Core.Width) (cls : ParamClass) (ty : Core.Ty) (v : Core.Val) (words : List Nat) :
     Lower.paramView width mem' cls ty v words = Lower.paramView width mem cls ty v words := by
   unfold Lower.paramView
   split <;> simp only [agree.holdsBytes]
 
-theorem AgreeAccessible.argsView {mem mem' : Memory} (agree : AgreeAccessible mem mem')
+public theorem AgreeAccessible.argsView {mem mem' : Memory} (agree : AgreeAccessible mem mem')
     (width : Core.Width) :
     ∀ (classes : List ParamClass) (tys : List Core.Ty) (vals : List Core.Val) (words : List Nat),
       Lower.argsView width mem' classes tys vals words =
@@ -103,7 +101,7 @@ theorem AgreeAccessible.argsView {mem mem' : Memory} (agree : AgreeAccessible me
 
 /-- What a call's input shows is the same in two memories that agree where the first is
 accessible. -/
-theorem AgreeAccessible.callView {mem mem' : Memory} (agree : AgreeAccessible mem mem')
+public theorem AgreeAccessible.callView {mem mem' : Memory} (agree : AgreeAccessible mem mem')
     (width : Core.Width) (sig : Core.Sig) (conv : Convention) (vals : List Core.Val)
     (words : List Nat) :
     Lower.callView width sig conv vals words mem' =
@@ -113,7 +111,7 @@ theorem AgreeAccessible.callView {mem mem' : Memory} (agree : AgreeAccessible me
 /-- What a call promises about its outcome against one memory it promises against another with
 the same regions and the same bytes outside the free stack, because its promise about the bytes
 it does not change speaks only of addresses outside the free stack. -/
-theorem Represents.of_agree {free : Nat → Bool} {mem mem' : Memory}
+public theorem Represents.of_agree {free : Nat → Bool} {mem mem' : Memory}
     (regions : mem'.regions = mem.regions)
     (outside : ∀ addr, free addr = false → mem'.bytes addr = mem.bytes addr) {width : Core.Width}
     {sig : Core.Sig} {conv : Convention} {words : List Nat} {spans : List Span}
@@ -145,13 +143,13 @@ private theorem lowerFn_header {width : Core.Width} {f : Core.Fn} {flatFn : Flat
   cases lowered; exact ⟨rfl, rfl, rfl⟩
 
 /-- `lower` keeps a function's name. -/
-theorem lowerFn_name {width : Core.Width} {f : Core.Fn} {flatFn : Flat.Fn}
+public theorem lowerFn_name {width : Core.Width} {f : Core.Fn} {flatFn : Flat.Fn}
     (lowered : Lower.lowerFn width f = .ok flatFn) : flatFn.name = f.name :=
   (lowerFn_header lowered).1
 
 /-- `lower` records whether a function's result goes through a hidden pointer and the symbols its
 body calls at a signature whose result does. -/
-theorem lowerFn_hidden {width : Core.Width} {f : Core.Fn} {flatFn : Flat.Fn}
+public theorem lowerFn_hidden {width : Core.Width} {f : Core.Fn} {flatFn : Flat.Fn}
     (lowered : Lower.lowerFn width f = .ok flatFn) :
     flatFn.hiddenResult = Lower.Convention.hiddenOf width f.sig ∧
       flatFn.hiddenCalls = Lower.hiddenCalls width f.body :=
@@ -181,14 +179,14 @@ private theorem runFn_header {R : Type} [DecidableEq R] [Repr R] [Inhabited R]
       congrArg Lin.Fn.hiddenCalls h⟩
 
 /-- The backend keeps a function's name and the size of its data block. -/
-theorem runFn_keeps {R : Type} [DecidableEq R] [Repr R] [Inhabited R] {conv : Backend.RegConv R}
+public theorem runFn_keeps {R : Type} [DecidableEq R] [Repr R] [Inhabited R] {conv : Backend.RegConv R}
     {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)} {wordBits : Nat}
     (ok : Backend.runFn conv wordBits fn = .ok allocated) :
     allocated.name = fn.name ∧ allocated.dataBytes = fn.dataBytes :=
   ⟨(runFn_header ok).1, (runFn_header ok).2.1⟩
 
 /-- The backend keeps whether a result goes through a hidden pointer and the hidden calls. -/
-theorem runFn_hidden {R : Type} [DecidableEq R] [Repr R] [Inhabited R] {conv : Backend.RegConv R}
+public theorem runFn_hidden {R : Type} [DecidableEq R] [Repr R] [Inhabited R] {conv : Backend.RegConv R}
     {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)} {wordBits : Nat}
     (ok : Backend.runFn conv wordBits fn = .ok allocated) :
     allocated.hiddenResult = fn.hiddenResult ∧ allocated.hiddenCalls = fn.hiddenCalls :=
@@ -207,12 +205,12 @@ theorem hiddenResult_of_compiled {L : LinkTarget} {f : Core.Fn} {flatFn : Flat.F
 
 /-- The stack a call from `sp` may use, the `need` bytes below its return address, which is
 the free stack of `Lower.Realises` for the call. -/
-def callStack (L : LinkTarget) (sp : BitVec L.wordBits) (need : Nat) : Nat → Bool :=
+@[expose] public def callStack (L : LinkTarget) (sp : BitVec L.wordBits) (need : Nat) : Nat → Bool :=
   Backend.inRange (sp.toNat + L.retBytes - need) need
 
 /-- The Flat context in which the compiled functions run on the machine `env`, with the calls
 meaning `calls`. -/
-def flatCtx (L : LinkTarget) (env : L.Env) (calls : CallEnv L.wordBits) : Flat.Ctx L.wordBits :=
+@[expose] public def flatCtx (L : LinkTarget) (env : L.Env) (calls : CallEnv L.wordBits) : Flat.Ctx L.wordBits :=
   { env := calls, oracle := L.oracle env, syscalls := L.syscalls env }
 
 /-- The code at `addr` realises the Core meaning `core` of a function with signature `sig`, using
@@ -222,7 +220,7 @@ byte undefined, whose memory, as Lin views it with the call's stack hidden, repr
 arguments, and for which the Core call gives back a result, the machine returns with an outcome
 that represents the result, or ends the process on the way, and its stack pointer stays within the
 call's stack. This is a `Prop`. -/
-def RealisesCoreAt (L : LinkTarget) (hbits : L.width.bits = L.wordBits) (env : L.Env)
+@[expose] public def RealisesCoreAt (L : LinkTarget) (hbits : L.width.bits = L.wordBits) (env : L.Env)
     (code : List Backend.CodePiece) (addr need : Nat) (cost : List Core.Val → Option Nat)
     (sig : Core.Sig) (core : Core.FnMeaning) : Prop :=
   ∀ (entry : L.State) (sp retAddr : BitVec L.wordBits) (args : List (BitVec L.wordBits))
@@ -246,7 +244,7 @@ def RealisesCoreAt (L : LinkTarget) (hbits : L.width.bits = L.wordBits) (env : L
 
 /-- The code at `addr` realises the Core meaning `core` as `RealisesCoreAt` says, within a cost
 that is the same for every call. -/
-abbrev RealisesCore (L : LinkTarget) (hbits : L.width.bits = L.wordBits) (env : L.Env)
+public abbrev RealisesCore (L : LinkTarget) (hbits : L.width.bits = L.wordBits) (env : L.Env)
     (code : List Backend.CodePiece) (addr need : Nat) (cost : Option Nat) (sig : Core.Sig)
     (core : Core.FnMeaning) : Prop :=
   RealisesCoreAt L hbits env code addr need (fun _ => cost) sig core
@@ -255,7 +253,7 @@ abbrev RealisesCore (L : LinkTarget) (hbits : L.width.bits = L.wordBits) (env : 
 every entry: lowered to `flatFn`, compiled from there as `FlatCompiled` says, and, for every
 aligned entry with room for its stack and no wrap of the address space, its data block placed and its callees, C functions and
 system calls meeting `Lower.Premises`. This is proof-only evidence. -/
-structure CoreCompiled {L : LinkTarget} (hbits : L.width.bits = L.wordBits) (core : Core.Ctx)
+public structure CoreCompiled {L : LinkTarget} (hbits : L.width.bits = L.wordBits) (core : Core.Ctx)
     (f : Core.Fn) (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc L.Reg)) (env : L.Env)
     (placement : Backend.Placement) (calls : CallEnv L.wordBits) : Prop where
   /-- `lower` accepts the function -/
@@ -280,12 +278,12 @@ theorem Frame.data_le_stackBytes {R : Type} (frame : Backend.Frame R) :
   omega
 
 /-- The stack a compiled function needs holds its own frame. -/
-theorem stackBytes_le_stackNeed (L : LinkTarget) (placement : Backend.Placement)
+public theorem stackBytes_le_stackNeed (L : LinkTarget) (placement : Backend.Placement)
     (fn : Lin.Fn (Lin.Loc L.Reg)) : (L.frameOf fn).stackBytes ≤ L.stackNeed placement fn :=
   Nat.le_add_right _ _
 
 /-- The data block of a call lies in the call's stack. -/
-theorem dataBlock_in_callStack {L : LinkTarget} {frame : Backend.Frame L.Reg}
+public theorem dataBlock_in_callStack {L : LinkTarget} {frame : Backend.Frame L.Reg}
     {sp : BitVec L.wordBits} {need : Nat} (fits : frame.stackBytes ≤ need) (room : need ≤ sp.toNat)
     {addr : Nat} (above : L.dataAddrAt frame sp ≤ addr)
     (below : addr < L.dataAddrAt frame sp + frame.dataBytes) : callStack L sp need addr = true := by
@@ -296,7 +294,7 @@ theorem dataBlock_in_callStack {L : LinkTarget} {frame : Backend.Frame L.Reg}
 
 /-- The data block of a call ends below `2 ^ 64`, under the saved registers and the return
 address of its frame. -/
-theorem dataBlock_below {L : LinkTarget} {frame : Backend.Frame L.Reg} {sp : BitVec L.wordBits}
+public theorem dataBlock_below {L : LinkTarget} {frame : Backend.Frame L.Reg} {sp : BitVec L.wordBits}
     {need : Nat} (fits : frame.stackBytes ≤ need) (room : need ≤ sp.toNat)
     (noWrap : sp.toNat + L.retBytes < 2 ^ L.wordBits) :
     L.dataAddrAt frame sp + frame.dataBytes ≤ 2 ^ L.wordBits := by
@@ -305,13 +303,13 @@ theorem dataBlock_below {L : LinkTarget} {frame : Backend.Frame L.Reg} {sp : Bit
   omega
 
 /-- Machine words read back as numbers and made words again are the words. -/
-theorem map_ofNat_toNat {wordBits : Nat} :
+public theorem map_ofNat_toNat {wordBits : Nat} :
     ∀ args : List (BitVec wordBits), (args.map BitVec.toNat).map (BitVec.ofNat wordBits) = args
   | [] => rfl
   | _ :: rest => by simp [map_ofNat_toNat rest]
 
 /-- Numbers read from machine words are below `2 ^ wordBits`. -/
-theorem map_toNat_lt {wordBits : Nat} (args : List (BitVec wordBits)) :
+public theorem map_toNat_lt {wordBits : Nat} (args : List (BitVec wordBits)) :
     ∀ word ∈ args.map BitVec.toNat, word < 2 ^ wordBits := by
   intro word member
   obtain ⟨arg, -, rfl⟩ := List.mem_map.mp member
@@ -323,7 +321,7 @@ cost, from every Flat run that charges at most `Lower.tickBoundAt` at those argu
 with the data block's bytes taken from the machine, gives a Flat run that represents the Core
 result, and `machine` gives a machine run that ends as that Flat run does. The two memories differ
 only in the data block, which lies in the call's stack, where the caller's memory has no region. -/
-theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
+public theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
     (hbits : L.width.bits = L.wordBits) {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
     {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
     {calls : CallEnv L.wordBits} {cost : List Core.Val → Option Nat}
@@ -433,7 +431,7 @@ theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
 /-- The machine code of a compiled Core function realises the function's Core meaning, when the
 symbols it calls realise theirs. It is `core_realises_of_flat` with the machine run `flat_realises`
 gives. -/
-theorem core_realises {L : LinkTarget} (proved : L.Facts) (lower : Lower.Statement)
+public theorem core_realises {L : LinkTarget} (proved : L.Facts) (lower : Lower.Statement)
     {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)}
     {env : L.Env} {placement : Backend.Placement} {calls : CallEnv L.wordBits}
     (compiled :

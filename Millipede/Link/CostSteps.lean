@@ -20,8 +20,6 @@ sizes of the arguments to `machineBound`.
 cost, `Lin.tickSpan`, by `tickBounded_of_span`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 open Millipede.Lin (Loc)
@@ -29,7 +27,7 @@ open Millipede.Lin (Loc)
 /-- A Lin function takes few steps for each unit of cost it charges: whenever it returns, it
 returns after at most `span` steps before the first unit of cost, between two units, and after the
 last. This is a `Prop`. -/
-def TickBounded {R : Type} [DecidableEq R] {wordBits : Nat} (allocated : Lin.Fn R) (span : Nat) :
+@[expose] public def TickBounded {R : Type} [DecidableEq R] {wordBits : Nat} (allocated : Lin.Fn R) (span : Nat) :
     Prop :=
   ∀ (setting : Lin.Setting R wordBits) (args : List (Word wordBits)) (mem : Memory) (world : World)
     (out : Lin.Returned wordBits),
@@ -40,7 +38,7 @@ def TickBounded {R : Type} [DecidableEq R] {wordBits : Nat} (allocated : Lin.Fn 
 
 /-- **The check of the build bounds the steps of a function**: when every cycle of the allocated
 code charges cost, a function that returns does so in at most `cost + 1` spans of steps. -/
-theorem tickBounded_of_span {R : Type} [DecidableEq R] {wordBits : Nat} {allocated : Lin.Fn R}
+public theorem tickBounded_of_span {R : Type} [DecidableEq R] {wordBits : Nat} {allocated : Lin.Fn R}
     {span : Nat} (checked : Lin.tickSpan allocated.code = some span) :
     TickBounded (wordBits := wordBits) allocated span :=
   let ⟨_, ranked⟩ := Lin.tickSpan_ranked checked
@@ -50,12 +48,12 @@ theorem tickBounded_of_span {R : Type} [DecidableEq R] {wordBits : Nat} {allocat
 take: each of the `(ticks + 1) * span + 1` steps of Lin takes at most two machine steps for each of
 the `length` instructions of the selected code, and its callees take at most `calls.entry` and
 `calls.perTick` for each unit of cost. This is data. -/
-def machineBound (ticks span length : Nat) (calls : Lin.CallBound) : Nat :=
+@[expose] public def machineBound (ticks span length : Nat) (calls : Lin.CallBound) : Nat :=
   ((ticks + 1) * span + 1) * (2 * length) + calls.entry + calls.perTick * ticks
 
 /-- The meaning a Flat function gives a call as `flatMeaning` says, with the cost the run charges at
 most `ticks`. -/
-def flatMeaningWithin (L : LinkTarget) (ctx : Flat.Ctx L.wordBits) (flatFn : Flat.Fn)
+@[expose] public def flatMeaningWithin (L : LinkTarget) (ctx : Flat.Ctx L.wordBits) (flatFn : Flat.Fn)
     (allocated : Lin.Fn (Lin.Loc L.Reg)) (ticks : Nat) (sp : BitVec L.wordBits) (machMem : Memory)
     (world : World) (args : List (BitVec L.wordBits)) (linMem : Memory)
     (outcome : CallOutcome L.wordBits) : Prop :=
@@ -137,7 +135,7 @@ theorem flat_realises_within {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.
 the symbols it calls realise theirs each within a cost and Lin runs the allocated function in steps
 bounded by its units of cost. The steps of a call are at most `machineBound` of
 `Lower.tickBoundAt` at its arguments, by `core_realises_of_flat` with the machine run `flat_realises_within` gives. -/
-theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.Statement)
+public theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.Statement)
     {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)}
     {env : L.Env} {placement : Backend.Placement} {calls : CallEnv L.wordBits}
     {cost : String → Option Nat} {span : Nat} {bound : List Core.Val → Nat}
@@ -167,7 +165,7 @@ theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.
       ⟨fuel, ⟨out, flatCost⟩, ran, costLe, rfl⟩
 
 /-- `machineBound` grows with the units of cost. -/
-theorem machineBound_mono {ticks ticks' : Nat} (span length : Nat) (calls : Lin.CallBound)
+public theorem machineBound_mono {ticks ticks' : Nat} (span length : Nat) (calls : Lin.CallBound)
     (le : ticks ≤ ticks') :
     machineBound ticks span length calls ≤ machineBound ticks' span length calls := by
   unfold machineBound
@@ -180,7 +178,7 @@ theorem machineBound_mono {ticks ticks' : Nat} (span length : Nat) (calls : Lin.
 /-- What the bounds of a compiled function are when the driver computes them: from the length of
 its selected code, its lowered form, the bound `Lin.callBound` finds for its calls and the
 declarations of the functions its code calls. -/
-theorem _root_.Millipede.Driver.bounds_ok {toolchain : Toolchain} {known : List Core.Decl}
+public theorem _root_.Millipede.Driver.bounds_ok {toolchain : Toolchain} {known : List Core.Decl}
     {fn : Driver.CompiledFn toolchain} {bounds : Driver.Bounds}
     (ok : Driver.bounds toolchain known fn = .ok bounds) :
     ∃ length flatFn calls,
@@ -219,7 +217,7 @@ theorem _root_.Millipede.Driver.bounds_ok {toolchain : Toolchain} {known : List 
     · simp [throw, throwThe, MonadExceptOf.throw] at ok
 
 /-- The allocated code of a function the driver accepts charges cost on every cycle. -/
-theorem _root_.Millipede.Driver.checkCodeLength_span {toolchain : Toolchain}
+public theorem _root_.Millipede.Driver.checkCodeLength_span {toolchain : Toolchain}
     {model : Core.CostModel} {core : Core.Fn} {allocated : Lin.Fn (Lin.Loc toolchain.Reg)}
     (checked : Driver.checkCodeLength toolchain model core allocated = .ok ()) :
     ∃ span, Lin.tickSpan allocated.code = some span := by
@@ -229,11 +227,11 @@ theorem _root_.Millipede.Driver.checkCodeLength_span {toolchain : Toolchain}
   | some span => exact ⟨span, rfl⟩
 
 /-- The instructions a declaration bounds a call by, when it bounds them by a number. -/
-def _root_.Millipede.Core.Decl.bound (decl : Core.Decl) : Option Nat :=
+@[expose] public def _root_.Millipede.Core.Decl.bound (decl : Core.Decl) : Option Nat :=
   if decl.bounded && decl.cost.terms.isEmpty then some decl.cost.const else none
 
 /-- A bound rounded up to a power of two is at least the bound. -/
-theorem le_powerOfTwoAbove (n : Nat) : n ≤ Driver.powerOfTwoAbove n := by
+public theorem le_powerOfTwoAbove (n : Nat) : n ≤ Driver.powerOfTwoAbove n := by
   have := Nat.lt_log2_self (n := 2 * n - 1)
   rw [Nat.pow_succ] at this
   unfold Driver.powerOfTwoAbove
@@ -261,7 +259,7 @@ private theorem declare_bounds_ok {toolchain : Toolchain} {known : List Core.Dec
 the code calls has a declaration that bounds a call by a number, and the cost of a call is at least
 `machineBound` of the selected code's length and the bound `Lin.callBound` finds for the calls
 against those numbers. -/
-theorem _root_.Millipede.Driver.declare_bound {toolchain : Toolchain} {known : List Core.Decl}
+public theorem _root_.Millipede.Driver.declare_bound {toolchain : Toolchain} {known : List Core.Decl}
     {fn : Driver.CompiledFn toolchain} {decl : Core.Decl} {bound : Nat}
     (declared : Driver.declare toolchain known fn = .ok decl) (isBound : decl.bound = some bound) :
     ∃ length flatFn calls,
@@ -333,7 +331,7 @@ theorem le_roundSized (b : Core.SizeLin) (sizes : List Nat) :
 it bounds a call by a number, and the cost of a call at arguments `vals` is at least
 `machineBound` of the selected code's length, the bound `Lin.callBound` finds for the calls and
 the units of cost `Lower.tickBoundAt` allows at `vals`. -/
-theorem _root_.Millipede.Driver.declare_sized {toolchain : Toolchain} {known : List Core.Decl}
+public theorem _root_.Millipede.Driver.declare_sized {toolchain : Toolchain} {known : List Core.Decl}
     {fn : Driver.CompiledFn toolchain} {decl : Core.Decl} {sized : Core.SizeLin}
     (declared : Driver.declare toolchain known fn = .ok decl)
     (isSized : decl.sizeCost = some sized) :

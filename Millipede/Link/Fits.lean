@@ -12,8 +12,6 @@ result class, because an encoding takes its type's size. So a meaning that gives
 its signature, `TypeSound.MeaningFits`, gives representable results, `MeaningFits.representable`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 open Millipede.Lower
@@ -157,7 +155,7 @@ theorem argsView_fits {mem : Memory} :
 when passed what fits it gives representable results: the input of a well-formed call passes what
 fits, by `argsView_fits`, and what the meaning gives back encodes at the sizes of the call's spans
 and result class. -/
-theorem _root_.Millipede.TypeSound.MeaningFits.representable (width : Core.Width := .w64)
+public theorem _root_.Millipede.TypeSound.MeaningFits.representable (width : Core.Width := .w64)
     (h64 : width = .w64) {sig : Core.Sig} {meaning : Core.FnMeaning}
     (fits : MeaningFits sig meaning) : MeaningRepresentable sig meaning width := by
   subst h64
@@ -195,7 +193,7 @@ theorem _root_.Millipede.TypeSound.MeaningFits.representable (width : Core.Width
 
 /-- A meaning that gives fewer results than one that gives back what fits its signature, from
 arguments without references, gives back what fits it too. -/
-theorem _root_.Millipede.TypeSound.MeaningFits.mono {sig : Core.Sig}
+public theorem _root_.Millipede.TypeSound.MeaningFits.mono {sig : Core.Sig}
     {smaller larger : Core.FnMeaning}
     (sub :
       ∀ vals world r,

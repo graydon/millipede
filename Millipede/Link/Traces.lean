@@ -23,15 +23,13 @@ of the machine's. `TraceObligations.ofReactor` reads the obligations that `mp pr
 Lean values (`Effect.ReactorTraces`) as these over Core values.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 open Sim
 
 /-- **Trace properties reach the machine.** Under the headline theorem's conclusion, a property
 of every prefix of the source reactor's traces is a property of every prefix of the machine's. -/
-theorem Headline.Holds.prefixTraces_of {source machine : Semantics} {sourceStart : source.State}
+public theorem Headline.Holds.prefixTraces_of {source machine : Semantics} {sourceStart : source.State}
     {start : machine.State} {stackPointer : machine.State → Nat} {stackTop : Nat}
     {stackBound stepBound : Option Nat}
     (holds :
@@ -57,7 +55,7 @@ theorem appendsMeeting_order (assumed : Event → Prop) : Core.WorldOrder (Appen
 
 /-- The oracle answers every call so that its event meets `assumed`: the assumptions about the
 world that the ledger lists hold of it. -/
-def OracleMeets (oracle : Oracle) (assumed : Event → Prop) : Prop :=
+@[expose] public def OracleMeets (oracle : Oracle) (assumed : Event → Prop) : Prop :=
   ∀ world call, assumed ⟨call, oracle world call⟩
 
 /-- Every call that `env` answers appends only events that meet `assumed`. -/
@@ -126,13 +124,13 @@ theorem Semantics.StarN.keeps_world {sem : Semantics} {holds : sem.State → Pro
     exact ⟨known'', by rw [world'', world', List.append_assoc]⟩
 
 /-- The world of a reactor state. -/
-def Reactor.State.world : Reactor.State → World
+@[expose] public def Reactor.State.world : Reactor.State → World
   | .beforeInit _ world | .running _ world | .ended world => world
 
 /-- A call of a reactor function, `init` or `step`, with Core contract `contract` keeps the trace
 invariant `inv` from the root `root` and the world `world`: every outcome that the contract
 allows, whose events meet `assumed`, leaves a final root and a world in which `inv` holds. -/
-def KeepsTrace (width : Core.Width) (contract : Core.Contract) (assumed : Event → Prop)
+@[expose] public def KeepsTrace (width : Core.Width) (contract : Core.Contract) (assumed : Event → Prop)
     (inv : Core.Val → World → Prop) (root : Core.Val) (world : World) : Prop :=
   ∀ root' r events,
     contract.requires width [root] →
@@ -143,7 +141,7 @@ def KeepsTrace (width : Core.Width) (contract : Core.Contract) (assumed : Event 
 /-- The obligations of a trace invariant `inv` of a program, over the Core values of its root:
 `init` establishes it from the empty world, `step` preserves it, and it gives the property `P`,
 each under the assumptions `assumed` about the world. This is proof-only evidence. -/
-structure TraceObligations (toolchain : Toolchain) (entry : ProgramEntry) (program : ProgramSpecs)
+public structure TraceObligations (toolchain : Toolchain) (entry : ProgramEntry) (program : ProgramSpecs)
     (assumed : Event → Prop) (inv : Core.Val → World → Prop) (P : List Event → Prop) : Prop where
   /-- `init` establishes the invariant from the root's starting value -/
   establishes :
@@ -161,7 +159,7 @@ structure TraceObligations (toolchain : Toolchain) (entry : ProgramEntry) (progr
 /-- What the source reactor knows of the trace at a state, under a trace invariant `inv` that gives
 `P`: before `init` the world is empty, between calls of `step` the invariant holds of the root and
 the world, and an ended run's world meets `P`. -/
-def TraceObligations.AtState (inv : Core.Val → World → Prop) (P : List Event → Prop) :
+@[expose] public def TraceObligations.AtState (inv : Core.Val → World → Prop) (P : List Event → Prop) :
     Reactor.State → Prop
   | .beforeInit _ world => world = []
   | .running root world => inv root world
@@ -173,7 +171,7 @@ that meets the assumptions about the world. Each call of `init` or `step` append
 the assumptions, by `Sources.appendsMeeting`, so the call keeps the invariant, and the events up
 to an exit are a prefix of a world in which the invariant holds. A run from the start therefore
 ends in a state whose world is its trace and meets `P`, and `P` is closed under prefixes. -/
-theorem SourceObligations.prefixTraces_of {toolchain : Toolchain} {meaning : Oracle → Core.Env}
+public theorem SourceObligations.prefixTraces_of {toolchain : Toolchain} {meaning : Oracle → Core.Env}
     {entry : ProgramEntry} {program : ProgramSpecs}
     (obligations : SourceObligations toolchain meaning entry program) {assumed : Event → Prop}
     {inv : Core.Val → World → Prop} {P : List Event → Prop}
@@ -259,7 +257,7 @@ theorem SourceObligations.prefixTraces_of {toolchain : Toolchain} {meaning : Ora
 
 /-- The trace invariant over Core values of a trace invariant `inv` over the Lean values of the
 root: it holds of a Core root that encodes a Lean root of which `inv` holds. -/
-def coreInvariant {R : Type} [Data R] (inv : R → World → Prop) (root : Core.Val) (world : World) :
+@[expose] public def coreInvariant {R : Type} [Data R] (inv : R → World → Prop) (root : Core.Val) (world : World) :
     Prop :=
   ∃ r : R, root = Data.toVal r ∧ inv r world
 
@@ -268,7 +266,7 @@ the Core contracts that `mp def` makes of their contracts over Lean values, the 
 `mp program` states of a trace invariant over Lean values, `Effect.ReactorTraces`, give the
 obligations of its invariant over Core values. A Core root that the invariant holds of encodes a
 Lean root, so the postcondition of the call reads its final value as a Lean root. -/
-theorem TraceObligations.ofReactor {toolchain : Toolchain} {entry : ProgramEntry}
+public theorem TraceObligations.ofReactor {toolchain : Toolchain} {entry : ProgramEntry}
     {program : ProgramSpecs} {R : Type} [Data R] {init step : Effect.ReactorContract R}
     {assumed : Event → Prop} {inv : R → World → Prop} {P : List Event → Prop}
     (traces : Effect.ReactorTraces init step assumed inv) (gives : Trace.Gives inv P)
@@ -305,7 +303,7 @@ theorem TraceObligations.ofReactor {toolchain : Toolchain} {entry : ProgramEntry
 /-- **Trace invariants reach the machine.** Under the headline theorem's conclusion, when a
 program's source meets its obligations and a trace invariant that gives `P`, every prefix of the
 machine's trace meets `P`, under an oracle that meets the assumptions about the world. -/
-theorem Headline.Holds.prefixTraces_of_invariant {toolchain : Toolchain}
+public theorem Headline.Holds.prefixTraces_of_invariant {toolchain : Toolchain}
     {meaning : Oracle → Core.Env} {entry : ProgramEntry} {program : ProgramSpecs} {oracle : Oracle}
     {sourceStart : Reactor.State} {machine : Semantics} {start : machine.State}
     {stackPointer : machine.State → Nat} {stackTop : Nat} {stackBound stepBound : Option Nat}
