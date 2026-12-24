@@ -109,7 +109,7 @@ clean=$work/clean
 jobs=$work/jobs
 lean_dir=$work/lean
 mkdir -p "$jobs" "$lean_dir" "$clean/examples" "$clean/upper" "$clean/http" "$clean/capupper" \
-  "$clean/targets" "$clean/line" "$clean/lz4" "$clean/kv" "$clean/kvclient" "$clean/crc" \
+  "$clean/targets" "$clean/line" "$clean/lz4" "$clean/kv" "$clean/kvclient" "$clean/ssh" "$clean/crc" \
   "$clean/gzip/c" "$clean/cat" "$clean/sums" "$clean/echo" "$clean/wg"
 
 # Build the Lean modules, linker, C support objects, and the Rust wg harness concurrently.
@@ -225,6 +225,26 @@ cat >"$lean_dir/kvclient.lean" <<EOF
 import Millipede.Examples.Kv.KvClient
 mp emit Millipede.Examples.Kv.KvClient "$clean/kvclient/kvclient.o"
 mp build Millipede.Examples.Kv.Client.kvClient "$clean/kvclient/kvClient.run" c ["$work/sys.o"]
+EOF
+cat >"$lean_dir/ssh.lean" <<EOF
+import Millipede.Examples.Ssh.SshServer
+import Millipede.Examples.Ssh.SshClient
+mp emit Millipede.Lib.Bytes "$clean/ssh/bytes.o"
+mp emit Millipede.Lib.Writer "$clean/ssh/writer.o"
+mp emit Millipede.Lib.Codec "$clean/ssh/codec.o"
+mp emit Millipede.Lib.Sys "$clean/ssh/sys.o"
+mp emit Millipede.Lib.Io "$clean/ssh/io.o"
+mp emit Millipede.Examples.Ssh.Base64 "$clean/ssh/base64.o"
+mp emit Millipede.Examples.Ssh.Transport "$clean/ssh/transport.o"
+mp emit Millipede.Examples.Ssh.KexAuth "$clean/ssh/kexauth.o"
+mp emit Millipede.Examples.Ssh.Channel "$clean/ssh/channel.o"
+mp emit Millipede.Examples.Ssh.Keys "$clean/ssh/keys.o"
+mp emit Millipede.Examples.Ssh.Sftp "$clean/ssh/sftp.o"
+mp emit Millipede.Examples.Ssh.Session "$clean/ssh/session.o"
+mp emit Millipede.Examples.Ssh.SshServer "$clean/ssh/sshserver.o"
+mp emit Millipede.Examples.Ssh.SshClient "$clean/ssh/sshclient.o"
+mp build Millipede.Examples.Ssh.Server.sshServer "$clean/ssh/sshServer.run" c ["$work/sys.o"]
+mp build Millipede.Examples.Ssh.Client.sshClient "$clean/ssh/sshClient.run" c ["$work/sys.o"]
 EOF
 cat >"$lean_dir/crc.lean" <<EOF
 import Millipede.Examples.Net.CrcRecords
@@ -636,6 +656,8 @@ run_emit echo >"$jobs/echo.emit.err" 2>&1 &
 p_echo_emit=$!
 run_emit kvclient >"$jobs/kvclient.emit.err" 2>&1 &
 p_kvclient_emit=$!
+run_emit ssh >"$jobs/ssh.emit.err" 2>&1 &
+p_ssh_emit=$!
 run_emit line >"$jobs/line.emit.err" 2>&1 &
 p_line_emit=$!
 run_emit capupper >"$jobs/capupper.emit.err" 2>&1 &
@@ -876,6 +898,70 @@ if wait "$p_kvclient_emit" && [ "$kv_ok" = 0 ]; then
   run_pids+=($!)
 else emit_ok=1; fi
 
+if wait "$p_ssh_emit"; then
+  (
+    mkfifo "$clean/ssh/c2s" "$clean/ssh/s2c"
+    timeout 15s "$clean/ssh/sshServer.run" >"$clean/ssh/s2c" <"$clean/ssh/c2s" &
+    sp=$!
+    timeout 15s "$clean/ssh/sshClient.run" <"$clean/ssh/s2c" >"$clean/ssh/c2s" &
+    cp=$!
+    wait "$sp"; src=$?
+    wait "$cp"; crc=$?
+    if [ "$src" -ne 0 ] || [ "$crc" -ne 0 ]; then
+      echo "test-examples: sshClient against sshServer gave server=$src client=$crc" >"$jobs/ssh.msg"
+    elif printf 'NOT-AN-SSH-BANNER\r\n' | "$clean/ssh/sshServer.run" >"$clean/ssh/bad_out" 2>/dev/null; then
+      echo "test-examples: sshServer accepted malformed banner" >"$jobs/ssh.msg"
+    elif ! python3 - "$clean/ssh/sshServer.run" "$clean/ssh/sshClient.run" <<'PY'
+import os, subprocess, sys, threading
+server, client = sys.argv[1], sys.argv[2]
+c2s_r, c2s_w = os.pipe()
+s2c_r, s2c_w = os.pipe()
+srv_in_r, srv_in_w = os.pipe()
+cli_in_r, cli_in_w = os.pipe()
+srv = subprocess.Popen([server], stdin=srv_in_r, stdout=s2c_w)
+cli = subprocess.Popen([client], stdin=cli_in_r, stdout=c2s_w)
+for fd in (srv_in_r, s2c_w, cli_in_r, c2s_w):
+    os.close(fd)
+def relay_c2s():
+    corrupted = False
+    while True:
+        chunk = os.read(c2s_r, 4096)
+        if not chunk:
+            break
+        if not corrupted:
+            idx = chunk.find(b"\x42" * 32)
+            if idx != -1:
+                chunk = chunk[:idx] + bytes([chunk[idx] ^ 1]) + chunk[idx + 1:]
+                corrupted = True
+        try:
+            os.write(srv_in_w, chunk)
+        except BrokenPipeError:
+            break
+    os.close(srv_in_w)
+def relay_s2c():
+    while True:
+        chunk = os.read(s2c_r, 4096)
+        if not chunk:
+            break
+        try:
+            os.write(cli_in_w, chunk)
+        except BrokenPipeError:
+            break
+    os.close(cli_in_w)
+t1 = threading.Thread(target=relay_c2s, daemon=True)
+t2 = threading.Thread(target=relay_s2c, daemon=True)
+t1.start(); t2.start()
+srv_rc = srv.wait(timeout=15)
+cli_rc = cli.wait(timeout=15)
+sys.exit(1 if (srv_rc == 0 or cli_rc == 0) else 0)
+PY
+    then
+      echo "test-examples: sshServer/sshClient auth-rejection negative test failed" >"$jobs/ssh.msg"
+    fi
+  ) &
+  run_pids+=($!)
+else emit_ok=1; fi
+
 sums_ok=0
 if wait "$p_sums_emit"; then
   run_reactor "$clean/sums" sums >"$jobs/sums.names" &
@@ -960,7 +1046,7 @@ for name in $(for f in "$jobs/examples.names" "$jobs/upper.names" "$jobs/http.na
   echo "test-examples: $name differs from the reference"
   status=1
 done
-for msg in sticky.msg kvpair0.msg kvpair1.msg line.msg crc.msg tgt-x64.msg tgt-emu.msg \
+for msg in sticky.msg kvpair0.msg kvpair1.msg ssh.msg line.msg crc.msg tgt-x64.msg tgt-emu.msg \
     tgt-file.msg tgt-link.msg tgt-ledger.msg refused.msg seeded-gzip-link.msg; do
   if [ -s "$jobs/$msg" ]; then
     cat "$jobs/$msg"
