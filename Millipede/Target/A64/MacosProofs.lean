@@ -4486,13 +4486,13 @@ private theorem macos_deterministic (env : macosLink.Env) : (macosLink.semantics
 
 /-- The macOS machine semantics with C function entries: runs `macosStep ((machEnv oracle loaded).withC entries) loaded.imports`
 with events from `SyscallSpec.linux` and `cCallMeaning`, matching `macosLink.semanticsOn`. -/
-private def macosSemanticsC (oracle : Oracle) (loaded : Loader.Loaded) (entries : List CEntry) :
+@[expose] public def macosSemanticsC (oracle : Oracle) (loaded : Loader.Loaded) (entries : List CEntry) :
     Sim.Semantics :=
   macosLink.semanticsOn ((A64.machEnv oracle loaded).withC entries, loaded.imports)
 
 /-- **The headline theorem statement for `arm64-macos` programs that call C**: an exact mirror
 of `Headline.CStatement` for `A64.macos`, `A64.macosToolchain`, and `A64.macosSemanticsC`. -/
-private def macosCStatement : Prop :=
+@[expose] public def macosCStatement : Prop :=
   ∀ (meaning : Oracle → Core.Env) (cUnits units : List CompiledUnit)
     (cSymbols : List (String × Nat)) (entry : Link.ProgramEntry) (built : Link.Build)
     (oracle : Oracle) (config : Loader.LoadConfig) (loaded : Loader.Loaded)
@@ -4554,7 +4554,7 @@ private theorem a64_macos_holds (run : HeadlineRun)
 /-- **The headline theorem for `arm64-macos` (`A64.macos`)**: every program compiled one module at a
 time and linked into a Mach-O executable, loaded by `ObjectFormat.macho.load`, safely simulates the
 source reactor with matching trace prefixes, stack bound, and step bound on `A64.macosStep`. -/
-private theorem a64_macos_headline : Headline.Statement A64.macos := by
+public theorem a64_macos_headline : Headline.Statement A64.macos := by
   intro meaning units entry built oracle config loaded sourceStart assumptions
   let run : HeadlineRun :=
     ⟨meaning, units, entry, built, oracle, config, loaded, sourceStart, [], [], []⟩
@@ -4565,7 +4565,7 @@ private theorem a64_macos_headline : Headline.Statement A64.macos := by
 /-- **The headline theorem for `arm64-macos` (`A64.macos`) programs that call C**: every program
 compiled one module at a time and linked with C units or C symbols into a Mach-O executable,
 loaded by `ObjectFormat.macho.load`, safely simulates the source reactor on `A64.macosSemanticsC`. -/
-private theorem a64_macos_cheadline : A64.macosCStatement := by
+public theorem a64_macos_cheadline : A64.macosCStatement := by
   intro meaning cUnits units cSymbols entry built oracle config loaded sourceStart calls entries
     assumptions sites table
   let run : HeadlineRun :=
