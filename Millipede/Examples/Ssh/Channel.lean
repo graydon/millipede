@@ -134,7 +134,8 @@ public def decodeTermModesFrom : Nat → Parser (List TermMode)
         let arg ← be4
         let tail ← decodeTermModesFrom fuel
         pure (⟨op, UInt32.ofNat arg⟩ :: tail)
-      else failure
+      else
+        failure
 
 /-- Decode RFC 4254 §8 terminal modes bounded by `maxModesLen`. -/
 @[expose]
@@ -172,8 +173,8 @@ private theorem decodeTermModesFrom_fuel_mono {m1 m2 : Nat} {xs : List UInt8}
       | nil => simp [decodeTermModesFrom, bindP, u8] at h
       | cons op rest =>
         simp only [List.length_cons] at hx
-        simp only [decodeTermModesFrom, parser_bind, parser_pure, parser_failure, bindP, u8_cons]
-          at h ⊢
+        simp only [decodeTermModesFrom, parser_bind, parser_pure, parser_failure, bindP,
+          u8_cons] at h ⊢
         by_cases h0 : op = ttyOpEnd
         · simpa [h0] using h
         · by_cases hle : op.toNat ≤ ttyOpMaxArg.toNat
@@ -211,8 +212,8 @@ private theorem decodeTermModesFrom_fuel_step {a b : Nat} {ys : List UInt8}
       | nil => simp [decodeTermModesFrom, bindP, u8] at hs
       | cons op rs =>
         simp only [List.length_cons] at hy
-        simp only [decodeTermModesFrom, parser_bind, parser_pure, parser_failure, bindP, u8_cons]
-          at hs hn
+        simp only [decodeTermModesFrom, parser_bind, parser_pure, parser_failure, bindP,
+          u8_cons] at hs hn
         by_cases h0 : op = ttyOpEnd
         · rw [ite_eq_left h0] at hs hn
           rw [hs] at hn
@@ -239,8 +240,7 @@ private theorem decodeTermModesFrom_fuel_step {a b : Nat} {ys : List UInt8}
                 | some qb => exact ih hplen (by omega) htb hta
           · simp [h0, hle'] at hs
 
-private theorem decodeTermModesFrom_fuel_irrel {m1 m2 : Nat} {xs : List UInt8} (h1 : xs.length ≤
-  m1)
+private theorem decodeTermModesFrom_fuel_irrel {m1 m2 : Nat} {xs : List UInt8} (h1 : xs.length ≤ m1)
     (h2 : xs.length ≤ m2) : decodeTermModesFrom m1 xs = decodeTermModesFrom m2 xs := by
   cases h : decodeTermModesFrom m1 xs with
   | some res =>
@@ -271,8 +271,7 @@ private theorem decodeTermModesFrom_encode (fuel : Nat) (ms : List TermMode)
   | nil =>
     cases fuel with
     | zero => omega
-    | succ _ =>
-      simp [encodeTermModes, decodeTermModesFrom, fmtU8, bindP, u8, eofP, pureP]
+    | succ _ => simp [encodeTermModes, decodeTermModesFrom, fmtU8, bindP, u8, eofP, pureP]
   | cons m rest ih =>
     cases fuel with
     | zero => omega
@@ -340,8 +339,7 @@ public def ChannelReqPacket.WellFormed (p : ChannelReqPacket) : Prop :=
   | .shell _ => True
   | .exec _ cmd => 1 ≤ cmd.length ∧ cmd.length ≤ maxCmdLen
   | .subsystem _ name => 1 ≤ name.length ∧ name.length ≤ maxSubsysLen
-  | .env _ name value => 1 ≤ name.length ∧ name.length ≤ maxEnvNameLen ∧
-    value.length ≤ maxEnvValLen
+  | .env _ name value => 1 ≤ name.length ∧ name.length ≤ maxEnvNameLen ∧ value.length ≤ maxEnvValLen
 
 /-- Request type name bytes for a `ChannelReq`. -/
 @[expose]
@@ -387,8 +385,14 @@ public def encodeChannelRequest : Format ChannelReqPacket := fun p =>
 
 /-- Parse a strict SSH boolean byte (`0` or `1`). -/
 @[expose]
-public def sshBool : Parser Bool :=
-  bindP u8 fun b => if b = 0 then pureP false else if b = 1 then pureP true else failP
+public def sshBool : Parser Bool := do
+  let b ← u8
+  if b = 0 then
+    pure false
+  else if b = 1 then
+    pure true
+  else
+    failure
 
 /-- Parse a `uint32` as `UInt32` from four big-endian bytes. -/
 @[expose]
@@ -398,47 +402,52 @@ public def sshU32 : Parser UInt32 :=
 /-- Parse the type-specific body of a `ChannelReq` given its type bytes and `want_reply`. -/
 @[expose]
 public def parseChannelReqBody (reqType : List UInt8) (wr : Bool) : Parser ChannelReq :=
-  if reqType = (#b"pty-req").toList then
-    bindP (lengthPrefixed maxTermLen) fun term =>
-      bindP sshU32 fun cols =>
-        bindP sshU32 fun rows =>
-          bindP sshU32 fun xpix =>
-            bindP sshU32 fun ypix =>
-              bindP (lengthPrefixed maxModesLen) fun modes =>
-                pureP (.ptyReq wr term cols rows xpix ypix modes)
+  if reqType = (#b"pty-req").toList then do
+    let term ← lengthPrefixed maxTermLen
+    let cols ← sshU32
+    let rows ← sshU32
+    let xpix ← sshU32
+    let ypix ← sshU32
+    let modes ← lengthPrefixed maxModesLen
+    pure (.ptyReq wr term cols rows xpix ypix modes)
   else
-    if reqType = (#b"window-change").toList then
-      seqRightP (guardP (!wr)) <|
-        bindP sshU32 fun cols =>
-          bindP sshU32 fun rows =>
-            bindP sshU32 fun xpix =>
-              bindP sshU32 fun ypix => pureP (.windowChange cols rows xpix ypix)
+    if reqType = (#b"window-change").toList then do
+      guardP (!wr)
+      let cols ← sshU32
+      let rows ← sshU32
+      let xpix ← sshU32
+      let ypix ← sshU32
+      pure (.windowChange cols rows xpix ypix)
     else
-      if reqType = (#b"shell").toList then pureP (.shell wr)
+      if reqType = (#b"shell").toList then pure (.shell wr)
       else
-        if reqType = (#b"exec").toList then
-          bindP (lengthPrefixed maxCmdLen) fun cmd =>
-            seqRightP (guardP (decide (1 ≤ cmd.length))) (pureP (.exec wr cmd))
+        if reqType = (#b"exec").toList then do
+          let cmd ← lengthPrefixed maxCmdLen
+          guardP (decide (1 ≤ cmd.length))
+          pure (.exec wr cmd)
         else
-          if reqType = (#b"subsystem").toList then
-            bindP (lengthPrefixed maxSubsysLen) fun name =>
-              seqRightP (guardP (decide (1 ≤ name.length))) (pureP (.subsystem wr name))
+          if reqType = (#b"subsystem").toList then do
+            let name ← lengthPrefixed maxSubsysLen
+            guardP (decide (1 ≤ name.length))
+            pure (.subsystem wr name)
           else
-            if reqType = (#b"env").toList then
-              bindP (lengthPrefixed maxEnvNameLen) fun name =>
-                seqRightP (guardP (decide (1 ≤ name.length))) <|
-                  bindP (lengthPrefixed maxEnvValLen) fun value => pureP (.env wr name value)
-            else failP
+            if reqType = (#b"env").toList then do
+              let name ← lengthPrefixed maxEnvNameLen
+              guardP (decide (1 ≤ name.length))
+              let value ← lengthPrefixed maxEnvValLen
+              pure (.env wr name value)
+            else failure
 
 /-- Parser for an `SSH_MSG_CHANNEL_REQUEST` packet consuming the whole frame. -/
 @[expose]
-public def channelRequestP : Parser ChannelReqPacket :=
-  bindP u8 fun msg =>
-    seqRightP (guardP (msg == sshMsgChannelRequest)) <|
-      bindP sshU32 fun ch =>
-        bindP (lengthPrefixed maxChanReqTypeLen) fun reqType =>
-          bindP sshBool fun wr => bindP (parseChannelReqBody reqType wr) fun req => pureP ⟨ch,
-            req⟩
+public def channelRequestP : Parser ChannelReqPacket := do
+  let msg ← u8
+  guardP (msg == sshMsgChannelRequest)
+  let ch ← sshU32
+  let reqType ← lengthPrefixed maxChanReqTypeLen
+  let wr ← sshBool
+  let req ← parseChannelReqBody reqType wr
+  pure ⟨ch, req⟩
 
 /-- Decode an `SSH_MSG_CHANNEL_REQUEST` wire payload within `maxChanReqWireLen`. -/
 @[expose]
@@ -495,7 +504,7 @@ public theorem length_encodeChannelRequest {p : ChannelReqPacket} (hwf : p.WellF
 
 private theorem sshBool_fmt (b : Bool) (tail : List UInt8) :
     sshBool (fmtU8 (if b then 1 else 0) ++ tail) = some (b, tail) := by
-  cases b <;> simp [sshBool, fmtU8, bindP, u8, pureP]
+  cases b <;> simp [sshBool, fmtU8, parser_bind, parser_pure, parser_failure, bindP, u8, pureP]
 
 private theorem sshU32_fmt (v : UInt32) (tail : List UInt8) :
     sshU32 (fmtBE 4 v.toNat ++ tail) = some (v, tail) :=
@@ -512,7 +521,7 @@ public theorem decodeChannelRequest_encode {p : ChannelReqPacket} (hwf : p.WellF
   rw [decodeChannelRequest, ite_eq_left hle, within_some]
   obtain ⟨ht1, ht2⟩ := typeBytes_len_le p.req
   simp only [encodeChannelRequest, channelRequestP, fmtU8, List.append_assoc, List.cons_append,
-    List.nil_append, bindP, seqRightP]
+    List.nil_append, parser_bind, parser_pure, parser_seqRight, bindP, seqRightP]
   rw [u8_cons]
   simp only [beq_self_eq_true, guardP_true, pureP_eq]
   rw [sshU32_fmt p.recipientChannel]
@@ -534,7 +543,7 @@ public theorem decodeChannelRequest_encode {p : ChannelReqPacket} (hwf : p.WellF
     have hmd : modes.length < 2 ^ 32 := by
       unfold maxModesLen at hwf; omega
     simp only [parseChannelReqBody, ChannelReq.typeBytes, ChannelReq.wantReply,
-      ChannelReq.bodyBytes, ↓reduceIte, bindP, List.append_assoc]
+      ChannelReq.bodyBytes, ↓reduceIte, parser_bind, parser_pure, bindP, List.append_assoc]
     rw [lengthPrefixed_fmt maxTermLen term _ hwf.1 htm]
     dsimp only
     rw [sshU32_fmt cols]
@@ -551,7 +560,8 @@ public theorem decodeChannelRequest_encode {p : ChannelReqPacket} (hwf : p.WellF
   | windowChange cols rows xpix
     ypix =>
     simp only [parseChannelReqBody, ChannelReq.typeBytes, ChannelReq.wantReply,
-      ChannelReq.bodyBytes, Bool.not_false, guardP_true, bindP, seqRightP, List.append_assoc,
+      ChannelReq.bodyBytes, Bool.not_false, guardP_true, parser_bind, parser_pure, parser_seqRight,
+      bindP, seqRightP, List.append_assoc,
       show (#b"window-change").toList ≠ (#b"pty-req").toList by decide, ↓reduceIte]
     rw [sshU32_fmt cols]
     dsimp only
@@ -565,7 +575,8 @@ public theorem decodeChannelRequest_encode {p : ChannelReqPacket} (hwf : p.WellF
     wr =>
     simp only [parseChannelReqBody, ChannelReq.typeBytes, ChannelReq.wantReply,
       ChannelReq.bodyBytes, show (#b"shell").toList ≠ (#b"pty-req").toList by decide,
-      show (#b"shell").toList ≠ (#b"window-change").toList by decide, ↓reduceIte, pureP]
+      show (#b"shell").toList ≠ (#b"window-change").toList by decide, ↓reduceIte, parser_pure,
+      pureP]
     simp [← hreq]
   | exec wr cmd =>
     simp only [ChannelReqPacket.WellFormed, hreq] at hwf
@@ -574,7 +585,8 @@ public theorem decodeChannelRequest_encode {p : ChannelReqPacket} (hwf : p.WellF
     simp only [parseChannelReqBody, ChannelReq.typeBytes, ChannelReq.wantReply,
       ChannelReq.bodyBytes, show (#b"exec").toList ≠ (#b"pty-req").toList by decide,
       show (#b"exec").toList ≠ (#b"window-change").toList by decide,
-      show (#b"exec").toList ≠ (#b"shell").toList by decide, ↓reduceIte, bindP, seqRightP]
+      show (#b"exec").toList ≠ (#b"shell").toList by decide, ↓reduceIte, parser_bind, parser_pure,
+      parser_seqRight, bindP, seqRightP]
     rw [show fmtLengthPrefixed cmd = fmtLengthPrefixed cmd ++ [] by simp,
       lengthPrefixed_fmt maxCmdLen cmd [] hwf.2 hcm]
     simp [hwf.1, guardP, pureP, ← hreq]
@@ -586,7 +598,8 @@ public theorem decodeChannelRequest_encode {p : ChannelReqPacket} (hwf : p.WellF
       ChannelReq.bodyBytes, show (#b"subsystem").toList ≠ (#b"pty-req").toList by decide,
       show (#b"subsystem").toList ≠ (#b"window-change").toList by decide,
       show (#b"subsystem").toList ≠ (#b"shell").toList by decide,
-      show (#b"subsystem").toList ≠ (#b"exec").toList by decide, ↓reduceIte, bindP, seqRightP]
+      show (#b"subsystem").toList ≠ (#b"exec").toList by decide, ↓reduceIte, parser_bind,
+      parser_pure, parser_seqRight, bindP, seqRightP]
     rw [show fmtLengthPrefixed name = fmtLengthPrefixed name ++ [] by simp,
       lengthPrefixed_fmt maxSubsysLen name [] hwf.2 hnm]
     simp [hwf.1, guardP, pureP, ← hreq]
@@ -601,7 +614,8 @@ public theorem decodeChannelRequest_encode {p : ChannelReqPacket} (hwf : p.WellF
       show (#b"env").toList ≠ (#b"window-change").toList by decide,
       show (#b"env").toList ≠ (#b"shell").toList by decide,
       show (#b"env").toList ≠ (#b"exec").toList by decide,
-      show (#b"env").toList ≠ (#b"subsystem").toList by decide, ↓reduceIte, bindP, seqRightP]
+      show (#b"env").toList ≠ (#b"subsystem").toList by decide, ↓reduceIte, parser_bind,
+      parser_pure, parser_seqRight, bindP, seqRightP]
     rw [lengthPrefixed_fmt maxEnvNameLen name _ hwf.2.1 hnm]
     simp only [hwf.1, decide_true, guardP_true, pureP_eq]
     rw [show fmtLengthPrefixed value = fmtLengthPrefixed value ++ [] by simp,
@@ -656,16 +670,14 @@ public def chanReqValid (d : ChannelReqData) (str1 str2 : List UInt8) : Prop :=
     (d.kind = reqKindWindowChange ∧ d.wantReply = false ∧ str1 = [] ∧ str2 = []) ∨
     (d.kind = reqKindShell ∧ str1 = [] ∧ str2 = []) ∨
     (d.kind = reqKindExec ∧ 1 ≤ str1.length ∧ str1.length ≤ maxCmdLen ∧ str2 = []) ∨
-    (d.kind = reqKindSubsystem ∧ 1 ≤ str1.length ∧ str1.length ≤ maxSubsysLen ∧
-      str2 = []) ∨
+    (d.kind = reqKindSubsystem ∧ 1 ≤ str1.length ∧ str1.length ≤ maxSubsysLen ∧ str2 = []) ∨
     (d.kind = reqKindEnv ∧
       1 ≤ str1.length ∧ str1.length ≤ maxEnvNameLen ∧ str2.length ≤ maxEnvValLen)
 
 /-- Valid `chanReqValid` parts yield a well-formed `ChannelReqPacket`. -/
 public theorem chanReqValid_toSpec {d : ChannelReqData} {str1 str2 : List UInt8}
     (hv : chanReqValid d str1 str2) : (d.toSpec str1 str2).WellFormed := by
-  rcases hv with ⟨hk, h1, h2⟩ | ⟨hk, _, _, _⟩ | ⟨hk, _, _⟩ | ⟨hk, h1, h2,
-    _⟩ | ⟨hk, h1, h2, _⟩ |
+  rcases hv with ⟨hk, h1, h2⟩ | ⟨hk, _, _, _⟩ | ⟨hk, _, _⟩ | ⟨hk, h1, h2, _⟩ | ⟨hk, h1, h2, _⟩ |
     ⟨hk, h1, h2, h3⟩
   all_goals
     simp [ChannelReqData.toSpec, ChannelReqPacket.WellFormed, reqKindPtyReq, reqKindWindowChange,
@@ -702,23 +714,20 @@ private theorem slice_ofVector_bounds {α : Type} {a b : Slice α} (v : Vector �
 
 private theorem window_bounds_eq {α : Type} {a b : Slice α} (w : Window 0 a.toList.length)
     (h : b.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧
-      b.toList.length ≤ 4294967295 := by
+    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 := by
   have hw := w.inside; simp only [sizeMax_eq] at hw
   have hl := congrArg List.length h
   exact ⟨hw.1, hw.2.1, by omega, by omega⟩
 
 private theorem window_sub_bounds_eq {α : Type} {a b : Slice α} (r : Window 0 a.toList.length)
     (w : Window r.lo r.hi) (h : b.toList = a.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧
-      b.toList.length ≤ 4294967295 := by
+    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ b.toList.length ∧ b.toList.length ≤ 4294967295 := by
   have hr := r.inside; have hw := w.inside; simp only [sizeMax_eq] at hr
   have hl := congrArg List.length h
   exact ⟨by omega, hw.2.1, by omega, by omega⟩
 
 private theorem window_sub_bounds {α : Type} {a : Slice α} (r : Window 0 a.toList.length)
-    (w : Window r.lo r.hi) : r.lo ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ r.hi ∧
-      r.hi ≤ 4294967295 := by
+    (w : Window r.lo r.hi) : r.lo ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
   have hr := r.inside; have hw := w.inside; simp only [sizeMax_eq] at hr
   exact ⟨hw.1, hw.2.1, hw.2.2.1, by omega⟩
 
@@ -737,16 +746,14 @@ private theorem window_sub_bounds_chain {α : Type} {a b : Slice α} (r : Window
 
 private theorem window_vec_bounds {α : Type} {s x : Slice α} (w : Window 0 s.toList.length)
     (v : Vector α s.toList.length) (h : x.toList = v.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧
-      x.toList.length ≤ 4294967295 := by
+    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
   have hw := w.inside; simp only [sizeMax_eq] at hw
   have hl : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
   exact ⟨hw.1, hw.2.1, by omega, by omega⟩
 
 private theorem window_sub_vec_bounds {α : Type} {s x : Slice α} (r : Window 0 s.toList.length)
     (w : Window r.lo r.hi) (v : Vector α s.toList.length) (h : x.toList = v.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧
-      x.toList.length ≤ 4294967295 := by
+    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
   have hr := r.inside; have hw := w.inside; simp only [sizeMax_eq] at hr
   have hl : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
   exact ⟨by omega, hw.2.1, by omega, by omega⟩
@@ -766,15 +773,13 @@ private theorem take_reader_bounds {α : Type} {s x : Slice α} {lo hi n : Nat}
 
 private theorem window_eq_bounds {α : Type} {a b : Nat} {s x : Slice α} (w : Window a b)
     (hb : b ≤ s.toList.length) (h : x.toList = s.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧
-      x.toList.length ≤ 4294967295 := by
+    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
   have hw := w.inside
   have hm := slice_le_max s
   have hl : x.toList.length = s.toList.length := congrArg List.length h
   exact ⟨Nat.zero_le _, hw.2.1, by omega, by omega⟩
 
-private theorem take_reader_rest {α : Type} {s x : Slice α} {n : Nat} {r : Window 0
-  s.toList.length}
+private theorem take_reader_rest {α : Type} {s x : Slice α} {n : Nat} {r : Window 0 s.toList.length}
     {w : Window r.lo r.hi} {sa sb ra rb : Nat} {sub : Window sa sb} {rem : Window ra rb}
     (ht :
       if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
@@ -810,8 +815,7 @@ private theorem window_rest_eq_of_eq {α : Type} {s1 s2 : Slice α} {lo1 hi1 lo2
 private theorem lp_err_none {maxLen outLen : Nat} {bs : List UInt8} (hle : maxLen ≤ outLen)
     (h :
       lengthPrefixed maxLen bs = none ∨
-        ∃ payload tail, lengthPrefixed maxLen bs = some (payload,
-          tail) ∧ outLen < payload.length) :
+        ∃ payload tail, lengthPrefixed maxLen bs = some (payload, tail) ∧ outLen < payload.length) :
     lengthPrefixed maxLen bs = none := by
   rcases h with hnone | ⟨payload, tail, hsome, hgt⟩
   · exact hnone
@@ -901,8 +905,7 @@ private theorem modesPrefix_step_none {k : Nat} {xs rem : List UInt8} (hp : Mode
 -- Validate RFC 4254 §8 encoded terminal modes in `r`, returning the mode count on success and
 -- leaving `r` unchanged on error.
 public mp def validateTermModes (r : &mut Reader UInt8) ensures
-  (∀ n, result = ok n → ∃ ms,
-    decodeTermModes r.bytes = some ms ∧ ms.length = n ∧ r'.bytes = []) ∧
+  (∀ n, result = ok n → ∃ ms, decodeTermModes r.bytes = some ms ∧ ms.length = n ∧ r'.bytes = []) ∧
     (result = err () → decodeTermModes r.bytes = none) :
   Result Unit usize := do
   if r.len > maxModesLen then
@@ -985,8 +988,7 @@ mp prove validateTermModes by
           have := h_in_fn h_readBE4.2
           have := r.inside
           exact ⟨by omega, by omega, by omega, by omega⟩)
-      | ( have h159 : ∀ {op : UInt8},
-        ¬decide (159 < op) = true → op.toNat ≤ ttyOpMaxArg.toNat :=
+      | ( have h159 : ∀ {op : UInt8}, ¬decide (159 < op) = true → op.toNat ≤ ttyOpMaxArg.toNat :=
             fun {op} h => by
             simp only [ttyOpMaxArg]
             have hle : ¬159 < op := fun hlt => h (decide_eq_true hlt)
@@ -1197,12 +1199,10 @@ mp prove validateTermModes by
     have hgt_fn : ∀ {op : UInt8}, 159 < op → ttyOpMaxArg.toNat < op.toNat := fun h => by
       rw [UInt8.lt_iff_toNat_lt] at h
       simpa only [ttyOpMaxArg] using h
-    have hne0_fn : ∀ {op : UInt8},
-      ¬op = 0 → op ≠ ttyOpEnd := fun h => by simpa [ttyOpEnd] using h
+    have hne0_fn : ∀ {op : UInt8}, ¬op = 0 → op ≠ ttyOpEnd := fun h => by simpa [ttyOpEnd] using h
     have hrem :
       decodeTermModesFrom (Window.rest r_data r').length (Window.rest r_data r') = none := by
-      rw [← hrest_eq (by assumption) (by assumption), hcons, List.length_cons,
-        decodeTermModesFrom]
+      rw [← hrest_eq (by assumption) (by assumption), hcons, List.length_cons, decodeTermModesFrom]
       simp only [parser_bind, parser_pure, parser_failure, bindP, u8_cons, hne0_fn h_else_6,
         ↓reduceIte]
       have := hgt_fn h_then
@@ -1234,10 +1234,8 @@ mp prove validateTermModes by
           v.lo = u.lo ∧ v.hi = u.hi → Window.rest s u = Window.rest r_data v :=
       fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
     have _ := (u8_eq_some _ _ _).mp (h_readU8.1.1 _ h_ok)
-    have hne0_fn : ∀ {op : UInt8},
-      ¬op = 0 → op ≠ ttyOpEnd := fun h => by simpa [ttyOpEnd] using h
-    have hle159 : ∀ {op : UInt8},
-      ¬159 < op → op.toNat ≤ ttyOpMaxArg.toNat := fun {op} h => by
+    have hne0_fn : ∀ {op : UInt8}, ¬op = 0 → op ≠ ttyOpEnd := fun h => by simpa [ttyOpEnd] using h
+    have hle159 : ∀ {op : UInt8}, ¬159 < op → op.toNat ≤ ttyOpMaxArg.toNat := fun {op} h => by
       rw [UInt8.lt_iff_toNat_lt] at h
       have h159n : (159 : UInt8).toNat = 159 := by decide
       simp only [ttyOpMaxArg]
@@ -1274,8 +1272,7 @@ mp prove validateTermModes by
           u.lo = v.lo ∧ u.hi = v.hi → Window.rest s u = Window.rest r_data v :=
       fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
     have h_rhs :
-      ∀ {α : Type} {f : List UInt8 →
-        Option (α × List UInt8)} {a : List UInt8} {s : Slice UInt8}
+      ∀ {α : Type} {f : List UInt8 → Option (α × List UInt8)} {a : List UInt8} {s : Slice UInt8}
         {x : α} {l1 h1 l2 h2 : Nat} {u : Window l1 h1} {v : Window l2 h2},
         f a = some (x, Window.rest s u) →
           s.toList = r_data.toList →
@@ -1285,10 +1282,8 @@ mp prove validateTermModes by
     rw [hrest_eq (by assumption) (by assumption)] at hu8_r
     have hbe_r := h_rhs (h_readBE4.1.1 _ h_ok_2).1 (by assumption) (by assumption)
     rw [hrest_eq (by assumption) (by assumption)] at hbe_r
-    have hne0_fn : ∀ {op : UInt8},
-      ¬op = 0 → op ≠ ttyOpEnd := fun h => by simpa [ttyOpEnd] using h
-    have hle159_fn : ∀ {op : UInt8},
-      ¬159 < op → op.toNat ≤ ttyOpMaxArg.toNat := fun {op} h => by
+    have hne0_fn : ∀ {op : UInt8}, ¬op = 0 → op ≠ ttyOpEnd := fun h => by simpa [ttyOpEnd] using h
+    have hle159_fn : ∀ {op : UInt8}, ¬159 < op → op.toNat ≤ ttyOpMaxArg.toNat := fun {op} h => by
       rw [UInt8.lt_iff_toNat_lt] at h
       have h159n : (159 : UInt8).toNat = 159 := by decide
       simp only [ttyOpMaxArg]
@@ -1304,8 +1299,7 @@ mp prove validateTermModes by
         simp; omega, ⟨_, _, _, _, hpref, hu8_r, hne0_fn h_else_6, hle159_fn h_else_7, hbe_r⟩⟩
   case
     loop_step.else.else.else.else.else =>
-    have h_in_fn : ∀ {a b : Nat} (u : Window a b),
-      a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b := fun u =>
+    have h_in_fn : ∀ {a b : Nat} (u : Window a b), a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b := fun u =>
       ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
     have := h_in_fn (by assumption : Window _ _)
     have := r.inside
@@ -1318,8 +1312,7 @@ mp prove validateTermModes by
   case
     loop_step.else.else.else.else.else.ok.else.else =>
     have h_bd :
-      ∀ {α : Type} {f : List UInt8 →
-        Option (α × List UInt8)} {s : Slice UInt8} {a b c d : Nat}
+      ∀ {α : Type} {f : List UInt8 → Option (α × List UInt8)} {s : Slice UInt8} {a b c d : Nat}
         {u : Window a b} {v : Window c d} {x : α},
         f (Window.rest s u) = some (x, Window.rest s v) →
           a ≤ u.lo ∧ u.hi ≤ b ∧ c ≤ v.lo ∧ v.lo ≤ v.hi ∧ v.hi ≤ d :=
@@ -1382,9 +1375,9 @@ private mp def atomic readSshBool (r : &mut Reader UInt8) ensures
 mp prove readSshBool by
   mp_vcgen
   all_goals
-    simp only [readSshBool.Pre, sshBool, bindP, Window.start_lo, Window.start_hi, Scalar.toNat,
-      id_eq, Nat.zero_add, Nat.add_zero, sizeMax_eq, beq_iff_eq, and_true, reduceCtorEq,
-      false_implies, true_implies] at *
+    simp only [readSshBool.Pre, sshBool, parser_bind, parser_pure, parser_failure, bindP,
+      Window.start_lo, Window.start_hi, Scalar.toNat, id_eq, Nat.zero_add, Nat.add_zero, sizeMax_eq,
+      beq_iff_eq, and_true, reduceCtorEq, false_implies, true_implies] at *
   all_goals
     try rw [show Scalar.bound Nat = 4294967296 from by decide] at *
     try
@@ -1453,11 +1446,10 @@ private mp def atomic readSshU32 (r : &mut Reader UInt8) ensures
   (∀ v, result = ok v → sshU32 r.bytes = some (v, r'.bytes)) ∧
     (result = err () → sshU32 r.bytes = none) :
   Result Unit UInt32 := do
-  match readBE4 (&mut r) with
-  | err _ =>
-    return err ()
-  | ok v =>
-    return ok v.toUInt32
+  let v :=
+    try
+      readBE4 (&mut r)
+  return ok v.toUInt32
 
 mp prove readSshU32 by
   mp_vcgen
@@ -1496,8 +1488,7 @@ mp prove readSshU32 by
     have hb := h_readBE4.2 _ h_err
     have hwin_eq :
       ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window u.lo u.hi},
-        u.lo = r.lo ∧ u.hi = r.hi → v = u.start → w.lo = v.lo ∧
-          w.hi = v.hi → w = r.start := by
+        u.lo = r.lo ∧ u.hi = r.hi → v = u.start → w.lo = v.lo ∧ w.hi = v.hi → w = r.start := by
       intro s u v ⟨hlo1, hhi1⟩ hv ⟨hlo2, hhi2⟩
       have h1 : w.lo = r.lo := by rw [hlo2, hv, Window.start_lo, hlo1]
       have h2 : w.hi = r.hi := by rw [hhi2, hv, Window.start_hi, hhi1]
@@ -1571,13 +1562,11 @@ mp prove classifyReqType by
       | exact window_sub_bounds_eq _ _ (by assumption)
       |
         exact
-          ⟨r.inside.2.1,
-            Nat.le_trans r.inside.2.2.1 (by simpa [sizeMax_eq] using r.inside.2.2.2)⟩
+          ⟨r.inside.2.1, Nat.le_trans r.inside.2.2.1 (by simpa [sizeMax_eq] using r.inside.2.2.2)⟩
       | omega
   all_goals try simp_all [Window.rest]
   all_goals
-    exact ⟨r.inside.2.1,
-      Nat.le_trans r.inside.2.2.1 (by simpa [sizeMax_eq] using r.inside.2.2.2)⟩
+    exact ⟨r.inside.2.1, Nat.le_trans r.inside.2.2.1 (by simpa [sizeMax_eq] using r.inside.2.2.2)⟩
 
 private mp def decodePtyBody (r : &mut Reader UInt8) (ch : UInt32) (wr : Bool)
   (str1Out str2Out : &mut [UInt8]) requires
@@ -1592,21 +1581,34 @@ private mp def decodePtyBody (r : &mut Reader UInt8) (ch : UInt32) (wr : Bool)
           d.kind = reqKindPtyReq ∧ d.str1Len ≤ maxTermLen ∧ d.str2Len ≤ maxModesLen) ∧
     (result = err () → parseChannelReqBody (#b"pty-req").toList wr r.bytes = none) :
   Result Unit ChannelReqData := do
-  let termLen := try readLengthPrefixed (&mut r) maxTermLen (&mut str1Out)
-  let cols := try readSshU32 (&mut r)
-  let rows := try readSshU32 (&mut r)
-  let xpix := try readSshU32 (&mut r)
-  let ypix := try readSshU32 (&mut r)
-  let modesLen := try readLengthPrefixed (&mut r) maxModesLen (&mut str2Out)
+  let termLen :=
+    try
+      readLengthPrefixed (&mut r) maxTermLen (&mut str1Out)
+  let cols :=
+    try
+      readSshU32 (&mut r)
+  let rows :=
+    try
+      readSshU32 (&mut r)
+  let xpix :=
+    try
+      readSshU32 (&mut r)
+  let ypix :=
+    try
+      readSshU32 (&mut r)
+  let modesLen :=
+    try
+      readLengthPrefixed (&mut r) maxModesLen (&mut str2Out)
   return ok ⟨ch, reqKindPtyReq, wr, cols, rows, xpix, ypix, termLen, modesLen⟩
 
 mp prove decodePtyBody by
   mp_vcgen
   all_goals
     simp only [decodePtyBody.Pre, decodePtyBody.Post, readLengthPrefixed.Pre,
-      readLengthPrefixed.Post, readSshU32.Pre, readSshU32.Post, parseChannelReqBody, bindP, pureP,
-      Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
-      Vector.length_toList, Nat.zero_add, Nat.sub_zero, and_self, ↓reduceIte, sizeMax_eq] at *
+      readLengthPrefixed.Post, readSshU32.Pre, readSshU32.Post, parseChannelReqBody, parser_bind,
+      parser_pure, bindP, pureP, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector,
+      Slice.toList_ofVector, Vector.length_toList, Nat.zero_add, Nat.sub_zero, and_self, ↓reduceIte,
+      sizeMax_eq] at *
   all_goals
     try
       first
@@ -1717,31 +1719,28 @@ private mp def decodeWindowChangeBody (r : &mut Reader UInt8) (ch : UInt32) (wr 
   Result Unit ChannelReqData := do
   if wr then
     return err ()
-  match readSshU32 (&mut r) with
-  | err _ =>
-    return err ()
-  | ok cols =>
-    match readSshU32 (&mut r) with
-    | err _ =>
-      return err ()
-    | ok rows =>
-      match readSshU32 (&mut r) with
-      | err _ =>
-        return err ()
-      | ok xpix =>
-        match readSshU32 (&mut r) with
-        | err _ =>
-          return err ()
-        | ok ypix =>
-          return ok ⟨ch, reqKindWindowChange, false, cols, rows, xpix, ypix, 0, 0⟩
+  let cols :=
+    try
+      readSshU32 (&mut r)
+  let rows :=
+    try
+      readSshU32 (&mut r)
+  let xpix :=
+    try
+      readSshU32 (&mut r)
+  let ypix :=
+    try
+      readSshU32 (&mut r)
+  return ok ⟨ch, reqKindWindowChange, false, cols, rows, xpix, ypix, 0, 0⟩
 
 mp prove decodeWindowChangeBody by
   mp_vcgen
   all_goals
     simp only [decodeWindowChangeBody.Pre, decodeWindowChangeBody.Post, readSshU32.Pre,
-      readSshU32.Post, parseChannelReqBody, bindP, seqRightP, guardP, pureP,
-      show (#b"window-change").toList ≠ (#b"pty-req").toList by decide, Window.start_lo,
-      Window.start_hi, Slice.toList_toVector, Nat.zero_add, and_self, ↓reduceIte, sizeMax_eq] at *
+      readSshU32.Post, parseChannelReqBody, parser_bind, parser_pure, parser_seqRight, bindP,
+      seqRightP, guardP, pureP, show (#b"window-change").toList ≠ (#b"pty-req").toList by decide,
+      Window.start_lo, Window.start_hi, Slice.toList_toVector, Nat.zero_add, and_self, ↓reduceIte,
+      sizeMax_eq] at *
   all_goals
     try
       first
@@ -1821,8 +1820,7 @@ private mp def decodeChannelReqBodyExec (r : &mut Reader UInt8) (ch : UInt32) (k
             some
               ((d.toSpec (str1Out'.toList.take d.str1Len) (str2Out'.toList.take d.str2Len)).req,
                 r'.bytes) ∧
-          d.recipientChannel.toNat = ch ∧ d.str1Len ≤ maxReqStr1Len ∧
-            d.str2Len ≤ maxReqStr2Len) ∧
+          d.recipientChannel.toNat = ch ∧ d.str1Len ≤ maxReqStr1Len ∧ d.str2Len ≤ maxReqStr2Len) ∧
     (result = err () → parseChannelReqBody reqTypeBytes.toList wr r.bytes = none) :
   Result Unit ChannelReqData := do
   if kind == reqKindPtyReq then
@@ -1832,32 +1830,28 @@ private mp def decodeChannelReqBodyExec (r : &mut Reader UInt8) (ch : UInt32) (k
   if kind == reqKindShell then
     return ok ⟨ch, reqKindShell, wr, 0, 0, 0, 0, 0, 0⟩
   if kind == reqKindExec then
-    match readLengthPrefixed (&mut r) maxCmdLen (&mut str1Out) with
-    | err _ =>
-      return err ()
-    | ok len1 =>
-      if len1 == 0 then
-        return err ()
-      return ok ⟨ch, reqKindExec, wr, 0, 0, 0, 0, len1, 0⟩
-  if kind == reqKindSubsystem then
-    match readLengthPrefixed (&mut r) maxSubsysLen (&mut str1Out) with
-    | err _ =>
-      return err ()
-    | ok len1 =>
-      if len1 == 0 then
-        return err ()
-      return ok ⟨ch, reqKindSubsystem, wr, 0, 0, 0, 0, len1, 0⟩
-  match readLengthPrefixed (&mut r) maxEnvNameLen (&mut str1Out) with
-  | err _ =>
-    return err ()
-  | ok len1 =>
+    let len1 :=
+      try
+        readLengthPrefixed (&mut r) maxCmdLen (&mut str1Out)
     if len1 == 0 then
       return err ()
-    match readLengthPrefixed (&mut r) maxEnvValLen (&mut str2Out) with
-    | err _ =>
+    return ok ⟨ch, reqKindExec, wr, 0, 0, 0, 0, len1, 0⟩
+  if kind == reqKindSubsystem then
+    let len1 :=
+      try
+        readLengthPrefixed (&mut r) maxSubsysLen (&mut str1Out)
+    if len1 == 0 then
       return err ()
-    | ok len2 =>
-      return ok ⟨ch, reqKindEnv, wr, 0, 0, 0, 0, len1, len2⟩
+    return ok ⟨ch, reqKindSubsystem, wr, 0, 0, 0, 0, len1, 0⟩
+  let len1 :=
+    try
+      readLengthPrefixed (&mut r) maxEnvNameLen (&mut str1Out)
+  if len1 == 0 then
+    return err ()
+  let len2 :=
+    try
+      readLengthPrefixed (&mut r) maxEnvValLen (&mut str2Out)
+  return ok ⟨ch, reqKindEnv, wr, 0, 0, 0, 0, len1, len2⟩
 
 mp prove decodeChannelReqBodyExec by
   mp_vcgen
@@ -1889,8 +1883,7 @@ mp prove decodeChannelReqBodyExec by
   case
     post.then =>
     have hrt : reqTypeBytes.toList = (#b"pty-req").toList := by
-      rcases h_pre.2.2 with ⟨_, h⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk,
-        _⟩ | ⟨hk, _⟩
+      rcases h_pre.2.2 with ⟨_, h⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
       · exact h
       all_goals simp [h_then, ] at hk
     refine ⟨fun d hd => ?_, fun he => ?_⟩
@@ -1905,8 +1898,7 @@ mp prove decodeChannelReqBodyExec by
   case
     post.else.then =>
     have hrt : reqTypeBytes.toList = (#b"window-change").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk,
-        _⟩ | ⟨hk, _⟩
+      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
       · simp [h_then] at hk
       · exact h
       all_goals simp [h_then, ] at hk
@@ -1922,21 +1914,19 @@ mp prove decodeChannelReqBodyExec by
   case
     post.else.else.then =>
     have hrt : reqTypeBytes.toList = (#b"shell").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩ | ⟨hk,
-        _⟩ | ⟨hk, _⟩
+      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
       · simp [h_then] at hk
       · simp [h_then] at hk
       · exact h
       all_goals simp [h_then, ] at hk
     refine ⟨fun _ h => ?_, fun h => by cases h⟩
     injection h with h'; subst h'
-    simp [hrt, parseChannelReqBody, ChannelReqData.toSpec, pureP, reqKindPtyReq,
+    simp [hrt, parseChannelReqBody, ChannelReqData.toSpec, parser_pure, pureP, reqKindPtyReq,
       reqKindWindowChange, reqKindShell]
   case
     post.else.else.else.then.err =>
     have hrt : reqTypeBytes.toList = (#b"exec").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk,
-        _⟩ | ⟨hk, _⟩
+      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
       · simp [h_then] at hk
       · simp [h_then] at hk
       · simp [h_then] at hk
@@ -1963,15 +1953,14 @@ mp prove decodeChannelReqBodyExec by
           have := congrArg List.length (by assumption : _ = str1Out.toList); omega : 256 ≤ _)
         (h_readLengthPrefixed.1.2 h_err) (by assumption) (by assumption)
     refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    simp_all only [Window.rest, parseChannelReqBody, maxCmdLen, bindP, ↓reduceIte,
+    simp_all only [Window.rest, parseChannelReqBody, maxCmdLen, parser_bind, bindP, ↓reduceIte,
       show (#b"exec").toList ≠ (#b"pty-req").toList by decide,
       show (#b"exec").toList ≠ (#b"window-change").toList by decide,
       show (#b"exec").toList ≠ (#b"shell").toList by decide]
   case
     post.else.else.else.then.ok.then =>
     have hrt : reqTypeBytes.toList = (#b"exec").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk,
-        _⟩ | ⟨hk, _⟩
+      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
       · simp [h_then] at hk
       · simp [h_then] at hk
       · simp [h_then] at hk
@@ -1979,8 +1968,8 @@ mp prove decodeChannelReqBodyExec by
       all_goals simp [h_then, ] at hk
     have hl1 := (h_readLengthPrefixed.1.1 _ h_ok).1
     refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    simp_all only [Window.rest, parseChannelReqBody, maxCmdLen, bindP, ↓reduceIte, seqRightP,
-      guardP, List.take_zero, List.length_nil,
+    simp_all only [Window.rest, parseChannelReqBody, maxCmdLen, parser_bind, parser_seqRight,
+      parser_pure, bindP, ↓reduceIte, seqRightP, guardP, List.take_zero, List.length_nil,
       show (#b"exec").toList ≠ (#b"pty-req").toList by decide,
       show (#b"exec").toList ≠ (#b"window-change").toList by decide,
       show (#b"exec").toList ≠ (#b"shell").toList by decide]
@@ -1989,8 +1978,7 @@ mp prove decodeChannelReqBodyExec by
   case
     post.else.else.else.then.ok.else =>
     have hrt : reqTypeBytes.toList = (#b"exec").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk,
-        _⟩ | ⟨hk, _⟩
+      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
       · simp [h_then] at hk
       · simp [h_then] at hk
       · simp [h_then] at hk
@@ -1998,8 +1986,7 @@ mp prove decodeChannelReqBodyExec by
       all_goals simp [h_then, ] at hk
     obtain ⟨hl1, hm1, hle1⟩ := h_readLengthPrefixed.1.1 _ h_ok
     have hlen_eq :
-      ∀ {α : Type} {n m : Nat} {v : Vector α m},
-        n ≤ m → (v.toList.take n).length = n := fun h => by
+      ∀ {α : Type} {n m : Nat} {v : Vector α m}, n ≤ m → (v.toList.take n).length = n := fun h => by
       rw [List.length_take, Vector.length_toList, Nat.min_eq_left h]
     have hlp_rd :
       ∀ {s : Slice UInt8} {a b c d : Nat} {u : Window a b} {v : Window c d} {m : Nat}
@@ -2020,16 +2007,15 @@ mp prove decodeChannelReqBodyExec by
       ⟨?_, rfl, by
         dsimp only; exact hm1, Nat.zero_le _⟩
     simp only [Window.rest]
-    simp [hrt, parseChannelReqBody, ChannelReqData.toSpec, maxCmdLen, bindP, seqRightP, guardP,
-      pureP, hl1r, hlen_eq hle1, Nat.succ_le_of_lt (Nat.pos_of_ne_zero h_else_4), ↓reduceIte,
-      reqKindPtyReq, reqKindWindowChange, reqKindShell, reqKindExec,
-      (by assumption : _ = r_data.toList), (by assumption : w.lo = _ ∧ w.hi = _),
-      (by assumption : a.toList = _)]
+    simp [hrt, parseChannelReqBody, ChannelReqData.toSpec, maxCmdLen, parser_bind, parser_seqRight,
+      parser_pure, bindP, seqRightP, guardP, pureP, hl1r, hlen_eq hle1,
+      Nat.succ_le_of_lt (Nat.pos_of_ne_zero h_else_4), ↓reduceIte, reqKindPtyReq,
+      reqKindWindowChange, reqKindShell, reqKindExec, (by assumption : _ = r_data.toList),
+      (by assumption : w.lo = _ ∧ w.hi = _), (by assumption : a.toList = _)]
   case
     post.else.else.else.else.then.err =>
     have hrt : reqTypeBytes.toList = (#b"subsystem").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_,
-        h⟩ | ⟨hk, _⟩
+      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩
       · simp [h_then] at hk
       · simp [h_then] at hk
       · simp [h_then] at hk
@@ -2057,7 +2043,7 @@ mp prove decodeChannelReqBodyExec by
           have := congrArg List.length (by assumption : _ = str1Out.toList); omega : 64 ≤ _)
         (h_readLengthPrefixed.1.2 h_err) (by assumption) (by assumption)
     refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    simp_all only [Window.rest, parseChannelReqBody, maxSubsysLen, bindP, ↓reduceIte,
+    simp_all only [Window.rest, parseChannelReqBody, maxSubsysLen, parser_bind, bindP, ↓reduceIte,
       show (#b"subsystem").toList ≠ (#b"pty-req").toList by decide,
       show (#b"subsystem").toList ≠ (#b"window-change").toList by decide,
       show (#b"subsystem").toList ≠ (#b"shell").toList by decide,
@@ -2065,8 +2051,7 @@ mp prove decodeChannelReqBodyExec by
   case
     post.else.else.else.else.then.ok.then =>
     have hrt : reqTypeBytes.toList = (#b"subsystem").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_,
-        h⟩ | ⟨hk, _⟩
+      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩
       · simp [h_then] at hk
       · simp [h_then] at hk
       · simp [h_then] at hk
@@ -2075,8 +2060,8 @@ mp prove decodeChannelReqBodyExec by
       · simp [h_then] at hk
     have hl1 := (h_readLengthPrefixed.1.1 _ h_ok).1
     refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    simp_all only [Window.rest, parseChannelReqBody, maxSubsysLen, bindP, ↓reduceIte, seqRightP,
-      guardP, List.take_zero, List.length_nil,
+    simp_all only [Window.rest, parseChannelReqBody, maxSubsysLen, parser_bind, parser_seqRight,
+      parser_pure, bindP, ↓reduceIte, seqRightP, guardP, List.take_zero, List.length_nil,
       show (#b"subsystem").toList ≠ (#b"pty-req").toList by decide,
       show (#b"subsystem").toList ≠ (#b"window-change").toList by decide,
       show (#b"subsystem").toList ≠ (#b"shell").toList by decide,
@@ -2086,8 +2071,7 @@ mp prove decodeChannelReqBodyExec by
   case
     post.else.else.else.else.then.ok.else =>
     have hrt : reqTypeBytes.toList = (#b"subsystem").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_,
-        h⟩ | ⟨hk, _⟩
+      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩ | ⟨hk, _⟩
       · simp [h_then] at hk
       · simp [h_then] at hk
       · simp [h_then] at hk
@@ -2096,8 +2080,7 @@ mp prove decodeChannelReqBodyExec by
       · simp [h_then] at hk
     obtain ⟨hl1, hm1, hle1⟩ := h_readLengthPrefixed.1.1 _ h_ok
     have hlen_eq :
-      ∀ {α : Type} {n m : Nat} {v : Vector α m},
-        n ≤ m → (v.toList.take n).length = n := fun h => by
+      ∀ {α : Type} {n m : Nat} {v : Vector α m}, n ≤ m → (v.toList.take n).length = n := fun h => by
       rw [List.length_take, Vector.length_toList, Nat.min_eq_left h]
     have hlp_rd :
       ∀ {s : Slice UInt8} {a b c d : Nat} {u : Window a b} {v : Window c d} {m : Nat}
@@ -2118,16 +2101,16 @@ mp prove decodeChannelReqBodyExec by
       ⟨?_, rfl, by
         dsimp only; exact Nat.le_trans hm1 (by decide), Nat.zero_le _⟩
     simp only [Window.rest]
-    simp [hrt, parseChannelReqBody, ChannelReqData.toSpec, maxSubsysLen, bindP, seqRightP, guardP,
-      pureP, hl1r, hlen_eq hle1, Nat.succ_le_of_lt (Nat.pos_of_ne_zero h_else_5), ↓reduceIte,
-      reqKindPtyReq, reqKindWindowChange, reqKindShell, reqKindExec, reqKindSubsystem,
+    simp [hrt, parseChannelReqBody, ChannelReqData.toSpec, maxSubsysLen, parser_bind,
+      parser_seqRight, parser_pure, bindP, seqRightP, guardP, pureP, hl1r, hlen_eq hle1,
+      Nat.succ_le_of_lt (Nat.pos_of_ne_zero h_else_5), ↓reduceIte, reqKindPtyReq,
+      reqKindWindowChange, reqKindShell, reqKindExec, reqKindSubsystem,
       (by assumption : _ = r_data.toList), (by assumption : w.lo = _ ∧ w.hi = _),
       (by assumption : a.toList = _)]
   case
     post.else.else.else.else.else.err =>
     have hrt : reqTypeBytes.toList = (#b"env").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk,
-        _⟩ | ⟨_, h⟩
+      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩
       · exact absurd (UInt8.toNat_inj.mp hk) h_else
       · exact absurd (UInt8.toNat_inj.mp hk) h_else_2
       · exact absurd (UInt8.toNat_inj.mp hk) h_else_3
@@ -2155,7 +2138,7 @@ mp prove decodeChannelReqBodyExec by
           have := congrArg List.length (by assumption : _ = str1Out.toList); omega : 64 ≤ _)
         (h_readLengthPrefixed.1.2 h_err) (by assumption) (by assumption)
     refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    simp_all only [Window.rest, parseChannelReqBody, maxEnvNameLen, bindP, ↓reduceIte,
+    simp_all only [Window.rest, parseChannelReqBody, maxEnvNameLen, parser_bind, bindP, ↓reduceIte,
       show (#b"env").toList ≠ (#b"pty-req").toList by decide,
       show (#b"env").toList ≠ (#b"window-change").toList by decide,
       show (#b"env").toList ≠ (#b"shell").toList by decide,
@@ -2164,8 +2147,7 @@ mp prove decodeChannelReqBodyExec by
   case
     post.else.else.else.else.else.ok.then =>
     have hrt : reqTypeBytes.toList = (#b"env").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk,
-        _⟩ | ⟨_, h⟩
+      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩
       · exact absurd (UInt8.toNat_inj.mp hk) h_else
       · exact absurd (UInt8.toNat_inj.mp hk) h_else_2
       · exact absurd (UInt8.toNat_inj.mp hk) h_else_3
@@ -2174,8 +2156,8 @@ mp prove decodeChannelReqBodyExec by
       · exact h
     have hl1 := (h_readLengthPrefixed.1.1 _ h_ok).1
     refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
-    simp_all only [Window.rest, parseChannelReqBody, maxEnvNameLen, bindP, ↓reduceIte, seqRightP,
-      guardP, List.take_zero, List.length_nil,
+    simp_all only [Window.rest, parseChannelReqBody, maxEnvNameLen, parser_bind, parser_seqRight,
+      parser_pure, bindP, ↓reduceIte, seqRightP, guardP, List.take_zero, List.length_nil,
       show (#b"env").toList ≠ (#b"pty-req").toList by decide,
       show (#b"env").toList ≠ (#b"window-change").toList by decide,
       show (#b"env").toList ≠ (#b"shell").toList by decide,
@@ -2186,8 +2168,7 @@ mp prove decodeChannelReqBodyExec by
   case
     post.else.else.else.else.else.ok.else.err =>
     have hrt : reqTypeBytes.toList = (#b"env").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk,
-        _⟩ | ⟨_, h⟩
+      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩
       · exact absurd (UInt8.toNat_inj.mp hk) h_else
       · exact absurd (UInt8.toNat_inj.mp hk) h_else_2
       · exact absurd (UInt8.toNat_inj.mp hk) h_else_3
@@ -2201,8 +2182,7 @@ mp prove decodeChannelReqBodyExec by
           have := congrArg List.length (by assumption : _ = str2Out.toList); omega : 256 ≤ _)
         (h_readLengthPrefixed_2.1.2 h_err)
     have hlen_eq :
-      ∀ {α : Type} {n m : Nat} {v : Vector α m},
-        n ≤ m → (v.toList.take n).length = n := fun h => by
+      ∀ {α : Type} {n m : Nat} {v : Vector α m}, n ≤ m → (v.toList.take n).length = n := fun h => by
       rw [List.length_take, Vector.length_toList, Nat.min_eq_left h]
     have hlp_rd :
       ∀ {s : Slice UInt8} {a b c d : Nat} {u : Window a b} {v : Window c d} {m : Nat}
@@ -2230,8 +2210,9 @@ mp prove decodeChannelReqBodyExec by
       intro s1 s2 a b c d e f u v1 v m h hs1 hs2 ⟨hl1, hh1⟩ ⟨hl2, hh2⟩
       rw [hs1, hl1, hh1, hl2, hh2, ← hs2] at h
       exact h
-    simp only [hl1r, hrt, parseChannelReqBody, maxEnvNameLen, maxEnvValLen, bindP, seqRightP,
-      guardP, show (#b"env").toList ≠ (#b"pty-req").toList by decide,
+    simp only [hl1r, hrt, parseChannelReqBody, maxEnvNameLen, maxEnvValLen, parser_bind,
+      parser_seqRight, parser_pure, bindP, seqRightP, guardP,
+      show (#b"env").toList ≠ (#b"pty-req").toList by decide,
       show (#b"env").toList ≠ (#b"window-change").toList by decide,
       show (#b"env").toList ≠ (#b"shell").toList by decide,
       show (#b"env").toList ≠ (#b"exec").toList by decide,
@@ -2241,8 +2222,7 @@ mp prove decodeChannelReqBodyExec by
   case
     post.else.else.else.else.else.ok.else.ok =>
     have hrt : reqTypeBytes.toList = (#b"env").toList := by
-      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk,
-        _⟩ | ⟨_, h⟩
+      rcases h_pre.2.2 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, h⟩
       · exact absurd (UInt8.toNat_inj.mp hk) h_else
       · exact absurd (UInt8.toNat_inj.mp hk) h_else_2
       · exact absurd (UInt8.toNat_inj.mp hk) h_else_3
@@ -2252,8 +2232,7 @@ mp prove decodeChannelReqBodyExec by
     obtain ⟨hl1, hm1, hle1⟩ := h_readLengthPrefixed.1.1 _ h_ok
     obtain ⟨hl2, hm2, _⟩ := h_readLengthPrefixed_2.1.1 _ h_ok_2
     have hlen_eq :
-      ∀ {α : Type} {n m : Nat} {v : Vector α m},
-        n ≤ m → (v.toList.take n).length = n := fun h => by
+      ∀ {α : Type} {n m : Nat} {v : Vector α m}, n ≤ m → (v.toList.take n).length = n := fun h => by
       rw [List.length_take, Vector.length_toList, Nat.min_eq_left h]
     have hlp_rd :
       ∀ {s : Slice UInt8} {a b c d : Nat} {u : Window a b} {v : Window c d} {m : Nat}
@@ -2288,14 +2267,13 @@ mp prove decodeChannelReqBodyExec by
       rw [hs1, hl1, hh1, hl2, hh2, ← hs2] at h
       exact h
     simp only [hl1r, hrt, parseChannelReqBody, ChannelReqData.toSpec, maxEnvNameLen, maxEnvValLen,
-      bindP, seqRightP, guardP, pureP, hlen_eq hle1,
+      parser_bind, parser_seqRight, parser_pure, bindP, seqRightP, guardP, pureP, hlen_eq hle1,
       Nat.succ_le_of_lt (Nat.pos_of_ne_zero h_else_6), decide_true, ↓reduceIte,
       show (#b"env").toList ≠ (#b"pty-req").toList by decide,
       show (#b"env").toList ≠ (#b"window-change").toList by decide,
       show (#b"env").toList ≠ (#b"shell").toList by decide,
       show (#b"env").toList ≠ (#b"exec").toList by decide,
-      show (#b"env").toList ≠ (#b"subsystem").toList by decide, reqKindPtyReq,
-        reqKindWindowChange,
+      show (#b"env").toList ≠ (#b"subsystem").toList by decide, reqKindPtyReq, reqKindWindowChange,
       reqKindShell, reqKindExec, reqKindSubsystem]
     rw [hlp_s hl2 (by assumption) (by assumption) (by assumption) (by assumption)]
     have h_eq_r :
@@ -2325,8 +2303,7 @@ private theorem rest_eq_target {α : Type} {target s : Slice α} {a b c d : Nat}
     {v : Window c d} (hs : s.toList = target.toList) (hl : u.lo = v.lo ∧ u.hi = v.hi) :
     Window.rest s u = Window.rest target v := by simp only [Window.rest, hs, hl.1, hl.2]
 
-private theorem rhs_eq_target {α β : Type} {target : Slice β} {f : List β →
-  Option (α × List β)}
+private theorem rhs_eq_target {α β : Type} {target : Slice β} {f : List β → Option (α × List β)}
     {a : List β} {s : Slice β} {x : α} {l1 h1 l2 h2 : Nat} {u : Window l1 h1} {v : Window l2 h2}
     (hf : f a = some (x, Window.rest s u)) (hs : s.toList = target.toList)
     (hl : v.lo = u.lo ∧ v.hi = u.hi) : f a = some (x, Window.rest target v) := by
@@ -2369,8 +2346,7 @@ private theorem decode_chan_req_prefix {r_data : Slice UInt8} {r : Window 0 r_da
   have := Nat.not_lt.mp (fun hlt => h (decide_eq_true hlt))
   omega
 
-private theorem rest_nil_step {α : Type} {f : List UInt8 →
-  Option (α × List UInt8)} {a : List UInt8}
+private theorem rest_nil_step {α : Type} {f : List UInt8 → Option (α × List UInt8)} {a : List UInt8}
     {s : Slice UInt8} {x : α} {lo hi : Nat} {u : Window lo hi}
     (hf : f a = some (x, Window.rest s u)) (h0 : u.hi - u.lo = 0) : f a = some (x, []) := by
   rw [hf,
@@ -2378,8 +2354,7 @@ private theorem rest_nil_step {α : Type} {f : List UInt8 →
       (by
         have := u.inside; omega)]
 
-private theorem rest_ne_step {α : Type} {f : List UInt8 →
-  Option (α × List UInt8)} {a : List UInt8}
+private theorem rest_ne_step {α : Type} {f : List UInt8 → Option (α × List UInt8)} {a : List UInt8}
     {s : Slice UInt8} {x : α} {lo hi : Nat} {u : Window lo hi}
     (hf : f a = some (x, Window.rest s u)) (hpos : 0 < u.hi - u.lo) (hhi : hi ≤ s.toList.length) :
     ∃ r', f a = some (x, r') ∧ r' ≠ [] :=
@@ -2401,44 +2376,36 @@ public mp def decodeChannelRequestExec (r : &mut Reader UInt8)
   Result Unit ChannelReqData := do
   if r.len > maxChanReqWireLen then
     return err ()
-  match readU8 (&mut r) with
-  | err _ =>
+  let msg :=
+    try
+      readU8 (&mut r)
+  if msg != sshMsgChannelRequest then
     return err ()
-  | ok msg =>
-    if msg != sshMsgChannelRequest then
-      return err ()
-    match readSshU32 (&mut r) with
-    | err _ =>
-      return err ()
-    | ok ch =>
-      match readBE4 (&mut r) with
-      | err _ =>
-        return err ()
-      | ok typeLen64 =>
-        let typeLen := typeLen64.toUsize
-        if typeLen > maxChanReqTypeLen then
-          return err ()
-        if r.len < typeLen then
-          return err ()
-        let mut typeR := r.takeReader typeLen
-        let typeSlice := typeR.restSlice
-        match classifyReqType (&mut typeR) with
-        | err _ =>
-          return err ()
-        | ok kind =>
-          match readSshBool (&mut r) with
-          | err _ =>
-            return err ()
-          | ok wr =>
-            match
-              decodeChannelReqBodyExec (&mut r) ch kind wr typeSlice (&mut str1Out)
-                (&mut str2Out) with
-            | err _ =>
-              return err ()
-            | ok d =>
-              if r.len != 0 then
-                return err ()
-              return ok d
+  let ch :=
+    try
+      readSshU32 (&mut r)
+  let typeLen64 :=
+    try
+      readBE4 (&mut r)
+  let typeLen := typeLen64.toUsize
+  if typeLen > maxChanReqTypeLen then
+    return err ()
+  if r.len < typeLen then
+    return err ()
+  let mut typeR := r.takeReader typeLen
+  let typeSlice := typeR.restSlice
+  let kind :=
+    try
+      classifyReqType (&mut typeR)
+  let wr :=
+    try
+      readSshBool (&mut r)
+  let d :=
+    try
+      decodeChannelReqBodyExec (&mut r) ch kind wr typeSlice (&mut str1Out) (&mut str2Out)
+  if r.len != 0 then
+    return err ()
+  return ok d
 
 mp prove decodeChannelRequestExec by
   mp_vcgen
@@ -2484,14 +2451,15 @@ mp prove decodeChannelRequestExec by
       rw [← rest_eq_target (by assumption) (by assumption)]
       exact h_readU8.1.2 h_err
     simp only [Window.rest] at hnone ⊢
-    simp [within, channelRequestP, bindP, hnone]
+    simp [within, channelRequestP, parser_bind, bindP, hnone]
   case post.else.ok.then =>
     refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
     rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
     have h_u8_r := h_readU8.1.1 _ h_ok
     rw [rest_eq_target (by assumption) (by assumption)] at h_u8_r
     simp only [Window.rest] at h_u8_r ⊢
-    simp [within, channelRequestP, bindP, seqRightP, guardP, h_u8_r, h_then]
+    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
+      guardP, h_u8_r, h_then]
   case post.else.ok.else.err =>
     refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
     rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
@@ -2500,8 +2468,8 @@ mp prove decodeChannelRequestExec by
     have hu2 := h_readSshU32.1.2 h_err
     rw [rest_eq_target (by assumption) (by assumption)] at hu2
     simp only [Window.rest] at hu1 hu2 ⊢
-    simp [within, channelRequestP, bindP, seqRightP, guardP, hu1, op_eq_chan_req h_else_2, hu2,
-      sshMsgChannelRequest]
+    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
+      guardP, hu1, op_eq_chan_req h_else_2, hu2, sshMsgChannelRequest]
   case post.else.ok.else.ok.err =>
     refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
     rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
@@ -2515,8 +2483,8 @@ mp prove decodeChannelRequestExec by
           have := (be4_eq_none _).mp (h_readBE4.1.2 h_err)
           rwa [rest_eq_target (by assumption) (by assumption)] at this)
     simp only [Window.rest] at hu1 hu2 hnone ⊢
-    simp [within, channelRequestP, bindP, seqRightP, guardP, hu1, op_eq_chan_req h_else_2, hu2,
-      hnone, sshMsgChannelRequest]
+    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
+      guardP, hu1, op_eq_chan_req h_else_2, hu2, hnone, sshMsgChannelRequest]
   case post.else.ok.else.ok.ok.then =>
     refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
     rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
@@ -2530,8 +2498,8 @@ mp prove decodeChannelRequestExec by
     have hnone :=
       (lengthPrefixed_eq_none maxChanReqTypeLen _).mpr (Or.inr ⟨_, _, hbe, Or.inl (by omega)⟩)
     simp only [Window.rest] at hu1 hu2 hnone ⊢
-    simp [within, channelRequestP, bindP, seqRightP, guardP, hu1, op_eq_chan_req h_else_2, hu2,
-      hnone, sshMsgChannelRequest]
+    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
+      guardP, hu1, op_eq_chan_req h_else_2, hu2, hnone, sshMsgChannelRequest]
   case post.else.ok.else.ok.ok.else.then =>
     refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
     rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
@@ -2551,8 +2519,8 @@ mp prove decodeChannelRequestExec by
               (by
                 rw [rest_len_sub (r := r) w]; omega)⟩)
     simp only [Window.rest] at hu1 hu2 hnone ⊢
-    simp [within, channelRequestP, bindP, seqRightP, guardP, hu1, op_eq_chan_req h_else_2, hu2,
-      hnone, sshMsgChannelRequest]
+    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
+      guardP, hu1, op_eq_chan_req h_else_2, hu2, hnone, sshMsgChannelRequest]
   case obligation.else.ok.else.ok.ok.else.else =>
     exfalso
     have := w.inside
@@ -2580,9 +2548,9 @@ mp prove decodeChannelRequestExec by
     rw [rest_eq_target (by assumption) (by assumption)] at hu2
     simp only [Window.rest] at hu1 hu2 hlp hbad ⊢
     simp only [Vector.toList_mk] at hbad
-    simp [within, channelRequestP, bindP, seqRightP, guardP, hu1, op_eq_chan_req h_else_2, hu2, hlp,
-      parseChannelReqBody, hbad.1, hbad.2.1, hbad.2.2.1, hbad.2.2.2.1, hbad.2.2.2.2.1,
-      hbad.2.2.2.2.2, failP]
+    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, parser_failure, bindP,
+      seqRightP, guardP, hu1, op_eq_chan_req h_else_2, hu2, hlp, parseChannelReqBody, hbad.1,
+      hbad.2.1, hbad.2.2.1, hbad.2.2.2.1, hbad.2.2.2.2.1, hbad.2.2.2.2.2, failP]
     split
     · next heq =>
         split at heq
@@ -2608,8 +2576,8 @@ mp prove decodeChannelRequestExec by
     have hbool := h_readSshBool.1.2 h_err
     rw [rest_eq_target (by assumption) (by assumption)] at hbool
     simp only [Window.rest] at hu1 hu2 hlp hbool ⊢
-    simp [within, channelRequestP, bindP, seqRightP, guardP, hu1, op_eq_chan_req h_else_2, hu2, hlp,
-      hbool]
+    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
+      guardP, hu1, op_eq_chan_req h_else_2, hu2, hlp, hbool]
   case
     post.else.ok.else.ok.ok.else.else.ok.ok.err =>
     refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
@@ -2635,8 +2603,8 @@ mp prove decodeChannelRequestExec by
     rw [slice_eq_take_rest (by assumption) (by assumption) (by omega) r.inside.2.2.1, ←
       htr.1] at hbn
     simp only [Window.rest] at hu1 hu2 hlp hbool hbn ⊢
-    simp [within, channelRequestP, bindP, seqRightP, guardP, hu1, op_eq_chan_req h_else_2, hu2, hlp,
-      hbool, hbn]
+    simp [within, channelRequestP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
+      guardP, hu1, op_eq_chan_req h_else_2, hu2, hlp, hbool, hbn]
   case
     post.else.ok.else.ok.ok.else.else.ok.ok.ok.then =>
     refine ⟨(fun _ h => nomatch h), (fun _ => ?_)⟩
@@ -2664,10 +2632,9 @@ mp prove decodeChannelRequestExec by
     rw [slice_eq_take_rest (by assumption) (by assumption) (by omega) r.inside.2.2.1, ←
       htr.1] at hbd_ne
     simp only [Window.rest] at hu1 hu2 hlp hbool hbd_ne hne' ⊢
-    rw [within, channelRequestP, bindP, hu1]
-    simp only [seqRightP, guardP, op_eq_chan_req h_else_2, beq_self_eq_true, ↓reduceIte, bindP,
-      hu2,
-      hlp, hbool, hbd_ne, pureP]
+    rw [within, channelRequestP, parser_bind, bindP, hu1]
+    simp only [parser_seqRight, parser_bind, parser_pure, seqRightP, guardP,
+      op_eq_chan_req h_else_2, beq_self_eq_true, ↓reduceIte, bindP, hu2, hlp, hbool, hbd_ne, pureP]
     cases r_ne with
     | nil => contradiction
     | cons _ _ => rfl
@@ -2704,10 +2671,10 @@ mp prove decodeChannelRequestExec by
             have := r.inside; omega)⟩
     rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
     simp only [Window.rest] at hu1 hu2 hlp hbool hbd'' ⊢
-    rw [within, channelRequestP, bindP, hu1]
-    simp only [seqRightP, guardP, op_eq_chan_req h_else_2, beq_self_eq_true, ↓reduceIte, bindP,
-      hu2,
-      hlp, hbool, hbd'', pureP, Option.some.injEq, ChannelReqPacket.mk.injEq, ChannelReqData.toSpec]
+    rw [within, channelRequestP, parser_bind, bindP, hu1]
+    simp only [parser_seqRight, parser_bind, parser_pure, seqRightP, guardP,
+      op_eq_chan_req h_else_2, beq_self_eq_true, ↓reduceIte, bindP, hu2, hlp, hbool, hbd'', pureP,
+      Option.some.injEq, ChannelReqPacket.mk.injEq, ChannelReqData.toSpec]
     refine ⟨UInt32.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq (by exact hch.symm)), ?_⟩
     clear h_readU8 h_readSshU32 h_readBE4 h_classifyReqType h_readSshBool h_decodeChannelReqBodyExec
       hbe htr hlp hu1 hu2 hbool hbd hbd' hbd''
@@ -2754,8 +2721,7 @@ mp prove decodeChannelRequestExec by
     have hteq := htype_eq (by assumption) (by assumption) (by assumption) (by assumption)
     rw [hteq] at hcls
     refine ⟨by omega, by omega, ?_⟩
-    rcases hcls with ⟨hk, hs⟩ | ⟨hk, hs⟩ | ⟨hk, hs⟩ | ⟨hk, hs⟩ | ⟨hk,
-      hs⟩ | ⟨hk, hs⟩
+    rcases hcls with ⟨hk, hs⟩ | ⟨hk, hs⟩ | ⟨hk, hs⟩ | ⟨hk, hs⟩ | ⟨hk, hs⟩ | ⟨hk, hs⟩
     · exact Or.inl ⟨congrArg UInt8.toNat hk, hs⟩
     · exact Or.inr (Or.inl ⟨congrArg UInt8.toNat hk, hs⟩)
     · exact Or.inr (Or.inr (Or.inl ⟨congrArg UInt8.toNat hk, hs⟩))
@@ -2799,8 +2765,7 @@ mp prove decodeChannelRequestExec by
                   (x.toList = s.toList)
                   (x.toList = List.take (w'.lo + n - w'.lo) (List.drop w'.lo s.toList))) →
                 u.lo = 0 ∧ u.hi = w'.lo + n - w'.lo →
-                w'.lo ≤ w'.lo + n ∧
-                  w'.lo + n ≤ s.toList.length → u.hi ≤ x.toList.length :=
+                w'.lo ≤ w'.lo + n ∧ w'.lo + n ≤ s.toList.length → u.hi ≤ x.toList.length :=
             fun {s x n _ _ _ _ w' u} ht ⟨_, hu⟩ ⟨_, hw⟩ => by
             by_cases hc : w'.lo = 0 ∧ w'.lo + n - w'.lo = s.toList.length
             · have hxs : x.toList = s.toList := by
@@ -2820,8 +2785,7 @@ mp prove decodeChannelRequestExec by
           all_goals assumption)
 
 private mp def writeChanPrefix (w : &mut Writer UInt8) (ch : UInt32) (reqType : &[UInt8])
-  (wr : Bool) requires reqType.len ≤ maxChanReqTypeLen ∧
-    w.pos + 10 + reqType.len ≤ w.end ensures
+  (wr : Bool) requires reqType.len ≤ maxChanReqTypeLen ∧ w.pos + 10 + reqType.len ≤ w.end ensures
   w'.bytes =
       w.bytes ++
         (fmtU8 sshMsgChannelRequest ++ fmtBE 4 ch ++ fmtLengthPrefixed reqType.toList ++
@@ -2857,8 +2821,7 @@ mp prove writeChanPrefix by
       | exact window_sub_bounds_chain _ _ _ _ (by assumption)
       | ( have hlen := congrArg List.length (by assumption : _ = w_data.toList)
           try have hrt := congrArg List.length (by assumption : _ = reqType.toList)
-          have hw_in : ∀ {a b : Nat} (u : Window a b),
-            a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b := fun u =>
+          have hw_in : ∀ {a b : Nat} (u : Window a b), a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b := fun u =>
             ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
           try have := hw_in (by assumption : Window 0 w_data.toList.length)
           have := w.inside; have := w_data.bounded; omega)
@@ -2918,8 +2881,7 @@ mp prove writeWinDims by
       | exact window_sub_bounds_chain _ _ _ _ (by assumption)
       | ( have hlen := congrArg List.length (by assumption : _ = w_data.toList)
           try have hrt := congrArg List.length (by assumption : _ = reqType.toList)
-          have hw_in : ∀ {a b : Nat} (u : Window a b),
-            a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b := fun u =>
+          have hw_in : ∀ {a b : Nat} (u : Window a b), a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b := fun u =>
             ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
           try have := hw_in (by assumption : Window 0 w_data.toList.length)
           have := w.inside; have := w_data.bounded; omega)
@@ -3013,15 +2975,13 @@ mp prove encodeChannelRequestExec by
           | ( have hl : ∀ {xs ys : List UInt8}, xs = ys → xs.length = ys.length := fun h =>
                 congrArg List.length h
               have h1 := hl (by assumption : _ = str1.toList)
-              rcases h_pre.1 with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ | ⟨_, _, _,
-                _⟩ |
+              rcases h_pre.1 with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ | ⟨_, _, _, _⟩ |
                   ⟨_, _, _, _⟩ | ⟨_, _, _, _⟩ <;>
                 omega)
           | ( have hl : ∀ {xs ys : List UInt8}, xs = ys → xs.length = ys.length := fun h =>
                 congrArg List.length h
               have h2 := hl (by assumption : _ = str2.toList)
-              rcases h_pre.1 with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ | ⟨_, _, _,
-                _⟩ |
+              rcases h_pre.1 with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ | ⟨_, _, _, _⟩ |
                   ⟨_, _, _, _⟩ | ⟨_, _, _, _⟩ <;>
                 omega)
           | omega)
@@ -3044,8 +3004,7 @@ mp prove encodeChannelRequestExec by
         first
         | omega
         | ( refine ⟨by decide, ?_⟩
-            rcases h_pre.1 with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ | ⟨_, _, _,
-              _⟩ | ⟨_, _, _, _⟩ |
+            rcases h_pre.1 with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _, _⟩ |
                 ⟨_, _, _, _⟩ <;>
               omega))
   mp_case obligation =>
@@ -3058,8 +3017,7 @@ mp prove encodeChannelRequestExec by
     try have hl4 := h_writeLengthPrefixed_2.1.2.1
     have hv := h_pre.1
     have _ := h_pre.2
-    rcases hv with ⟨hk, _, _⟩ | ⟨hk, _, _, _⟩ | ⟨hk, _, _⟩ | ⟨hk, _, _, _⟩ | ⟨hk,
-      _, _, _⟩ |
+    rcases hv with ⟨hk, _, _⟩ | ⟨hk, _, _, _⟩ | ⟨hk, _, _⟩ | ⟨hk, _, _, _⟩ | ⟨hk, _, _, _⟩ |
       ⟨hk, _, _, _⟩
     all_goals
       try
@@ -3108,8 +3066,7 @@ mp prove encodeChannelRequestExec by
           | omega)
   case post.then =>
     refine ⟨?_, ?_⟩
-    · rcases h_pre.1 with ⟨hk, h1, h2⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk,
-      _⟩ | ⟨hk, _⟩
+    · rcases h_pre.1 with ⟨hk, h1, h2⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
       · refine ⟨?_, ?_, ?_⟩
         · have hw1 := h_writeChanPrefix.1.1
           have hw2 := h_writeLengthPrefixed.1.1
@@ -3138,8 +3095,7 @@ mp prove encodeChannelRequestExec by
     · omega
   case
     post.else.then =>
-    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _, _, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk,
-      _⟩ | ⟨hk, _⟩
+    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _, _, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
     · rw [hk] at h_else
       exact absurd h_else (by decide)
     · refine ⟨⟨?_, ?_, ?_⟩, by omega⟩
@@ -3164,8 +3120,7 @@ mp prove encodeChannelRequestExec by
       exact absurd h_then (by decide)
   case
     post.else.else.then =>
-    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _, _⟩ | ⟨hk, _⟩ | ⟨hk,
-      _⟩ | ⟨hk, _⟩
+    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
     · rw [hk] at h_else
       exact absurd h_else (by decide)
     · rw [hk] at h_else_2
@@ -3190,8 +3145,7 @@ mp prove encodeChannelRequestExec by
       exact absurd h_then (by decide)
   case
     post.else.else.else.then =>
-    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, h1, h2, h3⟩ | ⟨hk,
-      _⟩ | ⟨hk, _⟩
+    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, h1, h2, h3⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
     · rw [hk] at h_else
       exact absurd h_else (by decide)
     · rw [hk] at h_else_2
@@ -3203,8 +3157,7 @@ mp prove encodeChannelRequestExec by
         have hw2 := h_writeLengthPrefixed.1.1
         clear h_writeLengthPrefixed h_writeChanPrefix
         simp_all only [List.append_assoc, encodeChannelRequest, ChannelReqData.toSpec,
-          ChannelReq.typeBytes, ChannelReq.wantReply, ChannelReq.bodyBytes, reqKindExec,
-            ↓reduceIte,
+          ChannelReq.typeBytes, ChannelReq.wantReply, ChannelReq.bodyBytes, reqKindExec, ↓reduceIte,
           Vector.toList_mk, sshMsgChannelRequest]
       · have hl1 := h_writeChanPrefix.1.2.1
         have hl2 := h_writeLengthPrefixed.1.2.1
@@ -3221,8 +3174,7 @@ mp prove encodeChannelRequestExec by
       exact absurd h_then (by decide)
   case
     post.else.else.else.else.then =>
-    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, h1, h2,
-      h3⟩ | ⟨hk, _⟩
+    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, h1, h2, h3⟩ | ⟨hk, _⟩
     · rw [hk] at h_else
       exact absurd h_else (by decide)
     · rw [hk] at h_else_2
@@ -3253,8 +3205,7 @@ mp prove encodeChannelRequestExec by
       exact absurd h_then (by decide)
   case
     post.else.else.else.else.else =>
-    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk,
-      _⟩ | ⟨hk, h1, h2, h3⟩
+    rcases h_pre.1 with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, h1, h2, h3⟩
     · rw [hk] at h_else
       exact absurd h_else (by decide)
     · rw [hk] at h_else_2
@@ -3271,8 +3222,7 @@ mp prove encodeChannelRequestExec by
         have hw3 := h_writeLengthPrefixed_2.1.1
         clear h_writeLengthPrefixed_2 h_writeLengthPrefixed h_writeChanPrefix
         simp_all only [List.append_assoc, encodeChannelRequest, ChannelReqData.toSpec,
-          ChannelReq.typeBytes, ChannelReq.wantReply, ChannelReq.bodyBytes, reqKindEnv,
-            ↓reduceIte,
+          ChannelReq.typeBytes, ChannelReq.wantReply, ChannelReq.bodyBytes, reqKindEnv, ↓reduceIte,
           Vector.toList_mk, sshMsgChannelRequest]
       · have hl1 := h_writeChanPrefix.1.2.1
         have hl2 := h_writeLengthPrefixed.1.2.1

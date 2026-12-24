@@ -117,8 +117,7 @@ public structure BannerSpan where
     1 ≤ softLen ∧
       softLen ≤ bodyLen ∧
       bodyLen ≤ bannerLineBodyMax ∧
-      (hasComments = false → bodyLen = softLen) ∧
-      (hasComments = true → softLen + 1 ≤ bodyLen)
+      (hasComments = false → bodyLen = softLen) ∧ (hasComments = true → softLen + 1 ≤ bodyLen)
   deriving Data
 
 /-- Mutable SSH transport session state with packet sequence counters. This is data. -/
@@ -216,8 +215,7 @@ public def bannerBodySpec (body : List UInt8) : Option BannerSpec :=
         some ⟨soft, some comm⟩
       else none
     | none =>
-      if body ≠ [] ∧ (Parser.allSat isSoftwareByte body).isSome
-      then some ⟨body, none⟩ else none
+      if body ≠ [] ∧ (Parser.allSat isSoftwareByte body).isSome then some ⟨body, none⟩ else none
   else none
 
 /-- Specification of RFC 4253 §4.2 banner parsing (`bannerSpec`). -/
@@ -261,8 +259,7 @@ private theorem takeWhile_ne_eq_len_iff (target : UInt8) (bs : List UInt8) :
 
 private theorem takeLine_some_info {maxLen : Nat} {bs line tail : List UInt8}
     (h : Parser.takeLine maxLen bs = some (line, tail)) :
-    bs.length ≤ maxLen ∧ line = bs.take line.length ∧
-      line.length + 1 ≤ bs.length ∧ tail = [] := by
+    bs.length ≤ maxLen ∧ line = bs.take line.length ∧ line.length + 1 ≤ bs.length ∧ tail = [] := by
   unfold Parser.takeLine at h
   split at h
   · split at h
@@ -352,8 +349,7 @@ public def packetWireSpec (wire : List UInt8) : Option PacketSpec :=
         let padLen := padByte.toNat
         if
             minPacketBodyLen ≤ packetLen ∧
-              4 + packetLen = wire.length ∧
-              minPaddingLen ≤ padLen ∧ 1 + padLen ≤ packetLen then
+              4 + packetLen = wire.length ∧ minPaddingLen ≤ padLen ∧ 1 + padLen ≤ packetLen then
           match Parser.take (packetLen - 1 - padLen) body with
           | none => none
           | some (payload, padding) => some ⟨payload, padding⟩
@@ -583,8 +579,7 @@ public theorem transportMonitor_connected_visited_all :
       | some mid =>
         simp only [transportMonitor, hs, Option.bind_some] at h
         have := transportStepSpec_mono hs
-        obtain ⟨pref, fin, hp, hr, hk⟩ :=
-          transportMonitor_connected_visited_all h (by omega) hhi
+        obtain ⟨pref, fin, hp, hr, hk⟩ := transportMonitor_connected_visited_all h (by omega) hhi
         refine ⟨ev :: pref, fin, List.cons_prefix_cons.mpr ⟨rfl, hp⟩, ?_, hk⟩
         rw [Trace.Monitor.run_cons]
         simp [transportMonitor, hs]
@@ -636,13 +631,11 @@ set_option mp.constantTime false
 private theorem window_lo_le_hi {lo hi : Nat} (w : Window lo hi) : w.lo ≤ w.hi :=
   w.inside.2.1
 
-private theorem window_lo_hi_le {lo hi : Nat} (w : Window lo hi) :
-    w.lo ≤ w.hi ∧ w.hi ≤ hi := by
+private theorem window_lo_hi_le {lo hi : Nat} (w : Window lo hi) : w.lo ≤ w.hi ∧ w.hi ≤ hi := by
   have := w.inside
   exact ⟨this.2.1, this.2.2.1⟩
 
-private theorem slice_len_vec_to_out {α : Type} {x y z out : Slice α}
-    (v : Vector α z.toList.length)
+private theorem slice_len_vec_to_out {α : Type} {x y z out : Slice α} (v : Vector α z.toList.length)
     (h1 : x.toList = y.toList) (h2 : y.toList = v.toList) (h3 : z.toList = out.toList) :
     x.toList.length = out.toList.length := by rw [h1, h2, Vector.length_toList, h3]
 
@@ -690,26 +683,22 @@ private theorem window_lo_hi_max_vec2 {α : Type} {a b c : Slice α} (w : Window
   have hl2 : c.toList.length = b.toList.length := by rw [h2, Vector.length_toList]
   exact ⟨hw.2.1, by omega, by omega⟩
 
-private theorem window_lo_hi_max_vec3 {α : Type} {a b c d : Slice α}
-    (w : Window 0 a.toList.length)
+private theorem window_lo_hi_max_vec3 {α : Type} {a b c d : Slice α} (w : Window 0 a.toList.length)
     (v : Vector α b.toList.length) (h1 : b.toList = a.toList) (h2 : d.toList = c.toList)
     (h3 : c.toList = v.toList) :
     w.lo ≤ w.hi ∧ w.hi ≤ d.toList.length ∧ d.toList.length ≤ 4294967295 :=
   window_lo_hi_max_vec2 w v h1 (h2.trans h3)
 
-private theorem window_add_bounds {α : Type} {a : Slice α} (w : Window 0 a.toList.length)
-    (k : Nat)
+private theorem window_add_bounds {α : Type} {a : Slice α} (w : Window 0 a.toList.length) (k : Nat)
     (hk : w.lo + k ≤ w.hi) :
-    0 ≤ w.lo + k ∧ w.lo + k ≤ w.hi ∧
-      w.hi ≤ a.toList.length ∧ a.toList.length ≤ 4294967295 := by
+    0 ≤ w.lo + k ∧ w.lo + k ≤ w.hi ∧ w.hi ≤ a.toList.length ∧ a.toList.length ≤ 4294967295 := by
   have hw := w.inside
   simp only [sizeMax_eq] at hw
   exact ⟨Nat.zero_le _, hk, hw.2.2.1, hw.2.2.2⟩
 
 private theorem window_add_bounds_sub {α : Type} {a : Slice α} (r : Window 0 a.toList.length)
     (w : Window r.lo r.hi) (k : Nat) (hk : w.lo + k ≤ w.hi) :
-    0 ≤ w.lo + k ∧ w.lo + k ≤ w.hi ∧
-      w.hi ≤ a.toList.length ∧ a.toList.length ≤ 4294967295 := by
+    0 ≤ w.lo + k ∧ w.lo + k ≤ w.hi ∧ w.hi ≤ a.toList.length ∧ a.toList.length ≤ 4294967295 := by
   have hr := r.inside
   have hw := w.inside
   simp only [sizeMax_eq] at hr
@@ -722,16 +711,13 @@ private theorem window_lo_hi_max {lo hi : Nat} (w : Window lo hi) :
   exact ⟨this.2.1, this.2.2.1, this.2.2.2⟩
 
 private theorem window_rest_advance_and {α : Type} {x : Slice α} {lo₀ hi₀ lo₁ hi₁ k : Nat}
-    {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁}
-    (h : w₁.lo = w₀.lo + k ∧ w₁.hi = w₀.hi) :
+    {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁} (h : w₁.lo = w₀.lo + k ∧ w₁.hi = w₀.hi) :
     Window.rest x w₁ = (Window.rest x w₀).drop k := by
   change
-    (x.toList.drop w₁.lo).take (w₁.hi - w₁.lo) =
-      ((x.toList.drop w₀.lo).take (w₀.hi - w₀.lo)).drop k
+    (x.toList.drop w₁.lo).take (w₁.hi - w₁.lo) = ((x.toList.drop w₀.lo).take (w₀.hi - w₀.lo)).drop k
   rw [h.1, h.2, List.drop_take, List.drop_drop, Nat.sub_sub]
 
-private theorem window_rest_eq_pair {α : Type} {d : List α} {x y : Slice α}
-    {lo₀ hi₀ lo₁ hi₁ : Nat}
+private theorem window_rest_eq_pair {α : Type} {d : List α} {x y : Slice α} {lo₀ hi₀ lo₁ hi₁ : Nat}
     {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁} (hx : x.toList = d) (hy : y.toList = d)
     (hlo : w₀.lo = w₁.lo) (hhi : w₀.hi = w₁.hi) : Window.rest x w₀ = Window.rest y w₁ :=
   Window.rest_congr (hx.trans hy.symm) hlo hhi
@@ -768,9 +754,7 @@ private theorem take_rest_len_eq {α : Type} {x : Slice α} {d : List α} {lo hi
   rw [List.length_take, window_rest_len_eq w hx hw, Nat.min_eq_left hn]
 
 private theorem take_list_eq_of_eq {α : Type} {d : List α} {x y : Slice α}
-    {lo₀ hi₀ lo₁ hi₁ m₁ m₂ k j : Nat}
-    {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁}
-    {v₁ : Vector α m₁}
+    {lo₀ hi₀ lo₁ hi₁ m₁ m₂ k j : Nat} {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁} {v₁ : Vector α m₁}
     {v₂ : Vector α m₂} (ha : v₁.toList = v₂.toList)
     (h : List.take k v₂.toList = List.take j (Window.rest x w₀)) (hx : x.toList = d)
     (hy : y.toList = d) (hlo : w₀.lo = w₁.lo) (hhi : w₀.hi = w₁.hi) :
@@ -805,8 +789,7 @@ private theorem be4_u8_body_len {wire : List UInt8} {x1 x2 : Slice UInt8} {l1 h1
   · rw [← hb2, h2, heq, h1]
     omega
 
-private theorem not_all_range_of_rest {d : List UInt8} {x y : Slice UInt8}
-    {lo₀ hi₀ lo₁ hi₁ k : Nat}
+private theorem not_all_range_of_rest {d : List UInt8} {x y : Slice UInt8} {lo₀ hi₀ lo₁ hi₁ k : Nat}
     {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁} {lo hi : UInt8} (hx : x.toList = d)
     (hy : y.toList = d) (hlo : w₀.lo = w₁.lo) (hhi : w₀.hi = w₁.hi)
     (hf : (List.take k (Window.rest x w₀)).all (fun b => decide (lo ≤ b ∧ b ≤ hi)) = false)
@@ -815,8 +798,7 @@ private theorem not_all_range_of_rest {d : List UInt8} {x y : Slice UInt8}
   rw [Window.rest_congr (hx.trans hy.symm) hlo hhi, ht] at hf
   cases hf
 
-private theorem all_range_of_rest {d : List UInt8} {x y : Slice UInt8}
-    {lo₀ hi₀ lo₁ hi₁ k : Nat}
+private theorem all_range_of_rest {d : List UInt8} {x y : Slice UInt8} {lo₀ hi₀ lo₁ hi₁ k : Nat}
     {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁} {lo hi : UInt8} (hx : x.toList = d)
     (hy : y.toList = d) (hlo : w₀.lo = w₁.lo) (hhi : w₀.hi = w₁.hi)
     (ht : (List.take k (Window.rest x w₀)).all (fun b => decide (lo ≤ b ∧ b ≤ hi)) = true) :
@@ -825,8 +807,7 @@ private theorem all_range_of_rest {d : List UInt8} {x y : Slice UInt8}
   exact ht
 
 private theorem all_range_drop_of_rest {d : List UInt8} {x y : Slice UInt8}
-    {lo₀ hi₀ lo₁ hi₁ k : Nat} {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁}
-    {lo hi : UInt8}
+    {lo₀ hi₀ lo₁ hi₁ k : Nat} {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁} {lo hi : UInt8}
     (hx : x.toList = d) (hy : y.toList = d) (hlo : w₀.lo = w₁.lo) (hhi : w₀.hi = w₁.hi)
     (ht : (List.drop k (Window.rest x w₀)).all (fun b => decide (lo ≤ b ∧ b ≤ hi)) = true) :
     (List.drop k (Window.rest y w₁)).all (fun b => decide (lo ≤ b ∧ b ≤ hi)) = true := by
@@ -834,8 +815,7 @@ private theorem all_range_drop_of_rest {d : List UInt8} {x y : Slice UInt8}
   exact ht
 
 private theorem not_all_range_drop_of_rest {d : List UInt8} {x y : Slice UInt8}
-    {lo₀ hi₀ lo₁ hi₁ k : Nat} {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁}
-    {lo hi : UInt8}
+    {lo₀ hi₀ lo₁ hi₁ k : Nat} {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁} {lo hi : UInt8}
     (hx : x.toList = d) (hy : y.toList = d) (hlo : w₀.lo = w₁.lo) (hhi : w₀.hi = w₁.hi)
     (hf : (List.drop k (Window.rest x w₀)).all (fun b => decide (lo ≤ b ∧ b ≤ hi)) = false)
     (ht : (List.drop k (Window.rest y w₁)).all (fun b => decide (lo ≤ b ∧ b ≤ hi)) = true) :
@@ -870,8 +850,7 @@ private theorem u8_add_one_lt_bound {u : UInt8} : 1 + u.toNat < Scalar.bound Nat
   omega
 
 private theorem takeWhile_ne_eq_of_rest_len {d : List UInt8} {x y : Slice UInt8}
-    {lo₀ hi₀ lo₁ hi₁ k m : Nat} {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁}
-    {b : UInt8}
+    {lo₀ hi₀ lo₁ hi₁ k m : Nat} {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁} {b : UInt8}
     (hx : x.toList = d) (hy : y.toList = d) (hlo : w₀.lo = w₁.lo) (hhi : w₀.hi = w₁.hi)
     (hw₁ : w₁.hi ≤ d.length) (hk : k ≤ w₁.hi - w₁.lo)
     (hd : m = (List.takeWhile (fun c => c != b) (List.take k (Window.rest x w₀))).length)
@@ -883,16 +862,14 @@ private theorem takeWhile_ne_eq_of_rest_len {d : List UInt8} {x y : Slice UInt8}
   exact hd
 
 private theorem takeWhile_ne_eq_of_rest_rev_len {d : List UInt8} {x y : Slice UInt8}
-    {lo₀ hi₀ lo₁ hi₁ k m : Nat} {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁}
-    {b : UInt8}
+    {lo₀ hi₀ lo₁ hi₁ k m : Nat} {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁} {b : UInt8}
     (hx : x.toList = d) (hy : y.toList = d) (hlo : w₀.lo = w₁.lo) (hhi : w₀.hi = w₁.hi)
     (hw₁ : w₁.hi ≤ d.length) (hk : k ≤ w₁.hi - w₁.lo)
     (hd : m = (List.takeWhile (fun c => c != b) (List.take k (Window.rest x w₀))).length)
     (hm : m = k) :
     (List.takeWhile (fun c => c != b) (List.take k (Window.rest y w₁))).length =
       (List.take k (Window.rest y w₁)).length := by
-  rw [take_rest_len_eq w₁ hy hw₁ hk, ← Window.rest_congr (hx.trans hy.symm) hlo hhi,
-    ← hd, hm]
+  rw [take_rest_len_eq w₁ hy hw₁ hk, ← Window.rest_congr (hx.trans hy.symm) hlo hhi, ← hd, hm]
 
 private theorem vec_eq_toVector {α : Type} {b c : Slice α} {v₁ : Vector α c.toList.length}
     {v₂ : Vector α b.toList.length} (h1 : v₁.toList = v₂.toList) (h2 : v₂ = b.toVector)
@@ -1043,8 +1020,7 @@ mp prove getString by
       have hl : w.lo = cr.lo ∧ w.hi = cr.hi := by
         rw [show w.lo = _ from (by assumption : w.lo = _ ∧ w.hi = _).1,
           show w.hi = _ from (by assumption : w.lo = _ ∧ w.hi = _).2, hstart]
-        exact ⟨(by assumption : _ = cr.lo ∧ _ = cr.hi).1,
-          (by assumption : _ = cr.lo ∧ _ = cr.hi).2⟩
+        exact ⟨(by assumption : _ = cr.lo ∧ _ = cr.hi).1, (by assumption : _ = cr.lo ∧ _ = cr.hi).2⟩
       exact ⟨hl.1, hl.2, vec_eq_of_eq_ofVector_toVector (by assumption) h.2 (by assumption)⟩
   case obligation => exact absurd trivial (by assumption)
 
@@ -1120,8 +1096,7 @@ private theorem bannerBodySpec_none_of_bad {body : List UInt8} {sp : Nat}
       rw [← hsp] at hsplit
       rcases hbad with h0 | hsoft | ⟨_, hcomm⟩
       · have hnil : body.take sp = [] := by simp [h0]
-        simp only [hsplit, hnil, allSat_isSome_iff, ne_eq, not_true_eq_false, false_and,
-          ↓reduceIte]
+        simp only [hsplit, hnil, allSat_isSome_iff, ne_eq, not_true_eq_false, false_and, ↓reduceIte]
       · simp only [hsplit, allSat_isSome_iff, hsoft, Bool.false_eq_true, false_and, and_false,
           ↓reduceIte]
       · simp only [hsplit, allSat_isSome_iff, hcomm, Bool.false_eq_true, and_false, ↓reduceIte]
@@ -1137,12 +1112,10 @@ private theorem bannerBodySpec_none_of_bad {body : List UInt8} {sp : Nat}
   · rfl
 
 private theorem bannerSpec_of_strip_tag {wire line body : List UInt8}
-    (hle : wire.length ≤ bannerMaxLen)
-    (hline : Parser.takeLine bannerMaxLen wire = some (line, []))
+    (hle : wire.length ≤ bannerMaxLen) (hline : Parser.takeLine bannerMaxLen wire = some (line, []))
     (htag : Parser.tag ssh20Prefix line = some ((), body)) :
     bannerSpec wire = bannerBodySpec body ∧
-      body.length ≤ bannerLineBodyMax ∧
-        body = (wire.drop bannerPrefixLen).take body.length := by
+      body.length ≤ bannerLineBodyMax ∧ body = (wire.drop bannerPrefixLen).take body.length := by
   have ⟨_, hlineTake, hlineLt, _⟩ := takeLine_some_info hline
   have ⟨_, hbodyDrop⟩ := (Parser.tag_eq_some _ _ _).mp htag
   have hlen8 : ssh20Prefix.length = bannerPrefixLen := rfl
@@ -1220,31 +1193,27 @@ public mp def atomic parseBanner (wire : &[UInt8]) (out : &mut BannerSpan) ensur
   if wire.len > bannerMaxLen then
     return err ()
   let mut r := wire.reader
-  match Codec.stripLineEnd (&mut r) bannerMaxLen with
-  | err _ =>
+  try
+    Codec.stripLineEnd (&mut r) bannerMaxLen
+  try
+    Codec.expectTag (&mut r) (&"SSH-2.0-")
+  let bodyLen := r.len
+  let sp := Codec.findByte (&mut r) ' '
+  if sp == 0 then
     return err ()
-  | ok _ =>
-    match Codec.expectTag (&mut r) (&"SSH-2.0-") with
-    | err _ =>
+  let mut soft := r.takeReader sp
+  if !Codec.allInRange (&mut soft) 0x21 0x7e then
+    return err ()
+  let dash := Codec.findByte (&mut soft) '-'
+  if dash != soft.len then
+    return err ()
+  let hasComments := sp < bodyLen
+  if hasComments then
+    r.advance 1
+    if !Codec.allInRange (&mut r) 0x20 0x7e then
       return err ()
-    | ok _ =>
-      let bodyLen := r.len
-      let sp := Codec.findByte (&mut r) ' '
-      if sp == 0 then
-        return err ()
-      let mut soft := r.takeReader sp
-      if !Codec.allInRange (&mut soft) 0x21 0x7e then
-        return err ()
-      let dash := Codec.findByte (&mut soft) '-'
-      if dash != soft.len then
-        return err ()
-      let hasComments := sp < bodyLen
-      if hasComments then
-        r.advance 1
-        if !Codec.allInRange (&mut r) 0x20 0x7e then
-          return err ()
-      out := ⟨sp, bodyLen, hasComments⟩
-      return ok ()
+  out := ⟨sp, bodyLen, hasComments⟩
+  return ok ()
 
 mp prove parseBanner by
   mp_vcgen
@@ -1587,8 +1556,7 @@ mp prove parseBanner by
             (by omega) (by omega) hcrange)
     · dsimp only at *
       rw [window_rest_len_eq _ (by assumption)
-          (Codec.window_sub_bounds_of_slice_eq _ _
-            (Eq.symm (by assumption))).2.2.1] at hbodyEq ⊢
+          (Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1] at hbodyEq ⊢
       rw [hbodyEq, List.take_take, Nat.min_eq_left (by omega), if_pos (by omega), if_pos (by omega)]
       simp only [bannerPrefixLen, BannerSpec.mk.injEq, Option.some.injEq, true_and]
       exact drop_take_eq_of_eq (by omega)
@@ -1645,8 +1613,7 @@ mp prove parseBanner by
               hdash (by omega)⟩
     · dsimp only at *
       rw [window_rest_len_eq _ (by assumption)
-          (Codec.window_sub_bounds_of_slice_eq _ _
-            (Eq.symm (by assumption))).2.2.1] at hbodyEq ⊢
+          (Codec.window_sub_bounds_of_slice_eq _ _ (Eq.symm (by assumption))).2.2.1] at hbodyEq ⊢
       rw [hbodyEq, List.take_take, Nat.min_eq_left (by omega), if_neg (by omega), if_neg (by omega)]
 
 private theorem slice_eq_vec_t {α : Type} {x : Slice α} {n m : Nat} {v1 : Vector α n}
@@ -1687,16 +1654,14 @@ private theorem banner_pre_len {x p : Slice UInt8} {v : Vector UInt8 8} {lo hi :
 
 private theorem banner_pre_2 {x p b : Slice UInt8} {v : Vector UInt8 8} {l0 l1 hi : Nat}
     (h0 : l0 = 0) (hl : l1 = l0 + p.toList.length) (hp : p.toList = v.toList)
-    (hx : x.toList = b.toList) (hle : ¬hi < 10 + b.toList.length) :
-    l1 + x.toList.length ≤ hi := by
+    (hx : x.toList = b.toList) (hle : ¬hi < 10 + b.toList.length) : l1 + x.toList.length ≤ hi := by
   have h8 : p.toList.length = 8 := by rw [hp, Vector.length_toList]
   have hb := congrArg List.length hx
   omega
 
 private theorem banner_pre_3 {p b body : Slice UInt8} {v : Vector UInt8 8} {l0 l1 l2 hi : Nat}
     (h0 : l0 = 0) (h1 : l1 = l0 + p.toList.length) (h2 : l2 = l1 + b.toList.length)
-    (hp : p.toList = v.toList) (hb : b.toList = body.toList)
-    (hle : ¬hi < 10 + body.toList.length) :
+    (hp : p.toList = v.toList) (hb : b.toList = body.toList) (hle : ¬hi < 10 + body.toList.length) :
     l2 + 1 ≤ hi := by
   have h8 : p.toList.length = 8 := by rw [hp, Vector.length_toList]
   have hbl := congrArg List.length hb
@@ -1730,8 +1695,7 @@ public mp def atomic formatBanner (body : &[UInt8]) (out : &mut [UInt8]) require
       result = ok n →
         n ≤ bannerMaxLen ∧
           ∃ b : BannerSpec,
-            b.Wf ∧ body.toList = bannerBodyBytes b ∧
-            out'.toList.take n = encodeBannerSpec b) ∧
+            b.Wf ∧ body.toList = bannerBodyBytes b ∧ out'.toList.take n = encodeBannerSpec b) ∧
     (result = err () → out.len < 10 + body.len) :
   Result Unit usize := do
   let total := 10 + body.len
@@ -1878,8 +1842,7 @@ public mp def atomic encodePacket (payload : &[UInt8]) (padding : &[UInt8])
           PacketSpec.Wf ⟨payload.toList, padding.toList⟩ ∧
           out'.toList.take n = encodePacketSpec ⟨payload.toList, padding.toList⟩) ∧
     (result = err () →
-      ¬PacketSpec.Wf ⟨payload.toList, padding.toList⟩ ∨
-        out.len < 5 + payload.len + padding.len) :
+      ¬PacketSpec.Wf ⟨payload.toList, padding.toList⟩ ∨ out.len < 5 + payload.len + padding.len) :
   Result Unit usize := do
   if padding.len < minPaddingLen then
     return err ()
@@ -2049,8 +2012,7 @@ mp prove encodePacket by
 
 private theorem packetWireSpec_of_parts {wire body : List UInt8} {pktLen : Nat} {padByte : UInt8}
     (hb :
-      minPacketLen ≤ wire.length ∧ wire.length ≤ maxPacketLen ∧
-        wire.length % packetBlockSize = 0)
+      minPacketLen ≤ wire.length ∧ wire.length ≤ maxPacketLen ∧ wire.length % packetBlockSize = 0)
     (hbe4 : Parser.be4 wire = some (pktLen, padByte :: body)) :
     packetWireSpec wire =
       if
@@ -2075,8 +2037,7 @@ private theorem packetWireSpec_of_parts {wire body : List UInt8} {pktLen : Nat} 
 private theorem packetWireSpec_of_be4_u8_none {wire : List UInt8} {x1 x2 : Slice UInt8}
     {l1 h1 l2 h2 : Nat} {w1 : Window l1 h1} {w2 : Window l2 h2} {pktLen : Nat}
     (hb :
-      minPacketLen ≤ wire.length ∧ wire.length ≤ maxPacketLen ∧
-        wire.length % packetBlockSize = 0)
+      minPacketLen ≤ wire.length ∧ wire.length ≤ maxPacketLen ∧ wire.length % packetBlockSize = 0)
     (hbe4 : Parser.be4 wire = some (pktLen, Window.rest x2 w2))
     (hu8 : Parser.u8 (Window.rest x1 w1) = none) (hx1 : x1.toList = wire) (hx2 : x2.toList = wire)
     (hlo : w1.lo = w2.lo) (hhi : w1.hi = w2.hi) : packetWireSpec wire = none := by
@@ -2088,8 +2049,7 @@ private theorem packetWireSpec_of_be4_u8_some {wire : List UInt8} {x1 x2 : Slice
     {l1 h1 l2 h2 lb hb' : Nat} {w1 : Window l1 h1} {w2 : Window l2 h2} {b : Window lb hb'}
     {pktLen : Nat} {padByte : UInt8}
     (hb :
-      minPacketLen ≤ wire.length ∧ wire.length ≤ maxPacketLen ∧
-        wire.length % packetBlockSize = 0)
+      minPacketLen ≤ wire.length ∧ wire.length ≤ maxPacketLen ∧ wire.length % packetBlockSize = 0)
     (hbe4 : Parser.be4 wire = some (pktLen, Window.rest x2 w2))
     (hu8 : Parser.u8 (Window.rest x1 w1) = some (padByte, Window.rest x1 b))
     (hx1 : x1.toList = wire) (hx2 : x2.toList = wire) (hlo : w1.lo = w2.lo) (hhi : w1.hi = w2.hi) :
@@ -2113,8 +2073,7 @@ public mp def atomic decodePacket (wire : &[UInt8]) (payloadOut : &mut [UInt8]) 
       result = ok n →
         ∃ p,
           packetWireSpec wire.toList = some p ∧
-            n = p.payload.length ∧ n ≤ payloadOut.len ∧
-            payloadOut'.toList.take n = p.payload) ∧
+            n = p.payload.length ∧ n ≤ payloadOut.len ∧ payloadOut'.toList.take n = p.payload) ∧
     (result = err () →
       packetWireSpec wire.toList = none ∨
         ∃ p, packetWireSpec wire.toList = some p ∧ payloadOut.len < p.payload.length) :
@@ -2126,33 +2085,30 @@ public mp def atomic decodePacket (wire : &[UInt8]) (payloadOut : &mut [UInt8]) 
   if wire.len % packetBlockSize != 0 then
     return err ()
   let mut r := wire.reader
-  match Codec.readBE4 (&mut r) with
-  | err _ =>
+  let packetLen64 :=
+    try
+      Codec.readBE4 (&mut r)
+  let packetLen := packetLen64.toUsize
+  let padByte :=
+    try
+      Codec.readU8 (&mut r)
+  let padLen := padByte.toUsize
+  if packetLen < minPacketBodyLen then
     return err ()
-  | ok packetLen64 =>
-    let packetLen := packetLen64.toUsize
-    match Codec.readU8 (&mut r) with
-    | err _ =>
-      return err ()
-    | ok padByte =>
-      let padLen := padByte.toUsize
-      if packetLen < minPacketBodyLen then
-        return err ()
-      if packetLen != wire.len - 4 then
-        return err ()
-      if padLen < minPaddingLen then
-        return err ()
-      if 1 + padLen > packetLen then
-        return err ()
-      let payloadLen := packetLen - 1 - padLen
-      if payloadOut.len < payloadLen then
-        return err ()
-      let mut payReader := r.takeReader payloadLen
-      match Codec.copyToSlice (&mut payReader) (&mut payloadOut) with
-      | err _ =>
-        return err ()
-      | ok n =>
-        return ok n
+  if packetLen != wire.len - 4 then
+    return err ()
+  if padLen < minPaddingLen then
+    return err ()
+  if 1 + padLen > packetLen then
+    return err ()
+  let payloadLen := packetLen - 1 - padLen
+  if payloadOut.len < payloadLen then
+    return err ()
+  let mut payReader := r.takeReader payloadLen
+  let n :=
+    try
+      Codec.copyToSlice (&mut payReader) (&mut payloadOut)
+  return ok n
 
 mp prove decodePacket by
   mp_vcgen
@@ -2207,8 +2163,7 @@ mp prove decodePacket by
     have hbe4 := (h_readBE4.1.1 _ h_ok).1
     have hu8 := h_readU8.1.1 _ h_ok_2
     rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨_, _⟩ :=
-      be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
+    have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
     have := window_lo_hi_max w
     simp only [Scalar.bound, sizeMax_eq] at *
     omega
@@ -2217,8 +2172,7 @@ mp prove decodePacket by
     have hbe4 := (h_readBE4.1.1 _ h_ok).1
     have hu8 := h_readU8.1.1 _ h_ok_2
     rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨_, _⟩ :=
-      be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
+    have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
     have := window_lo_hi_max w
     simp only [Scalar.bound, sizeMax_eq] at *
     omega
@@ -2226,8 +2180,7 @@ mp prove decodePacket by
     have hbe4 := (h_readBE4.1.1 _ h_ok).1
     have hu8 := h_readU8.1.1 _ h_ok_2
     rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨_, _⟩ :=
-      be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
+    have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
     have := window_lo_hi_max w
     simp only [sizeMax_eq] at *
     exact ⟨by omega, by omega, by omega, by omega⟩
@@ -2235,16 +2188,14 @@ mp prove decodePacket by
     have hbe4 := (h_readBE4.1.1 _ h_ok).1
     have hu8 := h_readU8.1.1 _ h_ok_2
     rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨_, _⟩ :=
-      be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
+    have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
     have := window_lo_hi_max w
     exact take_reader_bounds_0 _ (by assumption) (by assumption) (by omega)
   case post.else.else.else.ok.ok.else.else.else.else.else =>
     have hbe4 := (h_readBE4.1.1 _ h_ok).1
     have hu8 := h_readU8.1.1 _ h_ok_2
     rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨_, _⟩ :=
-      be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
+    have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
     exact window_in_sub_bounds (by assumption) (by assumption) (by assumption) (by omega)
   case post.then =>
     refine ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl ?_⟩, fun _ _ => trivial⟩
@@ -2585,14 +2536,13 @@ public mp def atomic stepSession (sess : &mut TransportSession) (isBanner : Bool
     (result = err () →
       transportStepSpec sess.state (if isBanner then .banner else .packet msgType.toUInt8) = none) :
   Result Unit TransportState := do
-  match stepTransport sess.state isBanner msgType with
-  | err e =>
-    return err e
-  | ok next =>
-    sess.state := next
-    if !isBanner then
-      sess.seqIn := sess.seqIn +% 1
-    return ok next
+  let next :=
+    try
+      stepTransport sess.state isBanner msgType
+  sess.state := next
+  if !isBanner then
+    sess.seqIn := sess.seqIn +% 1
+  return ok next
 
 mp prove stepSession by
   mp_vcgen

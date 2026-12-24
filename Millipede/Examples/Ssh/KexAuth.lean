@@ -184,8 +184,7 @@ public def KexInitOk (bound : Nat) (v : KexInitView) : Prop :=
     OkSpan bound v.hostKey ∧
     OkSpan bound v.encC2s ∧
     OkSpan bound v.encS2c ∧
-    OkSpan bound v.macC2s ∧ OkSpan bound v.macS2c ∧
-    OkSpan bound v.compC2s ∧ OkSpan bound v.compS2c
+    OkSpan bound v.macC2s ∧ OkSpan bound v.macS2c ∧ OkSpan bound v.compC2s ∧ OkSpan bound v.compS2c
 
 @[expose]
 public def sliceSpan (buf : List UInt8) (sp : SpanRange) : List UInt8 :=
@@ -254,8 +253,7 @@ public theorem parseEd25519Blob_encode {n : Nat} {payload : List Nat} (hp : payl
     rw [encodeEd25519Blob, List.length_append, h15, sshStr, List.length_append, hp, h4]
     omega
   rw [parseEd25519Blob, hl, encodeEd25519Blob, List.take_left' h15, ← encodeEd25519Blob, hd,
-    List.take_left' h4, show (19 : Nat) = 15 + 4 from rfl, ← List.drop_drop, hd,
-    List.drop_left' h4]
+    List.take_left' h4, show (19 : Nat) = 15 + 4 from rfl, ← List.drop_drop, hd, List.drop_left' h4]
   simp
 
 public theorem encodeEd25519Blob_parse {n : Nat} {bs payload : List Nat}
@@ -267,9 +265,9 @@ public theorem encodeEd25519Blob_parse {n : Nat} {bs payload : List Nat}
     rename_i hc
     have hplen : (bs.drop 19).length = n := by simp [hc.1.1]
     rw [encodeEd25519Blob,
-      show sshStr (bs.drop 19) = u32 (bs.drop 19).length ++ bs.drop 19 from rfl, hplen,
-      ← hc.2, ← hc.1.2, show (19 : Nat) = 15 + 4 from rfl, ← List.drop_drop,
-      List.take_append_drop, List.take_append_drop]
+      show sshStr (bs.drop 19) = u32 (bs.drop 19).length ++ bs.drop 19 from rfl, hplen, ← hc.2, ←
+      hc.1.2, show (19 : Nat) = 15 + 4 from rfl, ← List.drop_drop, List.take_append_drop,
+      List.take_append_drop]
     exact ⟨rfl, rfl⟩
   · cases h
 
@@ -588,8 +586,7 @@ variable {ℓ : Secrecy}
 set_option mp.autoProve false in
 public mp def putU32 (w : &mut Writer (Labeled ℓ UInt8)) (v : UInt64) requires
   w.pos + 4 ≤ w.end ensures
-  w'.written = w.written ++ Spec.u32 (v % 2 ^ 32) ∧ w'.pos = w.pos + 4 ∧ w'.end = w.end :
-  Unit :=
+  w'.written = w.written ++ Spec.u32 (v % 2 ^ 32) ∧ w'.pos = w.pos + 4 ∧ w'.end = w.end : Unit :=
   Codec.writeBE4 (&mut w) (v &&& 0xFFFFFFFF)
 
 mp prove putU32 by
@@ -847,24 +844,22 @@ public mp def takeSshSpan (buf : &[UInt8]) (off maxLen : usize) requires off ≤
   ∀ sp,
     result = ok sp →
       Spec.SpanOk buf.len sp ∧
-        sp.off = off + 4 ∧ sp.len ≤ maxLen ∧
-        sp.len = decodeBE ((buf.toList.drop off).take 4) :
+        sp.off = off + 4 ∧ sp.len ≤ maxLen ∧ sp.len = decodeBE ((buf.toList.drop off).take 4) :
   Result Unit SpanRange := do
   let mut r := buf.reader
   r.advance off
   if r.len < 4 then
     return err ()
   let mut hdr := r.takeReader 4
-  match Codec.readBE4 (&mut hdr) with
-  | err _ =>
+  let n :=
+    try
+      Codec.readBE4 (&mut hdr)
+  let rem := r.len
+  if n > maxLen.toUInt64 then
     return err ()
-  | ok n =>
-    let rem := r.len
-    if n > maxLen.toUInt64 then
-      return err ()
-    if n > rem.toUInt64 then
-      return err ()
-    return ok ⟨off + 4, n.toUsize⟩
+  if n > rem.toUInt64 then
+    return err ()
+  return ok ⟨off + 4, n.toUsize⟩
 
 mp prove takeSshSpan by
   mp_vcgen
@@ -1027,25 +1022,21 @@ public mp def parseEd25519Blob (blob : &[UInt8]) (expectedLen : usize) ensures
   if r.len < 19 then
     return err ()
   let mut hdr1 := r.takeReader 4
-  match Codec.readBE4 (&mut hdr1) with
-  | err _ =>
+  let tagLen :=
+    try
+      Codec.readBE4 (&mut hdr1)
+  if tagLen != 11 then
     return err ()
-  | ok tagLen =>
-    if tagLen != 11 then
-      return err ()
-    let mut tagR := r.takeReader 11
-    match Codec.expectTag (&mut tagR) (&"ssh-ed25519") with
-    | err _ =>
-      return err ()
-    | ok _ =>
-      let mut hdr2 := r.takeReader 4
-      match Codec.readBE4 (&mut hdr2) with
-      | err _ =>
-        return err ()
-      | ok payLen =>
-        if payLen != expectedLen.toUInt64 || r.len != expectedLen then
-          return err ()
-        return ok ⟨19, expectedLen⟩
+  let mut tagR := r.takeReader 11
+  try
+    Codec.expectTag (&mut tagR) (&"ssh-ed25519")
+  let mut hdr2 := r.takeReader 4
+  let payLen :=
+    try
+      Codec.readBE4 (&mut hdr2)
+  if payLen != expectedLen.toUInt64 || r.len != expectedLen then
+    return err ()
+  return ok ⟨19, expectedLen⟩
 
 mp prove parseEd25519Blob by
   mp_vcgen
@@ -1243,45 +1234,42 @@ mp prove parseTwoSpans by
 
 -- Parse an RFC 4253 `SSH_MSG_KEXINIT` packet into bounded algorithm-list spans.
 set_option mp.autoProve false in
-public mp def parseKexInit (pkt : &[UInt8]) ensures
-  ∀ v, result = ok v → Spec.KexInitOk pkt.len v :
+public mp def parseKexInit (pkt : &[UInt8]) ensures ∀ v, result = ok v → Spec.KexInitOk pkt.len v :
   Result Unit KexInitView := do
   let mut r := pkt.reader
   if r.len < 17 then
     return err ()
   let mut b0 := r.takeReader 1
-  match Codec.readU8 (&mut b0) with
-  | err _ =>
+  let msg :=
+    try
+      Codec.readU8 (&mut b0)
+  if msg != msgKexInit then
     return err ()
-  | ok msg =>
-    if msg != msgKexInit then
-      return err ()
-    r.advance 16
-    let mut off : usize := 17
-    let mut okFlag := true
-    let mut kex : SpanRange := ⟨0, 0⟩
-    let mut hostKey : SpanRange := ⟨0, 0⟩
-    let mut encC2s : SpanRange := ⟨0, 0⟩
-    let mut encS2c : SpanRange := ⟨0, 0⟩
-    let mut macC2s : SpanRange := ⟨0, 0⟩
-    let mut macS2c : SpanRange := ⟨0, 0⟩
-    let mut compC2s : SpanRange := ⟨0, 0⟩
-    let mut compS2c : SpanRange := ⟨0, 0⟩
-    let mut langC2s : SpanRange := ⟨0, 0⟩
-    let mut langS2c : SpanRange := ⟨0, 0⟩
-    parseTwoSpans (&mut r) (&mut off) (&mut okFlag) (&mut kex) (&mut hostKey)
-    parseTwoSpans (&mut r) (&mut off) (&mut okFlag) (&mut encC2s) (&mut encS2c)
-    parseTwoSpans (&mut r) (&mut off) (&mut okFlag) (&mut macC2s) (&mut macS2c)
-    parseTwoSpans (&mut r) (&mut off) (&mut okFlag) (&mut compC2s) (&mut compS2c)
-    parseTwoSpans (&mut r) (&mut off) (&mut okFlag) (&mut langC2s) (&mut langS2c)
-    if !okFlag || r.len < 5 then
-      return err ()
-    let mut bf := r.takeReader 1
-    match Codec.readU8 (&mut bf) with
-    | err _ =>
-      return err ()
-    | ok ff =>
-      return ok ⟨kex, hostKey, encC2s, encS2c, macC2s, macS2c, compC2s, compS2c, ff != 0⟩
+  r.advance 16
+  let mut off : usize := 17
+  let mut okFlag := true
+  let mut kex : SpanRange := ⟨0, 0⟩
+  let mut hostKey : SpanRange := ⟨0, 0⟩
+  let mut encC2s : SpanRange := ⟨0, 0⟩
+  let mut encS2c : SpanRange := ⟨0, 0⟩
+  let mut macC2s : SpanRange := ⟨0, 0⟩
+  let mut macS2c : SpanRange := ⟨0, 0⟩
+  let mut compC2s : SpanRange := ⟨0, 0⟩
+  let mut compS2c : SpanRange := ⟨0, 0⟩
+  let mut langC2s : SpanRange := ⟨0, 0⟩
+  let mut langS2c : SpanRange := ⟨0, 0⟩
+  parseTwoSpans (&mut r) (&mut off) (&mut okFlag) (&mut kex) (&mut hostKey)
+  parseTwoSpans (&mut r) (&mut off) (&mut okFlag) (&mut encC2s) (&mut encS2c)
+  parseTwoSpans (&mut r) (&mut off) (&mut okFlag) (&mut macC2s) (&mut macS2c)
+  parseTwoSpans (&mut r) (&mut off) (&mut okFlag) (&mut compC2s) (&mut compS2c)
+  parseTwoSpans (&mut r) (&mut off) (&mut okFlag) (&mut langC2s) (&mut langS2c)
+  if !okFlag || r.len < 5 then
+    return err ()
+  let mut bf := r.takeReader 1
+  let ff :=
+    try
+      Codec.readU8 (&mut bf)
+  return ok ⟨kex, hostKey, encC2s, encS2c, macC2s, macS2c, compC2s, compS2c, ff != 0⟩
 
 mp prove parseKexInit by
   mp_vcgen
@@ -1308,8 +1296,7 @@ mp prove parseKexInit by
 
 set_option mp.autoProve false in
 private mp def candPos (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (tok : &[UInt8]) requires
-  Spec.OkSpan cPkt.len cSp ∧ Spec.OkSpan sPkt.len sSp ∧
-    0 < tok.len ∧ tok.len ≤ maxListBytes ensures
+  Spec.OkSpan cPkt.len cSp ∧ Spec.OkSpan sPkt.len sSp ∧ 0 < tok.len ∧ tok.len ≤ maxListBytes ensures
   Spec.candPos (Spec.sliceSpan cPkt.toList cSp) (Spec.sliceSpan sPkt.toList sSp) tok.toList =
     result :
   usize := do
@@ -1388,11 +1375,10 @@ private mp def pick2 (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (t0 t1 : &[UI
   Spec.pick2 (Spec.sliceSpan cPkt.toList cSp) (Spec.sliceSpan sPkt.toList sSp) t0.toList t1.toList =
     Spec.toOpt result :
   Result Unit Bool := do
-  match pick3 cPkt sPkt (&cSp) (&sSp) t0 t1 t1 with
-  | err _ =>
-    return err ()
-  | ok idx =>
-    return ok (idx == 0)
+  let idx :=
+    try
+      pick3 cPkt sPkt (&cSp) (&sSp) t0 t1 t1
+  return ok (idx == 0)
 
 mp prove pick2 by
   mp_vcgen
@@ -1413,8 +1399,7 @@ mp prove pick2 by
 
 set_option mp.autoProve false in
 private mp def isBothFirst (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (tok : &[UInt8]) requires
-  Spec.OkSpan cPkt.len cSp ∧ Spec.OkSpan sPkt.len sSp ∧
-    0 < tok.len ∧ tok.len ≤ maxListBytes ensures
+  Spec.OkSpan cPkt.len cSp ∧ Spec.OkSpan sPkt.len sSp ∧ 0 < tok.len ∧ tok.len ≤ maxListBytes ensures
   Spec.bothFirst (Spec.sliceSpan cPkt.toList cSp) (Spec.sliceSpan sPkt.toList sSp) tok.toList =
     result :
   Bool :=
@@ -1526,18 +1511,16 @@ private mp def pickCipher (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) requires
   Spec.pickCipherSpec (Spec.sliceSpan cPkt.toList cSp) (Spec.sliceSpan sPkt.toList sSp) =
     Spec.toOpt result :
   Result Unit CipherAlg := do
-  match
-    pick3 cPkt sPkt (&cSp) (&sSp) (&"chacha20-poly1305@openssh.com") (&"aes256-gcm@openssh.com")
-      (&"aes256-ctr") with
-  | err _ =>
-    return err ()
-  | ok ci =>
-    if ci == 0 then
-      return ok CipherAlg.chacha20Poly1305
-    else if ci == 1 then
-      return ok CipherAlg.aes256Gcm
-    else
-      return ok CipherAlg.aes256Ctr
+  let ci :=
+    try
+      (pick3 cPkt sPkt (&cSp) (&sSp) (&"chacha20-poly1305@openssh.com") (&"aes256-gcm@openssh.com")
+          (&"aes256-ctr"))
+  if ci == 0 then
+    return ok CipherAlg.chacha20Poly1305
+  else if ci == 1 then
+    return ok CipherAlg.aes256Gcm
+  else
+    return ok CipherAlg.aes256Ctr
 
 mp prove pickCipher by
   mp_vcgen
@@ -1564,11 +1547,10 @@ private mp def pickMac (cPkt sPkt : &[UInt8]) (cSp sSp : &SpanRange) (cipher : C
   | .chacha20Poly1305 | .aes256Gcm =>
     return ok MacAlg.implicit
   | .aes256Ctr =>
-    match pick2 cPkt sPkt (&cSp) (&sSp) (&"hmac-sha2-256-etm@openssh.com") (&"hmac-sha2-256") with
-    | err _ =>
-      return err ()
-    | ok isEtm =>
-      return ok (if isEtm then MacAlg.hmacSha256Etm else MacAlg.hmacSha256)
+    let isEtm :=
+      try
+        pick2 cPkt sPkt (&cSp) (&sSp) (&"hmac-sha2-256-etm@openssh.com") (&"hmac-sha2-256")
+    return ok (if isEtm then MacAlg.hmacSha256Etm else MacAlg.hmacSha256)
 
 mp prove pickMac by
   mp_vcgen
@@ -1597,19 +1579,16 @@ private mp def pickDir (cPkt sPkt : &[UInt8])
       (Spec.sliceSpan cPkt.toList cComp) (Spec.sliceSpan sPkt.toList sComp) =
     Spec.toOpt result :
   Result Unit DirSuites := do
-  match pickCipher cPkt sPkt (&cEnc) (&sEnc) with
-  | err _ =>
-    return err ()
-  | ok cipher =>
-    match pickMac cPkt sPkt (&cMac) (&sMac) cipher with
-    | err _ =>
-      return err ()
-    | ok mac =>
-      match pick2 cPkt sPkt (&cComp) (&sComp) (&"none") (&"zlib@openssh.com") with
-      | err _ =>
-        return err ()
-      | ok isNone =>
-        return ok ⟨cipher, mac, if isNone then .none else .zlibOpenssh⟩
+  let cipher :=
+    try
+      pickCipher cPkt sPkt (&cEnc) (&sEnc)
+  let mac :=
+    try
+      pickMac cPkt sPkt (&cMac) (&sMac) cipher
+  let isNone :=
+    try
+      pick2 cPkt sPkt (&cComp) (&sComp) (&"none") (&"zlib@openssh.com")
+  return ok ⟨cipher, mac, if isNone then .none else .zlibOpenssh⟩
 
 mp prove pickDir by
   mp_vcgen
@@ -1640,29 +1619,23 @@ public mp def negotiateKex (cPkt sPkt : &[UInt8]) (cv sv : &KexInitView) require
   Spec.KexInitOk cPkt.len cv ∧ Spec.KexInitOk sPkt.len sv ensures
   Spec.kex cPkt.toList sPkt.toList cv sv = Spec.toOpt result : Result Unit NegotiatedKex := do
   let mut gK := false
-  match pickKex cPkt sPkt (&cv.kex) (&sv.kex) (&mut gK) with
-  | err _ =>
-    return err ()
-  | ok kAlg =>
-    let mut gH := false
-    match pickHk cPkt sPkt (&cv.hostKey) (&sv.hostKey) (&mut gH) with
-    | err _ =>
-      return err ()
-    | ok hkAlg =>
-      match
-        pickDir cPkt sPkt (&cv.encC2s) (&cv.macC2s) (&cv.compC2s) (&sv.encC2s) (&sv.macC2s)
-          (&sv.compC2s) with
-      | err _ =>
-        return err ()
-      | ok c2s =>
-        match
-          pickDir cPkt sPkt (&cv.encS2c) (&cv.macS2c) (&cv.compS2c) (&sv.encS2c) (&sv.macS2c)
-            (&sv.compS2c) with
-        | err _ =>
-          return err ()
-        | ok s2c =>
-          let gOk := mkGuess cv.firstFollows gK gH
-          return ok ⟨kAlg, hkAlg, c2s, s2c, gOk⟩
+  let kAlg :=
+    try
+      pickKex cPkt sPkt (&cv.kex) (&sv.kex) (&mut gK)
+  let mut gH := false
+  let hkAlg :=
+    try
+      pickHk cPkt sPkt (&cv.hostKey) (&sv.hostKey) (&mut gH)
+  let c2s :=
+    try
+      (pickDir cPkt sPkt (&cv.encC2s) (&cv.macC2s) (&cv.compC2s) (&sv.encC2s) (&sv.macC2s)
+          (&sv.compC2s))
+  let s2c :=
+    try
+      (pickDir cPkt sPkt (&cv.encS2c) (&cv.macS2c) (&cv.compS2c) (&sv.encS2c) (&sv.macS2c)
+          (&sv.compS2c))
+  let gOk := mkGuess cv.firstFollows gK gH
+  return ok ⟨kAlg, hkAlg, c2s, s2c, gOk⟩
 
 mp prove negotiateKex by
   mp_vcgen
@@ -1773,37 +1746,35 @@ public mp def parseUserAuthReq (pkt : &[UInt8]) ensures
   if r.len < 1 then
     return err ()
   let mut b0 := r.takeReader 1
-  match Codec.readU8 (&mut b0) with
-  | err _ =>
+  let msg :=
+    try
+      Codec.readU8 (&mut b0)
+  if msg != msgUserAuthReq then
     return err ()
-  | ok msg =>
-    if msg != msgUserAuthReq then
+  let mut off : usize := 1
+  let mut okFlag := true
+  let user := nextSpan (&mut r) (&mut off) 4096 (&mut okFlag)
+  let service := nextSpan (&mut r) (&mut off) 4096 (&mut okFlag)
+  let meth := nextSpan (&mut r) (&mut off) 4096 (&mut okFlag)
+  if !okFlag then
+    return err ()
+  if eqSpan pkt meth.off meth.len (&"none") then
+    if r.len != 0 then
       return err ()
-    let mut off : usize := 1
-    let mut okFlag := true
-    let user := nextSpan (&mut r) (&mut off) 4096 (&mut okFlag)
-    let service := nextSpan (&mut r) (&mut off) 4096 (&mut okFlag)
-    let meth := nextSpan (&mut r) (&mut off) 4096 (&mut okFlag)
-    if !okFlag then
-      return err ()
-    if eqSpan pkt meth.off meth.len (&"none") then
-      if r.len != 0 then
-        return err ()
-      return ok ⟨.none, user, service, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, false⟩
-    if r.len < 1 then
-      return err ()
-    let mut bf := r.takeReader 1
-    match Codec.readU8 (&mut bf) with
-    | err _ =>
-      return err ()
-    | ok flagByte =>
-      let b := flagByte != 0
-      off := off + 1
-      if eqSpan pkt meth.off meth.len (&"publickey") then
-        return parsePubkeyTail (&mut r) (&mut off) (&user) (&service) b
-      if eqSpan pkt meth.off meth.len (&"password") then
-        return parsePasswordTail (&mut r) (&mut off) (&user) (&service) b
-      return err ()
+    return ok ⟨.none, user, service, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, false⟩
+  if r.len < 1 then
+    return err ()
+  let mut bf := r.takeReader 1
+  let flagByte :=
+    try
+      Codec.readU8 (&mut bf)
+  let b := flagByte != 0
+  off := off + 1
+  if eqSpan pkt meth.off meth.len (&"publickey") then
+    return parsePubkeyTail (&mut r) (&mut off) (&user) (&service) b
+  if eqSpan pkt meth.off meth.len (&"password") then
+    return parsePasswordTail (&mut r) (&mut off) (&user) (&service) b
+  return err ()
 
 mp prove parseUserAuthReq by
   mp_vcgen
@@ -1909,8 +1880,7 @@ mp prove stepUserAuth by
   all_goals try rcases st with ⟨phase, attempts, maxAttempts, allowNone⟩
   all_goals
     simp only [stepUserAuth.Pre, stepUserAuth.Post, Spec.UserAuthWf, beq_iff_eq, Bool.not_eq_true,
-      ← UInt64.toNat_inj, UInt64.toNat_add, UInt64.toNat_ofNat, Scalar.toNat_u64,
-      Scalar.bound_u64,
+      ← UInt64.toNat_inj, UInt64.toNat_add, UInt64.toNat_ofNat, Scalar.toNat_u64, Scalar.bound_u64,
       Nat.reducePow, reduceCtorEq, false_implies, true_implies, true_or, or_true, or_self,
       and_self] at *
   all_goals try subst phase

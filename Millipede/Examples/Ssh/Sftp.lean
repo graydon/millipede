@@ -212,17 +212,21 @@ public abbrev takeBool : Parser Bool :=
   mapP (· != 0) u8
 
 @[expose]
-public def takeChecked (maxLen : Nat) (pred : List UInt8 → Bool) : Parser (List UInt8) :=
-  bindP (lengthPrefixed maxLen) fun x => seqRightP (guardP (pred x)) (pureP x)
+public def takeChecked (maxLen : Nat) (pred : List UInt8 → Bool) : Parser (List UInt8) := do
+  let x ← lengthPrefixed maxLen
+  guardP (pred x)
+  pure x
 
 @[expose]
 public def takeIdBytes (maxLen : Nat) (pred : List UInt8 → Bool) (r : List UInt8) :
     Option (UInt32 × List UInt8) :=
-  within r <| bindP u32BE fun id => bindP (takeChecked maxLen pred) fun x => pureP (id, x)
+  within r do
+    let id ← u32BE
+    let x ← takeChecked maxLen pred
+    pure (id, x)
 
-private theorem bindP_eq_some {α β : Type} {p : Parser α} {k : α → Parser β}
-    {b r : List UInt8} {v : β} :
-    bindP p k b = some (v, r) ↔ ∃ a r1, p b = some (a, r1) ∧ k a r1 = some (v, r) := by
+private theorem bindP_eq_some {α β : Type} {p : Parser α} {k : α → Parser β} {b r : List UInt8}
+    {v : β} : bindP p k b = some (v, r) ↔ ∃ a r1, p b = some (a, r1) ∧ k a r1 = some (v, r) := by
   simp only [bindP]
   cases p b with
   | none => simp
@@ -233,8 +237,7 @@ private theorem bindP_eq_some {α β : Type} {p : Parser α} {k : α → Parser 
         exact h⟩
 
 private theorem seqRightP_eq_some {α β : Type} {p : Parser α} {q : Parser β} {b r : List UInt8}
-    {v : β} :
-    seqRightP p q b = some (v, r) ↔ ∃ a r1, p b = some (a, r1) ∧ q r1 = some (v, r) := by
+    {v : β} : seqRightP p q b = some (v, r) ↔ ∃ a r1, p b = some (a, r1) ∧ q r1 = some (v, r) := by
   simp only [seqRightP]
   cases p b with
   | none => simp
@@ -244,8 +247,7 @@ private theorem seqRightP_eq_some {α β : Type} {p : Parser α} {q : Parser β}
         cases e
         exact h⟩
 
-private theorem mapP_eq_some {α β : Type} {f : α → β} {p : Parser α}
-    {b r : List UInt8} {v : β} :
+private theorem mapP_eq_some {α β : Type} {f : α → β} {p : Parser α} {b r : List UInt8} {v : β} :
     mapP f p b = some (v, r) ↔ ∃ a, p b = some (a, r) ∧ f a = v := by
   simp only [mapP]
   cases p b with
@@ -270,8 +272,8 @@ private theorem pureP_eq_some {α : Type} {a v : α} {b r : List UInt8} :
 private theorem bindP_some {α β : Type} {p : Parser α} {k : α → Parser β} {b r1 : List UInt8}
     {a : α} (h : p b = some (a, r1)) : bindP p k b = k a r1 := by simp [bindP, h]
 
-private theorem seqRightP_guard_true {α : Type} {c : Bool} {p : Parser α} {b : List UInt8}
-    (hc : c = true) : seqRightP (guardP c) p b = p b := by simp [seqRightP, guardP, hc]
+private theorem bindP_guard_true {α : Type} {c : Bool} {k : Unit → Parser α} {b : List UInt8}
+    (hc : c = true) : bindP (guardP c) k b = k () b := by simp [bindP, guardP, hc]
 
 private theorem le_pkt {a b : Nat} (h1 : a ≤ b) (h2 : b ≤ maxSftpPacketLen) :
     a ≤ maxSftpPacketLen :=
@@ -303,7 +305,8 @@ private theorem takeChecked_encode {maxLen : Nat} {pred : List UInt8 → Bool} (
     (hp : pred x = true) (hf : x.length ≤ maxLen) (h32 : x.length ≤ maxSftpPacketLen) :
     takeChecked maxLen pred (encodeSshBytes x ++ r) = some (x, r) := by
   unfold takeChecked encodeSshBytes
-  rw [bindP_some (lengthPrefixed_encode x r hf h32), seqRightP_guard_true hp, pureP_eq]
+  simp only [parser_bind, parser_pure]
+  rw [bindP_some (lengthPrefixed_encode x r hf h32), bindP_guard_true hp, pureP_eq]
 
 private theorem takeChecked_encode_nil {maxLen : Nat} {pred : List UInt8 → Bool} {x : List UInt8}
     (hp : pred x = true) (hf : x.length ≤ maxLen) (h32 : x.length ≤ maxSftpPacketLen) :
@@ -314,12 +317,14 @@ private theorem takeIdBytes_encode {maxLen : Nat} {pred : List UInt8 → Bool} (
     (x : List UInt8) (hp : pred x = true) (hf : x.length ≤ maxLen)
     (h32 : x.length ≤ maxSftpPacketLen) :
     takeIdBytes maxLen pred (fmtBE 4 id.toNat ++ encodeSshBytes x) = some (id, x) := by
-  rw [takeIdBytes, within_some, bindP_some (u32BE_encode id _),
-    bindP_some (takeChecked_encode_nil hp hf h32), pureP_eq]
+  rw [takeIdBytes, within_some]
+  simp only [parser_bind, parser_pure]
+  rw [bindP_some (u32BE_encode id _), bindP_some (takeChecked_encode_nil hp hf h32), pureP_eq]
 
 private theorem takeChecked_bound {maxLen : Nat} {pred : List UInt8 → Bool} {b x r : List UInt8}
     (h : takeChecked maxLen pred b = some (x, r)) : x.length ≤ maxLen ∧ pred x = true := by
-  simp only [takeChecked, bindP_eq_some, seqRightP_eq_some, guardP_eq_some, pureP_eq_some] at h
+  simp only [takeChecked, parser_bind, parser_pure, bindP_eq_some, guardP_eq_some,
+    pureP_eq_some] at h
   rcases h with ⟨_, _, hs, _, _, ⟨hp, _, rfl⟩, rfl, rfl⟩
   exact ⟨lengthPrefixed_le hs, hp⟩
 
@@ -327,7 +332,7 @@ private theorem takeIdBytes_wf {maxLen : Nat} {pred : List UInt8 → Bool} {r : 
     {id : UInt32} {x : List UInt8} (h : takeIdBytes maxLen pred r = some (id, x)) :
     x.length ≤ maxLen ∧ pred x = true := by
   rw [takeIdBytes, within_some] at h
-  simp only [bindP_eq_some, pureP_eq_some, Prod.mk.injEq] at h
+  simp only [parser_bind, parser_pure, bindP_eq_some, pureP_eq_some, Prod.mk.injEq] at h
   rcases h with ⟨_, _, _, _, _, hc, ⟨rfl, rfl⟩, rfl⟩
   exact takeChecked_bound hc
 
@@ -343,17 +348,19 @@ public def encodePairs : List (List UInt8 × List UInt8) → List UInt8
   | p :: ps => encodePair p ++ encodePairs ps
 
 @[expose]
-public def takePair (maxStr : Nat) : Parser (List UInt8 × List UInt8) :=
-  bindP (lengthPrefixed maxStr) fun k => mapP (k, ·) (lengthPrefixed maxStr)
+public def takePair (maxStr : Nat) : Parser (List UInt8 × List UInt8) := do
+  let k ← lengthPrefixed maxStr
+  mapP (k, ·) (lengthPrefixed maxStr)
 
 @[expose]
 public def takePairsCount (maxStr : Nat) : Nat → Parser (List (List UInt8 × List UInt8))
-  | 0 => pureP []
-  | cnt + 1 => bindP (takePair maxStr) fun p => mapP (p :: ·) (takePairsCount maxStr cnt)
+  | 0 => pure []
+  | cnt + 1 => do
+    let p ← takePair maxStr
+    mapP (p :: ·) (takePairsCount maxStr cnt)
 
 @[expose]
-public def takePairsAll (maxStr : Nat) :
-    Nat → List UInt8 → Option (List (List UInt8 × List UInt8))
+public def takePairsAll (maxStr : Nat) : Nat → List UInt8 → Option (List (List UInt8 × List UInt8))
   | _, [] => some []
   | 0, _ :: _ => none
   | fuel + 1, b =>
@@ -365,12 +372,13 @@ private theorem takePair_encode {maxStr : Nat} (p : List UInt8 × List UInt8) (r
     (hk : p.1.length ≤ maxStr) (hv : p.2.length ≤ maxStr) (h32 : maxStr ≤ maxSftpPacketLen) :
     takePair maxStr (encodePair p ++ r) = some (p, r) := by
   unfold takePair encodePair encodeSshBytes
+  simp only [takePair, parser_bind]
   rw [List.append_assoc, bindP_some (lengthPrefixed_encode p.1 _ hk (le_pkt hk h32))]
   simp [mapP, lengthPrefixed_encode p.2 r hv (le_pkt hv h32)]
 
 private theorem takePair_wf {maxStr : Nat} {b r : List UInt8} {p : List UInt8 × List UInt8}
     (h : takePair maxStr b = some (p, r)) : p.1.length ≤ maxStr ∧ p.2.length ≤ maxStr := by
-  simp only [takePair, bindP_eq_some, mapP_eq_some] at h
+  simp only [takePair, parser_bind, bindP_eq_some, mapP_eq_some] at h
   rcases h with ⟨_, _, hk, _, hv, rfl⟩
   exact ⟨lengthPrefixed_le hk, lengthPrefixed_le hv⟩
 
@@ -383,12 +391,12 @@ private theorem takePairsCount_encode (maxStr : Nat) (ps : List (List UInt8 × L
   | cons p ps ih =>
     have hp := hf p (by simp)
     simp only [List.length_cons, takePairsCount, encodePairs, List.append_assoc]
+    simp only [takePairsCount, parser_bind]
     rw [bindP_some (takePair_encode p _ hp.1 hp.2 h32)]
     simp [mapP, ih (fun q hq => hf q (by simp [hq]))]
 
 private theorem takePairsAll_encode (maxStr : Nat) (ps : List (List UInt8 × List UInt8))
-    (fuel : Nat) (hfu : ps.length ≤ fuel)
-    (hf : ∀ p ∈ ps, p.1.length ≤ maxStr ∧ p.2.length ≤ maxStr)
+    (fuel : Nat) (hfu : ps.length ≤ fuel) (hf : ∀ p ∈ ps, p.1.length ≤ maxStr ∧ p.2.length ≤ maxStr)
     (h32 : maxStr ≤ maxSftpPacketLen) : takePairsAll maxStr fuel (encodePairs ps) = some ps := by
   induction ps generalizing fuel with
   | nil => cases fuel <;> rfl
@@ -420,11 +428,11 @@ private theorem takePairsCount_wf {maxStr cnt : Nat} {b r : List UInt8}
     ps.length = cnt ∧ ∀ p ∈ ps, p.1.length ≤ maxStr ∧ p.2.length ≤ maxStr := by
   induction cnt generalizing b ps with
   | zero =>
-    simp [takePairsCount, pureP] at h
+    simp [takePairsCount, parser_pure, pureP] at h
     rcases h with ⟨rfl, rfl⟩
     simp
   | succ cnt ih =>
-    simp only [takePairsCount, bindP_eq_some, mapP_eq_some] at h
+    simp only [takePairsCount, parser_bind, bindP_eq_some, mapP_eq_some] at h
     rcases h with ⟨p, _, hp, _, hm, rfl⟩
     obtain ⟨hl, hm'⟩ := ih hm
     refine ⟨by simp [hl], fun q hq => ?_⟩
@@ -502,30 +510,31 @@ public def encodeAttrs (a : FileAttrs) : List UInt8 :=
     (if a.extended.isEmpty then [] else fmtBE 4 a.extended.length ++ encodePairs a.extended)
 
 @[expose]
-public def takeU32Pair : Parser (UInt32 × UInt32) :=
-  bindP u32BE fun x => mapP (x, ·) u32BE
+public def takeU32Pair : Parser (UInt32 × UInt32) := do
+  let x ← u32BE
+  mapP (x, ·) u32BE
 
 @[expose]
 public def takeOpt {α : Type} (on : Bool) (p : Parser α) : Parser (Option α) :=
-  if on then mapP some p else pureP none
+  if on then mapP some p else pure none
 
 @[expose]
 public def takeExtPairs (on : Bool) : Parser (List (List UInt8 × List UInt8)) :=
-  if on then
-    bindP be4 fun cnt =>
-      seqRightP (guardP (decide (1 ≤ cnt ∧ cnt ≤ maxExtCount)))
-        (takePairsCount maxAttrStrLen cnt)
-  else pureP []
+  if on then do
+    let cnt ← be4
+    guardP (decide (1 ≤ cnt ∧ cnt ≤ maxExtCount))
+    takePairsCount maxAttrStrLen cnt
+  else pure []
 
 @[expose]
-public def takeAttrs : Parser FileAttrs :=
-  bindP u32BE fun fl =>
-    seqRightP (guardP ((fl &&& (0x7FFFFFF0 : UInt32)) == 0)) <|
-      bindP (takeOpt ((fl &&& attrFlagSize) != 0) u64BE) fun sz =>
-        bindP (takeOpt ((fl &&& attrFlagUidGid) != 0) takeU32Pair) fun ug =>
-          bindP (takeOpt ((fl &&& attrFlagPerms) != 0) u32BE) fun pm =>
-            bindP (takeOpt ((fl &&& attrFlagAcmodtime) != 0) takeU32Pair) fun tm =>
-              mapP (FileAttrs.mk sz ug pm tm) (takeExtPairs ((fl &&& attrFlagExt) != 0))
+public def takeAttrs : Parser FileAttrs := do
+  let fl ← u32BE
+  guardP ((fl &&& (0x7FFFFFF0 : UInt32)) == 0)
+  let sz ← takeOpt ((fl &&& attrFlagSize) != 0) u64BE
+  let ug ← takeOpt ((fl &&& attrFlagUidGid) != 0) takeU32Pair
+  let pm ← takeOpt ((fl &&& attrFlagPerms) != 0) u32BE
+  let tm ← takeOpt ((fl &&& attrFlagAcmodtime) != 0) takeU32Pair
+  mapP (FileAttrs.mk sz ug pm tm) (takeExtPairs ((fl &&& attrFlagExt) != 0))
 
 private theorem flags_spec (b0 b1 b2 b3 b4 : Bool) :
     let fl := flagsOf b0 b1 b2 b3 b4
@@ -539,13 +548,14 @@ private theorem flags_spec (b0 b1 b2 b3 b4 : Bool) :
 private theorem takeU32Pair_encode (p : UInt32 × UInt32) (r : List UInt8) :
     takeU32Pair (encodeU32Pair p ++ r) = some (p, r) := by
   unfold takeU32Pair encodeU32Pair
+  simp only [takeU32Pair, parser_bind]
   rw [List.append_assoc, bindP_some (u32BE_encode p.1 _)]
   simp [mapP, u32BE_encode p.2 r]
 
 private theorem takeOpt_encode {α : Type} (enc : Format α) {p : Parser α}
     (hp : ∀ v r, p (enc v ++ r) = some (v, r)) (x : Option α) (r : List UInt8) :
     takeOpt x.isSome p (encOpt enc x ++ r) = some (x, r) := by
-  cases x <;> simp [takeOpt, encOpt, mapP, pureP, hp]
+  cases x <;> simp [takeOpt, encOpt, mapP, parser_pure, pureP, hp]
 
 private theorem takeExtPairs_encode (ext : List (List UInt8 × List UInt8)) (r : List UInt8)
     (hlen : ext.length ≤ maxExtCount)
@@ -562,8 +572,9 @@ private theorem takeExtPairs_encode (ext : List (List UInt8 × List UInt8)) (r :
       List.append_assoc] at hlen htake ⊢
     unfold takeExtPairs
     simp only [↓reduceIte]
+    simp only [takeExtPairs, parser_bind]
     rw [bindP_some (be4_encode (p :: ps).length hlt _),
-      seqRightP_guard_true
+      bindP_guard_true
         (by
           simp only [decide_eq_true_eq]; exact ⟨Nat.succ_pos _, hlen⟩)]
     exact htake
@@ -577,7 +588,8 @@ public theorem takeAttrs_encode (a : FileAttrs) (r : List UInt8) (hw : a.WellFor
     flags_spec sz.isSome ug.isSome pm.isSome tm.isSome (!ext.isEmpty)
   unfold takeAttrs encodeAttrs FileAttrs.flags
   simp only [List.append_assoc]
-  rw [bindP_some (u32BE_encode _ _), h0, seqRightP_guard_true rfl, h1,
+  simp only [parser_bind]
+  rw [bindP_some (u32BE_encode _ _), h0, bindP_guard_true rfl, h1,
     bindP_some (takeOpt_encode (fun v : UInt64 => fmtBE 8 v.toNat) u64BE_encode sz _), h2,
     bindP_some (takeOpt_encode encodeU32Pair takeU32Pair_encode ug _), h3,
     bindP_some (takeOpt_encode (fun v : UInt32 => fmtBE 4 v.toNat) u32BE_encode pm _), h4,
@@ -594,21 +606,22 @@ private theorem takeExtPairs_wf {on : Bool} {b r : List UInt8}
       ∀ p ∈ ext, p.1.length ≤ maxAttrStrLen ∧ p.2.length ≤ maxAttrStrLen := by
   unfold takeExtPairs at h
   split at h
-  · simp only [bindP_eq_some, seqRightP_eq_some, guardP_eq_some, decide_eq_true_eq] at h
+  · simp only [parser_bind, bindP_eq_some, guardP_eq_some, decide_eq_true_eq] at h
     rcases h with ⟨cnt, _, _, _, _, ⟨hc, _, rfl⟩, hp⟩
     obtain ⟨hl, hs⟩ := takePairsCount_wf hp
     exact
       ⟨by
         rw [hl]; exact hc.2, hs⟩
-  · simp [pureP] at h
+  · simp [parser_pure, pureP] at h
     rcases h with ⟨rfl, rfl⟩
     simp
 
 private theorem takeAttrs_wf {b r : List UInt8} {a : FileAttrs} (h : takeAttrs b = some (a, r)) :
     a.WellFormed := by
   unfold takeAttrs at h
+  simp only [takeAttrs, parser_bind] at h
   rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-  rcases seqRightP_eq_some.mp h with ⟨_, _, _, h⟩
+  rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
   rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
   rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
   rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
@@ -637,11 +650,12 @@ public def encodeEntries : List NameEntry → List UInt8
 
 @[expose]
 public def takeEntries : Nat → Parser (List NameEntry)
-  | 0 => pureP []
-  | cnt + 1 =>
-    bindP (takeChecked maxPathLen validPathB) fun fn =>
-      bindP (takeChecked maxPathLen noNulB) fun ln =>
-        bindP takeAttrs fun a => mapP (⟨fn, ln, a⟩ :: ·) (takeEntries cnt)
+  | 0 => pure []
+  | cnt + 1 => do
+    let fn ← takeChecked maxPathLen validPathB
+    let ln ← takeChecked maxPathLen noNulB
+    let a ← takeAttrs
+    mapP (⟨fn, ln, a⟩ :: ·) (takeEntries cnt)
 
 private theorem takeEntries_encode (es : List NameEntry) (r : List UInt8)
     (hw : ∀ e ∈ es, e.WellFormed) :
@@ -650,7 +664,7 @@ private theorem takeEntries_encode (es : List NameEntry) (r : List UInt8)
   | nil => rfl
   | cons e es ih =>
     rcases hw e (by simp) with ⟨hvp, hln, hno0, ha⟩
-    simp only [List.length_cons, takeEntries, encodeEntries, List.append_assoc]
+    simp only [List.length_cons, takeEntries, encodeEntries, List.append_assoc, parser_bind]
     rw [bindP_some
         (takeChecked_encode e.filename _ ((validPathB_eq _).mpr hvp) hvp.2.1
           (le_pkt hvp.2.1 (by decide))),
@@ -667,11 +681,11 @@ private theorem takeEntries_wf {cnt : Nat} {b r : List UInt8} {es : List NameEnt
     (h : takeEntries cnt b = some (es, r)) : es.length = cnt ∧ ∀ e ∈ es, e.WellFormed := by
   induction cnt generalizing b es with
   | zero =>
-    simp [takeEntries, pureP] at h
+    simp [takeEntries, parser_pure, pureP] at h
     rcases h with ⟨rfl, rfl⟩
     simp
   | succ cnt ih =>
-    simp only [takeEntries, bindP_eq_some, mapP_eq_some] at h
+    simp only [takeEntries, parser_bind, bindP_eq_some, mapP_eq_some] at h
     rcases h with ⟨fn, _, hf, ln, _, hl, _, _, ha, _, hm, rfl⟩
     obtain ⟨_, hvp⟩ := takeChecked_bound hf
     obtain ⟨hln, hno0⟩ := takeChecked_bound hl
@@ -765,41 +779,48 @@ public def decodeSftpBody : List UInt8 → Option SftpPacket
     | 1 => (takeInitOrVer rest).map fun p => .init p.1 p.2
     | 2 => (takeInitOrVer rest).map fun p => .version p.1 p.2
     | 3 =>
-      within rest <|
-        bindP u32BE fun id =>
-          bindP (takeChecked maxPathLen validPathB) fun fn =>
-            bindP u32BE fun fl => mapP (.openFile id fn fl) takeAttrs
+      within rest do
+        let id ← u32BE
+        let fn ← takeChecked maxPathLen validPathB
+        let fl ← u32BE
+        mapP (.openFile id fn fl) takeAttrs
     | 4 => (takeIdBytes maxHandleLen nonEmptyB rest).map fun p => .close p.1 p.2
     | 5 =>
-      within rest <|
-        bindP u32BE fun id =>
-          bindP (takeChecked maxHandleLen nonEmptyB) fun h =>
-            bindP u64BE fun off =>
-              bindP u32BE fun len =>
-                seqRightP (guardP (decide (len.toNat ≤ maxIoLen))) (pureP (.read id h off len))
+      within rest do
+        let id ← u32BE
+        let h ← takeChecked maxHandleLen nonEmptyB
+        let off ← u64BE
+        let len ← u32BE
+        guardP (decide (len.toNat ≤ maxIoLen))
+        pure (.read id h off len)
     | 6 =>
-      within rest <|
-        bindP u32BE fun id =>
-          bindP (takeChecked maxHandleLen nonEmptyB) fun h =>
-            bindP u64BE fun off => mapP (.write id h off) (lengthPrefixed maxIoLen)
+      within rest do
+        let id ← u32BE
+        let h ← takeChecked maxHandleLen nonEmptyB
+        let off ← u64BE
+        mapP (.write id h off) (lengthPrefixed maxIoLen)
     | 8 => (takeIdBytes maxHandleLen nonEmptyB rest).map fun p => .fstat p.1 p.2
     | 11 => (takeIdBytes maxPathLen validPathB rest).map fun p => .opendir p.1 p.2
     | 12 => (takeIdBytes maxHandleLen nonEmptyB rest).map fun p => .readdir p.1 p.2
     | 16 => (takeIdBytes maxPathLen validPathB rest).map fun p => .realpath p.1 p.2
     | 101 =>
-      within rest <|
-        bindP u32BE fun id =>
-          bindP u32BE fun code =>
-            bindP (lengthPrefixed maxChanTextLen) fun msg =>
-              mapP (.status id code msg) (lengthPrefixed maxChanTextLen)
+      within rest do
+        let id ← u32BE
+        let code ← u32BE
+        let msg ← lengthPrefixed maxChanTextLen
+        mapP (.status id code msg) (lengthPrefixed maxChanTextLen)
     | 102 => (takeIdBytes maxHandleLen nonEmptyB rest).map fun p => .handle p.1 p.2
     | 103 => (takeIdBytes maxIoLen (fun _ => true) rest).map fun p => .data p.1 p.2
     | 104 =>
-      within rest <|
-        bindP u32BE fun id =>
-          bindP be4 fun cnt =>
-            seqRightP (guardP (decide (cnt ≤ maxNameCount))) (mapP (.name id) (takeEntries cnt))
-    | 105 => within rest <| bindP u32BE fun id => mapP (.attrs id) takeAttrs
+      within rest do
+        let id ← u32BE
+        let cnt ← be4
+        guardP (decide (cnt ≤ maxNameCount))
+        mapP (.name id) (takeEntries cnt)
+    | 105 =>
+      within rest do
+        let id ← u32BE
+        mapP (.attrs id) takeAttrs
     | _ => none
 
 /-- Decode a framed SFTP v3 packet (`uint32 length`, `byte type`, payload),
@@ -845,7 +866,7 @@ public theorem decodeSftpBody_encode (pkt : SftpPacket) (hw : pkt.WellFormed) :
   | openFile id fn fl
     a =>
     simp only [encodeSftpBody, decodeSftpBody, fxpOpen, List.cons_append, List.nil_append,
-      List.append_assoc, show (3 : UInt8).toNat = 3 from rfl, within_some]
+      List.append_assoc, show (3 : UInt8).toNat = 3 from rfl, within_some, parser_bind]
     rw [bindP_some (u32BE_encode id _),
       bindP_some
         (takeChecked_encode fn _ ((validPathB_eq _).mpr hw.1) hw.1.2.1
@@ -861,17 +882,17 @@ public theorem decodeSftpBody_encode (pkt : SftpPacket) (hw : pkt.WellFormed) :
   | read id h off
     len =>
     simp only [encodeSftpBody, decodeSftpBody, fxpRead, List.cons_append, List.nil_append,
-      List.append_assoc, show (5 : UInt8).toNat = 5 from rfl, within_some]
+      List.append_assoc, show (5 : UInt8).toNat = 5 from rfl, within_some, parser_bind, parser_pure]
     rw [bindP_some (u32BE_encode id _),
       bindP_some
         (takeChecked_encode h _ ((nonEmptyB_eq _).mpr hw.1.1) hw.1.2 (le_pkt hw.1.2 (by decide))),
       bindP_some (u64BE_encode off _), bindP_some (by simpa using u32BE_encode len []),
-      seqRightP_guard_true (by simp [hw.2])]
+      bindP_guard_true (by simp [hw.2])]
     rfl
   | write id h off
     pay =>
     simp only [encodeSftpBody, decodeSftpBody, fxpWrite, List.cons_append, List.nil_append,
-      List.append_assoc, show (6 : UInt8).toNat = 6 from rfl, within_some]
+      List.append_assoc, show (6 : UInt8).toNat = 6 from rfl, within_some, parser_bind]
     rw [bindP_some (u32BE_encode id _),
       bindP_some
         (takeChecked_encode h _ ((nonEmptyB_eq _).mpr hw.1.1) hw.1.2 (le_pkt hw.1.2 (by decide))),
@@ -884,7 +905,7 @@ public theorem decodeSftpBody_encode (pkt : SftpPacket) (hw : pkt.WellFormed) :
   | status id code msg
     lang =>
     simp only [encodeSftpBody, decodeSftpBody, fxpStatus, List.cons_append, List.nil_append,
-      List.append_assoc, show (101 : UInt8).toNat = 101 from rfl, within_some]
+      List.append_assoc, show (101 : UInt8).toNat = 101 from rfl, within_some, parser_bind]
     rw [bindP_some (u32BE_encode id _), bindP_some (u32BE_encode code _),
       bindP_some (lengthPrefixed_encode msg _ hw.1 (le_pkt hw.1 (by decide)))]
     simp [mapP, encodeSshBytes, lengthPrefixed_encode_nil hw.2 (le_pkt hw.2 (by decide))]
@@ -894,15 +915,15 @@ public theorem decodeSftpBody_encode (pkt : SftpPacket) (hw : pkt.WellFormed) :
   | name id
     es =>
     simp only [encodeSftpBody, decodeSftpBody, fxpName, List.cons_append, List.nil_append,
-      List.append_assoc, show (104 : UInt8).toNat = 104 from rfl, within_some]
+      List.append_assoc, show (104 : UInt8).toNat = 104 from rfl, within_some, parser_bind]
     rw [bindP_some (u32BE_encode id _),
       bindP_some (be4_encode es.length (lt_u32_of_le_pkt (le_pkt hw.1 (by decide))) _),
-      seqRightP_guard_true (by simp [hw.1])]
+      bindP_guard_true (by simp [hw.1])]
     simp [mapP, takeEntries_encode_nil es hw.2]
   | attrs id
     a =>
     simp only [encodeSftpBody, decodeSftpBody, fxpAttrs, List.cons_append, List.nil_append,
-      show (105 : UInt8).toNat = 105 from rfl, within_some]
+      show (105 : UInt8).toNat = 105 from rfl, within_some, parser_bind]
     rw [bindP_some (u32BE_encode id _)]
     simp [mapP, takeAttrs_encode_nil a hw]
 
@@ -969,7 +990,7 @@ public theorem decodeSftp_wf {b : List UInt8} {pkt : SftpPacket} (h : decodeSftp
                   | exact ⟨(nonEmptyB_eq _).mp hp, hlen⟩
                   | exact (validPathB_eq _).mp hp
                   | exact hlen))
-        all_goals try simp only [within_some] at h
+        all_goals try simp only [within_some, parser_bind, parser_seqRight, parser_pure] at h
         · rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
           rcases bindP_eq_some.mp h with ⟨_, _, hp, h⟩
           rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
@@ -980,7 +1001,7 @@ public theorem decodeSftp_wf {b : List UInt8} {pkt : SftpPacket} (h : decodeSftp
           rcases bindP_eq_some.mp h with ⟨_, _, hs, h⟩
           rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
           rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-          rcases seqRightP_eq_some.mp h with ⟨_, _, hg, h⟩
+          rcases bindP_eq_some.mp h with ⟨_, _, hg, h⟩
           obtain ⟨hio, _, _⟩ := guardP_eq_some.mp hg
           obtain ⟨heq, _⟩ := pureP_eq_some.mp h
           cases heq
@@ -1078,14 +1099,12 @@ public def encodeChanMsg : ChanMsg → List UInt8
 @[expose]
 public def ChanMsg.WellFormed : ChanMsg → Prop
   | .openChan ct _ _ maxPkt =>
-    1 ≤ ct.length ∧ ct.length ≤ maxChanTextLen ∧
-    0 < maxPkt.toNat ∧ maxPkt.toNat ≤ sshMaxPacket
+    1 ≤ ct.length ∧ ct.length ≤ maxChanTextLen ∧ 0 < maxPkt.toNat ∧ maxPkt.toNat ≤ sshMaxPacket
   | .openConfirm _ _ _ maxPkt => 0 < maxPkt.toNat ∧ maxPkt.toNat ≤ sshMaxPacket
   | .openFailure _ _ d l => d.length ≤ maxChanTextLen ∧ l.length ≤ maxChanTextLen
   | .windowAdjust _ _ | .eof _ | .close _ | .success _ | .failure _ => True
   | .data _ pay | .extData _ _ pay => pay.length ≤ sshMaxPacket
-  | .request _ rt _ sp =>
-    1 ≤ rt.length ∧ rt.length ≤ maxChanTextLen ∧ sp.length ≤ maxChanTextLen
+  | .request _ rt _ sp => 1 ≤ rt.length ∧ rt.length ≤ maxChanTextLen ∧ sp.length ≤ maxChanTextLen
 
 @[expose]
 public def takeIdOnly (r : List UInt8) : Option UInt32 :=
@@ -1097,42 +1116,51 @@ public def decodeChanMsg : List UInt8 → Option ChanMsg
   | mt :: rest =>
     match mt.toNat with
     | 90 =>
-      within rest <|
-        bindP (takeChecked maxChanTextLen nonEmptyB) fun ct =>
-          bindP u32BE fun sc =>
-            bindP u32BE fun iw =>
-              bindP u32BE fun maxPkt =>
-                seqRightP (guardP (decide (0 < maxPkt.toNat ∧ maxPkt.toNat ≤ sshMaxPacket)))
-                  (pureP (.openChan ct sc iw maxPkt))
+      within rest do
+        let ct ← takeChecked maxChanTextLen nonEmptyB
+        let sc ← u32BE
+        let iw ← u32BE
+        let maxPkt ← u32BE
+        guardP (decide (0 < maxPkt.toNat ∧ maxPkt.toNat ≤ sshMaxPacket))
+        pure (.openChan ct sc iw maxPkt)
     | 91 =>
-      within rest <|
-        bindP u32BE fun rc =>
-          bindP u32BE fun sc =>
-            bindP u32BE fun iw =>
-              bindP u32BE fun maxPkt =>
-                seqRightP (guardP (decide (0 < maxPkt.toNat ∧ maxPkt.toNat ≤ sshMaxPacket)))
-                  (pureP (.openConfirm rc sc iw maxPkt))
+      within rest do
+        let rc ← u32BE
+        let sc ← u32BE
+        let iw ← u32BE
+        let maxPkt ← u32BE
+        guardP (decide (0 < maxPkt.toNat ∧ maxPkt.toNat ≤ sshMaxPacket))
+        pure (.openConfirm rc sc iw maxPkt)
     | 92 =>
-      within rest <|
-        bindP u32BE fun rc =>
-          bindP u32BE fun rs =>
-            bindP (lengthPrefixed maxChanTextLen) fun d =>
-              mapP (.openFailure rc rs d) (lengthPrefixed maxChanTextLen)
-    | 93 => within rest <| bindP u32BE fun rc => mapP (.windowAdjust rc) u32BE
-    | 94 => within rest <| bindP u32BE fun rc => mapP (.data rc) (lengthPrefixed sshMaxPacket)
+      within rest do
+        let rc ← u32BE
+        let rs ← u32BE
+        let d ← lengthPrefixed maxChanTextLen
+        mapP (.openFailure rc rs d) (lengthPrefixed maxChanTextLen)
+    | 93 =>
+      within rest do
+        let rc ← u32BE
+        mapP (.windowAdjust rc) u32BE
+    | 94 =>
+      within rest do
+        let rc ← u32BE
+        mapP (.data rc) (lengthPrefixed sshMaxPacket)
     | 95 =>
-      within rest <|
-        bindP u32BE fun rc =>
-          bindP u32BE fun dt => mapP (.extData rc dt) (lengthPrefixed sshMaxPacket)
+      within rest do
+        let rc ← u32BE
+        let dt ← u32BE
+        mapP (.extData rc dt) (lengthPrefixed sshMaxPacket)
     | 96 => (takeIdOnly rest).map .eof
     | 97 => (takeIdOnly rest).map .close
     | 98 =>
-      (bindP u32BE fun rc =>
-            bindP (takeChecked maxChanTextLen nonEmptyB) fun rt =>
-              bindP takeBool fun wr =>
-                bindP Parser.rest fun sp =>
-                  seqRightP (guardP (decide (sp.length ≤ maxChanTextLen)))
-                    (pureP (.request rc rt wr sp)))
+      ((do
+              let rc ← u32BE
+              let rt ← takeChecked maxChanTextLen nonEmptyB
+              let wr ← takeBool
+              let sp ← Parser.rest
+              guardP (decide (sp.length ≤ maxChanTextLen))
+              pure (.request rc rt wr sp)) :
+            Parser ChanMsg)
           rest |>.map
         (·.1)
     | 99 => (takeIdOnly rest).map .success
@@ -1146,25 +1174,28 @@ public theorem decodeChanMsg_encodeChanMsg (msg : ChanMsg) (hw : msg.WellFormed)
   | openChan ct sc iw
     maxPkt =>
     simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelOpen, List.cons_append, List.nil_append,
-      List.append_assoc, show (90 : UInt8).toNat = 90 from rfl, within_some]
+      List.append_assoc, show (90 : UInt8).toNat = 90 from rfl, within_some, parser_bind,
+      parser_pure]
     rw [bindP_some
         (takeChecked_encode ct _ ((nonEmptyB_eq _).mpr hw.1) hw.2.1 (le_pkt hw.2.1 (by decide))),
       bindP_some (u32BE_encode sc _), bindP_some (u32BE_encode iw _),
-      bindP_some (by simpa using u32BE_encode maxPkt []), seqRightP_guard_true (by simp [hw.2.2])]
+      bindP_some (by simpa using u32BE_encode maxPkt []), bindP_guard_true (by simp [hw.2.2])]
     rfl
   | openConfirm rc sc iw
     maxPkt =>
     simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelOpenConfirm, List.cons_append,
-      List.nil_append, List.append_assoc, show (91 : UInt8).toNat = 91 from rfl, within_some]
+      List.nil_append, List.append_assoc, show (91 : UInt8).toNat = 91 from rfl, within_some,
+      parser_bind, parser_pure]
     rw [bindP_some (u32BE_encode rc _), bindP_some (u32BE_encode sc _),
       bindP_some (u32BE_encode iw _), bindP_some (by simpa using u32BE_encode maxPkt []),
-      seqRightP_guard_true
+      bindP_guard_true
         (decide_eq_true (show 0 < maxPkt.toNat ∧ maxPkt.toNat ≤ sshMaxPacket from hw))]
     rfl
   | openFailure rc rs d
     l =>
     simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelOpenFailure, List.cons_append,
-      List.nil_append, List.append_assoc, show (92 : UInt8).toNat = 92 from rfl, within_some]
+      List.nil_append, List.append_assoc, show (92 : UInt8).toNat = 92 from rfl, within_some,
+      parser_bind]
     rw [bindP_some (u32BE_encode rc _), bindP_some (u32BE_encode rs _),
       bindP_some (lengthPrefixed_encode d _ hw.1 (le_pkt hw.1 (by decide)))]
     dsimp only [mapP]
@@ -1173,14 +1204,14 @@ public theorem decodeChanMsg_encodeChanMsg (msg : ChanMsg) (hw : msg.WellFormed)
   | windowAdjust rc
     add =>
     simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelWindowAdjust, List.cons_append,
-      List.nil_append, show (93 : UInt8).toNat = 93 from rfl, within_some]
+      List.nil_append, show (93 : UInt8).toNat = 93 from rfl, within_some, parser_bind]
     rw [bindP_some (u32BE_encode rc _)]
     dsimp only [mapP]
     rw [show fmtBE 4 add.toNat = fmtBE 4 add.toNat ++ [] by simp, u32BE_encode add []]
   | data rc pay =>
     have h : pay.length ≤ sshMaxPacket := hw
     simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelData, List.cons_append, List.nil_append,
-      show (94 : UInt8).toNat = 94 from rfl, within_some]
+      show (94 : UInt8).toNat = 94 from rfl, within_some, parser_bind]
     rw [bindP_some (u32BE_encode rc _)]
     dsimp only [mapP]
     rw [show encodeSshBytes pay = fmtLengthPrefixed pay from rfl,
@@ -1188,7 +1219,8 @@ public theorem decodeChanMsg_encodeChanMsg (msg : ChanMsg) (hw : msg.WellFormed)
   | extData rc dt pay =>
     have h : pay.length ≤ sshMaxPacket := hw
     simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelExtData, List.cons_append,
-      List.nil_append, List.append_assoc, show (95 : UInt8).toNat = 95 from rfl, within_some]
+      List.nil_append, List.append_assoc, show (95 : UInt8).toNat = 95 from rfl, within_some,
+      parser_bind]
     rw [bindP_some (u32BE_encode rc _), bindP_some (u32BE_encode dt _)]
     dsimp only [mapP]
     rw [show encodeSshBytes pay = fmtLengthPrefixed pay from rfl,
@@ -1204,12 +1236,13 @@ public theorem decodeChanMsg_encodeChanMsg (msg : ChanMsg) (hw : msg.WellFormed)
   | request rc rt wr
     sp =>
     simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelRequest, List.cons_append,
-      List.nil_append, List.append_assoc, show (98 : UInt8).toNat = 98 from rfl]
+      List.nil_append, List.append_assoc, show (98 : UInt8).toNat = 98 from rfl, parser_bind,
+      parser_pure]
     rw [bindP_some (u32BE_encode rc _),
       bindP_some
         (takeChecked_encode rt _ ((nonEmptyB_eq _).mpr hw.1) hw.2.1 (le_pkt hw.2.1 (by decide))),
       bindP_some (takeBool_encode wr _), bindP_some (rfl : Parser.rest sp = some (sp, [])),
-      seqRightP_guard_true (by simp [hw.2.2])]
+      bindP_guard_true (by simp [hw.2.2])]
     rfl
 
 /-- Bounds safety of RFC 4254 channel message decoding. -/
@@ -1225,12 +1258,12 @@ public theorem decodeChanMsg_wf {b : List UInt8} {msg : ChanMsg} (h : decodeChan
           rw [Option.map_eq_some_iff] at h
           rcases h with ⟨_, _, rfl⟩
           trivial)
-    all_goals try simp only [within_some] at h
+    all_goals try simp only [within_some, parser_bind, parser_seqRight, parser_pure] at h
     · rcases bindP_eq_some.mp h with ⟨_, _, hct, h⟩
       rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
       rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
       rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-      rcases seqRightP_eq_some.mp h with ⟨_, _, hg, h⟩
+      rcases bindP_eq_some.mp h with ⟨_, _, hg, h⟩
       obtain ⟨hmaxPkt, _, _⟩ := guardP_eq_some.mp hg
       obtain ⟨heq, _⟩ := pureP_eq_some.mp h
       cases heq
@@ -1240,7 +1273,7 @@ public theorem decodeChanMsg_wf {b : List UInt8} {msg : ChanMsg} (h : decodeChan
       rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
       rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
       rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-      rcases seqRightP_eq_some.mp h with ⟨_, _, hg, h⟩
+      rcases bindP_eq_some.mp h with ⟨_, _, hg, h⟩
       obtain ⟨hmaxPkt, _, _⟩ := guardP_eq_some.mp hg
       obtain ⟨heq, _⟩ := pureP_eq_some.mp h
       cases heq
@@ -1271,7 +1304,7 @@ public theorem decodeChanMsg_wf {b : List UInt8} {msg : ChanMsg} (h : decodeChan
       rcases bindP_eq_some.mp hp with ⟨_, _, hrt, hp⟩
       rcases bindP_eq_some.mp hp with ⟨_, _, _, hp⟩
       rcases bindP_eq_some.mp hp with ⟨_, _, _, hp⟩
-      rcases seqRightP_eq_some.mp hp with ⟨_, _, hg, hp⟩
+      rcases bindP_eq_some.mp hp with ⟨_, _, hg, hp⟩
       obtain ⟨hsp, _, _⟩ := guardP_eq_some.mp hg
       obtain ⟨hpair, _⟩ := pureP_eq_some.mp hp
       rcases pair with ⟨p1, p2⟩
@@ -1319,8 +1352,7 @@ private theorem take5_b1 {α : Type} {d x : Slice α} {lo : Nat} (hdr : Window 0
     (ht :
       if lo = 0 ∧ lo + 5 - lo = d.toList.length then x.toList = d.toList
       else x.toList = (d.toList.drop lo).take (lo + 5 - lo)) :
-    0 ≤ hdr.lo ∧ hdr.lo ≤ hdr.hi ∧
-      hdr.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
+    0 ≤ hdr.lo ∧ hdr.lo ≤ hdr.hi ∧ hdr.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
   have hx := take_reader5_len h5 ht
   have hi := hdr.inside
   simp only [sizeMax_eq] at hi
@@ -1330,8 +1362,7 @@ private theorem take5_b2 {α : Type} {d x : Slice α} {lo : Nat} {w : Window 0 x
     (hdr : Window 0 d.toList.length) (b : Window w.lo w.hi)
     (hlo : hdr.lo = 0 ∧ hdr.hi = lo + 5 - lo) (hw : w.lo = hdr.lo ∧ w.hi = hdr.hi)
     (h5 : lo + 5 ≤ d.toList.length) :
-    0 ≤ b.lo ∧ b.lo ≤ b.hi ∧
-      b.hi ≤ d.toList.length ∧ d.toList.length ≤ 4294967295 := by
+    0 ≤ b.lo ∧ b.lo ≤ b.hi ∧ b.hi ≤ d.toList.length ∧ d.toList.length ≤ 4294967295 := by
   have hb := b.inside
   have hd := d.bounded
   simp only [sizeMax_eq] at hd
@@ -1344,23 +1375,20 @@ private theorem take5_b3 {α : Type} {d x1 x2 : Slice α} {lo : Nat} (w : Window
     (ht2 :
       if lo = 0 ∧ lo + 5 - lo = d.toList.length then x2.toList = d.toList
       else x2.toList = (d.toList.drop lo).take (lo + 5 - lo)) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧
-      w.hi ≤ x2.toList.length ∧ x2.toList.length ≤ 4294967295 := by
+    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧ w.hi ≤ x2.toList.length ∧ x2.toList.length ≤ 4294967295 := by
   have hx := take_reader5_len h5 ht2
   have hb := b1.inside
   have hd := x2.bounded
   simp only [sizeMax_eq] at hd
   exact ⟨by omega, by omega, by omega, hd⟩
 
-private theorem take5_b4 {α : Type} {d x1 x2 : Slice α} {lo : Nat}
-    {w2 : Window 0 x2.toList.length}
+private theorem take5_b4 {α : Type} {d x1 x2 : Slice α} {lo : Nat} {w2 : Window 0 x2.toList.length}
     (b2 : Window w2.lo w2.hi) {w : Window 0 d.toList.length} {w1 : Window 0 x1.toList.length}
     {b1 : Window w1.lo w1.hi} (hdr : Window 0 d.toList.length)
     (hlo : hdr.lo = 0 ∧ hdr.hi = lo + 5 - lo) (hw1 : w1.lo = hdr.lo ∧ w1.hi = hdr.hi)
     (hw : w.lo = b1.lo ∧ w.hi = b1.hi) (hw2 : w2.lo = w.lo ∧ w2.hi = w.hi)
     (h5 : lo + 5 ≤ d.toList.length) :
-    0 ≤ b2.lo ∧ b2.lo ≤ b2.hi ∧
-      b2.hi ≤ d.toList.length ∧ d.toList.length ≤ 4294967295 := by
+    0 ≤ b2.lo ∧ b2.lo ≤ b2.hi ∧ b2.hi ≤ d.toList.length ∧ d.toList.length ≤ 4294967295 := by
   have hb1 := b1.inside
   have hb2 := b2.inside
   have hd := d.bounded
@@ -1499,8 +1527,7 @@ mp prove putSshBytes by
       Window.rest_length_of_slice src_data src
     rw [hsub] at h_stickyLengthPrefixed
     obtain ⟨hbOk, hbRoom, hbEnd⟩ := h_stickyLengthPrefixed
-    refine ⟨fun _ => ⟨hle, fun hok => ?_, fun hok hroom => ?_, by omega, ?_⟩,
-      fun h => (nomatch h)⟩
+    refine ⟨fun _ => ⟨hle, fun hok => ?_, fun hok hroom => ?_, by omega, ?_⟩, fun h => (nomatch h)⟩
     · obtain ⟨hok0, hw⟩ := hbOk hok
       refine ⟨hok0, ?_⟩
       cases w
@@ -1534,8 +1561,7 @@ public mp def putSftpHdr (w : &mut StickyWriter UInt8) (pktType : UInt8)
               w.bytes ++ fmtBE 4 (5 + bodyPayLen) ++ [UInt8.ofNat pktType] ++ fmtBE 4 reqId) ∧
         (w.ok → w.pos + 9 ≤ w.end → w'.ok ∧ w'.pos = w.pos + 9) ∧ w'.end = w.end) ∧
     (result = err () →
-      65531 < bodyPayLen ∧
-        w'.ok = w.ok ∧ w'.bytes = w.bytes ∧ w'.pos = w.pos ∧ w'.end = w.end) :
+      65531 < bodyPayLen ∧ w'.ok = w.ok ∧ w'.bytes = w.bytes ∧ w'.pos = w.pos ∧ w'.end = w.end) :
   Result Unit Unit := do
   if bodyPayLen > 65531 then
     return err ()
@@ -1589,8 +1615,7 @@ mp prove putSftpHdr by
     rw [h5] at h1
     have hreq : reqId.toUInt64.toNat = reqId.toNat := by simp [UInt32.toNat_toUInt64]
     rw [hreq] at h3
-    refine ⟨fun _ => ⟨hle, fun hok => ?_, fun hok hroom => ?_, by omega⟩,
-      fun h => (nomatch h)⟩
+    refine ⟨fun _ => ⟨hle, fun hok => ?_, fun hok hroom => ?_, by omega⟩, fun h => (nomatch h)⟩
     · obtain ⟨hb2, hw3⟩ := h3.1 hok
       obtain ⟨hb1, hw2⟩ := h2.1 hb2
       obtain ⟨hok0, hw1⟩ := h1.1 hb1
@@ -1611,11 +1636,10 @@ public mp def atomic takeU32BE (r : &mut Reader UInt8) ensures
   (∀ v, result = ok v → u32BE r.bytes = some (v, r'.bytes)) ∧
     (result = err () → u32BE r.bytes = none) :
   Result Unit UInt32 := do
-  match readBE4 (&mut r) with
-  | err _ =>
-    return err ()
-  | ok u =>
-    return ok u.toUInt32
+  let u :=
+    try
+      readBE4 (&mut r)
+  return ok u.toUInt32
 
 mp prove takeU32BE by
   mp_vcgen
@@ -1673,14 +1697,11 @@ private theorem parse_hdr_post (r_data : Slice UInt8) (r : Window 0 r_data.len) 
     {w2 : Window 0 hdrData.len} {b1 : Window w2.lo w2.hi} {w2' : Window 0 hdrData2.len}
     {b2 : Window w2'.lo w2'.hi} {lo' hi' : Nat} (rem : Window lo' hi') {len64 rid64 : UInt64}
     {pt : UInt8}
-    (hlen64 :
-      be4 (Window.rest x_r w_r) = some (len64.toNat, Window.rest x_r b_r) ∧ len64 < 2 ^ 32)
-    (hxr : x_r.toList = r_data.toList) (hwr : w_r.lo = r.lo ∧ w_r.hi = r.hi)
-    (h5 : 5 ≤ len64.toNat)
+    (hlen64 : be4 (Window.rest x_r w_r) = some (len64.toNat, Window.rest x_r b_r) ∧ len64 < 2 ^ 32)
+    (hxr : x_r.toList = r_data.toList) (hwr : w_r.lo = r.lo ∧ w_r.hi = r.hi) (h5 : 5 ≤ len64.toNat)
     (hmax : len64.toNat ≤ maxSftpPacketLen) (hlen : len64.toNat ≤ b_r.hi - b_r.lo)
     (htake :
-      if b_r.lo = 0 ∧ b_r.lo + 5 - b_r.lo = r_data.toList.length
-      then hdrData.toList = r_data.toList
+      if b_r.lo = 0 ∧ b_r.lo + 5 - b_r.lo = r_data.toList.length then hdrData.toList = r_data.toList
       else hdrData.toList = (r_data.toList.drop b_r.lo).take (b_r.lo + 5 - b_r.lo))
     (hxd : hdrData2.toList = hdrData.toList) (hw2 : w2.lo = 0 ∧ w2.hi = 5)
     (hw2' : w2'.lo = b1.lo ∧ w2'.hi = b1.hi) (hrem : rem.lo = b_r.lo + 5 ∧ rem.hi = b_r.hi)
@@ -1693,8 +1714,7 @@ private theorem parse_hdr_post (r_data : Slice UInt8) (r : Window 0 r_data.len) 
       be4 (Window.rest r_data r) = some (len64.toUInt32.toNat, (Window.rest r_data r).drop 4) ∧
       4 + len64.toUInt32.toNat ≤ (Window.rest r_data r).length ∧
       u8 ((Window.rest r_data r).drop 4) = some (pt, (Window.rest r_data r).drop 5) ∧
-      u32BE ((Window.rest r_data r).drop 5) =
-        some (rid64.toUInt32, (Window.rest r_data r).drop 9) ∧
+      u32BE ((Window.rest r_data r).drop 5) = some (rid64.toUInt32, (Window.rest r_data r).drop 9) ∧
       Window.rest r_data rem = (Window.rest r_data r).drop 9 := by
   have hlen64' : be4 (Window.rest r_data r) = some (len64.toNat, Window.rest r_data b_r) := by
     rw [← Window.rest_congr hxr hwr.1 hwr.2, ← Window.rest_congr hxr rfl rfl]
@@ -1787,27 +1807,24 @@ public mp def parseSftpHdr (r : &mut Reader UInt8) ensures
         u8 (r.bytes.drop 4) = some (hdr.pktType, r.bytes.drop 5) ∧
         u32BE (r.bytes.drop 5) = some (hdr.reqId, r.bytes.drop 9) ∧ r'.bytes = r.bytes.drop 9 :
   Result Unit SftpHdr := do
-  match readBE4 (&mut r) with
-  | err _ =>
+  let len64 :=
+    try
+      readBE4 (&mut r)
+  let len := len64.toUInt32
+  if len < 5 then
     return err ()
-  | ok len64 =>
-    let len := len64.toUInt32
-    if len < 5 then
-      return err ()
-    if len > maxSftpPacketLen.toUInt32 then
-      return err ()
-    if r.len < len.toUsize then
-      return err ()
-    let mut hdr := r.takeReader 5
-    match readU8 (&mut hdr) with
-    | err _ =>
-      return err ()
-    | ok pt =>
-      match readBE4 (&mut hdr) with
-      | err _ =>
-        return err ()
-      | ok rid =>
-        return ok (SftpHdr.mk len pt rid.toUInt32)
+  if len > maxSftpPacketLen.toUInt32 then
+    return err ()
+  if r.len < len.toUsize then
+    return err ()
+  let mut hdr := r.takeReader 5
+  let pt :=
+    try
+      readU8 (&mut hdr)
+  let rid :=
+    try
+      readBE4 (&mut hdr)
+  return ok (SftpHdr.mk len pt rid.toUInt32)
 
 mp prove parseSftpHdr by
   mp_vcgen
@@ -1833,8 +1850,7 @@ mp prove parseSftpHdr by
           have hlen64 := h_readBE4.1.1 _ h_ok
           have hlt32 := hlen64.2
           rw [UInt64.lt_iff_toNat_lt, show (2 ^ 32 : UInt64).toNat = 2 ^ 32 by decide] at hlt32
-          have hmod : ∀ v : UInt64, v.toNat < 2 ^ 32 → v.toUInt32.toNat = v.toNat :=
-            fun v hv => by
+          have hmod : ∀ v : UInt64, v.toNat < 2 ^ 32 → v.toUInt32.toNat = v.toNat := fun v hv => by
             have hm : v.toUInt32.toNat = v.toNat % 2 ^ 32 := rfl
             rw [hm, Nat.mod_eq_of_lt hv]
           have _ := hmod _ hlt32
@@ -1856,8 +1872,7 @@ mp prove parseSftpHdr by
           | ( have hlen64 := h_readBE4.1.1 _ h_ok
               have hlt32 := hlen64.2
               rw [UInt64.lt_iff_toNat_lt, show (2 ^ 32 : UInt64).toNat = 2 ^ 32 by decide] at hlt32
-              have hmod : ∀ v : UInt64, v.toNat < 2 ^ 32 → v.toUInt32.toNat = v.toNat :=
-                fun v hv =>
+              have hmod : ∀ v : UInt64, v.toNat < 2 ^ 32 → v.toUInt32.toNat = v.toNat := fun v hv =>
                 by
                 have hm : v.toUInt32.toNat = v.toNat % 2 ^ 32 := rfl
                 rw [hm, Nat.mod_eq_of_lt hv]
@@ -1928,8 +1943,7 @@ private theorem allInRange_eq_noNulB (bs : List UInt8) :
     · have h0' : (0 : UInt8) ≠ b := fun h => h0 h.symm
       simp [noNulB, h0, h0']
 
-public mp def checkPath (r : &mut Reader UInt8) ensures
-  result = validPathB r.bytes ∧ r' = r.start :
+public mp def checkPath (r : &mut Reader UInt8) ensures result = validPathB r.bytes ∧ r' = r.start :
   Bool := do
   if r.len < 1 then
     return false
@@ -1995,13 +2009,11 @@ public structure HandleTable where
   deriving Data
 
 public mp def HandleTable.reset (t : &mut HandleTable) ensures
-  (∀ i < maxHandles,
-    t'.active[i]! = false ∧ t'.isDir[i]! = false ∧ t'.offsets[i]! = 0) : Unit := do
+  (∀ i < maxHandles, t'.active[i]! = false ∧ t'.isDir[i]! = false ∧ t'.offsets[i]! = 0) : Unit := do
   for i in 0...<16
       invariant pref _ =>
       (∀ j : Nat,
-        j < pref.length →
-          t'.active[j]! = false ∧ t'.isDir[j]! = false ∧ t'.offsets[j]! = 0) do
+        j < pref.length → t'.active[j]! = false ∧ t'.isDir[j]! = false ∧ t'.offsets[j]! = 0) do
     t.active[i] := false
     t.isDir[i] := false
     t.offsets[i] := 0
@@ -2107,8 +2119,7 @@ mp prove HandleTable.close by
         have hlt : slot < 16 := ‹_›
         have _hltNat : slot.toNat < 16 := hlt
         refine ⟨fun _ => ?_, fun hbad => ?_⟩
-        · rw [getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega),
-            getElem!_pos _ _ (by omega)]
+        · rw [getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega)]
           simp_all [Vector.getElem_set]
         · rw [getElem!_pos _ _ (by omega)] at hbad
           simp_all
@@ -2198,8 +2209,7 @@ mp prove Channel.openInit by
 public mp def Channel.confirmOpen (ch : &mut Channel) (remoteId remoteWin maxPkt : UInt32)
   (ok : &mut Bool) requires Channel.Wf ch ensures
   Channel.Wf ch' ∧
-    (ok' = true →
-      ch.phase.toNat = 0 ∧ ch'.phase.toNat = 1 ∧ ch'.remoteWin.toNat = remoteWin) :
+    (ok' = true → ch.phase.toNat = 0 ∧ ch'.phase.toNat = 1 ∧ ch'.remoteWin.toNat = remoteWin) :
   Unit := do
   if ch.phase > 0 || maxPkt < 1 || maxPkt > sshMaxPacket then
     ok := false
@@ -2311,8 +2321,7 @@ mp prove Channel.adjust by
   all_goals omega
 
 public mp def Channel.closeChan (ch : &mut Channel) requires Channel.Wf ch ensures
-  Channel.Wf ch' ∧ ch'.phase.toNat = 3 ∧ ch'.eofLocal = true ∧ ch'.eofRemote = true :
-  Unit := do
+  Channel.Wf ch' ∧ ch'.phase.toNat = 3 ∧ ch'.eofLocal = true ∧ ch'.eofRemote = true : Unit := do
   ch.phase := 3
   ch.eofLocal := true
   ch.eofRemote := true

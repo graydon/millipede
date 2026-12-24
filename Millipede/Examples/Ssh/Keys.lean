@@ -219,11 +219,12 @@ public def encodeEd25519PubBlob (pk : List UInt8) : List UInt8 :=
 
 /-- Parser for a 51-byte `ssh-ed25519` public-key wire blob. -/
 @[expose]
-public def ed25519PubBlobP : Parser (List UInt8) :=
-  bindP (lengthPrefixed maxCipherNameLen) fun alg =>
-    seqRightP (guardP (alg == ed25519AlgBytes)) <|
-      bindP (lengthPrefixed ed25519PubKeyLen) fun pk =>
-        seqRightP (guardP (decide (pk.length = ed25519PubKeyLen))) (pureP pk)
+public def ed25519PubBlobP : Parser (List UInt8) := do
+  let alg ← lengthPrefixed maxCipherNameLen
+  guardP (alg == ed25519AlgBytes)
+  let pk ← lengthPrefixed ed25519PubKeyLen
+  guardP (decide (pk.length = ed25519PubKeyLen))
+  pure pk
 
 /-- Decode a 51-byte `ssh-ed25519` public-key wire blob to its 32-byte public key. -/
 @[expose]
@@ -232,11 +233,11 @@ public def decodeEd25519PubBlob (blob : List UInt8) : Option (List UInt8) :=
 
 /-- Parser for a `uint32`-prefixed `ssh-ed25519` public-key wire blob field. -/
 @[expose]
-public def ed25519PubBlobFieldP : Parser (List UInt8) :=
-  bindP (lengthPrefixed maxPubBlobLen) fun blob =>
-    match decodeEd25519PubBlob blob with
-    | some pk => pureP pk
-    | none => failP
+public def ed25519PubBlobFieldP : Parser (List UInt8) := do
+  let blob ← lengthPrefixed maxPubBlobLen
+  match decodeEd25519PubBlob blob with
+  | some pk => pure pk
+  | none => failure
 
 /-- `encodeEd25519PubBlob pk` has length 51 when `pk` has 32 bytes. -/
 public theorem length_encodeEd25519PubBlob {pk : List UInt8} (h : pk.length = ed25519PubKeyLen) :
@@ -254,7 +255,8 @@ public theorem decodeEd25519PubBlob_encode (pk : List UInt8) (h : pk.length = ed
   have hpkLt : pk.length < 2 ^ 32 := by
     unfold ed25519PubKeyLen at h
     omega
-  simp only [encodeEd25519PubBlob, ed25519PubBlobP, bindP, seqRightP]
+  simp only [encodeEd25519PubBlob, ed25519PubBlobP, parser_bind, parser_pure,
+    bindP, seqRightP]
   rw [lengthPrefixed_fmt maxCipherNameLen ed25519AlgBytes _ halg halgLt]
   simp only [beq_self_eq_true, guardP_true, pureP_eq]
   rw [show fmtLengthPrefixed pk = fmtLengthPrefixed pk ++ [] by simp,
@@ -829,21 +831,20 @@ public def encodeKdf : Format OpenSshKdf
 
 /-- Parser for `string kdfname ++ string kdfoptions`. -/
 @[expose]
-public def kdfP : Parser OpenSshKdf :=
-  bindP (lengthPrefixed maxKdfNameLen) fun kdfName =>
-    bindP (lengthPrefixed maxKdfOptsLen) fun kdfOpts =>
-      if kdfName = noneBytes then
-        if kdfOpts = [] then pureP .none else failP
-      else if kdfName = bcryptBytes then
-        match within kdfOpts
-            (bindP (lengthPrefixed maxBcryptSaltLen) fun salt =>
-              bindP u32BE fun rounds =>
-                seqRightP
-                  (guardP (decide (1 ≤ salt.length ∧ 0 < rounds.toNat)))
-                  (pureP (OpenSshKdf.bcrypt salt rounds))) with
-        | some k => pureP k
-        | none => failP
-      else failP
+public def kdfP : Parser OpenSshKdf := do
+  let kdfName ← lengthPrefixed maxKdfNameLen
+  let kdfOpts ← lengthPrefixed maxKdfOptsLen
+  if kdfName = noneBytes then
+    if kdfOpts = [] then pure .none else failure
+  else if kdfName = bcryptBytes then
+    match within kdfOpts do
+        let salt ← lengthPrefixed maxBcryptSaltLen
+        let rounds ← u32BE
+        guardP (decide (1 ≤ salt.length ∧ 0 < rounds.toNat))
+        pure (OpenSshKdf.bcrypt salt rounds) with
+    | some k => pure k
+    | none => failure
+  else failure
 
 /-- Parsed `openssh-key-v1\0` binary key envelope. This is data. -/
 public structure OpenSshEnvelope where
@@ -897,23 +898,23 @@ public def encodeOpenSshEnvelope : Format OpenSshEnvelope := fun env =>
 
 /-- Parser for an `openssh-key-v1\0` binary key envelope. -/
 @[expose]
-public def openSshEnvelopeP : Parser OpenSshEnvelope :=
-  seqRightP (tag openSshMagicBytes) <|
-    bindP (lengthPrefixed maxCipherNameLen) fun cipherStr =>
-      match OpenSshCipher.ofBytes cipherStr with
-      | none => failP
-      | some cipher =>
-        bindP kdfP fun kdf =>
-          seqRightP (guardP (cipherKdfOk cipher kdf)) <|
-            bindP be4 fun nkeys =>
-              seqRightP (guardP (nkeys == 1)) <|
-                bindP ed25519PubBlobFieldP fun pubKey =>
-                  bindP (lengthPrefixed maxPrivSectionLen) fun privSection =>
-                    seqRightP
-                      (guardP (decide (openSshCheckintsBytes ≤ privSection.length ∧
-                        privSection.length % cipher.blockSize = 0))) <|
-                      bindP (take cipher.authLen) fun authTag =>
-                        pureP ⟨cipher, kdf, pubKey, privSection, authTag⟩
+public def openSshEnvelopeP : Parser OpenSshEnvelope := do
+  let _ ← tag openSshMagicBytes
+  let cipherStr ← lengthPrefixed maxCipherNameLen
+  let cipher ←
+    match OpenSshCipher.ofBytes cipherStr with
+    | none => failure
+    | some cipher => pure cipher
+  let kdf ← kdfP
+  guardP (cipherKdfOk cipher kdf)
+  let nkeys ← be4
+  guardP (nkeys == 1)
+  let pubKey ← ed25519PubBlobFieldP
+  let privSection ← lengthPrefixed maxPrivSectionLen
+  guardP (decide (openSshCheckintsBytes ≤ privSection.length ∧
+    privSection.length % cipher.blockSize = 0))
+  let authTag ← take cipher.authLen
+  pure ⟨cipher, kdf, pubKey, privSection, authTag⟩
 
 /-- Decode an `openssh-key-v1\0` binary key envelope bounded by `maxKeyEnvelopeLen`. -/
 @[expose]
@@ -927,7 +928,7 @@ public theorem kdfP_encodeKdf {k : OpenSshKdf} (tail : List UInt8)
     kdfP (encodeKdf k ++ tail) = some (k, tail) := by
   cases k with
   | none =>
-    simp only [encodeKdf, kdfP, bindP, List.append_assoc]
+    simp only [encodeKdf, kdfP, parser_bind, parser_pure, parser_failure, bindP, List.append_assoc]
     rw [lengthPrefixed_fmt maxKdfNameLen noneBytes _ (by decide) (by decide)]
     dsimp only
     rw [lengthPrefixed_fmt maxKdfOptsLen [] tail (by decide) (by decide)]
@@ -941,26 +942,29 @@ public theorem kdfP_encodeKdf {k : OpenSshKdf} (tail : List UInt8)
     have hoptsLt : (fmtLengthPrefixed salt ++ fmtBE 4 rounds.toNat).length < 2 ^ 32 := by
       unfold maxKdfOptsLen at hoptsLen
       omega
-    simp only [encodeKdf, kdfP, bindP, List.append_assoc]
+    simp only [encodeKdf, kdfP, parser_bind, parser_pure, parser_seqRight, parser_failure, bindP,
+      List.append_assoc]
     rw [lengthPrefixed_fmt maxKdfNameLen bcryptBytes _ (by decide) (by decide)]
     dsimp only
     rw [lengthPrefixed_fmt maxKdfOptsLen _ tail hoptsLen hoptsLt]
     dsimp only
     have hinner :
         within (fmtLengthPrefixed salt ++ fmtBE 4 rounds.toNat)
-            (bindP (lengthPrefixed maxBcryptSaltLen) fun s =>
-              bindP u32BE fun r =>
-                seqRightP (guardP (decide (1 ≤ s.length ∧ 0 < r.toNat)))
-                  (pureP (OpenSshKdf.bcrypt s r))) =
+            (do
+              let s ← lengthPrefixed maxBcryptSaltLen
+              let r ← u32BE
+              guardP (decide (1 ≤ s.length ∧ 0 < r.toNat))
+              pure (OpenSshKdf.bcrypt s r)) =
           some (.bcrypt salt rounds) := by
       rw [within_some]
-      simp only [bindP, seqRightP]
+      simp only [parser_bind, parser_seqRight, parser_pure, bindP, seqRightP]
       rw [lengthPrefixed_fmt maxBcryptSaltLen salt _ hmax (by
         unfold maxBcryptSaltLen at hmax; omega)]
       dsimp only
       rw [show fmtBE 4 rounds.toNat = fmtBE 4 rounds.toNat ++ [] by simp,
         u32BE_encode rounds []]
       simp [hpos, hrounds, guardP, pureP]
+    simp only [parser_bind, parser_pure] at hinner
     simp only [show bcryptBytes ≠ noneBytes by decide, ↓reduceIte, hinner, pureP]
 
 /-- Every well-formed `OpenSshEnvelope` encodes within `maxKeyEnvelopeLen`. -/
@@ -1006,12 +1010,13 @@ public theorem decodeOpenSshEnvelope_encode {env : OpenSshEnvelope} (hwf : env.W
       try rfl
   have hpubLen := length_encodeEd25519PubBlob hwf.pubLen
   have hprivLen := hwf.privBounds.2.1
-  simp only [encodeOpenSshEnvelope, openSshEnvelopeP, bindP, seqRightP, List.append_assoc]
+  simp only [encodeOpenSshEnvelope, openSshEnvelopeP, parser_bind, parser_seqRight, parser_pure,
+    parser_failure, bindP, seqRightP, List.append_assoc]
   rw [tag_append openSshMagicBytes]
   dsimp only
   rw [lengthPrefixed_fmt maxCipherNameLen env.cipher.nameBytes _ hciphLen hciphLt]
   dsimp only
-  simp only [OpenSshCipher.ofBytes_nameBytes, bindP]
+  simp only [OpenSshCipher.ofBytes_nameBytes, bindP, pureP]
   rw [kdfP_encodeKdf _ hwf.kdfValid]
   simp only [seqRightP, hpair, guardP_true, pureP_eq, bindP]
   rw [be4_encode 1 (by decide)]
@@ -1021,7 +1026,7 @@ public theorem decodeOpenSshEnvelope_encode {env : OpenSshEnvelope} (hwf : env.W
           (fmtLengthPrefixed (encodeEd25519PubBlob env.pubKey) ++
             (fmtLengthPrefixed env.privSection ++ env.authTag)) =
         some (env.pubKey, fmtLengthPrefixed env.privSection ++ env.authTag) := by
-    simp only [ed25519PubBlobFieldP, bindP]
+    simp only [ed25519PubBlobFieldP, parser_bind, parser_pure, parser_failure, bindP]
     rw [lengthPrefixed_fmt maxPubBlobLen _ _ (by rw [hpubLen]; decide) (by rw [hpubLen]; decide)]
     simp [decodeEd25519PubBlob_encode env.pubKey hwf.pubLen, pureP]
   rw [hpubField]
@@ -1083,24 +1088,20 @@ public def decodeEd25519PrivBlock (blockSize : Nat) (expectedPub raw : List UInt
       expectedPub.length ≠ ed25519PubKeyLen then
     none
   else
-    within raw <|
-      bindP u32BE fun c1 =>
-        bindP u32BE fun c2 =>
-          seqRightP (guardP (c1 == c2)) <|
-            bindP (lengthPrefixed maxCipherNameLen) fun alg =>
-              seqRightP (guardP (alg == ed25519AlgBytes)) <|
-                bindP (lengthPrefixed ed25519PubKeyLen) fun pk =>
-                  seqRightP (guardP (pk == expectedPub)) <|
-                    bindP (lengthPrefixed ed25519PrivKeyLen) fun sk =>
-                      seqRightP
-                        (guardP (decide (sk.length = ed25519PrivKeyLen ∧
-                          sk.drop ed25519PubKeyLen = expectedPub))) <|
-                        bindP (lengthPrefixed maxAuthCommentLen) fun cmt =>
-                          bindP rest fun pad =>
-                            seqRightP
-                              (guardP (decide (pad.length < blockSize ∧
-                                pad = openSshPadding pad.length)))
-                              (pureP ⟨c1, pk, sk, cmt⟩)
+    within raw do
+      let c1 ← u32BE
+      let c2 ← u32BE
+      guardP (c1 == c2)
+      let alg ← lengthPrefixed maxCipherNameLen
+      guardP (alg == ed25519AlgBytes)
+      let pk ← lengthPrefixed ed25519PubKeyLen
+      guardP (pk == expectedPub)
+      let sk ← lengthPrefixed ed25519PrivKeyLen
+      guardP (decide (sk.length = ed25519PrivKeyLen ∧ sk.drop ed25519PubKeyLen = expectedPub))
+      let cmt ← lengthPrefixed maxAuthCommentLen
+      let pad ← rest
+      guardP (decide (pad.length < blockSize ∧ pad = openSshPadding pad.length))
+      pure ⟨c1, pk, sk, cmt⟩
 
 /-- Encode an unencrypted `openssh-key-v1\0` `ssh-ed25519` key file. -/
 @[expose]
@@ -1190,7 +1191,8 @@ public theorem decodeEd25519PrivBlock_encode {blockSize : Nat} {b : Ed25519PrivB
       false_or, or_false]
     omega)]
   rw [within_some]
-  simp only [encodeEd25519PrivBlock, bindP, seqRightP, List.append_assoc]
+  simp only [encodeEd25519PrivBlock, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP,
+    List.append_assoc]
   rw [u32BE_encode b.checkint]
   dsimp only
   rw [u32BE_encode b.checkint]
@@ -1437,26 +1439,21 @@ public mp def decodeEd25519PubBlobExec (r : &mut Reader UInt8) (pkOut : &mut [UI
         decodeEd25519PubBlob r.bytes = some (pkOut'.toList.take ed25519PubKeyLen) ∧
           r'.bytes = []) ∧
       (result = err () → decodeEd25519PubBlob r.bytes = none) : Result Unit Unit := do
-  match readBE4 (&mut r) with
-  | err _ => return err ()
-  | ok algLen64 =>
-    if algLen64 != 11 then
-      return err ()
-    if r.len < 11 then
-      return err ()
-    let mut algR := r.takeReader 11
-    if !readerEq (&mut algR) (&"ssh-ed25519") then
-      return err ()
-    match readBE4 (&mut r) with
-    | err _ => return err ()
-    | ok pkLen64 =>
-      if pkLen64 != ed25519PubKeyLen.toUInt64 then
-        return err ()
-      if r.len != ed25519PubKeyLen then
-        return err ()
-      match copyToSlice (&mut r) (&mut pkOut) with
-      | err _ => return err ()
-      | ok _ => return ok ()
+  let algLen64 := try readBE4 (&mut r)
+  if algLen64 != 11 then
+    return err ()
+  if r.len < 11 then
+    return err ()
+  let mut algR := r.takeReader 11
+  if !readerEq (&mut algR) (&"ssh-ed25519") then
+    return err ()
+  let pkLen64 := try readBE4 (&mut r)
+  if pkLen64 != ed25519PubKeyLen.toUInt64 then
+    return err ()
+  if r.len != ed25519PubKeyLen then
+    return err ()
+  let _ := try copyToSlice (&mut r) (&mut pkOut)
+  return ok ()
 
 private theorem win_sub_of_eq_pair {a b c d : Nat} (u : Window a b) (h1 : a = c ∧ b = d)
     (hd : d ≤ 4294967295) :
@@ -1566,7 +1563,7 @@ mp prove decodeEd25519PubBlobExec by
       (Or.inl ((be4_eq_none _).mp (h_readBE4.1.2 h_err)))
     simp only [Window.rest] at hnone ⊢
     mp_split_hyps
-    simp_all only [ed25519PubBlobP, bindP]
+    simp_all only [ed25519PubBlobP, parser_bind, parser_seqRight, parser_pure, bindP]
   case post.ok.then =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
     obtain ⟨hbe, _⟩ := h_readBE4.1.1 _ h_ok
@@ -1574,7 +1571,7 @@ mp prove decodeEd25519PubBlobExec by
     cases h : ed25519PubBlobP (Window.rest r_data r) with
     | none => simp [within, h]
     | some p =>
-      simp only [ed25519PubBlobP, bindP, seqRightP] at h
+      simp only [ed25519PubBlobP, parser_bind, parser_seqRight, parser_pure, bindP, seqRightP] at h
       cases hlp : lengthPrefixed maxCipherNameLen (Window.rest r_data r) with
       | none => simp [hlp] at h
       | some q =>
@@ -1616,7 +1613,8 @@ mp prove decodeEd25519PubBlobExec by
     have hnone := (lengthPrefixed_eq_none maxCipherNameLen _).mpr (Or.inr
       ⟨11, _, by rw [h11] at hbe; exact hbe, Or.inr (by
         simp only [List.length_take, List.length_drop]; omega)⟩)
-    simp_all only [decodeEd25519PubBlob, within, ed25519PubBlobP, bindP]
+    simp_all only [decodeEd25519PubBlob, within, ed25519PubBlobP, parser_bind, parser_seqRight,
+      parser_pure, bindP]
   case post.ok.else.else.then =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
     obtain ⟨hbe, _⟩ := h_readBE4.1.1 _ h_ok
@@ -1652,7 +1650,8 @@ mp prove decodeEd25519PubBlobExec by
       exact of_decide_eq_false hnt
     have halg_ne := hne h_readerEq.1 h_then (by assumption) (by assumption)
     simp only [Window.rest] at hlp halg_ne ⊢
-    simp [decodeEd25519PubBlob, within, ed25519PubBlobP, bindP, seqRightP, guardP, hlp,
+    simp [decodeEd25519PubBlob, within, ed25519PubBlobP, parser_bind, parser_seqRight, parser_pure,
+      bindP, seqRightP, guardP, hlp,
       halg_ne]
   case post.ok.else.else.else.err =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
@@ -1699,7 +1698,8 @@ mp prove decodeEd25519PubBlobExec by
     have halg_eq := heq_alg h_readerEq.1 (by assumption) (by assumption) (by assumption)
     have hbe2_none := hbe_none_eq (h_readBE4_2.1.2 h_err) (by assumption) (by assumption)
     have hnone := (lengthPrefixed_eq_none 32 _).mpr (Or.inl ((be4_eq_none _).mp hbe2_none))
-    simp [decodeEd25519PubBlob, within, ed25519PubBlobP, ed25519PubKeyLen, bindP, seqRightP,
+    simp [decodeEd25519PubBlob, within, ed25519PubBlobP, ed25519PubKeyLen, parser_bind,
+      parser_seqRight, parser_pure, bindP, seqRightP,
       guardP, hlp, halg_eq, hnone]
   case post.ok.else.else.else.ok.then =>
     refine ⟨(fun h => nomatch h), fun _ => ?_⟩
@@ -1741,7 +1741,8 @@ mp prove decodeEd25519PubBlobExec by
     cases h : ed25519PubBlobP (Window.rest r_data r) with
     | none => simp [within, h]
     | some p =>
-      simp only [ed25519PubBlobP, ed25519PubKeyLen, bindP, seqRightP, hlp, halg_eq,
+      simp only [ed25519PubBlobP, ed25519PubKeyLen, parser_bind, parser_seqRight, parser_pure, bindP,
+      seqRightP, hlp, halg_eq,
         beq_self_eq_true, guardP_true, pureP_eq] at h
       cases hlp2 : lengthPrefixed 32 _ with
       | none =>
@@ -1820,7 +1821,8 @@ mp prove decodeEd25519PubBlobExec by
     cases h : ed25519PubBlobP (Window.rest r_data r) with
     | none => rfl
     | some p =>
-      simp only [ed25519PubBlobP, ed25519PubKeyLen, bindP, seqRightP, hlp, halg_eq,
+      simp only [ed25519PubBlobP, ed25519PubKeyLen, parser_bind, parser_seqRight, parser_pure, bindP,
+      seqRightP, hlp, halg_eq,
         beq_self_eq_true, guardP_true, pureP_eq] at h
       cases hlp2 : lengthPrefixed 32 _ with
       | none =>
@@ -1966,7 +1968,8 @@ mp prove decodeEd25519PubBlobExec by
       | false => exact absurd rfl hnt
       | true => exact of_decide_eq_true hb.symm
     have halg_eq := heq_alg h_readerEq.1 (by assumption) (by assumption) (by assumption)
-    simp only [ed25519PubBlobP, ed25519PubKeyLen, bindP, seqRightP, hlp, halg_eq,
+    simp only [ed25519PubBlobP, ed25519PubKeyLen, parser_bind, parser_seqRight, parser_pure, bindP,
+      seqRightP, hlp, halg_eq,
       beq_self_eq_true, guardP_true, pureP_eq, hlp2, htk32, decide_true]
 
 -- Encode a simple `ssh-ed25519 <base64>` `authorized_keys` line using `Base64.encodeBase64`.
@@ -2819,42 +2822,35 @@ public mp def decodeAuthEd25519LineExec (r : &mut Reader UInt8) (pkOut : &mut [U
           decodeAuthLine r.bytes = some ⟨none, pkOut'.toList.take ed25519PubKeyLen, cmt⟩ ∧
             r'.bytes = cmt) ∧
       (result = err () → True) : Result Unit Unit := do
-  match stripLineEnd (&mut r) maxAuthLineLen with
-  | err _ => return err ()
-  | ok _ =>
-    if r.len < 80 then
-      return err ()
-    let sp1 := findByte (&mut r) ' '
-    if sp1 != 11 then
-      return err ()
-    let mut algR := r.takeReader 11
-    if !readerEq (&mut algR) (&"ssh-ed25519") then
+  try stripLineEnd (&mut r) maxAuthLineLen
+  if r.len < 80 then
+    return err ()
+  let sp1 := findByte (&mut r) ' '
+  if sp1 != 11 then
+    return err ()
+  let mut algR := r.takeReader 11
+  if !readerEq (&mut algR) (&"ssh-ed25519") then
+    return err ()
+  r.advance 1
+  let sp2 := findByte (&mut r) ' '
+  if sp2 != ed25519PubB64Len then
+    return err ()
+  let mut b64R := r.takeReader ed25519PubB64Len
+  let mut blobBuf : Arr UInt8 51 := .replicate _ 0
+  let mut bw := blobBuf.writer
+  try Base64.decodeBase64 (&mut b64R) (&mut bw)
+  if bw.pos != ed25519PubBlobLen then
+    return err ()
+  let mut br := blobBuf.reader
+  try decodeEd25519PubBlobExec (&mut br) (&mut pkOut)
+  if r.len > 0 then
+    if r[0] != ' ' then
       return err ()
     r.advance 1
-    let sp2 := findByte (&mut r) ' '
-    if sp2 != ed25519PubB64Len then
+    if r.len == 0 then
       return err ()
-    let mut b64R := r.takeReader ed25519PubB64Len
-    let mut blobBuf : Arr UInt8 51 := .replicate _ 0
-    let mut bw := blobBuf.writer
-    match Base64.decodeBase64 (&mut b64R) (&mut bw) with
-    | err _ => return err ()
-    | ok _ =>
-      if bw.pos != ed25519PubBlobLen then
-        return err ()
-      let mut br := blobBuf.reader
-      match decodeEd25519PubBlobExec (&mut br) (&mut pkOut) with
-      | err _ => return err ()
-      | ok _ =>
-        if r.len > 0 then
-          if r[0] != ' ' then
-            return err ()
-          r.advance 1
-          if r.len == 0 then
-            return err ()
-        match validateAuthComment (&mut r) with
-        | err _ => return err ()
-        | ok _ => return ok ()
+  try validateAuthComment (&mut r)
+  return ok ()
 
 mp prove decodeAuthEd25519LineExec by
   mp_vcgen
@@ -3717,7 +3713,7 @@ private theorem kdf_none_close {bs mid tail : List UInt8}
     (h1 : lengthPrefixed maxKdfNameLen bs = some (noneBytes, mid))
     (h2 : lengthPrefixed maxKdfOptsLen mid = some ([], tail)) :
     kdfP bs = some (.none, tail) := by
-  simp only [kdfP, bindP, h1, h2, ↓reduceIte, pureP]
+  simp only [kdfP, parser_bind, parser_pure, parser_failure, bindP, h1, h2, ↓reduceIte, pureP]
 
 private theorem kdf_bcrypt_close {bs mid tail opts salt afterSalt : List UInt8}
     {rounds : UInt64}
@@ -3732,20 +3728,23 @@ private theorem kdf_bcrypt_close {bs mid tail opts salt afterSalt : List UInt8}
   have hrt : (UInt32.ofNat rounds.toNat).toNat = rounds.toNat := by
     have hlt := be4_lt h4
     simp only [UInt32.toNat_ofNat', Nat.mod_eq_of_lt hlt]
-  simp only [kdfP, bindP, h1, h2, hne, ↓reduceIte]
+  simp only [kdfP, parser_bind, parser_seqRight, parser_pure, parser_failure, bindP, h1, h2, hne,
+    ↓reduceIte]
   have hwin : within opts
-      (bindP (lengthPrefixed maxBcryptSaltLen) fun s =>
-        bindP u32BE fun r =>
-          seqRightP (guardP (decide (1 ≤ s.length ∧ 0 < r.toNat)))
-            (pureP (OpenSshKdf.bcrypt s r))) =
+      (do
+        let s ← lengthPrefixed maxBcryptSaltLen
+        let r ← u32BE
+        guardP (decide (1 ≤ s.length ∧ 0 < r.toNat))
+        pure (OpenSshKdf.bcrypt s r)) =
       some (OpenSshKdf.bcrypt salt rounds.toUInt32) := by
     rw [within_some]
     have hrt' : rounds.toUInt32.toNat = rounds.toNat := by
       have hlt := be4_lt h4
       change (UInt32.ofNat rounds.toNat).toNat = rounds.toNat
       simp only [UInt32.toNat_ofNat', Nat.mod_eq_of_lt hlt]
-    simp only [bindP, h3, u32BE, mapP, h4, seqRightP, guardP, hu32, hrt', hsalt, hrounds,
-      and_self, decide_true, ↓reduceIte, pureP]
+    simp only [parser_bind, parser_pure, bindP, h3, u32BE, mapP, h4, guardP, hu32, hrt', hsalt,
+      hrounds, and_self, decide_true, ↓reduceIte, pureP]
+  simp only [parser_bind, parser_pure] at hwin
   simp only [hwin, pureP]
 
 
@@ -3772,7 +3771,8 @@ private theorem env_pubBlobField {bs blob tail pk : List UInt8}
     (hlp : lengthPrefixed maxPubBlobLen bs = some (blob, tail))
     (hdec : decodeEd25519PubBlob blob = some pk) :
     ed25519PubBlobFieldP bs = some (pk, tail) := by
-  simp only [ed25519PubBlobFieldP, bindP, hlp, hdec, pureP]
+  simp only [ed25519PubBlobFieldP, parser_bind, parser_pure, parser_failure, bindP, hlp, hdec,
+    pureP]
 
 private mp def cipherBlockSizeExec (c : OpenSshCipher) ensures result = c.blockSize : usize :=
   match c with
@@ -4193,46 +4193,36 @@ private mp def decodeKdfExec (r : &mut Reader UInt8) (saltOut : &mut [UInt8]) re
         kdfP r.bytes = some (kd.toSpec (saltOut'.toList.take kd.saltLen), r'.bytes) ∧
           kd.saltLen ≤ maxBcryptSaltLen) ∧
       (result = err () → True) : Result Unit KdfData := do
-  match readBE4 (&mut r) with
-  | err _ => return err ()
-  | ok nameLen64 =>
-    let nameLen : usize := nameLen64.toUsize
-    if nameLen > maxKdfNameLen then
-      return err ()
-    if r.len < nameLen then
-      return err ()
-    let mut nameR := r.takeReader nameLen
-    if readerEq (&mut nameR) (&"none") then
-      match readBE4 (&mut r) with
-      | err _ => return err ()
-      | ok optsLen =>
-        if optsLen != 0 then
-          return err ()
-        return ok ⟨.none, 0, 0⟩
-    if readerEq (&mut nameR) (&"bcrypt") then
-      match readBE4 (&mut r) with
-      | err _ => return err ()
-      | ok optsLen64 =>
-        let optsLen : usize := optsLen64.toUsize
-        if optsLen > maxKdfOptsLen then
-          return err ()
-        if r.len < optsLen then
-          return err ()
-        let mut optsR := r.takeReader optsLen
-        match readLengthPrefixed (&mut optsR) maxBcryptSaltLen (&mut saltOut) with
-        | err _ => return err ()
-        | ok saltLen =>
-          if saltLen == 0 then
-            return err ()
-          match readBE4 (&mut optsR) with
-          | err _ => return err ()
-          | ok rounds64 =>
-            if rounds64 == 0 then
-              return err ()
-            if optsR.len != 0 then
-              return err ()
-            return ok ⟨.bcrypt, saltLen, rounds64.toUInt32⟩
+  let nameLen64 := try readBE4 (&mut r)
+  let nameLen : usize := nameLen64.toUsize
+  if nameLen > maxKdfNameLen then
     return err ()
+  if r.len < nameLen then
+    return err ()
+  let mut nameR := r.takeReader nameLen
+  if readerEq (&mut nameR) (&"none") then
+    let optsLen := try readBE4 (&mut r)
+    if optsLen != 0 then
+      return err ()
+    return ok ⟨.none, 0, 0⟩
+  if readerEq (&mut nameR) (&"bcrypt") then
+    let optsLen64 := try readBE4 (&mut r)
+    let optsLen : usize := optsLen64.toUsize
+    if optsLen > maxKdfOptsLen then
+      return err ()
+    if r.len < optsLen then
+      return err ()
+    let mut optsR := r.takeReader optsLen
+    let saltLen := try readLengthPrefixed (&mut optsR) maxBcryptSaltLen (&mut saltOut)
+    if saltLen == 0 then
+      return err ()
+    let rounds64 := try readBE4 (&mut optsR)
+    if rounds64 == 0 then
+      return err ()
+    if optsR.len != 0 then
+      return err ()
+    return ok ⟨.bcrypt, saltLen, rounds64.toUInt32⟩
+  return err ()
 
 mp prove decodeKdfExec by
   mp_vcgen
@@ -4394,7 +4384,8 @@ private theorem env_ok_close {raw r2 r3 r4 r5 r6 r7 : List UInt8}
     decodeOpenSshEnvelope raw = some ⟨cipher, kdf, pk, priv, tagBytes⟩ := by
   simp only [decodeOpenSshEnvelope, hlen, ↓reduceIte]
   rw [within_some]
-  simp only [openSshEnvelopeP, seqRightP, bindP, htag, hc_lp, hc_of, hkdf, guardP, hck,
+  simp only [openSshEnvelopeP, parser_bind, parser_seqRight, parser_pure, parser_failure,
+    seqRightP, bindP, htag, hc_lp, hc_of, hkdf, guardP, hck,
     hnk, beq_self_eq_true, hpk, hpriv, hpmin, hpmod, and_self, decide_true, ↓reduceIte,
     htake, pureP]
 
@@ -4515,61 +4506,41 @@ public mp def decodeOpenSshEnvelopeExec (r : &mut Reader UInt8)
       (result = err () → True) : Result Unit OpenSshEnvelopeData := do
   if r.len > maxKeyEnvelopeLen then
     return err ()
-  match expectTag (&mut r) (&"openssh-key-v1") with
-  | err _ => return err ()
-  | ok _ =>
-    match readU8 (&mut r) with
-    | err _ => return err ()
-    | ok nul =>
-      if nul != 0 then
-        return err ()
-      match readBE4 (&mut r) with
-      | err _ => return err ()
-      | ok cLen64 =>
-        let cLen : usize := cLen64.toUsize
-        if cLen > maxCipherNameLen then
-          return err ()
-        if r.len < cLen then
-          return err ()
-        let mut cR := r.takeReader cLen
-        match classifyCipherExec (&mut cR) with
-        | err _ => return err ()
-        | ok cipher =>
-          match decodeKdfExec (&mut r) (&mut saltOut) with
-          | err _ => return err ()
-          | ok kd =>
-            if !cipherKdfOkExec cipher kd.kind then
-              return err ()
-            match readBE4 (&mut r) with
-            | err _ => return err ()
-            | ok nkeys =>
-              if nkeys != 1 then
-                return err ()
-              match readBE4 (&mut r) with
-              | err _ => return err ()
-              | ok blobLen64 =>
-                let blobLen : usize := blobLen64.toUsize
-                if blobLen > maxPubBlobLen then
-                  return err ()
-                if r.len < blobLen then
-                  return err ()
-                let mut blobR := r.takeReader blobLen
-                match decodeEd25519PubBlobExec (&mut blobR) (&mut pkOut) with
-                | err _ => return err ()
-                | ok _ =>
-                  match readLengthPrefixed (&mut r) maxPrivSectionLen (&mut privOut) with
-                  | err _ => return err ()
-                  | ok privLen =>
-                    let bs := cipherBlockSizeExec cipher
-                    if privLen < openSshCheckintsBytes || privLen % bs != 0 then
-                      return err ()
-                    let needTag := cipherAuthLenExec cipher
-                    if r.len != needTag then
-                      return err ()
-                    match copyToSlice (&mut r) (&mut tagOut) with
-                    | err _ => return err ()
-                    | ok tagLen =>
-                      return ok ⟨cipher, kd.kind, kd.saltLen, kd.rounds, privLen, tagLen⟩
+  try expectTag (&mut r) (&"openssh-key-v1")
+  let nul := try readU8 (&mut r)
+  if nul != 0 then
+    return err ()
+  let cLen64 := try readBE4 (&mut r)
+  let cLen : usize := cLen64.toUsize
+  if cLen > maxCipherNameLen then
+    return err ()
+  if r.len < cLen then
+    return err ()
+  let mut cR := r.takeReader cLen
+  let cipher := try classifyCipherExec (&mut cR)
+  let kd := try decodeKdfExec (&mut r) (&mut saltOut)
+  if !cipherKdfOkExec cipher kd.kind then
+    return err ()
+  let nkeys := try readBE4 (&mut r)
+  if nkeys != 1 then
+    return err ()
+  let blobLen64 := try readBE4 (&mut r)
+  let blobLen : usize := blobLen64.toUsize
+  if blobLen > maxPubBlobLen then
+    return err ()
+  if r.len < blobLen then
+    return err ()
+  let mut blobR := r.takeReader blobLen
+  try decodeEd25519PubBlobExec (&mut blobR) (&mut pkOut)
+  let privLen := try readLengthPrefixed (&mut r) maxPrivSectionLen (&mut privOut)
+  let bs := cipherBlockSizeExec cipher
+  if privLen < openSshCheckintsBytes || privLen % bs != 0 then
+    return err ()
+  let needTag := cipherAuthLenExec cipher
+  if r.len != needTag then
+    return err ()
+  let tagLen := try copyToSlice (&mut r) (&mut tagOut)
+  return ok ⟨cipher, kd.kind, kd.saltLen, kd.rounds, privLen, tagLen⟩
 
 private theorem neg_true (h : ¬True) : False := h trivial
 
