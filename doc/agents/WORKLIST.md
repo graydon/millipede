@@ -46,16 +46,27 @@ At `fa948592` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100
     & public bridge lemmas (`4A`); `Kv` (`4B`) and `Lz4` (`4C`) migrated; `Ssh` &
     `Tests/LibCodec` deduplicated (`4D`); `WgProto` migrated & `doc/REFERENCE.md`/`doc/status.md`
     updated (`4E`).
-- **Next candidates (no active subagents):**
-  - Declarative `mp codec` Lean macro (generating `Parser`, `Format`, and `Reader`/`Writer`
-    codecs from one schema) and `mp.constantTime` `Reader` support.
-  - Stage 1 of `doc/plans/simd.md` (fixed-size SIMD vectors) or `doc/plans/32bit.md` (32-bit
-    targets).
-  - End-to-end SSH server/client wiring over `Transport` + `KexAuth` + `Channel` + `Keys` +
-    `Sftp`.
-- **Deferred owner decision:**
+- **Active workstreams (launched from `ad331303`):**
+  - **Workstream A (`subagent-ConstantTime-Reader-StickyWriter-Engineer-self-f56218f7`, `taskset -c 0-5`):**
+    `mp.constantTime` support for `Reader` and `StickyWriter` (`Meta/Label.lean`, `Lib/Writer.lean`,
+    `Lib/Codec.lean`, `Tests/MetaLabels.lean`, `Tests/LibCodec.lean`).
+  - **Workstream B (`subagent-Declarative-mp-codec-Engineer-self-5eca761d`, `taskset -c 6-11`):**
+    Declarative `mp codec` command (`Meta/Codec.lean`, `Meta.lean`, `Tests/Programs/MetaCodec.lean`).
+  - **Workstream C (`subagent-32-bit-Width-Parameterization-Engineer-self-56c99763`, `taskset -c 12-17`):**
+    Stage 1 of `doc/plans/32bit.md` (width parameterization of `Backend/`, `Compile/CCall.lean`, `Link/`).
+  - **Workstream D (`subagent-End-to-End-SSH-Wiring-Engineer-self-447216a8`, `taskset -c 18-23`):**
+    End-to-end SSH server/client wiring (`Examples/Ssh/Session.lean`, `SshServer.lean`,
+    `SshClient.lean`, `Tests/Programs/SshSession.lean`, `scripts/examples/ssh/run.sh`).
+- **Modularity audit:**
+  - 12-hour cron scheduled (`0 */12 * * *`). Baseline at `ad331303` (2026-12-24): `test-modularity.sh`,
+    `test-ref-guard.sh`, and `test-scan-seeds.sh` (10 seeds) all pass. `check-hooks.sh` reports the
+    pre-existing Dec 8 `/home/dev/.millipede-guard.pin` mismatch for 6 guard files modified Dec 8–18
+    (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`, `meta-files.txt`, `scan-seeds.sh`,
+    `test-multimodule.sh`); `core.hooksPath` is `scripts/githooks` and no guard files differ from `HEAD`.
+- **Deferred owner decisions:**
   - Decide whether `lean-fmt` layout (at `~/.local/bin/lean-fmt`, `line-width = 100`) supersedes the
     100k compiler line count before merging the 6 compiler formatting branches.
+  - SIMD (`doc/plans/simd.md`) remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
 
 ## Resource and memory cap
 
