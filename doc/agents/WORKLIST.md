@@ -81,10 +81,10 @@ At `fa948592` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 150
      `public` marks real cross-module interfaces and pass/headline theorems (and rebuilds shrink),
      and measure the reduction in exported theorems/declarations with `scripts/audit-surface.sh`.
   4. **Ergonomics (`Result` propagation sugar in `mp def` + `Monad Parser` for pure specs):**
-     add explicit `Result` early-return propagation sugar in `Millipede/Meta/Check.lean` (e.g.,
-     `let? x := e` / `try? e` or `try` desugaring cleanly to `match e with | err e => return err e
-     | ok x => ...` without identifier-lexer ambiguity from unspaced `e?`), preserving linearity,
-     borrow checking, `atomic`, and `vcgen` behavior with zero Core changes; convert
+     add Swift-like leading `try` propagation sugar (`let x := try e` and statement-form `try e`
+     without `catch`/`finally`, keeping `try ... catch` refused) in `Millipede/Meta/Check.lean`,
+     desugaring cleanly to `match e with | err e => return err e | ok x => ...` and preserving
+     linearity, borrow checking, `atomic`, and `vcgen` behavior with zero Core changes; convert
      `Millipede/Lib/Parser.lean`'s `abbrev Parser` to `@[expose] public def Parser` with `Monad`
      and `Alternative` instances and migrate pure spec parsers in `Examples/` off raw
      `bindP`/`pureP`/`failP`.
