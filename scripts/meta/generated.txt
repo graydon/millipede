@@ -1113,7 +1113,7 @@ Millipede.Tests.LibCodec.decodeDemoPacket.spec : <437 characters> #5254884408947
 Millipede.Tests.LibCodec.decodeDemoPacket.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "Millipede.Lib.Codec.readBE4") (Option.some Millipede.Lib.Codec.readBE4.coreSpec)     (ite (Eq sym "Millipede.Lib.Codec.copyToSlice") (Option.some Millipede.Lib.Codec.copyToSlice.coreSpec) Option.none) #10403885515053992
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.decodeDemoPacket.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.decodeDemoPacket.core_body✝ #17900032007095855464
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.decodeDemoPacket.core_body._@.Millipede.Tests.LibCodec._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <24805 characters> #11994780541288631659
-_private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.decodeDemoPacket_body._@.Millipede.Tests.LibCodec._hyg.1 : (r_data : Millipede.Slice UInt8) →   (r : Millipede.Window 0 r_data.len) →     Nat →       (out : Millipede.Slice UInt8) →         Option (Prod (Millipede.Result PUnit UInt64) (Prod (Millipede.Window r.lo r.hi) (Millipede.Arr UInt8 out.len))) #4736730984898494302 := <6817 characters> #3850414497583726061
+_private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.decodeDemoPacket_body._@.Millipede.Tests.LibCodec._hyg.1 : (r_data : Millipede.Slice UInt8) →   (r : Millipede.Window 0 r_data.len) →     Nat →       (out : Millipede.Slice UInt8) →         Option (Prod (Millipede.Result PUnit UInt64) (Prod (Millipede.Window r.lo r.hi) (Millipede.Arr UInt8 out.len))) #4736730984898494302 := <6817 characters> #469002749976888552
 ## Millipede.Tests.LibCodec Millipede.Tests.LibCodec.encodeDemoPacket
 Millipede.Tests.LibCodec.encodeDemoPacket : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     UInt64 →       Millipede.Slice UInt8 → Option (Prod Unit (Prod (Millipede.Arr UInt8 w_data.len) (Millipede.Window w.lo w.hi))) #7087066351542934424 := fun w_data w version payload =>   _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.encodeDemoPacket_body✝ w_data w version payload #10022391007325381484
 Millipede.Tests.LibCodec.encodeDemoPacket.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <990 characters> #6080586283020779123
@@ -1157,7 +1157,7 @@ Millipede.Tests.LibCodec.parseDemoBanner.spec : <381 characters> #13873293093244
 Millipede.Tests.LibCodec.parseDemoBanner.specs : Millipede.Core.Specs #91116433023271488 := <456 characters> #2534477182952876458
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.parseDemoBanner.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.parseDemoBanner.core_body✝ #1691057976008840971
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.parseDemoBanner.core_body._@.Millipede.Tests.LibCodec._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <31221 characters> #4988235169515196457
-_private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.parseDemoBanner_body._@.Millipede.Tests.LibCodec._hyg.1 : (r_data : Millipede.Slice UInt8) →   (r : Millipede.Window 0 r_data.len) →     Millipede.Slice UInt8 → Option (Prod (Millipede.Result PUnit Nat) (Millipede.Window r.lo r.hi)) #9576248967642012236 := <7595 characters> #13854521188413317260
+_private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.parseDemoBanner_body._@.Millipede.Tests.LibCodec._hyg.1 : (r_data : Millipede.Slice UInt8) →   (r : Millipede.Window 0 r_data.len) →     Millipede.Slice UInt8 → Option (Prod (Millipede.Result PUnit Nat) (Millipede.Window r.lo r.hi)) #9576248967642012236 := <7595 characters> #5090628697402861915
 ## Millipede.Tests.LibCodec Millipede.Tests.LibCodec.secretReaderSticky
 Millipede.Tests.LibCodec.secretReaderSticky : <569 characters> #2887856798905089365 := fun r_data r w_data w w_ok src out v =>   _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.secretReaderSticky_body✝ r_data r w_data w w_ok src out v #16484739361136934753
 Millipede.Tests.LibCodec.secretReaderSticky.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1638 characters> #4596434816801766664
@@ -1177,7 +1177,7 @@ Millipede.Tests.LibCodec.secretReaderSticky.sig : Millipede.Core.Sig #2713158258
 Millipede.Tests.LibCodec.secretReaderSticky.specs : Millipede.Core.Specs #91116433023271488 := <348 characters> #11386470156140138250
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.secretReaderSticky.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.secretReaderSticky.core_body✝ #17752982774692509702
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.secretReaderSticky.core_body._@.Millipede.Tests.LibCodec._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <15495 characters> #198389668847336823
-_private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.secretReaderSticky_body._@.Millipede.Tests.LibCodec._hyg.1 : <570 characters> #1900731354990076245 := <3817 characters> #16124344407195129435
+_private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.secretReaderSticky_body._@.Millipede.Tests.LibCodec._hyg.1 : <570 characters> #1900731354990076245 := <3817 characters> #17608456905633869548
 ## Millipede.Tests.LibCodec Millipede.Tests.LibCodec.writeSecretFrame
 Millipede.Tests.LibCodec.writeSecretFrame : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     Millipede.Slice UInt8 →       Millipede.Slice UInt8 → Option (Prod UInt64 (Prod (Millipede.Arr UInt8 w_data.len) (Millipede.Window w.lo w.hi))) #13950574461252351158 := fun w_data w tag key =>   _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.writeSecretFrame_body✝ w_data w tag key #5007299143872750051
 Millipede.Tests.LibCodec.writeSecretFrame.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <932 characters> #13529501986516737065
@@ -1221,7 +1221,7 @@ _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllBE.safe : _p
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllBE.sig : Millipede.Core.Sig #2713158258867833678 := <721 characters> #1692294060023261745
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllBE.spec : <411 characters> #9324571566029543278
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllBE.specs : Millipede.Core.Specs #91116433023271488 := <422 characters> #1180957687353573565
-_private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllBE_body._@.Millipede.Tests.LibCodec._hyg.1 : (r_data : Millipede.Slice UInt8) →   (r : Millipede.Window 0 r_data.len) → Option (Prod (Millipede.Result PUnit UInt64) (Millipede.Window r.lo r.hi)) #16794445051061406099 := <4090 characters> #11839361111169736137
+_private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllBE_body._@.Millipede.Tests.LibCodec._hyg.1 : (r_data : Millipede.Slice UInt8) →   (r : Millipede.Window 0 r_data.len) → Option (Prod (Millipede.Result PUnit UInt64) (Millipede.Window r.lo r.hi)) #16794445051061406099 := <4090 characters> #12405536255352835258
 ## Millipede.Tests.LibCodec _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllLEAndPrefixed
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllLEAndPrefixed : (r_data : Millipede.Slice UInt8) →   (r : Millipede.Window 0 r_data.len) →     (dst : Millipede.Slice UInt8) →       Option (Prod (Millipede.Result Unit UInt64) (Prod (Millipede.Window r.lo r.hi) (Millipede.Arr UInt8 dst.len))) #16357744310484350747 := fun r_data r dst => _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllLEAndPrefixed_body✝ r_data r dst #4476161557223988227
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllLEAndPrefixed.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <946 characters> #8913247008874839434
@@ -1243,7 +1243,7 @@ _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllLEAndPrefixe
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllLEAndPrefixed.sig : Millipede.Core.Sig #2713158258867833678 := <821 characters> #9381599977648073506
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllLEAndPrefixed.spec : <513 characters> #17515677828232929826
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllLEAndPrefixed.specs : Millipede.Core.Specs #91116433023271488 := <582 characters> #13380315688228854436
-_private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllLEAndPrefixed_body._@.Millipede.Tests.LibCodec._hyg.1 : (r_data : Millipede.Slice UInt8) →   (r : Millipede.Window 0 r_data.len) →     (dst : Millipede.Slice UInt8) →       Option (Prod (Millipede.Result PUnit UInt64) (Prod (Millipede.Window r.lo r.hi) (Millipede.Arr UInt8 dst.len))) #2957661617249840845 := <6900 characters> #16504703701596564024
+_private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readAllLEAndPrefixed_body._@.Millipede.Tests.LibCodec._hyg.1 : (r_data : Millipede.Slice UInt8) →   (r : Millipede.Window 0 r_data.len) →     (dst : Millipede.Slice UInt8) →       Option (Prod (Millipede.Result PUnit UInt64) (Prod (Millipede.Window r.lo r.hi) (Millipede.Arr UInt8 dst.len))) #2957661617249840845 := <6900 characters> #5765786385359543431
 ## Millipede.Tests.LibCodec _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readTagAndScan
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readTagAndScan : (r_data : Millipede.Slice UInt8) →   (r : Millipede.Window 0 r_data.len) →     Millipede.Slice UInt8 → Option (Prod (Millipede.Result Unit Nat) (Millipede.Window r.lo r.hi)) #3422431663215792694 := fun r_data r tagLit => _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readTagAndScan_body✝ r_data r tagLit #12257779331907951541
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readTagAndScan.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <837 characters> #3061460285976717445
@@ -1265,7 +1265,7 @@ _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readTagAndScan.safe
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readTagAndScan.sig : Millipede.Core.Sig #2713158258867833678 := <824 characters> #16860175983573959778
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readTagAndScan.spec : <488 characters> #16792025061904311930
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readTagAndScan.specs : Millipede.Core.Specs #91116433023271488 := <566 characters> #11042676575613079203
-_private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readTagAndScan_body._@.Millipede.Tests.LibCodec._hyg.1 : (r_data : Millipede.Slice UInt8) →   (r : Millipede.Window 0 r_data.len) →     Millipede.Slice UInt8 → Option (Prod (Millipede.Result PUnit Nat) (Millipede.Window r.lo r.hi)) #9576248967642012236 := <3531 characters> #3353322784698367923
+_private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.readTagAndScan_body._@.Millipede.Tests.LibCodec._hyg.1 : (r_data : Millipede.Slice UInt8) →   (r : Millipede.Window 0 r_data.len) →     Millipede.Slice UInt8 → Option (Prod (Millipede.Result PUnit Nat) (Millipede.Window r.lo r.hi)) #9576248967642012236 := <3531 characters> #16050218414721477752
 ## Millipede.Tests.LibCodec _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.writeAllPublic
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.writeAllPublic : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     Millipede.Slice UInt8 →       Millipede.Slice UInt8 → Option (Prod Bool (Prod (Millipede.Arr UInt8 w_data.len) (Millipede.Window w.lo w.hi))) #7951291128877095012 := fun w_data w src other =>   _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.writeAllPublic_body✝ w_data w src other #14569368295277374919
 _private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.writeAllPublic.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1030 characters> #17158693853894545589
@@ -4497,6 +4497,72 @@ Millipede.TestErgonomics.sumSlice.specs : Millipede.Core.Specs #9111643302327148
 _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.sumSlice.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.sumSlice.core_body✝ #9471759353427844839
 _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.sumSlice.core_body._@.Millipede.Tests.MetaErgonomics._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1758 characters> #13476848366449632957
 _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.sumSlice_body._@.Millipede.Tests.MetaErgonomics._hyg.1 : Millipede.Slice UInt8 → Option UInt8 #3048979258889751143 := <702 characters> #17581886073154326682
+## Millipede.Tests.MetaErgonomics Millipede.TestErgonomics.tryChain
+Millipede.TestErgonomics.tryChain : UInt32 → UInt32 → Option (Millipede.Result UInt8 UInt32) #10712825861107284825 := fun a b => _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryChain_body✝ a b #5397229853182002449
+Millipede.TestErgonomics.tryChain.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <469 characters> #12643982199994840444
+Millipede.TestErgonomics.tryChain.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryChain.core width     Millipede.TestErgonomics.tryChain.specs Millipede.TestErgonomics.tryChain.coreSpec #3163096244850917823
+Millipede.TestErgonomics.tryChain.CostLe : Prop #16206377925492777055 := <587 characters> #9416903975988456753
+Millipede.TestErgonomics.tryChain.DenoteEq : Prop #16206377925492777055 := <718 characters> #15650417731449511114
+Millipede.TestErgonomics.tryChain.Post : UInt32 → UInt32 → Millipede.Result UInt8 UInt32 → Prop #16425642255225626406 := fun a b result => True #15471829537939464557
+Millipede.TestErgonomics.tryChain.Pre : UInt32 → UInt32 → Prop #10518461901177074738 := fun a b => True #18197098856285239485
+Millipede.TestErgonomics.tryChain.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryChain.core width     Millipede.TestErgonomics.tryChain.specs Millipede.TestErgonomics.tryChain.coreSpec #9482608499406206264
+Millipede.TestErgonomics.tryChain.contract : Millipede.TestErgonomics.tryChain.Contract #8896108641260401757
+Millipede.TestErgonomics.tryChain.coreSpec : Millipede.Core.Spec #15653003677477802974 := <882 characters> #6706872594199349341
+Millipede.TestErgonomics.tryChain.cost : Nat #17138770655250818868 := 2048 #9101736557719625815
+Millipede.TestErgonomics.tryChain.cost_le : Millipede.TestErgonomics.tryChain.CostLe #6769546860885236337
+Millipede.TestErgonomics.tryChain.denote_eq : Millipede.TestErgonomics.tryChain.DenoteEq #1675770543755324758
+Millipede.TestErgonomics.tryChain.pre_of_isSome : (a b : UInt32) →   Eq (Option.isSome (Millipede.TestErgonomics.tryChain a b)) Bool.true → Millipede.TestErgonomics.tryChain.Pre a b #11036193028326516097
+Millipede.TestErgonomics.tryChain.safe : Millipede.TestErgonomics.tryChain.SafeGoal #2594082166971818239
+Millipede.TestErgonomics.tryChain.sig : Millipede.Core.Sig #2713158258867833678 := <421 characters> #10003877158237548331
+Millipede.TestErgonomics.tryChain.spec : ∀ (a b : UInt32),   Std.WP.Triple (Millipede.TestErgonomics.tryChain a b) (Millipede.TestErgonomics.tryChain.Pre a b)     (fun __mp_r => Millipede.TestErgonomics.tryChain.Post a b __mp_r) Lean.Order.bot #16776241624277863229
+Millipede.TestErgonomics.tryChain.specs : Millipede.Core.Specs #91116433023271488 := <438 characters> #6838691795523260385
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryChain.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryChain.core_body✝ #16277489563300889198
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryChain.core_body._@.Millipede.Tests.MetaErgonomics._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <11092 characters> #13743925126911673913
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryChain_body._@.Millipede.Tests.MetaErgonomics._hyg.1 : UInt32 → UInt32 → Option (Millipede.Result UInt8 UInt32) #10712825861107284825 := <2314 characters> #4474928812006214343
+## Millipede.Tests.MetaErgonomics Millipede.TestErgonomics.tryInBranch
+Millipede.TestErgonomics.tryInBranch : Bool → UInt32 → Option (Millipede.Result UInt8 UInt32) #6294446604926535510 := fun flag a => _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryInBranch_body✝ flag a #15030286382837597843
+Millipede.TestErgonomics.tryInBranch.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <494 characters> #3846360596525649224
+Millipede.TestErgonomics.tryInBranch.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryInBranch.core width     Millipede.TestErgonomics.tryInBranch.specs Millipede.TestErgonomics.tryInBranch.coreSpec #17764296411171215029
+Millipede.TestErgonomics.tryInBranch.CostLe : Prop #16206377925492777055 := <451 characters> #13184749720937238006
+Millipede.TestErgonomics.tryInBranch.DenoteEq : Prop #16206377925492777055 := <527 characters> #2646205133741499754
+Millipede.TestErgonomics.tryInBranch.Post : Bool → UInt32 → Millipede.Result UInt8 UInt32 → Prop #513895990504009509 := fun flag a result => True #3827965465662815088
+Millipede.TestErgonomics.tryInBranch.Pre : Bool → UInt32 → Prop #11334724626059571476 := fun flag a => True #11407381268564044339
+Millipede.TestErgonomics.tryInBranch.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryInBranch.core width     Millipede.TestErgonomics.tryInBranch.specs Millipede.TestErgonomics.tryInBranch.coreSpec #6441664013769150092
+Millipede.TestErgonomics.tryInBranch.contract : Millipede.TestErgonomics.tryInBranch.Contract #15693257194756002802
+Millipede.TestErgonomics.tryInBranch.coreSpec : Millipede.Core.Spec #15653003677477802974 := <914 characters> #7743349783348758002
+Millipede.TestErgonomics.tryInBranch.cost : Nat #17138770655250818868 := 1024 #413449494532711313
+Millipede.TestErgonomics.tryInBranch.cost_le : Millipede.TestErgonomics.tryInBranch.CostLe #16727952606319523315
+Millipede.TestErgonomics.tryInBranch.denote_eq : Millipede.TestErgonomics.tryInBranch.DenoteEq #6782543574047177554
+Millipede.TestErgonomics.tryInBranch.pre_of_isSome : (flag : Bool) →   (a : UInt32) →     Eq (Option.isSome (Millipede.TestErgonomics.tryInBranch flag a)) Bool.true →       Millipede.TestErgonomics.tryInBranch.Pre flag a #8278027689602985452
+Millipede.TestErgonomics.tryInBranch.safe : Millipede.TestErgonomics.tryInBranch.SafeGoal #4579244780800729838
+Millipede.TestErgonomics.tryInBranch.sig : Millipede.Core.Sig #2713158258867833678 := <422 characters> #8448696192550552612
+Millipede.TestErgonomics.tryInBranch.spec : ∀ (flag : Bool) (a : UInt32),   Std.WP.Triple (Millipede.TestErgonomics.tryInBranch flag a) (Millipede.TestErgonomics.tryInBranch.Pre flag a)     (fun __mp_r => Millipede.TestErgonomics.tryInBranch.Post flag a __mp_r) Lean.Order.bot #8429098108123112307
+Millipede.TestErgonomics.tryInBranch.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper")     (Option.some _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.coreSpec) Option.none #17850470017043110084
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryInBranch.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryInBranch.core_body✝ #7708738107260212927
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryInBranch.core_body._@.Millipede.Tests.MetaErgonomics._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <4012 characters> #479035305800398992
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryInBranch_body._@.Millipede.Tests.MetaErgonomics._hyg.1 : Bool → UInt32 → Option (Millipede.Result UInt8 UInt32) #6294446604926535510 := <1160 characters> #6339066571059530396
+## Millipede.Tests.MetaErgonomics Millipede.TestErgonomics.tryWithReader
+Millipede.TestErgonomics.tryWithReader : (c_data : Millipede.Slice UInt8) →   (c : Millipede.Window 0 c_data.len) → Option (Prod (Millipede.Result Unit UInt8) (Millipede.Window c.lo c.hi)) #7803520893325658218 := fun c_data c => _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryWithReader_body✝ c_data c #5067983100399171417
+Millipede.TestErgonomics.tryWithReader.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <631 characters> #2293313503913191492
+Millipede.TestErgonomics.tryWithReader.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryWithReader.core     width Millipede.TestErgonomics.tryWithReader.specs Millipede.TestErgonomics.tryWithReader.coreSpec #706722385606776883
+Millipede.TestErgonomics.tryWithReader.CostLe : Prop #16206377925492777055 := <377 characters> #15961084432427005651
+Millipede.TestErgonomics.tryWithReader.DenoteEq : Prop #16206377925492777055 := <443 characters> #14391081644445239809
+Millipede.TestErgonomics.tryWithReader.Post : (c_data : Millipede.Slice UInt8) →   (c : Millipede.Window 0 c_data.len) → Millipede.Result Unit UInt8 → Millipede.Window c.lo c.hi → Prop #17935804271660630471 := fun c_data c result c' => True #14692187846118222588
+Millipede.TestErgonomics.tryWithReader.Pre : (c_data : Millipede.Slice UInt8) → Millipede.Window 0 c_data.len → Prop #13347052838794702719 := fun c_data c => True #17783698703851380271
+Millipede.TestErgonomics.tryWithReader.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryWithReader.core width     Millipede.TestErgonomics.tryWithReader.specs Millipede.TestErgonomics.tryWithReader.coreSpec #10474139102601818736
+Millipede.TestErgonomics.tryWithReader.contract : Millipede.TestErgonomics.tryWithReader.Contract #11153757797817862288
+Millipede.TestErgonomics.tryWithReader.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1142 characters> #13273557959059892856
+Millipede.TestErgonomics.tryWithReader.cost : Nat #17138770655250818868 := 2048 #9101736557719625815
+Millipede.TestErgonomics.tryWithReader.cost_le : Millipede.TestErgonomics.tryWithReader.CostLe #11214976780944794097
+Millipede.TestErgonomics.tryWithReader.denote_eq : Millipede.TestErgonomics.tryWithReader.DenoteEq #1755452112581392743
+Millipede.TestErgonomics.tryWithReader.pre_of_isSome : (c_data : Millipede.Slice UInt8) →   (c : Millipede.Window 0 c_data.len) →     Eq (Option.isSome (Millipede.TestErgonomics.tryWithReader c_data c)) Bool.true →       Millipede.TestErgonomics.tryWithReader.Pre c_data c #1614770692344472351
+Millipede.TestErgonomics.tryWithReader.safe : Millipede.TestErgonomics.tryWithReader.SafeGoal #15838099966989888659
+Millipede.TestErgonomics.tryWithReader.sig : Millipede.Core.Sig #2713158258867833678 := <720 characters> #11341192667742434722
+Millipede.TestErgonomics.tryWithReader.spec : <301 characters> #1515262988024111684
+Millipede.TestErgonomics.tryWithReader.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "Millipede.TestErgonomics.atomicReaderPeek")     (Option.some Millipede.TestErgonomics.atomicReaderPeek.coreSpec) Option.none #16971308317753737098
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryWithReader.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryWithReader.core_body✝ #17637221336327861811
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryWithReader.core_body._@.Millipede.Tests.MetaErgonomics._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <4241 characters> #4512764876941100423
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryWithReader_body._@.Millipede.Tests.MetaErgonomics._hyg.1 : (c_data : Millipede.Slice UInt8) →   (c : Millipede.Window 0 c_data.len) → Option (Prod (Millipede.Result PUnit UInt8) (Millipede.Window c.lo c.hi)) #10195405668246692880 := <911 characters> #4929826284335918046
 ## Millipede.Tests.MetaErgonomics Millipede.TestErgonomics.writeBoxedField
 Millipede.TestErgonomics.writeBoxedField : {T : Type} →   {n : Nat} → Millipede.TestErgonomics.Boxed T n → Nat → T → Option (Prod Unit (Millipede.TestErgonomics.Boxed T n)) #124399929171309584 := fun {T} {n} b i x => _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.writeBoxedField_body✝ T n b i x #17386256411758416270
 Millipede.TestErgonomics.writeBoxedField.Agrees : {T : Type} → [Millipede.Data T] → {n : Nat} → Millipede.Core.FnMeaning → Prop #16863466413026521394 := <1370 characters> #10342807680857410586
@@ -4812,6 +4878,50 @@ _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.genPrivId.sig
 _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.genPrivId.spec : <343 characters> #13029618531946944386
 _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.genPrivId.specs : {T : Type} → [Millipede.Data T] → Millipede.Core.Specs #5748143877083669954 := fun {T} [Millipede.Data T] sym => Option.none #7344697882328820566
 _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.genPrivId_body._@.Millipede.Tests.MetaErgonomics._hyg.1 : {T : Type} → T → Option T #4016870932664463294 := fun {T} x =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   instAlternativeOption.pure x #14341708486880645969
+## Millipede.Tests.MetaErgonomics _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper : UInt32 → Option (Millipede.Result UInt8 UInt32) #12941350223064388687 := fun x => _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper_body✝ x #10264627854524366231
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <484 characters> #15818132764056587364
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.Contract : Prop #16206377925492777055 := <328 characters> #7740127247442382222
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.CostLe : Prop #16206377925492777055 := <327 characters> #7852673940310149957
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.DenoteEq : Prop #16206377925492777055 := <364 characters> #18207372277988071792
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.Post : UInt32 → Millipede.Result UInt8 UInt32 → Prop #16603361087926974868 := fun x result => True #16879906823579037099
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.Pre : UInt32 → Prop #11467097140229486937 := fun x => True #8916812034884278158
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.SafeGoal : Prop #16206377925492777055 := <323 characters> #11816731917792304103
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.contract : _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.Contract #4712826017052538303
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.core_body✝ #3901346001551845224
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.coreSpec : Millipede.Core.Spec #15653003677477802974 := <855 characters> #17479066016010957552
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.core_body._@.Millipede.Tests.MetaErgonomics._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <2721 characters> #5609269396771506965
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.cost_le : _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.CostLe #5379384061026672370
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.denote_eq : _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.DenoteEq #11655649900495555067
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.pre_of_isSome : (x : UInt32) →   Eq (Option.isSome (_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper x)) Bool.true →     _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.Pre x #13533041870959948002
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.safe : _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.SafeGoal #16784386944323910726
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.sig : Millipede.Core.Sig #2713158258867833678 := <344 characters> #7254355743045101925
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.spec : <331 characters> #13222349679687980483
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryHelper_body._@.Millipede.Tests.MetaErgonomics._hyg.1 : UInt32 → Option (Millipede.Result UInt8 UInt32) #12941350223064388687 := <347 characters> #12375856498322005760
+## Millipede.Tests.MetaErgonomics _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper : UInt32 → Option (Millipede.Result UInt8 Unit) #17901957325732970153 := fun x => _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper_body✝ x #11729435121782146081
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <492 characters> #14242095485002116288
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.Contract : Prop #16206377925492777055 := <340 characters> #10196165263598546272
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.CostLe : Prop #16206377925492777055 := <335 characters> #12522732490204315745
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.DenoteEq : Prop #16206377925492777055 := <372 characters> #11429423446519462059
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.Post : UInt32 → Millipede.Result UInt8 Unit → Prop #14253653896941048537 := fun x result => True #4097498672486740884
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.Pre : UInt32 → Prop #11467097140229486937 := fun x => True #8916812034884278158
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.SafeGoal : Prop #16206377925492777055 := <335 characters> #573660045396336595
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.contract : _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.Contract #369062848779253401
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.core_body✝ #14851862002685561290
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.coreSpec : Millipede.Core.Spec #15653003677477802974 := <865 characters> #1213334978680933000
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.core_body._@.Millipede.Tests.MetaErgonomics._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <2288 characters> #1536530497793152259
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.cost_le : _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.CostLe #15000264832421079051
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.denote_eq : _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.DenoteEq #7112048439382305143
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.pre_of_isSome : (x : UInt32) →   Eq (Option.isSome (_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper x)) Bool.true →     _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.Pre x #5947140125146983841
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.safe : _private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.SafeGoal #12888906378607871940
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.sig : Millipede.Core.Sig #2713158258867833678 := <314 characters> #4987154396152444293
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.spec : <343 characters> #13445666335169076694
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaErgonomics.0.Millipede.TestErgonomics.tryUnitHelper_body._@.Millipede.Tests.MetaErgonomics._hyg.1 : UInt32 → Option (Millipede.Result UInt8 PUnit) #10534644887494469230 := <336 characters> #2698556317869479640
 ## Millipede.Tests.MetaGapsA Millipede.Tests.MetaGapsA.badByteConv
 Millipede.Tests.MetaGapsA.badByteConv : Option UInt8 #1946176791857235065 := _private.Millipede.Tests.MetaGapsA.0.Millipede.Tests.MetaGapsA.badByteConv_body✝ #5070508738338003514
 Millipede.Tests.MetaGapsA.badByteConv.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <337 characters> #16652224065660031760

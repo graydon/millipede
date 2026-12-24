@@ -123,15 +123,18 @@ public def encodeTermModes : Format (List TermMode)
 `1..159` and trailing bytes after `TTY_OP_END`. -/
 @[expose]
 public def decodeTermModesFrom : Nat → Parser (List TermMode)
-  | 0 => failP
-  | fuel + 1 =>
-    bindP u8 fun op =>
-      if op = ttyOpEnd then seqRightP eofP (pureP [])
-      else
-        if op.toNat ≤ ttyOpMaxArg.toNat then
-          bindP be4 fun arg =>
-            bindP (decodeTermModesFrom fuel) fun tail => pureP (⟨op, UInt32.ofNat arg⟩ :: tail)
-        else failP
+  | 0 => failure
+  | fuel + 1 => do
+    let op ← u8
+    if op = ttyOpEnd then
+      eofP
+      pure []
+    else
+      if op.toNat ≤ ttyOpMaxArg.toNat then
+        let arg ← be4
+        let tail ← decodeTermModesFrom fuel
+        pure (⟨op, UInt32.ofNat arg⟩ :: tail)
+      else failure
 
 /-- Decode RFC 4254 §8 terminal modes bounded by `maxModesLen`. -/
 @[expose]
@@ -169,7 +172,8 @@ private theorem decodeTermModesFrom_fuel_mono {m1 m2 : Nat} {xs : List UInt8}
       | nil => simp [decodeTermModesFrom, bindP, u8] at h
       | cons op rest =>
         simp only [List.length_cons] at hx
-        simp only [decodeTermModesFrom, bindP, u8_cons] at h ⊢
+        simp only [decodeTermModesFrom, parser_bind, parser_pure, parser_failure, bindP, u8_cons]
+          at h ⊢
         by_cases h0 : op = ttyOpEnd
         · simpa [h0] using h
         · by_cases hle : op.toNat ≤ ttyOpMaxArg.toNat
@@ -207,7 +211,8 @@ private theorem decodeTermModesFrom_fuel_step {a b : Nat} {ys : List UInt8}
       | nil => simp [decodeTermModesFrom, bindP, u8] at hs
       | cons op rs =>
         simp only [List.length_cons] at hy
-        simp only [decodeTermModesFrom, bindP, u8_cons] at hs hn
+        simp only [decodeTermModesFrom, parser_bind, parser_pure, parser_failure, bindP, u8_cons]
+          at hs hn
         by_cases h0 : op = ttyOpEnd
         · rw [ite_eq_left h0] at hs hn
           rw [hs] at hn
@@ -267,7 +272,7 @@ private theorem decodeTermModesFrom_encode (fuel : Nat) (ms : List TermMode)
     cases fuel with
     | zero => omega
     | succ _ =>
-      simp [encodeTermModes, decodeTermModesFrom, fmtU8, bindP, seqRightP, u8, eofP, pureP]
+      simp [encodeTermModes, decodeTermModesFrom, fmtU8, bindP, u8, eofP, pureP]
   | cons m rest ih =>
     cases fuel with
     | zero => omega
@@ -282,7 +287,7 @@ private theorem decodeTermModesFrom_encode (fuel : Nat) (ms : List TermMode)
             simp at hfuel; omega)
           (fun x hx => hops x (by simp [hx]))
       simp only [encodeTermModes, fmtU8, List.cons_append, List.nil_append, decodeTermModesFrom,
-        bindP, u8_cons, hne, ↓reduceIte, hm.2]
+        parser_bind, parser_pure, parser_failure, bindP, u8_cons, hne, ↓reduceIte, hm.2]
       rw [be4_encode m.arg.toNat m.arg.toNat_lt (encodeTermModes rest)]
       dsimp only
       rw [hrest]
@@ -860,7 +865,8 @@ private theorem modesPrefix_step_some {k : Nat} {xs rem : List UInt8} {ms : List
     have hmid_dec :
       decodeTermModesFrom mid.length mid = some (⟨op, UInt32.ofNat arg⟩ :: ms, []) := by
       rw [hmid_len, hmid_eq]
-      simp only [decodeTermModesFrom, bindP, u8_cons, hne, ↓reduceIte, hle]
+      simp only [decodeTermModesFrom, parser_bind, parser_pure, parser_failure, bindP, u8_cons, hne,
+        ↓reduceIte, hle]
       rw [hbe]
       dsimp only
       rw [← decodeTermModesFrom_fuel_irrel (Nat.le_refl _) hrem_le]
@@ -884,7 +890,8 @@ private theorem modesPrefix_step_none {k : Nat} {xs rem : List UInt8} (hp : Mode
     have hmid_dec : decodeTermModesFrom mid.length mid = none := by
       have hmid_len : mid.length = tail.length + 1 := by simp [hmid_eq]
       rw [hmid_len, hmid_eq]
-      simp only [decodeTermModesFrom, bindP, u8_cons, hne, ↓reduceIte, hle]
+      simp only [decodeTermModesFrom, parser_bind, parser_pure, parser_failure, bindP, u8_cons, hne,
+        ↓reduceIte, hle]
       rw [hbe]
       dsimp only
       rw [← decodeTermModesFrom_fuel_irrel (Nat.le_refl _) hrem_le]
@@ -1096,7 +1103,7 @@ mp prove validateTermModes by
       have e1 : Window.rest _ _ = Window.rest r_data r' := hrest_eq (by assumption) (by assumption)
       have e2 : Window.rest _ _ = Window.rest r_data w := hrest_eq2 (by assumption) (by assumption)
       rw [← e1, hcons, e2, hnil, List.length_singleton, decodeTermModesFrom]
-      simp only [bindP, u8_cons, h_then, ↓reduceIte, seqRightP, eofP, pureP]
+      simp only [parser_bind, parser_pure, bindP, u8_cons, h_then, ↓reduceIte, eofP, pureP]
     obtain ⟨total, htot, hlen⟩ := modesPrefix_step_some hpref hrem
     refine ⟨by omega, ?_⟩
     rw [if_neg hf]
@@ -1161,7 +1168,7 @@ mp prove validateTermModes by
       | nil => simp [htl] at htl_len
       | cons _ _ =>
         rw [List.length_cons, decodeTermModesFrom]
-        simp only [bindP, u8_cons, h_then, ↓reduceIte, seqRightP, eofP]
+        simp only [parser_bind, parser_pure, bindP, u8_cons, h_then, ↓reduceIte, eofP]
     refine ⟨by omega, ?_⟩
     have hle256 : r.hi - r.lo ≤ 256 := by
       first
@@ -1196,7 +1203,8 @@ mp prove validateTermModes by
       decodeTermModesFrom (Window.rest r_data r').length (Window.rest r_data r') = none := by
       rw [← hrest_eq (by assumption) (by assumption), hcons, List.length_cons,
         decodeTermModesFrom]
-      simp only [bindP, u8_cons, hne0_fn h_else_6, ↓reduceIte]
+      simp only [parser_bind, parser_pure, parser_failure, bindP, u8_cons, hne0_fn h_else_6,
+        ↓reduceIte]
       have := hgt_fn h_then
       rw [if_neg (by omega)]
       rfl
@@ -1241,7 +1249,8 @@ mp prove validateTermModes by
       rw [hrest_eq (by assumption) (by assumption)] at hu1
       have hcons1 := (u8_eq_some _ _ _).mp hu1
       rw [hcons1, List.length_cons, decodeTermModesFrom]
-      simp only [bindP, u8_cons, hne0_fn h_else_6, ↓reduceIte, hle159 h_else_7]
+      simp only [parser_bind, parser_pure, parser_failure, bindP, u8_cons, hne0_fn h_else_6,
+        ↓reduceIte, hle159 h_else_7]
       rw [hrest_eq (by assumption) (by assumption)] at hbe_none
       rw [hrest_r (by assumption) (by assumption), hbe_none]
     refine ⟨by omega, ?_⟩
@@ -1583,31 +1592,13 @@ private mp def decodePtyBody (r : &mut Reader UInt8) (ch : UInt32) (wr : Bool)
           d.kind = reqKindPtyReq ∧ d.str1Len ≤ maxTermLen ∧ d.str2Len ≤ maxModesLen) ∧
     (result = err () → parseChannelReqBody (#b"pty-req").toList wr r.bytes = none) :
   Result Unit ChannelReqData := do
-  match readLengthPrefixed (&mut r) maxTermLen (&mut str1Out) with
-  | err _ =>
-    return err ()
-  | ok termLen =>
-    match readSshU32 (&mut r) with
-    | err _ =>
-      return err ()
-    | ok cols =>
-      match readSshU32 (&mut r) with
-      | err _ =>
-        return err ()
-      | ok rows =>
-        match readSshU32 (&mut r) with
-        | err _ =>
-          return err ()
-        | ok xpix =>
-          match readSshU32 (&mut r) with
-          | err _ =>
-            return err ()
-          | ok ypix =>
-            match readLengthPrefixed (&mut r) maxModesLen (&mut str2Out) with
-            | err _ =>
-              return err ()
-            | ok modesLen =>
-              return ok ⟨ch, reqKindPtyReq, wr, cols, rows, xpix, ypix, termLen, modesLen⟩
+  let termLen := try readLengthPrefixed (&mut r) maxTermLen (&mut str1Out)
+  let cols := try readSshU32 (&mut r)
+  let rows := try readSshU32 (&mut r)
+  let xpix := try readSshU32 (&mut r)
+  let ypix := try readSshU32 (&mut r)
+  let modesLen := try readLengthPrefixed (&mut r) maxModesLen (&mut str2Out)
+  return ok ⟨ch, reqKindPtyReq, wr, cols, rows, xpix, ypix, termLen, modesLen⟩
 
 mp prove decodePtyBody by
   mp_vcgen
