@@ -54,12 +54,14 @@ At `0179c326` (`main`, `gate: green` 27/27), `compiler` is `96,107` LOC (`<= 150
   - **Workstream D (`0179c326`):** End-to-end SSH server/client wiring (`Examples/Ssh/Session.lean`,
     `SshServer.lean`, `SshClient.lean`, `Sftp.lean` `mp unit`, `Tests/Programs/SshSession.lean`,
     `scripts/examples/ssh/run.sh`, `scripts/test-examples.sh`).
-- **Active workstreams (launched from `ad331303` / `0179c326`):**
+  - **Wave 2A — Auditability (`09d2fc56`):** `scripts/lib/Statements.lean --surface`,
+    `scripts/audit-surface.sh`, `scripts/loc.sh --breakdown`, and `doc/decisions.md` note.
+- **Active workstreams (launched from `ad331303` / `09d2fc56`):**
   - **Workstream B (`subagent-Declarative-mp-codec-Engineer-self-5eca761d`, `taskset -c 6-11`):**
     Declarative `mp codec` command (`Meta/Codec.lean`, `Meta.lean`, `Tests/Programs/MetaCodec.lean`).
-  - **Wave 2A — Auditability (`taskset -c 0-5`):**
-    `scripts/lib/Statements.lean --surface`, `scripts/audit-surface.sh`, `scripts/loc.sh --breakdown`,
-    and `doc/decisions.md` note.
+  - **Wave 2A — Ergonomics (`taskset -c 0-5`):**
+    Swift-like leading `try` in `Meta/Check.lean` and `Monad Parser` / `Alternative Parser` in
+    `Lib/Parser.lean` (`Tests/MetaErgonomics.lean`, `Tests/LibCodec.lean`, `Examples/Ssh/Channel.lean`).
 - **Modularity audit:**
   - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `6ee3eee9` (2026-12-24T06:34Z,
     covering `dc1b803e..6ee3eee9`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
@@ -70,30 +72,17 @@ At `0179c326` (`main`, `gate: green` 27/27), `compiler` is `96,107` LOC (`<= 150
     `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is `scripts/githooks` and no guard
     files differ from `HEAD`.
 - **Queued after active workstreams:**
-  1. **Auditability / reviewable-surface report (`scripts/audit-surface.sh` + `scripts/lib/Statements.lean --surface` + `scripts/loc.sh` breakdown):**
-     report `Defs / ThmStmts / ProofBodies` code lines per compiler directory, and walk the
-     transitive statement-type closure of the headline theorems (`x64_headline`, `a64_headline`,
-     `rv64_headline`, `a64_macos_headline`, `x64_windows_headline`, and `*_cheadline` pinned in
-     `Tests/Axioms.lean`) via `Statements.lean --surface` (documenting the read-only flag in
-     `doc/decisions.md`), showing the exact definitions a reviewer must read to understand what the
-     headline theorems claim, separate from subordinate lemmas and proof bodies.
-  2. **Apply `lean-fmt` (`~/.local/bin/lean-fmt`, `line-width = 100`) across the compiler** once
-     Workstreams A–D land, superseding the 6 pre-batch formatting branches (owner approved
+  1. **Apply `lean-fmt` (`~/.local/bin/lean-fmt`, `line-width = 100`) across the compiler** once
+     Workstream B and Wave 2A land, superseding the 6 pre-batch formatting branches (owner approved
      150,000 LOC ceiling on 2026-12-24).
-  3. **Tighten compiler modules off blanket `@[expose] public section`:**
+  2. **Tighten compiler modules off blanket `@[expose] public section`:**
      migrate the ~320 compiler files (`Core/`, `Compile/`, `Backend/`, `Target/`, `Object/`,
      `Link/`, `Translate/`, and `Meta/` where applicable) off blanket `public section`, marking
      internal helper theorems, proof-only invariants, and non-exported definitions `private` so
      `public` marks real cross-module interfaces and pass/headline theorems (and rebuilds shrink),
      and measure the reduction in exported theorems/declarations with `scripts/audit-surface.sh`.
-  4. **Ergonomics (`Result` propagation sugar in `mp def` + `Monad Parser` for pure specs):**
-     add Swift-like leading `try` propagation sugar (`let x := try e` and statement-form `try e`
-     without `catch`/`finally`, keeping `try ... catch` refused) in `Millipede/Meta/Check.lean`,
-     desugaring cleanly to `match e with | err e => return err e | ok x => ...` and preserving
-     linearity, borrow checking, `atomic`, and `vcgen` behavior with zero Core changes; convert
-     `Millipede/Lib/Parser.lean`'s `abbrev Parser` to `@[expose] public def Parser` with `Monad`
-     and `Alternative` instances and migrate pure spec parsers in `Examples/` off raw
-     `bindP`/`pureP`/`failP`.
+  3. **Stage 2+ of `doc/plans/32bit.md`:** `Obj.Machine.riscv32`, ELF32 encoding/decoding/loader
+     proofs in `Millipede/Object/`, and `RelocKind.abs32` in `Millipede/Object/Link.lean`.
 - **Deferred owner decision:**
   - SIMD (`doc/plans/simd.md`) remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
 
