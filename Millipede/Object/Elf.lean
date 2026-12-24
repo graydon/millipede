@@ -40,6 +40,26 @@ open Millipede.Obj Millipede.Bytes
 @[expose] public def entrySize : Nat :=
   24
 
+/-- The size of the ELF32 file header. -/
+@[expose] public def fileHeaderSize32 : Nat :=
+  52
+
+/-- The size of one ELF32 section header. -/
+@[expose] public def sectionHeaderSize32 : Nat :=
+  40
+
+/-- The size of one ELF32 program header. -/
+@[expose] public def programHeaderSize32 : Nat :=
+  32
+
+/-- The size of one ELF32 symbol. -/
+@[expose] public def symEntrySize32 : Nat :=
+  16
+
+/-- The size of one ELF32 relocation with addend. -/
+@[expose] public def relaEntrySize32 : Nat :=
+  12
+
 /-- The page size the executable's segments are aligned to. -/
 @[expose] public def pageSize : Nat :=
   4096
@@ -80,8 +100,11 @@ open Millipede.Obj Millipede.Bytes
 @[inherit_doc rAArch64_ABS64, expose] public def rAArch64_CALL26 : Nat :=
   283
 
-/-- Relocation types: `R_RISCV_64`, `R_RISCV_32_PCREL` and `R_RISCV_JAL`. -/
-@[expose] public def rRiscv_64 : Nat :=
+/-- Relocation types: `R_RISCV_32`, `R_RISCV_64`, `R_RISCV_32_PCREL` and `R_RISCV_JAL`. -/
+@[expose] public def rRiscv_32 : Nat :=
+  1
+
+@[inherit_doc rRiscv_32, expose] public def rRiscv_64 : Nat :=
   2
 
 @[inherit_doc rRiscv_64, expose] public def rRiscv_32_PCREL : Nat :=
@@ -107,6 +130,10 @@ open Millipede.Obj Millipede.Bytes
 /-- The ELF identification bytes: magic, 64-bit class, little-endian, version 1, System V ABI. -/
 @[expose] public def ident : List UInt8 :=
   [0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0] ++ zeros 8
+
+/-- The ELF32 identification bytes: magic, 32-bit class, little-endian, version 1, System V ABI. -/
+@[expose] public def ident32 : List UInt8 :=
+  [0x7f, 0x45, 0x4c, 0x46, 1, 1, 1, 0] ++ zeros 8
 
 /-- The fields of a file header that differ between files. This is data. -/
 public structure FileHeader where
@@ -137,6 +164,19 @@ public structure FileHeader where
     le 2 (if header.phnum = 0 then 0 else programHeaderSize) ++
     le 2 header.phnum ++
     le 2 (if header.shnum = 0 then 0 else sectionHeaderSize) ++
+    le 2 header.shnum ++
+    le 2 header.shstrndx
+
+/-- The 52 bytes of an ELF32 file header. -/
+@[expose] public def FileHeader.bytes32 (header : FileHeader) : List UInt8 :=
+  ident32 ++ le 2 header.fileType ++ le 2 header.machine.number ++ le 4 1 ++ le 4 header.entry ++
+    le 4 header.phoff ++
+    le 4 header.shoff ++
+    le 4 0 ++
+    le 2 fileHeaderSize32 ++
+    le 2 (if header.phnum = 0 then 0 else programHeaderSize32) ++
+    le 2 header.phnum ++
+    le 2 (if header.shnum = 0 then 0 else sectionHeaderSize32) ++
     le 2 header.shnum ++
     le 2 header.shstrndx
 
@@ -205,20 +245,29 @@ public structure SectionEntry where
     match (obj.symbols[reloc.symbol]?).bind Symbol.def? with
     | none => rX86_64_PLT32
     | some place => if isTextSection obj place.1 then rX86_64_PLT32 else rX86_64_PC32
-  | .x86_64, .call26 | .x86_64, .jal => 0
+  | .x86_64, .call26 | .x86_64, .jal | .x86_64, .abs32 => 0
   | .aarch64, .abs64 => rAArch64_ABS64
   | .aarch64, .pc32 => rAArch64_PREL32
   | .aarch64, .call26 => rAArch64_CALL26
-  | .aarch64, .jal => 0
+  | .aarch64, .jal | .aarch64, .abs32 => 0
   | .riscv64, .abs64 => rRiscv_64
   | .riscv64, .pc32 => rRiscv_32_PCREL
   | .riscv64, .jal => rRiscv_JAL
-  | .riscv64, .call26 => 0
+  | .riscv64, .call26 | .riscv64, .abs32 => 0
+  | .riscv32, .abs32 => rRiscv_32
+  | .riscv32, .pc32 => rRiscv_32_PCREL
+  | .riscv32, .jal => rRiscv_JAL
+  | .riscv32, .call26 | .riscv32, .abs64 => 0
 
 /-- The 24 bytes of one relocation with addend. -/
 @[expose] public def relocBytes (obj : Object) (reloc : Reloc) : List UInt8 :=
   le 8 reloc.offset ++ le 8 (elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc) ++
     leInt64 reloc.addend
+
+/-- The 12 bytes of one ELF32 relocation with addend. -/
+@[expose] public def relocBytes32 (obj : Object) (reloc : Reloc) : List UInt8 :=
+  le 4 reloc.offset ++ le 4 (elfSymbolIndex obj reloc.symbol * 2 ^ 8 + relocType obj reloc) ++
+    leInt32 reloc.addend
 
 /-- The ELF symbol type and binding of a symbol, packed as `st_info`. -/
 @[expose] public def symbolInfo (obj : Object) (sym : Symbol) : Nat :=
@@ -235,6 +284,13 @@ public structure SectionEntry where
   let shndx : Nat := if sym.def?.isSome then place.1 + 1 else 0
   le 4 nameOffset ++ le 1 (symbolInfo obj sym) ++ le 1 0 ++ le 2 shndx ++ le 8 place.2 ++
     le 8 sym.size
+
+/-- The 16 bytes of one ELF32 symbol, given the offset of its name. -/
+@[expose] public def symbolBytes32 (obj : Object) (nameOffset : Nat) (sym : Symbol) : List UInt8 :=
+  let place : Nat × Nat := sym.def?.getD (0, 0)
+  let shndx : Nat := if sym.def?.isSome then place.1 + 1 else 0
+  le 4 nameOffset ++ le 4 place.2 ++ le 4 sym.size ++ le 1 (symbolInfo obj sym) ++ le 1 0 ++
+    le 2 shndx
 
 /-- The sections of an object that have relocations, with their indices. -/
 @[expose] public def withRelocs (obj : Object) : List (Nat × Section) :=
@@ -344,13 +400,94 @@ public structure PlacedSection where
     shoff := headersOffset obj, shnum := (placedFile obj).length + 1,
     shstrndx := (placedFile obj).length }
 
-/-- The bytes of the ELF relocatable object of an object: its file header, its sections' contents
-and its section headers. This is the model that `writeRelocatable` is proved equal to. -/
-@[expose] public def relocatableBytes (obj : Object) : List UInt8 :=
+/-- The bytes of the ELF64 relocatable object of an object: its file header, its sections'
+contents and its section headers. -/
+@[expose] public def relocatableBytes64 (obj : Object) : List UInt8 :=
   (relocatableHeader obj).bytes ++
     (placedBodies fileHeaderSize (placedFile obj) ++
       zeros (headersOffset obj - placedEnd fileHeaderSize (placedFile obj)) ++
       headerTable obj)
+
+/-- The `.rela` section the ELF32 writer gives a section of an object with relocations. -/
+@[expose] public def relaEntry32 (obj : Object) (entry : Nat × Section) : SectionEntry :=
+  let body : List UInt8 :=
+    ((obj.relocs.filter fun reloc => reloc.sectionIdx = entry.1).map (relocBytes32 obj)).flatten
+  { name := ".rela" ++ entry.2.name, type := shtRela, flags := 0x40,
+    link := obj.sections.length + (withRelocs obj).length + 2, info := entry.1 + 1, align := 4,
+    entsize := relaEntrySize32, body := body, size := body.length }
+
+/-- The ELF32 symbol table of an object's file. -/
+@[expose] public def symbolTable32 (obj : Object) : List UInt8 :=
+  zeros symEntrySize32 ++
+    ((List.range (orderedSymbols obj).length).zip (orderedSymbols obj) |>.map fun entry =>
+        symbolBytes32 obj ((symbolNames obj).offset entry.1) entry.2).flatten
+
+/-- The section names' table of an ELF32 object's file. -/
+@[expose] public def sectionNames32 (obj : Object) : StringTable :=
+  StringTable.build
+    ((obj.sections.map objectSection ++ (withRelocs obj).map (relaEntry32 obj)).map
+        SectionEntry.name ++
+      [".note.GNU-stack", ".symtab", ".strtab", ".shstrtab"])
+
+/-- The sections of an ELF32 object's file that follow its relocation sections. -/
+@[expose] public def tailSections32 (obj : Object) : List SectionEntry :=
+  [{ name := ".note.GNU-stack", type := shtProgbits, flags := 0, align := 1, body := [],
+     size := 0 },
+    { name := ".symtab", type := shtSymtab, flags := 0,
+      link := obj.sections.length + (withRelocs obj).length + 3, info := 1 + localCount obj,
+      align := 4, entsize := symEntrySize32, body := symbolTable32 obj,
+      size := (symbolTable32 obj).length },
+    { name := ".strtab", type := shtStrtab, flags := 0, align := 1, body := (symbolNames obj).bytes,
+      size := (symbolNames obj).bytes.length },
+    { name := ".shstrtab", type := shtStrtab, flags := 0, align := 1,
+      body := (sectionNames32 obj).bytes, size := (sectionNames32 obj).bytes.length }]
+
+/-- The ELF32 sections of an object after the null section. -/
+@[expose] public def fileSections32 (obj : Object) : List SectionEntry :=
+  obj.sections.map objectSection ++ ((withRelocs obj).map (relaEntry32 obj) ++ tailSections32 obj)
+
+/-- The 40 bytes of an ELF32 section header, given the offset of the section's name. -/
+@[expose] public def sectionHeaderBytes32 (nameOffset : Nat) (placed : PlacedSection) :
+    List UInt8 :=
+  let entry : SectionEntry := placed.entry
+  le 4 nameOffset ++ le 4 entry.type ++ le 4 entry.flags ++ le 4 0 ++ le 4 placed.offset ++
+    le 4 entry.size ++
+    le 4 entry.link ++
+    le 4 entry.info ++
+    le 4 (max entry.align 1) ++
+    le 4 entry.entsize
+
+/-- The sections of an ELF32 object's file as the writer places them after the file header. -/
+@[expose] public def placedFile32 (obj : Object) : List PlacedSection :=
+  placeSections fileHeaderSize32 (fileSections32 obj)
+
+/-- The file offset of an ELF32 object's section header table, after the sections' contents. -/
+@[expose] public def headersOffset32 (obj : Object) : Nat :=
+  alignUp (placedEnd fileHeaderSize32 (placedFile32 obj)) 4
+
+/-- The section header table of an ELF32 object's file, the null header first. -/
+@[expose] public def headerTable32 (obj : Object) : List UInt8 :=
+  zeros sectionHeaderSize32 ++
+    ((List.range (placedFile32 obj).length).zip (placedFile32 obj) |>.map fun entry =>
+        sectionHeaderBytes32 ((sectionNames32 obj).offset entry.1) entry.2).flatten
+
+/-- The file header the ELF32 writer gives an object. -/
+@[expose] public def relocatableHeader32 (obj : Object) : FileHeader :=
+  { fileType := 1, machine := obj.machine, entry := 0, phoff := 0, phnum := 0,
+    shoff := headersOffset32 obj, shnum := (placedFile32 obj).length + 1,
+    shstrndx := (placedFile32 obj).length }
+
+/-- The bytes of the ELF32 relocatable object of an object. -/
+@[expose] public def relocatableBytes32 (obj : Object) : List UInt8 :=
+  (relocatableHeader32 obj).bytes32 ++
+    (placedBodies fileHeaderSize32 (placedFile32 obj) ++
+      zeros (headersOffset32 obj - placedEnd fileHeaderSize32 (placedFile32 obj)) ++
+      headerTable32 obj)
+
+/-- The bytes of the ELF relocatable object of an object: its file header, its sections' contents
+and its section headers. This is the model that `writeRelocatable` is proved equal to. -/
+@[expose] public def relocatableBytes (obj : Object) : List UInt8 :=
+  if obj.machine.is32Bit then relocatableBytes32 obj else relocatableBytes64 obj
 
 /-- The bytes of the ELF relocatable object of an object. -/
 @[expose] public def writeRelocatable (obj : Object) : ByteArray :=
@@ -379,8 +516,8 @@ and its section headers. This is the model that `writeRelocatable` is proved equ
 @[expose] public def stackHeaderBytes : List UInt8 :=
   le 4 ptGnuStack ++ le 4 6 ++ zeros 40 ++ le 8 16
 
-/-- The bytes of the ELF executable of an image, the model of `writeExecutable`. -/
-@[expose] public def executableBytes (image : Image) : List UInt8 :=
+/-- The bytes of the ELF64 executable of an image. -/
+@[expose] public def executableBytes64 (image : Image) : List UInt8 :=
   let phnum : Nat := image.segments.length + 1
   let headersEnd : Nat := fileHeaderSize + phnum * programHeaderSize
   let placed : List PlacedSegment := placeSegments pageSize headersEnd image.segments
@@ -390,6 +527,35 @@ and its section headers. This is the model that `writeRelocatable` is proved equ
       shstrndx := 0 }
   header.bytes ++ (placed.map loadHeaderBytes).flatten ++ stackHeaderBytes ++
     segmentBodies headersEnd placed
+
+/-- The 32 bytes of the ELF32 program header of a placed segment. -/
+@[expose] public def loadHeaderBytes32 (placed : PlacedSegment) : List UInt8 :=
+  let segment : Segment := placed.segment
+  le 4 ptLoad ++ le 4 placed.offset ++ le 4 segment.vaddr ++ le 4 segment.vaddr ++
+    le 4 segment.bytes.length ++
+    le 4 segment.memSize ++
+    le 4 (segmentFlags segment.kind) ++
+    le 4 pageSize
+
+/-- The ELF32 program header that makes the stack readable and writable but not executable. -/
+@[expose] public def stackHeaderBytes32 : List UInt8 :=
+  le 4 ptGnuStack ++ zeros 20 ++ le 4 6 ++ le 4 16
+
+/-- The bytes of the ELF32 executable of an image. -/
+@[expose] public def executableBytes32 (image : Image) : List UInt8 :=
+  let phnum : Nat := image.segments.length + 1
+  let headersEnd : Nat := fileHeaderSize32 + phnum * programHeaderSize32
+  let placed : List PlacedSegment := placeSegments pageSize headersEnd image.segments
+  let header : FileHeader :=
+    { fileType := if image.positionIndependent then 3 else 2, machine := image.machine,
+      entry := image.entry, phoff := fileHeaderSize32, phnum := phnum, shoff := 0, shnum := 0,
+      shstrndx := 0 }
+  header.bytes32 ++ (placed.map loadHeaderBytes32).flatten ++ stackHeaderBytes32 ++
+    segmentBodies headersEnd placed
+
+/-- The bytes of the ELF executable of an image, the model of `writeExecutable`. -/
+@[expose] public def executableBytes (image : Image) : List UInt8 :=
+  if image.machine.is32Bit then executableBytes32 image else executableBytes64 image
 
 /-- The bytes of the ELF executable of an image. -/
 @[expose] public def writeExecutable (image : Image) : ByteArray :=

@@ -130,7 +130,7 @@ public structure SectionHeader where
   match reloc.kind with
   | .pc32 => rel32Type reloc.addend
   | .abs64 => relAddr64
-  | .call26 | .jal => 0
+  | .call26 | .jal | .abs32 => 0
 
 /-- The 10 bytes of one relocation. -/
 @[expose] public def relocBytes (reloc : Reloc) : List UInt8 :=

@@ -66,6 +66,7 @@ public structure LinkOptions where
 /-- The width in bytes of the field a relocation patches. -/
 @[expose] public def fieldWidth : RelocKind → Nat
   | .pc32 => 4
+  | .abs32 => 4
   | .abs64 => 8
   | .call26 => 4
   | .jal => 4
@@ -300,6 +301,15 @@ bits. -/
     let value : Int := request.target + request.addend - request.place
     if -2 ^ 31 ≤ value ∧ value < 2 ^ 31 then pure (le 4 (value % 2 ^ 32).toNat)
     else throw s!"a relative relocation at {request.place} cannot reach {request.target}"
+  | .abs32 =>
+    if positionIndependent then
+      throw
+        s!"an absolute relocation at {request.place} needs a load-time fix-up, which a \
+        position independent executable without a dynamic loader cannot have"
+    else
+      let value : Int := request.target + request.addend
+      if 0 ≤ value ∧ value < 2 ^ 32 then pure (le 4 value.toNat)
+      else throw s!"an absolute relocation at {request.place} gives an address out of range"
   | .abs64 =>
     if positionIndependent then
       throw
@@ -456,7 +466,7 @@ four bytes there. RISC-V has none, since no RISC-V system needs imports. -/
             le 4 0xD61F0200 ++
             le 4 0,
         field := 20, addend := 0 }
-  | .riscv64 => none
+  | .riscv64 | .riscv32 => none
 
 /-- The local symbol of the word of the `index`-th import. -/
 @[expose] public def slotName (index : Nat) : String :=

@@ -94,6 +94,7 @@ def FieldHolds (request : FieldRequest) (field : List UInt8) : Prop :=
   match request.kind with
   | .pc32 =>
     field.length = 4 ∧ signed32 (leValue field) = request.target + request.addend - request.place
+  | .abs32 => field.length = 4 ∧ (leValue field : Int) = request.target + request.addend
   | .abs64 => field.length = 8 ∧ (leValue field : Int) = request.target + request.addend
   | .call26 =>
     field.length = 4 ∧
@@ -116,6 +117,9 @@ theorem relocField_holds {request : FieldRequest} {positionIndependent : Bool} {
   · exact
       ⟨length_le 4 _, by
         rw [leValue_le, signed32]; split <;> omega⟩
+  · exact
+      ⟨length_le 4 _, by
+        rw [leValue_le]; omega⟩
   · exact
       ⟨length_le 8 _, by
         rw [leValue_le]; omega⟩

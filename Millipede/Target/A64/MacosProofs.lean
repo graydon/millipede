@@ -991,7 +991,7 @@ private theorem fn_placed_user {position : Nat} {obj : Obj.Object} {fn : PlacedF
     (hrelocs :
       ∀ (r : AsmReloc),
         r ∈ fn.asm.relocs →
-          r.kind ≠ .abs64 ∧ r.offset + Linker.fieldWidth r.kind ≤ fn.asm.bytes.length) :
+          r.kind.isAbsolute = false ∧ r.offset + Linker.fieldWidth r.kind ≤ fn.asm.bytes.length) :
     ∃ addr bytes,
       m.link.symbolAddr fn.name = some addr ∧
         A64.target.codeAlign ∣ addr ∧

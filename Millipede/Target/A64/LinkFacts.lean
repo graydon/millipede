@@ -122,9 +122,8 @@ public theorem link_facts : link.Facts where
   loadEnv_noC _ _ _ := rfl
   offset_zero := laws.offset_zero
   relocs _ _ assembled reloc member :=
-    let ⟨width, fits⟩ := Backend.FixedAsm.relocs_fit fixedAsm_sound assembled reloc member
-    ⟨fun abs => by simp [abs, Linker.fieldWidth] at width, by
-      rw [width]; exact fits⟩
+    let ⟨width, fits, rel⟩ := Backend.FixedAsm.relocs_fit fixedAsm_sound assembled reloc member
+    ⟨rel, by rw [width]; exact fits⟩
   patch_eq _ _ _ _ := rfl
   fnAlign_pos := by decide
   cCall_appends _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).1

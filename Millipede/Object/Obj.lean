@@ -19,23 +19,41 @@ public inductive Machine where
   | aarch64
   /-- RISC-V 64, `EM_RISCV` -/
   | riscv64
+  /-- RISC-V 32, `EM_RISCV` -/
+  | riscv32
   deriving DecidableEq, Repr, Inhabited
+
+/-- Whether a machine uses 32-bit addresses and ELF32 objects. -/
+@[expose] public def Machine.is32Bit : Machine → Bool
+  | .riscv32 => true
+  | _ => false
 
 /-- The ELF machine number of a machine. -/
 @[expose] public def Machine.number : Machine → Nat
   | .x86_64 => 62
   | .aarch64 => 183
   | .riscv64 => 243
+  | .riscv32 => 243
 
-/-- The machine with an ELF machine number, if it is one Millipede knows. -/
+/-- The 64-bit machine with an ELF machine number, if it is one Millipede knows. -/
 @[expose] public def Machine.ofNumber : Nat → Option Machine
   | 62 => some .x86_64
   | 183 => some .aarch64
   | 243 => some .riscv64
   | _ => none
 
-public theorem Machine.ofNumber_number (machine : Machine) :
-    Machine.ofNumber machine.number = machine := by cases machine <;> rfl
+/-- The 32-bit machine with an ELF machine number, if it is one Millipede knows. -/
+@[expose] public def Machine.ofNumber32 : Nat → Option Machine
+  | 243 => some .riscv32
+  | _ => none
+
+public theorem Machine.ofNumber_number {machine : Machine} (h64 : machine.is32Bit = false) :
+    Machine.ofNumber machine.number = some machine := by
+  cases machine <;> simp_all [Machine.is32Bit, Machine.number, Machine.ofNumber]
+
+public theorem Machine.ofNumber32_number {machine : Machine} (h32 : machine.is32Bit = true) :
+    Machine.ofNumber32 machine.number = some machine := by
+  cases machine <;> simp_all [Machine.is32Bit, Machine.number, Machine.ofNumber32]
 
 /-- The kind of a section, which fixes its permissions when loaded. -/
 public inductive SectionKind where
@@ -78,6 +96,8 @@ public inductive RelocKind where
   /-- a 32-bit signed displacement from the end of the patched field, as `call rel32` uses;
   `R_X86_64_PLT32` or `R_X86_64_PC32` in ELF -/
   | pc32
+  /-- a 32-bit absolute address, `R_RISCV_32` -/
+  | abs32
   /-- a 64-bit absolute address, `R_X86_64_64` or `R_AARCH64_ABS64` -/
   | abs64
   /-- the AArch64 instruction `bl` to the address, whose field is the whole instruction word:
@@ -90,11 +110,17 @@ public inductive RelocKind where
   | jal
   deriving DecidableEq, Repr, Inhabited
 
+/-- Whether a relocation writes an absolute address rather than a relative offset or branch. -/
+@[expose] public def RelocKind.isAbsolute : RelocKind → Bool
+  | .abs32 | .abs64 => true
+  | .pc32 | .call26 | .jal => false
+
 /-- Whether a machine has a relocation of a kind: `call26` is AArch64's and `jal` is RISC-V's. -/
 @[expose] public def Machine.hasReloc : Machine → RelocKind → Bool
-  | .x86_64, .call26 | .x86_64, .jal => false
-  | .aarch64, .jal => false
-  | .riscv64, .call26 => false
+  | .x86_64, .call26 | .x86_64, .jal | .x86_64, .abs32 => false
+  | .aarch64, .jal | .aarch64, .abs32 => false
+  | .riscv64, .call26 | .riscv64, .abs32 => false
+  | .riscv32, .call26 | .riscv32, .abs64 => false
   | _, _ => true
 
 /-- A relocation: patch the bytes at `offset` of section `sectionIdx` with the address of symbol
