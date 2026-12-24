@@ -6,9 +6,9 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `fa948592` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 150,000`),
-`stdlib` is `25,182` LOC, `examples` is `58,159` LOC, and `tests` is `15,570` LOC.
-`scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`564` functions).
+At `dfb7c20d` (`main`, `gate: green` 27/27), `compiler` is `95,514` LOC (`<= 150,000`),
+`stdlib` is `25,254` LOC, `examples` is `58,159` LOC, and `tests` is `15,624` LOC.
+`scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`567` functions).
 `P2.2` (`Gzip` speedup + RFC 1952 `gunzip` proof, `dc1b803e`) and all stages of
 `doc/plans/codec.md` (`Stage 1`–`Stage 4`, ending at `fa948592`) are landed on `main`.
 
@@ -46,10 +46,10 @@ At `fa948592` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 150
     & public bridge lemmas (`4A`); `Kv` (`4B`) and `Lz4` (`4C`) migrated; `Ssh` &
     `Tests/LibCodec` deduplicated (`4D`); `WgProto` migrated & `doc/REFERENCE.md`/`doc/status.md`
     updated (`4E`).
+- **Completed (current batch):**
+  - **Workstream A (`dfb7c20d`):** `mp.constantTime` support for `Reader` and `StickyWriter`
+    (`Meta/{Label,Ir,Translate}.lean`, `Lib/{Writer,Codec}.lean`, `Tests/{MetaLabels,LibCodec}.lean`).
 - **Active workstreams (launched from `ad331303`):**
-  - **Workstream A (`subagent-ConstantTime-Reader-StickyWriter-Engineer-self-f56218f7`, `taskset -c 0-5`):**
-    `mp.constantTime` support for `Reader` and `StickyWriter` (`Meta/Label.lean`, `Lib/Writer.lean`,
-    `Lib/Codec.lean`, `Tests/MetaLabels.lean`, `Tests/LibCodec.lean`).
   - **Workstream B (`subagent-Declarative-mp-codec-Engineer-self-5eca761d`, `taskset -c 6-11`):**
     Declarative `mp codec` command (`Meta/Codec.lean`, `Meta.lean`, `Tests/Programs/MetaCodec.lean`).
   - **Workstream C (`subagent-32-bit-Width-Parameterization-Engineer-self-56c99763`, `taskset -c 12-17`):**
