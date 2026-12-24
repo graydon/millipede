@@ -1007,6 +1007,29 @@ def windowViews (ctx : CheckCtx) : Array LoopClause.WindowView := Id.run do
 def regLoopName (ctx : CheckCtx) (clause? : Option Syntax) (tag dflt : Name) : CheckM Name :=
   return (← clause?.mapM fun c => LoopClause.register c tag dflt (windowViews ctx)).getD dflt
 
+/-- Extract `e` from a bare `try e` (`doTry` or `termTry`) with no `catch` or `finally` clauses. -/
+def bareTryExpr? (stx : Syntax) : Option Term :=
+  if stx.isOfKind ``Lean.Parser.Term.doTry || stx.isOfKind ``Lean.Parser.Term.termTry then
+    if stx[2].getNumArgs == 0 && stx[3].getNumArgs == 0 then
+      let elems := doElems stx[1]
+      if elems.size == 1 then
+        match elems[0]! with
+        | `(doElem| $e:term) => some e
+        | _ => none
+      else none
+    else none
+  else none
+
+/-- Extract `(binding?, e)` from `try e`, `let [mut] x [: T] := try e`, or `let _ := try e`. -/
+def tryParts? (stx : Syntax) : Option (Option (Option Name × Option Term × Bool) × Term) :=
+  if let some e := bareTryExpr? stx then
+    some (none, e)
+  else if let some (x, t?, rhs, isMut) := letDeclParts? stx then
+    (bareTryExpr? rhs.raw).map fun e => (some (some x, t?, isMut), e)
+  else if let `(doElem| let _ := $rhs) := stx then
+    (bareTryExpr? rhs.raw).map fun e => (some (none, none, false), e)
+  else none
+
 mutual
 
 /-- Check a block whose value has type `valueTy`. -/
@@ -1020,6 +1043,40 @@ partial def checkBlock (ctx : CheckCtx) (elems : List Syntax) (valueTy : MTy) :
       if last && valueTy != .unit then
         throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
       return pre ++ (← checkBlock ctx' rest valueTy)
+    if let some (binding?, e) := tryParts? stx then
+      if last && valueTy != .unit then
+        throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
+      let ((scrut, okTy, fnErrTy), reqs) ← withRequires do
+        let .result fnErrTy _ := ctx.result
+          | throwErrorAt stx "`try` can only be used in a function returning `Result`, but \
+              {ctx.result.display} is returned"
+        let expected? ← match binding? with
+          | some (_, some t, _) => pure (some (.result fnErrTy (← checkType t)))
+          | _ => pure none
+        let scrut ← checkExpr ctx e expected?
+        let .result exprErrTy okTy := scrut.ty
+          | throwErrorAt e "`try` expects a `Result`, but this expression has type {scrut.ty.display}"
+        unless exprErrTy == fnErrTy do
+          throwErrorAt e "`try` expects error type {fnErrTy.display}, but this expression has \
+            error type {exprErrTy.display}"
+        return (scrut, okTy, fnErrTy)
+      let okId ← freshId
+      let errId ← freshId
+      let okArm ← match binding? with
+        | some (some x, _, true) =>
+          let (var, ctx') ← bindVar ctx x okTy true
+          let okBody ← checkBlock ctx' rest valueTy
+          pure (MatchArm.mk ``Millipede.Result.ok okId (some `__mp_try_ok) okTy
+            (.letDecl var.id x okTy true (.var okId `__mp_try_ok okTy) :: okBody))
+        | some (some x, _, false) =>
+          let ctx' := ctx.push { id := okId, name := x, ty := okTy, mutable := false }
+          pure (MatchArm.mk ``Millipede.Result.ok okId (some x) okTy
+            (← checkBlock ctx' rest valueTy))
+        | _ =>
+          pure (MatchArm.mk ``Millipede.Result.ok okId none okTy (← checkBlock ctx rest valueTy))
+      let errArm := MatchArm.mk ``Millipede.Result.err errId (some `__mp_try_err) fnErrTy
+        [.ret (.ctor ctx.result 1 ``Millipede.Result.err (.var errId `__mp_try_err fnErrTy))]
+      return reqs ++ [.matchEnum scrut [okArm, errArm]]
     if let `(doElem| let ⟨$xs,*⟩ := $e) := stx then
       let ((sts, ctx'), reqs) ← withRequires (destructStmt ctx xs.getElems e)
       return ← finish ctx' (reqs ++ sts)

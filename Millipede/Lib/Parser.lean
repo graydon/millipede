@@ -25,7 +25,8 @@ open Millipede.Lib
 /-! ## Core types -/
 
 /-- A parser consumes a prefix of a byte list and returns a value with the unread suffix. -/
-public abbrev Parser (α : Type) : Type :=
+@[expose]
+public def Parser (α : Type) : Type :=
   List UInt8 → Option (α × List UInt8)
 
 /-- A format serialises a value to a list of bytes. -/
@@ -90,6 +91,44 @@ public def optionalP {α : Type} (p : Parser α) : Parser (Option α) := fun bs 
   match p bs with
   | some (a, rest) => some (some a, rest)
   | none => some (none, bs)
+
+public instance : Monad Parser where
+  pure := pureP
+  bind := bindP
+  map := mapP
+  seqRight p q := seqRightP p (q ())
+
+public instance : Alternative Parser where
+  failure := failP
+  orElse p q := orElseP p (q ())
+
+@[simp]
+public theorem parser_pure {α : Type} (a : α) : (pure a : Parser α) = pureP a :=
+  rfl
+
+@[simp]
+public theorem parser_bind {α β : Type} (p : Parser α) (f : α → Parser β) :
+    (p >>= f) = bindP p f :=
+  rfl
+
+@[simp]
+public theorem parser_map {α β : Type} (f : α → β) (p : Parser α) :
+    (f <$> p) = mapP f p :=
+  rfl
+
+@[simp]
+public theorem parser_seqRight {α β : Type} (p : Parser α) (q : Parser β) :
+    (p *> q) = seqRightP p q :=
+  rfl
+
+@[simp]
+public theorem parser_failure {α : Type} : (failure : Parser α) = failP :=
+  rfl
+
+@[simp]
+public theorem parser_orElse {α : Type} (p q : Parser α) :
+    (p <|> q) = orElseP p q :=
+  rfl
 
 /-! ## Primitives -/
 

@@ -146,6 +146,40 @@ example :
     sepBy 0x2c u8 [0x61, 0x2c, 0x62, 0x2c, 0x63, 0x21] = some ([0x61, 0x62, 0x63], [0x21]) := by
   decide
 
+/-! ## `Monad Parser` and `Alternative Parser` `do`-notation tests -/
+
+private def pairU8Do : Parser (UInt8 × UInt8) := do
+  let a ← u8
+  let b ← u8
+  pure (a, b)
+
+example : pairU8Do [0x10, 0x20, 0x30] = some ((0x10, 0x20), [0x30]) :=
+  rfl
+
+example : pairU8Do [0x10] = none :=
+  rfl
+
+private def taggedChoiceDo : Parser UInt8 :=
+  (do tag [0x41]; u8) <|> (do tag [0x42]; u8)
+
+example : taggedChoiceDo [0x41, 0x05] = some (0x05, []) :=
+  rfl
+
+example : taggedChoiceDo [0x42, 0x09, 0x00] = some (0x09, [0x00]) :=
+  rfl
+
+example : taggedChoiceDo [0x43, 0x09] = none :=
+  rfl
+
+example : (do guardP false; u8) [0x01] = none :=
+  rfl
+
+example : ((failure : Parser UInt8) <|> pure 42) [0x01] = some (42, [0x01]) :=
+  rfl
+
+example : (Nat.toUInt8 <$> (be2 : Parser Nat)) [0x00, 0x2a, 0x99] = some (0x2a, [0x99]) :=
+  rfl
+
 example (bs : List UInt8) (v : Nat) (tail : List UInt8) (h : be4 bs = some (v, tail)) :
     v < 2 ^ 32 :=
   be4_lt h
