@@ -144,7 +144,7 @@ evidence about the target's machine, assembler and loader, and none of it is abo
 before selection. -/
 structure Facts : Prop where
   /-- the word size is 32 or 64 bits -/
-  wordBits_eq : L.wordBits = 32 ∨ L.wordBits = 64 := by decide
+  wordBits_eq : L.wordBits = 32 ∨ L.wordBits = 64
   /-- selection is correct and takes few machine steps, as `Backend.select_correct_within` proves it
   from the target's laws -/
   selectWithin : L.SelectCorrectWithin

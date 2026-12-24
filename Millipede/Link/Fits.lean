@@ -136,7 +136,7 @@ when passed what fits it gives representable results: the input of a well-formed
 fits, by `argsView_fits`, and what the meaning gives back encodes at the sizes of the call's spans
 and result class. -/
 theorem _root_.Millipede.TypeSound.MeaningFits.representable (width : Core.Width := .w64)
-    (h64 : width = .w64 := by rfl) {sig : Core.Sig}
+    (h64 : width = .w64) {sig : Core.Sig}
     {meaning : Core.FnMeaning} (fits : MeaningFits sig meaning) :
     MeaningRepresentable sig meaning width := by
   subst h64

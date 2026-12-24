@@ -449,12 +449,12 @@ def X64.reactorRun : ReactorRun X64.link where
 address for a symbol and signature is `CEntry.ofSig` of them, and the target's call of it means
 `cCallMeaning`, so `Pending.CCall.of_table` gives the claim. -/
 theorem Compose.x64_ccall : Pending.CCall.Statement X64.link :=
-  Pending.CCall.of_table X64.cEntryAt (fun _ _ _ _ made => made) fun _ _ => rfl
+  Pending.CCall.of_table X64.cEntryAt (fun _ _ _ _ made => made) (fun _ _ => rfl) rfl
 
 /-- **The headline theorem of x86-64 Linux**: it is
 `Compose.link_headline` for `X64.link`, whose machine `reactorSim` proves simulates the source
 reactor. -/
 theorem Compose.x64_headline : Headline.Statement X64.linux :=
-  Compose.link_headline X64.link_facts (reactorSim X64.link_facts X64.reactorRun)
+  Compose.link_headline X64.link_facts (fun h => reactorSim X64.link_facts X64.reactorRun h rfl) rfl
 
 end Millipede.Link

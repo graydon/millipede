@@ -33,7 +33,7 @@ the root up, and the stack pointer stays between the callee's entry and the root
 theorem call_enters (laws : L.Laws) (patterns : L.Patterns) (code : ReactorCode L run)
     (fits : StackFits L run) {callee : Callee} (reaches : code.CallReaches callee)
     (aligned : run.rootAddr L % 16 = 0) (retBytes_le : L.retBytes ≤ 8)
-    (h64 : L.wordBits = 64 := by decide)
+    (h64 : L.wordBits = 64)
     {state : L.State} {pc : Nat} (frame : code.InFrame state)
     (atCall : L.pc state = codeAddr code.placement code.asm pc L.wordBits)
     (getAt : (L.reactorInstrs (run.stub L.width))[pc]? = some (L.kit.call callee.sym))

@@ -226,7 +226,7 @@ may write overlaps, because the mappings are disjoint. -/
 theorem textCode_in {L : LinkTarget} {env : L.Env}
     (executable : ∀ addr count, L.executable env addr count =
       (List.range count).all fun i => l.loaded.executableRegions.any (·.contains (addr + i)))
-    (h64 : L.wordBits = 64 := by decide) :
+    (h64 : L.wordBits = 64) :
     L.CodeIn env l.loaded.memory l.textCode := by
   intro piece member
   simp only [textCode, List.mem_flatMap, List.mem_filter, List.mem_range, List.mem_map,
@@ -790,7 +790,7 @@ symbol, which is the loader's entry. The stacks of `init` and `step` are within 
 which fits the loader's stack region, and within the stack bound when there is one. -/
 theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
     (assumptions : run.Assumptions L.target) (linked : run.CLinked L) {steps : List CompileStep}
-    (compiles : Steps L.toolchain run.units steps) (h64 : L.wordBits = 64 := by decide) :
+    (compiles : Steps L.toolchain run.units steps) (h64 : L.wordBits = 64) :
     Nonempty (ProgramBuilt L run steps) := by
   obtain ⟨linux⟩ := linkUnits_linux assumptions.links
   obtain ⟨-, resolution, resolved, -, -, start, startFound, -, entryIs, -, -⟩ :=

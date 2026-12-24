@@ -412,7 +412,7 @@ theorem trap_step : ∀ env placement instrs asm state i vals outcome,
           target.mem final = outcome.mem ∧ (∀ a, target.undef final a = false) ∧
           target.world final = outcome.world ∧ target.exitStatus final = none) := by
   intro env placement instrs asm state i vals outcome placed hget hpc hrun hready _ hperform
-  obtain ⟨number, rest, rfl, ready⟩ := SyscallAbi.ready_of (abi := syscallAbi) (regs := state.regs) rfl rfl hready
+  obtain ⟨number, rest, rfl, ready⟩ := SyscallAbi.ready_of (abi := syscallAbi) (regs := state.regs) rfl rfl hready (by decide)
   have hsys : syscallAbi.perform env.syscalls env.oracle { regs := state.regs, mem := state.mem, world := state.world } = _ :=
     SyscallAbi.perform_ready ready hperform
   have hstep := At.step ⟨placed, hrun, hpc⟩ hget (machInstr := .plain .svc) rfl rfl

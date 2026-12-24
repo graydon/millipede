@@ -277,8 +277,7 @@ theorem call_answers (proved : L.Facts) {code : ReactorCode L run} (fits : Stack
     (encoded : run.entry.root.encode L.width root = some bytes)
     (held : (L.mem entry).readBytes (run.rootAddr L) bytes.length = bytes) {r : Core.CallResult}
     (called : callee.meaning [root] (L.world entry) = some r)
-    (belowBits : run.config.stackTop < 2 ^ L.wordBits := by
-      have := fits.below; rcases proved.wordBits_eq with h | h <;> simp_all <;> omega) :
+    (belowBits : run.config.stackTop < 2 ^ L.wordBits) :
     ∃ (steps : Nat) (final : L.State), L.stepN (run.env L) steps entry = some final ∧
       (∀ c, callee.cost = some c → steps ≤ c) ∧
       L.SpWithin (run.env L) entry steps (run.rootAddr L - callee.need) (run.rootAddr L) ∧
@@ -379,7 +378,7 @@ first that ends the process, to matched states, within the step bound, keeping t
 between the lowest the program reaches and the top of the stack. -/
 theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : ReactorRun L)
     (assumptions : run.Assumptions L.target) (code : ReactorCode L run)
-    (h64 : L.wordBits = 64 := by decide) {source next : Reactor.State}
+    (h64 : L.wordBits = 64) {source next : Reactor.State}
     {state : L.State} {events : List Event} (matched : code.Match (runs.loopAddr code) source state)
     (stepped : Reactor.transition Backend.linuxExits (run.meaning run.oracle) run.entry source = some { events, next }) :
     ∃ (steps : Nat) (state' : L.State), 0 < steps ∧ (run.machine L).StarN steps state events state' ∧
@@ -435,7 +434,7 @@ theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : 
 each step with at least one step of the machine. -/
 def sim (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : ReactorRun L)
     (code : ReactorCode L run) (assumptions : run.Assumptions L.target)
-    (h64 : L.wordBits = 64 := by decide) :
+    (h64 : L.wordBits = 64) :
     Sim.ForwardSim (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L) where
   Index := Unit; order _ _ := False; wf := ⟨fun index => ⟨index, fun _ smaller => smaller.elim⟩⟩
   Match _ := code.Match (runs.loopAddr code); halted := fun matched ⟨_, eq⟩ => (eq ▸ matched).1
@@ -446,7 +445,7 @@ def sim (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : ReactorR
 /-- A matched machine state has the stack pointer between the lowest the program reaches and the
 top of the stack. -/
 theorem match_spIn (runs : ReactorRun L) (assumptions : run.Assumptions L.target)
-    (code : ReactorCode L run) (h64 : L.wordBits = 64 := by decide)
+    (code : ReactorCode L run) (h64 : L.wordBits = 64)
     {source : Reactor.State} {state : L.State}
     (matched : code.Match (runs.loopAddr code) source state) : L.SpIn code.lowest run.config.stackTop state :=
   have fits := code.stackFits runs.frameHoldsRoot assumptions
@@ -472,7 +471,7 @@ target runs its own reactor as `ReactorRun` says. The simulation starts matched,
 of the reactor within the step bound and keeps the stack pointer within the stack bound at matched
 states and along every answer. -/
 theorem reactorSim {L : LinkTarget} (proved : L.Facts) (runs : ReactorRun L) (placed : ReactorCode.Holds L)
-    (h64 : L.wordBits = 64 := by decide) : ReactorSim L :=
+    (h64 : L.wordBits = 64) : ReactorSim L :=
   fun run assumptions linked => let ⟨code⟩ := placed run assumptions linked; let adds := linked.stepEvents
   ⟨code.sim proved adds runs assumptions h64, (),
     (let ⟨_, found, zero, _⟩ := linkUnits_root assumptions.links; have starts := assumptions.starts

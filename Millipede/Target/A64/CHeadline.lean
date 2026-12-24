@@ -43,6 +43,6 @@ reactor, and for whose entries of C functions `A64.link_cfacts` proves what the 
 needs. -/
 theorem Compose.a64_cheadline : Headline.CStatement A64.link :=
   Compose.link_cheadline A64.link_facts A64.link_cfacts
-    (reactorSim A64.link_facts A64.reactorRun)
+    (fun h => reactorSim A64.link_facts A64.reactorRun h rfl) rfl
 
 end Millipede.Link

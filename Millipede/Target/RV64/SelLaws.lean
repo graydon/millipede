@@ -539,7 +539,7 @@ theorem trap_step : ∀ env placement instrs asm state i vals outcome, target.Pl
   intro env placement instrs asm (state : MachState) i vals outcome placed hget hpc hrun hready _
     hperform
   obtain ⟨number, rest, rfl, ready⟩ :=
-    SyscallAbi.ready_of (abi := syscallAbi) (regs := state.get) rfl rfl hready
+    SyscallAbi.ready_of (abi := syscallAbi) (regs := state.get) rfl rfl hready (by decide)
   have hsys : syscallAbi.perform env.syscalls env.oracle
       { regs := state.get, mem := state.mem, world := state.world } = _ :=
     SyscallAbi.perform_ready ready hperform

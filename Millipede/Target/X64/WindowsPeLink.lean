@@ -536,9 +536,9 @@ theorem userCode_in {env : MachEnv}
       (List.range count).all fun i => loaded.executableRegions.any fun x => x.contains (addr + i)) :
     windowsTarget.CodeIn (env, loaded) loaded.memory m.userCode := by
   have hbaseIn : X64.link.CodeIn env m.link.loaded.memory m.link.textCode :=
-    m.link.textCode_in fun addr count => by
+    m.link.textCode_in (fun addr count => by
       change X64.executable env addr count = _
-      simpa [m.execRegionsEq] using hexec addr count
+      simpa [m.execRegionsEq] using hexec addr count) rfl
   intro piece hp
   simp only [userCode, List.mem_filter, decide_eq_true_eq] at hp
   obtain ⟨htc, habove⟩ := hp

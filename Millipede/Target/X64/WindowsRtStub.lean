@@ -24,6 +24,7 @@ def winStackPad (built : Link.Build) : Nat :=
 def windowsProgram (run : Link.HeadlineRun) {objects : List Obj.Object} {opts : Linker.LinkOptions}
     {image : Obj.Image} (m : PeLoadedLink objects opts image run.config run.loaded) :
     Link.ProgramCode windowsLink where
+  hbits := rfl
   env := run.env windowsLink
   code := m.userCode
   symbolAddr := m.link.symbolAddr

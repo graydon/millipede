@@ -606,12 +606,12 @@ namespace Millipede.Link.Compose
 `Compose.link_headline` for `A64.link`, whose machine `reactorSim` proves simulates the source
 reactor. -/
 theorem a64_headline : Headline.Statement A64.linux :=
-  Compose.link_headline A64.link_facts (reactorSim A64.link_facts A64.reactorRun)
+  Compose.link_headline A64.link_facts (fun h => reactorSim A64.link_facts A64.reactorRun h rfl) rfl
 
 /-- **The machine's call of C on AArch64 is Core's extern call.** The entry the table marks at an
 address for a symbol and signature is `CEntry.ofSig` of them, and the target's call of it means
 `cCallMeaning`, so `Pending.CCall.of_table` gives the claim. -/
 theorem a64_ccall : Pending.CCall.Statement A64.link :=
-  Pending.CCall.of_table Backend.MachEnv.cEntryAt (fun _ _ _ _ made => made) fun _ _ => rfl
+  Pending.CCall.of_table Backend.MachEnv.cEntryAt (fun _ _ _ _ made => made) (fun _ _ => rfl) rfl
 
 end Millipede.Link.Compose

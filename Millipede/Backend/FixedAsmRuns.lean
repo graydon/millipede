@@ -645,7 +645,7 @@ theorem SyscallAbi.ready_of {R : Type} {wordBits : Nat} {abi : SyscallAbi R}
       regs abi.numberReg = some (BitVec.ofNat wordBits native) ∧
       linuxSyscallArity number.toNat = some rest.length ∧
       ∀ i (h : i < rest.length) (h' : i < abi.argRegs.length), regs abi.argRegs[i] = some rest[i])
-    (h32 : 32 ≤ wordBits := by decide) :
+    (h32 : 32 ≤ wordBits) :
     ∃ number rest, vals = number :: rest ∧ abi.Ready regs number rest := by
   obtain ⟨number, rest, native, rfl, hgeneric, hreg, harity, hargs⟩ := h
   have hlt32 : native < 2 ^ 32 := by

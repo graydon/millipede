@@ -20,13 +20,13 @@ open Millipede Millipede.Link
 /--
 info: Millipede.Link.FnBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts) (fn : FnBuild program)
   (facts : FnFacts program fn) (callees : ∀ (sym : String), sym ∈ fn.sourceCalls → program.Realises sym)
-  (h64 : L.width = Core.Width.w64 := by rfl) : program.Realises fn.src.name
+  (h64 : L.width = Core.Width.w64) : program.Realises fn.src.name
 -/
 #guard_msgs in #check FnBuild.realises
 
 /--
 info: Millipede.Link.UnitBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts)
-  (unit : UnitBuild program) (linked : UnitLinked program unit.step) (h64 : L.width = Core.Width.w64 := by rfl)
+  (unit : UnitBuild program) (linked : UnitLinked program unit.step) (h64 : L.width = Core.Width.w64)
   (fn : FnBuild program) : fn ∈ unit.fns → program.Realises fn.src.name
 -/
 #guard_msgs in #check UnitBuild.realises
@@ -316,8 +316,7 @@ info: @programBuilt : ∀ {L : LinkTarget},
       HeadlineRun.Assumptions L.target run →
         HeadlineRun.CLinked L run →
           ∀ {steps : List CompileStep},
-            Steps L.toolchain run.units steps →
-              autoParam (L.wordBits = 64) programBuilt._auto_1 → Nonempty (ProgramBuilt L run steps)
+            Steps L.toolchain run.units steps → L.wordBits = 64 → Nonempty (ProgramBuilt L run steps)
 -/
 #guard_msgs in #check @programBuilt
 

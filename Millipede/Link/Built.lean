@@ -121,7 +121,7 @@ applies to the build `unitBuilt` gives. A compile with a function that is not ge
 generic function, as `StepFacts.concrete` says. -/
 theorem realise_steps {L : LinkTarget} (proved : L.Facts)
     {run : HeadlineRun} {steps : List CompileStep} (built : ProgramBuilt L run steps)
-    (linked : StepsLinked L run steps) (h64 : L.width = .w64 := by rfl) :
+    (linked : StepsLinked L run steps) (h64 : L.width = .w64) :
     ∀ step ∈ steps, ∀ f ∈ step.module.fns, f.params.isEmpty = true →
       built.program.Realises f.name := fun step member => by
   obtain ⟨index, found⟩ := List.getElem?_of_mem member
@@ -172,7 +172,7 @@ theorem entryCode (proved : L.Facts) (built : ProgramBuilt L run steps)
     (isEntry : sym = run.entry.init ∨ sym = run.entry.step) {stubSteps : Nat}
     (stepsFit : ∀ bound, run.built.stepBound = some bound →
       ∃ cost, built.program.symbolCost sym = some cost ∧ stubSteps + cost ≤ bound)
-    (h64 : L.width = .w64 := by rfl) :
+    (h64 : L.width = .w64) :
     ∃ addr, EntryCode L run built.placement stubSteps (built.callee sym addr) := by
   obtain ⟨⟨step, stepMem, f, fMem, named, plain⟩, ⟨addr, placed⟩, sigOf, fits, stack⟩ :=
     built.entries sym isEntry
@@ -191,7 +191,7 @@ end ProgramBuilt
 `ProgramBuilt` lists, by `programBuilt`. The program's compiles come from `Separate.steps`, whose
 symbols mean their functions because the link refuses a symbol declared twice, and the code of
 `init` and `step` realises their Core meanings by `ProgramBuilt.entryCode`. -/
-theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) (h64 : L.wordBits = 64 := by decide) :
+theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) (h64 : L.wordBits = 64) :
     ReactorCode.Holds L := by
   intro run assumptions cLinked
   obtain ⟨steps, compiles, mean⟩ := assumptions.compiles.steps
@@ -223,7 +223,7 @@ holds as `HeadlineRun.CLinked` says. -/
 theorem Compose.link_run {L : LinkTarget} (proved : L.Facts)
     (reactorSim : ReactorCode.Holds L → ReactorSim L) {run : HeadlineRun}
     (assumptions : run.Assumptions L.target) (linked : run.CLinked L)
-    (h64 : L.wordBits = 64 := by decide) :
+    (h64 : L.wordBits = 64) :
     Headline.Holds (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L)
       run.sourceStart (L.start run.loaded)
       (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0)
@@ -256,7 +256,7 @@ proof that its machine simulates the reactor: it is `Compose.link_run` for a run
 functions, whose machine is the loaded program's. -/
 theorem Compose.link_headline {L : LinkTarget} (proved : L.Facts)
     (reactorSim : ReactorCode.Holds L → ReactorSim L)
-    (h64 : L.wordBits = 64 := by decide) : Headline.Statement L.target := by
+    (h64 : L.wordBits = 64) : Headline.Statement L.target := by
   intro meaning units entry built oracle config loaded sourceStart assumptions
   have holds := Compose.link_run proved reactorSim
     (run := { meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits := [],

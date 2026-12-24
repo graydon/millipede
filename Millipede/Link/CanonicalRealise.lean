@@ -116,7 +116,7 @@ the canonical environment gives the symbol realises its Core meaning, for every 
 `Lower.Realises` says. The canonical call reads the arguments back, by
 `decodeArgs_of_represents`, runs the Core meaning and builds its outcome, which represents the
 result by `canonical_represents`. -/
-theorem canonical_realises {width : Core.Width} (h64 : width = .w64 := by rfl)
+theorem canonical_realises {width : Core.Width} (h64 : width = .w64)
     {core : Core.Env} {sigs : String → Option Core.Sig} {sym : String}
     {sig : Core.Sig} (sigOf : sigs sym = some sig)
     (representable : MeaningRepresentable sig (core sym) width)
@@ -151,7 +151,7 @@ signature is `sig` and whose results are representable, realises the meaning the
 environment gives `sym`, as `SelTarget.Realises` asks of a callee. A canonical call is a Core call of
 represented arguments, whose result the code's run represents, and `represents_agree` shows that
 the run's outcome and the canonical one agree wherever the exit can see. -/
-theorem realisesCore_canonical {L : LinkTarget} (h64 : L.width = .w64 := by rfl)
+theorem realisesCore_canonical {L : LinkTarget} (h64 : L.width = .w64)
     {hbits : L.width.bits = L.wordBits}
     {env : L.Env} {code : List Backend.CodePiece} {addr need : Nat}
     {cost : Option Nat} {core : Core.Env} {sigs : String → Option Core.Sig} {sym : String}

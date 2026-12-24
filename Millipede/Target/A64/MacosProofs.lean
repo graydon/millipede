@@ -453,7 +453,7 @@ theorem text_bytes_eq {seg : Obj.Segment} (hseg : seg ∈ m.link.image.segments)
 /-- Every piece of `m.userCode` is placed and executable under `macosTarget` on `(env, loaded.imports)`. -/
 theorem userCode_in {env : MachEnv} (hexec : ∀ addr count, MachEnv.executable env addr count = (List.range count).all fun i => loaded.executableRegions.any fun x => x.contains (addr + i)) :
     macosTarget.CodeIn (env, loaded.imports) loaded.memory m.userCode := by
-  have hbaseIn : A64.link.CodeIn env m.link.loaded.memory m.link.textCode := m.link.textCode_in fun addr count => by simpa [A64.link, m.execRegionsEq] using hexec addr count
+  have hbaseIn : A64.link.CodeIn env m.link.loaded.memory m.link.textCode := m.link.textCode_in (fun addr count => by simpa [A64.link, m.execRegionsEq] using hexec addr count) rfl
   intro piece hp; simp only [userCode, List.mem_filter, decide_eq_true_eq] at hp; obtain ⟨htc, habove⟩ := hp; have hpBase := hbaseIn piece htc
   simp only [Link.LoadedLink.textCode, List.mem_flatMap, List.mem_map, List.mem_filter, List.mem_range, beq_iff_eq] at htc; obtain ⟨seg, ⟨hseg, hk⟩, low, hlow, count, hcount, rfl⟩ := htc
   obtain rfl := m.codeSeg_eq hseg hk; have hlen : (List.take count (List.drop low m.codeSeg.bytes)).length = count := by simp; omega
@@ -1312,7 +1312,7 @@ theorem macos_stepsAddEvent {oracle : Oracle} {loaded : Loader.Loaded} {entries 
 
 /-- A call of a C entry in `macosLink` executes `cCallMeaning` against the machine's oracle. -/
 theorem macos_ccall : Link.Pending.CCall.Statement macosLink :=
-  Link.Pending.CCall.of_table (fun env => env.1.cEntryAt) (fun _ _ _ _ made => made) fun _ _ => rfl
+  Link.Pending.CCall.of_table (fun env => env.1.cEntryAt) (fun _ _ _ _ made => made) (fun _ _ => rfl) rfl
 
 /-- Facts extracted from a successful `Link.linkUnits` on `A64.macosToolchain`. -/
 structure MacosLinked (units : List CompiledUnit) (entry : Link.ProgramEntry) (built : Link.Build) where

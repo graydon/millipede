@@ -103,7 +103,7 @@ passes, the target's proof that its machine simulates the reactor and what it pr
 entries of C functions: it is `Compose.link_run` for the run whose machine holds the entries the
 table makes, which has what `CLinked` asks by `HeadlineRun.CLinked.of_table`. -/
 theorem Compose.link_cheadline {L : LinkTarget} (proved : L.Facts) (cProved : L.CFacts)
-    (reactorSim : ReactorCode.Holds L → ReactorSim L) (h64 : L.wordBits = 64 := by decide) :
+    (reactorSim : ReactorCode.Holds L → ReactorSim L) (h64 : L.wordBits = 64) :
     Headline.CStatement L := by
   intro meaning cUnits units cSymbols entry built oracle config loaded sourceStart calls entries
     assumptions sites table

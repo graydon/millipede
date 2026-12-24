@@ -102,6 +102,7 @@ theorem link_facts : link.Facts where
       pure, Except.pure, Except.ok.injEq] at counted
     exact Nat.le_of_eq counted
   retBytes_le := by decide
+  wordBits_eq := Or.inr rfl
   ended _ state halted := by simp [step, show state.exitStatus.isSome = true from halted]
   stepEvents _ _ _ _ stepped := step_events stepped
   codeKept _ steps _ _ _ ran codeIn :=
