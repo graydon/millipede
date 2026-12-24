@@ -6,8 +6,10 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `e50664ba` (`main`, `gate: green` 27/27), `compiler` is `96,565` LOC (`<= 150,000`),
-`stdlib` is `25,285` LOC, `examples` is `59,379` LOC, and `tests` is `15,796` LOC.
+At `50b7eca1` (`main`, `gate: green` 27/27), `compiler` is `122,738` LOC (`<= 150,000`, `lean-fmt`
+formatted), `stdlib` is `25,285` LOC, `examples` is `59,379` LOC, and `tests` is `15,796` LOC.
+Baseline `audit-surface.sh`: `3,977` non-private / `590` private compiler theorems (`14,742`
+non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-headline closure).
 `scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`572` functions).
 `P2.2` (`Gzip` speedup + RFC 1952 `gunzip` proof, `dc1b803e`) and all stages of
 `doc/plans/codec.md` (`Stage 1`–`Stage 4`, ending at `fa948592`) are landed on `main`.
@@ -61,10 +63,15 @@ At `e50664ba` (`main`, `gate: green` 27/27), `compiler` is `96,565` LOC (`<= 150
   - **Wave 2A — Ergonomics (`b1bbdb81`):** Swift-like leading `try` in `Meta/Check.lean` and
     `Monad Parser` / `Alternative Parser` in `Lib/Parser.lean` (`Tests/MetaErgonomics.lean`,
     `Tests/LibCodec.lean`, `Examples/Ssh/Channel.lean`).
-- **Active workstreams:**
-  - **Wave 2B (`lean-fmt` across the compiler):** applying `~/.local/bin/lean-fmt` (`line-width = 100`)
-    across `Millipede/{Core,Meta,Translate,Compile,Backend,Target,Object,Link}/`, `Millipede/Driver.lean`,
-    and `Millipede.lean`.
+  - **Wave 2B (`50b7eca1`):** Applied `~/.local/bin/lean-fmt` (`line-width = 100`) across 351
+    compiler files (`compiler 122,738` LOC) and removed the 6 stale pre-batch formatting branches.
+- **Active workstreams (Wave 2C — tighten compiler `public section`s from `50b7eca1`):**
+  - `Core` + `Translate` (25 files, `taskset -c 0-5`)
+  - `Object` (27 files, `taskset -c 6-11`)
+  - `Link` (27 files, `taskset -c 12-17`)
+  - `Backend` (56 files, `taskset -c 18-23`)
+  - `Compile` (81 files, `taskset -c 24-29`)
+  - `Target` (84 files, `taskset -c 30-35`)
 - **Modularity audit:**
   - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `6ee3eee9` (2026-12-24T06:34Z,
     covering `dc1b803e..6ee3eee9`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
@@ -75,13 +82,7 @@ At `e50664ba` (`main`, `gate: green` 27/27), `compiler` is `96,565` LOC (`<= 150
     `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is `scripts/githooks` and no guard
     files differ from `HEAD`.
 - **Queued after active workstreams:**
-  1. **Tighten compiler modules off blanket `@[expose] public section`:**
-     migrate the ~320 compiler files (`Core/`, `Compile/`, `Backend/`, `Target/`, `Object/`,
-     `Link/`, `Translate/`, and `Meta/` where applicable) off blanket `public section`, marking
-     internal helper theorems, proof-only invariants, and non-exported definitions `private` so
-     `public` marks real cross-module interfaces and pass/headline theorems (and rebuilds shrink),
-     and measure the reduction in exported theorems/declarations with `scripts/audit-surface.sh`.
-  2. **Stage 2+ of `doc/plans/32bit.md`:** `Obj.Machine.riscv32`, ELF32 encoding/decoding/loader
+  1. **Stage 2+ of `doc/plans/32bit.md`:** `Obj.Machine.riscv32`, ELF32 encoding/decoding/loader
      proofs in `Millipede/Object/`, and `RelocKind.abs32` in `Millipede/Object/Link.lean`.
 - **Deferred owner decision:**
   - SIMD (`doc/plans/simd.md`) remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
