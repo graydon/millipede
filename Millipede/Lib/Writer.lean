@@ -18,10 +18,14 @@ through a sticky writer does not link this module's object.
 -/
 
 set_option experimental.vcgen true
+set_option mp.constantTime true
 
 namespace Millipede.Lib.Writer
 
-public mp def inline stickyPut (w : &mut Writer UInt8) (ok : &mut Bool) (b : UInt8)
+variable {ℓ : Secrecy}
+
+public mp def inline stickyPut (w : &mut Writer (Labeled ℓ UInt8)) (ok : &mut Bool)
+    (b : Labeled ℓ UInt8)
     ensures (ok' → ok ∧ w'.written = w.written ++ [b]) ∧
       (ok → w.pos < w.end → ok' ∧ w'.pos = w.pos + 1) ∧ w'.end = w.end : Unit := do
   if w.len == 0 then

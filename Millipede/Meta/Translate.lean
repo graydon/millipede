@@ -1118,6 +1118,9 @@ partial def trBlock (g : Env) (tail : Bool) : List St → TM TExp
       let (body, d) ← trBlock g' tail rest
       letIn (some name.toString) (← exp ``Typed.Exp.read #[pl], c)
         (← exp ``Typed.Exp.seq #[← exp ``Typed.Exp.assign #[pl', r], body], d)
+  | .letDecl id name _ _ (.slice x p lo hi) :: rest =>
+    trSlice g x p lo hi fun g s st => do
+      letIn (some name.toString) s (← trBlock (← g.bindSpan id s.2 st) tail rest)
   | .letDecl id name ty _ rhs :: rest => do
     let bound ← trExp g false rhs
     let expectedWin? ← match ty, rhs with

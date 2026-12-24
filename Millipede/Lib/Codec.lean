@@ -513,7 +513,12 @@ public theorem take_reader_rest {α : Type} {s x : Slice α} {n : Nat}
 private theorem isPrefixOf_congr {a a' b b' : List UInt8} (ha : a = a') (hb : b = b') :
     a.isPrefixOf b = a'.isPrefixOf b' := by rw [ha, hb]
 
-private mp def copySlice (dst : &mut [UInt8]) (src : &[UInt8]) requires src.len ≤ dst.len ensures
+section
+set_option mp.constantTime true
+variable {ℓ : Secrecy}
+
+private mp def copySlice (dst : &mut [Labeled ℓ UInt8]) (src : &[Labeled ℓ UInt8])
+    requires src.len ≤ dst.len ensures
   dst'.toList.take src.len = src.toList : Unit := do
   let mut i : usize := 0
   for b in src
@@ -572,6 +577,8 @@ mp prove copySlice by
     obtain ⟨hi_eq, _, htake⟩ := hinv
     rw [hi_eq] at htake
     simpa [List.take_length] using htake
+
+end
 
 private mp def sliceIsPrefix (s pref : &[UInt8]) requires pref.len ≤ s.len ensures
   result = pref.toList.isPrefixOf s.toList : Bool := do
@@ -680,11 +687,69 @@ mp prove sliceIsPrefix by
 
 /-! ## Reader combinators -/
 
+private theorem decodeBE_two (a b : UInt8) :
+    decodeBE [a, b] = (a.toUInt64 <<< 8 ||| b.toUInt64).toNat := by
+  rw [← toNat_wordBE [a, b] (by simp)]; rfl
+
+private theorem decodeBE_two_lt (a b : UInt8) : (a.toUInt64 <<< 8 ||| b.toUInt64) < 2 ^ 16 := by
+  rw [UInt64.lt_iff_toNat_lt, ← decodeBE_two, show (2 ^ 16 : UInt64) = 65536 from rfl]
+  exact Nat.lt_of_lt_of_le (decodeBE_lt [a, b]) (by simp)
+
+private theorem decodeLE_two (a b : UInt8) :
+    decodeLE [a, b] = (b.toUInt64 <<< 8 ||| a.toUInt64).toNat := by
+  unfold decodeLE
+  simp only [List.reverse_cons, List.reverse_nil, List.nil_append, List.cons_append]
+  rw [← toNat_wordBE [b, a] (by simp)]; rfl
+
+private theorem decodeLE_two_lt (a b : UInt8) : (b.toUInt64 <<< 8 ||| a.toUInt64) < 2 ^ 16 := by
+  rw [UInt64.lt_iff_toNat_lt, ← decodeLE_two, show (2 ^ 16 : UInt64) = 65536 from rfl]
+  exact Nat.lt_of_lt_of_le (decodeBE_lt [a, b].reverse) (by simp)
+
+private theorem decodeBE_four (a b c d : UInt8) :
+    decodeBE [a, b, c, d] =
+      (((a.toUInt64 <<< 8 ||| b.toUInt64) <<< 8 ||| c.toUInt64) <<< 8 ||| d.toUInt64).toNat := by
+  rw [← toNat_wordBE [a, b, c, d] (by simp)]; rfl
+
+private theorem decodeBE_four_lt (a b c d : UInt8) :
+    (((a.toUInt64 <<< 8 ||| b.toUInt64) <<< 8 ||| c.toUInt64) <<< 8 ||| d.toUInt64) < 2 ^ 32 := by
+  rw [UInt64.lt_iff_toNat_lt, ← decodeBE_four, show (2 ^ 32 : UInt64) = 4294967296 from rfl]
+  exact Nat.lt_of_lt_of_le (decodeBE_lt [a, b, c, d]) (by simp)
+
+private theorem decodeLE_four (a b c d : UInt8) :
+    decodeLE [a, b, c, d] =
+      (((d.toUInt64 <<< 8 ||| c.toUInt64) <<< 8 ||| b.toUInt64) <<< 8 ||| a.toUInt64).toNat := by
+  unfold decodeLE
+  simp only [List.reverse_cons, List.reverse_nil, List.nil_append, List.cons_append]
+  rw [← toNat_wordBE [d, c, b, a] (by simp)]; rfl
+
+private theorem decodeLE_four_lt (a b c d : UInt8) :
+    (((d.toUInt64 <<< 8 ||| c.toUInt64) <<< 8 ||| b.toUInt64) <<< 8 ||| a.toUInt64) < 2 ^ 32 := by
+  rw [UInt64.lt_iff_toNat_lt, ← decodeLE_four, show (2 ^ 32 : UInt64) = 4294967296 from rfl]
+  exact Nat.lt_of_lt_of_le (decodeBE_lt [a, b, c, d].reverse) (by simp)
+
+private theorem decodeBE_eight (a b c d e f g h : UInt8) :
+    decodeBE [a, b, c, d, e, f, g, h] =
+      (((((((a.toUInt64 <<< 8 ||| b.toUInt64) <<< 8 ||| c.toUInt64) <<< 8 ||| d.toUInt64) <<< 8 |||
+        e.toUInt64) <<< 8 ||| f.toUInt64) <<< 8 ||| g.toUInt64) <<< 8 ||| h.toUInt64).toNat := by
+  rw [← toNat_wordBE [a, b, c, d, e, f, g, h] (by simp)]; rfl
+
+private theorem decodeLE_eight (a b c d e f g h : UInt8) :
+    decodeLE [a, b, c, d, e, f, g, h] =
+      (((((((h.toUInt64 <<< 8 ||| g.toUInt64) <<< 8 ||| f.toUInt64) <<< 8 ||| e.toUInt64) <<< 8 |||
+        d.toUInt64) <<< 8 ||| c.toUInt64) <<< 8 ||| b.toUInt64) <<< 8 ||| a.toUInt64).toNat := by
+  unfold decodeLE
+  simp only [List.reverse_cons, List.reverse_nil, List.nil_append, List.cons_append]
+  rw [← toNat_wordBE [h, g, f, e, d, c, b, a] (by simp)]; rfl
+
+section
+set_option mp.constantTime true
+variable {ℓ : Secrecy}
+
 -- Read one byte from `r`, returning `err ()` without modifying `r` when empty.
-public mp def atomic readU8 (r : &mut Reader UInt8) ensures
+public mp def atomic readU8 (r : &mut Reader (Labeled ℓ UInt8)) ensures
   (∀ v, result = ok v → Parser.u8 r.bytes = some (v, r'.bytes)) ∧
     (result = err () → Parser.u8 r.bytes = none) :
-  Result Unit UInt8 := do
+  Result Unit (Labeled ℓ UInt8) := do
   if r.len == 0 then
     return err ()
   let b := r.peek
@@ -741,13 +806,13 @@ mp prove readU8 by
       cases h
 
 -- Read a big-endian 2-byte unsigned integer from `r`.
-public mp def atomic readBE2 (r : &mut Reader UInt8) ensures
+public mp def atomic readBE2 (r : &mut Reader (Labeled ℓ UInt8)) ensures
   (∀ v, result = ok v → Parser.be2 r.bytes = some (v.toNat, r'.bytes) ∧ v < 2 ^ 16) ∧
     (result = err () → Parser.be2 r.bytes = none) :
-  Result Unit UInt64 := do
+  Result Unit (Labeled ℓ UInt64) := do
   if r.len < 2 then
     return err ()
-  let v := BE2.get ⟨#v[r[0], r[1]]⟩
+  let v := r[0].toUInt64 <<< 8 ||| r[1].toUInt64
   r.advance 2
   return ok v
 
@@ -801,20 +866,19 @@ mp prove readBE2 by
       have he1 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 1 (by omega)
       try simp only [Nat.add_zero] at he0
       rw [htake, ← he0, ← he1]
-      simp only [BE2.get.Post] at h_get
-      exact ⟨⟨hlt2, by simpa [Slice.toVector, Window.start_lo] using h_get.1.symm, rfl⟩,
-        h_get.2⟩
+      simp only [Nat.zero_add, Nat.add_zero]
+      exact ⟨⟨hlt2, decodeBE_two _ _, trivial⟩, decodeBE_two_lt _ _⟩
     · intro h
       cases h
 
 -- Read a little-endian 2-byte unsigned integer from `r`.
-public mp def atomic readLE2 (r : &mut Reader UInt8) ensures
+public mp def atomic readLE2 (r : &mut Reader (Labeled ℓ UInt8)) ensures
   (∀ v, result = ok v → Parser.le2 r.bytes = some (v.toNat, r'.bytes) ∧ v < 2 ^ 16) ∧
     (result = err () → Parser.le2 r.bytes = none) :
-  Result Unit UInt64 := do
+  Result Unit (Labeled ℓ UInt64) := do
   if r.len < 2 then
     return err ()
-  let v := LE2.get ⟨#v[r[0], r[1]]⟩
+  let v := r[1].toUInt64 <<< 8 ||| r[0].toUInt64
   r.advance 2
   return ok v
 
@@ -868,20 +932,20 @@ mp prove readLE2 by
       have he1 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 1 (by omega)
       try simp only [Nat.add_zero] at he0
       rw [htake, ← he0, ← he1]
-      simp only [LE2.get.Post] at h_get
-      exact ⟨⟨hlt2, by simpa [Slice.toVector, Window.start_lo] using h_get.1.symm, rfl⟩,
-        h_get.2⟩
+      simp only [Nat.zero_add, Nat.add_zero]
+      exact ⟨⟨hlt2, decodeLE_two _ _, trivial⟩, decodeLE_two_lt _ _⟩
     · intro h
       cases h
 
 -- Read a big-endian 4-byte unsigned integer from `r`.
-public mp def atomic readBE4 (r : &mut Reader UInt8) ensures
+public mp def atomic readBE4 (r : &mut Reader (Labeled ℓ UInt8)) ensures
   (∀ v, result = ok v → Parser.be4 r.bytes = some (v.toNat, r'.bytes) ∧ v < 2 ^ 32) ∧
     (result = err () → Parser.be4 r.bytes = none) :
-  Result Unit UInt64 := do
+  Result Unit (Labeled ℓ UInt64) := do
   if r.len < 4 then
     return err ()
-  let v := BE4.get ⟨#v[r[0], r[1], r[2], r[3]]⟩
+  let v :=
+    ((r[0].toUInt64 <<< 8 ||| r[1].toUInt64) <<< 8 ||| r[2].toUInt64) <<< 8 ||| r[3].toUInt64
   r.advance 4
   return ok v
 
@@ -937,20 +1001,20 @@ mp prove readBE4 by
       have he3 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 3 (by omega)
       try simp only [Nat.add_zero] at he0
       rw [htake, ← he0, ← he1, ← he2, ← he3]
-      simp only [BE4.get.Post] at h_get
-      exact ⟨⟨hlt4, by simpa [Slice.toVector, Window.start_lo] using h_get.1.symm, rfl⟩,
-        h_get.2⟩
+      simp only [Nat.zero_add, Nat.add_zero]
+      exact ⟨⟨hlt4, decodeBE_four _ _ _ _, trivial⟩, decodeBE_four_lt _ _ _ _⟩
     · intro h
       cases h
 
 -- Read a little-endian 4-byte unsigned integer from `r`.
-public mp def atomic readLE4 (r : &mut Reader UInt8) ensures
+public mp def atomic readLE4 (r : &mut Reader (Labeled ℓ UInt8)) ensures
   (∀ v, result = ok v → Parser.le4 r.bytes = some (v.toNat, r'.bytes) ∧ v < 2 ^ 32) ∧
     (result = err () → Parser.le4 r.bytes = none) :
-  Result Unit UInt64 := do
+  Result Unit (Labeled ℓ UInt64) := do
   if r.len < 4 then
     return err ()
-  let v := LE4.get ⟨#v[r[0], r[1], r[2], r[3]]⟩
+  let v :=
+    ((r[3].toUInt64 <<< 8 ||| r[2].toUInt64) <<< 8 ||| r[1].toUInt64) <<< 8 ||| r[0].toUInt64
   r.advance 4
   return ok v
 
@@ -1006,20 +1070,22 @@ mp prove readLE4 by
       have he3 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 3 (by omega)
       try simp only [Nat.add_zero] at he0
       rw [htake, ← he0, ← he1, ← he2, ← he3]
-      simp only [LE4.get.Post] at h_get
-      exact ⟨⟨hlt4, by simpa [Slice.toVector, Window.start_lo] using h_get.1.symm, rfl⟩,
-        h_get.2⟩
+      simp only [Nat.zero_add, Nat.add_zero]
+      exact ⟨⟨hlt4, decodeLE_four _ _ _ _, trivial⟩, decodeLE_four_lt _ _ _ _⟩
     · intro h
       cases h
 
 -- Read a big-endian 8-byte unsigned integer from `r`.
-public mp def atomic readBE8 (r : &mut Reader UInt8) ensures
+public mp def atomic readBE8 (r : &mut Reader (Labeled ℓ UInt8)) ensures
   (∀ v, result = ok v → Parser.be8 r.bytes = some (v.toNat, r'.bytes)) ∧
     (result = err () → Parser.be8 r.bytes = none) :
-  Result Unit UInt64 := do
+  Result Unit (Labeled ℓ UInt64) := do
   if r.len < 8 then
     return err ()
-  let v := BE8.get ⟨#v[r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]]⟩
+  let v :=
+    ((((((r[0].toUInt64 <<< 8 ||| r[1].toUInt64) <<< 8 ||| r[2].toUInt64) <<< 8 |||
+      r[3].toUInt64) <<< 8 ||| r[4].toUInt64) <<< 8 ||| r[5].toUInt64) <<< 8 |||
+      r[6].toUInt64) <<< 8 ||| r[7].toUInt64
   r.advance 8
   return ok v
 
@@ -1079,19 +1145,22 @@ mp prove readBE8 by
       have he7 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 7 (by omega)
       try simp only [Nat.add_zero] at he0
       rw [htake, ← he0, ← he1, ← he2, ← he3, ← he4, ← he5, ← he6, ← he7]
-      simp only [BE8.get.Post] at h_get
-      exact ⟨hlt8, by simpa [Slice.toVector, Window.start_lo] using h_get.symm, rfl⟩
+      simp only [Nat.zero_add, Nat.add_zero]
+      exact ⟨hlt8, decodeBE_eight _ _ _ _ _ _ _ _, trivial⟩
     · intro h
       cases h
 
 -- Read a little-endian 8-byte unsigned integer from `r`.
-public mp def atomic readLE8 (r : &mut Reader UInt8) ensures
+public mp def atomic readLE8 (r : &mut Reader (Labeled ℓ UInt8)) ensures
   (∀ v, result = ok v → Parser.le8 r.bytes = some (v.toNat, r'.bytes)) ∧
     (result = err () → Parser.le8 r.bytes = none) :
-  Result Unit UInt64 := do
+  Result Unit (Labeled ℓ UInt64) := do
   if r.len < 8 then
     return err ()
-  let v := LE8.get ⟨#v[r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]]⟩
+  let v :=
+    ((((((r[7].toUInt64 <<< 8 ||| r[6].toUInt64) <<< 8 ||| r[5].toUInt64) <<< 8 |||
+      r[4].toUInt64) <<< 8 ||| r[3].toUInt64) <<< 8 ||| r[2].toUInt64) <<< 8 |||
+      r[1].toUInt64) <<< 8 ||| r[0].toUInt64
   r.advance 8
   return ok v
 
@@ -1151,10 +1220,12 @@ mp prove readLE8 by
       have he7 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 7 (by omega)
       try simp only [Nat.add_zero] at he0
       rw [htake, ← he0, ← he1, ← he2, ← he3, ← he4, ← he5, ← he6, ← he7]
-      simp only [LE8.get.Post] at h_get
-      exact ⟨hlt8, by simpa [Slice.toVector, Window.start_lo] using h_get.symm, rfl⟩
+      simp only [Nat.zero_add, Nat.add_zero]
+      exact ⟨hlt8, decodeLE_eight _ _ _ _ _ _ _ _, trivial⟩
     · intro h
       cases h
+
+end
 
 -- Consume `lit` from the front of `r`, or fail atomically when `r` does not start with `lit`.
 public mp def atomic expectTag (r : &mut Reader UInt8) (lit : &[UInt8]) ensures
@@ -1807,8 +1878,13 @@ mp prove readLengthPrefixed by
       | omega
       | grind [Window.inside, Slice.bounded])
 
+section
+set_option mp.constantTime true
+variable {ℓ : Secrecy}
+
 -- Copy all remaining bytes of `r` into `out`, consuming `r` on success.
-public mp def atomic copyToSlice (r : &mut Reader UInt8) (out : &mut [UInt8]) ensures
+public mp def atomic copyToSlice (r : &mut Reader (Labeled ℓ UInt8))
+    (out : &mut [Labeled ℓ UInt8]) ensures
   (∀ n,
       result = ok n →
         n = r.bytes.length ∧ n ≤ out.len ∧ out'.toList.take n = r.bytes ∧ r'.bytes = []) ∧
@@ -1902,6 +1978,8 @@ mp prove copyToSlice by
       first
       | omega
       | grind [Window.inside, Slice.bounded])
+
+end
 
 -- Return the index of the first occurrence of `b` in `r`, or `r.len` if `b` is absent.
 public mp def findByte (r : &mut Reader UInt8) (b : UInt8) ensures
@@ -2777,14 +2855,18 @@ end ConstantTime
 
 /-! ## StickyWriter combinators -/
 
+section
+set_option mp.constantTime true
+variable {ℓ : Secrecy}
+
 -- Write a 2-byte big-endian unsigned integer to sticky writer `w`.
-public mp def stickyBE2 (w : &mut StickyWriter UInt8) (v : UInt64) requires v < 2 ^ 16 ensures
+public mp def stickyBE2 (w : &mut StickyWriter (Labeled ℓ UInt8)) (v : Labeled ℓ UInt64)
+    requires v < 2 ^ 16 ensures
   (w'.ok → w.ok ∧ w'.bytes = w.bytes ++ Parser.fmtBE 2 v) ∧
     (w.ok → w.pos + 2 ≤ w.end → w'.ok ∧ w'.pos = w.pos + 2) ∧ w'.end = w.end :
   Unit := do
-  let f := BE2.of v
-  w.put f.bytes[0]
-  w.put f.bytes[1]
+  w.put (v >>> 8 &&& 255).toUInt8
+  w.put (v &&& 255).toUInt8
 
 mp prove stickyBE2 by
   mp_vcgen
@@ -2796,9 +2878,10 @@ mp prove stickyBE2 by
         try have := w.inside
         try have := w_data.bounded
         try
-          simp only [stickyBE2.Pre, BE2.of.Pre, BE2.of.Post, Writer.stickyPut.Post, Window.pos,
-            Window.end, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
+          simp only [stickyBE2.Pre, Writer.stickyPut.Post, Window.pos, Window.end,
+            Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
             Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
+            UInt64.toNat_and, UInt64.toNat_shiftRight, UInt64.reduceToNat, and_255_lt,
             sizeMax_eq, Vector.length_toList] at *
         subst_vars
         first
@@ -2809,32 +2892,31 @@ mp prove stickyBE2 by
         | grind [Window.inside, Slice.bounded])
   case post =>
     try unfold stickyBE2.Post
-    simp only [BE2.of.Post, Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo,
-      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero,
-      and_self, ↓reduceIte] at *
+    simp only [Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi,
+      Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero, and_self,
+      ↓reduceIte] at *
     have h1 := stickyPut_bytes h_stickyPut.1
     have h2 := stickyPut_bytes h_stickyPut_2.1
-    rw [toList_two] at h_of
     refine ⟨fun hok => ?_, fun hok hroom => ?_, by omega⟩
     · have hb2 := h2.1 hok
       have hb1 := h1.1 hb2.1
       refine ⟨hb1.1, ?_⟩
       have := hb2.2
       have := hb1.2
-      rw [Parser.fmtBE, ← h_of]
+      rw [Parser.fmtBE, encodeBE_two]
       grind only [List.append_assoc, List.cons_append, List.nil_append]
     · obtain ⟨hok1, hp1⟩ := h1.2.1 hok (by omega)
       obtain ⟨hok2, hp2⟩ := h2.2.1 hok1 (by omega)
       exact ⟨hok2, by omega⟩
 
 -- Write a 2-byte little-endian unsigned integer to sticky writer `w`.
-public mp def stickyLE2 (w : &mut StickyWriter UInt8) (v : UInt64) requires v < 2 ^ 16 ensures
+public mp def stickyLE2 (w : &mut StickyWriter (Labeled ℓ UInt8)) (v : Labeled ℓ UInt64)
+    requires v < 2 ^ 16 ensures
   (w'.ok → w.ok ∧ w'.bytes = w.bytes ++ Parser.fmtLE 2 v) ∧
     (w.ok → w.pos + 2 ≤ w.end → w'.ok ∧ w'.pos = w.pos + 2) ∧ w'.end = w.end :
   Unit := do
-  let f := LE2.of v
-  w.put f.bytes[0]
-  w.put f.bytes[1]
+  w.put (v &&& 255).toUInt8
+  w.put (v >>> 8 &&& 255).toUInt8
 
 mp prove stickyLE2 by
   mp_vcgen
@@ -2846,9 +2928,10 @@ mp prove stickyLE2 by
         try have := w.inside
         try have := w_data.bounded
         try
-          simp only [stickyLE2.Pre, LE2.of.Pre, LE2.of.Post, Writer.stickyPut.Post, Window.pos,
-            Window.end, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
+          simp only [stickyLE2.Pre, Writer.stickyPut.Post, Window.pos, Window.end,
+            Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
             Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
+            UInt64.toNat_and, UInt64.toNat_shiftRight, UInt64.reduceToNat, and_255_lt,
             sizeMax_eq, Vector.length_toList] at *
         subst_vars
         first
@@ -2859,34 +2942,34 @@ mp prove stickyLE2 by
         | grind [Window.inside, Slice.bounded])
   case post =>
     try unfold stickyLE2.Post
-    simp only [LE2.of.Post, Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo,
-      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero,
-      and_self, ↓reduceIte] at *
+    simp only [Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi,
+      Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero, and_self,
+      ↓reduceIte] at *
     have h1 := stickyPut_bytes h_stickyPut.1
     have h2 := stickyPut_bytes h_stickyPut_2.1
-    rw [toList_two] at h_of
     refine ⟨fun hok => ?_, fun hok hroom => ?_, by omega⟩
     · have hb2 := h2.1 hok
       have hb1 := h1.1 hb2.1
       refine ⟨hb1.1, ?_⟩
       have := hb2.2
       have := hb1.2
-      rw [Parser.fmtLE, ← h_of]
+      rw [Parser.fmtLE, encodeLE, encodeBE_two]
+      simp only [List.reverse_cons, List.reverse_nil, List.nil_append]
       grind only [List.append_assoc, List.cons_append, List.nil_append]
     · obtain ⟨hok1, hp1⟩ := h1.2.1 hok (by omega)
       obtain ⟨hok2, hp2⟩ := h2.2.1 hok1 (by omega)
       exact ⟨hok2, by omega⟩
 
 -- Write a 4-byte big-endian unsigned integer to sticky writer `w`.
-public mp def stickyBE4 (w : &mut StickyWriter UInt8) (v : UInt64) requires v < 2 ^ 32 ensures
+public mp def stickyBE4 (w : &mut StickyWriter (Labeled ℓ UInt8)) (v : Labeled ℓ UInt64)
+    requires v < 2 ^ 32 ensures
   (w'.ok → w.ok ∧ w'.bytes = w.bytes ++ Parser.fmtBE 4 v) ∧
     (w.ok → w.pos + 4 ≤ w.end → w'.ok ∧ w'.pos = w.pos + 4) ∧ w'.end = w.end :
   Unit := do
-  let f := BE4.of v
-  w.put f.bytes[0]
-  w.put f.bytes[1]
-  w.put f.bytes[2]
-  w.put f.bytes[3]
+  w.put (v >>> 24 &&& 255).toUInt8
+  w.put (v >>> 16 &&& 255).toUInt8
+  w.put (v >>> 8 &&& 255).toUInt8
+  w.put (v &&& 255).toUInt8
 
 mp prove stickyBE4 by
   mp_vcgen
@@ -2898,9 +2981,10 @@ mp prove stickyBE4 by
         try have := w.inside
         try have := w_data.bounded
         try
-          simp only [stickyBE4.Pre, BE4.of.Pre, BE4.of.Post, Writer.stickyPut.Post, Window.pos,
-            Window.end, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
+          simp only [stickyBE4.Pre, Writer.stickyPut.Post, Window.pos, Window.end,
+            Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
             Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
+            UInt64.toNat_and, UInt64.toNat_shiftRight, UInt64.reduceToNat, and_255_lt,
             sizeMax_eq, Vector.length_toList] at *
         subst_vars
         first
@@ -2911,14 +2995,13 @@ mp prove stickyBE4 by
         | grind [Window.inside, Slice.bounded])
   case post =>
     try unfold stickyBE4.Post
-    simp only [BE4.of.Post, Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo,
-      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero,
-      and_self, ↓reduceIte] at *
+    simp only [Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi,
+      Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero, and_self,
+      ↓reduceIte] at *
     have h1 := stickyPut_bytes h_stickyPut.1
     have h2 := stickyPut_bytes h_stickyPut_2.1
     have h3 := stickyPut_bytes h_stickyPut_3.1
     have h4 := stickyPut_bytes h_stickyPut_4.1
-    rw [toList_four] at h_of
     refine ⟨fun hok => ?_, fun hok hroom => ?_, by omega⟩
     · have hb4 := h4.1 hok
       have hb3 := h3.1 hb4.1
@@ -2929,7 +3012,7 @@ mp prove stickyBE4 by
       have := hb3.2
       have := hb2.2
       have := hb1.2
-      rw [Parser.fmtBE, ← h_of]
+      rw [Parser.fmtBE, encodeBE_four]
       grind only [List.append_assoc, List.cons_append, List.nil_append]
     · obtain ⟨hok1, hp1⟩ := h1.2.1 hok (by omega)
       obtain ⟨hok2, hp2⟩ := h2.2.1 hok1 (by omega)
@@ -2938,15 +3021,15 @@ mp prove stickyBE4 by
       exact ⟨hok4, by omega⟩
 
 -- Write a 4-byte little-endian unsigned integer to sticky writer `w`.
-public mp def stickyLE4 (w : &mut StickyWriter UInt8) (v : UInt64) requires v < 2 ^ 32 ensures
+public mp def stickyLE4 (w : &mut StickyWriter (Labeled ℓ UInt8)) (v : Labeled ℓ UInt64)
+    requires v < 2 ^ 32 ensures
   (w'.ok → w.ok ∧ w'.bytes = w.bytes ++ Parser.fmtLE 4 v) ∧
     (w.ok → w.pos + 4 ≤ w.end → w'.ok ∧ w'.pos = w.pos + 4) ∧ w'.end = w.end :
   Unit := do
-  let f := LE4.of v
-  w.put f.bytes[0]
-  w.put f.bytes[1]
-  w.put f.bytes[2]
-  w.put f.bytes[3]
+  w.put (v &&& 255).toUInt8
+  w.put (v >>> 8 &&& 255).toUInt8
+  w.put (v >>> 16 &&& 255).toUInt8
+  w.put (v >>> 24 &&& 255).toUInt8
 
 mp prove stickyLE4 by
   mp_vcgen
@@ -2958,9 +3041,10 @@ mp prove stickyLE4 by
         try have := w.inside
         try have := w_data.bounded
         try
-          simp only [stickyLE4.Pre, LE4.of.Pre, LE4.of.Post, Writer.stickyPut.Post, Window.pos,
-            Window.end, Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
+          simp only [stickyLE4.Pre, Writer.stickyPut.Post, Window.pos, Window.end,
+            Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
             Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
+            UInt64.toNat_and, UInt64.toNat_shiftRight, UInt64.reduceToNat, and_255_lt,
             sizeMax_eq, Vector.length_toList] at *
         subst_vars
         first
@@ -2971,14 +3055,13 @@ mp prove stickyLE4 by
         | grind [Window.inside, Slice.bounded])
   case post =>
     try unfold stickyLE4.Post
-    simp only [LE4.of.Post, Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo,
-      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero,
-      and_self, ↓reduceIte] at *
+    simp only [Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi,
+      Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero, and_self,
+      ↓reduceIte] at *
     have h1 := stickyPut_bytes h_stickyPut.1
     have h2 := stickyPut_bytes h_stickyPut_2.1
     have h3 := stickyPut_bytes h_stickyPut_3.1
     have h4 := stickyPut_bytes h_stickyPut_4.1
-    rw [toList_four] at h_of
     refine ⟨fun hok => ?_, fun hok hroom => ?_, by omega⟩
     · have hb4 := h4.1 hok
       have hb3 := h3.1 hb4.1
@@ -2989,7 +3072,8 @@ mp prove stickyLE4 by
       have := hb3.2
       have := hb2.2
       have := hb1.2
-      rw [Parser.fmtLE, ← h_of]
+      rw [Parser.fmtLE, encodeLE, encodeBE_four]
+      simp only [List.reverse_cons, List.reverse_nil, List.nil_append]
       grind only [List.append_assoc, List.cons_append, List.nil_append]
     · obtain ⟨hok1, hp1⟩ := h1.2.1 hok (by omega)
       obtain ⟨hok2, hp2⟩ := h2.2.1 hok1 (by omega)
@@ -2998,19 +3082,18 @@ mp prove stickyLE4 by
       exact ⟨hok4, by omega⟩
 
 -- Write an 8-byte big-endian unsigned integer to sticky writer `w`.
-public mp def stickyBE8 (w : &mut StickyWriter UInt8) (v : UInt64) ensures
+public mp def stickyBE8 (w : &mut StickyWriter (Labeled ℓ UInt8)) (v : Labeled ℓ UInt64) ensures
   (w'.ok → w.ok ∧ w'.bytes = w.bytes ++ Parser.fmtBE 8 v) ∧
     (w.ok → w.pos + 8 ≤ w.end → w'.ok ∧ w'.pos = w.pos + 8) ∧ w'.end = w.end :
   Unit := do
-  let f := BE8.of v
-  w.put f.bytes[0]
-  w.put f.bytes[1]
-  w.put f.bytes[2]
-  w.put f.bytes[3]
-  w.put f.bytes[4]
-  w.put f.bytes[5]
-  w.put f.bytes[6]
-  w.put f.bytes[7]
+  w.put (v >>> 56 &&& 255).toUInt8
+  w.put (v >>> 48 &&& 255).toUInt8
+  w.put (v >>> 40 &&& 255).toUInt8
+  w.put (v >>> 32 &&& 255).toUInt8
+  w.put (v >>> 24 &&& 255).toUInt8
+  w.put (v >>> 16 &&& 255).toUInt8
+  w.put (v >>> 8 &&& 255).toUInt8
+  w.put (v &&& 255).toUInt8
 
 mp prove stickyBE8 by
   mp_vcgen
@@ -3022,9 +3105,10 @@ mp prove stickyBE8 by
         try have := w.inside
         try have := w_data.bounded
         try
-          simp only [stickyBE8.Pre, BE8.of.Post, Writer.stickyPut.Post, Window.pos, Window.end,
+          simp only [stickyBE8.Pre, Writer.stickyPut.Post, Window.pos, Window.end,
             Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
             Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
+            UInt64.toNat_and, UInt64.toNat_shiftRight, UInt64.reduceToNat, and_255_lt,
             sizeMax_eq, Vector.length_toList] at *
         subst_vars
         first
@@ -3035,9 +3119,9 @@ mp prove stickyBE8 by
         | grind [Window.inside, Slice.bounded])
   case post =>
     try unfold stickyBE8.Post
-    simp only [BE8.of.Post, Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo,
-      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero,
-      and_self, ↓reduceIte] at *
+    simp only [Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi,
+      Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero, and_self,
+      ↓reduceIte] at *
     have h1 := stickyPut_bytes h_stickyPut.1
     have h2 := stickyPut_bytes h_stickyPut_2.1
     have h3 := stickyPut_bytes h_stickyPut_3.1
@@ -3046,7 +3130,6 @@ mp prove stickyBE8 by
     have h6 := stickyPut_bytes h_stickyPut_6.1
     have h7 := stickyPut_bytes h_stickyPut_7.1
     have h8 := stickyPut_bytes h_stickyPut_8.1
-    rw [toList_eight] at h_of
     refine ⟨fun hok => ?_, fun hok hroom => ?_, by omega⟩
     · have hb8 := h8.1 hok
       have hb7 := h7.1 hb8.1
@@ -3065,7 +3148,7 @@ mp prove stickyBE8 by
       have := hb3.2
       have := hb2.2
       have := hb1.2
-      rw [Parser.fmtBE, ← h_of]
+      rw [Parser.fmtBE, encodeBE_eight]
       grind only [List.append_assoc, List.cons_append, List.nil_append]
     · obtain ⟨hok1, hp1⟩ := h1.2.1 hok (by omega)
       obtain ⟨hok2, hp2⟩ := h2.2.1 hok1 (by omega)
@@ -3078,19 +3161,18 @@ mp prove stickyBE8 by
       exact ⟨hok8, by omega⟩
 
 -- Write an 8-byte little-endian unsigned integer to sticky writer `w`.
-public mp def stickyLE8 (w : &mut StickyWriter UInt8) (v : UInt64) ensures
+public mp def stickyLE8 (w : &mut StickyWriter (Labeled ℓ UInt8)) (v : Labeled ℓ UInt64) ensures
   (w'.ok → w.ok ∧ w'.bytes = w.bytes ++ Parser.fmtLE 8 v) ∧
     (w.ok → w.pos + 8 ≤ w.end → w'.ok ∧ w'.pos = w.pos + 8) ∧ w'.end = w.end :
   Unit := do
-  let f := LE8.of v
-  w.put f.bytes[0]
-  w.put f.bytes[1]
-  w.put f.bytes[2]
-  w.put f.bytes[3]
-  w.put f.bytes[4]
-  w.put f.bytes[5]
-  w.put f.bytes[6]
-  w.put f.bytes[7]
+  w.put (v &&& 255).toUInt8
+  w.put (v >>> 8 &&& 255).toUInt8
+  w.put (v >>> 16 &&& 255).toUInt8
+  w.put (v >>> 24 &&& 255).toUInt8
+  w.put (v >>> 32 &&& 255).toUInt8
+  w.put (v >>> 40 &&& 255).toUInt8
+  w.put (v >>> 48 &&& 255).toUInt8
+  w.put (v >>> 56 &&& 255).toUInt8
 
 mp prove stickyLE8 by
   mp_vcgen
@@ -3102,9 +3184,10 @@ mp prove stickyLE8 by
         try have := w.inside
         try have := w_data.bounded
         try
-          simp only [stickyLE8.Pre, LE8.of.Post, Writer.stickyPut.Post, Window.pos, Window.end,
+          simp only [stickyLE8.Pre, Writer.stickyPut.Post, Window.pos, Window.end,
             Window.start_lo, Window.start_hi, Slice.len, Slice.toList_ofVector,
             Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte,
+            UInt64.toNat_and, UInt64.toNat_shiftRight, UInt64.reduceToNat, and_255_lt,
             sizeMax_eq, Vector.length_toList] at *
         subst_vars
         first
@@ -3115,9 +3198,9 @@ mp prove stickyLE8 by
         | grind [Window.inside, Slice.bounded])
   case post =>
     try unfold stickyLE8.Post
-    simp only [LE8.of.Post, Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo,
-      Window.start_hi, Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero,
-      and_self, ↓reduceIte] at *
+    simp only [Writer.stickyPut.Post, Window.pos, Window.end, Window.start_lo, Window.start_hi,
+      Slice.toList_ofVector, Slice.toList_toVector, Nat.add_zero, Nat.sub_zero, and_self,
+      ↓reduceIte] at *
     have h1 := stickyPut_bytes h_stickyPut.1
     have h2 := stickyPut_bytes h_stickyPut_2.1
     have h3 := stickyPut_bytes h_stickyPut_3.1
@@ -3126,7 +3209,6 @@ mp prove stickyLE8 by
     have h6 := stickyPut_bytes h_stickyPut_6.1
     have h7 := stickyPut_bytes h_stickyPut_7.1
     have h8 := stickyPut_bytes h_stickyPut_8.1
-    rw [toList_eight] at h_of
     refine ⟨fun hok => ?_, fun hok hroom => ?_, by omega⟩
     · have hb8 := h8.1 hok
       have hb7 := h7.1 hb8.1
@@ -3145,7 +3227,8 @@ mp prove stickyLE8 by
       have := hb3.2
       have := hb2.2
       have := hb1.2
-      rw [Parser.fmtLE, ← h_of]
+      rw [Parser.fmtLE, encodeLE, encodeBE_eight]
+      simp only [List.reverse_cons, List.reverse_nil, List.nil_append]
       grind only [List.append_assoc, List.cons_append, List.nil_append]
     · obtain ⟨hok1, hp1⟩ := h1.2.1 hok (by omega)
       obtain ⟨hok2, hp2⟩ := h2.2.1 hok1 (by omega)
@@ -3158,7 +3241,8 @@ mp prove stickyLE8 by
       exact ⟨hok8, by omega⟩
 
 -- Write all bytes of `src` to sticky writer `w`.
-public mp def stickyBytes (w : &mut StickyWriter UInt8) (src : &[UInt8]) ensures
+public mp def stickyBytes (w : &mut StickyWriter (Labeled ℓ UInt8))
+    (src : &[Labeled ℓ UInt8]) ensures
   (w'.ok → w.ok ∧ w'.bytes = w.bytes ++ src.toList) ∧
     (w.ok → w.pos + src.len ≤ w.end → w'.ok ∧ w'.pos = w.pos + src.len) ∧ w'.end = w.end :
   Unit := do
@@ -3228,7 +3312,8 @@ mp prove stickyBytes by
       exact ⟨hok', by omega⟩
 
 -- Write a 4-byte big-endian length prefix followed by `src` to sticky writer `w`.
-public mp def stickyLengthPrefixed (w : &mut StickyWriter UInt8) (src : &[UInt8]) ensures
+public mp def stickyLengthPrefixed (w : &mut StickyWriter (Labeled ℓ UInt8))
+    (src : &[Labeled ℓ UInt8]) ensures
   (w'.ok → w.ok ∧ w'.bytes = w.bytes ++ Parser.fmtLengthPrefixed src.toList) ∧
     (w.ok → w.pos + 4 + src.len ≤ w.end → w'.ok ∧ w'.pos = w.pos + 4 + src.len) ∧
       w'.end = w.end :
@@ -3293,8 +3378,8 @@ mp prove stickyLengthPrefixed by
       exact ⟨hok2, by omega⟩
 
 -- Drain all bytes from `r` into sticky writer `w` when `r.len ≤ maxLen`.
-public mp def stickyReader (w : &mut StickyWriter UInt8) (r : &mut Reader UInt8)
-  (maxLen : usize) requires r.len ≤ maxLen ensures
+public mp def stickyReader (w : &mut StickyWriter (Labeled ℓ UInt8))
+    (r : &mut Reader (Labeled ℓ UInt8)) (maxLen : usize) requires r.len ≤ maxLen ensures
   (w'.ok → w.ok ∧ w'.bytes = w.bytes ++ r.bytes) ∧
     (w.ok → w.pos + r.len ≤ w.end → w'.ok ∧ w'.pos = w.pos + r.len) ∧
     w'.end = w.end ∧ r'.bytes = [] :
@@ -3358,6 +3443,8 @@ mp prove stickyReader by
   case post.right.right.right =>
     mp_norm
     exact Window.rest_empty r_data _ (by omega)
+
+end
 
 end Millipede.Lib.Codec
 
