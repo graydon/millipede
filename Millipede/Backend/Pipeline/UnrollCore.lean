@@ -11,8 +11,6 @@ rewriter `unrollCode`, and the validator `checkUnroll` along with parser and che
 soundness lemmas.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend.Unroll
 
 open Millipede.Lin
@@ -20,36 +18,36 @@ open Millipede.Lin
 /-! ## Caps and loop patterns -/
 
 /-- The largest trip count a loop may have to be unrolled. -/
-abbrev maxTripCount : Nat :=
+public abbrev maxTripCount : Nat :=
   16
 
 /-- The largest number of non-tick body instructions a loop may have to be unrolled. -/
-abbrev maxBodyInstrs : Nat :=
+public abbrev maxBodyInstrs : Nat :=
   64
 
 /-- The largest expanded non-tick body size (`count * bodyNonTick`) for one unrolled loop. -/
-abbrev maxLoopExpanded : Nat :=
+public abbrev maxLoopExpanded : Nat :=
   640
 
 /-- The maximum total number of instructions unrolling may add to a function. -/
-abbrev maxTotalGrowth : Nat :=
+public abbrev maxTotalGrowth : Nat :=
   1024
 
 /-- The labels defined in a list of instructions, in order. -/
-def labelsOf (code : List (Instr Nat)) : List Nat :=
+@[expose] public def labelsOf (code : List (Instr Nat)) : List Nat :=
   code.filterMap Backend.labelOf
 
 /-- The labels an instruction may jump to. -/
-def jumpTargetsInstr : Instr Nat → List Nat
+@[expose] public def jumpTargetsInstr : Instr Nat → List Nat
   | .jmp l | .jnz _ l | .jcmp _ _ _ l => [l]
   | _ => []
 
 /-- All jump targets appearing in a code slice, in order. -/
-def jumpTargets (code : List (Instr Nat)) : List Nat :=
+@[expose] public def jumpTargets (code : List (Instr Nat)) : List Nat :=
   code.flatMap jumpTargetsInstr
 
 /-- Apply `f` to every label defined or targeted by an instruction. -/
-def renameInstrLabels (f : Nat → Nat) : Instr Nat → Instr Nat
+@[expose] public def renameInstrLabels (f : Nat → Nat) : Instr Nat → Instr Nat
   | .label l => .label (f l)
   | .jmp l => .jmp (f l)
   | .jnz c l => .jnz c (f l)
@@ -58,7 +56,7 @@ def renameInstrLabels (f : Nat → Nat) : Instr Nat → Instr Nat
 
 /-- A constant-bound loop slice in Lin after the branch pass: initialization, guard, body and
 exit label. All fields are data. -/
-structure Loop where
+public structure Loop where
   bound : Option Nat
   counter : Nat
   test : Nat
@@ -72,20 +70,20 @@ structure Loop where
   deriving DecidableEq, Repr
 
 /-- The bound operand tested by the loop guard. -/
-def Loop.boundOp (lp : Loop) : Operand Nat :=
+@[expose] public def Loop.boundOp (lp : Loop) : Operand Nat :=
   match lp.bound with
   | some b => .loc b
   | none => .imm lp.hi
 
 /-- The initialization instructions of `lp`. -/
-def Loop.initInstrs (lp : Loop) : List (Instr Nat) :=
+@[expose] public def Loop.initInstrs (lp : Loop) : List (Instr Nat) :=
   (match lp.bound with
     | some b => [.mov b (.imm lp.hi)]
     | none => []) ++
     [.mov lp.counter (.imm lp.lo)]
 
 /-- The guard instructions of `lp`. -/
-def Loop.guardInstrs (lp : Loop) : List (Instr Nat) :=
+@[expose] public def Loop.guardInstrs (lp : Loop) : List (Instr Nat) :=
   [.label lp.lHead, .bin lp.test .ult (.loc lp.counter) lp.boundOp,
       .jcmp .ult (.loc lp.counter) lp.boundOp lp.lThen, .jmp lp.lExit] ++
     match lp.lAfter with
@@ -93,15 +91,15 @@ def Loop.guardInstrs (lp : Loop) : List (Instr Nat) :=
     | none => [.label lp.lThen]
 
 /-- The step instructions at the end of `lp`'s body. -/
-def Loop.stepInstrs (lp : Loop) : List (Instr Nat) :=
+@[expose] public def Loop.stepInstrs (lp : Loop) : List (Instr Nat) :=
   [.bin lp.counter .add (.loc lp.counter) (.imm 1), .jmp lp.lHead]
 
 /-- The full instruction sequence of `lp` (ending just before `.label lp.lExit`). -/
-def Loop.toInstrs (lp : Loop) : List (Instr Nat) :=
+@[expose] public def Loop.toInstrs (lp : Loop) : List (Instr Nat) :=
   lp.initInstrs ++ lp.guardInstrs ++ lp.body ++ lp.stepInstrs
 
 /-- Split at the first matching loop back-edge followed immediately by `.label lExit`. -/
-def splitLoopEnd (counter lHead lExit : Nat) :
+@[expose] public def splitLoopEnd (counter lHead lExit : Nat) :
     List (Instr Nat) → Option (List (Instr Nat) × List (Instr Nat))
   | [] => none
   | i :: rest =>
@@ -114,7 +112,7 @@ def splitLoopEnd (counter lHead lExit : Nat) :
     | _, _ => fallback
 
 /-- Parse the guard tail, body and exit label of a constant-bound loop. -/
-def parseAfterInit (bound : Option Nat) (counter test lo hi lHead : Nat) (boundOp : Operand Nat) :
+@[expose] public def parseAfterInit (bound : Option Nat) (counter test lo hi lHead : Nat) (boundOp : Operand Nat) :
     List (Instr Nat) → Option (Loop × List (Instr Nat))
   |
   .jcmp .ult (.loc c2) bop2 lThen ::
@@ -131,7 +129,7 @@ def parseAfterInit (bound : Option Nat) (counter test lo hi lHead : Nat) (boundO
   | _ => none
 
 /-- Try to match a constant-bound loop at the front of `code`. -/
-def parseLoop : List (Instr Nat) → Option (Loop × List (Instr Nat))
+@[expose] public def parseLoop : List (Instr Nat) → Option (Loop × List (Instr Nat))
   |
   .mov b (.imm hi) ::
       .mov counter (.imm lo) :: .label lHead :: .bin test .ult (.loc c1) (.loc b1) :: rest =>
@@ -141,7 +139,7 @@ def parseLoop : List (Instr Nat) → Option (Loop × List (Instr Nat))
     if c1 == counter then parseAfterInit none counter test lo hi lHead (.imm hi) rest else none
   | _ => none
 
-theorem splitLoopEnd_eq {counter lHead lExit : Nat} {xs body post : List (Instr Nat)}
+private theorem splitLoopEnd_eq {counter lHead lExit : Nat} {xs body post : List (Instr Nat)}
     (h : splitLoopEnd counter lHead lExit xs = some (body, post)) :
     xs = body ++ [.bin counter .add (.loc counter) (.imm 1), .jmp lHead] ++ post ∧
       ∃ tail, post = .label lExit :: tail := by
@@ -166,7 +164,7 @@ theorem splitLoopEnd_eq {counter lHead lExit : Nat} {xs body post : List (Instr 
       · exact hfb h
     · exact hfb h
 
-theorem parseAfterInit_eq {bound : Option Nat} {counter test lo hi lHead : Nat}
+private theorem parseAfterInit_eq {bound : Option Nat} {counter test lo hi lHead : Nat}
     {boundOp : Operand Nat} {rest : List (Instr Nat)} {lp : Loop} {post : List (Instr Nat)}
     (hbop :
       (match bound with
@@ -193,7 +191,7 @@ theorem parseAfterInit_eq {bound : Option Nat} {counter test lo hi lHead : Nat}
       ⟨by simp [Loop.guardInstrs, Loop.stepInstrs, Loop.boundOp, hb, hbop, List.append_assoc], rfl,
         rfl, rfl, rfl, rfl, rfl, t, rfl⟩
 
-theorem parseLoop_eq {code : List (Instr Nat)} {lp : Loop} {post : List (Instr Nat)}
+public theorem parseLoop_eq {code : List (Instr Nat)} {lp : Loop} {post : List (Instr Nat)}
     (h : parseLoop code = some (lp, post)) :
     code = lp.toInstrs ++ post ∧ ∃ tail, post = .label lp.lExit :: tail := by
   unfold parseLoop at h
@@ -206,7 +204,7 @@ theorem parseLoop_eq {code : List (Instr Nat)} {lp : Loop} {post : List (Instr N
     exact
       ⟨by simpa [Loop.toInstrs, Loop.initInstrs, h1, h2, h4, h5, List.append_assoc] using hcode, ht⟩
 
-theorem parseLoop_length_lt {code : List (Instr Nat)} {lp : Loop} {post : List (Instr Nat)}
+public theorem parseLoop_length_lt {code : List (Instr Nat)} {lp : Loop} {post : List (Instr Nat)}
     (h : parseLoop code = some (lp, post)) : post.length < code.length := by
   obtain ⟨rfl, _⟩ := parseLoop_eq h
   simp [Loop.toInstrs, Loop.initInstrs, Loop.guardInstrs, Loop.stepInstrs]; omega
@@ -214,19 +212,19 @@ theorem parseLoop_length_lt {code : List (Instr Nat)} {lp : Loop} {post : List (
 /-! ## Safety and unrolling -/
 
 /-- The guard slots `lp` uses internally and hides from the body and surroundings. -/
-def guardRegs (lp : Loop) : List Nat :=
+@[expose] public def guardRegs (lp : Loop) : List Nat :=
   [lp.test] ++ lp.bound.toList
 
 /-- All slots owned by `lp` (the counter plus its guard slots). -/
-def scratch (lp : Loop) : List Nat :=
+@[expose] public def scratch (lp : Loop) : List Nat :=
   lp.counter :: guardRegs lp
 
 /-- Internal control labels introduced by `lp`'s guard. -/
-def loopLabels (lp : Loop) : List Nat :=
+@[expose] public def loopLabels (lp : Loop) : List Nat :=
   [lp.lHead, lp.lThen] ++ lp.lAfter.toList
 
 /-- Whether `body` contains a backward jump to an earlier label defined in `body`. -/
-def hasBackEdge (body : List (Instr Nat)) : Bool :=
+@[expose] public def hasBackEdge (body : List (Instr Nat)) : Bool :=
   go [] body
 where go (seen : List Nat) : List (Instr Nat) → Bool
     | [] => false
@@ -234,7 +232,7 @@ where go (seen : List Nat) : List (Instr Nat) → Bool
     | i :: rest => (jumpTargetsInstr i).any (seen.contains ·) || go seen rest
 
 /-- Check that `lp` is safely isolated from `done`, `post` and its own body, and fits `width`. -/
-def loopSafeOk (width : Nat) (done : List (Instr Nat)) (lp : Loop) (post : List (Instr Nat)) :
+@[expose] public def loopSafeOk (width : Nat) (done : List (Instr Nat)) (lp : Loop) (post : List (Instr Nat)) :
     Bool :=
   let gr := guardRegs lp
   let sc := scratch lp
@@ -256,7 +254,7 @@ def loopSafeOk (width : Nat) (done : List (Instr Nat)) (lp : Loop) (post : List 
         (jumpTargetsInstr i).all (fun t => decide (t ∉ ll ∧ t ∉ internal)))
 
 /-- Semantic isolation conditions checked by `loopSafeOk`. All fields are proofs. -/
-structure LoopSafe (width : Nat) (pre : List (Instr Nat)) (lp : Loop) (post : List (Instr Nat)) :
+public structure LoopSafe (width : Nat) (pre : List (Instr Nat)) (lp : Loop) (post : List (Instr Nat)) :
     Prop where
   loLt : lp.lo < 2 ^ width
   hiLt : lp.hi < 2 ^ width
@@ -273,7 +271,7 @@ structure LoopSafe (width : Nat) (pre : List (Instr Nat)) (lp : Loop) (post : Li
   outerUses : ∀ i ∈ pre ++ post, ∀ r ∈ Backend.usesOf i, r ∉ scratch lp
   outerJumps : ∀ i ∈ pre ++ post, ∀ t ∈ jumpTargetsInstr i, t ∉ loopLabels lp ∧ t ∉ labelsOf lp.body
 
-theorem loopSafeOk_sound {width : Nat} {pre : List (Instr Nat)} {lp : Loop}
+public theorem loopSafeOk_sound {width : Nat} {pre : List (Instr Nat)} {lp : Loop}
     {post : List (Instr Nat)} (h : loopSafeOk width pre lp post = true) :
     LoopSafe width pre lp post := by
   simp only [loopSafeOk, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
@@ -290,13 +288,13 @@ theorem loopSafeOk_sound {width : Nat} {pre : List (Instr Nat)} {lp : Loop}
     | exact absurd hnc Bool.false_ne_true
 
 /-- Map labels in `internal` to `base + idx`, keeping external labels unchanged. -/
-def renameForBase (internal : List Nat) (base l : Nat) : Nat :=
+@[expose] public def renameForBase (internal : List Nat) (base l : Nat) : Nat :=
   match internal.idxOf? l with
   | some idx => base + idx
   | none => l
 
 /-- Emit iterations `k .. k + rem - 1` of `lp` with fresh labels starting at `fresh`. -/
-def unrollFromIter (lp : Loop) (internal : List Nat) (fresh k : Nat) : Nat → List (Instr Nat)
+@[expose] public def unrollFromIter (lp : Loop) (internal : List Nat) (fresh k : Nat) : Nat → List (Instr Nat)
   | 0 => []
   | rem + 1 =>
     let f := renameForBase internal (fresh + k * internal.length)
@@ -304,13 +302,13 @@ def unrollFromIter (lp : Loop) (internal : List Nat) (fresh k : Nat) : Nat → L
       unrollFromIter lp internal fresh (k + 1) rem
 
 /-- Count instructions other than `tick` in a list. -/
-def nonTickCount (code : List (Instr Nat)) : Nat :=
+@[expose] public def nonTickCount (code : List (Instr Nat)) : Nat :=
   (code.filter fun
       | .tick _ => false
       | _ => true).length
 
 /-- Unroll eligible constant-bound loops in `xs` given previously scanned code `done`. -/
-def unrollScan (width fresh extraUsed : Nat) (done xs : List (Instr Nat)) : List (Instr Nat) :=
+@[expose] public def unrollScan (width fresh extraUsed : Nat) (done xs : List (Instr Nat)) : List (Instr Nat) :=
   match xs with
   | [] => []
   | i :: rest =>
@@ -339,7 +337,7 @@ decreasing_by
   · simp_all
 
 /-- Unroll small loops with constant bounds in `code` for word width `width`. -/
-def unrollCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
+@[expose] public def unrollCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
   if !(labelsOf code).Nodup then code
   else
     let fresh := (labelsOf code ++ jumpTargets code).foldl max 0 + 1
@@ -349,13 +347,13 @@ def unrollCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
 
 /-- `UnrollBody lp k f slice` says `slice` is iteration `k` of `lp` with internal labels
 renamed by `f`, leaving labels outside `labelsOf lp.body` unchanged. -/
-def UnrollBody (lp : Loop) (k : Nat) (f : Nat → Nat) (slice : List (Instr Nat)) : Prop :=
+@[expose] public def UnrollBody (lp : Loop) (k : Nat) (f : Nat → Nat) (slice : List (Instr Nat)) : Prop :=
   slice = .mov lp.counter (.imm (lp.lo + k)) :: lp.body.map (renameInstrLabels f) ∧
     (∀ l, l ∉ labelsOf lp.body → f l = l) ∧ ((labelsOf lp.body).map f).Nodup
 
 /-- `UnrollTail lp k count xs` holds when `xs` is the concatenation of iterations `k .. count - 1`
 of `lp`. -/
-inductive UnrollTail (lp : Loop) : Nat → Nat → List (Instr Nat) → Prop where
+public inductive UnrollTail (lp : Loop) : Nat → Nat → List (Instr Nat) → Prop where
   | done (k count : Nat) (h : count ≤ k) : UnrollTail lp k count []
   |
   more {k count : Nat} {f : Nat → Nat} {body rest : List (Instr Nat)} (h : k < count)
@@ -363,7 +361,7 @@ inductive UnrollTail (lp : Loop) : Nat → Nat → List (Instr Nat) → Prop whe
     UnrollTail lp k count (body ++ rest)
 
 /-- Check that `xs` consists of iterations `k .. count - 1` of `lp`. -/
-def checkUnrollTail (lp : Loop) (k count : Nat) (xs : List (Instr Nat)) : Except String Unit :=
+@[expose] public def checkUnrollTail (lp : Loop) (k count : Nat) (xs : List (Instr Nat)) : Except String Unit :=
   if _hk : count ≤ k then
     if xs == [] then .ok () else .error "trailing instructions in unrolled loop"
   else
@@ -384,7 +382,7 @@ def checkUnrollTail (lp : Loop) (k count : Nat) (xs : List (Instr Nat)) : Except
     | _ => .error "missing counter assignment in unrolled iteration"
 termination_by count - k
 
-theorem checkUnrollTail_sound {lp : Loop} {k count : Nat} {xs : List (Instr Nat)}
+public theorem checkUnrollTail_sound {lp : Loop} {k count : Nat} {xs : List (Instr Nat)}
     (h : checkUnrollTail lp k count xs = .ok ()) : UnrollTail lp k count xs := by
   unfold checkUnrollTail at h; dsimp only at h
   split at h
@@ -406,7 +404,7 @@ theorem checkUnrollTail_sound {lp : Loop} {k count : Nat} {xs : List (Instr Nat)
 termination_by count - k
 
 /-- Check that `unrolled` is a valid unrolling of `lp` surrounded by `done` and `post`. -/
-def checkLoopStep (width : Nat) (done : List (Instr Nat)) (lp : Loop)
+@[expose] public def checkLoopStep (width : Nat) (done : List (Instr Nat)) (lp : Loop)
     (post unrolled : List (Instr Nat)) : Except String Unit :=
   if _hsafe : loopSafeOk width done lp post = true then
     let oldLabels := labelsOf (done ++ lp.toInstrs ++ post)
@@ -419,7 +417,7 @@ def checkLoopStep (width : Nat) (done : List (Instr Nat)) (lp : Loop)
   else .error "loop is not isolated for unrolling"
 
 /-- Check `oldRest` against `newRest` given already-verified prefix `done`. -/
-def checkFrom (width : Nat) (done oldRest newRest : List (Instr Nat)) : Except String Unit :=
+@[expose] public def checkFrom (width : Nat) (done oldRest newRest : List (Instr Nat)) : Except String Unit :=
   match oldRest, newRest with
   | [], [] => .ok ()
   | [], _ :: _ => .error "extra instructions after loop unrolling"
@@ -445,7 +443,7 @@ decreasing_by
   · exact parseLoop_length_lt _hParse
 
 /-- Validate that `code'` is a sound unrolling of `fn.code` for word width `width`. -/
-def checkUnroll (width : Nat) (fn : Fn Nat) (code' : List (Instr Nat)) : Except String Unit :=
+@[expose] public def checkUnroll (width : Nat) (fn : Fn Nat) (code' : List (Instr Nat)) : Except String Unit :=
   if code' == fn.code then .ok ()
   else
     if !(labelsOf fn.code).Nodup then .error "the function defines duplicate labels"

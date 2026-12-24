@@ -12,8 +12,6 @@ checks the result with `LiveInfo.check`, so on a function that passes, every loc
 instruction holds a value the function computed.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 open Millipede.Lin (Loc)
@@ -22,17 +20,17 @@ variable {R : Type}
 /-- The number that liveness uses for a location: the register's number below `regCount`, and
 `regCount` plus the slot number for a spill slot. Distinct locations get distinct numbers when
 the register numbers are distinct and below `regCount`. -/
-def locIndex (regNum : R → Nat) (regCount : Nat) : Loc R → Nat
+@[expose] public def locIndex (regNum : R → Nat) (regCount : Nat) : Loc R → Nat
   | .reg r => regNum r
   | .stack n => regCount + n
 
 /-- An operand with its location numbered. -/
-def operandIndex (index : Loc R → Nat) : Lin.Operand (Loc R) → Lin.Operand Nat
+@[expose] public def operandIndex (index : Loc R → Nat) : Lin.Operand (Loc R) → Lin.Operand Nat
   | .loc l => .loc (index l)
   | .imm value => .imm value
 
 /-- An instruction with its locations numbered. -/
-def instrIndex (index : Loc R → Nat) : Lin.Instr (Loc R) → Lin.Instr Nat
+@[expose] public def instrIndex (index : Loc R → Nat) : Lin.Instr (Loc R) → Lin.Instr Nat
   | .mov dst src => .mov (index dst) (operandIndex index src)
   | .bin dst op lhs rhs => .bin (index dst) op (operandIndex index lhs) (operandIndex index rhs)
   | .frameAddr dst offset => .frameAddr (index dst) offset
@@ -55,28 +53,28 @@ def instrIndex (index : Loc R → Nat) : Lin.Instr (Loc R) → Lin.Instr Nat
 
 /-- The liveness of one function. This is data: the numbered code and the numbered locations
 live before each of its instructions. -/
-structure LiveInfo where
+public structure LiveInfo where
   /-- the code with its locations numbered -/
   code : List (Lin.Instr Nat)
   /-- the locations live before each instruction, by index -/
   before : List (List Nat)
 
 /-- The liveness of a function whose locations `index` numbers. -/
-def LiveInfo.ofFn (index : Loc R → Nat) (fn : Lin.Fn (Loc R)) : LiveInfo :=
+@[expose] public def LiveInfo.ofFn (index : Loc R → Nat) (fn : Lin.Fn (Loc R)) : LiveInfo :=
   let code := fn.code.map (instrIndex index)
   { code, before := liveness code }
 
 /-- The locations live before the instruction at `pc`. -/
-def LiveInfo.liveBefore (info : LiveInfo) (pc : Nat) : List Nat :=
+@[expose] public def LiveInfo.liveBefore (info : LiveInfo) (pc : Nat) : List Nat :=
   info.before.getD pc []
 
 /-- The locations live after the instruction `instr` at `pc`: those live before one of its
 successors. -/
-def LiveInfo.liveAfter (info : LiveInfo) (pc : Nat) (instr : Lin.Instr Nat) : List Nat :=
+@[expose] public def LiveInfo.liveAfter (info : LiveInfo) (pc : Nat) (instr : Lin.Instr Nat) : List Nat :=
   (successors info.code pc instr).flatMap info.liveBefore
 
 /-- Whether the location numbered `n` is live after the instruction at `pc`. -/
-def LiveInfo.liveAfterAt (info : LiveInfo) (pc n : Nat) : Bool :=
+@[expose] public def LiveInfo.liveAfterAt (info : LiveInfo) (pc n : Nat) : Bool :=
   match info.code[pc]? with
   | some instr => (info.liveAfter pc instr).contains n
   | none => false
@@ -85,7 +83,7 @@ def LiveInfo.liveAfterAt (info : LiveInfo) (pc n : Nat) : Bool :=
 reads that is not live before it, a location live after it that it does not write and that is not
 live before it, or a location numbered in `clobbered`, which a call destroys, that is live after
 the call and not one of its results. -/
-def LiveInfo.faultAt (info : LiveInfo) (clobbered : List Nat) (pc : Nat) (instr : Lin.Instr Nat) :
+@[expose] public def LiveInfo.faultAt (info : LiveInfo) (clobbered : List Nat) (pc : Nat) (instr : Lin.Instr Nat) :
     Option String :=
   let before := info.liveBefore pc
   let after := info.liveAfter pc instr
@@ -105,7 +103,7 @@ def LiveInfo.faultAt (info : LiveInfo) (clobbered : List Nat) (pc : Nat) (instr 
 /-- Check the liveness of a function: closed under the flow of the code, nothing but the
 parameters `params` live at entry, and no location of `clobbered` live after a call unless the
 call writes it. -/
-def LiveInfo.check (info : LiveInfo) (clobbered params : List Nat) : Option String :=
+@[expose] public def LiveInfo.check (info : LiveInfo) (clobbered params : List Nat) : Option String :=
   let entry := info.liveBefore 0
   if entry.any (!params.contains ·) then some "a location other than a parameter is live at entry"
   else (info.code.zipIdx.filterMap fun (instr, pc) => info.faultAt clobbered pc instr).head?

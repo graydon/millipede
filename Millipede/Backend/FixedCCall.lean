@@ -16,8 +16,6 @@ memory lets through is let through by the machine's, and its answer is the same 
 sets as `ExitOk` asks, and `MemKept.of_cCallMeaning` shows that the call keeps the code.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 namespace SelTarget
@@ -26,7 +24,7 @@ namespace SelTarget
 view of the machine's, the call that Lin's memory lets through is let through by the machine's,
 gives the same results and events, and writes the same answer where Lin sees it, and the bytes
 that Lin cannot see are as they were. -/
-theorem cCallMeaning_view {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {world : World}
+public theorem cCallMeaning_view {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {world : World}
     {args : List (BitVec wordBits)} {linMem machMem : Memory} {hidden : Nat → Bool}
     {outcome : CallOutcome wordBits} (view : MemView linMem machMem hidden)
     (called : cCallMeaning oracle entry world args linMem = some outcome) :
@@ -69,7 +67,7 @@ theorem cCallMeaning_view {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {w
 
 /-- **A call of C keeps the code.** It writes only buffers that may be written, so it keeps the
 regions and every byte that may not be written. -/
-theorem MemKept.of_cCallMeaning {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {world : World}
+public theorem MemKept.of_cCallMeaning {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {world : World}
     {args : List (BitVec wordBits)} {mem : Memory} {outcome : CallOutcome wordBits}
     (called : cCallMeaning oracle entry world args mem = some outcome) :
     MemKept mem outcome.mem := by
@@ -134,7 +132,7 @@ return address, a final state whose registers, events and memory are what the ma
 entry gives has the exit that `ExitOk` asks for, for the outcome that Lin's call gives on its view
 of the machine's memory. The caller shows that the stack pointer and the kept registers are as
 before, and that the result registers hold the results. -/
-theorem ExitOk.of_cCall (t : SelTarget) (noRet : t.retBytes = 0) {oracle : Oracle} {entry : CEntry}
+public theorem ExitOk.of_cCall (t : SelTarget) (noRet : t.retBytes = 0) {oracle : Oracle} {entry : CEntry}
     {state final : t.State} {sp retAddr : BitVec t.wordBits} {args : List (BitVec t.wordBits)}
     {linMem : Memory} {hidden : Nat → Bool} {outcome machOut : CallOutcome t.wordBits}
     (view :
@@ -164,7 +162,7 @@ theorem ExitOk.of_cCall (t : SelTarget) (noRet : t.retBytes = 0) {oracle : Oracl
 /-- **The state a call of C returns in, without the result words**, as `ExitOk.of_cCall` says, for a
 function that returns through a hidden pointer on a target whose convention does not give it
 back: the caller reads no result register. -/
-theorem ExitOk.of_cCallHidden (t : SelTarget) (noRet : t.retBytes = 0) {oracle : Oracle}
+public theorem ExitOk.of_cCallHidden (t : SelTarget) (noRet : t.retBytes = 0) {oracle : Oracle}
     {entry : CEntry} {state final : t.State} {sp retAddr : BitVec t.wordBits}
     {args : List (BitVec t.wordBits)} {linMem : Memory} {hidden : Nat → Bool}
     {outcome machOut : CallOutcome t.wordBits}

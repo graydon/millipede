@@ -10,14 +10,12 @@ calling convention. The allocator assigns only the registers of `allocatable`, a
 across a call goes to a register of `calleeSaved` or to a stack slot.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 open Millipede.Lin (Loc)
 
 /-- What register allocation needs to know of a target's registers. This is data. -/
-structure RegConv (R : Type) where
+public structure RegConv (R : Type) where
   /-- the registers the allocator may assign, the most preferred first -/
   allocatable : List R
   /-- the registers a call keeps, which the callee saves and restores when it writes them -/
@@ -45,14 +43,14 @@ variable {R : Type} [DecidableEq R]
 
 /-- The registers that carry the first argument words of a call of a function whose result goes
 through a hidden pointer, `true`, or not, `false`. -/
-def RegConv.argRegs (conv : RegConv R) : Bool → List R
+@[expose] public def RegConv.argRegs (conv : RegConv R) : Bool → List R
   | true => conv.hiddenArgs.getD conv.args
   | false => conv.args
 
 omit [DecidableEq R] in
 /-- A call that the convention does not make its own way takes its words in the ordinary
 argument registers. -/
-theorem RegConv.argRegs_ordinary (conv : RegConv R) {hiddenResult : Bool}
+public theorem RegConv.argRegs_ordinary (conv : RegConv R) {hiddenResult : Bool}
     (ordinary : conv.hiddenArgs.isSome → hiddenResult = false) :
     conv.argRegs hiddenResult = conv.argRegs false := by
   cases hiddenResult
@@ -64,22 +62,22 @@ theorem RegConv.argRegs_ordinary (conv : RegConv R) {hiddenResult : Bool}
 omit [DecidableEq R] in
 /-- A call whose result goes through a hidden pointer takes its words in the registers
 `hiddenArgs` gives, when it gives some. -/
-theorem RegConv.argRegs_hidden (conv : RegConv R) {regs : List R}
+public theorem RegConv.argRegs_hidden (conv : RegConv R) {regs : List R}
     (h : conv.hiddenArgs = some regs) : conv.argRegs true = regs := by simp [argRegs, h]
 
 /-- Whether a call destroys the word at a location: a caller-saved register loses it, and a
 register the call keeps and a stack slot do not. -/
-def RegConv.callClobbers (conv : RegConv R) : Loc R → Bool
+@[expose] public def RegConv.callClobbers (conv : RegConv R) : Loc R → Bool
   | .reg r => conv.callerSaved.contains r
   | .stack _ => false
 
 /-- Whether the allocator may place a value at a location that has to survive calls. -/
-def RegConv.keptByCalls (conv : RegConv R) (loc : Loc R) : Bool :=
+@[expose] public def RegConv.keptByCalls (conv : RegConv R) (loc : Loc R) : Bool :=
   !conv.callClobbers loc
 
 /-- Whether a location is one the allocator may assign in a function with `stackSlots` spill
 slots: an allocatable register or a spill slot of the frame. -/
-def RegConv.assignable (conv : RegConv R) (stackSlots : Nat) : Loc R → Bool
+public def RegConv.assignable (conv : RegConv R) (stackSlots : Nat) : Loc R → Bool
   | .reg r => conv.allocatable.contains r
   | .stack n => decide (n < stackSlots)
 

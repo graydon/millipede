@@ -11,8 +11,6 @@ frame `FrameAt` places, and the saved area holds what the prologue left there. `
 `selectStep`, `call_pattern` and `selectReturn` prove that the patterns keep agreement.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 namespace SelTarget
@@ -20,7 +18,7 @@ namespace SelTarget
 open Millipede.Lin (Loc)
 
 /-- Where the running function's frame is and how it was entered. This is data. -/
-structure FrameAt (t : SelTarget) where
+public structure FrameAt (t : SelTarget) where
   /-- the stack pointer in the body, the lowest address of the frame -/
   sp : BitVec t.wordBits
   /-- the caller's stack pointer, above the frame -/
@@ -41,28 +39,28 @@ namespace FrameAt
 variable {t : SelTarget}
 
 /-- Whether an address is in the data block of the frame. -/
-def inData (frameAt : t.FrameAt) (frame : Frame t.Reg) (addr : Nat) : Bool :=
+@[expose] public def inData (frameAt : t.FrameAt) (frame : Frame t.Reg) (addr : Nat) : Bool :=
   inRange (frameAt.sp.toNat + frame.dataOffset) frame.dataBytes addr
 
 /-- Whether an address is in the stack the call may use. -/
-def inStack (frameAt : t.FrameAt) (addr : Nat) : Bool :=
+@[expose] public def inStack (frameAt : t.FrameAt) (addr : Nat) : Bool :=
   inRange frameAt.low (frameAt.top - frameAt.low) addr
 
 /-- The addresses Lin may not see: the call's stack but the data block, and what the caller hides. -/
-def hidden (frameAt : t.FrameAt) (frame : Frame t.Reg) (addr : Nat) : Bool :=
+@[expose] public def hidden (frameAt : t.FrameAt) (frame : Frame t.Reg) (addr : Nat) : Bool :=
   if frameAt.inStack addr then !frameAt.inData frame addr else frameAt.callerHidden addr
 
 /-- Whether an address is in the saved area at the top of the frame, which the prologue writes. -/
-def savedArea (frameAt : t.FrameAt) (frame : Frame t.Reg) (addr : Nat) : Bool :=
+@[expose] public def savedArea (frameAt : t.FrameAt) (frame : Frame t.Reg) (addr : Nat) : Bool :=
   inRange (frameAt.sp.toNat + frame.bodyBytes) (frame.stackBytes - frame.bodyBytes) addr
 
 /-- Whether the `t.wordBytes` bytes at `w` lie in the frame below its data block, which Lin does not see. -/
-def Private (frameAt : t.FrameAt) (frame : Frame t.Reg) (w : Nat) : Prop :=
+@[expose] public def Private (frameAt : t.FrameAt) (frame : Frame t.Reg) (w : Nat) : Prop :=
   frameAt.sp.toNat ≤ w ∧ w + t.wordBytes ≤ frameAt.sp.toNat + frame.dataOffset
 
 /-- The facts of the entry that the epilogue needs to give the caller's registers and stack back.
 This is proof-only evidence. -/
-structure Entered (frameAt : t.FrameAt) (frame : Frame t.Reg) : Prop where
+public structure Entered (frameAt : t.FrameAt) (frame : Frame t.Reg) : Prop where
   /-- the stack pointer at entry is the caller's less the return address's stack -/
   sp : t.regs frameAt.entry t.sp = some (BitVec.ofNat t.wordBits (frameAt.top - t.retBytes))
   /-- a return from the entry goes to the return address -/
@@ -84,7 +82,7 @@ end FrameAt
 
 /-- A machine state agrees with a Lin state of the function `ctx` selects. This is proof-only
 evidence. -/
-structure Agrees (t : SelTarget) (ctx : SelCtx t.Reg) (frameAt : t.FrameAt)
+public structure Agrees (t : SelTarget) (ctx : SelCtx t.Reg) (frameAt : t.FrameAt)
     (lin : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State) : Prop where
   /-- every location live before Lin's next instruction holds its word in its spot -/
   live :
@@ -139,7 +137,7 @@ structure Agrees (t : SelTarget) (ctx : SelCtx t.Reg) (frameAt : t.FrameAt)
   entered : frameAt.Entered ctx.frame
 
 /-- The Lin setting of a selected function whose frame is at `frameAt`. -/
-def frameSetting (t : SelTarget) (env : t.Env) (calls : CallEnv t.wordBits)
+@[expose] public def frameSetting (t : SelTarget) (env : t.Env) (calls : CallEnv t.wordBits)
     (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt) (junk : Nat → Loc t.Reg → Word t.wordBits) :
     Lin.Setting (Loc t.Reg) t.wordBits :=
   { oracle := t.oracle env, syscalls := t.syscalls env, calls, junk,
@@ -147,7 +145,7 @@ def frameSetting (t : SelTarget) (env : t.Env) (calls : CallEnv t.wordBits)
     clobbered := t.kit.conv.callClobbers }
 
 /-- One run of a placed selected function from an entry under the C convention. This is data. -/
-structure EntryRun (t : SelTarget) where
+public structure EntryRun (t : SelTarget) where
   /-- the machine state at the entry -/
   entry : t.State
   /-- the stack pointer at the entry -/
@@ -162,14 +160,14 @@ structure EntryRun (t : SelTarget) where
   junk : Nat → Loc t.Reg → Word t.wordBits
 
 /-- The frame of `frame` that a run's entry places, using `need` bytes of stack. -/
-def EntryRun.frameAt {t : SelTarget} (run : t.EntryRun) (frame : Frame t.Reg) (need : Nat)
+@[expose] public def EntryRun.frameAt {t : SelTarget} (run : t.EntryRun) (frame : Frame t.Reg) (need : Nat)
     (headed : t.State) : t.FrameAt :=
   { sp := BitVec.ofNat t.wordBits (run.sp.toNat + t.retBytes - frame.stackBytes),
     top := run.sp.toNat + t.retBytes, low := run.sp.toNat + t.retBytes - need,
     callerHidden := run.callerHidden, entry := run.entry, headed, retAddr := run.retAddr }
 
 /-- A selected Lin function as it is compiled, placed and run. This is data. -/
-structure SelImage (t : SelTarget) where
+public structure SelImage (t : SelTarget) where
   /-- the Lin function -/
   fn : Lin.Fn (Loc t.Reg)
   /-- its selected instructions -/
@@ -186,7 +184,7 @@ structure SelImage (t : SelTarget) where
   cost : String → Option Nat
 
 /-- How the machine code of a selected function is placed. This is proof-only evidence. -/
-structure SelPlaced (t : SelTarget) (image : t.SelImage) : Prop where
+public structure SelPlaced (t : SelTarget) (image : t.SelImage) : Prop where
   /-- selection accepts the function -/
   selected : t.kit.select image.fn = .ok image.instrs
   /-- the assembler accepts the instructions -/
@@ -205,17 +203,17 @@ structure SelPlaced (t : SelTarget) (image : t.SelImage) : Prop where
 
 /-- Every symbol the function calls has a cost, at most what `callCost` gives it, so a call of one
 takes at most that many steps. -/
-def SelImage.CostsLe {t : SelTarget} (image : t.SelImage) (callCost : String → Nat) : Prop :=
+@[expose] public def SelImage.CostsLe {t : SelTarget} (image : t.SelImage) (callCost : String → Nat) : Prop :=
   ∀ sym ∈ callSyms image.fn.code, ∃ bound, image.cost sym = some bound ∧ bound ≤ callCost sym
 
 /-- The machine steps the instruction at `pc` may take besides its own pattern's: `callCost` of
 its callee when it is a call. -/
-def SelImage.callCharge {t : SelTarget} (image : t.SelImage) (callCost : String → Nat) (pc : Nat) :
+@[expose] public def SelImage.callCharge {t : SelTarget} (image : t.SelImage) (callCost : String → Nat) (pc : Nat) :
     Nat :=
   ((image.fn.code[pc]?).map (·.callCharge callCost)).getD 0
 
 /-- A placed image is `Placed` in every memory that holds the code. -/
-theorem SelPlaced.placedIn {t : SelTarget} {image : t.SelImage} (placed : t.SelPlaced image)
+public theorem SelPlaced.placedIn {t : SelTarget} {image : t.SelImage} (placed : t.SelPlaced image)
     {mem : Memory} (codeIn : t.CodeIn image.env mem image.placement.code) :
     t.Placed image.env image.placement image.instrs image.asm mem :=
   ⟨placed.assembled, placed.aligned, placed.placed, codeIn⟩

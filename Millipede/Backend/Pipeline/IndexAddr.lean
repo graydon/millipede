@@ -20,8 +20,6 @@ product before an add. `fuseIndexFn_runs` says the function runs exactly as befo
 `fuseIndexPass` wraps it as an `Opt.Pass`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 open Millipede.Lin
@@ -35,7 +33,7 @@ variable [DecidableEq L]
 /-- The base, index and scale of the address that `prev1`, after `prev2`, computes into `t`: from
 `u := index * 2^scale; t := base + u` with a scale below 4, or from `t := base + u` with the
 index `u` and a scale of 0. Neither may overwrite an operand it or the access reads later. -/
-def addrParts (prev2 prev1 : Option (Instr L)) (t : L) : Option (Operand L × Operand L × Nat) :=
+@[expose] public def addrParts (prev2 prev1 : Option (Instr L)) (t : L) : Option (Operand L × Operand L × Nat) :=
   match prev1 with
   | some (.bin t' .add base (.loc u)) =>
     if t' = t ∧ base ≠ .loc t ∧ u ≠ t then
@@ -50,7 +48,7 @@ def addrParts (prev2 prev1 : Option (Instr L)) (t : L) : Option (Operand L × Op
 
 /-- A load or store through a location whose address `prev2` and `prev1` compute, as an indexed
 access. -/
-def fuseInstr (prev2 prev1 : Option (Instr L)) (instr : Instr L) : Instr L :=
+@[expose] public def fuseInstr (prev2 prev1 : Option (Instr L)) (instr : Instr L) : Instr L :=
   match instr with
   | .load dst w (.loc t) offset =>
     match addrParts prev2 prev1 t with
@@ -63,24 +61,24 @@ def fuseInstr (prev2 prev1 : Option (Instr L)) (instr : Instr L) : Instr L :=
   | _ => instr
 
 /-- `fuseInstr` over a code list, after the instructions `prev2` and `prev1`. -/
-def fuseFrom (prev2 prev1 : Option (Instr L)) : List (Instr L) → List (Instr L)
+@[expose] public def fuseFrom (prev2 prev1 : Option (Instr L)) : List (Instr L) → List (Instr L)
   | [] => []
   | instr :: rest => fuseInstr prev2 prev1 instr :: fuseFrom prev1 (some instr) rest
 
 /-- The code with every load and store through a computed element address indexed. -/
-def fuseIndex (code : List (Instr L)) : List (Instr L) :=
+@[expose] public def fuseIndex (code : List (Instr L)) : List (Instr L) :=
   fuseFrom none none code
 
 /-- The function with its element accesses indexed. -/
-def fuseIndexFn (fn : Fn L) : Fn L :=
+public def fuseIndexFn (fn : Fn L) : Fn L :=
   { fn with code := fuseIndex fn.code }
 
 /-- The instruction `k` places before index `p` of the code, if there is one. -/
-def instrBefore (code : List (Instr L)) (p k : Nat) : Option (Instr L) :=
+private def instrBefore (code : List (Instr L)) (p k : Nat) : Option (Instr L) :=
   if k ≤ p then code[p - k]? else none
 
 /-- The instruction at an index of the fused code is the old one, fused after the two before it. -/
-theorem fuseIndex_get (code : List (Instr L)) (p : Nat) :
+private theorem fuseIndex_get (code : List (Instr L)) (p : Nat) :
     (fuseIndex code)[p]? =
       code[p]?.map (fuseInstr (instrBefore code p 2) (instrBefore code p 1)) := by
   suffices
@@ -110,7 +108,7 @@ theorem fuseIndex_get (code : List (Instr L)) (p : Nat) :
       · simp only [Nat.le_add_left, ↓reduceIte, Nat.add_sub_cancel]; rfl
 
 /-- Fusing keeps every label where it was. -/
-theorem fuseIndex_labels (code : List (Instr L)) :
+private theorem fuseIndex_labels (code : List (Instr L)) :
     code.map labelOf = (fuseIndex code).map labelOf := by
   apply List.ext_getElem?
   intro p
@@ -141,26 +139,26 @@ section Simulation
 variable {width : Nat}
 
 /-- The word a `bin` wrote is still at its destination, when it read neither from there. -/
-def Holds (vals : L → Word width) (instr : Instr L) : Prop :=
+@[expose] public def Holds (vals : L → Word width) (instr : Instr L) : Prop :=
   ∀ d op lhs rhs,
     instr = .bin d op lhs rhs →
       lhs ≠ .loc d → rhs ≠ .loc d → vals d = op.eval (lhs.eval vals) (rhs.eval vals)
 
 /-- The product `u := index * m` is still at `u` after an add writes `t`, when neither reads or
 writes the other's destination. -/
-def Holds2 (vals : L → Word width) (prev2 prev1 : Option (Instr L)) : Prop :=
+@[expose] public def Holds2 (vals : L → Word width) (prev2 prev1 : Option (Instr L)) : Prop :=
   ∀ u index m t lhs rhs,
     prev2 = some (.bin u .mul index (.imm m)) →
       prev1 = some (.bin t .add lhs rhs) →
       t ≠ u → index ≠ .loc u → index ≠ .loc t → vals u = index.eval vals * BitVec.ofNat width m
 
 /-- Whether no label is at index `p` of the code. -/
-def NoLabelAt (code : List (Instr L)) (p : Nat) : Prop :=
+@[expose] public def NoLabelAt (code : List (Instr L)) (p : Nat) : Prop :=
   ∀ l, code[p]? ≠ some (.label l)
 
 /-- What holds at every state of a run of `code` that comes in through no label: what the
 instruction before wrote, and the product two instructions before. -/
-structure Inv (code : List (Instr L)) (state : State L width) : Prop where
+public structure Inv (code : List (Instr L)) (state : State L width) : Prop where
   /-- what the instruction before wrote is still there -/
   one :
     ∀ q instr,
@@ -169,14 +167,14 @@ structure Inv (code : List (Instr L)) (state : State L width) : Prop where
   two : ∀ q, state.pc = q + 2 → NoLabelAt code (q + 2) → Holds2 state.vals code[q]? code[q + 1]?
 
 /-- A state at the entry has nothing before it. -/
-theorem inv_entry (code : List (Instr L)) (state : State L width) (pc : state.pc = 0) :
+private theorem inv_entry (code : List (Instr L)) (state : State L width) (pc : state.pc = 0) :
     Inv code state :=
   ⟨fun _ _ h => by omega, fun _ h => by omega⟩
 
 variable [DecidableEq L]
 
 /-- A step to an index with no label there comes from the index before. -/
-theorem step_from {setting : Setting L width} {code : List (Instr L)} {state state' : State L width}
+private theorem step_from {setting : Setting L width} {code : List (Instr L)} {state state' : State L width}
     (step : Lin.step setting code state = some (.running state'))
     (noLabel : NoLabelAt code state'.pc) : state'.pc = state.pc + 1 := by
   rcases step_pc setting step with h | ⟨l, found⟩
@@ -185,7 +183,7 @@ theorem step_from {setting : Setting L width} {code : List (Instr L)} {state sta
 
 /-- **What `Inv` says of the address an access reads.** At an index with no label, the location
 whose address `addrParts` takes apart holds `base + index * 2^scale`. -/
-theorem addrParts_holds {code : List (Instr L)} {state : State L width} (inv : Inv code state)
+private theorem addrParts_holds {code : List (Instr L)} {state : State L width} (inv : Inv code state)
     (noLabel : NoLabelAt code state.pc) {t : L} {base index : Operand L} {scale : Nat}
     (parts :
       addrParts (instrBefore code state.pc 2) (instrBefore code state.pc 1) t =
@@ -237,7 +235,7 @@ theorem addrParts_holds {code : List (Instr L)} {state : State L width} (inv : I
   · cases parts
 
 /-- **A step of the fused code from a state where `Inv` holds is the old code's step.** -/
-theorem step_fuse (setting : Setting L width) {code : List (Instr L)} {state : State L width}
+private theorem step_fuse (setting : Setting L width) {code : List (Instr L)} {state : State L width}
     (inv : Inv code state) :
     Lin.step setting (fuseIndex code) state = Lin.step setting code state := by
   have labels : ∀ l, findLabel (fuseIndex code) l = findLabel code l := fun l =>
@@ -277,7 +275,7 @@ theorem step_fuse (setting : Setting L width) {code : List (Instr L)} {state : S
     · exact step_congr setting (by rw [get, hi]) labels
 
 /-- An operand that does not read `d` has the same word after a write of `d`. -/
-theorem eval_setVal {vals : L → Word width} {d : L} {value : Word width} {x : Operand L}
+private theorem eval_setVal {vals : L → Word width} {d : L} {value : Word width} {x : Operand L}
     (ne : x ≠ .loc d) : x.eval (setVal vals d value) = x.eval vals := by
   rcases x with y | v
   · simp only [Operand.eval, setVal]
@@ -285,7 +283,7 @@ theorem eval_setVal {vals : L → Word width} {d : L} {value : Word width} {x : 
   · rfl
 
 /-- **A step keeps `Inv`.** -/
-theorem inv_step (setting : Setting L width) {code : List (Instr L)} {state state' : State L width}
+private theorem inv_step (setting : Setting L width) {code : List (Instr L)} {state state' : State L width}
     (inv : Inv code state) (step : Lin.step setting code state = some (.running state')) :
     Inv code state' := by
   constructor
@@ -313,7 +311,7 @@ theorem inv_step (setting : Setting L width) {code : List (Instr L)} {state stat
     exact product
 
 /-- From a state where `Inv` holds, the fused code runs every number of steps as the old code. -/
-theorem runSteps_fuse (setting : Setting L width) (code : List (Instr L)) :
+private theorem runSteps_fuse (setting : Setting L width) (code : List (Instr L)) :
     ∀ (steps : Nat) (state : State L width),
       Inv code state →
         runSteps setting (fuseIndex code) steps (.running state) =
@@ -330,7 +328,7 @@ theorem runSteps_fuse (setting : Setting L width) (code : List (Instr L)) :
 
 /-- **Indexing the element accesses keeps every run**: the function with them indexed returns
 exactly what the function returns. -/
-theorem fuseIndexFn_runs (setting : Setting L width) (fn : Fn L) (call : CallInputs width)
+public theorem fuseIndexFn_runs (setting : Setting L width) (fn : Fn L) (call : CallInputs width)
     (out : Returned width) :
     (fuseIndexFn fn).Runs setting call.args call.mem call.world out ↔
       fn.Runs setting call.args call.mem call.world out := by
@@ -357,7 +355,7 @@ theorem fuseIndexFn_runs (setting : Setting L width) (fn : Fn L) (call : CallInp
   simp only [run]
 
 /-- Indexing element accesses as a pass of the optimiser, on words of `width` bits. -/
-def fuseIndexPass (width : Nat) : Opt.Pass width where
+public def fuseIndexPass (width : Nat) : Opt.Pass width where
   name := "indexed"
   run fn := fuseIndex fn.code
   trust := .proved fun fn setting call out runs => (fuseIndexFn_runs setting fn call out).mpr runs

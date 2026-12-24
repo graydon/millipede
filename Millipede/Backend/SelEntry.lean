@@ -10,8 +10,6 @@ the first pattern and leaves a state that agrees with Lin's entry state: the hea
 `Patterns.enter_runs` says, and `params_run` moves the parameter words to their locations.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 namespace SelTarget
@@ -21,7 +19,7 @@ open Millipede.Lin (Loc)
 /-! ## Lin's entry -/
 
 /-- Setting distinct destinations sets each to its own word. -/
-theorem setVals_getElem {L : Type} [DecidableEq L] {wordBits : Nat}
+public theorem setVals_getElem {L : Type} [DecidableEq L] {wordBits : Nat}
     {vals vals' : L → Word wordBits} :
     ∀ {dsts : List L} {values : List (Word wordBits)},
       Lin.setVals vals dsts values = some vals' →
@@ -40,7 +38,7 @@ theorem setVals_getElem {L : Type} [DecidableEq L] {wordBits : Nat}
 
 /-- Lin's entry state: the parameters set to the argument words, and the caller's memory with the
 data block's region added. -/
-theorem fn_entry_some {L : Type} [DecidableEq L] {wordBits : Nat} {setting : Lin.Setting L wordBits}
+public theorem fn_entry_some {L : Type} [DecidableEq L] {wordBits : Nat} {setting : Lin.Setting L wordBits}
     {fn : Lin.Fn L} {args : List (Word wordBits)} {mem : Memory} {world : World}
     {lin : Lin.State L wordBits} (h : fn.entry setting args mem world = some lin) :
     Lin.setVals (setting.junk 0) fn.params args = some lin.vals ∧
@@ -54,7 +52,7 @@ theorem fn_entry_some {L : Type} [DecidableEq L] {wordBits : Nat} {setting : Lin
 
 /-- The Lin setting of a run's entry: calls destroy the caller-saved registers, and the data
 block is where the selected frame puts it. -/
-def EntryRun.setting {t : SelTarget} (run : t.EntryRun) (image : t.SelImage) :
+@[expose] public def EntryRun.setting {t : SelTarget} (run : t.EntryRun) (image : t.SelImage) :
     Lin.Setting (Loc t.Reg) t.wordBits :=
   { oracle := t.oracle image.env, syscalls := t.syscalls image.env, calls := image.calls,
     dataAddr := t.dataAddrAt (t.frameOf image.fn) run.sp, junk := run.junk,
@@ -63,7 +61,7 @@ def EntryRun.setting {t : SelTarget} (run : t.EntryRun) (image : t.SelImage) :
 /-- What a run's entry state gives: an entry under the convention at `addr` using `need` bytes
 of stack, a memory Lin views as `linMem` with the call's stack and the caller's addresses
 hidden, and no byte undefined. This is proof-only evidence. -/
-structure EntryReady (t : SelTarget) (run : t.EntryRun) (need addr : Nat) (hiddenResult : Bool)
+public structure EntryReady (t : SelTarget) (run : t.EntryRun) (need addr : Nat) (hiddenResult : Bool)
     (linMem : Memory) : Prop where
   /-- the entry is under the convention -/
   ok : t.EntryOk addr hiddenResult run.args run.retAddr need run.entry run.sp
@@ -78,7 +76,7 @@ structure EntryReady (t : SelTarget) (run : t.EntryRun) (need addr : Nat) (hidde
 
 /-- What the prologue is: the head, then the parallel move of the parameters to their distinct
 locations. -/
-theorem prologue_ok {t : SelTarget} {ctx : SelCtx t.Reg} {params : List (Spot t.Reg)}
+private theorem prologue_ok {t : SelTarget} {ctx : SelCtx t.Reg} {params : List (Spot t.Reg)}
     {pro : List t.Instr} (h : t.kit.prologue ctx params = .ok pro) :
     allDistinct params = true ∧
       ∃ paramCode,
@@ -97,12 +95,12 @@ theorem prologue_ok {t : SelTarget} {ctx : SelCtx t.Reg} {params : List (Spot t.
 
 /-- The spot a parameter word arrives in under the convention of a function whose result goes
 through a hidden pointer or not. -/
-def srcSpot (t : SelTarget) (hiddenResult : Bool) (frame : Frame t.Reg) (i : Nat) : Spot t.Reg :=
+private def srcSpot (t : SelTarget) (hiddenResult : Bool) (frame : Frame t.Reg) (i : Nat) : Spot t.Reg :=
   if h : i < (t.kit.conv.argRegs hiddenResult).length then .reg (t.kit.conv.argRegs hiddenResult)[i]
   else .slot (frame.incomingOffset (i - (t.kit.conv.argRegs hiddenResult).length))
 
 /-- The parameter moves move each parameter's word from where it arrives. -/
-theorem paramMoves_eq {t : SelTarget} (hiddenResult : Bool) (frame : Frame t.Reg)
+private theorem paramMoves_eq {t : SelTarget} (hiddenResult : Bool) (frame : Frame t.Reg)
     (params : List (Spot t.Reg)) :
     SelKit.paramMoves (t.kit.conv.argRegs hiddenResult) frame params =
       (params.zip
@@ -112,20 +110,20 @@ theorem paramMoves_eq {t : SelTarget} (hiddenResult : Bool) (frame : Frame t.Reg
   congr 2; congr 1; funext i; split <;> rfl
 
 /-- The parameter moves write the parameters' spots. -/
-theorem paramMoves_dsts {t : SelTarget} (hiddenResult : Bool) (frame : Frame t.Reg)
+private theorem paramMoves_dsts {t : SelTarget} (hiddenResult : Bool) (frame : Frame t.Reg)
     (params : List (Spot t.Reg)) :
     (SelKit.paramMoves (t.kit.conv.argRegs hiddenResult) frame params).map (·.dst) = params := by
   simp [paramMoves_eq, Function.comp_def, List.map_fst_zip]
 
 /-- The offset of an incoming stack word is past the frame. -/
-theorem incomingOffset_eq {R : Type} (frame : Frame R) (j : Nat) :
+private theorem incomingOffset_eq {R : Type} (frame : Frame R) (j : Nat) :
     frame.incomingOffset j = frame.stackBytes + frame.wordBytes * j :=
   rfl
 
 /-- A frame word a parameter names is a spill slot, at a multiple of `t.wordBytes` below the data
 block, and one a parameter arrives in is past the frame, at a multiple of `t.wordBytes` below
 `2 ^ (t.wordBits - 1)`. -/
-theorem param_slots {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
+private theorem param_slots {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
     {instrs : List t.Instr} (ok : t.SelectOk fn instrs) {o : Nat} :
     (Spot.slot o ∈ fn.params.map (t.kit.ctxOf fn).spot →
         o % t.wordBytes = 0 ∧ o + t.wordBytes ≤ (t.frameOf fn).dataOffset) ∧
@@ -165,7 +163,7 @@ theorem param_slots {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
 /-- **The parameter moves run.** From a state in the body of the frame where each parameter word
 is in the spot it arrives in, the parallel move of the prologue leaves each in its parameter's
 spot, writing nothing but the parameters' spots and scratch registers. -/
-theorem params_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {fn : Lin.Fn (Loc t.Reg)}
+private theorem params_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {fn : Lin.Fn (Loc t.Reg)}
     {instrs : List t.Instr} (ok : t.SelectOk fn instrs) {paramCode : List t.Instr}
     (hparams :
       t.kit.parallelMove t.kit.temp
@@ -221,7 +219,7 @@ caller's with the data block's region added and the machine's bytes in it; the m
 after the prologue has the entry's bytes outside the call's stack and in the data block, and the
 data block lies in the stack and may be written. Without the data block's region, Lin reaches
 nothing of the stack. -/
-theorem entry_view {t : SelTarget} {frameAt : t.FrameAt} {frame : Frame t.Reg}
+private theorem entry_view {t : SelTarget} {frameAt : t.FrameAt} {frame : Frame t.Reg}
     {linMem entryMem machMem linEntry : Memory}
     (view : MemView linMem entryMem (fun a => frameAt.callerHidden a || frameAt.inStack a))
     (linBytes :
@@ -294,7 +292,7 @@ theorem entry_view {t : SelTarget} {frameAt : t.FrameAt} {frame : Frame t.Reg}
 
 /-- What the head of the prologue leaves that the parameter words need, as `Patterns.enter_runs`
 says. This is proof-only evidence. -/
-structure HeadRan (t : SelTarget) (frame : Frame t.Reg) (top : Nat) (entry headed : t.State) :
+private structure HeadRan (t : SelTarget) (frame : Frame t.Reg) (top : Nat) (entry headed : t.State) :
     Prop where
   /-- the stack pointer is the body's -/
   sp : t.regs headed t.sp = some (BitVec.ofNat t.wordBits (top - frame.stackBytes))
@@ -312,7 +310,7 @@ structure HeadRan (t : SelTarget) (frame : Frame t.Reg) (top : Nat) (entry heade
   defined : ∀ a, t.undef headed a = false
 
 /-- The saved registers are callee-saved. -/
-theorem savedRegs_callee {t : SelTarget} (laws : t.Laws) (fn : Lin.Fn (Loc t.Reg)) :
+public theorem savedRegs_callee {t : SelTarget} (laws : t.Laws) (fn : Lin.Fn (Loc t.Reg)) :
     ∀ r ∈ (t.frameOf fn).savedRegs, r ∈ t.kit.conv.calleeSaved := fun r hr => by
   simp only [frameOf, Frame.layout, savedRegsOf, List.mem_filter] at hr
   exact laws.frameConv_calleeSaved ▸ hr.1
@@ -334,7 +332,7 @@ private theorem incoming_apart_saved {wordBits wordBytes top stackBytes bodyByte
 /-- **After the head of the prologue, each parameter word is where it arrives**: in its argument
 register, which the head keeps, or in the caller's stack word above the frame, which it does not
 write. -/
-theorem head_args {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
+private theorem head_args {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
     (ok : t.SelectOk fn instrs) {run : t.EntryRun} {need addr : Nat} {linMem : Memory}
     (ready : t.EntryReady run need addr fn.hiddenResult linMem) {headed : t.State}
     (head : t.HeadRan (t.frameOf fn) (run.sp.toNat + t.retBytes) run.entry headed)
@@ -399,7 +397,7 @@ selected instructions run the prologue to the start of the first pattern, in a s
 with Lin's entry state on the caller's memory with the machine's bytes in the data block. The
 frame records the state the head of the prologue leaves, which the epilogue reads. The run takes
 at most as many steps of `stepCode` as the selected code has instructions. -/
-theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
+public theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
     (run : t.EntryRun) (need : Nat) {addr : Nat} {linMem : Memory}
     {lin : Lin.State (Loc t.Reg) t.wordBits} (sel : t.kit.select image.fn = .ok image.instrs)
     (needLe : (t.frameOf image.fn).stackBytes ≤ need)

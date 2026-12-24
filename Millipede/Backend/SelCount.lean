@@ -12,28 +12,26 @@ steps as the piece has instructions, where `CodeStepsIn.machine` gives no count.
 meets a bound on its own instructions needs the count.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 namespace SelTarget
 
 /-- The machine runs from `state` to `final` in at most `bound` steps, before each of which the
 stack pointer is as at the start, as `Laws.assembledRuns` asks of a step of `stepCode`. -/
-def RunsToIn (t : SelTarget) (env : t.Env) (state final : t.State) (bound : Nat) : Prop :=
+@[expose] public def RunsToIn (t : SelTarget) (env : t.Env) (state final : t.State) (bound : Nat) : Prop :=
   ∃ steps ≤ bound,
     t.stepN env steps state = some final ∧
       ∀ k inner,
         k < steps → t.stepN env k state = some inner → t.regs inner t.sp = t.regs state t.sp
 
 /-- A run counted within two steps is a run. -/
-theorem RunsToIn.runsTo {t : SelTarget} {env : t.Env} {state final : t.State} {bound : Nat}
+public theorem RunsToIn.runsTo {t : SelTarget} {env : t.Env} {state final : t.State} {bound : Nat}
     (le : bound ≤ 2) (run : t.RunsToIn env state final bound) : t.RunsTo env state final :=
   let ⟨steps, hle, ran, keeps⟩ := run
   ⟨steps, Nat.le_trans hle le, ran, keeps⟩
 
 /-- One machine step is a run of at most one step. -/
-theorem runs_one_le {t : SelTarget} {env : t.Env} {state next : t.State}
+public theorem runs_one_le {t : SelTarget} {env : t.Env} {state next : t.State}
     (h : t.step env state = some next) : t.RunsToIn env state next 1 :=
   ⟨1, Nat.le_refl _, by simp [stepN, h], fun k _ hk hrun => by
     obtain rfl : k = 0 := by omega
@@ -41,7 +39,7 @@ theorem runs_one_le {t : SelTarget} {env : t.Env} {state next : t.State}
 
 /-- A counted run whose first and last states have the stack pointer in bounds keeps it there,
 since the stack pointer of every state before the last is the first's. -/
-theorem RunsToIn.within {t : SelTarget} {env : t.Env} {state final : t.State} {bound low high : Nat}
+public theorem RunsToIn.within {t : SelTarget} {env : t.Env} {state final : t.State} {bound low high : Nat}
     (run : t.RunsToIn env state final bound) (first : t.SpIn low high state)
     (last : t.SpIn low high final) :
     ∃ steps ≤ bound, t.stepN env steps state = some final ∧ t.SpWithin env state steps low high :=
@@ -51,7 +49,7 @@ theorem RunsToIn.within {t : SelTarget} {env : t.Env} {state final : t.State} {b
 /-- A plain instruction at its address takes at most one machine step, to the state `exec` gives at
 the address of the next instruction, as it does when each plain instruction of the target is one
 machine instruction. -/
-def OneStep (t : SelTarget) : Prop :=
+@[expose] public def OneStep (t : SelTarget) : Prop :=
   ∀ env placement instrs asm state pc instr after,
     t.Placed env placement instrs asm (t.mem state) →
       t.exitStatus state = none →
@@ -64,7 +62,7 @@ def OneStep (t : SelTarget) : Prop :=
 /-- **A run of a piece without jumps that the placed bytes hold is a run of the machine of at
 most as many steps as the piece has instructions**, between the addresses of its first
 instruction and of the one after its last, keeping the stack pointer in bounds. -/
-theorem RunsIn.machine_le {t : SelTarget} (laws : t.Laws) (one : t.OneStep) {env : t.Env}
+public theorem RunsIn.machine_le {t : SelTarget} (laws : t.Laws) (one : t.OneStep) {env : t.Env}
     {placement : Placement} {instrs : List t.Instr} {asm : AsmOut} {low high : Nat}
     {piece : List t.Instr} {state final : t.State} (run : t.RunsIn low high piece state final) :
     ∀ {start : Nat},

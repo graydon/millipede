@@ -13,12 +13,10 @@ view of the machine's memory, the symbols a function calls, and an assembled fun
 patched as the linker patches them.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 /-- A piece of loaded code: its address and its bytes. This is data. -/
-structure CodePiece where
+public structure CodePiece where
   /-- the address of the first byte -/
   base : Nat
   /-- the bytes -/
@@ -27,7 +25,7 @@ structure CodePiece where
 
 /-- Where a function's code sits, what its calls reach, and the code of the program as the loader
 placed it. This is data the linker and loader fix. -/
-structure Placement where
+public structure Placement where
   /-- the address of the function's first byte -/
   codeBase : Nat
   /-- the address of each symbol the function may call -/
@@ -40,7 +38,7 @@ structure Placement where
 /-- Lin's view of the machine's memory: outside the `hidden` addresses Lin's bytes are the
 machine's, Lin can access no hidden address, and every address Lin may read or write the machine
 may read or write. This is proof-only evidence. -/
-structure MemView (linMem machMem : Memory) (hidden : Nat → Bool) : Prop where
+public structure MemView (linMem machMem : Memory) (hidden : Nat → Bool) : Prop where
   /-- the bytes agree outside the hidden addresses -/
   agree : ∀ addr, hidden addr = false → machMem.bytes addr = linMem.bytes addr
   /-- Lin reads only what the machine reads, and nothing hidden -/
@@ -50,23 +48,23 @@ structure MemView (linMem machMem : Memory) (hidden : Nat → Bool) : Prop where
   writable : ∀ addr, linMem.writable addr 1 = true → machMem.writable addr 1 = true
 
 /-- Whether an address lies in `[low, low + count)`. -/
-def inRange (low count addr : Nat) : Bool :=
+@[expose] public def inRange (low count addr : Nat) : Bool :=
   low ≤ addr && addr < low + count
 
 /-- The caller's memory with the bytes of the data block taken from the machine's memory at
 entry, so a read of the block before a write gives the word the machine reads. -/
-def withMachineBlock (linMem machMem : Memory) (addr bytes : Nat) : Memory :=
+@[expose] public def withMachineBlock (linMem machMem : Memory) (addr bytes : Nat) : Memory :=
   { linMem with
     bytes := fun a => if addr ≤ a ∧ a < addr + bytes then machMem.bytes a else linMem.bytes a }
 
 /-- The symbols the `call` instructions of Lin code name, in order. -/
-def callSyms {L : Type} (code : List (Lin.Instr L)) : List String :=
+@[expose] public def callSyms {L : Type} (code : List (Lin.Instr L)) : List String :=
   code.filterMap fun
     | .call sym _ _ _ => some sym
     | _ => none
 
 /-- The symbol of a `call` instruction of the code is among the code's `callSyms`. -/
-theorem mem_callSyms {L : Type} {code : List (Lin.Instr L)} {pc : Nat} {sym : String}
+public theorem mem_callSyms {L : Type} {code : List (Lin.Instr L)} {pc : Nat} {sym : String}
     {args : List (Lin.Operand L)} {dsts : List L} {cCall : Bool}
     (found : code[pc]? = some (.call sym args dsts cCall)) : sym ∈ callSyms code :=
   List.mem_filterMap.mpr ⟨_, List.mem_of_getElem? found, rfl⟩
@@ -74,7 +72,7 @@ theorem mem_callSyms {L : Type} {code : List (Lin.Instr L)} {pc : Nat} {sym : St
 /-- The bytes of an assembled function with each call's relocation applied as the linker applies
 it, against the symbol's address in the placement, or `none` when a symbol has no address or
 the linker would refuse the relocation. -/
-def patchedBytes (placement : Placement) (asm : AsmOut) : Option (List UInt8) :=
+@[expose] public def patchedBytes (placement : Placement) (asm : AsmOut) : Option (List UInt8) :=
   asm.relocs.foldlM (init := asm.bytes) fun bytes reloc => do
     let target ← placement.symbolAddr reloc.symbol
     let request : Linker.FieldRequest :=

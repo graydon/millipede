@@ -18,15 +18,13 @@ dropped returns too. The runs agree but for memory, which differs only in bytes 
 ahead overwrites, `Agree`, and `step_agree` keeps that through one step.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 open Millipede.Lin
 open Millipede.Flat (Width)
 
 /-- The code from an index whose instruction is `instr` is `instr` and the code after it. -/
-theorem drop_of_get {L : Type} {code : List (Instr L)} {pc : Nat} {instr : Instr L}
+private theorem drop_of_get {L : Type} {code : List (Instr L)} {pc : Nat} {instr : Instr L}
     (h : code[pc]? = some instr) : code.drop pc = instr :: code.drop (pc + 1) := by
   obtain ⟨lt, eq⟩ := List.getElem?_eq_some_iff.mp h
   rw [List.drop_eq_getElem_cons lt, eq]
@@ -35,7 +33,7 @@ variable {L : Type} [DecidableEq L]
 
 /-- Whether the code `rest` stores `width` bytes through `addr` at `offset` before any instruction
 reads memory, jumps, calls or sets the location `addr` reads. -/
-def overwritten (width : Width) (addr : Operand L) (offset : Nat) : List (Instr L) → Bool
+@[expose] public def overwritten (width : Width) (addr : Operand L) (offset : Nat) : List (Instr L) → Bool
   | [] => false
   | instr :: rest =>
     match instr with
@@ -49,30 +47,30 @@ def overwritten (width : Width) (addr : Operand L) (offset : Nat) : List (Instr 
 
 /-- The instruction `instr` followed by `rest`, with a store `overwritten` finds replaced by
 `tick 0`. -/
-def dropStore (rest : List (Instr L)) (instr : Instr L) : Instr L :=
+public def dropStore (rest : List (Instr L)) (instr : Instr L) : Instr L :=
   match instr with
   | .store width addr offset src =>
     if overwritten width addr offset rest then .tick 0 else .store width addr offset src
   | _ => instr
 
 /-- The code with every dead store replaced by `tick 0`. -/
-def dropDeadStores : List (Instr L) → List (Instr L)
+public def dropDeadStores : List (Instr L) → List (Instr L)
   | [] => []
   | instr :: rest => dropStore rest instr :: dropDeadStores rest
 
 /-- The function with every dead store of its code replaced by `tick 0`. -/
-def dropDeadStoresFn (fn : Fn L) : Fn L :=
+@[expose] public def dropDeadStoresFn (fn : Fn L) : Fn L :=
   { fn with code := Backend.dropDeadStores fn.code }
 
 /-- The instruction at an index of the new code is the old one, perhaps dropped. -/
-theorem dropDeadStores_get (code : List (Instr L)) (pc : Nat) :
+private theorem dropDeadStores_get (code : List (Instr L)) (pc : Nat) :
     (dropDeadStores code)[pc]? = code[pc]?.map (dropStore (code.drop (pc + 1))) := by
   induction code generalizing pc with
   | nil => simp [dropDeadStores]
   | cons instr rest ih => cases pc <;> simp [dropDeadStores, ih]
 
 /-- Dropping stores keeps every label where it was. -/
-theorem dropDeadStores_labels (code : List (Instr L)) (l : Nat) :
+private theorem dropDeadStores_labels (code : List (Instr L)) (l : Nat) :
     findLabel (dropDeadStores code) l = findLabel code l := by
   refine findLabel_congr ?_ l
   induction code with
@@ -93,7 +91,7 @@ variable {width : Nat}
 
 /-- The byte at `a` lies under a store still ahead of the index `pc`, under the valuation `vals`,
 which writes it before anything reads it. -/
-def Pending (code : List (Instr L)) (pc : Nat) (vals : L → Word width) (a : Nat) : Prop :=
+@[expose] public def Pending (code : List (Instr L)) (pc : Nat) (vals : L → Word width) (a : Nat) : Prop :=
   ∃ (w : Width) (addr : Operand L) (offset : Nat),
     overwritten w addr offset (code.drop pc) = true ∧
       effectiveAddr (Operand.eval vals addr) offset ≤ a ∧
@@ -101,7 +99,7 @@ def Pending (code : List (Instr L)) (pc : Nat) (vals : L → Word width) (a : Na
 
 /-- The state `new` of the new code agrees with the state `old` of the old code: they differ only
 in bytes of memory that are pending. This is proof-only evidence. -/
-structure Agree (code : List (Instr L)) (old new : State L width) : Prop where
+public structure Agree (code : List (Instr L)) (old new : State L width) : Prop where
   /-- the same index -/
   pc : new.pc = old.pc
   /-- the same valuation -/
@@ -118,11 +116,11 @@ structure Agree (code : List (Instr L)) (old new : State L width) : Prop where
   bytes : ∀ a, new.mem.bytes a ≠ old.mem.bytes a → Pending code old.pc old.vals a
 
 /-- A state agrees with itself. -/
-theorem Agree.refl (code : List (Instr L)) (state : State L width) : Agree code state state :=
+public theorem Agree.refl (code : List (Instr L)) (state : State L width) : Agree code state state :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => absurd rfl h⟩
 
 /-- States that agree where nothing is pending are equal. -/
-theorem Agree.eq {code : List (Instr L)} {old new : State L width} (agree : Agree code old new)
+public theorem Agree.eq {code : List (Instr L)} {old new : State L width} (agree : Agree code old new)
     (none : ∀ a, ¬Pending code old.pc old.vals a) : new = old := by
   have bytes : new.mem.bytes = old.mem.bytes :=
     funext fun a => Classical.byContradiction fun h => none a (agree.bytes a h)
@@ -137,30 +135,30 @@ theorem Agree.eq {code : List (Instr L)} {old new : State L width} (agree : Agre
       rfl
 
 /-- Bytes outside a write keep their value. -/
-theorem writeNat_outside (mem : Memory) {addr count value a : Nat}
+private theorem writeNat_outside (mem : Memory) {addr count value a : Nat}
     (outside : ¬(addr ≤ a ∧ a < addr + count)) :
     (mem.writeNat addr count value).bytes a = mem.bytes a := by
   simp [Memory.writeNat, Memory.writeBytes, Memory.natBytes, outside]
 
 /-- Two memories written with the same value agree on the bytes written. -/
-theorem writeNat_inside (mem mem' : Memory) {addr count value a : Nat}
+private theorem writeNat_inside (mem mem' : Memory) {addr count value a : Nat}
     (inside : addr ≤ a ∧ a < addr + count) :
     (mem.writeNat addr count value).bytes a = (mem'.writeNat addr count value).bytes a := by
   simp [Memory.writeNat, Memory.writeBytes, Memory.natBytes, inside]
 
 /-- Whether bytes may be written depends only on the regions. -/
-theorem writable_regions {mem mem' : Memory} (regions : mem'.regions = mem.regions)
+private theorem writable_regions {mem mem' : Memory} (regions : mem'.regions = mem.regions)
     (addr count : Nat) : mem'.writable addr count = mem.writable addr count := by
   simp [Memory.writable, regions]
 
 /-- What a step of the new code reaches agrees with what the old code reaches. -/
-def ConfigAgree (code : List (Instr L)) : Config L width → Config L width → Prop
+private def ConfigAgree (code : List (Instr L)) : Config L width → Config L width → Prop
   | .running old, .running new => Agree code old new
   | .returned out, .returned out' => out' = out
   | _, _ => False
 
 /-- A step past a store keeps a pending byte pending, unless the store writes it. -/
-theorem pending_store {code : List (Instr L)} {pc : Nat} {vals : L → Word width} {w : Width}
+private theorem pending_store {code : List (Instr L)} {pc : Nat} {vals : L → Word width} {w : Width}
     {addr src : Operand L} {offset a : Nat} (hi : code[pc]? = some (.store w addr offset src))
     (pending : Pending code pc vals a)
     (outside :
@@ -175,7 +173,7 @@ theorem pending_store {code : List (Instr L)} {pc : Nat} {vals : L → Word widt
   · exact ⟨w', addr', offset', over, lo, hi'⟩
 
 /-- A step that sets a location other than an address keeps a pending byte pending. -/
-theorem pending_next {code : List (Instr L)} {pc : Nat} {vals vals' : L → Word width} {a : Nat}
+private theorem pending_next {code : List (Instr L)} {pc : Nat} {vals vals' : L → Word width} {a : Nat}
     (keeps :
       ∀ w addr offset,
         overwritten w addr offset (code.drop pc) = true →
@@ -190,7 +188,7 @@ theorem pending_next {code : List (Instr L)} {pc : Nat} {vals vals' : L → Word
       rw [same]; exact hi⟩
 
 /-- A step that writes no memory and keeps the addresses of the stores ahead keeps agreement. -/
-theorem Agree.next {code : List (Instr L)} {old new : State L width} (agree : Agree code old new)
+public theorem Agree.next {code : List (Instr L)} {old new : State L width} (agree : Agree code old new)
     {vals : L → Word width}
     (keeps :
       ∀ w addr offset,
@@ -206,7 +204,7 @@ theorem Agree.next {code : List (Instr L)} {old new : State L width} (agree : Ag
     pending_next keeps (agree.bytes a h)⟩
 
 /-- An instruction that sets `dst` keeps the addresses of the stores ahead, which do not read it. -/
-theorem keeps_setVal {code : List (Instr L)} {pc : Nat} {instr : Instr L} {dst : L}
+private theorem keeps_setVal {code : List (Instr L)} {pc : Nat} {instr : Instr L} {dst : L}
     (hi : code[pc]? = some instr) (vals : L → Word width) (value : Word width)
     (shape :
       ∀ w addr offset rest,
@@ -227,7 +225,7 @@ theorem keeps_setVal {code : List (Instr L)} {pc : Nat} {instr : Instr L} {dst :
     exact fun e => absurd (congrArg Operand.loc e) over.1
 
 /-- **One step of the new code follows one step of the old code** from agreeing states. -/
-theorem step_agree (setting : Setting L width) (code : List (Instr L)) {old new : State L width}
+private theorem step_agree (setting : Setting L width) (code : List (Instr L)) {old new : State L width}
     (agree : Agree code old new) {config : Config L width}
     (h : step setting code old = some config) :
     ∃ config',
@@ -356,7 +354,7 @@ theorem step_agree (setting : Setting L width) (code : List (Instr L)) {old new 
 
 /-- **Every run of the old code that returns is followed by the new code**, from agreeing states,
 to the same return. -/
-theorem runSteps_agree (setting : Setting L width) (code : List (Instr L)) (out : Returned width)
+private theorem runSteps_agree (setting : Setting L width) (code : List (Instr L)) (out : Returned width)
     (steps : Nat) :
     ∀ old new : State L width,
       Agree code old new →
@@ -380,7 +378,7 @@ theorem runSteps_agree (setting : Setting L width) (code : List (Instr L)) (out 
         | (cases agrees; simp only [runSteps_returned] at h ⊢; exact h)
 
 /-- **What a function returns, it returns with its dead stores dropped.** -/
-theorem dropDeadStoresFn_runs (fn : Fn L) (setting : Setting L width) (call : CallInputs width)
+public theorem dropDeadStoresFn_runs (fn : Fn L) (setting : Setting L width) (call : CallInputs width)
     (out : Returned width) (runs : fn.Runs setting call.args call.mem call.world out) :
     (dropDeadStoresFn fn).Runs setting call.args call.mem call.world out := by
   obtain ⟨⟨steps, ran⟩, results⟩ := runs

@@ -18,31 +18,29 @@ Every instruction keeps its index, label, and nonzero tick cost, and `rewriteCod
 that every execution runs in lockstep with identical machine state.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend.Peephole
 
 open Millipede.Lin
 open Millipede.Flat (BinOp)
 
 /-- Association list mapping slots to operands whose word they currently hold. -/
-abbrev Known :=
+public abbrev Known :=
   List (Nat × Operand Nat)
 
 /-- Maximum number of tracked equalities per block to keep the pass linear. -/
-def knownLimit : Nat :=
+@[expose] public def knownLimit : Nat :=
   32
 
 /-- Look up the operand recorded for `s`. -/
-def lookupKnown (known : Known) (s : Nat) : Option (Operand Nat) :=
+@[expose] public def lookupKnown (known : Known) (s : Nat) : Option (Operand Nat) :=
   (known.find? (·.1 == s)).map (·.2)
 
 /-- Drop every entry naming `dst` as destination or source location. -/
-def killKnown (known : Known) (dst : Nat) : Known :=
+@[expose] public def killKnown (known : Known) (dst : Nat) : Known :=
   known.filter fun p => p.1 != dst && p.2 != .loc dst
 
 /-- Whether `dst` is already known to hold the same word as `src`. -/
-def sameVal (known : Known) (dst : Nat) (src : Operand Nat) : Bool :=
+@[expose] public def sameVal (known : Known) (dst : Nat) (src : Operand Nat) : Bool :=
   src == .loc dst || lookupKnown known dst == some src ||
     match src with
     | .loc s =>
@@ -53,7 +51,7 @@ def sameVal (known : Known) (dst : Nat) (src : Operand Nat) : Bool :=
     | .imm _ => false
 
 /-- Simplify a binary operation to an operand when an algebraic identity applies. -/
-def simplifyBin (width : Nat) (op : BinOp) (lhs rhs : Operand Nat) : Option (Operand Nat) :=
+@[expose] public def simplifyBin (width : Nat) (op : BinOp) (lhs rhs : Operand Nat) : Option (Operand Nat) :=
   match op, lhs, rhs with
   | .add, x, .imm 0 | .add, .imm 0, x => some x
   | .sub, x, .imm 0 => some x
@@ -82,12 +80,12 @@ def simplifyBin (width : Nat) (op : BinOp) (lhs rhs : Operand Nat) : Option (Ope
   | _, _, _ => none
 
 /-- Emit a move `dst := src`, or `tick 0` when `dst` already holds `src`. -/
-def emitMov (known : Known) (dst : Nat) (src : Operand Nat) : Instr Nat × Known :=
+@[expose] public def emitMov (known : Known) (dst : Nat) (src : Operand Nat) : Instr Nat × Known :=
   if sameVal known dst src then (.tick 0, known)
   else (.mov dst src, ((dst, src) :: killKnown known dst).take knownLimit)
 
 /-- Rewrite one instruction under `known` and produce the updated block state. -/
-def stepInstr (width : Nat) (known : Known) (instr : Instr Nat) : Instr Nat × Known :=
+@[expose] public def stepInstr (width : Nat) (known : Known) (instr : Instr Nat) : Instr Nat × Known :=
   match instr with
   | .tick _ | .store .. | .storeIdx .. => (instr, known)
   | .label _ | .call .. | .syscall .. | .jmp _ | .jnz .. | .jcmp .. | .ret _ => (instr, [])
@@ -99,29 +97,29 @@ def stepInstr (width : Nat) (known : Known) (instr : Instr Nat) : Instr Nat × K
     | none => (instr, killKnown known dst)
 
 /-- Rewrite code forward from `known`, returning the rewritten instructions. -/
-def rewriteFrom (width : Nat) (known : Known) : List (Instr Nat) → List (Instr Nat)
+@[expose] public def rewriteFrom (width : Nat) (known : Known) : List (Instr Nat) → List (Instr Nat)
   | [] => []
   | instr :: rest =>
     let (instr', known') := stepInstr width known instr
     instr' :: rewriteFrom width known' rest
 
 /-- Run local peephole and redundant-move optimization on `code`. -/
-def rewriteCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
+@[expose] public def rewriteCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
   rewriteFrom width [] code
 
 /-- The `Known` state computed at instruction index `pc` starting from `known`. -/
-def stateAt (width : Nat) (known : Known) : List (Instr Nat) → Nat → Known
+@[expose] public def stateAt (width : Nat) (known : Known) : List (Instr Nat) → Nat → Known
   | [], _ => known
   | _, 0 => known
   | instr :: rest, pc + 1 => stateAt width (stepInstr width known instr).2 rest pc
 
 /-! ## Code structure lemmas -/
 
-theorem labelOf_emitMov (known : Known) (dst : Nat) (src : Operand Nat) :
+private theorem labelOf_emitMov (known : Known) (dst : Nat) (src : Operand Nat) :
     labelOf (emitMov known dst src).1 = none := by
   simp only [emitMov]; split <;> rfl
 
-theorem labelOf_stepInstr (width : Nat) (known : Known) (instr : Instr Nat) :
+public theorem labelOf_stepInstr (width : Nat) (known : Known) (instr : Instr Nat) :
     labelOf (stepInstr width known instr).1 = labelOf instr := by
   cases instr <;> simp only [stepInstr]
   · exact labelOf_emitMov known _ _
@@ -130,7 +128,7 @@ theorem labelOf_stepInstr (width : Nat) (known : Known) (instr : Instr Nat) :
     · rfl
   all_goals rfl
 
-theorem rewriteFrom_get (width : Nat) (known : Known) (code : List (Instr Nat)) (pc : Nat)
+public theorem rewriteFrom_get (width : Nat) (known : Known) (code : List (Instr Nat)) (pc : Nat)
     (instr : Instr Nat) (h : code[pc]? = some instr) :
     (rewriteFrom width known code)[pc]? =
       some (stepInstr width (stateAt width known code pc) instr).1 := by
@@ -142,15 +140,15 @@ theorem rewriteFrom_get (width : Nat) (known : Known) (code : List (Instr Nat)) 
       cases h; rfl
     | succ pc => exact ih (stepInstr width known hd).2 pc h
 
-theorem rewriteFrom_labels (width : Nat) (known : Known) (code : List (Instr Nat)) :
+public theorem rewriteFrom_labels (width : Nat) (known : Known) (code : List (Instr Nat)) :
     (rewriteFrom width known code).map labelOf = code.map labelOf := by
   induction code generalizing known <;> simp_all [rewriteFrom, labelOf_stepInstr]
 
-theorem rewriteFrom_findLabel (width : Nat) (known : Known) (code : List (Instr Nat)) (l : Nat) :
+public theorem rewriteFrom_findLabel (width : Nat) (known : Known) (code : List (Instr Nat)) (l : Nat) :
     findLabel (rewriteFrom width known code) l = findLabel code l :=
   findLabel_congr (rewriteFrom_labels width known code) l
 
-theorem stateAt_succ (width : Nat) (known : Known) (code : List (Instr Nat)) (pc : Nat)
+public theorem stateAt_succ (width : Nat) (known : Known) (code : List (Instr Nat)) (pc : Nat)
     (instr : Instr Nat) (h : code[pc]? = some instr) :
     stateAt width known code (pc + 1) =
       (stepInstr width (stateAt width known code pc) instr).2 := by
@@ -165,17 +163,17 @@ theorem stateAt_succ (width : Nat) (known : Known) (code : List (Instr Nat)) (pc
 /-! ## Soundness -/
 
 /-- Every tracked equality `(dst, op)` holds under `vals`. -/
-def KnownHold {width : Nat} (vals : Nat → Word width) (known : Known) : Prop :=
+public def KnownHold {width : Nat} (vals : Nat → Word width) (known : Known) : Prop :=
   ∀ p ∈ known, vals p.1 = Operand.eval vals p.2
 
-theorem lookupKnown_mem {known : Known} {s : Nat} {op : Operand Nat}
+private theorem lookupKnown_mem {known : Known} {s : Nat} {op : Operand Nat}
     (h : lookupKnown known s = some op) : (s, op) ∈ known := by
   simp only [lookupKnown, Option.map_eq_some_iff] at h
   obtain ⟨⟨s', op'⟩, hfind, rfl⟩ := h
   have : s' = s := by simpa using List.find?_some hfind
   exact this ▸ List.mem_of_find?_eq_some hfind
 
-theorem KnownHold.kill {width : Nat} {vals : Nat → Word width} {known : Known}
+public theorem KnownHold.kill {width : Nat} {vals : Nat → Word width} {known : Known}
     (hold : KnownHold vals known) (dst : Nat) (v : Word width) :
     KnownHold (setVal vals dst v) (killKnown known dst) := by
   intro p hp
@@ -190,7 +188,7 @@ theorem KnownHold.kill {width : Nat} {vals : Nat → Word width} {known : Known}
   rw [h1, h2]
   exact hold p hp.1
 
-theorem KnownHold.push {width : Nat} {vals : Nat → Word width} {known : Known}
+public theorem KnownHold.push {width : Nat} {vals : Nat → Word width} {known : Known}
     (hold : KnownHold vals known) (dst : Nat) (src : Operand Nat) :
     KnownHold (setVal vals dst (Operand.eval vals src))
       (((dst, src) :: killKnown known dst).take knownLimit) := by
@@ -204,7 +202,7 @@ theorem KnownHold.push {width : Nat} {vals : Nat → Word width} {known : Known}
       · simp [setVal, Operand.eval, hsd]
   · exact hold.kill dst (Operand.eval vals src) p hp'
 
-theorem sameVal_eq {width : Nat} {vals : Nat → Word width} {known : Known}
+private theorem sameVal_eq {width : Nat} {vals : Nat → Word width} {known : Known}
     (hold : KnownHold vals known) {dst : Nat} {src : Operand Nat}
     (h : sameVal known dst src = true) : Operand.eval vals src = vals dst := by
   simp only [sameVal, Bool.or_eq_true, beq_iff_eq] at h
@@ -225,7 +223,7 @@ theorem sameVal_eq {width : Nat} {vals : Nat → Word width} {known : Known}
         have h2 := hold (s, a) (lookupKnown_mem hb)
         exact h2.trans h1.symm
 
-theorem setVal_self {width : Nat} (vals : Nat → Word width) (dst : Nat) :
+private theorem setVal_self {width : Nat} (vals : Nat → Word width) (dst : Nat) :
     setVal vals dst (vals dst) = vals := by
   funext k
   simp only [setVal]
@@ -256,7 +254,7 @@ private theorem bitvec_sshiftRight_zero {width : Nat} (k : Nat) :
   apply BitVec.eq_of_toNat_eq
   simp [BitVec.sshiftRight]
 
-theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
+public theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
     {lhs rhs res : Operand Nat} (h : simplifyBin width op lhs rhs = some res) :
     BinOp.eval op (Operand.eval vals lhs) (Operand.eval vals rhs) = Operand.eval vals res := by
   cases op
@@ -649,7 +647,7 @@ private theorem jumpLabel {width : Nat} {code : List (Instr Nat)} {state next : 
   cases hnext
   exact ⟨l, findLabel_get hfind⟩
 
-theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code code' : List (Instr Nat))
+public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code code' : List (Instr Nat))
     (state : State Nat width) (known : Known) (hold : KnownHold state.vals known)
     (hlabels : ∀ l, findLabel code' l = findLabel code l) {instr : Instr Nat}
     (hget : code[state.pc]? = some instr)
@@ -740,7 +738,7 @@ theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code code' :
     exact ⟨rfl, fun _ h => by cases h⟩
 
 /-- The active `Known` state before `pc`, resetting to empty at any label. -/
-def activeState (width : Nat) (code : List (Instr Nat)) (pc : Nat) : Known :=
+@[expose] public def activeState (width : Nat) (code : List (Instr Nat)) (pc : Nat) : Known :=
   match code[pc]? with
   | some (.label _) => []
   | _ => stateAt width [] code pc
@@ -772,7 +770,7 @@ private theorem knownHold_active_next {width : Nat} (code : List (Instr Nat)) {p
     | label _ => exact fun _ hm => nomatch hm
     | _ => exact fallback (by simp [hnc])
 
-theorem runSteps_rewriteFrom {width : Nat} (setting : Setting Nat width) (code : List (Instr Nat)) :
+public theorem runSteps_rewriteFrom {width : Nat} (setting : Setting Nat width) (code : List (Instr Nat)) :
     ∀ (steps : Nat) (state : State Nat width) (cfg : Config Nat width),
       KnownHold state.vals (activeState width code state.pc) →
         runSteps setting code steps (.running state) = some cfg →
@@ -804,7 +802,7 @@ theorem runSteps_rewriteFrom {width : Nat} (setting : Setting Nat width) (code :
               (knownHold_active_next code hget (hn next hst)) (by simpa [hst] using hrun)
 
 /-- **What a function returns, it returns after local peephole optimization.** -/
-theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
+public theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
     Opt.Keeps width fn (Opt.withCode fn (rewriteCode width fn.code)) := by
   intro setting call out ⟨⟨steps, hrun⟩, hres⟩
   refine ⟨⟨steps, ?_⟩, hres⟩
@@ -826,7 +824,7 @@ theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
   exact fun _ hm => nomatch hm
 
 /-- The verified optimiser pass for local peephole and redundant-move optimization. -/
-def pass (width : Nat) : Opt.Pass width :=
+@[expose] public def pass (width : Nat) : Opt.Pass width :=
   { name := "peephole"
     run := fun fn => rewriteCode width fn.code
     trust := .proved fun fn => rewriteCode_keeps width fn

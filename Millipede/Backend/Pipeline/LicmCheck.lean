@@ -20,14 +20,12 @@ length of the code and every nonzero `tick` unchanged. Structural lemmas in this
 instructions, labels, and indices of the split code to the original code for `LicmSound`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend.LicmCheck
 
 open Millipede.Lin
 
 /-- A proposed single-loop hoisting transformation for `code`. This is data. -/
-structure LoopPlan where
+public structure LoopPlan where
   /-- index in `code` of the loop header label -/
   headerPc : Nat
   /-- index in `code` of the last instruction of the loop region -/
@@ -39,32 +37,32 @@ structure LoopPlan where
   deriving Repr
 
 /-- The destination slot of a pure, non-trapping instruction that LICM may hoist, or `none`. -/
-def dstOf : Instr Nat → Option Nat
+@[expose] public def dstOf : Instr Nat → Option Nat
   | .mov dst _ | .bin dst _ _ _ | .frameAddr dst _ => some dst
   | _ => none
 
 /-- The label an instruction may jump to, if it is a jump. -/
-def jumpTarget : Instr Nat → Option Nat
+@[expose] public def jumpTarget : Instr Nat → Option Nat
   | .jmp l | .jnz _ l | .jcmp _ _ _ l => some l
   | _ => none
 
 /-- Whether an instruction does not jump to any label in `labels`. -/
-def noJumpTo (labels : List Nat) (instr : Instr Nat) : Bool :=
+@[expose] public def noJumpTo (labels : List Nat) (instr : Instr Nat) : Bool :=
   match jumpTarget instr with
   | some l => !labels.contains l
   | none => true
 
 /-- Whether an instruction is not a `call`, which in Lin may clobber arbitrary slots. -/
-def noCall : Instr Nat → Bool
+@[expose] public def noCall : Instr Nat → Bool
   | .call _ _ _ _ => false
   | _ => true
 
 /-- The slots live before the instruction at `pc`, or `[]` past the end. -/
-def liveAt (live : List (List Nat)) (pc : Nat) : List Nat :=
+@[expose] public def liveAt (live : List (List Nat)) (pc : Nat) : List Nat :=
   live.getD pc []
 
 /-- Check that `live` covers all uses and is closed backward along every control-flow edge. -/
-def checkLiveValid (code : List (Instr Nat)) (live : List (List Nat)) : Bool :=
+@[expose] public def checkLiveValid (code : List (Instr Nat)) (live : List (List Nat)) : Bool :=
   live.length == code.length &&
     code.zipIdx.all fun (instr, pc) =>
       let inn := liveAt live pc
@@ -74,17 +72,17 @@ def checkLiveValid (code : List (Instr Nat)) (live : List (List Nat)) : Bool :=
 
 /-- Extract either the kept (`keep = true`) or hoisted (`keep = false`) instructions of a loop
 according to `mask`. -/
-def filterMask (keep : Bool) : List (Instr Nat) → List Bool → List (Instr Nat)
+@[expose] public def filterMask (keep : Bool) : List (Instr Nat) → List Bool → List (Instr Nat)
   | instr :: rest, k :: ks =>
     if k = keep then instr :: filterMask keep rest ks else filterMask keep rest ks
   | _, _ => []
 
 /-- Number of kept (`true`) entries in `mask` strictly before index `i`. -/
-def keptBefore (mask : List Bool) (i : Nat) : Nat :=
+@[expose] public def keptBefore (mask : List Bool) (i : Nat) : Nat :=
   (mask.take i).count true
 
 /-- Original loop index corresponding to kept instruction index `j` under `mask`. -/
-def origIndex : List Bool → Nat → Nat
+@[expose] public def origIndex : List Bool → Nat → Nat
   | [], j => j
   | true :: _, 0 => 0
   | true :: ks, j + 1 => origIndex ks j + 1
@@ -93,7 +91,7 @@ def origIndex : List Bool → Nat → Nat
 /-- Check that each instruction in a hoisted sequence is pure, defines a fresh slot not live at the
 loop header and not written in the remaining loop body, and reads only invariant slots or slots
 defined earlier in the hoisted sequence. -/
-def checkHoistedSeq (remDefs liveHeader defined : List Nat) : List (Instr Nat) → Bool
+@[expose] public def checkHoistedSeq (remDefs liveHeader defined : List Nat) : List (Instr Nat) → Bool
   | [] => true
   | instr :: rest =>
     match dstOf instr with
@@ -105,27 +103,27 @@ def checkHoistedSeq (remDefs liveHeader defined : List Nat) : List (Instr Nat) �
         checkHoistedSeq remDefs liveHeader (dst :: defined) rest
 
 /-- The prefix of `code` before the loop header. -/
-def preOf (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
+@[expose] public def preOf (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
   code.take plan.headerPc
 
 /-- The loop slice of `code` from `headerPc` through `backPc`. -/
-def loopOf (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
+@[expose] public def loopOf (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
   (code.drop plan.headerPc).take (plan.backPc + 1 - plan.headerPc)
 
 /-- The suffix of `code` after `backPc`. -/
-def postOf (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
+@[expose] public def postOf (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
   code.drop (plan.backPc + 1)
 
 /-- The hoisted instructions extracted from `loopOf code plan` according to `plan.mask`. -/
-def hoistedOf (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
+@[expose] public def hoistedOf (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
   filterMask false (loopOf code plan) plan.mask
 
 /-- The kept instructions remaining in the loop according to `plan.mask`. -/
-def loop'Of (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
+@[expose] public def loop'Of (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
   filterMask true (loopOf code plan) plan.mask
 
 /-- Validate `plan` against `code` and build the transformed code on acceptance. -/
-def checkStep (code : List (Instr Nat)) (plan : LoopPlan) : Except String (List (Instr Nat)) :=
+@[expose] public def checkStep (code : List (Instr Nat)) (plan : LoopPlan) : Except String (List (Instr Nat)) :=
   if !(plan.headerPc ≤ plan.backPc ∧ plan.backPc < code.length) then .error "invalid loop bounds"
   else
     if !(plan.mask.length == plan.backPc + 1 - plan.headerPc) then .error "mask length mismatch"
@@ -162,7 +160,7 @@ def checkStep (code : List (Instr Nat)) (plan : LoopPlan) : Except String (List 
 
 /-- The properties established when `checkStep` accepts a loop hoist. This is proof-only
 evidence. -/
-structure Checked (code : List (Instr Nat)) (plan : LoopPlan) (code' : List (Instr Nat)) :
+public structure Checked (code : List (Instr Nat)) (plan : LoopPlan) (code' : List (Instr Nat)) :
     Prop where
   /-- `pre` has length `plan.headerPc` -/
   preLen : (preOf code plan).length = plan.headerPc
@@ -199,7 +197,7 @@ private theorem ite_ok {α : Type} {c : Bool} {e : String} {x : Except String α
     (h : (if !c then .error e else x) = .ok v) : c = true ∧ x = .ok v := by cases c <;> simp_all
 
 /-- Unpack `Checked` from a successful `checkStep`. -/
-theorem checkStep_ok {code : List (Instr Nat)} {plan : LoopPlan} {code' : List (Instr Nat)}
+public theorem checkStep_ok {code : List (Instr Nat)} {plan : LoopPlan} {code' : List (Instr Nat)}
     (ok : checkStep code plan = .ok code') : Checked code plan code' := by
   unfold checkStep at ok
   obtain ⟨hBounds, ok⟩ := ite_ok ok
@@ -248,14 +246,14 @@ theorem checkStep_ok {code : List (Instr Nat)} {plan : LoopPlan} {code' : List (
 /-! ## Structural lemmas for `filterMask`, `keptBefore`, `origIndex`, and `findLabel` -/
 
 /-- Pure hoistable instructions define no label, charge nothing, never call, and fall through. -/
-theorem dstOf_isSome_props {instr : Instr Nat} (h : (dstOf instr).isSome = true) :
+public theorem dstOf_isSome_props {instr : Instr Nat} (h : (dstOf instr).isSome = true) :
     labelOf instr = none ∧
       instr.charge = 0 ∧ noCall instr = true ∧ ∀ code pc, instr.succs code pc = [pc + 1] := by
   cases instr <;> (simp only [dstOf, Option.isSome] at h; try contradiction) <;>
     exact ⟨rfl, rfl, rfl, fun _ _ => rfl⟩
 
 /-- Length sum of kept and hoisted slices equals the loop slice length. -/
-theorem filterMask_length (xs : List (Instr Nat)) (mask : List Bool) (h : mask.length = xs.length) :
+public theorem filterMask_length (xs : List (Instr Nat)) (mask : List Bool) (h : mask.length = xs.length) :
     (filterMask false xs mask).length + (filterMask true xs mask).length = xs.length := by
   induction xs generalizing mask with
   | nil => cases mask <;> simp_all [filterMask]
@@ -267,14 +265,14 @@ theorem filterMask_length (xs : List (Instr Nat)) (mask : List Bool) (h : mask.l
       cases k <;> simp [filterMask] <;> omega
 
 /-- Hoisted pure instructions define no labels and have zero tick charge. -/
-theorem filterMask_pure_false_none {xs : List (Instr Nat)} {mask : List Bool}
+public theorem filterMask_pure_false_none {xs : List (Instr Nat)} {mask : List Bool}
     (h : ∀ instr ∈ filterMask false xs mask, (dstOf instr).isSome) :
     ∀ instr ∈ filterMask false xs mask, labelOf instr = none ∧ instr.charge = 0 := fun instr hi =>
   let p := dstOf_isSome_props (h instr hi);
   ⟨p.1, p.2.1⟩
 
 /-- Every instruction accepted by `checkHoistedSeq` has `dstOf` defined. -/
-theorem checkHoistedSeq_dsts {remDefs liveHeader defined : List Nat} {xs : List (Instr Nat)}
+public theorem checkHoistedSeq_dsts {remDefs liveHeader defined : List Nat} {xs : List (Instr Nat)}
     (ok : checkHoistedSeq remDefs liveHeader defined xs = true) :
     ∀ instr ∈ xs, (dstOf instr).isSome := by
   induction xs generalizing defined with
@@ -292,15 +290,15 @@ theorem checkHoistedSeq_dsts {remDefs liveHeader defined : List Nat} {xs : List 
       · exact ih ok.2 instr hi
 
 @[simp]
-theorem keptBefore_zero (mask : List Bool) : keptBefore mask 0 = 0 := by simp [keptBefore]
+public theorem keptBefore_zero (mask : List Bool) : keptBefore mask 0 = 0 := by simp [keptBefore]
 
-theorem keptBefore_succ_true {mask : List Bool} {i : Nat} (h : mask[i]? = some true) :
+public theorem keptBefore_succ_true {mask : List Bool} {i : Nat} (h : mask[i]? = some true) :
     keptBefore mask (i + 1) = keptBefore mask i + 1 := by simp [keptBefore, List.take_add_one, h]
 
-theorem keptBefore_succ_false {mask : List Bool} {i : Nat} (h : mask[i]? = some false) :
+public theorem keptBefore_succ_false {mask : List Bool} {i : Nat} (h : mask[i]? = some false) :
     keptBefore mask (i + 1) = keptBefore mask i := by simp [keptBefore, List.take_add_one, h]
 
-theorem keptBefore_len {xs : List (Instr Nat)} {mask : List Bool} (h : mask.length = xs.length) :
+public theorem keptBefore_len {xs : List (Instr Nat)} {mask : List Bool} (h : mask.length = xs.length) :
     keptBefore mask xs.length = (filterMask true xs mask).length := by
   induction xs generalizing mask with
   | nil => cases mask <;> simp_all [keptBefore, filterMask]
@@ -311,7 +309,7 @@ theorem keptBefore_len {xs : List (Instr Nat)} {mask : List Bool} (h : mask.leng
       have ih' := ih (by simpa using h)
       cases k <;> simpa [keptBefore, filterMask, List.take_succ_cons] using ih'
 
-theorem filterMask_get_keptBefore {xs : List (Instr Nat)} {mask : List Bool} {i : Nat}
+public theorem filterMask_get_keptBefore {xs : List (Instr Nat)} {mask : List Bool} {i : Nat}
     {instr : Instr Nat} (hlen : mask.length = xs.length) (hi : xs[i]? = some instr)
     (hk : mask[i]? = some true) : (filterMask true xs mask)[keptBefore mask i]? = some instr := by
   induction xs generalizing mask i with
@@ -332,7 +330,7 @@ theorem filterMask_get_keptBefore {xs : List (Instr Nat)} {mask : List Bool} {i 
         · exact ih hk' hi hk
         · rw [List.getElem?_cons_succ]; exact ih hk' hi hk
 
-theorem filterMask_get_false {xs : List (Instr Nat)} {mask : List Bool} {i : Nat}
+public theorem filterMask_get_false {xs : List (Instr Nat)} {mask : List Bool} {i : Nat}
     {instr : Instr Nat} (hlen : mask.length = xs.length) (hi : xs[i]? = some instr)
     (hk : mask[i]? = some false) : instr ∈ filterMask false xs mask := by
   induction xs generalizing mask i with
@@ -350,7 +348,7 @@ theorem filterMask_get_false {xs : List (Instr Nat)} {mask : List Bool} {i : Nat
         · exact .tail _ (ih hk' hi hk)
         · exact ih hk' hi hk
 
-theorem origIndex_lt {xs : List (Instr Nat)} {mask : List Bool} {j : Nat}
+public theorem origIndex_lt {xs : List (Instr Nat)} {mask : List Bool} {j : Nat}
     (hlen : mask.length = xs.length) (hj : j < (filterMask true xs mask).length) :
     origIndex mask j < xs.length := by
   induction xs generalizing mask j with
@@ -363,7 +361,7 @@ theorem origIndex_lt {xs : List (Instr Nat)} {mask : List Bool} {j : Nat}
       cases k <;> cases j <;> simp_all [filterMask, origIndex] <;>
         exact Nat.succ_lt_succ (ih hk' (by omega))
 
-theorem origIndex_spec {xs : List (Instr Nat)} {mask : List Bool} {j : Nat}
+public theorem origIndex_spec {xs : List (Instr Nat)} {mask : List Bool} {j : Nat}
     (hlen : mask.length = xs.length) (hj : j < (filterMask true xs mask).length) :
     mask[origIndex mask j]? = some true ∧
       (filterMask true xs mask)[j]? = xs[origIndex mask j]? ∧
@@ -387,13 +385,13 @@ theorem origIndex_spec {xs : List (Instr Nat)} {mask : List Bool} {j : Nat}
           refine ⟨hm, heq, ?_⟩
           simpa [origIndex, keptBefore, List.take_succ_cons] using hkb
 
-theorem origIndex_lt_succ {mask : List Bool} (j : Nat) :
+public theorem origIndex_lt_succ {mask : List Bool} (j : Nat) :
     origIndex mask j < origIndex mask (j + 1) := by
   induction mask generalizing j with
   | nil => simp [origIndex]
   | cons k ks ih => cases k <;> cases j <;> simp [origIndex, ih]
 
-theorem origIndex_keptBefore {mask : List Bool} {i : Nat} (h : mask[i]? = some true) :
+public theorem origIndex_keptBefore {mask : List Bool} {i : Nat} (h : mask[i]? = some true) :
     origIndex mask (keptBefore mask i) = i := by
   induction mask generalizing i with
   | nil => simp at h
@@ -417,7 +415,7 @@ private theorem origIndex_zero_false {mask : List Bool} {k : Nat} (hk : k < orig
       | succ k => exact ih (by simpa [origIndex] using hk)
     · simp [origIndex] at hk
 
-theorem origIndex_gap_false {mask : List Bool} {j k : Nat} (hlo : origIndex mask j < k)
+public theorem origIndex_gap_false {mask : List Bool} {j k : Nat} (hlo : origIndex mask j < k)
     (hhi : k < origIndex mask (j + 1)) : mask[k]? = some false := by
   induction mask generalizing j k with
   | nil =>
@@ -432,7 +430,7 @@ theorem origIndex_gap_false {mask : List Bool} {j k : Nat} (hlo : origIndex mask
         | zero => exact origIndex_zero_false (mask := ks) (by simpa [origIndex] using hhi)
         | succ j => exact ih (by simpa [origIndex] using hlo) (by simpa [origIndex] using hhi)
 
-theorem origIndex_last {xs : List (Instr Nat)} {mask : List Bool} (hlen : mask.length = xs.length)
+public theorem origIndex_last {xs : List (Instr Nat)} {mask : List Bool} (hlen : mask.length = xs.length)
     (hlast : mask.getLast? = some true) :
     0 < (filterMask true xs mask).length ∧
       origIndex mask ((filterMask true xs mask).length - 1) + 1 = xs.length := by
@@ -461,7 +459,7 @@ theorem origIndex_last {xs : List (Instr Nat)} {mask : List Bool} (hlen : mask.l
             simp only [origIndex, Nat.add_sub_cancel]
             exact ⟨by omega, by omega⟩
 
-theorem findLabel_append {L : Type} (xs ys : List (Instr L)) (l : Nat) :
+public theorem findLabel_append {L : Type} (xs ys : List (Instr L)) (l : Nat) :
     findLabel (xs ++ ys) l =
       match findLabel xs l with
       | some p => some p
@@ -475,13 +473,13 @@ theorem findLabel_append {L : Type} (xs ys : List (Instr L)) (l : Nat) :
     · cases findLabel xs l <;>
         simp [Option.map_map, Function.comp_def, Nat.add_assoc, Nat.add_comm 1]
 
-theorem findLabel_none_of_noLabel {L : Type} {xs : List (Instr L)}
+public theorem findLabel_none_of_noLabel {L : Type} {xs : List (Instr L)}
     (h : ∀ instr ∈ xs, labelOf instr = none) (l : Nat) : findLabel xs l = none := by
   induction xs with
   | nil => rfl
   | cons x xs ih => simp [findLabel_cons, h x (.head _), ih fun y hy => h y (.tail _ hy)]
 
-theorem findLabel_isSome_iff {L : Type} (xs : List (Instr L)) (l : Nat) :
+private theorem findLabel_isSome_iff {L : Type} (xs : List (Instr L)) (l : Nat) :
     (findLabel xs l).isSome ↔ l ∈ xs.filterMap labelOf := by
   induction xs with
   | nil => simp [findLabel]
@@ -491,7 +489,7 @@ theorem findLabel_isSome_iff {L : Type} (xs : List (Instr L)) (l : Nat) :
     | none => simp [hx, ← ih]
     | some l' => by_cases eq : l' = l <;> simp_all [Ne.symm]
 
-theorem filterMap_labelOf_filterMask_true {xs : List (Instr Nat)} {mask : List Bool}
+private theorem filterMap_labelOf_filterMask_true {xs : List (Instr Nat)} {mask : List Bool}
     (hlen : mask.length = xs.length)
     (noLabel : ∀ instr ∈ filterMask false xs mask, labelOf instr = none) :
     (filterMask true xs mask).filterMap labelOf = xs.filterMap labelOf := by
@@ -508,7 +506,7 @@ theorem filterMap_labelOf_filterMask_true {xs : List (Instr Nat)} {mask : List B
         exact ih hk' fun y hy => noLabel y (.tail _ hy)
       · cases labelOf x <;> simp [ih hk' noLabel]
 
-theorem findLabel_filterMask_true {xs : List (Instr Nat)} {mask : List Bool}
+public theorem findLabel_filterMask_true {xs : List (Instr Nat)} {mask : List Bool}
     (hlen : mask.length = xs.length)
     (noLabel : ∀ instr ∈ filterMask false xs mask, labelOf instr = none) {l i : Nat}
     (h : findLabel xs l = some i) :
@@ -531,7 +529,7 @@ theorem findLabel_filterMask_true {xs : List (Instr Nat)} {mask : List Bool}
         · obtain ⟨q, hq, rfl⟩ := Option.map_eq_some_iff.mp h
           simp [*, ih hk' noLabel hq, keptBefore, List.take_succ_cons]
 
-theorem findLabel_none_filterMask_true {xs : List (Instr Nat)} {mask : List Bool}
+public theorem findLabel_none_filterMask_true {xs : List (Instr Nat)} {mask : List Bool}
     (hlen : mask.length = xs.length)
     (noLabel : ∀ instr ∈ filterMask false xs mask, labelOf instr = none) {l : Nat}
     (h : findLabel xs l = none) : findLabel (filterMask true xs mask) l = none := by
@@ -540,7 +538,7 @@ theorem findLabel_none_filterMask_true {xs : List (Instr Nat)} {mask : List Bool
     findLabel_isSome_iff] at h1
   cases h2 : findLabel (filterMask true xs mask) l <;> simp_all
 
-theorem checkLiveValid_at {code : List (Instr Nat)} {live : List (List Nat)}
+public theorem checkLiveValid_at {code : List (Instr Nat)} {live : List (List Nat)}
     (ok : checkLiveValid code live = true) {pc : Nat} {instr : Instr Nat}
     (h : code[pc]? = some instr) :
     (∀ x ∈ usesOf instr, x ∈ liveAt live pc) ∧

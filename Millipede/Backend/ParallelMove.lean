@@ -12,16 +12,14 @@ set of moves into a sequence that reads every source before it is overwritten, a
 earlier word and every other spot but the temporary as it was, by induction on the rounds.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 /-- A source of a word: a spot of type `S`, or an immediate taken modulo `2^64`. -/
-abbrev Src (S : Type) :=
+public abbrev Src (S : Type) :=
   Lin.Operand S
 
 /-- One move of a word from a source to a spot. This is data. -/
-structure Move (S : Type) where
+public structure Move (S : Type) where
   /-- the spot written -/
   dst : S
   /-- the word read -/
@@ -31,23 +29,23 @@ structure Move (S : Type) where
 variable {S : Type} [DecidableEq S]
 
 /-- Whether a source reads a spot. -/
-def Src.reads (spot : S) : Src S → Bool
+@[expose] public def Src.reads (spot : S) : Src S → Bool
   | .loc s => s == spot
   | .imm _ => false
 
 /-- Replace each read of `old` by a read of `new`. -/
-def Move.redirect (old new : S) (move : Move S) : Move S :=
+public def Move.redirect (old new : S) (move : Move S) : Move S :=
   if move.src.reads old then { move with src := .loc new } else move
 
 /-- A move none of whose other moves reads its destination, and the other moves. This is data. -/
-structure Picked (S : Type) where
+public structure Picked (S : Type) where
   /-- the move that can be made now -/
   move : Move S
   /-- the moves still to make -/
   rest : List (Move S)
 
 /-- Find a move whose destination no move reads, which can therefore be made first. -/
-def pickFree (moves : List (Move S)) : Option (Picked S) :=
+public def pickFree (moves : List (Move S)) : Option (Picked S) :=
   (moves.find? fun move => moves.all fun other => !other.src.reads move.dst).map fun move =>
     { move, rest := moves.filter (·.dst != move.dst) }
 
@@ -55,7 +53,7 @@ def pickFree (moves : List (Move S)) : Option (Picked S) :=
 before it is overwritten. A move whose destination no move reads goes next; when there is none,
 the moves form cycles, and one destination is copied to `temp` and read from there, which is
 refused if a pending move reads `temp`. `fuel` bounds the rounds; two per move suffice. -/
-def parallelMoveGo (temp : S) : Nat → List (Move S) → Except String (List (Move S))
+public def parallelMoveGo (temp : S) : Nat → List (Move S) → Except String (List (Move S))
   | _, [] => .ok []
   | 0, _ => .error "select: a parallel move did not finish"
   | fuel + 1, moves =>
@@ -73,24 +71,24 @@ def parallelMoveGo (temp : S) : Nat → List (Move S) → Except String (List (M
 /-! ## Correctness -/
 
 /-- The word a source denotes in a store of words at spots. -/
-def Src.eval {wordBits : Nat} (store : S → BitVec wordBits) : Src S → BitVec wordBits
+@[expose] public def Src.eval {wordBits : Nat} (store : S → BitVec wordBits) : Src S → BitVec wordBits
   | .loc spot => store spot
   | .imm value => BitVec.ofNat wordBits value
 
 /-- The store after one move. -/
-def Move.exec {wordBits : Nat} (store : S → BitVec wordBits) (move : Move S) :
+@[expose] public def Move.exec {wordBits : Nat} (store : S → BitVec wordBits) (move : Move S) :
     S → BitVec wordBits := fun spot => if spot = move.dst then move.src.eval store else store spot
 
 /-- The store after a sequence of moves, made in order. -/
-def execMoves {wordBits : Nat} (store : S → BitVec wordBits) (moves : List (Move S)) :
+@[expose] public def execMoves {wordBits : Nat} (store : S → BitVec wordBits) (moves : List (Move S)) :
     S → BitVec wordBits :=
   moves.foldl Move.exec store
 
-theorem Src.reads_iff (spot : S) (src : Src S) : src.reads spot = true ↔ src = .loc spot := by
+public theorem Src.reads_iff (spot : S) (src : Src S) : src.reads spot = true ↔ src = .loc spot := by
   cases src <;> simp [Src.reads]
 
 /-- A source that does not read a spot denotes the same word after the spot is written. -/
-theorem Src.eval_set {wordBits : Nat} (store : S → BitVec wordBits) (spot : S)
+private theorem Src.eval_set {wordBits : Nat} (store : S → BitVec wordBits) (spot : S)
     (value : BitVec wordBits) (src : Src S) (h : src.reads spot = false) :
     src.eval (fun s => if s = spot then value else store s) = src.eval store := by
   cases src with
@@ -101,7 +99,7 @@ theorem Src.eval_set {wordBits : Nat} (store : S → BitVec wordBits) (spot : S)
 
 /-- What a sequence of moves achieves for a set of moves: every destination holds its source's word
 in the store before, and every other spot but `temp` keeps its word. This is proof-only evidence. -/
-structure MovesDone {wordBits : Nat} (temp : S) (store : S → BitVec wordBits)
+public structure MovesDone {wordBits : Nat} (temp : S) (store : S → BitVec wordBits)
     (moves : List (Move S)) (final : S → BitVec wordBits) : Prop where
   /-- every destination holds its source's word -/
   dsts : ∀ move ∈ moves, final move.dst = move.src.eval store
@@ -109,7 +107,7 @@ structure MovesDone {wordBits : Nat} (temp : S) (store : S → BitVec wordBits)
   others : ∀ spot, spot ∉ moves.map (·.dst) → spot ≠ temp → final spot = store spot
 
 /-- Two members of a list with the same image under a map whose images are distinct are equal. -/
-theorem nodup_map_inj {α β : Type} {f : α → β} :
+public theorem nodup_map_inj {α β : Type} {f : α → β} :
     ∀ {l : List α}, (l.map f).Nodup → ∀ {a b : α}, a ∈ l → b ∈ l → f a = f b → a = b
   | [], _, _, _, ha, _, _ => by simp at ha
   | x :: rest, distinct, a, b, ha, hb, same => by
@@ -121,7 +119,7 @@ theorem nodup_map_inj {α β : Type} {f : α → β} :
     · exact nodup_map_inj distinct.2 ha hb same
 
 /-- `allDistinct` decides that a list has no repeated element. -/
-theorem allDistinct_nodup {α : Type} [BEq α] [LawfulBEq α] :
+public theorem allDistinct_nodup {α : Type} [BEq α] [LawfulBEq α] :
     ∀ {l : List α}, allDistinct l = true → l.Nodup
   | [], _ => List.nodup_nil
   | a :: rest, h => by
@@ -129,14 +127,14 @@ theorem allDistinct_nodup {α : Type} [BEq α] [LawfulBEq α] :
     exact List.nodup_cons.mpr ⟨by simpa using h.1, allDistinct_nodup h.2⟩
 
 @[simp]
-theorem Move.redirect_dst (old new : S) (move : Move S) :
+private theorem Move.redirect_dst (old new : S) (move : Move S) :
     (move.redirect old new).dst = move.dst := by
   unfold Move.redirect; split <;> rfl
 
 /-- One round of `parallelMoveGo` on a nonempty set of moves: a free move goes first, or, when
 every destination is read and no move reads `temp`, a copy of the first destination to `temp`
 goes first and the moves read it from there. -/
-theorem parallelMoveGo_succ {temp : S} {fuel : Nat} {first : Move S} {others seq : List (Move S)}
+public theorem parallelMoveGo_succ {temp : S} {fuel : Nat} {first : Move S} {others seq : List (Move S)}
     (ran : parallelMoveGo temp (fuel + 1) (first :: others) = .ok seq) :
     (∃ picked tail,
         pickFree (first :: others) = some picked ∧
@@ -168,7 +166,7 @@ theorem parallelMoveGo_succ {temp : S} {fuel : Nat} {first : Move S} {others seq
         simp only [Bool.not_eq_true, List.any_eq_false] at noTemp
         exact .inr ⟨‹_›, noTemp, tail, rfl, rfl⟩
 
-theorem pickFree_spec {moves : List (Move S)} {picked : Picked S}
+public theorem pickFree_spec {moves : List (Move S)} {picked : Picked S}
     (h : pickFree moves = some picked) :
     picked.move ∈ moves ∧
       (∀ other ∈ moves, other.src.reads picked.move.dst = false) ∧
@@ -181,7 +179,7 @@ theorem pickFree_spec {moves : List (Move S)} {picked : Picked S}
 
 /-- **The parallel move is correct.** When `parallelMoveGo` orders moves with distinct destinations,
 none of which is `temp`, into a sequence, running the sequence achieves the moves at once. -/
-theorem parallelMoveGo_correct {wordBits : Nat} (temp : S) :
+public theorem parallelMoveGo_correct {wordBits : Nat} (temp : S) :
     ∀ (fuel : Nat) (moves seq : List (Move S)) (store : S → BitVec wordBits),
       (moves.map (·.dst)).Nodup →
         (∀ move ∈ moves, move.dst ≠ temp) →
@@ -236,14 +234,14 @@ theorem parallelMoveGo_correct {wordBits : Nat} (temp : S) :
         simp [Move.exec, notTemp]
 
 /-- Every spot a move of the sequence reads is in `known` or written by an earlier move. -/
-def SpotsKnown (known : List S) : List (Move S) → Prop
+@[expose] public def SpotsKnown (known : List S) : List (Move S) → Prop
   | [] => True
   | move :: rest => (∀ s, move.src = .loc s → s ∈ known) ∧ SpotsKnown (move.dst :: known) rest
 
 /-- What the ordered moves read and write: every spot a move reads is known or written by an
 earlier move, every destination is one of the moves' or the temporary, and every move's
 destination is written. -/
-theorem parallelMoveGo_reads (temp : S) :
+public theorem parallelMoveGo_reads (temp : S) :
     ∀ (fuel : Nat) (moves seq : List (Move S)) (known : List S),
       parallelMoveGo temp fuel moves = .ok seq →
         (∀ m ∈ moves, ∀ s, m.src = .loc s → s ∈ known) →

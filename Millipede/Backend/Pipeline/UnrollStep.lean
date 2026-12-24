@@ -11,32 +11,30 @@ public import Millipede.Backend.Pipeline.UnrollCore
 `runStepToHead`, `runGuard_exec`) for a constant-bound loop.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend.Unroll
 
 open Millipede.Lin
 
 /-! ## Labels and lookup lemmas -/
 
-theorem labelsOf_nil : labelsOf [] = [] :=
+public theorem labelsOf_nil : labelsOf [] = [] :=
   rfl
 
-theorem labelsOf_cons (i : Instr Nat) (xs : List (Instr Nat)) :
+public theorem labelsOf_cons (i : Instr Nat) (xs : List (Instr Nat)) :
     labelsOf (i :: xs) =
       match Backend.labelOf i with
       | some l => l :: labelsOf xs
       | none => labelsOf xs := by
   cases h : Backend.labelOf i <;> simp [labelsOf, h]
 
-theorem labelsOf_append (xs ys : List (Instr Nat)) :
+public theorem labelsOf_append (xs ys : List (Instr Nat)) :
     labelsOf (xs ++ ys) = labelsOf xs ++ labelsOf ys :=
   List.filterMap_append
 
-theorem labelOf_rename (f : Nat → Nat) (i : Instr Nat) :
+private theorem labelOf_rename (f : Nat → Nat) (i : Instr Nat) :
     Backend.labelOf (renameInstrLabels f i) = (Backend.labelOf i).map f := by cases i <;> rfl
 
-theorem labelsOf_map_rename (f : Nat → Nat) (xs : List (Instr Nat)) :
+public theorem labelsOf_map_rename (f : Nat → Nat) (xs : List (Instr Nat)) :
     labelsOf (xs.map (renameInstrLabels f)) = (labelsOf xs).map f := by
   induction xs with
   | nil => rfl
@@ -44,21 +42,21 @@ theorem labelsOf_map_rename (f : Nat → Nat) (xs : List (Instr Nat)) :
     rw [List.map_cons, labelsOf_cons, labelsOf_cons, labelOf_rename];
     cases Backend.labelOf i <;> simp [ih]
 
-theorem labelsOf_init (lp : Loop) : labelsOf lp.initInstrs = [] := by
+private theorem labelsOf_init (lp : Loop) : labelsOf lp.initInstrs = [] := by
   cases h : lp.bound <;> simp [Loop.initInstrs, h, labelsOf_cons, labelsOf_nil, Backend.labelOf]
 
-theorem labelsOf_guard (lp : Loop) : labelsOf lp.guardInstrs = loopLabels lp := by
+private theorem labelsOf_guard (lp : Loop) : labelsOf lp.guardInstrs = loopLabels lp := by
   cases h : lp.lAfter <;>
     simp [Loop.guardInstrs, loopLabels, h, labelsOf_cons, labelsOf_nil, Backend.labelOf]
 
-theorem labelsOf_step (lp : Loop) : labelsOf lp.stepInstrs = [] :=
+private theorem labelsOf_step (lp : Loop) : labelsOf lp.stepInstrs = [] :=
   rfl
 
-theorem labelsOf_toInstrs (lp : Loop) :
+public theorem labelsOf_toInstrs (lp : Loop) :
     labelsOf lp.toInstrs = loopLabels lp ++ labelsOf lp.body := by
   simp [Loop.toInstrs, labelsOf_append, labelsOf_init, labelsOf_guard, labelsOf_step]
 
-theorem getElem?_mid {α : Type} (xs ys zs : List α) {i : Nat} (h : i < ys.length) :
+public theorem getElem?_mid {α : Type} (xs ys zs : List α) {i : Nat} (h : i < ys.length) :
     (xs ++ ys ++ zs)[xs.length + i]? = ys[i]? := by
   rw [List.append_assoc, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left,
     List.getElem?_append_left h]
@@ -84,18 +82,18 @@ private theorem findLabel_append (xs ys : List (Instr Nat)) (l : Nat) :
     · rw [ih];
       cases findLabel rest l <;> cases findLabel ys l <;> simp [Nat.add_assoc, Nat.add_comm 1]
 
-theorem findLabel_mem_labelsOf {xs : List (Instr Nat)} {l pc : Nat} (h : findLabel xs l = some pc) :
+public theorem findLabel_mem_labelsOf {xs : List (Instr Nat)} {l pc : Nat} (h : findLabel xs l = some pc) :
     l ∈ labelsOf xs ∧ pc < xs.length :=
   let hg := Backend.findLabel_get h
   ⟨List.mem_filterMap.mpr ⟨.label l, List.mem_of_getElem? hg, rfl⟩,
     (List.getElem?_eq_some_iff.mp hg).1⟩
 
-theorem findLabel_append_mem {xs ys : List (Instr Nat)} {l : Nat} (h : l ∈ labelsOf xs) :
+public theorem findLabel_append_mem {xs ys : List (Instr Nat)} {l : Nat} (h : l ∈ labelsOf xs) :
     findLabel (xs ++ ys) l = findLabel xs l := by
   obtain ⟨p, hp⟩ := Option.isSome_iff_exists.mp (findLabel_isSome_of_mem h);
   rw [findLabel_append, hp]; rfl
 
-theorem findLabel_append_notin {xs ys : List (Instr Nat)} {l : Nat} (h : l ∉ labelsOf xs) :
+public theorem findLabel_append_notin {xs ys : List (Instr Nat)} {l : Nat} (h : l ∉ labelsOf xs) :
     findLabel (xs ++ ys) l = (findLabel ys l).map (xs.length + ·) := by
   have hn : findLabel xs l = none := by
     cases hf : findLabel xs l with
@@ -103,7 +101,7 @@ theorem findLabel_append_notin {xs ys : List (Instr Nat)} {l : Nat} (h : l ∉ l
     | some _ => exact False.elim (h (findLabel_mem_labelsOf hf).1)
   rw [findLabel_append, hn]; rfl
 
-theorem findLabel_rename_mem {f : Nat → Nat} {body : List (Instr Nat)}
+public theorem findLabel_rename_mem {f : Nat → Nat} {body : List (Instr Nat)}
     (hInj : ((labelsOf body).map f).Nodup) {l : Nat} (hl : l ∈ labelsOf body) :
     findLabel (body.map (renameInstrLabels f)) (f l) = findLabel body l := by
   induction body with
@@ -128,23 +126,23 @@ theorem findLabel_rename_mem {f : Nat → Nat} {body : List (Instr Nat)}
 
 /-- Two states agree on memory, world, cost, call count, and all locations outside `mask`. All
 fields are proofs. -/
-structure Agree (width : Nat) (mask : List Nat) (s₁ s₂ : State Nat width) : Prop where
+public structure Agree (width : Nat) (mask : List Nat) (s₁ s₂ : State Nat width) : Prop where
   vals : ∀ x, x ∉ mask → s₁.vals x = s₂.vals x
   mem : s₁.mem = s₂.mem
   world : s₁.world = s₂.world
   cost : s₁.cost = s₂.cost
   calls : s₁.calls = s₂.calls
 
-theorem agree_mono {width : Nat} {m₁ m₂ : List Nat} {s₁ s₂ : State Nat width}
+public theorem agree_mono {width : Nat} {m₁ m₂ : List Nat} {s₁ s₂ : State Nat width}
     (sub : ∀ x, x ∈ m₁ → x ∈ m₂) (h : Agree width m₁ s₁ s₂) : Agree width m₂ s₁ s₂ :=
   ⟨fun x hx => h.vals x fun hx1 => hx (sub x hx1), h.mem, h.world, h.cost, h.calls⟩
 
-theorem agree_trans {width : Nat} {mask : List Nat} {a b c : State Nat width}
+public theorem agree_trans {width : Nat} {mask : List Nat} {a b c : State Nat width}
     (h1 : Agree width mask a b) (h2 : Agree width mask b c) : Agree width mask a c :=
   ⟨fun x hx => (h1.vals x hx).trans (h2.vals x hx), h1.mem.trans h2.mem, h1.world.trans h2.world,
     h1.cost.trans h2.cost, h1.calls.trans h2.calls⟩
 
-theorem agree_symm {width : Nat} {mask : List Nat} {a b : State Nat width}
+public theorem agree_symm {width : Nat} {mask : List Nat} {a b : State Nat width}
     (h : Agree width mask a b) : Agree width mask b a :=
   ⟨fun x hx => (h.vals x hx).symm, h.mem.symm, h.world.symm, h.cost.symm, h.calls.symm⟩
 
@@ -160,7 +158,7 @@ private theorem setVals_agree {width : Nat} {mask : List Nat} {v₁ v₂ v₁' :
   obtain ⟨v₂', h₂⟩ := Backend.setVals_isSome v₂ dsts values (Backend.setVals_lengths h₁)
   exact ⟨v₂', h₂, fun x hx => Backend.setVals_agree h₂ h₁ x (.inl (hvals x hx))⟩
 
-theorem step_preserves_vals {width : Nat} {setting : Setting Nat width} {code : List (Instr Nat)}
+public theorem step_preserves_vals {width : Nat} {setting : Setting Nat width} {code : List (Instr Nat)}
     {st st' : State Nat width} {oi : Instr Nat} {x : Nat}
     (hnocall :
       match oi with
@@ -218,7 +216,7 @@ theorem step_preserves_vals {width : Nat} {setting : Setting Nat width} {code : 
 
 /-- Lockstep execution of one instruction `oi` in `oldCode` and `renameInstrLabels f oi` in
 `newCode` under `Agree width mask`. -/
-theorem step_lockstep {width : Nat} {setting : Setting Nat width}
+public theorem step_lockstep {width : Nat} {setting : Setting Nat width}
     {oldCode newCode : List (Instr Nat)} {f : Nat → Nat} {oi : Instr Nat}
     {oldSt newSt : State Nat width} {mask : List Nat} {cfg : Config Nat width}
     (hold : oldCode[oldSt.pc]? = some oi)
@@ -423,7 +421,7 @@ theorem step_lockstep {width : Nat} {setting : Setting Nat width}
 
 /-! ## Loop execution lemmas -/
 
-theorem runSteps_step {width : Nat} {setting : Setting Nat width} {code : List (Instr Nat)}
+private theorem runSteps_step {width : Nat} {setting : Setting Nat width} {code : List (Instr Nat)}
     {fuel : Nat} {st st' : State Nat width} {out : Returned width}
     (hstep : step setting code st = some (.running st'))
     (hrun : runSteps setting code fuel (.running st) = some (.returned out)) :
@@ -433,7 +431,7 @@ theorem runSteps_step {width : Nat} {setting : Setting Nat width} {code : List (
   | succ f =>
     simp only [runSteps, hstep] at hrun; exact ⟨f, Nat.lt_succ_self f, hrun⟩
 
-theorem runSteps_cons {width : Nat} {setting : Setting Nat width} {code : List (Instr Nat)}
+public theorem runSteps_cons {width : Nat} {setting : Setting Nat width} {code : List (Instr Nat)}
     {st : State Nat width} {cfg : Config Nat width} {out : Returned width}
     (hstep : step setting code st = some cfg)
     (hrest : ∃ fuel, runSteps setting code fuel cfg = some (.returned out)) :
@@ -462,7 +460,7 @@ private theorem guard_label_notin_init (hNodup : (labelsOf (pre ++ lp.toInstrs +
       (by
         rw [labelsOf_guard]; exact hl)
 
-theorem findLabel_old_head (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup) :
+private theorem findLabel_old_head (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup) :
     findLabel (pre ++ lp.toInstrs ++ post) lp.lHead = some (pre.length + lp.initInstrs.length) := by
   have h1 := guard_label_notin_init pre lp post hNodup (l := lp.lHead) (by simp [loopLabels])
   rw [show
@@ -472,7 +470,7 @@ theorem findLabel_old_head (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).Nod
     findLabel_append_notin h1]
   simp [Loop.guardInstrs, Backend.findLabel_cons, Backend.labelOf, List.length_append]
 
-theorem findLabel_old_then (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup) :
+private theorem findLabel_old_then (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup) :
     findLabel (pre ++ lp.toInstrs ++ post) lp.lThen =
       some
         (pre.length + lp.initInstrs.length +
@@ -500,7 +498,7 @@ theorem findLabel_old_then (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).Nod
   cases ha : lp.lAfter <;>
     simp [Loop.guardInstrs, findLabel, ha, hne, List.length_append, Nat.add_assoc]
 
-theorem findLabel_old_exit (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup)
+private theorem findLabel_old_exit (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup)
     (hPost : ∃ tail, post = .label lp.lExit :: tail) :
     findLabel (pre ++ lp.toInstrs ++ post) lp.lExit = some (pre.length + lp.toInstrs.length) := by
   obtain ⟨tail, rfl⟩ := hPost
@@ -510,7 +508,7 @@ theorem findLabel_old_exit (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).Nod
     exact fun hm => hNodup.2.2 _ (by simpa [labelsOf_append] using hm) _ List.mem_cons_self rfl
   rw [findLabel_append_notin h1]; simp [findLabel, List.length_append]
 
-theorem runInit (hSafe : LoopSafe width pre lp post) {fuel : Nat} {st : State Nat width}
+public theorem runInit (hSafe : LoopSafe width pre lp post) {fuel : Nat} {st : State Nat width}
     {out : Returned width} (hpc : st.pc = pre.length)
     (hrun :
       runSteps setting (pre ++ lp.toInstrs ++ post) fuel (.running st) = some (.returned out)) :
@@ -548,7 +546,7 @@ theorem runInit (hSafe : LoopSafe width pre lp post) {fuel : Nat} {st : State Na
         by simp [setVal, Operand.eval], fun _ h => by
         cases Option.some.inj h; simp [setVal, hbne.1, Operand.eval]⟩
 
-theorem runStepToHead (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup)
+public theorem runStepToHead (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup)
     (hSafe : LoopSafe width pre lp post) {k fuel : Nat} {st : State Nat width}
     {out : Returned width}
     (hpc : st.pc = pre.length + lp.initInstrs.length + lp.guardInstrs.length + lp.body.length)
@@ -591,7 +589,7 @@ theorem runStepToHead (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup)
         Nat.add_assoc],
       fun b hb => by simp [stMid, setVal, (hSafe.boundNe b hb).1]⟩
 
-theorem runGuard_exec (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup)
+public theorem runGuard_exec (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup)
     (hSafe : LoopSafe width pre lp post) (hPost : ∃ tail, post = .label lp.lExit :: tail)
     {n fuel : Nat} {st : State Nat width} {out : Returned width}
     (hpc : st.pc = pre.length + lp.initInstrs.length) (hn : n < 2 ^ width)

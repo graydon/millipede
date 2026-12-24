@@ -9,8 +9,6 @@ One rewriting lemma per instruction for `Millipede.Lin.step`, and how `findLabel
 the labels a code defines, so the checkers' simulations need not unfold `step`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 open Millipede.Lin
@@ -18,19 +16,19 @@ open Millipede.Lin
 /-! ## Labels -/
 
 /-- The label an instruction defines, if it is a label. -/
-def labelOf {L : Type} : Instr L → Option Nat
+@[expose] public def labelOf {L : Type} : Instr L → Option Nat
   | .label l => some l
   | .mov .. | .bin .. | .frameAddr .. | .load .. | .store .. | .loadIdx .. | .storeIdx .. |
     .call .. | .syscall .. | .jmp _ | .jnz .. | .jcmp .. | .ret _ | .tick _ => none
 
 /-- `findLabel` looks at one instruction at a time, and only at the label it defines. -/
-theorem findLabel_cons {L : Type} (instr : Instr L) (code : List (Instr L)) (l : Nat) :
+public theorem findLabel_cons {L : Type} (instr : Instr L) (code : List (Instr L)) (l : Nat) :
     findLabel (instr :: code) l =
       if labelOf instr = some l then some 0 else (findLabel code l).map (· + 1) := by
   cases instr <;> simp [findLabel, labelOf]
 
 /-- Two codes that define the same labels at the same indices find every label at the same index. -/
-theorem findLabel_congr {L M : Type} {code : List (Instr L)} {code' : List (Instr M)}
+public theorem findLabel_congr {L M : Type} {code : List (Instr L)} {code' : List (Instr M)}
     (agree : code.map labelOf = code'.map labelOf) (l : Nat) :
     findLabel code l = findLabel code' l := by
   induction code generalizing code' with
@@ -46,7 +44,7 @@ theorem findLabel_congr {L M : Type} {code : List (Instr L)} {code' : List (Inst
       simp [findLabel_cons, agree.1, ih agree.2]
 
 /-- A label that `findLabel` finds is a label instruction at that index. -/
-theorem findLabel_get {L : Type} {code : List (Instr L)} {l pc : Nat}
+public theorem findLabel_get {L : Type} {code : List (Instr L)} {l pc : Nat}
     (found : findLabel code l = some pc) : code[pc]? = some (.label l) := by
   induction code generalizing pc with
   | nil => simp [findLabel] at found
@@ -65,12 +63,12 @@ section Vals
 variable {L : Type} [DecidableEq L] {width : Nat}
 
 /-- `setVals` succeeds exactly when the lists have the same length. -/
-theorem setVals_isSome (vals : L → Word width) (dsts : List L) (values : List (Word width))
+public theorem setVals_isSome (vals : L → Word width) (dsts : List L) (values : List (Word width))
     (len : dsts.length = values.length) : ∃ vals', setVals vals dsts values = some vals' := by
   induction dsts generalizing vals values <;> cases values <;> simp_all [setVals]
 
 /-- `setVals` leaves a location that is not a destination as it was. -/
-theorem setVals_other {vals vals' : L → Word width} {dsts : List L} {values : List (Word width)}
+public theorem setVals_other {vals vals' : L → Word width} {dsts : List L} {values : List (Word width)}
     (h : setVals vals dsts values = some vals') {l : L} (notDst : l ∉ dsts) : vals' l = vals l := by
   induction dsts generalizing vals values with
   | nil =>
@@ -85,7 +83,7 @@ theorem setVals_other {vals vals' : L → Word width} {dsts : List L} {values : 
       simp only [List.mem_cons, not_or] at notDst; rw [ih h notDst.2]; simp [setVal, notDst.1]
 
 /-- Setting distinct destinations' images under a renaming gives each its destination's word. -/
-theorem setVals_map {M : Type} [DecidableEq M] (rename : L → M) {vals : L → Word width}
+public theorem setVals_map {M : Type} [DecidableEq M] (rename : L → M) {vals : L → Word width}
     {vals' : L → Word width} {mvals mvals' : M → Word width} {dsts : List L}
     {values : List (Word width)} (h : setVals vals dsts values = some vals')
     (h' : setVals mvals (dsts.map rename) values = some mvals') (distinct : (dsts.map rename).Nodup)
@@ -114,16 +112,16 @@ variable {L : Type} [DecidableEq L] {width : Nat} (setting : Setting L width)
   {code : List (Instr L)} {state : State L width}
 
 /-- A step past the end of the code is stuck. -/
-theorem step_none (h : code[state.pc]? = none) : step setting code state = none := by simp [step, h]
+public theorem step_none (h : code[state.pc]? = none) : step setting code state = none := by simp [step, h]
 
 /-- A `mov` sets its destination to the word of its source. -/
-theorem step_mov {dst : L} {src : Operand L} (h : code[state.pc]? = some (.mov dst src)) :
+public theorem step_mov {dst : L} {src : Operand L} (h : code[state.pc]? = some (.mov dst src)) :
     step setting code state =
       some (state.next (setVal state.vals dst (Operand.eval state.vals src))) := by
   simp [step, h]
 
 /-- A `bin` sets its destination to the operation on the words of its operands. -/
-theorem step_bin {dst : L} {op : Flat.BinOp} {lhs rhs : Operand L}
+public theorem step_bin {dst : L} {op : Flat.BinOp} {lhs rhs : Operand L}
     (h : code[state.pc]? = some (.bin dst op lhs rhs)) :
     step setting code state =
       some
@@ -133,7 +131,7 @@ theorem step_bin {dst : L} {op : Flat.BinOp} {lhs rhs : Operand L}
   simp [step, h]
 
 /-- A `frameAddr` sets its destination to an address in the frame's data block. -/
-theorem step_frameAddr {dst : L} {offset : Nat}
+public theorem step_frameAddr {dst : L} {offset : Nat}
     (h : code[state.pc]? = some (.frameAddr dst offset)) :
     step setting code state =
       some
@@ -141,7 +139,7 @@ theorem step_frameAddr {dst : L} {offset : Nat}
   simp [step, h]
 
 /-- A `load` sets its destination to the word it reads, and is stuck when it cannot read. -/
-theorem step_load {dst : L} {w : Flat.Width} {addr : Operand L} {offset : Nat}
+public theorem step_load {dst : L} {w : Flat.Width} {addr : Operand L} {offset : Nat}
     (h : code[state.pc]? = some (.load dst w addr offset)) :
     step setting code state =
       (loadWord width state.mem w.bytes (effectiveAddr (Operand.eval state.vals addr) offset)).map
@@ -149,7 +147,7 @@ theorem step_load {dst : L} {w : Flat.Width} {addr : Operand L} {offset : Nat}
   simp [step, h]
 
 /-- A `store` writes memory, and is stuck when it cannot write. -/
-theorem step_store {w : Flat.Width} {addr src : Operand L} {offset : Nat}
+public theorem step_store {w : Flat.Width} {addr src : Operand L} {offset : Nat}
     (h : code[state.pc]? = some (.store w addr offset src)) :
     step setting code state =
       (storeWord state.mem w.bytes (effectiveAddr (Operand.eval state.vals addr) offset)
@@ -161,7 +159,7 @@ theorem step_store {w : Flat.Width} {addr src : Operand L} {offset : Nat}
   simp [step, h]
 
 /-- A `loadIdx` sets its destination to the word it reads, and is stuck when it cannot read. -/
-theorem step_loadIdx {dst : L} {w : Flat.Width} {base index : Operand L} {scale offset : Nat}
+public theorem step_loadIdx {dst : L} {w : Flat.Width} {base index : Operand L} {scale offset : Nat}
     (h : code[state.pc]? = some (.loadIdx dst w base index scale offset)) :
     step setting code state =
       (loadWord width state.mem w.bytes
@@ -171,7 +169,7 @@ theorem step_loadIdx {dst : L} {w : Flat.Width} {base index : Operand L} {scale 
   simp [step, h]
 
 /-- A `storeIdx` writes memory, and is stuck when it cannot write. -/
-theorem step_storeIdx {w : Flat.Width} {base index src : Operand L} {scale offset : Nat}
+public theorem step_storeIdx {w : Flat.Width} {base index src : Operand L} {scale offset : Nat}
     (h : code[state.pc]? = some (.storeIdx w base index scale offset src)) :
     step setting code state =
       (storeWord state.mem w.bytes
@@ -185,7 +183,7 @@ theorem step_storeIdx {w : Flat.Width} {base index src : Operand L} {scale offse
   simp [step, h]
 
 /-- A `call` runs the callee, destroys the clobbered locations and sets the results. -/
-theorem step_call {sym : String} {args : List (Operand L)} {dsts : List L} {cCall : Bool}
+public theorem step_call {sym : String} {args : List (Operand L)} {dsts : List L} {cCall : Bool}
     (h : code[state.pc]? = some (.call sym args dsts cCall)) :
     step setting code state =
       (setting.calls sym state.world (Operand.evalList state.vals args) state.mem).bind
@@ -203,7 +201,7 @@ theorem step_call {sym : String} {args : List (Operand L)} {dsts : List L} {cCal
   cases setting.calls sym state.world (Operand.evalList state.vals args) state.mem <;> rfl
 
 /-- A `syscall` makes the system call and sets its destination to the result. -/
-theorem step_syscall {args : List (Operand L)} {dst : L}
+public theorem step_syscall {args : List (Operand L)} {dst : L}
     (h : code[state.pc]? = some (.syscall args dst)) :
     step setting code state =
       (setting.syscalls.perform setting.oracle state.world state.mem
@@ -221,11 +219,11 @@ theorem step_syscall {args : List (Operand L)} {dst : L}
     rfl
 
 /-- A `label` does nothing. -/
-theorem step_label {l : Nat} (h : code[state.pc]? = some (.label l)) :
+public theorem step_label {l : Nat} (h : code[state.pc]? = some (.label l)) :
     step setting code state = some (state.next state.vals) := by simp [step, h]
 
 /-- A `tick` charges its cost. -/
-theorem step_tick {n : Nat} (h : code[state.pc]? = some (.tick n)) :
+public theorem step_tick {n : Nat} (h : code[state.pc]? = some (.tick n)) :
     step setting code state =
       some
         (.running
@@ -234,18 +232,18 @@ theorem step_tick {n : Nat} (h : code[state.pc]? = some (.tick n)) :
   simp [step, h]
 
 /-- A `jmp` jumps to its label. -/
-theorem step_jmp {l : Nat} (h : code[state.pc]? = some (.jmp l)) :
+public theorem step_jmp {l : Nat} (h : code[state.pc]? = some (.jmp l)) :
     step setting code state = state.jump code l := by simp [step, h]
 
 /-- A `jnz` jumps when its operand is not zero and goes on otherwise. -/
-theorem step_jnz {cond : Operand L} {l : Nat} (h : code[state.pc]? = some (.jnz cond l)) :
+public theorem step_jnz {cond : Operand L} {l : Nat} (h : code[state.pc]? = some (.jnz cond l)) :
     step setting code state =
       if Operand.eval state.vals cond ≠ 0 then state.jump code l
       else some (state.next state.vals) := by
   simp [step, h]
 
 /-- A `jcmp` jumps when its comparison holds and goes on otherwise. -/
-theorem step_jcmp {cmp : Cmp} {lhs rhs : Operand L} {l : Nat}
+public theorem step_jcmp {cmp : Cmp} {lhs rhs : Operand L} {l : Nat}
     (h : code[state.pc]? = some (.jcmp cmp lhs rhs l)) :
     step setting code state =
       if cmp.eval (Operand.eval state.vals lhs) (Operand.eval state.vals rhs) then state.jump code l
@@ -253,7 +251,7 @@ theorem step_jcmp {cmp : Cmp} {lhs rhs : Operand L} {l : Nat}
   simp [step, h]
 
 /-- A `ret` returns the words of its operands, the memory, the world and the cost. -/
-theorem step_ret {vals : List (Operand L)} (h : code[state.pc]? = some (.ret vals)) :
+public theorem step_ret {vals : List (Operand L)} (h : code[state.pc]? = some (.ret vals)) :
     step setting code state =
       some
         (.returned
@@ -265,7 +263,7 @@ theorem step_ret {vals : List (Operand L)} (h : code[state.pc]? = some (.ret val
   simp [step, h]
 
 /-- One step depends on the code only through the instruction at the index and the labels. -/
-theorem step_congr {code' : List (Instr L)} (same : code[state.pc]? = code'[state.pc]?)
+public theorem step_congr {code' : List (Instr L)} (same : code[state.pc]? = code'[state.pc]?)
     (labels : ∀ l, findLabel code l = findLabel code' l) :
     step setting code state = step setting code' state := by
   unfold step
@@ -275,7 +273,7 @@ theorem step_congr {code' : List (Instr L)} (same : code[state.pc]? = code'[stat
   | some instr => cases instr <;> simp [State.jump, labels]
 
 /-- A step that keeps running goes to the next instruction or to a label. -/
-theorem step_pc {state' : State L width} (h : step setting code state = some (.running state')) :
+public theorem step_pc {state' : State L width} (h : step setting code state = some (.running state')) :
     state'.pc = state.pc + 1 ∨ ∃ l, findLabel code l = some state'.pc := by
   cases hget : code[state.pc]? with
   | none =>

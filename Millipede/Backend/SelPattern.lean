@@ -10,8 +10,6 @@ public import Millipede.Backend.SelRuns
 `labelIndex_lin` and `pattern_labels` find labels in the selected code.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 namespace SelTarget
@@ -22,19 +20,19 @@ open Millipede.Lin (Loc)
 
 /-- The index in the selected instructions where the pattern of the Lin instruction at `pc`
 starts: after the prologue and the patterns before it. -/
-def patternStart (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (pc : Nat) : Nat :=
+@[expose] public def patternStart (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (pc : Nat) : Nat :=
   let ctx := t.kit.ctxOf fn
   ((t.kit.prologue ctx (fn.params.map ctx.spot)).toOption.getD []).length +
     ((t.kit.selectCode ctx 0 (fn.code.take pc)).toOption.getD []).length
 
 /-- The address of the start of the pattern of the Lin instruction at `pc` in placed code. -/
-def patternAddr (t : SelTarget) (placement : Placement) (asm : AsmOut) (fn : Lin.Fn (Loc t.Reg))
+@[expose] public def patternAddr (t : SelTarget) (placement : Placement) (asm : AsmOut) (fn : Lin.Fn (Loc t.Reg))
     (pc : Nat) : BitVec t.wordBits :=
   codeAddr placement asm (t.patternStart fn pc) t.wordBits
 
 /-- What `select` checked of a function it accepts, and the prologue and the patterns its
 instructions are made of. This is proof-only evidence. -/
-structure SelectOk (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) : Prop where
+public structure SelectOk (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) : Prop where
   /-- every location is one selection accepts -/
   locs : ∀ loc ∈ locsOf fn, t.kit.locOk fn loc = true
   /-- the results fit the result registers -/
@@ -55,7 +53,7 @@ structure SelectOk (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.In
         t.kit.selectCode (t.kit.ctxOf fn) 0 fn.code = .ok body ∧ instrs = pro ++ body
 
 /-- A function `select` accepts passed its checks. -/
-theorem select_ok {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
+public theorem select_ok {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
     (h : t.kit.select fn = .ok instrs) : t.SelectOk fn instrs := by
   unfold SelKit.select at h
   simp only [bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
@@ -70,7 +68,7 @@ theorem select_ok {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Ins
 
 /-- The code selected for two pieces of Lin code one after the other is the code of the first
 and then the code of the second. -/
-theorem selectCode_append_ok {t : SelTarget} (ctx : SelCtx t.Reg) :
+private theorem selectCode_append_ok {t : SelTarget} (ctx : SelCtx t.Reg) :
     ∀ (first second : List (Lin.Instr (Loc t.Reg))) (pc : Nat) (code : List t.Instr),
       t.kit.selectCode ctx pc (first ++ second) = .ok code →
         ∃ firstCode secondCode,
@@ -91,7 +89,7 @@ theorem selectCode_append_ok {t : SelTarget} (ctx : SelCtx t.Reg) :
 
 /-- The selected code splits at the pattern of the instruction at `pc`: the prologue, the code of
 the instructions before `pc`, the pattern, and the code after it. -/
-theorem code_split {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
+private theorem code_split {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
     (h : t.kit.select fn = .ok instrs) {pc : Nat} {instr : Lin.Instr (Loc t.Reg)}
     (hget : fn.code[pc]? = some instr) :
     ∃ pro upTo pat after,
@@ -119,7 +117,7 @@ theorem code_split {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.In
 /-- **The pattern of a Lin instruction sits at `patternStart`.** The instructions `select` gives
 are the code before `patternStart fn pc`, the pattern of the Lin instruction at `pc`, and the code
 after it, and the pattern of the next instruction starts right after this one. -/
-theorem pattern_at {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
+public theorem pattern_at {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
     (h : t.kit.select fn = .ok instrs) {pc : Nat} {instr : Lin.Instr (Loc t.Reg)}
     (hget : fn.code[pc]? = some instr) :
     ∃ pat,
@@ -139,7 +137,7 @@ theorem pattern_at {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.In
 
 /-! ## Liveness holds only locations the code reads -/
 
-theorem mem_insertSorted {x n : Nat} {l : List Nat} : x ∈ insertSorted n l ↔ x = n ∨ x ∈ l := by
+private theorem mem_insertSorted {x n : Nat} {l : List Nat} : x ∈ insertSorted n l ↔ x = n ∨ x ∈ l := by
   induction l with
   | nil => simp [insertSorted]
   | cons _ _ ih =>
@@ -149,7 +147,7 @@ theorem mem_insertSorted {x n : Nat} {l : List Nat} : x ∈ insertSorted n l ↔
       · simp [*, List.mem_cons]
       · simp [ih, List.mem_cons, or_left_comm]
 
-theorem mem_unionSorted {x : Nat} (extra base : List Nat) :
+private theorem mem_unionSorted {x : Nat} (extra base : List Nat) :
     x ∈ unionSorted extra base ↔ x ∈ extra ∨ x ∈ base := by
   induction extra generalizing base with
   | nil => simp [unionSorted]
@@ -162,10 +160,10 @@ theorem mem_unionSorted {x : Nat} (extra base : List Nat) :
         rcases h with (rfl | h) | h <;> simp [*]⟩
 
 /-- Every slot an array of live sets holds is read by an instruction of the code. -/
-def LiveUsed (code : List (Lin.Instr Nat)) (live : Array (List Nat)) : Prop :=
+private def LiveUsed (code : List (Lin.Instr Nat)) (live : Array (List Nat)) : Prop :=
   ∀ slots ∈ live.toList, ∀ x ∈ slots, ∃ instr ∈ code, x ∈ usesOf instr
 
-theorem mem_liveOutOf {code : List (Lin.Instr Nat)} {live : Array (List Nat)} {pc x : Nat}
+private theorem mem_liveOutOf {code : List (Lin.Instr Nat)} {live : Array (List Nat)} {pc x : Nat}
     {instr : Lin.Instr Nat} (h : x ∈ liveOutOf code live pc instr) :
     ∃ slots ∈ live.toList, x ∈ slots := by
   unfold liveOutOf at h
@@ -186,7 +184,7 @@ theorem mem_liveOutOf {code : List (Lin.Instr Nat)} {live : Array (List Nat)} {p
       · exact .inl h
     · exact .inr h
 
-theorem livenessPass_used (code : List (Lin.Instr Nat)) (live : Array (List Nat))
+private theorem livenessPass_used (code : List (Lin.Instr Nat)) (live : Array (List Nat))
     (used : LiveUsed code live) : LiveUsed code (livenessPass code live) := by
   unfold livenessPass
   suffices
@@ -222,7 +220,7 @@ theorem livenessPass_used (code : List (Lin.Instr Nat)) (live : Array (List Nat)
     · exact ⟨item.1, inCode item (by simp), hx⟩
     · obtain ⟨s, hs, hxs⟩ := mem_liveOutOf (List.mem_filter.mp hx).1; exact h s hs x hxs
 
-theorem liveness_used (code : List (Lin.Instr Nat)) :
+private theorem liveness_used (code : List (Lin.Instr Nat)) :
     ∀ slots ∈ liveness code, ∀ x ∈ slots, ∃ instr ∈ code, x ∈ usesOf instr := by
   unfold liveness
   suffices ∀ fuel live, LiveUsed code live → LiveUsed code (livenessIter code fuel live) from
@@ -242,7 +240,7 @@ theorem liveness_used (code : List (Lin.Instr Nat)) :
 /-! ## Liveness of a selected function -/
 
 /-- The numbered instruction reads the numbers of the locations the instruction reads. -/
-theorem usesOf_instrIndex {R : Type} (index : Loc R → Nat) (instr : Lin.Instr (Loc R)) :
+private theorem usesOf_instrIndex {R : Type} (index : Loc R → Nat) (instr : Lin.Instr (Loc R)) :
     usesOf (instrIndex index instr) = (usesOf instr).map index := by
   have operandLocs_operandIndex (op : Lin.Operand (Loc R)) :
     operandLocs (operandIndex index op) = (operandLocs op).map index := by cases op <;> rfl
@@ -250,12 +248,12 @@ theorem usesOf_instrIndex {R : Type} (index : Loc R → Nat) (instr : Lin.Instr 
     simp [instrIndex, usesOf, operandLocs_operandIndex, List.flatMap_map, List.map_flatMap]
 
 /-- The numbered instruction writes the numbers of the locations the instruction writes. -/
-theorem defsOf_instrIndex {R : Type} (index : Loc R → Nat) (instr : Lin.Instr (Loc R)) :
+private theorem defsOf_instrIndex {R : Type} (index : Loc R → Nat) (instr : Lin.Instr (Loc R)) :
     defsOf (instrIndex index instr) = (defsOf instr).map index := by
   cases instr <;> simp [instrIndex, defsOf]
 
 /-- Distinct locations have distinct numbers. -/
-theorem locIndex_inj {t : SelTarget} (laws : t.Laws) {loc loc' : Loc t.Reg}
+private theorem locIndex_inj {t : SelTarget} (laws : t.Laws) {loc loc' : Loc t.Reg}
     (h : t.kit.locIndex loc = t.kit.locIndex loc') : loc = loc' := by
   cases loc <;> cases loc' <;> simp only [SelKit.locIndex, locIndex] at h
   · rw [laws.regNum_inj _ _ h]
@@ -265,20 +263,20 @@ theorem locIndex_inj {t : SelTarget} (laws : t.Laws) {loc loc' : Loc t.Reg}
     | (have := laws.regNum_lt ‹t.Reg›; omega)
 
 /-- A location is among the numbered ones exactly when its number is. -/
-theorem contains_map_locIndex {t : SelTarget} (laws : t.Laws) {locs : List (Loc t.Reg)}
+public theorem contains_map_locIndex {t : SelTarget} (laws : t.Laws) {locs : List (Loc t.Reg)}
     {loc : Loc t.Reg} :
     (locs.map t.kit.locIndex).contains (t.kit.locIndex loc) = true ↔ loc ∈ locs := by
   simp only [List.contains_iff_mem, List.mem_map]
   exact ⟨fun ⟨l, hl, e⟩ => locIndex_inj laws e ▸ hl, fun h => ⟨loc, h, rfl⟩⟩
 
 /-- The numbered code of a function's liveness. -/
-theorem ctxOf_live_code {t : SelTarget} (fn : Lin.Fn (Loc t.Reg)) :
+public theorem ctxOf_live_code {t : SelTarget} (fn : Lin.Fn (Loc t.Reg)) :
     (t.kit.ctxOf fn).live.code = fn.code.map (instrIndex t.kit.locIndex) :=
   rfl
 
 /-- **Every live location is one selection accepts.** Liveness holds only locations that some
 instruction reads, and `select` checked those. -/
-theorem live_locOk {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
+public theorem live_locOk {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
     (ok : t.SelectOk fn instrs) {pc : Nat} {loc : Loc t.Reg}
     (live : ((t.kit.ctxOf fn).live.liveBefore pc).contains (t.kit.locIndex loc) = true) :
     t.kit.locOk fn loc = true := by
@@ -298,7 +296,7 @@ theorem live_locOk {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {in
 
 /-- The liveness facts at one instruction of a selected function: what it reads is live before
 it, and what is live after it is written by it or live before it. This is proof-only evidence. -/
-structure LiveAt (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (pc : Nat)
+public structure LiveAt (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (pc : Nat)
     (instr : Lin.Instr (Loc t.Reg)) : Prop where
   /-- every location the instruction reads is live before it -/
   reads :
@@ -312,14 +310,14 @@ structure LiveAt (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (pc : Nat)
             ((t.kit.ctxOf fn).live.liveBefore pc).contains (t.kit.locIndex loc) = true
 
 /-- A function whose liveness passes the check has no fault at any instruction. -/
-theorem faultAt_of_check {info : LiveInfo} {clobbered params : List Nat}
+public theorem faultAt_of_check {info : LiveInfo} {clobbered params : List Nat}
     (check : info.check clobbered params = none) {pc : Nat} {instr : Lin.Instr Nat}
     (at_ : info.code[pc]? = some instr) : info.faultAt clobbered pc instr = none := by
   simp only [LiveInfo.check] at check; split at check; · cases check
   rw [List.head?_eq_none_iff, List.filterMap_eq_nil_iff] at check
   exact check (instr, pc) (List.mem_zipIdx_iff_getElem?.mpr at_)
 
-theorem liveAt {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
+public theorem liveAt {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
     (ok : t.SelectOk fn instrs) {pc : Nat} {instr : Lin.Instr (Loc t.Reg)}
     (at_ : fn.code[pc]? = some instr) : t.LiveAt fn pc instr := by
   have none :=
@@ -346,7 +344,7 @@ theorem liveAt {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {instrs
   exact absurd hnot before
 
 /-- A location live before a successor of an instruction is live after it. -/
-theorem liveAfterAt_of_succ {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {pc q : Nat}
+public theorem liveAfterAt_of_succ {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {pc q : Nat}
     {instr : Lin.Instr (Loc t.Reg)} (at_ : fn.code[pc]? = some instr)
     (succ : q ∈ successors (t.kit.ctxOf fn).live.code pc (instrIndex t.kit.locIndex instr))
     {loc : Loc t.Reg}
@@ -359,7 +357,7 @@ theorem liveAfterAt_of_succ {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {pc q : Na
   exact ⟨q, succ, by simpa using live⟩
 
 /-- Labels are found in the numbered code where they are in the code. -/
-theorem findLabel_instrIndex {R : Type} (index : Loc R → Nat) (l : Nat)
+public theorem findLabel_instrIndex {R : Type} (index : Loc R → Nat) (l : Nat)
     (code : List (Lin.Instr (Loc R))) :
     Lin.findLabel (code.map (instrIndex index)) l = Lin.findLabel code l := by
   induction code with
@@ -368,22 +366,22 @@ theorem findLabel_instrIndex {R : Type} (index : Loc R → Nat) (l : Nat)
 
 /-! ## Where a label is in the selected code -/
 
-theorem NoLabels.append {t : SelTarget} {first second : List t.Instr} (one : t.NoLabels first)
+public theorem NoLabels.append {t : SelTarget} {first second : List t.Instr} (one : t.NoLabels first)
     (two : t.NoLabels second) : t.NoLabels (first ++ second) := by
   intro instr h; rcases List.mem_append.mp h with h | h
   · exact one instr h
   · exact two instr h
 
-theorem NoLabels.flatMap {t : SelTarget} {α : Type} {xs : List α} {f : α → List t.Instr}
+public theorem NoLabels.flatMap {t : SelTarget} {α : Type} {xs : List α} {f : α → List t.Instr}
     (each : ∀ x ∈ xs, t.NoLabels (f x)) : t.NoLabels (xs.flatMap f) := by
   intro instr h; obtain ⟨x, hx, h⟩ := List.mem_flatMap.mp h; exact each x hx instr h
 
-theorem NoLabels.single {t : SelTarget} {instr : t.Instr} (h : ∀ l, t.ctl instr ≠ .label l) :
+public theorem NoLabels.single {t : SelTarget} {instr : t.Instr} (h : ∀ l, t.ctl instr ≠ .label l) :
     t.NoLabels [instr] := by
   intro i hi; cases List.mem_singleton.mp hi; exact h
 
 /-- The code of a parallel move defines no label. -/
-theorem parallelMove_noLabels {t : SelTarget} (patterns : t.Patterns)
+private theorem parallelMove_noLabels {t : SelTarget} (patterns : t.Patterns)
     {moves : List (Move (Spot t.Reg))} {code : List t.Instr}
     (h : t.kit.parallelMove t.kit.temp moves = .ok code) : t.NoLabels code := by
   simp only [MoveKit.parallelMove, Functor.map, Except.map] at h
@@ -393,7 +391,7 @@ theorem parallelMove_noLabels {t : SelTarget} (patterns : t.Patterns)
 
 /-- The pattern of a call is an ordinary call's, or the pattern of a call of a C function whose
 result goes through a hidden pointer when the target has one. -/
-theorem selectCallAt_cases {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat} {sym : String}
+public theorem selectCallAt_cases {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat} {sym : String}
     {args : List (Src (Spot t.Reg))} {dsts : List (Loc t.Reg)} {pat : List t.Instr}
     (h : t.kit.selectCallAt ctx pc sym args dsts = .ok pat) :
     ((t.kit.conv.hiddenArgs.isSome → ctx.hiddenCalls.contains sym = false) ∧
@@ -414,7 +412,7 @@ theorem selectCallAt_cases {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat} {sym 
 
 /-- The only label in the pattern of an instruction at `pc` is the instruction's own, when it is
 a label, or the pattern's fresh label `freshBase + pc`. -/
-theorem selectInstr_label {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
+private theorem selectInstr_label {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {ctx : SelCtx t.Reg} {pc : Nat} {instr : Lin.Instr (Loc t.Reg)} {pat : List t.Instr}
     (h : t.kit.selectInstr ctx pc instr = .ok pat) {x : Nat} {i : t.Instr} (mem : i ∈ pat)
     (isLabel : t.ctl i = .label x) : instr = .label x ∨ x = ctx.freshBase + pc := by
@@ -505,7 +503,7 @@ theorem selectInstr_label {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns
         (stop _ laws.ctl_ret)
 
 /-- The prologue defines no label. -/
-theorem prologue_noLabels {t : SelTarget} (patterns : t.Patterns) {ctx : SelCtx t.Reg}
+private theorem prologue_noLabels {t : SelTarget} (patterns : t.Patterns) {ctx : SelCtx t.Reg}
     {params : List (Spot t.Reg)} {code : List t.Instr} (h : t.kit.prologue ctx params = .ok code) :
     t.NoLabels code := by
   simp only [SelKit.prologue, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
@@ -516,7 +514,7 @@ theorem prologue_noLabels {t : SelTarget} (patterns : t.Patterns) {ctx : SelCtx 
 
 /-- A label in the code selected for a list of instructions comes from one of them: it is that
 instruction's own label or its pattern's fresh label. -/
-theorem selectCode_label {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
+private theorem selectCode_label {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {ctx : SelCtx t.Reg} {x : Nat} {i : t.Instr} (isLabel : t.ctl i = .label x) :
     ∀ (code : List (Lin.Instr (Loc t.Reg))) (start : Nat) (out : List t.Instr),
       t.kit.selectCode ctx start code = .ok out →
@@ -535,7 +533,7 @@ theorem selectCode_label {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       exact ⟨p + 1, found, by simpa using hp, which.imp id fun e => by omega⟩
 
 /-- The first `label l` of a Lin function is where `findLabel` finds it. -/
-theorem findLabel_spec {L : Type} [DecidableEq L] {l : Nat} :
+private theorem findLabel_spec {L : Type} [DecidableEq L] {l : Nat} :
     ∀ {code : List (Lin.Instr L)} {q : Nat},
       Lin.findLabel code l = some q →
         code[q]? = some (.label l) ∧ ∀ p, p < q → code[p]? ≠ some (.label l)
@@ -561,7 +559,7 @@ theorem findLabel_spec {L : Type} [DecidableEq L] {l : Nat} :
     | succ p => simpa using before p (by omega)
 
 /-- A member of a list is at most its maximum. -/
-theorem le_foldr_max {x : Nat} {l : List Nat} (h : x ∈ l) : x ≤ l.foldr max 0 := by
+public theorem le_foldr_max {x : Nat} {l : List Nat} (h : x ∈ l) : x ≤ l.foldr max 0 := by
   induction l with
   | nil => cases h
   | cons y ys ih =>
@@ -570,7 +568,7 @@ theorem le_foldr_max {x : Nat} {l : List Nat} (h : x ∈ l) : x ≤ l.foldr max 
     · exact Nat.le_trans (ih h) (Nat.le_max_right _ _)
 
 /-- Every label the Lin code names is below the first fresh label. -/
-theorem label_lt_freshBase {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {pc : Nat}
+private theorem label_lt_freshBase {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {pc : Nat}
     {instr : Lin.Instr (Loc t.Reg)} (at_ : fn.code[pc]? = some instr) {l : Nat}
     (mem : l ∈ SelKit.instrLabels instr) : l < (t.kit.ctxOf fn).freshBase := by
   have :=
@@ -580,7 +578,7 @@ theorem label_lt_freshBase {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {pc : Nat}
 
 /-- The index of a label in code with no such label before a piece is its index in the piece,
 past what comes before. -/
-theorem labelIndex_append {t : SelTarget} {before pat after : List t.Instr} {x k : Nat}
+public theorem labelIndex_append {t : SelTarget} {before pat after : List t.Instr} {x k : Nat}
     (none : ∀ i ∈ before, t.ctl i ≠ .label x) (first : t.labelIndex pat x = some k) :
     t.labelIndex (before ++ pat ++ after) x = some (before.length + k) := by
   unfold labelIndex at first ⊢
@@ -597,7 +595,7 @@ theorem labelIndex_append {t : SelTarget} {before pat after : List t.Instr} {x k
 /-- **Where a label is in the selected code.** When the pattern of the instruction at `pc` holds
 label `x` first at index `k`, and no instruction before `pc` is `label x` or has `x` as its fresh
 label, the selected code holds label `x` first at `patternStart fn pc + k`. -/
-theorem labelIndex_at {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
+private theorem labelIndex_at {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr} (h : t.kit.select fn = .ok instrs) {pc : Nat}
     {instr : Lin.Instr (Loc t.Reg)} (at_ : fn.code[pc]? = some instr) {x k : Nat}
     (first :
@@ -618,7 +616,7 @@ theorem labelIndex_at {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     exact which.elim (fun e => noLin j lt (e ▸ hj)) fun e => noFresh j lt (by simpa using e)
 
 /-- **A jump to a Lin label lands at the pattern of the label.** -/
-theorem labelIndex_lin {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
+public theorem labelIndex_lin {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr} (h : t.kit.select fn = .ok instrs) {pc : Nat}
     {instr : Lin.Instr (Loc t.Reg)} (at_ : fn.code[pc]? = some instr) {l : Nat}
     (named : l ∈ SelKit.instrLabels instr) {q : Nat} (found : Lin.findLabel fn.code l = some q) :
@@ -633,7 +631,7 @@ theorem labelIndex_lin {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
 
 /-- **The labels of a pattern of an instruction that is not a label are where the pattern puts
 them in the selected code**, so a run of the pattern's own list runs in the selected code. -/
-theorem pattern_labels {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
+public theorem pattern_labels {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr} (h : t.kit.select fn = .ok instrs) {pc : Nat}
     {instr : Lin.Instr (Loc t.Reg)} (at_ : fn.code[pc]? = some instr)
     (notLabel : ∀ x, instr ≠ .label x) {pat : List t.Instr}

@@ -17,8 +17,6 @@ it, by `after_holds` and `gen_holds`, which rest on a step changing only what it
 (`step_other`) and on the arithmetic of a step of a fact's slot or index.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend.Strength
 
 open Millipede.Lin
@@ -31,24 +29,24 @@ section Sound
 variable {width : Nat}
 
 /-- The word a fact's right side denotes. -/
-def Fact.value (fact : Fact) (vals : Nat → Word width) : Word width :=
+@[expose] public def Fact.value (fact : Fact) (vals : Nat → Word width) : Word width :=
   (match fact.base with
     | some base => vals base
     | none => 0) +
     (vals fact.idx + BitVec.ofNat width fact.add) * BitVec.ofNat width fact.scale
 
 /-- A fact holds of a valuation. -/
-def Fact.Holds (vals : Nat → Word width) (fact : Fact) : Prop :=
+@[expose] public def Fact.Holds (vals : Nat → Word width) (fact : Fact) : Prop :=
   vals fact.dst = fact.value vals
 
 /-- A fact's right side depends only on the slots it reads. -/
-theorem Fact.value_congr {fact : Fact} {vals vals' : Nat → Word width}
+private theorem Fact.value_congr {fact : Fact} {vals vals' : Nat → Word width}
     (same : ∀ x ∈ fact.reads, vals' x = vals x) : fact.value vals' = fact.value vals := by
   obtain ⟨dst, base, idx, scale, add⟩ := fact
   cases base <;> simp_all [Fact.value, Fact.reads]
 
 /-- A fact still holds where no slot it names changed. -/
-theorem Fact.holds_keep {fact : Fact} {vals vals' : Nat → Word width}
+private theorem Fact.holds_keep {fact : Fact} {vals vals' : Nat → Word width}
     (same : ∀ x, fact.mentions x → vals' x = vals x) (holds : fact.Holds vals) :
     fact.Holds vals' := by
   unfold Fact.Holds at *
@@ -56,7 +54,7 @@ theorem Fact.holds_keep {fact : Fact} {vals vals' : Nat → Word width}
   exact (Fact.value_congr fun x hx => same x (by simp [Fact.mentions, hx])).symm
 
 /-- A step of an instruction that is not a call changes only the slots it writes. -/
-theorem step_other (setting : Setting Nat width) {code : List (Instr Nat)}
+private theorem step_other (setting : Setting Nat width) {code : List (Instr Nat)}
     {state next : State Nat width} {instr : Instr Nat} (hc : code[state.pc]? = some instr)
     (notCall : ∀ sym args dsts cCall, instr ≠ .call sym args dsts cCall)
     (h : step setting code state = some (.running next)) :
@@ -122,7 +120,7 @@ theorem step_other (setting : Setting Nat width) {code : List (Instr Nat)}
     rw [step_tick setting hc] at h; cases h; rfl
 
 /-- A step of `bin` sets its destination. -/
-theorem step_bin_vals (setting : Setting Nat width) {code : List (Instr Nat)}
+private theorem step_bin_vals (setting : Setting Nat width) {code : List (Instr Nat)}
     {state next : State Nat width} {dst : Nat} {op : BinOp} {lhs rhs : Operand Nat}
     (hc : code[state.pc]? = some (.bin dst op lhs rhs))
     (h : step setting code state = some (.running next)) :
@@ -132,7 +130,7 @@ theorem step_bin_vals (setting : Setting Nat width) {code : List (Instr Nat)}
   rw [step_bin setting hc] at h; cases h; rfl
 
 /-- What `slotStep` finds. -/
-theorem slotStep_some {instr : Instr Nat} {step : SlotStep} (h : slotStep instr = some step) :
+private theorem slotStep_some {instr : Instr Nat} {step : SlotStep} (h : slotStep instr = some step) :
     instr = .bin step.slot .add (.loc step.slot) (.imm step.amount) := by
   unfold slotStep at h
   split at h
@@ -142,7 +140,7 @@ theorem slotStep_some {instr : Instr Nat} {step : SlotStep} (h : slotStep instr 
   · cases h
 
 /-- The arithmetic of a fact whose slot steps: `(i + (a + e / k)) * k = (i + a) * k + e`. -/
-theorem step_slot_arith (a e k : Nat) (x base : Word width) (dvd : e % k = 0) :
+private theorem step_slot_arith (a e k : Nat) (x base : Word width) (dvd : e % k = 0) :
     base + (x + BitVec.ofNat width (a + e / k)) * BitVec.ofNat width k =
       base + (x + BitVec.ofNat width a) * BitVec.ofNat width k + BitVec.ofNat width e := by
   have he : e = e / k * k := (Nat.div_mul_cancel (Nat.dvd_of_mod_eq_zero dvd)).symm
@@ -152,7 +150,7 @@ theorem step_slot_arith (a e k : Nat) (x base : Word width) (dvd : e % k = 0) :
   grind
 
 /-- The arithmetic of a fact whose index steps: `((i + e) + (a - e)) * k = (i + a) * k`. -/
-theorem step_idx_arith (a e k : Nat) (x base : Word width) (le : e ≤ a) :
+private theorem step_idx_arith (a e k : Nat) (x base : Word width) (le : e ≤ a) :
     base + ((x + BitVec.ofNat width e) + BitVec.ofNat width (a - e)) * BitVec.ofNat width k =
       base + (x + BitVec.ofNat width a) * BitVec.ofNat width k := by
   have ha : a = e + (a - e) := by omega
@@ -162,7 +160,7 @@ theorem step_idx_arith (a e k : Nat) (x base : Word width) (le : e ≤ a) :
   grind
 
 /-- **A fact that holds before an instruction holds after it, as `Fact.after` moves it.** -/
-theorem after_holds (setting : Setting Nat width) {code : List (Instr Nat)}
+private theorem after_holds (setting : Setting Nat width) {code : List (Instr Nat)}
     {state next : State Nat width} {instr : Instr Nat} (hc : code[state.pc]? = some instr)
     (h : step setting code state = some (.running next)) {fact fact' : Fact}
     (holds : fact.Holds state.vals) (after : fact.after instr = some fact') :
@@ -233,7 +231,7 @@ theorem after_holds (setting : Setting Nat width) {code : List (Instr Nat)}
           holds
 
 /-- **The facts an instruction establishes hold after it.** -/
-theorem gen_holds (setting : Setting Nat width) {code : List (Instr Nat)}
+private theorem gen_holds (setting : Setting Nat width) {code : List (Instr Nat)}
     {state next : State Nat width} {instr : Instr Nat} (hc : code[state.pc]? = some instr)
     (h : step setting code state = some (.running next)) {facts : List Fact}
     (holds : ∀ fact ∈ facts, fact.Holds state.vals) (track : Nat → Bool) :
@@ -283,7 +281,7 @@ theorem gen_holds (setting : Setting Nat width) {code : List (Instr Nat)}
   · simp at mem
 
 /-- **The facts `transfer` gives hold after the instruction**, when the facts before it held. -/
-theorem transfer_holds (setting : Setting Nat width) {code : List (Instr Nat)}
+public theorem transfer_holds (setting : Setting Nat width) {code : List (Instr Nat)}
     {state next : State Nat width} {instr : Instr Nat} (hc : code[state.pc]? = some instr)
     (h : step setting code state = some (.running next)) {facts : List Fact}
     (holds : ∀ fact ∈ facts, fact.Holds state.vals) (track : Nat → Bool) :
@@ -298,7 +296,7 @@ theorem transfer_holds (setting : Setting Nat width) {code : List (Instr Nat)}
 
 /-- The words of the old run's and the new run's slots, as an analysis state allows them: equal
 outside the slots that may differ, and each run's facts hold. This is proof-only evidence. -/
-structure Abs.Relates (abs : Abs) (vals vals' : Nat → Word width) : Prop where
+public structure Abs.Relates (abs : Abs) (vals vals' : Nat → Word width) : Prop where
   /-- the slots that may not differ agree -/
   agree : ∀ x, x ∉ abs.diverged → vals' x = vals x
   /-- the facts of the old run hold -/
@@ -307,7 +305,7 @@ structure Abs.Relates (abs : Abs) (vals vals' : Nat → Word width) : Prop where
   new : ∀ fact ∈ abs.new, fact.Holds vals'
 
 /-- A state that knows less relates whatever a state that knows more relates. -/
-theorem Abs.Relates.mono {a b : Abs} {vals vals' : Nat → Word width} (le : a.le b = true)
+public theorem Abs.Relates.mono {a b : Abs} {vals vals' : Nat → Word width} (le : a.le b = true)
     (rel : a.Relates vals vals') : b.Relates vals vals' := by
   simp only [Abs.le, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at le
   obtain ⟨⟨diverged, old⟩, new⟩ := le
@@ -316,7 +314,7 @@ theorem Abs.Relates.mono {a b : Abs} {vals vals' : Nat → Word width} (le : a.l
       rel.old fact (old fact mem), fun fact mem => rel.new fact (new fact mem)⟩
 
 /-- A `mov`, `bin` or `frameAddr` sets its destination and goes on. -/
-theorem step_pure (setting : Setting Nat width) {code : List (Instr Nat)} {state : State Nat width}
+private theorem step_pure (setting : Setting Nat width) {code : List (Instr Nat)} {state : State Nat width}
     {instr : Instr Nat} {dst : Nat} (hc : code[state.pc]? = some instr)
     (pure : pureDst instr = some dst) :
     ∃ value, step setting code state = some (state.next (setVal state.vals dst value)) := by
@@ -327,7 +325,7 @@ theorem step_pure (setting : Setting Nat width) {code : List (Instr Nat)} {state
 
 /-- What a step of the old code and a step of the new code leave, under the state `after`: the
 same return, or running states at the same index that the state relates. This is a `Prop`. -/
-def Matched (after : Abs) : Config Nat width → Config Nat width → Prop
+public def Matched (after : Abs) : Config Nat width → Config Nat width → Prop
   | .returned out, .returned out' => out' = out
   | .running next, .running next' =>
     next' = { next with vals := next'.vals } ∧ after.Relates next.vals next'.vals
@@ -335,7 +333,7 @@ def Matched (after : Abs) : Config Nat width → Config Nat width → Prop
 
 /-- The old run and the new run at the same index, where the checker allows the pair of
 instructions there and the state `abs` relates the runs. This is proof-only evidence. -/
-structure PairAt (track : Nat → Bool) (code code' : List (Instr Nat))
+public structure PairAt (track : Nat → Bool) (code code' : List (Instr Nat))
     (state state' : State Nat width) (abs after : Abs) (instr instr' : Instr Nat) : Prop where
   /-- the old instruction -/
   old : code[state.pc]? = some instr
@@ -352,7 +350,7 @@ structure PairAt (track : Nat → Bool) (code code' : List (Instr Nat))
 
 /-- **One step of the old code is one step of the new code at an allowed pair**, and the state
 after the pair relates what they leave. -/
-theorem post_sound (setting : Setting Nat width) {track : Nat → Bool}
+public theorem post_sound (setting : Setting Nat width) {track : Nat → Bool}
     {code code' : List (Instr Nat)} {state state' : State Nat width} {abs after : Abs}
     {instr instr' : Instr Nat} (pair : PairAt track code code' state state' abs after instr instr')
     {config : Config Nat width} (h : step setting code state = some config) :
@@ -465,7 +463,7 @@ theorem post_sound (setting : Setting Nat width) {track : Nat → Bool}
 
 /-- What `verifyFrom` establishes: the codes have the same length, and the check holds at every
 index. -/
-theorem verifyFrom_ok {check : Nat → Instr Nat → Instr Nat → Bool} :
+private theorem verifyFrom_ok {check : Nat → Instr Nat → Instr Nat → Bool} :
     ∀ {j : Nat} {code code' : List (Instr Nat)},
       verifyFrom check j code code' = true →
         code.length = code'.length ∧
@@ -488,7 +486,7 @@ theorem verifyFrom_ok {check : Nat → Instr Nat → Instr Nat → Bool} :
       exact at_ i o n ho hn
 
 /-- What `verify` establishes. This is proof-only evidence. -/
-structure Verified (track : Nat → Bool) (code code' : List (Instr Nat))
+public structure Verified (track : Nat → Bool) (code code' : List (Instr Nat))
     (states : Array (Option Abs)) : Prop where
   /-- the codes have the same length -/
   length : code.length = code'.length
@@ -511,7 +509,7 @@ structure Verified (track : Nat → Bool) (code code' : List (Instr Nat))
               q < code.length → ∃ next, states[q]? = some (some next) ∧ after.le next = true
 
 /-- **What `verify` accepts is `Verified`.** -/
-theorem verify_ok {track : Nat → Bool} {code code' : List (Instr Nat)} {states : Array (Option Abs)}
+private theorem verify_ok {track : Nat → Bool} {code code' : List (Instr Nat)} {states : Array (Option Abs)}
     (ok : verify track code code' states = true) : Verified track code code' states := by
   simp only [verify, Bool.and_eq_true, Bool.or_eq_true, List.isEmpty_iff] at ok
   obtain ⟨entry, all⟩ := ok
@@ -566,7 +564,7 @@ theorem verify_ok {track : Nat → Bool} {code code' : List (Instr Nat)} {states
 
 /-- The old run and the new run where the states of a verified analysis relate them. This is
 proof-only evidence. -/
-structure Sim (code : List (Instr Nat)) (states : Array (Option Abs))
+public structure Sim (code : List (Instr Nat)) (states : Array (Option Abs))
     (state state' : State Nat width) : Prop where
   /-- the runs differ only in their slots' words -/
   rest : state' = { state with vals := state'.vals }
@@ -578,7 +576,7 @@ structure Sim (code : List (Instr Nat)) (states : Array (Option Abs))
 
 /-- **A run of the old code that returns is a run of the new code that returns the same**, step
 for step, under a verified analysis. -/
-theorem runSteps_lockstep (setting : Setting Nat width) {track : Nat → Bool}
+private theorem runSteps_lockstep (setting : Setting Nat width) {track : Nat → Bool}
     {code code' : List (Instr Nat)} {states : Array (Option Abs)}
     (verified : Verified track code code' states) {out : Returned width} :
     ∀ (steps : Nat) (state state' : State Nat width),
@@ -628,7 +626,7 @@ theorem runSteps_lockstep (setting : Setting Nat width) {track : Nat → Bool}
           exact ⟨known, hk, related.mono le⟩
 
 /-- **Code that the analysis verifies keeps what the function returns.** -/
-theorem lockstep_keeps {track : Nat → Bool} (fn : Fn Nat) {code' : List (Instr Nat)}
+public theorem lockstep_keeps {track : Nat → Bool} (fn : Fn Nat) {code' : List (Instr Nat)}
     {states : Array (Option Abs)} (verified : Verified track fn.code code' states) :
     Opt.Keeps width fn (Opt.withCode fn code') :=
   keeps_of_runSteps fun setting state steps _ pc h => by
@@ -646,7 +644,7 @@ theorem lockstep_keeps {track : Nat → Bool} (fn : Fn Nat) {code' : List (Instr
 
 /-- **Whatever `check` accepts keeps what the function returns**: the padded code keeps it by
 `padded_keeps`, and the new code keeps what the padded code returns by `lockstep_keeps`. -/
-theorem check_sound (fn : Fn Nat) (code' : List (Instr Nat)) (ok : check fn code' = .ok ()) :
+public theorem check_sound (fn : Fn Nat) (code' : List (Instr Nat)) (ok : check fn code' = .ok ()) :
     Opt.Keeps width fn (Opt.withCode fn code') := by
   unfold check at ok
   split at ok
