@@ -6,8 +6,8 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `b1bbdb81` (`main`, `gate: green` 27/27), `compiler` is `96,160` LOC (`<= 150,000`),
-`stdlib` is `25,285` LOC, `examples` is `59,379` LOC, and `tests` is `15,757` LOC.
+At `e50664ba` (`main`, `gate: green` 27/27), `compiler` is `96,565` LOC (`<= 150,000`),
+`stdlib` is `25,285` LOC, `examples` is `59,379` LOC, and `tests` is `15,796` LOC.
 `scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`572` functions).
 `P2.2` (`Gzip` speedup + RFC 1952 `gunzip` proof, `dc1b803e`) and all stages of
 `doc/plans/codec.md` (`Stage 1`–`Stage 4`, ending at `fa948592`) are landed on `main`.
@@ -54,14 +54,17 @@ At `b1bbdb81` (`main`, `gate: green` 27/27), `compiler` is `96,160` LOC (`<= 150
   - **Workstream D (`0179c326`):** End-to-end SSH server/client wiring (`Examples/Ssh/Session.lean`,
     `SshServer.lean`, `SshClient.lean`, `Sftp.lean` `mp unit`, `Tests/Programs/SshSession.lean`,
     `scripts/examples/ssh/run.sh`, `scripts/test-examples.sh`).
+  - **Workstream B (`e50664ba`):** Declarative `mp codec` command (`Meta/Codec.lean`, `Meta.lean`,
+    `Tests/Programs/MetaCodec.lean`, `Tests/Programs.lean`).
   - **Wave 2A — Auditability (`09d2fc56`):** `scripts/lib/Statements.lean --surface`,
     `scripts/audit-surface.sh`, `scripts/loc.sh --breakdown`, and `doc/decisions.md` note.
   - **Wave 2A — Ergonomics (`b1bbdb81`):** Swift-like leading `try` in `Meta/Check.lean` and
     `Monad Parser` / `Alternative Parser` in `Lib/Parser.lean` (`Tests/MetaErgonomics.lean`,
     `Tests/LibCodec.lean`, `Examples/Ssh/Channel.lean`).
-- **Active workstreams (launched from `ad331303`):**
-  - **Workstream B (`subagent-Declarative-mp-codec-Engineer-self-5eca761d`, `taskset -c 6-11`):**
-    Declarative `mp codec` command (`Meta/Codec.lean`, `Meta.lean`, `Tests/Programs/MetaCodec.lean`).
+- **Active workstreams:**
+  - **Wave 2B (`lean-fmt` across the compiler):** applying `~/.local/bin/lean-fmt` (`line-width = 100`)
+    across `Millipede/{Core,Meta,Translate,Compile,Backend,Target,Object,Link}/`, `Millipede/Driver.lean`,
+    and `Millipede.lean`.
 - **Modularity audit:**
   - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `6ee3eee9` (2026-12-24T06:34Z,
     covering `dc1b803e..6ee3eee9`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
@@ -72,16 +75,13 @@ At `b1bbdb81` (`main`, `gate: green` 27/27), `compiler` is `96,160` LOC (`<= 150
     `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is `scripts/githooks` and no guard
     files differ from `HEAD`.
 - **Queued after active workstreams:**
-  1. **Apply `lean-fmt` (`~/.local/bin/lean-fmt`, `line-width = 100`) across the compiler** once
-     Workstream B and Wave 2A land, superseding the 6 pre-batch formatting branches (owner approved
-     150,000 LOC ceiling on 2026-12-24).
-  2. **Tighten compiler modules off blanket `@[expose] public section`:**
+  1. **Tighten compiler modules off blanket `@[expose] public section`:**
      migrate the ~320 compiler files (`Core/`, `Compile/`, `Backend/`, `Target/`, `Object/`,
      `Link/`, `Translate/`, and `Meta/` where applicable) off blanket `public section`, marking
      internal helper theorems, proof-only invariants, and non-exported definitions `private` so
      `public` marks real cross-module interfaces and pass/headline theorems (and rebuilds shrink),
      and measure the reduction in exported theorems/declarations with `scripts/audit-surface.sh`.
-  3. **Stage 2+ of `doc/plans/32bit.md`:** `Obj.Machine.riscv32`, ELF32 encoding/decoding/loader
+  2. **Stage 2+ of `doc/plans/32bit.md`:** `Obj.Machine.riscv32`, ELF32 encoding/decoding/loader
      proofs in `Millipede/Object/`, and `RelocKind.abs32` in `Millipede/Object/Link.lean`.
 - **Deferred owner decision:**
   - SIMD (`doc/plans/simd.md`) remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
