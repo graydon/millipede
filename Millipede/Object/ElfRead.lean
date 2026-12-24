@@ -14,14 +14,12 @@ writes gives the object in the writer's form, `normalize`, as
 `readRelocatable_relocatableBytes` proves for every well-formed object.
 -/
 
-@[expose] public section
-
 namespace Millipede.Elf
 
 open Millipede.Obj Millipede.Bytes
 
 /-- A section header as the reader reads it. This is data. -/
-structure SectionHeader where
+public structure SectionHeader where
   /-- the offset of the section's name in the section names' string table -/
   name : Nat
   /-- the section type -/
@@ -38,36 +36,39 @@ structure SectionHeader where
   info : Nat
   /-- the alignment -/
   align : Nat
-  deriving DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr
+
+public instance : Inhabited SectionHeader :=
+  ⟨{ name := 0, type := 0, flags := 0, offset := 0, size := 0, link := 0, info := 0, align := 0 }⟩
 
 /-- The section header at `offset` of a file. -/
-def readSectionHeader (file : List UInt8) (offset : Nat) : SectionHeader :=
+@[expose] public def readSectionHeader (file : List UInt8) (offset : Nat) : SectionHeader :=
   { name := readLe file offset 4, type := readLe file (offset + 4) 4,
     flags := readLe file (offset + 8) 8, offset := readLe file (offset + 24) 8,
     size := readLe file (offset + 32) 8, link := readLe file (offset + 40) 4,
     info := readLe file (offset + 44) 4, align := readLe file (offset + 48) 8 }
 
 /-- The bytes of a section header's contents. -/
-def contents (file : List UInt8) (header : SectionHeader) : List UInt8 :=
+@[expose] public def contents (file : List UInt8) (header : SectionHeader) : List UInt8 :=
   (file.drop header.offset).take header.size
 
 /-- Whether a section is one the linker loads. -/
-def isLoaded (header : SectionHeader) : Bool :=
+@[expose] public def isLoaded (header : SectionHeader) : Bool :=
   header.flags / 2 % 2 = 1 && (header.type = shtProgbits || header.type = shtNobits)
 
 /-- The kind of a loaded section, from its type and flags. -/
-def sectionKind (header : SectionHeader) : SectionKind :=
+@[expose] public def sectionKind (header : SectionHeader) : SectionKind :=
   if header.type = shtNobits then .bss
   else if header.flags / 4 % 2 = 1 then .text else if header.flags % 2 = 1 then .data else .rodata
 
 /-- The object's index of the section with ELF index `elfIndex`, among the loaded sections. -/
-def objectIndex (loaded : List Nat) (elfIndex : Nat) : Except String Nat :=
+@[expose] public def objectIndex (loaded : List Nat) (elfIndex : Nat) : Except String Nat :=
   if loaded.contains elfIndex then pure (loaded.idxOf elfIndex)
   else throw s!"section {elfIndex} is referred to but is not a loaded section"
 
 /-- The symbol whose 24 bytes start at `offset`, or nothing for a source file's name or a section
 symbol of a section that is not loaded. -/
-def readSymbol (file : List UInt8) (names : List UInt8) (loaded : List Nat) (offset : Nat) :
+@[expose] public def readSymbol (file : List UInt8) (names : List UInt8) (loaded : List Nat) (offset : Nat) :
     Except String (Option Symbol) := do
   let name : String ← readName names (readLe file offset 4)
   let info : Nat := readLe file (offset + 4) 1
@@ -86,7 +87,7 @@ def readSymbol (file : List UInt8) (names : List UInt8) (loaded : List Nat) (off
   pure (some { name := name, def? := def?, global := info / 16 ≠ 0, size := size })
 
 /-- The kind of the relocation of an ELF type on a machine, among those the writer emits. -/
-def relocKindOf : Machine → Nat → Option RelocKind
+@[expose] public def relocKindOf : Machine → Nat → Option RelocKind
   | .x86_64, 1 => some .abs64
   | .x86_64, 2 => some .pc32
   | .x86_64, 4 => some .pc32
@@ -100,7 +101,7 @@ def relocKindOf : Machine → Nat → Option RelocKind
 
 /-- The relocation whose 24 bytes start at `offset`, in the object section `sectionIdx` of a file
 for `machine`, given the ELF indices of the symbols kept. -/
-def readReloc (machine : Machine) (file : List UInt8) (kept : List Nat) (sectionIdx offset : Nat) :
+@[expose] public def readReloc (machine : Machine) (file : List UInt8) (kept : List Nat) (sectionIdx offset : Nat) :
     Except String Reloc := do
   let info : Nat := readLe file (offset + 8) 8
   let kind : RelocKind ←
@@ -118,7 +119,7 @@ def readReloc (machine : Machine) (file : List UInt8) (kept : List Nat) (section
         addend := if addend < 2 ^ 63 then addend else (addend : Int) - 2 ^ 64 }
 
 /-- The object of an ELF64 relocatable file, or a message saying why it is refused. -/
-def readRelocatable (file : List UInt8) : Except String Object := do
+@[expose] public def readRelocatable (file : List UInt8) : Except String Object := do
   if file.take 8 ≠ ident.take 8 then
     throw "not an ELF64 little-endian file"
   if readLe file 16 2 ≠ 1 then
@@ -158,7 +159,7 @@ def readRelocatable (file : List UInt8) : Except String Object := do
 
 /-- The object as the writer stores it: local symbols first, imports global, relocations grouped
 by section and renumbered with the symbols, and every alignment at least one. -/
-def normalize (obj : Object) : Object :=
+@[expose] public def normalize (obj : Object) : Object :=
   let order : List Nat := symbolOrder obj
   { sections := obj.sections.map fun sec => { sec with align := max sec.align 1 },
     symbols :=
@@ -173,7 +174,7 @@ def normalize (obj : Object) : Object :=
 
 /-- An object the writer stores faithfully, so that reading its file gives it back. The file
 shorter than `2^32` bytes keeps every offset within its field. This is proof-only evidence. -/
-structure WellFormed (obj : Object) : Prop where
+public structure WellFormed (obj : Object) : Prop where
   /-- each symbol's section exists, its numbers fit in 64 bits and its name has no zero byte -/
   symbols :
     ∀ sym ∈ obj.symbols,

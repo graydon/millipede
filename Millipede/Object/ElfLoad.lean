@@ -14,14 +14,12 @@ state `Loader.Loaded.ofImage`. `ObjectFormat.elf` joins the ELF writers, reader 
 Millipede's linker into the object format of Linux.
 -/
 
-@[expose] public section
-
 namespace Millipede.Elf
 
 open Millipede.Obj Millipede.Bytes Millipede.Loader
 
 /-- A program header of an executable, as the loader reads it. This is data. -/
-structure ProgramHeader where
+public structure ProgramHeader where
   /-- the type, `PT_LOAD` for a segment to map -/
   type : Nat
   /-- the permissions, `PF_X`, `PF_W` and `PF_R` as bits 0, 1 and 2 -/
@@ -37,13 +35,13 @@ structure ProgramHeader where
   deriving DecidableEq, Repr
 
 /-- The program header at `offset` of a file. -/
-def readProgramHeader (file : List UInt8) (offset : Nat) : ProgramHeader :=
+@[expose] public def readProgramHeader (file : List UInt8) (offset : Nat) : ProgramHeader :=
   { type := readLe file offset 4, flags := readLe file (offset + 4) 4,
     offset := readLe file (offset + 8) 8, vaddr := readLe file (offset + 16) 8,
     fileSize := readLe file (offset + 32) 8, memSize := readLe file (offset + 40) 8 }
 
 /-- The mapping of a loadable segment of a file at a load bias. -/
-def segmentMapping (file : List UInt8) (bias : Nat) (header : ProgramHeader) : Mapping :=
+@[expose] public def segmentMapping (file : List UInt8) (bias : Nat) (header : ProgramHeader) : Mapping :=
   {
     region :=
       { base := bias + header.vaddr, size := header.memSize, writable := header.flags / 2 % 2 = 1 },
@@ -53,7 +51,7 @@ def segmentMapping (file : List UInt8) (bias : Nat) (header : ProgramHeader) : M
 describes: it must be an ELF64 little-endian executable for that machine whose loadable segments
 fit in the file, lie below `2^47` and overlap neither each other nor the stack, and whose stack is
 not executable, and the stack must pass `checkStack`. -/
-def load (machine : Machine) (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
+@[expose] public def load (machine : Machine) (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
   if file.take 8 ≠ ident.take 8 then
     throw "not an ELF64 little-endian file"
   let fileType : Nat := readLe file 16 2
@@ -89,7 +87,7 @@ def load (machine : Machine) (config : LoadConfig) (file : List UInt8) : Except 
 
 /-- Whether the numbers of an image fit the fields of the ELF executable written for it, which
 imports nothing. -/
-def imageFits (image : Image) : Bool :=
+@[expose] public def imageFits (image : Image) : Bool :=
   image.imports.isEmpty && decide (image.entry < 2 ^ 64) &&
     decide (image.segments.length + 1 < 2 ^ 16) &&
     image.segments.all fun segment =>
@@ -102,7 +100,7 @@ namespace Millipede
 
 /-- The object format of Linux on a machine: ELF64 files, Millipede's linker, which refuses an
 image that does not fit an ELF executable, and the loader model of Linux. -/
-def ObjectFormat.elf (machine : Obj.Machine) : ObjectFormat where
+@[expose] public def ObjectFormat.elf (machine : Obj.Machine) : ObjectFormat where
   name := "ELF64"
   writeObject := Elf.relocatableBytes
   readObject := Elf.readRelocatable

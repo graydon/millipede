@@ -13,12 +13,10 @@ congruent to its address modulo the page size, so that the loader can map the fi
 `segmentBodies_split` finds each segment's bytes at its offset.
 -/
 
-@[expose] public section
-
 namespace Millipede.Obj
 
 /-- A segment of an image: bytes at an address, with its kind's permissions. This is data. -/
-structure Segment where
+public structure Segment where
   /-- the kind whose permissions the segment is mapped with -/
   kind : SectionKind
   /-- the address of the segment's first byte, relative to the image's load address when the
@@ -33,7 +31,7 @@ structure Segment where
 /-- A function the image imports from a shared library, as the linker places it: a thunk in the
 code, which jumps to the function, and the word the thunk reads the function's address from,
 which the system's loader writes. This is data. -/
-structure ImageImport where
+public structure ImageImport where
   /-- the library, such as `/usr/lib/libSystem.B.dylib` or `KERNEL32.dll` -/
   library : String
   /-- the function's symbol in the library -/
@@ -45,7 +43,7 @@ structure ImageImport where
   deriving DecidableEq, Repr, Inhabited
 
 /-- A linked image. This is data. -/
-structure Image where
+public structure Image where
   /-- the segments, in increasing order of address -/
   segments : List Segment
   /-- the address where execution starts -/
@@ -64,20 +62,20 @@ structure Image where
 open Millipede.Bytes
 
 /-- A segment placed in the file: the segment and the file offset of its bytes. This is data. -/
-structure PlacedSegment where
+public structure PlacedSegment where
   /-- the segment -/
   segment : Segment
   /-- the file offset of its bytes, congruent to its address modulo the page size -/
   offset : Nat
 
 /-- The first file offset at or above `pos` that is congruent to `vaddr` modulo `page`. -/
-def congruentOffset (page pos vaddr : Nat) : Nat :=
+@[expose] public def congruentOffset (page pos vaddr : Nat) : Nat :=
   let candidate : Nat := pos / page * page + vaddr % page
   if pos ≤ candidate then candidate else candidate + page
 
 /-- Place segments one after another from `pos`, each at a file offset congruent to its address
 modulo `page`. -/
-def placeSegments (page pos : Nat) : List Segment → List PlacedSegment
+@[expose] public def placeSegments (page pos : Nat) : List Segment → List PlacedSegment
   | [] => []
   | segment :: rest =>
     let offset : Nat := congruentOffset page pos segment.vaddr
@@ -85,14 +83,14 @@ def placeSegments (page pos : Nat) : List Segment → List PlacedSegment
       placeSegments page (offset + segment.bytes.length) rest
 
 /-- The bytes of placed segments from `pos`, with the padding before each. -/
-def segmentBodies (pos : Nat) : List PlacedSegment → List UInt8
+@[expose] public def segmentBodies (pos : Nat) : List PlacedSegment → List UInt8
   | [] => []
   | placed :: rest =>
     zeros (placed.offset - pos) ++ placed.segment.bytes ++
       segmentBodies (placed.offset + placed.segment.bytes.length) rest
 
 /-- A segment is placed at or after where the previous one ends. -/
-theorem congruentOffset_ge {page : Nat} (positive : 0 < page) (pos vaddr : Nat) :
+public theorem congruentOffset_ge {page : Nat} (positive : 0 < page) (pos vaddr : Nat) :
     pos ≤ congruentOffset page pos vaddr := by
   simp only [congruentOffset]
   have := Nat.div_add_mod pos page
@@ -100,7 +98,7 @@ theorem congruentOffset_ge {page : Nat} (positive : 0 < page) (pos vaddr : Nat) 
   split <;> grind
 
 /-- A segment is placed less than a page after where the previous one ends. -/
-theorem congruentOffset_le {page : Nat} (positive : 0 < page) (pos vaddr : Nat) :
+public theorem congruentOffset_le {page : Nat} (positive : 0 < page) (pos vaddr : Nat) :
     congruentOffset page pos vaddr ≤ pos + page := by
   simp only [congruentOffset]
   have := Nat.div_add_mod pos page
@@ -108,17 +106,17 @@ theorem congruentOffset_le {page : Nat} (positive : 0 < page) (pos vaddr : Nat) 
   split <;> grind
 
 /-- Placing segments keeps them in order. -/
-theorem placeSegments_segments (page pos : Nat) (segments : List Segment) :
+public theorem placeSegments_segments (page pos : Nat) (segments : List Segment) :
     (placeSegments page pos segments).map PlacedSegment.segment = segments := by
   induction segments generalizing pos <;> simp_all [placeSegments]
 
 /-- Placing segments keeps their number. -/
-theorem placeSegments_length (page pos : Nat) (segments : List Segment) :
+public theorem placeSegments_length (page pos : Nat) (segments : List Segment) :
     (placeSegments page pos segments).length = segments.length := by
   induction segments generalizing pos <;> simp_all [placeSegments]
 
 /-- The bytes of each placed segment lie in the segments' part of the file at its offset. -/
-theorem segmentBodies_split {page pos : Nat} (positive : 0 < page) {segments : List Segment}
+public theorem segmentBodies_split {page pos : Nat} (positive : 0 < page) {segments : List Segment}
     {placed : PlacedSegment} (mem : placed ∈ placeSegments page pos segments) :
     ∃ before tail : List UInt8,
       segmentBodies pos (placeSegments page pos segments) = before ++ placed.segment.bytes ++ tail ∧
@@ -144,7 +142,7 @@ theorem segmentBodies_split {page pos : Nat} (positive : 0 < page) {segments : L
       simp [zeros]; omega
 
 /-- The segments' part of the file is at most a page longer per segment than their bytes. -/
-theorem segmentBodies_length_le {bound page : Nat} (positive : 0 < page) (pos : Nat)
+public theorem segmentBodies_length_le {bound page : Nat} (positive : 0 < page) (pos : Nat)
     (segments : List Segment) (short : ∀ segment ∈ segments, segment.bytes.length ≤ bound) :
     (segmentBodies pos (placeSegments page pos segments)).length ≤
       segments.length * (bound + page) := by

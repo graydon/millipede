@@ -15,20 +15,18 @@ patches. Reading what the writer writes gives the object in the writer's form, `
 `readRelocatable_relocatableBytes` proves for every well-formed object.
 -/
 
-@[expose] public section
-
 namespace Millipede.MachO
 
 open Millipede.Obj Millipede.Bytes
 
 /-- The load commands of a file, `count` of them from `pos`, each as the bytes from its start to
 the end of the file. -/
-def commands (file : List UInt8) : Nat → Nat → List (List UInt8)
+@[expose] public def commands (file : List UInt8) : Nat → Nat → List (List UInt8)
   | 0, _ => []
   | count + 1, pos => file.drop pos :: commands file count (pos + readLe file (pos + 4) 4)
 
 /-- The section header at `offset` of a segment command. -/
-def readSectionHeader (cmd : List UInt8) (offset : Nat) : SectionHeader :=
+@[expose] public def readSectionHeader (cmd : List UInt8) (offset : Nat) : SectionHeader :=
   { sectname := (cmd.drop offset).take 16, segname := (cmd.drop (offset + 16)).take 16,
     addr := readLe cmd (offset + 32) 8, size := readLe cmd (offset + 40) 8,
     offset := readLe cmd (offset + 48) 4, align := readLe cmd (offset + 52) 4,
@@ -37,19 +35,19 @@ def readSectionHeader (cmd : List UInt8) (offset : Nat) : SectionHeader :=
     reserved2 := readLe cmd (offset + 72) 4 }
 
 /-- The section headers of a segment command. -/
-def sectionHeaders (cmd : List UInt8) : List SectionHeader :=
+@[expose] public def sectionHeaders (cmd : List UInt8) : List SectionHeader :=
   (List.range (readLe cmd 64 4)).map fun k =>
     readSectionHeader cmd (segmentHeaderSize + sectionHeaderSize * k)
 
 /-- The kind of a section, from its type, its attributes and its segment. -/
-def sectionKind (header : SectionHeader) : SectionKind :=
+@[expose] public def sectionKind (header : SectionHeader) : SectionKind :=
   if header.flags % 256 = sZerofill then .bss
   else
     if header.flags / 0x400 % 2 = 1 || header.flags / 0x80000000 % 2 = 1 then .text
     else if header.segname = field16 textSegment then .rodata else .data
 
 /-- The section of a header of a file. -/
-def readSection (file : List UInt8) (header : SectionHeader) : Except String Section := do
+@[expose] public def readSection (file : List UInt8) (header : SectionHeader) : Except String Section := do
   if header.align ≥ 64 then
     throw "a section's alignment is too large"
   pure
@@ -61,7 +59,7 @@ def readSection (file : List UInt8) (header : SectionHeader) : Except String Sec
 
 /-- The symbol whose 16 bytes start at `offset`, given the string table and the section
 headers. -/
-def readSymbol (file strings : List UInt8) (headers : List SectionHeader) (offset : Nat) :
+@[expose] public def readSymbol (file strings : List UInt8) (headers : List SectionHeader) (offset : Nat) :
     Except String Symbol := do
   let name : String ← readName strings (readLe file offset 4)
   let type : Nat := readLe file (offset + 4) 1
@@ -81,12 +79,12 @@ def readSymbol (file strings : List UInt8) (headers : List SectionHeader) (offse
   return { name, def? := some (sect - 1, value - header.addr), global := type % 2 = 1 }
 
 /-- A signed number from its 8-byte two's complement. -/
-def signed64 (value : Nat) : Int :=
+@[expose] public def signed64 (value : Nat) : Int :=
   if value < 2 ^ 63 then value else (value : Int) - 2 ^ 64
 
 /-- The relocation whose 8 bytes start at `offset`, of the object section `sectionIdx`, given the
 sections read and the number of symbols. -/
-def readReloc (file : List UInt8) (sections : List Section) (nsyms sectionIdx offset : Nat) :
+@[expose] public def readReloc (file : List UInt8) (sections : List Section) (nsyms sectionIdx offset : Nat) :
     Except String Reloc := do
   let address : Nat := readLe file offset 4
   let info : Nat := readLe file (offset + 4) 4
@@ -103,7 +101,7 @@ def readReloc (file : List UInt8) (sections : List Section) (nsyms sectionIdx of
   throw s!"relocation type {info / 2 ^ 28} is not supported"
 
 /-- The object of a Mach-O relocatable file for arm64, or a message saying why it is refused. -/
-def readRelocatable (file : List UInt8) : Except String Object := do
+@[expose] public def readRelocatable (file : List UInt8) : Except String Object := do
   if readLe file 0 4 ≠ magic64 then
     throw "not a 64-bit Mach-O file"
   if readLe file 4 4 ≠ cpuArm64 then
@@ -130,7 +128,7 @@ def readRelocatable (file : List UInt8) : Except String Object := do
 /-- The object as the writer stores it: each section named for its kind with its alignment a power
 of two, the symbols in symbol table order, undefined ones external and none with a size, and the
 relocations grouped by section and renumbered with the symbols. -/
-def normalize (obj : Object) : Object :=
+@[expose] public def normalize (obj : Object) : Object :=
   {
     sections :=
       obj.sections.map fun sec =>
@@ -147,7 +145,7 @@ def normalize (obj : Object) : Object :=
 
 /-- An object the writer stores faithfully, so that reading its file gives it back. This is
 proof-only evidence. -/
-structure WellFormed (obj : Object) : Prop where
+public structure WellFormed (obj : Object) : Prop where
   /-- the object is for arm64 -/
   machine : obj.machine = .aarch64
   /-- each symbol's section exists and its name has no zero byte -/

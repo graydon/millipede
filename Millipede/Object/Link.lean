@@ -26,14 +26,12 @@ each relocation's symbol resolves to the export of its name are `link_section` a
 `resolve_find` in `Millipede.Object.LinkProofs`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Linker
 
 open Millipede.Obj Millipede.Bytes
 
 /-- A function an executable imports from a shared library of the system. This is data. -/
-structure DynImport where
+public structure DynImport where
   /-- the library, as the system's loader finds it -/
   library : String
   /-- the function's symbol, which the program calls -/
@@ -41,7 +39,7 @@ structure DynImport where
   deriving DecidableEq, Repr, Inhabited
 
 /-- What the linker is asked to produce. This is data. -/
-structure LinkOptions where
+public structure LinkOptions where
   /-- the name of the symbol where execution starts -/
   entry : String
   /-- the C functions the program calls that no object defines, each with the address the system
@@ -66,7 +64,7 @@ structure LinkOptions where
 /-! ## Checking objects -/
 
 /-- The width in bytes of the field a relocation patches. -/
-def fieldWidth : RelocKind → Nat
+@[expose] public def fieldWidth : RelocKind → Nat
   | .pc32 => 4
   | .abs64 => 8
   | .call26 => 4
@@ -74,7 +72,7 @@ def fieldWidth : RelocKind → Nat
 
 /-- Why a symbol of an object cannot be placed, or nothing when it is an import or lies inside
 the section it names. -/
-def symbolProblem (obj : Object) (sym : Symbol) : Option String :=
+@[expose] public def symbolProblem (obj : Object) (sym : Symbol) : Option String :=
   match sym.def? with
   | none => none
   | some place =>
@@ -87,7 +85,7 @@ def symbolProblem (obj : Object) (sym : Symbol) : Option String :=
 
 /-- Why a relocation of an object cannot be applied, or nothing when its symbol exists and its
 field lies inside a section with bytes in the file. -/
-def relocProblem (obj : Object) (reloc : Reloc) : Option String :=
+@[expose] public def relocProblem (obj : Object) (reloc : Reloc) : Option String :=
   if obj.symbols.length ≤ reloc.symbol then
     some s!"a relocation names symbol {reloc.symbol}, which is missing"
   else
@@ -102,13 +100,13 @@ def relocProblem (obj : Object) (reloc : Reloc) : Option String :=
 
 /-- Check that every index in an object names something in it, and that every relocation's
 field lies inside a section with bytes in the file. -/
-def checkObject (objName : String) (obj : Object) : Except String Unit :=
+@[expose] public def checkObject (objName : String) (obj : Object) : Except String Unit :=
   match obj.symbols.filterMap (symbolProblem obj) ++ obj.relocs.filterMap (relocProblem obj) with
   | [] => pure ()
   | problem :: _ => throw s!"{objName}: {problem}"
 
 /-- Check every object of a list, the first of which is at position `position`. -/
-def checkObjects : Nat → List Object → Except String Unit
+@[expose] public def checkObjects : Nat → List Object → Except String Unit
   | _, [] => pure ()
   | position, obj :: rest => do
     checkObject s!"object {position}" obj
@@ -117,7 +115,7 @@ def checkObjects : Nat → List Object → Except String Unit
 /-! ## Layout -/
 
 /-- A section of one of the linked objects. This is data. -/
-structure SectionRef where
+public structure SectionRef where
   /-- the position of the object in the linked list -/
   object : Nat
   /-- the index of the section in its object -/
@@ -126,32 +124,32 @@ structure SectionRef where
   sec : Section
 
 /-- Every section of the linked objects, object by object. -/
-def sectionRefs (objects : List Object) : List SectionRef :=
+@[expose] public def sectionRefs (objects : List Object) : List SectionRef :=
   objects.zipIdx.flatMap fun (entry : Object × Nat) =>
     entry.1.sections.zipIdx.map fun (sec : Section × Nat) =>
       { object := entry.2, index := sec.2, sec := sec.1 }
 
 /-- A section placed at an address. This is data. -/
-structure Placed where
+public structure Placed where
   /-- the section -/
   ref : SectionRef
   /-- the address of its first byte -/
   addr : Nat
 
 /-- Place sections one after another from `pos`, each at its alignment. -/
-def placeRun (pos : Nat) : List SectionRef → List Placed
+@[expose] public def placeRun (pos : Nat) : List SectionRef → List Placed
   | [] => []
   | ref :: rest =>
     let addr : Nat := alignUp pos ref.sec.align
     { ref := ref, addr := addr } :: placeRun (addr + ref.sec.bytes.length) rest
 
 /-- The end of the last placed section, or `pos` when there is none. -/
-def runEnd (pos : Nat) : List Placed → Nat
+@[expose] public def runEnd (pos : Nat) : List Placed → Nat
   | [] => pos
   | placed :: rest => runEnd (placed.addr + placed.ref.sec.bytes.length) rest
 
 /-- The sections of one kind, placed from a page boundary. This is data. -/
-structure KindRun where
+public structure KindRun where
   /-- the kind of every section in the run -/
   kind : SectionKind
   /-- the page-aligned address where the run starts -/
@@ -162,11 +160,11 @@ structure KindRun where
   stop : Nat
 
 /-- The order of the kinds in an image. -/
-def kindOrder : List SectionKind :=
+@[expose] public def kindOrder : List SectionKind :=
   [.text, .rodata, .data, .bss]
 
 /-- Lay out the sections kind by kind from `pos`, each kind from a fresh page of `page` bytes. -/
-def layoutRuns (refs : List SectionRef) (page pos : Nat) : List SectionKind → List KindRun
+@[expose] public def layoutRuns (refs : List SectionRef) (page pos : Nat) : List SectionKind → List KindRun
   | [] => []
   | kind :: rest =>
     let start : Nat := alignUp pos page
@@ -177,11 +175,11 @@ def layoutRuns (refs : List SectionRef) (page pos : Nat) : List SectionKind → 
 
 /-- The layout of the sections of `objects` that `link` makes with `opts`: kind by kind from the
 base address. -/
-def imageLayout (objects : List Object) (opts : LinkOptions) : List KindRun :=
+@[expose] public def imageLayout (objects : List Object) (opts : LinkOptions) : List KindRun :=
   layoutRuns (sectionRefs objects) opts.pageSize opts.base kindOrder
 
 /-- The address given to a section of an object. -/
-def sectionAddress (runs : List KindRun) (object index : Nat) : Option Nat :=
+@[expose] public def sectionAddress (runs : List KindRun) (object index : Nat) : Option Nat :=
   ((runs.flatMap KindRun.placed).find? fun placed =>
         placed.ref.object = object && placed.ref.index = index).map
     Placed.addr
@@ -189,7 +187,7 @@ def sectionAddress (runs : List KindRun) (object index : Nat) : Option Nat :=
 /-! ## Symbols -/
 
 /-- A global symbol defined by a linked object, with its address. This is data. -/
-structure Export where
+public structure Export where
   /-- the symbol's name -/
   name : String
   /-- the symbol's address -/
@@ -197,12 +195,12 @@ structure Export where
 
 /-- The C functions the options give, as exports at their addresses, which the resolution starts
 from, so that an import of one resolves to its address and no object may define it. -/
-def LinkOptions.cExports (opts : LinkOptions) : List Export :=
+@[expose] public def LinkOptions.cExports (opts : LinkOptions) : List Export :=
   opts.cSymbols.map fun (name, addr) => { name, addr }
 
 /-- What the resolution of the symbols of one object sees: the layout, the object's position and
 the exports before it, the C functions' and the earlier objects'. This is data. -/
-structure SymbolScope where
+public structure SymbolScope where
   /-- the layout of every section -/
   runs : List KindRun
   /-- the position of the object whose symbols are resolved -/
@@ -213,7 +211,7 @@ structure SymbolScope where
 /-- The address of a symbol of the object at position `scope.object`: its section's address plus
 its offset when it is defined there, and otherwise the address of the export before it with its
 name, a C function's or an earlier object's. -/
-def symbolAddress (scope : SymbolScope) (sym : Symbol) : Except String Nat :=
+@[expose] public def symbolAddress (scope : SymbolScope) (sym : Symbol) : Except String Nat :=
   match sym.def? with
   | some place =>
     match sectionAddress scope.runs scope.object place.1 with
@@ -225,7 +223,7 @@ def symbolAddress (scope : SymbolScope) (sym : Symbol) : Except String Nat :=
     | none => throw s!"{sym.name} is not defined by an earlier object or given as a C function"
 
 /-- The exports of an object, given the addresses of its symbols. -/
-def exportsOf (obj : Object) (addrs : List Nat) : List Export :=
+@[expose] public def exportsOf (obj : Object) (addrs : List Nat) : List Export :=
   ((obj.symbols.zip addrs).filter fun (entry : Symbol × Nat) =>
         entry.1.global && entry.1.def?.isSome).map
     fun (entry : Symbol × Nat) => { name := entry.1.name, addr := entry.2 }
@@ -233,7 +231,7 @@ def exportsOf (obj : Object) (addrs : List Nat) : List Export :=
 /-- Give every symbol of every object its address, in order, so that an import sees only the
 exports of earlier objects. The result holds the addresses of each object's symbols and the
 exports of all objects. This is data. -/
-structure Resolution where
+public structure Resolution where
   /-- the addresses of each object's symbols, in the objects' order -/
   addrs : List (List Nat)
   /-- the exports of every object -/
@@ -241,7 +239,7 @@ structure Resolution where
 
 /-- Resolve the symbols of `objects`, the first of which is at position `object`, given the
 exports of the objects before them. -/
-def resolve (runs : List KindRun) : Nat → List Export → List Object → Except String Resolution
+@[expose] public def resolve (runs : List KindRun) : Nat → List Export → List Object → Except String Resolution
   | _, exports, [] => pure { addrs := [], exports := exports }
   | object, exports, obj :: rest => do
     let scope : SymbolScope := { runs, object, exports }
@@ -259,7 +257,7 @@ def resolve (runs : List KindRun) : Nat → List Export → List Object → Exce
 
 /-- What a relocation's field is computed from: the relocation's kind and addend, the address of
 its symbol and the address of the field. This is data. -/
-structure FieldRequest where
+public structure FieldRequest where
   /-- the kind of the relocation -/
   kind : RelocKind
   /-- the address of the relocation's symbol -/
@@ -270,22 +268,22 @@ structure FieldRequest where
   addend : Int
 
 /-- The request of relocation `reloc` whose symbol is at `target` and whose field is at `place`. -/
-def fieldRequest (reloc : Reloc) (target place : Nat) : FieldRequest :=
+@[expose] public def fieldRequest (reloc : Reloc) (target place : Nat) : FieldRequest :=
   { kind := reloc.kind, target, place, addend := reloc.addend }
 
 /-- The opcode of the AArch64 instruction `bl`, whose low 26 bits a `call26` field fills. -/
-def call26Opcode : Nat :=
+@[expose] public def call26Opcode : Nat :=
   0x94000000
 
 /-- The opcode of the RISC-V instruction `jal ra`, its low 12 bits, which a `jal` field holds
 under its immediate. -/
-def jalRaOpcode : Nat :=
+@[expose] public def jalRaOpcode : Nat :=
   0x0EF
 
 /-- The J-type immediate of the RISC-V `jal` for an even offset held in 21 bits as `imm`, placed
 in the upper 20 bits of the word: bit 20 of the offset at bit 31, bits 10 to 1 at bits 30 to 21,
 bit 11 at bit 20 and bits 19 to 12 at bits 19 to 12. -/
-def jalImmBits (imm : Nat) : Nat :=
+@[expose] public def jalImmBits (imm : Nat) : Nat :=
   imm / 2 ^ 20 % 2 * 2 ^ 31 + imm / 2 % 2 ^ 10 * 2 ^ 21 + imm / 2 ^ 11 % 2 * 2 ^ 20 +
     imm / 2 ^ 12 % 2 ^ 8 * 2 ^ 12
 
@@ -296,7 +294,7 @@ not known. A `call26` field is the instruction `bl` whose word offset is
 `(target + addend - place) / 4`, which must be exact and fit 26 bits. A `jal` field is the
 instruction `jal ra` whose offset is `target + addend - place`, which must be even and fit 21
 bits. -/
-def relocField (request : FieldRequest) (positionIndependent : Bool) : Except String (List UInt8) :=
+@[expose] public def relocField (request : FieldRequest) (positionIndependent : Bool) : Except String (List UInt8) :=
   match request.kind with
   | .pc32 =>
     let value : Int := request.target + request.addend - request.place
@@ -323,34 +321,34 @@ def relocField (request : FieldRequest) (positionIndependent : Bool) : Except St
     else throw s!"a call at {request.place} cannot reach {request.target}"
 
 /-- Replace the bytes from `offset` by `field`. -/
-def patch (bytes : List UInt8) (offset : Nat) (field : List UInt8) : List UInt8 :=
+@[expose] public def patch (bytes : List UInt8) (offset : Nat) (field : List UInt8) : List UInt8 :=
   bytes.take offset ++ field ++ bytes.drop (offset + field.length)
 
 /-- A relocation's field ready to be written: its offset in the section and its bytes. This is
 data. -/
-structure Fix where
+public structure Fix where
   /-- the offset of the field in its section -/
   offset : Nat
   /-- the bytes of the field -/
   field : List UInt8
 
 /-- Apply fixes in order. -/
-def patchAll (bytes : List UInt8) : List Fix → List UInt8
+@[expose] public def patchAll (bytes : List UInt8) : List Fix → List UInt8
   | [] => bytes
   | fix :: rest => patchAll (patch bytes fix.offset fix.field) rest
 
 /-- Whether two fixes write disjoint ranges. -/
-def Fix.disjoint (fix other : Fix) : Bool :=
+@[expose] public def Fix.disjoint (fix other : Fix) : Bool :=
   fix.offset + fix.field.length ≤ other.offset || other.offset + other.field.length ≤ fix.offset
 
 /-- Whether the fixes of a list write pairwise disjoint ranges. -/
-def pairwiseDisjoint : List Fix → Bool
+@[expose] public def pairwiseDisjoint : List Fix → Bool
   | [] => true
   | fix :: rest => rest.all fix.disjoint && pairwiseDisjoint rest
 
 /-- One placed section to patch: the link's options, the section's object, the addresses of that
 object's symbols and the placed section. This is data. -/
-structure SectionPatch where
+public structure SectionPatch where
   /-- what the linker is asked to produce -/
   opts : LinkOptions
   /-- the object the section belongs to -/
@@ -361,21 +359,21 @@ structure SectionPatch where
   placed : Placed
 
 /-- The request of relocation `reloc` of the section: its symbol's address and its field's. -/
-def SectionPatch.request (job : SectionPatch) (reloc : Reloc) : FieldRequest :=
+@[expose] public def SectionPatch.request (job : SectionPatch) (reloc : Reloc) : FieldRequest :=
   fieldRequest reloc (job.symbolAddrs.getD reloc.symbol 0) (job.placed.addr + reloc.offset)
 
 /-- The fix of one relocation of a placed section. -/
-def relocFix (job : SectionPatch) (reloc : Reloc) : Except String Fix := do
+@[expose] public def relocFix (job : SectionPatch) (reloc : Reloc) : Except String Fix := do
   let field : List UInt8 ← relocField (job.request reloc) job.opts.positionIndependent
   pure { offset := reloc.offset, field := field }
 
 /-- The fixes of one placed section: one for each relocation of its object that patches it. -/
-def sectionFixes (job : SectionPatch) : Except String (List Fix) :=
+@[expose] public def sectionFixes (job : SectionPatch) : Except String (List Fix) :=
   (job.obj.relocs.filter fun reloc => reloc.sectionIdx = job.placed.ref.index).mapM (relocFix job)
 
 /-- What patching every section of one link reads: the options, the objects in order and the
 resolution of their symbols. This is data, fixed for one link. -/
-structure PatchContext where
+public structure PatchContext where
   /-- what the linker is asked to produce -/
   opts : LinkOptions
   /-- the linked objects, in order -/
@@ -384,25 +382,25 @@ structure PatchContext where
   resolution : Resolution
 
 /-- The patch of the placed section `placed` in this link. -/
-def PatchContext.sectionPatch (ctx : PatchContext) (placed : Placed) : SectionPatch :=
+@[expose] public def PatchContext.sectionPatch (ctx : PatchContext) (placed : Placed) : SectionPatch :=
   { opts := ctx.opts, obj := ctx.objects.getD placed.ref.object default,
     symbolAddrs := ctx.resolution.addrs.getD placed.ref.object [], placed }
 
 /-- The bytes of a placed section after its relocations are applied. -/
-def linkedSection (ctx : PatchContext) (placed : Placed) : Except String (List UInt8) := do
+@[expose] public def linkedSection (ctx : PatchContext) (placed : Placed) : Except String (List UInt8) := do
   let fixes : List Fix ← sectionFixes (ctx.sectionPatch placed)
   if !pairwiseDisjoint fixes then
     throw s!"two relocations of section {placed.ref.sec.name} overlap"
   pure (patchAll placed.ref.sec.bytes fixes)
 
 /-- The bytes of a run of placed sections from `pos`, with zero padding before each. -/
-def runBytes (pos : Nat) : List (Placed × List UInt8) → List UInt8
+@[expose] public def runBytes (pos : Nat) : List (Placed × List UInt8) → List UInt8
   | [] => []
   | entry :: rest =>
     zeros (entry.1.addr - pos) ++ entry.2 ++ runBytes (entry.1.addr + entry.2.length) rest
 
 /-- The segment of a run of sections, or nothing when the run is empty. -/
-def runSegment (ctx : PatchContext) (run : KindRun) : Except String (Option Segment) := do
+@[expose] public def runSegment (ctx : PatchContext) (run : KindRun) : Except String (Option Segment) := do
   if run.placed.isEmpty then
     return none
   if run.kind = .bss then
@@ -417,7 +415,7 @@ def runSegment (ctx : PatchContext) (run : KindRun) : Except String (Option Segm
 
 /-- Link objects in order into an image that starts at the symbol `opts.entry`, or refuse with a
 message naming what cannot be linked. -/
-def link (objects : List Object) (opts : LinkOptions) : Except String Image := do
+@[expose] public def link (objects : List Object) (opts : LinkOptions) : Except String Image := do
   checkObjects 0 objects
   let runs : List KindRun := imageLayout objects opts
   let resolution : Resolution ← resolve runs 0 opts.cExports objects
@@ -437,7 +435,7 @@ def link (objects : List Object) (opts : LinkOptions) : Except String Image := d
 
 /-- The code of a thunk on a machine, which jumps to the address held in a word, with the offset
 and addend of the relative relocation that reaches the word. This is data. -/
-structure Thunk where
+public structure Thunk where
   /-- the thunk's bytes, with zero where the relocation's field is -/
   bytes : List UInt8
   /-- the offset of the field of a `pc32` relocation against the word -/
@@ -448,7 +446,7 @@ structure Thunk where
 /-- The thunk of a machine: on x86-64 `jmp [rip + disp32]`, and on AArch64 `adr x16`, `ldrsw x17`,
 `add x16, x16, x17`, `ldr x16, [x16]` and `br x16` with the word's offset from the thunk's last
 four bytes there. RISC-V has none, since no RISC-V system needs imports. -/
-def thunkOf : Machine → Option Thunk
+@[expose] public def thunkOf : Machine → Option Thunk
   | .x86_64 => some { bytes := [0xFF, 0x25, 0, 0, 0, 0, 0xCC, 0xCC], field := 2, addend := -4 }
   | .aarch64 =>
     some
@@ -461,12 +459,12 @@ def thunkOf : Machine → Option Thunk
   | .riscv64 => none
 
 /-- The local symbol of the word of the `index`-th import. -/
-def slotName (index : Nat) : String :=
+@[expose] public def slotName (index : Nat) : String :=
   "slot." ++ toString index
 
 /-- The object of the thunks of `imports`: a `.text` section with one thunk per import, defining
 the import's symbol, and a `.data` section with one word per import, which the thunk reads. -/
-def importObject (machine : Machine) (thunk : Thunk) (imports : List DynImport) : Object :=
+@[expose] public def importObject (machine : Machine) (thunk : Thunk) (imports : List DynImport) : Object :=
   let count : Nat := imports.length
   {
     sections :=
@@ -488,7 +486,7 @@ def importObject (machine : Machine) (thunk : Thunk) (imports : List DynImport) 
 
 /-- The input objects linked by `linkImports` when `opts.machine` supports imports, in the exact
 order `linkImports` passes to `link`. -/
-def linkImportInputs (objects : List Object) (opts : LinkOptions) : Option (List Object) :=
+@[expose] public def linkImportInputs (objects : List Object) (opts : LinkOptions) : Option (List Object) :=
   if opts.imports.isEmpty then some (opts.prelude ++ objects)
   else
     (thunkOf opts.machine).map fun thunk =>
@@ -497,7 +495,7 @@ def linkImportInputs (objects : List Object) (opts : LinkOptions) : Option (List
 /-- Link objects in order into an image that imports `opts.imports` from shared libraries: the
 object of the thunks first, then the runtime's objects `opts.prelude`, then `objects`, so that a
 call of an imported function reaches its thunk. Without imports this is `link`. -/
-def linkImports (objects : List Object) (opts : LinkOptions) : Except String Image := do
+@[expose] public def linkImports (objects : List Object) (opts : LinkOptions) : Except String Image := do
   if opts.imports.isEmpty then
     return ← link (opts.prelude ++ objects) opts
   let some thunk := thunkOf opts.machine | throw "link: the machine cannot import functions"

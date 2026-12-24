@@ -16,8 +16,6 @@ layout says each part starts, `commands_flatten` walks the four load commands an
 relocations from the table of relocations grouped by section.
 -/
 
-@[expose] public section
-
 namespace Millipede.MachO
 
 open Millipede.Obj Millipede.Bytes
@@ -82,12 +80,12 @@ theorem bodies_section {obj : Object} {k : Nat} (own : k < obj.sections.length) 
       rw [← sec]; exact split, by simpa using length⟩
 
 /-- A symbol takes 16 bytes. -/
-theorem symbolBytes_length (placed : List PlacedSection) (nameOffset : Nat) (sym : Symbol) :
+public theorem symbolBytes_length (placed : List PlacedSection) (nameOffset : Nat) (sym : Symbol) :
     (symbolBytes placed nameOffset sym).length = nlistSize := by
   unfold symbolBytes; split <;> simp [length_le, nlistSize]
 
 /-- A relocation takes 8 bytes. -/
-theorem relocBytes_length (obj : Object) (reloc : Reloc) :
+public theorem relocBytes_length (obj : Object) (reloc : Reloc) :
     (relocBytes obj reloc).length = relocSize := by simp [relocBytes, length_le, relocSize]
 
 /-- The symbol table order holds every symbol once. -/
@@ -95,7 +93,7 @@ theorem orderedSymbols_length (obj : Object) :
     (orderedSymbols obj).length = obj.symbols.length := by simp [orderedSymbols, symbolOrder]
 
 /-- The symbol table holds one record per symbol. -/
-theorem symbolTable_length (obj : Object) :
+public theorem symbolTable_length (obj : Object) :
     (symbolTable obj).length = nlistSize * obj.symbols.length := by
   simp [symbolTable,
     length_flatten_records
@@ -115,7 +113,7 @@ theorem objectCommands_length (obj : Object) :
 
 /-- Where the parts of an object's file start, as the layout says. This is proof-only
 evidence. -/
-structure FileParts (obj : Object) : Prop where
+public structure FileParts (obj : Object) : Prop where
   /-- the sections' contents start after the load commands -/
   data : (relocatableBytes obj).drop (layout obj).dataStart = objectData obj
   /-- the relocations start at `relStart` -/
@@ -131,7 +129,7 @@ structure FileParts (obj : Object) : Prop where
   strings : (relocatableBytes obj).drop (layout obj).strStart = paddedTable (symbolNames obj)
 
 /-- An object's file holds each part where the layout says. -/
-theorem relocatable_parts (obj : Object) : FileParts obj := by
+public theorem relocatable_parts (obj : Object) : FileParts obj := by
   have aligned := le_alignUp ((layout obj).dataStart + (layout obj).bodies.length) 8
   have relStart :
     (layout obj).relStart = alignUp ((layout obj).dataStart + (layout obj).bodies.length) 8 := rfl
@@ -173,7 +171,7 @@ theorem relocatable_parts (obj : Object) : FileParts obj := by
       exact List.drop_left' (symbolTable_length obj)⟩
 
 /-- An object's file ends with its string table. -/
-theorem relocatable_length (obj : Object) :
+public theorem relocatable_length (obj : Object) :
     (relocatableBytes obj).length =
       (layout obj).strStart + (paddedTable (symbolNames obj)).length := by
   have := le_alignUp ((layout obj).dataStart + (layout obj).bodies.length) 8
@@ -185,7 +183,7 @@ theorem relocatable_length (obj : Object) :
   omega
 
 /-- The relocations of the sections before the `k`-th, then its own, then the others'. -/
-theorem groupedRelocs_split {obj : Object} {k : Nat} (own : k < obj.sections.length) :
+public theorem groupedRelocs_split {obj : Object} {k : Nat} (own : k < obj.sections.length) :
     ∃ rest,
       groupedRelocs obj =
         (List.range k).flatMap (sectionRelocs obj) ++ (sectionRelocs obj k ++ rest) := by
@@ -197,7 +195,7 @@ theorem groupedRelocs_split {obj : Object} {k : Nat} (own : k < obj.sections.len
 
 /-- The parts of an object's file lie in order and within its first `2^32` bytes. This is
 proof-only evidence. -/
-structure Bounded (obj : Object) : Prop where
+public structure Bounded (obj : Object) : Prop where
   /-- the relocations follow the sections' contents -/
   data : (layout obj).dataStart + (layout obj).bodies.length ≤ (layout obj).relStart
   /-- the symbols follow the relocations -/
@@ -206,14 +204,14 @@ structure Bounded (obj : Object) : Prop where
   file : (layout obj).symStart ≤ (layout obj).strStart ∧ (layout obj).strStart < 2 ^ 32
 
 /-- A well-formed object's file lies within `2^32` bytes, its parts in order. -/
-theorem bounded {obj : Object} (wellFormed : WellFormed obj) : Bounded obj := by
+public theorem bounded {obj : Object} (wellFormed : WellFormed obj) : Bounded obj := by
   have := relocatable_length obj; have := wellFormed.file
   exact
     ⟨le_alignUp ((layout obj).dataStart + (layout obj).bodies.length) 8, rfl,
       ⟨by simp [layout], by omega⟩⟩
 
 /-- Each section header of a well-formed object's file fits its fields. -/
-theorem objectSectionHeader_fits {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
+public theorem objectSectionHeader_fits {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
     (own : k < obj.sections.length) : (objectSectionHeader obj k).Fits := by
   obtain ⟨data, relocs, symbols, file⟩ := bounded wellFormed
   obtain ⟨before, tail, split, addr⟩ := bodies_section own
@@ -266,7 +264,7 @@ theorem object_commands {obj : Object} (wellFormed : WellFormed obj) :
 
 /-- The bytes of an object's file at the offset of its `k`-th section's contents start with
 them. -/
-theorem drop_section {obj : Object} {k : Nat} (own : k < obj.sections.length) :
+public theorem drop_section {obj : Object} {k : Nat} (own : k < obj.sections.length) :
     ((relocatableBytes obj).drop
             ((layout obj).dataStart + ((layout obj).placed.getD k default).addr)).take
         obj.sections[k].bytes.length =
@@ -282,7 +280,7 @@ theorem sectionKind_written (kind : SectionKind) {header : SectionHeader}
 
 /-- Each section of a well-formed object reads back named for its kind, with its alignment a
 power of two. -/
-theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
+public theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
     (own : k < obj.sections.length) :
     readSection (relocatableBytes obj) (objectSectionHeader obj k) =
       .ok
@@ -319,14 +317,14 @@ theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
 /-! ## Symbols read back -/
 
 /-- A symbol reads the same from the bytes after its offset. -/
-theorem readSymbol_drop (file strings : List UInt8) (headers : List SectionHeader) (offset : Nat) :
+public theorem readSymbol_drop (file strings : List UInt8) (headers : List SectionHeader) (offset : Nat) :
     readSymbol file strings headers offset = readSymbol (file.drop offset) strings headers 0 := by
   simp only [readSymbol, readLe_drop, Nat.add_zero]
 
 /-- One symbol's record as the writer writes it and the reader reads it: the sections' addresses
 the writer gives and the section headers the reader reads, the string table, the offset of the
 symbol's name and the symbol. This is data. -/
-structure SymbolRecord where
+public structure SymbolRecord where
   /-- the sections at the addresses the writer gives them -/
   placed : List PlacedSection
   /-- the section headers the reader reads -/
@@ -340,7 +338,7 @@ structure SymbolRecord where
 
 /-- A symbol's record reads back: its name is at its offset and has no zero byte, its numbers fit,
 and the header of its section holds the section's address. This is proof-only evidence. -/
-structure SymbolRecord.Fits (record : SymbolRecord) : Prop where
+public structure SymbolRecord.Fits (record : SymbolRecord) : Prop where
   /-- the name's offset fits in 32 bits -/
   nameFits : record.nameOffset < 2 ^ 32
   /-- the name, with its ending zero, is at its offset of the string table -/
@@ -359,7 +357,7 @@ structure SymbolRecord.Fits (record : SymbolRecord) : Prop where
 
 /-- The record the writer gives a symbol reads back as the symbol, external when it is undefined
 and without a size, whatever bytes follow it. -/
-theorem readSymbol_bytes {record : SymbolRecord} (fits : record.Fits) (rest : List UInt8) :
+public theorem readSymbol_bytes {record : SymbolRecord} (fits : record.Fits) (rest : List UInt8) :
     readSymbol (symbolBytes record.placed record.nameOffset record.sym ++ rest) record.strings
         record.headers 0 =
       .ok
@@ -407,11 +405,11 @@ theorem strings_read (obj : Object) :
   rw [(relocatable_parts obj).strings, List.take_length]
 
 /-- The symbol table order holds only the indices of the object's symbols. -/
-theorem symbolOrder_lt {obj : Object} {index : Nat} (mem : index ∈ symbolOrder obj) :
+public theorem symbolOrder_lt {obj : Object} {index : Nat} (mem : index ∈ symbolOrder obj) :
     index < obj.symbols.length := by simpa [symbolOrder] using mem
 
 /-- The symbol table order holds the index of each of the object's symbols. -/
-theorem mem_symbolOrder {obj : Object} {index : Nat} (below : index < obj.symbols.length) :
+public theorem mem_symbolOrder {obj : Object} {index : Nat} (below : index < obj.symbols.length) :
     index ∈ symbolOrder obj := by simpa [symbolOrder] using below
 
 /-- Each symbol of the symbol table order is one of the object's. -/
@@ -424,7 +422,7 @@ theorem orderedSymbols_mem {obj : Object} {j : Nat} (inRange : j < (orderedSymbo
 
 /-- The symbol table reads back as the symbols in its order, undefined ones external and none
 with a size. Each record is found with `drop_flatten_records`. -/
-theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
+public theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
     (List.range obj.symbols.length).mapM
         (fun i =>
           readSymbol (relocatableBytes obj) (paddedTable (symbolNames obj))
@@ -483,7 +481,7 @@ theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
 /-! ## Relocations read back -/
 
 /-- A relocation reads the same from the bytes after its offset. -/
-theorem readReloc_drop (file : List UInt8) (sections : List Section) (nsyms k offset : Nat) :
+public theorem readReloc_drop (file : List UInt8) (sections : List Section) (nsyms k offset : Nat) :
     readReloc file sections nsyms k offset = readReloc (file.drop offset) sections nsyms k 0 := by
   simp [readReloc, readLe_drop]
 
@@ -491,7 +489,7 @@ theorem readReloc_drop (file : List UInt8) (sections : List Section) (nsyms k of
 patches that section, its symbol's place in the symbol table and its offset fit, and it is a
 `call26` with addend zero or an `abs64` whose patched word holds its addend. This is proof-only
 evidence. -/
-structure RelocFits (obj : Object) (sections : List Section) (reloc : Reloc) (k : Nat) : Prop where
+public structure RelocFits (obj : Object) (sections : List Section) (reloc : Reloc) (k : Nat) : Prop where
   /-- the relocation patches section `k` -/
   same : reloc.sectionIdx = k
   /-- its symbol's place in the symbol table is one of fewer than `2^24` -/
@@ -508,7 +506,7 @@ structure RelocFits (obj : Object) (sections : List Section) (reloc : Reloc) (k 
 
 /-- The record the writer gives a relocation reads back as the relocation with its symbol
 renumbered in the symbol table's order, whatever bytes follow it. -/
-theorem readReloc_bytes {obj : Object} {sections : List Section} {reloc : Reloc} {k : Nat}
+public theorem readReloc_bytes {obj : Object} {sections : List Section} {reloc : Reloc} {k : Nat}
     (fits : RelocFits obj sections reloc k) (rest : List UInt8) :
     readReloc (relocBytes obj reloc ++ rest) sections obj.symbols.length k 0 =
       .ok { reloc with symbol := (symbolOrder obj).idxOf reloc.symbol } := by
@@ -547,12 +545,12 @@ theorem readReloc_bytes {obj : Object} {sections : List Section} {reloc : Reloc}
     exact back
 
 /-- A section as the writer stores it: named for its kind, with its alignment a power of two. -/
-def normalSection (sec : Section) : Section :=
+@[expose] public def normalSection (sec : Section) : Section :=
   { sec with
     name := sectName sec.kind, align := 2 ^ Nat.log2 sec.align }
 
 /-- A relocation of an object with its symbol renumbered in the symbol table's order. -/
-def renumber (obj : Object) (reloc : Reloc) : Reloc :=
+@[expose] public def renumber (obj : Object) (reloc : Reloc) : Reloc :=
   { reloc with symbol := (symbolOrder obj).idxOf reloc.symbol }
 
 /-- The sections of a well-formed object read back in the writer's form. -/
@@ -571,7 +569,7 @@ theorem sections_read {obj : Object} (wellFormed : WellFormed obj) :
 
 /-- Each section's relocations read back from the table of relocations grouped by section, each
 renumbered in the symbol table's order. Each record is found with `drop_flatten_records`. -/
-theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
+public theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
     (List.range obj.sections.length).mapM
         (fun k =>
           let header : SectionHeader :=
@@ -632,7 +630,7 @@ theorem symtabCommand_reads {symoff nsyms stroff strsize : Nat}
 
 /-- Reading the Mach-O relocatable file the writer gives for a well-formed object gives the
 object in the form the writer stores it. The proof rewrites each step of the reader in turn. -/
-theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
+public theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
     readRelocatable (relocatableBytes obj) = .ok (normalize obj) := by
   have ⟨_, _, _⟩ := bounded wellFormed
   have := relocatable_length obj; have := wellFormed.file

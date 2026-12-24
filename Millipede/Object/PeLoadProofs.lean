@@ -22,8 +22,6 @@ uses, `readSectionHeaders` the section table, `mapping_image` each segment's map
 counts and whose names `name_read` reads.
 -/
 
-@[expose] public section
-
 namespace Millipede.Pe
 
 open Millipede.Obj Millipede.Bytes Millipede.Coff Millipede.Loader
@@ -33,7 +31,7 @@ open Millipede.Obj Millipede.Bytes Millipede.Coff Millipede.Loader
 /-- An image fits the executable written for it, as `imageFits` checks, with its code in the
 segment `code` and its imports' words at the start of the segment `data`. This is proof-only
 evidence. -/
-structure ImageFits (image : Image) (code data : Segment) : Prop where
+public structure ImageFits (image : Image) (code data : Segment) : Prop where
   /-- the first segment holds the code -/
   first : ∃ rest, image.segments = code :: rest
   /-- the first segment of data -/
@@ -65,7 +63,7 @@ structure ImageFits (image : Image) (code data : Segment) : Prop where
         0 ∉ image.imports[i].symbol.toUTF8.toList ∧ 0 ∉ image.imports[i].library.toUTF8.toList
 
 /-- An image `imageFits` accepts fits. -/
-theorem imageFits_fits {image : Image} (fits : imageFits image = true) :
+public theorem imageFits_fits {image : Image} (fits : imageFits image = true) :
     ∃ code data, ImageFits image code data := by
   cases segments : image.segments with
   | nil => simp [imageFits, segments] at fits
@@ -108,7 +106,7 @@ structure HeaderReads (file : List UInt8) (header : Header) : Prop where
   iat : readLe file (peOffset + 24 + 208) 4 = header.iatRva
 
 /-- The headers take the bytes before the section table. -/
-theorem Header.bytes_length (header : Header) : header.bytes.length = sectionTable := by
+public theorem Header.bytes_length (header : Header) : header.bytes.length = sectionTable := by
   unfold Header.bytes
   simp only [List.length_append, length_le, sectionTable, peOffset, optionalSize]
 
@@ -181,7 +179,7 @@ theorem mapping_placed {placed : PlacedSegment} {file : List UInt8}
 
 /-- The loader maps the sections of the segments of an image that fits as `imageMapping` maps the
 segments. -/
-theorem mappings_image {image : Image} {code data : Segment} (fits : ImageFits image code data)
+public theorem mappings_image {image : Image} {code data : Segment} (fits : ImageFits image code data)
     (base : Nat) :
     ((placedImage image).map segmentHeader).map (sectionMapping (executableBytes image) base) =
       image.segments.map (imageMapping base) := by
@@ -513,7 +511,7 @@ theorem executable_split (image : Image) :
 
 /-- Loading the file the writer gives for an image that `imageFits` accepts gives the state
 `Loaded.ofImage`. The proof reads every header and table `load` looks at back from the file. -/
-theorem load_executableBytes {config : LoadConfig} {image : Image} (fits : imageFits image = true) :
+public theorem load_executableBytes {config : LoadConfig} {image : Image} (fits : imageFits image = true) :
     ∀ loaded,
       load config (executableBytes image) = .ok loaded → loaded = Loaded.ofImage config image := by
   intro loaded loads
@@ -595,7 +593,7 @@ private theorem load_parts {config : LoadConfig} {file : List UInt8} {loaded : L
 
 /-- Every state the PE loader gives places the stack: it checks the stack and gives the state of
 its sections, with only the bytes of the imports' words and the imports changed. -/
-theorem load_stackPlaced {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
+public theorem load_stackPlaced {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
     (loads : load config file = .ok loaded) : StackPlaced 8 config loaded :=
   (load_parts loads).2.2.2.1
 
@@ -612,14 +610,14 @@ theorem slotBytes_outside {config : LoadConfig} {bias : Nat} {imports : List Ima
 
 /-- The PE loader refuses a base that is not a multiple of 64 KiB, so every successful load has
 a load bias divisible by `0x10000` and therefore by `pageSize`. -/
-theorem load_bias_aligned {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
+public theorem load_bias_aligned {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
     (loads : load config file = .ok loaded) :
     config.loadBias % 0x10000 = 0 ∧ pageSize ∣ config.loadBias :=
   let mod64k := (load_parts loads).1
   ⟨mod64k, Nat.dvd_trans (by decide : pageSize ∣ 0x10000) (Nat.dvd_of_mod_eq_zero mod64k)⟩
 
 /-- Every state the PE loader produces holds three distinct standard stream handles. -/
-theorem load_stdHandles {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
+public theorem load_stdHandles {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
     (loads : load config file = .ok loaded) :
     loaded.stdHandles.length = 3 ∧ loaded.stdHandles.Nodup :=
   let parts := load_parts loads
@@ -628,7 +626,7 @@ theorem load_stdHandles {config : LoadConfig} {file : List UInt8} {loaded : Load
 /-- **What the loader of Windows checks of the mappings it gives**: no two overlap, and each covers
 its file bytes and ends at or below `2^47`. The proof reads `disjointRegions`, `sectionProblem` on
 each mapped section, and `stackPlaced_ofSegments` for the stack from `load_parts`. -/
-theorem load_mappings {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
+public theorem load_mappings {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
     (loads : load config file = .ok loaded) :
     disjointRegions (loaded.mappings.map Mapping.region) = true ∧
       ∀ mapping ∈ loaded.mappings,

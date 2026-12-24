@@ -9,19 +9,17 @@ Reading and writing a module's relocatable file and a program's executable, for 
 `millipede-link`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Emit
 
 open Millipede.Obj
 
 /-- Write an object as a relocatable file of a format, ELF unless another is given. -/
-def writeObjectFile (path : System.FilePath) (obj : Object)
+public def writeObjectFile (path : System.FilePath) (obj : Object)
     (format : ObjectFormat := .elf obj.machine) : IO Unit :=
   IO.FS.writeBinFile path ⟨(format.writeObject obj).toArray⟩
 
 /-- Read a relocatable file of a format, ELF unless another is given, as an object. -/
-def readObjectFile (path : System.FilePath) (format : ObjectFormat := .elf .x86_64) : IO Object :=
+public def readObjectFile (path : System.FilePath) (format : ObjectFormat := .elf .x86_64) : IO Object :=
   do
   match format.readObject (← IO.FS.readBinFile path).toList with
   | .ok obj =>
@@ -35,7 +33,7 @@ def executableRights : IO.FileRight :=
     group := { read := true, execution := true }, other := { read := true, execution := true } }
 
 /-- Write the bytes of an executable and mark the file executable. -/
-def writeExecutableFile (path : System.FilePath) (bytes : ByteArray) : IO Unit := do
+public def writeExecutableFile (path : System.FilePath) (bytes : ByteArray) : IO Unit := do
   IO.FS.writeBinFile path bytes
   IO.setAccessRights path executableRights
 

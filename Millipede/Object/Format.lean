@@ -17,13 +17,11 @@ the state `Loader.Loaded.ofImage`, and every state the loader gives places the s
 `Loader.StackPlaced` says.
 -/
 
-@[expose] public section
-
 namespace Millipede
 
 /-- An object format with the loader of its operating system. This is data, except `Faithful`,
 which is the proof-only condition under which the reader gives back what the writer wrote. -/
-structure ObjectFormat where
+public structure ObjectFormat where
   /-- the format's name, such as `ELF64` -/
   name : String
   /-- the bytes of a relocatable object file -/
@@ -51,7 +49,7 @@ structure ObjectFormat where
 
 /-- What every object format proves of its writers, reader and loader. This is proof-only
 evidence. -/
-structure ObjectFormat.Verified (format : ObjectFormat) : Prop where
+public structure ObjectFormat.Verified (format : ObjectFormat) : Prop where
   /-- reading the relocatable file written for a faithful object gives it in the writer's form -/
   readWrite :
     ∀ obj,

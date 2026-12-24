@@ -16,8 +16,6 @@ its record and `relocs_read` each section's relocations from the table of reloca
 section.
 -/
 
-@[expose] public section
-
 namespace Millipede.Coff
 
 open Millipede.Obj Millipede.Bytes
@@ -32,13 +30,13 @@ theorem field8_of_length {bytes : List UInt8} (sized : bytes.length = 8) :
     field8 bytes = bytes := by simp [field8, ← sized]
 
 /-- A section header takes 40 bytes. -/
-theorem SectionHeader.bytes_length (header : SectionHeader) :
+public theorem SectionHeader.bytes_length (header : SectionHeader) :
     header.bytes.length = sectionHeaderSize := by
   simp [SectionHeader.bytes, length_le, field8_length, sectionHeaderSize]
 
 /-- The numbers of a section header fit its fields and its name takes 8 bytes. This is
 proof-only evidence. -/
-structure SectionHeader.Fits (header : SectionHeader) : Prop where
+public structure SectionHeader.Fits (header : SectionHeader) : Prop where
   /-- the name takes 8 bytes -/
   name : header.name.length = 8
   /-- the sizes, addresses, offsets and characteristics fit in 32 bits -/
@@ -51,7 +49,7 @@ structure SectionHeader.Fits (header : SectionHeader) : Prop where
   count : header.relocCount < 2 ^ 16
 
 /-- A section header reads back, whatever bytes follow it, when its numbers fit. -/
-theorem readSectionHeader_bytes {header : SectionHeader} (fits : header.Fits) (rest : List UInt8) :
+public theorem readSectionHeader_bytes {header : SectionHeader} (fits : header.Fits) (rest : List UInt8) :
     readSectionHeader (header.bytes ++ rest) 0 = header := by
   obtain ⟨name, ⟨vsize, vaddr, rsize, rptr, relptr, flags⟩, count⟩ := fits
   simp only [Nat.reducePow] at vsize vaddr rsize rptr relptr flags count
@@ -64,7 +62,7 @@ theorem readSectionHeader_bytes {header : SectionHeader} (fits : header.Fits) (r
 
 /-- A table of section headers that fit reads back from any offset of a file. Each header is found
 with `drop_flatten_records`. -/
-theorem readSectionHeaders {headers : List SectionHeader} (fits : ∀ header ∈ headers, header.Fits)
+public theorem readSectionHeaders {headers : List SectionHeader} (fits : ∀ header ∈ headers, header.Fits)
     (front rest : List UInt8) :
     (List.range headers.length).map
         (fun k =>
@@ -98,15 +96,15 @@ theorem bodies_split {obj : Object} {k : Nat} (own : k < obj.sections.length) :
   simp only [List.map_append, List.map_cons, List.flatten_append, List.flatten_cons]
 
 /-- A relocation takes 10 bytes. -/
-theorem relocBytes_length (reloc : Reloc) : (relocBytes reloc).length = relocSize := by
+public theorem relocBytes_length (reloc : Reloc) : (relocBytes reloc).length = relocSize := by
   simp [relocBytes, length_le, relocSize]
 
 /-- A symbol takes 18 bytes. -/
-theorem symbolBytes_length (nameOffset : Nat) (sym : Symbol) :
+public theorem symbolBytes_length (nameOffset : Nat) (sym : Symbol) :
     (symbolBytes nameOffset sym).length = symbolSize := by simp [symbolBytes, length_le, symbolSize]
 
 /-- The symbol table holds one record per symbol. -/
-theorem symbolTable_length (obj : Object) :
+public theorem symbolTable_length (obj : Object) :
     (symbolTable obj).length = symbolSize * obj.symbols.length := by
   simp [symbolTable,
     length_flatten_records
@@ -115,11 +113,11 @@ theorem symbolTable_length (obj : Object) :
     Nat.mul_comm]
 
 /-- The headers of an object's sections. -/
-abbrev headerTable (obj : Object) : List SectionHeader :=
+public abbrev headerTable (obj : Object) : List SectionHeader :=
   (List.range obj.sections.length).map (objectSectionHeader obj)
 
 /-- The relocations of an object's file. -/
-abbrev relocTable (obj : Object) : List UInt8 :=
+public abbrev relocTable (obj : Object) : List UInt8 :=
   ((MachO.groupedRelocs obj).map relocBytes).flatten
 
 /-- The section headers of an object take 40 bytes each. -/
@@ -130,7 +128,7 @@ theorem headerTable_length (obj : Object) :
 
 /-- Where the parts of an object's file start, as the layout says. This is proof-only
 evidence. -/
-structure FileParts (obj : Object) : Prop where
+public structure FileParts (obj : Object) : Prop where
   /-- the file starts with its header and the section headers -/
   headers :
     relocatableBytes obj =
@@ -156,7 +154,7 @@ theorem fileHeader_length (obj : Object) : (fileHeader obj).length = fileHeaderS
   simp [fileHeader, length_le, fileHeaderSize]
 
 /-- An object's file holds each part where the layout says. -/
-theorem relocatable_parts (obj : Object) : FileParts obj := by
+public theorem relocatable_parts (obj : Object) : FileParts obj := by
   have headers :
     relocatableBytes obj =
       fileHeader obj ++
@@ -191,7 +189,7 @@ theorem relocatable_parts (obj : Object) : FileParts obj := by
       exact List.drop_left' (symbolTable_length obj)⟩
 
 /-- An object's file ends with its string table. -/
-theorem relocatable_length (obj : Object) :
+public theorem relocatable_length (obj : Object) :
     (relocatableBytes obj).length = (layout obj).strStart + (symbolNames obj).bytes.length := by
   rw [(relocatable_parts obj).headers]
   simp only [List.length_append, fileHeader_length, headerTable_length, relocTable,
@@ -200,7 +198,7 @@ theorem relocatable_length (obj : Object) :
 
 /-- The parts of a well-formed object's file lie within its first `2^32` bytes. This is
 proof-only evidence. -/
-structure Bounded (obj : Object) : Prop where
+public structure Bounded (obj : Object) : Prop where
   /-- the sections' contents lie before the relocations -/
   bodies : (layout obj).dataStart + (bodies obj).length = (layout obj).relStart
   /-- the relocations lie before the symbols -/
@@ -210,7 +208,7 @@ structure Bounded (obj : Object) : Prop where
   file : (layout obj).symStart ≤ (layout obj).strStart ∧ (layout obj).strStart < 2 ^ 32
 
 /-- A well-formed object's file lies within `2^32` bytes, its parts in order. -/
-theorem bounded {obj : Object} (wellFormed : WellFormed obj) : Bounded obj := by
+public theorem bounded {obj : Object} (wellFormed : WellFormed obj) : Bounded obj := by
   have := relocatable_length obj
   have := wellFormed.file
   exact ⟨rfl, rfl, by simp [layout], by omega⟩
@@ -226,7 +224,7 @@ theorem flags_read (kind : SectionKind) :
   cases kind <;> decide
 
 /-- The header of each section of a well-formed object fits its fields. -/
-theorem objectSectionHeader_fits {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
+public theorem objectSectionHeader_fits {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
     (own : k < obj.sections.length) : (objectSectionHeader obj k).Fits := by
   obtain ⟨-, relocs, file⟩ := bounded wellFormed
   obtain ⟨tail, split⟩ := bodies_split own
@@ -255,12 +253,12 @@ theorem objectSectionHeader_fits {obj : Object} (wellFormed : WellFormed obj) {k
 /-! ## The sections read back -/
 
 /-- A section as the writer stores it: named for its kind, with its alignment a power of two. -/
-def normalSection (sec : Section) : Section :=
+@[expose] public def normalSection (sec : Section) : Section :=
   { sec with
     name := sectName sec.kind, align := 2 ^ Nat.log2 sec.align }
 
 /-- Each section of a well-formed object reads back in the writer's form. -/
-theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
+public theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
     (own : k < obj.sections.length) :
     readSection (relocatableBytes obj) (objectSectionHeader obj k) =
       normalSection obj.sections[k] := by
@@ -290,7 +288,7 @@ theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
 /-- What makes one symbol's record read back: its name is at its offset of the string table and
 has no zero byte, the offset fits in 32 bits, and its section is one of the `nsections` sections,
 which number fewer than `2^15`, at an offset that fits in 32 bits. This is proof-only evidence. -/
-structure SymbolFits (strings : List UInt8) (nsections nameOffset : Nat) (sym : Symbol) : Prop where
+public structure SymbolFits (strings : List UInt8) (nsections nameOffset : Nat) (sym : Symbol) : Prop where
   /-- the name's offset fits in 32 bits -/
   offset : nameOffset < 2 ^ 32
   /-- the name, with its ending zero, is at its offset of the string table -/
@@ -303,7 +301,7 @@ structure SymbolFits (strings : List UInt8) (nsections nameOffset : Nat) (sym : 
 
 /-- The record the writer gives a symbol reads back as the symbol, external when it is undefined
 and without a size, whatever bytes follow it. -/
-theorem readSymbol_bytes {strings : List UInt8} {nsections nameOffset : Nat} {sym : Symbol}
+public theorem readSymbol_bytes {strings : List UInt8} {nsections nameOffset : Nat} {sym : Symbol}
     (fits : SymbolFits strings nsections nameOffset sym) (rest : List UInt8) :
     readSymbol (symbolBytes nameOffset sym ++ rest) strings nsections 0 =
       .ok
@@ -331,7 +329,7 @@ theorem readSymbol_bytes {strings : List UInt8} {nsections nameOffset : Nat} {sy
 
 /-- The symbol table of a well-formed object reads back as its symbols, undefined ones external
 and none with a size. Each record is found with `drop_flatten_records`. -/
-theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
+public theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
     (List.range obj.symbols.length).mapM
         (fun i =>
           readSymbol (relocatableBytes obj) (symbolNames obj).bytes obj.sections.length
@@ -370,7 +368,7 @@ theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
 /-- What makes a relocation's record read back for section `k` with the sections read: it patches
 that section, its symbol is one of `nsyms`, fewer than `2^32`, its offset fits in 32 bits, and
 its field holds its addend. This is proof-only evidence. -/
-structure RelocFits (sections : List Section) (nsyms k : Nat) (reloc : Reloc) : Prop where
+public structure RelocFits (sections : List Section) (nsyms k : Nat) (reloc : Reloc) : Prop where
   /-- the relocation patches section `k` -/
   same : reloc.sectionIdx = k
   /-- its symbol is one of fewer than `2^32` -/
@@ -382,7 +380,7 @@ structure RelocFits (sections : List Section) (nsyms k : Nat) (reloc : Reloc) : 
 
 /-- The record the writer gives a relocation reads back as the relocation, whatever bytes follow
 it. -/
-theorem readReloc_bytes {sections : List Section} {nsyms k : Nat} {reloc : Reloc}
+public theorem readReloc_bytes {sections : List Section} {nsyms k : Nat} {reloc : Reloc}
     (fits : RelocFits sections nsyms k reloc) (rest : List UInt8) :
     readReloc (relocBytes reloc ++ rest) sections nsyms k 0 = .ok reloc := by
   obtain ⟨same, ⟨symbol, count⟩, offset, inPlace⟩ := fits
@@ -421,7 +419,7 @@ theorem readReloc_bytes {sections : List Section} {nsyms k : Nat} {reloc : Reloc
 
 /-- Each section's relocations read back from the table of relocations grouped by section. Each
 record is found with `drop_flatten_records`. -/
-theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
+public theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
     (List.range obj.sections.length).mapM
         (fun k =>
           (List.range ((headerTable obj).getD k default).relocCount).mapM fun j =>
@@ -471,7 +469,7 @@ theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
 
 /-- Reading the COFF relocatable file the writer gives for a well-formed object gives the object
 in the form the writer stores it. The proof rewrites each step of the reader in turn. -/
-theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
+public theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
     readRelocatable (relocatableBytes obj) = .ok (normalize obj) := by
   have bound := bounded wellFormed
   have count := wellFormed.count.1
