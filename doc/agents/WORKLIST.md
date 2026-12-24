@@ -58,11 +58,14 @@ At `fa948592` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 150
     End-to-end SSH server/client wiring (`Examples/Ssh/Session.lean`, `SshServer.lean`,
     `SshClient.lean`, `Tests/Programs/SshSession.lean`, `scripts/examples/ssh/run.sh`).
 - **Modularity audit:**
-  - 12-hour cron scheduled (`0 */12 * * *`). Baseline at `ad331303` (2026-12-24): `test-modularity.sh`,
-    `test-ref-guard.sh`, and `test-scan-seeds.sh` (10 seeds) all pass. `check-hooks.sh` reports the
-    pre-existing Dec 8 `/home/dev/.millipede-guard.pin` mismatch for 6 guard files modified Dec 8–18
-    (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`, `meta-files.txt`, `scan-seeds.sh`,
-    `test-multimodule.sh`); `core.hooksPath` is `scripts/githooks` and no guard files differ from `HEAD`.
+  - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `6ee3eee9` (2026-12-24T06:34Z,
+    covering `dc1b803e..6ee3eee9`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
+    `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (538 modules audited, 0 findings; 13+4
+    seeded refusals ok), and independent `research` diff review all pass. `check-hooks.sh` reports
+    only the pre-existing Dec 8 `/home/dev/.millipede-guard.pin` mismatch for 6 guard files modified
+    Dec 8–18 (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`, `meta-files.txt`,
+    `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is `scripts/githooks` and no guard
+    files differ from `HEAD`.
 - **Queued after active workstreams:**
   1. **Auditability / reviewable-surface report (`scripts/audit-surface.sh` + `scripts/lib/Statements.lean --surface` + `scripts/loc.sh` breakdown):**
      report `Defs / ThmStmts / ProofBodies` code lines per compiler directory, and walk the
