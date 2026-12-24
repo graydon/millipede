@@ -78,10 +78,14 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
     3-line `try` to 1-line prefix `try?` (`Meta/{Ops,Check}.lean`, `Tests/`, `Lib/`, `Examples/`).
   - **32-bit Stage 2 (`3e7e4d50`):** `Obj.Machine.riscv32`, `RelocKind.abs32`, and ELF32
     codecs/decoder/loader proofs in `Millipede/Object/`.
+  - **SSH Stage 1 (`04f9ca75`):** named constants, deduplicated CT byte comparisons & shared
+    `Session` helpers, `Channel.encodeChannelRequestExec` wiring, `mp guard SessionPhase`, and
+    coupled `ServerRoot.Inv`/`ClientRoot.Inv` invariants in `Examples/Ssh/`.
 - **Active workstreams:**
   - **Wave 2C (`Compile`):** 81 files (`taskset -c 24-29`) — running
-  - **SSH Stage 1 (`doc/plans/ssh.md`):** deduplication, named constants, and `mp guard`
-    state-machine / coupled invariants in `Examples/Ssh/` (`taskset -c 0-5`) — running
+  - **SSH Stage 2 (`doc/plans/ssh.md`):** end-to-end verified cryptography (`getrandom`,
+    `mlkem768x25519-sha256` / `curve25519-sha256` KEX, `NEWKEYS`, AEAD packet framing, Ed25519
+    host/user auth under `Secret UInt8` + `mp.constantTime`) (`taskset -c 0-5`) — running
 - **Modularity audit:**
   - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `fdd3b9ce` (2026-12-24T18:34Z,
     covering `6ee3eee9..fdd3b9ce`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
@@ -94,11 +98,10 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
 - **Queued after active workstreams:**
   1. **Wave 2C follow-up:** Run final `scripts/audit-surface.sh` on `main` after `Compile` lands and
      record before/after numbers here.
-  2. **SSH Stage 2 (`doc/plans/ssh.md`):** End-to-end verified cryptography (`getrandom`,
-     `mlkem768x25519-sha256` KEX, `NEWKEYS`, AEAD framing, Ed25519 host/user auth under
-     `Secret UInt8` + `mp.constantTime`).
-  3. **32-bit Stage 3 (`doc/plans/32bit.md`):** Generalize `Millipede/Compile/Lower.lean` and
-     `LowerScalar.lean` to `Core.Width.w32`.
+  2. **32-bit Stage 3 (`doc/plans/32bit.md`):** Generalize `Millipede/Compile/Lower.lean` and
+     `LowerScalar.lean` to `Core.Width.w32` (after `Compile` Wave 2C lands).
+  3. **SSH Stage 3 (`doc/plans/ssh.md`):** Real TCP (`listen`/`accept4`/`setsockopt`), config &
+     OpenSSH key-file loading, jailed filesystem SFTP, and OpenSSH interop.
 - **Deferred owner decision:**
   - SIMD (`doc/plans/simd.md`) remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
 
