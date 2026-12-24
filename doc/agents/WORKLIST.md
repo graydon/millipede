@@ -6,8 +6,8 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `093a3646` (`main`, `gate: green` 27/27), `compiler` is `122,549` LOC (`<= 150,000`, `lean-fmt`
-formatted), `stdlib` is `25,380` LOC, `examples` is `59,666` LOC, and `tests` is `15,794` LOC.
+At `fb854b28` (`main`, `gate: green` 27/27), `compiler` is `122,549` LOC (`<= 150,000`, `lean-fmt`
+formatted), `stdlib` is `25,400` LOC, `examples` is `59,691` LOC, and `tests` is `15,782` LOC.
 Baseline `audit-surface.sh`: `3,977` non-private / `590` private compiler theorems (`14,742`
 non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-headline closure).
 `scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`572` functions).
@@ -67,6 +67,9 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
     compiler files (`compiler 122,738` LOC) and removed the 6 stale pre-batch formatting branches.
   - **Wave 2C (`dfa29fde`):** Tightened `Link` (27 files), `Object` (27 files), and `Backend` (56 files)
     off blanket `@[expose] public section`.
+  - **Wave 2D — Sugar Migration 1 (`fb854b28`):** Migrated `Examples/Ssh/*` (`Channel`, `Keys`,
+    `Sftp`, `Transport`, `KexAuth`, `Session`, `SshServer`, `SshClient`) to `Monad Parser` `do`
+    notation and Swift-like `try`.
   - **Wave 2D — Sugar Migration 2 (`093a3646`):** Migrated `Kv/{KvProto,KvStore}`, `Lz4Frame`,
     `Wg/{WgConfig,WgText}`, `LruCache`, `Crypto/Record`, `Lib/BufIo`, and `Tests/LibCodec` to
     `Monad Parser` `do` notation and Swift-like `try`.
@@ -74,10 +77,6 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
   - `Core` + `Translate` (25 files, `taskset -c 0-5`) — running
   - `Compile` (81 files, `taskset -c 24-29`) — running
   - `Target` (84 files, `taskset -c 30-35`) — running
-- **Active workstreams (Wave 2D — `Monad Parser` + Swift-like `try` migration from `50b7eca1`):**
-  - **Sugar Migration 1 (`Examples/Ssh/*`, `taskset -c 36-41`):** migrate remaining
-    `bindP`/`pureP`/`failP`/`seqRightP` pure specs in `Channel`, `Keys`, `Sftp` to `do` notation,
-    and flatten manual `| err ... => return err ...` pyramids across `Ssh/*` using Swift-like `try`.
 - **Modularity audit:**
   - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `6ee3eee9` (2026-12-24T06:34Z,
     covering `dc1b803e..6ee3eee9`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
