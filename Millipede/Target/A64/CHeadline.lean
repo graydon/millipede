@@ -25,10 +25,10 @@ theorem link_cfacts : link.CFacts where
   stepEvents _ _ _ _ _ stepped := step_events stepped
   noC _ _ _ _ below absent := by
     show (Backend.MachEnv.cEntryAt _ _).map _ = none
-    rw [Backend.MachEnv.cEntryAt_withC_none _ below absent]
+    rw [Backend.MachEnv.cEntryAt_withC_none _ (wordBits := 64) below absent]
     rfl
   made oracle loaded _ entry member alone below _ _ ofSig := by
-    have found := (machEnv oracle loaded).cEntryAt_withC_alone member alone below
+    have found := (machEnv oracle loaded).cEntryAt_withC_alone member alone (wordBits := 64) below
     exact ⟨⟨entry, found, ofSig⟩, _,
       by show (Backend.MachEnv.cEntryAt _ _).map _ = _; rw [found]; rfl⟩
   ccall := Link.Compose.a64_ccall

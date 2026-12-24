@@ -83,7 +83,7 @@ def entryMem (bytes : List UInt8) : Memory :=
 /-- Step the machine until its next address is `retAddr`, at most `fuel` steps. -/
 def runToReturn (t : SelTarget) (env : t.Env) : Nat → t.State → Option t.State
   | 0, _ => none
-  | fuel + 1, state => if t.pc state = retAddr then some state else (t.step env state).bind (runToReturn t env fuel)
+  | fuel + 1, state => if t.pc state = BitVec.ofNat t.wordBits retAddr.toNat then some state else (t.step env state).bind (runToReturn t env fuel)
 
 /-- The value the sample returns for `x`. -/
 def expected (x : Nat) : Nat := (List.range 10).foldl (fun sum i => sum + x + i + 1) 1000 + x
@@ -110,7 +110,7 @@ def holds (t : SelTarget) (mkEnv : List UInt8 → CEntry → t.Env)
       | some final =>
         t.regs final t.sp == t.regs entry t.sp &&
           t.keptRegs.all (fun r => t.regs final r == t.regs entry r) &&
-          (t.kit.conv.results[0]?.bind (t.regs final)) == some (BitVec.ofNat 64 (expected x)) &&
+          (t.kit.conv.results[0]?.bind (t.regs final)) == some (BitVec.ofNat t.wordBits (expected x)) &&
           t.world final == expectedWorld x && t.exitStatus final == none
   | _, _ => false
 
@@ -162,7 +162,7 @@ def hiddenHolds (t : SelTarget) (mkEnv : List UInt8 → CEntry → t.Env)
       | some final =>
         t.regs final t.sp == t.regs start t.sp &&
           t.keptRegs.all (fun r => t.regs final r == t.regs start r) &&
-          (t.kit.conv.results[0]?.bind (t.regs final)) == some (BitVec.ofNat 64 (2 * x + 2)) &&
+          (t.kit.conv.results[0]?.bind (t.regs final)) == some (BitVec.ofNat t.wordBits (2 * x + 2)) &&
           (t.world final).length == 1 && t.exitStatus final == none
   | _, _ => false
 

@@ -135,8 +135,11 @@ theorem argsView_fits {mem : Memory} : ∀ {index : Nat} {classes : List ParamCl
 when passed what fits it gives representable results: the input of a well-formed call passes what
 fits, by `argsView_fits`, and what the meaning gives back encodes at the sizes of the call's spans
 and result class. -/
-theorem _root_.Millipede.TypeSound.MeaningFits.representable {sig : Core.Sig}
-    {meaning : Core.FnMeaning} (fits : MeaningFits sig meaning) : MeaningRepresentable sig meaning := by
+theorem _root_.Millipede.TypeSound.MeaningFits.representable (width : Core.Width := .w64)
+    (h64 : width = .w64 := by rfl) {sig : Core.Sig}
+    {meaning : Core.FnMeaning} (fits : MeaningFits sig meaning) :
+    MeaningRepresentable sig meaning width := by
+  subst h64
   intro call same ok world r called
   subst same
   obtain ⟨-, argsRep, -⟩ := CallSite.view_facts ok.represents

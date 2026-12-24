@@ -37,14 +37,14 @@ variable (run : HeadlineRun) (L : LinkTarget)
 
 /-- The address of the root, where the reactor's stack pointer sits between its calls: the
 reactor's frame lies between it and the top of the stack. -/
-def rootAddr : Nat := run.config.stackTop - L.stubStack run.rootBytes
+def rootAddr : Nat := run.config.stackTop - L.stubStack (run.rootBytes L.width)
 
 /-- The bottom of the stack region. -/
 def stackLow : Nat := run.config.stackTop - run.config.stackSize
 
 /-- The stack pointer of a callee at its entry: the root's address less the stack a call takes for
 its return address. -/
-def entrySp : BitVec 64 := BitVec.ofNat 64 (run.rootAddr L) - BitVec.ofNat 64 L.retBytes
+def entrySp : BitVec L.wordBits := BitVec.ofNat L.wordBits (run.rootAddr L) - BitVec.ofNat L.wordBits L.retBytes
 
 end HeadlineRun
 
@@ -61,7 +61,7 @@ structure StackFits (L : LinkTarget) (run : HeadlineRun) : Prop where
   /-- the reactor's frame lies in the region -/
   frame : run.stackLow ≤ run.rootAddr L
   /-- the root lies in the reactor's frame -/
-  root : run.rootAddr L + run.rootBytes ≤ run.config.stackTop
+  root : run.rootAddr L + run.rootBytes L.width ≤ run.config.stackTop
 
 /-- A run that keeps the stack pointer in bounds keeps it in wider bounds. -/
 theorem _root_.Millipede.Backend.SelTarget.SpWithin.widen {t : Backend.SelTarget} {env : t.Env}
@@ -82,7 +82,7 @@ structure InFrame (code : ReactorCode L run) (state : L.State) : Prop where
   /-- the process runs -/
   running : L.exitStatus state = none
   /-- the stack pointer is at the root -/
-  sp : L.regs state L.sp = some (BitVec.ofNat 64 (run.rootAddr L))
+  sp : L.regs state L.sp = some (BitVec.ofNat L.wordBits (run.rootAddr L))
   /-- the registers a call keeps hold values -/
   kept : ∀ r ∈ L.keptRegs, (L.regs state r).isSome
   /-- the stack may be written -/
@@ -96,9 +96,9 @@ structure InFrame (code : ReactorCode L run) (state : L.State) : Prop where
 is under the C convention with the root's address as the one argument and the stack pointer of
 `entrySp`, no byte is undefined, the stack may be written, and the code is placed. This is
 proof-only evidence. -/
-structure Entered (code : ReactorCode L run) (callee : Callee) (ret : BitVec 64) (entry : L.State) : Prop where
+structure Entered (code : ReactorCode L run) (callee : Callee) (ret : BitVec L.wordBits) (entry : L.State) : Prop where
   /-- the entry is under the C convention, returning to `ret` -/
-  entryOk : L.EntryOk callee.addr false [BitVec.ofNat 64 (run.rootAddr L)] ret callee.need entry (run.entrySp L)
+  entryOk : L.EntryOk callee.addr false [BitVec.ofNat L.wordBits (run.rootAddr L)] ret callee.need entry (run.entrySp L)
   /-- no byte is undefined -/
   defined : ∀ a, L.undef entry a = false
   /-- the stack may be written -/
@@ -127,11 +127,13 @@ which realises its meaning, and the root passes by reference. This is proof-only
 structure Callee.Ok (code : ReactorCode L run) (callee : Callee) : Prop where
   /-- the call reaches the code -/
   reaches : code.CallReaches callee
+  /-- the word width matches `L.width.bits` -/
+  hbits : L.width.bits = L.wordBits
   /-- the code realises the meaning -/
-  realises : RealisesCore L (run.env L) code.placement.code callee.addr callee.need callee.cost
+  realises : RealisesCore L hbits (run.env L) code.placement.code callee.addr callee.need callee.cost
     run.entry.reactorSig callee.meaning
   /-- the root passes by reference -/
-  conv : Lower.Convention.ofSig .w64 run.entry.reactorSig = .ok reactorConvention
+  conv : Lower.Convention.ofSig L.width run.entry.reactorSig = .ok reactorConvention
 
 /-- The lowest stack pointer of the program: below the root by the larger callee stack. -/
 def lowest (code : ReactorCode L run) : Nat := run.rootAddr L - max code.init.need code.step.need
@@ -139,9 +141,9 @@ def lowest (code : ReactorCode L run) : Nat := run.rootAddr L - max code.init.ne
 /-- How a call of `init` or `step` from the reactor ends, as the callee's meaning `r` says: back at
 the return address `ret`, inside the reactor's frame, with the call's events and the root's final
 value in the frame, or with the process ended at a prefix of the call's events. -/
-def CallEnds (code : ReactorCode L run) (ret : BitVec 64) (r : Core.CallResult) (final : L.State) : Prop :=
+def CallEnds (code : ReactorCode L run) (ret : BitVec L.wordBits) (r : Core.CallResult) (final : L.State) : Prop :=
   (code.InFrame final ∧ L.pc final = ret ∧ L.world final = r.world ∧
-    ∀ root', r.finals = [root'] → ∃ bytes, run.entry.root.encode .w64 root' = some bytes ∧
+    ∀ root', r.finals = [root'] → ∃ bytes, run.entry.root.encode L.width root' = some bytes ∧
       (L.mem final).readBytes (run.rootAddr L) bytes.length = bytes) ∨
   ((L.exitStatus final).isSome ∧ L.world final <+: r.world)
 
@@ -161,17 +163,18 @@ structure StartOk (L : LinkTarget) (run : HeadlineRun) : Prop where
   /-- no event has happened -/
   world : L.world (L.start run.loaded) = []
   /-- the stack pointer is at the top of the stack -/
-  sp : L.regs (L.start run.loaded) L.sp = some (BitVec.ofNat 64 run.config.stackTop)
+  sp : L.regs (L.start run.loaded) L.sp = some (BitVec.ofNat L.wordBits run.config.stackTop)
 
 /-- **The reactor's prologue and first call**: from the state the loader starts the machine in, its
 own instructions, at most as many as the reactor runs before `init`, set the root to zero and
 enter `init` with the root's address, returning to `ret`, and keep the stack pointer between the
 callee's entry and the top of the stack. -/
-def InitEnters (code : ReactorCode L run) (ret : BitVec 64) : Prop :=
-  ∃ (steps : Nat) (entry : L.State), 0 < steps ∧ steps ≤ (L.stubSteps run.rootBytes).1 ∧
+def InitEnters (code : ReactorCode L run) (ret : BitVec L.wordBits) : Prop :=
+  ∃ (steps : Nat) (entry : L.State), 0 < steps ∧ steps ≤ (L.stubSteps (run.rootBytes L.width)).1 ∧
     L.stepN (run.env L) steps (L.start run.loaded) = some entry ∧ code.Entered code.init ret entry ∧
     L.world entry = L.world (L.start run.loaded) ∧
-    (L.mem entry).readBytes (run.rootAddr L) run.rootBytes = List.replicate run.rootBytes 0 ∧
+    (L.mem entry).readBytes (run.rootAddr L) (run.rootBytes L.width) =
+      List.replicate (run.rootBytes L.width) 0 ∧
     L.SpWithin (run.env L) (L.start run.loaded) steps (run.rootAddr L - L.retBytes) run.config.stackTop
 
 /-- **The reactor's call of `step`**: from a state in the reactor's frame at the loop's address,
@@ -179,9 +182,9 @@ its own instructions enter `step` with the root's address, returning to `ret`, k
 and every byte from the root up, and the stack pointer between the callee's entry and the root. The
 instructions to the entry and the `tail` after the return add up to at most the reactor's own
 instructions of a round. -/
-def StepEnters (code : ReactorCode L run) (loop ret : BitVec 64) (tail : Nat) : Prop :=
+def StepEnters (code : ReactorCode L run) (loop ret : BitVec L.wordBits) (tail : Nat) : Prop :=
   ∀ state, code.InFrame state → L.pc state = loop →
-    ∃ (steps : Nat) (entry : L.State), 0 < steps ∧ steps + tail ≤ (L.stubSteps run.rootBytes).2 ∧
+    ∃ (steps : Nat) (entry : L.State), 0 < steps ∧ steps + tail ≤ (L.stubSteps (run.rootBytes L.width)).2 ∧
       L.stepN (run.env L) steps state = some entry ∧ code.Entered code.step ret entry ∧
       L.world entry = L.world state ∧
       (∀ a, run.rootAddr L ≤ a → (L.mem entry).bytes a = (L.mem state).bytes a) ∧
@@ -190,7 +193,7 @@ def StepEnters (code : ReactorCode L run) (loop ret : BitVec 64) (tail : Nat) : 
 /-- **The reactor's return to its loop**: from a state in the reactor's frame at the address `step`
 returns to, at most `tail` of its own instructions reach the loop's address, in the frame, with the
 same events and memory, keeping the stack pointer at the root. -/
-def StepReturns (code : ReactorCode L run) (ret loop : BitVec 64) (tail : Nat) : Prop :=
+def StepReturns (code : ReactorCode L run) (ret loop : BitVec L.wordBits) (tail : Nat) : Prop :=
   ∀ state, code.InFrame state → L.pc state = ret →
     ∃ (steps : Nat) (next : L.State), steps ≤ tail ∧ L.stepN (run.env L) steps state = some next ∧
       code.InFrame next ∧ L.pc next = loop ∧ L.world next = L.world state ∧ L.mem next = L.mem state ∧
@@ -204,9 +207,9 @@ reactor's instructions reach, with proof-only evidence about running them. -/
 structure ReactorRun (L : LinkTarget) where
   /-- the address of the reactor's loop, which the call of `init` returns to and the call of `step`
   starts from -/
-  loopAddr : ∀ {run : HeadlineRun}, ReactorCode L run → BitVec 64
+  loopAddr : ∀ {run : HeadlineRun}, ReactorCode L run → BitVec L.wordBits
   /-- the address the call of `step` returns to -/
-  stepRet : ∀ {run : HeadlineRun}, ReactorCode L run → BitVec 64
+  stepRet : ∀ {run : HeadlineRun}, ReactorCode L run → BitVec L.wordBits
   /-- the instructions that run between the return of `step` and the loop's address -/
   tailSteps : Nat → Nat
   /-- the reactor's frame holds the root -/
@@ -218,10 +221,10 @@ structure ReactorRun (L : LinkTarget) where
     code.CallReaches code.init → InitEnters code (loopAddr code)
   /-- the reactor's call of `step` is run -/
   stepEnters : ∀ {run : HeadlineRun}, run.Assumptions L.target → (code : ReactorCode L run) →
-    code.CallReaches code.step → StepEnters code (loopAddr code) (stepRet code) (tailSteps run.rootBytes)
+    code.CallReaches code.step → StepEnters code (loopAddr code) (stepRet code) (tailSteps (run.rootBytes L.width))
   /-- the reactor's return to its loop is run -/
   stepReturns : ∀ {run : HeadlineRun}, run.Assumptions L.target → (code : ReactorCode L run) →
-    StepReturns code (stepRet code) (loopAddr code) (tailSteps run.rootBytes)
+    StepReturns code (stepRet code) (loopAddr code) (tailSteps (run.rootBytes L.width))
 
 /-! ## A call of the reactor -/
 
@@ -229,10 +232,12 @@ namespace ReactorCode
 
 variable {L : LinkTarget} {run : HeadlineRun}
 
-private theorem ofNat_toNat_lt {n : Nat} (lt : n < 2 ^ 64) : (BitVec.ofNat 64 n).toNat = n := by simp [Nat.mod_eq_of_lt lt]
+private theorem ofNat_toNat_lt {wordBits n : Nat} (lt : n < 2 ^ wordBits) :
+    (BitVec.ofNat wordBits n).toNat = n := by simp [Nat.mod_eq_of_lt lt]
 
-private theorem spIn_ofNat {low high n : Nat} {state : L.State} (sp : L.regs state L.sp = some (BitVec.ofNat 64 n))
-    (lt : n < 2 ^ 64) (lo : low ≤ n) (hi : n ≤ high) : L.SpIn low high state :=
+private theorem spIn_ofNat {low high n : Nat} {state : L.State}
+    (sp : L.regs state L.sp = some (BitVec.ofNat L.wordBits n))
+    (lt : n < 2 ^ L.wordBits) (lo : low ≤ n) (hi : n ≤ high) : L.SpIn low high state :=
   ⟨_, sp, (ofNat_toNat_lt lt).symm ▸ lo, (ofNat_toNat_lt lt).symm ▸ hi⟩
 
 private theorem stepN_add_eq {env : L.Env} {n m : Nat} {s mid last : L.State}
@@ -250,7 +255,7 @@ holds the root. -/
 theorem stackFits (holds : ∀ rootBytes, rootBytes ≤ L.stubStack rootBytes)
     (assumptions : run.Assumptions L.target) (code : ReactorCode L run) : StackFits L run := by
   obtain ⟨-, sized, ⟨low, below⟩, -, -⟩ := load_stack (L := L) assumptions.loads
-  have := code.initCode.fits; have := holds run.rootBytes
+  have := code.initCode.fits; have := holds (run.rootBytes L.width)
   refine ⟨sized, ?_, below, ?_, ?_⟩ <;> simp only [HeadlineRun.rootAddr, HeadlineRun.stackLow] at * <;> omega
 
 /-- A callee of the reactor, as the build places it, is what the reactor needs. -/
@@ -259,7 +264,7 @@ theorem callee_ok (assumptions : run.Assumptions L.target) (code : ReactorCode L
     Callee.Ok code callee := by
   obtain ⟨-, -, -, linked⟩ := linkUnits_root assumptions.links
   obtain ⟨-, sized, ⟨low, below⟩, -, -⟩ := load_stack (L := L) assumptions.loads; have := entryCode.fits
-  refine ⟨⟨entryCode.placed, entryCode.noC, entryCode.room, ?_, ?_⟩, entryCode.realises, linked⟩ <;>
+  refine ⟨⟨entryCode.placed, entryCode.noC, entryCode.room, ?_, ?_⟩, entryCode.hbits, entryCode.realises, linked⟩ <;>
     simp only [HeadlineRun.rootAddr, HeadlineRun.stackLow] at * <;> omega
 
 /-- **A call of the reactor is answered by the callee's run.** From the callee's entry, with the
@@ -267,11 +272,13 @@ root's encoding at the root's address, the machine runs the callee to a return t
 frame or to the end of the process, as `CallEnds` says, within the callee's cost, keeping the stack
 pointer within the callee's stack and the root's address. -/
 theorem call_answers (proved : L.Facts) {code : ReactorCode L run} (fits : StackFits L run)
-    {callee : Callee} (ok : Callee.Ok code callee) {ret : BitVec 64} {entry : L.State}
+    {callee : Callee} (ok : Callee.Ok code callee) {ret : BitVec L.wordBits} {entry : L.State}
     (entered : code.Entered callee ret entry) {root : Core.Val} {bytes : List UInt8}
-    (encoded : run.entry.root.encode .w64 root = some bytes)
+    (encoded : run.entry.root.encode L.width root = some bytes)
     (held : (L.mem entry).readBytes (run.rootAddr L) bytes.length = bytes) {r : Core.CallResult}
-    (called : callee.meaning [root] (L.world entry) = some r) :
+    (called : callee.meaning [root] (L.world entry) = some r)
+    (belowBits : run.config.stackTop < 2 ^ L.wordBits := by
+      have := fits.below; rcases proved.wordBits_eq with h | h <;> simp_all <;> omega) :
     ∃ (steps : Nat) (final : L.State), L.stepN (run.env L) steps entry = some final ∧
       (∀ c, callee.cost = some c → steps ≤ c) ∧
       L.SpWithin (run.env L) entry steps (run.rootAddr L - callee.need) (run.rootAddr L) ∧
@@ -279,38 +286,51 @@ theorem call_answers (proved : L.Facts) {code : ReactorCode L run} (fits : Stack
   have := fits.root; have := fits.below; have := fits.frame; have := ok.reaches.room; have := ok.reaches.fits
   have spNat : (run.entrySp L).toNat = run.rootAddr L - L.retBytes := by
     simp only [HeadlineRun.entrySp]; rw [ofNat_sub_ofNat (by omega) (by omega), ofNat_toNat_lt (by omega)]
-  have length : bytes.length = run.rootBytes := (Core.Layout.roundTrip .w64 run.entry.root root bytes encoded).1
-  let linMem := rootView (L.mem entry) (run.rootAddr L) run.rootBytes
+  have length : bytes.length = run.rootBytes L.width :=
+    (Core.Layout.roundTrip L.width run.entry.root root bytes encoded).1
+  let linMem := rootView (L.mem entry) (run.rootAddr L) (run.rootBytes L.width)
   have memOk {a} (r : linMem.readable a 1 = true) :
-      (run.rootAddr L ≤ a ∧ a < run.rootAddr L + run.rootBytes) ∧ (L.mem entry).writable a 1 = true :=
-    let ⟨lo, hi⟩ : run.rootAddr L ≤ a ∧ a < run.rootAddr L + run.rootBytes := by
+      (run.rootAddr L ≤ a ∧ a < run.rootAddr L + run.rootBytes L.width) ∧ (L.mem entry).writable a 1 = true :=
+    let ⟨lo, hi⟩ : run.rootAddr L ≤ a ∧ a < run.rootAddr L + run.rootBytes L.width := by
       simpa [linMem, rootView, Memory.readable, Region.contains] using r
     ⟨⟨lo, hi⟩, Backend.SelTarget.writable_sub entered.stack (by omega) (by omega)⟩
   have view : MemView linMem (L.mem entry) (fun a => false || callStack L (run.entrySp L) callee.need a) :=
     ⟨fun _ _ => rfl, fun a r => let ⟨⟨_, _⟩, w⟩ := memOk r; ⟨Memory.readable_of_writable w, by
       simp only [callStack, Backend.inRange, Bool.false_or, Bool.and_eq_false_iff, decide_eq_false_iff_not, spNat]; omega⟩,
      fun a w => (memOk (Memory.readable_of_writable w)).2⟩
-  have argsNat : [BitVec.ofNat 64 (run.rootAddr L)].map BitVec.toNat = [run.rootAddr L] := by
-    simp [ofNat_toNat_lt (n := run.rootAddr L) (by omega)]
-  have viewIs : Lower.callView .w64 run.entry.reactorSig reactorConvention [root] [run.rootAddr L] linMem =
+  have argsNat : [BitVec.ofNat L.wordBits (run.rootAddr L)].map BitVec.toNat = [run.rootAddr L] := by
+    simp [ofNat_toNat_lt (wordBits := L.wordBits) (n := run.rootAddr L) (by omega)]
+  have viewIs : Lower.callView L.width run.entry.reactorSig reactorConvention [root] [run.rootAddr L] linMem =
       ⟨true, [⟨run.rootAddr L, bytes.length, true⟩]⟩ := callView_root encoded
     ((Memory.readBytes_congr fun _ _ => rfl).trans held) (by simp [linMem, rootView, Memory.writable, Region.contains, length])
-    (by rw [length]; simp only [Core.Width.w64]; omega)
-  have notHidden : Lower.Convention.hiddenOf .w64 run.entry.reactorSig = false := by
-    simp [Lower.Convention.hiddenOf, ok.conv, reactorConvention, Lower.ResultClass.isHidden]
+    (by rw [length, L.width_bits proved.wordBits_eq]; omega)
+  have notHidden : Lower.Convention.hiddenOf L.width run.entry.reactorSig = false := by
+    unfold Lower.Convention.hiddenOf; rw [ok.conv]; rfl
   obtain ⟨outcome, steps, final, represents, ran, exit, within, cost⟩ :=
-    ok.realises entry (run.entrySp L) ret [BitVec.ofNat 64 (run.rootAddr L)] linMem (fun _ => false)
+    ok.realises entry (run.entrySp L) ret [BitVec.ofNat L.wordBits (run.rootAddr L)] linMem (fun _ => false)
       reactorConvention [root] r entered.code (notHidden ▸ entered.entryOk) view entered.defined ok.conv (by rw [argsNat, viewIs]) called
   rw [argsNat, viewIs] at represents; rw [spNat, Nat.sub_add_cancel (by omega : L.retBytes ≤ run.rootAddr L)] at within
+  have repWorld : outcome.world = r.world := by
+    have f : ∀ {w : Nat} (h : L.width.bits = w) {o : CallOutcome w},
+        (h ▸ o).world = r.world → o.world = r.world := by rintro _ rfl _ e; exact e
+    exact f ok.hbits represents.world
+  have repFinals : Lower.finalsRepresent L.width outcome.mem [.ref true run.entry.root]
+      [⟨run.rootAddr L, bytes.length, true⟩] r.finals = true := by
+    have f : ∀ {w : Nat} (h : L.width.bits = w) {o : CallOutcome w},
+        Lower.finalsRepresent L.width (h ▸ o).mem [.ref true run.entry.root]
+          [⟨run.rootAddr L, bytes.length, true⟩] r.finals = true →
+        Lower.finalsRepresent L.width o.mem [.ref true run.entry.root]
+          [⟨run.rootAddr L, bytes.length, true⟩] r.finals = true := by rintro _ rfl _ e; exact e
+    exact f ok.hbits represents.finals
   rcases exit with returned | ended
   · exact ⟨steps, final, ran, cost, within, .inl ⟨⟨returned.running, by simp [returned.spKept, HeadlineRun.entrySp, BitVec.sub_add_cancel],
       fun reg m => returned.kept reg m ▸ entered.entryOk.keptDefined reg m, by simpa [Memory.writable, returned.regions] using entered.stack,
       returned.defined, proved.codeKept _ steps entry final _ ran entered.code⟩,
-      returned.pc, returned.world.trans represents.world, fun root' finals =>
-      let ⟨bytes', encoded', held'⟩ := finalsRepresent_root (finals ▸ represents.finals)
+      returned.pc, returned.world.trans repWorld, fun root' finals =>
+      let ⟨bytes', encoded', held'⟩ := finalsRepresent_root (finals ▸ repFinals)
       ⟨bytes', encoded', (Memory.readBytes_congr (mem := outcome.mem) fun _ _ => by
         rw [returned.mem _ (by simp only [Backend.inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not, spNat]; omega)]; rfl).trans held'⟩⟩⟩
-  · exact ⟨steps, final, ran, cost, within, .inr ⟨ended.ended, represents.world ▸ ended.eventsPrefix⟩⟩
+  · exact ⟨steps, final, ran, cost, within, .inr ⟨ended.ended, repWorld ▸ ended.eventsPrefix⟩⟩
 
 /-! ## The simulation -/
 
@@ -318,11 +338,11 @@ theorem call_answers (proved : L.Facts) {code : ReactorCode L run} (fits : Stack
 state the loader starts the program in and the root is the zero value; between calls of `step`, the
 machine is inside the reactor's frame at the loop's address `loop`, with the reactor's events and
 the root's encoding in the frame; and an ended reactor matches an ended machine with its events. -/
-def Match (code : ReactorCode L run) (loop : BitVec 64) : Reactor.State → L.State → Prop
+def Match (code : ReactorCode L run) (loop : BitVec L.wordBits) : Reactor.State → L.State → Prop
   | .beforeInit root world, state => state = L.start run.loaded ∧ world = [] ∧
-      run.entry.root.encode .w64 root = some (List.replicate run.rootBytes 0)
+      run.entry.root.encode L.width root = some (List.replicate (run.rootBytes L.width) 0)
   | .running root world, state => code.InFrame state ∧ L.pc state = loop ∧ L.world state = world ∧
-      ∃ bytes, run.entry.root.encode .w64 root = some bytes ∧ (L.mem state).readBytes (run.rootAddr L) bytes.length = bytes
+      ∃ bytes, run.entry.root.encode L.width root = some bytes ∧ (L.mem state).readBytes (run.rootAddr L) bytes.length = bytes
   | .ended world, state => (L.exitStatus state).isSome ∧ L.world state = world ∧ L.SpIn code.lowest run.config.stackTop state
 
 /-- **After a call of `init` or `step`, the machine matches the reactor's next state.** A run of
@@ -331,9 +351,9 @@ with the call's events and the final root in the frame, or ends the process at a
 call's events, has the events of the reactor's transition, cut at the first that ends the process,
 and reaches a state that matches the reactor's next one. -/
 theorem after_call (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (code : ReactorCode L run)
-    {loop : BitVec 64} {state last : L.State} {steps : Nat} {root' : Core.Val} {world world' : World}
+    {loop : BitVec L.wordBits} {state last : L.State} {steps : Nat} {root' : Core.Val} {world world' : World}
     (ran : L.stepN (run.env L) steps state = some last) (running : L.exitStatus state = none) (atWorld : L.world state = world)
-    (ends : (code.InFrame last ∧ L.pc last = loop ∧ L.world last = world' ∧ ∃ bytes, run.entry.root.encode .w64 root' = some bytes ∧
+    (ends : (code.InFrame last ∧ L.pc last = loop ∧ L.world last = world' ∧ ∃ bytes, run.entry.root.encode L.width root' = some bytes ∧
         (L.mem last).readBytes (run.rootAddr L) bytes.length = bytes) ∨ ((L.exitStatus last).isSome ∧ L.world last <+: world'))
     (lastIn : L.SpIn code.lowest run.config.stackTop last) :
     (run.machine L).StarN steps state (Reactor.cutAtExit Backend.linuxExits (world'.drop world.length)).1 last ∧
@@ -358,7 +378,8 @@ theorem lowest_le (code : ReactorCode L run) {bound : Nat} (hasBound : run.built
 first that ends the process, to matched states, within the step bound, keeping the stack pointer
 between the lowest the program reaches and the top of the stack. -/
 theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : ReactorRun L)
-    (assumptions : run.Assumptions L.target) (code : ReactorCode L run) {source next : Reactor.State}
+    (assumptions : run.Assumptions L.target) (code : ReactorCode L run)
+    (h64 : L.wordBits = 64 := by decide) {source next : Reactor.State}
     {state : L.State} {events : List Event} (matched : code.Match (runs.loopAddr code) source state)
     (stepped : Reactor.transition Backend.linuxExits (run.meaning run.oracle) run.entry source = some { events, next }) :
     ∃ (steps : Nat) (state' : L.State), 0 < steps ∧ (run.machine L).StarN steps state events state' ∧
@@ -377,6 +398,7 @@ theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : 
       runs.initEnters assumptions code initOk.reaches
     obtain ⟨steps2, final, ran2, cost2, within2, ends⟩ := call_answers proved fits initOk entered zero
       (by rw [List.length_replicate]; exact zeroBytes) (by rw [code.initCode.meaning, code.initSym, world1, started.world]; exact called)
+      (by have := fits.below; rw [h64]; omega)
     obtain ⟨star, matched'⟩ := code.after_call proved adds (stepN_add_eq ran1 ran2) started.running started.world
       (ends.imp (fun ⟨f, l, w, fn⟩ => ⟨f, l, w, fn root' rfl⟩) id)
       ((within2 steps2 final (Nat.le_refl _) ran2).widen initLow rootBelow)
@@ -392,6 +414,7 @@ theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : 
     obtain ⟨steps2, final, ran2, cost2, within2, ends⟩ := call_answers proved fits stepOk entered encoded
       ((Memory.readBytes_congr fun i _ => bytesKept (run.rootAddr L + i) (Nat.le_add_right _ _)).trans held)
       (by rw [code.stepCode.meaning, code.stepSym, world1, atWorld]; exact called)
+      (by have := fits.below; rw [h64]; omega)
     have ran12 := stepN_add_eq ran1 ran2; have within12 := SpWithin.append
       (within1.widen (Nat.le_trans stepLow (Nat.sub_le_sub_left stepOk.reaches.room _)) rootBelow) ran1 (within2.widen stepLow rootBelow)
     rcases ends with ⟨frame2, rip2, world2, finals2⟩ | ended
@@ -399,7 +422,7 @@ theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : 
         runs.stepReturns assumptions code final frame2 rip2
       obtain ⟨star, matched'⟩ := code.after_call proved adds (stepN_add_eq ran12 ran3) frame.running atWorld
         (.inl ⟨frame3, atLoop3, world3.trans world2, (finals2 root' rfl).imp fun _ ⟨e, h'⟩ => ⟨e, mem3 ▸ h'⟩⟩)
-        (spIn_ofNat frame3.sp (by have := fits.below; omega) (Nat.sub_le _ _) rootBelow)
+        (spIn_ofNat frame3.sp (by have := fits.below; rw [h64]; omega) (Nat.sub_le _ _) rootBelow)
       exact ⟨steps1 + steps2 + steps3, next, by omega, star, matched',
         fun _ hb => step_bound_le code.stepCode hb cost2 (by omega),
         SpWithin.append within12 ran12 (within3.widen (Nat.sub_le _ _) rootBelow)⟩
@@ -411,25 +434,27 @@ theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : 
 /-- The simulation of the source reactor by the machine, with one index: a matched pair answers
 each step with at least one step of the machine. -/
 def sim (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : ReactorRun L)
-    (code : ReactorCode L run) (assumptions : run.Assumptions L.target) :
+    (code : ReactorCode L run) (assumptions : run.Assumptions L.target)
+    (h64 : L.wordBits = 64 := by decide) :
     Sim.ForwardSim (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L) where
   Index := Unit; order _ _ := False; wf := ⟨fun index => ⟨index, fun _ smaller => smaller.elim⟩⟩
   Match _ := code.Match (runs.loopAddr code); halted := fun matched ⟨_, eq⟩ => (eq ▸ matched).1
   step := fun matched stepped =>
-    let ⟨steps, state', pos, ran, matched', _, _⟩ := code.answers proved adds runs assumptions matched stepped
+    let ⟨steps, state', pos, ran, matched', _, _⟩ := code.answers proved adds runs assumptions h64 matched stepped
     ⟨(), steps, state', ran, matched', .inl pos⟩
 
 /-- A matched machine state has the stack pointer between the lowest the program reaches and the
 top of the stack. -/
 theorem match_spIn (runs : ReactorRun L) (assumptions : run.Assumptions L.target)
-    (code : ReactorCode L run) {source : Reactor.State} {state : L.State}
+    (code : ReactorCode L run) (h64 : L.wordBits = 64 := by decide)
+    {source : Reactor.State} {state : L.State}
     (matched : code.Match (runs.loopAddr code) source state) : L.SpIn code.lowest run.config.stackTop state :=
   have fits := code.stackFits runs.frameHoldsRoot assumptions
   have hi : run.rootAddr L ≤ run.config.stackTop := Nat.le_trans (Nat.le_add_right _ _) fits.root
   match source with
-  | .beforeInit _ _ => spIn_ofNat (matched.1 ▸ (runs.start assumptions).sp) (by have := fits.below; omega)
+  | .beforeInit _ _ => spIn_ofNat (matched.1 ▸ (runs.start assumptions).sp) (by have := fits.below; rw [h64]; omega)
       (Nat.le_trans (Nat.sub_le _ _) hi) (Nat.le_refl _)
-  | .running _ _ => spIn_ofNat matched.1.sp (by have := fits.below; omega) (Nat.sub_le _ _) hi
+  | .running _ _ => spIn_ofNat matched.1.sp (by have := fits.below; rw [h64]; omega) (Nat.sub_le _ _) hi
   | .ended _ => matched.2.2
 
 /-- The stack pointer within the bounds of the program lies within the stack bound. -/
@@ -446,17 +471,18 @@ place every program's reactor and the code of its `init` and `step` as `ReactorC
 target runs its own reactor as `ReactorRun` says. The simulation starts matched, answers each step
 of the reactor within the step bound and keeps the stack pointer within the stack bound at matched
 states and along every answer. -/
-theorem reactorSim {L : LinkTarget} (proved : L.Facts) (runs : ReactorRun L) (placed : ReactorCode.Holds L) : ReactorSim L :=
+theorem reactorSim {L : LinkTarget} (proved : L.Facts) (runs : ReactorRun L) (placed : ReactorCode.Holds L)
+    (h64 : L.wordBits = 64 := by decide) : ReactorSim L :=
   fun run assumptions linked => let ⟨code⟩ := placed run assumptions linked; let adds := linked.stepEvents
-  ⟨code.sim proved adds runs assumptions, (),
+  ⟨code.sim proved adds runs assumptions h64, (),
     (let ⟨_, found, zero, _⟩ := linkUnits_root assumptions.links; have starts := assumptions.starts
      by simp only [Reactor.start, found, Option.map_some, Option.some.injEq] at starts; rw [← starts]; exact ⟨rfl, rfl, zero⟩),
     fun bound hasBound {_ _ _ _ _} matched stepped =>
-      let ⟨steps, state', pos, ran, matched', fewer, _⟩ := code.answers proved adds runs assumptions matched stepped
+      let ⟨steps, state', pos, ran, matched', fewer, _⟩ := code.answers proved adds runs assumptions h64 matched stepped
       ⟨(), steps, state', ran, matched', .inl pos, fewer bound hasBound⟩,
-    fun bound hasBound => ⟨fun {_ _ _} matched => code.stackWithin_of_spIn hasBound (code.match_spIn runs assumptions matched),
+    fun bound hasBound => ⟨fun {_ _ _} matched => code.stackWithin_of_spIn hasBound (code.match_spIn runs assumptions h64 matched),
       fun {_ _ _ _ _} matched stepped =>
-        let ⟨steps, state', pos, ran, matched', _, within⟩ := code.answers proved adds runs assumptions matched stepped
+        let ⟨steps, state', pos, ran, matched', _, within⟩ := code.answers proved adds runs assumptions h64 matched stepped
         ⟨(), steps, state', ran, matched', .inl pos, fun k _ reached le star =>
           code.stackWithin_of_spIn hasBound (within k reached le (stepN_of_starN star))⟩⟩⟩
 

@@ -601,7 +601,7 @@ private theorem windows_fn_callees_realise {run : Link.HeadlineRun} (ctx : Windo
     rcases hCodeSyms sym hsym with ⟨⟨decl, hdm, rfl, -⟩, hreal, -⟩ | ⟨hsvc, -⟩
     · have hnotSvc : decl.name ∉ (Os.windows.serviceCalls.getD []).map Prod.snd :=
         ctx.wio.noServiceDecls decl hdm
-      rw [windowsServiceCalls_eq_self (windowsService_none_of_not_mem hnotSvc),
+      erw [windowsServiceCalls_eq_self (windowsService_none_of_not_mem hnotSvc),
         (program.narrow core' cost').calls_of_noC hreal.noC] at hcall
       exact ⟨Link.canonicalCalls_appends hcall, canonicalCalls_keepsRegions hcall⟩
     · unfold windowsServiceCalls at hcall
@@ -625,7 +625,7 @@ private theorem windows_fn_callees_realise {run : Link.HeadlineRun} (ctx : Windo
     rcases hCodeSyms sym hsym with ⟨⟨decl, hdm, rfl, -⟩, hreal, hhid⟩ | ⟨hsvc, hcostPos⟩
     · have hnotSvc : decl.name ∉ (Os.windows.serviceCalls.getD []).map Prod.snd :=
         ctx.wio.noServiceDecls decl hdm
-      rw [windowsServiceCalls_eq_self (windowsService_none_of_not_mem hnotSvc)]
+      erw [windowsServiceCalls_eq_self (windowsService_none_of_not_mem hnotSvc)]
       have hrw := hreal.code addr (by simpa [Link.ProgramCode.narrow] using haddr)
       intro entry sp retAddr args linMem hidden outcome hcodeIn hentryOk hview hundef hmean
       have hh1 : ((program.narrow core' cost').site addr decl.name).hiddenResult =
@@ -725,12 +725,12 @@ private theorem windows_fn_coreCompiled {run : Link.HeadlineRun} (ctx : WindowsP
         have callee := hCallees decl.name (Driver.mem_callees_of_callSites member)
         have hnotSvc : decl.name ∉ (Os.windows.serviceCalls.getD []).map Prod.snd :=
           ctx.wio.noServiceDecls decl hdm
-        exact (Link.canonical_realises (fn.callSigs decl.name sig member)
-          (callee.typed sig (fn.callSigs decl.name sig member)).representable
+        exact (Link.canonical_realises (h64 := rfl) (fn.callSigs decl.name sig member)
+          ((callee.typed sig (fn.callSigs decl.name sig member)).representable windowsLink.width rfl)
           callee.appends _).flat fun world _ mem out called => by
             show windowsServiceCalls (windowsTarget.oracle (windowsProgram run ctx.m).env)
               ((windowsProgram run ctx.m).narrow core' cost').calls decl.name world _ mem = some out
-            rw [windowsServiceCalls_eq_self (windowsService_none_of_not_mem hnotSvc),
+            erw [windowsServiceCalls_eq_self (windowsService_none_of_not_mem hnotSvc),
               ((windowsProgram run ctx.m).narrow core' cost').calls_of_noC callee.noC]
             exact called
       externs := fun sym sig member => by
@@ -840,7 +840,7 @@ private theorem windows_fn_realises {run : Link.HeadlineRun} (ctx : WindowsProgC
       Lin.callBound fn.fn.allocated.code (Driver.chargedCost fn.known fn.fn.core) = some calls →
       (∀ vals, Link.machineBound (Lower.tickBoundAt .w64 fn.fn.core fn.flatFn vals)
         ((Lin.tickSpan fn.fn.allocated.code).getD 0) length calls ≤ bound vals) →
-      Link.RealisesCoreAt windowsLink program.env (program.placementAt fn.addr).code
+      Link.RealisesCoreAt windowsLink (hbits := rfl) program.env (program.placementAt fn.addr).code
         (program.placementAt fn.addr).codeBase
         (windowsLink.stackNeed (program.placementAt fn.addr) fn.fn.allocated)
         (fun vals => some (bound vals)) fn.fn.core.sig (program.core fn.src.name) := by
@@ -884,7 +884,7 @@ private theorem windows_fn_realises {run : Link.HeadlineRun} (ctx : WindowsProgC
       intro sym' c' s' w a m o hc
       have hcm : (program.narrow c' s').cMeaning sym' = none := by
         unfold Link.ProgramCode.cMeaning; cases program.symbolAddr sym' <;> simp [hnoCAll]
-      rw [Link.ProgramCode.calls, hcm] at hc
+      unfold Link.ProgramCode.calls at hc; rw [hcm] at hc
       exact Link.canonicalCalls_appends hc
     exact windows_core_realises_within (flatFn := fn.flatFn)
       (calls := ((program.narrow (program.core.restrict narrowing) charges).calls)) (bound :=
@@ -930,7 +930,7 @@ private theorem windows_fn_realises {run : Link.HeadlineRun} (ctx : WindowsProgC
       TypeSound.fn_refFree premises passed world r free (inlined passed world r free called),
     fun b isSized addr found allowed n le => ?_⟩
   · obtain rfl : addr = fn.addr := Option.some.inj (found.symm.trans fn.placed)
-    have core : Link.RealisesCore windowsLink program.env (program.placementAt fn.addr).code
+    have core : Link.RealisesCore windowsLink (hbits := rfl) program.env (program.placementAt fn.addr).code
         (program.placementAt fn.addr).codeBase
         (windowsLink.stackNeed (program.placementAt fn.addr) fn.fn.allocated)
         (program.symbolCost fn.src.name) fn.fn.core.sig (program.core fn.src.name) := by
@@ -948,7 +948,7 @@ private theorem windows_fn_realises {run : Link.HeadlineRun} (ctx : WindowsProgC
             rw [show program.env.1.cEntries = [] from ctx.noCEntries]; rfl
           have hcm : program.cMeaning sym' = none := by
             unfold Link.ProgramCode.cMeaning; cases program.symbolAddr sym' <;> simp [hnoCAll]
-          rw [Link.ProgramCode.calls, hcm] at hc
+          unfold Link.ProgramCode.calls at hc; rw [hcm] at hc
           exact Link.canonicalCalls_appends hc
         exact windows_core_realises (calls := program.calls) rfl hCallsApp
           (hprogEq ▸ windows_fn_coreCompiled ctx fn program.core program.symbolCost
@@ -965,14 +965,16 @@ private theorem windows_fn_realises {run : Link.HeadlineRun} (ctx : WindowsProgC
           (coreWithinBy lengthOk found' callsOk fun vals =>
             Nat.le_trans (Link.machineBound_mono _ _ _ (Lower.tickBoundAt_le _ _ _ vals)) le)
     exact Backend.SelTarget.RealisesWithin.mono_need _ fn.stackLe
-      (Link.RealisesWithin.mono (site := { program.site fn.addr fn.src.name with
-        need := windowsLink.stackNeed (program.placementAt fn.addr) fn.fn.allocated })
-        (fun _ _ world args mem outcome called => by
-          change Link.canonicalCalls .w64 program.core program.sigs fn.src.name world args mem =
-            some outcome
-          rw [← program.calls_of_noC noC]; exact called)
-        (kind ▸ Link.realisesCore_canonical fn.declFacts.1 typed.representable
-          (sameSig ▸ core)))
+      (by
+        have hr := Link.realisesCore_canonical (h64 := rfl) fn.declFacts.1
+          (typed.representable windowsLink.width rfl) (sameSig ▸ core)
+        erw [← kind] at hr
+        refine Link.RealisesWithin.mono (site := { program.site fn.addr fn.src.name with
+          need := windowsLink.stackNeed (program.placementAt fn.addr) fn.fn.allocated }) ?_ hr
+        intro _ _ _ _ _ _ called
+        unfold Link.ProgramCode.canonical at called
+        erw [program.calls_of_noC noC] at called
+        exact called)
   · have hsb :=
     Link.stackBytes_le_stackNeed windowsLink (program.placementAt fn.addr) fn.fn.allocated
     have hret : windowsLink.retBytes = 8 := rfl
@@ -990,7 +992,7 @@ private theorem windows_fn_realises {run : Link.HeadlineRun} (ctx : WindowsProgC
     have core := coreWithinBy lengthOk found' callsOk leBound
     rw [sameSig] at core
     let narrowed := (program.core fn.src.name).restrict allowed
-    have source : Link.RealisesCore windowsLink program.env (program.placementAt fn.addr).code
+    have source : Link.RealisesCore windowsLink (hbits := rfl) program.env (program.placementAt fn.addr).code
         (program.placementAt fn.addr).codeBase
         (windowsLink.stackNeed (program.placementAt fn.addr) fn.fn.allocated)
         (some n) fn.src.sig narrowed :=
@@ -1002,10 +1004,10 @@ private theorem windows_fn_realises {run : Link.HeadlineRun} (ctx : WindowsProgC
         obtain ⟨_, isM, mLe⟩ := le bounds member
         exact Nat.le_trans (ownLe _) (Nat.le_trans (Core.SizeLin.eval_le_evalWithin fits isM) mLe))
         core
-    have canonical := Link.realisesCore_canonical (core := fun _ => narrowed) fn.declFacts.1
-      (typed.mono
-        fun _ _ _ _ called => (Core.FnMeaning.restrict_some called).1).representable source
-    rw [← kind] at canonical
+    have canonical := Link.realisesCore_canonical (h64 := rfl) (core := fun _ => narrowed) fn.declFacts.1
+      ((typed.mono
+        fun _ _ _ _ called => (Core.FnMeaning.restrict_some called).1).representable windowsLink.width rfl) source
+    erw [← kind] at canonical
     exact Backend.SelTarget.RealisesWithin.mono_need _ fn.stackLe canonical
 
 private theorem windows_steps_realise {run : Link.HeadlineRun} (ctx : WindowsProgCtx run) :
@@ -1298,9 +1300,9 @@ theorem windows_reactorCode_of {run : Link.HeadlineRun}
       cost := decl.bound, meaning := run.meaning run.oracle decl.name }
     have hSigOf : (windowsProgram run ctx.m).sigs decl.name = some run.entry.reactorSig :=
       hDecls.1.trans (congrArg some hsig)
-    have hCanon := Link.canonical_realisesCore (L := windowsLink)
+    have hCanon := Link.canonical_realisesCore (L := windowsLink) (h64 := rfl) (hbits := rfl)
       (site := (windowsProgram run ctx.m).site addr decl.name) (cost := callee.cost) hSigOf
-      (TypeSound.MeaningFits.representable (hRealSym.typed run.entry.reactorSig hSigOf))
+      ((hRealSym.typed run.entry.reactorSig hSigOf).representable windowsLink.width rfl)
       (by change (windowsProgram run ctx.m).hiddenResult decl.name = _
           rw [Link.ProgramCode.hiddenResult, hSigOf, Option.any_some])
       hRealSym.appends (by
@@ -1311,7 +1313,7 @@ theorem windows_reactorCode_of {run : Link.HeadlineRun}
           ((windowsProgram run ctx.m).placementAt run.loaded.entry).code from rfl,
         show ((windowsProgram
           run ctx.m).site addr decl.name).need = callee.need from hDecls.2.1] at hCanon
-    refine ⟨callee, rfl, rfl, haddr, hCanon,
+    refine ⟨callee, rfl, rfl, haddr, rfl, hCanon,
       by change windowsLink.retBytes ≤ decl.stack + winStackPad run.built
          rw [← hDecls.2.1]; exact hRealSym.stackRoom addr haddr,
       hFitsStack, hBndStack, fun bound hb => ?_, hRealSym.noC addr haddr⟩

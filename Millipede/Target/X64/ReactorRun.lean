@@ -319,7 +319,7 @@ theorem reactor_addr_loop (code : ReactorCode link run) :
     codeAddr code.placement code.asm (loopIndex run.rootBytes) =
       codeAddr code.placement code.asm (loopIndex run.rootBytes + 1) := by
   have assembled : assemble (reactorInstrs run.stub) = .ok code.asm := by
-    simpa only [X64.target_assemble, X64.link_reactorInstrs] using code.assembled
+    simpa only [X64.target_assemble, X64.link_reactorInstrs, show link.width = .w64 from rfl] using code.assembled
   have asmLayout := X64.AsmOut.layout_of_holds code.asm _ (assemble_holds _ _ assembled)
   have ok := asmLayout.instrOk (loopIndex run.rootBytes) (.label 0) (reactorInstrs_tail run.stub 2)
   simp only [X64.AsmOut.instrOk, Bool.and_eq_true, beq_iff_eq] at ok
@@ -365,7 +365,7 @@ theorem reactor_enter (assumptions : run.Assumptions link.target) (code : Reacto
     (by simp [target, mid0, execPlain, sp])).within (spIn _ sp) (spIn _ frameMid.sp)
   obtain ⟨entry, stepped, entered, world, bytes, within'⟩ := ReactorCode.call_enters Sel.laws
     Sel.patterns code (code.stackFits frameHoldsRoot assumptions) reaches (reactor_aligned assumptions code)
-    (by decide) frameMid rfl getCall ⟨.rdi, rfl, by simp [target, mid, mid0, MachState.setReg]⟩
+    (by decide) rfl frameMid rfl getCall ⟨.rdi, rfl, by simp [target, mid, mid0, MachState.setReg]⟩
   refine ⟨first + 1, entry, by omega, by omega, ?_, entered, world, bytes, SpWithin.append within moved within'⟩
   rw [Backend.SelTarget.stepN_add target (run.env link) first 1 state, moved, Option.bind_some]
   simpa [target, mid, Backend.SelTarget.stepN] using stepped
@@ -390,12 +390,12 @@ def X64.reactorRun : ReactorRun X64.link where
   frameHoldsRoot := X64.frameHoldsRoot
   start {run} assumptions := by
     obtain ⟨-, -, -, pointer, -⟩ := load_stack (L := X64.link) assumptions.loads
-    exact ⟨rfl, rfl, by show (startState run.loaded).regs .rsp = _; simp [startState, pointer]⟩
+    exact ⟨rfl, rfl, by show (startState run.loaded).regs .rsp = _; simp [startState, pointer]; rfl⟩
   initEnters {run} assumptions code reaches := by
     obtain ⟨-, sized, -, pointer, writable⟩ := load_stack (L := X64.link) assumptions.loads
     obtain ⟨-, -, below, frameFits, -⟩ := code.stackFits frameHoldsRoot assumptions
     have stubFits := code.initCode.fits
-    simp only [HeadlineRun.rootAddr, HeadlineRun.stackLow] at frameFits stubFits
+    simp only [HeadlineRun.rootAddr, HeadlineRun.stackLow, show link.width = .w64 from rfl] at frameFits stubFits
     have stackStart : (startState run.loaded).mem.writable run.stackLow (run.config.stackTop - run.stackLow) = true := by
       show run.loaded.memory.writable (run.config.stackTop - run.config.stackSize)
         (run.config.stackTop - (run.config.stackTop - run.config.stackSize)) = true
@@ -407,8 +407,8 @@ def X64.reactorRun : ReactorRun X64.link where
     obtain ⟨steps1, fewer1, ran1, within1⟩ := Backend.SelTarget.RunsIn.machine_le Sel.laws Sel.oneStep
       (env := run.env X64.link) (placement := code.placement) (instrs := reactorInstrs run.stub)
       (asm := code.asm) run1 (start := 0) (reactorInstrs_pieceAt run.stub) (reactor_placed code code.codeIn) rfl
-    rw [show target.withPc (startState run.loaded) (Backend.SelTarget.codeAddr code.placement code.asm 0) =
-      startState run.loaded from by rw [code.start]; rfl] at ran1 within1
+    erw [show target.withPc (startState run.loaded) (Backend.SelTarget.codeAddr code.placement code.asm 0) =
+      startState run.loaded from by erw [code.start]; rfl] at ran1 within1
     rw [Nat.zero_add] at ran1
     have frame1 : code.InFrame (target.withPc final
         (Backend.SelTarget.codeAddr code.placement code.asm (initIndex run.rootBytes))) :=
@@ -419,12 +419,12 @@ def X64.reactorRun : ReactorRun X64.link where
         (by rw [code.initSym]; exact reactorInstrs_tail run.stub 1)
     refine ⟨steps1 + steps2, entry, by omega,
       by have := Nat.le_trans fewer1 (Nat.le_of_eq (prologue_length run.rootBytes))
-         simp only [reactorSteps]; omega,
+         simp only [reactorSteps, show X64.link.width = .w64 from rfl]; omega,
       by rw [Backend.SelTarget.stepN_add target (run.env X64.link) steps1 steps2 _, ran1, Option.bind_some]
          exact ran2,
       entered, world2.trans world1,
       (Memory.readBytes_congr fun i _ => bytes2 _ (Nat.le_add_right _ _)).trans root1,
-      SpWithin.append (within1.widen (by simp only [HeadlineRun.rootAddr]; omega) (Nat.le_refl _)) ran1
+      SpWithin.append (within1.widen (by simp only [HeadlineRun.rootAddr, show X64.link.width = .w64 from rfl, show target.retBytes = 8 from rfl]; omega) (Nat.le_refl _)) ran1
         (within2.widen (by simp only [target]; omega) (by simp only [HeadlineRun.rootAddr]; omega))⟩
   stepEnters {run} assumptions code reaches state frame atLoop := by
     obtain ⟨steps, entry, positive, fewer, ran, entered, world, bytes, within⟩ :=

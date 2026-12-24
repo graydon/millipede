@@ -25,7 +25,7 @@ open Millipede.Flat (BinOp Width)
 
 /-- A state that agrees with Lin is in the body of the frame. -/
 theorem Agrees.inBody {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
-    {lin : Lin.State (Loc t.Reg) 64} {mach : t.State} (agrees : t.Agrees ctx frameAt lin mach) :
+    {lin : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State} (agrees : t.Agrees ctx frameAt lin mach) :
     t.InBody frameAt.sp ctx.frame.stackBytes mach := by
   have := agrees.frameTop; have := agrees.aligned; have := ctx.frame.stackBytes_aligned
   exact ⟨agrees.sp, by omega, writable_sub agrees.stackWritable.2 agrees.stackWritable.1 (by omega),
@@ -33,14 +33,14 @@ theorem Agrees.inBody {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
 
 /-- The stack pointer of a state that agrees with Lin is within the call's stack. -/
 theorem Agrees.spIn {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
-    {lin : Lin.State (Loc t.Reg) 64} {mach : t.State} (agrees : t.Agrees ctx frameAt lin mach) :
+    {lin : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State} (agrees : t.Agrees ctx frameAt lin mach) :
     t.SpIn frameAt.low frameAt.top mach :=
   ⟨frameAt.sp, agrees.sp, agrees.stackWritable.1, by have := agrees.frameTop; omega⟩
 
 /-- A state that agrees with Lin agrees with it at any next address. -/
 theorem Agrees.withPc {t : SelTarget} (laws : t.Laws) {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
-    {lin : Lin.State (Loc t.Reg) 64} {mach : t.State} (agrees : t.Agrees ctx frameAt lin mach)
-    (addr : BitVec 64) : t.Agrees ctx frameAt lin (t.withPc mach addr) := by
+    {lin : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State} (agrees : t.Agrees ctx frameAt lin mach)
+    (addr : BitVec t.wordBits) : t.Agrees ctx frameAt lin (t.withPc mach addr) := by
   have spot : ∀ s, t.spotValue (t.withPc mach addr) s = t.spotValue mach s := fun s => by
     cases s <;> (simp only [spotValue, wordAt, load8, anyUndef, laws.regs_withPc, laws.mem_withPc,
       laws.undef_withPc]; try rfl)
@@ -68,13 +68,14 @@ theorem Laws.allocatable_ne {t : SelTarget} (laws : t.Laws) {r : t.Reg}
 /-! ## What a pattern writes -/
 /-- What a pattern of the instruction at `pc` that writes `dst` changes: registers as `RegOk`
 allows, frame words as `WordOk` allows, and not the stack pointer. -/
-def StepDone (t : SelTarget) (ctx : SelCtx t.Reg) (pc : Nat) (base : BitVec 64) (dst : Spot t.Reg)
+def StepDone (t : SelTarget) (ctx : SelCtx t.Reg) (pc : Nat) (base : BitVec t.wordBits)
+    (dst : Spot t.Reg)
     (state next : t.State) : Prop :=
   ∃ regs words, t.Writes regs words state next ∧ t.regs next t.sp = t.regs state t.sp ∧
     (∀ r ∈ regs, t.RegOk ctx pc dst state next r) ∧ (∀ w ∈ words, t.WordOk ctx.frame base dst w)
 
 /-- A pattern done as `PatDone` says is done as `StepDone` says. -/
-theorem PatDone.stepDone {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat} {base : BitVec 64}
+theorem PatDone.stepDone {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat} {base : BitVec t.wordBits}
     {dst : Spot t.Reg} {state next : t.State} (done : t.PatDone ctx pc base dst state next) :
     t.StepDone ctx pc base dst state next :=
   let ⟨regs, words, writes, noSp, regOk, wordOk⟩ := done
@@ -82,7 +83,7 @@ theorem PatDone.stepDone {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat} {base :
 
 /-- Selection's facts at an instruction of a function it accepts. -/
 structure StepAt (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) (frameAt : t.FrameAt)
-    (lin : Lin.State (Loc t.Reg) 64) (mach : t.State) (instr : Lin.Instr (Loc t.Reg))
+    (lin : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State) (instr : Lin.Instr (Loc t.Reg))
     (pat : List t.Instr) : Prop where
   /-- the function is selected -/
   sel : t.kit.select fn = .ok instrs
@@ -101,14 +102,14 @@ structure StepAt (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Inst
 in `mach`, to the pattern of `lin'`'s, in at most as many steps as the selected code has instructions,
 in a state that agrees with `lin'`. -/
 def Reaches (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) (frameAt : t.FrameAt)
-    (lin lin' : Lin.State (Loc t.Reg) 64) (mach : t.State) : Prop :=
+    (lin lin' : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State) : Prop :=
   ∃ mach' steps, steps ≤ instrs.length ∧
     t.CodeStepsIn instrs frameAt.low frameAt.top steps (t.patternStart fn lin.pc) mach
       (t.patternStart fn lin'.pc) mach' ∧ t.Agrees (t.kit.ctxOf fn) frameAt lin' mach'
 
 /-- Lin's state after an instruction that falls through and sets `dst` to `value`. -/
-def setNext {R : Type} [DecidableEq R] (lin : Lin.State (Loc R) 64) (dst : Loc R)
-    (value : BitVec 64) : Lin.State (Loc R) 64 :=
+def setNext {R : Type} {wordBits : Nat} [DecidableEq R] (lin : Lin.State (Loc R) wordBits)
+    (dst : Loc R) (value : BitVec wordBits) : Lin.State (Loc R) wordBits :=
   { lin with pc := lin.pc + 1, vals := Lin.setVal lin.vals dst value }
 
 /-- The successors of an instruction that falls through are the next instruction. -/
@@ -140,7 +141,7 @@ private theorem successors_of_defs {R : Type} (index : Loc R → Nat) (code : Li
 namespace StepAt
 
 variable {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr} {frameAt : t.FrameAt}
-  {lin : Lin.State (Loc t.Reg) 64} {mach : t.State} {instr : Lin.Instr (Loc t.Reg)}
+  {lin : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State} {instr : Lin.Instr (Loc t.Reg)}
   {pat : List t.Instr}
 
 /-- Every location the instruction reads or writes is one selection accepts. -/
@@ -186,8 +187,8 @@ theorem spotKept (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr 
     (sp : t.regs next t.sp = t.regs mach t.sp) {loc : Loc t.Reg}
     (ok : t.kit.locOk fn loc = true) (notReg : ∀ r, loc = .reg r → t.regs next r = t.regs mach r)
     (apart : ∀ n, loc = .stack n → ∀ w ∈ words,
-      frameAt.sp.toNat + (t.frameOf fn).spillOffset n + 8 ≤ w ∨
-        w + 8 ≤ frameAt.sp.toNat + (t.frameOf fn).spillOffset n) :
+      frameAt.sp.toNat + (t.frameOf fn).spillOffset n + t.wordBytes ≤ w ∨
+        w + t.wordBytes ≤ frameAt.sp.toNat + (t.frameOf fn).spillOffset n) :
     t.spotValue next ((t.kit.ctxOf fn).spot loc) = t.spotValue mach ((t.kit.ctxOf fn).spot loc) := by
   cases loc with
   | reg r => exact notReg r rfl
@@ -201,7 +202,7 @@ theorem spotKept (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr 
 /-- **A pattern that writes only scratch registers keeps agreement across a Lin step that writes
 no location and goes to a successor.** -/
 theorem reachesFlow (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
-    {lin' : Lin.State (Loc t.Reg) 64} {next : t.State} (noDefs : defsOf instr = [])
+    {lin' : Lin.State (Loc t.Reg) t.wordBits} {next : t.State} (noDefs : defsOf instr = [])
     (succ : lin'.pc ∈ successors (t.kit.ctxOf fn).live.code lin.pc
       (instrIndex t.kit.locIndex instr))
     (same : lin'.vals = lin.vals ∧ lin'.mem = lin.mem ∧ lin'.world = lin.world)
@@ -225,7 +226,7 @@ theorem reachesFlow (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach ins
 its start to the next pattern's, writing as `StepDone` allows and leaving `value` in the
 destination's spot, Lin's step to the next instruction with `dst` set to `value` is simulated. -/
 theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
-    {dst : Loc t.Reg} {value : BitVec 64} {next : t.State} (defs : defsOf instr = [dst])
+    {dst : Loc t.Reg} {value : BitVec t.wordBits} {next : t.State} (defs : defsOf instr = [dst])
     {steps : Nat} (le : steps ≤ pat.length)
     (run : t.CodeStepsIn instrs frameAt.low frameAt.top steps (t.patternStart fn lin.pc) mach
       (t.patternStart fn (lin.pc + 1)) next)
@@ -235,7 +236,9 @@ theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach inst
   obtain ⟨regs, words, writes, sp, regOk, wordOk⟩ := done
   have ok := select_ok h.sel
   have dstOk := h.locOk (loc := dst) (.inr (by simp [defs]))
+  have hwb : (t.frameOf fn).wordBytes = t.wordBytes := laws.frameConv_wordBytes
   have fw := frame_words (t.frameOf fn)
+  simp only [hwb] at fw
   have frameTop := h.agrees.frameTop
   have succ : lin.pc + 1 ∈ successors (t.kit.ctxOf fn).live.code lin.pc
       (instrIndex t.kit.locIndex instr) := by rw [successors_of_defs _ _ _ defs]; simp
@@ -256,8 +259,8 @@ theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach inst
       | .inr (.inr (.inr (.inl h'))) => absurd isCallee h'.2
       | .inr (.inr (.inr (.inr h'))) => .inr h',
     fun w hw => (wordIn w hw).elim
-      (fun ⟨n, hdst, _⟩ => let _ := ((locOk_spot laws dstOk).2.2 n hdst).2; ⟨by omega, by rw [ctxOf_frame]; omega⟩)
-      (fun ⟨i, lt, _⟩ => let _ := fw.2.2.1 i lt; ⟨by omega, by rw [ctxOf_frame]; omega⟩)⟩, sp⟩
+      (fun ⟨n, hdst, _⟩ => let _ := ((locOk_spot laws dstOk).2.2 n hdst).2; ⟨by simp only [hwb] at *; omega, by rw [ctxOf_frame]; simp only [hwb] at *; omega⟩)
+      (fun ⟨i, lt, _⟩ => let _ := fw.2.2.1 i lt; ⟨by simp only [hwb] at *; omega, by rw [ctxOf_frame]; simp only [hwb] at *; omega⟩)⟩, sp⟩
     ⟨rfl, rfl⟩ fun loc live => ?_⟩
   by_cases isDst : loc = dst
   · subst isDst; simpa [setNext, Lin.setVal] using holds
@@ -280,8 +283,8 @@ theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach inst
   · subst e
     have spill := (locOk_spot laws locOk).2.2 n rfl
     rcases wordIn w hw with ⟨n', rfl, rfl⟩ | ⟨i, lt, rfl⟩
-    · have := fw.2.1 n n' fun e => isDst (e ▸ rfl); omega
-    · have := (fw.1 i n).resolve_right (by omega); omega
+    · have := fw.2.1 n n' fun e => isDst (e ▸ rfl); simp only [hwb] at *; omega
+    · have := (fw.1 i n).resolve_right (by simp only [hwb] at *; omega); simp only [hwb] at *; omega
 
 /-- A register live after the instruction holds a value, unless the instruction writes it. -/
 theorem keptHeld (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
@@ -351,7 +354,7 @@ theorem step_bin (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {op :
   have y := h.operand laws rhs (by simp [usesOf])
   obtain ⟨steps, next, le, run, sp, value, done⟩ := patterns.bin_runs (t.kit.ctxOf fn) lin.pc frameAt.sp mach
     dst op lhs rhs _ _ h.agrees.inBody (h.dstOk (.inr (List.mem_singleton.mpr rfl))) x.1 y.1 x.2 y.2
-    (h.keptHeld laws rfl) (h.saveSlots laws)
+    (h.keptHeld laws rfl) (h.saveSlots laws) laws.frameConv_wordBytes
   rw [selected] at run
   -- the pattern's run over its own list runs in the selected code, with its labels where it put them
   have lifted := (run.lift h.at_ (pattern_labels laws patterns h.sel h.get (by simp) h.selected)).widen
@@ -364,7 +367,7 @@ theorem step_bin (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {op :
 /-- **The pattern of `frameAddr` simulates Lin's step.** -/
 theorem step_frameAddr (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {offset : Nat}
     (h : t.StepAt fn instrs frameAt lin mach (.frameAddr dst offset) pat) :
-    t.Reaches fn instrs frameAt lin (setNext lin dst (BitVec.ofNat 64
+    t.Reaches fn instrs frameAt lin (setNext lin dst (BitVec.ofNat t.wordBits
       (frameAt.top - (t.frameOf fn).stackBytes + (t.frameOf fn).dataOffset + offset))) mach := by
   obtain ⟨next, run, value, done⟩ := patterns.frameAddr_runs (t.kit.ctxOf fn) lin.pc frameAt.sp mach
     dst _ pat h.selected h.agrees.inBody (h.dstOk (.inr (List.mem_singleton.mpr rfl)))
@@ -377,8 +380,8 @@ theorem step_frameAddr (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg}
 /-- **The pattern of a load simulates Lin's step.** -/
 theorem step_load (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {width : Width}
     {addr : Lin.Operand (Loc t.Reg)} {offset : Nat}
-    (h : t.StepAt fn instrs frameAt lin mach (.load dst width addr offset) pat) {value : BitVec 64}
-    (load : loadWord 64 lin.mem width.bytes (effectiveAddr (addr.eval lin.vals) offset) = some value) :
+    (h : t.StepAt fn instrs frameAt lin mach (.load dst width addr offset) pat) {value : BitVec t.wordBits}
+    (load : loadWord t.wordBits lin.mem width.bytes (effectiveAddr (addr.eval lin.vals) offset) = some value) :
     t.Reaches fn instrs frameAt lin (setNext lin dst value) mach := by
   have a := h.operand laws addr (by simp [usesOf])
   obtain ⟨next, run, held, done⟩ := patterns.load_runs (t.kit.ctxOf fn) lin.pc frameAt.sp mach dst
@@ -390,8 +393,8 @@ theorem step_load (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {wid
 theorem step_loadIdx (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {width : Width}
     {b i : Lin.Operand (Loc t.Reg)} {scale offset : Nat}
     (h : t.StepAt fn instrs frameAt lin mach (.loadIdx dst width b i scale offset) pat)
-    {value : BitVec 64}
-    (load : loadWord 64 lin.mem width.bytes (Lin.indexedAddr (b.eval lin.vals) (i.eval lin.vals)
+    {value : BitVec t.wordBits}
+    (load : loadWord t.wordBits lin.mem width.bytes (Lin.indexedAddr (b.eval lin.vals) (i.eval lin.vals)
       scale offset) = some value) :
     t.Reaches fn instrs frameAt lin (setNext lin dst value) mach := by
   have x := h.operand laws b (by simp [usesOf])
@@ -406,7 +409,7 @@ stores `value` at `addr` does, and changes only scratch registers, simulates its
 theorem step_storeAt (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
     (defs : defsOf instr = [])
     (falls : ∀ (index : Loc t.Reg → Nat) code pc, successors code pc (instrIndex index instr) = [pc + 1])
-    {width : Width} {addr : Nat} {value : BitVec 64} {linMem : Memory}
+    {width : Width} {addr : Nat} {value : BitVec t.wordBits} {linMem : Memory}
     (store : storeWord lin.mem width.bytes addr value = some linMem)
     (runs : ∀ machMem, storeWord (t.mem mach) width.bytes addr value = some machMem →
       ∃ next, t.Straight pat mach next ∧ t.mem next = machMem ∧ (∀ a, t.undef next a = false) ∧
@@ -429,7 +432,7 @@ theorem step_storeAt (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach in
     have priv : frameAt.Private (t.kit.ctxOf fn).frame (frameAt.sp.toNat + (t.frameOf fn).spillOffset n) :=
       ⟨by omega, by rw [ctxOf_frame]; omega⟩
     simp only [SelCtx.spot, ctxOf_frame, spotValue, run.sp.trans h.agrees.sp, h.agrees.sp, Option.bind_some, wordAt,
-      wordAt_addr frameAt.sp (show frameAt.sp.toNat + (t.frameOf fn).spillOffset n < 2 ^ 64 by rw [ctxOf_frame] at frameTop; omega)]
+      wordAt_addr frameAt.sp (show frameAt.sp.toNat + (t.frameOf fn).spillOffset n < 2 ^ t.wordBits by rw [ctxOf_frame] at frameTop; omega)]
     exact load8_congr (by rw [mem, storeWord_some.mp machStore |>.2]; rfl)
       (fun i lt => by rw [mem]; exact hiddenKept _ (FrameAt.private_byte priv (by omega) (by omega) frameTop h.agrees.stackWritable.1).2.1)
       (fun i _ => by simp [defined, h.agrees.defined])
@@ -535,17 +538,19 @@ theorem step_jnz (laws : t.Laws) (patterns : t.Patterns) {cond : Lin.Operand (Lo
   cases cond with
   | imm value =>
     simp only [SelKit.selectInstr, SelCtx.src, Except.ok.injEq] at selected
-    have word : (BitVec.ofNat 64 value = 0) ↔ wordOf value = 0 := by
+    have word : (BitVec.ofNat t.wordBits value = 0) ↔ wordOf value t.wordBits = 0 := by
       simp [BitVec.toNat_eq, wordOf]
     split at selected
     · -- the condition is zero: no code, and Lin falls through
       rename_i zero
-      have pcNext : next = lin.pc + 1 := by simpa [Lin.Operand.eval, word.mpr zero] using target
+      have pcNext : next = lin.pc + 1 := by
+        simpa [Lin.Operand.eval, word.mpr (laws.wordBits_kit ▸ zero)] using target
       subst pcNext
       exact h.reachesFlow laws rfl (by simp [successors, instrIndex]) ⟨rfl, rfl, rfl⟩
         (Nat.zero_le _) (by rw [h.next, ← selected]; exact .refl _ _) ⟨[], .refl _, by simp⟩ rfl
     · rename_i nonzero
-      have nz : ¬ BitVec.ofNat 64 value = 0 := fun e => nonzero (word.mp e)
+      have nz : ¬ BitVec.ofNat t.wordBits value = 0 := fun e =>
+        nonzero (laws.wordBits_kit.symm ▸ word.mp e)
       exact h.cond laws patterns (taken := true) (.inr (.inl ⟨_, rfl⟩)) ⟨[], t.kit.jmp l, mach,
         selected.symm, .nil _, .inr ⟨laws.ctl_jmp _, rfl⟩, [], .refl _, by simp⟩
         (by simp only [Lin.Operand.eval, ne_eq, nz, not_false_eq_true, ite_true] at target
@@ -591,7 +596,7 @@ agrees with a Lin state at the start of the pattern of Lin's next instruction, `
 the selected instructions to the start of the pattern of the instruction after Lin's step, in a
 state that agrees with Lin's state there. -/
 theorem selectStep {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
-    (frameAt : t.FrameAt) (junk : Nat → Loc t.Reg → Word 64) {lin lin' : Lin.State (Loc t.Reg) 64}
+    (frameAt : t.FrameAt) (junk : Nat → Loc t.Reg → Word t.wordBits) {lin lin' : Lin.State (Loc t.Reg) t.wordBits}
     {mach : t.State} (sel : t.kit.select image.fn = .ok image.instrs)
     (agrees : t.Agrees (t.kit.ctxOf image.fn) frameAt lin mach)
     (straight : (image.fn.code[lin.pc]?).any instrStraight = true)
@@ -609,7 +614,7 @@ theorem selectStep {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (imag
   have ofNext : ∀ {vals}, some (lin.next vals) = some (.running lin') →
       lin' = { lin with pc := lin.pc + 1, vals } := fun e => by
     simp only [Lin.State.next, Option.some.injEq, Lin.Config.running.injEq] at e; exact e.symm
-  have ofMap : ∀ {α} {o : Option α} {f : α → Lin.State (Loc t.Reg) 64},
+  have ofMap : ∀ {α} {o : Option α} {f : α → Lin.State (Loc t.Reg) t.wordBits},
       o.map (fun x => Lin.Config.running (f x)) = some (.running lin') →
       ∃ x, o = some x ∧ lin' = f x := fun e => by
     obtain ⟨x, hx, h⟩ := Option.map_eq_some_iff.mp e; cases h; exact ⟨x, hx, rfl⟩

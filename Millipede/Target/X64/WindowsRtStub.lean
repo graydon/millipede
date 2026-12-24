@@ -444,15 +444,23 @@ theorem canonicalCalls_keepsRegions {core : Core.Env} {sigs : String → Option 
     {outcome : CallOutcome 64}
     (hcall : Link.canonicalCalls .w64 core sigs sym world args mem = some outcome) :
     outcome.mem.regions = mem.regions := by
-  simp only [Link.canonicalCalls, bind, Option.bind_eq_some_iff, Except.toOption] at hcall
-  obtain ⟨_, _, _, _, _, _, rest⟩ := hcall
-  split at rest; · cases rest
-  simp only [Option.bind_eq_some_iff] at rest
-  obtain ⟨_, _, rest⟩ := rest
-  split at rest; · cases rest
-  simp only [Link.canonicalOutcome, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at rest
-  obtain ⟨_, writtenOk, _, placedOk, rfl⟩ := rest
-  exact (Link.placeResult_regions placedOk).trans (Link.writeFinals_regions writtenOk)
+  dsimp only [Link.canonicalCalls] at hcall
+  cases hs : sigs sym <;> simp [hs] at hcall
+  cases hc : (Lower.Convention.ofSig .w64 _).toOption <;> rw [hc] at hcall <;> simp at hcall
+  cases hv : Link.decodeArgs .w64 mem _ _ _ <;> rw [hv] at hcall <;> simp at hcall
+  obtain ⟨_, hcall⟩ := hcall
+  cases hres : core sym _ world with
+  | none => rw [hres] at hcall; simp at hcall
+  | some res =>
+    rw [hres] at hcall; simp at hcall
+    by_cases hp : List.isPrefixOf world res.world = false
+    · simp [hp, Option.bind] at hcall
+    · simp [hp] at hcall
+      dsimp only [Link.canonicalOutcome] at hcall
+      cases hw : Link.writeFinals _ _ _ _ _ <;> rw [hw] at hcall <;> simp at hcall
+      cases hp' : Link.placeResult _ _ _ _ _ _ <;> rw [hp'] at hcall <;> simp at hcall
+      cases hcall
+      exact (Link.placeResult_regions hp').trans (Link.writeFinals_regions hw)
 
 private theorem declareFns_generic_meta (toolchain
   : Toolchain) (scope : Driver.DeclScope toolchain) :

@@ -328,7 +328,8 @@ theorem reactor_addr_loop (code : ReactorCode link run) :
       codeAddr code.placement code.asm (loopIndex run.rootBytes + 1) := by
   have assembled : assemble (reactorInstrs run.stub) = .ok code.asm := by
     simpa only [show link.assemble = target.assemble from rfl,
-      show target.assemble = assemble from rfl, link_reactorInstrs] using code.assembled
+      show target.assemble = assemble from rfl, link_reactorInstrs,
+      show link.width = .w64 from rfl] using code.assembled
   rw [show ∀ l, assemble l = (fixedAsm (asmLong l)).assemble l from fun _ => rfl] at assembled
   rw [Backend.FixedAsm.codeAddr_succ assembled (reactorInstrs_tail run.stub 2) code.placement]
   simp [fixedAsm]
@@ -385,7 +386,7 @@ theorem reactor_enter (assumptions : run.Assumptions link.target) (code : Reacto
       pc := codeAddr code.placement code.asm (pc + 1) }
   have frameMid : code.InFrame mid := inFrame_setA0 frame _ _
   obtain ⟨entry, stepped, entered, world, bytes, within⟩ := ReactorCode.call_enters (L := link) laws
-    patterns code fits reaches (reactor_aligned assumptions code) (by decide) frameMid rfl
+    patterns code fits reaches (reactor_aligned assumptions code) (by decide) (by decide) frameMid rfl
     getCall ⟨.a0, rfl, by show mid.get .a0 = _; rw [get_setA0_self, value]⟩
   obtain ⟨-, -, below, -, root⟩ := fits
   have ran1 : link.stepN (run.env link) 1 state = some mid := by

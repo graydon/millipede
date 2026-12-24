@@ -22,7 +22,8 @@ namespace Millipede.RV64
 theorem patterns : target.Patterns where
   moveTo_runs := moveTo_runs
   moveTo_noLabels := moveTo_noLabels
-  bin_runs := bin_runs
+  bin_runs ctx pc base state dst op lhs rhs x y hin hdst hlhs hrhs hx hy hkept hneeds _ :=
+    bin_runs ctx pc base state dst op lhs rhs x y hin hdst hlhs hrhs hx hy hkept hneeds
   bin_labels := bin_labels
   frameAddr_runs := frameAddr_runs
   load_runs := load_runs

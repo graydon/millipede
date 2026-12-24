@@ -81,7 +81,8 @@ theorem writable_sub {mem : Memory} {addr count at_ size : Nat}
     rwa [show addr + (at_ + i - addr) = at_ + i by omega] at this
 
 /-- A store succeeds exactly at writable bytes, and writes the word's bytes. -/
-theorem storeWord_some {mem mem' : Memory} {count addr : Nat} {value : BitVec 64} :
+theorem storeWord_some {wordBits : Nat} {mem mem' : Memory} {count addr : Nat}
+    {value : BitVec wordBits} :
     storeWord mem count addr value = some mem' ↔
       mem.writable addr count = true ∧ mem' = mem.writeNat addr count value.toNat := by
   unfold storeWord
@@ -91,36 +92,43 @@ theorem storeWord_some {mem mem' : Memory} {count addr : Nat} {value : BitVec 64
 
 /-! ## Reading the machine's words -/
 
-/-- An eight-byte load depends only on the regions and on the bytes it reads and their marks. -/
+/-- A word load depends only on the regions and on the bytes it reads and their marks. -/
 theorem load8_congr {t : SelTarget} {state state' : t.State} {addr : Nat}
     (regions : (t.mem state').regions = (t.mem state).regions)
-    (bytes : ∀ i, i < 8 → (t.mem state').bytes (addr + i) = (t.mem state).bytes (addr + i))
-    (marks : ∀ i, i < 8 → t.undef state' (addr + i) = t.undef state (addr + i)) :
+    (bytes : ∀ i, i < t.wordBytes → (t.mem state').bytes (addr + i) = (t.mem state).bytes (addr + i))
+    (marks : ∀ i, i < t.wordBytes → t.undef state' (addr + i) = t.undef state (addr + i)) :
     t.load8 state' addr = t.load8 state addr := by
-  have undef : t.anyUndef state' addr 8 = t.anyUndef state addr 8 := Bool.eq_iff_iff.mpr (by
-    simp only [anyUndef, List.any_eq_true, List.mem_range]
-    exact exists_congr fun i => and_congr_right fun lt => by rw [marks i lt])
+  have undef : t.anyUndef state' addr t.wordBytes = t.anyUndef state addr t.wordBytes :=
+    Bool.eq_iff_iff.mpr (by
+      simp only [anyUndef, List.any_eq_true, List.mem_range]
+      exact exists_congr fun i => and_congr_right fun lt => by rw [marks i lt])
   simp [load8, loadWord, (access_of_regions regions _ _).1, readNat_congr bytes, undef]
 
 /-- The address of a frame word, when it does not wrap. -/
-theorem wordAt_addr (base : BitVec 64) {offset : Nat} (fits : base.toNat + offset < 2 ^ 64) :
-    (base + BitVec.ofNat 64 offset).toNat = base.toNat + offset := by
-  rw [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
+theorem wordAt_addr {wordBits : Nat} (base : BitVec wordBits) {offset : Nat}
+    (fits : base.toNat + offset < 2 ^ wordBits) :
+    (base + BitVec.ofNat wordBits offset).toNat = base.toNat + offset := by
+  rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : offset < 2 ^ wordBits),
+    Nat.mod_eq_of_lt fits]
 
-/-- A natural number below `2^64` converts back unchanged from a 64-bit word. -/
-theorem ofNat_toNat_of_lt {n : Nat} (lt : n < 2 ^ 64) : (BitVec.ofNat 64 n).toNat = n := by
+/-- A natural number below `2^wordBits` converts back unchanged from a `wordBits`-bit word. -/
+theorem ofNat_toNat_of_lt {wordBits n : Nat} (lt : n < 2 ^ wordBits) :
+    (BitVec.ofNat wordBits n).toNat = n := by
   rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt]
 
-/-- Subtracting a small constant from a 64-bit word and adding it back recovers the value. -/
-theorem sub_ofNat_toNat_add (sp : BitVec 64) {k : Nat} (le : k ≤ sp.toNat) :
-    (sp - BitVec.ofNat 64 k).toNat + k = sp.toNat := by
-  have := sp.isLt; rw [BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
+/-- Subtracting a small constant from a word and adding it back recovers the value. -/
+theorem sub_ofNat_toNat_add {wordBits : Nat} (sp : BitVec wordBits) {k : Nat} (le : k ≤ sp.toNat) :
+    (sp - BitVec.ofNat wordBits k).toNat + k = sp.toNat := by
+  have := sp.isLt
+  rw [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : k < 2 ^ wordBits),
+    Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
+  omega
 
 /-- A machine load reads the word Lin's load reads, when Lin's memory is a view of the machine's. -/
-theorem MemView.loadWord_eq {linMem machMem : Memory} {hidden : Nat → Bool}
-    (view : MemView linMem machMem hidden) {count addr : Nat} {value : BitVec 64}
-    (load : loadWord 64 linMem count addr = some value) :
-    loadWord 64 machMem count addr = some value := by
+theorem MemView.loadWord_eq {wordBits : Nat} {linMem machMem : Memory} {hidden : Nat → Bool}
+    (view : MemView linMem machMem hidden) {count addr : Nat} {value : BitVec wordBits}
+    (load : loadWord wordBits linMem count addr = some value) :
+    loadWord wordBits machMem count addr = some value := by
   simp only [loadWord] at load ⊢
   split at load
   · have each := fun i (lt : i < count) => view.readable _ (readable_iff.mp ‹_› i lt)
@@ -182,11 +190,11 @@ theorem mem_eq {regs : List t.Reg} {state next : t.State} (writes : t.Writes reg
 /-- A frame word whose address is apart from every word written reads as it did, when the stack
 pointer is kept and every byte is defined. -/
 theorem slot_apart {regs : List t.Reg} {words : List Nat} {state next : t.State}
-    (writes : t.Writes regs words state next) {base : BitVec 64}
+    (writes : t.Writes regs words state next) {base : BitVec t.wordBits}
     (spNext : t.regs next t.sp = some base) (sp : t.regs state t.sp = some base)
     (defined : ∀ a, t.undef state a = false) {offset : Nat}
-    (apart : ∀ w ∈ words, (base + BitVec.ofNat 64 offset).toNat + 8 ≤ w ∨
-      w + 8 ≤ (base + BitVec.ofNat 64 offset).toNat) :
+    (apart : ∀ w ∈ words, (base + BitVec.ofNat t.wordBits offset).toNat + t.wordBytes ≤ w ∨
+      w + t.wordBytes ≤ (base + BitVec.ofNat t.wordBits offset).toNat) :
     t.spotValue next (.slot offset) = t.spotValue state (.slot offset) := by
   simp only [spotValue, spNext, sp, Option.bind_some, wordAt]
   exact load8_congr writes.regions (fun i lt => writes.bytes _ fun w hw => by
@@ -221,7 +229,7 @@ theorem inStack_hidden {frameAt : t.FrameAt} {frame : Frame t.Reg} {a : Nat}
 
 /-- A byte of a private word is in the call's stack, hidden from Lin and outside the saved area. -/
 theorem private_byte {frameAt : t.FrameAt} {frame : Frame t.Reg} {w a : Nat}
-    (priv : frameAt.Private frame w) (low : w ≤ a) (high : a < w + 8)
+    (priv : frameAt.Private frame w) (low : w ≤ a) (high : a < w + t.wordBytes)
     (frameTop : frameAt.sp.toNat + frame.stackBytes = frameAt.top)
     (below : frameAt.low ≤ frameAt.sp.toNat) :
     frameAt.inStack a = true ∧ frameAt.hidden frame a = true ∧ frameAt.savedArea frame a = false := by
@@ -267,7 +275,7 @@ structure PrivateWrites (t : SelTarget) (ctx : SelCtx t.Reg) (frameAt : t.FrameA
 /-- **Agreement survives code that writes registers and private words of the frame**, when Lin's
 memory and events are kept and every location live after holds its word. -/
 theorem Agrees.of_writes {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
-    {lin lin' : Lin.State (Loc t.Reg) 64} {mach next : t.State}
+    {lin lin' : Lin.State (Loc t.Reg) t.wordBits} {mach next : t.State}
     (agrees : t.Agrees ctx frameAt lin mach) (pw : t.PrivateWrites ctx frameAt mach next)
     (same : lin'.mem = lin.mem ∧ lin'.world = lin.world)
     (live : ∀ loc, (ctx.live.liveBefore lin'.pc).contains (t.kit.locIndex loc) = true →
@@ -275,9 +283,9 @@ theorem Agrees.of_writes {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.Frame
     t.Agrees ctx frameAt lin' next := by
   obtain ⟨⟨regs, words, writes, saved, priv⟩, sp⟩ := pw
   -- a byte outside the stack, or in the data block, or in the saved area, is in no word written
-  have privByte := fun w hw a (low : w ≤ a) (high : a < w + 8) =>
+  have privByte := fun w hw a (low : w ≤ a) (high : a < w + t.wordBytes) =>
     FrameAt.private_byte (priv w hw) low high agrees.frameTop agrees.stackWritable.1
-  have kept : ∀ a, (∀ w ∈ words, ¬ (w ≤ a ∧ a < w + 8)) → (t.mem next).bytes a = (t.mem mach).bytes a :=
+  have kept : ∀ a, (∀ w ∈ words, ¬ (w ≤ a ∧ a < w + t.wordBytes)) → (t.mem next).bytes a = (t.mem mach).bytes a :=
     fun a h => writes.bytes a fun w hw => by have := h w hw; omega
   have access := access_of_regions writes.regions
   refine
@@ -309,7 +317,8 @@ theorem Agrees.of_writes {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.Frame
 state with its memory, the stack pointer and the callee-saved registers kept and no byte
 undefined agrees with Lin's state after the store when every live location holds its word. -/
 theorem Agrees.of_linStore {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
-    {lin lin' : Lin.State (Loc t.Reg) 64} {mach : t.State} {count addr : Nat} {value : BitVec 64}
+    {lin lin' : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State} {count addr : Nat}
+    {value : BitVec t.wordBits}
     (agrees : t.Agrees ctx frameAt lin mach)
     (store : storeWord lin.mem count addr value = some lin'.mem) :
     ∃ machMem, storeWord (t.mem mach) count addr value = some machMem ∧

@@ -64,8 +64,8 @@ theorem run_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Settin
 
 /-- A step of Lin that goes on runs an instruction that neither calls nor returns, a call or a
 system call. -/
-theorem step_running_kind {L : Type} [DecidableEq L] {setting : Lin.Setting L 64}
-    {code : List (Lin.Instr L)} {state state' : Lin.State L 64}
+theorem step_running_kind {L : Type} [DecidableEq L] {wordBits : Nat} {setting : Lin.Setting L wordBits}
+    {code : List (Lin.Instr L)} {state state' : Lin.State L wordBits}
     (hstep : Lin.step setting code state = some (.running state')) :
     (code[state.pc]?).any instrStraight = true ∨
       (∃ sym args dsts cCall, code[state.pc]? = some (.call sym args dsts cCall)) ∨
@@ -85,10 +85,10 @@ which a potential of the code bounds by the cost Lin's run charges. The proof is
 Lin's steps. -/
 theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
     (placed : t.SelPlaced image) (run : t.EntryRun) (headed : t.State)
-    (room : t.stackNeed image.placement image.fn ≤ run.sp.toNat) {last out : Lin.Returned 64}
+    (room : t.stackNeed image.placement image.fn ≤ run.sp.toNat) {last out : Lin.Returned t.wordBits}
     (hleave : Lin.Config.leave (L := Loc t.Reg) (t.dataAddrAt (t.frameOf image.fn) run.sp)
       (t.frameOf image.fn).dataBytes (.returned last) = .returned out) :
-    ∀ (count : Nat) (lin : Lin.State (Loc t.Reg) 64) (mach : t.State),
+    ∀ (count : Nat) (lin : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State),
       t.AtPattern image (run.frameAt (t.frameOf image.fn) (t.stackNeed image.placement image.fn)
         headed) lin mach →
       Lin.runSteps (run.setting image) image.fn.code count (.running lin) = some (.returned last) →
@@ -197,7 +197,7 @@ theorem select_correct_within (t : SelTarget) (laws : t.Laws) (patterns : t.Patt
       (Nat.le_add_right _ _) (addr := placement.codeBase) ⟨hentry, hview, hdefined⟩ hlin
   obtain ⟨first, firstLe, hfirst, withinFirst⟩ := prologue.machine laws (placed.placedIn hcode)
     hentry.running agrees.spIn
-  rw [show SelTarget.codeAddr placement asm 0 = t.pc entry by
+  rw [show SelTarget.codeAddr placement asm 0 t.wordBits = t.pc entry by
     rw [hentry.pc, SelTarget.codeAddr, laws.offset_zero _ _ hasm, Nat.add_zero], laws.withPc_pc]
     at hfirst withinFirst
   -- the body, from Lin's first instruction

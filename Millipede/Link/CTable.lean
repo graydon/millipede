@@ -39,22 +39,23 @@ namespace Millipede.Link
 
 /-- The entry of the C function `sym` called at `sig`, at the address `addr` gives `sym`, which
 must be below `2^64`. -/
-def cEntryOf (addr : String → Option Nat) (site : String × Core.Sig) : Except String CEntry := do
+def cEntryOf (addr : String → Option Nat) (site : String × Core.Sig) (width : Core.Width := .w64) :
+    Except String CEntry := do
   let some address := addr site.1
     | throw s!"no address for the C function {site.1}"
-  unless address < 2 ^ 64 do
+  unless address < 2 ^ width.bits do
     throw s!"the address of the C function {site.1} is out of range"
-  CEntry.ofSig address site.1 site.2
+  CEntry.ofSig address site.1 site.2 width
 
 /-- The table of C entries for C functions called at signatures: each at the address `addr` gives
 its symbol, `CEntry.ofSig` of the signature. It is refused when a symbol has no address, a
 signature cannot cross a call, or two calls at one address differ in their symbol or signature,
 because the machine finds an entry by its address alone. -/
-def cEntries (addr : String → Option Nat) (calls : List (String × Core.Sig)) :
-    Except String (List CEntry) := do
+def cEntries (addr : String → Option Nat) (calls : List (String × Core.Sig))
+    (width : Core.Width := .w64) : Except String (List CEntry) := do
   unless calls.all (fun site => calls.all fun other => addr site.1 != addr other.1 || site == other) do
     throw "two C functions, or one at two signatures, have one address"
-  calls.mapM (cEntryOf addr)
+  calls.mapM (cEntryOf addr · width)
 
 /-- The address of a symbol as a run gives it: where the linker placed it in the built image, or the
 address the link gave a C function, plus the load bias of a position independent image. -/
@@ -113,9 +114,9 @@ theorem Build.cAddress_osApart {toolchain : Toolchain} {units : List CompiledUni
 /-- An entry `cEntryOf` makes is at the address of its symbol, below `2^64`, and is the entry
 `CEntry.ofSig` makes there. -/
 theorem cEntryOf_ok {addr : String → Option Nat} {site : String × Core.Sig} {entry : CEntry}
-    (made : cEntryOf addr site = .ok entry) :
-    addr site.1 = some entry.addr ∧ entry.addr < 2 ^ 64 ∧
-      CEntry.ofSig entry.addr site.1 site.2 = .ok entry := by
+    {width : Core.Width} (made : cEntryOf addr site width = .ok entry) :
+    addr site.1 = some entry.addr ∧ entry.addr < 2 ^ width.bits ∧
+      CEntry.ofSig entry.addr site.1 site.2 width = .ok entry := by
   unfold cEntryOf at made
   cases found : addr site.1 with
   | none => simp [found, Bytes.throw_eq_ok] at made
@@ -133,10 +134,10 @@ theorem cEntryOf_ok {addr : String → Option Nat} {site : String × Core.Sig} {
 `2^64`, which `CEntry.ofSig` makes there, each entry is at the address of a call's symbol, and
 two entries at one address are one. This is proof-only evidence. -/
 structure CEntries.Facts (addr : String → Option Nat) (calls : List (String × Core.Sig))
-    (entries : List CEntry) : Prop where
+    (entries : List CEntry) (width : Core.Width := .w64) : Prop where
   /-- each call has its entry -/
   site : ∀ site ∈ calls, ∃ entry ∈ entries, addr site.1 = some entry.addr ∧
-    entry.addr < 2 ^ 64 ∧ CEntry.ofSig entry.addr site.1 site.2 = .ok entry
+    entry.addr < 2 ^ width.bits ∧ CEntry.ofSig entry.addr site.1 site.2 width = .ok entry
   /-- each entry is at the address of a call's symbol -/
   placed : ∀ entry ∈ entries, ∃ site ∈ calls, addr site.1 = some entry.addr
   /-- two entries at one address are one -/
@@ -146,8 +147,8 @@ structure CEntries.Facts (addr : String → Option Nat) (calls : List (String ×
 by `Linker.mapM_ok_result`, and two calls whose symbols have one address are one call, by the
 check of the table, so their entries are one. -/
 theorem cEntries_facts {addr : String → Option Nat} {calls : List (String × Core.Sig)}
-    {entries : List CEntry} (made : cEntries addr calls = .ok entries) :
-    CEntries.Facts addr calls entries := by
+    {entries : List CEntry} {width : Core.Width} (made : cEntries addr calls width = .ok entries) :
+    CEntries.Facts addr calls entries width := by
   unfold cEntries at made
   simp only [Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok] at made
   obtain ⟨distinct, made⟩ | ⟨-, _, ⟨⟩, -⟩ := made
@@ -186,7 +187,7 @@ def Headline.CStatement (L : LinkTarget) : Prop :=
     Headline.CAssumptions L.target meaning cUnits units cSymbols entry built oracle config loaded
       sourceStart →
     (∀ steps, Steps L.toolchain units steps → CallSites L.toolchain steps calls) →
-    cEntries (built.cAddress L.toolchain config) calls = .ok entries →
+    cEntries (built.cAddress L.toolchain config) calls L.width = .ok entries →
       Headline.Holds (sourceReactor L.target meaning entry oracle)
         (L.semanticsC oracle loaded entries) sourceStart (L.start loaded)
         (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0)

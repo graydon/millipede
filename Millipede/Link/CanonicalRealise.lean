@@ -24,9 +24,10 @@ open Millipede.Lower
 
 /-- A Core meaning of a function of signature `sig` gives only results that a call can write as
 its outcome: whatever it gives back for a well-formed call is `Representable`. This is a `Prop`. -/
-def MeaningRepresentable (sig : Core.Sig) (meaning : Core.FnMeaning) : Prop :=
-  ∀ call : CallSite, call.sig = sig → call.Ok → ∀ (world : World) (r : Core.CallResult),
-    meaning call.vals world = some r → Representable call r
+def MeaningRepresentable (sig : Core.Sig) (meaning : Core.FnMeaning) (width : Core.Width := .w64) :
+    Prop :=
+  ∀ call : CallSite, call.sig = sig → call.Ok width → ∀ (world : World) (r : Core.CallResult),
+    meaning call.vals world = some r → Representable call r width
 
 /-- The class of a parameter passed as a word gives the parameter type's size. -/
 theorem ParamClass.ofTy_word {width : Core.Width} {index : Nat} {ty : Core.Ty} {bytes : Nat}
@@ -62,8 +63,9 @@ theorem paramClasses_word_sizes {width : Core.Width} :
     · exact paramClasses_word_sizes restOk bytes ty' later
 
 /-- Numbers below a machine word made words and read back are the numbers. -/
-theorem map_toNat_ofNat : ∀ {words : List Nat}, (∀ word ∈ words, word < 2 ^ 64) →
-    (words.map (BitVec.ofNat 64)).map BitVec.toNat = words
+theorem map_toNat_ofNat {wordBits : Nat} : ∀ {words : List Nat},
+    (∀ word ∈ words, word < 2 ^ wordBits) →
+    (words.map (BitVec.ofNat wordBits)).map BitVec.toNat = words
   | [], _ => rfl
   | word :: _, small => by
     simp only [List.map_cons, List.cons.injEq, BitVec.toNat_ofNat]
@@ -74,26 +76,29 @@ theorem map_toNat_ofNat : ∀ {words : List Nat}, (∀ word ∈ words, word < 2 
 convention, the Core arguments its words represent, and the Core result whose canonical outcome
 it is. This is proof-only evidence. -/
 structure CanonicalCall (core : Core.Env) (sigs : String → Option Core.Sig) (sym : String)
-    (world : World) (call : CallSite) (outcome : CallOutcome 64) : Prop where
+    (world : World) (call : CallSite) (width : Core.Width := .w64)
+    (outcome : CallOutcome width.bits) : Prop where
   /-- the symbol's signature is the call's -/
   sig : sigs sym = some call.sig
   /-- the call is well formed -/
-  ok : call.Ok
+  ok : call.Ok width
   /-- the Core result of the call -/
   result : ∃ r, core sym call.vals world = some r ∧ world <+: r.world ∧
-    canonicalOutcome .w64 call.sig call.conv call.words call.mem call.view.spans r = some outcome
+    canonicalOutcome width call.sig call.conv call.words call.mem (call.view width).spans r =
+      some outcome
 
 /-- What a call of the canonical environment that gives an outcome is. -/
-theorem canonicalCalls_call {core : Core.Env} {sigs : String → Option Core.Sig} {sym : String}
-    {world : World} {args : List (BitVec 64)} {mem : Memory} {outcome : CallOutcome 64}
-    (called : canonicalCalls .w64 core sigs sym world args mem = some outcome) :
+theorem canonicalCalls_call {width : Core.Width} {core : Core.Env} {sigs : String → Option Core.Sig}
+    {sym : String} {world : World} {args : List (BitVec width.bits)} {mem : Memory}
+    {outcome : CallOutcome width.bits}
+    (called : canonicalCalls width core sigs sym world args mem = some outcome) :
     ∃ sig conv vals, CanonicalCall core sigs sym world ⟨sig, conv, args.map BitVec.toNat, mem, vals⟩
-      outcome := by
+      width outcome := by
   simp only [canonicalCalls, bind, Option.bind_eq_some_iff] at called
   obtain ⟨sig, sigOk, conv, convOk, vals, -, rest⟩ := called
-  have convIs : Convention.ofSig .w64 sig = .ok conv := by
+  have convIs : Convention.ofSig width sig = .ok conv := by
     revert convOk
-    cases Convention.ofSig .w64 sig <;> simp [Except.toOption]
+    cases Convention.ofSig width sig <;> simp [Except.toOption]
   split at rest
   · cases rest
   · rename_i represents
@@ -111,19 +116,22 @@ the canonical environment gives the symbol realises its Core meaning, for every 
 `Lower.Realises` says. The canonical call reads the arguments back, by
 `decodeArgs_of_represents`, runs the Core meaning and builds its outcome, which represents the
 result by `canonical_represents`. -/
-theorem canonical_realises {core : Core.Env} {sigs : String → Option Core.Sig} {sym : String}
-    {sig : Core.Sig} (sigOf : sigs sym = some sig) (representable : MeaningRepresentable sig (core sym))
+theorem canonical_realises {width : Core.Width} (h64 : width = .w64 := by rfl)
+    {core : Core.Env} {sigs : String → Option Core.Sig} {sym : String}
+    {sig : Core.Sig} (sigOf : sigs sym = some sig)
+    (representable : MeaningRepresentable sig (core sym) width)
     (appends : ∀ args world r, core sym args world = some r → world <+: r.world)
     (free : Nat → Bool) :
-    Lower.Realises .w64 free sig (core sym) fun world words mem out =>
-      canonicalCalls .w64 core sigs sym world (words.map (BitVec.ofNat 64)) mem = some out := by
+    Lower.Realises width free sig (core sym) fun world words mem out =>
+      canonicalCalls width core sigs sym world (words.map (BitVec.ofNat width.bits)) mem = some out := by
+  subst h64
   intro conv convOk vals world r words mem small represents _ called
   let call : CallSite := ⟨sig, conv, words, mem, vals⟩
-  have ok : call.Ok := ⟨convOk, small, represents⟩
+  have ok : call.Ok .w64 := ⟨convOk, small, represents⟩
   have repr := representable call rfl ok world r called
   obtain ⟨writes⟩ := repr.writes ok
   obtain ⟨results, outcomeIs, -⟩ := canonicalOutcome_eq ok repr writes.finalsOk
-  refine ⟨_, ?_, canonical_represents ok repr free outcomeIs⟩
+  refine ⟨_, ?_, canonical_represents rfl ok repr free outcomeIs⟩
   -- the canonical call reads the arguments back and runs the Core meaning
   have decoded : decodeArgs .w64 mem conv.params sig.params (paramWords conv words) = some vals :=
     decodeArgs_of_represents (paramClasses_word_sizes (Convention.ofSig_ok convOk).1)
@@ -143,41 +151,83 @@ signature is `sig` and whose results are representable, realises the meaning the
 environment gives `sym`, as `SelTarget.Realises` asks of a callee. A canonical call is a Core call of
 represented arguments, whose result the code's run represents, and `represents_agree` shows that
 the run's outcome and the canonical one agree wherever the exit can see. -/
-theorem realisesCore_canonical {L : LinkTarget} {env : L.Env} {code : List Backend.CodePiece} {addr need : Nat}
+theorem realisesCore_canonical {L : LinkTarget} (h64 : L.width = .w64 := by rfl)
+    {hbits : L.width.bits = L.wordBits}
+    {env : L.Env} {code : List Backend.CodePiece} {addr need : Nat}
     {cost : Option Nat} {core : Core.Env} {sigs : String → Option Core.Sig} {sym : String}
-    {sig : Core.Sig} (sigOf : sigs sym = some sig) (representable : MeaningRepresentable sig (core sym))
-    (realises : RealisesCore L env code addr need cost sig (core sym)) :
-    L.RealisesWithin env code addr need (Lower.Convention.hiddenOf .w64 sig) cost
+    {sig : Core.Sig} (sigOf : sigs sym = some sig)
+    (representable : MeaningRepresentable sig (core sym) L.width)
+    (realises : RealisesCore L hbits env code addr need cost sig (core sym)) :
+    L.RealisesWithin env code addr need (Lower.Convention.hiddenOf L.width sig) cost
       fun _ _ world args mem outcome =>
-        canonicalCalls .w64 core sigs sym world args mem = some outcome := by
+        canonicalCalls L.width core sigs sym world (hbits ▸ args) mem = some (hbits ▸ outcome) := by
   intro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined called
   obtain ⟨sig', conv, vals, canonical⟩ := canonicalCalls_call called
   have sameSig : sig' = sig := Option.some.inj (canonical.sig.symm.trans sigOf)
   subst sameSig
   obtain ⟨r, coreCalled, -, outcomeIs⟩ := canonical.result
-  let call : CallSite := ⟨sig', conv, args.map BitVec.toNat, linMem, vals⟩
+  let call : CallSite := ⟨sig', conv, (hbits.symm ▸ args).map BitVec.toNat, linMem, vals⟩
   have repr := representable call rfl canonical.ok (L.world entry) r coreCalled
+  have hmap : ∀ {w : Nat} (h : L.width.bits = w) (xs : List (BitVec w)),
+      (h.symm ▸ xs).map BitVec.toNat = xs.map BitVec.toNat := by rintro _ rfl xs; rfl
+  have reprs : (callView L.width sig' conv vals (args.map BitVec.toNat) linMem).represents = true := by
+    have := canonical.ok.represents
+    simp only [CallSite.view, hmap hbits args] at this
+    exact this
   obtain ⟨outcome', steps, final, represents, ran, exit, within, stepsLe⟩ :=
     realises entry sp retAddr args linMem hidden conv vals r codeIn entryOk view defined
-      canonical.ok.conv canonical.ok.represents coreCalled
-  obtain ⟨world, results, regions, bytes⟩ := represents_agree canonical.ok repr outcomeIs represents
+      canonical.ok.conv reprs coreCalled
+  have represents' : Lower.Represents L.width (callStack L sp need) sig' conv
+      ((hbits.symm ▸ args).map BitVec.toNat) linMem (call.view L.width).spans r
+      (hbits.symm ▸ outcome') := by
+    have hrep : ∀ {w : Nat} (h : L.width.bits = w) (xs : List (BitVec w)) (o : CallOutcome w),
+        Lower.Represents L.width (callStack L sp need) sig' conv (xs.map BitVec.toNat) linMem
+          (callView L.width sig' conv vals (xs.map BitVec.toNat) linMem).spans r (h.symm ▸ o) →
+        Lower.Represents L.width (callStack L sp need) sig' conv ((h.symm ▸ xs).map BitVec.toNat)
+          linMem (callView L.width sig' conv vals ((h.symm ▸ xs).map BitVec.toNat) linMem).spans r
+          (h.symm ▸ o) := by
+      rintro _ rfl xs o hr; exact hr
+    exact hrep hbits args outcome' represents
+  obtain ⟨world, results, regions, bytes⟩ :=
+    represents_agree h64 canonical.ok repr outcomeIs represents'
+  have world' : outcome'.world = outcome.world := by
+    have f : ∀ {w : Nat} (h : L.width.bits = w) {o1 o2 : CallOutcome w},
+        (h.symm ▸ o1).world = (h.symm ▸ o2).world → o1.world = o2.world := by rintro _ rfl _ _ e; exact e
+    exact f hbits world
+  have results' : outcome'.results = outcome.results := by
+    have f : ∀ {w : Nat} (h : L.width.bits = w) {o1 o2 : CallOutcome w},
+        (h.symm ▸ o1).results = (h.symm ▸ o2).results →
+        (o1.results : List (BitVec w)) = o2.results := by
+      rintro _ rfl _ _ e; exact e
+    exact f hbits results
+  have regions' : outcome'.mem.regions = outcome.mem.regions := by
+    have f : ∀ {w : Nat} (h : L.width.bits = w) {o1 o2 : CallOutcome w},
+        (h.symm ▸ o1).mem.regions = (h.symm ▸ o2).mem.regions → o1.mem.regions = o2.mem.regions := by
+      rintro _ rfl _ _ e; exact e
+    exact f hbits regions
+  have bytes' : ∀ addr, callStack L sp need addr = false →
+      outcome'.mem.bytes addr = outcome.mem.bytes addr := by
+    have f : ∀ {w : Nat} (h : L.width.bits = w) {o1 o2 : CallOutcome w},
+        (∀ a, callStack L sp need a = false → (h.symm ▸ o1).mem.bytes a = (h.symm ▸ o2).mem.bytes a) →
+        ∀ a, callStack L sp need a = false → o1.mem.bytes a = o2.mem.bytes a := by
+      rintro _ rfl _ _ e; exact e
+    exact f hbits bytes
   refine ⟨steps, final, ran, ?_, within, stepsLe⟩
   rcases exit with returned | ended
-  · -- the exit shows only what the two outcomes agree on
-    refine Or.inl { returned with
+  · refine Or.inl { returned with
       results := fun i lt lt' => by
-        have := returned.results i (by rw [results]; exact lt) lt'
-        simpa [results] using this
-      world := returned.world.trans world
+        have := returned.results i (by rw [results']; exact lt) lt'
+        simpa [results'] using this
+      world := returned.world.trans world'
       mem := fun a outside => by
         rw [returned.mem a outside]
         split
         · rfl
-        · exact bytes a outside
+        · exact bytes' a outside
       readable := fun a readable => returned.readable a (by
-        simpa [Memory.readable, regions] using readable)
+        simpa [Memory.readable, regions'] using readable)
       writable := fun a writable => returned.writable a (by
-        simpa [Memory.writable, regions] using writable) }
-  · exact Or.inr { ended with eventsPrefix := world ▸ ended.eventsPrefix }
+        simpa [Memory.writable, regions'] using writable) }
+  · exact Or.inr { ended with eventsPrefix := world' ▸ ended.eventsPrefix }
 
 end Millipede.Link

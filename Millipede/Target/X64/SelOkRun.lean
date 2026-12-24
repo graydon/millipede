@@ -135,7 +135,7 @@ theorem writes_setReg (state : MachState) (r : Reg) (value : BitVec 64) :
 theorem writes_storedWidth {state : MachState} {count addr : Nat} (hle : count ≤ 8)
     (value : BitVec 64) : target.Writes [] [addr] state (stored state count addr value) :=
   ⟨⟨fun _ _ => rfl, fun _ h => h, rfl, rfl⟩,
-    fun _ h => SelTarget.writeNat_bytes_apart _ _ (by have := h addr (by simp); omega), rfl,
+    fun _ h => SelTarget.writeNat_bytes_apart _ _ (by have := h addr (by simp); simp [SelTarget.wordBytes, target] at this; omega), rfl,
     fun defined a => by
       show (if addr ≤ a ∧ a < addr + count then false else state.undef a) = false
       split; rfl; exact defined a⟩
@@ -158,8 +158,14 @@ theorem spotValue_slot (state : MachState) (offset : Nat) :
     target.spotValue state (.slot offset) = state.load 8 (slotMem offset) := by
   have ofInt : BitVec.ofInt 64 (offset : Int) = BitVec.ofNat 64 offset :=
     BitVec.eq_of_toNat_eq (by simp)
-  cases held : state.regs .rsp <;> simp [SelTarget.spotValue, SelTarget.wordAt, SelTarget.load8,
-    target, held, MachState.load, MachState.addr, slotMem, ofInt, MachState.loadAt]
+  have hwbytes : target.wordBytes = 8 := rfl
+  simp only [SelTarget.spotValue, SelTarget.wordAt, SelTarget.load8, hwbytes,
+    MachState.load, MachState.addr, slotMem, ofInt, MachState.loadAt]
+  cases held : state.regs .rsp <;> simp [target, held]
+  rename_i val
+  have hadd : (val + BitVec.ofNat 64 offset).toNat = (val.toNat + offset) % 2 ^ 64 := by
+    simp [BitVec.toNat_add]
+  erw [hadd]
   cases loadWord 64 state.mem 8 _ <;> rfl
 
 /-! ## Moves -/
@@ -185,9 +191,9 @@ theorem run_moveTo_reg (d : Reg) (src : Src) {state : MachState} {value : BitVec
       (spotValue_slot state offset).symm.trans held
     exact ⟨{ state.setReg d value with rip := state.rip },
       by simp [moveTo, execPlain, held'], by simp [MachState.setReg], w⟩
-  · simp only [SelTarget.srcValue, Option.some.injEq] at held; subst held
+  · simp only [SelTarget.srcValue] at held
     exact ⟨{ state.setReg d (BitVec.ofNat 64 (Backend.wordOf imm)) with rip := state.rip },
-      by simp [moveTo, execPlain], by simp [MachState.setReg, ofNat_wordOf],
+      by simp [moveTo, execPlain], by simp [MachState.setReg, ofNat_wordOf, ← held]; rfl,
       writes_rip (writes_setReg state d _) _⟩
 
 /-- Storing a register to a writable frame word leaves its word there, writing only the word. -/

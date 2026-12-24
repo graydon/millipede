@@ -23,14 +23,15 @@ open Millipede.Lin (Loc)
 open Millipede.Flat (BinOp)
 
 /-- The save slots of `rax` and `rdx` are the first and third, inside the frame when it has them. -/
-theorem saveOffset_ok (ctx : SelCtx) (slots : ctx.frame.saveSlots = saveOrder.length) :
+theorem saveOffset_ok (ctx : SelCtx) (hwb : ctx.frame.wordBytes = 8)
+    (slots : ctx.frame.saveSlots = saveOrder.length) :
     saveOffset ctx .rax = 8 * ctx.frame.outArgWords ∧
       saveOffset ctx .rdx = 8 * ctx.frame.outArgWords + 16 ∧
       8 * ctx.frame.outArgWords + 24 ≤ ctx.frame.stackBytes := by
   have := ctx.frame.data_below_saved
-  refine ⟨by simp [saveOffset, Frame.saveOffset, saveOrder],
-    by simp [saveOffset, Frame.saveOffset, show List.idxOf Reg.rdx saveOrder = 2 by decide], ?_⟩
-  simp only [Frame.stackBytes, Frame.rbpOffset, Frame.dataOffset, roundUp16, slots, saveOrder,
+  refine ⟨by simp [saveOffset, Frame.saveOffset, hwb, saveOrder],
+    by simp [saveOffset, Frame.saveOffset, hwb, show List.idxOf Reg.rdx saveOrder = 2 by decide], ?_⟩
+  simp only [Frame.stackBytes, Frame.rbpOffset, Frame.dataOffset, roundUp16, hwb, slots, saveOrder,
     List.length_cons, List.length_nil] at *; omega
 
 /-- What `run_saves` starts from. This is proof-only evidence. -/
@@ -44,6 +45,8 @@ structure SavesReady (ctx : SelCtx) (base : BitVec 64) (kept : List Reg) (state 
   regs : ∀ r ∈ kept, (r = .rax ∨ r = .rdx) ∧ (state.regs r).isSome
   /-- no register is listed twice -/
   nodup : kept.Nodup
+  /-- the frame uses 8-byte words -/
+  wordBytes : ctx.frame.wordBytes = 8
 
 private theorem writes_raxRdx_r11 (m : MachState) (a d v : BitVec 64) (fl : Flags) :
     target.Writes ([.rax, .rdx, .r11] : List Reg) [] m
@@ -59,19 +62,22 @@ theorem run_saves (ctx : SelCtx) (base : BitVec 64) :
         ∀ r ∈ kept, target.spotValue next (.slot (saveOffset ctx r)) = state.regs r
   | [], state, _ => ⟨state, rfl, (Writes.refl _).mono (by simp) (by simp), by simp⟩
   | r :: rest, state, ready => by
-    obtain ⟨rax, rdx, fits⟩ := saveOffset_ok ctx ready.slots; have := ready.body.noWrap
+    obtain ⟨rax, rdx, fits⟩ := saveOffset_ok ctx ready.wordBytes ready.slots
+    have hnoWrap : base.toNat + ctx.frame.stackBytes < 2 ^ 64 := ready.body.noWrap
     have offset : saveOffset ctx r + 8 ≤ ctx.frame.stackBytes := by
       rcases (ready.regs r (by simp)).1 with rfl | rfl <;> omega
     obtain ⟨value, held⟩ := Option.isSome_iff_exists.mp (ready.regs r (by simp)).2
     obtain ⟨m1, ran1, value1, writes1⟩ := run_store (offset := saveOffset ctx r)
       (addr_rsp ready.body.sp (by omega))
-      (SelTarget.writable_sub ready.body.writable (by omega) (by omega)) held
+      (SelTarget.writable_sub ready.body.writable
+        (by change base.toNat ≤ base.toNat + saveOffset ctx r; omega)
+        (by change base.toNat + saveOffset ctx r + 8 ≤ base.toNat + ctx.frame.stackBytes; omega)) held
     have sp1 : m1.regs .rsp = some base := (writes_kept writes1 List.not_mem_nil).trans ready.body.sp
     obtain ⟨next, ran, writes, values⟩ := run_saves ctx base rest m1
       ⟨SelTarget.InBody.of_writes ready.body writes1 (writes_kept writes1 List.not_mem_nil),
         ready.slots, fun r' h => ⟨(ready.regs r' (by simp [h])).1, by
           rw [writes_kept writes1 (by simp)]; exact (ready.regs r' (by simp [h])).2⟩,
-        (List.nodup_cons.mp ready.nodup).2⟩
+        (List.nodup_cons.mp ready.nodup).2, ready.wordBytes⟩
     refine ⟨next, by rw [List.map_cons, ← List.singleton_append, run_append, ran1,
       Option.bind_some, ran], writes_mono (writes_trans writes1 writes) (by simp) (by simp),
       fun r' h => ?_⟩
@@ -80,7 +86,9 @@ theorem run_saves (ctx : SelCtx) (base : BitVec 64) :
         (writes1.defined ready.body.defined) fun w hw => ?_, value1, held]
       obtain ⟨r'', h'', rfl⟩ := List.mem_map.mp hw
       have ne : r'' ≠ r' := fun e => (List.nodup_cons.mp ready.nodup).1 (e ▸ h'')
-      rw [SelTarget.wordAt_addr base (by omega)]
+      erw [SelTarget.wordAt_addr base (by omega)]
+      change base.toNat + saveOffset ctx r' + 8 ≤ base.toNat + saveOffset ctx r'' ∨
+        base.toNat + saveOffset ctx r'' + 8 ≤ base.toNat + saveOffset ctx r'
       rcases (ready.regs r' (by simp)).1 with rfl | rfl <;>
         rcases (ready.regs r'' (by simp [h''])).1 with rfl | rfl <;> first | exact absurd rfl ne | omega
     · rw [values r' h, writes_kept writes1 (by simp)]
@@ -154,18 +162,19 @@ structure WideStarted (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) 
 /-- **The start of a pattern on `rax` and `rdx` runs**, as `WideStarted` says. -/
 theorem wide_start {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
+    (hwb : ctx.frame.wordBytes = 8)
     (body : target.InBody base ctx.frame.stackBytes state) (operands : Operands ctx lhs rhs x y state)
     (kept : target.KeptHeld ctx pc (ctx.spot dst) state ∧ ctx.frame.saveSlots = saveOrder.length) :
     ∃ m, run (wideStart ctx pc (ctx.spot dst) (ctx.src lhs) (ctx.src rhs)) state = some m ∧
       WideStarted ctx pc base (ctx.spot dst) x y state m := by
-  obtain ⟨_, _, _⟩ := saveOffset_ok ctx kept.2
-  have := body.noWrap
+  obtain ⟨rax, rdx, _⟩ := saveOffset_ok ctx hwb kept.2
+  have hnoWrap : base.toNat + ctx.frame.stackBytes < 2 ^ 64 := body.noWrap
   obtain ⟨m1, run1, held1, writes1⟩ := run_moveTo_reg .r11 (ctx.src rhs) operands.rhsHeld
   obtain ⟨m2, run2, writes2, saved2⟩ := run_saves ctx base (wideKept ctx pc (ctx.spot dst)) m1
     ⟨SelTarget.InBody.of_writes body writes1 (writes_kept writes1 (r := .rsp) (by decide)), kept.2,
       fun r h => ⟨(mem_wideKept h).1, by
         rw [writes_kept writes1 (by simpa using (wideKept_ne h).1)]; exact kept.1 r (mem_wideKept h).2⟩,
-      wideKept_nodup ctx pc _⟩
+      wideKept_nodup ctx pc _, hwb⟩
   have writes12 := writes_trans writes1 writes2
   have sp2 : m2.regs .rsp = some base := (writes_kept writes12 (by simp)).trans body.sp
   have lhs2 : target.srcValue m2 (ctx.src lhs) = some x := by
@@ -175,10 +184,12 @@ theorem wide_start {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachSta
     · have : ctx.frame.spillOffset n + 8 ≤ ctx.frame.stackBytes :=
         dstOk_spot (dst := .stack n) (by have := operands.lhsOk; rw [hl] at this; exact this)
       have : 8 * ctx.frame.outArgWords + 24 ≤ ctx.frame.spillOffset n := by
-        have := kept.2; simp only [Frame.spillOffset, show saveOrder.length = 7 from rfl] at *; omega
+        have := kept.2; simp only [Frame.spillOffset, hwb, show saveOrder.length = 7 from rfl] at *; omega
       refine Writes.slot_apart writes12 sp2 body.sp body.defined fun w hw => ?_
       obtain ⟨r, hr, rfl⟩ := List.mem_map.mp (by simpa using hw)
-      rw [SelTarget.wordAt_addr base (by omega)]
+      erw [SelTarget.wordAt_addr base (by omega)]
+      change base.toNat + ctx.frame.spillOffset n + 8 ≤ base.toNat + saveOffset ctx r ∨
+        base.toNat + saveOffset ctx r + 8 ≤ base.toNat + ctx.frame.spillOffset n
       rcases (mem_wideKept hr).1 with rfl | rfl <;> omega
     · rfl
   obtain ⟨m3, run3, held3, writes3⟩ := run_moveTo_reg .rax (ctx.src lhs) lhs2
@@ -429,6 +440,7 @@ theorem idiv_divides {x y : BitVec 64} (notMinus : y ≠ BitVec.allOnes 64) :
 /-- **The division pattern** puts Lin's value in the destination, giving back `rax` and `rdx`. -/
 theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64} (signed remainder : Bool)
+    (hwb : ctx.frame.wordBytes = 8)
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
     (operands : Operands ctx lhs rhs x y state)
     (kept : target.KeptHeld ctx pc (ctx.spot dst) state ∧ ctx.frame.saveSlots = saveOrder.length) :
@@ -436,7 +448,7 @@ theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
       (selectDiv ctx pc signed remainder (ctx.spot dst) (ctx.src lhs) (ctx.src rhs))
       ((if signed then (if remainder then BinOp.srem else BinOp.sdiv)
         else (if remainder then BinOp.urem else BinOp.udiv)).eval x y) state := by
-  obtain ⟨m3, run3, start⟩ := wide_start body operands kept
+  obtain ⟨m3, run3, start⟩ := wide_start hwb body operands kept
   have startRsp : (wideStart ctx pc (ctx.spot dst) (ctx.src lhs) (ctx.src rhs)).all keepsRsp =
       true := by simp [wideStart, keepsRsp, moveTo_keepsRsp]
   cases signed
@@ -458,13 +470,14 @@ theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
 `rax` and `rdx`. -/
 theorem bin_mulhu {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
+    (hwb : ctx.frame.wordBytes = 8)
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
     (operands : Operands ctx lhs rhs x y state)
     (kept : target.KeptHeld ctx pc (ctx.spot dst) state ∧ ctx.frame.saveSlots = saveOrder.length) :
     BinDone ctx pc base (ctx.spot dst)
       (selectMulHi ctx pc (ctx.spot dst) (ctx.src lhs) (ctx.src rhs)) (BinOp.mulhu.eval x y)
       state := by
-  obtain ⟨m3, run3, start⟩ := wide_start body operands kept
+  obtain ⟨m3, run3, start⟩ := wide_start hwb body operands kept
   let high := x.toNat * y.toNat / 2 ^ 64
   let fl : Flags := { zf := none, sf := none, cf := some (high != 0), of := some (high != 0) }
   let m5 : MachState :=

@@ -71,24 +71,26 @@ def parallelMoveGo (temp : S) : Nat → List (Move S) → Except String (List (M
 /-! ## Correctness -/
 
 /-- The word a source denotes in a store of words at spots. -/
-def Src.eval (store : S → BitVec 64) : Src S → BitVec 64
+def Src.eval {wordBits : Nat} (store : S → BitVec wordBits) : Src S → BitVec wordBits
   | .loc spot => store spot
-  | .imm value => BitVec.ofNat 64 value
+  | .imm value => BitVec.ofNat wordBits value
 
 /-- The store after one move. -/
-def Move.exec (store : S → BitVec 64) (move : Move S) : S → BitVec 64 :=
+def Move.exec {wordBits : Nat} (store : S → BitVec wordBits) (move : Move S) :
+    S → BitVec wordBits :=
   fun spot => if spot = move.dst then move.src.eval store else store spot
 
 /-- The store after a sequence of moves, made in order. -/
-def execMoves (store : S → BitVec 64) (moves : List (Move S)) : S → BitVec 64 :=
+def execMoves {wordBits : Nat} (store : S → BitVec wordBits) (moves : List (Move S)) :
+    S → BitVec wordBits :=
   moves.foldl Move.exec store
 
 theorem Src.reads_iff (spot : S) (src : Src S) : src.reads spot = true ↔ src = .loc spot := by
   cases src <;> simp [Src.reads]
 
 /-- A source that does not read a spot denotes the same word after the spot is written. -/
-theorem Src.eval_set (store : S → BitVec 64) (spot : S) (value : BitVec 64) (src : Src S)
-    (h : src.reads spot = false) :
+theorem Src.eval_set {wordBits : Nat} (store : S → BitVec wordBits) (spot : S)
+    (value : BitVec wordBits) (src : Src S) (h : src.reads spot = false) :
     src.eval (fun s => if s = spot then value else store s) = src.eval store := by
   cases src with
   | loc s => simp only [Src.eval]
@@ -97,8 +99,8 @@ theorem Src.eval_set (store : S → BitVec 64) (spot : S) (value : BitVec 64) (s
 
 /-- What a sequence of moves achieves for a set of moves: every destination holds its source's word
 in the store before, and every other spot but `temp` keeps its word. This is proof-only evidence. -/
-structure MovesDone (temp : S) (store : S → BitVec 64) (moves : List (Move S))
-    (final : S → BitVec 64) : Prop where
+structure MovesDone {wordBits : Nat} (temp : S) (store : S → BitVec wordBits)
+    (moves : List (Move S)) (final : S → BitVec wordBits) : Prop where
   /-- every destination holds its source's word -/
   dsts : ∀ move ∈ moves, final move.dst = move.src.eval store
   /-- every other spot but the temporary keeps its word -/
@@ -169,8 +171,8 @@ theorem pickFree_spec {moves : List (Move S)} {picked : Picked S} (h : pickFree 
 
 /-- **The parallel move is correct.** When `parallelMoveGo` orders moves with distinct destinations,
 none of which is `temp`, into a sequence, running the sequence achieves the moves at once. -/
-theorem parallelMoveGo_correct (temp : S) :
-    ∀ (fuel : Nat) (moves seq : List (Move S)) (store : S → BitVec 64),
+theorem parallelMoveGo_correct {wordBits : Nat} (temp : S) :
+    ∀ (fuel : Nat) (moves seq : List (Move S)) (store : S → BitVec wordBits),
       (moves.map (·.dst)).Nodup → (∀ move ∈ moves, move.dst ≠ temp) →
       parallelMoveGo temp fuel moves = .ok seq →
       MovesDone temp store moves (execMoves store seq)

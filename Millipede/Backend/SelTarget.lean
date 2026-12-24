@@ -62,19 +62,21 @@ structure SelTarget where
   syscalls : Env → SyscallSpec
   /-- whether every byte of a range may be fetched -/
   executable : Env → Nat → Nat → Bool
+  /-- the word width in bits -/
+  wordBits : Nat := 64
   /-- what a call of the C function whose entry is at an address does, if one is there -/
-  cCall : Env → Nat → Option (World → List (BitVec 64) → Memory → Option (CallOutcome 64))
+  cCall : Env → Nat → Option (World → List (BitVec wordBits) → Memory → Option (CallOutcome wordBits))
   /-- whether the C function whose entry is at an address returns its result through a hidden
   pointer -/
   cHiddenAt : Env → Nat → Bool := fun _ _ => false
   /-- one step of the machine, `none` when it is stuck or the process has ended -/
   step : Env → State → Option State
   /-- the address of the next instruction -/
-  pc : State → BitVec 64
+  pc : State → BitVec wordBits
   /-- the state with the address of the next instruction replaced -/
-  withPc : State → BitVec 64 → State
+  withPc : State → BitVec wordBits → State
   /-- each register's value, `none` when undefined -/
-  regs : State → Reg → Option (BitVec 64)
+  regs : State → Reg → Option (BitVec wordBits)
   /-- the memory -/
   mem : State → Memory
   /-- the addresses whose bytes are undefined -/
@@ -93,9 +95,9 @@ structure SelTarget where
   /-- the stack a call takes for its return address -/
   retBytes : Nat
   /-- whether a return from the state goes to an address -/
-  retAt : State → BitVec 64 → Prop
+  retAt : State → BitVec wordBits → Prop
   /-- the registers that hold a system call's number and arguments, as the trap reads them -/
-  trapReady : State → List (BitVec 64) → Prop
+  trapReady : State → List (BitVec wordBits) → Prop
   /-- the selector -/
   kit : SelKit Reg Instr
   /-- the alignment in bytes the code of a function needs -/
@@ -110,6 +112,9 @@ namespace SelTarget
 variable (t : SelTarget)
 
 attribute [instance] SelTarget.decEq SelTarget.repr
+
+/-- The bytes per machine word. -/
+def wordBytes : Nat := t.wordBits / 8
 
 /-! ## Runs of the machine and of instruction lists -/
 
@@ -151,7 +156,7 @@ def stepCode (code : List t.Instr) (pc : Nat) (state : t.State) : Option t.CodeS
 
 /-- The stack pointer holds a value in `[low, high]`. -/
 def SpIn (low high : Nat) (state : t.State) : Prop :=
-  ∃ sp : BitVec 64, t.regs state t.sp = some sp ∧ low ≤ sp.toNat ∧ sp.toNat ≤ high
+  ∃ sp : BitVec t.wordBits, t.regs state t.sp = some sp ∧ low ≤ sp.toNat ∧ sp.toNat ≤ high
 
 /-- Runs of `stepCode` over a list of instructions, from an index and a state to another, with the
 stack pointer in `[low, high]` before every step. The count `steps` is the number of steps of
@@ -195,24 +200,24 @@ def NoLabels (code : List t.Instr) : Prop := ∀ instr ∈ code, ∀ l, t.ctl in
 def anyUndef (state : t.State) (addr count : Nat) : Bool :=
   (List.range count).any fun i => t.undef state (addr + i)
 
-/-- The word of eight bytes at `addr`, or `none` when one is unreadable or undefined. -/
-def load8 (state : t.State) (addr : Nat) : Option (BitVec 64) :=
-  (loadWord 64 (t.mem state) 8 addr).bind fun value =>
-    if t.anyUndef state addr 8 then none else some value
+/-- The word of `t.wordBytes` bytes at `addr`, or `none` when one is unreadable or undefined. -/
+def load8 (state : t.State) (addr : Nat) : Option (BitVec t.wordBits) :=
+  (loadWord t.wordBits (t.mem state) t.wordBytes addr).bind fun value =>
+    if t.anyUndef state addr t.wordBytes then none else some value
 
-/-- The word at `offset` bytes from `base`, the address wrapping at 64 bits. -/
-def wordAt (state : t.State) (base : BitVec 64) (offset : Nat) : Option (BitVec 64) :=
-  t.load8 state (base + BitVec.ofNat 64 offset).toNat
+/-- The word at `offset` bytes from `base`, the address wrapping at `t.wordBits` bits. -/
+def wordAt (state : t.State) (base : BitVec t.wordBits) (offset : Nat) : Option (BitVec t.wordBits) :=
+  t.load8 state (base + BitVec.ofNat t.wordBits offset).toNat
 
 /-- The word at a spot: a register's, or the frame word at its offset from the stack pointer. -/
-def spotValue (state : t.State) : Spot t.Reg → Option (BitVec 64)
+def spotValue (state : t.State) : Spot t.Reg → Option (BitVec t.wordBits)
   | .reg r => t.regs state r
   | .slot offset => (t.regs state t.sp).bind fun sp => t.wordAt state sp offset
 
-/-- The word a source denotes, an immediate taken modulo `2^64`. -/
-def srcValue (state : t.State) : Src (Spot t.Reg) → Option (BitVec 64)
+/-- The word a source denotes, an immediate taken modulo `2^t.wordBits`. -/
+def srcValue (state : t.State) : Src (Spot t.Reg) → Option (BitVec t.wordBits)
   | .loc spot => t.spotValue state spot
-  | .imm value => some (BitVec.ofNat 64 value)
+  | .imm value => some (BitVec.ofNat t.wordBits value)
 
 /-- The registers a spot names. -/
 def spotRegs : Spot t.Reg → List t.Reg
@@ -220,7 +225,7 @@ def spotRegs : Spot t.Reg → List t.Reg
   | .slot _ => []
 
 /-- The address of the frame word a spot names, with the stack pointer at `base`. -/
-def spotWords (base : BitVec 64) : Spot t.Reg → List Nat
+def spotWords (base : BitVec t.wordBits) : Spot t.Reg → List Nat
   | .reg _ => []
   | .slot offset => [base.toNat + offset]
 
@@ -243,7 +248,7 @@ proof-only evidence. -/
 structure Writes (regs : List t.Reg) (words : List Nat) (state next : t.State) : Prop
     extends t.RegWrites regs state next where
   /-- every byte outside the words is unchanged -/
-  bytes : ∀ a, (∀ w ∈ words, a < w ∨ w + 8 ≤ a) → (t.mem next).bytes a = (t.mem state).bytes a
+  bytes : ∀ a, (∀ w ∈ words, a < w ∨ w + t.wordBytes ≤ a) → (t.mem next).bytes a = (t.mem state).bytes a
   /-- the regions are unchanged -/
   regions : (t.mem next).regions = (t.mem state).regions
   /-- a state whose bytes are all defined stays so -/
@@ -260,7 +265,7 @@ structure CodePlaced (env : t.Env) (mem : Memory) (piece : CodePiece) : Prop whe
   /-- no address the machine may write holds them -/
   readOnly : ∀ i, i < piece.bytes.length → mem.writable (piece.base + i) 1 = false
   /-- the bytes end below the end of the address space -/
-  noWrap : piece.base + piece.bytes.length < 2 ^ 64
+  noWrap : piece.base + piece.bytes.length < 2 ^ t.wordBits
 
 /-- Every piece of `code` lies in executable, read-only memory at its address. -/
 def CodeIn (env : t.Env) (mem : Memory) (code : List CodePiece) : Prop :=
@@ -281,21 +286,21 @@ def keptRegs : List t.Reg := t.fp :: t.kit.conv.calleeSaved
 /-- The argument words of a call of a function whose result goes through a hidden pointer or not,
 as `hiddenResult` says: the first in the argument registers the convention gives such a call, the
 rest in the words from `top`, the caller's stack pointer, up. -/
-structure ArgsAt (hiddenResult : Bool) (state : t.State) (top : BitVec 64) (args : List (BitVec 64)) :
+structure ArgsAt (hiddenResult : Bool) (state : t.State) (top : BitVec t.wordBits) (args : List (BitVec t.wordBits)) :
     Prop where
   /-- the first argument words are in the argument registers -/
   regArgs : ∀ i (h : i < (t.kit.conv.argRegs hiddenResult).length) (h' : i < args.length),
     t.regs state (t.kit.conv.argRegs hiddenResult)[i] = some args[i]
   /-- the other argument words are on the stack from `top` up, in order -/
   stackArgs : ∀ i (h : i < args.length), (t.kit.conv.argRegs hiddenResult).length ≤ i →
-    t.wordAt state top (8 * (i - (t.kit.conv.argRegs hiddenResult).length)) = some args[i]
+    t.wordAt state top (t.wordBytes * (i - (t.kit.conv.argRegs hiddenResult).length)) = some args[i]
 
 variable {t} in
 /-- Argument words in place for one kind of call are in place for another kind that takes them in
 the same registers. -/
 theorem ArgsAt.congr {hiddenResult hiddenResult' : Bool}
     (same : t.kit.conv.argRegs hiddenResult = t.kit.conv.argRegs hiddenResult') {state : t.State}
-    {top : BitVec 64} {args : List (BitVec 64)} (at_ : t.ArgsAt hiddenResult state top args) :
+    {top : BitVec t.wordBits} {args : List (BitVec t.wordBits)} (at_ : t.ArgsAt hiddenResult state top args) :
     t.ArgsAt hiddenResult' state top args :=
   ⟨same ▸ at_.regArgs, same ▸ at_.stackArgs⟩
 
@@ -303,10 +308,10 @@ theorem ArgsAt.congr {hiddenResult hiddenResult' : Bool}
 whose result goes through a hidden pointer or not, as `hiddenResult` says, called with `args` to
 return to `retAddr`, with the stack pointer at `sp` and `need` bytes of writable stack below the
 caller's. This is proof-only evidence. -/
-structure EntryOk (addr : Nat) (hiddenResult : Bool) (args : List (BitVec 64)) (retAddr : BitVec 64)
-    (need : Nat) (state : t.State) (sp : BitVec 64) : Prop where
+structure EntryOk (addr : Nat) (hiddenResult : Bool) (args : List (BitVec t.wordBits))
+    (retAddr : BitVec t.wordBits) (need : Nat) (state : t.State) (sp : BitVec t.wordBits) : Prop where
   /-- the next instruction is the first of the code -/
-  pc : t.pc state = BitVec.ofNat 64 addr
+  pc : t.pc state = BitVec.ofNat t.wordBits addr
   /-- the process is running -/
   running : t.exitStatus state = none
   /-- the stack pointer is as given -/
@@ -316,25 +321,25 @@ structure EntryOk (addr : Nat) (hiddenResult : Bool) (args : List (BitVec 64)) (
   /-- a return goes to the return address -/
   retAt : t.retAt state retAddr
   /-- the argument words are where the convention puts them -/
-  args : t.ArgsAt hiddenResult state (sp + BitVec.ofNat 64 t.retBytes) args
+  args : t.ArgsAt hiddenResult state (sp + BitVec.ofNat t.wordBits t.retBytes) args
   /-- the registers the call keeps hold values -/
   keptDefined : ∀ r, r ∈ t.keptRegs → (t.regs state r).isSome
   /-- the `need` bytes below the caller's stack pointer may be written, without wrapping -/
   stackRoom : need ≤ sp.toNat ∧ (t.mem state).writable (sp.toNat + t.retBytes - need) need = true
   /-- the stack does not reach the end of the address space -/
-  noWrap : sp.toNat + t.retBytes < 2 ^ 64
+  noWrap : sp.toNat + t.retBytes < 2 ^ t.wordBits
 
 /-- The machine state a call from `entry` with the stack pointer at `sp` returns in, as
 `outcome` says, but for hidden addresses and the `need` bytes below the caller's stack pointer.
 This is proof-only evidence. -/
-structure ExitOk (entry : t.State) (sp retAddr : BitVec 64) (need : Nat) (hidden : Nat → Bool)
-    (outcome : CallOutcome 64) (final : t.State) : Prop where
+structure ExitOk (entry : t.State) (sp retAddr : BitVec t.wordBits) (need : Nat) (hidden : Nat → Bool)
+    (outcome : CallOutcome t.wordBits) (final : t.State) : Prop where
   /-- the next instruction is at the return address -/
   pc : t.pc final = retAddr
   /-- the process is running -/
   running : t.exitStatus final = none
   /-- the stack pointer is the caller's -/
-  spKept : t.regs final t.sp = some (sp + BitVec.ofNat 64 t.retBytes)
+  spKept : t.regs final t.sp = some (sp + BitVec.ofNat t.wordBits t.retBytes)
   /-- the kept registers are as at entry -/
   kept : ∀ r, r ∈ t.keptRegs → t.regs final r = t.regs entry r
   /-- the result words are in the result registers -/
@@ -363,7 +368,7 @@ def SpWithin (env : t.Env) (entry : t.State) (steps low high : Nat) : Prop :=
 
 /-- The process has ended by a system call during the call, after the events of the outcome up to
 that system call. This is proof-only evidence. -/
-structure ExitedEarly (outcome : CallOutcome 64) (final : t.State) : Prop where
+structure ExitedEarly (outcome : CallOutcome t.wordBits) (final : t.State) : Prop where
   /-- the process has ended -/
   ended : (t.exitStatus final).isSome
   /-- the machine's events begin the outcome's -/
@@ -379,10 +384,10 @@ the machine returns as the meaning's outcome says, or ends the process at an `ex
 and the stack pointer stays within the `need` bytes below the caller's. The meaning may depend on
 the stack pointer at entry and on the machine's memory at entry. -/
 def Realises (env : t.Env) (code : List CodePiece) (addr need : Nat) (hiddenResult : Bool)
-    (meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop) :
+    (meaning : BitVec t.wordBits → Memory → World → List (BitVec t.wordBits) → Memory → CallOutcome t.wordBits → Prop) :
     Prop :=
-  ∀ (entry : t.State) (sp retAddr : BitVec 64) (args : List (BitVec 64)) (linMem : Memory)
-    (hidden : Nat → Bool) (outcome : CallOutcome 64),
+  ∀ (entry : t.State) (sp retAddr : BitVec t.wordBits) (args : List (BitVec t.wordBits)) (linMem : Memory)
+    (hidden : Nat → Bool) (outcome : CallOutcome t.wordBits),
     t.CodeIn env (t.mem entry) code →
     t.EntryOk addr hiddenResult args retAddr need entry sp →
     MemView linMem (t.mem entry) (fun a => hidden a || inRange (sp.toNat + t.retBytes - need) need a) →
@@ -395,10 +400,10 @@ def Realises (env : t.Env) (code : List CodePiece) (addr need : Nat) (hiddenResu
 /-- The code at `addr` realises `meaning` as `Realises` says, and when `cost` is a number, in at most
 that many machine steps. -/
 def RealisesWithin (env : t.Env) (code : List CodePiece) (addr need : Nat) (hiddenResult : Bool)
-    (cost : Option Nat) (meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop) :
+    (cost : Option Nat) (meaning : BitVec t.wordBits → Memory → World → List (BitVec t.wordBits) → Memory → CallOutcome t.wordBits → Prop) :
     Prop :=
-  ∀ (entry : t.State) (sp retAddr : BitVec 64) (args : List (BitVec 64)) (linMem : Memory)
-    (hidden : Nat → Bool) (outcome : CallOutcome 64),
+  ∀ (entry : t.State) (sp retAddr : BitVec t.wordBits) (args : List (BitVec t.wordBits)) (linMem : Memory)
+    (hidden : Nat → Bool) (outcome : CallOutcome t.wordBits),
     t.CodeIn env (t.mem entry) code →
     t.EntryOk addr hiddenResult args retAddr need entry sp →
     MemView linMem (t.mem entry) (fun a => hidden a || inRange (sp.toNat + t.retBytes - need) need a) →
@@ -412,7 +417,7 @@ def RealisesWithin (env : t.Env) (code : List CodePiece) (addr need : Nat) (hidd
 /-- Code that realises a meaning within a cost realises it. -/
 theorem RealisesWithin.realises {env : t.Env} {code : List CodePiece} {addr need : Nat}
     {hiddenResult : Bool} {cost : Option Nat}
-    {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
+    {meaning : BitVec t.wordBits → Memory → World → List (BitVec t.wordBits) → Memory → CallOutcome t.wordBits → Prop}
     (within : t.RealisesWithin env code addr need hiddenResult cost meaning) :
     t.Realises env code addr need hiddenResult meaning :=
   fun entry sp retAddr args linMem hidden outcome c e v d h =>
@@ -420,7 +425,7 @@ theorem RealisesWithin.realises {env : t.Env} {code : List CodePiece} {addr need
 
 /-- Code that realises a meaning realises it within no cost. -/
 theorem Realises.within {env : t.Env} {code : List CodePiece} {addr need : Nat}
-    {hiddenResult : Bool} {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
+    {hiddenResult : Bool} {meaning : BitVec t.wordBits → Memory → World → List (BitVec t.wordBits) → Memory → CallOutcome t.wordBits → Prop}
     (realises : t.Realises env code addr need hiddenResult meaning) :
     t.RealisesWithin env code addr need hiddenResult none meaning :=
   fun entry sp retAddr args linMem hidden outcome c e v d h =>
@@ -432,7 +437,7 @@ realisation reads as hidden bytes that keep their values, and its stack pointer 
 smaller region, which the larger contains. -/
 theorem RealisesWithin.mono_need {env : t.Env} {code : List CodePiece} {addr need need' : Nat}
     {hiddenResult : Bool} {cost : Option Nat}
-    {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
+    {meaning : BitVec t.wordBits → Memory → World → List (BitVec t.wordBits) → Memory → CallOutcome t.wordBits → Prop}
     (more : need ≤ need') (realises : t.RealisesWithin env code addr need hiddenResult cost meaning) :
     t.RealisesWithin env code addr need' hiddenResult cost meaning := by
   intro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
@@ -454,18 +459,18 @@ theorem RealisesWithin.mono_need {env : t.Env} {code : List CodePiece} {addr nee
     fun k s le hr => let ⟨sp', hsp, lo, hi⟩ := within k s le hr; ⟨sp', hsp, Nat.le_trans (Nat.sub_le_sub_left more _) lo, hi⟩, bounded⟩
 
 /-- The address of the data block of a selected function whose stack pointer at entry is `sp`. -/
-def dataAddrAt (frame : Frame t.Reg) (sp : BitVec 64) : Nat :=
+def dataAddrAt (frame : Frame t.Reg) (sp : BitVec t.wordBits) : Nat :=
   sp.toNat + t.retBytes - frame.stackBytes + frame.dataOffset
 
 /-- The meaning a Lin function gives a call from `sp` on the machine memory `machMem`: Lin, with
 calls clobbering the caller-saved registers, runs the function with its data block where the
 selected frame puts it, holding the machine's bytes there. The junk words are any. -/
-def linMeaning (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv 64)
-    (fn : Lin.Fn (Loc t.Reg)) (sp : BitVec 64) (machMem : Memory) (world : World)
-    (args : List (BitVec 64)) (linMem : Memory) (outcome : CallOutcome 64) : Prop :=
+def linMeaning (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv t.wordBits)
+    (fn : Lin.Fn (Loc t.Reg)) (sp : BitVec t.wordBits) (machMem : Memory) (world : World)
+    (args : List (BitVec t.wordBits)) (linMem : Memory) (outcome : CallOutcome t.wordBits) : Prop :=
   let frame : Frame t.Reg := t.frameOf fn
   let dataAddr : Nat := t.dataAddrAt frame sp
-  ∃ (junk : Nat → Loc t.Reg → Word 64) (out : Lin.Returned 64),
+  ∃ (junk : Nat → Loc t.Reg → Word t.wordBits) (out : Lin.Returned t.wordBits),
     Lin.Fn.Runs { oracle, syscalls, calls, dataAddr, junk,
                   clobbered := t.kit.conv.callClobbers } fn args
       (withMachineBlock linMem machMem dataAddr frame.dataBytes) world out ∧
@@ -473,21 +478,21 @@ def linMeaning (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv 64)
 
 /-- `linMeaning` for a run of at most `steps` steps of Lin that charges at most `ticks` units of
 cost: the function returns within that many instructions of Lin. -/
-def linMeaningWithin (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv 64)
-    (fn : Lin.Fn (Loc t.Reg)) (steps ticks : Nat) (sp : BitVec 64) (machMem : Memory)
-    (world : World) (args : List (BitVec 64)) (linMem : Memory) (outcome : CallOutcome 64) : Prop :=
+def linMeaningWithin (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv t.wordBits)
+    (fn : Lin.Fn (Loc t.Reg)) (steps ticks : Nat) (sp : BitVec t.wordBits) (machMem : Memory)
+    (world : World) (args : List (BitVec t.wordBits)) (linMem : Memory) (outcome : CallOutcome t.wordBits) : Prop :=
   let frame : Frame t.Reg := t.frameOf fn
   let dataAddr : Nat := t.dataAddrAt frame sp
-  ∃ (junk : Nat → Loc t.Reg → Word 64) (out : Lin.Returned 64),
+  ∃ (junk : Nat → Loc t.Reg → Word t.wordBits) (out : Lin.Returned t.wordBits),
     Lin.Fn.run { oracle, syscalls, calls, dataAddr, junk,
                  clobbered := t.kit.conv.callClobbers } fn args
       (withMachineBlock linMem machMem dataAddr frame.dataBytes) world steps = some (.returned out) ∧
     out.outcome.results.length = fn.results ∧ outcome = out.outcome ∧ out.cost ≤ ticks
 
 /-- A meaning of Lin is one of some number of steps and units of cost. -/
-theorem linMeaning_within {oracle : Oracle} {syscalls : SyscallSpec} {calls : CallEnv 64}
-    {fn : Lin.Fn (Loc t.Reg)} {sp : BitVec 64} {machMem : Memory} {world : World}
-    {args : List (BitVec 64)} {linMem : Memory} {outcome : CallOutcome 64}
+theorem linMeaning_within {oracle : Oracle} {syscalls : SyscallSpec} {calls : CallEnv t.wordBits}
+    {fn : Lin.Fn (Loc t.Reg)} {sp : BitVec t.wordBits} {machMem : Memory} {world : World}
+    {args : List (BitVec t.wordBits)} {linMem : Memory} {outcome : CallOutcome t.wordBits}
     (meaning : t.linMeaning oracle syscalls calls fn sp machMem world args linMem outcome) :
     ∃ steps ticks,
       t.linMeaningWithin oracle syscalls calls fn steps ticks sp machMem world args linMem
@@ -500,7 +505,7 @@ in `hidden` it calls at a signature whose result goes through a hidden pointer: 
 realises its meaning under the convention of its signature, or it is the entry of a C function whose call means what the
 environment gives, and a call of each only appends events, keeps the accessible regions and may
 use at least the stack of its return address. This is proof-only evidence. -/
-structure CalleesRealise (env : t.Env) (placement : Placement) (calls : CallEnv 64)
+structure CalleesRealise (env : t.Env) (placement : Placement) (calls : CallEnv t.wordBits)
     (syms hidden : List String) : Prop where
   /-- the code at each called symbol's address that is not a C entry realises its meaning -/
   realise : ∀ sym ∈ syms, ∀ addr, placement.symbolAddr sym = some addr → t.cCall env addr = none →
@@ -528,7 +533,7 @@ symbol at a C entry is in `hidden` exactly when the entry returns through a hidd
 /-- The machine meets Lin's call environment at the symbols `syms` a function calls, as
 `CalleesRealise` says, and the code of each realises its meaning within the cost the symbol's
 declaration bounds a call by, `cost`. This is proof-only evidence. -/
-structure CalleesWithin (env : t.Env) (placement : Placement) (calls : CallEnv 64)
+structure CalleesWithin (env : t.Env) (placement : Placement) (calls : CallEnv t.wordBits)
     (cost : String → Option Nat) (syms hidden : List String) : Prop where
   /-- the code at each called symbol's address that is not a C entry realises its meaning within
   its cost -/
@@ -555,7 +560,7 @@ symbol at a C entry is in `hidden` exactly when the entry returns through a hidd
     (hidden.contains sym = true ↔ t.cHiddenAt env addr = true)
 
 /-- Callees that realise their meanings within costs realise them. -/
-theorem CalleesWithin.toRealise {env : t.Env} {placement : Placement} {calls : CallEnv 64}
+theorem CalleesWithin.toRealise {env : t.Env} {placement : Placement} {calls : CallEnv t.wordBits}
     {cost : String → Option Nat} {syms hidden : List String}
     (within : t.CalleesWithin env placement calls cost syms hidden) :
     t.CalleesRealise env placement calls syms hidden :=
@@ -563,7 +568,7 @@ theorem CalleesWithin.toRealise {env : t.Env} {placement : Placement} {calls : C
    within.realiseC, within.appends, within.keepsRegions, within.stackRoom, within.hiddenAt⟩
 
 /-- Callees that realise their meanings realise them within no costs. -/
-theorem CalleesRealise.within {env : t.Env} {placement : Placement} {calls : CallEnv 64}
+theorem CalleesRealise.within {env : t.Env} {placement : Placement} {calls : CallEnv t.wordBits}
     {syms hidden : List String} (callees : t.CalleesRealise env placement calls syms hidden) :
     t.CalleesWithin env placement calls (fun _ => none) syms hidden :=
   ⟨fun sym m addr found noC => (callees.realise sym m addr found noC).within,
@@ -574,7 +579,7 @@ its instructions, the patched bytes placed at an aligned address in executable m
 meaning, with the stack `stackNeed` gives, provided the symbols its calls name realise theirs. -/
 def SelectCorrect : Prop :=
   ∀ (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) (asm : AsmOut) (env : t.Env)
-    (placement : Placement) (bytes : List UInt8) (calls : CallEnv 64),
+    (placement : Placement) (bytes : List UInt8) (calls : CallEnv t.wordBits),
     t.kit.select fn = .ok instrs → t.assemble instrs = .ok asm →
     placement.codeBase % t.codeAlign = 0 → t.patch placement asm = some bytes →
     ⟨placement.codeBase, bytes⟩ ∈ placement.code →
@@ -591,14 +596,14 @@ least those of the callees: at most the potential at the entry, `perTick` for ea
 and `perStep` for each instruction of Lin. -/
 def SelectCorrectWithin : Prop :=
   ∀ (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) (asm : AsmOut) (env : t.Env)
-    (placement : Placement) (bytes : List UInt8) (calls : CallEnv 64) (cost : String → Option Nat)
+    (placement : Placement) (bytes : List UInt8) (calls : CallEnv t.wordBits) (cost : String → Option Nat)
     (linSteps ticks : Nat),
     t.kit.select fn = .ok instrs → t.assemble instrs = .ok asm →
     placement.codeBase % t.codeAlign = 0 → t.patch placement asm = some bytes →
     ⟨placement.codeBase, bytes⟩ ∈ placement.code →
     t.CalleesWithin env placement calls cost (callSyms fn.code) fn.hiddenCalls →
-    ∀ (entry : t.State) (sp retAddr : BitVec 64) (args : List (BitVec 64)) (linMem : Memory)
-      (hidden : Nat → Bool) (outcome : CallOutcome 64),
+    ∀ (entry : t.State) (sp retAddr : BitVec t.wordBits) (args : List (BitVec t.wordBits)) (linMem : Memory)
+      (hidden : Nat → Bool) (outcome : CallOutcome t.wordBits),
     t.CodeIn env (t.mem entry) placement.code →
     t.EntryOk placement.codeBase fn.hiddenResult args retAddr (t.stackNeed placement fn) entry sp →
     MemView linMem (t.mem entry) (fun a => hidden a ||
@@ -627,8 +632,9 @@ theorem SelectCorrectWithin.selectCorrect (within : t.SelectCorrectWithin) : t.S
 /-! ## What a target proves -/
 
 /-- The address of the instruction of index `pc` of an assembled function in placed code. -/
-def codeAddr (placement : Placement) (asm : AsmOut) (pc : Nat) : BitVec 64 :=
-  BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD pc 0)
+def codeAddr (placement : Placement) (asm : AsmOut) (pc : Nat) (wordBits : Nat := 64) :
+    BitVec wordBits :=
+  BitVec.ofNat wordBits (placement.codeBase + asm.offsets.getD pc 0)
 
 /-- An assembled function placed in memory: its instructions assembled to `asm`, patched for the
 placement, and a piece of the code in executable memory. This is proof-only evidence. -/
@@ -687,9 +693,9 @@ structure Laws : Prop where
   machine takes the step `stepCode` takes, in at most two steps that keep the stack pointer -/
   assembledRuns : ∀ env placement instrs asm state pc (next : t.CodeStep),
     t.Placed env placement instrs asm (t.mem state) → t.exitStatus state = none →
-    t.pc state = codeAddr placement asm pc → t.stepCode instrs pc state = some next →
+    t.pc state = codeAddr placement asm pc t.wordBits → t.stepCode instrs pc state = some next →
     ∃ steps, steps ≤ 2 ∧ t.stepN env steps state =
-        some (t.withPc next.state (codeAddr placement asm next.pc)) ∧
+        some (t.withPc next.state (codeAddr placement asm next.pc t.wordBits)) ∧
       ∀ k inner, k < steps → t.stepN env k state = some inner →
         t.regs inner t.sp = t.regs state t.sp
   /-- an assembled function's first instruction is at its first byte -/
@@ -740,6 +746,12 @@ structure Laws : Prop where
   argRegs_long : ∀ hiddenResult, t.kit.conv.args.length ≤ (t.kit.conv.argRegs hiddenResult).length
   frameConv_saves : t.kit.frameConv.syscallSaves = t.kit.saveOrder.length
   frameConv_syscall : ∀ args dst, t.kit.frameConv.needsSaves (.syscall args dst) = true
+  /-- the selector's word width matches the target's -/
+  wordBits_kit : t.kit.wordBits = t.wordBits
+  /-- the word width is 32 or 64 bits -/
+  wordBits_eq : t.wordBits = 32 ∨ t.wordBits = 64
+  /-- the frame's word size matches the target's -/
+  frameConv_wordBytes : t.kit.frameConv.wordBytes = t.wordBytes
   /-- a label is a label, a jump a jump, and a call, a trap and a return stop -/
   ctl_label : ∀ l, t.ctl (t.kit.label l) = .label l
   ctl_jmp : ∀ l, t.ctl (t.kit.jmp l) = .jump l
@@ -750,7 +762,7 @@ structure Laws : Prop where
 /-- A state in the body of a selected function: the stack pointer at `base`, a multiple of 16, the
 `size` bytes from it writable and below the end of the address space, and no byte undefined. This
 is proof-only evidence. -/
-structure InBody (base : BitVec 64) (size : Nat) (state : t.State) : Prop where
+structure InBody (base : BitVec t.wordBits) (size : Nat) (state : t.State) : Prop where
   /-- the stack pointer is at `base` -/
   sp : t.regs state t.sp = some base
   /-- it is a multiple of 16 -/
@@ -758,7 +770,7 @@ structure InBody (base : BitVec 64) (size : Nat) (state : t.State) : Prop where
   /-- the bytes from it may be written -/
   writable : (t.mem state).writable base.toNat size = true
   /-- they end below the end of the address space -/
-  noWrap : base.toNat + size < 2 ^ 64
+  noWrap : base.toNat + size < 2 ^ t.wordBits
   /-- no byte is undefined -/
   defined : ∀ a, t.undef state a = false
 
@@ -766,7 +778,7 @@ structure InBody (base : BitVec 64) (size : Nat) (state : t.State) : Prop where
 breaks a cycle of moves, or a word of the frame. -/
 def DstOk (size : Nat) : Spot t.Reg → Prop
   | .reg r => r ∈ t.kit.conv.allocatable ∨ r = t.kit.temp
-  | .slot offset => offset + 8 ≤ size
+  | .slot offset => offset + t.wordBytes ≤ size
 
 /-- A location selection accepts in a function with frame `frame`: an allocatable register or a
 spill slot. -/
@@ -789,11 +801,11 @@ def RegOk (ctx : SelCtx t.Reg) (pc : Nat) (dst : Spot t.Reg) (state next : t.Sta
     t.regs next r = t.regs state r
 
 /-- The frame words a pattern that writes `dst` may change: its destination's and the save slots. -/
-def WordOk (frame : Frame t.Reg) (base : BitVec 64) (dst : Spot t.Reg) (w : Nat) : Prop :=
+def WordOk (frame : Frame t.Reg) (base : BitVec t.wordBits) (dst : Spot t.Reg) (w : Nat) : Prop :=
   w ∈ t.spotWords base dst ∨ ∃ i, i < frame.saveSlots ∧ w = base.toNat + frame.saveOffset i
 
 /-- What a pattern that writes `dst` changes, as `RegOk` and `WordOk` allow it. -/
-def PatDone (ctx : SelCtx t.Reg) (pc : Nat) (base : BitVec 64) (dst : Spot t.Reg)
+def PatDone (ctx : SelCtx t.Reg) (pc : Nat) (base : BitVec t.wordBits) (dst : Spot t.Reg)
     (state next : t.State) : Prop :=
   ∃ regs words, t.Writes regs words state next ∧ t.sp ∉ regs ∧
     (∀ r ∈ regs, t.RegOk ctx pc dst state next r) ∧ (∀ w ∈ words, t.WordOk ctx.frame base dst w)
@@ -832,6 +844,7 @@ structure Patterns : Prop where
     t.KeptHeld ctx pc (ctx.spot dst) state →
     (t.kit.frameConv.needsSaves (.bin dst op lhs rhs) = true →
       ctx.frame.saveSlots = t.kit.saveOrder.length) →
+    ctx.frame.wordBytes = t.wordBytes →
     ∃ steps next, steps ≤ (t.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs)).length ∧
       t.CodeStepsIn (t.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs))
         base.toNat base.toNat steps 0 state
@@ -845,14 +858,14 @@ structure Patterns : Prop where
     t.kit.frameAddr ctx (ctx.spot dst) total = .ok code →
     t.InBody base ctx.frame.stackBytes state → t.LocOk ctx.frame dst →
     ∃ next, t.Straight code state next ∧
-      t.spotValue next (ctx.spot dst) = some (BitVec.ofNat 64 (base.toNat + total)) ∧
+      t.spotValue next (ctx.spot dst) = some (BitVec.ofNat t.wordBits (base.toNat + total)) ∧
       t.PatDone ctx pc base (ctx.spot dst) state next
   /-- a load puts the word it reads in the destination -/
   load_runs : ∀ (ctx : SelCtx t.Reg) pc base state dst width addr offset code a value,
     t.kit.load ctx (ctx.spot dst) width (ctx.src addr) offset = .ok code →
     t.InBody base ctx.frame.stackBytes state → t.LocOk ctx.frame dst →
     t.OperandOk ctx.frame addr → t.srcValue state (ctx.src addr) = some a →
-    loadWord 64 (t.mem state) width.bytes (effectiveAddr a offset) = some value →
+    loadWord t.wordBits (t.mem state) width.bytes (effectiveAddr a offset) = some value →
     ∃ next, t.Straight code state next ∧ t.spotValue next (ctx.spot dst) = some value ∧
       t.PatDone ctx pc base (ctx.spot dst) state next
   /-- a store writes the memory as Lin's store does, and changes only scratch registers -/
@@ -871,7 +884,7 @@ structure Patterns : Prop where
     t.InBody base ctx.frame.stackBytes state → t.LocOk ctx.frame dst →
     t.OperandOk ctx.frame b → t.OperandOk ctx.frame i →
     t.srcValue state (ctx.src b) = some x → t.srcValue state (ctx.src i) = some y →
-    loadWord 64 (t.mem state) width.bytes (Lin.indexedAddr x y scale offset) = some value →
+    loadWord t.wordBits (t.mem state) width.bytes (Lin.indexedAddr x y scale offset) = some value →
     ∃ next, t.Straight code state next ∧ t.spotValue next (ctx.spot dst) = some value ∧
       t.PatDone ctx pc base (ctx.spot dst) state next
   /-- an indexed store writes the memory as Lin's does, and changes only scratch registers -/
@@ -921,15 +934,16 @@ structure Patterns : Prop where
   /-- the head of the prologue moves the stack pointer to the body's, writes only the saved area
   at the top of the frame, and changes no register but the stack and frame pointers and scratch
   registers; the stack pointer stays within the frame -/
-  enter_runs : ∀ (frame : Frame t.Reg) state (top : Nat) (retAddr : BitVec 64),
-    t.regs state t.sp = some (BitVec.ofNat 64 (top - t.retBytes)) → t.retAt state retAddr →
-    top < 2 ^ 64 →
+  enter_runs : ∀ (frame : Frame t.Reg) state (top : Nat) (retAddr : BitVec t.wordBits),
+    frame.wordBytes = t.wordBytes →
+    t.regs state t.sp = some (BitVec.ofNat t.wordBits (top - t.retBytes)) → t.retAt state retAddr →
+    top < 2 ^ t.wordBits →
     frame.stackBytes ≤ top → top % 16 = 0 →
     (t.mem state).writable (top - frame.stackBytes) frame.stackBytes = true →
     (∀ a, t.undef state a = false) → (∀ r ∈ t.keptRegs, (t.regs state r).isSome) →
     (∀ r ∈ frame.savedRegs, r ∈ t.kit.conv.calleeSaved) →
     ∃ next, t.RunsIn (top - frame.stackBytes) top (t.kit.enter frame) state next ∧
-      t.regs next t.sp = some (BitVec.ofNat 64 (top - frame.stackBytes)) ∧
+      t.regs next t.sp = some (BitVec.ofNat t.wordBits (top - frame.stackBytes)) ∧
       (t.regs next t.fp).isSome ∧
       (∀ r, r ≠ t.sp → r ≠ t.fp → r ∉ t.kit.conv.scratch → t.regs next r = t.regs state r) ∧
       (∀ r, (t.regs state r).isSome → (t.regs next r).isSome) ∧
@@ -941,46 +955,47 @@ structure Patterns : Prop where
   /-- the epilogue but its return, from a state whose saved area holds what the head of the
   prologue left there, gives the frame pointer and the saved registers their values at entry back,
   moves the stack pointer to where a return needs it, and writes no memory -/
-  leave_runs : ∀ (frame : Frame t.Reg) entry headed state (top : Nat) (retAddr : BitVec 64),
-    t.regs entry t.sp = some (BitVec.ofNat 64 (top - t.retBytes)) → top < 2 ^ 64 →
+  leave_runs : ∀ (frame : Frame t.Reg) entry headed state (top : Nat) (retAddr : BitVec t.wordBits),
+    frame.wordBytes = t.wordBytes →
+    t.regs entry t.sp = some (BitVec.ofNat t.wordBits (top - t.retBytes)) → top < 2 ^ t.wordBits →
     frame.stackBytes ≤ top → top % 16 = 0 →
     (t.mem entry).writable (top - frame.stackBytes) frame.stackBytes = true →
     (∀ a, t.undef entry a = false) → (∀ r ∈ t.keptRegs, (t.regs entry r).isSome) →
     (∀ r ∈ frame.savedRegs, r ∈ t.kit.conv.calleeSaved) → t.retAt entry retAddr →
     t.RunsIn (top - frame.stackBytes) top (t.kit.enter frame) entry headed →
-    t.regs state t.sp = some (BitVec.ofNat 64 (top - frame.stackBytes)) →
+    t.regs state t.sp = some (BitVec.ofNat t.wordBits (top - frame.stackBytes)) →
     (∀ a, inRange (top - frame.stackBytes + frame.bodyBytes)
         (frame.stackBytes - frame.bodyBytes) a = true →
       (t.mem state).bytes a = (t.mem headed).bytes a) →
     (t.mem state).regions = (t.mem entry).regions → (∀ a, t.undef state a = false) →
     ∃ next, t.RunsIn (top - frame.stackBytes) top (t.kit.leave frame) state next ∧
-      t.regs next t.sp = some (BitVec.ofNat 64 (top - t.retBytes)) ∧ t.retAt next retAddr ∧
+      t.regs next t.sp = some (BitVec.ofNat t.wordBits (top - t.retBytes)) ∧ t.retAt next retAddr ∧
       (∀ r ∈ t.fp :: frame.savedRegs, t.regs next r = t.regs entry r) ∧
       (∀ r, r ≠ t.sp → r ∉ t.fp :: frame.savedRegs → r ∉ t.kit.conv.scratch →
         r ∉ t.kit.conv.reserved → t.regs next r = t.regs state r) ∧
       t.mem next = t.mem state ∧ (∀ a, t.undef next a = false) ∧
       t.world next = t.world state ∧ t.exitStatus next = t.exitStatus state
   /-- a return goes to the return address and gives the stack its return address back -/
-  ret_step : ∀ env placement instrs asm state i retAddr (sp : BitVec 64),
+  ret_step : ∀ env placement instrs asm state i retAddr (sp : BitVec t.wordBits),
     t.Placed env placement instrs asm (t.mem state) → instrs[i]? = some t.kit.ret →
-    t.pc state = codeAddr placement asm i → t.exitStatus state = none →
+    t.pc state = codeAddr placement asm i t.wordBits → t.exitStatus state = none →
     t.retAt state retAddr → t.regs state t.sp = some sp →
     ∃ next, t.step env state = some next ∧ t.pc next = retAddr ∧
-      t.regs next t.sp = some (sp + BitVec.ofNat 64 t.retBytes) ∧
+      t.regs next t.sp = some (sp + BitVec.ofNat t.wordBits t.retBytes) ∧
       (∀ r, r ≠ t.sp → t.regs next r = t.regs state r) ∧ t.mem next = t.mem state ∧
       t.undef next = t.undef state ∧ t.world next = t.world state ∧ t.exitStatus next = none
   /-- a call of a symbol whose address is not a C entry enters it under the convention, its
   return address taking the `retBytes` below the stack pointer -/
-  call_step : ∀ env placement instrs asm state i sym target (sp : BitVec 64),
+  call_step : ∀ env placement instrs asm state i sym target (sp : BitVec t.wordBits),
     t.Placed env placement instrs asm (t.mem state) → instrs[i]? = some (t.kit.call sym) →
-    t.pc state = codeAddr placement asm i → t.exitStatus state = none →
+    t.pc state = codeAddr placement asm i t.wordBits → t.exitStatus state = none →
     placement.symbolAddr sym = some target → t.cCall env target = none →
     t.regs state t.sp = some sp → sp.toNat % 16 = 0 → t.retBytes ≤ sp.toNat →
     (t.mem state).writable (sp.toNat - t.retBytes) t.retBytes = true →
     (∀ a, t.undef state a = false) →
-    ∃ next, t.step env state = some next ∧ t.pc next = BitVec.ofNat 64 target ∧
-      t.regs next t.sp = some (sp - BitVec.ofNat 64 t.retBytes) ∧
-      t.retAt next (codeAddr placement asm (i + 1)) ∧
+    ∃ next, t.step env state = some next ∧ t.pc next = BitVec.ofNat t.wordBits target ∧
+      t.regs next t.sp = some (sp - BitVec.ofNat t.wordBits t.retBytes) ∧
+      t.retAt next (codeAddr placement asm (i + 1) t.wordBits) ∧
       (∀ hiddenResult r, r ∈ t.kit.conv.argRegs hiddenResult ∨ r ∈ t.keptRegs →
         t.regs next r = t.regs state r) ∧
       (∀ a, inRange (sp.toNat - t.retBytes) t.retBytes a = false →
@@ -989,10 +1004,10 @@ structure Patterns : Prop where
       t.world next = t.world state ∧ t.exitStatus next = none
   /-- a call of a C entry makes the call in one step, returning as its meaning says, unless the
   target calls it its own way because it returns through a hidden pointer -/
-  ccall_step : ∀ env placement instrs asm state i sym target (sp : BitVec 64) meaning args
+  ccall_step : ∀ env placement instrs asm state i sym target (sp : BitVec t.wordBits) meaning args
       linMem hidden outcome,
     t.Placed env placement instrs asm (t.mem state) → instrs[i]? = some (t.kit.call sym) →
-    t.pc state = codeAddr placement asm i → t.exitStatus state = none →
+    t.pc state = codeAddr placement asm i t.wordBits → t.exitStatus state = none →
     placement.symbolAddr sym = some target → t.cCall env target = some meaning →
     (t.kit.conv.hiddenArgs.isSome → t.cHiddenAt env target = false) →
     t.regs state t.sp = some sp → sp.toNat % 16 = 0 → t.retBytes ≤ sp.toNat →
@@ -1002,16 +1017,16 @@ structure Patterns : Prop where
     MemView linMem (t.mem state) (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a) →
     meaning (t.world state) args linMem = some outcome →
     ∃ next, t.step env state = some next ∧
-      t.ExitOk state (sp - BitVec.ofNat 64 t.retBytes) (codeAddr placement asm (i + 1))
-        t.retBytes hidden outcome next
+      t.ExitOk state (sp - BitVec.ofNat t.wordBits t.retBytes)
+        (codeAddr placement asm (i + 1) t.wordBits) t.retBytes hidden outcome next
   /-- a call of a C entry that returns through a hidden pointer, on a target that calls it its own
   way, makes the call in one step from the argument words where the convention of such a call puts
   them, and returns as its meaning says but for the result words, which it does not give back -/
-  hccall_step : ∀ env placement instrs asm state i sym target (sp : BitVec 64) meaning args
+  hccall_step : ∀ env placement instrs asm state i sym target (sp : BitVec t.wordBits) meaning args
       linMem hidden outcome,
     t.kit.conv.hiddenArgs.isSome →
     t.Placed env placement instrs asm (t.mem state) → instrs[i]? = some (t.kit.call sym) →
-    t.pc state = codeAddr placement asm i → t.exitStatus state = none →
+    t.pc state = codeAddr placement asm i t.wordBits → t.exitStatus state = none →
     placement.symbolAddr sym = some target → t.cCall env target = some meaning →
     t.cHiddenAt env target = true →
     t.regs state t.sp = some sp → sp.toNat % 16 = 0 → t.retBytes ≤ sp.toNat →
@@ -1021,11 +1036,13 @@ structure Patterns : Prop where
     MemView linMem (t.mem state) (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a) →
     meaning (t.world state) args linMem = some outcome →
     ∃ next, t.step env state = some next ∧
-      t.ExitOk state (sp - BitVec.ofNat 64 t.retBytes) (codeAddr placement asm (i + 1))
-        t.retBytes hidden { outcome with results := [] } next
+      t.ExitOk state (sp - BitVec.ofNat t.wordBits t.retBytes)
+        (codeAddr placement asm (i + 1) t.wordBits) t.retBytes hidden
+        { outcome with results := [] } next
   /-- the setup of a system call puts its number and arguments where the trap reads them,
   changing only registers of the save order and scratch registers -/
   setup_runs : ∀ (ctx : SelCtx t.Reg) base state (args : List (Lin.Operand (Loc t.Reg))) code vals,
+    ctx.frame.wordBytes = t.wordBytes →
     t.kit.syscallSetup ctx (args.map ctx.src) = .ok code →
     t.InBody base ctx.frame.stackBytes state → (∀ arg ∈ args, t.OperandOk ctx.frame arg) →
     (args.map ctx.src).mapM (t.srcValue state) = some vals →
@@ -1038,13 +1055,14 @@ structure Patterns : Prop where
   registers as it was -/
   trap_step : ∀ env placement instrs asm state i vals outcome,
     t.Placed env placement instrs asm (t.mem state) → instrs[i]? = some t.kit.trap →
-    t.pc state = codeAddr placement asm i → t.exitStatus state = none →
+    t.pc state = codeAddr placement asm i t.wordBits → t.exitStatus state = none →
     t.trapReady state vals → (∀ a, t.undef state a = false) →
     (t.syscalls env).perform (t.oracle env) (t.world state) (t.mem state) vals = some outcome →
     ∃ next, t.step env state = some next ∧ t.regs next t.sp = t.regs state t.sp ∧
       t.world next = outcome.world ∧
       (linuxSyscallExits (vals.headD 0).toNat = true → (t.exitStatus next).isSome) ∧
-      (linuxSyscallExits (vals.headD 0).toNat = false → t.exitStatus next = none ∧ t.pc next = codeAddr placement asm (i + 1) ∧
+      (linuxSyscallExits (vals.headD 0).toNat = false → t.exitStatus next = none ∧
+        t.pc next = codeAddr placement asm (i + 1) t.wordBits ∧
         ∃ final, t.Straight t.kit.trapPost next final ∧
           t.regs final t.kit.resultScratch = outcome.results.head? ∧
           (∀ r, r ∉ t.kit.saveOrder → r ∉ t.kit.conv.scratch → t.regs final r = t.regs state r) ∧

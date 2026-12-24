@@ -19,15 +19,15 @@ open Millipede Millipede.Link
 
 /--
 info: Millipede.Link.FnBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts) (fn : FnBuild program)
-  (facts : FnFacts program fn) (callees : ∀ (sym : String), sym ∈ fn.sourceCalls → program.Realises sym) :
-  program.Realises fn.src.name
+  (facts : FnFacts program fn) (callees : ∀ (sym : String), sym ∈ fn.sourceCalls → program.Realises sym)
+  (h64 : L.width = Core.Width.w64 := by rfl) : program.Realises fn.src.name
 -/
 #guard_msgs in #check FnBuild.realises
 
 /--
 info: Millipede.Link.UnitBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts)
-  (unit : UnitBuild program) (linked : UnitLinked program unit.step) (fn : FnBuild program) :
-  fn ∈ unit.fns → program.Realises fn.src.name
+  (unit : UnitBuild program) (linked : UnitLinked program unit.step) (h64 : L.width = Core.Width.w64 := by rfl)
+  (fn : FnBuild program) : fn ∈ unit.fns → program.Realises fn.src.name
 -/
 #guard_msgs in #check UnitBuild.realises
 
@@ -71,11 +71,11 @@ fields:
   Millipede.Link.FnBuild.envMeans : ∀ (g : Core.Fn),
       g ∈ Inline.callees self.inlinable self.src → program.core g.name = Core.Fn.meaning program.coreCtx g
   Millipede.Link.FnBuild.inlinableChecked : ∀ (g : Core.Fn),
-      g ∈ Inline.callees self.inlinable self.src → ∃ calls, Inline.checked Core.Width.w64 calls g
-  Millipede.Link.FnBuild.fnChecked : Inline.checked Core.Width.w64 self.callable self.src
-  Millipede.Link.FnBuild.lowered : Lower.lowerFn Core.Width.w64 self.core = Except.ok self.flatFn
+      g ∈ Inline.callees self.inlinable self.src → ∃ calls, Inline.checked L.width calls g
+  Millipede.Link.FnBuild.fnChecked : Inline.checked L.width self.callable self.src
+  Millipede.Link.FnBuild.lowered : Lower.lowerFn L.width self.core = Except.ok self.flatFn
   Millipede.Link.FnBuild.compiled : FlatCompiled self.flatFn self.allocated program.env (program.placementAt self.addr)
-  Millipede.Link.FnBuild.dataAligned : ∀ (sp : BitVec 64),
+  Millipede.Link.FnBuild.dataAligned : ∀ (sp : BitVec L.wordBits),
       (sp.toNat + L.retBytes) % 16 = 0 → L.dataAddrAt (L.frameOf self.allocated) sp % self.flatFn.dataAlign = 0
   Millipede.Link.FnBuild.dataFits : self.flatFn.dataBytes ≤ (L.frameOf self.allocated).dataBytes
   Millipede.Link.FnBuild.callSigs : ∀ (sym : String) (sig : Core.Sig),
@@ -112,13 +112,11 @@ constructor:
           params := src.params, labels := src.labels })
     (envMeans :
       ∀ (g : Core.Fn), g ∈ Inline.callees inlinable src → program.core g.name = Core.Fn.meaning program.coreCtx g)
-    (inlinableChecked :
-      ∀ (g : Core.Fn), g ∈ Inline.callees inlinable src → ∃ calls, Inline.checked Core.Width.w64 calls g)
-    (fnChecked : Inline.checked Core.Width.w64 callable src)
-    (lowered : Lower.lowerFn Core.Width.w64 core = Except.ok flatFn)
+    (inlinableChecked : ∀ (g : Core.Fn), g ∈ Inline.callees inlinable src → ∃ calls, Inline.checked L.width calls g)
+    (fnChecked : Inline.checked L.width callable src) (lowered : Lower.lowerFn L.width core = Except.ok flatFn)
     (compiled : FlatCompiled flatFn allocated program.env (program.placementAt addr))
     (dataAligned :
-      ∀ (sp : BitVec 64),
+      ∀ (sp : BitVec L.wordBits),
         (sp.toNat + L.retBytes) % 16 = 0 → L.dataAddrAt (L.frameOf allocated) sp % flatFn.dataAlign = 0)
     (dataFits : flatFn.dataBytes ≤ (L.frameOf allocated).dataBytes)
     (callSigs : ∀ (sym : String) (sig : Core.Sig), (sym, sig) ∈ Lower.callSites core.body → program.sigs sym = some sig)
@@ -196,22 +194,20 @@ fields:
   Millipede.Link.FnFacts.source : program.core fn.src.name = Core.Fn.meaning program.coreCtx fn.src
   Millipede.Link.FnFacts.externs : ∀ (sym : String) (sig : Core.Sig),
       (sym, sig) ∈ Lower.externSites fn.core.body → program.CFn sym sig
-  Millipede.Link.FnFacts.checked : Check.fn Core.Width.w64 (Lower.callSites fn.core.body) fn.core = Except.ok () ∧
-      Borrow.fn Core.Width.w64 fn.core = Except.ok ()
+  Millipede.Link.FnFacts.checked : Check.fn L.width (Lower.callSites fn.core.body) fn.core = Except.ok () ∧
+      Borrow.fn L.width fn.core = Except.ok ()
   Millipede.Link.FnFacts.syscalls : ∀ (number : Nat) (sig : Core.Sig),
-      (number, sig) ∈ Lower.syscallSites fn.core.body →
-        Lower.SyscallAgrees Core.Width.w64 (L.syscalls program.env) number sig
+      (number, sig) ∈ Lower.syscallSites fn.core.body → Lower.SyscallAgrees L.width (L.syscalls program.env) number sig
 constructor:
   Millipede.Link.FnFacts.mk {L : LinkTarget} {program : ProgramCode L} {fn : FnBuild program}
     (source : program.core fn.src.name = Core.Fn.meaning program.coreCtx fn.src)
     (externs : ∀ (sym : String) (sig : Core.Sig), (sym, sig) ∈ Lower.externSites fn.core.body → program.CFn sym sig)
     (checked :
-      Check.fn Core.Width.w64 (Lower.callSites fn.core.body) fn.core = Except.ok () ∧
-        Borrow.fn Core.Width.w64 fn.core = Except.ok ())
+      Check.fn L.width (Lower.callSites fn.core.body) fn.core = Except.ok () ∧ Borrow.fn L.width fn.core = Except.ok ())
     (syscalls :
       ∀ (number : Nat) (sig : Core.Sig),
         (number, sig) ∈ Lower.syscallSites fn.core.body →
-          Lower.SyscallAgrees Core.Width.w64 (L.syscalls program.env) number sig) :
+          Lower.SyscallAgrees L.width (L.syscalls program.env) number sig) :
     FnFacts program fn
 -/
 #guard_msgs in #print FnFacts
@@ -319,7 +315,9 @@ info: @programBuilt : ∀ {L : LinkTarget},
     ∀ {run : HeadlineRun},
       HeadlineRun.Assumptions L.target run →
         HeadlineRun.CLinked L run →
-          ∀ {steps : List CompileStep}, Steps L.toolchain run.units steps → Nonempty (ProgramBuilt L run steps)
+          ∀ {steps : List CompileStep},
+            Steps L.toolchain run.units steps →
+              autoParam (L.wordBits = 64) programBuilt._auto_1 → Nonempty (ProgramBuilt L run steps)
 -/
 #guard_msgs in #check @programBuilt
 
@@ -338,8 +336,8 @@ fields:
   Millipede.Link.ProgramBuilt.aligned : self.placement.codeBase % L.codeAlign = 0
   Millipede.Link.ProgramBuilt.patched : L.patch self.placement self.asm = some self.bytes
   Millipede.Link.ProgramBuilt.piece : { base := self.placement.codeBase, bytes := self.bytes } ∈ self.placement.code
-  Millipede.Link.ProgramBuilt.start : Backend.SelTarget.codeAddr self.placement self.asm 0 =
-      BitVec.ofNat 64 run.loaded.entry
+  Millipede.Link.ProgramBuilt.start : Backend.SelTarget.codeAddr self.placement self.asm 0 L.wordBits =
+      BitVec.ofNat L.wordBits run.loaded.entry
   Millipede.Link.ProgramBuilt.code : self.placement.code = self.program.code
   Millipede.Link.ProgramBuilt.symbols : self.placement.symbolAddr = self.program.symbolAddr
   Millipede.Link.ProgramBuilt.codeIn : L.CodeIn (run.env L) run.loaded.memory self.program.code
@@ -368,7 +366,7 @@ constructor:
     (asm : Backend.AsmOut) (bytes : List UInt8) (assembled : L.assemble (L.reactorInstrs run.stub) = Except.ok asm)
     (aligned : placement.codeBase % L.codeAlign = 0) (patched : L.patch placement asm = some bytes)
     (piece : { base := placement.codeBase, bytes := bytes } ∈ placement.code)
-    (start : Backend.SelTarget.codeAddr placement asm 0 = BitVec.ofNat 64 run.loaded.entry)
+    (start : Backend.SelTarget.codeAddr placement asm 0 L.wordBits = BitVec.ofNat L.wordBits run.loaded.entry)
     (code : placement.code = program.code) (symbols : placement.symbolAddr = program.symbolAddr)
     (codeIn : L.CodeIn (run.env L) run.loaded.memory program.code)
     (addrs : ∀ (sym : String), program.symbolAddr sym = Build.cAddress L.toolchain run.built run.config sym)
@@ -417,9 +415,9 @@ fields:
             ∀ (allowed : List (List (Option Nat))) (n : Nat),
               (∀ (bounds : List (Option Nat)), bounds ∈ allowed → ∃ m, b.evalWithin bounds = some m ∧ m ≤ n) →
                 RealisesWithin (program.site addr sym) (some n) fun x x_1 world args mem outcome =>
-                  canonicalCalls Core.Width.w64 (fun x => Core.FnMeaning.restrict allowed (program.core sym))
-                      program.sigs sym world args mem =
-                    some outcome
+                  canonicalCalls L.width (fun x => Core.FnMeaning.restrict allowed (program.core sym)) program.sigs sym
+                      world (⋯ ▸ args) mem =
+                    some (⋯ ▸ outcome)
 constructor:
   Millipede.Link.ProgramCode.Realises.mk {L : LinkTarget} {program : ProgramCode L} {sym : String}
     (code :
@@ -441,9 +439,9 @@ constructor:
               ∀ (allowed : List (List (Option Nat))) (n : Nat),
                 (∀ (bounds : List (Option Nat)), bounds ∈ allowed → ∃ m, b.evalWithin bounds = some m ∧ m ≤ n) →
                   RealisesWithin (program.site addr sym) (some n) fun x x_1 world args mem outcome =>
-                    canonicalCalls Core.Width.w64 (fun x => Core.FnMeaning.restrict allowed (program.core sym))
-                        program.sigs sym world args mem =
-                      some outcome) :
+                    canonicalCalls L.width (fun x => Core.FnMeaning.restrict allowed (program.core sym)) program.sigs
+                        sym world (⋯ ▸ args) mem =
+                      some (⋯ ▸ outcome)) :
     program.Realises sym
 -/
 #guard_msgs in #print ProgramCode.Realises

@@ -126,7 +126,7 @@ theorem coreCompiled_of_check {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
     (oracle : env.oracle = core.oracle)
     (syscalls : ∀ number sig, (number, sig) ∈ Lower.syscallSites f.body →
       Lower.SyscallAgrees .w64 env.syscalls number sig) :
-    CoreCompiled (L := X64.link) core f flatFn allocated env placement calls := by
+    CoreCompiled (L := X64.link) (hbits := rfl) core f flatFn allocated env placement calls := by
   simp only [corePremisesCheck, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at check
   obtain ⟨⟨⟨⟨⟨noCalls, noExterns⟩, checked⟩, borrowed⟩, divides⟩, sameBytes⟩ := check
   refine ⟨lowered, flatCompiled_of_check env flat, fun rsp aligned room noWrap => ?_⟩
@@ -142,7 +142,8 @@ theorem coreCompiled_of_check {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
     have e8 : X64.target.retBytes = 8 := rfl
     have frame : X64.target.frameOf allocated = X64.link.frameOf allocated := rfl
     simp only [Backend.SelTarget.dataAddrAt, e8, frame] at this
-    rw [sameBytes]; simp only [Core.Width.w64, Backend.SelTarget.dataAddrAt, e8, frame]; omega
+    have hwb : X64.link.width.bits = X64.target.wordBits := rfl
+    rw [sameBytes]; simp only [Backend.SelTarget.dataAddrAt, e8, frame, hwb]; omega
   · intro sym sig member; simp [noCalls] at member
   · intro sym sig member; simp [noExterns] at member
   · split at checked
@@ -189,14 +190,21 @@ theorem entryOk_of_check {addr : Nat} {args : List (BitVec 64)} {retAddr : BitVe
     ⟨room, writable⟩, noWrap⟩
   · change i < X64.target.kit.conv.args.length at lt
     have := argsOk i lt'
-    simp only [lt, dite_true, beq_iff_eq] at this
-    simpa [Backend.RegConv.argRegs, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt']
-      using this
+    have hwb : X64.target.wordBits = 64 := rfl
+    simp only [lt, dite_true] at this
+    erw [beq_iff_eq, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt'] at this
+    exact this
   · change X64.target.kit.conv.args.length ≤ i at ge
     have := argsOk i lt
-    simp only [Nat.not_lt.mpr ge, dite_false, beq_iff_eq] at this
-    simpa [Backend.RegConv.argRegs, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt]
-      using this
+    have hwb : X64.target.wordBits = 64 := rfl
+    have hwb8 : X64.target.wordBytes = 8 := rfl
+    simp only [Nat.not_lt.mpr ge, dite_false] at this
+    erw [beq_iff_eq, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt, Option.getD_some] at this
+    change X64.target.wordAt state (rsp + BitVec.ofNat 64 X64.target.retBytes)
+        (8 * (i - X64.target.kit.conv.args.length)) =
+      some args[i]
+    rw [← hwb8] at this
+    exact this
 
 /-- The memory Lin sees at a call whose only accessible bytes are a run at `base`, which the
 call may write. -/
@@ -691,14 +699,17 @@ def entryCodeCheck (run : HeadlineRun) (placement : Backend.Placement) (stubStep
 theorem entryCode_of_check {run : HeadlineRun} {placement : Backend.Placement} {stubSteps : Nat}
     {callee : Callee} (check : entryCodeCheck run placement stubSteps callee = true)
     (meaning : callee.meaning = run.meaning run.oracle callee.sym)
-    (realises : RealisesCore X64.link (run.env X64.link) placement.code callee.addr callee.need callee.cost
+    (realises : RealisesCore X64.link (hbits := rfl) (run.env X64.link) placement.code callee.addr callee.need callee.cost
       run.entry.reactorSig callee.meaning) :
     EntryCode X64.link run placement stubSteps callee := by
   simp only [entryCodeCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at check
   obtain ⟨⟨⟨⟨⟨placed, room⟩, fits⟩, stack⟩, steps⟩, noC⟩ := check
-  refine ⟨meaning, placed, realises, room, fits, fun bound hasBound => ?_, fun bound hasBound => ?_,
+  refine ⟨meaning, placed, rfl, realises, room, fits, fun bound hasBound => ?_, fun bound hasBound => ?_,
     Option.isNone_iff_eq_none.mp noC⟩
-  · simpa [hasBound] using stack
+  · have hrb : run.rootBytes (if X64.target.wordBits = 32 then Core.Width.w32 else Core.Width.w64) =
+        run.rootBytes := rfl
+    erw [hrb]
+    simpa [hasBound] using stack
   · rw [hasBound] at steps
     cases costIs : callee.cost with
     | none => simp [costIs] at steps

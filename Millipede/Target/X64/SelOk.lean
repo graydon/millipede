@@ -33,9 +33,9 @@ theorem powerOfTwo_held {state : MachState} {src : Src} {k : Nat} {y : BitVec 64
   | imm value =>
     simp only [powerOfTwo] at h; split at h
     · next hw =>
-      cases h; simp only [SelTarget.srcValue, Option.some.injEq] at held; subst held
+      cases h; cases held
       have pos : wordOf value ≠ 0 := by rw [hw]; exact Nat.pos_iff_ne_zero.mp (Nat.two_pow_pos _)
-      exact ⟨by rw [BitVec.toNat_ofNat]; exact hw,
+      exact ⟨by erw [BitVec.toNat_ofNat]; exact hw,
         (Nat.log2_lt pos).mpr (Nat.mod_lt _ (Nat.two_pow_pos _))⟩
     · cases h
 
@@ -57,6 +57,7 @@ theorem eval_powerOfTwo {x y : BitVec 64} {k : Nat} (hy : y.toNat = 2 ^ k) (hk :
 /-- **The pattern of every binary operation puts Lin's value in its destination.** -/
 theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState) (dst : Loc Reg)
     (op : BinOp) (lhs rhs : Lin.Operand (Loc Reg)) (x y : BitVec 64)
+    (hwb : ctx.frame.wordBytes = 8)
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
     (lhsOk : target.OperandOk ctx.frame lhs) (rhsOk : target.OperandOk ctx.frame rhs)
     (lhsHeld : target.srcValue state (ctx.src lhs) = some x)
@@ -68,9 +69,9 @@ theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState
   have operands : Operands ctx lhs rhs x y state := ⟨lhsOk, rhsOk, lhsHeld, rhsHeld⟩
   cases op
   case add | sub | band | bor | bxor => exact bin_alu body ok operands rfl
-  case mulhu => exact bin_mulhu body ok operands ⟨kept, saves rfl⟩
-  case sdiv => exact bin_div true false body ok operands ⟨kept, saves rfl⟩
-  case srem => exact bin_div true true body ok operands ⟨kept, saves rfl⟩
+  case mulhu => exact bin_mulhu hwb body ok operands ⟨kept, saves rfl⟩
+  case sdiv => exact bin_div true false hwb body ok operands ⟨kept, saves rfl⟩
+  case srem => exact bin_div true true hwb body ok operands ⟨kept, saves rfl⟩
   case mul =>
     simp only [selectBin]; cases hk : powerOfTwo (ctx.src rhs) with
     | none => exact bin_mul body ok operands
@@ -81,7 +82,7 @@ theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState
         (.inl ⟨rfl, rfl⟩)
   case udiv =>
     simp only [selectBin]; cases hk : powerOfTwo (ctx.src rhs) with
-    | none => exact bin_div false false body ok operands ⟨kept, saves rfl⟩
+    | none => exact bin_div false false hwb body ok operands ⟨kept, saves rfl⟩
     | some k =>
       let ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
       rw [(eval_powerOfTwo (x := x) hy hk64).2.1]
@@ -89,7 +90,7 @@ theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState
         (.inr (.inl ⟨rfl, rfl⟩))
   case urem =>
     simp only [selectBin]; cases hk : powerOfTwo (ctx.src rhs) with
-    | none => exact bin_div false true body ok operands ⟨kept, saves rfl⟩
+    | none => exact bin_div false true hwb body ok operands ⟨kept, saves rfl⟩
     | some k =>
       let ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
       rw [(eval_powerOfTwo (x := x) hy hk64).2.2]
@@ -109,7 +110,7 @@ theorem low32Mask_held {state : MachState} {src : Src} {y : BitVec 64}
   | loc _ => simp [isLow32Mask] at h
   | imm value =>
     simp only [isLow32Mask, beq_iff_eq] at h; cases held
-    exact BitVec.eq_of_toNat_eq (by simpa [Backend.wordOf] using h)
+    exact BitVec.eq_of_toNat_eq (by simpa [Backend.wordOf, show target.wordBits = 64 from rfl] using h)
 
 /-- A commutative ALU operation gives the same word on swapped operands. -/
 theorem commutesAlu_eval {op : BinOp} (comm : commutesAlu op = true) (a b : BitVec 64) :
@@ -160,13 +161,14 @@ theorem binQuick_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : Mach
     (lhsHeld : target.srcValue state (ctx.src lhs) = some x)
     (rhsHeld : target.srcValue state (ctx.src rhs) = some y)
     (kept : target.KeptHeld ctx pc (ctx.spot dst) state)
-    (saves : needsSaveSlots (.bin dst op lhs rhs) = true → ctx.frame.saveSlots = saveOrder.length) :
+    (saves : needsSaveSlots (.bin dst op lhs rhs) = true → ctx.frame.saveSlots = saveOrder.length)
+    (hwb : ctx.frame.wordBytes = 8) :
     BinDone ctx pc base (ctx.spot dst)
       (selectBinQuick ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs)) (op.eval x y) state := by
   unfold selectBinQuick
   cases quick : selectQuick (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs) with
   | some code => exact quick_runs body ok ⟨lhsOk, rhsOk, lhsHeld, rhsHeld⟩ kept quick
-  | none => exact bin_runs ctx pc base state dst op lhs rhs x y body ok lhsOk rhsOk lhsHeld rhsHeld kept saves
+  | none => exact bin_runs ctx pc base state dst op lhs rhs x y hwb body ok lhsOk rhsOk lhsHeld rhsHeld kept saves
 
 /-! ## Labels -/
 
@@ -315,7 +317,7 @@ theorem patterns : target.Patterns where
     ccall_step env placement instrs asm state i sym callee sp meaning args linMem hidden outcome placed
       hget hpc hrun hsym hc
   hccall_step _ _ _ _ _ _ _ _ _ _ _ _ _ _ isSome := absurd isSome (by decide)
-  setup_runs := setup_runs
+  setup_runs := fun ctx base state args code vals _ => setup_runs ctx base state args code vals
   trap_step := trap_step
 
 end Millipede.X64.Sel

@@ -56,9 +56,9 @@ structure SyscallAbi (R : Type) where
   canonical : Nat → Option Nat
 
 /-- The machine as a system call sees it: registers, memory and world. This is data. -/
-structure SyscallMachine (R : Type) where
+structure SyscallMachine (R : Type) (wordBits : Nat := 64) where
   /-- each register's value, or `none` when it is undefined -/
-  regs : R → Option (BitVec 64)
+  regs : R → Option (BitVec wordBits)
   /-- the memory -/
   mem : Memory
   /-- the events so far -/
@@ -66,9 +66,9 @@ structure SyscallMachine (R : Type) where
 
 /-- What a system call leaves behind on the machine: the result word for the result register,
 the memory and the world after it, and the exit status when it ends the process. This is data. -/
-structure SyscallEffect where
+structure SyscallEffect (wordBits : Nat := 64) where
   /-- the result word -/
-  result : BitVec 64
+  result : BitVec wordBits
   /-- the memory after the call -/
   mem : Memory
   /-- the world after the call -/
@@ -80,11 +80,12 @@ structure SyscallEffect where
 registers `argRegs` of `machine`, in order, or `none` when the number is not modelled, a register
 it reads is undefined or a buffer is not accessible. Linux takes it at the trap instruction, and
 macOS and Windows at the entry of a function of the system's library or the program's runtime. -/
-def performService {R : Type} (spec : SyscallSpec) (oracle : Oracle) (machine : SyscallMachine R)
-    (argRegs : List R) (number : Nat) : Option SyscallEffect := do
+def performService {R : Type} {wordBits : Nat} (spec : SyscallSpec) (oracle : Oracle)
+    (machine : SyscallMachine R wordBits) (argRegs : List R) (number : Nat) :
+    Option (SyscallEffect wordBits) := do
   let arity ← linuxSyscallArity number
   let args ← (argRegs.take arity).mapM machine.regs
-  let outcome ← spec.perform oracle machine.world machine.mem (BitVec.ofNat 64 number :: args)
+  let outcome ← spec.perform oracle machine.world machine.mem (BitVec.ofNat wordBits number :: args)
   let result ← outcome.results.head?
   let exitStatus : Option Nat :=
     if linuxSyscallExits number then some ((args.headD 0).toNat % 256) else none
@@ -92,8 +93,8 @@ def performService {R : Type} (spec : SyscallSpec) (oracle : Oracle) (machine : 
 
 /-- Make the Linux system call whose number and arguments the registers of `machine` hold, or `none`
 when the number is not modelled, a register it reads is undefined or a buffer is not accessible. -/
-def SyscallAbi.perform {R : Type} (abi : SyscallAbi R) (spec : SyscallSpec) (oracle : Oracle)
-    (machine : SyscallMachine R) : Option SyscallEffect := do
+def SyscallAbi.perform {R : Type} {wordBits : Nat} (abi : SyscallAbi R) (spec : SyscallSpec)
+    (oracle : Oracle) (machine : SyscallMachine R wordBits) : Option (SyscallEffect wordBits) := do
   performService spec oracle machine abi.argRegs (← abi.canonical (← machine.regs abi.numberReg).toNat)
 
 end Millipede.Backend

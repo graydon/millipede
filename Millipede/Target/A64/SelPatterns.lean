@@ -173,6 +173,7 @@ theorem Runs.strSlot (body : InBody target base size state) {src : Reg} {value :
         (state.stored (base.toNat + offset) value) ∧
       target.spotValue (state.stored (base.toNat + offset) value) (.slot offset) = some value := by
   have sp : state.regs .sp = some base := body.sp; have noWrap := body.noWrap
+  have noWrap64 : base.toNat + size < 2 ^ 64 := by simpa using noWrap
   have writable : state.mem.writable (base.toNat + offset) 8 = true := SelTarget.writable_sub body.writable (by omega) (by omega)
   have stored := (SelTarget.storeWord_some (value := value)).mpr ⟨writable, rfl⟩
   refine ⟨Runs.store rfl (by omega) stored (by simp [execBasic, MachState.store, MachState.addr, sp, body.aligned,

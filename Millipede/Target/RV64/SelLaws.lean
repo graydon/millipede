@@ -274,7 +274,7 @@ theorem laws : target.Laws := by
   constructor
   case exec_withPc =>
     exact fun _ _ _ h => execBasic_next _ _ _ _ _ (by rintro rfl; simp [target] at h)
-  (case branch_withPc => intro instr _ _ _ _ h; cases instr <;> simp [target] at h; cases h; rfl)
+  (case branch_withPc => intro instr _ _ _ _ h; cases instr <;> simp [target] at h; rcases h with ⟨rfl, rfl⟩; rfl)
   case exec_exitStatus => exact fun _ _ _ h => (execBasic_kept h).2.1
   case exec_kept => exact fun _ _ _ h => (execBasic_kept h).2.2
   case step_kept =>
@@ -435,7 +435,7 @@ theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)
   have offset : (8 * (j : Int) % 18446744073709551616).toNat =
       8 * j % 18446744073709551616 := by omega
   simpa [SelTarget.wordAt, SelTarget.load8, SelTarget.anyUndef, MachState.load, MachState.addr, hsp,
-    Flat.Width.bytes, target, offset, Nat.add_mod_mod] using
+    Flat.Width.bytes, target_wordBytes, offset, Nat.add_mod_mod] using
     stackArgs (regs.length + j) (by simp at h'; omega) (by omega)
 
 private theorem ccall_step_aux {env placement instrs asm state i sym callee sp meaning args

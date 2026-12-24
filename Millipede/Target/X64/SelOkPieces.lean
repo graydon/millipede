@@ -116,7 +116,9 @@ theorem run_toAluSrc (scratch : Reg) (src : Src) {state : MachState} {value : Bi
   rcases src with (r | offset) | imm
   · exact ⟨state, rfl, held, (Writes.refl _).mono (by simp) (by simp)⟩
   · simpa [toAluSrc, AluSrc.value] using run_toReg scratch (.loc (.slot offset)) held
-  · simp only [SelTarget.srcValue, Option.some.injEq] at held; subst held
+  · simp only [SelTarget.srcValue] at held
+    have hval : BitVec.ofNat 64 imm = value := Option.some.inj held
+    subst hval
     cases h : imm32Of imm with
     | some i =>
       refine ⟨state, by simp [toAluSrc, h], ?_, (Writes.refl _).mono (by simp) (by simp)⟩
@@ -192,9 +194,11 @@ theorem run_finish {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {st
   have body' := SelTarget.InBody.of_writes body writes (writes.regs _ noSp)
   have size : ∀ offset, dst = .slot offset → offset + 8 ≤ ctx.frame.stackBytes := by
     rintro offset rfl; exact ok
+  have hnoWrap : base.toNat + ctx.frame.stackBytes < 2 ^ 64 := body.noWrap
+  have hwr : mid.mem.writable base.toNat ctx.frame.stackBytes = true := body'.writable
   obtain ⟨next, ran, value', regs', writes', which⟩ := run_moveTo body'.sp dst (.loc (.reg res))
-    held.1 (fun offset e => ⟨by have := body.noWrap; have := size offset e; omega,
-      SelTarget.writable_sub body'.writable (by omega) (by have := size offset e; omega)⟩)
+    held.1 (fun offset e => ⟨by have := size offset e; omega,
+       SelTarget.writable_sub hwr (by omega) (by have := size offset e; omega)⟩)
   refine ⟨next, ran, value', List.append regs regs', words ++ target.spotWords base dst,
     writes.trans writes', fun h => (List.mem_append.mp h).elim noSp fun h => ?_,
     fun r hr => ?_, fun w hw => (List.mem_append.mp hw).elim (wordOk w) .inl⟩
@@ -243,9 +247,11 @@ theorem moveTo_runs (base : BitVec 64) (size : Nat) (state : MachState) (dst : S
       ∃ regs : List Reg, target.Writes regs (target.spotWords base dst) state next ∧
         ∀ r ∈ regs, r ∈ target.spotRegs dst ∨ (r = .r11 ∧ ∃ offset, dst = .slot offset) ∨
           (r ∈ scratchRegs ∧ r ≠ .r10 ∧ r ≠ .r11) := by
+  have hnoWrap : base.toNat + size < 2 ^ 64 := body.noWrap
+  have hwr : state.mem.writable base.toNat size = true := body.writable
   obtain ⟨next, ran, value', regs, writes, which⟩ := run_moveTo body.sp dst src held fun offset e => by
     subst e; have : offset + 8 ≤ size := ok
-    exact ⟨by have := body.noWrap; omega, SelTarget.writable_sub body.writable (by omega) (by omega)⟩
+    exact ⟨by omega, SelTarget.writable_sub hwr (by omega) (by omega)⟩
   exact ⟨next, straight_of_run (moveTo_keepsRsp dst src (dstOk_ne_rsp ok)) ran, value', regs,
     writes, fun r hr => (which r hr).imp_right .inl⟩
 

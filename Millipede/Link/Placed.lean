@@ -225,7 +225,8 @@ code, which memory holds at its address, the loader maps executable, and no mapp
 may write overlaps, because the mappings are disjoint. -/
 theorem textCode_in {L : LinkTarget} {env : L.Env}
     (executable : ∀ addr count, L.executable env addr count =
-      (List.range count).all fun i => l.loaded.executableRegions.any (·.contains (addr + i))) :
+      (List.range count).all fun i => l.loaded.executableRegions.any (·.contains (addr + i)))
+    (h64 : L.wordBits = 64 := by decide) :
     L.CodeIn env l.loaded.memory l.textCode := by
   intro piece member
   simp only [textCode, List.mem_flatMap, List.mem_filter, List.mem_range, List.mem_map,
@@ -241,7 +242,7 @@ theorem textCode_in {L : LinkTarget} {env : L.Env}
     simp only [imageMapping, Region.contains, Bool.and_eq_true]
     exact ⟨decide_eq_true (by omega), decide_eq_true (by omega)⟩
   refine ⟨by rw [length]; exact reads inside, ?_, ?_, by
-    simp only [List.length_take, List.length_drop]; omega⟩
+    rw [h64]; simp only [List.length_take, List.length_drop]; omega⟩
   · rw [executable]
     simp only [Loaded.executableRegions, length, List.all_eq_true,
       List.mem_range, List.any_eq_true, List.mem_map, List.mem_filter]
@@ -460,7 +461,7 @@ structure LinuxLinked (L : LinkTarget) (units : List CompiledUnit) (entry : Prog
   /-- `step` is not generic -/
   stepPlain : step.generic = none
   /-- the reactor's object is built so -/
-  stubOk : L.toolchain.entryStub ⟨entry.init, entry.step, entry.root.size .w64⟩ = .ok stub
+  stubOk : L.toolchain.entryStub ⟨entry.init, entry.step, entry.root.size L.width⟩ = .ok stub
   /-- the linked objects are the units' and the reactor's -/
   objects : built.objects = units.map (·.object) ++ [stub]
   /-- the linker gives the image from the units' objects and the reactor's, with the C functions
@@ -473,15 +474,15 @@ structure LinuxLinked (L : LinkTarget) (units : List CompiledUnit) (entry : Prog
   /-- the executable is the image's -/
   executable : built.executable = Elf.executableBytes built.image
   /-- the code's stack is the reactor's frame and the larger stack of `init` and `step` -/
-  codeStack : built.codeStack = L.stubStack (entry.root.size .w64) + max init.stack step.stack
+  codeStack : built.codeStack = L.stubStack (entry.root.size L.width) + max init.stack step.stack
   /-- a stack bound is the code's stack -/
   stackBound : ∀ bound, built.stackBound = some bound → bound = built.codeStack
   /-- a step bound is that of the reactor's instructions and the constant costs of `init` and
   `step`, rounded up, which bound their stacks -/
   stepBound : ∀ bound, built.stepBound = some bound → init.bounded = true ∧ step.bounded = true ∧
     init.cost.terms = [] ∧ step.cost.terms = [] ∧ bound = Driver.powerOfTwoAbove
-      (max ((L.stubSteps (entry.root.size .w64)).1 + init.cost.const)
-        ((L.stubSteps (entry.root.size .w64)).2 + step.cost.const))
+      (max ((L.stubSteps (entry.root.size L.width)).1 + init.cost.const)
+        ((L.stubSteps (entry.root.size L.width)).2 + step.cost.const))
 
 /-- The link of units for a Linux target gives what `LinuxLinked` lists. -/
 theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : ProgramEntry}
@@ -519,7 +520,7 @@ theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : Pr
     Bytes.throw_eq_ok, false_and, exists_false, and_false, false_or, pure, Except.pure,
     Except.ok.injEq] at imageOk
   obtain ⟨image', linked, fits, rfl⟩ := imageOk
-  have stubOk' : L.toolchain.entryStub ⟨entry.init, entry.step, entry.root.size .w64⟩ = .ok stub := by
+  have stubOk' : L.toolchain.entryStub ⟨entry.init, entry.step, entry.root.size L.width⟩ = .ok stub := by
     simpa only [LinkTarget.toolchain, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok,
       false_and, exists_false, and_false, false_or] using stubOk
   refine ⟨⟨init, step, stub, initFound, stepFound, initSig, stepSig, initPlain, stepPlain, stubOk',
@@ -565,7 +566,7 @@ structure ProgramBuilt (L : LinkTarget) (run : HeadlineRun) (steps : List Compil
   /-- its bytes are a piece of the program's code -/
   piece : ⟨placement.codeBase, bytes⟩ ∈ placement.code
   /-- its first instruction is the entry -/
-  start : Backend.SelTarget.codeAddr placement asm 0 = BitVec.ofNat 64 run.loaded.entry
+  start : Backend.SelTarget.codeAddr placement asm 0 L.wordBits = BitVec.ofNat L.wordBits run.loaded.entry
   /-- the reactor's placement sees the program's code -/
   code : placement.code = program.code
   /-- the reactor's calls reach the program's symbols -/
@@ -623,6 +624,10 @@ structure RunLink (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep
   distinct : (declaredSymbols (run.cUnits ++ run.units)).Nodup
   /-- the C units declare nothing -/
   cDeclare : ∀ c ∈ run.cUnits, c.interface.exports = []
+  /-- width bits match wordBits -/
+  hbits : L.width.bits = L.wordBits
+  /-- 64-bit ELF target -/
+  h64 : L.wordBits = 64
 
 namespace RunLink
 
@@ -632,6 +637,7 @@ variable {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
 exports, and the signatures, stacks and costs of the units' declarations, where a symbol no unit
 declares, a C function, may use the stack of its return address. -/
 def program (link : RunLink L run steps) : ProgramCode L where
+  hbits := link.hbits
   env := run.env L
   code := link.link.textCode
   symbolAddr := link.link.symbolAddr
@@ -679,7 +685,7 @@ variable {link : RunLink L run steps}
 theorem codeIn (link : RunLink L run steps) (linked : run.CLinked L) :
     L.CodeIn (run.env L) run.loaded.memory link.program.code := by
   have placed := link.link.textCode_in (L := L) (env := run.env L)
-    (by rw [link.loaded]; exact linked.executable)
+    (by rw [link.loaded]; exact linked.executable) link.h64
   rw [link.loaded] at placed
   exact placed
 
@@ -731,7 +737,7 @@ theorem unitPlaced (proved : L.Facts) (linked : run.CLinked L) {index : Nat} {st
     have declared : fn.name ∈ declaredSymbols (run.cUnits ++ run.units) := by
       rw [declaredSymbols, link.exports_eq, ← declName]
       exact List.mem_map_of_mem (List.mem_flatMap.mpr ⟨step.unit, stepUnit, declMember⟩)
-    have below : addr < 2 ^ 64 :=
+    have below : addr < 2 ^ L.wordBits :=
       Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (link.codeIn linked _ piece).noWrap
     have noC := linked.apart _ declared addr (by rw [← link.symbolAddr_eq]; exact symbolIs) below
     exact ⟨addr, named ▸ symbolIs, noC, instrs, fn.asm, bytes, selected,
@@ -784,7 +790,8 @@ symbol, which is the loader's entry. The stacks of `init` and `step` are within 
 which fits the loader's stack region, and within the stack bound when there is one. -/
 theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
     (assumptions : run.Assumptions L.target) (linked : run.CLinked L) {steps : List CompileStep}
-    (compiles : Steps L.toolchain run.units steps) : Nonempty (ProgramBuilt L run steps) := by
+    (compiles : Steps L.toolchain run.units steps) (h64 : L.wordBits = 64 := by decide) :
+    Nonempty (ProgramBuilt L run steps) := by
   obtain ⟨linux⟩ := linkUnits_linux assumptions.links
   obtain ⟨-, resolution, resolved, -, -, start, startFound, -, entryIs, -, -⟩ :=
     link_ok ⟨_, _, _, linux.linked⟩
@@ -806,7 +813,8 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
                 loaded := run.loaded, linked := linux.linked, resolved, state, disjoint, sized,
                 biasAligned := Elf.load_bias_aligned loads }
       linux, objects := rfl, opts := rfl, image := rfl, config := rfl, loaded := rfl, compiles,
-      distinct := (linkUnits_symbols assumptions.links).1, cDeclare := assumptions.cDeclare }
+      distinct := (linkUnits_symbols assumptions.links).1, cDeclare := assumptions.cDeclare,
+      hbits := L.width_bits proved.wordBits_eq, h64 }
   have exports := link.exports_eq
   -- the reactor's object holds its code, which the link places at the entry symbol
   have stubOk := linux.stubOk
@@ -831,16 +839,17 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
   have initFound := linux.initFound
   have stepFound := linux.stepFound
   rw [exports] at initFound stepFound
+  have hw : L.width = .w64 := by simp [LinkTarget.width, h64]
   refine ⟨{ program := link.program, env := rfl, core := rfl,
             units := fun step member =>
               link.unitPlaced proved linked (List.getElem?_of_mem member).choose_spec,
             placement := link.program.placementAt (link.link.bias + start.addr), asm := fn.asm,
-            bytes, assembled,
+            bytes, assembled := hw ▸ assembled,
             aligned := Nat.mod_eq_zero_of_dvd (Nat.dvd_trans proved.codeAlign_dvd aligned),
-            patched := (proved.patch_eq _ _ _ assembled).trans (here.patched _ rfl rfl),
+            patched := (proved.patch_eq _ _ _ (hw ▸ assembled)).trans (here.patched _ rfl rfl),
             piece := here.piece,
             start := by
-              simp only [Backend.SelTarget.codeAddr, proved.offset_zero _ _ assembled, Nat.add_zero,
+              simp only [Backend.SelTarget.codeAddr, proved.offset_zero _ _ (hw ▸ assembled), Nat.add_zero,
                 entryAt]
             code := rfl, symbols := rfl, codeIn := link.codeIn linked,
             addrs := link.symbolAddr_eq, cStack := fun sym absent => ?_,
@@ -862,26 +871,28 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
     have named : decl.name = sym := by simpa using List.find?_some found
     obtain ⟨fnIn, addrIn⟩ := link.decl_placed proved linked (List.mem_of_find?_eq_some found) plain
     rw [named] at fnIn addrIn
+    have hw : L.width = .w64 := by simp [LinkTarget.width, h64]
     have codeStack := linux.codeStack
     have fits := assumptions.stackFits
     simp only [RunLink.program, found, Option.map_some, Option.getD_some]
-    refine ⟨fnIn, addrIn, by rw [sig], by simp only [HeadlineRun.rootBytes]; omega,
+    refine ⟨fnIn, addrIn, by rw [sig], by simp only [HeadlineRun.rootBytes, ← hw]; omega,
       fun bound isBound => ?_⟩
     rw [linux.stackBound bound isBound, codeStack]
-    simp only [HeadlineRun.rootBytes]
+    simp only [HeadlineRun.rootBytes, ← hw]
     omega
   all_goals
     intro bound isBound
+    have hw : L.width = .w64 := by simp [LinkTarget.width, h64]
     obtain ⟨initBounded, stepBounded, initConst, stepConst, rfl⟩ := linux.stepBound bound isBound
     have := le_powerOfTwoAbove
-      (max ((L.stubSteps (run.entry.root.size .w64)).1 + linux.init.cost.const)
-        ((L.stubSteps (run.entry.root.size .w64)).2 + linux.step.cost.const))
+      (max ((L.stubSteps (run.entry.root.size L.width)).1 + linux.init.cost.const)
+        ((L.stubSteps (run.entry.root.size L.width)).2 + linux.step.cost.const))
     first
     | exact ⟨linux.init.cost.const,
         by simp [RunLink.program, initFound, Core.Decl.bound, initBounded, initConst],
-        by simp only [HeadlineRun.rootBytes]; omega⟩
+        by simp only [HeadlineRun.rootBytes, ← hw]; omega⟩
     | exact ⟨linux.step.cost.const,
         by simp [RunLink.program, stepFound, Core.Decl.bound, stepBounded, stepConst],
-        by simp only [HeadlineRun.rootBytes]; omega⟩
+        by simp only [HeadlineRun.rootBytes, ← hw]; omega⟩
 
 end Millipede.Link

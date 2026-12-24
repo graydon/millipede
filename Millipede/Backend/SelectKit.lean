@@ -35,8 +35,8 @@ inductive Spot (R : Type) where
   | slot (offset : Nat)
   deriving DecidableEq, Repr, Inhabited
 
-/-- An immediate as a 64-bit word. -/
-def wordOf (value : Nat) : Nat := value % 2 ^ 64
+/-- An immediate as a word of `wordBits` bits. -/
+def wordOf (value : Nat) (wordBits : Nat := 64) : Nat := value % 2 ^ wordBits
 
 /-- A source brought into a register: the code that loads it and the register. This is data. -/
 structure InReg (R I : Type) where
@@ -189,6 +189,8 @@ structure SelKit (R I : Type) extends MoveKit R I where
   leave : Frame R → List I
   /-- the return -/
   ret : I
+  /-- the word width in bits -/
+  wordBits : Nat := 64
 
 namespace SelKit
 
@@ -205,7 +207,8 @@ def finish (dst : Spot R) : List I := kit.moveTo dst (.loc (.reg (kit.resultReg 
 /-- Store the call arguments past the argument registers `regs` to the outgoing argument words at
 the bottom of the frame. Every source is read before any argument register is written. -/
 def stackArgCode (regs : List R) (args : List (Src (Spot R))) : List I :=
-  ((args.drop regs.length).zipIdx).flatMap fun (src, i) => kit.moveTo (.slot (8 * i)) src
+  ((args.drop regs.length).zipIdx).flatMap fun (src, i) =>
+    kit.moveTo (.slot (kit.frameConv.wordBytes * i)) src
 
 /-- The pattern of a call: the stack arguments, the register arguments as one parallel move, the
 call, and the results as another. It refuses results that name one location twice, whose words a
@@ -284,7 +287,7 @@ def selectInstr (ctx : SelCtx R) (pc : Nat) : Lin.Instr (Loc R) → Except Strin
   | .jmp l => .ok [kit.jmp l]
   | .jnz cond l =>
     match ctx.src cond with
-    | .imm value => .ok (if wordOf value = 0 then [] else [kit.jmp l])
+    | .imm value => .ok (if wordOf value kit.wordBits = 0 then [] else [kit.jmp l])
     | src => .ok (kit.jnz src l)
   | .jcmp cmp lhs rhs l => .ok (kit.jcmp cmp (ctx.src lhs) (ctx.src rhs) l)
   | .ret vals => kit.selectRet ctx (vals.map ctx.src)
@@ -349,7 +352,7 @@ def select [Repr R] (fn : Lin.Fn (Loc R)) : Except String (List I) := do
   if fn.results > kit.conv.results.length then
     ctx.refuse s!"{fn.results} result words, where at most {kit.conv.results.length} return in registers"
   if let some fault := kit.frameCheck ctx.frame fn.params.length then ctx.refuse fault
-  if ctx.frame.stackBytes + 8 * fn.params.length ≥ 2 ^ 63 then
+  if ctx.frame.stackBytes + kit.frameConv.wordBytes * fn.params.length ≥ 2 ^ (kit.wordBits - 1) then
     ctx.refuse s!"{fn.params.length} parameter words, whose stack words wrap around memory"
   if let some fault := ctx.live.check (kit.conv.callerSaved.map kit.regNum)
       (fn.params.map kit.locIndex) then

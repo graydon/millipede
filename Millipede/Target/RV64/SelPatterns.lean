@@ -95,9 +95,9 @@ theorem get {code : List Instr} {regs : List Reg} {words : List Nat} {state next
 /-- Writing a register writes it and nothing else. -/
 theorem writes_setReg (state : MachState) (dst : Reg) (value : BitVec 64) :
     target.Writes [dst] [] state (state.setReg dst value) :=
-  ⟨⟨fun (r : Reg) h => by simp [target_regs, MachState.get_setReg,
+  ⟨⟨fun (r : Reg) h => by simp [MachState.get_setReg,
       show r ≠ dst from fun e => h (e ▸ List.mem_singleton_self _)],
-    fun (r : Reg) h => by simp only [target_regs, MachState.get_setReg]; split <;> simp_all,
+    fun (r : Reg) h => by simp only [MachState.get_setReg]; split <;> simp_all,
     by simp, by simp⟩, fun _ _ => by simp, by simp, fun _ _ => rfl⟩
 
 /-- One instruction that writes `value` to a register other than `sp`. -/
@@ -137,8 +137,8 @@ theorem store {state : MachState} {width : Flat.Width} {src base : Reg} {offset 
   refine ⟨.cons _ _ _ _ _ rfl ?_ (by rfl) (.nil _), ⟨⟨fun _ _ => rfl, fun _ h => h, rfl, rfl⟩,
     fun _ apart => SelTarget.writeNat_bytes_apart _ _ (by
       cases width <;> simp [Flat.Width.bytes] at apart ⊢ <;> omega), rfl, fun _ _ => rfl⟩⟩
-  simp only [target_exec, execBasic, MachState.store, MachState.addr, hsrc, hbase, storeWord,
-    Option.pure_def, Option.bind_eq_bind, Option.bind_some, writable, ite_true]; rfl
+  simp only [execBasic, MachState.store, MachState.addr, hsrc, hbase, storeWord,
+    Option.pure_def, Option.bind_eq_bind, Option.bind_some, writable, ite_true]
 
 end Runs
 
@@ -229,7 +229,7 @@ theorem movImm_runs {dst : Reg} (notZero : dst ≠ .zero) (notSp : dst ≠ .sp) 
 theorem spotValue_slot (state : MachState) (offset : Nat) :
     target.spotValue state (.slot offset) = (state.get .sp).bind fun sp =>
       loadWord 64 state.mem 8 (sp + BitVec.ofNat 64 offset).toNat := by
-  simp [SelTarget.spotValue, SelTarget.wordAt, SelTarget.load8, SelTarget.anyUndef]
+  simp [SelTarget.spotValue, SelTarget.wordAt, SelTarget.load8, SelTarget.anyUndef, target_wordBytes]
 
 /-- **A base register and an offset address `base + offset`**: the code `addressFor` gives leaves
 a base register and a 12-bit offset that add up to it, writing only `t4`. -/
@@ -279,14 +279,15 @@ theorem storeSlot_runs {state : MachState} {base : BitVec 64} {size offset : Nat
       state.get src = some value) (fits : offset + 8 ≤ size) : ∃ next, Runs (storeSlot src offset)
       [.t4] [base.toNat + offset] state next ∧
       target.spotValue next (.slot offset) = some value := by
-  have addr := SelTarget.wordAt_addr base (offset := offset) (by have := body.noWrap; omega)
+  have noWrap : base.toNat + size < 2 ^ 64 := by simpa using body.noWrap
+  have addr := SelTarget.wordAt_addr base (offset := offset) (by simpa [target] using show base.toNat + offset < 2 ^ 64 by omega)
   have writable : state.mem.writable (base.toNat + offset) 8 = true := SelTarget.writable_sub
-    body.writable (by omega) (by have := body.noWrap; omega)
+    body.writable (by omega) (by omega)
   obtain ⟨next, run, mem⟩ := storeAt_runs (width := .w8) (base := .sp) (by decide)
     (by simpa using notT4) body.sp holds offset (addr ▸ writable)
   exact ⟨next, addr ▸ run, by
     rw [SelTarget.spotValue_slot_at (run.straight.sp.trans body.sp) (fun _ => rfl)
-      (by have := body.noWrap; omega), target_mem, mem, addr]; exact loadWord_writeNat writable
+      (by simpa [target] using show base.toNat + offset < 2 ^ 64 by omega), target_mem, mem, addr]; exact loadWord_writeNat writable
       value⟩
 
 /-- **A load from a frame word** into `dst`, writing only `t4` and `dst`. -/

@@ -52,9 +52,9 @@ machine instruction. -/
 def OneStep (t : SelTarget) : Prop :=
   ∀ env placement instrs asm state pc instr after,
     t.Placed env placement instrs asm (t.mem state) → t.exitStatus state = none →
-    t.pc state = codeAddr placement asm pc → instrs[pc]? = some instr → t.ctl instr = .plain →
+    t.pc state = codeAddr placement asm pc t.wordBits → instrs[pc]? = some instr → t.ctl instr = .plain →
     t.exec state instr = some after →
-    t.RunsToIn env state (t.withPc after (codeAddr placement asm (pc + 1))) 1
+    t.RunsToIn env state (t.withPc after (codeAddr placement asm (pc + 1) t.wordBits)) 1
 
 /-- **A run of a piece without jumps that the placed bytes hold is a run of the machine of at
 most as many steps as the piece has instructions**, between the addresses of its first
@@ -65,9 +65,9 @@ theorem RunsIn.machine_le {t : SelTarget} (laws : t.Laws) (one : t.OneStep) {env
     ∀ {start : Nat}, PieceAt instrs piece start →
     t.Placed env placement instrs asm (t.mem state) → t.exitStatus state = none →
     ∃ steps ≤ piece.length,
-      t.stepN env steps (t.withPc state (codeAddr placement asm start)) =
-        some (t.withPc final (codeAddr placement asm (start + piece.length))) ∧
-      t.SpWithin env (t.withPc state (codeAddr placement asm start)) steps low high := by
+      t.stepN env steps (t.withPc state (codeAddr placement asm start t.wordBits)) =
+        some (t.withPc final (codeAddr placement asm (start + piece.length) t.wordBits)) ∧
+      t.SpWithin env (t.withPc state (codeAddr placement asm start t.wordBits)) steps low high := by
   induction run with
   | nil _ bound => exact fun _ _ _ =>
     ⟨0, Nat.le_refl _, rfl, SpWithin.zero (bound.of_sp (by rw [laws.regs_withPc]))⟩
@@ -75,7 +75,7 @@ theorem RunsIn.machine_le {t : SelTarget} (laws : t.Laws) (one : t.OneStep) {env
     intro start at_ placed running
     have split := PieceAt.append (first := [instr]) at_
     obtain ⟨first, hle, hfirst, hinner⟩ := one env placement instrs asm
-      (t.withPc state (codeAddr placement asm start)) start instr _
+      (t.withPc state (codeAddr placement asm start t.wordBits)) start instr _
       (by rw [laws.mem_withPc]; exact placed) (by rw [laws.exitStatus_withPc]; exact running)
       (laws.pc_withPc _ _) (by simpa using split.1 0 (by simp)) plain
       (by rw [laws.exec_withPc _ _ _ plain, ran]; rfl)

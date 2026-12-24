@@ -21,11 +21,13 @@ the events they add.
 namespace Millipede.Link
 
 /-- The subtraction of numbers whose difference does not wrap. -/
-theorem ofNat_sub_ofNat {a b : Nat} (le : b ≤ a) (lt : a < 2 ^ 64) :
-    BitVec.ofNat 64 a - BitVec.ofNat 64 b = BitVec.ofNat 64 (a - b) := by
+theorem ofNat_sub_ofNat {wordBits : Nat} {a b : Nat} (le : b ≤ a) (lt : a < 2 ^ wordBits) :
+    BitVec.ofNat wordBits a - BitVec.ofNat wordBits b = BitVec.ofNat wordBits (a - b) := by
   apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]
-  omega
+  have hb : b < 2 ^ wordBits := by omega
+  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt, Nat.mod_eq_of_lt hb]
+  rw [show 2 ^ wordBits - b + a = (a - b) + 2 ^ wordBits by omega, Nat.add_mod_right,
+    Nat.mod_eq_of_lt (by omega)]
 
 /-- Events whose cut keeps them all and finds no end are followed by the cut of what comes after
 them. -/

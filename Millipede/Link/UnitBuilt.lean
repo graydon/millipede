@@ -241,7 +241,7 @@ theorem stackNeed_callSyms (L : LinkTarget) (placement : Backend.Placement)
 
 /-- The data block of selected code, entered below a caller whose stack pointer is a multiple of
 16, starts at a multiple of any alignment that divides 16. -/
-theorem dataAddrAt_aligned {L : LinkTarget} (frame : Backend.Frame L.Reg) {sp : BitVec 64}
+theorem dataAddrAt_aligned {L : LinkTarget} (frame : Backend.Frame L.Reg) {sp : BitVec L.wordBits}
     (aligned : (sp.toNat + L.retBytes) % 16 = 0)
     {align : Nat} (divides : 16 % align = 0) : L.dataAddrAt frame sp % align = 0 :=
   have _ := Backend.Frame.stackBytes_aligned frame
@@ -446,7 +446,7 @@ functions before it. -/
 theorem UnitSetting.checked (setting : UnitSetting program step)
     {parts : UnitParts L.toolchain} (compiled : Compiled step parts) {index : Nat} {f : Fn}
     (found : step.module.fns[index]? = some f) :
-    Inline.checked .w64 (callableAt step index) f :=
+    Inline.checked L.width (callableAt step index) f :=
   ⟨by have t := check_module_at compiled.stepFacts.facts.checked.1 index f (setting.concreteFns ▸ found)
       rwa [setting.concreteFns] at t,
    borrow_module_fn compiled.stepFacts.facts.checked.2 f
