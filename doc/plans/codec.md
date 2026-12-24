@@ -55,8 +55,10 @@ This plan replaces the former `Lib/Wire.lean`, `Lib/Scan.lean`, and raw-index pa
 
 1. **Stage 1 (`Meta/` & rename, landed at `fc1376de`):** Renamed `Cursor` → `Reader`, `Sticky` → `StickyWriter`, and `rest`/`take` → `restSlice`/`takeSlice`; added `r.bytes`/`w.bytes` views, `let mut sub := r.takeReader n`, and `mp_norm` algebraic list lemmas; tested in `Tests/MetaSlice.lean`.
 2. **Stage 2 (`Lib/Parser.lean` & `Lib/Codec.lean`, landed at `b9294aa2`):** Built the pure combinator algebra and unified `{ℓ : Secrecy}`-polymorphic `Reader`/`Writer`/`StickyWriter` stdlib with `Tests/LibCodec.lean`.
-3. **Stage 3 (`Examples/Ssh/`, 3A–3C landed at `6916cf68`):** Migrated `Ssh/{Transport,Sftp,KexAuth}.lean` onto `Lib/Parser.lean` + `Lib/Codec.lean` and deleted `Lib/Wire.lean` and `Lib/Scan.lean`; `3D` (`Ssh/{Base64,Channel,Keys}.lean`) is in progress on its branch.
-4. **Stage 4 (repo-wide cleanup, 4A landed at `fa583ffa`):**
-   - `4A` (landed): eliminated `Lib/Codec.lean` warnings and exported public bridge lemmas.
-   - `4B`–`4D` (in progress on separate branches): migrate `Kv`, `Lz4`, and `Net`, and deduplicate `Ssh` and `Tests/LibCodec`.
-   - `4E` (this branch): migrated `WgProto.lean` to import `Millipede.Lib.Parser` and reuse `Parser.length_fmtLE` in place of duplicate `length_encodeBE`/`length_encodeLE`; left `LineProto.lean`/`LineServer.lean` unchanged because they write one byte per `mp_writebyte` extern call with no slices or multi-byte wire encoding; left `WgText.lean` unchanged because it runs under `mp.constantTime true`, loops to `textSize`, and parses ASCII text forms (base64, decimal, IPv4, IPv6, case-insensitive keys) without matching `Codec` functions (whose readers are not constant-time); updated `doc/REFERENCE.md`, `doc/status.md`, and this plan.
+3. **Stage 3 (`Examples/Ssh/`, landed at `6916cf68` and `fa948592`):** Migrated `Ssh/{Transport,Sftp,KexAuth}.lean` onto `Lib/Parser.lean` + `Lib/Codec.lean` and deleted `Lib/Wire.lean` and `Lib/Scan.lean` (`3A`–`3C`, `6916cf68`); built clean `Ssh/{Base64,Channel,Keys}.lean` and `Tests/SshKeys.lean` on `Lib/Parser.lean` + `Lib/Codec.lean` (`3D`, `fa948592`).
+4. **Stage 4 (repo-wide cleanup, landed at `fa583ffa`–`38105d21`):**
+   - `4A` (`fa583ffa`): eliminated `Lib/Codec.lean` warnings and exported public bridge lemmas.
+   - `4B` (`38105d21`): migrated `Examples/Kv/{KvProto,KvServer,KvClient}.lean` onto `Lib.Parser` + `Lib.Codec` and updated `scripts/test-examples.sh`.
+   - `4C` (`ff1019dd`): migrated `Examples/Lz4/{Lz4Frame,Lz4Encode,Lz4}.lean` onto `Lib.Parser` + `Lib.Codec` and wired `Lib.Codec` into `GzipTool.lean` and `scripts/test-examples.sh`.
+   - `4D` (`df67f2fe`): deduplicated `Codec` bridge lemmas across `Ssh/{Transport,Sftp,KexAuth}.lean` and `Tests/LibCodec.lean`.
+   - `4E` (`6c9850f0`): migrated `WgProto.lean` to reuse `Lib.Parser`; documented `LineProto`/`LineServer`/`WgText` exclusions; updated `doc/REFERENCE.md`, `doc/status.md`, and this plan.

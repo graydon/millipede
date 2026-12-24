@@ -6,10 +6,11 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `fa583ffa` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100,000`),
-`stdlib` is `25,182` LOC, `examples` is `48,524` LOC, and `tests` is `15,292` LOC.
-`scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`561` functions).
-`P2.2` (`Gzip` speedup + RFC 1952 `gunzip` proof, `dc1b803e`) is landed on `main`.
+At `fa948592` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100,000`),
+`stdlib` is `25,182` LOC, `examples` is `58,159` LOC, and `tests` is `15,570` LOC.
+`scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`564` functions).
+`P2.2` (`Gzip` speedup + RFC 1952 `gunzip` proof, `dc1b803e`) and all stages of
+`doc/plans/codec.md` (`Stage 1`–`Stage 4`, ending at `fa948592`) are landed on `main`.
 
 - **Phase 1 (complete):** 5-target backend parity (`x86_64-linux`, `aarch64-linux`,
   `riscv64-linux`, `arm64-macos`, `x86_64-windows`) has landed `W2.1` (`a64_macos_headline` +
@@ -33,20 +34,25 @@ At `fa583ffa` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100
 
 ## In flight & next
 
-- **Active plan (`doc/plans/codec.md`):**
-  - **Stage 1 (landed at `fc1376de`):** `Cursor` → `Reader`, `Sticky` → `StickyWriter`,
+- **Completed (`doc/plans/codec.md`):**
+  - **Stage 1 (`fc1376de`):** `Cursor` → `Reader`, `Sticky` → `StickyWriter`,
     `restSlice`/`takeSlice`/`takeReader`, `r.bytes`/`w.bytes` views, and `mp_norm` list lemmas.
-  - **Stage 2 (landed at `b9294aa2`):** `Millipede/Lib/Parser.lean`, unified `{ℓ : Secrecy}`
+  - **Stage 2 (`b9294aa2`):** `Millipede/Lib/Parser.lean`, unified `{ℓ : Secrecy}`
     `Millipede/Lib/Codec.lean`, and `Millipede/Tests/LibCodec.lean`.
-  - **Stage 3 (3A–3C landed at `6916cf68`, `Lib/Wire.lean` & `Lib/Scan.lean` retired):**
-    - `3A`–`3C` (`Ssh/{Transport,Sftp,KexAuth}.lean`) migrated onto `Lib.Parser` + `Lib.Codec`
-      and landed at `6916cf68`; `Lib/Wire.lean` and `Lib/Scan.lean` deleted.
-    - `3D` (`0374e7d3`, active): build clean `Examples/Ssh/{Base64,Channel,Keys}.lean` +
-      `Tests/SshKeys.lean` on `Lib.Parser` + `Lib.Codec` (`archive/p3-10-keys-v1` `3563907e` ref).
-  - **Stage 4 (4A landed at `fa583ffa`, 4B–4E active):**
-    - `4A` (landed): `Millipede/Lib/Codec.lean` zero warnings (`657 → 0`) and public bridge helpers.
-    - `4B`–`4E` (active): migrate `Kv`, `Lz4`/`Net`, dedup `Ssh` + `Tests/LibCodec`, migrate
-      `LineProto`/`Wg`, and update `doc/REFERENCE.md`, `doc/status.md`, and `doc/plans/codec.md`.
+  - **Stage 3 (`6916cf68`, `fa948592`):** `Ssh/{Transport,Sftp,KexAuth}.lean` migrated and
+    `Lib/Wire.lean` + `Lib/Scan.lean` retired (`3A`–`3C`); clean `Ssh/{Base64,Channel,Keys}.lean`
+    and `Tests/SshKeys.lean` built on `Lib.Parser` + `Lib.Codec` (`3D`, `fa948592`).
+  - **Stage 4 (`fa583ffa`, `df67f2fe`, `ff1019dd`, `38105d21`):** `Lib/Codec.lean` zero warnings
+    & public bridge lemmas (`4A`); `Kv` (`4B`) and `Lz4` (`4C`) migrated; `Ssh` &
+    `Tests/LibCodec` deduplicated (`4D`); `WgProto` migrated & `doc/REFERENCE.md`/`doc/status.md`
+    updated (`4E`).
+- **Next candidates (no active subagents):**
+  - Declarative `mp codec` Lean macro (generating `Parser`, `Format`, and `Reader`/`Writer`
+    codecs from one schema) and `mp.constantTime` `Reader` support.
+  - Stage 1 of `doc/plans/simd.md` (fixed-size SIMD vectors) or `doc/plans/32bit.md` (32-bit
+    targets).
+  - End-to-end SSH server/client wiring over `Transport` + `KexAuth` + `Channel` + `Keys` +
+    `Sftp`.
 - **Deferred owner decision:**
   - Decide whether `lean-fmt` layout (at `~/.local/bin/lean-fmt`, `line-width = 100`) supersedes the
     100k compiler line count before merging the 6 compiler formatting branches.
