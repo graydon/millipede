@@ -57,3 +57,4 @@ public import Millipede.Tests.CryptoAes
 public import Millipede.Tests.CryptoMlDsa
 public import Millipede.Tests.SshKexAuth
 public import Millipede.Tests.LibCodec
+public import Millipede.Tests.SshKeys

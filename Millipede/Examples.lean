@@ -57,3 +57,6 @@ public import Millipede.Examples.Gzip.InflateProof
 public import Millipede.Examples.Ssh.Sftp
 public import Millipede.Examples.Ssh.Transport
 public import Millipede.Examples.Ssh.KexAuth
+public import Millipede.Examples.Ssh.Base64
+public import Millipede.Examples.Ssh.Channel
+public import Millipede.Examples.Ssh.Keys
