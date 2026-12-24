@@ -64,9 +64,22 @@ At `fa948592` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 150
     (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`, `meta-files.txt`, `scan-seeds.sh`,
     `test-multimodule.sh`); `core.hooksPath` is `scripts/githooks` and no guard files differ from `HEAD`.
 - **Queued after active workstreams:**
-  - Apply `lean-fmt` (`~/.local/bin/lean-fmt`, `line-width = 100`) across the compiler once
-    Workstreams A–D land, superseding the 6 pre-batch formatting branches (owner approved
-    150,000 LOC ceiling on 2026-12-24).
+  1. **Auditability / reviewable-surface report (`scripts/audit-surface.sh` + `scripts/lib/Statements.lean --surface` + `scripts/loc.sh` breakdown):**
+     report `Defs / ThmStmts / ProofBodies` code lines per compiler directory, and walk the
+     transitive statement-type closure of the headline theorems (`x64_headline`, `a64_headline`,
+     `rv64_headline`, `a64_macos_headline`, `x64_windows_headline`, and `*_cheadline` pinned in
+     `Tests/Axioms.lean`) via `Statements.lean --surface` (documenting the read-only flag in
+     `doc/decisions.md`), showing the exact definitions a reviewer must read to understand what the
+     headline theorems claim, separate from subordinate lemmas and proof bodies.
+  2. **Apply `lean-fmt` (`~/.local/bin/lean-fmt`, `line-width = 100`) across the compiler** once
+     Workstreams A–D land, superseding the 6 pre-batch formatting branches (owner approved
+     150,000 LOC ceiling on 2026-12-24).
+  3. **Tighten compiler modules off blanket `@[expose] public section`:**
+     migrate the ~320 compiler files (`Core/`, `Compile/`, `Backend/`, `Target/`, `Object/`,
+     `Link/`, `Translate/`, and `Meta/` where applicable) off blanket `public section`, marking
+     internal helper theorems, proof-only invariants, and non-exported definitions `private` so
+     `public` marks real cross-module interfaces and pass/headline theorems (and rebuilds shrink),
+     and measure the reduction in exported theorems/declarations with `scripts/audit-surface.sh`.
 - **Deferred owner decision:**
   - SIMD (`doc/plans/simd.md`) remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
 
