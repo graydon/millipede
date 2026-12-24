@@ -81,14 +81,14 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
     `mp def` from `try` to 1-line prefix `try?` (`Meta/{Ops,Check}.lean`, `Tests/`, `Lib/`,
     `Examples/`) — running
 - **Modularity audit:**
-  - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `6ee3eee9` (2026-12-24T06:34Z,
-    covering `dc1b803e..6ee3eee9`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
-    `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (538 modules audited, 0 findings; 13+4
-    seeded refusals ok), and independent `research` diff review all pass. `check-hooks.sh` reports
-    only the pre-existing Dec 8 `/home/dev/.millipede-guard.pin` mismatch for 6 guard files modified
-    Dec 8–18 (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`, `meta-files.txt`,
-    `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is `scripts/githooks` and no guard
-    files differ from `HEAD`.
+  - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `fdd3b9ce` (2026-12-24T18:34Z,
+    covering `6ee3eee9..fdd3b9ce`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
+    `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (543 modules audited, 0 findings; 13+4
+    seeded refusals ok), and independent `research` diff review (`2a46ff59`) all pass.
+    `check-hooks.sh` reports only the pre-existing Dec 8 `/home/dev/.millipede-guard.pin` mismatch
+    for the 6 guard files modified Dec 8–18 (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`,
+    `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
+    `scripts/githooks` and no guard files changed since `6ee3eee9` or differ from `HEAD`.
 - **Queued after active workstreams:**
   1. **Wave 2C follow-up:** Fix `scripts/loc.sh --breakdown` to track `public section` state so
      unadorned `theorem` outside `public section` counts under `Priv`, and record before/after
