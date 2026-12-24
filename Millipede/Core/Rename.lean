@@ -15,19 +15,17 @@ the two: the renamed function means in an environment what the function itself m
 environment that gives each symbol the meaning of its new name.
 -/
 
-@[expose] public section
-
 namespace Millipede.Core
 
 /-- An environment read through a renaming: each symbol means what its new name means. -/
-def Env.renamed (rename : String → String) (env : Env) : Env := fun sym => env (rename sym)
+@[expose] public def Env.renamed (rename : String → String) (env : Env) : Env := fun sym => env (rename sym)
 
 mutual
 /-- **Renaming the calls of a term keeps its evaluation**, in the environment read through the
 renaming. The proof follows the term: a call of a function reads its new name's meaning, which the
 renamed environment gives the old name, and every other node reads only the width and the
 oracle. -/
-theorem Exp.eval_renameCalls (rename : String → String) (ctx : Ctx) :
+private theorem Exp.eval_renameCalls (rename : String → String) (ctx : Ctx) :
     ∀ (e : Exp) (st : State),
       (e.renameCalls rename).eval ctx st = e.eval { ctx with env := ctx.env.renamed rename } st
   | .atom _, _ | .bin .., _ | .checked .., _ | .un .., _ | .read _, _ | .borrow .., _ | .borrow2 ..,
@@ -53,7 +51,7 @@ theorem Exp.eval_renameCalls (rename : String → String) (ctx : Ctx) :
     simp only [Exp.renameCalls, Exp.eval, Exp.eval_renameCalls rename ctx body]
 /-- Renaming the calls of a list of arms keeps the evaluation of each arm, as
 `Exp.eval_renameCalls` says of a term. -/
-theorem ExpList.evalArm_renameCalls (rename : String → String) (ctx : Ctx) :
+private theorem ExpList.evalArm_renameCalls (rename : String → String) (ctx : Ctx) :
     ∀ (arms : ExpList) (k : Nat) (st : State),
       (arms.renameCalls rename).evalArm ctx k st =
         arms.evalArm { ctx with env := ctx.env.renamed rename } k st
@@ -65,7 +63,7 @@ end
 /-- **Renaming the calls of a function keeps its meaning**: the renamed function means in an
 environment what the function means in the environment that gives each symbol the meaning of its
 new name. -/
-theorem Fn.meaning_renameCalls (rename : String → String) (ctx : Ctx) (f : Fn) :
+public theorem Fn.meaning_renameCalls (rename : String → String) (ctx : Ctx) (f : Fn) :
     (f.renameCalls rename).meaning ctx = f.meaning { ctx with env := ctx.env.renamed rename } := by
   funext args world
   simp only [Fn.meaning, Fn.renameCalls, Exp.eval_renameCalls]

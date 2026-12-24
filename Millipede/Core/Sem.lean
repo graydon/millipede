@@ -48,12 +48,10 @@ rules is stuck, because the trusted contract of a C function says that it writes
 of values. A system call takes only scalars and byte slices and returns a scalar or `Unit`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Core
 
 /-- What a call of a function gives back. This is data. -/
-structure CallResult where
+public structure CallResult where
   /-- the value the function returns -/
   result : Val
   /-- the final values of the exclusive reference and slice parameters, in parameter order; a
@@ -61,19 +59,19 @@ structure CallResult where
   finals : List Val
   /-- the world after the call -/
   world : World
-  deriving Repr, DecidableEq
+  deriving Repr, @[expose] DecidableEq
 
 /-- The meaning of a function: from the argument values and the world before the call to what
 the call gives back, or `none` when the call is stuck. -/
-abbrev FnMeaning :=
+public abbrev FnMeaning :=
   List Val → World → Option CallResult
 
 /-- An environment gives each function symbol a meaning. -/
-abbrev Env :=
+public abbrev Env :=
   String → FnMeaning
 
 /-- What evaluation is relative to. This is data, fixed for a whole run. -/
-structure Ctx where
+public structure Ctx where
   /-- the width of a word on the target -/
   width : Width
   /-- the meaning of every function a term may call -/
@@ -82,7 +80,7 @@ structure Ctx where
   oracle : Oracle
 
 /-- The state of a run of a function body. This is data. -/
-structure State where
+public structure State where
   /-- the values of the store's cells, innermost first, so that de Bruijn variable `i` is cell
   `i` and the oldest cell is at level 0 -/
   cells : List Val
@@ -93,7 +91,7 @@ structure State where
   deriving Repr
 
 /-- How a term finished. -/
-inductive Signal where
+public inductive Signal where
   /-- normally, with its value -/
   | normal (v : Val)
   /-- with `break` -/
@@ -102,10 +100,10 @@ inductive Signal where
   | cont
   /-- with `return` and the returned value -/
   | ret (v : Val)
-  deriving Repr, DecidableEq
+  deriving Repr, @[expose] DecidableEq
 
 /-- The outcome of evaluating a term: how it finished and the state after it. -/
-structure Outcome where
+public structure Outcome where
   /-- how the term finished -/
   signal : Signal
   /-- the state after the term -/
@@ -115,29 +113,29 @@ structure Outcome where
 namespace State
 
 /-- The state with one more evaluated node. -/
-def tick (st : State) : State :=
+@[expose] public def tick (st : State) : State :=
   { st with steps := st.steps + 1 }
 
 /-- The state with a new innermost cell. -/
-def push (st : State) (v : Val) : State :=
+@[expose] public def push (st : State) (v : Val) : State :=
   { st with cells := v :: st.cells }
 
 /-- The state without its innermost cell. -/
-def pop (st : State) : State :=
+@[expose] public def pop (st : State) : State :=
   { st with cells := st.cells.tail }
 
 /-- The value of the cell at a level, counted from the oldest. -/
-def cellAt (st : State) (level : Nat) : Option Val :=
+@[expose] public def cellAt (st : State) (level : Nat) : Option Val :=
   if level < st.cells.length then st.cells[st.cells.length - 1 - level]? else none
 
 /-- The value at a path. -/
-def get (st : State) (path : Path) : Option Val :=
+@[expose] public def get (st : State) (path : Path) : Option Val :=
   match st.cellAt path.root with
   | some cell => cell.get path.sel
   | none => none
 
 /-- The state with the value at a path replaced. -/
-def set (st : State) (path : Path) (v : Val) : Option State :=
+@[expose] public def set (st : State) (path : Path) (v : Val) : Option State :=
   match st.cellAt path.root with
   | some cell =>
     match cell.set path.sel v with
@@ -148,70 +146,70 @@ def set (st : State) (path : Path) (v : Val) : Option State :=
 end State
 
 /-- The outcome without the innermost cell of its state, which ends the scope of a binding. -/
-def Outcome.pop (out : Outcome) : Outcome :=
+@[expose] public def Outcome.pop (out : Outcome) : Outcome :=
   { out with state := out.state.pop }
 
 /-! ## Scalars -/
 
 /-- Whether a scalar type has the arithmetic `+ - * / %`: every type but `Bool`. -/
-def Scalar.hasArith : Scalar → Bool
+@[expose] public def Scalar.hasArith : Scalar → Bool
   | .bool => false
   | _ => true
 
 /-- Whether a scalar type has the checked arithmetic, whose `Result` reports an overflow: the
 unsigned words, bytes and sizes. -/
-def Scalar.hasChecked : Scalar → Bool
+@[expose] public def Scalar.hasChecked : Scalar → Bool
   | .u64 | .u8 | .usize => true
   | _ => false
 
 /-- Whether a scalar type has the wrapping arithmetic and the shifts: the words and bytes, whose
 width does not depend on the target. -/
-def Scalar.hasWrap : Scalar → Bool
+@[expose] public def Scalar.hasWrap : Scalar → Bool
   | .u64 | .u8 | .i64 | .u32 | .i32 => true
   | .bool | .usize => false
 
 /-- Whether a scalar type has the bitwise operations: every type but `usize`. -/
-def Scalar.hasBits : Scalar → Bool
+@[expose] public def Scalar.hasBits : Scalar → Bool
   | .usize => false
   | _ => true
 
 /-- A scalar value of type `ty` when the test `ok` passes, and `none` otherwise. -/
-def Scalar.result (ty : Scalar) (ok : Bool) (value : Nat) : Option Val :=
+@[expose] public def Scalar.result (ty : Scalar) (ok : Bool) (value : Nat) : Option Val :=
   if ok then some (.scalar ty value) else none
 
 /-- Whether the meaning of an operation depends on the signedness of its type: the plain
 arithmetic, the right shift and the ordering comparisons. -/
-def BinOp.isSigned : BinOp → Bool
+@[expose] public def BinOp.isSigned : BinOp → Bool
   | .add | .sub | .mul | .div | .mod | .shr | .lt | .le => true
   | _ => false
 
 /-- Whether an integer lies in the range of a scalar type. -/
-def Scalar.fits (width : Width) (ty : Scalar) (i : Int) : Bool :=
+@[expose] public def Scalar.fits (width : Width) (ty : Scalar) (i : Int) : Bool :=
   decide (ty.minInt width ≤ i ∧ i ≤ ty.maxInt width)
 
 /-- The smallest `Int64` is `-2^63`. -/
-theorem Scalar.minInt_i64 (width : Width) : Scalar.minInt width .i64 = -9223372036854775808 := by
+public theorem Scalar.minInt_i64 (width : Width) : Scalar.minInt width .i64 = -9223372036854775808 := by
   simp only [Scalar.minInt, Scalar.signed, Scalar.size, ↓reduceIte]; rfl
 
 /-- The largest `Int64` is `2^63 - 1`. -/
-theorem Scalar.maxInt_i64 (width : Width) : Scalar.maxInt width .i64 = 9223372036854775807 := by
+private theorem Scalar.maxInt_i64 (width : Width) : Scalar.maxInt width .i64 = 9223372036854775807 := by
   simp only [Scalar.maxInt, Scalar.signed, Scalar.size, ↓reduceIte]; rfl
 
 /-- An integer fits an `Int64` when it lies between `-2^63` and `2^63 - 1`. -/
-theorem Scalar.fits_i64 (width : Width) (i : Int) :
+public theorem Scalar.fits_i64 (width : Width) (i : Int) :
     Scalar.fits width .i64 i = decide (-9223372036854775808 ≤ i ∧ i ≤ 9223372036854775807) := by
   rw [Scalar.fits, Scalar.minInt_i64, Scalar.maxInt_i64]
 
 /-- The smallest `Int32` is `-2^31`. -/
-theorem Scalar.minInt_i32 (width : Width) : Scalar.minInt width .i32 = -2147483648 := by
+public theorem Scalar.minInt_i32 (width : Width) : Scalar.minInt width .i32 = -2147483648 := by
   simp only [Scalar.minInt, Scalar.signed, Scalar.size, ↓reduceIte]; rfl
 
 /-- The largest `Int32` is `2^31 - 1`. -/
-theorem Scalar.maxInt_i32 (width : Width) : Scalar.maxInt width .i32 = 2147483647 := by
+private theorem Scalar.maxInt_i32 (width : Width) : Scalar.maxInt width .i32 = 2147483647 := by
   simp only [Scalar.maxInt, Scalar.signed, Scalar.size, ↓reduceIte]; rfl
 
 /-- An integer fits an `Int32` when it lies between `-2^31` and `2^31 - 1`. -/
-theorem Scalar.fits_i32 (width : Width) (i : Int) :
+public theorem Scalar.fits_i32 (width : Width) (i : Int) :
     Scalar.fits width .i32 i = decide (-2147483648 ≤ i ∧ i ≤ 2147483647) := by
   rw [Scalar.fits, Scalar.minInt_i32, Scalar.maxInt_i32]
 
@@ -219,7 +217,7 @@ theorem Scalar.fits_i32 (width : Width) (i : Int) :
 they stand for, or `none` when its obligation fails. Division truncates toward zero, and the
 right shift is arithmetic. Division is defined when the divisor is not zero and the quotient is not
 the one that overflows, the smallest integer divided by -1. -/
-def BinOp.applySigned (width : Width) (op : BinOp) (ty : Scalar) (a b : Nat) : Option Val :=
+@[expose] public def BinOp.applySigned (width : Width) (op : BinOp) (ty : Scalar) (a b : Nat) : Option Val :=
   let x := ty.toInt width a
   let y := ty.toInt width b
   match op with
@@ -235,7 +233,7 @@ def BinOp.applySigned (width : Width) (op : BinOp) (ty : Scalar) (a b : Nat) : O
 
 /-- A binary operation on the numbers of two scalars of type `ty` read as natural numbers, or
 `none` when its obligation fails or the type does not have it. -/
-def BinOp.applyNat (width : Width) (op : BinOp) (ty : Scalar) (a b : Nat) : Option Val :=
+@[expose] public def BinOp.applyNat (width : Width) (op : BinOp) (ty : Scalar) (a b : Nat) : Option Val :=
   let size := ty.size width
   match op with
   | .add => ty.result (ty.hasArith && decide (a + b < size)) (a + b)
@@ -260,19 +258,19 @@ def BinOp.applyNat (width : Width) (op : BinOp) (ty : Scalar) (a b : Nat) : Opti
 /-- A binary operation on the numbers of two scalars of type `ty`, or `none` when its obligation
 fails or the type does not have it. A signed type's arithmetic, right shift and comparisons are
 `BinOp.applySigned`'s, and every other operation reads the numbers as natural numbers. -/
-def BinOp.apply (width : Width) (op : BinOp) (ty : Scalar) (a b : Nat) : Option Val :=
+@[expose] public def BinOp.apply (width : Width) (op : BinOp) (ty : Scalar) (a b : Nat) : Option Val :=
   if ty.signed && op.isSigned then BinOp.applySigned width op ty a b
   else BinOp.applyNat width op ty a b
 
 /-- An operation whose meaning does not depend on signedness, or one on an unsigned type, reads
 the numbers as natural numbers. -/
-theorem BinOp.apply_of_nat {width : Width} {op : BinOp} {ty : Scalar} {a b : Nat}
+public theorem BinOp.apply_of_nat {width : Width} {op : BinOp} {ty : Scalar} {a b : Nat}
     (h : (ty.signed && op.isSigned) = false) :
     op.apply width ty a b = op.applyNat width ty a b := by simp [BinOp.apply, h]
 
 /-- A checked operation, whose value is `ok r` when the result `r` fits and `err ()` when it
 does not. A signed type has no checked operations. -/
-def CheckedOp.apply (width : Width) (op : CheckedOp) (ty : Scalar) (a b : Nat) : Option Val :=
+@[expose] public def CheckedOp.apply (width : Width) (op : CheckedOp) (ty : Scalar) (a b : Nat) : Option Val :=
   let size := ty.size width
   if ty.hasChecked then
     match op with
@@ -282,13 +280,13 @@ def CheckedOp.apply (width : Width) (op : CheckedOp) (ty : Scalar) (a b : Nat) :
   else none
 
 /-- A checked operation that gives a value is on a type that has the checked arithmetic. -/
-theorem CheckedOp.hasChecked_of_apply {width : Width} {op : CheckedOp} {ty : Scalar} {a b : Nat}
+public theorem CheckedOp.hasChecked_of_apply {width : Width} {op : CheckedOp} {ty : Scalar} {a b : Nat}
     {v : Val} (h : CheckedOp.apply width op ty a b = some v) : ty.hasChecked = true := by
   simp only [CheckedOp.apply] at h; split at h <;> simp_all
 
 /-- A unary operation on the number of a scalar of type `ty`, or `none` when its obligation fails
 or the type does not have it. -/
-def UnOp.apply (width : Width) (op : UnOp) (ty : Scalar) (a : Nat) : Option Val :=
+@[expose] public def UnOp.apply (width : Width) (op : UnOp) (ty : Scalar) (a : Nat) : Option Val :=
   match op with
   | .not =>
     match ty with
@@ -310,27 +308,27 @@ def UnOp.apply (width : Width) (op : UnOp) (ty : Scalar) (a : Nat) : Option Val 
     else none
 
 /-- A signed type is `Int64` or `Int32`. -/
-theorem Scalar.signed_cases {s : Scalar} (h : s.signed = true) : s = .i64 ∨ s = .i32 := by
+public theorem Scalar.signed_cases {s : Scalar} (h : s.signed = true) : s = .i64 ∨ s = .i32 := by
   cases s with
   | i64 => exact .inl rfl
   | i32 => exact .inr rfl
   | _ => cases h
 
 /-- Every scalar's size divides `2^64`. -/
-theorem Scalar.size_dvd (width : Width) (s : Scalar) : s.size width ∣ 2 ^ 64 := by
+public theorem Scalar.size_dvd (width : Width) (s : Scalar) : s.size width ∣ 2 ^ 64 := by
   cases s <;> simp only [Scalar.size] <;> try decide
   rcases width.valid with h | h <;> simp [h]
 
 /-- The word of every scalar but an `Int32` is its number. -/
 @[simp]
-theorem Scalar.word_of_ne {s : Scalar} (h : s ≠ .i32) (n : Nat) : s.word n = n := by
+public theorem Scalar.word_of_ne {s : Scalar} (h : s ≠ .i32) (n : Nat) : s.word n = n := by
   cases s <;>
     first
     | exact absurd rfl h
     | rfl
 
 /-- A scalar's word stands for the integer its number stands for, modulo `2^64`. -/
-theorem Scalar.word_emod (width : Width) (s : Scalar) (x : Nat) :
+public theorem Scalar.word_emod (width : Width) (s : Scalar) (x : Nat) :
     (s.word x : Int) % 18446744073709551616 = s.toInt width x % 18446744073709551616 := by
   cases s <;>
     simp only [Scalar.word, Scalar.toInt, Scalar.signed, Scalar.size, Bool.false_and, Bool.true_and,
@@ -341,14 +339,14 @@ theorem Scalar.word_emod (width : Width) (s : Scalar) (x : Nat) :
       omega
 
 /-- The word of a number below its type's size is below `2^64`. -/
-theorem Scalar.word_lt {width : Width} {s : Scalar} {x : Nat} (hx : x < s.size width) :
+public theorem Scalar.word_lt {width : Width} {s : Scalar} {x : Nat} (hx : x < s.size width) :
     s.word x < 18446744073709551616 := by
   have := Nat.le_of_dvd (by decide) (Scalar.size_dvd width s)
   cases s <;> simp only [Scalar.word, Scalar.size] at * <;> (try split) <;> omega
 
 /-- The number that holds the integer a number stands for, in a type of any size, is the number's
 word modulo that size: the integer and the word differ by a multiple of `2^64`. -/
-theorem Scalar.ofInt_toInt {width : Width} {s t : Scalar} {x : Nat} :
+public theorem Scalar.ofInt_toInt {width : Width} {s t : Scalar} {x : Nat} :
     t.ofInt width (s.toInt width x) = s.word x % t.size width := by
   have dvd : ((t.size width : Nat) : Int) ∣ 18446744073709551616 :=
     Int.natCast_dvd_natCast.mpr (Scalar.size_dvd width t)
@@ -357,7 +355,7 @@ theorem Scalar.ofInt_toInt {width : Width} {s t : Scalar} {x : Nat} :
   simp only [Scalar.ofInt, e]; omega
 
 /-- The integer of the number that holds an integer which fits a type is that integer. -/
-theorem Scalar.toInt_ofInt {width : Width} {t : Scalar} {i : Int} (fits : t.fits width i = true) :
+public theorem Scalar.toInt_ofInt {width : Width} {t : Scalar} {i : Int} (fits : t.fits width i = true) :
     t.toInt width (t.ofInt width i) = i := by
   -- the type's size `n` is even when the type is signed, and `i % n` is `i` or `i + n`
   have pos : 0 < t.size width := Nat.pos_of_dvd_of_pos (Scalar.size_dvd width t) (by decide)
@@ -380,7 +378,7 @@ theorem Scalar.toInt_ofInt {width : Width} {t : Scalar} {i : Int} (fits : t.fits
 
 /-- A conversion that keeps the integer keeps the word, and the target holds the result: the word
 of an integer is the same in every type that holds it. -/
-theorem UnOp.conv_word {width : Width} {t s : Scalar} {x : Nat} {v : Val}
+public theorem UnOp.conv_word {width : Width} {t s : Scalar} {x : Nat} {v : Val}
     (h : (UnOp.conv t).apply width s x = some v) (hx : x < s.size width) :
     ∃ y, v = .scalar t y ∧ y < t.size width ∧ t.word y = s.word x := by
   simp only [UnOp.apply] at h; split at h <;> cases h; rename_i hc
@@ -392,7 +390,7 @@ theorem UnOp.conv_word {width : Width} {t s : Scalar} {x : Nat} {v : Val}
   have := Scalar.word_lt lt; have := Scalar.word_lt hx; exact ⟨_, rfl, lt, by omega⟩
 
 /-- A conversion that wraps keeps the word modulo the target's size. -/
-theorem UnOp.convW_number {width : Width} {t s : Scalar} {x : Nat} {v : Val}
+public theorem UnOp.convW_number {width : Width} {t s : Scalar} {x : Nat} {v : Val}
     (h : (UnOp.convW t).apply width s x = some v) : v = .scalar t (s.word x % t.size width) := by
   simp only [UnOp.apply] at h; split at h <;> cases h; simp only [Scalar.ofInt_toInt]
 
@@ -400,19 +398,19 @@ theorem UnOp.convW_number {width : Width} {t s : Scalar} {x : Nat} {v : Val}
 
 /-- The value of an atom in a store, or `none` for a variable that does not exist or a literal
 that does not fit its type. -/
-def Atom.eval (width : Width) (cells : List Val) : Atom → Option Val
+@[expose] public def Atom.eval (width : Width) (cells : List Val) : Atom → Option Val
   | .var idx => cells[idx]?
   | .lit ty value => if value < ty.size width then some (.scalar ty value) else none
   | .unit => some .unit
 
 /-- The number of an atom that is a scalar of type `ty`. -/
-def Atom.evalScalar (width : Width) (cells : List Val) (ty : Scalar) (a : Atom) : Option Nat :=
+@[expose] public def Atom.evalScalar (width : Width) (cells : List Val) (ty : Scalar) (a : Atom) : Option Nat :=
   match a.eval width cells with
   | some (.scalar ty' n) => if ty' = ty then some n else none
   | _ => none
 
 /-- The number of an atom that is a scalar of any type. -/
-def Atom.evalNat (width : Width) (cells : List Val) (a : Atom) : Option Nat :=
+@[expose] public def Atom.evalNat (width : Width) (cells : List Val) (a : Atom) : Option Nat :=
   match a.eval width cells with
   | some (.scalar _ n) => some n
   | _ => none
@@ -420,7 +418,7 @@ def Atom.evalNat (width : Width) (cells : List Val) (a : Atom) : Option Nat :=
 /-- The path of a place in a state, or `none` when an index is out of range, a dereferenced
 value is not a reference, or a variable does not exist. An index is a `usize`, and indexing a
 slice selects an element of the array it views. -/
-def Place.resolve (width : Width) (st : State) : Place → Option Path
+@[expose] public def Place.resolve (width : Width) (st : State) : Place → Option Path
   | .var idx => if idx < st.cells.length then some ⟨st.cells.length - 1 - idx, []⟩ else none
   | .field base k =>
     match base.resolve width st with
@@ -446,25 +444,25 @@ def Place.resolve (width : Width) (st : State) : Place → Option Path
 
 /-- Whether neither of two paths is a prefix of the other, so the places they name do not
 overlap. -/
-def Path.disjoint (p q : Path) : Bool :=
+@[expose] public def Path.disjoint (p q : Path) : Bool :=
   p.root != q.root || !(p.sel.isPrefixOf q.sel || q.sel.isPrefixOf p.sel)
 
 /-! ## Calls -/
 
 /-- Whether a parameter type is passed by reference: a reference or a slice. -/
-def Ty.isByRef : Ty → Bool
+@[expose] public def Ty.isByRef : Ty → Bool
   | .ref _ _ | .slice _ _ => true
   | _ => false
 
 /-- Whether a parameter type is an exclusive reference or slice, whose final value the callee
 gives back. -/
-def Ty.isExclusive : Ty → Bool
+@[expose] public def Ty.isExclusive : Ty → Bool
   | .ref exclusive _ | .slice exclusive _ => exclusive
   | _ => false
 
 /-- The value a call passes for one argument: the value at the place a reference names, the
 array of a slice's elements, and any other value as it is. -/
-def State.passArg (st : State) (ty : Ty) (v : Val) : Option Val :=
+@[expose] public def State.passArg (st : State) (ty : Ty) (v : Val) : Option Val :=
   match ty.isByRef, v with
   | true, .ref path => st.get path
   | true, .slice array start len =>
@@ -475,7 +473,7 @@ def State.passArg (st : State) (ty : Ty) (v : Val) : Option Val :=
   | false, v => some v
 
 /-- The values a call passes for its arguments. -/
-def State.passArgs (st : State) : List Ty → List Val → Option (List Val)
+@[expose] public def State.passArgs (st : State) : List Ty → List Val → Option (List Val)
   | [], [] => some []
   | ty :: tys, v :: vs =>
     match st.passArg ty v, st.passArgs tys vs with
@@ -485,7 +483,7 @@ def State.passArgs (st : State) : List Ty → List Val → Option (List Val)
 
 /-- Write the final value of an exclusive reference or slice argument back to the place it
 names. A slice's final value must be an array of the slice's length. -/
-def State.writeArg (st : State) (v final : Val) : Option State :=
+@[expose] public def State.writeArg (st : State) (v final : Val) : Option State :=
   match v, final with
   | .ref path, final => st.set path final
   | .slice array start len, .agg new =>
@@ -499,7 +497,7 @@ def State.writeArg (st : State) (v final : Val) : Option State :=
 
 /-- Write back the final values of a call's exclusive reference and slice arguments, given the
 parameter types, the argument values and the final values in parameter order. -/
-def State.writeBack (st : State) : List Ty → List Val → List Val → Option State
+@[expose] public def State.writeBack (st : State) : List Ty → List Val → List Val → Option State
   | [], [], [] => some st
   | [], [], _ :: _ => none
   | ty :: tys, v :: vs, finals =>
@@ -515,7 +513,7 @@ def State.writeBack (st : State) : List Ty → List Val → List Val → Option 
 
 /-- How one parameter of an extern call crosses the call, given the value passed for it. This is
 data. -/
-structure ExternParam where
+public structure ExternParam where
   /-- the words the event records for the parameter: a value's number, or a slice's length -/
   words : List Nat
   /-- the type of the memory the parameter passes, a reference's target or the array of a slice's
@@ -530,7 +528,7 @@ structure ExternParam where
 /-- The words that carry the encoding `bytes` of a scalar passed by value: the little-endian
 number of the bytes when they fit in a word, and otherwise the number of the low word's bytes and
 then that of the rest, because C passes a scalar wider than a word in two words, low word first. -/
-def scalarWords (width : Width) (bytes : List UInt8) : List Nat :=
+@[expose] public def scalarWords (width : Width) (bytes : List UInt8) : List Nat :=
   if bytes.length ≤ width.bytes then [Layout.bytesToNat bytes]
   else [Layout.bytesToNat (bytes.take width.bytes), Layout.bytesToNat (bytes.drop width.bytes)]
 
@@ -538,7 +536,7 @@ def scalarWords (width : Width) (bytes : List UInt8) : List Nat :=
 the value has no encoding or an aggregate passed by value is wider than a word. A scalar crosses
 in the words `scalarWords` gives, and an aggregate passed by value is the little-endian number of
 its bytes. -/
-def externParam (width : Width) (ty : Ty) (v : Val) : Option ExternParam :=
+@[expose] public def externParam (width : Width) (ty : Ty) (v : Val) : Option ExternParam :=
   match ty with
   | .unit => if v = .unit then some ⟨[], none, [], false⟩ else none
   | .scalar s =>
@@ -559,7 +557,7 @@ def externParam (width : Width) (ty : Ty) (v : Val) : Option ExternParam :=
 
 /-- How each parameter crosses an extern call, given the parameter types and the passed
 values. -/
-def externParams (width : Width) : List Ty → List Val → Option (List ExternParam)
+@[expose] public def externParams (width : Width) : List Ty → List Val → Option (List ExternParam)
   | [], [] => some []
   | ty :: tys, v :: vs =>
     match externParam width ty v, externParams width tys vs with
@@ -568,14 +566,14 @@ def externParams (width : Width) : List Ty → List Val → Option (List ExternP
   | [], _ :: _ | _ :: _, [] => none
 
 /-- The value of a type whose encoding is exactly `bytes`, or `none` when there is none. -/
-def Ty.ofBytes? (width : Width) (ty : Ty) (bytes : List UInt8) : Option Val :=
+@[expose] public def Ty.ofBytes? (width : Width) (ty : Ty) (bytes : List UInt8) : Option Val :=
   match ty.decode width bytes with
   | some v => if ty.encode width v = some bytes then some v else none
   | none => none
 
 /-- The final values of an extern call's exclusive parameters, and the bytes of the answer that
 are left after them. This is data. -/
-structure ExternFinals where
+public structure ExternFinals where
   /-- the final values, in parameter order -/
   finals : List Val
   /-- the answer's bytes after those laid over the exclusive parameters -/
@@ -584,7 +582,7 @@ structure ExternFinals where
 /-- Lay the answer's bytes over the memory of the exclusive parameters in order, each taking at
 most its size and keeping its old bytes after those, and read each final value back, or give
 `none` when the bytes over one parameter are not the encoding of a value. -/
-def externFinals (width : Width) : List ExternParam → List UInt8 → Option ExternFinals
+@[expose] public def externFinals (width : Width) : List ExternParam → List UInt8 → Option ExternFinals
   | [], out => some ⟨[], out⟩
   | param :: params, out =>
     match param.passes, param.exclusive with
@@ -599,7 +597,7 @@ def externFinals (width : Width) : List ExternParam → List UInt8 → Option Ex
 /-- The result of an extern call of result type `ty`, given the answer and the answer's bytes
 left after the exclusive parameters. A result of at most two words is encoded by the low bytes
 of the answer's word, and a wider one by the bytes left. -/
-def externResult (width : Width) (ty : Ty) (answer : ExternAnswer) (rest : List UInt8) :
+@[expose] public def externResult (width : Width) (ty : Ty) (answer : ExternAnswer) (rest : List UInt8) :
     Option Val :=
   let size := ty.size width
   if size ≤ 2 * width.bytes then ty.ofBytes? width (Memory.natBytes answer.result size)
@@ -607,7 +605,7 @@ def externResult (width : Width) (ty : Ty) (answer : ExternAnswer) (rest : List 
 
 /-- Whether a system call may have a signature: its parameters are scalars and byte slices, and
 its result is a scalar or `Unit`. -/
-def Sig.syscallForm (sig : Sig) : Bool :=
+@[expose] public def Sig.syscallForm (sig : Sig) : Bool :=
   sig.params.all
       (fun ty =>
         match ty with
@@ -619,7 +617,7 @@ def Sig.syscallForm (sig : Sig) : Bool :=
 
 /-- An extern call made against the oracle, given the passed values. A C function reads the
 memory of every reference and slice, and a system call only that of the shared ones. -/
-def Ctx.callExtern (ctx : Ctx) (name : ExternName) (sig : Sig) (passed : List Val) (world : World) :
+@[expose] public def Ctx.callExtern (ctx : Ctx) (name : ExternName) (sig : Sig) (passed : List Val) (world : World) :
     Option CallResult :=
   let readsExclusive : Bool :=
     match name with
@@ -643,7 +641,7 @@ def Ctx.callExtern (ctx : Ctx) (name : ExternName) (sig : Sig) (passed : List Va
 
 /-- A call of a callee with the passed values: a Millipede function by its meaning in the
 environment, and an extern against the oracle. -/
-def Ctx.call (ctx : Ctx) (callee : Callee) (sig : Sig) (passed : List Val) (world : World) :
+@[expose] public def Ctx.call (ctx : Ctx) (callee : Callee) (sig : Sig) (passed : List Val) (world : World) :
     Option CallResult :=
   match callee with
   | .fn sym => ctx.env sym passed world
@@ -656,7 +654,7 @@ def Ctx.call (ctx : Ctx) (callee : Callee) (sig : Sig) (passed : List Val) (worl
 function of the counter's value and the state. An iteration that finishes normally or with
 `continue` goes on to the next, `break` leaves the loop with the value `()`, and `return` leaves
 it with its value. -/
-def Exp.iterate (body : Nat → State → Option Outcome) : Nat → Nat → State → Option Outcome
+@[expose] public def Exp.iterate (body : Nat → State → Option Outcome) : Nat → Nat → State → Option Outcome
   | 0, _, st => some ⟨.normal .unit, st⟩
   | count + 1, counter, st =>
     match body counter st with
@@ -667,18 +665,18 @@ def Exp.iterate (body : Nat → State → Option Outcome) : Nat → Nat → Stat
     | none => none
 
 /-- The index of the first case equal to a number. -/
-def firstCase (cases : List Nat) (n : Nat) : Option Nat :=
+@[expose] public def firstCase (cases : List Nat) (n : Nat) : Option Nat :=
   match cases with
   | [] => none
   | c :: rest => if c = n then some 0 else (firstCase rest n).map (· + 1)
 
 /-- The outcome of a term that finishes normally with a value. -/
-def Outcome.value (v : Val) (st : State) : Outcome :=
+@[expose] public def Outcome.value (v : Val) (st : State) : Outcome :=
   ⟨.normal v, st⟩
 
 mutual
 /-- The meaning of a term in a state, or `none` when it is stuck. Every node counts one step. -/
-def Exp.eval (ctx : Ctx) : Exp → State → Option Outcome
+@[expose] public def Exp.eval (ctx : Ctx) : Exp → State → Option Outcome
   | .atom a, st => (a.eval ctx.width st.cells).map fun v => .value v st.tick
   | .bin op ty lhs rhs, st =>
     match lhs.evalScalar ctx.width st.cells ty, rhs.evalScalar ctx.width st.cells ty with
@@ -788,7 +786,7 @@ def Exp.eval (ctx : Ctx) : Exp → State → Option Outcome
   | .cont, st => some ⟨.cont, st.tick⟩
   | .ret a, st => (a.eval ctx.width st.cells).map fun v => ⟨.ret v, st.tick⟩
 /-- The meaning of arm `k` of a list of arms, or `none` when there is no such arm. -/
-def ExpList.evalArm (ctx : Ctx) : ExpList → Nat → State → Option Outcome
+@[expose] public def ExpList.evalArm (ctx : Ctx) : ExpList → Nat → State → Option Outcome
   | .nil, _, _ => none
   | .cons arm rest, k, st =>
     match k with
@@ -799,7 +797,7 @@ end
 /-! ## Functions -/
 
 /-- The cells a function's body starts with, as two lists in parameter order. This is data. -/
-structure EntryCells where
+public structure EntryCells where
   /-- the parameters' values; a reference parameter holds a reference to its target cell and a
   slice parameter a slice of all of its target cell -/
   params : List Val
@@ -810,7 +808,7 @@ structure EntryCells where
 
 /-- Lay out the arguments of a call as the callee's entry cells, numbering the target cells from
 level `next`. -/
-def entryCells : List Ty → List Val → Nat → Option EntryCells
+@[expose] public def entryCells : List Ty → List Val → Nat → Option EntryCells
   | [], [], _ => some ⟨[], []⟩
   | ty :: tys, v :: vs, next =>
     match ty, v with
@@ -826,7 +824,7 @@ def entryCells : List Ty → List Val → Nat → Option EntryCells
 
 /-- The final values of the exclusive reference and slice parameters, read from their target
 cells, the first at level `next`. -/
-def finalValues (st : State) : List Ty → Nat → Option (List Val)
+@[expose] public def finalValues (st : State) : List Ty → Nat → Option (List Val)
   | [], _ => some []
   | ty :: tys, next =>
     if ty.isByRef then
@@ -839,14 +837,14 @@ def finalValues (st : State) : List Ty → Nat → Option (List Val)
 
 /-- The value a function's body gives as its result: the value it finishes with normally or
 returns. A body that ends with `break` or `continue` outside a loop is stuck. -/
-def Signal.result : Signal → Option Val
+@[expose] public def Signal.result : Signal → Option Val
   | .normal v => some v
   | .ret v => some v
   | .brk | .cont => none
 
 /-- The meaning of a function: run its body on cells that hold the arguments, then give back the
 result and the final values of the exclusive reference and slice parameters. -/
-def Fn.meaning (ctx : Ctx) (f : Fn) : FnMeaning := fun args world =>
+@[expose] public def Fn.meaning (ctx : Ctx) (f : Fn) : FnMeaning := fun args world =>
   match entryCells f.sig.params args 0 with
   | some entry =>
     let start : State :=
@@ -860,12 +858,12 @@ def Fn.meaning (ctx : Ctx) (f : Fn) : FnMeaning := fun args world =>
   | none => none
 
 /-- Resolving a variable in bounds yields the path to its cell. -/
-theorem Place.resolve_var (width : Width) (st : State) (idx : Nat) (h : idx < st.cells.length) :
+public theorem Place.resolve_var (width : Width) (st : State) (idx : Nat) (h : idx < st.cells.length) :
     Place.resolve width st (.var idx) = some ⟨st.cells.length - 1 - idx, []⟩ := by
   unfold Place.resolve; rw [ite_eq_left h]
 
 /-- Evaluating `break` advances the step count and yields a `break` signal. -/
-theorem Exp.eval_brk (ctx : Ctx) (st : State) : Exp.eval ctx .brk st = some ⟨.brk, st.tick⟩ :=
+private theorem Exp.eval_brk (ctx : Ctx) (st : State) : Exp.eval ctx .brk st = some ⟨.brk, st.tick⟩ :=
   rfl
 
 end Millipede.Core

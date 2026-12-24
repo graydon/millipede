@@ -12,14 +12,12 @@ integer the `Int64` stands for, and `nat_ofInt_i64` that the pattern of a result
 holds its integer. `binK_some_i64` covers every binary operation on `Int64`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Typed
 
 open Millipede.Core (Val Width BinOp UnOp Scalar)
 
 /-- The number a Core scalar value holds for a Lean value of a scalar type. -/
-def _root_.Millipede.Core.Scalar.nat : (s : Core.Scalar) → s.code.lean → Nat
+@[expose] public def _root_.Millipede.Core.Scalar.nat : (s : Core.Scalar) → s.code.lean → Nat
   | .u64, x => (x : UInt64).toNat
   | .u8, x => (x : UInt8).toNat
   | .bool, x => if (x : Bool) then 1 else 0
@@ -56,27 +54,27 @@ private theorem toNat_bv_of_nonneg {n : Nat} {x : BitVec n} (h : 0 ≤ x.toInt) 
   have := BitVec.toInt_eq_toNat_cond x; split at this <;> omega
 
 /-- The integer an `Int64`'s number stands for is the `Int64`'s integer. -/
-theorem toInt_i64 (width : Width) (x : Int64) :
+private theorem toInt_i64 (width : Width) (x : Int64) :
     Scalar.toInt width .i64 x.toBitVec.toNat = x.toInt := by
   rw [← Int64.toInt_toBitVec]; exact toInt_bv width (s := .i64) rfl rfl x.toBitVec
 
 /-- The number of an `Int64` whose bits are an integer's modulo the word is the number that holds
 the integer. -/
-theorem nat_ofInt_i64 (width : Width) {x : Int64} {i : Int} (h : x.toBitVec = BitVec.ofInt 64 i) :
+private theorem nat_ofInt_i64 (width : Width) {x : Int64} {i : Int} (h : x.toBitVec = BitVec.ofInt 64 i) :
     x.toBitVec.toNat = Scalar.ofInt width .i64 i := by
   rw [h, BitVec.toNat_ofInt]; rfl
 
 /-- The bits of an `Int64` are its integer modulo the word. -/
-theorem toBitVec_i64 (x : Int64) : x.toBitVec = BitVec.ofInt 64 x.toInt := by
+private theorem toBitVec_i64 (x : Int64) : x.toBitVec = BitVec.ofInt 64 x.toInt := by
   rw [← Int64.toInt_toBitVec, BitVec.ofInt_toInt]
 
 /-- A shift count between 0 and 63 is its own number, and taken modulo 64 it is unchanged. -/
-theorem shift_i64 {b : Int64} (h : 0 ≤ b.toInt ∧ b.toInt < 64) :
+private theorem shift_i64 {b : Int64} (h : 0 ≤ b.toInt ∧ b.toInt < 64) :
     b.toBitVec.toNat < 64 ∧ b.toBitVec.smod (64#64) = b.toBitVec := by
   rw [← Int64.toInt_toBitVec] at h; exact shift_bv rfl rfl h.1 h.2
 
 /-- An operation on two `Int64`s in the normal form agrees with Core's on their numbers. -/
-theorem binK_some_i64 {A : Type} {op : BinOp} {a b : Int64}
+public theorem binK_some_i64 {A : Type} {op : BinOp} {a b : Int64}
     {k : (binResult op .i64).code.lean → Option A} {r : A} (width : Width)
     (h : binK op .i64 a b k = some r) :
     ∃ x,
@@ -139,27 +137,27 @@ theorem binK_some_i64 {A : Type} {op : BinOp} {a b : Int64}
   case lt | le => simp [Int64.lt_iff_toInt_lt, Int64.le_iff_toInt_le]
 
 /-- The integer an `Int32`'s number stands for is the `Int32`'s integer. -/
-theorem toInt_i32 (width : Width) (x : Int32) :
+private theorem toInt_i32 (width : Width) (x : Int32) :
     Scalar.toInt width .i32 x.toBitVec.toNat = x.toInt := by
   rw [← Int32.toInt_toBitVec]; exact toInt_bv width (s := .i32) rfl rfl x.toBitVec
 
 /-- The number of an `Int32` whose bits are an integer's modulo the word is the number that holds
 the integer. -/
-theorem nat_ofInt_i32 (width : Width) {x : Int32} {i : Int} (h : x.toBitVec = BitVec.ofInt 32 i) :
+private theorem nat_ofInt_i32 (width : Width) {x : Int32} {i : Int} (h : x.toBitVec = BitVec.ofInt 32 i) :
     x.toBitVec.toNat = Scalar.ofInt width .i32 i := by
   rw [h, BitVec.toNat_ofInt]; rfl
 
 /-- The bits of an `Int32` are its integer modulo the word. -/
-theorem toBitVec_i32 (x : Int32) : x.toBitVec = BitVec.ofInt 32 x.toInt := by
+private theorem toBitVec_i32 (x : Int32) : x.toBitVec = BitVec.ofInt 32 x.toInt := by
   rw [← Int32.toInt_toBitVec, BitVec.ofInt_toInt]
 
 /-- A shift count between 0 and 31 is its own number, and taken modulo 32 it is unchanged. -/
-theorem shift_i32 {b : Int32} (h : 0 ≤ b.toInt ∧ b.toInt < 32) :
+private theorem shift_i32 {b : Int32} (h : 0 ≤ b.toInt ∧ b.toInt < 32) :
     b.toBitVec.toNat < 32 ∧ b.toBitVec.smod (32#32) = b.toBitVec := by
   rw [← Int32.toInt_toBitVec] at h; exact shift_bv rfl rfl h.1 h.2
 
 /-- An operation on two `Int32`s in the normal form agrees with Core's on their numbers. -/
-theorem binK_some_i32 {A : Type} {op : BinOp} {a b : Int32}
+public theorem binK_some_i32 {A : Type} {op : BinOp} {a b : Int32}
     {k : (binResult op .i32).code.lean → Option A} {r : A} (width : Width)
     (h : binK op .i32 a b k = some r) :
     ∃ x,
@@ -222,16 +220,16 @@ theorem binK_some_i32 {A : Type} {op : BinOp} {a b : Int32}
   case lt | le => simp [Int32.lt_iff_toInt_lt, Int32.le_iff_toInt_le]
 
 /-- An unsigned type's number is the integer it stands for. -/
-theorem toInt_unsigned {width : Width} {s : Core.Scalar} (h : s.signed = false) (n : Nat) :
+private theorem toInt_unsigned {width : Width} {s : Core.Scalar} (h : s.signed = false) (n : Nat) :
     s.toInt width n = n := by simp [Scalar.toInt, h]
 
 /-- Every target's word holds `2^32` values. -/
-theorem pow32_le (width : Width) : 4294967296 ≤ 2 ^ width.bits :=
+public theorem pow32_le (width : Width) : 4294967296 ≤ 2 ^ width.bits :=
   Effect.pow_bits_ge width
 
 /-- A conversion that keeps the integer gives the number of the integer when the target holds it:
 the integer itself, which is not negative, for an unsigned target. -/
-theorem conv_unsigned {width : Width} {s t : Core.Scalar} {n : Nat} {i : Int}
+private theorem conv_unsigned {width : Width} {s t : Core.Scalar} {n : Nat} {i : Int}
     (ts : t.signed = false) (sb : s ≠ .bool) (tb : t ≠ .bool) (toInt : s.toInt width n = i)
     (nonneg : 0 ≤ i) (lt : i < t.size width) :
     (UnOp.conv t).apply width s n = some (.scalar t i.toNat) := by
@@ -241,34 +239,34 @@ theorem conv_unsigned {width : Width} {s t : Core.Scalar} {n : Nat} {i : Int}
   omega
 
 /-- A conversion to `Int64` gives the number that holds the integer when the integer fits. -/
-theorem conv_i64 {width : Width} {s : Core.Scalar} {n : Nat} {i : Int} (sb : s ≠ .bool)
+private theorem conv_i64 {width : Width} {s : Core.Scalar} {n : Nat} {i : Int} (sb : s ≠ .bool)
     (toInt : s.toInt width n = i) (lo : -9223372036854775808 ≤ i) (hi : i ≤ 9223372036854775807) :
     (UnOp.conv .i64).apply width s n = some (.scalar .i64 (Scalar.ofInt width .i64 i)) := by
   simp only [UnOp.apply, toInt, Scalar.fits_i64]
   simp [sb, lo, hi]
 
 /-- A conversion to `Int32` gives the number that holds the integer when the integer fits. -/
-theorem conv_i32 {width : Width} {s : Core.Scalar} {n : Nat} {i : Int} (sb : s ≠ .bool)
+private theorem conv_i32 {width : Width} {s : Core.Scalar} {n : Nat} {i : Int} (sb : s ≠ .bool)
     (toInt : s.toInt width n = i) (lo : -2147483648 ≤ i) (hi : i ≤ 2147483647) :
     (UnOp.conv .i32).apply width s n = some (.scalar .i32 (Scalar.ofInt width .i32 i)) := by
   simp only [UnOp.apply, toInt, Scalar.fits_i32]
   simp [sb, lo, hi]
 
 /-- The bits of an `Int64` cut to an `Int32` are its integer modulo `2^32`. -/
-theorem toBitVec_toInt32 (a : Int64) : a.toInt32.toBitVec = BitVec.ofInt 32 a.toInt := by
+private theorem toBitVec_toInt32 (a : Int64) : a.toInt32.toBitVec = BitVec.ofInt 32 a.toInt := by
   apply BitVec.eq_of_toInt_eq
   rw [Int32.toInt_toBitVec, Int64.toInt_toInt32, BitVec.toInt_ofInt]
 
 /-- The number of an `Int64` that is not negative is its integer. -/
-theorem toNat_i64_of_nonneg {a : Int64} (h : 0 ≤ a.toInt) : a.toBitVec.toNat = a.toInt.toNat := by
+private theorem toNat_i64_of_nonneg {a : Int64} (h : 0 ≤ a.toInt) : a.toBitVec.toNat = a.toInt.toNat := by
   rw [← Int64.toInt_toBitVec] at h; exact toNat_bv_of_nonneg h
 
 /-- The bits of an `Int32` that is not negative are its integer. -/
-theorem toNat_i32_of_nonneg {a : Int32} (h : 0 ≤ a.toInt) : a.toBitVec.toNat = a.toInt.toNat := by
+private theorem toNat_i32_of_nonneg {a : Int32} (h : 0 ≤ a.toInt) : a.toBitVec.toNat = a.toInt.toNat := by
   rw [← Int32.toInt_toBitVec] at h; exact toNat_bv_of_nonneg h
 
 /-- A conversion that keeps the integer, in the normal form, agrees with Core's on the numbers. -/
-theorem unK_conv {A : Type} {t : Core.Scalar} {s : Core.Scalar} {a : s.code.lean}
+public theorem unK_conv {A : Type} {t : Core.Scalar} {s : Core.Scalar} {a : s.code.lean}
     {k : (unResult (.conv t) s).code.lean → Option A} {r : A} (width : Width)
     (h : unK (.conv t) s a k = some r) :
     ∃ x,
@@ -414,13 +412,13 @@ theorem unK_conv {A : Type} {t : Core.Scalar} {s : Core.Scalar} {a : s.code.lean
     congr 2; refine (nat_ofInt_i64 width ?_).symm; apply BitVec.eq_of_toNat_eq; simp
 
 /-- A conversion that wraps gives the number of the integer modulo the target's size. -/
-theorem convW_eq {width : Width} {s t : Core.Scalar} {n : Nat} (hs : s.hasWrap = true)
+private theorem convW_eq {width : Width} {s t : Core.Scalar} {n : Nat} (hs : s.hasWrap = true)
     (ht : t.hasWrap = true) :
     (UnOp.convW t).apply width s n = some (.scalar t (t.ofInt width (s.toInt width n))) := by
   simp [UnOp.apply, hs, ht]
 
 /-- A conversion that wraps, in the normal form, agrees with Core's on the numbers. -/
-theorem unK_convW {A : Type} {t : Core.Scalar} {s : Core.Scalar} {a : s.code.lean}
+public theorem unK_convW {A : Type} {t : Core.Scalar} {s : Core.Scalar} {a : s.code.lean}
     {k : (unResult (.convW t) s).code.lean → Option A} {r : A} (width : Width)
     (h : unK (.convW t) s a k = some r) :
     ∃ x,

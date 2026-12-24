@@ -13,17 +13,15 @@ bound. `Fn.steps_le_sized` applies it to a function's body from its entry cells,
 `entryCells_facts` gives.
 -/
 
-@[expose] public section
-
 namespace Millipede.Core
 
 /-! ## The facts survive a term that keeps them -/
 
-theorem FactsHold.nil (ok : SizeLin → Val → Prop) (cells : List Val) : FactsHold ok [] cells :=
+public theorem FactsHold.nil (ok : SizeLin → Val → Prop) (cells : List Val) : FactsHold ok [] cells :=
   fun _ _ _ h => by simp at h
 
 /-- A new cell of which nothing is known keeps the facts of the cells below it. -/
-theorem FactsHold.push_none {ok : SizeLin → Val → Prop} {facts : Facts} {cells : List Val}
+public theorem FactsHold.push_none {ok : SizeLin → Val → Prop} {facts : Facts} {cells : List Val}
     (holds : FactsHold ok facts cells) (v : Val) : FactsHold ok (none :: facts) (v :: cells) :=
   fun i k w known found => by
   cases i with
@@ -31,7 +29,7 @@ theorem FactsHold.push_none {ok : SizeLin → Val → Prop} {facts : Facts} {cel
   | succ i => exact holds i k w known found
 
 /-- A new cell no larger than what its fact says keeps the facts. -/
-theorem FactsHold.push {ok : SizeLin → Val → Prop} {facts : Facts} {cells : List Val}
+public theorem FactsHold.push {ok : SizeLin → Val → Prop} {facts : Facts} {cells : List Val}
     {fact : Option SizeLin} {v : Val} (holds : FactsHold ok facts cells)
     (here : ∀ b, fact = some b → ok b v) : FactsHold ok (fact :: facts) (v :: cells) :=
   fun i k w known found => by
@@ -41,7 +39,7 @@ theorem FactsHold.push {ok : SizeLin → Val → Prop} {facts : Facts} {cells : 
   | succ i => exact holds i k w known found
 
 /-- Removing the innermost cell keeps the facts of the cells below it. -/
-theorem FactsHold.tail {ok : SizeLin → Val → Prop} {fact : Option SizeLin} {facts : Facts}
+public theorem FactsHold.tail {ok : SizeLin → Val → Prop} {fact : Option SizeLin} {facts : Facts}
     {cells : List Val} (holds : FactsHold ok (fact :: facts) cells) :
     FactsHold ok facts cells.tail := fun i k w known found => by
   cases cells with
@@ -49,7 +47,7 @@ theorem FactsHold.tail {ok : SizeLin → Val → Prop} {fact : Option SizeLin} {
   | cons _ _ => exact holds (i + 1) k w known found
 
 /-- The facts that hold after a term hold of every store of which the facts hold. -/
-theorem FactsHold.after {ok : SizeLin → Val → Prop} {facts : Facts} {cells : List Val}
+private theorem FactsHold.after {ok : SizeLin → Val → Prop} {facts : Facts} {cells : List Val}
     (holds : FactsHold ok facts cells) (e : Exp) : FactsHold ok (Facts.after facts e) cells := by
   unfold Facts.after;
   split <;>
@@ -58,23 +56,23 @@ theorem FactsHold.after {ok : SizeLin → Val → Prop} {facts : Facts} {cells :
     | exact FactsHold.nil ok cells
 
 /-- Writing a part of a value keeps the value's size. -/
-theorem Val.set_cons_size {v v' new : Val} {k : Nat} {rest : List Nat}
+public theorem Val.set_cons_size {v v' new : Val} {k : Nat} {rest : List Nat}
     (h : v.set (k :: rest) new = some v') : v'.size = v.size := by
   cases v <;> simp only [Val.set, reduceCtorEq] at h; (repeat' split at h) <;> cases h;
   simp only [Val.size, List.length_set]
 
 /-- Writing a part of a value keeps what `ok` says of it. This is a `Prop`. -/
-def PartsKeep (ok : SizeLin → Val → Prop) : Prop :=
+@[expose] public def PartsKeep (ok : SizeLin → Val → Prop) : Prop :=
   ∀ (b : SizeLin) (v v' new : Val) (k : Nat) (rest : List Nat),
     v.set (k :: rest) new = some v' → ok b v → ok b v'
 
 /-- Writing a part of a value keeps its size. -/
-theorem sizeOk_set {sizes : List Nat} : PartsKeep (SizeOk sizes) := fun _ _ _ _ _ _ changed ok => by
+private theorem sizeOk_set {sizes : List Nat} : PartsKeep (SizeOk sizes) := fun _ _ _ _ _ _ changed ok => by
   simp only [SizeOk, Val.set_cons_size changed]; exact ok
 
 /-- Writing a place keeps the facts when the place is a part of a value, which keeps its size, or
 a cell of which nothing is known. -/
-theorem FactsHold.set {ok : SizeLin → Val → Prop} {facts : Facts} {st st' : State} {path : Path}
+private theorem FactsHold.set {ok : SizeLin → Val → Prop} {facts : Facts} {st st' : State} {path : Path}
     {v : Val} (okSet : PartsKeep ok) (holds : FactsHold ok facts st.cells)
     (written : st.set path v = some st')
     (allowed : path.sel ≠ [] ∨ facts.getD (st.cells.length - 1 - path.root) none = none) :
@@ -94,7 +92,7 @@ theorem FactsHold.set {ok : SizeLin → Val → Prop} {facts : Facts} {st st' : 
 
 /-- A place that `placeKeeps` allows resolves to a part of a value or to a cell nothing is known
 of. -/
-theorem placeKeeps_resolve {width : Width} {st : State} {facts : Facts} {p : Place} {path : Path}
+private theorem placeKeeps_resolve {width : Width} {st : State} {facts : Facts} {p : Place} {path : Path}
     (keeps : placeKeeps facts p = true) (resolved : p.resolve width st = some path) :
     path.sel ≠ [] ∨ facts.getD (st.cells.length - 1 - path.root) none = none := by
   cases p with
@@ -109,7 +107,7 @@ theorem placeKeeps_resolve {width : Width} {st : State} {facts : Facts} {p : Pla
   | deref _ => cases keeps
 
 /-- Iterating a loop body that keeps an invariant of the state keeps it. -/
-theorem Exp.iterate_invariant {body : Nat → State → Option Outcome} {P : State → Prop}
+private theorem Exp.iterate_invariant {body : Nat → State → Option Outcome} {P : State → Prop}
     (keeps : ∀ i st out, P st → body i st = some out → P out.state) :
     ∀ (count counter : Nat) (st : State) (out : Outcome),
       P st → Exp.iterate body count counter st = some out → P out.state
@@ -124,7 +122,7 @@ theorem Exp.iterate_invariant {body : Nat → State → Option Outcome} {P : Sta
       | exact Exp.iterate_invariant keeps count (counter + 1) _ out first h
 
 /-- Writing back the finals of a call that passes nothing exclusive keeps the state. -/
-theorem State.writeBack_shared {st st' : State} :
+private theorem State.writeBack_shared {st st' : State} :
     ∀ {tys : List Ty} {vals finals : List Val},
       (∀ ty ∈ tys, ty.isExclusive = false) → st.writeBack tys vals finals = some st' → st' = st
   | [], [], [], _, h => by
@@ -162,7 +160,7 @@ private theorem eval_leaf {ctx : Ctx} {e : Exp} {st : State} {out : Outcome}
 mutual
 /-- **A term that keeps the facts keeps them**: the cells it leaves are those it started with,
 each either unchanged, changed in a part, which keeps its size, or unknown. -/
-theorem Exp.eval_keeps_facts (ctx : Ctx) {ok : SizeLin → Val → Prop} (okSet : PartsKeep ok) :
+public theorem Exp.eval_keeps_facts (ctx : Ctx) {ok : SizeLin → Val → Prop} (okSet : PartsKeep ok) :
     ∀ (e : Exp) (facts : Facts) (st : State) (out : Outcome),
       e.keeps facts = true →
         FactsHold ok facts st.cells → e.eval ctx st = some out → FactsHold ok facts out.state.cells
@@ -225,7 +223,7 @@ theorem Exp.eval_keeps_facts (ctx : Ctx) {ok : SizeLin → Val → Prop} (okSet 
     _, holds, h | .cont, _, _, _, _, holds, h | .ret _, _, _, _, _, holds, h => by
     rwa [(eval_leaf (by trivial) h).1]
 /-- Evaluating an arm keeps the facts, as `Exp.eval_keeps_facts` says of a term. -/
-theorem ExpList.evalArm_keeps_facts (ctx : Ctx) {ok : SizeLin → Val → Prop} (okSet : PartsKeep ok) :
+private theorem ExpList.evalArm_keeps_facts (ctx : Ctx) {ok : SizeLin → Val → Prop} (okSet : PartsKeep ok) :
     ∀ (arms : ExpList) (facts : Facts) (k : Nat) (st : State) (out : Outcome),
       arms.keeps facts = true →
         FactsHold ok facts st.cells →
@@ -252,7 +250,7 @@ private theorem FactsHold.after_eval {ctx : Ctx} {ok : SizeLin → Val → Prop}
 that goes on to the next has a counter below `stop` and `n` reaches one past it. Each iteration
 from a state of which `P` holds takes at most `per` steps, and one that goes on leaves `P`
 holding. -/
-theorem Exp.iterate_steps_le {body : Nat → State → Option Outcome} {P : State → Prop}
+private theorem Exp.iterate_steps_le {body : Nat → State → Option Outcome} {P : State → Prop}
     {per stop : Nat} :
     ∀ (count counter n : Nat) (st : State) (out : Outcome),
       (∀ i s o,
@@ -289,7 +287,7 @@ theorem Exp.iterate_steps_le {body : Nat → State → Option Outcome} {P : Stat
           dsimp only at le restLe; omega)
 
 /-- A variable is a scalar of a type exactly when its cell holds a scalar of that type. -/
-theorem Atom.evalScalar_var {width : Width} {cells : List Val} {ty : Scalar} {i n : Nat} :
+private theorem Atom.evalScalar_var {width : Width} {cells : List Val} {ty : Scalar} {i n : Nat} :
     Atom.evalScalar width cells ty (.var i) = some n ↔ cells[i]? = some (.scalar ty n) := by
   cases h : cells[i]? with
   | none => simp only [Atom.evalScalar, Atom.eval, h, reduceCtorEq]
@@ -301,7 +299,7 @@ theorem Atom.evalScalar_var {width : Width} {cells : List Val} {ty : Scalar} {i 
 
 /-- A body that starts with `guardTerm` and goes on to the next iteration found its counter below
 the snapshot. -/
-theorem guard_continues {ctx : Ctx} {ty : Scalar} {snapshot : Nat} {rest : Exp} {st : State}
+private theorem guard_continues {ctx : Ctx} {ty : Scalar} {snapshot : Nat} {rest : Exp} {st : State}
     {o : Outcome} (unsigned : ty.signed = false)
     (ran : (Exp.seq (guardTerm ty snapshot) rest).eval ctx st = some o)
     (going : o.signal = .cont ∨ ∃ v, o.signal = .normal v) :
@@ -320,7 +318,7 @@ theorem guard_continues {ctx : Ctx} {ty : Scalar} {snapshot : Nat} {rest : Exp} 
   obtain ⟨_, rfl⟩ := ran; rcases going with h | ⟨_, h⟩ <;> cases h
 
 /-- A body that `guardSnapshot?` recognises starts with `guardTerm`. -/
-theorem guardSnapshot?_eq {body : Exp} {snapshot : Nat} (h : guardSnapshot? body = some snapshot) :
+private theorem guardSnapshot?_eq {body : Exp} {snapshot : Nat} (h : guardSnapshot? body = some snapshot) :
     ∃ ty rest, ty.signed = false ∧ body = .seq (guardTerm ty snapshot) rest := by
   unfold guardSnapshot? at h; (split at h <;> try contradiction); rename_i ty _ _
   (split at h <;> try contradiction); rename_i hc; cases h
@@ -333,7 +331,7 @@ theorem guardSnapshot?_eq {body : Exp} {snapshot : Nat} (h : guardSnapshot? body
       rfl⟩
 
 /-- A fact read with a default of none is the fact at that index. -/
-theorem Facts.getD_some {facts : Facts} {j : Nat} {k : SizeLin} (h : facts.getD j none = some k) :
+public theorem Facts.getD_some {facts : Facts} {j : Nat} {k : SizeLin} (h : facts.getD j none = some k) :
     facts[j]? = some (some k) := by
   rw [List.getD_eq_getElem?_getD] at h
   cases found : facts[j]? with
@@ -342,7 +340,7 @@ theorem Facts.getD_some {facts : Facts} {j : Nat} {k : SizeLin} (h : facts.getD 
     simp only [found, Option.getD_some] at h; exact congrArg some h
 
 /-- An atom's value is no larger than what `atomFact` says of it. -/
-theorem atomFact_sound {width : Width} {sizes : List Nat} {facts : Facts} {cells : List Val}
+public theorem atomFact_sound {width : Width} {sizes : List Nat} {facts : Facts} {cells : List Val}
     {a : Atom} {v : Val} {b : SizeLin} (holds : FactsHold (SizeOk sizes) facts cells)
     (known : atomFact facts a = some b) (found : a.eval width cells = some v) :
     v.size ≤ b.eval sizes := by
@@ -354,7 +352,7 @@ theorem atomFact_sound {width : Width} {sizes : List Nat} {facts : Facts} {cells
   | unit => cases known
 
 /-- Resolving a variable `j` with a fact in `facts` reads its cell and bounds its size. -/
-theorem resolve_var_size {ctx : Ctx} {sizes : List Nat} {facts : Facts} {st : State} {j : Nat}
+private theorem resolve_var_size {ctx : Ctx} {sizes : List Nat} {facts : Facts} {st : State} {j : Nat}
     {k : SizeLin} {path : Path} (holds : FactsHold (SizeOk sizes) facts st.cells)
     (fact : facts[j]? = some (some k)) (resolved : (Place.var j).resolve ctx.width st = some path) :
     ∃ cell, st.get path = some cell ∧ cell.size ≤ k.eval sizes := by
@@ -382,7 +380,7 @@ private theorem atomFact_evalScalar {width : Width} {sizes : List Nat} {facts : 
   simp only [Val.size] at hsz; exact hsz
 
 /-- The value a variable is bound to is no larger than what `factOf` says of it. -/
-theorem factOf_sound {ctx : Ctx} {sizes : List Nat} {facts : Facts} {bound : Exp} {st st' : State}
+public theorem factOf_sound {ctx : Ctx} {sizes : List Nat} {facts : Facts} {bound : Exp} {st st' : State}
     {v : Val} {k : SizeLin} (holds : FactsHold (SizeOk sizes) facts st.cells)
     (known : factOf facts bound = some k) (ran : bound.eval ctx st = some ⟨.normal v, st'⟩) :
     v.size ≤ k.eval sizes := by
@@ -482,7 +480,7 @@ private theorem holds_letIn {ctx : Ctx} {sizes : List Nat} {facts : Facts} {boun
 keeps the facts when the body keeps them. A loop whose upper bound is a known variable runs at most
 that variable's value times, one whose body starts with a guard at a known snapshot stops at the
 first counter that reaches the snapshot, and any loop runs at most its static bound times. -/
-theorem loop_steps_sized {ctx : Ctx} {sizes : List Nat} {facts : Facts} {ty : Scalar} {hi : Atom}
+private theorem loop_steps_sized {ctx : Ctx} {sizes : List Nat} {facts : Facts} {ty : Scalar} {hi : Atom}
     {limit : Nat} {body : Exp} {st : State} {out : Outcome} {l h : Nat}
     (holds : FactsHold (SizeOk sizes) facts st.cells)
     (hiIs : hi.evalScalar ctx.width st.cells ty = some h) (fits : h - l ≤ limit)
@@ -570,7 +568,7 @@ mutual
 follows `Exp.eval_steps_le` arm by arm: a binding's variable starts with the fact `factOf` gives,
 the facts after a term hold when it keeps them, and `loop_steps_sized` counts a loop's
 iterations. -/
-theorem Exp.eval_steps_sized (ctx : Ctx) (sizes : List Nat) :
+private theorem Exp.eval_steps_sized (ctx : Ctx) (sizes : List Nat) :
     ∀ (e : Exp) (facts : Facts) (st : State) (out : Outcome),
       FactsHold (SizeOk sizes) facts st.cells →
         e.eval ctx st = some out → out.state.steps ≤ st.steps + (e.sized facts).eval sizes
@@ -647,7 +645,7 @@ theorem Exp.eval_steps_sized (ctx : Ctx) (sizes : List Nat) :
     h | .brk, _, _, _, _, h | .cont, _, _, _, _, h | .ret _, _, _, _, _, h => by
     simp only [Exp.sized, SizeLin.eval_ofNat]; exact (eval_leaf (by trivial) h).2
 /-- The steps of a run of an arm stay within the largest bound of the arms. -/
-theorem ExpList.evalArm_steps_sized (ctx : Ctx) (sizes : List Nat) :
+private theorem ExpList.evalArm_steps_sized (ctx : Ctx) (sizes : List Nat) :
     ∀ (arms : ExpList) (facts : Facts) (k : Nat) (st : State) (out : Outcome),
       FactsHold (SizeOk sizes) facts st.cells →
         arms.evalArm ctx k st = some out →
@@ -668,7 +666,7 @@ end
 /-- The cell of each parameter at a call's entry is no larger than its argument: a slice
 parameter's cell is a slice of the whole array passed, and any other parameter's cell is a
 reference or the argument itself. -/
-theorem entryCells_params :
+public theorem entryCells_params :
     ∀ (tys : List Ty) (vals : List Val) (next : Nat) (en : EntryCells),
       entryCells tys vals next = some en →
         en.params.length = vals.length ∧
@@ -707,7 +705,7 @@ theorem entryCells_params :
     · exact mk id (Nat.le_refl _) h
 
 /-- A call's entry cells exist only for as many arguments as parameters. -/
-theorem entryCells_length :
+public theorem entryCells_length :
     ∀ (tys : List Ty) (vals : List Val) (next : Nat) (en : EntryCells),
       entryCells tys vals next = some en → tys.length = vals.length
   | [], [], _, _, _ => rfl
@@ -718,7 +716,7 @@ theorem entryCells_length :
     all_goals simp only [List.length_cons, entryCells_length tys vals _ _ found]
 
 /-- The facts of `entryFacts` hold of a call's entry cells. -/
-theorem entryFacts_hold {tys : List Ty} {vals : List Val} {en : EntryCells}
+private theorem entryFacts_hold {tys : List Ty} {vals : List Val} {en : EntryCells}
     (entry : entryCells tys vals 0 = some en) :
     FactsHold (SizeOk (vals.map Val.size)) (entryFacts vals.length)
       (en.params.reverse ++ en.targets.reverse) := by
@@ -744,7 +742,7 @@ theorem entryFacts_hold {tys : List Ty} {vals : List Val} {en : EntryCells}
 
 /-- **The steps of a function's body stay within `Fn.sized`** at the sizes of its arguments, from
 its entry cells, by `Exp.eval_steps_sized` from the facts of `entryFacts`. -/
-theorem Fn.steps_le_sized {ctx : Ctx} {f : Fn} {vals : List Val} {en : EntryCells} {world : World}
+public theorem Fn.steps_le_sized {ctx : Ctx} {f : Fn} {vals : List Val} {en : EntryCells} {world : World}
     {out : Outcome} (entry : entryCells f.sig.params vals 0 = some en)
     (ran :
       f.body.eval ctx { cells := en.params.reverse ++ en.targets.reverse, world, steps := 0 } =

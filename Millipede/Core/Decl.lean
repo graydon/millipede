@@ -21,14 +21,12 @@ A function's contract is proof-only, so it is kept beside the declaration as a `
 it.
 -/
 
-@[expose] public section
-
 namespace Millipede.Core
 
 /-- What the declaration of a generic function adds to its signature and cost: its parameters
 and its bound on stack. Its body is not part of it: the compile of each instance reads the body
 from the unit of the module that defines the function. This is data. -/
-structure GenericDecl where
+public structure GenericDecl where
   /-- the parameters, which the signature names by `Generic.typeHole` and `Generic.sizeHole` -/
   params : List GenericParam
   /-- the bound on the stack bytes of one call of an instance, a linear function in the named
@@ -37,7 +35,7 @@ structure GenericDecl where
 
 /-- A declaration: what a caller knows of an exported function. This is data, the public
 interface of the function, and an importer is rebuilt only when it changes. -/
-structure Decl where
+public structure Decl where
   /-- the symbol the function is compiled and called under -/
   name : String
   /-- the signature, from which the calling convention is computed -/
@@ -66,7 +64,7 @@ structure Decl where
 
 /-- The interface of a compiled module: its name and the declarations of its exports. This is
 data, the only part of a module that the compile of another module reads. -/
-structure Interface where
+public structure Interface where
   /-- the module's name -/
   name : String
   /-- the declarations of the module's exports, in order of definition -/
@@ -74,12 +72,12 @@ structure Interface where
   deriving Inhabited
 
 /-- The declaration of a symbol among a list of declarations, if there is one. -/
-def Decl.find? (decls : List Decl) (sym : String) : Option Decl :=
+@[expose] public def Decl.find? (decls : List Decl) (sym : String) : Option Decl :=
   decls.find? (·.name == sym)
 
 /-- The specs a list of declarations gives callers, from the contract each declaration's symbol
 has in `contracts`; a symbol without a declaration has no spec. -/
-def Decl.specs (decls : List Decl) (contracts : String → Contract) : Specs := fun sym =>
+@[expose] public def Decl.specs (decls : List Decl) (contracts : String → Contract) : Specs := fun sym =>
   (Decl.find? decls sym).map fun decl => { sig := decl.sig, contract := contracts sym }
 
 end Millipede.Core
