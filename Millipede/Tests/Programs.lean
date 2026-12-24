@@ -14,6 +14,7 @@ public import Millipede.Tests.Programs.Kv
 public import Millipede.Tests.Programs.KvSession
 public import Millipede.Tests.Programs.Lz4
 public import Millipede.Tests.Programs.MapLinks
+public import Millipede.Tests.Programs.MetaCodec
 public import Millipede.Tests.Programs.Network
 public import Millipede.Tests.Programs.X25519
 
