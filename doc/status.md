@@ -104,7 +104,7 @@ and `kvClient` run against each other over pipes.
 ## Size and build time
 
 `scripts/loc.sh` counts lines of Lean code without blanks or comments. The compiler, which has a
-budget of 100,000 lines with its proofs, holds 95,507, of which `Compile` has 26,027, `Target`
+budget of 150,000 lines with its proofs, holds 95,507, of which `Compile` has 26,027, `Target`
 18,561, `Backend` 15,257, `Meta` 13,371, `Object` 8,181, `Link` 6,554, `Core` 4,720 and
 `Translate` 2,706. The standard library (`Millipede/Lib/`, 25,182 lines), the examples (48,556 lines)
 and the tests (15,292 lines) are counted apart.

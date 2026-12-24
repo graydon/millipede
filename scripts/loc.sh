@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Print the lines of Lean code (not blanks or comments, as tokei counts them) in each directory of
 # the compiler, the compiler's total, the stdlib (`Millipede/Lib`), the examples, and the tests.
-# The compiler's budget of 100,000 lines of code counts proofs and leaves out `stdlib`,
+# The compiler's budget of 150,000 lines of code counts proofs and leaves out `stdlib`,
 # `examples`, and `tests`.
 set -u
 cd "$(dirname "$0")/.."

@@ -6,7 +6,7 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `fa948592` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100,000`),
+At `fa948592` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 150,000`),
 `stdlib` is `25,182` LOC, `examples` is `58,159` LOC, and `tests` is `15,570` LOC.
 `scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`564` functions).
 `P2.2` (`Gzip` speedup + RFC 1952 `gunzip` proof, `dc1b803e`) and all stages of
@@ -63,9 +63,11 @@ At `fa948592` (`main`, `gate: green` 27/27), `compiler` is `95,507` LOC (`<= 100
     pre-existing Dec 8 `/home/dev/.millipede-guard.pin` mismatch for 6 guard files modified Dec 8–18
     (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`, `meta-files.txt`, `scan-seeds.sh`,
     `test-multimodule.sh`); `core.hooksPath` is `scripts/githooks` and no guard files differ from `HEAD`.
-- **Deferred owner decisions:**
-  - Decide whether `lean-fmt` layout (at `~/.local/bin/lean-fmt`, `line-width = 100`) supersedes the
-    100k compiler line count before merging the 6 compiler formatting branches.
+- **Queued after active workstreams:**
+  - Apply `lean-fmt` (`~/.local/bin/lean-fmt`, `line-width = 100`) across the compiler once
+    Workstreams A–D land, superseding the 6 pre-batch formatting branches (owner approved
+    150,000 LOC ceiling on 2026-12-24).
+- **Deferred owner decision:**
   - SIMD (`doc/plans/simd.md`) remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
 
 ## Resource and memory cap
