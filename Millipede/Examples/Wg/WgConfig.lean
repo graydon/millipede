@@ -61,51 +61,66 @@ namespace Millipede.Examples.Wg
 open Millipede Millipede.Lib
 
 /-- The most peers a configuration has. -/
-public abbrev maxPeers : Nat := 16
+public abbrev maxPeers : Nat :=
+  16
 
 /-- The transport messages after which a new handshake starts, `2^60` as the WireGuard paper sets.
 -/
-public abbrev rekeyAfterMessages : UInt64 := 0x1000000000000000
+public abbrev rekeyAfterMessages : UInt64 :=
+  0x1000000000000000
 
 /-- The age of a session in milliseconds after which a new handshake starts. -/
-public abbrev rekeyAfterTime : UInt64 := 120000
+public abbrev rekeyAfterTime : UInt64 :=
+  120000
 
 /-- How long in milliseconds a handshake is retried before it is given up. -/
-public abbrev rekeyAttemptTime : UInt64 := 90000
+public abbrev rekeyAttemptTime : UInt64 :=
+  90000
 
 /-- How long in milliseconds an initiation waits for its response before it is sent again. -/
-public abbrev rekeyTimeout : UInt64 := 5000
+public abbrev rekeyTimeout : UInt64 :=
+  5000
 
 /-- How long in milliseconds after a transport message arrives an empty one answers it. -/
-public abbrev keepaliveTimeout : UInt64 := 10000
+public abbrev keepaliveTimeout : UInt64 :=
+  10000
 
 /-- The initiations a second above which the responder requires a cookie. -/
-public abbrev loadLimit : UInt64 := 64
+public abbrev loadLimit : UInt64 :=
+  64
 
 /-- The largest interval of persistent keepalives in seconds, which `wg` keeps in 16 bits. -/
-public abbrev keepaliveMax : UInt64 := 65535
+public abbrev keepaliveMax : UInt64 :=
+  65535
 
 /-- The bits of an IPv4 address, the longest prefix of an IPv4 network. -/
-public abbrev ip4Bits : UInt64 := 32
+public abbrev ip4Bits : UInt64 :=
+  32
 
 /-- The bits of an IPv6 address, the longest prefix of an IPv6 network. -/
-public abbrev ip6Bits : UInt64 := 128
+public abbrev ip6Bits : UInt64 :=
+  128
 
 /-- The milliseconds of a second. -/
-public abbrev msPerSecond : UInt64 := 1000
+public abbrev msPerSecond : UInt64 :=
+  1000
 
 /-- The lowest descriptor that `MillipedeDeviceFd` may name, the first after standard input,
 output and error. -/
-public abbrev firstFd : UInt64 := 3
+public abbrev firstFd : UInt64 :=
+  3
 
 /-- What `deviceFd` holds when the device is a TUN interface. -/
-public abbrev noFd : UInt64 := 0xFFFFFFFFFFFFFFFF
+public abbrev noFd : UInt64 :=
+  0xFFFFFFFFFFFFFFFF
 
 /-- The bit of `Opts.seen` set when `PrivateKey` is given. -/
-public abbrev sawPrivateKey : UInt64 := 1
+public abbrev sawPrivateKey : UInt64 :=
+  1
 
 /-- The bit of `Opts.seen` set when a peer's section ends without its `PublicKey`. -/
-public abbrev sawKeylessPeer : UInt64 := 2
+public abbrev sawKeylessPeer : UInt64 :=
+  2
 
 /-- Why `parseConf` refuses a configuration. This is data. -/
 public inductive ConfError where
@@ -116,13 +131,16 @@ public inductive ConfError where
   deriving Data
 
 /-- What `Opts.part` holds before any section. -/
-public abbrev beforeSections : UInt64 := 0
+public abbrev beforeSections : UInt64 :=
+  0
 
 /-- What `Opts.part` holds in `[Interface]`. -/
-public abbrev inInterface : UInt64 := 1
+public abbrev inInterface : UInt64 :=
+  1
 
 /-- What `Opts.part` holds in a `[Peer]`. -/
-public abbrev inPeer : UInt64 := 2
+public abbrev inPeer : UInt64 :=
+  2
 
 /-- The limits of a session that tests may change, each a number of messages, of milliseconds or
 of initiations a second. This is data. -/
@@ -191,14 +209,13 @@ public structure Conf where
 
 private theorem slice_borrow_eq {α : Type} {x v : List α} {k n : Nat} :
     (if k = 0 ∧ n = v.length then x = v else x = List.take n (List.drop k v)) ↔
-    x = List.take n (List.drop k v) := by
+      x = List.take n (List.drop k v) := by
   by_cases h : k = 0 ∧ n = v.length
   · simp [h]
   · simp [h]
 
 private theorem slice_borrow_zero {α : Type} {x v : List α} {n : Nat} :
-    (if n = v.length then x = v else x = List.take n v) ↔
-    x = List.take n v := by
+    (if n = v.length then x = v else x = List.take n v) ↔ x = List.take n v := by
   by_cases h : n = v.length
   · simp [h]
   · simp [h]
@@ -230,62 +247,74 @@ mp def interfaceCode (name : &[UInt8]) : UInt64 := do
 mp prove interfaceCode by
   mp_vcgen
   all_goals try have := name.bounded
-  all_goals first
-    | done | exact True.intro | omega
-    | ((try simp only [interfaceCode.Pre, sizeMax] at *)
-       first | done | exact True.intro | omega)
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ( (try simp only [interfaceCode.Pre, sizeMax] at *)
+        first
+        | done
+        | exact True.intro
+        | omega)
 
 -- Parse the value `s` of an `[Interface]` key `name` into `priv`, `limits` and `opts`.
 mp def setInterface (name : &[UInt8]) (s : &[UInt8]) (priv : &mut Arr UInt8 32)
-    (limits : &mut Limits) (opts : &mut Opts) : Result Unit Unit := do
+  (limits : &mut Limits) (opts : &mut Opts) : Result Unit Unit := do
   let code := interfaceCode name
   if code == 0 then
-    match parseKey s (&mut priv) with
-    | ok _ =>
-      opts.seen := opts.seen ||| sawPrivateKey
-      return ok ()
-    | err _ => return err ()
+    try
+      parseKey s (&mut priv)
+    opts.seen := opts.seen ||| sawPrivateKey
+    return ok ()
   if code == 1 then
-    match parseNum s portMax with
-    | ok v =>
-      opts.listenPort := v
-      return ok ()
-    | err _ => return err ()
+    let v :=
+      try
+        parseNum s portMax
+    opts.listenPort := v
+    return ok ()
   if code ≥ 9 then
     return ok ()
-  match parseNum s numberMax with
-  | ok v =>
-    if code < 5 then
-      if code == 2 then
-        if v < firstFd then
-          return err ()
-        opts.deviceFd := v
-      else if code == 3 then
-        limits.rekeyAfterMessages := v
-      else
-        limits.rekeyAfterTime := v
-    else if code < 7 then
-      if code == 5 then
-        limits.rekeyAttemptTime := v
-      else
-        limits.rekeyTimeout := v
+  let v :=
+    try
+      parseNum s numberMax
+  if code < 5 then
+    if code == 2 then
+      if v < firstFd then
+        return err ()
+      opts.deviceFd := v
+    else if code == 3 then
+      limits.rekeyAfterMessages := v
     else
-      if code == 7 then
-        limits.keepaliveTimeout := v
-      else
-        limits.loadLimit := v
-    return ok ()
-  | err _ => return err ()
+      limits.rekeyAfterTime := v
+  else if code < 7 then
+    if code == 5 then
+      limits.rekeyAttemptTime := v
+    else
+      limits.rekeyTimeout := v
+  else
+    if code == 7 then
+      limits.keepaliveTimeout := v
+    else
+      limits.loadLimit := v
+  return ok ()
 
 mp prove setInterface by
   mp_vcgen
   all_goals try have := name.bounded
   all_goals try have := s.bounded
-  all_goals first
-    | done | exact True.intro | omega
-    | ((try simp only [setInterface.Pre, parseNum.Pre,
-        decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.reduceToNat, sizeMax] at *)
-       first | done | exact True.intro | omega)
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ( (try
+            simp only [setInterface.Pre, parseNum.Pre, decide_eq_true_eq, UInt64.le_iff_toNat_le,
+              UInt64.reduceToNat, sizeMax] at *)
+        first
+        | done
+        | exact True.intro
+        | omega)
 
 -- Parse one IPv4 or IPv6 CIDR entry `s` into `routes` under `slot`.
 mp def parseNet (s : &[UInt8]) (routes : &mut Routes) (slot : UInt64) : Result Unit Unit := do
@@ -301,18 +330,20 @@ mp def parseNet (s : &[UInt8]) (routes : &mut Routes) (slot : UInt64) : Result U
   if slash < s.len then
     let rawPfx := &s[slash + 1...<s.len]
     let p := trimSpan rawPfx
-    match parseNum (&rawPfx[p.lo...<p.hi]) bits with
-    | ok b => bits := b
-    | err _ => return err ()
+    let b :=
+      try
+        parseNum (&rawPfx[p.lo...<p.hi]) bits
+    bits := b
   let mut k : Key := ⟨false, 0, 0⟩
   if v6 then
-    match parseIp6 addr (&mut k) with
-    | ok _ => k.v6 := true
-    | err _ => return err ()
+    try
+      parseIp6 addr (&mut k)
+    k.v6 := true
   else
-    match parseIp addr with
-    | ok ip => k.lo := ip
-    | err _ => return err ()
+    let ip :=
+      try
+        parseIp addr
+    k.lo := ip
   if addRoute (&mut routes) k.v6 k.hi k.lo bits slot then
     return ok ()
   return err ()
@@ -320,22 +351,33 @@ mp def parseNet (s : &[UInt8]) (routes : &mut Routes) (slot : UInt64) : Result U
 mp prove parseNet by
   mp_vcgen
   all_goals try have := s.bounded
-  all_goals first
-    | done | exact True.intro | omega
-    | ((try simp only [parseNet.Pre, findByte.Post, trimSpan.Post, parseNum.Pre,
-        Slice.len, Slice.toList_toVector, Nat.sub_zero, Nat.zero_add, Nat.add_zero,
-        slice_borrow_eq, slice_borrow_zero, List.drop_zero,
-        ite_true, true_and, and_self, Nat.zero_le, decide_eq_true_eq,
-        UInt64.reduceToNat, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
-       first | done | exact True.intro | omega |
-         (simp_all only [List.length_take, List.length_drop, true_and];
-           first | done | omega))
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ( (try
+            simp only [parseNet.Pre, findByte.Post, trimSpan.Post, parseNum.Pre, Slice.len,
+              Slice.toList_toVector, Nat.sub_zero, Nat.zero_add, Nat.add_zero, slice_borrow_eq,
+              slice_borrow_zero, List.drop_zero, ite_true, true_and, and_self, Nat.zero_le,
+              decide_eq_true_eq, UInt64.reduceToNat, Scalar.toNat_usize, Scalar.bound_usize,
+              sizeMax] at *)
+        first
+        | done
+        | exact True.intro
+        | omega
+        |
+          (simp_all only [List.length_take, List.length_drop, true_and];
+           first
+           | done
+           | omega))
 
 -- Parse a comma-separated list of networks `s` into `routes` under `slot`.
 mp def parseNets (s : &[UInt8]) (routes : &mut Routes) (slot : UInt64) : Result Unit Unit := do
   let mut pos : usize := 0
   let mut good := true
-  for _ in 0...<maxRoutes invariant pref _ => pos' ≤ s.len do
+  for _ in 0...<maxRoutes
+      invariant pref _ => pos' ≤ s.len do
     if good then
       if pos < s.len then
         let rest := &s[pos...<s.len]
@@ -347,8 +389,10 @@ mp def parseNets (s : &[UInt8]) (routes : &mut Routes) (slot : UInt64) : Result 
         else
           pos := s.len
         match parseNet (&raw[item.lo...<item.hi]) (&mut routes) slot with
-        | ok _ => good := true
-        | err _ => good := false
+        | ok _ =>
+          good := true
+        | err _ =>
+          good := false
   if !good then
     return err ()
   if pos < s.len then
@@ -360,15 +404,25 @@ mp prove parseNets by
   all_goals try exact fun _ _ _ => True
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals try have := s.bounded
-  all_goals first
-    | done | exact True.intro | omega
-    | ((try simp only [parseNets.Pre, findByte.Post, trimSpan.Post,
-        Slice.len, Slice.toList_toVector, Nat.sub_zero, Nat.zero_add, Nat.add_zero,
-        slice_borrow_eq, true_and, Nat.zero_le,
-        decide_eq_true_eq, Nat.not_le, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
-       first | done | exact True.intro | omega |
-         (simp_all only [List.length_take, List.length_drop, true_and];
-           first | done | omega))
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ( (try
+            simp only [parseNets.Pre, findByte.Post, trimSpan.Post, Slice.len,
+              Slice.toList_toVector, Nat.sub_zero, Nat.zero_add, Nat.add_zero, slice_borrow_eq,
+              true_and, Nat.zero_le, decide_eq_true_eq, Nat.not_le, Scalar.toNat_usize,
+              Scalar.bound_usize, sizeMax] at *)
+        first
+        | done
+        | exact True.intro
+        | omega
+        |
+          (simp_all only [List.length_take, List.length_drop, true_and];
+           first
+           | done
+           | omega))
 
 /-! ## Peer keys, sections and lines -/
 
@@ -380,7 +434,10 @@ mp def notePeerEnd (opts : &mut Opts) : Unit := do
 
 mp prove notePeerEnd by
   mp_vcgen
-  all_goals first | done | exact True.intro
+  all_goals
+    first
+    | done
+    | exact True.intro
 
 -- Enter a `[Interface]` or `[Peer]` section header.
 mp def setSection (name : &[UInt8]) (c : &mut Conf) : Result Unit Unit := do
@@ -406,16 +463,22 @@ mp def setSection (name : &[UInt8]) (c : &mut Conf) : Result Unit Unit := do
 mp prove setSection by
   mp_vcgen
   all_goals try have := name.bounded
-  all_goals first
-    | done | exact True.intro | omega
-    | ((try simp only [setSection.Pre,
-        decide_eq_true_eq, Bool.not_eq_true', UInt64.le_iff_toNat_le,
-        Scalar.toNat_u64, Scalar.bound_u64, UInt64.reduceToNat, sizeMax] at *)
-       first | done | exact True.intro | omega)
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ( (try
+            simp only [setSection.Pre, decide_eq_true_eq, Bool.not_eq_true', UInt64.le_iff_toNat_le,
+              Scalar.toNat_u64, Scalar.bound_u64, UInt64.reduceToNat, sizeMax] at *)
+        first
+        | done
+        | exact True.intro
+        | omega)
 
 -- Parse one non-`AllowedIPs` `[Peer]` key `name = s` into `pc` and `peerSeen`.
-mp def setPeer (name : &[UInt8]) (s : &[UInt8]) (pc : &mut PeerConf)
-    (peerSeen : &mut UInt64) : Result Unit Unit := do
+mp def setPeer (name : &[UInt8]) (s : &[UInt8]) (pc : &mut PeerConf) (peerSeen : &mut UInt64) :
+  Result Unit Unit := do
   if spanIs name (&"publickey") then
     peerSeen := 1
     return parseKey s (&mut pc.statics.peer)
@@ -427,23 +490,30 @@ mp def setPeer (name : &[UInt8]) (s : &[UInt8]) (pc : &mut PeerConf)
     if spanIs s (&"off") then
       pc.keepalive := 0
       return ok ()
-    match parseNum s keepaliveMax with
-    | ok v =>
-      pc.keepalive := v * msPerSecond
-      return ok ()
-    | err _ => return err ()
+    let v :=
+      try
+        parseNum s keepaliveMax
+    pc.keepalive := v * msPerSecond
+    return ok ()
   return ok ()
 
 mp prove setPeer by
   mp_vcgen
   all_goals try have := name.bounded
   all_goals try have := s.bounded
-  all_goals first
-    | done | exact True.intro | omega
-    | ((try simp only [setPeer.Pre, parseNum.Pre, parseNum.Post,
-        Scalar.toNat_u64, Scalar.bound_u64, UInt64.reduceToNat, sizeMax] at *)
-       (try have := h_parseNum _ h_parseNum_ok)
-       first | done | exact True.intro | omega)
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ( (try
+            simp only [setPeer.Pre, parseNum.Pre, parseNum.Post, Scalar.toNat_u64, Scalar.bound_u64,
+              UInt64.reduceToNat, sizeMax] at *)
+        (try have := h_parseNum _ h_parseNum_ok)
+        first
+        | done
+        | exact True.intro
+        | omega)
 
 -- Apply a `[Peer]` line `name = value` to `c`.
 mp def setPeerKey (name : &[UInt8]) (value : &[UInt8]) (c : &mut Conf) : Result Unit Unit := do
@@ -456,23 +526,28 @@ mp def setPeerKey (name : &[UInt8]) (value : &[UInt8]) (c : &mut Conf) : Result 
   let k := c.opts.peers.toUsize - 1
   let mut pc : PeerConf := c.peers[k]
   let mut seen := c.opts.peerSeen
-  match setPeer name value (&mut pc) (&mut seen) with
-  | ok _ =>
-    c.peers[k] := pc
-    c.opts.peerSeen := seen
-    return ok ()
-  | err _ => return err ()
+  try
+    setPeer name value (&mut pc) (&mut seen)
+  c.peers[k] := pc
+  c.opts.peerSeen := seen
+  return ok ()
 
 mp prove setPeerKey by
   mp_vcgen
   all_goals try have := name.bounded
   all_goals try have := value.bounded
-  all_goals first
-    | done | exact True.intro | omega
-    | ((try simp only [setPeerKey.Pre,
-        decide_eq_true_eq, UInt64.lt_iff_toNat_lt,
-        Scalar.toNat_usize, Scalar.toNat_u64, UInt64.reduceToNat, sizeMax] at *)
-       first | done | exact True.intro | omega)
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ( (try
+            simp only [setPeerKey.Pre, decide_eq_true_eq, UInt64.lt_iff_toNat_lt,
+              Scalar.toNat_usize, Scalar.toNat_u64, UInt64.reduceToNat, sizeMax] at *)
+        first
+        | done
+        | exact True.intro
+        | omega)
 
 -- Parse one line of configuration text into `c`.
 mp def parseLine (line : &[UInt8]) (c : &mut Conf) : Result Unit Unit := do
@@ -492,8 +567,8 @@ mp def parseLine (line : &[UInt8]) (c : &mut Conf) : Result Unit Unit := do
   let rawVal := &text[eq + 1...<text.len]
   let vp := trimSpan rawVal
   if c.opts.part == inInterface then
-    return setInterface (&rawName[kp.lo...<kp.hi]) (&rawVal[vp.lo...<vp.hi])
-      (&mut c.priv) (&mut c.limits) (&mut c.opts)
+    return setInterface (&rawName[kp.lo...<kp.hi]) (&rawVal[vp.lo...<vp.hi]) (&mut c.priv)
+        (&mut c.limits) (&mut c.opts)
   if c.opts.part == inPeer then
     return setPeerKey (&rawName[kp.lo...<kp.hi]) (&rawVal[vp.lo...<vp.hi]) (&mut c)
   return err ()
@@ -501,27 +576,38 @@ mp def parseLine (line : &[UInt8]) (c : &mut Conf) : Result Unit Unit := do
 mp prove parseLine by
   mp_vcgen
   all_goals try have := line.bounded
-  all_goals first
-    | done | exact True.intro | omega
-    | ((try simp only [parseLine.Pre, findByte.Post, trimSpan.Post,
-        Slice.len, Slice.toList_toVector, Nat.sub_zero, Nat.zero_add, Nat.add_zero,
-        slice_borrow_eq, slice_borrow_zero, List.drop_zero,
-        ite_true, true_and, and_self, Nat.zero_le,
-        beq_iff_eq, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
-       first | done | exact True.intro | omega |
-         (simp_all only [List.length_take, List.length_drop, true_and];
-           first | done | omega))
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ( (try
+            simp only [parseLine.Pre, findByte.Post, trimSpan.Post, Slice.len,
+              Slice.toList_toVector, Nat.sub_zero, Nat.zero_add, Nat.add_zero, slice_borrow_eq,
+              slice_borrow_zero, List.drop_zero, ite_true, true_and, and_self, Nat.zero_le,
+              beq_iff_eq, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
+        first
+        | done
+        | exact True.intro
+        | omega
+        |
+          (simp_all only [List.length_take, List.length_drop, true_and];
+           first
+           | done
+           | omega))
 
 -- Parse configuration text `t` into `c`.
 public mp def parseConf (t : &[UInt8]) (c : &mut Conf) : Result ConfError Unit := do
-  c.limits := ⟨rekeyAfterMessages, rekeyAfterTime, rekeyAttemptTime, rekeyTimeout,
-    keepaliveTimeout, loadLimit⟩
+  c.limits :=
+    ⟨rekeyAfterMessages, rekeyAfterTime, rekeyAttemptTime, rekeyTimeout, keepaliveTimeout,
+      loadLimit⟩
   c.opts := ⟨0, noFd, 0, beforeSections, 0, 0⟩
   c.routes.count := 0
   let mut pos : usize := 0
   let mut line : UInt64 := 0
   let mut errLine : UInt64 := 0
-  for _ in 0...<textSize invariant pref _ => pos' ≤ t.len do
+  for _ in 0...<textSize
+      invariant pref _ => pos' ≤ t.len do
     if errLine == 0 then
       if pos < t.len then
         let rest := &t[pos...<t.len]
@@ -532,8 +618,10 @@ public mp def parseConf (t : &[UInt8]) (c : &mut Conf) : Result ConfError Unit :
           pos := t.len
         line := line +% 1
         match parseLine (&rest[0...<nl]) (&mut c) with
-        | ok _ => errLine := 0
-        | err _ => errLine := line
+        | ok _ =>
+          errLine := 0
+        | err _ =>
+          errLine := line
   if errLine != 0 then
     return err (.badLine errLine)
   notePeerEnd (&mut c.opts)
@@ -546,15 +634,24 @@ mp prove parseConf by
   all_goals try exact fun _ _ _ => True
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals try have := t.bounded
-  all_goals first
-    | done | exact True.intro | omega
-    | ((try simp only [parseConf.Pre, findByte.Post,
-        Slice.len, Slice.toList_toVector, Nat.sub_zero, Nat.zero_add, Nat.add_zero,
-        slice_borrow_eq, true_and, Nat.zero_le,
-        decide_eq_true_eq, Nat.not_le, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
-       first | done | exact True.intro | omega |
-         (simp_all only [List.length_take, List.length_drop];
-           first | done | omega))
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ( (try
+            simp only [parseConf.Pre, findByte.Post, Slice.len, Slice.toList_toVector, Nat.sub_zero,
+              Nat.zero_add, Nat.add_zero, slice_borrow_eq, true_and, Nat.zero_le, decide_eq_true_eq,
+              Nat.not_le, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
+        first
+        | done
+        | exact True.intro
+        | omega
+        |
+          (simp_all only [List.length_take, List.length_drop];
+           first
+           | done
+           | omega))
 
 end Millipede.Examples.Wg
 
