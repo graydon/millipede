@@ -1193,10 +1193,8 @@ public mp def atomic parseBanner (wire : &[UInt8]) (out : &mut BannerSpan) ensur
   if wire.len > bannerMaxLen then
     return err ()
   let mut r := wire.reader
-  try
-    Codec.stripLineEnd (&mut r) bannerMaxLen
-  try
-    Codec.expectTag (&mut r) (&"SSH-2.0-")
+  try? Codec.stripLineEnd (&mut r) bannerMaxLen
+  try? Codec.expectTag (&mut r) (&"SSH-2.0-")
   let bodyLen := r.len
   let sp := Codec.findByte (&mut r) ' '
   if sp == 0 then
@@ -2085,13 +2083,9 @@ public mp def atomic decodePacket (wire : &[UInt8]) (payloadOut : &mut [UInt8]) 
   if wire.len % packetBlockSize != 0 then
     return err ()
   let mut r := wire.reader
-  let packetLen64 :=
-    try
-      Codec.readBE4 (&mut r)
+  let packetLen64 := try? Codec.readBE4 (&mut r)
   let packetLen := packetLen64.toUsize
-  let padByte :=
-    try
-      Codec.readU8 (&mut r)
+  let padByte := try? Codec.readU8 (&mut r)
   let padLen := padByte.toUsize
   if packetLen < minPacketBodyLen then
     return err ()
@@ -2105,9 +2099,7 @@ public mp def atomic decodePacket (wire : &[UInt8]) (payloadOut : &mut [UInt8]) 
   if payloadOut.len < payloadLen then
     return err ()
   let mut payReader := r.takeReader payloadLen
-  let n :=
-    try
-      Codec.copyToSlice (&mut payReader) (&mut payloadOut)
+  let n := try? Codec.copyToSlice (&mut payReader) (&mut payloadOut)
   return ok n
 
 mp prove decodePacket by
@@ -2536,9 +2528,7 @@ public mp def atomic stepSession (sess : &mut TransportSession) (isBanner : Bool
     (result = err () →
       transportStepSpec sess.state (if isBanner then .banner else .packet msgType.toUInt8) = none) :
   Result Unit TransportState := do
-  let next :=
-    try
-      stepTransport sess.state isBanner msgType
+  let next := try? stepTransport sess.state isBanner msgType
   sess.state := next
   if !isBanner then
     sess.seqIn := sess.seqIn +% 1

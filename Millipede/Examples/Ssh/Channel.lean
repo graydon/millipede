@@ -1446,9 +1446,7 @@ private mp def atomic readSshU32 (r : &mut Reader UInt8) ensures
   (∀ v, result = ok v → sshU32 r.bytes = some (v, r'.bytes)) ∧
     (result = err () → sshU32 r.bytes = none) :
   Result Unit UInt32 := do
-  let v :=
-    try
-      readBE4 (&mut r)
+  let v := try? readBE4 (&mut r)
   return ok v.toUInt32
 
 mp prove readSshU32 by
@@ -1581,24 +1579,12 @@ private mp def decodePtyBody (r : &mut Reader UInt8) (ch : UInt32) (wr : Bool)
           d.kind = reqKindPtyReq ∧ d.str1Len ≤ maxTermLen ∧ d.str2Len ≤ maxModesLen) ∧
     (result = err () → parseChannelReqBody (#b"pty-req").toList wr r.bytes = none) :
   Result Unit ChannelReqData := do
-  let termLen :=
-    try
-      readLengthPrefixed (&mut r) maxTermLen (&mut str1Out)
-  let cols :=
-    try
-      readSshU32 (&mut r)
-  let rows :=
-    try
-      readSshU32 (&mut r)
-  let xpix :=
-    try
-      readSshU32 (&mut r)
-  let ypix :=
-    try
-      readSshU32 (&mut r)
-  let modesLen :=
-    try
-      readLengthPrefixed (&mut r) maxModesLen (&mut str2Out)
+  let termLen := try? readLengthPrefixed (&mut r) maxTermLen (&mut str1Out)
+  let cols := try? readSshU32 (&mut r)
+  let rows := try? readSshU32 (&mut r)
+  let xpix := try? readSshU32 (&mut r)
+  let ypix := try? readSshU32 (&mut r)
+  let modesLen := try? readLengthPrefixed (&mut r) maxModesLen (&mut str2Out)
   return ok ⟨ch, reqKindPtyReq, wr, cols, rows, xpix, ypix, termLen, modesLen⟩
 
 mp prove decodePtyBody by
@@ -1719,18 +1705,10 @@ private mp def decodeWindowChangeBody (r : &mut Reader UInt8) (ch : UInt32) (wr 
   Result Unit ChannelReqData := do
   if wr then
     return err ()
-  let cols :=
-    try
-      readSshU32 (&mut r)
-  let rows :=
-    try
-      readSshU32 (&mut r)
-  let xpix :=
-    try
-      readSshU32 (&mut r)
-  let ypix :=
-    try
-      readSshU32 (&mut r)
+  let cols := try? readSshU32 (&mut r)
+  let rows := try? readSshU32 (&mut r)
+  let xpix := try? readSshU32 (&mut r)
+  let ypix := try? readSshU32 (&mut r)
   return ok ⟨ch, reqKindWindowChange, false, cols, rows, xpix, ypix, 0, 0⟩
 
 mp prove decodeWindowChangeBody by
@@ -1830,27 +1808,19 @@ private mp def decodeChannelReqBodyExec (r : &mut Reader UInt8) (ch : UInt32) (k
   if kind == reqKindShell then
     return ok ⟨ch, reqKindShell, wr, 0, 0, 0, 0, 0, 0⟩
   if kind == reqKindExec then
-    let len1 :=
-      try
-        readLengthPrefixed (&mut r) maxCmdLen (&mut str1Out)
+    let len1 := try? readLengthPrefixed (&mut r) maxCmdLen (&mut str1Out)
     if len1 == 0 then
       return err ()
     return ok ⟨ch, reqKindExec, wr, 0, 0, 0, 0, len1, 0⟩
   if kind == reqKindSubsystem then
-    let len1 :=
-      try
-        readLengthPrefixed (&mut r) maxSubsysLen (&mut str1Out)
+    let len1 := try? readLengthPrefixed (&mut r) maxSubsysLen (&mut str1Out)
     if len1 == 0 then
       return err ()
     return ok ⟨ch, reqKindSubsystem, wr, 0, 0, 0, 0, len1, 0⟩
-  let len1 :=
-    try
-      readLengthPrefixed (&mut r) maxEnvNameLen (&mut str1Out)
+  let len1 := try? readLengthPrefixed (&mut r) maxEnvNameLen (&mut str1Out)
   if len1 == 0 then
     return err ()
-  let len2 :=
-    try
-      readLengthPrefixed (&mut r) maxEnvValLen (&mut str2Out)
+  let len2 := try? readLengthPrefixed (&mut r) maxEnvValLen (&mut str2Out)
   return ok ⟨ch, reqKindEnv, wr, 0, 0, 0, 0, len1, len2⟩
 
 mp prove decodeChannelReqBodyExec by
@@ -2376,17 +2346,11 @@ public mp def decodeChannelRequestExec (r : &mut Reader UInt8)
   Result Unit ChannelReqData := do
   if r.len > maxChanReqWireLen then
     return err ()
-  let msg :=
-    try
-      readU8 (&mut r)
+  let msg := try? readU8 (&mut r)
   if msg != sshMsgChannelRequest then
     return err ()
-  let ch :=
-    try
-      readSshU32 (&mut r)
-  let typeLen64 :=
-    try
-      readBE4 (&mut r)
+  let ch := try? readSshU32 (&mut r)
+  let typeLen64 := try? readBE4 (&mut r)
   let typeLen := typeLen64.toUsize
   if typeLen > maxChanReqTypeLen then
     return err ()
@@ -2394,15 +2358,9 @@ public mp def decodeChannelRequestExec (r : &mut Reader UInt8)
     return err ()
   let mut typeR := r.takeReader typeLen
   let typeSlice := typeR.restSlice
-  let kind :=
-    try
-      classifyReqType (&mut typeR)
-  let wr :=
-    try
-      readSshBool (&mut r)
-  let d :=
-    try
-      decodeChannelReqBodyExec (&mut r) ch kind wr typeSlice (&mut str1Out) (&mut str2Out)
+  let kind := try? classifyReqType (&mut typeR)
+  let wr := try? readSshBool (&mut r)
+  let d := try? decodeChannelReqBodyExec (&mut r) ch kind wr typeSlice (&mut str1Out) (&mut str2Out)
   if r.len != 0 then
     return err ()
   return ok d

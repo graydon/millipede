@@ -329,9 +329,7 @@ public mp def packBlock (raw : &(Arr UInt8 blockMax)) (len : usize)
   Result Unit usize := do
   let tab := crcTab.make ()
   crc := crc32 (&tab) (&raw[0...<len]) crc
-  let k :=
-    try
-      encodeBlock (&raw[0...<len]) (&mut hashes) (&mut packed[fieldSize...<packedMax])
+  let k := try? encodeBlock (&raw[0...<len]) (&mut hashes) (&mut packed[fieldSize...<packedMax])
   putLength (&mut packed[0...<fieldSize]) k
   return ok (k + fieldSize)
 
@@ -558,9 +556,7 @@ public mp def unpackBlock (packed : &(Arr UInt8 packedMax)) (size : UInt64)
   Result Unit usize := do
   if size > packedMax then
     return err ()
-  let k :=
-    try
-      decodeBlock (&packed) size.toUsize (&mut raw)
+  let k := try? decodeBlock (&packed) size.toUsize (&mut raw)
   if k > blockMax then
     return err ()
   let tab := crcTab.make ()

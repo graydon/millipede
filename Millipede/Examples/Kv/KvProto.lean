@@ -393,18 +393,10 @@ private mp def parseHeader (r : &mut Reader UInt8) ensures
           hdr.id.toNat < 2 ^ 32 ∧ hdr.klen.toNat < 2 ^ 16 ∧ hdr.vlen.toNat < 2 ^ 16) ∧
     (result = err () → parseHeaderSpec r.bytes = none) :
   Result Unit ReqHeader := do
-  let op :=
-    try
-      Codec.readU8 (&mut r)
-  let id :=
-    try
-      Codec.readBE4 (&mut r)
-  let klen :=
-    try
-      Codec.readBE2 (&mut r)
-  let vlen :=
-    try
-      Codec.readBE2 (&mut r)
+  let op := try? Codec.readU8 (&mut r)
+  let id := try? Codec.readBE4 (&mut r)
+  let klen := try? Codec.readBE2 (&mut r)
+  let vlen := try? Codec.readBE2 (&mut r)
   return ok ⟨op, id, klen, vlen⟩
 
 mp prove parseHeader by

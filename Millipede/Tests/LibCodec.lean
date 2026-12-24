@@ -312,10 +312,8 @@ private theorem decode_demo_post {r_data out x4 x1 x2 x_out : Slice UInt8}
 
 -- Exercise tag, line-end, scan, and predicate `Reader` combinators.
 mp def readTagAndScan (r : &mut Reader UInt8) (tagLit : &[UInt8]) : Result Unit usize := do
-  try
-    stripLineEnd (&mut r) 256
-  try
-    expectTag (&mut r) tagLit
+  try? stripLineEnd (&mut r) 256
+  try? expectTag (&mut r) tagLit
   let sp := findByte (&mut r) ' '
   let _ := allInRange (&mut r) 0x21 0x7e
   let _ := readerEq (&mut r) tagLit
@@ -323,35 +321,19 @@ mp def readTagAndScan (r : &mut Reader UInt8) (tagLit : &[UInt8]) : Result Unit 
 
 -- Exercise big-endian `Reader` combinators.
 mp def readAllBE (r : &mut Reader UInt8) : Result Unit UInt64 := do
-  let b :=
-    try
-      readU8 (&mut r)
-  let a2 :=
-    try
-      readBE2 (&mut r)
-  let a4 :=
-    try
-      readBE4 (&mut r)
-  let a8 :=
-    try
-      readBE8 (&mut r)
+  let b := try? readU8 (&mut r)
+  let a2 := try? readBE2 (&mut r)
+  let a4 := try? readBE4 (&mut r)
+  let a8 := try? readBE8 (&mut r)
   return ok (b.toUInt64 +% a2 +% a4 +% a8)
 
 -- Exercise little-endian, length-prefixed, and copy `Reader` combinators.
 mp def readAllLEAndPrefixed (r : &mut Reader UInt8) (dst : &mut [UInt8]) : Result Unit UInt64 := do
-  let l2 :=
-    try
-      readLE2 (&mut r)
-  let l4 :=
-    try
-      readLE4 (&mut r)
-  let l8 :=
-    try
-      readLE8 (&mut r)
-  try
-    readLengthPrefixed (&mut r) 64 (&mut dst)
-  try
-    copyToSlice (&mut r) (&mut dst)
+  let l2 := try? readLE2 (&mut r)
+  let l4 := try? readLE4 (&mut r)
+  let l8 := try? readLE8 (&mut r)
+  try? readLengthPrefixed (&mut r) 64 (&mut dst)
+  try? copyToSlice (&mut r) (&mut dst)
   return ok (l2 +% l4 +% l8)
 
 mp prove readTagAndScan by
@@ -620,8 +602,7 @@ public mp def secretReaderSticky (r : &mut Reader (Secret UInt8))
   (v : Secret UInt64) requires v < 2 ^ 16 : Result Unit usize := do
   stickyBE2 (&mut w) v
   stickyBytes (&mut w) src
-  try
-    copyToSlice (&mut r) (&mut out)
+  try? copyToSlice (&mut r) (&mut out)
   return w.finish
 
 -- Negative CT check: branching on a byte read from `Reader (Secret UInt8)` is rejected.
@@ -671,10 +652,8 @@ private abbrev demoBannerMax : usize :=
 public mp def parseDemoBanner (r : &mut Reader UInt8) (prefixLit : &[UInt8]) requires
   prefixLit.len = 7 ensures ∀ n, result = ok n → 1 ≤ n ∧ n ≤ r.bytes.length : Result Unit usize :=
   do
-  try
-    stripLineEnd (&mut r) demoBannerMax
-  try
-    expectTag (&mut r) prefixLit
+  try? stripLineEnd (&mut r) demoBannerMax
+  try? expectTag (&mut r) prefixLit
   if r.len == 0 then
     return err ()
   let sp := findByte (&mut r) ' '
@@ -800,9 +779,7 @@ public mp def decodeDemoPacket (r : &mut Reader UInt8) (maxPayload : usize)
             be4 (r.bytes.drop 4) = some (ver.toNat, r.bytes.drop 8) ∧
             out'.toList.take n = (r.bytes.drop 8).take n ∧ r'.bytes = r.bytes.drop (8 + n) :
   Result Unit UInt64 := do
-  let frameLen64 :=
-    try
-      readBE4 (&mut r)
+  let frameLen64 := try? readBE4 (&mut r)
   let frameLen := frameLen64.toUsize
   if frameLen < 4 then
     return err ()
@@ -811,11 +788,8 @@ public mp def decodeDemoPacket (r : &mut Reader UInt8) (maxPayload : usize)
   if r.len < frameLen then
     return err ()
   let mut frame := r.takeReader frameLen
-  let ver :=
-    try
-      readBE4 (&mut frame)
-  try
-    copyToSlice (&mut frame) (&mut out)
+  let ver := try? readBE4 (&mut frame)
+  try? copyToSlice (&mut frame) (&mut out)
   return ok ver
 
 mp prove decodeDemoPacket by

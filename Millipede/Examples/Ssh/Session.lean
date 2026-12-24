@@ -353,9 +353,7 @@ public mp def sendPacket (fd : UInt64) (payload : &[UInt8]) (wireBuf : &mut Arr 
   if padLen > 16 then
     return err ()
   let mut padBuf : Arr UInt8 16 := .replicate _ 0
-  let wireLen :=
-    try
-      encodePacket payload (&padBuf[0...<padLen]) (&mut wireBuf[0...<1024])
+  let wireLen := try? encodePacket payload (&padBuf[0...<padLen]) (&mut wireBuf[0...<1024])
   if wireLen > 1024 then
     return err ()
   let okWrite := writeAll fd (&wireBuf[0...<wireLen])
@@ -369,20 +367,16 @@ public mp def recvPacket (inp : &mut Input) (ibuf : &mut Arr UInt8 4096)
   (wire : &mut Arr UInt8 1024) (payloadOut : &mut Arr UInt8 960) ensures
   (∀ n, result = ok n → n ≤ 960) ∧ Trace.Always (Trace.Calls (.syscall 0)) events :
   Result Unit usize := do
-  try
-    readExact (&mut inp) (&mut ibuf) (&mut wire) 0 4
+  try? readExact (&mut inp) (&mut ibuf) (&mut wire) 0 4
   let hdrSlice := &wire[0...<4]
   let mut hr := hdrSlice.reader
-  let pktLen64 :=
-    try
-      Codec.readBE4 (&mut hr)
+  let pktLen64 := try? Codec.readBE4 (&mut hr)
   if pktLen64 < 12 || pktLen64 > 1020 then
     return err ()
   let pktLen := pktLen64.toUsize
   if (pktLen + 4) % 8 != 0 then
     return err ()
-  try
-    readExact (&mut inp) (&mut ibuf) (&mut wire) 4 pktLen
+  try? readExact (&mut inp) (&mut ibuf) (&mut wire) 4 pktLen
   return decodePacket (&wire[0...<4 + pktLen]) (&mut payloadOut[0...<960])
 
 /- Build a valid `SSH_MSG_KEXINIT` payload advertising `mlkem768x25519-sha256`, `ssh-ed25519`,
@@ -486,14 +480,10 @@ public mp def buildChannelDataPayload (sftpPkt : &[UInt8]) (out : &mut Arr UInt8
 public mp def parseChannelDataPayload (pkt : &[UInt8]) (sftpOut : &mut Arr UInt8 256) ensures
   (∀ n, result = ok n → n ≤ 256) : Result Unit usize := do
   let mut r := pkt.reader
-  let msg :=
-    try
-      Codec.readU8 (&mut r)
+  let msg := try? Codec.readU8 (&mut r)
   if msg != sshMsgChannelData then
     return err ()
-  let _ :=
-    try
-      Codec.readBE4 (&mut r)
+  let _ := try? Codec.readBE4 (&mut r)
   return Codec.readLengthPrefixed (&mut r) 256 (&mut sftpOut[0...<256])
 
 /-- Buffered I/O and packet framing buffers for an SSH session party. This is data. -/

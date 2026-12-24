@@ -1107,20 +1107,15 @@ def windowViews (ctx : CheckCtx) : Array LoopClause.WindowView :=
 def regLoopName (ctx : CheckCtx) (clause? : Option Syntax) (tag dflt : Name) : CheckM Name :=
   return (← clause?.mapM fun c => LoopClause.register c tag dflt (windowViews ctx)).getD dflt
 
-/-- Extract `e` from a bare `try e` (`doTry` or `termTry`) with no `catch` or `finally` clauses. -/
+/-- Extract `e` from `try? e` (`mpTry`, directly or wrapped in `doExpr`). -/
 def bareTryExpr? (stx : Syntax) : Option Term :=
-  if stx.isOfKind ``Lean.Parser.Term.doTry || stx.isOfKind ``Lean.Parser.Term.termTry then
-    if stx[2].getNumArgs == 0 && stx[3].getNumArgs == 0 then
-      let elems := doElems stx[1]
-      if elems.size == 1 then
-        match elems[0]! with
-        | `(doElem| $e:term) => some e
-        | _ => none
-      else none
-    else none
-  else none
+  if stx.isOfKind ``Millipede.Syntax.mpTry then some ⟨stx[1]⟩
+  else match stx with
+    | `(doElem| $e:term) =>
+      if e.raw.isOfKind ``Millipede.Syntax.mpTry then some ⟨e.raw[1]⟩ else none
+    | _ => none
 
-/-- Extract `(binding?, e)` from `try e`, `let [mut] x [: T] := try e`, or `let _ := try e`. -/
+/-- Extract `(binding?, e)` from `try? e`, `let [mut] x [: T] := try? e`, or `let _ := try? e`. -/
 def tryParts? (stx : Syntax) : Option (Option (Option Name × Option Term × Bool) × Term) :=
   if let some e := bareTryExpr? stx then some (none, e)
   else
@@ -1149,16 +1144,16 @@ partial def checkBlock (ctx : CheckCtx) (elems : List Syntax) (valueTy : MTy) :
         throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
       let ((scrut, okTy, fnErrTy), reqs) ← withRequires do
         let .result fnErrTy _ := ctx.result
-          | throwErrorAt stx "`try` can only be used in a function returning `Result`, but \
+          | throwErrorAt stx "`try?` can only be used in a function returning `Result`, but \
               {ctx.result.display} is returned"
         let expected? ← match binding? with
           | some (_, some t, _) => pure (some (.result fnErrTy (← checkType t)))
           | _ => pure none
         let scrut ← checkExpr ctx e expected?
         let .result exprErrTy okTy := scrut.ty
-          | throwErrorAt e "`try` expects a `Result`, but this expression has type {scrut.ty.display}"
+          | throwErrorAt e "`try?` expects a `Result`, but this expression has type {scrut.ty.display}"
         unless exprErrTy == fnErrTy do
-          throwErrorAt e "`try` expects error type {fnErrTy.display}, but this expression has \
+          throwErrorAt e "`try?` expects error type {fnErrTy.display}, but this expression has \
             error type {exprErrTy.display}"
         return (scrut, okTy, fnErrTy)
       let okId ← freshId

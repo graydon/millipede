@@ -1439,7 +1439,7 @@ public mp def decodeEd25519PubBlobExec (r : &mut Reader UInt8) (pkOut : &mut [UI
         decodeEd25519PubBlob r.bytes = some (pkOut'.toList.take ed25519PubKeyLen) ∧
           r'.bytes = []) ∧
       (result = err () → decodeEd25519PubBlob r.bytes = none) : Result Unit Unit := do
-  let algLen64 := try readBE4 (&mut r)
+  let algLen64 := try? readBE4 (&mut r)
   if algLen64 != 11 then
     return err ()
   if r.len < 11 then
@@ -1447,12 +1447,12 @@ public mp def decodeEd25519PubBlobExec (r : &mut Reader UInt8) (pkOut : &mut [UI
   let mut algR := r.takeReader 11
   if !readerEq (&mut algR) (&"ssh-ed25519") then
     return err ()
-  let pkLen64 := try readBE4 (&mut r)
+  let pkLen64 := try? readBE4 (&mut r)
   if pkLen64 != ed25519PubKeyLen.toUInt64 then
     return err ()
   if r.len != ed25519PubKeyLen then
     return err ()
-  let _ := try copyToSlice (&mut r) (&mut pkOut)
+  let _ := try? copyToSlice (&mut r) (&mut pkOut)
   return ok ()
 
 private theorem win_sub_of_eq_pair {a b c d : Nat} (u : Window a b) (h1 : a = c ∧ b = d)
@@ -2822,7 +2822,7 @@ public mp def decodeAuthEd25519LineExec (r : &mut Reader UInt8) (pkOut : &mut [U
           decodeAuthLine r.bytes = some ⟨none, pkOut'.toList.take ed25519PubKeyLen, cmt⟩ ∧
             r'.bytes = cmt) ∧
       (result = err () → True) : Result Unit Unit := do
-  try stripLineEnd (&mut r) maxAuthLineLen
+  try? stripLineEnd (&mut r) maxAuthLineLen
   if r.len < 80 then
     return err ()
   let sp1 := findByte (&mut r) ' '
@@ -2838,18 +2838,18 @@ public mp def decodeAuthEd25519LineExec (r : &mut Reader UInt8) (pkOut : &mut [U
   let mut b64R := r.takeReader ed25519PubB64Len
   let mut blobBuf : Arr UInt8 51 := .replicate _ 0
   let mut bw := blobBuf.writer
-  try Base64.decodeBase64 (&mut b64R) (&mut bw)
+  try? Base64.decodeBase64 (&mut b64R) (&mut bw)
   if bw.pos != ed25519PubBlobLen then
     return err ()
   let mut br := blobBuf.reader
-  try decodeEd25519PubBlobExec (&mut br) (&mut pkOut)
+  try? decodeEd25519PubBlobExec (&mut br) (&mut pkOut)
   if r.len > 0 then
     if r[0] != ' ' then
       return err ()
     r.advance 1
     if r.len == 0 then
       return err ()
-  try validateAuthComment (&mut r)
+  try? validateAuthComment (&mut r)
   return ok ()
 
 mp prove decodeAuthEd25519LineExec by
@@ -4193,7 +4193,7 @@ private mp def decodeKdfExec (r : &mut Reader UInt8) (saltOut : &mut [UInt8]) re
         kdfP r.bytes = some (kd.toSpec (saltOut'.toList.take kd.saltLen), r'.bytes) ∧
           kd.saltLen ≤ maxBcryptSaltLen) ∧
       (result = err () → True) : Result Unit KdfData := do
-  let nameLen64 := try readBE4 (&mut r)
+  let nameLen64 := try? readBE4 (&mut r)
   let nameLen : usize := nameLen64.toUsize
   if nameLen > maxKdfNameLen then
     return err ()
@@ -4201,22 +4201,22 @@ private mp def decodeKdfExec (r : &mut Reader UInt8) (saltOut : &mut [UInt8]) re
     return err ()
   let mut nameR := r.takeReader nameLen
   if readerEq (&mut nameR) (&"none") then
-    let optsLen := try readBE4 (&mut r)
+    let optsLen := try? readBE4 (&mut r)
     if optsLen != 0 then
       return err ()
     return ok ⟨.none, 0, 0⟩
   if readerEq (&mut nameR) (&"bcrypt") then
-    let optsLen64 := try readBE4 (&mut r)
+    let optsLen64 := try? readBE4 (&mut r)
     let optsLen : usize := optsLen64.toUsize
     if optsLen > maxKdfOptsLen then
       return err ()
     if r.len < optsLen then
       return err ()
     let mut optsR := r.takeReader optsLen
-    let saltLen := try readLengthPrefixed (&mut optsR) maxBcryptSaltLen (&mut saltOut)
+    let saltLen := try? readLengthPrefixed (&mut optsR) maxBcryptSaltLen (&mut saltOut)
     if saltLen == 0 then
       return err ()
-    let rounds64 := try readBE4 (&mut optsR)
+    let rounds64 := try? readBE4 (&mut optsR)
     if rounds64 == 0 then
       return err ()
     if optsR.len != 0 then
@@ -4506,40 +4506,40 @@ public mp def decodeOpenSshEnvelopeExec (r : &mut Reader UInt8)
       (result = err () → True) : Result Unit OpenSshEnvelopeData := do
   if r.len > maxKeyEnvelopeLen then
     return err ()
-  try expectTag (&mut r) (&"openssh-key-v1")
-  let nul := try readU8 (&mut r)
+  try? expectTag (&mut r) (&"openssh-key-v1")
+  let nul := try? readU8 (&mut r)
   if nul != 0 then
     return err ()
-  let cLen64 := try readBE4 (&mut r)
+  let cLen64 := try? readBE4 (&mut r)
   let cLen : usize := cLen64.toUsize
   if cLen > maxCipherNameLen then
     return err ()
   if r.len < cLen then
     return err ()
   let mut cR := r.takeReader cLen
-  let cipher := try classifyCipherExec (&mut cR)
-  let kd := try decodeKdfExec (&mut r) (&mut saltOut)
+  let cipher := try? classifyCipherExec (&mut cR)
+  let kd := try? decodeKdfExec (&mut r) (&mut saltOut)
   if !cipherKdfOkExec cipher kd.kind then
     return err ()
-  let nkeys := try readBE4 (&mut r)
+  let nkeys := try? readBE4 (&mut r)
   if nkeys != 1 then
     return err ()
-  let blobLen64 := try readBE4 (&mut r)
+  let blobLen64 := try? readBE4 (&mut r)
   let blobLen : usize := blobLen64.toUsize
   if blobLen > maxPubBlobLen then
     return err ()
   if r.len < blobLen then
     return err ()
   let mut blobR := r.takeReader blobLen
-  try decodeEd25519PubBlobExec (&mut blobR) (&mut pkOut)
-  let privLen := try readLengthPrefixed (&mut r) maxPrivSectionLen (&mut privOut)
+  try? decodeEd25519PubBlobExec (&mut blobR) (&mut pkOut)
+  let privLen := try? readLengthPrefixed (&mut r) maxPrivSectionLen (&mut privOut)
   let bs := cipherBlockSizeExec cipher
   if privLen < openSshCheckintsBytes || privLen % bs != 0 then
     return err ()
   let needTag := cipherAuthLenExec cipher
   if r.len != needTag then
     return err ()
-  let tagLen := try copyToSlice (&mut r) (&mut tagOut)
+  let tagLen := try? copyToSlice (&mut r) (&mut tagOut)
   return ok ⟨cipher, kd.kind, kd.saltLen, kd.rounds, privLen, tagLen⟩
 
 private theorem neg_true (h : ¬True) : False := h trivial

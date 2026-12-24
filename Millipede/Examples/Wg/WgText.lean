@@ -270,9 +270,7 @@ private mp def b64Group (s : &[UInt8]) (off n : usize) requires
   let mut w : UInt64 := 0
   for j in 0...<groupDigits64 do
     if j < n then
-      let v :=
-        try
-          b64Val s[off + j]
+      let v := try? b64Val s[off + j]
       w := (w <<< digitBits) ||| v
   return ok w
 
@@ -299,15 +297,11 @@ public mp def atomic parseKey (s : &[UInt8]) (out : &mut Arr UInt8 32) : Result 
     return err ()
   let mut key : Arr UInt8 32 := .replicate _ 0
   for g in 0...<keyGroups do
-    let w :=
-      try
-        b64Group s (groupDigits64 * g) groupDigits64
+    let w := try? b64Group s (groupDigits64 * g) groupDigits64
     key[groupBytes * g] := lowByte (w >>> (2 * byteBits))
     key[groupBytes * g + 1] := lowByte (w >>> byteBits)
     key[groupBytes * g + 2] := lowByte w
-  let w :=
-    try
-      b64Group s 40 keyTailDigits
+  let w := try? b64Group s 40 keyTailDigits
   if w % (1 <<< keyPadBits) != 0 then
     return err ()
   let t := w >>> keyPadBits
@@ -631,12 +625,8 @@ public mp def atomic parseEndpoint (s : &[UInt8]) (out : &mut Arr UInt8 16) : Re
   let colon := findByte s ':'
   if colon == s.len then
     return err ()
-  let ip :=
-    try
-      parseIp (&s[0...<colon])
-  let p :=
-    try
-      parseNum (&s[colon + 1...<s.len]) portMax
+  let ip := try? parseIp (&s[0...<colon])
+  let p := try? parseNum (&s[colon + 1...<s.len]) portMax
   if p == 0 then
     return err ()
   out :=

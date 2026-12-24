@@ -333,9 +333,7 @@ public mp def Cache.lookup (c : &mut Cache) (k : UInt64) requires c.Inv ensures
     (result = err () → c.get k = none) ∧
     (∀ v, result = ok v → c.Placed c' (c.slotFor k) k v.toNat) ∧ (result = err () → c' = c) :
   Result Unit UInt64 := do
-  let s :=
-    try
-      Map.find (&c.index) k
+  let s := try? Map.find (&c.index) k
   let i := s.toUsize
   Cache.touch (&mut c) i
   return ok c.vals[i]

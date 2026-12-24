@@ -407,9 +407,7 @@ mp def slotOf (c : &Cache) (h : UInt64) requires c.Inv ensures
   (∀ i, result = ok i → (c.index.get h).map UInt64.toNat = some i ∧ i < c.used) ∧
     (result = err () → c.index.get h = none) :
   Result Unit usize := do
-  let w :=
-    try
-      Map.find (&c.index) h
+  let w := try? Map.find (&c.index) h
   return ok w.toUsize
 
 mp prove slotOf by
