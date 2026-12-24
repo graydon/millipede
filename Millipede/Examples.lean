@@ -60,3 +60,6 @@ public import Millipede.Examples.Ssh.KexAuth
 public import Millipede.Examples.Ssh.Base64
 public import Millipede.Examples.Ssh.Channel
 public import Millipede.Examples.Ssh.Keys
+public import Millipede.Examples.Ssh.Session
+public import Millipede.Examples.Ssh.SshServer
+public import Millipede.Examples.Ssh.SshClient

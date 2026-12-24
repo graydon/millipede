@@ -2323,3 +2323,5 @@ mp prove Channel.closeChan by
   all_goals try omega
 
 end Millipede.Examples.Ssh.Sftp
+
+mp unit
