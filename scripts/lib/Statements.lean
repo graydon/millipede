@@ -1,7 +1,4 @@
 import Lean
-import Millipede
-import Millipede.Lib
-import Millipede.Examples
 
 /-!
 The audit's two readers of the built library. Both read imported environments with plain input and
@@ -418,9 +415,138 @@ def run (mod : Name) : IO UInt32 := do
 
 end Generated
 
+namespace Surface
+
+/-- The headline theorems in `Millipede.Link.Compose` that root the reviewable surface. -/
+def headlineRoots : List Name :=
+  [ `Millipede.Link.Compose.x64_headline
+  , `Millipede.Link.Compose.a64_headline
+  , `Millipede.Link.Compose.rv64_headline
+  , `Millipede.Link.Compose.a64_macos_headline
+  , `Millipede.Link.Compose.x64_windows_headline
+  , `Millipede.Link.Compose.x64_cheadline
+  , `Millipede.Link.Compose.a64_cheadline
+  , `Millipede.Link.Compose.rv64_cheadline
+  , `Millipede.Link.Compose.a64_macos_cheadline ]
+
+/-- The compiler directories reported in the surface breakdown. -/
+def compilerDirs : List String :=
+  ["Core", "Link", "Object", "Target", "Backend", "Compile", "Meta", "Translate"]
+
+/-- The module a constant was declared in. -/
+def moduleOf (env : Environment) (name : Name) : Option Name := do
+  let idx ← env.getModuleIdxFor? name
+  env.header.moduleNames[idx.toNat]?
+
+/-- The bucket for a module name: one of `compilerDirs`, `Other` for other `Millipede` modules,
+or `Toolchain` for `Init`, `Std`, and `Lean`. -/
+def bucketOfModule (mod : Name) : String :=
+  match mod.components with
+  | `Millipede :: .str .anonymous dir :: _ =>
+    if compilerDirs.contains dir then dir else "Other"
+  | `Millipede :: _ => "Other"
+  | _ => "Toolchain"
+
+/-- Whether a constant is declared in a `Millipede` module. -/
+def isMillipedeConst (env : Environment) (name : Name) : Bool :=
+  match moduleOf env name with
+  | some mod => (`Millipede).isPrefixOf mod
+  | none => false
+
+/-- Walk the transitive statement-type closure starting from `headlineRoots`, skipping proof
+bodies of theorems and opaque constants, and stopping at toolchain constants. -/
+def collectClosure (env : Environment) : Std.HashSet Name := Id.run do
+  let mut seen : Std.HashSet Name := {}
+  let mut work : Array Name := #[]
+  for root in headlineRoots do
+    if !seen.contains root then
+      seen := seen.insert root
+      work := work.push root
+  let mut idx := 0
+  while h : idx < work.size do
+    let name := work[idx]
+    idx := idx + 1
+    if !isMillipedeConst env name then continue
+    let some info := env.find? name | continue
+    let pushNew (s : Std.HashSet Name) (w : Array Name) (u : Name) :
+        Std.HashSet Name × Array Name :=
+      if s.contains u then (s, w) else (s.insert u, w.push u)
+    for u in info.type.getUsedConstants do
+      (seen, work) := pushNew seen work u
+    match info with
+    | .defnInfo val =>
+      for u in val.value.getUsedConstants do
+        (seen, work) := pushNew seen work u
+    | .inductInfo val =>
+      for c in val.ctors do
+        (seen, work) := pushNew seen work c
+      for m in val.all do
+        (seen, work) := pushNew seen work m
+      if let some sinfo := getStructureInfo? env name then
+        for f in sinfo.fieldInfo do
+          (seen, work) := pushNew seen work f.projFn
+    | _ => pure ()
+  return seen
+
+/-- Count non-private and private theorems in `Millipede` modules of `env`. -/
+def countCompilerTheorems (env : Environment) : Nat × Nat :=
+  env.constants.fold (init := (0, 0)) fun (nonPrivate, priv) name info =>
+    match info with
+    | .thmInfo _ =>
+      if isMillipedeConst env name then
+        if isPrivateName name then (nonPrivate, priv + 1) else (nonPrivate + 1, priv)
+      else (nonPrivate, priv)
+    | _ => (nonPrivate, priv)
+
+/-- Load `Millipede` read-only and print the statement-type closure summary. -/
+def run : IO UInt32 := do
+  initSearchPath (← findSysroot)
+  let env ← importModules #[{ module := `Millipede }] {}
+  let mut missing : Array Name := #[]
+  for root in headlineRoots do
+    if (env.find? root).isNone then
+      missing := missing.push root
+  unless missing.isEmpty do
+    for root in missing do
+      IO.eprintln s!"surface: missing headline root {root}"
+    return 1
+  let closure := collectClosure env
+  let counts : Std.HashMap String Nat :=
+    closure.fold (init := {}) fun acc name =>
+      let bucket := match moduleOf env name with
+        | some mod => bucketOfModule mod
+        | none => "Toolchain"
+      acc.insert bucket (acc.getD bucket 0 + 1)
+  let toolchain := counts.getD "Toolchain" 0
+  let millipedeTotal := closure.size - toolchain
+  IO.println s!"Statement-type closure from {headlineRoots.length} headline theorems:"
+  IO.println s!"  Total constants:     {closure.size}"
+  IO.println s!"  Millipede constants: {millipedeTotal}"
+  IO.println s!"  Toolchain constants: {toolchain}"
+  IO.println ""
+  IO.println "Breakdown by compiler directory:"
+  for dir in compilerDirs do
+    let n := counts.getD dir 0
+    IO.println s!"  {dir.pushn ' ' (12 - dir.length)} {n}"
+  let other := counts.getD "Other" 0
+  if other > 0 then
+    IO.println s!"  Other        {other}"
+  let (nonPrivThms, privThms) := countCompilerTheorems env
+  IO.println ""
+  IO.println "Compiler theorems:"
+  IO.println s!"  Non-private: {nonPrivThms}"
+  IO.println s!"  Private:     {privThms}"
+  IO.println s!"  Total:       {nonPrivThms + privThms}"
+  return 0
+
+end Surface
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | [] => listClaims; return 0
   | "--audit-code" :: modules => CodeAudit.run modules
   | ["--generated", module] => Generated.run module.toName
-  | _ => IO.eprintln "usage: Statements.lean [--audit-code MODULE... | --generated MODULE]"; return 2
+  | ["--surface"] => Surface.run
+  | _ =>
+    IO.eprintln "usage: Statements.lean [--audit-code MODULE... | --generated MODULE | --surface]"
+    return 2

@@ -5,6 +5,198 @@
 # `examples`, and `tests`.
 set -u
 cd "$(dirname "$0")/.."
+
+if [ "${1:-}" = "--breakdown" ]; then
+  python3 - <<'PY'
+import os
+import re
+from pathlib import Path
+
+DIRS = ["Backend", "Compile", "Core", "Link", "Meta", "Object", "Target", "Translate"]
+
+THM_RE = re.compile(
+    r"^(?:(?:public|private|protected|noncomputable|unsafe|partial|meta|@\[[^\]]*\])\s+)*(?:theorem|lemma)\b"
+)
+PRIV_RE = re.compile(r"\bprivate\b")
+DECL_START_RE = re.compile(
+    r"^(?:(?:public|private|protected|noncomputable|unsafe|partial|meta|@\[[^\]]*\])\s+)*"
+    r"(?:theorem|lemma|def|abbrev|structure|inductive|class|instance|axiom|opaque|example|"
+    r"namespace|section|end|open|variable|universe|import|attribute|set_option|deriving|"
+    r"mutual|export|initialize|builtin_initialize|mp\b|#)"
+)
+
+
+def strip_comments(text: str) -> list[str]:
+    """Replace Lean comments (-- and nested /- -/) with spaces, preserving line structure."""
+    out = []
+    i = 0
+    n = len(text)
+    block_depth = 0
+    in_str = False
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if block_depth > 0:
+            if ch == "/" and nxt == "-":
+                block_depth += 1
+                out.extend((" ", " "))
+                i += 2
+            elif ch == "-" and nxt == "/":
+                block_depth -= 1
+                out.extend((" ", " "))
+                i += 2
+            elif ch == "\n":
+                out.append("\n")
+                i += 1
+            else:
+                out.append(" ")
+                i += 1
+        elif in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+            elif ch == '"':
+                in_str = False
+                i += 1
+            else:
+                i += 1
+        else:
+            if ch == "-" and nxt == "-":
+                while i < n and text[i] != "\n":
+                    out.append(" ")
+                    i += 1
+            elif ch == "/" and nxt == "-":
+                block_depth = 1
+                out.extend((" ", " "))
+                i += 2
+            elif ch == '"':
+                in_str = True
+                out.append(ch)
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+    return "".join(out).splitlines()
+
+
+def scan_depth_and_split(line: str, depth: int) -> tuple[int, bool]:
+    """Update paren/brace/bracket depth and report if := or 'where' appears at depth 0."""
+    i = 0
+    n = len(line)
+    in_str = False
+    found_split = False
+    while i < n:
+        ch = line[i]
+        if in_str:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+        else:
+            if ch == '"':
+                in_str = True
+            elif ch in "({[":
+                depth += 1
+            elif ch in ")}]":
+                depth = max(0, depth - 1)
+            elif depth == 0:
+                if ch == ":" and i + 1 < n and line[i + 1] == "=":
+                    found_split = True
+                elif line.startswith("where", i):
+                    prev_ok = i == 0 or not (line[i - 1].isalnum() or line[i - 1] == "_")
+                    next_ok = i + 5 == n or not (line[i + 5].isalnum() or line[i + 5] == "_")
+                    if prev_ok and next_ok:
+                        found_split = True
+        i += 1
+    return depth, found_split
+
+
+def count_file(path: Path) -> tuple[int, int, int, int, int]:
+    """Return (defs_code, thm_stmts, proofs, non_priv_thms, priv_thms) for one Lean file."""
+    lines = strip_comments(path.read_text(encoding="utf-8"))
+    defs_code = 0
+    thm_stmts = 0
+    proofs = 0
+    non_priv = 0
+    priv = 0
+    state = "code"
+    thm_indent = 0
+    depth = 0
+    pending_attr = False
+
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        indent = len(raw) - len(raw.lstrip(" \t"))
+
+        if state == "proof":
+            if indent <= thm_indent and not stripped.startswith(("|", ":=", "where")) and DECL_START_RE.match(stripped):
+                state = "code"
+            else:
+                proofs += 1
+                continue
+
+        if state == "thm_stmt":
+            if indent <= thm_indent and not stripped.startswith(("|", ":=", "where", "→", "∧", "∨", ")", "]", "}")) and DECL_START_RE.match(stripped):
+                state = "code"
+            else:
+                thm_stmts += 1
+                depth, split = scan_depth_and_split(stripped, depth)
+                if split:
+                    state = "proof"
+                continue
+
+        is_attr_only = stripped.startswith("@[") and stripped.endswith("]")
+        is_thm = bool(THM_RE.match(stripped))
+        if is_thm:
+            if PRIV_RE.search(stripped.split("theorem")[0].split("lemma")[0]):
+                priv += 1
+            else:
+                non_priv += 1
+            thm_stmts += 1
+            thm_indent = indent
+            depth, split = scan_depth_and_split(stripped, 0)
+            state = "proof" if split else "thm_stmt"
+            pending_attr = False
+        else:
+            defs_code += 1
+            pending_attr = is_attr_only
+
+    return defs_code, thm_stmts, proofs, non_priv, priv
+
+
+print(f"{'Dir':<10} {'Defs/Code':>9} {'ThmStmts':>9} {'Proofs':>9} {'Total':>9} {'Proof%':>7}  {'NonPriv':>7} {'Priv':>6}")
+print("-" * 74)
+tot_d = tot_s = tot_p = tot_np = tot_pr = 0
+for d in DIRS:
+    d_sum = s_sum = p_sum = np_sum = pr_sum = 0
+    for f in sorted(Path("Millipede", d).rglob("*.lean")):
+        dc, ts, prf, np_c, pr_c = count_file(f)
+        d_sum += dc
+        s_sum += ts
+        p_sum += prf
+        np_sum += np_c
+        pr_sum += pr_c
+    total = d_sum + s_sum + p_sum
+    pct = (100.0 * p_sum / total) if total else 0.0
+    print(f"{d:<10} {d_sum:>9} {s_sum:>9} {p_sum:>9} {total:>9} {pct:>6.1f}%  {np_sum:>7} {pr_sum:>6}")
+    tot_d += d_sum
+    tot_s += s_sum
+    tot_p += p_sum
+    tot_np += np_sum
+    tot_pr += pr_sum
+
+grand = tot_d + tot_s + tot_p
+gpct = (100.0 * tot_p / grand) if grand else 0.0
+print("-" * 74)
+print(f"{'compiler':<10} {tot_d:>9} {tot_s:>9} {tot_p:>9} {grand:>9} {gpct:>6.1f}%  {tot_np:>7} {tot_pr:>6}")
+PY
+  exit 0
+fi
+
 code() { tokei "$@" -t Lean -o json 2>/dev/null | jq '.Lean.code // 0'; }
 for dir in Millipede/*/; do
   name=$(basename "$dir")
