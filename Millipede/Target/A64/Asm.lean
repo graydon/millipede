@@ -10,13 +10,11 @@ The assembler gives the bytes of one function in one pass, since every instructi
 bytes and a label none. A call becomes `bl` with a `call26` relocation against the symbol.
 -/
 
-@[expose] public section
-
 namespace Millipede.A64
 
 /-- The machine instruction an instruction stands for at `offset` before the linker patches a
 call: a branch reaches its label, a call calls itself, and a label stands for none. -/
-def machInstrAt (labels : List Backend.LabelOffset) (instr : Instr) (offset : Nat) :
+@[expose] public def machInstrAt (labels : List Backend.LabelOffset) (instr : Instr) (offset : Nat) :
     Except String (List MachInstr) :=
   match instr with
   | .label _ => .ok []
@@ -30,7 +28,7 @@ def machInstrAt (labels : List Backend.LabelOffset) (instr : Instr) (offset : Na
   | instr => .ok [.plain instr]
 
 /-- The assembler of AArch64 as a fixed-width assembler. -/
-def fixedAsm : Backend.FixedAsm Instr MachInstr where
+@[expose] public def fixedAsm : Backend.FixedAsm Instr MachInstr where
   name := "a64"
   size
     | .label _ => 0
@@ -45,7 +43,7 @@ def fixedAsm : Backend.FixedAsm Instr MachInstr where
     | _, _ => none
 
 /-- Assemble one function: emit the word of each instruction and a relocation for each call. -/
-def assemble (instrs : List Instr) : Except String Backend.AsmOut :=
+@[expose] public def assemble (instrs : List Instr) : Except String Backend.AsmOut :=
   fixedAsm.assemble instrs
 
 end Millipede.A64

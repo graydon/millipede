@@ -11,8 +11,6 @@ and `ra` pushed and popped, `sp` moved by `moveSp_runs`, and the registers saved
 `storeSlot_runs` and `loadSlot_runs`.
 -/
 
-@[expose] public section
-
 namespace Millipede.RV64
 
 open Millipede.Backend (SelTarget Spot Src inRange loadWord_writeNat)
@@ -20,7 +18,7 @@ open Millipede.Backend (SelTarget Spot Src inRange loadWord_writeNat)
 /-! ## Moving the stack pointer -/
 
 /-- A stack pointer at `value` between `low` and `high` is in bounds. -/
-theorem spIn_of {state : MachState} {low high value : Nat}
+public theorem spIn_of {state : MachState} {low high value : Nat}
     (sp : state.get .sp = some (BitVec.ofNat 64 value)) (lt : value < 2 ^ 64)
     (bounds : low ≤ value ∧ value ≤ high) : target.SpIn low high state :=
   ⟨_, sp, by
@@ -28,7 +26,7 @@ theorem spIn_of {state : MachState} {low high value : Nat}
     simp [Nat.mod_eq_of_lt lt]; omega⟩
 
 /-- An instruction that sets `sp` to a value in bounds runs in them from a state in them. -/
-theorem runsIn_setSp {state : MachState} {instr : Instr} {low high after : Nat}
+private theorem runsIn_setSp {state : MachState} {instr : Instr} {low high after : Nat}
     (plain : target.ctl instr = .plain)
     (exec : execBasic state state.pc instr = some (state.setReg .sp (BitVec.ofNat 64 after)))
     (start : target.SpIn low high state) (bounds : low ≤ after ∧ after ≤ high ∧ high < 2 ^ 64) :
@@ -38,7 +36,7 @@ theorem runsIn_setSp {state : MachState} {instr : Instr} {low high after : Nat}
 
 /-- **`moveSp` moves the stack pointer** by `bytes`, down from `low + bytes` to `low` or up from
 `low` to `low + bytes`, by `addi` or through `t4`, writing only `sp` and `t4`. -/
-theorem moveSp_runs {state : MachState} {down : Bool} {low bytes : Nat}
+public theorem moveSp_runs {state : MachState} {down : Bool} {low bytes : Nat}
     (fits : low + bytes < 2 ^ 64)
     (sp : state.get .sp = some (BitVec.ofNat 64 (if down then low + bytes else low))) :
     ∃ next : MachState,
@@ -82,12 +80,12 @@ theorem moveSp_runs {state : MachState} {down : Bool} {low bytes : Nat}
 /-- RISC-V's frame code: the record of `s0` and `ra`, `s0` pointed at the caller's `sp`, `sp` moved
 by `moveSp`, and the registers saved and restored by `storeSlot` and `loadSlot`, all through `t4`
 at most. This is data. -/
-def frameCode : target.FrameCode :=
+private def frameCode : target.FrameCode :=
   { ra := .ra, scratch := [.t4], setFp := [.imm .addi .s0 .sp 16], moveSp, store := storeSlot,
     load := loadSlot }
 
 /-- **RISC-V's frame code runs as the shared proofs of the prologue and the epilogue need.** -/
-theorem frameFacts : frameCode.Facts :=
+private theorem frameFacts : frameCode.Facts :=
   { enter := fun _ _ => rfl, leave := fun _ _ => rfl, retBytes := rfl, retAt := fun _ _ h => h.1,
     wordBytes_le := by decide, retAt_of := fun _ _ _ h h' => ⟨h', h.2⟩, scratch := by decide,
     raReserved := by decide, kept := by decide, callee := by decide,
@@ -112,7 +110,7 @@ theorem frameFacts : frameCode.Facts :=
         held }
 
 /-- **The head of the prologue runs**, as `Patterns.enter_runs` says for RISC-V. -/
-theorem enter_runs :
+public theorem enter_runs :
     ∀ (frame : Frame) state (top : Nat) (retAddr : BitVec 64),
       frame.wordBytes = target.wordBytes →
         target.regs state target.sp = some (BitVec.ofNat 64 (top - target.retBytes)) →
@@ -147,7 +145,7 @@ theorem enter_runs :
 /-- **The epilogue but its return runs**, as `Patterns.leave_runs` says for RISC-V: it restores
 the saved registers from the saved area, moves `sp` up to the frame record, reloads `s0` and `ra`
 from it and pops it. -/
-theorem leave_runs :
+public theorem leave_runs :
     ∀ (frame : Frame) entry headed state (top : Nat) (retAddr : BitVec 64),
       frame.wordBytes = target.wordBytes →
         target.regs entry target.sp = some (BitVec.ofNat 64 (top - target.retBytes)) →

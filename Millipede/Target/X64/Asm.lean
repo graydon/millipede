@@ -15,25 +15,23 @@ out of reach. Growing a jump only moves other targets further away, so the round
 changes, and every jump then has the form `encode` chooses, which `assemble` checks.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 /-- A relocation that the assembler asks for, as every target's assembler gives it. -/
-abbrev AsmReloc :=
+public abbrev AsmReloc :=
   Backend.AsmReloc
 
 /-- A label and the offset of the instruction that follows it. -/
-abbrev LabelOffset :=
+public abbrev LabelOffset :=
   Backend.LabelOffset
 
 /-- The assembled function: its bytes, its calls' relocations and its label offsets. -/
-abbrev AsmOut :=
+public abbrev AsmOut :=
   Backend.AsmOut
 
 /-- One instruction of a function as the layout sees it: fixed bytes, a label, a jump to a label
 with the form chosen so far, or a call. -/
-inductive AsmItem where
+public inductive AsmItem where
   /-- an instruction whose bytes do not depend on the layout -/
   | fixed (bytes : List UInt8)
   /-- a label -/
@@ -46,7 +44,7 @@ inductive AsmItem where
   | addrOf (dst : Reg) (symbol : String) (addend : Int)
 
 /-- The number of bytes an item takes. -/
-def AsmItem.size : AsmItem → Nat
+@[expose] public def AsmItem.size : AsmItem → Nat
   | .fixed bytes => bytes.length
   | .label _ => 0
   | .jump _ _ true => 2
@@ -56,7 +54,7 @@ def AsmItem.size : AsmItem → Nat
   | .addrOf _ _ _ => leaRelLength
 
 /-- The item of one instruction, with every jump in its short form. -/
-def AsmItem.ofInstr (instr : Instr) : Except String AsmItem :=
+@[expose] public def AsmItem.ofInstr (instr : Instr) : Except String AsmItem :=
   match instr with
   | .label l => .ok (.label l)
   | .jmp l => .ok (.jump none l true)
@@ -69,19 +67,19 @@ def AsmItem.ofInstr (instr : Instr) : Except String AsmItem :=
     | none => .error s!"x64 assembler: no encoding for {repr instr}"
 
 /-- The offset of each item from the function's first byte, given the offset of the first. -/
-def itemOffsets : List AsmItem → Nat → List Nat
+@[expose] public def itemOffsets : List AsmItem → Nat → List Nat
   | [], _ => []
   | item :: rest, start => start :: itemOffsets rest (start + item.size)
 
 /-- The offset of every label in a list of items. -/
-def labelOffsets (items : List AsmItem) : List LabelOffset :=
+@[expose] public def labelOffsets (items : List AsmItem) : List LabelOffset :=
   (items.zip (itemOffsets items 0)).filterMap fun (item, offset) =>
     match item with
     | .label label => some { label, offset }
     | _ => none
 
 /-- One round of growing: every short jump whose target is out of reach becomes long. -/
-def growRound (items : List AsmItem) : List AsmItem :=
+@[expose] public def growRound (items : List AsmItem) : List AsmItem :=
   let labels := labelOffsets items
   (items.zip (itemOffsets items 0)).map fun (item, offset) =>
     match item with
@@ -93,21 +91,21 @@ def growRound (items : List AsmItem) : List AsmItem :=
 
 /-- Grow jumps until a round changes nothing, for at most `rounds` rounds. Each round that
 changes something grows at least one jump, so the number of jumps plus one rounds suffice. -/
-def growJumps : Nat → List AsmItem → List AsmItem
+@[expose] public def growJumps : Nat → List AsmItem → List AsmItem
   | 0, items => items
   | rounds + 1, items =>
     let next := growRound items
     if next.map AsmItem.size == items.map AsmItem.size then items else growJumps rounds next
 
 /-- The bytes of one item and the relocations it asks for. This is data. -/
-structure Emitted where
+public structure Emitted where
   /-- the item's bytes -/
   bytes : List UInt8
   /-- its relocations -/
   relocs : List AsmReloc := []
 
 /-- The bytes and relocations of one item at `offset`, checking a jump's form against the layout. -/
-def emitItem (labels : List LabelOffset) (item : AsmItem) (offset : Nat) : Except String Emitted :=
+@[expose] public def emitItem (labels : List LabelOffset) (item : AsmItem) (offset : Nat) : Except String Emitted :=
   match item with
   | .fixed bytes => .ok { bytes }
   | .label _ => .ok { bytes := [] }
@@ -139,7 +137,7 @@ def emitItem (labels : List LabelOffset) (item : AsmItem) (offset : Nat) : Excep
       .error s!"x64 assembler: jump to label {label} out of range"
 
 /-- Lay out and emit one function, without checking the result. -/
-def assembleUnchecked (instrs : List Instr) : Except String AsmOut := do
+@[expose] public def assembleUnchecked (instrs : List Instr) : Except String AsmOut := do
   let items ← instrs.mapM AsmItem.ofInstr
   let jumpCount :=
     (items.filter fun
@@ -162,7 +160,7 @@ def assembleUnchecked (instrs : List Instr) : Except String AsmOut := do
 bytes read before the linker patches their relocation fields, which are zero then: a call reads
 as a call of the next instruction, and `leaSym` as the address of the next instruction. A label
 stands for no machine instruction. -/
-def expectedAt (labels : List LabelOffset) (instr : Instr) (offset : Nat) : Option MachInstr :=
+@[expose] public def expectedAt (labels : List LabelOffset) (instr : Instr) (offset : Nat) : Option MachInstr :=
   match instr with
   | .label _ => none
   | .jmp label =>
@@ -174,7 +172,7 @@ def expectedAt (labels : List LabelOffset) (instr : Instr) (offset : Nat) : Opti
   | instr => some (.plain instr)
 
 /-- The relocation that an instruction at `offset` asks for, if any. -/
-def relocAt (instr : Instr) (offset : Nat) : Option AsmReloc :=
+@[expose] public def relocAt (instr : Instr) (offset : Nat) : Option AsmReloc :=
   match instr with
   | .call symbol => some { offset := offset + 1, symbol, kind := .pc32, addend := -4 }
   | .leaSym dst symbol addend =>
@@ -186,7 +184,7 @@ def relocAt (instr : Instr) (offset : Nat) : Option AsmReloc :=
 `next`, is laid out right. A label takes no bytes and is listed at its offset. Any other
 instruction stands for a machine instruction whose encoding, at most `maxInstrLength` bytes, is
 what the bytes hold from `offset` to `next`. -/
-def AsmOut.instrOk (out : AsmOut) (instr : Instr) (offset next : Nat) : Bool :=
+@[expose] public def AsmOut.instrOk (out : AsmOut) (instr : Instr) (offset next : Nat) : Bool :=
   match instr with
   | .label label => next == offset && out.labels.contains { label, offset }
   | _ =>
@@ -200,13 +198,13 @@ def AsmOut.instrOk (out : AsmOut) (instr : Instr) (offset next : Nat) : Bool :=
     | none => false
 
 /-- The relocations the instructions of a function ask for at their offsets, in order. -/
-def AsmOut.expectedRelocs (out : AsmOut) (instrs : List Instr) : List AsmReloc :=
+@[expose] public def AsmOut.expectedRelocs (out : AsmOut) (instrs : List Instr) : List AsmReloc :=
   instrs.zipIdx.filterMap fun (instr, index) => relocAt instr (out.offsets.getD index 0)
 
 /-- Whether the bytes of an assembled function hold its instructions: there is an offset for each
 instruction and one for the end of the bytes, each instruction is laid out right between its offset
 and the next, the relocations are those the instructions ask for, and no label is listed twice. -/
-def AsmOut.holds (out : AsmOut) (instrs : List Instr) : Bool :=
+@[expose] public def AsmOut.holds (out : AsmOut) (instrs : List Instr) : Bool :=
   out.offsets.length == instrs.length + 1 && out.offsets.getD instrs.length 0 == out.bytes.length &&
     (List.range instrs.length).all
       (fun index =>
@@ -218,7 +216,7 @@ def AsmOut.holds (out : AsmOut) (instrs : List Instr) : Bool :=
 /-- Assemble one function: lay out its jumps, then emit the bytes of each instruction and a
 relocation for each call and `leaSym`. The result is checked with `AsmOut.holds`, so every
 function assembled holds its instructions, as `assemble_holds` says. -/
-def assemble (instrs : List Instr) : Except String AsmOut :=
+@[expose] public def assemble (instrs : List Instr) : Except String AsmOut :=
   match assembleUnchecked instrs with
   | .error message => .error message
   | .ok out =>
@@ -226,7 +224,7 @@ def assemble (instrs : List Instr) : Except String AsmOut :=
     else .error "x64 assembler: the bytes do not hold the instructions"
 
 /-- The bytes of every assembled function hold its instructions, as the assembler checks. -/
-theorem assemble_holds (instrs : List Instr) (out : AsmOut) (h : assemble instrs = .ok out) :
+public theorem assemble_holds (instrs : List Instr) (out : AsmOut) (h : assemble instrs = .ok out) :
     out.holds instrs = true := by
   unfold assemble at h
   split at h <;> (try split at h) <;> simp_all

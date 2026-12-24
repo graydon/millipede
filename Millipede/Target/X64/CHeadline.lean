@@ -12,18 +12,16 @@ its address, and its call of an entry is Core's extern call by `Compose.x64_ccal
 `Compose.x64_cheadline` is then `Compose.link_cheadline` for `X64.link`.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 /-- The machine finds the entry at an address below `2^64` among its entries by that address. -/
-theorem cEntryAt_withC {env : MachEnv} {entries : List CEntry} {addr : Nat}
+private theorem cEntryAt_withC {env : MachEnv} {entries : List CEntry} {addr : Nat}
     (below : addr < 2 ^ 64) :
     cEntryAt (withC env entries) addr = entries.find? (·.addr == addr) := by
   simp [cEntryAt, withC, Nat.mod_eq_of_lt below]
 
 /-- **What x86-64 proves of the entries of C functions in its machine.** -/
-theorem link_cfacts : link.CFacts where
+private theorem link_cfacts : link.CFacts where
   oracle _ _ := rfl
   syscalls _ _ := rfl
   executable _ _ _ _ := rfl
@@ -54,7 +52,7 @@ namespace Millipede.Link
 
 /-- **The headline theorem of x86-64 Linux for programs that call C**: it is `Compose.link_cheadline` for `X64.link`, whose machine `reactorSim` proves simulates
 the source reactor and whose entries of C functions `X64.link_cfacts` proves what it needs of. -/
-theorem Compose.x64_cheadline : Headline.CStatement X64.link :=
+public theorem Compose.x64_cheadline : Headline.CStatement X64.link :=
   Compose.link_cheadline X64.link_facts X64.link_cfacts
     (fun h => reactorSim X64.link_facts X64.reactorRun h rfl) rfl
 

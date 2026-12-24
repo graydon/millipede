@@ -10,8 +10,6 @@ Every pattern of a binary operation but division runs straight: its code before 
 comparisons read `cmp`'s flags by `cmp_flags_signed`.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64.Sel
 
 open Millipede.Backend
@@ -20,7 +18,7 @@ open Millipede.Lin (Loc)
 open Millipede.Flat (BinOp)
 
 /-- What `bin_runs` concludes of the code `code` of a pattern that puts `value` in `dst`. -/
-def BinDone (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) (code : List Instr)
+@[expose] public def BinDone (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) (code : List Instr)
     (value : BitVec 64) (state : MachState) : Prop :=
   ∃ steps next,
     steps ≤ code.length ∧
@@ -29,16 +27,16 @@ def BinDone (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) (code : Li
       target.spotValue next dst = some value ∧ target.PatDone ctx pc base dst state next
 
 /-- A state whose `rsp` is `base` has it in `[base, base]`. -/
-theorem spIn_base {base : BitVec 64} {state : MachState} (sp : state.regs .rsp = some base) :
+public theorem spIn_base {base : BitVec 64} {state : MachState} (sp : state.regs .rsp = some base) :
     target.SpIn base.toNat base.toNat state :=
   ⟨base, sp, Nat.le_refl _, Nat.le_refl _⟩
 
 /-- A list of instructions sits in itself from its start. -/
-theorem pieceAt_self (code : List Instr) : SelTarget.PieceAt code code 0 := fun i h => by
+public theorem pieceAt_self (code : List Instr) : SelTarget.PieceAt code code 0 := fun i h => by
   rw [Nat.zero_add]; exact List.getElem?_eq_getElem h
 
 /-- **A pattern whose code before its last move computes the value runs**, as `BinDone` says. -/
-theorem binDone_of {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {pre : List Instr}
+public theorem binDone_of {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {pre : List Instr}
     {res : Reg} {value : BitVec 64} {state : MachState}
     (body : target.InBody base ctx.frame.stackBytes state)
     (ok : target.DstOk ctx.frame.stackBytes dst)
@@ -51,7 +49,7 @@ theorem binDone_of {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {pr
 
 /-- Code that writes scratch registers, the destination's, registers it need not or did give back,
 and no memory but `words`, writes as a pattern may. -/
-theorem patDone_mk {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {state mid : MachState}
+public theorem patDone_mk {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {state mid : MachState}
     {regs : List Reg} {words : List Nat} (writes : target.Writes regs words state mid)
     (notRsp : Reg.rsp ∉ regs)
     (which :
@@ -92,7 +90,7 @@ private theorem kRun_binDone {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst :
 /-! ## Operations that run straight -/
 
 /-- Accepted operands holding their words. This is proof-only evidence. -/
-structure Operands (ctx : SelCtx) (lhs rhs : Lin.Operand (Loc Reg)) (x y : BitVec 64)
+public structure Operands (ctx : SelCtx) (lhs rhs : Lin.Operand (Loc Reg)) (x y : BitVec 64)
     (state : MachState) : Prop where
   /-- the left operand is an allocatable register, a spill slot or an immediate -/
   lhsOk : target.OperandOk ctx.frame lhs
@@ -105,7 +103,7 @@ structure Operands (ctx : SelCtx) (lhs rhs : Lin.Operand (Loc Reg)) (x y : BitVe
 
 /-- The register `inPlace` gives is neither `r10` nor `rsp` nor the right operand's, and it is
 `r11` or the destination's. -/
-theorem inPlace_ok {ctx : SelCtx} {dst : Loc Reg} {rhs : Lin.Operand (Loc Reg)}
+private theorem inPlace_ok {ctx : SelCtx} {dst : Loc Reg} {rhs : Lin.Operand (Loc Reg)}
     (ok : target.LocOk ctx.frame dst) (rhsOk : target.OperandOk ctx.frame rhs) :
     inPlace (ctx.spot dst) (ctx.src rhs) ≠ .r10 ∧
       inPlace (ctx.spot dst) (ctx.src rhs) ≠ .rsp ∧
@@ -126,7 +124,7 @@ theorem inPlace_ok {ctx : SelCtx} {dst : Loc Reg} {rhs : Lin.Operand (Loc Reg)}
           subst same; simp [e, Src.reads] at reads, by simp⟩
 
 /-- **The ALU pattern** computes in the destination's register, or in `r11` when `rhs` reads it. -/
-theorem bin_alu {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
+public theorem bin_alu {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {op : BinOp} {aluOp : AluOp} {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
     (operands : Operands ctx lhs rhs x y state) (hop : aluOpOf op = some aluOp) :
@@ -160,7 +158,7 @@ theorem bin_alu {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
       (by simp [MachState.setReg, t]) tOk
 
 /-- The 32-bit move's zero extension is the mask of the low half. -/
-theorem setWidth_low32 (x : BitVec 64) :
+private theorem setWidth_low32 (x : BitVec 64) :
     (x.setWidth 32).setWidth 64 = x &&& BitVec.ofNat 64 (2 ^ 32 - 1) := by
   apply BitVec.eq_of_toNat_eq
   simp only [BitVec.toNat_setWidth, BitVec.toNat_and, BitVec.toNat_ofNat]
@@ -168,7 +166,7 @@ theorem setWidth_low32 (x : BitVec 64) :
 
 /-- **The pattern of a mask of the low half** zero-extends with the 32-bit move into the
 destination's register or `r11`. -/
-theorem bin_low32 {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
+public theorem bin_low32 {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {src : Lin.Operand (Loc Reg)} {x : BitVec 64}
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
     (held : target.srcValue state (ctx.src src) = some x) :
@@ -190,7 +188,7 @@ theorem bin_low32 {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachStat
       (by simp [MachState.setReg, res]) resOk
 
 /-- **The multiplication pattern** computes the product in `inPlace`'s register. -/
-theorem bin_mul {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
+public theorem bin_mul {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
     (operands : Operands ctx lhs rhs x y state) :
@@ -221,7 +219,7 @@ theorem bin_mul {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
       (by simp [MachState.setReg, t]) tOk
 
 /-- `cmp` sets the signed conditions `l` and `le` as the signed comparisons of its operands. -/
-theorem cmp_flags_signed (lhs rhs : BitVec 64) :
+private theorem cmp_flags_signed (lhs rhs : BitVec 64) :
     Cond.l.eval (AluOp.eval .cmp lhs rhs).flags = some (lhs.slt rhs) ∧
       Cond.le.eval (AluOp.eval .cmp lhs rhs).flags = some (lhs.sle rhs) := by
   have less :
@@ -238,7 +236,7 @@ theorem cmp_flags_signed (lhs rhs : BitVec 64) :
 
 /-- **The comparison pattern** sets the destination's register or `r11` from the flags of `cmp`, as
 `cmp_flags` reads them. -/
-theorem bin_setcc {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
+public theorem bin_setcc {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {op : BinOp} {cond : Cond} {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
     (operands : Operands ctx lhs rhs x y state) (hop : condOfBinOp op = some cond) :
@@ -292,7 +290,7 @@ theorem bin_setcc {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachStat
       (by simp [MachState.setReg, res]) resOk
 
 /-- **The shift patterns**, by an immediate or by `cl`, keeping a live `rcx` in `r10`. -/
-theorem bin_shift {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
+public theorem bin_shift {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {op : BinOp} {sop : ShiftOp} {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
     (operands : Operands ctx lhs rhs x y state) (kept : target.KeptHeld ctx pc (ctx.spot dst) state)
@@ -453,7 +451,7 @@ private theorem rol32_low32_eq (x y : BitVec 64) :
 
 /-- **The 32-bit rotate pattern**, by an immediate (`rol r32, imm` or `mov r32, r32` when count
 modulo 32 is 0) or by `cl` followed by `mov r32, r32`, keeping a live `rcx` in `r10`. -/
-theorem bin_rol32 {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
+public theorem bin_rol32 {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
     (operands : Operands ctx lhs rhs x y state)

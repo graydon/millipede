@@ -15,8 +15,6 @@ them. A constant is built by `movImm`, whose `movk`s each set 16 bits, `movk_chu
 `Runs.movImm` leaves the constant in the register.
 -/
 
-@[expose] public section
-
 namespace Millipede.A64
 
 open Millipede.Backend
@@ -26,12 +24,12 @@ open Millipede.Backend.SelTarget (InBody)
 
 /-- A move of the kit is AArch64's. -/
 @[simp]
-theorem kit_moveTo : kit.moveTo = moveTo :=
+public theorem kit_moveTo : kit.moveTo = moveTo :=
   rfl
 
 /-- Only a label is a label. -/
 @[simp]
-theorem target_ctl_label (instr : Instr) (l : Nat) :
+public theorem target_ctl_label (instr : Instr) (l : Nat) :
     target.ctl instr = .label l ↔ instr = .label l := by
   cases instr <;> simp only [target, reduceCtorEq, Backend.Ctl.label.injEq, Instr.label.injEq]
 
@@ -43,48 +41,48 @@ variable (state : MachState) (r : Reg) (value : BitVec 64)
 
 /-- Setting a register sets it and keeps the rest of the state. -/
 @[simp]
-theorem setReg_regs (other : Reg) :
+public theorem setReg_regs (other : Reg) :
     (state.setReg r value).regs other = if other = r then some value else state.regs other :=
   rfl
 
 /-- Setting a register keeps this part of the state. -/
 @[simp]
-theorem setReg_mem : (state.setReg r value).mem = state.mem :=
+public theorem setReg_mem : (state.setReg r value).mem = state.mem :=
   rfl
 
 /-- Setting a register keeps this part of the state. -/
 @[simp]
-theorem setReg_flags : (state.setReg r value).flags = state.flags :=
+public theorem setReg_flags : (state.setReg r value).flags = state.flags :=
   rfl
 
 /-- Setting a register keeps this part of the state. -/
 @[simp]
-theorem setReg_world : (state.setReg r value).world = state.world :=
+public theorem setReg_world : (state.setReg r value).world = state.world :=
   rfl
 
 /-- Setting a register keeps this part of the state. -/
 @[simp]
-theorem setReg_exitStatus : (state.setReg r value).exitStatus = state.exitStatus :=
+public theorem setReg_exitStatus : (state.setReg r value).exitStatus = state.exitStatus :=
   rfl
 
 /-- Setting a register keeps this part of the state. -/
 @[simp]
-theorem setReg_pc : (state.setReg r value).pc = state.pc :=
+public theorem setReg_pc : (state.setReg r value).pc = state.pc :=
   rfl
 
 /-- Setting a register twice sets it once. -/
 @[simp]
-theorem setReg_setReg (first second : BitVec 64) :
+public theorem setReg_setReg (first second : BitVec 64) :
     (state.setReg r first).setReg r second = state.setReg r second := by
   simp only [setReg]; congr 1; funext _; split <;> rfl
 
 /-- Setting a register to its value changes nothing. -/
-theorem setReg_self {state : MachState} {r : Reg} {value : BitVec 64}
+public theorem setReg_self {state : MachState} {r : Reg} {value : BitVec 64}
     (held : state.regs r = some value) : state.setReg r value = state := by
   simp only [setReg]; congr 1; funext _; split <;> simp_all
 
 /-- An access through a register other than `sp` is at the register's value plus the offset. -/
-theorem addr_reg {state : MachState} {r : Reg} {value : BitVec 64} (notSp : r ≠ .sp)
+public theorem addr_reg {state : MachState} {r : Reg} {value : BitVec 64} (notSp : r ≠ .sp)
     (held : state.regs r = some value) (offset : Nat) :
     state.addr r offset = some (value + BitVec.ofNat 64 offset).toNat := by simp [addr, held, notSp]
 
@@ -95,25 +93,25 @@ variable {state : MachState} {base : BitVec 64} {size : Nat}
 /-! ## Runs that write registers and words -/
 
 /-- Straight code on AArch64 with what it writes. -/
-abbrev Runs :=
+public abbrev Runs :=
   target.Runs
 
 /-- Setting a register writes it. -/
-theorem writes_setReg (state : MachState) (r : Reg) (value : BitVec 64) :
+public theorem writes_setReg (state : MachState) (r : Reg) (value : BitVec 64) :
     target.Writes [r] [] state (state.setReg r value) :=
   ⟨⟨fun _ h => by simp_all, fun _ h => by
       simp only [MachState.setReg_regs]; split <;> simp_all, rfl, rfl⟩,
     fun _ _ => rfl, rfl, fun _ _ => rfl⟩
 
 /-- An instruction that sets a register other than `sp` runs straight and writes it. -/
-theorem Runs.setReg {instr : Instr} {state : MachState} {r : Reg} {value : BitVec 64}
+public theorem Runs.setReg {instr : Instr} {state : MachState} {r : Reg} {value : BitVec 64}
     (plain : target.ctl instr = .plain)
     (ran : execBasic state state.pc instr = some (state.setReg r value)) (notSp : r ≠ .sp) :
     Runs [instr] [r] [] state (state.setReg r value) :=
   ⟨.cons _ _ _ _ _ plain ran (by simp [Ne.symm notSp]) (.nil _), writes_setReg state r value⟩
 
 /-- Append a register-setting instruction to a straight run. -/
-theorem Runs.then_setReg {pre : List Instr} {regs : List Reg} {mid : MachState}
+public theorem Runs.then_setReg {pre : List Instr} {regs : List Reg} {mid : MachState}
     (run : Runs pre regs [] state mid) {instr : Instr} {r : Reg} {value : BitVec 64}
     (plain : target.ctl instr = .plain)
     (ran : execBasic mid mid.pc instr = some (mid.setReg r value)) (notSp : r ≠ .sp) :
@@ -121,7 +119,7 @@ theorem Runs.then_setReg {pre : List Instr} {regs : List Reg} {mid : MachState}
   run.append (Runs.setReg plain ran notSp)
 
 /-- A store instruction writes only the word at `addr`. -/
-theorem Runs.store {instr : Instr} {state : MachState} {addr count : Nat} {value : BitVec 64}
+public theorem Runs.store {instr : Instr} {state : MachState} {addr count : Nat} {value : BitVec 64}
     {mem : Memory} (plain : target.ctl instr = .plain) (_ : count ≤ 8)
     (stored : storeWord state.mem count addr value = some mem)
     (ran : execBasic state state.pc instr = some { state with mem }) :
@@ -137,13 +135,13 @@ theorem Runs.store {instr : Instr} {state : MachState} {addr count : Nat} {value
 
 /-- `movImm` defines no label. -/
 @[simp]
-theorem label_not_mem_movImm (dst : Reg) (value l : Nat) : Instr.label l ∉ movImm dst value := by
+public theorem label_not_mem_movImm (dst : Reg) (value l : Nat) : Instr.label l ∉ movImm dst value := by
   simp [movImm]
 
 /-! ## Constants -/
 
 /-- A `movk` at a shift sets the 16 bits of a word there, over the bits of the word below. -/
-theorem movk_chunk (word shift : Nat) :
+private theorem movk_chunk (word shift : Nat) :
     (BitVec.ofNat 64 (word % 2 ^ (16 * shift)) &&& ~~~wideMask shift) |||
         BitVec.ofNat 64 (chunk word shift * 2 ^ (16 * shift)) =
       BitVec.ofNat 64 (word % 2 ^ (16 * (shift + 1))) := by
@@ -157,7 +155,7 @@ theorem movk_chunk (word shift : Nat) :
     | (congr 1; simp only [decide_eq_decide]; omega)
 
 /-- The `movk`s from shift `shift` on build the bits of the word above those the register holds. -/
-theorem Runs.movks (dst : Reg) (word : Nat) (notSp : dst ≠ .sp) :
+private theorem Runs.movks (dst : Reg) (word : Nat) (notSp : dst ≠ .sp) :
     ∀ (count shift : Nat) (state : MachState),
       state.regs dst = some (BitVec.ofNat 64 (word % 2 ^ (16 * shift))) →
         Runs
@@ -186,7 +184,7 @@ theorem Runs.movks (dst : Reg) (word : Nat) (notSp : dst ≠ .sp) :
           (by simp) (by simp)
 
 /-- `movImm` puts the constant in the register. -/
-theorem Runs.movImm {dst : Reg} (notSp : dst ≠ .sp) (state : MachState) (value : Nat) :
+public theorem Runs.movImm {dst : Reg} (notSp : dst ≠ .sp) (state : MachState) (value : Nat) :
     Runs (movImm dst value) [dst] [] state (state.setReg dst (BitVec.ofNat 64 value)) := by
   have run :=
     (Runs.setReg (instr := .movz dst (chunk (wordOf value) 0) 0) (state := state) rfl rfl
@@ -201,14 +199,14 @@ theorem Runs.movImm {dst : Reg} (notSp : dst ≠ .sp) (state : MachState) (value
 /-! ## Words of the frame -/
 
 /-- A frame word reads as the eight bytes at `sp` plus its offset. -/
-theorem spotValue_slot (state : MachState) (offset : Nat) :
+public theorem spotValue_slot (state : MachState) (offset : Nat) :
     target.spotValue state (.slot offset) =
       (state.regs .sp).bind fun sp =>
         loadWord 64 state.mem 8 (sp + BitVec.ofNat 64 offset).toNat := by
   simp [SelTarget.spotValue, SelTarget.wordAt, SelTarget.load8, SelTarget.anyUndef]
 
 /-- A load of a frame word through `sp` sets the register to the word. -/
-theorem Runs.ldrSlot (body : InBody target base size state) {dst : Reg} (notSp : dst ≠ .sp)
+public theorem Runs.ldrSlot (body : InBody target base size state) {dst : Reg} (notSp : dst ≠ .sp)
     {offset : Nat} {value : BitVec 64} (held : target.spotValue state (.slot offset) = some value) :
     Runs [.ldr .w8 dst .sp offset] [dst] [] state (state.setReg dst value) := by
   have sp : state.regs .sp = some base := body.sp; rw [spotValue_slot, sp] at held; simp at held
@@ -220,11 +218,11 @@ theorem Runs.ldrSlot (body : InBody target base size state) {dst : Reg} (notSp :
       notSp
 
 /-- The state after a store of a word to memory at an address. -/
-def MachState.stored (state : MachState) (addr : Nat) (value : BitVec 64) : MachState :=
+@[expose] public def MachState.stored (state : MachState) (addr : Nat) (value : BitVec 64) : MachState :=
   { state with mem := state.mem.writeNat addr 8 value.toNat }
 
 /-- A store of a register to a frame word through `sp` writes it, which then reads as the value. -/
-theorem Runs.strSlot (body : InBody target base size state) {src : Reg} {value : BitVec 64}
+public theorem Runs.strSlot (body : InBody target base size state) {src : Reg} {value : BitVec 64}
     (held : state.regs src = some value) {offset : Nat} (fits : offset + 8 ≤ size) :
     Runs [.str .w8 src .sp offset] [] [base.toNat + offset] state
         (state.stored (base.toNat + offset) value) ∧
@@ -244,7 +242,7 @@ theorem Runs.strSlot (body : InBody target base size state) {src : Reg} {value :
   exact loadWord_writeNat writable value
 
 /-- A move to a register other than `sp` sets it to the source's word. -/
-theorem Runs.moveToReg (body : InBody target base size state) {dst : Reg} (notSp : dst ≠ .sp)
+public theorem Runs.moveToReg (body : InBody target base size state) {dst : Reg} (notSp : dst ≠ .sp)
     {src : Src} {value : BitVec 64} (held : target.srcValue state src = some value) :
     Runs (moveTo (.reg dst) src) [dst] [] state (state.setReg dst value) := by
   rcases src with (s | _) | imm
@@ -262,7 +260,7 @@ theorem Runs.moveToReg (body : InBody target base size state) {dst : Reg} (notSp
 
 /-- **A move puts its source's word in its destination**, writing nothing but the destination,
 and `x17` for a destination in memory. -/
-theorem moveTo_runs :
+public theorem moveTo_runs :
     ∀ base size state dst src value,
       target.InBody base size state →
         target.DstOk size dst →
@@ -308,7 +306,7 @@ theorem moveTo_runs :
   · cases held; exact via (Runs.movImm (by decide) state imm) (by simp)
 
 /-- Every instruction of a move is plain. -/
-theorem moveTo_plain (dst : Spot) (src : Src) : ∀ instr ∈ moveTo dst src, ∀ l, instr ≠ .label l :=
+public theorem moveTo_plain (dst : Spot) (src : Src) : ∀ instr ∈ moveTo dst src, ∀ l, instr ≠ .label l :=
   fun instr mem l e => by
   subst e;
   rcases dst with d | o <;> rcases src with (s | o') | imm <;> simp only [moveTo] at mem <;>
@@ -316,7 +314,7 @@ theorem moveTo_plain (dst : Spot) (src : Src) : ∀ instr ∈ moveTo dst src, �
     simp at mem
 
 /-- A move defines no label. -/
-theorem moveTo_noLabels : ∀ dst src, target.NoLabels (target.kit.moveTo dst src) :=
+public theorem moveTo_noLabels : ∀ dst src, target.NoLabels (target.kit.moveTo dst src) :=
   fun dst src instr mem l h => moveTo_plain dst src instr mem l ((target_ctl_label instr l).mp h)
 
 end Millipede.A64

@@ -12,20 +12,18 @@ public import Millipede.Target.X64.SelectCorrect
 decodes an instruction from placed code.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 /-! ## Reading placed code -/
 
 /-- Reading `count + more` bytes reads `count` bytes and then `more`. -/
-theorem readBytes_add (mem : Memory) (addr count more : Nat) :
+private theorem readBytes_add (mem : Memory) (addr count more : Nat) :
     mem.readBytes addr (count + more) =
       mem.readBytes addr count ++ mem.readBytes (addr + count) more := by
   simp [Memory.readBytes, List.range_add, Function.comp_def, Nat.add_assoc]
 
 /-- The machine fetches, at an offset of placed code that holds an encoding, what it encodes. -/
-theorem fetch_at (env : MachEnv) (state : MachState) (placement : Backend.Placement) (offset : Nat)
+public theorem fetch_at (env : MachEnv) (state : MachState) (placement : Backend.Placement) (offset : Nat)
     (bytes enc : List UInt8) (instr : MachInstr) (placed : CodePlaced env state.mem placement bytes)
     (hrip : state.rip = BitVec.ofNat 64 (placement.codeBase + offset))
     (henc : encode instr = some enc) (hlen : enc.length ≤ maxInstrLength)
@@ -68,7 +66,7 @@ theorem fetch_at (env : MachEnv) (state : MachState) (placement : Backend.Placem
 /-! ## Patching relocation fields -/
 
 /-- Writing four bytes at `offset` keeps the length and every byte outside the field. -/
-theorem patch_preserves (bytes field : List UInt8) (offset : Nat) (hfield : field.length = 4)
+public theorem patch_preserves (bytes field : List UInt8) (offset : Nat) (hfield : field.length = 4)
     (hfit : offset + 4 ≤ bytes.length) :
     (bytes.take offset ++ field ++ bytes.drop (offset + 4)).length = bytes.length ∧
       ∀ p,
@@ -91,7 +89,7 @@ theorem patch_preserves (bytes field : List UInt8) (offset : Nat) (hfield : fiel
     congr 1; simp [hfield]; omega
 
 /-- A fold of patches that each keep the bytes outside their field keeps those bytes. -/
-theorem foldlM_patch (f : List UInt8 → AsmReloc → Option (List UInt8))
+public theorem foldlM_patch (f : List UInt8 → AsmReloc → Option (List UInt8))
     (hf :
       ∀ bytes reloc out,
         f bytes reloc = some out →
@@ -117,7 +115,7 @@ theorem foldlM_patch (f : List UInt8 → AsmReloc → Option (List UInt8))
 /-! ## Plain instructions -/
 
 /-- A plain instruction other than `ret` runs alike whatever address it falls through to. -/
-theorem execPlain_rip (state : MachState) (next next' : BitVec 64) (instr : Instr)
+public theorem execPlain_rip (state : MachState) (next next' : BitVec 64) (instr : Instr)
     (hret : instr ≠ .ret) :
     execPlain state next' instr =
       (execPlain state next instr).map fun t => { t with rip := next' } := by
@@ -132,7 +130,7 @@ theorem execPlain_rip (state : MachState) (next next' : BitVec 64) (instr : Inst
 /-! ## The checked layout -/
 
 /-- The layout the assembler checks, as separate facts. This is proof-only evidence. -/
-structure AsmOut.Layout (out : AsmOut) (instrs : List Instr) : Prop where
+public structure AsmOut.Layout (out : AsmOut) (instrs : List Instr) : Prop where
   /-- one offset for each instruction and one for the end -/
   length : out.offsets.length = instrs.length + 1
   /-- the last offset is the end of the bytes -/
@@ -148,7 +146,7 @@ structure AsmOut.Layout (out : AsmOut) (instrs : List Instr) : Prop where
   labelsNodup : (out.labels.map (·.label)).Nodup
 
 /-- The assembler's check gives the layout. -/
-theorem AsmOut.layout_of_holds (out : AsmOut) (instrs : List Instr) (h : out.holds instrs = true) :
+public theorem AsmOut.layout_of_holds (out : AsmOut) (instrs : List Instr) (h : out.holds instrs = true) :
     out.Layout instrs := by
   simp only [AsmOut.holds, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
     List.mem_range] at h
@@ -158,7 +156,7 @@ theorem AsmOut.layout_of_holds (out : AsmOut) (instrs : List Instr) (h : out.hol
   rwa [List.getD_eq_getElem?_getD, hget, Option.getD_some] at this
 
 /-- The offsets increase along the instructions, as the check of each instruction says. -/
-theorem AsmOut.Layout.mono {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs)
+public theorem AsmOut.Layout.mono {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs)
     (i j : Nat) (hij : i ≤ j) (hj : j ≤ instrs.length) :
     out.offsets.getD i 0 ≤ out.offsets.getD j 0 := by
   -- an instruction laid out between two offsets has the first at most the second
@@ -177,12 +175,12 @@ theorem AsmOut.Layout.mono {out : AsmOut} {instrs : List Instr} (layout : out.La
         (instrOk_le _ _ _ (layout.instrOk (i + gap) instrs[i + gap] (List.getElem?_eq_getElem hlt)))
 
 /-- Every offset is within the bytes. -/
-theorem AsmOut.Layout.le_length {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs)
+public theorem AsmOut.Layout.le_length {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs)
     (i : Nat) (hi : i ≤ instrs.length) : out.offsets.getD i 0 ≤ out.bytes.length :=
   layout.last ▸ layout.mono i instrs.length hi (Nat.le_refl _)
 
 /-- Each relocation is one an instruction asks for, its field within that instruction's bytes. -/
-theorem AsmOut.Layout.reloc_field {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs)
+public theorem AsmOut.Layout.reloc_field {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs)
     (reloc : AsmReloc) (hmem : reloc ∈ out.relocs) :
     ∃ index instr,
       instrs[index]? = some instr ∧
@@ -200,7 +198,7 @@ theorem AsmOut.Layout.reloc_field {out : AsmOut} {instrs : List Instr} (layout :
     omega
 
 /-- Each relocation's field lies within the bytes. -/
-theorem AsmOut.Layout.reloc_fit {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs) :
+public theorem AsmOut.Layout.reloc_fit {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs) :
     ∀ reloc ∈ out.relocs, reloc.offset + 4 ≤ out.bytes.length := fun reloc hmem => by
   obtain ⟨index, _, hget, -, -, hend⟩ := layout.reloc_field reloc hmem
   have :=
@@ -210,7 +208,7 @@ theorem AsmOut.Layout.reloc_fit {out : AsmOut} {instrs : List Instr} (layout : o
   omega
 
 /-- In a list of labels with no label twice, looking a listed label up finds its entry. -/
-theorem find_label (labels : List LabelOffset) (nodup : (labels.map (·.label)).Nodup)
+private theorem find_label (labels : List LabelOffset) (nodup : (labels.map (·.label)).Nodup)
     (entry : LabelOffset) (hmem : entry ∈ labels) :
     labels.find? (·.label == entry.label) = some entry := by
   induction labels with
@@ -225,7 +223,7 @@ theorem find_label (labels : List LabelOffset) (nodup : (labels.map (·.label)).
       simp only [List.find?_cons, hlabel, ih nodup.2 hrest]
 
 /-- A jump's label is found at the offset of the instruction `label`. -/
-theorem AsmOut.Layout.label_offset {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs)
+public theorem AsmOut.Layout.label_offset {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs)
     (label target : Nat) (htarget : instrs[target]? = some (.label label)) :
     out.labels.find? (·.label == label) = some { label, offset := out.offsets.getD target 0 } := by
   have hok := layout.instrOk target _ htarget

@@ -11,14 +11,12 @@ public import Millipede.Backend.FixedAsmRuns
 step `stepCode` takes; `step_at` fetches an instruction without a relocation.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 open Millipede.Backend
 
 /-- A patch keeps the length and every byte outside its field. -/
-theorem patchStep_keeps (placement : Placement) :
+public theorem patchStep_keeps (placement : Placement) :
     ∀ bytes reloc out,
       patchStep placement bytes reloc = some out →
         reloc.offset + 4 ≤ bytes.length →
@@ -30,7 +28,7 @@ theorem patchStep_keeps (placement : Placement) :
   exact patch_preserves bytes _ reloc.offset (by simp [Memory.natBytes]) hfit
 
 /-- Patching keeps the length of the bytes and every byte outside all the relocations' fields. -/
-theorem patched_keeps {instrs : List Instr} {asm : AsmOut} {placement : Placement}
+public theorem patched_keeps {instrs : List Instr} {asm : AsmOut} {placement : Placement}
     {bytes : List UInt8} (layout : asm.Layout instrs)
     (patched : patchedBytes placement asm = some bytes) (p : Nat)
     (hp : ∀ reloc ∈ asm.relocs, p < reloc.offset ∨ reloc.offset + 4 ≤ p) :
@@ -39,7 +37,7 @@ theorem patched_keeps {instrs : List Instr} {asm : AsmOut} {placement : Placemen
     hp
 
 /-- Patching keeps the length and the bytes of an instruction that asks for no relocation. -/
-theorem patched_slice {instrs : List Instr} {asm : AsmOut} {placement : Placement}
+private theorem patched_slice {instrs : List Instr} {asm : AsmOut} {placement : Placement}
     {bytes : List UInt8} (layout : asm.Layout instrs)
     (patched : patchedBytes placement asm = some bytes) {pc : Nat} {instr : Instr}
     (hget : instrs[pc]? = some instr) (noReloc : relocAt instr (asm.offsets.getD pc 0) = none) :
@@ -73,7 +71,7 @@ theorem patched_slice {instrs : List Instr} {asm : AsmOut} {placement : Placemen
   · rfl
 
 /-- At an instruction with no relocation and no label, the machine runs what it stands for. -/
-theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement : Placement}
+public theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement : Placement}
     {bytes : List UInt8} {state : MachState} {pc : Nat} {instr : Instr} {expected : MachInstr}
     (layout : asm.Layout instrs) (hpatch : patchedBytes placement asm = some bytes)
     (hplaced : CodePlaced env state.mem placement bytes) (hrun : state.exitStatus = none)
@@ -101,13 +99,13 @@ theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement 
   · cases hok
 
 /-- The index `labelIndex` finds holds the label. -/
-theorem labelIndex_get (code : List Instr) (label target : Nat)
+private theorem labelIndex_get (code : List Instr) (label target : Nat)
     (h : labelIndex code label = some target) : code[target]? = some (.label label) := by
   obtain ⟨hlt, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.mp h
   simpa [List.getElem?_eq_getElem hlt] using hp
 
 /-- An assembled function, patched and placed at its address. This is proof-only evidence. -/
-structure AssembledAt (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
+public structure AssembledAt (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (bytes : List UInt8) (mem : Memory) : Prop where
   /-- the assembler accepted the instructions -/
   assembled : assemble instrs = .ok asm
@@ -120,7 +118,7 @@ structure AssembledAt (env : MachEnv) (placement : Placement) (instrs : List Ins
 
 /-- **The assembler's bytes run as its instructions do.** From the offset of the instruction of
 index `pc`, the machine takes the step `stepCode` takes, in at most one step. -/
-theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
+public theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (bytes : List UInt8) (state : MachState) (pc : Nat) (next : CodeStep)
     (code : AssembledAt env placement instrs asm bytes state.mem) (hrun : state.exitStatus = none)
     (hrip : state.rip = BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD pc 0))
@@ -182,7 +180,7 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
       simp only [exec]; rw [execPlain_rip state state.rip _ _ (by simp), hafter]; rfl
 
 /-- A fold that succeeds applies its step successfully to every element, at some point. -/
-theorem foldlM_some_mem {α β : Type} (f : β → α → Option β) :
+public theorem foldlM_some_mem {α β : Type} (f : β → α → Option β) :
     ∀ (xs : List α) (init result : β),
       xs.foldlM f init = some result → ∀ x ∈ xs, ∃ b out, f b x = some out
   | [], _, _, _, _, hx => by cases hx
@@ -191,7 +189,7 @@ theorem foldlM_some_mem {α β : Type} (f : β → α → Option β) :
     exact (List.mem_cons.mp hx).elim (· ▸ ⟨init, _, hy⟩) (foldlM_some_mem f rest _ result h x)
 
 /-- The relocation of a `call` of an assembled function patches the field after its opcode. -/
-theorem AsmOut.Layout.call_reloc {asm : AsmOut} {instrs : List Instr} (layout : asm.Layout instrs)
+public theorem AsmOut.Layout.call_reloc {asm : AsmOut} {instrs : List Instr} (layout : asm.Layout instrs)
     {index : Nat} {sym : String} (hget : instrs[index]? = some (.call sym)) :
     { offset := asm.offsets.getD index 0 + 1, symbol := sym, kind := .pc32, addend := -4 } ∈
       asm.relocs := by

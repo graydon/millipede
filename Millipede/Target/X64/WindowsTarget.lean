@@ -12,8 +12,6 @@ import Millipede.Link.Realise
 # Windows target lifting and runtime service stub realisation
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 open Millipede.Backend
@@ -22,11 +20,11 @@ open Millipede.Core
 /-! ## Target lifting and Windows step laws -/
 
 /-- No loaded PE import entry lies inside `[addr, addr + count)`. -/
-def windowsImportFree (imports : List Loader.LoadedImport) (addr count : Nat) : Bool :=
+@[expose] public def windowsImportFree (imports : List Loader.LoadedImport) (addr count : Nat) : Bool :=
   imports.all fun imp => !Backend.inRange addr count (BitVec.ofNat 64 imp.entry).toNat
 
 /-- On any import-free code range `[addr, addr + count)`, `windowsStep` equals `X64.step`. -/
-theorem windowsStep_eq_step {env : MachEnv} {loaded : Loader.Loaded} {state : MachState}
+private theorem windowsStep_eq_step {env : MachEnv} {loaded : Loader.Loaded} {state : MachState}
     {addr count : Nat} (hfree : windowsImportFree loaded.imports addr count = true)
     (hlo : addr ≤ state.rip.toNat) (hhi : state.rip.toNat < addr + count) :
     windowsStep env loaded state = step env state := by
@@ -44,7 +42,7 @@ theorem windowsStep_eq_step {env : MachEnv} {loaded : Loader.Loaded} {state : Ma
     simp [hnone]
 
 /-- Selection target for `x86_64-windows` whose execution steps via `windowsStep`. -/
-def windowsTarget : Backend.SelTarget :=
+@[expose] public def windowsTarget : Backend.SelTarget :=
   { X64.target with
     Env := MachEnv × Loader.Loaded
     oracle := fun env => env.1.oracle
@@ -56,7 +54,7 @@ def windowsTarget : Backend.SelTarget :=
     step := fun env state => windowsStep env.1 env.2 state }
 
 /-- Any placed code under `windowsTarget` is placed under `X64.target` on an import-free range. -/
-theorem placed_toX64 {env : windowsTarget.Env} {placement : Placement} {instrs : List Instr}
+private theorem placed_toX64 {env : windowsTarget.Env} {placement : Placement} {instrs : List Instr}
     {asm : AsmOut} {mem : Memory} (placed : windowsTarget.Placed env placement instrs asm mem) :
     X64.target.Placed env.1 placement instrs asm mem ∧
       ∃ bytes,
@@ -88,7 +86,7 @@ private theorem enc_pos' {i : MachInstr} {e : List UInt8} (h : encode i = some e
     | ((try cases h); try subst_vars)
   all_goals (try simp [regForm, Prefix.bytes, leBytes, leSigned, leaRelPrefix]; try omega)
 
-theorem placed_rip_eq_step {env : windowsTarget.Env} {placement : Placement} {instrs : List Instr}
+private theorem placed_rip_eq_step {env : windowsTarget.Env} {placement : Placement} {instrs : List Instr}
     {asm : AsmOut} {state : MachState} {i : Nat} {instr : Instr}
     (placed : windowsTarget.Placed env placement instrs asm state.mem)
     (hget : instrs[i]? = some instr) (hnl : ∀ l, instr ≠ .label l)
@@ -126,7 +124,7 @@ theorem placed_rip_eq_step {env : windowsTarget.Env} {placement : Placement} {in
       (by
         rw [hripNat]; omega)
 
-theorem labelIndex_pt (instrs : List Instr) (l : Nat) :
+public theorem labelIndex_pt (instrs : List Instr) (l : Nat) :
     windowsTarget.labelIndex instrs l = X64.target.labelIndex instrs l := by
   simp only [SelTarget.labelIndex]; congr 1; funext instr; cases instr <;> rfl
 
@@ -183,7 +181,7 @@ private theorem stepCode_ofX64 {instrs : List Instr} {pc : Nat} {state : MachSta
 
 /-- Each assembled instruction of `windowsTarget` runs as `stepCode` in at
   most one `windowsStep`. -/
-theorem windows_codeStep {env : windowsTarget.Env} {placement : Backend.Placement}
+public theorem windows_codeStep {env : windowsTarget.Env} {placement : Backend.Placement}
     {instrs : List Instr} {asm : Backend.AsmOut} {state : MachState} {pc : Nat}
     {next : windowsTarget.CodeStep}
     (placed : windowsTarget.Placed env placement instrs asm state.mem)
@@ -264,7 +262,7 @@ private theorem memKept_of_kernel32Call {env : MachEnv} {handles : List Nat} {sy
             simp [hne.2.1, hne.2.2.1] at rest
 
 /-- Machine laws for `windowsTarget`, lifted directly from `X64.Sel.laws`. -/
-theorem windows_laws : windowsTarget.Laws where
+public theorem windows_laws : windowsTarget.Laws where
   pc_withPc := X64.Sel.laws.pc_withPc
   regs_withPc := X64.Sel.laws.regs_withPc
   mem_withPc := X64.Sel.laws.mem_withPc
@@ -339,7 +337,7 @@ private theorem lift_straight :
     @SelTarget.Straight.cons windowsTarget instr rest s mid final hctl hexec hsp
       (lift_straight hrest)
 
-theorem lift_runsIn :
+public theorem lift_runsIn :
     ∀ {low high : Nat} {code : List Instr} {s next : MachState},
       X64.target.RunsIn low high code s next → windowsTarget.RunsIn low high code s next
   | _, _, _, _, _, .nil s hsp => @SelTarget.RunsIn.nil windowsTarget _ _ s hsp
@@ -421,7 +419,7 @@ private theorem placed_step_eq {env : windowsTarget.Env} {pl instrs asm state i 
 
 /-- Instruction-selection pattern correctness for `windowsTarget`,
   lifted from `X64.Sel.patterns`. -/
-theorem windows_patterns : windowsTarget.Patterns where
+public theorem windows_patterns : windowsTarget.Patterns where
   moveTo_runs base size state dst src v hin hdst hscr hval := by
     rw [dstOk_eq] at hdst; rw [srcValue_eq] at hval
     obtain ⟨n, hst, hv, r, hw, hr⟩ :=
@@ -545,13 +543,13 @@ theorem windows_patterns : windowsTarget.Patterns where
     exact ⟨hx, hpc', final, lift_straight hst, hrest⟩
 
 /-- Instruction selection correctness within a step bound on `windowsTarget`. -/
-theorem windows_select_within : windowsTarget.SelectCorrectWithin :=
+public theorem windows_select_within : windowsTarget.SelectCorrectWithin :=
   Backend.select_correct_within windowsTarget windows_laws windows_patterns
 
 /-! ## Events and runtime service stub realisation -/
 
 /-- Every step of `windowsStep` under `SyscallSpec.linux` appends valid `StepEvents` to `world`. -/
-theorem windowsStep_events {env : MachEnv} (hs : env.syscalls = SyscallSpec.linux)
+public theorem windowsStep_events {env : MachEnv} (hs : env.syscalls = SyscallSpec.linux)
     {loaded : Loader.Loaded} {state next : MachState}
     (stepped : windowsStep env loaded state = some next) :
     state.exitStatus = none ∧
@@ -655,19 +653,19 @@ theorem windowsStep_events {env : MachEnv} (hs : env.syscalls = SyscallSpec.linu
                 simp [hne.2.1, hne.2.2.1] at rest
 
 /-- An ended Windows process takes no step. -/
-theorem windowsStep_ended {env : MachEnv} {loaded : Loader.Loaded} {state : MachState}
+public theorem windowsStep_ended {env : MachEnv} {loaded : Loader.Loaded} {state : MachState}
     (halted : state.exitStatus.isSome = true) : windowsStep env loaded state = none := by
   simp [windowsStep, halted]
 
 /-- Map a Windows runtime function name (`__mp_read`, `__mp_write`, `__mp_exit`) to its Linux
 syscall number (`0`, `1`, `60`). -/
-def windowsService (sym : String) : Option Nat :=
+@[expose] public def windowsService (sym : String) : Option Nat :=
   ((Os.windows.serviceCalls.getD []).find? (·.2 == sym)).map (·.1)
 
 /-- Runtime call semantics seen on Windows: the three runtime functions resolve to Linux syscalls on
 `oracle` when `read`/`write` use standard streams (`fd < 3`) and 32-bit lengths (`len < 2^32`),
 while all other symbols defer to `calls`. -/
-def windowsServiceCalls (oracle : Oracle) (calls : CallEnv 64) (sym : String) (world : World)
+@[expose] public def windowsServiceCalls (oracle : Oracle) (calls : CallEnv 64) (sym : String) (world : World)
     (args : List (BitVec 64)) (mem : Memory) : Option (CallOutcome 64) :=
   match windowsService sym with
   | some number =>
@@ -680,7 +678,7 @@ def windowsServiceCalls (oracle : Oracle) (calls : CallEnv 64) (sym : String) (w
 
 /-- Evidence that a runtime function (`__mp_read`, `__mp_write`, or `__mp_exit`) is placed in
 `code` at `placement.codeBase` and its kernel32 calls resolve to `loaded.imports`. -/
-structure RuntimeStubPlaced (loaded : Loader.Loaded) (code : List CodePiece) (placement : Placement)
+public structure RuntimeStubPlaced (loaded : Loader.Loaded) (code : List CodePiece) (placement : Placement)
     (number : Nat) where
   symbol : String
   instrs : List Instr
@@ -710,7 +708,7 @@ private theorem windowsRun_eq_stepN (env : MachEnv) (loaded : Loader.Loaded) :
 /-- Calling a placed Windows runtime function realises the corresponding Linux syscall within 25
 steps on `windowsStep`, provided `oracle` returns 32-bit counts for `read`/`write`, `need ≥ 136`,
 and `loaded.stdHandles` are 64-bit. -/
-theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
+public theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
     (hs : env.syscalls = SyscallSpec.linux) (hnoC : env.cEntries = [])
     (hhandles :
       loaded.stdHandles.length = 3 ∧ loaded.stdHandles.Nodup ∧ ∀ h ∈ loaded.stdHandles, h < 2 ^ 64)

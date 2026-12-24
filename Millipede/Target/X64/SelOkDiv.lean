@@ -13,8 +13,6 @@ the divisor is -1 and 1 otherwise, so that `idiv` never divides by -1 and never 
 quotient by -1 is the negation, which wraps for the smallest integer as Lin's does.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64.Sel
 
 open Millipede.Backend
@@ -23,7 +21,7 @@ open Millipede.Lin (Loc)
 open Millipede.Flat (BinOp)
 
 /-- The save slots of `rax` and `rdx` are the first and third, inside the frame when it has them. -/
-theorem saveOffset_ok (ctx : SelCtx) (hwb : ctx.frame.wordBytes = 8)
+private theorem saveOffset_ok (ctx : SelCtx) (hwb : ctx.frame.wordBytes = 8)
     (slots : ctx.frame.saveSlots = saveOrder.length) :
     saveOffset ctx .rax = 8 * ctx.frame.outArgWords ∧
       saveOffset ctx .rdx = 8 * ctx.frame.outArgWords + 16 ∧
@@ -37,7 +35,7 @@ theorem saveOffset_ok (ctx : SelCtx) (hwb : ctx.frame.wordBytes = 8)
   omega
 
 /-- What `run_saves` starts from. This is proof-only evidence. -/
-structure SavesReady (ctx : SelCtx) (base : BitVec 64) (kept : List Reg) (state : MachState) :
+private structure SavesReady (ctx : SelCtx) (base : BitVec 64) (kept : List Reg) (state : MachState) :
     Prop where
   /-- the state is in the body of the frame -/
   body : target.InBody base ctx.frame.stackBytes state
@@ -60,7 +58,7 @@ private theorem writes_raxRdx_r11 (m : MachState) (a d v : BitVec 64) (fl : Flag
     (by simp) (by simp)
 
 /-- **Storing registers to their save slots** leaves their words there, writing only the slots. -/
-theorem run_saves (ctx : SelCtx) (base : BitVec 64) :
+private theorem run_saves (ctx : SelCtx) (base : BitVec 64) :
     ∀ (kept : List Reg) (state : MachState),
       SavesReady ctx base kept state →
         ∃ next,
@@ -114,7 +112,7 @@ theorem run_saves (ctx : SelCtx) (base : BitVec 64) :
     · rw [values r' h, writes_kept writes1 (by simp)]
 
 /-- **Loading registers back from their save slots** gives each its word, writing only them. -/
-theorem run_restores (ctx : SelCtx) (value : Reg → BitVec 64) :
+private theorem run_restores (ctx : SelCtx) (value : Reg → BitVec 64) :
     ∀ (kept : List Reg) (state : MachState),
       (∀ r ∈ kept, r ≠ .rsp) →
         kept.Nodup →
@@ -143,7 +141,7 @@ theorem run_restores (ctx : SelCtx) (value : Reg → BitVec 64) :
     · exact held r' h
 
 /-- How `stepCode` steps at a label and at a conditional jump. -/
-theorem stepCode_label_jcc {code : List Instr} {pc l : Nat} (state : MachState) :
+private theorem stepCode_label_jcc {code : List Instr} {pc l : Nat} (state : MachState) :
     (code[pc]? = some (.label l) → target.stepCode code pc state = some ⟨pc + 1, state⟩) ∧
       ∀ {cond : Cond},
         code[pc]? = some (.jcc cond l) →
@@ -156,26 +154,26 @@ theorem stepCode_label_jcc {code : List Instr} {pc l : Nat} (state : MachState) 
       unfold SelTarget.stepCode; rw [h']; rfl
 
 /-- A kept register of a pattern on `rax` and `rdx` is one of them, and is live after it. -/
-theorem mem_wideKept {ctx : SelCtx} {pc : Nat} {dst : Spot} {r : Reg}
+private theorem mem_wideKept {ctx : SelCtx} {pc : Nat} {dst : Spot} {r : Reg}
     (h : r ∈ wideKept ctx pc dst) : (r = .rax ∨ r = .rdx) ∧ ctx.keeps pc dst r = true := by
   simpa [wideKept] using List.mem_filter.mp h
 
 /-- A kept register of a pattern on `rax` and `rdx` is neither `r11` nor `rsp`. -/
-theorem wideKept_ne {ctx : SelCtx} {pc : Nat} {dst : Spot} {r : Reg} (h : r ∈ wideKept ctx pc dst) :
+private theorem wideKept_ne {ctx : SelCtx} {pc : Nat} {dst : Spot} {r : Reg} (h : r ∈ wideKept ctx pc dst) :
     r ≠ .r11 ∧ r ≠ .rsp := by rcases (mem_wideKept h).1 with rfl | rfl <;> decide
 
 /-- No register is kept twice. -/
-theorem wideKept_nodup (ctx : SelCtx) (pc : Nat) (dst : Spot) : (wideKept ctx pc dst).Nodup :=
+private theorem wideKept_nodup (ctx : SelCtx) (pc : Nat) (dst : Spot) : (wideKept ctx pc dst).Nodup :=
   List.filter_sublist.nodup (by decide)
 
 /-- The words of the save slots of the kept registers of a pattern on `rax` and `rdx`. -/
-def wideWords (ctx : SelCtx) (base : BitVec 64) (pc : Nat) (dst : Spot) : List Nat :=
+private def wideWords (ctx : SelCtx) (base : BitVec 64) (pc : Nat) (dst : Spot) : List Nat :=
   (wideKept ctx pc dst).map fun r => base.toNat + saveOffset ctx r
 
 /-- What the start of a pattern on `rax` and `rdx` leaves: the right operand's word in `r11`, the
 left's in `rax`, and each kept register's word in its save slot, with only those and `rdx`
 written. This is proof-only evidence. -/
-structure WideStarted (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) (x y : BitVec 64)
+private structure WideStarted (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) (x y : BitVec 64)
     (state m : MachState) : Prop where
   /-- only `r11`, `rax`, `rdx` and the save slots of the kept registers are written -/
   writes : target.Writes ([.r11, .rax, .rdx] : List Reg) (wideWords ctx base pc dst) state m
@@ -187,7 +185,7 @@ structure WideStarted (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) 
   saved : ∀ r ∈ wideKept ctx pc dst, target.spotValue m (.slot (saveOffset ctx r)) = state.regs r
 
 /-- **The start of a pattern on `rax` and `rdx` runs**, as `WideStarted` says. -/
-theorem wide_start {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
+private theorem wide_start {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64} (hwb : ctx.frame.wordBytes = 8)
     (body : target.InBody base ctx.frame.stackBytes state)
     (operands : Operands ctx lhs rhs x y state)
@@ -246,7 +244,7 @@ theorem wide_start {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachSta
 /-- **The end of a pattern on `rax` and `rdx` runs**: from a state that wrote only `r11`, `rax`,
 `rdx` and the save slots, with the result in `r11` and each kept register's word in its slot,
 loading the kept registers back writes as a pattern may and keeps the result. -/
-theorem wide_restore {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state t : MachState} {dst : Spot}
+private theorem wide_restore {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state t : MachState} {dst : Spot}
     {regs : List Reg} {value : BitVec 64}
     (kept : target.KeptHeld ctx pc dst state ∧ ctx.frame.saveSlots = saveOrder.length)
     (writesT : target.Writes regs (wideWords ctx base pc dst) state t)
@@ -304,7 +302,7 @@ private theorem wide_saved_kept {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {ds
 /-- A division instruction `divI` that leaves the quotient `q` and remainder `r` of the words `x`
 and `y` in `rax` and `rdx` when `y` is not zero, writing nothing else. This is proof-only
 evidence. -/
-structure Divides (divI : Instr) (x y q r : BitVec 64) : Prop where
+private structure Divides (divI : Instr) (x y q r : BitVec 64) : Prop where
   /-- the instruction leaves `rsp` alone -/
   keeps : keepsRsp divI = true
   /-- the instruction divides -/
@@ -321,7 +319,7 @@ structure Divides (divI : Instr) (x y q r : BitVec 64) : Prop where
 /-- **A division pattern** puts its value in the destination, giving back `rax` and `rdx`: the code
 `pre` puts the dividend `x` in `rax` and the divisor `y` in `r11`, a divisor of zero jumps over the
 division `divI` with `r11` as the result, and otherwise `divI` divides. -/
-theorem div_runs {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state m3 : MachState} {dst : Loc Reg}
+private theorem div_runs {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state m3 : MachState} {dst : Loc Reg}
     {x y q r : BitVec 64} {pre : List Instr} {divI : Instr} (remainder : Bool)
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
     (kept : target.KeptHeld ctx pc (ctx.spot dst) state ∧ ctx.frame.saveSlots = saveOrder.length)
@@ -467,28 +465,28 @@ theorem div_runs {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state m3 : MachSt
 /-! ## Signed division -/
 
 /-- 1 when a divisor is -1 and 0 otherwise, which `setcc e` leaves after `cmp r11, -1`. -/
-def minusOne (y : BitVec 64) : BitVec 64 :=
+private def minusOne (y : BitVec 64) : BitVec 64 :=
   if y = BitVec.allOnes 64 then 1 else 0
 
 /-- The factor `signFix` multiplies both operands by: -1 for a divisor of -1 and 1 otherwise. -/
-def signFactor (y : BitVec 64) : BitVec 64 :=
+private def signFactor (y : BitVec 64) : BitVec 64 :=
   ~~~(minusOne y + minusOne y) + BitVec.ofInt 64 2
 
 /-- -1 negated is 1. -/
-theorem neg_allOnes : -BitVec.allOnes 64 = 1#64 := by decide
+private theorem neg_allOnes : -BitVec.allOnes 64 = 1#64 := by decide
 
 /-- A signed division by -1 negates. -/
-theorem sdiv_allOnes (x : BitVec 64) : x.sdiv (BitVec.allOnes 64) = -x := by
+private theorem sdiv_allOnes (x : BitVec 64) : x.sdiv (BitVec.allOnes 64) = -x := by
   rw [BitVec.sdiv_eq, BitVec.msb_allOnes (by decide), neg_allOnes];
   cases x.msb <;> simp [BitVec.udiv_one]
 
 /-- A signed remainder by -1 is zero. -/
-theorem srem_allOnes (x : BitVec 64) : x.srem (BitVec.allOnes 64) = 0 := by
+private theorem srem_allOnes (x : BitVec 64) : x.srem (BitVec.allOnes 64) = 0 := by
   rw [BitVec.srem_eq, BitVec.msb_allOnes (by decide), neg_allOnes];
   cases x.msb <;> simp [BitVec.umod_one]
 
 /-- **After `signFix`, the zero test and `idiv` give Lin's signed quotient or remainder.** -/
-theorem signFix_value (x y : BitVec 64) (remainder : Bool) :
+private theorem signFix_value (x y : BitVec 64) (remainder : Bool) :
     (if y * signFactor y = 0 then 0
       else
         if remainder then (x * signFactor y).srem (y * signFactor y)
@@ -511,13 +509,13 @@ theorem signFix_value (x y : BitVec 64) (remainder : Bool) :
     cases remainder <;> simp [factor, BinOp.eval]
 
 /-- `cmp r11, -1` sets the zero flag exactly when the divisor is -1, in `simp`'s normal form. -/
-theorem cmp_allOnes_zf (y : BitVec 64) :
+private theorem cmp_allOnes_zf (y : BitVec 64) :
     y - 18446744073709551615#64 = 0#64 ↔ y = BitVec.allOnes 64 := by
   simp [BitVec.toNat_eq, BitVec.toNat_sub]; omega
 
 /-- **`signFix` runs**: from a started pattern on `x` and `y`, it leaves one on both multiplied by
 `signFactor y`, writing only `rdx`, `rax` and `r11`. -/
-theorem sign_fix {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state m : MachState} {dst : Spot}
+private theorem sign_fix {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state m : MachState} {dst : Spot}
     {x y : BitVec 64} (body : target.InBody base ctx.frame.stackBytes state)
     (start : WideStarted ctx pc base dst x y state m) :
     ∃ m',
@@ -552,12 +550,12 @@ theorem sign_fix {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state m : MachSta
     MachState.setReg, m', fix, factor, signFactor, minusOne, overflow, cmp_allOnes_zf]
 
 /-- `div` divides, unsigned. -/
-theorem div_divides (x y : BitVec 64) : Divides (.div .r11) x y (x / y) (x % y) :=
+private theorem div_divides (x y : BitVec 64) : Divides (.div .r11) x y (x / y) (x % y) :=
   ⟨rfl, fun m hx hy nz => by
     have nz : ¬y = 0#64 := nz; simp [execPlain, hx, hy, nz]⟩
 
 /-- `cqo; idiv` divides, signed, when the divisor is not -1. -/
-theorem idiv_divides {x y : BitVec 64} (notMinus : y ≠ BitVec.allOnes 64) :
+private theorem idiv_divides {x y : BitVec 64} (notMinus : y ≠ BitVec.allOnes 64) :
     Divides (.idiv .r11) x y (x.sdiv y) (x.srem y) :=
   ⟨rfl, fun m hx hy nz => by
     have nz : ¬y = 0#64 := nz
@@ -565,7 +563,7 @@ theorem idiv_divides {x y : BitVec 64} (notMinus : y ≠ BitVec.allOnes 64) :
     simp [execPlain, MachState.idiv, hx, hy, nz, notMinus]⟩
 
 /-- **The division pattern** puts Lin's value in the destination, giving back `rax` and `rdx`. -/
-theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
+public theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64} (signed remainder : Bool)
     (hwb : ctx.frame.wordBytes = 8) (body : target.InBody base ctx.frame.stackBytes state)
     (ok : target.LocOk ctx.frame dst) (operands : Operands ctx lhs rhs x y state)
@@ -598,7 +596,7 @@ theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
 
 /-- **The pattern of the high word of a product** puts Lin's value in the destination, giving back
 `rax` and `rdx`. -/
-theorem bin_mulhu {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
+public theorem bin_mulhu {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64} (hwb : ctx.frame.wordBytes = 8)
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
     (operands : Operands ctx lhs rhs x y state)

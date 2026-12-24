@@ -12,8 +12,6 @@ parallel move of the arguments to `a0` to `a5`, then `movImm` of the number into
 define no label, from the `NoLabel` lemmas of each piece.
 -/
 
-@[expose] public section
-
 namespace Millipede.RV64
 
 open Millipede.Lin (Loc)
@@ -21,7 +19,7 @@ open Millipede.Backend (SelTarget Spot Src wordOf regMoves Move)
 
 /-- What `syscallSetup` accepts: a constant number of the model, with as many arguments as it
 takes, and moves of them that `parallelMove` makes. -/
-theorem syscallSetup_ok {ctx : SelCtx} {args : List Src} {code : List Instr}
+private theorem syscallSetup_ok {ctx : SelCtx} {args : List Src} {code : List Instr}
     (h : syscallSetup ctx args = .ok code) :
     ∃ number rest native argCode,
       args = .imm number :: rest ∧
@@ -38,13 +36,13 @@ theorem syscallSetup_ok {ctx : SelCtx} {args : List Src} {code : List Instr}
   exact ⟨number, rest, native, _, rfl, hn, same ▸ ha, hm, h.symm⟩
 
 /-- RISC-V's moves run, as the parallel move needs. -/
-theorem moveLaws : target.MoveLaws :=
+private theorem moveLaws : target.MoveLaws :=
   ⟨moveTo_runs, by decide, by decide, by decide, by decide⟩
 
 /-- **The setup of a system call** puts its arguments in `a0` to `a5` and the model's number in
 `a7`, where `ecall` reads them, writing only those, which are in the save order, and scratch
 registers. -/
-theorem setup_runs :
+public theorem setup_runs :
     ∀ (ctx : SelCtx) base state (args : List (Lin.Operand (Loc Reg))) code vals,
       ctx.frame.wordBytes = target.wordBytes →
         target.kit.syscallSetup ctx (args.map ctx.src) = .ok code →
@@ -69,18 +67,18 @@ theorem setup_runs :
 /-! ## Labels -/
 
 @[simp]
-theorem toReg_noLabel (scratch : Reg) (src : Src) : NoLabel (toReg scratch src).code := by
+private theorem toReg_noLabel (scratch : Reg) (src : Src) : NoLabel (toReg scratch src).code := by
   unfold toReg; split <;> (try split) <;> simp
 
 @[simp]
-theorem moveSp_noLabel (down : Bool) (bytes : Nat) : NoLabel (moveSp down bytes) := by
+public theorem moveSp_noLabel (down : Bool) (bytes : Nat) : NoLabel (moveSp down bytes) := by
   unfold moveSp; split <;> (try split) <;> simp
 
 @[simp]
 private theorem finish_noLabel (dst : Spot) : NoLabel (finish dst) := by simp [finish]
 
 /-- **A binary operation defines no label of its own**, as RISC-V's patterns define none. -/
-theorem bin_labels :
+public theorem bin_labels :
     ∀ (ctx : SelCtx) pc dst op lhs rhs,
       ∀ instr ∈ target.kit.bin ctx pc dst op lhs rhs,
         ∀ l, target.ctl instr = .label l → l = ctx.freshBase + pc := by
@@ -94,7 +92,7 @@ theorem bin_labels :
         instr mem l)
 
 /-- **The pieces other than binary operations define no label.** -/
-theorem pieces_noLabels :
+public theorem pieces_noLabels :
     ∀ (ctx : SelCtx),
       (∀ dst total code, target.kit.frameAddr ctx dst total = .ok code → target.NoLabels code) ∧
         (∀ dst width addr offset code,

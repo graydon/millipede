@@ -11,8 +11,6 @@ names, each one machine step at an assembled instruction; `callAt_step` reads a 
 `X64.call_step`.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64.Sel
 
 open Millipede.Backend
@@ -20,7 +18,7 @@ open Millipede.Backend.SelTarget (codeAddr)
 open MachState (stored loadAt_stored_same8)
 
 /-- **A return pops the return address into `rip`**, in one step at an assembled `ret`. -/
-theorem ret_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
+public theorem ret_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (state : MachState) (i : Nat) (retAddr sp : BitVec 64) :
     target.Placed env placement instrs asm state.mem →
       instrs[i]? = some .ret →
@@ -43,7 +41,7 @@ theorem ret_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (
   simp [exec, execPlain, MachState.pop, hsp, hload, hret, MachState.setReg, hrun]; grind
 
 /-- A `call` of a symbol placed at `addr`, at the state's `rip`. This is proof-only evidence. -/
-structure CallAt (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
+private structure CallAt (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (state : MachState) (i : Nat) (sym : String) (addr : Nat) : Prop where
   /-- the function is placed -/
   placed : target.Placed env placement instrs asm state.mem
@@ -57,7 +55,7 @@ structure CallAt (env : MachEnv) (placement : Placement) (instrs : List Instr) (
   symbol : placement.symbolAddr sym = some addr
 
 /-- **The machine runs a patched `call` as a call of its symbol's address.** -/
-theorem callAt_step {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
+private theorem callAt_step {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
     {state : MachState} {i : Nat} {sym : String} {addr : Nat}
     (call : CallAt env placement instrs asm state i sym addr) :
     step env state =
@@ -75,7 +73,7 @@ theorem callAt_step {env : MachEnv} {placement : Placement} {instrs : List Instr
   · rfl
 
 /-- **A call of code pushes the return address and enters the symbol's address.** -/
-theorem call_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
+public theorem call_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (state : MachState) (i : Nat) (sym : String) (addr : Nat) (sp : BitVec 64) :
     target.Placed env placement instrs asm state.mem →
       instrs[i]? = some (.call sym) →
@@ -123,7 +121,7 @@ theorem call_step (env : MachEnv) (placement : Placement) (instrs : List Instr) 
 /-! ## A call of C -/
 
 /-- The machine writes the answer on its memory and leaves every defined byte defined. -/
-theorem writeBuffers_eq (args : List Nat) :
+private theorem writeBuffers_eq (args : List Nat) :
     ∀ (bufs : List Buffer) (state : MachState) (out : List UInt8),
       ∃ undef : Nat → Bool,
         state.writeBuffers args bufs out =
@@ -144,7 +142,7 @@ theorem writeBuffers_eq (args : List Nat) :
           simp only [MachState.markBytes]; split <;> simp [h]⟩
 
 /-- The machine's `callC` reads the argument words that `ArgsAt` places. -/
-theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)}
+private theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)}
     (argsAt : target.ArgsAt false state sp args) :
     (cArgRegs.take args.length).mapM state.regs = some (args.take argRegs.length) ∧
       (List.range (args.length - cArgRegs.length)).mapM
@@ -183,7 +181,7 @@ theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)
           rfl⟩⟩
 
 /-- **A call of C makes the call in one step, returning as its meaning says.** -/
-theorem ccall_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
+public theorem ccall_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (state : MachState) (i : Nat) (sym : String) (addr : Nat) (sp : BitVec 64)
     (meaning : World → List (BitVec 64) → Memory → Option (CallOutcome 64))
     (args : List (BitVec 64)) (linMem : Memory) (hidden : Nat → Bool) (outcome : CallOutcome 64) :

@@ -19,18 +19,16 @@ default is x86-64 Linux, and AArch64 Linux, RISC-V 64 Linux, arm64 macOS and x86
 the others.
 -/
 
-@[expose] public section
-
 namespace Millipede
 
 /-- The toolchains Millipede builds, the default first. -/
-def toolchains : List Toolchain :=
+public def toolchains : List Toolchain :=
   [X64.linuxToolchain, A64.linuxToolchain, RV64.linuxToolchain, A64.macosToolchain,
     X64.windowsToolchain]
 
 /-- The toolchain with a name, such as `x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `arm64-macos` or `x86_64-windows`. -/
-def toolchainNamed? (name : String) : Option Toolchain :=
+public def toolchainNamed? (name : String) : Option Toolchain :=
   toolchains.find? (·.name == name)
 
 end Millipede

@@ -12,14 +12,12 @@ conditional branch reaches 4 KiB, so in a function of 4 KiB or more every condit
 becomes the inverted branch over a `j label`, whose reach is 1 MiB.
 -/
 
-@[expose] public section
-
 namespace Millipede.RV64
 
 /-- The machine instructions an instruction stands for at `offset` before the linker patches a
 call: a jump or branch reaches its label, a long branch skips a jump, a call calls itself, and a
 label stands for none. -/
-def machInstrsAt (long : Bool) (labels : List Backend.LabelOffset) (instr : Instr) (offset : Nat) :
+@[expose] public def machInstrsAt (long : Bool) (labels : List Backend.LabelOffset) (instr : Instr) (offset : Nat) :
     Except String (List MachInstr) :=
   match instr with
   | .label _ => .ok []
@@ -37,7 +35,7 @@ def machInstrsAt (long : Bool) (labels : List Backend.LabelOffset) (instr : Inst
   | instr => .ok [.plain instr]
 
 /-- The assembler of RISC-V as a fixed-width assembler, with long branches when `long` holds. -/
-def fixedAsm (long : Bool) : Backend.FixedAsm Instr MachInstr where
+@[expose] public def fixedAsm (long : Bool) : Backend.FixedAsm Instr MachInstr where
   name := "rv64"
   size
     | .label _ => 0
@@ -53,7 +51,7 @@ def fixedAsm (long : Bool) : Backend.FixedAsm Instr MachInstr where
     | _, _ => none
 
 /-- Assemble one function, with long branches when it is 4 KiB or longer with short ones. -/
-def assemble (instrs : List Instr) : Except String Backend.AsmOut :=
+@[expose] public def assemble (instrs : List Instr) : Except String Backend.AsmOut :=
   (fixedAsm (4096 ≤ ((fixedAsm false).offsets instrs 0).getLastD 0)).assemble instrs
 
 end Millipede.RV64

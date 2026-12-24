@@ -9,8 +9,6 @@ Proves `X64.windowsReactorRun` and `Millipede.Link.Compose.x64_windows_headline`
 `X64.WindowsIO` platform assumptions.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 open Millipede.Backend
@@ -204,13 +202,13 @@ private theorem windows_reactor_enter {run : Link.HeadlineRun}
     rfl
   · exact (bytes a above).trans rfl
 
-structure WindowsAtStart (run : Link.HeadlineRun) : Prop where
+private structure WindowsAtStart (run : Link.HeadlineRun) : Prop where
   running : (windowsLink.start run.loaded).exitStatus = none
   world : (windowsLink.start run.loaded).world = []
   sp : (windowsLink.start run.loaded).regs .rsp = some (BitVec.ofNat 64 run.config.stackTop)
 
 /-- What `windowsLink` needs to run the Windows reactor on `X64.windows` assumptions. -/
-structure WindowsReactorRun where
+private structure WindowsReactorRun where
   loopAddr : ∀ {run : Link.HeadlineRun}, Link.ReactorCode windowsLink run → BitVec 64
   stepRet : ∀ {run : Link.HeadlineRun}, Link.ReactorCode windowsLink run → BitVec 64
   tailSteps : Nat → Nat
@@ -267,7 +265,7 @@ structure WindowsReactorRun where
                   (run.rootAddr windowsLink)
 
 /-- **x86-64 Windows runs its own reactor.** -/
-def windowsReactorRun : WindowsReactorRun where
+private def windowsReactorRun : WindowsReactorRun where
   loopAddr {run} code :=
     Backend.SelTarget.codeAddr code.placement code.asm (loopIndex run.rootBytes + 1)
   stepRet {run} code :=
@@ -504,7 +502,7 @@ def windowsReactorRun : WindowsReactorRun where
         fun _ _ => rfl, within⟩
 
 /-- `windowsLink` semantics are deterministic once the environment `(machEnv, loaded)` is fixed. -/
-theorem windows_deterministic (env : windowsLink.Env) : (windowsLink.semanticsOn env).Deterministic
+private theorem windows_deterministic (env : windowsLink.Env) : (windowsLink.semanticsOn env).Deterministic
     where
   step h1 h2 := by
     obtain rfl : _ = _ := Option.some.inj (h1.1.symm.trans h2.1)
@@ -929,7 +927,7 @@ namespace Millipede.Link.Compose
 module at a time and linked into a PE executable, loaded by `ObjectFormat.pe.load`, safely
 simulates the source reactor with matching trace prefixes, stack bound, and step bound on
 `X64.windowsStep`, under the honest `X64.WindowsIO` platform assumptions. -/
-theorem x64_windows_headline :
+public theorem x64_windows_headline :
     ∀ (meaning : Oracle → Core.Env) (units : List CompiledUnit) (entry : ProgramEntry)
       (built : Build) (oracle : Oracle) (config : Loader.LoadConfig) (loaded : Loader.Loaded)
       (sourceStart : Reactor.State),

@@ -16,8 +16,6 @@ through `sp`. The setup of a system call is the shared `Backend.SelTarget.SetupF
 parallel move to `x0` to `x5`, then the number into `x8`.
 -/
 
-@[expose] public section
-
 namespace Millipede.A64
 
 open Millipede.Backend
@@ -27,14 +25,14 @@ open Millipede.Lin (Loc)
 /-! ## Moving `sp` -/
 
 /-- A subtraction that does not wrap. -/
-theorem ofNat_sub_ofNat {v k : Nat} (le : k ≤ v) (_ : v < 2 ^ 64) :
+public theorem ofNat_sub_ofNat {v k : Nat} (le : k ≤ v) (_ : v < 2 ^ 64) :
     BitVec.ofNat 64 v - BitVec.ofNat 64 k = BitVec.ofNat 64 (v - k) :=
   BitVec.eq_of_toNat_eq
     (by
       simp [BitVec.toNat_sub]; omega)
 
 /-- Steps that move `sp` down, or up, keep it between its two ends. -/
-theorem RunsIn.spSteps (down : Bool) {low high : Nat} (bound : high < 2 ^ 64) (steps : List Nat) :
+private theorem RunsIn.spSteps (down : Bool) {low high : Nat} (bound : high < 2 ^ 64) (steps : List Nat) :
     ∀ (state : MachState) (v : Nat),
       state.regs .sp = some (BitVec.ofNat 64 v) →
         (if down then low + steps.sum ≤ v ∧ v ≤ high else low ≤ v ∧ v + steps.sum ≤ high) →
@@ -74,11 +72,11 @@ theorem RunsIn.spSteps (down : Bool) {low high : Nat} (bound : high < 2 ^ 64) (s
       | (simp [execBasic, held, moved, ofNat_sub_ofNat (show k ≤ v by omega) (by omega)]; rfl)
 
 /-- The steps `moveSp` moves `sp` by: steps of 4080 bytes and the rest. -/
-def spStepsOf (bytes : Nat) : List Nat :=
+public def spStepsOf (bytes : Nat) : List Nat :=
   List.replicate (bytes / 4080) 4080 ++ if bytes % 4080 = 0 then [] else [bytes % 4080]
 
 /-- `moveSp` moves `sp` by its steps, which add up to the bytes. -/
-theorem moveSp_eq (down : Bool) (bytes : Nat) :
+public theorem moveSp_eq (down : Bool) (bytes : Nat) :
     moveSp down bytes =
         (spStepsOf bytes).map (fun k => if down then .subImm .sp .sp k else .addImm .sp .sp k) ∧
       (spStepsOf bytes).sum = bytes :=
@@ -92,7 +90,7 @@ theorem moveSp_eq (down : Bool) (bytes : Nat) :
 
 /-- AArch64's frame code: the record of `x29` and `x30`, `x29` pointed at it, `sp` moved by
 `moveSp`, and the registers saved and restored by `str` and `ldr` through `sp`. This is data. -/
-def frameCode : target.FrameCode where
+private def frameCode : target.FrameCode where
   ra := .x30
   scratch := []
   setFp := [.addImm .x29 .sp 0]
@@ -101,7 +99,7 @@ def frameCode : target.FrameCode where
   load r offset := [.ldr .w8 r .sp offset]
 
 /-- **AArch64's frame code runs as the shared proofs of the prologue and the epilogue need.** -/
-theorem frameFacts : frameCode.Facts where
+private theorem frameFacts : frameCode.Facts where
   enter _ _ := rfl; leave _ _ := rfl; retBytes := rfl; retAt _ _ h := h; retAt_of _ _ _ _ h := h
   wordBytes_le := by decide
   scratch := (by simp [frameCode]); raReserved := (by decide); kept := (by decide);
@@ -134,7 +132,7 @@ theorem frameFacts : frameCode.Facts where
 
 /-- **The head of the prologue moves `sp` to the body's**, writes only the saved area at the top
 of the frame, and changes no register but `sp`, `x29` and scratch registers. -/
-theorem enter_runs :
+public theorem enter_runs :
     ∀ (frame : Frame) state (top : Nat) (retAddr : BitVec 64),
       frame.wordBytes = target.wordBytes →
         target.regs state target.sp = some (BitVec.ofNat 64 (top - target.retBytes)) →
@@ -169,7 +167,7 @@ theorem enter_runs :
 /-- **The epilogue but its return gives `x29` and the saved registers their values at entry
 back**, moves `sp` to the caller's and writes no memory, from a state whose saved area holds what
 the head of the prologue left there. -/
-theorem leave_runs :
+public theorem leave_runs :
     ∀ (frame : Frame) entry headed state (top : Nat) (retAddr : BitVec 64),
       frame.wordBytes = target.wordBytes →
         target.regs entry target.sp = some (BitVec.ofNat 64 (top - target.retBytes)) →
@@ -210,7 +208,7 @@ theorem leave_runs :
 
 /-- What the setup of a system call accepts: a constant number the model supports with as many
 arguments as the call passes, and moves of the arguments that the parallel move makes. -/
-theorem syscallSetupWith_ok (ctx : SelCtx) (args : List Src) (code : List Instr)
+private theorem syscallSetupWith_ok (ctx : SelCtx) (args : List Src) (code : List Instr)
     (selected : syscallSetupWith ctx args = .ok code) :
     ∃ number rest native argCode,
       args = .imm number :: rest ∧
@@ -227,13 +225,13 @@ theorem syscallSetupWith_ok (ctx : SelCtx) (args : List Src) (code : List Instr)
   exact ⟨number, rest, native, _, rfl, hnative, same ▸ harity, hmove, selected.symm⟩
 
 /-- What a parallel move needs of AArch64. -/
-theorem moveLaws : target.MoveLaws :=
+private theorem moveLaws : target.MoveLaws :=
   ⟨fun b s st d src v body ok _ h => moveTo_runs b s st d src v body ok h, by decide, by decide, by
     decide, by decide⟩
 
 /-- **The setup of a system call puts its number and arguments where `svc` reads them**,
 changing only registers of the save order and scratch registers. -/
-theorem setup_runs :
+public theorem setup_runs :
     ∀ (ctx : SelCtx) base state (args : List (Lin.Operand (Loc Reg))) code vals,
       ctx.frame.wordBytes = target.wordBytes →
         target.kit.syscallSetup ctx (args.map ctx.src) = .ok code →
@@ -256,18 +254,18 @@ theorem setup_runs :
 
 /-- A move has no label instruction. -/
 @[simp]
-theorem label_not_mem_moveTo (dst : Spot) (src : Src) (l : Nat) : Instr.label l ∉ moveTo dst src :=
+private theorem label_not_mem_moveTo (dst : Spot) (src : Src) (l : Nat) : Instr.label l ∉ moveTo dst src :=
   fun h => moveTo_plain dst src _ h l rfl
 
 /-- Code without a label instruction defines no label. -/
-theorem noLabels_of {code : List Instr} (none : ∀ l, Instr.label l ∉ code) : target.NoLabels code :=
+public theorem noLabels_of {code : List Instr} (none : ∀ l, Instr.label l ∉ code) : target.NoLabels code :=
   fun instr mem l e =>
   none l
     (by
       rw [target_ctl_label] at e; exact e ▸ mem)
 
 /-- **The pieces other than binary operations and labels define no label.** -/
-theorem pieces_noLabels :
+public theorem pieces_noLabels :
     ∀ (ctx : SelCtx),
       (∀ dst total code, target.kit.frameAddr ctx dst total = .ok code → target.NoLabels code) ∧
         (∀ dst width addr offset code,

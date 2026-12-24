@@ -15,8 +15,6 @@ import Millipede.Core.SemProofs
 # Windows per-function compilation and `ReactorCode`
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 open Millipede.Backend
@@ -1239,7 +1237,7 @@ private theorem windows_steps_realise {run : Link.HeadlineRun} (ctx : WindowsPro
             _ hsAt posDecl f hfAt hfPlain
 
 /-- Facts extracted from a successful `Link.linkUnits` on `windowsToolchain`. -/
-structure WindowsLinked (units : List CompiledUnit) (entry : Link.ProgramEntry)
+private structure WindowsLinked (units : List CompiledUnit) (entry : Link.ProgramEntry)
     (built : Link.Build) where
   init : Core.Decl
   step : Core.Decl
@@ -1272,7 +1270,7 @@ structure WindowsLinked (units : List CompiledUnit) (entry : Link.ProgramEntry)
                 ((reactorSteps (entry.root.size .w64)).2 + step.cost.const))
 
 /-- Unpack `Link.linkUnits windowsToolchain units entry cSymbols = .ok built`. -/
-theorem linkUnits_windows {units : List CompiledUnit} {entry : Link.ProgramEntry}
+private theorem linkUnits_windows {units : List CompiledUnit} {entry : Link.ProgramEntry}
     {cSymbols : List (String × Nat)} {built : Link.Build}
     (links : Link.linkUnits windowsToolchain units entry cSymbols = .ok built) :
     Nonempty (WindowsLinked units entry built) := by
@@ -1439,7 +1437,7 @@ private theorem steps_plain_userSym {run : Link.HeadlineRun} {objects opts image
 
 /-- Build `Link.ReactorCode windowsLink run` from `HeadlineRun.Assumptions X64.windows run` and
 `WindowsIO` when there are no C units, C symbols, or C entries. -/
-theorem windows_reactorCode_of {run : Link.HeadlineRun}
+public theorem windows_reactorCode_of {run : Link.HeadlineRun}
     (assumptions : Link.HeadlineRun.Assumptions X64.windows run)
     (wio : WindowsIO (run.meaning run.oracle) run.oracle run.units run.built run.config)
     (hNoCUnits : run.cUnits = []) (hNoCSyms : run.cSymbols = []) (hNoEntries : run.entries = []) :

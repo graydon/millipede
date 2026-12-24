@@ -12,8 +12,6 @@ store of a word in a register. A store of any other word puts that address in `r
 so that `r10` is free for the word, and stores through it.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64.Sel
 
 open Millipede.Backend
@@ -23,7 +21,7 @@ open Millipede.Lin (Loc)
 open Millipede.Flat (Width)
 
 /-- The machine's address of an indexed operand is Lin's. -/
-theorem idx_addr {state : MachState} {b i : Reg} {x y : BitVec 64} {scale offset : Nat}
+private theorem idx_addr {state : MachState} {b i : Reg} {x y : BitVec 64} {scale offset : Nat}
     (hb : state.regs b = some x) (hi : state.regs i = some y) :
     state.addr { base := b, disp := (offset : Int), index := some (i, scale) } =
       some (Lin.indexedAddr x y scale offset) := by
@@ -32,7 +30,7 @@ theorem idx_addr {state : MachState} {b i : Reg} {x y : BitVec 64} {scale offset
 
 /-- The base and then the index brought into registers: the base's register holds its word and the
 index's register its word, and only `r11` and `r10` change. -/
-theorem run_baseIndex {ctx : SelCtx} {state : MachState} {b i : Lin.Operand (Loc Reg)}
+private theorem run_baseIndex {ctx : SelCtx} {state : MachState} {b i : Lin.Operand (Loc Reg)}
     {x y : BitVec 64} (body : ∀ a, state.undef a = false) (bOk : target.OperandOk ctx.frame b)
     (iOk : target.OperandOk ctx.frame i) (bHeld : target.srcValue state (ctx.src b) = some x)
     (iHeld : target.srcValue state (ctx.src i) = some y) :
@@ -53,7 +51,7 @@ theorem run_baseIndex {ctx : SelCtx} {state : MachState} {b i : Lin.Operand (Loc
   exact (writes_kept writes2 (by simpa using (toReg_ne bOk).2)).trans held1
 
 /-- **An indexed load puts the word it reads in the destination.** -/
-theorem loadIdx_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState)
+public theorem loadIdx_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState)
     (dst : Loc Reg) (width : Width) (b i : Lin.Operand (Loc Reg)) (scale offset : Nat)
     (code : List Instr) (x y value : BitVec 64)
     (selected :
@@ -108,7 +106,7 @@ theorem loadIdx_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachS
         resOk⟩
 
 /-- **An indexed store writes the memory as Lin's does**, and changes only scratch registers. -/
-theorem storeIdx_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState) (width : Width)
+public theorem storeIdx_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState) (width : Width)
     (b i : Lin.Operand (Loc Reg)) (scale offset : Nat) (src : Lin.Operand (Loc Reg))
     (code : List Instr) (x y value : BitVec 64) (mem : Memory)
     (selected :

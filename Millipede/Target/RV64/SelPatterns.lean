@@ -13,8 +13,6 @@ constant, `addressFor_runs` addresses a word beyond a 12-bit offset through `t4`
 `loadSlot_runs` and `storeSlot_runs` read and write frame words; `moveTo_runs` is proved from them.
 -/
 
-@[expose] public section
-
 namespace Millipede.RV64
 
 open Millipede.Backend (SelTarget Spot Src wordOf loadWord_writeNat)
@@ -22,79 +20,79 @@ open Millipede.Backend (SelTarget Spot Src wordOf loadWord_writeNat)
 /-! ## The target's view of the state -/
 
 @[simp]
-theorem target_regs : target.regs = MachState.get :=
+public theorem target_regs : target.regs = MachState.get :=
   rfl
 
 @[simp]
-theorem target_mem (state : MachState) : target.mem state = state.mem :=
+public theorem target_mem (state : MachState) : target.mem state = state.mem :=
   rfl
 
 @[simp]
-theorem target_undef (state : MachState) (addr : Nat) : target.undef state addr = false :=
+public theorem target_undef (state : MachState) (addr : Nat) : target.undef state addr = false :=
   rfl
 
 @[simp]
-theorem target_world (state : MachState) : target.world state = state.world :=
+public theorem target_world (state : MachState) : target.world state = state.world :=
   rfl
 
 @[simp]
-theorem target_exitStatus (state : MachState) : target.exitStatus state = state.exitStatus :=
+public theorem target_exitStatus (state : MachState) : target.exitStatus state = state.exitStatus :=
   rfl
 
 @[simp]
-theorem target_sp : target.sp = .sp :=
+public theorem target_sp : target.sp = .sp :=
   rfl
 
 @[simp]
-theorem target_fp : target.fp = .s0 :=
+public theorem target_fp : target.fp = .s0 :=
   rfl
 
 @[simp]
-theorem target_kit : target.kit = kit :=
+public theorem target_kit : target.kit = kit :=
   rfl
 
 @[simp]
-theorem target_exec (state : MachState) (instr : Instr) :
+public theorem target_exec (state : MachState) (instr : Instr) :
     target.exec state instr = execBasic state state.pc instr :=
   rfl
 
 namespace MachState
 
 @[simp]
-theorem get_zero (state : MachState) : state.get .zero = some 0 :=
+public theorem get_zero (state : MachState) : state.get .zero = some 0 :=
   rfl
 
 /-- A register written reads as written, unless it is `zero`; every other reads as before. -/
 @[simp]
-theorem get_setReg (state : MachState) (reg other : Reg) (value : BitVec 64) :
+public theorem get_setReg (state : MachState) (reg other : Reg) (value : BitVec 64) :
     (state.setReg reg value).get other =
       if other = reg ∧ reg ≠ .zero then some value else state.get other := by
   unfold setReg get; by_cases h : reg = .zero <;> by_cases h' : other = reg <;> simp_all
 
 @[simp]
-theorem setReg_pc (state : MachState) (reg : Reg) (value : BitVec 64) :
+public theorem setReg_pc (state : MachState) (reg : Reg) (value : BitVec 64) :
     (state.setReg reg value).pc = state.pc := by
   unfold setReg; split <;> rfl
 
 @[simp]
-theorem setReg_mem (state : MachState) (reg : Reg) (value : BitVec 64) :
+public theorem setReg_mem (state : MachState) (reg : Reg) (value : BitVec 64) :
     (state.setReg reg value).mem = state.mem := by
   unfold setReg; split <;> rfl
 
 @[simp]
-theorem setReg_world (state : MachState) (reg : Reg) (value : BitVec 64) :
+public theorem setReg_world (state : MachState) (reg : Reg) (value : BitVec 64) :
     (state.setReg reg value).world = state.world := by
   unfold setReg; split <;> rfl
 
 @[simp]
-theorem setReg_exitStatus (state : MachState) (reg : Reg) (value : BitVec 64) :
+public theorem setReg_exitStatus (state : MachState) (reg : Reg) (value : BitVec 64) :
     (state.setReg reg value).exitStatus = state.exitStatus := by
   unfold setReg; split <;> rfl
 
 /-- Setting the next address of a state with a register written to the address it has changes
 nothing. -/
 @[simp]
-theorem setReg_withPc (state : MachState) (reg : Reg) (value : BitVec 64) :
+public theorem setReg_withPc (state : MachState) (reg : Reg) (value : BitVec 64) :
     ({ regs := (state.setReg reg value).regs, pc := state.pc, mem := state.mem,
        world := state.world, exitStatus := state.exitStatus } :
         MachState) =
@@ -104,7 +102,7 @@ theorem setReg_withPc (state : MachState) (reg : Reg) (value : BitVec 64) :
 end MachState
 
 /-- An allocatable register is neither `zero`, `sp` nor any scratch register. -/
-theorem allocatable_ne {r : Reg} (h : r ∈ regConv.allocatable) :
+public theorem allocatable_ne {r : Reg} (h : r ∈ regConv.allocatable) :
     r ≠ .zero ∧ r ≠ .sp ∧ r ∉ regConv.scratch := by
   simpa [and_assoc] using
     List.all_eq_true.mp
@@ -116,36 +114,36 @@ theorem allocatable_ne {r : Reg} (h : r ∈ regConv.allocatable) :
 /-! ## Runs of straight code -/
 
 /-- Straight code on RISC-V with what it writes. -/
-abbrev Runs (code : List Instr) (regs : List Reg) (words : List Nat) (state next : MachState) :
+public abbrev Runs (code : List Instr) (regs : List Reg) (words : List Nat) (state next : MachState) :
     Prop :=
   target.Runs code regs words state next
 
 namespace Runs
 
-theorem nil {regs : List Reg} {words : List Nat} (state : MachState) :
+public theorem nil {regs : List Reg} {words : List Nat} (state : MachState) :
     Runs [] regs words state state :=
   SelTarget.Runs.nil (t := target) state
 
-theorem append {first second : List Instr} {regs regs' : List Reg} {words words' : List Nat}
+public theorem append {first second : List Instr} {regs regs' : List Reg} {words words' : List Nat}
     {state middle next : MachState} (one : Runs first regs words state middle)
     (two : Runs second regs' words' middle next) :
     Runs (first ++ second) (regs ++ regs') (words ++ words') state next :=
   SelTarget.Runs.append one two
 
-theorem mono {code : List Instr} {regs regs' : List Reg} {words words' : List Nat}
+public theorem mono {code : List Instr} {regs regs' : List Reg} {words words' : List Nat}
     {state next : MachState} (run : Runs code regs words state next)
     (subRegs : ∀ r ∈ regs, r ∈ regs') (subWords : ∀ w ∈ words, w ∈ words') :
     Runs code regs' words' state next :=
   SelTarget.Runs.mono run subRegs subWords
 
 /-- A register read in a run keeps its value when the run does not write it. -/
-theorem get {code : List Instr} {regs : List Reg} {words : List Nat} {state next : MachState}
+public theorem get {code : List Instr} {regs : List Reg} {words : List Nat} {state next : MachState}
     (run : Runs code regs words state next) {r : Reg} (notIn : r ∉ regs) :
     next.get r = state.get r :=
   run.writes.regs r notIn
 
 /-- Writing a register writes it and nothing else. -/
-theorem writes_setReg (state : MachState) (dst : Reg) (value : BitVec 64) :
+public theorem writes_setReg (state : MachState) (dst : Reg) (value : BitVec 64) :
     target.Writes [dst] [] state (state.setReg dst value) :=
   ⟨⟨fun (r : Reg) h => by
       simp [MachState.get_setReg, show r ≠ dst from fun e => h (e ▸ List.mem_singleton_self _)],
@@ -154,36 +152,36 @@ theorem writes_setReg (state : MachState) (dst : Reg) (value : BitVec 64) :
     fun _ _ => by simp, by simp, fun _ _ => rfl⟩
 
 /-- One instruction that writes `value` to a register other than `sp`. -/
-theorem setReg {instr : Instr} {state : MachState} {dst : Reg} {value : BitVec 64}
+public theorem setReg {instr : Instr} {state : MachState} {dst : Reg} {value : BitVec 64}
     (plain : target.ctl instr = .plain)
     (exec : execBasic state state.pc instr = some (state.setReg dst value)) (notSp : dst ≠ .sp) :
     Runs [instr] [dst] [] state (state.setReg dst value) :=
   ⟨.cons _ _ _ _ _ plain exec (by simp [Ne.symm notSp]) (.nil _), writes_setReg state dst value⟩
 
-theorem reg {state : MachState} {op : RegOp} {dst lhs rhs : Reg} {x y : BitVec 64}
+public theorem reg {state : MachState} {op : RegOp} {dst lhs rhs : Reg} {x y : BitVec 64}
     (hx : state.get lhs = some x) (hy : state.get rhs = some y) (notSp : dst ≠ .sp) :
     Runs [.reg op dst lhs rhs] [dst] [] state (state.setReg dst (op.eval x y)) :=
   setReg rfl (by simp [execBasic, hx, hy]) notSp
 
 /-- An immediate operation sets its destination, whatever the next address is. -/
-theorem execBasic_imm {state : MachState} {op : ImmOp} {dst src : Reg} {imm : Int} {x : BitVec 64}
+public theorem execBasic_imm {state : MachState} {op : ImmOp} {dst src : Reg} {imm : Int} {x : BitVec 64}
     (hx : state.get src = some x) :
     execBasic state state.pc (.imm op dst src imm) = some (state.setReg dst (op.eval x imm)) := by
   simp [execBasic, hx]
 
-theorem imm {state : MachState} {op : ImmOp} {dst src : Reg} {imm : Int} {x : BitVec 64}
+public theorem imm {state : MachState} {op : ImmOp} {dst src : Reg} {imm : Int} {x : BitVec 64}
     (hx : state.get src = some x) (notSp : dst ≠ .sp) :
     Runs [.imm op dst src imm] [dst] [] state (state.setReg dst (op.eval x imm)) :=
   setReg rfl (execBasic_imm hx) notSp
 
-theorem load {state : MachState} {width : Flat.Width} {dst base : Reg} {offset : Int}
+public theorem load {state : MachState} {width : Flat.Width} {dst base : Reg} {offset : Int}
     {value : BitVec 64} (hload : state.load width base offset = some value) (notSp : dst ≠ .sp) :
     Runs [.load width dst base offset] [dst] [] state (state.setReg dst value) :=
   setReg rfl (by simp [execBasic, hload]) notSp
 
 /-- A store of the low `width` bytes of `src` at `base + offset`, which writes no register and
 only the word at that address. -/
-theorem store {state : MachState} {width : Flat.Width} {src base : Reg} {offset : Int}
+public theorem store {state : MachState} {width : Flat.Width} {src base : Reg} {offset : Int}
     {value at_ : BitVec 64} (hsrc : state.get src = some value) (hbase : state.get base = some at_)
     (writable : state.mem.writable (at_ + BitVec.ofInt 64 offset).toNat width.bytes = true) :
     Runs [.store width src base offset] [] [(at_ + BitVec.ofInt 64 offset).toNat] state
@@ -205,11 +203,11 @@ end Runs
 
 /-- The number whose digits in base `2^11` are `digits`, the most significant first, after the
 digits that make `acc`. -/
-def fromDigits11 (acc : Nat) (digits : List Nat) : Nat :=
+private def fromDigits11 (acc : Nat) (digits : List Nat) : Nat :=
   digits.foldl (fun acc digit => acc * 2 ^ 11 + digit) acc
 
 /-- Leading zero digits do not count. -/
-theorem fromDigits11_dropWhile :
+private theorem fromDigits11_dropWhile :
     ∀ digits : List Nat, fromDigits11 0 (digits.dropWhile (· == 0)) = fromDigits11 0 digits
   | [] => rfl
   | d :: ds => by
@@ -231,7 +229,7 @@ private theorem fromDigits11_range (n acc : Nat) :
 
 /-- Shifting in the digits of `movImm` one at a time, `slli` then `addi` for a nonzero digit,
 leaves the number they make after `acc`. -/
-theorem digits_runs {dst : Reg} (notZero : dst ≠ .zero) (notSp : dst ≠ .sp) :
+private theorem digits_runs {dst : Reg} (notZero : dst ≠ .zero) (notSp : dst ≠ .sp) :
     ∀ (digits : List Nat) (acc : Nat) (state : MachState),
       state.get dst = some (BitVec.ofNat 64 acc) →
         ∃ next,
@@ -272,7 +270,7 @@ theorem digits_runs {dst : Reg} (notZero : dst ≠ .zero) (notSp : dst ≠ .sp) 
 /-- **`movImm` builds any constant**: it leaves `value` modulo `2^64` in its register, writing no
 other. It takes one `addi` for a small constant, `lui` and `addi` for one of 32 bits, and otherwise
 shifts in its digits in base `2^11`. -/
-theorem movImm_runs {dst : Reg} (notZero : dst ≠ .zero) (notSp : dst ≠ .sp) (value : Nat)
+public theorem movImm_runs {dst : Reg} (notZero : dst ≠ .zero) (notSp : dst ≠ .sp) (value : Nat)
     (state : MachState) :
     ∃ next,
       Runs (movImm dst value) [dst] [] state next ∧
@@ -321,7 +319,7 @@ theorem movImm_runs {dst : Reg} (notZero : dst ≠ .zero) (notSp : dst ≠ .sp) 
 /-! ## Addresses and words of the frame -/
 
 /-- A frame word reads as an eight-byte load at its address. -/
-theorem spotValue_slot (state : MachState) (offset : Nat) :
+public theorem spotValue_slot (state : MachState) (offset : Nat) :
     target.spotValue state (.slot offset) =
       (state.get .sp).bind fun sp =>
         loadWord 64 state.mem 8 (sp + BitVec.ofNat 64 offset).toNat := by
@@ -330,7 +328,7 @@ theorem spotValue_slot (state : MachState) (offset : Nat) :
 
 /-- **A base register and an offset address `base + offset`**: the code `addressFor` gives leaves
 a base register and a 12-bit offset that add up to it, writing only `t4`. -/
-theorem addressFor_runs {state : MachState} {base : Reg} {at_ : BitVec 64} (notT4 : base ∉ [Reg.t4])
+private theorem addressFor_runs {state : MachState} {base : Reg} {at_ : BitVec 64} (notT4 : base ∉ [Reg.t4])
     (holds : state.get base = some at_) (offset : Nat) :
     ∃ next,
       Runs (addressFor base offset).code [.t4] [] state next ∧
@@ -350,7 +348,7 @@ theorem addressFor_runs {state : MachState} {base : Reg} {at_ : BitVec 64} (notT
         at_ + BitVec.ofNat 64 offset, by simp [addrScratch, RegOp.eval], by simp⟩
 
 /-- A load of `width` bytes at `base + offset` into `dst`, through `addressFor`. -/
-theorem loadAt_runs {state : MachState} {base dst : Reg} {at_ value : BitVec 64}
+public theorem loadAt_runs {state : MachState} {base dst : Reg} {at_ value : BitVec 64}
     {width : Flat.Width} (notT4 : base ∉ [Reg.t4]) (notZero : dst ≠ .zero) (notSp : dst ≠ .sp)
     (holds : state.get base = some at_) (offset : Nat)
     (loaded : loadWord 64 state.mem width.bytes (at_ + BitVec.ofNat 64 offset).toNat = some value) :
@@ -374,7 +372,7 @@ theorem loadAt_runs {state : MachState} {base dst : Reg} {at_ value : BitVec 64}
       by simp [notZero]⟩
 
 /-- A store of the low `width` bytes of `src` at `base + offset`, through `addressFor`. -/
-theorem storeAt_runs {state : MachState} {base src : Reg} {at_ value : BitVec 64}
+public theorem storeAt_runs {state : MachState} {base src : Reg} {at_ value : BitVec 64}
     {width : Flat.Width} (notT4 : base ∉ [Reg.t4]) (srcNotT4 : src ∉ [Reg.t4])
     (holds : state.get base = some at_) (holdsSrc : state.get src = some value) (offset : Nat)
     (writable : state.mem.writable (at_ + BitVec.ofNat 64 offset).toNat width.bytes = true) :
@@ -395,7 +393,7 @@ theorem storeAt_runs {state : MachState} {base src : Reg} {at_ value : BitVec 64
   rw [sum, mem] at store; exact ⟨_, (run.append store).mono (by simp) (by simp), rfl⟩
 
 /-- **A store to a frame word** reads back from it, writing only `t4` and that word. -/
-theorem storeSlot_runs {state : MachState} {base : BitVec 64} {size offset : Nat} {src : Reg}
+public theorem storeSlot_runs {state : MachState} {base : BitVec 64} {size offset : Nat} {src : Reg}
     {value : BitVec 64} (body : target.InBody base size state) (notT4 : src ≠ .t4)
     (holds : state.get src = some value) (fits : offset + 8 ≤ size) :
     ∃ next,
@@ -418,7 +416,7 @@ theorem storeSlot_runs {state : MachState} {base : BitVec 64} {size offset : Nat
       exact loadWord_writeNat writable value⟩
 
 /-- **A load from a frame word** into `dst`, writing only `t4` and `dst`. -/
-theorem loadSlot_runs {state : MachState} {dst : Reg} {offset : Nat} {value : BitVec 64}
+public theorem loadSlot_runs {state : MachState} {dst : Reg} {offset : Nat} {value : BitVec 64}
     (notZero : dst ≠ .zero) (notSp : dst ≠ .sp)
     (holds : target.spotValue state (.slot offset) = some value) :
     ∃ next, Runs (loadSlot dst offset) [.t4, dst] [] state next ∧ next.get dst = some value := by
@@ -444,7 +442,7 @@ private theorem moveToReg_runs {state : MachState} {d : Reg} (notZero : d ≠ .z
 
 /-- **An operand comes into a register**: its own, `zero` for the constant 0, or `scratch`, loaded
 or built there, writing only `scratch` and `t4`. -/
-theorem toReg_runs {state : MachState} {scratch : Reg} (scratchOk : scratch = .t5 ∨ scratch = .t6)
+public theorem toReg_runs {state : MachState} {scratch : Reg} (scratchOk : scratch = .t5 ∨ scratch = .t6)
     {src : Src} {value : BitVec 64} (holds : target.srcValue state src = some value) :
     ∃ next,
       Runs (toReg scratch src).code [.t4, scratch] [] state next ∧
@@ -462,7 +460,7 @@ theorem toReg_runs {state : MachState} {scratch : Reg} (scratchOk : scratch = .t
 
 /-- **A move runs**: it puts its source's word in its destination, writing nothing but the
 destination, `t4` and, for a move to memory, `t6`. The cases are the forms of `moveTo`. -/
-theorem moveTo_runs : target.MoveToRuns := by
+public theorem moveTo_runs : target.MoveToRuns := by
   intro base size (state : MachState) (dst : Spot) (src : Src) value body dstOk srcOk holds
   suffices
     ∃ next regs,
@@ -514,50 +512,50 @@ theorem moveTo_runs : target.MoveToRuns := by
 /-! ## Labels -/
 
 /-- No instruction of the code is a label. -/
-def NoLabel (code : List Instr) : Prop :=
+@[expose] public def NoLabel (code : List Instr) : Prop :=
   ∀ instr ∈ code, ∀ l, instr ≠ .label l
 
 @[simp]
-theorem noLabel_nil : NoLabel [] := by simp [NoLabel]
+public theorem noLabel_nil : NoLabel [] := by simp [NoLabel]
 
 @[simp]
-theorem noLabel_cons (instr : Instr) (code : List Instr) :
+public theorem noLabel_cons (instr : Instr) (code : List Instr) :
     NoLabel (instr :: code) ↔ (∀ l, instr ≠ .label l) ∧ NoLabel code := by simp [NoLabel]
 
 @[simp]
-theorem noLabel_append (first second : List Instr) :
+public theorem noLabel_append (first second : List Instr) :
     NoLabel (first ++ second) ↔ NoLabel first ∧ NoLabel second := by
   simp [NoLabel, or_imp, forall_and]
 
 @[simp]
-theorem noLabel_flatMap {α : Type} (items : List α) (code : α → List Instr) :
+public theorem noLabel_flatMap {α : Type} (items : List α) (code : α → List Instr) :
     NoLabel (items.flatMap code) ↔ ∀ item ∈ items, NoLabel (code item) :=
   ⟨fun h a ha instr hi => h instr (List.mem_flatMap.mpr ⟨a, ha, hi⟩), fun h instr hi =>
     let ⟨a, ha, hmem⟩ := List.mem_flatMap.mp hi;
     h a ha instr hmem⟩
 
 @[simp]
-theorem noLabel_ite (c : Prop) [Decidable c] (yes no : List Instr) :
+public theorem noLabel_ite (c : Prop) [Decidable c] (yes no : List Instr) :
     NoLabel (if c then yes else no) ↔ (c → NoLabel yes) ∧ (¬c → NoLabel no) := by split <;> simp_all
 
 /-- Code none of whose instructions is a label defines no label. -/
-theorem NoLabel.noLabels {code : List Instr} (none : NoLabel code) : target.NoLabels code := by
+public theorem NoLabel.noLabels {code : List Instr} (none : NoLabel code) : target.NoLabels code := by
   intro instr mem l hctl; cases instr <;> simp [target] at hctl; exact none _ mem _ rfl
 
 @[simp]
-theorem movImm_noLabel (dst : Reg) (value : Nat) : NoLabel (movImm dst value) := by
+public theorem movImm_noLabel (dst : Reg) (value : Nat) : NoLabel (movImm dst value) := by
   simp only [movImm]; split <;> (try split) <;> (try simp) <;> (try split) <;> simp
 
 @[simp]
-theorem addressFor_noLabel (base : Reg) (offset : Nat) : NoLabel (addressFor base offset).code := by
+public theorem addressFor_noLabel (base : Reg) (offset : Nat) : NoLabel (addressFor base offset).code := by
   unfold addressFor; split <;> simp
 
 @[simp]
-theorem moveTo_noLabel (dst : Spot) (src : Src) : NoLabel (moveTo dst src) := by
+public theorem moveTo_noLabel (dst : Spot) (src : Src) : NoLabel (moveTo dst src) := by
   unfold moveTo loadSlot storeSlot; split <;> simp
 
 /-- **A move defines no label.** -/
-theorem moveTo_noLabels (dst : Spot) (src : Src) : target.NoLabels (target.kit.moveTo dst src) :=
+public theorem moveTo_noLabels (dst : Spot) (src : Src) : target.NoLabels (target.kit.moveTo dst src) :=
   (moveTo_noLabel dst src).noLabels
 
 end Millipede.RV64

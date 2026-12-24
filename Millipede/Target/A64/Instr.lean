@@ -14,13 +14,11 @@ Register number 31 names `sp` in some operand positions and the zero register `x
 `xzr`, and an instruction that needs `xzr`, such as `cmp`, is its own form with the 31 fixed.
 -/
 
-@[expose] public section
-
 namespace Millipede.A64
 
 /-- A register: the general-purpose registers `x0` to `x30`, numbered as the encoding numbers
 them, and the stack pointer `sp`, number 31. -/
-inductive Reg where
+public inductive Reg where
   | x0
   | x1
   | x2
@@ -56,15 +54,15 @@ inductive Reg where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The register's number in the encoding, 0 to 31, which is its position in `Reg`. -/
-def Reg.num (reg : Reg) : Nat :=
+@[expose] public def Reg.num (reg : Reg) : Nat :=
   reg.ctorIdx
 
 /-- The register with a number from 0 to 31, where 31 and above give `sp`. -/
-def Reg.ofNum (n : Nat) : Reg :=
+@[expose] public def Reg.ofNum (n : Nat) : Reg :=
   Reg.ofNat n
 
 /-- A condition, as `b.cond` and `cset` test the flags after a compare. -/
-inductive Cond where
+public inductive Cond where
   /-- equal, Z -/
   | eq
   /-- not equal -/
@@ -88,7 +86,7 @@ inductive Cond where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The condition's number in the encoding. -/
-def Cond.code : Cond → Nat
+@[expose] public def Cond.code : Cond → Nat
   | .eq => 0
   | .ne => 1
   | .hs => 2
@@ -101,7 +99,7 @@ def Cond.code : Cond → Nat
   | .le => 13
 
 /-- The condition with a number, among those of the subset. -/
-def Cond.ofCode : Nat → Option Cond
+@[expose] public def Cond.ofCode : Nat → Option Cond
   | 0 => some .eq
   | 1 => some .ne
   | 2 => some .hs
@@ -115,7 +113,7 @@ def Cond.ofCode : Nat → Option Cond
   | _ => none
 
 /-- The condition that holds exactly when this one does not, whose code differs in its low bit. -/
-def Cond.invert : Cond → Cond
+@[expose] public def Cond.invert : Cond → Cond
   | .eq => .ne
   | .ne => .eq
   | .hs => .lo
@@ -128,7 +126,7 @@ def Cond.invert : Cond → Cond
   | .le => .gt
 
 /-- An operation on two registers into a third, which leaves the flags alone. -/
-inductive RegOp where
+public inductive RegOp where
   | add
   | sub
   | and
@@ -154,7 +152,7 @@ inductive RegOp where
 symbol, which the assembler turns into a relocation. A load or store of `width` bytes addresses
 `[base + offset]`, where `offset` is a multiple of the width below `4096` times the width, or
 `[base + index]` with the index shifted by the log2 of the width or by nothing. -/
-inductive Instr where
+public inductive Instr where
   /-- `op dst, lhs, rhs` on registers -/
   | reg (op : RegOp) (dst lhs rhs : Reg)
   /-- `mvn dst, src`, the bitwise complement -/

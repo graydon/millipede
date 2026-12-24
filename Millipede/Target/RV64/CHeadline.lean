@@ -13,12 +13,10 @@ Core's extern call by `Compose.rv64_ccall`. `Compose.rv64_cheadline` is then
 `Compose.link_cheadline` for `RV64.link`.
 -/
 
-@[expose] public section
-
 namespace Millipede.RV64
 
 /-- **What RISC-V 64 proves of the entries of C functions in its machine.** -/
-theorem link_cfacts : link.CFacts where
+private theorem link_cfacts : link.CFacts where
   oracle _ _ := rfl
   syscalls _ _ := rfl
   executable _ _ _ _ := rfl
@@ -42,7 +40,7 @@ namespace Millipede.Link
 `Compose.link_cheadline` for `RV64.link`, whose machine `reactorSim` proves simulates the source
 reactor, and for whose entries of C functions `RV64.link_cfacts` proves what the composition
 needs. -/
-theorem Compose.rv64_cheadline : Headline.CStatement RV64.link :=
+public theorem Compose.rv64_cheadline : Headline.CStatement RV64.link :=
   Compose.link_cheadline RV64.link_facts RV64.link_cfacts
     (fun h => reactorSim RV64.link_facts RV64.reactorRun h rfl) rfl
 

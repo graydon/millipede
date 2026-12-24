@@ -10,8 +10,6 @@ public import Millipede.Target.X64.MachLemmas
 the callee's entry keeps of the state before the call. The pattern of a call uses them.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 open Millipede.Backend
@@ -20,7 +18,7 @@ open Millipede.Backend
 
 /-- A fold of patches whose relocations are `r` or apart from it meets `r`'s condition `fits` and
 leaves in `r`'s field the bytes its patch writes. -/
-theorem foldlM_patch_field (f : List UInt8 → AsmReloc → Option (List UInt8)) (r : AsmReloc)
+private theorem foldlM_patch_field (f : List UInt8 → AsmReloc → Option (List UInt8)) (r : AsmReloc)
     (field : List UInt8) (fits : Prop)
     (hr :
       ∀ bytes out,
@@ -74,7 +72,7 @@ theorem foldlM_patch_field (f : List UInt8 → AsmReloc → Option (List UInt8))
     congr 1; omega
 
 /-- **The machine runs a patched `call` as a call of its symbol's address.** -/
-theorem call_step {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement : Placement}
+public theorem call_step {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement : Placement}
     {bytes : List UInt8} {state : MachState} {index : Nat} {sym : String} {addr : Nat}
     (assembled : assemble instrs = .ok asm) (patched : patchedBytes placement asm = some bytes)
     (placed : CodePlaced env state.mem placement bytes) (hget : instrs[index]? = some (.call sym))
@@ -157,11 +155,11 @@ theorem call_step {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placemen
 /-! ## The callee's entry -/
 
 /-- The state a `call` leaves: `rsp` lowered by a word and the return address stored there. -/
-def calleeEntry (state : MachState) (rsp next : BitVec 64) (addr : Nat) : MachState :=
+@[expose] public def calleeEntry (state : MachState) (rsp next : BitVec 64) (addr : Nat) : MachState :=
   { (state.setReg .rsp (rsp - 8)).stored 8 (rsp - 8).toNat next with rip := BitVec.ofNat 64 addr }
 
 /-- The word at `[rsp + offset]` of a state is read at `rsp + offset`. -/
-theorem load_at_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
+public theorem load_at_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
     {offset : Nat} (fits : rsp.toNat + offset < 2 ^ 64) :
     state.load 8 { base := .rsp, disp := (offset : Int) } =
       (state.loadAt 8 (rsp.toNat + offset)).bind id := by
@@ -170,25 +168,25 @@ theorem load_at_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rs
   rfl
 
 /-- The callee's entry loads as the state with the return address stored. -/
-theorem calleeEntry_loadAt (state : MachState) (rsp next : BitVec 64) (addr count at_ : Nat) :
+public theorem calleeEntry_loadAt (state : MachState) (rsp next : BitVec 64) (addr count at_ : Nat) :
     (calleeEntry state rsp next addr).loadAt count at_ =
       ((state.setReg .rsp (rsp - 8)).stored 8 (rsp - 8).toNat next).loadAt count at_ :=
   rfl
 
 /-- A push of a defined word at a writable word below `rsp` stores it there. -/
-theorem push_eq {state : MachState} {rsp : BitVec 64} (value : BitVec 64)
+public theorem push_eq {state : MachState} {rsp : BitVec 64} (value : BitVec 64)
     (held : state.regs .rsp = some rsp) (writable : state.mem.writable (rsp - 8).toNat 8 = true) :
     state.push value = some ((state.setReg .rsp (rsp - 8)).stored 8 (rsp - 8).toNat value) := by
   simp only [MachState.push, MachState.pushOpt, held, Option.bind_eq_bind, Option.bind_some]
   rw [MachState.storeAt_some value (by simpa [MachState.setReg] using writable)]
 
 /-- `rsp` less a word, when `rsp` is at least a word. -/
-theorem toNat_sub_eight {rsp : BitVec 64} (h : 8 ≤ rsp.toNat) :
+public theorem toNat_sub_eight {rsp : BitVec 64} (h : 8 ≤ rsp.toNat) :
     (rsp - 8).toNat = rsp.toNat - 8 := by
   rw [BitVec.toNat_sub]; simp; omega
 
 /-- What the callee's entry keeps of the state before the call, and its `rsp`. -/
-theorem calleeEntry_facts (state : MachState) (rsp next : BitVec 64) (addr : Nat) :
+public theorem calleeEntry_facts (state : MachState) (rsp next : BitVec 64) (addr : Nat) :
     (calleeEntry state rsp next addr).world = state.world ∧
       (calleeEntry state rsp next addr).exitStatus = state.exitStatus ∧
       (calleeEntry state rsp next addr).mem.regions = state.mem.regions ∧
@@ -207,7 +205,7 @@ theorem calleeEntry_facts (state : MachState) (rsp next : BitVec 64) (addr : Nat
   exact Backend.SelTarget.writeNat_bytes_apart _ _ ha
 
 /-- The address a `call` reaches is the symbol's address. -/
-theorem callRel_target (codeBase off addr : Nat) :
+public theorem callRel_target (codeBase off addr : Nat) :
     BitVec.ofNat 64 (codeBase + off) + BitVec.ofInt 64 ((addr : Int) - (codeBase + off)) =
       BitVec.ofNat 64 addr := by
   simpa using ofNat_add_ofInt_sub 0 (codeBase + off) addr

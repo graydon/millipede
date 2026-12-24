@@ -15,12 +15,10 @@ at most one event, the event of a system call or of a call of C, which ends the 
 when Linux's `exit` or `exit_group` does.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
 /-- Writing the answer's bytes over a call's buffers keeps the exit status and the world. -/
-theorem MachState.writeBuffers_kept (args : List Nat) :
+private theorem MachState.writeBuffers_kept (args : List Nat) :
     ∀ (bufs : List Buffer) (out : List UInt8) (state : MachState),
       (state.writeBuffers args bufs out).exitStatus = state.exitStatus ∧
         (state.writeBuffers args bufs out).world = state.world
@@ -29,7 +27,7 @@ theorem MachState.writeBuffers_kept (args : List Nat) :
 
 /-- **A call of C adds one event, which does not end the process.** The call appends the event of
 its extern call, of a C function, which no Linux exit is, and keeps the exit status. -/
-theorem callC_events {env : MachEnv} {state next : MachState} {entry : CEntry} {nextRip : BitVec 64}
+private theorem callC_events {env : MachEnv} {state next : MachState} {entry : CEntry} {nextRip : BitVec 64}
     (called : callC env state entry nextRip = some next) :
     next.exitStatus = state.exitStatus ∧
       ∃ event : Event,
@@ -44,7 +42,7 @@ theorem callC_events {env : MachEnv} {state next : MachState} {entry : CEntry} {
       MachState.pushOpt_exitStatus pushedOk]
 
 /-- A step that keeps the world and the exit status adds no event. -/
-theorem stepEvents_nil {next : MachState} (running : next.exitStatus = none) :
+private theorem stepEvents_nil {next : MachState} (running : next.exitStatus = none) :
     Link.StepEvents [] next.exitStatus.isSome := by
   simp [Link.StepEvents, Link.Reactor.cutAtExit, running]
 
@@ -52,7 +50,7 @@ theorem stepEvents_nil {next : MachState} (running : next.exitStatus = none) :
 from a running state either keeps the world and the exit status, or makes a system call, whose one
 event ends the process when the call is `exit` or `exit_group`, and the step then records the exit
 status, or calls a C entry, whose one event does not end it. -/
-theorem step_events {env : MachEnv} {state next : MachState}
+public theorem step_events {env : MachEnv} {state next : MachState}
     (stepped : step env state = some next) :
     state.exitStatus = none ∧
       ∃ events,
@@ -119,7 +117,7 @@ theorem step_events {env : MachEnv} {state next : MachState}
 /-! ## The assembled code and its patch -/
 
 /-- The relocations of assembled x86-64 code are relative fields of four bytes inside the code. -/
-theorem assemble_relocs {instrs : List Instr} {asm : AsmOut}
+public theorem assemble_relocs {instrs : List Instr} {asm : AsmOut}
     (assembled : assemble instrs = .ok asm) :
     ∀ reloc ∈ asm.relocs, reloc.kind = .pc32 ∧ reloc.offset + 4 ≤ asm.bytes.length := by
   intro reloc member
@@ -130,7 +128,7 @@ theorem assemble_relocs {instrs : List Instr} {asm : AsmOut}
     exact placed ▸ rfl
 
 /-- A fold of steps that agree on the items of the list gives the same result. -/
-theorem foldlM_congr {α β : Type} {f g : β → α → Option β} :
+private theorem foldlM_congr {α β : Type} {f g : β → α → Option β} :
     ∀ (items : List α) (init : β),
       (∀ item ∈ items, ∀ b, f b item = g b item) → items.foldlM f init = items.foldlM g init
   | [], _, _ => rfl
@@ -143,7 +141,7 @@ theorem foldlM_congr {α β : Type} {f g : β → α → Option β} :
 
 /-- The x86-64 patch of assembled code is the linker's, because every relocation is a relative
 field of four bytes. -/
-theorem patchedBytes_eq {instrs : List Instr} {asm : AsmOut} (placement : Backend.Placement)
+public theorem patchedBytes_eq {instrs : List Instr} {asm : AsmOut} (placement : Backend.Placement)
     (assembled : assemble instrs = .ok asm) :
     patchedBytes placement asm = Backend.patchedBytes placement asm := by
   refine foldlM_congr _ _ fun reloc member bytes => ?_
@@ -161,52 +159,52 @@ theorem patchedBytes_eq {instrs : List Instr} {asm : AsmOut} (placement : Backen
       try rfl
 
 @[simp]
-theorem target_assemble : target.assemble = assemble :=
+public theorem target_assemble : target.assemble = assemble :=
   rfl
 
 @[simp]
-theorem target_patch : target.patch = patchedBytes :=
+private theorem target_patch : target.patch = patchedBytes :=
   rfl
 
 @[simp]
-theorem link_reactorInstrs : link.reactorInstrs = reactorInstrs :=
+public theorem link_reactorInstrs : link.reactorInstrs = reactorInstrs :=
   rfl
 
 @[simp]
-theorem link_retBytes : link.retBytes = 8 :=
+private theorem link_retBytes : link.retBytes = 8 :=
   rfl
 
 @[simp]
-theorem link_mem : link.mem = MachState.mem :=
+private theorem link_mem : link.mem = MachState.mem :=
   rfl
 
 @[simp]
-theorem link_world : link.world = MachState.world :=
+private theorem link_world : link.world = MachState.world :=
   rfl
 
 @[simp]
-theorem link_undef : link.undef = MachState.undef :=
+private theorem link_undef : link.undef = MachState.undef :=
   rfl
 
 @[simp]
-theorem link_exitStatus : link.exitStatus = MachState.exitStatus :=
+private theorem link_exitStatus : link.exitStatus = MachState.exitStatus :=
   rfl
 
 @[simp]
-theorem link_stepN (env : MachEnv) (steps : Nat) (state : MachState) :
+private theorem link_stepN (env : MachEnv) (steps : Nat) (state : MachState) :
     link.stepN env steps state = stepN env steps state :=
   (Sel.stepN_eq env steps state).symm
 
 @[simp]
-theorem link_stubStack : link.stubStack = reactorStack :=
+private theorem link_stubStack : link.stubStack = reactorStack :=
   rfl
 
 @[simp]
-theorem link_stubSteps : link.stubSteps = reactorSteps :=
+private theorem link_stubSteps : link.stubSteps = reactorSteps :=
   rfl
 
 /-- A call of a C entry on the machine appends one event to the world and keeps the regions. -/
-theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
+private theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
     (isC : target.cCall env addr = some meaning) {world args mem outcome}
     (called : meaning world args mem = some outcome) :
     world <+: outcome.world ∧ outcome.mem.regions = mem.regions := by
@@ -214,7 +212,7 @@ theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
   exact cCallMeaning_outcome called
 
 /-- **x86-64 gives the composition what it needs.** -/
-theorem link_facts : link.Facts where
+public theorem link_facts : link.Facts where
   withC_nil _ _ := rfl
   selectWithin := Backend.select_correct_within target Sel.laws Sel.patterns
   codeLength_ge fn count instrs counted selected := by

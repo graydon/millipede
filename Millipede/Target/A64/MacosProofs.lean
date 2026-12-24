@@ -28,8 +28,6 @@ and symbol addresses, establishes module realisation and `ReactorCode` construct
 and proves `A64.macosReactorRun`, `a64_macos_headline`, and `a64_macos_cheadline`.
 -/
 
-@[expose] public section
-
 namespace Millipede.A64
 
 open Millipede.Backend
@@ -38,11 +36,11 @@ open Millipede.Core
 /-! ## Target lifting and libSystem stubs -/
 
 /-- No loaded Mach-O import entry lies inside `[addr, addr + count)`. -/
-def macosImportFree (imports : List Loader.LoadedImport) (addr count : Nat) : Bool :=
+@[expose] public def macosImportFree (imports : List Loader.LoadedImport) (addr count : Nat) : Bool :=
   imports.all fun imp => !Backend.inRange addr count (BitVec.ofNat 64 imp.entry).toNat
 
 /-- On any import-free code range `[addr, addr + count)`, `macosStep` equals `A64.step`. -/
-theorem macosStep_eq_step {env : MachEnv} {imports : List Loader.LoadedImport} {state : MachState}
+private theorem macosStep_eq_step {env : MachEnv} {imports : List Loader.LoadedImport} {state : MachState}
     {addr count : Nat} (hfree : macosImportFree imports addr count = true)
     (hlo : addr ≤ state.pc.toNat) (hhi : state.pc.toNat < addr + count) :
     macosStep env imports state = step env state := by
@@ -60,7 +58,7 @@ theorem macosStep_eq_step {env : MachEnv} {imports : List Loader.LoadedImport} {
     simp [hnone]
 
 /-- Selection target for `arm64-macos` whose execution steps via `macosStep`. -/
-def macosTarget : Backend.SelTarget :=
+@[expose] public def macosTarget : Backend.SelTarget :=
   { A64.target with
     Env := MachEnv × List Loader.LoadedImport, oracle := fun env => env.1.oracle,
     syscalls := fun env => env.1.syscalls
@@ -71,7 +69,7 @@ def macosTarget : Backend.SelTarget :=
     step := fun env state => macosStep env.1 env.2 state }
 
 /-- Any placed code under `macosTarget` is placed under `A64.target` on an import-free range. -/
-theorem placed_toA64 {env : macosTarget.Env} {placement : Placement} {instrs : List Instr}
+private theorem placed_toA64 {env : macosTarget.Env} {placement : Placement} {instrs : List Instr}
     {asm : AsmOut} {mem : Memory} (placed : macosTarget.Placed env placement instrs asm mem) :
     A64.target.Placed env.1 placement instrs asm mem ∧
       ∃ bytes,
@@ -94,7 +92,7 @@ private theorem list_sum_take_le : ∀ (l : List Nat) (n : Nat), (l.take n).sum 
     simp [List.take_succ_cons]; exact list_sum_take_le xs n
 
 /-- At any non-label instruction in placed `macosTarget` code, `macosStep` equals `A64.step`. -/
-theorem placed_pc_eq_step {env : macosTarget.Env} {placement : Placement} {instrs : List Instr}
+private theorem placed_pc_eq_step {env : macosTarget.Env} {placement : Placement} {instrs : List Instr}
     {asm : AsmOut} {state : MachState} {i : Nat} {instr : Instr}
     (placed : macosTarget.Placed env placement instrs asm state.mem)
     (hget : instrs[i]? = some instr) (hnonzero : A64.fixedAsm.size instr ≠ 0)
@@ -124,13 +122,13 @@ theorem placed_pc_eq_step {env : macosTarget.Env} {placement : Placement} {instr
         rw [hpcNat]; omega)
 
 /-- Writing bytes within a writable range preserves `SelTarget.MemKept`. -/
-theorem memKept_of_writeBytes {mem : Memory} {addr count : Nat} (data : List UInt8)
+private theorem memKept_of_writeBytes {mem : Memory} {addr count : Nat} (data : List UInt8)
     (hw : mem.writable addr count = true) (hlen : data.length ≤ count) :
     SelTarget.MemKept mem (mem.writeBytes addr data) :=
   SelTarget.MemKept.of_writeBytes data hw hlen
 
 /-- Any Linux syscall effect produced by `performService` preserves `SelTarget.MemKept`. -/
-theorem memKept_of_performService {spec : SyscallSpec} {oracle : Oracle}
+private theorem memKept_of_performService {spec : SyscallSpec} {oracle : Oracle}
     {machine : Backend.SyscallMachine Reg} {argRegs : List Reg} {number : Nat}
     {effect : Backend.SyscallEffect}
     (h : Backend.performService spec oracle machine argRegs number = some effect) :
@@ -203,7 +201,7 @@ private theorem stepCode_ofA64 {instrs : List Instr} {pc : Nat} {state : MachSta
   cases ‹macosTarget.CodeStep›; cases next; cases h; rfl
 
 /-- Each assembled instruction of `macosTarget` runs as `stepCode` in at most one `macosStep`. -/
-theorem macos_codeStep {env : macosTarget.Env} {placement : Backend.Placement} {instrs : List Instr}
+private theorem macos_codeStep {env : macosTarget.Env} {placement : Backend.Placement} {instrs : List Instr}
     {asm : Backend.AsmOut} {state : MachState} {pc : Nat} {next : macosTarget.CodeStep}
     (placed : macosTarget.Placed env placement instrs asm state.mem)
     (hrun : state.exitStatus = none) (hpc : state.pc = SelTarget.codeAddr placement asm pc)
@@ -235,7 +233,7 @@ theorem macos_codeStep {env : macosTarget.Env} {placement : Backend.Placement} {
       · obtain rfl : m = 0 := (by omega); cases hreach; rfl
 
 /-- Machine laws for `macosTarget`, lifted directly from `A64.laws`. -/
-theorem macos_laws : macosTarget.Laws
+private theorem macos_laws : macosTarget.Laws
     where
   pc_withPc := A64.laws.pc_withPc; regs_withPc := A64.laws.regs_withPc;
   mem_withPc := A64.laws.mem_withPc; undef_withPc := A64.laws.undef_withPc
@@ -368,7 +366,7 @@ private theorem placed_step_eq {env : macosTarget.Env} {pl instrs asm state i in
   ⟨(placed_toA64 hpl).1, placed_pc_eq_step hpl hi hnz hpc⟩
 
 /-- Instruction-selection pattern correctness for `macosTarget`, lifted from `A64.patterns`. -/
-theorem macos_patterns : macosTarget.Patterns where
+private theorem macos_patterns : macosTarget.Patterns where
   moveTo_runs base size state dst src v hin hdst hscr hval := by
     rw [dstOk_eq] at hdst; rw [srcValue_eq] at hval;
     obtain ⟨n, hst, hv, r, hw, hr⟩ :=
@@ -491,12 +489,12 @@ theorem macos_patterns : macosTarget.Patterns where
     exact ⟨hx, hpc', final, lift_straight hst, hrest⟩
 
 /-- Instruction selection correctness within a step bound on `macosTarget`. -/
-theorem macos_select_within : macosTarget.SelectCorrectWithin :=
+private theorem macos_select_within : macosTarget.SelectCorrectWithin :=
   Backend.select_correct_within macosTarget macos_laws macos_patterns
 
 /-- Runtime call semantics seen on macOS: the four libSystem service names resolve to Linux syscalls
 on `oracle`, while all other symbols defer to `calls`. -/
-def macosServiceCalls (oracle : Oracle) (calls : CallEnv macosTarget.wordBits) (sym : String)
+private def macosServiceCalls (oracle : Oracle) (calls : CallEnv macosTarget.wordBits) (sym : String)
     (world : World) (args : List (BitVec macosTarget.wordBits)) (mem : Memory) :
     Option (CallOutcome macosTarget.wordBits) :=
   match macosService sym with
@@ -507,7 +505,7 @@ def macosServiceCalls (oracle : Oracle) (calls : CallEnv macosTarget.wordBits) (
   | none => calls sym world args mem
 
 /-- Calling a loaded Mach-O libSystem stub realises the corresponding Linux syscall in at most 1 step. -/
-theorem callServiceStub_realises {env : MachEnv} {imports : List Loader.LoadedImport}
+private theorem callServiceStub_realises {env : MachEnv} {imports : List Loader.LoadedImport}
     (hs : env.syscalls = SyscallSpec.linux) {imp : Loader.LoadedImport}
     (hfind :
       imports.find? (fun i => BitVec.ofNat 64 i.entry == BitVec.ofNat 64 imp.entry) = some imp)
@@ -658,7 +656,7 @@ theorem callServiceStub_realises {env : MachEnv} {imports : List Loader.LoadedIm
             change sp.toNat ≤ sp.toNat + 0; omega⟩
 
 /-- Every step of `macosStep` under `SyscallSpec.linux` appends valid `StepEvents` to `world`. -/
-theorem macosStep_events {env : MachEnv} (hs : env.syscalls = SyscallSpec.linux)
+private theorem macosStep_events {env : MachEnv} (hs : env.syscalls = SyscallSpec.linux)
     {imports : List Loader.LoadedImport} {state next : MachState}
     (stepped : macosStep env imports state = some next) :
     state.exitStatus = none ∧
@@ -684,7 +682,7 @@ theorem macosStep_events {env : MachEnv} (hs : env.syscalls = SyscallSpec.linux)
         simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, hexit, hlt, hname]
 
 /-- An ended macOS process takes no step. -/
-theorem macosStep_ended {env : MachEnv} {imports : List Loader.LoadedImport} {state : MachState}
+private theorem macosStep_ended {env : MachEnv} {imports : List Loader.LoadedImport} {state : MachState}
     (halted : state.exitStatus.isSome = true) : macosStep env imports state = none := by
   simp [macosStep, halted]
 
@@ -694,7 +692,7 @@ theorem macosStep_ended {env : MachEnv} {imports : List Loader.LoadedImport} {st
 `LoadedLink` on `baseImage`, the Mach-O `LinkedImports` evidence, the code and slot bases of the
 four libSystem stubs, and the `ImageFits` / `ImportsFit` facts from `MachO.load`. This is a mix of
 data and proof-only evidence. -/
-structure MacosLoadedLink (objects : List Obj.Object) (opts : Linker.LinkOptions)
+private structure MacosLoadedLink (objects : List Obj.Object) (opts : Linker.LinkOptions)
     (image : Obj.Image) (config : Loader.LoadConfig) (loaded : Loader.Loaded) where
   thunk : Linker.Thunk
   baseImage : Obj.Image
@@ -728,7 +726,7 @@ structure MacosLoadedLink (objects : List Obj.Object) (opts : Linker.LinkOptions
   codeEqVaddr : code = codeSeg.vaddr
 
 /-- Constructing `MacosLoadedLink` from `ObjectFormat.macho.link` and `MachO.load`. -/
-theorem macosLoadedLink_of {objects : List Obj.Object} {opts : Linker.LinkOptions}
+private theorem macosLoadedLink_of {objects : List Obj.Object} {opts : Linker.LinkOptions}
     (hpre : opts.prelude = []) {image : Obj.Image} {config : Loader.LoadConfig}
     {loaded : Loader.Loaded} (hlink : ObjectFormat.macho.link objects opts = .ok image)
     (hload :
@@ -812,7 +810,7 @@ variable {objects : List Obj.Object} {opts : Linker.LinkOptions} {image : Obj.Im
   (m : MacosLoadedLink objects opts image config loaded)
 
 /-- All user-code pieces of a Mach-O executable, lying strictly above the 4 libSystem stubs. -/
-def userCode : List CodePiece :=
+private def userCode : List CodePiece :=
   m.link.textCode.filter fun p => decide (m.link.bias + m.code + 96 ≤ p.base)
 
 private theorem imports_four (m : MacosLoadedLink objects opts image config loaded) :
@@ -835,7 +833,7 @@ private theorem impList_eq :
     congrArg Loader.Loaded.imports m.loadedIs
 
 /-- Bounds and exact addresses of the four loaded Mach-O libSystem stubs. -/
-theorem imports_bounds :
+private theorem imports_bounds :
     loaded.imports.length = 4 ∧
       (∀ (i : Nat) (hi4 : i < 4) (hi : i < loaded.imports.length),
         loaded.imports[i].symbol = MachO.libSystemImports[i].symbol ∧
@@ -861,7 +859,7 @@ theorem imports_bounds :
     rw [m.codeEqVaddr]; omega
 
 /-- Finding a loaded Mach-O import by its 64-bit entry address uniquely returns `imp`. -/
-theorem find_import (m : MacosLoadedLink objects opts image config loaded)
+private theorem find_import (m : MacosLoadedLink objects opts image config loaded)
     {imp : Loader.LoadedImport} (hmem : imp ∈ loaded.imports) :
     loaded.imports.find? (fun x => BitVec.ofNat 64 x.entry == BitVec.ofNat 64 imp.entry) =
       some imp := by
@@ -875,7 +873,7 @@ theorem find_import (m : MacosLoadedLink objects opts image config loaded)
   omega
 
 /-- Text bytes in `loaded.memory` agree with `m.link.loaded.memory` (import slots live in `__DATA`). -/
-theorem text_bytes_eq {seg : Obj.Segment} (hseg : seg ∈ m.link.image.segments)
+private theorem text_bytes_eq {seg : Obj.Segment} (hseg : seg ∈ m.link.image.segments)
     (hk : seg.kind = .text) {addr : Nat} (hlo : m.link.bias + seg.vaddr ≤ addr)
     (hhi : addr < m.link.bias + seg.vaddr + seg.bytes.length) :
     loaded.memory.bytes addr = m.link.loaded.memory.bytes addr := by
@@ -937,7 +935,7 @@ theorem text_bytes_eq {seg : Obj.Segment} (hseg : seg ∈ m.link.image.segments)
     ← m.linkedImports.segments]
 
 /-- Every piece of `m.userCode` is placed and executable under `macosTarget` on `(env, loaded.imports)`. -/
-theorem userCode_in {env : MachEnv}
+private theorem userCode_in {env : MachEnv}
     (hexec :
       ∀ addr count,
         MachEnv.executable env addr count =
@@ -980,7 +978,7 @@ theorem userCode_in {env : MachEnv}
       simp only [Memory.writable, m.memRegionsEq]; exact hpBase.readOnly i hi, hpBase.noWrap⟩
 
 /-- Every piece of `m.userCode` lies strictly below `2 ^ 64`. -/
-theorem userCode_lt_2p64 {piece : CodePiece} (hp : piece ∈ m.userCode) : piece.base < 2 ^ 64 := by
+private theorem userCode_lt_2p64 {piece : CodePiece} (hp : piece ∈ m.userCode) : piece.base < 2 ^ 64 := by
   simp only [userCode, List.mem_filter] at hp; have htc := hp.1
   simp only [Link.LoadedLink.textCode, List.mem_flatMap, List.mem_map, List.mem_filter,
     List.mem_range, beq_iff_eq] at htc
@@ -988,7 +986,7 @@ theorem userCode_lt_2p64 {piece : CodePiece} (hp : piece ∈ m.userCode) : piece
   dsimp only; omega
 
 /-- Every valid function in `objects` is placed in `m.userCode` strictly above all 4 libSystem stubs. -/
-theorem fn_placed_user {position : Nat} {obj : Obj.Object} {fn : PlacedFn}
+private theorem fn_placed_user {position : Nat} {obj : Obj.Object} {fn : PlacedFn}
     (hobj : objects[position]? = some obj) (hfn : FnPlaced A64.link.textLayout obj fn)
     (hrelocs :
       ∀ (r : AsmReloc),
@@ -1032,7 +1030,7 @@ theorem fn_placed_user {position : Nat} {obj : Obj.Object} {fn : PlacedFn}
   have := (hbounds i (by omega) hi).2.2.2; omega
 
 /-- Each loaded Mach-O import symbol resolves to `imp.entry` in `m.link.symbolAddr`. -/
-theorem import_symbolAddr {imp : Loader.LoadedImport} (hmem : imp ∈ loaded.imports) :
+private theorem import_symbolAddr {imp : Loader.LoadedImport} (hmem : imp ∈ loaded.imports) :
     m.link.symbolAddr imp.symbol = some imp.entry := by
   obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hmem; have hmemEq := congrArg (·[i]?) m.impList_eq
   have hiImp : i < image.imports.length := by
@@ -1047,7 +1045,7 @@ theorem import_symbolAddr {imp : Loader.LoadedImport} (hmem : imp ∈ loaded.imp
   exact congrArg (m.link.bias + ·) hexAddr |> congrArg some
 
 /-- The entry symbol `opts.entry` resolves to `loaded.entry` in `m.link.symbolAddr`. -/
-theorem entry_symbolAddr : m.link.symbolAddr opts.entry = some loaded.entry := by
+private theorem entry_symbolAddr : m.link.symbolAddr opts.entry = some loaded.entry := by
   obtain ⟨_, res, hresOk, _, -, ex, hexFind, -, hexEntry, -, _⟩ :=
     Linker.link_ok ⟨_, _, _, m.linkedImports.baseOk⟩
   have hres1 := m.link.resolved; rw [m.objectsEq, m.optsEq] at hres1
@@ -1075,7 +1073,7 @@ theorem entry_symbolAddr : m.link.symbolAddr opts.entry = some loaded.entry := b
   simp [Link.LoadedLink.symbolAddr, hexFind, hexEntry]
 
 /-- Under a Mach-O link, `Build.cAddress` equals `m.link.symbolAddr`. -/
-theorem symbolAddr_eq_cAddress {built : Link.Build} (hobjs : built.objects = objects)
+private theorem symbolAddr_eq_cAddress {built : Link.Build} (hobjs : built.objects = objects)
     (hopts : opts = { entry := "_start", cSymbols := built.cSymbols }) (himg : built.image = image)
     (sym : String) :
     Link.Build.cAddress macosToolchain built config sym = m.link.symbolAddr sym := by
@@ -1112,8 +1110,7 @@ end MacosLoadedLink
 /-! ## `macosLink` and Core / Flat realisation -/
 
 /-- The link target for `arm64-macos` (`A64.macos`). -/
-@[reducible]
-def macosLink : Link.LinkTarget :=
+@[reducible, expose] public def macosLink : Link.LinkTarget :=
   { toSelTarget := macosTarget, inhabited := (inferInstance : Inhabited Reg), name := "arm64-macos",
     textLayout := textLayout, reactorInstrs := reactorInstrs,
     rootFits := fun stub => decide (Backend.roundUp16 stub.rootBytes ≤ frameReach),
@@ -1125,7 +1122,7 @@ def macosLink : Link.LinkTarget :=
       ∃ entry, MachEnv.cEntryAt env.1 addr = some entry ∧ CEntry.ofSig addr sym sig = .ok entry }
 
 /-- Executing `n` steps on `macosLink` preserves every placed code piece. -/
-theorem macosLink_codeKept {env : macosLink.Env} :
+private theorem macosLink_codeKept {env : macosLink.Env} :
     ∀ (steps : Nat) {state next : macosLink.State} {code : List CodePiece},
       macosLink.stepN env steps state = some next →
         macosLink.CodeIn env (macosLink.mem state) code →
@@ -1244,7 +1241,7 @@ private theorem callServiceFn_sameSetting_runs {table : List (Nat × String)} {f
 
 /-- A Flat function compiled through `Os.macos` service lowering, `A64.regConv` register
 allocation, and `A64.assemble`/`patchedBytes`. -/
-structure MacosFlatCompiled (flatFn : Flat.Fn) (servicedFn : Lin.Fn Nat)
+private structure MacosFlatCompiled (flatFn : Flat.Fn) (servicedFn : Lin.Fn Nat)
     (allocated : Lin.Fn (Lin.Loc Reg)) (placement : Placement) : Prop where
   /-- Linux-numbered system calls were lowered to macOS libSystem stub calls -/
   serviced : callServiceFn (Os.macos.serviceCalls.getD []) (Linearize.fn flatFn) = .ok servicedFn
@@ -1290,7 +1287,7 @@ private theorem macos_allocated_runs {oracle : Oracle} {flatFn : Flat.Fn} {servi
 
 /-- Machine realisation of a compiled Flat function on `A64.macosTarget` without an instruction
 step bound (used for unbounded functions calling libSystem stubs). -/
-theorem macos_flat_realises {flatFn : Flat.Fn} {servicedFn : Lin.Fn Nat}
+private theorem macos_flat_realises {flatFn : Flat.Fn} {servicedFn : Lin.Fn Nat}
     {allocated : Lin.Fn (Lin.Loc Reg)} {env : macosTarget.Env} {placement : Placement}
     {calls : CallEnv 64} (hsys : macosTarget.syscalls env = SyscallSpec.linux)
     (comp : MacosFlatCompiled flatFn servicedFn allocated placement)
@@ -1316,7 +1313,7 @@ theorem macos_flat_realises {flatFn : Flat.Fn} {servicedFn : Lin.Fn Nat}
 
 /-- Machine realisation of a compiled Flat function on `A64.macosTarget` within `bound` machine
 steps, using `Link.tickBounded_of_span`, `Lin.callBound_bounded`, and `macos_select_within`. -/
-theorem macos_flat_realises_within {flatFn : Flat.Fn} {servicedFn : Lin.Fn Nat}
+private theorem macos_flat_realises_within {flatFn : Flat.Fn} {servicedFn : Lin.Fn Nat}
     {allocated : Lin.Fn (Lin.Loc Reg)} {env : macosTarget.Env} {placement : Placement}
     {calls : CallEnv 64} {cost : String → Option Nat} {span ticks : Nat} {callCost : String → Nat}
     {callBound : Lin.CallBound} (hsys : macosTarget.syscalls env = SyscallSpec.linux)
@@ -1364,7 +1361,7 @@ theorem macos_flat_realises_within {flatFn : Flat.Fn} {servicedFn : Lin.Fn Nat}
 
 /-- A Core function compiled to a placed AArch64 macOS binary through `Lower.lowerFn`,
 `Backend.callServiceFn`, and `Backend.runFn`. -/
-structure MacosCoreCompiled (core : Core.Ctx) (f : Core.Fn) (flatFn : Flat.Fn)
+private structure MacosCoreCompiled (core : Core.Ctx) (f : Core.Fn) (flatFn : Flat.Fn)
     (servicedFn : Lin.Fn Nat) (allocated : Lin.Fn (Lin.Loc Reg)) (env : macosTarget.Env)
     (placement : Placement) (calls : CallEnv 64) : Prop where
   /-- `lower` accepts the function -/
@@ -1392,7 +1389,7 @@ private theorem macos_hiddenResult_eq {f : Core.Fn} {flatFn : Flat.Fn} {serviced
 
 /-- Lift `Lower.statement` and machine realisation of a compiled Flat function to
 `Link.RealisesCoreAt` on `macosLink`. -/
-theorem macos_core_realises_of_flat {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
+private theorem macos_core_realises_of_flat {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
     {servicedFn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc Reg)} {env : macosTarget.Env}
     {placement : Placement} {calls : CallEnv 64} {cost : List Core.Val → Option Nat}
     (compiled : MacosCoreCompiled core f flatFn servicedFn allocated env placement calls)
@@ -1489,7 +1486,7 @@ theorem macos_core_realises_of_flat {core : Core.Ctx} {f : Core.Fn} {flatFn : Fl
       hstepN, hexit, hspWithin, hcost⟩
 
 /-- `Link.RealisesCore` for a compiled Core function without a step bound. -/
-theorem macos_core_realises {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
+private theorem macos_core_realises {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
     {servicedFn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc Reg)} {env : macosTarget.Env}
     {placement : Placement} {calls : CallEnv 64}
     (hsys : macosTarget.syscalls env = SyscallSpec.linux)
@@ -1509,7 +1506,7 @@ theorem macos_core_realises {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
     ⟨steps, final, hstepN, hexit, hspWithin, fun _ h => by cases h⟩
 
 /-- `Link.RealisesCoreAt` for a compiled Core function within a bound in `vals`. -/
-theorem macos_core_realises_within {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
+private theorem macos_core_realises_within {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
     {servicedFn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc Reg)} {env : macosTarget.Env}
     {placement : Placement} {calls : CallEnv 64} {cost : String → Option Nat} {span : Nat}
     {bound : List Core.Val → Nat} {callCost : String → Nat} {callBound : Lin.CallBound}
@@ -1543,7 +1540,7 @@ theorem macos_core_realises_within {core : Core.Ctx} {f : Core.Fn} {flatFn : Fla
 `m.link.symbolAddr` (matching `MachO.load`), executable code is `m.userCode`, and declarations come
 from `CompiledUnit.exports run.units` defaulting external/service stack allowances to
 `Driver.cStack`. -/
-def macosProgram (run : Link.HeadlineRun) {objects : List Obj.Object} {opts : Linker.LinkOptions}
+private def macosProgram (run : Link.HeadlineRun) {objects : List Obj.Object} {opts : Linker.LinkOptions}
     {image : Obj.Image} (m : MacosLoadedLink objects opts image run.config run.loaded) :
     Link.ProgramCode macosLink
     where
@@ -2936,17 +2933,17 @@ private theorem macos_steps_realise {run : Link.HeadlineRun} (ctx : MacosProgCtx
 /-! ### Part 3c: Target events, linking, stack placement, and `ReactorCode` -/
 
 /-- Steps under `macosTarget` append to the oracle's event log cleanly. -/
-theorem macos_stepsAddEvent {oracle : Oracle} {loaded : Loader.Loaded} {entries : List CEntry} :
+private theorem macos_stepsAddEvent {oracle : Oracle} {loaded : Loader.Loaded} {entries : List CEntry} :
     macosLink.StepsAddEvent ((A64.machEnv oracle loaded).withC entries, loaded.imports) :=
   fun _ _ h => macosStep_events rfl h
 
 /-- A call of a C entry in `macosLink` executes `cCallMeaning` against the machine's oracle. -/
-theorem macos_ccall : Link.Pending.CCall.Statement macosLink :=
+private theorem macos_ccall : Link.Pending.CCall.Statement macosLink :=
   Link.Pending.CCall.of_table (fun env => env.1.cEntryAt) (fun _ _ _ _ made => made)
     (fun _ _ => rfl) rfl
 
 /-- Facts extracted from a successful `Link.linkUnits` on `A64.macosToolchain`. -/
-structure MacosLinked (units : List CompiledUnit) (entry : Link.ProgramEntry)
+private structure MacosLinked (units : List CompiledUnit) (entry : Link.ProgramEntry)
     (built : Link.Build) where
   /-- the declaration of `init` -/
   init : Core.Decl
@@ -3003,7 +3000,7 @@ structure MacosLinked (units : List CompiledUnit) (entry : Link.ProgramEntry)
       true
 
 /-- Unpack `Link.linkUnits A64.macosToolchain units entry cSymbols = .ok built`. -/
-theorem linkUnits_macos {units : List CompiledUnit} {entry : Link.ProgramEntry}
+private theorem linkUnits_macos {units : List CompiledUnit} {entry : Link.ProgramEntry}
     {cSymbols : List (String × Nat)} {built : Link.Build}
     (links : Link.linkUnits A64.macosToolchain units entry cSymbols = .ok built) :
     Nonempty (MacosLinked units entry built) := by
@@ -3160,7 +3157,7 @@ private theorem steps_plain_userSym {run : Link.HeadlineRun} {objects opts image
   exact ⟨addr, hsymAddr, habove⟩
 
 /-- Extract `Loader.StackPlaced 0 run.config run.loaded` from `HeadlineRun.Assumptions A64.macos run`. -/
-theorem macos_stackPlaced_of {run : Link.HeadlineRun}
+private theorem macos_stackPlaced_of {run : Link.HeadlineRun}
     (assumptions : Link.HeadlineRun.Assumptions A64.macos run) :
     Loader.StackPlaced 0 run.config run.loaded :=
   (Classical.choice
@@ -3289,7 +3286,7 @@ private theorem macos_reactorCode_core {run : Link.HeadlineRun} (ctx : MacosProg
 
 /-- Build `Link.ReactorCode macosLink run` for programs that call C functions, using `CallSites`,
 `Link.cEntries`, `Build.cAddress_apart`, and `Build.cAddress_osApart`. -/
-theorem macos_reactorCode_of_table {run : Link.HeadlineRun}
+private theorem macos_reactorCode_of_table {run : Link.HeadlineRun}
     (assumptions : Link.HeadlineRun.Assumptions A64.macos run) {calls : List (String × Core.Sig)}
     (sites :
       ∀ steps,
@@ -3422,7 +3419,7 @@ theorem macos_reactorCode_of_table {run : Link.HeadlineRun}
 
 /-- Build `Link.ReactorCode macosLink run` from `HeadlineRun.Assumptions A64.macos run` when there
 are no C units, C symbols, or C entries. -/
-theorem macos_reactorCode_of {run : Link.HeadlineRun}
+private theorem macos_reactorCode_of {run : Link.HeadlineRun}
     (assumptions : Link.HeadlineRun.Assumptions A64.macos run) (hNoCUnits : run.cUnits = [])
     (hNoCSyms : run.cSymbols = []) (hNoEntries : run.entries = []) :
     Nonempty (Link.ReactorCode macosLink run) :=
@@ -3480,11 +3477,11 @@ private theorem macosLink_stubStack_eq : macosLink.stubStack = A64.reactorStack 
   rfl
 
 /-- Each plain instruction of `macosTarget` takes at most one machine step. -/
-theorem macos_oneStep : macosTarget.OneStep := fun _ _ _ _ _ _ _ _ placed hrun hpc hget plain ran =>
+private theorem macos_oneStep : macosTarget.OneStep := fun _ _ _ _ _ _ _ _ placed hrun hpc hget plain ran =>
   macos_codeStep placed hrun hpc (SelTarget.stepCode_plain hget plain ran)
 
 /-- Calling a user function at a non-C symbol in `macosTarget` executes `A64.call_step` on `macosStep`. -/
-theorem macos_call_step (env : macosTarget.Env) (placement : Backend.Placement)
+private theorem macos_call_step (env : macosTarget.Env) (placement : Backend.Placement)
     (instrs : List Instr) (asm : Backend.AsmOut) (state : MachState) (i : Nat) (sym : String)
     (callee : Nat) (sp : BitVec 64) (placed : macosTarget.Placed env placement instrs asm state.mem)
     (hget : instrs[i]? = some (macosTarget.kit.call sym))
@@ -3520,7 +3517,7 @@ theorem macos_call_step (env : macosTarget.Env) (placement : Backend.Placement)
 
 /-- Run the reactor's prologue on `macosTarget` from `start`, zeroing registers and the root on
 the stack and setting `x0` to the root's address. -/
-theorem macos_prologue_runs {env : macosTarget.Env} {placement : Backend.Placement}
+private theorem macos_prologue_runs {env : macosTarget.Env} {placement : Backend.Placement}
     {asm : Backend.AsmOut} {stub : ReactorStub} {top stackLow : Nat} {start : MachState}
     (placed : macosTarget.Placed env placement (A64.reactorInstrs stub) asm start.mem)
     (hpc : start.pc = SelTarget.codeAddr placement asm 0) (hrun : start.exitStatus = none)
@@ -3815,11 +3812,11 @@ private theorem macos_call_entered {run : Link.HeadlineRun} (code : Link.Reactor
         exact ⟨Nat.le_refl _, Nat.le_refl _⟩⟩⟩
 
 /-- The machine loop address right after `init` returns (`label 0`). -/
-def macosLoopAddr {run : Link.HeadlineRun} (code : Link.ReactorCode macosLink run) : BitVec 64 :=
+private def macosLoopAddr {run : Link.HeadlineRun} (code : Link.ReactorCode macosLink run) : BitVec 64 :=
   SelTarget.codeAddr code.placement code.asm ((A64.prologue run.rootBytes).length + 1)
 
 /-- The return address after `step` (`b 0`). -/
-def macosStepRet {run : Link.HeadlineRun} (code : Link.ReactorCode macosLink run) : BitVec 64 :=
+private def macosStepRet {run : Link.HeadlineRun} (code : Link.ReactorCode macosLink run) : BitVec 64 :=
   SelTarget.codeAddr code.placement code.asm ((A64.prologue run.rootBytes).length + 4)
 
 private theorem reactorInstrs_after_prologue (stub : ReactorStub) (k : Nat) (x : Instr)
@@ -3829,7 +3826,7 @@ private theorem reactorInstrs_after_prologue (stub : ReactorStub) (k : Nat) (x :
   simpa [Nat.add_sub_cancel_left] using h
 
 /-- Start-state obligations for `A64.macos` programs under `macosLink`. -/
-theorem macos_start {run : Link.HeadlineRun}
+private theorem macos_start {run : Link.HeadlineRun}
     (assumptions : Link.HeadlineRun.Assumptions A64.macos run) : Link.StartOk macosLink run :=
   have hSp := macos_stackPlaced_of assumptions;
   ⟨rfl, rfl, by
@@ -3840,7 +3837,7 @@ theorem macos_start {run : Link.HeadlineRun}
     simp [hSp.2.2.2.1]⟩
 
 /-- Execution of the reactor prologue and first call to `init` on `macosLink`. -/
-theorem macos_initEnters {run : Link.HeadlineRun}
+private theorem macos_initEnters {run : Link.HeadlineRun}
     (assumptions : Link.HeadlineRun.Assumptions A64.macos run)
     (code : Link.ReactorCode macosLink run) (hReaches : code.CallReaches code.init) :
     Link.InitEnters code (macosLoopAddr code) := by
@@ -3920,7 +3917,7 @@ theorem macos_initEnters {run : Link.HeadlineRun}
               rw [Link.HeadlineRun.rootAddr, hrb, macosLink_stubStack_eq]; omega)))⟩
 
 /-- Execution of the reactor loop preamble and call to `step` on `macosLink`. -/
-theorem macos_stepEnters {run : Link.HeadlineRun}
+private theorem macos_stepEnters {run : Link.HeadlineRun}
     (assumptions : Link.HeadlineRun.Assumptions A64.macos run)
     (code : Link.ReactorCode macosLink run) (hReaches : code.CallReaches code.step) :
     Link.StepEnters code (macosLoopAddr code) (macosStepRet code) 1 := by
@@ -4010,7 +4007,7 @@ private theorem macosTarget_stepCode_jump (instrs : List macosTarget.Instr) (pc 
   dsimp only; rw [hCtl]; dsimp only; rw [hlbl]; rfl
 
 /-- Return jump back to the reactor loop top on `macosLink`. -/
-theorem macos_stepReturns {run : Link.HeadlineRun}
+private theorem macos_stepReturns {run : Link.HeadlineRun}
     (assumptions : Link.HeadlineRun.Assumptions A64.macos run)
     (code : Link.ReactorCode macosLink run) :
     Link.StepReturns code (macosStepRet code) (macosLoopAddr code) 1 := by
@@ -4037,7 +4034,7 @@ theorem macos_stepReturns {run : Link.HeadlineRun}
 
 /-- A complete reactor runner specification for `A64.macos` over `macosLink`, mirroring
 `Link.ReactorRun` for `HeadlineRun.Assumptions A64.macos`. -/
-structure MacosReactorRun where
+private structure MacosReactorRun where
   /-- address in the reactor stub to which `init` returns and around which `step` loops -/
   loopAddr : {run : Link.HeadlineRun} → Link.ReactorCode macosLink run → BitVec 64
   /-- return address in the reactor stub for calls to `step` -/
@@ -4072,7 +4069,7 @@ structure MacosReactorRun where
 
 /-- **The AArch64 macOS reactor runner**, proving that `A64.reactorInstrs` implements the reactor
 loop on `A64.macosStep`. Referenced by `A64.macosToolchain.entryCode`. -/
-def macosReactorRun : MacosReactorRun
+private def macosReactorRun : MacosReactorRun
     where
   loopAddr := macosLoopAddr; stepRet := macosStepRet; tailSteps := fun _ => 1
   frameHoldsRoot := fun rootBytes => by
@@ -4479,7 +4476,7 @@ private theorem macos_match_spIn {run : Link.HeadlineRun}
   | ended _ => exact matched.2.2
 
 /-- `macosLink` semantics are deterministic once the environment `(machEnv, imports)` is fixed. -/
-theorem macos_deterministic (env : macosLink.Env) : (macosLink.semanticsOn env).Deterministic where
+private theorem macos_deterministic (env : macosLink.Env) : (macosLink.semanticsOn env).Deterministic where
   step h1 h2 := by
     obtain rfl : _ = _ := Option.some.inj (h1.1.symm.trans h2.1);
     exact ⟨List.append_cancel_left (h1.2.symm.trans h2.2), rfl⟩
@@ -4489,13 +4486,13 @@ theorem macos_deterministic (env : macosLink.Env) : (macosLink.semanticsOn env).
 
 /-- The macOS machine semantics with C function entries: runs `macosStep ((machEnv oracle loaded).withC entries) loaded.imports`
 with events from `SyscallSpec.linux` and `cCallMeaning`, matching `macosLink.semanticsOn`. -/
-def macosSemanticsC (oracle : Oracle) (loaded : Loader.Loaded) (entries : List CEntry) :
+private def macosSemanticsC (oracle : Oracle) (loaded : Loader.Loaded) (entries : List CEntry) :
     Sim.Semantics :=
   macosLink.semanticsOn ((A64.machEnv oracle loaded).withC entries, loaded.imports)
 
 /-- **The headline theorem statement for `arm64-macos` programs that call C**: an exact mirror
 of `Headline.CStatement` for `A64.macos`, `A64.macosToolchain`, and `A64.macosSemanticsC`. -/
-def macosCStatement : Prop :=
+private def macosCStatement : Prop :=
   ∀ (meaning : Oracle → Core.Env) (cUnits units : List CompiledUnit)
     (cSymbols : List (String × Nat)) (entry : Link.ProgramEntry) (built : Link.Build)
     (oracle : Oracle) (config : Loader.LoadConfig) (loaded : Loader.Loaded)
@@ -4557,7 +4554,7 @@ private theorem a64_macos_holds (run : HeadlineRun)
 /-- **The headline theorem for `arm64-macos` (`A64.macos`)**: every program compiled one module at a
 time and linked into a Mach-O executable, loaded by `ObjectFormat.macho.load`, safely simulates the
 source reactor with matching trace prefixes, stack bound, and step bound on `A64.macosStep`. -/
-theorem a64_macos_headline : Headline.Statement A64.macos := by
+private theorem a64_macos_headline : Headline.Statement A64.macos := by
   intro meaning units entry built oracle config loaded sourceStart assumptions
   let run : HeadlineRun :=
     ⟨meaning, units, entry, built, oracle, config, loaded, sourceStart, [], [], []⟩
@@ -4568,7 +4565,7 @@ theorem a64_macos_headline : Headline.Statement A64.macos := by
 /-- **The headline theorem for `arm64-macos` (`A64.macos`) programs that call C**: every program
 compiled one module at a time and linked with C units or C symbols into a Mach-O executable,
 loaded by `ObjectFormat.macho.load`, safely simulates the source reactor on `A64.macosSemanticsC`. -/
-theorem a64_macos_cheadline : A64.macosCStatement := by
+private theorem a64_macos_cheadline : A64.macosCStatement := by
   intro meaning cUnits units cSymbols entry built oracle config loaded sourceStart calls entries
     assumptions sites table
   let run : HeadlineRun :=

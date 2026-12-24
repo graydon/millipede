@@ -10,8 +10,6 @@ public import Millipede.Backend.FixedAsmRuns
 encoding of `bl` to the symbol, so the machine fetches that `bl` at a patched call.
 -/
 
-@[expose] public section
-
 namespace Millipede.A64
 
 open Millipede.Backend
@@ -19,7 +17,7 @@ open Millipede.Backend
 /-- The field the linker writes for a `call26` relocation is the encoding of `bl` to the symbol's
 offset from the field. The word is the pattern of `bl` plus the offset in words, which equals
 the pattern bitwise-ored with the offset's 26 bits because their bits are disjoint. -/
-theorem call26_field {callee place : Nat} {field : List UInt8}
+public theorem call26_field {callee place : Nat} {field : List UInt8}
     (h :
       Linker.relocField { kind := .call26, target := callee, place, addend := 0 } true =
         .ok field) :

@@ -13,24 +13,22 @@ immediates, `readModRM_reg` and `readModRM_mem` for the ModRM byte and what foll
 `readPrefixes_bytes` for the prefixes.
 -/
 
-@[expose] public section
-
 namespace Millipede.X64
 
-theorem Reg.hi_le (reg : Reg) : reg.hi ≤ 1 := by cases reg <;> decide
+private theorem Reg.hi_le (reg : Reg) : reg.hi ≤ 1 := by cases reg <;> decide
 
-theorem Reg.lo_lt (reg : Reg) : reg.lo < 8 := by cases reg <;> decide
+private theorem Reg.lo_lt (reg : Reg) : reg.lo < 8 := by cases reg <;> decide
 
 @[simp]
-theorem Reg.ofNum_hi_lo (reg : Reg) : Reg.ofNum (8 * reg.hi + reg.lo) = reg := by cases reg <;> rfl
+private theorem Reg.ofNum_hi_lo (reg : Reg) : Reg.ofNum (8 * reg.hi + reg.lo) = reg := by cases reg <;> rfl
 
-theorem Reg.num_eq (reg : Reg) : reg.num = 8 * reg.hi + reg.lo := by cases reg <;> rfl
+private theorem Reg.num_eq (reg : Reg) : reg.num = 8 * reg.hi + reg.lo := by cases reg <;> rfl
 
-theorem toNat_ofNat_of_lt {n : Nat} (h : n < 256) : (UInt8.ofNat n).toNat = n :=
+private theorem toNat_ofNat_of_lt {n : Nat} (h : n < 256) : (UInt8.ofNat n).toNat = n :=
   UInt8.toNat_ofNat_of_lt' h
 
 /-- Reading back the little-endian bytes of a number gives the number modulo the field. -/
-theorem readLE_leBytes (count value : Nat) (rest : List UInt8) :
+private theorem readLE_leBytes (count value : Nat) (rest : List UInt8) :
     readLE count (leBytes count value ++ rest) = some { value := value % 256 ^ count, rest } := by
   induction count generalizing value with
   | zero => simp [readLE, leBytes, Nat.mod_one]
@@ -38,7 +36,7 @@ theorem readLE_leBytes (count value : Nat) (rest : List UInt8) :
     simp [leBytes, readLE, ih, UInt8.toNat_ofNat', Nat.pow_succ, Nat.mul_comm _ 256, Nat.mod_mul]
 
 /-- Reading back the two's complement bytes of an integer that fits one or four bytes gives it. -/
-theorem readSigned_leSigned {count : Nat} (value : Int) (rest : List UInt8)
+private theorem readSigned_leSigned {count : Nat} (value : Int) (rest : List UInt8)
     (hc : count = 1 ∨ count = 4) (fits : fitsSigned (8 * count) value) :
     readSigned count (leSigned count value ++ rest) = some { value, rest } := by
   rcases hc with rfl | rfl <;> simp_all [fitsSigned, readSigned, leSigned, readLE_leBytes] <;>
@@ -46,13 +44,13 @@ theorem readSigned_leSigned {count : Nat} (value : Int) (rest : List UInt8)
     omega
 
 /-- A ModRM byte's fields read back, when the mode fits two bits and reg and rm three each. -/
-theorem modrm_fields {mode reg rm : Nat} (modeLt : mode < 4) (regLt : reg < 8) (rmLt : rm < 8) :
+private theorem modrm_fields {mode reg rm : Nat} (modeLt : mode < 4) (regLt : reg < 8) (rmLt : rm < 8) :
     (modrm mode reg rm).toNat / 64 = mode ∧
       (modrm mode reg rm).toNat / 8 % 8 = reg ∧ (modrm mode reg rm).toNat % 8 = rm := by
   rw [modrm, toNat_ofNat_of_lt (by omega)]; omega
 
 /-- A ModRM byte in register-direct mode reads back as its fields and register. -/
-theorem readModRM_reg (rex : Rex) (reg : Nat) (rm : Reg) (rest : List UInt8) (hreg : reg < 8)
+private theorem readModRM_reg (rex : Rex) (reg : Nat) (rm : Reg) (rest : List UInt8) (hreg : reg < 8)
     (hb : rex.b = rm.hi) :
     readModRM rex (modrm 3 reg rm.lo :: rest) =
       some { value := { reg := 8 * rex.r + reg, ext := reg, operand := .reg rm }, rest } := by
@@ -61,7 +59,7 @@ theorem readModRM_reg (rex : Rex) (reg : Nat) (rm : Reg) (rest : List UInt8) (hr
 
 /-- A memory operand as the encoder writes it after the opcode: the low bits of the reg field,
 the operand, the ModRM mode and the displacement bytes. This is data, the pieces of the bytes. -/
-structure MemOperandBytes where
+private structure MemOperandBytes where
   /-- the low three bits of the ModRM reg field -/
   reg : Nat
   /-- the memory operand -/
@@ -75,7 +73,7 @@ structure MemOperandBytes where
 after the displacement: the fields fit, the index can be encoded, REX.B and REX.X hold the high
 bits of the base and the index, mode 0 has no displacement and a base other than `rbp` and
 `r13`, and otherwise the displacement reads back. This is proof-only evidence. -/
-structure MemOperandBytes.Encodes (rex : Rex) (operand : MemOperandBytes) (rest : List UInt8) :
+private structure MemOperandBytes.Encodes (rex : Rex) (operand : MemOperandBytes) (rest : List UInt8) :
     Prop where
   /-- the mode is a memory mode -/
   modeLt : operand.mode < 3
@@ -97,7 +95,7 @@ structure MemOperandBytes.Encodes (rex : Rex) (operand : MemOperandBytes) (rest 
         some { value := operand.mem.disp, rest }
 
 /-- The rm field and SIB byte of a memory operand read back as its base and index. -/
-theorem readSib_mem (rex : Rex) (mem : Mem) (mode : Nat) (rest : List UInt8)
+private theorem readSib_mem (rex : Rex) (mem : Mem) (mode : Nat) (rest : List UInt8)
     (indexOk : mem.indexOk = true) (hb : rex.b = mem.base.hi) (hx : rex.x = mem.indexHi)
     (hmode : mode = 0 → mem.base.lo ≠ 5) :
     readSib rex mode mem.rm (mem.sib ++ rest) = some (mem.base, mem.index, rest) := by
@@ -120,7 +118,7 @@ theorem readSib_mem (rex : Rex) (mem : Mem) (mode : Nat) (rest : List UInt8)
 
 /-- A ModRM byte with a memory operand, its SIB byte and its displacement read back as the
 operand, when its pieces are a consistent encoding. -/
-theorem readModRM_modeMem (rex : Rex) (operand : MemOperandBytes) (rest : List UInt8)
+private theorem readModRM_modeMem (rex : Rex) (operand : MemOperandBytes) (rest : List UInt8)
     (encodes : operand.Encodes rex rest) :
     readModRM rex
         (modrm operand.mode operand.reg operand.mem.rm ::
@@ -147,7 +145,7 @@ theorem readModRM_modeMem (rex : Rex) (operand : MemOperandBytes) (rest : List U
           Option.bind_some, hdisp h0, Option.map_some]
 
 /-- The bytes of a memory operand read back as the operand. -/
-theorem readModRM_mem (rex : Rex) (reg : Nat) (mem : Mem) (tail rest : List UInt8) (hreg : reg < 8)
+private theorem readModRM_mem (rex : Rex) (reg : Nat) (mem : Mem) (tail rest : List UInt8) (hreg : reg < 8)
     (hb : rex.b = mem.base.hi) (hx : rex.x = mem.indexHi) (enc : memBytes reg mem = some tail) :
     readModRM rex (tail ++ rest) =
       some { value := { reg := 8 * rex.r + reg, ext := reg, operand := .mem mem }, rest } := by
@@ -167,14 +165,14 @@ theorem readModRM_mem (rex : Rex) (reg : Nat) (mem : Mem) (tail rest : List UInt
           readSigned_leSigned _ _ (.inr rfl) ‹_›⟩
 
 /-- The REX bits a prefix encodes, as the decoder reads them. -/
-def Prefix.rex (pre : Prefix) : Rex :=
+private def Prefix.rex (pre : Prefix) : Rex :=
   { present := pre.force || pre.w + pre.r + pre.x + pre.b != 0, w := pre.w, r := pre.r, x := pre.x,
     b := pre.b }
 
 /-- The decoder decodes the opcode byte `op` after the prefix `pre` as an opcode: the prefix's REX
 bits are single bits, `op` is neither a REX prefix nor `0x66`, so the reading of prefixes stops
 at it, and the bytes do not start with the `0x31` of `div`. This is proof-only evidence. -/
-structure Prefix.DecodesAt (pre : Prefix) (op : UInt8) : Prop where
+private structure Prefix.DecodesAt (pre : Prefix) (op : UInt8) : Prop where
   /-- REX.W is one bit -/
   wBit : pre.w ≤ 1
   /-- REX.R is one bit -/
@@ -192,7 +190,7 @@ structure Prefix.DecodesAt (pre : Prefix) (op : UInt8) : Prop where
 
 /-- `Prefix.DecodesAt` as its facts, so that `simp` proves it as a side condition. -/
 @[simp]
-theorem Prefix.decodesAt_iff (pre : Prefix) (op : UInt8) :
+private theorem Prefix.decodesAt_iff (pre : Prefix) (op : UInt8) :
     pre.DecodesAt op ↔
       pre.w ≤ 1 ∧
         pre.r ≤ 1 ∧
@@ -202,7 +200,7 @@ theorem Prefix.decodesAt_iff (pre : Prefix) (op : UInt8) :
     ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2⟩⟩
 
 /-- The prefixes of an instruction read back, when the reading stops at the opcode's first byte. -/
-theorem readPrefixes_bytes (pre : Prefix) (op : UInt8) (tail : List UInt8)
+private theorem readPrefixes_bytes (pre : Prefix) (op : UInt8) (tail : List UInt8)
     (stops : pre.DecodesAt op) :
     readPrefixes (pre.bytes ++ op :: tail) =
       { value := { opsize := pre.opsize, rex := pre.rex }, rest := op :: tail } := by
@@ -227,7 +225,7 @@ theorem readPrefixes_bytes (pre : Prefix) (op : UInt8) (tail : List UInt8)
 
 /-- An instruction whose bytes start with prefixes and then an opcode decodes as its opcode with
 those prefixes, when the decoder decodes that byte as an opcode. -/
-theorem decodeParsed_prefix (pre : Prefix) (op : UInt8) (tail : List UInt8)
+private theorem decodeParsed_prefix (pre : Prefix) (op : UInt8) (tail : List UInt8)
     (decodes : pre.DecodesAt op) :
     decodeParsed (pre.bytes ++ op :: tail) =
       decodeOpcode { opsize := pre.opsize, rex := pre.rex } (op :: tail) := by
@@ -249,14 +247,14 @@ theorem decodeParsed_prefix (pre : Prefix) (op : UInt8) (tail : List UInt8)
   · simp [hfirst _ _ _ ‹_›, hprefixes]
   · simp [hprefixes]
 
-theorem AluOp.ext_lt (op : AluOp) : op.ext < 8 := by cases op <;> decide
+private theorem AluOp.ext_lt (op : AluOp) : op.ext < 8 := by cases op <;> decide
 
-theorem ShiftOp.ext_lt (op : ShiftOp) : op.ext < 8 := by cases op <;> decide
+private theorem ShiftOp.ext_lt (op : ShiftOp) : op.ext < 8 := by cases op <;> decide
 
 attribute [local simp] Reg.hi_le Reg.lo_lt AluOp.ext_lt ShiftOp.ext_lt
 
 /-- The bytes of a memory operand never name `[rip + disp32]`. -/
-theorem memBytes_not_rip (reg : Nat) (mem : Mem) (tail rest : List UInt8) (hreg : reg < 8)
+private theorem memBytes_not_rip (reg : Nat) (mem : Mem) (tail rest : List UInt8) (hreg : reg < 8)
     (enc : memBytes reg mem = some tail) : isRipModRM (tail ++ rest) = false := by
   have hrm : mem.rm = 4 ∨ mem.rm = mem.base.lo := by
     unfold Mem.rm; split <;> simp
@@ -273,13 +271,13 @@ theorem memBytes_not_rip (reg : Nat) (mem : Mem) (tail rest : List UInt8) (hreg 
   all_goals simp [isRipModRM, m1, m2]
 
 /-- The high bit of an index is one bit. -/
-theorem Mem.indexHi_le (mem : Mem) : mem.indexHi ≤ 1 := by
+private theorem Mem.indexHi_le (mem : Mem) : mem.indexHi ≤ 1 := by
   unfold Mem.indexHi; split <;> simp [Reg.hi_le]
 
 attribute [local simp] Mem.indexHi_le
 
 /-- The bytes of an instruction with a memory operand: prefixes, opcode, then the operand. -/
-theorem memForm_some {pre : Prefix} {opcode : List UInt8} {reg : Reg} {mem : Mem}
+private theorem memForm_some {pre : Prefix} {opcode : List UInt8} {reg : Reg} {mem : Mem}
     {bytes : List UInt8} (enc : memForm pre opcode reg mem = some bytes) :
     ∃ tail,
       memBytes reg.lo mem = some tail ∧
@@ -293,7 +291,7 @@ theorem memForm_some {pre : Prefix} {opcode : List UInt8} {reg : Reg} {mem : Mem
 attribute [local simp] plainAt
 
 /-- The fields of an opcode byte that holds a register's low bits. -/
-theorem opcodeReg_fields (base : Nat) (reg : Reg) (h8 : base % 8 = 0) (h256 : base + 8 ≤ 256) :
+private theorem opcodeReg_fields (base : Nat) (reg : Reg) (h8 : base % 8 = 0) (h256 : base + 8 ≤ 256) :
     (UInt8.ofNat (base + reg.lo)).toNat = base + reg.lo ∧
       (base + reg.lo) % 256 = base + reg.lo ∧
       (base + reg.lo) / 8 = base / 8 ∧
@@ -315,7 +313,7 @@ private theorem shift_ext (op : ShiftOp) : ShiftOp.ofExt op.ext = some op := by 
 
 attribute [local simp] regForm decodeRegForm Prefix.rex AluOp.opcodeRM AluOp.ofOpcodeRM
 
-theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
+private theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
     (enc : encodeInstr instr = some bytes) :
     decodeParsed (bytes ++ rest) = some { value := .plain instr, rest } := by
   cases instr
@@ -391,14 +389,14 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
     intro hneeds hnot; simp [hneeds] at hnot
 
 /-- An instruction without prefixes decodes as its opcode, unless it starts with `div`'s `0x31`. -/
-theorem decodeParsed_noPrefix (op : UInt8) (tail : List UInt8) (decodes : Prefix.DecodesAt {} op) :
+private theorem decodeParsed_noPrefix (op : UInt8) (tail : List UInt8) (decodes : Prefix.DecodesAt {} op) :
     decodeParsed (op :: tail) =
       decodeOpcode { opsize := false, rex := { present := false, w := 0, r := 0, x := 0, b := 0 } }
         (op :: tail) :=
   decodeParsed_prefix {} op tail decodes
 
 /-- Decoding an encoded instruction's bytes, followed by any bytes, gives it and the bytes after. -/
-theorem decodeParsed_encode (instr : MachInstr) (bytes rest : List UInt8)
+private theorem decodeParsed_encode (instr : MachInstr) (bytes rest : List UInt8)
     (enc : encode instr = some bytes) :
     decodeParsed (bytes ++ rest) = some { value := instr, rest } := by
   cases instr with
@@ -427,7 +425,7 @@ theorem decodeParsed_encode (instr : MachInstr) (bytes rest : List UInt8)
     simp [leaRelPrefix, decodeParsed_prefix, decodeOpcode, isRipModRM, readSigned_leSigned, *]
 
 /-- Decoding an encoded instruction's bytes, followed by any bytes, gives it and its length. -/
-theorem decode_encode (instr : MachInstr) (bytes rest : List UInt8)
+public theorem decode_encode (instr : MachInstr) (bytes rest : List UInt8)
     (enc : encode instr = some bytes) :
     decode (bytes ++ rest) = some { instr, length := bytes.length } := by
   simp [decode, decodeParsed_encode instr bytes rest enc]

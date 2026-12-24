@@ -24,15 +24,13 @@ follows from the function's Core signature by `CEntry.ofSig`. A function with a 
 entry, because the psABI passes the result's address in `a0` and does not return it.
 -/
 
-@[expose] public section
-
 namespace Millipede.RV64
 
 /-- The value of a register operation. A division by zero gives all ones and a remainder by zero
 gives the dividend, and a shift takes its count modulo 64, as the processor does. A signed
 division of the smallest word by -1 gives the smallest word and its remainder 0, which `sdiv` and
 `srem` give. -/
-def RegOp.eval (op : RegOp) (lhs rhs : BitVec 64) : BitVec 64 :=
+@[expose] public def RegOp.eval (op : RegOp) (lhs rhs : BitVec 64) : BitVec 64 :=
   match op with
   | .add => lhs + rhs
   | .sub => lhs - rhs
@@ -52,7 +50,7 @@ def RegOp.eval (op : RegOp) (lhs rhs : BitVec 64) : BitVec 64 :=
   | .rem => if rhs = 0 then lhs else lhs.srem rhs
 
 /-- The value of an immediate operation on a register and the sign-extended immediate. -/
-def ImmOp.eval (op : ImmOp) (src : BitVec 64) (imm : Int) : BitVec 64 :=
+@[expose] public def ImmOp.eval (op : ImmOp) (src : BitVec 64) (imm : Int) : BitVec 64 :=
   let value : BitVec 64 := BitVec.ofInt 64 imm
   match op with
   | .addi => src + value
@@ -60,7 +58,7 @@ def ImmOp.eval (op : ImmOp) (src : BitVec 64) (imm : Int) : BitVec 64 :=
   | .sltiu => if src.toNat < value.toNat then 1 else 0
 
 /-- Whether a branch condition holds of two registers' values. -/
-def Cond.eval (cond : Cond) (lhs rhs : BitVec 64) : Bool :=
+@[expose] public def Cond.eval (cond : Cond) (lhs rhs : BitVec 64) : Bool :=
   match cond with
   | .eq => lhs == rhs
   | .ne => lhs != rhs
@@ -68,25 +66,25 @@ def Cond.eval (cond : Cond) (lhs rhs : BitVec 64) : Bool :=
   | .geu => decide (rhs.toNat ≤ lhs.toNat)
 
 /-- The registers that carry the arguments of a Linux system call, in order. -/
-def syscallArgRegs : List Reg :=
+@[expose] public def syscallArgRegs : List Reg :=
   [.a0, .a1, .a2, .a3, .a4, .a5]
 
 /-- How RISC-V Linux takes a system call: the generic number in `a7`, arguments from `a0`. -/
-def syscallAbi : Backend.SyscallAbi Reg :=
+@[expose] public def syscallAbi : Backend.SyscallAbi Reg :=
   { numberReg := .a7, argRegs := syscallArgRegs, canonical := Backend.genericCanonical }
 
 /-- The registers that carry the first argument words of a call of C, in order. -/
-def cArgRegs : List Reg :=
+@[expose] public def cArgRegs : List Reg :=
   [.a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7]
 
 /-- The registers that a call of C may change, besides those that hold its results: the
 caller-saved registers of the psABI, and the link register. -/
-def callerSavedRegs : List Reg :=
+@[expose] public def callerSavedRegs : List Reg :=
   [.ra, .t0, .t1, .t2, .a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .t3, .t4, .t5, .t6]
 
 /-- The state of the machine: registers, program counter, memory, the world of events so far, and
 the exit status once the process has ended. This is data. -/
-structure MachState where
+public structure MachState where
   /-- each register's value, or `none` when it is undefined; `zero` is read through `get` -/
   regs : Reg → Option (BitVec 64)
   /-- the address of the next instruction -/
@@ -99,35 +97,35 @@ structure MachState where
   exitStatus : Option Nat := none
 
 /-- What the machine runs against, as on every fixed-width target. -/
-abbrev MachEnv :=
+public abbrev MachEnv :=
   Backend.MachEnv
 
 namespace MachState
 
 /-- The value of a register: 0 for `zero`, and otherwise what the state holds. -/
-def get (state : MachState) (reg : Reg) : Option (BitVec 64) :=
+@[expose] public def get (state : MachState) (reg : Reg) : Option (BitVec 64) :=
   if reg = .zero then some 0 else state.regs reg
 
 /-- The state with register `reg` set to `value`, which a write to `zero` leaves alone. -/
-def setReg (state : MachState) (reg : Reg) (value : BitVec 64) : MachState :=
+@[expose] public def setReg (state : MachState) (reg : Reg) (value : BitVec 64) : MachState :=
   if reg = .zero then state
   else { state with regs := fun other => if other = reg then some value else state.regs other }
 
 /-- The state with every register of `regs` undefined. -/
-def forgetRegs (state : MachState) (regs : List Reg) : MachState :=
+@[expose] public def forgetRegs (state : MachState) (regs : List Reg) : MachState :=
   { state with regs := fun other => if regs.contains other then none else state.regs other }
 
 /-- The address `base + offset`, wrapping at 64 bits as the processor does. -/
-def addr (state : MachState) (base : Reg) (offset : Int) : Option Nat := do
+@[expose] public def addr (state : MachState) (base : Reg) (offset : Int) : Option Nat := do
   return ((← state.get base) + BitVec.ofInt 64 offset).toNat
 
 /-- The zero-extended value of `width` bytes at `base + offset`. -/
-def load (state : MachState) (width : Flat.Width) (base : Reg) (offset : Int) :
+@[expose] public def load (state : MachState) (width : Flat.Width) (base : Reg) (offset : Int) :
     Option (BitVec 64) := do
   loadWord 64 state.mem width.bytes (← state.addr base offset)
 
 /-- The state after storing the low `width` bytes of `value` at `base + offset`. -/
-def store (state : MachState) (width : Flat.Width) (base : Reg) (offset : Int) (value : BitVec 64) :
+@[expose] public def store (state : MachState) (width : Flat.Width) (base : Reg) (offset : Int) (value : BitVec 64) :
     Option MachState := do
   let mem ← storeWord state.mem width.bytes (← state.addr base offset) value
   return { state with mem }
@@ -136,7 +134,7 @@ end MachState
 
 /-- The state after a plain instruction other than a system call, never a jump, branch, call or
 label. -/
-def execBasic (state : MachState) (next : BitVec 64) : Instr → Option MachState
+@[expose] public def execBasic (state : MachState) (next : BitVec 64) : Instr → Option MachState
   | .reg op dst lhs rhs => do
     return { state.setReg dst (op.eval (← state.get lhs) (← state.get rhs)) with pc := next }
   | .imm op dst src imm => do
@@ -153,7 +151,7 @@ def execBasic (state : MachState) (next : BitVec 64) : Instr → Option MachStat
   | .ecall | .label _ | .j _ | .branch _ _ _ _ | .call _ => none
 
 /-- The state after a plain instruction, never a jump, branch, call or label. -/
-def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) : Instr → Option MachState
+@[expose] public def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) : Instr → Option MachState
   | .ecall => do
     let effect ←
       syscallAbi.perform env.syscalls env.oracle
@@ -165,7 +163,7 @@ def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) : Instr →
 /-- The state after a call of C returns to `next` with `outcome`: the result words are in `a0` and
 `a1`, the other caller-saved registers and the link register are undefined, and the memory and the
 events are the outcome's. -/
-def MachState.returned (state : MachState) (outcome : CallOutcome 64) (next : BitVec 64) :
+@[expose] public def MachState.returned (state : MachState) (outcome : CallOutcome 64) (next : BitVec 64) :
     MachState :=
   let cleared : MachState := state.forgetRegs callerSavedRegs
   let withResults : MachState :=
@@ -181,7 +179,7 @@ argument words from the argument registers and then from the stack from `sp` up,
 `next` as `returned` says. A function whose result goes through a hidden pointer takes that
 pointer as its first word and does not give it back, so no result register holds a word after
 it. The call is stuck unless `sp` is 16-byte aligned. -/
-def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64) :
+@[expose] public def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64) :
     Option MachState := do
   let sp ← state.get .sp
   if sp.toNat % 16 != 0 then
@@ -195,7 +193,7 @@ def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64
       next
 
 /-- The state after the instruction at `state.pc`, given the next instruction's address. -/
-def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState
+@[expose] public def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState
   | .plain instr => execPlain env state next instr
   | .jalRel rd offset =>
     let target := state.pc + BitVec.ofInt 64 offset
@@ -207,11 +205,11 @@ def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → 
     return { state with pc := if holds then state.pc + BitVec.ofInt 64 offset else next }
 
 /-- The instruction at the program counter, when it is aligned, executable and decodes. -/
-def fetch (env : MachEnv) (state : MachState) : Option MachInstr :=
+@[expose] public def fetch (env : MachEnv) (state : MachState) : Option MachInstr :=
   (env.fetchBytes state.mem state.pc).bind decode
 
 /-- One step of the machine, or `none` when it is stuck or the process has ended. -/
-def step (env : MachEnv) (state : MachState) : Option MachState := do
+@[expose] public def step (env : MachEnv) (state : MachState) : Option MachState := do
   if state.exitStatus.isSome then
     none
   let instr ← fetch env state

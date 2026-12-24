@@ -14,12 +14,10 @@ name realise theirs. It is `Backend.select_correct` for `target`, from `laws` an
 which gathers the proofs of each piece of the selector on the model.
 -/
 
-@[expose] public section
-
 namespace Millipede.A64
 
 /-- **Each piece of AArch64 selection runs on the model** as `Backend.SelTarget.Patterns` asks. -/
-theorem patterns : target.Patterns where
+public theorem patterns : target.Patterns where
   moveTo_runs base size state dst src value body ok _ held :=
     moveTo_runs base size state dst src value body ok held
   moveTo_noLabels := moveTo_noLabels
@@ -46,7 +44,7 @@ theorem patterns : target.Patterns where
 
 /-- **AArch64 selection is correct**: the patched bytes of a selected and assembled Lin function
 realise its Lin meaning, provided the symbols it calls realise theirs. -/
-theorem select_correct : target.SelectCorrect :=
+public theorem select_correct : target.SelectCorrect :=
   Backend.select_correct target laws patterns
 
 end Millipede.A64
