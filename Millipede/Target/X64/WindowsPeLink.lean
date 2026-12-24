@@ -663,7 +663,7 @@ public theorem fn_placed_user {position : Nat} {obj : Obj.Object} {fn : PlacedFn
     (hrelocs :
       ∀ r : AsmReloc,
         r ∈ fn.asm.relocs →
-          r.kind ≠ .abs64 ∧ r.offset + Linker.fieldWidth r.kind ≤ fn.asm.bytes.length) :
+          r.kind.isAbsolute = false ∧ r.offset + Linker.fieldWidth r.kind ≤ fn.asm.bytes.length) :
     ∃ addr bytes,
       m.link.symbolAddr fn.name = some addr ∧
         windowsTarget.codeAlign ∣ addr ∧

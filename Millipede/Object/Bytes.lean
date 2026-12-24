@@ -27,6 +27,10 @@ namespace Millipede.Bytes
 @[expose] public def leInt64 (value : Int) : List UInt8 :=
   le 8 (value % (2 ^ 64 : Int)).toNat
 
+/-- A signed number as 4 little-endian bytes in two's complement. -/
+@[expose] public def leInt32 (value : Int) : List UInt8 :=
+  le 4 (value % (2 ^ 32 : Int)).toNat
+
 /-- The smallest multiple of `align` at or above `pos`, where an alignment of zero means one. -/
 @[expose] public def alignUp (pos align : Nat) : Nat :=
   if align ≤ 1 then pos else (pos + align - 1) / align * align

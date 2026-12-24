@@ -236,7 +236,7 @@ public theorem link_facts : link.Facts where
   offset_zero := Sel.laws.offset_zero
   relocs _ _ assembled reloc member :=
     let ⟨pc32, fits⟩ := assemble_relocs assembled reloc member
-    ⟨by simp [pc32], by simp [pc32, Linker.fieldWidth, fits]⟩
+    ⟨by simp [pc32, Obj.RelocKind.isAbsolute], by simp [pc32, Linker.fieldWidth, fits]⟩
   patch_eq _ _ placement assembled := patchedBytes_eq placement assembled
   fnAlign_pos := by decide
   fnAlign_dvd_page := by decide

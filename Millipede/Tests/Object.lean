@@ -135,6 +135,52 @@ def loaded : Except String Loader.Loaded := do
 -- A file that is not an ELF relocatable object is refused.
 #guard (Elf.readRelocatable ((Elf.relocatableBytes exit42).set 16 2)).toOption.isNone
 
+-- ELF32 / `riscv32` relocatable object round-trip, `abs32` relocation, and `2^32` loader bound.
+def rv32Callee : Object :=
+  { sections := [{ name := ".text", kind := .text, align := 4, bytes := Bytes.zeros 8 },
+                 { name := ".data", kind := .data, align := 4, bytes := Bytes.zeros 4 }],
+    symbols := [{ name := "helper", def? := some (0, 0), global := true, size := 8 },
+                { name := "slot", def? := some (1, 0), global := false, size := 4 }],
+    relocs := [{ sectionIdx := 1, offset := 0, symbol := 0, kind := .abs32, addend := 4 }],
+    machine := .riscv32 }
+
+def rv32Caller : Object :=
+  { sections := [{ name := ".text", kind := .text, align := 4, bytes := Bytes.zeros 4 }],
+    symbols := [{ name := "helper", def? := none, global := true },
+                { name := "_start", def? := some (0, 0), global := true, size := 4 }],
+    relocs := [{ sectionIdx := 0, offset := 0, symbol := 0, kind := .jal, addend := 0 }],
+    machine := .riscv32 }
+
+#guard (Elf.relocatableBytes rv32Callee).take 8 == Elf.ident32.take 8
+#guard (Elf.readRelocatable (Elf.relocatableBytes rv32Callee)).toOption ==
+  some (Elf.normalize rv32Callee)
+#guard (Elf.readRelocatable (Elf.relocatableBytes rv32Caller)).toOption ==
+  some (Elf.normalize rv32Caller)
+#guard (Linker.link [rv32Callee, rv32Caller] { entry := "_start", machine := .riscv32 }).toOption.isNone
+
+def rv32Image : Except String Image :=
+  Linker.link [rv32Callee, rv32Caller]
+    { entry := "_start", positionIndependent := false, machine := .riscv32 }
+
+#guard match rv32Image with
+  | .ok img =>
+    Elf.imageFits img &&
+      (img.segments.find? fun s => s.vaddr = 0x401000).map Segment.bytes =
+        some [0x04, 0x00, 0x40, 0x00] &&
+      match Elf.load .riscv32 config (Elf.executableBytes img) with
+      | .ok loaded =>
+        loaded.mappings == (Loader.Loaded.ofImage config img).mappings &&
+        loaded.entry == (Loader.Loaded.ofImage config img).entry &&
+        loaded.stackPointer == (Loader.Loaded.ofImage config img).stackPointer
+      | .error _ => false
+  | .error _ => false
+
+def rv32TooHigh : Image :=
+  { segments := [{ kind := .text, vaddr := 0xfffff000, bytes := Bytes.zeros 4, memSize := 0x2000 }],
+    entry := 0xfffff000, positionIndependent := false, machine := .riscv32 }
+
+#guard (Elf.load .riscv32 config (Elf.executableBytes rv32TooHigh)).toOption.isNone
+
 end Millipede.Tests.Object
 
 

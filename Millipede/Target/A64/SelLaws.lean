@@ -57,7 +57,7 @@ public theorem fixedAsm_sound : fixedAsm.Sound where
          rfl)
   size_mod instr := by cases instr <;> (simp only [fixedAsm, instrLength]; try split) <;> rfl
   reloc instr _ _ h := by
-    cases instr <;> cases h; exact ⟨rfl, rfl, rfl⟩
+    cases instr <;> cases h; exact ⟨rfl, rfl, rfl, rfl⟩
 
 /-- An assembled function placed for the target is placed for the shared proof of fetching. -/
 public theorem placedFixed {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}

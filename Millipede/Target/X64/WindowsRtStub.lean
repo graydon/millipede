@@ -267,7 +267,7 @@ public theorem windows_rtStub_placed {run : Link.HeadlineRun} (ctx : WindowsProg
   have hrelocs :
     ∀ r : AsmReloc,
       r ∈ fn.asm.relocs →
-        r.kind ≠ .abs64 ∧ r.offset + Linker.fieldWidth r.kind ≤ fn.asm.bytes.length :=
+        r.kind.isAbsolute = false ∧ r.offset + Linker.fieldWidth r.kind ≤ fn.asm.bytes.length :=
     fun r hr => hfnAsm ▸ X64.link_facts.relocs instrs asm hasm r (hfnAsm ▸ hr)
   obtain ⟨addr, bytes, hfat⟩ :=
     ctx.m.link.fn_placed (layout := X64.link.textLayout)

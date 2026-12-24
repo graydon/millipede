@@ -1878,7 +1878,8 @@ headers, and `.shstrtab` appended after the `PT_LOAD` segments so `Elf.load` is 
 
 /-! ## `Elf.load` invariance for DWARF executables -/
 
-private theorem executableWithDwarf_shape (image : Image) (debug : DebugUnit) :
+private theorem executableWithDwarf_shape (image : Image) (debug : DebugUnit)
+    (is64 : image.machine.is32Bit = false) :
     ∃ (shoff shnum shstrndx : Nat) (trailer : List UInt8),
       let header : Elf.FileHeader :=
         { Elf.executableHeader image with
@@ -1915,7 +1916,8 @@ private theorem executableWithDwarf_shape (image : Image) (debug : DebugUnit) :
           encodeExecSectionHeader (shstr.offset entry.1) entry.2).flatten
   refine
     ⟨shoff, allHeaders.length + 1, allHeaders.length,
-      tailBodyBytes ++ zeros (shoff - tailEnd) ++ shTable, ?_, Elf.executableBytes_header image⟩
+      tailBodyBytes ++ zeros (shoff - tailEnd) ++ shTable, ?_, by
+        simp [Elf.executableBytes, is64, Elf.executableBytes_header image]⟩
   dsimp only [shoff, tailBodyBytes, tailEnd, shTable, allHeaders, tailHeaders, placedTail,
     allTailEntries, shstr, segHeaders, debugEntries, baseExec]
   simp only [List.append_assoc]
@@ -1954,8 +1956,8 @@ private theorem list_forIn_congr {α β : Type} {xs : List α} {s : β}
       | done b => rfl
       | yield b => exact ih (fun x hx st => h x (List.mem_cons_of_mem _ hx) st)
 
-private theorem elfLoad_eq_of_parts (machine : Machine) (config : Loader.LoadConfig)
-    (f1 f2 : List UInt8) (hMagic : f1.take 8 = f2.take 8)
+private theorem elfLoad_eq_of_parts (machine : Machine) (is64 : machine.is32Bit = false)
+    (config : Loader.LoadConfig) (f1 f2 : List UInt8) (hMagic : f1.take 8 = f2.take 8)
     (hFileType : readLe f1 16 2 = readLe f2 16 2) (hMachine : readLe f1 18 2 = readLe f2 18 2)
     (hEntry : readLe f1 24 8 = readLe f2 24 8) (hPhnum : readLe f1 56 2 = readLe f2 56 2)
     (hPhentsize : readLe f1 54 2 = readLe f2 54 2)
@@ -1981,7 +1983,7 @@ private theorem elfLoad_eq_of_parts (machine : Machine) (config : Loader.LoadCon
       let bias := if readLe f2 16 2 = 3 then config.loadBias else 0
       loads.map (Elf.segmentMapping f1 bias) = loads.map (Elf.segmentMapping f2 bias)) :
     Elf.load machine config f1 = Elf.load machine config f2 := by
-  unfold Elf.load
+  simp only [Elf.load, Elf.load64, is64, Bool.false_eq_true, ite_false]
   dsimp only at hBounds hMaps ⊢
   simp only [bind, Except.bind, pure, Except.pure]
   rw [hMagic, hFileType, hMachine, hPhdr, hPhnum, hPhentsize, hEntry]
@@ -1998,10 +2000,11 @@ private theorem elfLoad_eq_of_parts (machine : Machine) (config : Loader.LoadCon
 /-- `Elf.load` produces the exact same result on `executableBytes image debug` as on
 `Elf.executableBytes image` whenever `image` fits `Elf.ImageFits`. -/
 theorem load_executableBytes_eq {config : Loader.LoadConfig} {image : Image}
-    (fits : Elf.ImageFits image) (debug : DebugUnit) :
+    (is64 : image.machine.is32Bit = false) (fits : Elf.ImageFits image) (debug : DebugUnit) :
     Elf.load image.machine config (executableBytes image debug) =
       Elf.load image.machine config (Elf.executableBytes image) := by
-  obtain ⟨shoff, shnum, shstrndx, trailer, eqDwarf, eqBase⟩ := executableWithDwarf_shape image debug
+  obtain ⟨shoff, shnum, shstrndx, trailer, eqDwarf, eqBase⟩ :=
+    executableWithDwarf_shape image debug is64
   let headerD : Elf.FileHeader :=
     { Elf.executableHeader image with
       shoff, shnum, shstrndx }
@@ -2083,7 +2086,9 @@ theorem load_executableBytes_eq {config : Loader.LoadConfig} {image : Image}
                   i * Elf.programHeaderSize))).filter
         fun (header : Elf.ProgramHeader) => header.type = Elf.ptLoad) =
       (Elf.placedSegments image).map PlacedSegment.header := by
-    rw [hBaseEq, hBasePhnum, hBasePhoff, Elf.programHeaders_executableBytes fits]
+    rw [hBaseEq, hBasePhnum, hBasePhoff]
+    simp only [Elf.executableBytes, is64, Bool.false_eq_true, ite_false]
+    rw [Elf.programHeaders_executableBytes is64 fits]
     simp [List.filter_append, Elf.stackHeader, Elf.ptLoad, Elf.ptGnuStack, PlacedSegment.header]
   have hEach :
     ∀ header ∈ (Elf.placedSegments image).map PlacedSegment.header,
@@ -2108,11 +2113,14 @@ theorem load_executableBytes_eq {config : Loader.LoadConfig} {image : Image}
     have hLen :
       (Elf.executableBytes image).length =
         before.length + placed.segment.bytes.length + tail.length := by
+      simp only [Elf.executableBytes, is64, Bool.false_eq_true, ite_false]
       rw [split]; simp only [List.length_append]
     simp only [PlacedSegment.header]; omega
   rw [← hBaseEq]
+  have hEntryFits : image.entry < 2 ^ 64 := by
+    have := fits.entry; simp only [is64, Bool.false_eq_true, ite_false] at this; exact this
   refine
-    elfLoad_eq_of_parts image.machine config (headerD.bytes ++ body ++ trailer)
+    elfLoad_eq_of_parts image.machine is64 config (headerD.bytes ++ body ++ trailer)
       ((Elf.executableHeader image).bytes ++ body)
       (by rw [List.append_assoc, Elf.FileHeader.read_magic, Elf.FileHeader.read_magic])
       (by
@@ -2120,8 +2128,8 @@ theorem load_executableBytes_eq {config : Loader.LoadConfig} {image : Image}
           Elf.FileHeader.read_fileType _ _ ftFits])
       (by rw [List.append_assoc, Elf.FileHeader.read_machine, Elf.FileHeader.read_machine])
       (by
-        rw [List.append_assoc, Elf.FileHeader.read_entry headerD _ fits.entry,
-          Elf.FileHeader.read_entry _ _ fits.entry])
+        rw [List.append_assoc, Elf.FileHeader.read_entry headerD _ hEntryFits,
+          Elf.FileHeader.read_entry _ _ hEntryFits])
       hPhnum (by rw [List.append_assoc, fileHeader_read_phentsize, fileHeader_read_phentsize]) hPhdr
       ?_ ?_
   · intro header mem; rw [hLoadsEq] at mem
@@ -2148,12 +2156,12 @@ theorem load_executableBytes_eq {config : Loader.LoadConfig} {image : Image}
 /-- Loading an ELF executable with DWARF debug info produces `Loader.Loaded.ofImage config image`
 whenever the image fits `Elf.ImageFits`. -/
 public theorem load_executableBytes {config : Loader.LoadConfig} {image : Image}
-    (fits : Elf.ImageFits image) (debug : DebugUnit) :
+    (is64 : image.machine.is32Bit = false) (fits : Elf.ImageFits image) (debug : DebugUnit) :
     ∀ loaded,
       Elf.load image.machine config (executableBytes image debug) = .ok loaded →
         loaded = Loader.Loaded.ofImage config image := by
   intro loaded loads
-  rw [load_executableBytes_eq fits debug] at loads
+  rw [load_executableBytes_eq is64 fits debug] at loads
   exact Elf.load_executableBytes fits loaded loads
 
 /-! ## `Elf.readRelocatable` invariance for DWARF objects -/
@@ -2161,6 +2169,8 @@ public theorem load_executableBytes {config : Loader.LoadConfig} {image : Image}
 /-- Bounds ensuring that a relocatable ELF object with DWARF sections fits in ELF64 header
 fields (16-bit section count, 32-bit file size). This is proof-only evidence. -/
 public structure RelocatableFits (obj : Object) (debug : DebugUnit) : Prop where
+  /-- the object is for a 64-bit machine -/
+  is64 : obj.machine.is32Bit = false
   /-- the underlying object is ELF-well-formed -/
   wellFormed : Elf.WellFormed obj
   /-- total section headers fit in 16 bits -/
@@ -2477,6 +2487,7 @@ private theorem relocatable_headersFit {obj : Object} {debug : DebugUnit}
     have eq : obj.sections.getD k default = obj.sections[k] := by
       rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hOwn]; rfl
     obtain ⟨-, align, size, -⟩ := wellFormed.sections _ (List.getElem_mem hOwn)
+    simp only [Elf.wordBound, fits.is64, Bool.false_eq_true, ite_false] at align
     simp only [Elf.objectSection, eq] at inFile ⊢
     split <;> cases obj.sections[k].kind <;>
       simp [Elf.sectionFlags, Elf.shtNobits, Elf.shtProgbits] at inFile ⊢ <;>
@@ -2806,6 +2817,8 @@ private theorem relocatable_symsRead {obj : Object} {debug : DebugUnit}
         rw [List.length_map]; exact ordered)
   have := fits.fileSize
   simp only [Elf.symbolNames] at inTable strtabLe
+  have hSym := fits.wellFormed.symbols _ member
+  simp only [Elf.wordBound, fits.is64, Bool.false_eq_true, ite_false] at hSym
   rw [Elf.readSymbol_bytes
       ⟨obj, (Elf.orderedSymbols obj)[j], (Elf.symbolNames obj).bytes,
         (Elf.symbolNames obj).offset j⟩
@@ -2813,7 +2826,7 @@ private theorem relocatable_symsRead {obj : Object} {debug : DebugUnit}
         simp [Elf.symbolNames]; omega,
         ⟨tail, by
           simp only [Elf.symbolNames, List.getElem_map] at named ⊢; exact named⟩,
-        fits.wellFormed.symbols _ member,
+        hSym,
         show obj.sections.length < 2 ^ 15 by
           have := fits.wellFormed.count; omega⟩]
   simp [List.getD_eq_getElem?_getD, ordered, pure, Except.pure, bind, Except.bind]
@@ -2870,8 +2883,10 @@ private theorem relocatable_relocsRead {obj : Object} {debug : DebugUnit}
     have chosen := List.getElem_mem (l := secRelocs) inside
     have ⟨memObj, sameSection⟩ := List.mem_filter.mp chosen
     simp only [decide_eq_true_eq] at sameSection
+    have hRel := fits.wellFormed.relocs _ memObj
+    simp only [Elf.wordBound, Elf.addendBound, fits.is64, Bool.false_eq_true, ite_false] at hRel
     rw [Elf.readReloc_bytes
-        ⟨fits.wellFormed.relocs _ memObj, symbolsLt, sameSection,
+        ⟨hRel, symbolsLt, sameSection,
           fits.wellFormed.relocKinds _ memObj⟩]
     simp only [List.getD_eq_getElem?_getD] at inside ⊢
     simp [secRelocs, inside]
@@ -2913,10 +2928,12 @@ public theorem readRelocatable_relocatableBytes {obj : Object} {debug : DebugUni
   simp only [Elf.readRelocatable,
     show (relocatableBytes obj debug).take 8 = Elf.ident.take 8 from by
         rw [relocatableBytes, Elf.FileHeader.read_magic],
+    show (Elf.ident.take 8 = Elf.ident32.take 8) ↔ False by decide, ite_false,
+    Elf.readRelocatable64,
     show readLe (relocatableBytes obj debug) 16 2 = 1 from by
         rw [relocatableBytes, Elf.FileHeader.read_fileType _ _ (by simp [relocatableHeader])]; rfl,
     show Machine.ofNumber (readLe (relocatableBytes obj debug) 18 2) = some obj.machine from by
-        rw [relocatableBytes, Elf.FileHeader.read_machine]; exact Machine.ofNumber_number _,
+        rw [relocatableBytes, Elf.FileHeader.read_machine]; exact Machine.ofNumber_number fits.is64,
     show readLe (relocatableBytes obj debug) 40 8 = relocatableHeadersOffset obj debug from by
         rw [relocatableBytes,
           Elf.FileHeader.read_shoff _ _

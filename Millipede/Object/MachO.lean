@@ -379,7 +379,7 @@ names a symbol. A kind arm64 Mach-O lacks gives zero. -/
 @[expose] public def relocTop : RelocKind → Nat
   | .call26 => relocBranch26Top
   | .abs64 => relocUnsignedTop
-  | .pc32 | .jal => 0
+  | .pc32 | .jal | .abs32 => 0
 
 /-- The 8 bytes of one relocation, against the symbol table's order. -/
 @[expose] public def relocBytes (obj : Object) (reloc : Reloc) : List UInt8 :=

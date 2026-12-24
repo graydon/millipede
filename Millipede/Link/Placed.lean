@@ -84,8 +84,8 @@ public theorem emitModule_fn {L : LinkTarget} (proved : L.Facts) {mod : Lin.Modu
 
 /-- The field of a relative relocation written for an image moved by the load bias is the field
 written for the unmoved image, because it depends on the difference of two addresses. -/
-theorem relocField_shift {kind : Obj.RelocKind} (relative : kind ≠ .abs64) {bias target place : Nat}
-    {addend : Int} {piMoved pi : Bool} {field : List UInt8}
+theorem relocField_shift {kind : Obj.RelocKind} (relative : kind.isAbsolute = false)
+    {bias target place : Nat} {addend : Int} {piMoved pi : Bool} {field : List UInt8}
     (written : relocField { kind, target, place, addend } pi = .ok field) :
     relocField { kind, target := bias + target, place := bias + place, addend } piMoved =
       .ok field := by
@@ -94,7 +94,7 @@ theorem relocField_shift {kind : Obj.RelocKind} (relative : kind ≠ .abs64) {bi
       (target : Int) + addend - place := by
     push_cast; omega
   cases kind with
-  | abs64 => exact absurd rfl relative
+  | abs32 | abs64 => exact Bool.noConfusion relative
   | _ =>
     simp only [relocField] at written ⊢
     rw [same]
@@ -325,7 +325,7 @@ public theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : O
     (found : l.objects[position]? = some obj) (placed : FnPlaced layout obj fn)
     (relocsOk :
       ∀ reloc ∈ fn.asm.relocs,
-        reloc.kind ≠ .abs64 ∧ reloc.offset + fieldWidth reloc.kind ≤ fn.asm.bytes.length)
+        reloc.kind.isAbsolute = false ∧ reloc.offset + fieldWidth reloc.kind ≤ fn.asm.bytes.length)
     (positive : 0 < layout.fnAlign) (dividesPage : layout.fnAlign ∣ Elf.pageSize) :
     ∃ addr bytes, FnAt l layout.fnAlign fn addr bytes := by
   obtain ⟨text, sections, fnFits, fnBytes⟩ := placed.text
@@ -791,7 +791,7 @@ theorem fn_code (proved : L.Facts) {index : Nat} {step : CompileStep}
     (placed : FnPlaced L.textLayout step.unit.object fn)
     (relocsOk :
       ∀ reloc ∈ fn.asm.relocs,
-        reloc.kind ≠ .abs64 ∧ reloc.offset + fieldWidth reloc.kind ≤ fn.asm.bytes.length) :
+        reloc.kind.isAbsolute = false ∧ reloc.offset + fieldWidth reloc.kind ≤ fn.asm.bytes.length) :
     ∃ addr bytes,
       link.program.symbolAddr fn.name = some addr ∧
         L.codeAlign ∣ addr ∧

@@ -209,7 +209,8 @@ public structure Facts : Prop where
     ∀ instrs asm,
       L.assemble instrs = .ok asm →
         ∀ reloc ∈ asm.relocs,
-          reloc.kind ≠ .abs64 ∧ reloc.offset + Linker.fieldWidth reloc.kind ≤ asm.bytes.length
+          reloc.kind.isAbsolute = false ∧
+            reloc.offset + Linker.fieldWidth reloc.kind ≤ asm.bytes.length
   /-- the target's patch of assembled code is the linker's -/
   patch_eq :
     ∀ instrs asm placement,

@@ -42,7 +42,8 @@ public structure Sound (asm : FixedAsm I M) : Prop where
   reloc :
     ∀ instr offset reloc,
       asm.relocAt instr offset = some reloc →
-        reloc.offset = offset ∧ Linker.fieldWidth reloc.kind = 4 ∧ asm.size instr = 4
+        reloc.offset = offset ∧ Linker.fieldWidth reloc.kind = 4 ∧ asm.size instr = 4 ∧
+          reloc.kind.isAbsolute = false
 
 /-- The bytes `bytes` begin with what an instruction at an offset assembles to: the encodings of
 the machine instructions it stands for, four bytes apart. This is proof-only evidence. -/
@@ -199,27 +200,31 @@ private theorem relocs_fit_aux {asm : FixedAsm I M} (sound : asm.Sound) :
       ∀
         reloc ∈
           (instrs.zip (asm.offsets instrs start)).filterMap (fun pair => asm.relocAt pair.1 pair.2),
-        Linker.fieldWidth reloc.kind = 4 ∧ reloc.offset + 4 ≤ start + (instrs.map asm.size).sum
+        Linker.fieldWidth reloc.kind = 4 ∧
+          reloc.offset + 4 ≤ start + (instrs.map asm.size).sum ∧
+          reloc.kind.isAbsolute = false
   | [], _, reloc, member => by simp [offsets] at member
   | instr :: rest, start, reloc, member => by
     simp only [offsets, List.zip_cons_cons, List.filterMap_cons, List.map_cons,
       List.sum_cons] at member ⊢
     cases hreloc : asm.relocAt instr start <;> rw [hreloc] at member
     · have := relocs_fit_aux sound rest (start + asm.size instr) reloc member;
-      exact ⟨this.1, by omega⟩
+      exact ⟨this.1, by omega, this.2.2⟩
     · rcases List.mem_cons.mp member with rfl | member
-      · obtain ⟨_, width, size⟩ := sound.reloc _ _ _ hreloc; exact ⟨width, by omega⟩
+      · obtain ⟨_, width, size, rel⟩ := sound.reloc _ _ _ hreloc; exact ⟨width, by omega, rel⟩
       · have := relocs_fit_aux sound rest (start + asm.size instr) reloc member;
-        exact ⟨this.1, by omega⟩
+        exact ⟨this.1, by omega, this.2.2⟩
 
 /-- **The relocations of assembled code are fields of four bytes inside it.** -/
 public theorem relocs_fit [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
     {out : AsmOut} (h : asm.assemble instrs = .ok out) :
-    ∀ reloc ∈ out.relocs, Linker.fieldWidth reloc.kind = 4 ∧ reloc.offset + 4 ≤ out.bytes.length :=
+    ∀ reloc ∈ out.relocs,
+      Linker.fieldWidth reloc.kind = 4 ∧ reloc.offset + 4 ≤ out.bytes.length ∧
+        reloc.kind.isAbsolute = false :=
   fun reloc member => by
   obtain ⟨length, -, relocs⟩ := (assembled_of_ok h).2.2.2 sound
   have := relocs_fit_aux sound instrs 0 reloc (relocs ▸ member)
-  exact ⟨this.1, by omega⟩
+  exact ⟨this.1, by omega, this.2.2⟩
 
 /-! ## Offsets and labels -/
 
