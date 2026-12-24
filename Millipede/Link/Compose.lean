@@ -28,8 +28,6 @@ Flat function realises the function's Flat meaning, when its callees realise the
 `Linearize.correct`, `Backend.runFn_sound` and the target's `SelectCorrect`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 open Sim
@@ -37,7 +35,7 @@ open Sim
 /-- A machine of a Linux target is deterministic, whatever it runs against: the step is a
 function, the events of a step are the part of the world it appends, and an ended process takes no
 step. -/
-theorem LinkTarget.semantics_deterministic {L : LinkTarget} (proved : L.Facts) (env : L.Env) :
+public theorem LinkTarget.semantics_deterministic {L : LinkTarget} (proved : L.Facts) (env : L.Env) :
     (L.semanticsOn env).Deterministic
     where
   step := by
@@ -50,14 +48,14 @@ theorem LinkTarget.semantics_deterministic {L : LinkTarget} (proved : L.Facts) (
     simp [proved.ended _ _ halted] at stepped
 
 /-- Whether a stack pointer lies within `bound` bytes below the top of the stack. -/
-def StackWithin (stackTop bound sp : Nat) : Prop :=
+@[expose] public def StackWithin (stackTop bound sp : Nat) : Prop :=
   stackTop - bound ≤ sp ∧ sp ≤ stackTop
 
 /-- A simulation of the source `source` by the machine `machine` that keeps the headline's bounds:
 it matches the source's start with the machine's, answers each source step within the step bound
 when there is one, and keeps the stack pointer within the stack bound when there is one, at every
 matched state and along every answer. This is proof-only evidence. -/
-def BoundedSim (source machine : Semantics) (sourceStart : source.State) (start : machine.State)
+@[expose] public def BoundedSim (source machine : Semantics) (sourceStart : source.State) (start : machine.State)
     (stackPointer : machine.State → Nat) (stackTop : Nat) (stackBound stepBound : Option Nat) :
     Prop :=
   ∃ (sim : ForwardSim source machine) (index : sim.Index),
@@ -73,7 +71,7 @@ def BoundedSim (source machine : Semantics) (sourceStart : source.State) (start 
 deterministic and the source never gets stuck, safety and the trace prefixes follow from the
 simulation by `ForwardSim.safe` and `ForwardSim.prefixTraces_iff`, the step bound by
 `ForwardSim.BoundedBy.costRun`, and the stack bound by `ForwardSim.KeepsAlong.holds`. -/
-theorem Compose.holds {source machine : Semantics} {sourceStart : source.State}
+public theorem Compose.holds {source machine : Semantics} {sourceStart : source.State}
     {start : machine.State} {stackPointer : machine.State → Nat} {stackTop : Nat}
     {stackBound stepBound : Option Nat}
     (simulated :
@@ -99,7 +97,7 @@ theorem Compose.holds {source machine : Semantics} {sourceStart : source.State}
 its linearized form, selection and the assembler accept the result, and the patched bytes, placed
 at an address the code's alignment divides, are a piece of the loaded code at the placement's
 address. This is proof-only evidence, the facts the build and the loader establish for one part. -/
-structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc L.Reg))
+public structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc L.Reg))
     (env : L.Env) (placement : Backend.Placement) : Prop where
   /-- the branch pass, register allocation and their checkers accept the linearized function -/
   backend : Backend.runFn L.kit.conv L.wordBits (Linearize.fn flatFn) = .ok allocated
@@ -115,7 +113,7 @@ structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn) (allocated : Lin.Fn (
 data block where the frame of the allocated function `allocated` puts it, holding the machine's
 bytes there: the function returns `out`, its run adding the block's region at entry and removing
 it at return. -/
-def flatMeaning (L : LinkTarget) (ctx : Flat.Ctx L.wordBits) (flatFn : Flat.Fn)
+@[expose] public def flatMeaning (L : LinkTarget) (ctx : Flat.Ctx L.wordBits) (flatFn : Flat.Fn)
     (allocated : Lin.Fn (Lin.Loc L.Reg)) (sp : BitVec L.wordBits) (machMem : Memory) (world : World)
     (args : List (BitVec L.wordBits)) (linMem : Memory) (outcome : CallOutcome L.wordBits) : Prop :=
   let frame : Backend.Frame L.Reg := L.frameOf allocated
@@ -146,7 +144,7 @@ symbols it calls realise theirs. Linearize keeps every return, by `Linearize.cor
 backend's passes keep it under the setting in which calls destroy the caller-saved registers, by
 `Backend.runFn_sound`; and selection gives code that realises the allocated function's Lin
 meaning, by the target's `SelectCorrect`. -/
-theorem flat_realises {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.Fn}
+public theorem flat_realises {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.Fn}
     {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
     {calls : CallEnv L.wordBits} (compiled : FlatCompiled flatFn allocated env placement)
     (callees :

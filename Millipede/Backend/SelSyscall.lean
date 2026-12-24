@@ -13,8 +13,6 @@ with Lin's events. `perform_view` shows that the call Lin makes on its view of m
 machine's.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 namespace SelTarget
@@ -25,7 +23,7 @@ open Millipede.Lin (Loc)
 
 /-- A system call keeps the regions, gives one result word and appends one event, the call of the
 number its first argument word holds. -/
-theorem perform_shape {width : Nat} {spec : SyscallSpec} {oracle : Oracle} {world : World}
+public theorem perform_shape {width : Nat} {spec : SyscallSpec} {oracle : Oracle} {world : World}
     {mem : Memory} {args : List (Word width)} {out : CallOutcome width}
     (perform : spec.perform oracle world mem args = some out) :
     out.mem.regions = mem.regions ∧
@@ -44,7 +42,7 @@ theorem perform_shape {width : Nat} {spec : SyscallSpec} {oracle : Oracle} {worl
 
 /-- The buffers of a call that Lin's memory lets through are accessible on the machine, and its
 input buffers hold the machine's bytes. -/
-theorem view_buffers {linMem machMem : Memory} {hidden : Nat → Bool}
+public theorem view_buffers {linMem machMem : Memory} {hidden : Nat → Bool}
     (view : MemView linMem machMem hidden) {buffers : SyscallBuffers} {args : List Nat}
     (access : buffers.accessible args linMem = true) :
     buffers.accessible args machMem = true ∧
@@ -64,7 +62,7 @@ theorem view_buffers {linMem machMem : Memory} {hidden : Nat → Bool}
 /-- **A system call Lin makes on its view is the machine's.** When Lin's memory is a view of the
 machine's, a system call that Lin's memory lets through is let through by the machine's, reads
 the same bytes, and so makes the same event and writes the same answer, where Lin sees it. -/
-theorem perform_view {spec : SyscallSpec} {oracle : Oracle} {world : World}
+public theorem perform_view {spec : SyscallSpec} {oracle : Oracle} {world : World}
     {linMem machMem : Memory} {hidden : Nat → Bool} (view : MemView linMem machMem hidden)
     {wordBits : Nat} {args : List (BitVec wordBits)} {out : CallOutcome wordBits}
     (perform : spec.perform oracle world linMem args = some out) :
@@ -113,7 +111,7 @@ theorem perform_view {spec : SyscallSpec} {oracle : Oracle} {world : World}
 
 /-- What Lin's step at a system call does: the system call gives an outcome with one result word,
 which the destination takes, and the memory and the events are the outcome's. -/
-theorem lin_step_syscall {L : Type} [DecidableEq L] {wordBits : Nat}
+private theorem lin_step_syscall {L : Type} [DecidableEq L] {wordBits : Nat}
     {setting : Lin.Setting L wordBits} {code : List (Lin.Instr L)} {lin lin' : Lin.State L wordBits}
     {args : List (Lin.Operand L)} {dst : L} (hget : code[lin.pc]? = some (.syscall args dst))
     (h : Lin.step setting code lin = some (.running lin')) :
@@ -137,7 +135,7 @@ theorem lin_step_syscall {L : Type} [DecidableEq L] {wordBits : Nat}
 
 /-- What the pattern of a system call is: the saves, the setup, the trap and the code after it,
 the loads of the saved registers and the store of the result. -/
-theorem selectSyscall_ok {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat}
+private theorem selectSyscall_ok {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat}
     {srcs : List (Src (Spot t.Reg))} {dst : Spot t.Reg} {pat : List t.Instr}
     (h : t.kit.selectSyscall ctx pc srcs dst = .ok pat) :
     ∃ setup,
@@ -156,7 +154,7 @@ theorem selectSyscall_ok {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat}
   exact ⟨_, ‹_›, rfl⟩
 
 /-- Reading the images of a list with `f` gives the list `g` gives, when each reads so. -/
-theorem mapM_map_of_each {α β γ : Type} {f : β → Option γ} {h : α → β} {g : α → γ} :
+private theorem mapM_map_of_each {α β γ : Type} {f : β → Option γ} {h : α → β} {g : α → γ} :
     ∀ {xs : List α}, (∀ x ∈ xs, f (h x) = some (g x)) → (xs.map h).mapM f = some (xs.map g)
   | [], _ => rfl
   | x :: xs, each => by
@@ -169,7 +167,7 @@ theorem mapM_map_of_each {α β γ : Type} {f : β → Option γ} {h : α → β
 /-- **Loads of registers from frame words run**: each register gets the word its frame word holds,
 and only the registers and scratch registers other than the temporary and `moveScratch` are
 written, which keeps a result waiting in `resultScratch`. -/
-theorem restores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
+private theorem restores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {base : BitVec t.wordBits} {size : Nat} (offset : t.Reg → Nat) :
     ∀ (regs : List t.Reg) (state : t.State),
       t.InBody base size state →
@@ -220,7 +218,7 @@ theorem restores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
 /-- **The pattern of a system call simulates Lin's step**: it saves the registers of the save order
 live after the call, places the number and the arguments and traps, and unless the call ends the
 process, loads the saved registers back and stores the result to the destination. -/
-theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
+public theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
     {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State}
     (at_ : t.CallStepAt image frameAt lin lin' mach) {args : List (Lin.Operand (Loc t.Reg))}
     {dst : Loc t.Reg} (hget : image.fn.code[lin.pc]? = some (.syscall args dst)) :

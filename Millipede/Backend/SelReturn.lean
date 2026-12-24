@@ -9,8 +9,6 @@ public import Millipede.Backend.SelEntry
 runs the epilogue as `Patterns.leave_runs` says, and returns with `Patterns.ret_step`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 namespace SelTarget
@@ -19,7 +17,7 @@ open Millipede.Lin (Loc)
 
 /-- Lin returns only at a `ret`, with the words of its operands, its memory without the data
 block's region, and its events. -/
-theorem step_returned {L : Type} [DecidableEq L] {wordBits : Nat} {setting : Lin.Setting L wordBits}
+public theorem step_returned {L : Type} [DecidableEq L] {wordBits : Nat} {setting : Lin.Setting L wordBits}
     {code : List (Lin.Instr L)} {state : Lin.State L wordBits} {dataAddr dataBytes : Nat}
     {out : Lin.Returned wordBits}
     (h :
@@ -63,7 +61,7 @@ theorem step_returned {L : Type} [DecidableEq L] {wordBits : Nat} {setting : Lin
 
 /-- What the pattern of a return is: the results, as many as the result registers take, moved
 at once, then the epilogue and the return. -/
-theorem selectRet_ok {t : SelTarget} {ctx : SelCtx t.Reg} {srcs : List (Src (Spot t.Reg))}
+private theorem selectRet_ok {t : SelTarget} {ctx : SelCtx t.Reg} {srcs : List (Src (Spot t.Reg))}
     {pat : List t.Instr} (h : t.kit.selectRet ctx srcs = .ok pat) :
     srcs.length ≤ t.kit.conv.results.length ∧
       ∃ code,
@@ -81,7 +79,7 @@ theorem selectRet_ok {t : SelTarget} {ctx : SelCtx t.Reg} {srcs : List (Src (Spo
 /-- **The result moves run.** At a `ret`, from a state that agrees with Lin, the parallel move of
 the result words leaves each in its result register, writing no memory and nothing but the
 result registers and scratch registers. -/
-theorem return_moves {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
+private theorem return_moves {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr} (ok : t.SelectOk fn instrs)
     {frameAt : t.FrameAt} {lin : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State}
     (agrees : t.Agrees (t.kit.ctxOf fn) frameAt lin mach) {vals : List (Lin.Operand (Loc t.Reg))}
@@ -122,12 +120,12 @@ theorem return_moves {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       simpa [List.getElem_map] using this, writes⟩
 
 /-- An address is outside a range exactly when it is below it or past it. -/
-theorem inRange_false_iff {low count a : Nat} :
+public theorem inRange_false_iff {low count a : Nat} :
     inRange low count a = false ↔ a < low ∨ low + count ≤ a := by
   simp [inRange]; omega
 
 /-- Leaving the frame only drops a region, so what may be read or written after is so before. -/
-theorem leaveFrame_access {mem : Memory} {addr bytes a : Nat} :
+private theorem leaveFrame_access {mem : Memory} {addr bytes a : Nat} :
     ((leaveFrame mem addr bytes).readable a 1 = true → mem.readable a 1 = true) ∧
       ((leaveFrame mem addr bytes).writable a 1 = true → mem.writable a 1 = true) := by
   constructor <;>
@@ -137,7 +135,7 @@ theorem leaveFrame_access {mem : Memory} {addr bytes a : Nat} :
       ⟨r, List.mem_of_mem_erase hr, c⟩
 
 /-- A run of one step whose two states have the stack pointer in bounds keeps it in bounds. -/
-theorem SpWithin.one {t : SelTarget} {env : t.Env} {state next : t.State} {low high : Nat}
+public theorem SpWithin.one {t : SelTarget} {env : t.Env} {state next : t.State} {low high : Nat}
     (start : t.SpIn low high state) (step : t.step env state = some next)
     (bound : t.SpIn low high next) : t.SpWithin env state 1 low high := by
   intro k reached hk hreached
@@ -152,7 +150,7 @@ theorem SpWithin.one {t : SelTarget} {env : t.Env} {state next : t.State} {low h
 /-- A machine state at the start of the pattern of Lin's next instruction: the code is placed,
 the machine agrees with Lin, and the next address is the pattern's. This is proof-only
 evidence. -/
-structure AtPattern (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt)
+public structure AtPattern (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt)
     (lin : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State) : Prop where
   /-- the code is in executable memory -/
   codeIn : t.CodeIn image.env (t.mem mach) image.placement.code
@@ -165,7 +163,7 @@ structure AtPattern (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt)
 that agrees with Lin, the machine moves the results, runs the epilogue and returns as `ExitOk`
 says, with the outcome Lin's return leaves, keeping the stack pointer within the call's stack, in
 at most two steps for each instruction of the selected code. -/
-theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
+public theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
     (placed : t.SelPlaced image) (run : t.EntryRun) (need : Nat) (headed : t.State)
     {lin : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State} {out : Lin.Returned t.wordBits}
     (at_ : t.AtPattern image (run.frameAt (t.frameOf image.fn) need headed) lin mach)

@@ -23,8 +23,6 @@ The transformation preserves code length, labels, and ticks, and `rewriteCode_ke
 every step runs in lockstep with identical machine state (`vals`, `mem`, `world`, `cost`, `calls`).
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend.FrameMem
 
 open Millipede.Lin
@@ -37,7 +35,7 @@ open Millipede.Flat (BinOp Width)
 - `addrs`: `(slot, offset)` pairs where `slot` holds `dataAddr + offset`
 - `bound`: `(slot, bytes)` pairs where `slot.toNat < 2 ^ (8 * bytes)`
 - `cells`: `((offset, w), op)` pairs where loading `w` at `dataAddr + offset` yields `op` -/
-structure FrameState where
+public structure FrameState where
   /-- slot currently holding `frameAddr 0` -/
   root? : Option Nat := none
   /-- slots holding known offsets from `dataAddr` -/
@@ -49,40 +47,40 @@ structure FrameState where
   deriving Repr, Inhabited
 
 /-- Look up the value for key `k` in an association list. -/
-def lookupSlot {α : Type} (m : List (Nat × α)) (k : Nat) : Option α :=
+@[expose] public def lookupSlot {α : Type} (m : List (Nat × α)) (k : Nat) : Option α :=
   (m.find? (·.1 == k)).map (·.2)
 
 /-- Look up a cached cell `(off, w)` in `cells`. -/
-def lookupCell (m : List ((Nat × Width) × Operand Nat)) (k : Nat × Width) : Option (Operand Nat) :=
+@[expose] public def lookupCell (m : List ((Nat × Width) × Operand Nat)) (k : Nat × Width) : Option (Operand Nat) :=
   (m.find? (·.1 == k)).map (·.2)
 
 /-- Drop every fact mentioning slot `dst` as a holder or stored value. -/
-def FrameState.kill (fs : FrameState) (dst : Nat) : FrameState :=
+@[expose] public def FrameState.kill (fs : FrameState) (dst : Nat) : FrameState :=
   { root? := if fs.root? == some dst then none else fs.root?
     addrs := fs.addrs.filter (·.1 != dst)
     bound := fs.bound.filter (·.1 != dst)
     cells := fs.cells.filter fun (_, op) => op != .loc dst }
 
 /-- Minimum byte count that a constant `v` fits in, up to `width` bits. -/
-def immBoundBytes (width v : Nat) : Nat :=
+@[expose] public def immBoundBytes (width v : Nat) : Nat :=
   let v' := v % 2 ^ width
   if v' < 2 ^ 8 ∧ 8 ≤ width then 1
   else
     if v' < 2 ^ 16 ∧ 16 ≤ width then 2 else if v' < 2 ^ 32 ∧ 32 ≤ width then 4 else (width + 7) / 8
 
 /-- Byte-width bound known for an operand, if any. -/
-def operandBound (width : Nat) (fs : FrameState) : Operand Nat → Option Nat
+@[expose] public def operandBound (width : Nat) (fs : FrameState) : Operand Nat → Option Nat
   | .imm v => some (immBoundBytes width v)
   | .loc s => lookupSlot fs.bound s
 
 /-- Whether `mask` is an all-ones mask `2 ^ (8 * maskBytes) - 1` fitting `width` and covering `b`
 bytes. -/
-def maskCoversBound (width b mask : Nat) : Bool :=
+@[expose] public def maskCoversBound (width b mask : Nat) : Bool :=
   (mask == 255 && b ≤ 1 && 8 ≤ width) || (mask == 65535 && b ≤ 2 && 16 ≤ width) ||
     (mask == 4294967295 && b ≤ 4 && 32 ≤ width)
 
 /-- Operand returned when a `bin` instruction reduces directly to a `mov`. -/
-def simplifyBin (width : Nat) (fs : FrameState) (op : BinOp) (lhs rhs : Operand Nat) :
+@[expose] public def simplifyBin (width : Nat) (fs : FrameState) (op : BinOp) (lhs rhs : Operand Nat) :
     Option (Operand Nat) :=
   match op, lhs, rhs with
   | .add, x, .imm 0 | .add, .imm 0, x => some x
@@ -97,7 +95,7 @@ def simplifyBin (width : Nat) (fs : FrameState) (op : BinOp) (lhs rhs : Operand 
   | _, _, _ => none
 
 /-- Byte bound implied by the result of a `bin` operation, if any. -/
-def binBound (width : Nat) (fs : FrameState) (op : BinOp) (lhs rhs : Operand Nat) : Option Nat :=
+@[expose] public def binBound (width : Nat) (fs : FrameState) (op : BinOp) (lhs rhs : Operand Nat) : Option Nat :=
   match op with
   | .band =>
     match operandBound width fs lhs, operandBound width fs rhs with
@@ -118,12 +116,12 @@ def binBound (width : Nat) (fs : FrameState) (op : BinOp) (lhs rhs : Operand Nat
 
 /-- Whether two byte intervals `[off1, off1 + wA.bytes)` and `[off2, off2 + wB.bytes)` are
 disjoint and fit below `2 ^ width` without wraparound aliasing. -/
-def disjointRanges (width off1 : Nat) (wA : Width) (off2 : Nat) (wB : Width) : Bool :=
+@[expose] public def disjointRanges (width off1 : Nat) (wA : Width) (off2 : Nat) (wB : Width) : Bool :=
   off1 + wA.bytes < 2 ^ width && off2 + wB.bytes < 2 ^ width &&
     (off1 + wA.bytes ≤ off2 || off2 + wB.bytes ≤ off1)
 
 /-- Normalized operand safe to cache when writing `src` into width `w` at `width` bits. -/
-def storableOperand (width : Nat) (fs : FrameState) (w : Width) : Operand Nat → Option (Operand Nat)
+@[expose] public def storableOperand (width : Nat) (fs : FrameState) (w : Width) : Operand Nat → Option (Operand Nat)
   | .imm v => if 8 * w.bytes ≤ width then some (.imm (v % 2 ^ (8 * w.bytes))) else some (.imm v)
   | .loc s =>
     let fits : Bool :=
@@ -134,13 +132,13 @@ def storableOperand (width : Nat) (fs : FrameState) (w : Width) : Operand Nat �
     if fits then some (.loc s) else none
 
 /-- Resolve `addr + offset` to a known frame offset when `addr` holds a tracked frame offset. -/
-def resolveAddr (fs : FrameState) (addr : Operand Nat) (offset : Nat) : Option Nat :=
+@[expose] public def resolveAddr (fs : FrameState) (addr : Operand Nat) (offset : Nat) : Option Nat :=
   match addr with
   | .loc s => (lookupSlot fs.addrs s).map (· + offset)
   | .imm _ => none
 
 /-- Update `fs` after a `mov dst src`. -/
-def stepMov (width : Nat) (fs : FrameState) (dst : Nat) (src : Operand Nat) : FrameState :=
+@[expose] public def stepMov (width : Nat) (fs : FrameState) (dst : Nat) (src : Operand Nat) : FrameState :=
   let addr? :=
     match src with
     | .loc s => lookupSlot fs.addrs s
@@ -163,13 +161,13 @@ def stepMov (width : Nat) (fs : FrameState) (dst : Nat) (src : Operand Nat) : Fr
 
 /-- Resolve `lhs + rhs` when one operand is a tracked frame offset and the other is an
 immediate. -/
-def addAddr (fs : FrameState) (op : BinOp) (lhs rhs : Operand Nat) : Option Nat :=
+@[expose] public def addAddr (fs : FrameState) (op : BinOp) (lhs rhs : Operand Nat) : Option Nat :=
   match op, lhs, rhs with
   | .add, .loc s, .imm k | .add, .imm k, .loc s => (lookupSlot fs.addrs s).map (· + k)
   | _, _, _ => none
 
 /-- Rewrite one instruction under `fs` and produce the updated `FrameState`. -/
-def stepInstr (width : Nat) (fs : FrameState) (instr : Instr Nat) : Instr Nat × FrameState :=
+@[expose] public def stepInstr (width : Nat) (fs : FrameState) (instr : Instr Nat) : Instr Nat × FrameState :=
   match instr with
   | .tick _ => (instr, fs)
   | .frameAddr dst off =>
@@ -244,29 +242,29 @@ def stepInstr (width : Nat) (fs : FrameState) (instr : Instr Nat) : Instr Nat ×
   | .label _ | .call .. | .syscall .. | .jmp _ | .jnz .. | .jcmp .. | .ret _ => (instr, {})
 
 /-- Rewrite `code` from an initial `FrameState`. -/
-def rewriteFrom (width : Nat) (fs : FrameState) : List (Instr Nat) → List (Instr Nat)
+@[expose] public def rewriteFrom (width : Nat) (fs : FrameState) : List (Instr Nat) → List (Instr Nat)
   | [] => []
   | instr :: rest =>
     let (instr', fs') := stepInstr width fs instr
     instr' :: rewriteFrom width fs' rest
 
 /-- The `FrameState` computed before index `pc` of `code`. -/
-def stateAt (width : Nat) (fs : FrameState) : List (Instr Nat) → Nat → FrameState
+@[expose] public def stateAt (width : Nat) (fs : FrameState) : List (Instr Nat) → Nat → FrameState
   | [], _ => fs
   | _, 0 => fs
   | instr :: rest, pc + 1 => stateAt width (stepInstr width fs instr).2 rest pc
 
 /-- Rewrite a function's code. -/
-def rewriteCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
+@[expose] public def rewriteCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
   rewriteFrom width {} code
 
 /-! ## Structural facts -/
 
-theorem rewriteFrom_length (width : Nat) (fs : FrameState) (code : List (Instr Nat)) :
+public theorem rewriteFrom_length (width : Nat) (fs : FrameState) (code : List (Instr Nat)) :
     (rewriteFrom width fs code).length = code.length := by
   induction code generalizing fs <;> simp_all [rewriteFrom]
 
-theorem rewriteFrom_get (width : Nat) :
+public theorem rewriteFrom_get (width : Nat) :
     ∀ (fs : FrameState) (code : List (Instr Nat)) (pc : Nat) (instr : Instr Nat),
       code[pc]? = some instr →
         (rewriteFrom width fs code)[pc]? = some (stepInstr width (stateAt width fs code pc) instr).1
@@ -276,7 +274,7 @@ theorem rewriteFrom_get (width : Nat) :
   | fs, hd :: rest, pc + 1, instr, h =>
     rewriteFrom_get width (stepInstr width fs hd).2 rest pc instr h
 
-theorem stateAt_succ (width : Nat) (fs : FrameState) (code : List (Instr Nat)) (pc : Nat)
+public theorem stateAt_succ (width : Nat) (fs : FrameState) (code : List (Instr Nat)) (pc : Nat)
     (instr : Instr Nat) (h : code[pc]? = some instr) :
     stateAt width fs code (pc + 1) = (stepInstr width (stateAt width fs code pc) instr).2 := by
   induction code generalizing fs pc with
@@ -287,7 +285,7 @@ theorem stateAt_succ (width : Nat) (fs : FrameState) (code : List (Instr Nat)) (
       cases h; cases rest <;> rfl
     | succ pc => exact ih (stepInstr width fs hd).2 pc h
 
-theorem labelOf_stepInstr (width : Nat) (fs : FrameState) (instr : Instr Nat) :
+public theorem labelOf_stepInstr (width : Nat) (fs : FrameState) (instr : Instr Nat) :
     labelOf (stepInstr width fs instr).1 = labelOf instr := by
   cases instr <;> simp only [stepInstr] <;>
     repeat
@@ -295,11 +293,11 @@ theorem labelOf_stepInstr (width : Nat) (fs : FrameState) (instr : Instr Nat) :
         | rfl
         | split)
 
-theorem rewriteFrom_labels (width : Nat) (fs : FrameState) (code : List (Instr Nat)) :
+public theorem rewriteFrom_labels (width : Nat) (fs : FrameState) (code : List (Instr Nat)) :
     (rewriteFrom width fs code).map labelOf = code.map labelOf := by
   induction code generalizing fs <;> simp_all [rewriteFrom, labelOf_stepInstr]
 
-theorem findLabel_rewrite (width : Nat) (code : List (Instr Nat)) (l : Nat) :
+private theorem findLabel_rewrite (width : Nat) (code : List (Instr Nat)) (l : Nat) :
     findLabel (rewriteCode width code) l = findLabel code l :=
   (findLabel_congr (rewriteFrom_labels width {} code).symm l).symm
 
@@ -307,14 +305,14 @@ theorem findLabel_rewrite (width : Nat) (code : List (Instr Nat)) (l : Nat) :
 
 /-- `effectiveAddr` on `dataAddr + baseOff` plus `offset` equals `dataAddr + (baseOff + offset)`
 modulo `2 ^ width`. -/
-theorem effectiveAddr_frame {width : Nat} (dataAddr baseOff offset : Nat) :
+private theorem effectiveAddr_frame {width : Nat} (dataAddr baseOff offset : Nat) :
     effectiveAddr (BitVec.ofNat width (dataAddr + baseOff)) offset =
       (BitVec.ofNat width (dataAddr + (baseOff + offset))).toNat := by
   simp only [effectiveAddr, ← BitVec.ofNat_add, Nat.add_assoc]
 
 /-- Two modulo-shifted small offsets collide only if the underlying offsets are equal when both fit
 below `2 ^ width`. -/
-theorem disjoint_bytes_ne {width dataAddr off1 : Nat} {wA : Width} {off2 : Nat} {wB : Width}
+private theorem disjoint_bytes_ne {width dataAddr off1 : Nat} {wA : Width} {off2 : Nat} {wB : Width}
     (disj : disjointRanges width off1 wA off2 wB = true) {i j : Nat} (hi : i < wA.bytes)
     (hj : j < wB.bytes) :
     (BitVec.ofNat width (dataAddr + off1)).toNat + i ≠
@@ -392,7 +390,7 @@ private theorem mem_readNat_of_bytes (mem : Memory) (addr count value : Nat)
     simp; omega
 
 /-- Generic width read-back after `writeNat`. -/
-theorem loadWord_writeNat_gen {width : Nat} {mem : Memory} {addr count value : Nat}
+private theorem loadWord_writeNat_gen {width : Nat} {mem : Memory} {addr count value : Nat}
     (writable : mem.writable addr count = true) :
     loadWord width (mem.writeNat addr count value) count addr =
       some (BitVec.ofNat width (value % 2 ^ (8 * count))) := by
@@ -413,16 +411,16 @@ private theorem lookupAssoc_mem {α β : Type} [BEq α] [LawfulBEq α] {m : List
   have : k' = k := by simpa using List.find?_some hf
   exact this ▸ List.mem_of_find?_eq_some hf
 
-theorem lookupSlot_mem {α : Type} {m : List (Nat × α)} {k : Nat} {v : α}
+private theorem lookupSlot_mem {α : Type} {m : List (Nat × α)} {k : Nat} {v : α}
     (h : lookupSlot m k = some v) : (k, v) ∈ m :=
   lookupAssoc_mem h
 
-theorem lookupCell_mem {m : List ((Nat × Width) × Operand Nat)} {k : Nat × Width} {v : Operand Nat}
+private theorem lookupCell_mem {m : List ((Nat × Width) × Operand Nat)} {k : Nat × Width} {v : Operand Nat}
     (h : lookupCell m k = some v) : (k, v) ∈ m :=
   lookupAssoc_mem h
 
 /-- `storableOperand` yields a value preserved by `storeWord` and `loadWord`. -/
-theorem loadWord_storable {width : Nat} {mem : Memory} {addr : Nat} {w : Width} {fs : FrameState}
+private theorem loadWord_storable {width : Nat} {mem : Memory} {addr : Nat} {w : Width} {fs : FrameState}
     {vals : Nat → Word width} {src valOp : Operand Nat}
     (bound : ∀ p ∈ fs.bound, (vals p.1).toNat < 2 ^ (8 * p.2))
     (writable : mem.writable addr w.bytes = true)
@@ -470,7 +468,7 @@ theorem loadWord_storable {width : Nat} {mem : Memory} {addr : Nat} {w : Width} 
 /-! ## Simulation invariant and soundness -/
 
 /-- The invariant that `FrameState` accurately describes `state`. -/
-structure FrameHold (width : Nat) (setting : Setting Nat width) (state : State Nat width)
+public structure FrameHold (width : Nat) (setting : Setting Nat width) (state : State Nat width)
     (fs : FrameState) : Prop where
   /-- `root?` holds `dataAddr` -/
   root : ∀ r, fs.root? = some r → state.vals r = BitVec.ofNat width setting.dataAddr
@@ -484,11 +482,11 @@ structure FrameHold (width : Nat) (setting : Setting Nat width) (state : State N
       loadWord width state.mem c.1.2.bytes (BitVec.ofNat width (setting.dataAddr + c.1.1)).toNat =
         some (Operand.eval state.vals c.2)
 
-theorem FrameHold.empty {width : Nat} (setting : Setting Nat width) (state : State Nat width) :
+public theorem FrameHold.empty {width : Nat} (setting : Setting Nat width) (state : State Nat width) :
     FrameHold width setting state {} :=
   ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
 
-theorem FrameHold.kill {width : Nat} {setting : Setting Nat width} {state : State Nat width}
+public theorem FrameHold.kill {width : Nat} {setting : Setting Nat width} {state : State Nat width}
     {fs : FrameState} (hold : FrameHold width setting state fs) (dst : Nat) (val : Word width) :
     FrameHold width setting { state with vals := setVal state.vals dst val } (fs.kill dst)
     where
@@ -513,7 +511,7 @@ theorem FrameHold.kill {width : Nat} {setting : Setting Nat width} {state : Stat
     | imm _ => rfl
     | loc s => simp [Operand.eval, setVal, show s ≠ dst from fun h => hc.2 (by simp [hc2, h])]
 
-theorem FrameHold.nextPc {width : Nat} {setting : Setting Nat width} {state : State Nat width}
+private theorem FrameHold.nextPc {width : Nat} {setting : Setting Nat width} {state : State Nat width}
     {fs : FrameState} (hold : FrameHold width setting state fs) (pc' cost' : Nat) :
     FrameHold width setting
       { state with
@@ -521,7 +519,7 @@ theorem FrameHold.nextPc {width : Nat} {setting : Setting Nat width} {state : St
       fs :=
   ⟨hold.root, hold.addrs, hold.bound, hold.cells⟩
 
-theorem operandBound_lt {width : Nat} {setting : Setting Nat width} {state : State Nat width}
+private theorem operandBound_lt {width : Nat} {setting : Setting Nat width} {state : State Nat width}
     {fs : FrameState} (hold : FrameHold width setting state fs) {op : Operand Nat} {b : Nat}
     (hb : operandBound width fs op = some b) :
     (Operand.eval state.vals op).toNat < 2 ^ (8 * b) := by
@@ -536,7 +534,7 @@ theorem operandBound_lt {width : Nat} {setting : Setting Nat width} {state : Sta
       Nat.lt_of_lt_of_le (Nat.mod_lt v (Nat.two_pow_pos width))
         (Nat.pow_le_pow_right (by omega) (by omega))
 
-theorem maskCoversBound_eq {width b mask : Nat} (hm : maskCoversBound width b mask = true)
+private theorem maskCoversBound_eq {width b mask : Nat} (hm : maskCoversBound width b mask = true)
     {x : Word width} (hx : x.toNat < 2 ^ (8 * b)) : x &&& BitVec.ofNat width mask = x := by
   have mk : ∀ k, mask = 2 ^ k - 1 → b * 8 ≤ k → k ≤ width → x &&& BitVec.ofNat width mask = x := by
     intro k hm' hbk hkw
@@ -555,7 +553,7 @@ theorem maskCoversBound_eq {width b mask : Nat} (hm : maskCoversBound width b ma
   · exact mk 16 rfl (by omega) (by omega)
   · exact mk 32 rfl (by omega) (by omega)
 
-theorem simplifyBin_eval {width : Nat} {setting : Setting Nat width} {state : State Nat width}
+public theorem simplifyBin_eval {width : Nat} {setting : Setting Nat width} {state : State Nat width}
     {fs : FrameState} (hold : FrameHold width setting state fs) {op : BinOp}
     {lhs rhs src : Operand Nat} (hsim : simplifyBin width fs op lhs rhs = some src) :
     op.eval (Operand.eval state.vals lhs) (Operand.eval state.vals rhs) =
@@ -580,7 +578,7 @@ theorem simplifyBin_eval {width : Nat} {setting : Setting Nat width} {state : St
   · exact hband hsim
   · rw [BinOp.eval, BitVec.and_comm]; exact hband hsim
 
-theorem binBound_lt {width : Nat} {setting : Setting Nat width} {state : State Nat width}
+private theorem binBound_lt {width : Nat} {setting : Setting Nat width} {state : State Nat width}
     {fs : FrameState} (hold : FrameHold width setting state fs) {op : BinOp} {lhs rhs : Operand Nat}
     {b : Nat} (hb : binBound width fs op lhs rhs = some b) :
     (op.eval (Operand.eval state.vals lhs) (Operand.eval state.vals rhs)).toNat < 2 ^ (8 * b) := by
@@ -641,7 +639,7 @@ theorem binBound_lt {width : Nat} {setting : Setting Nat width} {state : State N
               | exact zero_lt
               | exact one_lt
 
-theorem resolveAddr_eq {width : Nat} {setting : Setting Nat width} {state : State Nat width}
+private theorem resolveAddr_eq {width : Nat} {setting : Setting Nat width} {state : State Nat width}
     {fs : FrameState} (hold : FrameHold width setting state fs) {addr : Operand Nat}
     {offset totalOff : Nat} (h : resolveAddr fs addr offset = some totalOff) :
     effectiveAddr (Operand.eval state.vals addr) offset =
@@ -717,7 +715,7 @@ private theorem root_update_hold {width dataAddr : Nat} {fs : FrameState} {dst :
       simp only [hroot, Option.or, Option.some.injEq] at hr; exact .inr ⟨hr.symm, h rfl⟩
   · exact .inl hr
 
-theorem stepMov_hold {width : Nat} {setting : Setting Nat width} {state : State Nat width}
+private theorem stepMov_hold {width : Nat} {setting : Setting Nat width} {state : State Nat width}
     {fs : FrameState} (hold : FrameHold width setting state fs) (dst : Nat) (src : Operand Nat)
     (pc' : Nat) :
     FrameHold width setting
@@ -741,7 +739,7 @@ theorem stepMov_hold {width : Nat} {setting : Setting Nat width} {state : State 
     apply opt_cons_hold; intro _ h; exact ⟨rfl, hold.addrs _ (lookupSlot_mem h)⟩
 
 /-- Reading `count` bytes yields a number below `2 ^ (8 * count)`. -/
-theorem readNat_lt_two_pow (mem : Memory) (addr count : Nat) :
+private theorem readNat_lt_two_pow (mem : Memory) (addr count : Nat) :
     mem.readNat addr count < 2 ^ (8 * count) := by
   have hpow : 256 ^ count = 2 ^ (8 * count) := by
     rw [show (256 : Nat) = 2 ^ 8 by rfl, ← Nat.pow_mul]
@@ -760,7 +758,7 @@ theorem readNat_lt_two_pow (mem : Memory) (addr count : Nat) :
       _ = 256 * 256 ^ n := Nat.mul_comm _ _
 
 /-- A loaded word fits in `w.bytes` bytes. -/
-theorem loadWord_toNat_lt {width : Nat} {mem : Memory} {w : Width} {addr : Nat} {value : Word width}
+public theorem loadWord_toNat_lt {width : Nat} {mem : Memory} {w : Width} {addr : Nat} {value : Word width}
     (hload : loadWord width mem w.bytes addr = some value) : value.toNat < 2 ^ (8 * w.bytes) := by
   simp only [loadWord] at hload
   split at hload
@@ -841,7 +839,7 @@ private theorem cells_after_store {width : Nat} {setting : Setting Nat width}
 
 /-- One instruction rewritten at `fs` takes the exact same `step` when `FrameHold` holds, and
 either jumps to a label or leaves `FrameHold` for the updated `FrameState`. -/
-theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code : List (Instr Nat))
+public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code : List (Instr Nat))
     (state : State Nat width) (fs : FrameState) (hold : FrameHold width setting state fs)
     {instr : Instr Nat} (hget : code[state.pc]? = some instr)
     (hget' : (rewriteCode width code)[state.pc]? = some (stepInstr width fs instr).1) :
@@ -1036,7 +1034,7 @@ theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code : List 
     exact ⟨rfl, fun _ h => by cases h⟩
 
 /-- The active `FrameState` before `pc`, resetting to empty at any label. -/
-def activeState (width : Nat) (code : List (Instr Nat)) (pc : Nat) : FrameState :=
+@[expose] public def activeState (width : Nat) (code : List (Instr Nat)) (pc : Nat) : FrameState :=
   match code[pc]? with
   | some (.label _) => {}
   | _ => stateAt width {} code pc
@@ -1070,7 +1068,7 @@ private theorem frameHold_active_next {width : Nat} (setting : Setting Nat width
     | label _ => exact FrameHold.empty setting _
     | _ => exact fallback (by simp [hnc])
 
-theorem runSteps_rewriteCode {width : Nat} (setting : Setting Nat width) (code : List (Instr Nat)) :
+private theorem runSteps_rewriteCode {width : Nat} (setting : Setting Nat width) (code : List (Instr Nat)) :
     ∀ (steps : Nat) (state : State Nat width) (cfg : Config Nat width),
       FrameHold width setting state (activeState width code state.pc) →
         runSteps setting code steps (.running state) = some cfg →
@@ -1102,7 +1100,7 @@ theorem runSteps_rewriteCode {width : Nat} (setting : Setting Nat width) (code :
               (frameHold_active_next setting code hget (hn next hst)) (by simpa [hst] using hrun)
 
 /-- **Frame memory forwarding and address normalization preserves function behavior.** -/
-theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
+public theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
     Opt.Keeps width fn (Opt.withCode fn (rewriteCode width fn.code)) := by
   intro setting call out ⟨⟨steps, hrun⟩, hres⟩
   refine ⟨⟨steps, ?_⟩, hres⟩
@@ -1124,7 +1122,7 @@ theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
   exact FrameHold.empty setting _
 
 /-- The verified frame memory pass. -/
-def pass (width : Nat) : Opt.Pass width where
+@[expose] public def pass (width : Nat) : Opt.Pass width where
   name := "frame mem"
   run := fun fn => rewriteCode width fn.code
   trust := .proved fun fn => rewriteCode_keeps width fn

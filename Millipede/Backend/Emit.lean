@@ -13,12 +13,10 @@ module too, is relocated against the called symbol, so the linker joins the part
 it joins modules. The code has no absolute addresses, and its section is never writable.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 /-- How a target lays out code in `.text`. This is data, one value per target. -/
-structure TextLayout where
+public structure TextLayout where
   /-- the machine the object is for -/
   machine : Obj.Machine
   /-- the alignment of each function, a power of two -/
@@ -27,7 +25,7 @@ structure TextLayout where
   padByte : UInt8
 
 /-- One assembled function placed in `.text`. This is data. -/
-structure PlacedFn where
+public structure PlacedFn where
   /-- the function's symbol -/
   name : String
   /-- the offset of its first byte in `.text` -/
@@ -36,19 +34,19 @@ structure PlacedFn where
   asm : AsmOut
 
 /-- Place assembled functions from offset `start` on, each at a multiple of `fnAlign`. -/
-def placeFns (fnAlign : Nat) : Nat → List (String × AsmOut) → List PlacedFn
+@[expose] public def placeFns (fnAlign : Nat) : Nat → List (String × AsmOut) → List PlacedFn
   | _, [] => []
   | start, (name, asm) :: rest =>
     let offset := (start + fnAlign - 1) / fnAlign * fnAlign
     { name, offset, asm } :: placeFns fnAlign (offset + asm.bytes.length) rest
 
 /-- The bytes of `.text`: each function's bytes at its offset, padded with `padByte`. -/
-def textBytes (padByte : UInt8) (placed : List PlacedFn) : List UInt8 :=
+@[expose] public def textBytes (padByte : UInt8) (placed : List PlacedFn) : List UInt8 :=
   placed.foldl
     (fun bytes fn => bytes ++ List.replicate (fn.offset - bytes.length) padByte ++ fn.asm.bytes) []
 
 /-- The symbols of a module: a global one per function, then an undefined one per extern. -/
-def moduleSymbols (placed : List PlacedFn) (externs : List String) : List Obj.Symbol :=
+@[expose] public def moduleSymbols (placed : List PlacedFn) (externs : List String) : List Obj.Symbol :=
   placed.map
       (fun fn =>
         { name := fn.name, def? := some (0, fn.offset), global := true,
@@ -57,7 +55,7 @@ def moduleSymbols (placed : List PlacedFn) (externs : List String) : List Obj.Sy
 
 /-- The relocations of one placed function, against the symbol of each call. A call of a symbol
 that is neither a function of the module nor an extern is refused. -/
-def fnRelocs (symbols : List Obj.Symbol) (fn : PlacedFn) : Except String (List Obj.Reloc) :=
+@[expose] public def fnRelocs (symbols : List Obj.Symbol) (fn : PlacedFn) : Except String (List Obj.Reloc) :=
   fn.asm.relocs.mapM fun reloc =>
     match symbols.findIdx? (·.name == reloc.symbol) with
     | some symbol =>
@@ -70,7 +68,7 @@ def fnRelocs (symbols : List Obj.Symbol) (fn : PlacedFn) : Except String (List O
         declared extern"
 
 /-- The object of assembled functions in one `.text` section, with a symbol for each extern. -/
-def placeObject (layout : TextLayout) (assembled : List (String × AsmOut)) (externs : List String) :
+@[expose] public def placeObject (layout : TextLayout) (assembled : List (String × AsmOut)) (externs : List String) :
     Except String Obj.Object := do
   let placed := placeFns layout.fnAlign 0 assembled
   let symbols := moduleSymbols placed externs
@@ -83,7 +81,7 @@ def placeObject (layout : TextLayout) (assembled : List (String × AsmOut)) (ext
 
 /-- The relocatable object of a Lin module after register allocation, with the target's selection
 and assembly of one function given as an argument. -/
-def emitModule {L : Type} (layout : TextLayout) (assembleFn : Lin.Fn L → Except String AsmOut)
+@[expose] public def emitModule {L : Type} (layout : TextLayout) (assembleFn : Lin.Fn L → Except String AsmOut)
     (mod : Lin.Module L) : Except String Obj.Object := do
   let assembled ←
     mod.fns.mapM fun fn => do

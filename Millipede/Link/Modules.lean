@@ -14,13 +14,11 @@ realisation is trusted, every part realises its declaration.
 realisation means, so it serves every level at which the program is composed.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 /-- What composition needs to know of a part: the symbol it defines and the symbols it calls.
 This is data. -/
-structure PartInfo where
+public structure PartInfo where
   /-- the symbol the part defines -/
   sym : String
   /-- the symbols the part calls -/
@@ -29,7 +27,7 @@ structure PartInfo where
 
 /-- The parts are in order: every symbol a part calls is defined by an earlier part or is
 trusted. -/
-def InOrder (trusted : String → Prop) (parts : List PartInfo) : Prop :=
+@[expose] public def InOrder (trusted : String → Prop) (parts : List PartInfo) : Prop :=
   ∀ (index : Nat) (part : PartInfo),
     parts[index]? = some part →
       ∀ sym ∈ part.calls,
@@ -37,7 +35,7 @@ def InOrder (trusted : String → Prop) (parts : List PartInfo) : Prop :=
 
 /-- What composing parts assumes, for a notion `Realises` of a symbol realising its
 declaration. This is proof-only evidence. -/
-structure PartsCompose (Realises : String → Prop) (trusted : String → Prop)
+public structure PartsCompose (Realises : String → Prop) (trusted : String → Prop)
     (parts : List PartInfo) : Prop where
   /-- every symbol a part calls is defined earlier or trusted -/
   inOrder : InOrder trusted parts
@@ -50,7 +48,7 @@ structure PartsCompose (Realises : String → Prop) (trusted : String → Prop)
 callees do and the trusted symbols do. The proof is by strong induction on a part's position:
 each callee is trusted or defined at an earlier position, where the induction hypothesis
 applies. -/
-theorem realise_parts {Realises : String → Prop} {trusted : String → Prop} {parts : List PartInfo}
+public theorem realise_parts {Realises : String → Prop} {trusted : String → Prop} {parts : List PartInfo}
     (compose : PartsCompose Realises trusted parts) : ∀ part ∈ parts, Realises part.sym := by
   -- every part at a position below `bound` realises its declaration
   have below :

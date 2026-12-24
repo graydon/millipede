@@ -27,8 +27,6 @@ read back are the ones the words represent, which the proof that the environment
 Core meanings starts from.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 open Millipede.Lower
@@ -36,13 +34,13 @@ open Millipede.Lower
 /-! ## Reading the arguments back -/
 
 /-- The little-endian bytes of the low `count` bytes of a number. -/
-def natToBytes : Nat → Nat → List UInt8
+@[expose] public def natToBytes : Nat → Nat → List UInt8
   | _, 0 => []
   | value, count + 1 => UInt8.ofNat value :: natToBytes (value / 256) count
 
 /-- The Core value that the words `words` of one parameter of type `ty` and class `cls` stand
 for, read from memory for a reference or a slice. -/
-def decodeParam (width : Core.Width) (mem : Memory) :
+@[expose] public def decodeParam (width : Core.Width) (mem : Memory) :
     ParamClass → Core.Ty → List Nat → Option Core.Val
   | .none, _, [] => some .unit
   | .word bytes, ty, [word] =>
@@ -56,7 +54,7 @@ def decodeParam (width : Core.Width) (mem : Memory) :
 
 /-- The Core arguments that the words of a call stand for, parameter by parameter, as
 `Lower.argsView` splits the words. -/
-def decodeArgs (width : Core.Width) (mem : Memory) :
+@[expose] public def decodeArgs (width : Core.Width) (mem : Memory) :
     List ParamClass → List Core.Ty → List Nat → Option (List Core.Val)
   | [], [], [] => some []
   | cls :: classes, ty :: tys, words => do
@@ -69,7 +67,7 @@ def decodeArgs (width : Core.Width) (mem : Memory) :
 
 /-- The memory with the final values of the exclusive references and slices among parameters of
 types `tys` written over their spans, in the order `Lower.finalsRepresent` reads them. -/
-def writeFinals (width : Core.Width) (mem : Memory) :
+@[expose] public def writeFinals (width : Core.Width) (mem : Memory) :
     List Core.Ty → List Span → List Core.Val → Option Memory
   | [], _, _ => some mem
   | ty :: tys, spans, finals =>
@@ -88,7 +86,7 @@ def writeFinals (width : Core.Width) (mem : Memory) :
 
 /-- The result words a Core result determines and the memory after its bytes go through the
 hidden pointer, if the convention passes one, starting from the memory `written`. -/
-def placeResult (width : Core.Width) (sig : Core.Sig) (conv : Convention) (words : List Nat)
+@[expose] public def placeResult (width : Core.Width) (sig : Core.Sig) (conv : Convention) (words : List Nat)
     (written : Memory) (result : Core.Val) : Option (List (BitVec width.bits) × Memory) :=
   match conv.result, sig.result.encode width result, words.head? with
   | .none, _, _ => some ([], written)
@@ -100,7 +98,7 @@ def placeResult (width : Core.Width) (sig : Core.Sig) (conv : Convention) (words
 
 /-- The outcome of a call that the Core result `result` determines: the result's words or its
 bytes through the hidden pointer, the memory with the finals written, and the result's world. -/
-def canonicalOutcome (width : Core.Width) (sig : Core.Sig) (conv : Convention) (words : List Nat)
+@[expose] public def canonicalOutcome (width : Core.Width) (sig : Core.Sig) (conv : Convention) (words : List Nat)
     (mem : Memory) (spans : List Span) (result : Core.CallResult) :
     Option (CallOutcome width.bits) := do
   let written ← writeFinals width mem sig.params spans result.finals
@@ -111,7 +109,7 @@ def canonicalOutcome (width : Core.Width) (sig : Core.Sig) (conv : Convention) (
 a call reads its Core arguments back, which must be represented as `Lower.callView` requires,
 runs the Core meaning, whose world must extend the call's, and gives the outcome the result
 determines. Any other call is stuck. -/
-def canonicalCalls (width : Core.Width) (core : Core.Env) (sigs : String → Option Core.Sig) :
+@[expose] public def canonicalCalls (width : Core.Width) (core : Core.Env) (sigs : String → Option Core.Sig) :
     CallEnv width.bits := fun sym world args mem => do
   let sig ← sigs sym
   let conv ← (Convention.ofSig width sig).toOption
@@ -129,12 +127,12 @@ def canonicalCalls (width : Core.Width) (core : Core.Env) (sigs : String → Opt
 
 /-- Writing bytes keeps the regions. -/
 @[simp]
-theorem Memory.writeBytes_regions (mem : Memory) (addr : Nat) (data : List UInt8) :
+public theorem Memory.writeBytes_regions (mem : Memory) (addr : Nat) (data : List UInt8) :
     (mem.writeBytes addr data).regions = mem.regions :=
   rfl
 
 /-- Writing the finals keeps the regions. -/
-theorem writeFinals_regions {width : Core.Width} :
+public theorem writeFinals_regions {width : Core.Width} :
     ∀ {mem written : Memory} {tys : List Core.Ty} {spans : List Span} {finals : List Core.Val},
       writeFinals width mem tys spans finals = some written → written.regions = mem.regions
   | mem, written, [], spans, finals, h => by
@@ -150,7 +148,7 @@ theorem writeFinals_regions {width : Core.Width} :
       | cases h
 
 /-- Placing the result keeps the regions. -/
-theorem placeResult_regions {width : Core.Width} {sig : Core.Sig} {conv : Convention}
+public theorem placeResult_regions {width : Core.Width} {sig : Core.Sig} {conv : Convention}
     {words : List Nat} {written : Memory} {result : Core.Val}
     {placed : List (BitVec width.bits) × Memory}
     (h : placeResult width sig conv words written result = some placed) :
@@ -197,7 +195,7 @@ theorem canonicalOutcome_facts {width : Core.Width} {sig : Core.Sig} {conv : Con
   exact ⟨rfl, (placeResult_regions placedOk).trans (writeFinals_regions writtenOk)⟩
 
 /-- A call of the canonical environment keeps the regions of the memory it starts from. -/
-theorem canonicalCalls_keepsRegions {width : Core.Width} {core : Core.Env}
+public theorem canonicalCalls_keepsRegions {width : Core.Width} {core : Core.Env}
     {sigs : String → Option Core.Sig} {sym : String} {world : World}
     {args : List (BitVec width.bits)} {mem : Memory} {outcome : CallOutcome width.bits}
     (call : canonicalCalls width core sigs sym world args mem = some outcome) :
@@ -206,7 +204,7 @@ theorem canonicalCalls_keepsRegions {width : Core.Width} {core : Core.Env}
   exact (canonicalOutcome_facts h).2
 
 /-- A call of the canonical environment extends the world it starts from. -/
-theorem canonicalCalls_appends {width : Core.Width} {core : Core.Env}
+public theorem canonicalCalls_appends {width : Core.Width} {core : Core.Env}
     {sigs : String → Option Core.Sig} {sym : String} {world : World}
     {args : List (BitVec width.bits)} {mem : Memory} {outcome : CallOutcome width.bits}
     (call : canonicalCalls width core sigs sym world args mem = some outcome) :
@@ -308,7 +306,7 @@ theorem decodeParam_of_represents {width : Core.Width} {mem : Memory} {cls : Par
 
 /-- The words of a call that represent Core arguments read back as those arguments, when every
 word class gives its parameter type's size. -/
-theorem decodeArgs_of_represents {width : Core.Width} {mem : Memory} :
+public theorem decodeArgs_of_represents {width : Core.Width} {mem : Memory} :
     ∀ {classes : List ParamClass} {tys : List Core.Ty} {vals : List Core.Val} {words : List Nat},
       (∀ bytes ty, (ParamClass.word bytes, ty) ∈ classes.zip tys → bytes = ty.size width) →
         (argsView width mem classes tys vals words).represents = true →

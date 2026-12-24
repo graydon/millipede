@@ -21,8 +21,6 @@ shows that each symbol means its function, because `linkUnits` refuses a symbol 
 declare, and `Steps.noC` that no unit calls C.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock callSyms)
@@ -33,7 +31,7 @@ open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock cal
 each of their functions means the function, the units declare distinct symbols, the C functions they
 call are declared by none of them, and the run's machine and C functions are as `CLinked` says. This
 is proof-only evidence. -/
-structure StepsLinked (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep) : Prop where
+public structure StepsLinked (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep) : Prop where
   /-- the compiles are the program's -/
   compiles : Steps L.toolchain run.units steps
   /-- each function's symbol means the function -/
@@ -53,7 +51,7 @@ private theorem steps_facts {L : LinkTarget} {units : List CompiledUnit} {steps 
 
 /-- The functions of each compile of a linked program have distinct names, because the units
 declare distinct symbols. -/
-theorem StepsLinked.distinct {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
+public theorem StepsLinked.distinct {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
     (linked : StepsLinked L run steps) : ∀ step ∈ steps, (step.module.fns.map (·.name)).Nodup :=
   fun step member => by
   have d := linked.declared
@@ -81,7 +79,7 @@ theorem StepsLinked.import_earlier {L : LinkTarget} {run : HeadlineRun} {steps :
 
 /-- In the setting of a run, the symbol of each function of a compile that is not generic means
 the function. -/
-theorem ProgramBuilt.own {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
+public theorem ProgramBuilt.own {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
     (built : ProgramBuilt L run steps) (linked : StepsLinked L run steps) {step : CompileStep}
     (member : step ∈ steps) :
     ∀ f ∈ step.module.fns,
@@ -93,7 +91,7 @@ theorem ProgramBuilt.own {L : LinkTarget} {run : HeadlineRun} {steps : List Comp
 /-- **A C function a function of a compile calls is one of the program's**, at the signature of the
 call: the run's machine has the entry the table makes for it at its symbol's address, whose call is
 Core's extern call, and its stack holds its return address, because no unit declares it. -/
-theorem ProgramBuilt.cFn {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
+public theorem ProgramBuilt.cFn {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
     {steps : List CompileStep} (built : ProgramBuilt L run steps) (linked : StepsLinked L run steps)
     {step : CompileStep} (member : step ∈ steps) {parts : Driver.UnitParts L.toolchain}
     (partsOk : Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts)
@@ -127,7 +125,7 @@ earlier units of functions that are not generic, which realise theirs by the ind
 and the compile's own symbols mean its functions by `Separate.steps`, so `UnitBuild.realises`
 applies to the build `unitBuilt` gives. A compile with a function that is not generic has no
 generic function, as `StepFacts.concrete` says. -/
-theorem realise_steps {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
+public theorem realise_steps {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
     {steps : List CompileStep} (built : ProgramBuilt L run steps) (linked : StepsLinked L run steps)
     (h64 : L.width = .w64) :
     ∀ step ∈ steps,
@@ -175,13 +173,13 @@ namespace ProgramBuilt
 variable {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
 
 /-- The callee of the reactor that `init` or `step` is, as the build gives it. -/
-def callee (built : ProgramBuilt L run steps) (sym : String) (addr : Nat) : Callee :=
+@[expose] public def callee (built : ProgramBuilt L run steps) (sym : String) (addr : Nat) : Callee :=
   { sym, addr, need := built.program.symbolStack sym, cost := built.program.symbolCost sym,
     meaning := run.meaning run.oracle sym }
 
 /-- `init` or `step` realises its Core meaning where the build places it, within its stack and its
 cost, by `realise_steps` and `canonical_realisesCore`. -/
-theorem entryCode (proved : L.Facts) (built : ProgramBuilt L run steps)
+public theorem entryCode (proved : L.Facts) (built : ProgramBuilt L run steps)
     (linked : StepsLinked L run steps) {sym : String}
     (isEntry : sym = run.entry.init ∨ sym = run.entry.step) {stubSteps : Nat}
     (stepsFit :
@@ -210,7 +208,7 @@ end ProgramBuilt
 `ProgramBuilt` lists, by `programBuilt`. The program's compiles come from `Separate.steps`, whose
 symbols mean their functions because the link refuses a symbol declared twice, and the code of
 `init` and `step` realises their Core meanings by `ProgramBuilt.entryCode`. -/
-theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) (h64 : L.wordBits = 64) :
+public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) (h64 : L.wordBits = 64) :
     ReactorCode.Holds L := by
   intro run assumptions cLinked
   obtain ⟨steps, compiles, mean⟩ := assumptions.compiles.steps
@@ -243,7 +241,7 @@ and the code of `init` and `step` as `ReactorCode` says, by `reactorCode_holds`,
 machine simulates the source reactor within the bounds, and it is deterministic, so the four
 properties hold by `Compose.holds`. The run may call C functions, whose entries its machine
 holds as `HeadlineRun.CLinked` says. -/
-theorem Compose.link_run {L : LinkTarget} (proved : L.Facts)
+public theorem Compose.link_run {L : LinkTarget} (proved : L.Facts)
     (reactorSim : ReactorCode.Holds L → ReactorSim L) {run : HeadlineRun}
     (assumptions : run.Assumptions L.target) (linked : run.CLinked L) (h64 : L.wordBits = 64) :
     Headline.Holds (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L)
@@ -279,7 +277,7 @@ theorem HeadlineRun.CLinked.of_noC {L : LinkTarget} (proved : L.Facts) {run : He
 /-- **The headline theorem of a Linux target**, from the theorems of the passes and the target's
 proof that its machine simulates the reactor: it is `Compose.link_run` for a run without C
 functions, whose machine is the loaded program's. -/
-theorem Compose.link_headline {L : LinkTarget} (proved : L.Facts)
+public theorem Compose.link_headline {L : LinkTarget} (proved : L.Facts)
     (reactorSim : ReactorCode.Holds L → ReactorSim L) (h64 : L.wordBits = 64) :
     Headline.Statement L.target := by
   intro meaning units entry built oracle config loaded sourceStart assumptions

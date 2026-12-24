@@ -18,13 +18,11 @@ epilogue but its return from what a target's `FrameCode` does, the frame record 
 and restored by `restores` as the registers are.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 /-- Bytes that hold the little-endian bytes of a number read back as the number truncated to
 them. -/
-theorem readNat_of_bytes (mem : Memory) (addr count value : Nat)
+public theorem readNat_of_bytes (mem : Memory) (addr count value : Nat)
     (holds : ∀ i, i < count → mem.bytes (addr + i) = UInt8.ofNat (value / 256 ^ i)) :
     mem.readNat addr count = value % 256 ^ count := by
   induction count generalizing addr value with
@@ -41,7 +39,7 @@ theorem readNat_of_bytes (mem : Memory) (addr count value : Nat)
     omega
 
 /-- A word written to memory that may be written reads back. -/
-theorem loadWord_writeNat {mem : Memory} {addr : Nat} (writable : mem.writable addr 8 = true)
+public theorem loadWord_writeNat {mem : Memory} {addr : Nat} (writable : mem.writable addr 8 = true)
     (value : BitVec 64) : loadWord 64 (mem.writeNat addr 8 value.toNat) 8 addr = some value := by
   have read : (mem.writeNat addr 8 value.toNat).readNat addr 8 = value.toNat := by
     rw [readNat_of_bytes _ addr 8 value.toNat fun i lt => by
@@ -56,20 +54,20 @@ theorem loadWord_writeNat {mem : Memory} {addr : Nat} (writable : mem.writable a
   simp [loadWord, readable, Memory.readable_of_writable writable, read]
 
 /-- A word read depends only on the regions and its bytes. -/
-theorem loadWord_congr_w {wordBits count : Nat} {mem mem' : Memory} {addr : Nat}
+private theorem loadWord_congr_w {wordBits count : Nat} {mem mem' : Memory} {addr : Nat}
     (regions : mem'.regions = mem.regions)
     (bytes : ∀ i, i < count → mem'.bytes (addr + i) = mem.bytes (addr + i)) :
     loadWord wordBits mem' count addr = loadWord wordBits mem count addr := by
   simp [loadWord, (SelTarget.access_of_regions regions _ _).1, SelTarget.readNat_congr bytes]
 
 /-- A word read depends only on the regions and its eight bytes. -/
-theorem loadWord_congr {mem mem' : Memory} {addr : Nat} (regions : mem'.regions = mem.regions)
+private theorem loadWord_congr {mem mem' : Memory} {addr : Nat} (regions : mem'.regions = mem.regions)
     (bytes : ∀ i, i < 8 → mem'.bytes (addr + i) = mem.bytes (addr + i)) :
     loadWord 64 mem' 8 addr = loadWord 64 mem 8 addr :=
   loadWord_congr_w regions bytes
 
 /-- A `mapM` that succeeds gives each element's image. -/
-theorem mapM_getElem {α β : Type} {f : α → Option β} :
+private theorem mapM_getElem {α β : Type} {f : α → Option β} :
     ∀ {xs : List α} {ys : List β},
       xs.mapM f = some ys →
         xs.length = ys.length ∧ ∀ i (h : i < xs.length) (h' : i < ys.length), f xs[i] = some ys[i]
@@ -86,7 +84,7 @@ theorem mapM_getElem {α β : Type} {f : α → Option β} :
     | succ i => simpa using rest.2 i (by simpa using h) (by simpa using h')
 
 /-- The model's number of a system call names it back, and the number is below `2^64`. -/
-theorem genericNumber_canonical {number native : Nat} (h : genericNumber number = some native) :
+private theorem genericNumber_canonical {number native : Nat} (h : genericNumber number = some native) :
     genericCanonical native = some number ∧ number < 2 ^ 64 := by
   unfold genericNumber at h; split at h <;> cases h <;> decide
 
@@ -96,7 +94,7 @@ open Millipede.Lin (Loc)
 
 /-- The spots of a set of moves are apart when their registers are not scratch registers but the
 temporary and their frame words are multiples of `t.wordBytes` within the frame. -/
-theorem SpotsApart.of_frame {t : SelTarget} {place : t.MoveSpots}
+private theorem SpotsApart.of_frame {t : SelTarget} {place : t.MoveSpots}
     (hbits : t.wordBits = 32 ∨ t.wordBits = 64)
     (noWrap : place.base.toNat + place.size < 2 ^ t.wordBits)
     (regs : ∀ r, Spot.reg r ∈ place.spots → r ∉ t.kit.conv.scratch ∨ r = t.kit.temp)
@@ -108,7 +106,7 @@ variable {t : SelTarget}
 
 /-- Straight code from `state` to `next` that writes the registers `regs` and the words at
 `words`. This is proof-only evidence. -/
-structure Runs (t : SelTarget) (code : List t.Instr) (regs : List t.Reg) (words : List Nat)
+public structure Runs (t : SelTarget) (code : List t.Instr) (regs : List t.Reg) (words : List Nat)
     (state next : t.State) : Prop where
   /-- the code runs straight -/
   straight : t.Straight code state next
@@ -116,26 +114,26 @@ structure Runs (t : SelTarget) (code : List t.Instr) (regs : List t.Reg) (words 
   writes : t.Writes regs words state next
 
 /-- No code writes nothing. -/
-theorem Runs.nil {regs : List t.Reg} {words : List Nat} (state : t.State) :
+public theorem Runs.nil {regs : List t.Reg} {words : List Nat} (state : t.State) :
     t.Runs [] regs words state state :=
   ⟨.nil _, (Writes.refl state).mono (by simp) (by simp)⟩
 
 /-- Two runs one after the other write what each writes. -/
-theorem Runs.append {first second : List t.Instr} {regs regs' : List t.Reg}
+public theorem Runs.append {first second : List t.Instr} {regs regs' : List t.Reg}
     {words words' : List Nat} {state middle next : t.State}
     (one : t.Runs first regs words state middle) (two : t.Runs second regs' words' middle next) :
     t.Runs (first ++ second) (regs ++ regs') (words ++ words') state next :=
   ⟨one.straight.append two.straight, one.writes.trans two.writes⟩
 
 /-- A run may be said to write more. -/
-theorem Runs.mono {code : List t.Instr} {regs regs' : List t.Reg} {words words' : List Nat}
+public theorem Runs.mono {code : List t.Instr} {regs regs' : List t.Reg} {words words' : List Nat}
     {state next : t.State} (run : t.Runs code regs words state next)
     (subRegs : ∀ r ∈ regs, r ∈ regs') (subWords : ∀ w ∈ words, w ∈ words') :
     t.Runs code regs' words' state next :=
   ⟨run.straight, run.writes.mono subRegs subWords⟩
 
 /-- A word apart from every word code writes reads as before. -/
-theorem loadWord_kept {regs : List t.Reg} {words : List Nat} {state next : t.State}
+private theorem loadWord_kept {regs : List t.Reg} {words : List Nat} {state next : t.State}
     (writes : t.Writes regs words state next) {addr : Nat}
     (apart : ∀ w ∈ words, addr + t.wordBytes ≤ w ∨ w + t.wordBytes ≤ addr) :
     loadWord t.wordBits (t.mem next) t.wordBytes addr =
@@ -145,7 +143,7 @@ theorem loadWord_kept {regs : List t.Reg} {words : List Nat} {state next : t.Sta
       have := apart w hw; omega
 
 /-- A run without jumps is determined by its start. -/
-theorem RunsIn.det {low high low' high' : Nat} {code : List t.Instr} {state one two : t.State}
+public theorem RunsIn.det {low high low' high' : Nat} {code : List t.Instr} {state one two : t.State}
     (first : t.RunsIn low high code state one) (second : t.RunsIn low' high' code state two) :
     one = two := by
   induction first generalizing two with
@@ -161,7 +159,7 @@ theorem RunsIn.det {low high low' high' : Nat} {code : List t.Instr} {state one 
 /-- What the setup of a system call needs of a target: it is the parallel move of the arguments to
 `argRegs`, allocatable registers a system call saves, and then `numCode`, which puts the number
 in `numReg`. This is proof-only evidence. -/
-structure SetupFacts (t : SelTarget) (argRegs : List t.Reg) (numReg : t.Reg)
+public structure SetupFacts (t : SelTarget) (argRegs : List t.Reg) (numReg : t.Reg)
     (numCode : Nat → List t.Instr) : Prop where
   /-- the moves run -/
   moveLaws : t.MoveLaws
@@ -193,7 +191,7 @@ structure SetupFacts (t : SelTarget) (argRegs : List t.Reg) (numReg : t.Reg)
 /-- **The setup of a system call puts its number and arguments in their registers**, changing
 only registers of the save order and scratch registers: the parallel move of
 `parallelMove_runs` between the argument registers and the operands' spots, then the number. -/
-theorem SetupFacts.runs {argRegs : List t.Reg} {numReg : t.Reg} {numCode : Nat → List t.Instr}
+public theorem SetupFacts.runs {argRegs : List t.Reg} {numReg : t.Reg} {numCode : Nat → List t.Instr}
     (facts : t.SetupFacts argRegs numReg numCode) :
     ∀ (ctx : SelCtx t.Reg) base state (args : List (Lin.Operand (Loc t.Reg))) code vals,
       ctx.frame.wordBytes = t.wordBytes →
@@ -250,7 +248,7 @@ theorem SetupFacts.runs {argRegs : List t.Reg} {numReg : t.Reg} {numCode : Nat �
 
 /-- A frame word through a stack pointer at `base` reads the eight bytes at `base` plus its offset,
 when they lie below the end of the address space and every byte is defined. -/
-theorem spotValue_slot_at {state : t.State} {base : BitVec t.wordBits}
+public theorem spotValue_slot_at {state : t.State} {base : BitVec t.wordBits}
     (held : t.regs state t.sp = some base) (defined : ∀ a, t.undef state a = false) {offset : Nat}
     (fits : base.toNat + offset < 2 ^ t.wordBits) :
     t.spotValue state (.slot offset) =
@@ -260,7 +258,7 @@ theorem spotValue_slot_at {state : t.State} {base : BitVec t.wordBits}
 
 /-- The code of a target's frame record, of its moves of the stack pointer and of its saves and
 restores of registers, and the registers it uses. This is data. -/
-structure FrameCode (t : SelTarget) where
+public structure FrameCode (t : SelTarget) where
   /-- the register of the return address -/
   ra : t.Reg
   /-- the scratch registers the code may write -/
@@ -276,7 +274,7 @@ structure FrameCode (t : SelTarget) where
 /-- An entry the head of the prologue runs from: the stack pointer at `top`, a multiple of 16 with
 the frame below it writable, every byte defined, and the frame pointer, the return address and
 the registers to save, which are callee-saved, holding values. This is proof-only evidence. -/
-structure EnterFrom (code : t.FrameCode) (frame : Frame t.Reg) (top : Nat) (state : t.State) :
+private structure EnterFrom (code : t.FrameCode) (frame : Frame t.Reg) (top : Nat) (state : t.State) :
     Prop where
   sp : t.regs state t.sp = some (BitVec.ofNat t.wordBits top)
   fits : frame.stackBytes ≤ top ∧ top < 2 ^ t.wordBits
@@ -290,7 +288,7 @@ structure EnterFrom (code : t.FrameCode) (frame : Frame t.Reg) (top : Nat) (stat
 
 /-- What a target's frame code does, as the proofs of `enter_runs` and `leave_runs` need it. This
 is proof-only evidence. -/
-structure FrameCode.Facts (code : t.FrameCode) : Prop where
+public structure FrameCode.Facts (code : t.FrameCode) : Prop where
   /-- the head of the prologue moves `sp` down to the record, saves the frame pointer and `ra`
   there, sets the frame pointer, moves `sp` down to the body and saves the registers -/
   enter :
@@ -365,7 +363,7 @@ variable {code : t.FrameCode}
 
 /-- **The saves store each register at its word**, from the word of index `k`, the values the
 registers hold at `entry`. -/
-theorem saves (facts : code.Facts) {base : BitVec t.wordBits} {size offset : Nat}
+public theorem saves (facts : code.Facts) {base : BitVec t.wordBits} {size offset : Nat}
     (entry : t.State) :
     ∀ (regs : List t.Reg) (k : Nat) (state : t.State),
       t.InBody base size state →
@@ -430,7 +428,7 @@ theorem saves (facts : code.Facts) {base : BitVec t.wordBits} {size offset : Nat
       rw [show k + (j + 1) = k + 1 + j by omega]; exact values j (by simpa using h)
 
 /-- **The restores give each register the value its word holds**, from the word of index `k`. -/
-theorem restores (facts : code.Facts) {base : BitVec t.wordBits} {size offset : Nat}
+public theorem restores (facts : code.Facts) {base : BitVec t.wordBits} {size offset : Nat}
     (entry : t.State) :
     ∀ (regs : List t.Reg) (k : Nat) (state : t.State),
       t.InBody base size state →
@@ -474,7 +472,7 @@ theorem restores (facts : code.Facts) {base : BitVec t.wordBits} {size offset : 
 pointer, scratch registers and words of the saved area, and the words of the record and of the
 saved area hold their registers' values at entry, at the addresses `saves` gives them. This is
 proof-only evidence. -/
-structure Headed (code : t.FrameCode) (frame : Frame t.Reg) (top : Nat) (entry headed : t.State) :
+private structure Headed (code : t.FrameCode) (frame : Frame t.Reg) (top : Nat) (entry headed : t.State) :
     Prop where
   writes :
     ∃ words,
@@ -518,7 +516,7 @@ private theorem straight_runsIn {code : List t.Instr} {s next : t.State} {low to
 /-- **The head of the prologue runs** within the frame and leaves what `Headed` says: `sp` moved
 down to the record, the frame pointer and `ra` saved there, the frame pointer set, `sp` moved down
 to the body, and the registers saved. -/
-theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat} {entry : t.State}
+private theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat} {entry : t.State}
     (hwb : frame.wordBytes = t.wordBytes) (start : EnterFrom code frame top entry) :
     ∃ headed,
       t.RunsIn (top - frame.stackBytes) top (t.kit.enter frame) entry headed ∧
@@ -603,7 +601,7 @@ theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat} {entry
 
 /-- The frame pointer, `ra` and the registers to save, from the hypotheses of `enter_runs`, are
 registers the frame code saves, and they hold values. -/
-theorem held_of (facts : code.Facts) {frame : Frame t.Reg} {state : t.State}
+private theorem held_of (facts : code.Facts) {frame : Frame t.Reg} {state : t.State}
     {retAddr : BitVec t.wordBits} (retAt : t.retAt state retAddr)
     (kept : ∀ r ∈ t.keptRegs, (t.regs state r).isSome)
     (saved : ∀ r ∈ frame.savedRegs, r ∈ t.kit.conv.calleeSaved) :
@@ -618,7 +616,7 @@ theorem held_of (facts : code.Facts) {frame : Frame t.Reg} {state : t.State}
 /-- **The head of the prologue moves `sp` to the body's**, writes only the saved area at the top of
 the frame, and changes no register but `sp`, the frame pointer and scratch registers: `enter_core`
 from the entry the hypotheses describe. -/
-theorem enter_runs (facts : code.Facts) :
+public theorem enter_runs (facts : code.Facts) :
     ∀ (frame : Frame t.Reg) state (top : Nat) (retAddr : BitVec t.wordBits),
       frame.wordBytes = t.wordBytes →
         t.regs state t.sp = some (BitVec.ofNat t.wordBits (top - t.retBytes)) →
@@ -665,7 +663,7 @@ entry back**, moves `sp` to the caller's and writes no memory, from a state whos
 what the head of the prologue left there, which `enter_core` describes since a run is determined
 by its start. It restores the registers, moves `sp` up to the record, restores the frame pointer
 and `ra` from it and moves `sp` past it. -/
-theorem leave_runs (facts : code.Facts) :
+public theorem leave_runs (facts : code.Facts) :
     ∀ (frame : Frame t.Reg) entry headed state (top : Nat) (retAddr : BitVec t.wordBits),
       frame.wordBytes = t.wordBytes →
         t.regs entry t.sp = some (BitVec.ofNat t.wordBits (top - t.retBytes)) →

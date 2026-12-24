@@ -14,13 +14,11 @@ calls by the kernel's generic table, `genericNumber`, and their models record th
 x86-64 number, which `genericCanonical` gives back.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 /-- The number of a system call in the kernel's generic table, which AArch64 and RISC-V Linux
 use, for a call named by its x86-64 number. -/
-def genericNumber : Nat → Option Nat
+@[expose] public def genericNumber : Nat → Option Nat
   | 0 => some 63
   | 1 => some 64
   | 3 => some 57
@@ -33,7 +31,7 @@ def genericNumber : Nat → Option Nat
   | _ => none
 
 /-- The x86-64 number of a system call of the kernel's generic table, which names it in an event. -/
-def genericCanonical : Nat → Option Nat
+@[expose] public def genericCanonical : Nat → Option Nat
   | 63 => some 0
   | 64 => some 1
   | 57 => some 3
@@ -47,7 +45,7 @@ def genericCanonical : Nat → Option Nat
 
 /-- How a target's kernel takes a system call: its number and argument registers and the x86-64
 number of each of its numbers. This is data, one value per target. -/
-structure SyscallAbi (R : Type) where
+public structure SyscallAbi (R : Type) where
   /-- the register that holds the number -/
   numberReg : R
   /-- the registers that hold the arguments, in order -/
@@ -56,7 +54,7 @@ structure SyscallAbi (R : Type) where
   canonical : Nat → Option Nat
 
 /-- The machine as a system call sees it: registers, memory and world. This is data. -/
-structure SyscallMachine (R : Type) (wordBits : Nat := 64) where
+public structure SyscallMachine (R : Type) (wordBits : Nat := 64) where
   /-- each register's value, or `none` when it is undefined -/
   regs : R → Option (BitVec wordBits)
   /-- the memory -/
@@ -66,7 +64,7 @@ structure SyscallMachine (R : Type) (wordBits : Nat := 64) where
 
 /-- What a system call leaves behind on the machine: the result word for the result register,
 the memory and the world after it, and the exit status when it ends the process. This is data. -/
-structure SyscallEffect (wordBits : Nat := 64) where
+public structure SyscallEffect (wordBits : Nat := 64) where
   /-- the result word -/
   result : BitVec wordBits
   /-- the memory after the call -/
@@ -80,7 +78,7 @@ structure SyscallEffect (wordBits : Nat := 64) where
 registers `argRegs` of `machine`, in order, or `none` when the number is not modelled, a register
 it reads is undefined or a buffer is not accessible. Linux takes it at the trap instruction, and
 macOS and Windows at the entry of a function of the system's library or the program's runtime. -/
-def performService {R : Type} {wordBits : Nat} (spec : SyscallSpec) (oracle : Oracle)
+@[expose] public def performService {R : Type} {wordBits : Nat} (spec : SyscallSpec) (oracle : Oracle)
     (machine : SyscallMachine R wordBits) (argRegs : List R) (number : Nat) :
     Option (SyscallEffect wordBits) := do
   let arity ← linuxSyscallArity number
@@ -93,7 +91,7 @@ def performService {R : Type} {wordBits : Nat} (spec : SyscallSpec) (oracle : Or
 
 /-- Make the Linux system call whose number and arguments the registers of `machine` hold, or `none`
 when the number is not modelled, a register it reads is undefined or a buffer is not accessible. -/
-def SyscallAbi.perform {R : Type} {wordBits : Nat} (abi : SyscallAbi R) (spec : SyscallSpec)
+@[expose] public def SyscallAbi.perform {R : Type} {wordBits : Nat} (abi : SyscallAbi R) (spec : SyscallSpec)
     (oracle : Oracle) (machine : SyscallMachine R wordBits) : Option (SyscallEffect wordBits) := do
   performService spec oracle machine abi.argRegs
       (← abi.canonical (← machine.regs abi.numberReg).toNat)

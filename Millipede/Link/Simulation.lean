@@ -26,15 +26,13 @@ The theorems are the ones that make the passes compose into the headline theorem
 done, the source can run far enough that the target reaches a matching state by going on.
 -/
 
-@[expose] public section
-
 namespace Millipede.Sim
 
 /-- A semantics: a type of states, a step relation that emits the events of the extern calls it
 makes, and the states where the program has finished. A state that is not halted and has no step
 is stuck. Each semantics of Millipede is built for one oracle, which answers the extern calls, so
 a theorem about every oracle quantifies over the semantics built for each. This is data. -/
-structure Semantics where
+public structure Semantics where
   /-- the states of a run -/
   State : Type
   /-- one step from a state to the next, with the events of the extern calls it makes -/
@@ -46,7 +44,7 @@ namespace Semantics
 
 /-- `StarN sem n s trace s'` says that `sem` runs from `s` to `s'` in `n` steps, emitting the
 events `trace`. -/
-inductive StarN (sem : Semantics) : Nat → sem.State → List Event → sem.State → Prop where
+public inductive StarN (sem : Semantics) : Nat → sem.State → List Event → sem.State → Prop where
   /-- no step -/
   | refl (state : sem.State) : StarN sem 0 state [] state
   /-- one step, then a run -/
@@ -56,31 +54,31 @@ inductive StarN (sem : Semantics) : Nat → sem.State → List Event → sem.Sta
       StarN sem steps next trace last → StarN sem (steps + 1) state (events ++ trace) last
 
 /-- `sem` runs from `s` to `s'` in some number of steps, emitting `trace`. -/
-def Reaches (sem : Semantics) (start : sem.State) (trace : List Event) (last : sem.State) : Prop :=
+@[expose] public def Reaches (sem : Semantics) (start : sem.State) (trace : List Event) (last : sem.State) : Prop :=
   ∃ steps : Nat, sem.StarN steps start trace last
 
 /-- A state makes progress when it has halted or it has a step. -/
-def Progress (sem : Semantics) (state : sem.State) : Prop :=
+@[expose] public def Progress (sem : Semantics) (state : sem.State) : Prop :=
   sem.Halted state ∨ ∃ (events : List Event) (next : sem.State), sem.Step state events next
 
 /-- A run from `start` never gets stuck: every state it reaches makes progress. -/
-def Safe (sem : Semantics) (start : sem.State) : Prop :=
+@[expose] public def Safe (sem : Semantics) (start : sem.State) : Prop :=
   ∀ (steps : Nat) (trace : List Event) (last : sem.State),
     sem.StarN steps start trace last → sem.Progress last
 
 /-- The finite traces of runs from `start`. -/
-def Traces (sem : Semantics) (start : sem.State) (trace : List Event) : Prop :=
+@[expose] public def Traces (sem : Semantics) (start : sem.State) (trace : List Event) : Prop :=
   ∃ last : sem.State, sem.Reaches start trace last
 
 /-- The prefixes of the finite traces of runs from `start`. For a deterministic semantics these
 are the finite prefixes of the one trace of the run from `start`, finite or infinite. -/
-def PrefixTraces (sem : Semantics) (start : sem.State) (trace : List Event) : Prop :=
+@[expose] public def PrefixTraces (sem : Semantics) (start : sem.State) (trace : List Event) : Prop :=
   ∃ longer : List Event, trace <+: longer ∧ sem.Traces start longer
 
 /-- A semantics is deterministic when each state has at most one step and a halted state has
 none. This is proof-only evidence. Every semantics of Millipede is deterministic once its oracle
 is fixed. -/
-structure Deterministic (sem : Semantics) : Prop where
+public structure Deterministic (sem : Semantics) : Prop where
   /-- two steps from one state emit the same events and reach the same state -/
   step :
     ∀ {state next₁ next₂ : sem.State} {events₁ events₂ : List Event},
@@ -91,7 +89,7 @@ structure Deterministic (sem : Semantics) : Prop where
     ∀ {state next : sem.State} {events : List Event}, sem.Halted state → ¬sem.Step state events next
 
 /-- Two runs join into one. -/
-theorem StarN.trans {sem : Semantics} {steps₁ steps₂ : Nat} {first middle last : sem.State}
+public theorem StarN.trans {sem : Semantics} {steps₁ steps₂ : Nat} {first middle last : sem.State}
     {trace₁ trace₂ : List Event} (run₁ : sem.StarN steps₁ first trace₁ middle)
     (run₂ : sem.StarN steps₂ middle trace₂ last) :
     sem.StarN (steps₁ + steps₂) first (trace₁ ++ trace₂) last := by
@@ -108,12 +106,12 @@ theorem StarN.zero_inv {sem : Semantics} {first last : sem.State} {trace : List 
   exact ⟨rfl, rfl⟩
 
 /-- A run of one step is a step. -/
-theorem StarN.single {sem : Semantics} {first last : sem.State} {events : List Event}
+public theorem StarN.single {sem : Semantics} {first last : sem.State} {events : List Event}
     (step : sem.Step first events last) : sem.StarN 1 first events last := by
   simpa using StarN.step step (StarN.refl last)
 
 /-- A run of at least one step starts with a step, so its first state makes progress. -/
-theorem StarN.progress {sem : Semantics} {steps : Nat} {first last : sem.State} {trace : List Event}
+public theorem StarN.progress {sem : Semantics} {steps : Nat} {first last : sem.State} {trace : List Event}
     (run : sem.StarN steps first trace last) (positive : 0 < steps) : sem.Progress first := by
   cases run with
   | refl => omega
@@ -122,7 +120,7 @@ theorem StarN.progress {sem : Semantics} {steps : Nat} {first last : sem.State} 
 /-- Two runs of a deterministic semantics from one state agree, so the shorter one is a prefix of
 the longer: the longer goes on from where the shorter stops, and its trace extends the
 shorter's. -/
-theorem StarN.prefix {sem : Semantics} (det : sem.Deterministic) {short long : Nat}
+public theorem StarN.prefix {sem : Semantics} (det : sem.Deterministic) {short long : Nat}
     {first lastShort lastLong : sem.State} {traceShort traceLong : List Event}
     (runShort : sem.StarN short first traceShort lastShort)
     (runLong : sem.StarN long first traceLong lastLong) (le : short ≤ long) :
@@ -150,12 +148,12 @@ theorem StarN.of_halted {sem : Semantics} (det : sem.Deterministic) {steps : Nat
   | step head _ => exact absurd head (det.haltedNoStep halted)
 
 /-- A run that never gets stuck still never gets stuck after one step. -/
-theorem Safe.step {sem : Semantics} {first next : sem.State} {events : List Event}
+public theorem Safe.step {sem : Semantics} {first next : sem.State} {events : List Event}
     (safe : sem.Safe first) (step : sem.Step first events next) : sem.Safe next := fun _ _ _ run =>
   safe _ _ _ (StarN.step step run)
 
 /-- A run that never gets stuck still never gets stuck from any state it reaches. -/
-theorem Safe.reaches {sem : Semantics} {first last : sem.State} {trace : List Event}
+public theorem Safe.reaches {sem : Semantics} {first last : sem.State} {trace : List Event}
     (safe : sem.Safe first) (reaches : sem.Reaches first trace last) : sem.Safe last := by
   obtain ⟨_, run⟩ := reaches
   exact fun _ _ _ later => safe _ _ _ (StarN.trans run later)
@@ -172,7 +170,7 @@ runs forever. Because every semantics of Millipede is deterministic once its ora
 forward simulation gives the equality of trace prefixes in both directions, by
 `ForwardSim.prefixTraces_iff`. This is a mix: `Index`, `order` and `Match` are the relation, and
 the other fields are proofs. -/
-structure ForwardSim (src tgt : Semantics) where
+public structure ForwardSim (src tgt : Semantics) where
   /-- the index, which measures how long the target may stutter -/
   Index : Type
   /-- the order in which the index decreases, `order smaller larger` -/
@@ -216,7 +214,7 @@ theorem traces_forward {src tgt : Semantics} (sim : ForwardSim src tgt) {index :
 /-- A target state matched with a source state that never gets stuck makes progress. The source
 either halts, and so does the target, or it steps, and the target answers with a step or the
 index decreases, which can happen only finitely often. -/
-theorem progress {src tgt : Semantics} (sim : ForwardSim src tgt) {index : sim.Index}
+public theorem progress {src tgt : Semantics} (sim : ForwardSim src tgt) {index : sim.Index}
     {source : src.State} {target : tgt.State} (matched : sim.Match index source target)
     (safe : src.Safe source) : tgt.Progress target := by
   induction index using sim.wf.induction generalizing source with
@@ -299,7 +297,7 @@ theorem catchUp {src tgt : Semantics} (sim : ForwardSim src tgt) (det : tgt.Dete
 /-- A deterministic target matched with a source that never gets stuck never gets stuck
 either. Each state the target reaches is followed by a matched state, and a target state that
 is itself matched makes progress by `ForwardSim.progress`. -/
-theorem safe {src tgt : Semantics} (sim : ForwardSim src tgt) (det : tgt.Deterministic)
+public theorem safe {src tgt : Semantics} (sim : ForwardSim src tgt) (det : tgt.Deterministic)
     {index : sim.Index} {source : src.State} {target : tgt.State}
     (matched : sim.Match index source target) (safe : src.Safe source) : tgt.Safe target := by
   intro steps trace last run
@@ -314,7 +312,7 @@ theorem safe {src tgt : Semantics} (sim : ForwardSim src tgt) (det : tgt.Determi
 /-- A deterministic target matched with a source that never gets stuck has exactly the source's
 prefixes of traces. Every source trace is a target trace by `ForwardSim.traces_forward`, and
 every target trace is a prefix of a source trace by `ForwardSim.catchUp`. -/
-theorem prefixTraces_iff {src tgt : Semantics} (sim : ForwardSim src tgt) (det : tgt.Deterministic)
+public theorem prefixTraces_iff {src tgt : Semantics} (sim : ForwardSim src tgt) (det : tgt.Deterministic)
     {index : sim.Index} {source : src.State} {target : tgt.State}
     (matched : sim.Match index source target) (safe : src.Safe source) (trace : List Event) :
     src.PrefixTraces source trace ↔ tgt.PrefixTraces target trace := by
@@ -394,7 +392,7 @@ theorem starMatch {src tgt : Semantics} (sim : ForwardSim src tgt) {sourceSteps 
 simulation of `first` by `last`. A pair is matched when some middle state matches both. The
 index is the pair of indices, ordered first by the second simulation's index, because a step of
 the middle may let the last semantics stutter, and then by the first's. -/
-def comp {first middle last : Semantics} (sim₁ : ForwardSim first middle)
+@[expose] public def comp {first middle last : Semantics} (sim₁ : ForwardSim first middle)
     (sim₂ : ForwardSim middle last) : ForwardSim first last
     where
   Index := sim₂.Index × sim₁.Index
@@ -416,7 +414,7 @@ def comp {first middle last : Semantics} (sim₁ : ForwardSim first middle)
 /-- A simulation is bounded by a cost on source states when it answers each source step from a
 state `source` with at most `cost source` target steps. This is proof-only evidence: a stronger
 form of the simulation's `step`. -/
-def BoundedBy {src tgt : Semantics} (sim : ForwardSim src tgt) (cost : src.State → Nat) : Prop :=
+@[expose] public def BoundedBy {src tgt : Semantics} (sim : ForwardSim src tgt) (cost : src.State → Nat) : Prop :=
   ∀ {index : sim.Index} {source next : src.State} {target : tgt.State} {events : List Event},
     sim.Match index source target →
       src.Step source events next →
@@ -426,7 +424,7 @@ def BoundedBy {src tgt : Semantics} (sim : ForwardSim src tgt) (cost : src.State
 
 /-- `CostRun sem cost s trace s' total` says that `sem` runs from `s` to `s'` emitting `trace`,
 and the costs of the states it steps from add up to `total`. -/
-inductive CostRun (sem : Semantics) (cost : sem.State → Nat) :
+public inductive CostRun (sem : Semantics) (cost : sem.State → Nat) :
     sem.State → List Event → sem.State → Nat → Prop where
   /-- no step, which costs nothing -/
   | refl (state : sem.State) : CostRun sem cost state [] state 0
@@ -440,7 +438,7 @@ inductive CostRun (sem : Semantics) (cost : sem.State → Nat) :
 /-- A source run of total cost `total` is answered by a target run of at most `total` steps
 that ends matched, when the simulation is bounded by the cost. This carries a per-step bound
 computed from the source to the target. -/
-theorem BoundedBy.costRun {src tgt : Semantics} {sim : ForwardSim src tgt} {cost : src.State → Nat}
+public theorem BoundedBy.costRun {src tgt : Semantics} {sim : ForwardSim src tgt} {cost : src.State → Nat}
     (bounded : sim.BoundedBy cost) {index : sim.Index} {source last : src.State}
     {target : tgt.State} {trace : List Event} {total : Nat}
     (matched : sim.Match index source target) (run : CostRun src cost source trace last total) :
@@ -479,7 +477,7 @@ theorem BoundedBy.starMatch {src tgt : Semantics} {sim : ForwardSim src tgt} {bo
 /-- Step bounds compose: when the first simulation answers a step from `source` with at most
 `cost source` middle steps and the second answers each middle step with at most `bound` steps,
 their composition answers it with at most `cost source * bound` steps. -/
-theorem BoundedBy.comp {first middle last : Semantics} {sim₁ : ForwardSim first middle}
+public theorem BoundedBy.comp {first middle last : Semantics} {sim₁ : ForwardSim first middle}
     {sim₂ : ForwardSim middle last} {cost : first.State → Nat} {bound : Nat}
     (bounded₁ : sim₁.BoundedBy cost) (bounded₂ : sim₂.BoundedBy fun _ => bound) :
     (sim₁.comp sim₂).BoundedBy fun source => cost source * bound := by
@@ -494,7 +492,7 @@ theorem BoundedBy.comp {first middle last : Semantics} {sim₁ : ForwardSim firs
 
 /-- Every state a run of at most `steps` steps from `first` passes through, both ends included,
 satisfies `holds`. For a deterministic semantics these are the states of its one run. -/
-def _root_.Millipede.Sim.Semantics.AllAlong (sem : Semantics) (holds : sem.State → Prop)
+@[expose] public def _root_.Millipede.Sim.Semantics.AllAlong (sem : Semantics) (holds : sem.State → Prop)
     (first : sem.State) (steps : Nat) : Prop :=
   ∀ (k : Nat) (trace : List Event) (state : sem.State),
     k ≤ steps → sem.StarN k first trace state → holds state
@@ -502,7 +500,7 @@ def _root_.Millipede.Sim.Semantics.AllAlong (sem : Semantics) (holds : sem.State
 /-- A simulation keeps a property of target states along its answers when it answers each source
 step from a matched pair with a run all of whose states satisfy it. This is proof-only evidence:
 a stronger form of the simulation's `step`. -/
-def KeepsAlong {src tgt : Semantics} (sim : ForwardSim src tgt) (holds : tgt.State → Prop) : Prop :=
+@[expose] public def KeepsAlong {src tgt : Semantics} (sim : ForwardSim src tgt) (holds : tgt.State → Prop) : Prop :=
   ∀ {index : sim.Index} {source next : src.State} {target : tgt.State} {events : List Event},
     sim.Match index source target →
       src.Step source events next →
@@ -515,7 +513,7 @@ def KeepsAlong {src tgt : Semantics} (sim : ForwardSim src tgt) (holds : tgt.Sta
 state a deterministic target reaches from a matched pair whose source never gets stuck. The
 proof follows `ForwardSim.catchUp`: a state within the first answer is on that answer, and a state
 beyond it is reached from the next matched pair. -/
-theorem KeepsAlong.holds {src tgt : Semantics} {sim : ForwardSim src tgt} {holds : tgt.State → Prop}
+public theorem KeepsAlong.holds {src tgt : Semantics} {sim : ForwardSim src tgt} {holds : tgt.State → Prop}
     (keeps : sim.KeepsAlong holds) (det : tgt.Deterministic)
     (atMatched :
       ∀ {index : sim.Index} {source : src.State} {target : tgt.State},

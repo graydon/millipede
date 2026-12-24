@@ -15,8 +15,6 @@ The pass keeps the length of the code and the position of every label, and
 `Millipede.Backend.BranchCheck` validates its output instruction by instruction.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 open Millipede.Lin (Operand Instr Cmp Fn Module)
@@ -24,7 +22,7 @@ open Millipede.Flat (BinOp)
 
 /-- The comparison of a conditional jump that holds exactly when a comparison operation gives a
 nonzero word, if `op` is a comparison. -/
-def cmpOfBinOp : BinOp → Option Cmp
+@[expose] public def cmpOfBinOp : BinOp → Option Cmp
   | .eq => some .eq
   | .ne => some .ne
   | .ult => some .ult
@@ -34,7 +32,7 @@ def cmpOfBinOp : BinOp → Option Cmp
 
 /-- The conditional jump that replaces `instr` when the instruction before it is `prev`: a
 `jnz d l` after a comparison `bin d op a b` whose operands are not `d` becomes `jcmp cmp a b l`. -/
-def fuseBranch (prev instr : Instr Nat) : Option (Instr Nat) :=
+@[expose] public def fuseBranch (prev instr : Instr Nat) : Option (Instr Nat) :=
   match prev, instr with
   | .bin d op lhs rhs, .jnz (.loc cond) l =>
     match cmpOfBinOp op with
@@ -44,7 +42,7 @@ def fuseBranch (prev instr : Instr Nat) : Option (Instr Nat) :=
   | _, _ => none
 
 /-- Rewrite every instruction `fuseBranch` fuses, given the instruction before the list. -/
-def branchCodeFrom : Option (Instr Nat) → List (Instr Nat) → List (Instr Nat)
+@[expose] public def branchCodeFrom : Option (Instr Nat) → List (Instr Nat) → List (Instr Nat)
   | _, [] => []
   | prev, instr :: rest =>
     (match prev.bind (fuseBranch · instr) with
@@ -53,7 +51,7 @@ def branchCodeFrom : Option (Instr Nat) → List (Instr Nat) → List (Instr Nat
       branchCodeFrom (some instr) rest
 
 /-- The branch pass on one function. -/
-def branchFn (fn : Fn Nat) : Fn Nat :=
+@[expose] public def branchFn (fn : Fn Nat) : Fn Nat :=
   { fn with code := branchCodeFrom none fn.code }
 
 end Millipede.Backend

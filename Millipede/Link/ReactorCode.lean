@@ -26,19 +26,17 @@ in memory, when the root passes by reference, what a source call of the reactor 
 link gives the root.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 /-- What the root's value shows of a memory that holds only the root: the encoding of the root at
 its address, which the call may write. -/
-def rootView (mem : Memory) (addr bytes : Nat) : Memory :=
+@[expose] public def rootView (mem : Memory) (addr bytes : Nat) : Memory :=
   { bytes := mem.bytes, regions := [{ base := addr, size := bytes, writable := true }] }
 
 /-- What a call of a function of the reactor's signature shows when the root's address is its
 argument and the root's bytes hold its value: the argument represents the root, and the one span
 is the root's. -/
-theorem callView_root {width : Core.Width} {rootTy : Core.Ty} {root : Core.Val} {bytes : List UInt8}
+public theorem callView_root {width : Core.Width} {rootTy : Core.Ty} {root : Core.Val} {bytes : List UInt8}
     {mem : Memory} {addr : Nat} (encoded : rootTy.encode width root = some bytes)
     (held : mem.readBytes addr bytes.length = bytes)
     (writable : mem.writable addr bytes.length = true)
@@ -52,7 +50,7 @@ theorem callView_root {width : Core.Width} {rootTy : Core.Ty} {root : Core.Val} 
 
 /-- Memory holds the final value of the root, the one exclusive reference of the reactor's
 signature, when it holds its encoding at the root's span. -/
-theorem finalsRepresent_root {width : Core.Width} {rootTy : Core.Ty} {mem : Memory}
+public theorem finalsRepresent_root {width : Core.Width} {rootTy : Core.Ty} {mem : Memory}
     {span : Lower.Span} {root : Core.Val}
     (represents : Lower.finalsRepresent width mem [.ref true rootTy] [span] [root] = true) :
     ∃ bytes,
@@ -65,7 +63,7 @@ theorem finalsRepresent_root {width : Core.Width} {rootTy : Core.Ty} {mem : Memo
   · cases found
 
 /-- Two memories that hold the same bytes at a run read the same bytes there. -/
-theorem Memory.readBytes_congr {mem mem' : Memory} {addr count : Nat}
+public theorem Memory.readBytes_congr {mem mem' : Memory} {addr count : Nat}
     (same : ∀ i, i < count → mem'.bytes (addr + i) = mem.bytes (addr + i)) :
     mem'.readBytes addr count = mem.readBytes addr count := by
   simp only [Memory.readBytes]
@@ -73,7 +71,7 @@ theorem Memory.readBytes_congr {mem mem' : Memory} {addr count : Nat}
 
 /-- A callee of the reactor: its symbol, where its code sits, the stack and the instructions a
 call of it may take, and its Core meaning. This is data, with a proof-only meaning. -/
-structure Callee where
+public structure Callee where
   /-- the symbol -/
   sym : String
   /-- the address of its code -/
@@ -91,7 +89,7 @@ structure Callee where
 and above the stack's size, the stack lies above the first page and below `2^47`, the stack
 pointer starts at its top, and the stack region may be written, as every verified object format's
 loader guarantees. -/
-theorem load_stack {L : LinkTarget} {config : Loader.LoadConfig} {file : List UInt8}
+public theorem load_stack {L : LinkTarget} {config : Loader.LoadConfig} {file : List UInt8}
     {loaded : Loader.Loaded} (loads : L.toolchain.objectFormat.load config file = .ok loaded) :
     Loader.StackPlaced 0 config loaded :=
   (ObjectFormat.elf_verified L.textLayout.machine).loadStack config file loaded loads
@@ -100,7 +98,7 @@ theorem load_stack {L : LinkTarget} {config : Loader.LoadConfig} {file : List UI
 
 /-- When the units link, the root has a starting value, written as zero bytes, and passes by
 reference to `init` and `step`. -/
-theorem linkUnits_root {toolchain : Toolchain} {units : List CompiledUnit} {entry : ProgramEntry}
+public theorem linkUnits_root {toolchain : Toolchain} {units : List CompiledUnit} {entry : ProgramEntry}
     {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) :
     ∃ root,
@@ -132,7 +130,7 @@ theorem linkUnits_root {toolchain : Toolchain} {units : List CompiledUnit} {entr
 /-- A call of the reactor that goes on is a call of the function's meaning that gives back a unit
 result and one final root, and its transition cuts the call's events at the first that ends the
 process. -/
-theorem Reactor.call_some {exits : ExternCall → Bool} {env : Core.Env} {sym : String}
+public theorem Reactor.call_some {exits : ExternCall → Bool} {env : Core.Env} {sym : String}
     {root : Core.Val} {world : World} {transition : Reactor.Transition}
     (called : Reactor.call exits env sym root world = some transition) :
     ∃ root' world',
@@ -150,7 +148,7 @@ theorem Reactor.call_some {exits : ExternCall → Bool} {env : Core.Env} {sym : 
   · cases called
 
 /-- Events cut at an event that ends the process stay cut there whatever follows them. -/
-theorem cutAtExit_ended_append {exits : ExternCall → Bool} :
+public theorem cutAtExit_ended_append {exits : ExternCall → Bool} :
     ∀ {events : List Event} (rest : List Event),
       Reactor.cutAtExit exits events = (events, true) →
         Reactor.cutAtExit exits (events ++ rest) = (events, true)
@@ -173,7 +171,7 @@ theorem cutAtExit_ended_append {exits : ExternCall → Bool} :
 its entry, what the link built, the oracle, how the loader starts it and the state it starts in, the
 reactor's first state, and the entries of the C functions it calls, which the machine holds. This
 is data. -/
-structure HeadlineRun where
+public structure HeadlineRun where
   /-- the source meanings -/
   meaning : Oracle → Core.Env
   /-- the compiled units -/
@@ -200,24 +198,24 @@ structure HeadlineRun where
 namespace HeadlineRun
 
 /-- The headline's assumptions about the run, for a target. -/
-abbrev Assumptions (target : Target) (run : HeadlineRun) : Prop :=
+public abbrev Assumptions (target : Target) (run : HeadlineRun) : Prop :=
   Headline.CAssumptions target run.meaning run.cUnits run.units run.cSymbols run.entry run.built
     run.oracle run.config run.loaded run.sourceStart
 
 /-- The size of the root. -/
-abbrev rootBytes (run : HeadlineRun) (width : Core.Width := .w64) : Nat :=
+public abbrev rootBytes (run : HeadlineRun) (width : Core.Width := .w64) : Nat :=
   run.entry.root.size width
 
 /-- The reactor's stub of the run's program. -/
-abbrev stub (run : HeadlineRun) (width : Core.Width := .w64) : ReactorStub :=
+public abbrev stub (run : HeadlineRun) (width : Core.Width := .w64) : ReactorStub :=
   { init := run.entry.init, step := run.entry.step, rootBytes := run.rootBytes width }
 
 /-- The machine the run runs on: the loaded program's, with the entries of its C functions. -/
-abbrev env (run : HeadlineRun) (L : LinkTarget) : L.Env :=
+public abbrev env (run : HeadlineRun) (L : LinkTarget) : L.Env :=
   L.withC (L.loadEnv run.oracle run.loaded) run.entries
 
 /-- The machine the run runs on, as a semantics. -/
-abbrev machine (run : HeadlineRun) (L : LinkTarget) : Sim.Semantics :=
+public abbrev machine (run : HeadlineRun) (L : LinkTarget) : Sim.Semantics :=
   L.semanticsC run.oracle run.loaded run.entries
 
 end HeadlineRun
@@ -229,7 +227,7 @@ whose call is a call of C; each C function a function of a compile calls, at the
 it, has the entry the table makes at its symbol's address; and the machine's call of such an entry
 is Core's extern call. This is proof-only evidence, which a run without C has by the target's
 `Facts` and a run with C by the hypotheses of `Headline.CStatement`. -/
-structure HeadlineRun.CLinked (L : LinkTarget) (run : HeadlineRun) : Prop where
+public structure HeadlineRun.CLinked (L : LinkTarget) (run : HeadlineRun) : Prop where
   /-- the machine runs against the run's oracle -/
   oracle : L.oracle (run.env L) = run.oracle
   /-- and the system calls of Linux -/
@@ -277,7 +275,7 @@ structure HeadlineRun.CLinked (L : LinkTarget) (run : HeadlineRun) : Prop where
 own instructions: the symbol's meaning is the source's, its code sits where the reactor's call
 reaches, where no C entry sits, and realises that meaning within a stack that fits the stack region
 and the stack bound, and within the step bound. This is proof-only evidence. -/
-structure EntryCode (L : LinkTarget) (run : HeadlineRun) (placement : Backend.Placement)
+public structure EntryCode (L : LinkTarget) (run : HeadlineRun) (placement : Backend.Placement)
     (stubSteps : Nat) (callee : Callee) : Prop where
   /-- the meaning is the source's -/
   meaning : callee.meaning = run.meaning run.oracle callee.sym
@@ -308,7 +306,7 @@ structure EntryCode (L : LinkTarget) (run : HeadlineRun) (placement : Backend.Pl
 `init` and `step` and placed at the entry among the pieces of the program's code, which the loaded
 memory holds, and the code of `init` and `step` as `EntryCode` says. This is data, with
 proof-only facts. -/
-structure ReactorCode (L : LinkTarget) (run : HeadlineRun) where
+public structure ReactorCode (L : LinkTarget) (run : HeadlineRun) where
   /-- where the reactor's code sits, what its calls reach, and the program's code -/
   placement : Backend.Placement
   /-- the assembled reactor -/
@@ -344,12 +342,12 @@ structure ReactorCode (L : LinkTarget) (run : HeadlineRun) where
 /-- The build and the loader place every program's reactor and the code of its `init` and `step`
 as `ReactorCode` says. `Millipede.Link.reactorCode_holds` proves it from the claims of the
 passes. -/
-def ReactorCode.Holds (L : LinkTarget) : Prop :=
+@[expose] public def ReactorCode.Holds (L : LinkTarget) : Prop :=
   ∀ run : HeadlineRun, run.Assumptions L.target → run.CLinked L → Nonempty (ReactorCode L run)
 
 /-- The machine of a target simulates the source reactor: for every run the headline is about, a
 simulation of the reactor by the run's machine keeps the headline's bounds, as `BoundedSim` says. -/
-def ReactorSim (L : LinkTarget) : Prop :=
+@[expose] public def ReactorSim (L : LinkTarget) : Prop :=
   ∀ run : HeadlineRun,
     run.Assumptions L.target →
       run.CLinked L →

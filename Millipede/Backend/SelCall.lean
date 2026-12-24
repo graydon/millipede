@@ -13,8 +13,6 @@ before a call or a trap, the call or trap, and code after it, and `Around.agrees
 agreement with Lin after it when the call or trap keeps the frame (`FrameKept`).
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 namespace SelTarget
@@ -25,7 +23,7 @@ open Millipede.Lin (Loc)
 
 /-- Lin's step at a call or a system call of a placed selected function, from a machine state at
 the start of its pattern that agrees with Lin. This is proof-only evidence. -/
-structure CallStepAt (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt)
+public structure CallStepAt (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt)
     (lin lin' : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State) : Prop where
   /-- the function is selected, assembled and placed, and its callees realise their meanings -/
   placed : t.SelPlaced image
@@ -45,7 +43,7 @@ structure CallStepAt (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt)
 start of the next pattern agreeing with `lin'`, or to an `exit` whose events begin Lin's. It takes
 at most two steps for each instruction of the selected code, and when Lin's instruction at `pc` is
 a call, as many more as its callee takes. -/
-def CallStepDone (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt) (pc : Nat)
+@[expose] public def CallStepDone (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt) (pc : Nat)
     (lin' : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State) (steps : Nat) (mach' : t.State) :
     Prop :=
   t.stepN image.env steps mach = some mach' ∧
@@ -56,14 +54,14 @@ def CallStepDone (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt) (pc 
       image.CostsLe callCost → steps ≤ 2 * image.instrs.length + image.callCharge callCost pc
 
 /-- An early exit stays one against an outcome whose events extend the outcome's. -/
-theorem ExitedEarly.extend {t : SelTarget} {outcome outcome' : CallOutcome t.wordBits}
+public theorem ExitedEarly.extend {t : SelTarget} {outcome outcome' : CallOutcome t.wordBits}
     {final : t.State} (exit : t.ExitedEarly outcome final)
     (world : outcome.world <+: outcome'.world) : t.ExitedEarly outcome' final :=
   ⟨exit.ended, exit.eventsPrefix.trans world, exit.lastExits⟩
 
 /-- A run of the machine from `mach` within the call's stack to `mid`, running at the instruction
 `index` of the placed code. This is proof-only evidence. -/
-structure Reached (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt) (mach : t.State)
+public structure Reached (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt) (mach : t.State)
     (steps index : Nat) (mid : t.State) : Prop where
   /-- the machine runs from `mach` to `mid` -/
   ran : t.stepN image.env steps mach = some mid
@@ -80,7 +78,7 @@ structure Reached (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt) (ma
 runs to the start of the next pattern, in a state that agrees with Lin's state after the step. The
 run takes at most two machine steps for each step of `stepCode`, which together with the steps
 before it stay within the bound of `CallStepDone`. -/
-theorem Reached.done {t : SelTarget} (laws : t.Laws) {image : t.SelImage}
+public theorem Reached.done {t : SelTarget} (laws : t.Laws) {image : t.SelImage}
     (placed : t.SelPlaced image) {frameAt : t.FrameAt} {lin' : Lin.State (Loc t.Reg) t.wordBits}
     {mach mid after : t.State} {steps index count pc : Nat}
     (reached : t.Reached image frameAt mach steps index mid)
@@ -106,24 +104,24 @@ theorem Reached.done {t : SelTarget} (laws : t.Laws) {image : t.SelImage}
       fun c le => Nat.le_trans (Nat.add_le_add_left hm steps) (bound c le)⟩
 
 /-- An index past every instruction of a function, where no location is live. -/
-def pastCode (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) : Nat :=
+@[expose] public def pastCode (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) : Nat :=
   (t.kit.ctxOf fn).live.before.length
 
 /-- No location is live past the code. -/
-theorem liveBefore_pastCode (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) :
+private theorem liveBefore_pastCode (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) :
     (t.kit.ctxOf fn).live.liveBefore (t.pastCode fn) = [] := by simp [LiveInfo.liveBefore, pastCode]
 
 /-! ## The frame across a call or a system call -/
 
 /-- A caller-saved or scratch register is not callee-saved. -/
-theorem not_callee {t : SelTarget} (laws : t.Laws) {r : t.Reg}
+public theorem not_callee {t : SelTarget} (laws : t.Laws) {r : t.Reg}
     (h : r ∈ t.kit.conv.callerSaved ∨ r ∈ t.kit.conv.scratch) : r ∉ t.kit.conv.calleeSaved :=
   fun callee =>
   let alloc := laws.allocatable_ok r (laws.calleeSaved_ok r callee)
   h.elim (fun h => (laws.saved_ok r alloc.1 alloc.2).2 ⟨h, callee⟩) (alloc.2 ·)
 
 /-- A byte of the call's stack below the frame is hidden from Lin. -/
-theorem FrameAt.below_hidden {t : SelTarget} {frameAt : t.FrameAt} {frame : Frame t.Reg} {a : Nat}
+private theorem FrameAt.below_hidden {t : SelTarget} {frameAt : t.FrameAt} {frame : Frame t.Reg} {a : Nat}
     (frameTop : frameAt.sp.toNat + frame.stackBytes = frameAt.top) (low : frameAt.low ≤ a)
     (high : a < frameAt.sp.toNat) : frameAt.hidden frame a = true :=
   have := dataOffset_le frame
@@ -132,7 +130,7 @@ theorem FrameAt.below_hidden {t : SelTarget} {frameAt : t.FrameAt} {frame : Fram
 /-- A change of the machine from `state` to `next` across a call or a trap that keeps what
 agreement past the code needs, with Lin's memory `linMem` a view of the machine's. This is
 proof-only evidence. -/
-structure FrameKept (t : SelTarget) (frameAt : t.FrameAt) (frame : Frame t.Reg)
+public structure FrameKept (t : SelTarget) (frameAt : t.FrameAt) (frame : Frame t.Reg)
     (state next : t.State) (linMem : Memory) : Prop where
   /-- the stack pointer is kept -/
   sp : t.regs next t.sp = t.regs state t.sp
@@ -156,7 +154,7 @@ structure FrameKept (t : SelTarget) (frameAt : t.FrameAt) (frame : Frame t.Reg)
 
 /-- **Agreement past the code survives a change that keeps the frame**, with Lin's memory and
 events those the change gives, when Lin's memory keeps its regions. -/
-theorem Agrees.past {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.FrameAt}
+public theorem Agrees.past {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.FrameAt}
     {lin : Lin.State (Loc t.Reg) t.wordBits} {state next : t.State} {linMem : Memory}
     {world : World} (agrees : t.Agrees (t.kit.ctxOf fn) frameAt lin state)
     (kept : t.FrameKept frameAt (t.frameOf fn) state next linMem) (sameWorld : t.world next = world)
@@ -194,7 +192,7 @@ theorem Agrees.past {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.Frame
         agrees.leaveView a (by simpa only [leaveFrame, Memory.readable, regions] using h) }
 
 /-- A frame word below the data block reads the same across a change that keeps the frame. -/
-theorem FrameKept.slot {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.FrameAt}
+public theorem FrameKept.slot {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.FrameAt}
     {lin : Lin.State (Loc t.Reg) t.wordBits} {state next : t.State} {linMem : Memory}
     (agrees : t.Agrees (t.kit.ctxOf fn) frameAt lin state)
     (kept : t.FrameKept frameAt (t.frameOf fn) state next linMem) {o : Nat}
@@ -215,7 +213,7 @@ theorem FrameKept.slot {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.Fr
 
 /-- The code before a call or a trap, from `mach` to `mid`, writes no callee-saved register and
 only words of the frame below the spill slots, and keeps the stack pointer. -/
-def PreWrites (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt) (mach mid : t.State) :
+@[expose] public def PreWrites (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt) (mach mid : t.State) :
     Prop :=
   ∃ regs words,
     t.Writes regs words mach mid ∧
@@ -226,7 +224,7 @@ def PreWrites (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt) (m
 
 /-- **The state before a call or a trap agrees with Lin but for the locations**, which Lin's state
 past the code does not hold. -/
-theorem agrees_at_call {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.FrameAt}
+public theorem agrees_at_call {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.FrameAt}
     {lin : Lin.State (Loc t.Reg) t.wordBits} {mach mid : t.State}
     (agrees : t.Agrees (t.kit.ctxOf fn) frameAt lin mach) (pre : t.PreWrites fn frameAt mach mid) :
     t.Agrees (t.kit.ctxOf fn) frameAt { lin with pc := t.pastCode fn } mid :=
@@ -241,7 +239,7 @@ theorem agrees_at_call {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.Fr
     ⟨rfl, rfl⟩ fun _ h => by cases liveBefore_pastCode t fn ▸ h
 
 /-- A word the spot of a location of `dsts` names is the spill slot of one of them. -/
-theorem mem_spotWords {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {base : BitVec t.wordBits}
+private theorem mem_spotWords {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {base : BitVec t.wordBits}
     {dsts : List (Loc t.Reg)} {w : Nat}
     (hw : w ∈ (dsts.map (t.kit.ctxOf fn).spot).flatMap (t.spotWords base)) :
     ∃ n, Loc.stack n ∈ dsts ∧ w = base.toNat + (t.frameOf fn).spillOffset n := by
@@ -251,7 +249,7 @@ theorem mem_spotWords {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {base : BitVec t
 /-- A run around a call or a trap from `mach`, which agrees with Lin: code writing as `PreWrites`
 says up to `mid`, the call or trap keeping the frame up to `final`, and code writing the spots of
 the destinations `dsts` and no other callee-saved register up to `after`. Proof-only evidence. -/
-structure Around (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt)
+public structure Around (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt)
     (lin : Lin.State (Loc t.Reg) t.wordBits) (dsts : List (Loc t.Reg))
     (mach mid final after : t.State) (linMem : Memory) : Prop where
   /-- the state before agrees with Lin -/
@@ -280,7 +278,7 @@ variable {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.FrameAt}
   {mach mid final after : t.State} {linMem : Memory}
 
 /-- A callee-saved register that is no destination holds after the run what it held before. -/
-theorem reg (around : t.Around fn frameAt lin dsts mach mid final after linMem) {r : t.Reg}
+public theorem reg (around : t.Around fn frameAt lin dsts mach mid final after linMem) {r : t.Reg}
     (callee : r ∈ t.kit.conv.calleeSaved) (notDst : Loc.reg r ∉ dsts) :
     t.regs after r = t.regs mach r :=
   let ⟨_, _, writes, _, notCallee, _⟩ := around.pre;
@@ -290,7 +288,7 @@ theorem reg (around : t.Around fn frameAt lin dsts mach mid final after linMem) 
     writes.regs r fun h => notCallee r h callee]
 
 /-- A spill slot that is no destination holds after the run what it held before. -/
-theorem slot (around : t.Around fn frameAt lin dsts mach mid final after linMem) (laws : t.Laws)
+public theorem slot (around : t.Around fn frameAt lin dsts mach mid final after linMem) (laws : t.Laws)
     {n : Nat} (notDst : Loc.stack n ∉ dsts) (hn : n < (t.frameOf fn).spillSlots) :
     t.spotValue after (.slot ((t.frameOf fn).spillOffset n)) =
       t.spotValue mach (.slot ((t.frameOf fn).spillOffset n)) := by
@@ -316,7 +314,7 @@ theorem slot (around : t.Around fn frameAt lin dsts mach mid final after linMem)
 /-- **Agreement after a call or a system call.** Lin's state after it, with the memory and the
 events the call gives, agrees with the state after the run when every location live in it holds
 its word there. -/
-theorem agrees_after (laws : t.Laws)
+public theorem agrees_after (laws : t.Laws)
     (around : t.Around fn frameAt lin dsts mach mid final after linMem)
     {lin' : Lin.State (Loc t.Reg) t.wordBits} (world : t.world final = lin'.world)
     (mem : lin'.mem = linMem) (regions : linMem.regions = lin.mem.regions)
@@ -340,7 +338,7 @@ theorem agrees_after (laws : t.Laws)
 end Around
 
 /-- What code writes it writes whatever the next address is set to after it. -/
-theorem Writes.withPc {t : SelTarget} (laws : t.Laws) {regs : List t.Reg} {words : List Nat}
+public theorem Writes.withPc {t : SelTarget} (laws : t.Laws) {regs : List t.Reg} {words : List Nat}
     {state next : t.State} (writes : t.Writes regs words state next) (addr : BitVec t.wordBits) :
     t.Writes regs words state (t.withPc next addr) :=
   let ⟨⟨r, d, w, e⟩, b, rg, u⟩ := writes
@@ -355,7 +353,7 @@ theorem Writes.withPc {t : SelTarget} (laws : t.Laws) {regs : List t.Reg} {words
     rw [laws.undef_withPc]; exact u x⟩
 
 /-- Code that writes as `PreWrites` says does so whatever the next address is set to after it. -/
-theorem PreWrites.withPc {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
+public theorem PreWrites.withPc {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
     {frameAt : t.FrameAt} {mach mid : t.State} (pre : t.PreWrites fn frameAt mach mid)
     (addr : BitVec t.wordBits) : t.PreWrites fn frameAt mach (t.withPc mid addr) :=
   let ⟨_, _, w, sp, rest⟩ := pre;
@@ -365,7 +363,7 @@ theorem PreWrites.withPc {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg
 /-- **A pattern around a call or a trap answers Lin's step** when the code before the call or trap
 runs straight to `mid` as `PreWrites` says, and from the call or trap the machine runs to the code
 after it, which runs straight to a state that agrees with `lin'`, or ends the process. -/
-theorem around_done {t : SelTarget} (laws : t.Laws) {image : t.SelImage} {frameAt : t.FrameAt}
+public theorem around_done {t : SelTarget} (laws : t.Laws) {image : t.SelImage} {frameAt : t.FrameAt}
     {lin lin' : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State}
     (at_ : t.CallStepAt image frameAt lin lin' mach) {pre post : List t.Instr} {instr : t.Instr}
     {mid : t.State}
@@ -440,7 +438,7 @@ theorem around_done {t : SelTarget} (laws : t.Laws) {image : t.SelImage} {frameA
 
 /-- Lin's step at a call: the destinations take the outcome's result words over the kept or junk
 words, and the memory and the events are the outcome's. -/
-theorem lin_step_call {L : Type} [DecidableEq L] {wordBits : Nat} {setting : Lin.Setting L wordBits}
+private theorem lin_step_call {L : Type} [DecidableEq L] {wordBits : Nat} {setting : Lin.Setting L wordBits}
     {code : List (Lin.Instr L)} {lin lin' : Lin.State L wordBits} {sym : String}
     {args : List (Lin.Operand L)} {dsts : List L} {cCall : Bool}
     (hget : code[lin.pc]? = some (.call sym args dsts cCall))
@@ -462,7 +460,7 @@ theorem lin_step_call {L : Type} [DecidableEq L] {wordBits : Nat} {setting : Lin
 
 /-- Liveness that passes the check at a call has no location of `clobbered` live after it but
 its destinations. -/
-theorem faultAt_call {info : LiveInfo} {clobbered : List Nat} {pc : Nat} {sym : String}
+private theorem faultAt_call {info : LiveInfo} {clobbered : List Nat} {pc : Nat} {sym : String}
     {args : List (Lin.Operand Nat)} {dsts : List Nat} {cCall : Bool}
     (h : info.faultAt clobbered pc (.call sym args dsts cCall) = none) :
     (info.liveAfter pc (.call sym args dsts cCall)).any
@@ -474,7 +472,7 @@ theorem faultAt_call {info : LiveInfo} {clobbered : List Nat} {pc : Nat} {sym : 
 
 /-- **What is live after a call.** A location live after a call is one of its destinations, or it
 was live before the call and is not a caller-saved register, which the liveness check refuses. -/
-theorem live_after_call {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
+private theorem live_after_call {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
     {instrs : List t.Instr} (ok : t.SelectOk fn instrs) {pc : Nat} {sym : String}
     {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)} {cCall : Bool}
     (hget : fn.code[pc]? = some (.call sym args dsts cCall)) {loc : Loc t.Reg}
@@ -504,7 +502,7 @@ theorem live_after_call {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)
 
 /-- The spot of a location selection accepts is a register that is not scratch, or a spill slot at a
 multiple of eight between the save slots and the data block. -/
-theorem spot_of_locOk {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {loc : Loc t.Reg}
+private theorem spot_of_locOk {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {loc : Loc t.Reg}
     (ok : t.kit.locOk fn loc = true) :
     (∀ r, (t.kit.ctxOf fn).spot loc = .reg r → r ∉ t.kit.conv.scratch) ∧
       ∀ o,
@@ -533,7 +531,7 @@ theorem spot_of_locOk {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} 
 /-- **Spots of moves around a call are apart**: the temporary, the spots of locations selection
 accepts, and further allocatable registers and frame words at multiples of `t.wordBytes` below the
 data block. -/
-theorem SpotsApart.of_locs {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
+private theorem SpotsApart.of_locs {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
     {base : BitVec t.wordBits} {locs : List (Loc t.Reg)} {extra known : List (Spot t.Reg)}
     (noWrap : base.toNat + (t.frameOf fn).stackBytes < 2 ^ t.wordBits)
     (ok : ∀ l ∈ locs, t.kit.locOk fn l = true)
@@ -575,7 +573,7 @@ theorem SpotsApart.of_locs {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.R
 hold words, are not scratch registers and are no frame word a move writes, to distinct frame
 words at multiples of eight, leave each word holding its source's word, writing only scratch
 registers and those words. -/
-theorem stores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
+public theorem stores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {base : BitVec t.wordBits} {size : Nat} {α : Type} (offset : α → Nat)
     (src : α → Src (Spot t.Reg)) :
     ∀ (xs : List α) (state : t.State),
@@ -648,7 +646,7 @@ theorem stores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     · rw [valuesRest y hy, same y hy]
 
 /-- The outgoing words of a call fit in the frame's outgoing area. -/
-theorem outArgWords_le {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {pc : Nat}
+private theorem outArgWords_le {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {pc : Nat}
     {sym : String} {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)} {cCall : Bool}
     (hget : fn.code[pc]? = some (.call sym args dsts cCall)) :
     args.length - t.kit.conv.args.length ≤ (t.frameOf fn).outArgWords ∧
@@ -662,7 +660,7 @@ theorem outArgWords_le {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
 /-- **The arguments of a call are placed** where the convention puts them, by stores of the stack
 arguments, which read Lin's locations above the outgoing words, and the parallel move of the
 register arguments to the registers `argRegs`, which writes no word. -/
-theorem call_args_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
+private theorem call_args_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr} (ok : t.SelectOk fn instrs)
     {frameAt : t.FrameAt} {lin : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State}
     (agrees : t.Agrees (t.kit.ctxOf fn) frameAt lin mach) {sym : String}
@@ -799,7 +797,7 @@ theorem call_args_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   exact kept.trans hv
 
 /-- The argument words of a call stay in place whatever the next address is set to. -/
-theorem ArgsAt.withPc {t : SelTarget} (laws : t.Laws) {hiddenResult : Bool} {state : t.State}
+public theorem ArgsAt.withPc {t : SelTarget} (laws : t.Laws) {hiddenResult : Bool} {state : t.State}
     {top : BitVec t.wordBits} {words : List (BitVec t.wordBits)}
     (args : t.ArgsAt hiddenResult state top words) (addr : BitVec t.wordBits) :
     t.ArgsAt hiddenResult (t.withPc state addr) top words :=
@@ -812,7 +810,7 @@ theorem ArgsAt.withPc {t : SelTarget} (laws : t.Laws) {hiddenResult : Bool} {sta
 /-! ## The call and the callee -/
 
 /-- A view of memory survives a change of hidden bytes that keeps the regions. -/
-theorem viewOfHidden {linMem machMem machMem' : Memory} {hidden : Nat → Bool}
+private theorem viewOfHidden {linMem machMem machMem' : Memory} {hidden : Nat → Bool}
     (view : MemView linMem machMem hidden) (regions : machMem'.regions = machMem.regions)
     (bytes : ∀ a, hidden a = false → machMem'.bytes a = machMem.bytes a) :
     MemView linMem machMem' hidden :=
@@ -821,7 +819,7 @@ theorem viewOfHidden {linMem machMem machMem' : Memory} {hidden : Nat → Bool}
     rw [(access_of_regions regions _ _).2]; exact view.writable a h⟩
 
 /-- Hiding a range that is already hidden hides nothing more. -/
-theorem hide_hidden {hidden : Nat → Bool} {low count : Nat}
+private theorem hide_hidden {hidden : Nat → Bool} {low count : Nat}
     (inside : ∀ a, inRange low count a = true → hidden a = true) :
     (fun a => hidden a || inRange low count a) = hidden :=
   funext fun a => by
@@ -829,7 +827,7 @@ theorem hide_hidden {hidden : Nat → Bool} {low count : Nat}
 
 /-- A return as `ExitOk` says from one entry is one from another entry with the same kept
 registers and regions and the same bytes outside a wider stack. -/
-theorem ExitOk.reenter {t : SelTarget} {entry entry' final : t.State}
+private theorem ExitOk.reenter {t : SelTarget} {entry entry' final : t.State}
     {sp retAddr : BitVec t.wordBits} {need need' : Nat} {hidden : Nat → Bool}
     {outcome : CallOutcome t.wordBits} (exit : t.ExitOk entry sp retAddr need hidden outcome final)
     (wider : need ≤ need') (kept : ∀ r ∈ t.keptRegs, t.regs entry r = t.regs entry' r)
@@ -850,7 +848,7 @@ theorem ExitOk.reenter {t : SelTarget} {entry entry' final : t.State}
 
 /-- A return as `ExitOk` says, from a call whose stack holds a return address and lies below the
 frame, which is hidden from Lin, keeps the frame, with Lin's memory the outcome's. -/
-theorem ExitOk.frameKept {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.FrameAt}
+private theorem ExitOk.frameKept {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.FrameAt}
     {lin : Lin.State (Loc t.Reg) t.wordBits} {state final : t.State} {retAddr : BitVec t.wordBits}
     {need : Nat} {outcome : CallOutcome t.wordBits}
     (agrees : t.Agrees (t.kit.ctxOf fn) frameAt lin state)
@@ -887,7 +885,7 @@ theorem ExitOk.frameKept {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.
 /-- A call instruction of a placed selected function, reached with the argument words `words` in
 place for the callee's signature in a state `state` that agrees with Lin past the code. This is
 proof-only evidence. -/
-structure CallAt (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt)
+public structure CallAt (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt)
     (lin : Lin.State (Loc t.Reg) t.wordBits) (index : Nat) (sym : String)
     (words : List (BitVec t.wordBits)) (state : t.State) : Prop where
   /-- the instruction is a call of the symbol -/
@@ -968,7 +966,7 @@ private theorem ccall_done {t : SelTarget} {image : t.SelImage} {frameAt lin} {s
 the call's stack. A C function's call is one step (`ccall_step`), when the symbol is not one the
 target calls its own way at a C entry; otherwise `call_step` enters the callee, whose code realises
 its meaning under the convention of its signature. -/
-theorem call_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
+public theorem call_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
     {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State}
     (at_ : t.CallStepAt image frameAt lin lin' mach) {sym : String}
     {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)} {cCall : Bool}
@@ -1141,7 +1139,7 @@ theorem call_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image
 but for the result words, keeping the frame, or ends the process on the way, on a target that calls
 such a function its own way. A C function's call is one step (`hccall_step`), and any other callee
 returns as `call_runs` says, with result words the caller does not read. -/
-theorem hcall_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
+public theorem hcall_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
     {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State}
     (at_ : t.CallStepAt image frameAt lin lin' mach) {sym : String}
     {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)} {cCall : Bool}
@@ -1193,12 +1191,12 @@ theorem hcall_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {imag
 /-! ## The results -/
 
 /-- The moves of a call's result words from the result registers to the destinations' spots. -/
-def resultMoves {R : Type} (dsts : List (Spot R)) (regs : List R) : List (Move (Spot R)) :=
+private def resultMoves {R : Type} (dsts : List (Spot R)) (regs : List R) : List (Move (Spot R)) :=
   (dsts.zip regs).map fun (dst, r) => { dst, src := .loc (.reg r) }
 
 /-- A call's results are ready to move from the result registers to as many distinct accepted
 destinations, in the body of the frame. This is proof-only evidence. -/
-structure ResultsReady (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt)
+private structure ResultsReady (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt)
     (final : t.State) (dsts : List (Loc t.Reg)) (results : List (BitVec t.wordBits)) : Prop where
   /-- the state is in the body of the frame -/
   body : t.InBody frameAt.sp (t.frameOf fn).stackBytes final
@@ -1216,7 +1214,7 @@ structure ResultsReady (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.Fr
 /-- **The result moves place the result words.** After a callee returns, the parallel move of the
 result words leaves each in its destination's spot, writing only the destinations' spots and
 scratch registers and keeping the stack pointer. -/
-theorem call_results_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
+private theorem call_results_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.FrameAt} {final : t.State} {dsts : List (Loc t.Reg)}
     {results : List (BitVec t.wordBits)} (ready : t.ResultsReady fn frameAt final dsts results)
     {code : List t.Instr}
@@ -1286,7 +1284,7 @@ theorem call_results_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
 
 /-- The pattern of a call: no more result words than result registers, at distinct spots, the
 stack arguments, the register arguments and the results moved at once around the call. -/
-theorem selectCall_ok {t : SelTarget} {ctx : SelCtx t.Reg} {sym : String}
+private theorem selectCall_ok {t : SelTarget} {ctx : SelCtx t.Reg} {sym : String}
     {srcs : List (Src (Spot t.Reg))} {dsts : List (Spot t.Reg)} {pat : List t.Instr}
     (h : t.kit.selectCall ctx sym srcs dsts = .ok pat) :
     ∃ argCode resultCode,
@@ -1307,7 +1305,7 @@ theorem selectCall_ok {t : SelTarget} {ctx : SelCtx t.Reg} {sym : String}
 
 /-- The pattern of a call of a function that returns through a hidden pointer: no destination live
 after the call, the stack arguments and the register arguments moved at once, and the call. -/
-theorem selectCallHidden_ok {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat} {regs : List t.Reg}
+private theorem selectCallHidden_ok {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat} {regs : List t.Reg}
     {sym : String} {srcs : List (Src (Spot t.Reg))} {dsts : List (Loc t.Reg)} {pat : List t.Instr}
     (h : t.kit.selectCallHidden ctx pc regs sym srcs dsts = .ok pat) :
     ∃ argCode,
@@ -1355,7 +1353,7 @@ private theorem call_kept_live {t : SelTarget} (laws : t.Laws)
 /-- **The pattern of a call simulates Lin's step**: it places the arguments, calls, and moves the
 results. A destination holds its result word, and every other location live after the call is a
 callee-saved register, which the callee gives back, or a spill slot, which the callee keeps. -/
-theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
+public theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
     {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State}
     (at_ : t.CallStepAt image frameAt lin lin' mach) {sym : String}
     {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)} {cCall : Bool}

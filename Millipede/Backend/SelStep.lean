@@ -12,8 +12,6 @@ pattern that writes one destination, `StepAt.reachesFlow` after one that writes 
 registers, and `StepAt.cond` serves the conditional jumps.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 namespace SelTarget
@@ -24,7 +22,7 @@ open Millipede.Flat (BinOp Width)
 /-! ## The frame -/
 
 /-- A state that agrees with Lin is in the body of the frame. -/
-theorem Agrees.inBody {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
+public theorem Agrees.inBody {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
     {lin : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State}
     (agrees : t.Agrees ctx frameAt lin mach) : t.InBody frameAt.sp ctx.frame.stackBytes mach := by
   have := agrees.frameTop; have := agrees.aligned; have := ctx.frame.stackBytes_aligned
@@ -33,14 +31,14 @@ theorem Agrees.inBody {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
       have := agrees.noWrap; omega, agrees.defined⟩
 
 /-- The stack pointer of a state that agrees with Lin is within the call's stack. -/
-theorem Agrees.spIn {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
+public theorem Agrees.spIn {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
     {lin : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State}
     (agrees : t.Agrees ctx frameAt lin mach) : t.SpIn frameAt.low frameAt.top mach :=
   ⟨frameAt.sp, agrees.sp, agrees.stackWritable.1, by
     have := agrees.frameTop; omega⟩
 
 /-- A state that agrees with Lin agrees with it at any next address. -/
-theorem Agrees.withPc {t : SelTarget} (laws : t.Laws) {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
+public theorem Agrees.withPc {t : SelTarget} (laws : t.Laws) {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
     {lin : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State}
     (agrees : t.Agrees ctx frameAt lin mach) (addr : BitVec t.wordBits) :
     t.Agrees ctx frameAt lin (t.withPc mach addr) := by
@@ -65,7 +63,7 @@ theorem Agrees.withPc {t : SelTarget} (laws : t.Laws) {ctx : SelCtx t.Reg} {fram
       unsavedKept := fun r hr hn => laws.regs_withPc mach addr ▸ agrees.unsavedKept r hr hn }
 
 /-- An allocatable register is neither the stack nor the frame pointer, nor scratch, nor reserved. -/
-theorem Laws.allocatable_ne {t : SelTarget} (laws : t.Laws) {r : t.Reg}
+public theorem Laws.allocatable_ne {t : SelTarget} (laws : t.Laws) {r : t.Reg}
     (alloc : r ∈ t.kit.conv.allocatable) :
     r ≠ t.sp ∧ r ≠ t.fp ∧ r ∉ t.kit.conv.scratch ∧ r ∉ t.kit.conv.reserved :=
   have ok := laws.allocatable_ok r alloc
@@ -75,7 +73,7 @@ theorem Laws.allocatable_ne {t : SelTarget} (laws : t.Laws) {r : t.Reg}
 
 /-- What a pattern of the instruction at `pc` that writes `dst` changes: registers as `RegOk`
 allows, frame words as `WordOk` allows, and not the stack pointer. -/
-def StepDone (t : SelTarget) (ctx : SelCtx t.Reg) (pc : Nat) (base : BitVec t.wordBits)
+private def StepDone (t : SelTarget) (ctx : SelCtx t.Reg) (pc : Nat) (base : BitVec t.wordBits)
     (dst : Spot t.Reg) (state next : t.State) : Prop :=
   ∃ regs words,
     t.Writes regs words state next ∧
@@ -83,14 +81,14 @@ def StepDone (t : SelTarget) (ctx : SelCtx t.Reg) (pc : Nat) (base : BitVec t.wo
       (∀ r ∈ regs, t.RegOk ctx pc dst state next r) ∧ (∀ w ∈ words, t.WordOk ctx.frame base dst w)
 
 /-- A pattern done as `PatDone` says is done as `StepDone` says. -/
-theorem PatDone.stepDone {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat} {base : BitVec t.wordBits}
+private theorem PatDone.stepDone {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat} {base : BitVec t.wordBits}
     {dst : Spot t.Reg} {state next : t.State} (done : t.PatDone ctx pc base dst state next) :
     t.StepDone ctx pc base dst state next :=
   let ⟨regs, words, writes, noSp, regOk, wordOk⟩ := done
   ⟨regs, words, writes, writes.regs _ noSp, regOk, wordOk⟩
 
 /-- Selection's facts at an instruction of a function it accepts. -/
-structure StepAt (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr)
+public structure StepAt (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr)
     (frameAt : t.FrameAt) (lin : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State)
     (instr : Lin.Instr (Loc t.Reg)) (pat : List t.Instr) : Prop where
   /-- the function is selected -/
@@ -109,7 +107,7 @@ structure StepAt (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Inst
 /-- What each case of the step concludes: `stepCode` runs from the pattern of `lin`'s instruction,
 in `mach`, to the pattern of `lin'`'s, in at most as many steps as the selected code has instructions,
 in a state that agrees with `lin'`. -/
-def Reaches (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) (frameAt : t.FrameAt)
+@[expose] public def Reaches (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) (frameAt : t.FrameAt)
     (lin lin' : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State) : Prop :=
   ∃ mach' steps,
     steps ≤ instrs.length ∧
@@ -118,13 +116,13 @@ def Reaches (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) (f
       t.Agrees (t.kit.ctxOf fn) frameAt lin' mach'
 
 /-- Lin's state after an instruction that falls through and sets `dst` to `value`. -/
-def setNext {R : Type} {wordBits : Nat} [DecidableEq R] (lin : Lin.State (Loc R) wordBits)
+public def setNext {R : Type} {wordBits : Nat} [DecidableEq R] (lin : Lin.State (Loc R) wordBits)
     (dst : Loc R) (value : BitVec wordBits) : Lin.State (Loc R) wordBits :=
   { lin with
     pc := lin.pc + 1, vals := Lin.setVal lin.vals dst value }
 
 /-- The successors of an instruction that falls through are the next instruction. -/
-theorem StepAt.successors_next {R : Type} (index : Loc R → Nat) (code : List (Lin.Instr Nat))
+public theorem StepAt.successors_next {R : Type} (index : Loc R → Nat) (code : List (Lin.Instr Nat))
     (pc : Nat) (instr : Lin.Instr (Loc R))
     (falls :
       match instr with
@@ -137,7 +135,7 @@ theorem StepAt.successors_next {R : Type} (index : Loc R → Nat) (code : List (
     | simp [successors, instrIndex]
 
 /-- A callee-saved register an instruction writes is one the prologue saves. -/
-theorem defs_saved {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {pc : Nat}
+public theorem defs_saved {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {pc : Nat}
     {instr : Lin.Instr (Loc t.Reg)} (hget : fn.code[pc]? = some instr) {r : t.Reg}
     (mem : Loc.reg r ∈ defsOf instr) (callee : r ∈ t.kit.conv.calleeSaved) :
     r ∈ (t.frameOf fn).savedRegs := by
@@ -166,14 +164,14 @@ variable {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr} {fram
   {pat : List t.Instr}
 
 /-- Every location the instruction reads or writes is one selection accepts. -/
-theorem locOk (h : t.StepAt fn instrs frameAt lin mach instr pat) {loc : Loc t.Reg}
+public theorem locOk (h : t.StepAt fn instrs frameAt lin mach instr pat) {loc : Loc t.Reg}
     (mem : loc ∈ usesOf instr ∨ loc ∈ defsOf instr) : t.kit.locOk fn loc = true :=
   (select_ok h.sel).locs _
     (List.mem_append_right _
       (List.mem_flatMap.mpr ⟨instr, List.mem_of_getElem? h.get, List.mem_append.mpr mem⟩))
 
 /-- An operand the instruction reads holds Lin's word in the machine. -/
-theorem srcValue (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
+public theorem srcValue (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
     (op : Lin.Operand (Loc t.Reg)) (mem : ∀ loc, op = .loc loc → loc ∈ usesOf instr) :
     t.srcValue mach ((t.kit.ctxOf fn).src op) = some (op.eval lin.vals) := by
   cases op with
@@ -182,13 +180,13 @@ theorem srcValue (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr 
   | imm value => rfl
 
 /-- A location the instruction reads or writes is one selection accepts. -/
-theorem dstOk (h : t.StepAt fn instrs frameAt lin mach instr pat) {dst : Loc t.Reg}
+public theorem dstOk (h : t.StepAt fn instrs frameAt lin mach instr pat) {dst : Loc t.Reg}
     (mem : dst ∈ usesOf instr ∨ dst ∈ defsOf instr) : t.LocOk (t.frameOf fn) dst := by
   have ok := h.locOk mem
   cases dst <;> simpa [LocOk, SelKit.locOk, frameOf, Frame.layout] using ok
 
 /-- An operand the instruction reads is one selection accepts. -/
-theorem operandOk (h : t.StepAt fn instrs frameAt lin mach instr pat) (op : Lin.Operand (Loc t.Reg))
+public theorem operandOk (h : t.StepAt fn instrs frameAt lin mach instr pat) (op : Lin.Operand (Loc t.Reg))
     (mem : ∀ loc, op = .loc loc → loc ∈ usesOf instr) : t.OperandOk (t.frameOf fn) op := by
   cases op with
   | loc loc => exact h.dstOk (.inl (mem loc rfl))
@@ -196,7 +194,7 @@ theorem operandOk (h : t.StepAt fn instrs frameAt lin mach instr pat) (op : Lin.
 
 /-- An operand whose locations the instruction reads is one selection accepts and holds Lin's
 word. -/
-theorem operand (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
+public theorem operand (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
     (op : Lin.Operand (Loc t.Reg)) (mem : operandLocs op ⊆ usesOf instr) :
     t.OperandOk (t.frameOf fn) op ∧
       t.srcValue mach ((t.kit.ctxOf fn).src op) = some (op.eval lin.vals) :=
@@ -206,7 +204,7 @@ theorem operand (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr p
 
 /-- A spot of a live location that the code writes neither as a register nor in a word keeps its
 word. -/
-theorem spotKept (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
+public theorem spotKept (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
     {next : t.State} {regs : List t.Reg} {words : List Nat} (writes : t.Writes regs words mach next)
     (sp : t.regs next t.sp = t.regs mach t.sp) {loc : Loc t.Reg} (ok : t.kit.locOk fn loc = true)
     (notReg : ∀ r, loc = .reg r → t.regs next r = t.regs mach r)
@@ -235,7 +233,7 @@ theorem spotKept (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr 
 
 /-- **A pattern that writes only scratch registers keeps agreement across a Lin step that writes
 no location and goes to a successor.** -/
-theorem reachesFlow (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
+private theorem reachesFlow (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
     {lin' : Lin.State (Loc t.Reg) t.wordBits} {next : t.State} (noDefs : defsOf instr = [])
     (succ :
       lin'.pc ∈ successors (t.kit.ctxOf fn).live.code lin.pc (instrIndex t.kit.locIndex instr))
@@ -268,7 +266,7 @@ theorem reachesFlow (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach ins
 /-- **A pattern that writes one destination simulates Lin's step.** When the pattern runs from
 its start to the next pattern's, writing as `StepDone` allows and leaving `value` in the
 destination's spot, Lin's step to the next instruction with `dst` set to `value` is simulated. -/
-theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
+private theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
     {dst : Loc t.Reg} {value : BitVec t.wordBits} {next : t.State} (defs : defsOf instr = [dst])
     {steps : Nat} (le : steps ≤ pat.length)
     (run :
@@ -357,7 +355,7 @@ theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach inst
       simp only [hwb] at *; omega
 
 /-- A register live after the instruction holds a value, unless the instruction writes it. -/
-theorem keptHeld (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
+public theorem keptHeld (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
     {dst : Loc t.Reg} (defs : defsOf instr = [dst]) :
     t.KeptHeld (t.kit.ctxOf fn) lin.pc ((t.kit.ctxOf fn).spot dst) mach := by
   intro r keeps
@@ -378,7 +376,7 @@ theorem keptHeld (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr 
     simp only [SelCtx.spot, spotValue] at this; simp [this]
 
 /-- An instruction whose pattern needs the save slots has them in the frame. -/
-theorem saveSlots (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
+public theorem saveSlots (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
     (needs : t.kit.frameConv.needsSaves instr = true) :
     (t.kit.ctxOf fn).frame.saveSlots = t.kit.saveOrder.length := by
   have : fn.code.any t.kit.frameConv.needsSaves = true :=
@@ -386,14 +384,14 @@ theorem saveSlots (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr
   simp [SelKit.ctxOf, Frame.layout, this, laws.frameConv_saves]
 
 /-- A straight pattern runs from its start to the next pattern's. -/
-theorem straightRun (h : t.StepAt fn instrs frameAt lin mach instr pat) {next : t.State}
+private theorem straightRun (h : t.StepAt fn instrs frameAt lin mach instr pat) {next : t.State}
     (run : t.Straight pat mach next) :
     t.CodeStepsIn instrs frameAt.low frameAt.top pat.length (t.patternStart fn lin.pc) mach
       (t.patternStart fn (lin.pc + 1)) next := by
   rw [h.next]; exact run.codeSteps h.at_ h.agrees.spIn
 
 /-- **The pattern of `mov` simulates Lin's step.** -/
-theorem step_mov (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg}
+public theorem step_mov (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg}
     {src : Lin.Operand (Loc t.Reg)} (h : t.StepAt fn instrs frameAt lin mach (.mov dst src) pat) :
     t.Reaches fn instrs frameAt lin (setNext lin dst (src.eval lin.vals)) mach := by
   have selected := h.selected
@@ -418,7 +416,7 @@ theorem step_mov (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg}
   · exact .inr (.inl h')
 
 /-- **The pattern of a binary operation simulates Lin's step.** -/
-theorem step_bin (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {op : BinOp}
+public theorem step_bin (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {op : BinOp}
     {lhs rhs : Lin.Operand (Loc t.Reg)}
     (h : t.StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat) :
     t.Reaches fn instrs frameAt lin
@@ -446,7 +444,7 @@ theorem step_bin (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {op :
       lifted done.stepDone value
 
 /-- **The pattern of `frameAddr` simulates Lin's step.** -/
-theorem step_frameAddr (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {offset : Nat}
+public theorem step_frameAddr (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {offset : Nat}
     (h : t.StepAt fn instrs frameAt lin mach (.frameAddr dst offset) pat) :
     t.Reaches fn instrs frameAt lin
       (setNext lin dst
@@ -465,7 +463,7 @@ theorem step_frameAddr (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg}
   exact h.reachesDef laws rfl (Nat.le_refl _) (h.straightRun run) done.stepDone value
 
 /-- **The pattern of a load simulates Lin's step.** -/
-theorem step_load (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {width : Width}
+public theorem step_load (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {width : Width}
     {addr : Lin.Operand (Loc t.Reg)} {offset : Nat}
     (h : t.StepAt fn instrs frameAt lin mach (.load dst width addr offset) pat)
     {value : BitVec t.wordBits}
@@ -481,7 +479,7 @@ theorem step_load (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {wid
   exact h.reachesDef laws rfl (Nat.le_refl _) (h.straightRun run) done.stepDone held
 
 /-- **The pattern of an indexed load simulates Lin's step.** -/
-theorem step_loadIdx (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {width : Width}
+public theorem step_loadIdx (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {width : Width}
     {b i : Lin.Operand (Loc t.Reg)} {scale offset : Nat}
     (h : t.StepAt fn instrs frameAt lin mach (.loadIdx dst width b i scale offset) pat)
     {value : BitVec t.wordBits}
@@ -500,7 +498,7 @@ theorem step_loadIdx (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {
 
 /-- A pattern that writes memory as a Lin instruction that falls through, defines nothing and
 stores `value` at `addr` does, and changes only scratch registers, simulates its step. -/
-theorem step_storeAt (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
+private theorem step_storeAt (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
     (defs : defsOf instr = [])
     (falls :
       ∀ (index : Loc t.Reg → Nat) code pc, successors code pc (instrIndex index instr) = [pc + 1])
@@ -562,7 +560,7 @@ theorem step_storeAt (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach in
         (fun i _ => by simp [defined, h.agrees.defined])
 
 /-- **The pattern of a store simulates Lin's step.** -/
-theorem step_store (laws : t.Laws) (patterns : t.Patterns) {width : Width}
+public theorem step_store (laws : t.Laws) (patterns : t.Patterns) {width : Width}
     {addr : Lin.Operand (Loc t.Reg)} {offset : Nat} {src : Lin.Operand (Loc t.Reg)}
     (h : t.StepAt fn instrs frameAt lin mach (.store width addr offset src) pat) {linMem : Memory}
     (store :
@@ -582,7 +580,7 @@ theorem step_store (laws : t.Laws) (patterns : t.Patterns) {width : Width}
         h.selected h.agrees.inBody a.1 v.1 a.2 v.2 machStore
 
 /-- **The pattern of an indexed store simulates Lin's step.** -/
-theorem step_storeIdx (laws : t.Laws) (patterns : t.Patterns) {width : Width}
+public theorem step_storeIdx (laws : t.Laws) (patterns : t.Patterns) {width : Width}
     {b i : Lin.Operand (Loc t.Reg)} {scale offset : Nat} {src : Lin.Operand (Loc t.Reg)}
     (h : t.StepAt fn instrs frameAt lin mach (.storeIdx width b i scale offset src) pat)
     {linMem : Memory}
@@ -604,7 +602,7 @@ theorem step_storeIdx (laws : t.Laws) (patterns : t.Patterns) {width : Width}
         machMem h.selected h.agrees.inBody x.1 y.1 v.1 x.2 y.2 v.2 machStore
 
 /-- **The pattern of a label simulates Lin's step.** -/
-theorem step_label (laws : t.Laws) {l : Nat}
+public theorem step_label (laws : t.Laws) {l : Nat}
     (h : t.StepAt fn instrs frameAt lin mach (.label l) pat) :
     t.Reaches fn instrs frameAt lin { lin with pc := lin.pc + 1 } mach := by
   have selected := h.selected
@@ -621,7 +619,7 @@ theorem step_label (laws : t.Laws) {l : Nat}
       ⟨[], .refl _, by simp⟩ rfl
 
 /-- **The pattern of a tick, which is empty, simulates Lin's step.** -/
-theorem step_tick (laws : t.Laws) {n : Nat}
+public theorem step_tick (laws : t.Laws) {n : Nat}
     (h : t.StepAt fn instrs frameAt lin mach (.tick n) pat) :
     t.Reaches fn instrs frameAt lin
       { lin with
@@ -638,7 +636,7 @@ theorem step_tick (laws : t.Laws) {n : Nat}
 /-- **A conditional or unconditional jump simulates Lin's branch.** When the pattern is straight
 code that writes only scratch registers and then a jump or branch to `l` that goes to `l`
 exactly when Lin does, the pattern goes where Lin goes. -/
-theorem cond (laws : t.Laws) (patterns : t.Patterns)
+public theorem cond (laws : t.Laws) (patterns : t.Patterns)
     (h : t.StepAt fn instrs frameAt lin mach instr pat) {l q : Nat} {taken : Bool}
     (jumps :
       (instr = .jmp l ∧ taken) ∨
@@ -686,7 +684,7 @@ theorem cond (laws : t.Laws) (patterns : t.Patterns)
       rcases ctl with ⟨holds, ctl, holdsEq⟩ | ⟨ctl, -⟩ <;> simp [stepCode, *]
 
 /-- **The pattern of a jump simulates Lin's step.** -/
-theorem step_jmp (laws : t.Laws) (patterns : t.Patterns) {l : Nat}
+public theorem step_jmp (laws : t.Laws) (patterns : t.Patterns) {l : Nat}
     (h : t.StepAt fn instrs frameAt lin mach (.jmp l) pat) {q : Nat}
     (found : Lin.findLabel fn.code l = some q) :
     t.Reaches fn instrs frameAt lin { lin with pc := q } mach :=
@@ -696,7 +694,7 @@ theorem step_jmp (laws : t.Laws) (patterns : t.Patterns) {l : Nat}
     (by simpa using found)
 
 /-- **The pattern of `jnz` simulates Lin's step.** -/
-theorem step_jnz (laws : t.Laws) (patterns : t.Patterns) {cond : Lin.Operand (Loc t.Reg)} {l : Nat}
+public theorem step_jnz (laws : t.Laws) (patterns : t.Patterns) {cond : Lin.Operand (Loc t.Reg)} {l : Nat}
     (h : t.StepAt fn instrs frameAt lin mach (.jnz cond l) pat) {next : Nat}
     (target :
       if cond.eval lin.vals ≠ 0 then Lin.findLabel fn.code l = some next else next = lin.pc + 1) :
@@ -745,7 +743,7 @@ theorem step_jnz (laws : t.Laws) (patterns : t.Patterns) {cond : Lin.Operand (Lo
             exact target)
 
 /-- **The pattern of `jcmp` simulates Lin's step.** -/
-theorem step_jcmp (laws : t.Laws) (patterns : t.Patterns) {cmp : Lin.Cmp}
+public theorem step_jcmp (laws : t.Laws) (patterns : t.Patterns) {cmp : Lin.Cmp}
     {lhs rhs : Lin.Operand (Loc t.Reg)} {l : Nat}
     (h : t.StepAt fn instrs frameAt lin mach (.jcmp cmp lhs rhs l) pat) {next : Nat}
     (target :
@@ -766,7 +764,7 @@ theorem step_jcmp (laws : t.Laws) (patterns : t.Patterns) {cmp : Lin.Cmp}
 end StepAt
 
 /-- Whether a Lin instruction neither calls nor returns, so its pattern runs in `stepCode`. -/
-def instrStraight {L : Type} : Lin.Instr L → Bool
+@[expose] public def instrStraight {L : Type} : Lin.Instr L → Bool
   | .mov .. | .bin .. | .frameAddr .. | .load .. | .store .. | .loadIdx .. | .storeIdx .. |
     .label _ | .jmp _ | .jnz .. | .jcmp .. | .tick _ => true
   | .call .. | .syscall .. | .ret _ => false
@@ -775,7 +773,7 @@ def instrStraight {L : Type} : Lin.Instr L → Bool
 agrees with a Lin state at the start of the pattern of Lin's next instruction, `stepCode` runs
 the selected instructions to the start of the pattern of the instruction after Lin's step, in a
 state that agrees with Lin's state there. -/
-theorem selectStep {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
+public theorem selectStep {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
     (frameAt : t.FrameAt) (junk : Nat → Loc t.Reg → Word t.wordBits)
     {lin lin' : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State}
     (sel : t.kit.select image.fn = .ok image.instrs)

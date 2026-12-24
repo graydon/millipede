@@ -31,15 +31,13 @@ reader, Millipede's linker with the thunks of kernel32's functions and the runti
 PE writer and this loader into the object format of Windows.
 -/
 
-@[expose] public section
-
 namespace Millipede.Pe
 
 open Millipede.Obj Millipede.Bytes Millipede.Coff Millipede.Loader
 
 /-- The mapping of a section at a base: its address plus the base over its size in memory,
 writable and executable as its characteristics say, with the bytes the file holds for it. -/
-def sectionMapping (file : List UInt8) (base : Nat) (header : SectionHeader) : Mapping :=
+@[expose] public def sectionMapping (file : List UInt8) (base : Nat) (header : SectionHeader) : Mapping :=
   {
     region :=
       { base := base + header.virtualAddress, size := header.virtualSize,
@@ -49,7 +47,7 @@ def sectionMapping (file : List UInt8) (base : Nat) (header : SectionHeader) : M
 
 /-- Why Windows would not map a section as the model does, or nothing: its address must be on a
 page, its bytes must lie in the file and it must lie below `2^47` at the base. -/
-def sectionProblem (file : List UInt8) (base : Nat) (header : SectionHeader) : Option String :=
+@[expose] public def sectionProblem (file : List UInt8) (base : Nat) (header : SectionHeader) : Option String :=
   if header.virtualAddress % pageSize ≠ 0 then some "a section does not start on a page"
   else
     if file.length < header.rawPointer + min header.virtualSize header.rawSize then
@@ -61,16 +59,15 @@ def sectionProblem (file : List UInt8) (base : Nat) (header : SectionHeader) : O
 
 /-- The shapes of an import descriptor, whose key is its name, and of an entry of a lookup
 table. -/
-def descriptorShape : RecordShape :=
+@[expose] public def descriptorShape : RecordShape :=
   { size := 20, key := 12, width := 4 }
 
-@[inherit_doc descriptorShape]
-def lookupShape : RecordShape :=
+@[inherit_doc descriptorShape, expose] public def lookupShape : RecordShape :=
   { size := 8, key := 0, width := 8 }
 
 /-- What reading the imports looks at: the bytes of the import section, its address, and the
 addresses of the code and of the import address table. This is data. -/
-structure ImportView where
+public structure ImportView where
   /-- the import section's bytes in the file, from its start to the file's end -/
   bytes : List UInt8
   /-- the import section's address relative to the image's -/
@@ -84,7 +81,7 @@ structure ImportView where
 table, named by its hint/name entry, with its word the entry's place in the descriptor's import
 address table and its thunk as far into the code as the word is into the import address table.
 An import by ordinal is refused. -/
-def ImportView.descriptor (view : ImportView) (offset : Nat) : Except String (List ImageImport) :=
+@[expose] public def ImportView.descriptor (view : ImportView) (offset : Nat) : Except String (List ImageImport) :=
   do
   let lookup : Nat := readLe view.bytes offset 4 - view.base
   let library : String ← readName view.bytes (readLe view.bytes (offset + 12) 4 - view.base)
@@ -98,7 +95,7 @@ def ImportView.descriptor (view : ImportView) (offset : Nat) : Except String (Li
       pure { library, symbol, thunk := view.codeBase + (slot - view.iat), slot }
 
 /-- The imports of every descriptor of the import section, from its start. -/
-def ImportView.imports (view : ImportView) : Except String (List ImageImport) := do
+@[expose] public def ImportView.imports (view : ImportView) : Except String (List ImageImport) := do
   let count : Nat := countRecords descriptorShape view.bytes view.bytes.length 0
   let each : List (List ImageImport) ← (List.range count).mapM fun i => view.descriptor (20 * i)
   pure each.flatten
@@ -108,7 +105,7 @@ must be a PE32+ executable image for x86-64 marked `DYNAMIC_BASE`, its sections 
 `sectionProblem` and not overlap each other or the stack, its import directory must start a
 section, the base must be a multiple of 64 KiB, the stack must pass `checkStack 8` and fit in the
 stack the executable commits, and the standard streams' handles must be three distinct ones. -/
-def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
+@[expose] public def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
   if readLe file 0 2 ≠ 0x5A4D then
     throw "not an MZ file"
   let pe : Nat := readLe file 0x3C 4
@@ -156,7 +153,7 @@ def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
 the `i`-th thunk `thunkSize * i` bytes into the code's segment, the first, and the `i`-th word
 `8 * i` bytes into the first segment of data, both inside their segments' bytes, with names that
 have no zero byte. -/
-def importsFit (image : Image) : Bool :=
+@[expose] public def importsFit (image : Image) : Bool :=
   match image.segments, image.segments.find? (·.kind = .data) with
   | code :: _, some data =>
     !image.imports.isEmpty &&
@@ -175,7 +172,7 @@ x86-64 whose first segment holds code, each segment starts on a page before the 
 and has as many file bytes as it occupies in memory, none for uninitialized data, the numbers of
 the headers and of the section headers fit their fields, the image and the file fit in 32 bits,
 the headers fit in the first page, and the imports fit. -/
-def imageFits (image : Image) : Bool :=
+@[expose] public def imageFits (image : Image) : Bool :=
   match image.segments with
   | [] => false
   | first :: _ =>
@@ -194,13 +191,13 @@ def imageFits (image : Image) : Bool :=
 
 /-- The functions every executable imports from kernel32: the standard streams' handles, reading
 and writing a file, and ending the process. -/
-def kernel32Imports : List Linker.DynImport :=
+@[expose] public def kernel32Imports : List Linker.DynImport :=
   ["GetStdHandle", "ReadFile", "WriteFile", "ExitProcess"].map fun symbol =>
     { library := "KERNEL32.dll", symbol }
 
 /-- The options of a link for Windows: x86-64, the imports of kernel32, the runtime's objects
 `prelude`, 4 KiB pages, position independent, from the page after the headers. -/
-def linkOptions (prelude : List Object) (opts : Linker.LinkOptions) : Linker.LinkOptions :=
+@[expose] public def linkOptions (prelude : List Object) (opts : Linker.LinkOptions) : Linker.LinkOptions :=
   { opts with
     machine := .x86_64, imports := kernel32Imports, prelude, pageSize := pageSize, base := pageSize,
     positionIndependent := true }
@@ -213,7 +210,7 @@ namespace Millipede
 COFF objects, Millipede's linker with the thunks of kernel32's functions and the runtime, which
 refuses an image that does not fit a PE executable, the PE writer and the loader model of
 Windows, which calls the entry and so leaves the stack pointer 8 above a multiple of 16. -/
-def ObjectFormat.pe (prelude : List Obj.Object) : ObjectFormat where
+@[expose] public def ObjectFormat.pe (prelude : List Obj.Object) : ObjectFormat where
   name := "PE32+"
   writeObject := Coff.relocatableBytes
   readObject := Coff.readRelocatable

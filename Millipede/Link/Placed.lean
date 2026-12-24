@@ -26,8 +26,6 @@ target: each module's functions placed by `fn_placed` in the unit's object, the 
 the units as the symbols' signatures, stacks and costs, and the reactor at the entry.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 open Millipede.Obj Millipede.Linker Millipede.Loader
@@ -37,7 +35,7 @@ open Millipede.Backend (CodePiece FnPlaced PlacedFn Placement placeObject)
 
 /-- An object of assembled functions holds each of them as `FnPlaced` says, when the target's
 assembled code has relocations that fit it. -/
-theorem placeObject_fn_of {L : LinkTarget} (proved : L.Facts)
+public theorem placeObject_fn_of {L : LinkTarget} (proved : L.Facts)
     {assembled : List (String × Backend.AsmOut)} {externs : List String} {obj : Obj.Object}
     (ok : placeObject L.textLayout assembled externs = .ok obj)
     (assembledOk : ∀ item ∈ assembled, ∃ instrs, L.assemble instrs = .ok item.2) {name : String}
@@ -51,7 +49,7 @@ theorem placeObject_fn_of {L : LinkTarget} (proved : L.Facts)
 
 /-- The object of a module holds each of its functions, selected and assembled, as `FnPlaced`
 says. -/
-theorem emitModule_fn {L : LinkTarget} (proved : L.Facts) {mod : Lin.Module (Lin.Loc L.Reg)}
+public theorem emitModule_fn {L : LinkTarget} (proved : L.Facts) {mod : Lin.Module (Lin.Loc L.Reg)}
     {obj : Obj.Object} (emitted : L.toolchain.emit mod = .ok obj) {f : Lin.Fn (Lin.Loc L.Reg)}
     (member : f ∈ mod.fns) :
     ∃ (instrs : List L.Instr) (asm : Backend.AsmOut),
@@ -141,7 +139,7 @@ theorem foldlM_patchAll {α β : Type} {step : List UInt8 → α → Option (Lis
 /-- A link of objects into an image and the state the loader starts the image in, with the
 resolution of the objects' symbols and what the loader checked of its mappings. This is a mix:
 the first six fields are data, the rest proofs. -/
-structure LoadedLink where
+public structure LoadedLink where
   /-- the linked objects, in order -/
   objects : List Obj.Object
   /-- what the linker was asked to produce -/
@@ -175,7 +173,7 @@ namespace LoadedLink
 variable (l : LoadedLink)
 
 /-- The address the loader adds to every address of the image. -/
-def bias : Nat :=
+@[expose] public def bias : Nat :=
   if l.image.positionIndependent then l.config.loadBias else 0
 
 /-- The bias is a multiple of the page size, because it is zero or the configuration's. -/
@@ -186,11 +184,11 @@ theorem bias_aligned : l.bias % Elf.pageSize = 0 := by
   · rfl
 
 /-- The address of a symbol in the loaded image: its export's, moved by the bias. -/
-def symbolAddr (sym : String) : Option Nat :=
+@[expose] public def symbolAddr (sym : String) : Option Nat :=
   (l.resolution.exports.find? fun ex => decide (ex.name = sym)).map (l.bias + ·.addr)
 
 /-- The code of a loaded image: every part of each segment of code, at its address. -/
-def textCode : List CodePiece :=
+@[expose] public def textCode : List CodePiece :=
   (l.image.segments.filter (·.kind == .text)).flatMap fun seg =>
     (List.range (seg.bytes.length + 1)).flatMap fun low =>
       (List.range (seg.bytes.length + 1 - low)).map fun count =>
@@ -206,7 +204,7 @@ theorem mem_textCode {seg : Segment} (segMem : seg ∈ l.image.segments) (text :
   exact ⟨seg, ⟨segMem, by simp [text]⟩, low, by omega, count, by omega, rfl⟩
 
 /-- The loader maps each segment of the image at the bias, over the background, and the stack. -/
-theorem loaded_eq :
+public theorem loaded_eq :
     l.loaded =
       Loaded.ofSegments l.config (l.image.segments.map (imageMapping l.bias))
         (l.bias + l.image.entry) := by
@@ -216,7 +214,7 @@ theorem loaded_eq :
 
 /-- Where the loader maps a segment of the image: its mapping is one of the loaded state's, it
 covers the segment's bytes and ends at or below `2^47`, and memory holds the segment's bytes. -/
-theorem segment_mapped {seg : Segment} (segMem : seg ∈ l.image.segments) :
+public theorem segment_mapped {seg : Segment} (segMem : seg ∈ l.image.segments) :
     imageMapping l.bias seg ∈ l.loaded.mappings ∧
       seg.bytes.length ≤ seg.memSize ∧
       l.bias + seg.vaddr + seg.memSize ≤ 2 ^ 47 ∧
@@ -252,7 +250,7 @@ theorem segment_mapped {seg : Segment} (segMem : seg ∈ l.image.segments) :
 /-- **The loaded image holds its code as `CodeIn` says**: each piece is a part of a segment of
 code, which memory holds at its address, the loader maps executable, and no mapping the machine
 may write overlaps, because the mappings are disjoint. -/
-theorem textCode_in {L : LinkTarget} {env : L.Env}
+public theorem textCode_in {L : LinkTarget} {env : L.Env}
     (executable :
       ∀ addr count,
         L.executable env addr count =
@@ -299,7 +297,7 @@ theorem textCode_in {L : LinkTarget} {env : L.Env}
 /-- Where the loaded image has a function: its symbol's address, a multiple of the functions'
 alignment, a piece of the image's code that holds the function's bytes patched as `patchedBytes`
 patches them where the image places its symbols. This is proof-only evidence. -/
-structure FnAt (l : LoadedLink) (alignment : Nat) (fn : PlacedFn) (addr : Nat)
+public structure FnAt (l : LoadedLink) (alignment : Nat) (fn : PlacedFn) (addr : Nat)
     (bytes : List UInt8) : Prop where
   /-- the function's symbol is at the address -/
   symbol : l.symbolAddr fn.name = some addr
@@ -323,7 +321,7 @@ part of the patched section is its bytes patched by its own fixes, by `window_pa
 field the linker writes is the one `patchedBytes` writes, because the bias moves the symbol and
 the field's place alike. The address is the bias, a multiple of the page size, plus the section's
 address, a multiple of its alignment by `placeRun_aligned`, plus the function's offset. -/
-theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : Obj.Object} {fn : PlacedFn}
+public theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : Obj.Object} {fn : PlacedFn}
     (found : l.objects[position]? = some obj) (placed : FnPlaced layout obj fn)
     (relocsOk :
       ∀ reloc ∈ fn.asm.relocs,
@@ -510,7 +508,7 @@ end LoadedLink
 the reactor's signature, the reactor's object, the image of the units' objects and the reactor's,
 the stack of the code and the program's bounds. This is a mix: the first three fields are data, the
 rest proofs. -/
-structure LinuxLinked (L : LinkTarget) (units : List CompiledUnit) (entry : ProgramEntry)
+public structure LinuxLinked (L : LinkTarget) (units : List CompiledUnit) (entry : ProgramEntry)
     (built : Build) where
   /-- the declaration of `init` -/
   init : Core.Decl
@@ -625,7 +623,7 @@ theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : Pr
 setting of the modules' theorems, whose machine is the run's and whose meanings are the source's,
 each module placed as `UnitPlaced` says, and the reactor's code, its placement and the bounds of
 `init` and `step`. This is a mix of data and proofs. -/
-structure ProgramBuilt (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep) where
+public structure ProgramBuilt (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep) where
   /-- the setting of the modules' theorems -/
   program : ProgramCode L
   /-- its machine is the run's -/
@@ -695,7 +693,7 @@ structure ProgramBuilt (L : LinkTarget) (run : HeadlineRun) (steps : List Compil
 the C units' objects, the units' and the reactor's, what the link of a Linux target gives, the
 program's compiles, the distinct symbols of its units and the C units, which declare nothing. This
 is a mix: the first two fields are data, the rest proofs. -/
-structure RunLink (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep) where
+public structure RunLink (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep) where
   /-- the link and the load -/
   link : LoadedLink
   /-- what the link of a Linux target gives -/
@@ -730,7 +728,7 @@ variable {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
 /-- The program a run links: its machine, the code of the loaded image, the addresses of the
 exports, and the signatures, stacks and costs of the units' declarations, where a symbol no unit
 declares, a C function, may use the stack of its return address. -/
-def program (link : RunLink L run steps) : ProgramCode L where
+@[expose] public def program (link : RunLink L run steps) : ProgramCode L where
   hbits := link.hbits
   env := run.env L
   code := link.link.textCode
@@ -777,7 +775,7 @@ theorem symbolAddr_eq (link : RunLink L run steps) (sym : String) :
 variable {link : RunLink L run steps}
 
 /-- The program's code is placed in the loaded memory, on the run's machine. -/
-theorem codeIn (link : RunLink L run steps) (linked : run.CLinked L) :
+public theorem codeIn (link : RunLink L run steps) (linked : run.CLinked L) :
     L.CodeIn (run.env L) run.loaded.memory link.program.code := by
   have placed :=
     link.link.textCode_in (L := L) (env := run.env L)
@@ -898,7 +896,7 @@ and the loader starts the image in its state, by `elf_verified`, so `fn_placed` 
 of each unit's object and the reactor's code at their symbols' addresses, the reactor's at the entry
 symbol, which is the loader's entry. The stacks of `init` and `step` are within the code's stack,
 which fits the loader's stack region, and within the stack bound when there is one. -/
-theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
+public theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
     (assumptions : run.Assumptions L.target) (linked : run.CLinked L) {steps : List CompileStep}
     (compiles : Steps L.toolchain run.units steps) (h64 : L.wordBits = 64) :
     Nonempty (ProgramBuilt L run steps) := by

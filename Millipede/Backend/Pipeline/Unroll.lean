@@ -14,8 +14,6 @@ showing that every accepted rewriting keeps what `fn` returns (`Opt.Keeps`) toge
 charged `tick` cost. `pass` exposes the validated optimiser pass with its growth cap.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend.Unroll
 
 open Millipede.Lin
@@ -422,7 +420,7 @@ private theorem rel_sim (ctx : LoopCtx width pre lp post unrolled)
 end LoopSim
 
 /-- Replacing one safe loop slice by its validated unrolling keeps every return and cost. -/
-theorem replaceLoop_keeps {width : Nat} {fn : Fn Nat} {pre : List (Instr Nat)} {lp : Loop}
+private theorem replaceLoop_keeps {width : Nat} {fn : Fn Nat} {pre : List (Instr Nat)} {lp : Loop}
     {post unrolled : List (Instr Nat)} (hPost : ∃ tail, post = .label lp.lExit :: tail)
     (hSafe : LoopSafe width pre lp post) (hNodupOld : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup)
     (hNodupU : (labelsOf unrolled).Nodup)
@@ -450,7 +448,7 @@ private theorem nodup_splice {α : Type} {a b c d : List α} (hOld : (a ++ b ++ 
   · exact hOld.2.2 x (List.mem_append_left b hxa) x hxc rfl
   · exact hFresh x hxd (by simp [hxc])
 
-theorem checkLoopStep_sound {width : Nat} {fn : Fn Nat} {done : List (Instr Nat)} {lp : Loop}
+private theorem checkLoopStep_sound {width : Nat} {fn : Fn Nat} {done : List (Instr Nat)} {lp : Loop}
     {post unrolled : List (Instr Nat)} (hPost : ∃ tail, post = .label lp.lExit :: tail)
     (hNodupOld : (labelsOf (done ++ lp.toInstrs ++ post)).Nodup)
     (h : checkLoopStep width done lp post unrolled = .ok ()) :
@@ -468,7 +466,7 @@ theorem checkLoopStep_sound {width : Nat} {fn : Fn Nat} {done : List (Instr Nat)
     nodup_splice hNodupOld hnodupU fun x hx hm =>
       (hfresh x hx).1 (by simpa [labelsOf_append] using hm)
 
-theorem checkFrom_keeps {width : Nat} {fn : Fn Nat} (done : List (Instr Nat)) :
+private theorem checkFrom_keeps {width : Nat} {fn : Fn Nat} (done : List (Instr Nat)) :
     ∀ (oldRest newRest : List (Instr Nat)),
       (labelsOf (done ++ oldRest)).Nodup →
         checkFrom width done oldRest newRest = .ok () →
@@ -513,7 +511,7 @@ decreasing_by
   · exact parseLoop_length_lt hParse
 
 /-- Every code accepted by `checkUnroll` keeps what `fn` returns (`Opt.Keeps`). -/
-theorem checkUnroll_sound {width : Nat} {fn : Fn Nat} {code' : List (Instr Nat)}
+public theorem checkUnroll_sound {width : Nat} {fn : Fn Nat} {code' : List (Instr Nat)}
     (h : checkUnroll width fn code' = .ok ()) : Opt.Keeps width fn (Opt.withCode fn code') := by
   unfold checkUnroll at h
   split at h
@@ -523,7 +521,7 @@ theorem checkUnroll_sound {width : Nat} {fn : Fn Nat} {code' : List (Instr Nat)}
     exact checkFrom_keeps [] fn.code code' (by simpa using hnodup) h
 
 /-- Unrolling small loops with constant bounds as a validated optimiser pass. -/
-def pass (width : Nat) : Opt.Pass width where
+@[expose] public def pass (width : Nat) : Opt.Pass width where
   name := "unroll"
   run fn := unrollCode width fn.code
   trust := .validated (checkUnroll width) fun _ _ h => checkUnroll_sound h

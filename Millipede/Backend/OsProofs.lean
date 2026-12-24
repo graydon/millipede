@@ -22,8 +22,6 @@ cycle-cost rank. `callServiceFn_sound` shows that under `ServiceSettingsAgree`, 
 function with the same step count and returned outcome, by the one-step simulation `step_callService`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 open Millipede.Lin
@@ -33,12 +31,12 @@ open Bytes (bind_eq_ok)
 
 /-- Lower every system call in a Lin function through `table`, matching the per-function step of
 `Backend.callServices`. -/
-def callServiceFn (table : List (Nat × String)) (fn : Lin.Fn Nat) : Except String (Lin.Fn Nat) := do
+public def callServiceFn (table : List (Nat × String)) (fn : Lin.Fn Nat) : Except String (Lin.Fn Nat) := do
   pure { fn with code := ← fn.code.mapM (callService table) }
 
 /-- When `os.serviceCalls` holds `table`, `callServices` maps `callServiceFn table` over `mod.fns`
 and appends any newly referenced service symbols to `mod.externs`. -/
-theorem callServices_some {os : Os} {table : List (Nat × String)}
+private theorem callServices_some {os : Os} {table : List (Nat × String)}
     (services : os.serviceCalls = some table) (mod : Lin.Module Nat) :
     callServices os mod =
       (mod.fns.mapM (callServiceFn table)).map fun fns =>
@@ -68,13 +66,13 @@ private theorem mapM_length_ok {α β ε : Type} {f : α → Except ε β} :
     simp [mapM_length_ok restOk]
 
 /-- Mapping `callServiceFn table` over a list of functions keeps its length. -/
-theorem callServiceFn_mapM_length {table : List (Nat × String)} {fns fns' : List (Lin.Fn Nat)}
+private theorem callServiceFn_mapM_length {table : List (Nat × String)} {fns fns' : List (Lin.Fn Nat)}
     (ok : fns.mapM (callServiceFn table) = .ok fns') : fns'.length = fns.length :=
   mapM_length_ok ok
 
 /-- Mapping `callServiceFn table` over a list of functions keeps each index and relates the
 functions at corresponding positions by `callServiceFn`. -/
-theorem callServiceFn_mapM_getElem? {table : List (Nat × String)} {fns fns' : List (Lin.Fn Nat)}
+private theorem callServiceFn_mapM_getElem? {table : List (Nat × String)} {fns fns' : List (Lin.Fn Nat)}
     (ok : fns.mapM (callServiceFn table) = .ok fns') {index : Nat} {fn : Lin.Fn Nat}
     (found : fns[index]? = some fn) :
     ∃ fn', fns'[index]? = some fn' ∧ callServiceFn table fn = .ok fn' :=
@@ -83,7 +81,7 @@ theorem callServiceFn_mapM_getElem? {table : List (Nat × String)} {fns fns' : L
 /-- When `callServices` succeeds with `os.serviceCalls` equal to `some table`, it keeps the
 module name, maps `callServiceFn table` over `mod.fns`, keeps the function count and relates each
 index by `callServiceFn`. -/
-theorem callServices_ok {os : Os} {table : List (Nat × String)}
+public theorem callServices_ok {os : Os} {table : List (Nat × String)}
     (services : os.serviceCalls = some table) {mod mod' : Lin.Module Nat}
     (ok : callServices os mod = .ok mod') :
     mod'.name = mod.name ∧
@@ -101,7 +99,7 @@ theorem callServices_ok {os : Os} {table : List (Nat × String)}
     exact ⟨rfl, rfl, mapM_length_ok mapped, fun _ _ found => Linker.mapM_ok_getElem? mapped found⟩
 
 /-- When `callServiceFn` succeeds, `fn'` keeps `fn` except for its rewritten instruction list. -/
-theorem callServiceFn_code {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
+private theorem callServiceFn_code {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') :
     ∃ code', fn.code.mapM (callService table) = .ok code' ∧ fn' = { fn with code := code' } := by
   simp only [callServiceFn, bind_eq_ok, pure, Except.pure, Except.ok.injEq] at ok
@@ -109,49 +107,49 @@ theorem callServiceFn_code {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
   exact ⟨code', mapped, rfl⟩
 
 /-- `callServiceFn` keeps the function's symbol name. -/
-theorem callServiceFn_name {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
+public theorem callServiceFn_name {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn'.name = fn.name := by
   obtain ⟨_, _, rfl⟩ := callServiceFn_code ok; rfl
 
 /-- `callServiceFn` keeps the function's parameter slots. -/
-theorem callServiceFn_params {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
+public theorem callServiceFn_params {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn'.params = fn.params := by
   obtain ⟨_, _, rfl⟩ := callServiceFn_code ok; rfl
 
 /-- `callServiceFn` keeps the function's result word count. -/
-theorem callServiceFn_results {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
+public theorem callServiceFn_results {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn'.results = fn.results := by
   obtain ⟨_, _, rfl⟩ := callServiceFn_code ok; rfl
 
 /-- `callServiceFn` keeps the byte size of the function's data block. -/
-theorem callServiceFn_dataBytes {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
+public theorem callServiceFn_dataBytes {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn'.dataBytes = fn.dataBytes := by
   obtain ⟨_, _, rfl⟩ := callServiceFn_code ok; rfl
 
 /-- `callServiceFn` keeps the function's stack slot count. -/
-theorem callServiceFn_stackSlots {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
+private theorem callServiceFn_stackSlots {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn'.stackSlots = fn.stackSlots := by
   obtain ⟨_, _, rfl⟩ := callServiceFn_code ok; rfl
 
 /-- `callServiceFn` keeps whether the function's result goes through a hidden pointer. -/
-theorem callServiceFn_hiddenResult {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
+public theorem callServiceFn_hiddenResult {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn'.hiddenResult = fn.hiddenResult := by
   obtain ⟨_, _, rfl⟩ := callServiceFn_code ok; rfl
 
 /-- `callServiceFn` keeps the function's hidden-result callees. -/
-theorem callServiceFn_hiddenCalls {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
+public theorem callServiceFn_hiddenCalls {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn'.hiddenCalls = fn.hiddenCalls := by
   obtain ⟨_, _, rfl⟩ := callServiceFn_code ok; rfl
 
 /-- `callServiceFn` keeps the length of the instruction list. -/
-theorem callServiceFn_code_length {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
+private theorem callServiceFn_code_length {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn'.code.length = fn.code.length := by
   obtain ⟨_, mapped, rfl⟩ := callServiceFn_code ok
   exact mapM_length_ok mapped
 
 /-- Each instruction of `fn` corresponds at the same index to the instruction `callService` gives
 in `fn'`. -/
-theorem callServiceFn_code_getElem? {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
+public theorem callServiceFn_code_getElem? {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') {pc : Nat} {instr : Instr Nat}
     (found : fn.code[pc]? = some instr) :
     ∃ instr', fn'.code[pc]? = some instr' ∧ callService table instr = .ok instr' := by
@@ -160,7 +158,7 @@ theorem callServiceFn_code_getElem? {table : List (Nat × String)} {fn fn' : Lin
 
 /-- Each instruction of `fn'` comes from an instruction at the same index of `fn` through
 `callService`. -/
-theorem callServiceFn_code_getElem?_rev {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
+private theorem callServiceFn_code_getElem?_rev {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') {pc : Nat} {instr' : Instr Nat}
     (found : fn'.code[pc]? = some instr') :
     ∃ instr, fn.code[pc]? = some instr ∧ callService table instr = .ok instr' := by
@@ -173,7 +171,7 @@ theorem callServiceFn_code_getElem?_rev {table : List (Nat × String)} {fn fn' :
 /-- Any instruction accepted by `callService` is either a constant-number `syscall` of the
 expected arity turned into a `call` of the symbol in `table`, or a non-`syscall` instruction
 kept unchanged. -/
-theorem callService_ok {table : List (Nat × String)} {instr instr' : Instr Nat}
+public theorem callService_ok {table : List (Nat × String)} {instr instr' : Instr Nat}
     (ok : callService table instr = .ok instr') :
     (∃ number symbol args dst,
         instr = .syscall (.imm number :: args) dst ∧
@@ -215,7 +213,7 @@ theorem callService_ok {table : List (Nat × String)} {instr instr' : Instr Nat}
     exact Or.inr ⟨(fun _ _ h => by cases h), ok.symm⟩
 
 /-- `callServiceFn` keeps the label sequence of the function's code. -/
-theorem callServiceFn_labels {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
+private theorem callServiceFn_labels {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn.code.map labelOf = fn'.code.map labelOf := by
   refine List.ext_getElem? fun pc => ?_
   simp only [List.getElem?_map]
@@ -228,13 +226,13 @@ theorem callServiceFn_labels {table : List (Nat × String)} {fn fn' : Lin.Fn Nat
       simp [found', labelOf]
 
 /-- `callServiceFn` resolves every label at the same index. -/
-theorem callServiceFn_findLabel {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
+public theorem callServiceFn_findLabel {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') (label : Nat) :
     findLabel fn'.code label = findLabel fn.code label :=
   (findLabel_congr (callServiceFn_labels ok) label).symm
 
 /-- `callServiceFn` preserves any valid cycle-cost ranking `Lin.Ranked`. -/
-theorem callServiceFn_ranked {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
+private theorem callServiceFn_ranked {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') {rank : Nat → Nat} {span : Nat}
     (ranked : Ranked fn.code rank span) : Ranked fn'.code rank span
     where
@@ -262,7 +260,7 @@ theorem callServiceFn_ranked {table : List (Nat × String)} {fn fn' : Lin.Fn Nat
 
 /-- What a run of a Lin function before and after `callServiceFn` requires of the source and target
 settings. This is proof-only evidence. -/
-structure ServiceSettingsAgree {wordBits : Nat} (table : List (Nat × String))
+private structure ServiceSettingsAgree {wordBits : Nat} (table : List (Nat × String))
     (Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop)
     (src dst : Setting Nat wordBits) : Prop where
   /-- both settings place the frame's data block at the same address -/
@@ -286,7 +284,7 @@ structure ServiceSettingsAgree {wordBits : Nat} (table : List (Nat × String))
 /-- Two settings differing only in `calls` agree whenever the source destroys no frame slot,
 `calls'` agrees with `src.calls` on non-service symbols, and `calls'` implements every table entry
 under `Allowed`. -/
-theorem ServiceSettingsAgree.withCalls {wordBits : Nat} {table : List (Nat × String)}
+private theorem ServiceSettingsAgree.withCalls {wordBits : Nat} {table : List (Nat × String)}
     {Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop}
     {src : Setting Nat wordBits} {calls' : CallEnv wordBits}
     (srcKeeps : ∀ slot, src.clobbered slot = false)
@@ -303,7 +301,7 @@ theorem ServiceSettingsAgree.withCalls {wordBits : Nat} {table : List (Nat × St
 
 /-- Every system call executed during the first `steps` steps of running `fn` on `call` under
 `setting` satisfies `Allowed`. This is proof-only evidence. -/
-def SyscallsAllowed {wordBits : Nat}
+private def SyscallsAllowed {wordBits : Nat}
     (Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop)
     (setting : Setting Nat wordBits) (fn : Fn Nat) (call : CallInputs wordBits) (steps : Nat) :
     Prop :=
@@ -428,7 +426,7 @@ private theorem runSteps_callService {wordBits : Nat} {table : List (Nat × Stri
 implements each `(num, sym)` in `table` under `Allowed`, and `fn` calls no service symbol directly,
 every terminating `Lin.Fn.run` of `fn` whose executed syscalls satisfy `Allowed` is matched by
 `Lin.Fn.run` of `fn'` with the same outcome, cost and step count. -/
-theorem callServiceFn_sound {wordBits : Nat}
+private theorem callServiceFn_sound {wordBits : Nat}
     (Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop)
     {table : List (Nat × String)} {fn fn' : Fn Nat} (ok : callServiceFn table fn = .ok fn')
     {src dst : Setting Nat wordBits} (agree : ServiceSettingsAgree table Allowed src dst)
@@ -452,7 +450,7 @@ theorem callServiceFn_sound {wordBits : Nat}
 
 /-- When `fn` returns `out` under `src` and every step-bounded execution returning `out` satisfies
 `Allowed`, `fn'` returns `out` under `dst` as well. -/
-theorem callServiceFn_runs {wordBits : Nat}
+private theorem callServiceFn_runs {wordBits : Nat}
     (Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop)
     {table : List (Nat × String)} {fn fn' : Fn Nat} (ok : callServiceFn table fn = .ok fn')
     {src dst : Setting Nat wordBits} (agree : ServiceSettingsAgree table Allowed src dst)

@@ -20,15 +20,13 @@ every execution runs in lockstep with identical machine state (`vals`, `mem`, `w
 `calls`).
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend.Rotate
 
 open Millipede.Lin
 open Millipede.Flat (BinOp)
 
 /-- Symbolic shift/rotate expressions built from a tracked 32-bit slot. -/
-inductive RotExpr where
+public inductive RotExpr where
   /-- `src <<< k`, with `0 < k < 32` and `src < 2 ^ 32` -/
   | shl32 (src : Nat) (k : Nat)
   /-- `src >>> k`, with `0 < k < 32` and `src < 2 ^ 32` -/
@@ -38,11 +36,11 @@ inductive RotExpr where
   deriving DecidableEq, Repr
 
 /-- The source slot referenced by a tracked `RotExpr`. -/
-def RotExpr.src : RotExpr → Nat
+@[expose] public def RotExpr.src : RotExpr → Nat
   | .shl32 s _ | .shr32 s _ | .borRot s _ => s
 
 /-- Per-block state tracking slots `< 2 ^ 32` and pending shift/or expressions. -/
-structure RotState where
+public structure RotState where
   /-- slots whose word is known below `2 ^ 32` -/
   u32 : List Nat := []
   /-- association list from slots to their tracked shift/or expression -/
@@ -50,27 +48,27 @@ structure RotState where
   deriving Inhabited
 
 /-- Look up a tracked expression for slot `s`. -/
-def lookupExpr (exprs : List (Nat × RotExpr)) (s : Nat) : Option RotExpr :=
+@[expose] public def lookupExpr (exprs : List (Nat × RotExpr)) (s : Nat) : Option RotExpr :=
   (exprs.find? (·.1 == s)).map (·.2)
 
 /-- Remove every fact mentioning `dst` (as defined slot or as expression source). -/
-def RotState.kill (st : RotState) (dst : Nat) : RotState :=
+@[expose] public def RotState.kill (st : RotState) (dst : Nat) : RotState :=
   { u32 := st.u32.filter (· != dst)
     exprs := st.exprs.filter fun p => p.1 != dst && p.2.src != dst }
 
 /-- Whether an operand is statically known to fit in 32 bits (`< 2 ^ 32`). -/
-def u32Op (st : RotState) : Operand Nat → Bool
+@[expose] public def u32Op (st : RotState) : Operand Nat → Bool
   | .imm m => m < 2 ^ 32
   | .loc s => st.u32.contains s
 
 /-- Match `s & 0xffffffff` or `0xffffffff & s`, returning `s`. -/
-def matchLow32 (lhs rhs : Operand Nat) : Option Nat :=
+@[expose] public def matchLow32 (lhs rhs : Operand Nat) : Option Nat :=
   match lhs, rhs with
   | .loc s, .imm m | .imm m, .loc s => if m == 2 ^ 32 - 1 then some s else none
   | _, _ => none
 
 /-- Match an expression `(s1 | s2)` as a 32-bit rotate of some `x` left by `k`. -/
-def matchBorRot (st : RotState) (lhs rhs : Operand Nat) : Option (Nat × Nat) :=
+@[expose] public def matchBorRot (st : RotState) (lhs rhs : Operand Nat) : Option (Nat × Nat) :=
   match lhs, rhs with
   | .loc a, .loc b =>
     match lookupExpr st.exprs a, lookupExpr st.exprs b with
@@ -80,7 +78,7 @@ def matchBorRot (st : RotState) (lhs rhs : Operand Nat) : Option (Nat × Nat) :=
   | _, _ => none
 
 /-- Whether a `bin` instruction's output fits in 32 bits under `st`. -/
-def binIsU32 (width : Nat) (st : RotState) (op : BinOp) (lhs rhs : Operand Nat) : Bool :=
+@[expose] public def binIsU32 (width : Nat) (st : RotState) (op : BinOp) (lhs rhs : Operand Nat) : Bool :=
   match op with
   | .rol32 | .eq | .ne | .ult | .ule | .slt | .sle => true
   | .band => u32Op st lhs || u32Op st rhs
@@ -92,7 +90,7 @@ def binIsU32 (width : Nat) (st : RotState) (op : BinOp) (lhs rhs : Operand Nat) 
   | _ => false
 
 /-- Symbolic expression produced by `bin dst op lhs rhs`, if it begins or joins a rotate. -/
-def binExpr (st : RotState) (dst : Nat) (op : BinOp) (lhs rhs : Operand Nat) : Option RotExpr :=
+@[expose] public def binExpr (st : RotState) (dst : Nat) (op : BinOp) (lhs rhs : Operand Nat) : Option RotExpr :=
   match op, lhs, rhs with
   | .shl, .loc x, .imm k =>
     if 0 < k && k < 32 && st.u32.contains x && dst != x then some (.shl32 x k) else none
@@ -105,7 +103,7 @@ def binExpr (st : RotState) (dst : Nat) (op : BinOp) (lhs rhs : Operand Nat) : O
   | _, _, _ => none
 
 /-- Match `dst := t & 0xffffffff` where `t` holds a tracked `borRot x k`. -/
-def matchRot (st : RotState) (op : BinOp) (lhs rhs : Operand Nat) : Option (Nat × Nat) :=
+@[expose] public def matchRot (st : RotState) (op : BinOp) (lhs rhs : Operand Nat) : Option (Nat × Nat) :=
   if op == .band then
     (matchLow32 lhs rhs).bind fun s =>
       match lookupExpr st.exprs s with
@@ -114,7 +112,7 @@ def matchRot (st : RotState) (op : BinOp) (lhs rhs : Operand Nat) : Option (Nat 
   else none
 
 /-- Rewrite one instruction under `st` (when `32 ≤ width`) and produce the next `RotState`. -/
-def stepInstr (width : Nat) (st : RotState) (instr : Instr Nat) : Instr Nat × RotState :=
+@[expose] public def stepInstr (width : Nat) (st : RotState) (instr : Instr Nat) : Instr Nat × RotState :=
   match instr with
   | .tick _ | .store .. | .storeIdx .. => (instr, st)
   | .label _ | .call .. | .syscall .. | .jmp _ | .jnz .. | .jcmp .. | .ret _ => (instr, {})
@@ -143,36 +141,36 @@ def stepInstr (width : Nat) (st : RotState) (instr : Instr Nat) : Instr Nat × R
             | none => st1.exprs })
 
 /-- Rewrite code forward from `st`, returning the rewritten instructions. -/
-def rewriteFrom (width : Nat) (st : RotState) : List (Instr Nat) → List (Instr Nat)
+@[expose] public def rewriteFrom (width : Nat) (st : RotState) : List (Instr Nat) → List (Instr Nat)
   | [] => []
   | instr :: rest =>
     let (instr', st') := stepInstr width st instr
     instr' :: rewriteFrom width st' rest
 
 /-- Run local 32-bit rotate fusion when target words are at least 32 bits wide. -/
-def rewriteCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
+@[expose] public def rewriteCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
   if 32 ≤ width then rewriteFrom width {} code else code
 
 /-- The `RotState` computed at instruction index `pc` starting from `st`. -/
-def stateAt (width : Nat) (st : RotState) : List (Instr Nat) → Nat → RotState
+@[expose] public def stateAt (width : Nat) (st : RotState) : List (Instr Nat) → Nat → RotState
   | [], _ => st
   | _, 0 => st
   | instr :: rest, pc + 1 => stateAt width (stepInstr width st instr).2 rest pc
 
 /-! ## Code structure lemmas -/
 
-theorem labelOf_stepInstr (width : Nat) (st : RotState) (instr : Instr Nat) :
+public theorem labelOf_stepInstr (width : Nat) (st : RotState) (instr : Instr Nat) :
     labelOf (stepInstr width st instr).1 = labelOf instr := by
   cases instr <;> simp only [stepInstr] <;>
     first
     | rfl
     | (split <;> rfl)
 
-theorem rewriteFrom_length (width : Nat) (st : RotState) (code : List (Instr Nat)) :
+public theorem rewriteFrom_length (width : Nat) (st : RotState) (code : List (Instr Nat)) :
     (rewriteFrom width st code).length = code.length := by
   induction code generalizing st <;> simp_all [rewriteFrom]
 
-theorem rewriteFrom_get (width : Nat) (st : RotState) (code : List (Instr Nat)) (pc : Nat)
+public theorem rewriteFrom_get (width : Nat) (st : RotState) (code : List (Instr Nat)) (pc : Nat)
     (instr : Instr Nat) (h : code[pc]? = some instr) :
     (rewriteFrom width st code)[pc]? =
       some (stepInstr width (stateAt width st code pc) instr).1 := by
@@ -184,15 +182,15 @@ theorem rewriteFrom_get (width : Nat) (st : RotState) (code : List (Instr Nat)) 
       cases h; rfl
     | succ pc => exact ih (stepInstr width st hd).2 pc h
 
-theorem rewriteFrom_labels (width : Nat) (st : RotState) (code : List (Instr Nat)) :
+public theorem rewriteFrom_labels (width : Nat) (st : RotState) (code : List (Instr Nat)) :
     (rewriteFrom width st code).map labelOf = code.map labelOf := by
   induction code generalizing st <;> simp_all [rewriteFrom, labelOf_stepInstr]
 
-theorem rewriteFrom_findLabel (width : Nat) (st : RotState) (code : List (Instr Nat)) (l : Nat) :
+public theorem rewriteFrom_findLabel (width : Nat) (st : RotState) (code : List (Instr Nat)) (l : Nat) :
     findLabel (rewriteFrom width st code) l = findLabel code l :=
   findLabel_congr (rewriteFrom_labels width st code) l
 
-theorem stateAt_succ (width : Nat) (st : RotState) (code : List (Instr Nat)) (pc : Nat)
+public theorem stateAt_succ (width : Nat) (st : RotState) (code : List (Instr Nat)) (pc : Nat)
     (instr : Instr Nat) (h : code[pc]? = some instr) :
     stateAt width st code (pc + 1) = (stepInstr width (stateAt width st code pc) instr).2 := by
   induction code generalizing st pc with
@@ -205,7 +203,7 @@ theorem stateAt_succ (width : Nat) (st : RotState) (code : List (Instr Nat)) (pc
 
 /-! ## Simulation -/
 
-theorem lookupExpr_mem {exprs : List (Nat × RotExpr)} {s : Nat} {e : RotExpr}
+private theorem lookupExpr_mem {exprs : List (Nat × RotExpr)} {s : Nat} {e : RotExpr}
     (h : lookupExpr exprs s = some e) : (s, e) ∈ exprs := by
   simp only [lookupExpr, Option.map_eq_some_iff] at h
   obtain ⟨⟨s', e'⟩, hfind, rfl⟩ := h
@@ -213,14 +211,14 @@ theorem lookupExpr_mem {exprs : List (Nat × RotExpr)} {s : Nat} {e : RotExpr}
   exact this ▸ List.mem_of_find?_eq_some hfind
 
 /-- When a tracked `RotExpr` holds of `val` under `vals`. -/
-def RotExpr.Holds {width : Nat} (vals : Nat → Word width) (val : Word width) : RotExpr → Prop
+@[expose] public def RotExpr.Holds {width : Nat} (vals : Nat → Word width) (val : Word width) : RotExpr → Prop
   | .shl32 x k => 0 < k ∧ k < 32 ∧ (vals x).toNat < 2 ^ 32 ∧ val = vals x <<< k
   | .shr32 x k => 0 < k ∧ k < 32 ∧ (vals x).toNat < 2 ^ 32 ∧ val = vals x >>> k
   | .borRot x k =>
     0 < k ∧ k < 32 ∧ (vals x).toNat < 2 ^ 32 ∧ val = (vals x <<< k) ||| (vals x >>> (32 - k))
 
 /-- Block invariant: every `u32` slot is below `2 ^ 32` and every expression in `exprs` holds. -/
-structure RotHold (width : Nat) (vals : Nat → Word width) (st : RotState) : Prop where
+public structure RotHold (width : Nat) (vals : Nat → Word width) (st : RotState) : Prop where
   w32 : 32 ≤ width
   u32 : ∀ s ∈ st.u32, (vals s).toNat < 2 ^ 32
   exprs : ∀ p ∈ st.exprs, p.2.Holds vals (vals p.1)
@@ -229,11 +227,11 @@ private theorem setVal_ne {width : Nat} (vals : Nat → Word width) {dst s : Nat
     (h : s ≠ dst) : setVal vals dst v s = vals s :=
   ite_eq_right h
 
-theorem RotHold.empty {width : Nat} (h32 : 32 ≤ width) (vals : Nat → Word width) :
+public theorem RotHold.empty {width : Nat} (h32 : 32 ≤ width) (vals : Nat → Word width) :
     RotHold width vals {} :=
   ⟨h32, (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
 
-theorem RotHold.kill {width : Nat} {vals : Nat → Word width} {st : RotState}
+public theorem RotHold.kill {width : Nat} {vals : Nat → Word width} {st : RotState}
     (hold : RotHold width vals st) (dst : Nat) (v : Word width) :
     RotHold width (setVal vals dst v) (st.kill dst) := by
   refine ⟨hold.w32, fun s hs => ?_, fun p hp => ?_⟩
@@ -244,7 +242,7 @@ theorem RotHold.kill {width : Nat} {vals : Nat → Word width} {st : RotState}
     cases he : p.2 <;> simp only [RotExpr.src, he] at hp <;>
       simpa only [he, RotExpr.Holds, setVal_ne vals v hp.2.2] using hold.exprs p hp.1
 
-theorem u32Op_lt {width : Nat} {vals : Nat → Word width} {st : RotState}
+private theorem u32Op_lt {width : Nat} {vals : Nat → Word width} {st : RotState}
     (hold : RotHold width vals st) {op : Operand Nat} (h : u32Op st op = true) :
     (Operand.eval vals op).toNat < 2 ^ 32 := by
   cases op with
@@ -260,7 +258,7 @@ private theorem bv_ofNat_toNat_lt {width k : Nat} (h32 : 32 ≤ width) (hk : k <
       (Nat.le_trans (by decide : 32 ≤ 2 ^ 32) (Nat.pow_le_pow_right (by decide) h32))
   simp [Nat.mod_eq_of_lt hk_pow]
 
-theorem borRot_eq {width : Nat} (h32 : 32 ≤ width) {vx : Word width} (hvx : vx.toNat < 2 ^ 32)
+private theorem borRot_eq {width : Nat} (h32 : 32 ≤ width) {vx : Word width} (hvx : vx.toNat < 2 ^ 32)
     {k : Nat} (hk0 : 0 < k) (hk32 : k < 32) :
     ((vx <<< k) ||| (vx >>> (32 - k))) &&& BitVec.ofNat width (2 ^ 32 - 1) =
       BinOp.eval .rol32 vx (BitVec.ofNat width k) := by
@@ -285,7 +283,7 @@ theorem borRot_eq {width : Nat} (h32 : 32 ≤ width) {vx : Word width} (hvx : vx
   · have hz := hzero (32 - k + i) (by omega)
     simp [hi32, hz]
 
-theorem binIsU32_lt {width : Nat} {vals : Nat → Word width} {st : RotState}
+private theorem binIsU32_lt {width : Nat} {vals : Nat → Word width} {st : RotState}
     (hold : RotHold width vals st) {op : BinOp} {lhs rhs : Operand Nat}
     (h : binIsU32 width st op lhs rhs = true) :
     (op.eval (Operand.eval vals lhs) (Operand.eval vals rhs)).toNat < 2 ^ 32 := by
@@ -333,7 +331,7 @@ theorem binIsU32_lt {width : Nat} {vals : Nat → Word width} {st : RotState}
     rw [Nat.shiftRight_eq_div_pow]
     exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (Nat.mod_lt _ (by decide))
 
-theorem binExpr_holds {width : Nat} {vals : Nat → Word width} {st : RotState}
+private theorem binExpr_holds {width : Nat} {vals : Nat → Word width} {st : RotState}
     (hold : RotHold width vals st) {dst : Nat} {op : BinOp} {lhs rhs : Operand Nat} {e : RotExpr}
     (he : binExpr st dst op lhs rhs = some e) :
     e.Holds (setVal vals dst (op.eval (Operand.eval vals lhs) (Operand.eval vals rhs)))
@@ -410,7 +408,7 @@ private theorem loadWord_u32_of_bytes {width : Nat} {mem : Memory} {w : Flat.Wid
     v.toNat < 2 ^ 32 :=
   Nat.lt_of_lt_of_le (FrameMem.loadWord_toNat_lt hw) (Nat.pow_le_pow_right (by decide) (by omega))
 
-theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code : List (Instr Nat))
+public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code : List (Instr Nat))
     (state : State Nat width) (st : RotState) (hold : RotHold width state.vals st)
     (hlabels : ∀ l, findLabel (rewriteFrom width {} code) l = findLabel code l) {instr : Instr Nat}
     (hget : code[state.pc]? = some instr)
@@ -563,7 +561,7 @@ theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code : List 
     exact ⟨rfl, fun _ h => by cases h⟩
 
 /-- The active `RotState` before `pc`, resetting to empty at any label. -/
-def activeState (width : Nat) (code : List (Instr Nat)) (pc : Nat) : RotState :=
+@[expose] public def activeState (width : Nat) (code : List (Instr Nat)) (pc : Nat) : RotState :=
   match code[pc]? with
   | some (.label _) => {}
   | _ => stateAt width {} code pc
@@ -596,7 +594,7 @@ private theorem rotHold_active_next {width : Nat} (h32 : 32 ≤ width) (code : L
     | label _ => exact RotHold.empty h32 _
     | _ => exact fallback (by simp [hnc])
 
-theorem runSteps_rewriteFrom {width : Nat} (h32 : 32 ≤ width) (setting : Setting Nat width)
+public theorem runSteps_rewriteFrom {width : Nat} (h32 : 32 ≤ width) (setting : Setting Nat width)
     (code : List (Instr Nat)) :
     ∀ (steps : Nat) (state : State Nat width) (cfg : Config Nat width),
       RotHold width state.vals (activeState width code state.pc) →
@@ -628,7 +626,7 @@ theorem runSteps_rewriteFrom {width : Nat} (h32 : 32 ≤ width) (setting : Setti
             runSteps_rewriteFrom h32 setting code steps next cfg
               (rotHold_active_next h32 code hget (hn next hst)) (by simpa [hst] using hrun)
 
-theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
+public theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
     Opt.Keeps width fn (Opt.withCode fn (rewriteCode width fn.code)) := by
   intro setting call out ⟨⟨steps, hrun⟩, hres⟩
   refine ⟨⟨steps, ?_⟩, hres⟩
@@ -654,7 +652,7 @@ theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
   · exact hcfg
 
 /-- The verified optimiser pass that fuses local 32-bit shift/or/mask sequences into `rol32`. -/
-def pass (width : Nat) : Opt.Pass width :=
+@[expose] public def pass (width : Nat) : Opt.Pass width :=
   { name := "rotate"
     run := fun fn => rewriteCode width fn.code
     trust := .proved fun fn => rewriteCode_keeps width fn

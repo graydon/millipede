@@ -20,8 +20,6 @@ the offsets. `MemKept.of_storeWord` and `MemKept.of_perform` say that a store an
 keep the code, and `SyscallAbi.perform_ready` that a trap makes the call the registers name.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 namespace FixedAsm
@@ -31,7 +29,7 @@ variable {I M : Type}
 /-- What a target's fixed-width assembler keeps: machine instructions of four bytes, an
 instruction's size the bytes of what it stands for, and a relocation only on an instruction of
 four bytes, at its offset, with a field of four bytes. This is proof-only evidence. -/
-structure Sound (asm : FixedAsm I M) : Prop where
+public structure Sound (asm : FixedAsm I M) : Prop where
   /-- a machine instruction encodes to four bytes -/
   encode_length : ∀ machInstr word, asm.encode machInstr = some word → word.length = 4
   /-- an instruction's size is four bytes for each machine instruction it stands for -/
@@ -48,7 +46,7 @@ structure Sound (asm : FixedAsm I M) : Prop where
 
 /-- The bytes `bytes` begin with what an instruction at an offset assembles to: the encodings of
 the machine instructions it stands for, four bytes apart. This is proof-only evidence. -/
-def Emits (asm : FixedAsm I M) (labels : List LabelOffset) (instr : I) (offset : Nat)
+public def Emits (asm : FixedAsm I M) (labels : List LabelOffset) (instr : I) (offset : Nat)
     (bytes : List UInt8) : Prop :=
   ∃ machInstrs,
     asm.machInstrsAt labels instr offset = .ok machInstrs ∧
@@ -57,7 +55,7 @@ def Emits (asm : FixedAsm I M) (labels : List LabelOffset) (instr : I) (offset :
 
 /-- The inner loop of `assemble`, over the machine instructions of one instruction, appends their
 encodings, four bytes each. The loop's body is any function that appends one encoding or fails. -/
-theorem encodeLoop {asm : FixedAsm I M} (sound : asm.Sound)
+private theorem encodeLoop {asm : FixedAsm I M} (sound : asm.Sound)
     {body : ForInStep (Array UInt8) → M → Except String (ForInStep (Array UInt8))}
     (hbody :
       ∀ bytes machInstr step,
@@ -91,7 +89,7 @@ theorem encodeLoop {asm : FixedAsm I M} (sound : asm.Sound)
 /-- The outer loop of `assemble`, over the instructions and their offsets from the bytes so far,
 appends the bytes each instruction emits, as many as its size, and the relocation each asks for.
 The loop's body is any function that does so for one instruction or fails. -/
-theorem emitLoop {asm : FixedAsm I M} {labels : List LabelOffset}
+private theorem emitLoop {asm : FixedAsm I M} {labels : List LabelOffset}
     {body :
       ForInStep (Array UInt8 × Array AsmReloc) →
         I × Nat → Except String (ForInStep (Array UInt8 × Array AsmReloc))}
@@ -144,7 +142,7 @@ theorem emitLoop {asm : FixedAsm I M} {labels : List LabelOffset}
 `labelOffsets` and distinct, and for a sound assembler its bytes are as long as the sizes and begin
 at each instruction's offset with what it emits, and its relocations are those its instructions
 ask for in order. The proof reads the two loops of `assemble` with `encodeLoop` and `emitLoop`. -/
-theorem assembled_of_ok [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
+public theorem assembled_of_ok [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
     (h : asm.assemble instrs = .ok out) :
     out.offsets = asm.offsets instrs 0 ∧
       out.labels = asm.labelOffsets instrs ∧
@@ -196,7 +194,7 @@ theorem assembled_of_ok [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : A
   exact ⟨by simpa using hlen, fun k hk => by simpa using hemits k hk, by simp⟩
 
 /-- The relocations of a list of instructions from `start` lie inside its bytes. -/
-theorem relocs_fit_aux {asm : FixedAsm I M} (sound : asm.Sound) :
+private theorem relocs_fit_aux {asm : FixedAsm I M} (sound : asm.Sound) :
     ∀ (instrs : List I) (start : Nat),
       ∀
         reloc ∈
@@ -215,7 +213,7 @@ theorem relocs_fit_aux {asm : FixedAsm I M} (sound : asm.Sound) :
         exact ⟨this.1, by omega⟩
 
 /-- **The relocations of assembled code are fields of four bytes inside it.** -/
-theorem relocs_fit [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
+public theorem relocs_fit [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
     {out : AsmOut} (h : asm.assemble instrs = .ok out) :
     ∀ reloc ∈ out.relocs, Linker.fieldWidth reloc.kind = 4 ∧ reloc.offset + 4 ≤ out.bytes.length :=
   fun reloc member => by
@@ -226,13 +224,13 @@ theorem relocs_fit [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : L
 /-! ## Offsets and labels -/
 
 /-- The offsets of a list of instructions are one more than the instructions. -/
-theorem length_offsets (asm : FixedAsm I M) :
+private theorem length_offsets (asm : FixedAsm I M) :
     ∀ (instrs : List I) (start : Nat), (asm.offsets instrs start).length = instrs.length + 1
   | [], _ => rfl
   | _ :: rest, start => by simp [offsets, length_offsets asm rest]
 
 /-- The offset of instruction `k` is the sum of the sizes before it. -/
-theorem offsets_getD (asm : FixedAsm I M) :
+public theorem offsets_getD (asm : FixedAsm I M) :
     ∀ (instrs : List I) (start k : Nat),
       k ≤ instrs.length →
         (asm.offsets instrs start).getD k 0 = start + ((instrs.take k).map asm.size).sum
@@ -245,13 +243,13 @@ theorem offsets_getD (asm : FixedAsm I M) :
     omega
 
 /-- The first instruction of an accepted function is at its first byte. -/
-theorem offset_zero [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
+public theorem offset_zero [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
     (h : asm.assemble instrs = .ok out) : out.offsets.getD 0 0 = 0 := by
   rw [(assembled_of_ok h).1]
   cases instrs <;> rfl
 
 /-- The instruction after instruction `i` is at its offset plus its size. -/
-theorem offset_succ [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
+public theorem offset_succ [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
     (h : asm.assemble instrs = .ok out) {i : Nat} {instr : I} (hget : instrs[i]? = some instr) :
     out.offsets.getD (i + 1) 0 = out.offsets.getD i 0 + asm.size instr := by
   have hlt : i < instrs.length := (List.getElem?_eq_some_iff.mp hget).1
@@ -260,7 +258,7 @@ theorem offset_succ [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOu
   simp
 
 /-- The address after an instruction is its address plus its size. -/
-theorem codeAddr_succ [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
+public theorem codeAddr_succ [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
     (h : asm.assemble instrs = .ok out) {i : Nat} {instr : I} (hget : instrs[i]? = some instr)
     (placement : Placement) :
     SelTarget.codeAddr placement out (i + 1) =
@@ -268,7 +266,7 @@ theorem codeAddr_succ [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : Asm
   simp only [SelTarget.codeAddr, offset_succ h hget, BitVec.ofNat_add_ofNat, Nat.add_assoc]
 
 /-- Every offset of an accepted function is a multiple of four. -/
-theorem offset_mod [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
+public theorem offset_mod [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
     {out : AsmOut} (h : asm.assemble instrs = .ok out) (i : Nat) :
     out.offsets.getD i 0 % 4 = 0 := by
   rw [(assembled_of_ok h).1]
@@ -281,7 +279,7 @@ theorem offset_mod [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : L
   · simp [List.getD_eq_getElem?_getD, length_offsets, show instrs.length + 1 ≤ i by omega]
 
 /-- Erasing duplicates never lengthens a list, and a list it does not shorten has no duplicates. -/
-theorem eraseDups_nodup {α : Type} [BEq α] [LawfulBEq α] (l : List α) :
+private theorem eraseDups_nodup {α : Type} [BEq α] [LawfulBEq α] (l : List α) :
     l.eraseDups.length ≤ l.length ∧ (l.eraseDups.length = l.length → l.Nodup) := by
   match l with
   | [] => simp
@@ -299,7 +297,7 @@ termination_by l.length
 decreasing_by exact Nat.lt_succ_of_le (List.length_filter_le _ _)
 
 /-- The label of an accepted function's instruction `k` is at the offset of `k`. -/
-theorem label_offset [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
+public theorem label_offset [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
     (h : asm.assemble instrs = .ok out) {k : Nat} {instr : I} {label : Nat}
     (hget : instrs[k]? = some instr) (hlabel : asm.label? instr = some label) :
     findLabelOffset out.labels label = .ok (out.offsets.getD k 0) := by
@@ -329,14 +327,14 @@ theorem label_offset [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmO
 
 /-- The field a relocation writes for a placement: the linker's field for the address of its
 symbol. This is proof-only evidence. -/
-def Patched (placement : Placement) (reloc : AsmReloc) (field : List UInt8) : Prop :=
+@[expose] public def Patched (placement : Placement) (reloc : AsmReloc) (field : List UInt8) : Prop :=
   ∃ target,
     placement.symbolAddr reloc.symbol = some target ∧
       Linker.relocField ⟨reloc.kind, target, placement.codeBase + reloc.offset, reloc.addend⟩ true =
         .ok field
 
 /-- One patch of `patchedBytes`. -/
-def patchStep (placement : Placement) (bytes : List UInt8) (reloc : AsmReloc) :
+@[expose] public def patchStep (placement : Placement) (bytes : List UInt8) (reloc : AsmReloc) :
     Option (List UInt8) := do
   let target ← placement.symbolAddr reloc.symbol
   let request : Linker.FieldRequest :=
@@ -346,7 +344,7 @@ def patchStep (placement : Placement) (bytes : List UInt8) (reloc : AsmReloc) :
 
 /-- A patch of a field of four bytes inside the bytes writes those four bytes and keeps the
 others. -/
-theorem patchStep_some {placement : Placement} {bytes out : List UInt8} {reloc : AsmReloc}
+private theorem patchStep_some {placement : Placement} {bytes out : List UInt8} {reloc : AsmReloc}
     (h : patchStep placement bytes reloc = some out) (hwidth : Linker.fieldWidth reloc.kind = 4)
     (hfit : reloc.offset + 4 ≤ bytes.length) :
     ∃ field,
@@ -375,7 +373,7 @@ theorem patchStep_some {placement : Placement} {bytes out : List UInt8} {reloc :
 
 /-- What patching `bytes` into `patched` leaves of an instruction at an offset: its bytes when it
 asks for no relocation, and the field the linker writes when it asks for one. -/
-def PatchedAt (asm : FixedAsm I M) (placement : Placement) (instr : I) (offset : Nat)
+public def PatchedAt (asm : FixedAsm I M) (placement : Placement) (instr : I) (offset : Nat)
     (bytes patched : List UInt8) : Prop :=
   match asm.relocAt instr offset with
   | none => ∀ p, offset ≤ p → p < offset + asm.size instr → patched[p]? = bytes[p]?
@@ -384,7 +382,7 @@ def PatchedAt (asm : FixedAsm I M) (placement : Placement) (instr : I) (offset :
 /-- Patching the relocations that instructions from offset `start` ask for, in bytes long enough
 for them, keeps the length and every byte before `start`, and leaves of each instruction what
 `PatchedAt` says. -/
-theorem patchFold {asm : FixedAsm I M} (sound : asm.Sound) (placement : Placement) :
+private theorem patchFold {asm : FixedAsm I M} (sound : asm.Sound) (placement : Placement) :
     ∀ (instrs : List I) (start : Nat) (bytes patched : List UInt8),
       ((instrs.zip (asm.offsets instrs start)).filterMap fun pair =>
                 asm.relocAt pair.1 pair.2).foldlM
@@ -441,7 +439,7 @@ theorem patchFold {asm : FixedAsm I M} (sound : asm.Sound) (placement : Placemen
 
 /-- Patching an accepted function's relocations keeps the length and leaves of each instruction
 what `PatchedAt` says, whose bytes begin at its offset with what it emits. -/
-theorem patched_of_ok [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
+public theorem patched_of_ok [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
     {out : AsmOut} (h : asm.assemble instrs = .ok out) {placement : Placement} {bytes : List UInt8}
     (hpatch : patchedBytes placement out = some bytes) :
     bytes.length = out.bytes.length ∧
@@ -461,7 +459,7 @@ theorem patched_of_ok [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs 
 /-- Bytes placed in memory at `base` where the machine may fetch them: they are there, executable,
 below the end of the address space, and `base` is a multiple of four. This is proof-only
 evidence. -/
-structure BytesPlaced (env : MachEnv) (mem : Memory) (base : Nat) (bytes : List UInt8) : Prop where
+public structure BytesPlaced (env : MachEnv) (mem : Memory) (base : Nat) (bytes : List UInt8) : Prop where
   /-- the bytes are in memory -/
   bytesAt : mem.readBytes base bytes.length = bytes
   /-- the machine may fetch them -/
@@ -473,7 +471,7 @@ structure BytesPlaced (env : MachEnv) (mem : Memory) (base : Nat) (bytes : List 
 
 /-- An assembled function placed in memory: accepted by the assembler, patched for the placement,
 and the patched bytes placed at the code address. This is proof-only evidence. -/
-structure Placed [Repr I] (asm : FixedAsm I M) (env : MachEnv) (mem : Memory)
+public structure Placed [Repr I] (asm : FixedAsm I M) (env : MachEnv) (mem : Memory)
     (placement : Placement) (instrs : List I) (out : AsmOut) : Prop where
   /-- the assembler accepted the instructions -/
   assembled : asm.assemble instrs = .ok out
@@ -482,7 +480,7 @@ structure Placed [Repr I] (asm : FixedAsm I M) (env : MachEnv) (mem : Memory)
     ∃ bytes, patchedBytes placement out = some bytes ∧ BytesPlaced env mem placement.codeBase bytes
 
 /-- The machine fetches four bytes that the placed bytes hold at a multiple of four. -/
-theorem BytesPlaced.fetch {env : MachEnv} {mem : Memory} {base : Nat} {bytes : List UInt8}
+public theorem BytesPlaced.fetch {env : MachEnv} {mem : Memory} {base : Nat} {bytes : List UInt8}
     (placed : BytesPlaced env mem base bytes) {at_ : Nat} (aligned : at_ % 4 = 0)
     {word : List UInt8} (hword : word <+: bytes.drop at_) (hlen : word.length = 4) :
     env.fetchBytes mem (BitVec.ofNat 64 (base + at_)) = some word := by
@@ -505,7 +503,7 @@ theorem BytesPlaced.fetch {env : MachEnv} {mem : Memory} {base : Nat} {bytes : L
 /-- **The machine fetches what an instruction without a relocation stands for.** At the address of
 instruction `i` of a placed function plus `4 * j`, the machine fetches the encoding of the `j`th
 machine instruction the instruction stands for. -/
-theorem Placed.fetch_plain [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {env : MachEnv}
+public theorem Placed.fetch_plain [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {env : MachEnv}
     {mem : Memory} {placement : Placement} {instrs : List I} {out : AsmOut}
     (placed : asm.Placed env mem placement instrs out) {i : Nat} {instr : I}
     (hget : instrs[i]? = some instr) (noReloc : asm.relocAt instr (out.offsets.getD i 0) = none) :
@@ -538,7 +536,7 @@ theorem Placed.fetch_plain [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {en
 
 /-- A symbol an accepted function's instruction relocates against has an address in every
 placement whose patch succeeds, since patching looks every relocation's symbol up. -/
-theorem reloc_symbol [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
+public theorem reloc_symbol [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
     {out : AsmOut} {placement : Placement} {bytes : List UInt8} (h : asm.assemble instrs = .ok out)
     (hpatch : patchedBytes placement out = some bytes) {i : Nat} {instr : I} {reloc : AsmReloc}
     (hget : instrs[i]? = some instr)
@@ -551,7 +549,7 @@ theorem reloc_symbol [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs :
 /-- **The machine fetches a relocation's field.** At the address of instruction `i` of a placed
 function that asks for a relocation, the machine fetches the field the linker writes for the
 relocation, which lies at the instruction's offset. -/
-theorem Placed.fetch_reloc [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {env : MachEnv}
+public theorem Placed.fetch_reloc [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {env : MachEnv}
     {mem : Memory} {placement : Placement} {instrs : List I} {out : AsmOut}
     (placed : asm.Placed env mem placement instrs out) {i : Nat} {instr : I} {reloc : AsmReloc}
     (hget : instrs[i]? = some instr)
@@ -577,7 +575,7 @@ end FixedAsm
 /-! ## Writes that keep the code -/
 
 /-- An address plus the difference of another address from it is the other address. -/
-theorem ofNat_add_ofInt_sub (base addr target : Nat) :
+public theorem ofNat_add_ofInt_sub (base addr target : Nat) :
     BitVec.ofNat 64 (base + addr) + BitVec.ofInt 64 ((target : Int) - addr) =
       BitVec.ofNat 64 (base + target) := by
   apply BitVec.eq_of_toNat_eq
@@ -586,14 +584,14 @@ theorem ofNat_add_ofInt_sub (base addr target : Nat) :
 
 /-- The four bytes of a word are the little-endian bytes of its number, as the linker writes a
 field. -/
-theorem wordBytes_eq_le (word : BitVec 32) : wordBytes word = Bytes.le 4 word.toNat := by
+public theorem wordBytes_eq_le (word : BitVec 32) : wordBytes word = Bytes.le 4 word.toNat := by
   simp [wordBytes, Bytes.le, Memory.natBytes, List.range_succ]
 
 namespace SelTarget
 
 /-- Writing bytes into memory that may be written keeps the regions and every byte that may not
 be written. -/
-theorem MemKept.of_writeBytes {mem : Memory} {addr count : Nat} (data : List UInt8)
+public theorem MemKept.of_writeBytes {mem : Memory} {addr count : Nat} (data : List UInt8)
     (hwritable : mem.writable addr count = true) (hlen : data.length ≤ count) :
     MemKept mem (mem.writeBytes addr data) := by
   refine ⟨rfl, fun a hnot => ?_⟩
@@ -605,7 +603,7 @@ theorem MemKept.of_writeBytes {mem : Memory} {addr count : Nat} (data : List UIn
   · rfl
 
 /-- A store keeps the regions and every byte that may not be written. -/
-theorem MemKept.of_storeWord {wordBits : Nat} {mem mem' : Memory} {count addr : Nat}
+public theorem MemKept.of_storeWord {wordBits : Nat} {mem mem' : Memory} {count addr : Nat}
     {value : BitVec wordBits} (h : storeWord mem count addr value = some mem') :
     MemKept mem mem' := by
   obtain ⟨hwritable, rfl⟩ := storeWord_some.mp h
@@ -613,7 +611,7 @@ theorem MemKept.of_storeWord {wordBits : Nat} {mem mem' : Memory} {count addr : 
 
 /-- A system call keeps the regions and every byte that may not be written, since it writes only
 an output buffer that may be written. -/
-theorem MemKept.of_perform {R : Type} {wordBits : Nat} {abi : SyscallAbi R} {spec : SyscallSpec}
+public theorem MemKept.of_perform {R : Type} {wordBits : Nat} {abi : SyscallAbi R} {spec : SyscallSpec}
     {oracle : Oracle} {machine : SyscallMachine R wordBits} {effect : SyscallEffect wordBits}
     (h : abi.perform spec oracle machine = some effect) : MemKept machine.mem effect.mem := by
   simp only [SyscallAbi.perform, performService, Option.bind_eq_bind, Option.bind_eq_some_iff,
@@ -631,7 +629,7 @@ theorem MemKept.of_perform {R : Type} {wordBits : Nat} {abi : SyscallAbi R} {spe
 
 /-- The machine runs from `state` to `final` in at most two steps before each of which the stack
 pointer is as at the start, as `Laws.assembledRuns` asks of a step of `stepCode`. -/
-def RunsTo (t : SelTarget) (env : t.Env) (state final : t.State) : Prop :=
+@[expose] public def RunsTo (t : SelTarget) (env : t.Env) (state final : t.State) : Prop :=
   ∃ steps,
     steps ≤ 2 ∧
       t.stepN env steps state = some final ∧
@@ -639,14 +637,14 @@ def RunsTo (t : SelTarget) (env : t.Env) (state final : t.State) : Prop :=
         k < steps → t.stepN env k state = some inner → t.regs inner t.sp = t.regs state t.sp
 
 /-- One machine step is such a run. -/
-theorem runs_one {t : SelTarget} {env : t.Env} {state next : t.State}
+public theorem runs_one {t : SelTarget} {env : t.Env} {state next : t.State}
     (h : t.step env state = some next) : t.RunsTo env state next :=
   ⟨1, by omega, by simp [stepN, h], fun k inner hk hrun => by
     obtain rfl : k = 0 := by omega
     cases hrun; rfl⟩
 
 /-- Two machine steps, the first of which keeps the stack pointer, are such a run. -/
-theorem runs_two {t : SelTarget} {env : t.Env} {state middle next : t.State}
+public theorem runs_two {t : SelTarget} {env : t.Env} {state middle next : t.State}
     (first : t.step env state = some middle) (keeps : t.regs middle t.sp = t.regs state t.sp)
     (second : t.step env middle = some next) : t.RunsTo env state next :=
   ⟨2, Nat.le_refl _, by simp [stepN, first, second], fun k inner hk hrun => by
@@ -657,7 +655,7 @@ theorem runs_two {t : SelTarget} {env : t.Env} {state middle next : t.State}
       simp [stepN, first] at hrun; subst hrun; exact keeps⟩
 
 /-- The index `labelIndex` finds holds an instruction that is the label to the target. -/
-theorem labelIndex_ctl {t : SelTarget} {code : List t.Instr} {l k : Nat}
+public theorem labelIndex_ctl {t : SelTarget} {code : List t.Instr} {l k : Nat}
     (h : t.labelIndex code l = some k) :
     ∃ instr, code[k]? = some instr ∧ t.ctl instr = .label l := by
   unfold labelIndex at h
@@ -672,7 +670,7 @@ end SelTarget
 /-- The registers `regs` hold the number and arguments of a system call as `abi` reads them: the
 number register a number of the kernel's that names `number`, and the argument registers the
 words `rest`, as many as the call takes. This is proof-only evidence. -/
-structure SyscallAbi.Ready {R : Type} {wordBits : Nat} (abi : SyscallAbi R)
+public structure SyscallAbi.Ready {R : Type} {wordBits : Nat} (abi : SyscallAbi R)
     (regs : R → Option (BitVec wordBits)) (number : BitVec wordBits)
     (rest : List (BitVec wordBits)) : Prop where
   /-- the number register holds a number of the kernel's that names `number` -/
@@ -689,7 +687,7 @@ structure SyscallAbi.Ready {R : Type} {wordBits : Nat} (abi : SyscallAbi R)
   args : ∀ i (h : i < rest.length) (h' : i < abi.argRegs.length), regs abi.argRegs[i] = some rest[i]
 
 /-- Reading registers that hold given words, one by one, gives the words. -/
-theorem mapM_regs {R : Type} {wordBits : Nat} (regs : R → Option (BitVec wordBits)) :
+public theorem mapM_regs {R : Type} {wordBits : Nat} (regs : R → Option (BitVec wordBits)) :
     ∀ (names : List R) (words : List (BitVec wordBits)),
       names.length = words.length →
         (∀ i (h : i < names.length) (h' : i < words.length), regs names[i] = some words[i]) →
@@ -703,7 +701,7 @@ theorem mapM_regs {R : Type} {wordBits : Nat} (regs : R → Option (BitVec wordB
   | [], _ :: _, hlen, _ | _ :: _, [], hlen, _ => by simp at hlen
 
 /-- A system call that `SyscallSpec.perform` makes gives one result word. -/
-theorem perform_results {wordBits : Nat} {spec : SyscallSpec} {oracle : Oracle} {world : World}
+public theorem perform_results {wordBits : Nat} {spec : SyscallSpec} {oracle : Oracle} {world : World}
     {mem : Memory} {vals : List (BitVec wordBits)} {outcome : CallOutcome wordBits}
     (h : spec.perform oracle world mem vals = some outcome) :
     outcome.results = [outcome.results.headD 0] := by
@@ -713,7 +711,7 @@ theorem perform_results {wordBits : Nat} {spec : SyscallSpec} {oracle : Oracle} 
 /-- **A trap makes the system call the registers name.** From registers ready for a system call
 that the shared model makes, the kernel's call has the model's result, memory and world, and it
 ends the process exactly at an exit. -/
-theorem SyscallAbi.perform_ready {R : Type} {wordBits : Nat} {abi : SyscallAbi R}
+public theorem SyscallAbi.perform_ready {R : Type} {wordBits : Nat} {abi : SyscallAbi R}
     {spec : SyscallSpec} {oracle : Oracle} {machine : SyscallMachine R wordBits}
     {number : BitVec wordBits} {rest : List (BitVec wordBits)} {outcome : CallOutcome wordBits}
     (ready : abi.Ready machine.regs number rest)
@@ -738,7 +736,7 @@ theorem SyscallAbi.perform_ready {R : Type} {wordBits : Nat} {abi : SyscallAbi R
 
 /-- Registers ready for `svc` or `ecall`, under the kernel's generic numbering with six argument
 registers, are ready for the kernel. -/
-theorem SyscallAbi.ready_of {R : Type} {wordBits : Nat} {abi : SyscallAbi R}
+public theorem SyscallAbi.ready_of {R : Type} {wordBits : Nat} {abi : SyscallAbi R}
     {regs : R → Option (BitVec wordBits)} {vals : List (BitVec wordBits)}
     (hcanon : abi.canonical = genericCanonical) (hlen : abi.argRegs.length = 6)
     (h :

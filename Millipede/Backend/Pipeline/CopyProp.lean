@@ -23,29 +23,27 @@ pass keeps every instruction's kind, its destinations, labels and ticks, so the 
 length and its costs.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 open Millipede.Lin
 
 /-- The copies known before an instruction: a pair `(d, s)` says that slot `d` holds the word that
 slot `s` holds. -/
-abbrev Copies :=
+public abbrev Copies :=
   List (Nat × Nat)
 
 /-- The slot to read in place of `x`: the source of the first copy into `x`, or `x` itself. -/
-def Copies.source : Copies → Nat → Nat
+@[expose] public def Copies.source : Copies → Nat → Nat
   | [], x => x
   | (d, s) :: rest, x => if d = x then s else Copies.source rest x
 
 /-- An operand with its slot replaced by the slot's source. -/
-def Copies.operand (copies : Copies) : Operand Nat → Operand Nat
+@[expose] public def Copies.operand (copies : Copies) : Operand Nat → Operand Nat
   | .loc x => .loc (copies.source x)
   | .imm value => .imm value
 
 /-- An instruction with every slot it reads replaced by the slot's source. -/
-def Copies.instr (copies : Copies) : Instr Nat → Instr Nat
+@[expose] public def Copies.instr (copies : Copies) : Instr Nat → Instr Nat
   | .mov dst src => .mov dst (copies.operand src)
   | .bin dst op lhs rhs => .bin dst op (copies.operand lhs) (copies.operand rhs)
   | .load dst w addr offset => .load dst w (copies.operand addr) offset
@@ -62,48 +60,48 @@ def Copies.instr (copies : Copies) : Instr Nat → Instr Nat
   | instr@(.frameAddr ..) | instr@(.label _) | instr@(.jmp _) | instr@(.tick _) => instr
 
 /-- The copies that neither name a slot of `dsts`. -/
-def Copies.kill (copies : Copies) (dsts : List Nat) : Copies :=
+@[expose] public def Copies.kill (copies : Copies) (dsts : List Nat) : Copies :=
   copies.filter fun (d, s) => !dsts.contains d && !dsts.contains s
 
 /-- The most copies the pass keeps before an instruction, which bounds its time per
 instruction. -/
-def maxCopies : Nat :=
+@[expose] public def maxCopies : Nat :=
   32
 
 /-- The copies that hold after `instr` runs, given those that hold before it. A call may destroy
 any slot, and a move adds a copy. -/
-def Copies.after (copies : Copies) : Instr Nat → Copies
+@[expose] public def Copies.after (copies : Copies) : Instr Nat → Copies
   | .call _ _ _ _ => []
   | .mov dst (.loc src) =>
     if dst = src then copies.kill [dst] else ((dst, src) :: copies.kill [dst]).take maxCopies
   | instr => copies.kill (defsOf instr)
 
 /-- The copies before the instruction at `pc`, none past the end of the list. -/
-def copiesAt (facts : List Copies) (pc : Nat) : Copies :=
+@[expose] public def copiesAt (facts : List Copies) (pc : Nat) : Copies :=
   facts.getD pc []
 
 /-- Check that no copy is assumed at the entry and that the copies before each instruction hold
 after each instruction that may run before it. -/
-def checkCopies (code : List (Instr Nat)) (facts : List Copies) : Bool :=
+@[expose] public def checkCopies (code : List (Instr Nat)) (facts : List Copies) : Bool :=
   (copiesAt facts 0).isEmpty &&
     code.zipIdx.all fun (instr, pc) =>
       let out : Copies := (copiesAt facts pc).after ((copiesAt facts pc).instr instr)
       (successors code pc instr).all fun q => (copiesAt facts q).all out.contains
 
 /-- The code with the slots each instruction reads replaced by their sources before it. -/
-def rewriteCopies (facts : List Copies) (code : List (Instr Nat)) : List (Instr Nat) :=
+@[expose] public def rewriteCopies (facts : List Copies) (code : List (Instr Nat)) : List (Instr Nat) :=
   code.mapIdx fun pc instr => (copiesAt facts pc).instr instr
 
 /-! ## The analysis -/
 
 /-- The copies of both lists. -/
-def Copies.meet (a b : Copies) : Copies :=
+@[expose] public def Copies.meet (a b : Copies) : Copies :=
   a.filter b.contains
 
 /-- The copies before each instruction, by one forward pass: a label that a later jump reaches
 starts with none, and any other instruction with the copies all its earlier predecessors
 leave. This is unproved, and `checkCopies` checks its result. -/
-def analyseCopies (code : List (Instr Nat)) : List Copies :=
+@[expose] public def analyseCopies (code : List (Instr Nat)) : List Copies :=
   let n : Nat := code.length
   let indexed : List (Instr Nat × Nat) := code.zipIdx
   -- the indices a jump reaches from itself or an instruction after it
@@ -134,7 +132,7 @@ def analyseCopies (code : List (Instr Nat)) : List Copies :=
   facts.toList
 
 /-- The code with its copies propagated, when the check accepts the analysis. -/
-def propagateCopies (code : List (Instr Nat)) : List (Instr Nat) :=
+@[expose] public def propagateCopies (code : List (Instr Nat)) : List (Instr Nat) :=
   let facts : List Copies := analyseCopies code
   if checkCopies code facts then rewriteCopies facts code else code
 
@@ -145,11 +143,11 @@ section Soundness
 variable {width : Nat}
 
 /-- Every copy holds under the valuation `vals`. -/
-def Copies.Hold (vals : Nat → Word width) (copies : Copies) : Prop :=
+public def Copies.Hold (vals : Nat → Word width) (copies : Copies) : Prop :=
   ∀ d s, (d, s) ∈ copies → vals d = vals s
 
 /-- The source of a slot holds the slot's word. -/
-theorem Copies.source_eq {vals : Nat → Word width} {copies : Copies} (hold : copies.Hold vals)
+private theorem Copies.source_eq {vals : Nat → Word width} {copies : Copies} (hold : copies.Hold vals)
     (x : Nat) : vals (copies.source x) = vals x := by
   induction copies with
   | nil => rfl
@@ -161,27 +159,27 @@ theorem Copies.source_eq {vals : Nat → Word width} {copies : Copies} (hold : c
     · exact ih fun d s mem => hold d s (.tail _ mem)
 
 /-- An operand with its slot replaced by its source denotes the same word. -/
-theorem Copies.eval_operand {vals : Nat → Word width} {copies : Copies} (hold : copies.Hold vals)
+public theorem Copies.eval_operand {vals : Nat → Word width} {copies : Copies} (hold : copies.Hold vals)
     (op : Operand Nat) : Operand.eval vals (copies.operand op) = Operand.eval vals op := by
   cases op <;> simp [Copies.operand, Operand.eval, copies.source_eq hold]
 
 /-- Operands with their slots replaced by their sources denote the same words. -/
-theorem Copies.evalList_operand {vals : Nat → Word width} {copies : Copies}
+public theorem Copies.evalList_operand {vals : Nat → Word width} {copies : Copies}
     (hold : copies.Hold vals) (ops : List (Operand Nat)) :
     Operand.evalList vals (ops.map copies.operand) = Operand.evalList vals ops := by
   simp [Operand.evalList, Function.comp_def, copies.eval_operand hold]
 
 /-- Replacing slots by their sources keeps the labels. -/
-theorem Copies.labelOf_instr (copies : Copies) (instr : Instr Nat) :
+private theorem Copies.labelOf_instr (copies : Copies) (instr : Instr Nat) :
     labelOf (copies.instr instr) = labelOf instr := by cases instr <;> rfl
 
 /-- The rewritten code keeps every instruction's index, with its slots replaced. -/
-theorem rewriteCopies_get (facts : List Copies) (code : List (Instr Nat)) (pc : Nat) :
+private theorem rewriteCopies_get (facts : List Copies) (code : List (Instr Nat)) (pc : Nat) :
     (rewriteCopies facts code)[pc]? = code[pc]?.map ((copiesAt facts pc).instr) := by
   simp [rewriteCopies, List.getElem?_mapIdx]
 
 /-- The rewritten code keeps every label where it was. -/
-theorem rewriteCopies_labels (facts : List Copies) (code : List (Instr Nat)) (l : Nat) :
+private theorem rewriteCopies_labels (facts : List Copies) (code : List (Instr Nat)) (l : Nat) :
     findLabel (rewriteCopies facts code) l = findLabel code l := by
   refine (findLabel_congr ?_ l).symm
   apply List.ext_getElem?
@@ -194,7 +192,7 @@ variable (setting : Setting Nat width)
 
 /-- **A step of the rewritten code is the step of the old code** from a state where the copies
 before the instruction hold. -/
-theorem step_copies {facts : List Copies} {code : List (Instr Nat)} {state : State Nat width}
+private theorem step_copies {facts : List Copies} {code : List (Instr Nat)} {state : State Nat width}
     (hold : (copiesAt facts state.pc).Hold state.vals) :
     step setting (rewriteCopies facts code) state = step setting code state := by
   have labels := rewriteCopies_labels facts code
@@ -213,7 +211,7 @@ theorem step_copies {facts : List Copies} {code : List (Instr Nat)} {state : Sta
         labels]
 
 /-- A step that keeps running goes to a successor of its instruction. -/
-theorem step_successor {code : List (Instr Nat)} {state state' : State Nat width}
+public theorem step_successor {code : List (Instr Nat)} {state state' : State Nat width}
     (h : step setting code state = some (.running state')) :
     ∃ instr, code[state.pc]? = some instr ∧ state'.pc ∈ successors code state.pc instr := by
   obtain ⟨instr, hi, mem, -⟩ := step_running h
@@ -221,7 +219,7 @@ theorem step_successor {code : List (Instr Nat)} {state state' : State Nat width
   cases instr <;> exact mem
 
 /-- The copies that name no slot whose word changes keep holding. -/
-theorem Copies.hold_kill {vals vals' : Nat → Word width} {copies : Copies} (hold : copies.Hold vals)
+private theorem Copies.hold_kill {vals vals' : Nat → Word width} {copies : Copies} (hold : copies.Hold vals)
     {dsts : List Nat} (same : ∀ l, l ∉ dsts → vals' l = vals l) :
     (copies.kill dsts).Hold vals' := by
   intro d s mem
@@ -231,7 +229,7 @@ theorem Copies.hold_kill {vals vals' : Nat → Word width} {copies : Copies} (ho
   exact hold d s mem
 
 /-- **The copies after an instruction hold after it runs**, when those before it held. -/
-theorem Copies.hold_after {code : List (Instr Nat)} {state state' : State Nat width}
+private theorem Copies.hold_after {code : List (Instr Nat)} {state state' : State Nat width}
     {copies : Copies} {instr : Instr Nat} (hold : copies.Hold state.vals)
     (hi : code[state.pc]? = some instr) (h : step setting code state = some (.running state')) :
     (copies.after instr).Hold state'.vals := by
@@ -308,7 +306,7 @@ theorem Copies.hold_after {code : List (Instr Nat)} {state state' : State Nat wi
     rw [step_ret setting hi] at h; cases h
 
 /-- When the check accepts, the copies before each instruction a step reaches hold after it. -/
-theorem hold_next {code : List (Instr Nat)} {facts : List Copies}
+private theorem hold_next {code : List (Instr Nat)} {facts : List Copies}
     (ok : checkCopies code facts = true) {state state' : State Nat width}
     (hold : (copiesAt facts state.pc).Hold state.vals)
     (h : step setting code state = some (.running state')) :
@@ -334,7 +332,7 @@ theorem hold_next {code : List (Instr Nat)} {facts : List Copies}
 
 /-- **The rewritten code runs as the old code** from a state where the copies before the
 instruction hold, when the check accepts. -/
-theorem runSteps_copies {code : List (Instr Nat)} {facts : List Copies}
+private theorem runSteps_copies {code : List (Instr Nat)} {facts : List Copies}
     (ok : checkCopies code facts = true) (steps : Nat) :
     ∀ state : State Nat width,
       (copiesAt facts state.pc).Hold state.vals →
@@ -356,7 +354,7 @@ theorem runSteps_copies {code : List (Instr Nat)} {facts : List Copies}
 end Soundness
 
 /-- **What a function returns, it returns with its copies propagated.** -/
-theorem propagateCopies_keeps {width : Nat} (fn : Fn Nat) (setting : Setting Nat width)
+public theorem propagateCopies_keeps {width : Nat} (fn : Fn Nat) (setting : Setting Nat width)
     (call : CallInputs width) (out : Returned width)
     (runs : fn.Runs setting call.args call.mem call.world out) :
     ({ fn with code := propagateCopies fn.code } : Fn Nat).Runs setting call.args call.mem

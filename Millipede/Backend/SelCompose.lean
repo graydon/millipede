@@ -13,8 +13,6 @@ pattern in agreement with Lin. When a call ends the process at an `exit` while L
 `run_world` shows that Lin's later steps only add events.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 namespace SelTarget
@@ -24,12 +22,12 @@ open Millipede.Lin (Loc)
 /-! ## Lin's events only grow -/
 
 /-- The events a Lin configuration has made: a running state's or a return's. -/
-def configWorld {L : Type} {width : Nat} : Lin.Config L width → World
+private def configWorld {L : Type} {width : Nat} : Lin.Config L width → World
   | .running state => state.world
   | .returned out => out.outcome.world
 
 /-- One step of Lin only adds events, when every call of a symbol the code calls does. -/
-theorem step_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Setting L width}
+private theorem step_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Setting L width}
     {code : List (Lin.Instr L)}
     (appends :
       ∀ sym ∈ callSyms code,
@@ -54,7 +52,7 @@ theorem step_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Setti
           exact world ▸ List.prefix_append _ _)
 
 /-- A run of Lin only adds events, when every call of a symbol the code calls does. -/
-theorem run_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Setting L width}
+private theorem run_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Setting L width}
     {code : List (Lin.Instr L)}
     (appends :
       ∀ sym ∈ callSyms code,
@@ -70,7 +68,7 @@ theorem run_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Settin
 
 /-- A step of Lin that goes on runs an instruction that neither calls nor returns, a call or a
 system call. -/
-theorem step_running_kind {L : Type} [DecidableEq L] {wordBits : Nat}
+private theorem step_running_kind {L : Type} [DecidableEq L] {wordBits : Nat}
     {setting : Lin.Setting L wordBits} {code : List (Lin.Instr L)}
     {state state' : Lin.State L wordBits}
     (hstep : Lin.step setting code state = some (.running state')) :
@@ -90,7 +88,7 @@ process on the way, and keeps the stack pointer in the call's stack, in as many 
 the selected code, twice over, as Lin's run takes steps, plus the steps of the callees it calls,
 which a potential of the code bounds by the cost Lin's run charges. The proof is an induction over
 Lin's steps. -/
-theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
+private theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
     (placed : t.SelPlaced image) (run : t.EntryRun) (headed : t.State)
     (room : t.stackNeed image.placement image.fn ≤ run.sp.toNat)
     {last out : Lin.Returned t.wordBits}
@@ -206,7 +204,7 @@ first pattern by `selectEntry`, starting at the function's address because the f
 is at offset zero, and `run_composes` answers the rest of Lin's run, which takes the machine at most
 twice the selected instructions for each instruction of Lin, and the steps of the callees it calls,
 which a potential of the code bounds. -/
-theorem select_correct_within (t : SelTarget) (laws : t.Laws) (patterns : t.Patterns) :
+public theorem select_correct_within (t : SelTarget) (laws : t.Laws) (patterns : t.Patterns) :
     t.SelectCorrectWithin := by
   intro fn instrs asm env placement bytes calls cost linSteps ticks hsel hasm haligned hpatch hpiece
     hcallees entry sp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning
@@ -258,7 +256,7 @@ accepts a Lin function and the assembler assembles its instructions, the patched
 executable memory realise the function's Lin meaning, with the stack `stackNeed` gives, provided
 the symbols its calls name realise theirs. It is `select_correct_within` without the bound on
 steps. -/
-theorem select_correct (t : SelTarget) (laws : t.Laws) (patterns : t.Patterns) : t.SelectCorrect :=
+public theorem select_correct (t : SelTarget) (laws : t.Laws) (patterns : t.Patterns) : t.SelectCorrect :=
   (select_correct_within t laws patterns).selectCorrect
 
 end Millipede.Backend

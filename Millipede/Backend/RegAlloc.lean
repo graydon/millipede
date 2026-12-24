@@ -22,15 +22,13 @@ keeps that order's choice of the slots to spill, and colours the others in the o
 numbers. It proposes whichever of the two colourings spills the uses of less weight.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 open Millipede.Lin
 variable {R : Type} [DecidableEq R]
 
 /-- The interference graph and the slots live across a call. This is data. -/
-structure Interference where
+public structure Interference where
   /-- the number of slots, one more than the largest slot the function names -/
   slots : Nat
   /-- the neighbours of each slot -/
@@ -44,22 +42,22 @@ structure Interference where
   opHints : Array (List Nat)
 
 /-- Add an edge between two distinct slots. -/
-def Interference.addEdge (graph : Interference) (a b : Nat) : Interference :=
+@[expose] public def Interference.addEdge (graph : Interference) (a b : Nat) : Interference :=
   if a = b then graph
   else { graph with neighbours := (graph.neighbours.modify a (b :: ·)).modify b (a :: ·) }
 
 /-- Whether an operation's operands may change places. -/
-def BinOp.commutes : Flat.BinOp → Bool
+@[expose] public def BinOp.commutes : Flat.BinOp → Bool
   | .add | .mul | .band | .bor | .bxor => true
   | _ => false
 
 /-- Add a hint between a destination and an operand it is computed from. -/
-def Interference.addOpHint (graph : Interference) (dst : Nat) : Operand Nat → Interference
+@[expose] public def Interference.addOpHint (graph : Interference) (dst : Nat) : Operand Nat → Interference
   | .loc x => { graph with opHints := (graph.opHints.modify dst (· ++ [x])).modify x (· ++ [dst]) }
   | .imm _ => graph
 
 /-- Add the edges, call crossings and hints of one instruction, whose live-after slots are `out`. -/
-def Interference.addInstr (graph : Interference) (instr : Instr Nat) (out : List Nat) :
+@[expose] public def Interference.addInstr (graph : Interference) (instr : Instr Nat) (out : List Nat) :
     Interference :=
   let withDefs : Interference :=
     (defsOf instr).foldl
@@ -86,7 +84,7 @@ def Interference.addInstr (graph : Interference) (instr : Instr Nat) (out : List
   | _ => withDefs
 
 /-- The interference graph of a function, given the slots live before each instruction. -/
-def interference (fn : Fn Nat) (live : List (List Nat)) : Interference :=
+@[expose] public def interference (fn : Fn Nat) (live : List (List Nat)) : Interference :=
   let named : List Nat := fn.params ++ fn.code.flatMap fun instr => usesOf instr ++ defsOf instr
   let slots : Nat := named.foldl max 0 + 1
   let empty : Interference :=
@@ -100,7 +98,7 @@ def interference (fn : Fn Nat) (live : List (List Nat)) : Interference :=
 /-- The registers each slot is passed in: the argument registers of the calls that read it, the
 result registers of the calls that write it, and the result registers of the returns that read
 it. -/
-def fixedHints (conv : RegConv R) (fn : Fn Nat) (slots : Nat) : Array (List R) :=
+@[expose] public def fixedHints (conv : RegConv R) (fn : Fn Nat) (slots : Nat) : Array (List R) :=
   let hint (hints : Array (List R)) (regs : List R) (ops : List (Operand Nat)) : Array (List R) :=
     (ops.zip regs).foldl
       (fun hints (op, r) =>
@@ -120,7 +118,7 @@ def fixedHints (conv : RegConv R) (fn : Fn Nat) (slots : Nat) : Array (List R) :
 
 /-- The depth of loops around each instruction, where a loop runs from a label to a jump back to
 it. -/
-def loopDepth (code : List (Instr Nat)) : Array Nat :=
+@[expose] public def loopDepth (code : List (Instr Nat)) : Array Nat :=
   -- how many loops start at and end before each index
   let (starts, ends) :=
     code.zipIdx.foldl
@@ -141,7 +139,7 @@ def loopDepth (code : List (Instr Nat)) : Array Nat :=
 
 /-- The weight of each slot's uses and definitions, eight times as much for each loop around
 them up to three. -/
-def useWeights (code : List (Instr Nat)) (slots : Nat) : Array Nat :=
+@[expose] public def useWeights (code : List (Instr Nat)) (slots : Nat) : Array Nat :=
   let depth : Array Nat := loopDepth code
   code.zipIdx.foldl
     (fun weights (instr, pc) =>
@@ -151,7 +149,7 @@ def useWeights (code : List (Instr Nat)) (slots : Nat) : Array Nat :=
 
 /-- The order in which to colour the slots when the first colouring spills: by weight of uses per
 instruction live across, the highest first. -/
-def priorityOrder (weights : Array Nat) (live : List (List Nat)) (slots : Nat) : List Nat :=
+@[expose] public def priorityOrder (weights : Array Nat) (live : List (List Nat)) (slots : Nat) : List Nat :=
   let spans : Array Nat :=
     live.foldl (fun spans xs => xs.foldl (fun spans x => spans.modify x (· + 1)) spans)
       (Array.replicate slots 0)
@@ -159,12 +157,12 @@ def priorityOrder (weights : Array Nat) (live : List (List Nat)) (slots : Nat) :
   (List.range slots).mergeSort fun a b => priority a ≥ priority b
 
 /-- The lowest stack slot not in `taken`, searching at most `fuel` slots from `n`. -/
-def freeStackSlot {R : Type} [DecidableEq R] (taken : List (Loc R)) : Nat → Nat → Nat
+@[expose] public def freeStackSlot {R : Type} [DecidableEq R] (taken : List (Loc R)) : Nat → Nat → Nat
   | 0, n => n
   | fuel + 1, n => if taken.contains (.stack n) then freeStackSlot taken fuel (n + 1) else n
 
 /-- Colour the slots in the order `order`, the slots `spilled` marks on the stack. -/
-def colour (conv : RegConv R) (fn : Fn Nat) (graph : Interference) (fixed : Array (List R))
+@[expose] public def colour (conv : RegConv R) (fn : Fn Nat) (graph : Interference) (fixed : Array (List R))
     (order : List Nat) (spilled : Array Bool) : List (Loc R) :=
   let isReg : Loc R → Bool := fun
     | .reg r => conv.allocatable.contains r
@@ -195,7 +193,7 @@ def colour (conv : RegConv R) (fn : Fn Nat) (graph : Interference) (fixed : Arra
   locs.toList.map (·.getD (.stack 0))
 
 /-- The weight of the uses of the slots a colouring puts on the stack. -/
-def spillWeight (weights : Array Nat) (locs : List (Loc R)) : Nat :=
+@[expose] public def spillWeight (weights : Array Nat) (locs : List (Loc R)) : Nat :=
   locs.zipIdx.foldl
     (fun total (loc, x) =>
       match loc with
@@ -205,7 +203,7 @@ def spillWeight (weights : Array Nat) (locs : List (Loc R)) : Nat :=
 
 /-- The location of each slot: the colouring in the order of the slots, or, when that spills, the
 one that spills the slots a colouring by priority spills, whichever spills less weight. -/
-def chooseLocs (conv : RegConv R) (fn : Fn Nat) (live : List (List Nat)) : List (Loc R) :=
+@[expose] public def chooseLocs (conv : RegConv R) (fn : Fn Nat) (live : List (List Nat)) : List (Loc R) :=
   let graph : Interference := interference fn live
   let fixed : Array (List R) := fixedHints conv fn graph.slots
   let inOrder : List Nat := List.range graph.slots
@@ -231,7 +229,7 @@ def chooseLocs (conv : RegConv R) (fn : Fn Nat) (live : List (List Nat)) : List 
     if spillWeight weights second < spillWeight weights first then second else first
 
 /-- The number of stack slots a list of locations uses. -/
-def stackSlotsOf (locs : List (Loc R)) : Nat :=
+@[expose] public def stackSlotsOf (locs : List (Loc R)) : Nat :=
   locs.foldl
     (fun acc loc =>
       match loc with
@@ -240,7 +238,7 @@ def stackSlotsOf (locs : List (Loc R)) : Nat :=
     0
 
 /-- Whether an instruction only defines a slot that `out` does not hold. -/
-def deadDef (instr : Instr Nat) (out : List Nat) : Bool :=
+@[expose] public def deadDef (instr : Instr Nat) (out : List Nat) : Bool :=
   match instr with
   | .mov dst _ | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _ | .loadIdx dst _ _ _ _ _ =>
     !out.contains dst
@@ -249,13 +247,13 @@ def deadDef (instr : Instr Nat) (out : List Nat) : Bool :=
 /-- The code with every dead definition under `live` replaced by `tick 0`, so that a liveness of
 it finds dead what only those definitions read, such as the product of an address whose sum is
 dead. -/
-def withoutDead (code : List (Instr Nat)) (live : List (List Nat)) : List (Instr Nat) :=
+@[expose] public def withoutDead (code : List (Instr Nat)) (live : List (List Nat)) : List (Instr Nat) :=
   code.zipIdx.map fun (instr, pc) =>
     if deadDef instr (liveAfter code live pc instr) then .tick 0 else instr
 
 /-- The allocation the allocator proposes for one function. Its liveness is that of the code
 without the dead definitions, which the checker lets read slots that are not live. -/
-def allocate (conv : RegConv R) (fn : Fn Nat) [Inhabited R] : Allocation (Loc R) :=
+@[expose] public def allocate (conv : RegConv R) (fn : Fn Nat) [Inhabited R] : Allocation (Loc R) :=
   let live : List (List Nat) := liveness (withoutDead fn.code (liveness fn.code))
   let locs : List (Loc R) := chooseLocs conv fn live
   let loc : Nat → Loc R := fun slot => locs.getD slot default

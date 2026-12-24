@@ -24,8 +24,6 @@ stack. `canonical_represents` shows that the canonical outcome represents the re
 result is `Representable`: its final values and result encode at the sizes of their spans.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 open Millipede.Lower
@@ -33,7 +31,7 @@ open Millipede.Lower
 /-! ## Writes -/
 
 /-- One write a call's outcome holds: the bytes at the start of a span. This is data. -/
-structure SpanWrite where
+public structure SpanWrite where
   /-- the span written -/
   span : Span
   /-- the bytes written from its start -/
@@ -42,7 +40,7 @@ structure SpanWrite where
 /-- The writes of the final values of the exclusive references and slices among parameters of
 types `tys`, whose spans are `spans` in parameter order, as `Lower.finalsRepresent` reads them.
 It is `none` when a final value is missing, left over or does not encode. -/
-def finalWrites (width : Core.Width) :
+@[expose] public def finalWrites (width : Core.Width) :
     List Core.Ty → List Span → List Core.Val → Option (List SpanWrite)
   | [], _, finals => if finals.isEmpty then some [] else none
   | ty :: tys, spans, finals =>
@@ -62,7 +60,7 @@ def finalWrites (width : Core.Width) :
     | _, spans, finals => finalWrites width tys spans finals
 
 /-- Memory with each write's bytes written at its span's start, in order. -/
-def applyWrites (mem : Memory) (writes : List SpanWrite) : Memory :=
+@[expose] public def applyWrites (mem : Memory) (writes : List SpanWrite) : Memory :=
   writes.foldl (fun mem write => mem.writeBytes write.span.addr write.bytes) mem
 
 @[simp]
@@ -175,7 +173,7 @@ theorem finalsRepresent_iff {width : Core.Width} {mem : Memory} :
 /-! ## The spans of the writes -/
 
 /-- The classes of a list of parameters, split at its first parameter. -/
-theorem paramClasses_cons {width : Core.Width} {index : Nat} {ty : Core.Ty} {tys : List Core.Ty}
+public theorem paramClasses_cons {width : Core.Width} {index : Nat} {ty : Core.Ty} {tys : List Core.Ty}
     {classes : List ParamClass} (h : paramClasses width index (ty :: tys) = .ok classes) :
     ∃ cls rest,
       ParamClass.ofTy width index ty = .ok cls ∧
@@ -317,7 +315,7 @@ theorem applyWrites_outside {addr : Nat} :
     simp only [Memory.writeBytes, outside write List.mem_cons_self, ↓reduceIte]
 
 /-- Memory holds bytes at an address when it holds each of them. -/
-theorem Memory.readBytes_eq_iff {mem : Memory} {addr : Nat} {bytes : List UInt8} :
+public theorem Memory.readBytes_eq_iff {mem : Memory} {addr : Nat} {bytes : List UInt8} :
     mem.readBytes addr bytes.length = bytes ↔
       ∀ i (lt : i < bytes.length), mem.bytes (addr + i) = bytes[i] := by
   simp only [Memory.readBytes, List.ext_getElem_iff, List.length_map, List.length_range,
@@ -392,7 +390,7 @@ theorem applyWrites_determined {mem other : Memory} {writes : List SpanWrite}
 
 /-- One call as Lower sees it on x86-64: the signature and its convention, the argument words,
 the memory the call starts from, and the Core arguments the words stand for. This is data. -/
-structure CallSite where
+public structure CallSite where
   /-- the callee's signature -/
   sig : Core.Sig
   /-- the convention the signature gives -/
@@ -407,12 +405,12 @@ structure CallSite where
 namespace CallSite
 
 /-- What the call's input shows. -/
-abbrev view (call : CallSite) (width : Core.Width := .w64) : CallView :=
+public abbrev view (call : CallSite) (width : Core.Width := .w64) : CallView :=
   callView width call.sig call.conv call.vals call.words call.mem
 
 /-- The call is well formed: its convention is the signature's, its words are words, and its input
 represents its arguments. This is proof-only evidence. -/
-structure Ok (call : CallSite) (width : Core.Width := .w64) : Prop where
+public structure Ok (call : CallSite) (width : Core.Width := .w64) : Prop where
   /-- the convention is the signature's -/
   conv : Convention.ofSig width call.sig = .ok call.conv
   /-- every argument word fits a machine word -/
@@ -421,7 +419,7 @@ structure Ok (call : CallSite) (width : Core.Width := .w64) : Prop where
   represents : (call.view width).represents = true
 
 /-- The write of the result through the hidden pointer, if the convention passes one. -/
-def resultWrites (call : CallSite) (result : Core.Val) (width : Core.Width := .w64) :
+@[expose] public def resultWrites (call : CallSite) (result : Core.Val) (width : Core.Width := .w64) :
     List SpanWrite :=
   match hiddenSpan call.conv call.words, call.sig.result.encode width result with
   | some span, some bytes => [⟨span, bytes⟩]
@@ -432,7 +430,7 @@ end CallSite
 /-- A Core result can be written as a call's outcome: the final values encode at the sizes of the
 spans of their parameters, a result of class `none` encodes to no bytes, and any other result
 encodes, at the hidden buffer's size when it goes through one. This is proof-only evidence. -/
-structure Representable (call : CallSite) (r : Core.CallResult) (width : Core.Width := .w64) :
+public structure Representable (call : CallSite) (r : Core.CallResult) (width : Core.Width := .w64) :
     Prop where
   /-- the finals encode at the sizes of their spans -/
   finals :
@@ -448,13 +446,13 @@ structure Representable (call : CallSite) (r : Core.CallResult) (width : Core.Wi
       ∃ bytes, call.sig.result.encode width r.result = some bytes ∧ bytes.length = size
 
 /-- The number held in bytes is below the bytes' range. -/
-theorem bytesToNat_lt (bytes : List UInt8) :
+public theorem bytesToNat_lt (bytes : List UInt8) :
     Core.Layout.bytesToNat bytes < 2 ^ (8 * bytes.length) := by
   have h := Lower.Sim.bytesToNat_lt bytes
   rwa [show (256 : Nat) = 2 ^ 8 by decide, ← Nat.pow_mul] at h
 
 /-- The convention of a signature takes the classes of its parameters and of its result. -/
-theorem Convention.ofSig_ok {width : Core.Width} {sig : Core.Sig} {conv : Convention}
+public theorem Convention.ofSig_ok {width : Core.Width} {sig : Core.Sig} {conv : Convention}
     (ok : Convention.ofSig width sig = .ok conv) :
     paramClasses width 0 sig.params = .ok conv.params ∧
       ResultClass.ofTy width sig.result = .ok conv.result := by
@@ -470,7 +468,7 @@ theorem Convention.ofSig_ok {width : Core.Width} {sig : Core.Sig} {conv : Conven
 namespace CallSite
 
 /-- The spans a call passes: those of its arguments, then the hidden buffer's. -/
-theorem view_spans (call : CallSite) (width : Core.Width := .w64) :
+public theorem view_spans (call : CallSite) (width : Core.Width := .w64) :
     (call.view width).spans =
       (argsView width call.mem call.conv.params call.sig.params call.vals
             (paramWords call.conv call.words)).spans ++
@@ -478,7 +476,7 @@ theorem view_spans (call : CallSite) (width : Core.Width := .w64) :
   rfl
 
 /-- What `callView` checks when the input represents the arguments. -/
-theorem view_facts {width : Core.Width} {call : CallSite}
+public theorem view_facts {width : Core.Width} {call : CallSite}
     (represents : (call.view width).represents = true) :
     call.words.length = call.conv.argWords ∧
       (argsView width call.mem call.conv.params call.sig.params call.vals
@@ -491,7 +489,7 @@ theorem view_facts {width : Core.Width} {call : CallSite}
 end CallSite
 
 /-- The writes of a call's outcome: its finals', then its hidden result's. -/
-def allWrites (call : CallSite) (finals : List SpanWrite) (r : Core.CallResult)
+@[expose] public def allWrites (call : CallSite) (finals : List SpanWrite) (r : Core.CallResult)
     (width : Core.Width := .w64) : List SpanWrite :=
   finals ++ call.resultWrites r.result width
 
@@ -530,7 +528,7 @@ theorem allWrites_spans {width : Core.Width} {call : CallSite} (ok : call.Ok wid
 
 /-- The canonical outcome of a representable result: the result's words, or the hidden pointer,
 and the memory with every write applied. -/
-theorem canonicalOutcome_eq {width : Core.Width} {call : CallSite} (ok : call.Ok width)
+public theorem canonicalOutcome_eq {width : Core.Width} {call : CallSite} (ok : call.Ok width)
     {r : Core.CallResult} (representable : Representable call r width) {finals : List SpanWrite}
     (finalsOk : finalWrites width call.sig.params (call.view width).spans r.finals = some finals) :
     ∃ results,
@@ -604,7 +602,7 @@ theorem results_agree {width : Core.Width} {cls : ResultClass} {ty : Core.Ty} {v
 /-- The writes of a call's outcome, with the facts the proofs below read off them: they are made at
 exactly the call's exclusive spans, which keeps them apart, and each is as long as its span. This
 is a mix: `finals` is data, the other fields proofs. -/
-structure OutcomeWrites (call : CallSite) (r : Core.CallResult) (width : Core.Width := .w64) where
+public structure OutcomeWrites (call : CallSite) (r : Core.CallResult) (width : Core.Width := .w64) where
   /-- the writes of the finals -/
   finals : List SpanWrite
   /-- `finalWrites` gives them -/
@@ -618,7 +616,7 @@ structure OutcomeWrites (call : CallSite) (r : Core.CallResult) (width : Core.Wi
   pairwise : (allWrites call finals r width).Pairwise fun w v => w.span.disjoint v.span = true
 
 /-- The writes of a representable result. -/
-theorem Representable.writes {width : Core.Width} {call : CallSite} (ok : call.Ok width)
+public theorem Representable.writes {width : Core.Width} {call : CallSite} (ok : call.Ok width)
     {r : Core.CallResult} (representable : Representable call r width) :
     Nonempty (OutcomeWrites call r width) := by
   obtain ⟨finals, finalsOk, lengths⟩ := representable.finals
@@ -698,7 +696,7 @@ theorem toNat_resultWords (ty : Core.Ty) (bytes : List UInt8) (count : Nat)
 result is representable, the outcome `canonicalOutcome` builds has the result's world, its words
 or its bytes through the hidden pointer, the finals at their spans, and every other byte as it
 was, so it represents the result for every free stack. -/
-theorem canonical_represents {width : Core.Width} (h64 : width = .w64) {call : CallSite}
+public theorem canonical_represents {width : Core.Width} (h64 : width = .w64) {call : CallSite}
     (ok : call.Ok width) {r : Core.CallResult} (representable : Representable call r width)
     (free : Nat → Bool) {out : CallOutcome width.bits}
     (canonical :
@@ -757,7 +755,7 @@ theorem canonical_represents {width : Core.Width} (h64 : width = .w64) {call : C
 representable Core result of a well-formed call has the canonical outcome's world, regions and
 result words, and its bytes outside the free stack: inside a write both hold the write's bytes,
 and outside every exclusive span both keep the call's bytes. -/
-theorem represents_agree {width : Core.Width} (h64 : width = .w64) {call : CallSite}
+public theorem represents_agree {width : Core.Width} (h64 : width = .w64) {call : CallSite}
     (ok : call.Ok width) {r : Core.CallResult} (representable : Representable call r width)
     {free : Nat → Bool} {out out' : CallOutcome width.bits}
     (canonical :

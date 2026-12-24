@@ -19,8 +19,6 @@ reactor steps of the source and holds at most `n` times the step's budget of eve
 The proof reads no pass of the compiler.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 open Millipede.Core Millipede.Events Sim
@@ -34,7 +32,7 @@ def EnvKeeps (classes : ExternName → List String) (budgets : String → Budget
 agrees with the classification `classes` on the externs `f` calls and with `budgets` on the
 functions `f` calls. This is proof-only evidence, which the build's check of each function
 gives. -/
-def FnChecked (classes : ExternName → List String) (budgets : String → Budgets) (f : Fn) : Prop :=
+public def FnChecked (classes : ExternName → List String) (budgets : String → Budgets) (f : Fn) : Prop :=
   ∃ scope : Scope,
     scope.check f.body (budgets f.name) = true ∧
       (∀ name ∈ f.body.externs, ∀ cls ∈ classes name, cls ∈ scope.classesOf name) ∧
@@ -61,7 +59,7 @@ theorem extendEnv_keeps {classes : ExternName → List String} {budgets : String
 
 /-- The meanings of a program whose every function passes its check, built by the same fold over
 modules as `Sources`. This is proof-only evidence. -/
-inductive Checked (width : Width) (classes : ExternName → List String)
+public inductive Checked (width : Width) (classes : ExternName → List String)
     (budgets : String → Budgets) : (Oracle → Env) → Prop where
   /-- the program with no modules -/
   | empty : Checked width classes budgets (fun _ _ _ _ => none)
@@ -83,7 +81,7 @@ theorem Checked.keeps {width : Width} {classes : ExternName → List String}
 
 /-- The budget of one reactor step for the class `cls`: the larger of the budgets of `init` and
 `step`. -/
-def stepBudget (budgets : String → Budgets) (entry : ProgramEntry) (cls : String) : Nat :=
+public def stepBudget (budgets : String → Budgets) (entry : ProgramEntry) (cls : String) : Nat :=
   max ((budgets entry.init).get cls) ((budgets entry.step).get cls)
 
 /-- **Each step of the source reactor keeps the step's budget**, when the program's functions
@@ -123,7 +121,7 @@ the machine emits is a prefix of the trace of `n` reactor steps of the source, f
 holds at most `n` times the step's budget of events of the class `cls`. The machine's trace is a
 prefix of a trace of the source by the headline theorem, and the source's steps each keep the
 step's budget. -/
-theorem Headline.events_within {target : Target} {meaning : Oracle → Env} {entry : ProgramEntry}
+public theorem Headline.events_within {target : Target} {meaning : Oracle → Env} {entry : ProgramEntry}
     {oracle : Oracle} {classes : ExternName → List String} {budgets : String → Budgets}
     (checked : Checked target.toolchain.width classes budgets meaning) {machine : Semantics}
     {sourceStart : Reactor.State} {start : machine.State} {stackPointer : machine.State → Nat}

@@ -16,20 +16,18 @@ The functions are placed in order, each at or after the end of the one before, a
 says, so their bytes do not overlap and `textBytes_slice` finds each at its offset.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 open Millipede.Obj Millipede.Linker
 
 /-- Placed functions in increasing order from `pos`, each at or after the end of the one before.
 This is proof-only evidence. -/
-def PlacedFrom : Nat → List PlacedFn → Prop
+public def PlacedFrom : Nat → List PlacedFn → Prop
   | _, [] => True
   | pos, fn :: rest => pos ≤ fn.offset ∧ PlacedFrom (fn.offset + fn.asm.bytes.length) rest
 
 /-- A function placed after `pos`, in order, starts at or after `pos`. -/
-theorem PlacedFrom.le :
+public theorem PlacedFrom.le :
     ∀ {pos : Nat} {placed : List PlacedFn}, PlacedFrom pos placed → ∀ fn ∈ placed, pos ≤ fn.offset
   | _, [], _, _, member => nomatch member
   | _, _ :: _, inOrder, fn, member =>
@@ -39,7 +37,7 @@ theorem PlacedFrom.le :
           (Nat.le_trans (Nat.le_add_right _ _) (PlacedFrom.le inOrder.2 fn inRest)))
 
 /-- `placeFns` places functions in order from `start`, when the alignment is positive. -/
-theorem placeFns_from {fnAlign : Nat} (positive : 0 < fnAlign) :
+public theorem placeFns_from {fnAlign : Nat} (positive : 0 < fnAlign) :
     ∀ (start : Nat) (items : List (String × AsmOut)),
       PlacedFrom start (placeFns fnAlign start items)
   | _, [] => trivial
@@ -51,7 +49,7 @@ theorem placeFns_from {fnAlign : Nat} (positive : 0 < fnAlign) :
       placeFns_from positive _ rest⟩
 
 /-- `placeFns` places each function at a multiple of the alignment. -/
-theorem placeFns_aligned (fnAlign : Nat) :
+private theorem placeFns_aligned (fnAlign : Nat) :
     ∀ (start : Nat) (items : List (String × AsmOut)),
       ∀ fn ∈ placeFns fnAlign start items, fnAlign ∣ fn.offset
   | _, [], _, member => nomatch member
@@ -59,19 +57,19 @@ theorem placeFns_aligned (fnAlign : Nat) :
     (List.mem_cons.mp member).elim (· ▸ ⟨_, Nat.mul_comm _ _⟩) (placeFns_aligned fnAlign _ rest fn)
 
 /-- `placeFns` keeps each function's name and code, in order. -/
-theorem placeFns_items (fnAlign : Nat) :
+private theorem placeFns_items (fnAlign : Nat) :
     ∀ (start : Nat) (items : List (String × AsmOut)),
       (placeFns fnAlign start items).map (fun fn => (fn.name, fn.asm)) = items
   | _, [] => rfl
   | _, (_, _) :: rest => congrArg (_ :: ·) (placeFns_items fnAlign _ rest)
 
 /-- The step of `textBytes` that appends one function after padding. -/
-abbrev textStep (padByte : UInt8) (bytes : List UInt8) (fn : PlacedFn) : List UInt8 :=
+public abbrev textStep (padByte : UInt8) (bytes : List UInt8) (fn : PlacedFn) : List UInt8 :=
   bytes ++ List.replicate (fn.offset - bytes.length) padByte ++ fn.asm.bytes
 
 /-- Appending functions placed in order after the bytes so far keeps those bytes, and holds each
 function's bytes at its offset. -/
-theorem foldl_textStep (padByte : UInt8) :
+public theorem foldl_textStep (padByte : UInt8) :
     ∀ (placed : List PlacedFn) (bytes : List UInt8),
       PlacedFrom bytes.length placed →
         bytes <+: placed.foldl (textStep padByte) bytes ∧
@@ -105,7 +103,7 @@ theorem foldl_textStep (padByte : UInt8) :
 
 /-- In functions placed in order, those before one end at or before its offset, and those after
 start at or after its end. -/
-theorem PlacedFrom.apart {pos : Nat} {before after : List PlacedFn} {fn : PlacedFn}
+public theorem PlacedFrom.apart {pos : Nat} {before after : List PlacedFn} {fn : PlacedFn}
     (inOrder : PlacedFrom pos (before ++ fn :: after)) :
     (∀ other ∈ before, other.offset + other.asm.bytes.length ≤ fn.offset) ∧
       ∀ other ∈ after, fn.offset + fn.asm.bytes.length ≤ other.offset := by
@@ -120,7 +118,7 @@ theorem PlacedFrom.apart {pos : Nat} {before after : List PlacedFn} {fn : Placed
         late⟩
 
 /-- A `flatMapM` of an append that succeeds is the append of the two `flatMapM`s. -/
-theorem flatMapM_append_ok {α β ε : Type} {f : α → Except ε (List β)} :
+private theorem flatMapM_append_ok {α β ε : Type} {f : α → Except ε (List β)} :
     ∀ {front back : List α} {out : List β},
       (front ++ back).flatMapM f = .ok out →
         ∃ first second,
@@ -137,7 +135,7 @@ theorem flatMapM_append_ok {α β ε : Type} {f : α → Except ε (List β)} :
         (List.append_assoc _ _ _).symm⟩
 
 /-- Each element of a successful `flatMapM` comes from the result of one item. -/
-theorem flatMapM_ok_mem {α β ε : Type} {f : α → Except ε (List β)} :
+private theorem flatMapM_ok_mem {α β ε : Type} {f : α → Except ε (List β)} :
     ∀ {items : List α} {out : List β},
       items.flatMapM f = .ok out → ∀ b ∈ out, ∃ item ∈ items, ∃ part, f item = .ok part ∧ b ∈ part
   | [], _, ok, _, member => by
@@ -152,7 +150,7 @@ theorem flatMapM_ok_mem {α β ε : Type} {f : α → Except ε (List β)} :
 
 /-- A relocation of a placed function patches `.text` at the function's offset plus the offset
 of one of the function's own relocations, of that relocation's kind. -/
-theorem fnRelocs_mem {symbols : List Obj.Symbol} {fn : PlacedFn} {relocs : List Obj.Reloc}
+public theorem fnRelocs_mem {symbols : List Obj.Symbol} {fn : PlacedFn} {relocs : List Obj.Reloc}
     (ok : fnRelocs symbols fn = .ok relocs) :
     ∀ reloc ∈ relocs,
       ∃ own ∈ fn.asm.relocs,
@@ -166,7 +164,7 @@ theorem fnRelocs_mem {symbols : List Obj.Symbol} {fn : PlacedFn} {relocs : List 
 function's bytes at the function's offset, the function's symbol is global and defined there,
 every symbol is global, and the object's relocations are the function's own between others that
 patch no byte of it, all in `.text`. This is proof-only evidence. -/
-structure FnPlaced (layout : TextLayout) (obj : Obj.Object) (fn : PlacedFn) : Prop where
+public structure FnPlaced (layout : TextLayout) (obj : Obj.Object) (fn : PlacedFn) : Prop where
   /-- the one section is `.text`, which holds the function's bytes at its offset -/
   text :
     ∃ bytes,
@@ -194,7 +192,7 @@ structure FnPlaced (layout : TextLayout) (obj : Obj.Object) (fn : PlacedFn) : Pr
 is positive and each function's relocations patch its own bytes. The functions are placed in
 order by `placeFns_from`, so `foldl_textStep` finds each one's bytes at its offset and the
 relocations of the others lie outside them. -/
-theorem placeObject_fn {layout : TextLayout} {assembled : List (String × AsmOut)}
+public theorem placeObject_fn {layout : TextLayout} {assembled : List (String × AsmOut)}
     {externs : List String} {obj : Obj.Object} (ok : placeObject layout assembled externs = .ok obj)
     (positive : 0 < layout.fnAlign)
     (fits :

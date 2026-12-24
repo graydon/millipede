@@ -9,12 +9,10 @@ symbol, for the machine the object's code runs on. The ELF writer gives the byte
 and the linker joins objects of one machine into an executable image.
 -/
 
-@[expose] public section
-
 namespace Millipede.Obj
 
 /-- The machine an object's code is for, which the file names and the linker and loader check. -/
-inductive Machine where
+public inductive Machine where
   /-- x86-64, `EM_X86_64` -/
   | x86_64
   /-- AArch64, `EM_AARCH64` -/
@@ -24,23 +22,23 @@ inductive Machine where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The ELF machine number of a machine. -/
-def Machine.number : Machine → Nat
+@[expose] public def Machine.number : Machine → Nat
   | .x86_64 => 62
   | .aarch64 => 183
   | .riscv64 => 243
 
 /-- The machine with an ELF machine number, if it is one Millipede knows. -/
-def Machine.ofNumber : Nat → Option Machine
+@[expose] public def Machine.ofNumber : Nat → Option Machine
   | 62 => some .x86_64
   | 183 => some .aarch64
   | 243 => some .riscv64
   | _ => none
 
-theorem Machine.ofNumber_number (machine : Machine) :
+public theorem Machine.ofNumber_number (machine : Machine) :
     Machine.ofNumber machine.number = machine := by cases machine <;> rfl
 
 /-- The kind of a section, which fixes its permissions when loaded. -/
-inductive SectionKind where
+public inductive SectionKind where
   /-- code, readable and executable, never writable -/
   | text
   /-- constant data, readable -/
@@ -52,7 +50,7 @@ inductive SectionKind where
   deriving DecidableEq, Repr, Inhabited
 
 /-- A section: its name, kind, alignment and contents. -/
-structure Section where
+public structure Section where
   /-- the section's name, such as `.text` -/
   name : String
   /-- the section's kind -/
@@ -64,7 +62,7 @@ structure Section where
   deriving DecidableEq, Repr, Inhabited
 
 /-- A symbol: its name, and the section and offset it is defined at, if it is defined here. -/
-structure Symbol where
+public structure Symbol where
   /-- the symbol's name -/
   name : String
   /-- the index of the defining section and the offset in it, or `none` for an import -/
@@ -76,7 +74,7 @@ structure Symbol where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The kind of a relocation, which says how the address is written. -/
-inductive RelocKind where
+public inductive RelocKind where
   /-- a 32-bit signed displacement from the end of the patched field, as `call rel32` uses;
   `R_X86_64_PLT32` or `R_X86_64_PC32` in ELF -/
   | pc32
@@ -93,7 +91,7 @@ inductive RelocKind where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Whether a machine has a relocation of a kind: `call26` is AArch64's and `jal` is RISC-V's. -/
-def Machine.hasReloc : Machine → RelocKind → Bool
+@[expose] public def Machine.hasReloc : Machine → RelocKind → Bool
   | .x86_64, .call26 | .x86_64, .jal => false
   | .aarch64, .jal => false
   | .riscv64, .call26 => false
@@ -101,7 +99,7 @@ def Machine.hasReloc : Machine → RelocKind → Bool
 
 /-- A relocation: patch the bytes at `offset` of section `sectionIdx` with the address of symbol
 `symbol` plus `addend`, in the manner `kind` gives. -/
-structure Reloc where
+public structure Reloc where
   /-- the index of the section patched -/
   sectionIdx : Nat
   /-- the offset of the patched field in that section -/
@@ -115,7 +113,7 @@ structure Reloc where
   deriving DecidableEq, Repr, Inhabited
 
 /-- A relocatable object. This is data. -/
-structure Object where
+public structure Object where
   /-- the sections -/
   sections : List Section
   /-- the symbols -/
@@ -127,7 +125,7 @@ structure Object where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The names of the global symbols an object defines, to which the linker resolves imports. -/
-def Object.definedGlobals (obj : Object) : List String :=
+@[expose] public def Object.definedGlobals (obj : Object) : List String :=
   (obj.symbols.filter fun sym => sym.global && sym.def?.isSome).map (·.name)
 
 end Millipede.Obj

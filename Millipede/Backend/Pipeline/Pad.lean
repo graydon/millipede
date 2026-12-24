@@ -19,14 +19,12 @@ two states that agree on what it reads leaves states that agree on what they agr
 it writes. The index-by-index check of a pass uses `step_same` too.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 open Millipede.Lin
 
 /-- The code `padded` is the code `code` with some `tick 0` inserted. This is a `Prop`. -/
-inductive Padded : List (Instr Nat) → List (Instr Nat) → Prop where
+public inductive Padded : List (Instr Nat) → List (Instr Nat) → Prop where
   /-- the empty code -/
   | nil : Padded [] []
   /-- an instruction of both codes -/
@@ -38,7 +36,7 @@ inductive Padded : List (Instr Nat) → List (Instr Nat) → Prop where
 
 /-- The code `code` with a `tick 0` at each place of `code'` whose instruction does not match the
 next one of `code` by `fits`, or `none` when `code'` runs out first. -/
-def unpad (fits : Instr Nat → Instr Nat → Bool) :
+public def unpad (fits : Instr Nat → Instr Nat → Bool) :
     List (Instr Nat) → List (Instr Nat) → Option (List (Instr Nat))
   | [], rest' => some (rest'.map fun _ => .tick 0)
   | _ :: _, [] => none
@@ -47,7 +45,7 @@ def unpad (fits : Instr Nat → Instr Nat → Bool) :
     else (unpad fits (instr :: rest) rest').map (.tick 0 :: ·)
 
 /-- What `unpad` gives is the old code padded, as long as the new code. -/
-theorem unpad_padded {fits : Instr Nat → Instr Nat → Bool} :
+public theorem unpad_padded {fits : Instr Nat → Instr Nat → Bool} :
     ∀ {code code' padded : List (Instr Nat)},
       unpad fits code code' = some padded → Padded code padded ∧ padded.length = code'.length
   | [], code', padded, h => by
@@ -66,7 +64,7 @@ theorem unpad_padded {fits : Instr Nat → Instr Nat → Bool} :
     · exact ⟨.pad pad, by simp [len]⟩
 
 /-- An instruction of the old code is the next one of the padded code after some `tick 0`. -/
-theorem Padded.cons_inv {code padded : List (Instr Nat)} (pad : Padded code padded) :
+private theorem Padded.cons_inv {code padded : List (Instr Nat)} (pad : Padded code padded) :
     ∀ {instr : Instr Nat} {rest : List (Instr Nat)},
       code = instr :: rest →
         ∃ (n : Nat) (rest' : List (Instr Nat)),
@@ -85,7 +83,7 @@ theorem Padded.cons_inv {code padded : List (Instr Nat)} (pad : Padded code padd
 
 /-- A label the old code finds is found in the padded code where the rest of the codes are padded
 alike. -/
-theorem Padded.findLabel {code padded : List (Instr Nat)} (pad : Padded code padded) {l p : Nat}
+public theorem Padded.findLabel {code padded : List (Instr Nat)} (pad : Padded code padded) {l p : Nat}
     (found : findLabel code l = some p) :
     ∃ j, Lin.findLabel padded l = some j ∧ Padded (code.drop p) (padded.drop j) := by
   induction pad generalizing p with
@@ -111,13 +109,13 @@ section Step
 variable {width : Nat}
 
 /-- An operand whose locations two valuations agree on has the same word under both. -/
-theorem Operand.eval_agree {vals vals' : Nat → Word width} {op : Operand Nat}
+public theorem Operand.eval_agree {vals vals' : Nat → Word width} {op : Operand Nat}
     (agree : ∀ x ∈ operandLocs op, vals' x = vals x) :
     Operand.eval vals' op = Operand.eval vals op := by
   cases op <;> simp_all [Operand.eval, operandLocs]
 
 /-- Operands whose locations two valuations agree on have the same words under both. -/
-theorem Operand.evalList_agree {vals vals' : Nat → Word width} {ops : List (Operand Nat)}
+public theorem Operand.evalList_agree {vals vals' : Nat → Word width} {ops : List (Operand Nat)}
     (agree : ∀ x ∈ ops.flatMap operandLocs, vals' x = vals x) :
     Operand.evalList vals' ops = Operand.evalList vals ops := by
   simp only [Operand.evalList, List.map_inj_left]
@@ -125,7 +123,7 @@ theorem Operand.evalList_agree {vals vals' : Nat → Word width} {ops : List (Op
   exact Operand.eval_agree fun x hx => agree x (List.mem_flatMap.mpr ⟨op, mem, hx⟩)
 
 /-- `setVals` succeeds only on lists of the same length. -/
-theorem setVals_lengths :
+public theorem setVals_lengths :
     ∀ {vals after : Nat → Word width} {dsts : List Nat} {values : List (Word width)},
       setVals vals dsts values = some after → dsts.length = values.length
   | _, _, [], [], _ => rfl
@@ -134,7 +132,7 @@ theorem setVals_lengths :
 
 /-- Setting the same words in two valuations keeps them agreeing where they agreed, and makes them
 agree on the destinations. -/
-theorem setVals_agree {vals vals' after after' : Nat → Word width} {dsts : List Nat}
+public theorem setVals_agree {vals vals' after after' : Nat → Word width} {dsts : List Nat}
     {values : List (Word width)} (h : setVals vals dsts values = some after)
     (h' : setVals vals' dsts values = some after') :
     ∀ x, (vals' x = vals x ∨ x ∈ dsts) → after' x = after x := by
@@ -157,7 +155,7 @@ theorem setVals_agree {vals vals' after after' : Nat → Word width} {dsts : Lis
 /-- Two configurations that one instruction leaves from two states: the same return, or running
 states that differ from each other only in index and valuation, agree on `agree`, and are both
 after the instruction or both at a label. This is a `Prop`. -/
-def StepsAlike (code code' : List (Instr Nat)) (pc pc' : Nat) (agree : Nat → Prop) :
+@[expose] public def StepsAlike (code code' : List (Instr Nat)) (pc pc' : Nat) (agree : Nat → Prop) :
     Config Nat width → Config Nat width → Prop
   | .returned out, .returned out' => out' = out
   | .running state, .running state' =>
@@ -171,7 +169,7 @@ def StepsAlike (code code' : List (Instr Nat)) (pc pc' : Nat) (agree : Nat → P
 
 /-- The same instruction at the index of each of two states, which differ only in index and
 valuation and agree on what the instruction reads. This is proof-only evidence. -/
-structure SameInstr (code code' : List (Instr Nat)) (state state' : State Nat width)
+public structure SameInstr (code code' : List (Instr Nat)) (state state' : State Nat width)
     (instr : Instr Nat) : Prop where
   /-- the instruction of the first code -/
   old : code[state.pc]? = some instr
@@ -190,7 +188,7 @@ structure SameInstr (code code' : List (Instr Nat)) (state state' : State Nat wi
 /-- **One instruction run from two states that agree on what it reads leaves states alike**: the
 same return, or states that agree where the old ones agreed and on what the instruction writes,
 both after it or both at the same label. The proof takes the instruction case by case. -/
-theorem step_same (setting : Setting Nat width) {code code' : List (Instr Nat)}
+public theorem step_same (setting : Setting Nat width) {code code' : List (Instr Nat)}
     {state state' : State Nat width} {instr : Instr Nat}
     (same : SameInstr code code' state state' instr) {config : Config Nat width}
     (h : step setting code state = some config) :
@@ -364,7 +362,7 @@ section Keeps
 variable {width : Nat}
 
 /-- A function's entry state is at index 0. -/
-theorem Fn.entry_pc {setting : Setting Nat width} {fn : Fn Nat} {args : List (Word width)}
+private theorem Fn.entry_pc {setting : Setting Nat width} {fn : Fn Nat} {args : List (Word width)}
     {mem : Memory} {world : World} {state : State Nat width}
     (h : fn.entry setting args mem world = some state) : state.pc = 0 := by
   unfold Lin.Fn.entry at h
@@ -375,7 +373,7 @@ theorem Fn.entry_pc {setting : Setting Nat width} {fn : Fn Nat} {args : List (Wo
 /-- **A function keeps what it returns with new code** when every run of its code from a state at
 index 0 that returns has a run of the new code from the same state that returns the same. The
 entry and the return leave the frame the same way for both codes. -/
-theorem keeps_of_runSteps {fn : Fn Nat} {code' : List (Instr Nat)}
+public theorem keeps_of_runSteps {fn : Fn Nat} {code' : List (Instr Nat)}
     (sim :
       ∀ (setting : Setting Nat width) (state : State Nat width) (steps : Nat)
         (out : Returned width),
@@ -398,7 +396,7 @@ theorem keeps_of_runSteps {fn : Fn Nat} {code' : List (Instr Nat)}
     exact ⟨steps', by simp only [Fn.run, entry, Option.bind_some, h', Option.map_some, hleave]⟩
 
 /-- Running `n` instructions `tick 0` only moves on. -/
-theorem runSteps_ticks (setting : Setting Nat width) {code : List (Instr Nat)} :
+private theorem runSteps_ticks (setting : Setting Nat width) {code : List (Instr Nat)} :
     ∀ (n : Nat) (state : State Nat width),
       (∀ i < n, code[state.pc + i]? = some (.tick 0)) →
         runSteps setting code n (.running state) = some (.running { state with pc := state.pc + n })
@@ -412,7 +410,7 @@ theorem runSteps_ticks (setting : Setting Nat width) {code : List (Instr Nat)} :
 
 /-- The instruction at an index of a code, past some inserted `tick 0` in the padded code. This is
 proof-only evidence. -/
-structure PadsBefore (padded : List (Instr Nat)) (j n : Nat) (instr : Instr Nat) : Prop where
+public structure PadsBefore (padded : List (Instr Nat)) (j n : Nat) (instr : Instr Nat) : Prop where
   /-- the inserted instructions -/
   ticks : ∀ i < n, padded[j + i]? = some (.tick 0)
   /-- the instruction after them -/
@@ -420,7 +418,7 @@ structure PadsBefore (padded : List (Instr Nat)) (j n : Nat) (instr : Instr Nat)
 
 /-- Where the old code is at an instruction, the padded code reaches it past some `tick 0`, and
 the rest of the codes after it are padded alike. -/
-theorem Padded.at_ {code padded : List (Instr Nat)} {p j : Nat} {instr : Instr Nat}
+public theorem Padded.at_ {code padded : List (Instr Nat)} {p j : Nat} {instr : Instr Nat}
     (pad : Padded (code.drop p) (padded.drop j)) (h : code[p]? = some instr) :
     ∃ n, PadsBefore padded j n instr ∧ Padded (code.drop (p + 1)) (padded.drop (j + n + 1)) := by
   obtain ⟨lt, eq⟩ := List.getElem?_eq_some_iff.mp h
@@ -448,7 +446,7 @@ theorem Padded.at_ {code padded : List (Instr Nat)} {p j : Nat} {instr : Instr N
 /-- **A run of the old code that returns has a run of the padded code that returns the same**,
 from the same state at the index of the padded code where the rest of the codes are padded alike.
 Each old step is the padded code's steps over the `tick 0` before it and then the same step. -/
-theorem runSteps_padded (setting : Setting Nat width) {code padded : List (Instr Nat)}
+private theorem runSteps_padded (setting : Setting Nat width) {code padded : List (Instr Nat)}
     (pad : Padded code padded) {out : Returned width} :
     ∀ (steps : Nat) (state : State Nat width) (j : Nat),
       Padded (code.drop state.pc) (padded.drop j) →
@@ -505,7 +503,7 @@ theorem runSteps_padded (setting : Setting Nat width) {code padded : List (Instr
             exact h'
 
 /-- **Padding a function's code keeps what it returns.** -/
-theorem padded_keeps (fn : Fn Nat) {padded : List (Instr Nat)} (pad : Padded fn.code padded) :
+public theorem padded_keeps (fn : Fn Nat) {padded : List (Instr Nat)} (pad : Padded fn.code padded) :
     Opt.Keeps width fn (Opt.withCode fn padded) :=
   keeps_of_runSteps fun setting state steps _ pc h => by
     obtain ⟨steps', h'⟩ := runSteps_padded setting pad steps state 0 (by simpa [pc] using pad) h

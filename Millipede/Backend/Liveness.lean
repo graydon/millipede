@@ -10,8 +10,6 @@ writing it. `liveness` iterates backward to a fixpoint and carries no proof, bec
 allocation checker validates its result.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend
 
 open Millipede.Lin (Operand Instr findLabel)
@@ -22,12 +20,12 @@ deriving instance DecidableEq for Millipede.Lin.Instr
 variable {L : Type}
 
 /-- The locations an operand reads. -/
-def operandLocs : Operand L → List L
+@[expose] public def operandLocs : Operand L → List L
   | .loc l => [l]
   | .imm _ => []
 
 /-- The locations an instruction reads. -/
-def usesOf : Instr L → List L
+@[expose] public def usesOf : Instr L → List L
   | .mov _ src => operandLocs src
   | .bin _ _ lhs rhs => operandLocs lhs ++ operandLocs rhs
   | .frameAddr _ _ => []
@@ -45,7 +43,7 @@ def usesOf : Instr L → List L
   | .tick _ => []
 
 /-- The locations an instruction writes. -/
-def defsOf : Instr L → List L
+@[expose] public def defsOf : Instr L → List L
   | .mov dst _ | .bin dst .. | .frameAddr dst _ | .load dst .. | .loadIdx dst .. | .syscall _ dst =>
     [dst]
   | .call _ _ dsts _ => dsts
@@ -53,7 +51,7 @@ def defsOf : Instr L → List L
 
 /-- The indices of the instructions that may run after the instruction `instr` at index `pc` of
 `code`. A jump to a missing label has no successor along that edge, because the jump is stuck. -/
-def successors [DecidableEq L] (code : List (Instr L)) (pc : Nat) : Instr L → List Nat
+@[expose] public def successors [DecidableEq L] (code : List (Instr L)) (pc : Nat) : Instr L → List Nat
   | .jmp l => (findLabel code l).toList
   | .jnz _ l => (pc + 1) :: (findLabel code l).toList
   | .jcmp _ _ _ l => (pc + 1) :: (findLabel code l).toList
@@ -62,22 +60,22 @@ def successors [DecidableEq L] (code : List (Instr L)) (pc : Nat) : Instr L → 
     .call .. | .syscall .. | .label _ | .tick _ => [pc + 1]
 
 /-- Insert a number into a list kept sorted and free of duplicates. -/
-def insertSorted (n : Nat) : List Nat → List Nat
+@[expose] public def insertSorted (n : Nat) : List Nat → List Nat
   | [] => [n]
   | m :: rest =>
     if n < m then n :: m :: rest else if n = m then m :: rest else m :: insertSorted n rest
 
 /-- The union of a list with a sorted list free of duplicates, sorted and free of duplicates. -/
-def unionSorted (extra base : List Nat) : List Nat :=
+@[expose] public def unionSorted (extra base : List Nat) : List Nat :=
   extra.foldl (fun acc n => insertSorted n acc) base
 
 /-- The slots live after the instruction at `pc`: those live before its successors. -/
-def liveOutOf (code : List (Instr Nat)) (live : Array (List Nat)) (pc : Nat) (instr : Instr Nat) :
+@[expose] public def liveOutOf (code : List (Instr Nat)) (live : Array (List Nat)) (pc : Nat) (instr : Instr Nat) :
     List Nat :=
   (successors code pc instr).foldl (fun acc q => unionSorted (live.getD q []) acc) []
 
 /-- One backward pass of liveness over the code, from the last instruction to the first. -/
-def livenessPass (code : List (Instr Nat)) (live : Array (List Nat)) : Array (List Nat) :=
+@[expose] public def livenessPass (code : List (Instr Nat)) (live : Array (List Nat)) : Array (List Nat) :=
   (code.zipIdx.reverse).foldl
     (fun acc (instr, pc) =>
       let out : List Nat := liveOutOf code acc pc instr
@@ -86,14 +84,14 @@ def livenessPass (code : List (Instr Nat)) (live : Array (List Nat)) : Array (Li
     live
 
 /-- Iterate liveness passes until nothing changes, for at most `fuel` passes. -/
-def livenessIter (code : List (Instr Nat)) : Nat → Array (List Nat) → Array (List Nat)
+@[expose] public def livenessIter (code : List (Instr Nat)) : Nat → Array (List Nat) → Array (List Nat)
   | 0, live => live
   | fuel + 1, live =>
     let next : Array (List Nat) := livenessPass code live
     if next == live then live else livenessIter code fuel next
 
 /-- The slots live before each instruction of `code`, iterated to a fixpoint. -/
-def liveness (code : List (Instr Nat)) : List (List Nat) :=
+@[expose] public def liveness (code : List (Instr Nat)) : List (List Nat) :=
   let slots : Nat := (code.flatMap fun instr => usesOf instr ++ defsOf instr).foldl max 0 + 1
   (livenessIter code (code.length * slots + 2) (Array.replicate code.length [])).toList
 

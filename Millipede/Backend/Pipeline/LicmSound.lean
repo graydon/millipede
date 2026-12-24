@@ -18,8 +18,6 @@ instructions run in lockstep while deleted pure instructions correspond to zero 
 results already hold in the target state.
 -/
 
-@[expose] public section
-
 namespace Millipede.Backend.LicmSound
 
 open Millipede.Lin Millipede.Backend Millipede.Backend.LicmCheck
@@ -43,7 +41,7 @@ private theorem code_len_parts {code : List (Instr Nat)} {plan : LoopPlan}
   filterMask_length (loopOf code plan) plan.mask chk.maskLen
 
 /-- A step accepted by `LicmCheck.checkStep` preserves code length. -/
-theorem checkStep_length {code : List (Instr Nat)} {plan : LoopPlan} {code' : List (Instr Nat)}
+public theorem checkStep_length {code : List (Instr Nat)} {plan : LoopPlan} {code' : List (Instr Nat)}
     (ok : checkStep code plan = .ok code') : code'.length = code.length := by
   have chk := checkStep_ok ok
   have h1 := congrArg List.length chk.codeEq; have h2 := congrArg List.length chk.code'Eq
@@ -74,7 +72,7 @@ private theorem ticksOf_filterMask_true :
   | [], _ :: _, hlen, _ | _ :: _, [], hlen, _ => by simp at hlen
 
 /-- A step accepted by `LicmCheck.checkStep` preserves every nonzero `tick` in order. -/
-theorem checkStep_ticks {code : List (Instr Nat)} {plan : LoopPlan} {code' : List (Instr Nat)}
+public theorem checkStep_ticks {code : List (Instr Nat)} {plan : LoopPlan} {code' : List (Instr Nat)}
     (ok : checkStep code plan = .ok code') : Opt.ticksOf code' = Opt.ticksOf code := by
   have chk := checkStep_ok ok; have hpure := checkHoistedSeq_dsts chk.hoistedOk
   have h1 := congrArg Opt.ticksOf chk.codeEq; have h2 := congrArg Opt.ticksOf chk.code'Eq
@@ -824,7 +822,7 @@ private theorem runSteps_sim {setting : Setting Nat width} {code : List (Instr N
           exact ⟨steps0 + steps1, by rw [runSteps_add, hrun', Option.bind_some, hrun1]⟩
 
 /-- **A step accepted by `LicmCheck.checkStep` preserves what a function returns.** -/
-theorem checkStep_keeps (fn : Fn Nat) (plan : LoopPlan) (code' : List (Instr Nat))
+public theorem checkStep_keeps (fn : Fn Nat) (plan : LoopPlan) (code' : List (Instr Nat))
     (ok : checkStep fn.code plan = .ok code') : Opt.Keeps width fn (Opt.withCode fn code') := by
   have chk := checkStep_ok ok
   refine keeps_of_runSteps fun setting state steps out hpc0 hconfig => ?_
@@ -1128,7 +1126,7 @@ private theorem ranked_loop' {code : List (Instr Nat)} {plan : LoopPlan} {code' 
           rw [hsr]; exact Nat.le_refl _)
 
 /-- **A step accepted by `LicmCheck.checkStep` preserves `Lin.Ranked`.** -/
-theorem checkStep_ranked {code : List (Instr Nat)} {plan : LoopPlan} {code' : List (Instr Nat)}
+public theorem checkStep_ranked {code : List (Instr Nat)} {plan : LoopPlan} {code' : List (Instr Nat)}
     (ok : checkStep code plan = .ok code') {rank : Nat → Nat} {span : Nat}
     (ranked : Ranked code rank span) : ∃ rank' span', Ranked code' rank' span' := by
   have chk := checkStep_ok ok;

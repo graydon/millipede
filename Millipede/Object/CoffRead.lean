@@ -16,25 +16,23 @@ the writer's form, `normalize`, as `readRelocatable_relocatableBytes` in `CoffRe
 every well-formed object.
 -/
 
-@[expose] public section
-
 namespace Millipede.Coff
 
 open Millipede.Obj Millipede.Bytes
 
 /-- A signed number from its `bits`-bit two's complement. -/
-def signed (bits value : Nat) : Int :=
+@[expose] public def signed (bits value : Nat) : Int :=
   if value < 2 ^ (bits - 1) then value else (value : Int) - 2 ^ bits
 
 /-- The kind of a section from its characteristics: uninitialized data, code, data that is
 written, or else constant data. -/
-def flagsKind (flags : Nat) : SectionKind :=
+@[expose] public def flagsKind (flags : Nat) : SectionKind :=
   if flags / 0x80 % 2 = 1 then .bss
   else if flags / 0x20 % 2 = 1 then .text else if flags / 2 ^ 31 % 2 = 1 then .data else .rodata
 
 /-- The section of a header of a file: its alignment is `2^(n-1)` for the alignment number `n` of
 its characteristics, or 16 when there is none. -/
-def readSection (file : List UInt8) (header : SectionHeader) : Section :=
+@[expose] public def readSection (file : List UInt8) (header : SectionHeader) : Section :=
   let kind : SectionKind := flagsKind header.flags
   let alignCode : Nat := header.flags / 2 ^ 20 % 16
   { name := sectName kind, kind, align := if alignCode = 0 then 16 else 2 ^ (alignCode - 1),
@@ -45,7 +43,7 @@ def readSection (file : List UInt8) (header : SectionHeader) : Section :=
 /-- The symbol whose 18 bytes start at `offset`, given the string table and the number of
 sections. A name whose first four bytes are zero is in the string table, and otherwise it is the
 record's first 8 bytes. -/
-def readSymbol (file strings : List UInt8) (nsections offset : Nat) : Except String Symbol := do
+@[expose] public def readSymbol (file strings : List UInt8) (nsections offset : Nat) : Except String Symbol := do
   let name : String ←
     if readLe file offset 4 = 0 then
       readName strings (readLe file (offset + 4) 4)
@@ -70,7 +68,7 @@ def readSymbol (file strings : List UInt8) (nsections offset : Nat) : Except Str
 
 /-- The relocation whose 10 bytes start at `offset`, of the object section `sectionIdx`, given the
 sections read and the number of symbols. -/
-def readReloc (file : List UInt8) (sections : List Section) (nsyms sectionIdx offset : Nat) :
+@[expose] public def readReloc (file : List UInt8) (sections : List Section) (nsyms sectionIdx offset : Nat) :
     Except String Reloc := do
   let address : Nat := readLe file offset 4
   let symbol : Nat := readLe file (offset + 4) 4
@@ -87,7 +85,7 @@ def readReloc (file : List UInt8) (sections : List Section) (nsyms sectionIdx of
   throw s!"relocation type {type} is not supported"
 
 /-- The object of a COFF relocatable file for x86-64, or a message saying why it is refused. -/
-def readRelocatable (file : List UInt8) : Except String Object := do
+@[expose] public def readRelocatable (file : List UInt8) : Except String Object := do
   if readLe file 0 2 ≠ machineAmd64 then
     throw "not an x86-64 COFF object"
   if readLe file 16 2 ≠ 0 then
@@ -111,7 +109,7 @@ def readRelocatable (file : List UInt8) : Except String Object := do
 
 /-- The object as the writer stores it: each section named for its kind with its alignment a power
 of two, undefined symbols external and none with a size, and the relocations grouped by section. -/
-def normalize (obj : Object) : Object :=
+@[expose] public def normalize (obj : Object) : Object :=
   {
     sections :=
       obj.sections.map fun sec =>
@@ -125,7 +123,7 @@ def normalize (obj : Object) : Object :=
 
 /-- The field of a relocation holds its addend as COFF keeps it: an `abs64`'s 8 bytes hold the
 addend, and a `pc32`'s 4 bytes hold the addend plus its type, `rel32Type`. This is proof-only. -/
-def InPlace (bytes : List UInt8) (reloc : Reloc) : Prop :=
+@[expose] public def InPlace (bytes : List UInt8) (reloc : Reloc) : Prop :=
   (reloc.kind = .pc32 ∧
       -2 ^ 31 ≤ reloc.addend + rel32Type reloc.addend ∧
       reloc.addend + rel32Type reloc.addend < 2 ^ 31 ∧
@@ -136,7 +134,7 @@ def InPlace (bytes : List UInt8) (reloc : Reloc) : Prop :=
 
 /-- An object the writer stores faithfully, so that reading its file gives it back. This is
 proof-only evidence. -/
-structure WellFormed (obj : Object) : Prop where
+public structure WellFormed (obj : Object) : Prop where
   /-- the object is for x86-64 -/
   machine : obj.machine = .x86_64
   /-- each symbol's section exists and its name has no zero byte -/

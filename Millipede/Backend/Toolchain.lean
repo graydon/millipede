@@ -17,12 +17,10 @@ semantics that the headline theorem runs from the state the loader gives. `Drive
 and `Link.linkUnits` take only the toolchain. `Millipede.Target.Target` lists the toolchains built.
 -/
 
-@[expose] public section
-
 namespace Millipede
 
 /-- What the reactor needs of a program: `init`, `step` and the root's size. This is data. -/
-structure ReactorStub where
+public structure ReactorStub where
   /-- the symbol of `init` -/
   init : String
   /-- the symbol of `step` -/
@@ -31,7 +29,7 @@ structure ReactorStub where
   rootBytes : Nat
 
 /-- The data the compiler runs for one target. This is data, one value per target. -/
-structure Toolchain where
+public structure Toolchain where
   /-- the target's name, such as `x86_64-linux` -/
   name : String
   /-- the width of a machine word -/
@@ -76,11 +74,11 @@ structure Toolchain where
   optReport : Lin.Fn Nat → List String := fun _ => []
 
 /-- The symbol where execution starts. -/
-abbrev Toolchain.entrySymbol (toolchain : Toolchain) : String :=
+public abbrev Toolchain.entrySymbol (toolchain : Toolchain) : String :=
   toolchain.os.entrySymbol
 
 /-- The trusted model of a machine, each of whose steps is one instruction. This is data. -/
-structure MachineModel where
+public structure MachineModel where
   /-- the machine's semantics for an oracle and a loaded program -/
   semantics : Oracle → Loader.Loaded → Sim.Semantics
   /-- the state the machine starts in -/
@@ -90,7 +88,7 @@ structure MachineModel where
     (oracle : Oracle) → (loaded : Loader.Loaded) → (semantics oracle loaded).State → Nat
 
 /-- A target: the compiler's toolchain and the theorem's machine model. This is data. -/
-structure Target where
+public structure Target where
   /-- the compiler's part -/
   toolchain : Toolchain
   /-- the trusted machine model -/
@@ -103,16 +101,16 @@ instructions, `words` the most words of any type the function names, and each ca
 word takes 16 because a literal of bytes takes two instructions for each byte.
 `Driver.checkCodeLength` checks it of every function's code, and the declaration of a generic
 function estimates its instances' code by it. -/
-def costModel (words : Nat) : Core.CostModel :=
+@[expose] public def costModel (words : Nat) : Core.CostModel :=
   { node := fun _ _ => 16 + 16 * words, entry := 64 }
 
 /-- What a fixed-width machine runs a loaded program against on Linux. -/
-def linuxEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
+@[expose] public def linuxEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
   { code := loaded.executableRegions, cEntries := [], syscalls := SyscallSpec.linux, oracle }
 
 /-- A machine given by its step function as a semantics: a step is one machine step, its events
 are the ones it appends to the world, and the machine has halted when the process has exited. -/
-abbrev stepSemantics {State : Type} (step : State → Option State) (world : State → World)
+public abbrev stepSemantics {State : Type} (step : State → Option State) (world : State → World)
     (exited : State → Bool) : Sim.Semantics
     where
   State := State

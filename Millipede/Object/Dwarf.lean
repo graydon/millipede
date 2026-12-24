@@ -34,8 +34,6 @@ Theorem map:
   sections and reads back `Elf.normalize obj`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Dwarf
 
 open Millipede.Obj Millipede.Bytes Millipede.Core
@@ -43,287 +41,236 @@ open Millipede.Obj Millipede.Bytes Millipede.Core
 /-! ## DWARF v4 constants -/
 
 /-- The DWARF format version emitted by this module: DWARF version 4. -/
-def dwarfVersion : Nat :=
+@[expose] public def dwarfVersion : Nat :=
   4
 
 /-- The size of a target address in bytes on 64-bit ELF targets. -/
-def dwarfAddrSize : Nat :=
+@[expose] public def dwarfAddrSize : Nat :=
   8
 
 /-- `DW_CHILDREN_no`: a DIE abbreviation has no child DIEs. -/
-def dwChildrenNo : Nat :=
+@[expose] public def dwChildrenNo : Nat :=
   0
 
 /-- `DW_CHILDREN_yes`: a DIE abbreviation is followed by child DIEs ended by `0`. -/
-def dwChildrenYes : Nat :=
+@[expose] public def dwChildrenYes : Nat :=
   1
 
 /-- DWARF tag constants (`DW_TAG_*`). -/
-def dwTagArrayType : Nat :=
+@[expose] public def dwTagArrayType : Nat :=
   0x01
 
-@[inherit_doc dwTagArrayType]
-def dwTagMember : Nat :=
+@[inherit_doc dwTagArrayType, expose] public def dwTagMember : Nat :=
   0x0d
 
-@[inherit_doc dwTagArrayType]
-def dwTagPointerType : Nat :=
+@[inherit_doc dwTagArrayType, expose] public def dwTagPointerType : Nat :=
   0x0f
 
-@[inherit_doc dwTagArrayType]
-def dwTagCompileUnit : Nat :=
+@[inherit_doc dwTagArrayType, expose] public def dwTagCompileUnit : Nat :=
   0x11
 
-@[inherit_doc dwTagArrayType]
-def dwTagStructureType : Nat :=
+@[inherit_doc dwTagArrayType, expose] public def dwTagStructureType : Nat :=
   0x13
 
-@[inherit_doc dwTagArrayType]
-def dwTagSubrangeType : Nat :=
+@[inherit_doc dwTagArrayType, expose] public def dwTagSubrangeType : Nat :=
   0x21
 
-@[inherit_doc dwTagArrayType]
-def dwTagBaseType : Nat :=
+@[inherit_doc dwTagArrayType, expose] public def dwTagBaseType : Nat :=
   0x24
 
-@[inherit_doc dwTagArrayType]
-def dwTagSubprogram : Nat :=
+@[inherit_doc dwTagArrayType, expose] public def dwTagSubprogram : Nat :=
   0x2e
 
 /-- DWARF attribute name constants (`DW_AT_*`). -/
-def dwAtName : Nat :=
+@[expose] public def dwAtName : Nat :=
   0x03
 
-@[inherit_doc dwAtName]
-def dwAtByteSize : Nat :=
+@[inherit_doc dwAtName, expose] public def dwAtByteSize : Nat :=
   0x0b
 
-@[inherit_doc dwAtName]
-def dwAtStmtList : Nat :=
+@[inherit_doc dwAtName, expose] public def dwAtStmtList : Nat :=
   0x10
 
-@[inherit_doc dwAtName]
-def dwAtLowPc : Nat :=
+@[inherit_doc dwAtName, expose] public def dwAtLowPc : Nat :=
   0x11
 
-@[inherit_doc dwAtName]
-def dwAtHighPc : Nat :=
+@[inherit_doc dwAtName, expose] public def dwAtHighPc : Nat :=
   0x12
 
-@[inherit_doc dwAtName]
-def dwAtLanguage : Nat :=
+@[inherit_doc dwAtName, expose] public def dwAtLanguage : Nat :=
   0x13
 
-@[inherit_doc dwAtName]
-def dwAtCompDir : Nat :=
+@[inherit_doc dwAtName, expose] public def dwAtCompDir : Nat :=
   0x1b
 
-@[inherit_doc dwAtName]
-def dwAtProducer : Nat :=
+@[inherit_doc dwAtName, expose] public def dwAtProducer : Nat :=
   0x25
 
-@[inherit_doc dwAtName]
-def dwAtUpperBound : Nat :=
+@[inherit_doc dwAtName, expose] public def dwAtUpperBound : Nat :=
   0x2f
 
-@[inherit_doc dwAtName]
-def dwAtCount : Nat :=
+@[inherit_doc dwAtName, expose] public def dwAtCount : Nat :=
   0x37
 
-@[inherit_doc dwAtName]
-def dwAtDataMemberLocation : Nat :=
+@[inherit_doc dwAtName, expose] public def dwAtDataMemberLocation : Nat :=
   0x38
 
-@[inherit_doc dwAtName]
-def dwAtDeclFile : Nat :=
+@[inherit_doc dwAtName, expose] public def dwAtDeclFile : Nat :=
   0x3a
 
-@[inherit_doc dwAtName]
-def dwAtDeclLine : Nat :=
+@[inherit_doc dwAtName, expose] public def dwAtDeclLine : Nat :=
   0x3b
 
-@[inherit_doc dwAtName]
-def dwAtEncoding : Nat :=
+@[inherit_doc dwAtName, expose] public def dwAtEncoding : Nat :=
   0x3e
 
-@[inherit_doc dwAtName]
-def dwAtExternal : Nat :=
+@[inherit_doc dwAtName, expose] public def dwAtExternal : Nat :=
   0x3f
 
-@[inherit_doc dwAtName]
-def dwAtType : Nat :=
+@[inherit_doc dwAtName, expose] public def dwAtType : Nat :=
   0x49
 
 /-- DWARF attribute form constants (`DW_FORM_*`). -/
-def dwFormAddr : Nat :=
+@[expose] public def dwFormAddr : Nat :=
   0x01
 
-@[inherit_doc dwFormAddr]
-def dwFormData2 : Nat :=
+@[inherit_doc dwFormAddr, expose] public def dwFormData2 : Nat :=
   0x05
 
-@[inherit_doc dwFormAddr]
-def dwFormData4 : Nat :=
+@[inherit_doc dwFormAddr, expose] public def dwFormData4 : Nat :=
   0x06
 
-@[inherit_doc dwFormAddr]
-def dwFormData8 : Nat :=
+@[inherit_doc dwFormAddr, expose] public def dwFormData8 : Nat :=
   0x07
 
-@[inherit_doc dwFormAddr]
-def dwFormString : Nat :=
+@[inherit_doc dwFormAddr, expose] public def dwFormString : Nat :=
   0x08
 
-@[inherit_doc dwFormAddr]
-def dwFormData1 : Nat :=
+@[inherit_doc dwFormAddr, expose] public def dwFormData1 : Nat :=
   0x0b
 
-@[inherit_doc dwFormAddr]
-def dwFormFlag : Nat :=
+@[inherit_doc dwFormAddr, expose] public def dwFormFlag : Nat :=
   0x0c
 
-@[inherit_doc dwFormAddr]
-def dwFormRef4 : Nat :=
+@[inherit_doc dwFormAddr, expose] public def dwFormRef4 : Nat :=
   0x13
 
-@[inherit_doc dwFormAddr]
-def dwFormSecOffset : Nat :=
+@[inherit_doc dwFormAddr, expose] public def dwFormSecOffset : Nat :=
   0x17
 
 /-- DWARF base-type encoding constants (`DW_ATE_*`). -/
 def dwAteAddress : Nat :=
   0x01
 
-@[inherit_doc dwAteAddress]
-def dwAteBoolean : Nat :=
+@[inherit_doc dwAteAddress, expose] public def dwAteBoolean : Nat :=
   0x02
 
-@[inherit_doc dwAteAddress]
-def dwAteSigned : Nat :=
+@[inherit_doc dwAteAddress, expose] public def dwAteSigned : Nat :=
   0x05
 
-@[inherit_doc dwAteAddress]
-def dwAteUnsigned : Nat :=
+@[inherit_doc dwAteAddress, expose] public def dwAteUnsigned : Nat :=
   0x07
 
-@[inherit_doc dwAteAddress]
-def dwAteUnsignedChar : Nat :=
+@[inherit_doc dwAteAddress, expose] public def dwAteUnsignedChar : Nat :=
   0x08
 
 /-- `DW_LANG_C99`, used as a standard DWARF v4 language code recognized by all tools. -/
-def dwLangC99 : Nat :=
+@[expose] public def dwLangC99 : Nat :=
   0x000c
 
 /-- Standard DWARF v4 line-program opcodes (`DW_LNS_*`). -/
-def dwLnsCopy : UInt8 :=
+@[expose] public def dwLnsCopy : UInt8 :=
   1
 
-@[inherit_doc dwLnsCopy]
-def dwLnsAdvancePc : UInt8 :=
+@[inherit_doc dwLnsCopy, expose] public def dwLnsAdvancePc : UInt8 :=
   2
 
-@[inherit_doc dwLnsCopy]
-def dwLnsAdvanceLine : UInt8 :=
+@[inherit_doc dwLnsCopy, expose] public def dwLnsAdvanceLine : UInt8 :=
   3
 
-@[inherit_doc dwLnsCopy]
-def dwLnsSetFile : UInt8 :=
+@[inherit_doc dwLnsCopy, expose] public def dwLnsSetFile : UInt8 :=
   4
 
-@[inherit_doc dwLnsCopy]
-def dwLnsSetColumn : UInt8 :=
+@[inherit_doc dwLnsCopy, expose] public def dwLnsSetColumn : UInt8 :=
   5
 
-@[inherit_doc dwLnsCopy]
-def dwLnsNegateStmt : UInt8 :=
+@[inherit_doc dwLnsCopy, expose] public def dwLnsNegateStmt : UInt8 :=
   6
 
 /-- Extended DWARF v4 line-program opcodes (`DW_LNE_*`). -/
-def dwLneEndSequence : UInt8 :=
+@[expose] public def dwLneEndSequence : UInt8 :=
   1
 
-@[inherit_doc dwLneEndSequence]
-def dwLneSetAddress : UInt8 :=
+@[inherit_doc dwLneEndSequence, expose] public def dwLneSetAddress : UInt8 :=
   2
 
 /-- The line-base parameter of the `.debug_line` v4 header (`-5`). -/
-def defaultLineBase : Int :=
+@[expose] public def defaultLineBase : Int :=
   -5
 
 /-- The encoded unsigned byte for `defaultLineBase` in two's complement (`251`). -/
-def defaultLineBaseByte : UInt8 :=
+@[expose] public def defaultLineBaseByte : UInt8 :=
   251
 
 /-- The line-range parameter of the `.debug_line` v4 header (`14`). -/
-def defaultLineRange : Nat :=
+@[expose] public def defaultLineRange : Nat :=
   14
 
 /-- The first special opcode number in the `.debug_line` v4 header (`13`). -/
-def defaultOpcodeBase : Nat :=
+@[expose] public def defaultOpcodeBase : Nat :=
   13
 
 /-- Operand counts for standard opcodes 1 through 12 in DWARF v4. -/
-def stdOpcodeLengths : List UInt8 :=
+@[expose] public def stdOpcodeLengths : List UInt8 :=
   [0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]
 
 /-- Abbreviation codes used in the standard `.debug_abbrev` table. -/
-def abbrevCompileUnit : Nat :=
+@[expose] public def abbrevCompileUnit : Nat :=
   1
 
-@[inherit_doc abbrevCompileUnit]
-def abbrevBaseType : Nat :=
+@[inherit_doc abbrevCompileUnit, expose] public def abbrevBaseType : Nat :=
   2
 
-@[inherit_doc abbrevCompileUnit]
-def abbrevPointerType : Nat :=
+@[inherit_doc abbrevCompileUnit, expose] public def abbrevPointerType : Nat :=
   3
 
-@[inherit_doc abbrevCompileUnit]
-def abbrevVoidPointerType : Nat :=
+@[inherit_doc abbrevCompileUnit, expose] public def abbrevVoidPointerType : Nat :=
   4
 
-@[inherit_doc abbrevCompileUnit]
-def abbrevStructType : Nat :=
+@[inherit_doc abbrevCompileUnit, expose] public def abbrevStructType : Nat :=
   5
 
-@[inherit_doc abbrevCompileUnit]
-def abbrevMember : Nat :=
+@[inherit_doc abbrevCompileUnit, expose] public def abbrevMember : Nat :=
   6
 
-@[inherit_doc abbrevCompileUnit]
-def abbrevArrayType : Nat :=
+@[inherit_doc abbrevCompileUnit, expose] public def abbrevArrayType : Nat :=
   7
 
-@[inherit_doc abbrevCompileUnit]
-def abbrevSubrangeUpper : Nat :=
+@[inherit_doc abbrevCompileUnit, expose] public def abbrevSubrangeUpper : Nat :=
   8
 
-@[inherit_doc abbrevCompileUnit]
-def abbrevSubrangeCount : Nat :=
+@[inherit_doc abbrevCompileUnit, expose] public def abbrevSubrangeCount : Nat :=
   9
 
-@[inherit_doc abbrevCompileUnit]
-def abbrevSubprogramVoid : Nat :=
+@[inherit_doc abbrevCompileUnit, expose] public def abbrevSubprogramVoid : Nat :=
   10
 
-@[inherit_doc abbrevCompileUnit]
-def abbrevSubprogramTyped : Nat :=
+@[inherit_doc abbrevCompileUnit, expose] public def abbrevSubprogramTyped : Nat :=
   11
 
-@[inherit_doc abbrevCompileUnit]
-def abbrevStructEmpty : Nat :=
+@[inherit_doc abbrevCompileUnit, expose] public def abbrevStructEmpty : Nat :=
   12
 
 /-! ## LEB128 encoding and decoding -/
 
 /-- The maximum number of bytes needed to encode any 64-bit integer in LEB128 (`10` chunks hold
 70 bits). -/
-def lebFuel : Nat :=
+@[expose] public def lebFuel : Nat :=
   10
 
 /-- The result of decoding a LEB128 value together with the remaining unread bytes. This is
 data. -/
-structure LebDecoded (α : Type) where
+public structure LebDecoded (α : Type) where
   /-- the decoded integer value -/
   value : α
   /-- the trailing unread bytes -/
@@ -331,18 +278,18 @@ structure LebDecoded (α : Type) where
   deriving DecidableEq, Repr
 
 /-- Encode a natural number in unsigned LEB128 using at most `fuel` seven-bit chunks. -/
-def encodeUleb128Aux : Nat → Nat → List UInt8
+@[expose] public def encodeUleb128Aux : Nat → Nat → List UInt8
   | 0, _ => []
   | fuel + 1, value =>
     if value < 128 then [UInt8.ofNat value]
     else UInt8.ofNat (value % 128 + 128) :: encodeUleb128Aux fuel (value / 128)
 
 /-- Encode a 64-bit natural number in unsigned LEB128. -/
-def encodeUleb128 (value : Nat) : List UInt8 :=
+@[expose] public def encodeUleb128 (value : Nat) : List UInt8 :=
   encodeUleb128Aux lebFuel value
 
 /-- Decode an unsigned LEB128 integer using at most `fuel` bytes. -/
-def decodeUleb128Aux : Nat → List UInt8 → Except String (LebDecoded Nat)
+@[expose] public def decodeUleb128Aux : Nat → List UInt8 → Except String (LebDecoded Nat)
   | 0, _ => .error "uleb128: integer exceeds maximum byte length"
   | _, [] => .error "uleb128: unexpected end of input"
   | fuel + 1, byte :: rest =>
@@ -353,11 +300,11 @@ def decodeUleb128Aux : Nat → List UInt8 → Except String (LebDecoded Nat)
       .ok { value := low + 128 * tail.value, rest := tail.rest }
 
 /-- Decode a 64-bit unsigned LEB128 integer. -/
-def decodeUleb128 (bytes : List UInt8) : Except String (LebDecoded Nat) :=
+@[expose] public def decodeUleb128 (bytes : List UInt8) : Except String (LebDecoded Nat) :=
   decodeUleb128Aux lebFuel bytes
 
 /-- Encode a signed integer in signed LEB128 using at most `fuel` seven-bit chunks. -/
-def encodeSleb128Aux : Nat → Int → List UInt8
+@[expose] public def encodeSleb128Aux : Nat → Int → List UInt8
   | 0, _ => []
   | fuel + 1, value =>
     let byte : Nat := (value % 128).toNat
@@ -366,11 +313,11 @@ def encodeSleb128Aux : Nat → Int → List UInt8
     else UInt8.ofNat (byte + 128) :: encodeSleb128Aux fuel next
 
 /-- Encode a 64-bit signed integer in signed LEB128. -/
-def encodeSleb128 (value : Int) : List UInt8 :=
+@[expose] public def encodeSleb128 (value : Int) : List UInt8 :=
   encodeSleb128Aux lebFuel value
 
 /-- Decode a signed LEB128 integer using at most `fuel` bytes. -/
-def decodeSleb128Aux : Nat → List UInt8 → Except String (LebDecoded Int)
+@[expose] public def decodeSleb128Aux : Nat → List UInt8 → Except String (LebDecoded Int)
   | 0, _ => .error "sleb128: integer exceeds maximum byte length"
   | _, [] => .error "sleb128: unexpected end of input"
   | fuel + 1, byte :: rest =>
@@ -383,7 +330,7 @@ def decodeSleb128Aux : Nat → List UInt8 → Except String (LebDecoded Int)
       .ok { value := (low : Int) + 128 * tail.value, rest := tail.rest }
 
 /-- Decode a 64-bit signed LEB128 integer. -/
-def decodeSleb128 (bytes : List UInt8) : Except String (LebDecoded Int) :=
+@[expose] public def decodeSleb128 (bytes : List UInt8) : Except String (LebDecoded Int) :=
   decodeSleb128Aux lebFuel bytes
 
 /-- Unsigned LEB128 with positive fuel always produces at least one byte. -/
@@ -463,7 +410,7 @@ theorem decodeUleb128Aux_encodeUleb128Aux :
 
 /-- Decoding `encodeUleb128 value ++ rest` returns `value` and `rest` for every 64-bit natural
 number (`value < 2 ^ 64`). -/
-theorem decodeUleb128_encodeUleb128 {value : Nat} (fits : value < 2 ^ 64) (rest : List UInt8) :
+public theorem decodeUleb128_encodeUleb128 {value : Nat} (fits : value < 2 ^ 64) (rest : List UInt8) :
     decodeUleb128 (encodeUleb128 value ++ rest) = .ok { value, rest } :=
   decodeUleb128Aux_encodeUleb128Aux rest (by decide)
     (Nat.lt_of_lt_of_le fits (by decide : 2 ^ 64 ≤ 2 ^ (7 * lebFuel)))
@@ -529,7 +476,7 @@ theorem decodeSleb128Aux_encodeSleb128Aux :
 
 /-- Decoding `encodeSleb128 value ++ rest` returns `value` and `rest` for every 64-bit signed
 integer (`-2 ^ 63 ≤ value < 2 ^ 63`). -/
-theorem decodeSleb128_encodeSleb128 {value : Int} (low : -(2 ^ 63 : Int) ≤ value)
+public theorem decodeSleb128_encodeSleb128 {value : Int} (low : -(2 ^ 63 : Int) ≤ value)
     (high : value < (2 ^ 63 : Int)) (rest : List UInt8) :
     decodeSleb128 (encodeSleb128 value ++ rest) = .ok { value, rest } :=
   have bound : (2 ^ 63 : Int) ≤ 2 ^ (7 * lebFuel - 1) := by decide
@@ -538,7 +485,7 @@ theorem decodeSleb128_encodeSleb128 {value : Int} (low : -(2 ^ 63 : Int) ≤ val
 /-! ## `.debug_abbrev` -/
 
 /-- One `(attribute, form)` specification inside an abbreviation declaration. This is data. -/
-structure AbbrevAttr where
+public structure AbbrevAttr where
   /-- the attribute name (`DW_AT_*`) -/
   attr : Nat
   /-- the encoding form (`DW_FORM_*`) -/
@@ -546,7 +493,7 @@ structure AbbrevAttr where
   deriving DecidableEq, Repr, Inhabited
 
 /-- One abbreviation declaration in `.debug_abbrev`. This is data. -/
-structure AbbrevDecl where
+public structure AbbrevDecl where
   /-- nonzero abbreviation code -/
   code : Nat
   /-- DWARF DIE tag (`DW_TAG_*`) -/
@@ -558,23 +505,23 @@ structure AbbrevDecl where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Encode one `(attr, form)` pair of an abbreviation declaration. -/
-def encodeAbbrevAttr (spec : AbbrevAttr) : List UInt8 :=
+@[expose] public def encodeAbbrevAttr (spec : AbbrevAttr) : List UInt8 :=
   encodeUleb128 spec.attr ++ encodeUleb128 spec.form
 
 /-- Encode one abbreviation declaration, ending its attribute list with `(0, 0)`. -/
-def encodeAbbrevDecl (decl : AbbrevDecl) : List UInt8 :=
+@[expose] public def encodeAbbrevDecl (decl : AbbrevDecl) : List UInt8 :=
   encodeUleb128 decl.code ++ encodeUleb128 decl.tag ++
     [UInt8.ofNat (if decl.hasChildren then dwChildrenYes else dwChildrenNo)] ++
     (decl.attrs.map encodeAbbrevAttr).flatten ++
     [0, 0]
 
 /-- Encode a complete `.debug_abbrev` table, ending with the `0` terminator byte. -/
-def encodeAbbrevTable (decls : List AbbrevDecl) : List UInt8 :=
+@[expose] public def encodeAbbrevTable (decls : List AbbrevDecl) : List UInt8 :=
   (decls.map encodeAbbrevDecl).flatten ++ [0]
 
 /-- The standard minimal DWARF v4 abbreviation table covering compile units, base types, pointer
 types, structure types and members, array types and subranges, and subprograms. -/
-def standardAbbrevs : List AbbrevDecl :=
+@[expose] public def standardAbbrevs : List AbbrevDecl :=
   [{ code := abbrevCompileUnit, tag := dwTagCompileUnit, hasChildren := true,
      attrs :=
        [⟨dwAtProducer, dwFormString⟩, ⟨dwAtLanguage, dwFormData2⟩, ⟨dwAtName, dwFormString⟩,
@@ -611,11 +558,11 @@ def standardAbbrevs : List AbbrevDecl :=
       attrs := [⟨dwAtName, dwFormString⟩, ⟨dwAtByteSize, dwFormData4⟩] }]
 
 /-- The encoded bytes of the standard `.debug_abbrev` section. -/
-def standardAbbrevBytes : List UInt8 :=
+@[expose] public def standardAbbrevBytes : List UInt8 :=
   encodeAbbrevTable standardAbbrevs
 
 /-- Decode the attribute list of one abbreviation declaration, stopping at `(0, 0)`. -/
-def decodeAbbrevAttrsAux : Nat → List UInt8 → Except String (LebDecoded (List AbbrevAttr))
+@[expose] public def decodeAbbrevAttrsAux : Nat → List UInt8 → Except String (LebDecoded (List AbbrevAttr))
   | 0, _ => .error "debug_abbrev: attribute list exceeds fuel"
   | fuel + 1, bytes => do
     let first ← decodeUleb128 bytes
@@ -631,7 +578,7 @@ def decodeAbbrevAttrsAux : Nat → List UInt8 → Except String (LebDecoded (Lis
 
 /-- Decode one abbreviation declaration if the next code is nonzero, or `none` on the terminating
 `0` code. -/
-def decodeAbbrevEntry (attrFuel : Nat) (bytes : List UInt8) :
+@[expose] public def decodeAbbrevEntry (attrFuel : Nat) (bytes : List UInt8) :
     Except String (LebDecoded (Option AbbrevDecl)) := do
   let codeRes ← decodeUleb128 bytes
   if codeRes.value = 0 then
@@ -660,7 +607,7 @@ def decodeAbbrevEntry (attrFuel : Nat) (bytes : List UInt8) :
               rest := attrsRes.rest }
 
 /-- Decode a `.debug_abbrev` table up to `entryFuel` entries. -/
-def decodeAbbrevTableAux : Nat → Nat → List UInt8 → Except String (LebDecoded (List AbbrevDecl))
+@[expose] public def decodeAbbrevTableAux : Nat → Nat → List UInt8 → Except String (LebDecoded (List AbbrevDecl))
   | 0, _, _ => .error "debug_abbrev: entry count exceeds fuel"
   | entryFuel + 1, attrFuel, bytes => do
     let entry ← decodeAbbrevEntry attrFuel bytes
@@ -674,7 +621,7 @@ def decodeAbbrevTableAux : Nat → Nat → List UInt8 → Except String (LebDeco
 
 /-- Whether an abbreviation declaration has nonzero code, valid tag, and nonzero 64-bit
 attribute pairs. -/
-def AbbrevDecl.WellFormed (decl : AbbrevDecl) : Prop :=
+@[expose] public def AbbrevDecl.WellFormed (decl : AbbrevDecl) : Prop :=
   0 < decl.code ∧
     decl.code < 2 ^ 64 ∧
     decl.tag < 2 ^ 64 ∧
@@ -767,7 +714,7 @@ theorem decodeAbbrevTableAux_encode :
     simp only [hEntry, bind, Except.bind, ih]
 
 /-- The standard `.debug_abbrev` table decodes back identically to `standardAbbrevs`. -/
-theorem decodeAbbrevTable_standard :
+public theorem decodeAbbrevTable_standard :
     decodeAbbrevTableAux 16 16 standardAbbrevBytes = .ok { value := standardAbbrevs, rest := [] } :=
   (rfl)
 
@@ -778,7 +725,7 @@ theorem standardAbbrevBytes_ends_zero :
 /-! ## `.debug_line` -/
 
 /-- A source file entry in `.debug_line`. This is data. -/
-structure DebugFile where
+public structure DebugFile where
   /-- the source file name or relative path -/
   name : String
   /-- 1-based directory index, or `0` for `compDir` -/
@@ -790,7 +737,7 @@ structure DebugFile where
   deriving DecidableEq, Repr, Inhabited
 
 /-- One row in the `.debug_line` address-to-source matrix. This is data. -/
-structure LineRow where
+public structure LineRow where
   /-- code address (virtual address in executables, section offset in objects) -/
   addr : Nat
   /-- 1-based file index in `.debug_line` -/
@@ -804,7 +751,7 @@ structure LineRow where
   deriving DecidableEq, Repr, Inhabited
 
 /-- All inputs needed to emit a DWARF v4 `.debug_line` section for one unit. This is data. -/
-structure LineProgram where
+public structure LineProgram where
   /-- include directory paths (1-based; `0` means `compDir`) -/
   dirs : List String := []
   /-- source file entries (1-based in DWARF) -/
@@ -817,7 +764,7 @@ structure LineProgram where
 
 /-- An 8-byte code address slot inside a debug section that receives a relocation in `ET_REL`
 objects. This is data. -/
-structure AddrSlot where
+public structure AddrSlot where
   /-- byte offset of the 8-byte address field within the debug section -/
   offset : Nat
   /-- the target code offset or address -/
@@ -826,7 +773,7 @@ structure AddrSlot where
 
 /-- The encoded bytes of a debug section together with its 8-byte code address slots. This is
 data. -/
-structure EncodedSection where
+public structure EncodedSection where
   /-- the raw bytes of the section -/
   bytes : List UInt8
   /-- 8-byte address slots needing relocations in `ET_REL` -/
@@ -835,7 +782,7 @@ structure EncodedSection where
 
 /-- Compute a single-byte DWARF v4 special opcode when `deltaAddr` and `deltaLine` fit in the
 standard opcode table (`defaultLineBase = -5`, `defaultLineRange = 14`, `defaultOpcodeBase = 13`). -/
-def specialOpcode? (deltaAddr : Nat) (deltaLine : Int) : Option UInt8 :=
+@[expose] public def specialOpcode? (deltaAddr : Nat) (deltaLine : Int) : Option UInt8 :=
   if defaultLineBase ≤ deltaLine ∧ deltaLine < defaultLineBase + (defaultLineRange : Int) then
     let adjusted : Nat := (deltaLine - defaultLineBase).toNat + defaultLineRange * deltaAddr
     let opcode : Nat := defaultOpcodeBase + adjusted
@@ -844,7 +791,7 @@ def specialOpcode? (deltaAddr : Nat) (deltaLine : Int) : Option UInt8 :=
 
 /-- Every special opcode produced by `specialOpcode?` is at least `defaultOpcodeBase` and decodes
 back to the exact `(deltaAddr, deltaLine)` increment. -/
-theorem specialOpcode_decodes {deltaAddr : Nat} {deltaLine : Int} {byte : UInt8}
+public theorem specialOpcode_decodes {deltaAddr : Nat} {deltaLine : Int} {byte : UInt8}
     (someOp : specialOpcode? deltaAddr deltaLine = some byte) :
     defaultOpcodeBase ≤ byte.toNat ∧
       (byte.toNat - defaultOpcodeBase) / defaultLineRange = deltaAddr ∧
@@ -890,12 +837,12 @@ theorem specialOpcode_decodes {deltaAddr : Nat} {deltaLine : Int} {byte : UInt8}
   · cases someOp
 
 /-- Encode one file entry of the `.debug_line` header file-names table. -/
-def encodeDebugFile (file : DebugFile) : List UInt8 :=
+@[expose] public def encodeDebugFile (file : DebugFile) : List UInt8 :=
   cString file.name ++ encodeUleb128 file.dirIdx ++ encodeUleb128 file.mtime ++
     encodeUleb128 file.size
 
 /-- The prologue body of a DWARF v4 `.debug_line` header (measured by `header_length`). -/
-def debugLinePrologue (prog : LineProgram) : List UInt8 :=
+@[expose] public def debugLinePrologue (prog : LineProgram) : List UInt8 :=
   let fixed : List UInt8 :=
     [1, -- minimum_instruction_length
         1, -- maximum_operations_per_instruction (DWARF v4)
@@ -909,19 +856,19 @@ def debugLinePrologue (prog : LineProgram) : List UInt8 :=
 
 /-- Encode the 11-byte `DW_LNE_set_address` instruction, recording its 8-byte address slot at
 `sectionOffset + 3`. -/
-def encodeSetAddress (sectionOffset : Nat) (relocate : Bool) (addr : Nat) : EncodedSection :=
+@[expose] public def encodeSetAddress (sectionOffset : Nat) (relocate : Bool) (addr : Nat) : EncodedSection :=
   { bytes := [0, 9, dwLneSetAddress] ++ le 8 (if relocate then 0 else addr),
     addrSlots := [{ offset := sectionOffset + 3, addr }] }
 
 /-- Encode the state-machine opcodes that move `(file, column, isStmt)` from `cur` to `next`. -/
-def encodeLineMetaDelta (cur next : LineRow) : List UInt8 :=
+@[expose] public def encodeLineMetaDelta (cur next : LineRow) : List UInt8 :=
   (if next.file ≠ cur.file then [dwLnsSetFile] ++ encodeUleb128 next.file else []) ++
     (if next.column ≠ cur.column then [dwLnsSetColumn] ++ encodeUleb128 next.column else []) ++
     (if next.isStmt ≠ cur.isStmt then [dwLnsNegateStmt] else [])
 
 /-- Encode one line row after an already initialized sequence at `cur`. When `next.addr < cur.addr`,
 close the current sequence and start a fresh one with `DW_LNE_set_address`. -/
-def encodeNextLineRow (sectionOffset : Nat) (relocate : Bool) (cur next : LineRow) :
+@[expose] public def encodeNextLineRow (sectionOffset : Nat) (relocate : Bool) (cur next : LineRow) :
     EncodedSection :=
   if cur.addr ≤ next.addr then
     let metaBytes := encodeLineMetaDelta cur next
@@ -945,7 +892,7 @@ def encodeNextLineRow (sectionOffset : Nat) (relocate : Bool) (cur next : LineRo
       addrSlots := setAddr.addrSlots }
 
 /-- Accumulator for encoding a list of `LineRow`s after an active sequence state. This is data. -/
-structure LineEmitState where
+public structure LineEmitState where
   /-- current section offset -/
   offset : Nat
   /-- current DWARF line state machine row -/
@@ -956,7 +903,7 @@ structure LineEmitState where
   addrSlots : List AddrSlot
 
 /-- Emit subsequent line rows after the initial row. -/
-def encodeLineRowsLoop (relocate : Bool) : LineEmitState → List LineRow → LineEmitState
+@[expose] public def encodeLineRowsLoop (relocate : Bool) : LineEmitState → List LineRow → LineEmitState
   | st, [] => st
   | st, next :: rest =>
     let step := encodeNextLineRow st.offset relocate st.row next
@@ -966,7 +913,7 @@ def encodeLineRowsLoop (relocate : Bool) : LineEmitState → List LineRow → Li
       rest
 
 /-- Encode the line number program statements starting at `progStartOffset` in `.debug_line`. -/
-def encodeLineStatements (progStartOffset : Nat) (relocate : Bool) (prog : LineProgram) :
+@[expose] public def encodeLineStatements (progStartOffset : Nat) (relocate : Bool) (prog : LineProgram) :
     EncodedSection :=
   match prog.rows with
   | [] =>
@@ -992,7 +939,7 @@ def encodeLineStatements (progStartOffset : Nat) (relocate : Bool) (prog : LineP
     { bytes := after.bytes ++ advanceEnd ++ [0, 1, dwLneEndSequence], addrSlots := after.addrSlots }
 
 /-- Encode a complete DWARF v4 `.debug_line` section. -/
-def encodeDebugLine (prog : LineProgram) (relocate : Bool := false) : EncodedSection :=
+@[expose] public def encodeDebugLine (prog : LineProgram) (relocate : Bool := false) : EncodedSection :=
   let prologue := debugLinePrologue prog
   let headerBytes : List UInt8 := le 2 dwarfVersion ++ le 4 prologue.length ++ prologue
   let stmtStart : Nat := 4 + headerBytes.length
@@ -1002,7 +949,7 @@ def encodeDebugLine (prog : LineProgram) (relocate : Bool := false) : EncodedSec
 
 /-- Generate sequential `LineRow` entries from machine code instruction offsets (such as
 `Backend.AsmOut.offsets`) relative to `baseAddr`. -/
-def lineRowsOfOffsets (baseAddr : Nat) (offsets : List Nat) (file : Nat := 1)
+@[expose] public def lineRowsOfOffsets (baseAddr : Nat) (offsets : List Nat) (file : Nat := 1)
     (startLine : Nat := 1) : List LineRow :=
   offsets.zipIdx.map fun (offset, index) =>
     { addr := baseAddr + offset, file, line := startLine + index }
@@ -1118,7 +1065,7 @@ theorem encodeDebugLine_slots_fit (prog : LineProgram) (relocate : Bool) :
 
 /-- The `.debug_line` section header reads back its exact `unit_length`, `version = 4`, and
 `header_length` when `unit_length` fits in 32 bits. -/
-theorem encodeDebugLine_header_reads (prog : LineProgram) (relocate : Bool)
+public theorem encodeDebugLine_header_reads (prog : LineProgram) (relocate : Bool)
     (fits : (encodeDebugLine prog relocate).bytes.length - 4 < 2 ^ 32) :
     let bytes := (encodeDebugLine prog relocate).bytes
     readLe bytes 0 4 = bytes.length - 4 ∧
@@ -1142,7 +1089,7 @@ theorem encodeDebugLine_header_reads (prog : LineProgram) (relocate : Bool)
 /-! ## `.debug_info`, types, and subprograms -/
 
 /-- A field of a DWARF structure type entry. This is data. -/
-structure DebugField where
+public structure DebugField where
   /-- the field name -/
   name : String
   /-- 0-based index of the field's type in `DebugUnit.types` -/
@@ -1152,7 +1099,7 @@ structure DebugField where
   deriving DecidableEq, Repr, Inhabited
 
 /-- A DWARF type entry belonging to a compilation unit. This is data. -/
-inductive DebugType where
+public inductive DebugType where
   /-- a primitive scalar type (`DW_TAG_base_type`) -/
   | base (name : String) (encoding : Nat) (byteSize : Nat)
   /-- a pointer or reference type (`DW_TAG_pointer_type`) -/
@@ -1164,7 +1111,7 @@ inductive DebugType where
   deriving DecidableEq, Repr, Inhabited
 
 /-- A subprogram (function) entry in `.debug_info`. This is data. -/
-structure DebugSubprogram where
+public structure DebugSubprogram where
   /-- the function's symbol or source name -/
   name : String
   /-- start code address (`DW_AT_low_pc`) -/
@@ -1182,7 +1129,7 @@ structure DebugSubprogram where
   deriving DecidableEq, Repr, Inhabited
 
 /-- All minimal DWARF debug information for one compilation unit. This is data. -/
-structure DebugUnit where
+public structure DebugUnit where
   /-- producer string (`DW_AT_producer`) -/
   producer : String := "Millipede"
   /-- primary source file name (`DW_AT_name`) -/
@@ -1205,11 +1152,11 @@ structure DebugUnit where
 
 /-- The byte size of a `.debug_info` 32-bit compilation unit header: `unit_length` (4), `version`
 (2), `debug_abbrev_offset` (4), `address_size` (1). -/
-def debugInfoHeaderSize : Nat :=
+@[expose] public def debugInfoHeaderSize : Nat :=
   11
 
 /-- Encode the `DW_TAG_compile_unit` DIE starting at CU offset `debugInfoHeaderSize`. -/
-def encodeCuDie (unit : DebugUnit) (relocate : Bool) : EncodedSection :=
+@[expose] public def encodeCuDie (unit : DebugUnit) (relocate : Bool) : EncodedSection :=
   let prefixBytes : List UInt8 :=
     encodeUleb128 abbrevCompileUnit ++ cString unit.producer ++ le 2 unit.language ++
       cString unit.sourceFile ++
@@ -1221,12 +1168,12 @@ def encodeCuDie (unit : DebugUnit) (relocate : Bool) : EncodedSection :=
     addrSlots := [{ offset := lowPcOffset, addr := unit.lowPc }] }
 
 /-- Encode one `DW_TAG_member` DIE for a structure field, resolving type indices with `resolve`. -/
-def encodeFieldDie (resolve : Nat → Nat) (field : DebugField) : List UInt8 :=
+@[expose] public def encodeFieldDie (resolve : Nat → Nat) (field : DebugField) : List UInt8 :=
   encodeUleb128 abbrevMember ++ cString field.name ++ le 4 (resolve field.typeIdx) ++
     le 4 field.offset
 
 /-- Encode one `DebugType` DIE, resolving type indices to CU-relative offsets with `resolve`. -/
-def encodeTypeDie (resolve : Nat → Nat) : DebugType → List UInt8
+@[expose] public def encodeTypeDie (resolve : Nat → Nat) : DebugType → List UInt8
   | .base name encoding byteSize =>
     encodeUleb128 abbrevBaseType ++ cString name ++ le 1 encoding ++ le 1 byteSize
   | .pointer byteSize (some targetIdx) =>
@@ -1275,7 +1222,7 @@ theorem encodeTypeDies_length_indep (r₁ r₂ : Nat → Nat) (types : List Debu
   simp only [List.length_flatten, List.map_map, Function.comp_def, encodeTypeDie_length_indep r₁ r₂]
 
 /-- Compute the CU-relative byte offset of each type DIE starting from `pos`. -/
-def typeDieOffsetsAux (pos : Nat) : List DebugType → List Nat
+@[expose] public def typeDieOffsetsAux (pos : Nat) : List DebugType → List Nat
   | [] => []
   | ty :: rest => pos :: typeDieOffsetsAux (pos + (encodeTypeDie (fun _ => 0) ty).length) rest
 
@@ -1305,12 +1252,12 @@ theorem typeDieOffsetsAux_bounds :
     omega
 
 /-- The CU-relative byte offsets of all type DIEs in `unit`. -/
-def typeDieOffsets (unit : DebugUnit) (relocate : Bool := false) : List Nat :=
+@[expose] public def typeDieOffsets (unit : DebugUnit) (relocate : Bool := false) : List Nat :=
   let cuStart : Nat := debugInfoHeaderSize + (encodeCuDie unit relocate).bytes.length
   typeDieOffsetsAux cuStart unit.types
 
 /-- Encode one `DW_TAG_subprogram` DIE starting at `cuOffset`. -/
-def encodeSubprogramDie (resolve : Nat → Nat) (cuOffset : Nat) (relocate : Bool)
+@[expose] public def encodeSubprogramDie (resolve : Nat → Nat) (cuOffset : Nat) (relocate : Bool)
     (fn : DebugSubprogram) : EncodedSection :=
   let prefixBytes : List UInt8 :=
     match fn.returnType? with
@@ -1332,7 +1279,7 @@ def encodeSubprogramDie (resolve : Nat → Nat) (cuOffset : Nat) (relocate : Boo
     addrSlots := [{ offset := lowPcOffset, addr := fn.lowPc }] }
 
 /-- Encode all subprogram DIEs starting from `cuOffset`. -/
-def encodeSubprograms (resolve : Nat → Nat) (relocate : Bool) (cuOffset : Nat) :
+@[expose] public def encodeSubprograms (resolve : Nat → Nat) (relocate : Bool) (cuOffset : Nat) :
     List DebugSubprogram → EncodedSection
   | [] => { bytes := [] }
   | fn :: rest =>
@@ -1341,7 +1288,7 @@ def encodeSubprograms (resolve : Nat → Nat) (relocate : Bool) (cuOffset : Nat)
     { bytes := first.bytes ++ tail.bytes, addrSlots := first.addrSlots ++ tail.addrSlots }
 
 /-- Encode the complete DWARF v4 `.debug_info` section for one compilation unit. -/
-def encodeDebugInfo (unit : DebugUnit) (relocate : Bool := false) : EncodedSection :=
+@[expose] public def encodeDebugInfo (unit : DebugUnit) (relocate : Bool := false) : EncodedSection :=
   let cuDie := encodeCuDie unit relocate
   let typesStart : Nat := debugInfoHeaderSize + cuDie.bytes.length
   let offsets : List Nat := typeDieOffsetsAux typesStart unit.types
@@ -1402,7 +1349,7 @@ theorem encodeDebugInfo_slots_fit (unit : DebugUnit) (relocate : Bool) :
 
 /-- The `.debug_info` 32-bit compilation unit header reads back `unit_length`, `version = 4`,
 `debug_abbrev_offset = 0`, and `address_size = 8` when `unit_length` fits in 32 bits. -/
-theorem encodeDebugInfo_header_reads (unit : DebugUnit) (relocate : Bool)
+public theorem encodeDebugInfo_header_reads (unit : DebugUnit) (relocate : Bool)
     (fits : (encodeDebugInfo unit relocate).bytes.length - 4 < 2 ^ 32) :
     let bytes := (encodeDebugInfo unit relocate).bytes
     readLe bytes 0 4 = bytes.length - 4 ∧
@@ -1488,7 +1435,7 @@ theorem typeDieOffsets_in_bounds (unit : DebugUnit) (relocate : Bool) {i : Nat}
 
 /-- Each type DIE in `encodeDebugInfo` starts at the exact CU-relative offset recorded for it in
 `typeDieOffsets`, so every `DW_FORM_ref4` points to the exact start of its target DIE. -/
-theorem encodeDebugInfo_drop_typeOffset (unit : DebugUnit) (relocate : Bool) {i : Nat}
+public theorem encodeDebugInfo_drop_typeOffset (unit : DebugUnit) (relocate : Bool) {i : Nat}
     (below : i < unit.types.length) :
     let offsets := typeDieOffsets unit relocate
     let resolve (idx : Nat) : Nat := offsets.getD idx 0
@@ -1537,13 +1484,13 @@ theorem encodeDebugInfo_drop_typeOffset (unit : DebugUnit) (relocate : Bool) {i 
 /-! ## Converting `Millipede.Core.Ty` to DWARF type entries -/
 
 /-- An accumulator of deduplicated `DebugType` entries in dependency order. This is data. -/
-structure TypeBuilder where
+public structure TypeBuilder where
   /-- accumulated type entries -/
   types : List DebugType := []
   deriving DecidableEq, Repr, Inhabited
 
 /-- The result of adding a type to a `TypeBuilder`. This is data. -/
-structure BuiltType where
+public structure BuiltType where
   /-- the updated builder -/
   builder : TypeBuilder
   /-- 0-based index of the added (or deduplicated) type entry -/
@@ -1551,7 +1498,7 @@ structure BuiltType where
   deriving DecidableEq, Repr
 
 /-- The result of adding a list of types to a `TypeBuilder`. This is data. -/
-structure BuiltTypeList where
+public structure BuiltTypeList where
   /-- the updated builder -/
   builder : TypeBuilder
   /-- 0-based indices of each added type, in list order -/
@@ -1559,13 +1506,13 @@ structure BuiltTypeList where
   deriving DecidableEq, Repr
 
 /-- Look up or append `entry` in `builder`, preserving dependency order without duplicates. -/
-def TypeBuilder.add (builder : TypeBuilder) (entry : DebugType) : BuiltType :=
+@[expose] public def TypeBuilder.add (builder : TypeBuilder) (entry : DebugType) : BuiltType :=
   match builder.types.findIdx? (· == entry) with
   | some index => { builder, index }
   | none => { builder := { types := builder.types ++ [entry] }, index := builder.types.length }
 
 /-- Human-readable DWARF name of a Millipede scalar type. -/
-def scalarName : Scalar → String
+@[expose] public def scalarName : Scalar → String
   | .u64 => "UInt64"
   | .u8 => "UInt8"
   | .bool => "Bool"
@@ -1575,18 +1522,18 @@ def scalarName : Scalar → String
   | .i32 => "Int32"
 
 /-- DWARF base-type encoding (`DW_ATE_*`) of a Millipede scalar type. -/
-def scalarEncoding : Scalar → Nat
+@[expose] public def scalarEncoding : Scalar → Nat
   | .u64 | .u32 | .usize => dwAteUnsigned
   | .u8 => dwAteUnsignedChar
   | .bool => dwAteBoolean
   | .i64 | .i32 => dwAteSigned
 
 /-- Add a Millipede scalar type to `builder`. -/
-def TypeBuilder.addScalar (width : Width) (builder : TypeBuilder) (scalar : Scalar) : BuiltType :=
+@[expose] public def TypeBuilder.addScalar (width : Width) (builder : TypeBuilder) (scalar : Scalar) : BuiltType :=
   builder.add (.base (scalarName scalar) (scalarEncoding scalar) (scalar.bytes width))
 
 /-- Build numbered `DebugField`s from field type indices and byte offsets. -/
-def makeNumberedFields (prefixName : String) : Nat → List Nat → List Nat → List DebugField
+@[expose] public def makeNumberedFields (prefixName : String) : Nat → List Nat → List Nat → List DebugField
   | _, [], _ => []
   | _, _, [] => []
   | idx, typeIdx :: restTypes, offset :: restOffsets =>
@@ -1595,7 +1542,7 @@ def makeNumberedFields (prefixName : String) : Nat → List Nat → List Nat →
 
 mutual
 /-- Add a `Millipede.Core.Ty` and all its sub-types to `builder`, following `Core.Layout`. -/
-def TypeBuilder.addCoreTy (width : Width) (builder : TypeBuilder) : Ty → BuiltType
+@[expose] public def TypeBuilder.addCoreTy (width : Width) (builder : TypeBuilder) : Ty → BuiltType
   | .unit => builder.add (.struct "Unit" 0 [])
   | .scalar s => builder.addScalar width s
   | .arr elem len =>
@@ -1643,7 +1590,7 @@ def TypeBuilder.addCoreTy (width : Width) (builder : TypeBuilder) : Ty → Built
     let idxBuilt := cellBuilt.builder.addScalar width .usize
     idxBuilt.builder.add (.array cellBuilt.index idxBuilt.index len)
 /-- Add each type of a `TyList` to `builder` in order. -/
-def TypeBuilder.addCoreTyList (width : Width) (builder : TypeBuilder) : TyList → BuiltTypeList
+@[expose] public def TypeBuilder.addCoreTyList (width : Width) (builder : TypeBuilder) : TyList → BuiltTypeList
   | .nil => { builder, indices := [] }
   | .cons head tail =>
     let headBuilt := TypeBuilder.addCoreTy width builder head
@@ -1652,7 +1599,7 @@ def TypeBuilder.addCoreTyList (width : Width) (builder : TypeBuilder) : TyList �
 end
 
 /-- Add a named structure type with explicit field names, laying out fields using `Core.Layout`. -/
-def TypeBuilder.addNamedStruct (width : Width) (builder : TypeBuilder) (name : String)
+@[expose] public def TypeBuilder.addNamedStruct (width : Width) (builder : TypeBuilder) (name : String)
     (fields : List (String × Ty)) : BuiltType :=
   let rec go (b : TypeBuilder) : List (String × Ty) → BuiltTypeList
     | [] => { builder := b, indices := [] }
@@ -1683,7 +1630,7 @@ theorem TypeBuilder.add_bounds (builder : TypeBuilder) (entry : DebugType) :
 
 /-- Build the three non-`SHF_ALLOC` DWARF sections (`.debug_abbrev`, `.debug_info`, `.debug_line`)
 plus the encoded address-slot metadata for optional `ET_REL` relocations. This is data. -/
-structure DebugSectionBundle where
+public structure DebugSectionBundle where
   /-- the `.debug_abbrev` section entry -/
   abbrevEntry : Elf.SectionEntry
   /-- the `.debug_info` section entry -/
@@ -1696,7 +1643,7 @@ structure DebugSectionBundle where
   lineSlots : List AddrSlot
 
 /-- Construct the three non-`SHF_ALLOC` DWARF section entries (`flags = 0`, `align = 1`). -/
-def buildDebugBundle (debug : DebugUnit) (relocate : Bool) : DebugSectionBundle :=
+@[expose] public def buildDebugBundle (debug : DebugUnit) (relocate : Bool) : DebugSectionBundle :=
   let abbrevBytes := standardAbbrevBytes
   let info := encodeDebugInfo debug relocate
   let line := encodeDebugLine debug.lineProgram relocate
@@ -1713,7 +1660,7 @@ def buildDebugBundle (debug : DebugUnit) (relocate : Bool) : DebugSectionBundle 
     infoSlots := info.addrSlots, lineSlots := line.addrSlots }
 
 /-- Return the list of the three non-`SHF_ALLOC` DWARF section entries. -/
-def debugSections (debug : DebugUnit) (relocate : Bool := false) : List Elf.SectionEntry :=
+@[expose] public def debugSections (debug : DebugUnit) (relocate : Bool := false) : List Elf.SectionEntry :=
   let bundle := buildDebugBundle debug relocate
   [bundle.abbrevEntry, bundle.infoEntry, bundle.lineEntry]
 
@@ -1736,7 +1683,7 @@ theorem debugSections_not_loaded (debug : DebugUnit) (relocate : Bool) :
 
 /-- Find the first symbol defined in section `0` (`.text`) to anchor `abs64` debug relocations,
 returning `(symbolIndex, sectionOffset)` when one exists. -/
-def textAnchor? (obj : Object) : Option (Nat × Nat) :=
+@[expose] public def textAnchor? (obj : Object) : Option (Nat × Nat) :=
   (obj.symbols.zipIdx).findSome? fun (sym, idx) =>
     match sym.def? with
     | some (0, offset) => some (idx, offset)
@@ -1745,7 +1692,7 @@ def textAnchor? (obj : Object) : Option (Nat × Nat) :=
 /-- Build `.rela` section entries for `.debug_info` and `.debug_line` when an anchor symbol exists
 in `.text`. The resulting `.rela` sections have `flags = 0x40` (`SHF_INFO_LINK`, non-`SHF_ALLOC`)
 and point to `.symtab` (`symtabElfIdx`) and the respective debug section. -/
-def debugRelaSections (obj : Object) (symtabElfIdx infoElfIdx lineElfIdx : Nat)
+@[expose] public def debugRelaSections (obj : Object) (symtabElfIdx infoElfIdx lineElfIdx : Nat)
     (bundle : DebugSectionBundle) : List Elf.SectionEntry :=
   match textAnchor? obj with
   | none => []
@@ -1769,7 +1716,7 @@ def debugRelaSections (obj : Object) (symtabElfIdx infoElfIdx lineElfIdx : Nat)
 /-- The non-`.shstrtab` sections of a relocatable ELF object with DWARF debug sections:
 the object's sections, its `.rela.*` sections, `.note.GNU-stack`, `.symtab`, `.strtab`,
 `.debug_abbrev`, `.debug_info`, `.debug_line`, and optional `.rela.debug_info` / `.rela.debug_line`. -/
-def relocatablePrefixSections (obj : Object) (debug : DebugUnit) : List Elf.SectionEntry :=
+@[expose] public def relocatablePrefixSections (obj : Object) (debug : DebugUnit) : List Elf.SectionEntry :=
   let objCount := obj.sections.length
   let relaCount := (Elf.withRelocs obj).length
   let symtabElfIdx : Nat := objCount + relaCount + 2
@@ -1791,7 +1738,7 @@ def relocatablePrefixSections (obj : Object) (debug : DebugUnit) : List Elf.Sect
   base ++ [bundle.abbrevEntry, bundle.infoEntry, bundle.lineEntry] ++ debugRelas
 
 /-- All ELF section entries of a relocatable object with DWARF debug info after the null section. -/
-def relocatableSections (obj : Object) (debug : DebugUnit) : List Elf.SectionEntry :=
+@[expose] public def relocatableSections (obj : Object) (debug : DebugUnit) : List Elf.SectionEntry :=
   let front := relocatablePrefixSections obj debug
   let shstr := StringTable.build (front.map Elf.SectionEntry.name ++ [".shstrtab"])
   front ++
@@ -1799,20 +1746,20 @@ def relocatableSections (obj : Object) (debug : DebugUnit) : List Elf.SectionEnt
        size := shstr.bytes.length }]
 
 /-- The section-names string table of `relocatableSections obj debug`. -/
-def relocatableSectionNames (obj : Object) (debug : DebugUnit) : StringTable :=
+@[expose] public def relocatableSectionNames (obj : Object) (debug : DebugUnit) : StringTable :=
   StringTable.build
     ((relocatablePrefixSections obj debug).map Elf.SectionEntry.name ++ [".shstrtab"])
 
 /-- The placed sections of a relocatable ELF object with DWARF debug info. -/
-def placedRelocatable (obj : Object) (debug : DebugUnit) : List Elf.PlacedSection :=
+@[expose] public def placedRelocatable (obj : Object) (debug : DebugUnit) : List Elf.PlacedSection :=
   Elf.placeSections Elf.fileHeaderSize (relocatableSections obj debug)
 
 /-- The file offset of the section header table for `relocatableBytes`. -/
-def relocatableHeadersOffset (obj : Object) (debug : DebugUnit) : Nat :=
+@[expose] public def relocatableHeadersOffset (obj : Object) (debug : DebugUnit) : Nat :=
   alignUp (Elf.placedEnd Elf.fileHeaderSize (placedRelocatable obj debug)) 8
 
 /-- The section header table bytes for `relocatableBytes`. -/
-def relocatableHeaderTable (obj : Object) (debug : DebugUnit) : List UInt8 :=
+@[expose] public def relocatableHeaderTable (obj : Object) (debug : DebugUnit) : List UInt8 :=
   let names := relocatableSectionNames obj debug
   let placed := placedRelocatable obj debug
   zeros Elf.sectionHeaderSize ++
@@ -1820,7 +1767,7 @@ def relocatableHeaderTable (obj : Object) (debug : DebugUnit) : List UInt8 :=
         Elf.sectionHeaderBytes (names.offset entry.1) entry.2).flatten
 
 /-- The ELF64 file header for a relocatable object with DWARF debug info. -/
-def relocatableHeader (obj : Object) (debug : DebugUnit) : Elf.FileHeader :=
+@[expose] public def relocatableHeader (obj : Object) (debug : DebugUnit) : Elf.FileHeader :=
   let placed := placedRelocatable obj debug
   { fileType := 1, machine := obj.machine, entry := 0, phoff := 0, phnum := 0,
     shoff := relocatableHeadersOffset obj debug, shnum := placed.length + 1,
@@ -1828,7 +1775,7 @@ def relocatableHeader (obj : Object) (debug : DebugUnit) : Elf.FileHeader :=
 
 /-- Emit the bytes of an ELF64 relocatable object (`ET_REL`) containing `obj` plus minimal DWARF
 sections (`.debug_abbrev`, `.debug_info`, `.debug_line`, and `.rela.debug_*` when anchored). -/
-def relocatableBytes (obj : Object) (debug : DebugUnit) : List UInt8 :=
+@[expose] public def relocatableBytes (obj : Object) (debug : DebugUnit) : List UInt8 :=
   let placed := placedRelocatable obj debug
   (relocatableHeader obj debug).bytes ++
     (Elf.placedBodies Elf.fileHeaderSize placed ++
@@ -1836,13 +1783,13 @@ def relocatableBytes (obj : Object) (debug : DebugUnit) : List UInt8 :=
       relocatableHeaderTable obj debug)
 
 /-- Emit an ELF64 relocatable object with DWARF debug info as a `ByteArray`. -/
-def writeRelocatable (obj : Object) (debug : DebugUnit) : ByteArray :=
+@[expose] public def writeRelocatable (obj : Object) (debug : DebugUnit) : ByteArray :=
   ⟨(relocatableBytes obj debug).toArray⟩
 
 /-! ### Executable ELF files with DWARF (`ET_EXEC` / `ET_DYN`) -/
 
 /-- The default ELF section name for a linked segment kind. -/
-def segmentSectionName : SectionKind → String
+@[expose] public def segmentSectionName : SectionKind → String
   | .text => ".text"
   | .rodata => ".rodata"
   | .data => ".data"
@@ -1850,7 +1797,7 @@ def segmentSectionName : SectionKind → String
 
 /-- A section header entry for an executable with DWARF, carrying `sh_addr` (`0` for debug
 sections and `.shstrtab`, `segment.vaddr` for loadable segments). This is data. -/
-structure ExecSectionHeader where
+public structure ExecSectionHeader where
   /-- section name -/
   name : String
   /-- ELF section type -/
@@ -1867,7 +1814,7 @@ structure ExecSectionHeader where
   align : Nat
 
 /-- Encode 64 bytes of an executable section header. -/
-def encodeExecSectionHeader (nameOffset : Nat) (sec : ExecSectionHeader) : List UInt8 :=
+@[expose] public def encodeExecSectionHeader (nameOffset : Nat) (sec : ExecSectionHeader) : List UInt8 :=
   le 4 nameOffset ++ le 4 sec.type ++ le 8 sec.flags ++ le 8 sec.addr ++ le 8 sec.offset ++
     le 8 sec.size ++
     le 4 0 ++
@@ -1877,7 +1824,7 @@ def encodeExecSectionHeader (nameOffset : Nat) (sec : ExecSectionHeader) : List 
 
 /-- Build the section headers for an image's segments, keeping their exact `vaddr` and file
 `offset` from `Elf.placedSegments`. -/
-def segmentSectionHeaders (image : Image) : List ExecSectionHeader :=
+@[expose] public def segmentSectionHeaders (image : Image) : List ExecSectionHeader :=
   (Elf.placedSegments image).map fun placed =>
     let kind := placed.segment.kind
     { name := segmentSectionName kind,
@@ -1889,7 +1836,7 @@ def segmentSectionHeaders (image : Image) : List ExecSectionHeader :=
 /-- Emit the bytes of an ELF64 executable (`ET_EXEC` or `ET_DYN`) containing `image` with
 non-`SHF_ALLOC` DWARF sections (`.debug_abbrev`, `.debug_info`, `.debug_line`), segment section
 headers, and `.shstrtab` appended after the `PT_LOAD` segments so `Elf.load` is unchanged. -/
-def executableBytes (image : Image) (debug : DebugUnit) : List UInt8 :=
+@[expose] public def executableBytes (image : Image) (debug : DebugUnit) : List UInt8 :=
   let baseExec : List UInt8 := Elf.executableBytes image
   let bodyStart : Nat := baseExec.length
   let debugEntries : List Elf.SectionEntry := debugSections debug false
@@ -1926,7 +1873,7 @@ def executableBytes (image : Image) (debug : DebugUnit) : List UInt8 :=
   header.bytes ++ phdrsAndBodies ++ tailBodyBytes ++ zeros (shoff - tailEnd) ++ shTable
 
 /-- Emit an ELF64 executable with DWARF debug info as a `ByteArray`. -/
-def writeExecutable (image : Image) (debug : DebugUnit) : ByteArray :=
+@[expose] public def writeExecutable (image : Image) (debug : DebugUnit) : ByteArray :=
   ⟨(executableBytes image debug).toArray⟩
 
 /-! ## `Elf.load` invariance for DWARF executables -/
@@ -2200,7 +2147,7 @@ theorem load_executableBytes_eq {config : Loader.LoadConfig} {image : Image}
 
 /-- Loading an ELF executable with DWARF debug info produces `Loader.Loaded.ofImage config image`
 whenever the image fits `Elf.ImageFits`. -/
-theorem load_executableBytes {config : Loader.LoadConfig} {image : Image}
+public theorem load_executableBytes {config : Loader.LoadConfig} {image : Image}
     (fits : Elf.ImageFits image) (debug : DebugUnit) :
     ∀ loaded,
       Elf.load image.machine config (executableBytes image debug) = .ok loaded →
@@ -2213,7 +2160,7 @@ theorem load_executableBytes {config : Loader.LoadConfig} {image : Image}
 
 /-- Bounds ensuring that a relocatable ELF object with DWARF sections fits in ELF64 header
 fields (16-bit section count, 32-bit file size). This is proof-only evidence. -/
-structure RelocatableFits (obj : Object) (debug : DebugUnit) : Prop where
+public structure RelocatableFits (obj : Object) (debug : DebugUnit) : Prop where
   /-- the underlying object is ELF-well-formed -/
   wellFormed : Elf.WellFormed obj
   /-- total section headers fit in 16 bits -/
@@ -2931,7 +2878,7 @@ private theorem relocatable_relocsRead {obj : Object} {debug : DebugUnit}
 
 /-- Reading back a relocatable ELF64 file with minimal DWARF sections ignores all non-`SHF_ALLOC`
 debug sections and `.rela.debug_*` sections, returning `Elf.normalize obj`. -/
-theorem readRelocatable_relocatableBytes {obj : Object} {debug : DebugUnit}
+public theorem readRelocatable_relocatableBytes {obj : Object} {debug : DebugUnit}
     (fits : RelocatableFits obj debug) :
     Elf.readRelocatable (relocatableBytes obj debug) = .ok (Elf.normalize obj) := by
   have lenPrefix := relocatablePrefixSections_length obj debug

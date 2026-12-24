@@ -22,8 +22,6 @@ section of words, and `importName_image` names each import through the indirect 
 the symbol table and the string table.
 -/
 
-@[expose] public section
-
 namespace Millipede.MachO
 
 open Millipede.Obj Millipede.Bytes Millipede.Loader
@@ -33,7 +31,7 @@ open Millipede.Obj Millipede.Bytes Millipede.Loader
 /-- The imports of an image lie where the writer puts its stubs and words: the `i`-th thunk
 `stubSize * i` bytes into the code's segment and the `i`-th word `8 * i` bytes into the one data
 segment, both inside the segments' bytes. This is proof-only evidence. -/
-structure ImportsFit (image : Image) (code data : Segment) : Prop where
+public structure ImportsFit (image : Image) (code data : Segment) : Prop where
   /-- the one data segment -/
   unique : image.segments.filter (·.kind = .data) = [data]
   /-- each thunk, word and name -/
@@ -48,7 +46,7 @@ structure ImportsFit (image : Image) (code data : Segment) : Prop where
 
 /-- An image fits the executable written for it, as `imageFits` checks. This is proof-only
 evidence. -/
-structure ImageFits (image : Image) (code : Segment) (rest : List Segment) : Prop where
+public structure ImageFits (image : Image) (code : Segment) (rest : List Segment) : Prop where
   /-- the first segment holds code and no other does -/
   segments : image.segments = code :: rest ∧ code.kind = .text ∧ ∀ other ∈ rest, other.kind ≠ .text
   /-- the image is position independent -/
@@ -69,7 +67,7 @@ structure ImageFits (image : Image) (code : Segment) (rest : List Segment) : Pro
   imports : image.imports = [] ∨ ∃ data, ImportsFit image code data
 
 /-- An image `imageFits` accepts fits. -/
-theorem imageFits_fits {image : Image} (fits : imageFits image = true) :
+public theorem imageFits_fits {image : Image} (fits : imageFits image = true) :
     ∃ code rest, ImageFits image code rest := by
   cases segments : image.segments with
   | nil => simp [imageFits, segments] at fits
@@ -155,7 +153,7 @@ theorem segmentSections_fits {count : Nat} {placed : PlacedSegment}
 /-- How the sections of a segment span it: there is one, the first starts at the segment's
 address and at its bytes in the file, and they cover its memory size. This is proof-only
 evidence. -/
-structure Spans (headers : List SectionHeader) (placed : PlacedSegment) : Prop where
+public structure Spans (headers : List SectionHeader) (placed : PlacedSegment) : Prop where
   /-- there is a section -/
   nonempty : headers ≠ []
   /-- the first starts at the segment's address -/
@@ -241,7 +239,7 @@ theorem segmentSections_length (count : Nat) (placed : PlacedSegment) :
 
 /-- What follows an executable's load commands: the rest of the first page, the segments and
 `__LINKEDIT`. -/
-def executableTail (image : Image) : List UInt8 :=
+@[expose] public def executableTail (image : Image) : List UInt8 :=
   zeros (pageSize - headerSize - (executableCommands image).flatten.length) ++
     (segmentBodies pageSize (placedImage image) ++
       (zeros
@@ -345,7 +343,7 @@ abbrev editSuffixes (image : Image) : List (List UInt8) :=
   suffixes (linkEditCommands image) (executableTail image)
 
 /-- The suffixes of the image's segment commands. -/
-abbrev imageSuffixes (image : Image) : List (List UInt8) :=
+public abbrev imageSuffixes (image : Image) : List (List UInt8) :=
   suffixes (imageCommands image) ((linkEditCommands image).flatten ++ executableTail image)
 
 /-- The load commands of an executable: `__PAGEZERO`, the image's segments and the rest. -/
@@ -417,7 +415,7 @@ private theorem executablePrefix_length {image : Image}
 
 /-- The bytes of each placed segment lie in the executable at the segment's offset, when the
 header and the commands fit in the first page. -/
-theorem executableBytes_segment {image : Image} {placed : PlacedSegment}
+public theorem executableBytes_segment {image : Image} {placed : PlacedSegment}
     (commands : headerSize + (executableCommands image).flatten.length ≤ pageSize)
     (mem : placed ∈ placedImage image) :
     ∃ before tail : List UInt8,
@@ -481,7 +479,7 @@ private theorem imageSuffixes_map {β : Type} {image : Image} {read : List UInt8
     rw [same index placed inPlaced tail, same index placed inPlaced []]
 
 /-- The loader maps the image's segment commands as `imageMapping` maps the image's segments. -/
-theorem mappings_image {image : Image} {code : Segment} {rest : List Segment}
+public theorem mappings_image {image : Image} {code : Segment} {rest : List Segment}
     (fits : ImageFits image code rest) (slide : Nat) :
     (imageSuffixes image).map (segmentMapping (executableBytes image) slide) =
       image.segments.map (imageMapping slide) := by
@@ -633,7 +631,7 @@ theorem got_image {image : Image} {code data : Segment} (importsFit : ImportsFit
 /-! ## The imports' names -/
 
 /-- The tables the loader names an image's imports with, where the writer puts them. -/
-def importTables (image : Image) : ImportTables :=
+@[expose] public def importTables (image : Image) : ImportTables :=
   let symoff : Nat := linkEditOffset image + (linkEdit image).bind.length
   let stroff : Nat := symoff + (linkEdit image).symbols.length
   { file := executableBytes image,
@@ -777,7 +775,7 @@ theorem pointerSlots_image {image : Image} {code data : Segment}
 
 /-- The commands of an executable `load` finds by type, with the fields it reads. This is
 proof-only evidence. -/
-structure Found (image : Image) (cmds : List (List UInt8)) : Prop where
+public structure Found (image : Image) (cmds : List (List UInt8)) : Prop where
   /-- the entry's command holds the entry's offset from the header -/
   main :
     ∃ main,
@@ -1014,7 +1012,7 @@ private theorem image_cmds_shape {image : Image} {code : Segment} {rest : List S
 
 /-- Loading the file the writer gives for an image that `imageFits` accepts gives the state
 `Loaded.ofImage`. The proof reads every command and table `load` looks at back from the file. -/
-theorem load_executableBytes {config : LoadConfig} {image : Image} (fits : imageFits image = true) :
+public theorem load_executableBytes {config : LoadConfig} {image : Image} (fits : imageFits image = true) :
     ∀ loaded,
       load config (executableBytes image) = .ok loaded → loaded = Loaded.ofImage config image := by
   intro loaded loads
@@ -1070,7 +1068,7 @@ theorem load_executableBytes {config : LoadConfig} {image : Image} (fits : image
 
 /-- Every state the Mach-O loader gives places the stack: it checks the stack and gives the
 state of its segments, with only the bytes of the imports' words and the imports changed. -/
-theorem load_stackPlaced {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
+public theorem load_stackPlaced {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
     (loads : load config file = .ok loaded) : StackPlaced 0 config loaded := by
   obtain ⟨-, -, -, -, -, -, -, -, -, -, checked, -, _, -, rfl⟩ := load_parts loads
   have placed := stackPlaced_ofSegments checked
@@ -1089,7 +1087,7 @@ theorem slotOverlay_outside {background : Nat → UInt8} {slots : List Nat} {byt
 
 /-- The Mach-O loader refuses a slide that is not a multiple of the page size, so every
 successful load has a page-aligned load bias. -/
-theorem load_bias_aligned {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
+public theorem load_bias_aligned {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
     (loads : load config file = .ok loaded) : config.loadBias % pageSize = 0 :=
   (load_parts loads).1
 
@@ -1143,7 +1141,7 @@ private theorem imageSuffixes_segmentProblem {config : LoadConfig} {image : Imag
 two mappings overlap, and each covers its file bytes and ends at or below `2^47`. The proof uses
 `load_disjoint`, `load_executableBytes` to identify the mappings, `load_stackPlaced` for the stack,
 and `segmentProblem` on each image segment command for the `2^47` bound. -/
-theorem load_mappings {config : LoadConfig} {image : Image} {loaded : Loaded}
+public theorem load_mappings {config : LoadConfig} {image : Image} {loaded : Loaded}
     (fits : imageFits image = true) (loads : load config (executableBytes image) = .ok loaded) :
     disjointRegions (loaded.mappings.map Mapping.region) = true ∧
       ∀ mapping ∈ loaded.mappings,

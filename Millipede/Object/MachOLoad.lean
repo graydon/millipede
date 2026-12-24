@@ -22,8 +22,6 @@ joins the Mach-O writers, reader and loader with Millipede's linker into the obj
 macOS.
 -/
 
-@[expose] public section
-
 namespace Millipede.MachO
 
 open Millipede.Obj Millipede.Bytes Millipede.Loader
@@ -31,7 +29,7 @@ open Millipede.Obj Millipede.Bytes Millipede.Loader
 /-- The mapping of a segment command with sections at a slide: the span of its sections, with
 the segment's permissions and the bytes the file holds from the first section's offset to the end
 of the segment's bytes in the file. -/
-def segmentMapping (file : List UInt8) (slide : Nat) (cmd : List UInt8) : Mapping :=
+@[expose] public def segmentMapping (file : List UInt8) (slide : Nat) (cmd : List UInt8) : Mapping :=
   let headers : List SectionHeader := sectionHeaders cmd
   let first : SectionHeader := headers.headD default
   let last : SectionHeader := headers.getLastD default
@@ -46,7 +44,7 @@ def segmentMapping (file : List UInt8) (slide : Nat) (cmd : List UInt8) : Mappin
 /-- Why the kernel would not map a segment command with sections as the model does, or nothing:
 its bytes must lie in the file, its sections in it, the first section's offset in the file must
 match its address, and the segment must lie below `2^47` after the slide. -/
-def segmentProblem (file : List UInt8) (slide : Nat) (cmd : List UInt8) : Option String :=
+@[expose] public def segmentProblem (file : List UInt8) (slide : Nat) (cmd : List UInt8) : Option String :=
   let headers : List SectionHeader := sectionHeaders cmd
   let first : SectionHeader := headers.headD default
   let last : SectionHeader := headers.getLastD default
@@ -65,7 +63,7 @@ def segmentProblem (file : List UInt8) (slide : Nat) (cmd : List UInt8) : Option
 
 /-- What naming an imported function reads: the file, its string table, and the offsets of the
 symbol table and the indirect symbol table. This is data. -/
-structure ImportTables where
+public structure ImportTables where
   /-- the file -/
   file : List UInt8
   /-- the string table -/
@@ -76,13 +74,13 @@ structure ImportTables where
   indirectOff : Nat
 
 /-- The name of the symbol of the `index`-th entry of the indirect symbol table. -/
-def ImportTables.name (tables : ImportTables) (index : Nat) : Except String String :=
+@[expose] public def ImportTables.name (tables : ImportTables) (index : Nat) : Except String String :=
   let symbol : Nat := readLe tables.file (tables.indirectOff + 4 * index) 4
   readName tables.strings (readLe tables.file (tables.symoff + nlistSize * symbol) 4)
 
 /-- The imports of a section of stubs at a slide: the `i`-th stub calls the function of entry
 `reserved1 + i` of the indirect symbol table. -/
-def stubImports (tables : ImportTables) (slide : Nat) (header : SectionHeader) :
+@[expose] public def stubImports (tables : ImportTables) (slide : Nat) (header : SectionHeader) :
     Except String (List LoadedImport) :=
   (List.range (header.size / header.reserved2)).mapM fun i => do
     pure
@@ -90,11 +88,11 @@ def stubImports (tables : ImportTables) (slide : Nat) (header : SectionHeader) :
           entry := slide + header.addr + header.reserved2 * i }
 
 /-- The addresses of the words of a section of pointers that dyld writes, at a slide. -/
-def pointerSlots (slide : Nat) (header : SectionHeader) : List Nat :=
+@[expose] public def pointerSlots (slide : Nat) (header : SectionHeader) : List Nat :=
   (List.range (header.size / 8)).map fun i => slide + header.addr + 8 * i
 
 /-- The bytes of memory with the words at `slots`, which dyld writes, taken from the background. -/
-def slotOverlay (background : Nat → UInt8) (slots : List Nat) (bytes : Nat → UInt8) : Nat → UInt8 :=
+@[expose] public def slotOverlay (background : Nat → UInt8) (slots : List Nat) (bytes : Nat → UInt8) : Nat → UInt8 :=
   fun addr =>
   if slots.any (fun slot => slot ≤ addr && addr < slot + 8) then background addr else bytes addr
 
@@ -102,7 +100,7 @@ def slotOverlay (background : Nat → UInt8) (slots : List Nat) (bytes : Nat →
 be a position independent arm64 executable with a `__TEXT` segment, an entry, a symbol table and
 its index, its segments with sections must pass `segmentProblem` and not overlap each other or
 the stack, the slide must be a multiple of 16 KiB and the stack must pass `checkStack`. -/
-def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
+@[expose] public def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
   if readLe file 0 4 ≠ magic64 then
     throw "not a 64-bit Mach-O file"
   if readLe file 4 4 ≠ cpuArm64 then
@@ -148,7 +146,7 @@ def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
 /-- Whether the imports of an image are as the executable writer lays them out: the `i`-th thunk
 `stubSize * i` bytes into the code's segment, the first, and the `i`-th word `8 * i` bytes into
 the one data segment, both inside their segments' bytes, with names that have no zero byte. -/
-def importsFit (image : Image) : Bool :=
+@[expose] public def importsFit (image : Image) : Bool :=
   match image.segments, image.segments.filter (·.kind = .data) with
   | code :: _, [data] =>
     image.imports.zipIdx.all
@@ -164,7 +162,7 @@ arm64, its first segment and only that one holds code and starts on a page, each
 numbers fit in 64 bits and its file bytes in its memory, none of zero-initialised data, the entry lies after the header, the
 header and commands fit in the first page, the file is shorter than `2^32` bytes, and the imports
 fit. -/
-def imageFits (image : Image) : Bool :=
+@[expose] public def imageFits (image : Image) : Bool :=
   match image.segments with
   | [] => false
   | first :: rest =>
@@ -184,12 +182,12 @@ def imageFits (image : Image) : Bool :=
 
 /-- The functions every executable imports from libSystem: `read`, `write`, `_exit` and `exit`,
 which Mach-O spells with C's leading underscore. -/
-def libSystemImports : List Linker.DynImport :=
+@[expose] public def libSystemImports : List Linker.DynImport :=
   ["_read", "_write", "__exit", "_exit"].map fun symbol => { library := libSystem, symbol }
 
 /-- The options of a link for macOS: arm64, the imports of libSystem, 16 KiB pages, position
 independent, from the first page above the 4 GiB of `__PAGEZERO` and the page of the header. -/
-def linkOptions (opts : Linker.LinkOptions) : Linker.LinkOptions :=
+@[expose] public def linkOptions (opts : Linker.LinkOptions) : Linker.LinkOptions :=
   { opts with
     machine := .aarch64, imports := libSystemImports, pageSize := pageSize,
     base := 0x100000000 + pageSize, positionIndependent := true }
@@ -201,7 +199,7 @@ namespace Millipede
 /-- The object format of macOS on arm64: Mach-O files, Millipede's linker with the thunks of
 libSystem's functions, which refuses an image that does not fit a Mach-O executable, and the
 loader model of macOS. -/
-def ObjectFormat.macho : ObjectFormat where
+@[expose] public def ObjectFormat.macho : ObjectFormat where
   name := "Mach-O 64"
   writeObject := MachO.relocatableBytes
   readObject := MachO.readRelocatable

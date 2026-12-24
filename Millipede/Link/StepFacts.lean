@@ -23,8 +23,6 @@ declaration `Driver.declare` computes, at least its stack, and at least its cost
 number.
 -/
 
-@[expose] public section
-
 namespace Millipede.Driver
 
 open Millipede.Core
@@ -154,7 +152,7 @@ theorem declareFns_at {toolchain : Toolchain} {scope : DeclScope toolchain} :
 /-- The declaration `decl` a caller reads of a function covers the declaration `own` that `declare`
 computes from its code: it has the same name and signature, at least its stack, and, when it bounds
 a call by a number, `own` does too, by a number no larger. This is a `Prop`. -/
-structure DeclCovers (own decl : Decl) : Prop where
+public structure DeclCovers (own decl : Decl) : Prop where
   /-- the same name -/
   name : decl.name = own.name
   /-- the same signature -/
@@ -172,7 +170,7 @@ structure DeclCovers (own decl : Decl) : Prop where
       decl.sizeCost = some b → ∃ b', own.sizeCost = some b' ∧ ∀ sizes, b'.eval sizes ≤ b.eval sizes
 
 /-- A declaration covers itself. -/
-theorem DeclCovers.refl (decl : Decl) : DeclCovers decl decl :=
+public theorem DeclCovers.refl (decl : Decl) : DeclCovers decl decl :=
   ⟨rfl, rfl, Nat.le_refl _, fun bounded constant => ⟨bounded, constant, Nat.le_refl _⟩,
     fun b found => ⟨b, found, fun _ => Nat.le_refl _⟩⟩
 
@@ -202,7 +200,7 @@ object, C functions and declarations, and for each function that is not generic,
 form, the declaration `Driver.declare` computes for it against the declarations before it and those
 the compile is made against, and the unit's declaration, which covers it. This is proof-only
 evidence. -/
-structure StepFacts (toolchain : Toolchain) (step : CompileStep) (parts : UnitParts toolchain) :
+public structure StepFacts (toolchain : Toolchain) (step : CompileStep) (parts : UnitParts toolchain) :
     Prop where
   /-- the compile up to the object gives `parts` -/
   partsOk : Driver.compileUnitParts toolchain step.imports step.module = .ok parts
@@ -255,7 +253,7 @@ theorem CompileStep.separable_concrete {module : Core.Module}
   · have := allGeneric fn member; simp [plain] at this
 
 /-- A compile with a function that is not generic has none that is generic. -/
-theorem StepFacts.concrete {toolchain : Toolchain} {step : CompileStep}
+public theorem StepFacts.concrete {toolchain : Toolchain} {step : CompileStep}
     {parts : Driver.UnitParts toolchain} (facts : StepFacts toolchain step parts) {fn : Core.Fn}
     (member : fn ∈ step.module.fns) (plain : fn.params.isEmpty = true) :
     ∀ g ∈ step.module.fns, g.params.isEmpty = true :=
@@ -275,7 +273,7 @@ module's unit is read back by `Driver.compileUnit_facts`, and its declarations b
 `Driver.declareFns_decls` and `Driver.declareFns_at`. An instance's is read back by
 `Driver.compileInstance_ok`: the module of its one function declares it by the declaration its
 callers read, whose stack and cost the compile checked against the code's. -/
-theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List CompiledUnit}
+public theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List CompiledUnit}
     {step : CompileStep} (compiles : step.Compiles toolchain units) :
     ∃ parts, StepFacts toolchain step parts := by
   cases compiles with

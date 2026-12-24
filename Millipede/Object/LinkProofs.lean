@@ -23,14 +23,12 @@ characterize `linkImports` in terms of `link` on the thunks object followed by t
 objects, placing every `.text` section and symbol of those objects past the thunks.
 -/
 
-@[expose] public section
-
 namespace Millipede.Linker
 
 open Millipede.Obj Millipede.Bytes
 
 /-- A 32-bit field read as a signed number. -/
-def signed32 (value : Nat) : Int :=
+@[expose] public def signed32 (value : Nat) : Int :=
   if value < 2 ^ 31 then value else (value : Int) - 2 ^ 32
 
 /-- The signed number a 26-bit two's complement field holds. -/
@@ -131,14 +129,14 @@ theorem relocField_holds {request : FieldRequest} {positionIndependent : Bool} {
 /-! ## Patching -/
 
 /-- A patch inside the bytes keeps their length. -/
-theorem patch_length {bytes : List UInt8} {fix : Fix}
+public theorem patch_length {bytes : List UInt8} {fix : Fix}
     (fits : fix.offset + fix.field.length ≤ bytes.length) :
     (patch bytes fix.offset fix.field).length = bytes.length := by
   simp [patch]; omega
 
 /-- After a patch inside the bytes, a byte in the patched range is the field's and any other is
 the old byte. -/
-theorem patch_getElem? {bytes : List UInt8} {fix : Fix}
+public theorem patch_getElem? {bytes : List UInt8} {fix : Fix}
     (fits : fix.offset + fix.field.length ≤ bytes.length) (index : Nat) :
     (patch bytes fix.offset fix.field)[index]? =
       if fix.offset ≤ index ∧ index < fix.offset + fix.field.length then
@@ -172,7 +170,7 @@ theorem patch_getElem? {bytes : List UInt8} {fix : Fix}
             omega]
 
 /-- Fixes that lie inside bytes of length `length` keep it. -/
-theorem patchAll_length {fixes : List Fix} {bytes : List UInt8}
+public theorem patchAll_length {fixes : List Fix} {bytes : List UInt8}
     (fits : ∀ fix ∈ fixes, fix.offset + fix.field.length ≤ bytes.length) :
     (patchAll bytes fixes).length = bytes.length := by
   induction fixes generalizing bytes with
@@ -184,13 +182,13 @@ theorem patchAll_length {fixes : List Fix} {bytes : List UInt8}
 /-! ## A part of patched bytes -/
 
 /-- The fix moved to a part of the bytes from `low` of `count` bytes, when it lies inside it. -/
-def Fix.shiftIn (low count : Nat) (fix : Fix) : Option Fix :=
+@[expose] public def Fix.shiftIn (low count : Nat) (fix : Fix) : Option Fix :=
   if low ≤ fix.offset ∧ fix.offset + fix.field.length ≤ low + count then
     some { offset := fix.offset - low, field := fix.field }
   else none
 
 /-- Whether a fix lies inside the part of the bytes from `low` of `count` bytes or outside it. -/
-def Fix.Separate (low count : Nat) (fix : Fix) : Prop :=
+@[expose] public def Fix.Separate (low count : Nat) (fix : Fix) : Prop :=
   (low ≤ fix.offset ∧ fix.offset + fix.field.length ≤ low + count) ∨
     fix.offset + fix.field.length ≤ low ∨ low + count ≤ fix.offset
 
@@ -228,7 +226,7 @@ theorem window_patch {bytes : List UInt8} {fix : Fix} {low count : Nat}
 
 /-- **A part of patched bytes is the part patched by the fixes inside it**, moved into it, when
 every fix lies inside the bytes and either inside the part or outside it. -/
-theorem window_patchAll {low count : Nat} :
+public theorem window_patchAll {low count : Nat} :
     ∀ {fixes : List Fix} {bytes : List UInt8},
       (∀ fix ∈ fixes, fix.offset + fix.field.length ≤ bytes.length) →
         (∀ fix ∈ fixes, fix.Separate low count) →
@@ -253,7 +251,7 @@ private theorem mapM_cons_ok {α β ε : Type} {f : α → Except ε β} {first 
   obtain ⟨v, hv, vs, hvs, rfl⟩ := mapped; exact ⟨v, hv, vs, hvs, rfl⟩
 
 /-- Every element of a list that `mapM` maps without error has an image among the results. -/
-theorem mapM_ok_mem {α β ε : Type} {f : α → Except ε β} :
+public theorem mapM_ok_mem {α β ε : Type} {f : α → Except ε β} :
     ∀ {items : List α} {results : List β},
       items.mapM f = .ok results → ∀ item ∈ items, ∃ result ∈ results, f item = .ok result
   | [], _, _, _, mem => by cases mem
@@ -265,7 +263,7 @@ theorem mapM_ok_mem {α β ε : Type} {f : α → Except ε β} :
       exact ⟨result, by simp [resultMem], resultOk⟩
 
 /-- Every result of a list that `mapM` maps without error is the image of an element. -/
-theorem mapM_ok_result {α β ε : Type} {f : α → Except ε β} :
+public theorem mapM_ok_result {α β ε : Type} {f : α → Except ε β} :
     ∀ {items : List α} {results : List β},
       items.mapM f = .ok results → ∀ result ∈ results, ∃ item ∈ items, f item = .ok result
   | [], _, mapped, _, mem => by
@@ -278,7 +276,7 @@ theorem mapM_ok_result {α β ε : Type} {f : α → Except ε β} :
       exact ⟨item, by simp [itemMem], itemOk⟩
 
 /-- A list joined from two that `mapM` maps without error gives the results of each part. -/
-theorem mapM_append_ok {α β ε : Type} {f : α → Except ε β} {front back : List α} {results : List β}
+public theorem mapM_append_ok {α β ε : Type} {f : α → Except ε β} {front back : List α} {results : List β}
     (mapped : (front ++ back).mapM f = .ok results) :
     ∃ first second,
       front.mapM f = .ok first ∧ back.mapM f = .ok second ∧ results = first ++ second := by
@@ -287,7 +285,7 @@ theorem mapM_append_ok {α β ε : Type} {f : α → Except ε β} {front back :
 
 /-- The fix of a relocation is at the relocation's offset and holds the field `relocField`
 writes. -/
-theorem relocFix_ok {job : SectionPatch} {reloc : Reloc} {fix : Fix}
+public theorem relocFix_ok {job : SectionPatch} {reloc : Reloc} {fix : Fix}
     (fixed : relocFix job reloc = .ok fix) :
     fix.offset = reloc.offset ∧
       relocField (job.request reloc) job.opts.positionIndependent = .ok fix.field := by
@@ -295,7 +293,7 @@ theorem relocFix_ok {job : SectionPatch} {reloc : Reloc} {fix : Fix}
   obtain ⟨field, h, rfl⟩ := fixed; exact ⟨rfl, h⟩
 
 /-- The width of the field `relocField` writes. -/
-theorem relocField_length {request : FieldRequest} {positionIndependent : Bool} {field : List UInt8}
+public theorem relocField_length {request : FieldRequest} {positionIndependent : Bool} {field : List UInt8}
     (written : relocField request positionIndependent = .ok field) :
     field.length = fieldWidth request.kind := by
   have holds := relocField_holds written; unfold FieldHolds at holds
@@ -303,13 +301,13 @@ theorem relocField_length {request : FieldRequest} {positionIndependent : Bool} 
 
 /-- Every relocation of a placed section patches a field inside the section, which
 `checkObject` checks. This is proof-only evidence. -/
-def SectionFits (obj : Object) (placed : Placed) : Prop :=
+@[expose] public def SectionFits (obj : Object) (placed : Placed) : Prop :=
   ∀ reloc ∈ obj.relocs,
     reloc.sectionIdx = placed.ref.index →
       reloc.offset + fieldWidth reloc.kind ≤ placed.ref.sec.bytes.length
 
 /-- Every fix of a placed section lies inside the section. -/
-theorem sectionFixes_fit {job : SectionPatch} {fixes : List Fix}
+public theorem sectionFixes_fit {job : SectionPatch} {fixes : List Fix}
     (fits : SectionFits job.obj job.placed) (fixesOk : sectionFixes job = .ok fixes) :
     ∀ fix ∈ fixes, fix.offset + fix.field.length ≤ job.placed.ref.sec.bytes.length := by
   intro fix fixMem
@@ -321,14 +319,14 @@ theorem sectionFixes_fit {job : SectionPatch} {fixes : List Fix}
 
 /-- The linker gave the placed section `placed` the bytes `bytes`, and every relocation of the
 section lies inside it. This is proof-only evidence. -/
-structure SectionLinked (ctx : PatchContext) (placed : Placed) (bytes : List UInt8) : Prop where
+public structure SectionLinked (ctx : PatchContext) (placed : Placed) (bytes : List UInt8) : Prop where
   /-- `linkedSection` gave the bytes -/
   linked : linkedSection ctx placed = .ok bytes
   /-- every relocation of the section lies inside it -/
   fits : SectionFits (ctx.objects.getD placed.ref.object default) placed
 
 /-- The bytes the linker gives a placed section are the section's patched by its fixes. -/
-theorem linkedSection_ok {ctx : PatchContext} {placed : Placed} {bytes : List UInt8}
+public theorem linkedSection_ok {ctx : PatchContext} {placed : Placed} {bytes : List UInt8}
     (linked : linkedSection ctx placed = .ok bytes) :
     ∃ fixes,
       sectionFixes (ctx.sectionPatch placed) = .ok fixes ∧
@@ -339,7 +337,7 @@ theorem linkedSection_ok {ctx : PatchContext} {placed : Placed} {bytes : List UI
   exact ⟨fixes, fixesOk, rfl⟩
 
 /-- The bytes the linker gives for a placed section are as long as the section. -/
-theorem linkedSection_length {ctx : PatchContext} {placed : Placed} {bytes : List UInt8}
+public theorem linkedSection_length {ctx : PatchContext} {placed : Placed} {bytes : List UInt8}
     (linked : SectionLinked ctx placed bytes) : bytes.length = placed.ref.sec.bytes.length := by
   obtain ⟨fixes, fixesOk, rfl⟩ := linkedSection_ok linked.linked
   exact patchAll_length (sectionFixes_fit linked.fits fixesOk)
@@ -442,7 +440,7 @@ theorem mapM_pair_ok {α β ε : Type} {g : α → Except ε β} {f : α → Exc
 
 /-- A run of sections as `layoutRuns` gives it: placed by `placeRun` from the run's start, every
 relocation of each section lying inside the section. This is proof-only evidence. -/
-structure RunPlaced (objects : List Object) (run : KindRun) : Prop where
+public structure RunPlaced (objects : List Object) (run : KindRun) : Prop where
   /-- the run's sections are placed one after another from its start -/
   placed : ∃ refs, run.placed = placeRun run.start refs
   /-- every relocation of each section lies inside the section -/
@@ -535,7 +533,7 @@ theorem relocProblem_none {obj : Object} {reloc : Reloc}
   exact ⟨_, ‹_›, by assumption, by omega⟩
 
 /-- A section of `sectionRefs` is the section of its object at its index. -/
-theorem mem_sectionRefs {objects : List Object} {ref : SectionRef}
+public theorem mem_sectionRefs {objects : List Object} {ref : SectionRef}
     (mem : ref ∈ sectionRefs objects) :
     ∃ obj, objects[ref.object]? = some obj ∧ obj.sections[ref.index]? = some ref.sec := by
   simp only [sectionRefs, List.mem_flatMap, List.mem_map] at mem
@@ -544,7 +542,7 @@ theorem mem_sectionRefs {objects : List Object} {ref : SectionRef}
   exact ⟨obj, List.mk_mem_zipIdx_iff_getElem?.mp objMem, List.mk_mem_zipIdx_iff_getElem?.mp secMem⟩
 
 /-- A section `placeRun` places is one of the sections it was given. -/
-theorem mem_placeRun {pos : Nat} {refs : List SectionRef} {placed : Placed}
+public theorem mem_placeRun {pos : Nat} {refs : List SectionRef} {placed : Placed}
     (mem : placed ∈ placeRun pos refs) : placed.ref ∈ refs := by
   cases refs with
   | nil => cases mem
@@ -555,7 +553,7 @@ theorem mem_placeRun {pos : Nat} {refs : List SectionRef} {placed : Placed}
     · exact List.mem_cons_of_mem _ (mem_placeRun h)
 
 /-- A section `placeRun` places is at a multiple of its alignment, when that is not zero. -/
-theorem placeRun_aligned {pos : Nat} {refs : List SectionRef} {placed : Placed}
+public theorem placeRun_aligned {pos : Nat} {refs : List SectionRef} {placed : Placed}
     (mem : placed ∈ placeRun pos refs) (positive : 0 < placed.ref.sec.align) :
     placed.ref.sec.align ∣ placed.addr := by
   cases refs with
@@ -567,7 +565,7 @@ theorem placeRun_aligned {pos : Nat} {refs : List SectionRef} {placed : Placed}
     · exact placeRun_aligned h positive
 
 /-- Each run `layoutRuns` gives places the sections of its kind from its start. -/
-theorem layoutRuns_placed {refs : List SectionRef} {page pos : Nat} {kinds : List SectionKind} :
+public theorem layoutRuns_placed {refs : List SectionRef} {page pos : Nat} {kinds : List SectionKind} :
     ∀ run ∈ layoutRuns refs page pos kinds,
       run.placed = placeRun run.start (refs.filter fun ref => ref.sec.kind = run.kind) := by
   intro run mem;
@@ -580,7 +578,7 @@ theorem layoutRuns_placed {refs : List SectionRef} {page pos : Nat} {kinds : Lis
 
 /-- Each run of the layout of objects that pass `checkObjects` is placed as `RunPlaced` says, and
 its sections are of its kind. -/
-theorem layoutRuns_runPlaced {objects : List Object} {page pos : Nat} {kinds : List SectionKind}
+public theorem layoutRuns_runPlaced {objects : List Object} {page pos : Nat} {kinds : List SectionKind}
     (checked : checkObjects 0 objects = .ok ()) :
     ∀ run ∈ layoutRuns (sectionRefs objects) page pos kinds,
       RunPlaced objects run ∧ ∀ placed ∈ run.placed, placed.ref.sec.kind = run.kind := by
@@ -614,7 +612,7 @@ theorem runSegment_some {ctx : PatchContext} {run : KindRun} (nonEmpty : run.pla
 
 /-- One successful link: the objects, the options, and the image `link` gave. This is a mix:
 the first three fields are data, `ok` a proof. -/
-structure Linked where
+public structure Linked where
   /-- the linked objects, in order -/
   objects : List Object
   /-- what the linker was asked to produce -/
@@ -626,7 +624,7 @@ structure Linked where
 
 /-- The `k`-th result of a list that `mapM` maps without error is the image of the `k`-th
 element. -/
-theorem mapM_ok_getElem? {α β ε : Type} {f : α → Except ε β} :
+public theorem mapM_ok_getElem? {α β ε : Type} {f : α → Except ε β} :
     ∀ {items : List α} {results : List β},
       items.mapM f = .ok results →
         ∀ {index : Nat} {item : α},
@@ -643,7 +641,7 @@ theorem mapM_ok_getElem? {α β ε : Type} {f : α → Except ε β} :
 /-- What `link` does when it succeeds: the objects pass their checks, their symbols resolve, each
 run of the layout gives a segment or none, and the image is the segments with the address of the
 entry symbol's export. -/
-theorem link_ok (linked : Linked) :
+public theorem link_ok (linked : Linked) :
     checkObjects 0 linked.objects = .ok () ∧
       ∃ resolution,
         resolve (imageLayout linked.objects linked.opts) 0 linked.opts.cExports linked.objects =
@@ -671,7 +669,7 @@ the file: a segment of the section's kind holds them at the section's address. T
 section's patched by the fixes of the resolution `link` makes. The proof follows `link`:
 `layoutRuns_runPlaced` places the section's run, which gives a segment, and `runSegment_slice`
 finds the bytes in it. -/
-theorem link_section (linked : Linked) {run : KindRun}
+public theorem link_section (linked : Linked) {run : KindRun}
     (runMem : run ∈ imageLayout linked.objects linked.opts) (inFile : run.kind ≠ .bss)
     {placed : Placed} (placedMem : placed ∈ run.placed) :
     ∃ resolution,
@@ -765,7 +763,7 @@ private theorem resolve_cons_ok {runs : List KindRun} {object : Nat} {exports : 
 name** among the exports the resolution ends with. An import's address is that of the first
 export of its name before its object, which stays first. A global symbol its object defines is
 exported, and the resolution refuses a second export of its name, so its export is the first. -/
-theorem resolve_find {runs : List KindRun} :
+public theorem resolve_find {runs : List KindRun} :
     ∀ {rest : List Object} {object : Nat} {exports : List Export} {resolution : Resolution},
       resolve runs object exports rest = .ok resolution →
         ∀ {position : Nat} {obj : Object},
@@ -824,7 +822,7 @@ theorem resolve_find {runs : List KindRun} :
     · rename_i ex exFound; exact ⟨ex, by simp [exFound], addrOk.symm, fun _ h' => by simp [h] at h'⟩
 
 /-- The image `link` gives is for the machine it links for. -/
-theorem link_machine {objects : List Object} {opts : LinkOptions} {image : Image}
+public theorem link_machine {objects : List Object} {opts : LinkOptions} {image : Image}
     (links : link objects opts = .ok image) : image.machine = opts.machine := by
   unfold link at links; simp only [bind_eq_ok] at links
   obtain ⟨_, -, _, -, _, -, ended⟩ := links
@@ -893,7 +891,7 @@ theorem thunkOf_bytes_pos {machine : Machine} {thunk : Thunk}
 /-- What `linkImports` produces when `opts.imports` is not empty, for the machine's thunk `thunk`,
 the base image `baseImage`, the symbol resolution `resolution`, the section layout `runs`, the
 thunk block base `code` and the slot table base `slots`. This is proof-only evidence. -/
-structure LinkedImports (objects : List Object) (opts : LinkOptions) (image : Image) (thunk : Thunk)
+public structure LinkedImports (objects : List Object) (opts : LinkOptions) (image : Image) (thunk : Thunk)
     (baseImage : Image) (resolution : Resolution) (runs : List KindRun) (code slots : Nat) :
     Prop where
   /-- the target machine provides the thunk -/
@@ -1134,7 +1132,7 @@ theorem linkImports_nonempty {objects : List Object} {opts : LinkOptions} {image
 /-- Characterizes every successful `linkImports objects opts = .ok image`, covering both the
 import-free case (`link (opts.prelude ++ objects) opts = .ok image`) and the nonempty-import case
 (`LinkedImports`). -/
-theorem linkImports_ok {objects : List Object} {opts : LinkOptions} {image : Image}
+public theorem linkImports_ok {objects : List Object} {opts : LinkOptions} {image : Image}
     (links : linkImports objects opts = .ok image) :
     (opts.imports = [] ∧ link (opts.prelude ++ objects) opts = .ok image ∧ image.imports = []) ∨
       (opts.imports ≠ [] ∧

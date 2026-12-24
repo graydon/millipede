@@ -24,8 +24,6 @@ reactor cuts the call's events. `call_answers` is the call, `after_call` the mat
 `answers` one step of the reactor and `reactorSim` the simulation.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 open Millipede.Backend (Placement CodePiece MemView inRange)
@@ -37,16 +35,16 @@ variable (run : HeadlineRun) (L : LinkTarget)
 
 /-- The address of the root, where the reactor's stack pointer sits between its calls: the
 reactor's frame lies between it and the top of the stack. -/
-def rootAddr : Nat :=
+@[expose] public def rootAddr : Nat :=
   run.config.stackTop - L.stubStack (run.rootBytes L.width)
 
 /-- The bottom of the stack region. -/
-def stackLow : Nat :=
+@[expose] public def stackLow : Nat :=
   run.config.stackTop - run.config.stackSize
 
 /-- The stack pointer of a callee at its entry: the root's address less the stack a call takes for
 its return address. -/
-def entrySp : BitVec L.wordBits :=
+@[expose] public def entrySp : BitVec L.wordBits :=
   BitVec.ofNat L.wordBits (run.rootAddr L) - BitVec.ofNat L.wordBits L.retBytes
 
 end HeadlineRun
@@ -54,7 +52,7 @@ end HeadlineRun
 /-- Where the stack the loader gives and the reactor's frame lie: the frame lies in the region, the
 root in the frame, and the region above the first page and at or below `2^47`. This is proof-only
 evidence. -/
-structure StackFits (L : LinkTarget) (run : HeadlineRun) : Prop where
+public structure StackFits (L : LinkTarget) (run : HeadlineRun) : Prop where
   /-- the region is no larger than the address of its top -/
   sized : run.config.stackSize ≤ run.config.stackTop
   /-- the region lies above the first page -/
@@ -67,7 +65,7 @@ structure StackFits (L : LinkTarget) (run : HeadlineRun) : Prop where
   root : run.rootAddr L + run.rootBytes L.width ≤ run.config.stackTop
 
 /-- A run that keeps the stack pointer in bounds keeps it in wider bounds. -/
-theorem _root_.Millipede.Backend.SelTarget.SpWithin.widen {t : Backend.SelTarget} {env : t.Env}
+public theorem _root_.Millipede.Backend.SelTarget.SpWithin.widen {t : Backend.SelTarget} {env : t.Env}
     {state : t.State} {steps low high low' high' : Nat}
     (within : t.SpWithin env state steps low high) (lower : low' ≤ low) (higher : high ≤ high') :
     t.SpWithin env state steps low' high' := fun k reached le ran =>
@@ -82,7 +80,7 @@ variable {L : LinkTarget} {run : HeadlineRun}
 /-- A state inside the reactor's frame, between its calls: the process runs, the stack pointer is
 at the root, the registers a call keeps hold values, the stack region may be written, no byte is
 undefined, and the program's code is placed. This is proof-only evidence. -/
-structure InFrame (code : ReactorCode L run) (state : L.State) : Prop where
+public structure InFrame (code : ReactorCode L run) (state : L.State) : Prop where
   /-- the process runs -/
   running : L.exitStatus state = none
   /-- the stack pointer is at the root -/
@@ -100,7 +98,7 @@ structure InFrame (code : ReactorCode L run) (state : L.State) : Prop where
 is under the C convention with the root's address as the one argument and the stack pointer of
 `entrySp`, no byte is undefined, the stack may be written, and the code is placed. This is
 proof-only evidence. -/
-structure Entered (code : ReactorCode L run) (callee : Callee) (ret : BitVec L.wordBits)
+public structure Entered (code : ReactorCode L run) (callee : Callee) (ret : BitVec L.wordBits)
     (entry : L.State) : Prop where
   /-- the entry is under the C convention, returning to `ret` -/
   entryOk :
@@ -117,7 +115,7 @@ structure Entered (code : ReactorCode L run) (callee : Callee) (ret : BitVec L.w
 not the entry of a C function, the callee's stack holds at least the return address and lies in the
 stack region below the root, and the region starts above its eighth byte. This is proof-only
 evidence. -/
-structure CallReaches (code : ReactorCode L run) (callee : Callee) : Prop where
+public structure CallReaches (code : ReactorCode L run) (callee : Callee) : Prop where
   /-- the symbol's address -/
   placed : code.placement.symbolAddr callee.sym = some callee.addr
   /-- the address is no entry of a C function -/
@@ -131,7 +129,7 @@ structure CallReaches (code : ReactorCode L run) (callee : Callee) : Prop where
 
 /-- What the reactor needs of a callee whose parameter is the root: the call reaches its code,
 which realises its meaning, and the root passes by reference. This is proof-only evidence. -/
-structure Callee.Ok (code : ReactorCode L run) (callee : Callee) : Prop where
+public structure Callee.Ok (code : ReactorCode L run) (callee : Callee) : Prop where
   /-- the call reaches the code -/
   reaches : code.CallReaches callee
   /-- the word width matches `L.width.bits` -/
@@ -144,13 +142,13 @@ structure Callee.Ok (code : ReactorCode L run) (callee : Callee) : Prop where
   conv : Lower.Convention.ofSig L.width run.entry.reactorSig = .ok reactorConvention
 
 /-- The lowest stack pointer of the program: below the root by the larger callee stack. -/
-def lowest (code : ReactorCode L run) : Nat :=
+@[expose] public def lowest (code : ReactorCode L run) : Nat :=
   run.rootAddr L - max code.init.need code.step.need
 
 /-- How a call of `init` or `step` from the reactor ends, as the callee's meaning `r` says: back at
 the return address `ret`, inside the reactor's frame, with the call's events and the root's final
 value in the frame, or with the process ended at a prefix of the call's events. -/
-def CallEnds (code : ReactorCode L run) (ret : BitVec L.wordBits) (r : Core.CallResult)
+@[expose] public def CallEnds (code : ReactorCode L run) (ret : BitVec L.wordBits) (r : Core.CallResult)
     (final : L.State) : Prop :=
   (code.InFrame final ∧
       L.pc final = ret ∧
@@ -172,7 +170,7 @@ variable {L : LinkTarget} {run : HeadlineRun}
 
 /-- The state the loader starts the machine in: the process runs, no event has happened and the
 stack pointer is at the top of the stack. This is proof-only evidence. -/
-structure StartOk (L : LinkTarget) (run : HeadlineRun) : Prop where
+public structure StartOk (L : LinkTarget) (run : HeadlineRun) : Prop where
   /-- the process runs -/
   running : L.exitStatus (L.start run.loaded) = none
   /-- no event has happened -/
@@ -184,7 +182,7 @@ structure StartOk (L : LinkTarget) (run : HeadlineRun) : Prop where
 own instructions, at most as many as the reactor runs before `init`, set the root to zero and
 enter `init` with the root's address, returning to `ret`, and keep the stack pointer between the
 callee's entry and the top of the stack. -/
-def InitEnters (code : ReactorCode L run) (ret : BitVec L.wordBits) : Prop :=
+@[expose] public def InitEnters (code : ReactorCode L run) (ret : BitVec L.wordBits) : Prop :=
   ∃ (steps : Nat) (entry : L.State),
     0 < steps ∧
       steps ≤ (L.stubSteps (run.rootBytes L.width)).1 ∧
@@ -201,7 +199,7 @@ its own instructions enter `step` with the root's address, returning to `ret`, k
 and every byte from the root up, and the stack pointer between the callee's entry and the root. The
 instructions to the entry and the `tail` after the return add up to at most the reactor's own
 instructions of a round. -/
-def StepEnters (code : ReactorCode L run) (loop ret : BitVec L.wordBits) (tail : Nat) : Prop :=
+@[expose] public def StepEnters (code : ReactorCode L run) (loop ret : BitVec L.wordBits) (tail : Nat) : Prop :=
   ∀ state,
     code.InFrame state →
       L.pc state = loop →
@@ -217,7 +215,7 @@ def StepEnters (code : ReactorCode L run) (loop ret : BitVec L.wordBits) (tail :
 /-- **The reactor's return to its loop**: from a state in the reactor's frame at the address `step`
 returns to, at most `tail` of its own instructions reach the loop's address, in the frame, with the
 same events and memory, keeping the stack pointer at the root. -/
-def StepReturns (code : ReactorCode L run) (ret loop : BitVec L.wordBits) (tail : Nat) : Prop :=
+@[expose] public def StepReturns (code : ReactorCode L run) (ret loop : BitVec L.wordBits) (tail : Nat) : Prop :=
   ∀ state,
     code.InFrame state →
       L.pc state = ret →
@@ -235,7 +233,7 @@ end Statements
 /-- What a Linux target proves about running its own reactor, the instructions of
 `LinkTarget.reactorInstrs`, once for every run of every program. This is data, the addresses the
 reactor's instructions reach, with proof-only evidence about running them. -/
-structure ReactorRun (L : LinkTarget) where
+public structure ReactorRun (L : LinkTarget) where
   /-- the address of the reactor's loop, which the call of `init` returns to and the call of `step`
   starts from -/
   loopAddr : ∀ {run : HeadlineRun}, ReactorCode L run → BitVec L.wordBits
@@ -296,7 +294,7 @@ private theorem step_bound_le {placement : Backend.Placement}
 
 /-- The stack the loader gives and the reactor's frame lie as `StackFits` says, when the frame
 holds the root. -/
-theorem stackFits (holds : ∀ rootBytes, rootBytes ≤ L.stubStack rootBytes)
+public theorem stackFits (holds : ∀ rootBytes, rootBytes ≤ L.stubStack rootBytes)
     (assumptions : run.Assumptions L.target) (code : ReactorCode L run) : StackFits L run := by
   obtain ⟨-, sized, ⟨low, below⟩, -, -⟩ := load_stack (L := L) assumptions.loads
   have := code.initCode.fits; have := holds (run.rootBytes L.width)
@@ -421,7 +419,7 @@ theorem call_answers (proved : L.Facts) {code : ReactorCode L run} (fits : Stack
 state the loader starts the program in and the root is the zero value; between calls of `step`, the
 machine is inside the reactor's frame at the loop's address `loop`, with the reactor's events and
 the root's encoding in the frame; and an ended reactor matches an ended machine with its events. -/
-def Match (code : ReactorCode L run) (loop : BitVec L.wordBits) : Reactor.State → L.State → Prop
+@[expose] public def Match (code : ReactorCode L run) (loop : BitVec L.wordBits) : Reactor.State → L.State → Prop
   | .beforeInit root world, state =>
     state = L.start run.loaded ∧
       world = [] ∧
@@ -485,7 +483,7 @@ theorem lowest_le (code : ReactorCode L run) {bound : Nat}
 `init` or `step` is answered by a run of at least one step with the call's events, cut at the
 first that ends the process, to matched states, within the step bound, keeping the stack pointer
 between the lowest the program reaches and the top of the stack. -/
-theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : ReactorRun L)
+public theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : ReactorRun L)
     (assumptions : run.Assumptions L.target) (code : ReactorCode L run) (h64 : L.wordBits = 64)
     {source next : Reactor.State} {state : L.State} {events : List Event}
     (matched : code.Match (runs.loopAddr code) source state)
@@ -578,7 +576,7 @@ theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : 
 
 /-- The simulation of the source reactor by the machine, with one index: a matched pair answers
 each step with at least one step of the machine. -/
-def sim (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : ReactorRun L)
+@[expose] public def sim (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : ReactorRun L)
     (code : ReactorCode L run) (assumptions : run.Assumptions L.target) (h64 : L.wordBits = 64) :
     Sim.ForwardSim (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L)
     where
@@ -611,7 +609,7 @@ theorem match_spIn (runs : ReactorRun L) (assumptions : run.Assumptions L.target
   | .ended _ => matched.2.2
 
 /-- The stack pointer within the bounds of the program lies within the stack bound. -/
-theorem stackWithin_of_spIn (code : ReactorCode L run) {bound : Nat}
+public theorem stackWithin_of_spIn (code : ReactorCode L run) {bound : Nat}
     (hasBound : run.built.stackBound = some bound) {state : L.State}
     (inBounds : L.SpIn code.lowest run.config.stackTop state) :
     StackWithin run.config.stackTop bound (((L.regs state L.sp).map BitVec.toNat).getD 0) := by
@@ -625,7 +623,7 @@ place every program's reactor and the code of its `init` and `step` as `ReactorC
 target runs its own reactor as `ReactorRun` says. The simulation starts matched, answers each step
 of the reactor within the step bound and keeps the stack pointer within the stack bound at matched
 states and along every answer. -/
-theorem reactorSim {L : LinkTarget} (proved : L.Facts) (runs : ReactorRun L)
+public theorem reactorSim {L : LinkTarget} (proved : L.Facts) (runs : ReactorRun L)
     (placed : ReactorCode.Holds L) (h64 : L.wordBits = 64) : ReactorSim L :=
   fun run assumptions linked =>
   let ⟨code⟩ := placed run assumptions linked;

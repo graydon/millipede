@@ -16,8 +16,6 @@ one, by `Build.cAddress_apart`; each C function a compile calls is among the tab
 machine's call of an entry is Core's extern call, by the target's `Pending.CCall.Statement`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Link
 
 /-- What the composition needs of a target's entries of C functions, beyond `LinkTarget.Facts`:
@@ -26,7 +24,7 @@ of a loaded program's machine with entries adds at most one event; an address no
 no C entry; an entry that `CEntry.ofSig` makes, alone at its address below `2^64`, is the C entry
 of its function, whose call means something; and the machine's call of C is Core's extern call.
 This is proof-only evidence. -/
-structure LinkTarget.CFacts (L : LinkTarget) : Prop where
+public structure LinkTarget.CFacts (L : LinkTarget) : Prop where
   /-- placing entries keeps the oracle -/
   oracle : ∀ env entries, L.oracle (L.withC env entries) = L.oracle env
   /-- and the system calls -/
@@ -64,7 +62,7 @@ calls, by `CallSites`, which the link keeps apart from the units' symbols, by
 `Build.cAddress_apart`. Each C function a compile calls is among the table's calls, by
 `CallSites`, so it has an entry at its symbol's address, alone there, which the target makes the
 C entry of the function at the call's signature. -/
-theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) (cProved : L.CFacts)
+public theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) (cProved : L.CFacts)
     {run : HeadlineRun} {calls : List (String × Core.Sig)}
     (sites : ∀ steps, Steps L.toolchain run.units steps → CallSites L.toolchain steps calls)
     (table : cEntries (run.built.cAddress L.toolchain run.config) calls L.width = .ok run.entries)
@@ -115,7 +113,7 @@ theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) (cProve
 passes, the target's proof that its machine simulates the reactor and what it proves of the
 entries of C functions: it is `Compose.link_run` for the run whose machine holds the entries the
 table makes, which has what `CLinked` asks by `HeadlineRun.CLinked.of_table`. -/
-theorem Compose.link_cheadline {L : LinkTarget} (proved : L.Facts) (cProved : L.CFacts)
+public theorem Compose.link_cheadline {L : LinkTarget} (proved : L.Facts) (cProved : L.CFacts)
     (reactorSim : ReactorCode.Holds L → ReactorSim L) (h64 : L.wordBits = 64) :
     Headline.CStatement L := by
   intro meaning cUnits units cSymbols entry built oracle config loaded sourceStart calls entries
