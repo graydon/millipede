@@ -40,24 +40,33 @@ structure Ranked (code : List (Instr L)) (rank : Nat → Nat) (span : Nat) : Pro
   /-- every rank is below the span -/
   below : ∀ pc instr, code[pc]? = some instr → rank pc < span
   /-- the rank falls along an instruction that charges nothing -/
-  falls : ∀ pc instr, code[pc]? = some instr → instr.charge = 0 →
-    ∀ q ∈ instr.succs code pc, (code[q]?).isSome → rank q < rank pc
+  falls :
+    ∀ pc instr,
+      code[pc]? = some instr →
+        instr.charge = 0 → ∀ q ∈ instr.succs code pc, (code[q]?).isSome → rank q < rank pc
 
 /-- What one instruction does: the instruction run, where it goes and what it charges. -/
-theorem step_running {setting : Setting L width} {code : List (Instr L)} {state state' : State L width}
-    (h : step setting code state = some (.running state')) :
-    ∃ instr, code[state.pc]? = some instr ∧ state'.pc ∈ instr.succs code state.pc ∧
-      state'.cost = state.cost + instr.charge := by
+theorem step_running {setting : Setting L width} {code : List (Instr L)}
+    {state state' : State L width} (h : step setting code state = some (.running state')) :
+    ∃ instr,
+      code[state.pc]? = some instr ∧
+        state'.pc ∈ instr.succs code state.pc ∧ state'.cost = state.cost + instr.charge := by
   unfold step at h
   cases hget : code[state.pc]? with
-  | none => rw [hget] at h; cases h
+  | none =>
+    rw [hget] at h; cases h
   | some instr =>
     refine ⟨instr, rfl, ?_⟩
     rw [hget] at h
     cases instr <;> simp only [State.next, State.jump] at h <;> (try split at h) <;>
-      (try split at h) <;> (try split at h) <;>
-      simp_all [Instr.succs, Option.map_eq_some_iff, Instr.charge] <;> (try subst_vars) <;>
-      (try (obtain ⟨_, _, rfl⟩ := ‹∃ a, _ ∧ _›; simp)) <;> (try simp) <;> (try omega) <;> (try (right; assumption))
+      (try split at h) <;>
+      (try split at h) <;>
+      simp_all [Instr.succs, Option.map_eq_some_iff, Instr.charge] <;>
+      (try subst_vars) <;>
+      (try (obtain ⟨_, _, rfl⟩ := ‹∃ a, _ ∧ _›; simp)) <;>
+      (try simp) <;>
+      (try omega) <;>
+      (try (right; assumption))
 
 /-- A step that returns is a `ret`, and the cost it leaves is the cost charged. -/
 theorem step_returned {setting : Setting L width} {code : List (Instr L)} {state : State L width}
@@ -65,12 +74,16 @@ theorem step_returned {setting : Setting L width} {code : List (Instr L)} {state
     ∃ vals, code[state.pc]? = some (.ret vals) ∧ out.cost = state.cost := by
   unfold step at h
   cases hget : code[state.pc]? with
-  | none => rw [hget] at h; cases h
+  | none =>
+    rw [hget] at h; cases h
   | some instr =>
     rw [hget] at h
     cases instr <;> simp only [State.next, State.jump] at h <;> (try split at h) <;>
-      (try split at h) <;> (try split at h) <;>
-      simp_all [Option.map_eq_some_iff] <;> subst_vars <;> rfl
+      (try split at h) <;>
+      (try split at h) <;>
+      simp_all [Option.map_eq_some_iff] <;>
+      subst_vars <;>
+      rfl
 
 /-- **A run that returns takes few steps for the cost it charges.** From a state at an instruction
 of a ranked code, a run that returns takes at most as many steps as lets them and the cost already
@@ -79,26 +92,33 @@ theorem Ranked.steps_le {code : List (Instr L)} {rank : Nat → Nat} {span : Nat
     (ranked : Ranked code rank span) (setting : Setting L width) :
     ∀ (fuel : Nat) (state : State L width) (out : Returned width),
       runSteps setting code fuel (.running state) = some (.returned out) →
-      (code[state.pc]?).isSome ∧ state.cost ≤ out.cost ∧
-        ∃ steps, steps + state.cost * span ≤ out.cost * span + rank state.pc + 1 ∧
-          runSteps setting code steps (.running state) = some (.returned out) := by
+        (code[state.pc]?).isSome ∧
+          state.cost ≤ out.cost ∧
+          ∃ steps,
+            steps + state.cost * span ≤ out.cost * span + rank state.pc + 1 ∧
+              runSteps setting code steps (.running state) = some (.returned out) := by
   intro fuel
   induction fuel with
-  | zero => intro state out h; cases h
+  | zero =>
+    intro state out h; cases h
   | succ fuel ih =>
     intro state out h
     simp only [runSteps] at h
     cases hstep : step setting code state with
-    | none => rw [hstep] at h; cases h
+    | none =>
+      rw [hstep] at h; cases h
     | some config =>
       rw [hstep] at h
       cases config with
-      | returned out' =>
+      | returned
+        out' =>
         simp only [runSteps_returned, Option.some.injEq, Config.returned.injEq] at h
         subst h
         obtain ⟨vals, hget, hcost⟩ := step_returned hstep
         have := ranked.below _ _ hget
-        refine ⟨by simp [hget], by omega, 1, by rw [hcost]; omega, by simp [runSteps, hstep]⟩
+        refine
+          ⟨by simp [hget], by omega, 1, by
+            rw [hcost]; omega, by simp [runSteps, hstep]⟩
       | running next =>
         obtain ⟨instr, hget, hsucc, hcost⟩ := step_running hstep
         obtain ⟨valid, costLe, steps, bound, hruns⟩ := ih next out h
@@ -122,10 +142,10 @@ theorem Ranked.steps_le {code : List (Instr L)} {rank : Nat → Nat} {span : Nat
 `cost` is the cost it charges. -/
 theorem Fn.runs_bounded {fn : Fn L} {rank : Nat → Nat} {span : Nat}
     (ranked : Ranked fn.code rank span) {setting : Setting L width} {args : List (Word width)}
-    {mem : Memory} {world : World} {out : Returned width}
-    (h : fn.Runs setting args mem world out) :
-    ∃ steps, steps ≤ (out.cost + 1) * span ∧
-      fn.run setting args mem world steps = some (.returned out) := by
+    {mem : Memory} {world : World} {out : Returned width} (h : fn.Runs setting args mem world out) :
+    ∃ steps,
+      steps ≤ (out.cost + 1) * span ∧
+        fn.run setting args mem world steps = some (.returned out) := by
   obtain ⟨⟨fuel, ran⟩, -⟩ := h
   simp only [Fn.run, Option.bind_eq_some_iff, Option.map_eq_some_iff] at ran
   obtain ⟨state, hentry, config, hconfig, hleave⟩ := ran
@@ -142,7 +162,9 @@ theorem Fn.runs_bounded {fn : Fn L} {rank : Nat → Nat} {span : Nat}
     have below : rank state.pc < span := by
       obtain ⟨i, hi⟩ := Option.isSome_iff_exists.mp valid
       exact ranked.below _ _ hi
-    refine ⟨steps, ?_, by simp only [Fn.run, hentry, Option.bind_some, hruns]; rfl⟩
+    refine
+      ⟨steps, ?_, by
+        simp only [Fn.run, hentry, Option.bind_some, hruns]; rfl⟩
     rw [pc.2, Nat.zero_mul, Nat.add_zero] at bound
     rw [Nat.add_mul, Nat.one_mul]
     show steps ≤ out'.cost * span + span
@@ -169,8 +191,10 @@ def checkRanks (code : List (Instr L)) (rank : Array Nat) : Bool :=
   (List.range code.length).all fun pc =>
     match code[pc]? with
     | none => true
-    | some instr => instr.charge != 0 ||
-        (instr.succs code pc).all fun q => !decide (q < code.length) || rank.getD q 0 < rank.getD pc 0
+    | some instr =>
+      instr.charge != 0 ||
+        (instr.succs code pc).all fun q =>
+          !decide (q < code.length) || rank.getD q 0 < rank.getD pc 0
 
 /-- The span of the code: one more than its largest rank, when the ranks fall along every
 instruction that charges nothing, so that no cycle of the code avoids a charge. -/
@@ -179,8 +203,8 @@ def tickSpan (code : List (Instr L)) : Option Nat :=
   if checkRanks code rank then some (rank.foldl max 0 + 1) else none
 
 /-- A list element is at most the fold of `max` over the list. -/
-theorem le_foldl_max : ∀ (xs : List Nat) (start x : Nat), (x ≤ start ∨ x ∈ xs) →
-    x ≤ xs.foldl max start
+theorem le_foldl_max :
+    ∀ (xs : List Nat) (start x : Nat), (x ≤ start ∨ x ∈ xs) → x ≤ xs.foldl max start
   | [], start, x, h => by simpa using h
   | y :: xs, start, x, h => by
     simp only [List.foldl_cons]
@@ -200,8 +224,9 @@ theorem tickSpan_ranked {code : List (Instr L)} {span : Nat} (h : tickSpan code 
   split at h
   · rename_i checked
     cases h
-    refine ⟨fun pc => (ranks code).getD pc 0,
-      fun pc instr hget => ?_, fun pc instr hget free q hq valid => ?_⟩
+    refine
+      ⟨fun pc => (ranks code).getD pc 0, fun pc instr hget => ?_,
+        fun pc instr hget free q hq valid => ?_⟩
     · refine Nat.lt_succ_of_le ?_
       rw [← Array.foldl_toList]
       refine le_foldl_max _ _ _ ?_
@@ -209,14 +234,13 @@ theorem tickSpan_ranked {code : List (Instr L)} {span : Nat} (h : tickSpan code 
       · exact .inr (by simp [Array.getD, inside])
       · exact .inl (by simp [Array.getD, inside])
     · have hpc : pc < code.length := (List.getElem?_eq_some_iff.mp hget).1
-      have checkedAt := List.all_eq_true.mp (by simpa only [checkRanks] using checked) pc
-        (List.mem_range.mpr hpc)
+      have checkedAt :=
+        List.all_eq_true.mp (by simpa only [checkRanks] using checked) pc (List.mem_range.mpr hpc)
       simp only [hget, Bool.or_eq_true, bne_iff_ne, ne_eq, List.all_eq_true] at checkedAt
       rcases checkedAt with notFree | each
       · exact absurd free notFree
       · have := each q hq
-        simp only [Bool.not_eq_true', decide_eq_false_iff_not,
-          decide_eq_true_eq] at this
+        simp only [Bool.not_eq_true', decide_eq_false_iff_not, decide_eq_true_eq] at this
         rcases this with out | lt
         · obtain ⟨i, hi⟩ := Option.isSome_iff_exists.mp valid
           exact absurd (List.getElem?_eq_some_iff.mp hi).1 out

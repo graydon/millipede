@@ -20,7 +20,8 @@ system call reads and writes, which fixes the bytes of its event.
 namespace Millipede
 
 /-- A machine word of `width` bits. -/
-abbrev Word (width : Nat) := BitVec width
+abbrev Word (width : Nat) :=
+  BitVec width
 
 namespace Flat
 
@@ -70,16 +71,19 @@ def storeWord {width : Nat} (mem : Memory) (bytes addr : Nat) (value : Word widt
   if mem.writable addr bytes then some (mem.writeNat addr bytes value.toNat) else none
 
 /-- The writable region of a function's data block of `bytes` bytes at `addr`. -/
-def frameRegion (addr bytes : Nat) : Region := { base := addr, size := bytes, writable := true }
+def frameRegion (addr bytes : Nat) : Region :=
+  { base := addr, size := bytes, writable := true }
 
 /-- The memory at a function's entry, with the fresh writable region of its data block of `bytes`
 bytes at `addr`, or `none` when a region of the caller's memory overlaps it, sharing an address
 with it. An empty block or region shares none. The region exists only while the function runs, so
 what a callee keeps in its frame is never reachable from its caller. -/
 def enterFrame (mem : Memory) (addr bytes : Nat) : Option Memory :=
-  if mem.regions.all fun region => region.size == 0 || bytes == 0 ||
-    region.base + region.size ≤ addr || addr + bytes ≤ region.base
-  then some { mem with regions := frameRegion addr bytes :: mem.regions }
+  if
+      mem.regions.all fun region =>
+        region.size == 0 || bytes == 0 || region.base + region.size ≤ addr ||
+          addr + bytes ≤ region.base then
+    some { mem with regions := frameRegion addr bytes :: mem.regions }
   else none
 
 /-- The memory at a function's return, without the region of its data block. -/
@@ -173,7 +177,8 @@ theorem linuxSyscallArity_slots (number : Nat) :
   split <;> rfl
 
 /-- Whether a system call, by its number on x86-64, ends the process. -/
-def linuxSyscallExits (number : Nat) : Bool := number = 60 || number = 231
+def linuxSyscallExits (number : Nat) : Bool :=
+  number = 60 || number = 231
 
 /-- What a system call or a call by symbol leaves behind: result words, memory and world. This is
 data. -/
@@ -186,7 +191,8 @@ structure CallOutcome (width : Nat) where
   world : World
 
 /-- The address of a buffer of a system call with argument words `args`. -/
-def Buffer.addr (buf : Buffer) (args : List Nat) : Nat := args.getD buf.addrArg 0
+def Buffer.addr (buf : Buffer) (args : List Nat) : Nat :=
+  args.getD buf.addrArg 0
 
 /-- The indices of the argument words that hold the addresses of the buffers. -/
 def SyscallBuffers.addrArgs (buffers : SyscallBuffers) : List Nat :=
@@ -226,17 +232,19 @@ def SyscallSpec.perform {width : Nat} (spec : SyscallSpec) (oracle : Oracle) (wo
       let eventArgs : List Nat := keepWords buffers.addrArgs 0 argNats
       let outcome : ExternOutcome :=
         World.callExtern oracle world { name := .syscall number.toNat, args := eventArgs, bytesIn }
-      let mem' : Memory := match buffers.output with
+      let mem' : Memory :=
+        match buffers.output with
         | none => mem
         | some buf => mem.writeBytes (buf.addr argNats) (outcome.answer.bytesOut.take buf.len)
-      some { results := [BitVec.ofNat width outcome.answer.result], mem := mem',
-             world := outcome.world }
+      some
+        { results := [BitVec.ofNat width outcome.answer.result], mem := mem',
+          world := outcome.world }
     else none
 
 /-- The meaning of every symbol a function may call: given the world, the argument words and the
 memory, what the call leaves behind, or `none` when it is stuck. A call environment is closed over
 the oracle, so it answers the extern calls the callee makes. -/
-abbrev CallEnv (width : Nat) := String → World → List (Word width) → Memory →
-  Option (CallOutcome width)
+abbrev CallEnv (width : Nat) :=
+  String → World → List (Word width) → Memory → Option (CallOutcome width)
 
 end Millipede

@@ -40,10 +40,12 @@ argument and the root's bytes hold its value: the argument represents the root, 
 is the root's. -/
 theorem callView_root {width : Core.Width} {rootTy : Core.Ty} {root : Core.Val} {bytes : List UInt8}
     {mem : Memory} {addr : Nat} (encoded : rootTy.encode width root = some bytes)
-    (held : mem.readBytes addr bytes.length = bytes) (writable : mem.writable addr bytes.length = true)
+    (held : mem.readBytes addr bytes.length = bytes)
+    (writable : mem.writable addr bytes.length = true)
     (fits : addr + bytes.length ≤ 2 ^ width.bits) :
     Lower.callView width { params := [.ref true rootTy], result := .unit } reactorConvention [root]
-        [addr] mem = ⟨true, [⟨addr, bytes.length, true⟩]⟩ := by
+        [addr] mem =
+      ⟨true, [⟨addr, bytes.length, true⟩]⟩ := by
   simp [Lower.callView, Lower.argsView, Lower.paramView, Lower.holdsBytes, encoded, held, writable,
     fits, reactorConvention, Lower.paramWords, Lower.hiddenSpan, Lower.exclusiveApart,
     Lower.Convention.argWords, Lower.ParamClass.wordCount]
@@ -53,7 +55,8 @@ signature, when it holds its encoding at the root's span. -/
 theorem finalsRepresent_root {width : Core.Width} {rootTy : Core.Ty} {mem : Memory}
     {span : Lower.Span} {root : Core.Val}
     (represents : Lower.finalsRepresent width mem [.ref true rootTy] [span] [root] = true) :
-    ∃ bytes, rootTy.encode width root = some bytes ∧ mem.readBytes span.addr bytes.length = bytes := by
+    ∃ bytes,
+      rootTy.encode width root = some bytes ∧ mem.readBytes span.addr bytes.length = bytes := by
   simp only [Lower.finalsRepresent, ite_true, Bool.and_eq_true] at represents
   obtain ⟨found, -⟩ := represents
   split at found
@@ -89,8 +92,7 @@ and above the stack's size, the stack lies above the first page and below `2^47`
 pointer starts at its top, and the stack region may be written, as every verified object format's
 loader guarantees. -/
 theorem load_stack {L : LinkTarget} {config : Loader.LoadConfig} {file : List UInt8}
-    {loaded : Loader.Loaded}
-    (loads : L.toolchain.objectFormat.load config file = .ok loaded) :
+    {loaded : Loader.Loaded} (loads : L.toolchain.objectFormat.load config file = .ok loaded) :
     Loader.StackPlaced 0 config loaded :=
   (ObjectFormat.elf_verified L.textLayout.machine).loadStack config file loaded loads
 
@@ -101,10 +103,11 @@ reference to `init` and `step`. -/
 theorem linkUnits_root {toolchain : Toolchain} {units : List CompiledUnit} {entry : ProgramEntry}
     {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) :
-    ∃ root, entry.rootStart toolchain.width = some root ∧
-      entry.root.encode toolchain.width root =
-        some (List.replicate (entry.root.size toolchain.width) 0) ∧
-      Lower.Convention.ofSig toolchain.width entry.reactorSig = .ok reactorConvention := by
+    ∃ root,
+      entry.rootStart toolchain.width = some root ∧
+        entry.root.encode toolchain.width root =
+          some (List.replicate (entry.root.size toolchain.width) 0) ∧
+        Lower.Convention.ofSig toolchain.width entry.reactorSig = .ok reactorConvention := by
   have checked : checkRoot toolchain.width entry = .ok () := by
     simp only [linkUnits, bind, Except.bind] at links
     split at links
@@ -132,13 +135,14 @@ process. -/
 theorem Reactor.call_some {exits : ExternCall → Bool} {env : Core.Env} {sym : String}
     {root : Core.Val} {world : World} {transition : Reactor.Transition}
     (called : Reactor.call exits env sym root world = some transition) :
-    ∃ root' world', env sym [root] world =
-        some { result := .unit, finals := [root'], world := world' } ∧
-      transition =
-        { events := (Reactor.cutAtExit exits (world'.drop world.length)).1,
-          next := if (Reactor.cutAtExit exits (world'.drop world.length)).2 then
-              .ended (world ++ (Reactor.cutAtExit exits (world'.drop world.length)).1)
-            else .running root' world' } := by
+    ∃ root' world',
+      env sym [root] world = some { result := .unit, finals := [root'], world := world' } ∧
+        transition =
+          { events := (Reactor.cutAtExit exits (world'.drop world.length)).1,
+            next :=
+              if (Reactor.cutAtExit exits (world'.drop world.length)).2 then
+                .ended (world ++ (Reactor.cutAtExit exits (world'.drop world.length)).1)
+              else .running root' world' } := by
   unfold Reactor.call at called
   split at called
   · rename_i root' world' found
@@ -198,8 +202,7 @@ namespace HeadlineRun
 /-- The headline's assumptions about the run, for a target. -/
 abbrev Assumptions (target : Target) (run : HeadlineRun) : Prop :=
   Headline.CAssumptions target run.meaning run.cUnits run.units run.cSymbols run.entry run.built
-    run.oracle
-    run.config run.loaded run.sourceStart
+    run.oracle run.config run.loaded run.sourceStart
 
 /-- The size of the root. -/
 abbrev rootBytes (run : HeadlineRun) (width : Core.Width := .w64) : Nat :=
@@ -232,31 +235,43 @@ structure HeadlineRun.CLinked (L : LinkTarget) (run : HeadlineRun) : Prop where
   /-- and the system calls of Linux -/
   syscalls : L.syscalls (run.env L) = SyscallSpec.linux
   /-- it fetches from the loaded executable regions -/
-  executable : ∀ addr count, L.executable (run.env L) addr count =
-    (List.range count).all fun i => run.loaded.executableRegions.any (·.contains (addr + i))
+  executable :
+    ∀ addr count,
+      L.executable (run.env L) addr count =
+        (List.range count).all fun i => run.loaded.executableRegions.any (·.contains (addr + i))
   /-- a step adds at most one event -/
   stepEvents : L.StepsAddEvent (run.env L)
   /-- no symbol a unit declares is at a C entry -/
-  apart : ∀ sym ∈ declaredSymbols (run.cUnits ++ run.units), ∀ addr,
-    run.built.cAddress L.toolchain run.config sym = some addr → addr < 2 ^ L.wordBits →
-      L.cCall (run.env L) addr = none
+  apart :
+    ∀ sym ∈ declaredSymbols (run.cUnits ++ run.units),
+      ∀ addr,
+        run.built.cAddress L.toolchain run.config sym = some addr →
+          addr < 2 ^ L.wordBits → L.cCall (run.env L) addr = none
   /-- each C function a compile calls has its entry at its symbol's address -/
-  sites : ∀ steps, Steps L.toolchain run.units steps → ∀ step ∈ steps,
-    ∀ parts : Driver.UnitParts L.toolchain,
-      Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts →
-    ∀ fn ∈ parts.rewritten.fns, ∀ site ∈ Lower.externSites fn.body, ∃ addr,
-      run.built.cAddress L.toolchain run.config site.1 = some addr ∧
-        L.cMade (run.env L) addr site.1 site.2 ∧ ∃ meaning, L.cCall (run.env L) addr = some meaning
+  sites :
+    ∀ steps,
+      Steps L.toolchain run.units steps →
+        ∀ step ∈ steps,
+          ∀ parts : Driver.UnitParts L.toolchain,
+            Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts →
+              ∀ fn ∈ parts.rewritten.fns,
+                ∀ site ∈ Lower.externSites fn.body,
+                  ∃ addr,
+                    run.built.cAddress L.toolchain run.config site.1 = some addr ∧
+                      L.cMade (run.env L) addr site.1 site.2 ∧
+                      ∃ meaning, L.cCall (run.env L) addr = some meaning
   /-- the word width matches `L.width.bits` -/
   hbits : L.width.bits = L.wordBits
   /-- the machine's call of a C entry is Core's extern call -/
-  agrees : ∀ (addr : Nat) (sym : String) (sig : Core.Sig) (meaning) (core : Core.Env)
-    (free : Nat → Bool), L.cMade (run.env L) addr sym sig → L.cCall (run.env L) addr = some meaning →
-    Lower.RealisesC L.width free sig
-      (({ width := L.width, env := core, oracle := L.oracle (run.env L) } : Core.Ctx).callExtern
-        (.cfn sym) sig)
-      fun world words mem out =>
-        meaning world (words.map (BitVec.ofNat L.wordBits)) mem = some (hbits ▸ out)
+  agrees :
+    ∀ (addr : Nat) (sym : String) (sig : Core.Sig) (meaning) (core : Core.Env) (free : Nat → Bool),
+      L.cMade (run.env L) addr sym sig →
+        L.cCall (run.env L) addr = some meaning →
+        Lower.RealisesC L.width free sig
+          (({ width := L.width, env := core, oracle := L.oracle (run.env L) } : Core.Ctx).callExtern
+            (.cfn sym) sig)
+          fun world words mem out =>
+          meaning world (words.map (BitVec.ofNat L.wordBits)) mem = some (hbits ▸ out)
 
 /-- What the build places for `init` or `step`, which the reactor reaches after `stubSteps` of its
 own instructions: the symbol's meaning is the source's, its code sits where the reactor's call
@@ -271,18 +286,21 @@ structure EntryCode (L : LinkTarget) (run : HeadlineRun) (placement : Backend.Pl
   /-- the word width matches `L.width.bits` -/
   hbits : L.width.bits = L.wordBits
   /-- the code realises the meaning -/
-  realises : RealisesCore L hbits (run.env L) placement.code callee.addr callee.need callee.cost
-    run.entry.reactorSig callee.meaning
+  realises :
+    RealisesCore L hbits (run.env L) placement.code callee.addr callee.need callee.cost
+      run.entry.reactorSig callee.meaning
   /-- the stack holds at least the return address -/
   room : L.retBytes ≤ callee.need
   /-- the reactor's frame and the callee's stack fit the stack region -/
   fits : L.stubStack (run.rootBytes L.width) + callee.need ≤ run.config.stackSize
   /-- they fit the stack bound -/
-  stack : ∀ bound, run.built.stackBound = some bound →
-    L.stubStack (run.rootBytes L.width) + callee.need ≤ bound
+  stack :
+    ∀ bound,
+      run.built.stackBound = some bound → L.stubStack (run.rootBytes L.width) + callee.need ≤ bound
   /-- the reactor's instructions and the callee's fit the step bound -/
-  steps : ∀ bound, run.built.stepBound = some bound →
-    ∃ cost, callee.cost = some cost ∧ stubSteps + cost ≤ bound
+  steps :
+    ∀ bound,
+      run.built.stepBound = some bound → ∃ cost, callee.cost = some cost ∧ stubSteps + cost ≤ bound
   /-- no C entry sits at the code -/
   noC : L.cCall (run.env L) callee.addr = none
 
@@ -310,7 +328,8 @@ structure ReactorCode (L : LinkTarget) (run : HeadlineRun) where
   /-- its bytes are a piece of the program's code -/
   piece : ⟨placement.codeBase, bytes⟩ ∈ placement.code
   /-- its first instruction is the entry -/
-  start : Backend.SelTarget.codeAddr placement asm 0 L.wordBits = BitVec.ofNat L.wordBits run.loaded.entry
+  start :
+    Backend.SelTarget.codeAddr placement asm 0 L.wordBits = BitVec.ofNat L.wordBits run.loaded.entry
   /-- the loaded memory holds the program's code -/
   codeIn : L.CodeIn (run.env L) run.loaded.memory placement.code
   /-- `init`'s symbol -/
@@ -331,9 +350,12 @@ def ReactorCode.Holds (L : LinkTarget) : Prop :=
 /-- The machine of a target simulates the source reactor: for every run the headline is about, a
 simulation of the reactor by the run's machine keeps the headline's bounds, as `BoundedSim` says. -/
 def ReactorSim (L : LinkTarget) : Prop :=
-  ∀ run : HeadlineRun, run.Assumptions L.target → run.CLinked L →
-    BoundedSim (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L)
-      run.sourceStart (L.start run.loaded) (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0)
-      run.config.stackTop run.built.stackBound run.built.stepBound
+  ∀ run : HeadlineRun,
+    run.Assumptions L.target →
+      run.CLinked L →
+      BoundedSim (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L)
+        run.sourceStart (L.start run.loaded)
+        (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0) run.config.stackTop
+        run.built.stackBound run.built.stepBound
 
 end Millipede.Link

@@ -67,21 +67,24 @@ inductive Reach {α : Type} (step : α → α → Prop) : α → α → Prop whe
 
 attribute [grind .] Reach.refl
 
-@[grind →] theorem Reach.trans {α : Type} {step : α → α → Prop} {a b c : α}
-    (h₁ : Reach step a b) (h₂ : Reach step b c) : Reach step a c := by
+@[grind →]
+theorem Reach.trans {α : Type} {step : α → α → Prop} {a b c : α} (h₁ : Reach step a b)
+    (h₂ : Reach step b c) : Reach step a c := by
   induction h₂ with
   | refl => exact h₁
   | tail _ s ih => exact .tail ih s
 
 /-- A state from which no step leads is reached only from itself: a terminal state stays. -/
-theorem Reach.terminal {α : Type} {step : α → α → Prop} {a c : α} (stuck : ∀ b, ¬ step a b)
+theorem Reach.terminal {α : Type} {step : α → α → Prop} {a c : α} (stuck : ∀ b, ¬step a b)
     (h : Reach step a c) : c = a := by
   induction h with
   | refl => rfl
-  | tail _ s ih => subst ih; exact (stuck _ s).elim
+  | tail _ s ih =>
+    subst ih; exact (stuck _ s).elim
 
 /-- The guard of an enum with the transition relation `step`. -/
-@[reducible] def reachGuarded {α : Type} (step : α → α → Prop) : Guarded α where
+@[reducible]
+def reachGuarded {α : Type} (step : α → α → Prop) : Guarded α where
   rel := Reach step
   refl := .refl
   trans := Reach.trans
@@ -93,20 +96,24 @@ class Tracks (σ : Type) (β : Type) where
   /-- what the value `x` meets -/
   holds : σ → β → Prop
 
-instance (priority := low) Tracks.other {σ β : Type} : Tracks σ β := ⟨fun _ _ => True⟩
+instance (priority := low) Tracks.other {σ β : Type} : Tracks σ β :=
+  ⟨fun _ _ => True⟩
 
 instance Tracks.prod {σ α β : Type} [Tracks σ α] [Tracks σ β] : Tracks σ (α × β) :=
   ⟨fun p x => Tracks.holds p x.1 ∧ Tracks.holds p x.2⟩
 
-instance Tracks.self {σ : Type} [Guarded σ] : Tracks σ σ := ⟨fun p x => Guarded.rel p x⟩
+instance Tracks.self {σ : Type} [Guarded σ] : Tracks σ σ :=
+  ⟨fun p x => Guarded.rel p x⟩
 
 instance Tracks.sum {σ α β : Type} [Tracks σ α] [Tracks σ β] : Tracks σ (α ⊕ β) :=
-  ⟨fun p x => match x with
+  ⟨fun p x =>
+    match x with
     | .inl a => Tracks.holds p a
     | .inr b => Tracks.holds p b⟩
 
 instance Tracks.loopStep {σ ρ β : Type} [Tracks σ β] : Tracks σ (Loop.Step ρ β) :=
-  ⟨fun p x => match x with
+  ⟨fun p x =>
+    match x with
     | .next s | .brk s | .ret _ s => Tracks.holds p s⟩
 
 /-- Two places lent to one function, which a value is tracked against at once. -/
@@ -150,8 +157,8 @@ theorem post_of_triple {α : Type} {x : Option α} {post : α → Prop}
 open Std.WP in
 /-- What every result of a program meets is the postcondition of its partial-correctness triple.
 The proof of `f.keeps` reads a callee's `keeps` this way at a call. -/
-theorem triple_of_post {α : Type} {x : Option α} {post : α → Prop}
-    (h : ∀ r, x = some r → post r) : Std.WP.Triple x True post (fun _ => True) := by
+theorem triple_of_post {α : Type} {x : Option α} {post : α → Prop} (h : ∀ r, x = some r → post r) :
+    Std.WP.Triple x True post (fun _ => True) := by
   constructor
   intro _
   cases x with
@@ -195,8 +202,7 @@ keeps the relation when the join's result tracks the places lent `p` and what fo
 from every result that does and that the join gives. It is `bind_ite_tracks` for a join that
 calls the world. -/
 theorem bindJoin_tracks {σ : Type} (p : σ) {α β : Type} [Tracks σ (World × α)] {w : World}
-    {x : Option (World × α)} {k : World → α → Option β} {post : β → Prop}
-    {epost : Unit → Prop} :
+    {x : Option (World × α)} {k : World → α → Option β} {post : β → Prop} {epost : Unit → Prop} :
     Triple (Effect.bindJoin w x k)
       (Lean.Order.meet (wp x (fun r => Tracks.holds p r) epost)
         (∀ w' a, Tracks.holds p (w', a) → x = some (w', a) → wp (k w' a) post epost))
@@ -214,8 +220,10 @@ instance {α : Type} {n : Nat} [Guarded α] : Guarded (Arr α n) where
   refl _ _ _ := Guarded.refl _
   trans h₁ h₂ i h := Guarded.trans (h₁ i h) (h₂ i h)
 
-@[grind =] theorem Guarded.rel_arr {α : Type} {n : Nat} [Guarded α] (a b : Arr α n) :
-    Guarded.rel a b = ∀ i (h : i < n), Guarded.rel a[i] b[i] := rfl
+@[grind =]
+theorem Guarded.rel_arr {α : Type} {n : Nat} [Guarded α] (a b : Arr α n) :
+    Guarded.rel a b = ∀ i (h : i < n), Guarded.rel a[i] b[i] :=
+  rfl
 
 /-! ## Across reactor steps -/
 
@@ -237,8 +245,8 @@ theorem Steps.rel {σ : Type} [Guarded σ] {step : σ → Option (Unit × σ)} {
 
 /-- A predicate that the relation keeps, once it holds of a root, holds of every root that
 follows, which F* calls witness and recall. -/
-theorem Steps.recall {σ : Type} [Guarded σ] {step : σ → Option (Unit × σ)} {a b : σ}
-    {P : σ → Prop} (keeps : ∀ r r', step r = some r' → Guarded.rel r r'.2)
+theorem Steps.recall {σ : Type} [Guarded σ] {step : σ → Option (Unit × σ)} {a b : σ} {P : σ → Prop}
+    (keeps : ∀ r r', step r = some r' → Guarded.rel r r'.2)
     (stable : ∀ x y, Guarded.rel x y → P x → P y) (h : Steps step a b) (ha : P a) : P b :=
   stable _ _ (h.rel keeps) ha
 
@@ -258,7 +266,8 @@ inductive Runs {σ : Type} (step : World → σ → Option (Unit × σ × World)
   /-- a root and world follow from themselves -/
   | refl (a : σ × World) : Runs step ready a a
   /-- a root and world follow from ones they follow from by one more step from a ready root -/
-  | tail {a : σ × World} {b : σ} {w : World} {r : Unit × σ × World} :
+  |
+  tail {a : σ × World} {b : σ} {w : World} {r : Unit × σ × World} :
     Runs step ready a (b, w) → ready b → step w b = some r → Runs step ready a (r.2.1, r.2.2)
 
 /-- When each step from a ready root relates the root before it to the root after it, so do any
@@ -276,8 +285,7 @@ number of effectful steps, whatever the world answered. -/
 theorem Runs.recall {σ : Type} [Guarded σ] {step : World → σ → Option (Unit × σ × World)}
     {ready : σ → Prop} {a b : σ × World} {P : σ → Prop}
     (keeps : ∀ w r, ready r → ∀ out, step w r = some out → Guarded.rel r out.2.1)
-    (stable : ∀ x y, Guarded.rel x y → P x → P y) (h : Runs step ready a b) (ha : P a.1) :
-    P b.1 :=
+    (stable : ∀ x y, Guarded.rel x y → P x → P y) (h : Runs step ready a b) (ha : P a.1) : P b.1 :=
   stable _ _ (h.rel keeps) ha
 
 end Millipede

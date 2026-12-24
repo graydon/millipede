@@ -96,15 +96,19 @@ an encoding are errors. -/
 def assemble [Repr I] (instrs : List I) : Except String AsmOut := do
   let offsets := asm.offsets instrs 0
   let labels := asm.labelOffsets instrs
-  if !labelsDistinct labels then throw s!"{asm.name} assembler: a label is defined twice"
+  if !labelsDistinct labels then
+    throw s!"{asm.name} assembler: a label is defined twice"
   let mut bytes : Array UInt8 := #[]
   let mut relocs : Array AsmReloc := #[]
   for (instr, offset) in instrs.zip offsets do
     for machInstr in ← asm.machInstrsAt labels instr offset do
       match asm.encode machInstr with
-      | some word => bytes := bytes ++ word.toArray
-      | none => throw s!"{asm.name} assembler: no encoding for {repr instr}"
-    if let some reloc := asm.relocAt instr offset then relocs := relocs.push reloc
+      | some word =>
+        bytes := bytes ++ word.toArray
+      | none =>
+        throw s!"{asm.name} assembler: no encoding for {repr instr}"
+    if let some reloc := asm.relocAt instr offset then
+      relocs := relocs.push reloc
   return { bytes := bytes.toList, relocs := relocs.toList, labels, offsets }
 
 end FixedAsm

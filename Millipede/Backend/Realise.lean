@@ -44,29 +44,31 @@ structure MemView (linMem machMem : Memory) (hidden : Nat → Bool) : Prop where
   /-- the bytes agree outside the hidden addresses -/
   agree : ∀ addr, hidden addr = false → machMem.bytes addr = linMem.bytes addr
   /-- Lin reads only what the machine reads, and nothing hidden -/
-  readable : ∀ addr, linMem.readable addr 1 = true →
-    machMem.readable addr 1 = true ∧ hidden addr = false
+  readable :
+    ∀ addr, linMem.readable addr 1 = true → machMem.readable addr 1 = true ∧ hidden addr = false
   /-- Lin writes only what the machine writes -/
   writable : ∀ addr, linMem.writable addr 1 = true → machMem.writable addr 1 = true
 
 /-- Whether an address lies in `[low, low + count)`. -/
-def inRange (low count addr : Nat) : Bool := low ≤ addr && addr < low + count
+def inRange (low count addr : Nat) : Bool :=
+  low ≤ addr && addr < low + count
 
 /-- The caller's memory with the bytes of the data block taken from the machine's memory at
 entry, so a read of the block before a write gives the word the machine reads. -/
 def withMachineBlock (linMem machMem : Memory) (addr bytes : Nat) : Memory :=
-  { linMem with bytes := fun a => if addr ≤ a ∧ a < addr + bytes then machMem.bytes a
-                                  else linMem.bytes a }
+  { linMem with
+    bytes := fun a => if addr ≤ a ∧ a < addr + bytes then machMem.bytes a else linMem.bytes a }
 
 /-- The symbols the `call` instructions of Lin code name, in order. -/
 def callSyms {L : Type} (code : List (Lin.Instr L)) : List String :=
-  code.filterMap fun | .call sym _ _ _ => some sym | _ => none
+  code.filterMap fun
+    | .call sym _ _ _ => some sym
+    | _ => none
 
 /-- The symbol of a `call` instruction of the code is among the code's `callSyms`. -/
 theorem mem_callSyms {L : Type} {code : List (Lin.Instr L)} {pc : Nat} {sym : String}
     {args : List (Lin.Operand L)} {dsts : List L} {cCall : Bool}
-    (found : code[pc]? = some (.call sym args dsts cCall)) :
-    sym ∈ callSyms code :=
+    (found : code[pc]? = some (.call sym args dsts cCall)) : sym ∈ callSyms code :=
   List.mem_filterMap.mpr ⟨_, List.mem_of_getElem? found, rfl⟩
 
 /-- The bytes of an assembled function with each call's relocation applied as the linker applies

@@ -23,7 +23,9 @@ syntax "grows_step" : tactic
 
 set_option hygiene false in
 macro_rules
-  | `(tactic| grows_step) => `(tactic| first
+  | `(tactic| grows_step) =>
+    `(tactic|
+      first
       | with_reducible exact grows_argsWords ..
       | with_reducible exact grows_resolvePlace ..
       | with_reducible exact grows_toDest ..
@@ -32,7 +34,8 @@ macro_rules
       | with_reducible exact grows_homeFor ..
       | with_reducible exact grows_atomSrc ..
       | with_reducible exact grows_copy ..
-      | dsimp only [wordLoop, copyBytes, zeroBytes, bytesToWord, wordToBytes, accessOf, wordBytes,
+      |
+        dsimp only [wordLoop, copyBytes, zeroBytes, bytesToWord, wordToBytes, accessOf, wordBytes,
           varSrc, indexAddr, memDest, tempFor, testEq, argWords, emitReturn, hiddenOf, callStmtOf,
           resultCodeOf, lowerCall]
       | with_reducible intro _
@@ -54,8 +57,11 @@ macro "grows" : tactic => `(tactic| repeat' grows_step)
 
 set_option hygiene false in
 /-- The parts of a term make only the term's calls, which `simp` sees from the term's sites. -/
-macro "sites_within" : tactic => `(tactic| exact ⟨fun _ h => by simp [callSites, h],
-  fun _ h => by simp [externSites, h], fun _ h => by simp [syscallSites, h]⟩)
+macro "sites_within" : tactic =>
+  `(tactic|
+    exact
+      ⟨fun _ h => by simp [callSites, h], fun _ h => by simp [externSites, h], fun _ h => by
+        simp [syscallSites, h]⟩)
 
 /-- Unfold Core's evaluation of a call of a function, with the facts and definitions `extra`, for
 the tests of `Millipede/Tests/NonVacuous.lean`. -/

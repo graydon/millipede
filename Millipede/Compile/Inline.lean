@@ -77,8 +77,9 @@ is the argument bound with the references, and any other parameter is its argume
 def bindParams (body : Exp) (count : Nat) : List Ty → List Atom → Nat → Nat → Exp
   | ty :: tys, a :: as, i, j =>
     if ty.isByRef then
-      .letIn ty (if isSlice ty then .atom (.var (2 * count + i - j - 1))
-          else .borrow ty.isExclusive (.var (count + i - j - 1)))
+      .letIn ty
+        (if isSlice ty then .atom (.var (2 * count + i - j - 1))
+        else .borrow ty.isExclusive (.var (count + i - j - 1)))
         (bindParams body count tys as (i + 1) (j + 1))
     else .letIn ty (.atom (shiftAtom (2 * count + i) a)) (bindParams body count tys as (i + 1) j)
   | _, _, _, _ => body
@@ -109,7 +110,8 @@ def substituteFn (g : Fn) (args : List Atom) : Option Exp := do
 
 /-- The most Core AST nodes a private function without an `inline` mark may have for the inliner
 to inline its calls automatically within its module. -/
-def autoInlineLimit : Nat := 32
+def autoInlineLimit : Nat :=
+  32
 
 /-- Whether `sym` names a private function of its module, whose name Lean places under `_private.`
 and whose body no module interface publishes. -/
@@ -138,8 +140,8 @@ def canInline (g : Fn) : Bool :=
       expNodes g.body ≤ autoInlineLimit)
 
 /-- The substitute for a call of an inlinable function among `inlinable`, if there is one. -/
-def substitute (inlinable : List Fn) (sym : String) (sig : Sig) (args : List Atom) :
-    Option Exp := do
+def substitute (inlinable : List Fn) (sym : String) (sig : Sig) (args : List Atom) : Option Exp :=
+  do
   let g ← inlinable.find? fun g => canInline g && g.name == sym
   guard (g.sig == sig)
   substituteFn g args
@@ -156,9 +158,9 @@ def inlineExp (inlinable : List Fn) : Exp → Exp
   | .switch a cases arms dflt =>
     .switch a cases (inlineArms inlinable arms) (inlineExp inlinable dflt)
   | .loop ty lo hi limit body => .loop ty lo hi limit (inlineExp inlinable body)
-  | e@(.atom _) | e@(.bin ..) | e@(.checked ..) | e@(.un ..) | e@(.read _) | e@(.borrow ..)
-  | e@(.borrow2 ..) | e@(.slice ..) | e@(.len _) | e@(.mk ..) | e@(.ctor ..)
-  | e@(.call (.externC _) ..) | e@(.call (.syscall _) ..) | e@.brk | e@.cont | e@(.ret _) => e
+  | e@(.atom _) | e@(.bin ..) | e@(.checked ..) | e@(.un ..) | e@(.read _) | e@(.borrow ..) |
+    e@(.borrow2 ..) | e@(.slice ..) | e@(.len _) | e@(.mk ..) | e@(.ctor ..) |
+    e@(.call (.externC _) ..) | e@(.call (.syscall _) ..) | e@.brk | e@.cont | e@(.ret _) => e
 /-- The arms with every call of an inlinable function replaced. -/
 def inlineArms (inlinable : List Fn) : ExpList → ExpList
   | .nil => .nil
@@ -177,8 +179,9 @@ it from the functions of the module before it, so the inliner sees an imported f
 through its declaration and a function of the module only when it is marked `inline` or is a
 small private function. -/
 def module (imports : List Decl) (m : Module) : Module :=
-  { m with fns := m.fns.mapIdx fun i f =>
-      { f with body := inlineExp (visible imports (m.fns.take i)) f.body } }
+  { m with
+    fns :=
+      m.fns.mapIdx fun i f => { f with body := inlineExp (visible imports (m.fns.take i)) f.body } }
 
 /-- The functions among `inlinable` that `canInline` accepts and that the body of `f` calls,
 which are the only ones whose bodies inlining into `f` substitutes. -/
@@ -193,12 +196,13 @@ open Borrow.NoAlias (refFree) in
 /-- A meaning gives back a result and final values without references whenever it is passed
 values without references. This is a `Prop`. -/
 def RefFree (meaning : FnMeaning) : Prop :=
-  ∀ passed world r, (∀ v ∈ passed, refFree v = true) → meaning passed world = some r →
-    refFree r.result = true ∧ ∀ v ∈ r.finals, refFree v = true
+  ∀ passed world r,
+    (∀ v ∈ passed, refFree v = true) →
+      meaning passed world = some r → refFree r.result = true ∧ ∀ v ∈ r.finals, refFree v = true
 
 /-- What inlining into one function assumes. This is proof-only evidence. -/
-structure Premises (ctx : Ctx) (callable : List (String × Sig)) (inlinable : List Fn)
-    (f : Fn) : Prop where
+structure Premises (ctx : Ctx) (callable : List (String × Sig)) (inlinable : List Fn) (f : Fn) :
+    Prop where
   /-- the environment gives each `inline` function the body calls the meaning of its own body -/
   envMeans : ∀ g ∈ callees inlinable f, ctx.env g.name = g.meaning ctx
   /-- each `inline` function the body calls passes the checks, with the signatures of its own
@@ -208,8 +212,8 @@ structure Premises (ctx : Ctx) (callable : List (String × Sig)) (inlinable : Li
   fnChecked : checked ctx.width callable f
   /-- the functions the body calls, and those that the `inline` functions it calls call, give
   back no reference when passed none -/
-  calleesRefFree : ∀ sym ∈ f.body.callees ++ (callees inlinable f).flatMap (·.body.callees),
-    RefFree (ctx.env sym)
+  calleesRefFree :
+    ∀ sym ∈ f.body.callees ++ (callees inlinable f).flatMap (·.body.callees), RefFree (ctx.env sym)
 
 /-- Inlining keeps the meaning of a function: when the function and the `inline` functions it
 calls pass the checks, the environment gives each of those the meaning of its body, and the
@@ -221,11 +225,13 @@ was passed, which move with it. A value of a type without references that held o
 an argument or a callee's result, would not move, and the body could follow it by indexing an
 array, so the arguments and the callees' results must hold none. -/
 def Statement : Prop :=
-  ∀ (ctx : Ctx) (callable : List (String × Sig)) (inlinable : List Fn) (f : Fn)
-    (args : List Val) (world : World) (r : CallResult),
-    Premises ctx callable inlinable f → (∀ v ∈ args, Borrow.NoAlias.refFree v = true) →
-    f.meaning ctx args world = some r →
-    (({ f with body := inlineExp inlinable f.body } : Fn).meaning ctx args world).map
-      (fun r' => (r'.result, r'.finals, r'.world)) = some (r.result, r.finals, r.world)
+  ∀ (ctx : Ctx) (callable : List (String × Sig)) (inlinable : List Fn) (f : Fn) (args : List Val)
+    (world : World) (r : CallResult),
+    Premises ctx callable inlinable f →
+      (∀ v ∈ args, Borrow.NoAlias.refFree v = true) →
+      f.meaning ctx args world = some r →
+      (({ f with body := inlineExp inlinable f.body } : Fn).meaning ctx args world).map
+          (fun r' => (r'.result, r'.finals, r'.world)) =
+        some (r.result, r.finals, r.world)
 
 end Millipede.Inline

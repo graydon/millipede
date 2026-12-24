@@ -23,7 +23,8 @@ theorem stepN_add (t : SelTarget) (env : t.Env) (first second : Nat) (state : t.
     t.stepN env (first + second) state = (t.stepN env first state).bind (t.stepN env second) := by
   induction first generalizing state with
   | zero => simp [stepN]
-  | succ first ih => rw [Nat.succ_add]; simp only [stepN]; cases t.step env state <;> simp [ih]
+  | succ first ih =>
+    rw [Nat.succ_add]; simp only [stepN]; cases t.step env state <;> simp [ih]
 
 /-- Two runs that keep the stack pointer in bounds join into one. -/
 theorem SpWithin.append {t : SelTarget} {env : t.Env} {state middle : t.State}
@@ -58,8 +59,9 @@ theorem SpIn.widen {t : SelTarget} {low high low' high' : Nat} {state : t.State}
 bounds keeps the stack pointer in bounds. -/
 theorem SpWithin.of_keeps {t : SelTarget} {env : t.Env} {state middle : t.State}
     {steps low high : Nat} (ran : t.stepN env steps state = some middle)
-    (keeps : ∀ k inner, k < steps → t.stepN env k state = some inner →
-      t.regs inner t.sp = t.regs state t.sp)
+    (keeps :
+      ∀ k inner,
+        k < steps → t.stepN env k state = some inner → t.regs inner t.sp = t.regs state t.sp)
     (first : t.SpIn low high state) (last : t.SpIn low high middle) :
     t.SpWithin env state steps low high := fun k _ hk hreach => by
   rcases Nat.lt_or_eq_of_le hk with hlt | rfl
@@ -68,34 +70,42 @@ theorem SpWithin.of_keeps {t : SelTarget} {env : t.Env} {state middle : t.State}
 
 /-- A run whose first piece keeps the stack pointer as at its start before each step and whose
 rest stays in bounds keeps the stack pointer in bounds. -/
-theorem SpWithin.append_keeps {t : SelTarget} (laws : t.Laws) {env : t.Env}
-    {state middle : t.State} {addr : BitVec t.wordBits} {first rest low high : Nat}
-    (bound : t.SpIn low high state)
+theorem SpWithin.append_keeps {t : SelTarget} (laws : t.Laws) {env : t.Env} {state middle : t.State}
+    {addr : BitVec t.wordBits} {first rest low high : Nat} (bound : t.SpIn low high state)
     (hfirst : t.stepN env first (t.withPc state addr) = some middle)
-    (hinner : ∀ k inner, k < first → t.stepN env k (t.withPc state addr) = some inner →
-      t.regs inner t.sp = t.regs (t.withPc state addr) t.sp)
+    (hinner :
+      ∀ k inner,
+        k < first →
+          t.stepN env k (t.withPc state addr) = some inner →
+          t.regs inner t.sp = t.regs (t.withPc state addr) t.sp)
     (hwithin : t.SpWithin env middle rest low high) :
     t.SpWithin env (t.withPc state addr) (first + rest) low high :=
-  SpWithin.append (SpWithin.of_keeps hfirst hinner (bound.of_sp (by rw [laws.regs_withPc]))
-    (hwithin 0 _ (Nat.zero_le _) rfl)) hfirst hwithin
+  SpWithin.append
+    (SpWithin.of_keeps hfirst hinner (bound.of_sp (by rw [laws.regs_withPc]))
+      (hwithin 0 _ (Nat.zero_le _) rfl))
+    hfirst hwithin
 
 /-! ## Code stays placed -/
 
 /-- A memory keeps itself. -/
-theorem MemKept.refl (mem : Memory) : MemKept mem mem := ⟨rfl, fun _ _ => rfl⟩
+theorem MemKept.refl (mem : Memory) : MemKept mem mem :=
+  ⟨rfl, fun _ _ => rfl⟩
 
 /-- Memories kept one after the other are kept. -/
 theorem MemKept.trans {first middle last : Memory} (hfirst : MemKept first middle)
     (hlast : MemKept middle last) : MemKept first last :=
   ⟨hlast.regions.trans hfirst.regions, fun addr h => by
-    rw [hlast.bytes addr (by rw [(access_of_regions hfirst.regions _ _).2]; exact h),
+    rw [hlast.bytes addr
+        (by
+          rw [(access_of_regions hfirst.regions _ _).2]; exact h),
       hfirst.bytes addr h]⟩
 
 /-- A run of machine steps keeps the regions and every byte that may not be written. -/
 theorem MemKept.of_stepN {t : SelTarget} (laws : t.Laws) {env : t.Env} :
-    ∀ (steps : Nat) {state next : t.State}, t.stepN env steps state = some next →
-      MemKept (t.mem state) (t.mem next)
-  | 0, _, _, hrun => by simp only [stepN, Option.some.injEq] at hrun; subst hrun; exact .refl _
+    ∀ (steps : Nat) {state next : t.State},
+      t.stepN env steps state = some next → MemKept (t.mem state) (t.mem next)
+  | 0, _, _, hrun => by
+    simp only [stepN, Option.some.injEq] at hrun; subst hrun; exact .refl _
   | steps + 1, state, next, hrun => by
     simp only [stepN, Option.bind_eq_some_iff] at hrun; obtain ⟨middle, hstep, hrest⟩ := hrun
     exact (laws.step_kept env state middle hstep).trans (MemKept.of_stepN laws steps hrest)
@@ -106,15 +116,14 @@ theorem CodeIn.of_kept {t : SelTarget} {env : t.Env} {code : List CodePiece} {me
   fun piece hpiece =>
     have hp := codeIn piece hpiece
     ⟨Eq.trans (List.map_congr_left fun i hi => hkept.bytes _ (hp.readOnly i (by simpa using hi)))
-      hp.bytesAt, hp.fetchable,
-      fun i hi => by rw [(access_of_regions hkept.regions _ _).2]; exact hp.readOnly i hi,
-      hp.noWrap⟩
+      hp.bytesAt,
+    hp.fetchable, fun i hi => by
+    rw [(access_of_regions hkept.regions _ _).2]; exact hp.readOnly i hi, hp.noWrap⟩
 
 /-- An assembled function stays placed when the memory keeps the code. -/
-theorem Placed.of_kept {t : SelTarget} {env : t.Env} {placement : Placement}
-    {instrs : List t.Instr} {asm : AsmOut} {mem mem' : Memory}
-    (placed : t.Placed env placement instrs asm mem) (hkept : MemKept mem mem') :
-    t.Placed env placement instrs asm mem' :=
+theorem Placed.of_kept {t : SelTarget} {env : t.Env} {placement : Placement} {instrs : List t.Instr}
+    {asm : AsmOut} {mem mem' : Memory} (placed : t.Placed env placement instrs asm mem)
+    (hkept : MemKept mem mem') : t.Placed env placement instrs asm mem' :=
   { placed with codeIn := placed.codeIn.of_kept hkept }
 
 /-! ## Runs of instruction lists -/
@@ -123,17 +132,25 @@ theorem Placed.of_kept {t : SelTarget} {env : t.Env} {placement : Placement}
 theorem stepCode_withPc {t : SelTarget} (laws : t.Laws) (code : List t.Instr) (pc : Nat)
     (state : t.State) (addr : BitVec t.wordBits) :
     t.stepCode code pc (t.withPc state addr) =
-      (t.stepCode code pc state).map fun next => { next with state := t.withPc next.state addr } := by
+      (t.stepCode code pc state).map fun next =>
+        { next with state := t.withPc next.state addr } := by
   unfold stepCode
-  cases code[pc]? with | none => rfl | some instr =>
+  cases code[pc]? with
+  | none => rfl
+  | some instr =>
     simp only
     cases hctl : t.ctl instr with
-    | plain => simp [laws.exec_withPc _ _ _ hctl, Option.map_map]; rfl
-    | label l | stop => rfl
-    | jump l => simp [Option.map_map]; rfl
+    | plain =>
+      simp [laws.exec_withPc _ _ _ hctl, Option.map_map]; rfl
+    | label l
+    | stop => rfl
+    | jump l =>
+      simp [Option.map_map]; rfl
     | branch holds l =>
       dsimp only; rw [laws.branch_withPc instr holds l state addr hctl]
-      cases holds state with | none => rfl | some t => cases t <;> simp [Option.map_map] <;> rfl
+      cases holds state with
+      | none => rfl
+      | some t => cases t <;> simp [Option.map_map] <;> rfl
 
 /-- `stepCode` keeps the exit status. -/
 theorem stepCode_exitStatus {t : SelTarget} (laws : t.Laws) {code : List t.Instr} {pc : Nat}
@@ -166,9 +183,8 @@ theorem CodeStepsIn.trans {t : SelTarget} {code : List t.Instr} {low high : Nat}
 /-- Bounds on the stack pointer of a run may be widened. -/
 theorem CodeStepsIn.widen {t : SelTarget} {code : List t.Instr} {low high low' high' : Nat}
     {steps pc pc' : Nat} {state state' : t.State}
-    (run : t.CodeStepsIn code low high steps pc state pc' state')
-    (hlow : low' ≤ low) (hhigh : high ≤ high') :
-    t.CodeStepsIn code low' high' steps pc state pc' state' := by
+    (run : t.CodeStepsIn code low high steps pc state pc' state') (hlow : low' ≤ low)
+    (hhigh : high ≤ high') : t.CodeStepsIn code low' high' steps pc state pc' state' := by
   induction run with
   | refl => exact .refl _ _
   | step _ _ _ _ _ _ bound stepped _ ih =>
@@ -182,15 +198,25 @@ def PieceAt {I : Type} (code piece : List I) (start : Nat) : Prop :=
 theorem PieceAt.length_le {I : Type} {code piece : List I} {start : Nat}
     (at_ : PieceAt code piece start) : piece.length ≤ code.length := by
   by_cases empty : piece.length = 0; · omega
-  exact (Nat.le_of_lt_succ (by
-    have := (List.getElem?_eq_some_iff.mp (at_ (piece.length - 1) (by omega))).1; omega))
+  exact
+    (Nat.le_of_lt_succ
+      (by
+        have := (List.getElem?_eq_some_iff.mp (at_ (piece.length - 1) (by omega))).1; omega))
 
 /-- The parts of a piece that sits in a list sit there too. -/
 theorem PieceAt.append {I : Type} {code first second : List I} {start : Nat}
     (at_ : PieceAt code (first ++ second) start) :
     PieceAt code first start ∧ PieceAt code second (start + first.length) :=
-  ⟨fun i h => by rw [at_ i (by simp; omega), List.getElem_append_left h], fun i h => by
-    rw [Nat.add_assoc, at_ (first.length + i) (by simp; omega),
+  ⟨fun i h => by
+    rw [at_ i
+        (by
+          simp; omega),
+      List.getElem_append_left h],
+    fun i h => by
+    rw [Nat.add_assoc,
+      at_ (first.length + i)
+        (by
+          simp; omega),
       List.getElem_append_right (by omega)]
     simp⟩
 
@@ -208,7 +234,8 @@ theorem RunsIn.codeSteps {t : SelTarget} {code piece : List t.Instr} {start low 
     t.CodeStepsIn code low high piece.length start state (start + piece.length) final := by
   induction run generalizing start with
   | nil => exact .refl _ _
-  | cons instr rest state middle final bound plain ran _ ih =>
+  | cons instr rest state middle final bound plain ran _
+    ih =>
     have := (PieceAt.append (first := [instr]) at_)
     refine .step _ _ _ _ _ _ bound (stepCode_plain (by simpa using this.1 0 (by simp)) plain ran) ?_
     simpa [Nat.add_assoc, Nat.add_comm 1] using ih this.2
@@ -255,7 +282,8 @@ theorem Straight.append {t : SelTarget} {first second : List t.Instr} {state mid
 /-- Two runs without jumps one after the other make one. -/
 theorem RunsIn.append {t : SelTarget} {low high : Nat} {first second : List t.Instr}
     {state middle final : t.State} (one : t.RunsIn low high first state middle)
-    (two : t.RunsIn low high second middle final) : t.RunsIn low high (first ++ second) state final := by
+    (two : t.RunsIn low high second middle final) :
+    t.RunsIn low high (first ++ second) state final := by
   induction one with
   | nil => exact two
   | cons _ _ _ _ _ bound plain ran _ ih => exact .cons _ _ _ _ _ bound plain ran (ih two)
@@ -266,7 +294,8 @@ theorem RunsIn.widen {t : SelTarget} {low high low' high' : Nat} {piece : List t
     (hhigh : high ≤ high') : t.RunsIn low' high' piece state final := by
   induction run with
   | nil _ bound => exact .nil _ (bound.widen hlow hhigh)
-  | cons _ _ _ _ _ bound plain ran _ ih => exact .cons _ _ _ _ _ (bound.widen hlow hhigh) plain ran ih
+  | cons _ _ _ _ _ bound plain ran _ ih =>
+    exact .cons _ _ _ _ _ (bound.widen hlow hhigh) plain ran ih
 
 /-- A run without jumps ends with the stack pointer in bounds. -/
 theorem RunsIn.last {t : SelTarget} {low high : Nat} {piece : List t.Instr} {state final : t.State}
@@ -293,7 +322,8 @@ theorem CodeStepsIn.lift {t : SelTarget} {code piece : List t.Instr} {start low 
     t.CodeStepsIn code low high steps (start + pc) state (start + pc') state' := by
   induction run with
   | refl => exact .refl _ _
-  | step _ pc state next pc' state' bound stepped _ ih =>
+  | step _ pc state next pc' state' bound stepped _
+    ih =>
     refine .step _ _ _ { next with pc := start + next.pc } _ _ bound ?_ ih
     unfold stepCode at stepped ⊢
     cases hget : piece[pc]? with
@@ -323,31 +353,42 @@ machine step keeps the code and the exit status. -/
 theorem CodeStepsIn.machine {t : SelTarget} (laws : t.Laws) {env : t.Env} {placement : Placement}
     {instrs : List t.Instr} {asm : AsmOut} {low high count pc pc' : Nat} {state state' : t.State}
     (run : t.CodeStepsIn instrs low high count pc state pc' state') :
-    t.Placed env placement instrs asm (t.mem state) → t.exitStatus state = none →
-    t.SpIn low high state' →
-    ∃ steps, steps ≤ 2 * count ∧ t.stepN env steps (t.withPc state (codeAddr placement asm pc t.wordBits)) =
-        some (t.withPc state' (codeAddr placement asm pc' t.wordBits)) ∧
-      t.SpWithin env (t.withPc state (codeAddr placement asm pc t.wordBits)) steps low high := by
+    t.Placed env placement instrs asm (t.mem state) →
+      t.exitStatus state = none →
+      t.SpIn low high state' →
+      ∃ steps,
+        steps ≤ 2 * count ∧
+          t.stepN env steps (t.withPc state (codeAddr placement asm pc t.wordBits)) =
+            some (t.withPc state' (codeAddr placement asm pc' t.wordBits)) ∧
+          t.SpWithin env (t.withPc state (codeAddr placement asm pc t.wordBits)) steps low
+            high := by
   induction run with
   | refl pc state =>
     exact fun _ _ hend => ⟨0, by omega, rfl, SpWithin.zero (hend.of_sp (by rw [laws.regs_withPc]))⟩
-  | step count pc state next pc' state' hin hstep _ ih =>
+  | step count pc state next pc' state' hin hstep _
+    ih =>
     intro hplaced hrun hend
     -- the first step, on the machine, from the address of its instruction
     let start := t.withPc state (codeAddr placement asm pc t.wordBits)
     have hstepAt := stepCode_withPc laws instrs pc state (codeAddr placement asm pc t.wordBits)
     rw [hstep, Option.map_some] at hstepAt
-    obtain ⟨first, hle, hfirst, hinner⟩ := laws.assembledRuns env placement instrs asm start pc _
-      (by rw [show t.mem start = t.mem state from laws.mem_withPc _ _]; exact hplaced)
-      (by rw [laws.exitStatus_withPc]; exact hrun) (laws.pc_withPc _ _) hstepAt
+    obtain ⟨first, hle, hfirst, hinner⟩ :=
+      laws.assembledRuns env placement instrs asm start pc _
+        (by
+          rw [show t.mem start = t.mem state from laws.mem_withPc _ _]; exact hplaced)
+        (by
+          rw [laws.exitStatus_withPc]; exact hrun)
+        (laws.pc_withPc _ _) hstepAt
     simp only [laws.withPc_withPc] at hfirst
     -- the rest, from a state where the code is still placed and the process still runs
     have hkept := MemKept.of_stepN laws first hfirst
     rw [laws.mem_withPc, laws.mem_withPc] at hkept
-    obtain ⟨rest, hrestLe, hrest, hwithin⟩ := ih (hplaced.of_kept hkept)
-      ((stepCode_exitStatus laws hstep).trans hrun) hend
-    refine ⟨first + rest, by omega, by rw [stepN_add, hfirst, Option.bind_some]; exact hrest,
-      SpWithin.append_keeps laws hin hfirst hinner hwithin⟩
+    obtain ⟨rest, hrestLe, hrest, hwithin⟩ :=
+      ih (hplaced.of_kept hkept) ((stepCode_exitStatus laws hstep).trans hrun) hend
+    refine
+      ⟨first + rest, by omega, by
+        rw [stepN_add, hfirst, Option.bind_some]; exact hrest,
+        SpWithin.append_keeps laws hin hfirst hinner hwithin⟩
 
 end SelTarget
 

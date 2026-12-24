@@ -38,7 +38,8 @@ open Sim
 function, the events of a step are the part of the world it appends, and an ended process takes no
 step. -/
 theorem LinkTarget.semantics_deterministic {L : LinkTarget} (proved : L.Facts) (env : L.Env) :
-    (L.semanticsOn env).Deterministic where
+    (L.semanticsOn env).Deterministic
+    where
   step := by
     intro state next₁ next₂ events₁ events₂ ⟨step₁, world₁⟩ ⟨step₂, world₂⟩
     have same : next₁ = next₂ := Option.some.inj (step₁.symm.trans step₂)
@@ -62,10 +63,11 @@ def BoundedSim (source machine : Semantics) (sourceStart : source.State) (start 
   ∃ (sim : ForwardSim source machine) (index : sim.Index),
     sim.Match index sourceStart start ∧
       (∀ bound : Nat, stepBound = some bound → sim.BoundedBy fun _ => bound) ∧
-      ∀ bound : Nat, stackBound = some bound →
-        (∀ {index : sim.Index} {source} {state}, sim.Match index source state →
-          StackWithin stackTop bound (stackPointer state)) ∧
-        sim.KeepsAlong fun state => StackWithin stackTop bound (stackPointer state)
+      ∀ bound : Nat,
+        stackBound = some bound →
+          (∀ {index : sim.Index} {source} {state},
+              sim.Match index source state → StackWithin stackTop bound (stackPointer state)) ∧
+            sim.KeepsAlong fun state => StackWithin stackTop bound (stackPointer state)
 
 /-- **The four properties of a run follow from a bounded simulation.** When the machine is
 deterministic and the source never gets stuck, safety and the trace prefixes follow from the
@@ -74,13 +76,13 @@ simulation by `ForwardSim.safe` and `ForwardSim.prefixTraces_iff`, the step boun
 theorem Compose.holds {source machine : Semantics} {sourceStart : source.State}
     {start : machine.State} {stackPointer : machine.State → Nat} {stackTop : Nat}
     {stackBound stepBound : Option Nat}
-    (simulated : BoundedSim source machine sourceStart start stackPointer stackTop stackBound
-      stepBound)
+    (simulated :
+      BoundedSim source machine sourceStart start stackPointer stackTop stackBound stepBound)
     (deterministic : machine.Deterministic) (safe : source.Safe sourceStart) :
     Headline.Holds source machine sourceStart start stackPointer stackTop stackBound stepBound := by
   obtain ⟨sim, index, matched, bounded, stack⟩ := simulated
-  refine ⟨sim.safe deterministic matched safe, sim.prefixTraces_iff deterministic matched safe,
-    ?_, ?_⟩
+  refine
+    ⟨sim.safe deterministic matched safe, sim.prefixTraces_iff deterministic matched safe, ?_, ?_⟩
   · -- the stack bound holds at matched states and along answers, so at every reachable state
     intro bound hasBound steps trace state run
     obtain ⟨atMatched, keeps⟩ := stack bound hasBound
@@ -102,10 +104,12 @@ structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn) (allocated : Lin.Fn (
   /-- the branch pass, register allocation and their checkers accept the linearized function -/
   backend : Backend.runFn L.kit.conv L.wordBits (Linearize.fn flatFn) = .ok allocated
   /-- selection and the assembler accept the allocated function, and its calls are patched -/
-  emitted : ∃ (instrs : List L.Instr) (asm : Backend.AsmOut) (bytes : List UInt8),
-    L.kit.select allocated = .ok instrs ∧ L.assemble instrs = .ok asm ∧
-      placement.codeBase % L.codeAlign = 0 ∧ L.patch placement asm = some bytes ∧
-      ⟨placement.codeBase, bytes⟩ ∈ placement.code
+  emitted :
+    ∃ (instrs : List L.Instr) (asm : Backend.AsmOut) (bytes : List UInt8),
+      L.kit.select allocated = .ok instrs ∧
+        L.assemble instrs = .ok asm ∧
+        placement.codeBase % L.codeAlign = 0 ∧
+        L.patch placement asm = some bytes ∧ ⟨placement.codeBase, bytes⟩ ∈ placement.code
 
 /-- The meaning a Flat function gives a call from `sp` on the machine memory `machMem`, with its
 data block where the frame of the allocated function `allocated` puts it, holding the machine's
@@ -118,22 +122,24 @@ def flatMeaning (L : LinkTarget) (ctx : Flat.Ctx L.wordBits) (flatFn : Flat.Fn)
   let dataAddr : Nat := L.dataAddrAt frame sp
   ∃ (fuel : Nat) (out : Flat.Returned L.wordBits),
     flatFn.run ctx fuel dataAddr world args
-        (Backend.withMachineBlock linMem machMem dataAddr frame.dataBytes) =
-      .returned out ∧
-    outcome = out.outcome
+          (Backend.withMachineBlock linMem machMem dataAddr frame.dataBytes) =
+        .returned out ∧
+      outcome = out.outcome
 
 /-- Realisation holds for any meaning that gives fewer outcomes. -/
 theorem realises_mono {L : LinkTarget} {env : L.Env} {code : List Backend.CodePiece}
     {addr need : Nat} {hiddenResult : Bool}
     {weaker stronger :
-      BitVec L.wordBits → Memory → World → List (BitVec L.wordBits) → Memory → CallOutcome L.wordBits → Prop}
-    (sub : ∀ sp machMem world args mem outcome, weaker sp machMem world args mem outcome →
-      stronger sp machMem world args mem outcome)
+      BitVec L.wordBits →
+        Memory → World → List (BitVec L.wordBits) → Memory → CallOutcome L.wordBits → Prop}
+    (sub :
+      ∀ sp machMem world args mem outcome,
+        weaker sp machMem world args mem outcome → stronger sp machMem world args mem outcome)
     (realises : L.Realises env code addr need hiddenResult stronger) :
     L.Realises env code addr need hiddenResult weaker :=
   fun entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
-    realises entry sp retAddr args linMem hidden outcome codeIn entryOk view defined
-      (sub sp (L.mem entry) (L.world entry) args linMem outcome holds)
+  realises entry sp retAddr args linMem hidden outcome codeIn entryOk view defined
+    (sub sp (L.mem entry) (L.world entry) args linMem outcome holds)
 
 /-- The machine code of a compiled Flat function realises the function's Flat meaning, when the
 symbols it calls realise theirs. Linearize keeps every return, by `Linearize.correct`; the
@@ -143,20 +149,27 @@ meaning, by the target's `SelectCorrect`. -/
 theorem flat_realises {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.Fn}
     {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
     {calls : CallEnv L.wordBits} (compiled : FlatCompiled flatFn allocated env placement)
-    (callees : L.CalleesRealise env placement calls (Backend.callSyms allocated.code)
-      allocated.hiddenCalls) :
+    (callees :
+      L.CalleesRealise env placement calls (Backend.callSyms allocated.code)
+        allocated.hiddenCalls) :
     L.Realises env placement.code placement.codeBase (L.stackNeed placement allocated)
-      allocated.hiddenResult (flatMeaning L { env := calls, oracle := L.oracle env, syscalls := L.syscalls env } flatFn
+      allocated.hiddenResult
+      (flatMeaning L { env := calls, oracle := L.oracle env, syscalls := L.syscalls env } flatFn
         allocated) := by
   obtain ⟨instrs, asm, bytes, selected, assembled, aligned, patched, placed⟩ := compiled.emitted
-  apply realises_mono _ (proved.select allocated instrs asm env placement bytes calls selected assembled
-    aligned patched placed callees)
+  apply
+    realises_mono _
+      (proved.select allocated instrs asm env placement bytes calls selected assembled aligned
+        patched placed callees)
   -- a Flat return is a Lin return of the linearized function, and then of the allocated one
   rintro sp machMem world args linMem outcome ⟨fuel, out, ran, rfl⟩
   refine ⟨fun _ _ => 0, out, ?_, rfl⟩
-  exact Backend.runFn_sound (by rcases proved.wordBits_eq with h | h <;> omega) ⟨_, _, compiled.backend⟩
-    ⟨_, _, { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl,
-             srcKeeps := fun _ => rfl, dstClobbers := fun _ clobbers => clobbers }⟩
-    ⟨args, _, world⟩ out (Linearize.correct L.wordBits ⟨_, _, ⟨args, _, world⟩⟩ flatFn fuel out ran)
+  exact
+    Backend.runFn_sound (by rcases proved.wordBits_eq with h | h <;> omega) ⟨_, _, compiled.backend⟩
+      ⟨_, _,
+        { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl, srcKeeps := fun _ => rfl,
+          dstClobbers := fun _ clobbers => clobbers }⟩
+      ⟨args, _, world⟩ out
+      (Linearize.correct L.wordBits ⟨_, _, ⟨args, _, world⟩⟩ flatFn fuel out ran)
 
 end Millipede.Link

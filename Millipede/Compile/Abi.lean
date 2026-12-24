@@ -78,7 +78,10 @@ def ResultClass.isHidden : ResultClass → Bool
 
 /-- The number of argument words of a call, the hidden pointer included. -/
 def Convention.argWords (conv : Convention) : Nat :=
-  (match conv.result with | .hidden _ => 1 | _ => 0) + (conv.params.map (·.wordCount)).sum
+  (match conv.result with
+    | .hidden _ => 1
+    | _ => 0) +
+    (conv.params.map (·.wordCount)).sum
 
 /-- The number of result words of a call. -/
 def Convention.resultWords (conv : Convention) : Nat :=
@@ -87,11 +90,13 @@ def Convention.resultWords (conv : Convention) : Nat :=
 /-- The slices among parameters of types `tys` and classes `classes` whose words start at index
 `start`: the index of each slice's address word and whether the slice is exclusive. Its equations
 are simp lemmas, so a signature's slices compute by `simp`. -/
-@[simp] def sliceSlots : Nat → List Ty → List ParamClass → List (Nat × Bool)
+@[simp]
+def sliceSlots : Nat → List Ty → List ParamClass → List (Nat × Bool)
   | start, ty :: tys, cls :: classes =>
     (match ty with
       | .slice exclusive _ => [(start, exclusive)]
-      | _ => []) ++ sliceSlots (start + cls.wordCount) tys classes
+      | _ => []) ++
+      sliceSlots (start + cls.wordCount) tys classes
   | _, [], _ => []
   | _, _ :: _, [] => []
 
@@ -128,21 +133,24 @@ def ParamClass.ofTy (width : Width) (index : Nat) (ty : Ty) : Except String Para
     else
       let bytes := other.size width
       if bytes ≤ width.bytes then .ok (.word bytes)
-      else .error s!"parameter {index}: a value of {bytes} bytes is wider than one word and \
+      else
+        .error
+          s!"parameter {index}: a value of {bytes} bytes is wider than one word and \
         cannot be passed by value; pass it by reference instead"
 
 /-- The class of a result of type `ty` on a target whose word has width `width`, or a
 refusal. -/
 def ResultClass.ofTy (width : Width) (ty : Ty) : Except String ResultClass :=
-  if Ty.holdsRef ty then .error "the result may not be or hold a reference or a slice" else
-  match ty with
-  | .unit => .ok .none
-  | other =>
-    let bytes := other.size width
-    if bytes = 0 then .ok .none
-    else if bytes ≤ width.bytes then .ok (.words 1 bytes)
-    else if bytes ≤ 2 * width.bytes then .ok (.words 2 bytes)
-    else .ok (.hidden bytes)
+  if Ty.holdsRef ty then .error "the result may not be or hold a reference or a slice"
+  else
+    match ty with
+    | .unit => .ok .none
+    | other =>
+      let bytes := other.size width
+      if bytes = 0 then .ok .none
+      else
+        if bytes ≤ width.bytes then .ok (.words 1 bytes)
+        else if bytes ≤ 2 * width.bytes then .ok (.words 2 bytes) else .ok (.hidden bytes)
 
 /-- The classes of a list of parameters, numbered from `index`. -/
 def paramClasses (width : Width) : Nat → List Ty → Except String (List ParamClass)

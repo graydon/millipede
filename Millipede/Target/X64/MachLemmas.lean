@@ -11,21 +11,30 @@ are `Backend.SelMem`'s, restated under the names the reactor uses.
 -/
 
 @[expose] public section
+
 namespace Millipede
 
 namespace Memory
 
-@[simp] theorem writeBytes_regions (mem : Memory) (addr : Nat) (data : List UInt8) :
-    (mem.writeBytes addr data).regions = mem.regions := rfl
+@[simp]
+theorem writeBytes_regions (mem : Memory) (addr : Nat) (data : List UInt8) :
+    (mem.writeBytes addr data).regions = mem.regions :=
+  rfl
 
-@[simp] theorem writeNat_regions (mem : Memory) (addr count value : Nat) :
-    (mem.writeNat addr count value).regions = mem.regions := rfl
+@[simp]
+theorem writeNat_regions (mem : Memory) (addr count value : Nat) :
+    (mem.writeNat addr count value).regions = mem.regions :=
+  rfl
 
-@[simp] theorem readable_writeNat (mem : Memory) (addr count value at_ size : Nat) :
-    (mem.writeNat addr count value).readable at_ size = mem.readable at_ size := rfl
+@[simp]
+theorem readable_writeNat (mem : Memory) (addr count value at_ size : Nat) :
+    (mem.writeNat addr count value).readable at_ size = mem.readable at_ size :=
+  rfl
 
-@[simp] theorem writable_writeNat (mem : Memory) (addr count value at_ size : Nat) :
-    (mem.writeNat addr count value).writable at_ size = mem.writable at_ size := rfl
+@[simp]
+theorem writable_writeNat (mem : Memory) (addr count value at_ size : Nat) :
+    (mem.writeNat addr count value).writable at_ size = mem.writable at_ size :=
+  rfl
 
 end Memory
 
@@ -37,23 +46,41 @@ namespace MachState
 def stored (state : MachState) (count addr : Nat) (value : BitVec 64) : MachState :=
   { state.markBytes addr count false with mem := state.mem.writeNat addr count value.toNat }
 
-@[simp] theorem stored_regs (state : MachState) (count addr : Nat) (value : BitVec 64) :
-    (state.stored count addr value).regs = state.regs := rfl
-@[simp] theorem stored_rip (state : MachState) (count addr : Nat) (value : BitVec 64) :
-    (state.stored count addr value).rip = state.rip := rfl
-@[simp] theorem stored_flags (state : MachState) (count addr : Nat) (value : BitVec 64) :
-    (state.stored count addr value).flags = state.flags := rfl
-@[simp] theorem stored_world (state : MachState) (count addr : Nat) (value : BitVec 64) :
-    (state.stored count addr value).world = state.world := rfl
-@[simp] theorem stored_exitStatus (state : MachState) (count addr : Nat) (value : BitVec 64) :
-    (state.stored count addr value).exitStatus = state.exitStatus := rfl
-@[simp] theorem stored_mem (state : MachState) (count addr : Nat) (value : BitVec 64) :
-    (state.stored count addr value).mem = state.mem.writeNat addr count value.toNat := rfl
+@[simp]
+theorem stored_regs (state : MachState) (count addr : Nat) (value : BitVec 64) :
+    (state.stored count addr value).regs = state.regs :=
+  rfl
+
+@[simp]
+theorem stored_rip (state : MachState) (count addr : Nat) (value : BitVec 64) :
+    (state.stored count addr value).rip = state.rip :=
+  rfl
+
+@[simp]
+theorem stored_flags (state : MachState) (count addr : Nat) (value : BitVec 64) :
+    (state.stored count addr value).flags = state.flags :=
+  rfl
+
+@[simp]
+theorem stored_world (state : MachState) (count addr : Nat) (value : BitVec 64) :
+    (state.stored count addr value).world = state.world :=
+  rfl
+
+@[simp]
+theorem stored_exitStatus (state : MachState) (count addr : Nat) (value : BitVec 64) :
+    (state.stored count addr value).exitStatus = state.exitStatus :=
+  rfl
+
+@[simp]
+theorem stored_mem (state : MachState) (count addr : Nat) (value : BitVec 64) :
+    (state.stored count addr value).mem = state.mem.writeNat addr count value.toNat :=
+  rfl
 
 /-- A store marks the bytes it writes defined and leaves the marks of the others. -/
 theorem stored_undef (state : MachState) (count addr : Nat) (value : BitVec 64) (a : Nat) :
     (state.stored count addr value).undef a =
-      if addr ≤ a ∧ a < addr + count then false else state.undef a := rfl
+      if addr ≤ a ∧ a < addr + count then false else state.undef a :=
+  rfl
 
 /-- A store of a defined word at writable bytes gives `stored`. -/
 theorem storeAt_some {state : MachState} {count addr : Nat} (value : BitVec 64)
@@ -88,7 +115,7 @@ theorem addr_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp =
     state.addr { base := .rsp, disp := (offset : Int) } = some (rsp.toNat + offset) := by
   simp only [addr, held, Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq]
   rw [show BitVec.ofInt 64 (offset : Int) = BitVec.ofNat 64 offset from by
-    apply BitVec.eq_of_toNat_eq; simp]
+      apply BitVec.eq_of_toNat_eq; simp]
   simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
   omega
 

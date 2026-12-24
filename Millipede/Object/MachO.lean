@@ -33,58 +33,117 @@ open Millipede.Obj Millipede.Bytes
 /-! ## Constants -/
 
 /-- The magic number of a 64-bit Mach-O file. -/
-def magic64 : Nat := 0xfeedfacf
+def magic64 : Nat :=
+  0xfeedfacf
 
 /-- The CPU type of arm64, `CPU_TYPE_ARM64`. -/
-def cpuArm64 : Nat := 0x0100000c
+def cpuArm64 : Nat :=
+  0x0100000c
 
 /-- File types: `MH_OBJECT` and `MH_EXECUTE`. -/
-def mhObject : Nat := 1
-@[inherit_doc mhObject] def mhExecute : Nat := 2
+def mhObject : Nat :=
+  1
+
+@[inherit_doc mhObject]
+def mhExecute : Nat :=
+  2
 
 /-- The flags of an executable: `MH_NOUNDEFS`, `MH_DYLDLINK`, `MH_TWOLEVEL` and `MH_PIE`. -/
-def executableFlags : Nat := 0x200085
+def executableFlags : Nat :=
+  0x200085
 
 /-- Load commands: `LC_SEGMENT_64`, `LC_SYMTAB`, `LC_DYSYMTAB`, `LC_LOAD_DYLINKER`,
 `LC_LOAD_DYLIB`, `LC_UUID`, `LC_BUILD_VERSION`, `LC_MAIN` and `LC_DYLD_INFO_ONLY`. -/
-def lcSegment64 : Nat := 0x19
-@[inherit_doc lcSegment64] def lcSymtab : Nat := 0x2
-@[inherit_doc lcSegment64] def lcDysymtab : Nat := 0xb
-@[inherit_doc lcSegment64] def lcLoadDylinker : Nat := 0xe
-@[inherit_doc lcSegment64] def lcLoadDylib : Nat := 0xc
-@[inherit_doc lcSegment64] def lcUuid : Nat := 0x1b
-@[inherit_doc lcSegment64] def lcBuildVersion : Nat := 0x32
-@[inherit_doc lcSegment64] def lcMain : Nat := 0x80000028
-@[inherit_doc lcSegment64] def lcDyldInfoOnly : Nat := 0x80000022
+def lcSegment64 : Nat :=
+  0x19
+
+@[inherit_doc lcSegment64]
+def lcSymtab : Nat :=
+  0x2
+
+@[inherit_doc lcSegment64]
+def lcDysymtab : Nat :=
+  0xb
+
+@[inherit_doc lcSegment64]
+def lcLoadDylinker : Nat :=
+  0xe
+
+@[inherit_doc lcSegment64]
+def lcLoadDylib : Nat :=
+  0xc
+
+@[inherit_doc lcSegment64]
+def lcUuid : Nat :=
+  0x1b
+
+@[inherit_doc lcSegment64]
+def lcBuildVersion : Nat :=
+  0x32
+
+@[inherit_doc lcSegment64]
+def lcMain : Nat :=
+  0x80000028
+
+@[inherit_doc lcSegment64]
+def lcDyldInfoOnly : Nat :=
+  0x80000022
 
 /-- Section types: `S_ZEROFILL`, `S_NON_LAZY_SYMBOL_POINTERS` and `S_SYMBOL_STUBS`. -/
-def sZerofill : Nat := 1
-@[inherit_doc sZerofill] def sNonLazyPointers : Nat := 6
-@[inherit_doc sZerofill] def sSymbolStubs : Nat := 8
+def sZerofill : Nat :=
+  1
+
+@[inherit_doc sZerofill]
+def sNonLazyPointers : Nat :=
+  6
+
+@[inherit_doc sZerofill]
+def sSymbolStubs : Nat :=
+  8
 
 /-- The attributes of a section of code, `S_ATTR_PURE_INSTRUCTIONS` and
 `S_ATTR_SOME_INSTRUCTIONS`. -/
-def codeAttributes : Nat := 0x80000400
+def codeAttributes : Nat :=
+  0x80000400
 
 /-- The relocation types `ARM64_RELOC_UNSIGNED` and `ARM64_RELOC_BRANCH26`, each with the bits
 for its length, whether it is relative and whether it names a symbol, as the top byte of a
 relocation's second word. -/
-def relocUnsignedTop : Nat := 0x0E
-@[inherit_doc relocUnsignedTop] def relocBranch26Top : Nat := 0x2D
+def relocUnsignedTop : Nat :=
+  0x0E
+
+@[inherit_doc relocUnsignedTop]
+def relocBranch26Top : Nat :=
+  0x2D
 
 /-- The size of the file header, of a segment command before its sections, of one section header,
 of one symbol and of one relocation. -/
-def headerSize : Nat := 32
-@[inherit_doc headerSize] def segmentHeaderSize : Nat := 72
-@[inherit_doc headerSize] def sectionHeaderSize : Nat := 80
-@[inherit_doc headerSize] def nlistSize : Nat := 16
-@[inherit_doc headerSize] def relocSize : Nat := 8
+def headerSize : Nat :=
+  32
+
+@[inherit_doc headerSize]
+def segmentHeaderSize : Nat :=
+  72
+
+@[inherit_doc headerSize]
+def sectionHeaderSize : Nat :=
+  80
+
+@[inherit_doc headerSize]
+def nlistSize : Nat :=
+  16
+
+@[inherit_doc headerSize]
+def relocSize : Nat :=
+  8
 
 /-- The page size of macOS on arm64, 16 KiB, which segments are aligned to. -/
-def pageSize : Nat := 16384
+def pageSize : Nat :=
+  16384
 
 /-- The size of the thunk of an import on AArch64, `Linker.thunkOf .aarch64`. -/
-def stubSize : Nat := 24
+def stubSize : Nat :=
+  24
 
 /-! ## Headers and load commands -/
 
@@ -98,31 +157,54 @@ def ascii (codes : List Nat) : List UInt8 :=
 
 /-- The names of segments: `__TEXT`, `__DATA`, `__RODATA`, `__BSS`, `__PAGEZERO` and
 `__LINKEDIT`. -/
-def textSegment : List UInt8 := ascii [95, 95, 84, 69, 88, 84]
-@[inherit_doc textSegment] def dataSegment : List UInt8 := ascii [95, 95, 68, 65, 84, 65]
-@[inherit_doc textSegment] def rodataSegment : List UInt8 := ascii [95, 95, 82, 79, 68, 65, 84, 65]
-@[inherit_doc textSegment] def bssSegment : List UInt8 := ascii [95, 95, 66, 83, 83]
-@[inherit_doc textSegment] def pageZeroSegment : List UInt8 :=
+def textSegment : List UInt8 :=
+  ascii [95, 95, 84, 69, 88, 84]
+
+@[inherit_doc textSegment]
+def dataSegment : List UInt8 :=
+  ascii [95, 95, 68, 65, 84, 65]
+
+@[inherit_doc textSegment]
+def rodataSegment : List UInt8 :=
+  ascii [95, 95, 82, 79, 68, 65, 84, 65]
+
+@[inherit_doc textSegment]
+def bssSegment : List UInt8 :=
+  ascii [95, 95, 66, 83, 83]
+
+@[inherit_doc textSegment]
+def pageZeroSegment : List UInt8 :=
   ascii [95, 95, 80, 65, 71, 69, 90, 69, 82, 79]
-@[inherit_doc textSegment] def linkEditSegment : List UInt8 :=
+
+@[inherit_doc textSegment]
+def linkEditSegment : List UInt8 :=
   ascii [95, 95, 76, 73, 78, 75, 69, 68, 73, 84]
 
 /-- The paths of dyld, `/usr/lib/dyld`, and of libSystem, `/usr/lib/libSystem.B.dylib`, each
 ended by a zero. -/
-def dyldPath : List UInt8 := ascii [47, 117, 115, 114, 47, 108, 105, 98, 47, 100, 121, 108, 100, 0]
-@[inherit_doc dyldPath] def libSystemPath : List UInt8 :=
-  ascii [47, 117, 115, 114, 47, 108, 105, 98, 47, 108, 105, 98, 83, 121, 115, 116, 101, 109, 46,
-    66, 46, 100, 121, 108, 105, 98, 0]
+def dyldPath : List UInt8 :=
+  ascii [47, 117, 115, 114, 47, 108, 105, 98, 47, 100, 121, 108, 100, 0]
+
+@[inherit_doc dyldPath]
+def libSystemPath : List UInt8 :=
+  ascii
+    [47, 117, 115, 114, 47, 108, 105, 98, 47, 108, 105, 98, 83, 121, 115, 116, 101, 109, 46, 66, 46,
+      100, 121, 108, 105, 98, 0]
 
 /-- The names of sections: `__stubs` and `__got`. -/
-def stubsSection : List UInt8 := ascii [95, 95, 115, 116, 117, 98, 115]
-@[inherit_doc stubsSection] def gotSection : List UInt8 := ascii [95, 95, 103, 111, 116]
+def stubsSection : List UInt8 :=
+  ascii [95, 95, 115, 116, 117, 98, 115]
+
+@[inherit_doc stubsSection]
+def gotSection : List UInt8 :=
+  ascii [95, 95, 103, 111, 116]
 
 /-- The 32 bytes of a file header for arm64 with a file type, a number of load commands, their
 total size and flags. -/
 def headerBytes (fileType ncmds sizeofcmds flags : Nat) : List UInt8 :=
   le 4 magic64 ++ le 4 cpuArm64 ++ le 4 0 ++ le 4 fileType ++ le 4 ncmds ++ le 4 sizeofcmds ++
-    le 4 flags ++ le 4 0
+    le 4 flags ++
+    le 4 0
 
 /-- A load command of a type with the bytes that follow its size, padded with zeros to a multiple
 of 8 bytes. -/
@@ -159,8 +241,14 @@ structure SectionHeader where
 /-- The 80 bytes of a section header. -/
 def SectionHeader.bytes (header : SectionHeader) : List UInt8 :=
   field16 header.sectname ++ field16 header.segname ++ le 8 header.addr ++ le 8 header.size ++
-    le 4 header.offset ++ le 4 header.align ++ le 4 header.reloff ++ le 4 header.nreloc ++
-    le 4 header.flags ++ le 4 header.reserved1 ++ le 4 header.reserved2 ++ le 4 0
+    le 4 header.offset ++
+    le 4 header.align ++
+    le 4 header.reloff ++
+    le 4 header.nreloc ++
+    le 4 header.flags ++
+    le 4 header.reserved1 ++
+    le 4 header.reserved2 ++
+    le 4 0
 
 /-- A segment command with its sections. This is data. -/
 structure SegmentCommand where
@@ -181,9 +269,14 @@ structure SegmentCommand where
 
 /-- The bytes of a segment command, its sections' headers after it. -/
 def SegmentCommand.bytes (seg : SegmentCommand) : List UInt8 :=
-  command lcSegment64 (field16 seg.segname ++ le 8 seg.vmaddr ++ le 8 seg.vmsize ++ le 8 seg.fileoff ++
-    le 8 seg.filesize ++ le 4 seg.prot ++ le 4 seg.prot ++ le 4 seg.sections.length ++ le 4 0 ++
-    (seg.sections.map SectionHeader.bytes).flatten)
+  command lcSegment64
+    (field16 seg.segname ++ le 8 seg.vmaddr ++ le 8 seg.vmsize ++ le 8 seg.fileoff ++
+      le 8 seg.filesize ++
+      le 4 seg.prot ++
+      le 4 seg.prot ++
+      le 4 seg.sections.length ++
+      le 4 0 ++
+      (seg.sections.map SectionHeader.bytes).flatten)
 
 /-- The command of the platform, macOS 11.0, for which the file is built. -/
 def buildVersionCommand : List UInt8 :=
@@ -209,9 +302,14 @@ structure Dysymtab where
 
 /-- The command of the symbol table's index. -/
 def Dysymtab.bytes (index : Dysymtab) : List UInt8 :=
-  command lcDysymtab (le 4 0 ++ le 4 index.nlocal ++ le 4 index.nlocal ++ le 4 index.nextdef ++
-    le 4 (index.nlocal + index.nextdef) ++ le 4 index.nundef ++ zeros 24 ++
-    le 4 index.indirectOff ++ le 4 index.nindirect ++ zeros 16)
+  command lcDysymtab
+    (le 4 0 ++ le 4 index.nlocal ++ le 4 index.nlocal ++ le 4 index.nextdef ++
+      le 4 (index.nlocal + index.nextdef) ++
+      le 4 index.nundef ++
+      zeros 24 ++
+      le 4 index.indirectOff ++
+      le 4 index.nindirect ++
+      zeros 16)
 
 /-- A string table padded with zeros to a multiple of 8 bytes. -/
 def paddedTable (table : StringTable) : List UInt8 :=
@@ -352,14 +450,15 @@ def layout (obj : Object) : Layout :=
 /-- The header of the `k`-th section of an object's file. -/
 def objectSectionHeader (obj : Object) (k : Nat) : SectionHeader :=
   let placed : PlacedSection := (layout obj).placed.getD k default
-  { sectname := field16 (sectNameBytes placed.sec.kind), segname := field16 (segName placed.sec.kind),
-    addr := placed.addr, size := placed.sec.bytes.length,
+  { sectname := field16 (sectNameBytes placed.sec.kind),
+    segname := field16 (segName placed.sec.kind), addr := placed.addr,
+    size := placed.sec.bytes.length,
     offset := if placed.sec.kind = .bss then 0 else (layout obj).dataStart + placed.addr,
     align := Nat.log2 placed.sec.align,
-    reloff := (layout obj).relStart +
-      relocSize * ((List.range k).flatMap (sectionRelocs obj)).length,
-    nreloc := (sectionRelocs obj k).length, flags := sectionFlags placed.sec.kind,
-    reserved1 := 0, reserved2 := 0 }
+    reloff :=
+      (layout obj).relStart + relocSize * ((List.range k).flatMap (sectionRelocs obj)).length,
+    nreloc := (sectionRelocs obj k).length, flags := sectionFlags placed.sec.kind, reserved1 := 0,
+    reserved2 := 0 }
 
 /-- The one segment command of an object's file, holding its sections. -/
 def objectSegment (obj : Object) : SegmentCommand :=
@@ -370,17 +469,16 @@ def objectSegment (obj : Object) : SegmentCommand :=
 /-- The load commands of an object's file: its one segment, the build version, the symbol table
 and the symbol table's index. -/
 def objectCommands (obj : Object) : List (List UInt8) :=
-  [(objectSegment obj).bytes,
-   buildVersionCommand,
-   symtabCommand (layout obj).symStart obj.symbols.length (layout obj).strStart
-     (paddedTable (symbolNames obj)).length,
-   Dysymtab.bytes { nlocal := rankCount obj 0, nextdef := rankCount obj 1,
-                    nundef := rankCount obj 2 }]
+  [(objectSegment obj).bytes, buildVersionCommand,
+    symtabCommand (layout obj).symStart obj.symbols.length (layout obj).strStart
+      (paddedTable (symbolNames obj)).length,
+    Dysymtab.bytes
+      { nlocal := rankCount obj 0, nextdef := rankCount obj 1, nundef := rankCount obj 2 }]
 
 /-- The symbol table of an object's file. -/
 def symbolTable (obj : Object) : List UInt8 :=
   ((List.range (orderedSymbols obj).length).zip (orderedSymbols obj) |>.map fun entry =>
-    symbolBytes (layout obj).placed ((symbolNames obj).offset entry.1) entry.2).flatten
+      symbolBytes (layout obj).placed ((symbolNames obj).offset entry.1) entry.2).flatten
 
 /-- What follows an object's load commands: the sections' contents, the relocations, the symbol
 table and the string table. -/
@@ -429,35 +527,43 @@ def executableSection (kind : SectionKind) (sectname : List UInt8) (spot : Secti
 
 /-- The section of stubs of a segment of an image with `count` imports, at its start. -/
 def stubsHeader (count : Nat) (placed : PlacedSegment) : SectionHeader :=
-  { executableSection .text stubsSection
+  {
+    executableSection .text stubsSection
       { addr := placed.segment.vaddr, size := stubSize * count, offset := placed.offset }
-      (codeAttributes + sSymbolStubs) with align := 2, reserved2 := stubSize }
+      (codeAttributes + sSymbolStubs) with
+    align := 2, reserved2 := stubSize }
 
 /-- The section of the words of the imports of a segment of an image with `count` imports, at
 its start. -/
 def gotHeader (count : Nat) (placed : PlacedSegment) : SectionHeader :=
-  { executableSection .data gotSection
+  {
+    executableSection .data gotSection
       { addr := placed.segment.vaddr, size := 8 * count, offset := placed.offset }
-      sNonLazyPointers with reserved1 := count }
+      sNonLazyPointers with
+    reserved1 := count }
 
 /-- The section after the first `part` bytes of a segment, with a name, a kind and flags. -/
 def restSection (kind : SectionKind) (part : Nat) (placed : PlacedSegment) (flags : Nat) :
     SectionHeader :=
   executableSection kind (sectNameBytes kind)
     { addr := placed.segment.vaddr + part, size := placed.segment.memSize - part,
-      offset := placed.offset + part } flags
+      offset := placed.offset + part }
+    flags
 
 /-- The sections of a placed segment of an image with `count` imports: the stubs and then the
 code in the code's segment, the words of the imports and then the data in the data's segment, and
 otherwise one section for the whole segment. -/
 def segmentSections (count : Nat) (placed : PlacedSegment) : List SectionHeader :=
   let segment : Segment := placed.segment
-  let whole : SectionSpot := { addr := segment.vaddr, size := segment.memSize,
-                               offset := if segment.kind = .bss then 0 else placed.offset }
-  if count = 0 then [executableSection segment.kind (sectNameBytes segment.kind) whole
-    (sectionFlags segment.kind)]
-  else match segment.kind with
-    | .text => [stubsHeader count placed,
+  let whole : SectionSpot :=
+    { addr := segment.vaddr, size := segment.memSize,
+      offset := if segment.kind = .bss then 0 else placed.offset }
+  if count = 0 then
+    [executableSection segment.kind (sectNameBytes segment.kind) whole (sectionFlags segment.kind)]
+  else
+    match segment.kind with
+    | .text =>
+      [stubsHeader count placed,
         { restSection .text (stubSize * count) placed codeAttributes with align := 2 }]
     | .data => [gotHeader count placed, restSection .data (8 * count) placed 0]
     | kind => [executableSection kind (sectNameBytes kind) whole (sectionFlags kind)]
@@ -479,12 +585,11 @@ which holds code, also maps the file from its start. -/
 def imageSegmentCommand (image : Image) (index : Nat) (placed : PlacedSegment) : SegmentCommand :=
   let segment : Segment := placed.segment
   let start : Nat := if index = 0 then placed.offset else 0
-  { segname := field16 (executableSegName segment.kind),
-    vmaddr := segment.vaddr - start, vmsize := alignUp (start + segment.memSize) pageSize,
+  { segname := field16 (executableSegName segment.kind), vmaddr := segment.vaddr - start,
+    vmsize := alignUp (start + segment.memSize) pageSize,
     fileoff := if segment.kind = .bss then 0 else placed.offset - start,
     filesize := if segment.kind = .bss then 0 else start + segment.bytes.length,
-    prot := segmentProt segment.kind,
-    sections := segmentSections image.imports.length placed }
+    prot := segmentProt segment.kind, sections := segmentSections image.imports.length placed }
 
 /-- The bytes of a number as an unsigned LEB128, of at most `fuel` bytes. -/
 def uleb : Nat → Nat → List UInt8
@@ -497,8 +602,10 @@ def uleb : Nat → Nat → List UInt8
 library, into its word, the `index`-th of the segment `segment`, and the opcode that ends them. -/
 def bindOpcodes (segment : Nat) (imports : List ImageImport) : List UInt8 :=
   (imports.zipIdx.map fun (imp, index) =>
-    [0x11, 0x40] ++ cString imp.symbol ++ [0x51, UInt8.ofNat (0x70 + segment)] ++
-      uleb 10 (8 * index) ++ [0x90]).flatten ++ [0]
+        [0x11, 0x40] ++ cString imp.symbol ++ [0x51, UInt8.ofNat (0x70 + segment)] ++
+          uleb 10 (8 * index) ++
+          [0x90]).flatten ++
+    [0]
 
 /-- The 16 bytes of the symbol of an import, undefined and bound to the first library. -/
 def importSymbolBytes (nameOffset : Nat) : List UInt8 :=
@@ -525,7 +632,8 @@ def linkEdit (image : Image) : LinkEdit :=
   let dataIndex : Nat := image.segments.findIdx (·.kind = .data)
   let bind : List UInt8 := bindOpcodes (dataIndex + 1) image.imports
   { bind := bind ++ zeros (alignUp bind.length 8 - bind.length),
-    symbols := ((List.range count).map fun i => importSymbolBytes ((importNames image).offset i)).flatten,
+    symbols :=
+      ((List.range count).map fun i => importSymbolBytes ((importNames image).offset i)).flatten,
     strings := paddedTable (importNames image),
     indirect := ((List.range count ++ List.range count).map (le 4)).flatten }
 
@@ -534,7 +642,8 @@ def linkEditOffset (image : Image) : Nat :=
   alignUp (pageSize + (segmentBodies pageSize (placedImage image)).length) pageSize
 
 /-- The library every executable imports its functions from. -/
-def libSystem : String := "/usr/lib/libSystem.B.dylib"
+def libSystem : String :=
+  "/usr/lib/libSystem.B.dylib"
 
 /-- The segment command of `__PAGEZERO`, the unmapped 4 GiB below the header. -/
 def pageZeroCommand (image : Image) : SegmentCommand :=
@@ -543,8 +652,8 @@ def pageZeroCommand (image : Image) : SegmentCommand :=
 
 /-- The segment commands of an image's segments. -/
 def imageCommands (image : Image) : List (List UInt8) :=
-  ((List.range image.segments.length).zip (placedImage image)).map
-    fun (index, placed) => (imageSegmentCommand image index placed).bytes
+  ((List.range image.segments.length).zip (placedImage image)).map fun (index, placed) =>
+    (imageSegmentCommand image index placed).bytes
 
 /-- The size of an image's `__LINKEDIT`. -/
 def linkEditSize (image : Image) : Nat :=
@@ -553,8 +662,8 @@ def linkEditSize (image : Image) : Nat :=
 
 /-- The segment command of `__LINKEDIT`, read-only after the image's segments. -/
 def linkEditCommand (image : Image) : SegmentCommand :=
-  let lastEnd : Nat := (image.segments.map fun segment => segment.vaddr + segment.memSize).foldl
-    max 0
+  let lastEnd : Nat :=
+    (image.segments.map fun segment => segment.vaddr + segment.memSize).foldl max 0
   { segname := field16 linkEditSegment, vmaddr := alignUp lastEnd pageSize,
     vmsize := alignUp (linkEditSize image) pageSize, fileoff := linkEditOffset image,
     filesize := linkEditSize image, prot := 1, sections := [] }
@@ -568,18 +677,17 @@ def linkEditCommands (image : Image) : List (List UInt8) :=
   let stroff : Nat := symoff + edit.symbols.length
   let count : Nat := image.imports.length
   [(linkEditCommand image).bytes,
-   command lcDyldInfoOnly (le 4 0 ++ le 4 0 ++ le 4 editOff ++ le 4 edit.bind.length ++
-     zeros 24),
-   symtabCommand symoff count stroff edit.strings.length,
-   Dysymtab.bytes { nlocal := 0, nextdef := 0, nundef := count,
-                    indirectOff := stroff + edit.strings.length, nindirect := 2 * count },
-   command lcLoadDylinker (le 4 12 ++ dyldPath),
-   command lcUuid [0x6d, 0x69, 0x6c, 0x6c, 0x69, 0x70, 0x65, 0x64, 0x40, 0x00, 0x40, 0x00,
-     0x80, 0x00, 0x00, 0x01],
-   buildVersionCommand,
-   command lcMain (le 8 (image.entry - textBase image) ++ le 8 0),
-   command lcLoadDylib (le 4 24 ++ le 4 2 ++ le 4 0x05416402 ++ le 4 0x10000 ++
-     libSystemPath)]
+    command lcDyldInfoOnly (le 4 0 ++ le 4 0 ++ le 4 editOff ++ le 4 edit.bind.length ++ zeros 24),
+    symtabCommand symoff count stroff edit.strings.length,
+    Dysymtab.bytes
+      { nlocal := 0, nextdef := 0, nundef := count, indirectOff := stroff + edit.strings.length,
+        nindirect := 2 * count },
+    command lcLoadDylinker (le 4 12 ++ dyldPath),
+    command lcUuid
+      [0x6d, 0x69, 0x6c, 0x6c, 0x69, 0x70, 0x65, 0x64, 0x40, 0x00, 0x40, 0x00, 0x80, 0x00, 0x00,
+        0x01],
+    buildVersionCommand, command lcMain (le 8 (image.entry - textBase image) ++ le 8 0),
+    command lcLoadDylib (le 4 24 ++ le 4 2 ++ le 4 0x05416402 ++ le 4 0x10000 ++ libSystemPath)]
 
 /-- The load commands of an image's executable. -/
 def executableCommands (image : Image) : List (List UInt8) :=
@@ -590,7 +698,8 @@ zeros. -/
 def executablePrefix (image : Image) : List UInt8 :=
   let commands : List UInt8 := (executableCommands image).flatten
   headerBytes mhExecute (executableCommands image).length commands.length executableFlags ++
-    commands ++ zeros (pageSize - headerSize - commands.length)
+    commands ++
+    zeros (pageSize - headerSize - commands.length)
 
 /-- The bytes of the Mach-O executable of an image: the header and commands on the first page,
 the segments each at a file offset congruent to its address, and `__LINKEDIT` from the next page
@@ -599,7 +708,8 @@ def executableBytes (image : Image) : List UInt8 :=
   let bodies : List UInt8 := segmentBodies pageSize (placedImage image)
   let edit : LinkEdit := linkEdit image
   executablePrefix image ++
-    (bodies ++ (zeros (linkEditOffset image - (pageSize + bodies.length)) ++
-      (edit.bind ++ edit.symbols ++ edit.strings ++ edit.indirect)))
+    (bodies ++
+      (zeros (linkEditOffset image - (pageSize + bodies.length)) ++
+        (edit.bind ++ edit.symbols ++ edit.strings ++ edit.indirect)))
 
 end Millipede.MachO

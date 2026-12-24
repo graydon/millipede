@@ -32,7 +32,8 @@ def MachEnv.cEntryAt (env : MachEnv) (addr : Nat) (wordBits : Nat := 64) : Optio
   env.cEntries.find? fun entry => entry.addr == (BitVec.ofNat wordBits addr).toNat
 
 /-- The entry a call of an address reaches does not depend on the address's representation. -/
-@[simp] theorem MachEnv.cEntryAt_ofNat (env : MachEnv) (addr : Nat) (wordBits : Nat := 64) :
+@[simp]
+theorem MachEnv.cEntryAt_ofNat (env : MachEnv) (addr : Nat) (wordBits : Nat := 64) :
     env.cEntryAt (BitVec.ofNat wordBits addr).toNat wordBits = env.cEntryAt addr wordBits := by
   simp [MachEnv.cEntryAt]
 

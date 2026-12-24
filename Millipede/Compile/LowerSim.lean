@@ -32,16 +32,24 @@ theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
   have inv := before.inv.tick
   -- the atom's code, then `emitReturn`
   obtain ⟨fst₁, found⟩ := atomSrc_found inv srcOk (before.inv.runOk.coreWidth ▸ value)
-  obtain rfl := atomSrc_typed (t := low.scope.resultTy) before.agrees
-    (by rw [← before.agrees.result]; exact typed_ret before.typed) srcOk
-  obtain ⟨vals, fst₂, charged, le, cost, ends, returns, inv₂⟩ := emitReturn_ends
-    (found.returnReady inv before.agrees.resultClass (grows_atomSrc _ _ _ _ _ srcOk).slots) retOk
+  obtain rfl :=
+    atomSrc_typed (t := low.scope.resultTy) before.agrees
+      (by
+        rw [← before.agrees.result]; exact typed_ret before.typed)
+      srcOk
+  obtain ⟨vals, fst₂, charged, le, cost, ends, returns, inv₂⟩ :=
+    emitReturn_ends
+      (found.returnReady inv before.agrees.resultClass (grows_atomSrc _ _ _ _ _ srcOk).slots) retOk
   obtain ⟨-, fuel, ran⟩ := Ends.seq_normal (Reaches.tick fst 1) (Ends.seq_normal found.reach ends)
   -- the word loops of the copy into the hidden buffer are paid for by the step of `return`
-  have paid := inv₂.withCost (cost := fst₂.cost + charged) (by
-    simpa [cost, found.fresh.cost, State.tick] using
-      charge_le before.inv.cost (Nat.le_trans le before.workFits))
-  exact ⟨fuel, by rw [← lowCode, ran]; exact ⟨v, rfl, returns, paid⟩⟩
+  have paid :=
+    inv₂.withCost (cost := fst₂.cost + charged)
+      (by
+        simpa [cost, found.fresh.cost, State.tick] using
+          charge_le before.inv.cost (Nat.le_trans le before.workFits))
+  exact
+    ⟨fuel, by
+      rw [← lowCode, ran]; exact ⟨v, rfl, returns, paid⟩⟩
 
 /-! ## The composition -/
 
@@ -61,16 +69,13 @@ theorem expSim (width : Width) : (e : Exp) → ExpSim width e
   | .mk ty args => mk_sim width ty args
   | .ctor ty tag payload => ctor_sim width ty tag payload
   | .call callee sig args => call_sim width callee sig args
-  | .letIn _ bound body =>
-    letIn_sim width (expSim width bound) (expSim width body)
+  | .letIn _ bound body => letIn_sim width (expSim width bound) (expSim width body)
   | .assign p rhs => assign_sim width p rhs (expSim width rhs)
-  | .seq first second =>
-    seq_sim width (expSim width first) (expSim width second)
+  | .seq first second => seq_sim width (expSim width first) (expSim width second)
   | .ite _ thenBranch elseBranch =>
     ite_sim width (expSim width thenBranch) (expSim width elseBranch)
   | .matchEnum _ arms => matchEnum_sim width (armsSim width arms)
-  | .switch _ _ arms dflt =>
-    switch_sim width (armsSim width arms) (expSim width dflt)
+  | .switch _ _ arms dflt => switch_sim width (armsSim width arms) (expSim width dflt)
   | .loop _ _ _ _ body => loop_sim width (expSim width body)
   | .brk => brk_sim width
   | .cont => cont_sim width
@@ -85,6 +90,6 @@ end
 makes the function realise its Core meaning. -/
 theorem _root_.Millipede.Lower.statement : Lower.Statement :=
   fun width core flat f flatFn dataAddr free lowered premises =>
-    fn_sim width core flat f flatFn dataAddr free (expSim width f.body) lowered premises
+  fn_sim width core flat f flatFn dataAddr free (expSim width f.body) lowered premises
 
 end Millipede.Lower.Sim

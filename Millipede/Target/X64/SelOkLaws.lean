@@ -21,8 +21,10 @@ open Millipede.Backend
 open Millipede.Backend.SelTarget (MemKept codeAddr)
 
 /-- How the target runs a plain instruction. -/
-@[simp] theorem exec_eq (state : target.State) (instr : target.Instr) :
-    target.exec state instr = execPlain state state.rip instr := rfl
+@[simp]
+theorem exec_eq (state : target.State) (instr : target.Instr) :
+    target.exec state instr = execPlain state state.rip instr :=
+  rfl
 
 /-! ## The next address -/
 
@@ -32,13 +34,17 @@ theorem exec_withPc (state : MachState) (addr : BitVec 64) (instr : Instr)
     target.exec { state with rip := addr } instr =
       (target.exec state instr).map ({ · with rip := addr }) := by
   show execPlain _ addr instr = (execPlain state state.rip instr).map _
-  rw [execPlain_withRip, execPlain_rip state state.rip addr instr (by rintro rfl; cases plain)]
+  rw [execPlain_withRip,
+    execPlain_rip state state.rip addr instr
+      (by
+        rintro rfl; cases plain)]
   rfl
 
 /-! ## Assembled bytes run as their instructions -/
 
 /-- x86-64's machine runs are the target's. -/
-theorem stepN_eq (env : MachEnv) : ∀ steps state, stepN env steps state = target.stepN env steps state
+theorem stepN_eq (env : MachEnv) :
+    ∀ steps state, stepN env steps state = target.stepN env steps state
   | 0, _ => rfl
   | steps + 1, state => congrArg (step env state).bind (funext (stepN_eq env steps))
 
@@ -48,37 +54,44 @@ theorem assembledAt {env : MachEnv} {placement : Placement} {instrs : List Instr
     ∃ bytes, AssembledAt env placement instrs asm bytes mem := by
   obtain ⟨bytes, hpatch, hmem⟩ := placed.placed
   have piece := placed.codeIn _ hmem
-  exact ⟨bytes, placed.assembled, hpatch,
-    ⟨piece.bytesAt, piece.fetchable, piece.readOnly, piece.noWrap⟩, piece.noWrap⟩
+  exact
+    ⟨bytes, placed.assembled, hpatch,
+      ⟨piece.bytesAt, piece.fetchable, piece.readOnly, piece.noWrap⟩, piece.noWrap⟩
 
 /-- At an instruction with no relocation and no label, the machine runs what it stands for. -/
 theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement : Placement}
     {state : MachState} {pc : Nat} {instr : Instr} {expected : MachInstr}
     (placed : target.Placed env placement instrs asm state.mem) (hrun : state.exitStatus = none)
-    (hrip : state.rip = codeAddr placement asm pc)
-    (hget : instrs[pc]? = some instr) (hnotLabel : ∀ label, instr ≠ .label label)
+    (hrip : state.rip = codeAddr placement asm pc) (hget : instrs[pc]? = some instr)
+    (hnotLabel : ∀ label, instr ≠ .label label)
     (hreloc : relocAt instr (asm.offsets.getD pc 0) = none)
     (hexp : expectedAt asm.labels instr (asm.offsets.getD pc 0) = some expected) :
     step env state = exec env state (codeAddr placement asm (pc + 1)) expected := by
   obtain ⟨bytes, code⟩ := assembledAt placed
-  exact X64.step_at (asm.layout_of_holds instrs (assemble_holds instrs asm code.assembled))
-    code.patched code.placed hrun hrip hget hnotLabel hreloc hexp
+  exact
+    X64.step_at (asm.layout_of_holds instrs (assemble_holds instrs asm code.assembled)) code.patched
+      code.placed hrun hrip hget hnotLabel hreloc hexp
 
 /-- The index of a label in a list of instructions is where it first is. -/
 theorem labelIndex_eq (code : List Instr) (l : Nat) :
     target.labelIndex code l =
-      code.findIdx? fun i => match ctlOf i with | .label l' => l' == l | _ => false := by
+      code.findIdx? fun i =>
+        match ctlOf i with
+        | .label l' => l' == l
+        | _ => false := by
   unfold SelTarget.labelIndex; congr 1; funext i; cases i <;> rfl
 
 /-- The target's `stepCode` steps as x86-64's own. -/
 theorem stepCode_eq (code : List Instr) (pc : Nat) (state : MachState) :
-    target.stepCode code pc state = (stepCode code pc state).map fun next => ⟨next.pc, next.state⟩ := by
+    target.stepCode code pc state =
+      (stepCode code pc state).map fun next => ⟨next.pc, next.state⟩ := by
   have hlabel : ∀ l, target.labelIndex code l = labelIndex code l := fun l => by
     rw [labelIndex_eq]; unfold labelIndex; congr 1; funext i
     cases i <;> simp [ctlOf] <;> exact Bool.eq_iff_iff.mpr (by simp)
   unfold SelTarget.stepCode stepCode
   cases hget : code[pc]? with
-  | none => erw [hget]; rfl
+  | none =>
+    erw [hget]; rfl
   | some instr =>
     erw [hget]; cases instr <;> simp only [Option.map_map, Function.comp_def, hlabel] <;> try rfl
     rename_i c l; change (c.eval state.flags).bind _ = _
@@ -96,8 +109,8 @@ theorem codeStep {env : MachEnv} {placement : Placement} {instrs : List Instr} {
     target.RunsToIn env state { next.state with rip := codeAddr placement asm next.pc } 1 := by
   obtain ⟨step, hstep', rfl⟩ := Option.map_eq_some_iff.mp ((stepCode_eq ..).symm.trans hstep)
   obtain ⟨bytes, code⟩ := assembledAt placed
-  obtain ⟨steps, hle, hsteps⟩ := X64.assembledRuns env placement instrs asm bytes state pc step code
-    hrun hrip hstep'
+  obtain ⟨steps, hle, hsteps⟩ :=
+    X64.assembledRuns env placement instrs asm bytes state pc step code hrun hrip hstep'
   refine ⟨steps, hle, (stepN_eq ..).symm.trans hsteps, fun k inner hk h => ?_⟩
   obtain rfl : k = 0 := by omega
   cases h; rfl
@@ -119,13 +132,16 @@ theorem offset_zero (instrs : List Instr) (asm : AsmOut) (h : assemble instrs = 
   split at hout; · cases hout
   rename_i _ hres; cases hout
   cases grown with
-  | nil => simp only [itemOffsets, List.zip_nil_left, List.forIn_nil] at hres; cases hres; rfl
+  | nil =>
+    simp only [itemOffsets, List.zip_nil_left, List.forIn_nil] at hres; cases hres; rfl
   | cons _ _ => simp [itemOffsets]
 
 /-- A register that is neither reserved nor scratch is caller-saved or callee-saved, not both. -/
-theorem saved_ok (r : Reg) : r ∉ regConv.reserved → r ∉ regConv.scratch →
-    (r ∈ regConv.callerSaved ∨ r ∈ regConv.calleeSaved) ∧
-      ¬ (r ∈ regConv.callerSaved ∧ r ∈ regConv.calleeSaved) := by
+theorem saved_ok (r : Reg) :
+    r ∉ regConv.reserved →
+      r ∉ regConv.scratch →
+      (r ∈ regConv.callerSaved ∨ r ∈ regConv.calleeSaved) ∧
+        ¬(r ∈ regConv.callerSaved ∧ r ∈ regConv.calleeSaved) := by
   cases r <;> decide
 
 /-- **A symbol a call names has an address** in every placement whose patch succeeds. -/
@@ -133,8 +149,9 @@ theorem call_symbol (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (bytes : List UInt8) (i : Nat) (sym : String) (assembled : assemble instrs = .ok asm)
     (patched : patchedBytes placement asm = some bytes) (hget : instrs[i]? = some (.call sym)) :
     ∃ addr, placement.symbolAddr sym = some addr := by
-  obtain ⟨_, _, h⟩ := foldlM_some_mem (patchStep placement) _ _ _ patched _
-    ((asm.layout_of_holds instrs (assemble_holds instrs asm assembled)).call_reloc hget)
+  obtain ⟨_, _, h⟩ :=
+    foldlM_some_mem (patchStep placement) _ _ _ patched _
+      ((asm.layout_of_holds instrs (assemble_holds instrs asm assembled)).call_reloc hget)
   simp only [patchStep] at h
   cases ha : placement.symbolAddr sym <;> simp_all
 
@@ -152,13 +169,17 @@ theorem laws : target.Laws where
   exec_exitStatus _ _ _ h := (MemKept.of_execPlain h).2.1
   exec_kept _ _ _ h := (X64.MemKept.of_execPlain h).1
   step_kept _ _ _ h := X64.MemKept.of_step h
-  assembledRuns _ _ _ _ _ _ _ placed hrun hpc hstep := (codeStep placed hrun hpc hstep).runsTo (by omega)
+  assembledRuns _ _ _ _ _ _ _ placed hrun hpc hstep :=
+    (codeStep placed hrun hpc hstep).runsTo (by omega)
   offset_zero := offset_zero
   call_symbol := call_symbol
   resultScratch_kept := .inr rfl
   -- the registers and the convention
   regNum_inj := fun (r r' : Reg) (h : r.num = r'.num) => by
-    cases r <;> cases r' <;> first | rfl | (simp [Reg.num] at h)
+    cases r <;> cases r' <;>
+      first
+      | rfl
+      | (simp [Reg.num] at h)
   regNum_lt r := (by cases r <;> decide); saved_ok := saved_ok
   sp_reserved := (by decide); fp_reserved := (by decide); fp_ne_sp := (by decide)
   allocatable_ok := (by decide); argRegs_ok b := (by cases b <;> decide)

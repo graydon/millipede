@@ -29,24 +29,27 @@ because AAPCS64 passes the result's address in `x8` and does not return it.
 namespace Millipede.A64
 
 /-- The registers that carry the arguments of a Linux system call, in order. -/
-def syscallArgRegs : List Reg := [.x0, .x1, .x2, .x3, .x4, .x5]
+def syscallArgRegs : List Reg :=
+  [.x0, .x1, .x2, .x3, .x4, .x5]
 
 /-- How AArch64 Linux takes a system call: the generic number in `x8`, arguments from `x0`. -/
 def syscallAbi : Backend.SyscallAbi Reg :=
   { numberReg := .x8, argRegs := syscallArgRegs, canonical := Backend.genericCanonical }
 
 /-- The registers that carry the first argument words of a call of C, in order. -/
-def cArgRegs : List Reg := [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7]
+def cArgRegs : List Reg :=
+  [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7]
 
 /-- The registers that carry the first argument words of a call of C whose result goes through a
 hidden pointer: AAPCS64 passes the pointer in `x8` and the other words as for any call. -/
-def cHiddenArgRegs : List Reg := .x8 :: cArgRegs
+def cHiddenArgRegs : List Reg :=
+  .x8 :: cArgRegs
 
 /-- The registers that a call of C may change, besides those that hold its results: the
 caller-saved registers of AAPCS64, `x18` the platform register among them, and the link register. -/
 def callerSavedRegs : List Reg :=
-  [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14, .x15, .x16,
-    .x17, .x18, .x30]
+  [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14, .x15, .x16, .x17,
+    .x18, .x30]
 
 /-- The four condition flags. A flag is `none` when its value is undefined. This is data. -/
 structure Flags where
@@ -61,7 +64,8 @@ structure Flags where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Flags that are all undefined. -/
-def Flags.undefined : Flags := { n := none, z := none, c := none, v := none }
+def Flags.undefined : Flags :=
+  { n := none, z := none, c := none, v := none }
 
 /-- The flags of the compare `lhs - rhs`. -/
 def Flags.ofCompare (lhs rhs : BitVec 64) : Flags :=
@@ -72,16 +76,26 @@ def Flags.ofCompare (lhs rhs : BitVec 64) : Flags :=
 /-- Whether a condition holds, or `none` when a flag it reads is undefined. -/
 def Cond.eval (cond : Cond) (flags : Flags) : Option Bool := do
   match cond with
-  | .eq => flags.z
-  | .ne => return !(← flags.z)
-  | .hs => flags.c
-  | .lo => return !(← flags.c)
-  | .hi => return (← flags.c) && !(← flags.z)
-  | .ls => return !(← flags.c) || (← flags.z)
-  | .ge => return (← flags.n) == (← flags.v)
-  | .lt => return (← flags.n) != (← flags.v)
-  | .gt => return !(← flags.z) && (← flags.n) == (← flags.v)
-  | .le => return (← flags.z) || (← flags.n) != (← flags.v)
+  | .eq =>
+    flags.z
+  | .ne =>
+    return !(← flags.z)
+  | .hs =>
+    flags.c
+  | .lo =>
+    return !(← flags.c)
+  | .hi =>
+    return (← flags.c) && !(← flags.z)
+  | .ls =>
+    return !(← flags.c) || (← flags.z)
+  | .ge =>
+    return (← flags.n) == (← flags.v)
+  | .lt =>
+    return (← flags.n) != (← flags.v)
+  | .gt =>
+    return !(← flags.z) && (← flags.n) == (← flags.v)
+  | .le =>
+    return (← flags.z) || (← flags.n) != (← flags.v)
 
 /-- The value of a register operation. A division by zero gives zero, a signed division of the
 smallest integer by -1 gives the smallest integer, and a shift takes its count modulo 64, as the
@@ -118,7 +132,8 @@ structure MachState where
   exitStatus : Option Nat := none
 
 /-- What the machine runs against, as on every fixed-width target. -/
-abbrev MachEnv := Backend.MachEnv
+abbrev MachEnv :=
+  Backend.MachEnv
 
 namespace MachState
 
@@ -134,7 +149,8 @@ def forgetRegs (state : MachState) (regs : List Reg) : MachState :=
 `sp` needs it to be a multiple of 16. -/
 def addr (state : MachState) (base : Reg) (offset : Nat) : Option Nat := do
   let baseValue ← state.regs base
-  if base = .sp && baseValue.toNat % 16 != 0 then none
+  if base = .sp && baseValue.toNat % 16 != 0 then
+    none
   return (baseValue + BitVec.ofNat 64 offset).toNat
 
 /-- The zero-extended value of `width` bytes at `[base + offset]`. -/
@@ -143,28 +159,30 @@ def load (state : MachState) (width : Flat.Width) (base : Reg) (offset : Nat) :
   loadWord 64 state.mem width.bytes (← state.addr base offset)
 
 /-- The state after storing the low `width` bytes of `value` at `[base + offset]`. -/
-def store (state : MachState) (width : Flat.Width) (base : Reg) (offset : Nat)
-    (value : BitVec 64) : Option MachState := do
+def store (state : MachState) (width : Flat.Width) (base : Reg) (offset : Nat) (value : BitVec 64) :
+    Option MachState := do
   let mem ← storeWord state.mem width.bytes (← state.addr base offset) value
   return { state with mem }
 
 /-- The offset `index * width` of a register-offset access whose index is `scaled`, or `index`
 alone. -/
-def idxOffset (state : MachState) (width : Flat.Width) (index : Reg) (scaled : Bool) :
-    Option Nat := do
+def idxOffset (state : MachState) (width : Flat.Width) (index : Reg) (scaled : Bool) : Option Nat :=
+  do
   return ((← state.regs index) * BitVec.ofNat 64 (if scaled then width.bytes else 1)).toNat
 
 end MachState
 
 /-- The mask of the 16 bits of a `movk` at shift `shift`. -/
-def wideMask (shift : Nat) : BitVec 64 := BitVec.ofNat 64 (0xFFFF * 2 ^ (16 * shift))
+def wideMask (shift : Nat) : BitVec 64 :=
+  BitVec.ofNat 64 (0xFFFF * 2 ^ (16 * shift))
 
 /-- The state after a plain instruction other than a system call, never a label, branch or call,
 given the next address. -/
 def execBasic (state : MachState) (next : BitVec 64) : Instr → Option MachState
   | .reg op dst lhs rhs => do
     return { state.setReg dst (op.eval (← state.regs lhs) (← state.regs rhs)) with pc := next }
-  | .mvn dst src => do return { state.setReg dst (~~~(← state.regs src)) with pc := next }
+  | .mvn dst src => do
+    return { state.setReg dst (~~~(← state.regs src)) with pc := next }
   | .msub dst lhs rhs acc => do
     let product := (← state.regs lhs) * (← state.regs rhs)
     return { state.setReg dst ((← state.regs acc) - product) with pc := next }
@@ -173,9 +191,11 @@ def execBasic (state : MachState) (next : BitVec 64) : Instr → Option MachStat
   | .subImm dst src imm => do
     return { state.setReg dst ((← state.regs src) - BitVec.ofNat 64 imm) with pc := next }
   | .cmp lhs rhs => do
-    return { state with flags := Flags.ofCompare (← state.regs lhs) (← state.regs rhs), pc := next }
+    return { state with
+        flags := Flags.ofCompare (← state.regs lhs) (← state.regs rhs), pc := next }
   | .cmpImm lhs imm => do
-    return { state with flags := Flags.ofCompare (← state.regs lhs) (BitVec.ofNat 64 imm), pc := next }
+    return { state with
+        flags := Flags.ofCompare (← state.regs lhs) (BitVec.ofNat 64 imm), pc := next }
   | .movz dst imm shift =>
     return { state.setReg dst (BitVec.ofNat 64 (imm * 2 ^ (16 * shift))) with pc := next }
   | .movk dst imm shift => do
@@ -194,16 +214,18 @@ def execBasic (state : MachState) (next : BitVec 64) : Instr → Option MachStat
   | .strIdx width src base index scaled => do
     let mem ← state.store width base (← state.idxOffset width index scaled) (← state.regs src)
     return { mem with pc := next }
-  | .ret => do return { state with pc := ← state.regs .x30 }
+  | .ret => do
+    return { state with pc := ← state.regs .x30 }
   | .svc | .label _ | .b _ | .bcond _ _ | .bl _ => none
 
 /-- The state after a plain instruction, never a label, branch or call, given the next address. -/
 def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) : Instr → Option MachState
   | .svc => do
-    let effect ← syscallAbi.perform env.syscalls env.oracle
-      { regs := state.regs, mem := state.mem, world := state.world }
+    let effect ←
+      syscallAbi.perform env.syscalls env.oracle
+          { regs := state.regs, mem := state.mem, world := state.world }
     return { state.setReg .x0 effect.result with
-      mem := effect.mem, world := effect.world, exitStatus := effect.exitStatus, pc := next }
+        mem := effect.mem, world := effect.world, exitStatus := effect.exitStatus, pc := next }
   | instr => execBasic state next instr
 
 /-- The state after a call of C returns to `next` with `outcome`: the result words are in `x0` and
@@ -212,11 +234,13 @@ memory and the events are the outcome's. -/
 def MachState.returned (state : MachState) (outcome : CallOutcome 64) (next : BitVec 64) :
     MachState :=
   let cleared : MachState := { state.forgetRegs callerSavedRegs with flags := Flags.undefined }
-  let withResults : MachState := match outcome.results with
+  let withResults : MachState :=
+    match outcome.results with
     | [] => cleared
     | [low] => cleared.setReg .x0 low
     | low :: high :: _ => (cleared.setReg .x0 low).setReg .x1 high
-  { withResults with mem := outcome.mem, world := outcome.world, pc := next }
+  { withResults with
+    mem := outcome.mem, world := outcome.world, pc := next }
 
 /-- The state after a call of the C function `entry`: one extern call against the oracle, with the
 argument words from the argument registers and then from the stack from `sp` up, then a return to
@@ -226,13 +250,15 @@ call is stuck unless `sp` is 16-byte aligned. -/
 def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64) :
     Option MachState := do
   let sp ← state.regs .sp
-  if sp.toNat % 16 != 0 then none
+  if sp.toNat % 16 != 0 then
+    none
   let argRegs := if entry.hiddenResult then cHiddenArgRegs else cArgRegs
   let regArgs ← (argRegs.take entry.arity).mapM state.regs
-  let stackArgs ← (List.range (entry.arity - argRegs.length)).mapM fun i =>
-    state.load .w8 .sp (8 * i)
+  let stackArgs ←
+    (List.range (entry.arity - argRegs.length)).mapM fun i => state.load .w8 .sp (8 * i)
   let outcome ← cCallMeaning env.oracle entry state.world (regArgs ++ stackArgs) state.mem
-  return state.returned (if entry.hiddenResult then { outcome with results := [] } else outcome) next
+  return state.returned (if entry.hiddenResult then { outcome with results := [] } else outcome)
+      next
 
 /-- The state after the instruction at `state.pc`, given the next instruction's address. -/
 def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState
@@ -253,7 +279,8 @@ def fetch (env : MachEnv) (state : MachState) : Option MachInstr :=
 
 /-- One step of the machine, or `none` when it is stuck or the process has ended. -/
 def step (env : MachEnv) (state : MachState) : Option MachState := do
-  if state.exitStatus.isSome then none
+  if state.exitStatus.isSome then
+    none
   let instr ← fetch env state
   exec env state (state.pc + BitVec.ofNat 64 instrLength) instr
 

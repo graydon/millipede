@@ -47,10 +47,9 @@ def visitIterate {α : Type} (visitBody : Nat → State → List α)
 mutual
 /-- The visits of a run of a term from a state, the term's own first. -/
 def visits (ctx : Ctx) : Exp → State → List Visit
-  | e@(.atom _), st | e@(.bin ..), st | e@(.checked ..), st | e@(.un ..), st
-  | e@(.read _), st | e@(.borrow ..), st | e@(.borrow2 ..), st | e@(.slice ..), st
-  | e@(.len _), st | e@(.mk ..), st | e@(.ctor ..), st | e@(.call ..), st
-  | e@.brk, st | e@.cont, st | e@(.ret _), st => [⟨e, st⟩]
+  | e@(.atom _), st | e@(.bin ..), st | e@(.checked ..), st | e@(.un ..), st | e@(.read _), st |
+    e@(.borrow ..), st | e@(.borrow2 ..), st | e@(.slice ..), st | e@(.len _), st | e@(.mk ..), st |
+    e@(.ctor ..), st | e@(.call ..), st | e@.brk, st | e@.cont, st | e@(.ret _), st => [⟨e, st⟩]
   | e@(.letIn _ bound body), st =>
     ⟨e, st⟩ :: visits ctx bound st.tick ++
       match bound.eval ctx st.tick with
@@ -190,7 +189,8 @@ def allPointBelow (lvl : Nat) : List Val → Bool
 end
 
 /-- Whether a value holds no reference and no slice. -/
-abbrev refFree (v : Val) : Bool := pointsBelow 0 v
+abbrev refFree (v : Val) : Bool :=
+  pointsBelow 0 v
 
 /-- Whether every reference and slice in a state's cells names a cell older than its own. -/
 def pointsDown (st : State) : Bool :=
@@ -222,8 +222,11 @@ structure Premises (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args 
   /-- the arguments hold no reference -/
   args : ∀ v ∈ args, refFree v = true
   /-- every callee gives back values without references when passed values without them -/
-  calleesRefFree : ∀ sym ∈ f.body.callees, ∀ passed world r, (∀ v ∈ passed, refFree v = true) →
-    ctx.env sym passed world = some r → refFree r.result ∧ ∀ v ∈ r.finals, refFree v
+  calleesRefFree :
+    ∀ sym ∈ f.body.callees,
+      ∀ passed world r,
+        (∀ v ∈ passed, refFree v = true) →
+          ctx.env sym passed world = some r → refFree r.result ∧ ∀ v ∈ r.finals, refFree v
 
 /-- The borrow checker is sound: every visit of a run of a checked function is `Visit.sound`. -/
 def Statement : Prop :=
@@ -233,7 +236,8 @@ def Statement : Prop :=
 /-- Whether a visit that finishes normally gives a value that points below the cells of its
 state, so that it holds no reference to a variable that a `let` or a `match` arm drops. -/
 def Visit.valueBelow (ctx : Ctx) (visit : Visit) : Prop :=
-  ∀ w st', visit.exp.eval ctx visit.state = some ⟨.normal w, st'⟩ →
-    pointsBelow visit.state.cells.length w = true
+  ∀ w st',
+    visit.exp.eval ctx visit.state = some ⟨.normal w, st'⟩ →
+      pointsBelow visit.state.cells.length w = true
 
 end Millipede.Borrow.NoAlias

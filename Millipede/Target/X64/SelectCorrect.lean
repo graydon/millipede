@@ -20,7 +20,6 @@ selection achieves is `Backend.SelTarget.SelectCorrect` for `X64.target`, which
 namespace Millipede.X64
 
 open Millipede.Backend
-
 open Millipede.Lin (Loc)
 
 /-! ## Machine runs -/
@@ -38,9 +37,11 @@ def patchStep (placement : Placement) (bytes : List UInt8) (reloc : AsmReloc) :
   let target ← placement.symbolAddr reloc.symbol
   let field : Int := target + reloc.addend - (placement.codeBase + reloc.offset)
   if fitsSigned 32 field then
-    some (bytes.take reloc.offset ++ Memory.natBytes (field % 2 ^ 32).toNat 4 ++
-      bytes.drop (reloc.offset + 4))
-  else none
+    some
+        (bytes.take reloc.offset ++ Memory.natBytes (field % 2 ^ 32).toNat 4 ++
+          bytes.drop (reloc.offset + 4))
+  else
+    none
 
 /-- The bytes of an assembled function with each call's field patched to reach its symbol: the
 symbol's address plus the addend, less the address of the field, as a signed 32-bit number, or

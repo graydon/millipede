@@ -31,21 +31,37 @@ open Millipede.Obj Millipede.Bytes
 /-! ## Constants -/
 
 /-- The machine number of x86-64, `IMAGE_FILE_MACHINE_AMD64`. -/
-def machineAmd64 : Nat := 0x8664
+def machineAmd64 : Nat :=
+  0x8664
 
 /-- The size of the file header, of one section header, of one symbol and of one relocation. -/
-def fileHeaderSize : Nat := 20
-@[inherit_doc fileHeaderSize] def sectionHeaderSize : Nat := 40
-@[inherit_doc fileHeaderSize] def symbolSize : Nat := 18
-@[inherit_doc fileHeaderSize] def relocSize : Nat := 10
+def fileHeaderSize : Nat :=
+  20
+
+@[inherit_doc fileHeaderSize]
+def sectionHeaderSize : Nat :=
+  40
+
+@[inherit_doc fileHeaderSize]
+def symbolSize : Nat :=
+  18
+
+@[inherit_doc fileHeaderSize]
+def relocSize : Nat :=
+  10
 
 /-- The storage classes of a symbol: `IMAGE_SYM_CLASS_EXTERNAL` for a global or undefined symbol
 and `IMAGE_SYM_CLASS_STATIC` for a local one. -/
-def classExternal : Nat := 2
-@[inherit_doc classExternal] def classStatic : Nat := 3
+def classExternal : Nat :=
+  2
+
+@[inherit_doc classExternal]
+def classStatic : Nat :=
+  3
 
 /-- The relocation type `IMAGE_REL_AMD64_ADDR64`. -/
-def relAddr64 : Nat := 1
+def relAddr64 : Nat :=
+  1
 
 /-- The relocation type of a `pc32` with an addend: `IMAGE_REL_AMD64_REL32_1` to `REL32_5`, the
 numbers 5 to 9, for the addends `-5` to `-9`, and otherwise `IMAGE_REL_AMD64_REL32`, the number
@@ -98,8 +114,13 @@ structure SectionHeader where
 /-- The 40 bytes of a section header. -/
 def SectionHeader.bytes (header : SectionHeader) : List UInt8 :=
   field8 header.name ++ le 4 header.virtualSize ++ le 4 header.virtualAddress ++
-    le 4 header.rawSize ++ le 4 header.rawPointer ++ le 4 header.relocPointer ++ le 4 0 ++
-    le 2 header.relocCount ++ le 2 0 ++ le 4 header.flags
+    le 4 header.rawSize ++
+    le 4 header.rawPointer ++
+    le 4 header.relocPointer ++
+    le 4 0 ++
+    le 2 header.relocCount ++
+    le 2 0 ++
+    le 4 header.flags
 
 /-- The section header at `offset` of a file. -/
 def readSectionHeader (file : List UInt8) (offset : Nat) : SectionHeader :=
@@ -123,7 +144,8 @@ def relocBytes (reloc : Reloc) : List UInt8 :=
 
 /-- The 18 bytes of one symbol, whose name is at `nameOffset` of the string table. -/
 def symbolBytes (nameOffset : Nat) (sym : Symbol) : List UInt8 :=
-  let fields : Nat × Nat × Nat := match sym.def? with
+  let fields : Nat × Nat × Nat :=
+    match sym.def? with
     | none => (0, 0, classExternal)
     | some place => (place.2, place.1 + 1, if sym.global then classExternal else classStatic)
   le 4 0 ++ le 4 nameOffset ++ le 4 fields.1 ++ le 2 fields.2.1 ++ le 2 0 ++ le 1 fields.2.2 ++
@@ -166,25 +188,30 @@ def objectSectionHeader (obj : Object) (k : Nat) : SectionHeader :=
   { name := field8 (sectName sec.kind).toUTF8.toList, virtualSize := 0, virtualAddress := 0,
     rawSize := sec.bytes.length,
     rawPointer := if sec.kind = .bss then 0 else (layout obj).dataStart + bodyOffset obj k,
-    relocPointer := (layout obj).relStart +
-      relocSize * ((List.range k).flatMap (MachO.sectionRelocs obj)).length,
+    relocPointer :=
+      (layout obj).relStart + relocSize * ((List.range k).flatMap (MachO.sectionRelocs obj)).length,
     relocCount := (MachO.sectionRelocs obj k).length,
     flags := kindFlags sec.kind + (Nat.log2 sec.align + 1) * 2 ^ 20 }
 
 /-- The file header of an object, for x86-64. -/
 def fileHeader (obj : Object) : List UInt8 :=
   le 2 machineAmd64 ++ le 2 obj.sections.length ++ le 4 0 ++ le 4 (layout obj).symStart ++
-    le 4 obj.symbols.length ++ le 2 0 ++ le 2 0
+    le 4 obj.symbols.length ++
+    le 2 0 ++
+    le 2 0
 
 /-- The symbol table of an object's file. -/
 def symbolTable (obj : Object) : List UInt8 :=
   ((List.range obj.symbols.length).zip obj.symbols |>.map fun entry =>
-    symbolBytes ((symbolNames obj).offset entry.1) entry.2).flatten
+      symbolBytes ((symbolNames obj).offset entry.1) entry.2).flatten
 
 /-- The bytes of the COFF relocatable object of an object. -/
 def relocatableBytes (obj : Object) : List UInt8 :=
-  fileHeader obj ++ (((List.range obj.sections.length).map (objectSectionHeader obj)).map
-    SectionHeader.bytes).flatten ++ (bodies obj ++ (((MachO.groupedRelocs obj).map relocBytes).flatten ++
-      (symbolTable obj ++ (symbolNames obj).bytes)))
+  fileHeader obj ++
+    (((List.range obj.sections.length).map (objectSectionHeader obj)).map
+        SectionHeader.bytes).flatten ++
+    (bodies obj ++
+      (((MachO.groupedRelocs obj).map relocBytes).flatten ++
+        (symbolTable obj ++ (symbolNames obj).bytes)))
 
 end Millipede.Coff

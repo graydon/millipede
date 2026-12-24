@@ -1,6 +1,5 @@
 module
 
-
 /-!
 # Fixed-width instruction encodings
 
@@ -18,7 +17,7 @@ namespace Millipede.Backend
 /-- The four little-endian bytes of a word. -/
 def wordBytes (word : BitVec 32) : List UInt8 :=
   [UInt8.ofNat word.toNat, UInt8.ofNat (word.toNat / 2 ^ 8), UInt8.ofNat (word.toNat / 2 ^ 16),
-   UInt8.ofNat (word.toNat / 2 ^ 24)]
+    UInt8.ofNat (word.toNat / 2 ^ 24)]
 
 /-- The word of the first four bytes, little-endian. -/
 def readWord : List UInt8 → Option (BitVec 32)
@@ -58,9 +57,14 @@ theorem simmField_toInt {bits : Nat} {value : Int} {field : BitVec (bits + 1)}
     (h : simmField bits value = some field) : field.toInt = value := by
   simp only [simmField] at h; split at h
   · cases h; rw [BitVec.toInt_ofInt]
-    have pow : (2 : Int) ^ (bits + 1) = 2 * 2 ^ bits := by rw [Int.pow_succ]; omega
+    have pow : (2 : Int) ^ (bits + 1) = 2 * 2 ^ bits := by
+      rw [Int.pow_succ]; omega
     have powNat : ((2 ^ (bits + 1) : Nat) : Int) = (2 : Int) ^ (bits + 1) := by simp
-    rw [Int.bmod_eq_of_le_mul_two (by rw [powNat]; omega) (by rw [powNat]; omega)]
+    rw [Int.bmod_eq_of_le_mul_two
+        (by
+          rw [powNat]; omega)
+        (by
+          rw [powNat]; omega)]
   · cases h
 
 /-- A branch offset that is a multiple of `scale`, in units of `scale` as `bits + 1` signed bits. -/
@@ -115,8 +119,8 @@ theorem bits_apart (word mask other : BitVec 32) :
 /-- Among forms pairwise apart, a form whose pattern a word holds is the first that matches. -/
 theorem find?_of_holds (table : FormTable Form) {word : BitVec 32} {form : Form}
     (holds : word &&& table.mask form = table.pattern form) :
-    ∀ {forms : List Form}, forms.Pairwise table.Apart → form ∈ forms →
-      forms.find? (table.fits · word) = some form
+    ∀ {forms : List Form},
+      forms.Pairwise table.Apart → form ∈ forms → forms.find? (table.fits · word) = some form
   | [], _, mem => by cases mem
   | first :: rest, apart, mem => by
     rw [List.pairwise_cons] at apart

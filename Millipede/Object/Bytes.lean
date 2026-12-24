@@ -51,7 +51,8 @@ structure StringTable where
 /-- The string table of a list of names after the bytes `start`, which ELF and Mach-O begin with
 the empty name and COFF with the table's length. -/
 def StringTable.buildFrom (start : List UInt8) (names : List String) : StringTable :=
-  names.foldl (fun (table : StringTable) (name : String) =>
+  names.foldl
+    (fun (table : StringTable) (name : String) =>
       { bytes := table.bytes ++ cString name, offsets := table.offsets ++ [table.bytes.length] })
     { bytes := start, offsets := [] }
 
@@ -80,7 +81,8 @@ def readName (table : List UInt8) (offset : Nat) : Except String String :=
 /-! ## Fields read back -/
 
 /-- The number held little-endian in a list of bytes, which is Core's `bytesToNat`. -/
-abbrev leValue : List UInt8 → Nat := Core.Layout.bytesToNat
+abbrev leValue : List UInt8 → Nat :=
+  Core.Layout.bytesToNat
 
 /-- The little-endian bytes of the low `count` bytes of a number read back as the number modulo
 `256 ^ count`. -/
@@ -92,8 +94,7 @@ theorem length_le (count value : Nat) : (le count value).length = count := by
   simp [le, Memory.natBytes]
 
 /-- A field of one byte is the byte. -/
-theorem le_one (value : Nat) : le 1 value = [UInt8.ofNat value] := by
-  simp [le, Memory.natBytes]
+theorem le_one (value : Nat) : le 1 value = [UInt8.ofNat value] := by simp [le, Memory.natBytes]
 
 /-- Aligning a position up never lowers it. -/
 theorem le_alignUp (pos align : Nat) : pos ≤ alignUp pos align := by
@@ -106,7 +107,8 @@ theorem le_alignUp (pos align : Nat) : pos ≤ alignUp pos align := by
     omega
 
 /-- A position aligned up is a multiple of the alignment, when that is not zero. -/
-theorem alignUp_dvd (pos : Nat) {align : Nat} (positive : 0 < align) : align ∣ alignUp pos align := by
+theorem alignUp_dvd (pos : Nat) {align : Nat} (positive : 0 < align) :
+    align ∣ alignUp pos align := by
   unfold alignUp
   split
   · rename_i small
@@ -120,8 +122,10 @@ theorem readLe_eq (file : List UInt8) (offset count : Nat) :
     readLe file offset count = Core.Layout.bytesToNat ((file.drop offset).take count) := by
   induction count generalizing offset with
   | zero => simp [readLe, Core.Layout.bytesToNat]
-  | succ count ih =>
-    have shift : readLe file offset (count + 1) =
+  | succ count
+    ih =>
+    have shift :
+      readLe file offset (count + 1) =
         (file.getD offset 0).toNat + 256 * readLe file (offset + 1) count := by
       have reorder : ∀ i : Nat, offset + 1 + i = offset + (i + 1) := by omega
       simp only [readLe, List.range_succ_eq_map, List.foldr_cons, List.foldr_map,
@@ -132,21 +136,24 @@ theorem readLe_eq (file : List UInt8) (offset count : Nat) :
     · simp at h
       simp [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega : file.length ≤ offset),
         List.drop_eq_nil_of_le (by omega : file.length ≤ offset + 1), Core.Layout.bytesToNat]
-    · have next : file.drop (offset + 1) = rest := by rw [← List.drop_drop, h]; rfl
-      have first : file[offset]? = some byte := by rw [← List.head?_drop, h]; rfl
+    · have next : file.drop (offset + 1) = rest := by
+        rw [← List.drop_drop, h]; rfl
+      have first : file[offset]? = some byte := by
+        rw [← List.head?_drop, h]; rfl
       simp [next, first, Core.Layout.bytesToNat]
 
 /-- Reading from the bytes after `pos` is reading `pos` bytes further into the file. -/
 theorem readLe_drop (file : List UInt8) (pos offset count : Nat) :
-    readLe (file.drop pos) offset count = readLe file (pos + offset) count := by
-  simp [readLe_eq]
+    readLe (file.drop pos) offset count = readLe file (pos + offset) count := by simp [readLe_eq]
 
 /-- A field that lies in the first part of a file reads the same from that part. -/
 theorem readLe_append_left {front back : List UInt8} {offset count : Nat}
     (inside : offset + count ≤ front.length) :
     readLe (front ++ back) offset count = readLe front offset count := by
   rw [readLe_eq, readLe_eq, List.drop_append_of_le_length (by omega),
-    List.take_append_of_le_length (by simp; omega)]
+    List.take_append_of_le_length
+      (by
+        simp; omega)]
 
 /-- Dropping `n` bytes from a field of `count` bytes and what follows it, when `count ≤ n`. -/
 theorem drop_le_append {count n : Nat} (value : Nat) (rest : List UInt8) (h : count ≤ n) :
@@ -179,7 +186,8 @@ theorem drop_flatten_records {α : Type} {size : Nat} (enc : α → List UInt8)
   | cons item items ih =>
     cases i with
     | zero => simp
-    | succ i =>
+    | succ
+      i =>
       rw [List.map_cons, List.flatten_cons, List.append_assoc,
         show (i + 1) * size = (enc item).length + i * size by
           rw [sized, Nat.succ_mul, Nat.add_comm],
@@ -214,21 +222,32 @@ def countRecords (shape : RecordShape) (bytes : List UInt8) : Nat → Nat → Na
 /-- Records of a shape whose keys are not zero, followed by bytes whose key is zero, count as
 many as they are, when the fuel exceeds their number. -/
 theorem countRecords_flatten {shape : RecordShape} {records : List (List UInt8)}
-    (each : ∀ record ∈ records,
-      record.length = shape.size ∧ ∀ tail, readLe (record ++ tail) shape.key shape.width ≠ 0)
+    (each :
+      ∀ record ∈ records,
+        record.length = shape.size ∧ ∀ tail, readLe (record ++ tail) shape.key shape.width ≠ 0)
     {bytes rest : List UInt8} (ends : readLe rest shape.key shape.width = 0) {fuel pos : Nat}
     (enough : records.length < fuel) (table : bytes.drop pos = records.flatten ++ rest) :
     countRecords shape bytes fuel pos = records.length := by
   induction records generalizing pos fuel with
   | nil =>
-    obtain ⟨fuel, rfl⟩ : ∃ less, fuel = less + 1 := ⟨fuel - 1, by simp at enough; omega⟩
+    obtain ⟨fuel, rfl⟩ : ∃ less, fuel = less + 1 :=
+      ⟨fuel - 1, by
+        simp at enough; omega⟩
     simp [countRecords, ← readLe_drop, table, ends]
-  | cons record later ih =>
-    obtain ⟨fuel, rfl⟩ : ∃ less, fuel = less + 1 := ⟨fuel - 1, by simp at enough; omega⟩
+  | cons record later
+    ih =>
+    obtain ⟨fuel, rfl⟩ : ∃ less, fuel = less + 1 :=
+      ⟨fuel - 1, by
+        simp at enough; omega⟩
     obtain ⟨sized, keyed⟩ := each record List.mem_cons_self
-    have next := ih (fun other mem => each other (List.mem_cons_of_mem _ mem))
-      (fuel := fuel) (pos := pos + shape.size) (by simp at enough; omega)
-      (by rw [← List.drop_drop, table, List.flatten_cons, List.append_assoc, ← sized, List.drop_left])
+    have next :=
+      ih (fun other mem => each other (List.mem_cons_of_mem _ mem)) (fuel := fuel) (pos :=
+        pos + shape.size)
+        (by
+          simp at enough; omega)
+        (by
+          rw [← List.drop_drop, table, List.flatten_cons, List.append_assoc, ← sized,
+            List.drop_left])
     simp [countRecords, ← readLe_drop, table, keyed, next]
 
 /-! ## Names -/
@@ -238,11 +257,14 @@ theorem byteArray_toList (bytes : ByteArray) : bytes.toList = bytes.data.toList 
   have loop : ∀ i r, ByteArray.toList.loop bytes i r = r.reverse ++ bytes.data.toList.drop i := by
     intro i r
     fun_induction ByteArray.toList.loop bytes i r with
-    | case1 i r inside ih =>
-      have inData : i < bytes.data.toList.length := by rw [Array.length_toList]; exact inside
+    | case1 i r inside
+      ih =>
+      have inData : i < bytes.data.toList.length := by
+        rw [Array.length_toList]; exact inside
       rw [ih, List.drop_eq_getElem_cons (l := bytes.data.toList) inData]
       simp [ByteArray.get!, inside]
-    | case2 i r outside =>
+    | case2 i r
+      outside =>
       have past : bytes.data.toList.length ≤ i := by
         rw [Array.length_toList]; exact Nat.le_of_not_lt outside
       simp [List.drop_eq_nil_of_le past]
@@ -268,31 +290,37 @@ theorem readName_of_drop {table : List UInt8} {offset : Nat} {name : String}
 
 /-- Every name of a table holds its bytes followed by a zero at its offset. -/
 def StringTable.Holds (table : StringTable) (names : List String) : Prop :=
-  table.offsets.length = names.length ∧ ∀ i (inRange : i < names.length),
-    ∃ rest, table.bytes.drop (table.offset i) = cString names[i] ++ rest
+  table.offsets.length = names.length ∧
+    ∀ i (inRange : i < names.length),
+      ∃ rest, table.bytes.drop (table.offset i) = cString names[i] ++ rest
 
 /-- Adding names to a table that holds names keeps them and holds the new ones too. -/
-theorem StringTable.holds_foldl (names : List String) {table : StringTable}
-    {done : List String}
+theorem StringTable.holds_foldl (names : List String) {table : StringTable} {done : List String}
     (holds : table.Holds done) :
-    (names.foldl (fun (table : StringTable) (name : String) =>
-        { bytes := table.bytes ++ cString name, offsets := table.offsets ++ [table.bytes.length] })
-      table).Holds (done ++ names) := by
+    (names.foldl
+          (fun (table : StringTable) (name : String) =>
+            { bytes := table.bytes ++ cString name,
+              offsets := table.offsets ++ [table.bytes.length] })
+          table).Holds
+      (done ++ names) := by
   induction names generalizing table done with
   | nil => simpa using holds
-  | cons name names ih =>
+  | cons name names
+    ih =>
     rw [List.foldl_cons, show done ++ name :: names = (done ++ [name]) ++ names by simp]
     apply ih
     refine ⟨by simp [holds.1], fun i inRange => ?_⟩
-    simp only [StringTable.offset, List.length_append, List.length_cons, List.length_nil]
-      at inRange ⊢
+    simp only [StringTable.offset, List.length_append, List.length_cons,
+      List.length_nil] at inRange ⊢
     by_cases old : i < done.length
     · obtain ⟨rest, found⟩ := holds.2 i old
       have inside : table.offset i < table.bytes.length := by
         have := congrArg List.length found; simp [cString] at this; omega
       refine ⟨rest ++ cString name, ?_⟩
       simp only [StringTable.offset, List.getD_eq_getElem?_getD] at found inside ⊢
-      rw [List.getElem?_append_left (by rw [holds.1]; exact old),
+      rw [List.getElem?_append_left
+          (by
+            rw [holds.1]; exact old),
         List.drop_append_of_le_length (Nat.le_of_lt inside), found, List.getElem_append_left old]
       simp
     · have last : i = done.length := by omega
@@ -306,8 +334,7 @@ theorem StringTable.buildFrom_holds (start : List UInt8) (names : List String) :
   StringTable.holds_foldl names (done := []) ⟨rfl, fun _ inRange => by simp at inRange⟩
 
 /-- A string table holds the names it is built from. -/
-theorem StringTable.build_holds (names : List String) :
-    (StringTable.build names).Holds names :=
+theorem StringTable.build_holds (names : List String) : (StringTable.build names).Holds names :=
   StringTable.buildFrom_holds [0] names
 
 /-- Each name of a string table starts inside it. -/
@@ -322,17 +349,14 @@ theorem StringTable.offset_lt {table : StringTable} {names : List String}
 
 /-- A bind succeeds when both its steps do. -/
 theorem bind_eq_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {y : β} :
-    x >>= f = .ok y ↔ ∃ a, x = .ok a ∧ f a = .ok y := by
-  cases x <;> simp [bind, Except.bind]
+    x >>= f = .ok y ↔ ∃ a, x = .ok a ∧ f a = .ok y := by cases x <;> simp [bind, Except.bind]
 
 /-- A conditional succeeds when the branch taken does. -/
 theorem ite_eq_ok {ε α : Type} {c : Prop} [Decidable c] {a b : Except ε α} {y : α} :
-    (if c then a else b) = .ok y ↔ (c ∧ a = .ok y) ∨ (¬c ∧ b = .ok y) := by
-  split <;> simp_all
+    (if c then a else b) = .ok y ↔ (c ∧ a = .ok y) ∨ (¬c ∧ b = .ok y) := by split <;> simp_all
 
 /-- A throw never succeeds. -/
-theorem throw_eq_ok {ε α : Type} {e : ε} {y : α} :
-    (throw e : Except ε α) = .ok y ↔ False := by
+theorem throw_eq_ok {ε α : Type} {e : ε} {y : α} : (throw e : Except ε α) = .ok y ↔ False := by
   simp [throw, throwThe, MonadExceptOf.throw]
 
 /-- Mapping a list without error gives the image of each element, when each succeeds. -/
@@ -342,8 +366,8 @@ theorem mapM_ok_of_mem {α β ε : Type} {f : α → Except ε β} {g : α → �
   | nil => rfl
   | cons item items ih =>
     simp [List.mapM_cons, each item List.mem_cons_self,
-      ih (fun other mem => each other (List.mem_cons_of_mem _ mem)), pure, Except.pure,
-      bind, Except.bind]
+      ih (fun other mem => each other (List.mem_cons_of_mem _ mem)), pure, Except.pure, bind,
+      Except.bind]
 
 /-- Filtering and mapping without error gives each image, when each succeeds and is kept. -/
 theorem filterMapM_ok_of_mem {α β ε : Type} {f : α → Except ε (Option β)} {g : α → β}
@@ -353,8 +377,8 @@ theorem filterMapM_ok_of_mem {α β ε : Type} {f : α → Except ε (Option β)
   | nil => rfl
   | cons item items ih =>
     simp [List.filterMapM_cons, each item List.mem_cons_self,
-      ih (fun other mem => each other (List.mem_cons_of_mem _ mem)), pure, Except.pure,
-      bind, Except.bind]
+      ih (fun other mem => each other (List.mem_cons_of_mem _ mem)), pure, Except.pure, bind,
+      Except.bind]
 
 /-- A loop that succeeds, over a body whose every result is to go on, ran the body without error
 on each element. -/
@@ -364,7 +388,8 @@ theorem forIn_each_ok {α ε : Type} {items : List α}
     (ok : forIn items PUnit.unit body = .ok done) :
     ∀ item ∈ items, ∃ result, body item PUnit.unit = .ok result := by
   induction items with
-  | nil => intro _ member; cases member
+  | nil =>
+    intro _ member; cases member
   | cons first rest ih =>
     simp only [List.forIn_cons] at ok
     cases firstOk : body first PUnit.unit with

@@ -40,7 +40,8 @@ open Lean Elab Term Meta
 
 /-- The checker's monad, which `Check.lean` names `CheckM`: a counter for unique ids over Lean's
 term elaborator. -/
-abbrev SliceM := StateRefT Nat TermElabM
+abbrev SliceM :=
+  StateRefT Nat TermElabM
 
 /-- Scratch extension carrying the target place of each local writer whose source is a field
 chain rather than a variable, drained per statement in `Check`. -/
@@ -111,7 +112,8 @@ def ReaderPlaces.kind (cur : ReaderPlaces) : ReaderKind :=
   if cur.ok?.isSome then .sticky else if cur.data.ty matches .slice false _ then .read else .write
 
 /-- The name of the slice that the reader `r` reads, `r_data`. -/
-def readerData (r : Name) : Name := .mkSimple s!"{r}_data"
+def readerData (r : Name) : Name :=
+  .mkSimple s!"{r}_data"
 
 /-- The parameters whose final values a function gives back, each with the type of its final
 value: the target of an exclusive reference, an exclusive slice's array of the same length, and a
@@ -127,10 +129,14 @@ def finalsOf (params : List (Name × MTy)) : List (Name × MTy) :=
 /-- The type `&[T]` or `&mut [T]` of a slice, when `stx` is one. -/
 partial def sliceType? (stx : Term) (elem : Term → SliceM MTy) : SliceM (Option MTy) := do
   match stx with
-  | `(($t)) => sliceType? t elem
-  | `(&[$t]) => return some (.slice false (← elem t))
-  | `(&mut [$t]) => return some (.slice true (← elem t))
-  | _ => return none
+  | `(($t)) =>
+    sliceType? t elem
+  | `(&[$t]) =>
+    return some (.slice false (← elem t))
+  | `(&mut [$t]) =>
+    return some (.slice true (← elem t))
+  | _ =>
+    return none
 
 /-- The target of the reference type or term `stx`, `&mut T` or `&T`, with whether the reference
 is exclusive, when `stx` is one and not a slice. A reference, a slice and a reader are read from
@@ -139,27 +145,39 @@ reference's target by value, and `&` has no elaborator. The parser reads `&Cap c
 to `c`, since `&` takes one argument, so the target of such an application is rebuilt as `Cap c`,
 at the position of `stx`. -/
 partial def refType? {m : Type → Type} [Monad m] [MonadQuotation m] (stx : Term) :
-    m (Option (Bool × Term)) := withRef stx do
-  match stx with
-  | `(($t)) => refType? t
-  | `(&[$_]) | `(&mut [$_]) => return none
-  | `(&mut $t $args*) => return some (true, ← `($t $args*))
-  | `(&$t $args*) => return some (false, ← `($t $args*))
-  | `(&mut $t) => return some (true, t)
-  | `(&$t) => return some (false, t)
-  | _ => return none
+    m (Option (Bool × Term)) :=
+  withRef stx do
+    match stx with
+    | `(($t)) =>
+      refType? t
+    | `(&[$_]) | `(&mut [$_]) =>
+      return none
+    | `(&mut $t $args*) =>
+      return some (true, ← `($t $args*))
+    | `(&$t $args*) =>
+      return some (false, ← `($t $args*))
+    | `(&mut $t) =>
+      return some (true, t)
+    | `(&$t) =>
+      return some (false, t)
+    | _ =>
+      return none
 
 /-- Elaborate the type `stx` with Lean, failing at its first error. -/
-def elabTypeAt (stx : Term) : TermElabM Expr := withRef stx <| withoutErrToSorry do
-  let e ← elabType stx
-  synthesizeSyntheticMVarsNoPostponing
-  instantiateMVars e
+def elabTypeAt (stx : Term) : TermElabM Expr :=
+  withRef stx <|
+    withoutErrToSorry do
+      let e ← elabType stx
+      synthesizeSyntheticMVarsNoPostponing
+      instantiateMVars e
 
 /-- The Lean type of a Millipede type, elaborated in the current local context. -/
-def MTy.leanExpr (ty : MTy) : TermElabM Expr := do elabTypeAt (← ty.lean)
+def MTy.leanExpr (ty : MTy) : TermElabM Expr := do
+  elabTypeAt (← ty.lean)
 
 /-- The name of the flag of the sticky writer `w`, `w_ok`. -/
-def readerOk (c : Name) : Name := .mkSimple s!"{c}_ok"
+def readerOk (c : Name) : Name :=
+  .mkSimple s!"{c}_ok"
 
 /-- The parameters that a parameter `(r : &mut Reader T)`, `(w : &mut Writer T)` or
 `(w : &mut StickyWriter T)` stands for: the slice `r_data` it reads or writes, its window `r`, and
@@ -168,10 +186,12 @@ elaborates it to one of those types, under any name or alias. `elem` reads the e
 def readerParams? (c : Name) (stx : Term) (elem : Expr → MetaM MTy) :
     SliceM (Option (List (Name × MTy))) := do
   let some (true, target) ← refType? stx | return none
-  if (← refType? target).isSome || target matches `(&[$_]) | `(&mut [$_]) then return none
+  if (← refType? target).isSome || target matches `(&[$_]) | `(&mut [$_]) then
+    return none
   let ty ← whnfR (← elabTypeAt target)
-  let kinds := [(``Millipede.Reader, ReaderKind.read), (``Millipede.Writer, .write),
-    (``Millipede.StickyWriter, .sticky)]
+  let kinds :=
+    [(``Millipede.Reader, ReaderKind.read), (``Millipede.Writer, .write),
+      (``Millipede.StickyWriter, .sticky)]
   let some (_, kind) := kinds.find? fun (n, _) => ty.isAppOfArity n 1 | return none
   let data := readerData c
   let elemTy ← withRef target (elem ty.appArg!)
@@ -188,36 +208,49 @@ def writerViews (vars : List (Name × MTy)) (xs : Array Expr) : MetaM (List (Nam
   let value? (x : Name) : Option (MTy × Expr) := do
     let i ← vars.findIdx? (·.1 == x)
     return (vars[i]!.2, ← xs[i]?)
-  let views ← vars.filterMapM fun (x, ty) => do
-    -- a final value is named with a prime, and so are a writer's slice and its flag
-    let (base, prime, d) ← match ty with
-      | .ref true (.window d) => pure (x, "", d)
-      | .final base (.ref true (.window d)) => pure (base, "'", d)
-      | _ => return none
-    let some (_, window) := value? x | return none
-    let winName := base.appendAfter prime
-    let some (dataTy, data) := value? (d.appendAfter prime) <|>
-        (if prime == "'" then value? d else none)
-      | return none
-    if dataTy matches .slice false _ then
-      let bytes ← mkAppM ``Millipede.Window.rest #[data, window]
-      return some [(winName.str "bytes", bytes)]
-    let (rawElems, elem) ← match dataTy with
-      | .slice true elem => pure (← mkAppM ``Millipede.Slice.toList #[data], elem)
-      | .final _ (.slice true elem) => pure (← mkAppM ``Vector.toList #[data], elem)
-      | _ => return none
-    let lo ← mkAppM ``Millipede.Window.lo #[window]
-    let bytes ← mkAppM ``Millipede.written #[rawElems, lo]
-    -- each byte or word reads as its natural number, as the contract reads a value, and any other
-    -- element as itself
-    let natElems ← match elem with
-      | .scalar .u8 => mkAppM ``List.map #[Lean.mkConst ``UInt8.toNat, rawElems]
-      | .scalar .u64 => mkAppM ``List.map #[Lean.mkConst ``UInt64.toNat, rawElems]
-      | _ => pure rawElems
-    let written ← mkAppM ``Millipede.written #[natElems, lo]
-    let ok := (value? ((readerOk base).appendAfter prime)).map fun (_, v) =>
-      (winName.str "ok", v)
-    return some ([(winName.str "bytes", bytes), (winName.str "written", written)] ++ ok.toList)
+  let views ←
+    vars.filterMapM fun (x, ty) => do
+        -- a final value is named with a prime, and so are a writer's slice and its flag
+        let (base, prime, d) ←
+          match ty with
+          | .ref true (.window d) =>
+            pure (x, "", d)
+          | .final base (.ref true (.window d)) =>
+            pure (base, "'", d)
+          | _ =>
+            return none
+        let some (_, window) := value? x | return none
+        let winName := base.appendAfter prime
+        let some (dataTy, data) :=
+          value? (d.appendAfter prime) <|> (if prime == "'" then value? d else none)
+          | return none
+        if dataTy matches .slice false _ then
+          let bytes ← mkAppM ``Millipede.Window.rest #[data, window]
+          return some [(winName.str "bytes", bytes)]
+        let (rawElems, elem) ←
+          match dataTy with
+          | .slice true elem =>
+            pure (← mkAppM ``Millipede.Slice.toList #[data], elem)
+          | .final _ (.slice true elem) =>
+            pure (← mkAppM ``Vector.toList #[data], elem)
+          | _ =>
+            return none
+        let lo ← mkAppM ``Millipede.Window.lo #[window]
+        let bytes ← mkAppM ``Millipede.written #[rawElems, lo]
+        -- each byte or word reads as its natural number, as the contract reads a value, and any other
+        -- element as itself
+        let natElems ←
+          match elem with
+          | .scalar .u8 =>
+            mkAppM ``List.map #[Lean.mkConst ``UInt8.toNat, rawElems]
+          | .scalar .u64 =>
+            mkAppM ``List.map #[Lean.mkConst ``UInt64.toNat, rawElems]
+          | _ =>
+            pure rawElems
+        let written ← mkAppM ``Millipede.written #[natElems, lo]
+        let ok :=
+          (value? ((readerOk base).appendAfter prime)).map fun (_, v) => (winName.str "ok", v)
+        return some ([(winName.str "bytes", bytes), (winName.str "written", written)] ++ ok.toList)
   return views.flatten
 
 /-- Whether the parameter `x` of a function with the parameters `params` is the window of a writer
@@ -233,15 +266,19 @@ for a writer parameter `w`, `w'.end = w.end`, over the locals `xs` of `vars`. A 
 narrows only from the front, which its type does not say, and a caller needs it to show that
 there is room for what it writes after a call. -/
 def writerFacts (vars : List (Name × MTy)) (xs : Array Expr) : MetaM (List Expr) := do
-  let value? (x : Name) : Option Expr := do xs[← vars.findIdx? (·.1 == x)]?
+  let value? (x : Name) : Option Expr := do
+    xs[← vars.findIdx? (·.1 == x)]?
   vars.filterMapM fun (x', ty) => do
-    let .final x (.ref true (.window _)) := ty | return none
-    unless isWriter vars x do return none
-    let (some w, some w') := (value? x, value? x') | return none
-    return some (← mkEq (← mkAppM ``Millipede.Window.hi #[w']) (← mkAppM ``Millipede.Window.hi #[w]))
+      let .final x (.ref true (.window _)) := ty | return none
+      unless isWriter vars x do
+        return none
+      let (some w, some w') := (value? x, value? x') | return none
+      return some
+          (← mkEq (← mkAppM ``Millipede.Window.hi #[w']) (← mkAppM ``Millipede.Window.hi #[w]))
 
 /-- A size literal. -/
-def sizeLit (n : Nat) : Ex := .lit .usize n
+def sizeLit (n : Nat) : Ex :=
+  .lit .usize n
 
 /-- The slice of all of the array or slice place `p`, shared or exclusive. -/
 def wholeSlice (exclusive : Bool) (p : Pl) : Option Ex :=
@@ -272,16 +309,25 @@ def varPlace (x : Name) (v : SliceVar) : Pl :=
 `Bool` variable or reference parameter, when the slice or array is not shared. -/
 def readerOf? (k : SliceChecker) (c : Name) : Option ReaderPlaces := do
   let v ← k.var? c
-  let (window, data) ← match v.ty with
-    | .window d => some (Pl.var v.id c v.ty, d)
-    | .ref _ w@(.window d) => some (Pl.deref (.var v.id c v.ty) w, d)
-    | _ => none
-  let data ← match v.target? with
-    | some p => some p
-    | none => varPlace data <$> k.var? data
-  let ok? := if data.ty matches .slice false _ then none else
-    (k.var? (readerOk c)).filter (·.ty matches .scalar .bool | .ref true (.scalar .bool)) |>.map
-      (varPlace (readerOk c))
+  let (window, data) ←
+    match v.ty with
+    | .window d =>
+      some (Pl.var v.id c v.ty, d)
+    | .ref _ w@(.window d) =>
+      some (Pl.deref (.var v.id c v.ty) w, d)
+    | _ =>
+      none
+  let data ←
+    match v.target? with
+    | some p =>
+      some p
+    | none =>
+      varPlace data <$> k.var? data
+  let ok? :=
+    if data.ty matches .slice false _ then none
+    else
+      (k.var? (readerOk c)).filter (·.ty matches .scalar .bool | .ref true (.scalar .bool)) |>.map
+        (varPlace (readerOk c))
   return { window, data, ok? }
 
 /-- The bound `lo` or `hi` of a reader's window. -/
@@ -294,7 +340,8 @@ def windowSlice (window data : Pl) : Ex :=
 
 /-- What a reader or writer of each kind offers, for a message. -/
 def ReaderKind.members : ReaderKind → String
-  | .read => "a reader has `len`, `restSlice`, `peek`, `r[i]`, `advance`, `dropBack`, \
+  | .read =>
+    "a reader has `len`, `restSlice`, `peek`, `r[i]`, `advance`, `dropBack`, \
       `takeSlice` and `takeReader`"
   | .write => "a writer has `len`, `pos`, `end` and `put`"
   | .sticky => "a sticky writer has `len`, `pos`, `end`, `ok`, `put` and `finish`"
@@ -368,15 +415,18 @@ so the position is read after it is computed. -/
 def putStmts (cur : ReaderPlaces) (b : Ex) (id : Nat) : List St :=
   let (lo, hi) := (windowBound cur.window false, windowBound cur.window true)
   let elem := cur.data.ty.elemTy
-  let (bind, b) : List St × Ex := match b with
+  let (bind, b) : List St × Ex :=
+    match b with
     | .var .. | .lit .. => ([], b)
     | _ => ([.letDecl id `__mp_put elem false b], .var id `__mp_put elem)
-  bind ++ [.assign (.index cur.data lo elem) b, narrow cur.window (.bin .add .usize lo (sizeLit 1)) hi]
+  bind ++
+    [.assign (.index cur.data lo elem) b, narrow cur.window (.bin .add .usize lo (sizeLit 1)) hi]
 
 /-- The function that `w.put b` of a sticky writer calls, which writes when there is room and
 clears the flag otherwise. A call is read through its contract, which a run of writes composes,
 where the branch of each write written in place would be a join for the proof to take apart. -/
-def stickyPutFn : Name := `Millipede.Lib.Writer.stickyPut
+def stickyPutFn : Name :=
+  `Millipede.Lib.Writer.stickyPut
 
 /-- Check a statement about slices, readers or writers, which may stand for several:
 `let mut r := s.reader`, `let mut sub := r.takeReader n`, `let mut w := s.writer`,
@@ -534,26 +584,33 @@ def readerArgs (k : SliceChecker) (params : List (Name × MTy)) (args : Array Te
     SliceM (Array Term) := do
   let rec go : List (Name × MTy) → List Term → SliceM (List Term)
     | (d, .slice exclusive _) :: w@(wn, .ref true (.window d')) :: ps, a :: as => do
-      unless d == d' do return a :: (← go (w :: ps) as)
-      let (kind, ps) := match exclusive, ps with
+      unless d == d' do
+        return a :: (← go (w :: ps) as)
+      let (kind, ps) :=
+        match exclusive, ps with
         | false, _ => (ReaderKind.read, ps)
-        | true, (f, .ref true (.scalar .bool)) :: rest => if f == readerOk wn then (.sticky, rest)
-          else (.write, ps)
+        | true, (f, .ref true (.scalar .bool)) :: rest =>
+          if f == readerOk wn then (.sticky, rest) else (.write, ps)
         | true, _ => (.write, ps)
-      let a' : Term := match a with
+      let a' : Term :=
+        match a with
         | `(($t)) => t
         | t => t
       let `(&mut $c:ident) := a'
         | throwErrorAt a "a reader parameter takes `&mut r` of a reader `r`"
       let some cur := readerOf? k c.getId | throwErrorAt a "`{c.getId}` is not a reader"
-      let fits := match kind, cur.kind with
+      let fits :=
+        match kind, cur.kind with
         | .read, .read | .write, .write | .write, .sticky | .sticky, .sticky => true
         | _, _ => false
       unless fits do
         throwErrorAt a "this parameter takes {kindName kind}, and `{c.getId}` is {kindName cur.kind}"
-      let flag ← match kind, cur.ok? with
-        | .sticky, some flag => pure [← lendTerm flag]
-        | _, _ => pure []
+      let flag ←
+        match kind, cur.ok? with
+        | .sticky, some flag =>
+          pure [← lendTerm flag]
+        | _, _ =>
+          pure []
       return (← lendTerm cur.data) :: a :: flag ++ (← go ps as)
     | _ :: ps, a :: as => return a :: (← go ps as)
     | _, as => return as

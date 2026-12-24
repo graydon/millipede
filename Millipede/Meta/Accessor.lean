@@ -43,13 +43,15 @@ partial def checkAccessorPlace (stx : Syntax) (params : List (Name × MTy)) (exc
   | .index base i _ => do
     let used ← checkAccessorPlace stx params exclusive base
     match i with
-    | .lit .. => return used
+    | .lit .. =>
+      return used
     | .var k x (.scalar _) =>
       if used.contains k then
         throwErrorAt stx "the parameter `{x}` is used twice in the place of an accessor, which \
           evaluates each argument once"
       return k :: used
-    | _ => throwErrorAt stx "an index of the place of an accessor is a value parameter or a numeral"
+    | _ =>
+      throwErrorAt stx "an index of the place of an accessor is a value parameter or a numeral"
 
 /-- Check an accessor's signature and body: its parameters, its reference result and its place,
 with the ids of its parameters numbered from zero. -/
@@ -76,30 +78,34 @@ def checkAccessor (name : Name) (binders : Array Syntax) (resultStx bodyStx : Te
 
 /-- Elaborate an `mp def` whose result is a reference as an accessor, and leave every other `mp def`
 to `elabMpDef`. -/
-@[command_elab mpDef] def elabAccessor : CommandElab := fun stx => do
+@[command_elab mpDef]
+def elabAccessor : CommandElab := fun stx => do
   let view ← MpDefView.read stx
-  unless (← refType? view.result).isSome do throwUnsupportedSyntax
+  unless (← refType? view.result).isSome do
+    throwUnsupportedSyntax
   failClosed do
-  requireModule stx "mp def"
-  let id := view.id
-  let name ← view.declName
-  unless view.inline do
-    throwErrorAt id "a function whose result is a reference is an accessor, whose place its \
+      requireModule stx "mp def"
+      let id := view.id
+      let name ← view.declName
+      unless view.inline do
+        throwErrorAt id "a function whose result is a reference is an accessor, whose place its \
       module's interface publishes; mark it `inline`"
-  unless view.effects?.isNone && view.ensures?.isNone && view.cost?.isNone do
-    throwErrorAt id "an accessor names a place, so it has no `effects`, `ensures` or `cost`"
-  refuseTaken [name, name ++ `sig, name ++ `Pre]
-    m!"the names of the accessor `{name}`, its signature and its precondition"
-  let requires? := view.requires?
-  let acc ← liftTermElabM do
-    let acc ← checkAccessor name view.binders view.result view.body
-    let pre ← elabContract acc.params requires?
-    if view.isPublic then refusePrivateMention id "precondition" pre
-    addMpDef (name ++ `Pre) (← inferType pre) pre (expose := true)
-    setReducibleAttribute (name ++ `Pre)
-    -- the signature, which makes this module the owner of the declaration record
-    addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr acc.sig) (expose := true)
-    return { acc with accessor? := acc.accessor?.map fun (p, _) => (p, requires?.isSome) }
-  modifyEnv (declExt.addEntry · acc)
+      unless view.effects?.isNone && view.ensures?.isNone && view.cost?.isNone do
+        throwErrorAt id "an accessor names a place, so it has no `effects`, `ensures` or `cost`"
+      refuseTaken [name, name ++ `sig, name ++ `Pre]
+          m!"the names of the accessor `{name}`, its signature and its precondition"
+      let requires? := view.requires?
+      let acc ←
+        liftTermElabM do
+            let acc ← checkAccessor name view.binders view.result view.body
+            let pre ← elabContract acc.params requires?
+            if view.isPublic then
+              refusePrivateMention id "precondition" pre
+            addMpDef (name ++ `Pre) (← inferType pre) pre (expose := true)
+            setReducibleAttribute (name ++ `Pre)
+            -- the signature, which makes this module the owner of the declaration record
+            addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr acc.sig) (expose := true)
+            return { acc with accessor? := acc.accessor?.map fun (p, _) => (p, requires?.isSome) }
+      modifyEnv (declExt.addEntry · acc)
 
 end Millipede.Meta

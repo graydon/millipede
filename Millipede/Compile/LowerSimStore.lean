@@ -17,7 +17,6 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 open Millipede.Borrow.NoAlias
-
 variable {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
   {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {v : Val} {path : Path}
 
@@ -29,11 +28,18 @@ structure CellWrite {width : Width} (run : Run width) (scope : Scope) (st : Stat
   /-- the cell is in the store -/
   index : i < st.cells.length
   /-- every other slot of a cell, and the hidden pointer's, keeps its word -/
-  slots : ∀ n, (n ∈ (cellsOf run scope).flatMap Cell.slots ∨ n ∈ hiddenSlots scope) →
-    (∀ c, (cellsOf run scope)[i]? = some c → n ∉ c.slots) → fst.frame.slots n = fst₀.frame.slots n
+  slots :
+    ∀ n,
+      (n ∈ (cellsOf run scope).flatMap Cell.slots ∨ n ∈ hiddenSlots scope) →
+        (∀ c, (cellsOf run scope)[i]? = some c → n ∉ c.slots) →
+        fst.frame.slots n = fst₀.frame.slots n
   /-- a byte that changes lies in the cell, which may be written -/
-  bytes : ∀ a, fst.mem.bytes a ≠ fst₀.mem.bytes a → ∃ c s, (cellsOf run scope)[i]? = some c ∧
-    c.writable = true ∧ c.span width = some s ∧ s.contains a = true
+  bytes :
+    ∀ a,
+      fst.mem.bytes a ≠ fst₀.mem.bytes a →
+        ∃ c s,
+          (cellsOf run scope)[i]? = some c ∧
+            c.writable = true ∧ c.span width = some s ∧ s.contains a = true
   /-- the regions are kept -/
   regions : fst.mem.regions = fst₀.mem.regions
   /-- the data block's address is kept -/
@@ -69,31 +75,42 @@ theorem Inv.update {i : Nat} (inv : Inv run scope alloc st fst₀)
     Inv run scope alloc { st with cells := st.cells.set i v } fst := by
   have len := inv.cells.1
   obtain ⟨c, hc⟩ : ∃ c, (cellsOf run scope)[i]? = some c :=
-    ⟨_, List.getElem?_eq_getElem (by rw [← len]; exact write.index)⟩
-  have changed : ∀ a, fst.mem.bytes a ≠ fst₀.mem.bytes a →
-      ∃ t, c.writable = true ∧ c.span width = some t ∧ t.contains a = true := fun a ne => by
+    ⟨_,
+      List.getElem?_eq_getElem
+        (by
+          rw [← len]; exact write.index)⟩
+  have changed :
+    ∀ a,
+      fst.mem.bytes a ≠ fst₀.mem.bytes a →
+        ∃ t, c.writable = true ∧ c.span width = some t ∧ t.contains a = true :=
+    fun a ne => by
     obtain ⟨c', t, hc', w, ht, ct⟩ := write.bytes a ne
     rw [hc] at hc'; cases hc'; exact ⟨t, w, ht, ct⟩
   refine
     { inv with
-      cells := ⟨by simp [len], fun j d w hd hw => by
-        by_cases ne : j = i
-        · subst ne; rw [List.getElem?_set_self write.index] at hw; cases hw; exact write.holds d hd
-        rw [List.getElem?_set_ne (Ne.symm ne)] at hw
-        refine ((inv.cells.2 j d w hd hw).congrMem (fst' := { fst₀ with mem := fst.mem }) rfl
-          fun s hs a ha => Classical.byContradiction fun diff => ?_).congr
-            (fun n inD => write.slots n
-              (.inl (List.mem_flatMap.2 ⟨d, List.mem_of_getElem? hd, inD⟩))
-              fun c' hc' => slots_apart inv.slots ne hd hc' inD) rfl
-        obtain ⟨t, w', ht, ct⟩ := changed a diff
-        have ex : t.exclusive = true := by
-          cases hp : c.place <;> simp only [Cell.span, hp, Option.some.injEq, reduceCtorEq] at ht
-          subst ht; rw [w']
-        have := inv.apart j i ne s t (hd ▸ hs) (hc ▸ ht) (by simp [ex])
-        simp only [Span.disjoint, Span.contains, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
-          Bool.and_eq_true] at this ha ct
-        omega⟩
-      spans := by simpa only [SpansOk, Memory.readable, Memory.writable, write.regions] using inv.spans
+      cells :=
+        ⟨by simp [len], fun j d w hd hw => by
+          by_cases ne : j = i
+          · subst ne; rw [List.getElem?_set_self write.index] at hw; cases hw;
+            exact write.holds d hd
+          rw [List.getElem?_set_ne (Ne.symm ne)] at hw
+          refine
+            ((inv.cells.2 j d w hd hw).congrMem (fst' := { fst₀ with mem := fst.mem }) rfl
+                  fun s hs a ha => Classical.byContradiction fun diff => ?_).congr
+              (fun n inD =>
+                write.slots n (.inl (List.mem_flatMap.2 ⟨d, List.mem_of_getElem? hd, inD⟩))
+                  fun c' hc' => slots_apart inv.slots ne hd hc' inD)
+              rfl
+          obtain ⟨t, w', ht, ct⟩ := changed a diff
+          have ex : t.exclusive = true := by
+            cases hp : c.place <;> simp only [Cell.span, hp, Option.some.injEq, reduceCtorEq] at ht
+            subst ht; rw [w']
+          have := inv.apart j i ne s t (hd ▸ hs) (hc ▸ ht) (by simp [ex])
+          simp only [Span.disjoint, Span.contains, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
+            Bool.and_eq_true] at this ha ct
+          omega⟩
+      spans := by
+        simpa only [SpansOk, Memory.readable, Memory.writable, write.regions] using inv.spans
       hiddenBuf := by simpa only [HiddenOk, Memory.writable, write.regions] using inv.hiddenBuf
       dataAddr := write.dataAddr.trans inv.dataAddr
       regions := write.regions.trans inv.regions
@@ -101,22 +118,23 @@ theorem Inv.update {i : Nat} (inv : Inv run scope alloc st fst₀)
         by_cases same : fst.mem.bytes a = fst₀.mem.bytes a
         · rw [same]; exact inv.untouched a notFree notSpans
         obtain ⟨t, w, ht, ct⟩ := changed a same
-        rcases ((inv.spans c (List.mem_of_getElem? hc) t ht).2.2 w).2 a ct with
-          free | ⟨span, mem, ex, contains⟩
+        rcases ((inv.spans c (List.mem_of_getElem? hc) t ht).2.2 w).2 a ct with free |
+          ⟨span, mem, ex, contains⟩
         · rw [free] at notFree; cases notFree
         · rw [notSpans span mem ex] at contains; cases contains
       world := write.world.trans inv.world
       cost := write.cost ▸ inv.cost
       hidden := fun n h => by
-        rw [write.slots n (.inr h) fun c' hc' inC => (inv.allocated.slots n
-          (List.mem_flatMap.2 ⟨c', List.mem_of_getElem? hc', inC⟩)).2 h]
+        rw [write.slots n (.inr h) fun c' hc' inC =>
+            (inv.allocated.slots n (List.mem_flatMap.2 ⟨c', List.mem_of_getElem? hc', inC⟩)).2 h]
         exact inv.hidden n h
-      refsDown := pointsDown_iff.2 fun j w hw => by
-        by_cases eq : j = i
-        · subst eq; rw [List.getElem?_set_self write.index, Option.some.injEq] at hw; subst hw
-          simpa [List.length_set] using write.down
-        · rw [List.getElem?_set_ne (Ne.symm eq)] at hw
-          simpa [List.length_set] using pointsDown_iff.1 inv.refsDown j w hw }
+      refsDown :=
+        pointsDown_iff.2 fun j w hw => by
+          by_cases eq : j = i
+          · subst eq; rw [List.getElem?_set_self write.index, Option.some.injEq] at hw; subst hw
+            simpa [List.length_set] using write.down
+          · rw [List.getElem?_set_ne (Ne.symm eq)] at hw
+            simpa [List.length_set] using pointsDown_iff.1 inv.refsDown j w hw }
 
 /-! ## What code that stores a value leaves -/
 
@@ -124,18 +142,23 @@ theorem Inv.update {i : Nat} (inv : Inv run scope alloc st fst₀)
 def Stored {width : Width} (homeOf : Path → Option PathHome) (alloc : Alloc) (ty : Ty) (v : Val)
     (fst₀ fst : Flat.State width.bits) : Dest → Prop
   | .none => OnlyFresh alloc fst₀ fst
-  | .slot n => ∃ w, OnlyFresh alloc { fst₀ with frame := fst₀.frame.set n w } fst ∧
-      Holds width homeOf fst ⟨ty, .slot n, true⟩ v
-  | .pair n => ∃ w₁ w₂,
+  | .slot n =>
+    ∃ w,
+      OnlyFresh alloc { fst₀ with frame := fst₀.frame.set n w } fst ∧
+        Holds width homeOf fst ⟨ty, .slot n, true⟩ v
+  | .pair n =>
+    ∃ w₁ w₂,
       OnlyFresh alloc { fst₀ with frame := (fst₀.frame.set n w₁).set (n + 1) w₂ } fst ∧
-      Holds width homeOf fst ⟨ty, .pair n, true⟩ v
-  | .mem a o => ∃ bytes, Ty.encodeIn width homeOf ty v = some bytes ∧
-      OnlyFresh alloc
-        { fst₀ with mem := fst₀.mem.writeBytes (effectiveAddr (fst₀.frame.slots a) o) bytes } fst
+        Holds width homeOf fst ⟨ty, .pair n, true⟩ v
+  | .mem a o =>
+    ∃ bytes,
+      Ty.encodeIn width homeOf ty v = some bytes ∧
+        OnlyFresh alloc
+          { fst₀ with mem := fst₀.mem.writeBytes (effectiveAddr (fst₀.frame.slots a) o) bytes } fst
 
 /-- What `stored_finish` needs before the code that stores a value. Proof-only evidence. -/
-structure StoreReady {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
-    (st : State) (fst₀ : Flat.State width.bits) (ty : Ty) (dest : Dest) : Prop where
+structure StoreReady {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (st : State)
+    (fst₀ : Flat.State width.bits) (ty : Ty) (dest : Dest) : Prop where
   /-- the states are related -/
   inv : Inv run scope alloc st fst₀
   /-- the destination may receive the value -/
@@ -151,30 +174,39 @@ theorem Stored.keeps (stored : Stored (homeIn run scope) alloc ty v fst₀ fst d
   | none => exact OnlyFresh.keeps stored
   | slot n =>
     obtain ⟨_, fresh, -⟩ := stored
-    exact ⟨fun m lt _ nd => by rw [fresh.slots m lt]; simp [Frame.set_slots, by simpa [destWrites] using nd],
-      fun _ _ _ _ _ => by rw [fresh.mem]⟩
+    exact
+      ⟨fun m lt _ nd => by
+        rw [fresh.slots m lt]; simp [Frame.set_slots, by simpa [destWrites] using nd],
+        fun _ _ _ _ _ => by rw [fresh.mem]⟩
   | pair n =>
     obtain ⟨_, _, fresh, -⟩ := stored
-    exact ⟨fun m lt _ nd => by
+    exact
+      ⟨fun m lt _ nd => by
         simp only [destWrites, List.mem_cons, List.not_mem_nil, or_false, not_or] at nd
-        rw [fresh.slots m lt]; simp [Frame.set_slots, nd.1, nd.2],
-      fun _ _ _ _ _ => by rw [fresh.mem]⟩
+        rw [fresh.slots m lt]; simp [Frame.set_slots, nd.1, nd.2], fun _ _ _ _ _ => by
+        rw [fresh.mem]⟩
   | mem a o =>
     obtain ⟨bytes, enc, fresh⟩ := stored
     have len := Ty.encodeIn_length width _ ty v bytes enc
-    refine ⟨fun m lt _ _ => fresh.slots m lt, fun x _ _ _ notDest => by
-      have outside := notDest ty _ rfl rfl ⟨effectiveAddr (fst₀.frame.slots a) o, ty.size width, true⟩ rfl
-      exact Classical.byContradiction fun ne => by
-        have := writeBytes_changed (fresh.mem ▸ ne); simp [Span.contains] at outside; omega⟩
+    refine
+      ⟨fun m lt _ _ => fresh.slots m lt, fun x _ _ _ notDest => by
+        have outside :=
+          notDest ty _ rfl rfl ⟨effectiveAddr (fst₀.frame.slots a) o, ty.size width, true⟩ rfl
+        exact
+          Classical.byContradiction fun ne => by
+            have := writeBytes_changed (fresh.mem ▸ ne); simp [Span.contains] at outside; omega⟩
 
 /-- Code that stores a value keeps the cost. -/
 theorem Stored.cost {homeOf : Path → Option PathHome}
     (stored : Stored homeOf alloc ty v fst₀ fst dest) : fst.cost = fst₀.cost := by
   cases dest with
   | none => exact OnlyFresh.cost stored
-  | slot _ => obtain ⟨_, h, -⟩ := stored; exact h.cost
-  | pair _ => obtain ⟨_, _, h, -⟩ := stored; exact h.cost
-  | mem _ _ => obtain ⟨_, _, h⟩ := stored; exact h.cost
+  | slot _ =>
+    obtain ⟨_, h, -⟩ := stored; exact h.cost
+  | pair _ =>
+    obtain ⟨_, _, h, -⟩ := stored; exact h.cost
+  | mem _ _ =>
+    obtain ⟨_, _, h⟩ := stored; exact h.cost
 
 /-- The slot of a destination's address was allocated before the term. -/
 theorem DestOk.reads (h : DestOk run scope alloc fst ty dest) :
@@ -184,13 +216,15 @@ theorem DestOk.reads (h : DestOk run scope alloc fst ty dest) :
 /-- Storing a value in fresh storage keeps `Inv` and `Keeps` and leaves the value there. -/
 theorem stored_fresh (ready : StoreReady run scope alloc st fst₀ ty dest)
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest) :
-    Keeps run scope alloc (some ty) dest fst₀ fst ∧ Inv run scope alloc st fst ∧
+    Keeps run scope alloc (some ty) dest fst₀ fst ∧
+      Inv run scope alloc st fst ∧
       ∀ cell, destCell fst ty dest = some cell → Holds width (homeIn run scope) fst cell v := by
   obtain ⟨inv, destOk, fits⟩ := ready
   obtain ⟨freeSlots, freeBytes⟩ := destOk.fresh
   -- a destination slot is no cell's and not the hidden pointer's
-  have notCell : ∀ n ∈ destSlots dest, ∀ m, (m ∈ (cellsOf run scope).flatMap Cell.slots ∨
-      m ∈ hiddenSlots scope) → m ≠ n := by
+  have notCell :
+    ∀ n ∈ destSlots dest,
+      ∀ m, (m ∈ (cellsOf run scope).flatMap Cell.slots ∨ m ∈ hiddenSlots scope) → m ≠ n := by
     rintro n hn m (hm | hm) rfl
     · obtain ⟨c, hc, inC⟩ := List.mem_flatMap.1 hm; exact freeSlots m hn c hc inC
     · exact (destOk.below m hn).2 hm
@@ -199,13 +233,22 @@ theorem stored_fresh (ready : StoreReady run scope alloc st fst₀ ty dest)
   | none => exact ⟨stored.inv inv, by simp [destCell]⟩
   | slot n =>
     obtain ⟨w, fresh, holds⟩ := stored
-    exact ⟨fresh.inv (inv.frame (fun m hm => by simp [notCell n (by simp [destSlots]) m hm])
-      rfl rfl rfl rfl), fun _ hc => by cases hc; exact holds⟩
+    exact
+      ⟨fresh.inv
+          (inv.frame (fun m hm => by simp [notCell n (by simp [destSlots]) m hm]) rfl rfl rfl rfl),
+        fun _ hc => by
+        cases hc; exact holds⟩
   | pair n =>
     obtain ⟨w₁, w₂, fresh, holds⟩ := stored
-    exact ⟨fresh.inv (inv.frame (fun m hm => by simp [notCell n (by simp [destSlots]) m hm,
-      notCell (n + 1) (by simp [destSlots]) m hm]) rfl rfl rfl rfl),
-      fun _ hc => by cases hc; exact holds⟩
+    exact
+      ⟨fresh.inv
+          (inv.frame
+            (fun m hm => by
+              simp [notCell n (by simp [destSlots]) m hm,
+                notCell (n + 1) (by simp [destSlots]) m hm])
+            rfl rfl rfl rfl),
+        fun _ hc => by
+        cases hc; exact holds⟩
   | mem a o =>
     obtain ⟨bytes, enc, fresh⟩ := stored
     have len := Ty.encodeIn_length width _ ty v bytes enc
@@ -215,13 +258,25 @@ theorem stored_fresh (ready : StoreReady run scope alloc st fst₀ ty dest)
     · -- the bytes written are none, or bytes of the data block that no cell occupies
       by_cases pos : 0 < ty.size width
       · obtain ⟨lo, hi, apart⟩ := freeBytes ⟨ty, .mem _, true⟩ rfl ⟨_, ty.size width, true⟩ rfl pos
-        exact inv.writeApart
-          (fun c hc t ht => by rw [Span.disjoint_comm, len]; exact apart c hc t ht)
-          (fun x _ _ => .inl (inv.runOk.block x (by simp at lo; omega) (by simp at hi; omega)))
-      · exact inv.writeApart (fun c hc t ht => by
-          simp [Span.disjoint, len, show ty.size width = 0 by omega]) (fun x _ _ => by omega)
+        exact
+          inv.writeApart
+            (fun c hc t ht => by
+              rw [Span.disjoint_comm, len]; exact apart c hc t ht)
+            (fun x _ _ =>
+              .inl
+                (inv.runOk.block x
+                  (by
+                    simp at lo; omega)
+                  (by
+                    simp at hi; omega)))
+      · exact
+          inv.writeApart
+            (fun c hc t ht => by simp [Span.disjoint, len, show ty.size width = 0 by omega])
+            (fun x _ _ => by omega)
     simp only [destCell, aKept, Option.some.injEq] at hc; subst hc
-    exact ⟨bytes, enc, by rw [fresh.mem]; exact readBytes_writeBytes_self _ _ _⟩
+    exact
+      ⟨bytes, enc, by
+        rw [fresh.mem]; exact readBytes_writeBytes_self _ _ _⟩
 
 /-! ## Storing at a place -/
 
@@ -235,37 +290,45 @@ structure PlaceDest {width : Width} (run : Run width) (scope : Scope) (alloc : A
   /-- the destination's kind fits the type -/
   fits : destFits ty dest = true
   /-- the place's home is the destination, of type `ty` and writable -/
-  home : match dest with
+  home :
+    match dest with
     | .slot n | .pair n =>
-      path.sel = [] ∧ ∃ c, cellAt (cellsOf run scope) path.root = some c ∧
-        c.slots.head? = some n ∧ c.ty = ty ∧ c.writable = true
+      path.sel = [] ∧
+        ∃ c,
+          cellAt (cellsOf run scope) path.root = some c ∧
+            c.slots.head? = some n ∧ c.ty = ty ∧ c.writable = true
     | .mem a o =>
-      (∃ addr, homeIn run scope path = some ⟨addr, ty, true⟩ ∧
-        (0 < ty.size width → effectiveAddr (fst.frame.slots a) o = addr)) ∧
+      (∃ addr,
+          homeIn run scope path = some ⟨addr, ty, true⟩ ∧
+            (0 < ty.size width → effectiveAddr (fst.frame.slots a) o = addr)) ∧
         ∀ c ∈ cellsOf run scope, a ∈ c.slots → c.isRef = true
     | .none =>
-      path.sel = [] ∧ ∃ c, cellAt (cellsOf run scope) path.root = some c ∧ c.place = .none ∧
-        c.ty = ty
+      path.sel = [] ∧
+        ∃ c, cellAt (cellsOf run scope) path.root = some c ∧ c.place = .none ∧ c.ty = ty
   /-- the place's type holds no reference, because the checks refuse an assignment of one -/
   noRef : Lower.Ty.holdsRef ty = false
   /-- the address of bytes in memory is the slot's number plus the offset, with no wrap -/
-  noWrap : ∀ a o, dest = .mem a o → 0 < ty.size width →
-    (fst.frame.slots a).toNat + o < 2 ^ width.bits
+  noWrap :
+    ∀ a o, dest = .mem a o → 0 < ty.size width → (fst.frame.slots a).toNat + o < 2 ^ width.bits
 
 /-- The cell at a place's root level has a value, and setting the place sets that cell. -/
 theorem cell_of_cellAt (inv : Inv run scope alloc st fst) {c : Cell}
     (h : cellAt (cellsOf run scope) path.root = some c) (v : Val) :
-    ∃ old, path.root < st.cells.length ∧
-      (cellsOf run scope)[st.cells.length - 1 - path.root]? = some c ∧
-      st.cells[st.cells.length - 1 - path.root]? = some old ∧ ∀ new, old.set path.sel v = some new →
-        st.set path v =
-          some { st with cells := st.cells.set (st.cells.length - 1 - path.root) new } := by
+    ∃ old,
+      path.root < st.cells.length ∧
+        (cellsOf run scope)[st.cells.length - 1 - path.root]? = some c ∧
+        st.cells[st.cells.length - 1 - path.root]? = some old ∧
+        ∀ new,
+          old.set path.sel v = some new →
+            st.set path v =
+              some { st with cells := st.cells.set (st.cells.length - 1 - path.root) new } := by
   obtain ⟨lt, cell⟩ := cellAt_index h
   rw [← inv.cells.1] at lt cell
-  have value := List.getElem?_eq_getElem (l := st.cells)
-    (by omega : st.cells.length - 1 - path.root < _)
-  exact ⟨_, lt, cell, value, fun new set => by
-    simp only [State.set, State.cellAt, lt, ↓reduceIte, value, set]⟩
+  have value :=
+    List.getElem?_eq_getElem (l := st.cells) (by omega : st.cells.length - 1 - path.root < _)
+  exact
+    ⟨_, lt, cell, value, fun new set => by
+      simp only [State.set, State.cellAt, lt, ↓reduceIte, value, set]⟩
 
 /-- Writing bytes over a part of a run of bytes in memory replaces that part of the run. -/
 theorem readBytes_writeBytes_inside {mem : Memory} {base : Nat} {pre old post new : List UInt8}
@@ -283,19 +346,20 @@ theorem readBytes_writeBytes_inside {mem : Memory} {base : Nat} {pre old post ne
 
 /-- Replacing a part of a value by a value with no reference keeps its references below a level. -/
 theorem pointsBelow_set {lvl : Nat} {new : Val} (hnew : pointsBelow 0 new = true) :
-    ∀ {cell : Val} {sel : List Nat} {c : Val}, pointsBelow lvl cell = true →
-      cell.set sel new = some c → pointsBelow lvl c = true
-  | _, [], _, _, h => by cases h; exact pointsBelow_mono (Nat.zero_le _) _ hnew
+    ∀ {cell : Val} {sel : List Nat} {c : Val},
+      pointsBelow lvl cell = true → cell.set sel new = some c → pointsBelow lvl c = true
+  | _, [], _, _, h => by
+    cases h; exact pointsBelow_mono (Nat.zero_le _) _ hnew
   | .agg elems, k :: rest, c, hc, h => by
     simp only [Val.set] at h
     split at h <;> (try split at h) <;> cases h
     next _ elem helem _ _ hset =>
-    refine allPointBelow_iff.2 fun v hv => ?_
-    rcases List.mem_or_eq_of_mem_set hv with hv | rfl
-    · exact allPointBelow_iff.1 hc v hv
-    · exact pointsBelow_set hnew (allPointBelow_iff.1 hc elem (List.mem_of_getElem? helem)) hset
-  | .unit, _ :: _, _, _, h | .scalar .., _ :: _, _, _, h | .enum .., _ :: _, _, _, h
-  | .ref _, _ :: _, _, _, h | .slice .., _ :: _, _, _, h => by simp [Val.set] at h
+      refine allPointBelow_iff.2 fun v hv => ?_
+      rcases List.mem_or_eq_of_mem_set hv with hv | rfl
+      · exact allPointBelow_iff.1 hc v hv
+      · exact pointsBelow_set hnew (allPointBelow_iff.1 hc elem (List.mem_of_getElem? helem)) hset
+  | .unit, _ :: _, _, _, h | .scalar .., _ :: _, _, _, h | .enum .., _ :: _, _, _, h | .ref _,
+    _ :: _, _, _, h | .slice .., _ :: _, _, _, h => by simp [Val.set] at h
 
 /-- Writing, at the home of a place of a type without references that may be written, the bytes
 by which a new value's encoding differs from the old value's sets the place in Core and keeps
@@ -305,8 +369,10 @@ theorem Inv.writePath (inv : Inv run scope alloc st fst) {addr : Nat}
     {old v : Val} {pre mid mid' post : List UInt8} (get : st.get path = some old)
     (oldEnc : ty.encode width old = some (pre ++ mid ++ post))
     (newEnc : ty.encode width v = some (pre ++ mid' ++ post)) (same : mid'.length = mid.length) :
-    ∃ st', st.set path v = some st' ∧
-      Inv run scope alloc st' { fst with mem := fst.mem.writeBytes (addr + pre.length) mid' } := by
+    ∃ st',
+      st.set path v = some st' ∧
+        Inv run scope alloc st'
+          { fst with mem := fst.mem.writeBytes (addr + pre.length) mid' } := by
   obtain ⟨ty₀, base, hcell, hsel⟩ := homeIn_cell home
   obtain ⟨cv, lt, cell, value, set⟩ := cell_of_cellAt inv hcell v
   obtain ⟨ob, oenc, oread⟩ := inv.cells.2 _ _ cv cell value
@@ -318,24 +384,32 @@ theorem Inv.writePath (inv : Inv run scope alloc st fst) {addr : Nat}
   subst this; rw [oldEnc] at penc; cases penc
   obtain ⟨new, nset, nenc⟩ := replace v _ newEnc
   have olen := Ty.encodeIn_length width _ ty₀ cv ob oenc
-  refine ⟨_, set _ nset, inv.update ⟨by omega, fun m _ _ => rfl, fun x ne => ?_, rfl, rfl,
-    rfl, rfl, fun c' hc' => ?_,
-    pointsBelow_set (Borrow.NoAlias.encode_refFree width ty v _ newEnc)
-      (pointsDown_iff.1 inv.refsDown _ cv value) nset⟩⟩
+  refine
+    ⟨_, set _ nset,
+      inv.update
+        ⟨by omega, fun m _ _ => rfl, fun x ne => ?_, rfl, rfl, rfl, rfl, fun c' hc' => ?_,
+          pointsBelow_set (Borrow.NoAlias.encode_refFree width ty v _ newEnc)
+            (pointsDown_iff.1 inv.refsDown _ cv value) nset⟩⟩
   · have := writeBytes_changed ne
     have : (pre₀ ++ (pre ++ mid ++ post) ++ post₀).length = ty₀.size width := split ▸ olen
-    exact ⟨_, _, cell, rfl, rfl, by simp [Span.contains] at this ⊢; omega⟩
+    exact
+      ⟨_, _, cell, rfl, rfl, by
+        simp [Span.contains] at this ⊢; omega⟩
   · rw [cell] at hc'; cases hc'; refine ⟨pre₀ ++ (pre ++ mid' ++ post) ++ post₀, nenc, ?_⟩
-    rw [show addr + pre.length = base + (pre₀ ++ pre).length by simp; omega]
-    simpa using readBytes_writeBytes_inside (mem := fst.mem) (pre := pre₀ ++ pre) (old := mid)
-      (post := post ++ post₀) (by simpa [split] using oread) same
+    rw [show addr + pre.length = base + (pre₀ ++ pre).length by
+        simp; omega]
+    simpa using
+      readBytes_writeBytes_inside (mem := fst.mem) (pre := pre₀ ++ pre) (old := mid) (post :=
+        post ++ post₀) (by simpa [split] using oread) same
 
 /-- Code that stores a value finishes as a term of its type that ends normally with it. -/
 theorem stored_finish (ready : StoreReady run scope alloc st fst₀ ty dest)
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest) (unit : ty = .unit → v = .unit) :
     Finish run scope alloc (some ty) dest fst₀ ⟨.normal v, st⟩ (.normal fst) := by
   obtain ⟨keeps, inv, holds⟩ := stored_fresh ready stored
-  exact ⟨keeps, ⟨ty, rfl, unit⟩, inv, fun t cell ht hc => by cases ht; exact holds cell hc⟩
+  exact
+    ⟨keeps, ⟨ty, rfl, unit⟩, inv, fun t cell ht hc => by
+      cases ht; exact holds cell hc⟩
 
 /-- Storing a value at a place's home sets the place in Core and keeps `Inv`: a place in memory
 by `Inv.writePath`, and a slot or `Unit` variable by `Inv.update` of its cell. -/
@@ -344,9 +418,9 @@ theorem stored_place (inv : Inv run scope alloc st fst₀)
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest) (unit : ty = .unit → v = .unit) :
     ∃ st', st.set path v = some st' ∧ Inv run scope alloc st' fst := by
   have place := destOk.home; have fits := destOk.fits; have noRef := destOk.noRef
-  have below : ∀ m, m ∈ (cellsOf run scope).flatMap Cell.slots ∨ m ∈ hiddenSlots scope →
-      m < alloc.nextSlot := fun _ h =>
-    h.elim (fun h => (inv.allocated.slots _ h).1) (inv.allocated.hidden _)
+  have below :
+    ∀ m, m ∈ (cellsOf run scope).flatMap Cell.slots ∨ m ∈ hiddenSlots scope → m < alloc.nextSlot :=
+    fun _ h => h.elim (fun h => (inv.allocated.slots _ h).1) (inv.allocated.hidden _)
   cases dest with
   | mem a o =>
     obtain ⟨⟨addr, home, at_⟩, -⟩ := place
@@ -354,9 +428,9 @@ theorem stored_place (inv : Inv run scope alloc st fst₀)
     obtain ⟨-, old, get, ob, oenc, -⟩ := inv.pathValue home
     simp only [Ty.encodeIn_eq width _ ty noRef] at enc oenc
     have len := (Layout.roundTrip width _ _ _ enc).1
-    obtain ⟨st', set, inv'⟩ := inv.writePath home noRef get (pre := []) (post := [])
-      (by simpa using oenc) (by simpa using enc)
-      (by rw [len, (Layout.roundTrip width _ _ _ oenc).1])
+    obtain ⟨st', set, inv'⟩ :=
+      inv.writePath home noRef get (pre := []) (post := []) (by simpa using oenc)
+        (by simpa using enc) (by rw [len, (Layout.roundTrip width _ _ _ oenc).1])
     refine ⟨st', set, fresh.inv ?_⟩
     rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
     · rw [List.eq_nil_of_length_eq_zero (len.trans zero), writeBytes_nil] at inv' ⊢; exact inv'
@@ -366,30 +440,46 @@ theorem stored_place (inv : Inv run scope alloc st fst₀)
     obtain ⟨old, lt, cell, value, set⟩ := cell_of_cellAt inv hc v
     obtain ⟨isUnit, rfl⟩ := by simpa only [Holds, cPlace] using inv.cells.2 _ c old cell value
     obtain rfl := unit (cTy ▸ isUnit)
-    refine ⟨_, set _ (by rw [sel]; rfl), inv.update ⟨by omega,
-      fun m hm _ => stored.slots m (below m hm), fun a ne => absurd (by rw [stored.mem]) ne,
-      by rw [stored.mem], stored.dataAddr, stored.world, stored.cost, fun c' hc' => ?_, rfl⟩⟩
+    refine
+      ⟨_,
+        set _
+          (by
+            rw [sel]; rfl),
+        inv.update
+          ⟨by omega, fun m hm _ => stored.slots m (below m hm), fun a ne =>
+            absurd (by rw [stored.mem]) ne, by rw [stored.mem], stored.dataAddr, stored.world,
+            stored.cost, fun c' hc' => ?_, rfl⟩⟩
     rw [cell] at hc'; cases hc'; simp [Holds, cPlace, isUnit]
   | slot n =>
     obtain ⟨sel, c, hc, head, cTy, -⟩ := place
     obtain ⟨old, lt, cell, value, set⟩ := cell_of_cellAt inv hc v
     obtain ⟨w, fresh, holds⟩ := stored
     obtain ⟨s, rfl⟩ : ∃ s, ty = .scalar s := by
-      cases ty <;> first | exact ⟨_, rfl⟩ | simp [destFits, Ty.isWord, Ty.holdsRef] at fits noRef
+      cases ty <;>
+        first
+        | exact ⟨_, rfl⟩
+        | simp [destFits, Ty.isWord, Ty.holdsRef] at fits noRef
     have holdsOld := inv.cells.2 _ c old cell value
     have cPlace : c.place = .slot n := by
-      cases hp : c.place <;> simp only [Cell.slots, hp, List.head?_cons, List.head?_nil,
-        reduceCtorEq, Option.some.injEq] at head
+      cases hp : c.place <;>
+        simp only [Cell.slots, hp, List.head?_cons, List.head?_nil, reduceCtorEq,
+          Option.some.injEq] at head
       · subst head; rfl
       · simp [Holds, hp, cTy] at holdsOld
-    refine ⟨_, set _ (by rw [sel]; rfl), inv.update ⟨by omega,
-      fun m hm other => by rw [fresh.slots m (below m hm)]; simp [show m ≠ n from
-        fun eq => other c cell (by simp [Cell.slots, cPlace, eq])],
-      fun a ne => absurd (by rw [fresh.mem]) ne, by rw [fresh.mem],
-      fresh.dataAddr, fresh.world, fresh.cost, fun c' hc' => by
-        rw [cell] at hc'; cases hc'; obtain ⟨_, _, _⟩ := c; cases cTy; cases cPlace; exact holds,
-      by obtain ⟨-, w', word, -⟩ := holds; cases v <;> simp [wordOf] at word; rfl⟩⟩
-  | pair n =>
-    cases ty <;> simp [destFits, Ty.holdsRef] at fits noRef
+    refine
+      ⟨_,
+        set _
+          (by
+            rw [sel]; rfl),
+        inv.update
+          ⟨by omega, fun m hm other => by
+            rw [fresh.slots m (below m hm)];
+            simp [show m ≠ n from fun eq => other c cell (by simp [Cell.slots, cPlace, eq])],
+            fun a ne => absurd (by rw [fresh.mem]) ne, by rw [fresh.mem], fresh.dataAddr,
+            fresh.world, fresh.cost, fun c' hc' => by
+            rw [cell] at hc'; cases hc'; obtain ⟨_, _, _⟩ := c; cases cTy; cases cPlace;
+            exact holds, by
+            obtain ⟨-, w', word, -⟩ := holds; cases v <;> simp [wordOf] at word; rfl⟩⟩
+  | pair n => cases ty <;> simp [destFits, Ty.holdsRef] at fits noRef
 
 end Millipede.Lower.Sim

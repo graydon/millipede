@@ -41,7 +41,8 @@ class LabelLattice (L : Type) where
   release : Option String := none
 
 /-- A `T` labelled `ℓ`. It is `T` to Lean and to Core, and only the elaborator reads the label. -/
-abbrev Labeled {L : Type} (_label : L) (T : Type) : Type := T
+abbrev Labeled {L : Type} (_label : L) (T : Type) : Type :=
+  T
 
 /-- The two labels of secrecy. -/
 inductive Secrecy where
@@ -68,10 +69,12 @@ instance : LabelLattice Secrecy where
   bot := .public
 
 /-- A secret `T`. -/
-abbrev Secret (T : Type) : Type := Labeled Secrecy.secret T
+abbrev Secret (T : Type) : Type :=
+  Labeled Secrecy.secret T
 
 /-- A public `T`, which is what an unlabelled `T` is too. -/
-abbrev Public (T : Type) : Type := Labeled Secrecy.public T
+abbrev Public (T : Type) : Type :=
+  Labeled Secrecy.public T
 
 /-- The two labels of integrity. -/
 inductive Trust where
@@ -100,15 +103,18 @@ instance : LabelLattice Trust where
 
 /-- `x` released at the least label of a secrecy lattice. `mp def` reads a call of this function
 as `declassify x`, or `declassify (&t) x` with a capability `t` when the lattice names a class. -/
-def declassify {T : Type} (x : T) : T := x
+def declassify {T : Type} (x : T) : T :=
+  x
 
 /-- `x` trusted at the least label of an integrity lattice, which `mp def` reads as `declassify`
 reads its call. -/
-def endorse {T : Type} (x : T) : T := x
+def endorse {T : Type} (x : T) : T :=
+  x
 
 /-- The operations whose time some target makes depend on their operands, which constant-time
 mode refuses on a secret operand: the union of the targets' lists, `Toolchain.variableLatency`,
 which `Millipede/Tests/MetaLabels.lean` checks. -/
-def ctVariableLatency : List Core.BinOp := [.div, .mod]
+def ctVariableLatency : List Core.BinOp :=
+  [.div, .mod]
 
 end Millipede

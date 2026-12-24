@@ -39,10 +39,10 @@ is caller-saved, callee-saved or reserved, and none is both of the first two. -/
 theorem regConv_ok (r : Reg) :
     regConv.allocatable.contains r = allocatable.contains r ∧
       (regConv.allocatable.contains r →
-        ¬ regConv.scratch.contains r ∧ ¬ regConv.reserved.contains r) ∧
+        ¬regConv.scratch.contains r ∧ ¬regConv.reserved.contains r) ∧
       (regConv.callerSaved.contains r || regConv.calleeSaved.contains r ||
         regConv.reserved.contains r) ∧
-      ¬ (regConv.callerSaved.contains r ∧ regConv.calleeSaved.contains r) := by
+      ¬(regConv.callerSaved.contains r ∧ regConv.calleeSaved.contains r) := by
   cases r <;> decide
 
 end Millipede.X64

@@ -78,7 +78,8 @@ structure Contract where
   ensures : Width → List Val → World → CallResult → Prop
 
 /-- The contract that requires nothing and promises nothing. -/
-def Contract.trivial : Contract := ⟨fun _ _ => True, fun _ _ _ _ => True⟩
+def Contract.trivial : Contract :=
+  ⟨fun _ _ => True, fun _ _ _ _ => True⟩
 
 /-- What a caller knows of a function: its signature, which is data, and its contract, which is
 proof-only. -/
@@ -90,15 +91,18 @@ structure Spec where
 
 /-- The specs of the functions a term may call, by symbol, and `none` for a symbol with no
 spec. -/
-abbrev Specs := String → Option Spec
+abbrev Specs :=
+  String → Option Spec
 
 /-- A function meaning meets a spec: on well-typed arguments that meet the precondition, it is not
 stuck, and what it gives back is well typed and meets the postcondition. -/
 def Spec.Holds (spec : Spec) (width : Width) (meaning : FnMeaning) : Prop :=
-  ∀ (args : List Val) (world : World), spec.sig.admitsArgs width args = true →
-    spec.contract.requires width args →
-      ∃ r, meaning args world = some r ∧ spec.sig.admitsResult width args r = true ∧
-        spec.contract.ensures width args world r
+  ∀ (args : List Val) (world : World),
+    spec.sig.admitsArgs width args = true →
+      spec.contract.requires width args →
+      ∃ r,
+        meaning args world = some r ∧
+          spec.sig.admitsResult width args r = true ∧ spec.contract.ensures width args world r
 
 /-- Every function of an environment that has a spec meets it. -/
 def Env.Meets (env : Env) (width : Width) (specs : Specs) : Prop :=
@@ -150,8 +154,8 @@ def Fn.Typed (f : Fn) (width : Width) (specs : Specs) (spec : Spec) : Prop :=
 /-- A function realises its spec: in every environment that meets the callees' specs, and for
 every oracle, its meaning meets its own spec. -/
 def Fn.Realizes (f : Fn) (width : Width) (specs : Specs) (spec : Spec) : Prop :=
-  ∀ (env : Env) (oracle : Oracle), env.Meets width specs →
-    spec.Holds width (f.meaning ⟨width, env, oracle⟩)
+  ∀ (env : Env) (oracle : Oracle),
+    env.Meets width specs → spec.Holds width (f.meaning ⟨width, env, oracle⟩)
 
 /-- A function that is safe, satisfies its contract and gives back values of its types realises
 its spec. The proof builds the setting from the arguments and applies each property to it. -/

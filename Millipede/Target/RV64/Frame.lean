@@ -25,8 +25,9 @@ open Millipede.Lin (Loc)
 
 /-- The registers of RISC-V's standard convention, the allocatable ones in order of preference. -/
 def regConv : Backend.RegConv Reg where
-  allocatable := [.a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .t0, .t1, .t2, .t3,
-    .s1, .s2, .s3, .s4, .s5, .s6, .s7, .s8, .s9, .s10, .s11]
+  allocatable :=
+    [.a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .t0, .t1, .t2, .t3, .s1, .s2, .s3, .s4, .s5, .s6, .s7,
+      .s8, .s9, .s10, .s11]
   calleeSaved := [.s1, .s2, .s3, .s4, .s5, .s6, .s7, .s8, .s9, .s10, .s11]
   callerSaved := [.ra, .t0, .t1, .t2, .a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .t3, .t4, .t5, .t6]
   args := [.a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7]
@@ -39,10 +40,12 @@ def regConv : Backend.RegConv Reg where
 
 /-- The registers a system call pattern writes and so keeps in save slots: the argument registers
 of a system call and `a7`, which holds its number. -/
-def saveOrder : List Reg := [.a0, .a1, .a2, .a3, .a4, .a5, .a7]
+def saveOrder : List Reg :=
+  [.a0, .a1, .a2, .a3, .a4, .a5, .a7]
 
 /-- The frame of one activation; a register's save slot is its position in `saveOrder`. -/
-abbrev Frame := Backend.Frame Reg
+abbrev Frame :=
+  Backend.Frame Reg
 
 /-- What the frame layout needs to know of the convention: save slots for a system call. -/
 def frameConv : Backend.FrameConv Reg :=
@@ -50,12 +53,13 @@ def frameConv : Backend.FrameConv Reg :=
     syscallSaves := saveOrder.length }
 
 /-- The frame of a Lin function after register allocation. -/
-def Frame.ofFn (fn : Lin.Fn (Loc Reg)) : Frame := Backend.Frame.layout frameConv fn
+def Frame.ofFn (fn : Lin.Fn (Loc Reg)) : Frame :=
+  Backend.Frame.layout frameConv fn
 
 /-- No allocatable register is reserved or scratch, and none is both caller- and callee-saved. -/
 theorem regConv_ok (r : Reg) :
-    (regConv.allocatable.contains r → ¬ regConv.scratch.contains r ∧ ¬ regConv.reserved.contains r) ∧
-      ¬ (regConv.callerSaved.contains r ∧ regConv.calleeSaved.contains r) := by
+    (regConv.allocatable.contains r → ¬regConv.scratch.contains r ∧ ¬regConv.reserved.contains r) ∧
+      ¬(regConv.callerSaved.contains r ∧ regConv.calleeSaved.contains r) := by
   cases r <;> decide
 
 end Millipede.RV64

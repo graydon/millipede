@@ -17,7 +17,6 @@ instruction holds a value the function computed.
 namespace Millipede.Backend
 
 open Millipede.Lin (Loc)
-
 variable {R : Type}
 
 /-- The number that liveness uses for a location: the register's number below `regCount`, and
@@ -92,22 +91,23 @@ def LiveInfo.faultAt (info : LiveInfo) (clobbered : List Nat) (pc : Nat) (instr 
   let after := info.liveAfter pc instr
   if (usesOf instr).any (!before.contains ·) then
     some s!"liveness misses a location instruction {pc} reads"
-  else if after.any (fun l => !(defsOf instr).contains l && !before.contains l) then
-    some s!"liveness is not closed at instruction {pc}"
-  else match instr with
-    | .call sym _ dsts _ =>
-      if after.any (fun l => clobbered.contains l && !dsts.contains l) then
-        some s!"a register that the call of {sym} at instruction {pc} destroys is live after it"
-      else none
-    | _ => none
+  else
+    if after.any (fun l => !(defsOf instr).contains l && !before.contains l) then
+      some s!"liveness is not closed at instruction {pc}"
+    else
+      match instr with
+      | .call sym _ dsts _ =>
+        if after.any (fun l => clobbered.contains l && !dsts.contains l) then
+          some s!"a register that the call of {sym} at instruction {pc} destroys is live after it"
+        else none
+      | _ => none
 
 /-- Check the liveness of a function: closed under the flow of the code, nothing but the
 parameters `params` live at entry, and no location of `clobbered` live after a call unless the
 call writes it. -/
 def LiveInfo.check (info : LiveInfo) (clobbered params : List Nat) : Option String :=
   let entry := info.liveBefore 0
-  if entry.any (!params.contains ·) then
-    some "a location other than a parameter is live at entry"
+  if entry.any (!params.contains ·) then some "a location other than a parameter is live at entry"
   else (info.code.zipIdx.filterMap fun (instr, pc) => info.faultAt clobbered pc instr).head?
 
 end Millipede.Backend

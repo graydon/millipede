@@ -43,11 +43,13 @@ def withInstanceHead {α : Type} (decl : Name) (k : InstanceHead → Array Expr 
     TermElabM α :=
   withTypeParams decl fun params self => do
     let types := ((← layoutParamsOf decl params).filter (·.2 matches .type _)).map (·.1)
-    let binders ← params.toList.zipIdx.toArray.flatMapM fun (p, k) => do
-      let x := mkIdent (← p.fvarId!.getUserName)
-      let binder ← `(bracketedBinder| {$x : $(← PrettyPrinter.delab (← inferType p))})
-      if types.contains k then return #[binder, ← `(bracketedBinder| [Millipede.Data $x])]
-      return #[binder]
+    let binders ←
+      params.toList.zipIdx.toArray.flatMapM fun (p, k) => do
+          let x := mkIdent (← p.fvarId!.getUserName)
+          let binder ← `(bracketedBinder| {$x : $(← PrettyPrinter.delab (← inferType p))})
+          if types.contains k then
+            return #[binder, ← `(bracketedBinder| [Millipede.Data $x])]
+          return #[binder]
     k { binders, self := ← PrettyPrinter.delab self } params
 
 /-- The `Data` instance of a structure: its fields in order. -/
@@ -109,15 +111,19 @@ def derivedFact (decl inst cls : Name) (binder : Name) (tac : TSyntax `tactic) :
     CommandElabM Unit := do
   let head ← liftTermElabM <| withInstanceHead decl fun head _ => pure head
   let binders : Array (TSyntax ``Lean.Parser.Term.bracketedBinder) ←
-      head.binders.flatMapM fun (b : TSyntax ``Lean.Parser.Term.bracketedBinder) => do
-    match b with
-    | `(bracketedBinder| [Millipede.Data $x]) =>
-      return #[b, ← `(bracketedBinder| [$(mkCIdent cls):ident $x])]
-    | _ => return #[b]
+    head.binders.flatMapM fun (b : TSyntax ``Lean.Parser.Term.bracketedBinder) => do
+        match b with
+        | `(bracketedBinder| [Millipede.Data $x]) =>
+          return #[b, ← `(bracketedBinder| [$(mkCIdent cls):ident $x])]
+        | _ =>
+          return #[b]
   let env ← getEnv
   let before := (← get).messages
-  elabCommand (← `(public instance $(rootIdent (decl ++ inst)):ident $binders* :
-      $(mkCIdent cls) $head.self := ⟨fun $(mkIdent binder) => by $tac:tactic⟩))
+  elabCommand
+      (←
+        `(
+public instance $(rootIdent (decl ++ inst)):ident $binders*:$(mkCIdent cls) $head.self :=
+⟨fun $(mkIdent binder) => by $tac:tactic⟩))
   if errorCount (← get).messages > errorCount before then
     setEnv env
     modify ({ · with messages := before })
@@ -125,8 +131,9 @@ def derivedFact (decl inst cls : Name) (binder : Name) (tac : TSyntax `tactic) :
 /-- The rewrite rules of the encoding of `decl`'s own constructors, and not of its fields' types. -/
 def encodingLemmas (decl : Name) : CommandElabM (List Name) := do
   let env ← getEnv
-  return ((decl ++ `toVal_eq) :: (List.range 256).map fun k =>
-    decl ++ Name.appendIndexAfter `toVal_eq k).filter env.contains
+  return ((decl ++ `toVal_eq) ::
+          (List.range 256).map fun k => decl ++ Name.appendIndexAfter `toVal_eq k).filter
+      env.contains
 
 /-- The `Data.Inj` and `Data.Fits` instances of a structure or an enum, whose encoding loses
 nothing and fits its Core type when its fields' encodings do. Two values with one encoding have
@@ -164,11 +171,12 @@ elaborated in the environment `after` from `before`, did no more than tag `field
 E-matching theorems of `field`, and no declaration. -/
 def checkGhostTag (field : Name) (before after : Environment) : CommandElabM Unit := do
   let added := (grindEntries after).length - (grindEntries before).length
-  let ok := (grindEntries after).length ≥ (grindEntries before).length &&
-    localDeclCount after == localDeclCount before &&
-    ((grindEntries after).take added).all fun
-      | .global (.ematch thm) => thm.origin == .decl field
-      | _ => false
+  let ok :=
+    (grindEntries after).length ≥ (grindEntries before).length &&
+      localDeclCount after == localDeclCount before &&
+      ((grindEntries after).take added).all fun
+        | .global (.ematch thm) => thm.origin == .decl field
+        | _ => false
   unless ok do
     throwError "the `grind` tag of `{field}` is not the one `deriving Data` generated (a macro \
       changed it), so the command is refused"
@@ -186,7 +194,8 @@ def ghostDeclarations (decl : Name) : CommandElabM Unit := do
   try
     activateScoped `Classical
     checkGenerated (decl ++ `mk?) ghost.mkBinders ghost.mkBody ghost.mkType
-  finally popScope
+  finally
+    popScope
   for (field, tag) in ghost.tags do
     let messages := (← get).messages
     let before ← getEnv
@@ -210,26 +219,32 @@ def layoutTheorem (decl : Name) : TermElabM Unit := do
   let saved := genericScopeExt.getState (← getEnv)
   try
     withDataParams decl fun params self => do
-      let layout ← layoutParamsOf decl params
-      -- the type and size parameters are the parameters of a generic body, in order
-      let names ← layout.mapM fun (k, _) => params[k]!.fvarId!.getUserName
-      modifyEnv (genericScopeExt.setState · names.toArray)
-      let head : TyHead := { decl, type := ← abstractScope self, linear := ← linearDecl decl }
-      let core := toExpr (← userTyOf head).core
-      let args ← layout.mapM fun
-        | (k, .type _) => do
-          mkAppM ``Core.GenericArg.type #[← mkAppOptM ``Data.ty #[some params[k]!, none]]
-        | (k, .size _) => mkAppM ``Core.GenericArg.size #[params[k]!]
-      let core ← if layout.isEmpty then pure core
-        else mkAppM ``Core.Ty.inst #[← mkListLit (mkConst ``Core.GenericArg) args, core]
-      let lhs ← mkAppOptM ``Data.ty #[self, none]
-      let locals := (← getLCtx).getFVars.filter fun x => params.contains x || lhs.containsFVar x.fvarId!
-      let thm := decl ++ `layout_ty
-      let type ← mkForallFVars locals (← mkEq lhs core)
-      let value ← mkLambdaFVars locals (← mkEqRefl lhs)
-      addDecl <| .thmDecl { name := thm, levelParams := [], type, value }
-      enableRealizationsForConst thm
-  finally modifyEnv (genericScopeExt.setState · saved)
+        let layout ← layoutParamsOf decl params
+        -- the type and size parameters are the parameters of a generic body, in order
+        let names ← layout.mapM fun (k, _) => params[k]!.fvarId!.getUserName
+        modifyEnv (genericScopeExt.setState · names.toArray)
+        let head : TyHead := { decl, type := ← abstractScope self, linear := ← linearDecl decl }
+        let core := toExpr (← userTyOf head).core
+        let args ←
+          layout.mapM fun
+              | (k, .type _) => do
+                mkAppM ``Core.GenericArg.type #[← mkAppOptM ``Data.ty #[some params[k]!, none]]
+              | (k, .size _) => mkAppM ``Core.GenericArg.size #[params[k]!]
+        let core ←
+          if layout.isEmpty then
+            pure core
+          else
+            mkAppM ``Core.Ty.inst #[← mkListLit (mkConst ``Core.GenericArg) args, core]
+        let lhs ← mkAppOptM ``Data.ty #[self, none]
+        let locals :=
+          (← getLCtx).getFVars.filter fun x => params.contains x || lhs.containsFVar x.fvarId!
+        let thm := decl ++ `layout_ty
+        let type ← mkForallFVars locals (← mkEq lhs core)
+        let value ← mkLambdaFVars locals (← mkEqRefl lhs)
+        addDecl <| .thmDecl { name := thm, levelParams := [], type, value }
+        enableRealizationsForConst thm
+  finally
+    modifyEnv (genericScopeExt.setState · saved)
 
 /-- Derive `Data` for each of `decls`, and prove that each instance's Core type is the type
 `mp def` uses, at every value of the type's parameters. -/
@@ -256,19 +271,28 @@ def mkDataInstances (decls : Array Name) : CommandElabM Bool := do
 def mkLinearInstances (decls : Array Name) : CommandElabM Bool := do
   for decl in decls do
     refuseDerivedElsewhere decl "Linear"
-    unless (← getEnv).find? decl matches some (.inductInfo _) do return false
-    let (head, hasData) ← liftTermElabM <| withInstanceHead decl fun head params => do
-      let self := mkAppN (mkConst decl) params
-      return (head, (← synthInstance? (← mkAppM ``Data #[self])).isSome)
+    unless (← getEnv).find? decl matches some (.inductInfo _) do
+      return false
+    let (head, hasData) ←
+      liftTermElabM <|
+          withInstanceHead decl fun head params => do
+            let self := mkAppN (mkConst decl) params
+            return (head, (← synthInstance? (← mkAppM ``Data #[self])).isSome)
     if hasData then
       throwError "`Linear` is derived before `Data`, as in `deriving Linear, Data`, so that the \
         Core type of `{decl}` is linear"
     let (binders, self) := (head.binders, head.self)
-    elabCommand (← `(public instance $(rootIdent (decl ++ `instLinear)):ident $binders* :
-      Millipede.Linear $self := ⟨⟩))
+    elabCommand
+        (←
+          `(
+public instance $(rootIdent (decl ++ `instLinear)):ident $binders*:Millipede.Linear $self :=
+⟨⟩))
   return true
 
-initialize registerDerivingHandler ``Data mkDataInstances
-initialize registerDerivingHandler ``Linear mkLinearInstances
+initialize
+  registerDerivingHandler ``Data mkDataInstances
+
+initialize
+  registerDerivingHandler ``Linear mkLinearInstances
 
 end Millipede.Meta

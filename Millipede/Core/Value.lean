@@ -33,16 +33,20 @@ structure Width where
   valid : bits = 32 ∨ bits = 64
 
 /-- The width of a word on a 64-bit target, the only target built. -/
-def Width.w64 : Width := ⟨64, .inr rfl⟩
+def Width.w64 : Width :=
+  ⟨64, .inr rfl⟩
 
 /-- The width of a word on a 32-bit target. -/
-def Width.w32 : Width := ⟨32, .inl rfl⟩
+def Width.w32 : Width :=
+  ⟨32, .inl rfl⟩
 
 /-- `Word.max`, the largest size of the target, `2^bits - 1`. -/
-def Width.max (width : Width) : Nat := 2 ^ width.bits - 1
+def Width.max (width : Width) : Nat :=
+  2 ^ width.bits - 1
 
 /-- The number of bytes in a word. -/
-def Width.bytes (width : Width) : Nat := width.bits / 8
+def Width.bytes (width : Width) : Nat :=
+  width.bits / 8
 
 /-- The number of values of a scalar type: a value of the type is below this number. -/
 def Scalar.size (width : Width) : Scalar → Nat
@@ -126,59 +130,103 @@ def Val.decEq : (a b : Val) → Decidable (a = b)
   | .unit, .unit => isTrue rfl
   | .scalar ty value, .scalar ty' value' =>
     if h : ty = ty' ∧ value = value' then isTrue (by rw [h.1, h.2])
-    else isFalse (by intro e; cases e; exact h ⟨rfl, rfl⟩)
+    else
+      isFalse
+        (by
+          intro e; cases e; exact h ⟨rfl, rfl⟩)
   | .agg elems, .agg elems' =>
     match Val.decEqList elems elems' with
     | isTrue h => isTrue (by rw [h])
-    | isFalse h => isFalse (by intro e; cases e; exact h rfl)
+    | isFalse h =>
+      isFalse
+        (by
+          intro e; cases e; exact h rfl)
   | .enum tag payload, .enum tag' payload' =>
     if ht : tag = tag' then
       match Val.decEq payload payload' with
       | isTrue h => isTrue (by rw [ht, h])
-      | isFalse h => isFalse (by intro e; cases e; exact h rfl)
-    else isFalse (by intro e; cases e; exact ht rfl)
+      | isFalse h =>
+        isFalse
+          (by
+            intro e; cases e; exact h rfl)
+    else
+      isFalse
+        (by
+          intro e; cases e; exact ht rfl)
   | .ref target, .ref target' =>
-    if h : target = target' then isTrue (by rw [h]) else isFalse (by intro e; cases e; exact h rfl)
+    if h : target = target' then isTrue (by rw [h])
+    else
+      isFalse
+        (by
+          intro e; cases e; exact h rfl)
   | .slice array start len, .slice array' start' len' =>
     if h : array = array' ∧ start = start' ∧ len = len' then isTrue (by rw [h.1, h.2.1, h.2.2])
-    else isFalse (by intro e; cases e; exact h ⟨rfl, rfl, rfl⟩)
-  | .unit, .scalar .. | .unit, .agg _ | .unit, .enum .. | .unit, .ref _ | .unit, .slice ..
-  | .scalar .., .unit | .scalar .., .agg _ | .scalar .., .enum .. | .scalar .., .ref _
-  | .scalar .., .slice .. | .agg _, .unit | .agg _, .scalar .. | .agg _, .enum ..
-  | .agg _, .ref _ | .agg _, .slice .. | .enum .., .unit | .enum .., .scalar ..
-  | .enum .., .agg _ | .enum .., .ref _ | .enum .., .slice .. | .ref _, .unit
-  | .ref _, .scalar .. | .ref _, .agg _ | .ref _, .enum .. | .ref _, .slice ..
-  | .slice .., .unit | .slice .., .scalar .. | .slice .., .agg _ | .slice .., .enum ..
-  | .slice .., .ref _ => isFalse (by intro e; cases e)
+    else
+      isFalse
+        (by
+          intro e; cases e; exact h ⟨rfl, rfl, rfl⟩)
+  | .unit, .scalar .. | .unit, .agg _ | .unit, .enum .. | .unit, .ref _ | .unit, .slice .. |
+    .scalar .., .unit | .scalar .., .agg _ | .scalar .., .enum .. | .scalar .., .ref _ | .scalar ..,
+    .slice .. | .agg _, .unit | .agg _, .scalar .. | .agg _, .enum .. | .agg _, .ref _ | .agg _,
+    .slice .. | .enum .., .unit | .enum .., .scalar .. | .enum .., .agg _ | .enum .., .ref _ |
+    .enum .., .slice .. | .ref _, .unit | .ref _, .scalar .. | .ref _, .agg _ | .ref _, .enum .. |
+    .ref _, .slice .. | .slice .., .unit | .slice .., .scalar .. | .slice .., .agg _ | .slice ..,
+    .enum .. | .slice .., .ref _ =>
+    isFalse
+      (by
+        intro e; cases e)
 /-- Decide whether two lists of values are equal. -/
 def Val.decEqList : (a b : List Val) → Decidable (a = b)
   | [], [] => isTrue rfl
   | v :: vs, v' :: vs' =>
     match Val.decEq v v', Val.decEqList vs vs' with
     | isTrue h, isTrue hs => isTrue (by rw [h, hs])
-    | isFalse h, _ => isFalse (by intro e; cases e; exact h rfl)
-    | _, isFalse hs => isFalse (by intro e; cases e; exact hs rfl)
-  | [], _ :: _ | _ :: _, [] => isFalse (by intro e; cases e)
+    | isFalse h, _ =>
+      isFalse
+        (by
+          intro e; cases e; exact h rfl)
+    | _, isFalse hs =>
+      isFalse
+        (by
+          intro e; cases e; exact hs rfl)
+  | [], _ :: _ | _ :: _, [] =>
+    isFalse
+      (by
+        intro e; cases e)
 end
 
-instance : DecidableEq Val := Val.decEq
+instance : DecidableEq Val :=
+  Val.decEq
 
 namespace Val
 
 /-- A `UInt64` value. -/
-abbrev u64 (n : Nat) : Val := .scalar .u64 n
+abbrev u64 (n : Nat) : Val :=
+  .scalar .u64 n
+
 /-- A `UInt8` value. -/
-abbrev u8 (n : Nat) : Val := .scalar .u8 n
+abbrev u8 (n : Nat) : Val :=
+  .scalar .u8 n
+
 /-- A `usize` value. -/
-abbrev usize (n : Nat) : Val := .scalar .usize n
+abbrev usize (n : Nat) : Val :=
+  .scalar .usize n
+
 /-- An `Int64` value, given by its two's-complement pattern. -/
-abbrev i64 (n : Nat) : Val := .scalar .i64 n
+abbrev i64 (n : Nat) : Val :=
+  .scalar .i64 n
+
 /-- A `Bool` value, which is 1 for `true` and 0 for `false`. -/
-abbrev bool (b : Bool) : Val := .scalar .bool (if b then 1 else 0)
+abbrev bool (b : Bool) : Val :=
+  .scalar .bool (if b then 1 else 0)
+
 /-- The `Result` value `ok v`, constructor 0 of `Ty.result`. -/
-abbrev ok (v : Val) : Val := .enum 0 v
+abbrev ok (v : Val) : Val :=
+  .enum 0 v
+
 /-- The `Result` value `err e`, constructor 1 of `Ty.result`. -/
-abbrev err (e : Val) : Val := .enum 1 e
+abbrev err (e : Val) : Val :=
+  .enum 1 e
 
 /-- The part of a value selected by a list of field and element numbers, if there is one. -/
 def get : Val → List Nat → Option Val
@@ -268,7 +316,6 @@ end
 
 /-- A scalar type admits a scalar value of that type below the type's size. -/
 theorem Ty.admits_scalar (width : Width) (s : Scalar) (n : Nat) :
-    Ty.admits width (.scalar s) (.scalar s n) = decide (n < s.size width) := by
-  simp [Ty.admits]
+    Ty.admits width (.scalar s) (.scalar s n) = decide (n < s.size width) := by simp [Ty.admits]
 
 end Millipede.Core

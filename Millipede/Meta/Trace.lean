@@ -34,27 +34,34 @@ program states that as its trace invariant, and `Monitor.gives` reads it as acce
 namespace Millipede.Trace
 
 /-- Every event of the trace meets `p`. -/
-def Always (p : Event → Prop) (trace : List Event) : Prop := ∀ e ∈ trace, p e
+def Always (p : Event → Prop) (trace : List Event) : Prop :=
+  ∀ e ∈ trace, p e
 
 /-- Some event of the trace meets `p`. -/
-def Eventually (p : Event → Prop) (trace : List Event) : Prop := ∃ e ∈ trace, p e
+def Eventually (p : Event → Prop) (trace : List Event) : Prop :=
+  ∃ e ∈ trace, p e
 
 /-- Some event of the trace meets `q`, and every event before the first such meets `p`. -/
 def Until (p q : Event → Prop) (trace : List Event) : Prop :=
   ∃ before e after, trace = before ++ e :: after ∧ q e ∧ Always p before
 
 /-- A property of traces that holds of every prefix of a trace it holds of. -/
-def PrefixClosed {α : Type} (P : List α → Prop) : Prop := ∀ t t', t' <+: t → P t → P t'
+def PrefixClosed {α : Type} (P : List α → Prop) : Prop :=
+  ∀ t t', t' <+: t → P t → P t'
 
 /-- The event is a call of the extern `name`. -/
-def Calls (name : ExternName) (e : Event) : Prop := e.call.name = name
+def Calls (name : ExternName) (e : Event) : Prop :=
+  e.call.name = name
 
-@[simp] theorem always_nil (p : Event → Prop) : Always p [] := by simp [Always]
+@[simp]
+theorem always_nil (p : Event → Prop) : Always p [] := by simp [Always]
 
-@[simp] theorem always_cons {p : Event → Prop} {e : Event} {t : List Event} :
+@[simp]
+theorem always_cons {p : Event → Prop} {e : Event} {t : List Event} :
     Always p (e :: t) ↔ p e ∧ Always p t := by simp [Always]
 
-@[simp] theorem always_append {p : Event → Prop} {s t : List Event} :
+@[simp]
+theorem always_append {p : Event → Prop} {s t : List Event} :
     Always p (s ++ t) ↔ Always p s ∧ Always p t := by
   simp only [Always, List.mem_append]
   grind
@@ -68,12 +75,15 @@ theorem always_prefixClosed (p : Event → Prop) : PrefixClosed (Always p) := by
 theorem Always.mono {p q : Event → Prop} {t : List Event} (h : Always p t)
     (weaker : ∀ e, p e → q e) : Always q t := fun e mem => weaker e (h e mem)
 
-@[simp] theorem eventually_nil (p : Event → Prop) : ¬Eventually p [] := by simp [Eventually]
+@[simp]
+theorem eventually_nil (p : Event → Prop) : ¬Eventually p [] := by simp [Eventually]
 
-@[simp] theorem eventually_cons {p : Event → Prop} {e : Event} {t : List Event} :
+@[simp]
+theorem eventually_cons {p : Event → Prop} {e : Event} {t : List Event} :
     Eventually p (e :: t) ↔ p e ∨ Eventually p t := by simp [Eventually]
 
-@[simp] theorem eventually_append {p : Event → Prop} {s t : List Event} :
+@[simp]
+theorem eventually_append {p : Event → Prop} {s t : List Event} :
     Eventually p (s ++ t) ↔ Eventually p s ∨ Eventually p t := by
   simp only [Eventually, List.mem_append]
   grind
@@ -85,8 +95,8 @@ theorem Until.append {p q : Event → Prop} {s : List Event} (h : Until p q s) (
   exact ⟨before, e, after ++ t, by simp, hq, hp⟩
 
 /-- `Until` holds of a trace with an earlier part that meets `p`. -/
-theorem Until.prepend {p q : Event → Prop} {s t : List Event} (hs : Always p s)
-    (h : Until p q t) : Until p q (s ++ t) := by
+theorem Until.prepend {p q : Event → Prop} {s t : List Event} (hs : Always p s) (h : Until p q t) :
+    Until p q (s ++ t) := by
   obtain ⟨before, e, after, rfl, hq, hp⟩ := h
   exact ⟨s ++ before, e, after, by simp, hq, always_append.mpr ⟨hs, hp⟩⟩
 
@@ -111,25 +121,31 @@ structure Gives {R : Type} (inv : R → List Event → Prop) (P : List Event →
 /-! ## Past-time operators -/
 
 /-- The last event of the trace meets `p`. -/
-def Previously (p : Event → Prop) (trace : List Event) : Prop := ∃ e, trace.getLast? = some e ∧ p e
+def Previously (p : Event → Prop) (trace : List Event) : Prop :=
+  ∃ e, trace.getLast? = some e ∧ p e
 
 /-- Some event of the trace meets `q`, and every event after the last such meets `p`. -/
 def Since (p q : Event → Prop) (trace : List Event) : Prop :=
   ∃ before e after, trace = before ++ e :: after ∧ q e ∧ Always p after
 
 /-- The property `P` holds of every prefix of the trace. -/
-def Historically (P : List Event → Prop) (trace : List Event) : Prop := ∀ t, t <+: trace → P t
+def Historically (P : List Event → Prop) (trace : List Event) : Prop :=
+  ∀ t, t <+: trace → P t
 
-@[simp] theorem previously_nil (p : Event → Prop) : ¬Previously p [] := by simp [Previously]
+@[simp]
+theorem previously_nil (p : Event → Prop) : ¬Previously p [] := by simp [Previously]
 
-@[simp] theorem previously_append_single {p : Event → Prop} {t : List Event} {e : Event} :
+@[simp]
+theorem previously_append_single {p : Event → Prop} {t : List Event} {e : Event} :
     Previously p (t ++ [e]) ↔ p e := by simp [Previously]
 
-@[simp] theorem since_nil (p q : Event → Prop) : ¬Since p q [] := by simp [Since]
+@[simp]
+theorem since_nil (p q : Event → Prop) : ¬Since p q [] := by simp [Since]
 
 /-- `Since` after one more event: the event meets `q`, or `Since` held before and the event meets
 `p`. -/
-@[simp] theorem since_append_single {p q : Event → Prop} {t : List Event} {e : Event} :
+@[simp]
+theorem since_append_single {p q : Event → Prop} {t : List Event} {e : Event} :
     Since p q (t ++ [e]) ↔ q e ∨ (Since p q t ∧ p e) := by
   constructor
   · rintro ⟨before, e', after, split, hq, hp⟩
@@ -188,21 +204,26 @@ def run (m : Monitor σ α) (state : σ) : List α → Option σ
     | none => none
 
 /-- The monitor accepts the trace: it refuses none of its events. -/
-def Accepts (m : Monitor σ α) (trace : List α) : Prop := ∃ state, m.run m.start trace = some state
+def Accepts (m : Monitor σ α) (trace : List α) : Prop :=
+  ∃ state, m.run m.start trace = some state
 
 /-- The root `root` conforms to the monitor after the trace: the monitor, run on the trace from
 its start, reaches the state `view` gives the root. -/
 def Conforms {R : Type} (m : Monitor σ α) (view : R → σ) (root : R) (trace : List α) : Prop :=
   m.run m.start trace = some (view root)
 
-@[simp, grind =] theorem run_nil (m : Monitor σ α) (state : σ) : m.run state [] = some state := rfl
+@[simp, grind =]
+theorem run_nil (m : Monitor σ α) (state : σ) : m.run state [] = some state :=
+  rfl
 
-@[simp, grind =] theorem run_cons (m : Monitor σ α) (state : σ) (e : α) (rest : List α) :
+@[simp, grind =]
+theorem run_cons (m : Monitor σ α) (state : σ) (e : α) (rest : List α) :
     m.run state (e :: rest) = (m.step state e).bind (m.run · rest) := by
   simp only [run]
   cases m.step state e <;> rfl
 
-@[grind =] theorem run_append (m : Monitor σ α) (state : σ) (t u : List α) :
+@[grind =]
+theorem run_append (m : Monitor σ α) (state : σ) (t u : List α) :
     m.run state (t ++ u) = (m.run state t).bind (m.run · u) := by
   induction t generalizing state with
   | nil => rfl
@@ -218,12 +239,14 @@ theorem accepts_prefixClosed (m : Monitor σ α) : PrefixClosed m.Accepts := by
 
 /-- A root that conforms after a trace accepted by the monitor. -/
 theorem Conforms.accepts {R : Type} {m : Monitor σ α} {view : R → σ} {root : R} {t : List α}
-    (h : m.Conforms view root t) : m.Accepts t := ⟨view root, h⟩
+    (h : m.Conforms view root t) : m.Accepts t :=
+  ⟨view root, h⟩
 
 /-- A root conforms after the events of a first call, when the monitor runs on them from its
 start to the state of the root after the call. -/
 theorem Conforms.init {R : Type} {m : Monitor σ α} {view : R → σ} {root : R} {events : List α}
-    (h : m.run m.start events = some (view root)) : m.Conforms view root events := h
+    (h : m.run m.start events = some (view root)) : m.Conforms view root events :=
+  h
 
 /-- A step keeps conformance: when the root conforms after a trace and the monitor runs on the
 step's events from the root's state to the state of the root after the step, the new root
@@ -251,8 +274,9 @@ def comap {β : Type} (m : Monitor σ α) (letters : β → Option (List α)) : 
 /-- A run of a pulled-back monitor is a run of the monitor over the letters the trace stands
 for. -/
 theorem run_of_comap {β : Type} {m : Monitor σ α} {letters : β → Option (List α)} :
-    ∀ {state final : σ} {t : List β}, (m.comap letters).run state t = some final →
-      m.run state (t.filterMap letters).flatten = some final
+    ∀ {state final : σ} {t : List β},
+      (m.comap letters).run state t = some final →
+        m.run state (t.filterMap letters).flatten = some final
   | _, _, [], h => h
   | state, final, b :: rest, h => by
     -- the first letter stands for `word`, after which the rest runs from the state `word` reaches

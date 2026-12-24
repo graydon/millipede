@@ -31,29 +31,33 @@ def targetTys : List Ty → List Val → List Ty
   | _, _ => []
 
 private theorem targetTys_ref {ex : Bool} {t : Ty} {tys : List Ty} {v : Val} {vs : List Val} :
-    targetTys (.ref ex t :: tys) (v :: vs) = t :: targetTys tys vs := rfl
+    targetTys (.ref ex t :: tys) (v :: vs) = t :: targetTys tys vs :=
+  rfl
 
 private theorem targetTys_slice {ex : Bool} {e : Ty} {tys : List Ty} {elems : List Val}
     {vs : List Val} :
-    targetTys (.slice ex e :: tys) (.agg elems :: vs) =
-      .arr e elems.length :: targetTys tys vs := rfl
+    targetTys (.slice ex e :: tys) (.agg elems :: vs) = .arr e elems.length :: targetTys tys vs :=
+  rfl
 
 private theorem targetTys_cons_shift {t0 : Ty} {ts : List Ty} {tys : List Ty} {bound : Nat}
-    (found : ∀ k t, (t0 :: ts)[k]? = some t → tys[bound + k]? = some t)
-    (k : Nat) (t : Ty) (got : ts[k]? = some t) : tys[(bound + 1) + k]? = some t := by
+    (found : ∀ k t, (t0 :: ts)[k]? = some t → tys[bound + k]? = some t) (k : Nat) (t : Ty)
+    (got : ts[k]? = some t) : tys[(bound + 1) + k]? = some t := by
   simpa [Nat.add_assoc, Nat.add_comm 1] using found (k + 1) t (by simpa using got)
 
 /-- The cells a call starts its callee with are of their types: each target cell fits its type,
 which holds no reference, and each parameter is of its type in any store whose types hold the
 target types from level `next`. -/
-theorem entry_ok : ∀ {params : List Ty} {passed : List Val} {next : Nat} {entry : EntryCells},
-    Each PassedFits params passed → (∀ ty ∈ params, paramTyOk ty = true) →
-    entryCells params passed next = some entry →
-    Each (fun t v => Lower.Ty.holdsRef t = false ∧ Fits t v) (targetTys params passed)
-      entry.targets ∧
-    ∀ (tys : List Ty) (bound : Nat), (∀ k t, (targetTys params passed)[k]? = some t →
-      tys[next + k]? = some t) → next + (targetTys params passed).length ≤ bound →
-      Each (ValOk tys bound) params entry.params
+theorem entry_ok :
+    ∀ {params : List Ty} {passed : List Val} {next : Nat} {entry : EntryCells},
+      Each PassedFits params passed →
+        (∀ ty ∈ params, paramTyOk ty = true) →
+        entryCells params passed next = some entry →
+        Each (fun t v => Lower.Ty.holdsRef t = false ∧ Fits t v) (targetTys params passed)
+            entry.targets ∧
+          ∀ (tys : List Ty) (bound : Nat),
+            (∀ k t, (targetTys params passed)[k]? = some t → tys[next + k]? = some t) →
+              next + (targetTys params passed).length ≤ bound →
+              Each (ValOk tys bound) params entry.params
   | [], [], _, entry, _, _, made => by
     simp only [entryCells, Option.some.injEq] at made; subst made
     exact ⟨by simp [targetTys, Each], fun _ _ _ _ => by simp [Each]⟩
@@ -68,59 +72,105 @@ theorem entry_ok : ∀ {params : List Ty} {passed : List Val} {next : Nat} {entr
       obtain ⟨targets, params'⟩ := entry_ok each.2 restOk laterIs
       refine ⟨⟨⟨noRef, each.1⟩, targets⟩, fun tys bound found le => ?_⟩
       rw [targetTys_ref] at found le
-      exact ⟨.of_refOk ⟨noRef, by simp only [List.length_cons] at le ⊢; omega, target,
-        found 0 target rfl, by simp [Ty.select]⟩,
-        params' tys bound (targetTys_cons_shift found) (by simp only [List.length_cons] at le; omega)⟩
+      exact
+        ⟨.of_refOk
+            ⟨noRef, by
+              simp only [List.length_cons] at le ⊢; omega, target, found 0 target rfl, by
+              simp [Ty.select]⟩,
+          params' tys bound (targetTys_cons_shift found)
+            (by
+              simp only [List.length_cons] at le; omega)⟩
     | slice exclusive elem =>
       obtain ⟨elems, rfl, short, fits⟩ := each.1
       simp only [entryCells, Option.map_eq_some_iff] at made
       obtain ⟨later, laterIs, rfl⟩ := made
       have noRef : Lower.Ty.holdsRef elem = false := by simpa [paramTyOk] using tyOk
       obtain ⟨targets, params'⟩ := entry_ok each.2 restOk laterIs
-      refine ⟨⟨⟨by simpa [Lower.Ty.holdsRef] using noRef, fits⟩, targets⟩, fun tys bound found le => ?_⟩
+      refine
+        ⟨⟨⟨by simpa [Lower.Ty.holdsRef] using noRef, fits⟩, targets⟩, fun tys bound found le => ?_⟩
       rw [targetTys_slice] at found le
-      exact ⟨.of_refOk ⟨noRef, short, elems.length, by simp,
-        by simp only [List.length_cons] at le ⊢; omega, _, found 0 _ rfl, by simp [Ty.select]⟩,
-        params' tys bound (targetTys_cons_shift found) (by simp only [List.length_cons] at le; omega)⟩
+      exact
+        ⟨.of_refOk
+            ⟨noRef, short, elems.length, by simp, by
+              simp only [List.length_cons] at le ⊢; omega, _, found 0 _ rfl, by simp [Ty.select]⟩,
+          params' tys bound (targetTys_cons_shift found)
+            (by
+              simp only [List.length_cons] at le; omega)⟩
     | _ =>
       simp only [entryCells, Option.map_eq_some_iff] at made
       obtain ⟨later, laterIs, rfl⟩ := made
       obtain ⟨targets, params'⟩ := entry_ok each.2 restOk laterIs
-      exact ⟨targets, fun tys bound found le =>
-        ⟨.of_fits (by simpa [paramTyOk] using tyOk) each.1, params' tys bound found le⟩⟩
+      exact
+        ⟨targets, fun tys bound found le =>
+          ⟨.of_fits (by simpa [paramTyOk] using tyOk) each.1, params' tys bound found le⟩⟩
   | [], _ :: _, _, _, each, _, _ | _ :: _, [], _, _, each, _, _ => each.elim
 
 /-- The final values of the target cells, read back after the body, fit the exclusive parameters
 when the target cells from level `next` fit their types. -/
-theorem finals_fit {st : State} : ∀ {params : List Ty} {passed : List Val} {next : Nat}
-    {finals : List Val}, Each PassedFits params passed →
-    (∀ k t v, (targetTys params passed)[k]? = some t → st.cellAt (next + k) = some v → Fits t v) →
-    finalValues st params next = some finals → FinalsFit params passed finals
+theorem finals_fit {st : State} :
+    ∀ {params : List Ty} {passed : List Val} {next : Nat} {finals : List Val},
+      Each PassedFits params passed →
+        (∀ k t v,
+          (targetTys params passed)[k]? = some t → st.cellAt (next + k) = some v → Fits t v) →
+        finalValues st params next = some finals → FinalsFit params passed finals
   | [], [], _, finals, _, _, read => by
     simp only [finalValues, Option.some.injEq] at read; subst read; rfl
   | ty :: params, v :: passed, next, finals, each, fit, read => by
     simp only [finalValues, FinalsFit] at read ⊢
-    have later : ∀ shift fs, (∀ k t, (targetTys params passed)[k]? = some t →
-        (targetTys (ty :: params) (v :: passed))[k + shift]? = some t) →
-        finalValues st params (next + shift) = some fs → FinalsFit params passed fs :=
-      fun shift _ shifted read => finals_fit each.2 (fun k t w got cell => fit (k + shift) t w
-        (shifted k t got) (by rwa [Nat.add_assoc, Nat.add_comm shift] at cell)) read
+    have later :
+      ∀ shift fs,
+        (∀ k t,
+            (targetTys params passed)[k]? = some t →
+              (targetTys (ty :: params) (v :: passed))[k + shift]? = some t) →
+          finalValues st params (next + shift) = some fs → FinalsFit params passed fs :=
+      fun shift _ shifted read =>
+      finals_fit each.2
+        (fun k t w got cell =>
+          fit (k + shift) t w (shifted k t got)
+            (by rwa [Nat.add_assoc, Nat.add_comm shift] at cell))
+        read
     cases ty with
     | ref exclusive target =>
       simp only [Ty.isByRef, ↓reduceIte] at read
       cases exclusive <;> simp only [Ty.isExclusive, Bool.false_eq_true, ↓reduceIte] at read ⊢
-      · exact later 1 _ (fun k t got => by rw [targetTys_ref]; simpa using got) read
+      · exact
+          later 1 _
+            (fun k t got => by
+              rw [targetTys_ref]; simpa using got)
+            read
       · split at read <;> cases read
-        exact ⟨_, _, rfl, fit 0 target _ (by rw [targetTys_ref]; rfl) ‹_›,
-          later 1 _ (fun k t got => by rw [targetTys_ref]; simpa using got) ‹_›⟩
-    | slice exclusive elem =>
+        exact
+          ⟨_, _, rfl,
+            fit 0 target _
+              (by
+                rw [targetTys_ref]; rfl)
+              ‹_›,
+            later 1 _
+              (fun k t got => by
+                rw [targetTys_ref]; simpa using got)
+              ‹_›⟩
+    | slice exclusive
+      elem =>
       obtain ⟨elems, rfl, -, -⟩ := by simpa [PassedFits] using each.1
       simp only [Ty.isByRef, ↓reduceIte] at read
       cases exclusive <;> simp only [Ty.isExclusive, Bool.false_eq_true, ↓reduceIte] at read ⊢
-      · exact later 1 _ (fun k t got => by rw [targetTys_slice]; simpa using got) read
+      · exact
+          later 1 _
+            (fun k t got => by
+              rw [targetTys_slice]; simpa using got)
+            read
       · split at read <;> cases read
-        exact ⟨_, _, rfl, ⟨elems, rfl, fit 0 _ _ (by rw [targetTys_slice]; rfl) ‹_›⟩,
-          later 1 _ (fun k t got => by rw [targetTys_slice]; simpa using got) ‹_›⟩
+        exact
+          ⟨_, _, rfl,
+            ⟨elems, rfl,
+              fit 0 _ _
+                (by
+                  rw [targetTys_slice]; rfl)
+                ‹_›⟩,
+            later 1 _
+              (fun k t got => by
+                rw [targetTys_slice]; simpa using got)
+              ‹_›⟩
     | _ =>
       simp only [Ty.isByRef, Ty.isExclusive, Bool.false_eq_true, ↓reduceIte] at read ⊢
       exact later 0 _ (fun _ _ got => got) read
@@ -140,13 +190,13 @@ structure FnPremises (ctx : Ctx) (f : Fn) : Prop where
   /-- the functions it calls give back no reference when passed none -/
   calleesRefFree : ∀ sym ∈ f.body.callees, Inline.RefFree (ctx.env sym)
 
-theorem Each.get {rel : Ty → Val → Prop} : ∀ {tys : List Ty} {vs : List Val} {k : Nat} {t : Ty},
-    Each rel tys vs → tys[k]? = some t → ∃ v, vs[k]? = some v ∧ rel t v
+theorem Each.get {rel : Ty → Val → Prop} :
+    ∀ {tys : List Ty} {vs : List Val} {k : Nat} {t : Ty},
+      Each rel tys vs → tys[k]? = some t → ∃ v, vs[k]? = some v ∧ rel t v
   | _ :: _, _ :: _, 0, _, each, found => by
     simp only [List.getElem?_cons_zero, Option.some.injEq] at found; subst found
     exact ⟨_, rfl, each.1⟩
-  | _ :: _, _ :: _, k + 1, _, each, found => by
-    simpa using Each.get each.2 (by simpa using found)
+  | _ :: _, _ :: _, k + 1, _, each, found => by simpa using Each.get each.2 (by simpa using found)
   | [], _, _, _, _, found => by simp at found
   | _ :: _, [], _, _, each, _ => each.elim
 
@@ -154,7 +204,10 @@ theorem Each.get {rel : Ty → Val → Prop} : ∀ {tys : List Ty} {vs : List Va
 theorem PassedFits.refFree {ty : Ty} {v : Val} (fits : PassedFits ty v) :
     Borrow.NoAlias.refFree v = true := by
   cases ty <;> simp only [PassedFits] at fits
-  all_goals first | exact fits.refFree | (obtain ⟨_, -, -, fits⟩ := fits; exact fits.refFree)
+  all_goals
+    first
+    | exact fits.refFree
+    | (obtain ⟨_, -, -, fits⟩ := fits; exact fits.refFree)
 
 theorem Each.mem {rel : Ty → Val → Prop} {p : Val → Prop} (each_ : ∀ ty v, rel ty v → p v) :
     ∀ {tys : List Ty} {vs : List Val}, Each rel tys vs → ∀ v ∈ vs, p v
@@ -172,8 +225,8 @@ def entryCheck (f : Fn) : Check.Ctx :=
 `Check.fn` allows, its result type holds none, and its body has the result type, if any. -/
 theorem checked_fn {f : Fn} (checked : Check.fn .w64 (callSites f.body) f = .ok ()) :
     ((∀ ty ∈ f.sig.params, paramTyOk ty = true) ∧ Lower.Ty.holdsRef f.sig.result = false) ∧
-      ∃ tyB, Check.typeOf (entryCheck f) f.body = .ok tyB ∧
-        ∀ t, tyB = some t → t = f.sig.result := by
+      ∃ tyB,
+        Check.typeOf (entryCheck f) f.body = .ok tyB ∧ ∀ t, tyB = some t → t = f.sig.result := by
   unfold Check.fn at checked
   split at checked
   · cases checked
@@ -183,7 +236,9 @@ theorem checked_fn {f : Fn} (checked : Check.fn .w64 (callSites f.body) f = .ok 
     · cases checked
     · exact ⟨_, ‹_›, by simp⟩
     · split at checked
-      · exact ⟨_, ‹_›, fun _ h' => by cases h'; simpa using ‹(_ == f.sig.result) = true›⟩
+      · exact
+          ⟨_, ‹_›, fun _ h' => by
+            cases h'; simpa using ‹(_ == f.sig.result) = true›⟩
       · cases checked
 
 /-- What a checked function starts from: its entry store, target cells, and run facts. -/
@@ -192,44 +247,59 @@ theorem fn_entry_run {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) {passed 
     (entryIs : entryCells f.sig.params passed 0 = some entry) :
     let tys := targetTys f.sig.params passed ++ f.sig.params
     Each (fun t v => Lower.Ty.holdsRef t = false ∧ Fits t v) (targetTys f.sig.params passed)
-      entry.targets ∧
-    ∃ tyB, Check.typeOf (entryCheck f) f.body = .ok tyB ∧
-      (∀ t, tyB = some t → t = f.sig.result) ∧ Lower.Ty.holdsRef f.sig.result = false ∧
-      Run ctx ⟨entryCheck f, tys⟩ f.body
-        { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 } := by
+        entry.targets ∧
+      ∃ tyB,
+        Check.typeOf (entryCheck f) f.body = .ok tyB ∧
+          (∀ t, tyB = some t → t = f.sig.result) ∧
+          Lower.Ty.holdsRef f.sig.result = false ∧
+          Run ctx ⟨entryCheck f, tys⟩ f.body
+            { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 } := by
   have free := passedFit.mem fun _ _ fits => fits.refFree
   obtain ⟨⟨params, noRef⟩, tyB, typed, tyIs⟩ := checked_fn premises.checked
   obtain ⟨targets, paramsOk⟩ := entry_ok passedFit params entryIs
   let tys := targetTys f.sig.params passed ++ f.sig.params
   have len := (Borrow.NoAlias.entrySpec free entryIs).len
-  have store : StoreOk tys
-      { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 } := by
+  have store :
+    StoreOk tys { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 } := by
     refine ⟨by simp [tys, len, targets.length, Nat.add_comm], fun level t v found got => ?_⟩
     rw [Borrow.NoAlias.start_cellAt] at got
     by_cases below : level < entry.targets.length
     · rw [List.getElem?_append_left below] at got
-      rw [List.getElem?_append_left (by rw [← targets.length]; exact below)] at found
+      rw [List.getElem?_append_left
+          (by
+            rw [← targets.length]; exact below)] at found
       obtain ⟨_, got', noRef, fits⟩ := targets.get found
       rw [got] at got'; cases got'
       exact .of_fits noRef fits
     · rw [List.getElem?_append_right (by omega)] at got
-      rw [List.getElem?_append_right (by rw [← targets.length]; omega)] at found
-      obtain ⟨_, got', ok⟩ := (paramsOk tys level (fun k t got => by
-        rw [Nat.zero_add, List.getElem?_append_left (List.getElem?_eq_some_iff.mp got).1]
-        exact got) (by rw [← targets.length]; omega)).get found
+      rw [List.getElem?_append_right
+          (by
+            rw [← targets.length]; omega)] at found
+      obtain ⟨_, got', ok⟩ :=
+        (paramsOk tys level
+              (fun k t got => by
+                rw [Nat.zero_add, List.getElem?_append_left (List.getElem?_eq_some_iff.mp got).1]
+                exact got)
+              (by
+                rw [← targets.length]; omega)).get
+          found
       rw [← targets.length, got] at got'; cases got'
       exact ok
-  have ok : Scope.Ok ⟨entryCheck f, tys⟩ _ := ⟨rfl, ⟨targetTys f.sig.params passed, by
-    simp [tys, entryCheck, Function.comp_def]⟩, store⟩
-  refine ⟨targets, tyB, typed, tyIs, noRef, premises.width, ok, noRef, fun visit member =>
-    Borrow.NoAlias.valueNoEscape ctx (callSites f.body) f passed world
-      ⟨by rw [premises.width]; exact premises.checked, by rw [premises.width]; exact premises.borrowed,
-        free, premises.calleesRefFree⟩ visit (by simp [Borrow.NoAlias.fnVisits, entryIs, member]),
-    premises.calls⟩
+  have ok : Scope.Ok ⟨entryCheck f, tys⟩ _ :=
+    ⟨rfl, ⟨targetTys f.sig.params passed, by simp [tys, entryCheck, Function.comp_def]⟩, store⟩
+  refine
+    ⟨targets, tyB, typed, tyIs, noRef, premises.width, ok, noRef, fun visit member =>
+      Borrow.NoAlias.valueNoEscape ctx (callSites f.body) f passed world
+        ⟨by
+          rw [premises.width]; exact premises.checked, by
+          rw [premises.width]; exact premises.borrowed, free, premises.calleesRefFree⟩
+        visit (by simp [Borrow.NoAlias.fnVisits, entryIs, member]),
+      premises.calls⟩
 
 /-- **A checked function gives back what fits its signature** when it is passed what fits it and
 the functions it calls do the same. -/
-theorem fn_fits {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) : MeaningFits f.sig (f.meaning ctx) := by
+theorem fn_fits {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) :
+    MeaningFits f.sig (f.meaning ctx) := by
   intro passed world r passedFit called
   simp only [Fn.meaning] at called
   split at called <;> (try cases called)
@@ -242,11 +312,17 @@ theorem fn_fits {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) : MeaningFits
   obtain ⟨storeOut, post⟩ := exp_ok ctx f.body _ _ tyB out run typed evalBody
   refine ⟨?_, finals_fit passedFit (fun k t v found cell => ?_) finalsIs⟩
   · rcases out with ⟨signal, st⟩
-    cases signal <;> simp only [Signal.result, reduceCtorEq, Option.some.injEq] at resultIs post <;> subst resultIs
-    · obtain ⟨t, rfl, valOk⟩ := post; cases tyIs t rfl; exact (valOk (localTyOk_of_noRef noRef)).fits noRef
+    cases signal <;> simp only [Signal.result, reduceCtorEq, Option.some.injEq] at resultIs post <;>
+      subst resultIs
+    · obtain ⟨t, rfl, valOk⟩ := post; cases tyIs t rfl;
+      exact (valOk (localTyOk_of_noRef noRef)).fits noRef
     · exact post
   · obtain ⟨_, -, noRef, -⟩ := targets.get found
-    exact (storeOut.cells k t v (by rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1]; exact found)
-      (by simpa using cell)).fits noRef
+    exact
+      (storeOut.cells k t v
+            (by
+              rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1]; exact found)
+            (by simpa using cell)).fits
+        noRef
 
 end Millipede.TypeSound

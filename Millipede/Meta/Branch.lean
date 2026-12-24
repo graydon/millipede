@@ -31,11 +31,11 @@ of the arms. -/
 def armCtors (matcher : Name) (info : MatcherInfo) : MetaM (Array (Option Name)) := do
   let ci ← getConstInfo matcher
   forallBoundedTelescope ci.type (some info.arity) fun xs _ => do
-    let alts := xs[info.numParams + 1 + info.numDiscrs:].toArray
-    alts.mapM fun alt => do
-      forallTelescope (← inferType alt) fun _ body => do
-        let .const c _ := body.appArg!.getAppFn | return none
-        return if (← getEnv).find? c matches some (.ctorInfo _) then some c else none
+      let alts := xs[info.numParams + 1 + info.numDiscrs:].toArray
+      alts.mapM fun alt => do
+          forallTelescope (← inferType alt) fun _ body => do
+              let .const c _ := body.appArg!.getAppFn | return none
+              return if (← getEnv).find? c matches some (.ctorInfo _) then some c else none
 
 /-- The last part of the name `n`, as a branch's name spells it. -/
 def short (n : Name) : String :=
@@ -62,7 +62,8 @@ partial def binderOf? (e : Expr) : Option Nat :=
   | .bvar i => some i
   | .proj _ _ b => binderOf? b
   | .mdata _ b => binderOf? b
-  | _ => match e.getAppFnArgs with
+  | _ =>
+    match e.getAppFnArgs with
     | (``Prod.fst, #[_, _, b]) | (``Prod.snd, #[_, _, b]) => binderOf? b
     | _ => none
 
@@ -79,37 +80,46 @@ def arm (α : Expr) (name : String) (x : Expr) : Expr :=
 /-- `body` under its first `n` binders wrapped by `f`, which takes the number of binders. -/
 def under (n : Nat) (f : Nat → Expr → Expr) (body : Expr) : Option Expr :=
   go n 0 body
-where
-  go : Nat → Nat → Expr → Option Expr
+where go : Nat → Nat → Expr → Option Expr
     | 0, k, b => some (f k b)
-    | n + 1, k, .lam x t b bi => do return .lam x t (← go n (k + 1) b) bi
+    | n + 1, k, .lam x t b bi => do
+      return .lam x t (← go n (k + 1) b) bi
     | _, _, _ => none
 
 /-- What the traversal keeps: the constructors of the arms of each matcher it met. -/
-abbrev LabelM := StateT (Std.HashMap Name (Array (Option Name))) MetaM
+abbrev LabelM :=
+  StateT (Std.HashMap Name (Array (Option Name))) MetaM
 
 /-- The constructors of the arms of `matcher`, computed once. -/
 def ctorsOf (matcher : Name) (info : MatcherInfo) : LabelM (Array (Option Name)) := do
-  if let some cs := (← get)[matcher]? then return cs
+  if let some cs := (← get)[matcher]? then
+    return cs
   let cs ← armCtors matcher info
   modify (·.insert matcher cs)
   return cs
 
 /-- `e` with each branch named. `callees` holds, for each binder around `e`, innermost first, the
 callee whose result it binds, if it binds one. -/
-partial def visit (env : Environment) (callees : List (Option String)) (e : Expr) : LabelM Expr := do
+partial def visit (env : Environment) (callees : List (Option String)) (e : Expr) : LabelM Expr :=
+  do
   match e with
-  | .lam n t b bi => return .lam n t (← visit env (none :: callees) b) bi
+  | .lam n t b bi =>
+    return .lam n t (← visit env (none :: callees) b) bi
   | .letE n t v b nd =>
     return .letE n t (← visit env callees v) (← visit env (none :: callees) b) nd
-  | .mdata d b => return .mdata d (← visit env callees b)
-  | .proj s i b => return .proj s i (← visit env callees b)
+  | .mdata d b =>
+    return .mdata d (← visit env callees b)
+  | .proj s i b =>
+    return .proj s i (← visit env callees b)
   | .app .. =>
     if let some (x, k) := bind? e then
       let x' ← visit env callees x
-      let k' ← match k with
-        | .lam n t b bi => pure (.lam n t (← visit env (calleeOf env x :: callees) b) bi)
-        | _ => visit env callees k
+      let k' ←
+        match k with
+        | .lam n t b bi =>
+          pure (.lam n t (← visit env (calleeOf env x :: callees) b) bi)
+        | _ =>
+          visit env callees k
       return mkApp2 e.appFn!.appFn! x' k'
     match e.getAppFnArgs with
     | (``ite, #[ty, c, inst, t, f]) =>
@@ -119,9 +129,12 @@ partial def visit (env : Environment) (callees : List (Option String)) (e : Expr
       match optionArg? ty, c.getAppFnArgs with
       | some α, (``Eq, #[_, _, .const ``Bool.true _]) =>
         return mkApp5 e.getAppFn ty c inst (arm α "then" t) (arm α "else" f)
-      | _, _ => return mkApp5 e.getAppFn ty c inst t f
-    | _ => visitMatch env callees e
-  | _ => return e
+      | _, _ =>
+        return mkApp5 e.getAppFn ty c inst t f
+    | _ =>
+      visitMatch env callees e
+  | _ =>
+    return e
 where
   /-- An application, with the arms of a `match` named when it is one. -/
   visitMatch (env : Environment) (callees : List (Option String)) (e : Expr) : LabelM Expr := do
@@ -130,17 +143,20 @@ where
     let plain := mkAppN (← visit env callees f) args
     let .const matcher _ := f | return plain
     let some info ← getMatcherInfo? matcher | return plain
-    unless info.numAlts ≥ 2 && info.numDiscrs == 1 && args.size ≥ info.arity do return plain
+    unless info.numAlts ≥ 2 && info.numDiscrs == 1 && args.size ≥ info.arity do
+      return plain
     -- the result of each arm is the motive's, which does not depend on the value matched
     let .lam _ _ result _ := args[info.numParams]! | return plain
-    if result.hasLooseBVar 0 then return plain
+    if result.hasLooseBVar 0 then
+      return plain
     let some α := optionArg? (result.lowerLooseBVars 1 1) | return plain
     let callee := (binderOf? args[info.numParams + 1]!).bind fun i => (callees[i]?).join
     let ctors ← ctorsOf matcher info
     let mut args := args
     for k in [0:info.numAlts] do
       let some (some c) := ctors[k]? | continue
-      let name := match callee with
+      let name :=
+        match callee with
         | some g => s!"{g}_{short c}"
         | none => short c
       let alt := info.altInfos[k]!

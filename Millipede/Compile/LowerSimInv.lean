@@ -130,8 +130,7 @@ mutual
 /-- The bytes of a value of a type with padding zero, where a reference is the address
 `refAddr` gives its path, or `none` when the value is not of the type. It is `Ty.encode` on every
 type that holds no reference. A slice has no bytes, because it lives only in slots. -/
-def Ty.encodeIn (width : Width) (homeOf : Path → Option PathHome) :
-    Ty → Val → Option (List UInt8)
+def Ty.encodeIn (width : Width) (homeOf : Path → Option PathHome) : Ty → Val → Option (List UInt8)
   | .unit, v =>
     match v with
     | .unit => some []
@@ -177,7 +176,7 @@ def TyList.encodeFieldsIn (width : Width) (homeOf : Path → Option PathHome) :
     | v :: rest =>
       let start := Layout.roundUp offset (t.align width)
       match Ty.encodeIn width homeOf t v,
-          TyList.encodeFieldsIn width homeOf ts rest (start + t.size width) with
+        TyList.encodeFieldsIn width homeOf ts rest (start + t.size width) with
       | some here, some later => some (Layout.zeros (start - offset) ++ here ++ later)
       | _, _ => none
     | [] => none
@@ -203,10 +202,14 @@ its first element and its length, where the slice's array is a place of an array
 least `start + len` elements of type `elem`, writable when the slice is exclusive. -/
 def SliceHolds (width : Width) (homeOf : Path → Option PathHome) (fst : Flat.State width.bits)
     (n : Nat) (exclusive : Bool) (elem : Ty) (array : Path) (start len : Nat) : Prop :=
-  ∃ home count, homeOf array = some home ∧ home.ty = .arr elem count ∧ start + len ≤ count ∧
-    (!exclusive || home.writable) = true ∧ len < 2 ^ width.bits ∧
-    fst.frame.slots n = BitVec.ofNat width.bits (home.addr + start * elem.size width) ∧
-    fst.frame.slots (n + 1) = BitVec.ofNat width.bits len
+  ∃ home count,
+    homeOf array = some home ∧
+      home.ty = .arr elem count ∧
+      start + len ≤ count ∧
+      (!exclusive || home.writable) = true ∧
+      len < 2 ^ width.bits ∧
+      fst.frame.slots n = BitVec.ofNat width.bits (home.addr + start * elem.size width) ∧
+      fst.frame.slots (n + 1) = BitVec.ofNat width.bits len
 
 /-- Whether the Flat state `fst` holds the value `v` of a cell: `()` in a cell of type `Unit`,
 which lives nowhere, a word in its slot, a slice's address and length in its two slots, or the
@@ -224,8 +227,8 @@ def Holds (width : Width) (homeOf : Path → Option PathHome) (fst : Flat.State 
       SliceHolds width homeOf fst n exclusive elem array start len
     | _, _ => False
   | .mem addr =>
-    ∃ bytes, Ty.encodeIn width homeOf cell.ty v = some bytes ∧
-      fst.mem.readBytes addr bytes.length = bytes
+    ∃ bytes,
+      Ty.encodeIn width homeOf cell.ty v = some bytes ∧ fst.mem.readBytes addr bytes.length = bytes
 
 /-! ## One run of a lowered function -/
 
@@ -272,9 +275,12 @@ def Cell.span (width : Width) (cell : Cell) : Option Span :=
 
 /-- Two cells in memory share no byte when either may be written. -/
 def CellsApart (width : Width) (cells : List Cell) : Prop :=
-  ∀ i j : Nat, i ≠ j → ∀ s t : Span, (cells[i]?.bind (Cell.span width)) = some s →
-    (cells[j]?.bind (Cell.span width)) = some t → (s.exclusive || t.exclusive) = true →
-    s.disjoint t = true
+  ∀ i j : Nat,
+    i ≠ j →
+      ∀ s t : Span,
+        (cells[i]?.bind (Cell.span width)) = some s →
+          (cells[j]?.bind (Cell.span width)) = some t →
+          (s.exclusive || t.exclusive) = true → s.disjoint t = true
 
 /-- The slot of the hidden result pointer, when the function returns its result through one. -/
 def hiddenSlots (scope : Scope) : List Nat :=
@@ -302,38 +308,44 @@ structure RunOk {width : Width} (run : Run width) : Prop where
   /-- the data block ends below `2 ^ bits` -/
   blockEnd : run.dataAddr + run.dataBytes ≤ 2 ^ width.bits
   /-- the targets' cells lie outside the free stack -/
-  targets : ∀ c ∈ run.targets, ∀ s, c.span width = some s → ∀ a, s.contains a = true →
-    run.free a = false
+  targets :
+    ∀ c ∈ run.targets, ∀ s, c.span width = some s → ∀ a, s.contains a = true → run.free a = false
 
 /-- Where a scope's cells lie in a Flat state's memory: each cell's span ends below `2 ^ bits`
 and is readable, and a cell the code may write is writable and lies where the run may write.
 This is proof-only evidence. -/
 def SpansOk {width : Width} (run : Run width) (scope : Scope) (mem : Memory) : Prop :=
-  ∀ c ∈ cellsOf run scope, ∀ s, c.span width = some s →
-    s.addr + s.len ≤ 2 ^ width.bits ∧ mem.readable s.addr s.len = true ∧
-      (c.writable = true → mem.writable s.addr s.len = true ∧
-        ∀ a, s.contains a = true → run.mayWrite a)
+  ∀ c ∈ cellsOf run scope,
+    ∀ s,
+      c.span width = some s →
+        s.addr + s.len ≤ 2 ^ width.bits ∧
+          mem.readable s.addr s.len = true ∧
+          (c.writable = true →
+            mem.writable s.addr s.len = true ∧ ∀ a, s.contains a = true → run.mayWrite a)
 
 /-- The hidden result buffer of a function that returns `bytes` bytes through one: it ends below
 `2 ^ bits`, is writable, lies in exclusive spans outside the free stack, and shares no byte with
 a cell. This is proof-only evidence. -/
 def HiddenOk {width : Width} (run : Run width) (scope : Scope) (mem : Memory) : Prop :=
-  ∀ bytes, scope.result = .hidden bytes →
-    run.hidden + bytes ≤ 2 ^ width.bits ∧ mem.writable run.hidden bytes = true ∧
-    (∀ a, run.hidden ≤ a → a < run.hidden + bytes →
-      run.free a = false ∧ ∃ span ∈ run.spans, span.exclusive = true ∧ span.contains a = true) ∧
-    ∀ c ∈ cellsOf run scope, ∀ s, c.span width = some s →
-      s.disjoint ⟨run.hidden, bytes, true⟩ = true
+  ∀ bytes,
+    scope.result = .hidden bytes →
+      run.hidden + bytes ≤ 2 ^ width.bits ∧
+        mem.writable run.hidden bytes = true ∧
+        (∀ a,
+          run.hidden ≤ a →
+            a < run.hidden + bytes →
+            run.free a = false ∧
+              ∃ span ∈ run.spans, span.exclusive = true ∧ span.contains a = true) ∧
+        ∀ c ∈ cellsOf run scope,
+          ∀ s, c.span width = some s → s.disjoint ⟨run.hidden, bytes, true⟩ = true
 
 /-- The cells of a scope lie in storage allocated before the allocation state `alloc`: their
 slots and the hidden pointer's are below its first free slot, and the variables' bytes are below
 the top of its data block, which is at most the data block's size so far. This is proof-only
 evidence. -/
-structure Allocated {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) :
-    Prop where
+structure Allocated {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) : Prop where
   /-- the cells' slots are below the first free slot and not the hidden pointer's -/
-  slots : ∀ n ∈ (cellsOf run scope).flatMap Cell.slots,
-    n < alloc.nextSlot ∧ n ∉ hiddenSlots scope
+  slots : ∀ n ∈ (cellsOf run scope).flatMap Cell.slots, n < alloc.nextSlot ∧ n ∉ hiddenSlots scope
   /-- the hidden pointer's slot is below the first free slot -/
   hidden : ∀ n ∈ hiddenSlots scope, n < alloc.nextSlot
   /-- the variables' bytes in the data block lie below its top -/
@@ -344,16 +356,18 @@ structure Allocated {width : Width} (run : Run width) (scope : Scope) (alloc : A
 /-- The relation between a Core state and a Flat state at a point of a lowered body whose
 variables are `scope.vars`, lowered with allocation state `alloc`. This is proof-only
 evidence. -/
-structure Inv {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
-    (st : Core.State) (fst : Flat.State width.bits) : Prop where
+structure Inv {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (st : Core.State)
+    (fst : Flat.State width.bits) : Prop where
   /-- what holds of the run -/
   runOk : RunOk run
   /-- the scope has the target's width -/
   scopeWidth : scope.width = width
   /-- every cell holds its Core value -/
-  cells : st.cells.length = (cellsOf run scope).length ∧
-    ∀ (i : Nat) cell v, (cellsOf run scope)[i]? = some cell → st.cells[i]? = some v →
-      Holds width (homeIn run scope) fst cell v
+  cells :
+    st.cells.length = (cellsOf run scope).length ∧
+      ∀ (i : Nat) cell v,
+        (cellsOf run scope)[i]? = some cell →
+          st.cells[i]? = some v → Holds width (homeIn run scope) fst cell v
   /-- the cells' slots are distinct -/
   slots : ((cellsOf run scope).flatMap Cell.slots).Nodup
   /-- the cells lie in allocated storage -/
@@ -369,9 +383,11 @@ structure Inv {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
   /-- the regions are the caller's and the data block's -/
   regions : fst.mem.regions = frameRegion run.dataAddr run.dataBytes :: run.entry.regions
   /-- outside the free stack and the exclusive spans, memory is the caller's -/
-  untouched : ∀ a, run.free a = false →
-    (∀ span ∈ run.spans, span.exclusive → span.contains a = false) →
-    fst.mem.bytes a = run.entry.bytes a
+  untouched :
+    ∀ a,
+      run.free a = false →
+        (∀ span ∈ run.spans, span.exclusive → span.contains a = false) →
+        fst.mem.bytes a = run.entry.bytes a
   /-- the events are Core's -/
   world : fst.world = st.world
   /-- the hidden pointer's slot holds the hidden buffer's address -/
@@ -404,10 +420,12 @@ slice, memory for anything but a slice. -/
 def destFits (ty : Ty) : Dest → Bool
   | .none => true
   | .slot _ => Ty.isWord ty
-  | .pair _ => match ty with
+  | .pair _ =>
+    match ty with
     | .slice _ _ => true
     | _ => false
-  | .mem _ _ => match ty with
+  | .mem _ _ =>
+    match ty with
     | .slice _ _ => false
     | _ => true
 
@@ -424,12 +442,17 @@ structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Allo
   the data block -/
   fresh :
     (∀ n ∈ destSlots dest, (∀ cell ∈ cellsOf run scope, n ∉ cell.slots)) ∧
-    (∀ cell, destCell fst ty dest = some cell → ∀ s, cell.span width = some s → 0 < s.len →
-      run.dataAddr ≤ s.addr ∧ s.addr + s.len ≤ run.dataAddr + alloc.dataTop ∧
-      ∀ c ∈ cellsOf run scope, ∀ t, c.span width = some t → s.disjoint t)
+      (∀ cell,
+        destCell fst ty dest = some cell →
+          ∀ s,
+            cell.span width = some s →
+              0 < s.len →
+              run.dataAddr ≤ s.addr ∧
+                s.addr + s.len ≤ run.dataAddr + alloc.dataTop ∧
+                ∀ c ∈ cellsOf run scope, ∀ t, c.span width = some t → s.disjoint t)
   /-- the address of bytes in memory is the slot's number plus the offset, with no wrap -/
-  noWrap : ∀ a o, dest = .mem a o → 0 < ty.size width →
-    (fst.frame.slots a).toNat + o < 2 ^ width.bits
+  noWrap :
+    ∀ a o, dest = .mem a o → 0 < ty.size width → (fst.frame.slots a).toNat + o < 2 ^ width.bits
 
 /-! ## Finishing a term -/
 
@@ -437,8 +460,7 @@ structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Allo
 `resultRepresents` says for the function's result class. -/
 def Returns {width : Width} (run : Run width) (scope : Scope) (v : Val)
     (vals : List (Word width.bits)) (mem : Memory) : Prop :=
-  resultRepresents width scope.result scope.resultTy v [run.hidden] (vals.map (·.toNat)) mem =
-    true
+  resultRepresents width scope.result scope.resultTy v [run.hidden] (vals.map (·.toNat)) mem = true
 
 /-- The slots a destination is written through. -/
 def destWrites : Dest → List Nat
@@ -455,15 +477,22 @@ structure Keeps {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc
     (dest : Dest) (fst₀ fst : Flat.State width.bits) : Prop where
   /-- the slots of no writable cell but a reference's and not of the destination keep their
   words -/
-  slots : ∀ n, n < alloc.nextSlot →
-    (∀ c ∈ cellsOf run scope, n ∈ c.slots → c.isRef = true ∨ c.writable = false) →
-    n ∉ destWrites dest → fst.frame.slots n = fst₀.frame.slots n
+  slots :
+    ∀ n,
+      n < alloc.nextSlot →
+        (∀ c ∈ cellsOf run scope, n ∈ c.slots → c.isRef = true ∨ c.writable = false) →
+        n ∉ destWrites dest → fst.frame.slots n = fst₀.frame.slots n
   /-- the bytes of the data block of no cell and not of the destination keep their values -/
-  bytes : ∀ a, run.dataAddr ≤ a → a < run.dataAddr + alloc.dataTop →
-    (∀ c ∈ cellsOf run scope, ∀ s, c.span width = some s → s.contains a = false) →
-    (∀ t cell, ty = some t → destCell fst₀ t dest = some cell →
-      ∀ s, cell.span width = some s → s.contains a = false) →
-    fst.mem.bytes a = fst₀.mem.bytes a
+  bytes :
+    ∀ a,
+      run.dataAddr ≤ a →
+        a < run.dataAddr + alloc.dataTop →
+        (∀ c ∈ cellsOf run scope, ∀ s, c.span width = some s → s.contains a = false) →
+        (∀ t cell,
+          ty = some t →
+            destCell fst₀ t dest = some cell →
+            ∀ s, cell.span width = some s → s.contains a = false) →
+        fst.mem.bytes a = fst₀.mem.bytes a
 
 /-- How the Flat code of a term of type `ty`, whose value goes to `dest`, run from `fst₀`,
 finishes when the Core term finishes with `out`: normally with the value at the destination,
@@ -475,20 +504,20 @@ def Finish {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (ty
     Flat.Outcome width.bits → Prop
   | .normal fst =>
     Keeps run scope alloc ty dest fst₀ fst ∧
-    match out.signal with
-    | .normal v =>
-      (∃ t, ty = some t ∧ (t = .unit → v = .unit)) ∧
-      Inv run scope alloc out.state fst ∧
-        ∀ t cell, ty = some t → destCell fst t dest = some cell →
-          Holds width (homeIn run scope) fst cell v
-    | _ => False
+      match out.signal with
+      | .normal v =>
+        (∃ t, ty = some t ∧ (t = .unit → v = .unit)) ∧
+          Inv run scope alloc out.state fst ∧
+          ∀ t cell,
+            ty = some t →
+              destCell fst t dest = some cell → Holds width (homeIn run scope) fst cell v
+      | _ => False
   | .branch depth fst =>
     Keeps run scope alloc ty dest fst₀ fst ∧
       (out.signal = .brk ∧ depth = 2 ∨ out.signal = .cont ∧ depth = 0) ∧
       Inv run scope alloc out.state fst
   | .ret vals fst =>
-    ∃ v, out.signal = .ret v ∧ Returns run scope v vals fst.mem ∧
-      Inv run scope alloc out.state fst
+    ∃ v, out.signal = .ret v ∧ Returns run scope v vals fst.mem ∧ Inv run scope alloc out.state fst
   | _ => False
 
 /-! ## The simulation of one term -/
@@ -505,14 +534,16 @@ structure Callees {width : Width} (run : Run width) (e : Exp) : Prop where
   fns : EnvRealises width (calleeFree run) (callSites e) run.core.env run.flat.env
   /-- the C functions realise Core's extern calls of them, up to the bytes above a narrow
   result -/
-  externs : ∀ sym sig, (sym, sig) ∈ externSites e →
-    RealisesC width (calleeFree run) sig
-      (fun vals world => run.core.callExtern (.cfn sym) sig vals world)
-      fun world words mem out =>
-        run.flat.env sym world (words.map (BitVec.ofNat width.bits)) mem = some out
+  externs :
+    ∀ sym sig,
+      (sym, sig) ∈ externSites e →
+        RealisesC width (calleeFree run) sig
+          (fun vals world => run.core.callExtern (.cfn sym) sig vals world)
+          fun world words mem out =>
+          run.flat.env sym world (words.map (BitVec.ofNat width.bits)) mem = some out
   /-- the target's model of each system call agrees with Core's -/
-  syscalls : ∀ number sig, (number, sig) ∈ syscallSites e →
-    SyscallAgrees width run.flat.syscalls number sig
+  syscalls :
+    ∀ number sig, (number, sig) ∈ syscallSites e → SyscallAgrees width run.flat.syscalls number sig
   /-- the system calls are answered by Core's oracle -/
   oracle : run.flat.oracle = run.core.oracle
 
@@ -596,9 +627,10 @@ def ExpSim (width : Width) (e : Exp) : Prop :=
   ∀ (run : Run width) (low : Lowered) (chk : Checked) (st : Core.State)
     (fst : Flat.State width.bits) (out : Core.Outcome),
     Before run low chk e st fst →
-    e.eval run.core st = some out →
-    ∃ fuel, Finish run low.scope low.before chk.ty low.dest fst out
-      (Flat.exec run.flat fuel low.code fst)
+      e.eval run.core st = some out →
+      ∃ fuel,
+        Finish run low.scope low.before chk.ty low.dest fst out
+          (Flat.exec run.flat fuel low.code fst)
 
 /-- Every arm of a list simulates. -/
 def ArmsSim (width : Width) : ExpList → Prop

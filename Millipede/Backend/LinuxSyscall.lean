@@ -95,6 +95,7 @@ def performService {R : Type} {wordBits : Nat} (spec : SyscallSpec) (oracle : Or
 when the number is not modelled, a register it reads is undefined or a buffer is not accessible. -/
 def SyscallAbi.perform {R : Type} {wordBits : Nat} (abi : SyscallAbi R) (spec : SyscallSpec)
     (oracle : Oracle) (machine : SyscallMachine R wordBits) : Option (SyscallEffect wordBits) := do
-  performService spec oracle machine abi.argRegs (← abi.canonical (← machine.regs abi.numberReg).toNat)
+  performService spec oracle machine abi.argRegs
+      (← abi.canonical (← machine.regs abi.numberReg).toNat)
 
 end Millipede.Backend

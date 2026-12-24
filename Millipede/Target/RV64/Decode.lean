@@ -16,25 +16,41 @@ namespace Millipede.RV64
 open Millipede.Backend (readWord)
 
 /-- The register with a five-bit field. -/
-def Reg.ofBits (field : BitVec 5) : Reg := Reg.ofNum field.toNat
+def Reg.ofBits (field : BitVec 5) : Reg :=
+  Reg.ofNum field.toNat
 
 /-- The `rd` field. -/
-def rdOf (word : BitVec 32) : BitVec 5 := word.extractLsb' 7 5
+def rdOf (word : BitVec 32) : BitVec 5 :=
+  word.extractLsb' 7 5
+
 /-- The `rs1` field. -/
-def rs1Of (word : BitVec 32) : BitVec 5 := word.extractLsb' 15 5
+def rs1Of (word : BitVec 32) : BitVec 5 :=
+  word.extractLsb' 15 5
+
 /-- The `rs2` field. -/
-def rs2Of (word : BitVec 32) : BitVec 5 := word.extractLsb' 20 5
+def rs2Of (word : BitVec 32) : BitVec 5 :=
+  word.extractLsb' 20 5
+
 /-- The immediate of shape I. -/
-def iImmOf (word : BitVec 32) : BitVec 12 := word.extractLsb' 20 12
+def iImmOf (word : BitVec 32) : BitVec 12 :=
+  word.extractLsb' 20 12
+
 /-- The amount of a shift. -/
-def shamtOf (word : BitVec 32) : BitVec 6 := word.extractLsb' 20 6
+def shamtOf (word : BitVec 32) : BitVec 6 :=
+  word.extractLsb' 20 6
+
 /-- The immediate of shape U. -/
-def uImmOf (word : BitVec 32) : BitVec 20 := word.extractLsb' 12 20
+def uImmOf (word : BitVec 32) : BitVec 20 :=
+  word.extractLsb' 12 20
+
 /-- The immediate of shape S, gathered from bits 25 to 31 and 7 to 11. -/
-def sImmOf (word : BitVec 32) : BitVec 12 := word.extractLsb' 25 7 ++ word.extractLsb' 7 5
+def sImmOf (word : BitVec 32) : BitVec 12 :=
+  word.extractLsb' 25 7 ++ word.extractLsb' 7 5
+
 /-- The offset in halfwords of shape B, gathered from bits 31, 7, 25 to 30 and 8 to 11. -/
 def bImmOf (word : BitVec 32) : BitVec 12 :=
   word.extractLsb' 31 1 ++ word.extractLsb' 7 1 ++ word.extractLsb' 25 6 ++ word.extractLsb' 8 4
+
 /-- The offset in halfwords of shape J, gathered from bits 31, 12 to 19, 20 and 21 to 30. -/
 def jImmOf (word : BitVec 32) : BitVec 20 :=
   word.extractLsb' 31 1 ++ word.extractLsb' 12 8 ++ word.extractLsb' 20 1 ++ word.extractLsb' 21 10

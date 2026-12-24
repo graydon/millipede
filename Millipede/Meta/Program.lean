@@ -60,12 +60,12 @@ namespace Millipede.Meta
 
 open Millipede.Core
 
-private theorem mapM_range_admits {α : Type} {f : Nat → Option α} {xs : List α} {p : α → Bool} {n : Nat}
-    (hf : ∀ i v, f i = some v → p v = true)
-    (hm : (List.range n).mapM f = some xs) :
+private theorem mapM_range_admits {α : Type} {f : Nat → Option α} {xs : List α} {p : α → Bool}
+    {n : Nat} (hf : ∀ i v, f i = some v → p v = true) (hm : (List.range n).mapM f = some xs) :
     xs.length == n ∧ xs.all p = true := by
-  suffices h : ∀ (is : List Nat) (ys : List α), is.mapM f = some ys →
-      ys.length = is.length ∧ ys.all p = true by
+  suffices h :
+    ∀ (is : List Nat) (ys : List α), is.mapM f = some ys → ys.length = is.length ∧ ys.all p = true
+    by
     have ⟨hlen, hall⟩ := h (List.range n) xs hm
     exact ⟨by simp [hlen], hall⟩
   intro is
@@ -116,31 +116,42 @@ theorem tyDecode_admits (width : Width) :
   | .slots elem len, bs, v, h => by
     simp only [Ty.decode, Option.map_eq_some_iff] at h
     rcases h with ⟨cells, hc, rfl⟩
-    have hcell : ∀ i c,
+    have hcell :
+      ∀ i c,
         Layout.slotCellOfBytes width (Ty.shape width elem) (Ty.decode width elem)
-          (Layout.window bs
-            (i * (Layout.enumShape width (Layout.slotPayloads (Ty.shape width elem))).size)
-            (Layout.enumShape width (Layout.slotPayloads (Ty.shape width elem))).size) = some c →
-        Val.isSlotCell (Ty.admits width elem) c = true := by
+              (Layout.window bs
+                (i * (Layout.enumShape width (Layout.slotPayloads (Ty.shape width elem))).size)
+                (Layout.enumShape width (Layout.slotPayloads (Ty.shape width elem))).size) =
+            some c →
+          Val.isSlotCell (Ty.admits width elem) c = true := by
       intro i c hc'
-      let cell := Layout.window bs
-        (i * (Layout.enumShape width (Layout.slotPayloads (Ty.shape width elem))).size)
-        (Layout.enumShape width (Layout.slotPayloads (Ty.shape width elem))).size
-      change (match Layout.bytesToNat (cell.take width.bytes) with
-        | 0 => some (.enum 0 .unit)
-        | 1 => (Ty.decode width elem
-            (cell.drop (Layout.payloadOffset width (Layout.slotPayloads (Ty.shape width elem))))).map
-            (.enum 1)
-        | _ => none) = some c at hc'
+      let cell :=
+        Layout.window bs
+          (i * (Layout.enumShape width (Layout.slotPayloads (Ty.shape width elem))).size)
+          (Layout.enumShape width (Layout.slotPayloads (Ty.shape width elem))).size
+      change
+        (match Layout.bytesToNat (cell.take width.bytes) with
+          | 0 => some (.enum 0 .unit)
+          | 1 =>
+            (Ty.decode width elem
+                  (cell.drop
+                    (Layout.payloadOffset width (Layout.slotPayloads (Ty.shape width elem))))).map
+              (.enum 1)
+          | _ => none) =
+          some c at hc'
       cases hb : Layout.bytesToNat (cell.take width.bytes) with
-      | zero => rw [hb] at hc'; cases hc'; rfl
+      | zero =>
+        rw [hb] at hc'; cases hc'; rfl
       | succ b =>
         rw [hb] at hc'
         cases b with
         | zero =>
-          cases hd : Ty.decode width elem
-              (cell.drop (Layout.payloadOffset width (Layout.slotPayloads (Ty.shape width elem)))) with
-          | none => rw [hd] at hc'; cases hc'
+          cases hd :
+            Ty.decode width elem
+              (cell.drop
+                (Layout.payloadOffset width (Layout.slotPayloads (Ty.shape width elem)))) with
+          | none =>
+            rw [hd] at hc'; cases hc'
           | some e =>
             rw [hd] at hc'
             cases hc'
@@ -149,7 +160,6 @@ theorem tyDecode_admits (width : Width) :
         | succ _ => cases hc'
     have ⟨hlen, hall⟩ := mapM_range_admits hcell hc
     simp [Ty.admits, hlen, hall]
-
 /-- Every field value decoded by `Core.TyList.decodeFields` is admitted by its field type. -/
 theorem tyListDecodeFields_admits (width : Width) :
     ∀ (fs : TyList) (bs : List UInt8) (off : Nat) (vs : List Val),
@@ -157,25 +167,29 @@ theorem tyListDecodeFields_admits (width : Width) :
   | .nil, bs, off, vs, h => by
     cases h; rfl
   | .cons t ts, bs, off, vs, h => by
-    change (match Ty.decode width t
-        (Layout.window bs (Layout.roundUp off (Ty.align width t)) (Ty.size width t)),
-        TyList.decodeFields width ts bs
-          (Layout.roundUp off (Ty.align width t) + Ty.size width t) with
-      | some v, some vs' => some (v :: vs')
-      | _, _ => none) = some vs at h
-    cases h1 : Ty.decode width t
-        (Layout.window bs (Layout.roundUp off (Ty.align width t)) (Ty.size width t)) <;>
+    change
+      (match
+          Ty.decode width t
+            (Layout.window bs (Layout.roundUp off (Ty.align width t)) (Ty.size width t)),
+          TyList.decodeFields width ts bs
+            (Layout.roundUp off (Ty.align width t) + Ty.size width t) with
+        | some v, some vs' => some (v :: vs')
+        | _, _ => none) =
+        some vs at h
+    cases h1 :
+        Ty.decode width t
+          (Layout.window bs (Layout.roundUp off (Ty.align width t)) (Ty.size width t)) <;>
       rw [h1] at h
     · cases h
-    · cases h2 : TyList.decodeFields width ts bs
-          (Layout.roundUp off (Ty.align width t) + Ty.size width t) <;>
+    · cases h2 :
+          TyList.decodeFields width ts bs
+            (Layout.roundUp off (Ty.align width t) + Ty.size width t) <;>
         rw [h2] at h
       · cases h
       · cases h
         change (Ty.admits width t _ && TyList.admitsAll width ts _) = true
         rw [tyDecode_admits width t _ _ h1, tyListDecodeFields_admits width ts bs _ _ h2]
         rfl
-
 /-- A tagged payload decoded by `Core.TyList.decodeAt` is admitted at that variant's type. -/
 theorem tyListDecodeAt_admits (width : Width) :
     ∀ (alts : TyList) (tag : Nat) (bs : List UInt8) (v : Val),
@@ -195,8 +209,8 @@ end
 of type `α` via `Data.toVal`. This is a proof obligation. -/
 class DataSurj (α : Type) [Data α] : Prop where
   /-- witness a Lean value `a : α` whose encoding equals an admitted Core value `v` -/
-  surj : ∀ {width : Width} {v : Val},
-    Ty.admits width (Data.ty α) v = true → ∃ a : α, Data.toVal a = v
+  surj :
+    ∀ {width : Width} {v : Val}, Ty.admits width (Data.ty α) v = true → ∃ a : α, Data.toVal a = v
 
 instance : DataSurj Unit where
   surj {width v} h := by
@@ -206,9 +220,9 @@ instance : DataSurj Unit where
 instance : DataSurj Bool where
   surj {width v} h := by
     cases v with
-    | scalar s n =>
-      simp only [Data.ty, Ty.bool, Ty.admits, Bool.and_eq_true, beq_iff_eq,
-        decide_eq_true_eq] at h
+    | scalar s
+      n =>
+      simp only [Data.ty, Ty.bool, Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
       rcases h with ⟨rfl, hlt⟩
       simp only [Scalar.size] at hlt
       rcases (by omega : n = 0 ∨ n = 1) with rfl | rfl
@@ -219,7 +233,8 @@ instance : DataSurj Bool where
 instance : DataSurj UInt8 where
   surj {width v} h := by
     cases v with
-    | scalar s n =>
+    | scalar s
+      n =>
       simp only [Data.ty, Ty.u8, Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
       rcases h with ⟨rfl, hlt⟩
       simp only [Scalar.size] at hlt
@@ -229,7 +244,8 @@ instance : DataSurj UInt8 where
 instance : DataSurj UInt32 where
   surj {width v} h := by
     cases v with
-    | scalar s n =>
+    | scalar s
+      n =>
       simp only [Data.ty, Ty.u32, Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
       rcases h with ⟨rfl, hlt⟩
       simp only [Scalar.size] at hlt
@@ -239,7 +255,8 @@ instance : DataSurj UInt32 where
 instance : DataSurj UInt64 where
   surj {width v} h := by
     cases v with
-    | scalar s n =>
+    | scalar s
+      n =>
       simp only [Data.ty, Ty.u64, Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
       rcases h with ⟨rfl, hlt⟩
       simp only [Scalar.size] at hlt
@@ -249,7 +266,8 @@ instance : DataSurj UInt64 where
 instance : DataSurj Int32 where
   surj {width v} h := by
     cases v with
-    | scalar s n =>
+    | scalar s
+      n =>
       simp only [Data.ty, Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
       rcases h with ⟨rfl, hlt⟩
       simp only [Scalar.size] at hlt
@@ -259,19 +277,21 @@ instance : DataSurj Int32 where
 instance : DataSurj Int64 where
   surj {width v} h := by
     cases v with
-    | scalar s n =>
+    | scalar s
+      n =>
       simp only [Data.ty, Ty.i64, Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
       rcases h with ⟨rfl, hlt⟩
       simp only [Scalar.size] at hlt
-      exact ⟨Int64.ofBitVec (BitVec.ofNat 64 n), by simp [Data.toVal, Val.i64, Nat.mod_eq_of_lt hlt]⟩
+      exact
+        ⟨Int64.ofBitVec (BitVec.ofNat 64 n), by simp [Data.toVal, Val.i64, Nat.mod_eq_of_lt hlt]⟩
     | _ => simp [Data.ty, Ty.i64, Ty.admits] at h
 
 instance : DataSurj usize where
   surj {width v} h := by
     cases v with
-    | scalar s n =>
-      simp only [Data.ty, Ty.usize, Ty.admits, Bool.and_eq_true, beq_iff_eq,
-        decide_eq_true_eq] at h
+    | scalar s
+      n =>
+      simp only [Data.ty, Ty.usize, Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
       rcases h with ⟨rfl, _⟩
       exact ⟨n, rfl⟩
     | _ => simp [Data.ty, Ty.usize, Ty.admits] at h
@@ -285,29 +305,42 @@ instance {α β : Type} [Data α] [Data β] [DataSurj α] [DataSurj β] : DataSu
       · change false = true at h; cases h
       · change (Ty.admits width (Data.ty α) a && false) = true at h
         rw [Bool.and_false] at h; cases h
-      · change (Ty.admits width (Data.ty α) a && (Ty.admits width (Data.ty β) b && true)) = true at h
+      · change
+          (Ty.admits width (Data.ty α) a && (Ty.admits width (Data.ty β) b && true)) = true at h
         rw [Bool.and_eq_true, Bool.and_true] at h
         obtain ⟨xa, ha⟩ := DataSurj.surj h.1
         obtain ⟨xb, hb⟩ := DataSurj.surj h.2
         exact ⟨(xa, xb), by simp [Data.toVal, ha, hb]⟩
-      · change (Ty.admits width (Data.ty α) a && (Ty.admits width (Data.ty β) b && false)) = true at h
+      · change
+          (Ty.admits width (Data.ty α) a && (Ty.admits width (Data.ty β) b && false)) = true at h
         simp only [Bool.and_false] at h; cases h
     | _ => simp [Data.ty, Ty.admits] at h
 
 /-- Surjectivity of `Vector.toList.map Data.toVal` over admitted Core element lists. -/
 theorem vec_surj {α : Type} [Data α] [DataSurj α] {width : Width} :
     ∀ {n : Nat} {vs : List Val},
-      vs.length = n → vs.all (Ty.admits width (Data.ty α)) = true →
-      ∃ xs : Vector α n, xs.toList.map Data.toVal = vs
+      vs.length = n →
+        vs.all (Ty.admits width (Data.ty α)) = true →
+        ∃ xs : Vector α n, xs.toList.map Data.toVal = vs
   | 0, [], _, _ => ⟨#v[], rfl⟩
   | 0, _ :: _, hlen, _ => by simp at hlen
   | n + 1, [], hlen, _ => by simp at hlen
   | n + 1, v :: vs, hlen, hall => by
     simp only [List.all_cons, Bool.and_eq_true] at hall
     obtain ⟨x, hx⟩ := DataSurj.surj hall.1
-    obtain ⟨xs, hxs⟩ := vec_surj (n := n) (by simp at hlen; omega) hall.2
-    refine ⟨⟨#[x] ++ xs.toArray, by simp; omega⟩, ?_⟩
-    have hlist : (⟨#[x] ++ xs.toArray, by simp; omega⟩ : Vector α (n + 1)).toList =
+    obtain ⟨xs, hxs⟩ :=
+      vec_surj (n := n)
+        (by
+          simp at hlen; omega)
+        hall.2
+    refine
+      ⟨⟨#[x] ++ xs.toArray, by
+          simp; omega⟩,
+        ?_⟩
+    have hlist :
+      (⟨#[x] ++ xs.toArray, by
+              simp; omega⟩ :
+            Vector α (n + 1)).toList =
         x :: xs.toList := by
       simp [Vector.toList]
     rw [hlist, List.map_cons, hx, hxs]
@@ -338,16 +371,18 @@ instance {ε α : Type} [Data ε] [Data α] [DataSurj ε] [DataSurj α] : DataSu
 /-- When no public symbol of `pub` has prefix `pref`, any member `sym` of `pub` fails
 `hasCharPrefix pref`. -/
 theorem not_hasCharPrefix_of_mem_all {pub : List String} {pref sym : String}
-    (nonePref : (pub.all fun s => !hasCharPrefix pref s) = true)
-    (hmem : pub.contains sym = true) : (!hasCharPrefix pref sym) = true := by
+    (nonePref : (pub.all fun s => !hasCharPrefix pref s) = true) (hmem : pub.contains sym = true) :
+    (!hasCharPrefix pref sym) = true := by
   rw [List.all_eq_true] at nonePref
   exact nonePref sym (List.contains_iff_mem.mp hmem)
 
 /-- A string matching prefix `p` fails `hasCharPrefix q` when `p` and `q` differ within their
 shared byte length. -/
 theorem not_hasCharPrefix_of_disjoint {p q sym : String}
-    (disjoint : ((strBytes p).take (min (strBytes p).length (strBytes q).length) !=
-      (strBytes q).take (min (strBytes p).length (strBytes q).length)) = true)
+    (disjoint :
+      ((strBytes p).take (min (strBytes p).length (strBytes q).length) !=
+          (strBytes q).take (min (strBytes p).length (strBytes q).length)) =
+        true)
     (hp : hasCharPrefix p sym = true) : (!hasCharPrefix q sym) = true := by
   rw [Bool.not_eq_true', Bool.eq_false_iff]
   intro hq
@@ -359,8 +394,7 @@ def coreInvariant {R : Type} [Data R] (inv : R → Prop) (root : Val) : Prop :=
 
 /-- Every initial Core value decoded by `Link.ProgramEntry.rootStart` is admitted by `entry.root`. -/
 theorem rootStart_admits {width : Width} {entry : Link.ProgramEntry} {v : Val}
-    (h : Link.ProgramEntry.rootStart width entry = some v) :
-    Ty.admits width entry.root v = true :=
+    (h : Link.ProgramEntry.rootStart width entry = some v) : Ty.admits width entry.root v = true :=
   tyDecode_admits width entry.root _ v h
 
 /-- Establish `Link.SourceObligations.initRequires` from root surjectivity and `initPre`. -/
@@ -368,8 +402,7 @@ theorem initRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [
     {contracts : String → Contract} {initPre : R → Prop}
     (surj : ∀ (w : Width) (v : Val), Ty.admits w entry.root v = true → ∃ r : R, Data.toVal r = v)
     (hReq : ∀ r : R, initPre r → (contracts entry.init).requires width [Data.toVal r])
-    (hPre : ∀ r : R, initPre r)
-    {root : Val} (hStart : entry.rootStart width = some root) :
+    (hPre : ∀ r : R, initPre r) {root : Val} (hStart : entry.rootStart width = some root) :
     Ty.admits width entry.root root = true ∧ (contracts entry.init).requires width [root] := by
   have hadm := rootStart_admits hStart
   obtain ⟨r, hr⟩ := surj width root hadm
@@ -379,28 +412,30 @@ theorem initRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [
 theorem stepRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [Data R]
     {contracts : String → Contract} {inv stepPre : R → Prop}
     (hReq : ∀ r : R, stepPre r → (contracts entry.step).requires width [Data.toVal r])
-    (hPre : ∀ r : R, inv r → stepPre r)
-    {root : Val} (hInv : coreInvariant inv root) :
+    (hPre : ∀ r : R, inv r → stepPre r) {root : Val} (hInv : coreInvariant inv root) :
     (contracts entry.step).requires width [root] := by
   rcases hInv with ⟨r, rfl, hr⟩
   exact hReq r (hPre r hr)
 
 /-- Establish `Link.SourceObligations.initEstablishes` for a pure `init` function. -/
-theorem initEstablishes_pure {width : Width} {exits : ExternCall → Bool}
-    {entry : Link.ProgramEntry} {R : Type} [Data R] {contracts : String → Contract}
-    {inv initPre : R → Prop} {initFn : R → Option (Unit × R)}
+theorem initEstablishes_pure {width : Width} {exits : ExternCall → Bool} {entry : Link.ProgramEntry}
+    {R : Type} [Data R] {contracts : String → Contract} {inv initPre : R → Prop}
+    {initFn : R → Option (Unit × R)}
     (surj : ∀ (w : Width) (v : Val), Ty.admits w entry.root v = true → ∃ r : R, Data.toVal r = v)
-    (hPre : ∀ r : R, initPre r)
-    (hSpec : ∀ r : R, initPre r → ∃ res, initFn r = some res)
-    (hEns : ∀ {root : Val} {world : World} {res : CallResult},
-      (contracts entry.init).ensures width [root] world res →
-      ∀ (r : R), [root] = [Data.toVal r] → ∀ p, initFn r = some p →
-        res = { result := Data.toVal p.fst, finals := [Data.toVal p.snd], world := world })
-    (hEst : ∀ r p, initFn r = some p → inv p.2)
-    {root root' : Val} {world : World} {r : CallResult}
+    (hPre : ∀ r : R, initPre r) (hSpec : ∀ r : R, initPre r → ∃ res, initFn r = some res)
+    (hEns :
+      ∀ {root : Val} {world : World} {res : CallResult},
+        (contracts entry.init).ensures width [root] world res →
+          ∀ (r : R),
+            [root] = [Data.toVal r] →
+              ∀ p,
+                initFn r = some p →
+                  res =
+                    { result := Data.toVal p.fst, finals := [Data.toVal p.snd], world := world })
+    (hEst : ∀ r p, initFn r = some p → inv p.2) {root root' : Val} {world : World} {r : CallResult}
     (hStart : entry.rootStart width = some root)
-    (hens : (contracts entry.init).ensures width [root] world r)
-    (hfin : r.finals = [root']) (_ : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
+    (hens : (contracts entry.init).ensures width [root] world r) (hfin : r.finals = [root'])
+    (_ : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
     coreInvariant inv root' := by
   obtain ⟨r0, hr0⟩ := surj width root (rootStart_admits hStart)
   obtain ⟨p, hp⟩ := hSpec r0 (hPre r0)
@@ -410,20 +445,23 @@ theorem initEstablishes_pure {width : Width} {exits : ExternCall → Bool}
   exact ⟨p.2, hfin.symm, hEst r0 p hp⟩
 
 /-- Establish `Link.SourceObligations.stepPreserves` for a pure `step` function. -/
-theorem stepPreserves_pure {width : Width} {exits : ExternCall → Bool}
-    {entry : Link.ProgramEntry} {R : Type} [Data R] {contracts : String → Contract}
-    {inv stepPre : R → Prop} {stepFn : R → Option (Unit × R)}
-    (hPre : ∀ r : R, inv r → stepPre r)
+theorem stepPreserves_pure {width : Width} {exits : ExternCall → Bool} {entry : Link.ProgramEntry}
+    {R : Type} [Data R] {contracts : String → Contract} {inv stepPre : R → Prop}
+    {stepFn : R → Option (Unit × R)} (hPre : ∀ r : R, inv r → stepPre r)
     (hSpec : ∀ r : R, stepPre r → ∃ res, stepFn r = some res)
-    (hEns : ∀ {root : Val} {world : World} {res : CallResult},
-      (contracts entry.step).ensures width [root] world res →
-      ∀ (r : R), [root] = [Data.toVal r] → ∀ p, stepFn r = some p →
-        res = { result := Data.toVal p.fst, finals := [Data.toVal p.snd], world := world })
-    (hStep : ∀ r p, inv r → stepFn r = some p → inv p.2)
-    {root root' : Val} {world : World} {r : CallResult}
-    (hInv : coreInvariant inv root)
-    (hens : (contracts entry.step).ensures width [root] world r)
-    (hfin : r.finals = [root']) (_ : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
+    (hEns :
+      ∀ {root : Val} {world : World} {res : CallResult},
+        (contracts entry.step).ensures width [root] world res →
+          ∀ (r : R),
+            [root] = [Data.toVal r] →
+              ∀ p,
+                stepFn r = some p →
+                  res =
+                    { result := Data.toVal p.fst, finals := [Data.toVal p.snd], world := world })
+    (hStep : ∀ r p, inv r → stepFn r = some p → inv p.2) {root root' : Val} {world : World}
+    {r : CallResult} (hInv : coreInvariant inv root)
+    (hens : (contracts entry.step).ensures width [root] world r) (hfin : r.finals = [root'])
+    (_ : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
     coreInvariant inv root' := by
   rcases hInv with ⟨r0, rfl, hr0⟩
   obtain ⟨p, hp⟩ := hSpec r0 (hPre r0 hr0)
@@ -438,64 +476,69 @@ theorem initEstablishes_effect {width : Width} {exits : ExternCall → Bool}
     {inv initPre : R → Prop} {initPost : R → Unit → R → World → List Event → Width → Prop}
     (surj : ∀ (w : Width) (v : Val), Ty.admits w entry.root v = true → ∃ r : R, Data.toVal r = v)
     (hPre : ∀ r : R, initPre r)
-    (hEns : ∀ {root : Val} {world : World} {res : CallResult},
-      (contracts entry.init).ensures width [root] world res →
-      ∀ (r : R), [root] = [Data.toVal r] → initPre r →
-        ∃ (b : Unit × R) (events : List Event),
-          (Data.toVal b.fst, [Data.toVal b.snd]) = (res.result, res.finals) ∧
-          res.world = world ++ events ∧ initPost r b.fst b.snd world events width)
-    (hEst : ∀ r r' world events, initPre r → initPost r () r' world events width →
-      (Link.Reactor.cutAtExit exits events).snd = false → inv r')
-    {root root' : Val} {world : World} {r : CallResult}
-    (hStart : entry.rootStart width = some root)
-    (hens : (contracts entry.init).ensures width [root] world r)
-    (hfin : r.finals = [root']) (hcont : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
+    (hEns :
+      ∀ {root : Val} {world : World} {res : CallResult},
+        (contracts entry.init).ensures width [root] world res →
+          ∀ (r : R),
+            [root] = [Data.toVal r] →
+              initPre r →
+              ∃ (b : Unit × R) (events : List Event),
+                (Data.toVal b.fst, [Data.toVal b.snd]) = (res.result, res.finals) ∧
+                  res.world = world ++ events ∧ initPost r b.fst b.snd world events width)
+    (hEst :
+      ∀ r r' world events,
+        initPre r →
+          initPost r () r' world events width →
+          (Link.Reactor.cutAtExit exits events).snd = false → inv r')
+    {root root' : Val} {world : World} {r : CallResult} (hStart : entry.rootStart width = some root)
+    (hens : (contracts entry.init).ensures width [root] world r) (hfin : r.finals = [root'])
+    (hcont : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
     coreInvariant inv root' := by
   obtain ⟨r0, hr0⟩ := surj width root (rootStart_admits hStart)
   obtain ⟨b, events, henc, hworld, hpost⟩ := hEns hens r0 (by rw [hr0]) (hPre r0)
   have hfin' : [Data.toVal b.snd] = [root'] := (Prod.mk.inj henc).2.trans hfin
   simp only [List.cons.injEq, and_true] at hfin'
-  have hcont' : (Link.Reactor.cutAtExit exits events).snd = false := by
-    simpa [hworld] using hcont
+  have hcont' : (Link.Reactor.cutAtExit exits events).snd = false := by simpa [hworld] using hcont
   rcases b with ⟨⟨⟩, r1⟩
   exact ⟨r1, hfin'.symm, hEst r0 r1 world events (hPre r0) hpost hcont'⟩
 
 /-- Establish `Link.SourceObligations.stepPreserves` for an effectful `step` function. -/
-theorem stepPreserves_effect {width : Width} {exits : ExternCall → Bool}
-    {entry : Link.ProgramEntry} {R : Type} [Data R] {contracts : String → Contract}
-    {inv stepPre : R → Prop} {stepPost : R → Unit → R → World → List Event → Width → Prop}
+theorem stepPreserves_effect {width : Width} {exits : ExternCall → Bool} {entry : Link.ProgramEntry}
+    {R : Type} [Data R] {contracts : String → Contract} {inv stepPre : R → Prop}
+    {stepPost : R → Unit → R → World → List Event → Width → Prop}
     (hPre : ∀ r : R, inv r → stepPre r)
-    (hEns : ∀ {root : Val} {world : World} {res : CallResult},
-      (contracts entry.step).ensures width [root] world res →
-      ∀ (r : R), [root] = [Data.toVal r] → stepPre r →
-        ∃ (b : Unit × R) (events : List Event),
-          (Data.toVal b.fst, [Data.toVal b.snd]) = (res.result, res.finals) ∧
-          res.world = world ++ events ∧ stepPost r b.fst b.snd world events width)
-    (hStep : ∀ r r' world events, inv r → stepPost r () r' world events width →
-      (Link.Reactor.cutAtExit exits events).snd = false → inv r')
-    {root root' : Val} {world : World} {r : CallResult}
-    (hInv : coreInvariant inv root)
-    (hens : (contracts entry.step).ensures width [root] world r)
-    (hfin : r.finals = [root']) (hcont : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
+    (hEns :
+      ∀ {root : Val} {world : World} {res : CallResult},
+        (contracts entry.step).ensures width [root] world res →
+          ∀ (r : R),
+            [root] = [Data.toVal r] →
+              stepPre r →
+              ∃ (b : Unit × R) (events : List Event),
+                (Data.toVal b.fst, [Data.toVal b.snd]) = (res.result, res.finals) ∧
+                  res.world = world ++ events ∧ stepPost r b.fst b.snd world events width)
+    (hStep :
+      ∀ r r' world events,
+        inv r →
+          stepPost r () r' world events width →
+          (Link.Reactor.cutAtExit exits events).snd = false → inv r')
+    {root root' : Val} {world : World} {r : CallResult} (hInv : coreInvariant inv root)
+    (hens : (contracts entry.step).ensures width [root] world r) (hfin : r.finals = [root'])
+    (hcont : (Link.Reactor.cutAtExit exits (r.world.drop world.length)).2 = false) :
     coreInvariant inv root' := by
   rcases hInv with ⟨r0, rfl, hr0⟩
   obtain ⟨b, events, henc, hworld, hpost⟩ := hEns hens r0 rfl (hPre r0 hr0)
   have hfin' : [Data.toVal b.snd] = [root'] := (Prod.mk.inj henc).2.trans hfin
   simp only [List.cons.injEq, and_true] at hfin'
-  have hcont' : (Link.Reactor.cutAtExit exits events).snd = false := by
-    simpa [hworld] using hcont
+  have hcont' : (Link.Reactor.cutAtExit exits events).snd = false := by simpa [hworld] using hcont
   rcases b with ⟨⟨⟩, r1⟩
   exact ⟨r1, hfin'.symm, hStep r0 r1 world events hr0 hpost hcont'⟩
 
 /-- Unfold `Core.Ty.admits` on a struct value `Core.Val.agg`. -/
 theorem admits_struct_agg {width : Width} {fields : TyList} {linear : Bool} {vs : List Val} :
-    Ty.admits width (.struct fields linear) (.agg vs) = TyList.admitsAll width fields vs := by
-  rfl
+    Ty.admits width (.struct fields linear) (.agg vs) = TyList.admitsAll width fields vs := by rfl
 
 /-- Unfold `Core.TyList.admitsAll` at `nil` and `[]`. -/
-theorem admitsAll_nil {width : Width} :
-    TyList.admitsAll width .nil [] = true := by
-  rfl
+theorem admitsAll_nil {width : Width} : TyList.admitsAll width .nil [] = true := by rfl
 
 /-- Unfold `Core.TyList.admitsAll` at `cons` and `::`. -/
 theorem admitsAll_cons {width : Width} {t : Ty} {ts : TyList} {v : Val} {vs : List Val} :
@@ -512,13 +555,11 @@ theorem admits_enum_val {width : Width} {payloads : TyList} {linear : Bool} {tag
 
 /-- Unfold `Core.TyList.admitsAt` at tag `0`. -/
 theorem admitsAt_cons_zero {width : Width} {t : Ty} {ts : TyList} {v : Val} :
-    TyList.admitsAt width (.cons t ts) 0 v = Ty.admits width t v := by
-  rfl
+    TyList.admitsAt width (.cons t ts) 0 v = Ty.admits width t v := by rfl
 
 /-- Unfold `Core.TyList.admitsAt` at tag `k + 1`. -/
 theorem admitsAt_cons_succ {width : Width} {t : Ty} {ts : TyList} {k : Nat} {v : Val} :
-    TyList.admitsAt width (.cons t ts) (k + 1) v = TyList.admitsAt width ts k v := by
-  rfl
+    TyList.admitsAt width (.cons t ts) (k + 1) v = TyList.admitsAt width ts k v := by rfl
 
 open Std.WP in
 /-- Extract the result existence witness from a `Triple` specification and precondition. -/
@@ -573,20 +614,26 @@ def defineExternContract (decl : FnDecl) (contract : Term) : CommandElabM Unit :
     throwErrorAt contract "the result of an extern with a contract is a word, a byte or `Unit`"
   let name := decl.name
   liftTermElabM do
-    let post ← elabContract (decl.params ++ [(`result, decl.result)]) (some contract)
-    addMpDef (name ++ `Post) (← inferType post) post (expose := true)
+      let post ← elabContract (decl.params ++ [(`result, decl.result)]) (some contract)
+      addMpDef (name ++ `Post) (← inferType post) post (expose := true)
   let ys := (Array.range decl.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
-  let binders ← (ys.zip decl.params.toArray).mapM fun (y, (_, ty)) => do
-    `(bracketedBinder| ($y : $(← liftTermElabM ty.lean)))
+  let binders ←
+    (ys.zip decl.params.toArray).mapM fun (y, (_, ty)) => do
+        `(bracketedBinder| ($y : $(← liftTermElabM ty.lean)))
   let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
   let resultTy ← liftTermElabM decl.result.lean
-  let value ← `(Millipede.Effect.Answers $(← externNameTerm decl.callee)
-    $(mkCIdent (name ++ `sig)) (fun (__mp_v : $resultTy) => Millipede.Data.toVal __mp_v)
-    (fun (__mp_passed : List Millipede.Core.Val) (__mp_b : $resultTy) => ∀ $binders*,
-      __mp_passed = [$vals,*] → $(mkCIdent (name ++ `Post)) $ys* __mp_b))
+  let value ←
+    `(Millipede.Effect.Answers $(← externNameTerm decl.callee) $(mkCIdent (name ++ `sig))
+          (fun (__mp_v : $resultTy) => Millipede.Data.toVal __mp_v)
+          (fun (__mp_passed : List Millipede.Core.Val) (__mp_b : $resultTy) =>
+            ∀ $binders *,__mp_passed= [ $vals,*] → $(mkCIdent (name ++ `Post)) $ys* __mp_b))
   let ty ← `(Millipede.Event → Prop)
-  elabGenerated (← `(public def $(rootIdent (name ++ `Assumption)) : $ty := $value))
-    [name ++ `Assumption]
+  elabGenerated
+      (←
+        `(
+public def $(rootIdent (name ++ `Assumption)) : $ty :=
+$value))
+      [name ++ `Assumption]
   checkGenerated (name ++ `Assumption) #[] value ty
 
 /-- The contracts of the externs that a program whose functions have the effect classes `reached`
@@ -596,17 +643,23 @@ declarations of `init` and `step`, so an imported extern that no code of the pro
 no assumption, and a step of class `stdio` reaches an extern of class `stdio.in`. -/
 def externContracts (env : Environment) (reached : List Name) : List FnDecl :=
   (declExt.getState env).toList.filterMap fun (n, info) =>
-    if info.extern?.isSome && env.contains (n ++ `Assumption) &&
-        info.effects.any (fun c => reached.any (·.isPrefixOf c)) then some info else none
+    if
+        info.extern?.isSome && env.contains (n ++ `Assumption) &&
+          info.effects.any (fun c => reached.any (·.isPrefixOf c)) then
+      some info
+    else none
 
 /-- The ledger's entry of an extern's contract: the extern and the statement of `f.Post`. -/
 def ledgerContract (info : FnDecl) : CommandElabM Ledger.ExternContract := do
-  let what := match info.extern? with
+  let what :=
+    match info.extern? with
     | some (.syscall n) => s!"system call {n}"
     | _ => info.sym
   let some (.defnInfo post) := (← getEnv).find? (info.name ++ `Post)
     | throwError "the contract `{info.name ++ `Post}` is not visible"
-  let statement ← liftTermElabM do return toString (← ppExpr post.value)
+  let statement ←
+    liftTermElabM do
+        return toString (← ppExpr post.value)
   return { callee := s!"{what} ({info.name})", statement }
 
 /-- Register the extern that `stx` declares. An extern that declares no classes has the class of
@@ -688,12 +741,11 @@ structure DeclaredProgram where
 /-- The programs declared in this module and its imports, by name. A program is its entry and
 the names of its units, so publishing it publishes no body. An importer keeps a program only from
 the module that declares it. -/
-initialize programExt : SimplePersistentEnvExtension (Name × DeclaredProgram)
-    (NameMap DeclaredProgram) ←
-  registerOwnedExtension {
-    addEntryFn := fun m (n, p) => m.insert n p
-    addImportedFn := fun _ => {}
-  } fun env m (n, _) => definedIn env m n
+initialize programExt :
+  SimplePersistentEnvExtension (Name × DeclaredProgram) (NameMap DeclaredProgram) ←
+  registerOwnedExtension
+      { addEntryFn := fun m (n, p) => m.insert n p
+        addImportedFn := fun _ => {} } fun env m (n, _) => definedIn env m n
 
 /-- The list of modules whose units a program links. -/
 syntax mpUnits := &" units " "[" ident,* "]"
@@ -723,14 +775,13 @@ syntax mpTarget := &" target " str
 
 /-- `mp build p "path"` links the program `p` and writes the executable at `path`, the object of
 its entry at `path.entry.o`, and the object of its `i`th instance at `path.inst<i>.o`. `mp build p "path" c ["sys.o"]` links the C objects first, and `mp build p "path" target "aarch64-linux"` builds for the target named, x86-64 Linux by default. -/
-syntax (name := mpBuild) "mp " "build " ident str (mpCObjects)? (mpUnproved)? (mpTarget)? :
-  command
+syntax (name := mpBuild) "mp " "build " ident str (mpCObjects)? (mpUnproved)? (mpTarget)? : command
 
 /-- The declaration record of a reactor function, checked to have the signature
 `(&mut root) → Unit`. -/
 def reactorFn (id : Ident) (root : MTy) : CommandElabM FnDecl := do
-  let some info ← liftCoreM (resolveFn? id)
-    | throwErrorAt id "`{id.getId}` is not a Millipede function"
+  let some info ←
+    liftCoreM (resolveFn? id) | throwErrorAt id "`{id.getId}` is not a Millipede function"
   let name := info.name
   unless info.params.map (·.2) == [.ref true root] && info.result == .unit do
     throwErrorAt id "`{name}` must have the signature (&mut {root.display}) → Unit"
@@ -743,12 +794,19 @@ every event answers as the contract of each extern in `contracts` says. -/
 def defineAssumed (name : Name) (contracts : List FnDecl) : CommandElabM Unit := do
   let e := mkIdent `__mp_e
   let parts ← contracts.toArray.mapM fun info => `($(mkCIdent (info.name ++ `Assumption)) $e)
-  let body ← if parts.isEmpty then `(True)
-    else parts.pop.foldrM (init := parts.back!) fun part acc => `($part ∧ $acc)
+  let body ←
+    if parts.isEmpty then
+      `(True)
+    else
+      parts.pop.foldrM (init := parts.back!) fun part acc => `($part ∧ $acc)
   let value ← `(fun ($e : Millipede.Event) => $body)
   let ty ← `(Millipede.Event → Prop)
-  elabGenerated (← `(public def $(rootIdent (name ++ `Assumed)) : $ty := $value))
-    [name ++ `Assumed]
+  elabGenerated
+      (←
+        `(
+public def $(rootIdent (name ++ `Assumed)) : $ty :=
+$value))
+      [name ++ `Assumed]
   checkGenerated (name ++ `Assumed) #[] value ty
 
 /-- Define the trace invariant `p.TraceInvariant` of the program `p`, over its root of Lean type
@@ -762,16 +820,25 @@ def defineTraceObligations (name : Name) (rootTy traceInv : Term) (init step : F
       throwError "a trace invariant needs `{f.name}` to call an extern and state its trace \
         contract"
   let invTy ← `($rootTy → List Millipede.Event → Prop)
-  elabGenerated (← `(public def $(rootIdent (name ++ `TraceInvariant)) : $invTy := $traceInv))
-    [name ++ `TraceInvariant]
+  elabGenerated
+      (←
+        `(
+public def $(rootIdent (name ++ `TraceInvariant)) : $invTy :=
+$traceInv))
+      [name ++ `TraceInvariant]
   checkGenerated (name ++ `TraceInvariant) #[] traceInv invTy
   let contract (f : FnDecl) : CommandElabM Term :=
     `(({ pre := $(mkCIdent (f.name ++ `Pre)), post := $(mkCIdent (f.name ++ `Post)) } :
-      Millipede.Effect.ReactorContract $rootTy))
-  let obligations ← `(Millipede.Effect.ReactorTraces $(← contract init) $(← contract step)
-    $(mkCIdent (name ++ `Assumed)) $(mkCIdent (name ++ `TraceInvariant)))
-  elabGenerated (← `(public def $(rootIdent (name ++ `TraceObligations)) : Prop :=
-    $obligations)) [name ++ `TraceObligations]
+        Millipede.Effect.ReactorContract $rootTy))
+  let obligations ←
+    `(Millipede.Effect.ReactorTraces $(← contract init) $(← contract step)
+          $(mkCIdent (name ++ `Assumed)) $(mkCIdent (name ++ `TraceInvariant)))
+  elabGenerated
+      (←
+        `(
+public def $(rootIdent (name ++ `TraceObligations)) : Prop :=
+$obligations))
+      [name ++ `TraceObligations]
   checkGenerated (name ++ `TraceObligations) #[] obligations (← `(Prop))
 
 -- Program obligations assembly helpers below precede `elabMpProgram`.
@@ -994,7 +1061,7 @@ partial def findConjProof? (proof : Expr) (pred : Expr → TermElabM Bool) :
     TermElabM (Option Expr) := do
   let ty ← inferType proof
   if ty.and?.isSome then
-    if let some hit ← findConjProof? (← mkAppM ``And.left #[proof]) pred then
+    if let some hit← findConjProof? (← mkAppM ``And.left #[proof]) pred then
       return some hit
     findConjProof? (← mkAppM ``And.right #[proof]) pred
   else if ← pred ty then
@@ -1004,107 +1071,143 @@ partial def findConjProof? (proof : Expr) (pred : Expr → TermElabM Bool) :
 
 /-- Prove `steps[idx].Covers finalContracts` by peeling later units' `contracts_preserves` over
 symbols in `steps[idx]`'s exports or private prefix. -/
-def proveStepCovers (steps : List UnitStep) (accs : List Expr) (idx : Nat)
-    (finalContracts : Expr) : TermElabM Expr := do
+def proveStepCovers (steps : List UnitStep) (accs : List Expr) (idx : Nat) (finalContracts : Expr) :
+    TermElabM Expr := do
   let step := steps[idx]!
   let n := steps.length
-  let agreeProof ← withLocalDeclD `__mp_sym (tc ``String) fun sym => do
-    let inPub ← mkEq (← mkAppM ``List.contains #[step.exportsExpr, sym]) (tc ``Bool.true)
-    let inPriv ← mkEq (← mkAppM ``hasCharPrefix #[mkStrLit step.privPrefix, sym]) (tc ``Bool.true)
-    withLocalDeclD `__mp_h (mkOr inPub inPriv) fun hDisj => do
-      let mut eqProof ← kernelEqRefl (mkApp finalContracts sym) (mkApp accs[n]! sym)
-      for jRev in List.range (n - 1 - idx) do
-        let j := n - 1 - jRev
-        let stepJ := steps[j]!
-        let restJ := accs[j]!
-        let notPubTy ← mkEq (mkApp (tc ``Bool.not)
-          (← mkAppM ``List.contains #[stepJ.exportsExpr, sym])) (tc ``Bool.true)
-        let notPrivTy ← mkEq (mkApp (tc ``Bool.not)
-          (← mkAppM ``hasCharPrefix #[mkStrLit stepJ.privPrefix, sym])) (tc ``Bool.true)
-        let hNotPub ← withLocalDeclD `__mp_lp inPub fun hInPub => do
-          let sPred ← withLocalDeclD `__mp_s (tc ``String) fun s => do
-            mkLambdaFVars #[s] (mkApp (tc ``Bool.not)
-              (← mkAppM ``List.contains #[stepJ.exportsExpr, s]))
-          let hAll ← kernelDecideTrue (← mkEq (← mkAppM ``List.all #[step.exportsExpr, sPred])
-            (tc ``Bool.true))
-          let inlProof := mkApp5 (tc ``contains_false_of_disjoint) step.exportsExpr
-            stepJ.exportsExpr sym hAll hInPub
-          withLocalDeclD `__mp_rp inPriv fun hInPriv => do
-            let pPred ← withLocalDeclD `__mp_s (tc ``String) fun s => do
-              mkLambdaFVars #[s] (mkApp (tc ``Bool.not)
-                (← mkAppM ``hasCharPrefix #[mkStrLit step.privPrefix, s]))
-            let hAllJ ← kernelDecideTrue (← mkEq (← mkAppM ``List.all #[stepJ.exportsExpr, pPred])
-              (tc ``Bool.true))
-            let inrProof := mkApp5 (tc ``not_contains_of_hasCharPrefix) stepJ.exportsExpr
-              (mkStrLit step.privPrefix) sym hAllJ hInPriv
-            mkLambdaFVars #[hInPub] inlProof >>= fun lamL =>
-              mkLambdaFVars #[hInPriv] inrProof >>= fun lamR =>
-                pure (mkApp6 (tc ``Or.elim) inPub inPriv notPubTy hDisj lamL lamR)
-        let hNotPriv ← withLocalDeclD `__mp_lp inPub fun hInPub => do
-          let pPred ← withLocalDeclD `__mp_s (tc ``String) fun s => do
-            mkLambdaFVars #[s] (mkApp (tc ``Bool.not)
-              (← mkAppM ``hasCharPrefix #[mkStrLit stepJ.privPrefix, s]))
-          let hAll ← kernelDecideTrue (← mkEq (← mkAppM ``List.all #[step.exportsExpr, pPred])
-            (tc ``Bool.true))
-          let inlProof := mkApp5 (tc ``not_hasCharPrefix_of_mem_all) step.exportsExpr
-            (mkStrLit stepJ.privPrefix) sym hAll hInPub
-          withLocalDeclD `__mp_rp inPriv fun hInPriv => do
-            let pLit := mkStrLit step.privPrefix
-            let qLit := mkStrLit stepJ.privPrefix
-            let minExpr ← mkAppM ``Min.min #[← mkAppM ``List.length #[mkApp (tc ``strBytes) pLit],
-              ← mkAppM ``List.length #[mkApp (tc ``strBytes) qLit]]
-            let pTake ← mkAppM ``List.take #[minExpr, mkApp (tc ``strBytes) pLit]
-            let qTake ← mkAppM ``List.take #[minExpr, mkApp (tc ``strBytes) qLit]
-            let hDisjPref ← kernelDecideTrue (← mkEq (← mkAppM ``bne #[pTake, qTake]) (tc ``Bool.true))
-            let inrProof := mkApp5 (tc ``not_hasCharPrefix_of_disjoint) pLit qLit sym
-              hDisjPref hInPriv
-            mkLambdaFVars #[hInPub] inlProof >>= fun lamL =>
-              mkLambdaFVars #[hInPriv] inrProof >>= fun lamR =>
-                pure (mkApp6 (tc ``Or.elim) inPub inPriv notPrivTy hDisj lamL lamR)
-        let presStep := mkApp4 (tc (stepJ.prefixName ++ `contracts_preserves))
-          restJ sym hNotPub hNotPriv
-        eqProof ← mkEqTrans eqProof presStep
-      mkLambdaFVars #[sym, hDisj] eqProof
+  let agreeProof ←
+    withLocalDeclD `__mp_sym (tc ``String) fun sym => do
+        let inPub ← mkEq (← mkAppM ``List.contains #[step.exportsExpr, sym]) (tc ``Bool.true)
+        let inPriv ←
+          mkEq (← mkAppM ``hasCharPrefix #[mkStrLit step.privPrefix, sym]) (tc ``Bool.true)
+        withLocalDeclD `__mp_h (mkOr inPub inPriv) fun hDisj => do
+            let mut eqProof ← kernelEqRefl (mkApp finalContracts sym) (mkApp accs[n]! sym)
+            for jRev in List.range (n - 1 - idx) do
+              let j := n - 1 - jRev
+              let stepJ := steps[j]!
+              let restJ := accs[j]!
+              let notPubTy ←
+                mkEq (mkApp (tc ``Bool.not) (← mkAppM ``List.contains #[stepJ.exportsExpr, sym]))
+                    (tc ``Bool.true)
+              let notPrivTy ←
+                mkEq
+                    (mkApp (tc ``Bool.not)
+                      (← mkAppM ``hasCharPrefix #[mkStrLit stepJ.privPrefix, sym]))
+                    (tc ``Bool.true)
+              let hNotPub ←
+                withLocalDeclD `__mp_lp inPub fun hInPub => do
+                    let sPred ←
+                      withLocalDeclD `__mp_s (tc ``String) fun s => do
+                          mkLambdaFVars #[s]
+                              (mkApp (tc ``Bool.not)
+                                (← mkAppM ``List.contains #[stepJ.exportsExpr, s]))
+                    let hAll ←
+                      kernelDecideTrue
+                          (← mkEq (← mkAppM ``List.all #[step.exportsExpr, sPred]) (tc ``Bool.true))
+                    let inlProof :=
+                      mkApp5 (tc ``contains_false_of_disjoint) step.exportsExpr stepJ.exportsExpr
+                        sym hAll hInPub
+                    withLocalDeclD `__mp_rp inPriv fun hInPriv => do
+                        let pPred ←
+                          withLocalDeclD `__mp_s (tc ``String) fun s => do
+                              mkLambdaFVars #[s]
+                                  (mkApp (tc ``Bool.not)
+                                    (← mkAppM ``hasCharPrefix #[mkStrLit step.privPrefix, s]))
+                        let hAllJ ←
+                          kernelDecideTrue
+                              (←
+                                mkEq (← mkAppM ``List.all #[stepJ.exportsExpr, pPred])
+                                    (tc ``Bool.true))
+                        let inrProof :=
+                          mkApp5 (tc ``not_contains_of_hasCharPrefix) stepJ.exportsExpr
+                            (mkStrLit step.privPrefix) sym hAllJ hInPriv
+                        mkLambdaFVars #[hInPub] inlProof >>= fun lamL =>
+                            mkLambdaFVars #[hInPriv] inrProof >>= fun lamR =>
+                              pure (mkApp6 (tc ``Or.elim) inPub inPriv notPubTy hDisj lamL lamR)
+              let hNotPriv ←
+                withLocalDeclD `__mp_lp inPub fun hInPub => do
+                    let pPred ←
+                      withLocalDeclD `__mp_s (tc ``String) fun s => do
+                          mkLambdaFVars #[s]
+                              (mkApp (tc ``Bool.not)
+                                (← mkAppM ``hasCharPrefix #[mkStrLit stepJ.privPrefix, s]))
+                    let hAll ←
+                      kernelDecideTrue
+                          (← mkEq (← mkAppM ``List.all #[step.exportsExpr, pPred]) (tc ``Bool.true))
+                    let inlProof :=
+                      mkApp5 (tc ``not_hasCharPrefix_of_mem_all) step.exportsExpr
+                        (mkStrLit stepJ.privPrefix) sym hAll hInPub
+                    withLocalDeclD `__mp_rp inPriv fun hInPriv => do
+                        let pLit := mkStrLit step.privPrefix
+                        let qLit := mkStrLit stepJ.privPrefix
+                        let minExpr ←
+                          mkAppM ``Min.min
+                              #[← mkAppM ``List.length #[mkApp (tc ``strBytes) pLit],
+                                ← mkAppM ``List.length #[mkApp (tc ``strBytes) qLit]]
+                        let pTake ← mkAppM ``List.take #[minExpr, mkApp (tc ``strBytes) pLit]
+                        let qTake ← mkAppM ``List.take #[minExpr, mkApp (tc ``strBytes) qLit]
+                        let hDisjPref ←
+                          kernelDecideTrue
+                              (← mkEq (← mkAppM ``bne #[pTake, qTake]) (tc ``Bool.true))
+                        let inrProof :=
+                          mkApp5 (tc ``not_hasCharPrefix_of_disjoint) pLit qLit sym hDisjPref
+                            hInPriv
+                        mkLambdaFVars #[hInPub] inlProof >>= fun lamL =>
+                            mkLambdaFVars #[hInPriv] inrProof >>= fun lamR =>
+                              pure (mkApp6 (tc ``Or.elim) inPub inPriv notPrivTy hDisj lamL lamR)
+              let presStep :=
+                mkApp4 (tc (stepJ.prefixName ++ `contracts_preserves)) restJ sym hNotPub hNotPriv
+              eqProof ← mkEqTrans eqProof presStep
+            mkLambdaFVars #[sym, hDisj] eqProof
   return mkApp3 (tc (step.prefixName ++ `covers_of)) finalContracts accs[idx]! agreeProof
 
 /-- Prove `specAccs[targetIdx] symStr = some { sig := expectedSig, contract := finalContracts symStr }`
 from `steps[defIdx].extendSpecs_self` and peeling `extendSpecs_preserves` across
 `steps[defIdx + 1 .. targetIdx - 1]`. -/
 def proveSpecsAt (steps : List UnitStep) (specAccs : List Expr) (finalContracts : Expr)
-    (defIdx targetIdx : Nat) (symStr : String) (expectedSig : Expr) :
-    TermElabM (Option Expr) := do
+    (defIdx targetIdx : Nat) (symStr : String) (expectedSig : Expr) : TermElabM (Option Expr) := do
   let stepK := steps[defIdx]!
-  let selfConj := mkApp2 (tc (stepK.prefixName ++ `extendSpecs_self))
-    finalContracts specAccs[defIdx]!
+  let selfConj :=
+    mkApp2 (tc (stepK.prefixName ++ `extendSpecs_self)) finalContracts specAccs[defIdx]!
   let symLit := mkStrLit symStr
-  let some selfHit ← findConjProof? selfConj fun ty => do
-      let some (_, lhs, _) := ty.eq? | return false
-      return lhs == mkApp3 (tc (stepK.prefixName ++ `extendSpecs))
-        finalContracts specAccs[defIdx]! symLit
-    | return none
+  let some selfHit ←
+    findConjProof? selfConj fun ty => do
+        let some (_, lhs, _) := ty.eq? | return false
+        return lhs ==
+            mkApp3 (tc (stepK.prefixName ++ `extendSpecs)) finalContracts specAccs[defIdx]!
+              symLit | return none
   let some (_, _, rhsOpt) := (← inferType selfHit).eq? | return none
   let targetSpec := mkApp2 (tc ``Core.Spec.mk) expectedSig (mkApp finalContracts symLit)
   let targetOpt ← mkAppM ``Option.some #[targetSpec]
   let mut eqProof ← mkEqTrans selfHit (← kernelEqRefl rhsOpt targetOpt)
-  for j in [defIdx + 1 : targetIdx] do
+  for j in [defIdx + 1:targetIdx] do
     let stepJ := steps[j]!
-    let hNotPub ← kernelDecideTrue (← mkEq (mkApp (tc ``Bool.not)
-      (← mkAppM ``List.contains #[stepJ.exportsExpr, symLit])) (tc ``Bool.true))
-    let hNotPriv ← kernelDecideTrue (← mkEq (mkApp (tc ``Bool.not)
-      (← mkAppM ``hasCharPrefix #[mkStrLit stepJ.privPrefix, symLit])) (tc ``Bool.true))
-    let pres := mkApp5 (tc (stepJ.prefixName ++ `extendSpecs_preserves))
-      finalContracts specAccs[j]! symLit hNotPub hNotPriv
+    let hNotPub ←
+      kernelDecideTrue
+          (←
+            mkEq (mkApp (tc ``Bool.not) (← mkAppM ``List.contains #[stepJ.exportsExpr, symLit]))
+                (tc ``Bool.true))
+    let hNotPriv ←
+      kernelDecideTrue
+          (←
+            mkEq
+                (mkApp (tc ``Bool.not)
+                  (← mkAppM ``hasCharPrefix #[mkStrLit stepJ.privPrefix, symLit]))
+                (tc ``Bool.true))
+    let pres :=
+      mkApp5 (tc (stepJ.prefixName ++ `extendSpecs_preserves)) finalContracts specAccs[j]! symLit
+        hNotPub hNotPriv
     eqProof ← mkEqTrans pres eqProof
   return some eqProof
 
 /-- Prove `finalContracts symStr = declCoreSpec.contract` from `stepK.covers_self`. -/
-def proveContractEqFromCovers (stepK : UnitStep) (finalContracts hCovK : Expr)
-    (symStr : String) : TermElabM (Option Expr) := do
+def proveContractEqFromCovers (stepK : UnitStep) (finalContracts hCovK : Expr) (symStr : String) :
+    TermElabM (Option Expr) := do
   let selfConj := mkApp2 (tc (stepK.prefixName ++ `covers_self)) finalContracts hCovK
   let symLit := mkStrLit symStr
   findConjProof? selfConj fun ty => do
-    let some (_, lhs, _) := ty.eq? | return false
-    return lhs == mkApp finalContracts symLit
+      let some (_, lhs, _) := ty.eq? | return false
+      return lhs == mkApp finalContracts symLit
 
 /-- Build `∀ r : R, preFn r → (finalContracts (entryProj entry)).requires w [Data.toVal r]` from
 `hContractEq : finalContracts decl.sym = decl.coreSpec.contract`. -/
@@ -1113,19 +1216,28 @@ def buildCoreRequiresFn (rootTy dataInst entryExpr finalContracts w : Expr) (pro
   withLocalDeclD `__mp_r rootTy fun r =>
     withLocalDeclD `__mp_hp (mkApp preFn r) fun hp => do
       let listV ← mkListLit (tc ``Core.Val) [mkApp3 (tc ``Data.toVal) rootTy dataInst r]
-      let targetReq := mkApp3 (tc ``Core.Contract.requires)
-        (mkApp finalContracts (mkApp (tc projName) entryExpr)) w listV
-      let cReq := mkApp3 (tc ``Core.Contract.requires)
-        (mkApp (tc ``Core.Spec.contract) (tc (decl.name ++ `coreSpec))) w listV
-      let pred ← withLocalDeclD `__mp_x rootTy fun x => do
-        mkLambdaFVars #[x] (mkAnd (← mkEq listV
-          (← mkListLit (tc ``Core.Val) [mkApp3 (tc ``Data.toVal) rootTy dataInst x]))
-          (mkApp preFn x))
-      let exTerm ← mkAppOptM ``Exists.intro #[some rootTy, some pred, some r,
-        some (← mkAppM ``And.intro #[← mkEqRefl listV, hp])]
+      let targetReq :=
+        mkApp3 (tc ``Core.Contract.requires) (mkApp finalContracts (mkApp (tc projName) entryExpr))
+          w listV
+      let cReq :=
+        mkApp3 (tc ``Core.Contract.requires)
+          (mkApp (tc ``Core.Spec.contract) (tc (decl.name ++ `coreSpec))) w listV
+      let pred ←
+        withLocalDeclD `__mp_x rootTy fun x => do
+            mkLambdaFVars #[x]
+                (mkAnd
+                  (←
+                    mkEq listV
+                        (← mkListLit (tc ``Core.Val) [mkApp3 (tc ``Data.toVal) rootTy dataInst x]))
+                  (mkApp preFn x))
+      let exTerm ←
+        mkAppOptM ``Exists.intro
+            #[some rootTy, some pred, some r, some (← mkAppM ``And.intro #[← mkEqRefl listV, hp])]
       let alignedC ← mkAppM ``Eq.mp #[← kernelEqRefl (← inferType exTerm) cReq, exTerm]
-      let congrReq ← mkCongrFun (← mkCongrFun (← mkCongrArg (tc ``Core.Contract.requires)
-        (← mkEqSymm hContractEq)) w) listV
+      let congrReq ←
+        mkCongrFun
+            (← mkCongrFun (← mkCongrArg (tc ``Core.Contract.requires) (← mkEqSymm hContractEq)) w)
+            listV
       let inFinal ← mkAppM ``Eq.mp #[congrReq, alignedC]
       let castToEntry ← mkAppM ``Eq.mp #[← kernelEqRefl (← inferType inFinal) targetReq, inFinal]
       mkLambdaFVars #[r, hp] castToEntry
@@ -1135,45 +1247,79 @@ expected by `initEstablishes_pure` or `stepPreserves_pure`. -/
 def buildPureReactorEns (rootTy dataInst entryExpr finalContracts w : Expr) (projName : Name)
     (decl : FnDecl) (hContractEq preFn : Expr) : TermElabM (Expr × Expr) := do
   let specFn := tc (decl.name ++ `spec)
-  let hSpec ← withLocalDeclD `__mp_r rootTy fun r =>
-    withLocalDeclD `__mp_hp (mkApp preFn r) fun hp => do
-      let p ← mkAppM ``spec_is_some #[mkApp specFn r, hp]
-      mkLambdaFVars #[r, hp] p
-  let hEns ← withLocalDeclD `__mp_root (tc ``Core.Val) fun root =>
-    withLocalDeclD `__mp_world (tc ``Millipede.World) fun world =>
-      withLocalDeclD `__mp_res (tc ``Core.CallResult) fun res => do
-        let listRoot ← mkListLit (tc ``Core.Val) [root]
-        let hensTy := mkApp5 (tc ``Core.Contract.ensures)
-          (mkApp finalContracts (mkApp (tc projName) entryExpr)) w listRoot world res
-        withLocalDeclD `__mp_hens hensTy fun hens => do
-          let stepA ← mkAppM ``Eq.mp #[← kernelEqRefl hensTy
-            (mkApp5 (tc ``Core.Contract.ensures) (mkApp finalContracts (mkStrLit decl.sym))
-              w listRoot world res), hens]
-          let eqC ← mkCongrFun (← mkCongrFun (← mkCongrFun (← mkCongrFun
-            (← mkCongrArg (tc ``Core.Contract.ensures) hContractEq) w) listRoot) world) res
-          let stepB ← mkAppM ``Eq.mp #[eqC, stepA]
-          let body ← if decl.hasEnsures then do
-              let cEnsTy ← inferType stepB
-              let cEnsWhnf ← withTransparency .all (whnf cEnsTy)
-              let aligned ← kernelEqRefl cEnsTy cEnsWhnf
-              mkAppM ``And.left #[← mkAppM ``Eq.mp #[aligned, stepB]]
-            else pure stepB
-          let pTy := mkApp2 (tc ``Prod [.zero, .zero]) (tc ``Unit) rootTy
-          let goalEns ← withLocalDeclD `__mp_r rootTy fun r => do
-            withLocalDeclD `__mp_hlist (← mkEq listRoot
-              (← mkListLit (tc ``Core.Val) [mkApp3 (tc ``Data.toVal) rootTy dataInst r])) fun hlist => do
-                withLocalDeclD `__mp_p pTy fun p => do
-                  withLocalDeclD `__mp_hsome (← mkEq (mkApp (tc decl.name) r)
-                    (← mkAppM ``Option.some #[p])) fun hsome => do
-                      let resRhs := mkApp3 (tc ``Core.CallResult.mk)
-                        (mkApp3 (tc ``Data.toVal) (tc ``Unit) (tc ``instDataUnit)
-                          (← mkAppOptM ``Prod.fst #[some (tc ``Unit), some rootTy, some p]))
-                        (← mkListLit (tc ``Core.Val) [mkApp3 (tc ``Data.toVal) rootTy dataInst
-                          (← mkAppOptM ``Prod.snd #[some (tc ``Unit), some rootTy, some p])])
-                        world
-                      mkForallFVars #[r, hlist, p, hsome] (← mkEq res resRhs)
-          let finalBody ← mkAppM ``Eq.mp #[← kernelEqRefl (← inferType body) goalEns, body]
-          mkLambdaFVars #[root, world, res, hens] finalBody
+  let hSpec ←
+    withLocalDeclD `__mp_r rootTy fun r =>
+        withLocalDeclD `__mp_hp (mkApp preFn r) fun hp => do
+          let p ← mkAppM ``spec_is_some #[mkApp specFn r, hp]
+          mkLambdaFVars #[r, hp] p
+  let hEns ←
+    withLocalDeclD `__mp_root (tc ``Core.Val) fun root =>
+        withLocalDeclD `__mp_world (tc ``Millipede.World) fun world =>
+          withLocalDeclD `__mp_res (tc ``Core.CallResult) fun res => do
+            let listRoot ← mkListLit (tc ``Core.Val) [root]
+            let hensTy :=
+              mkApp5 (tc ``Core.Contract.ensures)
+                (mkApp finalContracts (mkApp (tc projName) entryExpr)) w listRoot world res
+            withLocalDeclD `__mp_hens hensTy fun hens => do
+                let stepA ←
+                  mkAppM ``Eq.mp
+                      #[←
+                          kernelEqRefl hensTy
+                              (mkApp5 (tc ``Core.Contract.ensures)
+                                (mkApp finalContracts (mkStrLit decl.sym)) w listRoot world res),
+                        hens]
+                let eqC ←
+                  mkCongrFun
+                      (←
+                        mkCongrFun
+                            (←
+                              mkCongrFun
+                                  (←
+                                    mkCongrFun
+                                        (← mkCongrArg (tc ``Core.Contract.ensures) hContractEq) w)
+                                  listRoot)
+                            world)
+                      res
+                let stepB ← mkAppM ``Eq.mp #[eqC, stepA]
+                let body ←
+                  if decl.hasEnsures then
+                    do
+                      let cEnsTy ← inferType stepB
+                      let cEnsWhnf ← withTransparency .all (whnf cEnsTy)
+                      let aligned ← kernelEqRefl cEnsTy cEnsWhnf
+                      mkAppM ``And.left #[← mkAppM ``Eq.mp #[aligned, stepB]]
+                  else
+                    pure stepB
+                let pTy := mkApp2 (tc ``Prod [.zero, .zero]) (tc ``Unit) rootTy
+                let goalEns ←
+                  withLocalDeclD `__mp_r rootTy fun r => do
+                      withLocalDeclD `__mp_hlist
+                          (←
+                            mkEq listRoot
+                                (←
+                                  mkListLit (tc ``Core.Val)
+                                      [mkApp3 (tc ``Data.toVal) rootTy dataInst r]))
+                          fun hlist => do
+                          withLocalDeclD `__mp_p pTy fun p => do
+                              withLocalDeclD `__mp_hsome
+                                  (← mkEq (mkApp (tc decl.name) r) (← mkAppM ``Option.some #[p]))
+                                  fun hsome => do
+                                  let resRhs :=
+                                    mkApp3 (tc ``Core.CallResult.mk)
+                                      (mkApp3 (tc ``Data.toVal) (tc ``Unit) (tc ``instDataUnit)
+                                        (←
+                                          mkAppOptM ``Prod.fst
+                                              #[some (tc ``Unit), some rootTy, some p]))
+                                      (←
+                                        mkListLit (tc ``Core.Val)
+                                            [mkApp3 (tc ``Data.toVal) rootTy dataInst
+                                                (←
+                                                  mkAppOptM ``Prod.snd
+                                                      #[some (tc ``Unit), some rootTy, some p])])
+                                      world
+                                  mkForallFVars #[r, hlist, p, hsome] (← mkEq res resRhs)
+                let finalBody ← mkAppM ``Eq.mp #[← kernelEqRefl (← inferType body) goalEns, body]
+                mkLambdaFVars #[root, world, res, hens] finalBody
   return (hSpec, hEns)
 
 /-- Adapt an effectful reactor function's `coreSpec.contract.ensures` into the normal-form witness
@@ -1184,54 +1330,96 @@ def buildEffectReactorEns (rootTy dataInst entryExpr finalContracts w : Expr) (p
     withLocalDeclD `__mp_world (tc ``Millipede.World) fun world =>
       withLocalDeclD `__mp_res (tc ``Core.CallResult) fun res => do
         let listRoot ← mkListLit (tc ``Core.Val) [root]
-        let hensTy := mkApp5 (tc ``Core.Contract.ensures)
-          (mkApp finalContracts (mkApp (tc projName) entryExpr)) w listRoot world res
+        let hensTy :=
+          mkApp5 (tc ``Core.Contract.ensures) (mkApp finalContracts (mkApp (tc projName) entryExpr))
+            w listRoot world res
         withLocalDeclD `__mp_hens hensTy fun hens => do
-          let stepA ← mkAppM ``Eq.mp #[← kernelEqRefl hensTy
-            (mkApp5 (tc ``Core.Contract.ensures) (mkApp finalContracts (mkStrLit decl.sym))
-              w listRoot world res), hens]
-          let eqC ← mkCongrFun (← mkCongrFun (← mkCongrFun (← mkCongrFun
-            (← mkCongrArg (tc ``Core.Contract.ensures) hContractEq) w) listRoot) world) res
-          let stepB ← mkAppM ``Eq.mp #[eqC, stepA]
-          let pTy := mkApp2 (tc ``Prod [.zero, .zero]) (tc ``Unit) rootTy
-          let evTy := mkApp (tc ``List [.zero]) (tc ``Millipede.Event)
-          let targetTy ← withLocalDeclD `__mp_r rootTy fun r => do
-            withLocalDeclD `__mp_hlist (← mkEq listRoot
-              (← mkListLit (tc ``Core.Val) [mkApp3 (tc ``Data.toVal) rootTy dataInst r])) fun hlist => do
-                withLocalDeclD `__mp_hp (mkApp (tc (decl.name ++ `Pre)) r) fun hp => do
-                  let exEv ← withLocalDeclD `__mp_b pTy fun b => do
-                    let evPred ← withLocalDeclD `__mp_ev evTy fun ev => do
-                      let encL ← mkAppM ``Prod.mk #[
-                        mkApp3 (tc ``Data.toVal) (tc ``Unit) (tc ``instDataUnit)
-                          (← mkAppOptM ``Prod.fst #[some (tc ``Unit), some rootTy, some b]),
-                        ← mkListLit (tc ``Core.Val) [mkApp3 (tc ``Data.toVal) rootTy dataInst
-                          (← mkAppOptM ``Prod.snd #[some (tc ``Unit), some rootTy, some b])]]
-                      let encR ← mkAppM ``Prod.mk #[mkApp (tc ``Core.CallResult.result) res,
-                        mkApp (tc ``Core.CallResult.finals) res]
-                      let e1 ← mkEq encL encR
-                      let e2 ← mkEq (mkApp (tc ``Core.CallResult.world) res)
-                        (← mkAppM ``HAppend.hAppend #[world, ev])
-                      let e3 := mkAppN (tc (decl.name ++ `Post))
-                        #[r, ← mkAppOptM ``Prod.fst #[some (tc ``Unit), some rootTy, some b],
-                          ← mkAppOptM ``Prod.snd #[some (tc ``Unit), some rootTy, some b],
-                          world, ev, w]
-                      mkLambdaFVars #[ev] (mkAnd e1 (mkAnd e2 e3))
-                    mkLambdaFVars #[b] (← mkAppM ``Exists #[evPred])
-                  mkForallFVars #[r, hlist, hp] (← mkAppM ``Exists #[exEv])
-          let aligned ← kernelEqRefl (← inferType stepB) targetTy
-          mkLambdaFVars #[root, world, res, hens] (← mkAppM ``Eq.mp #[aligned, stepB])
+            let stepA ←
+              mkAppM ``Eq.mp
+                  #[←
+                      kernelEqRefl hensTy
+                          (mkApp5 (tc ``Core.Contract.ensures)
+                            (mkApp finalContracts (mkStrLit decl.sym)) w listRoot world res),
+                    hens]
+            let eqC ←
+              mkCongrFun
+                  (←
+                    mkCongrFun
+                        (←
+                          mkCongrFun
+                              (←
+                                mkCongrFun (← mkCongrArg (tc ``Core.Contract.ensures) hContractEq)
+                                    w)
+                              listRoot)
+                        world)
+                  res
+            let stepB ← mkAppM ``Eq.mp #[eqC, stepA]
+            let pTy := mkApp2 (tc ``Prod [.zero, .zero]) (tc ``Unit) rootTy
+            let evTy := mkApp (tc ``List [.zero]) (tc ``Millipede.Event)
+            let targetTy ←
+              withLocalDeclD `__mp_r rootTy fun r => do
+                  withLocalDeclD `__mp_hlist
+                      (←
+                        mkEq listRoot
+                            (←
+                              mkListLit (tc ``Core.Val)
+                                  [mkApp3 (tc ``Data.toVal) rootTy dataInst r]))
+                      fun hlist => do
+                      withLocalDeclD `__mp_hp (mkApp (tc (decl.name ++ `Pre)) r) fun hp => do
+                          let exEv ←
+                            withLocalDeclD `__mp_b pTy fun b => do
+                                let evPred ←
+                                  withLocalDeclD `__mp_ev evTy fun ev => do
+                                      let encL ←
+                                        mkAppM ``Prod.mk
+                                            #[mkApp3 (tc ``Data.toVal) (tc ``Unit)
+                                                (tc ``instDataUnit)
+                                                (←
+                                                  mkAppOptM ``Prod.fst
+                                                      #[some (tc ``Unit), some rootTy, some b]),
+                                              ←
+                                                mkListLit (tc ``Core.Val)
+                                                    [mkApp3 (tc ``Data.toVal) rootTy dataInst
+                                                        (←
+                                                          mkAppOptM ``Prod.snd
+                                                              #[some (tc ``Unit), some rootTy,
+                                                                some b])]]
+                                      let encR ←
+                                        mkAppM ``Prod.mk
+                                            #[mkApp (tc ``Core.CallResult.result) res,
+                                              mkApp (tc ``Core.CallResult.finals) res]
+                                      let e1 ← mkEq encL encR
+                                      let e2 ←
+                                        mkEq (mkApp (tc ``Core.CallResult.world) res)
+                                            (← mkAppM ``HAppend.hAppend #[world, ev])
+                                      let e3 :=
+                                        mkAppN (tc (decl.name ++ `Post))
+                                          #[r,
+                                            ←
+                                              mkAppOptM ``Prod.fst
+                                                  #[some (tc ``Unit), some rootTy, some b],
+                                            ←
+                                              mkAppOptM ``Prod.snd
+                                                  #[some (tc ``Unit), some rootTy, some b],
+                                            world, ev, w]
+                                      mkLambdaFVars #[ev] (mkAnd e1 (mkAnd e2 e3))
+                                mkLambdaFVars #[b] (← mkAppM ``Exists #[evPred])
+                          mkForallFVars #[r, hlist, hp] (← mkAppM ``Exists #[exEv])
+            let aligned ← kernelEqRefl (← inferType stepB) targetTy
+            mkLambdaFVars #[root, world, res, hens] (← mkAppM ``Eq.mp #[aligned, stepB])
 
 /-- Introduce obligation hypotheses `rem` in context before running `mkBody`. -/
-partial def withObligationHyps (tcVar : Expr)
-    (rem : List (Name × (Expr → TermElabM Expr))) (bound : Std.HashMap Name Expr)
-    (fvars : Array Expr) (mkBody : Std.HashMap Name Expr → Array Expr → TermElabM (Expr × Expr)) :
+partial def withObligationHyps (tcVar : Expr) (rem : List (Name × (Expr → TermElabM Expr)))
+    (bound : Std.HashMap Name Expr) (fvars : Array Expr)
+    (mkBody : Std.HashMap Name Expr → Array Expr → TermElabM (Expr × Expr)) :
     TermElabM (Expr × Expr) := do
   match rem with
   | (hName, mkTy) :: rest =>
     let hTy ← mkTy tcVar
     withLocalDeclD hName hTy fun hv =>
-      withObligationHyps tcVar rest (bound.insert hName hv) (fvars.push hv) mkBody
-  | [] => mkBody bound fvars
+        withObligationHyps tcVar rest (bound.insert hName hv) (fvars.push hv) mkBody
+  | [] =>
+    mkBody bound fvars
 
 /-- Build the unit-level `Sources` bridges, `meaning`/`contracts`/`specs`/`programSpecs`/`sources`,
 `contracts_eq` and `sourceObligations_of` for the declared program `name`. Throws an explicit error
@@ -1242,13 +1430,12 @@ def buildProgramBridge (name : Name) : CommandElabM Unit := do
     | throwError "`{name}` is not a declared Millipede program"
   if env.contains (name ++ `sourceObligations_of) then
     return ()
-  let linkRequired := [
-    `Millipede.Link.ProgramSpecs, `Millipede.Link.ProgramSpecs.mk,
-    `Millipede.Link.Sources, `Millipede.Link.Sources.empty, `Millipede.Link.Sources.add,
-    `Millipede.Link.FnsRealize, `Millipede.Link.extendSpecs, `Millipede.Link.importSpecs,
-    `Millipede.Link.calleeSpecs, `Millipede.Link.fnSpec,
-    `Millipede.Link.SourceObligations, `Millipede.Link.SourceObligations.mk
-  ]
+  let linkRequired :=
+    [`Millipede.Link.ProgramSpecs, `Millipede.Link.ProgramSpecs.mk, `Millipede.Link.Sources,
+      `Millipede.Link.Sources.empty, `Millipede.Link.Sources.add, `Millipede.Link.FnsRealize,
+      `Millipede.Link.extendSpecs, `Millipede.Link.importSpecs, `Millipede.Link.calleeSpecs,
+      `Millipede.Link.fnSpec, `Millipede.Link.SourceObligations,
+      `Millipede.Link.SourceObligations.mk]
   unless linkRequired.all env.contains do
     throwError "cannot build `{name}` obligations: import `Millipede.Link.Headline` \
       (e.g. via `Millipede.Link.Traces` or `Millipede.Link.Compose`)"
@@ -1266,31 +1453,34 @@ def buildProgramBridge (name : Name) : CommandElabM Unit := do
     unless env.contains (uMod ++ `unit_realizes) do
       throwError "unit `{uMod}` has no proved `unit_realizes` bridge (it may have unproved functions \
         or unsupported generics)"
-    let exportsExpr ← liftTermElabM do
-      mkAppM ``List.map #[tc ``Core.Decl.name,
-        mkApp (tc ``Core.Interface.exports) (tc (uMod ++ `interface))]
-    steps := steps ++ [{
-      prefixName := uMod
-      exportsExpr
-      exportSyms := uPub.interface.exports.map (·.name)
-      privPrefix := s!"_private.{uMod}.0."
-      imports := uPub.sourceImports
-    }]
+    let exportsExpr ←
+      liftTermElabM do
+          mkAppM ``List.map
+              #[tc ``Core.Decl.name, mkApp (tc ``Core.Interface.exports) (tc (uMod ++ `interface))]
+    steps :=
+      steps ++
+        [{  prefixName := uMod
+            exportsExpr
+            exportSyms := uPub.interface.exports.map (·.name)
+            privPrefix := s!"_private.{uMod}.0."
+            imports := uPub.sourceImports }]
   let curFns := moduleFns env
   let curPubSyms := curFns.filter (!isPrivateName ·.name) |>.map (·.sym)
-  let curStep ← if env.contains (env.mainModule ++ `unit_realizes) then
+  let curStep ←
+    if env.contains (env.mainModule ++ `unit_realizes) then
       let some uCur := findUnit? env env.mainModule
         | throwError "current module `{env.mainModule}` has `unit_realizes` without `unitExt`"
-      let exportsExpr ← liftTermElabM do
-        mkAppM ``List.map #[tc ``Core.Decl.name,
-          mkApp (tc ``Core.Interface.exports) (tc (env.mainModule ++ `interface))]
+      let exportsExpr ←
+        liftTermElabM do
+            mkAppM ``List.map
+                #[tc ``Core.Decl.name,
+                  mkApp (tc ``Core.Interface.exports) (tc (env.mainModule ++ `interface))]
       pure {
-        prefixName := env.mainModule
-        exportsExpr
-        exportSyms := uCur.interface.exports.map (·.name)
-        privPrefix := s!"_private.{env.mainModule}.0."
-        imports := uCur.sourceImports
-      }
+            prefixName := env.mainModule
+            exportsExpr
+            exportSyms := uCur.interface.exports.map (·.name)
+            privPrefix := s!"_private.{env.mainModule}.0."
+            imports := uCur.sourceImports }
     else
       unless (unprovedFns env).isEmpty do
         throwError "current module still has unproved functions: {unprovedFns env}"
@@ -1298,458 +1488,636 @@ def buildProgramBridge (name : Name) : CommandElabM Unit := do
       let curPrefix := name ++ `_cur
       let exportsName := name ++ `_curExports
       liftTermElabM do
-        unless (← getEnv).contains exportsName do
-          addMpDef exportsName (mkApp (tc ``List [.zero]) (tc ``String))
-            (toExpr curPubSyms) (expose := true)
+          unless (← getEnv).contains exportsName do
+            addMpDef exportsName (mkApp (tc ``List [.zero]) (tc ``String)) (toExpr curPubSyms)
+                (expose := true)
       let exportsExpr := tc exportsName
       let curPriv := s!"_private.{env.mainModule}.0."
-      let some bridge ← liftTermElabM (publishUnitBridge curPrefix exportsExpr coreModule curFns curPriv)
-        | throwError "cannot build unit bridge for current module `{env.mainModule}` \
+      let some bridge ←
+        liftTermElabM (publishUnitBridge curPrefix exportsExpr coreModule curFns curPriv) |
+        throwError "cannot build unit bridge for current module `{env.mainModule}` \
             (check that all functions are proved and non-generic)"
       pure {
-        prefixName := curPrefix
-        exportsExpr
-        exportSyms := curPubSyms
-        privPrefix := curPriv
-        imports := bridge.imports
-      }
+            prefixName := curPrefix
+            exportsExpr
+            exportSyms := curPubSyms
+            privPrefix := curPriv
+            imports := bridge.imports }
   steps := steps ++ [curStep]
   let some initDefIdx := steps.findIdx? (·.exportSyms.contains declared.entry.init)
     | throwError "`{declared.entry.init}` is not a public export of `{name}`'s units"
   let some stepDefIdx := steps.findIdx? (·.exportSyms.contains declared.entry.step)
     | throwError "`{declared.entry.step}` is not a public export of `{name}`'s units"
-  let some surjProof ← liftTermElabM (proveRootSurj declared.root (toExpr declared.entry.root))
-    | throwError "cannot automatically prove core-value surjectivity (`DataSurj`) for root type \
+  let some surjProof ← liftTermElabM (proveRootSurj declared.root (toExpr declared.entry.root)) |
+    throwError "cannot automatically prove core-value surjectivity (`DataSurj`) for root type \
         `{declared.root.display}`"
   liftTermElabM do
-    let envNow ← getEnv
-    let widthTy := tc ``Core.Width
-    let envFnTy := fnArrow (tc ``Millipede.Oracle) (tc ``Core.Env)
-    let contractMapTy := fnArrow (tc ``String) (tc ``Core.Contract)
-    let emptyContract := mkApp2 (tc ``Core.Contract.mk)
-      (← withLocalDeclD `__mp_w widthTy fun w =>
-        withLocalDeclD `__mp_args (mkApp (tc ``List [.zero]) (tc ``Core.Val)) fun args =>
-          mkLambdaFVars #[w, args] (tc ``False))
-      (← withLocalDeclD `__mp_w widthTy fun w =>
-        withLocalDeclD `__mp_args (mkApp (tc ``List [.zero]) (tc ``Core.Val)) fun args =>
-          withLocalDeclD `__mp_tr (tc ``Millipede.World) fun tr =>
-            withLocalDeclD `__mp_r (tc ``Core.CallResult) fun r =>
-              mkLambdaFVars #[w, args, tr, r] (tc ``False))
-    let baseContract ← withLocalDeclD `__mp_sym (tc ``String) fun sym =>
-      mkLambdaFVars #[sym] emptyContract
-    let mut contractAccs : List Expr := [baseContract]
-    for step in steps do
-      contractAccs := contractAccs ++ [mkApp (tc (step.prefixName ++ `contracts)) contractAccs.getLast!]
-    let contractsName := name ++ `contracts
-    addStatement contractsName contractMapTy contractAccs.getLast!
-      (expose := false) (noncomputable_ := true)
-    let finalContracts := tc contractsName
-    let emptyEnv ← withLocalDeclD `__mp_o (tc ``Millipede.Oracle) fun o =>
-      withLocalDeclD `__mp_s (tc ``String) fun s =>
-        withLocalDeclD `__mp_args (mkApp (tc ``List [.zero]) (tc ``Core.Val)) fun args =>
-          withLocalDeclD `__mp_tr (tc ``Millipede.World) fun tr => do
-            mkLambdaFVars #[o, s, args, tr] (← mkAppOptM ``Option.none #[tc ``Core.CallResult])
-    let meaningName := name ++ `meaning
-    let meaningTy := fnArrow widthTy envFnTy
-    let meaningVal ← withLocalDeclD `__mp_w widthTy fun w => do
-      let mut m := emptyEnv
+      let envNow ← getEnv
+      let widthTy := tc ``Core.Width
+      let envFnTy := fnArrow (tc ``Millipede.Oracle) (tc ``Core.Env)
+      let contractMapTy := fnArrow (tc ``String) (tc ``Core.Contract)
+      let emptyContract :=
+        mkApp2 (tc ``Core.Contract.mk)
+          (←
+            withLocalDeclD `__mp_w widthTy fun w =>
+                withLocalDeclD `__mp_args (mkApp (tc ``List [.zero]) (tc ``Core.Val)) fun args =>
+                  mkLambdaFVars #[w, args] (tc ``False))
+          (←
+            withLocalDeclD `__mp_w widthTy fun w =>
+                withLocalDeclD `__mp_args (mkApp (tc ``List [.zero]) (tc ``Core.Val)) fun args =>
+                  withLocalDeclD `__mp_tr (tc ``Millipede.World) fun tr =>
+                    withLocalDeclD `__mp_r (tc ``Core.CallResult) fun r =>
+                      mkLambdaFVars #[w, args, tr, r] (tc ``False))
+      let baseContract ←
+        withLocalDeclD `__mp_sym (tc ``String) fun sym => mkLambdaFVars #[sym] emptyContract
+      let mut contractAccs : List Expr := [baseContract]
       for step in steps do
-        m := mkApp2 (tc (step.prefixName ++ `extendMeaning)) w m
-      mkLambdaFVars #[w] m
-    addStatement meaningName meaningTy meaningVal (expose := false) (noncomputable_ := true)
-    let emptySpecs ← withLocalDeclD `__mp_sym (tc ``String) fun sym => do
-      mkLambdaFVars #[sym] (← mkAppOptM ``Option.none #[tc ``Core.Spec])
-    let mut specAccs : List Expr := [emptySpecs]
-    for step in steps do
-      specAccs := specAccs ++ [mkApp2 (tc (step.prefixName ++ `extendSpecs)) finalContracts specAccs.getLast!]
-    let specsName := name ++ `specs
-    addStatement specsName (tc ``Core.Specs) specAccs.getLast!
-      (expose := false) (noncomputable_ := true)
-    let rootTy ← mtyLeanExpr declared.root
-    let dataInst ← synthInstance (mkApp (tc ``Data) rootTy)
-    let invConst := tc (name ++ `Invariant)
-    let coreInvName := name ++ `coreInvariant
-    let coreInvTy := fnArrow (tc ``Core.Val) (mkSort .zero)
-    let coreInvVal ← withLocalDeclD `__mp_val (tc ``Core.Val) fun val =>
-      mkLambdaFVars #[val] (mkApp4 (tc ``coreInvariant) rootTy dataInst invConst val)
-    addStatement coreInvName coreInvTy coreInvVal (expose := true) (noncomputable_ := false)
-    let progSpecsName := name ++ `programSpecs
-    let progSpecsVal := mkApp3 (tc `Millipede.Link.ProgramSpecs.mk)
-      finalContracts (tc specsName) (tc coreInvName)
-    addStatement progSpecsName (tc `Millipede.Link.ProgramSpecs) progSpecsVal
-      (expose := true) (noncomputable_ := true)
-    let coversList ← (List.range steps.length).mapM fun i =>
-      proveStepCovers steps contractAccs i finalContracts
-    -- `p.sources`
-    let sourcesName := name ++ `sources
-    let sourcesTy ← withLocalDeclD `__mp_w widthTy fun w =>
-      mkForallFVars #[w] (mkApp4 (tc `Millipede.Link.Sources) w finalContracts
-        (mkApp (tc meaningName) w) (tc specsName))
-    let sourcesVal ← withLocalDeclD `__mp_w widthTy fun w => do
-      let coreFnTy := tc ``Core.Fn
-      let listFnTy := mkApp (tc ``List [.zero]) coreFnTy
-      let specsTy := tc ``Core.Specs
-      let motiveFn ← withLocalDeclD `__mp_fns listFnTy fun fns =>
-        withLocalDeclD `__mp_sp specsTy fun sp => do
-          let lhs := mkApp4 (tc ``UnitFnsRealize) w finalContracts sp fns
-          let rhs := mkApp4 (tc `Millipede.Link.FnsRealize) w finalContracts sp fns
-          mkLambdaFVars #[fns] (← mkForallFVars #[sp] (fnArrow lhs rhs))
-      let hNil ← withLocalDeclD `__mp_sp specsTy fun sp => do
-        let nilList ← mkListLit coreFnTy []
-        withLocalDeclD `__mp_h (mkApp4 (tc ``UnitFnsRealize) w finalContracts sp nilList) fun h => do
-          let targetNil := mkApp4 (tc `Millipede.Link.FnsRealize) w finalContracts sp nilList
-          let prf ← mkAppM ``Eq.mp #[← kernelEqRefl (tc ``True) targetNil, tc ``True.intro]
-          mkLambdaFVars #[sp, h] prf
-      let hCons ← withLocalDeclD `__mp_f coreFnTy fun f =>
-        withLocalDeclD `__mp_rest listFnTy fun rest =>
-          withLocalDeclD `__mp_ih (mkApp motiveFn rest) fun ih =>
-            withLocalDeclD `__mp_sp specsTy fun sp => do
-              let consList ← mkAppM ``List.cons #[f, rest]
-              withLocalDeclD `__mp_h
-                  (mkApp4 (tc ``UnitFnsRealize) w finalContracts sp consList) fun h => do
-                let h1 ← mkAppM ``And.left #[h]
-                let h2 ← mkAppM ``And.right #[h]
-                let singletonF ← mkListLit coreFnTy [f]
-                let stepSp := mkApp3 (tc `Millipede.Link.extendSpecs) finalContracts sp singletonF
-                let tailPrf := mkApp2 ih stepSp h2
-                let pairPrf ← mkAppM ``And.intro #[h1, tailPrf]
-                let targetTy := mkApp4 (tc `Millipede.Link.FnsRealize) w finalContracts sp consList
-                let aligned ← mkAppM ``Eq.mp #[← kernelEqRefl (← inferType pairPrf) targetTy, pairPrf]
-                mkLambdaFVars #[f, rest, ih, sp, h] aligned
-      let convFn := mkApp4 (tc ``List.rec [.zero, .zero]) coreFnTy motiveFn hNil hCons
-      let mut curMeaning := emptyEnv
-      let mut srcProof ← mkAppOptM `Millipede.Link.Sources.empty #[some w, some finalContracts]
-      for (step, idx) in steps.zipIdx do
-        let hCov := coversList[idx]!
-        let nextMeaning := mkApp2 (tc (step.prefixName ++ `extendMeaning)) w curMeaning
-        let argsBase := #[w, finalContracts, curMeaning, specAccs[idx]!, hCov]
-        let hEx ← if step.imports.isEmpty then
-            pure <| mkAppN (tc (step.prefixName ++ `unit_realizes)) argsBase
-          else do
-            let mut impSpecsList : List Expr := []
-            let mut impContractsList : List Expr := []
-            for (impSym, impSig) in step.imports do
-              let some defIdx := (steps.take idx).findIdx? (·.exportSyms.contains impSym)
-                | throwError "import `{impSym}` of `{step.prefixName}` was not found in earlier units"
-              let some spProof ← proveSpecsAt steps specAccs finalContracts defIdx idx
-                  impSym (toExpr impSig)
-                | throwError "cannot resolve spec of imported `{impSym}` in `{step.prefixName}`"
-              let some hcProof ← proveContractEqFromCovers steps[defIdx]! finalContracts
-                  coversList[defIdx]! impSym
-                | throwError "cannot resolve contract of imported `{impSym}` in `{step.prefixName}`"
-              impSpecsList := impSpecsList ++ [spProof]
-              impContractsList := impContractsList ++ [hcProof]
-            pure <| mkAppN (tc (step.prefixName ++ `unit_realizes))
-              (argsBase ++ #[← conjIntro impSpecsList, ← conjIntro impContractsList])
-        let exTy ← inferType hEx
-        unless exTy.isAppOfArity ``Exists 2 do
-          throwError "unexpected `unit_realizes` conclusion"
-        let exPred := exTy.appArg!
-        let goalNext := mkApp4 (tc `Millipede.Link.Sources) w finalContracts nextMeaning
-          specAccs[idx + 1]!
-        let stepFn ← withLocalDeclD `__mp_mod (tc ``Core.Module) fun mod => do
-          let conjTy := exPred.beta #[mod]
-          withLocalDeclD `__mp_hconj conjTy fun hConj => do
-            let hEqM ← conjProj hConj 0 4
-            let hEqS ← conjProj hConj 1 4
-            let hImp ← conjProj hConj 2 4
-            let hFns ← conjProj hConj 3 4
-            let modFns := mkApp (tc ``Core.Module.fns) mod
-            let modImports := mkApp (tc ``Core.Module.imports) mod
-            let impSpecsMod := mkApp2 (tc `Millipede.Link.importSpecs) finalContracts modImports
-            let hLinkFns := mkApp3 convFn modFns impSpecsMod hFns
-            let impResolveTarget ← withLocalDeclD `__mp_sym (tc ``String) fun sym =>
-              withLocalDeclD `__mp_sp (tc ``Core.Spec) fun sp => do
-                mkForallFVars #[sym, sp] (fnArrow
-                  (← mkEq (mkApp3 (tc `Millipede.Link.importSpecs) finalContracts modImports sym)
-                    (← mkAppM ``Option.some #[sp]))
-                  (← mkEq (mkApp specAccs[idx]! sym) (← mkAppM ``Option.some #[sp])))
-            let hImpAligned ← mkAppM ``Eq.mp #[← kernelEqRefl (← inferType hImp) impResolveTarget, hImp]
-            let rawAdd := mkAppN (tc `Millipede.Link.Sources.add)
-              #[w, finalContracts, curMeaning, specAccs[idx]!, mod, srcProof, hImpAligned, hLinkFns]
-            let eq1 ← mkCongrArg (mkApp2 (tc `Millipede.Link.Sources) w finalContracts)
-              (← mkEqSymm hEqM)
-            let hEqSSym ← mkEqSymm hEqS
-            let lhsLink := mkApp3 (tc `Millipede.Link.extendSpecs) finalContracts specAccs[idx]! modFns
-            let hEqSLink ← mkEqTrans (← kernelEqRefl lhsLink (← eqLhsOf hEqSSym)) hEqSSym
-            let eqTotal ← mkCongr eq1 hEqSLink
-            let stepBody ← mkAppM ``Eq.mp #[eqTotal, rawAdd]
-            mkLambdaFVars #[mod, hConj] stepBody
-        srcProof ← mkAppOptM ``Exists.elim
-          #[some (tc ``Core.Module), some exPred, some goalNext, some hEx, some stepFn]
-        curMeaning := nextMeaning
-      let goalHere := mkApp4 (tc `Millipede.Link.Sources) w finalContracts
-        (mkApp (tc meaningName) w) (tc specsName)
-      let aligned ← kernelEqRefl (← inferType srcProof) goalHere
-      mkLambdaFVars #[w] (← mkAppM ``Eq.mp #[aligned, srcProof])
-    addPublicTheorem sourcesName sourcesTy sourcesVal
-    -- `p.contracts_eq`
-    let some hInitContract ← proveContractEqFromCovers steps[initDefIdx]! finalContracts
-        coversList[initDefIdx]! declared.entry.init
-      | throwError "cannot prove `contracts` equality for `{declared.entry.init}`"
-    let some hStepContract ← proveContractEqFromCovers steps[stepDefIdx]! finalContracts
-        coversList[stepDefIdx]! declared.entry.step
-      | throwError "cannot prove `contracts` equality for `{declared.entry.step}`"
-    let contractsEqName := name ++ `contracts_eq
-    let contractsEqVal ← conjIntro [hInitContract, hStepContract]
-    addPublicTheorem contractsEqName (← inferType contractsEqVal) contractsEqVal
-    -- `p.sourceObligations_of`
-    let entryExpr := tc name
-    let reactorSigExpr := mkApp (tc ``Link.ProgramEntry.reactorSig) entryExpr
-    let some initSpecRaw ← proveSpecsAt steps specAccs finalContracts initDefIdx steps.length
-        declared.entry.init reactorSigExpr
-      | throwError "cannot resolve `{declared.entry.init}` in `{specsName}`"
-    let some stepSpecRaw ← proveSpecsAt steps specAccs finalContracts stepDefIdx steps.length
-        declared.entry.step reactorSigExpr
-      | throwError "cannot resolve `{declared.entry.step}` in `{specsName}`"
-    let trivialPred ← withLocalDeclD `__mp_r rootTy fun r => mkLambdaFVars #[r] (tc ``True)
-    let initPre := tc (initDecl.name ++ `Pre)
-    let stepPre := tc (stepDecl.name ++ `Pre)
-    let initPreTrivial ← withTransparency .all (isDefEq initPre trivialPred)
-    let stepPreTrivial ← withTransparency .all (isDefEq stepPre trivialPred)
-    let invTrivial ← withTransparency .all (isDefEq invConst trivialPred)
-    let hyps : List (Name × (Expr → TermElabM Expr)) := []
-    let mut hyps := hyps
-    unless initPreTrivial do
-      let ty ← withLocalDeclD `__mp_r rootTy fun r => mkForallFVars #[r] (mkApp initPre r)
-      let tyFn : Expr → TermElabM Expr := fun _ => pure ty
-      hyps := hyps ++ [(`initRequires, tyFn)]
-    unless stepPreTrivial do
-      let ty ← withLocalDeclD `__mp_r rootTy fun r =>
-        mkForallFVars #[r] (fnArrow (mkApp invConst r) (mkApp stepPre r))
-      let tyFn : Expr → TermElabM Expr := fun _ => pure ty
-      hyps := hyps ++ [(`stepRequires, tyFn)]
-    unless invTrivial do
-      if !initDecl.effectful then
-        if envNow.contains (name ++ `InitEstablishes) then
-          let tyFn : Expr → TermElabM Expr := fun _ => pure (tc (name ++ `InitEstablishes))
-          hyps := hyps ++ [(`initEstablishes, tyFn)]
-        else
-          let pTy := mkApp2 (tc ``Prod [.zero, .zero]) (tc ``Unit) rootTy
-          let ty ← withLocalDeclD `__mp_r rootTy fun r =>
-            withLocalDeclD `__mp_r' pTy fun r' => do
-              let hEq ← mkEq (mkApp (tc initDecl.name) r) (← mkAppM ``Option.some #[r'])
-              let snd ← mkAppOptM ``Prod.snd #[some (tc ``Unit), some rootTy, some r']
-              mkForallFVars #[r, r'] (fnArrow hEq (mkApp invConst snd))
-          let tyFn : Expr → TermElabM Expr := fun _ => pure ty
-          hyps := hyps ++ [(`initEstablishes, tyFn)]
-      else
-        let postFn := tc (initDecl.name ++ `Post)
-        let tyFn : Expr → TermElabM Expr := fun tcVar =>
+        contractAccs :=
+          contractAccs ++ [mkApp (tc (step.prefixName ++ `contracts)) contractAccs.getLast!]
+      let contractsName := name ++ `contracts
+      addStatement contractsName contractMapTy contractAccs.getLast! (expose := false)
+          (noncomputable_ := true)
+      let finalContracts := tc contractsName
+      let emptyEnv ←
+        withLocalDeclD `__mp_o (tc ``Millipede.Oracle) fun o =>
+            withLocalDeclD `__mp_s (tc ``String) fun s =>
+              withLocalDeclD `__mp_args (mkApp (tc ``List [.zero]) (tc ``Core.Val)) fun args =>
+                withLocalDeclD `__mp_tr (tc ``Millipede.World) fun tr => do
+                  mkLambdaFVars #[o, s, args, tr]
+                      (← mkAppOptM ``Option.none #[tc ``Core.CallResult])
+      let meaningName := name ++ `meaning
+      let meaningTy := fnArrow widthTy envFnTy
+      let meaningVal ←
+        withLocalDeclD `__mp_w widthTy fun w => do
+            let mut m := emptyEnv
+            for step in steps do
+              m := mkApp2 (tc (step.prefixName ++ `extendMeaning)) w m
+            mkLambdaFVars #[w] m
+      addStatement meaningName meaningTy meaningVal (expose := false) (noncomputable_ := true)
+      let emptySpecs ←
+        withLocalDeclD `__mp_sym (tc ``String) fun sym => do
+            mkLambdaFVars #[sym] (← mkAppOptM ``Option.none #[tc ``Core.Spec])
+      let mut specAccs : List Expr := [emptySpecs]
+      for step in steps do
+        specAccs :=
+          specAccs ++
+            [mkApp2 (tc (step.prefixName ++ `extendSpecs)) finalContracts specAccs.getLast!]
+      let specsName := name ++ `specs
+      addStatement specsName (tc ``Core.Specs) specAccs.getLast! (expose := false)
+          (noncomputable_ := true)
+      let rootTy ← mtyLeanExpr declared.root
+      let dataInst ← synthInstance (mkApp (tc ``Data) rootTy)
+      let invConst := tc (name ++ `Invariant)
+      let coreInvName := name ++ `coreInvariant
+      let coreInvTy := fnArrow (tc ``Core.Val) (mkSort .zero)
+      let coreInvVal ←
+        withLocalDeclD `__mp_val (tc ``Core.Val) fun val =>
+            mkLambdaFVars #[val] (mkApp4 (tc ``coreInvariant) rootTy dataInst invConst val)
+      addStatement coreInvName coreInvTy coreInvVal (expose := true) (noncomputable_ := false)
+      let progSpecsName := name ++ `programSpecs
+      let progSpecsVal :=
+        mkApp3 (tc `Millipede.Link.ProgramSpecs.mk) finalContracts (tc specsName) (tc coreInvName)
+      addStatement progSpecsName (tc `Millipede.Link.ProgramSpecs) progSpecsVal (expose := true)
+          (noncomputable_ := true)
+      let coversList ←
+        (List.range steps.length).mapM fun i => proveStepCovers steps contractAccs i finalContracts
+      -- `p.sources`
+      let sourcesName := name ++ `sources
+      let sourcesTy ←
+        withLocalDeclD `__mp_w widthTy fun w =>
+            mkForallFVars #[w]
+              (mkApp4 (tc `Millipede.Link.Sources) w finalContracts (mkApp (tc meaningName) w)
+                (tc specsName))
+      let sourcesVal ←
+        withLocalDeclD `__mp_w widthTy fun w => do
+            let coreFnTy := tc ``Core.Fn
+            let listFnTy := mkApp (tc ``List [.zero]) coreFnTy
+            let specsTy := tc ``Core.Specs
+            let motiveFn ←
+              withLocalDeclD `__mp_fns listFnTy fun fns =>
+                  withLocalDeclD `__mp_sp specsTy fun sp => do
+                    let lhs := mkApp4 (tc ``UnitFnsRealize) w finalContracts sp fns
+                    let rhs := mkApp4 (tc `Millipede.Link.FnsRealize) w finalContracts sp fns
+                    mkLambdaFVars #[fns] (← mkForallFVars #[sp] (fnArrow lhs rhs))
+            let hNil ←
+              withLocalDeclD `__mp_sp specsTy fun sp => do
+                  let nilList ← mkListLit coreFnTy []
+                  withLocalDeclD `__mp_h (mkApp4 (tc ``UnitFnsRealize) w finalContracts sp nilList)
+                      fun h => do
+                      let targetNil :=
+                        mkApp4 (tc `Millipede.Link.FnsRealize) w finalContracts sp nilList
+                      let prf ←
+                        mkAppM ``Eq.mp #[← kernelEqRefl (tc ``True) targetNil, tc ``True.intro]
+                      mkLambdaFVars #[sp, h] prf
+            let hCons ←
+              withLocalDeclD `__mp_f coreFnTy fun f =>
+                  withLocalDeclD `__mp_rest listFnTy fun rest =>
+                    withLocalDeclD `__mp_ih (mkApp motiveFn rest) fun ih =>
+                      withLocalDeclD `__mp_sp specsTy fun sp => do
+                        let consList ← mkAppM ``List.cons #[f, rest]
+                        withLocalDeclD `__mp_h
+                            (mkApp4 (tc ``UnitFnsRealize) w finalContracts sp consList) fun h => do
+                            let h1 ← mkAppM ``And.left #[h]
+                            let h2 ← mkAppM ``And.right #[h]
+                            let singletonF ← mkListLit coreFnTy [f]
+                            let stepSp :=
+                              mkApp3 (tc `Millipede.Link.extendSpecs) finalContracts sp singletonF
+                            let tailPrf := mkApp2 ih stepSp h2
+                            let pairPrf ← mkAppM ``And.intro #[h1, tailPrf]
+                            let targetTy :=
+                              mkApp4 (tc `Millipede.Link.FnsRealize) w finalContracts sp consList
+                            let aligned ←
+                              mkAppM ``Eq.mp
+                                  #[← kernelEqRefl (← inferType pairPrf) targetTy, pairPrf]
+                            mkLambdaFVars #[f, rest, ih, sp, h] aligned
+            let convFn := mkApp4 (tc ``List.rec [.zero, .zero]) coreFnTy motiveFn hNil hCons
+            let mut curMeaning := emptyEnv
+            let mut srcProof ←
+              mkAppOptM `Millipede.Link.Sources.empty #[some w, some finalContracts]
+            for (step, idx) in steps.zipIdx do
+              let hCov := coversList[idx]!
+              let nextMeaning := mkApp2 (tc (step.prefixName ++ `extendMeaning)) w curMeaning
+              let argsBase := #[w, finalContracts, curMeaning, specAccs[idx]!, hCov]
+              let hEx ←
+                if step.imports.isEmpty then
+                  pure <| mkAppN (tc (step.prefixName ++ `unit_realizes)) argsBase
+                else
+                  do
+                    let mut impSpecsList : List Expr := []
+                    let mut impContractsList : List Expr := []
+                    for (impSym, impSig) in step.imports do
+                      let some defIdx := (steps.take idx).findIdx? (·.exportSyms.contains impSym)
+                        | throwError "import `{impSym}` of `{step.prefixName}` was not found in earlier units"
+                      let some spProof ←
+                        proveSpecsAt steps specAccs finalContracts defIdx idx impSym
+                            (toExpr
+                              impSig) | throwError "cannot resolve spec of imported `{impSym}` in `{step.prefixName}`"
+                      let some hcProof ←
+                        proveContractEqFromCovers steps[defIdx]! finalContracts coversList[defIdx]!
+                            impSym | throwError "cannot resolve contract of imported `{impSym}` in `{step.prefixName}`"
+                      impSpecsList := impSpecsList ++ [spProof]
+                      impContractsList := impContractsList ++ [hcProof]
+                    pure <|
+                        mkAppN (tc (step.prefixName ++ `unit_realizes))
+                          (argsBase ++ #[← conjIntro impSpecsList, ← conjIntro impContractsList])
+              let exTy ← inferType hEx
+              unless exTy.isAppOfArity ``Exists 2 do
+                throwError "unexpected `unit_realizes` conclusion"
+              let exPred := exTy.appArg!
+              let goalNext :=
+                mkApp4 (tc `Millipede.Link.Sources) w finalContracts nextMeaning specAccs[idx + 1]!
+              let stepFn ←
+                withLocalDeclD `__mp_mod (tc ``Core.Module) fun mod => do
+                    let conjTy := exPred.beta #[mod]
+                    withLocalDeclD `__mp_hconj conjTy fun hConj => do
+                        let hEqM ← conjProj hConj 0 4
+                        let hEqS ← conjProj hConj 1 4
+                        let hImp ← conjProj hConj 2 4
+                        let hFns ← conjProj hConj 3 4
+                        let modFns := mkApp (tc ``Core.Module.fns) mod
+                        let modImports := mkApp (tc ``Core.Module.imports) mod
+                        let impSpecsMod :=
+                          mkApp2 (tc `Millipede.Link.importSpecs) finalContracts modImports
+                        let hLinkFns := mkApp3 convFn modFns impSpecsMod hFns
+                        let impResolveTarget ←
+                          withLocalDeclD `__mp_sym (tc ``String) fun sym =>
+                              withLocalDeclD `__mp_sp (tc ``Core.Spec) fun sp => do
+                                mkForallFVars #[sym, sp]
+                                    (fnArrow
+                                      (←
+                                        mkEq
+                                            (mkApp3 (tc `Millipede.Link.importSpecs) finalContracts
+                                              modImports sym)
+                                            (← mkAppM ``Option.some #[sp]))
+                                      (←
+                                        mkEq (mkApp specAccs[idx]! sym)
+                                            (← mkAppM ``Option.some #[sp])))
+                        let hImpAligned ←
+                          mkAppM ``Eq.mp #[← kernelEqRefl (← inferType hImp) impResolveTarget, hImp]
+                        let rawAdd :=
+                          mkAppN (tc `Millipede.Link.Sources.add)
+                            #[w, finalContracts, curMeaning, specAccs[idx]!, mod, srcProof,
+                              hImpAligned, hLinkFns]
+                        let eq1 ←
+                          mkCongrArg (mkApp2 (tc `Millipede.Link.Sources) w finalContracts)
+                              (← mkEqSymm hEqM)
+                        let hEqSSym ← mkEqSymm hEqS
+                        let lhsLink :=
+                          mkApp3 (tc `Millipede.Link.extendSpecs) finalContracts specAccs[idx]!
+                            modFns
+                        let hEqSLink ←
+                          mkEqTrans (← kernelEqRefl lhsLink (← eqLhsOf hEqSSym)) hEqSSym
+                        let eqTotal ← mkCongr eq1 hEqSLink
+                        let stepBody ← mkAppM ``Eq.mp #[eqTotal, rawAdd]
+                        mkLambdaFVars #[mod, hConj] stepBody
+              srcProof ←
+                mkAppOptM ``Exists.elim
+                    #[some (tc ``Core.Module), some exPred, some goalNext, some hEx, some stepFn]
+              curMeaning := nextMeaning
+            let goalHere :=
+              mkApp4 (tc `Millipede.Link.Sources) w finalContracts (mkApp (tc meaningName) w)
+                (tc specsName)
+            let aligned ← kernelEqRefl (← inferType srcProof) goalHere
+            mkLambdaFVars #[w] (← mkAppM ``Eq.mp #[aligned, srcProof])
+      addPublicTheorem sourcesName sourcesTy sourcesVal
+      -- `p.contracts_eq`
+      let some hInitContract ←
+        proveContractEqFromCovers steps[initDefIdx]! finalContracts coversList[initDefIdx]!
+            declared.entry.init | throwError "cannot prove `contracts` equality for `{declared.entry.init}`"
+      let some hStepContract ←
+        proveContractEqFromCovers steps[stepDefIdx]! finalContracts coversList[stepDefIdx]!
+            declared.entry.step | throwError "cannot prove `contracts` equality for `{declared.entry.step}`"
+      let contractsEqName := name ++ `contracts_eq
+      let contractsEqVal ← conjIntro [hInitContract, hStepContract]
+      addPublicTheorem contractsEqName (← inferType contractsEqVal) contractsEqVal
+      -- `p.sourceObligations_of`
+      let entryExpr := tc name
+      let reactorSigExpr := mkApp (tc ``Link.ProgramEntry.reactorSig) entryExpr
+      let some initSpecRaw ←
+        proveSpecsAt steps specAccs finalContracts initDefIdx steps.length declared.entry.init
+            reactorSigExpr | throwError "cannot resolve `{declared.entry.init}` in `{specsName}`"
+      let some stepSpecRaw ←
+        proveSpecsAt steps specAccs finalContracts stepDefIdx steps.length declared.entry.step
+            reactorSigExpr | throwError "cannot resolve `{declared.entry.step}` in `{specsName}`"
+      let trivialPred ← withLocalDeclD `__mp_r rootTy fun r => mkLambdaFVars #[r] (tc ``True)
+      let initPre := tc (initDecl.name ++ `Pre)
+      let stepPre := tc (stepDecl.name ++ `Pre)
+      let initPreTrivial ← withTransparency .all (isDefEq initPre trivialPred)
+      let stepPreTrivial ← withTransparency .all (isDefEq stepPre trivialPred)
+      let invTrivial ← withTransparency .all (isDefEq invConst trivialPred)
+      let hyps : List (Name × (Expr → TermElabM Expr)) := []
+      let mut hyps := hyps
+      unless initPreTrivial do
+        let ty ← withLocalDeclD `__mp_r rootTy fun r => mkForallFVars #[r] (mkApp initPre r)
+        let tyFn : Expr → TermElabM Expr := fun _ => pure ty
+        hyps := hyps ++ [(`initRequires, tyFn)]
+      unless stepPreTrivial do
+        let ty ←
           withLocalDeclD `__mp_r rootTy fun r =>
-            withLocalDeclD `__mp_r' rootTy fun r' =>
-              withLocalDeclD `__mp_world (tc ``Millipede.World) fun world =>
-                withLocalDeclD `__mp_ev (mkApp (tc ``List [.zero]) (tc ``Millipede.Event)) fun ev => do
-                  let hPre := mkApp initPre r
-                  let hPost := mkAppN postFn #[r, tc ``Unit.unit, r', world, ev,
-                    mkApp (tc ``Toolchain.width) tcVar]
-                  let cutSnd ← mkAppM ``Prod.snd #[mkApp2 (tc ``Link.Reactor.cutAtExit)
-                    (mkApp (tc ``Toolchain.exits) tcVar) ev]
-                  let hCont ← mkEq cutSnd (tc ``Bool.false)
-                  mkForallFVars #[r, r', world, ev]
-                    (fnArrow hPre (fnArrow hPost (fnArrow hCont (mkApp invConst r'))))
-        hyps := hyps ++ [(`initEstablishes, tyFn)]
-      if !stepDecl.effectful then
-        if envNow.contains (name ++ `StepPreserves) then
-          let tyFn : Expr → TermElabM Expr := fun _ => pure (tc (name ++ `StepPreserves))
-          hyps := hyps ++ [(`stepPreserves, tyFn)]
+              mkForallFVars #[r] (fnArrow (mkApp invConst r) (mkApp stepPre r))
+        let tyFn : Expr → TermElabM Expr := fun _ => pure ty
+        hyps := hyps ++ [(`stepRequires, tyFn)]
+      unless invTrivial do
+        if !initDecl.effectful then
+          if envNow.contains (name ++ `InitEstablishes) then
+            let tyFn : Expr → TermElabM Expr := fun _ => pure (tc (name ++ `InitEstablishes))
+            hyps := hyps ++ [(`initEstablishes, tyFn)]
+          else
+            let pTy := mkApp2 (tc ``Prod [.zero, .zero]) (tc ``Unit) rootTy
+            let ty ←
+              withLocalDeclD `__mp_r rootTy fun r =>
+                  withLocalDeclD `__mp_r' pTy fun r' => do
+                    let hEq ← mkEq (mkApp (tc initDecl.name) r) (← mkAppM ``Option.some #[r'])
+                    let snd ← mkAppOptM ``Prod.snd #[some (tc ``Unit), some rootTy, some r']
+                    mkForallFVars #[r, r'] (fnArrow hEq (mkApp invConst snd))
+            let tyFn : Expr → TermElabM Expr := fun _ => pure ty
+            hyps := hyps ++ [(`initEstablishes, tyFn)]
         else
-          let pTy := mkApp2 (tc ``Prod [.zero, .zero]) (tc ``Unit) rootTy
-          let ty ← withLocalDeclD `__mp_r rootTy fun r =>
-            withLocalDeclD `__mp_r' pTy fun r' => do
-              let hInv := mkApp invConst r
-              let hEq ← mkEq (mkApp (tc stepDecl.name) r) (← mkAppM ``Option.some #[r'])
-              let snd ← mkAppOptM ``Prod.snd #[some (tc ``Unit), some rootTy, some r']
-              mkForallFVars #[r, r'] (fnArrow hInv (fnArrow hEq (mkApp invConst snd)))
-          let tyFn : Expr → TermElabM Expr := fun _ => pure ty
+          let postFn := tc (initDecl.name ++ `Post)
+          let tyFn : Expr → TermElabM Expr := fun tcVar =>
+            withLocalDeclD `__mp_r rootTy fun r =>
+              withLocalDeclD `__mp_r' rootTy fun r' =>
+                withLocalDeclD `__mp_world (tc ``Millipede.World) fun world =>
+                  withLocalDeclD `__mp_ev (mkApp (tc ``List [.zero]) (tc ``Millipede.Event))
+                    fun ev => do
+                    let hPre := mkApp initPre r
+                    let hPost :=
+                      mkAppN postFn
+                        #[r, tc ``Unit.unit, r', world, ev, mkApp (tc ``Toolchain.width) tcVar]
+                    let cutSnd ←
+                      mkAppM ``Prod.snd
+                          #[mkApp2 (tc ``Link.Reactor.cutAtExit)
+                              (mkApp (tc ``Toolchain.exits) tcVar) ev]
+                    let hCont ← mkEq cutSnd (tc ``Bool.false)
+                    mkForallFVars #[r, r', world, ev]
+                        (fnArrow hPre (fnArrow hPost (fnArrow hCont (mkApp invConst r'))))
+          hyps := hyps ++ [(`initEstablishes, tyFn)]
+        if !stepDecl.effectful then
+          if envNow.contains (name ++ `StepPreserves) then
+            let tyFn : Expr → TermElabM Expr := fun _ => pure (tc (name ++ `StepPreserves))
+            hyps := hyps ++ [(`stepPreserves, tyFn)]
+          else
+            let pTy := mkApp2 (tc ``Prod [.zero, .zero]) (tc ``Unit) rootTy
+            let ty ←
+              withLocalDeclD `__mp_r rootTy fun r =>
+                  withLocalDeclD `__mp_r' pTy fun r' => do
+                    let hInv := mkApp invConst r
+                    let hEq ← mkEq (mkApp (tc stepDecl.name) r) (← mkAppM ``Option.some #[r'])
+                    let snd ← mkAppOptM ``Prod.snd #[some (tc ``Unit), some rootTy, some r']
+                    mkForallFVars #[r, r'] (fnArrow hInv (fnArrow hEq (mkApp invConst snd)))
+            let tyFn : Expr → TermElabM Expr := fun _ => pure ty
+            hyps := hyps ++ [(`stepPreserves, tyFn)]
+        else
+          let postFn := tc (stepDecl.name ++ `Post)
+          let tyFn : Expr → TermElabM Expr := fun tcVar =>
+            withLocalDeclD `__mp_r rootTy fun r =>
+              withLocalDeclD `__mp_r' rootTy fun r' =>
+                withLocalDeclD `__mp_world (tc ``Millipede.World) fun world =>
+                  withLocalDeclD `__mp_ev (mkApp (tc ``List [.zero]) (tc ``Millipede.Event))
+                    fun ev => do
+                    let hInv := mkApp invConst r
+                    let hPost :=
+                      mkAppN postFn
+                        #[r, tc ``Unit.unit, r', world, ev, mkApp (tc ``Toolchain.width) tcVar]
+                    let cutSnd ←
+                      mkAppM ``Prod.snd
+                          #[mkApp2 (tc ``Link.Reactor.cutAtExit)
+                              (mkApp (tc ``Toolchain.exits) tcVar) ev]
+                    let hCont ← mkEq cutSnd (tc ``Bool.false)
+                    mkForallFVars #[r, r', world, ev]
+                        (fnArrow hInv (fnArrow hPost (fnArrow hCont (mkApp invConst r'))))
           hyps := hyps ++ [(`stepPreserves, tyFn)]
-      else
-        let postFn := tc (stepDecl.name ++ `Post)
-        let tyFn : Expr → TermElabM Expr := fun tcVar =>
-          withLocalDeclD `__mp_r rootTy fun r =>
-            withLocalDeclD `__mp_r' rootTy fun r' =>
-              withLocalDeclD `__mp_world (tc ``Millipede.World) fun world =>
-                withLocalDeclD `__mp_ev (mkApp (tc ``List [.zero]) (tc ``Millipede.Event)) fun ev => do
-                  let hInv := mkApp invConst r
-                  let hPost := mkAppN postFn #[r, tc ``Unit.unit, r', world, ev,
-                    mkApp (tc ``Toolchain.width) tcVar]
-                  let cutSnd ← mkAppM ``Prod.snd #[mkApp2 (tc ``Link.Reactor.cutAtExit)
-                    (mkApp (tc ``Toolchain.exits) tcVar) ev]
-                  let hCont ← mkEq cutSnd (tc ``Bool.false)
-                  mkForallFVars #[r, r', world, ev]
-                    (fnArrow hInv (fnArrow hPost (fnArrow hCont (mkApp invConst r'))))
-        hyps := hyps ++ [(`stepPreserves, tyFn)]
-    let obName := name ++ `sourceObligations_of
-    let obProof ← withLocalDecl `toolchain .implicit (tc ``Millipede.Toolchain) fun tcVar =>
-      withObligationHyps tcVar hyps {} #[] fun bound fvars => do
-          let w := mkApp (tc ``Toolchain.width) tcVar
-          let exits := mkApp (tc ``Toolchain.exits) tcVar
-          let hFunctions := mkApp (tc sourcesName) w
-          let hInitSpec ← mkAppM ``Eq.mp #[← kernelEqRefl (← inferType initSpecRaw)
-            (← mkEq (mkApp (tc specsName) (mkApp (tc ``Link.ProgramEntry.init) entryExpr))
-              (← mkAppM ``Option.some #[mkApp2 (tc ``Core.Spec.mk) reactorSigExpr
-                (mkApp finalContracts (mkApp (tc ``Link.ProgramEntry.init) entryExpr))])),
-            initSpecRaw]
-          let hStepSpec ← mkAppM ``Eq.mp #[← kernelEqRefl (← inferType stepSpecRaw)
-            (← mkEq (mkApp (tc specsName) (mkApp (tc ``Link.ProgramEntry.step) entryExpr))
-              (← mkAppM ``Option.some #[mkApp2 (tc ``Core.Spec.mk) reactorSigExpr
-                (mkApp finalContracts (mkApp (tc ``Link.ProgramEntry.step) entryExpr))])),
-            stepSpecRaw]
-          let hInitPre : Expr ← match bound.get? `initRequires with
-            | some v => pure v
-            | none => withLocalDeclD `__mp_r rootTy fun r => do
-              let rhs ← mkLambdaFVars #[r] (tc ``True.intro)
-              let tgt ← withLocalDeclD `__mp_r' rootTy fun r' =>
-                mkForallFVars #[r'] (mkApp initPre r')
-              mkAppM ``Eq.mp #[← kernelEqRefl (← inferType rhs) tgt, rhs]
-          let hStepPre : Expr ← match bound.get? `stepRequires with
-            | some v => pure v
-            | none => withLocalDeclD `__mp_r rootTy fun r =>
-              withLocalDeclD `__mp_hi (mkApp invConst r) fun hi => do
-                let rhs ← mkLambdaFVars #[r, hi] (tc ``True.intro)
-                let tgt ← withLocalDeclD `__mp_r' rootTy fun r' =>
-                  mkForallFVars #[r'] (fnArrow (mkApp invConst r') (mkApp stepPre r'))
-                mkAppM ``Eq.mp #[← kernelEqRefl (← inferType rhs) tgt, rhs]
-          let hInitReqFn ← buildCoreRequiresFn rootTy dataInst entryExpr finalContracts w
-            ``Link.ProgramEntry.init initDecl hInitContract initPre
-          let hStepReqFn ← buildCoreRequiresFn rootTy dataInst entryExpr finalContracts w
-            ``Link.ProgramEntry.step stepDecl hStepContract stepPre
-          let hInitRequires := mkAppN (tc ``initRequires_of)
-            #[w, entryExpr, rootTy, dataInst, finalContracts, initPre, surjProof,
-              hInitReqFn, hInitPre]
-          let hStepRequires := mkAppN (tc ``stepRequires_of)
-            #[w, entryExpr, rootTy, dataInst, finalContracts, invConst, stepPre,
-              hStepReqFn, hStepPre]
-          let hInitEstablishes ← if !initDecl.effectful then do
-              let (hSpec, hEns) ← buildPureReactorEns rootTy dataInst entryExpr finalContracts w
-                ``Link.ProgramEntry.init initDecl hInitContract initPre
-              let pTy := mkApp2 (tc ``Prod [.zero, .zero]) (tc ``Unit) rootTy
-              let hUserTarget ← withLocalDeclD `__mp_r rootTy fun r => do
-                withLocalDeclD `__mp_p pTy fun p => do
-                  withLocalDeclD `__mp_heq (← mkEq (mkApp (tc initDecl.name) r)
-                      (← mkAppM ``Option.some #[p])) fun heq => do
-                    let rhs := mkApp invConst (← mkAppOptM ``Prod.snd
-                      #[some (tc ``Unit), some rootTy, some p])
-                    mkForallFVars #[r, p, heq] rhs
-              let hUser ← match bound.get? `initEstablishes with
+      let obName := name ++ `sourceObligations_of
+      let obProof ←
+        withLocalDecl `toolchain .implicit (tc ``Millipede.Toolchain) fun tcVar =>
+            withObligationHyps tcVar hyps {} #[] fun bound fvars => do
+              let w := mkApp (tc ``Toolchain.width) tcVar
+              let exits := mkApp (tc ``Toolchain.exits) tcVar
+              let hFunctions := mkApp (tc sourcesName) w
+              let hInitSpec ←
+                mkAppM ``Eq.mp
+                    #[←
+                        kernelEqRefl (← inferType initSpecRaw)
+                            (←
+                              mkEq
+                                  (mkApp (tc specsName)
+                                    (mkApp (tc ``Link.ProgramEntry.init) entryExpr))
+                                  (←
+                                    mkAppM ``Option.some
+                                        #[mkApp2 (tc ``Core.Spec.mk) reactorSigExpr
+                                            (mkApp finalContracts
+                                              (mkApp (tc ``Link.ProgramEntry.init) entryExpr))])),
+                      initSpecRaw]
+              let hStepSpec ←
+                mkAppM ``Eq.mp
+                    #[←
+                        kernelEqRefl (← inferType stepSpecRaw)
+                            (←
+                              mkEq
+                                  (mkApp (tc specsName)
+                                    (mkApp (tc ``Link.ProgramEntry.step) entryExpr))
+                                  (←
+                                    mkAppM ``Option.some
+                                        #[mkApp2 (tc ``Core.Spec.mk) reactorSigExpr
+                                            (mkApp finalContracts
+                                              (mkApp (tc ``Link.ProgramEntry.step) entryExpr))])),
+                      stepSpecRaw]
+              let hInitPre : Expr ←
+                match bound.get? `initRequires with
                 | some v =>
-                  mkAppM ``Eq.mp #[← kernelEqRefl (← inferType v) hUserTarget, v]
+                  pure v
                 | none =>
                   withLocalDeclD `__mp_r rootTy fun r => do
-                    withLocalDeclD `__mp_p pTy fun p => do
-                      withLocalDeclD `__mp_heq (← mkEq (mkApp (tc initDecl.name) r)
-                          (← mkAppM ``Option.some #[p])) fun heq => do
-                        let rhs ← mkLambdaFVars #[r, p, heq] (tc ``True.intro)
-                        mkAppM ``Eq.mp #[← kernelEqRefl (← inferType rhs) hUserTarget, rhs]
-              pure <| mkAppN (tc ``initEstablishes_pure)
-                #[w, exits, entryExpr, rootTy, dataInst, finalContracts, invConst, initPre,
-                  tc initDecl.name, surjProof, hInitPre, hSpec, hEns, hUser]
-            else do
-              let hEns ← buildEffectReactorEns rootTy dataInst entryExpr finalContracts w
-                ``Link.ProgramEntry.init initDecl hInitContract
-              let hUser ← match bound.get? `initEstablishes with
-                | some v => pure v
-                | none =>
-                  withLocalDeclD `__mp_r rootTy fun r =>
-                    withLocalDeclD `__mp_r' rootTy fun r' =>
-                      withLocalDeclD `__mp_world (tc ``Millipede.World) fun world =>
-                        withLocalDeclD `__mp_ev (mkApp (tc ``List [.zero]) (tc ``Millipede.Event)) fun ev =>
-                          withLocalDeclD `__mp_hp (mkApp initPre r) fun hp =>
-                            withLocalDeclD `__mp_post (mkAppN (tc (initDecl.name ++ `Post))
-                                #[r, tc ``Unit.unit, r', world, ev, w]) fun hpost => do
-                              let hCont ← mkEq (← mkAppM ``Prod.snd
-                                #[mkApp2 (tc ``Link.Reactor.cutAtExit) exits ev]) (tc ``Bool.false)
-                              withLocalDeclD `__mp_hc hCont fun hc => do
-                                let rhs ← mkLambdaFVars #[r, r', world, ev, hp, hpost, hc]
-                                  (tc ``True.intro)
-                                let tgt ← withLocalDeclD `__mp_ra rootTy fun ra => do
-                                  withLocalDeclD `__mp_ra' rootTy fun ra' => do
-                                    withLocalDeclD `__mp_wa (tc ``Millipede.World) fun wa => do
-                                      withLocalDeclD `__mp_ea (mkApp (tc ``List [.zero])
-                                          (tc ``Millipede.Event)) fun ea => do
-                                        mkForallFVars #[ra, ra', wa, ea]
-                                          (fnArrow (mkApp initPre ra)
-                                            (fnArrow (mkAppN (tc (initDecl.name ++ `Post))
-                                              #[ra, tc ``Unit.unit, ra', wa, ea, w])
-                                              (fnArrow (← mkEq (← mkAppM ``Prod.snd
-                                                #[mkApp2 (tc ``Link.Reactor.cutAtExit) exits ea])
-                                                (tc ``Bool.false))
-                                                (mkApp invConst ra'))))
-                                mkAppM ``Eq.mp #[← kernelEqRefl (← inferType rhs) tgt, rhs]
-              pure <| mkAppN (tc ``initEstablishes_effect)
-                #[w, exits, entryExpr, rootTy, dataInst, finalContracts, invConst, initPre,
-                  tc (initDecl.name ++ `Post), surjProof, hInitPre, hEns, hUser]
-          let hStepPreserves ← if !stepDecl.effectful then do
-              let (hSpec, hEns) ← buildPureReactorEns rootTy dataInst entryExpr finalContracts w
-                ``Link.ProgramEntry.step stepDecl hStepContract stepPre
-              let pTy := mkApp2 (tc ``Prod [.zero, .zero]) (tc ``Unit) rootTy
-              let hUserTarget ← withLocalDeclD `__mp_r rootTy fun r => do
-                withLocalDeclD `__mp_p pTy fun p => do
-                  withLocalDeclD `__mp_hinv (mkApp invConst r) fun hinv => do
-                    withLocalDeclD `__mp_heq (← mkEq (mkApp (tc stepDecl.name) r)
-                        (← mkAppM ``Option.some #[p])) fun heq => do
-                      let rhs := mkApp invConst (← mkAppOptM ``Prod.snd
-                        #[some (tc ``Unit), some rootTy, some p])
-                      mkForallFVars #[r, p, hinv, heq] rhs
-              let hUser ← match bound.get? `stepPreserves with
+                      let rhs ← mkLambdaFVars #[r] (tc ``True.intro)
+                      let tgt ←
+                        withLocalDeclD `__mp_r' rootTy fun r' =>
+                            mkForallFVars #[r'] (mkApp initPre r')
+                      mkAppM ``Eq.mp #[← kernelEqRefl (← inferType rhs) tgt, rhs]
+              let hStepPre : Expr ←
+                match bound.get? `stepRequires with
                 | some v =>
-                  mkAppM ``Eq.mp #[← kernelEqRefl (← inferType v) hUserTarget, v]
-                | none =>
-                  withLocalDeclD `__mp_r rootTy fun r => do
-                    withLocalDeclD `__mp_p pTy fun p => do
-                      withLocalDeclD `__mp_hinv (mkApp invConst r) fun hinv => do
-                        withLocalDeclD `__mp_heq (← mkEq (mkApp (tc stepDecl.name) r)
-                            (← mkAppM ``Option.some #[p])) fun heq => do
-                          let rhs ← mkLambdaFVars #[r, p, hinv, heq] (tc ``True.intro)
-                          mkAppM ``Eq.mp #[← kernelEqRefl (← inferType rhs) hUserTarget, rhs]
-              pure <| mkAppN (tc ``stepPreserves_pure)
-                #[w, exits, entryExpr, rootTy, dataInst, finalContracts, invConst, stepPre,
-                  tc stepDecl.name, hStepPre, hSpec, hEns, hUser]
-            else do
-              let hEns ← buildEffectReactorEns rootTy dataInst entryExpr finalContracts w
-                ``Link.ProgramEntry.step stepDecl hStepContract
-              let hUser ← match bound.get? `stepPreserves with
-                | some v => pure v
+                  pure v
                 | none =>
                   withLocalDeclD `__mp_r rootTy fun r =>
-                    withLocalDeclD `__mp_r' rootTy fun r' =>
-                      withLocalDeclD `__mp_world (tc ``Millipede.World) fun world =>
-                        withLocalDeclD `__mp_ev (mkApp (tc ``List [.zero]) (tc ``Millipede.Event)) fun ev =>
-                          withLocalDeclD `__mp_hi (mkApp invConst r) fun hi =>
-                            withLocalDeclD `__mp_post (mkAppN (tc (stepDecl.name ++ `Post))
-                                #[r, tc ``Unit.unit, r', world, ev, w]) fun hpost => do
-                              let hCont ← mkEq (← mkAppM ``Prod.snd
-                                #[mkApp2 (tc ``Link.Reactor.cutAtExit) exits ev]) (tc ``Bool.false)
-                              withLocalDeclD `__mp_hc hCont fun hc => do
-                                let rhs ← mkLambdaFVars #[r, r', world, ev, hi, hpost, hc]
-                                  (tc ``True.intro)
-                                let tgt ← withLocalDeclD `__mp_ra rootTy fun ra => do
-                                  withLocalDeclD `__mp_ra' rootTy fun ra' => do
-                                    withLocalDeclD `__mp_wa (tc ``Millipede.World) fun wa => do
-                                      withLocalDeclD `__mp_ea (mkApp (tc ``List [.zero])
-                                          (tc ``Millipede.Event)) fun ea => do
-                                        mkForallFVars #[ra, ra', wa, ea]
-                                          (fnArrow (mkApp invConst ra)
-                                            (fnArrow (mkAppN (tc (stepDecl.name ++ `Post))
-                                              #[ra, tc ``Unit.unit, ra', wa, ea, w])
-                                              (fnArrow (← mkEq (← mkAppM ``Prod.snd
-                                                #[mkApp2 (tc ``Link.Reactor.cutAtExit) exits ea])
-                                                (tc ``Bool.false))
-                                                (mkApp invConst ra'))))
-                                mkAppM ``Eq.mp #[← kernelEqRefl (← inferType rhs) tgt, rhs]
-              pure <| mkAppN (tc ``stepPreserves_effect)
-                #[w, exits, entryExpr, rootTy, dataInst, finalContracts, invConst, stepPre,
-                  tc (stepDecl.name ++ `Post), hStepPre, hEns, hUser]
-          let body := mkAppN (tc `Millipede.Link.SourceObligations.mk)
-            #[tcVar, mkApp (tc meaningName) w, entryExpr, tc progSpecsName,
-              hFunctions, hInitSpec, hStepSpec, hInitRequires, hInitEstablishes,
-              hStepRequires, hStepPreserves]
-          let concl := mkApp4 (tc `Millipede.Link.SourceObligations)
-            tcVar (mkApp (tc meaningName) w) entryExpr (tc progSpecsName)
-          let ty ← mkForallFVars (#[tcVar] ++ fvars) concl
-          let val ← mkLambdaFVars (#[tcVar] ++ fvars) body
-          return (ty, val)
-    addPublicTheorem obName obProof.1 obProof.2
+                      withLocalDeclD `__mp_hi (mkApp invConst r) fun hi => do
+                        let rhs ← mkLambdaFVars #[r, hi] (tc ``True.intro)
+                        let tgt ←
+                          withLocalDeclD `__mp_r' rootTy fun r' =>
+                              mkForallFVars #[r'] (fnArrow (mkApp invConst r') (mkApp stepPre r'))
+                        mkAppM ``Eq.mp #[← kernelEqRefl (← inferType rhs) tgt, rhs]
+              let hInitReqFn ←
+                buildCoreRequiresFn rootTy dataInst entryExpr finalContracts w
+                    ``Link.ProgramEntry.init initDecl hInitContract initPre
+              let hStepReqFn ←
+                buildCoreRequiresFn rootTy dataInst entryExpr finalContracts w
+                    ``Link.ProgramEntry.step stepDecl hStepContract stepPre
+              let hInitRequires :=
+                mkAppN (tc ``initRequires_of)
+                  #[w, entryExpr, rootTy, dataInst, finalContracts, initPre, surjProof, hInitReqFn,
+                    hInitPre]
+              let hStepRequires :=
+                mkAppN (tc ``stepRequires_of)
+                  #[w, entryExpr, rootTy, dataInst, finalContracts, invConst, stepPre, hStepReqFn,
+                    hStepPre]
+              let hInitEstablishes ←
+                if !initDecl.effectful then
+                  do
+                    let (hSpec, hEns) ←
+                      buildPureReactorEns rootTy dataInst entryExpr finalContracts w
+                          ``Link.ProgramEntry.init initDecl hInitContract initPre
+                    let pTy := mkApp2 (tc ``Prod [.zero, .zero]) (tc ``Unit) rootTy
+                    let hUserTarget ←
+                      withLocalDeclD `__mp_r rootTy fun r => do
+                          withLocalDeclD `__mp_p pTy fun p => do
+                              withLocalDeclD `__mp_heq
+                                  (←
+                                    mkEq (mkApp (tc initDecl.name) r) (← mkAppM ``Option.some #[p]))
+                                  fun heq => do
+                                  let rhs :=
+                                    mkApp invConst
+                                      (←
+                                        mkAppOptM ``Prod.snd
+                                            #[some (tc ``Unit), some rootTy, some p])
+                                  mkForallFVars #[r, p, heq] rhs
+                    let hUser ←
+                      match bound.get? `initEstablishes with
+                      | some v =>
+                        mkAppM ``Eq.mp #[← kernelEqRefl (← inferType v) hUserTarget, v]
+                      | none =>
+                        withLocalDeclD `__mp_r rootTy fun r => do
+                            withLocalDeclD `__mp_p pTy fun p => do
+                                withLocalDeclD `__mp_heq
+                                    (←
+                                      mkEq (mkApp (tc initDecl.name) r)
+                                          (← mkAppM ``Option.some #[p]))
+                                    fun heq => do
+                                    let rhs ← mkLambdaFVars #[r, p, heq] (tc ``True.intro)
+                                    mkAppM ``Eq.mp
+                                        #[← kernelEqRefl (← inferType rhs) hUserTarget, rhs]
+                    pure <|
+                        mkAppN (tc ``initEstablishes_pure)
+                          #[w, exits, entryExpr, rootTy, dataInst, finalContracts, invConst,
+                            initPre, tc initDecl.name, surjProof, hInitPre, hSpec, hEns, hUser]
+                else
+                  do
+                    let hEns ←
+                      buildEffectReactorEns rootTy dataInst entryExpr finalContracts w
+                          ``Link.ProgramEntry.init initDecl hInitContract
+                    let hUser ←
+                      match bound.get? `initEstablishes with
+                      | some v =>
+                        pure v
+                      | none =>
+                        withLocalDeclD `__mp_r rootTy fun r =>
+                            withLocalDeclD `__mp_r' rootTy fun r' =>
+                              withLocalDeclD `__mp_world (tc ``Millipede.World) fun world =>
+                                withLocalDeclD `__mp_ev
+                                  (mkApp (tc ``List [.zero]) (tc ``Millipede.Event)) fun ev =>
+                                  withLocalDeclD `__mp_hp (mkApp initPre r) fun hp =>
+                                    withLocalDeclD `__mp_post
+                                      (mkAppN (tc (initDecl.name ++ `Post))
+                                        #[r, tc ``Unit.unit, r', world, ev, w])
+                                      fun hpost => do
+                                      let hCont ←
+                                        mkEq
+                                            (←
+                                              mkAppM ``Prod.snd
+                                                  #[mkApp2 (tc ``Link.Reactor.cutAtExit) exits ev])
+                                            (tc ``Bool.false)
+                                      withLocalDeclD `__mp_hc hCont fun hc => do
+                                          let rhs ←
+                                            mkLambdaFVars #[r, r', world, ev, hp, hpost, hc]
+                                                (tc ``True.intro)
+                                          let tgt ←
+                                            withLocalDeclD `__mp_ra rootTy fun ra => do
+                                                withLocalDeclD `__mp_ra' rootTy fun ra' => do
+                                                    withLocalDeclD `__mp_wa (tc ``Millipede.World)
+                                                        fun wa => do
+                                                        withLocalDeclD `__mp_ea
+                                                            (mkApp (tc ``List [.zero])
+                                                              (tc ``Millipede.Event))
+                                                            fun ea => do
+                                                            mkForallFVars #[ra, ra', wa, ea]
+                                                                (fnArrow (mkApp initPre ra)
+                                                                  (fnArrow
+                                                                    (mkAppN
+                                                                      (tc (initDecl.name ++ `Post))
+                                                                      #[ra, tc ``Unit.unit, ra', wa,
+                                                                        ea, w])
+                                                                    (fnArrow
+                                                                      (←
+                                                                        mkEq
+                                                                            (←
+                                                                              mkAppM ``Prod.snd
+                                                                                  #[mkApp2
+                                                                                      (tc
+                                                                                        ``Link.Reactor.cutAtExit)
+                                                                                      exits ea])
+                                                                            (tc ``Bool.false))
+                                                                      (mkApp invConst ra'))))
+                                          mkAppM ``Eq.mp
+                                              #[← kernelEqRefl (← inferType rhs) tgt, rhs]
+                    pure <|
+                        mkAppN (tc ``initEstablishes_effect)
+                          #[w, exits, entryExpr, rootTy, dataInst, finalContracts, invConst,
+                            initPre, tc (initDecl.name ++ `Post), surjProof, hInitPre, hEns, hUser]
+              let hStepPreserves ←
+                if !stepDecl.effectful then
+                  do
+                    let (hSpec, hEns) ←
+                      buildPureReactorEns rootTy dataInst entryExpr finalContracts w
+                          ``Link.ProgramEntry.step stepDecl hStepContract stepPre
+                    let pTy := mkApp2 (tc ``Prod [.zero, .zero]) (tc ``Unit) rootTy
+                    let hUserTarget ←
+                      withLocalDeclD `__mp_r rootTy fun r => do
+                          withLocalDeclD `__mp_p pTy fun p => do
+                              withLocalDeclD `__mp_hinv (mkApp invConst r) fun hinv => do
+                                  withLocalDeclD `__mp_heq
+                                      (←
+                                        mkEq (mkApp (tc stepDecl.name) r)
+                                            (← mkAppM ``Option.some #[p]))
+                                      fun heq => do
+                                      let rhs :=
+                                        mkApp invConst
+                                          (←
+                                            mkAppOptM ``Prod.snd
+                                                #[some (tc ``Unit), some rootTy, some p])
+                                      mkForallFVars #[r, p, hinv, heq] rhs
+                    let hUser ←
+                      match bound.get? `stepPreserves with
+                      | some v =>
+                        mkAppM ``Eq.mp #[← kernelEqRefl (← inferType v) hUserTarget, v]
+                      | none =>
+                        withLocalDeclD `__mp_r rootTy fun r => do
+                            withLocalDeclD `__mp_p pTy fun p => do
+                                withLocalDeclD `__mp_hinv (mkApp invConst r) fun hinv => do
+                                    withLocalDeclD `__mp_heq
+                                        (←
+                                          mkEq (mkApp (tc stepDecl.name) r)
+                                              (← mkAppM ``Option.some #[p]))
+                                        fun heq => do
+                                        let rhs ← mkLambdaFVars #[r, p, hinv, heq] (tc ``True.intro)
+                                        mkAppM ``Eq.mp
+                                            #[← kernelEqRefl (← inferType rhs) hUserTarget, rhs]
+                    pure <|
+                        mkAppN (tc ``stepPreserves_pure)
+                          #[w, exits, entryExpr, rootTy, dataInst, finalContracts, invConst,
+                            stepPre, tc stepDecl.name, hStepPre, hSpec, hEns, hUser]
+                else
+                  do
+                    let hEns ←
+                      buildEffectReactorEns rootTy dataInst entryExpr finalContracts w
+                          ``Link.ProgramEntry.step stepDecl hStepContract
+                    let hUser ←
+                      match bound.get? `stepPreserves with
+                      | some v =>
+                        pure v
+                      | none =>
+                        withLocalDeclD `__mp_r rootTy fun r =>
+                            withLocalDeclD `__mp_r' rootTy fun r' =>
+                              withLocalDeclD `__mp_world (tc ``Millipede.World) fun world =>
+                                withLocalDeclD `__mp_ev
+                                  (mkApp (tc ``List [.zero]) (tc ``Millipede.Event)) fun ev =>
+                                  withLocalDeclD `__mp_hi (mkApp invConst r) fun hi =>
+                                    withLocalDeclD `__mp_post
+                                      (mkAppN (tc (stepDecl.name ++ `Post))
+                                        #[r, tc ``Unit.unit, r', world, ev, w])
+                                      fun hpost => do
+                                      let hCont ←
+                                        mkEq
+                                            (←
+                                              mkAppM ``Prod.snd
+                                                  #[mkApp2 (tc ``Link.Reactor.cutAtExit) exits ev])
+                                            (tc ``Bool.false)
+                                      withLocalDeclD `__mp_hc hCont fun hc => do
+                                          let rhs ←
+                                            mkLambdaFVars #[r, r', world, ev, hi, hpost, hc]
+                                                (tc ``True.intro)
+                                          let tgt ←
+                                            withLocalDeclD `__mp_ra rootTy fun ra => do
+                                                withLocalDeclD `__mp_ra' rootTy fun ra' => do
+                                                    withLocalDeclD `__mp_wa (tc ``Millipede.World)
+                                                        fun wa => do
+                                                        withLocalDeclD `__mp_ea
+                                                            (mkApp (tc ``List [.zero])
+                                                              (tc ``Millipede.Event))
+                                                            fun ea => do
+                                                            mkForallFVars #[ra, ra', wa, ea]
+                                                                (fnArrow (mkApp invConst ra)
+                                                                  (fnArrow
+                                                                    (mkAppN
+                                                                      (tc (stepDecl.name ++ `Post))
+                                                                      #[ra, tc ``Unit.unit, ra', wa,
+                                                                        ea, w])
+                                                                    (fnArrow
+                                                                      (←
+                                                                        mkEq
+                                                                            (←
+                                                                              mkAppM ``Prod.snd
+                                                                                  #[mkApp2
+                                                                                      (tc
+                                                                                        ``Link.Reactor.cutAtExit)
+                                                                                      exits ea])
+                                                                            (tc ``Bool.false))
+                                                                      (mkApp invConst ra'))))
+                                          mkAppM ``Eq.mp
+                                              #[← kernelEqRefl (← inferType rhs) tgt, rhs]
+                    pure <|
+                        mkAppN (tc ``stepPreserves_effect)
+                          #[w, exits, entryExpr, rootTy, dataInst, finalContracts, invConst,
+                            stepPre, tc (stepDecl.name ++ `Post), hStepPre, hEns, hUser]
+              let body :=
+                mkAppN (tc `Millipede.Link.SourceObligations.mk)
+                  #[tcVar, mkApp (tc meaningName) w, entryExpr, tc progSpecsName, hFunctions,
+                    hInitSpec, hStepSpec, hInitRequires, hInitEstablishes, hStepRequires,
+                    hStepPreserves]
+              let concl :=
+                mkApp4 (tc `Millipede.Link.SourceObligations) tcVar (mkApp (tc meaningName) w)
+                  entryExpr (tc progSpecsName)
+              let ty ← mkForallFVars (#[tcVar] ++ fvars) concl
+              let val ← mkLambdaFVars (#[tcVar] ++ fvars) body
+              return (ty, val)
+      addPublicTheorem obName obProof.1 obProof.2
 
 /-- Attempt `buildProgramBridge` automatically during `mp program`, rolling back all state if any
 unit bridge or obligation is missing or unsupported. -/
@@ -1768,72 +2136,101 @@ def tryBuildProgramBridge (name : Name) : CommandElabM Unit := do
     liftTermElabM (restoreState savedTerm)
     set savedCmd
 
-@[command_elab mpObligations] def elabMpObligations : CommandElab := fun stx => do
+@[command_elab mpObligations]
+def elabMpObligations : CommandElab := fun stx => do
   requireModule stx "mp obligations"
-  let `(mp obligations $id:ident) := stx | throwUnsupportedSyntax
+  let
+    `(
+mp obligations $id:ident) :=
+    stx | throwUnsupportedSyntax
   let name ← liftCoreM (realizeGlobalConstNoOverload id)
   buildProgramBridge name
 
-@[command_elab mpProgram] def elabMpProgram : CommandElab := fun stx => failClosed do
-  requireModule stx "mp program"
-  liftCoreM (refuseTacticBlocks stx "mp program")
-  let `(mp program $id:ident $[$unitsClause:mpUnits]? ($_:ident : $rootStx) init $initId:ident
-      step $stepId:ident $[$traceClause:mpTrace]? invariant $inv) := stx
-    | throwUnsupportedSyntax
-  let name := (← getCurrNamespace) ++ id.getId
-  refuseTaken [name, name ++ `Invariant, name ++ `InitEstablishes, name ++ `StepPreserves,
-      name ++ `Assumed, name ++ `TraceInvariant, name ++ `TraceObligations]
-    m!"the names of the program `{name}` and of its invariant's statements"
-  let listed : Array Ident := (unitsClause.map fun
-    | `(mpUnits| units [$modules,*]) => modules.getElems
-    | _ => #[]).getD #[]
-  let root ← liftTermElabM <| withSealedBodies do
-    let go : CheckM MTy := checkType rootStx
-    go.run' 0
-  let init ← reactorFn initId root
-  let step ← reactorFn stepId root
-  -- the listed modules, which must be imported, then the current module
-  let env ← getEnv
-  let mut linked : List Name := []
-  for unitId in listed do
-    let moduleName := unitId.getId
-    unless env.getModuleIdx? moduleName |>.isSome do
-      throwErrorAt unitId "`{moduleName}` is not an imported module"
-    linked := linked ++ [moduleName]
-  let units := linked ++ [env.mainModule]
-  let entry : Link.ProgramEntry :=
-    { name := toString name, root := root.core, init := init.sym, step := step.sym }
-  -- the invariant, which `init` establishes and `step` preserves, over normal forms, made before
-  -- the program is recorded
-  let rootTy ← liftTermElabM root.lean
-  elabGenerated (← `(public def $(rootIdent (name ++ `Invariant)) : $rootTy → Prop := $inv))
-    [name ++ `Invariant]
-  checkGenerated (name ++ `Invariant) #[] inv (← `($rootTy → Prop))
-  if !init.effectful && !step.effectful then
-    let invId := mkCIdent (name ++ `Invariant)
-    let establishes ← `(∀ (r : $rootTy) (r' : Unit × $rootTy),
-      $(mkCIdent init.name) r = some r' → $invId r'.2)
-    elabGenerated (← `(public def $(rootIdent (name ++ `InitEstablishes)) : Prop :=
-      $establishes)) [name ++ `InitEstablishes]
-    checkGenerated (name ++ `InitEstablishes) #[] establishes (← `(Prop))
-    let preserves ← `(∀ (r : $rootTy) (r' : Unit × $rootTy), $invId r →
-      $(mkCIdent step.name) r = some r' → $invId r'.2)
-    elabGenerated (← `(public def $(rootIdent (name ++ `StepPreserves)) : Prop :=
-      $preserves)) [name ++ `StepPreserves]
-    checkGenerated (name ++ `StepPreserves) #[] preserves (← `(Prop))
-  -- the relation of the root's guards, which every step keeps
-  programRelation name root rootTy step
-  let contracts := externContracts (← getEnv) (init.effects ++ step.effects)
-  defineAssumed name contracts
-  if let some clause := traceClause then
-    let `(mpTrace| trace $traceInv) := clause | throwUnsupportedSyntax
-    defineTraceObligations name rootTy traceInv init step
-  let externContracts ← contracts.mapM ledgerContract
-  liftTermElabM do
-    addMpDef name (mkConst ``Link.ProgramEntry) (toExpr entry) (expose := true)
-  modifyEnv fun env => programExt.addEntry env
-    (name, { entry, units, externContracts, root, initName := init.name, stepName := step.name })
-  tryBuildProgramBridge name
+@[command_elab mpProgram]
+def elabMpProgram : CommandElab := fun stx =>
+  failClosed do
+    requireModule stx "mp program"
+    liftCoreM (refuseTacticBlocks stx "mp program")
+    let
+      `(
+mp program $id:ident$[$unitsClause:mpUnits]?($_:ident : $rootStx) init $initId:ident step
+$stepId:ident$[$traceClause:mpTrace]? invariant $inv) :=
+      stx
+      | throwUnsupportedSyntax
+    let name := (← getCurrNamespace) ++ id.getId
+    refuseTaken
+        [name, name ++ `Invariant, name ++ `InitEstablishes, name ++ `StepPreserves,
+          name ++ `Assumed, name ++ `TraceInvariant, name ++ `TraceObligations]
+        m!"the names of the program `{name}` and of its invariant's statements"
+    let listed : Array Ident :=
+      (unitsClause.map fun
+            | `(mpUnits| units [$modules,*]) => modules.getElems
+            | _ => #[]).getD
+        #[]
+    let root ←
+      liftTermElabM <|
+          withSealedBodies do
+            let go : CheckM MTy := checkType rootStx
+            go.run' 0
+    let init ← reactorFn initId root
+    let step ← reactorFn stepId root
+    -- the listed modules, which must be imported, then the current module
+    let env ← getEnv
+    let mut linked : List Name := []
+    for unitId in listed do
+      let moduleName := unitId.getId
+      unless env.getModuleIdx? moduleName |>.isSome do
+        throwErrorAt unitId "`{moduleName}` is not an imported module"
+      linked := linked ++ [moduleName]
+    let units := linked ++ [env.mainModule]
+    let entry : Link.ProgramEntry :=
+      { name := toString name, root := root.core, init := init.sym, step := step.sym }
+    -- the invariant, which `init` establishes and `step` preserves, over normal forms, made before
+    -- the program is recorded
+    let rootTy ← liftTermElabM root.lean
+    elabGenerated
+        (←
+          `(
+public def $(rootIdent (name ++ `Invariant)) : $rootTy → Prop :=
+$inv))
+        [name ++ `Invariant]
+    checkGenerated (name ++ `Invariant) #[] inv (← `($rootTy → Prop))
+    if !init.effectful && !step.effectful then
+      let invId := mkCIdent (name ++ `Invariant)
+      let establishes ←
+        `(∀ (r : $rootTy) (r' : Unit × $rootTy), $(mkCIdent init.name) r = some r' → $invId r'.2)
+      elabGenerated
+          (←
+            `(
+public def $(rootIdent (name ++ `InitEstablishes)) : Prop :=
+$establishes))
+          [name ++ `InitEstablishes]
+      checkGenerated (name ++ `InitEstablishes) #[] establishes (← `(Prop))
+      let preserves ←
+        `(∀ (r : $rootTy) (r' : Unit × $rootTy),
+              $invId r → $(mkCIdent step.name) r = some r' → $invId r'.2)
+      elabGenerated
+          (←
+            `(
+public def $(rootIdent (name ++ `StepPreserves)) : Prop :=
+$preserves))
+          [name ++ `StepPreserves]
+      checkGenerated (name ++ `StepPreserves) #[] preserves (← `(Prop))
+    -- the relation of the root's guards, which every step keeps
+    programRelation name root rootTy step
+    let contracts := externContracts (← getEnv) (init.effects ++ step.effects)
+    defineAssumed name contracts
+    if let some clause := traceClause then
+      let `(mpTrace| trace $traceInv) := clause | throwUnsupportedSyntax
+      defineTraceObligations name rootTy traceInv init step
+    let externContracts ← contracts.mapM ledgerContract
+    liftTermElabM do
+        addMpDef name (mkConst ``Link.ProgramEntry) (toExpr entry) (expose := true)
+    modifyEnv fun env =>
+        programExt.addEntry env
+          (name,
+            { entry, units, externContracts, root, initName := init.name, stepName := step.name })
+    tryBuildProgramBridge name
 
 /-- The compiled unit of a module, for a link: its interface and its object. The current module's
 unit is the one `mp unit` published or a fresh compile. -/
@@ -1847,14 +2244,17 @@ def linkedUnit (ref : Syntax) (toolchain : Toolchain) (moduleName : Name) :
     if (findUnit? env moduleName).isSome then
       throwErrorAt ref "`{moduleName}` was not compiled for {toolchain.name}, and a unit is not \
         linked with another target's; its file lists {toolchain.name} in `mp.targets`"
-    else throwErrorAt ref "`{moduleName}` publishes no unit; it ends with `mp unit`"
+    else
+      throwErrorAt ref "`{moduleName}` publishes no unit; it ends with `mp unit`"
   | some { object := none, .. } =>
     throwErrorAt ref "the object of `{moduleName}` is not visible; the link reads it in a file \
       that only links, which is not a module"
-  | some { interface, unproved, object := some object, generics, genericCalls, instances, cImports,
-           imports, privateSyms, .. } =>
+  |
+  some
+      { interface, unproved, object := some object, generics, genericCalls, instances, cImports,
+        imports, privateSyms, .. } =>
     return ({ interface, object, generics, genericCalls, instances, cImports, imports }, unproved,
-      privateSyms)
+        privateSyms)
 
 /-- Refuse a link in which a unit imports a private function of another unit, which no compile
 makes, since an importer sees no declaration of a private function: each private function's
@@ -1865,8 +2265,9 @@ def checkPrivateImports (ref : Syntax) (linked : List (CompiledUnit × List Stri
   for (unit, _) in linked do
     for sym in unit.object.symbols do
       if sym.def?.isNone then
-        if let some _ := linked.find? fun (other, hidden) =>
-            other.interface.name != unit.interface.name && hidden.contains sym.name then
+        if let some _ :=
+            linked.find? fun (other, hidden) =>
+              other.interface.name != unit.interface.name && hidden.contains sym.name then
           throwErrorAt ref "the program is refused: `{unit.interface.name}` imports `{sym.name}`, \
             a private function of another module"
 

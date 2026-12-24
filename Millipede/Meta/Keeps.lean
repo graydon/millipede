@@ -182,16 +182,21 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) (forget : Bo
 function, as a loop that carries the world does. -/
 partial def clauseWorlds (b : List St) : MetaM (List Bool) :=
   b.foldlM (init := []) fun acc st => do
-    let loops ← match st with
-      | .ite _ t e => pure ((← clauseWorlds t) ++ (← clauseWorlds e))
+    let loops ←
+      match st with
+      | .ite _ t e =>
+        pure ((← clauseWorlds t) ++ (← clauseWorlds e))
       | .loop _ name _ _ _ _ body =>
         let inner ← clauseWorlds body
         if LoopClause.hasClause name then
           pure ((← (blockCallees body).anyM isEffectful) :: inner)
-        else pure inner
-      | .matchEnum _ arms => arms.foldlM (init := []) fun acc (.mk _ _ _ _ body) => do
-        return acc ++ (← clauseWorlds body)
-      | _ => pure []
+        else
+          pure inner
+      | .matchEnum _ arms =>
+        arms.foldlM (init := []) fun acc (.mk _ _ _ _ body) => do
+            return acc ++ (← clauseWorlds body)
+      | _ =>
+        pure []
     return acc ++ loops
 
 /-- The parameters lent by `&mut` whose types hold guarded data without a guard of their own. -/
@@ -204,10 +209,11 @@ def unguardedParams (info : FnDecl) : MetaM (List (Name × MTy)) :=
 why it is not proved. A function lent a place whose type holds guarded data but has no guard of its
 own is refused, since nothing could state what it keeps. -/
 def proveKeeps (info : FnDecl) (body : List St) : CommandElabM (Option MessageData) := do
-  if let (x, ty) :: _ ← liftTermElabM (unguardedParams info) then
+  if let (x, ty) :: _← liftTermElabM (unguardedParams info) then
     throwError "the type of `{x}`, {ty.display}, holds guarded data, so it needs a guard of its \
       own, `mp guard`, which says how its values are related"
-  unless ← liftTermElabM (publishesKeeps info) do return none
+  unless ← liftTermElabM (publishesKeeps info) do
+    return none
   let loops := (← liftTermElabM (loopWorlds false body)).length
   let clauses ← liftTermElabM (clauseWorlds body)
   -- a function whose loops with clauses all call the world reads them without their events
@@ -236,14 +242,32 @@ def guardTransitions (c : Name) (step : Ident) : CommandElabM Unit := do
   let guarded := rootIdent (c ++ `guarded)
   let relEq := rootIdent (c ++ `guarded_rel)
   let reach := rootIdent (c ++ `reach_step)
-  elabGenerated (← `(public instance $inst:ident : Millipede.Guard.Transitions $t := ⟨$step⟩))
-  elabGenerated (← `(public instance $guarded:ident : Millipede.Guarded $t :=
-    Millipede.Guard.reachGuarded $step))
-  elabGenerated (← `(@[grind =] public theorem $relEq (a b : $t) :
-    Millipede.Guarded.rel a b = Millipede.Guard.Reach $step a b := rfl))
-  elabGenerated (← `(@[grind →] public theorem $reach {a b : $t} (s : $step a b) :
-    Millipede.Guard.Reach $step a b := .tail (.refl a) s))
-  elabGenerated (← `(attribute [grind] $step:ident))
+  elabGenerated
+      (←
+        `(
+public instance $inst:ident : Millipede.Guard.Transitions $t :=
+⟨$step⟩))
+  elabGenerated
+      (←
+        `(
+public instance $guarded:ident : Millipede.Guarded $t :=
+Millipede.Guard.reachGuarded $step))
+  elabGenerated
+      (←
+        `(
+@[grind =]
+public theorem $relEq (a b : $t) : Millipede.Guarded.rel a b = Millipede.Guard.Reach $step a b :=
+rfl))
+  elabGenerated
+      (←
+        `(
+@[grind →]
+public theorem $reach {a b : $t} (s : $step a b) : Millipede.Guard.Reach $step a b :=
+.tail (.refl a) s))
+  elabGenerated
+      (←
+        `(
+attribute [grind] $step:ident))
 
 /-- Declare the guard of a type that changes only through the operations `ops`, along `rel`, and
 prove each operation's `keeps` from its contract. -/
@@ -251,18 +275,30 @@ def guardOps (c : Name) (rel : Term) (ops : Array Ident) : CommandElabM Unit := 
   let t := mkCIdent c
   let guarded := rootIdent (c ++ `guarded)
   let relEq := rootIdent (c ++ `guarded_rel)
-  elabGenerated (← `(public instance $guarded:ident : Millipede.Guarded $t where
-    rel := $rel
-    refl := by intro a; grind
-    trans := by intro a b c h₁ h₂; grind))
-  elabGenerated (← `(@[grind =] public theorem $relEq (a b : $t) :
-    Millipede.Guarded.rel a b = ($rel) a b := rfl))
+  elabGenerated
+      (←
+        `(
+public instance $guarded:ident : Millipede.Guarded $t where
+rel := $rel
+refl := by
+  intro a; grind
+trans := by
+  intro a b c h₁ h₂; grind))
+  elabGenerated
+      (←
+        `(
+@[grind =]
+public theorem $relEq (a b : $t) : Millipede.Guarded.rel a b = ($rel) a b :=
+rfl))
   let leaf := rootIdent (c ++ `guardLeaf)
-  elabGenerated (← `(public instance $leaf:ident : Millipede.Guard.Leaf $t :=
-    ⟨⟩))
+  elabGenerated
+      (←
+        `(
+public instance $leaf:ident : Millipede.Guard.Leaf $t :=
+⟨⟩))
   for op in ops do
-    let some decl ← liftCoreM (resolveFn? op)
-      | throwErrorAt op "`{op.getId}` is not a Millipede function"
+    let some decl ←
+      liftCoreM (resolveFn? op) | throwErrorAt op "`{op.getId}` is not a Millipede function"
     unless (findLocal? (← getEnv) decl.name).isSome do
       throwErrorAt op "`{decl.name}` is defined in another module; an operation is defined in the \
         module of its guard"
@@ -275,13 +311,16 @@ def guardOps (c : Name) (rel : Term) (ops : Array Ident) : CommandElabM Unit := 
     let post := mkCIdent (decl.name ++ `Post)
     -- `grind` reads no hypothesis whose name starts with `__`
     let (r, h, hp) := (mkIdent `__mp_r, mkIdent `__mp_h, mkIdent `mp_post)
-    let tacs := #[← `(tactic| intro $ys* $r $h),
-      ← `(tactic| have $hp := Millipede.Triple.post_of_eq_some $r $spec $preOf $h),
-      ← `(tactic| simp only [$post:ident] at $hp:ident), ← `(tactic| grind)]
+    let tacs :=
+      #[← `(tactic| intro $ys* $r $h),
+        ← `(tactic| have $hp :=Millipede.Triple.post_of_eq_some $r $spec $preOf $h),
+        ← `(tactic| simp only [$post:ident] at $hp:ident), ← `(tactic| grind)]
     let tac ← `(tactic| ($tacs;*))
-    if let some msg ← tryProve (decl.name ++ `keeps) (keepsStatement decl) tac then
-      throwErrorAt op m!"{msg}\nAn operation's `ensures` clause states how it changes the place, \
+    if let some msg← tryProve (decl.name ++ `keeps) (keepsStatement decl) tac then
+      throwErrorAt
+          op m!"{msg}\nAn operation's `ensures` clause states how it changes the place, \
         and the guard's relation follows from it."
+          
 
 /-- Declare the guard of a structure, related field by field: each guarded field by its own
 relation, and each frozen field of `frozen` by equality. -/
@@ -289,14 +328,16 @@ def guardFields (c : Name) (ty : MTy) (frozen : Array Ident) : CommandElabM Unit
   let .struct _ fields := ty | throwError "a guard of fields covers a structure"
   let frozenNames := frozen.map (·.getId)
   for f in frozen do
-    unless fields.any (·.1 == f.getId) do throwErrorAt f "`{c}` has no field `{f.getId}`"
+    unless fields.any (·.1 == f.getId) do
+      throwErrorAt f "`{c}` has no field `{f.getId}`"
   -- each conjunct of the relation, with its proofs of reflexivity and of transitivity
   let mut conjuncts : Array (Term × Bool) := #[]
   for (f, fty) in fields do
     let field := mkIdent f
     let kind ← liftTermElabM (guardKind fty)
     if frozenNames.contains f then
-      unless kind == .free do throwError "the frozen field `{f}` holds guarded data"
+      unless kind == .free do
+        throwError "the frozen field `{f}` holds guarded data"
       conjuncts := conjuncts.push (← `(a.$field:ident = b.$field:ident), false)
     else if kind == .holds then
       throwError "the field `{f}` of type {fty.display} holds guarded data, so its type needs a \
@@ -310,29 +351,52 @@ def guardFields (c : Name) (ty : MTy) (frozen : Array Ident) : CommandElabM Unit
   -- the `k`th of `n` conjuncts of `h`
   let part (h : Ident) (k : Nat) : TermElabM Term := do
     let mut t : Term := h
-    for _ in [0:k] do t ← `(($t).2)
-    if k + 1 < n then `(($t).1) else pure t
-  let refls ← liftTermElabM <| conjuncts.mapM fun (_, guarded) =>
-    if guarded then `(Millipede.Guarded.refl _) else `(rfl)
+    for _ in [0:k] do
+      t ← `(($t).2)
+    if k + 1 < n then
+      `(($t).1)
+    else
+      pure t
+  let refls ←
+    liftTermElabM <|
+        conjuncts.mapM fun (_, guarded) => if guarded then `(Millipede.Guarded.refl _) else `(rfl)
   let h₁ := mkIdent `h₁
   let h₂ := mkIdent `h₂
-  let transs ← liftTermElabM <| (conjuncts.zipIdx).mapM fun ((_, guarded), k) => do
-    if guarded then `(Millipede.Guarded.trans $(← part h₁ k) $(← part h₂ k))
-    else `(Eq.trans $(← part h₁ k) $(← part h₂ k))
+  let transs ←
+    liftTermElabM <|
+        (conjuncts.zipIdx).mapM fun ((_, guarded), k) => do
+          if guarded then
+            `(Millipede.Guarded.trans $(← part h₁ k) $(← part h₂ k))
+          else
+            `(Eq.trans $(← part h₁ k) $(← part h₂ k))
   let t := mkCIdent c
   let guardedId := rootIdent (c ++ `guarded)
-  let (refl, trans) ← liftTermElabM do
-    if n == 1 then pure (refls[0]!, transs[0]!) else return (← `(⟨$refls,*⟩), ← `(⟨$transs,*⟩))
-  elabGenerated (← `(public instance $guardedId:ident : Millipede.Guarded $t where
-    rel a b := $rel
-    refl _ := $refl
-    trans := fun $h₁ $h₂ => $trans))
-  elabGenerated (← `(@[grind =] public theorem $(rootIdent (c ++ `guarded_rel)) (a b : $t) :
-    Millipede.Guarded.rel a b = ($rel) := rfl))
+  let (refl, trans) ←
+    liftTermElabM do
+        if n == 1 then
+          pure (refls[0]!, transs[0]!)
+        else
+          return (← `(⟨$refls,*⟩), ← `(⟨$transs,*⟩))
+  elabGenerated
+      (←
+        `(
+public instance $guardedId:ident : Millipede.Guarded $t where
+rel a b := $rel
+refl _ := $refl
+trans := fun $h₁ $h₂ => $trans))
+  elabGenerated
+      (←
+        `(
+@[grind =]
+public theorem $(rootIdent (c ++ `guarded_rel)) (a b : $t) : Millipede.Guarded.rel a b = ($rel) :=
+rfl))
   for f in frozen do
     let inst := rootIdent (c ++ f.getId.appendBefore "guardFrozen_")
-    elabGenerated (← `(public instance $inst:ident :
-      Millipede.Guard.Frozen $t $(quote f.getId.toString) := ⟨⟩))
+    elabGenerated
+        (←
+          `(
+public instance $inst:ident : Millipede.Guard.Frozen $t $(quote f.getId.toString) :=
+⟨⟩))
 
 /-! ## Programs -/
 
@@ -347,11 +411,15 @@ def programRelation (name : Name) (root : MTy) (rootTy : Term) (step : FnDecl) :
     throwError "`{step.name}` writes a frozen field, directly or through a callee, which only \
       `init` and the functions it calls may do"
   match ← liftTermElabM (guardKind root) with
-  | .free => return
-  | .holds => throwError "the root's type, {root.display}, holds guarded data, so it needs a \
+  | .free =>
+    return
+  | .holds =>
+    throwError "the root's type, {root.display}, holds guarded data, so it needs a \
       guard of its own, `mp guard`"
-  | _ => pure ()
-  unless ← liftTermElabM (publishesKeeps step) do return
+  | _ =>
+    pure ()
+  unless ← liftTermElabM (publishesKeeps step) do
+    return
   let stmtName := name ++ `StepKeeps
   let thmName := name ++ `step_keeps
   for n in [stmtName, thmName] do
@@ -361,21 +429,35 @@ def programRelation (name : Name) (root : MTy) (rootTy : Term) (step : FnDecl) :
   let stepFn := mkCIdent step.name
   -- an effectful step relates the root before and after a step from a root that fits its
   -- signature and meets its precondition, in every run whose callees meet their contracts
-  let stmt ← if step.effectful then
-      `(∀ (ctx : Millipede.Core.Ctx), ctx.env.Meets ctx.width $(mkCIdent (step.name ++ `specs)) →
-        ∀ (w : Millipede.World) (r : $rootTy),
-          Millipede.Guard.Ready $(mkCIdent (step.name ++ `sig)) $(mkCIdent (step.name ++ `Pre))
-            ctx.width r → ∀ (out : Unit × $rootTy × Millipede.World),
-          $stepFn ctx w r = some out → Millipede.Guarded.rel r out.2.1)
-    else `(∀ (r : $rootTy) (r' : Unit × $rootTy), $stepFn r = some r' →
-      Millipede.Guarded.rel r r'.2)
+  let stmt ←
+    if step.effectful then
+      `(∀ (ctx : Millipede.Core.Ctx),
+            ctx.env.Meets ctx.width $(mkCIdent (step.name ++ `specs)) →
+              ∀ (w : Millipede.World) (r : $rootTy),
+                Millipede.Guard.Ready $(mkCIdent (step.name ++ `sig))
+                    $(mkCIdent (step.name ++ `Pre)) ctx.width r →
+                  ∀ (out : Unit × $rootTy × Millipede.World),
+                    $stepFn ctx w r = some out → Millipede.Guarded.rel r out.2.1)
+    else
+      `(∀ (r : $rootTy) (r' : Unit × $rootTy), $stepFn r = some r' → Millipede.Guarded.rel r r'.2)
   let keeps := mkCIdent (step.name ++ `keeps)
-  let proof ← if step.effectful then
+  let proof ←
+    if step.effectful then
       `(fun ctx meets w r ready => $keeps ctx meets w r ready.1 ready.2)
-    else pure keeps
-  elabGenerated (← `(public def $(rootIdent stmtName) : Prop := $stmt)) [stmtName]
+    else
+      pure keeps
+  elabGenerated
+      (←
+        `(
+public def $(rootIdent stmtName) : Prop :=
+$stmt))
+      [stmtName]
   checkGenerated stmtName #[] stmt (← `(Prop))
-  elabGenerated (← `(public theorem $(rootIdent thmName) : $(mkCIdent stmtName) := $proof))
-    [thmName]
+  elabGenerated
+      (←
+        `(
+public theorem $(rootIdent thmName) : $(mkCIdent stmtName) :=
+$proof))
+      [thmName]
 
 end Millipede.Meta

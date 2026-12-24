@@ -44,8 +44,14 @@ def calleeOf : ExternName → Callee
 parameters are public. An extern without labels shows only its name. -/
 def publicCall (labels : Callee → Option FnLabels) (call : ExternCall) : ExternCall :=
   match labels (calleeOf call.name) with
-  | some lab => if lab.params.any (·.secret) then { call with args := [], bytesIn := [] } else call
-  | none => { call with args := [], bytesIn := [] }
+  | some lab =>
+    if lab.params.any (·.secret) then
+      { call with
+        args := [], bytesIn := [] }
+    else call
+  | none =>
+    { call with
+      args := [], bytesIn := [] }
 
 /-- Whether an observer sees the answer of a call of the extern `name`: when its result is
 public. -/
@@ -67,9 +73,10 @@ def publicTrace (labels : Callee → Option FnLabels) (w : World) :
 /-- Two oracles agree on public calls: after worlds with the same public part, two calls with the
 same public part get the same answer when the answer is public. -/
 def OraclesAgree (labels : Callee → Option FnLabels) (o₁ o₂ : Oracle) : Prop :=
-  ∀ (w₁ w₂ : World) (c₁ c₂ : ExternCall), publicTrace labels w₁ = publicTrace labels w₂ →
-    publicCall labels c₁ = publicCall labels c₂ → answerPublic labels c₁.name = true →
-    o₁ w₁ c₁ = o₂ w₂ c₂
+  ∀ (w₁ w₂ : World) (c₁ c₂ : ExternCall),
+    publicTrace labels w₁ = publicTrace labels w₂ →
+      publicCall labels c₁ = publicCall labels c₂ →
+      answerPublic labels c₁.name = true → o₁ w₁ c₁ = o₂ w₂ c₂
 
 /-- Two lists of values agree where the labels say public. -/
 def PublicAgree (secret : List Bool) (vs₁ vs₂ : List Val) : Prop :=
@@ -78,7 +85,8 @@ def PublicAgree (secret : List Bool) (vs₁ vs₂ : List Val) : Prop :=
 /-- Two lists of values agree in shape where `slices` marks a slice: two arrays there have the same
 length, which an observer sees even when the elements are secret. -/
 def ShapeAgree (slices : List Bool) (vs₁ vs₂ : List Val) : Prop :=
-  ∀ (k : Nat) (e₁ e₂ : List Val), slices[k]? = some true → vs₁[k]? = some (.agg e₁) →
-    vs₂[k]? = some (.agg e₂) → e₁.length = e₂.length
+  ∀ (k : Nat) (e₁ e₂ : List Val),
+    slices[k]? = some true →
+      vs₁[k]? = some (.agg e₁) → vs₂[k]? = some (.agg e₂) → e₁.length = e₂.length
 
 end Millipede.Core.Noninterference

@@ -40,7 +40,9 @@ def Convention.paramBytes (width : Width) (classes : List ParamClass) : List Nat
 
 /-- The number of low bytes of each argument word that a call's event records, in order. -/
 def Convention.argBytes (width : Width) (conv : Convention) : List Nat :=
-  (match conv.result with | .hidden _ => [width.bytes] | _ => []) ++
+  (match conv.result with
+    | .hidden _ => [width.bytes]
+    | _ => []) ++
     Convention.paramBytes width conv.params
 
 /-- The buffers the parameters of types `tys` and classes `classes` pass, when their first
@@ -50,8 +52,9 @@ def paramBuffers (width : Width) (words : List Nat) :
   | index, cls :: classes, ty :: tys =>
     let later := paramBuffers width words (index + cls.wordCount) classes tys
     let withBuffer (buf : Buffer) (exclusive : Bool) : SyscallBuffers :=
-      { later with inputs := buf :: later.inputs,
-                   outputs := if exclusive then buf :: later.outputs else later.outputs }
+      { later with
+        inputs := buf :: later.inputs,
+        outputs := if exclusive then buf :: later.outputs else later.outputs }
     match cls, ty with
     | .ref, .ref exclusive target => withBuffer ⟨index, target.size width⟩ exclusive
     | .slice, .slice exclusive elem =>
@@ -61,8 +64,7 @@ def paramBuffers (width : Width) (words : List Nat) :
 
 /-- The buffers a call of a C function with signature `sig` and convention `conv` reads and
 writes when its argument words are `words`. -/
-def cBuffers (width : Width) (sig : Sig) (conv : Convention) (words : List Nat) :
-    SyscallBuffers :=
+def cBuffers (width : Width) (sig : Sig) (conv : Convention) (words : List Nat) : SyscallBuffers :=
   match conv.result with
   | .hidden bytes =>
     let params := paramBuffers width words 1 conv.params sig.params
@@ -139,9 +141,10 @@ result of two words, its high word. -/
 def cResults (entry : CEntry) (argWords : List Nat) (result : Nat) (wordBits : Nat := 64) :
     List (BitVec wordBits) :=
   if entry.hiddenResult then [BitVec.ofNat wordBits (argWords.headD 0)].take entry.resultWords
-  else if entry.resultWords = 2 then
-    [BitVec.ofNat wordBits result, BitVec.ofNat wordBits (result / 2 ^ wordBits)]
-  else [BitVec.ofNat wordBits result].take entry.resultWords
+  else
+    if entry.resultWords = 2 then
+      [BitVec.ofNat wordBits result, BitVec.ofNat wordBits (result / 2 ^ wordBits)]
+    else [BitVec.ofNat wordBits result].take entry.resultWords
 
 /-- What a call of the C function `entry` with the argument words `args` does to the memory
 `mem` and the world, as a machine's call of C does it, read on Lin's memory: the call reads its
@@ -156,12 +159,14 @@ def cCallMeaning {wordBits : Nat} (oracle : Oracle) (entry : CEntry) (world : Wo
   if args.length = entry.arity ∧ buffers.accessible argWords mem = true then
     let bytesIn : List UInt8 :=
       buffers.inputs.flatMap fun buf => mem.readBytes (buf.addr argWords) buf.len
-    let outcome : ExternOutcome := World.callExtern oracle world
-      { name := .cfn entry.symbol, args := keepWords buffers.addrArgs 0
-          (maskWords entry.argBytes argWords), bytesIn }
-    some { results := cResults entry argWords outcome.answer.result wordBits,
-           mem := mem.writeBuffers argWords buffers.writes outcome.answer.bytesOut,
-           world := outcome.world }
+    let outcome : ExternOutcome :=
+      World.callExtern oracle world
+        { name := .cfn entry.symbol,
+          args := keepWords buffers.addrArgs 0 (maskWords entry.argBytes argWords), bytesIn }
+    some
+      { results := cResults entry argWords outcome.answer.result wordBits,
+        mem := mem.writeBuffers argWords buffers.writes outcome.answer.bytesOut,
+        world := outcome.world }
   else none
 
 /-- The memory after the answer's bytes are written over buffers keeps its regions. -/
@@ -198,9 +203,10 @@ theorem cCallMeaning_event {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {
   · cases called
 
 /-- A `mapM` into `Option` gives a list exactly when it gives each element's image at its index. -/
-theorem mapM_some_iff {α β : Type} {f : α → Option β} : ∀ {xs : List α} {ys : List β},
-    xs.mapM f = some ys ↔
-      xs.length = ys.length ∧ ∀ i (h : i < xs.length) (h' : i < ys.length), f xs[i] = some ys[i]
+theorem mapM_some_iff {α β : Type} {f : α → Option β} :
+    ∀ {xs : List α} {ys : List β},
+      xs.mapM f = some ys ↔
+        xs.length = ys.length ∧ ∀ i (h : i < xs.length) (h' : i < ys.length), f xs[i] = some ys[i]
   | [], ys => by cases ys <;> simp [eq_comm]
   | x :: xs, ys => by
     simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
@@ -208,19 +214,36 @@ theorem mapM_some_iff {α β : Type} {f : α → Option β} : ∀ {xs : List α}
     constructor
     · rintro ⟨y, hy, ys, ⟨len, each⟩, rfl⟩
       refine ⟨by simp [len], fun i h h' => ?_⟩
-      cases i <;> first | exact hy | exact each _ (by simp at h; omega) (by simp at h'; omega)
+      cases i <;>
+        first
+        | exact hy
+        |
+          exact
+            each _
+              (by
+                simp at h; omega)
+              (by
+                simp at h'; omega)
     · rintro ⟨len, each⟩
       cases ys with
       | nil => simp at len
-      | cons y ys => exact ⟨y, each 0 (by simp) (by simp), ys, ⟨by simpa using len,
-          fun i h h' => each (i + 1) (by simp; omega) (by simp; omega)⟩, rfl⟩
+      | cons y ys =>
+        exact
+          ⟨y, each 0 (by simp) (by simp), ys,
+            ⟨by simpa using len, fun i h h' =>
+              each (i + 1)
+                (by
+                  simp; omega)
+                (by
+                  simp; omega)⟩,
+            rfl⟩
 
 /-- A call of a C function that means anything has as many argument words as the entry says. -/
 theorem cCallMeaning_arity {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {world : World}
     {args : List (BitVec wordBits)} {mem : Memory} {outcome : CallOutcome wordBits}
     (called : cCallMeaning oracle entry world args mem = some outcome) :
-    args.length = entry.arity ∧ (entry.buffers (args.map (·.toNat))).accessible
-      (args.map (·.toNat)) mem = true := by
+    args.length = entry.arity ∧
+      (entry.buffers (args.map (·.toNat))).accessible (args.map (·.toNat)) mem = true := by
   unfold cCallMeaning at called
   simp only at called
   split at called
@@ -228,8 +251,8 @@ theorem cCallMeaning_arity {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {
   · cases called
 
 /-- Every buffer a call writes may be written when its buffers are accessible. -/
-theorem SyscallBuffers.writes_writable {buffers : SyscallBuffers} {args : List Nat}
-    {mem : Memory} (haccess : buffers.accessible args mem = true) :
+theorem SyscallBuffers.writes_writable {buffers : SyscallBuffers} {args : List Nat} {mem : Memory}
+    (haccess : buffers.accessible args mem = true) :
     ∀ buf ∈ buffers.writes, mem.writable (buf.addr args) buf.len = true := by
   simp only [SyscallBuffers.accessible, Bool.and_eq_true, List.all_eq_true] at haccess
   exact haccess.2
@@ -239,18 +262,25 @@ writes a byte alike on two memories that hold it alike. -/
 theorem writeBuffers_bytes (args : List Nat) (a : Nat) (bufs : List Buffer) :
     ∀ (mem mem' : Memory) (out : List UInt8),
       (mem.writeBuffers args bufs out).regions = mem.regions ∧
-      ((∀ buf ∈ bufs, ¬ (buf.addr args ≤ a ∧ a < buf.addr args + buf.len)) →
-        (mem.writeBuffers args bufs out).bytes a = mem.bytes a) ∧
-      (mem.bytes a = mem'.bytes a →
-        (mem.writeBuffers args bufs out).bytes a = (mem'.writeBuffers args bufs out).bytes a) := by
+        ((∀ buf ∈ bufs, ¬(buf.addr args ≤ a ∧ a < buf.addr args + buf.len)) →
+          (mem.writeBuffers args bufs out).bytes a = mem.bytes a) ∧
+        (mem.bytes a = mem'.bytes a →
+          (mem.writeBuffers args bufs out).bytes a =
+            (mem'.writeBuffers args bufs out).bytes a) := by
   induction bufs with
   | nil => simp [Memory.writeBuffers]
   | cons buf bufs ih =>
     intro mem mem' out
-    obtain ⟨regions, outside, congr⟩ := ih (mem.writeBytes (buf.addr args) (out.take buf.len))
-      (mem'.writeBytes (buf.addr args) (out.take buf.len)) (out.drop buf.len)
+    obtain ⟨regions, outside, congr⟩ :=
+      ih (mem.writeBytes (buf.addr args) (out.take buf.len))
+        (mem'.writeBytes (buf.addr args) (out.take buf.len)) (out.drop buf.len)
     simp only [Memory.writeBuffers, List.mem_cons, forall_eq_or_imp]
     refine ⟨regions, fun ⟨here, rest⟩ => (outside rest).trans ?_, fun same => congr ?_⟩ <;>
-      simp only [Memory.writeBytes, List.length_take] <;> split <;> first | rfl | omega | exact same
+      simp only [Memory.writeBytes, List.length_take] <;>
+      split <;>
+      first
+      | rfl
+      | omega
+      | exact same
 
 end Millipede

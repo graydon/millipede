@@ -80,6 +80,7 @@ open Millipede.Core
 
 /-- The `requires` clause of a function, its precondition. -/
 syntax mpRequires := " requires " term
+
 /-- The `ensures` clause of a function, its postcondition; `result` names the result. -/
 syntax mpEnsures := " ensures " term
 
@@ -97,8 +98,8 @@ syntax mpAtomic := &"atomic "
 function, `mp def inline f …` one whose body its module's interface publishes, and
 `mp def atomic f …` one that leaves its exclusive parameters as they were when it returns `err`. -/
 syntax (name := mpDef) (Parser.Command.visibility)? "mp " "def " (mpInline)? (mpAtomic)? ident
-  (ppSpace bracketedBinder)*
-  (mpEffects)? (mpEvents)? (mpRequires)? (mpEnsures)? (mpCost)? " : " term " := " term : command
+  (ppSpace bracketedBinder)* (mpEffects)? (mpEvents)? (mpRequires)? (mpEnsures)? (mpCost)? " : "
+  term " := " term : command
 
 /-- `mp prove f by tac` proves the specification `f.spec` of a Millipede function. -/
 syntax (name := mpProve) "mp " "prove " ident " by " tacticSeq : command
@@ -139,9 +140,9 @@ def refusePrivateMention (id : Ident) (part : String) (e : Expr) : TermElabM Uni
   let env ← getEnv
   let privateFn? (c : Name) : Option Name :=
     if !isPrivateName c then none
-    else if (findFn? env c).isSome then some c
-    else if (findFn? env c.getPrefix).isSome then some c.getPrefix
-    else none
+    else
+      if (findFn? env c).isSome then some c
+      else if (findFn? env c.getPrefix).isSome then some c.getPrefix else none
   if let some g := (← instantiateMVars e).getUsedConstants.findSome? privateFn? then
     throwErrorAt id "`{id.getId}` is public, but its {part} names `{privateToUserName g}`, which \
       is private to this module; make `{id.getId}` private, or `{privateToUserName g}` public"
@@ -156,9 +157,12 @@ def isPublicDecl (vis? : Option (TSyntax ``Parser.Command.visibility)) (id : Ide
   match vis? with
   | some v =>
     match v with
-    | `(Parser.Command.visibility| private) => return false
-    | `(Parser.Command.visibility| public) => return true
-    | _ => throwErrorAt v "unexpected visibility modifier"
+    | `(Parser.Command.visibility| private) =>
+      return false
+    | `(Parser.Command.visibility| public) =>
+      return true
+    | _ =>
+      throwErrorAt v "unexpected visibility modifier"
   | none =>
     if (← getScope).isPublic then
       throwErrorAt id "`{id.getId}` is inside a `public section`, which would export every \
@@ -177,22 +181,29 @@ def MpDefView.declName (view : MpDefView) : CommandElabM Name := do
 
 /-- Read an `mp def` command. -/
 def MpDefView.read (stx : Syntax) : CommandElabM MpDefView := do
-  let `($[$vis?:visibility]? mp def $[$inl:mpInline]? $[$atomic:mpAtomic]? $id:ident $binders*
-      $[$eff:mpEffects]? $[$events?:mpEvents]? $[$pre:mpRequires]? $[$post:mpEnsures]?
-      $[$bound:mpCost]? : $result := $body) := stx
+  let
+    `(
+$[$vis?:visibility]?mp def $[$inl:mpInline]?$[$atomic:mpAtomic]?$id:ident
+$binders*$[$eff:mpEffects]?$[$events?:mpEvents]?$[$pre:mpRequires]?$[$post:mpEnsures]?$[$bound:mpCost]? :
+$result := $body) :=
+    stx
     | throwUnsupportedSyntax
   let isPublic ← isPublicDecl vis? id
-  let requires? ← pre.mapM fun
-    | `(mpRequires| requires $p) => pure p
-    | _ => throwUnsupportedSyntax
-  let ensures? ← post.mapM fun
-    | `(mpEnsures| ensures $q) => pure q
-    | _ => throwUnsupportedSyntax
-  let cost? ← bound.mapM fun
-    | `(mpCost| cost $n) => pure n
-    | _ => throwUnsupportedSyntax
-  return { isPublic, inline := inl.isSome, atomic := atomic.isSome, id, binders := binders.map (·.raw),
-           effects? := declaredEffects eff, events?, requires?, ensures?, cost?, result, body }
+  let requires? ←
+    pre.mapM fun
+        | `(mpRequires| requires $p) => pure p
+        | _ => throwUnsupportedSyntax
+  let ensures? ←
+    post.mapM fun
+        | `(mpEnsures| ensures $q) => pure q
+        | _ => throwUnsupportedSyntax
+  let cost? ←
+    bound.mapM fun
+        | `(mpCost| cost $n) => pure n
+        | _ => throwUnsupportedSyntax
+  return { isPublic, inline := inl.isSome, atomic := atomic.isSome, id,
+           binders := binders.map (·.raw), effects? := declaredEffects eff, events?, requires?,
+           ensures?, cost?, result, body }
 
 /-- Refuse the command `cmd` in a file that is not a module or that imports a module with
 `import all`, because such a file sees the bodies of the functions it imports, and while a syntax
@@ -214,7 +225,9 @@ what it was before `x`, so a failed `mp` command leaves no record of a function,
 unit behind. -/
 def failClosed (x : CommandElabM Unit) : CommandElabM Unit := do
   let env ← getEnv
-  try x catch ex =>
+  try
+    x
+  catch ex =>
     setEnv env
     throw ex
 
@@ -222,28 +235,44 @@ def failClosed (x : CommandElabM Unit) : CommandElabM Unit := do
 the constants that hold them are semireducible within a scope that ends with `x`. -/
 def withOwnBodies {α : Type} (info : FnDecl) (x : CommandElabM α) : CommandElabM α := do
   pushScope
-  let sealedNames ← (bodyConsts (← getEnv) info).filterM fun n =>
-    return (← getReducibilityStatus n) == .irreducible
+  let sealedNames ←
+    (bodyConsts (← getEnv) info).filterM fun n => return (← getReducibilityStatus n) == .irreducible
   let ids := sealedNames.toArray.map mkCIdent
   try
-    unless ids.isEmpty do elabGenerated (← `(attribute [local semireducible] $ids*))
+    unless ids.isEmpty do
+      elabGenerated
+          (←
+            `(
+attribute [local semireducible] $ids*))
     x
-  finally popScope
+  finally
+    popScope
 
 /-- Make the bodies of the function `info` irreducible, once the proofs of its theorems are
 made, so that no later command sees them. -/
 def sealBodies (info : FnDecl) : CommandElabM Unit := do
   let ids := (bodyConsts (← getEnv) info).toArray.map mkCIdent
-  elabGenerated (← `(attribute [irreducible] $ids*))
+  elabGenerated
+      (←
+        `(
+attribute [irreducible] $ids*))
 
 /-- The statements of a body: the elements of a `do` block, or a term read as a block of
 term-level `let`s ending in an expression. -/
 partial def bodyElems (body : Term) : TermElabM (List Syntax) := do
   match body with
-  | `(do $seq) => return (doElems seq).toList
-  | `(let $x:ident : $t := $e; $b) => return (← `(doElem| let $x:ident : $t := $e)) :: (← bodyElems b)
-  | `(let $x:ident := $e; $b) => return (← `(doElem| let $x:ident := $e)) :: (← bodyElems b)
-  | _ => return [← `(doElem| $body:term)]
+  | `(do $seq) =>
+    return (doElems seq).toList
+  |
+  `(let $x:ident : $t := $e;
+      $b) =>
+    return (← `(doElem| let $x:ident : $t := $e)) :: (← bodyElems b)
+  |
+  `(let $x:ident := $e;
+      $b) =>
+    return (← `(doElem| let $x:ident := $e)) :: (← bodyElems b)
+  | _ =>
+    return [← `(doElem| $body:term)]
 
 /-- The parameters of an `mp def` from its binders, which are explicit and have types. -/
 def readParams (binders : Array Syntax) : CheckM (List (Name × MTy)) := do
@@ -253,7 +282,7 @@ def readParams (binders : Array Syntax) : CheckM (List (Name × MTy)) := do
       | throwErrorAt b "a parameter is written `(x : T)`, with a type"
     for x in xs do
       -- a reader or writer parameter is its slice and its window
-      if let some ps ← readerParams? x.raw.getId ty mtyOfExpr then
+      if let some ps← readerParams? x.raw.getId ty mtyOfExpr then
         out := out ++ ps.toArray
       else
         out := out.push (x.raw.getId, ← checkType ty)
@@ -277,13 +306,14 @@ def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
     let body ← checkBlock ctx (← bodyElems bodyStx) result
     checkLinear ((ids.toList.zip params).map fun (id, x, ty) => (id, x, ty)) body
     -- the labels are checked, and `declassify` and `endorse` removed
-    let labelled ← checkLabels
-      { name, binders, resultStx, bodyStx, paramIds := ids.toList, result, body,
-        callees := (blockCallees body).eraseDups }
+    let labelled ←
+      checkLabels
+          { name, binders, resultStx, bodyStx, paramIds := ids.toList, result, body,
+            callees := (blockCallees body).eraseDups }
     let body := labelled.body
     -- the capabilities are checked and erased, and everything after is made without them
-    let erased ← eraseCaps name ((ids.toList.zip params).map fun (id, x, ty) => (id, x, ty))
-      result body
+    let erased ←
+      eraseCaps name ((ids.toList.zip params).map fun (id, x, ty) => (id, x, ty)) result body
     let (params, result, body) := (erased.params.map (·.2), erased.result, erased.body)
     let sig : Sig := { params := params.map (·.2.core), result := result.core }
     let fn : Fn :=
@@ -300,27 +330,28 @@ refused. `ids` are the unique ids of the parameters. -/
 def typedBody (info : LocalFn) (ids : List Nat) (body : List St) :
     TermElabM (Translate.Body × Expr × Expr) := do
   let env ← getEnv
-  tryCatchRuntimeEx (do
-      let pre? := if info.hasRequires then some (info.name ++ `Pre) else none
-      let b ← Translate.translate
-        { name := info.name, params := ids.zip info.params, result := info.result,
-          body := body,
-          callees := premisesOf env info, pre? := pre?, fx := info.effectful,
-          generic := info.generic }
-      let (type, value) ← Translate.normalForm b (info.params.map (·.1))
-      trace[mp.translate] "{info.name}: the normal form {value}"
-      return (b, type, value))
-    fun e => throwError "the body of `{info.name}` is not covered by a typed term, so it has no \
+  tryCatchRuntimeEx
+      (do
+        let pre? := if info.hasRequires then some (info.name ++ `Pre) else none
+        let b ←
+          Translate.translate
+              { name := info.name, params := ids.zip info.params, result := info.result,
+                body := body, callees := premisesOf env info, pre? := pre?, fx := info.effectful,
+                generic := info.generic }
+        let (type, value) ← Translate.normalForm b (info.params.map (·.1))
+        trace[mp.translate] "{info.name}: the normal form {value}"
+        return (b, type, value))
+      fun e =>
+      throwError "the body of `{info.name}` is not covered by a typed term, so it has no \
       normal form: {e.toMessageData}"
 
 /-- The names `mp def name` or `mp extern` creates for a function, besides the hidden bodies:
 its normal form, Core term, signature, contract, cost, statements and contract theorems. -/
 def reservedNames (name : Name) : List Name :=
-  [name, name ++ `core, name ++ `sig, name ++ `Pre, name ++ `Post, name ++ `cost,
-    name ++ `CostLe, name ++ `coreSpec, name ++ `specs, name ++ `SafeGoal, name ++ `Contract,
-    name ++ `Agrees, name ++ `DenoteEq, name ++ `spec,
-    name ++ `safe, name ++ `contract, name ++ `denote_eq, name ++ `cost_le,
-    name ++ `pre_of_isSome, name ++ `triple, name ++ `budgets, name ++ `EventsLe,
+  [name, name ++ `core, name ++ `sig, name ++ `Pre, name ++ `Post, name ++ `cost, name ++ `CostLe,
+    name ++ `coreSpec, name ++ `specs, name ++ `SafeGoal, name ++ `Contract, name ++ `Agrees,
+    name ++ `DenoteEq, name ++ `spec, name ++ `safe, name ++ `contract, name ++ `denote_eq,
+    name ++ `cost_le, name ++ `pre_of_isSome, name ++ `triple, name ++ `budgets, name ++ `EventsLe,
     name ++ `events_le, name ++ `atomic, name ++ `keeps]
 
 /-- Refuse a command that declares `names` when any of them, or a name that Lean reserves for the
@@ -337,7 +368,8 @@ def refuseTaken (names : List Name) (what : MessageData) : CommandElabM Unit := 
 `mp` would then prove theorems against that declaration and record them as the function's
 contract. -/
 def refuseTakenNames (name : Name) : CommandElabM Unit :=
-  refuseTaken (reservedNames name) m!"the names of `{name}`'s normal form, Core term, signature, \
+  refuseTaken (reservedNames name)
+    m!"the names of `{name}`'s normal form, Core term, signature, \
     contract, statements and theorems"
 
 /-- `set_option mp.autoProve false` leaves the specification of each `mp def` to the `mp prove`
@@ -352,148 +384,210 @@ conjuncts, so that `a ∧ b` becomes `a ∧ b ∧ extra` and a proof that takes 
 conjuncts still does. -/
 partial def appendConjunct (t extra : Term) : MacroM Term := do
   match t with
-  | `($a ∧ $b) => `($a ∧ $(← appendConjunct b extra))
-  | _ => `($t ∧ $extra)
+  | `($a ∧ $b) =>
+    `($a ∧ $(← appendConjunct b extra))
+  | _ =>
+    `($t ∧ $extra)
 
 /-- The precondition `requires?` followed by the bound `x < 2 ^ 32` of each size `x` that a function
 takes by value. The proof that a call of the function agrees with its Core meaning needs each size
 argument to fit a word, which `2 ^ 32` bounds on every target, so a caller proves the bound with the
 rest of the precondition, and the body may assume it. -/
-def withSizeBounds (params : List (Name × MTy)) (requires? : Option Term) : MacroM (Option Term) := do
+def withSizeBounds (params : List (Name × MTy)) (requires? : Option Term) : MacroM (Option Term) :=
+  do
   let bounds ← (params.filter (·.2 == .usize)).mapM fun (x, _) => `($(mkIdent x) < 2 ^ 32)
-  bounds.foldlM (init := requires?) fun acc b => match acc with
-    | some t => some <$> appendConjunct t b
-    | none => pure (some b)
+  bounds.foldlM (init := requires?) fun acc b =>
+      match acc with
+      | some t => some <$> appendConjunct t b
+      | none => pure (some b)
 
-@[command_elab mpDef] def elabMpDef : CommandElab := fun stx => failClosed do
-  requireModule stx "mp def"
-  liftCoreM (refuseTacticBlocks stx "mp def")
-  let view ← MpDefView.read stx
-  let id := view.id
-  let name ← view.declName
-  refuseTakenNames name
-  -- a generic function is checked once, with its section variables as its parameters
-  let generic ← genericVars (view.binders.push view.result)
-  setGenericScope generic
-  -- a label variable is in scope while the types are read, and erased with the labels
-  let labelVars ← labelVars (view.binders.push view.result)
-  let (info, body, ids) ← runTerm (!generic.isEmpty) <| withSealedBodies <|
-    withLabelVars labelVars <|
-      checkMpDef name view.binders view.result view.body view.ensures?.isSome view.inline
-  let requires? ← liftMacroM (withSizeBounds info.params view.requires?)
-  let instanceCalls ← liftCoreM takeInstances
-  -- the writes to guarded places, and whether the function writes a frozen field
-  let scan ← withRef id <| liftTermElabM (scanGuarded body)
-  let info : LocalFn := { info with generic, instanceCalls,
-                                    instances := instanceCalls.map (·.request),
-                                    body := { info.body with params := generic.map (·.2) },
-                                    writesFrozen := scan.writesFrozen }
-  -- the body of a public `inline` function is part of its public declaration, which an importer
-  -- substitutes, so it calls no private function
-  if view.isPublic && view.inline then
-    if let some c := info.callees.find? isPrivateName then
-      throwErrorAt id m!"`{id.getId}` is public and marked `inline`, so importers substitute its \
+@[command_elab mpDef]
+def elabMpDef : CommandElab := fun stx =>
+  failClosed do
+    requireModule stx "mp def"
+    liftCoreM (refuseTacticBlocks stx "mp def")
+    let view ← MpDefView.read stx
+    let id := view.id
+    let name ← view.declName
+    refuseTakenNames name
+    -- a generic function is checked once, with its section variables as its parameters
+    let generic ← genericVars (view.binders.push view.result)
+    setGenericScope generic
+    -- a label variable is in scope while the types are read, and erased with the labels
+    let labelVars ← labelVars (view.binders.push view.result)
+    let (info, body, ids) ←
+      runTerm (!generic.isEmpty) <|
+          withSealedBodies <|
+          withLabelVars labelVars <|
+          checkMpDef name view.binders view.result view.body view.ensures?.isSome view.inline
+    let requires? ← liftMacroM (withSizeBounds info.params view.requires?)
+    let instanceCalls ← liftCoreM takeInstances
+    -- the writes to guarded places, and whether the function writes a frozen field
+    let scan ← withRef id <| liftTermElabM (scanGuarded body)
+    let info : LocalFn :=
+      { info with
+        generic, instanceCalls, instances := instanceCalls.map (·.request),
+        body := { info.body with params := generic.map (·.2) }, writesFrozen := scan.writesFrozen }
+    -- the body of a public `inline` function is part of its public declaration, which an importer
+    -- substitutes, so it calls no private function
+    if view.isPublic && view.inline then
+      if let some c := info.callees.find? isPrivateName then
+        throwErrorAt
+            id m!"`{id.getId}` is public and marked `inline`, so importers substitute its \
         body, but the body calls `{privateToUserName c}`, which is private to this module; make \
         `{id.getId}` private, or `{privateToUserName c}` public"
-  -- a function marked `inline` that the inliner never substitutes says why
-  if view.inline then
-    if let some reason := Inline.refusal info.body then
-      logWarningAt id m!"`{id.getId}` is marked `inline`, but the inliner never substitutes a \
+            -- a function marked `inline` that the inliner never substitutes says why
+    if view.inline then
+      if let some reason := Inline.refusal info.body then
+        logWarningAt id
+            m!"`{id.getId}` is marked `inline`, but the inliner never substitutes a \
         call of it, because {reason}, so every call of it stays a call"
-  -- a function that calls an extern, directly or through a callee, has an effect set and no
-  -- pure normal form
-  let info := { info with
-    effects := ← liftCoreM (effectSet name info.callees view.effects?)
-    hasRequires := requires?.isSome
-    atomic := view.atomic, hasEnsures := info.hasEnsures || view.atomic }
-  let info := { info with body := { info.body with labels := coreLabelInfo (← getEnv) info } }
-  let hints ← if view.atomic then liftTermElabM (withRef id (Atomic.check info ids body))
-    else pure #[]
-  -- an effectful function without a trace contract gets the trivial one, `ensures True`, and so a
-  -- normal form, whose proofs cost little
-  let (info, ensures?) ← if info.effectful && !info.hasEnsures && info.generic.isEmpty then
-      pure ({ info with hasEnsures := true }, some (← `(True)))
-    else pure (info, view.ensures?)
-  -- a function that takes a writer states that the writer's end stays, as `writerFacts` adds
-  let (info, ensures?) ← if !info.hasEnsures && info.params.any (isWriter info.params ·.1) then
-      pure ({ info with hasEnsures := true }, some (← `(True)))
-    else pure (info, ensures?)
-  liftCoreM (refuseUntestedRequires name info.hasNormalForm body)
-  if info.effectful && info.params.any (·.2 matches .slice true _ | .ref _ (.window _)) then
-    throwErrorAt id "a function that calls an extern takes no exclusive slice or reader"
-  -- the Core term, which importers do not see, and the signature and the contract over Lean
-  -- values, which they do; a primed name in the contract is the final value of a `&mut`
-  -- parameter
-  runTerm (!generic.isEmpty) <| withSealedBodies do
-    let core := coreName (← getEnv) name
-    addMpDef (hiddenName (← getEnv) core) (mkConst ``Core.Fn) (toExpr info.body) (compile := false)
-    addMpDef core (mkConst ``Core.Fn) (mkConst (hiddenName (← getEnv) core)) (compile := false)
-    addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr info.sig) (expose := true)
-    -- a named constant of the contract is stated as its number, so that a proof that unfolds the
-    -- contract, by `vcgen` or by hand, reads the number with `omega` and `grind`
-    let pre ← VcNames.unfoldConsts (← generalizeVars (← elabContract info.params requires?))
-    if view.isPublic then refusePrivateMention id "precondition" pre
-    addMpDef (name ++ `Pre) (← inferType pre) pre (expose := true)
-    let primed := info.finals.map fun (x, t) => (x.appendAfter "'", t)
-    -- an effectful function's postcondition may name `trace`, `events` and `width` too
-    let extra ← if info.effectful && info.hasNormalForm then traceNames else pure []
-    let post ← VcNames.unfoldConsts (← generalizeVars (← Atomic.withClause info.toFnDecl
-      (← elabContract (info.params ++ [(`result, info.result)] ++ primed) ensures? extra)))
-    if view.isPublic then refusePrivateMention id "postcondition" post
-    addMpDef (name ++ `Post) (← inferType post) post (expose := true)
-  let typed? ← if info.hasNormalForm then some <$> liftTermElabM (typedBody info ids body)
-    else pure none
-  if let some (_, nf) := typed? then
-    if view.isPublic then liftTermElabM (refusePrivateMention id "type" nf.1)
-    defineNormalForm info.toFnDecl nf
-  let cost? := view.cost?
-  if !generic.isEmpty && cost?.isSome then
-    throwErrorAt id "the cost of a generic function is a function of its parameters, which `mp def` infers"
-  let info ← if generic.isEmpty then declareCost info cost?
-    else pure { info with genericCost := genericCostOf (← getEnv) info }
-  let info ← declareEvents info view.events?
-  let stated := coreStated (← getEnv) info
-  if stated then withNamedQuotContext name "statements" (defineCoreStatements info)
-  if info.hasNormalForm && stated then
-    withNamedQuotContext name "denote" (liftTermElabM (defineDenoteStatement info))
-    if let some (b, _) := typed? then proveTypedDenote info b
-  modifyEnv fun env => addLocalFn env info
-  if stated then provePreOfSome info
-  -- `f.keeps` and the clause of atomicity are proved first, so the specification is left the
-  -- `ensures` clause
-  if let some msg ← withRef id (proveKeeps info.toFnDecl body) then logErrorAt id msg
-  let atomicMsg ← if view.atomic then Atomic.prove info hints else pure none
-  -- try to prove the specification of the normal form, then the Core statements
-  let auto ← liftTermElabM do
-    autoTactic info.toFnDecl (← loopWorlds (info.effectful && info.hasNormalForm) body) info.callees
-  let tryAuto := info.hasNormalForm && mp.autoProve.get (← getOptions)
-  let specMsg ← if tryAuto then
-      proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto) else pure none
-  -- what is left to `mp prove` is reported by it, so it gives no warning here
-  let deferred := info.hasNormalForm && !tryAuto
-  let coreMsgs ← if stated then
-      proveCore info info.callees (if tryAuto then some auto else none)
-    else recordUnstated info
-  sealBodies info.toFnDecl
-  setGenericScope []
-  let msgs := atomicMsg.toList ++ specMsg.toList ++ coreMsgs
-  let hint := if specMsg.isSome then
-      [m!"Prove the specification with `mp prove {id.getId} by …`."] else []
-  unless msgs.isEmpty do
-    -- with the specification proved, no later `mp prove` can prove `f.safe`, so it is an error
-    if ← safeLeftWithSpec info then
-      logErrorAt id m!"{MessageData.joinSep msgs "\n\n"}"
-    else unless deferred do
-      logWarningAt id m!"{MessageData.joinSep (msgs ++ hint) "\n\n"}"
+    -- a function that calls an extern, directly or through a callee, has an effect set and no
+    -- pure normal form
+    let info :=
+      { info with
+        effects := ← liftCoreM (effectSet name info.callees view.effects?)
+        hasRequires := requires?.isSome
+        atomic := view.atomic, hasEnsures := info.hasEnsures || view.atomic }
+    let info := { info with body := { info.body with labels := coreLabelInfo (← getEnv) info } }
+    let hints ←
+      if view.atomic then
+        liftTermElabM (withRef id (Atomic.check info ids body))
+      else
+        pure #[]
+    -- an effectful function without a trace contract gets the trivial one, `ensures True`, and so a
+    -- normal form, whose proofs cost little
+    let (info, ensures?) ←
+      if info.effectful && !info.hasEnsures && info.generic.isEmpty then
+        pure ({ info with hasEnsures := true }, some (← `(True)))
+      else
+        pure (info, view.ensures?)
+    -- a function that takes a writer states that the writer's end stays, as `writerFacts` adds
+    let (info, ensures?) ←
+      if !info.hasEnsures && info.params.any (isWriter info.params ·.1) then
+        pure ({ info with hasEnsures := true }, some (← `(True)))
+      else
+        pure (info, ensures?)
+    liftCoreM (refuseUntestedRequires name info.hasNormalForm body)
+    if info.effectful && info.params.any (·.2 matches .slice true _ | .ref _ (.window _)) then
+      throwErrorAt id "a function that calls an extern takes no exclusive slice or reader"
+    -- the Core term, which importers do not see, and the signature and the contract over Lean
+    -- values, which they do; a primed name in the contract is the final value of a `&mut`
+    -- parameter
+    runTerm (!generic.isEmpty) <|
+        withSealedBodies do
+          let core := coreName (← getEnv) name
+          addMpDef (hiddenName (← getEnv) core) (mkConst ``Core.Fn) (toExpr info.body) (compile :=
+              false)
+          addMpDef core (mkConst ``Core.Fn) (mkConst (hiddenName (← getEnv) core)) (compile :=
+              false)
+          addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr info.sig) (expose := true)
+          -- a named constant of the contract is stated as its number, so that a proof that unfolds the
+          -- contract, by `vcgen` or by hand, reads the number with `omega` and `grind`
+          let pre ← VcNames.unfoldConsts (← generalizeVars (← elabContract info.params requires?))
+          if view.isPublic then
+            refusePrivateMention id "precondition" pre
+          addMpDef (name ++ `Pre) (← inferType pre) pre (expose := true)
+          let primed := info.finals.map fun (x, t) => (x.appendAfter "'", t)
+          -- an effectful function's postcondition may name `trace`, `events` and `width` too
+          let extra ←
+            if info.effectful && info.hasNormalForm then
+              traceNames
+            else
+              pure []
+          let post ←
+            VcNames.unfoldConsts
+                (←
+                  generalizeVars
+                      (←
+                        Atomic.withClause info.toFnDecl
+                            (←
+                              elabContract (info.params ++ [(`result, info.result)] ++ primed)
+                                  ensures? extra)))
+          if view.isPublic then
+            refusePrivateMention id "postcondition" post
+          addMpDef (name ++ `Post) (← inferType post) post (expose := true)
+    let typed? ←
+      if info.hasNormalForm then
+        some <$> liftTermElabM (typedBody info ids body)
+      else
+        pure none
+    if let some (_, nf) := typed? then
+      if view.isPublic then
+        liftTermElabM (refusePrivateMention id "type" nf.1)
+      defineNormalForm info.toFnDecl nf
+    let cost? := view.cost?
+    if !generic.isEmpty && cost?.isSome then
+      throwErrorAt id "the cost of a generic function is a function of its parameters, which `mp def` infers"
+    let info ←
+      if generic.isEmpty then
+        declareCost info cost?
+      else
+        pure { info with genericCost := genericCostOf (← getEnv) info }
+    let info ← declareEvents info view.events?
+    let stated := coreStated (← getEnv) info
+    if stated then
+      withNamedQuotContext name "statements" (defineCoreStatements info)
+    if info.hasNormalForm && stated then
+      withNamedQuotContext name "denote" (liftTermElabM (defineDenoteStatement info))
+      if let some (b, _) := typed? then
+        proveTypedDenote info b
+    modifyEnv fun env => addLocalFn env info
+    if stated then
+      provePreOfSome info
+    -- `f.keeps` and the clause of atomicity are proved first, so the specification is left the
+    -- `ensures` clause
+    if let some msg← withRef id (proveKeeps info.toFnDecl body) then
+      logErrorAt id msg
+    let atomicMsg ←
+      if view.atomic then
+        Atomic.prove info hints
+      else
+        pure none
+    -- try to prove the specification of the normal form, then the Core statements
+    let auto ←
+      liftTermElabM do
+          autoTactic info.toFnDecl (← loopWorlds (info.effectful && info.hasNormalForm) body)
+              info.callees
+    let tryAuto := info.hasNormalForm && mp.autoProve.get (← getOptions)
+    let specMsg ←
+      if tryAuto then
+        proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto)
+      else
+        pure none
+    -- what is left to `mp prove` is reported by it, so it gives no warning here
+    let deferred := info.hasNormalForm && !tryAuto
+    let coreMsgs ←
+      if stated then
+        proveCore info info.callees (if tryAuto then some auto else none)
+      else
+        recordUnstated info
+    sealBodies info.toFnDecl
+    setGenericScope []
+    let msgs := atomicMsg.toList ++ specMsg.toList ++ coreMsgs
+    let hint :=
+      if specMsg.isSome then [m!"Prove the specification with `mp prove {id.getId} by …`."] else []
+    unless msgs.isEmpty do
+      -- with the specification proved, no later `mp prove` can prove `f.safe`, so it is an error
+      if ← safeLeftWithSpec info then
+        logErrorAt id m!"{MessageData.joinSep msgs "\n\n"}"
+      else
+        unless deferred do
+          logWarningAt id m!"{MessageData.joinSep (msgs ++ hint) "\n\n"}"
 
 /-- `tac` with each identifier that names the normal form `f` replaced by the definition that
 holds its body, which the goals of `f`'s own proofs name. -/
 def withBodyIdent (info : FnDecl) (tac : Syntax) : CommandElabM Syntax := do
   let hidden := hiddenName (← getEnv) info.name
   tac.replaceM fun s => do
-    unless s.isIdent do return none
-    let names ← try liftCoreM (resolveGlobalConst s) catch _ => pure []
-    return if names == [info.name] then some (mkCIdentFrom s hidden) else none
+      unless s.isIdent do
+        return none
+      let names ←
+        try
+          liftCoreM (resolveGlobalConst s)
+        catch _ =>
+          pure []
+      return if names == [info.name] then some (mkCIdentFrom s hidden) else none
 
 @[command_elab mpProve] def elabMpProve : CommandElab := fun stx => failClosed do
   requireModule stx "mp prove"

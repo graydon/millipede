@@ -23,10 +23,14 @@ theorem stepEvents_nil {next : MachState} (running : next.exitStatus = none) :
   simp [Link.StepEvents, Link.Reactor.cutAtExit, running]
 
 /-- The number of a modelled system call is below `2 ^ 64`, so an event keeps it. -/
-theorem linuxSyscallArity_lt {number arity : Nat} (modelled : linuxSyscallArity number = some arity) :
+theorem linuxSyscallArity_lt {number arity : Nat}
+    (modelled : linuxSyscallArity number = some arity) :
     (BitVec.ofNat 64 number).toNat = number := by
   unfold linuxSyscallArity at modelled
-  split at modelled <;> first | rfl | cases modelled
+  split at modelled <;>
+    first
+    | rfl
+    | cases modelled
 
 /-- **A step adds at most one event, which ends the process exactly when the step does.** A step
 either keeps the world and the exit status, or makes a system call, whose one event ends the
@@ -35,55 +39,62 @@ calls a C entry, whose one event does not end it. -/
 theorem step_events {env : MachEnv} {state next : MachState}
     (stepped : step env state = some next) :
     state.exitStatus = none ∧
-      ∃ events, next.world = state.world ++ events ∧
-        Link.StepEvents events next.exitStatus.isSome := by
+      ∃ events,
+        next.world = state.world ++ events ∧ Link.StepEvents events next.exitStatus.isSome := by
   unfold step at stepped
   cases running : state.exitStatus with
   | some _ => simp [running] at stepped
   | none =>
-  refine ⟨rfl, ?_⟩
-  simp only [running, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, bind,
-    Option.bind_eq_some_iff] at stepped
-  obtain ⟨decoded, -, executed⟩ := stepped
-  cases decoded with
-  | plain instr =>
-    by_cases isSvc : instr = .svc
-    · subst isSvc
-      simp only [exec, execPlain, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
-        Option.some.injEq] at executed
-      obtain ⟨effect, performed, rfl⟩ := executed
-      unfold Backend.SyscallAbi.perform Backend.performService at performed
-      simp only [bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at performed
-      obtain ⟨native, -, number, -, _, modelled, _, -, _, performed, _, -, rfl⟩ := performed
-      simp only [SyscallSpec.perform] at performed
-      split at performed <;> cases performed
-      refine ⟨_, rfl, ?_⟩
-      have kept := linuxSyscallArity_lt modelled
-      cases hexit : linuxSyscallExits number <;>
-        simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, hexit, kept]
-    · have plain : exec env state (state.pc + BitVec.ofNat 64 instrLength) (.plain instr) =
-          execBasic state (state.pc + BitVec.ofNat 64 instrLength) instr := by
-        cases instr <;> first | rfl | exact absurd rfl isSvc
-      rw [plain] at executed
-      obtain ⟨exit, world, -⟩ := execBasic_kept executed
-      exact ⟨[], by rw [world, List.append_nil], stepEvents_nil (by rw [exit, running])⟩
-  | bRel _ =>
-    simp only [exec, pure, Option.some.injEq] at executed; subst executed
-    exact ⟨[], by simp, stepEvents_nil running⟩
-  | bcondRel _ _ =>
-    simp only [exec, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at executed
-    obtain ⟨_, -, rfl⟩ := executed
-    exact ⟨[], by simp, stepEvents_nil running⟩
-  | blRel _ =>
-    simp only [exec] at executed
-    split at executed
-    · -- a call of a C entry adds the event of its extern call
-      obtain ⟨_, _, meant, rfl⟩ := callC_outcome executed
-      obtain ⟨event, grown, named⟩ := cCallMeaning_event meant
-      exact ⟨[event], by split <;> exact grown,
-        by simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, named, returned_exitStatus, running]⟩
-    · simp only [pure, Option.some.injEq] at executed; subst executed
+    refine ⟨rfl, ?_⟩
+    simp only [running, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, bind,
+      Option.bind_eq_some_iff] at stepped
+    obtain ⟨decoded, -, executed⟩ := stepped
+    cases decoded with
+    | plain instr =>
+      by_cases isSvc : instr = .svc
+      · subst isSvc
+        simp only [exec, execPlain, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+          Option.some.injEq] at executed
+        obtain ⟨effect, performed, rfl⟩ := executed
+        unfold Backend.SyscallAbi.perform Backend.performService at performed
+        simp only [bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at performed
+        obtain ⟨native, -, number, -, _, modelled, _, -, _, performed, _, -, rfl⟩ := performed
+        simp only [SyscallSpec.perform] at performed
+        split at performed <;> cases performed
+        refine ⟨_, rfl, ?_⟩
+        have kept := linuxSyscallArity_lt modelled
+        cases hexit : linuxSyscallExits number <;>
+          simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, hexit, kept]
+      · have plain :
+          exec env state (state.pc + BitVec.ofNat 64 instrLength) (.plain instr) =
+            execBasic state (state.pc + BitVec.ofNat 64 instrLength) instr := by
+          cases instr <;>
+            first
+            | rfl
+            | exact absurd rfl isSvc
+        rw [plain] at executed
+        obtain ⟨exit, world, -⟩ := execBasic_kept executed
+        exact ⟨[], by rw [world, List.append_nil], stepEvents_nil (by rw [exit, running])⟩
+    | bRel _ =>
+      simp only [exec, pure, Option.some.injEq] at executed; subst executed
       exact ⟨[], by simp, stepEvents_nil running⟩
+    | bcondRel _
+      _ =>
+      simp only [exec, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at executed
+      obtain ⟨_, -, rfl⟩ := executed
+      exact ⟨[], by simp, stepEvents_nil running⟩
+    | blRel _ =>
+      simp only [exec] at executed
+      split at executed
+      · -- a call of a C entry adds the event of its extern call
+        obtain ⟨_, _, meant, rfl⟩ := callC_outcome executed
+        obtain ⟨event, grown, named⟩ := cCallMeaning_event meant
+        exact
+          ⟨[event], by split <;> exact grown, by
+            simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, named,
+              returned_exitStatus, running]⟩
+      · simp only [pure, Option.some.injEq] at executed; subst executed
+        exact ⟨[], by simp, stepEvents_nil running⟩
 
 /-- A call of a C entry on the machine appends one event to the world and keeps the regions. -/
 theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
@@ -114,7 +125,8 @@ theorem link_facts : link.Facts where
   offset_zero := laws.offset_zero
   relocs _ _ assembled reloc member :=
     let ⟨width, fits⟩ := Backend.FixedAsm.relocs_fit fixedAsm_sound assembled reloc member
-    ⟨fun abs => by simp [abs, Linker.fieldWidth] at width, by rw [width]; exact fits⟩
+    ⟨fun abs => by simp [abs, Linker.fieldWidth] at width, by
+      rw [width]; exact fits⟩
   patch_eq _ _ _ _ := rfl
   fnAlign_pos := by decide
   cCall_appends _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).1

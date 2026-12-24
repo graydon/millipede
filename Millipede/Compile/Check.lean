@@ -82,7 +82,8 @@ def atomTy (ctx : Ctx) : Atom → Except String Ty
 /-- Require an atom to have a type. -/
 def expectAtom (ctx : Ctx) (a : Atom) (ty : Ty) (what : String) : Except String Unit := do
   let t ← atomTy ctx a
-  unless t == ty do throw s!"{what}: expected {repr ty}, found {repr t}"
+  unless t == ty do
+    throw s!"{what}: expected {repr ty}, found {repr t}"
 
 /-- Whether a place may be written: an element of an exclusive slice, a place reached through an
 exclusive reference, or a path without dereference or slice from a local variable. -/
@@ -92,13 +93,17 @@ def placeWritable (ctx : Ctx) : Place → Except String Bool
   | .index base _ => do
     -- an element of a slice is writable exactly when the slice is exclusive
     match ← placeTy ctx base with
-    | .slice exclusive _ => return exclusive
-    | _ => placeWritable ctx base
+    | .slice exclusive _ =>
+      return exclusive
+    | _ =>
+      placeWritable ctx base
   | .deref base => do
     let t ← placeTy ctx base
     match t with
-    | .ref exclusive _ => return exclusive
-    | _ => return false
+    | .ref exclusive _ =>
+      return exclusive
+    | _ =>
+      return false
 where
   /-- The type of a place, as `placeTy` below gives it. -/
   placeTy (ctx : Ctx) : Place → Except String Ty
@@ -107,21 +112,29 @@ where
       match ← placeTy ctx base with
       | .struct fields _ =>
         match fields.get? k with
-        | some t => return t
-        | none => throw s!"field {k} does not exist"
-      | t => throw s!"field {k} of a value of type {repr t}, which is not a structure"
+        | some t =>
+          return t
+        | none =>
+          throw s!"field {k} does not exist"
+      | t =>
+        throw s!"field {k} of a value of type {repr t}, which is not a structure"
     | .index base i => do
       expectAtom ctx i .usize "an index"
       match ← placeTy ctx base with
-      | .arr elem _ | .slice _ elem => return elem
-      | t => throw s!"an index into a value of type {repr t}, which is not an array or slice"
+      | .arr elem _ | .slice _ elem =>
+        return elem
+      | t =>
+        throw s!"an index into a value of type {repr t}, which is not an array or slice"
     | .deref base => do
       match ← placeTy ctx base with
-      | .ref _ target => return target
-      | t => throw s!"a dereference of a value of type {repr t}, which is not a reference"
+      | .ref _ target =>
+        return target
+      | t =>
+        throw s!"a dereference of a value of type {repr t}, which is not a reference"
 
 /-- The type of a place. -/
-abbrev placeTy (ctx : Ctx) (p : Place) : Except String Ty := placeWritable.placeTy ctx p
+abbrev placeTy (ctx : Ctx) (p : Place) : Except String Ty :=
+  placeWritable.placeTy ctx p
 
 /-- Require a place to be writable. -/
 def expectWritable (ctx : Ctx) (p : Place) (what : String) : Except String Unit := do
@@ -192,8 +205,8 @@ def assignsOutside (depth : Nat) : Exp → Bool
   | .matchEnum _ arms => armsAssignOutside (depth + 1) arms
   | .switch _ _ arms dflt => armsAssignOutside depth arms || assignsOutside depth dflt
   | .loop _ _ _ _ body => assignsOutside (depth + 1) body
-  | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice ..
-  | .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont | .ret _ => false
+  | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice .. |
+    .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont | .ret _ => false
 /-- Whether any of a list of arms, each binding `depth` variables more than the point where it
 is checked, assigns to a place whose root variable is bound outside it. -/
 def armsAssignOutside (depth : Nat) : ExpList → Bool
@@ -232,7 +245,8 @@ def typeOf (ctx : Ctx) : Exp → Except String (Option Ty)
   | .checked _ s lhs rhs => do
     expectAtom ctx lhs (.scalar s) "an operand"
     expectAtom ctx rhs (.scalar s) "an operand"
-    unless s.hasChecked do throw s!"checked arithmetic is not defined on {repr s}"
+    unless s.hasChecked do
+      throw s!"checked arithmetic is not defined on {repr s}"
     return some (.result .unit (.scalar s))
   | .un op s arg => do
     expectAtom ctx arg (.scalar s) "an operand"
@@ -240,107 +254,142 @@ def typeOf (ctx : Ctx) : Exp → Except String (Option Ty)
   | .read p => return some (← placeTy ctx p)
   | .borrow exclusive p => do
     let t ← placeTy ctx p
-    if exclusive then expectWritable ctx p "`&mut`"
-    if Lower.Ty.holdsRef t then throw "a reference to a value that holds a reference"
+    if exclusive then
+      expectWritable ctx p "`&mut`"
+    if Lower.Ty.holdsRef t then
+      throw "a reference to a value that holds a reference"
     return some (.ref exclusive t)
   | .borrow2 p q => do
     let tp ← placeTy ctx p
     let tq ← placeTy ctx q
     expectWritable ctx p "a double borrow"
     expectWritable ctx q "a double borrow"
-    if samePlace p q then throw "a double borrow of one place twice"
+    if samePlace p q then
+      throw "a double borrow of one place twice"
     return some (.pair (.ref true tp) (.ref true tq))
   | .slice exclusive p lo hi => do
     expectAtom ctx lo .usize "the start of a slice"
     expectAtom ctx hi .usize "the end of a slice"
     match ← placeTy ctx p with
     | .arr elem _ =>
-      if exclusive then expectWritable ctx p "`&mut` slice"
+      if exclusive then
+        expectWritable ctx p "`&mut` slice"
       return some (.slice exclusive elem)
     | .slice ex elem =>
-      if exclusive && !ex then throw "an exclusive slice of a shared slice"
+      if exclusive && !ex then
+        throw "an exclusive slice of a shared slice"
       return some (.slice exclusive elem)
-    | t => throw s!"a slice of a value of type {repr t}, which is not an array or slice"
+    | t =>
+      throw s!"a slice of a value of type {repr t}, which is not an array or slice"
   | .len p => do
     match ← placeTy ctx p with
     | .arr _ n =>
-      if 2 ^ ctx.width.bits ≤ n then throw s!"the length {n} of an array does not fit a usize"
+      if 2 ^ ctx.width.bits ≤ n then
+        throw s!"the length {n} of an array does not fit a usize"
       return some .usize
-    | .slice _ _ => return some .usize
-    | t => throw s!"the length of a value of type {repr t}"
+    | .slice _ _ =>
+      return some .usize
+    | t =>
+      throw s!"the length of a value of type {repr t}"
   | .mk ty args => do
-    if Lower.Ty.holdsRef ty then throw "a structure or array that holds a reference"
+    if Lower.Ty.holdsRef ty then
+      throw "a structure or array that holds a reference"
     match ty with
-    | .struct fields _ => checkArgs ctx fields.toList args
+    | .struct fields _ =>
+      checkArgs ctx fields.toList args
     | .arr elem n =>
-      if args.length ≠ n then throw s!"an array of {n} elements built from {args.length}"
+      if args.length ≠ n then
+        throw s!"an array of {n} elements built from {args.length}"
       checkArgs ctx (List.replicate n elem) args
-    | t => throw s!"a construction of {repr t}, which is not a structure or array"
+    | t =>
+      throw s!"a construction of {repr t}, which is not a structure or array"
     return some ty
   | .ctor ty tag payload => do
-    if Lower.Ty.holdsRef ty then throw "an enum that holds a reference"
+    if Lower.Ty.holdsRef ty then
+      throw "an enum that holds a reference"
     match ty with
     | .enum payloads _ =>
       match payloads.get? tag with
-      | some t => expectAtom ctx payload t s!"the payload of constructor {tag}"
-      | none => throw s!"constructor {tag} does not exist"
-      if 2 ^ ctx.width.bits ≤ tag then throw s!"constructor {tag} does not fit in a word"
-    | t => throw s!"a constructor of {repr t}, which is not an enum"
+      | some t =>
+        expectAtom ctx payload t s!"the payload of constructor {tag}"
+      | none =>
+        throw s!"constructor {tag} does not exist"
+      if 2 ^ ctx.width.bits ≤ tag then
+        throw s!"constructor {tag} does not fit in a word"
+    | t =>
+      throw s!"a constructor of {repr t}, which is not an enum"
     return some ty
   | .call callee sig args => do
     match Lower.Convention.ofSig ctx.width sig with
-    | .error e => throw s!"a call of {repr callee}: {e}"
-    | .ok _ => pure ()
+    | .error e =>
+      throw s!"a call of {repr callee}: {e}"
+    | .ok _ =>
+      pure ()
     match callee with
     | .fn sym =>
       match ctx.callable.lookup sym with
-      | none => throw s!"a call of {sym}, which is neither defined before nor imported"
+      | none =>
+        throw s!"a call of {sym}, which is neither defined before nor imported"
       | some declared =>
-        unless declared == sig do throw s!"a call of {sym} with a signature it does not declare"
-    | .externC _ => pure ()
+        unless declared == sig do
+          throw s!"a call of {sym} with a signature it does not declare"
+    | .externC _ =>
+      pure ()
     | .syscall _ =>
       unless sig.params.all externParamOk do
         throw s!"a call of {repr callee} with a parameter that is not a scalar or a byte slice"
       match sig.result with
-      | .unit | .scalar _ => pure ()
-      | _ => throw s!"a call of {repr callee} whose result is not a scalar"
+      | .unit | .scalar _ =>
+        pure ()
+      | _ =>
+        throw s!"a call of {repr callee} whose result is not a scalar"
     checkArgs ctx sig.params args
     return some sig.result
   | .letIn ty bound body => do
-    unless localTyOk ty do throw s!"a `let` of type {repr ty}, which a variable may not hold"
+    unless localTyOk ty do
+      throw s!"a `let` of type {repr ty}, which a variable may not hold"
     if assignsOutside 0 bound then
       throw "an assignment inside the value of a `let` to a variable bound outside it"
     match ← typeOf ctx bound with
-    | none => return none
+    | none =>
+      return none
     | some t =>
-      unless t == ty do throw s!"a `let` of type {repr ty} bound to a value of type {repr t}"
+      unless t == ty do
+        throw s!"a `let` of type {repr ty} bound to a value of type {repr t}"
       typeOf (ctx.push ty .local) body
   | .assign p rhs => do
     expectWritable ctx p "an assignment"
     let t ← placeTy ctx p
     if Lower.Ty.holdsRef t then
-      throw "an assignment of a reference; a reference is made only by `let` or by passing it \
+      throw
+          "an assignment of a reference; a reference is made only by `let` or by passing it \
         to a call"
     if assignsOutside 0 rhs then
       throw "an assignment inside the right side of an assignment to a variable bound outside it"
     match ← typeOf ctx rhs with
-    | none => return none
+    | none =>
+      return none
     | some r =>
-      unless r == t do throw s!"an assignment of {repr r} to a place of type {repr t}"
+      unless r == t do
+        throw s!"an assignment of {repr r} to a place of type {repr t}"
       return some .unit
   | .seq first second => do
     match ← typeOf ctx first with
-    | none => return none
+    | none =>
+      return none
     | some t =>
-      if t.isLinear then throw s!"a value of linear type {repr t} is discarded"
+      if t.isLinear then
+        throw s!"a value of linear type {repr t} is discarded"
       typeOf ctx second
   | .ite cond thenBranch elseBranch => do
     expectAtom ctx cond .bool "the condition of an `if`"
     join (← typeOf ctx thenBranch) (← typeOf ctx elseBranch) "the branches of an `if`"
   | .matchEnum scrut arms => do
     match ← placeTy ctx scrut with
-    | .enum payloads _ => armsTy ctx payloads arms
-    | t => throw s!"a `match` on a value of type {repr t}, which is not an enum"
+    | .enum payloads _ =>
+      armsTy ctx payloads arms
+    | t =>
+      throw s!"a `match` on a value of type {repr t}, which is not an enum"
   | .switch scrut cases arms dflt => do
     match ← atomTy ctx scrut with
     | .scalar s =>
@@ -349,14 +398,19 @@ def typeOf (ctx : Ctx) : Exp → Except String (Option Ty)
         throw "a `match` on numerals of an Int32, or a case that does not fit"
       let armsT ← casesTy ctx cases.length arms
       join armsT (← typeOf ctx dflt) "the arms of a `match`"
-    | t => throw s!"a `match` on numerals of a value of type {repr t}"
+    | t =>
+      throw s!"a `match` on numerals of a value of type {repr t}"
   | .loop s lo hi _ body => do
     expectAtom ctx lo (.scalar s) "the lower bound of a loop"
     expectAtom ctx hi (.scalar s) "the upper bound of a loop"
-    unless s == .usize || s == .u64 do throw "a loop counter that is not a usize or a word"
+    unless s == .usize || s == .u64 do
+      throw "a loop counter that is not a usize or a word"
     match ← typeOf { ctx.push (.scalar s) .counter with inLoop := true } body with
-    | some t => if t.isLinear then throw "a loop body whose linear value is discarded"
-    | none => pure ()
+    | some t =>
+      if t.isLinear then
+        throw "a loop body whose linear value is discarded"
+    | none =>
+      pure ()
     return some .unit
   | .brk => if ctx.inLoop then return none else throw "`break` outside a loop"
   | .cont => if ctx.inLoop then return none else throw "`continue` outside a loop"
@@ -383,16 +437,22 @@ and its body has its result type. -/
 def fn (width : Width) (callable : List (String × Sig)) (f : Fn) : Except String Unit := do
   let fail (msg : String) : Except String Unit := .error s!"function {f.name}: {msg}"
   match Lower.Convention.ofSig width f.sig with
-  | .error e => fail e
+  | .error e =>
+    fail e
   | .ok _ =>
-    let ctx : Ctx := { width, vars := f.sig.params.reverse.map (⟨·, .param⟩),
-                       result := f.sig.result, inLoop := false, callable }
+    let ctx : Ctx :=
+      { width, vars := f.sig.params.reverse.map (⟨·, .param⟩), result := f.sig.result,
+        inLoop := false, callable }
     match typeOf ctx f.body with
-    | .error e => fail e
-    | .ok none => .ok ()
+    | .error e =>
+      fail e
+    | .ok none =>
+      .ok ()
     | .ok (some t) =>
-      if t == f.sig.result then .ok ()
-      else fail s!"the body has type {repr t} but the result type is {repr f.sig.result}"
+      if t == f.sig.result then
+        .ok ()
+      else
+        fail s!"the body has type {repr t} but the result type is {repr f.sig.result}"
 
 /-- Check a module: each function may call the imports and the functions before it. -/
 def module (width : Width) (m : Module) : Except String Unit := do

@@ -29,10 +29,11 @@ theorem MachState.writeBuffers_kept (args : List Nat) :
 
 /-- **A call of C adds one event, which does not end the process.** The call appends the event of
 its extern call, of a C function, which no Linux exit is, and keeps the exit status. -/
-theorem callC_events {env : MachEnv} {state next : MachState} {entry : CEntry}
-    {nextRip : BitVec 64} (called : callC env state entry nextRip = some next) :
-    next.exitStatus = state.exitStatus ∧ ∃ event : Event,
-      next.world = state.world ++ [event] ∧ Backend.linuxExits event.call = false := by
+theorem callC_events {env : MachEnv} {state next : MachState} {entry : CEntry} {nextRip : BitVec 64}
+    (called : callC env state entry nextRip = some next) :
+    next.exitStatus = state.exitStatus ∧
+      ∃ event : Event,
+        next.world = state.world ++ [event] ∧ Backend.linuxExits event.call = false := by
   simp only [callC, bind, Option.bind_eq_some_iff, pure] at called
   obtain ⟨_, -, _, -, _, -, _, pushedOk, rest⟩ := called
   split at rest; · cases rest
@@ -54,57 +55,66 @@ status, or calls a C entry, whose one event does not end it. -/
 theorem step_events {env : MachEnv} {state next : MachState}
     (stepped : step env state = some next) :
     state.exitStatus = none ∧
-      ∃ events, next.world = state.world ++ events ∧
-        Link.StepEvents events next.exitStatus.isSome := by
+      ∃ events,
+        next.world = state.world ++ events ∧ Link.StepEvents events next.exitStatus.isSome := by
   unfold step at stepped
   cases running : state.exitStatus with
   | some _ => simp [running] at stepped
   | none =>
-  refine ⟨rfl, ?_⟩
-  simp only [running, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, bind,
-    Option.bind_eq_some_iff] at stepped
-  obtain ⟨decoded, -, executed⟩ := stepped
-  generalize decoded.instr = instr at executed
-  cases instr with
-  | plain instr =>
-    by_cases isSyscall : instr = .syscall
-    · subst isSyscall
-      simp only [exec, bind, Option.bind_eq_some_iff] at executed
-      obtain ⟨effect, effectOk, rest⟩ := executed
-      split at rest; · cases rest
-      cases rest
-      simp only [linuxSyscall, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at effectOk
-      obtain ⟨number, -, _, -, _, -, _, performed, _, -, rfl⟩ := effectOk
-      simp only [SyscallSpec.perform] at performed
-      split at performed <;> cases performed
-      refine ⟨_, rfl, ?_⟩
-      -- the event's number is the number in `rax`, whose exit the step records
-      cases hexit : linuxSyscallExits number.toNat <;>
-        simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, hexit]
-    · have plain : exec env state (state.rip + BitVec.ofNat 64 decoded.length) (.plain instr) =
-          execPlain state (state.rip + BitVec.ofNat 64 decoded.length) instr := by
-        cases instr <;> first | rfl | exact absurd rfl isSyscall
-      rw [plain] at executed
-      exact ⟨[], by rw [(MemKept.of_execPlain executed).2.2, List.append_nil],
-        stepEvents_nil (by rw [(MemKept.of_execPlain executed).2.1, running])⟩
-  | jmpRel _ | leaRel _ =>
-    simp only [exec, pure, Option.some.injEq] at executed; subst executed
-    exact ⟨[], by simp [MachState.setReg], stepEvents_nil running⟩
-  | jccRel _ _ =>
-    simp only [exec, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at executed
-    obtain ⟨_, -, rfl⟩ := executed
-    exact ⟨[], by simp, stepEvents_nil running⟩
-  | callRel _ =>
-    simp only [exec] at executed
-    split at executed
-    · -- a call of a C entry adds the event of its extern call
-      obtain ⟨exit, event, grown, notExit⟩ := callC_events executed
-      exact ⟨[event], grown, by simp [Link.StepEvents, Link.Reactor.cutAtExit, notExit, exit, running]⟩
-    · simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at executed
-      obtain ⟨_, hpush, rfl⟩ := executed
-      exact ⟨[], by simp [(MemKept.of_pushOpt hpush).2.2],
-        stepEvents_nil (by rw [MachState.pushOpt_exitStatus hpush, running])⟩
-
+    refine ⟨rfl, ?_⟩
+    simp only [running, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, bind,
+      Option.bind_eq_some_iff] at stepped
+    obtain ⟨decoded, -, executed⟩ := stepped
+    generalize decoded.instr = instr at executed
+    cases instr with
+    | plain instr =>
+      by_cases isSyscall : instr = .syscall
+      · subst isSyscall
+        simp only [exec, bind, Option.bind_eq_some_iff] at executed
+        obtain ⟨effect, effectOk, rest⟩ := executed
+        split at rest; · cases rest
+        cases rest
+        simp only [linuxSyscall, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at effectOk
+        obtain ⟨number, -, _, -, _, -, _, performed, _, -, rfl⟩ := effectOk
+        simp only [SyscallSpec.perform] at performed
+        split at performed <;> cases performed
+        refine ⟨_, rfl, ?_⟩
+        -- the event's number is the number in `rax`, whose exit the step records
+        cases hexit : linuxSyscallExits number.toNat <;>
+          simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits, hexit]
+      · have plain :
+          exec env state (state.rip + BitVec.ofNat 64 decoded.length) (.plain instr) =
+            execPlain state (state.rip + BitVec.ofNat 64 decoded.length) instr := by
+          cases instr <;>
+            first
+            | rfl
+            | exact absurd rfl isSyscall
+        rw [plain] at executed
+        exact
+          ⟨[], by rw [(MemKept.of_execPlain executed).2.2, List.append_nil],
+            stepEvents_nil (by rw [(MemKept.of_execPlain executed).2.1, running])⟩
+    | jmpRel _
+    | leaRel _ =>
+      simp only [exec, pure, Option.some.injEq] at executed; subst executed
+      exact ⟨[], by simp [MachState.setReg], stepEvents_nil running⟩
+    | jccRel _
+      _ =>
+      simp only [exec, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at executed
+      obtain ⟨_, -, rfl⟩ := executed
+      exact ⟨[], by simp, stepEvents_nil running⟩
+    | callRel _ =>
+      simp only [exec] at executed
+      split at executed
+      · -- a call of a C entry adds the event of its extern call
+        obtain ⟨exit, event, grown, notExit⟩ := callC_events executed
+        exact
+          ⟨[event], grown, by
+            simp [Link.StepEvents, Link.Reactor.cutAtExit, notExit, exit, running]⟩
+      · simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at executed
+        obtain ⟨_, hpush, rfl⟩ := executed
+        exact
+          ⟨[], by simp [(MemKept.of_pushOpt hpush).2.2],
+            stepEvents_nil (by rw [MachState.pushOpt_exitStatus hpush, running])⟩
 
 /-! ## The assembled code and its patch -/
 
@@ -121,8 +131,8 @@ theorem assemble_relocs {instrs : List Instr} {asm : AsmOut}
 
 /-- A fold of steps that agree on the items of the list gives the same result. -/
 theorem foldlM_congr {α β : Type} {f g : β → α → Option β} :
-    ∀ (items : List α) (init : β), (∀ item ∈ items, ∀ b, f b item = g b item) →
-      items.foldlM f init = items.foldlM g init
+    ∀ (items : List α) (init : β),
+      (∀ item ∈ items, ∀ b, f b item = g b item) → items.foldlM f init = items.foldlM g init
   | [], _, _ => rfl
   | item :: items, init, agree => by
     simp only [List.foldlM_cons, agree item List.mem_cons_self init]
@@ -140,27 +150,60 @@ theorem patchedBytes_eq {instrs : List Instr} {asm : AsmOut} (placement : Backen
   obtain ⟨pc32, -⟩ := assemble_relocs assembled reloc member
   cases h : placement.symbolAddr reloc.symbol with
   | none => simp [patchStep, h]
-  | some target =>
+  | some
+    target =>
     simp only [patchStep, h, bind, Option.bind, pc32, Linker.relocField, fitsSigned,
       Int.natCast_add]
-    by_cases inRange : (-2147483648 : Int) ≤
-        (target : Int) + reloc.addend - (placement.codeBase + reloc.offset) ∧
-        (target : Int) + reloc.addend - (placement.codeBase + reloc.offset) < 2147483648 <;>
+    by_cases inRange :
+        (-2147483648 : Int) ≤ (target : Int) + reloc.addend - (placement.codeBase + reloc.offset) ∧
+          (target : Int) + reloc.addend - (placement.codeBase + reloc.offset) < 2147483648 <;>
       simp [inRange, Except.toOption, Linker.patch, throw, throwThe, MonadExceptOf.throw] <;>
       try rfl
 
-@[simp] theorem target_assemble : target.assemble = assemble := rfl
-@[simp] theorem target_patch : target.patch = patchedBytes := rfl
-@[simp] theorem link_reactorInstrs : link.reactorInstrs = reactorInstrs := rfl
-@[simp] theorem link_retBytes : link.retBytes = 8 := rfl
-@[simp] theorem link_mem : link.mem = MachState.mem := rfl
-@[simp] theorem link_world : link.world = MachState.world := rfl
-@[simp] theorem link_undef : link.undef = MachState.undef := rfl
-@[simp] theorem link_exitStatus : link.exitStatus = MachState.exitStatus := rfl
-@[simp] theorem link_stepN (env : MachEnv) (steps : Nat) (state : MachState) :
-    link.stepN env steps state = stepN env steps state := (Sel.stepN_eq env steps state).symm
-@[simp] theorem link_stubStack : link.stubStack = reactorStack := rfl
-@[simp] theorem link_stubSteps : link.stubSteps = reactorSteps := rfl
+@[simp]
+theorem target_assemble : target.assemble = assemble :=
+  rfl
+
+@[simp]
+theorem target_patch : target.patch = patchedBytes :=
+  rfl
+
+@[simp]
+theorem link_reactorInstrs : link.reactorInstrs = reactorInstrs :=
+  rfl
+
+@[simp]
+theorem link_retBytes : link.retBytes = 8 :=
+  rfl
+
+@[simp]
+theorem link_mem : link.mem = MachState.mem :=
+  rfl
+
+@[simp]
+theorem link_world : link.world = MachState.world :=
+  rfl
+
+@[simp]
+theorem link_undef : link.undef = MachState.undef :=
+  rfl
+
+@[simp]
+theorem link_exitStatus : link.exitStatus = MachState.exitStatus :=
+  rfl
+
+@[simp]
+theorem link_stepN (env : MachEnv) (steps : Nat) (state : MachState) :
+    link.stepN env steps state = stepN env steps state :=
+  (Sel.stepN_eq env steps state).symm
+
+@[simp]
+theorem link_stubStack : link.stubStack = reactorStack :=
+  rfl
+
+@[simp]
+theorem link_stubSteps : link.stubSteps = reactorSteps :=
+  rfl
 
 /-- A call of a C entry on the machine appends one event to the world and keeps the regions. -/
 theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
@@ -182,7 +225,8 @@ theorem link_facts : link.Facts where
   wordBits_eq := Or.inr rfl
   ended _ state halted := by simp [target, step, show state.exitStatus.isSome = true from halted]
   stepEvents _ _ _ _ stepped := step_events stepped
-  codeKept _ steps _ _ _ ran codeIn := codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN Sel.laws steps ran)
+  codeKept _ steps _ _ _ ran codeIn :=
+    codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN Sel.laws steps ran)
   loadEnv_oracle _ _ := rfl
   loadEnv_syscalls _ _ := rfl
   loadEnv_executable _ _ _ _ := rfl

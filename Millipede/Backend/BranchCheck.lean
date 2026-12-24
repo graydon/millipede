@@ -35,8 +35,11 @@ def checkBranchFrom : Option (Instr Nat) → List (Instr Nat) → List (Instr Na
 
 /-- Check the output of the branch pass on one function against its input. -/
 def checkBranch (fn fn' : Fn Nat) : Except String Unit :=
-  if fn'.name = fn.name ∧ fn'.params = fn.params ∧ fn'.results = fn.results ∧
-      fn'.dataBytes = fn.dataBytes ∧ fn'.stackSlots = fn.stackSlots then
+  if
+      fn'.name = fn.name ∧
+        fn'.params = fn.params ∧
+        fn'.results = fn.results ∧
+        fn'.dataBytes = fn.dataBytes ∧ fn'.stackSlots = fn.stackSlots then
     checkBranchFrom none fn.code fn'.code
   else .error s!"the branch pass changed the header of {fn.name}"
 
@@ -58,13 +61,19 @@ structure BranchCodes (prev : Option (Instr Nat)) (code code' : List (Instr Nat)
   /-- the two codes have the same labels at the same indices -/
   labels : code.map labelOf = code'.map labelOf
   /-- every instruction of the new code is the old one or a fused jump -/
-  at_ : ∀ pc instr', code'[pc]? = some instr' → ∃ instr, code[pc]? = some instr ∧
-    (instr' = instr ∨ (prevAt prev code pc).bind (fuseBranch · instr) = some instr')
+  at_ :
+    ∀ pc instr',
+      code'[pc]? = some instr' →
+        ∃ instr,
+          code[pc]? = some instr ∧
+            (instr' = instr ∨ (prevAt prev code pc).bind (fuseBranch · instr) = some instr')
 
 /-- What `fuseBranch` needs of its inputs. -/
 theorem fuseBranch_some {prev instr fused : Instr Nat} (h : fuseBranch prev instr = some fused) :
-    ∃ d op lhs rhs l cmp, prev = .bin d op lhs rhs ∧ instr = .jnz (.loc d) l ∧
-      cmpOfBinOp op = some cmp ∧ lhs ≠ .loc d ∧ rhs ≠ .loc d ∧ fused = .jcmp cmp lhs rhs l := by
+    ∃ d op lhs rhs l cmp,
+      prev = .bin d op lhs rhs ∧
+        instr = .jnz (.loc d) l ∧
+        cmpOfBinOp op = some cmp ∧ lhs ≠ .loc d ∧ rhs ≠ .loc d ∧ fused = .jcmp cmp lhs rhs l := by
   unfold fuseBranch at h
   split at h <;> try simp at h
   split at h <;> try simp at h
@@ -101,7 +110,8 @@ theorem checkBranchFrom_ok {prev : Option (Instr Nat)} {code code' : List (Instr
           · obtain ⟨p, -, fused⟩ := Option.bind_eq_some_iff.mp fused
             exact labelOf_fuseBranch fused
         · cases pc with
-          | zero => cases hj; exact ⟨instr, rfl, same⟩
+          | zero =>
+            cases hj; exact ⟨instr, rfl, same⟩
           | succ pc => simpa [prevAt_cons] using later pc j (by simpa using hj)
       · simp at ok
 
@@ -116,7 +126,9 @@ theorem cmpOfBinOp_eval {width : Nat} (pos : 0 < width) {op : BinOp} {cmp : Cmp}
     have := congrArg BitVec.toNat h1
     simp [Nat.mod_eq_of_lt (Nat.one_lt_two_pow (Nat.pos_iff_ne_zero.mp pos))] at this
   cases op <;> simp only [cmpOfBinOp, Option.some.injEq, reduceCtorEq] at h <;> subst h <;>
-    by_cases c : lhs = rhs <;> simp [BinOp.eval, Cmp.eval, c] <;> omega
+    by_cases c : lhs = rhs <;>
+    simp [BinOp.eval, Cmp.eval, c] <;>
+    omega
 
 /-! ## The simulation -/
 
@@ -128,24 +140,27 @@ variable {width : Nat}
 def FuseHolds (prev : Instr Nat) (vals : Nat → Word width) : Prop :=
   match prev with
   | .bin d op lhs rhs => vals d = op.eval (Operand.eval vals lhs) (Operand.eval vals rhs)
-  | .mov .. | .frameAddr .. | .load .. | .store .. | .loadIdx .. | .storeIdx .. | .call ..
-  | .syscall .. | .label _ | .jmp _ | .jnz .. | .jcmp .. | .ret _ | .tick _ => True
+  | .mov .. | .frameAddr .. | .load .. | .store .. | .loadIdx .. | .storeIdx .. | .call .. |
+    .syscall .. | .label _ | .jmp _ | .jnz .. | .jcmp .. | .ret _ | .tick _ => True
 
 /-- The invariant of a run of the old code: when the next instruction is one the pass fused with
 the instruction before it, the fused comparison holds. -/
 def FusedHold (code : List (Instr Nat)) (state : State Nat width) : Prop :=
-  ∀ prev instr fused, prevAt none code state.pc = some prev → code[state.pc]? = some instr →
-    fuseBranch prev instr = some fused → FuseHolds prev state.vals
+  ∀ prev instr fused,
+    prevAt none code state.pc = some prev →
+      code[state.pc]? = some instr → fuseBranch prev instr = some fused → FuseHolds prev state.vals
 
 /-- An operand that is not the slot `d` keeps its word when `d` is set. -/
-theorem eval_setVal_ne {d : Nat} {op : Operand Nat} (ne : op ≠ .loc d)
-    (vals : Nat → Word width) (value : Word width) :
-    Operand.eval (setVal vals d value) op = Operand.eval vals op := by
+theorem eval_setVal_ne {d : Nat} {op : Operand Nat} (ne : op ≠ .loc d) (vals : Nat → Word width)
+    (value : Word width) : Operand.eval (setVal vals d value) op = Operand.eval vals op := by
   cases op with
   | imm _ => rfl
   | loc _ =>
     simp only [Operand.eval, setVal]
-    split <;> first | rfl | exact absurd (congrArg Operand.loc ‹_›) ne
+    split <;>
+      first
+      | rfl
+      | exact absurd (congrArg Operand.loc ‹_›) ne
 
 /-- Every step of the old code establishes the invariant: a fused `jnz` is not a label, so a step
 reaches it only from the comparison before it, which sets the slot the `jnz` tests. -/
@@ -162,11 +177,10 @@ theorem fusedHold_step (setting : Setting Nat width) (code : List (Instr Nat))
 
 /-- Under the invariant, one step of the new code is one step of the old code. -/
 theorem step_branch_eq (pos : 0 < width) (setting : Setting Nat width)
-    {code code' : List (Instr Nat)} (codes : BranchCodes none code code')
-    {state : State Nat width} (inv : FusedHold code state) :
-    step setting code' state = step setting code state := by
-  have sameLabels : ∀ l, findLabel code' l = findLabel code l :=
-    fun l => (findLabel_congr codes.labels l).symm
+    {code code' : List (Instr Nat)} (codes : BranchCodes none code code') {state : State Nat width}
+    (inv : FusedHold code state) : step setting code' state = step setting code state := by
+  have sameLabels : ∀ l, findLabel code' l = findLabel code l := fun l =>
+    (findLabel_congr codes.labels l).symm
   cases hj : code'[state.pc]? with
   | none =>
     have hi : code[state.pc]? = none := by
@@ -185,8 +199,10 @@ theorem step_branch_eq (pos : 0 < width) (setting : Setting Nat width)
 /-- Under the invariant, every run of the new code is the run of the old code. -/
 theorem runSteps_branch_eq (pos : 0 < width) (setting : Setting Nat width)
     {code code' : List (Instr Nat)} (codes : BranchCodes none code code') (steps : Nat) :
-    ∀ state : State Nat width, FusedHold code state →
-      runSteps setting code' steps (.running state) = runSteps setting code steps (.running state) := by
+    ∀ state : State Nat width,
+      FusedHold code state →
+        runSteps setting code' steps (.running state) =
+          runSteps setting code steps (.running state) := by
   induction steps with
   | zero => exact fun _ _ => rfl
   | succ steps ih =>
@@ -194,7 +210,8 @@ theorem runSteps_branch_eq (pos : 0 < width) (setting : Setting Nat width)
     simp only [runSteps, step_branch_eq pos setting codes inv]
     cases h : step setting code state with
     | none => rfl
-    | some config => cases config with
+    | some config =>
+      cases config with
       | running state' => exact ih state' (fusedHold_step setting code h)
       | returned _ => simp
 
@@ -212,8 +229,9 @@ structure BranchAccepted where
 call and number of steps `fn'` reaches the configuration `fn` reaches. -/
 theorem BranchCheck.sound (pos : 0 < width) (pass : BranchAccepted) (setting : Setting Nat width)
     (call : CallInputs width) :
-    ∀ steps : Nat, pass.result.run setting call.args call.mem call.world steps =
-      pass.fn.run setting call.args call.mem call.world steps := by
+    ∀ steps : Nat,
+      pass.result.run setting call.args call.mem call.world steps =
+        pass.fn.run setting call.args call.mem call.world steps := by
   intro steps
   obtain ⟨fn, fn', ok⟩ := pass
   unfold checkBranch at ok
@@ -224,14 +242,15 @@ theorem BranchCheck.sound (pos : 0 < width) (pass : BranchAccepted) (setting : S
     cases setVals (setting.junk 0) fn.params call.args <;> try rfl
     simp only [Option.map_some, Option.bind_some]
     rw [runSteps_branch_eq pos setting (checkBranchFrom_ok ok) steps _
-      (fun _ _ _ h => by simp [prevAt] at h)]
+        (fun _ _ _ h => by simp [prevAt] at h)]
   · cases ok
 
 /-- When `checkBranch` accepts, the new function returns exactly what the old one returns. -/
 theorem BranchCheck.runs_iff (pos : 0 < width) (pass : BranchAccepted) (setting : Setting Nat width)
     (call : CallInputs width) :
-    ∀ out : Returned width, pass.result.Runs setting call.args call.mem call.world out ↔
-      pass.fn.Runs setting call.args call.mem call.world out := by
+    ∀ out : Returned width,
+      pass.result.Runs setting call.args call.mem call.world out ↔
+        pass.fn.Runs setting call.args call.mem call.world out := by
   intro out
   have results : pass.result.results = pass.fn.results := by
     have ok := pass.ok

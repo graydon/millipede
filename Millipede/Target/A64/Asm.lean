@@ -32,8 +32,12 @@ def machInstrAt (labels : List Backend.LabelOffset) (instr : Instr) (offset : Na
 /-- The assembler of AArch64 as a fixed-width assembler. -/
 def fixedAsm : Backend.FixedAsm Instr MachInstr where
   name := "a64"
-  size | .label _ => 0 | _ => instrLength
-  label? | .label label => some label | _ => none
+  size
+    | .label _ => 0
+    | _ => instrLength
+  label?
+    | .label label => some label
+    | _ => none
   machInstrsAt := machInstrAt
   encode := encodeBytes
   relocAt
@@ -41,6 +45,7 @@ def fixedAsm : Backend.FixedAsm Instr MachInstr where
     | _, _ => none
 
 /-- Assemble one function: emit the word of each instruction and a relocation for each call. -/
-def assemble (instrs : List Instr) : Except String Backend.AsmOut := fixedAsm.assemble instrs
+def assemble (instrs : List Instr) : Except String Backend.AsmOut :=
+  fixedAsm.assemble instrs
 
 end Millipede.A64

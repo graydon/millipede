@@ -125,31 +125,36 @@ theorem segmentBodies_split {page pos : Nat} (positive : 0 < page) {segments : L
         pos + before.length = placed.offset := by
   induction segments generalizing pos with
   | nil => simp [placeSegments] at mem
-  | cons segment rest ih =>
+  | cons segment rest
+    ih =>
     have above := congruentOffset_ge positive pos segment.vaddr
     simp only [placeSegments, List.mem_cons] at mem
     rcases mem with rfl | mem
-    · exact ⟨zeros (congruentOffset page pos segment.vaddr - pos),
-        segmentBodies (congruentOffset page pos segment.vaddr + segment.bytes.length)
-          (placeSegments page (congruentOffset page pos segment.vaddr + segment.bytes.length) rest),
-        by simp only [placeSegments, segmentBodies], by simp [zeros]; omega⟩
+    · exact
+        ⟨zeros (congruentOffset page pos segment.vaddr - pos),
+          segmentBodies (congruentOffset page pos segment.vaddr + segment.bytes.length)
+            (placeSegments page (congruentOffset page pos segment.vaddr + segment.bytes.length)
+              rest),
+          by simp only [placeSegments, segmentBodies], by
+          simp [zeros]; omega⟩
     · obtain ⟨before, tail, split, length⟩ := ih mem
-      refine ⟨zeros (congruentOffset page pos segment.vaddr - pos) ++ segment.bytes ++ before, tail,
-        by simp only [placeSegments, segmentBodies, split, List.append_assoc], ?_⟩
+      refine
+        ⟨zeros (congruentOffset page pos segment.vaddr - pos) ++ segment.bytes ++ before, tail, by
+          simp only [placeSegments, segmentBodies, split, List.append_assoc], ?_⟩
       simp [zeros]; omega
 
 /-- The segments' part of the file is at most a page longer per segment than their bytes. -/
 theorem segmentBodies_length_le {bound page : Nat} (positive : 0 < page) (pos : Nat)
-    (segments : List Segment)
-    (short : ∀ segment ∈ segments, segment.bytes.length ≤ bound) :
+    (segments : List Segment) (short : ∀ segment ∈ segments, segment.bytes.length ≤ bound) :
     (segmentBodies pos (placeSegments page pos segments)).length ≤
       segments.length * (bound + page) := by
   induction segments generalizing pos with
   | nil => simp [placeSegments, segmentBodies]
   | cons segment rest ih =>
     have := congruentOffset_le positive pos segment.vaddr
-    have := ih (congruentOffset page pos segment.vaddr + segment.bytes.length)
-      (fun other mem => short other (List.mem_cons_of_mem _ mem))
+    have :=
+      ih (congruentOffset page pos segment.vaddr + segment.bytes.length)
+        (fun other mem => short other (List.mem_cons_of_mem _ mem))
     have := short segment List.mem_cons_self
     simp [placeSegments, segmentBodies, zeros, Nat.succ_mul]
     omega

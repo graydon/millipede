@@ -76,16 +76,17 @@ def loaderModel (formatName : String) : TrustedModel :=
   if formatName == "Mach-O 64" then
     { name := "Mach-O loader model of the macOS kernel and dyld (Millipede.MachO.load)",
       evidence := "scripts/test-macho.sh, which checks the files with the LLVM tools only" }
-  else if formatName == "PE32+" then
-    { name := "PE loader model of Windows (Millipede.Pe.load)",
-      evidence := "scripts/test-pe.sh, which runs the executables under wine" }
-  else { name := "ELF loader model (Millipede.Elf.load)", evidence := "scripts/test-elf.sh" }
+  else
+    if formatName == "PE32+" then
+      { name := "PE loader model of Windows (Millipede.Pe.load)",
+        evidence := "scripts/test-pe.sh, which runs the executables under wine" }
+    else { name := "ELF loader model (Millipede.Elf.load)", evidence := "scripts/test-elf.sh" }
 
 /-- The trusted parts that every executable rests on besides its target's models. -/
 def leanModels : List TrustedModel :=
   [{ name := "Lean kernel", evidence := "the kernel checks every proof of the build" },
-   { name := "Lean compiler, which runs the Millipede compiler and linker",
-     evidence := "the example programs run against references" }]
+    { name := "Lean compiler, which runs the Millipede compiler and linker",
+      evidence := "the example programs run against references" }]
 
 /-- One line `key: value`. -/
 def line (key value : String) : String :=
@@ -97,27 +98,32 @@ def items (values : List String) : String :=
 
 /-- The text of a C function's entry. -/
 def CFunction.render (fn : CFunction) : String :=
-  fn.symbol ++ " cost " ++ ((fn.cost.map fun n => toString n ++ " instructions").getD "undeclared") ++
-    " stack " ++ ((fn.stack.map fun bytes => toString bytes ++ " bytes").getD "undeclared")
+  fn.symbol ++ " cost " ++
+    ((fn.cost.map fun n => toString n ++ " instructions").getD "undeclared") ++
+    " stack " ++
+    ((fn.stack.map fun bytes => toString bytes ++ " bytes").getD "undeclared")
 
 /-- The text of a ledger. -/
 def Ledger.render (ledger : Ledger) : String :=
   line "program" ledger.program ++
-  line "executable" (ledger.executable ++ " (" ++ toString ledger.size ++ " bytes)") ++
-  line "theorem" (ledger.theoremName.getD "none: no theorem covers these bytes yet") ++
-  line "entry code" ledger.entryCode ++
-  line "system calls" (items ledger.syscalls) ++
-  line "C functions" (items (ledger.cFunctions.map CFunction.render)) ++
-  line "stack bound" ((ledger.stackBound.map fun bytes => toString bytes ++ " bytes").getD
-    "none") ++
-  line "instruction bound per step" (ledger.instructionBound.getD "none") ++
-  String.join (ledger.models.map fun model =>
-    line "trusted model" (model.name ++ "; evidence " ++ model.evidence)) ++
-  String.join (ledger.assumptions.map (line "assumption")) ++
-  String.join (ledger.externContracts.map fun contract =>
-    line "extern contract" (contract.callee ++ ": " ++ contract.statement))
+    line "executable" (ledger.executable ++ " (" ++ toString ledger.size ++ " bytes)") ++
+    line "theorem" (ledger.theoremName.getD "none: no theorem covers these bytes yet") ++
+    line "entry code" ledger.entryCode ++
+    line "system calls" (items ledger.syscalls) ++
+    line "C functions" (items (ledger.cFunctions.map CFunction.render)) ++
+    line "stack bound"
+      ((ledger.stackBound.map fun bytes => toString bytes ++ " bytes").getD "none") ++
+    line "instruction bound per step" (ledger.instructionBound.getD "none") ++
+    String.join
+      (ledger.models.map fun model =>
+        line "trusted model" (model.name ++ "; evidence " ++ model.evidence)) ++
+    String.join (ledger.assumptions.map (line "assumption")) ++
+    String.join
+      (ledger.externContracts.map fun contract =>
+        line "extern contract" (contract.callee ++ ": " ++ contract.statement))
 
 /-- The assumption about the stack that the loader models make of every executable. -/
-def stackAssumption : String := "the stack lies above the first page and below 2^47"
+def stackAssumption : String :=
+  "the stack lies above the first page and below 2^47"
 
 end Millipede.Ledger

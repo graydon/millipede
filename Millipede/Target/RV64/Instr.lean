@@ -21,15 +21,47 @@ namespace Millipede.RV64
 `tp`, the temporaries `t0` to `t6`, the saved registers `s0` to `s11`, of which `s0` is the frame
 pointer, and the argument registers `a0` to `a7`. -/
 inductive Reg where
-  | zero | ra | sp | gp | tp | t0 | t1 | t2 | s0 | s1 | a0 | a1 | a2 | a3 | a4 | a5
-  | a6 | a7 | s2 | s3 | s4 | s5 | s6 | s7 | s8 | s9 | s10 | s11 | t3 | t4 | t5 | t6
+  | zero
+  | ra
+  | sp
+  | gp
+  | tp
+  | t0
+  | t1
+  | t2
+  | s0
+  | s1
+  | a0
+  | a1
+  | a2
+  | a3
+  | a4
+  | a5
+  | a6
+  | a7
+  | s2
+  | s3
+  | s4
+  | s5
+  | s6
+  | s7
+  | s8
+  | s9
+  | s10
+  | s11
+  | t3
+  | t4
+  | t5
+  | t6
   deriving DecidableEq, Repr, Inhabited
 
 /-- The register's number in the encoding, 0 to 31, which is its position in `Reg`. -/
-def Reg.num (reg : Reg) : Nat := reg.ctorIdx
+def Reg.num (reg : Reg) : Nat :=
+  reg.ctorIdx
 
 /-- The register with a number from 0 to 31; a larger number gives `t6`. -/
-def Reg.ofNum (n : Nat) : Reg := Reg.ofNat n
+def Reg.ofNum (n : Nat) : Reg :=
+  Reg.ofNat n
 
 /-- The condition of a conditional branch, which compares two registers. -/
 inductive Cond where
@@ -45,11 +77,18 @@ inductive Cond where
 
 /-- The condition that holds exactly when this one does not. -/
 def Cond.invert : Cond → Cond
-  | .eq => .ne | .ne => .eq | .ltu => .geu | .geu => .ltu
+  | .eq => .ne
+  | .ne => .eq
+  | .ltu => .geu
+  | .geu => .ltu
 
 /-- An operation on two registers into a third. -/
 inductive RegOp where
-  | add | sub | and | or | xor
+  | add
+  | sub
+  | and
+  | or
+  | xor
   /-- `sll`, a left shift by the low six bits of the second operand -/
   | sll
   /-- `srl`, a logical right shift by the low six bits of the second operand -/
@@ -76,7 +115,8 @@ inductive RegOp where
 
 /-- An operation on a register and a sign-extended 12-bit immediate into a register. -/
 inductive ImmOp where
-  | addi | xori
+  | addi
+  | xori
   /-- `sltiu`: 1 when the register is below the sign-extended immediate, unsigned, else 0 -/
   | sltiu
   deriving DecidableEq, Repr, Inhabited

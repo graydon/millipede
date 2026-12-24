@@ -24,16 +24,18 @@ open Millipede.Backend (roundUp16)
 
 /-- How AArch64 code is laid out in `.text`: each function at a multiple of 16 bytes, with zero
 bytes, the permanently undefined instruction `udf #0`, in the gaps. -/
-def textLayout : Backend.TextLayout := { machine := .aarch64, fnAlign := 16, padByte := 0 }
+def textLayout : Backend.TextLayout :=
+  { machine := .aarch64, fnAlign := 16, padByte := 0 }
 
 /-- The registers the reactor zeroes, all but `sp`, so that no value is ever undefined. -/
 def zeroedRegs : List Reg :=
-  [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14, .x15, .x16,
-   .x17, .x18, .x19, .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28, .x29, .x30]
+  [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14, .x15, .x16, .x17,
+    .x18, .x19, .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28, .x29, .x30]
 
 /-- The number of eight-byte words cleared by one chunk of `zeroRoot`, so every word's offset fits
 the 12-bit scaled offset field of `str`. -/
-def zeroChunkWords : Nat := 4096
+def zeroChunkWords : Nat :=
+  4096
 
 /-- The stores of a zero `x0` that clear `count` values of `width` bytes starting at `x16`. -/
 def zeroChunk (width : Flat.Width) (count : Nat) : List Instr :=
@@ -60,19 +62,20 @@ def zeroRoot (rootBytes : Nat) : List Instr :=
 /-- The instructions of the reactor, `_start`: zero every register, push a frame record with a
 null link, reserve and zero the root, call `init` on it, then call `step` on it forever. -/
 def reactorInstrs (stub : ReactorStub) : List Instr :=
-  zeroedRegs.map (fun r => .movz r 0 0) ++
-  pushRecord ++
-  moveSp true (roundUp16 stub.rootBytes) ++ zeroRoot stub.rootBytes ++
-  [.addImm .x0 .sp 0, .bl stub.init, .label 0, .addImm .x0 .sp 0, .bl stub.step, .b 0]
+  zeroedRegs.map (fun r => .movz r 0 0) ++ pushRecord ++ moveSp true (roundUp16 stub.rootBytes) ++
+    zeroRoot stub.rootBytes ++
+    [.addImm .x0 .sp 0, .bl stub.init, .label 0, .addImm .x0 .sp 0, .bl stub.step, .b 0]
 
 /-- The bytes of stack the reactor's frame occupies: the frame record and the root. -/
-def reactorStack (rootBytes : Nat) : Nat := 16 + roundUp16 rootBytes
+def reactorStack (rootBytes : Nat) : Nat :=
+  16 + roundUp16 rootBytes
 
 /-- The instructions the reactor runs up to its call of `init`, and on each round of its loop. -/
 def reactorSteps (rootBytes : Nat) : Nat × Nat :=
   let words := rootBytes / 8
-  let zeroLen := 1 + words / zeroChunkWords * (zeroChunkWords + 2) + words % zeroChunkWords +
-    if rootBytes % 8 = 0 then 0 else 2 + rootBytes % 8
+  let zeroLen :=
+    1 + words / zeroChunkWords * (zeroChunkWords + 2) + words % zeroChunkWords +
+      if rootBytes % 8 = 0 then 0 else 2 + rootBytes % 8
   (zeroedRegs.length + 4 + (moveSp true (roundUp16 rootBytes)).length + zeroLen + 2, 3)
 
 /-- The number of instructions selection gives for an allocated function, labels included. -/
@@ -82,7 +85,8 @@ def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
 
 /-- What the machine runs a loaded program against: its executable regions, no entry of a C
 function, the system calls of Linux and the oracle. -/
-abbrev machEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv := Backend.linuxEnv oracle loaded
+abbrev machEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
+  Backend.linuxEnv oracle loaded
 
 /-- The state Linux starts a loaded program in, as the model has it: the program counter at the
 entry, `sp` at the top of the stack, every other register and flag undefined, and no events. -/
@@ -112,10 +116,12 @@ abbrev link : Link.LinkTarget where
     ∃ entry, env.cEntryAt addr = some entry ∧ CEntry.ofSig addr sym sig = .ok entry
 
 /-- The toolchain of AArch64 Linux. -/
-abbrev linuxToolchain : Toolchain := link.toolchain
+abbrev linuxToolchain : Toolchain :=
+  link.toolchain
 
 /-- The target AArch64 Linux. -/
-abbrev linux : Target := link.target
+abbrev linux : Target :=
+  link.target
 
 end A64
 

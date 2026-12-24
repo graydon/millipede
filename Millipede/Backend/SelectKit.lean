@@ -36,7 +36,8 @@ inductive Spot (R : Type) where
   deriving DecidableEq, Repr, Inhabited
 
 /-- An immediate as a word of `wordBits` bits. -/
-def wordOf (value : Nat) (wordBits : Nat := 64) : Nat := value % 2 ^ wordBits
+def wordOf (value : Nat) (wordBits : Nat := 64) : Nat :=
+  value % 2 ^ wordBits
 
 /-- A source brought into a register: the code that loads it and the register. This is data. -/
 structure InReg (R I : Type) where
@@ -122,13 +123,25 @@ because a move into a frame word would then overwrite the word that breaks a cyc
 def parallelMove (temp : R) (moves : List (Move (Spot R))) : Except String (List I) :=
   let moves := moves.filter fun move => !move.src.reads move.dst
   if !allDistinct (moves.map (·.dst)) then .error "select: two moves write one location"
-  else if moves.any (fun move => kit.isScratch move.dst ||
-      match move.src with | .loc spot => kit.isScratch spot | .imm _ => false) then
-    .error "select: a move names a scratch register"
-  else if temp == kit.moveScratch && moves.any (fun move => match move.dst with
-      | .slot _ => true | .reg _ => false) then
-    .error "select: a move to memory needs a second scratch register"
-  else kit.movesCode <$> parallelMoveGo (.reg temp) (2 * moves.length + 1) moves
+  else
+    if
+        moves.any
+          (fun move =>
+            kit.isScratch move.dst ||
+              match move.src with
+              | .loc spot => kit.isScratch spot
+              | .imm _ => false) then
+      .error "select: a move names a scratch register"
+    else
+      if
+          temp == kit.moveScratch &&
+            moves.any
+              (fun move =>
+                match move.dst with
+                | .slot _ => true
+                | .reg _ => false) then
+        .error "select: a move to memory needs a second scratch register"
+      else kit.movesCode <$> parallelMoveGo (.reg temp) (2 * moves.length + 1) moves
 
 end MoveKit
 
@@ -163,11 +176,14 @@ structure SelKit (R I : Type) extends MoveKit R I where
   store : SelCtx R → Width → Src (Spot R) → Nat → Src (Spot R) → Except String (List I)
   /-- the pattern of a load of a width from `base + index * 2^scale + offset`, which a target
   without such addressing refuses -/
-  loadIdx : SelCtx R → Spot R → Width → Src (Spot R) → Src (Spot R) → Nat → Nat →
-    Except String (List I) := fun ctx _ _ _ _ _ _ => .error s!"select: function {ctx.name}: an indexed load"
+  loadIdx :
+    SelCtx R → Spot R → Width → Src (Spot R) → Src (Spot R) → Nat → Nat → Except String (List I) :=
+    fun ctx _ _ _ _ _ _ => .error s!"select: function {ctx.name}: an indexed load"
   /-- the pattern of a store of a width to `base + index * 2^scale + offset` -/
-  storeIdx : SelCtx R → Width → Src (Spot R) → Src (Spot R) → Nat → Nat → Src (Spot R) →
-    Except String (List I) := fun ctx _ _ _ _ _ _ => .error s!"select: function {ctx.name}: an indexed store"
+  storeIdx :
+    SelCtx R →
+      Width → Src (Spot R) → Src (Spot R) → Nat → Nat → Src (Spot R) → Except String (List I) :=
+    fun ctx _ _ _ _ _ _ => .error s!"select: function {ctx.name}: an indexed store"
   /-- the pattern of a jump to a label when a source that is not an immediate is nonzero -/
   jnz : Src (Spot R) → Nat → List I
   /-- the pattern of a jump to a label when a comparison holds -/
@@ -202,7 +218,8 @@ def resultReg : Spot R → R
   | .slot _ => kit.resultScratch
 
 /-- Store the result held in `resultReg dst` to the destination, the last step of a pattern. -/
-def finish (dst : Spot R) : List I := kit.moveTo dst (.loc (.reg (kit.resultReg dst)))
+def finish (dst : Spot R) : List I :=
+  kit.moveTo dst (.loc (.reg (kit.resultReg dst)))
 
 /-- Store the call arguments past the argument registers `regs` to the outgoing argument words at
 the bottom of the frame. Every source is read before any argument register is written. -/
@@ -217,10 +234,12 @@ def selectCall (ctx : SelCtx R) (sym : String) (args : List (Src (Spot R))) (dst
     Except String (List I) := do
   if dsts.length > kit.conv.results.length then
     ctx.refuse s!"a call of {sym} with {dsts.length} result words"
-  if !allDistinct dsts then ctx.refuse s!"a call of {sym} that names a result location twice"
+  if !allDistinct dsts then
+    ctx.refuse s!"a call of {sym} that names a result location twice"
   let argCode ← kit.parallelMove kit.temp (regMoves kit.conv.args args)
-  let resultCode ← kit.parallelMove kit.temp
-    ((dsts.zip kit.conv.results).map fun (dst, r) => { dst, src := .loc (.reg r) })
+  let resultCode ←
+    kit.parallelMove kit.temp
+        ((dsts.zip kit.conv.results).map fun (dst, r) => { dst, src := .loc (.reg r) })
   return kit.stackArgCode kit.conv.args args ++ argCode ++ [kit.call sym] ++ resultCode
 
 /-- The pattern of a call of a function whose result goes through a hidden pointer, on a target
@@ -240,7 +259,8 @@ convention's `hiddenArgs` says, when it says so, and otherwise an ordinary call.
 def selectCallAt (ctx : SelCtx R) (pc : Nat) (sym : String) (args : List (Src (Spot R)))
     (dsts : List (Loc R)) : Except String (List I) :=
   match kit.conv.hiddenArgs with
-  | some regs => if ctx.hiddenCalls.contains sym then kit.selectCallHidden ctx pc regs sym args dsts
+  | some regs =>
+    if ctx.hiddenCalls.contains sym then kit.selectCallHidden ctx pc regs sym args dsts
     else kit.selectCall ctx sym args (dsts.map ctx.spot)
   | none => kit.selectCall ctx sym args (dsts.map ctx.spot)
 
@@ -250,7 +270,8 @@ def syscallKept (ctx : SelCtx R) (pc : Nat) (dst : Spot R) : List R :=
   kit.saveOrder.filter (ctx.keeps pc dst)
 
 /-- The offset of the save slot of a register of `saveOrder`. -/
-def saveOffset (ctx : SelCtx R) (r : R) : Nat := ctx.frame.saveOffset (kit.saveOrder.idxOf r)
+def saveOffset (ctx : SelCtx R) (r : R) : Nat :=
+  ctx.frame.saveOffset (kit.saveOrder.idxOf r)
 
 /-- The pattern of a system call. The registers it overwrites that are live after it go to their
 save slots, the number and arguments go where the trap reads them, and after the trap the result
@@ -260,13 +281,16 @@ def selectSyscall (ctx : SelCtx R) (pc : Nat) (args : List (Src (Spot R))) (dst 
   let kept := kit.syscallKept ctx pc dst
   let setup ← kit.syscallSetup ctx args
   return kept.flatMap (fun r => kit.moveTo (.slot (kit.saveOffset ctx r)) (.loc (.reg r))) ++
-    setup ++ [kit.trap] ++ kit.trapPost ++
-    kept.flatMap (fun r => kit.moveTo (.reg r) (.loc (.slot (kit.saveOffset ctx r)))) ++
-    kit.moveTo dst (.loc (.reg kit.resultScratch))
+      setup ++
+      [kit.trap] ++
+      kit.trapPost ++
+      kept.flatMap (fun r => kit.moveTo (.reg r) (.loc (.slot (kit.saveOffset ctx r)))) ++
+      kit.moveTo dst (.loc (.reg kit.resultScratch))
 
 /-- A return: the results to the result registers as one parallel move, then the epilogue. -/
 def selectRet (ctx : SelCtx R) (vals : List (Src (Spot R))) : Except String (List I) := do
-  if vals.length > kit.conv.results.length then ctx.refuse s!"a return of {vals.length} words"
+  if vals.length > kit.conv.results.length then
+    ctx.refuse s!"a return of {vals.length} words"
   let code ← kit.parallelMove kit.temp (regMoves kit.conv.results vals)
   return code ++ kit.leave ctx.frame ++ [kit.ret]
 
@@ -310,16 +334,16 @@ def paramSources (regs : List R) (frame : Frame R) (count : Nat) : List (Src (Sp
 
 /-- The moves of the parameter words, which arrive in the argument registers `regs` and above the
 frame record, to their spots. -/
-def paramMoves (regs : List R) (frame : Frame R) (params : List (Spot R)) :
-    List (Move (Spot R)) :=
+def paramMoves (regs : List R) (frame : Frame R) (params : List (Spot R)) : List (Move (Spot R)) :=
   (params.zip (paramSources regs frame params.length)).map fun (dst, src) => { dst, src }
 
 /-- The prologue: its head, then the parameter words moved to their Lin locations at once. It
 refuses parameters that name one location twice, whose words a parallel move cannot all place. -/
 def prologue (ctx : SelCtx R) (params : List (Spot R)) : Except String (List I) := do
-  if !allDistinct params then ctx.refuse "a parameter location named twice"
-  let paramCode ← kit.parallelMove kit.temp
-    (paramMoves (kit.conv.argRegs ctx.hiddenResult) ctx.frame params)
+  if !allDistinct params then
+    ctx.refuse "a parameter location named twice"
+  let paramCode ←
+    kit.parallelMove kit.temp (paramMoves (kit.conv.argRegs ctx.hiddenResult) ctx.frame params)
   return kit.enter ctx.frame ++ paramCode
 
 /-- Whether selection accepts a location: an assignable register, or a spill slot of the frame. -/
@@ -330,11 +354,12 @@ def locOk (fn : Lin.Fn (Loc R)) : Loc R → Bool
 /-- The labels a Lin instruction defines or jumps to. -/
 def instrLabels : Lin.Instr (Loc R) → List Nat
   | .label l | .jmp l | .jnz _ l | .jcmp _ _ _ l => [l]
-  | .mov .. | .bin .. | .frameAddr .. | .load .. | .store .. | .loadIdx .. | .storeIdx ..
-  | .call .. | .syscall .. | .ret _ | .tick _ => []
+  | .mov .. | .bin .. | .frameAddr .. | .load .. | .store .. | .loadIdx .. | .storeIdx .. |
+    .call .. | .syscall .. | .ret _ | .tick _ => []
 
 /-- The number liveness gives a location. -/
-def locIndex : Loc R → Nat := Backend.locIndex kit.regNum kit.regCount
+def locIndex : Loc R → Nat :=
+  Backend.locIndex kit.regNum kit.regCount
 
 /-- The selection context of a Lin function: its frame, liveness and first unused label. -/
 def ctxOf [BEq R] (fn : Lin.Fn (Loc R)) : SelCtx R :=
@@ -350,12 +375,14 @@ def select [Repr R] (fn : Lin.Fn (Loc R)) : Except String (List I) := do
   if let some loc := (locsOf fn).find? (!kit.locOk fn ·) then
     ctx.refuse s!"the location {repr loc}, which is reserved or outside the spill slots"
   if fn.results > kit.conv.results.length then
-    ctx.refuse s!"{fn.results} result words, where at most {kit.conv.results.length} return in registers"
-  if let some fault := kit.frameCheck ctx.frame fn.params.length then ctx.refuse fault
+    ctx.refuse
+        s!"{fn.results} result words, where at most {kit.conv.results.length} return in registers"
+  if let some fault := kit.frameCheck ctx.frame fn.params.length then
+    ctx.refuse fault
   if ctx.frame.stackBytes + kit.frameConv.wordBytes * fn.params.length ≥ 2 ^ (kit.wordBits - 1) then
     ctx.refuse s!"{fn.params.length} parameter words, whose stack words wrap around memory"
-  if let some fault := ctx.live.check (kit.conv.callerSaved.map kit.regNum)
-      (fn.params.map kit.locIndex) then
+  if let some fault :=
+      ctx.live.check (kit.conv.callerSaved.map kit.regNum) (fn.params.map kit.locIndex) then
     ctx.refuse fault
   let prologueCode ← kit.prologue ctx (fn.params.map ctx.spot)
   let bodyCode ← kit.selectCode ctx 0 fn.code

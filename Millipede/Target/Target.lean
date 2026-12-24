@@ -26,7 +26,7 @@ namespace Millipede
 /-- The toolchains Millipede builds, the default first. -/
 def toolchains : List Toolchain :=
   [X64.linuxToolchain, A64.linuxToolchain, RV64.linuxToolchain, A64.macosToolchain,
-   X64.windowsToolchain]
+    X64.windowsToolchain]
 
 /-- The toolchain with a name, such as `x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `arm64-macos` or `x86_64-windows`. -/

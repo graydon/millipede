@@ -62,7 +62,8 @@ structure State (L : Type) (width : Nat) where
 
 /-- What a function leaves when it returns: what its caller sees and the cost it charged, as for
 Flat. This is data. -/
-abbrev Returned (width : Nat) := Flat.Returned width
+abbrev Returned (width : Nat) :=
+  Flat.Returned width
 
 /-- A configuration of a run: a running state, or the outcome of a function that has
 returned. -/
@@ -99,8 +100,8 @@ def Cmp.eval (cmp : Cmp) (lhs rhs : Word width) : Bool :=
   | .uge => decide (rhs.toNat ≤ lhs.toNat)
 
 /-- The valuation with `dst` set to `value`. -/
-def setVal (vals : L → Word width) (dst : L) (value : Word width) : L → Word width :=
-  fun l => if l = dst then value else vals l
+def setVal (vals : L → Word width) (dst : L) (value : Word width) : L → Word width := fun l =>
+  if l = dst then value else vals l
 
 /-- The valuation with each destination set to the word in the same position, or `none` when the
 lists differ in length. A later destination wins over an earlier one equal to it. -/
@@ -121,7 +122,9 @@ def indexedAddr (base index : Word width) (scale offset : Nat) : Nat :=
 
 /-- The state that continues at the next instruction with valuation `vals`. -/
 def State.next (state : State L width) (vals : L → Word width) : Config L width :=
-  .running { state with pc := state.pc + 1, vals }
+  .running
+    { state with
+      pc := state.pc + 1, vals }
 
 /-- The state that continues at label `l`, or `none` when the code has no such label. -/
 def State.jump (code : List (Instr L)) (state : State L width) (l : Nat) :
@@ -138,7 +141,8 @@ def step (setting : Setting L width) (code : List (Instr L)) (state : State L wi
     let eval := Operand.eval state.vals
     match instr with
     | .mov dst src => some (state.next (setVal state.vals dst (eval src)))
-    | .bin dst op lhs rhs => some (state.next (setVal state.vals dst (op.eval (eval lhs) (eval rhs))))
+    | .bin dst op lhs rhs =>
+      some (state.next (setVal state.vals dst (op.eval (eval lhs) (eval rhs))))
     | .frameAddr dst offset =>
       some (state.next (setVal state.vals dst (BitVec.ofNat width (setting.dataAddr + offset))))
     | .load dst width' addr offset =>
@@ -146,13 +150,21 @@ def step (setting : Setting L width) (code : List (Instr L)) (state : State L wi
         state.next (setVal state.vals dst value)
     | .store width' addr offset src =>
       (storeWord state.mem width'.bytes (effectiveAddr (eval addr) offset) (eval src)).map
-        fun mem => .running { state with pc := state.pc + 1, mem }
+        fun mem =>
+        .running
+          { state with
+            pc := state.pc + 1, mem }
     | .loadIdx dst width' base index scale offset =>
-      (loadWord width state.mem width'.bytes (indexedAddr (eval base) (eval index) scale offset)).map
+      (loadWord width state.mem width'.bytes
+            (indexedAddr (eval base) (eval index) scale offset)).map
         fun value => state.next (setVal state.vals dst value)
     | .storeIdx width' base index scale offset src =>
       (storeWord state.mem width'.bytes (indexedAddr (eval base) (eval index) scale offset)
-        (eval src)).map fun mem => .running { state with pc := state.pc + 1, mem }
+            (eval src)).map
+        fun mem =>
+        .running
+          { state with
+            pc := state.pc + 1, mem }
     | .call sym args dsts _ =>
       match setting.calls sym state.world (Operand.evalList state.vals args) state.mem with
       | none => none
@@ -160,26 +172,39 @@ def step (setting : Setting L width) (code : List (Instr L)) (state : State L wi
         let survived : L → Word width := fun l =>
           if setting.clobbered l then setting.junk (state.calls + 1) l else state.vals l
         (setVals survived dsts outcome.results).map fun vals =>
-          .running { state with pc := state.pc + 1, vals, mem := outcome.mem,
-                                world := outcome.world, calls := state.calls + 1 }
+          .running
+            { state with
+              pc := state.pc + 1, vals, mem := outcome.mem, world := outcome.world,
+              calls := state.calls + 1 }
     | .syscall args dst =>
-      match setting.syscalls.perform setting.oracle state.world state.mem
+      match
+        setting.syscalls.perform setting.oracle state.world state.mem
           (Operand.evalList state.vals args) with
       | none => none
       | some outcome =>
         (setVals state.vals [dst] outcome.results).map fun vals =>
-          .running { state with pc := state.pc + 1, vals, mem := outcome.mem,
-                                world := outcome.world, calls := state.calls + 1 }
+          .running
+            { state with
+              pc := state.pc + 1, vals, mem := outcome.mem, world := outcome.world,
+              calls := state.calls + 1 }
     | .label _ => some (state.next state.vals)
-    | .tick n => some (.running { state with pc := state.pc + 1, cost := state.cost + n })
+    | .tick n =>
+      some
+        (.running
+          { state with
+            pc := state.pc + 1, cost := state.cost + n })
     | .jmp l => state.jump code l
     | .jnz cond l => if eval cond ≠ 0 then state.jump code l else some (state.next state.vals)
     | .jcmp cmp lhs rhs l =>
       if cmp.eval (eval lhs) (eval rhs) then state.jump code l else some (state.next state.vals)
     | .ret vals =>
-      some (.returned { outcome := { results := Operand.evalList state.vals vals,
-                                     mem := state.mem, world := state.world },
-                        cost := state.cost })
+      some
+        (.returned
+          {
+            outcome :=
+              { results := Operand.evalList state.vals vals, mem := state.mem,
+                world := state.world },
+            cost := state.cost })
 
 /-- Run `steps` instructions from a configuration. A returned configuration stays as it is, and
 the run is `none` when it gets stuck. -/
@@ -206,8 +231,9 @@ block, and a running state as it is. -/
 def Config.leave (dataAddr dataBytes : Nat) : Config L width → Config L width
   | .running state => .running state
   | .returned out =>
-    .returned { out with outcome := { out.outcome with
-                                      mem := leaveFrame out.outcome.mem dataAddr dataBytes } }
+    .returned
+      { out with
+        outcome := { out.outcome with mem := leaveFrame out.outcome.mem dataAddr dataBytes } }
 
 /-- Run a function from its entry for at most `steps` instructions. A return removes the region
 of the data block that the entry added. -/
@@ -245,11 +271,13 @@ theorem runSteps_add (setting : Setting L width) (code : List (Instr L)) (first 
     rw [Nat.add_right_comm]
     cases config with
     | returned outcome => cases second <;> simp [runSteps]
-    | running state => simp only [runSteps]; cases step setting code state <;> simp [ih]
+    | running state =>
+      simp only [runSteps]; cases step setting code state <;> simp [ih]
 
 /-- A returned configuration stays returned for any number of steps. -/
-@[simp] theorem runSteps_returned (setting : Setting L width) (code : List (Instr L))
-    (steps : Nat) (outcome : Returned width) :
+@[simp]
+theorem runSteps_returned (setting : Setting L width) (code : List (Instr L)) (steps : Nat)
+    (outcome : Returned width) :
     runSteps setting code steps (.returned outcome) = some (.returned outcome) := by
   cases steps <;> rfl
 

@@ -21,77 +21,102 @@ open Lean Elab Command Term Meta
 
 /-- An item in an `mp codec` declaration: `tag <literal>` or `name : type`. -/
 syntax codecFieldTail := " : " ident
+
 syntax codecTagTail := term:max
+
 syntax codecItem := ident (codecFieldTail <|> codecTagTail)
 
 def assertIntro (name : Name) (pf : Expr) (clear? : Option FVarId := none) :
     Lean.Elab.Tactic.TacticM Unit := do
   let ty ← inferType pf
   Lean.Elab.Tactic.liftMetaTactic fun mvarId => do
-    let (_, mvarId') ← (← mvarId.assert name ty pf).intro1P
-    if let some fv := clear? then
-      return [← (try mvarId'.clear fv catch _ => pure mvarId')]
-    return [mvarId']
+      let (_, mvarId') ← (← mvarId.assert name ty pf).intro1P
+      if let some fv := clear? then
+        return [←
+              (try
+                  mvarId'.clear fv
+                catch _ =>
+                  pure mvarId')]
+      return [mvarId']
 
-elab "mp_window_inside" : tactic => Lean.Elab.Tactic.withMainContext do
-  let mut idx := 0
-  for decl in ← getLCtx do
-    if !decl.isImplementationDetail then
-      if decl.type.isAppOf ``Millipede.Window then
-        assertIntro (.mkSimple s!"_win_in_{idx}") (← mkAppM ``Millipede.Window.inside #[decl.toExpr])
-        idx := idx + 1
-      else if decl.type.isAppOf ``Millipede.Slice then
-        assertIntro (.mkSimple s!"_slice_bnd_{idx}") (← mkAppM ``Millipede.Slice.bounded #[decl.toExpr])
-        idx := idx + 1
+elab "mp_window_inside" : tactic =>
+  Lean.Elab.Tactic.withMainContext do
+    let mut idx := 0
+    for decl in ← getLCtx do
+      if !decl.isImplementationDetail then
+        if decl.type.isAppOf ``Millipede.Window then
+          assertIntro (.mkSimple s!"_win_in_{idx}")
+              (← mkAppM ``Millipede.Window.inside #[decl.toExpr])
+          idx := idx + 1
+        else if decl.type.isAppOf ``Millipede.Slice then
+          assertIntro (.mkSimple s!"_slice_bnd_{idx}")
+              (← mkAppM ``Millipede.Slice.bounded #[decl.toExpr])
+          idx := idx + 1
 
-def dropOneTail (decl : LocalDecl) (lhs rhs : Expr) (name : Name) :
-    Lean.Elab.Tactic.TacticM Bool := do
+def dropOneTail (decl : LocalDecl) (lhs rhs : Expr) (name : Name) : Lean.Elab.Tactic.TacticM Bool :=
+  do
   let rhsArgs := rhs.getAppArgs
   if rhsArgs.size == 3 && !rhsArgs[2]!.isAppOf ``List.cons then
-    let fDrop ← withLocalDeclD `l (← inferType rhs) fun l => do
-      mkLambdaFVars #[l] (← mkAppM ``List.drop #[mkNatLit 1, l])
+    let fDrop ←
+      withLocalDeclD `l (← inferType rhs) fun l => do
+          mkLambdaFVars #[l] (← mkAppM ``List.drop #[mkNatLit 1, l])
     let pfDrop ← mkAppM ``congrArg #[fDrop, ← mkAppM ``Eq.symm #[decl.toExpr]]
     let tyDrop ← mkEq rhsArgs[2]! (← mkAppM ``List.drop #[mkNatLit 1, lhs])
     assertIntro name (← mkExpectedTypeHint pfDrop tyDrop) decl.fvarId
     return true
   return false
 
-elab "mp_slice_hyps" : tactic => Lean.Elab.Tactic.withMainContext do
-  let mut idx := 0
-  for decl in ← getLCtx do
-    if !decl.isImplementationDetail then
-      if let some (_, lhs, rhs) := decl.type.eq? then
-        if rhs.isAppOf ``List.cons || rhs.isAppOf ``List.drop then
-          let pf ← withLocalDeclD `l (← inferType rhs) fun l => do
-            mkAppM ``congrArg #[← mkLambdaFVars #[l] (← mkAppM ``List.length #[l]), decl.toExpr]
-          assertIntro (.mkSimple s!"_len_eq_{idx}") pf
-          idx := idx + 1
-          if ← dropOneTail decl lhs rhs (.mkSimple s!"_drop_eq_{idx}") then idx := idx + 1
-      else if decl.type.isAppOfArity ``ite 5 then
-        let args := decl.type.getAppArgs
-        if args[1]!.isAppOfArity ``And 2 then
-          if let (some (_, wLo, _), some (_, xL, dL)) := (args[1]!.appFn!.appArg!.eq?, args[3]!.eq?) then
-            if wLo.isAppOf ``Millipede.Window.lo && xL.isAppOf ``Millipede.Slice.toList && dL.isAppOf ``Millipede.Slice.toList then
-              try
-                let pf ← mkAppM `Millipede.Lib.Codec.slice_sub_eq_rest_simp #[dL.appArg!, xL.appArg!, wLo.appArg!, decl.toExpr]
-                assertIntro (.mkSimple s!"_sub_rest_{idx}") pf
-                idx := idx + 1
-              catch _ => pure ()
+elab "mp_slice_hyps" : tactic =>
+  Lean.Elab.Tactic.withMainContext do
+    let mut idx := 0
+    for decl in ← getLCtx do
+      if !decl.isImplementationDetail then
+        if let some (_, lhs, rhs) := decl.type.eq? then
+          if rhs.isAppOf ``List.cons || rhs.isAppOf ``List.drop then
+            let pf ←
+              withLocalDeclD `l (← inferType rhs) fun l => do
+                  mkAppM ``congrArg
+                      #[← mkLambdaFVars #[l] (← mkAppM ``List.length #[l]), decl.toExpr]
+            assertIntro (.mkSimple s!"_len_eq_{idx}") pf
+            idx := idx + 1
+            if ← dropOneTail decl lhs rhs (.mkSimple s!"_drop_eq_{idx}") then
+              idx := idx + 1
+        else if decl.type.isAppOfArity ``ite 5 then
+          let args := decl.type.getAppArgs
+          if args[1]!.isAppOfArity ``And 2 then
+            if let (some (_, wLo, _), some (_, xL, dL)) :=
+                (args[1]!.appFn!.appArg!.eq?, args[3]!.eq?) then
+              if
+                  wLo.isAppOf ``Millipede.Window.lo && xL.isAppOf ``Millipede.Slice.toList &&
+                    dL.isAppOf ``Millipede.Slice.toList then
+                try
+                  let pf ←
+                    mkAppM `Millipede.Lib.Codec.slice_sub_eq_rest_simp
+                        #[dL.appArg!, xL.appArg!, wLo.appArg!, decl.toExpr]
+                  assertIntro (.mkSimple s!"_sub_rest_{idx}") pf
+                  idx := idx + 1
+                catch _ =>
+                  pure ()
 
-elab "mp_rw_sub_rest" : tactic => Lean.Elab.Tactic.withMainContext do
-  for decl in ← getLCtx do
-    if !decl.isImplementationDetail && decl.userName.toString.startsWith "_sub_rest_" then
-      try Lean.Elab.Tactic.evalTactic (← `(tactic| rw [$(mkIdent decl.userName):ident]))
-      catch _ => pure ()
+elab "mp_rw_sub_rest" : tactic =>
+  Lean.Elab.Tactic.withMainContext do
+    for decl in ← getLCtx do
+      if !decl.isImplementationDetail && decl.userName.toString.startsWith "_sub_rest_" then
+        try
+          Lean.Elab.Tactic.evalTactic (← `(tactic| rw [$(mkIdent decl.userName):ident]))
+        catch _ =>
+          pure ()
 
-elab "mp_rw_tails" : tactic => Lean.Elab.Tactic.withMainContext do
-  let mut idx := 0
-  for decl in ← getLCtx do
-    if !decl.isImplementationDetail then
-      if let some (_, lhs, rhs) := decl.type.consumeMData.eq? then
-        let rhs := rhs.consumeMData
-        if rhs.isAppOf ``List.cons then
-          if ← dropOneTail decl lhs rhs (.mkSimple s!"_tail_drop_{idx}") then idx := idx + 1
+elab "mp_rw_tails" : tactic =>
+  Lean.Elab.Tactic.withMainContext do
+    let mut idx := 0
+    for decl in ← getLCtx do
+      if !decl.isImplementationDetail then
+        if let some (_, lhs, rhs) := decl.type.consumeMData.eq? then
+          let rhs := rhs.consumeMData
+          if rhs.isAppOf ``List.cons then
+            if ← dropOneTail decl lhs rhs (.mkSimple s!"_tail_drop_{idx}") then
+              idx := idx + 1
 
 /-- `mp codec Name where ...` declares a binary record, its pure parser/formatter specification,
 its round-trip theorem, and verified `decode` / `encode` functions. -/
@@ -100,7 +125,13 @@ syntax (name := mpCodec) (docComment)? (Parser.Command.visibility)? "mp " &"code
 
 /-- Supported scalar field kinds in `mp codec`. -/
 inductive CodecKind where
-  | u8 | be2 | le2 | be4 | le4 | be8 | le8
+  | u8
+  | be2
+  | le2
+  | be4
+  | le4
+  | be8
+  | le8
   deriving DecidableEq
 
 /-- A parsed item of an `mp codec` declaration. -/
@@ -110,56 +141,93 @@ inductive CodecItem where
 
 def CodecKind.ofIdent (id : Ident) : CommandElabM CodecKind :=
   match id.getId with
-  | `u8 => pure .u8 | `be2 => pure .be2 | `le2 => pure .le2
-  | `be4 => pure .be4 | `le4 => pure .le4 | `be8 => pure .be8 | `le8 => pure .le8
-  | other => throwErrorAt id
+  | `u8 => pure .u8
+  | `be2 => pure .be2
+  | `le2 => pure .le2
+  | `be4 => pure .be4
+  | `le4 => pure .le4
+  | `be8 => pure .be8
+  | `le8 => pure .le8
+  | other =>
+    throwErrorAt id
       "unsupported codec field type `{other}`; expected u8, be2, le2, be4, le4, be8, or le8"
 
 def CodecKind.byteLen : CodecKind → Nat
-  | .u8 => 1 | .be2 | .le2 => 2 | .be4 | .le4 => 4 | .be8 | .le8 => 8
+  | .u8 => 1
+  | .be2 | .le2 => 2
+  | .be4 | .le4 => 4
+  | .be8 | .le8 => 8
 
 def CodecKind.leanTy : CodecKind → Term
   | .u8 => mkIdent `UInt8
   | _ => mkIdent `UInt64
 
 def CodecKind.boundPow? : CodecKind → Option Nat
-  | .be2 | .le2 => some 16 | .be4 | .le4 => some 32 | _ => none
+  | .be2 | .le2 => some 16
+  | .be4 | .le4 => some 32
+  | _ => none
 
 def CodecKind.parserName : CodecKind → String
-  | .u8 => "u8" | .be2 => "be2" | .le2 => "le2"
-  | .be4 => "be4" | .le4 => "le4" | .be8 => "be8" | .le8 => "le8"
+  | .u8 => "u8"
+  | .be2 => "be2"
+  | .le2 => "le2"
+  | .be4 => "be4"
+  | .le4 => "le4"
+  | .be8 => "be8"
+  | .le8 => "le8"
 
 def CodecKind.codecSuffix : CodecKind → String
-  | .u8 => "U8" | .be2 => "BE2" | .le2 => "LE2" | .be4 => "BE4" | .le4 => "LE4" | .be8 => "BE8" | .le8 => "LE8"
+  | .u8 => "U8"
+  | .be2 => "BE2"
+  | .le2 => "LE2"
+  | .be4 => "BE4"
+  | .le4 => "LE4"
+  | .be8 => "BE8"
+  | .le8 => "LE8"
 
-def CodecKind.parserConst (k : CodecKind) : Name := `Millipede.Lib.Parser ++ .mkSimple k.parserName
-def CodecKind.eqSomeThm (k : CodecKind) : Name := `Millipede.Lib.Parser ++ .mkSimple (k.parserName ++ "_eq_some")
+def CodecKind.parserConst (k : CodecKind) : Name :=
+  `Millipede.Lib.Parser ++ .mkSimple k.parserName
+
+def CodecKind.eqSomeThm (k : CodecKind) : Name :=
+  `Millipede.Lib.Parser ++ .mkSimple (k.parserName ++ "_eq_some")
+
 def CodecKind.encodeThm (k : CodecKind) : Name :=
-  if k == .u8 then `Millipede.Lib.Parser.u8_cons else `Millipede.Lib.Parser ++ .mkSimple (k.parserName ++ "_encode")
-def CodecKind.readFn (k : CodecKind) : Name := `Millipede.Lib.Codec ++ .mkSimple ("read" ++ k.codecSuffix)
-def CodecKind.writeFn (k : CodecKind) : Name := `Millipede.Lib.Codec ++ .mkSimple ("write" ++ k.codecSuffix)
+  if k == .u8 then `Millipede.Lib.Parser.u8_cons
+  else `Millipede.Lib.Parser ++ .mkSimple (k.parserName ++ "_encode")
+
+def CodecKind.readFn (k : CodecKind) : Name :=
+  `Millipede.Lib.Codec ++ .mkSimple ("read" ++ k.codecSuffix)
+
+def CodecKind.writeFn (k : CodecKind) : Name :=
+  `Millipede.Lib.Codec ++ .mkSimple ("write" ++ k.codecSuffix)
 
 def CodecItem.byteLen : CodecItem → Nat
   | .tag _ bs => bs.length
   | .field _ k => k.byteLen
 
 def CodecItem.byteListTerm (bytes : List Nat) : MacroM Term := do
-  let elems ← bytes.toArray.mapM fun b => do
-    let lit := Syntax.mkNumLit (toString b)
-    `(($lit : UInt8))
+  let elems ←
+    bytes.toArray.mapM fun b => do
+        let lit := Syntax.mkNumLit (toString b)
+        `(($lit : UInt8))
   `([$elems,*])
 
 def CodecItem.fmtTerm (vId : Ident) : CodecItem → MacroM Term
-  | .tag _ bytes => do `($(mkCIdent `Millipede.Lib.Parser.fmtTag) $(← byteListTerm bytes) ())
+  | .tag _ bytes => do
+    `($(mkCIdent `Millipede.Lib.Parser.fmtTag) $(← byteListTerm bytes) ())
   | .field fId k =>
     let fld : Term := mkIdent (vId.getId ++ fId.getId)
-    let (fmtU8, fmtBE, fmtLE) := (mkCIdent `Millipede.Lib.Parser.fmtU8,
-      mkCIdent `Millipede.Lib.Parser.fmtBE, mkCIdent `Millipede.Lib.Parser.fmtLE)
+    let (fmtU8, fmtBE, fmtLE) :=
+      (mkCIdent `Millipede.Lib.Parser.fmtU8, mkCIdent `Millipede.Lib.Parser.fmtBE,
+        mkCIdent `Millipede.Lib.Parser.fmtLE)
     match k with
     | .u8 => `($fmtU8 $fld)
-    | .be2 => `($fmtBE 2 ($fld).toNat) | .le2 => `($fmtLE 2 ($fld).toNat)
-    | .be4 => `($fmtBE 4 ($fld).toNat) | .le4 => `($fmtLE 4 ($fld).toNat)
-    | .be8 => `($fmtBE 8 ($fld).toNat) | .le8 => `($fmtLE 8 ($fld).toNat)
+    | .be2 => `($fmtBE 2 ($fld).toNat)
+    | .le2 => `($fmtLE 2 ($fld).toNat)
+    | .be4 => `($fmtBE 4 ($fld).toNat)
+    | .le4 => `($fmtLE 4 ($fld).toNat)
+    | .be8 => `($fmtBE 8 ($fld).toNat)
+    | .le8 => `($fmtLE 8 ($fld).toNat)
 
 def parseCodecItems (items : Array (TSyntax ``codecItem)) : CommandElabM (Array CodecItem) := do
   let mut seen : NameSet := {}
@@ -187,20 +255,26 @@ def parseCodecItems (items : Array (TSyntax ``codecItem)) : CommandElabM (Array 
 
 def checkCodecImports (ref : Syntax) (items : Array CodecItem) : CommandElabM Unit := do
   let env ← getEnv
-  let mut req : Array Name := #[
-    `Millipede.Lib.Parser.Parser, `Millipede.Lib.Parser.Format,
-    `Millipede.Lib.Parser.pureP, `Millipede.Lib.Parser.bindP, `Millipede.Lib.Parser.seqRightP,
-    `Millipede.Lib.Codec.slice_le_max, `Millipede.Lib.Codec.window_rest_eq
-  ]
+  let mut req : Array Name :=
+    #[`Millipede.Lib.Parser.Parser, `Millipede.Lib.Parser.Format, `Millipede.Lib.Parser.pureP,
+      `Millipede.Lib.Parser.bindP, `Millipede.Lib.Parser.seqRightP,
+      `Millipede.Lib.Codec.slice_le_max, `Millipede.Lib.Codec.window_rest_eq]
   for item in items do
     match item with
-    | .tag _ _ => req := req ++ #[`Millipede.Lib.Parser.tag, `Millipede.Lib.Parser.fmtTag,
-        `Millipede.Lib.Parser.tag_append, `Millipede.Lib.Parser.tag_eq_some,
-        `Millipede.Lib.Codec.expectTag, `Millipede.Lib.Codec.writeBytes]
-    | .field _ k => req := req ++ #[k.parserConst, k.eqSomeThm, k.encodeThm, k.readFn, k.writeFn,
-        if k == .u8 then `Millipede.Lib.Parser.fmtU8
-        else if k == .be2 || k == .be4 || k == .be8 then `Millipede.Lib.Parser.fmtBE
-        else `Millipede.Lib.Parser.fmtLE]
+    | .tag _ _ =>
+      req :=
+        req ++
+          #[`Millipede.Lib.Parser.tag, `Millipede.Lib.Parser.fmtTag,
+            `Millipede.Lib.Parser.tag_append, `Millipede.Lib.Parser.tag_eq_some,
+            `Millipede.Lib.Codec.expectTag, `Millipede.Lib.Codec.writeBytes]
+    | .field _ k =>
+      req :=
+        req ++
+          #[k.parserConst, k.eqSomeThm, k.encodeThm, k.readFn, k.writeFn,
+            if k == .u8 then `Millipede.Lib.Parser.fmtU8
+            else
+              if k == .be2 || k == .be4 || k == .be8 then `Millipede.Lib.Parser.fmtBE
+              else `Millipede.Lib.Parser.fmtLE]
   for c in req do
     unless env.contains c do
       throwErrorAt ref "`mp codec` requires `{c}`; import `Millipede.Lib.Parser` and `Millipede.Lib.Codec`"
@@ -213,8 +287,9 @@ def mkParseSpec (structId : Ident) (items : List CodecItem) (fields : List (Iden
   let tagP := mkCIdent `Millipede.Lib.Parser.tag
   let rec go : List CodecItem → MacroM Term
     | [] => do
-      let args ← fields.toArray.mapM fun (fId, k) =>
-        if k == .u8 then pure (fId : Term) else `(UInt64.ofNat $fId)
+      let args ←
+        fields.toArray.mapM fun (fId, k) =>
+            if k == .u8 then pure (fId : Term) else `(UInt64.ofNat $fId)
       `($pureP (⟨$args,*⟩ : $structId))
     | .tag _ bytes :: rest => do
       let bs ← CodecItem.byteListTerm bytes
@@ -237,27 +312,40 @@ def mkDecodeBody (items : List CodecItem) (fields : List (Ident × CodecKind))
       let advCall ← `($advId $byteLenId)
       let args : Array Term := fields.toArray.map fun (fId, _) => (fId : Term)
       return #[← `(Lean.Parser.Term.doSeqItem| $advCall:term),
-        ← `(Lean.Parser.Term.doSeqItem| return ok ⟨$args,*⟩)]
+          ← `(Lean.Parser.Term.doSeqItem| return ok ⟨$args,*⟩)]
     | item :: rest => do
-      let call ← match item with
-        | .tag lit _ => `($expectTag (&mut $subId) (&$lit))
-        | .field _ k => let fn := mkCIdent k.readFn; `($fn (&mut $subId))
-      let pat : Term ← match item with | .tag _ _ => `(_) | .field fId _ => pure (fId : Term)
+      let call ←
+        match item with
+        | .tag lit _ =>
+          `($expectTag (&mut $subId) (&$lit))
+        | .field _ k =>
+          let fn := mkCIdent k.readFn;
+          `($fn (&mut $subId))
+      let pat : Term ←
+        match item with
+        | .tag _ _ =>
+          `(_)
+        | .field fId _ =>
+          pure (fId : Term)
       let tail ← go rest
-      return #[← `(Lean.Parser.Term.doSeqItem| match $call:term with | err _ => return err () | ok $pat => $[$tail]*)]
+      return #[←
+            `(Lean.Parser.Term.doSeqItem| match $call:term with | err _ => return err () | ok $pat => $[$tail]*)]
   let rest ← go items
-  `(do let $sId := $restSliceId:term; let mut $subId := $readerId:term; $[$rest]*)
+  `(do
+      let $sId :=$restSliceId:term;
+      let mut $subId :=$readerId:term; $[$rest]*)
 
 def mkEncodeBody (items : List CodecItem) (wId vId : Ident) : MacroM Term := do
   let writeBytes := mkCIdent `Millipede.Lib.Codec.writeBytes
-  let stmts ← items.toArray.mapM fun
-    | .tag lit _ => do
-      let call ← `($writeBytes (&mut $wId) (&$lit))
-      `(Lean.Parser.Term.doSeqItem| $call:term)
-    | .field fId k => do
-      let (fn, fld) := (mkCIdent k.writeFn, mkIdent (vId.getId ++ fId.getId))
-      let call ← `($fn (&mut $wId) $fld)
-      `(Lean.Parser.Term.doSeqItem| $call:term)
+  let stmts ←
+    items.toArray.mapM fun
+        | .tag lit _ => do
+          let call ← `($writeBytes (&mut $wId) (&$lit))
+          `(Lean.Parser.Term.doSeqItem| $call:term)
+        | .field fId k => do
+          let (fn, fld) := (mkCIdent k.writeFn, mkIdent (vId.getId ++ fId.getId))
+          let call ← `($fn (&mut $wId) $fld)
+          `(Lean.Parser.Term.doSeqItem| $call:term)
   `(do $stmts*)
 
 def elabCodecDecl (doc? : Option (TSyntax ``Lean.Parser.Command.docComment)) (isPublic : Bool)
@@ -440,14 +528,20 @@ def elabCodecDecl (doc? : Option (TSyntax ``Lean.Parser.Command.docComment)) (is
         List.length_cons, List.length_nil, and_self, true_and, and_true]
       try omega)))
 
-@[command_elab mpCodec] def elabMpCodec : CommandElab := fun stx => failClosed do
-  requireModule stx "mp codec"
-  liftCoreM (refuseTacticBlocks stx "mp codec")
-  let `($[$doc?:docComment]? $[$vis?:visibility]? mp codec $id:ident where $items:codecItem*) := stx
-    | throwUnsupportedSyntax
-  let isPublic ← isPublicDecl vis? id
-  let parsed ← parseCodecItems items
-  checkCodecImports stx parsed
-  elabCodecDecl doc? isPublic id parsed
+@[command_elab mpCodec]
+def elabMpCodec : CommandElab := fun stx =>
+  failClosed do
+    requireModule stx "mp codec"
+    liftCoreM (refuseTacticBlocks stx "mp codec")
+    let
+      `(
+$[$doc?:docComment]?$[$vis?:visibility]?mp codec $id:ident where
+$items:codecItem*) :=
+      stx
+      | throwUnsupportedSyntax
+    let isPublic ← isPublicDecl vis? id
+    let parsed ← parseCodecItems items
+    checkCodecImports stx parsed
+    elabCodecDecl doc? isPublic id parsed
 
 end Millipede.Meta

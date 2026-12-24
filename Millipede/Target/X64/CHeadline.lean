@@ -30,20 +30,22 @@ theorem link_cfacts : link.CFacts where
   stepEvents _ _ _ _ _ stepped := step_events stepped
   noC _ _ entries addr below absent := by
     show (cEntryAt _ addr).map _ = none
-    rw [cEntryAt_withC below, List.find?_eq_none.mpr fun entry member same =>
-      absent entry member (by simpa using same)]
+    rw [cEntryAt_withC below,
+      List.find?_eq_none.mpr fun entry member same => absent entry member (by simpa using same)]
     rfl
   made oracle loaded entries entry member unique below sym sig ofSig := by
     have found : cEntryAt (withC (machEnv oracle loaded) entries) entry.addr = some entry := by
       rw [cEntryAt_withC below]
       cases found : entries.find? (·.addr == entry.addr) with
-      | none =>
-        exact absurd (List.find?_eq_none.mp found entry member) (by simp)
-      | some other =>
-        have same := unique other (List.mem_of_find?_eq_some found)
-          (by simpa using List.find?_some found)
+      | none => exact absurd (List.find?_eq_none.mp found entry member) (by simp)
+      | some
+        other =>
+        have same :=
+          unique other (List.mem_of_find?_eq_some found) (by simpa using List.find?_some found)
         rw [same]
-    exact ⟨⟨entry, found, ofSig⟩, _, by show (cEntryAt _ _).map _ = _; rw [found]; rfl⟩
+    exact
+      ⟨⟨entry, found, ofSig⟩, _, by
+        show (cEntryAt _ _).map _ = _; rw [found]; rfl⟩
   ccall := Link.Compose.x64_ccall
 
 end Millipede.X64

@@ -53,14 +53,19 @@ structure ObjectFormat where
 evidence. -/
 structure ObjectFormat.Verified (format : ObjectFormat) : Prop where
   /-- reading the relocatable file written for a faithful object gives it in the writer's form -/
-  readWrite : ∀ obj, format.Faithful obj →
-    format.readObject (format.writeObject obj) = .ok (format.normalize obj)
+  readWrite :
+    ∀ obj,
+      format.Faithful obj → format.readObject (format.writeObject obj) = .ok (format.normalize obj)
   /-- the loader starts the executable written for a linked image in the state of the image -/
-  loadLinked : ∀ objects opts image, format.link objects opts = .ok image →
-    ∀ config loaded, format.load config (format.writeExecutable image) = .ok loaded →
-      loaded = Loader.Loaded.ofImage config image
+  loadLinked :
+    ∀ objects opts image,
+      format.link objects opts = .ok image →
+        ∀ config loaded,
+          format.load config (format.writeExecutable image) = .ok loaded →
+            loaded = Loader.Loaded.ofImage config image
   /-- every state the loader gives places the stack -/
-  loadStack : ∀ config file loaded, format.load config file = .ok loaded →
-    Loader.StackPlaced format.stackResidue config loaded
+  loadStack :
+    ∀ config file loaded,
+      format.load config file = .ok loaded → Loader.StackPlaced format.stackResidue config loaded
 
 end Millipede

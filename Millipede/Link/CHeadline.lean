@@ -32,19 +32,28 @@ structure LinkTarget.CFacts (L : LinkTarget) : Prop where
   /-- and the system calls -/
   syscalls : ∀ env entries, L.syscalls (L.withC env entries) = L.syscalls env
   /-- and what the machine fetches from -/
-  executable : ∀ env entries addr count,
-    L.executable (L.withC env entries) addr count = L.executable env addr count
+  executable :
+    ∀ env entries addr count,
+      L.executable (L.withC env entries) addr count = L.executable env addr count
   /-- a step adds at most one event -/
   stepEvents : ∀ oracle loaded entries, L.StepsAddEvent (L.withC (L.loadEnv oracle loaded) entries)
   /-- an address no entry is at is no C entry -/
-  noC : ∀ oracle loaded entries addr, addr < 2 ^ L.wordBits → (∀ entry ∈ entries, entry.addr ≠ addr) →
-    L.cCall (L.withC (L.loadEnv oracle loaded) entries) addr = none
+  noC :
+    ∀ oracle loaded entries addr,
+      addr < 2 ^ L.wordBits →
+        (∀ entry ∈ entries, entry.addr ≠ addr) →
+        L.cCall (L.withC (L.loadEnv oracle loaded) entries) addr = none
   /-- an entry alone at its address is the C entry of its function -/
-  made : ∀ oracle loaded entries, ∀ entry ∈ entries,
-    (∀ other ∈ entries, other.addr = entry.addr → other = entry) → entry.addr < 2 ^ L.wordBits →
-    ∀ sym sig, CEntry.ofSig entry.addr sym sig L.width = .ok entry →
-      L.cMade (L.withC (L.loadEnv oracle loaded) entries) entry.addr sym sig ∧
-        ∃ meaning, L.cCall (L.withC (L.loadEnv oracle loaded) entries) entry.addr = some meaning
+  made :
+    ∀ oracle loaded entries,
+      ∀ entry ∈ entries,
+        (∀ other ∈ entries, other.addr = entry.addr → other = entry) →
+          entry.addr < 2 ^ L.wordBits →
+          ∀ sym sig,
+            CEntry.ofSig entry.addr sym sig L.width = .ok entry →
+              L.cMade (L.withC (L.loadEnv oracle loaded) entries) entry.addr sym sig ∧
+                ∃ meaning,
+                  L.cCall (L.withC (L.loadEnv oracle loaded) entries) entry.addr = some meaning
   /-- the machine's call of C is Core's extern call -/
   ccall : Pending.CCall.Statement L
 
@@ -59,8 +68,7 @@ theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) (cProve
     {run : HeadlineRun} {calls : List (String × Core.Sig)}
     (sites : ∀ steps, Steps L.toolchain run.units steps → CallSites L.toolchain steps calls)
     (table : cEntries (run.built.cAddress L.toolchain run.config) calls L.width = .ok run.entries)
-    (assumptions : run.Assumptions L.target) :
-    run.CLinked L := by
+    (assumptions : run.Assumptions L.target) : run.CLinked L := by
   have facts := cEntries_facts table
   -- each call's symbol is a C function a unit calls
   have imported : ∀ site ∈ calls, ∃ unit ∈ run.cUnits ++ run.units, site.1 ∈ unit.cImports := by
@@ -71,30 +79,35 @@ theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) (cProve
     obtain ⟨index, found⟩ := List.getElem?_of_mem stepMember
     obtain ⟨parts', stepFacts⟩ := (compiles.compile index step found).compiles.facts
     obtain rfl : parts' = parts := Except.ok.inj (stepFacts.partsOk.symm.trans partsOk)
-    refine ⟨step.unit, List.mem_append_right _ ?_,
-      Driver.cImports_externs stepFacts.cImports fnMember
-        (List.mem_map_of_mem (f := Prod.fst) siteMember)⟩
+    refine
+      ⟨step.unit, List.mem_append_right _ ?_,
+        Driver.cImports_externs stepFacts.cImports fnMember
+          (List.mem_map_of_mem (f := Prod.fst) siteMember)⟩
     rw [compiles.units]
     exact List.mem_map_of_mem stepMember
-  refine ⟨by rw [HeadlineRun.env, cProved.oracle, proved.loadEnv_oracle],
-    by rw [HeadlineRun.env, cProved.syscalls, proved.loadEnv_syscalls],
-    fun addr count => by rw [HeadlineRun.env, cProved.executable, proved.loadEnv_executable],
-    cProved.stepEvents _ _ _, ?_, ?_, L.width_bits proved.wordBits_eq, ?_⟩
+  refine
+    ⟨by rw [HeadlineRun.env, cProved.oracle, proved.loadEnv_oracle], by
+      rw [HeadlineRun.env, cProved.syscalls, proved.loadEnv_syscalls], fun addr count => by
+      rw [HeadlineRun.env, cProved.executable, proved.loadEnv_executable], cProved.stepEvents _ _ _,
+      ?_, ?_, L.width_bits proved.wordBits_eq, ?_⟩
   · -- a declared symbol is not at an entry's address
     intro sym declared addr placed below
     refine cProved.noC _ _ _ addr below fun entry member same => ?_
     obtain ⟨site, siteMember, siteAddr⟩ := facts.placed entry member
     obtain ⟨unit, unitMember, isImport⟩ := imported site siteMember
-    exact Build.cAddress_apart assumptions.links run.config sym declared unit unitMember site.1
-      isImport addr placed (same ▸ siteAddr)
+    exact
+      Build.cAddress_apart assumptions.links run.config sym declared unit unitMember site.1 isImport
+        addr placed (same ▸ siteAddr)
   · -- a C function a compile calls has its entry
     intro steps compiles step member parts partsOk fn fnMember site siteMember
-    have called := ((sites steps compiles) site).mpr
-      ⟨step, member, parts, partsOk, fn, fnMember, siteMember⟩
+    have called :=
+      ((sites steps compiles) site).mpr ⟨step, member, parts, partsOk, fn, fnMember, siteMember⟩
     obtain ⟨entry, entryMember, addrIs, below, ofSig⟩ := facts.site site called
     rw [L.width_bits proved.wordBits_eq] at below
-    exact ⟨entry.addr, addrIs, cProved.made _ _ _ entry entryMember
-      (facts.unique entry entryMember) below site.1 site.2 ofSig⟩
+    exact
+      ⟨entry.addr, addrIs,
+        cProved.made _ _ _ entry entryMember (facts.unique entry entryMember) below site.1 site.2
+          ofSig⟩
   · intro addr sym sig meaning core free made isC
     exact cProved.ccall _ addr sym sig meaning core free (L.width_bits proved.wordBits_eq) made isC
 
@@ -107,9 +120,10 @@ theorem Compose.link_cheadline {L : LinkTarget} (proved : L.Facts) (cProved : L.
     Headline.CStatement L := by
   intro meaning cUnits units cSymbols entry built oracle config loaded sourceStart calls entries
     assumptions sites table
-  exact Compose.link_run proved reactorSim
-    (run := { meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits, cSymbols,
+  exact
+    Compose.link_run proved reactorSim (run :=
+      { meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits, cSymbols,
               entries })
-    assumptions (HeadlineRun.CLinked.of_table proved cProved sites table assumptions) h64
+      assumptions (HeadlineRun.CLinked.of_table proved cProved sites table assumptions) h64
 
 end Millipede.Link

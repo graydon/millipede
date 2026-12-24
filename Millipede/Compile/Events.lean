@@ -28,10 +28,12 @@ open Millipede.Core
 
 /-- The budgets of a function, which are data: each class with the most events of that class
 that one call appends. -/
-abbrev Budgets := List (String × Nat)
+abbrev Budgets :=
+  List (String × Nat)
 
 /-- The budget of a class, zero when the budgets do not name it. -/
-def Budgets.get (budgets : Budgets) (cls : String) : Nat := (budgets.lookup cls).getD 0
+def Budgets.get (budgets : Budgets) (cls : String) : Nat :=
+  (budgets.lookup cls).getD 0
 
 /-- The classes of a dotted name and of each name it begins with, shortest first. -/
 def prefixes (cls : String) : List String :=
@@ -84,7 +86,6 @@ event of class `cls` is. -/
 def counts (classes : ExternName → List String) (cls : String) (name : ExternName) : Bool :=
   (classes name).contains cls
 
-
 /-- A pair that a lookup finds is in the list. -/
 theorem mem_of_lookup {α β : Type} [BEq α] [LawfulBEq α] {l : List (α × β)} {key : α} {value : β}
     (found : l.lookup key = some value) : (key, value) ∈ l := by
@@ -119,8 +120,12 @@ theorem Scope.weight_of_not_mem {scope : Scope} {cls : String} (absent : cls ∉
         simp only [callee, Option.getD_some] at inBudgets
         have named : ∃ a b, (a, b) ∈ scope.callees ∧ ∃ x, (cls, x) ∈ b :=
           ⟨sym, budgets, mem_of_lookup callee, n, inBudgets⟩
-        exact absent.elim (by simp only [Scope.classes, List.mem_eraseDups]; simp [named])
-  | externC sym | syscall sym =>
+        exact
+          absent.elim
+            (by
+              simp only [Scope.classes, List.mem_eraseDups]; simp [named])
+  | externC sym
+  | syscall sym =>
     -- an extern's class is among the scope's
     simp only [Scope.weight]
     split
@@ -137,8 +142,9 @@ structure Agrees (classes : ExternName → List String) (scope : Scope) (ctx : C
   /-- each class of an extern the function calls is one the scope gives it -/
   externs : ∀ name ∈ f.body.externs, ∀ cls ∈ classes name, cls ∈ scope.classesOf name
   /-- each callee keeps the budgets the scope gives it -/
-  callees : ∀ sym ∈ f.body.callees, ∀ cls,
-    Env.Budget (counts classes cls) ((scope.budgetsOf sym).get cls) ctx.env sym
+  callees :
+    ∀ sym ∈ f.body.callees,
+      ∀ cls, Env.Budget (counts classes cls) ((scope.budgetsOf sym).get cls) ctx.env sym
 
 /-- **A function whose check passes keeps its budgets.** A call of a function whose body
 `Scope.check` accepts with `budgets` appends events to the world, at most `budgets.get cls` of
@@ -149,11 +155,11 @@ theorem fn_within {classes : ExternName → List String} {scope : Scope} {ctx : 
     {budgets : Budgets} (checked : scope.check f.body budgets = true)
     (agrees : Agrees classes scope ctx f) (cls : String) {args : List Val} {world : World}
     {r : CallResult} (called : f.meaning ctx args world = some r) :
-    ∃ events : World, r.world = world ++ events ∧
-      World.count (counts classes cls) events ≤ budgets.get cls := by
+    ∃ events : World,
+      r.world = world ++ events ∧ World.count (counts classes cls) events ≤ budgets.get cls := by
   -- the run appends at most the event bound of the class
-  have weighs : Weighs (counts classes cls) (scope.weight cls) ctx.env f.body.callees
-      f.body.externs :=
+  have weighs :
+    Weighs (counts classes cls) (scope.weight cls) ctx.env f.body.callees f.body.externs :=
     ⟨fun sym member => agrees.callees sym member cls, fun callee name named member listed => by
       have := agrees.externs name member cls (by simpa [counts] using listed)
       cases callee <;> cases named <;> simp_all [Scope.weight]⟩

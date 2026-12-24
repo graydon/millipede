@@ -42,8 +42,8 @@ def natToBytes : Nat → Nat → List UInt8
 
 /-- The Core value that the words `words` of one parameter of type `ty` and class `cls` stand
 for, read from memory for a reference or a slice. -/
-def decodeParam (width : Core.Width) (mem : Memory) : ParamClass → Core.Ty → List Nat →
-    Option Core.Val
+def decodeParam (width : Core.Width) (mem : Memory) :
+    ParamClass → Core.Ty → List Nat → Option Core.Val
   | .none, _, [] => some .unit
   | .word bytes, ty, [word] =>
     if bytes = ty.size width then ty.decode width (natToBytes word bytes) else none
@@ -56,8 +56,8 @@ def decodeParam (width : Core.Width) (mem : Memory) : ParamClass → Core.Ty →
 
 /-- The Core arguments that the words of a call stand for, parameter by parameter, as
 `Lower.argsView` splits the words. -/
-def decodeArgs (width : Core.Width) (mem : Memory) : List ParamClass → List Core.Ty → List Nat →
-    Option (List Core.Val)
+def decodeArgs (width : Core.Width) (mem : Memory) :
+    List ParamClass → List Core.Ty → List Nat → Option (List Core.Val)
   | [], [], [] => some []
   | cls :: classes, ty :: tys, words => do
     let value ← decodeParam width mem cls ty (words.take cls.wordCount)
@@ -69,8 +69,8 @@ def decodeArgs (width : Core.Width) (mem : Memory) : List ParamClass → List Co
 
 /-- The memory with the final values of the exclusive references and slices among parameters of
 types `tys` written over their spans, in the order `Lower.finalsRepresent` reads them. -/
-def writeFinals (width : Core.Width) (mem : Memory) : List Core.Ty → List Span → List Core.Val →
-    Option Memory
+def writeFinals (width : Core.Width) (mem : Memory) :
+    List Core.Ty → List Span → List Core.Val → Option Memory
   | [], _, _ => some mem
   | ty :: tys, spans, finals =>
     match ty, spans, finals with
@@ -100,8 +100,8 @@ def placeResult (width : Core.Width) (sig : Core.Sig) (conv : Convention) (words
 
 /-- The outcome of a call that the Core result `result` determines: the result's words or its
 bytes through the hidden pointer, the memory with the finals written, and the result's world. -/
-def canonicalOutcome (width : Core.Width) (sig : Core.Sig) (conv : Convention)
-    (words : List Nat) (mem : Memory) (spans : List Span) (result : Core.CallResult) :
+def canonicalOutcome (width : Core.Width) (sig : Core.Sig) (conv : Convention) (words : List Nat)
+    (mem : Memory) (spans : List Span) (result : Core.CallResult) :
     Option (CallOutcome width.bits) := do
   let written ← writeFinals width mem sig.params spans result.finals
   let placed ← placeResult width sig conv words written result.result
@@ -118,16 +118,20 @@ def canonicalCalls (width : Core.Width) (core : Core.Env) (sigs : String → Opt
   let words : List Nat := args.map BitVec.toNat
   let vals ← decodeArgs width mem conv.params sig.params (paramWords conv words)
   let view : CallView := callView width sig conv vals words mem
-  if !view.represents then none
+  if !view.represents then
+    none
   let result ← core sym vals world
-  if !world.isPrefixOf result.world then none
+  if !world.isPrefixOf result.world then
+    none
   canonicalOutcome width sig conv words mem view.spans result
 
 /-! ## What the environment keeps -/
 
 /-- Writing bytes keeps the regions. -/
-@[simp] theorem Memory.writeBytes_regions (mem : Memory) (addr : Nat) (data : List UInt8) :
-    (mem.writeBytes addr data).regions = mem.regions := rfl
+@[simp]
+theorem Memory.writeBytes_regions (mem : Memory) (addr : Nat) (data : List UInt8) :
+    (mem.writeBytes addr data).regions = mem.regions :=
+  rfl
 
 /-- Writing the finals keeps the regions. -/
 theorem writeFinals_regions {width : Core.Width} :
@@ -137,10 +141,11 @@ theorem writeFinals_regions {width : Core.Width} :
     cases h; rfl
   | mem, written, ty :: tys, spans, finals, h => by
     unfold writeFinals at h
-    split at h <;> first
-      | (simp only [bind, Option.bind_eq_some_iff] at h
-         obtain ⟨_, _, h⟩ := h
-         exact (writeFinals_regions h).trans (Memory.writeBytes_regions _ _ _))
+    split at h <;>
+      first
+      | ( simp only [bind, Option.bind_eq_some_iff] at h
+          obtain ⟨_, _, h⟩ := h
+          exact (writeFinals_regions h).trans (Memory.writeBytes_regions _ _ _))
       | exact writeFinals_regions h
       | cases h
 
@@ -151,18 +156,23 @@ theorem placeResult_regions {width : Core.Width} {sig : Core.Sig} {conv : Conven
     (h : placeResult width sig conv words written result = some placed) :
     placed.2.regions = written.regions := by
   unfold placeResult at h
-  split at h <;> first | (cases h; rfl) | (cases h; simp) | cases h
+  split at h <;>
+    first
+    | (cases h; rfl)
+    | (cases h; simp)
+    | cases h
 
 /-- What a call of the canonical environment gives is the outcome of a Core result of a
 represented call whose world extends the call's. -/
-theorem canonicalCalls_some {width : Core.Width} {core : Core.Env}
-    {sigs : String → Option Core.Sig} {sym : String} {world : World} {args : List (BitVec width.bits)}
-    {mem : Memory} {outcome : CallOutcome width.bits}
+theorem canonicalCalls_some {width : Core.Width} {core : Core.Env} {sigs : String → Option Core.Sig}
+    {sym : String} {world : World} {args : List (BitVec width.bits)} {mem : Memory}
+    {outcome : CallOutcome width.bits}
     (call : canonicalCalls width core sigs sym world args mem = some outcome) :
     ∃ (sig : Core.Sig) (conv : Convention) (vals : List Core.Val) (result : Core.CallResult),
       world <+: result.world ∧
-      canonicalOutcome width sig conv (args.map BitVec.toNat) mem
-        (callView width sig conv vals (args.map BitVec.toNat) mem).spans result = some outcome := by
+        canonicalOutcome width sig conv (args.map BitVec.toNat) mem
+            (callView width sig conv vals (args.map BitVec.toNat) mem).spans result =
+          some outcome := by
   simp only [canonicalCalls, bind, Option.bind_eq_some_iff, Except.toOption] at call
   obtain ⟨sig, -, conv, -, vals, -, rest⟩ := call
   split at rest
@@ -188,8 +198,8 @@ theorem canonicalOutcome_facts {width : Core.Width} {sig : Core.Sig} {conv : Con
 
 /-- A call of the canonical environment keeps the regions of the memory it starts from. -/
 theorem canonicalCalls_keepsRegions {width : Core.Width} {core : Core.Env}
-    {sigs : String → Option Core.Sig} {sym : String} {world : World} {args : List (BitVec width.bits)}
-    {mem : Memory} {outcome : CallOutcome width.bits}
+    {sigs : String → Option Core.Sig} {sym : String} {world : World}
+    {args : List (BitVec width.bits)} {mem : Memory} {outcome : CallOutcome width.bits}
     (call : canonicalCalls width core sigs sym world args mem = some outcome) :
     outcome.mem.regions = mem.regions := by
   obtain ⟨_, _, _, _, -, h⟩ := canonicalCalls_some call
@@ -197,8 +207,8 @@ theorem canonicalCalls_keepsRegions {width : Core.Width} {core : Core.Env}
 
 /-- A call of the canonical environment extends the world it starts from. -/
 theorem canonicalCalls_appends {width : Core.Width} {core : Core.Env}
-    {sigs : String → Option Core.Sig} {sym : String} {world : World} {args : List (BitVec width.bits)}
-    {mem : Memory} {outcome : CallOutcome width.bits}
+    {sigs : String → Option Core.Sig} {sym : String} {world : World}
+    {args : List (BitVec width.bits)} {mem : Memory} {outcome : CallOutcome width.bits}
     (call : canonicalCalls width core sigs sym world args mem = some outcome) :
     world <+: outcome.world := by
   obtain ⟨_, _, _, _, extending, h⟩ := canonicalCalls_some call
@@ -208,8 +218,8 @@ theorem canonicalCalls_appends {width : Core.Width} {core : Core.Env}
 /-! ## Reading back what a call represents -/
 
 /-- The bytes of a number read back as bytes are the bytes. -/
-theorem natToBytes_bytesToNat : ∀ bytes : List UInt8,
-    natToBytes (Core.Layout.bytesToNat bytes) bytes.length = bytes
+theorem natToBytes_bytesToNat :
+    ∀ bytes : List UInt8, natToBytes (Core.Layout.bytesToNat bytes) bytes.length = bytes
   | [] => rfl
   | byte :: rest => by
     have small := byte.toNat_lt
@@ -217,14 +227,15 @@ theorem natToBytes_bytesToNat : ∀ bytes : List UInt8,
     congr 1
     · apply UInt8.toNat_inj.mp
       simp
-    · have : (byte.toNat + 256 * Core.Layout.bytesToNat rest) / 256 =
-          Core.Layout.bytesToNat rest := by omega
+    · have :
+        (byte.toNat + 256 * Core.Layout.bytesToNat rest) / 256 = Core.Layout.bytesToNat rest := by
+        omega
       rw [this]
       exact natToBytes_bytesToNat rest
 
 /-- The bytes of a number depend only on the number modulo the bytes' range. -/
-theorem natToBytes_mod : ∀ (count value : Nat),
-    natToBytes (value % 2 ^ (8 * count)) count = natToBytes value count
+theorem natToBytes_mod :
+    ∀ (count value : Nat), natToBytes (value % 2 ^ (8 * count)) count = natToBytes value count
   | 0, _ => rfl
   | count + 1, value => by
     simp only [natToBytes]
@@ -234,7 +245,8 @@ theorem natToBytes_mod : ∀ (count value : Nat),
         rw [Nat.mul_succ, Nat.pow_add]; omega
       simp [split, Nat.mod_mul_right_mod]
     · rw [show 2 ^ (8 * (count + 1)) = 256 * 2 ^ (8 * count) by
-        rw [Nat.mul_succ, Nat.pow_add]; omega, Nat.mod_mul_right_div_self]
+          rw [Nat.mul_succ, Nat.pow_add]; omega,
+        Nat.mod_mul_right_div_self]
       exact natToBytes_mod count (value / 256)
 
 /-- The words of a parameter that represent a Core value read back as that value. Reading back
@@ -299,16 +311,17 @@ word class gives its parameter type's size. -/
 theorem decodeArgs_of_represents {width : Core.Width} {mem : Memory} :
     ∀ {classes : List ParamClass} {tys : List Core.Ty} {vals : List Core.Val} {words : List Nat},
       (∀ bytes ty, (ParamClass.word bytes, ty) ∈ classes.zip tys → bytes = ty.size width) →
-      (argsView width mem classes tys vals words).represents = true →
-      decodeArgs width mem classes tys words = some vals
+        (argsView width mem classes tys vals words).represents = true →
+        decodeArgs width mem classes tys words = some vals
   | [], [], [], [], _, _ => rfl
   | [], [], [], _ :: _, _, represents => by simp [argsView] at represents
   | cls :: classes, ty :: tys, value :: vals, words, sizes, represents => by
     simp only [argsView, Bool.and_eq_true] at represents
-    have here := decodeParam_of_represents
-      (fun bytes same => sizes bytes ty (by simp [same])) represents.1
-    have rest := decodeArgs_of_represents
-      (fun bytes ty member => sizes bytes ty (List.mem_cons_of_mem _ member)) represents.2
+    have here :=
+      decodeParam_of_represents (fun bytes same => sizes bytes ty (by simp [same])) represents.1
+    have rest :=
+      decodeArgs_of_represents
+        (fun bytes ty member => sizes bytes ty (List.mem_cons_of_mem _ member)) represents.2
     simp [decodeArgs, here, rest]
   | [], _ :: _, _, _, _, represents => by simp [argsView] at represents
   | [], [], _ :: _, _, _, represents => by simp [argsView] at represents

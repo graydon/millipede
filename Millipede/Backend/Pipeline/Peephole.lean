@@ -26,10 +26,12 @@ open Millipede.Lin
 open Millipede.Flat (BinOp)
 
 /-- Association list mapping slots to operands whose word they currently hold. -/
-abbrev Known := List (Nat × Operand Nat)
+abbrev Known :=
+  List (Nat × Operand Nat)
 
 /-- Maximum number of tracked equalities per block to keep the pass linear. -/
-def knownLimit : Nat := 32
+def knownLimit : Nat :=
+  32
 
 /-- Look up the operand recorded for `s`. -/
 def lookupKnown (known : Known) (s : Nat) : Option (Operand Nat) :=
@@ -41,15 +43,14 @@ def killKnown (known : Known) (dst : Nat) : Known :=
 
 /-- Whether `dst` is already known to hold the same word as `src`. -/
 def sameVal (known : Known) (dst : Nat) (src : Operand Nat) : Bool :=
-  src == .loc dst ||
-  lookupKnown known dst == some src ||
-  match src with
-  | .loc s =>
-    lookupKnown known s == some (.loc dst) ||
-    match lookupKnown known dst, lookupKnown known s with
-    | some a, some b => a == b
-    | _, _ => false
-  | .imm _ => false
+  src == .loc dst || lookupKnown known dst == some src ||
+    match src with
+    | .loc s =>
+      lookupKnown known s == some (.loc dst) ||
+        match lookupKnown known dst, lookupKnown known s with
+        | some a, some b => a == b
+        | _, _ => false
+    | .imm _ => false
 
 /-- Simplify a binary operation to an operand when an algebraic identity applies. -/
 def simplifyBin (width : Nat) (op : BinOp) (lhs rhs : Operand Nat) : Option (Operand Nat) :=
@@ -137,7 +138,8 @@ theorem rewriteFrom_get (width : Nat) (known : Known) (code : List (Instr Nat)) 
   | nil => simp at h
   | cons hd rest ih =>
     cases pc with
-    | zero => cases h; rfl
+    | zero =>
+      cases h; rfl
     | succ pc => exact ih (stepInstr width known hd).2 pc h
 
 theorem rewriteFrom_labels (width : Nat) (known : Known) (code : List (Instr Nat)) :
@@ -156,7 +158,8 @@ theorem stateAt_succ (width : Nat) (known : Known) (code : List (Instr Nat)) (pc
   | nil => simp at h
   | cons hd rest ih =>
     cases pc with
-    | zero => cases h; cases rest <;> rfl
+    | zero =>
+      cases h; cases rest <;> rfl
     | succ pc => exact ih (stepInstr width known hd).2 pc h
 
 /-! ## Soundness -/
@@ -229,15 +232,14 @@ theorem setVal_self {width : Nat} (vals : Nat → Word width) (dst : Nat) :
   split <;> simp_all
 
 private theorem bitvec_ofNat_allOnes {width m : Nat} (_hw : 0 < width)
-    (hm : m % 2 ^ width = 2 ^ width - 1) :
-    BitVec.ofNat width m = BitVec.allOnes width := by
+    (hm : m % 2 ^ width = 2 ^ width - 1) : BitVec.ofNat width m = BitVec.allOnes width := by
   apply BitVec.eq_of_toNat_eq
   simp only [BitVec.toNat_ofNat, hm, BitVec.toNat_allOnes]
 
 private theorem bitvec_ofNat_allOnes_self (width : Nat) (hw : 0 < width) :
     BitVec.allOnes width = BitVec.ofNat width (2 ^ width - 1) :=
   (bitvec_ofNat_allOnes hw
-    (Nat.mod_eq_of_lt (Nat.sub_lt (Nat.two_pow_pos width) Nat.zero_lt_one))).symm
+      (Nat.mod_eq_of_lt (Nat.sub_lt (Nat.two_pow_pos width) Nat.zero_lt_one))).symm
 
 private theorem bitvec_sdiv_zero {width : Nat} (y : BitVec width) :
     (0 : BitVec width).sdiv y = 0 := by
@@ -265,20 +267,23 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
       | loc _ => simp [simplifyBin] at h
       | imm b =>
         cases b with
-        | zero => cases h; simp [BinOp.eval, Operand.eval]
+        | zero =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | succ _ => simp [simplifyBin] at h
     | imm a =>
       cases a with
       | zero =>
         cases rhs with
-        | loc _ => cases h; simp [BinOp.eval, Operand.eval]
+        | loc _ =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
       | succ _ =>
         cases rhs with
         | loc _ => simp [simplifyBin] at h
         | imm b =>
           cases b with
-          | zero => cases h; simp [BinOp.eval, Operand.eval]
+          | zero =>
+            cases h; simp [BinOp.eval, Operand.eval]
           | succ _ => simp [simplifyBin] at h
   case sub =>
     cases rhs with
@@ -291,8 +296,10 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
       cases b with
       | zero =>
         cases lhs with
-        | loc _ => cases h; simp [BinOp.eval, Operand.eval]
-        | imm _ => cases h; simp [BinOp.eval, Operand.eval]
+        | loc _ =>
+          cases h; simp [BinOp.eval, Operand.eval]
+        | imm _ =>
+          cases h; simp [BinOp.eval, Operand.eval]
       | succ _ =>
         simp only [simplifyBin] at h
         split at h <;> try contradiction
@@ -311,10 +318,12 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
     | imm a =>
       rcases a with _ | _ | _
       · cases rhs with
-        | loc _ => cases h; simp [BinOp.eval, Operand.eval]
+        | loc _ =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | imm b => rcases b with _ | _ | _ <;> (cases h; simp [BinOp.eval, Operand.eval])
       · cases rhs with
-        | loc _ => cases h; simp [BinOp.eval, Operand.eval]
+        | loc _ =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | imm b => rcases b with _ | _ | _ <;> (cases h; simp [BinOp.eval, Operand.eval])
       · cases rhs with
         | loc _ => simp [simplifyBin] at h
@@ -330,20 +339,23 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
       | loc _ => simp [simplifyBin] at h
       | imm b =>
         cases b with
-        | zero => cases h; simp [BinOp.eval, Operand.eval]
+        | zero =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | succ _ => simp [simplifyBin] at h
     | imm a =>
       cases a with
       | zero =>
         cases rhs with
-        | loc _ => cases h; simp [BinOp.eval, Operand.eval]
+        | loc _ =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
       | succ _ =>
         cases rhs with
         | loc _ => simp [simplifyBin] at h
         | imm b =>
           cases b with
-          | zero => cases h; simp [BinOp.eval, Operand.eval]
+          | zero =>
+            cases h; simp [BinOp.eval, Operand.eval]
           | succ _ => simp [simplifyBin] at h
   case udiv =>
     cases lhs with
@@ -357,8 +369,10 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
         · simp [simplifyBin] at h
     | imm a =>
       cases a with
-      | zero => cases rhs with
-        | loc _ => cases h; simp [BinOp.eval, Operand.eval]
+      | zero =>
+        cases rhs with
+        | loc _ =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
       | succ _ =>
         cases rhs with
@@ -380,8 +394,10 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
         · simp [simplifyBin] at h
     | imm a =>
       cases a with
-      | zero => cases rhs with
-        | loc _ => cases h; simp [BinOp.eval, Operand.eval]
+      | zero =>
+        cases rhs with
+        | loc _ =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
       | succ _ =>
         cases rhs with
@@ -420,7 +436,8 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
         simp [BinOp.eval, Operand.eval]
       | imm b =>
         cases b with
-        | zero => cases h; simp [BinOp.eval, Operand.eval]
+        | zero =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | succ _ =>
           simp only [simplifyBin] at h
           split at h <;> try contradiction
@@ -429,8 +446,10 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
           simp [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes hm.1 hm.2]
     | imm a =>
       cases a with
-      | zero => cases rhs with
-        | loc _ => cases h; simp [BinOp.eval, Operand.eval]
+      | zero =>
+        cases rhs with
+        | loc _ =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
       | succ _ =>
         cases rhs with
@@ -442,7 +461,8 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
           simp [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes hm.1 hm.2]
         | imm b =>
           cases b with
-          | zero => cases h; simp [BinOp.eval, Operand.eval]
+          | zero =>
+            cases h; simp [BinOp.eval, Operand.eval]
           | succ _ =>
             simp only [simplifyBin] at h
             split at h
@@ -463,7 +483,8 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
         simp [BinOp.eval, Operand.eval]
       | imm b =>
         cases b with
-        | zero => cases h; simp [BinOp.eval, Operand.eval]
+        | zero =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | succ _ =>
           simp only [simplifyBin] at h
           split at h <;> try contradiction
@@ -473,8 +494,10 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
           exact bitvec_ofNat_allOnes_self width hm.1
     | imm a =>
       cases a with
-      | zero => cases rhs with
-        | loc _ => cases h; simp [BinOp.eval, Operand.eval]
+      | zero =>
+        cases rhs with
+        | loc _ =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
       | succ _ =>
         cases rhs with
@@ -487,7 +510,8 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
           exact bitvec_ofNat_allOnes_self width hm.1
         | imm b =>
           cases b with
-          | zero => cases h; simp [BinOp.eval, Operand.eval]
+          | zero =>
+            cases h; simp [BinOp.eval, Operand.eval]
           | succ _ =>
             simp only [simplifyBin] at h
             split at h
@@ -510,20 +534,23 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
         simp [BinOp.eval, Operand.eval]
       | imm b =>
         cases b with
-        | zero => cases h; simp [BinOp.eval, Operand.eval]
+        | zero =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | succ _ => simp [simplifyBin] at h
     | imm a =>
       cases a with
       | zero =>
         cases rhs with
-        | loc _ => cases h; simp [BinOp.eval, Operand.eval]
+        | loc _ =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
       | succ _ =>
         cases rhs with
         | loc _ => simp [simplifyBin] at h
         | imm b =>
           cases b with
-          | zero => cases h; simp [BinOp.eval, Operand.eval]
+          | zero =>
+            cases h; simp [BinOp.eval, Operand.eval]
           | succ _ =>
             simp only [simplifyBin] at h
             split at h <;> try contradiction
@@ -536,20 +563,23 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
       | loc _ => simp [simplifyBin] at h
       | imm b =>
         cases b with
-        | zero => cases h; simp [BinOp.eval, Operand.eval]
+        | zero =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | succ _ => simp [simplifyBin] at h
     | imm a =>
       cases a with
       | zero =>
         cases rhs with
-        | loc _ => cases h; simp [BinOp.eval, Operand.eval]
+        | loc _ =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
       | succ _ =>
         cases rhs with
         | loc _ => simp [simplifyBin] at h
         | imm b =>
           cases b with
-          | zero => cases h; simp [BinOp.eval, Operand.eval]
+          | zero =>
+            cases h; simp [BinOp.eval, Operand.eval]
           | succ _ => simp [simplifyBin] at h
   case sar =>
     cases lhs with
@@ -558,20 +588,23 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
       | loc _ => simp [simplifyBin] at h
       | imm b =>
         cases b with
-        | zero => cases h; simp [BinOp.eval, Operand.eval]
+        | zero =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | succ _ => simp [simplifyBin] at h
     | imm a =>
       cases a with
       | zero =>
         cases rhs with
-        | loc _ => cases h; simp [BinOp.eval, Operand.eval]
+        | loc _ =>
+          cases h; simp [BinOp.eval, Operand.eval]
         | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
       | succ _ =>
         cases rhs with
         | loc _ => simp [simplifyBin] at h
         | imm b =>
           cases b with
-          | zero => cases h; simp [BinOp.eval, Operand.eval]
+          | zero =>
+            cases h; simp [BinOp.eval, Operand.eval]
           | succ _ => simp [simplifyBin] at h
   case eq | ule | sle =>
     simp only [simplifyBin] at h
@@ -583,16 +616,17 @@ theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
     split at h <;> try contradiction
     cases h; rename_i heq; simp only [beq_iff_eq] at heq; rw [heq]
     simp [BinOp.eval, Operand.eval, BitVec.slt]
-  case rol32 => simp only [simplifyBin] at h; cases h
+  case rol32 =>
+    simp only [simplifyBin] at h; cases h
 
 private theorem step_emitMov {width : Nat} (setting : Setting Nat width)
     (code code' : List (Instr Nat)) (state : State Nat width) (known : Known)
     (hold : KnownHold state.vals known) (_hlabels : ∀ l, findLabel code' l = findLabel code l)
     {dst : Nat} {src : Operand Nat} (hget' : code'[state.pc]? = some (emitMov known dst src).1) :
     step setting code' state =
-      some (state.next (setVal state.vals dst (Operand.eval state.vals src))) ∧
-    KnownHold (setVal state.vals dst (Operand.eval state.vals src))
-      (emitMov known dst src).2 := by
+        some (state.next (setVal state.vals dst (Operand.eval state.vals src))) ∧
+      KnownHold (setVal state.vals dst (Operand.eval state.vals src))
+        (emitMov known dst src).2 := by
   simp only [emitMov] at hget' ⊢
   split
   · rename_i hsame
@@ -615,15 +649,16 @@ private theorem jumpLabel {width : Nat} {code : List (Instr Nat)} {state next : 
   cases hnext
   exact ⟨l, findLabel_get hfind⟩
 
-theorem step_stepInstr {width : Nat} (setting : Setting Nat width)
-    (code code' : List (Instr Nat)) (state : State Nat width) (known : Known)
-    (hold : KnownHold state.vals known) (hlabels : ∀ l, findLabel code' l = findLabel code l)
-    {instr : Instr Nat} (hget : code[state.pc]? = some instr)
+theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code code' : List (Instr Nat))
+    (state : State Nat width) (known : Known) (hold : KnownHold state.vals known)
+    (hlabels : ∀ l, findLabel code' l = findLabel code l) {instr : Instr Nat}
+    (hget : code[state.pc]? = some instr)
     (hget' : code'[state.pc]? = some (stepInstr width known instr).1) :
     step setting code' state = step setting code state ∧
-      ∀ next, step setting code state = some (.running next) →
-        (∃ l, code[next.pc]? = some (.label l)) ∨
-          (next.pc = state.pc + 1 ∧ KnownHold next.vals (stepInstr width known instr).2) := by
+      ∀ next,
+        step setting code state = some (.running next) →
+          (∃ l, code[next.pc]? = some (.label l)) ∨
+            (next.pc = state.pc + 1 ∧ KnownHold next.vals (stepInstr width known instr).2) := by
   cases instr with
   | tick _ =>
     simp only [stepInstr] at hget' ⊢
@@ -657,7 +692,8 @@ theorem step_stepInstr {width : Nat} (setting : Setting Nat width)
     simp only [stepInstr] at hget' ⊢
     refine ⟨by rw [step_frameAddr setting hget, step_frameAddr setting hget'], fun next h => ?_⟩
     rw [step_frameAddr setting hget] at h; cases h; exact .inr ⟨rfl, hold.kill dst _⟩
-  | load dst _ _ _ | loadIdx dst _ _ _ _ _ =>
+  | load dst _ _ _
+  | loadIdx dst _ _ _ _ _ =>
     simp only [stepInstr] at hget' ⊢
     first
     | rw [step_load setting hget, step_load setting hget']
@@ -665,7 +701,8 @@ theorem step_stepInstr {width : Nat} (setting : Setting Nat width)
     refine ⟨rfl, fun next hnext => ?_⟩
     obtain ⟨_, _, hnext⟩ := Option.map_eq_some_iff.mp hnext
     cases hnext; exact .inr ⟨rfl, hold.kill dst _⟩
-  | store _ _ _ _ | storeIdx _ _ _ _ _ _ =>
+  | store _ _ _ _
+  | storeIdx _ _ _ _ _ _ =>
     simp only [stepInstr] at hget' ⊢
     first
     | rw [step_store setting hget, step_store setting hget']
@@ -673,7 +710,8 @@ theorem step_stepInstr {width : Nat} (setting : Setting Nat width)
     refine ⟨rfl, fun next hnext => ?_⟩
     obtain ⟨_, _, hnext⟩ := Option.map_eq_some_iff.mp hnext
     cases hnext; exact .inr ⟨rfl, hold⟩
-  | call _ _ _ _ | syscall _ _ =>
+  | call _ _ _ _
+  | syscall _ _ =>
     simp only [stepInstr] at hget' ⊢
     first
     | rw [step_call setting hget, step_call setting hget']
@@ -686,7 +724,8 @@ theorem step_stepInstr {width : Nat} (setting : Setting Nat width)
     simp only [stepInstr] at hget' ⊢
     rw [step_jmp setting hget, step_jmp setting hget']
     exact ⟨by simp only [Lin.State.jump, hlabels l], fun _ h => .inl (jumpLabel h)⟩
-  | jnz _ l | jcmp _ _ _ l =>
+  | jnz _ l
+  | jcmp _ _ _ l =>
     simp only [stepInstr] at hget' ⊢
     first
     | rw [step_jnz setting hget, step_jnz setting hget']
@@ -712,15 +751,17 @@ private theorem stepInstr_active (width : Nat) (code : List (Instr Nat)) (pc : N
       stepInstr width (stateAt width [] code pc) instr := by
   cases instr <;> simp only [activeState, h] <;> rfl
 
-private theorem knownHold_active_next {width : Nat} (code : List (Instr Nat))
-    {pc : Nat} {instr : Instr Nat} (hget : code[pc]? = some instr) {next : State Nat width}
-    (hn : (∃ l, code[next.pc]? = some (.label l)) ∨
-      (next.pc = pc + 1 ∧
-        KnownHold next.vals (stepInstr width (stateAt width [] code pc) instr).2)) :
+private theorem knownHold_active_next {width : Nat} (code : List (Instr Nat)) {pc : Nat}
+    {instr : Instr Nat} (hget : code[pc]? = some instr) {next : State Nat width}
+    (hn :
+      (∃ l, code[next.pc]? = some (.label l)) ∨
+        (next.pc = pc + 1 ∧
+          KnownHold next.vals (stepInstr width (stateAt width [] code pc) instr).2)) :
     KnownHold next.vals (activeState width code next.pc) := by
   simp only [activeState]
-  have fallback : (∀ l, code[next.pc]? ≠ some (.label l)) →
-      KnownHold next.vals (stateAt width [] code next.pc) := fun hnl => by
+  have fallback :
+    (∀ l, code[next.pc]? ≠ some (.label l)) → KnownHold next.vals (stateAt width [] code next.pc) :=
+    fun hnl => by
     rcases hn with ⟨l, hl⟩ | ⟨hpc, hhold⟩
     · exact absurd hl (hnl l)
     · rwa [hpc, stateAt_succ width [] code pc instr hget]
@@ -734,8 +775,8 @@ private theorem knownHold_active_next {width : Nat} (code : List (Instr Nat))
 theorem runSteps_rewriteFrom {width : Nat} (setting : Setting Nat width) (code : List (Instr Nat)) :
     ∀ (steps : Nat) (state : State Nat width) (cfg : Config Nat width),
       KnownHold state.vals (activeState width code state.pc) →
-      runSteps setting code steps (.running state) = some cfg →
-      runSteps setting (rewriteFrom width [] code) steps (.running state) = some cfg
+        runSteps setting code steps (.running state) = some cfg →
+        runSteps setting (rewriteFrom width [] code) steps (.running state) = some cfg
   | 0, _, _, _, hrun => hrun
   | steps + 1, state, cfg, hold, hrun => by
     simp only [runSteps] at hrun ⊢
@@ -743,11 +784,13 @@ theorem runSteps_rewriteFrom {width : Nat} (setting : Setting Nat width) (code :
     | none => simp [step, hget] at hrun
     | some instr =>
       have hact := stepInstr_active width code state.pc hget
-      have hget' : (rewriteFrom width [] code)[state.pc]? =
+      have hget' :
+        (rewriteFrom width [] code)[state.pc]? =
           some (stepInstr width (activeState width code state.pc) instr).1 := by
         rw [rewriteFrom_get width [] code state.pc instr hget, hact]
-      obtain ⟨hs, hn⟩ := step_stepInstr setting code (rewriteFrom width [] code) state
-        (activeState width code state.pc) hold (rewriteFrom_findLabel width [] code) hget hget'
+      obtain ⟨hs, hn⟩ :=
+        step_stepInstr setting code (rewriteFrom width [] code) state
+          (activeState width code state.pc) hold (rewriteFrom_findLabel width [] code) hget hget'
       rw [hs]
       cases hst : step setting code state with
       | none => simp [hst] at hrun
@@ -756,8 +799,9 @@ theorem runSteps_rewriteFrom {width : Nat} (setting : Setting Nat width) (code :
         | returned _ => simpa [hst] using hrun
         | running next =>
           rw [hact] at hn
-          exact runSteps_rewriteFrom setting code steps next cfg
-            (knownHold_active_next code hget (hn next hst)) (by simpa [hst] using hrun)
+          exact
+            runSteps_rewriteFrom setting code steps next cfg
+              (knownHold_active_next code hget (hn next hst)) (by simpa [hst] using hrun)
 
 /-- **What a function returns, it returns after local peephole optimization.** -/
 theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
@@ -775,7 +819,9 @@ theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
   apply runSteps_rewriteFrom setting fn.code steps _ cfg _ hcfg
   have hinit : activeState width fn.code 0 = [] := by
     simp only [activeState]
-    cases fn.code with | nil => rfl | cons ins _ => cases ins <;> rfl
+    cases fn.code with
+    | nil => rfl
+    | cons ins _ => cases ins <;> rfl
   rw [hinit]
   exact fun _ hm => nomatch hm
 

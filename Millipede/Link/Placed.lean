@@ -40,38 +40,48 @@ assembled code has relocations that fit it. -/
 theorem placeObject_fn_of {L : LinkTarget} (proved : L.Facts)
     {assembled : List (String × Backend.AsmOut)} {externs : List String} {obj : Obj.Object}
     (ok : placeObject L.textLayout assembled externs = .ok obj)
-    (assembledOk : ∀ item ∈ assembled, ∃ instrs, L.assemble instrs = .ok item.2)
-    {name : String} {asm : Backend.AsmOut} (member : (name, asm) ∈ assembled) :
+    (assembledOk : ∀ item ∈ assembled, ∃ instrs, L.assemble instrs = .ok item.2) {name : String}
+    {asm : Backend.AsmOut} (member : (name, asm) ∈ assembled) :
     ∃ fn : PlacedFn, fn.name = name ∧ fn.asm = asm ∧ FnPlaced L.textLayout obj fn :=
-  Backend.placeObject_fn ok proved.fnAlign_pos (fun item itemMem reloc relocMem => by
-    obtain ⟨instrs, assembled⟩ := assembledOk item itemMem
-    exact (proved.relocs instrs _ assembled reloc relocMem).2) member
+  Backend.placeObject_fn ok proved.fnAlign_pos
+    (fun item itemMem reloc relocMem => by
+      obtain ⟨instrs, assembled⟩ := assembledOk item itemMem
+      exact (proved.relocs instrs _ assembled reloc relocMem).2)
+    member
 
 /-- The object of a module holds each of its functions, selected and assembled, as `FnPlaced`
 says. -/
 theorem emitModule_fn {L : LinkTarget} (proved : L.Facts) {mod : Lin.Module (Lin.Loc L.Reg)}
     {obj : Obj.Object} (emitted : L.toolchain.emit mod = .ok obj) {f : Lin.Fn (Lin.Loc L.Reg)}
     (member : f ∈ mod.fns) :
-    ∃ (instrs : List L.Instr) (asm : Backend.AsmOut), L.kit.select f = .ok instrs ∧
-      L.assemble instrs = .ok asm ∧
-      ∃ fn : PlacedFn, fn.name = f.name ∧ fn.asm = asm ∧ FnPlaced L.textLayout obj fn := by
-  simp only [Backend.emitModule, Bytes.bind_eq_ok,
-    Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and, exists_false, and_false, false_or] at emitted
+    ∃ (instrs : List L.Instr) (asm : Backend.AsmOut),
+      L.kit.select f = .ok instrs ∧
+        L.assemble instrs = .ok asm ∧
+        ∃ fn : PlacedFn, fn.name = f.name ∧ fn.asm = asm ∧ FnPlaced L.textLayout obj fn := by
+  simp only [Backend.emitModule, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
+    exists_false, and_false, false_or] at emitted
   obtain ⟨assembled, assembledOk, -, placed⟩ := emitted
   have each {g item}
-      (ok : (do let asm ← (do L.assemble (← L.kit.select g)); pure (g.name, asm) :
-        Except String (String × Backend.AsmOut)) = .ok item) :
-      ∃ instrs, L.kit.select g = .ok instrs ∧
-        L.assemble instrs = .ok item.2 ∧ item.1 = g.name := by
+    (ok :
+      (do
+          let asm ←
+            (do
+                L.assemble (← L.kit.select g));
+          pure (g.name, asm) : Except String (String × Backend.AsmOut)) =
+        .ok item) :
+    ∃ instrs, L.kit.select g = .ok instrs ∧ L.assemble instrs = .ok item.2 ∧ item.1 = g.name := by
     simp only [Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at ok
     obtain ⟨asm, ⟨instrs, selected, assembled⟩, rfl⟩ := ok
     exact ⟨instrs, selected, assembled, rfl⟩
   obtain ⟨item, itemMem, itemOk⟩ := mapM_ok_mem assembledOk f member
   obtain ⟨instrs, selected, assembled, named⟩ := each itemOk
-  obtain ⟨fn, fnName, fnAsm, fnPlaced⟩ := placeObject_fn_of proved placed (fun other otherMem =>
-    let ⟨_, _, gOk⟩ := mapM_ok_result assembledOk other otherMem
-    let ⟨instrs, _, assembled, _⟩ := each gOk
-    ⟨instrs, assembled⟩) (by simpa using itemMem)
+  obtain ⟨fn, fnName, fnAsm, fnPlaced⟩ :=
+    placeObject_fn_of proved placed
+      (fun other otherMem =>
+        let ⟨_, _, gOk⟩ := mapM_ok_result assembledOk other otherMem
+        let ⟨instrs, _, assembled, _⟩ := each gOk
+        ⟨instrs, assembled⟩)
+      (by simpa using itemMem)
   exact ⟨instrs, item.2, selected, assembled, fn, fnName.trans named, fnAsm, fnPlaced⟩
 
 /-- The field of a relative relocation written for an image moved by the load bias is the field
@@ -81,8 +91,10 @@ theorem relocField_shift {kind : Obj.RelocKind} (relative : kind ≠ .abs64) {bi
     (written : relocField { kind, target, place, addend } pi = .ok field) :
     relocField { kind, target := bias + target, place := bias + place, addend } piMoved =
       .ok field := by
-  have same : ((bias + target : Nat) : Int) + addend - ((bias + place : Nat) : Int) =
-      (target : Int) + addend - place := by push_cast; omega
+  have same :
+    ((bias + target : Nat) : Int) + addend - ((bias + place : Nat) : Int) =
+      (target : Int) + addend - place := by
+    push_cast; omega
   cases kind with
   | abs64 => exact absurd rfl relative
   | _ =>
@@ -97,10 +109,15 @@ give, moved by `shift`, when the fold's patch of each item is that of its fix mo
 theorem foldlM_patchAll {α β : Type} {step : List UInt8 → α → Option (List UInt8)}
     {source : α → Except String β} {fixOf : β → Except String Fix} {shift : Fix → Option Fix} :
     ∀ {items : List α} {middles : List β} {fixes : List Fix} (bytes : List UInt8),
-      (∀ item ∈ items, ∀ middle fix, source item = .ok middle → fixOf middle = .ok fix →
-        ∃ moved, shift fix = some moved ∧
-          ∀ bytes, step bytes item = some (patch bytes moved.offset moved.field)) →
-      items.mapM source = .ok middles → middles.mapM fixOf = .ok fixes →
+      (∀ item ∈ items,
+          ∀ middle fix,
+            source item = .ok middle →
+              fixOf middle = .ok fix →
+              ∃ moved,
+                shift fix = some moved ∧
+                  ∀ bytes, step bytes item = some (patch bytes moved.offset moved.field)) →
+        items.mapM source = .ok middles →
+        middles.mapM fixOf = .ok fixes →
         items.foldlM step bytes = some (patchAll bytes (fixes.filterMap shift))
   | [], _, _, _, _, sourced, fixed => by
     simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at sourced
@@ -115,8 +132,9 @@ theorem foldlM_patchAll {α β : Type} {step : List UInt8 → α → Option (Lis
     obtain ⟨fix, fixOk, _, fixRestOk, rfl⟩ := fixed
     obtain ⟨moved, shifted, patched⟩ := each item List.mem_cons_self middle fix middleOk fixOk
     simp only [List.foldlM_cons, patched, List.filterMap_cons, shifted, patchAll]
-    exact foldlM_patchAll _ (fun other member => each other (List.mem_cons_of_mem _ member))
-      restOk fixRestOk
+    exact
+      foldlM_patchAll _ (fun other member => each other (List.mem_cons_of_mem _ member)) restOk
+        fixRestOk
 
 /-! ## The code of a loaded image -/
 
@@ -145,8 +163,10 @@ structure LoadedLink where
   /-- no two mappings overlap -/
   disjoint : disjointRegions (loaded.mappings.map Mapping.region) = true
   /-- each mapping covers its bytes and ends at or below `2^47` -/
-  sized : ∀ mapping ∈ loaded.mappings, mapping.bytes.length ≤ mapping.region.size ∧
-    mapping.region.base + mapping.region.size ≤ 2 ^ 47
+  sized :
+    ∀ mapping ∈ loaded.mappings,
+      mapping.bytes.length ≤ mapping.region.size ∧
+        mapping.region.base + mapping.region.size ≤ 2 ^ 47
   /-- the load bias of a position independent image is a multiple of the page size -/
   biasAligned : image.positionIndependent = true → config.loadBias % Elf.pageSize = 0
 
@@ -155,7 +175,8 @@ namespace LoadedLink
 variable (l : LoadedLink)
 
 /-- The address the loader adds to every address of the image. -/
-def bias : Nat := if l.image.positionIndependent then l.config.loadBias else 0
+def bias : Nat :=
+  if l.image.positionIndependent then l.config.loadBias else 0
 
 /-- The bias is a multiple of the page size, because it is zero or the configuration's. -/
 theorem bias_aligned : l.bias % Elf.pageSize = 0 := by
@@ -185,8 +206,10 @@ theorem mem_textCode {seg : Segment} (segMem : seg ∈ l.image.segments) (text :
   exact ⟨seg, ⟨segMem, by simp [text]⟩, low, by omega, count, by omega, rfl⟩
 
 /-- The loader maps each segment of the image at the bias, over the background, and the stack. -/
-theorem loaded_eq : l.loaded = Loaded.ofSegments l.config
-    (l.image.segments.map (imageMapping l.bias)) (l.bias + l.image.entry) := by
+theorem loaded_eq :
+    l.loaded =
+      Loaded.ofSegments l.config (l.image.segments.map (imageMapping l.bias))
+        (l.bias + l.image.entry) := by
   obtain ⟨-, -, -, -, -, -, -, -, -, -, noImports⟩ := link_ok ⟨_, _, _, l.linked⟩
   rw [l.state, Loaded.ofImage_of_imports noImports]
   rfl
@@ -194,11 +217,13 @@ theorem loaded_eq : l.loaded = Loaded.ofSegments l.config
 /-- Where the loader maps a segment of the image: its mapping is one of the loaded state's, it
 covers the segment's bytes and ends at or below `2^47`, and memory holds the segment's bytes. -/
 theorem segment_mapped {seg : Segment} (segMem : seg ∈ l.image.segments) :
-    imageMapping l.bias seg ∈ l.loaded.mappings ∧ seg.bytes.length ≤ seg.memSize ∧
+    imageMapping l.bias seg ∈ l.loaded.mappings ∧
+      seg.bytes.length ≤ seg.memSize ∧
       l.bias + seg.vaddr + seg.memSize ≤ 2 ^ 47 ∧
-      ∀ {low count : Nat}, low + count ≤ seg.bytes.length →
-        l.loaded.memory.readBytes (l.bias + seg.vaddr + low) count =
-          (seg.bytes.drop low).take count := by
+      ∀ {low count : Nat},
+        low + count ≤ seg.bytes.length →
+          l.loaded.memory.readBytes (l.bias + seg.vaddr + low) count =
+            (seg.bytes.drop low).take count := by
   have mapped : imageMapping l.bias seg ∈ l.loaded.mappings := by
     rw [loaded_eq]
     exact List.mem_append_left _ (List.mem_map_of_mem segMem)
@@ -207,14 +232,18 @@ theorem segment_mapped {seg : Segment} (segMem : seg ∈ l.image.segments) :
   refine ⟨mapped, covers, below, fun {low count} inside => ?_⟩
   have disjoint := l.disjoint
   rw [loaded_eq] at disjoint ⊢
-  apply List.ext_getElem (by simp [Memory.readBytes]; omega)
+  apply
+    List.ext_getElem
+      (by
+        simp [Memory.readBytes]; omega)
   intro index _ lt
   simp only [List.length_take, List.length_drop] at lt
   simp only [Memory.readBytes, Loaded.ofSegments, List.getElem_map, List.getElem_range,
     List.getElem_take, List.getElem_drop]
-  rw [placeBytes_at disjoint (List.mem_map_of_mem segMem) (by
-    simp only [imageMapping, Region.contains, Bool.and_eq_true]
-    exact ⟨decide_eq_true (by omega), decide_eq_true (by omega)⟩)]
+  rw [placeBytes_at disjoint (List.mem_map_of_mem segMem)
+      (by
+        simp only [imageMapping, Region.contains, Bool.and_eq_true]
+        exact ⟨decide_eq_true (by omega), decide_eq_true (by omega)⟩)]
   simp only [imageMapping, List.getD_eq_getElem?_getD]
   rw [show l.bias + seg.vaddr + low + index - (l.bias + seg.vaddr) = low + index by omega,
     List.getElem?_eq_getElem (by omega)]
@@ -224,28 +253,33 @@ theorem segment_mapped {seg : Segment} (segMem : seg ∈ l.image.segments) :
 code, which memory holds at its address, the loader maps executable, and no mapping the machine
 may write overlaps, because the mappings are disjoint. -/
 theorem textCode_in {L : LinkTarget} {env : L.Env}
-    (executable : ∀ addr count, L.executable env addr count =
-      (List.range count).all fun i => l.loaded.executableRegions.any (·.contains (addr + i)))
-    (h64 : L.wordBits = 64) :
-    L.CodeIn env l.loaded.memory l.textCode := by
+    (executable :
+      ∀ addr count,
+        L.executable env addr count =
+          (List.range count).all fun i => l.loaded.executableRegions.any (·.contains (addr + i)))
+    (h64 : L.wordBits = 64) : L.CodeIn env l.loaded.memory l.textCode := by
   intro piece member
   simp only [textCode, List.mem_flatMap, List.mem_filter, List.mem_range, List.mem_map,
     beq_iff_eq] at member
   obtain ⟨seg, ⟨segMem, text⟩, low, lowLt, count, countLt, rfl⟩ := member
   obtain ⟨mapped, covers, below, reads⟩ := segment_mapped segMem
   have inside : low + count ≤ seg.bytes.length := by omega
-  have length : ((seg.bytes.drop low).take count).length = count := by simp; omega
+  have length : ((seg.bytes.drop low).take count).length = count := by
+    simp; omega
   -- every address of the piece is in the segment's mapping
-  have contains : ∀ i < count,
+  have contains :
+    ∀ i < count,
       (imageMapping l.bias seg).region.contains (l.bias + seg.vaddr + low + i) = true := by
     intro i lt
     simp only [imageMapping, Region.contains, Bool.and_eq_true]
     exact ⟨decide_eq_true (by omega), decide_eq_true (by omega)⟩
-  refine ⟨by rw [length]; exact reads inside, ?_, ?_, by
-    rw [h64]; simp only [List.length_take, List.length_drop]; omega⟩
+  refine
+    ⟨by
+      rw [length]; exact reads inside, ?_, ?_, by
+      rw [h64]; simp only [List.length_take, List.length_drop]; omega⟩
   · rw [executable]
-    simp only [Loaded.executableRegions, length, List.all_eq_true,
-      List.mem_range, List.any_eq_true, List.mem_map, List.mem_filter]
+    simp only [Loaded.executableRegions, length, List.all_eq_true, List.mem_range, List.any_eq_true,
+      List.mem_map, List.mem_filter]
     exact fun i lt => ⟨_, ⟨_, ⟨mapped, by simp [imageMapping, text]⟩, rfl⟩, contains i lt⟩
   · intro i lt
     rw [length] at lt
@@ -256,8 +290,10 @@ theorem textCode_in {L : LinkTarget} {env : L.Env}
     · simp only [Memory.writable, Loaded.ofSegments, List.all_eq_true, List.mem_range,
         List.any_eq_true, Bool.and_eq_true] at writes
       obtain ⟨region, regionMem, writable, inside⟩ := writes 0 (by omega)
-      have same := regions_eq disjoint regionMem (List.mem_map_of_mem (List.mem_append_left _
-        (List.mem_map_of_mem segMem))) inside (by simpa using contains i lt)
+      have same :=
+        regions_eq disjoint regionMem
+          (List.mem_map_of_mem (List.mem_append_left _ (List.mem_map_of_mem segMem))) inside
+          (by simpa using contains i lt)
       simp [same, imageMapping, text] at writable
 
 /-- Where the loaded image has a function: its symbol's address, a multiple of the functions'
@@ -270,8 +306,10 @@ structure FnAt (l : LoadedLink) (alignment : Nat) (fn : PlacedFn) (addr : Nat)
   /-- the address is a multiple of the alignment -/
   aligned : alignment ∣ addr
   /-- the bytes are the function's patched for a placement at the address with the image's symbols -/
-  patched : ∀ placement : Placement, placement.codeBase = addr →
-    placement.symbolAddr = l.symbolAddr → Backend.patchedBytes placement fn.asm = some bytes
+  patched :
+    ∀ placement : Placement,
+      placement.codeBase = addr →
+        placement.symbolAddr = l.symbolAddr → Backend.patchedBytes placement fn.asm = some bytes
   /-- the bytes are a piece of the image's code -/
   piece : ⟨addr, bytes⟩ ∈ l.textCode
 
@@ -285,10 +323,11 @@ part of the patched section is its bytes patched by its own fixes, by `window_pa
 field the linker writes is the one `patchedBytes` writes, because the bias moves the symbol and
 the field's place alike. The address is the bias, a multiple of the page size, plus the section's
 address, a multiple of its alignment by `placeRun_aligned`, plus the function's offset. -/
-theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : Obj.Object}
-    {fn : PlacedFn} (found : l.objects[position]? = some obj) (placed : FnPlaced layout obj fn)
-    (relocsOk : ∀ reloc ∈ fn.asm.relocs,
-      reloc.kind ≠ .abs64 ∧ reloc.offset + fieldWidth reloc.kind ≤ fn.asm.bytes.length)
+theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : Obj.Object} {fn : PlacedFn}
+    (found : l.objects[position]? = some obj) (placed : FnPlaced layout obj fn)
+    (relocsOk :
+      ∀ reloc ∈ fn.asm.relocs,
+        reloc.kind ≠ .abs64 ∧ reloc.offset + fieldWidth reloc.kind ≤ fn.asm.bytes.length)
     (positive : 0 < layout.fnAlign) (dividesPage : layout.fnAlign ∣ Elf.pageSize) :
     ∃ addr bytes, FnAt l layout.fnAlign fn addr bytes := by
   obtain ⟨text, sections, fnFits, fnBytes⟩ := placed.text
@@ -304,16 +343,20 @@ theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : Obj.Obje
   -- the section is the object's `.text`, in the run of code
   obtain ⟨checked, -⟩ := link_ok ⟨_, _, _, l.linked⟩
   obtain ⟨-, kindIs⟩ := layoutRuns_runPlaced checked run runMem
-  obtain ⟨obj', objFound, secAt⟩ := mem_sectionRefs
-    (List.mem_filter.mp (mem_placeRun ((layoutRuns_placed run runMem) ▸ inRun))).1
+  obtain ⟨obj', objFound, secAt⟩ :=
+    mem_sectionRefs (List.mem_filter.mp (mem_placeRun ((layoutRuns_placed run runMem) ▸ inRun))).1
   rw [secIs.1, found] at objFound
   cases objFound
   rw [secIs.2, sections] at secAt
   simp only [List.getElem?_cons_zero, Option.some.injEq] at secAt
   have isText : run.kind = .text := by rw [← kindIs sec inRun, ← secAt]
   -- the linker patches the section into a segment of code
-  obtain ⟨resolution, resolved, segment, segMem, segKind, segBelow, bytes, linked, segFits,
-    slice⟩ := link_section ⟨_, _, _, l.linked⟩ runMem (by rw [isText]; decide) inRun
+  obtain
+    ⟨resolution, resolved, segment, segMem, segKind, segBelow, bytes, linked, segFits, slice⟩ :=
+    link_section ⟨_, _, _, l.linked⟩ runMem
+      (by
+        rw [isText]; decide)
+      inRun
   rw [l.resolved] at resolved
   cases resolved
   have bytesLength := linkedSection_length linked
@@ -322,66 +365,86 @@ theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : Obj.Obje
   have job : (PatchContext.sectionPatch ⟨l.opts, l.objects, l.resolution⟩ sec).obj = obj := by
     simp [PatchContext.sectionPatch, secIs.1, found]
   simp only [sectionFixes, job] at fixesOk
-  rw [List.filter_eq_self.mpr (fun reloc member => by
-    simp [placed.inText reloc member, PatchContext.sectionPatch, secIs.2])] at fixesOk
+  rw [List.filter_eq_self.mpr
+      (fun reloc member => by
+        simp [placed.inText reloc member, PatchContext.sectionPatch, secIs.2])] at fixesOk
   obtain ⟨before, own, after, relocsIs, ownOk, outside⟩ := placed.relocs
   rw [relocsIs] at fixesOk
   obtain ⟨front, fixesAfter, frontOk, afterOk, rfl⟩ := mapM_append_ok fixesOk
   obtain ⟨fixesBefore, fixesOwn, beforeOk, ownFixesOk, rfl⟩ := mapM_append_ok frontOk
   -- each fix is at its relocation's offset, as wide as its field
-  have fixAt : ∀ reloc fix,
-      relocFix (PatchContext.sectionPatch ⟨l.opts, l.objects, l.resolution⟩ sec) reloc =
-        .ok fix →
-      fix.offset = reloc.offset ∧ fix.field.length = fieldWidth reloc.kind :=
+  have fixAt :
+    ∀ reloc fix,
+      relocFix (PatchContext.sectionPatch ⟨l.opts, l.objects, l.resolution⟩ sec) reloc = .ok fix →
+        fix.offset = reloc.offset ∧ fix.field.length = fieldWidth reloc.kind :=
     fun _ _ ok => ⟨(relocFix_ok ok).1, relocField_length (relocFix_ok ok).2⟩
   -- the function's own fixes lie inside it, and the others outside
-  have ownInside : ∀ fix ∈ fixesOwn, fn.offset ≤ fix.offset ∧
-      fix.offset + fix.field.length ≤ fn.offset + fn.asm.bytes.length := fun fix member => by
+  have ownInside :
+    ∀ fix ∈ fixesOwn,
+      fn.offset ≤ fix.offset ∧ fix.offset + fix.field.length ≤ fn.offset + fn.asm.bytes.length :=
+    fun fix member => by
     obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result ownFixesOk fix member
     obtain ⟨r, rMem, -, _, kind⟩ := Backend.fnRelocs_mem ownOk reloc relocMem
     obtain ⟨_, widthIs⟩ := fixAt reloc fix fixed
     have := (relocsOk r rMem).2
     rw [kind] at widthIs
     omega
-  have othersOutside : ∀ fix ∈ fixesBefore ++ fixesAfter,
-      (fix.offset + fix.field.length ≤ fn.offset ∨
-        fn.offset + fn.asm.bytes.length ≤ fix.offset) ∧ 0 < fix.field.length := by
+  have othersOutside :
+    ∀ fix ∈ fixesBefore ++ fixesAfter,
+      (fix.offset + fix.field.length ≤ fn.offset ∨ fn.offset + fn.asm.bytes.length ≤ fix.offset) ∧
+        0 < fix.field.length := by
     intro fix member
-    obtain ⟨reloc, relocMem, fixed⟩ : ∃ reloc ∈ before ++ after,
+    obtain ⟨reloc, relocMem, fixed⟩ :
+      ∃ reloc ∈ before ++ after,
         relocFix (PatchContext.sectionPatch ⟨l.opts, l.objects, l.resolution⟩ sec) reloc =
-          .ok fix := by
+          .ok fix :=
+      by
       rcases List.mem_append.mp member with h | h
       · obtain ⟨r, hm, hf⟩ := mapM_ok_result beforeOk fix h
         exact ⟨r, List.mem_append_left _ hm, hf⟩
       · obtain ⟨r, hm, hf⟩ := mapM_ok_result afterOk fix h
         exact ⟨r, List.mem_append_right _ hm, hf⟩
     obtain ⟨offsetIs, widthIs⟩ := fixAt reloc fix fixed
-    exact ⟨by rw [offsetIs, widthIs]; exact outside reloc relocMem,
-      by rw [widthIs]; cases reloc.kind <;> decide⟩
-  have outsideNone : ∀ {list : List Fix},
+    exact
+      ⟨by
+        rw [offsetIs, widthIs]; exact outside reloc relocMem, by
+        rw [widthIs]; cases reloc.kind <;> decide⟩
+  have outsideNone :
+    ∀ {list : List Fix},
       (∀ fix ∈ list, fix ∈ fixesBefore ++ fixesAfter) →
-      list.filterMap (Fix.shiftIn fn.offset fn.asm.bytes.length) = [] := fun sub =>
+        list.filterMap (Fix.shiftIn fn.offset fn.asm.bytes.length) = [] :=
+    fun sub =>
     List.filterMap_eq_nil_iff.mpr fun fix member => by
       obtain ⟨out, pos⟩ := othersOutside fix (sub fix member)
       simp only [Fix.shiftIn]
-      split <;> first | rfl | omega
-  have window : (bytes.drop fn.offset).take fn.asm.bytes.length =
+      split <;>
+        first
+        | rfl
+        | omega
+  have window :
+    (bytes.drop fn.offset).take fn.asm.bytes.length =
       patchAll fn.asm.bytes (fixesOwn.filterMap (Fix.shiftIn fn.offset fn.asm.bytes.length)) := by
-    rw [bytesIs, window_patchAll (fun fix member => by
-      simpa [PatchContext.sectionPatch, ← secAt] using fixesFit fix member) (fun fix member => by
-      simp only [List.mem_append] at member
-      rcases member with (h | h) | h
-      · exact Or.inr (othersOutside fix (List.mem_append_left _ h)).1
-      · exact Or.inl (ownInside fix h)
-      · exact Or.inr (othersOutside fix (List.mem_append_right _ h)).1), ← secAt, fnBytes]
-    simp only [List.filterMap_append,
-      outsideNone (fun _ => List.mem_append_left _),
+    rw [bytesIs,
+      window_patchAll
+        (fun fix member => by simpa [PatchContext.sectionPatch, ← secAt] using fixesFit fix member)
+        (fun fix member => by
+          simp only [List.mem_append] at member
+          rcases member with (h | h) | h
+          · exact Or.inr (othersOutside fix (List.mem_append_left _ h)).1
+          · exact Or.inl (ownInside fix h)
+          · exact Or.inr (othersOutside fix (List.mem_append_right _ h)).1),
+      ← secAt, fnBytes]
+    simp only [List.filterMap_append, outsideNone (fun _ => List.mem_append_left _),
       outsideNone (fun _ => List.mem_append_right _), List.nil_append, List.append_nil]
   -- the fold of `patchedBytes` writes the fields the function's own fixes hold
-  have patched : ∀ placement : Placement, placement.codeBase = l.bias + (sec.addr + fn.offset) →
-      placement.symbolAddr = l.symbolAddr → Backend.patchedBytes placement fn.asm =
-        some (patchAll fn.asm.bytes (fixesOwn.filterMap
-          (Fix.shiftIn fn.offset fn.asm.bytes.length))) := by
+  have patched :
+    ∀ placement : Placement,
+      placement.codeBase = l.bias + (sec.addr + fn.offset) →
+        placement.symbolAddr = l.symbolAddr →
+        Backend.patchedBytes placement fn.asm =
+          some
+            (patchAll fn.asm.bytes
+              (fixesOwn.filterMap (Fix.shiftIn fn.offset fn.asm.bytes.length))) := by
     intro placement codeBase symbols
     refine foldlM_patchAll _ ?_ ownOk ownFixesOk
     intro r rMem reloc fix sourced fixed
@@ -390,8 +453,9 @@ theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : Obj.Obje
       cases sourced
       obtain ⟨symLt, named, -⟩ := List.findIdx?_eq_some_iff_getElem.mp symIs
       simp only [beq_iff_eq] at named
-      obtain ⟨ex', ex'Found, ex'Addr, -⟩ := resolve_find l.resolved found
-        (List.getElem?_eq_getElem symLt) (placed.global _ (List.getElem_mem symLt))
+      obtain ⟨ex', ex'Found, ex'Addr, -⟩ :=
+        resolve_find l.resolved found (List.getElem?_eq_getElem symLt)
+          (placed.global _ (List.getElem_mem symLt))
       obtain ⟨offsetIs, written⟩ := relocFix_ok fixed
       obtain ⟨relative, fits⟩ := relocsOk r rMem
       simp only [SectionPatch.request, fieldRequest, PatchContext.sectionPatch, secIs.1,
@@ -404,35 +468,41 @@ theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : Obj.Obje
       intro bytes
       have target : placement.symbolAddr r.symbol = some (l.bias + ex'.addr) := by
         rw [symbols, symbolAddr, ← named, ex'Found]; rfl
-      have place : placement.codeBase + r.offset =
-          l.bias + (sec.addr + (fn.offset + r.offset)) := by rw [codeBase]; omega
+      have place :
+        placement.codeBase + r.offset = l.bias + (sec.addr + (fn.offset + r.offset)) := by
+        rw [codeBase]; omega
       have moved := relocField_shift (bias := l.bias) (piMoved := true) relative written
       simp only [target, Option.bind_some, Option.bind_eq_bind, place, moved, Except.toOption]
     · cases sourced
   -- memory holds the function's part of the segment at its symbol's address
   have length : bytes.length = text.length := by rw [bytesLength, ← secAt]
-  have inside : sec.addr - segment.vaddr + fn.offset + fn.asm.bytes.length ≤
-      segment.bytes.length := by omega
+  have inside :
+    sec.addr - segment.vaddr + fn.offset + fn.asm.bytes.length ≤ segment.bytes.length := by omega
   have piece := mem_textCode segMem (segKind.trans isText) inside
-  have bytesAt : (segment.bytes.drop (sec.addr - segment.vaddr + fn.offset)).take
-      fn.asm.bytes.length = (bytes.drop fn.offset).take fn.asm.bytes.length := by
-    rw [← slice, List.drop_take, List.take_take, List.drop_drop,
-      Nat.min_eq_left (by omega)]
-  rw [bytesAt, window, show l.bias + segment.vaddr + (sec.addr - segment.vaddr + fn.offset) =
-    l.bias + (sec.addr + fn.offset) by omega] at piece
+  have bytesAt :
+    (segment.bytes.drop (sec.addr - segment.vaddr + fn.offset)).take fn.asm.bytes.length =
+      (bytes.drop fn.offset).take fn.asm.bytes.length := by
+    rw [← slice, List.drop_take, List.take_take, List.drop_drop, Nat.min_eq_left (by omega)]
+  rw [bytesAt, window,
+    show
+      l.bias + segment.vaddr + (sec.addr - segment.vaddr + fn.offset) =
+        l.bias + (sec.addr + fn.offset)
+      by omega] at piece
   have sectionAligned : layout.fnAlign ∣ sec.addr := by
-    have := placeRun_aligned (layoutRuns_placed run runMem ▸ inRun) (by rw [← secAt]; exact positive)
+    have :=
+      placeRun_aligned (layoutRuns_placed run runMem ▸ inRun)
+        (by
+          rw [← secAt]; exact positive)
     rwa [← secAt] at this
   have symbolIs : l.symbolAddr fn.name = some (l.bias + (sec.addr + fn.offset)) := by
     simp only [symbolAddr, Option.map_eq_some_iff]
     exact ⟨ex, exFound, by rw [exIs]⟩
   refine ⟨_, _, symbolIs, ?_, patched, piece⟩
-  exact Nat.dvd_add (Nat.dvd_trans dividesPage (Nat.dvd_of_mod_eq_zero l.bias_aligned))
-    (Nat.dvd_add sectionAligned placed.aligned)
-
+  exact
+    Nat.dvd_add (Nat.dvd_trans dividesPage (Nat.dvd_of_mod_eq_zero l.bias_aligned))
+      (Nat.dvd_add sectionAligned placed.aligned)
 
 end LoadedLink
-
 
 /-! ## What the link of a Linux target gives -/
 
@@ -466,9 +536,11 @@ structure LinuxLinked (L : LinkTarget) (units : List CompiledUnit) (entry : Prog
   objects : built.objects = units.map (·.object) ++ [stub]
   /-- the linker gives the image from the units' objects and the reactor's, with the C functions
   given at their addresses -/
-  linked : Linker.link (units.map (·.object) ++ [stub])
-    ({ entry := "_start", machine := L.textLayout.machine, cSymbols := built.cSymbols } :
-      LinkOptions) = .ok built.image
+  linked :
+    Linker.link (units.map (·.object) ++ [stub])
+        ({ entry := "_start", machine := L.textLayout.machine, cSymbols := built.cSymbols } :
+          LinkOptions) =
+      .ok built.image
   /-- the image fits the fields of an executable -/
   fits : Elf.imageFits built.image = true
   /-- the executable is the image's -/
@@ -479,10 +551,17 @@ structure LinuxLinked (L : LinkTarget) (units : List CompiledUnit) (entry : Prog
   stackBound : ∀ bound, built.stackBound = some bound → bound = built.codeStack
   /-- a step bound is that of the reactor's instructions and the constant costs of `init` and
   `step`, rounded up, which bound their stacks -/
-  stepBound : ∀ bound, built.stepBound = some bound → init.bounded = true ∧ step.bounded = true ∧
-    init.cost.terms = [] ∧ step.cost.terms = [] ∧ bound = Driver.powerOfTwoAbove
-      (max ((L.stubSteps (entry.root.size L.width)).1 + init.cost.const)
-        ((L.stubSteps (entry.root.size L.width)).2 + step.cost.const))
+  stepBound :
+    ∀ bound,
+      built.stepBound = some bound →
+        init.bounded = true ∧
+          step.bounded = true ∧
+          init.cost.terms = [] ∧
+          step.cost.terms = [] ∧
+          bound =
+            Driver.powerOfTwoAbove
+              (max ((L.stubSteps (entry.root.size L.width)).1 + init.cost.const)
+                ((L.stubSteps (entry.root.size L.width)).2 + step.cost.const))
 
 /-- The link of units for a Linux target gives what `LinuxLinked` lists. -/
 theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : ProgramEntry}
@@ -496,16 +575,19 @@ theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : Pr
   simp only [pure, Except.pure, Except.ok.injEq] at built'
   subst built'
   -- each entry function is declared with the reactor's signature
-  have declOf : ∀ {sym : String} {decl : Core.Decl},
+  have declOf :
+    ∀ {sym : String} {decl : Core.Decl},
       (match Core.Decl.find? (CompiledUnit.exports units) sym with
-        | none => Except.error (toString "link: no unit declares " ++ toString sym)
-        | some decl =>
-          if decl.sig = entry.reactorSig ∧ decl.generic = none then Except.ok decl
-          else Except.error (toString "link: " ++ toString sym ++
-            toString " is generic or does not have the signature (&mut root) → Unit")) =
-        .ok decl →
-      Core.Decl.find? (CompiledUnit.exports units) sym = some decl ∧
-        decl.sig = entry.reactorSig ∧ decl.generic = none := by
+          | none => Except.error (toString "link: no unit declares " ++ toString sym)
+          | some decl =>
+            if decl.sig = entry.reactorSig ∧ decl.generic = none then Except.ok decl
+            else
+              Except.error
+                (toString "link: " ++ toString sym ++
+                  toString " is generic or does not have the signature (&mut root) → Unit")) =
+          .ok decl →
+        Core.Decl.find? (CompiledUnit.exports units) sym = some decl ∧
+          decl.sig = entry.reactorSig ∧ decl.generic = none := by
     intro sym decl ok
     split at ok
     · cases ok
@@ -520,12 +602,13 @@ theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : Pr
     Bytes.throw_eq_ok, false_and, exists_false, and_false, false_or, pure, Except.pure,
     Except.ok.injEq] at imageOk
   obtain ⟨image', linked, fits, rfl⟩ := imageOk
-  have stubOk' : L.toolchain.entryStub ⟨entry.init, entry.step, entry.root.size L.width⟩ = .ok stub := by
+  have stubOk' :
+    L.toolchain.entryStub ⟨entry.init, entry.step, entry.root.size L.width⟩ = .ok stub := by
     simpa only [LinkTarget.toolchain, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok,
       false_and, exists_false, and_false, false_or] using stubOk
-  refine ⟨⟨init, step, stub, initFound, stepFound, initSig, stepSig, initPlain, stepPlain, stubOk',
-    rfl, linked,
-    by simpa using fits, rfl, rfl, fun bound bounded => ?_, fun bound bounded => ?_⟩⟩
+  refine
+    ⟨⟨init, step, stub, initFound, stepFound, initSig, stepSig, initPlain, stepPlain, stubOk', rfl,
+        linked, by simpa using fits, rfl, rfl, fun bound bounded => ?_, fun bound bounded => ?_⟩⟩
   · simp only [Bool.and_eq_true] at bounded
     split at bounded <;> cases bounded
     rfl
@@ -566,7 +649,8 @@ structure ProgramBuilt (L : LinkTarget) (run : HeadlineRun) (steps : List Compil
   /-- its bytes are a piece of the program's code -/
   piece : ⟨placement.codeBase, bytes⟩ ∈ placement.code
   /-- its first instruction is the entry -/
-  start : Backend.SelTarget.codeAddr placement asm 0 L.wordBits = BitVec.ofNat L.wordBits run.loaded.entry
+  start :
+    Backend.SelTarget.codeAddr placement asm 0 L.wordBits = BitVec.ofNat L.wordBits run.loaded.entry
   /-- the reactor's placement sees the program's code -/
   code : placement.code = program.code
   /-- the reactor's calls reach the program's symbols -/
@@ -580,21 +664,30 @@ structure ProgramBuilt (L : LinkTarget) (run : HeadlineRun) (steps : List Compil
   cStack : ∀ sym, sym ∉ declaredSymbols run.units → program.symbolStack sym = Driver.cStack
   /-- `init` and `step` are placed functions of the program with the reactor's signature, whose
   stacks fit, with the reactor's frame, the stack region and the stack bound -/
-  entries : ∀ sym, sym = run.entry.init ∨ sym = run.entry.step →
-    (∃ step ∈ steps, ∃ f ∈ step.module.fns, f.name = sym ∧ f.params.isEmpty = true) ∧
-      (∃ addr, program.symbolAddr sym = some addr) ∧
-      program.sigs sym = some run.entry.reactorSig ∧
-      L.stubStack run.rootBytes + program.symbolStack sym ≤ run.config.stackSize ∧
-      ∀ bound, run.built.stackBound = some bound →
-        L.stubStack run.rootBytes + program.symbolStack sym ≤ bound
+  entries :
+    ∀ sym,
+      sym = run.entry.init ∨ sym = run.entry.step →
+        (∃ step ∈ steps, ∃ f ∈ step.module.fns, f.name = sym ∧ f.params.isEmpty = true) ∧
+          (∃ addr, program.symbolAddr sym = some addr) ∧
+          program.sigs sym = some run.entry.reactorSig ∧
+          L.stubStack run.rootBytes + program.symbolStack sym ≤ run.config.stackSize ∧
+          ∀ bound,
+            run.built.stackBound = some bound →
+              L.stubStack run.rootBytes + program.symbolStack sym ≤ bound
   /-- the reactor's instructions and those of `init` fit the step bound -/
-  initSteps : ∀ bound, run.built.stepBound = some bound →
-    ∃ cost, program.symbolCost run.entry.init = some cost ∧
-      (L.stubSteps run.rootBytes).1 + cost ≤ bound
+  initSteps :
+    ∀ bound,
+      run.built.stepBound = some bound →
+        ∃ cost,
+          program.symbolCost run.entry.init = some cost ∧
+            (L.stubSteps run.rootBytes).1 + cost ≤ bound
   /-- the reactor's instructions and those of `step` fit the step bound -/
-  stepSteps : ∀ bound, run.built.stepBound = some bound →
-    ∃ cost, program.symbolCost run.entry.step = some cost ∧
-      (L.stubSteps run.rootBytes).2 + cost ≤ bound
+  stepSteps :
+    ∀ bound,
+      run.built.stepBound = some bound →
+        ∃ cost,
+          program.symbolCost run.entry.step = some cost ∧
+            (L.stubSteps run.rootBytes).2 + cost ≤ bound
 
 /-! ## The program a run links -/
 
@@ -610,8 +703,9 @@ structure RunLink (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep
   /-- the linked objects are the C units', the units' and the reactor's -/
   objects : link.objects = (run.cUnits ++ run.units).map (·.object) ++ [linux.stub]
   /-- the link is asked for the reactor's entry on the target's machine -/
-  opts : link.opts =
-    { entry := "_start", machine := L.textLayout.machine, cSymbols := run.built.cSymbols }
+  opts :
+    link.opts =
+      { entry := "_start", machine := L.textLayout.machine, cSymbols := run.built.cSymbols }
   /-- the image is the build's -/
   image : link.image = run.built.image
   /-- the loader is configured as the run's -/
@@ -641,8 +735,8 @@ def program (link : RunLink L run steps) : ProgramCode L where
   env := run.env L
   code := link.link.textCode
   symbolAddr := link.link.symbolAddr
-  symbolStack sym := ((Core.Decl.find? (CompiledUnit.exports run.units) sym).map (·.stack)).getD
-    Driver.cStack
+  symbolStack sym :=
+    ((Core.Decl.find? (CompiledUnit.exports run.units) sym).map (·.stack)).getD Driver.cStack
   symbolCost sym := (Core.Decl.find? (CompiledUnit.exports run.units) sym).bind Core.Decl.bound
   symbolSized sym := (Core.Decl.find? (CompiledUnit.exports run.units) sym).bind (·.sizeCost)
   sigs sym := (Core.Decl.find? (CompiledUnit.exports run.units) sym).map (·.sig)
@@ -669,11 +763,12 @@ theorem symbolAddr_eq (link : RunLink L run steps) (sym : String) :
   rw [link.opts, link.objects, ← link.linux.objects] at resolved
   simp only [program, LoadedLink.symbolAddr, LoadedLink.bias, Build.cAddress, ObjectFormat.elf,
     symbolAddress, symbolExports, exportAddress, link.image, link.config]
-  rw [show Linker.imageLayout run.built.objects
-      { entry := L.toolchain.entrySymbol, cSymbols := run.built.cSymbols } =
-    Linker.imageLayout run.built.objects
-      { entry := "_start", machine := L.textLayout.machine, cSymbols := run.built.cSymbols }
-    from rfl]
+  rw [show
+      Linker.imageLayout run.built.objects
+          { entry := L.toolchain.entrySymbol, cSymbols := run.built.cSymbols } =
+        Linker.imageLayout run.built.objects
+          { entry := "_start", machine := L.textLayout.machine, cSymbols := run.built.cSymbols }
+      from rfl]
   have sameFind : (fun ex : Export => ex.name == sym) = fun ex => decide (ex.name = sym) := rfl
   cases found : List.find? (fun ex => decide (ex.name = sym)) link.link.resolution.exports <;>
     simp [LinkOptions.cExports] at resolved ⊢ <;>
@@ -684,8 +779,11 @@ variable {link : RunLink L run steps}
 /-- The program's code is placed in the loaded memory, on the run's machine. -/
 theorem codeIn (link : RunLink L run steps) (linked : run.CLinked L) :
     L.CodeIn (run.env L) run.loaded.memory link.program.code := by
-  have placed := link.link.textCode_in (L := L) (env := run.env L)
-    (by rw [link.loaded]; exact linked.executable) link.h64
+  have placed :=
+    link.link.textCode_in (L := L) (env := run.env L)
+      (by
+        rw [link.loaded]; exact linked.executable)
+      link.h64
   rw [link.loaded] at placed
   exact placed
 
@@ -693,22 +791,27 @@ theorem codeIn (link : RunLink L run steps) (linked : run.CLinked L) :
 theorem fn_code (proved : L.Facts) {index : Nat} {step : CompileStep}
     (found : steps[index]? = some step) {fn : PlacedFn}
     (placed : FnPlaced L.textLayout step.unit.object fn)
-    (relocsOk : ∀ reloc ∈ fn.asm.relocs,
-      reloc.kind ≠ .abs64 ∧ reloc.offset + fieldWidth reloc.kind ≤ fn.asm.bytes.length) :
-    ∃ addr bytes, link.program.symbolAddr fn.name = some addr ∧ L.codeAlign ∣ addr ∧
-      Backend.patchedBytes (link.program.placementAt addr) fn.asm = some bytes ∧
-      ⟨addr, bytes⟩ ∈ link.program.code := by
+    (relocsOk :
+      ∀ reloc ∈ fn.asm.relocs,
+        reloc.kind ≠ .abs64 ∧ reloc.offset + fieldWidth reloc.kind ≤ fn.asm.bytes.length) :
+    ∃ addr bytes,
+      link.program.symbolAddr fn.name = some addr ∧
+        L.codeAlign ∣ addr ∧
+        Backend.patchedBytes (link.program.placementAt addr) fn.asm = some bytes ∧
+        ⟨addr, bytes⟩ ∈ link.program.code := by
   have unitFound : (run.cUnits ++ run.units)[run.cUnits.length + index]? = some step.unit := by
     rw [List.getElem?_append_right (by omega), Nat.add_sub_cancel_left, link.compiles.units]
     simp [found]
   have objectFound : link.link.objects[run.cUnits.length + index]? = some step.unit.object := by
-    rw [link.objects, List.getElem?_append_left (by
-      simpa using (List.getElem?_eq_some_iff.mp unitFound).1), List.getElem?_map, unitFound]
+    rw [link.objects,
+      List.getElem?_append_left (by simpa using (List.getElem?_eq_some_iff.mp unitFound).1),
+      List.getElem?_map, unitFound]
     rfl
   obtain ⟨addr, bytes, here⟩ :=
     link.link.fn_placed objectFound placed relocsOk proved.fnAlign_pos proved.fnAlign_dvd_page
-  exact ⟨addr, bytes, here.symbol, Nat.dvd_trans proved.codeAlign_dvd here.aligned,
-    here.patched _ rfl rfl, here.piece⟩
+  exact
+    ⟨addr, bytes, here.symbol, Nat.dvd_trans proved.codeAlign_dvd here.aligned,
+      here.patched _ rfl rfl, here.piece⟩
 
 /-- **The link places each module as `UnitPlaced` says**: each function of its object at its
 symbol's address by `fn_placed`, where no C entry sits, because the function's symbol is one the
@@ -719,8 +822,9 @@ theorem unitPlaced (proved : L.Facts) (linked : run.CLinked L) {index : Nat} {st
   have after := link.compiles.compile index step found
   have stepUnit : step.unit ∈ run.units := by
     rw [link.compiles.units]; exact List.mem_map_of_mem (List.mem_of_getElem? found)
-  refine ⟨fun parts partsOk allocated member => ?_, fun decl member => ?_,
-    by rw [show link.program.env = run.env L from rfl, linked.syscalls]⟩
+  refine
+    ⟨fun parts partsOk allocated member => ?_, fun decl member => ?_, by
+      rw [show link.program.env = run.env L from rfl, linked.syscalls]⟩
   · obtain ⟨parts', stepFacts⟩ := after.compiles.facts
     have partsOk' := stepFacts.partsOk
     rw [partsOk] at partsOk'
@@ -739,17 +843,22 @@ theorem unitPlaced (proved : L.Facts) (linked : run.CLinked L) {index : Nat} {st
       exact List.mem_map_of_mem (List.mem_flatMap.mpr ⟨step.unit, stepUnit, declMember⟩)
     have below : addr < 2 ^ L.wordBits :=
       Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (link.codeIn linked _ piece).noWrap
-    have noC := linked.apart _ declared addr (by rw [← link.symbolAddr_eq]; exact symbolIs) below
-    exact ⟨addr, named ▸ symbolIs, noC, instrs, fn.asm, bytes, selected,
-      assembled, Nat.mod_eq_zero_of_dvd aligned,
-      (proved.patch_eq instrs _ _ assembled).trans patched, piece⟩
+    have noC :=
+      linked.apart _ declared addr
+        (by
+          rw [← link.symbolAddr_eq]; exact symbolIs)
+        below
+    exact
+      ⟨addr, named ▸ symbolIs, noC, instrs, fn.asm, bytes, selected, assembled,
+        Nat.mod_eq_zero_of_dvd aligned, (proved.patch_eq instrs _ _ assembled).trans patched, piece⟩
   · have exported : decl ∈ CompiledUnit.exports run.units := by
       rcases List.mem_append.mp member with own | imported
       · exact List.mem_flatMap.mpr ⟨step.unit, stepUnit, own⟩
       · obtain ⟨unit, unitMem, declMem⟩ := List.mem_flatMap.mp (after.imports decl imported)
         rw [link.compiles.units]
-        exact List.mem_flatMap.mpr
-          ⟨unit, ((List.take_sublist index steps).map _).subset unitMem, declMem⟩
+        exact
+          List.mem_flatMap.mpr
+            ⟨unit, ((List.take_sublist index steps).map _).subset unitMem, declMem⟩
     simp [program, link.find_decl exported]
 
 /-- A symbol a unit declares of a function that is not generic names a function of a compile's
@@ -773,8 +882,9 @@ theorem decl_placed (proved : L.Facts) (linked : run.CLinked L) {decl : Core.Dec
   -- the compile gives the function code, which the program places
   obtain ⟨compiled, -, -, compiledOk, -⟩ := stepFacts.declared position f fFound concrete
   have allocated := (Driver.compiledFn_facts compiledOk).allocated
-  obtain ⟨addr, symbolIs, -⟩ := (link.unitPlaced proved linked found).code parts stepFacts.partsOk
-    compiled.allocated (List.mem_of_find?_eq_some allocated)
+  obtain ⟨addr, symbolIs, -⟩ :=
+    (link.unitPlaced proved linked found).code parts stepFacts.partsOk compiled.allocated
+      (List.mem_of_find?_eq_some allocated)
   have sameName := List.find?_some allocated
   simp only [decide_eq_true_eq] at sameName
   rw [sameName, fName] at symbolIs
@@ -797,36 +907,44 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
     link_ok ⟨_, _, _, linux.linked⟩
   have loads := assumptions.loads
   rw [linux.executable] at loads
-  have formatLinked : (ObjectFormat.elf L.textLayout.machine).link
-      ((run.cUnits ++ run.units).map (·.object) ++ [linux.stub])
-        { entry := "_start", cSymbols := run.built.cSymbols } = .ok run.built.image := by
+  have formatLinked :
+    (ObjectFormat.elf L.textLayout.machine).link
+        ((run.cUnits ++ run.units).map (·.object) ++ [linux.stub])
+        { entry := "_start", cSymbols := run.built.cSymbols } =
+      .ok run.built.image := by
     simp only [ObjectFormat.elf, bind, Except.bind]
-    rw [show ({ ({ entry := "_start", cSymbols := run.built.cSymbols } : LinkOptions) with
-        machine := L.textLayout.machine } : LinkOptions) =
-      { entry := "_start", machine := L.textLayout.machine, cSymbols := run.built.cSymbols }
-      from rfl, linux.linked]
+    rw [show
+        ({ ({ entry := "_start", cSymbols := run.built.cSymbols } : LinkOptions) with
+              machine := L.textLayout.machine } :
+            LinkOptions) =
+          { entry := "_start", machine := L.textLayout.machine, cSymbols := run.built.cSymbols }
+        from rfl,
+      linux.linked]
     simp [linux.fits, pure, Except.pure]
-  have state := (ObjectFormat.elf_verified L.textLayout.machine).loadLinked _ _ _ formatLinked _ _ loads
+  have state :=
+    (ObjectFormat.elf_verified L.textLayout.machine).loadLinked _ _ _ formatLinked _ _ loads
   obtain ⟨disjoint, sized⟩ := Elf.load_mappings (machine := L.textLayout.machine) loads
   let link : RunLink L run steps :=
-    { link := { objects := _, opts := _, image := run.built.image, resolution, config := run.config,
-                loaded := run.loaded, linked := linux.linked, resolved, state, disjoint, sized,
-                biasAligned := Elf.load_bias_aligned loads }
+    { link :=
+        { objects := _, opts := _, image := run.built.image, resolution, config := run.config,
+          loaded := run.loaded, linked := linux.linked, resolved, state, disjoint, sized,
+          biasAligned := Elf.load_bias_aligned loads }
       linux, objects := rfl, opts := rfl, image := rfl, config := rfl, loaded := rfl, compiles,
       distinct := (linkUnits_symbols assumptions.links).1, cDeclare := assumptions.cDeclare,
       hbits := L.width_bits proved.wordBits_eq, h64 }
   have exports := link.exports_eq
   -- the reactor's object holds its code, which the link places at the entry symbol
   have stubOk := linux.stubOk
-  simp only [Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
-    exists_false, and_false, false_or] at stubOk
+  simp only [Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and, exists_false,
+    and_false, false_or] at stubOk
   obtain ⟨-, asm, assembled, placedOk⟩ := stubOk
   obtain ⟨fn, named, rfl, placed⟩ :=
     placeObject_fn_of proved placedOk (by simpa using ⟨_, assembled⟩) List.mem_cons_self
   have stubFound : link.link.objects[(run.cUnits ++ run.units).length]? = some linux.stub := by
     simp [link]
-  obtain ⟨addr, bytes, here⟩ := link.link.fn_placed stubFound placed (proved.relocs _ _ assembled)
-    proved.fnAlign_pos proved.fnAlign_dvd_page
+  obtain ⟨addr, bytes, here⟩ :=
+    link.link.fn_placed stubFound placed (proved.relocs _ _ assembled) proved.fnAlign_pos
+      proved.fnAlign_dvd_page
   have symbolIs := here.symbol
   simp only [LoadedLink.symbolAddr, named, Option.map_eq_some_iff] at symbolIs
   obtain ⟨start', startFound', rfl⟩ := symbolIs
@@ -840,31 +958,34 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
   have stepFound := linux.stepFound
   rw [exports] at initFound stepFound
   have hw : L.width = .w64 := by simp [LinkTarget.width, h64]
-  refine ⟨{ program := link.program, env := rfl, core := rfl,
-            units := fun step member =>
-              link.unitPlaced proved linked (List.getElem?_of_mem member).choose_spec,
-            placement := link.program.placementAt (link.link.bias + start.addr), asm := fn.asm,
-            bytes, assembled := hw ▸ assembled,
-            aligned := Nat.mod_eq_zero_of_dvd (Nat.dvd_trans proved.codeAlign_dvd aligned),
-            patched := (proved.patch_eq _ _ _ (hw ▸ assembled)).trans (here.patched _ rfl rfl),
-            piece := here.piece,
-            start := by
-              simp only [Backend.SelTarget.codeAddr, proved.offset_zero _ _ (hw ▸ assembled), Nat.add_zero,
-                entryAt]
-            code := rfl, symbols := rfl, codeIn := link.codeIn linked,
-            addrs := link.symbolAddr_eq, cStack := fun sym absent => ?_,
-            entries := ?_, initSteps := ?_, stepSteps := ?_ }⟩
+  refine
+    ⟨{  program := link.program, env := rfl, core := rfl,
+        units := fun step member =>
+          link.unitPlaced proved linked (List.getElem?_of_mem member).choose_spec,
+        placement := link.program.placementAt (link.link.bias + start.addr), asm := fn.asm, bytes,
+        assembled := hw ▸ assembled,
+        aligned := Nat.mod_eq_zero_of_dvd (Nat.dvd_trans proved.codeAlign_dvd aligned),
+        patched := (proved.patch_eq _ _ _ (hw ▸ assembled)).trans (here.patched _ rfl rfl),
+        piece := here.piece,
+        start := by
+          simp only [Backend.SelTarget.codeAddr, proved.offset_zero _ _ (hw ▸ assembled),
+            Nat.add_zero, entryAt]
+        code := rfl, symbols := rfl, codeIn := link.codeIn linked, addrs := link.symbolAddr_eq,
+        cStack := fun sym absent => ?_, entries := ?_, initSteps := ?_, stepSteps := ?_ }⟩
   · -- no declaration names a symbol no unit declares
     have none : Core.Decl.find? (CompiledUnit.exports run.units) sym = none :=
-      List.find?_eq_none.mpr fun decl member named => absent <| by
-        rw [← show decl.name = sym by simpa using named]
-        exact List.mem_map_of_mem (f := Core.Decl.name) member
+      List.find?_eq_none.mpr fun decl member named =>
+        absent <| by
+          rw [← show decl.name = sym by simpa using named]
+          exact List.mem_map_of_mem (f := Core.Decl.name) member
     simp [RunLink.program, none]
   · intro sym isEntry
-    obtain ⟨decl, found, sig, stackLe, plain⟩ : ∃ decl,
+    obtain ⟨decl, found, sig, stackLe, plain⟩ :
+      ∃ decl,
         Core.Decl.find? (CompiledUnit.exports run.units) sym = some decl ∧
-          decl.sig = run.entry.reactorSig ∧ decl.stack ≤ max linux.init.stack linux.step.stack ∧
-          decl.generic = none := by
+          decl.sig = run.entry.reactorSig ∧
+          decl.stack ≤ max linux.init.stack linux.step.stack ∧ decl.generic = none :=
+      by
       rcases isEntry with rfl | rfl
       · exact ⟨_, initFound, linux.initSig, Nat.le_max_left _ _, linux.initPlain⟩
       · exact ⟨_, stepFound, linux.stepSig, Nat.le_max_right _ _, linux.stepPlain⟩
@@ -875,8 +996,9 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
     have codeStack := linux.codeStack
     have fits := assumptions.stackFits
     simp only [RunLink.program, found, Option.map_some, Option.getD_some]
-    refine ⟨fnIn, addrIn, by rw [sig], by simp only [HeadlineRun.rootBytes, ← hw]; omega,
-      fun bound isBound => ?_⟩
+    refine
+      ⟨fnIn, addrIn, by rw [sig], by
+        simp only [HeadlineRun.rootBytes, ← hw]; omega, fun bound isBound => ?_⟩
     rw [linux.stackBound bound isBound, codeStack]
     simp only [HeadlineRun.rootBytes, ← hw]
     omega
@@ -884,15 +1006,20 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
     intro bound isBound
     have hw : L.width = .w64 := by simp [LinkTarget.width, h64]
     obtain ⟨initBounded, stepBounded, initConst, stepConst, rfl⟩ := linux.stepBound bound isBound
-    have := le_powerOfTwoAbove
-      (max ((L.stubSteps (run.entry.root.size L.width)).1 + linux.init.cost.const)
-        ((L.stubSteps (run.entry.root.size L.width)).2 + linux.step.cost.const))
+    have :=
+      le_powerOfTwoAbove
+        (max ((L.stubSteps (run.entry.root.size L.width)).1 + linux.init.cost.const)
+          ((L.stubSteps (run.entry.root.size L.width)).2 + linux.step.cost.const))
     first
-    | exact ⟨linux.init.cost.const,
-        by simp [RunLink.program, initFound, Core.Decl.bound, initBounded, initConst],
-        by simp only [HeadlineRun.rootBytes, ← hw]; omega⟩
-    | exact ⟨linux.step.cost.const,
-        by simp [RunLink.program, stepFound, Core.Decl.bound, stepBounded, stepConst],
-        by simp only [HeadlineRun.rootBytes, ← hw]; omega⟩
+    |
+      exact
+        ⟨linux.init.cost.const, by
+          simp [RunLink.program, initFound, Core.Decl.bound, initBounded, initConst], by
+          simp only [HeadlineRun.rootBytes, ← hw]; omega⟩
+    |
+      exact
+        ⟨linux.step.cost.const, by
+          simp [RunLink.program, stepFound, Core.Decl.bound, stepBounded, stepConst], by
+          simp only [HeadlineRun.rootBytes, ← hw]; omega⟩
 
 end Millipede.Link

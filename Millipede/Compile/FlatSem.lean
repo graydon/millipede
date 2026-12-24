@@ -48,8 +48,7 @@ def Frame.set {width : Nat} (frame : Frame width) (n : Nat) (value : Word width)
   { frame with slots := fun k => if k = n then value else frame.slots k }
 
 /-- Set the named slots to the values of a list, pairwise, the first pair first. -/
-def Frame.setAll {width : Nat} (frame : Frame width) :
-    List Nat → List (Word width) → Frame width
+def Frame.setAll {width : Nat} (frame : Frame width) : List Nat → List (Word width) → Frame width
   | n :: ns, v :: vs => (frame.set n v).setAll ns vs
   | _, _ => frame
 
@@ -86,8 +85,9 @@ def finishCall {width : Nat} (st : State width) (dsts : List Nat) :
   | none => .stuck
   | some out =>
     if out.results.length = dsts.length then
-      .normal { st with frame := st.frame.setAll dsts out.results, mem := out.mem,
-                        world := out.world }
+      .normal
+        { st with
+          frame := st.frame.setAll dsts out.results, mem := out.mem, world := out.world }
     else .stuck
 
 /-- Run one statement that has no substatements. -/
@@ -103,7 +103,8 @@ def execSimple {width : Nat} (ctx : Ctx width) (st : State width) : Stmt → Out
     | none => .stuck
     | some value => .normal { st with frame := st.frame.set dst value }
   | .store accessWidth addr offset src =>
-    match storeWord st.mem accessWidth.bytes (effectiveAddr (addr.eval st.frame) offset)
+    match
+      storeWord st.mem accessWidth.bytes (effectiveAddr (addr.eval st.frame) offset)
         (src.eval st.frame) with
     | none => .stuck
     | some mem' => .normal { st with mem := mem' }
@@ -127,8 +128,7 @@ def exec {width : Nat} (ctx : Ctx width) : Nat → Stmt → State width → Outc
     | .normal st' => exec ctx fuel second st'
     | other => other
   | fuel + 1, .ite cond thenBranch elseBranch, st =>
-    if cond.eval st.frame = 0 then exec ctx fuel elseBranch st
-    else exec ctx fuel thenBranch st
+    if cond.eval st.frame = 0 then exec ctx fuel elseBranch st else exec ctx fuel thenBranch st
   | fuel + 1, .block body, st =>
     match exec ctx fuel body st with
     | .branch 0 st' => .normal st'
@@ -164,27 +164,35 @@ region at `dataAddr` from entry to return. The run is stuck when a region of `me
 block, on a wrong number of words, a branch out of the body, or a missing result at its end. -/
 def Fn.run {width : Nat} (ctx : Ctx width) (fn : Fn) (fuel dataAddr : Nat) (world : World)
     (args : List (Word width)) (mem : Memory) : RunResult width :=
-  if args.length ≠ fn.params then .stuck else
-  match enterFrame mem dataAddr fn.dataBytes with
-  | none => .stuck
-  | some entryMem =>
-  let st : State width := { frame := Frame.entry args dataAddr, mem := entryMem, world, cost := 0 }
-  match exec ctx fuel fn.body st with
-  | .ret vals st' =>
-    if vals.length = fn.results then
-      .returned { outcome := { results := vals, mem := leaveFrame st'.mem dataAddr fn.dataBytes,
-                               world := st'.world },
-                  cost := st'.cost }
-    else .stuck
-  | .normal st' =>
-    if fn.results = 0 then
-      .returned { outcome := { results := [], mem := leaveFrame st'.mem dataAddr fn.dataBytes,
-                               world := st'.world },
-                  cost := st'.cost }
-    else .stuck
-  | .branch _ _ => .stuck
-  | .stuck => .stuck
-  | .outOfFuel => .outOfFuel
+  if args.length ≠ fn.params then .stuck
+  else
+    match enterFrame mem dataAddr fn.dataBytes with
+    | none => .stuck
+    | some entryMem =>
+      let st : State width :=
+        { frame := Frame.entry args dataAddr, mem := entryMem, world, cost := 0 }
+      match exec ctx fuel fn.body st with
+      | .ret vals st' =>
+        if vals.length = fn.results then
+          .returned
+            {
+              outcome :=
+                { results := vals, mem := leaveFrame st'.mem dataAddr fn.dataBytes,
+                  world := st'.world },
+              cost := st'.cost }
+        else .stuck
+      | .normal st' =>
+        if fn.results = 0 then
+          .returned
+            {
+              outcome :=
+                { results := [], mem := leaveFrame st'.mem dataAddr fn.dataBytes,
+                  world := st'.world },
+              cost := st'.cost }
+        else .stuck
+      | .branch _ _ => .stuck
+      | .stuck => .stuck
+      | .outOfFuel => .outOfFuel
 
 /-- Running a statement with more fuel gives the same outcome, unless the fuel ran out. The proof
 is by induction on the fuel, with one case for each statement that recurses. -/
@@ -196,12 +204,24 @@ theorem exec_fuel_succ {width : Nat} (ctx : Ctx width) (fuel : Nat) (s : Stmt) (
     cases s with
     | ite c t e =>
       simp only [exec] at h ⊢
-      split at h <;> split <;> first | contradiction | exact ih _ st h
-    | block body => simp only [exec] at h ⊢; rw [ih body st fun hc => by simp [hc] at h]
-    | seq first _ | loop first =>
+      split at h <;> split <;>
+        first
+        | contradiction
+        | exact ih _ st h
+    | block body =>
+      simp only [exec] at h ⊢; rw [ih body st fun hc => by simp [hc] at h]
+    | seq first _
+    | loop first =>
       simp only [exec] at h ⊢
       rw [ih first st fun hc => by simp [hc] at h]
-      split <;> first | rfl | exact ih _ _ (by simp [‹_›] at h; exact h)
+      split <;>
+        first
+        | rfl
+        |
+          exact
+            ih _ _
+              (by
+                simp [‹_›] at h; exact h)
     | _ => rfl
 
 /-- Running a statement with any more fuel gives the same outcome, unless the fuel ran out. -/
@@ -210,6 +230,11 @@ theorem exec_fuel_mono {width : Nat} (ctx : Ctx width) (fuel extra : Nat) (s : S
     exec ctx (fuel + extra) s st = exec ctx fuel s st := by
   induction extra with
   | zero => rfl
-  | succ k ih => rw [← Nat.add_assoc, exec_fuel_succ ctx (fuel + k) s st (by rw [ih]; exact h), ih]
+  | succ k ih =>
+    rw [← Nat.add_assoc,
+      exec_fuel_succ ctx (fuel + k) s st
+        (by
+          rw [ih]; exact h),
+      ih]
 
 end Millipede.Flat

@@ -49,11 +49,13 @@ structure Event where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The world records the events of a run so far, oldest first. -/
-abbrev World := List Event
+abbrev World :=
+  List Event
 
 /-- An oracle answers every extern call, given the events that came before it. Every theorem
 holds for every oracle. -/
-abbrev Oracle := World → ExternCall → ExternAnswer
+abbrev Oracle :=
+  World → ExternCall → ExternAnswer
 
 /-- The outcome of one extern call: the oracle's answer and the world after the call. -/
 structure ExternOutcome where

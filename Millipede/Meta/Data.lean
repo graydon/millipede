@@ -41,21 +41,38 @@ class Linear (α : Type) : Prop
 /-- The old value of a place that `let x := replace p e` binds to `x`, putting `e` in its place,
 which is how a body takes a linear value out of a structure or a reference. `mp def` recognises a
 call of this function on the right of a `let`. -/
-def replace {α : Type} (old _new : α) : α := old
+def replace {α : Type} (old _new : α) : α :=
+  old
 
-instance : Data UInt64 := ⟨.u64, fun x => .u64 x.toNat⟩
-instance : Data UInt8 := ⟨.u8, fun x => .u8 x.toNat⟩
-instance : Data Bool := ⟨.bool, fun b => .bool b⟩
-instance : Data usize := ⟨.usize, fun n => .usize n⟩
+instance : Data UInt64 :=
+  ⟨.u64, fun x => .u64 x.toNat⟩
+
+instance : Data UInt8 :=
+  ⟨.u8, fun x => .u8 x.toNat⟩
+
+instance : Data Bool :=
+  ⟨.bool, fun b => .bool b⟩
+
+instance : Data usize :=
+  ⟨.usize, fun n => .usize n⟩
+
 /-- An `Int64` is held as its two's-complement pattern. -/
-instance : Data Int64 := ⟨.i64, fun x => .i64 x.toBitVec.toNat⟩
-instance : Data UInt32 := ⟨.u32, fun x => .scalar .u32 x.toNat⟩
+instance : Data Int64 :=
+  ⟨.i64, fun x => .i64 x.toBitVec.toNat⟩
+
+instance : Data UInt32 :=
+  ⟨.u32, fun x => .scalar .u32 x.toNat⟩
+
 /-- An `Int32` is held as its two's-complement pattern. -/
-instance : Data Int32 := ⟨.i32, fun x => .scalar .i32 x.toBitVec.toNat⟩
-instance : Data Unit := ⟨.unit, fun _ => .unit⟩
+instance : Data Int32 :=
+  ⟨.i32, fun x => .scalar .i32 x.toBitVec.toNat⟩
+
+instance : Data Unit :=
+  ⟨.unit, fun _ => .unit⟩
 
 /-- `Empty` has no values; it is the type of what a loop without `return` returns. -/
-instance : Data Empty := ⟨.unit, fun e => nomatch e⟩
+instance : Data Empty :=
+  ⟨.unit, fun e => nomatch e⟩
 
 instance {α : Type} {n : Nat} [Data α] : Data (Arr α n) :=
   ⟨.arr (Data.ty α) n, fun a => .agg (a.toList.map Data.toVal)⟩
@@ -69,22 +86,57 @@ instance {ε α : Type} [Data ε] [Data α] : Data (Result ε α) where
 instance {α β : Type} [Data α] [Data β] : Data (α × β) :=
   ⟨Core.Ty.pair (Data.ty α) (Data.ty β), fun p => .agg [Data.toVal p.1, Data.toVal p.2]⟩
 
-@[simp] theorem Data.toVal_u64 (x : UInt64) : Data.toVal x = .u64 x.toNat := (rfl)
-@[simp] theorem Data.toVal_u8 (x : UInt8) : Data.toVal x = .u8 x.toNat := (rfl)
-@[simp] theorem Data.toVal_bool (b : Bool) : Data.toVal b = .bool b := (rfl)
-@[simp] theorem Data.toVal_usize (n : usize) : Data.toVal n = .usize n := (rfl)
-@[simp] theorem Data.toVal_i64 (x : Int64) : Data.toVal x = .i64 x.toBitVec.toNat := (rfl)
-@[simp] theorem Data.toVal_u32 (x : UInt32) : Data.toVal x = .scalar .u32 x.toNat := (rfl)
-@[simp] theorem Data.toVal_i32 (x : Int32) : Data.toVal x = .scalar .i32 x.toBitVec.toNat := (rfl)
-@[simp] theorem Data.toVal_unit (u : Unit) : Data.toVal u = .unit := (rfl)
-@[simp] theorem Data.toVal_ok {ε α : Type} [Data ε] [Data α] (a : α) :
-    Data.toVal (Result.ok a : Result ε α) = Core.Val.ok (Data.toVal a) := (rfl)
-@[simp] theorem Data.toVal_err {ε α : Type} [Data ε] [Data α] (e : ε) :
-    Data.toVal (Result.err e : Result ε α) = Core.Val.err (Data.toVal e) := (rfl)
-@[simp] theorem Data.toVal_pair {α β : Type} [Data α] [Data β] (p : α × β) :
-    Data.toVal p = .agg [Data.toVal p.1, Data.toVal p.2] := (rfl)
-@[simp] theorem Data.toVal_arr {α : Type} {n : Nat} [Data α] (a : Arr α n) :
-    Data.toVal a = .agg (a.toList.map Data.toVal) := (rfl)
+@[simp]
+theorem Data.toVal_u64 (x : UInt64) : Data.toVal x = .u64 x.toNat :=
+  (rfl)
+
+@[simp]
+theorem Data.toVal_u8 (x : UInt8) : Data.toVal x = .u8 x.toNat :=
+  (rfl)
+
+@[simp]
+theorem Data.toVal_bool (b : Bool) : Data.toVal b = .bool b :=
+  (rfl)
+
+@[simp]
+theorem Data.toVal_usize (n : usize) : Data.toVal n = .usize n :=
+  (rfl)
+
+@[simp]
+theorem Data.toVal_i64 (x : Int64) : Data.toVal x = .i64 x.toBitVec.toNat :=
+  (rfl)
+
+@[simp]
+theorem Data.toVal_u32 (x : UInt32) : Data.toVal x = .scalar .u32 x.toNat :=
+  (rfl)
+
+@[simp]
+theorem Data.toVal_i32 (x : Int32) : Data.toVal x = .scalar .i32 x.toBitVec.toNat :=
+  (rfl)
+
+@[simp]
+theorem Data.toVal_unit (u : Unit) : Data.toVal u = .unit :=
+  (rfl)
+
+@[simp]
+theorem Data.toVal_ok {ε α : Type} [Data ε] [Data α] (a : α) :
+    Data.toVal (Result.ok a : Result ε α) = Core.Val.ok (Data.toVal a) :=
+  (rfl)
+
+@[simp]
+theorem Data.toVal_err {ε α : Type} [Data ε] [Data α] (e : ε) :
+    Data.toVal (Result.err e : Result ε α) = Core.Val.err (Data.toVal e) :=
+  (rfl)
+
+@[simp]
+theorem Data.toVal_pair {α β : Type} [Data α] [Data β] (p : α × β) :
+    Data.toVal p = .agg [Data.toVal p.1, Data.toVal p.2] :=
+  (rfl)
+
+@[simp]
+theorem Data.toVal_arr {α : Type} {n : Nat} [Data α] (a : Arr α n) :
+    Data.toVal a = .agg (a.toList.map Data.toVal) :=
+  (rfl)
 
 /-- An encoding that loses nothing: two Lean values with the same Core value are equal. A ghost
 field is left out of the encoding, but it is a proof, so two values that differ only there are
@@ -95,24 +147,37 @@ class Data.Inj (α : Type) [Data α] : Prop where
   /-- two values with one encoding are equal -/
   inj : ∀ a b : α, Data.toVal a = Data.toVal b → a = b
 
-@[simp] theorem Data.toVal_inj {α : Type} [Data α] [Data.Inj α] {a b : α} :
+@[simp]
+theorem Data.toVal_inj {α : Type} [Data α] [Data.Inj α] {a b : α} :
     Data.toVal a = Data.toVal b ↔ a = b :=
   ⟨Data.Inj.inj a b, congrArg _⟩
 
-instance : Data.Inj UInt64 := ⟨fun _ _ h => UInt64.toNat_inj.mp (Core.Val.scalar.inj h).2⟩
-instance : Data.Inj UInt8 := ⟨fun _ _ h => UInt8.toNat_inj.mp (Core.Val.scalar.inj h).2⟩
-instance : Data.Inj Bool := ⟨fun a b h => by cases a <;> cases b <;> simp_all [Data.toVal]⟩
-instance : Data.Inj usize := ⟨fun _ _ h => (Core.Val.scalar.inj h).2⟩
+instance : Data.Inj UInt64 :=
+  ⟨fun _ _ h => UInt64.toNat_inj.mp (Core.Val.scalar.inj h).2⟩
+
+instance : Data.Inj UInt8 :=
+  ⟨fun _ _ h => UInt8.toNat_inj.mp (Core.Val.scalar.inj h).2⟩
+
+instance : Data.Inj Bool :=
+  ⟨fun a b h => by cases a <;> cases b <;> simp_all [Data.toVal]⟩
+
+instance : Data.Inj usize :=
+  ⟨fun _ _ h => (Core.Val.scalar.inj h).2⟩
+
 instance : Data.Inj Int64 :=
   ⟨fun _ _ h => Int64.toBitVec_inj.mp (BitVec.eq_of_toNat_eq (Core.Val.scalar.inj h).2)⟩
-instance : Data.Inj UInt32 := ⟨fun _ _ h => UInt32.toNat_inj.mp (Core.Val.scalar.inj h).2⟩
+
+instance : Data.Inj UInt32 :=
+  ⟨fun _ _ h => UInt32.toNat_inj.mp (Core.Val.scalar.inj h).2⟩
+
 instance : Data.Inj Int32 :=
   ⟨fun _ _ h => Int32.toBitVec_inj.mp (BitVec.eq_of_toNat_eq (Core.Val.scalar.inj h).2)⟩
-instance : Data.Inj Unit := ⟨fun _ _ _ => rfl⟩
+
+instance : Data.Inj Unit :=
+  ⟨fun _ _ _ => rfl⟩
 
 instance {α : Type} {n : Nat} [Data α] [Data.Inj α] : Data.Inj (Arr α n) :=
-  ⟨fun _ _ h => Vector.toList_inj.mp
-    ((List.map_inj_right Data.Inj.inj).mp (Core.Val.agg.inj h))⟩
+  ⟨fun _ _ h => Vector.toList_inj.mp ((List.map_inj_right Data.Inj.inj).mp (Core.Val.agg.inj h))⟩
 
 instance {α β : Type} [Data α] [Data β] [Data.Inj α] [Data.Inj β] : Data.Inj (α × β) :=
   ⟨fun _ _ h => by simp_all [Prod.ext_iff]⟩
@@ -131,8 +196,8 @@ class Data.Fits (α : Type) [Data α] : Prop where
 
 /-- A value of a type that fits is admitted at the type's Core type, which the automation
 rewrites with before it unfolds `Ty.admits`, discharging the equation of the types by `rfl`. -/
-theorem Data.admits_of_fits {α : Type} [Data α] [Data.Fits α] {width : Core.Width}
-    {ty : Core.Ty} (a : α) (same : Data.ty α = ty) : ty.admits width (Data.toVal a) = true :=
+theorem Data.admits_of_fits {α : Type} [Data α] [Data.Fits α] {width : Core.Width} {ty : Core.Ty}
+    (a : α) (same : Data.ty α = ty) : ty.admits width (Data.toVal a) = true :=
   same ▸ Data.Fits.fits width a
 
 /-- The value `a` fits its Core type at the width `width`, which a caller knows of a value an
@@ -144,13 +209,15 @@ def Data.Admitted {α : Type} [Data α] (width : Core.Width) (a : α) : Prop :=
 
 /-- A value admitted at a Core type equal to its own type is `Data.Admitted`. -/
 theorem Data.admitted_of_same {α : Type} [Data α] {width : Core.Width} {ty : Core.Ty} {a : α}
-    (same : Data.ty α = ty) (h : ty.admits width (Data.toVal a) = true) : Data.Admitted width a := by
+    (same : Data.ty α = ty) (h : ty.admits width (Data.toVal a) = true) :
+    Data.Admitted width a := by
   unfold Data.Admitted; rw [same]; exact h
 
 /-- A value that is `Data.Admitted` is admitted at its type's Core type, which the automation
 rewrites with before it unfolds `Ty.admits`, as it does with `admits_of_fits`. -/
 theorem Data.admits_of_admitted {α : Type} [Data α] {width : Core.Width} {ty : Core.Ty} (a : α)
-    (same : Data.ty α = ty) (h : Data.Admitted width a) : ty.admits width (Data.toVal a) = true := by
+    (same : Data.ty α = ty) (h : Data.Admitted width a) :
+    ty.admits width (Data.toVal a) = true := by
   rw [← same]; exact h
 
 /-! The admission of a structure's fields and of an enum's payload, one rule per shape, which the
@@ -158,48 +225,74 @@ proof of a derived `Data.Fits` reads without unfolding `Ty.admits` at its fields
 
 theorem Data.admits_struct {width : Core.Width} {fields : Core.TyList} {linear : Bool}
     {elems : List Core.Val} :
-    (Core.Ty.struct fields linear).admits width (.agg elems) = fields.admitsAll width elems := rfl
-theorem Data.admitsAll_cons {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList}
-    {v : Core.Val} {vs : List Core.Val} :
-    (Core.TyList.cons ty tys).admitsAll width (v :: vs) = (ty.admits width v && tys.admitsAll width vs) :=
+    (Core.Ty.struct fields linear).admits width (.agg elems) = fields.admitsAll width elems :=
   rfl
-theorem Data.admitsAll_nil {width : Core.Width} : Core.TyList.nil.admitsAll width [] = true := rfl
+
+theorem Data.admitsAll_cons {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList} {v : Core.Val}
+    {vs : List Core.Val} :
+    (Core.TyList.cons ty tys).admitsAll width (v :: vs) =
+      (ty.admits width v && tys.admitsAll width vs) :=
+  rfl
+
+theorem Data.admitsAll_nil {width : Core.Width} : Core.TyList.nil.admitsAll width [] = true :=
+  rfl
+
 theorem Data.admits_enum {width : Core.Width} {payloads : Core.TyList} {linear : Bool} {tag : Nat}
     {payload : Core.Val} :
     (Core.Ty.enum payloads linear).admits width (.enum tag payload) =
-      payloads.admitsAt width tag payload := rfl
-theorem Data.admitsAt_zero {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList}
-    {v : Core.Val} : (Core.TyList.cons ty tys).admitsAt width 0 v = ty.admits width v := rfl
-theorem Data.admitsAt_succ {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList} {tag : Nat}
-    {v : Core.Val} : (Core.TyList.cons ty tys).admitsAt width (tag + 1) v = tys.admitsAt width tag v :=
+      payloads.admitsAt width tag payload :=
   rfl
-theorem Data.admits_unit {width : Core.Width} : Core.Ty.unit.admits width .unit = true := rfl
+
+theorem Data.admitsAt_zero {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList} {v : Core.Val} :
+    (Core.TyList.cons ty tys).admitsAt width 0 v = ty.admits width v :=
+  rfl
+
+theorem Data.admitsAt_succ {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList} {tag : Nat}
+    {v : Core.Val} :
+    (Core.TyList.cons ty tys).admitsAt width (tag + 1) v = tys.admitsAt width tag v :=
+  rfl
+
+theorem Data.admits_unit {width : Core.Width} : Core.Ty.unit.admits width .unit = true :=
+  rfl
 
 instance : Data.Fits UInt64 :=
   ⟨fun _ a => by
-    have := a.toNat_lt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size]; exact decide_eq_true (by omega)⟩
+    have := a.toNat_lt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size];
+    exact decide_eq_true (by omega)⟩
+
 instance : Data.Fits UInt8 :=
   ⟨fun _ a => by
-    have := a.toNat_lt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size]; exact decide_eq_true (by omega)⟩
+    have := a.toNat_lt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size];
+    exact decide_eq_true (by omega)⟩
+
 instance : Data.Fits Int64 :=
   ⟨fun _ a => by
-    have := a.toBitVec.isLt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size]; exact decide_eq_true (by omega)⟩
+    have := a.toBitVec.isLt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size];
+    exact decide_eq_true (by omega)⟩
+
 instance : Data.Fits UInt32 :=
   ⟨fun _ a => by
-    have := a.toNat_lt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size]; exact decide_eq_true (by omega)⟩
+    have := a.toNat_lt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size];
+    exact decide_eq_true (by omega)⟩
+
 instance : Data.Fits Int32 :=
   ⟨fun _ a => by
-    have := a.toBitVec.isLt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size]; exact decide_eq_true (by omega)⟩
+    have := a.toBitVec.isLt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size];
+    exact decide_eq_true (by omega)⟩
+
 instance : Data.Fits Bool :=
   ⟨fun _ a => by cases a <;> simp [Data.ty, Core.Ty.admits, Core.Scalar.size]⟩
-instance : Data.Fits Unit := ⟨fun _ _ => rfl⟩
+
+instance : Data.Fits Unit :=
+  ⟨fun _ _ => rfl⟩
 
 instance {α : Type} {n : Nat} [Data α] [Data.Fits α] : Data.Fits (Arr α n) :=
   ⟨fun w a => by simp [Data.ty, Core.Ty.admits, Data.Fits.fits]⟩
 
 instance {ε α : Type} [Data ε] [Data α] [Data.Fits ε] [Data.Fits α] : Data.Fits (Result ε α) :=
   ⟨fun w r => by
-    cases r <;> simp [Data.ty, Core.Ty.admits, Data.admitsAt_zero, Data.admitsAt_succ, Data.Fits.fits]⟩
+    cases r <;>
+      simp [Data.ty, Core.Ty.admits, Data.admitsAt_zero, Data.admitsAt_succ, Data.Fits.fits]⟩
 
 instance {α β : Type} [Data α] [Data β] [Data.Fits α] [Data.Fits β] : Data.Fits (α × β) :=
   ⟨fun w p => by
@@ -208,6 +301,7 @@ instance {α β : Type} [Data α] [Data β] [Data.Fits α] [Data.Fits β] : Data
 /-- The cost model of declared bounds: a generous number of instructions for every node of a
 Core term and for a function's entry and exit, so that the bound covers what the backend
 emits for any node. The build checks the compiled code against the declared number. -/
-def declaredCostModel : Core.CostModel := ⟨fun _ _ => 16, 64⟩
+def declaredCostModel : Core.CostModel :=
+  ⟨fun _ _ => 16, 64⟩
 
 end Millipede

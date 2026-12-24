@@ -15,15 +15,42 @@ namespace Millipede.X64
 
 /-- A general-purpose register, numbered as the encoding numbers it. -/
 inductive Reg where
-  | rax | rcx | rdx | rbx | rsp | rbp | rsi | rdi
-  | r8 | r9 | r10 | r11 | r12 | r13 | r14 | r15
+  | rax
+  | rcx
+  | rdx
+  | rbx
+  | rsp
+  | rbp
+  | rsi
+  | rdi
+  | r8
+  | r9
+  | r10
+  | r11
+  | r12
+  | r13
+  | r14
+  | r15
   deriving DecidableEq, Repr, Inhabited
 
 /-- The register's number in the encoding, 0 to 15. -/
 def Reg.num : Reg → Nat
-  | .rax => 0 | .rcx => 1 | .rdx => 2 | .rbx => 3 | .rsp => 4 | .rbp => 5 | .rsi => 6
-  | .rdi => 7 | .r8 => 8 | .r9 => 9 | .r10 => 10 | .r11 => 11 | .r12 => 12 | .r13 => 13
-  | .r14 => 14 | .r15 => 15
+  | .rax => 0
+  | .rcx => 1
+  | .rdx => 2
+  | .rbx => 3
+  | .rsp => 4
+  | .rbp => 5
+  | .rsi => 6
+  | .rdi => 7
+  | .r8 => 8
+  | .r9 => 9
+  | .r10 => 10
+  | .r11 => 11
+  | .r12 => 12
+  | .r13 => 13
+  | .r14 => 14
+  | .r15 => 15
 
 /-- A memory operand `[base + index * 2^scale + disp]`, with no index unless one is given. -/
 structure Mem where
@@ -57,12 +84,19 @@ inductive Cond where
 
 /-- A two-operand arithmetic or logical operation, `dst := dst op src`, which sets the flags. -/
 inductive AluOp where
-  | add | sub | and | or | xor | cmp
+  | add
+  | sub
+  | and
+  | or
+  | xor
+  | cmp
   deriving DecidableEq, Repr, Inhabited
 
 /-- A shift. -/
 inductive ShiftOp where
-  | shl | shr | sar
+  | shl
+  | shr
+  | sar
   deriving DecidableEq, Repr, Inhabited
 
 /-- An x86-64 instruction. A jump names a label local to its function, and a call names a

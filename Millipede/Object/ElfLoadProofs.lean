@@ -31,7 +31,8 @@ private theorem ident_length : ident.length = 16 := by decide
 
 private theorem readLe_skip {pre rest : List UInt8} {k off n : Nat} (len : pre.length = k)
     (past : k ≤ off) : readLe (pre ++ rest) off n = readLe rest (off - k) n := by
-  rw [readLe_eq, List.drop_append, List.drop_eq_nil_of_le (by omega), List.nil_append, len, readLe_eq]
+  rw [readLe_eq, List.drop_append, List.drop_eq_nil_of_le (by omega), List.nil_append, len,
+    readLe_eq]
 
 private theorem readLe_here_le {c v : Nat} {rest : List UInt8} (fits : v < 256 ^ c) :
     readLe (le c v ++ rest) 0 c = v := by
@@ -52,7 +53,9 @@ theorem drop_fileHeader (header : FileHeader) (rest : List UInt8) (k : Nat) :
 theorem _root_.Millipede.Elf.FileHeader.read_magic (header : FileHeader) (rest : List UInt8) :
     (header.bytes ++ rest).take 8 = ident.take 8 := by
   simp only [FileHeader.bytes, List.append_assoc]
-  rw [List.take_append_of_le_length (by rw [ident_length]; decide)]
+  rw [List.take_append_of_le_length
+      (by
+        rw [ident_length]; decide)]
 
 /-- The file type of a file header reads back, when it fits in 16 bits. -/
 theorem _root_.Millipede.Elf.FileHeader.read_fileType (header : FileHeader) (rest : List UInt8)
@@ -151,8 +154,8 @@ theorem readProgramHeader_load (placed : PlacedSegment) (fits : HeaderFits place
 /-- The program header of the stack reads back. -/
 theorem readProgramHeader_stack (rest : List UInt8) :
     readProgramHeader (stackHeaderBytes ++ rest) 0 = stackHeader := by
-  simp [readProgramHeader, readLe_eq, stackHeaderBytes, drop_le_append, take_le_append,
-    leValue_le, stackHeader, ptGnuStack, zeros, Core.Layout.bytesToNat]
+  simp [readProgramHeader, readLe_eq, stackHeaderBytes, drop_le_append, take_le_append, leValue_le,
+    stackHeader, ptGnuStack, zeros, Core.Layout.bytesToNat]
 
 /-! ## Where the writer puts the segments -/
 
@@ -168,8 +171,8 @@ def placedSegments (image : Image) : List PlacedSegment :=
 /-- The file header the writer gives an image. -/
 def executableHeader (image : Image) : FileHeader :=
   { fileType := if image.positionIndependent then 3 else 2, machine := image.machine,
-    entry := image.entry, phoff := fileHeaderSize, phnum := image.segments.length + 1, shoff := 0, shnum := 0,
-    shstrndx := 0 }
+    entry := image.entry, phoff := fileHeaderSize, phnum := image.segments.length + 1, shoff := 0,
+    shnum := 0, shstrndx := 0 }
 
 /-- The bytes the writer puts before the first segment: the file header and the program
 headers. -/
@@ -185,9 +188,10 @@ theorem executableBytes_eq (image : Image) :
 
 /-- An executable starts with its file header. -/
 theorem executableBytes_header (image : Image) :
-    executableBytes image = (executableHeader image).bytes ++
-      (((placedSegments image).map loadHeaderBytes).flatten ++ stackHeaderBytes ++
-        segmentBodies (segmentsStart image) (placedSegments image)) := by
+    executableBytes image =
+      (executableHeader image).bytes ++
+        (((placedSegments image).map loadHeaderBytes).flatten ++ stackHeaderBytes ++
+          segmentBodies (segmentsStart image) (placedSegments image)) := by
   simp [executableBytes_eq, executablePrefix]
 
 /-- A program header takes `programHeaderSize` bytes. -/
@@ -233,8 +237,9 @@ structure ImageFits (image : Image) : Prop where
 /-- The file the writer gives for an image that fits is shorter than `2^64` bytes. -/
 theorem ImageFits.file {image : Image} (fits : ImageFits image) :
     (executableBytes image).length < 2 ^ 64 := by
-  have bodies := segmentBodies_length_le (by decide : 0 < pageSize) (segmentsStart image)
-    image.segments (fun segment mem => Nat.le_of_lt (fits.bytes segment mem))
+  have bodies :=
+    segmentBodies_length_le (by decide : 0 < pageSize) (segmentsStart image) image.segments
+      (fun segment mem => Nat.le_of_lt (fits.bytes segment mem))
   have count := fits.count
   rw [executableBytes_eq, List.length_append, executablePrefix_length]
   simp only [placedSegments, segmentsStart, fileHeaderSize, programHeaderSize, pageSize] at bodies ⊢
@@ -254,8 +259,9 @@ theorem readProgramHeader_placed {image : Image} (fits : ImageFits image) {place
   have inImage : placed.segment ∈ image.segments := by
     rw [← placeSegments_segments pageSize (segmentsStart image) image.segments]
     exact List.mem_map_of_mem mem
-  exact readProgramHeader_load placed
-    ⟨by omega, (fits.segments _ inImage).1, by omega, (fits.segments _ inImage).2⟩ rest
+  exact
+    readProgramHeader_load placed
+      ⟨by omega, (fits.segments _ inImage).1, by omega, (fits.segments _ inImage).2⟩ rest
 
 /-- The program headers of the file the writer gives read back as one per segment and the
 stack's. Each header is found in the table with `drop_flatten_records`. -/
@@ -264,8 +270,7 @@ theorem programHeaders_executableBytes {image : Image} (fits : ImageFits image) 
         (fun i =>
           readProgramHeader (executableBytes image) (fileHeaderSize + i * programHeaderSize)) =
       (placedSegments image).map PlacedSegment.header ++ [stackHeader] := by
-  have count : (placedSegments image).length = image.segments.length :=
-    placeSegments_length _ _ _
+  have count : (placedSegments image).length = image.segments.length := placeSegments_length _ _ _
   apply List.ext_getElem (by simp [count])
   intro i inRange _
   simp only [List.getElem_map, List.getElem_range]
@@ -290,11 +295,14 @@ the bias. The proof splits each check of `load` and keeps the branch that does n
 theorem load_ok {machine : Machine} {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
     (loads : load machine config file = .ok loaded) :
     let bias : Nat := if readLe file 16 2 = 3 then config.loadBias else 0
-    let headers : List ProgramHeader := (List.range (readLe file 56 2)).map fun i =>
-      readProgramHeader file (readLe file 32 8 + i * programHeaderSize)
-    checkStack 0 config = .ok () ∧ loaded = Loaded.ofSegments config
-      ((headers.filter fun header => header.type = ptLoad).map (segmentMapping file bias))
-      (bias + readLe file 24 8) := by
+    let headers : List ProgramHeader :=
+      (List.range (readLe file 56 2)).map fun i =>
+        readProgramHeader file (readLe file 32 8 + i * programHeaderSize)
+    checkStack 0 config = .ok () ∧
+      loaded =
+        Loaded.ofSegments config
+          ((headers.filter fun header => header.type = ptLoad).map (segmentMapping file bias))
+          (bias + readLe file 24 8) := by
   unfold load at loads
   simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
     false_or] at loads
@@ -313,21 +321,24 @@ theorem segmentMappings_executableBytes (image : Image) (bias : Nat) :
     ((placedSegments image).map PlacedSegment.header).map
         (segmentMapping (executableBytes image) bias) =
       image.segments.map (imageMapping bias) := by
-  conv => rhs; rw [← placeSegments_segments pageSize (segmentsStart image) image.segments]
+  conv =>
+    rhs; rw [← placeSegments_segments pageSize (segmentsStart image) image.segments]
   simp only [List.map_map]
   apply List.map_congr_left
   intro placed mem
   obtain ⟨before, tail, split, length⟩ := executableBytes_segment mem
   cases kind : placed.segment.kind <;>
-    simp [segmentMapping, imageMapping, PlacedSegment.header, split, ← length, segmentFlags,
-      kind]
+    simp [segmentMapping, imageMapping, PlacedSegment.header, split, ← length, segmentFlags, kind]
 
 /-- The file type the writer gives an executable is `ET_DYN` when the image is position independent
 and `ET_EXEC` otherwise. -/
 theorem executableBytes_fileType (image : Image) :
     readLe (executableBytes image) 16 2 = if image.positionIndependent then 3 else 2 := by
   rw [executableBytes_header,
-    FileHeader.read_fileType _ _ (by simp only [executableHeader]; split <;> decide)]; rfl
+    FileHeader.read_fileType _ _
+      (by
+        simp only [executableHeader]; split <;> decide)];
+  rfl
 
 /-- Loading the file the writer gives for an image whose numbers fit the file's fields gives the
 state `Loaded.ofImage`: each segment of the image is mapped at its address plus the bias, with its
@@ -335,24 +346,29 @@ bytes, its memory size and its kind's permissions, after it the stack, and execu
 the image's entry plus the bias. The bias is the configuration's when the image is position
 independent and zero otherwise. The proof reads every field `load_ok` names back from the file. -/
 theorem load_executableBytes {config : LoadConfig} {image : Image} (fits : ImageFits image) :
-    ∀ loaded, load image.machine config (executableBytes image) = .ok loaded →
-      loaded = Loaded.ofImage config image := by
+    ∀ loaded,
+      load image.machine config (executableBytes image) = .ok loaded →
+        loaded = Loaded.ofImage config image := by
   intro loaded loads
   have phoff : readLe (executableBytes image) 32 8 = fileHeaderSize :=
-    executableBytes_header image ▸ FileHeader.read_phoff _ _ (by simp [executableHeader, fileHeaderSize])
+    executableBytes_header image ▸
+      FileHeader.read_phoff _ _ (by simp [executableHeader, fileHeaderSize])
   have phnum : readLe (executableBytes image) 56 2 = image.segments.length + 1 :=
     executableBytes_header image ▸ FileHeader.read_phnum _ _ fits.count
   have entry : readLe (executableBytes image) 24 8 = image.entry :=
     executableBytes_header image ▸ FileHeader.read_entry _ _ fits.entry
-  have loadsOnly : ((placedSegments image).map PlacedSegment.header ++ [stackHeader]).filter
-      (fun header => header.type = ptLoad) = (placedSegments image).map PlacedSegment.header := by
+  have loadsOnly :
+    ((placedSegments image).map PlacedSegment.header ++ [stackHeader]).filter
+        (fun header => header.type = ptLoad) =
+      (placedSegments image).map PlacedSegment.header := by
     simp [List.filter_append, stackHeader, ptLoad, ptGnuStack, PlacedSegment.header]
-  have bias : (if (if image.positionIndependent then 3 else 2) = 3 then config.loadBias else 0) =
+  have bias :
+    (if (if image.positionIndependent then 3 else 2) = 3 then config.loadBias else 0) =
       if image.positionIndependent then config.loadBias else 0 := by
     cases image.positionIndependent <;> rfl
   have shape := (load_ok loads).2
-  simp only [executableBytes_fileType image, phoff, phnum, entry, programHeaders_executableBytes fits,
-    loadsOnly, bias, segmentMappings_executableBytes] at shape
+  simp only [executableBytes_fileType image, phoff, phnum, entry,
+    programHeaders_executableBytes fits, loadsOnly, bias, segmentMappings_executableBytes] at shape
   rw [Loaded.ofImage_of_imports fits.imports]; exact shape
 
 /-- **The loader refuses a load bias that is not page aligned**, so the bias of a position
@@ -362,8 +378,8 @@ theorem load_bias_aligned {machine : Machine} {config : LoadConfig} {image : Ima
     (loads : (ObjectFormat.elf machine).load config (executableBytes image) = .ok loaded)
     (independent : image.positionIndependent = true) : config.loadBias % pageSize = 0 := by
   unfold ObjectFormat.elf load at loads
-  simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
-    false_or, executableBytes_fileType, independent] at loads
+  simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false, false_or,
+    executableBytes_fileType, independent] at loads
   obtain ⟨-, -, -, -, aligned, -⟩ := loads
   simpa using aligned
 
@@ -371,8 +387,10 @@ theorem load_bias_aligned {machine : Machine} {config : LoadConfig} {image : Ima
 theorem imageFits_fits {image : Image} (fits : imageFits image = true) : ImageFits image := by
   simp only [imageFits, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
     List.isEmpty_iff] at fits
-  exact ⟨fits.1.1.1, fits.1.1.2, fits.1.2, fun segment mem => ⟨(fits.2 segment mem).1.1,
-    (fits.2 segment mem).1.2⟩, fun segment mem => (fits.2 segment mem).2⟩
+  exact
+    ⟨fits.1.1.1, fits.1.1.2, fits.1.2, fun segment mem =>
+      ⟨(fits.2 segment mem).1.1, (fits.2 segment mem).1.2⟩, fun segment mem =>
+      (fits.2 segment mem).2⟩
 
 /-- **What the loader of Linux checks of the mappings it gives**: no two of them overlap, and each
 ends at or below `2^47` and holds no more bytes than it covers. The proof reads the checks of
@@ -380,8 +398,9 @@ ends at or below `2^47` and holds no more bytes than it covers. The proof reads 
 theorem load_mappings {machine : Machine} {config : LoadConfig} {file : List UInt8}
     {loaded : Loaded} (loads : (ObjectFormat.elf machine).load config file = .ok loaded) :
     disjointRegions (loaded.mappings.map Mapping.region) = true ∧
-      ∀ mapping ∈ loaded.mappings, mapping.bytes.length ≤ mapping.region.size ∧
-        mapping.region.base + mapping.region.size ≤ 2 ^ 47 := by
+      ∀ mapping ∈ loaded.mappings,
+        mapping.bytes.length ≤ mapping.region.size ∧
+          mapping.region.base + mapping.region.size ≤ 2 ^ 47 := by
   unfold ObjectFormat.elf load at loads
   simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
     false_or] at loads
@@ -389,10 +408,13 @@ theorem load_mappings {machine : Machine} {config : LoadConfig} {file : List UIn
   simp only [pure, Except.pure, Except.ok.injEq] at final
   subst final
   refine ⟨by simpa using disjoint, ?_⟩
-  have each := forIn_each_ok (fun header result ok => by
-    simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false, false_or,
-      pure, Except.pure, Except.ok.injEq] at ok
-    exact ok.2.2.2.symm) loop
+  have each :=
+    forIn_each_ok
+      (fun header result ok => by
+        simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false, false_or,
+          pure, Except.pure, Except.ok.injEq] at ok
+        exact ok.2.2.2.symm)
+      loop
   have stack := stackPlaced_ofSegments checked [] 0
   intro mapping member
   simp only [Loaded.ofSegments, List.mem_append, List.mem_map, List.mem_singleton] at member
@@ -420,9 +442,12 @@ theorem overlap_of_contains {region other : Region} {addr : Nat}
 
 /-- In regions no two of which overlap, two that hold one address are the same. -/
 theorem regions_eq {addr : Nat} :
-    ∀ {regions : List Region}, disjointRegions regions = true →
-      ∀ {region other : Region}, region ∈ regions → other ∈ regions →
-        region.contains addr = true → other.contains addr = true → region = other
+    ∀ {regions : List Region},
+      disjointRegions regions = true →
+        ∀ {region other : Region},
+          region ∈ regions →
+            other ∈ regions →
+            region.contains addr = true → other.contains addr = true → region = other
   | [], _, _, _, member, _, _, _ => by cases member
   | first :: rest, disjoint, region, other, regionIn, otherIn, inRegion, inOther => by
     simp only [disjointRegions, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at disjoint
@@ -436,23 +461,28 @@ theorem regions_eq {addr : Nat} :
 /-- The bytes `placeBytes` places at an address that a mapping holds are the mapping's, when no two
 mappings, with those after them, overlap. -/
 theorem placeBytes_at {background : Nat → UInt8} {after : List Mapping} {addr : Nat} :
-    ∀ {mappings : List Mapping}, disjointRegions ((mappings ++ after).map Mapping.region) = true →
-      ∀ {mapping : Mapping}, mapping ∈ mappings → mapping.region.contains addr = true →
-        placeBytes background mappings addr =
-          mapping.bytes.getD (addr - mapping.region.base) 0
+    ∀ {mappings : List Mapping},
+      disjointRegions ((mappings ++ after).map Mapping.region) = true →
+        ∀ {mapping : Mapping},
+          mapping ∈ mappings →
+            mapping.region.contains addr = true →
+            placeBytes background mappings addr = mapping.bytes.getD (addr - mapping.region.base) 0
   | [], _, _, member, _ => by cases member
   | first :: rest, disjoint, mapping, member, inside => by
-    simp only [List.cons_append, List.map_cons, disjointRegions, Bool.and_eq_true,
-      List.all_eq_true, Bool.not_eq_true'] at disjoint
+    simp only [List.cons_append, List.map_cons, disjointRegions, Bool.and_eq_true, List.all_eq_true,
+      Bool.not_eq_true'] at disjoint
     simp only [placeBytes]
     rcases List.mem_cons.mp member with rfl | inRest
     · simp [inside]
-    · have apart := disjoint.1 mapping.region (by
-        simp only [List.mem_map, List.mem_append]; exact ⟨mapping, Or.inl inRest, rfl⟩)
+    · have apart :=
+        disjoint.1 mapping.region
+          (by
+            simp only [List.mem_map, List.mem_append]; exact ⟨mapping, Or.inl inRest, rfl⟩)
       have notFirst : first.region.contains addr = false := by
         cases holds : first.region.contains addr
         · rfl
         · simp [overlap_of_contains holds inside] at apart
-      simp only [notFirst, Bool.false_eq_true, ite_false]; exact placeBytes_at disjoint.2 inRest inside
+      simp only [notFirst, Bool.false_eq_true, ite_false];
+      exact placeBytes_at disjoint.2 inRest inside
 
 end Millipede.Loader

@@ -60,41 +60,50 @@ structure SizeLin where
 namespace SizeLin
 
 /-- The value of the function at the sizes `sizes` of the arguments. -/
-def eval (b : SizeLin) (sizes : List Nat) : Nat := b.const + dotNat b.perArg sizes
+def eval (b : SizeLin) (sizes : List Nat) : Nat :=
+  b.const + dotNat b.perArg sizes
 
 /-- The constant function. -/
-def ofNat (n : Nat) : SizeLin := ⟨n, []⟩
+def ofNat (n : Nat) : SizeLin :=
+  ⟨n, []⟩
 
 /-- The function `n` more than `b`. -/
-def plus (n : Nat) (b : SizeLin) : SizeLin := { b with const := n + b.const }
+def plus (n : Nat) (b : SizeLin) : SizeLin :=
+  { b with const := n + b.const }
 
 /-- The sum of two functions. -/
-def add (a b : SizeLin) : SizeLin := ⟨a.const + b.const, zipNat (· + ·) a.perArg b.perArg⟩
+def add (a b : SizeLin) : SizeLin :=
+  ⟨a.const + b.const, zipNat (· + ·) a.perArg b.perArg⟩
 
 /-- A function at least each of two, coefficient by coefficient. -/
-def join (a b : SizeLin) : SizeLin := ⟨max a.const b.const, zipNat max a.perArg b.perArg⟩
+def join (a b : SizeLin) : SizeLin :=
+  ⟨max a.const b.const, zipNat max a.perArg b.perArg⟩
 
 /-- A function times a number. -/
-def scale (n : Nat) (b : SizeLin) : SizeLin := ⟨n * b.const, b.perArg.map (n * ·)⟩
+def scale (n : Nat) (b : SizeLin) : SizeLin :=
+  ⟨n * b.const, b.perArg.map (n * ·)⟩
 
 /-- The function `c` times the size of argument `k`. -/
-def single (k c : Nat) : SizeLin := ⟨0, List.replicate k 0 ++ [c]⟩
+def single (k c : Nat) : SizeLin :=
+  ⟨0, List.replicate k 0 ++ [c]⟩
 
 /-- Whether the function does not depend on the sizes. -/
-def isConst (b : SizeLin) : Bool := b.perArg.all (· == 0)
+def isConst (b : SizeLin) : Bool :=
+  b.perArg.all (· == 0)
 
 end SizeLin
 
-theorem dotNat_zipNat_add : ∀ (a b s : List Nat),
-    dotNat (zipNat (· + ·) a b) s = dotNat a s + dotNat b s
+theorem dotNat_zipNat_add :
+    ∀ (a b s : List Nat), dotNat (zipNat (· + ·) a b) s = dotNat a s + dotNat b s
   | a :: as, b :: bs, x :: xs => by
     simp only [zipNat, dotNat, dotNat_zipNat_add as bs xs, Nat.add_mul]; omega
   | [], b, s => by cases b <;> simp [zipNat, dotNat]
   | a :: as, [], s => by simp [zipNat, dotNat]
   | a :: as, b :: bs, [] => by simp [zipNat, dotNat]
 
-theorem dotNat_le_zipNat_max : ∀ (a b s : List Nat),
-    dotNat a s ≤ dotNat (zipNat max a b) s ∧ dotNat b s ≤ dotNat (zipNat max a b) s
+theorem dotNat_le_zipNat_max :
+    ∀ (a b s : List Nat),
+      dotNat a s ≤ dotNat (zipNat max a b) s ∧ dotNat b s ≤ dotNat (zipNat max a b) s
   | a :: as, b :: bs, x :: xs => by
     have := dotNat_le_zipNat_max as bs xs
     have := Nat.mul_le_mul_right x (Nat.le_max_left a b)
@@ -110,13 +119,12 @@ theorem dotNat_map_mul (n : Nat) : ∀ (a s : List Nat), dotNat (a.map (n * ·))
   | [], _ => by simp [dotNat]
   | _ :: _, [] => by simp [dotNat]
 
-theorem dotNat_replicate_append (c : Nat) : ∀ (k : Nat) (s : List Nat),
-    dotNat (List.replicate k 0 ++ [c]) s = c * s.getD k 0
+theorem dotNat_replicate_append (c : Nat) :
+    ∀ (k : Nat) (s : List Nat), dotNat (List.replicate k 0 ++ [c]) s = c * s.getD k 0
   | 0, [] => by simp [dotNat]
   | 0, x :: xs => by simp [dotNat]
   | k + 1, [] => by simp [dotNat, List.replicate_succ]
-  | k + 1, x :: xs => by
-    simp [dotNat, List.replicate_succ, dotNat_replicate_append c k xs]
+  | k + 1, x :: xs => by simp [dotNat, List.replicate_succ, dotNat_replicate_append c k xs]
 
 theorem dotNat_const : ∀ (a s : List Nat), a.all (· == 0) = true → dotNat a s = 0
   | a :: as, x :: xs, h => by
@@ -127,14 +135,15 @@ theorem dotNat_const : ∀ (a s : List Nat), a.all (· == 0) = true → dotNat a
 
 namespace SizeLin
 
-@[simp] theorem eval_ofNat (n : Nat) (s : List Nat) : (ofNat n).eval s = n := by
-  simp [eval, ofNat, dotNat]
+@[simp]
+theorem eval_ofNat (n : Nat) (s : List Nat) : (ofNat n).eval s = n := by simp [eval, ofNat, dotNat]
 
-@[simp] theorem eval_plus (n : Nat) (b : SizeLin) (s : List Nat) :
-    (plus n b).eval s = n + b.eval s := by
+@[simp]
+theorem eval_plus (n : Nat) (b : SizeLin) (s : List Nat) : (plus n b).eval s = n + b.eval s := by
   simp only [eval, plus]; omega
 
-@[simp] theorem eval_add (a b : SizeLin) (s : List Nat) : (add a b).eval s = a.eval s + b.eval s := by
+@[simp]
+theorem eval_add (a b : SizeLin) (s : List Nat) : (add a b).eval s = a.eval s + b.eval s := by
   simp only [eval, add, dotNat_zipNat_add]; omega
 
 theorem le_eval_join (a b : SizeLin) (s : List Nat) :
@@ -143,11 +152,12 @@ theorem le_eval_join (a b : SizeLin) (s : List Nat) :
   simp only [eval, join]
   omega
 
-@[simp] theorem eval_scale (n : Nat) (b : SizeLin) (s : List Nat) :
-    (scale n b).eval s = n * b.eval s := by
+@[simp]
+theorem eval_scale (n : Nat) (b : SizeLin) (s : List Nat) : (scale n b).eval s = n * b.eval s := by
   simp [eval, scale, dotNat_map_mul, Nat.mul_add]
 
-@[simp] theorem eval_single (k c : Nat) (s : List Nat) : (single k c).eval s = c * s.getD k 0 := by
+@[simp]
+theorem eval_single (k c : Nat) (s : List Nat) : (single k c).eval s = c * s.getD k 0 := by
   simp [eval, single, dotNat_replicate_append]
 
 theorem eval_isConst {b : SizeLin} (h : b.isConst = true) (s : List Nat) : b.eval s = b.const := by
@@ -168,10 +178,12 @@ def Val.size : Val → Nat
 /-- What the analysis knows of the cells of a store, innermost first: `some b` for a cell whose
 value's size is at most `b` at the sizes of the arguments, and `none` for one it knows nothing of.
 A cell past the end of the list is unknown. -/
-abbrev Facts := List (Option SizeLin)
+abbrev Facts :=
+  List (Option SizeLin)
 
 /-- A value is no larger than a bound at the sizes `sizes`. This is a `Prop`. -/
-abbrev SizeOk (sizes : List Nat) (b : SizeLin) (v : Val) : Prop := v.size ≤ b.eval sizes
+abbrev SizeOk (sizes : List Nat) (b : SizeLin) (v : Val) : Prop :=
+  v.size ≤ b.eval sizes
 
 /-- The cells hold what the facts say, as `ok` reads a fact of a value, such as `SizeOk` at the
 sizes of the arguments. This is a `Prop`. -/
@@ -217,8 +229,8 @@ def Exp.keeps (facts : Facts) : Exp → Bool
   | .matchEnum _ arms => arms.keeps (none :: facts)
   | .switch _ _ arms dflt => arms.keeps facts && dflt.keeps facts
   | .loop _ _ _ _ body => body.keeps (none :: facts)
-  | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice ..
-  | .len _ | .mk .. | .ctor .. | .brk | .cont | .ret _ => true
+  | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice .. |
+    .len _ | .mk .. | .ctor .. | .brk | .cont | .ret _ => true
 /-- Whether a run of every arm keeps the facts. -/
 def ExpList.keeps (facts : Facts) : ExpList → Bool
   | .nil => true
@@ -227,7 +239,8 @@ end
 
 /-- The facts that hold after a term that may not keep them: all of them when it keeps them, and
 none otherwise. -/
-def Facts.after (facts : Facts) (e : Exp) : Facts := if e.keeps facts then facts else []
+def Facts.after (facts : Facts) (e : Exp) : Facts :=
+  if e.keeps facts then facts else []
 
 /-- The fact a variable bound to a term starts with: what is known of an atom, of `x` for the
 length of `x`, of a slice from its upper end or base place, of an array's constructor, through
@@ -241,8 +254,7 @@ def factOf (facts : Facts) : Exp → Option SizeLin
     let bFact := factOf facts bound
     let kept := if body.keeps [bFact] then bFact else none
     factOf (kept :: Facts.after facts bound) body
-  | .seq first second =>
-    factOf (Facts.after facts first) second
+  | .seq first second => factOf (Facts.after facts first) second
   | .ite _ th el =>
     match factOf facts th, factOf facts el with
     | some a, some b => some (SizeLin.join a b)
@@ -252,13 +264,18 @@ def factOf (facts : Facts) : Exp → Option SizeLin
 /-- The guard that starts the body of a loop `for i in lo...<min e n`: leave the loop when the
 snapshot of `e`, variable `snapshot` outside the loop, is at most the counter. -/
 def guardTerm (ty : Scalar) (snapshot : Nat) : Exp :=
-  .letIn (.scalar .bool) (.bin .le ty (.var (snapshot + 1)) (.var 0)) (.ite (.var 0) .brk (.atom .unit))
+  .letIn (.scalar .bool) (.bin .le ty (.var (snapshot + 1)) (.var 0))
+    (.ite (.var 0) .brk (.atom .unit))
 
 /-- The snapshot a loop body's guard compares the counter with, when the body starts with
 `guardTerm` at an unsigned type. -/
 def guardSnapshot? : Exp → Option Nat
-  | .seq (.letIn (.scalar .bool) (.bin .le ty (.var (snapshot + 1)) (.var 0))
-      (.ite (.var 0) .brk (.atom .unit))) _ => if ty.signed then none else some snapshot
+  |
+  .seq
+      (.letIn (.scalar .bool) (.bin .le ty (.var (snapshot + 1)) (.var 0))
+        (.ite (.var 0) .brk (.atom .unit)))
+      _ =>
+    if ty.signed then none else some snapshot
   | _ => none
 
 /-- What bounds a loop's upper bound `hi`, when `hi` is a known variable. -/
@@ -292,8 +309,9 @@ mutual
 /-- The bound on the steps of a run of a term, as a linear function in the sizes of the arguments,
 from a store of which `facts` holds. -/
 def Exp.sized (facts : Facts) : Exp → SizeLin
-  | .letIn _ bound body => .plus 1 (.add (bound.sized facts)
-      (body.sized (letFact facts bound body :: Facts.after facts bound)))
+  | .letIn _ bound body =>
+    .plus 1
+      (.add (bound.sized facts) (body.sized (letFact facts bound body :: Facts.after facts bound)))
   | .assign _ rhs => .plus 1 (rhs.sized facts)
   | .seq first second => .plus 1 (.add (first.sized facts) (second.sized (Facts.after facts first)))
   | .ite _ thenBranch elseBranch =>
@@ -302,8 +320,8 @@ def Exp.sized (facts : Facts) : Exp → SizeLin
   | .switch _ _ arms dflt => .plus 1 (.join (arms.sized facts) (dflt.sized facts))
   | .loop _ _ hi limit body =>
     loopSized facts hi limit body (body.sized (Facts.after (none :: facts) body))
-  | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice ..
-  | .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont | .ret _ => .ofNat 1
+  | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice .. |
+    .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont | .ret _ => .ofNat 1
 /-- The largest bound of the arms of a list. -/
 def ExpList.sized (facts : Facts) : ExpList → SizeLin
   | .nil => .ofNat 0
@@ -312,10 +330,12 @@ end
 
 /-- The facts at a function's entry: each parameter's cell is no larger than its argument. The
 last parameter is variable 0. -/
-def entryFacts (params : Nat) : Facts := (List.range params).reverse.map fun k => some (.single k 1)
+def entryFacts (params : Nat) : Facts :=
+  (List.range params).reverse.map fun k => some (.single k 1)
 
 /-- The bound on the steps of a run of a function's body, as a linear function in the sizes of its
 arguments. -/
-def Fn.sized (f : Fn) : SizeLin := f.body.sized (entryFacts f.sig.params.length)
+def Fn.sized (f : Fn) : SizeLin :=
+  f.body.sized (entryFacts f.sig.params.length)
 
 end Millipede.Core

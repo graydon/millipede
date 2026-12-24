@@ -64,9 +64,8 @@ theorem RegConv.argRegs_ordinary (conv : RegConv R) {hiddenResult : Bool}
 omit [DecidableEq R] in
 /-- A call whose result goes through a hidden pointer takes its words in the registers
 `hiddenArgs` gives, when it gives some. -/
-theorem RegConv.argRegs_hidden (conv : RegConv R) {regs : List R} (h : conv.hiddenArgs = some regs) :
-    conv.argRegs true = regs := by
-  simp [argRegs, h]
+theorem RegConv.argRegs_hidden (conv : RegConv R) {regs : List R}
+    (h : conv.hiddenArgs = some regs) : conv.argRegs true = regs := by simp [argRegs, h]
 
 /-- Whether a call destroys the word at a location: a caller-saved register loses it, and a
 register the call keeps and a stack slot do not. -/

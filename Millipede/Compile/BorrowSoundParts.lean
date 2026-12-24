@@ -44,16 +44,13 @@ theorem keeps_all (ctx : Ctx) : ∀ e, Keeps ctx e
   | .brk => (exit_keeps ctx).1
   | .cont => (exit_keeps ctx).2.1
   | .ret a => (exit_keeps ctx).2.2 a
-  | .letIn ty bound body =>
-    letIn_keeps ctx ty bound body (keeps_all ctx bound) (keeps_all ctx body)
+  | .letIn ty bound body => letIn_keeps ctx ty bound body (keeps_all ctx bound) (keeps_all ctx body)
   | .assign p rhs => assign_keeps ctx p rhs (keeps_all ctx rhs)
-  | .seq first second =>
-    seq_keeps ctx first second (keeps_all ctx first) (keeps_all ctx second)
+  | .seq first second => seq_keeps ctx first second (keeps_all ctx first) (keeps_all ctx second)
   | .ite cond a b => ite_keeps ctx cond a b (keeps_all ctx a) (keeps_all ctx b)
   | .matchEnum scrut arms => matchEnum_keeps ctx scrut arms (keepsArms_all ctx arms)
   | .switch scrut cases arms dflt =>
-    switch_keeps ctx scrut cases arms dflt (keepsArms_all ctx arms)
-      (keeps_all ctx dflt)
+    switch_keeps ctx scrut cases arms dflt (keepsArms_all ctx arms) (keeps_all ctx dflt)
   | .loop ty lo hi limit body => loop_keeps ctx ty lo hi limit body (keeps_all ctx body)
 theorem keepsArms_all (ctx : Ctx) : ∀ arms, KeepsArms ctx arms
   | .nil => trivial
@@ -63,11 +60,18 @@ end
 /-- Every visit of a run of a checked function is good. -/
 theorem preserved : Preserved := fun ctx callable f args world hprem cv hcv => by
   unfold fnCVisits at hcv
-  split at hcv <;> first | cases hcv | exact (keeps_all ctx f.body _ _
-    hprem.calleesRefFree (entry_good ctx callable f args world hprem ‹_›)).1 cv hcv
+  split at hcv <;>
+    first
+    | cases hcv
+    |
+      exact
+        (keeps_all ctx f.body _ _ hprem.calleesRefFree
+              (entry_good ctx callable f args world hprem ‹_›)).1
+          cv hcv
 
 /-- The borrow checker is sound. -/
-theorem statement : Statement := statement_of_preserved preserved
+theorem statement : Statement :=
+  statement_of_preserved preserved
 
 /-! ## The value of a `let` -/
 
@@ -78,18 +82,22 @@ theorem visitIterate_mem {α : Type} {f : Nat → State → List α}
   | count + 1, i, s, x, h => by
     simp only [visitIterate, List.mem_append] at h
     rcases h with h | h; exact ⟨i, s, h⟩
-    split at h <;> first | cases h | exact visitIterate_mem h
+    split at h <;>
+      first
+      | cases h
+      | exact visitIterate_mem h
 
 mutual
 /-- A term that a run of a term visits calls only functions the term calls. -/
-theorem visits_callees (ctx : Ctx) : ∀ (e : Exp) (st : State), ∀ v ∈ visits ctx e st,
-    ∀ s ∈ v.exp.callees, s ∈ e.callees
+theorem visits_callees (ctx : Ctx) :
+    ∀ (e : Exp) (st : State), ∀ v ∈ visits ctx e st, ∀ s ∈ v.exp.callees, s ∈ e.callees
   | .letIn _ a b, st, v, h | .seq a b, st, v, h => by
     simp only [visits, List.mem_cons, List.mem_append] at h
     rcases h with (rfl | h) | h
     · exact fun _ => id
     · exact fun _ hs => List.mem_append_left _ (visits_callees ctx a _ v h _ hs)
-    · split at h <;> first
+    · split at h <;>
+        first
         | exact fun _ hs => List.mem_append_right _ (visits_callees ctx b _ v h _ hs)
         | cases h
   | .ite _ a b, st, v, h => by
@@ -112,7 +120,10 @@ theorem visits_callees (ctx : Ctx) : ∀ (e : Exp) (st : State), ∀ v ∈ visit
     simp only [visits, List.mem_cons] at h; rcases h with rfl | h
     · exact fun _ => id
     · split at h <;> try cases h
-      split at h <;> first | cases h | exact visitArm_callees ctx arms _ _ v h
+      split at h <;>
+        first
+        | cases h
+        | exact visitArm_callees ctx arms _ _ v h
   | .switch _ _ arms b, st, v, h => by
     simp only [visits, List.mem_cons] at h; rcases h with rfl | h
     · exact fun _ => id
@@ -120,13 +131,14 @@ theorem visits_callees (ctx : Ctx) : ∀ (e : Exp) (st : State), ∀ v ∈ visit
       split at h
       · exact fun _ hs => List.mem_append_left _ (visitArm_callees ctx arms _ _ v h _ hs)
       · exact fun _ hs => List.mem_append_right _ (visits_callees ctx b _ v h _ hs)
-  | .atom _, _, v, h | .bin .., _, v, h | .checked .., _, v, h | .un .., _, v, h
-  | .read _, _, v, h | .borrow .., _, v, h | .borrow2 .., _, v, h | .slice .., _, v, h
-  | .len _, _, v, h | .mk .., _, v, h | .ctor .., _, v, h | .call .., _, v, h | .brk, _, v, h
-  | .cont, _, v, h | .ret _, _, v, h => by
+  | .atom _, _, v, h | .bin .., _, v, h | .checked .., _, v, h | .un .., _, v, h | .read _, _, v,
+    h | .borrow .., _, v, h | .borrow2 .., _, v, h | .slice .., _, v, h | .len _, _, v, h | .mk ..,
+    _, v, h | .ctor .., _, v, h | .call .., _, v, h | .brk, _, v, h | .cont, _, v, h | .ret _, _, v,
+    h => by
     simp only [visits, List.mem_singleton] at h; subst h; exact fun _ h => h
-theorem visitArm_callees (ctx : Ctx) : ∀ (arms : ExpList) (k : Nat) (st : State),
-    ∀ v ∈ visitArm ctx arms k st, ∀ s ∈ v.exp.callees, s ∈ arms.callees
+theorem visitArm_callees (ctx : Ctx) :
+    ∀ (arms : ExpList) (k : Nat) (st : State),
+      ∀ v ∈ visitArm ctx arms k st, ∀ s ∈ v.exp.callees, s ∈ arms.callees
   | .nil, _, _, v, h => by cases h
   | .cons arm rest, k, st, v, h => by
     cases k <;> simp only [visitArm, ExpList.callees, List.mem_append] at h ⊢
@@ -137,17 +149,23 @@ end
 /-- In a run of a function that passes the checks, under the premises of `Statement`, the value
 of every term points below the term's own cells, so it holds no reference to the variable that a
 `let` or a `match` arm drops. -/
-theorem valueNoEscape : ∀ (ctx : Ctx) (callable : List (String × Sig))
-    (f : Fn) (args : List Val) (world : World), Premises ctx callable f args →
-      ∀ visit ∈ fnVisits ctx f args world, visit.valueBelow ctx := by
+theorem valueNoEscape :
+    ∀ (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val) (world : World),
+      Premises ctx callable f args → ∀ visit ∈ fnVisits ctx f args world, visit.valueBelow ctx := by
   intro ctx callable f args world hprem visit hv w st' heval
   have hcallees : ∀ s ∈ visit.exp.callees, s ∈ f.body.callees := by
     unfold fnVisits at hv
-    split at hv <;> first | exact visits_callees ctx f.body _ visit hv | simp at hv
+    split at hv <;>
+      first
+      | exact visits_callees ctx f.body _ visit hv
+      | simp at hv
   obtain ⟨cv, hcv, rfl⟩ := mem_fnCVisits ctx callable f args world visit hv
   have hgood := good_iff.mp (preserved ctx callable f args world hprem cv hcv)
-  obtain ⟨_, _, _, _, hinv⟩ := post_normal.mp ((keeps_all ctx _ _ _
-    (fun s hs => hprem.calleesRefFree s (hcallees s hs)) (good_iff.mpr hgood)).2 _ heval)
+  obtain ⟨_, _, _, _, hinv⟩ :=
+    post_normal.mp
+      ((keeps_all ctx _ _ _ (fun s hs => hprem.calleesRefFree s (hcallees s hs))
+            (good_iff.mpr hgood)).2
+        _ heval)
   have hd := hinv.down; simp only [pointsDown, List.all_eq_true, List.mem_range] at hd
   have := hd st'.cells.length (by simp [State.push]); rw [cellAt_push] at this
   have hl := hinv.len; have hl' : cv.visit.state.cells.length = _ := hgood.inv.len
@@ -157,16 +175,23 @@ theorem valueNoEscape : ∀ (ctx : Ctx) (callable : List (String × Sig))
 /-- In a run of a function that passes the checks, under the premises of `Statement`, every
 call passes a reference for each reference parameter, a slice for each slice parameter, and
 values without references. -/
-theorem callArgs : ∀ (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val)
-    (world : World), Premises ctx callable f args → ∀ visit ∈ fnVisits ctx f args world,
-      ∀ callee sig as, visit.exp = .call callee sig as →
-      ∀ vals, as.mapM (Atom.eval ctx.width visit.state.cells) = some vals →
-        (∀ (i : Nat) (ex : Bool) (target : Ty) (v : Val), sig.params[i]? = some (.ref ex target) →
-          vals[i]? = some v → ∃ path, v = .ref path) ∧
-        (∀ (i : Nat) (ex : Bool) (target : Ty) (v : Val), sig.params[i]? = some (.slice ex target) →
-          vals[i]? = some v → ∃ array start len, v = .slice array start len) ∧
-        ∀ passed, visit.state.passArgs sig.params vals = some passed →
-          ∀ v ∈ passed, refFree v = true := by
+theorem callArgs :
+    ∀ (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val) (world : World),
+      Premises ctx callable f args →
+        ∀ visit ∈ fnVisits ctx f args world,
+          ∀ callee sig as,
+            visit.exp = .call callee sig as →
+              ∀ vals,
+                as.mapM (Atom.eval ctx.width visit.state.cells) = some vals →
+                  (∀ (i : Nat) (ex : Bool) (target : Ty) (v : Val),
+                      sig.params[i]? = some (.ref ex target) →
+                        vals[i]? = some v → ∃ path, v = .ref path) ∧
+                    (∀ (i : Nat) (ex : Bool) (target : Ty) (v : Val),
+                      sig.params[i]? = some (.slice ex target) →
+                        vals[i]? = some v → ∃ array start len, v = .slice array start len) ∧
+                    ∀ passed,
+                      visit.state.passArgs sig.params vals = some passed →
+                        ∀ v ∈ passed, refFree v = true := by
   intro ctx callable f args world hprem visit hv callee sig as hexp
   obtain ⟨cv, hcv, rfl⟩ := mem_fnCVisits ctx callable f args world visit hv
   have hgood := good_iff.mp (preserved ctx callable f args world hprem cv hcv)

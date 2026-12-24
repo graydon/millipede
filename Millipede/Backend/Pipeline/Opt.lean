@@ -26,7 +26,8 @@ namespace Millipede.Backend.Opt
 open Millipede.Lin
 
 /-- The function `fn` with the code `code`. -/
-abbrev withCode (fn : Fn Nat) (code : List (Instr Nat)) : Fn Nat := { fn with code }
+abbrev withCode (fn : Fn Nat) (code : List (Instr Nat)) : Fn Nat :=
+  { fn with code }
 
 /-- The function `fn'` returns, on words of `width` bits, whatever `fn` returns on the same call
 and setting. -/
@@ -36,13 +37,12 @@ def Keeps (width : Nat) (fn fn' : Fn Nat) : Prop :=
       fn'.Runs setting call.args call.mem call.world out
 
 /-- A function keeps what it returns. -/
-theorem Keeps.refl (width : Nat) (fn : Fn Nat) : Keeps width fn fn :=
-  fun _ _ _ runs => runs
+theorem Keeps.refl (width : Nat) (fn : Fn Nat) : Keeps width fn fn := fun _ _ _ runs => runs
 
 /-- Keeping what a function returns composes. -/
 theorem Keeps.trans {width : Nat} {fn fn' fn'' : Fn Nat} (first : Keeps width fn fn')
-    (second : Keeps width fn' fn'') : Keeps width fn fn'' :=
-  fun setting call out runs => second setting call out (first setting call out runs)
+    (second : Keeps width fn' fn'') : Keeps width fn fn'' := fun setting call out runs =>
+  second setting call out (first setting call out runs)
 
 /-- How a pass whose rewriting is `run` is trusted: by a theorem about `run`, or by a checker of
 its output and a theorem about the checker. This is a mix: `check` is data, and the `sound`
@@ -51,8 +51,9 @@ inductive Trust (width : Nat) (run : Fn Nat → List (Instr Nat)) where
   /-- the rewriting keeps what every function returns -/
   | proved (sound : ∀ fn, Keeps width fn (withCode fn (run fn)))
   /-- every code that `check` accepts for a function keeps what the function returns -/
-  | validated (check : Fn Nat → List (Instr Nat) → Except String Unit)
-      (sound : ∀ fn code, check fn code = .ok () → Keeps width fn (withCode fn code))
+  |
+  validated (check : Fn Nat → List (Instr Nat) → Except String Unit)
+    (sound : ∀ fn code, check fn code = .ok () → Keeps width fn (withCode fn code))
 
 /-- An optimiser pass over one function, for words of `width` bits. This is a mix: `name`, `run`,
 `grows`, `keepsTicks` and `maxGrowth` are data, and `trust` holds the pass's checker and proofs. -/
@@ -78,16 +79,22 @@ def ticksOf (code : List (Instr Nat)) : List Nat :=
 
 /-- Check that new code keeps the ticks of the old and, unless it may grow, is no longer. -/
 def checkShape (grows : Bool) (code code' : List (Instr Nat)) : Except String Unit := do
-  unless ticksOf code' = ticksOf code do throw "it changed the ticks"
-  unless grows || code'.length ≤ code.length do throw "it made the code longer"
+  unless ticksOf code' = ticksOf code do
+    throw "it changed the ticks"
+  unless grows || code'.length ≤ code.length do
+    throw "it made the code longer"
 
 /-- Check that new code satisfies a pass's tick, growth and length-cap flags. -/
 def checkPassShape (grows keepsTicks : Bool) (maxGrowth : Option Nat)
     (code code' : List (Instr Nat)) : Except String Unit := do
-  if keepsTicks then checkShape grows code code'
-  else unless grows || code'.length ≤ code.length do throw "it made the code longer"
+  if keepsTicks then
+    checkShape grows code code'
+  else
+    unless grows || code'.length ≤ code.length do
+      throw "it made the code longer"
   if let some cap := maxGrowth then
-    unless code'.length ≤ code.length + cap do throw "it grew past its size cap"
+    unless code'.length ≤ code.length + cap do
+      throw "it grew past its size cap"
 
 /-- The checker of a pass, which accepts everything for a proved pass. -/
 def Pass.check {width : Nat} (pass : Pass width) (fn : Fn Nat) (code : List (Instr Nat)) :
@@ -119,7 +126,9 @@ def optimise {width : Nat} : List (Pass width) → Fn Nat → Fn Nat
 each `tick 0`, which selects to nothing, or why it was refused. -/
 def Pass.reportLine {width : Nat} (pass : Pass width) (fn : Fn Nat) : String :=
   let count (code : List (Instr Nat)) : Nat :=
-    (code.filter fun | .tick 0 => false | _ => true).length
+    (code.filter fun
+        | .tick 0 => false
+        | _ => true).length
   match pass.result fn with
   | .ok code => s!"{pass.name} {count fn.code} -> {count code}"
   | .error msg => s!"{pass.name} refused: {msg}"
@@ -140,14 +149,16 @@ theorem Pass.apply_keeps {width : Nat} (pass : Pass width) (fn : Fn Nat) :
   | ok code =>
     simp only [Pass.result, bind, Except.bind, pure, Except.pure] at h
     cases hc : pass.check fn (pass.run fn) with
-    | error => rw [hc] at h; cases h
+    | error =>
+      rw [hc] at h; cases h
     | ok =>
       simp only [hc] at h
       split at h <;> simp only [reduceCtorEq, Except.ok.injEq] at h
       subst h
       cases ht : pass.trust with
       | proved sound => exact sound fn
-      | validated _ sound => simp only [Pass.check, ht] at hc; exact sound fn _ hc
+      | validated _ sound =>
+        simp only [Pass.check, ht] at hc; exact sound fn _ hc
 
 /-- **The optimiser keeps what a function returns**, pass by pass. -/
 theorem optimise_keeps {width : Nat} (passes : List (Pass width)) (fn : Fn Nat) :

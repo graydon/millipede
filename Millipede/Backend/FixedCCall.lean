@@ -30,14 +30,16 @@ theorem cCallMeaning_view {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {w
     {args : List (BitVec wordBits)} {linMem machMem : Memory} {hidden : Nat → Bool}
     {outcome : CallOutcome wordBits} (view : MemView linMem machMem hidden)
     (called : cCallMeaning oracle entry world args linMem = some outcome) :
-    ∃ machOut, cCallMeaning oracle entry world args machMem = some machOut ∧
-      machOut.results = outcome.results ∧ machOut.world = outcome.world ∧
-      machOut.mem.regions = machMem.regions ∧
-      (∀ a, hidden a = false → machOut.mem.bytes a = outcome.mem.bytes a) ∧
-      (∀ a, hidden a = true → machOut.mem.bytes a = machMem.bytes a) ∧
-      (∀ a, outcome.mem.readable a 1 = true →
-        machOut.mem.readable a 1 = true ∧ hidden a = false) ∧
-      (∀ a, outcome.mem.writable a 1 = true → machOut.mem.writable a 1 = true) := by
+    ∃ machOut,
+      cCallMeaning oracle entry world args machMem = some machOut ∧
+        machOut.results = outcome.results ∧
+        machOut.world = outcome.world ∧
+        machOut.mem.regions = machMem.regions ∧
+        (∀ a, hidden a = false → machOut.mem.bytes a = outcome.mem.bytes a) ∧
+        (∀ a, hidden a = true → machOut.mem.bytes a = machMem.bytes a) ∧
+        (∀ a,
+          outcome.mem.readable a 1 = true → machOut.mem.readable a 1 = true ∧ hidden a = false) ∧
+        (∀ a, outcome.mem.writable a 1 = true → machOut.mem.writable a 1 = true) := by
   unfold cCallMeaning at called ⊢
   simp only at called ⊢
   split at called
@@ -49,15 +51,16 @@ theorem cCallMeaning_view {wordBits : Nat} {oracle : Oracle} {entry : CEntry} {w
     simp only [count, machAccess, inputs, and_self, ↓reduceIte]
     generalize World.callExtern oracle world _ = extern
     generalize args.map (·.toNat) = words at *; generalize entry.buffers words = buffers at *
-    have linRegions := (writeBuffers_bytes words 0 buffers.writes linMem linMem
-      extern.answer.bytesOut).1
-    have regions := (writeBuffers_bytes words 0 buffers.writes machMem linMem
-      extern.answer.bytesOut).1
+    have linRegions :=
+      (writeBuffers_bytes words 0 buffers.writes linMem linMem extern.answer.bytesOut).1
+    have regions :=
+      (writeBuffers_bytes words 0 buffers.writes machMem linMem extern.answer.bytesOut).1
     refine ⟨_, rfl, rfl, rfl, regions, fun a nh => ?_, fun a ih => ?_, fun a h => ?_, fun a h => ?_⟩
     · exact (writeBuffers_bytes words a buffers.writes machMem linMem _).2.2 (view.agree a nh)
     · refine (writeBuffers_bytes words a buffers.writes machMem linMem _).2.1 fun buf hb ins => ?_
-      have := MemView.visibleOfWritable view (SyscallBuffers.writes_writable access buf hb)
-        ins.1 ins.2; simp [ih] at this
+      have :=
+        MemView.visibleOfWritable view (SyscallBuffers.writes_writable access buf hb) ins.1 ins.2;
+      simp [ih] at this
     · rw [Memory.readable, linRegions] at h; obtain ⟨r, v⟩ := view.readable a h
       exact ⟨by simpa [Memory.readable, regions] using r, v⟩
     · rw [Memory.writable, linRegions] at h
@@ -73,69 +76,89 @@ theorem MemKept.of_cCallMeaning {wordBits : Nat} {oracle : Oracle} {entry : CEnt
   unfold cCallMeaning at called; simp only at called
   split at called
   · rename_i ok; simp only [Option.some.injEq] at called; subst called
-    refine ⟨(writeBuffers_bytes _ 0 _ mem mem _).1, fun a notWritable =>
-      (writeBuffers_bytes _ a _ mem mem _).2.1 fun buf hbuf inside => by
-        have := writable_iff.mp (SyscallBuffers.writes_writable ok.2 buf hbuf)
-          (a - buf.addr (args.map (·.toNat))) (by omega)
-        rw [show buf.addr (args.map (·.toNat)) + (a - buf.addr (args.map (·.toNat))) = a by
-          omega] at this
-        simp [this] at notWritable⟩
+    refine
+      ⟨(writeBuffers_bytes _ 0 _ mem mem _).1, fun a notWritable =>
+        (writeBuffers_bytes _ a _ mem mem _).2.1 fun buf hbuf inside => by
+          have :=
+            writable_iff.mp (SyscallBuffers.writes_writable ok.2 buf hbuf)
+              (a - buf.addr (args.map (·.toNat))) (by omega)
+          rw [show buf.addr (args.map (·.toNat)) + (a - buf.addr (args.map (·.toNat))) = a by
+              omega] at this
+          simp [this] at notWritable⟩
   · cases called
 
 /-- Shared `ExitOk` proof for `ExitOk.of_cCall` and `ExitOk.of_cCallHidden`. -/
 private theorem ExitOk.of_cCall_core (t : SelTarget) (noRet : t.retBytes = 0)
     {oracle entry state final sp retAddr args linMem hidden}
     {outcome machOut : CallOutcome t.wordBits} (res : List (BitVec t.wordBits))
-    (view : MemView linMem (t.mem state)
-      (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a))
+    (view :
+      MemView linMem (t.mem state)
+        (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a))
     (called : cCallMeaning oracle entry (t.world state) args linMem = some outcome)
     (machine : cCallMeaning oracle entry (t.world state) args (t.mem state) = some machOut)
     (pc : t.pc final = retAddr) (running : t.exitStatus final = none)
     (spKept : t.regs final t.sp = some sp)
     (kept : ∀ r ∈ t.keptRegs, t.regs final r = t.regs state r)
-    (resOk : machOut.results = outcome.results →
-      ∀ i (h : i < res.length) (h' : i < t.kit.conv.results.length),
-        t.regs final t.kit.conv.results[i] = some res[i])
+    (resOk :
+      machOut.results = outcome.results →
+        ∀ i (h : i < res.length) (h' : i < t.kit.conv.results.length),
+          t.regs final t.kit.conv.results[i] = some res[i])
     (world : t.world final = machOut.world) (mem : t.mem final = machOut.mem)
     (defined : ∀ a, t.undef final a = false) :
     t.ExitOk state (sp - BitVec.ofNat t.wordBits t.retBytes) retAddr t.retBytes hidden
       { outcome with results := res } final := by
   have noStack : ∀ low a, inRange low t.retBytes a = false := by simp [inRange, noRet]
   simp only [noStack, Bool.or_false] at view
-  obtain ⟨machOut', machine', same, sameWorld, regions, visible, hiddenBytes, readable,
-    writable⟩ := cCallMeaning_view view called
+  obtain ⟨machOut', machine', same, sameWorld, regions, visible, hiddenBytes, readable, writable⟩ :=
+    cCallMeaning_view view called
   obtain rfl : machOut' = machOut := Option.some.inj (machine'.symm.trans machine)
-  refine { pc, running, spKept := by rw [spKept]; simp [noRet], kept, results := resOk same,
-           world := world.trans sameWorld, regions := by rw [mem, regions], defined,
-           mem := fun a _ => by rw [mem]; cases h : hidden a <;>
-             first | simpa using visible a h | simpa using hiddenBytes a h,
-           readable := fun a h =>
-             let ⟨mr, nh⟩ := readable a h; ⟨by simpa [Memory.readable, mem] using mr, nh⟩,
-           writable := fun a h => by simpa [Memory.writable, mem] using writable a h }
+  refine
+    { pc, running,
+      spKept := by
+        rw [spKept]; simp [noRet],
+      kept, results := resOk same, world := world.trans sameWorld, regions := by rw [mem, regions],
+      defined,
+      mem := fun a _ => by
+        rw [mem];
+        cases h : hidden a <;>
+          first
+          | simpa using visible a h
+          | simpa using hiddenBytes a h,
+      readable := fun a h =>
+        let ⟨mr, nh⟩ := readable a h;
+        ⟨by simpa [Memory.readable, mem] using mr, nh⟩,
+      writable := fun a h => by simpa [Memory.writable, mem] using writable a h }
 
 /-- **The state a call of C returns in.** On a target whose call takes no bytes of stack for its
 return address, a final state whose registers, events and memory are what the machine's call of the
 entry gives has the exit that `ExitOk` asks for, for the outcome that Lin's call gives on its view
 of the machine's memory. The caller shows that the stack pointer and the kept registers are as
 before, and that the result registers hold the results. -/
-theorem ExitOk.of_cCall (t : SelTarget) (noRet : t.retBytes = 0) {oracle : Oracle}
-    {entry : CEntry} {state final : t.State} {sp retAddr : BitVec t.wordBits}
-    {args : List (BitVec t.wordBits)} {linMem : Memory} {hidden : Nat → Bool}
-    {outcome machOut : CallOutcome t.wordBits}
-    (view : MemView linMem (t.mem state)
-      (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a))
+theorem ExitOk.of_cCall (t : SelTarget) (noRet : t.retBytes = 0) {oracle : Oracle} {entry : CEntry}
+    {state final : t.State} {sp retAddr : BitVec t.wordBits} {args : List (BitVec t.wordBits)}
+    {linMem : Memory} {hidden : Nat → Bool} {outcome machOut : CallOutcome t.wordBits}
+    (view :
+      MemView linMem (t.mem state)
+        (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a))
     (called : cCallMeaning oracle entry (t.world state) args linMem = some outcome)
     (machine : cCallMeaning oracle entry (t.world state) args (t.mem state) = some machOut)
     (pc : t.pc final = retAddr) (running : t.exitStatus final = none)
     (spKept : t.regs final t.sp = some sp)
     (kept : ∀ r ∈ t.keptRegs, t.regs final r = t.regs state r)
-    (results : ∀ i (h : i < machOut.results.length) (h' : i < t.kit.conv.results.length),
-      t.regs final t.kit.conv.results[i] = some machOut.results[i])
+    (results :
+      ∀ i (h : i < machOut.results.length) (h' : i < t.kit.conv.results.length),
+        t.regs final t.kit.conv.results[i] = some machOut.results[i])
     (world : t.world final = machOut.world) (mem : t.mem final = machOut.mem)
     (defined : ∀ a, t.undef final a = false) :
-    t.ExitOk state (sp - BitVec.ofNat t.wordBits t.retBytes) retAddr t.retBytes hidden outcome final :=
+    t.ExitOk state (sp - BitVec.ofNat t.wordBits t.retBytes) retAddr t.retBytes hidden outcome
+      final :=
   ExitOk.of_cCall_core t noRet outcome.results view called machine pc running spKept kept
-    (fun same i h h' => (results i (by rw [same]; exact h) h').trans (by simp [same]))
+    (fun same i h h' =>
+      (results i
+            (by
+              rw [same]; exact h)
+            h').trans
+        (by simp [same]))
     world mem defined
 
 /-- **The state a call of C returns in, without the result words**, as `ExitOk.of_cCall` says, for a
@@ -145,8 +168,9 @@ theorem ExitOk.of_cCallHidden (t : SelTarget) (noRet : t.retBytes = 0) {oracle :
     {entry : CEntry} {state final : t.State} {sp retAddr : BitVec t.wordBits}
     {args : List (BitVec t.wordBits)} {linMem : Memory} {hidden : Nat → Bool}
     {outcome machOut : CallOutcome t.wordBits}
-    (view : MemView linMem (t.mem state)
-      (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a))
+    (view :
+      MemView linMem (t.mem state)
+        (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a))
     (called : cCallMeaning oracle entry (t.world state) args linMem = some outcome)
     (machine : cCallMeaning oracle entry (t.world state) args (t.mem state) = some machOut)
     (pc : t.pc final = retAddr) (running : t.exitStatus final = none)

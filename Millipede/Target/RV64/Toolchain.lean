@@ -26,12 +26,13 @@ open Millipede.Backend (roundUp16)
 
 /-- How RISC-V code is laid out in `.text`: each function at a multiple of 16 bytes, with zero
 bytes, which are an illegal instruction, in the gaps. -/
-def textLayout : Backend.TextLayout := { machine := .riscv64, fnAlign := 16, padByte := 0 }
+def textLayout : Backend.TextLayout :=
+  { machine := .riscv64, fnAlign := 16, padByte := 0 }
 
 /-- The registers the reactor zeroes, all but `zero` and `sp`, so no value is ever undefined. -/
 def zeroedRegs : List Reg :=
-  [.ra, .gp, .tp, .t0, .t1, .t2, .s0, .s1, .a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .s2, .s3,
-   .s4, .s5, .s6, .s7, .s8, .s9, .s10, .s11, .t3, .t4, .t5, .t6]
+  [.ra, .gp, .tp, .t0, .t1, .t2, .s0, .s1, .a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .s2, .s3, .s4,
+    .s5, .s6, .s7, .s8, .s9, .s10, .s11, .t3, .t4, .t5, .t6]
 
 /-- The `count` stores of `zero` of `width` bytes at `sp + start + width * i`. -/
 def zeroStores (width : Flat.Width) (start count : Nat) : List Instr :=
@@ -47,7 +48,8 @@ def zeroRoot (rootBytes : Nat) : List Instr :=
 record with a null link, and reserve and zero the root. -/
 def reactorPrefix (rootBytes : Nat) : List Instr :=
   zeroedRegs.map (fun r => .imm .addi r .zero 0) ++ pushRecord ++
-    moveSp true (roundUp16 rootBytes) ++ zeroRoot rootBytes
+    moveSp true (roundUp16 rootBytes) ++
+    zeroRoot rootBytes
 
 /-- The instructions of the reactor, `_start`: zero every register, push a frame record with a
 null link, reserve and zero the root, call `init` on it, then call `step` on it forever. -/
@@ -56,7 +58,8 @@ def reactorInstrs (stub : ReactorStub) : List Instr :=
     [.imm .addi .a0 .sp 0, .call stub.init, .label 0, .imm .addi .a0 .sp 0, .call stub.step, .j 0]
 
 /-- The bytes of stack the reactor's frame occupies: the frame record and the root. -/
-def reactorStack (rootBytes : Nat) : Nat := 16 + roundUp16 rootBytes
+def reactorStack (rootBytes : Nat) : Nat :=
+  16 + roundUp16 rootBytes
 
 /-- The instructions the reactor runs up to its call of `init`, and on each round of its loop. -/
 def reactorSteps (rootBytes : Nat) : Nat × Nat :=
@@ -69,7 +72,8 @@ def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
 
 /-- What the machine runs a loaded program against: its executable regions, no entry of a C
 function, the system calls of Linux and the oracle. -/
-abbrev machEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv := Backend.linuxEnv oracle loaded
+abbrev machEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
+  Backend.linuxEnv oracle loaded
 
 /-- The state Linux starts a loaded program in, as the model has it: the program counter at the
 entry, `sp` at the top of the stack, every other register undefined, and no events. -/
@@ -89,7 +93,8 @@ abbrev link : Link.LinkTarget where
   stubStack := reactorStack
   stubSteps := reactorSteps
   codeLength := codeLength
-  entryCode := "RV64.reactorInstrs, run by Millipede.RV64.prologue_state, Millipede.RV64.reactor_enter and Millipede.RV64.reactorRun"
+  entryCode :=
+    "RV64.reactorInstrs, run by Millipede.RV64.prologue_state, Millipede.RV64.reactor_enter and Millipede.RV64.reactorRun"
   loadEnv := machEnv
   withC := Backend.MachEnv.withC
   start := startState
@@ -99,10 +104,12 @@ abbrev link : Link.LinkTarget where
     ∃ entry, env.cEntryAt addr = some entry ∧ CEntry.ofSig addr sym sig = .ok entry
 
 /-- The toolchain of RISC-V 64 Linux. -/
-abbrev linuxToolchain : Toolchain := link.toolchain
+abbrev linuxToolchain : Toolchain :=
+  link.toolchain
 
 /-- The target RISC-V 64 Linux. -/
-abbrev linux : Target := link.target
+abbrev linux : Target :=
+  link.target
 
 end RV64
 

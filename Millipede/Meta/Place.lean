@@ -33,11 +33,22 @@ names. An extern, an accessor and a generic function that calls an extern have n
 their own name, so a name that resolves to no constant is resolved as the signature `f.sig`, which
 every function has. -/
 def resolveFn? (f : Syntax) : CoreM (Option FnDecl) := do
-  unless f.isIdent do return none
-  let name? ← match ← (try resolveGlobalConst f catch _ => pure []) with
-    | [] => try pure (some (← resolveGlobalConstNoOverload (mkIdentFrom f (f.getId ++ `sig))).getPrefix)
-        catch _ => pure none
-    | names => some <$> ensureNonAmbiguous f names
+  unless f.isIdent do
+    return none
+  let name? ←
+    match
+      ←
+        (try
+            resolveGlobalConst f
+          catch _ =>
+            pure []) with
+    | [] =>
+      try
+        pure (some (← resolveGlobalConstNoOverload (mkIdentFrom f (f.getId ++ `sig))).getPrefix)
+      catch _ =>
+        pure none
+    | names =>
+      some <$> ensureNonAmbiguous f names
   return name?.bind (findFn? (← getEnv))
 
 /-- The accessor that the identifier `f` names, as Lean resolves names. -/
@@ -47,7 +58,8 @@ def resolveAccessor? (f : Syntax) : CoreM (Option FnDecl) :=
 /-- The statements that run before the statement being checked, newest first: the `require`
 statements of the accessors it uses and the `let`s of the string literals it borrows. The checker
 of a block collects them around each statement. -/
-initialize requireExt : EnvExtension (List St) ← registerEnvExtension (pure [])
+initialize requireExt : EnvExtension (List St) ←
+  registerEnvExtension (pure [])
 
 /-- Run `x`, the check of one statement, and give back the statements that run before it, in
 order, with those of an enclosing statement kept aside meanwhile. -/
@@ -63,15 +75,20 @@ def withRequires {α : Type} (x : StateRefT Nat Elab.TermElabM α) :
 /-- The place an accessor's place names when its parameters are given `args`: a reference
 parameter is replaced by the place its argument borrows, and a value parameter by its argument. -/
 partial def Pl.instantiate (args : Array Ex) : Pl → Option Pl
-  | .deref (.var k ..) _ => match args[k]? with
+  | .deref (.var k ..) _ =>
+    match args[k]? with
     | some (.borrow _ p) => some p
     | _ => none
   | .field base k f ty => return .field (← base.instantiate args) k f ty
   | .index base i ty => do
-    let i ← match i with
-      | .var k .. => args[k]?
-      | .lit .. => pure i
-      | _ => none
+    let i ←
+      match i with
+      | .var k .. =>
+        args[k]?
+      | .lit .. =>
+        pure i
+      | _ =>
+        none
     return .index (← base.instantiate args) i ty
   | _ => none
 
@@ -91,18 +108,21 @@ def Pl.fixedIndices (fixed : Nat → Bool) : Pl → Bool
   | .var .. => true
   | .field base .. | .deref base _ => base.fixedIndices fixed
   | .index base i _ =>
-    base.fixedIndices fixed && match i with
+    base.fixedIndices fixed &&
+      match i with
       | .lit .. => true
       | .var id .. => fixed id
       | _ => false
 
 /-- The statements of a block, and of the blocks inside them. -/
 partial def allStmts (b : List St) : List St :=
-  b.flatMap fun st => st :: match st with
-    | .ite _ t e => allStmts t ++ allStmts e
-    | .loop _ _ _ _ _ _ body => allStmts body
-    | .matchEnum _ arms => arms.flatMap fun (.mk _ _ _ _ body) => allStmts body
-    | _ => []
+  b.flatMap fun st =>
+    st ::
+      match st with
+      | .ite _ t e => allStmts t ++ allStmts e
+      | .loop _ _ _ _ _ _ body => allStmts body
+      | .matchEnum _ arms => arms.flatMap fun (.mk _ _ _ _ body) => allStmts body
+      | _ => []
 
 /-- The names a block binds, in it and in the blocks inside it. -/
 def blockBinds (b : List St) : List Name :=

@@ -46,11 +46,10 @@ def usesOf : Instr L → List L
 
 /-- The locations an instruction writes. -/
 def defsOf : Instr L → List L
-  | .mov dst _ | .bin dst .. | .frameAddr dst _ | .load dst .. | .loadIdx dst ..
-  | .syscall _ dst => [dst]
+  | .mov dst _ | .bin dst .. | .frameAddr dst _ | .load dst .. | .loadIdx dst .. | .syscall _ dst =>
+    [dst]
   | .call _ _ dsts _ => dsts
-  | .store .. | .storeIdx .. | .label _ | .jmp _ | .jnz .. | .jcmp .. | .ret _
-  | .tick _ => []
+  | .store .. | .storeIdx .. | .label _ | .jmp _ | .jnz .. | .jcmp .. | .ret _ | .tick _ => []
 
 /-- The indices of the instructions that may run after the instruction `instr` at index `pc` of
 `code`. A jump to a missing label has no successor along that edge, because the jump is stuck. -/
@@ -59,14 +58,14 @@ def successors [DecidableEq L] (code : List (Instr L)) (pc : Nat) : Instr L → 
   | .jnz _ l => (pc + 1) :: (findLabel code l).toList
   | .jcmp _ _ _ l => (pc + 1) :: (findLabel code l).toList
   | .ret _ => []
-  | .mov .. | .bin .. | .frameAddr .. | .load .. | .store .. | .loadIdx .. | .storeIdx ..
-  | .call .. | .syscall .. | .label _ | .tick _ => [pc + 1]
+  | .mov .. | .bin .. | .frameAddr .. | .load .. | .store .. | .loadIdx .. | .storeIdx .. |
+    .call .. | .syscall .. | .label _ | .tick _ => [pc + 1]
 
 /-- Insert a number into a list kept sorted and free of duplicates. -/
 def insertSorted (n : Nat) : List Nat → List Nat
   | [] => [n]
-  | m :: rest => if n < m then n :: m :: rest else if n = m then m :: rest
-    else m :: insertSorted n rest
+  | m :: rest =>
+    if n < m then n :: m :: rest else if n = m then m :: rest else m :: insertSorted n rest
 
 /-- The union of a list with a sorted list free of duplicates, sorted and free of duplicates. -/
 def unionSorted (extra base : List Nat) : List Nat :=
@@ -79,10 +78,12 @@ def liveOutOf (code : List (Instr Nat)) (live : Array (List Nat)) (pc : Nat) (in
 
 /-- One backward pass of liveness over the code, from the last instruction to the first. -/
 def livenessPass (code : List (Instr Nat)) (live : Array (List Nat)) : Array (List Nat) :=
-  (code.zipIdx.reverse).foldl (fun acc (instr, pc) =>
-    let out : List Nat := liveOutOf code acc pc instr
-    let kept : List Nat := out.filter fun x => !(defsOf instr).contains x
-    acc.set! pc (unionSorted (usesOf instr) (unionSorted kept []))) live
+  (code.zipIdx.reverse).foldl
+    (fun acc (instr, pc) =>
+      let out : List Nat := liveOutOf code acc pc instr
+      let kept : List Nat := out.filter fun x => !(defsOf instr).contains x
+      acc.set! pc (unionSorted (usesOf instr) (unionSorted kept [])))
+    live
 
 /-- Iterate liveness passes until nothing changes, for at most `fuel` passes. -/
 def livenessIter (code : List (Instr Nat)) : Nat → Array (List Nat) → Array (List Nat)

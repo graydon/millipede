@@ -44,8 +44,10 @@ instance {D : Type} {u : Measure D} : Data (Q u) where
   toVal q := Core.Val.agg [Data.toVal q.val]
 
 /-- The encoding of a quantity, which the proofs of `f.denote_eq` rewrite with. -/
-@[simp] theorem Q.toVal_eq {D : Type} {u : Measure D} (q : Q u) :
-    Data.toVal q = Core.Val.agg [Data.toVal q.val] := (rfl)
+@[simp]
+theorem Q.toVal_eq {D : Type} {u : Measure D} (q : Q u) :
+    Data.toVal q = Core.Val.agg [Data.toVal q.val] :=
+  (rfl)
 
 /-- The quantity `q` in the unit `v`: its number of base units divided by the base units in one
 `v`, rounded down and wrapped to a word. `mp def` recognises a call of this function, refuses

@@ -20,13 +20,16 @@ changes, and every jump then has the form `encode` chooses, which `assemble` che
 namespace Millipede.X64
 
 /-- A relocation that the assembler asks for, as every target's assembler gives it. -/
-abbrev AsmReloc := Backend.AsmReloc
+abbrev AsmReloc :=
+  Backend.AsmReloc
 
 /-- A label and the offset of the instruction that follows it. -/
-abbrev LabelOffset := Backend.LabelOffset
+abbrev LabelOffset :=
+  Backend.LabelOffset
 
 /-- The assembled function: its bytes, its calls' relocations and its label offsets. -/
-abbrev AsmOut := Backend.AsmOut
+abbrev AsmOut :=
+  Backend.AsmOut
 
 /-- One instruction of a function as the layout sees it: fixed bytes, a label, a jump to a label
 with the form chosen so far, or a call. -/
@@ -84,8 +87,7 @@ def growRound (items : List AsmItem) : List AsmItem :=
     match item with
     | .jump cond label true =>
       match labels.find? (·.label == label) with
-      | some target =>
-        .jump cond label (shortJumpFits ((target.offset : Int) - offset))
+      | some target => .jump cond label (shortJumpFits ((target.offset : Int) - offset))
       | none => item
     | _ => item
 
@@ -105,35 +107,44 @@ structure Emitted where
   relocs : List AsmReloc := []
 
 /-- The bytes and relocations of one item at `offset`, checking a jump's form against the layout. -/
-def emitItem (labels : List LabelOffset) (item : AsmItem) (offset : Nat) :
-    Except String Emitted :=
+def emitItem (labels : List LabelOffset) (item : AsmItem) (offset : Nat) : Except String Emitted :=
   match item with
   | .fixed bytes => .ok { bytes }
   | .label _ => .ok { bytes := [] }
   | .call symbol =>
-    .ok { bytes := [0xE8, 0, 0, 0, 0],
-          relocs := [{ offset := offset + 1, symbol, kind := .pc32, addend := -4 }] }
+    .ok
+      { bytes := [0xE8, 0, 0, 0, 0],
+        relocs := [{ offset := offset + 1, symbol, kind := .pc32, addend := -4 }] }
   | .addrOf dst symbol addend =>
     -- the field ends the instruction, so the address is taken from the field's end
-    .ok { bytes := leaRelPrefix dst ++ [0, 0, 0, 0],
-          relocs := [{ offset := offset + (leaRelPrefix dst).length, symbol, kind := .pc32,
-                       addend := addend - 4 }] }
+    .ok
+      { bytes := leaRelPrefix dst ++ [0, 0, 0, 0],
+        relocs :=
+          [{ offset := offset + (leaRelPrefix dst).length, symbol, kind := .pc32,
+             addend := addend - 4 }] }
   | .jump cond label _ => do
     let target ← Backend.findLabelOffset labels label
     let relative : Int := (target : Int) - offset
-    let machInstr : MachInstr := match cond with
+    let machInstr : MachInstr :=
+      match cond with
       | none => .jmpRel relative
       | some c => .jccRel c relative
     match encode machInstr with
     | some bytes =>
-      if bytes.length = item.size then .ok { bytes }
-      else .error s!"x64 assembler: jump to label {label} changed size"
-    | none => .error s!"x64 assembler: jump to label {label} out of range"
+      if bytes.length = item.size then
+        .ok { bytes }
+      else
+        .error s!"x64 assembler: jump to label {label} changed size"
+    | none =>
+      .error s!"x64 assembler: jump to label {label} out of range"
 
 /-- Lay out and emit one function, without checking the result. -/
 def assembleUnchecked (instrs : List Instr) : Except String AsmOut := do
   let items ← instrs.mapM AsmItem.ofInstr
-  let jumpCount := (items.filter fun | .jump .. => true | _ => false).length
+  let jumpCount :=
+    (items.filter fun
+        | .jump .. => true
+        | _ => false).length
   let items := growJumps (jumpCount + 1) items
   let labels := labelOffsets items
   if !Backend.labelsDistinct labels then
@@ -154,10 +165,10 @@ stands for no machine instruction. -/
 def expectedAt (labels : List LabelOffset) (instr : Instr) (offset : Nat) : Option MachInstr :=
   match instr with
   | .label _ => none
-  | .jmp label => (labels.find? (·.label == label)).map fun target =>
-      .jmpRel ((target.offset : Int) - offset)
-  | .jcc c label => (labels.find? (·.label == label)).map fun target =>
-      .jccRel c ((target.offset : Int) - offset)
+  | .jmp label =>
+    (labels.find? (·.label == label)).map fun target => .jmpRel ((target.offset : Int) - offset)
+  | .jcc c label =>
+    (labels.find? (·.label == label)).map fun target => .jccRel c ((target.offset : Int) - offset)
   | .call _ => some (.callRel 5)
   | .leaSym dst _ _ => some (.leaRel dst leaRelLength)
   | instr => some (.plain instr)
@@ -167,8 +178,8 @@ def relocAt (instr : Instr) (offset : Nat) : Option AsmReloc :=
   match instr with
   | .call symbol => some { offset := offset + 1, symbol, kind := .pc32, addend := -4 }
   | .leaSym dst symbol addend =>
-    some { offset := offset + (leaRelPrefix dst).length, symbol, kind := .pc32,
-           addend := addend - 4 }
+    some
+      { offset := offset + (leaRelPrefix dst).length, symbol, kind := .pc32, addend := addend - 4 }
   | _ => none
 
 /-- Whether one instruction of an assembled function, at `offset` with the next instruction at
@@ -196,11 +207,11 @@ def AsmOut.expectedRelocs (out : AsmOut) (instrs : List Instr) : List AsmReloc :
 instruction and one for the end of the bytes, each instruction is laid out right between its offset
 and the next, the relocations are those the instructions ask for, and no label is listed twice. -/
 def AsmOut.holds (out : AsmOut) (instrs : List Instr) : Bool :=
-  out.offsets.length == instrs.length + 1 &&
-    out.offsets.getD instrs.length 0 == out.bytes.length &&
-    (List.range instrs.length).all (fun index =>
-      out.instrOk (instrs.getD index .ret) (out.offsets.getD index 0)
-        (out.offsets.getD (index + 1) 0)) &&
+  out.offsets.length == instrs.length + 1 && out.offsets.getD instrs.length 0 == out.bytes.length &&
+    (List.range instrs.length).all
+      (fun index =>
+        out.instrOk (instrs.getD index .ret) (out.offsets.getD index 0)
+          (out.offsets.getD (index + 1) 0)) &&
     out.relocs == out.expectedRelocs instrs &&
     decide (out.labels.map (·.label)).Nodup
 

@@ -79,8 +79,7 @@ theorem AgreeAccessible.holdsBytes {mem mem' : Memory} (agree : AgreeAccessible 
   | true =>
     cases writable : mem.writable addr bytes.length
     · simp [agree.writable, writable]
-    · simp [agree.writable, writable,
-        agree.readBytes (Memory.readable_of_writable writable)]
+    · simp [agree.writable, writable, agree.readBytes (Memory.readable_of_writable writable)]
 
 theorem AgreeAccessible.paramView {mem mem' : Memory} (agree : AgreeAccessible mem mem')
     (width : Core.Width) (cls : ParamClass) (ty : Core.Ty) (v : Core.Val) (words : List Nat) :
@@ -89,8 +88,8 @@ theorem AgreeAccessible.paramView {mem mem' : Memory} (agree : AgreeAccessible m
   split <;> simp only [agree.holdsBytes]
 
 theorem AgreeAccessible.argsView {mem mem' : Memory} (agree : AgreeAccessible mem mem')
-    (width : Core.Width) : ∀ (classes : List ParamClass) (tys : List Core.Ty)
-      (vals : List Core.Val) (words : List Nat),
+    (width : Core.Width) :
+    ∀ (classes : List ParamClass) (tys : List Core.Ty) (vals : List Core.Val) (words : List Nat),
       Lower.argsView width mem' classes tys vals words =
         Lower.argsView width mem classes tys vals words
   | [], [], [], [] => rfl
@@ -107,7 +106,8 @@ accessible. -/
 theorem AgreeAccessible.callView {mem mem' : Memory} (agree : AgreeAccessible mem mem')
     (width : Core.Width) (sig : Core.Sig) (conv : Convention) (vals : List Core.Val)
     (words : List Nat) :
-    Lower.callView width sig conv vals words mem' = Lower.callView width sig conv vals words mem := by
+    Lower.callView width sig conv vals words mem' =
+      Lower.callView width sig conv vals words mem := by
   simp only [Lower.callView, agree.argsView, agree.writable]
 
 /-- What a call promises about its outcome against one memory it promises against another with
@@ -115,24 +115,27 @@ the same regions and the same bytes outside the free stack, because its promise 
 it does not change speaks only of addresses outside the free stack. -/
 theorem Represents.of_agree {free : Nat → Bool} {mem mem' : Memory}
     (regions : mem'.regions = mem.regions)
-    (outside : ∀ addr, free addr = false → mem'.bytes addr = mem.bytes addr)
-    {width : Core.Width} {sig : Core.Sig} {conv : Convention} {words : List Nat}
-    {spans : List Span} {result : Core.CallResult} {out : CallOutcome width.bits}
+    (outside : ∀ addr, free addr = false → mem'.bytes addr = mem.bytes addr) {width : Core.Width}
+    {sig : Core.Sig} {conv : Convention} {words : List Nat} {spans : List Span}
+    {result : Core.CallResult} {out : CallOutcome width.bits}
     (represents : Lower.Represents width free sig conv words mem' spans result out) :
-    Lower.Represents width free sig conv words mem spans result out where
+    Lower.Represents width free sig conv words mem spans result out
+    where
   world := represents.world
   result := represents.result
   finals := represents.finals
   untouched := by
     obtain ⟨sameRegions, keeps⟩ := represents.untouched
-    exact ⟨sameRegions.trans regions, fun addr notFree apart => by
-      rw [keeps addr notFree apart, outside addr notFree]⟩
+    exact
+      ⟨sameRegions.trans regions, fun addr notFree apart => by
+        rw [keeps addr notFree apart, outside addr notFree]⟩
 
 /-! ## The convention a compiled function keeps -/
 
 private theorem lowerFn_header {width : Core.Width} {f : Core.Fn} {flatFn : Flat.Fn}
     (lowered : Lower.lowerFn width f = .ok flatFn) :
-    flatFn.name = f.name ∧ flatFn.hiddenResult = Lower.Convention.hiddenOf width f.sig ∧
+    flatFn.name = f.name ∧
+      flatFn.hiddenResult = Lower.Convention.hiddenOf width f.sig ∧
       flatFn.hiddenCalls = Lower.hiddenCalls width f.body := by
   simp only [Lower.lowerFn, bind, Except.bind, pure, Except.pure, throw, throwThe,
     MonadExceptOf.throw] at lowered
@@ -155,9 +158,10 @@ theorem lowerFn_hidden {width : Core.Width} {f : Core.Fn} {flatFn : Flat.Fn}
   (lowerFn_header lowered).2
 
 private theorem runFn_header {R : Type} [DecidableEq R] [Repr R] [Inhabited R]
-    {conv : Backend.RegConv R} {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)}
-    {wordBits : Nat} (ok : Backend.runFn conv wordBits fn = .ok allocated) :
-    allocated.name = fn.name ∧ allocated.dataBytes = fn.dataBytes ∧
+    {conv : Backend.RegConv R} {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)} {wordBits : Nat}
+    (ok : Backend.runFn conv wordBits fn = .ok allocated) :
+    allocated.name = fn.name ∧
+      allocated.dataBytes = fn.dataBytes ∧
       allocated.hiddenResult = fn.hiddenResult ∧ allocated.hiddenCalls = fn.hiddenCalls := by
   simp only [Backend.runFn, bind, Except.bind, pure, Except.pure] at ok
   split at ok; · cases ok
@@ -172,20 +176,21 @@ private theorem runFn_header {R : Type} [DecidableEq R] [Repr R] [Inhabited R]
   split at allocatedOk; · cases allocatedOk
   cases allocatedOk
   have h := Backend.Opt.optimise_header (Backend.passes conv wordBits) (Backend.branchFn fn)
-  exact ⟨congrArg Lin.Fn.name h, congrArg Lin.Fn.dataBytes h,
-    congrArg Lin.Fn.hiddenResult h, congrArg Lin.Fn.hiddenCalls h⟩
+  exact
+    ⟨congrArg Lin.Fn.name h, congrArg Lin.Fn.dataBytes h, congrArg Lin.Fn.hiddenResult h,
+      congrArg Lin.Fn.hiddenCalls h⟩
 
 /-- The backend keeps a function's name and the size of its data block. -/
 theorem runFn_keeps {R : Type} [DecidableEq R] [Repr R] [Inhabited R] {conv : Backend.RegConv R}
-    {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)}
-    {wordBits : Nat} (ok : Backend.runFn conv wordBits fn = .ok allocated) :
+    {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)} {wordBits : Nat}
+    (ok : Backend.runFn conv wordBits fn = .ok allocated) :
     allocated.name = fn.name ∧ allocated.dataBytes = fn.dataBytes :=
   ⟨(runFn_header ok).1, (runFn_header ok).2.1⟩
 
 /-- The backend keeps whether a result goes through a hidden pointer and the hidden calls. -/
-theorem runFn_hidden {R : Type} [DecidableEq R] [Repr R] [Inhabited R]
-    {conv : Backend.RegConv R} {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)}
-    {wordBits : Nat} (ok : Backend.runFn conv wordBits fn = .ok allocated) :
+theorem runFn_hidden {R : Type} [DecidableEq R] [Repr R] [Inhabited R] {conv : Backend.RegConv R}
+    {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)} {wordBits : Nat}
+    (ok : Backend.runFn conv wordBits fn = .ok allocated) :
     allocated.hiddenResult = fn.hiddenResult ∧ allocated.hiddenCalls = fn.hiddenCalls :=
   (runFn_header ok).2.2
 
@@ -217,59 +222,61 @@ byte undefined, whose memory, as Lin views it with the call's stack hidden, repr
 arguments, and for which the Core call gives back a result, the machine returns with an outcome
 that represents the result, or ends the process on the way, and its stack pointer stays within the
 call's stack. This is a `Prop`. -/
-def RealisesCoreAt (L : LinkTarget) (hbits : L.width.bits = L.wordBits)
-    (env : L.Env) (code : List Backend.CodePiece) (addr need : Nat)
-    (cost : List Core.Val → Option Nat) (sig : Core.Sig) (core : Core.FnMeaning) : Prop :=
+def RealisesCoreAt (L : LinkTarget) (hbits : L.width.bits = L.wordBits) (env : L.Env)
+    (code : List Backend.CodePiece) (addr need : Nat) (cost : List Core.Val → Option Nat)
+    (sig : Core.Sig) (core : Core.FnMeaning) : Prop :=
   ∀ (entry : L.State) (sp retAddr : BitVec L.wordBits) (args : List (BitVec L.wordBits))
     (linMem : Memory) (hidden : Nat → Bool) (conv : Convention) (vals : List Core.Val)
     (result : Core.CallResult),
     L.CodeIn env (L.mem entry) code →
-    L.EntryOk addr (Lower.Convention.hiddenOf L.width sig) args retAddr need entry sp →
-    Backend.MemView linMem (L.mem entry) (fun a => hidden a || callStack L sp need a) →
-    (∀ addr, L.undef entry addr = false) →
-    Convention.ofSig L.width sig = .ok conv →
-    (callView L.width sig conv vals (args.map BitVec.toNat) linMem).represents = true →
-    core vals (L.world entry) = some result →
-    ∃ (outcome : CallOutcome L.wordBits) (steps : Nat) (final : L.State),
-      Lower.Represents L.width (callStack L sp need) sig conv (args.map BitVec.toNat) linMem
-        (callView L.width sig conv vals (args.map BitVec.toNat) linMem).spans result
-        (hbits ▸ outcome) ∧
-      L.stepN env steps entry = some final ∧
-      (L.ExitOk entry sp retAddr need hidden outcome final ∨ L.ExitedEarly outcome final) ∧
-      L.SpWithin env entry steps (sp.toNat + L.retBytes - need) (sp.toNat + L.retBytes) ∧
-      ∀ bound, cost vals = some bound → steps ≤ bound
+      L.EntryOk addr (Lower.Convention.hiddenOf L.width sig) args retAddr need entry sp →
+      Backend.MemView linMem (L.mem entry) (fun a => hidden a || callStack L sp need a) →
+      (∀ addr, L.undef entry addr = false) →
+      Convention.ofSig L.width sig = .ok conv →
+      (callView L.width sig conv vals (args.map BitVec.toNat) linMem).represents = true →
+      core vals (L.world entry) = some result →
+      ∃ (outcome : CallOutcome L.wordBits) (steps : Nat) (final : L.State),
+        Lower.Represents L.width (callStack L sp need) sig conv (args.map BitVec.toNat) linMem
+            (callView L.width sig conv vals (args.map BitVec.toNat) linMem).spans result
+            (hbits ▸ outcome) ∧
+          L.stepN env steps entry = some final ∧
+          (L.ExitOk entry sp retAddr need hidden outcome final ∨ L.ExitedEarly outcome final) ∧
+          L.SpWithin env entry steps (sp.toNat + L.retBytes - need) (sp.toNat + L.retBytes) ∧
+          ∀ bound, cost vals = some bound → steps ≤ bound
 
 /-- The code at `addr` realises the Core meaning `core` as `RealisesCoreAt` says, within a cost
 that is the same for every call. -/
-abbrev RealisesCore (L : LinkTarget) (hbits : L.width.bits = L.wordBits)
-    (env : L.Env) (code : List Backend.CodePiece) (addr need : Nat)
-    (cost : Option Nat) (sig : Core.Sig) (core : Core.FnMeaning) : Prop :=
+abbrev RealisesCore (L : LinkTarget) (hbits : L.width.bits = L.wordBits) (env : L.Env)
+    (code : List Backend.CodePiece) (addr need : Nat) (cost : Option Nat) (sig : Core.Sig)
+    (core : Core.FnMeaning) : Prop :=
   RealisesCoreAt L hbits env code addr need (fun _ => cost) sig core
 
 /-- How one Core function was compiled and placed, and what `Lower.Statement` assumes of it at
 every entry: lowered to `flatFn`, compiled from there as `FlatCompiled` says, and, for every
 aligned entry with room for its stack and no wrap of the address space, its data block placed and its callees, C functions and
 system calls meeting `Lower.Premises`. This is proof-only evidence. -/
-structure CoreCompiled {L : LinkTarget} (hbits : L.width.bits = L.wordBits)
-    (core : Core.Ctx) (f : Core.Fn) (flatFn : Flat.Fn)
-    (allocated : Lin.Fn (Lin.Loc L.Reg)) (env : L.Env) (placement : Backend.Placement)
-    (calls : CallEnv L.wordBits) : Prop where
+structure CoreCompiled {L : LinkTarget} (hbits : L.width.bits = L.wordBits) (core : Core.Ctx)
+    (f : Core.Fn) (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc L.Reg)) (env : L.Env)
+    (placement : Backend.Placement) (calls : CallEnv L.wordBits) : Prop where
   /-- `lower` accepts the function -/
   lowered : Lower.lowerFn L.width f = .ok flatFn
   /-- the stages after `lower` accept it and its bytes are placed -/
   compiled : FlatCompiled flatFn allocated env placement
   /-- the premises of `Lower.Statement` hold at every entry -/
-  premises : ∀ sp : BitVec L.wordBits, (sp.toNat + L.retBytes) % 16 = 0 →
-    L.stackNeed placement allocated ≤ sp.toNat → sp.toNat + L.retBytes < 2 ^ L.wordBits →
-    Lower.Premises L.width core
-      { env := hbits ▸ calls, oracle := L.oracle env, syscalls := L.syscalls env } f flatFn
-      (L.dataAddrAt (L.frameOf allocated) sp)
-      (callStack L sp (L.stackNeed placement allocated))
+  premises :
+    ∀ sp : BitVec L.wordBits,
+      (sp.toNat + L.retBytes) % 16 = 0 →
+        L.stackNeed placement allocated ≤ sp.toNat →
+        sp.toNat + L.retBytes < 2 ^ L.wordBits →
+        Lower.Premises L.width core
+          { env := hbits ▸ calls, oracle := L.oracle env, syscalls := L.syscalls env } f flatFn
+          (L.dataAddrAt (L.frameOf allocated) sp) (callStack L sp (L.stackNeed placement allocated))
 
 /-- A frame's data block lies inside the stack the frame occupies. -/
 theorem Frame.data_le_stackBytes {R : Type} (frame : Backend.Frame R) :
     frame.dataOffset + frame.dataBytes ≤ frame.stackBytes := by
-  simp only [Backend.Frame.stackBytes, Backend.Frame.rbpOffset, Backend.Frame.bodyBytes, Backend.roundUp16]
+  simp only [Backend.Frame.stackBytes, Backend.Frame.rbpOffset, Backend.Frame.bodyBytes,
+    Backend.roundUp16]
   omega
 
 /-- The stack a compiled function needs holds its own frame. -/
@@ -278,9 +285,9 @@ theorem stackBytes_le_stackNeed (L : LinkTarget) (placement : Backend.Placement)
   Nat.le_add_right _ _
 
 /-- The data block of a call lies in the call's stack. -/
-theorem dataBlock_in_callStack {L : LinkTarget} {frame : Backend.Frame L.Reg} {sp : BitVec L.wordBits}
-    {need : Nat} (fits : frame.stackBytes ≤ need) (room : need ≤ sp.toNat) {addr : Nat}
-    (above : L.dataAddrAt frame sp ≤ addr)
+theorem dataBlock_in_callStack {L : LinkTarget} {frame : Backend.Frame L.Reg}
+    {sp : BitVec L.wordBits} {need : Nat} (fits : frame.stackBytes ≤ need) (room : need ≤ sp.toNat)
+    {addr : Nat} (above : L.dataAddrAt frame sp ≤ addr)
     (below : addr < L.dataAddrAt frame sp + frame.dataBytes) : callStack L sp need addr = true := by
   have inside := Frame.data_le_stackBytes frame
   simp only [Backend.SelTarget.dataAddrAt] at above below
@@ -317,32 +324,38 @@ with the data block's bytes taken from the machine, gives a Flat run that repres
 result, and `machine` gives a machine run that ends as that Flat run does. The two memories differ
 only in the data block, which lies in the call's stack, where the caller's memory has no region. -/
 theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
-    (hbits : L.width.bits = L.wordBits)
-    {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)}
-    {env : L.Env} {placement : Backend.Placement} {calls : CallEnv L.wordBits}
-    {cost : List Core.Val → Option Nat}
+    (hbits : L.width.bits = L.wordBits) {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
+    {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
+    {calls : CallEnv L.wordBits} {cost : List Core.Val → Option Nat}
     (compiled : CoreCompiled hbits core f flatFn allocated env placement calls)
-    (machine : ∀ (vals : List Core.Val) (entry : L.State) (sp retAddr : BitVec L.wordBits)
-      (args : List (BitVec L.wordBits)) (linMem : Memory) (hidden : Nat → Bool)
-      (out : CallOutcome L.wordBits) (fuel flatCost : Nat),
-      L.CodeIn env (L.mem entry) placement.code →
-      L.EntryOk placement.codeBase allocated.hiddenResult args retAddr
-        (L.stackNeed placement allocated) entry sp →
-      Backend.MemView linMem (L.mem entry) (fun a => hidden a || Backend.inRange
-        (sp.toNat + L.retBytes - L.stackNeed placement allocated)
-        (L.stackNeed placement allocated) a) →
-      (∀ addr, L.undef entry addr = false) →
-      flatFn.run (flatCtx L env calls) fuel (L.dataAddrAt (L.frameOf allocated) sp) (L.world entry)
-        args (Backend.withMachineBlock linMem (L.mem entry) (L.dataAddrAt (L.frameOf allocated) sp)
-          (L.frameOf allocated).dataBytes) = .returned ⟨out, flatCost⟩ →
-      flatCost ≤ Lower.tickBoundAt L.width f flatFn vals →
-      ∃ (steps : Nat) (final : L.State), L.stepN env steps entry = some final ∧
-        (L.ExitOk entry sp retAddr (L.stackNeed placement allocated) hidden out final ∨
-          L.ExitedEarly out final) ∧
-        L.SpWithin env entry steps (sp.toNat + L.retBytes - L.stackNeed placement allocated)
-          (sp.toNat + L.retBytes) ∧ ∀ bound, cost vals = some bound → steps ≤ bound) :
-    RealisesCoreAt L hbits env placement.code placement.codeBase (L.stackNeed placement allocated) cost
-      f.sig (f.meaning core) := by
+    (machine :
+      ∀ (vals : List Core.Val) (entry : L.State) (sp retAddr : BitVec L.wordBits)
+        (args : List (BitVec L.wordBits)) (linMem : Memory) (hidden : Nat → Bool)
+        (out : CallOutcome L.wordBits) (fuel flatCost : Nat),
+        L.CodeIn env (L.mem entry) placement.code →
+          L.EntryOk placement.codeBase allocated.hiddenResult args retAddr
+            (L.stackNeed placement allocated) entry sp →
+          Backend.MemView linMem (L.mem entry)
+            (fun a =>
+              hidden a ||
+                Backend.inRange (sp.toNat + L.retBytes - L.stackNeed placement allocated)
+                  (L.stackNeed placement allocated) a) →
+          (∀ addr, L.undef entry addr = false) →
+          flatFn.run (flatCtx L env calls) fuel (L.dataAddrAt (L.frameOf allocated) sp)
+              (L.world entry) args
+              (Backend.withMachineBlock linMem (L.mem entry) (L.dataAddrAt (L.frameOf allocated) sp)
+                (L.frameOf allocated).dataBytes) =
+            .returned ⟨out, flatCost⟩ →
+          flatCost ≤ Lower.tickBoundAt L.width f flatFn vals →
+          ∃ (steps : Nat) (final : L.State),
+            L.stepN env steps entry = some final ∧
+              (L.ExitOk entry sp retAddr (L.stackNeed placement allocated) hidden out final ∨
+                L.ExitedEarly out final) ∧
+              L.SpWithin env entry steps (sp.toNat + L.retBytes - L.stackNeed placement allocated)
+                (sp.toNat + L.retBytes) ∧
+              ∀ bound, cost vals = some bound → steps ≤ bound) :
+    RealisesCoreAt L hbits env placement.code placement.codeBase (L.stackNeed placement allocated)
+      cost f.sig (f.meaning core) := by
   intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
     represents coreReturns
   -- the frame, the data block and the memory Flat runs on
@@ -350,15 +363,15 @@ theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
   let frame : Backend.Frame L.Reg := L.frameOf allocated
   let dataAddr : Nat := L.dataAddrAt frame sp
   let flatMem : Memory := Backend.withMachineBlock linMem (L.mem entry) dataAddr frame.dataBytes
-  have inBlock : ∀ addr, dataAddr ≤ addr → addr < dataAddr + frame.dataBytes →
-      callStack L sp need addr = true :=
-    fun _ => dataBlock_in_callStack (stackBytes_le_stackNeed L placement allocated)
-      entryOk.stackRoom.1
+  have inBlock :
+    ∀ addr, dataAddr ≤ addr → addr < dataAddr + frame.dataBytes → callStack L sp need addr = true :=
+    fun _ =>
+    dataBlock_in_callStack (stackBytes_le_stackNeed L placement allocated) entryOk.stackRoom.1
   -- an address outside the call's stack is outside the block, where the memories agree
-  have outside : ∀ addr, callStack L sp need addr = false →
-      flatMem.bytes addr = linMem.bytes addr := by
+  have outside :
+    ∀ addr, callStack L sp need addr = false → flatMem.bytes addr = linMem.bytes addr := by
     intro addr notFree
-    have notBlock : ¬ (dataAddr ≤ addr ∧ addr < dataAddr + frame.dataBytes) := fun ⟨above, below⟩ =>
+    have notBlock : ¬(dataAddr ≤ addr ∧ addr < dataAddr + frame.dataBytes) := fun ⟨above, below⟩ =>
       by simp [inBlock addr above below] at notFree
     simp only [flatMem, Backend.withMachineBlock, ite_eq_right notBlock]
   -- an address the caller's memory covers is outside the call's stack
@@ -370,8 +383,10 @@ theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
   have agree : AgreeAccessible linMem flatMem :=
     { regions := rfl, bytes := fun addr readable => outside addr (notStack addr readable) }
   have sameView := agree.callView L.width f.sig conv vals (args.map BitVec.toNat)
-  have noRegion : ∀ addr, callStack L sp need addr = true →
-      (flatMem.regions.any fun region => region.contains addr) = false := by
+  have noRegion :
+    ∀ addr,
+      callStack L sp need addr = true →
+        (flatMem.regions.any fun region => region.contains addr) = false := by
     intro addr free
     cases covered : flatMem.regions.any fun region => region.contains addr
     · rfl
@@ -382,18 +397,23 @@ theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
   have premises := compiled.premises sp entryOk.aligned entryOk.stackRoom.1 entryOk.noWrap
   obtain ⟨out, ⟨fuel, flatCost, ran, flatCostLe⟩, outRepresents⟩ :=
     lower L.width core { env := hbits ▸ calls, oracle := L.oracle env, syscalls := L.syscalls env }
-      f flatFn dataAddr (callStack L sp need) compiled.lowered
-      premises conv convOk vals (L.world entry) result (args.map BitVec.toNat) flatMem
-      (by rw [hbits]; exact map_toNat_lt args)
-      (by rw [sameView]; exact represents) noRegion coreReturns
-  have ran' : flatFn.run (flatCtx L env calls) fuel dataAddr (L.world entry) args flatMem =
+      f flatFn dataAddr (callStack L sp need) compiled.lowered premises conv convOk vals
+      (L.world entry) result (args.map BitVec.toNat) flatMem
+      (by
+        rw [hbits]; exact map_toNat_lt args)
+      (by
+        rw [sameView]; exact represents)
+      noRegion coreReturns
+  have ran' :
+    flatFn.run (flatCtx L env calls) fuel dataAddr (L.world entry) args flatMem =
       .returned ⟨hbits ▸ out, flatCost⟩ := by
-    have step : ∀ {w : Nat} (h : w = L.wordBits) (out : CallOutcome w),
-        flatFn.run { env := h ▸ calls, oracle := L.oracle env, syscalls := L.syscalls env }
-          fuel dataAddr (L.world entry) ((args.map BitVec.toNat).map (BitVec.ofNat w)) flatMem =
-          .returned ⟨out, flatCost⟩ →
-        flatFn.run (flatCtx L env calls) fuel dataAddr (L.world entry) args flatMem =
-          .returned ⟨h ▸ out, flatCost⟩ := by
+    have step :
+      ∀ {w : Nat} (h : w = L.wordBits) (out : CallOutcome w),
+        flatFn.run { env := h ▸ calls, oracle := L.oracle env, syscalls := L.syscalls env } fuel
+              dataAddr (L.world entry) ((args.map BitVec.toNat).map (BitVec.ofNat w)) flatMem =
+            .returned ⟨out, flatCost⟩ →
+          flatFn.run (flatCtx L env calls) fuel dataAddr (L.world entry) args flatMem =
+            .returned ⟨h ▸ out, flatCost⟩ := by
       rintro _ rfl out hrun; simpa [flatCtx, map_ofNat_toNat args] using hrun
     exact step hbits out ran
   -- selection gives a machine run that ends as the Flat run does
@@ -404,8 +424,10 @@ theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
   rw [sameView] at outRepresents
   refine ⟨hbits ▸ out, steps, final, ?_, stepped, exit, within, stepsLe⟩
   have hrep := Represents.of_agree (mem := linMem) (mem' := flatMem) rfl outside outRepresents
-  have hcast : ∀ {w : Nat} (h : w = L.wordBits) (x : CallOutcome w),
-      (h.symm ▸ (h ▸ x) : CallOutcome w) = x := by rintro _ rfl x; rfl
+  have hcast :
+    ∀ {w : Nat} (h : w = L.wordBits) (x : CallOutcome w),
+      (h.symm ▸ (h ▸ x) : CallOutcome w) = x := by
+    rintro _ rfl x; rfl
   rwa [hcast hbits out]
 
 /-- The machine code of a compiled Core function realises the function's Core meaning, when the
@@ -414,16 +436,18 @@ gives. -/
 theorem core_realises {L : LinkTarget} (proved : L.Facts) (lower : Lower.Statement)
     {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)}
     {env : L.Env} {placement : Backend.Placement} {calls : CallEnv L.wordBits}
-    (compiled : CoreCompiled (L.width_bits proved.wordBits_eq) core f flatFn allocated env placement calls)
-    (callees : L.CalleesRealise env placement calls (Backend.callSyms allocated.code)
-      allocated.hiddenCalls) :
+    (compiled :
+      CoreCompiled (L.width_bits proved.wordBits_eq) core f flatFn allocated env placement calls)
+    (callees :
+      L.CalleesRealise env placement calls (Backend.callSyms allocated.code)
+        allocated.hiddenCalls) :
     RealisesCore L (L.width_bits proved.wordBits_eq) env placement.code placement.codeBase
       (L.stackNeed placement allocated) none f.sig (f.meaning core) :=
-  core_realises_of_flat lower (L.width_bits proved.wordBits_eq) compiled fun _ entry sp retAddr args linMem hidden out fuel flatCost
-      codeIn entryOk view defined ran _ =>
-    let ⟨steps, final, stepped, exit, within⟩ := flat_realises proved compiled.compiled callees
-      entry sp retAddr args linMem hidden out codeIn entryOk view defined
-      ⟨fuel, ⟨out, flatCost⟩, ran, rfl⟩
+  core_realises_of_flat lower (L.width_bits proved.wordBits_eq) compiled
+    fun _ entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk view defined ran _ =>
+    let ⟨steps, final, stepped, exit, within⟩ :=
+      flat_realises proved compiled.compiled callees entry sp retAddr args linMem hidden out codeIn
+        entryOk view defined ⟨fuel, ⟨out, flatCost⟩, ran, rfl⟩
     ⟨steps, final, stepped, exit, within, fun _ none => by cases none⟩
 
 end Millipede.Link

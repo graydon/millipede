@@ -26,11 +26,13 @@ open Millipede.Lin (Loc)
 
 /-- The registers of AArch64 under AAPCS64, the allocatable ones in order of preference. -/
 def regConv : Backend.RegConv Reg where
-  allocatable := [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14,
-    .x15, .x19, .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28]
+  allocatable :=
+    [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14, .x15, .x19,
+      .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28]
   calleeSaved := [.x19, .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28]
-  callerSaved := [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14,
-    .x15, .x16, .x17, .x18, .x30]
+  callerSaved :=
+    [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14, .x15, .x16,
+      .x17, .x18, .x30]
   args := [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7]
   hiddenArgs := some [.x8, .x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7]
   results := [.x0, .x1]
@@ -40,10 +42,12 @@ def regConv : Backend.RegConv Reg where
 
 /-- The registers a system call pattern writes and so keeps in save slots: the argument registers
 of a system call and `x8`, which holds its number. -/
-def saveOrder : List Reg := [.x0, .x1, .x2, .x3, .x4, .x5, .x8]
+def saveOrder : List Reg :=
+  [.x0, .x1, .x2, .x3, .x4, .x5, .x8]
 
 /-- The frame of one activation; a register's save slot is its position in `saveOrder`. -/
-abbrev Frame := Backend.Frame Reg
+abbrev Frame :=
+  Backend.Frame Reg
 
 /-- What the frame layout needs to know of the convention: save slots for a system call. -/
 def frameConv : Backend.FrameConv Reg :=
@@ -51,12 +55,13 @@ def frameConv : Backend.FrameConv Reg :=
     syscallSaves := saveOrder.length }
 
 /-- The frame of a Lin function after register allocation. -/
-def Frame.ofFn (fn : Lin.Fn (Loc Reg)) : Frame := Backend.Frame.layout frameConv fn
+def Frame.ofFn (fn : Lin.Fn (Loc Reg)) : Frame :=
+  Backend.Frame.layout frameConv fn
 
 /-- No allocatable register is reserved or scratch, and none is both caller- and callee-saved. -/
 theorem regConv_ok (r : Reg) :
-    (regConv.allocatable.contains r → ¬ regConv.scratch.contains r ∧ ¬ regConv.reserved.contains r) ∧
-      ¬ (regConv.callerSaved.contains r ∧ regConv.calleeSaved.contains r) := by
+    (regConv.allocatable.contains r → ¬regConv.scratch.contains r ∧ ¬regConv.reserved.contains r) ∧
+      ¬(regConv.callerSaved.contains r ∧ regConv.calleeSaved.contains r) := by
   cases r <;> decide
 
 end Millipede.A64

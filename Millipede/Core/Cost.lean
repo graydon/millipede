@@ -52,25 +52,29 @@ structure CostModel where
 
 /-- The cost model that charges one instruction for every node, whose bound counts the steps of
 the semantics. -/
-def CostModel.unit : CostModel := ⟨fun _ _ => 1, 0⟩
+def CostModel.unit : CostModel :=
+  ⟨fun _ _ => 1, 0⟩
 
 mutual
 /-- The instructions on the worst path through a term, not counting the bodies of called
 functions. -/
 def Exp.localBound (model : CostModel) (width : Width) : Exp → Nat
-  | .letIn ty bound body => model.node width (.letIn ty bound body) +
-      bound.localBound model width + body.localBound model width
+  | .letIn ty bound body =>
+    model.node width (.letIn ty bound body) + bound.localBound model width +
+      body.localBound model width
   | .assign p rhs => model.node width (.assign p rhs) + rhs.localBound model width
-  | .seq first second => model.node width (.seq first second) +
-      first.localBound model width + second.localBound model width
-  | .ite cond thenBranch elseBranch => model.node width (.ite cond thenBranch elseBranch) +
+  | .seq first second =>
+    model.node width (.seq first second) + first.localBound model width +
+      second.localBound model width
+  | .ite cond thenBranch elseBranch =>
+    model.node width (.ite cond thenBranch elseBranch) +
       max (thenBranch.localBound model width) (elseBranch.localBound model width)
-  | .matchEnum scrut arms => model.node width (.matchEnum scrut arms) +
-      arms.localBound model width
-  | .switch scrut cases arms dflt => model.node width (.switch scrut cases arms dflt) +
+  | .matchEnum scrut arms => model.node width (.matchEnum scrut arms) + arms.localBound model width
+  | .switch scrut cases arms dflt =>
+    model.node width (.switch scrut cases arms dflt) +
       max (arms.localBound model width) (dflt.localBound model width)
-  | .loop ty lo hi limit body => model.node width (.loop ty lo hi limit body) +
-      limit * body.localBound model width
+  | .loop ty lo hi limit body =>
+    model.node width (.loop ty lo hi limit body) + limit * body.localBound model width
   | e => model.node width e
 /-- The largest bound of a list of arms. -/
 def ExpList.localBound (model : CostModel) (width : Width) : ExpList → Nat
@@ -85,8 +89,7 @@ def Exp.callCount (callee : Callee) : Exp → Nat
   | .letIn _ bound body => bound.callCount callee + body.callCount callee
   | .assign _ rhs => rhs.callCount callee
   | .seq first second => first.callCount callee + second.callCount callee
-  | .ite _ thenBranch elseBranch =>
-    max (thenBranch.callCount callee) (elseBranch.callCount callee)
+  | .ite _ thenBranch elseBranch => max (thenBranch.callCount callee) (elseBranch.callCount callee)
   | .matchEnum _ arms => arms.callCount callee
   | .switch _ _ arms dflt => max (arms.callCount callee) (dflt.callCount callee)
   | .loop _ _ _ limit body => limit * body.callCount callee
@@ -138,8 +141,9 @@ costs of the functions it calls, each named by its symbol: the Millipede functio
 functions, whose declared costs are trusted. -/
 def Exp.costBound (model : CostModel) (width : Width) (e : Exp) : LinExpr :=
   { const := e.localBound model width,
-    terms := e.callees.eraseDups.map (fun sym => (sym, e.callCount (.fn sym))) ++
-      e.cCallees.eraseDups.map fun sym => (sym, e.callCount (.externC sym)) }
+    terms :=
+      e.callees.eraseDups.map (fun sym => (sym, e.callCount (.fn sym))) ++
+        e.cCallees.eraseDups.map fun sym => (sym, e.callCount (.externC sym)) }
 
 /-- The bound on the instructions of a call of a function, its entry and exit included. -/
 def Fn.costBound (model : CostModel) (width : Width) (f : Fn) : LinExpr :=
@@ -147,7 +151,8 @@ def Fn.costBound (model : CostModel) (width : Width) (f : Fn) : LinExpr :=
   { body with const := model.entry + body.const }
 
 /-- The bound on the steps of a run of a term: one for every node on the worst path. -/
-abbrev Exp.stepBound (width : Width) (e : Exp) : Nat := e.localBound .unit width
+abbrev Exp.stepBound (width : Width) (e : Exp) : Nat :=
+  e.localBound .unit width
 
 /-- A bound on stack: the bytes of a function's own frame and the functions it calls, whose
 largest declared stack is added. This is data. -/
@@ -179,20 +184,25 @@ theorem Exp.iterate_le (measure : State → Nat) {body : Nat → State → Optio
         measure out.state ≤ measure st + count * perIteration := by
   intro count
   induction count with
-  | zero => intro counter st out h; cases h; simp
+  | zero =>
+    intro counter st out h; cases h; simp
   | succ count ih =>
     intro counter st out h
     simp only [Exp.iterate] at h
     split at h <;> (try cases h)
     all_goals rename_i heq; have := bodyLe _ _ _ heq; rw [Nat.add_mul, Nat.one_mul]
-    all_goals first | (have := ih _ _ _ h; simp at *; omega) | (simp at *; omega)
+    all_goals
+      first
+      | (have := ih _ _ _ h; simp at *; omega)
+      | (simp at *; omega)
 
 /-- The step bound is the bound of the unit cost model. -/
 theorem Exp.stepBound_unfold (width : Width) (e : Exp) :
-    e.stepBound width = e.localBound .unit width := rfl
+    e.stepBound width = e.localBound .unit width :=
+  rfl
 
 attribute [local simp] Outcome.pop State.pop State.push State.tick Outcome.value CostModel.unit
-  Exp.stepBound_unfold in
+    Exp.stepBound_unfold in
 mutual
 /-- Every outcome of a run of a term from `st` stays within the term's step bound. The proof
 follows `Exp.eval` arm by arm: a node adds one step, a choice adds the steps of the branch taken,
@@ -206,32 +216,38 @@ theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) :
     simp only [Exp.eval] at h
     split at h <;> try contradiction
     all_goals have h1 := Exp.eval_steps_le ctx bound _ _ (by assumption)
-    all_goals first
-      | (obtain ⟨o, hbody, rfl⟩ := Option.map_eq_some_iff.mp h
-         have h2 := Exp.eval_steps_le ctx body _ _ hbody)
+    all_goals
+      first
+      | ( obtain ⟨o, hbody, rfl⟩ := Option.map_eq_some_iff.mp h
+          have h2 := Exp.eval_steps_le ctx body _ _ hbody)
       | cases h
     all_goals ((try simp at h2); simp [Exp.localBound] at h1 ⊢; omega)
   | assign p rhs =>
     simp only [Exp.eval] at h
     split at h <;> try contradiction
     all_goals have h1 := Exp.eval_steps_le ctx rhs _ _ (by assumption)
-    all_goals first
+    all_goals
+      first
       | cases h
-      | (split at h <;> try contradiction
-         obtain ⟨st'', hset, rfl⟩ := Option.map_eq_some_iff.mp h
-         -- writing a place keeps the step count
-         unfold State.set at hset; (repeat' split at hset) <;> cases hset)
+      | ( split at h <;> try contradiction
+          obtain ⟨st'', hset, rfl⟩ := Option.map_eq_some_iff.mp h
+          -- writing a place keeps the step count
+          unfold State.set at hset; (repeat' split at hset) <;> cases hset)
     all_goals (simp [Exp.localBound] at h1 ⊢; omega)
   | seq first second =>
     simp only [Exp.eval] at h
     split at h <;> try contradiction
     all_goals have h1 := Exp.eval_steps_le ctx first _ _ (by assumption)
-    all_goals first | cases h | have h2 := Exp.eval_steps_le ctx second _ _ h
+    all_goals
+      first
+      | cases h
+      | have h2 := Exp.eval_steps_le ctx second _ _ h
     all_goals ((try simp at h2); simp [Exp.localBound] at h1 ⊢; omega)
   | ite cond thenBranch elseBranch =>
     simp only [Exp.eval] at h
     split at h <;> try contradiction
-    all_goals first
+    all_goals
+      first
       | have h1 := Exp.eval_steps_le ctx thenBranch _ _ h
       | have h1 := Exp.eval_steps_le ctx elseBranch _ _ h
     all_goals (simp [Exp.localBound] at h1 ⊢; omega)
@@ -244,7 +260,8 @@ theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) :
   | switch scrut cases arms dflt =>
     simp only [Exp.eval] at h
     (repeat' split at h) <;> try contradiction
-    all_goals first
+    all_goals
+      first
       | have h1 := ExpList.evalArm_steps_le ctx arms _ _ _ h
       | have h1 := Exp.eval_steps_le ctx dflt _ _ h
     all_goals (simp [Exp.localBound] at h1 ⊢; omega)
@@ -252,10 +269,12 @@ theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) :
     simp only [Exp.eval] at h
     (repeat' split at h) <;> try contradiction
     rename_i hle
-    have h1 := Exp.iterate_le State.steps (perIteration := body.stepBound ctx.width)
-      (fun i s o ho => by
-        obtain ⟨o', hbody, rfl⟩ := Option.map_eq_some_iff.mp ho
-        simpa using Exp.eval_steps_le ctx body _ _ hbody) _ _ _ _ h
+    have h1 :=
+      Exp.iterate_le State.steps (perIteration := body.stepBound ctx.width)
+        (fun i s o ho => by
+          obtain ⟨o', hbody, rfl⟩ := Option.map_eq_some_iff.mp ho
+          simpa using Exp.eval_steps_le ctx body _ _ hbody)
+        _ _ _ _ h
     have h2 := Nat.mul_le_mul_right (body.stepBound ctx.width) hle
     all_goals (simp [Exp.localBound] at h1 h2 ⊢; omega)
   | _ =>
@@ -273,7 +292,8 @@ theorem ExpList.evalArm_steps_le (ctx : Ctx) (arms : ExpList) (k : Nat) (st : St
   | cons arm rest =>
     simp only [ExpList.evalArm] at h
     split at h
-    all_goals first
+    all_goals
+      first
       | have h1 := Exp.eval_steps_le ctx arm _ _ h
       | have h1 := ExpList.evalArm_steps_le ctx rest _ _ _ h
     all_goals (simp [ExpList.localBound] at *; omega)

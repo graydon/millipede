@@ -36,8 +36,10 @@ def segmentMapping (file : List UInt8) (slide : Nat) (cmd : List UInt8) : Mappin
   let first : SectionHeader := headers.headD default
   let last : SectionHeader := headers.getLastD default
   let prot : Nat := readLe cmd 60 4
-  { region := { base := slide + first.addr, size := last.addr + last.size - first.addr,
-                writable := prot / 2 % 2 = 1 },
+  {
+    region :=
+      { base := slide + first.addr, size := last.addr + last.size - first.addr,
+        writable := prot / 2 % 2 = 1 },
     executable := prot / 4 % 2 = 1,
     bytes := (file.drop first.offset).take (readLe cmd 40 8 + readLe cmd 48 8 - first.offset) }
 
@@ -52,12 +54,14 @@ def segmentProblem (file : List UInt8) (slide : Nat) (cmd : List UInt8) : Option
   let fileoff : Nat := readLe cmd 40 8
   let filesize : Nat := readLe cmd 48 8
   if file.length < fileoff + filesize then some "a segment runs past the file"
-  else if first.addr < vmaddr ∨ vmaddr + readLe cmd 32 8 < last.addr + last.size then
-    some "a section lies outside its segment"
-  else if filesize ≠ 0 ∧ first.offset + vmaddr ≠ fileoff + first.addr then
-    some "a section's file offset does not match its address"
-  else if 2 ^ 47 < slide + vmaddr + readLe cmd 32 8 then some "a segment lies above 2^47"
-  else none
+  else
+    if first.addr < vmaddr ∨ vmaddr + readLe cmd 32 8 < last.addr + last.size then
+      some "a section lies outside its segment"
+    else
+      if filesize ≠ 0 ∧ first.offset + vmaddr ≠ fileoff + first.addr then
+        some "a section's file offset does not match its address"
+      else
+        if 2 ^ 47 < slide + vmaddr + readLe cmd 32 8 then some "a segment lies above 2^47" else none
 
 /-- What naming an imported function reads: the file, its string table, and the offsets of the
 symbol table and the indirect symbol table. This is data. -/
@@ -81,16 +85,17 @@ def ImportTables.name (tables : ImportTables) (index : Nat) : Except String Stri
 def stubImports (tables : ImportTables) (slide : Nat) (header : SectionHeader) :
     Except String (List LoadedImport) :=
   (List.range (header.size / header.reserved2)).mapM fun i => do
-    pure { symbol := ← tables.name (header.reserved1 + i),
-           entry := slide + header.addr + header.reserved2 * i }
+    pure
+        { symbol := ← tables.name (header.reserved1 + i),
+          entry := slide + header.addr + header.reserved2 * i }
 
 /-- The addresses of the words of a section of pointers that dyld writes, at a slide. -/
 def pointerSlots (slide : Nat) (header : SectionHeader) : List Nat :=
   (List.range (header.size / 8)).map fun i => slide + header.addr + 8 * i
 
 /-- The bytes of memory with the words at `slots`, which dyld writes, taken from the background. -/
-def slotOverlay (background : Nat → UInt8) (slots : List Nat) (bytes : Nat → UInt8) :
-    Nat → UInt8 := fun addr =>
+def slotOverlay (background : Nat → UInt8) (slots : List Nat) (bytes : Nat → UInt8) : Nat → UInt8 :=
+  fun addr =>
   if slots.any (fun slot => slot ≤ addr && addr < slot + 8) then background addr else bytes addr
 
 /-- Load an executable, or refuse it when macOS would not run it as the model describes: it must
@@ -98,25 +103,33 @@ be a position independent arm64 executable with a `__TEXT` segment, an entry, a 
 its index, its segments with sections must pass `segmentProblem` and not overlap each other or
 the stack, the slide must be a multiple of 16 KiB and the stack must pass `checkStack`. -/
 def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
-  if readLe file 0 4 ≠ magic64 then throw "not a 64-bit Mach-O file"
-  if readLe file 4 4 ≠ cpuArm64 then throw "not an arm64 file"
-  if readLe file 12 4 ≠ mhExecute then throw "not an executable"
-  if readLe file 24 4 / 0x200000 % 2 = 0 then throw "not a position independent executable"
+  if readLe file 0 4 ≠ magic64 then
+    throw "not a 64-bit Mach-O file"
+  if readLe file 4 4 ≠ cpuArm64 then
+    throw "not an arm64 file"
+  if readLe file 12 4 ≠ mhExecute then
+    throw "not an executable"
+  if readLe file 24 4 / 0x200000 % 2 = 0 then
+    throw "not a position independent executable"
   let slide : Nat := config.loadBias
-  if slide % pageSize ≠ 0 then throw "the slide is not a multiple of the page size"
+  if slide % pageSize ≠ 0 then
+    throw "the slide is not a multiple of the page size"
   let cmds : List (List UInt8) := commands file (readLe file 16 4) headerSize
   let segments : List (List UInt8) := cmds.filter (readLe · 0 4 = lcSegment64)
   let mapped : List (List UInt8) := segments.filter (readLe · 64 4 ≠ 0)
-  if let some problem := (mapped.filterMap (segmentProblem file slide)).head? then throw problem
+  if let some problem := (mapped.filterMap (segmentProblem file slide)).head? then
+    throw problem
   let some text := segments.find? (fun cmd => (cmd.drop 8).take 16 = field16 textSegment)
     | throw "no __TEXT segment"
   let some main := cmds.find? (readLe · 0 4 = lcMain) | throw "no entry"
   let some symtab := cmds.find? (readLe · 0 4 = lcSymtab) | throw "no symbol table"
   let some dysymtab := cmds.find? (readLe · 0 4 = lcDysymtab) | throw "no symbol table index"
   checkStack 0 config
-  let loaded : Loaded := Loaded.ofSegments config (mapped.map (segmentMapping file slide))
-    (slide + readLe text 24 8 + readLe main 8 8)
-  if !disjointRegions (loaded.mappings.map Mapping.region) then throw "two mappings overlap"
+  let loaded : Loaded :=
+    Loaded.ofSegments config (mapped.map (segmentMapping file slide))
+      (slide + readLe text 24 8 + readLe main 8 8)
+  if !disjointRegions (loaded.mappings.map Mapping.region) then
+    throw "two mappings overlap"
   let headers : List SectionHeader := mapped.flatMap sectionHeaders
   let tables : ImportTables :=
     { file, strings := (file.drop (readLe symtab 16 4)).take (readLe symtab 20 4),
@@ -125,10 +138,12 @@ def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
     (headers.filter (·.flags % 256 = sSymbolStubs)).mapM (stubImports tables slide)
   let slots : List Nat :=
     (headers.filter (·.flags % 256 = sNonLazyPointers)).flatMap (pointerSlots slide)
-  if imports.flatten.isEmpty then return loaded
+  if imports.flatten.isEmpty then
+    return loaded
   return { loaded with
-    memory := { loaded.memory with bytes := slotOverlay config.background slots loaded.memory.bytes },
-    imports := imports.flatten }
+      memory :=
+        { loaded.memory with bytes := slotOverlay config.background slots loaded.memory.bytes },
+      imports := imports.flatten }
 
 /-- Whether the imports of an image are as the executable writer lays them out: the `i`-th thunk
 `stubSize * i` bytes into the code's segment, the first, and the `i`-th word `8 * i` bytes into
@@ -136,9 +151,10 @@ the one data segment, both inside their segments' bytes, with names that have no
 def importsFit (image : Image) : Bool :=
   match image.segments, image.segments.filter (·.kind = .data) with
   | code :: _, [data] =>
-    image.imports.zipIdx.all (fun (imp, index) =>
-      imp.thunk = code.vaddr + stubSize * index && imp.slot = data.vaddr + 8 * index &&
-        !imp.symbol.toUTF8.toList.contains 0) &&
+    image.imports.zipIdx.all
+        (fun (imp, index) =>
+          imp.thunk = code.vaddr + stubSize * index && imp.slot = data.vaddr + 8 * index &&
+            !imp.symbol.toUTF8.toList.contains 0) &&
       decide (stubSize * image.imports.length ≤ code.bytes.length) &&
       decide (8 * image.imports.length ≤ data.bytes.length)
   | _, _ => image.imports.isEmpty
@@ -153,13 +169,18 @@ def imageFits (image : Image) : Bool :=
   | [] => false
   | first :: rest =>
     image.positionIndependent && image.machine == .aarch64 && first.kind == .text &&
-      rest.all (·.kind != .text) && decide (first.vaddr % pageSize = 0) &&
-      image.segments.all (fun segment => decide (segment.vaddr + segment.memSize < 2 ^ 64) &&
-        decide (segment.bytes.length ≤ segment.memSize) &&
-        (segment.kind != .bss || segment.bytes.isEmpty)) &&
-      decide (textBase image ≤ image.entry) && decide (image.entry < 2 ^ 64) &&
+      rest.all (·.kind != .text) &&
+      decide (first.vaddr % pageSize = 0) &&
+      image.segments.all
+        (fun segment =>
+          decide (segment.vaddr + segment.memSize < 2 ^ 64) &&
+            decide (segment.bytes.length ≤ segment.memSize) &&
+            (segment.kind != .bss || segment.bytes.isEmpty)) &&
+      decide (textBase image ≤ image.entry) &&
+      decide (image.entry < 2 ^ 64) &&
       decide (headerSize + (executableCommands image).flatten.length ≤ pageSize) &&
-      decide ((executableBytes image).length < 2 ^ 32) && importsFit image
+      decide ((executableBytes image).length < 2 ^ 32) &&
+      importsFit image
 
 /-- The functions every executable imports from libSystem: `read`, `write`, `_exit` and `exit`,
 which Mach-O spells with C's leading underscore. -/
@@ -169,8 +190,9 @@ def libSystemImports : List Linker.DynImport :=
 /-- The options of a link for macOS: arm64, the imports of libSystem, 16 KiB pages, position
 independent, from the first page above the 4 GiB of `__PAGEZERO` and the page of the header. -/
 def linkOptions (opts : Linker.LinkOptions) : Linker.LinkOptions :=
-  { opts with machine := .aarch64, imports := libSystemImports, pageSize := pageSize,
-              base := 0x100000000 + pageSize, positionIndependent := true }
+  { opts with
+    machine := .aarch64, imports := libSystemImports, pageSize := pageSize,
+    base := 0x100000000 + pageSize, positionIndependent := true }
 
 end Millipede.MachO
 

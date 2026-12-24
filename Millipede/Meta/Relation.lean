@@ -52,19 +52,25 @@ inductive GuardKind where
 /-- The Lean type of a structure, an enum or an array of them, the types that a guard may cover. -/
 partial def MTy.guardType? : MTy → Option Expr
   | .struct head _ | .enum head _ => some head.type
-  | .arr elem n => (elem.guardType?).map fun e =>
-    mkApp2 (mkConst ``Millipede.Arr) e (mkNatLit n)
+  | .arr elem n => (elem.guardType?).map fun e => mkApp2 (mkConst ``Millipede.Arr) e (mkNatLit n)
   | _ => none
 
 /-- An instance of the class `cls` for the type `ty`, when one is in scope. -/
 def instanceOf? (cls : Name) (args : Array Expr) : MetaM (Option Expr) := do
-  try synthInstance? (mkAppN (mkConst cls) args) catch _ => pure none
+  try
+    synthInstance? (mkAppN (mkConst cls) args)
+  catch _ =>
+    pure none
 
 /-- The transition relation of the enum `ty`, a constant, when it has one. -/
 def transitionStep? (ty : Expr) : MetaM (Option Name) := do
   let some inst ← instanceOf? ``Millipede.Guard.Transitions #[ty] | return none
   let step ← whnfR (mkApp2 (mkConst ``Millipede.Guard.Transitions.step) ty inst)
-  let step ← if step.isConst then pure step else whnf step
+  let step ←
+    if step.isConst then
+      pure step
+    else
+      whnf step
   return step.constName?
 
 mutual
@@ -73,19 +79,21 @@ partial def guardKind (ty : MTy) : MetaM GuardKind := do
   let some e := ty.guardType? | return if ← holdsGuarded ty then .holds else .free
   if (← instanceOf? ``Millipede.Guarded #[e]).isNone then
     return if ← holdsGuarded ty then .holds else .free
-  if let some step ← transitionStep? e then return .transitions step
-  if (← instanceOf? ``Millipede.Guard.Leaf #[e]).isSome then return .leaf
+  if let some step← transitionStep? e then
+    return .transitions step
+  if (← instanceOf? ``Millipede.Guard.Leaf #[e]).isSome then
+    return .leaf
   return .derived
-
-/-- Whether a part of a value of type `ty` is guarded. -/
-partial def holdsGuarded (ty : MTy) : MetaM Bool := do
-  let parts : List MTy := match ty with
-    | .struct _ fields => fields.map (·.2)
-    | .enum _ ctors => ctors.filterMap (·.2)
-    | .arr elem _ => [elem]
-    | .pair a b | .result a b => [a, b]
-    | _ => []
-  parts.anyM fun t => return (← guardKind t) != .free
+  /-- Whether a part of a value of type `ty` is guarded. -/
+  partial def holdsGuarded (ty : MTy) : MetaM Bool := do
+    let parts : List MTy :=
+      match ty with
+      | .struct _ fields => fields.map (·.2)
+      | .enum _ ctors => ctors.filterMap (·.2)
+      | .arr elem _ => [elem]
+      | .pair a b | .result a b => [a, b]
+      | _ => []
+    parts.anyM fun t => return (← guardKind t) != .free
 end
 
 /-- Whether the field `field` of the structure `σ` is frozen. -/
@@ -125,15 +133,21 @@ def writeKind (p : Pl) : MetaM WriteKind := do
   let mut frozen := false
   for (q, next) in chain.zip chain.tail do
     if (← guardKind q.ty) matches .leaf | .transitions _ then
-      return .inside m!"`{placeText p}` lies inside `{placeText q}` of type {q.ty.display}, \
+      return .inside
+          m!"`{placeText p}` lies inside `{placeText q}` of type {q.ty.display}, \
         which changes only through the operations its guard lists"
     if let (.field _ _ fname _, some σ) := (next, q.ty.guardType?) then
-      if ← isFrozenField σ fname then frozen := true
-  if frozen then return .frozen
+      if ← isFrozenField σ fname then
+        frozen := true
+  if frozen then
+    return .frozen
   match ← guardKind p.ty with
-  | .free => return .free
-  | .transitions step => return .transitions step
-  | _ => return .guarded
+  | .free =>
+    return .free
+  | .transitions step =>
+    return .transitions step
+  | _ =>
+    return .guarded
 
 /-- Check an assignment `p := e` to a lent place that a guard covers: refuse it, or, for an enum
 with a transition relation, give the statements that test the relation and assign. Any other
@@ -174,15 +188,20 @@ structure GuardScan where
 guarded place or holds guarded data that `fn` publishes no relation for. -/
 def lendTo (fn : Name) (p : Pl) : StateT GuardScan MetaM Unit := do
   match ← writeKind p with
-  | .free => pure ()
-  | .frozen => modify ({ · with writesFrozen := true })
-  | .inside why => throwError "{why}, so it is not lent by `&mut`"
+  | .free =>
+    pure ()
+  | .frozen =>
+    modify ({ · with writesFrozen := true })
+  | .inside why =>
+    throwError "{why}, so it is not lent by `&mut`"
   | .guarded | .transitions _ =>
     let env ← getEnv
     let some decl := findFn? env fn | throwError "`{fn}` is not a Millipede function"
-    if decl.writesFrozen then modify ({ · with writesFrozen := true })
-    else unless env.contains (fn ++ `keeps) do
-      throwError "`{placeText p}` holds guarded data, but `{fn}` publishes no relation for it: \
+    if decl.writesFrozen then
+      modify ({ · with writesFrozen := true })
+    else
+      unless env.contains (fn ++ `keeps) do
+        throwError "`{placeText p}` holds guarded data, but `{fn}` publishes no relation for it: \
         it is not one of the operations of the guard of {p.ty.display}, and its declaration \
         has no `keeps`"
 
@@ -255,10 +274,13 @@ def guardedFinals (params : List (Name × MTy)) : MetaM (List (Nat × Name)) := 
   let finals := finalsOf params
   let indexed := finals.zipIdx
   indexed.filterMapM fun ((x, ty), k) => do
-    if ty matches .final .. then return none
-    match ← guardKind ty with
-    | .free | .holds => return none
-    | _ => return some (k, x)
+      if ty matches .final .. then
+        return none
+      match ← guardKind ty with
+      | .free | .holds =>
+        return none
+      | _ =>
+        return some (k, x)
 
 /-- Whether a function publishes `keeps`: it writes no frozen field, has a normal form, and is lent
 a guarded place. An effectful function has one when it is not generic and states its trace
@@ -271,10 +293,11 @@ def publishesKeeps (decl : FnDecl) : MetaM Bool := do
 /-- The relation `Guarded.rel x x'` between the first and final values of each guarded place lent
 to `decl`, a conjunction over the parameters `xs` and the final values that `part k` gives. -/
 def keepsRels (decl : FnDecl) (xs : Array Expr) (part : Nat → MetaM Expr) : MetaM Expr := do
-  let rels ← (← guardedFinals decl.params).mapM fun (k, x) => do
-    let some (_, i) := (decl.params.map (·.1)).zipIdx.find? (·.1 == x)
-      | throwError "`mp` lost the parameter `{x}`"
-    mkAppM ``Millipede.Guarded.rel #[xs[i]!, ← part k]
+  let rels ←
+    (← guardedFinals decl.params).mapM fun (k, x) => do
+        let some (_, i) := (decl.params.map (·.1)).zipIdx.find? (·.1 == x)
+          | throwError "`mp` lost the parameter `{x}`"
+        mkAppM ``Millipede.Guarded.rel #[xs[i]!, ← part k]
   rels.dropLast.foldrM (init := rels.getLast!) fun a acc => mkAppM ``And #[a, acc]
 
 /-- The statement `f.keeps` of the function `decl`, stated of the definition `fn` that holds its
@@ -284,8 +307,7 @@ their contracts, from every world, for arguments that fit its signature and meet
 precondition, since an effectful callee's relation is part of its postcondition, which holds only
 there. A pure function's binds first what `overGeneric` binds, the parameters of a generic one. -/
 def keepsStatement (decl : FnDecl) (fn : Name := decl.name)
-    (overGeneric : (Array Expr → TermElabM Expr) → TermElabM Expr := (· #[])) :
-    TermElabM Expr := do
+    (overGeneric : (Array Expr → TermElabM Expr) → TermElabM Expr := (· #[])) : TermElabM Expr := do
   let finals := finalsOf decl.params
   -- the components of what the normal form gives back after the result: the final values, and
   -- the world last for an effectful function
@@ -296,38 +318,49 @@ def keepsStatement (decl : FnDecl) (fn : Name := decl.name)
     let tys := if decl.effectful then tys.push (mkConst ``Millipede.World) else tys
     let resTy ← tys.pop.foldrM (init := tys.back!) fun t acc => mkAppM ``Prod #[t, acc]
     withLocalDeclD `r resTy fun r => do
-      let mut parts : Array Expr := #[]
-      let mut rest := r
-      for _ in [0:tail] do
-        rest ← mkAppM ``Prod.snd #[rest]
-        parts := parts.push rest
-      let part (k : Nat) : MetaM Expr :=
-        if k + 1 == tail then pure parts[k]! else mkAppM ``Prod.fst #[parts[k]!]
-      let eq ← mkEq (← mkAppM fn (lead ++ xs)) (← mkAppM ``Option.some #[r])
-      mkForallFVars #[r] (.forallE `h eq (← keepsRels decl xs part) .default)
-  let rec overParams (k : Array Expr → TermElabM Expr) : List (Name × MTy) → Array Expr → TermElabM Expr
+        let mut parts : Array Expr := #[]
+        let mut rest := r
+        for _ in [0:tail] do
+          rest ← mkAppM ``Prod.snd #[rest]
+          parts := parts.push rest
+        let part (k : Nat) : MetaM Expr :=
+          if k + 1 == tail then pure parts[k]! else mkAppM ``Prod.fst #[parts[k]!]
+        let eq ← mkEq (← mkAppM fn (lead ++ xs)) (← mkAppM ``Option.some #[r])
+        mkForallFVars #[r] (.forallE `h eq (← keepsRels decl xs part) .default)
+  let rec overParams (k : Array Expr → TermElabM Expr) :
+    List (Name × MTy) → Array Expr → TermElabM Expr
     | [], xs => k xs
     | (x, ty) :: rest, xs => do
       withLocalDeclD x (← MTy.leanExpr ty) fun v => overParams k rest (xs.push v)
   -- a generic function's holds for every value of its parameters
   unless decl.effectful do
-    return ← overGeneric fun gs =>
-      overParams (fun xs => do mkForallFVars (gs ++ xs) (← conclusion #[] xs)) decl.params #[]
+    return ←
+        overGeneric fun gs =>
+            overParams
+              (fun xs => do
+                mkForallFVars (gs ++ xs) (← conclusion #[] xs))
+              decl.params #[]
   withLocalDeclD `__mp_ctx (mkConst ``Millipede.Core.Ctx) fun ctx => do
-    let width ← mkAppM ``Millipede.Core.Ctx.width #[ctx]
-    let meets ← mkAppM ``Millipede.Core.Env.Meets
-      #[← mkAppM ``Millipede.Core.Ctx.env #[ctx], width, mkConst (decl.name ++ `specs)]
-    withLocalDeclD `__mp_world (mkConst ``Millipede.World) fun world => do
-      let overArgs (xs : Array Expr) : TermElabM Expr := do
-        let vals ← mkListLit (mkConst ``Millipede.Core.Val)
-          (← xs.toList.mapM (mkAppM ``Millipede.Data.toVal #[·]))
-        let admits ← mkEq (← mkAppM ``Millipede.Core.Sig.admitsArgs
-          #[mkConst (decl.name ++ `sig), width, vals]) (mkConst ``Bool.true)
-        let pre := mkAppN (mkConst (decl.name ++ `Pre)) xs
-        let inner ← conclusion #[ctx, world] xs
-        let body := Expr.forallE `h admits (.forallE `h pre inner .default) .default
-        mkForallFVars xs body
-      let stmt ← overParams overArgs decl.params #[]
-      mkForallFVars #[ctx] (.forallE `h meets (← mkForallFVars #[world] stmt) .default)
+      let width ← mkAppM ``Millipede.Core.Ctx.width #[ctx]
+      let meets ←
+        mkAppM ``Millipede.Core.Env.Meets
+            #[← mkAppM ``Millipede.Core.Ctx.env #[ctx], width, mkConst (decl.name ++ `specs)]
+      withLocalDeclD `__mp_world (mkConst ``Millipede.World) fun world => do
+          let overArgs (xs : Array Expr) : TermElabM Expr := do
+            let vals ←
+              mkListLit (mkConst ``Millipede.Core.Val)
+                  (← xs.toList.mapM (mkAppM ``Millipede.Data.toVal #[·]))
+            let admits ←
+              mkEq
+                  (←
+                    mkAppM ``Millipede.Core.Sig.admitsArgs
+                        #[mkConst (decl.name ++ `sig), width, vals])
+                  (mkConst ``Bool.true)
+            let pre := mkAppN (mkConst (decl.name ++ `Pre)) xs
+            let inner ← conclusion #[ctx, world] xs
+            let body := Expr.forallE `h admits (.forallE `h pre inner .default) .default
+            mkForallFVars xs body
+          let stmt ← overParams overArgs decl.params #[]
+          mkForallFVars #[ctx] (.forallE `h meets (← mkForallFVars #[world] stmt) .default)
 
 end Millipede.Meta

@@ -21,16 +21,47 @@ namespace Millipede.A64
 /-- A register: the general-purpose registers `x0` to `x30`, numbered as the encoding numbers
 them, and the stack pointer `sp`, number 31. -/
 inductive Reg where
-  | x0 | x1 | x2 | x3 | x4 | x5 | x6 | x7 | x8 | x9 | x10 | x11 | x12 | x13 | x14 | x15
-  | x16 | x17 | x18 | x19 | x20 | x21 | x22 | x23 | x24 | x25 | x26 | x27 | x28 | x29 | x30
+  | x0
+  | x1
+  | x2
+  | x3
+  | x4
+  | x5
+  | x6
+  | x7
+  | x8
+  | x9
+  | x10
+  | x11
+  | x12
+  | x13
+  | x14
+  | x15
+  | x16
+  | x17
+  | x18
+  | x19
+  | x20
+  | x21
+  | x22
+  | x23
+  | x24
+  | x25
+  | x26
+  | x27
+  | x28
+  | x29
+  | x30
   | sp
   deriving DecidableEq, Repr, Inhabited
 
 /-- The register's number in the encoding, 0 to 31, which is its position in `Reg`. -/
-def Reg.num (reg : Reg) : Nat := reg.ctorIdx
+def Reg.num (reg : Reg) : Nat :=
+  reg.ctorIdx
 
 /-- The register with a number from 0 to 31, where 31 and above give `sp`. -/
-def Reg.ofNum (n : Nat) : Reg := Reg.ofNat n
+def Reg.ofNum (n : Nat) : Reg :=
+  Reg.ofNat n
 
 /-- A condition, as `b.cond` and `cset` test the flags after a compare. -/
 inductive Cond where
@@ -58,23 +89,51 @@ inductive Cond where
 
 /-- The condition's number in the encoding. -/
 def Cond.code : Cond → Nat
-  | .eq => 0 | .ne => 1 | .hs => 2 | .lo => 3 | .hi => 8 | .ls => 9 | .ge => 10 | .lt => 11
-  | .gt => 12 | .le => 13
+  | .eq => 0
+  | .ne => 1
+  | .hs => 2
+  | .lo => 3
+  | .hi => 8
+  | .ls => 9
+  | .ge => 10
+  | .lt => 11
+  | .gt => 12
+  | .le => 13
 
 /-- The condition with a number, among those of the subset. -/
 def Cond.ofCode : Nat → Option Cond
-  | 0 => some .eq | 1 => some .ne | 2 => some .hs | 3 => some .lo | 8 => some .hi
-  | 9 => some .ls | 10 => some .ge | 11 => some .lt | 12 => some .gt | 13 => some .le
+  | 0 => some .eq
+  | 1 => some .ne
+  | 2 => some .hs
+  | 3 => some .lo
+  | 8 => some .hi
+  | 9 => some .ls
+  | 10 => some .ge
+  | 11 => some .lt
+  | 12 => some .gt
+  | 13 => some .le
   | _ => none
 
 /-- The condition that holds exactly when this one does not, whose code differs in its low bit. -/
 def Cond.invert : Cond → Cond
-  | .eq => .ne | .ne => .eq | .hs => .lo | .lo => .hs | .hi => .ls | .ls => .hi
-  | .ge => .lt | .lt => .ge | .gt => .le | .le => .gt
+  | .eq => .ne
+  | .ne => .eq
+  | .hs => .lo
+  | .lo => .hs
+  | .hi => .ls
+  | .ls => .hi
+  | .ge => .lt
+  | .lt => .ge
+  | .gt => .le
+  | .le => .gt
 
 /-- An operation on two registers into a third, which leaves the flags alone. -/
 inductive RegOp where
-  | add | sub | and | orr | eor
+  | add
+  | sub
+  | and
+  | orr
+  | eor
   /-- `mul`, the low 64 bits of the product -/
   | mul
   /-- `umulh`, the high 64 bits of the unsigned product -/

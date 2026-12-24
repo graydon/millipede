@@ -23,7 +23,8 @@ namespace Millipede.Backend
 open Millipede.Lin (Loc)
 
 /-- Round a byte count up to a multiple of 16. -/
-def roundUp16 (n : Nat) : Nat := (n + 15) / 16 * 16
+def roundUp16 (n : Nat) : Nat :=
+  (n + 15) / 16 * 16
 
 /-- The layout of one activation's frame, over the target's registers `R`. This is data the
 selector computes from the Lin function, and every offset below is derived from it. -/
@@ -56,16 +57,18 @@ def spillOffset (frame : Frame R) (n : Nat) : Nat :=
 
 /-- The offset from the stack pointer of the data block, above the spill slots, 16-aligned. -/
 def dataOffset (frame : Frame R) : Nat :=
-  roundUp16 (frame.wordBytes * frame.outArgWords + frame.wordBytes * frame.saveSlots +
-    frame.wordBytes * frame.spillSlots)
+  roundUp16
+    (frame.wordBytes * frame.outArgWords + frame.wordBytes * frame.saveSlots +
+      frame.wordBytes * frame.spillSlots)
 
 /-- The bytes below the saved registers, with them a multiple of 16, so the body's `sp` aligns. -/
 def bodyBytes (frame : Frame R) : Nat :=
-  roundUp16 (frame.dataOffset + frame.dataBytes + frame.wordBytes * frame.savedRegs.length)
-    - frame.wordBytes * frame.savedRegs.length
+  roundUp16 (frame.dataOffset + frame.dataBytes + frame.wordBytes * frame.savedRegs.length) -
+    frame.wordBytes * frame.savedRegs.length
 
 /-- The offset from the stack pointer of the saved frame pointer, where the frame pointer points. -/
-def rbpOffset (frame : Frame R) : Nat := frame.bodyBytes + frame.wordBytes * frame.savedRegs.length
+def rbpOffset (frame : Frame R) : Nat :=
+  frame.bodyBytes + frame.wordBytes * frame.savedRegs.length
 
 /-- The offset from `sp` of incoming stack argument word `i`, above the frame record. -/
 def incomingOffset (frame : Frame R) (i : Nat) : Nat :=
@@ -73,7 +76,8 @@ def incomingOffset (frame : Frame R) (i : Nat) : Nat :=
 
 /-- The stack one call of the function occupies: the bytes between the caller's stack pointer at
 the call and the function's stack pointer in its body. -/
-def stackBytes (frame : Frame R) : Nat := frame.rbpOffset + 16
+def stackBytes (frame : Frame R) : Nat :=
+  frame.rbpOffset + 16
 
 /-- The frame record, saved registers and body bytes add up to a multiple of 16, so `sp` aligns. -/
 theorem stackBytes_aligned (frame : Frame R) : frame.stackBytes % 16 = 0 := by
@@ -103,9 +107,8 @@ def locRegs {R : Type} : Loc R → List R
 
 /-- The registers one Lin instruction writes. -/
 def instrWrittenRegs {R : Type} : Lin.Instr (Loc R) → List R
-  | .mov dst _ | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _ | .loadIdx dst _ _ _ _ _
-  | .syscall _ dst =>
-    locRegs dst
+  | .mov dst _ | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _ | .loadIdx dst _ _ _ _ _ |
+    .syscall _ dst => locRegs dst
   | .call _ _ dsts _ => dsts.flatMap locRegs
   | .store .. | .storeIdx .. | .label _ | .jmp _ | .jnz .. | .jcmp .. | .ret _ | .tick _ => []
 
@@ -123,7 +126,9 @@ structure FrameConv (R : Type) where
   /-- the save slots of a function that has an instruction that needs them -/
   syscallSaves : Nat
   /-- whether an instruction's pattern needs the save slots, by default a system call -/
-  needsSaves : Lin.Instr (Loc R) → Bool := fun | .syscall _ _ => true | _ => false
+  needsSaves : Lin.Instr (Loc R) → Bool := fun
+    | .syscall _ _ => true
+    | _ => false
   /-- the bytes per machine word -/
   wordBytes : Nat := 8
 

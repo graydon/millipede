@@ -25,10 +25,13 @@ open Millipede.Core
 /-- The symbols of the calls `Lower.callSites` lists are the term's callees. The proof follows
 the term, with the arms of a `match` by the same induction. -/
 theorem callSites_callees (e : Exp) : (Lower.callSites e).map Prod.fst = e.callees := by
-  induction e using Exp.rec (motive_1 := fun _ => True)
-    (motive_3 := fun arms => (Lower.callSites.armSites arms).map Prod.fst = arms.callees) with
-  | call callee _ _ => cases callee <;> simp only [Lower.callSites, Exp.callees, List.map_nil, List.map_cons]
-  | _ => simp only [Lower.callSites, Lower.callSites.armSites, Exp.callees, ExpList.callees,
+  induction e using
+    Exp.rec (motive_1 := fun _ => True) (motive_3 := fun arms =>
+      (Lower.callSites.armSites arms).map Prod.fst = arms.callees) with
+  | call callee _ _ =>
+    cases callee <;> simp only [Lower.callSites, Exp.callees, List.map_nil, List.map_cons]
+  | _ =>
+    simp only [Lower.callSites, Lower.callSites.armSites, Exp.callees, ExpList.callees,
       List.map_nil, List.map_append, *]
 
 /-- A symbol a term calls at some signature is one of its callees. -/
@@ -46,22 +49,22 @@ theorem exists_callSites_of_callees {e : Exp} {sym : String} (member : sym ∈ e
 
 /-- A function that passes the checks after the Core passes passes the type checker with the
 signatures of its own calls, and the borrow checker. -/
-theorem recheckFn_ok {toolchain : Toolchain} {fn : Fn}
-    (checked : recheckFn toolchain fn = .ok ()) :
+theorem recheckFn_ok {toolchain : Toolchain} {fn : Fn} (checked : recheckFn toolchain fn = .ok ()) :
     (Check.fn toolchain.width (Lower.callSites fn.body) fn = .ok () ∧
-      Borrow.fn toolchain.width fn = .ok ()) ∧
-      ∀ number sig, (number, sig) ∈ Lower.syscallSites fn.body →
-        toolchain.syscallAgrees number sig = true := by
+        Borrow.fn toolchain.width fn = .ok ()) ∧
+      ∀ number sig,
+        (number, sig) ∈ Lower.syscallSites fn.body → toolchain.syscallAgrees number sig = true := by
   unfold recheckFn at checked
   split at checked <;> try cases checked
   split at checked; · cases checked
-  exact ⟨⟨‹_›, ‹_›⟩, fun n s m => by
-    have h := List.find?_eq_none.mp ‹_› (n, s) m; simpa using h⟩
+  exact
+    ⟨⟨‹_›, ‹_›⟩, fun n s m => by
+      have h := List.find?_eq_none.mp ‹_› (n, s) m; simpa using h⟩
 
 /-- Each function of a list that passes the checks after the Core passes passes them. -/
 theorem recheckFns_mem {toolchain : Toolchain} :
-    ∀ {fns : List Fn}, recheckFns toolchain fns = .ok () →
-      ∀ fn ∈ fns, recheckFn toolchain fn = .ok ()
+    ∀ {fns : List Fn},
+      recheckFns toolchain fns = .ok () → ∀ fn ∈ fns, recheckFn toolchain fn = .ok ()
   | [], _, _, member => nomatch member
   | fn :: _, checked, other, member => by
     simp only [recheckFns] at checked; split at checked; · cases checked
@@ -82,17 +85,20 @@ theorem linuxAgrees_sound {width : Width} {number : Nat} {sig : Sig}
   intro conv convOk words length
   simp only [SyscallSpec.linuxAgrees, convOk] at agrees
   generalize Lower.sliceSlots 0 sig.params conv.params = found at agrees ⊢
-  suffices h : (found.filter (·.2)).length ≤ 1 ∧
+  suffices h :
+    (found.filter (·.2)).length ≤ 1 ∧
       SyscallSpec.linux.buffers number words =
         { inputs := (found.filter (!·.2)).map (Buffer.ofSlot words ·.1),
-          output := ((found.filter (·.2)).map (Buffer.ofSlot words ·.1)).head? } by
+          output := ((found.filter (·.2)).map (Buffer.ofSlot words ·.1)).head? }
+    by
     rw [h.2]
     refine ⟨by simp [Function.comp_def, Buffer.ofSlot], ?_, rfl⟩
     cases hw : found.filter (·.2) with
     | nil => rfl
     | cons _ t => simp [List.length_eq_zero_iff.mp (by simpa [hw] using h.1), Buffer.ofSlot]
   cases listed : linuxBufferSlots number with
-  | none => rw [listed, List.isEmpty_iff] at agrees; simp [SyscallSpec.linux, listed, agrees]
+  | none =>
+    rw [listed, List.isEmpty_iff] at agrees; simp [SyscallSpec.linux, listed, agrees]
   | some entry =>
     by_cases same : conv.argWords = entry.1
     · simp only [listed, same, beq_self_eq_true, ↓reduceIte, beq_iff_eq] at agrees; subst agrees
@@ -103,33 +109,46 @@ theorem linuxAgrees_sound {width : Width} {number : Nat} {sig : Sig}
 /-- The functions of a list of functions none of which is generic, whose calls pass
 `checkFnsCalls`, each pass `checkFnCalls` against the functions before them. -/
 theorem checkFnsCalls_at :
-    ∀ {scope : CallScope} {fns : List Fn}, (∀ fn ∈ fns, fn.params.isEmpty = true) →
-      checkFnsCalls scope fns = .ok () →
-      ∀ (index : Nat) (fn : Fn), fns[index]? = some fn →
-        checkFnCalls { scope with earlier := scope.earlier ++ fns.take index } fn = .ok ()
+    ∀ {scope : CallScope} {fns : List Fn},
+      (∀ fn ∈ fns, fn.params.isEmpty = true) →
+        checkFnsCalls scope fns = .ok () →
+        ∀ (index : Nat) (fn : Fn),
+          fns[index]? = some fn →
+            checkFnCalls { scope with earlier := scope.earlier ++ fns.take index } fn = .ok ()
   | _, [], _, _, _, _, found => nomatch found
   | scope, fn :: _, concrete, checked, index, other, found => by
     simp only [checkFnsCalls] at checked; split at checked; · cases checked
     rw [show scope.after fn = { scope with earlier := scope.earlier ++ [fn] } by
-      simp [CallScope.after, concrete fn List.mem_cons_self]] at checked
+        simp [CallScope.after, concrete fn List.mem_cons_self]] at checked
     cases index with
-    | zero => cases found; simpa using ‹checkFnCalls scope fn = .ok ()›
-    | succ index => simpa [List.take_succ_cons, List.append_assoc] using
-        checkFnsCalls_at (fun g m => concrete g (List.mem_cons_of_mem _ m)) checked index other found
+    | zero =>
+      cases found; simpa using ‹checkFnCalls scope fn = .ok ()›
+    | succ index =>
+      simpa [List.take_succ_cons, List.append_assoc] using
+        checkFnsCalls_at (fun g m => concrete g (List.mem_cons_of_mem _ m)) checked index other
+          found
 
 /-- A function's calls pass `checkFnCalls` only when their signatures pass `checkCallSigs`. -/
 theorem checkFnCalls_sigs {scope : CallScope} {fn : Fn} (checked : checkFnCalls scope fn = .ok ()) :
     checkCallSigs scope fn (Lower.callSites fn.body) = .ok () := by
-  unfold checkFnCalls at checked; split at checked <;> first | cases checked | exact checked
+  unfold checkFnCalls at checked;
+  split at checked <;>
+    first
+    | cases checked
+    | exact checked
 
 /-- Each call that passes `checkCallSigs` is made at the signature of a function or instance
 before the function, or at the declaration's when the callee is none of those, which is not
 generic. -/
 theorem checkCallSigs_mem {scope : CallScope} {fn : Fn} :
-    ∀ {sites : List (String × Sig)}, checkCallSigs scope fn sites = .ok () →
-      ∀ sym sig, (sym, sig) ∈ sites →
-        ((scope.earlier.map fun f => (f.name, f.sig)) ++ scope.instances).lookup sym = some sig ∨
-          ∃ decl, Decl.find? scope.imports sym = some decl ∧ decl.sig = sig ∧ decl.generic = none
+    ∀ {sites : List (String × Sig)},
+      checkCallSigs scope fn sites = .ok () →
+        ∀ sym sig,
+          (sym, sig) ∈ sites →
+            ((scope.earlier.map fun f => (f.name, f.sig)) ++ scope.instances).lookup sym =
+                some sig ∨
+              ∃ decl,
+                Decl.find? scope.imports sym = some decl ∧ decl.sig = sig ∧ decl.generic = none
   | [], _, _, _, member => nomatch member
   | (sym', sig') :: rest, checked, sym, sig, member => by
     simp only [checkCallSigs] at checked
@@ -151,17 +170,27 @@ theorem checkCallSigs_mem {scope : CallScope} {fn : Fn} :
 
 /-- A function whose calls pass `checkFnCalls` calls only functions before it, instances in its
 scope and declarations that are not generic. -/
-theorem checkFnCalls_callees {scope : CallScope} {fn : Fn} (checked : checkFnCalls scope fn = .ok ())
-    {sym : String} (member : sym ∈ fn.body.callees) :
-    sym ∈ scope.earlier.map (·.name) ∨ sym ∈ scope.instances.map (·.1) ∨
+theorem checkFnCalls_callees {scope : CallScope} {fn : Fn}
+    (checked : checkFnCalls scope fn = .ok ()) {sym : String} (member : sym ∈ fn.body.callees) :
+    sym ∈ scope.earlier.map (·.name) ∨
+      sym ∈ scope.instances.map (·.1) ∨
       ∃ decl ∈ scope.imports, decl.name = sym ∧ decl.generic = none := by
   obtain ⟨⟨sym', sig⟩, site, rfl⟩ := List.mem_map.mp (callSites_callees fn.body ▸ member)
-  rcases checkCallSigs_mem (checkFnCalls_sigs checked) sym' sig site with own | ⟨decl, found, -, plain⟩
+  rcases checkCallSigs_mem (checkFnCalls_sigs checked) sym' sig site with own |
+    ⟨decl, found, -, plain⟩
   · obtain ⟨_, _, h, -⟩ := List.lookup_eq_some_iff.mp own
-    exact (by simpa [List.map_append, List.map_map] using (h ▸ by simp :
-      sym' ∈ ((scope.earlier.map fun f => (f.name, f.sig)) ++ scope.instances).map Prod.fst) :
-      sym' ∈ scope.earlier.map (·.name) ∨ sym' ∈ scope.instances.map (·.1)).imp_right Or.inl
-  · exact Or.inr (Or.inr ⟨decl, List.mem_of_find?_eq_some found, by simpa using List.find?_some found, plain⟩)
+    exact
+      (by
+            simpa [List.map_append, List.map_map] using
+              (h ▸ by simp :
+                sym' ∈
+                  ((scope.earlier.map fun f => (f.name, f.sig)) ++ scope.instances).map Prod.fst) :
+            sym' ∈ scope.earlier.map (·.name) ∨ sym' ∈ scope.instances.map (·.1)).imp_right
+        Or.inl
+  · exact
+      Or.inr
+        (Or.inr
+          ⟨decl, List.mem_of_find?_eq_some found, by simpa using List.find?_some found, plain⟩)
 
 /-- **The functions of a module of functions that are not generic call only functions before
 them and declared imports.** When `checkImports` accepts a module none of whose functions is
@@ -173,16 +202,19 @@ theorem checkImports_callees {imports : List Decl} {module : Module}
     (closed : module.instances.all (·.closed) = true)
     (checked : checkImports imports module = .ok ()) (index : Nat) (fn : Fn)
     (found : module.fns[index]? = some fn) :
-    ∀ sym ∈ fn.body.callees, sym ∈ (module.fns.take index).map (·.name) ∨
-      ∃ decl ∈ imports, decl.name = sym ∧ decl.generic = none := by
+    ∀ sym ∈ fn.body.callees,
+      sym ∈ (module.fns.take index).map (·.name) ∨
+        ∃ decl ∈ imports, decl.name = sym ∧ decl.generic = none := by
   intro sym member
-  have opened : (module.instances.filter fun r =>
-      !r.closed && !module.fns.any (·.name == r.generic)) = [] :=
+  have opened :
+    (module.instances.filter fun r => !r.closed && !module.fns.any (·.name == r.generic)) = [] :=
     List.filter_eq_nil_iff.mpr fun r m => by simp [List.all_eq_true.mp closed r m]
   simp only [checkImports, opened, List.filterMap_nil] at checked
   split at checked <;> try cases checked
-  rcases checkFnCalls_callees (checkFnsCalls_at (List.all_eq_true.mp concrete) checked index fn found)
-      member with h | h | h
+  rcases
+    checkFnCalls_callees (checkFnsCalls_at (List.all_eq_true.mp concrete) checked index fn found)
+      member with
+    h | h | h
   · exact Or.inl (by simpa using h)
   · simp at h
   · exact Or.inr h
@@ -196,30 +228,37 @@ This is proof-only evidence. -/
 structure PartsFacts (toolchain : Toolchain) (imports : List Decl) (module : Module)
     (parts : UnitParts toolchain) : Prop where
   /-- the imports and calls are checked -/
-  importsOk : ∃ instances, importedInstances toolchain.width imports module.instances =
-    .ok instances ∧ checkImports (imports ++ instances) module = .ok ()
+  importsOk :
+    ∃ instances,
+      importedInstances toolchain.width imports module.instances = .ok instances ∧
+        checkImports (imports ++ instances) module = .ok ()
   /-- the bodies the imports publish pass the checks -/
   published : recheckFns toolchain (imports.filterMap (·.inlineBody)) = .ok ()
   /-- the bodies the imports publish call only functions the imports declare -/
   publishedCalls : checkPublishedCalls imports = .ok ()
   /-- the module's concrete functions pass the type and borrow checks -/
-  checked : Check.module toolchain.width (concreteModule imports module) = .ok () ∧
-    Borrow.module toolchain.width (concreteModule imports module) = .ok ()
+  checked :
+    Check.module toolchain.width (concreteModule imports module) = .ok () ∧
+      Borrow.module toolchain.width (concreteModule imports module) = .ok ()
   /-- the Core passes are the inliner -/
   rewritten : parts.rewritten = Inline.module imports (concreteModule imports module)
   /-- each call of the module after the Core passes is of a function before it, an instance of
   the module or a declaration, at its signature -/
-  recheckedCalls : ∀ instances, importedInstances toolchain.width imports module.instances =
-    .ok instances → checkFnsCalls
-      ⟨imports ++ instances, parts.rewritten, [], ownInstances imports module⟩
-      parts.rewritten.fns = .ok ()
+  recheckedCalls :
+    ∀ instances,
+      importedInstances toolchain.width imports module.instances = .ok instances →
+        checkFnsCalls ⟨imports ++ instances, parts.rewritten, [], ownInstances imports module⟩
+            parts.rewritten.fns =
+          .ok ()
   /-- the module after the Core passes passes the checks -/
   rechecked : recheckFns toolchain parts.rewritten.fns = .ok ()
   /-- `lower` gives a Flat module whose data blocks align in their frames, which the backend
   allocates -/
-  lowered : ∃ flatModule, Lower.lower toolchain.width parts.rewritten = .ok flatModule ∧
-    checkDataAlign flatModule = .ok () ∧
-    toolchain.allocate (linearize flatModule) = .ok parts.allocated
+  lowered :
+    ∃ flatModule,
+      Lower.lower toolchain.width parts.rewritten = .ok flatModule ∧
+        checkDataAlign flatModule = .ok () ∧
+        toolchain.allocate (linearize flatModule) = .ok parts.allocated
   /-- the object is emitted from the allocated module -/
   emitted : toolchain.emit parts.allocated = .ok parts.object
 
@@ -244,13 +283,16 @@ theorem compileFlatParts_allocate {toolchain : Toolchain} {flatModule : Flat.Mod
 
 /-- What a compile of a module up to its object checked, as `PartsFacts` lists it. -/
 theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl} {module : Module}
-    {parts : UnitParts toolchain} (compiled : compileUnitParts toolchain imports module = .ok parts) :
+    {parts : UnitParts toolchain}
+    (compiled : compileUnitParts toolchain imports module = .ok parts) :
     PartsFacts toolchain imports module parts := by
   simp only [compileUnitParts, Bytes.bind_eq_ok, stage_eq_ok, corePasses, lowerModule, pure,
     Except.pure, Except.ok.injEq] at compiled
-  obtain ⟨instances, instancesOk, _, importsOk, _, publishedOk, _, publishedCallsOk, _,
-    checkedOk, _, _, rewritten, rewrittenIs, _, recheck, flatModule, loweredOk, _, alignedOk,
-    ⟨allocated, object⟩, flatOk, partsIs⟩ := compiled
+  obtain
+    ⟨instances, instancesOk, _, importsOk, _, publishedOk, _, publishedCallsOk, _, checkedOk, _, _,
+      rewritten, rewrittenIs, _, recheck, flatModule, loweredOk, _, alignedOk, ⟨allocated, object⟩,
+      flatOk, partsIs⟩ :=
+    compiled
   subst partsIs rewrittenIs
   simp only [checkModule, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at checkedOk
   obtain ⟨_, typesOk, _, borrowsOk, checkedIs⟩ := checkedOk
@@ -259,23 +301,30 @@ theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl} {mo
   split at recheck <;> try cases recheck
   rename_i callsOk
   have alloc := compileFlatParts_allocate flatOk
-  exact { importsOk := ⟨instances, instancesOk, importsOk⟩, published := publishedOk,
-          publishedCalls := publishedCallsOk, checked := ⟨typesOk, borrowsOk⟩, rewritten := rfl,
-          recheckedCalls := fun _ h => by rw [instancesOk] at h; cases h; exact callsOk,
-          rechecked := recheck, lowered := ⟨flatModule, loweredOk, alignedOk, alloc.1⟩,
-          emitted := alloc.2 }
+  exact
+    { importsOk := ⟨instances, instancesOk, importsOk⟩, published := publishedOk,
+      publishedCalls := publishedCallsOk, checked := ⟨typesOk, borrowsOk⟩, rewritten := rfl,
+      recheckedCalls := fun _ h => by
+        rw [instancesOk] at h; cases h; exact callsOk,
+      rechecked := recheck, lowered := ⟨flatModule, loweredOk, alignedOk, alloc.1⟩,
+      emitted := alloc.2 }
 
 /-- What a compile of a module that gives a unit checked and gives. This is proof-only
 evidence. -/
 structure UnitFacts (toolchain : Toolchain) (imports : List Decl) (module : Module)
     (unit : CompiledUnit) : Prop where
   /-- the compile up to the object -/
-  parts : ∃ parts : UnitParts toolchain, compileUnitParts toolchain imports module = .ok parts ∧
-    PartsFacts toolchain imports module parts ∧ unit.object = parts.object ∧
-    unit.cImports = cImports parts.rewritten ∧
-    ∃ instances, importedInstances toolchain.width imports module.instances = .ok instances ∧
-      declareFns toolchain { parts, imports, module } { exports := [], instances }
-        module.fns = .ok unit.interface.exports
+  parts :
+    ∃ parts : UnitParts toolchain,
+      compileUnitParts toolchain imports module = .ok parts ∧
+        PartsFacts toolchain imports module parts ∧
+        unit.object = parts.object ∧
+        unit.cImports = cImports parts.rewritten ∧
+        ∃ instances,
+          importedInstances toolchain.width imports module.instances = .ok instances ∧
+            declareFns toolchain { parts, imports, module } { exports := [], instances }
+                module.fns =
+              .ok unit.interface.exports
   /-- the object defines no global symbol the unit does not declare -/
   defines : checkDefines unit.object unit.interface.exports = .ok ()
 
@@ -285,12 +334,15 @@ theorem compileUnit_facts {toolchain : Toolchain} {imports : List Decl} {module 
     UnitFacts toolchain imports module unit := by
   simp only [compileUnit, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at compiled
   obtain ⟨parts, partsOk, instances, instancesOk, exports, exportsOk, _, definesOk, rfl⟩ := compiled
-  exact ⟨⟨parts, partsOk, compileUnitParts_facts partsOk, rfl, rfl, instances, instancesOk, exportsOk⟩, definesOk⟩
+  exact
+    ⟨⟨parts, partsOk, compileUnitParts_facts partsOk, rfl, rfl, instances, instancesOk, exportsOk⟩,
+      definesOk⟩
 
 /-- `declare` gives a declaration of the function's name and signature. -/
 theorem declare_name {toolchain : Toolchain} {known : List Decl} {fn : CompiledFn toolchain}
     {decl : Decl} (declared : declare toolchain known fn = .ok decl) :
-    decl.name = fn.core.name ∧ decl.sig = fn.core.sig ∧
+    decl.name = fn.core.name ∧
+      decl.sig = fn.core.sig ∧
       decl.inlineBody = if fn.published.inline then some fn.published else none := by
   simp only [declare, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at declared
   obtain ⟨_, _, rfl⟩ := declared; exact ⟨rfl, rfl, rfl⟩

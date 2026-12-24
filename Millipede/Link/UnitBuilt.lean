@@ -38,18 +38,24 @@ module's own symbols and the declarations it is compiled against. -/
 structure UnitPlaced {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop where
   /-- each function's code is placed at its symbol's address, which the code's alignment
   divides -/
-  code : ∀ parts : Driver.UnitParts L.toolchain,
-    Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts →
-    ∀ allocated ∈ parts.allocated.fns, ∃ addr, program.symbolAddr allocated.name = some addr ∧
-      L.cCall program.env addr = none ∧
-      ∃ (instrs : List L.Instr) (asm : Backend.AsmOut) (bytes : List UInt8),
-        L.kit.select allocated = .ok instrs ∧ L.assemble instrs = .ok asm ∧
-        addr % L.codeAlign = 0 ∧ L.patch (program.placementAt addr) asm = some bytes ∧
-        ⟨addr, bytes⟩ ∈ program.code
+  code :
+    ∀ parts : Driver.UnitParts L.toolchain,
+      Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts →
+        ∀ allocated ∈ parts.allocated.fns,
+          ∃ addr,
+            program.symbolAddr allocated.name = some addr ∧
+              L.cCall program.env addr = none ∧
+              ∃ (instrs : List L.Instr) (asm : Backend.AsmOut) (bytes : List UInt8),
+                L.kit.select allocated = .ok instrs ∧
+                  L.assemble instrs = .ok asm ∧
+                  addr % L.codeAlign = 0 ∧
+                  L.patch (program.placementAt addr) asm = some bytes ∧ ⟨addr, bytes⟩ ∈ program.code
   /-- each declaration gives its symbol's signature, stack and cost -/
-  decls : ∀ decl ∈ step.unit.interface.exports ++ step.known,
-    program.sigs decl.name = some decl.sig ∧ program.symbolStack decl.name = decl.stack ∧
-      program.symbolCost decl.name = decl.bound ∧ program.symbolSized decl.name = decl.sizeCost
+  decls :
+    ∀ decl ∈ step.unit.interface.exports ++ step.known,
+      program.sigs decl.name = some decl.sig ∧
+        program.symbolStack decl.name = decl.stack ∧
+        program.symbolCost decl.name = decl.bound ∧ program.symbolSized decl.name = decl.sizeCost
   /-- the machine's system calls are the toolchain's -/
   syscalls : L.syscalls program.env = L.toolchain.syscalls
 
@@ -76,41 +82,50 @@ structure UnitSetting {L : LinkTarget} (program : ProgramCode L) (step : Compile
 
 /-- Two elements of a list whose keys are distinct are the same when their keys are. -/
 theorem eq_of_key {α β : Type} {key : α → β} :
-    ∀ {items : List α}, (items.map key).Nodup → ∀ {a b : α}, a ∈ items → b ∈ items →
-      key a = key b → a = b
+    ∀ {items : List α},
+      (items.map key).Nodup → ∀ {a b : α}, a ∈ items → b ∈ items → key a = key b → a = b
   | [], _, _, _, member, _, _ => nomatch member
   | _ :: _, distinct, a, b, aIn, bIn, same => by
     simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and,
       List.mem_cons] at distinct aIn bIn
     rcases aIn with rfl | aIn <;> rcases bIn with rfl | bIn <;>
-      first | rfl | exact absurd same.symm (distinct.1 _ bIn) |
-        exact absurd same (distinct.1 _ aIn) | exact eq_of_key distinct.2 aIn bIn same
+      first
+      | rfl
+      | exact absurd same.symm (distinct.1 _ bIn)
+      | exact absurd same (distinct.1 _ aIn)
+      | exact eq_of_key distinct.2 aIn bIn same
 
 /-- In a list whose keys are distinct, `find?` of a test that holds exactly at one element's key
 finds that element. -/
 theorem find?_key {α β : Type} {key : α → β} {test : α → Bool} {items : List α} {item : α}
     (distinct : (items.map key).Nodup) (member : item ∈ items)
-    (holds : ∀ other, test other = true ↔ key other = key item) :
-    items.find? test = some item := by
+    (holds : ∀ other, test other = true ↔ key other = key item) : items.find? test = some item := by
   cases found : items.find? test with
-  | none => exact absurd ((holds item).2 rfl) (by simpa using List.find?_eq_none.mp found item member)
-  | some other => rw [eq_of_key distinct (List.mem_of_find?_eq_some found) member
-      ((holds other).1 (List.find?_some found))]
+  | none =>
+    exact absurd ((holds item).2 rfl) (by simpa using List.find?_eq_none.mp found item member)
+  | some other =>
+    rw [eq_of_key distinct (List.mem_of_find?_eq_some found) member
+        ((holds other).1 (List.find?_some found))]
 
 /-- A list with, at each position of `items`, an element that `rel` relates to the element there,
 when `rel` relates some element to each. -/
 theorem exists_list {α β : Type} :
     ∀ {items : List α} {rel : Nat → α → β → Prop},
       (∀ index item, items[index]? = some item → ∃ result, rel index item result) →
-      ∃ results : List β, results.length = items.length ∧
-        ∀ index item, items[index]? = some item →
-          ∃ result, results[index]? = some result ∧ rel index item result
+        ∃ results : List β,
+          results.length = items.length ∧
+            ∀ index item,
+              items[index]? = some item →
+                ∃ result, results[index]? = some result ∧ rel index item result
   | [], _, _ => ⟨[], rfl, fun _ _ found => nomatch found⟩
   | first :: _, rel, each => by
     obtain ⟨head, headRel⟩ := each 0 first rfl
-    obtain ⟨tail, tailLen, tailRel⟩ := exists_list (rel := fun i => rel (i + 1))
-      fun i x h => each (i + 1) x (by simpa using h)
-    refine ⟨head :: tail, by simp [tailLen], fun | 0, _, rfl => ⟨head, rfl, headRel⟩ | i + 1, x, h => ?_⟩
+    obtain ⟨tail, tailLen, tailRel⟩ :=
+      exists_list (rel := fun i => rel (i + 1)) fun i x h => each (i + 1) x (by simpa using h)
+    refine
+      ⟨head :: tail, by simp [tailLen], fun
+        | 0, _, rfl => ⟨head, rfl, headRel⟩
+        | i + 1, x, h => ?_⟩
     simpa using tailRel i x (by simpa using h)
 
 /-! ## The checks of the module -/
@@ -118,19 +133,23 @@ theorem exists_list {α β : Type} :
 /-- Each function of a module that passes `Check.module` passes the type checker with the
 module's imports and the functions before it. -/
 theorem check_module_at {width : Width} {m : Module} (checked : Check.module width m = .ok ()) :
-    ∀ index f, m.fns[index]? = some f →
-      Check.fn width (m.imports ++ (m.fns.take index).map fun g => (g.name, g.sig)) f = .ok () := by
+    ∀ index f,
+      m.fns[index]? = some f →
+        Check.fn width (m.imports ++ (m.fns.take index).map fun g => (g.name, g.sig)) f =
+          .ok () := by
   simp only [Check.module, Bytes.bind_eq_ok, pure, Except.pure] at checked
   obtain ⟨_, loop, _⟩ := checked
   generalize m.imports = callable at loop ⊢; generalize m.fns = fns at loop ⊢
   induction fns generalizing callable with
-  | nil => intro _ _ found; nomatch found
+  | nil =>
+    intro _ _ found; nomatch found
   | cons first rest ih =>
     intro index f found
     simp only [List.forIn_cons, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at loop
     obtain ⟨_, ⟨_, firstOk, rfl⟩, restOk⟩ := loop
     cases index with
-    | zero => cases found; simpa using firstOk
+    | zero =>
+      cases found; simpa using firstOk
     | succ index => simpa [List.take_succ_cons, List.append_assoc] using ih _ restOk index f found
 
 /-- Each function of a module that passes `Borrow.module` passes the borrow checker. -/
@@ -138,7 +157,8 @@ theorem borrow_module_fn {width : Width} {m : Module} (checked : Borrow.module w
     ∀ f ∈ m.fns, Borrow.fn width f = .ok () := by
   unfold Borrow.module at checked; generalize m.fns = fns at checked ⊢
   induction fns with
-  | nil => intro _ member; nomatch member
+  | nil =>
+    intro _ member; nomatch member
   | cons _ _ ih =>
     simp only [List.forM, Bytes.bind_eq_ok] at checked
     obtain ⟨_, h1, h2⟩ := checked
@@ -146,13 +166,16 @@ theorem borrow_module_fn {width : Width} {m : Module} (checked : Borrow.module w
 
 /-- A symbol a list of functions gives a signature in `lookup` is one of the functions'. -/
 theorem lookup_fns {sym : String} {sig : Sig} :
-    ∀ {fns : List Fn}, (fns.map fun f => (f.name, f.sig)).lookup sym = some sig →
-      ∃ f ∈ fns, f.name = sym ∧ f.sig = sig
+    ∀ {fns : List Fn},
+      (fns.map fun f => (f.name, f.sig)).lookup sym = some sig →
+        ∃ f ∈ fns, f.name = sym ∧ f.sig = sig
   | [], found => nomatch found
   | first :: _, found => by
     simp only [List.map_cons, List.lookup_cons] at found; split at found
     · cases found; rename_i same
-      exact ⟨first, List.mem_cons_self, by simp only [beq_iff_eq] at same; exact same.symm, rfl⟩
+      exact
+        ⟨first, List.mem_cons_self, by
+          simp only [beq_iff_eq] at same; exact same.symm, rfl⟩
     · obtain ⟨f, mem, n, s⟩ := lookup_fns found; exact ⟨f, List.mem_cons_of_mem _ mem, n, s⟩
 
 /-- The code that passes `checkCodeCalls` for a toolchain calls only the functions its term calls,
@@ -161,8 +184,10 @@ theorem checkCodeCalls_os {toolchain : Toolchain} {core : Fn}
     {code : List (Lin.Instr (Lin.Loc toolchain.Reg))}
     (checked : checkCodeCalls toolchain core code = .ok ()) :
     ∀ sym ∈ Backend.callSyms code,
-      sym ∈ core.body.callees ∨ sym ∈ (Lower.externSites core.body).map (·.1) ∨
-        sym ∈ (toolchain.os.serviceCalls.getD []).map (·.2) := fun sym member => by
+      sym ∈ core.body.callees ∨
+        sym ∈ (Lower.externSites core.body).map (·.1) ∨
+        sym ∈ (toolchain.os.serviceCalls.getD []).map (·.2) :=
+  fun sym member => by
   simp only [checkCodeCalls] at checked
   split at checked; · cases checked
   rename_i none
@@ -187,20 +212,23 @@ theorem checkCodeCalls_linux {L : LinkTarget} {core : Fn} {code : List (Lin.Inst
 generic, when the imports pass `checkPublishedCalls`. -/
 theorem checkPublishedCalls_mem {imports : List Decl}
     (checked : checkPublishedCalls imports = .ok ()) :
-    ∀ decl ∈ imports, ∀ body, decl.inlineBody = some body →
-      ∀ sym ∈ body.body.callees, ∃ other ∈ imports, other.name = sym ∧ other.generic = none :=
+    ∀ decl ∈ imports,
+      ∀ body,
+        decl.inlineBody = some body →
+          ∀ sym ∈ body.body.callees, ∃ other ∈ imports, other.name = sym ∧ other.generic = none :=
   fun decl member body published sym called => by
-    unfold checkPublishedCalls at checked; split at checked; · cases checked
-    rename_i none
-    have h := List.find?_eq_none.mp none sym
+  unfold checkPublishedCalls at checked; split at checked; · cases checked
+  rename_i none
+  have h :=
+    List.find?_eq_none.mp none sym
       (List.mem_flatMap.mpr ⟨body, List.mem_filterMap.mpr ⟨decl, member, published⟩, called⟩)
-    simpa using h
+  simpa using h
 
 /-- Each function of a Flat module that passes `checkDataAlign` needs an alignment of its data
 block that divides 16. -/
 theorem checkDataAlign_mem {flatModule : Flat.Module}
-    (checked : checkDataAlign flatModule = .ok ()) :
-    ∀ fn ∈ flatModule.fns, 16 % fn.dataAlign = 0 := fun fn member => by
+    (checked : checkDataAlign flatModule = .ok ()) : ∀ fn ∈ flatModule.fns, 16 % fn.dataAlign = 0 :=
+  fun fn member => by
   unfold checkDataAlign at checked; split at checked; · cases checked
   rename_i none; have h := List.find?_eq_none.mp none fn member; simpa using h
 
@@ -217,9 +245,11 @@ theorem lower_fns {width : Width} {module : Module} {flatModule : Flat.Module}
 declarations before it give the functions its code calls, `cStack` for a function without one. -/
 theorem declare_stack {toolchain : Toolchain} {known : List Decl} {fn : CompiledFn toolchain}
     {decl : Decl} (declared : declare toolchain known fn = .ok decl) :
-    decl.stack = toolchain.frameBytes fn.allocated +
-      ((Backend.callSyms fn.allocated.code).map fun sym =>
-        ((Decl.find? known sym).map (·.stack)).getD Driver.cStack).foldr max 0 := by
+    decl.stack =
+      toolchain.frameBytes fn.allocated +
+        ((Backend.callSyms fn.allocated.code).map fun sym =>
+              ((Decl.find? known sym).map (·.stack)).getD Driver.cStack).foldr
+          max 0 := by
   simp only [declare, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at declared
   obtain ⟨bounds, boundsOk, rfl⟩ := declared
   obtain ⟨_, _, _, -, -, -, same⟩ := Driver.bounds_ok boundsOk
@@ -229,8 +259,9 @@ theorem declare_stack {toolchain : Toolchain} {known : List Decl} {fn : Compiled
 placement gives the functions it calls. -/
 theorem stackNeed_callSyms (L : LinkTarget) (placement : Backend.Placement)
     (fn : Lin.Fn (Lin.Loc L.Reg)) :
-    L.stackNeed placement fn = (L.frameOf fn).stackBytes +
-      ((Backend.callSyms fn.code).map placement.symbolStack).foldr max 0 := by
+    L.stackNeed placement fn =
+      (L.frameOf fn).stackBytes +
+        ((Backend.callSyms fn.code).map placement.symbolStack).foldr max 0 := by
   simp only [Backend.SelTarget.stackNeed, Nat.add_left_cancel_iff]
   induction fn.code with
   | nil => rfl
@@ -242,12 +273,13 @@ theorem stackNeed_callSyms (L : LinkTarget) (placement : Backend.Placement)
 /-- The data block of selected code, entered below a caller whose stack pointer is a multiple of
 16, starts at a multiple of any alignment that divides 16. -/
 theorem dataAddrAt_aligned {L : LinkTarget} (frame : Backend.Frame L.Reg) {sp : BitVec L.wordBits}
-    (aligned : (sp.toNat + L.retBytes) % 16 = 0)
-    {align : Nat} (divides : 16 % align = 0) : L.dataAddrAt frame sp % align = 0 :=
+    (aligned : (sp.toNat + L.retBytes) % 16 = 0) {align : Nat} (divides : 16 % align = 0) :
+    L.dataAddrAt frame sp % align = 0 :=
   have _ := Backend.Frame.stackBytes_aligned frame
   have sixteen : L.dataAddrAt frame sp % 16 = 0 := by
     simp only [Backend.SelTarget.dataAddrAt, Backend.Frame.dataOffset, Backend.roundUp16]; omega
-  Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero divides) (Nat.dvd_of_mod_eq_zero sixteen))
+  Nat.mod_eq_zero_of_dvd
+    (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero divides) (Nat.dvd_of_mod_eq_zero sixteen))
 
 /-! ## The module's compile -/
 
@@ -263,24 +295,30 @@ costs. -/
 theorem UnitSetting.known_decl (setting : UnitSetting program step) {index : Nat} {sym : String}
     {d : Decl}
     (found : Decl.find? (step.unit.interface.exports.take index ++ step.known) sym = some d) :
-    d.name = sym ∧ program.symbolStack sym = d.stack ∧ program.symbolCost sym = d.bound ∧
-      program.symbolSized sym = d.sizeCost :=
+    d.name = sym ∧
+      program.symbolStack sym = d.stack ∧
+      program.symbolCost sym = d.bound ∧ program.symbolSized sym = d.sizeCost :=
   have named : d.name = sym := by simpa using List.find?_some found
-  ⟨named, named ▸ (setting.placed.decls d ((List.mem_append.mp (List.mem_of_find?_eq_some found)).elim
-    (fun h => List.mem_append_left _ (List.mem_of_mem_take h)) (List.mem_append_right _))).2⟩
+  ⟨named,
+    named ▸
+      (setting.placed.decls d
+          ((List.mem_append.mp (List.mem_of_find?_eq_some found)).elim
+            (fun h => List.mem_append_left _ (List.mem_of_mem_take h))
+            (List.mem_append_right _))).2⟩
 
 /-- A function of the module before a position or a declaration of the compile has a declaration
 among those the function at the position is declared against. -/
 theorem UnitSetting.known_of (setting : UnitSetting program step) {index : Nat} {sym : String}
-    (defined : sym ∈ (step.module.fns.take index).map (·.name) ∨
-      ∃ decl ∈ step.known, decl.name = sym) :
+    (defined :
+      sym ∈ (step.module.fns.take index).map (·.name) ∨ ∃ decl ∈ step.known, decl.name = sym) :
     ∃ d, Decl.find? (step.unit.interface.exports.take index ++ step.known) sym = some d := by
   obtain ⟨d, member, named⟩ :
-      ∃ d ∈ step.unit.interface.exports.take index ++ step.known, d.name = sym :=
+    ∃ d ∈ step.unit.interface.exports.take index ++ step.known, d.name = sym :=
     defined.elim
       (fun early =>
         have ⟨_, sf⟩ := setting.compiles
-        have ⟨d, m, n⟩ := List.mem_map.mp (by rwa [List.map_take, ← sf.names, ← List.map_take] at early)
+        have ⟨d, m, n⟩ :=
+          List.mem_map.mp (by rwa [List.map_take, ← sf.names, ← List.map_take] at early)
         ⟨d, List.mem_append_left _ m, n⟩)
       (fun ⟨d, m, n⟩ => ⟨d, List.mem_append_right _ m, n⟩)
   cases found : Decl.find? (step.unit.interface.exports.take index ++ step.known) sym with
@@ -305,7 +343,8 @@ theorem inlined_names (imports : List Decl) (fns : List Fn) :
 /-- What the compile of a concrete module gives as a whole: the compile up to its object, what it
 checked, the declarations of its functions in order, and its functions after the Core passes.
 This is proof-only evidence. -/
-structure Compiled {L : LinkTarget} (step : CompileStep) (parts : UnitParts L.toolchain) : Prop where
+structure Compiled {L : LinkTarget} (step : CompileStep) (parts : UnitParts L.toolchain) :
+    Prop where
   /-- what the compile gives -/
   stepFacts : StepFacts L.toolchain step parts
   /-- the module's functions after the Core passes -/
@@ -317,7 +356,9 @@ theorem UnitSetting.compiledParts (setting : UnitSetting program step) :
   have ⟨parts, stepFacts⟩ := setting.compiles
   ⟨parts, stepFacts, by
     rw [stepFacts.facts.rewritten]
-    simp only [Inline.module, Driver.concreteModule, inlined, List.filter_eq_self.mpr setting.fnsConcrete]; rfl⟩
+    simp only [Inline.module, Driver.concreteModule, inlined,
+      List.filter_eq_self.mpr setting.fnsConcrete];
+    rfl⟩
 
 namespace Compiled
 
@@ -350,16 +391,14 @@ structure At (step : CompileStep) (parts : UnitParts L.toolchain) (index : Nat) 
   exported : step.unit.interface.exports[index]? = some decl
   /-- the declaration computed from its code is against the declarations before it and those of
   the compile -/
-  declared :
-    declare L.toolchain (step.unit.interface.exports.take index ++ step.known) fn = .ok own
+  declared : declare L.toolchain (step.unit.interface.exports.take index ++ step.known) fn = .ok own
   /-- the unit's declaration covers it -/
   covers : DeclCovers own decl
   /-- its term after the Core passes is the inliner's output from it -/
   core : fn.core = inlinedAt step.imports step.module.fns index src
 
 private theorem inlined_mem {imports : List Decl} {fns : List Fn} {g : Fn}
-    (mem : g ∈ inlined imports fns) :
-    ∃ i f, fns[i]? = some f ∧ g = inlinedAt imports fns i f := by
+    (mem : g ∈ inlined imports fns) : ∃ i f, fns[i]? = some f ∧ g = inlinedAt imports fns i f := by
   obtain ⟨i, h⟩ := List.getElem?_of_mem mem
   simp only [inlined, List.getElem?_mapIdx, Option.map_eq_some_iff] at h
   obtain ⟨f, hf, rfl⟩ := h
@@ -370,14 +409,18 @@ theorem at_ (setting : UnitSetting program step) (compiled : Compiled step parts
     {src : Fn} (found : step.module.fns[index]? = some src) :
     ∃ fnAt : At step parts index, fnAt.src = src := by
   obtain ⟨fn, own, decl, fnOk, exported, declOk, covers⟩ :=
-    compiled.stepFacts.declared index src found (setting.fnsConcrete src (List.mem_of_getElem? found))
-  have rewrittenAt : parts.rewritten.fns[index]? =
-      some (inlinedAt step.imports step.module.fns index src) := by
+    compiled.stepFacts.declared index src found
+      (setting.fnsConcrete src (List.mem_of_getElem? found))
+  have rewrittenAt :
+    parts.rewritten.fns[index]? = some (inlinedAt step.imports step.module.fns index src) := by
     simp [compiled.rewritten, inlined, List.getElem?_mapIdx, found]
-  have core := find?_key (compiled.distinct setting) (List.mem_of_getElem? rewrittenAt)
-    (test := (·.name == src.name)) fun other => by simp [inlinedAt]
-  exact ⟨⟨src, fn, own, decl, found, fnOk, exported, declOk, covers,
-    Option.some.inj ((Driver.compiledFn_facts fnOk).core.symm.trans core)⟩, rfl⟩
+  have core :=
+    find?_key (compiled.distinct setting) (List.mem_of_getElem? rewrittenAt) (test :=
+      (·.name == src.name)) fun other => by simp [inlinedAt]
+  exact
+    ⟨⟨src, fn, own, decl, found, fnOk, exported, declOk, covers,
+        Option.some.inj ((Driver.compiledFn_facts fnOk).core.symm.trans core)⟩,
+      rfl⟩
 
 /-- Each function of a module after the Core passes has its signature in the setting. -/
 theorem rewritten_sig (setting : UnitSetting program step) (compiled : Compiled step parts) :
@@ -386,8 +429,8 @@ theorem rewritten_sig (setting : UnitSetting program step) (compiled : Compiled 
   obtain ⟨_, src, srcFound, rfl⟩ := inlined_mem (compiled.rewritten ▸ member)
   obtain ⟨fnAt, rfl⟩ := compiled.at_ setting srcFound
   obtain ⟨named, signed, -⟩ := Driver.declare_name fnAt.declared
-  have decls := (setting.placed.decls fnAt.decl
-    (List.mem_append_left _ (List.mem_of_getElem? fnAt.exported))).1
+  have decls :=
+    (setting.placed.decls fnAt.decl (List.mem_append_left _ (List.mem_of_getElem? fnAt.exported))).1
   rwa [fnAt.covers.name, fnAt.covers.sig, named, signed, fnAt.core] at decls
 
 /-- The calls of the function at a position of a module, after the Core passes, pass
@@ -395,7 +438,8 @@ theorem rewritten_sig (setting : UnitSetting program step) (compiled : Compiled 
 theorem recheck (setting : UnitSetting program step) (compiled : Compiled step parts) {index : Nat}
     (fnAt : At step parts index) :
     Driver.checkFnCalls ⟨step.known, parts.rewritten, parts.rewritten.fns.take index, []⟩
-      fnAt.fn.core = .ok () := by
+        fnAt.fn.core =
+      .ok () := by
   have calls := compiled.stepFacts.facts.recheckedCalls step.instances compiled.stepFacts.instances
   have own : Driver.ownInstances step.imports step.module = [] :=
     List.filterMap_eq_nil_iff.mpr fun req _ => by
@@ -418,8 +462,10 @@ theorem recheck (setting : UnitSetting program step) (compiled : Compiled step p
 function of the module before it or a declaration of the compile that is not generic. -/
 theorem core_callees (setting : UnitSetting program step) (compiled : Compiled step parts)
     {index : Nat} (fnAt : At step parts index) :
-    ∀ sym ∈ fnAt.fn.core.body.callees, sym ∈ (step.module.fns.take index).map (·.name) ∨
-      ∃ decl ∈ step.known, decl.name = sym ∧ decl.generic = none := fun sym member => by
+    ∀ sym ∈ fnAt.fn.core.body.callees,
+      sym ∈ (step.module.fns.take index).map (·.name) ∨
+        ∃ decl ∈ step.known, decl.name = sym ∧ decl.generic = none :=
+  fun sym member => by
   rcases Driver.checkFnCalls_callees (compiled.recheck setting fnAt) member with h | h | h
   · rw [List.map_take, ← inlined_names step.imports, ← compiled.rewritten, ← List.map_take]
     exact Or.inl (by simpa using h)
@@ -443,22 +489,24 @@ def callableAt (step : CompileStep) (index : Nat) : List (String × Sig) :=
 
 /-- The function at a position of a concrete module passes the checks, with the imports and the
 functions before it. -/
-theorem UnitSetting.checked (setting : UnitSetting program step)
-    {parts : UnitParts L.toolchain} (compiled : Compiled step parts) {index : Nat} {f : Fn}
-    (found : step.module.fns[index]? = some f) :
-    Inline.checked L.width (callableAt step index) f :=
-  ⟨by have t := check_module_at compiled.stepFacts.facts.checked.1 index f (setting.concreteFns ▸ found)
-      rwa [setting.concreteFns] at t,
-   borrow_module_fn compiled.stepFacts.facts.checked.2 f
-     (setting.concreteFns ▸ List.mem_of_getElem? found)⟩
+theorem UnitSetting.checked (setting : UnitSetting program step) {parts : UnitParts L.toolchain}
+    (compiled : Compiled step parts) {index : Nat} {f : Fn}
+    (found : step.module.fns[index]? = some f) : Inline.checked L.width (callableAt step index) f :=
+  ⟨by
+    have t :=
+      check_module_at compiled.stepFacts.facts.checked.1 index f (setting.concreteFns ▸ found)
+    rwa [setting.concreteFns] at t,
+    borrow_module_fn compiled.stepFacts.facts.checked.2 f
+      (setting.concreteFns ▸ List.mem_of_getElem? found)⟩
 
 /-- Each function a function of the module calls, as the module defines it, is a function before
 it or a declaration of the compile that is not generic. -/
-theorem UnitSetting.src_callees (setting : UnitSetting program step)
-    {parts : UnitParts L.toolchain} (compiled : Compiled step parts) {index : Nat} {f : Fn}
+theorem UnitSetting.src_callees (setting : UnitSetting program step) {parts : UnitParts L.toolchain}
+    (compiled : Compiled step parts) {index : Nat} {f : Fn}
     (found : step.module.fns[index]? = some f) :
-    ∀ sym ∈ f.body.callees, sym ∈ (step.module.fns.take index).map (·.name) ∨
-      ∃ decl ∈ step.known, decl.name = sym ∧ decl.generic = none :=
+    ∀ sym ∈ f.body.callees,
+      sym ∈ (step.module.fns.take index).map (·.name) ∨
+        ∃ decl ∈ step.known, decl.name = sym ∧ decl.generic = none :=
   compiled.stepFacts.callees setting.fnsConcrete index f found
 
 /-- Each `inline` function the inliner may substitute into the function at a position of a
@@ -483,8 +531,8 @@ theorem _root_.Millipede.Driver.DeclCovers.bound {own decl : Decl} (covers : Dec
 module's function there, it was inlined from the bodies before it, its term after the Core passes
 is the module's, and its body calls only functions before it and declarations of the compile. This
 is proof-only evidence. -/
-structure FnBuild.At (fn : FnBuild program) (step : CompileStep)
-    (parts : UnitParts L.toolchain) (index : Nat) : Prop where
+structure FnBuild.At (fn : FnBuild program) (step : CompileStep) (parts : UnitParts L.toolchain)
+    (index : Nat) : Prop where
   /-- it is the module's function at the position -/
   src : step.module.fns[index]? = some fn.src
   /-- the inliner saw the bodies before it -/
@@ -493,8 +541,10 @@ structure FnBuild.At (fn : FnBuild program) (step : CompileStep)
   core : fn.core ∈ parts.rewritten.fns
   /-- its body calls only functions before it and declarations of the compile that are not
   generic -/
-  calls : ∀ sym ∈ fn.sourceCalls, sym ∈ (step.module.fns.take index).map (·.name) ∨
-    ∃ decl ∈ step.known, decl.name = sym ∧ decl.generic = none
+  calls :
+    ∀ sym ∈ fn.sourceCalls,
+      sym ∈ (step.module.fns.take index).map (·.name) ∨
+        ∃ decl ∈ step.known, decl.name = sym ∧ decl.generic = none
 
 /-- **The build of one function of a module.** The function at a position of a concrete module
 has a `FnBuild`, read off its compile: its stages are found by its position, its code is placed
@@ -503,10 +553,12 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
     (compiled : Compiled step parts) {index : Nat} (fnAt : Compiled.At step parts index) :
     ∃ fn : FnBuild program, fn.src = fnAt.src ∧ fn.At step parts index := by
   have facts := Driver.compiledFn_facts fnAt.compiled
-  have coreMem := List.mem_of_getElem? (by
-    simp [compiled.rewritten, inlined, List.getElem?_mapIdx, fnAt.found, fnAt.core] :
-      parts.rewritten.fns[index]? = some fnAt.fn.core)
-  have coreName : fnAt.fn.core.name = fnAt.src.name := by rw [fnAt.core]; rfl
+  have coreMem :=
+    List.mem_of_getElem?
+      (by simp [compiled.rewritten, inlined, List.getElem?_mapIdx, fnAt.found, fnAt.core] :
+        parts.rewritten.fns[index]? = some fnAt.fn.core)
+  have coreName : fnAt.fn.core.name = fnAt.src.name := by
+    rw [fnAt.core]; rfl
   obtain ⟨flatModule, lowered, aligned, allocatedOk⟩ := compiled.stepFacts.facts.lowered
   obtain ⟨-, -, length, run⟩ := Backend.run_ok allocatedOk
   have allocatedMem := List.mem_of_find?_eq_some facts.allocated
@@ -518,53 +570,75 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
     simpa [length, linearize] using h
   obtain ⟨allocated, allocatedAt', runOk⟩ :=
     run pos (Linearize.fn flatModule.fns[pos]) (by simp [linearize, lt])
-  obtain rfl : fnAt.fn.allocated = allocated := Option.some.inj (allocatedAt.symm.trans allocatedAt')
+  obtain rfl : fnAt.fn.allocated = allocated :=
+    Option.some.inj (allocatedAt.symm.trans allocatedAt')
   obtain ⟨g, gMem, gLowered⟩ := Linker.mapM_ok_result (lower_fns lowered) _ (List.getElem_mem lt)
-  obtain rfl : g = fnAt.fn.core := eq_of_key (compiled.distinct setting) gMem coreMem
-    (by rw [← lowerFn_name gLowered, coreName, ← allocatedName, (runFn_keeps runOk).1]; rfl)
-  obtain ⟨addr, addrOk, noCEntry, instrs, asm, bytes, selected, assembled, aligned', patched, piece⟩ :=
+  obtain rfl : g = fnAt.fn.core :=
+    eq_of_key (compiled.distinct setting) gMem coreMem
+      (by
+        rw [← lowerFn_name gLowered, coreName, ← allocatedName, (runFn_keeps runOk).1]; rfl)
+  obtain
+    ⟨addr, addrOk, noCEntry, instrs, asm, bytes, selected, assembled, aligned', patched, piece⟩ :=
     setting.placed.code parts compiled.stepFacts.partsOk _ allocatedMem
   obtain ⟨declName, declSig, -⟩ := Driver.declare_name fnAt.declared
-  have declFacts := setting.placed.decls fnAt.decl (List.mem_append_left _ (List.mem_of_getElem? fnAt.exported))
+  have declFacts :=
+    setting.placed.decls fnAt.decl (List.mem_append_left _ (List.mem_of_getElem? fnAt.exported))
   rw [fnAt.covers.name, declName, coreName] at declFacts
-  refine ⟨{ src := fnAt.src, core := fnAt.fn.core, flatFn := flatModule.fns[pos],
-            allocated := fnAt.fn.allocated, addr, callable := callableAt step index,
-            inlinable := Inline.visible step.imports (step.module.fns.take index), decl := fnAt.own,
-            known := step.unit.interface.exports.take index ++ step.known,
-            placed := allocatedName ▸ addrOk, noCEntry, inlined := fnAt.core,
-            sig := by have := declFacts.1; rwa [fnAt.covers.sig, declSig, fnAt.core] at this,
-            envMeans := fun g h => (visible_cases (List.mem_filter.mp h).1).elim
-              (fun ⟨d, im, pub⟩ => setting.means.published d im g pub)
-              (fun ⟨_, _, f⟩ => setting.means.own g (List.mem_of_getElem? f)),
-            inlinableChecked := fun g h => (visible_cases (List.mem_filter.mp h).1).elim
-              (fun ⟨d, im, pub⟩ => ⟨_, (Driver.recheckFn_ok (Driver.recheckFns_mem
-                compiled.stepFacts.facts.published g (List.mem_filterMap.mpr ⟨d, im, pub⟩))).1⟩)
-              (fun ⟨_, _, f⟩ => ⟨_, setting.checked compiled f⟩),
-            fnChecked := setting.checked compiled fnAt.found, lowered := gLowered,
-            compiled := ⟨runOk, instrs, asm, bytes, selected, assembled, aligned', patched, piece⟩,
-            dataAligned := fun sp spAligned =>
-              dataAddrAt_aligned _ spAligned (checkDataAlign_mem aligned _ (List.getElem_mem lt)),
-            dataFits := Nat.le_of_eq (runFn_keeps runOk).2.symm,
-            callSigs := ?_, stack := ?_, declared := ?_, codeLength := facts.model ▸ facts.codeLength,
-            cost := fun n h => fnAt.covers.bound n (declFacts.2.2.1 ▸ h),
-            knownCost := fun _ _ f => (setting.known_decl f).2.2.1,
-            sized := fun b h => fnAt.covers.sized b (declFacts.2.2.2.symm.trans h),
-            knownSized := fun _ _ f => (setting.known_decl f).2.2.2,
-            codeCalls := checkCodeCalls_linux facts.calls }, rfl, ?_⟩
+  refine
+    ⟨{ src := fnAt.src, core := fnAt.fn.core, flatFn := flatModule.fns[pos],
+       allocated := fnAt.fn.allocated, addr, callable := callableAt step index,
+       inlinable := Inline.visible step.imports (step.module.fns.take index), decl := fnAt.own,
+       known := step.unit.interface.exports.take index ++ step.known,
+       placed := allocatedName ▸ addrOk, noCEntry, inlined := fnAt.core,
+       sig := by
+         have := declFacts.1; rwa [fnAt.covers.sig, declSig, fnAt.core] at this,
+       envMeans := fun g h =>
+         (visible_cases (List.mem_filter.mp h).1).elim
+           (fun ⟨d, im, pub⟩ => setting.means.published d im g pub)
+           (fun ⟨_, _, f⟩ => setting.means.own g (List.mem_of_getElem? f)),
+       inlinableChecked := fun g h =>
+         (visible_cases (List.mem_filter.mp h).1).elim
+           (fun ⟨d, im, pub⟩ =>
+             ⟨_,
+               (Driver.recheckFn_ok
+                   (Driver.recheckFns_mem compiled.stepFacts.facts.published g
+                     (List.mem_filterMap.mpr ⟨d, im, pub⟩))).1⟩)
+           (fun ⟨_, _, f⟩ => ⟨_, setting.checked compiled f⟩),
+       fnChecked := setting.checked compiled fnAt.found, lowered := gLowered,
+       compiled := ⟨runOk, instrs, asm, bytes, selected, assembled, aligned', patched, piece⟩,
+       dataAligned := fun sp spAligned =>
+         dataAddrAt_aligned _ spAligned (checkDataAlign_mem aligned _ (List.getElem_mem lt)),
+       dataFits := Nat.le_of_eq (runFn_keeps runOk).2.symm, callSigs := ?_, stack := ?_,
+       declared := ?_, codeLength := facts.model ▸ facts.codeLength,
+       cost := fun n h => fnAt.covers.bound n (declFacts.2.2.1 ▸ h),
+       knownCost := fun _ _ f => (setting.known_decl f).2.2.1,
+       sized := fun b h => fnAt.covers.sized b (declFacts.2.2.2.symm.trans h),
+       knownSized := fun _ _ f => (setting.known_decl f).2.2.2,
+       codeCalls := checkCodeCalls_linux facts.calls },
+      rfl, ?_⟩
   · intro sym sig member
-    have sigs := Driver.checkCallSigs_mem (Driver.checkFnCalls_sigs (compiled.recheck setting fnAt)) sym sig member
+    have sigs :=
+      Driver.checkCallSigs_mem (Driver.checkFnCalls_sigs (compiled.recheck setting fnAt)) sym sig
+        member
     simp only [List.append_nil] at sigs
     rcases sigs with own | ⟨d, found, signed, -⟩
     · obtain ⟨g, early, named, signed⟩ := lookup_fns own
       exact named ▸ signed ▸ compiled.rewritten_sig setting g (List.mem_of_mem_take early)
-    · exact (by simpa using List.find?_some found : d.name = sym) ▸ signed ▸
-        (setting.placed.decls d (List.mem_append_right _ (List.mem_of_find?_eq_some found))).1
-  · refine Nat.le_trans (Nat.le_of_eq ((stackNeed_callSyms L (program.placementAt addr)
-      fnAt.fn.allocated).trans (Eq.trans ?_ (declare_stack fnAt.declared).symm)))
-      (Nat.le_trans fnAt.covers.stack (Nat.le_of_eq declFacts.2.1.symm))
+    · exact
+        (by simpa using List.find?_some found : d.name = sym) ▸
+          signed ▸
+          (setting.placed.decls d (List.mem_append_right _ (List.mem_of_find?_eq_some found))).1
+  · refine
+      Nat.le_trans
+        (Nat.le_of_eq
+          ((stackNeed_callSyms L (program.placementAt addr) fnAt.fn.allocated).trans
+            (Eq.trans ?_ (declare_stack fnAt.declared).symm)))
+        (Nat.le_trans fnAt.covers.stack (Nat.le_of_eq declFacts.2.1.symm))
     refine congrArg (_ + ·) (congrArg (List.foldr max 0) (List.map_congr_left fun sym member => ?_))
-    rcases (checkCodeCalls_linux facts.calls sym member).imp (compiled.core_callees setting fnAt sym)
-        (Driver.cImports_externs compiled.stepFacts.cImports coreMem) with defined | extern
+    rcases
+      (checkCodeCalls_linux facts.calls sym member).imp (compiled.core_callees setting fnAt sym)
+        (Driver.cImports_externs compiled.stepFacts.cImports coreMem) with
+      defined | extern
     · obtain ⟨d, found⟩ := setting.known_of (defined.imp_right fun ⟨d, m, n, _⟩ => ⟨d, m, n⟩)
       rw [found]; exact (setting.known_decl found).2.1
     · cases found : Decl.find? (step.unit.interface.exports.take index ++ step.known) sym with
@@ -578,10 +652,12 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
     · exact compiled.core_callees setting fnAt sym called
     · exact setting.src_callees compiled fnAt.found sym called
     · rcases visible_cases (List.mem_filter.mp isCallee).1 with ⟨d, im, pub⟩ | ⟨_, before, found⟩
-      · obtain ⟨o, m, n, p⟩ := checkPublishedCalls_mem compiled.stepFacts.facts.publishedCalls d im g pub sym called
+      · obtain ⟨o, m, n, p⟩ :=
+          checkPublishedCalls_mem compiled.stepFacts.facts.publishedCalls d im g pub sym called
         exact Or.inr ⟨o, List.mem_append_left _ m, n, p⟩
-      · exact (setting.src_callees compiled found sym called).imp_left fun h =>
-          List.map_subset _ (List.take_subset_take_left _ (by omega)) h
+      · exact
+          (setting.src_callees compiled found sym called).imp_left fun h =>
+            List.map_subset _ (List.take_subset_take_left _ (by omega)) h
 
 /-! ## The module -/
 
@@ -593,27 +669,38 @@ their meanings, has a `UnitBuild` of that compile. The build of each function is
 theorem unitBuilt (setting : UnitSetting program step) :
     ∃ unit : UnitBuild program, unit.step = step := by
   obtain ⟨parts, compiled⟩ := setting.compiledParts
-  obtain ⟨fns, length, each⟩ := exists_list (items := step.module.fns)
-    (rel := fun index _ (fn : FnBuild program) => fn.At step parts index) fun _ _ h =>
+  obtain ⟨fns, length, each⟩ :=
+    exists_list (items := step.module.fns) (rel := fun index _ (fn : FnBuild program) =>
+      fn.At step parts index) fun _ _ h =>
       have ⟨fnAt, _⟩ := compiled.at_ setting h
       have ⟨fn, _, built⟩ := fnBuild_at setting compiled fnAt
       ⟨fn, built⟩
   have atOf : ∀ i (fn : FnBuild program), fns[i]? = some fn → fn.At step parts i := fun i fn h =>
-    have ⟨_, h', b⟩ := each i _ (List.getElem?_eq_getElem (length ▸ (List.getElem?_eq_some_iff.mp h).1))
+    have ⟨_, h', b⟩ :=
+      each i _ (List.getElem?_eq_getElem (length ▸ (List.getElem?_eq_some_iff.mp h).1))
     Option.some.inj (h.symm.trans h') ▸ b
-  have srcs : fns.map (·.src) = step.module.fns := List.ext_getElem? fun i => by
-    rw [List.getElem?_map]; cases h : fns[i]? with
-    | none => simp [List.getElem?_eq_none (length ▸ List.getElem?_eq_none_iff.mp h)]
-    | some fn => exact (atOf i fn h).src.symm
-  refine ⟨{ step, parts, partsOk := compiled.stepFacts.partsOk, fns,
-            srcs := by rw [srcs, List.filter_eq_self.mpr setting.fnsConcrete],
-            cores := fun fn m => have ⟨i, f⟩ := List.getElem?_of_mem m; (atOf i fn f).core,
-            calls := fun i fn h sym m => ?_,
-            inlinable := fun i fn h => by rw [(atOf i fn h).inlinable, List.map_take, srcs] }, rfl⟩
+  have srcs : fns.map (·.src) = step.module.fns :=
+    List.ext_getElem? fun i => by
+      rw [List.getElem?_map];
+      cases h : fns[i]? with
+      | none => simp [List.getElem?_eq_none (length ▸ List.getElem?_eq_none_iff.mp h)]
+      | some fn => exact (atOf i fn h).src.symm
+  refine
+    ⟨{ step, parts, partsOk := compiled.stepFacts.partsOk, fns,
+       srcs := by rw [srcs, List.filter_eq_self.mpr setting.fnsConcrete],
+       cores := fun fn m =>
+         have ⟨i, f⟩ := List.getElem?_of_mem m;
+         (atOf i fn f).core,
+       calls := fun i fn h sym m => ?_,
+       inlinable := fun i fn h => by rw [(atOf i fn h).inlinable, List.map_take, srcs] },
+      rfl⟩
   rcases (atOf i fn h).calls sym m with early | imp
   · obtain ⟨f, fm, fnm⟩ := List.mem_map.mp (by rwa [← srcs, ← List.map_take, List.map_map] at early)
     obtain ⟨e, lt, at_⟩ := List.mem_take_iff_getElem.mp fm
-    exact Or.inl ⟨e, by omega, by rw [List.getElem?_eq_getElem (by omega), at_]; simpa using fnm⟩
+    exact
+      Or.inl
+        ⟨e, by omega, by
+          rw [List.getElem?_eq_getElem (by omega), at_]; simpa using fnm⟩
   · exact Or.inr imp
 
 end Millipede.Link

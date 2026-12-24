@@ -90,8 +90,8 @@ def placeBytes (background : Nat → UInt8) : List Mapping → Nat → UInt8
 
 /-- Whether two regions share an address. -/
 def regionsOverlap (region other : Region) : Bool :=
-  region.size ≠ 0 && other.size ≠ 0 &&
-    region.base < other.base + other.size && other.base < region.base + region.size
+  region.size ≠ 0 && other.size ≠ 0 && region.base < other.base + other.size &&
+    other.base < region.base + region.size
 
 /-- Whether no two regions of a list share an address. -/
 def disjointRegions : List Region → Bool
@@ -107,33 +107,39 @@ it: its top `residue` above a multiple of 16, as the system leaves the stack poi
 which is 8 on x86-64 Windows, which calls the entry, and 0 elsewhere, and the whole region above
 the first page, the 4096 bytes from address zero, and at or below `2^47`. -/
 def checkStack (residue : Nat) (config : LoadConfig) : Except String Unit := do
-  if config.stackSize > config.stackTop then throw "the stack region starts below address zero"
-  if config.stackTop % 16 ≠ residue then throw "the stack top is not aligned as the system leaves it"
-  if config.stackTop - config.stackSize < 4096 then throw "the stack reaches the first page"
-  if 2 ^ 47 < config.stackTop then throw "the stack lies above 2^47"
+  if config.stackSize > config.stackTop then
+    throw "the stack region starts below address zero"
+  if config.stackTop % 16 ≠ residue then
+    throw "the stack top is not aligned as the system leaves it"
+  if config.stackTop - config.stackSize < 4096 then
+    throw "the stack reaches the first page"
+  if 2 ^ 47 < config.stackTop then
+    throw "the stack lies above 2^47"
 
 /-- The mapping of the stack region, below the stack top. -/
 def stackMapping (config : LoadConfig) : Mapping :=
-  { region := { base := config.stackTop - config.stackSize, size := config.stackSize,
-                writable := true },
+  {
+    region :=
+      { base := config.stackTop - config.stackSize, size := config.stackSize, writable := true },
     executable := false, bytes := [] }
 
 /-- The state a loader gives from the mappings of the segments, the stack below the stack top and
 the entry address. -/
 def Loaded.ofSegments (config : LoadConfig) (segments : List Mapping) (entry : Nat) : Loaded :=
   { mappings := segments ++ [stackMapping config],
-    memory := { bytes := placeBytes config.background segments,
-                regions := (segments ++ [stackMapping config]).map Mapping.region },
-    entry := entry,
-    stackPointer := config.stackTop,
-    stdHandles := config.stdHandles }
+    memory :=
+      { bytes := placeBytes config.background segments,
+        regions := (segments ++ [stackMapping config]).map Mapping.region },
+    entry := entry, stackPointer := config.stackTop, stdHandles := config.stdHandles }
 
 /-- The mapping a segment of an image gets when the image is loaded at `bias`: its region starts
 at its address plus the bias and covers its memory size, it is writable when it holds data and
 executable when it holds code, and it holds the segment's bytes. -/
 def imageMapping (bias : Nat) (segment : Segment) : Mapping :=
-  { region := { base := bias + segment.vaddr, size := segment.memSize,
-                writable := segment.kind == .data || segment.kind == .bss },
+  {
+    region :=
+      { base := bias + segment.vaddr, size := segment.memSize,
+        writable := segment.kind == .data || segment.kind == .bss },
     executable := segment.kind == .text, bytes := segment.bytes }
 
 /-- Whether an address lies in the word of an import at a bias, which the system's loader writes. -/
@@ -141,8 +147,8 @@ def inSlot (bias : Nat) (imp : ImageImport) (addr : Nat) : Bool :=
   bias + imp.slot ≤ addr && addr < bias + imp.slot + 8
 
 /-- The bytes of memory with the words of the imports at a bias taken from the background. -/
-def slotBytes (config : LoadConfig) (bias : Nat) (imports : List ImageImport) (bytes : Nat → UInt8) :
-    Nat → UInt8 := fun addr =>
+def slotBytes (config : LoadConfig) (bias : Nat) (imports : List ImageImport)
+    (bytes : Nat → UInt8) : Nat → UInt8 := fun addr =>
   if imports.any fun imp => inSlot bias imp addr then config.background addr else bytes addr
 
 /-- The state an image starts in when it is loaded with a configuration: each segment mapped by
@@ -155,13 +161,16 @@ def Loaded.ofImage (config : LoadConfig) (image : Image) : Loaded :=
   let bias : Nat := if image.positionIndependent then config.loadBias else 0
   let loaded : Loaded :=
     Loaded.ofSegments config (image.segments.map (imageMapping bias)) (bias + image.entry)
-  if image.imports.isEmpty then loaded else
-  { loaded with
-    memory := { loaded.memory with bytes := slotBytes config bias image.imports loaded.memory.bytes },
-    imports := image.imports.map fun imp => { symbol := imp.symbol, entry := bias + imp.thunk } }
+  if image.imports.isEmpty then loaded
+  else
+    { loaded with
+      memory :=
+        { loaded.memory with bytes := slotBytes config bias image.imports loaded.memory.bytes },
+      imports := image.imports.map fun imp => { symbol := imp.symbol, entry := bias + imp.thunk } }
 
 /-- An image without imports starts in the state of its segments. -/
-theorem Loaded.ofImage_of_imports {config : LoadConfig} {image : Image} (none : image.imports = []) :
+theorem Loaded.ofImage_of_imports {config : LoadConfig} {image : Image}
+    (none : image.imports = []) :
     Loaded.ofImage config image =
       let bias : Nat := if image.positionIndependent then config.loadBias else 0
       Loaded.ofSegments config (image.segments.map (imageMapping bias)) (bias + image.entry) := by
@@ -171,7 +180,8 @@ theorem Loaded.ofImage_of_imports {config : LoadConfig} {image : Image} (none : 
 16 and above the stack's size, the region lies above the first page and at or below `2^47`, the
 stack pointer starts at the top, and the region may be written. -/
 def StackPlaced (residue : Nat) (config : LoadConfig) (loaded : Loaded) : Prop :=
-  config.stackTop % 16 = residue ∧ config.stackSize ≤ config.stackTop ∧
+  config.stackTop % 16 = residue ∧
+    config.stackSize ≤ config.stackTop ∧
     (4096 ≤ config.stackTop - config.stackSize ∧ config.stackTop ≤ 2 ^ 47) ∧
     loaded.stackPointer = config.stackTop ∧
     loaded.memory.writable (config.stackTop - config.stackSize) config.stackSize = true
@@ -183,9 +193,11 @@ theorem stackPlaced_ofSegments {residue : Nat} {config : LoadConfig}
   simp only [checkStack] at checked
   repeat (split at checked; · cases checked)
   refine ⟨by omega, by omega, ⟨by omega, by omega⟩, rfl, ?_⟩
-  simp only [Loaded.ofSegments, Memory.writable, List.all_eq_true, List.mem_range,
-    List.any_eq_true, List.mem_map, List.mem_append, List.mem_singleton]
+  simp only [Loaded.ofSegments, Memory.writable, List.all_eq_true, List.mem_range, List.any_eq_true,
+    List.mem_map, List.mem_append, List.mem_singleton]
   intro i lt
-  exact ⟨_, ⟨_, Or.inr rfl, rfl⟩, by simp [stackMapping, Region.contains]; omega⟩
+  exact
+    ⟨_, ⟨_, Or.inr rfl, rfl⟩, by
+      simp [stackMapping, Region.contains]; omega⟩
 
 end Millipede.Loader

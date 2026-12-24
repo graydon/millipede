@@ -36,8 +36,8 @@ def Machine.ofNumber : Nat → Option Machine
   | 243 => some .riscv64
   | _ => none
 
-theorem Machine.ofNumber_number (machine : Machine) : Machine.ofNumber machine.number = machine := by
-  cases machine <;> rfl
+theorem Machine.ofNumber_number (machine : Machine) :
+    Machine.ofNumber machine.number = machine := by cases machine <;> rfl
 
 /-- The kind of a section, which fixes its permissions when loaded. -/
 inductive SectionKind where

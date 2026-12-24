@@ -37,7 +37,8 @@ def macosToolchain : Toolchain where
   syscalls := SyscallSpec.linux
   syscallAgrees := SyscallSpec.linuxAgrees .w64
   Reg := Reg
-  allocate mod := do Backend.run regConv 64 (← Backend.callServices Os.macos mod)
+  allocate mod := do
+    Backend.run regConv 64 (← Backend.callServices Os.macos mod)
   optReport := Backend.optReport regConv 64
   emit := link.toolchain.emit
   frameBytes fn := (Frame.ofFn fn).stackBytes
@@ -56,7 +57,7 @@ and temporary registers, the platform register `x18`, which macOS reserves, and 
 register. -/
 def callClobbered : List Reg :=
   [.x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14, .x15, .x16, .x17,
-   .x18, .x30]
+    .x18, .x30]
 
 /-- The x86-64 Linux number of the system call a function of libSystem makes. -/
 def macosService (symbol : String) : Option Nat :=
@@ -70,18 +71,23 @@ the flags undefined as a C function may, and returns to the address in `x30`, un
 process. -/
 def macosStep (env : MachEnv) (imports : List Loader.LoadedImport) (state : MachState) :
     Option MachState := do
-  if state.exitStatus.isSome then none
+  if state.exitStatus.isSome then
+    none
   match imports.find? (fun imp => BitVec.ofNat 64 imp.entry == state.pc) with
-  | none => step env state
+  | none =>
+    step env state
   | some imp =>
     let number ← macosService imp.symbol
-    let effect ← Backend.performService env.syscalls env.oracle
-      { regs := state.regs, mem := state.mem, world := state.world } syscallArgRegs number
+    let effect ←
+      Backend.performService env.syscalls env.oracle
+          { regs := state.regs, mem := state.mem, world := state.world } syscallArgRegs number
     let back ← state.regs .x30
-    return { regs := fun reg => if reg = .x0 then some effect.result
-                                else if callClobbered.contains reg then none else state.regs reg,
-             pc := back, flags := Flags.undefined, mem := effect.mem, world := effect.world,
-             exitStatus := effect.exitStatus }
+    return {
+        regs := fun reg =>
+          if reg = .x0 then some effect.result
+          else if callClobbered.contains reg then none else state.regs reg,
+        pc := back, flags := Flags.undefined, mem := effect.mem, world := effect.world,
+        exitStatus := effect.exitStatus }
 
 /-- The arm64 macOS machine as a semantics, whose steps are those of `macosStep`. -/
 def macosSemantics (oracle : Oracle) (loaded : Loader.Loaded) : Sim.Semantics :=
@@ -96,7 +102,8 @@ def macosMachine : MachineModel where
   stackPointer _ _ state := ((state.regs .sp).map BitVec.toNat).getD 0
 
 /-- The target arm64 macOS. -/
-def macos : Target := { toolchain := macosToolchain, machine := macosMachine }
+def macos : Target :=
+  { toolchain := macosToolchain, machine := macosMachine }
 
 end A64
 

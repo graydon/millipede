@@ -24,23 +24,25 @@ open Millipede.Lin (Loc)
 open Millipede.Flat (BinOp Width)
 
 /-- Where a word lives while the selected code runs. -/
-abbrev Spot := Backend.Spot Reg
+abbrev Spot :=
+  Backend.Spot Reg
 
 /-- A source of a word: a spot, or an immediate taken modulo `2^64`. -/
-abbrev Src := Backend.Src Spot
+abbrev Src :=
+  Backend.Src Spot
 
 /-- What every pattern of one function needs to know. -/
-abbrev SelCtx := Backend.SelCtx Reg
+abbrev SelCtx :=
+  Backend.SelCtx Reg
 
 /-- The memory operand of the frame word at `offset` from `rsp`. -/
-def slotMem (offset : Nat) : Mem := { base := .rsp, disp := offset }
+def slotMem (offset : Nat) : Mem :=
+  { base := .rsp, disp := offset }
 
 /-- The 32-bit immediate an ALU instruction sign-extends to the word `value`, if any. -/
 def imm32Of (value : Nat) : Option Int :=
   let word := wordOf value
-  if word < 2 ^ 31 then some word
-  else if 2 ^ 64 - 2 ^ 31 ≤ word then some (word - 2 ^ 64)
-  else none
+  if word < 2 ^ 31 then some word else if 2 ^ 64 - 2 ^ 31 ≤ word then some (word - 2 ^ 64) else none
 
 /-- Move a word from `src` to `dst`. A move from memory to memory or of an immediate to memory
 goes through `r11`, and a move of a spot to itself is no code. -/
@@ -55,7 +57,8 @@ def moveTo (dst : Spot) (src : Src) : List Instr :=
   | .slot offset, .imm value => [.movRI .r11 (wordOf value), .store64 (slotMem offset) .r11]
 
 /-- How x86-64 moves words: through `r11` into a frame word. -/
-def moves : MoveKit Reg Instr := { conv := regConv, moveScratch := .r11, moveTo }
+def moves : MoveKit Reg Instr :=
+  { conv := regConv, moveScratch := .r11, moveTo }
 
 /-- Bring a source into a register: a register stays, and any other is loaded into `scratch`. -/
 def toReg (scratch : Reg) : Src → InReg Reg Instr
@@ -82,7 +85,9 @@ def toAluSrc (scratch : Reg) (src : Src) : AluIn :=
     match imm32Of value with
     | some imm => { code := [], operand := .imm imm }
     | none => { code := [.movRI scratch (wordOf value)], operand := .reg scratch }
-  | _ => let inReg := toReg scratch src; { code := inReg.code, operand := .reg inReg.reg }
+  | _ =>
+    let inReg := toReg scratch src;
+    { code := inReg.code, operand := .reg inReg.reg }
 
 /-- The ALU instruction `op dst, operand`. -/
 def aluInstr (op : AluOp) (dst : Reg) : AluSrc → Instr
@@ -95,25 +100,38 @@ def resultReg : Spot → Reg
   | .slot _ => .r11
 
 /-- Store the result in `r11` to the destination, the last step of a pattern computing in `r11`. -/
-def finish (dst : Spot) : List Instr := moveTo dst (.loc (.reg .r11))
+def finish (dst : Spot) : List Instr :=
+  moveTo dst (.loc (.reg .r11))
 
 /-! ## Binary operations -/
 
 /-- The ALU operation of a Lin binary operation that has one. -/
 def aluOpOf : BinOp → Option AluOp
-  | .add => some .add | .sub => some .sub | .band => some .and | .bor => some .or
+  | .add => some .add
+  | .sub => some .sub
+  | .band => some .and
+  | .bor => some .or
   | .bxor => some .xor
   | _ => none
 
 /-- The condition code of a Lin comparison operation that has one. -/
 def condOfBinOp : BinOp → Option Cond
-  | .eq => some .e | .ne => some .ne | .ult => some .b | .ule => some .be | .slt => some .l
+  | .eq => some .e
+  | .ne => some .ne
+  | .ult => some .b
+  | .ule => some .be
+  | .slt => some .l
   | .sle => some .le
   | _ => none
 
 /-- The condition code of a Lin comparison. -/
 def condOfCmp : Lin.Cmp → Cond
-  | .eq => .e | .ne => .ne | .ult => .b | .ule => .be | .ugt => .a | .uge => .ae
+  | .eq => .e
+  | .ne => .ne
+  | .ult => .b
+  | .ule => .be
+  | .ugt => .a
+  | .uge => .ae
 
 /-- The register a two-operand pattern computes in: the destination's when it is a register that
 `rhs` does not read, and otherwise `r11`. -/
@@ -141,7 +159,8 @@ destination in memory, from the flags. -/
 def selectSetcc (cond : Cond) (dst : Spot) (lhs rhs : Src) : List Instr :=
   let lhsIn := toReg .r11 lhs
   let rhsIn := toAluSrc .r10 rhs
-  lhsIn.code ++ rhsIn.code ++ [aluInstr .cmp lhsIn.reg rhsIn.operand, .setcc cond (resultReg dst)] ++
+  lhsIn.code ++ rhsIn.code ++
+    [aluInstr .cmp lhsIn.reg rhsIn.operand, .setcc cond (resultReg dst)] ++
     moveTo dst (.loc (.reg (resultReg dst)))
 
 /-- `dst := lhs shift rhs`. A shift by an immediate takes the count modulo 64 and shifts in the
@@ -154,8 +173,10 @@ def selectShift (keepRcx : Bool) (op : ShiftOp) (dst : Spot) (lhs rhs : Src) : L
       moveTo dst (.loc (.reg (resultReg dst)))
   | _ =>
     moveTo (.reg .r11) lhs ++ (if keepRcx then [.movRR .r10 .rcx] else []) ++
-      moveTo (.reg .rcx) rhs ++ [.shiftCL op .r11] ++
-      (if keepRcx then [.movRR .rcx .r10] else []) ++ finish dst
+      moveTo (.reg .rcx) rhs ++
+      [.shiftCL op .r11] ++
+      (if keepRcx then [.movRR .rcx .r10] else []) ++
+      finish dst
 
 /-- `dst := rotl32 lhs rhs`. An immediate nonzero count modulo 32 compiles to one 32-bit `rol`
 instruction, which zero-extends; a zero or variable count clears the upper 32 bits explicitly. -/
@@ -168,11 +189,14 @@ def selectRotl32 (keepRcx : Bool) (dst : Spot) (lhs rhs : Src) : List Instr :=
       moveTo dst (.loc (.reg res))
   | _ =>
     moveTo (.reg .r11) lhs ++ (if keepRcx then [.movRR .r10 .rcx] else []) ++
-      moveTo (.reg .rcx) rhs ++ [.rotl32CL .r11, .movRR32 .r11 .r11] ++
-      (if keepRcx then [.movRR .rcx .r10] else []) ++ finish dst
+      moveTo (.reg .rcx) rhs ++
+      [.rotl32CL .r11, .movRR32 .r11 .r11] ++
+      (if keepRcx then [.movRR .rcx .r10] else []) ++
+      finish dst
 
 /-- The offset of the save slot of a register of `saveOrder`. -/
-def saveOffset (ctx : SelCtx) (r : Reg) : Nat := ctx.frame.saveOffset (saveOrder.idxOf r)
+def saveOffset (ctx : SelCtx) (r : Reg) : Nat :=
+  ctx.frame.saveOffset (saveOrder.idxOf r)
 
 /-- The ones of `rax` and `rdx` that are live after the instruction at `pc`, which a pattern that
 uses them as `div` and `mul` do keeps in their save slots meanwhile. -/
@@ -207,7 +231,8 @@ def selectDiv (ctx : SelCtx) (pc : Nat) (signed remainder : Bool) (dst : Spot) (
   (wideStart ctx pc dst lhs rhs ++ if signed then signFix else []) ++
     [.testRR .r11 .r11, .jcc .e label, if signed then .idiv .r11 else .div .r11,
       .movRR .r11 (if remainder then .rdx else .rax), .label label] ++
-    wideRestore ctx pc dst ++ finish dst
+    wideRestore ctx pc dst ++
+    finish dst
 
 /-- `dst :=` the high word of the unsigned product `lhs * rhs`. The multiplier goes to `r11` and
 the multiplicand to `rax`, and `mul` leaves the product in `rdx:rax`. -/
@@ -223,19 +248,20 @@ def powerOfTwo : Src → Option Nat
 /-- The pattern of a binary operation at `pc`. A multiplication, division or remainder by an
 immediate power of two `2^k` is a shift by `k` or a mask of `k` bits, as a C compiler selects it,
 because a `div` takes tens of cycles. -/
-def selectBin (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs : Src) :
-    List Instr :=
+def selectBin (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs : Src) : List Instr :=
   match op with
-  | .add | .sub | .band | .bor | .bxor =>
-    selectAlu ((aluOpOf op).getD .add) dst lhs rhs
-  | .mul => match powerOfTwo rhs with
+  | .add | .sub | .band | .bor | .bxor => selectAlu ((aluOpOf op).getD .add) dst lhs rhs
+  | .mul =>
+    match powerOfTwo rhs with
     | some k => selectShift false .shl dst lhs (.imm k)
     | none => selectMul dst lhs rhs
   | .mulhu => selectMulHi ctx pc dst lhs rhs
-  | .udiv => match powerOfTwo rhs with
+  | .udiv =>
+    match powerOfTwo rhs with
     | some k => selectShift false .shr dst lhs (.imm k)
     | none => selectDiv ctx pc false false dst lhs rhs
-  | .urem => match powerOfTwo rhs with
+  | .urem =>
+    match powerOfTwo rhs with
     | some k => selectAlu .and dst lhs (.imm (2 ^ k - 1))
     | none => selectDiv ctx pc false true dst lhs rhs
   | .sdiv => selectDiv ctx pc true false dst lhs rhs
@@ -270,11 +296,13 @@ a commutative operation whose right operand is the destination's register swaps 
 that it computes in place. -/
 def selectQuick (dst : Spot) (op : BinOp) (lhs rhs : Src) : Option (List Instr) :=
   if op = .band ∧ isLow32Mask rhs then some (selectLow32 dst lhs)
-  else if op = .band ∧ isLow32Mask lhs then some (selectLow32 dst rhs)
-  else if op = .mul then (powerOfTwo lhs).map fun k => selectShift false .shl dst rhs (.imm k)
-  else if commutesAlu op ∧ rhs.reads dst then
-    some (selectAlu ((aluOpOf op).getD .add) dst rhs lhs)
-  else none
+  else
+    if op = .band ∧ isLow32Mask lhs then some (selectLow32 dst rhs)
+    else
+      if op = .mul then (powerOfTwo lhs).map fun k => selectShift false .shl dst rhs (.imm k)
+      else
+        if commutesAlu op ∧ rhs.reads dst then some (selectAlu ((aluOpOf op).getD .add) dst rhs lhs)
+        else none
 
 /-- The pattern of a binary operation at `pc`: `selectQuick`'s when it has one, and otherwise
 `selectBin`'s. -/
@@ -292,13 +320,17 @@ def disp (ctx : SelCtx) (offset : Nat) : Except String Int :=
 /-- The zero-extending load of a width into a register. -/
 def loadInstr (width : Width) (dst : Reg) (src : Mem) : Instr :=
   match width with
-  | .w1 => .load8 dst src | .w2 => .load16 dst src | .w4 => .load32 dst src
+  | .w1 => .load8 dst src
+  | .w2 => .load16 dst src
+  | .w4 => .load32 dst src
   | .w8 => .load64 dst src
 
 /-- The store of the low bytes of a register at a width. -/
 def storeInstr (width : Width) (dst : Mem) (src : Reg) : Instr :=
   match width with
-  | .w1 => .store8 dst src | .w2 => .store16 dst src | .w4 => .store32 dst src
+  | .w1 => .store8 dst src
+  | .w2 => .store16 dst src
+  | .w4 => .store32 dst src
   | .w8 => .store64 dst src
 
 /-- The pattern of `dst := rsp + total`, the address of a word of the frame. -/
@@ -312,7 +344,7 @@ def selectLoad (ctx : SelCtx) (dst : Spot) (width : Width) (addr : Src) (offset 
   let disp ← disp ctx offset
   let addrIn := toReg .r11 addr
   return addrIn.code ++ [loadInstr width (resultReg dst) { base := addrIn.reg, disp }] ++
-    moveTo dst (.loc (.reg (resultReg dst)))
+      moveTo dst (.loc (.reg (resultReg dst)))
 
 /-- The pattern of a store of the low `width` bytes of `src` to `addr + offset`. -/
 def selectStore (ctx : SelCtx) (width : Width) (addr : Src) (offset : Nat) (src : Src) :
@@ -333,8 +365,8 @@ def selectLoadIdx (ctx : SelCtx) (dst : Spot) (width : Width) (base index : Src)
     (scale offset : Nat) : Except String (List Instr) := do
   let disp ← disp ctx offset
   return (toReg .r11 base).code ++ (toReg .r10 index).code ++
-    [loadInstr width (resultReg dst) (idxMem base index scale disp)] ++
-    moveTo dst (.loc (.reg (resultReg dst)))
+      [loadInstr width (resultReg dst) (idxMem base index scale disp)] ++
+      moveTo dst (.loc (.reg (resultReg dst)))
 
 /-- The pattern of a store of the low `width` bytes of `src` to `base + index * 2^scale + offset`:
 one store to `[base + index * 2^scale + disp]` when the word is in a register. Otherwise the
@@ -346,11 +378,12 @@ def selectStoreIdx (ctx : SelCtx) (width : Width) (base index : Src) (scale offs
   match src with
   | .loc (.reg r) =>
     return (toReg .r11 base).code ++ (toReg .r10 index).code ++
-      [storeInstr width (idxMem base index scale disp) r]
+        [storeInstr width (idxMem base index scale disp) r]
   | _ =>
     return (toReg .r11 base).code ++ (toReg .r10 index).code ++
-      [.lea .r11 (idxMem base index scale 0)] ++ (toReg .r10 src).code ++
-      [storeInstr width { base := .r11, disp } (toReg .r10 src).reg]
+        [.lea .r11 (idxMem base index scale 0)] ++
+        (toReg .r10 src).code ++
+        [storeInstr width { base := .r11, disp } (toReg .r10 src).reg]
 
 /-- The copy of a system call's fourth argument from `rcx`, where the parallel move of
 `syscallSetup` puts it, into `r10`, when the call has one. -/
@@ -366,9 +399,11 @@ def syscallSetup (ctx : SelCtx) (args : List Src) : Except String (List Instr) :
   match args.head? with
   | some (.imm number) =>
     if linuxSyscallArity number ≠ some (args.length - 1) then
-      ctx.refuse s!"system call {number} with {args.length - 1} arguments, which the machine \
+      ctx.refuse
+          s!"system call {number} with {args.length - 1} arguments, which the machine \
         model does not support"
-  | _ => ctx.refuse "a system call whose number is not a constant"
+  | _ =>
+    ctx.refuse "a system call whose number is not a constant"
   let argCode ← moves.parallelMove .r11 (regMoves syscallStageRegs args)
   return argCode ++ r10Copy args
 
@@ -381,7 +416,8 @@ def enter (frame : Frame) : List Instr :=
 /-- The epilogue but its return: release the frame and restore the saved registers and `rbp`. -/
 def leave (frame : Frame) : List Instr :=
   (if frame.bodyBytes = 0 then [] else [.aluRI .add .rsp frame.bodyBytes]) ++
-    frame.savedRegs.reverse.map .pop ++ [.pop .rbp]
+    frame.savedRegs.reverse.map .pop ++
+    [.pop .rbp]
 
 /-- The pieces x86-64 gives selection. A frame or a parameter word beyond the reach of a 32-bit
 displacement from `rsp` is refused. -/
@@ -392,9 +428,10 @@ def kit : SelKit Reg Instr where
   frameConv := frameConv
   frameCheck frame params :=
     if frame.stackBytes ≥ 2 ^ 31 then some s!"a frame of {frame.stackBytes} bytes"
-    else if frame.stackBytes + 8 * params ≥ 2 ^ 31 then
-      some s!"{params} parameter words, whose stack words are out of reach"
-    else none
+    else
+      if frame.stackBytes + 8 * params ≥ 2 ^ 31 then
+        some s!"{params} parameter words, whose stack words are out of reach"
+      else none
   temp := .r10
   resultScratch := .r11
   saveOrder := saveOrder
@@ -404,7 +441,9 @@ def kit : SelKit Reg Instr where
   store := selectStore
   loadIdx := selectLoadIdx
   storeIdx := selectStoreIdx
-  jnz src l := let condIn := toReg .r11 src; condIn.code ++ [.testRR condIn.reg condIn.reg, .jcc .ne l]
+  jnz src l :=
+    let condIn := toReg .r11 src;
+    condIn.code ++ [.testRR condIn.reg condIn.reg, .jcc .ne l]
   jcmp cmp lhs rhs l :=
     let lhsIn := toReg .r11 lhs
     let rhsIn := toAluSrc .r10 rhs
@@ -425,6 +464,7 @@ namespace Millipede.X64
 
 /-- Select a Lin function after register allocation: the prologue of its frame, then the pattern
 of each instruction, or a refusal that names the construct it cannot select. -/
-def select (fn : Lin.Fn (Lin.Loc Reg)) : Except String (List Instr) := Sel.kit.select fn
+def select (fn : Lin.Fn (Lin.Loc Reg)) : Except String (List Instr) :=
+  Sel.kit.select fn
 
 end Millipede.X64

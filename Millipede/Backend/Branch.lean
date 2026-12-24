@@ -29,8 +29,8 @@ def cmpOfBinOp : BinOp → Option Cmp
   | .ne => some .ne
   | .ult => some .ult
   | .ule => some .ule
-  | .add | .sub | .mul | .mulhu | .udiv | .urem | .band | .bor | .bxor | .shl | .shr
-  | .sdiv | .srem | .sar | .slt | .sle | .rol32 => none
+  | .add | .sub | .mul | .mulhu | .udiv | .urem | .band | .bor | .bxor | .shl | .shr | .sdiv |
+    .srem | .sar | .slt | .sle | .rol32 => none
 
 /-- The conditional jump that replaces `instr` when the instruction before it is `prev`: a
 `jnz d l` after a comparison `bin d op a b` whose operands are not `d` becomes `jcmp cmp a b l`. -/
@@ -48,8 +48,9 @@ def branchCodeFrom : Option (Instr Nat) → List (Instr Nat) → List (Instr Nat
   | _, [] => []
   | prev, instr :: rest =>
     (match prev.bind (fuseBranch · instr) with
-     | some fused => fused
-     | none => instr) :: branchCodeFrom (some instr) rest
+      | some fused => fused
+      | none => instr) ::
+      branchCodeFrom (some instr) rest
 
 /-- The branch pass on one function. -/
 def branchFn (fn : Fn Nat) : Fn Nat :=

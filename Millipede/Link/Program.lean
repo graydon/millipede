@@ -59,8 +59,10 @@ def ProgramEntry.rootStart (width : Core.Width) (entry : ProgramEntry) : Option 
 meanings before it. -/
 def extendEnv (width : Core.Width) (oracle : Oracle) (before : Core.Env) (fns : List Core.Fn) :
     Core.Env :=
-  fns.foldl (fun before fn sym =>
-    if sym = fn.name then fn.meaning { width, env := before, oracle } else before sym) before
+  fns.foldl
+    (fun before fn sym =>
+      if sym = fn.name then fn.meaning { width, env := before, oracle } else before sym)
+    before
 
 /-- The meaning of each function of a list, each given the meanings of the functions before it.
 A symbol that no function of the list defines has no meaning, so a call of it is stuck. -/
@@ -111,8 +113,8 @@ def call (exits : ExternCall → Bool) (env : Core.Env) (sym : String) (root : C
   match env sym [root] world with
   | some { result := .unit, finals := [root'], world := world' } =>
     let cut := cutAtExit exits (world'.drop world.length)
-    some { events := cut.1,
-           next := if cut.2 then .ended (world ++ cut.1) else .running root' world' }
+    some
+      { events := cut.1, next := if cut.2 then .ended (world ++ cut.1) else .running root' world' }
   | _ => none
 
 /-- The transition from a state, or `none` when the state is stuck or ended. -/
@@ -124,8 +126,9 @@ def transition (exits : ExternCall → Bool) (env : Core.Env) (entry : ProgramEn
 
 /-- The source reactor's semantics, for the meanings `env` of the program's functions under one
 oracle: each step is one call of `init` or `step`. -/
-@[reducible] def semantics (exits : ExternCall → Bool) (env : Core.Env) (entry : ProgramEntry) :
-    Sim.Semantics where
+@[reducible]
+def semantics (exits : ExternCall → Bool) (env : Core.Env) (entry : ProgramEntry) : Sim.Semantics
+    where
   State := State
   Step state events next := transition exits env entry state = some { events, next }
   Halted state := ∃ world, state = .ended world
@@ -159,7 +162,8 @@ structure Build where
   stepBound : Option Nat
 
 /-- The convention a call of `init` or `step` has: the root passed by reference, no result. -/
-def reactorConvention : Lower.Convention := { params := [.ref], result := .none }
+def reactorConvention : Lower.Convention :=
+  { params := [.ref], result := .none }
 
 /-- Check that the root has a starting value, written as zero bytes, and is passed by reference
 to `init` and `step`, or refuse with a message. -/
@@ -179,13 +183,16 @@ def declaredSymbols (units : List CompiledUnit) : List String :=
 given an address, and declared by no unit, because a symbol a unit declares is Millipede code,
 which a call of C would reach with the wrong meaning. -/
 def cImportProblems (units : List CompiledUnit) (cSymbols : List (String × Nat)) : List String :=
-  units.flatMap fun unit => unit.cImports.filterMap fun sym =>
-    if sym ∈ declaredSymbols units then
-      some s!"link: {sym} is called as a C function, but a Millipede unit defines it"
-    else if !(units.any fun other => other.object.definedGlobals.contains sym) &&
-        !(cSymbols.any (·.1 == sym)) then
-      some s!"link: no object defines the C function {sym} and no address is given for it"
-    else none
+  units.flatMap fun unit =>
+    unit.cImports.filterMap fun sym =>
+      if sym ∈ declaredSymbols units then
+        some s!"link: {sym} is called as a C function, but a Millipede unit defines it"
+      else
+        if
+            !(units.any fun other => other.object.definedGlobals.contains sym) &&
+              !(cSymbols.any (·.1 == sym)) then
+          some s!"link: no object defines the C function {sym} and no address is given for it"
+        else none
 
 /-- Check that no symbol is declared by two units, as `ld` refuses a symbol defined twice, and
 that each C function a unit calls is defined by an object or given an address, and declared by no
@@ -222,10 +229,10 @@ def symbolAddress (objects : List Obj.Object) (opts : Linker.LinkOptions) (sym :
 
 /-- Whether no symbol in `syms` is at the address of a C function a unit calls, given the
 address of each symbol. -/
-def symbolsApart (syms : List String) (units : List CompiledUnit)
-    (addr : String → Option Nat) : Bool :=
-  syms.all fun sym => units.all fun unit => unit.cImports.all fun c =>
-    addr sym == none || addr sym != addr c
+def symbolsApart (syms : List String) (units : List CompiledUnit) (addr : String → Option Nat) :
+    Bool :=
+  syms.all fun sym =>
+    units.all fun unit => unit.cImports.all fun c => addr sym == none || addr sym != addr c
 
 /-- Whether no symbol a unit declares is at the address of a C function a unit calls, so that no
 call of Millipede code is a call of C, given the address of each symbol. -/
@@ -238,8 +245,8 @@ def serviceSymbols (toolchain : Toolchain) : List String :=
 
 /-- Whether no OS service symbol of `toolchain` is at the address of a C function a unit calls,
 given the address of each symbol. -/
-def osApart (toolchain : Toolchain) (units : List CompiledUnit)
-    (addr : String → Option Nat) : Bool :=
+def osApart (toolchain : Toolchain) (units : List CompiledUnit) (addr : String → Option Nat) :
+    Bool :=
   symbolsApart (serviceSymbols toolchain) units addr
 
 /-- Insert an export into `map` only when its name is absent, so the first export wins. -/
@@ -258,7 +265,8 @@ private theorem foldl_insertFirstExport_getElem? (exports : List Linker.Export)
       | some addr => some addr
       | none => (exports.find? fun ex => ex.name == sym).map (·.addr) := by
   induction exports generalizing map with
-  | nil => simp; cases map[sym]? <;> rfl
+  | nil =>
+    simp; cases map[sym]? <;> rfl
   | cons ex rest ih =>
     rw [List.foldl_cons, ih, List.find?_cons]
     simp only [insertFirstExport]
@@ -281,10 +289,12 @@ private theorem foldl_insertFirstExport_getElem? (exports : List Linker.Export)
 /-- Collect the addresses of all C functions that `unit` imports, as found in `addrMap`. -/
 def collectUnitCAddrs (addrMap : Std.HashMap String Nat) (set : Std.HashSet Nat)
     (unit : CompiledUnit) : Std.HashSet Nat :=
-  unit.cImports.foldl (fun s name =>
-    match addrMap[name]? with
-    | some addr => s.insert addr
-    | none => s) set
+  unit.cImports.foldl
+    (fun s name =>
+      match addrMap[name]? with
+      | some addr => s.insert addr
+      | none => s)
+    set
 
 private theorem foldl_collectUnitCAddrs_contains (addrMap : Std.HashMap String Nat)
     (unit : CompiledUnit) (set : Std.HashSet Nat) (addr : Nat) :
@@ -308,26 +318,29 @@ private theorem foldl_units_cAddrs_contains (addrMap : Std.HashMap String Nat)
         units.any fun unit => unit.cImports.any fun c => addrMap[c]? == some addr) := by
   induction units generalizing set with
   | nil => simp
-  | cons unit rest ih =>
+  | cons unit rest
+    ih =>
     rw [List.foldl_cons, ih, List.any_cons, foldl_collectUnitCAddrs_contains]
     simp [Bool.or_assoc]
 
 private theorem symbolApart_hashMap_eq (addrMap : Std.HashMap String Nat)
     (units : List CompiledUnit) (cAddrs : Std.HashSet Nat)
-    (hContains : ∀ addr, cAddrs.contains addr =
-      units.any fun unit => unit.cImports.any fun c => addrMap[c]? == some addr)
+    (hContains :
+      ∀ addr,
+        cAddrs.contains addr =
+          units.any fun unit => unit.cImports.any fun c => addrMap[c]? == some addr)
     (sym : String) :
     (match addrMap[sym]? with
-     | none => true
-     | some addr => !cAddrs.contains addr) =
-      units.all fun unit => unit.cImports.all fun c =>
-        addrMap[sym]? == none || addrMap[sym]? != addrMap[c]? := by
+      | none => true
+      | some addr => !cAddrs.contains addr) =
+      units.all fun unit =>
+        unit.cImports.all fun c => addrMap[sym]? == none || addrMap[sym]? != addrMap[c]? := by
   cases hSym : addrMap[sym]? with
   | none => simp
   | some addr =>
     rw [Bool.eq_iff_iff]
-    simp only [hContains, Bool.not_eq_true', List.all_eq_true, List.any_eq_false,
-      List.any_eq_true, Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, reduceCtorEq, false_or]
+    simp only [hContains, Bool.not_eq_true', List.all_eq_true, List.any_eq_false, List.any_eq_true,
+      Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, reduceCtorEq, false_or]
     constructor
     · intro h unit unitMem c cMem hEq
       exact h unit unitMem ⟨c, cMem, hEq.symm⟩
@@ -339,22 +352,24 @@ computing symbol exports at most once and looking up addresses in a hash map. -/
 def symbolsApartFast (syms : List String) (units : List CompiledUnit) (objects : List Obj.Object)
     (opts : Linker.LinkOptions) : Bool :=
   if units.all (·.cImports.isEmpty) then true
-  else if syms.isEmpty then true
   else
-    match symbolExports objects opts with
-    | none => true
-    | some exports =>
-      let addrMap : Std.HashMap String Nat := buildExportMap exports
-      let cAddrs : Std.HashSet Nat := units.foldl (collectUnitCAddrs addrMap) {}
-      syms.all fun sym =>
-        match addrMap[sym]? with
-        | none => true
-        | some addr => !cAddrs.contains addr
+    if syms.isEmpty then true
+    else
+      match symbolExports objects opts with
+      | none => true
+      | some exports =>
+        let addrMap : Std.HashMap String Nat := buildExportMap exports
+        let cAddrs : Std.HashSet Nat := units.foldl (collectUnitCAddrs addrMap) {}
+        syms.all fun sym =>
+          match addrMap[sym]? with
+          | none => true
+          | some addr => !cAddrs.contains addr
 
 /-- `symbolsApartFast` agrees with `symbolsApart` on the linker's symbol addresses. -/
 theorem symbolsApartFast_eq (syms : List String) (units : List CompiledUnit)
     (objects : List Obj.Object) (opts : Linker.LinkOptions) :
-    symbolsApartFast syms units objects opts = symbolsApart syms units (symbolAddress objects opts) := by
+    symbolsApartFast syms units objects opts =
+      symbolsApart syms units (symbolAddress objects opts) := by
   unfold symbolsApartFast symbolsApart
   split
   · rename_i noC
@@ -374,15 +389,17 @@ theorem symbolsApartFast_eq (syms : List String) (units : List CompiledUnit)
           simp [symbolAddress, exportAddress, hExp]
         symm
         simp [hNone]
-      | some exports =>
+      | some
+        exports =>
         have hAddr : ∀ s, symbolAddress objects opts s = (buildExportMap exports)[s]? := fun s => by
           simp [symbolAddress, exportAddress, hExp, buildExportMap,
             foldl_insertFirstExport_getElem?]
         simp only [hAddr]
         congr 1; funext sym
-        exact symbolApart_hashMap_eq (buildExportMap exports) units
-          (units.foldl (collectUnitCAddrs (buildExportMap exports)) {})
-          (fun addr => by simp [foldl_units_cAddrs_contains]) sym
+        exact
+          symbolApart_hashMap_eq (buildExportMap exports) units
+            (units.foldl (collectUnitCAddrs (buildExportMap exports)) {})
+            (fun addr => by simp [foldl_units_cAddrs_contains]) sym
 
 /-- Check that no OS service symbol of `toolchain` shares an address with a C function imported by
 `units`, computing symbol exports at most once and looking up addresses in a hash map. -/
@@ -399,8 +416,8 @@ theorem osApartFast_eq (toolchain : Toolchain) (units : List CompiledUnit)
 
 /-- Check that no symbol declared by `units` shares an address with a C function imported by
 `units`, computing symbol exports at most once and looking up addresses in a hash map. -/
-def cApartFast (units : List CompiledUnit) (objects : List Obj.Object)
-    (opts : Linker.LinkOptions) : Bool :=
+def cApartFast (units : List CompiledUnit) (objects : List Obj.Object) (opts : Linker.LinkOptions) :
+    Bool :=
   if units.all (·.cImports.isEmpty) then true
   else
     match symbolExports objects opts with
@@ -438,16 +455,17 @@ theorem cApartFast_eq (units : List CompiledUnit) (objects : List Obj.Object)
         simp [symbolAddress, exportAddress, hExp]
       symm
       simp [hNone]
-    | some exports =>
+    | some
+      exports =>
       have hAddr : ∀ s, symbolAddress objects opts s = (buildExportMap exports)[s]? := fun s => by
-        simp [symbolAddress, exportAddress, hExp, buildExportMap,
-          foldl_insertFirstExport_getElem?]
+        simp [symbolAddress, exportAddress, hExp, buildExportMap, foldl_insertFirstExport_getElem?]
       simp only [hAddr]
       congr 1; funext u
       congr 1; funext decl
-      exact symbolApart_hashMap_eq (buildExportMap exports) units
-        (units.foldl (collectUnitCAddrs (buildExportMap exports)) {})
-        (fun addr => by simp [foldl_units_cAddrs_contains]) decl.name
+      exact
+        symbolApart_hashMap_eq (buildExportMap exports) units
+          (units.foldl (collectUnitCAddrs (buildExportMap exports)) {})
+          (fun addr => by simp [foldl_units_cAddrs_contains]) decl.name
 
 /-- Link compiled units into a program for a toolchain, or refuse with a message. The linker reads
 the units' objects, interfaces and C imports and nothing else: no symbol may be declared twice,
@@ -470,8 +488,9 @@ def linkUnits (toolchain : Toolchain) (units : List CompiledUnit) (entry : Progr
       else .error s!"link: {sym} is generic or does not have the signature (&mut root) → Unit"
   let init ← declOf entry.init
   let step ← declOf entry.step
-  if toolchain.os.serviceCalls.isNone && units.all (·.cImports.isEmpty) &&
-      !(init.bounded && step.bounded) then
+  if
+      toolchain.os.serviceCalls.isNone && units.all (·.cImports.isEmpty) &&
+        !(init.bounded && step.bounded) then
     throw s!"link: the stack of {entry.init} or {entry.step} is not bounded, though no unit calls C"
   let rootBytes : Nat := entry.root.size toolchain.width
   let stub ← toolchain.entryStub { init := entry.init, step := entry.step, rootBytes }
@@ -479,19 +498,20 @@ def linkUnits (toolchain : Toolchain) (units : List CompiledUnit) (entry : Progr
   let opts : Linker.LinkOptions := { entry := toolchain.entrySymbol, cSymbols }
   let image ← toolchain.objectFormat.link objects opts
   let (all, opts') := toolchain.objectFormat.resolveInputs objects opts
-  unless cApart units (symbolAddress all opts') &&
-      osApart toolchain units (symbolAddress all opts') do
+  unless
+    cApart units (symbolAddress all opts') && osApart toolchain units (symbolAddress all opts') do
     throw "link: a symbol a unit declares or an OS service is at the address of a C function"
   let bounded : Bool := init.bounded && step.bounded
   let constant : Bool := init.cost.terms.isEmpty && step.cost.terms.isEmpty
   let stubSteps : Nat × Nat := toolchain.stubSteps rootBytes
   let codeStack : Nat := toolchain.stubStack rootBytes + max init.stack step.stack
   return { objects, image, executable := toolchain.objectFormat.writeExecutable image, cSymbols,
-           codeStack,
-           stackBound := if bounded then some codeStack else none,
-           stepBound := if bounded && constant then
-             some (Driver.powerOfTwoAbove
-               (max (stubSteps.1 + init.cost.const) (stubSteps.2 + step.cost.const)))
+           codeStack, stackBound := if bounded then some codeStack else none,
+           stepBound :=
+             if bounded && constant then
+               some
+                 (Driver.powerOfTwoAbove
+                   (max (stubSteps.1 + init.cost.const) (stubSteps.2 + step.cost.const)))
              else none }
 
 /-- Runtime version of `linkUnits` using `cApartFast` so symbol exports are computed once. -/
@@ -508,8 +528,9 @@ def linkUnitsFast (toolchain : Toolchain) (units : List CompiledUnit) (entry : P
       else .error s!"link: {sym} is generic or does not have the signature (&mut root) → Unit"
   let init ← declOf entry.init
   let step ← declOf entry.step
-  if toolchain.os.serviceCalls.isNone && units.all (·.cImports.isEmpty) &&
-      !(init.bounded && step.bounded) then
+  if
+      toolchain.os.serviceCalls.isNone && units.all (·.cImports.isEmpty) &&
+        !(init.bounded && step.bounded) then
     throw s!"link: the stack of {entry.init} or {entry.step} is not bounded, though no unit calls C"
   let rootBytes : Nat := entry.root.size toolchain.width
   let stub ← toolchain.entryStub { init := entry.init, step := entry.step, rootBytes }
@@ -524,11 +545,12 @@ def linkUnitsFast (toolchain : Toolchain) (units : List CompiledUnit) (entry : P
   let stubSteps : Nat × Nat := toolchain.stubSteps rootBytes
   let codeStack : Nat := toolchain.stubStack rootBytes + max init.stack step.stack
   return { objects, image, executable := toolchain.objectFormat.writeExecutable image, cSymbols,
-           codeStack,
-           stackBound := if bounded then some codeStack else none,
-           stepBound := if bounded && constant then
-             some (Driver.powerOfTwoAbove
-               (max (stubSteps.1 + init.cost.const) (stubSteps.2 + step.cost.const)))
+           codeStack, stackBound := if bounded then some codeStack else none,
+           stepBound :=
+             if bounded && constant then
+               some
+                 (Driver.powerOfTwoAbove
+                   (max (stubSteps.1 + init.cost.const) (stubSteps.2 + step.cost.const)))
              else none }
 
 /-- `linkUnitsFast` equals `linkUnits`. -/
@@ -566,7 +588,8 @@ structure CompileStep where
 
 /-- The declarations a compile's calls are checked against: its imports and the instances its
 module calls. -/
-def CompileStep.known (step : CompileStep) : List Core.Decl := step.imports ++ step.instances
+def CompileStep.known (step : CompileStep) : List Core.Decl :=
+  step.imports ++ step.instances
 
 /-- Whether a module is one the headline covers as it is: its functions are not generic and it
 calls instances only at arguments without placeholders, or all its functions are generic, so its
@@ -584,15 +607,17 @@ arguments. This is proof-only evidence. -/
 inductive CompileStep.Compiles (toolchain : Toolchain) (units : List CompiledUnit) :
     CompileStep → Prop where
   /-- a module, compiled against its imports -/
-  | module {step : CompileStep} :
-      CompileStep.separable step.module = true →
+  |
+  module {step : CompileStep} :
+    CompileStep.separable step.module = true →
       Driver.importedInstances toolchain.width step.imports step.module.instances =
         .ok step.instances →
       Driver.compileUnit toolchain step.imports step.module = .ok step.unit →
       CompileStep.Compiles toolchain units step
   /-- an instance, compiled in its owner's unit -/
-  | inst {step : CompileStep} (owner : CompiledUnit) (request : Core.Instance) (generic : Core.Fn) :
-      owner ∈ units →
+  |
+  inst {step : CompileStep} (owner : CompiledUnit) (request : Core.Instance) (generic : Core.Fn) :
+    owner ∈ units →
       owner.generics.find? (·.name == request.generic) = some generic →
       Driver.instanceKnown toolchain owner request = .ok step.imports →
       step.module = Driver.instanceModule (Driver.instanceFn owner generic request.symbol request) →
@@ -622,9 +647,12 @@ inductive Separate (toolchain : Toolchain) : (Oracle → Core.Env) → List Comp
   /-- the program with no modules -/
   | empty : Separate toolchain (fun _ _ _ _ => none) []
   /-- one more module or instance, compiled against declarations of the units before it -/
-  | add {meaning : Oracle → Core.Env} {units : List CompiledUnit} (step : CompileStep) :
-      Separate toolchain meaning units → step.After toolchain units →
-      Separate toolchain (fun oracle => moduleEnv toolchain.width oracle (meaning oracle) step.module)
+  |
+  add {meaning : Oracle → Core.Env} {units : List CompiledUnit} (step : CompileStep) :
+    Separate toolchain meaning units →
+      step.After toolchain units →
+      Separate toolchain
+        (fun oracle => moduleEnv toolchain.width oracle (meaning oracle) step.module)
         (units ++ [step.unit])
 
 end Millipede.Link

@@ -132,7 +132,8 @@ structure SigLabel where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The label at an instantiation `inst` of the label variables. -/
-def SigLabel.at (inst : Nat → Bool) (label : SigLabel) : Bool := label.secret || label.vars.any inst
+def SigLabel.at (inst : Nat → Bool) (label : SigLabel) : Bool :=
+  label.secret || label.vars.any inst
 
 /-- The labels of a function's parameters and results, which its declaration publishes to callers.
 This is data. -/
@@ -166,64 +167,62 @@ structure LabelInfo where
 mutual
 /-- A place, a variable or a part of one. -/
 inductive Place where
-  /-- a variable -/
+    /-- a variable -/
   | var (idx : Nat)
-  /-- field `k` of a structure -/
+    /-- field `k` of a structure -/
   | field (base : Place) (k : Nat)
-  /-- element `index` of an array or slice, defined when the index is in range -/
+    /-- element `index` of an array or slice, defined when the index is in range -/
   | index (base : Place) (index : Atom)
-  /-- the place a reference points at -/
+    /-- the place a reference points at -/
   | deref (base : Place)
-
 /-- A Core term. Its value is the value of the term, and a statement has the value `()`. -/
 inductive Exp where
-  /-- the value of an atom -/
+    /-- the value of an atom -/
   | atom (a : Atom)
-  /-- a binary operation on two atoms -/
+    /-- a binary operation on two atoms -/
   | bin (op : BinOp) (ty : Scalar) (lhs rhs : Atom)
-  /-- a checked operation, whose value is a `Result` -/
+    /-- a checked operation, whose value is a `Result` -/
   | checked (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom)
-  /-- a unary operation; `ty` is the operand's type -/
+    /-- a unary operation; `ty` is the operand's type -/
   | un (op : UnOp) (ty : Scalar) (arg : Atom)
-  /-- read a place, which copies a value that is not linear and moves one that is -/
+    /-- read a place, which copies a value that is not linear and moves one that is -/
   | read (p : Place)
-  /-- a shared or exclusive reference to a place -/
+    /-- a shared or exclusive reference to a place -/
   | borrow (exclusive : Bool) (p : Place)
-  /-- two exclusive references at once, with the obligation that the places are disjoint;
+    /-- two exclusive references at once, with the obligation that the places are disjoint;
   its value is a pair of references -/
   | borrow2 (p q : Place)
-  /-- the slice `&p[lo...<hi]` of an array or slice place -/
+    /-- the slice `&p[lo...<hi]` of an array or slice place -/
   | slice (exclusive : Bool) (p : Place) (lo hi : Atom)
-  /-- the length of a slice -/
+    /-- the length of a slice -/
   | len (p : Place)
-  /-- a structure or array built from its fields or elements -/
+    /-- a structure or array built from its fields or elements -/
   | mk (ty : Ty) (args : List Atom)
-  /-- constructor `tag` of an enum type, with its payload -/
+    /-- constructor `tag` of an enum type, with its payload -/
   | ctor (ty : Ty) (tag : Nat) (payload : Atom)
-  /-- a call, which carries the callee's signature -/
+    /-- a call, which carries the callee's signature -/
   | call (callee : Callee) (sig : Sig) (args : List Atom)
-  /-- `let x : ty := bound; body`, which binds index 0 in `body` -/
+    /-- `let x : ty := bound; body`, which binds index 0 in `body` -/
   | letIn (ty : Ty) (bound : Exp) (body : Exp)
-  /-- assign the value of `rhs` to a place -/
+    /-- assign the value of `rhs` to a place -/
   | assign (p : Place) (rhs : Exp)
-  /-- run `first`, then `second`, whose value is the value of the sequence -/
+    /-- run `first`, then `second`, whose value is the value of the sequence -/
   | seq (first second : Exp)
-  /-- run one of two branches on a `Bool` atom -/
+    /-- run one of two branches on a `Bool` atom -/
   | ite (cond : Atom) (thenBranch elseBranch : Exp)
-  /-- run the arm of an enum place's constructor; each arm binds the payload at index 0 -/
+    /-- run the arm of an enum place's constructor; each arm binds the payload at index 0 -/
   | matchEnum (scrut : Place) (arms : ExpList)
-  /-- compare a scalar atom with numerals and run the first matching arm or else `dflt` -/
+    /-- compare a scalar atom with numerals and run the first matching arm or else `dflt` -/
   | switch (scrut : Atom) (cases : List Nat) (arms : ExpList) (dflt : Exp)
-  /-- `for i in lo...<hi do body`, whose counter of type `ty` is index 0 in `body`; the bound
+    /-- `for i in lo...<hi do body`, whose counter of type `ty` is index 0 in `body`; the bound
   `hi` is evaluated once, and `limit` is the static bound on the number of iterations -/
   | loop (ty : Scalar) (lo hi : Atom) (limit : Nat) (body : Exp)
-  /-- leave the innermost loop -/
+    /-- leave the innermost loop -/
   | brk
-  /-- end the current iteration of the innermost loop -/
+    /-- end the current iteration of the innermost loop -/
   | cont
-  /-- leave the function with the value of an atom -/
+    /-- leave the function with the value of an atom -/
   | ret (a : Atom)
-
 /-- A list of Core terms, the arms of a `match`. -/
 inductive ExpList where
   | nil

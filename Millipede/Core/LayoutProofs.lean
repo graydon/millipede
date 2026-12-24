@@ -35,12 +35,11 @@ right by one byte. -/
 theorem _root_.Millipede.Memory.natBytes_succ (value count : Nat) :
     Memory.natBytes value (count + 1) =
       UInt8.ofNat value :: Memory.natBytes (value / 256) count := by
-  simp [Memory.natBytes, List.range_succ_eq_map, Nat.pow_succ, Nat.div_div_eq_div_mul,
-    Nat.mul_comm]
+  simp [Memory.natBytes, List.range_succ_eq_map, Nat.pow_succ, Nat.div_div_eq_div_mul, Nat.mul_comm]
 
-@[simp] theorem _root_.Millipede.Memory.natBytes_length (value count : Nat) :
-    (Memory.natBytes value count).length = count := by
-  simp [Memory.natBytes]
+@[simp]
+theorem _root_.Millipede.Memory.natBytes_length (value count : Nat) :
+    (Memory.natBytes value count).length = count := by simp [Memory.natBytes]
 
 namespace Layout
 
@@ -54,18 +53,21 @@ theorem bytesToNat_natBytes (value count : Nat) :
     bytesToNat (Memory.natBytes value count) = value % 256 ^ count := by
   induction count generalizing value with
   | zero => simp [Memory.natBytes, bytesToNat, Nat.mod_one]
-  | succ count ih =>
+  | succ count
+    ih =>
     rw [Memory.natBytes_succ, bytesToNat, ih, Nat.pow_succ, Nat.mul_comm _ 256, Nat.mod_mul]
     simp
 
 /-- Reading the first `count` bytes of a number's bytes followed by others gives the number,
 when it fits in `count` bytes. -/
 theorem bytesToNat_natBytes_append {value count : Nat} (h : value < 256 ^ count)
-    (rest : List UInt8) : bytesToNat ((Memory.natBytes value count ++ rest).take count) = value := by
+    (rest : List UInt8) :
+    bytesToNat ((Memory.natBytes value count ++ rest).take count) = value := by
   rw [List.take_append_of_le_length (by simp), List.take_of_length_le (by simp),
     bytesToNat_natBytes, Nat.mod_eq_of_lt h]
 
-@[simp] theorem zeros_length (count : Nat) : (zeros count).length = count := by simp [zeros]
+@[simp]
+theorem zeros_length (count : Nat) : (zeros count).length = count := by simp [zeros]
 
 /-- Rounding up to a positive alignment never lowers a number. -/
 theorem roundUp_ge (n align : Nat) (h : 0 < align) : n ≤ roundUp n align := by
@@ -74,12 +76,12 @@ theorem roundUp_ge (n align : Nat) (h : 0 < align) : n ≤ roundUp n align := by
 /-- The largest alignment of a list of shapes is at least 1. -/
 theorem maxAlign_pos : (shapes : List Shape) → 0 < maxAlign shapes
   | [] => by simp [maxAlign]
-  | s :: ss => by have := maxAlign_pos ss; simp [maxAlign]; omega
+  | s :: ss => by
+    have := maxAlign_pos ss; simp [maxAlign]; omega
 
 /-- A window past a prefix is a window of what follows the prefix. -/
 theorem window_append (pre rest : List UInt8) (start count : Nat) :
-    window (pre ++ rest) (pre.length + start) count = window rest start count := by
-  simp [window]
+    window (pre ++ rest) (pre.length + start) count = window rest start count := by simp [window]
 
 /-- The window at 0 as long as a list's prefix is the prefix. -/
 theorem window_self (bytes rest : List UInt8) : window (bytes ++ rest) 0 bytes.length = bytes := by
@@ -92,12 +94,14 @@ structure EnumBytesRead (width : Width) (payloads : List Shape) (tag : Nat) (pay
   /-- the bytes take the enum's size -/
   size : (enumBytes width payloads tag payload).length = (enumShape width payloads).size
   /-- the first word of the bytes is the tag -/
-  tagFirst : ∀ extra,
-    bytesToNat ((enumBytes width payloads tag payload ++ extra).take width.bytes) = tag
+  tagFirst :
+    ∀ extra, bytesToNat ((enumBytes width payloads tag payload ++ extra).take width.bytes) = tag
   /-- the payload starts at the payload's offset -/
-  payloadAt : ∀ extra, ∃ rest,
-    (enumBytes width payloads tag payload ++ extra).drop (payloadOffset width payloads) =
-      payload ++ rest
+  payloadAt :
+    ∀ extra,
+      ∃ rest,
+        (enumBytes width payloads tag payload ++ extra).drop (payloadOffset width payloads) =
+          payload ++ rest
 
 /-- The bytes of an enum value take the enum's size, start with the tag and hold the payload at
 the payload's offset, when the tag fits in a word and the payload in the largest payload. -/
@@ -107,27 +111,42 @@ theorem enumBytes_spec (width : Width) (payloads : List Shape) {tag : Nat} {payl
   -- The bytes are the tag word, padding up to the payload's offset, the payload and padding up to
   -- the enum's size, and both paddings are non-negative because rounding up never lowers.
   have hoffset := roundUp_ge width.bytes _ (maxAlign_pos payloads)
-  have hsize := roundUp_ge (payloadOffset width payloads + maxSize payloads)
-    (max width.bytes (maxAlign payloads)) (by have := Width.bytes_pos width; omega)
+  have hsize :=
+    roundUp_ge (payloadOffset width payloads + maxSize payloads)
+      (max width.bytes (maxAlign payloads))
+      (by
+        have := Width.bytes_pos width; omega)
   refine ⟨?_, fun extra => ?_, fun extra => ?_⟩
   · simp [enumBytes, enumShape, payloadOffset] at *; omega
   · simp only [enumBytes, List.append_assoc]
-    exact bytesToNat_natBytes_append (by rw [Width.pow_bytes]; exact htag) _
-  · refine ⟨zeros ((enumShape width payloads).size - payloadOffset width payloads -
-      payload.length) ++ extra, ?_⟩
+    exact
+      bytesToNat_natBytes_append
+        (by
+          rw [Width.pow_bytes]; exact htag)
+        _
+  · refine
+      ⟨zeros ((enumShape width payloads).size - payloadOffset width payloads - payload.length) ++
+          extra,
+        ?_⟩
     simp only [enumBytes, List.append_assoc]
-    rw [← List.append_assoc, List.drop_left' (by simp [payloadOffset] at *; omega)]
+    rw [← List.append_assoc,
+      List.drop_left'
+        (by
+          simp [payloadOffset] at *; omega)]
 
 /-- Values whose encodings all take `stride` bytes are read back, each from its window, from the
 concatenation of their encodings followed by any bytes. This is how the elements of an array and
 the cells of a `Slots` row are read. -/
 theorem mapM_windows {α : Type} (enc : α → Option (List UInt8)) (dec : List UInt8 → Option α)
     (stride : Nat) (extra : List UInt8) :
-    (xs : List α) → (chunks : List (List UInt8)) → xs.mapM enc = some chunks →
-    (∀ x ∈ xs, ∀ chunk, enc x = some chunk → chunk.length = stride ∧ dec chunk = some x) →
-    chunks.flatten.length = xs.length * stride ∧
-    (List.range xs.length).mapM
-      (fun i => dec (window (chunks.flatten ++ extra) (i * stride) stride)) = some xs
+    (xs : List α) →
+      (chunks : List (List UInt8)) →
+      xs.mapM enc = some chunks →
+        (∀ x ∈ xs, ∀ chunk, enc x = some chunk → chunk.length = stride ∧ dec chunk = some x) →
+        chunks.flatten.length = xs.length * stride ∧
+          (List.range xs.length).mapM
+              (fun i => dec (window (chunks.flatten ++ extra) (i * stride) stride)) =
+            some xs
   | [], chunks, h, _ => by simp_all
   | x :: xs, chunks, h, hx => by
     -- The first window holds the first encoding, and every later window lies past it.
@@ -135,9 +154,11 @@ theorem mapM_windows {α : Type} (enc : α → Option (List UInt8)) (dec : List 
       Option.some.injEq] at h
     obtain ⟨c, hc, cs, hcs, rfl⟩ := h
     obtain ⟨hlen, hdec⟩ := hx x (by simp) c hc
-    obtain ⟨ihlen, ihdec⟩ := mapM_windows enc dec stride extra xs cs hcs
-      (fun y hy => hx y (by simp [hy]))
-    refine ⟨by simp [ihlen, hlen, Nat.succ_mul]; omega, ?_⟩
+    obtain ⟨ihlen, ihdec⟩ :=
+      mapM_windows enc dec stride extra xs cs hcs (fun y hy => hx y (by simp [hy]))
+    refine
+      ⟨by
+        simp [ihlen, hlen, Nat.succ_mul]; omega, ?_⟩
     subst hlen
     simp only [List.length_cons, List.range_succ_eq_map, List.mapM_cons, List.mapM_map,
       Function.comp_def, List.flatten_cons, List.append_assoc, Nat.succ_mul, Nat.zero_mul,
@@ -153,23 +174,25 @@ structure ElemCodec (elem : Shape) where
   /-- the value that bytes encode, or `none` -/
   decode : List UInt8 → Option Val
   /-- every encoding takes the shape's size and reads back from it followed by any bytes -/
-  roundTrip : ∀ v bytes, encode v = some bytes →
-    bytes.length = elem.size ∧ ∀ extra, decode (bytes ++ extra) = some v
+  roundTrip :
+    ∀ v bytes,
+      encode v = some bytes → bytes.length = elem.size ∧ ∀ extra, decode (bytes ++ extra) = some v
 
 /-- A `Slots` cell's bytes take the cell's size and read back as the cell, when the element's
 encoding reads back as `codec` says. -/
 theorem slotCell_roundTrip (width : Width) (elem : Shape) (codec : ElemCodec elem) :
-    ∀ (cell : Val) (bytes : List UInt8), slotCellBytes width elem codec.encode cell = some bytes →
-      bytes.length = (enumShape width (slotPayloads elem)).size ∧
-      slotCellOfBytes width elem codec.decode bytes = some cell := by
+    ∀ (cell : Val) (bytes : List UInt8),
+      slotCellBytes width elem codec.encode cell = some bytes →
+        bytes.length = (enumShape width (slotPayloads elem)).size ∧
+          slotCellOfBytes width elem codec.decode bytes = some cell := by
   intro cell bytes h
   -- An empty cell has tag 0 and a full one tag 1 with the element at the payload's offset.
   have hone : 1 < 2 ^ width.bits := Nat.one_lt_two_pow (by rcases width.valid with h | h <;> omega)
   unfold slotCellBytes at h
   split at h
   · simp only [Option.some.injEq] at h; subst h
-    have read := enumBytes_spec width (slotPayloads elem) (tag := 0) (payload := []) (by omega)
-      (by simp)
+    have read :=
+      enumBytes_spec width (slotPayloads elem) (tag := 0) (payload := []) (by omega) (by simp)
     have htag := read.tagFirst []
     simp only [List.append_nil] at htag
     simp [read.size, slotCellOfBytes, htag]
@@ -177,8 +200,9 @@ theorem slotCell_roundTrip (width : Width) (elem : Shape) (codec : ElemCodec ele
     simp only [Option.map_eq_some_iff] at h
     obtain ⟨payload, hpayload, rfl⟩ := h
     obtain ⟨plen, pdec⟩ := codec.roundTrip v payload hpayload
-    have read := enumBytes_spec width (slotPayloads elem) (tag := 1) (payload := payload)
-      (by omega) (by simp [slotPayloads, maxSize, plen])
+    have read :=
+      enumBytes_spec width (slotPayloads elem) (tag := 1) (payload := payload) (by omega)
+        (by simp [slotPayloads, maxSize, plen])
     have htag := read.tagFirst []
     obtain ⟨rest, hdrop⟩ := read.payloadAt []
     simp only [List.append_nil] at htag hdrop
@@ -200,9 +224,12 @@ theorem Ty.align_pos (width : Width) : (ty : Ty) → 0 < ty.align width
 mutual
 /-- The encoding of a value takes its type's size, and decoding it followed by any bytes gives
 the value. Each case reads the parts back from where the encoding put them. -/
-theorem Ty.encode_roundTrip (width : Width) : (ty : Ty) → (v : Val) → (bytes : List UInt8) →
-    ty.encode width v = some bytes →
-    bytes.length = ty.size width ∧ ∀ extra, ty.decode width (bytes ++ extra) = some v
+theorem Ty.encode_roundTrip (width : Width) :
+    (ty : Ty) →
+      (v : Val) →
+      (bytes : List UInt8) →
+      ty.encode width v = some bytes →
+        bytes.length = ty.size width ∧ ∀ extra, ty.decode width (bytes ++ extra) = some v
   | .unit, v, bytes, h => by
     cases v <;> simp [Ty.encode] at h; subst h; simp [Ty.size, Ty.shape, Ty.decode]
   | .scalar s, v, bytes, h => by
@@ -215,10 +242,14 @@ theorem Ty.encode_roundTrip (width : Width) : (ty : Ty) → (v : Val) → (bytes
     rename_i elems
     obtain ⟨rfl, chunks, hchunks, rfl⟩ := h
     -- The elements are read back from their windows by the induction hypothesis.
-    have helem : ∀ x ∈ elems, ∀ c, elem.encode width x = some c →
-        c.length = elem.size width ∧ elem.decode width c = some x := fun x _ c hc =>
-      ⟨(Ty.encode_roundTrip width elem x c hc).1,
-        by simpa using (Ty.encode_roundTrip width elem x c hc).2 []⟩
+    have helem :
+      ∀ x ∈ elems,
+        ∀ c,
+          elem.encode width x = some c →
+            c.length = elem.size width ∧ elem.decode width c = some x :=
+      fun x _ c hc =>
+      ⟨(Ty.encode_roundTrip width elem x c hc).1, by
+        simpa using (Ty.encode_roundTrip width elem x c hc).2 []⟩
     refine ⟨?_, fun extra => ?_⟩
     · simpa [Ty.size, Ty.shape, Nat.mul_comm] using
         (Layout.mapM_windows _ _ _ [] _ _ hchunks helem).1
@@ -229,9 +260,12 @@ theorem Ty.encode_roundTrip (width : Width) : (ty : Ty) → (v : Val) → (bytes
     obtain ⟨enc, henc, rfl⟩ := h
     -- The fields end before the structure's size, and they are read back past the empty prefix.
     obtain ⟨hlen, hdec⟩ := TyList.encodeFields_roundTrip width fields elems 0 enc henc
-    have hround := Layout.roundUp_ge (Layout.fieldsEnd (fields.shapes width) 0)
-      (Layout.maxAlign (fields.shapes width)) (Layout.maxAlign_pos _)
-    refine ⟨by simp [Ty.size, Ty.shape, Layout.structShape] at *; omega, fun extra => ?_⟩
+    have hround :=
+      Layout.roundUp_ge (Layout.fieldsEnd (fields.shapes width) 0)
+        (Layout.maxAlign (fields.shapes width)) (Layout.maxAlign_pos _)
+    refine
+      ⟨by
+        simp [Ty.size, Ty.shape, Layout.structShape] at *; omega, fun extra => ?_⟩
     simpa [Ty.decode] using hdec [] (Layout.zeros _ ++ extra) rfl
   | .enum payloads _, v, bytes, h => by
     cases v <;> simp [Ty.encode] at h
@@ -251,19 +285,24 @@ theorem Ty.encode_roundTrip (width : Width) : (ty : Ty) → (v : Val) → (bytes
     obtain ⟨rfl, chunks, hchunks, rfl⟩ := h
     -- The cells are read back from their windows as the elements of an array are.
     -- the element's own encoding reads back, by the recursion, so each cell's does too
-    have hcell := Layout.slotCell_roundTrip width (elem.shape width)
-      ⟨elem.encode width, elem.decode width, Ty.encode_roundTrip width elem⟩
+    have hcell :=
+      Layout.slotCell_roundTrip width (elem.shape width)
+        ⟨elem.encode width, elem.decode width, Ty.encode_roundTrip width elem⟩
     refine ⟨?_, fun extra => ?_⟩
     · simpa [Ty.size, Ty.shape, Nat.mul_comm] using
         (Layout.mapM_windows _ _ _ [] _ _ hchunks fun x _ => hcell x).1
     · simp [Ty.decode, (Layout.mapM_windows _ _ _ extra _ _ hchunks fun x _ => hcell x).2]
 /-- The encoding of a structure's fields from `offset` ends where the last field ends, and the
 fields read back from it when it lies at `offset` among other bytes. -/
-theorem TyList.encodeFields_roundTrip (width : Width) : (fields : TyList) → (vs : List Val) →
-    (offset : Nat) → (bytes : List UInt8) → fields.encodeFields width vs offset = some bytes →
-    offset + bytes.length = Layout.fieldsEnd (fields.shapes width) offset ∧
-    ∀ pre extra, pre.length = offset →
-      fields.decodeFields width (pre ++ bytes ++ extra) offset = some vs
+theorem TyList.encodeFields_roundTrip (width : Width) :
+    (fields : TyList) →
+      (vs : List Val) →
+      (offset : Nat) →
+      (bytes : List UInt8) →
+      fields.encodeFields width vs offset = some bytes →
+        offset + bytes.length = Layout.fieldsEnd (fields.shapes width) offset ∧
+          ∀ pre extra,
+            pre.length = offset → fields.decodeFields width (pre ++ bytes ++ extra) offset = some vs
   | .nil, vs, offset, bytes, h => by
     cases vs <;> simp [TyList.encodeFields] at h
     subst h; simp [Layout.fieldsEnd, TyList.shapes, TyList.decodeFields]
@@ -278,14 +317,19 @@ theorem TyList.encodeFields_roundTrip (width : Width) : (fields : TyList) → (v
       obtain ⟨hlen, hdec⟩ := Ty.encode_roundTrip width t v here hhere
       obtain ⟨llen, ldec⟩ := TyList.encodeFields_roundTrip width ts rest _ later hlater
       simp only [Ty.size, Ty.align] at *
-      refine ⟨by simp [TyList.shapes, Layout.fieldsEnd]; omega, fun pre extra hpre => ?_⟩
+      refine
+        ⟨by
+          simp [TyList.shapes, Layout.fieldsEnd]; omega, fun pre extra hpre => ?_⟩
       -- The field lies just after `pre` and its padding, and the later fields just after it.
-      have hfield := Layout.window_append
-        (pre ++ Layout.zeros (Layout.roundUp offset (t.shape width).align - offset))
-        (here ++ (later ++ extra)) 0 here.length
-      have hrest := ldec
-        (pre ++ Layout.zeros (Layout.roundUp offset (t.shape width).align - offset) ++ here) extra
-        (by simp; omega)
+      have hfield :=
+        Layout.window_append
+          (pre ++ Layout.zeros (Layout.roundUp offset (t.shape width).align - offset))
+          (here ++ (later ++ extra)) 0 here.length
+      have hrest :=
+        ldec (pre ++ Layout.zeros (Layout.roundUp offset (t.shape width).align - offset) ++ here)
+          extra
+          (by
+            simp; omega)
       simp only [List.length_append, Layout.zeros_length, hpre, Nat.add_zero,
         Nat.add_sub_cancel' hstart, Layout.window_self] at hfield
       simp only [List.append_assoc] at hfield hrest ⊢
@@ -294,18 +338,26 @@ theorem TyList.encodeFields_roundTrip (width : Width) : (fields : TyList) → (v
     · simp at h
 /-- The encoding of the payload of constructor `tag` fits in the largest payload, and reads back
 from itself followed by any bytes. -/
-theorem TyList.encodeAt_roundTrip (width : Width) : (payloads : TyList) → (tag : Nat) →
-    (v : Val) → (bytes : List UInt8) → payloads.encodeAt width tag v = some bytes →
-    bytes.length ≤ Layout.maxSize (payloads.shapes width) ∧
-    ∀ extra, payloads.decodeAt width tag (bytes ++ extra) = some v
+theorem TyList.encodeAt_roundTrip (width : Width) :
+    (payloads : TyList) →
+      (tag : Nat) →
+      (v : Val) →
+      (bytes : List UInt8) →
+      payloads.encodeAt width tag v = some bytes →
+        bytes.length ≤ Layout.maxSize (payloads.shapes width) ∧
+          ∀ extra, payloads.decodeAt width tag (bytes ++ extra) = some v
   | .nil, _, _, _, h => by simp [TyList.encodeAt] at h
   | .cons t ts, 0, v, bytes, h => by
     obtain ⟨hlen, hdec⟩ := Ty.encode_roundTrip width t v bytes h
-    refine ⟨by rw [hlen]; exact Nat.le_max_left _ _, fun extra => ?_⟩
+    refine
+      ⟨by
+        rw [hlen]; exact Nat.le_max_left _ _, fun extra => ?_⟩
     simpa [TyList.decodeAt, ← hlen] using hdec []
   | .cons t ts, k + 1, v, bytes, h => by
     obtain ⟨hlen, hdec⟩ := TyList.encodeAt_roundTrip width ts k v bytes h
-    refine ⟨by simp [TyList.shapes, Layout.maxSize]; omega, fun extra => ?_⟩
+    refine
+      ⟨by
+        simp [TyList.shapes, Layout.maxSize]; omega, fun extra => ?_⟩
     simpa [TyList.decodeAt] using hdec extra
 end
 

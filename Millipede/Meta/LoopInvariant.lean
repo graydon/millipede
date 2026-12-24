@@ -45,8 +45,7 @@ structure Names where
 /-- A goal comes from the proof of the loop `names`, as the step `kind` of that proof:
 `loop_limit`, `loop_entry`, `loop_step` or `loop_exit`. It holds trivially and only labels the
 goal. -/
-structure Origin (names : Names) (kind : String) : Prop where
-  intro ::
+structure Origin (names : Names) (kind : String) : Prop where intro ::
 
 /-- `Loop.run range limit init body`, with the loop's names and its invariant `inv` over the counter
 values done, those left, and the value of a `return` paired with the carried state. -/
@@ -61,33 +60,41 @@ The loop's bound must be within its static limit, the invariant must hold before
 iteration, and an iteration must lead from the invariant to the invariant after it, or to the
 invariant at the end of the range when it leaves the loop. The proof restates the loop as
 `forIn` and applies `Spec.forIn_list`. -/
-@[spec] theorem runWith_spec {α ρ β : Type} [Counter α] {range : Range α} {limit : Nat} {init : β}
-    {body : α → β → Option (Step ρ β)} {names : Names}
-    {inv : List α → List α → Option ρ × β → Prop}
+@[spec]
+theorem runWith_spec {α ρ β : Type} [Counter α] {range : Range α} {limit : Nat} {init : β}
+    {body : α → β → Option (Step ρ β)} {names : Names} {inv : List α → List α → Option ρ × β → Prop}
     {pre : Prop} {post : Option ρ × β → Prop} {epost : Unit → Prop}
-    (limitOk : Origin names "loop_limit" → pre →
-      Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit)
+    (limitOk :
+      Origin names "loop_limit" → pre → Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit)
     (entry : Origin names "loop_entry" → pre → inv [] range.toList (none, init))
-    (step : Origin names "loop_step" → ∀ (pref : List α) (cur : α) (suff : List α)
-      (_split : range.toList = pref ++ cur :: suff) (s : Option ρ × β),
-      inv pref (cur :: suff) s →
-        wp (forStep body cur s) (fun r => match r with
-          | .yield s' => inv (pref ++ [cur]) suff s'
-          | .done s' => inv range.toList [] s') epost)
+    (step :
+      Origin names "loop_step" →
+        ∀ (pref : List α) (cur : α) (suff : List α) (_split : range.toList = pref ++ cur :: suff)
+          (s : Option ρ × β),
+          inv pref (cur :: suff) s →
+            wp (forStep body cur s)
+              (fun r =>
+                match r with
+                | .yield s' => inv (pref ++ [cur]) suff s'
+                | .done s' => inv range.toList [] s')
+              epost)
     (exit : Origin names "loop_exit" → ∀ s, inv range.toList [] s → post s) :
     pre ⊑ wp (runWith range limit init body names inv) post epost := by
   intro hpre
   simp only [runWith, run_eq]
   split
   · -- the loop is a `forIn` over the range's counter values
-    have h := Spec.forIn_list (m := Option) (xs := range.toList) (init := (none, init))
-      (f := forStep body) inv (epost := epost)
-      (fun pref cur suff split s => ⟨fun h => by
-        -- the two `match`es on how the iteration ended agree on each case
-        refine (show _ → _ from WP.wp_consequence (forStep body cur s) _ _ epost ?_)
-          (step ⟨⟩ pref cur suff split s h)
-        intro r
-        cases r <;> exact id⟩)
+    have h :=
+      Spec.forIn_list (m := Option) (xs := range.toList) (init := (none, init)) (f := forStep body)
+        inv (epost := epost)
+        (fun pref cur suff split s =>
+          ⟨fun h => by
+            -- the two `match`es on how the iteration ended agree on each case
+            refine
+              (show _ → _ from WP.wp_consequence (forStep body cur s) _ _ epost ?_)
+                (step ⟨⟩ pref cur suff split s h)
+            intro r
+            cases r <;> exact id⟩)
     exact Triple.entails_wp_of_pre_post h (fun _ => entry ⟨⟩ hpre) (exit ⟨⟩) hpre
   · exact absurd (limitOk ⟨⟩ hpre) ‹_›
 
@@ -97,15 +104,18 @@ namespace Millipede.Branch
 
 /-- A goal is reached through the branch `name`, an arm of a `match` or a branch of an `if`. It
 holds trivially and only labels the goal. -/
-structure Taken (name : String) : Prop where
-  intro ::
+structure Taken (name : String) : Prop where intro ::
 
 /-- The branch `x` of a `match` or an `if`, named `name`. `vcgen` unfolds it, and only
 `Branch.arm_spec` reads the name. -/
-@[spec] def arm {α : Type} (_name : String) (x : Option α) : Option α := x
+@[spec]
+def arm {α : Type} (_name : String) (x : Option α) : Option α :=
+  x
 
 /-- A branch is `x` itself. -/
-@[simp, grind =] theorem arm_eq {α : Type} (name : String) (x : Option α) : arm name x = x := rfl
+@[simp, grind =]
+theorem arm_eq {α : Type} (name : String) (x : Option α) : arm name x = x :=
+  rfl
 
 open Std.WP Lean.Order in
 /-- **A named branch meets a postcondition that its code meets once the branch is taken.** The
@@ -113,7 +123,6 @@ premise opens with the label `Taken name`, which `mp_vcgen` reads to name the go
 branch. -/
 theorem arm_spec {α : Type} {name : String} {x : Option α} {pre : Prop} {post : α → Prop}
     {epost : Unit → Prop} (h : Taken name → pre → wp x post epost) :
-    pre ⊑ wp (arm name x) post epost :=
-  fun hpre => h ⟨⟩ hpre
+    pre ⊑ wp (arm name x) post epost := fun hpre => h ⟨⟩ hpre
 
 end Millipede.Branch

@@ -32,9 +32,10 @@ theorem ofNat_sub_ofNat {wordBits : Nat} {a b : Nat} (le : b ≤ a) (lt : a < 2 
 /-- Events whose cut keeps them all and finds no end are followed by the cut of what comes after
 them. -/
 theorem cutAtExit_append {exits : ExternCall → Bool} :
-    ∀ {first : List Event} (rest : List Event), Reactor.cutAtExit exits first = (first, false) →
-      Reactor.cutAtExit exits (first ++ rest) =
-        (first ++ (Reactor.cutAtExit exits rest).1, (Reactor.cutAtExit exits rest).2)
+    ∀ {first : List Event} (rest : List Event),
+      Reactor.cutAtExit exits first = (first, false) →
+        Reactor.cutAtExit exits (first ++ rest) =
+          (first ++ (Reactor.cutAtExit exits rest).1, (Reactor.cutAtExit exits rest).2)
   | [], _, _ => rfl
   | event :: first, rest, cut => by
     simp only [Reactor.cutAtExit] at cut ⊢
@@ -50,10 +51,12 @@ whose steps add events as `StepsAddEvent` says adds events whose cut at the firs
 the process keeps them all, and finds such an event exactly when the run has ended. -/
 theorem stepN_events {L : LinkTarget} (proved : L.Facts) {env : L.Env}
     (adds : L.StepsAddEvent env) :
-    ∀ {steps : Nat} {state last : L.State}, L.exitStatus state = none →
-      L.stepN env steps state = some last →
-      ∃ events, L.world last = L.world state ++ events ∧
-        Reactor.cutAtExit Backend.linuxExits events = (events, (L.exitStatus last).isSome)
+    ∀ {steps : Nat} {state last : L.State},
+      L.exitStatus state = none →
+        L.stepN env steps state = some last →
+        ∃ events,
+          L.world last = L.world state ++ events ∧
+            Reactor.cutAtExit Backend.linuxExits events = (events, (L.exitStatus last).isSome)
   | 0, state, last, running, ran => by
     simp only [Backend.SelTarget.stepN, Option.some.injEq] at ran
     subst ran
@@ -85,8 +88,8 @@ semantics, whose trace is the events the run adds. -/
 theorem starN_of_stepN {L : LinkTarget} {env : L.Env} (adds : L.StepsAddEvent env) :
     ∀ {steps : Nat} {state last : L.State},
       L.stepN env steps state = some last →
-      ∃ events, L.world last = L.world state ++ events ∧
-        (L.semanticsOn env).StarN steps state events last
+        ∃ events,
+          L.world last = L.world state ++ events ∧ (L.semanticsOn env).StarN steps state events last
   | 0, state, last, ran => by
     simp only [Backend.SelTarget.stepN, Option.some.injEq] at ran
     subst ran
@@ -96,14 +99,12 @@ theorem starN_of_stepN {L : LinkTarget} {env : L.Env} (adds : L.StepsAddEvent en
     obtain ⟨middle, stepped, rest⟩ := ran
     obtain ⟨-, first, grown, -⟩ := adds _ _ stepped
     obtain ⟨later, grown', run⟩ := starN_of_stepN adds rest
-    exact ⟨first ++ later, by rw [grown', grown, List.append_assoc],
-      .step ⟨stepped, grown⟩ run⟩
+    exact ⟨first ++ later, by rw [grown', grown, List.append_assoc], .step ⟨stepped, grown⟩ run⟩
 
 /-- A run of a machine's semantics is a run of `stepN` on it. -/
 theorem stepN_of_starN {L : LinkTarget} {env : L.Env} :
     ∀ {steps : Nat} {state last : L.State} {trace : List Event},
-      (L.semanticsOn env).StarN steps state trace last →
-      L.stepN env steps state = some last
+      (L.semanticsOn env).StarN steps state trace last → L.stepN env steps state = some last
   | _, _, _, _, .refl _ => rfl
   | _, _, _, _, .step head rest => by
     obtain ⟨stepped, -⟩ := head

@@ -29,21 +29,29 @@ open Bytes (bind_eq_ok throw_eq_ok)
 namespace Core
 
 /-- The instance of a function has the given symbol. -/
-@[simp] theorem Fn.inst_name (sym : String) (args : List GenericArg) (f : Fn) :
-    (f.inst sym args).name = sym := rfl
+@[simp]
+theorem Fn.inst_name (sym : String) (args : List GenericArg) (f : Fn) :
+    (f.inst sym args).name = sym :=
+  rfl
 
 /-- The instance of a function has its signature with the arguments in place of the
 parameters. -/
-@[simp] theorem Fn.inst_sig (sym : String) (args : List GenericArg) (f : Fn) :
-    (f.inst sym args).sig = f.sig.inst args := rfl
+@[simp]
+theorem Fn.inst_sig (sym : String) (args : List GenericArg) (f : Fn) :
+    (f.inst sym args).sig = f.sig.inst args :=
+  rfl
 
 /-- Renaming the calls of a function keeps its symbol. -/
-@[simp] theorem Fn.renameCalls_name (rename : String → String) (f : Fn) :
-    (f.renameCalls rename).name = f.name := rfl
+@[simp]
+theorem Fn.renameCalls_name (rename : String → String) (f : Fn) :
+    (f.renameCalls rename).name = f.name :=
+  rfl
 
 /-- Renaming the calls of a function keeps its signature. -/
-@[simp] theorem Fn.renameCalls_sig (rename : String → String) (f : Fn) :
-    (f.renameCalls rename).sig = f.sig := rfl
+@[simp]
+theorem Fn.renameCalls_sig (rename : String → String) (f : Fn) :
+    (f.renameCalls rename).sig = f.sig :=
+  rfl
 
 /-- **The declaration of an instance.** When `Decl.instantiate` accepts arguments, the
 declaration is generic, the arguments fit its parameters, and the declaration of the instance
@@ -51,11 +59,14 @@ has the instance's symbol, the generic signature at the arguments, and the gener
 stack evaluated at the arguments' quantities. The proof unfolds the two checks. -/
 theorem Decl.instantiate_ok {width : Width} {decl : Decl} {args : List GenericArg} {inst : Decl}
     (accepted : decl.instantiate width args = .ok inst) :
-    ∃ generic, decl.generic = some generic ∧ Generic.argsFit generic.params args = true ∧
-      inst = { name := Generic.instanceSymbol decl.name args, sig := decl.sig.inst args,
-               cost := .ofNat (decl.cost.eval (Generic.quantity width generic.params args)),
-               stack := generic.stack.eval (Generic.quantity width generic.params args),
-               bounded := decl.bounded, labels := decl.labels } := by
+    ∃ generic,
+      decl.generic = some generic ∧
+        Generic.argsFit generic.params args = true ∧
+        inst =
+          { name := Generic.instanceSymbol decl.name args, sig := decl.sig.inst args,
+            cost := .ofNat (decl.cost.eval (Generic.quantity width generic.params args)),
+            stack := generic.stack.eval (Generic.quantity width generic.params args),
+            bounded := decl.bounded, labels := decl.labels } := by
   unfold Decl.instantiate at accepted
   rcases found : decl.generic with _ | generic
   · simp [found, throw_eq_ok] at accepted
@@ -93,13 +104,15 @@ structure InstanceBuild (toolchain : Toolchain) (known : List Core.Decl) (owner 
   /-- the parts of the compile of the instance's module -/
   parts : UnitParts toolchain
   /-- the instance's function, as a module of its own, compiles to them -/
-  compiled : compileUnitParts toolchain known
-    (instanceModule (instanceFn owner generic promised.name request)) = .ok parts
+  compiled :
+    compileUnitParts toolchain known
+        (instanceModule (instanceFn owner generic promised.name request)) =
+      .ok parts
   /-- the instance's compiled function -/
   fn : CompiledFn toolchain
   /-- it is the compiled form of the instance's function -/
-  compiledFn : Driver.compiledFn toolchain parts (instanceFn owner generic promised.name request) =
-    .ok fn
+  compiledFn :
+    Driver.compiledFn toolchain parts (instanceFn owner generic promised.name request) = .ok fn
   /-- the declaration computed from its code -/
   own : Core.Decl
   /-- it is computed from the declarations the compile knows -/
@@ -145,15 +158,17 @@ end InstanceBuild
 /-- **A successful compile of an instance gives an `InstanceBuild`**, and the unit declares the
 instance by its declaration alone. The proof unfolds each check of `compileInstance` and keeps the
 branch that does not throw. The unit also lists the C functions the instance calls. -/
-theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Decl}
-    {owner : CompiledUnit} {request : Core.Instance} {unit : CompiledUnit}
+theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Decl} {owner : CompiledUnit}
+    {request : Core.Instance} {unit : CompiledUnit}
     (compiles : compileInstance toolchain known owner request = .ok unit) :
     ∃ build : InstanceBuild toolchain known owner request,
-      unit = { object := build.parts.object,
-               interface := { name := build.promised.name, exports := [build.promised] },
-               cImports := cImports build.parts.rewritten } := by
+      unit =
+        { object := build.parts.object,
+          interface := { name := build.promised.name, exports := [build.promised] },
+          cImports := cImports build.parts.rewritten } := by
   -- a stage that gives a value gives it without the stage's name
-  have stageOk : ∀ {α : Type} {name : String} {result : Except String α} {value : α},
+  have stageOk :
+    ∀ {α : Type} {name : String} {result : Except String α} {value : α},
       stage name result = .ok value → result = .ok value := by
     intro _ _ result _ ok
     cases result <;> simp_all [stage]
@@ -164,7 +179,8 @@ theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Decl}
   · simp [declared, held, throw_eq_ok] at compiles
   by_cases sameSig : decl.sig = generic.sig
   rotate_left
-  · simp [declared, held, sameSig, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at compiles
+  · simp [declared, held, sameSig, throw, throwThe, MonadExceptOf.throw, bind,
+      Except.bind] at compiles
   simp only [declared, held, sameSig, ↓reduceIte, bind, Except.bind, pure, Except.pure] at compiles
   -- each stage either fails or goes on, and each check either throws or goes on
   split at compiles; · cases compiles
@@ -188,12 +204,12 @@ theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Decl}
   rename_i definesOk
   simp only [Except.ok.injEq] at compiles
   subst compiles
-  refine ⟨{ generic, held, decl, declared, sameSig, promised,
-            instantiated := stageOk instantiated, parts, compiled, fn,
-            compiledFn := compiledOk, own, ownDeclared := stageOk ownOk,
-            costWithin := by simpa using costOk, stackWithin := stackOk,
-            knownWithin := fun known => by simpa [known] using knownOk,
-            defines := definesOk }, rfl⟩
+  refine
+    ⟨{ generic, held, decl, declared, sameSig, promised, instantiated := stageOk instantiated,
+       parts, compiled, fn, compiledFn := compiledOk, own, ownDeclared := stageOk ownOk,
+       costWithin := by simpa using costOk, stackWithin := stackOk,
+       knownWithin := fun known => by simpa [known] using knownOk, defines := definesOk },
+      rfl⟩
 
 end Driver
 

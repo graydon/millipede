@@ -44,9 +44,9 @@ grind_pattern cut_restore => l.take lo ++ (l.drop lo).take len ++ l.drop hi
 
 /-- An array is determined by its list of elements. The write-back of a slice is stated over the
 array's list, so `grind` reads with this that an array whose list is unchanged is unchanged. -/
-@[grind inj] theorem toList_injective {α : Type} {n : Nat} :
-    Function.Injective (Vector.toList : Vector α n → List α) :=
-  fun _ _ h => Vector.toList_inj.mp h
+@[grind inj]
+theorem toList_injective {α : Type} {n : Nat} :
+    Function.Injective (Vector.toList : Vector α n → List α) := fun _ _ h => Vector.toList_inj.mp h
 
 /-- A call that leaves the state `s` as it was when it returns `err`, and keeps the invariant
 `inv` when it returns `ok`, keeps `inv` whatever it returns. -/
@@ -55,6 +55,7 @@ theorem keeps {ε α σ : Type} {inv : σ → Prop} {r : Result ε α} {s s' : �
     inv s → inv s' := by
   cases r with
   | ok a => exact hok a rfl
-  | err e => intro h; rw [hatomic e rfl]; exact h
+  | err e =>
+    intro h; rw [hatomic e rfl]; exact h
 
 end Millipede.Atomic

@@ -94,11 +94,11 @@ def relocProblem (obj : Object) (reloc : Reloc) : Option String :=
     match obj.sections[reloc.sectionIdx]? with
     | none => some s!"a relocation patches section {reloc.sectionIdx}, which is missing"
     | some sec =>
-      if sec.kind = .bss then
-        some s!"a relocation patches the zero-initialised section {sec.name}"
-      else if sec.bytes.length < reloc.offset + fieldWidth reloc.kind then
-        some s!"a relocation at offset {reloc.offset} runs past the end of {sec.name}"
-      else none
+      if sec.kind = .bss then some s!"a relocation patches the zero-initialised section {sec.name}"
+      else
+        if sec.bytes.length < reloc.offset + fieldWidth reloc.kind then
+          some s!"a relocation at offset {reloc.offset} runs past the end of {sec.name}"
+        else none
 
 /-- Check that every index in an object names something in it, and that every relocation's
 field lies inside a section with bytes in the file. -/
@@ -162,7 +162,8 @@ structure KindRun where
   stop : Nat
 
 /-- The order of the kinds in an image. -/
-def kindOrder : List SectionKind := [.text, .rodata, .data, .bss]
+def kindOrder : List SectionKind :=
+  [.text, .rodata, .data, .bss]
 
 /-- Lay out the sections kind by kind from `pos`, each kind from a fresh page of `page` bytes. -/
 def layoutRuns (refs : List SectionRef) (page pos : Nat) : List SectionKind → List KindRun
@@ -171,7 +172,8 @@ def layoutRuns (refs : List SectionRef) (page pos : Nat) : List SectionKind → 
     let start : Nat := alignUp pos page
     let placed : List Placed := placeRun start (refs.filter fun ref => ref.sec.kind = kind)
     let stop : Nat := runEnd start placed
-    { kind := kind, start := start, placed := placed, stop := stop } :: layoutRuns refs page stop rest
+    { kind := kind, start := start, placed := placed, stop := stop } ::
+      layoutRuns refs page stop rest
 
 /-- The layout of the sections of `objects` that `link` makes with `opts`: kind by kind from the
 base address. -/
@@ -181,7 +183,8 @@ def imageLayout (objects : List Object) (opts : LinkOptions) : List KindRun :=
 /-- The address given to a section of an object. -/
 def sectionAddress (runs : List KindRun) (object index : Nat) : Option Nat :=
   ((runs.flatMap KindRun.placed).find? fun placed =>
-    placed.ref.object = object && placed.ref.index = index).map Placed.addr
+        placed.ref.object = object && placed.ref.index = index).map
+    Placed.addr
 
 /-! ## Symbols -/
 
@@ -224,8 +227,8 @@ def symbolAddress (scope : SymbolScope) (sym : Symbol) : Except String Nat :=
 /-- The exports of an object, given the addresses of its symbols. -/
 def exportsOf (obj : Object) (addrs : List Nat) : List Export :=
   ((obj.symbols.zip addrs).filter fun (entry : Symbol × Nat) =>
-    entry.1.global && entry.1.def?.isSome).map fun (entry : Symbol × Nat) =>
-      { name := entry.1.name, addr := entry.2 }
+        entry.1.global && entry.1.def?.isSome).map
+    fun (entry : Symbol × Nat) => { name := entry.1.name, addr := entry.2 }
 
 /-- Give every symbol of every object its address, in order, so that an import sees only the
 exports of earlier objects. The result holds the addresses of each object's symbols and the
@@ -238,16 +241,16 @@ structure Resolution where
 
 /-- Resolve the symbols of `objects`, the first of which is at position `object`, given the
 exports of the objects before them. -/
-def resolve (runs : List KindRun) :
-    Nat → List Export → List Object → Except String Resolution
+def resolve (runs : List KindRun) : Nat → List Export → List Object → Except String Resolution
   | _, exports, [] => pure { addrs := [], exports := exports }
   | object, exports, obj :: rest => do
     let scope : SymbolScope := { runs, object, exports }
     let addrs : List Nat ← obj.symbols.mapM (symbolAddress scope)
     let mine : List Export := exportsOf obj addrs
     for ex in mine do
-      if exports.any (fun earlier => earlier.name = ex.name) ||
-          (mine.filter fun other => other.name = ex.name).length > 1 then
+      if
+          exports.any (fun earlier => earlier.name = ex.name) ||
+            (mine.filter fun other => other.name = ex.name).length > 1 then
         throw s!"{ex.name} is defined by more than one object"
     let later : Resolution ← resolve runs (object + 1) (exports ++ mine) rest
     pure { later with addrs := addrs :: later.addrs }
@@ -271,11 +274,13 @@ def fieldRequest (reloc : Reloc) (target place : Nat) : FieldRequest :=
   { kind := reloc.kind, target, place, addend := reloc.addend }
 
 /-- The opcode of the AArch64 instruction `bl`, whose low 26 bits a `call26` field fills. -/
-def call26Opcode : Nat := 0x94000000
+def call26Opcode : Nat :=
+  0x94000000
 
 /-- The opcode of the RISC-V instruction `jal ra`, its low 12 bits, which a `jal` field holds
 under its immediate. -/
-def jalRaOpcode : Nat := 0x0EF
+def jalRaOpcode : Nat :=
+  0x0EF
 
 /-- The J-type immediate of the RISC-V `jal` for an even offset held in 21 bits as `imm`, placed
 in the upper 20 bits of the word: bit 20 of the offset at bit 31, bits 10 to 1 at bits 30 to 21,
@@ -291,8 +296,7 @@ not known. A `call26` field is the instruction `bl` whose word offset is
 `(target + addend - place) / 4`, which must be exact and fit 26 bits. A `jal` field is the
 instruction `jal ra` whose offset is `target + addend - place`, which must be even and fit 21
 bits. -/
-def relocField (request : FieldRequest) (positionIndependent : Bool) :
-    Except String (List UInt8) :=
+def relocField (request : FieldRequest) (positionIndependent : Bool) : Except String (List UInt8) :=
   match request.kind with
   | .pc32 =>
     let value : Int := request.target + request.addend - request.place
@@ -300,7 +304,8 @@ def relocField (request : FieldRequest) (positionIndependent : Bool) :
     else throw s!"a relative relocation at {request.place} cannot reach {request.target}"
   | .abs64 =>
     if positionIndependent then
-      throw s!"an absolute relocation at {request.place} needs a load-time fix-up, which a \
+      throw
+        s!"an absolute relocation at {request.place} needs a load-time fix-up, which a \
         position independent executable without a dynamic loader cannot have"
     else
       let value : Int := request.target + request.addend
@@ -366,8 +371,7 @@ def relocFix (job : SectionPatch) (reloc : Reloc) : Except String Fix := do
 
 /-- The fixes of one placed section: one for each relocation of its object that patches it. -/
 def sectionFixes (job : SectionPatch) : Except String (List Fix) :=
-  (job.obj.relocs.filter fun reloc => reloc.sectionIdx = job.placed.ref.index).mapM
-    (relocFix job)
+  (job.obj.relocs.filter fun reloc => reloc.sectionIdx = job.placed.ref.index).mapM (relocFix job)
 
 /-- What patching every section of one link reads: the options, the objects in order and the
 resolution of their symbols. This is data, fixed for one link. -/
@@ -399,14 +403,17 @@ def runBytes (pos : Nat) : List (Placed × List UInt8) → List UInt8
 
 /-- The segment of a run of sections, or nothing when the run is empty. -/
 def runSegment (ctx : PatchContext) (run : KindRun) : Except String (Option Segment) := do
-  if run.placed.isEmpty then return none
+  if run.placed.isEmpty then
+    return none
   if run.kind = .bss then
     return some
-      { kind := run.kind, vaddr := run.start, bytes := [], memSize := run.stop - run.start }
-  let contents : List (Placed × List UInt8) ← run.placed.mapM fun placed => do
-    pure (placed, ← linkedSection ctx placed)
-  return some { kind := run.kind, vaddr := run.start, bytes := runBytes run.start contents,
-                memSize := run.stop - run.start }
+        { kind := run.kind, vaddr := run.start, bytes := [], memSize := run.stop - run.start }
+  let contents : List (Placed × List UInt8) ←
+    run.placed.mapM fun placed => do
+        pure (placed, ← linkedSection ctx placed)
+  return some
+      { kind := run.kind, vaddr := run.start, bytes := runBytes run.start contents,
+        memSize := run.stop - run.start }
 
 /-- Link objects in order into an image that starts at the symbol `opts.entry`, or refuse with a
 message naming what cannot be linked. -/
@@ -417,12 +424,14 @@ def link (objects : List Object) (opts : LinkOptions) : Except String Image := d
   let ctx : PatchContext := { opts, objects, resolution }
   let segments : List (Option Segment) ← runs.mapM (runSegment ctx)
   match resolution.exports.find? fun ex => ex.name = opts.entry with
-  | none => throw s!"the entry symbol {opts.entry} is not defined"
+  | none =>
+    throw s!"the entry symbol {opts.entry} is not defined"
   | some ex =>
     if objects.any (·.machine ≠ opts.machine) then
       throw "an object is not for the machine the program is linked for"
-    pure { segments := segments.filterMap id, entry := ex.addr,
-           positionIndependent := opts.positionIndependent, machine := opts.machine }
+    pure
+        { segments := segments.filterMap id, entry := ex.addr,
+          positionIndependent := opts.positionIndependent, machine := opts.machine }
 
 /-! ## Imports from shared libraries -/
 
@@ -441,43 +450,56 @@ structure Thunk where
 four bytes there. RISC-V has none, since no RISC-V system needs imports. -/
 def thunkOf : Machine → Option Thunk
   | .x86_64 => some { bytes := [0xFF, 0x25, 0, 0, 0, 0, 0xCC, 0xCC], field := 2, addend := -4 }
-  | .aarch64 => some
-    { bytes := le 4 0x100000B0 ++ le 4 0xB9800211 ++ le 4 0x8B110210 ++ le 4 0xF9400210 ++
-        le 4 0xD61F0200 ++ le 4 0, field := 20, addend := 0 }
+  | .aarch64 =>
+    some
+      {
+        bytes :=
+          le 4 0x100000B0 ++ le 4 0xB9800211 ++ le 4 0x8B110210 ++ le 4 0xF9400210 ++
+            le 4 0xD61F0200 ++
+            le 4 0,
+        field := 20, addend := 0 }
   | .riscv64 => none
 
 /-- The local symbol of the word of the `index`-th import. -/
-def slotName (index : Nat) : String := "slot." ++ toString index
+def slotName (index : Nat) : String :=
+  "slot." ++ toString index
 
 /-- The object of the thunks of `imports`: a `.text` section with one thunk per import, defining
 the import's symbol, and a `.data` section with one word per import, which the thunk reads. -/
 def importObject (machine : Machine) (thunk : Thunk) (imports : List DynImport) : Object :=
   let count : Nat := imports.length
-  { sections :=
+  {
+    sections :=
       [{ name := ".text", kind := .text, align := 8,
          bytes := (List.replicate count thunk.bytes).flatten },
-       { name := ".data", kind := .data, align := 8, bytes := zeros (8 * count) }],
-    symbols := imports.zipIdx.map (fun (imp, i) =>
-        { name := imp.symbol, def? := some (0, i * thunk.bytes.length), global := true,
-          size := thunk.bytes.length }) ++
-      (List.range count).map fun i => { name := slotName i, def? := some (1, 8 * i), global := false },
-    relocs := (List.range count).map fun i =>
-      { sectionIdx := 0, offset := i * thunk.bytes.length + thunk.field, symbol := count + i,
-        kind := .pc32, addend := thunk.addend },
+        { name := ".data", kind := .data, align := 8, bytes := zeros (8 * count) }],
+    symbols :=
+      imports.zipIdx.map
+          (fun (imp, i) =>
+            { name := imp.symbol, def? := some (0, i * thunk.bytes.length), global := true,
+              size := thunk.bytes.length }) ++
+        (List.range count).map fun i =>
+          { name := slotName i, def? := some (1, 8 * i), global := false },
+    relocs :=
+      (List.range count).map fun i =>
+        { sectionIdx := 0, offset := i * thunk.bytes.length + thunk.field, symbol := count + i,
+          kind := .pc32, addend := thunk.addend },
     machine }
 
 /-- The input objects linked by `linkImports` when `opts.machine` supports imports, in the exact
 order `linkImports` passes to `link`. -/
 def linkImportInputs (objects : List Object) (opts : LinkOptions) : Option (List Object) :=
   if opts.imports.isEmpty then some (opts.prelude ++ objects)
-  else (thunkOf opts.machine).map fun thunk =>
-    importObject opts.machine thunk opts.imports :: opts.prelude ++ objects
+  else
+    (thunkOf opts.machine).map fun thunk =>
+      importObject opts.machine thunk opts.imports :: opts.prelude ++ objects
 
 /-- Link objects in order into an image that imports `opts.imports` from shared libraries: the
 object of the thunks first, then the runtime's objects `opts.prelude`, then `objects`, so that a
 call of an imported function reaches its thunk. Without imports this is `link`. -/
 def linkImports (objects : List Object) (opts : LinkOptions) : Except String Image := do
-  if opts.imports.isEmpty then return ← link (opts.prelude ++ objects) opts
+  if opts.imports.isEmpty then
+    return ← link (opts.prelude ++ objects) opts
   let some thunk := thunkOf opts.machine | throw "link: the machine cannot import functions"
   let thunks : Object := importObject opts.machine thunk opts.imports
   let all : List Object := thunks :: opts.prelude ++ objects
@@ -485,8 +507,10 @@ def linkImports (objects : List Object) (opts : LinkOptions) : Except String Ima
   let runs : List KindRun := imageLayout all opts
   let some code := sectionAddress runs 0 0 | throw "link: the thunks are not placed"
   let some slots := sectionAddress runs 0 1 | throw "link: the slots are not placed"
-  return { image with imports := opts.imports.zipIdx.map fun (imp, i) =>
-    { library := imp.library, symbol := imp.symbol, thunk := code + i * thunk.bytes.length,
-      slot := slots + 8 * i } }
+  return { image with
+      imports :=
+        opts.imports.zipIdx.map fun (imp, i) =>
+          { library := imp.library, symbol := imp.symbol, thunk := code + i * thunk.bytes.length,
+            slot := slots + 8 * i } }
 
 end Millipede.Linker

@@ -65,10 +65,12 @@ structure CallResult where
 
 /-- The meaning of a function: from the argument values and the world before the call to what
 the call gives back, or `none` when the call is stuck. -/
-abbrev FnMeaning := List Val → World → Option CallResult
+abbrev FnMeaning :=
+  List Val → World → Option CallResult
 
 /-- An environment gives each function symbol a meaning. -/
-abbrev Env := String → FnMeaning
+abbrev Env :=
+  String → FnMeaning
 
 /-- What evaluation is relative to. This is data, fixed for a whole run. -/
 structure Ctx where
@@ -113,13 +115,16 @@ structure Outcome where
 namespace State
 
 /-- The state with one more evaluated node. -/
-def tick (st : State) : State := { st with steps := st.steps + 1 }
+def tick (st : State) : State :=
+  { st with steps := st.steps + 1 }
 
 /-- The state with a new innermost cell. -/
-def push (st : State) (v : Val) : State := { st with cells := v :: st.cells }
+def push (st : State) (v : Val) : State :=
+  { st with cells := v :: st.cells }
 
 /-- The state without its innermost cell. -/
-def pop (st : State) : State := { st with cells := st.cells.tail }
+def pop (st : State) : State :=
+  { st with cells := st.cells.tail }
 
 /-- The value of the cell at a level, counted from the oldest. -/
 def cellAt (st : State) (level : Nat) : Option Val :=
@@ -143,7 +148,8 @@ def set (st : State) (path : Path) (v : Val) : Option State :=
 end State
 
 /-- The outcome without the innermost cell of its state, which ends the scope of a binding. -/
-def Outcome.pop (out : Outcome) : Outcome := { out with state := out.state.pop }
+def Outcome.pop (out : Outcome) : Outcome :=
+  { out with state := out.state.pop }
 
 /-! ## Scalars -/
 
@@ -261,8 +267,8 @@ def BinOp.apply (width : Width) (op : BinOp) (ty : Scalar) (a b : Nat) : Option 
 /-- An operation whose meaning does not depend on signedness, or one on an unsigned type, reads
 the numbers as natural numbers. -/
 theorem BinOp.apply_of_nat {width : Width} {op : BinOp} {ty : Scalar} {a b : Nat}
-    (h : (ty.signed && op.isSigned) = false) : op.apply width ty a b = op.applyNat width ty a b :=
-  by simp [BinOp.apply, h]
+    (h : (ty.signed && op.isSigned) = false) :
+    op.apply width ty a b = op.applyNat width ty a b := by simp [BinOp.apply, h]
 
 /-- A checked operation, whose value is `ok r` when the result `r` fits and `err ()` when it
 does not. A signed type has no checked operations. -/
@@ -305,7 +311,10 @@ def UnOp.apply (width : Width) (op : UnOp) (ty : Scalar) (a : Nat) : Option Val 
 
 /-- A signed type is `Int64` or `Int32`. -/
 theorem Scalar.signed_cases {s : Scalar} (h : s.signed = true) : s = .i64 ∨ s = .i32 := by
-  cases s with | i64 => exact .inl rfl | i32 => exact .inr rfl | _ => cases h
+  cases s with
+  | i64 => exact .inl rfl
+  | i32 => exact .inr rfl
+  | _ => cases h
 
 /-- Every scalar's size divides `2^64`. -/
 theorem Scalar.size_dvd (width : Width) (s : Scalar) : s.size width ∣ 2 ^ 64 := by
@@ -313,16 +322,23 @@ theorem Scalar.size_dvd (width : Width) (s : Scalar) : s.size width ∣ 2 ^ 64 :
   rcases width.valid with h | h <;> simp [h]
 
 /-- The word of every scalar but an `Int32` is its number. -/
-@[simp] theorem Scalar.word_of_ne {s : Scalar} (h : s ≠ .i32) (n : Nat) : s.word n = n := by
-  cases s <;> first | exact absurd rfl h | rfl
+@[simp]
+theorem Scalar.word_of_ne {s : Scalar} (h : s ≠ .i32) (n : Nat) : s.word n = n := by
+  cases s <;>
+    first
+    | exact absurd rfl h
+    | rfl
 
 /-- A scalar's word stands for the integer its number stands for, modulo `2^64`. -/
 theorem Scalar.word_emod (width : Width) (s : Scalar) (x : Nat) :
     (s.word x : Int) % 18446744073709551616 = s.toInt width x % 18446744073709551616 := by
-  cases s <;> simp only [Scalar.word, Scalar.toInt, Scalar.signed, Scalar.size, Bool.false_and,
-    Bool.true_and, Bool.false_eq_true, ↓reduceIte, Nat.reducePow]
+  cases s <;>
+    simp only [Scalar.word, Scalar.toInt, Scalar.signed, Scalar.size, Bool.false_and, Bool.true_and,
+      Bool.false_eq_true, ↓reduceIte, Nat.reducePow]
   · by_cases h : 18446744073709551616 ≤ 2 * x <;> simp [h] <;> omega
-  · by_cases h : x < 2147483648 <;> simp [h, show (4294967296 ≤ 2 * x) ↔ ¬x < 2147483648 by omega] <;> omega
+  · by_cases h : x < 2147483648 <;>
+      simp [h, show (4294967296 ≤ 2 * x) ↔ ¬x < 2147483648 by omega] <;>
+      omega
 
 /-- The word of a number below its type's size is below `2^64`. -/
 theorem Scalar.word_lt {width : Width} {s : Scalar} {x : Nat} (hx : x < s.size width) :
@@ -334,7 +350,8 @@ theorem Scalar.word_lt {width : Width} {s : Scalar} {x : Nat} (hx : x < s.size w
 word modulo that size: the integer and the word differ by a multiple of `2^64`. -/
 theorem Scalar.ofInt_toInt {width : Width} {s t : Scalar} {x : Nat} :
     t.ofInt width (s.toInt width x) = s.word x % t.size width := by
-  have dvd : ((t.size width : Nat) : Int) ∣ 18446744073709551616 := Int.natCast_dvd_natCast.mpr (Scalar.size_dvd width t)
+  have dvd : ((t.size width : Nat) : Int) ∣ 18446744073709551616 :=
+    Int.natCast_dvd_natCast.mpr (Scalar.size_dvd width t)
   have e : s.toInt width x % t.size width = (s.word x : Int) % t.size width := by
     rw [← Int.emod_emod_of_dvd _ dvd, ← Scalar.word_emod, Int.emod_emod_of_dvd _ dvd]
   simp only [Scalar.ofInt, e]; omega
@@ -345,14 +362,21 @@ theorem Scalar.toInt_ofInt {width : Width} {t : Scalar} {i : Int} (fits : t.fits
   -- the type's size `n` is even when the type is signed, and `i % n` is `i` or `i + n`
   have pos : 0 < t.size width := Nat.pos_of_dvd_of_pos (Scalar.size_dvd width t) (by decide)
   have even : t.signed = true → 2 ∣ t.size width := fun h => by
-    rcases Scalar.signed_cases h with rfl | rfl <;> first | exact ⟨2 ^ 63, rfl⟩ | exact ⟨2 ^ 31, rfl⟩
+    rcases Scalar.signed_cases h with rfl | rfl <;>
+      first
+      | exact ⟨2 ^ 63, rfl⟩
+      | exact ⟨2 ^ 31, rfl⟩
   unfold Scalar.toInt Scalar.ofInt Scalar.fits Scalar.minInt Scalar.maxInt at *
   generalize t.size width = n at *
   have low : 0 ≤ i → i < n → i % n = i := Int.emod_eq_of_lt
   have high : i < 0 → -n ≤ i → i % n = i + n := fun _ _ => by
     rw [← Int.add_mul_emod_self_left i n 1, Int.mul_one, Int.emod_eq_of_lt (by omega) (by omega)]
-  cases hs : t.signed <;> simp only [hs, decide_eq_true_eq, Bool.false_and, Bool.true_and,
-    Bool.false_eq_true, ↓reduceIte, true_implies] at fits even ⊢ <;> first | omega | (split <;> omega)
+  cases hs : t.signed <;>
+    simp only [hs, decide_eq_true_eq, Bool.false_and, Bool.true_and, Bool.false_eq_true, ↓reduceIte,
+      true_implies] at fits even ⊢ <;>
+    first
+    | omega
+    | (split <;> omega)
 
 /-- A conversion that keeps the integer keeps the word, and the target holds the result: the word
 of an integer is the same in every type that holds it. -/
@@ -361,7 +385,8 @@ theorem UnOp.conv_word {width : Width} {t s : Scalar} {x : Nat} {v : Val}
     ∃ y, v = .scalar t y ∧ y < t.size width ∧ t.word y = s.word x := by
   simp only [UnOp.apply] at h; split at h <;> cases h; rename_i hc
   have lt : t.ofInt width (s.toInt width x) < t.size width := by
-    rw [Scalar.ofInt_toInt]; exact Nat.mod_lt _ (Nat.pos_of_dvd_of_pos (Scalar.size_dvd width t) (by decide))
+    rw [Scalar.ofInt_toInt];
+    exact Nat.mod_lt _ (Nat.pos_of_dvd_of_pos (Scalar.size_dvd width t) (by decide))
   have e₁ := Scalar.word_emod width t (t.ofInt width (s.toInt width x))
   rw [Scalar.toInt_ofInt (Bool.and_eq_true _ _ ▸ hc).2, ← Scalar.word_emod] at e₁
   have := Scalar.word_lt lt; have := Scalar.word_lt hx; exact ⟨_, rfl, lt, by omega⟩
@@ -405,8 +430,8 @@ def Place.resolve (width : Width) (st : State) : Place → Option Path
     match base.resolve width st, a.evalScalar width st.cells .usize with
     | some path, some i =>
       match st.get path with
-      | some (.agg elems) => if i < elems.length then some { path with sel := path.sel ++ [i] }
-        else none
+      | some (.agg elems) =>
+        if i < elems.length then some { path with sel := path.sel ++ [i] } else none
       | some (.slice array start len) =>
         if i < len then some { array with sel := array.sel ++ [start + i] } else none
       | _ => none
@@ -466,7 +491,8 @@ def State.writeArg (st : State) (v final : Val) : Option State :=
   | .slice array start len, .agg new =>
     match st.get array with
     | some (.agg elems) =>
-      if new.length = len then st.set array (.agg (elems.take start ++ new ++ elems.drop (start + len)))
+      if new.length = len then
+        st.set array (.agg (elems.take start ++ new ++ elems.drop (start + len)))
       else none
     | _ => none
   | _, _ => none
@@ -528,8 +554,7 @@ def externParam (width : Width) (ty : Ty) (v : Val) : Option ExternParam :=
   | other =>
     match other.encode width v with
     | some bytes =>
-      if bytes.length ≤ width.bytes then some ⟨[Layout.bytesToNat bytes], none, [], false⟩
-      else none
+      if bytes.length ≤ width.bytes then some ⟨[Layout.bytesToNat bytes], none, [], false⟩ else none
     | none => none
 
 /-- How each parameter crosses an extern call, given the parameter types and the passed
@@ -566,7 +591,7 @@ def externFinals (width : Width) : List ExternParam → List UInt8 → Option Ex
     | some ty, true =>
       let written := out.take param.bytes.length
       match ty.ofBytes? width (written ++ param.bytes.drop written.length),
-          externFinals width params (out.drop param.bytes.length) with
+        externFinals width params (out.drop param.bytes.length) with
       | some final, some later => some { later with finals := final :: later.finals }
       | _, _ => none
     | _, _ => externFinals width params out
@@ -583,25 +608,28 @@ def externResult (width : Width) (ty : Ty) (answer : ExternAnswer) (rest : List 
 /-- Whether a system call may have a signature: its parameters are scalars and byte slices, and
 its result is a scalar or `Unit`. -/
 def Sig.syscallForm (sig : Sig) : Bool :=
-  sig.params.all (fun ty => match ty with
-    | .scalar _ | .slice _ (.scalar .u8) => true
-    | _ => false) &&
-  match sig.result with
-  | .unit | .scalar _ => true
-  | _ => false
+  sig.params.all
+      (fun ty =>
+        match ty with
+        | .scalar _ | .slice _ (.scalar .u8) => true
+        | _ => false) &&
+    match sig.result with
+    | .unit | .scalar _ => true
+    | _ => false
 
 /-- An extern call made against the oracle, given the passed values. A C function reads the
 memory of every reference and slice, and a system call only that of the shared ones. -/
-def Ctx.callExtern (ctx : Ctx) (name : ExternName) (sig : Sig) (passed : List Val)
-    (world : World) : Option CallResult :=
-  let readsExclusive : Bool := match name with
+def Ctx.callExtern (ctx : Ctx) (name : ExternName) (sig : Sig) (passed : List Val) (world : World) :
+    Option CallResult :=
+  let readsExclusive : Bool :=
+    match name with
     | .cfn _ => true
     | .syscall _ => false
   if readsExclusive || sig.syscallForm then
     match externParams ctx.width sig.params passed with
     | some params =>
-      let bytesIn : List UInt8 := params.flatMap fun param =>
-        if param.exclusive && !readsExclusive then [] else param.bytes
+      let bytesIn : List UInt8 :=
+        params.flatMap fun param => if param.exclusive && !readsExclusive then [] else param.bytes
       let call : ExternCall := { name, args := params.flatMap (·.words), bytesIn }
       let out := World.callExtern ctx.oracle world call
       match externFinals ctx.width params out.answer.bytesOut with
@@ -645,13 +673,13 @@ def firstCase (cases : List Nat) (n : Nat) : Option Nat :=
   | c :: rest => if c = n then some 0 else (firstCase rest n).map (· + 1)
 
 /-- The outcome of a term that finishes normally with a value. -/
-def Outcome.value (v : Val) (st : State) : Outcome := ⟨.normal v, st⟩
+def Outcome.value (v : Val) (st : State) : Outcome :=
+  ⟨.normal v, st⟩
 
 mutual
 /-- The meaning of a term in a state, or `none` when it is stuck. Every node counts one step. -/
 def Exp.eval (ctx : Ctx) : Exp → State → Option Outcome
-  | .atom a, st =>
-    (a.eval ctx.width st.cells).map fun v => .value v st.tick
+  | .atom a, st => (a.eval ctx.width st.cells).map fun v => .value v st.tick
   | .bin op ty lhs rhs, st =>
     match lhs.evalScalar ctx.width st.cells ty, rhs.evalScalar ctx.width st.cells ty with
     | some a, some b => (op.apply ctx.width ty a b).map fun v => .value v st.tick
@@ -668,8 +696,7 @@ def Exp.eval (ctx : Ctx) : Exp → State → Option Outcome
     match p.resolve ctx.width st with
     | some path => (st.get path).map fun v => .value v st.tick
     | none => none
-  | .borrow _ p, st =>
-    (p.resolve ctx.width st).map fun path => .value (.ref path) st.tick
+  | .borrow _ p, st => (p.resolve ctx.width st).map fun path => .value (.ref path) st.tick
   | .borrow2 p q, st =>
     match p.resolve ctx.width st, q.resolve ctx.width st with
     | some pp, some qp =>
@@ -677,14 +704,13 @@ def Exp.eval (ctx : Ctx) : Exp → State → Option Outcome
     | _, _ => none
   | .slice _ p lo hi, st =>
     match p.resolve ctx.width st, lo.evalScalar ctx.width st.cells .usize,
-        hi.evalScalar ctx.width st.cells .usize with
+      hi.evalScalar ctx.width st.cells .usize with
     | some path, some l, some h =>
       match st.get path with
       | some (.agg elems) =>
         if l ≤ h ∧ h ≤ elems.length then some (.value (.slice path l (h - l)) st.tick) else none
       | some (.slice array start len) =>
-        if l ≤ h ∧ h ≤ len then some (.value (.slice array (start + l) (h - l)) st.tick)
-        else none
+        if l ≤ h ∧ h ≤ len then some (.value (.slice array (start + l) (h - l)) st.tick) else none
       | _ => none
     | _, _, _ => none
   | .len p, st =>
@@ -707,7 +733,9 @@ def Exp.eval (ctx : Ctx) : Exp → State → Option Outcome
         match ctx.call callee sig passed st.world with
         | some r =>
           (st.writeBack sig.params vals r.finals).map fun st' =>
-            .value r.result { st' with world := r.world, steps := st.steps + 1 }
+            .value r.result
+              { st' with
+                world := r.world, steps := st.steps + 1 }
         | none => none
       | none => none
     | none => none
@@ -752,8 +780,8 @@ def Exp.eval (ctx : Ctx) : Exp → State → Option Outcome
     match lo.evalScalar ctx.width st.cells ty, hi.evalScalar ctx.width st.cells ty with
     | some l, some h =>
       if h - l ≤ limit then
-        Exp.iterate (fun i s => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop)
-          (h - l) l st.tick
+        Exp.iterate (fun i s => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop) (h - l) l
+          st.tick
       else none
     | _, _ => none
   | .brk, st => some ⟨.brk, st.tick⟩
@@ -786,9 +814,11 @@ def entryCells : List Ty → List Val → Nat → Option EntryCells
   | [], [], _ => some ⟨[], []⟩
   | ty :: tys, v :: vs, next =>
     match ty, v with
-    | .ref _ _, v => (entryCells tys vs (next + 1)).map fun later =>
+    | .ref _ _, v =>
+      (entryCells tys vs (next + 1)).map fun later =>
         ⟨.ref ⟨next, []⟩ :: later.params, v :: later.targets⟩
-    | .slice _ _, .agg elems => (entryCells tys vs (next + 1)).map fun later =>
+    | .slice _ _, .agg elems =>
+      (entryCells tys vs (next + 1)).map fun later =>
         ⟨.slice ⟨next, []⟩ 0 elems.length :: later.params, .agg elems :: later.targets⟩
     | .slice _ _, _ => none
     | _, v => (entryCells tys vs next).map fun later => ⟨v :: later.params, later.targets⟩
@@ -835,7 +865,7 @@ theorem Place.resolve_var (width : Width) (st : State) (idx : Nat) (h : idx < st
   unfold Place.resolve; rw [ite_eq_left h]
 
 /-- Evaluating `break` advances the step count and yields a `break` signal. -/
-theorem Exp.eval_brk (ctx : Ctx) (st : State) :
-    Exp.eval ctx .brk st = some ⟨.brk, st.tick⟩ := rfl
+theorem Exp.eval_brk (ctx : Ctx) (st : State) : Exp.eval ctx .brk st = some ⟨.brk, st.tick⟩ :=
+  rfl
 
 end Millipede.Core

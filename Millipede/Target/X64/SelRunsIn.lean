@@ -22,7 +22,8 @@ open Millipede.Backend
 /-! ## Code stays placed -/
 
 /-- A change of memory that keeps the code, as `SelTarget.MemKept` says. -/
-abbrev MemKept := SelTarget.MemKept
+abbrev MemKept :=
+  SelTarget.MemKept
 
 /-- A store, defined or not, keeps the code and the exit status. -/
 theorem MemKept.of_storeAt {state next : MachState} {count addr : Nat} {value : Option (BitVec 64)}
@@ -31,10 +32,11 @@ theorem MemKept.of_storeAt {state next : MachState} {count addr : Nat} {value : 
   unfold MachState.storeAt storeWord at hstore
   split at hstore <;> (try split at hstore) <;>
     simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq, reduceCtorEq] at hstore
-  all_goals first
-    | (obtain ⟨_, rfl, rfl⟩ := hstore
-       exact ⟨SelTarget.MemKept.of_writeBytes _ (by assumption) (by simp [Memory.natBytes]), rfl,
-         rfl⟩)
+  all_goals
+    first
+    | ( obtain ⟨_, rfl, rfl⟩ := hstore
+        exact
+          ⟨SelTarget.MemKept.of_writeBytes _ (by assumption) (by simp [Memory.natBytes]), rfl, rfl⟩)
     | (obtain ⟨_, h, _⟩ := hstore; exact h.elim)
     | (subst hstore; exact ⟨SelTarget.MemKept.refl _, rfl, rfl⟩)
 
@@ -51,11 +53,14 @@ theorem MemKept.of_pushOpt {state next : MachState} {value : Option (BitVec 64)}
 theorem MemKept.of_execPlain {state next : MachState} {nextRip : BitVec 64} {instr : Instr}
     (hexec : execPlain state nextRip instr = some next) :
     MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus ∧ next.world = state.world := by
-  cases instr <;> simp only [execPlain, MachState.store, MachState.pop, MachState.setReg,
-    MachState.setRegOpt, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at hexec
+  cases instr <;>
+    simp only [execPlain, MachState.store, MachState.pop, MachState.setReg, MachState.setRegOpt,
+      bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at hexec
   case div =>
     split at hexec <;> simp only [Option.bind_eq_some_iff] at hexec <;>
-      obtain ⟨_, _, _, _, hif⟩ := hexec <;> split at hif <;> cases hif <;>
+      obtain ⟨_, _, _, _, hif⟩ := hexec <;>
+      split at hif <;>
+      cases hif <;>
       exact ⟨SelTarget.MemKept.refl _, rfl, rfl⟩
   all_goals grind [SelTarget.MemKept.refl, MemKept.of_storeAt, MemKept.of_pushOpt]
 
@@ -73,8 +78,10 @@ theorem MemKept.of_perform {width : Nat} {spec : SyscallSpec} {oracle : Oracle} 
       split
       · exact SelTarget.MemKept.refl _
       · rename_i buf hout
-        exact SelTarget.MemKept.of_writeBytes _ (SyscallBuffers.writes_writable haccess buf
-          (by simp [SyscallBuffers.writes, hout])) (List.length_take_le _ _)
+        exact
+          SelTarget.MemKept.of_writeBytes _
+            (SyscallBuffers.writes_writable haccess buf (by simp [SyscallBuffers.writes, hout]))
+            (List.length_take_le _ _)
     · cases hperform
 
 /-- A system call on the machine keeps the code. -/
@@ -89,15 +96,19 @@ theorem MemKept.of_linuxSyscall {spec : SyscallSpec} {oracle : Oracle} {world : 
 theorem MemKept.of_writeBuffers (args : List Nat) :
     ∀ (bufs : List Buffer) (state : MachState) (out : List UInt8),
       (∀ buf ∈ bufs, state.mem.writable (buf.addr args) buf.len = true) →
-      MemKept state.mem (state.writeBuffers args bufs out).mem
+        MemKept state.mem (state.writeBuffers args bufs out).mem
   | [], _, _, _ => SelTarget.MemKept.refl _
   | buf :: bufs, state, out, hwritable => by
     simp only [MachState.writeBuffers]
-    have hfirst := SelTarget.MemKept.of_writeBytes (out.take buf.len)
-      (hwritable buf (List.mem_cons_self ..)) (List.length_take_le _ _)
-    refine hfirst.trans (MemKept.of_writeBuffers args bufs
-      { state.markBytes (buf.addr args) buf.len false with
-        mem := state.mem.writeBytes (buf.addr args) (out.take buf.len) } _ fun other hother => ?_)
+    have hfirst :=
+      SelTarget.MemKept.of_writeBytes (out.take buf.len) (hwritable buf (List.mem_cons_self ..))
+        (List.length_take_le _ _)
+    refine
+      hfirst.trans
+        (MemKept.of_writeBuffers args bufs
+          { state.markBytes (buf.addr args) buf.len false with
+            mem := state.mem.writeBytes (buf.addr args) (out.take buf.len) }
+          _ fun other hother => ?_)
     rw [(SelTarget.access_of_regions hfirst.regions _ _).2]
     exact hwritable other (List.mem_cons_of_mem _ hother)
 
@@ -113,11 +124,12 @@ theorem MemKept.of_callC {env : MachEnv} {state next : MachState} {entry : CEntr
     simp only [Option.some.injEq] at hrest
     subst hrest
     have hpush := (MemKept.of_pushOpt hpushed).1
-    simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, Bool.not_eq_eq_eq_not, Bool.not_true,
-      not_or, Bool.not_eq_false] at hok
+    simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, Bool.not_eq_eq_eq_not, Bool.not_true, not_or,
+      Bool.not_eq_false] at hok
     refine hpush.trans ?_
-    have hwritable := fun buf hbuf => (SelTarget.access_of_regions hpush.regions _ _).2.trans
-      (SyscallBuffers.writes_writable hok.1.2 buf hbuf)
+    have hwritable := fun buf hbuf =>
+      (SelTarget.access_of_regions hpush.regions _ _).2.trans
+        (SyscallBuffers.writes_writable hok.1.2 buf hbuf)
     split <;> (try split) <;> exact MemKept.of_writeBuffers _ _ pushed _ hwritable
 
 /-- A step of the machine keeps the code. -/
@@ -129,13 +141,13 @@ theorem MemKept.of_step {env : MachEnv} {state next : MachState}
   simp only [Option.bind_eq_some_iff] at hstep
   obtain ⟨_, _, hexec⟩ := hstep
   unfold exec at hexec
-  split at hexec <;> try
-    simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hexec
+  split at hexec <;> try simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hexec
   · obtain ⟨effect, heffect, hrest⟩ := hexec
     split at hrest <;> cases hrest
     exact MemKept.of_linuxSyscall heffect
   · exact (MemKept.of_execPlain hexec).1
-  all_goals first
+  all_goals
+    first
     | (subst hexec; exact SelTarget.MemKept.refl _)
     | (obtain ⟨_, _, rfl⟩ := hexec; exact SelTarget.MemKept.refl _)
     | skip
@@ -151,18 +163,25 @@ theorem MemKept.of_step {env : MachEnv} {state next : MachState}
 theorem execPlain_withRip (state : MachState) (rip next : BitVec 64) (instr : Instr) :
     execPlain { state with rip } next instr = execPlain state next instr := by
   cases instr
-  case push src =>
+  case push
+    src =>
     simp only [execPlain, MachState.pushOpt, MachState.storeAt, MachState.setReg, bind,
       Option.bind_assoc]
     cases state.regs .rsp <;> cases state.regs src <;>
-      simp only [Option.bind_none, Option.bind_some, Option.bind_assoc] <;> first
-        | rfl
-        | (split <;> rename_i hwrite <;>
-            simp only [hwrite, ↓reduceIte, Option.bind_some, Option.bind_none] <;> rfl)
-  all_goals first
+      simp only [Option.bind_none, Option.bind_some, Option.bind_assoc] <;>
+      first
+      | rfl
+      |
+        (split <;> rename_i hwrite <;>
+            simp only [hwrite, ↓reduceIte, Option.bind_some, Option.bind_none] <;>
+            rfl)
+  all_goals
+    first
     | rfl
-    | (simp only [execPlain, MachState.store, MachState.storeAt, MachState.pop, MachState.addr,
-        bind, Option.bind_assoc]; rfl)
+    |
+      (simp only [execPlain, MachState.store, MachState.storeAt, MachState.pop, MachState.addr,
+         bind, Option.bind_assoc];
+       rfl)
     | (simp only [execPlain, bind]; congr 1; funext a; congr 1; funext b; split <;> rfl)
     | (simp only [execPlain, bind]; congr 1; funext a; split <;> rfl)
 

@@ -41,23 +41,30 @@ is public, and on each public final value. This is a `Prop`. -/
 def Noninterferes (labels : Callee → Option FnLabels) (params : List Ty) (own : CallLabels)
     (meaning : Oracle → FnMeaning) : Prop :=
   ∀ (o₁ o₂ : Oracle) (args₁ args₂ : List Val) (w₁ w₂ : World) (r₁ r₂ : CallResult),
-    OraclesAgree labels o₁ o₂ → publicTrace labels w₁ = publicTrace labels w₂ →
-    PublicAgree own.params args₁ args₂ → ShapeAgree own.slices args₁ args₂ →
-    Each PassedFits params args₁ → Each PassedFits params args₂ →
-    meaning o₁ args₁ w₁ = some r₁ → meaning o₂ args₂ w₂ = some r₂ →
-    publicTrace labels r₁.world = publicTrace labels r₂.world ∧
-    (own.result = false → r₁.result = r₂.result) ∧ PublicAgree own.finals r₁.finals r₂.finals
+    OraclesAgree labels o₁ o₂ →
+      publicTrace labels w₁ = publicTrace labels w₂ →
+      PublicAgree own.params args₁ args₂ →
+      ShapeAgree own.slices args₁ args₂ →
+      Each PassedFits params args₁ →
+      Each PassedFits params args₂ →
+      meaning o₁ args₁ w₁ = some r₁ →
+      meaning o₂ args₂ w₂ = some r₂ →
+      publicTrace labels r₁.world = publicTrace labels r₂.world ∧
+        (own.result = false → r₁.result = r₂.result) ∧ PublicAgree own.finals r₁.finals r₂.finals
 
 /-- What the environment's functions are assumed to meet beyond their call sites' signatures: pure
 callees keep the world, and every callee gives back values without references when passed none. This
 is a `Prop`. -/
 structure EnvLabelled (labels : Callee → Option FnLabels) (env : Oracle → Env) : Prop where
   /-- a function whose labels say that it does not reach the world keeps it -/
-  keeps : ∀ sym own o args w r, labels (.fn sym) = some own → own.effectful = false →
-    env o sym args w = some r → r.world = w
+  keeps :
+    ∀ sym own o args w r,
+      labels (.fn sym) = some own → own.effectful = false → env o sym args w = some r → r.world = w
   /-- a function passed values without references gives back values without references -/
-  refFree : ∀ sym o args w r, (∀ v ∈ args, refFree v = true) → env o sym args w = some r →
-    refFree r.result = true ∧ ∀ v ∈ r.finals, refFree v = true
+  refFree :
+    ∀ sym o args w r,
+      (∀ v ∈ args, refFree v = true) →
+        env o sym args w = some r → refFree r.result = true ∧ ∀ v ∈ r.finals, refFree v = true
 
 /-- What the label guarantee of a function assumes of the function and its callees. This is
 proof-only evidence. -/
@@ -72,9 +79,12 @@ structure Premises (labels : Callee → Option FnLabels) (env : Oracle → Env) 
   /-- the environment keeps the world for pure callees and gives back values without references -/
   envOk : EnvLabelled labels env
   /-- each function it calls noninterferes for its labels at the call site's signature -/
-  callees : ∀ sym sig, (sym, sig) ∈ Lower.callSites f.body → ∀ own',
-    labels (.fn sym) = some own' → ∀ inst,
-      Noninterferes labels sig.params (own'.at inst) (fun o => env o sym)
+  callees :
+    ∀ sym sig,
+      (sym, sig) ∈ Lower.callSites f.body →
+        ∀ own',
+          labels (.fn sym) = some own' →
+            ∀ inst, Noninterferes labels sig.params (own'.at inst) (fun o => env o sym)
   /-- each function it calls gives back what fits the call site's signature -/
   fits : ∀ sym sig, (sym, sig) ∈ Lower.callSites f.body → ∀ o, MeaningFits sig (env o sym)
 
@@ -83,7 +93,8 @@ and borrows pass the checks noninterferes at every instantiation of its label va
 premises of `Premises`. -/
 def Statement : Prop :=
   ∀ (labels : Callee → Option FnLabels) (env : Oracle → Env) (f : Fn) (own : FnLabels),
-    Premises labels env f own → ∀ inst : Nat → Bool,
-    Noninterferes labels f.sig.params (own.at inst) (fun o => f.meaning ⟨.w64, env o, o⟩)
+    Premises labels env f own →
+      ∀ inst : Nat → Bool,
+        Noninterferes labels f.sig.params (own.at inst) (fun o => f.meaning ⟨.w64, env o, o⟩)
 
 end Millipede.LabelSound

@@ -46,17 +46,22 @@ variables that the signature names and whose types Lean elaborates to `Type` or 
 order they are declared. -/
 def genericVars (signature : Array Syntax) : CommandElabM (List (Name × GenericParam)) := do
   let named := signature.toList.flatMap identsIn
-  runTermElabM fun vars => vars.toList.filterMapM fun x => do
-    let decl ← x.fvarId!.getDecl
-    unless named.contains decl.userName do return none
-    let ty ← whnfR (← instantiateMVars decl.type)
-    let name := toString decl.userName
-    if ty.isType0 then return some (decl.userName, .type name)
-    if ty.isConstOf ``Nat then return some (decl.userName, .size name)
-    return none
+  runTermElabM fun vars =>
+      vars.toList.filterMapM fun x => do
+        let decl ← x.fvarId!.getDecl
+        unless named.contains decl.userName do
+          return none
+        let ty ← whnfR (← instantiateMVars decl.type)
+        let name := toString decl.userName
+        if ty.isType0 then
+          return some (decl.userName, .type name)
+        if ty.isConstOf ``Nat then
+          return some (decl.userName, .size name)
+        return none
 
 /-- The instances that the body being checked calls, which `mp def` records. -/
-initialize instanceScratchExt : EnvExtension (List InstanceCall) ← registerEnvExtension (pure [])
+initialize instanceScratchExt : EnvExtension (List InstanceCall) ←
+  registerEnvExtension (pure [])
 
 /-- Set the Lean names of the parameters of the function `mp def` is defining; `mp def` sets
 them at its start, so no command sees those of an earlier function. -/
@@ -77,7 +82,8 @@ def generalizeVars (e : Expr) : MetaM Expr := do
 
 /-- The index of the parameter that the section variable `e` is, if it is one. -/
 def paramIndex? (e : Expr) : MetaM (Option (Name × Nat)) := do
-  unless e.isFVar do return none
+  unless e.isFVar do
+    return none
   let name := (← e.fvarId!.getDecl).userName
   return ((genericScopeExt.getState (← getEnv)).idxOf? name).map (name, ·)
 
@@ -94,7 +100,10 @@ declaration name them, and with the scope as it was after. -/
 def withParamsOf {α : Type} (info : FnDecl) (x : TermElabM α) : TermElabM α := do
   let saved := genericScopeExt.getState (← getEnv)
   modifyEnv (genericScopeExt.setState · (info.generic.map (·.1)).toArray)
-  try x finally modifyEnv (genericScopeExt.setState · saved)
+  try
+    x
+  finally
+    modifyEnv (genericScopeExt.setState · saved)
 
 /-! ## Calls of generic functions -/
 
@@ -111,9 +120,12 @@ partial def matchParams (bound : Array (Option MArg)) : MTy → MTy → Option (
   | .param _ k, actual => bindParam bound k (.type actual)
   | .arr pattern len, .arr actual actualLen => do
     let bound ←
-      if Generic.holeBase ≤ len then bindParam bound (len - Generic.holeBase) (.size actualLen)
-      else if len == actualLen then some bound
-      else none
+      if Generic.holeBase ≤ len then
+        bindParam bound (len - Generic.holeBase) (.size actualLen)
+      else if len == actualLen then
+        some bound
+      else
+        none
     matchParams bound pattern actual
   | .ref x pattern, .ref y actual => if x == y then matchParams bound pattern actual else none
   | .slice x pattern, .slice y actual => if x == y then matchParams bound pattern actual else none
@@ -123,14 +135,17 @@ partial def matchParams (bound : Array (Option MArg)) : MTy → MTy → Option (
     matchParams (← matchParams bound e e') o o'
   -- a type with type or size parameters binds them through the types of its fields
   | .struct head fields, .struct head' fields' => do
-    unless head == head' && fields.length == fields'.length do none
+    unless head == head' && fields.length == fields'.length do
+      none
     (fields.zip fields').foldlM (init := bound) fun bound ((_, p), (_, a)) => matchParams bound p a
   | .enum head ctors, .enum head' ctors' => do
-    unless head == head' && ctors.length == ctors'.length do none
-    (ctors.zip ctors').foldlM (init := bound) fun bound pair => match pair with
-      | ((_, some p), (_, some a)) => matchParams bound p a
-      | ((_, none), (_, none)) => some bound
-      | _ => none
+    unless head == head' && ctors.length == ctors'.length do
+      none
+    (ctors.zip ctors').foldlM (init := bound) fun bound pair =>
+        match pair with
+        | ((_, some p), (_, some a)) => matchParams bound p a
+        | ((_, none), (_, none)) => some bound
+        | _ => none
   | pattern, actual => if pattern == actual then some bound else none
 
 /-- The number `n` as a head's type records it: the loose bound variable of the size parameter
@@ -169,11 +184,13 @@ def TyHead.instArgs (args : Array MArg) (head : TyHead) : TyHead :=
 
 /-- A parameter's type with each parameter replaced by its argument. -/
 partial def MTy.instArgs (args : Array MArg) : MTy → MTy
-  | .param name k => match args[k]? with
+  | .param name k =>
+    match args[k]? with
     | some (.type ty) => ty
     | _ => .param name k
   | .arr elem len =>
-    let len := if Generic.holeBase ≤ len then
+    let len :=
+      if Generic.holeBase ≤ len then
         match args[len - Generic.holeBase]? with
         | some (.size n) => n
         | _ => len
@@ -204,7 +221,7 @@ def takeInstances : CoreM (List InstanceCall) := do
   let calls := (instanceScratchExt.getState (← getEnv)).reverse
   modifyEnv (instanceScratchExt.setState · [])
   return calls.foldl (init := []) fun taken call =>
-    if taken.any (·.request == call.request) then taken else taken ++ [call]
+      if taken.any (·.request == call.request) then taken else taken ++ [call]
 
 /-- Check a call of the generic function `info`. `defer` identifies arguments that carry no type of
 their own and are checked last against their parameter's instantiated type once the other arguments
@@ -219,7 +236,8 @@ def genericCall (stx : Syntax) (info : FnDecl) (args : Array Term) (defer : Term
   -- the arguments that carry a type bind the parameters
   for (a, i) in args.toList.zipIdx do
     let ty := info.params[i]!.2
-    if defer a && !ty.core.closed then continue
+    if defer a && !ty.core.closed then
+      continue
     let e ← check a (if ty.core.closed then some ty else none)
     if let some next := matchParams bound ty e.ty then
       bound := next
@@ -228,34 +246,42 @@ def genericCall (stx : Syntax) (info : FnDecl) (args : Array Term) (defer : Term
     -- again against the parameter's type once the parameters are bound, which lends all of it
     else if let some next := (lentElem? ty e.ty).bind fun (p, a) => matchParams bound p a then
       bound := next
-    else throwErrorAt a "this argument has type {e.ty.display}, which does not fit the parameter \
+    else
+      throwErrorAt a "this argument has type {e.ty.display}, which does not fit the parameter \
         type {ty.display} of `{info.name}`"
-  let args' ← bound.mapIdxM fun k arg? => match arg? with
-    | some arg => pure arg
-    | none => throwErrorAt stx "the call does not determine the parameter `{info.generic[k]!.1}` \
+  let args' ←
+    bound.mapIdxM fun k arg? =>
+        match arg? with
+        | some arg => pure arg
+        | none =>
+          throwErrorAt stx "the call does not determine the parameter `{info.generic[k]!.1}` \
         of `{info.name}`"
   -- the numerals, against their parameters' types
-  let exs ← (args.toList.zipIdx).mapM fun (a, i) => do
-    match checked[i]! with
-    | some e => pure e
-    | none => check a (some (info.params[i]!.2.instArgs args'))
+  let exs ←
+    (args.toList.zipIdx).mapM fun (a, i) => do
+        match checked[i]! with
+        | some e =>
+          pure e
+        | none =>
+          check a (some (info.params[i]!.2.instArgs args'))
   let coreArgs : List GenericArg := args'.toList.map (·.core)
   unless Generic.argsFitOpen (info.generic.map (·.2)) coreArgs do
     throwErrorAt stx "the arguments of this instance of `{info.name}` do not fit its parameters; \
       a type parameter stands for a type that is not linear and holds no reference, slice or \
       `usize`"
   let request : Instance := { generic := info.sym, args := coreArgs }
-  modifyEnv (instanceScratchExt.modifyState ·
-    ({ fn := info.name, request, args := args'.toList } :: ·))
+  modifyEnv
+      (instanceScratchExt.modifyState · ({ fn := info.name, request, args := args'.toList } :: ·))
   return .call info.name (.fn request.symbol) (info.sig.inst coreArgs) exs
-    (info.result.instArgs args')
+      (info.result.instArgs args')
 
 /-- The declared cost of the instance with symbol `sym` among `requests`, from the declaration
 record of its generic function, or `none` when `sym` is not one of them. -/
 def instanceCost? (env : Environment) (requests : List Instance) (sym : String) : Option Nat := do
   let request ← requests.find? (·.symbol == sym)
-  let generic ← (declExt.getState env).toList.findSome? fun (_, info) =>
-    if info.sym == request.generic && !info.generic.isEmpty then some info else none
+  let generic ←
+    (declExt.getState env).toList.findSome? fun (_, info) =>
+        if info.sym == request.generic && !info.generic.isEmpty then some info else none
   let value := Generic.quantity .w64 (generic.generic.map (·.2)) request.args
   return generic.genericCost.eval value
 
@@ -267,12 +293,13 @@ def genericCostOf (env : Environment) (info : LocalFn) : LinExpr :=
   let params := info.generic.map (·.2)
   let instanceCost (call : InstanceCall) : LinExpr :=
     match findFn? env call.fn with
-    | some callee => Generic.substPoly .w64 params (callee.generic.map (·.2)) call.request.args
-        callee.genericCost
+    | some callee =>
+      Generic.substPoly .w64 params (callee.generic.map (·.2)) call.request.args callee.genericCost
     | none => .ofNat 0
   let ctx : Generic.BoundCtx :=
     { params, node := .ofNat (Millipede.declaredCostModel.node .w64 info.body.body),
-      callee := fun sym => match info.instanceCalls.find? (·.request.symbol == sym) with
+      callee := fun sym =>
+        match info.instanceCalls.find? (·.request.symbol == sym) with
         | some call => instanceCost call
         | none => .ofNat (((findSym? env sym).map (·.costBound)).getD 0) }
   .ofNat Millipede.declaredCostModel.entry + Generic.expBound ctx info.body.body
@@ -312,11 +339,13 @@ its parameters' types. Each is named after the parameter. -/
 def typeParamHyps (name : Name) (t data : Expr) : MetaM (Array (Name × Expr)) := do
   let ty := mkApp2 (mkConst ``Millipede.Data.ty) t data
   let byRef ← mkEq (mkApp (mkConst ``Millipede.Core.Ty.isByRef) ty) (mkConst ``Bool.false)
-  let admits ← withLocalDeclD `width (mkConst ``Millipede.Core.Width) fun w => do
-    withLocalDeclD `x t fun x => do
-      let val := mkApp3 (mkConst ``Millipede.Data.toVal) t data x
-      mkForallFVars #[w, x] (← mkEq (mkApp3 (mkConst ``Millipede.Core.Ty.admits) w ty val)
-        (mkConst ``Bool.true))
+  let admits ←
+    withLocalDeclD `width (mkConst ``Millipede.Core.Width) fun w => do
+        withLocalDeclD `x t fun x => do
+            let val := mkApp3 (mkConst ``Millipede.Data.toVal) t data x
+            mkForallFVars #[w, x]
+                (←
+                  mkEq (mkApp3 (mkConst ``Millipede.Core.Ty.admits) w ty val) (mkConst ``Bool.true))
   return #[(name.appendAfter "_fits", byRef), (name.appendAfter "_admits", admits)]
 
 /-- The named arguments that instantiate a statement of the generic function `generic` at the
@@ -324,12 +353,18 @@ arguments of `call`. -/
 def instanceNamedArgs (generic : FnDecl) (call : InstanceCall) :
     TermElabM (Array (TSyntax ``Lean.Parser.Term.namedArgument)) :=
   (generic.generic.zip call.args).toArray.mapM fun ((name, _), arg) => do
-    let value : Term ← match arg, ← (match arg with
-        | .size n => sizeParamName? n
-        | .type _ => pure none) with
-      | .type ty, _ => ty.lean
-      | .size _, some name => pure (mkIdent name)
-      | .size n, none => pure (quote n)
+    let value : Term ←
+      match arg,
+        ←
+          (match arg with
+            | .size n => sizeParamName? n
+            | .type _ => pure none) with
+      | .type ty, _ =>
+        ty.lean
+      | .size _, some name =>
+        pure (mkIdent name)
+      | .size n, none =>
+        pure (quote n)
     `(Lean.Parser.Term.namedArgument| ($(mkIdent name) := $value))
 
 /-- The value given for a size parameter as a term of the statements: the local of the size
@@ -348,15 +383,17 @@ def appNamed (fn : Term) (named : Array (TSyntax ``Lean.Parser.Term.namedArgumen
 /-- Whether `mp def` states the Core statements of `info`: each function it calls that is not an
 extern has them, the generic functions whose instances it calls among them. -/
 def coreStated (env : Environment) (info : LocalFn) : Bool :=
-  info.callees.all fun c =>
-    (findFn? env c).any (·.extern?.isSome) || env.contains (c ++ `coreSpec)
+  info.callees.all fun c => (findFn? env c).any (·.extern?.isSome) || env.contains (c ++ `coreSpec)
 
 /-- Record the function `info`, whose Core statements are not stated, with its theorems about its
 Core term open, and say why. -/
 def recordUnstated (info : LocalFn) : CommandElabM (List MessageData) := do
   let specProved := (contractFn? (← getEnv) (info.name ++ `spec)).isSome
   let openClaims := (if specProved then [] else [`spec]) ++ [`denote_eq, `safe, `contract]
-  modifyEnv fun env => addLocalFn env { info with proved := false, openClaims }
+  modifyEnv fun env =>
+      addLocalFn env
+        { info with
+          proved := false, openClaims }
   return [m!"the theorems of `{info.name}` about its Core term are not stated, because it calls \
     a function whose Core statements are not stated"]
 

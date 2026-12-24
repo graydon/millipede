@@ -27,7 +27,6 @@ numbers. It proposes whichever of the two colourings spills the uses of less wei
 namespace Millipede.Backend
 
 open Millipede.Lin
-
 variable {R : Type} [DecidableEq R]
 
 /-- The interference graph and the slots live across a call. This is data. -/
@@ -62,16 +61,23 @@ def Interference.addOpHint (graph : Interference) (dst : Nat) : Operand Nat → 
 /-- Add the edges, call crossings and hints of one instruction, whose live-after slots are `out`. -/
 def Interference.addInstr (graph : Interference) (instr : Instr Nat) (out : List Nat) :
     Interference :=
-  let withDefs : Interference := (defsOf instr).foldl (fun g d =>
-    out.foldl (fun g x => match instr with
-      | .mov _ (.loc src) => if x = src then g else g.addEdge d x
-      | _ => g.addEdge d x) g) graph
+  let withDefs : Interference :=
+    (defsOf instr).foldl
+      (fun g d =>
+        out.foldl
+          (fun g x =>
+            match instr with
+            | .mov _ (.loc src) => if x = src then g else g.addEdge d x
+            | _ => g.addEdge d x)
+          g)
+      graph
   match instr with
   | .call _ _ dsts _ =>
-    let pairs : Interference := dsts.foldl (fun g a => dsts.foldl (fun g b => g.addEdge a b) g)
-      withDefs
-    out.foldl (fun g x => if dsts.contains x then g
-      else { g with acrossCall := g.acrossCall.set! x true }) pairs
+    let pairs : Interference :=
+      dsts.foldl (fun g a => dsts.foldl (fun g b => g.addEdge a b) g) withDefs
+    out.foldl
+      (fun g x => if dsts.contains x then g else { g with acrossCall := g.acrossCall.set! x true })
+      pairs
   | .mov dst (.loc src) =>
     { withDefs with moveHints := (withDefs.moveHints.modify dst (src :: ·)).modify src (dst :: ·) }
   | .bin dst op lhs rhs =>
@@ -96,43 +102,59 @@ result registers of the calls that write it, and the result registers of the ret
 it. -/
 def fixedHints (conv : RegConv R) (fn : Fn Nat) (slots : Nat) : Array (List R) :=
   let hint (hints : Array (List R)) (regs : List R) (ops : List (Operand Nat)) : Array (List R) :=
-    (ops.zip regs).foldl (fun hints (op, r) => match op with
-      | .loc x => hints.modify x (· ++ [r])
-      | .imm _ => hints) hints
-  fn.code.foldl (fun hints instr => match instr with
-    | .call sym args dsts _ =>
-      hint (hint hints (conv.argRegs (fn.hiddenCalls.contains sym)) args) conv.results
-        (dsts.map .loc)
-    | .ret vals => if fn.hiddenResult then hints else hint hints conv.results vals
-    | _ => hints) (Array.replicate slots [])
+    (ops.zip regs).foldl
+      (fun hints (op, r) =>
+        match op with
+        | .loc x => hints.modify x (· ++ [r])
+        | .imm _ => hints)
+      hints
+  fn.code.foldl
+    (fun hints instr =>
+      match instr with
+      | .call sym args dsts _ =>
+        hint (hint hints (conv.argRegs (fn.hiddenCalls.contains sym)) args) conv.results
+          (dsts.map .loc)
+      | .ret vals => if fn.hiddenResult then hints else hint hints conv.results vals
+      | _ => hints)
+    (Array.replicate slots [])
 
 /-- The depth of loops around each instruction, where a loop runs from a label to a jump back to
 it. -/
 def loopDepth (code : List (Instr Nat)) : Array Nat :=
   -- how many loops start at and end before each index
-  let (starts, ends) := code.zipIdx.foldl (fun (starts, ends) (instr, pc) =>
-    (successors code pc instr).foldl (fun (starts, ends) q =>
-      if q ≤ pc then (starts.modify q (· + 1), ends.modify (pc + 1) (· + 1)) else (starts, ends))
-      (starts, ends)) (Array.replicate (code.length + 1) 0, Array.replicate (code.length + 1) 0)
-  let (_, depths) := (List.range code.length).foldl (fun (depth, depths) pc =>
-    let depth : Nat := depth + starts.getD pc 0 - ends.getD pc 0
-    (depth, depths.push depth)) ((0 : Nat), (#[] : Array Nat))
+  let (starts, ends) :=
+    code.zipIdx.foldl
+      (fun (starts, ends) (instr, pc) =>
+        (successors code pc instr).foldl
+          (fun (starts, ends) q =>
+            if q ≤ pc then (starts.modify q (· + 1), ends.modify (pc + 1) (· + 1))
+            else (starts, ends))
+          (starts, ends))
+      (Array.replicate (code.length + 1) 0, Array.replicate (code.length + 1) 0)
+  let (_, depths) :=
+    (List.range code.length).foldl
+      (fun (depth, depths) pc =>
+        let depth : Nat := depth + starts.getD pc 0 - ends.getD pc 0
+        (depth, depths.push depth))
+      ((0 : Nat), (#[] : Array Nat))
   depths
 
 /-- The weight of each slot's uses and definitions, eight times as much for each loop around
 them up to three. -/
 def useWeights (code : List (Instr Nat)) (slots : Nat) : Array Nat :=
   let depth : Array Nat := loopDepth code
-  code.zipIdx.foldl (fun weights (instr, pc) =>
-    let weight : Nat := 8 ^ min 3 (depth.getD pc 0)
-    (usesOf instr ++ defsOf instr).foldl (fun weights x => weights.modify x (· + weight)) weights)
+  code.zipIdx.foldl
+    (fun weights (instr, pc) =>
+      let weight : Nat := 8 ^ min 3 (depth.getD pc 0)
+      (usesOf instr ++ defsOf instr).foldl (fun weights x => weights.modify x (· + weight)) weights)
     (Array.replicate slots 0)
 
 /-- The order in which to colour the slots when the first colouring spills: by weight of uses per
 instruction live across, the highest first. -/
 def priorityOrder (weights : Array Nat) (live : List (List Nat)) (slots : Nat) : List Nat :=
-  let spans : Array Nat := live.foldl (fun spans xs => xs.foldl (fun spans x =>
-    spans.modify x (· + 1)) spans) (Array.replicate slots 0)
+  let spans : Array Nat :=
+    live.foldl (fun spans xs => xs.foldl (fun spans x => spans.modify x (· + 1)) spans)
+      (Array.replicate slots 0)
   let priority : Nat → Nat := fun x => weights.getD x 0 * 1024 / (spans.getD x 0 + 1)
   (List.range slots).mergeSort fun a b => priority a ≥ priority b
 
@@ -147,30 +169,39 @@ def colour (conv : RegConv R) (fn : Fn Nat) (graph : Interference) (fixed : Arra
   let isReg : Loc R → Bool := fun
     | .reg r => conv.allocatable.contains r
     | .stack _ => false
-  let locs : Array (Option (Loc R)) := order.foldl (fun locs slot =>
-    let coloured : List Nat → List (Loc R) := fun slots => slots.filterMap fun n => locs.getD n none
-    let taken : List (Loc R) := coloured (graph.neighbours.getD slot [])
-    let allowed : Loc R → Bool := fun loc =>
-      !taken.contains loc && (!graph.acrossCall.getD slot false || conv.keptByCalls loc)
-    let paramHint : List (Loc R) :=
-      match fn.params.idxOf? slot with
-      | some i => ((conv.argRegs fn.hiddenResult)[i]?.map Loc.reg).toList
-      | none => []
-    let candidates : List (Loc R) :=
-      paramHint ++ (coloured (graph.moveHints.getD slot [])).filter isReg ++
-        ((fixed.getD slot []).map Loc.reg).filter isReg ++
-        (coloured (graph.opHints.getD slot [])).filter isReg ++ conv.allocatable.map Loc.reg
-    let loc : Loc R := match (if spilled.getD slot false then none else candidates.find? allowed) with
-      | some loc => loc
-      | none => .stack (freeStackSlot taken (taken.length + 1) 0)
-    locs.set! slot (some loc)) (Array.replicate graph.slots none)
+  let locs : Array (Option (Loc R)) :=
+    order.foldl
+      (fun locs slot =>
+        let coloured : List Nat → List (Loc R) := fun slots =>
+          slots.filterMap fun n => locs.getD n none
+        let taken : List (Loc R) := coloured (graph.neighbours.getD slot [])
+        let allowed : Loc R → Bool := fun loc =>
+          !taken.contains loc && (!graph.acrossCall.getD slot false || conv.keptByCalls loc)
+        let paramHint : List (Loc R) :=
+          match fn.params.idxOf? slot with
+          | some i => ((conv.argRegs fn.hiddenResult)[i]?.map Loc.reg).toList
+          | none => []
+        let candidates : List (Loc R) :=
+          paramHint ++ (coloured (graph.moveHints.getD slot [])).filter isReg ++
+            ((fixed.getD slot []).map Loc.reg).filter isReg ++
+            (coloured (graph.opHints.getD slot [])).filter isReg ++
+            conv.allocatable.map Loc.reg
+        let loc : Loc R :=
+          match (if spilled.getD slot false then none else candidates.find? allowed) with
+          | some loc => loc
+          | none => .stack (freeStackSlot taken (taken.length + 1) 0)
+        locs.set! slot (some loc))
+      (Array.replicate graph.slots none)
   locs.toList.map (·.getD (.stack 0))
 
 /-- The weight of the uses of the slots a colouring puts on the stack. -/
 def spillWeight (weights : Array Nat) (locs : List (Loc R)) : Nat :=
-  locs.zipIdx.foldl (fun total (loc, x) => match loc with
-    | .stack _ => total + weights.getD x 0
-    | .reg _ => total) 0
+  locs.zipIdx.foldl
+    (fun total (loc, x) =>
+      match loc with
+      | .stack _ => total + weights.getD x 0
+      | .reg _ => total)
+    0
 
 /-- The location of each slot: the colouring in the order of the slots, or, when that spills, the
 one that spills the slots a colouring by priority spills, whichever spills less weight. -/
@@ -180,21 +211,33 @@ def chooseLocs (conv : RegConv R) (fn : Fn Nat) (live : List (List Nat)) : List 
   let inOrder : List Nat := List.range graph.slots
   let noSpills : Array Bool := Array.replicate graph.slots false
   let first : List (Loc R) := colour conv fn graph fixed inOrder noSpills
-  if first.all (fun | .reg _ => true | .stack _ => false) then first
+  if
+      first.all
+        (fun
+          | .reg _ => true
+          | .stack _ => false) then
+    first
   else
     let weights : Array Nat := useWeights fn.code graph.slots
     let byPriority : List (Loc R) :=
       colour conv fn graph fixed (priorityOrder weights live graph.slots) noSpills
-    let spilled : Array Bool := byPriority.toArray.map fun | .stack _ => true | .reg _ => false
-    let second : List (Loc R) := colour conv fn graph fixed
-      (inOrder.filter (!spilled.getD · false) ++ inOrder.filter (spilled.getD · false)) spilled
+    let spilled : Array Bool :=
+      byPriority.toArray.map fun
+        | .stack _ => true
+        | .reg _ => false
+    let second : List (Loc R) :=
+      colour conv fn graph fixed
+        (inOrder.filter (!spilled.getD · false) ++ inOrder.filter (spilled.getD · false)) spilled
     if spillWeight weights second < spillWeight weights first then second else first
 
 /-- The number of stack slots a list of locations uses. -/
 def stackSlotsOf (locs : List (Loc R)) : Nat :=
-  locs.foldl (fun acc loc => match loc with
-    | .stack n => max acc (n + 1)
-    | .reg _ => acc) 0
+  locs.foldl
+    (fun acc loc =>
+      match loc with
+      | .stack n => max acc (n + 1)
+      | .reg _ => acc)
+    0
 
 /-- Whether an instruction only defines a slot that `out` does not hold. -/
 def deadDef (instr : Instr Nat) (out : List Nat) : Bool :=
@@ -216,9 +259,10 @@ def allocate (conv : RegConv R) (fn : Fn Nat) [Inhabited R] : Allocation (Loc R)
   let live : List (List Nat) := liveness (withoutDead fn.code (liveness fn.code))
   let locs : List (Loc R) := chooseLocs conv fn live
   let loc : Nat → Loc R := fun slot => locs.getD slot default
-  let code : List (Option (Instr (Loc R))) := fn.code.zipIdx.map fun (instr, pc) =>
-    if droppable loc instr (liveAfter fn.code live pc instr) then none
-    else some (renameInstr loc instr)
+  let code : List (Option (Instr (Loc R))) :=
+    fn.code.zipIdx.map fun (instr, pc) =>
+      if droppable loc instr (liveAfter fn.code live pc instr) then none
+      else some (renameInstr loc instr)
   { locs, code, live, stackSlots := stackSlotsOf locs }
 
 end Millipede.Backend

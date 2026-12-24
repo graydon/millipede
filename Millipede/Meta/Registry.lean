@@ -129,14 +129,16 @@ structure FnDecl where
 
 /-- Whether the function calls an extern, directly or through its callees; such a function has
 no normal form unless it states a trace contract, because its meaning depends on the world. -/
-def FnDecl.effectful (info : FnDecl) : Bool := !info.effects.isEmpty
+def FnDecl.effectful (info : FnDecl) : Bool :=
+  !info.effects.isEmpty
 
 /-- The parameters as a caller writes them, the capabilities among them. -/
 def FnDecl.surfaceParams (info : FnDecl) : List (Name × MTy) :=
   info.caps.params.foldl (fun ps (k, x, ty) => ps.insertIdx k (x, ty)) info.params
 
 /-- The result as a caller sees it, which may be a capability. -/
-def FnDecl.surfaceResult (info : FnDecl) : MTy := info.caps.result.getD info.result
+def FnDecl.surfaceResult (info : FnDecl) : MTy :=
+  info.caps.result.getD info.result
 
 /-- An argument of an instance as the checks see it. -/
 inductive MArg where
@@ -197,45 +199,45 @@ of a private function, is exported only to a file that sees the module's private
 no part of the module's public part, which an importer reads and Lake hashes. -/
 def registerOwnedExtension {α σ : Type} [Inhabited σ]
     (descr : SimplePersistentEnvExtensionDescr α σ) (owns : Environment → Name → α → Bool)
-    (hidden : α → Bool := fun _ => false) :
-    IO (SimplePersistentEnvExtension α σ) :=
-  registerPersistentEnvExtension {
-    name := descr.name
-    mkInitial := pure ([], descr.addImportedFn #[])
-    addImportedFn := fun mods => do
-      let env := (← read).env
-      let names := env.header.moduleNames
-      let owned := mods.zipIdx.foldl (init := descr.addImportedFn #[]) fun s (es, i) =>
-        es.foldl (init := s) fun s e => if owns env names[i]! e then descr.addEntryFn s e else s
-      pure ([], owned)
-    addEntryFn := fun (entries, s) e => (e :: entries, descr.addEntryFn s e)
-    exportEntriesFnEx := fun env s => match descr.exportEntriesFnEx? with
-      | some fn => fn env s.2 s.1.reverse
-      | none =>
-        let all := s.1.reverse.toArray
-        let shown := all.filter (!hidden ·)
-        { exported := shown, server := shown, «private» := all }
-    asyncMode := descr.asyncMode
-  }
+    (hidden : α → Bool := fun _ => false) : IO (SimplePersistentEnvExtension α σ) :=
+  registerPersistentEnvExtension
+    { name := descr.name
+      mkInitial := pure ([], descr.addImportedFn #[])
+      addImportedFn := fun mods => do
+        let env := (← read).env
+        let names := env.header.moduleNames
+        let owned :=
+          mods.zipIdx.foldl (init := descr.addImportedFn #[]) fun s (es, i) =>
+            es.foldl (init := s) fun s e => if owns env names[i]! e then descr.addEntryFn s e else s
+        pure ([], owned)
+      addEntryFn := fun (entries, s) e => (e :: entries, descr.addEntryFn s e)
+      exportEntriesFnEx := fun env s =>
+        match descr.exportEntriesFnEx? with
+        | some fn => fn env s.2 s.1.reverse
+        | none =>
+          let all := s.1.reverse.toArray
+          let shown := all.filter (!hidden ·)
+          { exported := shown, server := shown, «private» := all }
+      asyncMode := descr.asyncMode }
 
 /-- The extension of declaration records, of this module's functions and of every imported
 module's. A record of a function other than an extern is under the function's own symbol. -/
 initialize declExt : SimplePersistentEnvExtension FnDecl (NameMap FnDecl) ←
-  registerOwnedExtension {
-    addEntryFn := fun m info => m.insert info.name info
-    addImportedFn := fun _ => {}
-  } (fun env m info =>
-    definedIn env m (info.name ++ `sig) && (info.extern?.isSome || info.sym == toString info.name))
-    (isPrivateName ·.name)
+  registerOwnedExtension
+      { addEntryFn := fun m info => m.insert info.name info
+        addImportedFn := fun _ => {} }
+      (fun env m info =>
+        definedIn env m (info.name ++ `sig) &&
+          (info.extern?.isSome || info.sym == toString info.name))
+      (isPrivateName ·.name)
 
 /-- The extension of local records, of the current module's functions only. It exports nothing,
 so no importer sees a body through it. -/
 initialize localExt : SimplePersistentEnvExtension LocalFn (NameMap LocalFn) ←
-  registerSimplePersistentEnvExtension {
-    addEntryFn := fun m info => m.insert info.name info
-    addImportedFn := fun _ => {}
-    exportEntriesFnEx? := some fun _ _ _ => .uniform #[]
-  }
+  registerSimplePersistentEnvExtension
+      { addEntryFn := fun m info => m.insert info.name info
+        addImportedFn := fun _ => {}
+        exportEntriesFnEx? := some fun _ _ _ => .uniform #[] }
 
 /-- The extension of contract records: each theorem that `mp def` or `mp prove` made of a
 function, `f.spec`, `f.safe`, `f.contract`, `f.denote_eq` or `f.cost_le`, with the function. It is
@@ -243,11 +245,11 @@ published, so an importer knows which theorems about a function are its contract
 any other way is not recorded, whatever its name, and no proof of a Millipede function may use
 it. -/
 initialize contractExt : SimplePersistentEnvExtension (Name × Name) (NameMap Name) ←
-  registerOwnedExtension {
-    addEntryFn := fun m (thm, fn) => m.insert thm fn
-    addImportedFn := fun _ => {}
-  } (fun env m (thm, fn) => definedIn env m thm && definedIn env m (fn ++ `sig))
-    (isPrivateName ·.1)
+  registerOwnedExtension
+      { addEntryFn := fun m (thm, fn) => m.insert thm fn
+        addImportedFn := fun _ => {} }
+      (fun env m (thm, fn) => definedIn env m thm && definedIn env m (fn ++ `sig))
+      (isPrivateName ·.1)
 
 /-- Record the theorem `thm` as a contract theorem of the function `fn`. -/
 def recordContract (env : Environment) (thm fn : Name) : Environment :=
@@ -272,7 +274,8 @@ function's own: its symbol is its name, which the import of records checks again
 that defines the function. -/
 def findSym? (env : Environment) (sym : String) : Option FnDecl :=
   ((declExt.getState env).toList.find? fun (name, info) =>
-    info.extern?.isNone && info.sym == sym && toString name == sym).map (·.2)
+        info.extern?.isNone && info.sym == sym && toString name == sym).map
+    (·.2)
 
 /-- The record of the C function with symbol `sym` that an `mp extern c` declared, in this module
 or an import. -/
@@ -282,7 +285,8 @@ def findCSym? (env : Environment) (sym : String) : Option FnDecl :=
 
 /-- What Core calls for a function: an extern's C function or system call, or the function's
 symbol. -/
-def FnDecl.callee (info : FnDecl) : Callee := info.extern?.getD (.fn info.sym)
+def FnDecl.callee (info : FnDecl) : Callee :=
+  info.extern?.getD (.fn info.sym)
 
 /-- Add the records of a function of the current module. -/
 def addLocalFn (env : Environment) (info : LocalFn) : Environment :=
@@ -305,7 +309,8 @@ def coreNameIn (m : Name) (name : Name) : Name :=
   mkPrivateNameCore m (privateToUserName name ++ `core)
 
 /-- The name of the Core term `f.core` of the current module's function `f`. -/
-def coreName (env : Environment) (name : Name) : Name := coreNameIn env.mainModule name
+def coreName (env : Environment) (name : Name) : Name :=
+  coreNameIn env.mainModule name
 
 /-- The hygienic part of the name of the private definition that holds the body of `name` in the
 module `m`, which no source text can write. -/
@@ -319,7 +324,8 @@ def hiddenNameIn (m : Name) (name : Name) : Name :=
   mkPrivateNameCore m (name.getPrefix ++ hiddenShortIn m name)
 
 /-- The same in the current module. -/
-def hiddenName (env : Environment) (name : Name) : Name := hiddenNameIn env.mainModule name
+def hiddenName (env : Environment) (name : Name) : Name :=
+  hiddenNameIn env.mainModule name
 
 /-- The module that defines the function `name`: the one that defines `name.sig`, or the current
 one. -/

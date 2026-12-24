@@ -71,7 +71,8 @@ attribute [instance] LinkTarget.inhabited
 variable (L : LinkTarget)
 
 /-- The Core word width corresponding to `L.wordBits`. -/
-@[simp] def width (L : LinkTarget) : Core.Width :=
+@[simp]
+def width (L : LinkTarget) : Core.Width :=
   if L.wordBits = 32 then .w32 else .w64
 
 theorem width_bits (h : L.wordBits = 32 ∨ L.wordBits = 64) : L.width.bits = L.wordBits := by
@@ -91,12 +92,15 @@ abbrev toolchain : Toolchain where
   Reg := L.Reg
   allocate := run L.kit.conv L.wordBits
   optReport := optReport L.kit.conv L.wordBits
-  emit := emitModule L.textLayout fun fn => do L.assemble (← L.kit.select fn)
+  emit :=
+    emitModule L.textLayout fun fn => do
+      L.assemble (← L.kit.select fn)
   frameBytes fn := (L.frameOf fn).stackBytes
   objectFormat := .elf L.textLayout.machine
   os := Os.linux
   entryStub stub := do
-    if !L.rootFits stub then throw "the root is too large for the reactor's frame"
+    if !L.rootFits stub then
+      throw "the root is too large for the reactor's frame"
     let asm ← L.assemble (L.reactorInstrs stub)
     placeObject L.textLayout [("_start", asm)] [stub.init, stub.step]
   stubStack := L.stubStack
@@ -126,9 +130,11 @@ abbrev semanticsC (oracle : Oracle) (loaded : Loader.Loaded) (entries : List CEn
 /-- On the machine `env`, a step from a running state adds at most one event, the event of an
 extern call, which ends the process exactly when the step leaves it ended. -/
 def StepsAddEvent (env : L.Env) : Prop :=
-  ∀ state next, L.step env state = some next →
-    L.exitStatus state = none ∧ ∃ events, L.world next = L.world state ++ events ∧
-      StepEvents events (L.exitStatus next).isSome
+  ∀ state next,
+    L.step env state = some next →
+      L.exitStatus state = none ∧
+        ∃ events,
+          L.world next = L.world state ++ events ∧ StepEvents events (L.exitStatus next).isSome
 
 /-- The machine model of a Linux target. -/
 def machineModel : MachineModel where
@@ -137,7 +143,8 @@ def machineModel : MachineModel where
   stackPointer _ _ state := ((L.regs state L.sp).map BitVec.toNat).getD 0
 
 /-- The target of a Linux target's headline theorem. -/
-def target : Target := { toolchain := L.toolchain, machine := L.machineModel }
+def target : Target :=
+  { toolchain := L.toolchain, machine := L.machineModel }
 
 /-- What the composition needs a Linux target to prove, beyond its data. This is proof-only
 evidence about the target's machine, assembler and loader, and none of it is about the passes
@@ -149,8 +156,9 @@ structure Facts : Prop where
   from the target's laws -/
   selectWithin : L.SelectCorrectWithin
   /-- the number of instructions `codeLength` counts is at least the length of the selected code -/
-  codeLength_ge : ∀ fn count instrs, L.codeLength fn = .ok count → L.kit.select fn = .ok instrs →
-    instrs.length ≤ count
+  codeLength_ge :
+    ∀ fn count instrs,
+      L.codeLength fn = .ok count → L.kit.select fn = .ok instrs → instrs.length ≤ count
   /-- a call leaves at most the 16 bytes of a frame record on the stack -/
   retBytes_le : L.retBytes ≤ 16
   /-- an ended process takes no step -/
@@ -158,42 +166,57 @@ structure Facts : Prop where
   /-- on the machine a program is loaded into, a step from a running state adds at most one event,
   the event of a system call, which ends the process exactly when Linux's `exit` or `exit_group`
   does -/
-  stepEvents : ∀ oracle loaded state next, L.step (L.loadEnv oracle loaded) state = some next →
-    L.exitStatus state = none ∧ ∃ events, L.world next = L.world state ++ events ∧
-      StepEvents events (L.exitStatus next).isSome
+  stepEvents :
+    ∀ oracle loaded state next,
+      L.step (L.loadEnv oracle loaded) state = some next →
+        L.exitStatus state = none ∧
+          ∃ events,
+            L.world next = L.world state ++ events ∧ StepEvents events (L.exitStatus next).isSome
   /-- a run of the machine keeps the code placed in memory, because a step writes only what may be
   written and keeps the accessible regions -/
-  codeKept : ∀ env steps state next code, L.stepN env steps state = some next →
-    L.CodeIn env (L.mem state) code → L.CodeIn env (L.mem next) code
+  codeKept :
+    ∀ env steps state next code,
+      L.stepN env steps state = some next →
+        L.CodeIn env (L.mem state) code → L.CodeIn env (L.mem next) code
   /-- a loaded program's machine runs against its oracle and the system calls of Linux, fetches
   from the executable regions of the loaded state, and has no entry of a C function -/
   loadEnv_oracle : ∀ oracle loaded, L.oracle (L.loadEnv oracle loaded) = oracle
   loadEnv_syscalls : ∀ oracle loaded, L.syscalls (L.loadEnv oracle loaded) = SyscallSpec.linux
-  loadEnv_executable : ∀ oracle loaded addr count,
-    L.executable (L.loadEnv oracle loaded) addr count =
-      (List.range count).all fun i => loaded.executableRegions.any (·.contains (addr + i))
+  loadEnv_executable :
+    ∀ oracle loaded addr count,
+      L.executable (L.loadEnv oracle loaded) addr count =
+        (List.range count).all fun i => loaded.executableRegions.any (·.contains (addr + i))
   loadEnv_noC : ∀ oracle loaded addr, L.cCall (L.loadEnv oracle loaded) addr = none
   /-- placing no entry of a C function in a loaded program's machine leaves it as it is -/
   withC_nil : ∀ oracle loaded, L.withC (L.loadEnv oracle loaded) [] = L.loadEnv oracle loaded
   /-- the call of a C entry only appends events to the world and keeps the accessible regions -/
-  cCall_appends : ∀ env addr meaning, L.cCall env addr = some meaning →
-    ∀ world args mem outcome, meaning world args mem = some outcome → world <+: outcome.world
-  cCall_keepsRegions : ∀ env addr meaning, L.cCall env addr = some meaning →
-    ∀ world args mem outcome, meaning world args mem = some outcome →
-      outcome.mem.regions = mem.regions
+  cCall_appends :
+    ∀ env addr meaning,
+      L.cCall env addr = some meaning →
+        ∀ world args mem outcome, meaning world args mem = some outcome → world <+: outcome.world
+  cCall_keepsRegions :
+    ∀ env addr meaning,
+      L.cCall env addr = some meaning →
+        ∀ world args mem outcome,
+          meaning world args mem = some outcome → outcome.mem.regions = mem.regions
   /-- a C entry made for a signature returns through a hidden pointer exactly when the signature's
   result does -/
-  cHidden_made : ∀ env addr sym sig, L.cMade env addr sym sig →
-    L.cHiddenAt env addr = Lower.Convention.hiddenOf L.width sig
+  cHidden_made :
+    ∀ env addr sym sig,
+      L.cMade env addr sym sig → L.cHiddenAt env addr = Lower.Convention.hiddenOf L.width sig
   /-- the first instruction of an assembled function is at its first byte -/
   offset_zero : ∀ instrs asm, L.assemble instrs = .ok asm → asm.offsets.getD 0 0 = 0
   /-- the relocations of assembled code patch fields inside the code, and none is absolute, so
   the field of each is the same wherever the loader puts the image -/
-  relocs : ∀ instrs asm, L.assemble instrs = .ok asm → ∀ reloc ∈ asm.relocs,
-    reloc.kind ≠ .abs64 ∧ reloc.offset + Linker.fieldWidth reloc.kind ≤ asm.bytes.length
+  relocs :
+    ∀ instrs asm,
+      L.assemble instrs = .ok asm →
+        ∀ reloc ∈ asm.relocs,
+          reloc.kind ≠ .abs64 ∧ reloc.offset + Linker.fieldWidth reloc.kind ≤ asm.bytes.length
   /-- the target's patch of assembled code is the linker's -/
-  patch_eq : ∀ instrs asm placement, L.assemble instrs = .ok asm →
-    L.patch placement asm = patchedBytes placement asm
+  patch_eq :
+    ∀ instrs asm placement,
+      L.assemble instrs = .ok asm → L.patch placement asm = patchedBytes placement asm
   /-- functions are placed at multiples of a positive alignment -/
   fnAlign_pos : 0 < L.textLayout.fnAlign
   /-- the alignment of functions divides the page size, so a function's address in a loaded image

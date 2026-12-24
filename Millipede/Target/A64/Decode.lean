@@ -16,39 +16,64 @@ namespace Millipede.A64
 open Millipede.Backend (readWord)
 
 /-- The register with a five-bit field where the form reads 31 as `sp`. -/
-def Reg.ofSp (field : BitVec 5) : Reg := Reg.ofNum field.toNat
+def Reg.ofSp (field : BitVec 5) : Reg :=
+  Reg.ofNum field.toNat
 
 /-- The register with a five-bit field where the form reads 31 as `xzr`, which no `Reg` is. -/
 def Reg.ofGp (field : BitVec 5) : Option Reg :=
   if field.toNat = 31 then none else some (Reg.ofNum field.toNat)
 
 /-- The five-bit field at bit `pos` of a word. -/
-def field5 (word : BitVec 32) (pos : Nat) : BitVec 5 := word.extractLsb' pos 5
+def field5 (word : BitVec 32) (pos : Nat) : BitVec 5 :=
+  word.extractLsb' pos 5
 
 /-- The `rd` field. -/
-def rdOf (word : BitVec 32) : BitVec 5 := field5 word 0
+def rdOf (word : BitVec 32) : BitVec 5 :=
+  field5 word 0
+
 /-- The `rn` field. -/
-def rnOf (word : BitVec 32) : BitVec 5 := field5 word 5
+def rnOf (word : BitVec 32) : BitVec 5 :=
+  field5 word 5
+
 /-- The `ra` field. -/
-def raOf (word : BitVec 32) : BitVec 5 := field5 word 10
+def raOf (word : BitVec 32) : BitVec 5 :=
+  field5 word 10
+
 /-- The `rm` field. -/
-def rmOf (word : BitVec 32) : BitVec 5 := field5 word 16
+def rmOf (word : BitVec 32) : BitVec 5 :=
+  field5 word 16
+
 /-- The shift bit `S` at bit 12. -/
-def sOf (word : BitVec 32) : BitVec 1 := word.extractLsb' 12 1
+def sOf (word : BitVec 32) : BitVec 1 :=
+  word.extractLsb' 12 1
+
 /-- The 12-bit immediate at bit 10. -/
-def imm12Of (word : BitVec 32) : BitVec 12 := word.extractLsb' 10 12
+def imm12Of (word : BitVec 32) : BitVec 12 :=
+  word.extractLsb' 10 12
+
 /-- The 16-bit immediate at bit 5. -/
-def imm16Of (word : BitVec 32) : BitVec 16 := word.extractLsb' 5 16
+def imm16Of (word : BitVec 32) : BitVec 16 :=
+  word.extractLsb' 5 16
+
 /-- The 2-bit shift at bit 21. -/
-def hwOf (word : BitVec 32) : BitVec 2 := word.extractLsb' 21 2
+def hwOf (word : BitVec 32) : BitVec 2 :=
+  word.extractLsb' 21 2
+
 /-- The condition at bit 12. -/
-def csetCondOf (word : BitVec 32) : BitVec 4 := word.extractLsb' 12 4
+def csetCondOf (word : BitVec 32) : BitVec 4 :=
+  word.extractLsb' 12 4
+
 /-- The 26-bit word offset at bit 0. -/
-def imm26Of (word : BitVec 32) : BitVec 26 := word.extractLsb' 0 26
+def imm26Of (word : BitVec 32) : BitVec 26 :=
+  word.extractLsb' 0 26
+
 /-- The condition at bit 0. -/
-def bcondCondOf (word : BitVec 32) : BitVec 4 := word.extractLsb' 0 4
+def bcondCondOf (word : BitVec 32) : BitVec 4 :=
+  word.extractLsb' 0 4
+
 /-- The 19-bit word offset at bit 5. -/
-def imm19Of (word : BitVec 32) : BitVec 19 := word.extractLsb' 5 19
+def imm19Of (word : BitVec 32) : BitVec 19 :=
+  word.extractLsb' 5 19
 
 /-- The condition that a `cset` word tests, whose field holds the inverted condition. -/
 def csetCond (field : BitVec 4) : Option Cond :=
@@ -58,38 +83,52 @@ def csetCond (field : BitVec 4) : Option Cond :=
 def Form.read (form : Form) (word : BitVec 32) : Option MachInstr :=
   match form with
   | .reg op => do
-    pure (.plain (.reg op (← Reg.ofGp (rdOf word)) (← Reg.ofGp (rnOf word))
-      (← Reg.ofGp (rmOf word))))
-  | .mvn => do pure (.plain (.mvn (← Reg.ofGp (rdOf word)) (← Reg.ofGp (rmOf word))))
+    pure
+        (.plain
+          (.reg op (← Reg.ofGp (rdOf word)) (← Reg.ofGp (rnOf word)) (← Reg.ofGp (rmOf word))))
+  | .mvn => do
+    pure (.plain (.mvn (← Reg.ofGp (rdOf word)) (← Reg.ofGp (rmOf word))))
   | .msub => do
-    pure (.plain (.msub (← Reg.ofGp (rdOf word)) (← Reg.ofGp (rnOf word))
-      (← Reg.ofGp (rmOf word)) (← Reg.ofGp (raOf word))))
-  | .addImm => some (.plain (.addImm (Reg.ofSp (rdOf word)) (Reg.ofSp (rnOf word))
-      (imm12Of word).toNat))
-  | .subImm => some (.plain (.subImm (Reg.ofSp (rdOf word)) (Reg.ofSp (rnOf word))
-      (imm12Of word).toNat))
-  | .cmp => do pure (.plain (.cmp (← Reg.ofGp (rnOf word)) (← Reg.ofGp (rmOf word))))
+    pure
+        (.plain
+          (.msub (← Reg.ofGp (rdOf word)) (← Reg.ofGp (rnOf word)) (← Reg.ofGp (rmOf word))
+            (← Reg.ofGp (raOf word))))
+  | .addImm =>
+    some (.plain (.addImm (Reg.ofSp (rdOf word)) (Reg.ofSp (rnOf word)) (imm12Of word).toNat))
+  | .subImm =>
+    some (.plain (.subImm (Reg.ofSp (rdOf word)) (Reg.ofSp (rnOf word)) (imm12Of word).toNat))
+  | .cmp => do
+    pure (.plain (.cmp (← Reg.ofGp (rnOf word)) (← Reg.ofGp (rmOf word))))
   | .cmpImm => some (.plain (.cmpImm (Reg.ofSp (rnOf word)) (imm12Of word).toNat))
   | .movz => do
     pure (.plain (.movz (← Reg.ofGp (rdOf word)) (imm16Of word).toNat (hwOf word).toNat))
   | .movk => do
     pure (.plain (.movk (← Reg.ofGp (rdOf word)) (imm16Of word).toNat (hwOf word).toNat))
-  | .cset => do pure (.plain (.cset (← Reg.ofGp (rdOf word)) (← csetCond (csetCondOf word))))
+  | .cset => do
+    pure (.plain (.cset (← Reg.ofGp (rdOf word)) (← csetCond (csetCondOf word))))
   | .ldr width => do
-    pure (.plain (.ldr width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word))
-      ((imm12Of word).toNat * width.bytes)))
+    pure
+        (.plain
+          (.ldr width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word))
+            ((imm12Of word).toNat * width.bytes)))
   | .str width => do
-    pure (.plain (.str width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word))
-      ((imm12Of word).toNat * width.bytes)))
+    pure
+        (.plain
+          (.str width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word))
+            ((imm12Of word).toNat * width.bytes)))
   | .ldrIdx width => do
-    pure (.plain (.ldrIdx width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word))
-      (← Reg.ofGp (rmOf word)) ((sOf word) == 1)))
+    pure
+        (.plain
+          (.ldrIdx width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word)) (← Reg.ofGp (rmOf word))
+            ((sOf word) == 1)))
   | .strIdx width => do
-    pure (.plain (.strIdx width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word))
-      (← Reg.ofGp (rmOf word)) ((sOf word) == 1)))
+    pure
+        (.plain
+          (.strIdx width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word)) (← Reg.ofGp (rmOf word))
+            ((sOf word) == 1)))
   | .b => some (.bRel (4 * (imm26Of word).toInt))
-  | .bcond => do pure (.bcondRel (← Cond.ofCode (bcondCondOf word).toNat) (4 * (imm19Of
-    word).toInt))
+  | .bcond => do
+    pure (.bcondRel (← Cond.ofCode (bcondCondOf word).toNat) (4 * (imm19Of word).toInt))
   | .bl => some (.blRel (4 * (imm26Of word).toInt))
   | .ret => some (.plain .ret)
   | .svc => some (.plain .svc)

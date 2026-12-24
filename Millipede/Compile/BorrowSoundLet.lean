@@ -28,11 +28,13 @@ structure Scoped (g : Ghost) (e body : Exp) (p : Pushed) (targets : List Target)
   /-- the borrow checker accepts the term -/
   borrowed : borrowExp g.borrowCtx g.loans g.liveAfter e = .ok targets
   /-- the places of the body's value that `Borrow.escape` keeps are among the term's -/
-  escapes : ∀ tV, borrowExp (g.pushed p).borrowCtx (g.pushed p).loans g.liveAfter body = .ok tV →
-    ∃ what t, escape g.ctx.vars.length p.ty what tV = .ok t ∧ ∀ x ∈ t, x ∈ targets
+  escapes :
+    ∀ tV,
+      borrowExp (g.pushed p).borrowCtx (g.pushed p).loans g.liveAfter body = .ok tV →
+        ∃ what t, escape g.ctx.vars.length p.ty what tV = .ok t ∧ ∀ x ∈ t, x ∈ targets
   /-- the term has the type of the body's value -/
-  typed : ∀ ty, Check.typeOf (g.pushed p).ctx body = .ok (some ty) →
-    Check.typeOf g.ctx e = .ok (some ty)
+  typed :
+    ∀ ty, Check.typeOf (g.pushed p).ctx body = .ok (some ty) → Check.typeOf g.ctx e = .ok (some ty)
 
 /-- The outcome of the body of a term that binds a variable keeps the invariant for the term
 once the variable is popped: a value is pushed in place of the variable by `Ghost.Inv.drop`,
@@ -48,33 +50,42 @@ theorem Scoped.post {g : Ghost} {e body : Exp} {p : Pushed} {targets : List Targ
     refine post_normal.mpr ⟨tyw, targets, hs.typed tyw htyw, hs.borrowed, ?_⟩
     have hlen : st.cells.length + 1 = g.base + (g.ctx.vars.length + 2) := hinv.len
     cases hc : st.cells with
-    | nil => simp [hc] at hlen; omega
+    | nil =>
+      simp [hc] at hlen; omega
     | cons u _ =>
       rw [State.eq_push_pop hc] at hinv
-      exact Ghost.Inv.drop (d := ⟨st.pop, { p with v := u }, ⟨tyw, .local, tW, w⟩, targets⟩)
-        ⟨Ghost.Inv.congr hinv rfl rfl rfl, hscope, hs.escapes tW hW, fun x hx => Nat.le_trans
-          (borrowExp_le e (fun l hl => (hs.scope l hl).2) hs.borrowed x hx) (Nat.sub_le _ _)⟩
-  | brk | cont | ret _ =>
+      exact
+        Ghost.Inv.drop (d := ⟨st.pop, { p with v := u }, ⟨tyw, .local, tW, w⟩, targets⟩)
+          ⟨Ghost.Inv.congr hinv rfl rfl rfl, hscope, hs.escapes tW hW, fun x hx =>
+            Nat.le_trans (borrowExp_le e (fun l hl => (hs.scope l hl).2) hs.borrowed x hx)
+              (Nat.sub_le _ _)⟩
+  | brk
+  | cont
+  | ret _ =>
     rw [post_exit (by simp)] at h; rw [post_exit (by simp [Outcome.pop])]
     have hinv := Ghost.inv_iff.mp h; have hlen := hinv.len
     cases hc : st.cells with
     | nil => simp [hc, Ghost.pushed, Ghost.pushVar, Check.Ctx.push] at hlen
     | cons _ _ =>
-      rw [State.eq_push_pop hc] at hinv; exact Ghost.inv_iff.mpr (Ghost.inv_pop (by simp) hscope hinv)
+      rw [State.eq_push_pop hc] at hinv;
+      exact Ghost.inv_iff.mpr (Ghost.inv_pop (by simp) hscope hinv)
 
 /-! ## `let` -/
 
 theorem typeOf_letIn {c : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Option Ty}
     (h : Check.typeOf c (.letIn ty bound body) = .ok t) :
-    ∃ tb, Check.typeOf c bound = .ok tb ∧
-      ∀ tyb, tb = some tyb → tyb = ty ∧ Check.typeOf (c.push ty .local) body = .ok t := by
+    ∃ tb,
+      Check.typeOf c bound = .ok tb ∧
+        ∀ tyb, tb = some tyb → tyb = ty ∧ Check.typeOf (c.push ty .local) body = .ok t := by
   simp only [Check.typeOf] at h; split at h
   · split at h <;> obtain ⟨tb, htb, h⟩ := bind_eq_ok h
     · exact absurd htb throw_ne_ok
     refine ⟨tb, htb, fun tyb htyb => ?_⟩; subst htyb; simp only at h; split at h
     · exact ⟨eq_of_beq ‹_›, h⟩
     · exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok
-  · first | exact absurd h throw_ne_ok | exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok
+  · first
+    | exact absurd h throw_ne_ok
+    | exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok
 
 /-- A `let` keeps the invariant when its bound term and its body do: the bound term runs with
 the body's variables live after it, its value is pushed as the new variable with the places it
@@ -87,35 +98,61 @@ theorem letIn_keeps (ctx : Ctx) (ty : Ty) (bound body : Exp) (hkb : Keeps ctx bo
   obtain ⟨tb, htb, hbody⟩ := typeOf_letIn ht
   have hb' := hb; simp only [borrowExp] at hb'
   obtain ⟨tB, hB, hb'⟩ := bind_eq_ok hb'; obtain ⟨tV, hV, hesc⟩ := bind_eq_ok hb'
-  rw [usedLevels_congr body (c := g.borrowCtx.push ty .local) (c' := g.ctx.push ty .local) rfl] at hB
+  rw [usedLevels_congr body (c := g.borrowCtx.push ty .local) (c' := g.ctx.push ty .local)
+      rfl] at hB
   let gb : Ghost := { g with liveAfter := g.liveAfter ++ usedLevels (g.ctx.push ty .local) body }
-  obtain ⟨hvisB, hpostB⟩ := hkb gb st.tick (fun s hs => hcalls s (by simp [Exp.callees, hs]))
-    (good_iff.mpr ⟨(hgood.inv.tick.mono fun _ hx => by
-        simp only [gb, usedLevels, List.mem_append] at hx ⊢
-        rcases hx with (hx | hx) | hx <;> simp [hx]).withLive _, ⟨tb, htb⟩, ⟨tB, hB⟩⟩)
-  have hstart : ∀ v st', bound.eval ctx st.tick = some ⟨.normal v, st'⟩ →
-      Check.typeOf (g.ctx.push ty .local) body = .ok t ∧
-      (∀ cv ∈ cvisits ctx (g.pushed ⟨ty, .local, tB, v⟩) body (st'.push v), cv.good = true) ∧
-        ∀ out, body.eval ctx (st'.push v) = some out → (g.pushed ⟨ty, .local, tB, v⟩).post body out = true := by
+  obtain ⟨hvisB, hpostB⟩ :=
+    hkb gb st.tick (fun s hs => hcalls s (by simp [Exp.callees, hs]))
+      (good_iff.mpr
+        ⟨(hgood.inv.tick.mono fun _ hx => by
+                simp only [gb, usedLevels, List.mem_append] at hx ⊢
+                rcases hx with (hx | hx) | hx <;> simp [hx]).withLive
+            _,
+          ⟨tb, htb⟩, ⟨tB, hB⟩⟩)
+  have hstart :
+    ∀ v st',
+      bound.eval ctx st.tick = some ⟨.normal v, st'⟩ →
+        Check.typeOf (g.ctx.push ty .local) body = .ok t ∧
+          (∀ cv ∈ cvisits ctx (g.pushed ⟨ty, .local, tB, v⟩) body (st'.push v), cv.good = true) ∧
+          ∀ out,
+            body.eval ctx (st'.push v) = some out →
+              (g.pushed ⟨ty, .local, tB, v⟩).post body out = true := by
     intro v st' hev; obtain ⟨tyb, tB', htyb, hB', hinv⟩ := post_normal.mp (hpostB _ hev)
     cases hB'.symm.trans hB; rw [htb] at htyb
-    obtain ⟨rfl, hbody'⟩ := hbody tyb (by cases htyb; rfl)
-    refine ⟨hbody', hkd _ _ (fun s hs => hcalls s (by simp [Exp.callees, hs]))
-      (good_iff.mpr ⟨Ghost.Inv.congr (hinv.mono fun _ hx => by
-        simp only [gb, List.mem_append, List.mem_singleton] at hx ⊢; exact .inl hx) rfl rfl rfl,
-        ⟨t, hbody'⟩, ⟨tV, hV⟩⟩)⟩
+    obtain ⟨rfl, hbody'⟩ :=
+      hbody tyb
+        (by
+          cases htyb; rfl)
+    refine
+      ⟨hbody',
+        hkd _ _ (fun s hs => hcalls s (by simp [Exp.callees, hs]))
+          (good_iff.mpr
+            ⟨Ghost.Inv.congr
+                (hinv.mono fun _ hx => by
+                  simp only [gb, List.mem_append, List.mem_singleton] at hx ⊢; exact .inl hx)
+                rfl rfl rfl,
+              ⟨t, hbody'⟩, ⟨tV, hV⟩⟩)⟩
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · rw [cvisits] at hcv
     simp only [hB, Except.toOption, Option.getD_some, List.mem_cons, List.mem_append] at hcv
     rcases hcv with (rfl | hcv) | hcv; exact good_iff.mpr hgood; exact hvisB cv hcv
-    split at hcv <;> first | cases hcv | exact (hstart _ _ ‹_›).2.1 cv hcv
+    split at hcv <;>
+      first
+      | cases hcv
+      | exact (hstart _ _ ‹_›).2.1 cv hcv
   · simp only [Exp.eval] at hout; split at hout
     · rename_i v st' hev; obtain ⟨o, hbev, rfl⟩ := Option.map_eq_some_iff.mp hout
-      refine Scoped.post (p := ⟨ty, .local, tB, v⟩) ⟨hgood.inv.scope, hb, fun tW hW => ?_,
-        fun tyw htyw => ht.trans ((hstart v st' hev).1.symm.trans htyw)⟩ ((hstart v st' hev).2.2 o hbev)
+      refine
+        Scoped.post (p := ⟨ty, .local, tB, v⟩)
+          ⟨hgood.inv.scope, hb, fun tW hW => ?_, fun tyw htyw =>
+            ht.trans ((hstart v st' hev).1.symm.trans htyw)⟩
+          ((hstart v st' hev).2.2 o hbev)
       cases hW.symm.trans hV; exact ⟨_, _, hesc, fun _ => id⟩
     · rename_i sig st' hne hev; cases hout; have := hpostB _ hev
-      rw [post_exit fun v h => hne v (by subst h; rfl)] at this ⊢
+      rw [post_exit fun v h =>
+          hne v
+            (by
+              subst h; rfl)] at this ⊢
       exact Ghost.inv_iff.mpr ((Ghost.inv_iff.mp this).mono fun _ hx => by simp [gb, hx]).ofWithLive
     · cases hout
 
@@ -125,20 +162,25 @@ theorem letIn_keeps (ctx : Ctx) (ty : Ty) (bound body : Exp) (hkb : Keeps ctx bo
 `match`'s when it finishes normally. -/
 theorem armsTy_at {c : Check.Ctx} :
     ∀ {payloads : TyList} {arms : ExpList} {k : Nat} {arm : Exp} {r : Option Ty},
-      Check.armsTy c payloads arms = .ok r → armAt arms k = some arm →
-      ∃ pty, payloads.get? k = some pty ∧ (∃ t, Check.typeOf (c.push pty .payload) arm = .ok t) ∧
-        ∀ ty, Check.typeOf (c.push pty .payload) arm = .ok (some ty) → r = some ty
+      Check.armsTy c payloads arms = .ok r →
+        armAt arms k = some arm →
+        ∃ pty,
+          payloads.get? k = some pty ∧
+            (∃ t, Check.typeOf (c.push pty .payload) arm = .ok t) ∧
+            ∀ ty, Check.typeOf (c.push pty .payload) arm = .ok (some ty) → r = some ty
   | .nil, _, _, _, _, h, _ => by cases ‹ExpList› <;> simp [Check.armsTy] at h
   | .cons _ _, .nil, _, _, _, _, hat => by cases hat
   | .cons t ts, .cons _ rest, 0, arm, r, h, hat => by
     cases hat; refine ⟨t, rfl, ?_⟩
-    cases rest <;> cases ts <;> simp only [Check.armsTy] at h <;> first
+    cases rest <;> cases ts <;> simp only [Check.armsTy] at h <;>
+      first
       | exact ⟨⟨r, h⟩, fun ty hty => Except.ok.inj (h.symm.trans hty)⟩
-      | (obtain ⟨t1, ht1, h⟩ := bind_eq_ok h; obtain ⟨_, _, h⟩ := bind_eq_ok h
-         exact ⟨⟨t1, ht1⟩, fun ty hty => (join_ok h).1 ty (Except.ok.inj (ht1.symm.trans hty))⟩)
+      | ( obtain ⟨t1, ht1, h⟩ := bind_eq_ok h; obtain ⟨_, _, h⟩ := bind_eq_ok h
+          exact ⟨⟨t1, ht1⟩, fun ty hty => (join_ok h).1 ty (Except.ok.inj (ht1.symm.trans hty))⟩)
   | .cons _ _, .cons _ rest, _ + 1, _, _, h, hat => by
     cases rest; · cases hat
-    simp only [Check.armsTy] at h; obtain ⟨_, _, h⟩ := bind_eq_ok h; obtain ⟨_, ht2, h⟩ := bind_eq_ok h
+    simp only [Check.armsTy] at h; obtain ⟨_, _, h⟩ := bind_eq_ok h;
+    obtain ⟨_, ht2, h⟩ := bind_eq_ok h
     obtain ⟨pty, hp, h1, h2⟩ := armsTy_at ht2 hat
     exact ⟨pty, hp, h1, fun ty hty => (join_ok h).2 ty (h2 ty hty)⟩
 
@@ -146,19 +188,24 @@ theorem armsTy_at {c : Check.Ctx} :
 the places its value points at, once the payload goes out of scope, are among the `match`'s. -/
 theorem borrowArms_at {c : Check.Ctx} {loans : List Loan} {live : List Nat} :
     ∀ {payloads : TyList} {arms : ExpList} {k : Nat} {arm : Exp} {pty : Ty} {ts : List Target},
-      borrowArms c loans live payloads arms = .ok ts → armAt arms k = some arm →
-      payloads.get? k = some pty →
-      ∃ tk tk', borrowExp (c.push pty .payload) loans live arm = .ok tk ∧
-        escape c.vars.length pty "a `match` arm" tk = .ok tk' ∧ ∀ x ∈ tk', x ∈ ts
+      borrowArms c loans live payloads arms = .ok ts →
+        armAt arms k = some arm →
+        payloads.get? k = some pty →
+        ∃ tk tk',
+          borrowExp (c.push pty .payload) loans live arm = .ok tk ∧
+            escape c.vars.length pty "a `match` arm" tk = .ok tk' ∧ ∀ x ∈ tk', x ∈ ts
   | _, .nil, _, _, _, _, _, hat, _ => by cases hat
   | .nil, .cons _ _, _, _, _, _, h, _, _ => by cases h
   | .cons _ _, .cons _ _, k, _, _, _, h, hat, hp => by
     simp only [borrowArms] at h; obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
     obtain ⟨t2, ht2, h⟩ := bind_eq_ok h; obtain ⟨_, ht3, h⟩ := bind_eq_ok h; cases pure_eq_ok h
     cases k with
-    | zero => cases hat; cases hp; exact ⟨t1, t2, ht1, ht2, fun _ => List.mem_append_left _⟩
-    | succ _ => exact (borrowArms_at ht3 hat hp).imp fun _ ⟨tk', h1, h2, h3⟩ =>
-        ⟨tk', h1, h2, fun _ hx => List.mem_append_right _ (h3 _ hx)⟩
+    | zero =>
+      cases hat; cases hp; exact ⟨t1, t2, ht1, ht2, fun _ => List.mem_append_left _⟩
+    | succ _ =>
+      exact
+        (borrowArms_at ht3 hat hp).imp fun _ ⟨tk', h1, h2, h3⟩ =>
+          ⟨tk', h1, h2, fun _ hx => List.mem_append_right _ (h3 _ hx)⟩
 
 /-- An enum `match` keeps the invariant when its arms do: the matched constructor's payload,
 which holds no reference because the enum's type holds none, is pushed as the arm's variable, and
@@ -172,38 +219,63 @@ theorem matchEnum_keeps (ctx : Ctx) (scrut : Place) (arms : ExpList) (hka : Keep
   rename_i _ payloads lin
   have hbA : borrowArms g.borrowCtx g.loans g.liveAfter payloads arms = .ok targets := by
     simp only [borrowExp] at hb; obtain ⟨ty, hty, hb⟩ := bind_eq_ok (bind_unit_ok hb)
-    rw [placeTy_congr (c := g.borrowCtx) (c' := g.ctx) rfl rfl scrut, hpt] at hty; cases hty; exact hb
-  have harm : ∀ path tag payload, scrut.resolve ctx.width st = some path →
-      st.get path = some (.enum tag payload) → ∀ arm, armAt arms tag = some arm →
-      (∀ cv ∈ cvisits ctx (g.arm payloads tag) arm (st.tick.push payload), cv.good = true) ∧
-        ∀ out, arm.eval ctx (st.tick.push payload) = some out →
-          g.post (.matchEnum scrut arms) out.pop = true := by
+    rw [placeTy_congr (c := g.borrowCtx) (c' := g.ctx) rfl rfl scrut, hpt] at hty; cases hty;
+    exact hb
+  have harm :
+    ∀ path tag payload,
+      scrut.resolve ctx.width st = some path →
+        st.get path = some (.enum tag payload) →
+        ∀ arm,
+          armAt arms tag = some arm →
+            (∀ cv ∈ cvisits ctx (g.arm payloads tag) arm (st.tick.push payload), cv.good = true) ∧
+              ∀ out,
+                arm.eval ctx (st.tick.push payload) = some out →
+                  g.post (.matchEnum scrut arms) out.pop = true := by
     intro path tag payload hres hget arm hat
     obtain ⟨pty, hpty, htyA, hsameTy⟩ := armsTy_at ht' hat
     obtain ⟨tk, tk', hbk, hesc, hsub⟩ := borrowArms_at hbA hat hpty
-    have hplace := resolve_placeAt (width := ctx.width) hgood.inv hpt hres; have hfree := hplace.ty.enum
-    have hpay : refFree payload = true := by simpa [refFree, pointsBelow] using refFree_of_shapeOk hfree (hplace.shape _ hget)
+    have hplace := resolve_placeAt (width := ctx.width) hgood.inv hpt hres;
+    have hfree := hplace.ty.enum
+    have hpay : refFree payload = true := by
+      simpa [refFree, pointsBelow] using refFree_of_shapeOk hfree (hplace.shape _ hget)
     rw [show g.arm payloads tag = g.pushVar pty .payload by simp [Ghost.arm, Ghost.pushVar, hpty]]
-    obtain ⟨hvis, hpost⟩ := keepsArms_at hka hat _ _
-      (fun s hs => hcalls s (by simp only [Exp.callees]; exact callees_at hat s hs))
-      (good_iff.mpr ⟨hgood.inv.tick.pushRefFree hpay
-        (holdsRef_get_false (by simpa [Lower.Ty.holdsRef] using hfree) hpty) .payload _ fun x hx _ => by
-          simp only [Ghost.pushVar, List.mem_append] at hx
-          rw [usedLevels_congr arm (c := g.ctx.push pty .payload) (c' := g.ctx.push .unit .payload) rfl] at hx
-          simp only [usedLevels, List.mem_append]; exact hx.imp_right fun hx => .inr (usedArms_at hat x hx),
-        htyA, ⟨tk, hbk⟩⟩)
-    refine ⟨hvis, fun out hout => Scoped.post (p := ⟨pty, .payload, [], .unit⟩)
-      ⟨hgood.inv.scope, hb, fun tW hW => ?_, fun tyw htyw => by rw [ht, hsameTy tyw htyw]⟩ (hpost out hout)⟩
+    obtain ⟨hvis, hpost⟩ :=
+      keepsArms_at hka hat _ _
+        (fun s hs =>
+          hcalls s
+            (by
+              simp only [Exp.callees]; exact callees_at hat s hs))
+        (good_iff.mpr
+          ⟨hgood.inv.tick.pushRefFree hpay
+              (holdsRef_get_false (by simpa [Lower.Ty.holdsRef] using hfree) hpty) .payload _
+              fun x hx _ => by
+              simp only [Ghost.pushVar, List.mem_append] at hx
+              rw [usedLevels_congr arm (c := g.ctx.push pty .payload) (c' :=
+                  g.ctx.push .unit .payload) rfl] at hx
+              simp only [usedLevels, List.mem_append];
+              exact hx.imp_right fun hx => .inr (usedArms_at hat x hx),
+            htyA, ⟨tk, hbk⟩⟩)
+    refine
+      ⟨hvis, fun out hout =>
+        Scoped.post (p := ⟨pty, .payload, [], .unit⟩)
+          ⟨hgood.inv.scope, hb, fun tW hW => ?_, fun tyw htyw => by rw [ht, hsameTy tyw htyw]⟩
+          (hpost out hout)⟩
     cases hW.symm.trans hbk; exact ⟨_, _, hesc, hsub⟩
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · rw [cvisits] at hcv
     simp only [hpt, List.mem_cons, cvisitArm_eq] at hcv; rcases hcv with rfl | hcv
     · exact good_iff.mpr hgood
     · repeat' split at hcv
-      all_goals first | exact (harm _ _ _ ‹_› ‹_› _ ‹_›).1 cv hcv | cases hcv
+      all_goals
+        first
+        | exact (harm _ _ _ ‹_› ‹_› _ ‹_›).1 cv hcv
+        | cases hcv
   · simp only [Exp.eval, evalArm_eq] at hout
     repeat' split at hout
-    all_goals first | simp at hout; done | skip
+    all_goals
+      first
+      | simp at hout; done
+      | skip
     simp only [Option.map_eq_some_iff, Option.bind_eq_some_iff] at hout
     obtain ⟨o, ⟨arm, hat, hev⟩, rfl⟩ := hout; exact (harm _ _ _ ‹_› ‹_› arm hat).2 o hev
 

@@ -76,7 +76,8 @@ structure Toolchain where
   optReport : Lin.Fn Nat → List String := fun _ => []
 
 /-- The symbol where execution starts. -/
-abbrev Toolchain.entrySymbol (toolchain : Toolchain) : String := toolchain.os.entrySymbol
+abbrev Toolchain.entrySymbol (toolchain : Toolchain) : String :=
+  toolchain.os.entrySymbol
 
 /-- The trusted model of a machine, each of whose steps is one instruction. This is data. -/
 structure MachineModel where
@@ -85,8 +86,8 @@ structure MachineModel where
   /-- the state the machine starts in -/
   start : (oracle : Oracle) → (loaded : Loader.Loaded) → (semantics oracle loaded).State
   /-- the stack pointer of a state -/
-  stackPointer : (oracle : Oracle) → (loaded : Loader.Loaded) → (semantics oracle loaded).State →
-    Nat
+  stackPointer :
+    (oracle : Oracle) → (loaded : Loader.Loaded) → (semantics oracle loaded).State → Nat
 
 /-- A target: the compiler's toolchain and the theorem's machine model. This is data. -/
 structure Target where
@@ -112,7 +113,8 @@ def linuxEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
 /-- A machine given by its step function as a semantics: a step is one machine step, its events
 are the ones it appends to the world, and the machine has halted when the process has exited. -/
 abbrev stepSemantics {State : Type} (step : State → Option State) (world : State → World)
-    (exited : State → Bool) : Sim.Semantics where
+    (exited : State → Bool) : Sim.Semantics
+    where
   State := State
   Step state events next := step state = some next ∧ world next = world state ++ events
   Halted state := exited state

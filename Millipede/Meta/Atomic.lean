@@ -68,7 +68,8 @@ def same (a b : Dirt) : Bool :=
 
 /-- Whether no write may have happened, so a return of `err` here leaves every parameter as it
 was. -/
-def clean (d : Dirt) : Bool := d.write?.isNone && d.pending.isEmpty
+def clean (d : Dirt) : Bool :=
+  d.write?.isNone && d.pending.isEmpty
 
 /-- The point after the result in `id` is used other than by a `match` or a return, after which
 its write counts whatever it gave. -/
@@ -91,7 +92,8 @@ structure Flow where
 
 /-- Two ways through a block that are alternatives, such as the branches of an `if`. -/
 def Flow.merge (a b : Flow) : Flow :=
-  { next? := match a.next?, b.next? with
+  { next? :=
+      match a.next?, b.next? with
       | some x, some y => some (x.join y)
       | x, y => x <|> y
     brks := a.brks ++ b.brks, conts := a.conts ++ b.conts }
@@ -136,7 +138,8 @@ structure Ctx where
   windows : List Name := []
 
 /-- The check, which collects the hints of the loops it meets. -/
-abbrev M := StateT (Array LoopHint) MetaM
+abbrev M :=
+  StateT (Array LoopHint) MetaM
 
 /-- How a place is written in a message. -/
 partial def showPl : Pl → String
@@ -160,13 +163,14 @@ partial def showEx : Ex → String
 reference, with its name. -/
 def lentTracked (c : Ctx) (args : List Ex) : Option String :=
   (args.filterMap fun
-    | .borrow true p | .slice true p .. =>
-      if c.tracked.contains p.root.2 then some (toString p.root.1) else none
-    | .var id x (.slice true _) => if c.tracked.contains id then some (toString x) else none
-    | _ => none).head?
+      | .borrow true p | .slice true p .. =>
+        if c.tracked.contains p.root.2 then some (toString p.root.1) else none
+      | .var id x (.slice true _) => if c.tracked.contains id then some (toString x) else none
+      | _ => none).head?
 
 /-- Whether `fn` is marked `atomic`. -/
-def isAtomic (c : Ctx) (fn : Name) : Bool := (findFn? c.env fn).any (·.atomic)
+def isAtomic (c : Ctx) (fn : Name) : Bool :=
+  (findFn? c.env fn).any (·.atomic)
 
 mutual
 /-- The point after an expression runs from `d`: a call that lends an exclusive parameter writes
@@ -178,7 +182,8 @@ partial def expr (c : Ctx) (d : Dirt) : Ex → M Dirt
     match lentTracked c args with
     | some p =>
       pure { d with write? := d.write? <|> some s!"the call of `{fn}`, which writes `{p}`" }
-    | none => pure d
+    | none =>
+      pure d
   | .borrow _ p | .read p | .len p | .replace p _ => place c d p
   | .bin _ _ a b | .checked _ _ a b | .and a b | .or a b | .elem a b _ => do
     expr c (← expr c d a) b
@@ -187,14 +192,15 @@ partial def expr (c : Ctx) (d : Dirt) : Ex → M Dirt
   | .ite cnd a b _ => do
     let d ← expr c d cnd
     return (← expr c d a).join (← expr c d b)
-  | .slice _ p lo hi => do expr c (← expr c (← place c d p) lo) hi
+  | .slice _ p lo hi => do
+    expr c (← expr c (← place c d p) lo) hi
   | .lit .. | .unit => pure d
-
 /-- The point after the indices of a place are computed. -/
 partial def place (c : Ctx) (d : Dirt) : Pl → M Dirt
   | .var .. => pure d
   | .field base .. | .deref base _ => place c d base
-  | .index base i _ => do expr c (← place c d base) i
+  | .index base i _ => do
+    expr c (← place c d base) i
 end
 
 /-- Refuse a body at whose point `d` the value `e` may be returned as `err`. -/
@@ -220,7 +226,8 @@ def atomicCall? (c : Ctx) : Ex → Option (List Ex × String)
 returned as it is excuses its own write, and any other value needs a point without writes. -/
 partial def returned (c : Ctx) (d : Dirt) (e : Ex) (ret : Bool) : M Unit := do
   match e with
-  | .ctor _ _ ``Millipede.Result.ok payload => discard <| expr c d payload
+  | .ctor _ _ ``Millipede.Result.ok payload =>
+    discard <| expr c d payload
   | .ite cnd a b _ =>
     let d ← expr c d cnd
     returned c d a ret
@@ -228,11 +235,14 @@ partial def returned (c : Ctx) (d : Dirt) (e : Ex) (ret : Bool) : M Unit := do
   | .var id .. =>
     if d.pending.any (·.1 == id) then
       refuseAt c { d with pending := d.pending.filter (·.1 != id) } e ret
-    else refuseAt c d e ret
+    else
+      refuseAt c d e ret
   | _ =>
     match atomicCall? c e with
-    | some (args, _) => refuseAt c (← args.foldlM (expr c) d) e ret
-    | none => refuseAt c (← expr c d e) e ret
+    | some (args, _) =>
+      refuseAt c (← args.foldlM (expr c) d) e ret
+    | none =>
+      refuseAt c (← expr c d e) e ret
 
 /-- The unique ids of the variables a loop body assigns that are in scope, in the order of the
 store, which is the order of the tuple the loop carries. -/
@@ -253,35 +263,38 @@ partial def block (c : Ctx) (d : Dirt) (tail : Bool) : List St → M Flow
     let f ← stmt c d false s
     let some d := f.next? | return f
     let g ← block c d tail rest
-    return { g with brks := f.brks ++ g.brks, conts := f.conts ++ g.conts }
-
-/-- Check a `let`, which may bind a reference to an exclusive parameter, the result of an atomic
+    return { g with
+        brks := f.brks ++ g.brks, conts := f.conts ++ g.conts }
+  /-- Check a `let`, which may bind a reference to an exclusive parameter, the result of an atomic
 call or the old value of a place it writes. -/
-partial def letDecl (c : Ctx) (d : Dirt) (id : Nat) (rhs : Ex) : M (Ctx × Dirt) := do
-  let c := { c with scope := id :: c.scope }
-  match rhs with
-  | .borrow true p =>
-    let c := if c.tracked.contains p.root.2 then { c with tracked := id :: c.tracked } else c
-    return (c, ← place c d p)
-  | .replace p e =>
-    let d ← place c (← expr c d e) p
-    if c.tracked.contains p.root.2 then
-      return (c, { d with write? := d.write? <|> some s!"the assignment to `{showPl p}`" })
-    return (c, d)
-  | _ =>
-    match atomicCall? c rhs with
-    | some (args, w) =>
-      let d ← args.foldlM (expr c) d
-      return (c, { d with pending := (id, w) :: d.pending })
-    | none => return (c, ← expr c d rhs)
-
+  partial def letDecl (c : Ctx) (d : Dirt) (id : Nat) (rhs : Ex) : M (Ctx × Dirt) := do
+    let c := { c with scope := id :: c.scope }
+    match rhs with
+    | .borrow true p =>
+      let c := if c.tracked.contains p.root.2 then { c with tracked := id :: c.tracked } else c
+      return (c, ← place c d p)
+    | .replace p e =>
+      let d ← place c (← expr c d e) p
+      if c.tracked.contains p.root.2 then
+        return (c, { d with write? := d.write? <|> some s!"the assignment to `{showPl p}`" })
+      return (c, d)
+    | _ =>
+      match atomicCall? c rhs with
+      | some (args, w) =>
+        let d ← args.foldlM (expr c) d
+        return (c, { d with pending := (id, w) :: d.pending })
+      | none =>
+        return (c, ← expr c d rhs)
 /-- Check one statement from the point `d`. -/
 partial def stmt (c : Ctx) (d : Dirt) (tail : Bool) : St → M Flow
-  | .letDecl id _ _ _ rhs => do return { next? := some (← letDecl c d id rhs).2 }
+  | .letDecl id _ _ _ rhs => do
+    return { next? := some (← letDecl c d id rhs).2 }
   | .assign p rhs => do
     let d ← place c (← expr c d rhs) p
-    unless c.tracked.contains p.root.2 do return { next? := some d }
-    return { next? := some { d with write? := d.write? <|> some s!"the assignment to `{showPl p}`" } }
+    unless c.tracked.contains p.root.2 do
+      return { next? := some d }
+    return {
+        next? := some { d with write? := d.write? <|> some s!"the assignment to `{showPl p}`" } }
   | .ite cnd t e => do
     let d ← expr c d cnd
     return (← block c d tail t).merge (← block c d tail e)
@@ -295,11 +308,16 @@ partial def stmt (c : Ctx) (d : Dirt) (tail : Bool) : St → M Flow
       let f ← block inner head false body
       set saved
       let head' := (f.next?.toList ++ f.conts).foldl Dirt.join head
-      if head'.same head then break
+      if head'.same head then
+        break
       head := head'
     let carried := carriedIds c body
     let params := c.params.filterMap fun (pid, x) => (carried.idxOf? pid).map (·, x)
-    let world ← if c.effectful then (blockCallees body).anyM (isEffectful ·) else pure false
+    let world ←
+      if c.effectful then
+        (blockCallees body).anyM (isEffectful ·)
+      else
+        pure false
     let hint : LoopHint :=
       { clean := head.clean, carried := carried.length, params, returns := hasReturn body, world,
         slices := c.slices, windows := c.windows }
@@ -308,26 +326,39 @@ partial def stmt (c : Ctx) (d : Dirt) (tail : Bool) : St → M Flow
     return { next? := some (f.brks.foldl Dirt.join head) }
   | .brk => pure { next? := none, brks := [d] }
   | .cont => pure { next? := none, conts := [d] }
-  | .ret e => do returned c d e true; return { next? := none }
+  | .ret e => do
+    returned c d e true;
+    return { next? := none }
   | .expr e => do
-    if tail then returned c d e false; return { next? := some d }
+    if tail then
+      returned c d e false;
+      return { next? := some d }
     return { next? := some (← expr c d e) }
   | .matchEnum scrut arms => do
     -- a `match` on the result of an atomic call counts its write in the `ok` arm alone
-    let (d, w?) ← match scrut, atomicCall? c scrut with
-      | .var id .., _ => match d.pending.find? (·.1 == id) with
-        | some (_, w) => pure ({ d with pending := d.pending.filter (·.1 != id) }, some w)
-        | none => pure (d, none)
-      | _, some (args, w) => pure (← args.foldlM (expr c) d, some w)
-      | _, none => pure (← expr c d scrut, none)
-    let flows ← arms.mapM fun (.mk ctor id _ _ body) => do
-      let d := match w? with
-        | some w => if ctor == ``Millipede.Result.ok then { d with write? := d.write? <|> some w }
-          else d
-        | none => d
-      block { c with scope := id :: c.scope } d tail body
+    let (d, w?) ←
+      match scrut, atomicCall? c scrut with
+      | .var id .., _ =>
+        match d.pending.find? (·.1 == id) with
+        | some (_, w) =>
+          pure ({ d with pending := d.pending.filter (·.1 != id) }, some w)
+        | none =>
+          pure (d, none)
+      | _, some (args, w) =>
+        pure (← args.foldlM (expr c) d, some w)
+      | _, none =>
+        pure (← expr c d scrut, none)
+    let flows ←
+      arms.mapM fun (.mk ctor id _ _ body) => do
+          let d :=
+            match w? with
+            | some w =>
+              if ctor == ``Millipede.Result.ok then { d with write? := d.write? <|> some w } else d
+            | none => d
+          block { c with scope := id :: c.scope } d tail body
     return flows.foldl Flow.merge { next? := none }
-  | .require _ args => do return { next? := some (← args.foldlM (expr c) d) }
+  | .require _ args => do
+    return { next? := some (← args.foldlM (expr c) d) }
 end
 
 /-- Check that the function `info` may be marked `atomic`, and check its body, whose parameters
@@ -335,11 +366,13 @@ have the unique ids `ids`. Returns the hints of its loops in the order `vcgen` m
 def check (info : LocalFn) (ids : List Nat) (body : List St) : MetaM (Array LoopHint) := do
   unless info.result matches .result .. do
     throwError "`{info.name}` is marked `atomic`, so it returns a `Result`"
-  let params := (ids.zip info.params).filterMap fun (id, x, ty) =>
-    if ty matches .ref true _ | .slice true _ then some (id, x) else none
-  let slices := info.params.filterMap fun (x, ty) => if ty matches .slice true _ then some x else none
-  let windows := info.params.filterMap fun (x, ty) =>
-    if ty matches .ref _ (.window _) then some x else none
+  let params :=
+    (ids.zip info.params).filterMap fun (id, x, ty) =>
+      if ty matches .ref true _ | .slice true _ then some (id, x) else none
+  let slices :=
+    info.params.filterMap fun (x, ty) => if ty matches .slice true _ then some x else none
+  let windows :=
+    info.params.filterMap fun (x, ty) => if ty matches .ref _ (.window _) then some x else none
   if params.isEmpty then
     throwError "`{info.name}` is marked `atomic`, but it has no exclusive parameter to keep"
   let env ← getEnv
@@ -354,8 +387,9 @@ parameters, its result and the final values of its exclusive parameters: `Guarde
 each guarded place `p` it is lent. A caller reads an effectful callee's relation from it, because
 the caller's normal form reads the callee through its postcondition alone. -/
 def keepsClause (info : FnDecl) : TermElabM Expr := do
-  let rels ← (← guardedFinals info.params).toArray.mapM fun (_, x) =>
-    `(Millipede.Guarded.rel $(mkIdent x) $(mkIdent (x.appendAfter "'")))
+  let rels ←
+    (← guardedFinals info.params).toArray.mapM fun (_, x) =>
+        `(Millipede.Guarded.rel $(mkIdent x) $(mkIdent (x.appendAfter "'")))
   let stx ← rels.pop.foldrM (init := rels.back!) fun t acc => `($t ∧ $acc)
   let primed := info.finals.map fun (x, t) => (x.appendAfter "'", t)
   elabContract (info.params ++ [(`result, info.result)] ++ primed) stx
@@ -364,13 +398,16 @@ def keepsClause (info : FnDecl) : TermElabM Expr := do
 `atomic`, and then with `keepsClause` when it is effectful and publishes `keeps`. -/
 def withClause (info : FnDecl) (post : Expr) : TermElabM Expr := do
   let mut clauses := #[]
-  if info.atomic then clauses := clauses.push (← atomicClause info)
-  if info.effectful && (← publishesKeeps info) then clauses := clauses.push (← keepsClause info)
-  if clauses.isEmpty then return post
+  if info.atomic then
+    clauses := clauses.push (← atomicClause info)
+  if info.effectful && (← publishesKeeps info) then
+    clauses := clauses.push (← keepsClause info)
+  if clauses.isEmpty then
+    return post
   let n := info.params.length + 1 + info.finals.length
   -- an effectful function's postcondition also takes the trace, the events and the width
   lambdaTelescope post fun vars q => do
-    mkLambdaFVars vars (clauses.foldl (fun acc c => mkAnd acc (mkAppN c vars[:n]).headBeta) q)
+      mkLambdaFVars vars (clauses.foldl (fun acc c => mkAnd acc (mkAppN c vars[:n]).headBeta) q)
 
 /-- The invariant of a loop for the proof of `f.atomic`. Every iteration starts with no value
 returned. When no write may have happened at the loop's head, the exclusive parameters it carries
@@ -384,34 +421,48 @@ def invariant (hint : LoopHint) : TermElabM Term := do
   let carried := hint.carried + shift
   let proj (i : Nat) : TermElabM Term := do
     let mut t ← `(($s).2)
-    for _ in [0:i] do t ← `(($t).2)
-    if carried > 1 && i + 1 < carried then t ← `(($t).1)
+    for _ in [0:i] do
+      t ← `(($t).2)
+    if carried > 1 && i + 1 < carried then
+      t ← `(($t).1)
     return t
-  let eqs ← hint.params.mapM fun (i, x) => do
-    let first ← if hint.slices.contains x then `(Millipede.Slice.toVector $(mkIdent x))
-      else if hint.windows.contains x then `(Millipede.Window.start $(mkIdent x))
-      else pure (mkIdent x)
-    `($(← proj (i + shift)) = $first)
+  let eqs ←
+    hint.params.mapM fun (i, x) => do
+        let first ←
+          if hint.slices.contains x then
+            `(Millipede.Slice.toVector $(mkIdent x))
+          else if hint.windows.contains x then
+            `(Millipede.Window.start $(mkIdent x))
+          else
+            pure (mkIdent x)
+        `($(← proj (i + shift)) = $first)
   let kept ← eqs.foldlM (init := ← `(True)) fun acc t => `($acc ∧ $t)
   let fresh ← `(($suff ≠ [] → ($s).1 = none))
   match hint.clean, hint.returns with
-  | true, true => `(fun _ $suff $s => $fresh ∧ (($s).1 = none → $kept) ∧
-      ∀ e, ($s).1 = some (Millipede.Result.err e) → $kept)
-  | true, false => `(fun _ $suff $s => $fresh ∧ (($s).1 = none → $kept))
-  | false, true => `(fun _ $suff $s => $fresh ∧ ∀ e, ($s).1 ≠ some (Millipede.Result.err e))
-  | false, false => `(fun _ $suff $s => $fresh)
+  | true, true =>
+    `(fun _ $suff $s =>
+        $fresh ∧ (($s).1 = none → $kept) ∧ ∀ e, ($s).1 = some (Millipede.Result.err e) → $kept)
+  | true, false =>
+    `(fun _ $suff $s => $fresh ∧ (($s).1 = none → $kept))
+  | false, true =>
+    `(fun _ $suff $s => $fresh ∧ ∀ e, ($s).1 ≠ some (Millipede.Result.err e))
+  | false, false =>
+    `(fun _ $suff $s => $fresh)
 
 /-- Prove `f.atomic` with the automation of `mp def` and the loops' invariants of `hints`, and
 return why when it is not proved. -/
 def prove (info : LocalFn) (hints : Array LoopHint) : CommandElabM (Option MessageData) := do
   let decl := info.toFnDecl
   let hidden := hiddenName (← getEnv) info.name
-  let tac ← liftTermElabM do
-    let invs ← hints.mapM invariant
-    let auto ← autoTactic decl [] info.callees (some invs)
-    -- the automation of an effectful function introduces its arguments itself
-    if decl.effectful then pure auto else
-      `(tactic| (intro $(decl.genericIdents)* $(decl.paramIdents)*; $auto:tactic))
+  let tac ←
+    liftTermElabM do
+        let invs ← hints.mapM invariant
+        let auto ← autoTactic decl [] info.callees (some invs)
+        -- the automation of an effectful function introduces its arguments itself
+        if decl.effectful then
+          pure auto
+        else
+          `(tactic| (intro $(decl.genericIdents)* $(decl.paramIdents)*; $auto:tactic))
   tryProve (info.name ++ `atomic) (atomicStatement decl) tac (some (atomicStatement decl hidden))
 
 /-- The tactic that proves the specification of `info` with `tac`: it splits off each clause
@@ -422,11 +473,14 @@ def specTactic (info : FnDecl) (tac : TSyntax `tactic) : CommandElabM (TSyntax `
   let xs := info.paramIdents
   let atomic := info.atomic && (← hasTheorem (info.name ++ `atomic))
   unless info.effectful do
-    unless atomic do return tac
+    unless atomic do
+      return tac
     let atomic ← appIdents (mkCIdent (info.name ++ `atomic)) xs
     let gs := info.genericIdents
-    return ← `(tactic|
-      (intro $gs* $xs*; refine Millipede.Atomic.post_and ?_ $atomic; revert $gs* $xs*; $tac:tactic))
+    return ←
+        `(tactic|
+            (intro $gs* $xs*; refine Millipede.Atomic.post_and ?_ $atomic; revert $gs* $xs*;
+              $tac:tactic))
   let keeps := (← liftTermElabM (publishesKeeps info)) && (← hasTheorem (info.name ++ `keeps))
   let (ctx, meets, world, admits) :=
     (mkIdent `__mp_ctx, mkIdent `__mp_meets, mkIdent `__mp_world, mkIdent `__mp_admits)
@@ -438,10 +492,16 @@ def specTactic (info : FnDecl) (tac : TSyntax `tactic) : CommandElabM (TSyntax `
     refines := refines.push (← `(tactic| refine Millipede.Effect.post_and ?_ $keeps))
   if atomic then
     let atomic ← appIdents (mkCIdent (info.name ++ `atomic)) args
-    refines := refines.push (← `(tactic| refine Millipede.Effect.post_and ?_
-      (fun __mp_hpre __mp_r __mp_hr =>
-        Millipede.Triple.post_of_eq_some __mp_r $atomic (fun _ => __mp_hpre) __mp_hr)))
-  if refines.isEmpty then return tac
+    refines :=
+      refines.push
+        (←
+          `(tactic|
+              refine
+                Millipede.Effect.post_and ?_
+                  (fun __mp_hpre __mp_r __mp_hr =>
+                    Millipede.Triple.post_of_eq_some __mp_r $atomic (fun _ => __mp_hpre) __mp_hr)))
+  if refines.isEmpty then
+    return tac
   `(tactic| (intro $args*; $refines;*; revert $args*; $tac:tactic))
 
 end Millipede.Meta.Atomic

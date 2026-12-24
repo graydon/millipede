@@ -65,17 +65,20 @@ structure CheckCtx where
 
 /-- The checker's monad: a counter for unique ids over Lean's term elaborator, which resolves
 constants and evaluates sizes known before the program runs. -/
-abbrev CheckM := StateRefT Nat TermElabM
+abbrev CheckM :=
+  StateRefT Nat TermElabM
 
 /-- A fresh unique id. -/
-def freshId : CheckM Nat := modifyGet fun n => (n, n + 1)
+def freshId : CheckM Nat :=
+  modifyGet fun n => (n, n + 1)
 
 /-- The variable named `name` in scope, if there is one. -/
 def CheckCtx.find? (ctx : CheckCtx) (name : Name) : Option VarInfo :=
   ctx.vars.find? (·.name == name)
 
 /-- `ctx` with one more variable in scope. -/
-def CheckCtx.push (ctx : CheckCtx) (v : VarInfo) : CheckCtx := { ctx with vars := v :: ctx.vars }
+def CheckCtx.push (ctx : CheckCtx) (v : VarInfo) : CheckCtx :=
+  { ctx with vars := v :: ctx.vars }
 
 /-- One more than the largest value of a scalar type, which a numeral of the type stays below. -/
 def scalarBound (s : Core.Scalar) : Nat :=
@@ -87,22 +90,26 @@ def scalarBound (s : Core.Scalar) : Nat :=
 normal form or the Core term of a function among `own` or the registered functions, used by `e`
 directly or through the values of the definitions and theorems it uses. Lean's own constants
 precede every Millipede function and are not looked through. -/
-def bodyReached? (env : Environment) (own : List FnDecl) (e : Expr) : Option Name := Id.run do
-  let env := env.setExporting false
-  let mut bodies : NameMap Name := {}
-  for fn in own ++ (declExt.getState env).toList.map (·.2) do
-    for c in bodyConsts env fn do bodies := bodies.insert c fn.name
-  let mut todo := e.getUsedConstants.toList
-  let mut seen : NameSet := {}
-  while !todo.isEmpty do
-    let c := todo.head!
-    todo := todo.tail
-    if seen.contains c || isLeanConst env c then continue
-    seen := seen.insert c
-    if let some fn := bodies.find? c then return some fn
-    if let some v := (env.find? c).bind (·.value? (allowOpaque := true)) then
-      todo := todo ++ v.getUsedConstants.toList
-  return none
+def bodyReached? (env : Environment) (own : List FnDecl) (e : Expr) : Option Name :=
+  Id.run do
+    let env := env.setExporting false
+    let mut bodies : NameMap Name := {}
+    for fn in own ++ (declExt.getState env).toList.map (·.2) do
+      for c in bodyConsts env fn do
+        bodies := bodies.insert c fn.name
+    let mut todo := e.getUsedConstants.toList
+    let mut seen : NameSet := {}
+    while !todo.isEmpty do
+      let c := todo.head!
+      todo := todo.tail
+      if seen.contains c || isLeanConst env c then
+        continue
+      seen := seen.insert c
+      if let some fn := bodies.find? c then
+        return some fn
+      if let some v := (env.find? c).bind (·.value? (allowOpaque := true)) then
+        todo := todo ++ v.getUsedConstants.toList
+    return none
 
 /-- Reduce `e`, a value that must be known before the program runs, with every definition
 unfolded. A value that depends on the body of a Millipede function is refused first, because it
@@ -142,10 +149,12 @@ unfolds everything still can, which is why `refuseTacticBlocks` refuses every ta
 def withSealedBodies {α : Type} (x : TermElabM α) : TermElabM α := do
   let env ← getEnv
   let fns := (declExt.getState env).toList.map (·.2)
-  let sealedNames : NameSet := fns.foldl (init := {}) fun s fn =>
-    (bodyConsts env fn).foldl NameSet.insert s
-  withCanUnfoldPred (fun cfg info =>
-    if sealedNames.contains info.name then pure false else canUnfoldDefault cfg info) x
+  let sealedNames : NameSet :=
+    fns.foldl (init := {}) fun s fn => (bodyConsts env fn).foldl NameSet.insert s
+  withCanUnfoldPred
+      (fun cfg info =>
+        if sealedNames.contains info.name then pure false else canUnfoldDefault cfg info)
+      x
 
 /-- Reduce the index `e` of a user type in the public view, as every module that names the type
 sees it, so that the module that defines a function and its importers compute the same index.
@@ -169,13 +178,14 @@ def evalStaticNat (stx : Term) : CheckM Nat := do
   let e ← withoutErrToSorry <| elabTermEnsuringType stx (some (mkConst ``Nat))
   synthesizeSyntheticMVarsNoPostponing
   let e ← withRef stx <| reduceStatic e
-  let some n ← staticNat? e
-    | throwErrorAt stx "this size must be known before the program runs, but it is{indentExpr e}"
+  let some n ←
+    staticNat?
+        e | throwErrorAt stx "this size must be known before the program runs, but it is{indentExpr e}"
   pure n
 
 def primMTys : List (Name × MTy) :=
   [(``UInt64, .u64), (``UInt8, .u8), (``Int64, .i64), (``UInt32, .u32), (``Int32, .i32),
-   (``Bool, .bool), (``Nat, .usize), (``Unit, .unit), (``PUnit, .unit)]
+    (``Bool, .bool), (``Nat, .usize), (``Unit, .unit), (``PUnit, .unit)]
 
 mutual
 /-- The Millipede type of a Lean type: a scalar, `Unit`, `Arr`, `Result`, a pair, a structure or
@@ -185,44 +195,58 @@ Each of these is recognised by its constant, so an alias of one, by `open … re
 `abbrev`, is the same type. -/
 partial def mtyOfExpr (e : Expr) : MetaM MTy := do
   let e ← instantiateMVars e
-  if let some ty ← paramTy? e then return ty
-  if let some (_, ty) := primMTys.find? (e.isConstOf ·.1) then return ty
+  if let some ty← paramTy? e then
+    return ty
+  if let some (_, ty) := primMTys.find? (e.isConstOf ·.1) then
+    return ty
   let args := e.getAppArgs
   match e.getAppFn.constName?, args.size with
   | some ``Millipede.Arr, 2 | some ``Vector, 2 =>
     let n ← reduceStatic args[1]!
-    let some n ← staticNat? n
-      | throwError "the length of an array must be known before the program runs, but it is{indentExpr n}"
+    let some n ←
+      staticNat?
+          n | throwError "the length of an array must be known before the program runs, but it is{indentExpr n}"
     return .arr (← mtyOfExpr args[0]!) n
-  | some ``Millipede.Result, 2 => return .result (← mtyOfExpr args[0]!) (← mtyOfExpr args[1]!)
-  | some ``Prod, 2 => return .pair (← mtyOfExpr args[0]!) (← mtyOfExpr args[1]!)
+  | some ``Millipede.Result, 2 =>
+    return .result (← mtyOfExpr args[0]!) (← mtyOfExpr args[1]!)
+  | some ``Prod, 2 =>
+    return .pair (← mtyOfExpr args[0]!) (← mtyOfExpr args[1]!)
   | some c, _ =>
     let env ← getEnv
     unless isStructure env c || (env.find? c matches some (.inductInfo _)) do
       -- a refinement type, an `abbrev` of a `Subtype`, is a structure of one field, its value
       if args.isEmpty then
-        if let some base ← refinementBase? c then return .struct { decl := c } [(`val, ← mtyOfExpr base)]
+        if let some base← refinementBase? c then
+          return .struct { decl := c } [(`val, ← mtyOfExpr base)]
       -- any other reducible definition, such as an `abbrev` of a Millipede type, is that type
-      if let some ty ← withReducible (unfoldDefinition? e) then
-        unless ty.isAppOf ``Subtype do return ← mtyOfExpr ty
+      if let some ty← withReducible (unfoldDefinition? e) then
+        unless ty.isAppOf ``Subtype do
+          return ← mtyOfExpr ty
       throwError "`{c}` is not a Millipede type"
     let params := (← getConstInfoInduct c).numParams
     unless args.size == params do
       throwError "`{c}` takes {params} indices, but it is given {args.size}"
     userTyOf (← userHead c e args reduceIndex)
-  | _, _ => throwError "this type is not a Millipede type:{indentExpr e}"
-
+  | _, _ =>
+    throwError "this type is not a Millipede type:{indentExpr e}"
 /-- The Millipede type of the user type with head `head`: its fields, or its constructors with
 their payloads, at the type's arguments, of which only its type and size parameters change them. -/
 partial def userTyOf (head : TyHead) : MetaM MTy := do
   let c := head.decl
   let args := (← head.typeIn).getAppArgs
   if isStructure (← getEnv) c then
-    return .struct head (← (← structFieldTypesAt c args).mapM fun (f, t) => return (f, ← mtyOfExpr t))
-  let ctors ← (← ctorFieldTypesAt c args).mapM fun (ctor, fields) => do
-    let ts ← fields.mapM fun (f, t) => return (f, ← mtyOfExpr t)
-    return (ctor, match ts with | [] => none | [(_, t)] => some t | _ => some (ctorPayload ctor ts))
-  if ctors.length < 2 then throwError "an enum has at least two constructors"
+    return .struct head
+        (← (← structFieldTypesAt c args).mapM fun (f, t) => return (f, ← mtyOfExpr t))
+  let ctors ←
+    (← ctorFieldTypesAt c args).mapM fun (ctor, fields) => do
+        let ts ← fields.mapM fun (f, t) => return (f, ← mtyOfExpr t)
+        return (ctor,
+            match ts with
+            | [] => none
+            | [(_, t)] => some t
+            | _ => some (ctorPayload ctor ts))
+  if ctors.length < 2 then
+    throwError "an enum has at least two constructors"
   return .enum head ctors
 end
 
@@ -233,8 +257,10 @@ def mtyAt (stx : Syntax) (e : Expr) : MetaM MTy :=
 /-- Read a type written in a signature or a `let`: a slice type, a reference type `&mut T` or `&T`,
 or a Lean type that is a Millipede type, which Lean elaborates and `mtyOfExpr` reads. -/
 partial def checkType (stx : Term) : CheckM MTy := do
-  if let some ty ← sliceType? stx checkType then return ty
-  if let some (exclusive, target) ← refType? stx then return .ref exclusive (← checkType target)
+  if let some ty← sliceType? stx checkType then
+    return ty
+  if let some (exclusive, target)← refType? stx then
+    return .ref exclusive (← checkType target)
   mtyAt stx (← elabTypeAt stx)
 
 /-! ## Expressions -/
@@ -259,7 +285,8 @@ def expectScalar (stx : Syntax) (ty : MTy) (what : String) : CheckM Core.Scalar 
 
 /-- Check that an expression has the type expected of it. -/
 def expectTy (stx : Syntax) (expected : MTy) (e : Ex) : CheckM Ex := do
-  if e.ty == expected then return e
+  if e.ty == expected then
+    return e
   throwErrorAt stx "this expression has type {e.ty.display}, but {expected.display} is expected"
 
 /-- The scalar literal of a Lean constant that `stx` names when it is a scalar or `Nat` or
@@ -268,21 +295,37 @@ defaults to `usize` (`u64` for `Char`) without failing `scalarBound` yet so a tr
 conversion such as `.toUInt64` can widen it before bounds are checked. -/
 def constLiteral? (stx : Syntax) (expected : Option MTy) (forConv : Bool := false) :
     CheckM (Option Ex) := do
-  let some n ← (try some <$> realizeGlobalConstNoOverload stx catch _ => pure none) | return none
+  let some n ←
+    (try
+        some <$> realizeGlobalConstNoOverload stx
+      catch _ =>
+        pure none) | return none
   let ty := (← getConstInfo n).type
   let id := mkCIdent n
   let eval (s : Core.Scalar) (tm : CheckM Term) := do
-    return some (.lit s (← withRef stx do evalStaticNat (← tm)))
-  for (c, s, conv) in [(``UInt64, Core.Scalar.u64, ``UInt64.toNat),
-      (``UInt8, .u8, ``UInt8.toNat), (``UInt32, .u32, ``UInt32.toNat), (``Bool, .bool, ``Bool.toNat)] do
-    if ty.isConstOf c then return ← eval s `($(mkCIdent conv) $id)
-  for (c, s) in [(``Int64, Core.Scalar.i64), (``Int32, .i32)] do
-    if ty.isConstOf c then return ← eval s `(($id : $(mkCIdent c)).toBitVec.toNat)
-  for (c, dflt, cast) in [(``Char, Core.Scalar.u64, fun x => `(Char.toNat $x)),
-      (``Nat, .usize, fun x => pure x)] do
+    return some
+        (.lit s
+          (←
+            withRef stx do
+                evalStaticNat (← tm)))
+  for (c, s, conv) in
+    [(``UInt64, Core.Scalar.u64, ``UInt64.toNat), (``UInt8, .u8, ``UInt8.toNat),
+      (``UInt32, .u32, ``UInt32.toNat), (``Bool, .bool, ``Bool.toNat)] do
     if ty.isConstOf c then
-      let s := match expected with | some (.scalar s) => s | _ => dflt
-      let v ← withRef stx do evalStaticNat (← cast id)
+      return ← eval s `($(mkCIdent conv) $id)
+  for (c, s) in [(``Int64, Core.Scalar.i64), (``Int32, .i32)] do
+    if ty.isConstOf c then
+      return ← eval s `(($id : $(mkCIdent c)).toBitVec.toNat)
+  for (c, dflt, cast) in
+    [(``Char, Core.Scalar.u64, fun x => `(Char.toNat $x)), (``Nat, .usize, fun x => pure x)] do
+    if ty.isConstOf c then
+      let s :=
+        match expected with
+        | some (.scalar s) => s
+        | _ => dflt
+      let v ←
+        withRef stx do
+            evalStaticNat (← cast id)
       if !forConv && v ≥ scalarBound s then
         throwErrorAt stx "the numeral {v} does not fit in {(MTy.scalar s).display}"
       return some (.lit s v)
@@ -291,15 +334,17 @@ def constLiteral? (stx : Syntax) (expected : Option MTy) (forConv : Bool := fals
 /-- The value of the hex digit `c`, if it is one. -/
 def hexDigit? (c : Char) : Option Nat :=
   if c.isDigit then some (c.toNat - '0'.toNat)
-  else if 'a' ≤ c && c ≤ 'f' then some (c.toNat - 'a'.toNat + 10)
-  else if 'A' ≤ c && c ≤ 'F' then some (c.toNat - 'A'.toNat + 10) else none
+  else
+    if 'a' ≤ c && c ≤ 'f' then some (c.toNat - 'a'.toNat + 10)
+    else if 'A' ≤ c && c ≤ 'F' then some (c.toNat - 'A'.toNat + 10) else none
 
 /-- The bytes that a string literal stands for, or none when `stx` is not one. The bytes of
 `"text"` are its UTF-8 encoding. Each character of `#b"…"` is ASCII and is its own byte, and an
 escape stands for its character, which must be below 256, so `\xNN` is the byte `NN`. `#x"…"` is
 pairs of hex digits, with whitespace ignored. A malformed literal is an error at its position. -/
 def literalBytes? (stx : Syntax) : Except (Syntax × String) (Option (List Nat)) := do
-  if let some text := stx.isStrLit? then return some (text.toUTF8.toList.map (·.toNat))
+  if let some text := stx.isStrLit? then
+    return some (text.toUTF8.toList.map (·.toNat))
   let lit := stx[1]
   if stx.isOfKind ``Millipede.Syntax.byteStr then
     let (some raw, some text) := (lit.isLit? strLitKind, lit.isStrLit?) | return none
@@ -310,12 +355,16 @@ def literalBytes? (stx : Syntax) : Except (Syntax × String) (Option (List Nat))
     return some (text.toList.map (·.toNat))
   if stx.isOfKind ``Millipede.Syntax.hexStr then
     let some text := lit.isStrLit? | return none
-    let values ← (text.toList.filter (!·.isWhitespace)).mapM fun c =>
-      match hexDigit? c with | some v => pure v | none => throw (lit, s!"`{c}` is not a hex digit")
+    let values ←
+      (text.toList.filter (!·.isWhitespace)).mapM fun c =>
+          match hexDigit? c with
+          | some v => pure v
+          | none => throw (lit, s!"`{c}` is not a hex digit")
     if values.length % 2 != 0 then
       throw (lit, s!"a hex string has an even number of digits, but this one has {values.length}")
     let rec pairs : List Nat → List Nat
-      | hi :: lo :: rest => (16 * hi + lo) :: pairs rest | _ => []
+      | hi :: lo :: rest => (16 * hi + lo) :: pairs rest
+      | _ => []
     return some (pairs values)
   return none
 
@@ -327,7 +376,8 @@ def literalBytes (stx : Syntax) : CheckM (Option (List Nat)) :=
 /-- Outside a body, as in a contract, `#b"…"` and `#x"…"` are the `Vector UInt8 n` of their
 bytes. -/
 @[macro Millipede.Syntax.byteStr, macro Millipede.Syntax.hexStr]
-def expandByteString : Macro := fun stx => match literalBytes? stx with
+def expandByteString : Macro := fun stx =>
+  match literalBytes? stx with
   | .ok (some bytes) =>
     let elems := bytes.toArray.map (Syntax.mkNumLit <| toString ·)
     `((#v[$elems,*] : Vector UInt8 $(Syntax.mkNumLit (toString bytes.length))))
@@ -345,29 +395,47 @@ inductive Piece where
 a string literal, `.replicate n x` or `Vector.replicate n x` with `n` a numeral or `_` and `x` a
 numeral or a character, and `a ++ b`, which joins these and `#v[…]`. -/
 partial def pieces? (stx : Term) (inner : Bool := false) : CheckM (Option (List Piece)) := do
-  if let some bytes ← literalBytes stx then
+  if let some bytes← literalBytes stx then
     return some [.elems (bytes.toArray.map fun b => Syntax.mkNumLit (toString b)) true]
   let fill (n x : Term) : CheckM (Option (List Piece)) := do
-    unless isNumeral x do throwErrorAt x "`replicate` copies a numeral or a character"
-    if n.raw.isOfKind ``Lean.Parser.Term.hole then return some [.fill x]
+    unless isNumeral x do
+      throwErrorAt x "`replicate` copies a numeral or a character"
+    if n.raw.isOfKind ``Lean.Parser.Term.hole then
+      return some [.fill x]
     let some k := n.raw.isNatLit? | throwErrorAt n "the count of `replicate` is a numeral or `_`"
     return some [.elems (Array.replicate k x) false]
   match stx with
-  | `(#v[$xs,*]) => return if inner then some [.elems xs.getElems false] else none
-  | `(.$f:ident $n $x) => if f.getId == `replicate then fill n x else return none
-  | `($f:ident $n $x) => if f.getId == `Vector.replicate then fill n x else return none
+  | `(#v[$xs,*]) =>
+    return if inner then some [.elems xs.getElems false] else none
+  | `(.$f:ident $n $x) =>
+    if f.getId == `replicate then
+      fill n x
+    else
+      return none
+  | `($f:ident $n $x) =>
+    if f.getId == `Vector.replicate then
+      fill n x
+    else
+      return none
   | `($a ++ $b) =>
-    let (some pa, some pb) := (← pieces? a true, ← pieces? b true) |
-      throwErrorAt stx "`++` joins string literals, `#v[…]` and `.replicate n x`"
+    let (some pa, some pb) :=
+      (← pieces? a true,
+        ←
+          pieces? b
+              true) | throwErrorAt stx "`++` joins string literals, `#v[…]` and `.replicate n x`"
     return some (pa ++ pb)
-  | _ => return none
+  | _ =>
+    return none
 
 /-- A numeral of scalar type `s`, checked to be below the type's bound. -/
 def scalarLit (stx : Syntax) (s : Core.Scalar) (v : Nat) : CheckM Ex := do
-  if s == .bool then throwErrorAt stx "a numeral is not a Bool"
-  if v < scalarBound s then return .lit s v
+  if s == .bool then
+    throwErrorAt stx "a numeral is not a Bool"
+  if v < scalarBound s then
+    return .lit s v
   -- a size parameter, which only a section variable gives
-  if s == .usize && stx.isNatLit?.isNone && (← sizeParamName? v).isSome then return .lit s v
+  if s == .usize && stx.isNatLit?.isNone && (← sizeParamName? v).isSome then
+    return .lit s v
   throwErrorAt stx "the numeral {v} does not fit in {(MTy.scalar s).display}"
 
 /-- The constant that the callee `f` of a call names as Lean resolves it, or none when it names no
@@ -379,7 +447,10 @@ def calleeConst? (ctx : CheckCtx) (f : Ident) : CheckM (Option Name) := do
   if (ctx.find? head).isSome then
     throwErrorAt f "`{head}` is a variable, which shadows every function of its name and is not \
       called"
-  try some <$> resolveGlobalConstNoOverload f catch _ => pure none
+  try
+    some <$> resolveGlobalConstNoOverload f
+  catch _ =>
+    pure none
 
 /-- The run-time value `e` and the static bound `N` of an expression `min e N`, which bounds a
 loop or a value known only at run time. -/
@@ -448,7 +519,8 @@ def concreteLit? : Ex → Option (Core.Scalar × Nat)
 def concretePair? (s : Core.Scalar) (a b : Ex) : Option (Nat × Nat) := do
   let (sa, va) ← concreteLit? a
   let (sb, vb) ← concreteLit? b
-  guard (sa == s && sb == s && !(s == .usize && (scalarBound .usize ≤ va || scalarBound .usize ≤ vb)))
+  guard
+      (sa == s && sb == s && !(s == .usize && (scalarBound .usize ≤ va || scalarBound .usize ≤ vb)))
   pure (va, vb)
 
 /-- Fold a binary operation on two constant literals when Core defines the operation independently
@@ -456,9 +528,12 @@ of target word width, leaving operations whose obligation fails unfolded. -/
 def foldBin? (op : BinOp) (s : Core.Scalar) (a b : Ex) : Option Ex := do
   let (va, vb) ← concretePair? s a b
   match Core.BinOp.apply .w32 op s va vb with
-  | some (.scalar .bool bv) => some (.lit .bool bv)
-  | some (.scalar rs rv) => some (.lit rs rv)
-  | _ => none
+  | some (.scalar .bool bv) =>
+    some (.lit .bool bv)
+  | some (.scalar rs rv) =>
+    some (.lit rs rv)
+  | _ =>
+    none
 
 /-- Fold a checked operation on two constant literals when the result does not depend on target
 word width (`usize` addition and multiplication are left unfolded when they would overflow `usize`
@@ -469,9 +544,12 @@ def foldChecked? (op : CheckedOp) (s : Core.Scalar) (a b : Ex) : Option Ex := do
   | some (.ok (.scalar _ v)) =>
     some (.ctor (.result .unit (.scalar s)) 0 ``Millipede.Result.ok (.lit s v))
   | some (.err .unit) =>
-    if s == .usize && op != .sub then none
-    else some (.ctor (.result .unit (.scalar s)) 1 ``Millipede.Result.err .unit)
-  | _ => none
+    if s == .usize && op != .sub then
+      none
+    else
+      some (.ctor (.result .unit (.scalar s)) 1 ``Millipede.Result.err .unit)
+  | _ =>
+    none
 
 /-- Build a scalar conversion unary expression, folding concrete constant operands when Core defines
 the conversion and its result fits the target scalar type. -/
@@ -495,24 +573,38 @@ partial def anonCtor? : Term → Bool
 /-- True when checking `stx` waits for an expected type because its own type comes from the
 context. -/
 partial def needsExpected (stx : Term) : Bool :=
-  stx.raw.isNatLit?.isSome || stx.raw.isCharLit?.isSome || match stx with
-  | `(($t)) => needsExpected t
-  | `(⟨$_args,*⟩) => true
-  | `(&$p) => needsExpected p && anonCtor? p
-  | _ => false
+  stx.raw.isNatLit?.isSome || stx.raw.isCharLit?.isSome ||
+    match stx with
+    | `(($t)) => needsExpected t
+    | `(⟨$_args,*⟩) => true
+    | `(&$p) => needsExpected p && anonCtor? p
+    | _ => false
 
 /-- The scalar conversion for member `f` on scalar `s`: `some none` when `toUsize` is a no-op on
 `usize`, `some (some (op, target))` for a supported conversion, or `none` otherwise. -/
 def scalarConv? (f : Name) (s : Core.Scalar) : Option (Option (UnOp × Core.Scalar)) :=
-  if s == .bool then none else if f == `toUsize && s == .usize then some none else
-    let target? : Option (Core.Scalar × Option UnOp) := match f with
-      | `toUsize => some (.usize, some .toUsize) | `toUInt64 => some (.u64, some .toU64)
-      | `toUInt8 => some (.u8, some .toU8)     | `toInt64 => some (.i64, none)
-      | `toUInt32 => some (.u32, none)         | `toInt32 => some (.i32, none)
-      | _ => none
-    target?.bind fun (target, narrow?) =>
-      if s == target then none else some (some (match narrow?, s with
-        | some op, .usize | some op, .u64 | some op, .u8 => op | _, _ => .conv target, target))
+  if s == .bool then none
+  else
+    if f == `toUsize && s == .usize then some none
+    else
+      let target? : Option (Core.Scalar × Option UnOp) :=
+        match f with
+        | `toUsize => some (.usize, some .toUsize)
+        | `toUInt64 => some (.u64, some .toU64)
+        | `toUInt8 => some (.u8, some .toU8)
+        | `toInt64 => some (.i64, none)
+        | `toUInt32 => some (.u32, none)
+        | `toInt32 => some (.i32, none)
+        | _ => none
+      target?.bind fun (target, narrow?) =>
+        if s == target then none
+        else
+          some
+            (some
+              (match narrow?, s with
+                | some op, .usize | some op, .u64 | some op, .u8 => op
+                | _, _ => .conv target,
+                target))
 
 /-- Bind a temporary expression into the pending statement queue and return its variable id. -/
 def pushTempId (name : Name) (e : Ex) : CheckM Nat := do
@@ -521,20 +613,24 @@ def pushTempId (name : Name) (e : Ex) : CheckM Nat := do
   return id
 
 inductive BinForm
-  | arith (op : BinOp) | checked (op : CheckedOp)
-  | cmp (op : BinOp) (swap : Bool := false) | bool (isAnd : Bool)
+  | arith (op : BinOp)
+  | checked (op : CheckedOp)
+  | cmp (op : BinOp) (swap : Bool := false)
+  | bool (isAnd : Bool)
 
 def binOpMap : NameMap BinForm :=
   [(``«term_+_», BinForm.arith .add), (``«term_-_», .arith .sub), (``«term_*_», .arith .mul),
-   (``«term_/_», .arith .div), (``«term_%_», .arith .mod),
-   (``Millipede.Syntax.«term_+%_», .arith .addW), (``Millipede.Syntax.«term_-%_», .arith .subW),
-   (``Millipede.Syntax.«term_*%_», .arith .mulW), (``«term_&&&_», .arith .band),
-   (``«term_|||_», .arith .bor), (``«term_^^^_», .arith .bxor), (``«term_<<<_», .arith .shl),
-   (``«term_>>>_», .arith .shr), (``Millipede.Syntax.«term_+?_», .checked .add),
-   (``Millipede.Syntax.«term_-?_», .checked .sub), (``Millipede.Syntax.«term_*?_», .checked .mul),
-   (``«term_==_», .cmp .eq), (``«term_!=_», .cmp .ne), (``«term_≠_», .cmp .ne),
-   (``«term_<_», .cmp .lt), (``«term_≤_», .cmp .le), (``«term_>_», .cmp .lt true),
-   (``«term_≥_», .cmp .le true), (``«term_&&_», .bool true), (``«term_||_», .bool false)].foldl
+        (``«term_/_», .arith .div), (``«term_%_», .arith .mod),
+        (``Millipede.Syntax.«term_+%_», .arith .addW),
+        (``Millipede.Syntax.«term_-%_», .arith .subW),
+        (``Millipede.Syntax.«term_*%_», .arith .mulW), (``«term_&&&_», .arith .band),
+        (``«term_|||_», .arith .bor), (``«term_^^^_», .arith .bxor), (``«term_<<<_», .arith .shl),
+        (``«term_>>>_», .arith .shr), (``Millipede.Syntax.«term_+?_», .checked .add),
+        (``Millipede.Syntax.«term_-?_», .checked .sub),
+        (``Millipede.Syntax.«term_*?_», .checked .mul), (``«term_==_», .cmp .eq),
+        (``«term_!=_», .cmp .ne), (``«term_≠_», .cmp .ne), (``«term_<_», .cmp .lt),
+        (``«term_≤_», .cmp .le), (``«term_>_», .cmp .lt true), (``«term_≥_», .cmp .le true),
+        (``«term_&&_», .bool true), (``«term_||_», .bool false)].foldl
     (fun m (k, v) => m.insert k v) {}
 
 mutual
@@ -926,10 +1022,8 @@ end
 
 /-- The statements of a `do` sequence. -/
 def doElems (seq : Syntax) : Array Syntax :=
-  if seq.isOfKind ``Lean.Parser.Term.doSeqBracketed then
-    seq[1].getArgs.map (·[0])
-  else
-    seq[0].getArgs.map (·[0])
+  if seq.isOfKind ``Lean.Parser.Term.doSeqBracketed then seq[1].getArgs.map (·[0])
+  else seq[0].getArgs.map (·[0])
 
 /-- Whether a statement leaves its block, so that statements after it never run. -/
 def St.leaves : St → Bool
@@ -938,18 +1032,21 @@ def St.leaves : St → Bool
 
 /-- The message for a form of `do` notation that Millipede refuses, by syntax kind. -/
 def refusedForm? (k : SyntaxNodeKind) : Option String :=
-  let loopMsg := "a `while` or `repeat` loop is not part of Millipede, because every loop has a \
+  let loopMsg :=
+    "a `while` or `repeat` loop is not part of Millipede, because every loop has a \
     bound known before the program runs; write `for i in lo...<hi`"
   let arrowMsg := "`←` is not part of Millipede; a call is written without it"
   [(``Lean.Parser.Term.doWhile, loopMsg), (``Lean.Parser.Term.doRepeat, loopMsg),
-   (``Lean.Parser.Term.doRepeatUntil, loopMsg),
-   (``Lean.Parser.Term.doTry, "`try` is not part of Millipede, which has no exceptions; a \
+          (``Lean.Parser.Term.doRepeatUntil, loopMsg),
+          (``Lean.Parser.Term.doTry,
+            "`try` is not part of Millipede, which has no exceptions; a \
      function that can fail returns a `Result`"),
-   (``Lean.Parser.Term.doLetArrow, arrowMsg), (``Lean.Parser.Term.doReassignArrow, arrowMsg),
-   (``Lean.Parser.Term.doUnless, "`unless` is not part of Millipede; write `if !c then`"),
-   (``Lean.Parser.Term.doLetElse,
-     "`let ... | ...` is not part of Millipede; take a value apart with `match`")].find?
-    (·.1 == k) |>.map (·.2)
+          (``Lean.Parser.Term.doLetArrow, arrowMsg), (``Lean.Parser.Term.doReassignArrow, arrowMsg),
+          (``Lean.Parser.Term.doUnless, "`unless` is not part of Millipede; write `if !c then`"),
+          (``Lean.Parser.Term.doLetElse,
+            "`let ... | ...` is not part of Millipede; take a value apart with `match`")].find?
+      (·.1 == k) |>.map
+    (·.2)
 
 /-- Bind a new variable in `ctx`. -/
 def bindVar (ctx : CheckCtx) (name : Name) (ty : MTy) (mutable : Bool) :
@@ -966,7 +1063,8 @@ def placeIndicesAtomic : Pl → Bool
 
 /-- `ctx` with the variables that the `let`s among `sts` bind. -/
 def bindLets (ctx : CheckCtx) (sts : List St) (targets : List (Nat × Pl) := []) : CheckCtx :=
-  sts.foldl (init := ctx) fun ctx st => match st with
+  sts.foldl (init := ctx) fun ctx st =>
+    match st with
     | .letDecl id name ty mutable _ =>
       ctx.push { id, name, ty, mutable, target? := targets.lookup id }
     | _ => ctx
@@ -991,17 +1089,19 @@ partial def windowDataPath? : Pl → Option (Name × List Name)
   | _ => none
 
 /-- The reader and writer windows in scope in `ctx` for a loop's `invariant` clause. -/
-def windowViews (ctx : CheckCtx) : Array LoopClause.WindowView := Id.run do
-  let k := sliceChecker ctx
-  let mut seen : List Name := []
-  let mut out := #[]
-  for v in ctx.vars do
-    if seen.contains v.name then continue
-    let some cur := readerOf? k v.name | continue
-    let some (dataRoot, fields) := windowDataPath? cur.data | continue
-    seen := v.name :: seen
-    out := out.push { name := v.name, isReader := cur.kind == .read, dataRoot, fields }
-  return out
+def windowViews (ctx : CheckCtx) : Array LoopClause.WindowView :=
+  Id.run do
+    let k := sliceChecker ctx
+    let mut seen : List Name := []
+    let mut out := #[]
+    for v in ctx.vars do
+      if seen.contains v.name then
+        continue
+      let some cur := readerOf? k v.name | continue
+      let some (dataRoot, fields) := windowDataPath? cur.data | continue
+      seen := v.name :: seen
+      out := out.push { name := v.name, isReader := cur.kind == .read, dataRoot, fields }
+    return out
 
 /-- Register an optional `invariant` clause on a loop, falling back to `dflt`. -/
 def regLoopName (ctx : CheckCtx) (clause? : Option Syntax) (tag dflt : Name) : CheckM Name :=
@@ -1022,13 +1122,14 @@ def bareTryExpr? (stx : Syntax) : Option Term :=
 
 /-- Extract `(binding?, e)` from `try e`, `let [mut] x [: T] := try e`, or `let _ := try e`. -/
 def tryParts? (stx : Syntax) : Option (Option (Option Name × Option Term × Bool) × Term) :=
-  if let some e := bareTryExpr? stx then
-    some (none, e)
-  else if let some (x, t?, rhs, isMut) := letDeclParts? stx then
-    (bareTryExpr? rhs.raw).map fun e => (some (some x, t?, isMut), e)
-  else if let `(doElem| let _ := $rhs) := stx then
-    (bareTryExpr? rhs.raw).map fun e => (some (none, none, false), e)
-  else none
+  if let some e := bareTryExpr? stx then some (none, e)
+  else
+    if let some (x, t?, rhs, isMut) := letDeclParts? stx then
+      (bareTryExpr? rhs.raw).map fun e => (some (some x, t?, isMut), e)
+    else
+      if let `(doElem| let _ := $rhs) := stx then
+        (bareTryExpr? rhs.raw).map fun e => (some (none, none, false), e)
+      else none
 
 mutual
 
@@ -1412,7 +1513,6 @@ partial def Ex.fold {α : Type} (onEx : α → Ex → α) (onPl : α → Pl → 
   | .replace p e => goE (goP acc p) e
   | .slice _ p lo hi => goE (goE (goP acc p) lo) hi
   | _ => acc
-
 /-- Fold `onEx` and `onPl` top-down over every subexpression and place in `p`. -/
 partial def Pl.fold {α : Type} (onEx : α → Ex → α) (onPl : α → Pl → α) (acc : α) (p : Pl) : α :=
   let acc := onPl acc p
@@ -1423,9 +1523,8 @@ partial def Pl.fold {α : Type} (onEx : α → Ex → α) (onPl : α → Pl → 
 end
 
 /-- Fold `onSt`, `onEx`, and `onPl` top-down over every statement, expression, and place in `b`. -/
-partial def blockFold {α : Type} (acc : α) (b : List St)
-    (onSt : α → St → α := fun a _ => a) (onEx : α → Ex → α := fun a _ => a)
-    (onPl : α → Pl → α := fun a _ => a) : α :=
+partial def blockFold {α : Type} (acc : α) (b : List St) (onSt : α → St → α := fun a _ => a)
+    (onEx : α → Ex → α := fun a _ => a) (onPl : α → Pl → α := fun a _ => a) : α :=
   let (goE, goB) := (Ex.fold onEx onPl, fun a b => blockFold a b onSt onEx onPl)
   b.foldl (init := acc) fun acc st =>
     let acc := onSt acc st
@@ -1443,6 +1542,8 @@ def hasReturn (b : List St) : Bool :=
 
 /-- The functions a block calls. -/
 def blockCallees (b : List St) : List Name :=
-  (blockFold #[] b (onEx := fun acc => fun | .call fn .. => acc.push fn | _ => acc)).toList
+  (blockFold #[] b (onEx := fun acc => fun
+      | .call fn .. => acc.push fn
+      | _ => acc)).toList
 
 end Millipede.Meta

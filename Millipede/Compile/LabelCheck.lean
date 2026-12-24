@@ -60,10 +60,12 @@ inductive Fail where
   deriving Repr, Inhabited
 
 /-- What a check gives. -/
-abbrev Result (α : Type) := Except Fail α
+abbrev Result (α : Type) :=
+  Except Fail α
 
 /-- Refuse with `reason`. -/
-def refuse {α : Type} (reason : String) : Result α := .error (.refuse reason)
+def refuse {α : Type} (reason : String) : Result α :=
+  .error (.refuse reason)
 
 /-- A failure as the scope outside one more binder sees it: a cell the binder binds can no longer
 be raised. -/
@@ -113,19 +115,23 @@ def placeLabel (cells : List Cell) : Place → Result PlaceLabel
   | .var idx =>
     match cells[idx]? with
     | some cell =>
-      if cell.ref then refuse "a reference is used as a place" else
-      .ok ⟨cell.secret, false, some idx⟩
+      if cell.ref then refuse "a reference is used as a place"
+      else .ok ⟨cell.secret, false, some idx⟩
     | none => refuse "a variable is out of scope"
   | .field base _ => placeLabel cells base
   | .index base i => do
     let index ← atomLabel cells i
-    let view ← match base with
-      | .var idx => viewLabel cells idx
-      | _ => placeLabel cells base
+    let view ←
+      match base with
+      | .var idx =>
+        viewLabel cells idx
+      | _ =>
+        placeLabel cells base
     return { view with index := view.index || index }
   | .deref base =>
     match base with
-    | .var idx => do return ⟨← refLabel cells idx, false, some idx⟩
+    | .var idx => do
+      return ⟨← refLabel cells idx, false, some idx⟩
     | _ => refuse "only a reference variable is dereferenced"
 
 /-- The labels of a place seen as an array or a slice. -/
@@ -153,16 +159,24 @@ a reference variable, or none for any other term: the label of the cell it point
 the indices that choose its target flow, and the variable whose `let` may raise the label. A slice
 is cut only at public bounds. -/
 def refBound (cells : List Cell) : Exp → Option (Result (Cell × Option Nat))
-  | .borrow _ p => some do
-    let l ← placeLabel cells p
-    if l.index && !l.root then refuse "a public place is borrowed at a secret index" else
-    return (⟨l.root, true⟩, l.direct)
-  | .slice _ p lo hi => some do
-    let l ← viewPlace cells p
-    let bounds := (← atomLabel cells lo) || (← atomLabel cells hi)
-    if bounds then refuse "a slice is cut at a secret bound" else
-    if l.index && !l.root then refuse "a public array is sliced at a secret index" else
-    return (⟨l.root, true⟩, l.direct)
+  | .borrow _ p =>
+    some do
+      let l ← placeLabel cells p
+      if l.index && !l.root then
+        refuse "a public place is borrowed at a secret index"
+      else
+        return (⟨l.root, true⟩, l.direct)
+  | .slice _ p lo hi =>
+    some do
+      let l ← viewPlace cells p
+      let bounds := (← atomLabel cells lo) || (← atomLabel cells hi)
+      if bounds then
+        refuse "a slice is cut at a secret bound"
+      else
+        if l.index && !l.root then
+          refuse "a public array is sliced at a secret index"
+        else
+          return (⟨l.root, true⟩, l.direct)
   | .atom (.var idx) =>
     match cells[idx]? with
     | some cell => if cell.ref then some (.ok (cell, some idx)) else none
@@ -187,7 +201,8 @@ def argLabel (cells : List Cell) (ty : Ty) (a : Atom) : Result Bool :=
 /-- The labels of a call's arguments, one for each parameter. -/
 def argLabels (cells : List Cell) : List Ty → List Atom → Result (List Bool)
   | [], [] => .ok []
-  | ty :: tys, a :: as => do return (← argLabel cells ty a) :: (← argLabels cells tys as)
+  | ty :: tys, a :: as => do
+    return (← argLabel cells ty a) :: (← argLabels cells tys as)
   | _, _ => refuse "a call has as many arguments as parameters"
 
 /-- The instantiation of a callee's label variables at a call: a variable is secret when an
@@ -223,7 +238,8 @@ def writesOk (pc : Bool) : List Ty → List Atom → List Bool → List Bool →
 
 /-- The labels of the exclusive parameters among `tys`, of labels `labels`. -/
 def exclusiveLabels {α : Type} : List Ty → List α → List α
-  | ty :: tys, l :: ls => if ty.isExclusive then l :: exclusiveLabels tys ls else exclusiveLabels tys ls
+  | ty :: tys, l :: ls =>
+    if ty.isExclusive then l :: exclusiveLabels tys ls else exclusiveLabels tys ls
   | _, _ => []
 
 /-- Whether a call of a callee with labels `labels` may append events to the world: a function as
@@ -250,7 +266,8 @@ def slicesFit (slices : List Bool) (tys : List Ty) : Bool :=
     slices ++ List.replicate (tys.length - slices.length) false == tys.map Inline.isSlice
 
 /-- Whether a label names no label variable. -/
-def _root_.Millipede.Core.SigLabel.fixed (label : SigLabel) : Bool := label.vars.isEmpty
+def _root_.Millipede.Core.SigLabel.fixed (label : SigLabel) : Bool :=
+  label.vars.isEmpty
 
 /-- The label of a call's result, with the checks of its arguments against the callee's labels
 at the least instantiation of the callee's variables. An extern's labels name no variable. -/
@@ -261,14 +278,19 @@ def callLabel (labels : Callee → Option FnLabels) (cells : List Cell) (pc : Bo
   let inst := instOf own.params argLs
   let params := own.params.map (·.at inst)
   if !(callee matches .fn _) && !(own.params.all (·.fixed) && own.result.fixed) then
-    refuse "an extern's labels name a label variable" else
-  if !slicesFit own.slices sig.params then
-    refuse "a callee's labels do not say which parameters are slices" else
-  if !flowsAll argLs params then refuse "an argument does not flow to its parameter" else
-  if reachesWorld callee own && pc then
-    refuse "a call that reaches the world is made under a secret condition" else
-  writesOk pc sig.params args argLs (finalLabels callee own sig.params inst)
-  return own.result.at inst
+    refuse "an extern's labels name a label variable"
+  else
+    if !slicesFit own.slices sig.params then
+      refuse "a callee's labels do not say which parameters are slices"
+    else
+      if !flowsAll argLs params then
+        refuse "an argument does not flow to its parameter"
+      else
+        if reachesWorld callee own && pc then
+          refuse "a call that reaches the world is made under a secret condition"
+        else
+          writesOk pc sig.params args argLs (finalLabels callee own sig.params inst)
+          return own.result.at inst
 
 /-! ## Terms -/
 
@@ -283,7 +305,8 @@ structure Out where
 
 /-- The outcome of a term under the program counter `pc` with value label `value` and exit label
 `exit`. -/
-def Out.at (pc value exit : Bool) : Out := ⟨value || pc || exit, exit⟩
+def Out.at (pc value exit : Bool) : Out :=
+  ⟨value || pc || exit, exit⟩
 
 /-- What the check of a function's body reads, which is data: the labels of the callees and the
 label of the result. -/
@@ -296,27 +319,35 @@ structure Scope where
 /-- Refuse an early exit under a secret program counter when the result is public, since whether
 the function leaves there shows the condition. -/
 def exitOk (scope : Scope) (pc : Bool) : Result Unit :=
-  if pc && !scope.result then refuse "a function with a public result leaves early under a secret \
-    condition" else .ok ()
+  if pc && !scope.result then
+    refuse
+      "a function with a public result leaves early under a secret \
+    condition"
+  else .ok ()
 
 mutual
 /-- Check a term run in a store whose cells have the labels `cells`, innermost first, under the
 program counter `pc`. -/
 def check (scope : Scope) : List Cell → Bool → Exp → Result Out
-  | cells, pc, .atom a => do return .at pc (← atomLabel cells a) false
-  | cells, pc, .bin _ _ a b => do return .at pc ((← atomLabel cells a) || (← atomLabel cells b)) false
+  | cells, pc, .atom a => do
+    return .at pc (← atomLabel cells a) false
+  | cells, pc, .bin _ _ a b => do
+    return .at pc ((← atomLabel cells a) || (← atomLabel cells b)) false
   | cells, pc, .checked _ _ a b => do
     return .at pc ((← atomLabel cells a) || (← atomLabel cells b)) false
-  | cells, pc, .un _ _ a => do return .at pc (← atomLabel cells a) false
+  | cells, pc, .un _ _ a => do
+    return .at pc (← atomLabel cells a) false
   | cells, pc, .read p => do
     let l ← placeLabel cells p
     return .at pc (l.root || l.index) false
   | _, _, .borrow .. | _, _, .borrow2 .. | _, _, .slice .. =>
     refuse "a reference is made only to be bound by a `let`"
-  | cells, pc, .len p => do return .at pc (← lenLabel cells p) false
+  | cells, pc, .len p => do
+    return .at pc (← lenLabel cells p) false
   | cells, pc, .mk _ args => do
     return .at pc ((← args.mapM (atomLabel cells)).any id) false
-  | cells, pc, .ctor _ _ a => do return .at pc (← atomLabel cells a) false
+  | cells, pc, .ctor _ _ a => do
+    return .at pc (← atomLabel cells a) false
   | cells, pc, .call callee sig args => do
     return .at pc (← callLabel scope.labels cells pc callee sig args) false
   | cells, pc, .letIn _ bound body =>
@@ -324,23 +355,31 @@ def check (scope : Scope) : List Cell → Bool → Exp → Result Out
     | some label => do
       let (cell, direct) ← label
       match check scope (cell :: cells) pc body, direct with
-      | .error (.raise 0), some idx => .error (.raise idx)
-      | r, _ => unbind r
+      | .error (.raise 0), some idx =>
+        .error (.raise idx)
+      | r, _ =>
+        unbind r
     | none => do
       let b ← check scope cells pc bound
       let after := pc || b.exit
-      let o ← match check scope (⟨b.value, false⟩ :: cells) after body with
-        | .error (.raise 0) => unbind (check scope (⟨true, false⟩ :: cells) after body)
-        | r => unbind r
+      let o ←
+        match check scope (⟨b.value, false⟩ :: cells) after body with
+        | .error (.raise 0) =>
+          unbind (check scope (⟨true, false⟩ :: cells) after body)
+        | r =>
+          unbind r
       return .at pc o.value (b.exit || o.exit)
   | cells, pc, .assign p rhs => do
     let r ← check scope cells pc rhs
     let l ← placeLabel cells p
     if (r.value || l.index) && !l.root then
       match l.direct with
-      | some idx => .error (.raise idx)
-      | none => refuse "a secret is written through a reference into a public place"
-    else return .at pc false r.exit
+      | some idx =>
+        .error (.raise idx)
+      | none =>
+        refuse "a secret is written through a reference into a public place"
+    else
+      return .at pc false r.exit
   | cells, pc, .seq first second => do
     let a ← check scope cells pc first
     let b ← check scope cells (pc || a.exit) second
@@ -368,14 +407,17 @@ def check (scope : Scope) : List Cell → Bool → Exp → Result Out
       -- a secret program counter
       let o' ← unbind (check scope (⟨true, false⟩ :: cells) true body)
       return .at pc false o'.exit
-    else return .at pc false o.exit
+    else
+      return .at pc false o.exit
   | _, pc, .brk | _, pc, .cont => do
     exitOk scope pc
     return .at pc false pc
   | cells, pc, .ret a => do
     let la ← atomLabel cells a
-    if (la || pc) && !scope.result then refuse "a secret is returned as a public result" else
-    return .at pc false pc
+    if (la || pc) && !scope.result then
+      refuse "a secret is returned as a public result"
+    else
+      return .at pc false pc
 /-- Check each arm of a `match`. -/
 def checkArms (scope : Scope) : List Cell → Bool → ExpList → Result Out
   | _, pc, .nil => .ok (.at pc false false)
@@ -404,13 +446,20 @@ def fnAt (labels : Callee → Option FnLabels) (f : Fn) (own : FnLabels) (inst :
     Result Unit := do
   let params := own.params.map (·.at inst)
   let result := own.result.at inst
-  if own.params.length != f.sig.params.length then refuse "the labels do not fit the parameters" else
-  if own.finals != exclusiveLabels f.sig.params own.params then
-    refuse "the final values do not have their parameters' labels" else
-  if !slicesFit own.slices f.sig.params then
-    refuse "the labels do not say which parameters are slices" else
-  let out ← check ⟨labels, result⟩ (entryCells f.sig.params params) false f.body
-  if out.value && !result then refuse "a secret is returned as a public result" else .ok ()
+  if own.params.length != f.sig.params.length then
+    refuse "the labels do not fit the parameters"
+  else
+    if own.finals != exclusiveLabels f.sig.params own.params then
+      refuse "the final values do not have their parameters' labels"
+    else
+      if !slicesFit own.slices f.sig.params then
+        refuse "the labels do not say which parameters are slices"
+      else
+        let out ← check ⟨labels, result⟩ (entryCells f.sig.params params) false f.body
+        if out.value && !result then
+          refuse "a secret is returned as a public result"
+        else
+          .ok ()
 
 /-- Every instantiation of `count` label variables, each a list of their labels. -/
 def instantiations : Nat → List (List Bool)
@@ -419,8 +468,10 @@ def instantiations : Nat → List (List Bool)
 
 /-- Check a function at every instantiation of its label variables. -/
 def fnOk (labels : Callee → Option FnLabels) (f : Fn) (own : FnLabels) : Result Unit := do
-  if !own.closed then refuse "the labels name a label variable the function does not have" else
-  (instantiations own.vars).forM fun inst => fnAt labels f own (fun v => inst.getD v false)
+  if !own.closed then
+    refuse "the labels name a label variable the function does not have"
+  else
+    (instantiations own.vars).forM fun inst => fnAt labels f own (fun v => inst.getD v false)
 
 /-! ## Modules -/
 
@@ -432,8 +483,8 @@ def calleesOf : Exp → List Callee
   | .assign _ rhs | .loop _ _ _ _ rhs => calleesOf rhs
   | .matchEnum _ arms => armCallees arms
   | .switch _ _ arms dflt => armCallees arms ++ calleesOf dflt
-  | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice ..
-  | .len _ | .mk .. | .ctor .. | .brk | .cont | .ret _ => []
+  | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice .. |
+    .len _ | .mk .. | .ctor .. | .brk | .cont | .ret _ => []
 /-- What each call of a list of arms calls. -/
 def armCallees : ExpList → List Callee
   | .nil => []
@@ -446,7 +497,7 @@ compiled with, or `none` when it names no label. A symbol that none of them defi
 def declaredLabels (imports : List Decl) (module : Module) (sym : String) :
     Except String (Option FnLabels) :=
   match module.fns.find? (·.name == sym), module.instances.find? (·.symbol == sym),
-      Decl.find? imports sym with
+    Decl.find? imports sym with
   | some fn, _, _ => .ok (fn.labels.map (·.own))
   | none, some request, _ =>
     match module.fns.find? (·.name == request.generic), Decl.find? imports request.generic with
@@ -483,11 +534,15 @@ def checkFn (imports : List Decl) (module : Module) (f : Fn) : Except String Uni
   | none => .ok ()
   | some info => do
     checkTable imports module f info
-    if info.releases then return
+    if info.releases then
+      return
     match fnOk (fun callee => info.callees.lookup callee) f info.own with
-    | .ok () => .ok ()
-    | .error (.refuse reason) => .error s!"{f.name}: {reason}"
-    | .error (.raise _) => .error s!"{f.name}: a parameter would need a secret label"
+    | .ok () =>
+      .ok ()
+    | .error (.refuse reason) =>
+      .error s!"{f.name}: {reason}"
+    | .error (.raise _) =>
+      .error s!"{f.name}: a parameter would need a secret label"
 
 /-- Check the labels of each function of a module, against the declarations it is compiled with. -/
 def module (imports : List Decl) (module : Module) : Except String Unit :=

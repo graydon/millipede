@@ -19,7 +19,8 @@ binding ends with its scope.
 namespace Millipede.Core
 
 /-- The state with `d` more steps counted. -/
-def State.addSteps (st : State) (d : Nat) : State := { st with steps := st.steps + d }
+def State.addSteps (st : State) (d : Nat) : State :=
+  { st with steps := st.steps + d }
 
 /-- The outcome with `d` more steps counted. -/
 def Outcome.addSteps (out : Outcome) (d : Nat) : Outcome :=
@@ -29,16 +30,26 @@ namespace State
 
 variable {st : State} {d : Nat}
 
-@[simp] theorem addSteps_cells : (st.addSteps d).cells = st.cells := rfl
-@[simp] theorem addSteps_world : (st.addSteps d).world = st.world := rfl
-@[simp] theorem addSteps_steps : (st.addSteps d).steps = st.steps + d := rfl
+@[simp]
+theorem addSteps_cells : (st.addSteps d).cells = st.cells :=
+  rfl
+
+@[simp]
+theorem addSteps_world : (st.addSteps d).world = st.world :=
+  rfl
+
+@[simp]
+theorem addSteps_steps : (st.addSteps d).steps = st.steps + d :=
+  rfl
 
 theorem addSteps_tick : (st.addSteps d).tick = st.tick.addSteps d := by
   simp only [tick, addSteps, mk.injEq, true_and]; omega
 
-theorem addSteps_push (v : Val) : (st.addSteps d).push v = (st.push v).addSteps d := rfl
+theorem addSteps_push (v : Val) : (st.addSteps d).push v = (st.push v).addSteps d :=
+  rfl
 
-theorem addSteps_get (path : Path) : (st.addSteps d).get path = st.get path := rfl
+theorem addSteps_get (path : Path) : (st.addSteps d).get path = st.get path :=
+  rfl
 
 theorem addSteps_set (path : Path) (v : Val) :
     (st.addSteps d).set path v = (st.set path v).map (·.addSteps d) := by
@@ -49,7 +60,8 @@ theorem addSteps_set (path : Path) (v : Val) :
 theorem addSteps_passArgs :
     ∀ (tys : List Ty) (vs : List Val), (st.addSteps d).passArgs tys vs = st.passArgs tys vs
   | [], [] | [], _ :: _ | _ :: _, [] => rfl
-  | ty :: tys, v :: vs => by simp only [passArgs, addSteps_passArgs tys vs]; rfl
+  | ty :: tys, v :: vs => by
+    simp only [passArgs, addSteps_passArgs tys vs]; rfl
 
 theorem addSteps_writeBack :
     ∀ (st : State) (tys : List Ty) (vs finals : List Val),
@@ -61,8 +73,15 @@ theorem addSteps_writeBack :
     · rename_i final _
       have arg : (st.addSteps d).writeArg v final = (st.writeArg v final).map (·.addSteps d) := by
         unfold writeArg; simp only [addSteps_get]
-        (repeat' split) <;> first | rfl | exact addSteps_set _ _
-      rw [arg]; cases st.writeArg v final <;> first | rfl | exact addSteps_writeBack _ tys vs _
+        (repeat' split) <;>
+          first
+          | rfl
+          | exact addSteps_set _ _
+      rw [arg];
+      cases st.writeArg v final <;>
+        first
+        | rfl
+        | exact addSteps_writeBack _ tys vs _
     · exact addSteps_writeBack st tys vs finals
 
 end State
@@ -88,7 +107,9 @@ theorem Exp.iterate_addSteps {body : Nat → State → Option Outcome} (d : Nat)
     | some o =>
       obtain ⟨signal, st'⟩ := o
       cases signal <;> simp only [Option.map_some] <;>
-        first | rfl | exact Exp.iterate_addSteps d shift count (counter + 1) st'
+        first
+        | rfl
+        | exact Exp.iterate_addSteps d shift count (counter + 1) st'
 
 mutual
 /-- **Evaluation does not read the count of steps.** A run from a state with `d` more steps
@@ -96,12 +117,15 @@ counted is the run from the state, with `d` more steps counted in its outcome. T
 the term: every node reads only the cells and the world, and adds to the count. -/
 theorem Exp.eval_addSteps (ctx : Ctx) (d : Nat) :
     ∀ (e : Exp) (st : State), e.eval ctx (st.addSteps d) = (e.eval ctx st).map (·.addSteps d)
-  | .atom _, st | .borrow .., st | .mk .., st | .ctor .., st | .ret _, st | .brk, st | .cont, st
-  | .bin .., st | .checked .., st | .un .., st | .read _, st | .borrow2 .., st | .slice .., st
-  | .len _, st => by
+  | .atom _, st | .borrow .., st | .mk .., st | .ctor .., st | .ret _, st | .brk, st | .cont, st |
+    .bin .., st | .checked .., st | .un .., st | .read _, st | .borrow2 .., st | .slice .., st |
+    .len _, st => by
     simp only [Exp.eval, Place.resolve_addSteps, State.addSteps_get, State.addSteps_cells,
       State.addSteps_tick]
-    (repeat' split) <;> first | rfl | (simp only [Option.map_map]; rfl)
+    (repeat' split) <;>
+      first
+      | rfl
+      | (simp only [Option.map_map]; rfl)
   | .call callee sig args, st => by
     simp only [Exp.eval, State.addSteps_cells, State.addSteps_passArgs, State.addSteps_world]
     (repeat' split) <;> try rfl
@@ -133,10 +157,17 @@ theorem Exp.eval_addSteps (ctx : Ctx) (d : Nat) :
     | none => rfl
     | some o =>
       obtain ⟨signal, st'⟩ := o
-      cases signal <;> first | rfl | exact Exp.eval_addSteps ctx d second st'
+      cases signal <;>
+        first
+        | rfl
+        | exact Exp.eval_addSteps ctx d second st'
   | .ite cond a b, st => by
     simp only [Exp.eval, State.addSteps_cells, State.addSteps_tick]
-    split <;> first | rfl | exact Exp.eval_addSteps ctx d a _ | exact Exp.eval_addSteps ctx d b _
+    split <;>
+      first
+      | rfl
+      | exact Exp.eval_addSteps ctx d a _
+      | exact Exp.eval_addSteps ctx d b _
   | .matchEnum scrut arms, st => by
     simp only [Exp.eval, Place.resolve_addSteps, State.addSteps_get, State.addSteps_tick]
     (repeat' split) <;> try rfl
@@ -144,15 +175,17 @@ theorem Exp.eval_addSteps (ctx : Ctx) (d : Nat) :
     rfl
   | .switch scrut cases arms dflt, st => by
     simp only [Exp.eval, State.addSteps_cells, State.addSteps_tick]
-    (repeat' split) <;> first
-      | rfl | exact ExpList.evalArm_addSteps ctx d arms _ _ | exact Exp.eval_addSteps ctx d dflt _
+    (repeat' split) <;>
+      first
+      | rfl
+      | exact ExpList.evalArm_addSteps ctx d arms _ _
+      | exact Exp.eval_addSteps ctx d dflt _
   | .loop ty lo hi limit body, st => by
     simp only [Exp.eval, State.addSteps_cells, State.addSteps_tick]
     (repeat' split) <;> try rfl
     refine Exp.iterate_addSteps d (fun i s => ?_) _ _ _
     rw [State.addSteps_push, Exp.eval_addSteps ctx d body, Option.map_map, Option.map_map]
     rfl
-
 /-- Evaluating an arm does not read the count of steps, as `Exp.eval_addSteps` says. -/
 theorem ExpList.evalArm_addSteps (ctx : Ctx) (d : Nat) :
     ∀ (arms : ExpList) (k : Nat) (st : State),
@@ -165,13 +198,16 @@ end
 /-! ## States that differ only in their counts -/
 
 /-- Two states hold the same cells and world, whatever steps each counts. This is a `Prop`. -/
-def State.Same (a b : State) : Prop := a.cells = b.cells ∧ a.world = b.world
+def State.Same (a b : State) : Prop :=
+  a.cells = b.cells ∧ a.world = b.world
 
 /-- Two outcomes have the same signal, cells and world, whatever steps each counts. This is a
 `Prop`. -/
-def Outcome.Same (a b : Outcome) : Prop := a.signal = b.signal ∧ a.state.Same b.state
+def Outcome.Same (a b : Outcome) : Prop :=
+  a.signal = b.signal ∧ a.state.Same b.state
 
-theorem State.Same.refl (st : State) : st.Same st := ⟨rfl, rfl⟩
+theorem State.Same.refl (st : State) : st.Same st :=
+  ⟨rfl, rfl⟩
 
 theorem Outcome.Same.trans {a b c : Outcome} (ab : a.Same b) (bc : b.Same c) : a.Same c :=
   ⟨ab.1.trans bc.1, ab.2.1.trans bc.2.1, ab.2.2.trans bc.2.2⟩
@@ -194,8 +230,8 @@ theorem Exp.eval_same {ctx : Ctx} {e : Exp} {a b : State} {out : Outcome} (same 
 /-! ## Evaluation keeps the number of cells -/
 
 /-- Writing a place keeps the number of cells. -/
-theorem State.set_length {st st' : State} {path : Path} {v : Val}
-    (h : st.set path v = some st') : st'.cells.length = st.cells.length := by
+theorem State.set_length {st st' : State} {path : Path} {v : Val} (h : st.set path v = some st') :
+    st'.cells.length = st.cells.length := by
   unfold State.set at h; (repeat' split at h) <;> cases h
   simp
 
@@ -203,7 +239,8 @@ theorem State.set_length {st st' : State} {path : Path} {v : Val}
 theorem State.writeBack_length :
     ∀ {st st' : State} {tys : List Ty} {vals finals : List Val},
       st.writeBack tys vals finals = some st' → st'.cells.length = st.cells.length
-  | st, st', [], [], [], h => by cases h; rfl
+  | st, st', [], [], [], h => by
+    cases h; rfl
   | _, _, [], [], _ :: _, h | _, _, [], _ :: _, _, h | _, _, _ :: _, [], _, h => by
     simp [State.writeBack] at h
   | st, st', ty :: tys, v :: vals, finals, h => by
@@ -211,19 +248,24 @@ theorem State.writeBack_length :
     (repeat' split at h) <;> try contradiction
     all_goals (refine (State.writeBack_length h).trans ?_; try rfl)
     rename_i written; unfold State.writeArg at written
-    (repeat' split at written) <;> first | contradiction | exact State.set_length written
+    (repeat' split at written) <;>
+      first
+      | contradiction
+      | exact State.set_length written
 
 /-- Iterating a loop body that keeps the number of cells keeps it. -/
 theorem Exp.iterate_length {body : Nat → State → Option Outcome}
     (keeps : ∀ i st out, body i st = some out → out.state.cells.length = st.cells.length) :
     ∀ (count counter : Nat) (st : State) (out : Outcome),
       Exp.iterate body count counter st = some out → out.state.cells.length = st.cells.length
-  | 0, _, st, out, h => by cases h; rfl
+  | 0, _, st, out, h => by
+    cases h; rfl
   | count + 1, counter, st, out, h => by
     simp only [Exp.iterate] at h
     split at h <;> try contradiction
     all_goals rename_i hs; have first := keeps _ _ _ hs
-    all_goals first
+    all_goals
+      first
       | (cases h; exact first)
       | exact (Exp.iterate_length keeps count (counter + 1) _ out h).trans first
 
@@ -233,14 +275,14 @@ when its scope ends and an assignment or a write-back only changes cells. -/
 theorem Exp.eval_length (ctx : Ctx) :
     ∀ (e : Exp) (st : State) (out : Outcome),
       e.eval ctx st = some out → out.state.cells.length = st.cells.length
-  | .atom _, st, out, h | .bin .., st, out, h | .checked .., st, out, h
-  | .un .., st, out, h | .read _, st, out, h | .borrow .., st, out, h
-  | .borrow2 .., st, out, h | .slice .., st, out, h | .len _, st, out, h
-  | .mk .., st, out, h | .ctor .., st, out, h | .brk, st, out, h
-  | .cont, st, out, h | .ret _, st, out, h => by
+  | .atom _, st, out, h | .bin .., st, out, h | .checked .., st, out, h | .un .., st, out, h |
+    .read _, st, out, h | .borrow .., st, out, h | .borrow2 .., st, out, h | .slice .., st, out, h |
+    .len _, st, out, h | .mk .., st, out, h | .ctor .., st, out, h | .brk, st, out, h | .cont, st,
+    out, h | .ret _, st, out, h => by
     simp only [Exp.eval] at h
     repeat' split at h
-    all_goals first
+    all_goals
+      first
       | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; rfl)
       | (cases h; rfl)
       | cases h
@@ -300,7 +342,6 @@ theorem Exp.eval_length (ctx : Ctx) :
     have one := Exp.eval_length ctx body _ _ ran
     simp only [Outcome.pop, State.pop, List.length_tail, State.push, List.length_cons] at one ⊢
     omega
-
 /-- Evaluating an arm keeps the number of cells, as `Exp.eval_length` says of a term. -/
 theorem ExpList.evalArm_length (ctx : Ctx) :
     ∀ (arms : ExpList) (k : Nat) (st : State) (out : Outcome),

@@ -43,10 +43,8 @@ def NatSet.contains (s : NatSet) (x : Nat) : Bool :=
 
 /-- Insert `x` into `s`. -/
 def NatSet.insert (s : NatSet) (x : Nat) : NatSet :=
-  if h : x < s.flags.size then
-    if s.flags[x] then s else { s with flags := s.flags.set x true }
-  else
-    if s.extra.contains x then s else { s with extra := x :: s.extra }
+  if h : x < s.flags.size then if s.flags[x] then s else { s with flags := s.flags.set x true }
+  else if s.extra.contains x then s else { s with extra := x :: s.extra }
 
 /-- Insert every element of `xs` into `s`. -/
 def NatSet.insertAll (s : NatSet) (xs : List Nat) : NatSet :=
@@ -70,30 +68,38 @@ def lookupLabelPc (code : List (Instr Nat)) (cache : Array Nat) (l : Nat) : Opti
   if h : l < cache.size then
     let idx := cache[l]
     if idx < code.length then some idx else none
-  else
-    findLabel code l
+  else findLabel code l
 
 /-- Discover candidate loop intervals `(headerPc, backPc)`, sorted from smallest span to largest
 so inner loops are processed before enclosing loops. -/
 def findLoops (code : List (Instr Nat)) : List (Nat × Nat) :=
   let len := code.length
-  let maxLab := code.foldl (fun m instr =>
-    match labelOf instr with | some l => max m l | none => m) 0
+  let maxLab :=
+    code.foldl
+      (fun m instr =>
+        match labelOf instr with
+        | some l => max m l
+        | none => m)
+      0
   let cacheCap := min (maxLab + 1) 4096
   let initCache : Array Nat := Array.replicate cacheCap len
-  let cache := (code.zipIdx).foldl (fun acc (instr, pc) =>
-    match labelOf instr with
-    | some l =>
-      if h : l < acc.size then if acc[l] == len then acc.set l pc else acc
-      else acc
-    | none => acc) initCache
-  let grouped := (code.zipIdx).foldl (fun acc (instr, pc) =>
-    match jumpTarget instr with
-    | some l =>
-      match lookupLabelPc code cache l with
-      | some hdr => if hdr ≤ pc then upsertMaxBack hdr pc acc else acc
-      | none => acc
-    | none => acc) []
+  let cache :=
+    (code.zipIdx).foldl
+      (fun acc (instr, pc) =>
+        match labelOf instr with
+        | some l => if h : l < acc.size then if acc[l] == len then acc.set l pc else acc else acc
+        | none => acc)
+      initCache
+  let grouped :=
+    (code.zipIdx).foldl
+      (fun acc (instr, pc) =>
+        match jumpTarget instr with
+        | some l =>
+          match lookupLabelPc code cache l with
+          | some hdr => if hdr ≤ pc then upsertMaxBack hdr pc acc else acc
+          | none => acc
+        | none => acc)
+      []
   grouped.foldl (fun sorted (h, b) => insertLoopSorted h b sorted) []
 
 /-- Check whether `[headerPc, backPc]` contains at least one pure hoistable instruction. -/
@@ -104,8 +110,7 @@ def hasPureCandidate (code : List (Instr Nat)) (headerPc backPc : Nat) : Bool :=
 /-- Increment the loop definition count of slot `x`. -/
 def addDefCount (small : Array Nat) (large : List (Nat × Nat)) (x : Nat) :
     Array Nat × List (Nat × Nat) :=
-  if h : x < small.size then
-    (small.set x (small[x] + 1), large)
+  if h : x < small.size then (small.set x (small[x] + 1), large)
   else
     let rec inc : List (Nat × Nat) → List (Nat × Nat)
       | [] => [(x, 1)]
@@ -115,17 +120,19 @@ def addDefCount (small : Array Nat) (large : List (Nat × Nat)) (x : Nat) :
 /-- Query the loop definition count of slot `x`. -/
 def getDefCount (small : Array Nat) (large : List (Nat × Nat)) (x : Nat) : Nat :=
   if h : x < small.size then small[x]
-  else match large.find? (fun p => p.1 == x) with | some p => p.2 | none => 0
+  else
+    match large.find? (fun p => p.1 == x) with
+    | some p => p.2
+    | none => 0
 
 /-- Perform one forward sweep over the loop mask, marking unhoistable candidates as kept. -/
-def refineRound (loopArr : Array (Instr Nat)) (liveSet : NatSet)
-    (mask : Array Bool) (remSet defined : NatSet) : Nat → Bool → Array Bool × NatSet × Bool
+def refineRound (loopArr : Array (Instr Nat)) (liveSet : NatSet) (mask : Array Bool)
+    (remSet defined : NatSet) : Nat → Bool → Array Bool × NatSet × Bool
   | 0, changed => (mask, remSet, changed)
   | n + 1, changed =>
     let idx := loopArr.size - (n + 1)
     if h : idx < loopArr.size then
-      if mask[idx]! then
-        refineRound loopArr liveSet mask remSet defined n changed
+      if mask[idx]! then refineRound loopArr liveSet mask remSet defined n changed
       else
         let instr := loopArr[idx]
         match dstOf instr with
@@ -133,12 +140,12 @@ def refineRound (loopArr : Array (Instr Nat)) (liveSet : NatSet)
           let rem' := remSet.insertAll (defsOf instr)
           refineRound loopArr liveSet (mask.set! idx true) rem' defined n true
         | some dst =>
-          let ok := !(defined.contains dst) && !(remSet.contains dst) && !(liveSet.contains dst) &&
-            (usesOf instr).all (fun u => !(remSet.contains u) && (defined.contains u || liveSet.contains u))
-          if ok then
-            refineRound loopArr liveSet mask remSet (defined.insert dst) n changed
-          else
-            refineRound loopArr liveSet (mask.set! idx true) (remSet.insert dst) defined n true
+          let ok :=
+            !(defined.contains dst) && !(remSet.contains dst) && !(liveSet.contains dst) &&
+              (usesOf instr).all
+                (fun u => !(remSet.contains u) && (defined.contains u || liveSet.contains u))
+          if ok then refineRound loopArr liveSet mask remSet (defined.insert dst) n changed
+          else refineRound loopArr liveSet (mask.set! idx true) (remSet.insert dst) defined n true
     else (mask, remSet, changed)
 
 /-- Iterate `refineRound` to a fixpoint under structural fuel `fuel`. -/
@@ -163,35 +170,41 @@ def planLoop (live : List (List Nat)) (code : List (Instr Nat)) (headerPc backPc
       let preLabels := pre.filterMap labelOf
       let loopLabels := loop.filterMap labelOf
       if !(loopLabels.all (!preLabels.contains ·)) then none
-      else if !((pre ++ post).all (noJumpTo loopLabels)) then none
-      else if !(loop.all noCall) then none
       else
-        let liveHeader := liveAt live headerPc
-        let maxSlot := (loop.foldl (fun m instr =>
-          (usesOf instr ++ defsOf instr).foldl max m) 0)
-        let maxSlot := liveHeader.foldl max maxSlot
-        let cap := min (maxSlot + 1) 4096
-        let liveSet := (NatSet.empty cap).insertAll liveHeader
-        let (dcSmall, dcLarge) := loop.foldl (fun (accS, accL) instr =>
-          (defsOf instr).foldl (fun (s, l) x => addDefCount s l x) (accS, accL))
-          (Array.replicate cap 0, [])
-        let loopArr := loop.toArray
-        let lastIdx := loopArr.size - 1
-        let (initMask, initRem) := (loopArr.zipIdx).foldl (fun (mArr, rSet) (instr, i) =>
-          let hoistable :=
-            i < lastIdx &&
-            match dstOf instr with
-            | some dst => getDefCount dcSmall dcLarge dst == 1 && !(liveSet.contains dst)
-            | none => false
-          if hoistable then
-            (mArr.push false, rSet)
-          else
-            (mArr.push true, rSet.insertAll (defsOf instr))) (#[], NatSet.empty cap)
-        if initMask.all (· == true) then none
+        if !((pre ++ post).all (noJumpTo loopLabels)) then none
         else
-          let finalMask := refineFixpoint loopArr liveSet cap (loopArr.size + 1) initMask initRem
-          if finalMask.all (· == true) then none
-          else some { headerPc, backPc, mask := finalMask.toList, live }
+          if !(loop.all noCall) then none
+          else
+            let liveHeader := liveAt live headerPc
+            let maxSlot :=
+              (loop.foldl (fun m instr => (usesOf instr ++ defsOf instr).foldl max m) 0)
+            let maxSlot := liveHeader.foldl max maxSlot
+            let cap := min (maxSlot + 1) 4096
+            let liveSet := (NatSet.empty cap).insertAll liveHeader
+            let (dcSmall, dcLarge) :=
+              loop.foldl
+                (fun (accS, accL) instr =>
+                  (defsOf instr).foldl (fun (s, l) x => addDefCount s l x) (accS, accL))
+                (Array.replicate cap 0, [])
+            let loopArr := loop.toArray
+            let lastIdx := loopArr.size - 1
+            let (initMask, initRem) :=
+              (loopArr.zipIdx).foldl
+                (fun (mArr, rSet) (instr, i) =>
+                  let hoistable :=
+                    i < lastIdx &&
+                      match dstOf instr with
+                      | some dst => getDefCount dcSmall dcLarge dst == 1 && !(liveSet.contains dst)
+                      | none => false
+                  if hoistable then (mArr.push false, rSet)
+                  else (mArr.push true, rSet.insertAll (defsOf instr)))
+                (#[], NatSet.empty cap)
+            if initMask.all (· == true) then none
+            else
+              let finalMask :=
+                refineFixpoint loopArr liveSet cap (loopArr.size + 1) initMask initRem
+              if finalMask.all (· == true) then none
+              else some { headerPc, backPc, mask := finalMask.toList, live }
     | _ => none
 
 /-- Validate `plan` via `LicmCheck.checkStep` and return the hoisted code, falling back to `code`
@@ -211,8 +224,7 @@ def licmSteps (code : List (Instr Nat)) (live : List (List Nat)) :
     | none => licmSteps code live rest
     | some plan =>
       let code' := applyStep code plan
-      if code' == code then
-        licmSteps code live rest
+      if code' == code then licmSteps code live rest
       else
         let live' := if rest.isEmpty then [] else liveness code'
         licmSteps code' live' rest
@@ -225,16 +237,16 @@ def licmCode (code : List (Instr Nat)) : List (Instr Nat) :=
     if !(loops.any fun (h, b) => hasPureCandidate code h b) then code
     else licmSteps code (liveness code) loops
 
-private theorem applyStep_rel {R : List (Instr Nat) → List (Instr Nat) → Prop}
-    (hrefl : ∀ c, R c c) (hstep : ∀ c plan c', checkStep c plan = .ok c' → R c c')
-    (code : List (Instr Nat)) (plan : LoopPlan) : R code (applyStep code plan) := by
+private theorem applyStep_rel {R : List (Instr Nat) → List (Instr Nat) → Prop} (hrefl : ∀ c, R c c)
+    (hstep : ∀ c plan c', checkStep c plan = .ok c' → R c c') (code : List (Instr Nat))
+    (plan : LoopPlan) : R code (applyStep code plan) := by
   unfold applyStep
   cases ok : checkStep code plan with
   | ok code' => exact hstep code plan code' ok
   | error _ => exact hrefl code
 
-private theorem licmSteps_rel {R : List (Instr Nat) → List (Instr Nat) → Prop}
-    (hrefl : ∀ c, R c c) (htrans : ∀ {a b c}, R a b → R b c → R a c)
+private theorem licmSteps_rel {R : List (Instr Nat) → List (Instr Nat) → Prop} (hrefl : ∀ c, R c c)
+    (htrans : ∀ {a b c}, R a b → R b c → R a c)
     (hstep : ∀ c plan c', checkStep c plan = .ok c' → R c c') :
     ∀ loops code live, R code (licmSteps code live loops)
   | [], code, _ => hrefl code
@@ -246,13 +258,13 @@ private theorem licmSteps_rel {R : List (Instr Nat) → List (Instr Nat) → Pro
       dsimp only
       split
       · exact licmSteps_rel hrefl htrans hstep rest code live
-      · exact htrans (applyStep_rel hrefl hstep code plan)
-          (licmSteps_rel hrefl htrans hstep rest _ _)
+      · exact
+          htrans (applyStep_rel hrefl hstep code plan) (licmSteps_rel hrefl htrans hstep rest _ _)
 
-private theorem licmCode_rel {R : List (Instr Nat) → List (Instr Nat) → Prop}
-    (hrefl : ∀ c, R c c) (htrans : ∀ {a b c}, R a b → R b c → R a c)
-    (hstep : ∀ c plan c', checkStep c plan = .ok c' → R c c')
-    (code : List (Instr Nat)) : R code (licmCode code) := by
+private theorem licmCode_rel {R : List (Instr Nat) → List (Instr Nat) → Prop} (hrefl : ∀ c, R c c)
+    (htrans : ∀ {a b c}, R a b → R b c → R a c)
+    (hstep : ∀ c plan c', checkStep c plan = .ok c' → R c c') (code : List (Instr Nat)) :
+    R code (licmCode code) := by
   unfold licmCode
   cases findLoops code with
   | nil => exact hrefl code
@@ -266,29 +278,28 @@ private theorem licmCode_rel {R : List (Instr Nat) → List (Instr Nat) → Prop
 theorem licmFn_keeps (width : Nat) (fn : Fn Nat) :
     Opt.Keeps width fn (Opt.withCode fn (licmCode fn.code)) :=
   licmCode_rel (R := fun c c' => Opt.Keeps width (Opt.withCode fn c) (Opt.withCode fn c'))
-    (fun c => Opt.Keeps.refl width (Opt.withCode fn c))
-    (fun h1 h2 => Opt.Keeps.trans h1 h2)
+    (fun c => Opt.Keeps.refl width (Opt.withCode fn c)) (fun h1 h2 => Opt.Keeps.trans h1 h2)
     (fun c plan c' ok => checkStep_keeps (Opt.withCode fn c) plan c' ok) fn.code
 
 /-- **Loop-invariant code motion preserves `Lin.Ranked`.** -/
 theorem licmFn_ranked {code : List (Instr Nat)} {rank : Nat → Nat} {span : Nat}
-    (h : Ranked code rank span) :
-    ∃ rank' span', Ranked (licmCode code) rank' span' :=
+    (h : Ranked code rank span) : ∃ rank' span', Ranked (licmCode code) rank' span' :=
   licmCode_rel (R := fun c c' => ∀ r s, Ranked c r s → ∃ r' s', Ranked c' r' s')
     (fun _ r s h => ⟨r, s, h⟩)
-    (fun h1 h2 r s h => let ⟨r', s', h'⟩ := h1 r s h; h2 r' s' h')
+    (fun h1 h2 r s h =>
+      let ⟨r', s', h'⟩ := h1 r s h;
+      h2 r' s' h')
     (fun _ _ _ ok _ _ h => checkStep_ranked ok h) code rank span h
 
 /-- Loop-invariant code motion preserves every nonzero `tick` in order. -/
-theorem licmFn_ticks (code : List (Instr Nat)) :
-    Opt.ticksOf (licmCode code) = Opt.ticksOf code :=
-  licmCode_rel (R := fun c c' => Opt.ticksOf c' = Opt.ticksOf c)
-    (fun _ => rfl) (fun h1 h2 => h2.trans h1) (fun _ _ _ => checkStep_ticks) code
+theorem licmFn_ticks (code : List (Instr Nat)) : Opt.ticksOf (licmCode code) = Opt.ticksOf code :=
+  licmCode_rel (R := fun c c' => Opt.ticksOf c' = Opt.ticksOf c) (fun _ => rfl)
+    (fun h1 h2 => h2.trans h1) (fun _ _ _ => checkStep_ticks) code
 
 /-- Loop-invariant code motion preserves code length. -/
 theorem licmFn_length (code : List (Instr Nat)) : (licmCode code).length = code.length :=
-  licmCode_rel (R := fun c c' => c'.length = c.length)
-    (fun _ => rfl) (fun h1 h2 => h2.trans h1) (fun _ _ _ => checkStep_length) code
+  licmCode_rel (R := fun c c' => c'.length = c.length) (fun _ => rfl) (fun h1 h2 => h2.trans h1)
+    (fun _ _ _ => checkStep_length) code
 
 /-- The optimiser pass for loop-invariant code motion over Lin. -/
 def pass (width : Nat) : Opt.Pass width :=

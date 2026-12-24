@@ -35,7 +35,8 @@ open Millipede.Backend (roundUp16)
 
 /-- The bytes the reactor's frame reserves for the root below its saved `rbp`: the root rounded
 up to 16 bytes, and 8 more, so that `rsp` is aligned to 16 bytes at each call. -/
-def rootReserve (rootBytes : Nat) : Nat := roundUp16 rootBytes + 8
+def rootReserve (rootBytes : Nat) : Nat :=
+  roundUp16 rootBytes + 8
 
 /-- Stores of a zero `rax` that clear the `rootBytes` bytes at `rsp`: words, then bytes. -/
 def zeroRoot (rootBytes : Nat) : List Instr :=
@@ -48,12 +49,13 @@ callees need defined, push `rbp` as the null link, reserve and zero the root, ca
 then call `step` on it forever. -/
 def reactorInstrs (stub : ReactorStub) : List Instr :=
   [.movRI .rbp 0, .movRI .rbx 0, .movRI .r12 0, .movRI .r13 0, .movRI .r14 0, .movRI .r15 0,
-   .push .rbp, .movRR .rbp .rsp, .aluRI .sub .rsp (rootReserve stub.rootBytes), .movRI .rax 0] ++
-  zeroRoot stub.rootBytes ++
-  [.movRR .rdi .rsp, .call stub.init, .label 0, .movRR .rdi .rsp, .call stub.step, .jmp 0]
+      .push .rbp, .movRR .rbp .rsp, .aluRI .sub .rsp (rootReserve stub.rootBytes), .movRI .rax 0] ++
+    zeroRoot stub.rootBytes ++
+    [.movRR .rdi .rsp, .call stub.init, .label 0, .movRR .rdi .rsp, .call stub.step, .jmp 0]
 
 /-- The bytes of stack the reactor's frame occupies: the saved `rbp` and the reserve. -/
-def reactorStack (rootBytes : Nat) : Nat := 8 + rootReserve rootBytes
+def reactorStack (rootBytes : Nat) : Nat :=
+  8 + rootReserve rootBytes
 
 /-- The instructions the reactor runs up to its call of `init`, and on each round of its loop. -/
 def reactorSteps (rootBytes : Nat) : Nat × Nat :=
@@ -73,7 +75,8 @@ def machEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
 linker gave the function. A call of that address is one step that makes one extern call, as
 `callC` says: the machine does not run the function's own code, whose conformance to the C
 convention the theorem assumes. -/
-def withC (env : MachEnv) (entries : List CEntry) : MachEnv := { env with cEntries := entries }
+def withC (env : MachEnv) (entries : List CEntry) : MachEnv :=
+  { env with cEntries := entries }
 
 /-- The state Linux starts a loaded program in, as the model has it: `rip` at the entry, `rsp` at
 the top of the stack, every other register and flag undefined, and no events. -/
@@ -93,7 +96,8 @@ abbrev link : Link.LinkTarget where
   stubStack := reactorStack
   stubSteps := reactorSteps
   codeLength := codeLength
-  entryCode := "X64.reactorInstrs, run by Millipede.X64.prologue_state and Millipede.X64.reactor_enter"
+  entryCode :=
+    "X64.reactorInstrs, run by Millipede.X64.prologue_state and Millipede.X64.reactor_enter"
   loadEnv := machEnv
   withC := withC
   start := startState
@@ -101,10 +105,12 @@ abbrev link : Link.LinkTarget where
     ∃ entry, cEntryAt env addr = some entry ∧ CEntry.ofSig addr sym sig = .ok entry
 
 /-- The toolchain of x86-64 Linux. -/
-abbrev linuxToolchain : Toolchain := link.toolchain
+abbrev linuxToolchain : Toolchain :=
+  link.toolchain
 
 /-- The target x86-64 Linux. -/
-abbrev linux : Target := link.target
+abbrev linux : Target :=
+  link.target
 
 end X64
 

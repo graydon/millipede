@@ -26,7 +26,12 @@ inductive Operand (L : Type) where
 
 /-- A comparison for a conditional jump, unsigned. -/
 inductive Cmp where
-  | eq | ne | ult | ule | ugt | uge
+  | eq
+  | ne
+  | ult
+  | ule
+  | ugt
+  | uge
   deriving DecidableEq, Repr, Inhabited
 
 /-- A Lin instruction over locations of type `L`. Labels are numbers local to a function. -/

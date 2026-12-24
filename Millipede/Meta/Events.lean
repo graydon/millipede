@@ -52,11 +52,16 @@ case of a generic function that reaches the world, so the function has none eith
 def eventScope (env : Environment) (info : LocalFn) : Option Events.Scope := do
   let decls ← info.callees.mapM (findFn? env)
   let externs := decls.filterMap fun d => (d.extern?.bind (·.extern?)).map (·, externClasses d)
-  let fns ← (decls.filter fun d => d.extern?.isNone && d.generic.isEmpty).mapM fun d =>
-    d.budgets?.map (d.sym, ·)
-  let instances ← info.instanceCalls.mapM fun call => do
-    let generic ← findFn? env call.fn
-    if generic.effects.isEmpty then some (call.request.symbol, []) else none
+  let fns ←
+    (decls.filter fun d => d.extern?.isNone && d.generic.isEmpty).mapM fun d =>
+        d.budgets?.map (d.sym, ·)
+  let instances ←
+    info.instanceCalls.mapM fun call => do
+        let generic ← findFn? env call.fn
+        if generic.effects.isEmpty then
+          some (call.request.symbol, [])
+        else
+          none
   let scope : Events.Scope := { externs, callees := fns ++ instances }
   -- every function the Core term calls has its budgets in the scope
   guard (info.body.body.callees.all fun sym => scope.callees.any (·.1 == sym))
@@ -66,10 +71,11 @@ def eventScope (env : Environment) (info : LocalFn) : Option Events.Scope := do
 def declaredBudgets (clause : TSyntax ``mpEvents) (own : FnDecl) :
     CommandElabM (List (String × Nat × Syntax)) := do
   let `(mpEvents| events [$budgets,*]) := clause | throwUnsupportedSyntax
-  budgets.getElems.toList.mapM fun (budget : TSyntax ``mpEventBudget) => match budget with
-    | `(mpEventBudget| $cls:ident ≤ $n) => do
-      return (toString cls.getId, ← elabStaticNat n "an event budget" [own], cls.raw)
-    | _ => throwUnsupportedSyntax
+  budgets.getElems.toList.mapM fun (budget : TSyntax ``mpEventBudget) =>
+      match budget with
+      | `(mpEventBudget| $cls:ident ≤ $n) => do
+        return (toString cls.getId, ← elabStaticNat n "an event budget" [own], cls.raw)
+      | _ => throwUnsupportedSyntax
 
 /-- Infer the event budgets of a function from its Core term and its callees' budgets, check the
 budgets its `events` clause declares against them, and publish the declared budget of each class

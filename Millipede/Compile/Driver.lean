@@ -38,7 +38,9 @@ namespace Millipede.Driver
 
 /-- Run one stage, prefixing its refusal with the stage's name. -/
 def stage {α : Type} (name : String) (result : Except String α) : Except String α :=
-  match result with | .ok v => .ok v | .error msg => .error s!"{name}: {msg}"
+  match result with
+  | .ok v => .ok v
+  | .error msg => .error s!"{name}: {msg}"
 
 /-- The checks: types, signatures, assignment and linearity, then the borrow checker. -/
 def checkModule (width : Core.Width) (module : Core.Module) : Except String Core.Module := do
@@ -76,8 +78,9 @@ def instanceSig (imports : List Core.Decl) (module : Core.Module) (request : Cor
   let generic : Option (List Core.GenericParam × Core.Sig) :=
     match module.fns.find? (·.name == request.generic) with
     | some fn => some (fn.params, fn.sig)
-    | none => (Core.Decl.find? imports request.generic).bind fun decl =>
-      decl.generic.map fun g => (g.params, decl.sig)
+    | none =>
+      (Core.Decl.find? imports request.generic).bind fun decl =>
+        decl.generic.map fun g => (g.params, decl.sig)
   generic.bind fun (params, sig) =>
     if !params.isEmpty && Core.Generic.argsFitOpen params request.args then
       some (sig.inst request.args)
@@ -97,8 +100,10 @@ call, those without placeholders, as imports. -/
 def concreteModule (imports : List Core.Decl) (module : Core.Module) : Core.Module :=
   { module with
     fns := module.fns.filter (·.params.isEmpty),
-    imports := module.imports ++ (module.instances.filter (·.closed)).filterMap fun request =>
-      (instanceSig imports module request).map (request.symbol, ·) }
+    imports :=
+      module.imports ++
+        (module.instances.filter (·.closed)).filterMap fun request =>
+          (instanceSig imports module request).map (request.symbol, ·) }
 
 /-- Whether a module is concrete: it defines no generic function and calls no instance of one. -/
 def concrete (module : Core.Module) : Bool :=
@@ -108,7 +113,8 @@ def concrete (module : Core.Module) : Bool :=
 def checkInstances (imports : List Core.Decl) (module : Core.Module) : Except String Unit :=
   match module.instances.find? fun request => (instanceSig imports module request).isNone with
   | some request =>
-    .error s!"the module calls {request.symbol}, an instance of {request.generic}, which is not \
+    .error
+      s!"the module calls {request.symbol}, an instance of {request.generic}, which is not \
       a generic function it defines or imports, or whose arguments do not fit"
   | none => .ok ()
 
@@ -143,15 +149,17 @@ def CallScope.defines (scope : CallScope) (sym : String) : Bool :=
 def CallScope.after (scope : CallScope) (fn : Core.Fn) : CallScope :=
   if fn.params.isEmpty then { scope with earlier := scope.earlier ++ [fn] }
   else
-    { scope with instances := scope.instances ++ scope.module.instances.filterMap fun request =>
-        if request.generic == fn.name then
-          (instanceSig scope.imports scope.module request).map (request.symbol, ·)
-        else none }
+    { scope with
+      instances :=
+        scope.instances ++
+          scope.module.instances.filterMap fun request =>
+            if request.generic == fn.name then
+              (instanceSig scope.imports scope.module request).map (request.symbol, ·)
+            else none }
 
 /-- Check that each call of a function is made at its callee's own signature, or at its
 declaration's when the callee is not of the module. -/
-def checkCallSigs (scope : CallScope) (fn : Core.Fn) :
-    List (String × Core.Sig) → Except String Unit
+def checkCallSigs (scope : CallScope) (fn : Core.Fn) : List (String × Core.Sig) → Except String Unit
   | [] => .ok ()
   | (sym, sig) :: rest => do
     match ((scope.earlier.map fun f => (f.name, f.sig)) ++ scope.instances).lookup sym with
@@ -161,7 +169,8 @@ def checkCallSigs (scope : CallScope) (fn : Core.Fn) :
     | none =>
       match Core.Decl.find? scope.imports sym with
       | none =>
-        throw s!"{fn.name} calls {sym}, which neither the module before it nor a declaration \
+        throw
+            s!"{fn.name} calls {sym}, which neither the module before it nor a declaration \
           it is compiled with defines"
       | some decl =>
         if decl.sig ≠ sig then
@@ -174,7 +183,8 @@ def checkCallSigs (scope : CallScope) (fn : Core.Fn) :
 def checkFnCalls (scope : CallScope) (fn : Core.Fn) : Except String Unit :=
   match fn.body.callees.filter (!scope.defines ·) with
   | sym :: _ =>
-    .error s!"{fn.name} calls {sym}, which neither the module before it nor a declaration it is \
+    .error
+      s!"{fn.name} calls {sym}, which neither the module before it nor a declaration it is \
       compiled with defines"
   | [] => checkCallSigs scope fn (Lower.callSites fn.body)
 
@@ -193,9 +203,10 @@ under arguments that fit. -/
 def checkImports (imports : List Core.Decl) (module : Core.Module) : Except String Unit :=
   -- the instances of imported generic functions with placeholders, which only generic functions
   -- call and which no declaration declares
-  let opened : List (String × Core.Sig) := (module.instances.filter fun request =>
-      !request.closed && !module.fns.any (·.name == request.generic)).filterMap fun request =>
-    (instanceSig imports module request).map (request.symbol, ·)
+  let opened : List (String × Core.Sig) :=
+    (module.instances.filter fun request =>
+          !request.closed && !module.fns.any (·.name == request.generic)).filterMap
+      fun request => (instanceSig imports module request).map (request.symbol, ·)
   match checkInstances imports module, checkImportSigs imports module.imports with
   | .error message, _ => .error message
   | .ok (), .error message => .error message
@@ -206,15 +217,19 @@ def checkImports (imports : List Core.Decl) (module : Core.Module) : Except Stri
 that is generic, so that the module is compiled against the declarations of every function a body
 it may inline calls, whether or not the inliner can substitute it. -/
 def checkPublishedCalls (imports : List Core.Decl) : Except String Unit :=
-  match ((imports.filterMap (·.inlineBody)).flatMap (·.body.callees)).find?
-      fun sym => !imports.any fun decl => decl.name == sym && decl.generic.isNone with
-  | some sym => .error s!"an inline function the module imports calls {sym}, which no \
+  match
+    ((imports.filterMap (·.inlineBody)).flatMap (·.body.callees)).find? fun sym =>
+      !imports.any fun decl => decl.name == sym && decl.generic.isNone with
+  | some sym =>
+    .error
+      s!"an inline function the module imports calls {sym}, which no \
       declaration the module is compiled with declares"
   | none => .ok ()
 
 /-- The least power of two at or above a number, to which declared bounds are rounded up so that
 small edits of a body rarely change them. -/
-def powerOfTwoAbove (n : Nat) : Nat := 2 ^ Nat.log2 (2 * n - 1)
+def powerOfTwoAbove (n : Nat) : Nat :=
+  2 ^ Nat.log2 (2 * n - 1)
 
 /-- A linear function rounded up: its constant and each coefficient to a power of two. -/
 def roundLin (e : Core.LinExpr) : Core.LinExpr :=
@@ -276,9 +291,11 @@ def checkCodeLength (toolchain : Toolchain) (model : Core.CostModel) (core : Cor
   if (Lin.tickSpan allocated.code).isNone then
     throw s!"the code of {core.name} has a cycle that charges no cost"
   let length ← toolchain.codeLength allocated
-  let allowed : Nat := model.node toolchain.width core.body * Inline.expNodes core.body + model.entry
+  let allowed : Nat :=
+    model.node toolchain.width core.body * Inline.expNodes core.body + model.entry
   if allowed < length then
-    throw s!"the cost model allows {allowed} instructions for one pass over \
+    throw
+        s!"the cost model allows {allowed} instructions for one pass over \
       {core.name}, whose code has {length}"
 
 /-- One function as the compile gives it, which is data, from its definition to its code. -/
@@ -307,7 +324,8 @@ structure Bounds where
 /-- The stack bytes the call of a C function leaves, its return address, of which no target's call
 leaves more than 16 bytes. It is charged for a C function without a declaration, and added to the
 declared stack of one with a declaration. -/
-def cStack : Nat := 16
+def cStack : Nat :=
+  16
 
 /-- The declaration a call of a C function is bounded by, from what its `mp extern c` declares:
 the cost of one call and the stack the function uses besides its return address, both trusted. A
@@ -321,14 +339,16 @@ def cDecl (name : String) (sig : Core.Sig) (cost stack : Option Nat) : Core.Decl
 the steps of Lin that a run charging `Lower.tickBound` units of cost may take, `span` for each unit
 and one span more, by `Lin.tickSpan`. Each step of Lin takes at most two machine steps for each
 instruction of the selected code. -/
-def costFactor (ticks span : Nat) : Nat := (ticks + 1) * span + 1
+def costFactor (ticks span : Nat) : Nat :=
+  (ticks + 1) * span + 1
 
 /-- The machine steps of `Link.machineBound` as a linear function in the sizes of the arguments,
 for units of cost `ticks` linear in them: the selected code's `length` instructions twice for one
 span and one step more, and for each unit of cost once more for each step of its span, with the
 callees' `calls.perTick`. -/
 def sizedCost (ticks : Core.SizeLin) (span length : Nat) (calls : Lin.CallBound) : Core.SizeLin :=
-  .plus ((span + 1) * (2 * length) + calls.entry) (.scale (span * (2 * length) + calls.perTick) ticks)
+  .plus ((span + 1) * (2 * length) + calls.entry)
+    (.scale (span * (2 * length) + calls.perTick) ticks)
 
 /-- The Millipede functions that the term of a function calls with no declaration among
 `known`. -/
@@ -349,7 +369,10 @@ def sizedCharge (known : List Core.Decl) (core : Core.Fn) (sym : String) : Optio
   let sized ← callee.sizeCost
   let each ← (core.allowed sym).mapM sized.evalWithin
   let charge := each.foldr max 0
-  if charge < callee.cost.const then some charge else none
+  if charge < callee.cost.const then
+    some charge
+  else
+    none
 
 /-- The cost a call of `sym` from the function `core` is charged: `sizedCharge` when it is a
 number, and the declared cost otherwise. -/
@@ -382,22 +405,25 @@ def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn too
     (Backend.callSyms fn.allocated.code).map (Core.Decl.find? known)
   let calleeTerms : List Core.LinExpr :=
     callees.map fun callee => (callee.map (·.cost)).getD ⟨0, []⟩
-  let calleeStack : Nat := (callees.map fun callee => (callee.map (·.stack)).getD cStack).foldr max 0
-  return { cost := { const := factor * (2 * length) + calls.entry + calls.perTick * ticks,
-                     terms := calleeTerms.flatMap fun c =>
-                       c.terms.map fun t => (t.1, (ticks + 1) * t.2) },
-           stack := toolchain.frameBytes fn.allocated + calleeStack,
-           bounded := callees.all fun callee => callee.any (·.bounded),
-           sizeCost := sizedCost (Lower.tickSized fn.core flatFn) span length calls }
+  let calleeStack : Nat :=
+    (callees.map fun callee => (callee.map (·.stack)).getD cStack).foldr max 0
+  return {
+      cost :=
+        { const := factor * (2 * length) + calls.entry + calls.perTick * ticks,
+          terms := calleeTerms.flatMap fun c => c.terms.map fun t => (t.1, (ticks + 1) * t.2) },
+      stack := toolchain.frameBytes fn.allocated + calleeStack,
+      bounded := callees.all fun callee => callee.any (·.bounded),
+      sizeCost := sizedCost (Lower.tickSized fn.core flatFn) span length calls }
 
 /-- The C functions the units call, each with the cost and stack its declaration states, which the
 ledger lists as trusted: a function the units were not compiled against a declaration of, or
 whose declaration does not state both, has neither. -/
 def cFunctions (units : List CompiledUnit) : List Ledger.CFunction :=
-  (units.flatMap fun unit => unit.cImports.map fun sym =>
-    let declared := (Core.Decl.find? unit.imports sym).filter (·.bounded)
-    { symbol := sym, cost := declared.map (·.cost.const),
-      stack := declared.map (·.stack - cStack) }).eraseDups
+  (units.flatMap fun unit =>
+      unit.cImports.map fun sym =>
+        let declared := (Core.Decl.find? unit.imports sym).filter (·.bounded)
+        { symbol := sym, cost := declared.map (·.cost.const),
+          stack := declared.map (·.stack - cStack) }).eraseDups
 
 /-- The declaration of one compiled function: its bounds, rounded up, with the bound in the sizes
 of its arguments when its cost is a number, and an `inline` body. -/
@@ -408,8 +434,9 @@ def declare (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn to
            stack := bounds.stack, bounded := bounds.bounded,
            inlineBody := if fn.published.inline then some fn.published else none,
            labels := fn.published.labels.map (·.own),
-           sizeCost := if bounds.bounded && bounds.cost.terms.isEmpty then
-             some (roundSized bounds.sizeCost) else none }
+           sizeCost :=
+             if bounds.bounded && bounds.cost.terms.isEmpty then some (roundSized bounds.sizeCost)
+             else none }
 
 /-- The declared cost and stack of a callee of the generic function with parameters `params`, as
 functions of them: a function's own, or for an instance among `requests`, which may name the
@@ -442,10 +469,12 @@ declaration against this one. -/
 def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (requests : List Core.Instance)
     (fn : Core.Fn) : Except String Core.Decl := do
   let width : Core.Width := toolchain.width
-  let sample : List Core.GenericArg := fn.params.map fun
-    | .type _ => .type .u64
-    | .size _ => .size 1
-  if fn.inline then throw s!"{fn.name} is generic, so it is not marked inline"
+  let sample : List Core.GenericArg :=
+    fn.params.map fun
+      | .type _ => .type .u64
+      | .size _ => .size 1
+  if fn.inline then
+    throw s!"{fn.name} is generic, so it is not marked inline"
   unless (fn.inst fn.name sample).closed do
     throw s!"{fn.name} names a placeholder that is none of its parameters"
   let mut bounded : Bool := true
@@ -453,7 +482,8 @@ def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (requests : 
   let mut calleeCost : List (String × Core.LinExpr) := []
   for sym in fn.body.callees.eraseDups do
     match calleeBounds width known requests fn.params sym with
-    | .error message => throw s!"{fn.name} calls {message}"
+    | .error message =>
+      throw s!"{fn.name} calls {message}"
     | .ok (callee, stack) =>
       bounded := bounded && callee.bounded
       calleeStack := calleeStack.maxCw stack
@@ -467,14 +497,18 @@ def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (requests : 
   let nodes : Nat := Inline.expNodes fn.body
   let length : Core.LinExpr := node * .ofNat nodes + .ofNat narrow.entry
   let span : Core.LinExpr := node + .ofNat narrow.entry
-  let ticks : Core.LinExpr := .ofNat 2 + Core.Generic.expBound
-    { params := fn.params, node := .ofNat 1, callee := fun _ => .ofNat 0 } fn.body
+  let ticks : Core.LinExpr :=
+    .ofNat 2 +
+      Core.Generic.expBound { params := fn.params, node := .ofNat 1, callee := fun _ => .ofNat 0 }
+        fn.body
   let sumCosts (syms : List String) : Core.LinExpr :=
     (syms.map fun sym => (calleeCost.lookup sym).getD (.ofNat 0)).foldl (· + ·) (.ofNat 0)
-  let cost : Core.LinExpr := .ofNat 2 * (((ticks + .ofNat 1) * span + .ofNat 1) *
-    (.ofNat 2 * length) + sumCosts fn.body.callees + sumCosts (loopCallees fn.body) * ticks)
-  let stack : Core.LinExpr := .ofNat (128 + 8 * nodes) + calleeStack +
-    .ofNat 16 * typeWords.foldl (· + ·) (.ofNat 0)
+  let cost : Core.LinExpr :=
+    .ofNat 2 *
+      (((ticks + .ofNat 1) * span + .ofNat 1) * (.ofNat 2 * length) + sumCosts fn.body.callees +
+        sumCosts (loopCallees fn.body) * ticks)
+  let stack : Core.LinExpr :=
+    .ofNat (128 + 8 * nodes) + calleeStack + .ofNat 16 * typeWords.foldl (· + ·) (.ofNat 0)
   return { name := fn.name, sig := fn.sig, cost := roundLin cost, stack := 0, bounded,
            generic := some { params := fn.params, stack := roundLin stack },
            labels := fn.labels.map (·.own) }
@@ -485,9 +519,10 @@ that its declaration accounts for the stack of every call of a Millipede functio
 def checkCodeCalls (toolchain : Toolchain) (core : Core.Fn)
     (code : List (Lin.Instr (Lin.Loc toolchain.Reg))) : Except String Unit :=
   let services : List String := (toolchain.os.serviceCalls.getD []).map (·.2)
-  match (Backend.callSyms code).find? fun sym =>
+  match
+    (Backend.callSyms code).find? fun sym =>
       !(core.body.callees.contains sym || (Lower.externSites core.body).any (·.1 == sym) ||
-        services.contains sym) with
+          services.contains sym) with
   | some sym => .error s!"the code of {core.name} calls {sym}, which its Core term does not call"
   | none => .ok ()
 
@@ -508,7 +543,9 @@ def recheckFn (toolchain : Toolchain) (fn : Core.Fn) : Except String Unit :=
   match Check.fn toolchain.width (Lower.callSites fn.body) fn, Borrow.fn toolchain.width fn with
   | .ok (), .ok () =>
     match (Lower.syscallSites fn.body).find? fun call => !toolchain.syscallAgrees call.1 call.2 with
-    | some call => .error s!"function {fn.name}: system call {call.1} at a signature whose \
+    | some call =>
+      .error
+        s!"function {fn.name}: system call {call.1} at a signature whose \
         buffers the target's model of it does not pass"
     | none => .ok ()
   | .error message, _ => .error message
@@ -563,9 +600,11 @@ def compileUnitParts (toolchain : Toolchain) (imports : List Core.Decl) (module 
   let checked ← stage "check" (checkModule toolchain.width (concreteModule imports module))
   stage "labels" (LabelCheck.module allImports module)
   let rewritten ← stage "core passes" (corePasses imports checked)
-  stage "check after the core passes" (recheckModule toolchain
-    { imports := allImports, module := rewritten, earlier := [],
-      instances := ownInstances imports module } rewritten)
+  stage "check after the core passes"
+      (recheckModule toolchain
+        { imports := allImports, module := rewritten, earlier := [],
+          instances := ownInstances imports module }
+        rewritten)
   let flatModule ← stage "lower" (lowerModule toolchain.width rewritten)
   stage "lower" (checkDataAlign flatModule)
   let (allocated, object) ← compileFlatParts toolchain flatModule
@@ -581,9 +620,9 @@ def optReport (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.
   let linModule : Lin.Module Nat := linearize (← lowerModule toolchain.width rewritten)
   let allocated ← toolchain.allocate linModule
   (linModule.fns.zip allocated.fns).mapM fun (fn, allocatedFn) => do
-    let length ← toolchain.codeLength allocatedFn
-    let passes : String := ", ".intercalate (toolchain.optReport fn)
-    return s!"{fn.name}: {passes}, allocation {allocatedFn.code.length}, machine {length}"
+      let length ← toolchain.codeLength allocatedFn
+      let passes : String := ", ".intercalate (toolchain.optReport fn)
+      return s!"{fn.name}: {passes}, allocation {allocatedFn.code.length}, machine {length}"
 
 /-- The compiled form of the function `published` among `parts`, whose code fits its cost model. -/
 def compiledFn (toolchain : Toolchain) (parts : UnitParts toolchain) (published : Core.Fn) :
@@ -626,10 +665,10 @@ def declareFns (toolchain : Toolchain) (scope : DeclScope toolchain) (known : Kn
       return decl :: later
     else
       let decl ← stage "declare" (declareGeneric toolchain decls scope.module.instances published)
-      let more ← stage "instances"
-        (importedInstances toolchain.width [decl] scope.module.instances)
-      let later ← declareFns toolchain scope
-        { exports := known.exports ++ [decl], instances := known.instances ++ more } rest
+      let more ← stage "instances" (importedInstances toolchain.width [decl] scope.module.instances)
+      let later ←
+        declareFns toolchain scope
+            { exports := known.exports ++ [decl], instances := known.instances ++ more } rest
       return decl :: later
 
 /-- The C functions the functions of a module call. -/
@@ -657,8 +696,8 @@ def compileUnit (toolchain : Toolchain) (imports : List Core.Decl) (module : Cor
     Except String CompiledUnit := do
   let parts ← compileUnitParts toolchain imports module
   let instances ← importedInstances toolchain.width imports module.instances
-  let exports ← declareFns toolchain { parts, imports, module } { exports := [], instances }
-    module.fns
+  let exports ←
+    declareFns toolchain { parts, imports, module } { exports := [], instances } module.fns
   checkDefines parts.object exports
   let insts := module.instances.eraseDups
   return { object := parts.object, interface := { name := module.name, exports },
@@ -735,31 +774,39 @@ alike whatever else the program links. -/
 def instanceKnown (toolchain : Toolchain) (owner : CompiledUnit) (request : Core.Instance) :
     Except String (List Core.Decl) := do
   let visible := owner.interface.exports ++ owner.imports
-  let nested ← (nestedInstances owner request).filterMapM fun callee =>
-    match Core.Decl.find? visible callee.generic with
-    | some decl => some <$> decl.instantiate toolchain.width callee.args
-    | none => pure none
+  let nested ←
+    (nestedInstances owner request).filterMapM fun callee =>
+        match Core.Decl.find? visible callee.generic with
+        | some decl => some <$> decl.instantiate toolchain.width callee.args
+        | none => pure none
   return visible ++ nested
 
 /-- The unit among `units` that defines the generic function of `request`, by its position. -/
 def instanceOwner (units : List CompiledUnit) (request : Core.Instance) : Except String Nat :=
   match units.findIdx? (·.generics.any (·.name == request.generic)) with
   | some owner => .ok owner
-  | none => .error s!"instance: no unit defines the generic function {request.generic}, whose \
+  | none =>
+    .error
+      s!"instance: no unit defines the generic function {request.generic}, whose \
       instance {request.symbol} is called"
 
 /-- The instances `found`, with those that the instances of `frontier` call at their arguments,
 round after round until a round finds none, within `fuel` rounds. -/
 def closeInstances (units : List CompiledUnit) :
     Nat → List Core.Instance → List Core.Instance → Except String (List Core.Instance)
-  | 0, _, _ => .error "instance: the instances that generic functions call at their own \
+  | 0, _, _ =>
+    .error
+      "instance: the instances that generic functions call at their own \
       parameters do not close within one round per generic function"
   | fuel + 1, found, frontier => do
-    let nested ← frontier.flatMapM fun request => do
-      return nestedInstances units[← instanceOwner units request]! request
+    let nested ←
+      frontier.flatMapM fun request => do
+          return nestedInstances units[← instanceOwner units request]! request
     match nested.eraseDups.filter (!found.contains ·) with
-    | [] => return found
-    | next => closeInstances units fuel (found ++ next) next
+    | [] =>
+      return found
+    | next =>
+      closeInstances units fuel (found ++ next) next
 
 /-- The units of a program with the units of the instances they call: the driver collects the
 instances each unit lists without placeholders, removes duplicates, and adds the instances that
@@ -775,16 +822,19 @@ def withInstances (toolchain : Toolchain) (units : List CompiledUnit) :
   let called := ((units.flatMap (·.instances)).filter (·.closed)).eraseDups
   let rounds := (units.map (·.generics.length)).sum + 1
   let requests ← closeInstances units rounds called called
-  let compiled ← requests.mapM fun request => do
-    let owner ← instanceOwner units request
-    let unit := units[owner]!
-    return (owner, request, ← compileInstance toolchain (← instanceKnown toolchain unit request) unit
-      request)
+  let compiled ←
+    requests.mapM fun request => do
+        let owner ← instanceOwner units request
+        let unit := units[owner]!
+        return (owner, request,
+            ← compileInstance toolchain (← instanceKnown toolchain unit request) unit request)
   -- the instances of one owner in the order of their generic functions, so that an instance
   -- follows those it calls, since a generic function calls only functions before it
   return units.zipIdx.flatMap fun (unit, i) =>
-    unit :: ((compiled.filter (·.1 == i)).mergeSort fun a b =>
-      unit.generics.findIdx (·.name == a.2.1.generic) ≤
-        unit.generics.findIdx (·.name == b.2.1.generic)).map (·.2.2)
+      unit ::
+        ((compiled.filter (·.1 == i)).mergeSort fun a b =>
+              unit.generics.findIdx (·.name == a.2.1.generic) ≤
+                unit.generics.findIdx (·.name == b.2.1.generic)).map
+          (·.2.2)
 
 end Millipede.Driver

@@ -52,13 +52,16 @@ theorem readNat_congr {mem mem' : Memory} {addr count : Nat}
   induction count generalizing addr with
   | zero => rfl
   | succ _ ih =>
-    rw [readNat_succ, readNat_succ, ih (fun i lt => by
-      have := same (i + 1) (by omega); rwa [Nat.add_assoc, Nat.add_comm 1 i]),
+    rw [readNat_succ, readNat_succ,
+      ih
+        (fun i lt => by
+          have := same (i + 1) (by omega); rwa [Nat.add_assoc, Nat.add_comm 1 i]),
       show mem'.bytes addr = mem.bytes addr from same 0 (by omega)]
 
 /-- Whether bytes may be read or written depends only on the regions. -/
 theorem access_of_regions {mem mem' : Memory} (regions : mem'.regions = mem.regions)
-    (addr count : Nat) : mem'.readable addr count = mem.readable addr count ∧
+    (addr count : Nat) :
+    mem'.readable addr count = mem.readable addr count ∧
       mem'.writable addr count = mem.writable addr count := by
   simp [Memory.readable, Memory.writable, regions]
 
@@ -95,13 +98,15 @@ theorem storeWord_some {wordBits : Nat} {mem mem' : Memory} {count addr : Nat}
 /-- A word load depends only on the regions and on the bytes it reads and their marks. -/
 theorem load8_congr {t : SelTarget} {state state' : t.State} {addr : Nat}
     (regions : (t.mem state').regions = (t.mem state).regions)
-    (bytes : ∀ i, i < t.wordBytes → (t.mem state').bytes (addr + i) = (t.mem state).bytes (addr + i))
+    (bytes :
+      ∀ i, i < t.wordBytes → (t.mem state').bytes (addr + i) = (t.mem state).bytes (addr + i))
     (marks : ∀ i, i < t.wordBytes → t.undef state' (addr + i) = t.undef state (addr + i)) :
     t.load8 state' addr = t.load8 state addr := by
   have undef : t.anyUndef state' addr t.wordBytes = t.anyUndef state addr t.wordBytes :=
-    Bool.eq_iff_iff.mpr (by
-      simp only [anyUndef, List.any_eq_true, List.mem_range]
-      exact exists_congr fun i => and_congr_right fun lt => by rw [marks i lt])
+    Bool.eq_iff_iff.mpr
+      (by
+        simp only [anyUndef, List.any_eq_true, List.mem_range]
+        exact exists_congr fun i => and_congr_right fun lt => by rw [marks i lt])
   simp [load8, loadWord, (access_of_regions regions _ _).1, readNat_congr bytes, undef]
 
 /-- The address of a frame word, when it does not wrap. -/
@@ -113,8 +118,7 @@ theorem wordAt_addr {wordBits : Nat} (base : BitVec wordBits) {offset : Nat}
 
 /-- A natural number below `2^wordBits` converts back unchanged from a `wordBits`-bit word. -/
 theorem ofNat_toNat_of_lt {wordBits n : Nat} (lt : n < 2 ^ wordBits) :
-    (BitVec.ofNat wordBits n).toNat = n := by
-  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt]
+    (BitVec.ofNat wordBits n).toNat = n := by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt]
 
 /-- Subtracting a small constant from a word and adding it back recovers the value. -/
 theorem sub_ofNat_toNat_add {wordBits : Nat} (sp : BitVec wordBits) {k : Nat} (le : k ≤ sp.toNat) :
@@ -161,11 +165,12 @@ theorem refl (state : t.State) : t.Writes [] [] state state :=
 theorem trans {regs regs' : List t.Reg} {words words' : List Nat} {first second third : t.State}
     (one : t.Writes regs words first second) (two : t.Writes regs' words' second third) :
     t.Writes (regs ++ regs') (words ++ words') first third :=
-  ⟨⟨fun r h => by simp only [List.mem_append, not_or] at h; rw [two.regs r h.2, one.regs r h.1],
-    fun r h => two.defRegs r (one.defRegs r h), two.world.trans one.world,
-    two.exitStatus.trans one.exitStatus⟩,
+  ⟨⟨fun r h => by
+      simp only [List.mem_append, not_or] at h; rw [two.regs r h.2, one.regs r h.1], fun r h =>
+      two.defRegs r (one.defRegs r h), two.world.trans one.world,
+      two.exitStatus.trans one.exitStatus⟩,
     fun a h => by
-      rw [two.bytes a (fun w hw => h w (by simp [hw])), one.bytes a (fun w hw => h w (by simp [hw]))],
+    rw [two.bytes a (fun w hw => h w (by simp [hw])), one.bytes a (fun w hw => h w (by simp [hw]))],
     two.regions.trans one.regions, fun h => two.defined (one.defined h)⟩
 
 /-- What code writes may be widened. -/
@@ -186,27 +191,32 @@ theorem mem_eq {regs : List t.Reg} {state next : t.State} (writes : t.Writes reg
   simp only at bytes regions
   congr
 
-
 /-- A frame word whose address is apart from every word written reads as it did, when the stack
 pointer is kept and every byte is defined. -/
 theorem slot_apart {regs : List t.Reg} {words : List Nat} {state next : t.State}
     (writes : t.Writes regs words state next) {base : BitVec t.wordBits}
     (spNext : t.regs next t.sp = some base) (sp : t.regs state t.sp = some base)
     (defined : ∀ a, t.undef state a = false) {offset : Nat}
-    (apart : ∀ w ∈ words, (base + BitVec.ofNat t.wordBits offset).toNat + t.wordBytes ≤ w ∨
-      w + t.wordBytes ≤ (base + BitVec.ofNat t.wordBits offset).toNat) :
+    (apart :
+      ∀ w ∈ words,
+        (base + BitVec.ofNat t.wordBits offset).toNat + t.wordBytes ≤ w ∨
+          w + t.wordBytes ≤ (base + BitVec.ofNat t.wordBits offset).toNat) :
     t.spotValue next (.slot offset) = t.spotValue state (.slot offset) := by
   simp only [spotValue, spNext, sp, Option.bind_some, wordAt]
-  exact load8_congr writes.regions (fun i lt => writes.bytes _ fun w hw => by
-    have := apart w hw; omega) (fun i _ => by rw [writes.defined defined, defined])
+  exact
+    load8_congr writes.regions
+      (fun i lt =>
+        writes.bytes _ fun w hw => by
+          have := apart w hw; omega)
+      (fun i _ => by rw [writes.defined defined, defined])
 
 end Writes
 
 /-! ## Words of the frame that Lin does not see -/
 
 /-- The data block lies below the saved area, which lies in the frame. -/
-theorem dataOffset_le {R : Type} (frame : Frame R) : frame.dataOffset ≤ frame.bodyBytes ∧
-    frame.bodyBytes ≤ frame.stackBytes := by
+theorem dataOffset_le {R : Type} (frame : Frame R) :
+    frame.dataOffset ≤ frame.bodyBytes ∧ frame.bodyBytes ≤ frame.stackBytes := by
   have := frame.data_below_saved
   simp only [Frame.stackBytes, Frame.rbpOffset]
   omega
@@ -216,15 +226,17 @@ namespace FrameAt
 variable {t : SelTarget}
 
 /-- A byte in the call's stack outside the data block is in the stack and hidden from Lin. -/
-theorem inStack_hidden {frameAt : t.FrameAt} {frame : Frame t.Reg} {a : Nat}
-    (low : frameAt.low ≤ a) (high : a < frameAt.top)
-    (outside : a < frameAt.sp.toNat + frame.dataOffset ∨
-      frameAt.sp.toNat + frame.dataOffset + frame.dataBytes ≤ a) :
+theorem inStack_hidden {frameAt : t.FrameAt} {frame : Frame t.Reg} {a : Nat} (low : frameAt.low ≤ a)
+    (high : a < frameAt.top)
+    (outside :
+      a < frameAt.sp.toNat + frame.dataOffset ∨
+        frameAt.sp.toNat + frame.dataOffset + frame.dataBytes ≤ a) :
     frameAt.inStack a = true ∧ frameAt.hidden frame a = true := by
-  have range : frameAt.inStack a = true := by simp only [inStack, inRange, Bool.and_eq_true, decide_eq_true_eq]; omega
+  have range : frameAt.inStack a = true := by
+    simp only [inStack, inRange, Bool.and_eq_true, decide_eq_true_eq]; omega
   refine ⟨range, ?_⟩
-  simp only [hidden, range, ite_true, inData, inRange, Bool.not_eq_true',
-    Bool.and_eq_false_iff, decide_eq_false_iff_not]
+  simp only [hidden, range, ite_true, inData, inRange, Bool.not_eq_true', Bool.and_eq_false_iff,
+    decide_eq_false_iff_not]
   omega
 
 /-- A byte of a private word is in the call's stack, hidden from Lin and outside the saved area. -/
@@ -232,12 +244,16 @@ theorem private_byte {frameAt : t.FrameAt} {frame : Frame t.Reg} {w a : Nat}
     (priv : frameAt.Private frame w) (low : w ≤ a) (high : a < w + t.wordBytes)
     (frameTop : frameAt.sp.toNat + frame.stackBytes = frameAt.top)
     (below : frameAt.low ≤ frameAt.sp.toNat) :
-    frameAt.inStack a = true ∧ frameAt.hidden frame a = true ∧ frameAt.savedArea frame a = false := by
+    frameAt.inStack a = true ∧
+      frameAt.hidden frame a = true ∧ frameAt.savedArea frame a = false := by
   have := dataOffset_le frame
   unfold Private at priv
-  have h := inStack_hidden (frameAt := frameAt) (frame := frame) (a := a)
-    (by omega) (by omega) (.inl (by omega))
-  exact ⟨h.1, h.2, by simp [savedArea, inRange]; omega⟩
+  have h :=
+    inStack_hidden (frameAt := frameAt) (frame := frame) (a := a) (by omega) (by omega)
+      (.inl (by omega))
+  exact
+    ⟨h.1, h.2, by
+      simp [savedArea, inRange]; omega⟩
 
 /-- A byte of the saved area is in the call's stack and hidden from Lin. -/
 theorem savedArea_hidden {frameAt : t.FrameAt} {frame : Frame t.Reg} {a : Nat}
@@ -247,14 +263,14 @@ theorem savedArea_hidden {frameAt : t.FrameAt} {frame : Frame t.Reg} {a : Nat}
   have := dataOffset_le frame
   have := frame.data_below_saved
   simp only [savedArea, inRange, Bool.and_eq_true, decide_eq_true_eq] at inSaved
-  exact (inStack_hidden (frameAt := frameAt) (frame := frame) (a := a)
-    (by omega) (by omega) (.inr (by omega))).2
+  exact
+    (inStack_hidden (frameAt := frameAt) (frame := frame) (a := a) (by omega) (by omega)
+        (.inr (by omega))).2
 
 /-- A byte outside the call's stack that the caller hides is hidden from Lin. -/
 theorem callerHidden_hidden {frameAt : t.FrameAt} {frame : Frame t.Reg} {a : Nat}
     (caller : frameAt.callerHidden a = true) (outside : frameAt.inStack a = false) :
-    frameAt.hidden frame a = true := by
-  simp [hidden, outside, caller]
+    frameAt.hidden frame a = true := by simp [hidden, outside, caller]
 
 end FrameAt
 
@@ -265,10 +281,12 @@ private words of the frame, and not the stack pointer. This is proof-only eviden
 structure PrivateWrites (t : SelTarget) (ctx : SelCtx t.Reg) (frameAt : t.FrameAt)
     (mach next : t.State) : Prop where
   /-- the registers and words written -/
-  writes : ∃ regs words, t.Writes regs words mach next ∧
-    (∀ r ∈ regs, r ∈ t.kit.conv.calleeSaved → r ∈ ctx.frame.savedRegs ∨
-      t.regs next r = t.regs mach r) ∧
-    ∀ w ∈ words, frameAt.Private ctx.frame w
+  writes :
+    ∃ regs words,
+      t.Writes regs words mach next ∧
+        (∀ r ∈ regs,
+          r ∈ t.kit.conv.calleeSaved → r ∈ ctx.frame.savedRegs ∨ t.regs next r = t.regs mach r) ∧
+        ∀ w ∈ words, frameAt.Private ctx.frame w
   /-- the stack pointer is kept -/
   sp : t.regs next t.sp = t.regs mach t.sp
 
@@ -278,94 +296,140 @@ theorem Agrees.of_writes {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.Frame
     {lin lin' : Lin.State (Loc t.Reg) t.wordBits} {mach next : t.State}
     (agrees : t.Agrees ctx frameAt lin mach) (pw : t.PrivateWrites ctx frameAt mach next)
     (same : lin'.mem = lin.mem ∧ lin'.world = lin.world)
-    (live : ∀ loc, (ctx.live.liveBefore lin'.pc).contains (t.kit.locIndex loc) = true →
-      t.spotValue next (ctx.spot loc) = some (lin'.vals loc)) :
+    (live :
+      ∀ loc,
+        (ctx.live.liveBefore lin'.pc).contains (t.kit.locIndex loc) = true →
+          t.spotValue next (ctx.spot loc) = some (lin'.vals loc)) :
     t.Agrees ctx frameAt lin' next := by
   obtain ⟨⟨regs, words, writes, saved, priv⟩, sp⟩ := pw
   -- a byte outside the stack, or in the data block, or in the saved area, is in no word written
   have privByte := fun w hw a (low : w ≤ a) (high : a < w + t.wordBytes) =>
     FrameAt.private_byte (priv w hw) low high agrees.frameTop agrees.stackWritable.1
-  have kept : ∀ a, (∀ w ∈ words, ¬ (w ≤ a ∧ a < w + t.wordBytes)) → (t.mem next).bytes a = (t.mem mach).bytes a :=
-    fun a h => writes.bytes a fun w hw => by have := h w hw; omega
+  have kept :
+    ∀ a,
+      (∀ w ∈ words, ¬(w ≤ a ∧ a < w + t.wordBytes)) → (t.mem next).bytes a = (t.mem mach).bytes a :=
+    fun a h =>
+    writes.bytes a fun w hw => by
+      have := h w hw; omega
   have access := access_of_regions writes.regions
   refine
     { agrees with
       live := live, sp := sp.trans agrees.sp
       callerKept := fun a caller outside => by
-        rw [kept a fun w hw ⟨lo, hi⟩ => by rw [(privByte w hw a lo hi).1] at outside; cases outside]
+        rw [kept a fun w hw ⟨lo, hi⟩ => by
+            rw [(privByte w hw a lo hi).1] at outside; cases outside]
         exact agrees.callerKept a caller outside
       savedKept := fun a inSaved => by
-        rw [kept a fun w hw ⟨lo, hi⟩ => by rw [(privByte w hw a lo hi).2.2] at inSaved; cases inSaved]
+        rw [kept a fun w hw ⟨lo, hi⟩ => by
+            rw [(privByte w hw a lo hi).2.2] at inSaved; cases inSaved]
         exact agrees.savedKept a inSaved
       world := writes.world.trans (agrees.world.trans same.2.symm)
       running := writes.exitStatus.trans agrees.running
-      stackWritable := ⟨agrees.stackWritable.1, by rw [(access _ _).2]; exact agrees.stackWritable.2⟩
+      stackWritable :=
+        ⟨agrees.stackWritable.1, by
+          rw [(access _ _).2]; exact agrees.stackWritable.2⟩
       defined := writes.defined agrees.defined, regions := writes.regions.trans agrees.regions
       keptDefined := fun r hr => writes.defRegs r (agrees.keptDefined r hr)
       unsavedKept := fun r callee notSaved => by
         rw [← agrees.unsavedKept r callee notSaved]
-        exact if written : r ∈ regs then (saved r written callee).resolve_left notSaved else writes.regs r written
-      leaveView := fun a h => agrees.leaveView a (by rw [← same.1]; exact h)
-      mem := same.1 ▸
-        { agree := fun a notHidden => by
-            rw [kept a fun w hw ⟨lo, hi⟩ => by rw [(privByte w hw a lo hi).2.1] at notHidden; cases notHidden]
-            exact agrees.mem.agree a notHidden
-          readable := fun a h => by rw [(access _ _).1]; exact agrees.mem.readable a h
-          writable := fun a h => by rw [(access _ _).2]; exact agrees.mem.writable a h } }
+        exact
+          if written : r ∈ regs then (saved r written callee).resolve_left notSaved
+          else writes.regs r written
+      leaveView := fun a h =>
+        agrees.leaveView a
+          (by
+            rw [← same.1]; exact h)
+      mem :=
+        same.1 ▸
+          { agree := fun a notHidden => by
+              rw [kept a fun w hw ⟨lo, hi⟩ => by
+                  rw [(privByte w hw a lo hi).2.1] at notHidden; cases notHidden]
+              exact agrees.mem.agree a notHidden
+            readable := fun a h => by
+              rw [(access _ _).1]; exact agrees.mem.readable a h
+            writable := fun a h => by
+              rw [(access _ _).2]; exact agrees.mem.writable a h } }
 
 /-- **Agreement survives a store that Lin makes.** The machine may make the same store, and a
 state with its memory, the stack pointer and the callee-saved registers kept and no byte
 undefined agrees with Lin's state after the store when every live location holds its word. -/
 theorem Agrees.of_linStore {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
     {lin lin' : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State} {count addr : Nat}
-    {value : BitVec t.wordBits}
-    (agrees : t.Agrees ctx frameAt lin mach)
+    {value : BitVec t.wordBits} (agrees : t.Agrees ctx frameAt lin mach)
     (store : storeWord lin.mem count addr value = some lin'.mem) :
-    ∃ machMem, storeWord (t.mem mach) count addr value = some machMem ∧
-      (∀ a, frameAt.hidden ctx.frame a = true → machMem.bytes a = (t.mem mach).bytes a) ∧
-      ∀ next regs, t.mem next = machMem → t.RegWrites regs mach next →
-      t.regs next t.sp = t.regs mach t.sp → (∀ r ∈ regs, r ∉ t.kit.conv.calleeSaved) →
-      (∀ a, t.undef next a = false) → lin'.world = lin.world →
-      (∀ loc, (ctx.live.liveBefore lin'.pc).contains (t.kit.locIndex loc) = true →
-        t.spotValue next (ctx.spot loc) = some (lin'.vals loc)) →
-      t.Agrees ctx frameAt lin' next := by
+    ∃ machMem,
+      storeWord (t.mem mach) count addr value = some machMem ∧
+        (∀ a, frameAt.hidden ctx.frame a = true → machMem.bytes a = (t.mem mach).bytes a) ∧
+        ∀ next regs,
+          t.mem next = machMem →
+            t.RegWrites regs mach next →
+            t.regs next t.sp = t.regs mach t.sp →
+            (∀ r ∈ regs, r ∉ t.kit.conv.calleeSaved) →
+            (∀ a, t.undef next a = false) →
+            lin'.world = lin.world →
+            (∀ loc,
+              (ctx.live.liveBefore lin'.pc).contains (t.kit.locIndex loc) = true →
+                t.spotValue next (ctx.spot loc) = some (lin'.vals loc)) →
+            t.Agrees ctx frameAt lin' next := by
   -- Lin writes only bytes it sees, so the machine may write them and no hidden byte changes
   obtain ⟨linWritable, linMem⟩ := storeWord_some.mp store
   have visible := fun a => MemView.visibleOfWritable agrees.mem linWritable (a := a)
   have machWritable : (t.mem mach).writable addr count = true :=
     writable_iff.mpr fun i lt => agrees.mem.writable _ (writable_iff.mp linWritable i lt)
-  have machKept : ∀ a, frameAt.hidden ctx.frame a = true →
-      ((t.mem mach).writeNat addr count value.toNat).bytes a = (t.mem mach).bytes a := fun a h =>
-    writeNat_bytes_apart _ _ (by
-      by_cases lo : a < addr; · exact .inl lo
-      by_cases hi : addr + count ≤ a; · exact .inr hi
-      have := visible a (Nat.not_lt.mp lo) (Nat.lt_of_not_ge hi)
-      rw [this] at h; cases h)
-  refine ⟨_, storeWord_some.mpr ⟨machWritable, rfl⟩, machKept,
-    fun next regs mem writes sp notCallee defined world live => ?_⟩
-  have hiddenKept : ∀ a, frameAt.hidden ctx.frame a = true →
-      (t.mem next).bytes a = (t.mem mach).bytes a := fun a h => by rw [mem]; exact machKept a h
+  have machKept :
+    ∀ a,
+      frameAt.hidden ctx.frame a = true →
+        ((t.mem mach).writeNat addr count value.toNat).bytes a = (t.mem mach).bytes a :=
+    fun a h =>
+    writeNat_bytes_apart _ _
+      (by
+        by_cases lo : a < addr; · exact .inl lo
+        by_cases hi : addr + count ≤ a; · exact .inr hi
+        have := visible a (Nat.not_lt.mp lo) (Nat.lt_of_not_ge hi)
+        rw [this] at h; cases h)
+  refine
+    ⟨_, storeWord_some.mpr ⟨machWritable, rfl⟩, machKept,
+      fun next regs mem writes sp notCallee defined world live => ?_⟩
+  have hiddenKept :
+    ∀ a, frameAt.hidden ctx.frame a = true → (t.mem next).bytes a = (t.mem mach).bytes a :=
+    fun a h => by
+    rw [mem]; exact machKept a h
   have below := agrees.stackWritable.1
-  have access := access_of_regions (mem := t.mem mach) (mem' := t.mem next) (by rw [mem]; rfl)
+  have access :=
+    access_of_regions (mem := t.mem mach) (mem' := t.mem next)
+      (by
+        rw [mem]; rfl)
   exact
     { agrees with
-      live := live, sp := sp.trans agrees.sp, defined := defined, regions := by rw [mem]; exact agrees.regions
+      live := live, sp := sp.trans agrees.sp, defined := defined,
+      regions := by
+        rw [mem]; exact agrees.regions
       mem :=
         { agree := fun a notHidden => by
-            rw [linMem, mem, writeNat_bytes, writeNat_bytes]; split; rfl; exact agrees.mem.agree a notHidden
-          readable := fun a h => by rw [linMem] at h; rw [(access _ _).1]; exact agrees.mem.readable a h
-          writable := fun a h => by rw [linMem] at h; rw [(access _ _).2]; exact agrees.mem.writable a h }
+            rw [linMem, mem, writeNat_bytes, writeNat_bytes]; split; rfl;
+            exact agrees.mem.agree a notHidden
+          readable := fun a h => by
+            rw [linMem] at h; rw [(access _ _).1]; exact agrees.mem.readable a h
+          writable := fun a h => by
+            rw [linMem] at h; rw [(access _ _).2]; exact agrees.mem.writable a h }
       callerKept := fun a caller outside => by
-        rw [hiddenKept a (FrameAt.callerHidden_hidden caller outside)]; exact agrees.callerKept a caller outside
+        rw [hiddenKept a (FrameAt.callerHidden_hidden caller outside)];
+        exact agrees.callerKept a caller outside
       savedKept := fun a inSaved => by
-        rw [hiddenKept a (FrameAt.savedArea_hidden inSaved agrees.frameTop below)]; exact agrees.savedKept a inSaved
+        rw [hiddenKept a (FrameAt.savedArea_hidden inSaved agrees.frameTop below)];
+        exact agrees.savedKept a inSaved
       world := writes.world.trans (agrees.world.trans world.symm)
       running := writes.exitStatus.trans agrees.running
-      stackWritable := ⟨below, by rw [(access _ _).2]; exact agrees.stackWritable.2⟩
+      stackWritable :=
+        ⟨below, by
+          rw [(access _ _).2]; exact agrees.stackWritable.2⟩
       keptDefined := fun r hr => writes.defRegs r (agrees.keptDefined r hr)
       unsavedKept := fun r callee notSaved => by
         rw [writes.regs r fun h => notCallee r h callee]; exact agrees.unsavedKept r callee notSaved
-      leaveView := fun a h => agrees.leaveView a (by rw [linMem] at h; exact h) }
+      leaveView := fun a h =>
+        agrees.leaveView a
+          (by
+            rw [linMem] at h; exact h) }
 
 end SelTarget
 

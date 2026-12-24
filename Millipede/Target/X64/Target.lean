@@ -20,10 +20,12 @@ namespace Millipede.X64
 /-- The registers of a system call's number and arguments, as `syscall` reads them: the number in
 `rax` and the arguments in `rdi`, `rsi`, `rdx`, `r10`, `r8` and `r9`, as many as the call takes. -/
 def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
-  ∃ number rest, vals = number :: rest ∧ linuxSyscallArity number.toNat = some rest.length ∧
-    state.regs .rax = some number ∧
-    ∀ i (h : i < rest.length) (h' : i < syscallArgRegs.length),
-      state.regs syscallArgRegs[i] = some rest[i]
+  ∃ number rest,
+    vals = number :: rest ∧
+      linuxSyscallArity number.toNat = some rest.length ∧
+      state.regs .rax = some number ∧
+      ∀ i (h : i < rest.length) (h' : i < syscallArgRegs.length),
+        state.regs syscallArgRegs[i] = some rest[i]
 
 /-- How an instruction moves control on its own: labels, jumps and conditional jumps as such, and
 calls, returns and system calls only on the machine. -/

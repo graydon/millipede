@@ -48,11 +48,12 @@ private theorem declareFns_cons_concrete {toolchain : Toolchain} {scope : DeclSc
     {known : KnownDecls} {published : Fn} {rest : List Fn} {decls : List Decl}
     (concrete : published.params.isEmpty = true)
     (declared : declareFns toolchain scope known (published :: rest) = .ok decls) :
-    ∃ fn decl later, compiledFn toolchain scope.parts published = .ok fn ∧
-      declare toolchain (known.exports ++ scope.imports ++ known.instances) fn = .ok decl ∧
-      declareFns toolchain scope { known with exports := known.exports ++ [decl] }
-        rest = .ok later ∧
-      decls = decl :: later := by
+    ∃ fn decl later,
+      compiledFn toolchain scope.parts published = .ok fn ∧
+        declare toolchain (known.exports ++ scope.imports ++ known.instances) fn = .ok decl ∧
+        declareFns toolchain scope { known with exports := known.exports ++ [decl] } rest =
+          .ok later ∧
+        decls = decl :: later := by
   simp only [declareFns, concrete, ↓reduceIte, bind_eq_ok, pure, Except.pure,
     Except.ok.injEq] at declared
   obtain ⟨fn, fnOk, decl, declOk, later, laterOk, rfl⟩ := declared
@@ -64,16 +65,17 @@ generic only of a function that is not generic. -/
 theorem declareFns_decls {toolchain : Toolchain} {scope : DeclScope toolchain} :
     ∀ {known : KnownDecls} {fns : List Fn} {decls : List Decl},
       declareFns toolchain scope known fns = .ok decls →
-      decls.map (·.name) = fns.map (·.name) ∧
-        (∀ decl ∈ decls, ∀ body, decl.inlineBody = some body →
-          body ∈ fns ∧ body.params.isEmpty = true) ∧
-        ∀ (index : Nat) (decl : Decl), decls[index]? = some decl → decl.generic = none →
-          ∃ src : Fn, fns[index]? = some src ∧ src.params.isEmpty = true
+        decls.map (·.name) = fns.map (·.name) ∧
+          (∀ decl ∈ decls,
+            ∀ body, decl.inlineBody = some body → body ∈ fns ∧ body.params.isEmpty = true) ∧
+          ∀ (index : Nat) (decl : Decl),
+            decls[index]? = some decl →
+              decl.generic = none → ∃ src : Fn, fns[index]? = some src ∧ src.params.isEmpty = true
   | _, [], _, declared => by
     simp only [declareFns, Except.ok.injEq] at declared
     subst declared
-    simp only [List.map_nil, List.not_mem_nil, false_implies, implies_true,
-      List.getElem?_nil, reduceCtorEq, true_and]
+    simp only [List.map_nil, List.not_mem_nil, false_implies, implies_true, List.getElem?_nil,
+      reduceCtorEq, true_and]
   | known, published :: rest, decls, declared => by
     by_cases concrete : published.params.isEmpty = true
     · obtain ⟨fn, decl, later, fnOk, declOk, laterOk, rfl⟩ :=
@@ -81,8 +83,9 @@ theorem declareFns_decls {toolchain : Toolchain} {scope : DeclScope toolchain} :
       obtain ⟨named, -, body⟩ := declare_name declOk
       obtain ⟨samePublished, coreName, -⟩ := compiledFn_core fnOk
       obtain ⟨laterNamed, laterBodies, laterGeneric⟩ := declareFns_decls laterOk
-      refine ⟨by simp only [List.map_cons, named, coreName, laterNamed],
-        fun other member published' found => ?_, fun index other found plain => ?_⟩
+      refine
+        ⟨by simp only [List.map_cons, named, coreName, laterNamed],
+          fun other member published' found => ?_, fun index other found plain => ?_⟩
       · rcases List.mem_cons.mp member with rfl | inLater
         · rw [body] at found
           split at found
@@ -101,8 +104,9 @@ theorem declareFns_decls {toolchain : Toolchain} {scope : DeclScope toolchain} :
       obtain ⟨decl, declOk, _, _, later, laterOk, rfl⟩ := declared
       obtain ⟨named, noBody, generic⟩ := declareGeneric_ok (stage_ok declOk)
       obtain ⟨laterNamed, laterBodies, laterGeneric⟩ := declareFns_decls laterOk
-      refine ⟨by simp only [List.map_cons, named, laterNamed],
-        fun other member published' found => ?_, fun index other found plain => ?_⟩
+      refine
+        ⟨by simp only [List.map_cons, named, laterNamed], fun other member published' found => ?_,
+          fun index other found plain => ?_⟩
       · rcases List.mem_cons.mp member with rfl | inLater
         · rw [noBody] at found
           cases found
@@ -122,11 +126,15 @@ it. -/
 theorem declareFns_at {toolchain : Toolchain} {scope : DeclScope toolchain} :
     ∀ {known : KnownDecls} {fns : List Fn} {decls : List Decl},
       (∀ fn ∈ fns, fn.params.isEmpty = true) →
-      declareFns toolchain scope known fns = .ok decls →
-      ∀ index src, fns[index]? = some src → ∃ (fn : CompiledFn toolchain) (decl : Decl),
-        compiledFn toolchain scope.parts src = .ok fn ∧ decls[index]? = some decl ∧
-          declare toolchain (known.exports ++ decls.take index ++ scope.imports ++ known.instances)
-            fn = .ok decl
+        declareFns toolchain scope known fns = .ok decls →
+        ∀ index src,
+          fns[index]? = some src →
+            ∃ (fn : CompiledFn toolchain) (decl : Decl),
+              compiledFn toolchain scope.parts src = .ok fn ∧
+                decls[index]? = some decl ∧
+                declare toolchain
+                    (known.exports ++ decls.take index ++ scope.imports ++ known.instances) fn =
+                  .ok decl
   | _, [], _, _, _, _, _, found => by cases found
   | known, published :: rest, decls, concrete, declared, index, src, found => by
     obtain ⟨fn, decl, later, fnOk, declOk, laterOk, rfl⟩ :=
@@ -136,10 +144,11 @@ theorem declareFns_at {toolchain : Toolchain} {scope : DeclScope toolchain} :
       simp only [List.getElem?_cons_zero, Option.some.injEq] at found
       subst found
       exact ⟨fn, decl, fnOk, rfl, by simpa using declOk⟩
-    | succ index =>
+    | succ
+      index =>
       obtain ⟨fn', decl', fnOk', found', declOk'⟩ :=
-        declareFns_at (fun g member => concrete g (List.mem_cons_of_mem _ member)) laterOk index
-          src (by simpa using found)
+        declareFns_at (fun g member => concrete g (List.mem_cons_of_mem _ member)) laterOk index src
+          (by simpa using found)
       exact ⟨fn', decl', fnOk', by simpa using found', by simpa [List.append_assoc] using declOk'⟩
 
 /-- The declaration `decl` a caller reads of a function covers the declaration `own` that `declare`
@@ -153,11 +162,14 @@ structure DeclCovers (own decl : Decl) : Prop where
   /-- at least the stack -/
   stack : own.stack ≤ decl.stack
   /-- at least the bound on the instructions, when it is a number -/
-  cost : decl.bounded = true → decl.cost.terms = [] →
-    own.bounded = true ∧ own.cost.terms = [] ∧ own.cost.const ≤ decl.cost.const
+  cost :
+    decl.bounded = true →
+      decl.cost.terms = [] →
+      own.bounded = true ∧ own.cost.terms = [] ∧ own.cost.const ≤ decl.cost.const
   /-- at least the bound in the sizes of the arguments, when there is one -/
-  sized : ∀ b, decl.sizeCost = some b →
-    ∃ b', own.sizeCost = some b' ∧ ∀ sizes, b'.eval sizes ≤ b.eval sizes
+  sized :
+    ∀ b,
+      decl.sizeCost = some b → ∃ b', own.sizeCost = some b' ∧ ∀ sizes, b'.eval sizes ≤ b.eval sizes
 
 /-- A declaration covers itself. -/
 theorem DeclCovers.refl (decl : Decl) : DeclCovers decl decl :=
@@ -211,25 +223,31 @@ structure StepFacts (toolchain : Toolchain) (step : CompileStep) (parts : UnitPa
   /-- the unit declares exactly the module's functions, in order -/
   names : step.unit.interface.exports.map (·.name) = step.module.fns.map (·.name)
   /-- each body the unit publishes is a function of the module that is not generic -/
-  published : ∀ decl ∈ step.unit.interface.exports, ∀ body, decl.inlineBody = some body →
-    body ∈ step.module.fns ∧ body.params.isEmpty = true
+  published :
+    ∀ decl ∈ step.unit.interface.exports,
+      ∀ body, decl.inlineBody = some body → body ∈ step.module.fns ∧ body.params.isEmpty = true
   /-- a declaration that is not generic is of a function that is not generic -/
-  generic : ∀ (index : Nat) (decl : Decl), step.unit.interface.exports[index]? = some decl →
-    decl.generic = none → ∃ src : Fn, step.module.fns[index]? = some src ∧ src.params.isEmpty = true
+  generic :
+    ∀ (index : Nat) (decl : Decl),
+      step.unit.interface.exports[index]? = some decl →
+        decl.generic = none →
+        ∃ src : Fn, step.module.fns[index]? = some src ∧ src.params.isEmpty = true
   /-- each function that is not generic has a compiled form and a declaration that covers the one
   `declare` computes -/
-  declared : ∀ (index : Nat) (src : Fn), step.module.fns[index]? = some src →
-    src.params.isEmpty = true →
-    ∃ (fn : CompiledFn toolchain) (own decl : Decl), compiledFn toolchain parts src = .ok fn ∧
-      step.unit.interface.exports[index]? = some decl ∧
-      declare toolchain (step.unit.interface.exports.take index ++ step.known) fn = .ok own ∧
-      DeclCovers own decl
+  declared :
+    ∀ (index : Nat) (src : Fn),
+      step.module.fns[index]? = some src →
+        src.params.isEmpty = true →
+        ∃ (fn : CompiledFn toolchain) (own decl : Decl),
+          compiledFn toolchain parts src = .ok fn ∧
+            step.unit.interface.exports[index]? = some decl ∧
+            declare toolchain (step.unit.interface.exports.take index ++ step.known) fn = .ok own ∧
+            DeclCovers own decl
 
 /-- A separable module with a function that is not generic has none that is generic. -/
 theorem CompileStep.separable_concrete {module : Core.Module}
-    (separable : CompileStep.separable module = true) {fn : Core.Fn}
-    (member : fn ∈ module.fns) (plain : fn.params.isEmpty = true) :
-    ∀ g ∈ module.fns, g.params.isEmpty = true := by
+    (separable : CompileStep.separable module = true) {fn : Core.Fn} (member : fn ∈ module.fns)
+    (plain : fn.params.isEmpty = true) : ∀ g ∈ module.fns, g.params.isEmpty = true := by
   simp only [CompileStep.separable, Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true,
     Bool.not_eq_true'] at separable
   rcases separable with ⟨allConcrete, -⟩ | allGeneric
@@ -247,7 +265,8 @@ theorem StepFacts.concrete {toolchain : Toolchain} {step : CompileStep}
 theorem instanceModule_rewritten {toolchain : Toolchain} {known : List Decl} {fn : Fn}
     {parts : UnitParts toolchain} (concrete : fn.params.isEmpty = true)
     (facts : PartsFacts toolchain known (Driver.instanceModule fn) parts) :
-    parts.rewritten.fns = [{ fn with body := Inline.inlineExp (Inline.visible known []) fn.body }] := by
+    parts.rewritten.fns =
+      [{ fn with body := Inline.inlineExp (Inline.visible known []) fn.body }] := by
   rw [facts.rewritten]
   simp [Inline.module, Driver.concreteModule, Driver.instanceModule, concrete]
 
@@ -260,21 +279,25 @@ theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List Compile
     {step : CompileStep} (compiles : step.Compiles toolchain units) :
     ∃ parts, StepFacts toolchain step parts := by
   cases compiles with
-  | module separable instancesOk compiled =>
-    obtain ⟨⟨parts, partsOk, facts, object, cImports, instances, instancesOk', declared⟩,
-      defines⟩ := Driver.compileUnit_facts compiled
+  | module separable instancesOk
+    compiled =>
+    obtain
+      ⟨⟨parts, partsOk, facts, object, cImports, instances, instancesOk', declared⟩, defines⟩ :=
+      Driver.compileUnit_facts compiled
     rw [instancesOk] at instancesOk'
     cases instancesOk'
     obtain ⟨names, published, generic⟩ := Driver.declareFns_decls declared
-    refine ⟨parts, partsOk, facts, instancesOk, separable, object, cImports, defines, names,
-      published, generic, fun index src found concrete => ?_⟩
+    refine
+      ⟨parts, partsOk, facts, instancesOk, separable, object, cImports, defines, names, published,
+        generic, fun index src found concrete => ?_⟩
     have allConcrete :=
       CompileStep.separable_concrete separable (List.mem_of_getElem? found) concrete
     obtain ⟨fn, decl, fnOk, exported, declOk⟩ :=
       Driver.declareFns_at allConcrete declared index src found
     simp only [List.nil_append, List.append_assoc] at declOk
     exact ⟨fn, decl, decl, fnOk, exported, declOk, DeclCovers.refl decl⟩
-  | inst owner request generic member held knownOk moduleIs noInstances compiled =>
+  | inst owner request generic member held knownOk moduleIs noInstances
+    compiled =>
     obtain ⟨imports, module, instances, unit⟩ := step
     simp only at moduleIs noInstances compiled ⊢
     obtain ⟨build, rfl⟩ := Driver.compileInstance_ok compiled
@@ -292,11 +315,15 @@ theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List Compile
     have partsFacts := Driver.compileUnitParts_facts build.compiled
     have rewritten := instanceModule_rewritten concrete partsFacts
     subst moduleIs' noInstances
-    have instancesOk : Driver.importedInstances toolchain.width imports
-        (Driver.instanceModule build.instFn).instances = .ok [] := rfl
-    refine ⟨build.parts, build.compiled, partsFacts, instancesOk,
-      by simp [CompileStep.separable, Driver.instanceModule, concrete], rfl, rfl,
-      build.defines, ?_, ?_, ?_, ?_⟩
+    have instancesOk :
+      Driver.importedInstances toolchain.width imports
+          (Driver.instanceModule build.instFn).instances =
+        .ok [] :=
+      rfl
+    refine
+      ⟨build.parts, build.compiled, partsFacts, instancesOk, by
+        simp [CompileStep.separable, Driver.instanceModule, concrete], rfl, rfl, build.defines, ?_,
+        ?_, ?_, ?_⟩
     · simp [Driver.instanceModule, Driver.InstanceBuild.instFn, Driver.instanceFn]
     · intro decl member body found
       simp only [List.mem_singleton] at member
@@ -311,32 +338,36 @@ theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List Compile
         cases found
     · intro index src found _
       cases index with
-      | succ index =>
+      | succ
+        index =>
         simp only [Driver.instanceModule, List.getElem?_cons_succ, List.getElem?_nil] at found
         cases found
       | zero =>
-      simp only [Driver.instanceModule, List.getElem?_cons_zero, Option.some.injEq] at found
-      subst found
-      -- the compiled function is the instance's, whose code's bounds are within its declaration
-      have fnFacts := Driver.compiledFn_facts build.compiledFn
-      have coreIs : build.fn.core =
-          { build.instFn with
-            body := Inline.inlineExp (Inline.visible imports []) build.instFn.body } := by
-        have found := fnFacts.core
-        rw [rewritten] at found
-        simp only [List.find?_cons, List.find?_nil] at found
-        split at found
-        · exact (Option.some.inj found).symm
-        · cases found
-      have sigIs : build.promised.sig = build.fn.core.sig := by
-        rw [coreIs]; exact build.sig.symm
-      obtain ⟨ownName, ownSig, -⟩ := Driver.declare_name build.ownDeclared
-      refine ⟨build.fn, build.own, build.promised, build.compiledFn, rfl,
-        by simpa [CompileStep.known] using build.ownDeclared, ?_⟩
-      refine ⟨?_, sigIs.trans ownSig.symm, build.stackWithin,
-        fun bounded _ => ⟨build.knownWithin bounded, build.costWithin⟩, fun b found => by
-          rw [Driver.instantiate_sizeCost build.instantiated] at found; cases found⟩
-      rw [ownName, coreIs]
-      simp [Driver.InstanceBuild.instFn, Driver.instanceFn]
+        simp only [Driver.instanceModule, List.getElem?_cons_zero, Option.some.injEq] at found
+        subst found
+        -- the compiled function is the instance's, whose code's bounds are within its declaration
+        have fnFacts := Driver.compiledFn_facts build.compiledFn
+        have coreIs :
+          build.fn.core =
+            { build.instFn with
+              body := Inline.inlineExp (Inline.visible imports []) build.instFn.body } := by
+          have found := fnFacts.core
+          rw [rewritten] at found
+          simp only [List.find?_cons, List.find?_nil] at found
+          split at found
+          · exact (Option.some.inj found).symm
+          · cases found
+        have sigIs : build.promised.sig = build.fn.core.sig := by
+          rw [coreIs]; exact build.sig.symm
+        obtain ⟨ownName, ownSig, -⟩ := Driver.declare_name build.ownDeclared
+        refine
+          ⟨build.fn, build.own, build.promised, build.compiledFn, rfl, by
+            simpa [CompileStep.known] using build.ownDeclared, ?_⟩
+        refine
+          ⟨?_, sigIs.trans ownSig.symm, build.stackWithin, fun bounded _ =>
+            ⟨build.knownWithin bounded, build.costWithin⟩, fun b found => by
+            rw [Driver.instantiate_sizeCost build.instantiated] at found; cases found⟩
+        rw [ownName, coreIs]
+        simp [Driver.InstanceBuild.instFn, Driver.instanceFn]
 
 end Millipede.Link

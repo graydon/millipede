@@ -40,8 +40,10 @@ open Millipede.Obj Millipede.Bytes Millipede.Coff Millipede.Loader
 /-- The mapping of a section at a base: its address plus the base over its size in memory,
 writable and executable as its characteristics say, with the bytes the file holds for it. -/
 def sectionMapping (file : List UInt8) (base : Nat) (header : SectionHeader) : Mapping :=
-  { region := { base := base + header.virtualAddress, size := header.virtualSize,
-                writable := header.flags / 2 ^ 31 % 2 = 1 },
+  {
+    region :=
+      { base := base + header.virtualAddress, size := header.virtualSize,
+        writable := header.flags / 2 ^ 31 % 2 = 1 },
     executable := header.flags / 2 ^ 29 % 2 = 1,
     bytes := (file.drop header.rawPointer).take (min header.virtualSize header.rawSize) }
 
@@ -49,16 +51,22 @@ def sectionMapping (file : List UInt8) (base : Nat) (header : SectionHeader) : M
 page, its bytes must lie in the file and it must lie below `2^47` at the base. -/
 def sectionProblem (file : List UInt8) (base : Nat) (header : SectionHeader) : Option String :=
   if header.virtualAddress % pageSize ≠ 0 then some "a section does not start on a page"
-  else if file.length < header.rawPointer + min header.virtualSize header.rawSize then
-    some "a section runs past the file"
-  else if 2 ^ 47 < base + header.virtualAddress + header.virtualSize then
-    some "a section lies above 2^47"
-  else none
+  else
+    if file.length < header.rawPointer + min header.virtualSize header.rawSize then
+      some "a section runs past the file"
+    else
+      if 2 ^ 47 < base + header.virtualAddress + header.virtualSize then
+        some "a section lies above 2^47"
+      else none
 
 /-- The shapes of an import descriptor, whose key is its name, and of an entry of a lookup
 table. -/
-def descriptorShape : RecordShape := { size := 20, key := 12, width := 4 }
-@[inherit_doc descriptorShape] def lookupShape : RecordShape := { size := 8, key := 0, width := 8 }
+def descriptorShape : RecordShape :=
+  { size := 20, key := 12, width := 4 }
+
+@[inherit_doc descriptorShape]
+def lookupShape : RecordShape :=
+  { size := 8, key := 0, width := 8 }
 
 /-- What reading the imports looks at: the bytes of the import section, its address, and the
 addresses of the code and of the import address table. This is data. -/
@@ -76,16 +84,18 @@ structure ImportView where
 table, named by its hint/name entry, with its word the entry's place in the descriptor's import
 address table and its thunk as far into the code as the word is into the import address table.
 An import by ordinal is refused. -/
-def ImportView.descriptor (view : ImportView) (offset : Nat) : Except String (List ImageImport) := do
+def ImportView.descriptor (view : ImportView) (offset : Nat) : Except String (List ImageImport) :=
+  do
   let lookup : Nat := readLe view.bytes offset 4 - view.base
   let library : String ← readName view.bytes (readLe view.bytes (offset + 12) 4 - view.base)
   let table : Nat := readLe view.bytes (offset + 16) 4
   (List.range (countRecords lookupShape view.bytes view.bytes.length lookup)).mapM fun j => do
-    let hint : Nat := readLe view.bytes (lookup + 8 * j) 8
-    if 2 ^ 63 ≤ hint then throw "an import by ordinal"
-    let symbol : String ← readName view.bytes (hint + 2 - view.base)
-    let slot : Nat := table + 8 * j
-    pure { library, symbol, thunk := view.codeBase + (slot - view.iat), slot }
+      let hint : Nat := readLe view.bytes (lookup + 8 * j) 8
+      if 2 ^ 63 ≤ hint then
+        throw "an import by ordinal"
+      let symbol : String ← readName view.bytes (hint + 2 - view.base)
+      let slot : Nat := table + 8 * j
+      pure { library, symbol, thunk := view.codeBase + (slot - view.iat), slot }
 
 /-- The imports of every descriptor of the import section, from its start. -/
 def ImportView.imports (view : ImportView) : Except String (List ImageImport) := do
@@ -99,37 +109,48 @@ must be a PE32+ executable image for x86-64 marked `DYNAMIC_BASE`, its sections 
 section, the base must be a multiple of 64 KiB, the stack must pass `checkStack 8` and fit in the
 stack the executable commits, and the standard streams' handles must be three distinct ones. -/
 def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
-  if readLe file 0 2 ≠ 0x5A4D then throw "not an MZ file"
+  if readLe file 0 2 ≠ 0x5A4D then
+    throw "not an MZ file"
   let pe : Nat := readLe file 0x3C 4
-  if readLe file pe 4 ≠ 0x4550 then throw "no PE signature"
-  if readLe file (pe + 4) 2 ≠ machineAmd64 then throw "not an x86-64 image"
-  if readLe file (pe + 22) 2 / 2 % 2 = 0 then throw "not an executable image"
+  if readLe file pe 4 ≠ 0x4550 then
+    throw "no PE signature"
+  if readLe file (pe + 4) 2 ≠ machineAmd64 then
+    throw "not an x86-64 image"
+  if readLe file (pe + 22) 2 / 2 % 2 = 0 then
+    throw "not an executable image"
   let optional : Nat := pe + 24
-  if readLe file optional 2 ≠ 0x20B then throw "not a PE32+ image"
-  if readLe file (optional + 70) 2 / 0x40 % 2 = 0 then throw "not a relocatable image"
+  if readLe file optional 2 ≠ 0x20B then
+    throw "not a PE32+ image"
+  if readLe file (optional + 70) 2 / 0x40 % 2 = 0 then
+    throw "not a relocatable image"
   if readLe file (optional + 80) 8 < config.stackSize then
     throw "the stack is larger than the image commits"
   let base : Nat := config.loadBias
-  if base % 0x10000 ≠ 0 then throw "the base is not a multiple of 64 KiB"
+  if base % 0x10000 ≠ 0 then
+    throw "the base is not a multiple of 64 KiB"
   if config.stdHandles.length ≠ 3 ∨ !config.stdHandles.Nodup then
     throw "the standard streams do not have three distinct handles"
-  let headers : List SectionHeader := (List.range (readLe file (pe + 6) 2)).map fun k =>
-    readSectionHeader file (optional + readLe file (pe + 20) 2 + sectionHeaderSize * k)
+  let headers : List SectionHeader :=
+    (List.range (readLe file (pe + 6) 2)).map fun k =>
+      readSectionHeader file (optional + readLe file (pe + 20) 2 + sectionHeaderSize * k)
   let importDir : Nat := readLe file (optional + 120) 4
   let mapped : List SectionHeader := headers.filter (·.virtualAddress ≠ importDir)
-  if let some problem := (mapped.filterMap (sectionProblem file base)).head? then throw problem
+  if let some problem := (mapped.filterMap (sectionProblem file base)).head? then
+    throw problem
   checkStack 8 config
-  let loaded : Loaded := Loaded.ofSegments config (mapped.map (sectionMapping file base))
-    (base + readLe file (optional + 16) 4)
-  if !disjointRegions (loaded.mappings.map Mapping.region) then throw "two mappings overlap"
+  let loaded : Loaded :=
+    Loaded.ofSegments config (mapped.map (sectionMapping file base))
+      (base + readLe file (optional + 16) 4)
+  if !disjointRegions (loaded.mappings.map Mapping.region) then
+    throw "two mappings overlap"
   let some idata := headers.find? (·.virtualAddress = importDir) | throw "no import section"
   let imports : List ImageImport ←
-    ImportView.imports { bytes := file.drop idata.rawPointer, base := idata.virtualAddress,
-                         codeBase := readLe file (optional + 20) 4,
-                         iat := readLe file (optional + 208) 4 }
+    ImportView.imports
+        { bytes := file.drop idata.rawPointer, base := idata.virtualAddress,
+          codeBase := readLe file (optional + 20) 4, iat := readLe file (optional + 208) 4 }
   return { loaded with
-    memory := { loaded.memory with bytes := slotBytes config base imports loaded.memory.bytes },
-    imports := imports.map fun imp => { symbol := imp.symbol, entry := base + imp.thunk } }
+      memory := { loaded.memory with bytes := slotBytes config base imports loaded.memory.bytes },
+      imports := imports.map fun imp => { symbol := imp.symbol, entry := base + imp.thunk } }
 
 /-- Whether the imports of an image are as the executable writer lays them out: at least one,
 the `i`-th thunk `thunkSize * i` bytes into the code's segment, the first, and the `i`-th word
@@ -139,10 +160,12 @@ def importsFit (image : Image) : Bool :=
   match image.segments, image.segments.find? (·.kind = .data) with
   | code :: _, some data =>
     !image.imports.isEmpty &&
-      image.imports.zipIdx.all (fun (imp, index) =>
-        imp.thunk = code.vaddr + thunkSize * index && imp.slot = data.vaddr + 8 * index &&
-          decide (imp.slot < 2 ^ 32) &&
-          !imp.symbol.toUTF8.toList.contains 0 && !imp.library.toUTF8.toList.contains 0) &&
+      image.imports.zipIdx.all
+        (fun (imp, index) =>
+          imp.thunk = code.vaddr + thunkSize * index && imp.slot = data.vaddr + 8 * index &&
+            decide (imp.slot < 2 ^ 32) &&
+            !imp.symbol.toUTF8.toList.contains 0 &&
+            !imp.library.toUTF8.toList.contains 0) &&
       decide (thunkSize * image.imports.length ≤ code.bytes.length) &&
       decide (8 * image.imports.length ≤ data.bytes.length)
   | _, _ => false
@@ -157,14 +180,17 @@ def imageFits (image : Image) : Bool :=
   | [] => false
   | first :: _ =>
     image.positionIndependent && image.machine == .x86_64 && first.kind == .text &&
-      image.segments.all (fun segment => decide (segment.vaddr % pageSize = 0) &&
-        decide (segment.vaddr < importRva image) &&
-        (if segment.kind = .bss then segment.bytes.isEmpty
-         else decide (segment.bytes.length = segment.memSize))) &&
-      (header image).fits && (sectionHeaders image).all sectionFits &&
+      image.segments.all
+        (fun segment =>
+          decide (segment.vaddr % pageSize = 0) && decide (segment.vaddr < importRva image) &&
+            (if segment.kind = .bss then segment.bytes.isEmpty
+            else decide (segment.bytes.length = segment.memSize))) &&
+      (header image).fits &&
+      (sectionHeaders image).all sectionFits &&
       decide (importRva image + (importBytes image).length < 2 ^ 32) &&
       decide (sectionTable + sectionHeaderSize * (image.segments.length + 1) ≤ pageSize) &&
-      decide ((executableBytes image).length < 2 ^ 32) && importsFit image
+      decide ((executableBytes image).length < 2 ^ 32) &&
+      importsFit image
 
 /-- The functions every executable imports from kernel32: the standard streams' handles, reading
 and writing a file, and ending the process. -/
@@ -175,8 +201,9 @@ def kernel32Imports : List Linker.DynImport :=
 /-- The options of a link for Windows: x86-64, the imports of kernel32, the runtime's objects
 `prelude`, 4 KiB pages, position independent, from the page after the headers. -/
 def linkOptions (prelude : List Object) (opts : Linker.LinkOptions) : Linker.LinkOptions :=
-  { opts with machine := .x86_64, imports := kernel32Imports, prelude, pageSize := pageSize,
-              base := pageSize, positionIndependent := true }
+  { opts with
+    machine := .x86_64, imports := kernel32Imports, prelude, pageSize := pageSize, base := pageSize,
+    positionIndependent := true }
 
 end Millipede.Pe
 

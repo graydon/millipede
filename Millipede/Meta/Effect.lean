@@ -72,7 +72,8 @@ theorem call_some {β : Type} {ctx : Ctx} {callee : Callee} {sig : Sig} {args : 
 
 /-- An encoding that is injective: two values with the same encoding are equal. A caller reads
 the postcondition of an effectful callee of the value it gets back through it. -/
-def Exact {β : Type} (enc : β → Val × List Val) : Prop := ∀ a b, enc a = enc b → a = b
+def Exact {β : Type} (enc : β → Val × List Val) : Prop :=
+  ∀ a b, enc a = enc b → a = b
 
 /-- A call whose Core call gives back the encoding of `b` gives back `b`, when the encoding is
 exact. -/
@@ -88,27 +89,31 @@ theorem call_of_core {β : Type} {ctx : Ctx} {callee : Callee} {sig : Sig} {args
 arguments `xs` that meet `pre`. For all such `xs`, what a call gives back is the encoding `enc b`
 of a Lean value `b`, with a world that extends the one before the call by `events`, and `post`
 holds of the width, `xs`, `b`, the world before the call and `events`. This is proof-only. -/
-def spec {α β : Type} (sig : Sig) (vals : α → List Val) (pre : α → Prop)
-    (enc : β → Val × List Val) (post : Width → α → β → World → List Event → Prop) : Spec where
+def spec {α β : Type} (sig : Sig) (vals : α → List Val) (pre : α → Prop) (enc : β → Val × List Val)
+    (post : Width → α → β → World → List Event → Prop) : Spec
+    where
   sig := sig
   contract :=
     { «requires» := fun _ args => ∃ xs, args = vals xs ∧ pre xs
-      «ensures» := fun width args world r => ∀ xs, args = vals xs → pre xs →
-        ∃ b events, enc b = (r.result, r.finals) ∧ r.world = world ++ events ∧
-          post width xs b world events }
+      «ensures» := fun width args world r =>
+        ∀ xs,
+          args = vals xs →
+            pre xs →
+            ∃ b events,
+              enc b = (r.result, r.finals) ∧
+                r.world = world ++ events ∧ post width xs b world events }
 
 /-- A call of a function whose meaning meets an effectful contract, on encoded arguments that the
 signature admits and that meet the precondition, gives back a Lean value and a world after the
 call that meet the postcondition, and what it gives back fits the signature. -/
 theorem call_spec {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals : α → List Val}
-    {pre : α → Prop} {enc : β → Val × List Val}
-    {post : Width → α → β → World → List Event → Prop}
+    {pre : α → Prop} {enc : β → Val × List Val} {post : Width → α → β → World → List Event → Prop}
     (holds : (spec sig vals pre enc post).Holds ctx.width (ctx.env sym)) (exact : Exact enc)
-    (xs : α) (world : World) (admits : sig.admitsArgs ctx.width (vals xs) = true)
-    (hpre : pre xs) :
-    ∃ b events, call ctx (.fn sym) sig (vals xs) world enc = some (b, world ++ events) ∧
-      post ctx.width xs b world events ∧
-      sig.admitsResult ctx.width (vals xs) ⟨(enc b).1, (enc b).2, world ++ events⟩ = true := by
+    (xs : α) (world : World) (admits : sig.admitsArgs ctx.width (vals xs) = true) (hpre : pre xs) :
+    ∃ b events,
+      call ctx (.fn sym) sig (vals xs) world enc = some (b, world ++ events) ∧
+        post ctx.width xs b world events ∧
+        sig.admitsResult ctx.width (vals xs) ⟨(enc b).1, (enc b).2, world ++ events⟩ = true := by
   obtain ⟨r, hr, fits, ens⟩ := holds (vals xs) world admits ⟨xs, rfl, hpre⟩
   obtain ⟨b, events, henc, hworld, hpost⟩ := ens xs rfl hpre
   refine ⟨b, events, call_of_core exact ?_, hpost, ?_⟩
@@ -127,8 +132,8 @@ theorem exists_toNat_u64 {n : Nat} : (∃ x : UInt64, x.toNat = n) ↔ n < 2 ^ 6
 
 /-- A number is the number of an `Int64`, its bits, exactly when it is below `2^64`. -/
 theorem exists_toNat_i64 {n : Nat} : (∃ x : Int64, x.toBitVec.toNat = n) ↔ n < 2 ^ 64 :=
-  ⟨fun ⟨x, h⟩ => h ▸ x.toBitVec.isLt, fun h => ⟨Int64.ofNat n, by
-    rw [Int64.toBitVec_ofNat', BitVec.toNat_ofNat, Nat.mod_eq_of_lt h]⟩⟩
+  ⟨fun ⟨x, h⟩ => h ▸ x.toBitVec.isLt, fun h =>
+    ⟨Int64.ofNat n, by rw [Int64.toBitVec_ofNat', BitVec.toNat_ofNat, Nat.mod_eq_of_lt h]⟩⟩
 
 /-- A number is the number of an `Int64` exactly when it is below `2^64`. -/
 theorem exists_eq_toNat_i64 {n : Nat} : (∃ x : Int64, n = x.toBitVec.toNat) ↔ n < 2 ^ 64 := by
@@ -165,8 +170,7 @@ open Std.WP in
 /-- `call_spec` as a triple, which `vcgen` uses at each call of the function in a caller's normal
 form. -/
 theorem call_triple {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals : α → List Val}
-    {pre : α → Prop} {enc : β → Val × List Val}
-    {post : Width → α → β → World → List Event → Prop}
+    {pre : α → Prop} {enc : β → Val × List Val} {post : Width → α → β → World → List Event → Prop}
     (holds : (spec sig vals pre enc post).Holds ctx.width (ctx.env sym)) (exact : Exact enc)
     (xs : α) (world : World) :
     Std.WP.Triple (call ctx (.fn sym) sig (vals xs) world enc)
@@ -182,15 +186,15 @@ theorem call_triple {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals 
 open Std.WP in
 /-- `call_triple` with the fit of what the call gives back, which a caller reads when it passes a
 value the call gave back to another call, as `Data.Admitted` of each such value. -/
-theorem call_triple_admits {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig}
-    {vals : α → List Val} {pre : α → Prop} {enc : β → Val × List Val}
-    {post : Width → α → β → World → List Event → Prop}
+theorem call_triple_admits {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals : α → List Val}
+    {pre : α → Prop} {enc : β → Val × List Val} {post : Width → α → β → World → List Event → Prop}
     (holds : (spec sig vals pre enc post).Holds ctx.width (ctx.env sym)) (exact : Exact enc)
     (xs : α) (world : World) :
     Std.WP.Triple (call ctx (.fn sym) sig (vals xs) world enc)
       (pre xs ∧ sig.admitsArgs ctx.width (vals xs) = true)
-      (fun v => (∃ events, v.2 = world ++ events ∧ post ctx.width xs v.1 world events) ∧
-        sig.admitsResult ctx.width (vals xs) ⟨(enc v.1).1, (enc v.1).2, v.2⟩ = true)
+      (fun v =>
+        (∃ events, v.2 = world ++ events ∧ post ctx.width xs v.1 world events) ∧
+          sig.admitsResult ctx.width (vals xs) ⟨(enc v.1).1, (enc v.1).2, v.2⟩ = true)
       Lean.Order.bot := by
   apply Std.WP.Triple.intro
   intro ⟨hpre, admits⟩
@@ -208,8 +212,10 @@ theorem extern_triple {β : Type} {ctx : Ctx} {callee : Callee} {sig : Sig} {arg
     (named : ∀ args world, ctx.call callee sig args world = ctx.callExtern name sig args world) :
     Std.WP.Triple (call ctx callee sig args world enc)
       (∃ r, ctx.callExtern name sig args world = some r ∧ ∃ b, enc b = (r.result, r.finals))
-      (fun v => ∃ r, ctx.callExtern name sig args world = some r ∧
-        enc v.1 = (r.result, r.finals) ∧ v.2 = r.world)
+      (fun v =>
+        ∃ r,
+          ctx.callExtern name sig args world = some r ∧
+            enc v.1 = (r.result, r.finals) ∧ v.2 = r.world)
       Lean.Order.bot := by
   apply Std.WP.Triple.intro
   rintro ⟨r, hr, found⟩
@@ -242,10 +248,11 @@ extends the one before by events that meet `ensures`, and a clause that every re
 the precondition holds, give the triple of the postcondition conjoined with the clause. `mp def`
 proves the specification of a function that publishes `keeps` or is marked `atomic` this way, so
 the automation or `mp prove` proves the `ensures` clause alone. -/
-theorem post_and {α : Type} {x : Option α} {pre : Prop} {world : World}
-    {worldOf : α → World} {ensures : α → List Event → Prop} {clause : α → Prop}
-    (hensures : Std.WP.Triple x pre
-      (fun r => ∃ events, worldOf r = world ++ events ∧ ensures r events) Lean.Order.bot)
+theorem post_and {α : Type} {x : Option α} {pre : Prop} {world : World} {worldOf : α → World}
+    {ensures : α → List Event → Prop} {clause : α → Prop}
+    (hensures :
+      Std.WP.Triple x pre (fun r => ∃ events, worldOf r = world ++ events ∧ ensures r events)
+        Lean.Order.bot)
     (hclause : pre → ∀ r, x = some r → clause r) :
     Std.WP.Triple x pre
       (fun r => ∃ events, worldOf r = world ++ events ∧ (ensures r events ∧ clause r))
@@ -256,11 +263,12 @@ theorem post_and {α : Type} {x : Option α} {pre : Prop} {world : World}
 
 /-- The values of a run of bytes are their `Core.byteVal`s, which the lemmas of
 `Core/ExternBytes.lean` read. The triple of an extern that moves bytes rewrites with it. -/
-theorem map_toVal_u8 (bytes : List UInt8) :
-    bytes.map Data.toVal = bytes.map Core.byteVal := rfl
+theorem map_toVal_u8 (bytes : List UInt8) : bytes.map Data.toVal = bytes.map Core.byteVal :=
+  rfl
 
 /-- A slice holds a list exactly when the list is no longer than a size counts. -/
-@[simp] theorem exists_slice_toList {α : Type} {l : List α} :
+@[simp]
+theorem exists_slice_toList {α : Type} {l : List α} :
     (∃ s : Millipede.Slice α, s.toList = l) ↔ l.length ≤ Millipede.sizeMax :=
   ⟨fun ⟨s, same⟩ => same ▸ s.bounded, fun bounded => ⟨⟨l, bounded⟩, rfl⟩⟩
 
@@ -281,10 +289,13 @@ theorem callExtern_answered {ctx : Ctx} {name : ExternName} {sig : Sig} {passed 
     {world : World} {r : CallResult} (h : ctx.callExtern name sig passed world = some r) :
     ∃ (params : List ExternParam) (bytesIn : List UInt8) (rest : List UInt8),
       externParams ctx.width sig.params passed = some params ∧
-      r.world = world ++ [⟨⟨name, params.flatMap (·.words), bytesIn⟩,
-        ctx.oracle world ⟨name, params.flatMap (·.words), bytesIn⟩⟩] ∧
-      externResult ctx.width sig.result
-        (ctx.oracle world ⟨name, params.flatMap (·.words), bytesIn⟩) rest = some r.result := by
+        r.world =
+          world ++
+            [⟨⟨name, params.flatMap (·.words), bytesIn⟩,
+                ctx.oracle world ⟨name, params.flatMap (·.words), bytesIn⟩⟩] ∧
+        externResult ctx.width sig.result
+            (ctx.oracle world ⟨name, params.flatMap (·.words), bytesIn⟩) rest =
+          some r.result := by
   unfold Ctx.callExtern at h
   cases name <;> simp only [Bool.true_or, Bool.false_or] at h <;> (repeat' split at h) <;>
     first
@@ -297,20 +308,23 @@ answer reads as the result `b`, `post passed b` holds. This is the assumption ab
 an extern contract states, and it is proof-only. Its result is a word, a byte or `()`, which reads
 the same at every width, and the words of scalar arguments either read the same at both widths or
 differ in number, so the assumption is about the width the event was made at. -/
-def Answers {β : Type} (name : ExternName) (sig : Sig) (enc : β → Val)
-    (post : List Val → β → Prop) (e : Event) : Prop :=
-  e.call.name = name → ∀ (width : Width) (passed : List Val) (params : List ExternParam) (b : β),
-    externParams width sig.params passed = some params → e.call.args = params.flatMap (·.words) →
-    (∃ rest, externResult width sig.result e.answer rest = some (enc b)) → post passed b
+def Answers {β : Type} (name : ExternName) (sig : Sig) (enc : β → Val) (post : List Val → β → Prop)
+    (e : Event) : Prop :=
+  e.call.name = name →
+    ∀ (width : Width) (passed : List Val) (params : List ExternParam) (b : β),
+      externParams width sig.params passed = some params →
+        e.call.args = params.flatMap (·.words) →
+        (∃ rest, externResult width sig.result e.answer rest = some (enc b)) → post passed b
 
 /-- A call of an extern gives back a result that meets the extern's contract when its event
 answers as the contract says. The triple of an extern with a contract states this, so a caller's
 proof uses the contract wherever it assumes it of the call's event. -/
-theorem answers_of_called {β : Type} {ctx : Ctx} {name : ExternName} {sig : Sig}
-    {passed : List Val} {world : World} {enc : β → Val} {post : List Val → β → Prop}
-    {v : β × World}
-    (called : ∃ r, ctx.callExtern name sig passed world = some r ∧
-      (enc v.1, ([] : List Val)) = (r.result, r.finals) ∧ v.2 = r.world) :
+theorem answers_of_called {β : Type} {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
+    {world : World} {enc : β → Val} {post : List Val → β → Prop} {v : β × World}
+    (called :
+      ∃ r,
+        ctx.callExtern name sig passed world = some r ∧
+          (enc v.1, ([] : List Val)) = (r.result, r.finals) ∧ v.2 = r.world) :
     ∀ e, v.2 = world ++ [e] → Answers name sig enc post e → post passed v.1 := by
   obtain ⟨r, hr, henc, hw⟩ := called
   obtain ⟨params, bytesIn, rest, hparams, hworld, hresult⟩ := callExtern_answered hr
@@ -326,8 +340,10 @@ result, which the contract does not read. -/
 theorem answers_of_called_finals {β γ : Type} {ctx : Ctx} {name : ExternName} {sig : Sig}
     {passed : List Val} {world : World} {enc : β → Val} {fin : γ → List Val}
     {post : List Val → β → Prop} {v : (β × γ) × World}
-    (called : ∃ r, ctx.callExtern name sig passed world = some r ∧
-      (enc v.1.1, fin v.1.2) = (r.result, r.finals) ∧ v.2 = r.world) :
+    (called :
+      ∃ r,
+        ctx.callExtern name sig passed world = some r ∧
+          (enc v.1.1, fin v.1.2) = (r.result, r.finals) ∧ v.2 = r.world) :
     ∀ e, v.2 = world ++ [e] → Answers name sig enc post e → post passed v.1.1 := by
   obtain ⟨r, hr, henc, hw⟩ := called
   obtain ⟨params, bytesIn, rest, hparams, hworld, hresult⟩ := callExtern_answered hr
@@ -365,12 +381,17 @@ event of the call meets the assumptions `assumed` about the world. This is proof
 structure ReactorTraces {R : Type} (init step : ReactorContract R) (assumed : Event → Prop)
     (inv : R → World → Prop) : Prop where
   /-- `init` establishes the invariant -/
-  establishes : ∀ (width : Width) (root root' : R) (events : List Event), init.pre root →
-    Trace.Always assumed events → init.post root () root' [] events width → inv root' events
+  establishes :
+    ∀ (width : Width) (root root' : R) (events : List Event),
+      init.pre root →
+        Trace.Always assumed events → init.post root () root' [] events width → inv root' events
   /-- `step` preserves the invariant -/
-  preserves : ∀ (width : Width) (root root' : R) (trace events : List Event), inv root trace →
-    step.pre root → Trace.Always assumed events → step.post root () root' trace events width →
-    inv root' (trace ++ events)
+  preserves :
+    ∀ (width : Width) (root root' : R) (trace events : List Event),
+      inv root trace →
+        step.pre root →
+        Trace.Always assumed events →
+        step.post root () root' trace events width → inv root' (trace ++ events)
   /-- the invariant gives `step`'s precondition -/
   enables : ∀ (root : R) (trace : List Event), inv root trace → step.pre root
 

@@ -38,7 +38,8 @@ structure Shape where
 namespace Layout
 
 /-- The least multiple of `align` that is at least `n`, for `align` at least 1. -/
-def roundUp (n align : Nat) : Nat := (n + align - 1) / align * align
+def roundUp (n align : Nat) : Nat :=
+  (n + align - 1) / align * align
 
 /-- The largest alignment of a list of shapes, and 1 for none. -/
 def maxAlign : List Shape → Nat
@@ -87,7 +88,8 @@ def Scalar.bytes (width : Width) : Scalar → Nat
 
 /-- The shapes of the two constructors of a `Slots` cell: empty, and full with an element of
 shape `elem`. -/
-def Layout.slotPayloads (elem : Shape) : List Shape := [⟨0, 1⟩, elem]
+def Layout.slotPayloads (elem : Shape) : List Shape :=
+  [⟨0, 1⟩, elem]
 
 mutual
 /-- The size and alignment of a type. -/
@@ -109,10 +111,12 @@ def TyList.shapes (width : Width) : TyList → List Shape
 end
 
 /-- The size of a type in bytes. -/
-abbrev Ty.size (width : Width) (ty : Ty) : Nat := (ty.shape width).size
+abbrev Ty.size (width : Width) (ty : Ty) : Nat :=
+  (ty.shape width).size
 
 /-- The alignment of a type in bytes. -/
-abbrev Ty.align (width : Width) (ty : Ty) : Nat := (ty.shape width).align
+abbrev Ty.align (width : Width) (ty : Ty) : Nat :=
+  (ty.shape width).align
 
 /-- The offsets of a structure's fields from the start of the structure. -/
 def TyList.fieldOffsets (width : Width) (fields : TyList) : List Nat :=
@@ -121,7 +125,8 @@ def TyList.fieldOffsets (width : Width) (fields : TyList) : List Nat :=
 namespace Layout
 
 /-- `count` zero bytes, the value of padding. -/
-def zeros (count : Nat) : List UInt8 := List.replicate count 0
+def zeros (count : Nat) : List UInt8 :=
+  List.replicate count 0
 
 /-- The number held little-endian in a list of bytes. -/
 def bytesToNat : List UInt8 → Nat
@@ -139,8 +144,8 @@ def enumBytes (width : Width) (payloads : List Shape) (tag : Nat) (payload : Lis
     List UInt8 :=
   let offset := payloadOffset width payloads
   let size := (enumShape width payloads).size
-  Memory.natBytes tag width.bytes ++ zeros (offset - width.bytes) ++ payload
-    ++ zeros (size - offset - payload.length)
+  Memory.natBytes tag width.bytes ++ zeros (offset - width.bytes) ++ payload ++
+    zeros (size - offset - payload.length)
 
 /-- The bytes of a `Slots` cell, given the encoding of its element type. -/
 def slotCellBytes (width : Width) (elem : Shape) (encodeElem : Val → Option (List UInt8)) :
@@ -249,8 +254,9 @@ def Ty.decode (width : Width) : Ty → List UInt8 → Option Val
   | .slots elem len, bytes =>
     let cell := Layout.enumShape width (Layout.slotPayloads (elem.shape width))
     ((List.range len).mapM fun i =>
-        Layout.slotCellOfBytes width (elem.shape width) (elem.decode width)
-          (Layout.window bytes (i * cell.size) cell.size)).map .agg
+          Layout.slotCellOfBytes width (elem.shape width) (elem.decode width)
+            (Layout.window bytes (i * cell.size) cell.size)).map
+      .agg
 /-- Read a structure's fields from the bytes of the structure, the first field's padding
 starting at `offset`. -/
 def TyList.decodeFields (width : Width) : TyList → List UInt8 → Nat → Option (List Val)
@@ -258,7 +264,7 @@ def TyList.decodeFields (width : Width) : TyList → List UInt8 → Nat → Opti
   | .cons t ts, bytes, offset =>
     let start := Layout.roundUp offset (t.align width)
     match t.decode width (Layout.window bytes start (t.size width)),
-        ts.decodeFields width bytes (start + t.size width) with
+      ts.decodeFields width bytes (start + t.size width) with
     | some here, some later => some (here :: later)
     | _, _ => none
 /-- Read the payload of constructor `tag` from the bytes that start at the payload. -/

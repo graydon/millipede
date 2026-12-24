@@ -27,41 +27,80 @@ open Millipede.Obj Millipede.Bytes
 /-! ## ELF constants -/
 
 /-- The size of the ELF64 file header. -/
-def fileHeaderSize : Nat := 64
+def fileHeaderSize : Nat :=
+  64
 
 /-- The size of one ELF64 section header. -/
-def sectionHeaderSize : Nat := 64
+def sectionHeaderSize : Nat :=
+  64
 
 /-- The size of one ELF64 program header. -/
-def programHeaderSize : Nat := 56
+def programHeaderSize : Nat :=
+  56
 
 /-- The size of one ELF64 symbol and of one relocation with addend. -/
-def entrySize : Nat := 24
+def entrySize : Nat :=
+  24
 
 /-- The page size the executable's segments are aligned to. -/
-def pageSize : Nat := 4096
+def pageSize : Nat :=
+  4096
 
 /-- Section types: `SHT_PROGBITS`, `SHT_SYMTAB`, `SHT_STRTAB`, `SHT_RELA`, `SHT_NOBITS`. -/
-def shtProgbits : Nat := 1
-@[inherit_doc shtProgbits] def shtSymtab : Nat := 2
-@[inherit_doc shtProgbits] def shtStrtab : Nat := 3
-@[inherit_doc shtProgbits] def shtRela : Nat := 4
-@[inherit_doc shtProgbits] def shtNobits : Nat := 8
+def shtProgbits : Nat :=
+  1
+
+@[inherit_doc shtProgbits]
+def shtSymtab : Nat :=
+  2
+
+@[inherit_doc shtProgbits]
+def shtStrtab : Nat :=
+  3
+
+@[inherit_doc shtProgbits]
+def shtRela : Nat :=
+  4
+
+@[inherit_doc shtProgbits]
+def shtNobits : Nat :=
+  8
 
 /-- Relocation types: `R_X86_64_64`, `R_X86_64_PC32` and `R_X86_64_PLT32`. -/
-def rX86_64_64 : Nat := 1
-@[inherit_doc rX86_64_64] def rX86_64_PC32 : Nat := 2
-@[inherit_doc rX86_64_64] def rX86_64_PLT32 : Nat := 4
+def rX86_64_64 : Nat :=
+  1
+
+@[inherit_doc rX86_64_64]
+def rX86_64_PC32 : Nat :=
+  2
+
+@[inherit_doc rX86_64_64]
+def rX86_64_PLT32 : Nat :=
+  4
 
 /-- Relocation types: `R_AARCH64_ABS64`, `R_AARCH64_PREL32` and `R_AARCH64_CALL26`. -/
-def rAArch64_ABS64 : Nat := 257
-@[inherit_doc rAArch64_ABS64] def rAArch64_PREL32 : Nat := 261
-@[inherit_doc rAArch64_ABS64] def rAArch64_CALL26 : Nat := 283
+def rAArch64_ABS64 : Nat :=
+  257
+
+@[inherit_doc rAArch64_ABS64]
+def rAArch64_PREL32 : Nat :=
+  261
+
+@[inherit_doc rAArch64_ABS64]
+def rAArch64_CALL26 : Nat :=
+  283
 
 /-- Relocation types: `R_RISCV_64`, `R_RISCV_32_PCREL` and `R_RISCV_JAL`. -/
-def rRiscv_64 : Nat := 2
-@[inherit_doc rRiscv_64] def rRiscv_32_PCREL : Nat := 57
-@[inherit_doc rRiscv_64] def rRiscv_JAL : Nat := 17
+def rRiscv_64 : Nat :=
+  2
+
+@[inherit_doc rRiscv_64]
+def rRiscv_32_PCREL : Nat :=
+  57
+
+@[inherit_doc rRiscv_64]
+def rRiscv_JAL : Nat :=
+  17
 
 /-- Section flags: `SHF_ALLOC`, with `SHF_EXECINSTR` for code and `SHF_WRITE` for data. -/
 def sectionFlags : SectionKind → Nat
@@ -103,9 +142,14 @@ structure FileHeader where
 /-- The 64 bytes of a file header. -/
 def FileHeader.bytes (header : FileHeader) : List UInt8 :=
   ident ++ le 2 header.fileType ++ le 2 header.machine.number ++ le 4 1 ++ le 8 header.entry ++
-    le 8 header.phoff ++ le 8 header.shoff ++ le 4 0 ++ le 2 fileHeaderSize ++
-    le 2 (if header.phnum = 0 then 0 else programHeaderSize) ++ le 2 header.phnum ++
-    le 2 (if header.shnum = 0 then 0 else sectionHeaderSize) ++ le 2 header.shnum ++
+    le 8 header.phoff ++
+    le 8 header.shoff ++
+    le 4 0 ++
+    le 2 fileHeaderSize ++
+    le 2 (if header.phnum = 0 then 0 else programHeaderSize) ++
+    le 2 header.phnum ++
+    le 2 (if header.shnum = 0 then 0 else sectionHeaderSize) ++
+    le 2 header.shnum ++
     le 2 header.shstrndx
 
 /-! ## Relocatable objects -/
@@ -228,26 +272,28 @@ def symbolNames (obj : Object) : StringTable :=
 
 /-- The symbol table of an object's file. -/
 def symbolTable (obj : Object) : List UInt8 :=
-  zeros entrySize ++ ((List.range (orderedSymbols obj).length).zip (orderedSymbols obj) |>.map
-    fun entry => symbolBytes obj ((symbolNames obj).offset entry.1) entry.2).flatten
+  zeros entrySize ++
+    ((List.range (orderedSymbols obj).length).zip (orderedSymbols obj) |>.map fun entry =>
+        symbolBytes obj ((symbolNames obj).offset entry.1) entry.2).flatten
 
 /-- The section names' table of an object's file. -/
 def sectionNames (obj : Object) : StringTable :=
-  StringTable.build ((obj.sections.map objectSection ++ (withRelocs obj).map (relaEntry obj)).map
-    SectionEntry.name ++ [".note.GNU-stack", ".symtab", ".strtab", ".shstrtab"])
+  StringTable.build
+    ((obj.sections.map objectSection ++ (withRelocs obj).map (relaEntry obj)).map
+        SectionEntry.name ++
+      [".note.GNU-stack", ".symtab", ".strtab", ".shstrtab"])
 
 /-- The sections of an object's file that follow its relocation sections. -/
 def tailSections (obj : Object) : List SectionEntry :=
   [{ name := ".note.GNU-stack", type := shtProgbits, flags := 0, align := 1, body := [],
      size := 0 },
-   { name := ".symtab", type := shtSymtab, flags := 0,
-     link := obj.sections.length + (withRelocs obj).length + 3,
-     info := 1 + localCount obj, align := 8, entsize := entrySize, body := symbolTable obj,
-     size := (symbolTable obj).length },
-   { name := ".strtab", type := shtStrtab, flags := 0, align := 1,
-     body := (symbolNames obj).bytes, size := (symbolNames obj).bytes.length },
-   { name := ".shstrtab", type := shtStrtab, flags := 0, align := 1,
-     body := (sectionNames obj).bytes, size := (sectionNames obj).bytes.length }]
+    { name := ".symtab", type := shtSymtab, flags := 0,
+      link := obj.sections.length + (withRelocs obj).length + 3, info := 1 + localCount obj,
+      align := 8, entsize := entrySize, body := symbolTable obj, size := (symbolTable obj).length },
+    { name := ".strtab", type := shtStrtab, flags := 0, align := 1, body := (symbolNames obj).bytes,
+      size := (symbolNames obj).bytes.length },
+    { name := ".shstrtab", type := shtStrtab, flags := 0, align := 1,
+      body := (sectionNames obj).bytes, size := (sectionNames obj).bytes.length }]
 
 /-- The ELF sections of an object after the null section: its own sections, one `.rela` section
 for each of them with relocations, `.note.GNU-stack`, `.symtab`, `.strtab` and `.shstrtab`. -/
@@ -284,7 +330,10 @@ def placedBodies (pos : Nat) : List PlacedSection → List UInt8
 def sectionHeaderBytes (nameOffset : Nat) (placed : PlacedSection) : List UInt8 :=
   let entry : SectionEntry := placed.entry
   le 4 nameOffset ++ le 4 entry.type ++ le 8 entry.flags ++ le 8 0 ++ le 8 placed.offset ++
-    le 8 entry.size ++ le 4 entry.link ++ le 4 entry.info ++ le 8 (max entry.align 1) ++
+    le 8 entry.size ++
+    le 4 entry.link ++
+    le 4 entry.info ++
+    le 8 (max entry.align 1) ++
     le 8 entry.entsize
 
 /-- The sections of an object's file as the writer places them after the file header. -/
@@ -297,21 +346,23 @@ def headersOffset (obj : Object) : Nat :=
 
 /-- The section header table of an object's file, the null header first. -/
 def headerTable (obj : Object) : List UInt8 :=
-  zeros sectionHeaderSize ++ ((List.range (placedFile obj).length).zip (placedFile obj) |>.map
-    fun entry => sectionHeaderBytes ((sectionNames obj).offset entry.1) entry.2).flatten
+  zeros sectionHeaderSize ++
+    ((List.range (placedFile obj).length).zip (placedFile obj) |>.map fun entry =>
+        sectionHeaderBytes ((sectionNames obj).offset entry.1) entry.2).flatten
 
 /-- The file header the writer gives an object. -/
 def relocatableHeader (obj : Object) : FileHeader :=
   { fileType := 1, machine := obj.machine, entry := 0, phoff := 0, phnum := 0,
-    shoff := headersOffset obj,
-    shnum := (placedFile obj).length + 1, shstrndx := (placedFile obj).length }
+    shoff := headersOffset obj, shnum := (placedFile obj).length + 1,
+    shstrndx := (placedFile obj).length }
 
 /-- The bytes of the ELF relocatable object of an object: its file header, its sections' contents
 and its section headers. This is the model that `writeRelocatable` is proved equal to. -/
 def relocatableBytes (obj : Object) : List UInt8 :=
   (relocatableHeader obj).bytes ++
     (placedBodies fileHeaderSize (placedFile obj) ++
-      zeros (headersOffset obj - placedEnd fileHeaderSize (placedFile obj)) ++ headerTable obj)
+      zeros (headersOffset obj - placedEnd fileHeaderSize (placedFile obj)) ++
+      headerTable obj)
 
 /-- The bytes of the ELF relocatable object of an object. -/
 def writeRelocatable (obj : Object) : ByteArray :=
@@ -320,16 +371,21 @@ def writeRelocatable (obj : Object) : ByteArray :=
 /-! ## Executables -/
 
 /-- The program header type of a loadable segment, `PT_LOAD`. -/
-def ptLoad : Nat := 1
+def ptLoad : Nat :=
+  1
 
 /-- The program header type that gives the stack's permissions, `PT_GNU_STACK`. -/
-def ptGnuStack : Nat := 0x6474e551
+def ptGnuStack : Nat :=
+  0x6474e551
 
 /-- The 56 bytes of the program header of a placed segment. -/
 def loadHeaderBytes (placed : PlacedSegment) : List UInt8 :=
   let segment : Segment := placed.segment
   le 4 ptLoad ++ le 4 (segmentFlags segment.kind) ++ le 8 placed.offset ++ le 8 segment.vaddr ++
-    le 8 segment.vaddr ++ le 8 segment.bytes.length ++ le 8 segment.memSize ++ le 8 pageSize
+    le 8 segment.vaddr ++
+    le 8 segment.bytes.length ++
+    le 8 segment.memSize ++
+    le 8 pageSize
 
 /-- The program header that makes the stack readable and writable but not executable. -/
 def stackHeaderBytes : List UInt8 :=
@@ -342,8 +398,8 @@ def executableBytes (image : Image) : List UInt8 :=
   let placed : List PlacedSegment := placeSegments pageSize headersEnd image.segments
   let header : FileHeader :=
     { fileType := if image.positionIndependent then 3 else 2, machine := image.machine,
-      entry := image.entry,
-      phoff := fileHeaderSize, phnum := phnum, shoff := 0, shnum := 0, shstrndx := 0 }
+      entry := image.entry, phoff := fileHeaderSize, phnum := phnum, shoff := 0, shnum := 0,
+      shstrndx := 0 }
   header.bytes ++ (placed.map loadHeaderBytes).flatten ++ stackHeaderBytes ++
     segmentBodies headersEnd placed
 

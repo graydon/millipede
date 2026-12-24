@@ -30,8 +30,10 @@ structure PartInfo where
 /-- The parts are in order: every symbol a part calls is defined by an earlier part or is
 trusted. -/
 def InOrder (trusted : String → Prop) (parts : List PartInfo) : Prop :=
-  ∀ (index : Nat) (part : PartInfo), parts[index]? = some part →
-    ∀ sym ∈ part.calls, trusted sym ∨ ∃ earlier < index, (parts[earlier]?.map PartInfo.sym) = some sym
+  ∀ (index : Nat) (part : PartInfo),
+    parts[index]? = some part →
+      ∀ sym ∈ part.calls,
+        trusted sym ∨ ∃ earlier < index, (parts[earlier]?.map PartInfo.sym) = some sym
 
 /-- What composing parts assumes, for a notion `Realises` of a symbol realising its
 declaration. This is proof-only evidence. -/
@@ -48,15 +50,16 @@ structure PartsCompose (Realises : String → Prop) (trusted : String → Prop)
 callees do and the trusted symbols do. The proof is by strong induction on a part's position:
 each callee is trusted or defined at an earlier position, where the induction hypothesis
 applies. -/
-theorem realise_parts {Realises : String → Prop} {trusted : String → Prop}
-    {parts : List PartInfo} (compose : PartsCompose Realises trusted parts) :
-    ∀ part ∈ parts, Realises part.sym := by
+theorem realise_parts {Realises : String → Prop} {trusted : String → Prop} {parts : List PartInfo}
+    (compose : PartsCompose Realises trusted parts) : ∀ part ∈ parts, Realises part.sym := by
   -- every part at a position below `bound` realises its declaration
-  have below : ∀ (bound index : Nat) (part : PartInfo), index < bound →
-      parts[index]? = some part → Realises part.sym := by
+  have below :
+    ∀ (bound index : Nat) (part : PartInfo),
+      index < bound → parts[index]? = some part → Realises part.sym := by
     intro bound
     induction bound with
-    | zero => intro _ _ lt; omega
+    | zero =>
+      intro _ _ lt; omega
     | succ bound ih =>
       intro index part lt found
       apply compose.part part (List.mem_of_getElem? found)

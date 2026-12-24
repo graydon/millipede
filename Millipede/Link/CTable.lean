@@ -53,7 +53,8 @@ signature cannot cross a call, or two calls at one address differ in their symbo
 because the machine finds an entry by its address alone. -/
 def cEntries (addr : String → Option Nat) (calls : List (String × Core.Sig))
     (width : Core.Width := .w64) : Except String (List CEntry) := do
-  unless calls.all (fun site => calls.all fun other => addr site.1 != addr other.1 || site == other) do
+  unless
+    calls.all (fun site => calls.all fun other => addr site.1 != addr other.1 || site == other) do
     throw "two C functions, or one at two signatures, have one address"
   calls.mapM (cEntryOf addr · width)
 
@@ -61,19 +62,23 @@ def cEntries (addr : String → Option Nat) (calls : List (String × Core.Sig))
 address the link gave a C function, plus the load bias of a position independent image. -/
 def Build.cAddress (toolchain : Toolchain) (built : Build) (config : Loader.LoadConfig)
     (sym : String) : Option Nat :=
-  let resolved := toolchain.objectFormat.resolveInputs built.objects
-    { entry := toolchain.entrySymbol, cSymbols := built.cSymbols }
+  let resolved :=
+    toolchain.objectFormat.resolveInputs built.objects
+      { entry := toolchain.entrySymbol, cSymbols := built.cSymbols }
   (symbolAddress resolved.1 resolved.2 sym).map
     (· + if built.image.positionIndependent then config.loadBias else 0)
 
 /-- The signatures at which a program's functions call C are `calls`: each pair of a C symbol and
 a signature that a function of a compile calls, after the Core passes, is in the list, and each
 pair in the list is such a call. This is proof-only evidence. -/
-def CallSites (toolchain : Toolchain) (steps : List CompileStep) (calls : List (String × Core.Sig)) :
-    Prop :=
-  ∀ site, site ∈ calls ↔ ∃ step ∈ steps, ∃ parts : Driver.UnitParts toolchain,
-    Driver.compileUnitParts toolchain step.imports step.module = .ok parts ∧
-      ∃ fn ∈ parts.rewritten.fns, site ∈ Lower.externSites fn.body
+def CallSites (toolchain : Toolchain) (steps : List CompileStep)
+    (calls : List (String × Core.Sig)) : Prop :=
+  ∀ site,
+    site ∈ calls ↔
+      ∃ step ∈ steps,
+        ∃ parts : Driver.UnitParts toolchain,
+          Driver.compileUnitParts toolchain step.imports step.module = .ok parts ∧
+            ∃ fn ∈ parts.rewritten.fns, site ∈ Lower.externSites fn.body
 
 /-- **The addresses of the C functions are apart from Millipede's code.** No symbol a unit declares
 is at the address a run gives a C function a unit calls, so no Millipede function is a C entry:
@@ -81,16 +86,20 @@ the link refuses one that is, before the load bias, which moves both alike. -/
 theorem Build.cAddress_apart {toolchain : Toolchain} {units : List CompiledUnit}
     {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) (config : Loader.LoadConfig) :
-    ∀ sym ∈ declaredSymbols units, ∀ unit ∈ units, ∀ c ∈ unit.cImports, ∀ addr,
-      built.cAddress toolchain config sym = some addr →
-        built.cAddress toolchain config c ≠ some addr := by
+    ∀ sym ∈ declaredSymbols units,
+      ∀ unit ∈ units,
+        ∀ c ∈ unit.cImports,
+          ∀ addr,
+            built.cAddress toolchain config sym = some addr →
+              built.cAddress toolchain config c ≠ some addr := by
   obtain ⟨symbols, apart⟩ := linkUnits_apart links
   intro sym declared unit member c imported addr placed same
   simp only [Build.cAddress, symbols, Option.map_eq_some_iff] at placed same
   obtain ⟨symAddr, symPlaced, rfl⟩ := placed
   obtain ⟨cAddr, cPlaced, shifted⟩ := same
-  exact apart sym declared unit member c imported symAddr symPlaced
-    (by rw [cPlaced, Nat.add_right_cancel shifted])
+  exact
+    apart sym declared unit member c imported symAddr symPlaced
+      (by rw [cPlaced, Nat.add_right_cancel shifted])
 
 /-- **The addresses of the C functions are apart from the OS service symbols.** No OS service
 symbol of `toolchain` is at the address a run gives a C function a unit calls, so no OS service
@@ -98,16 +107,20 @@ stub collides with an external C entry. -/
 theorem Build.cAddress_osApart {toolchain : Toolchain} {units : List CompiledUnit}
     {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) (config : Loader.LoadConfig) :
-    ∀ sym ∈ serviceSymbols toolchain, ∀ unit ∈ units, ∀ c ∈ unit.cImports, ∀ addr,
-      built.cAddress toolchain config sym = some addr →
-        built.cAddress toolchain config c ≠ some addr := by
+    ∀ sym ∈ serviceSymbols toolchain,
+      ∀ unit ∈ units,
+        ∀ c ∈ unit.cImports,
+          ∀ addr,
+            built.cAddress toolchain config sym = some addr →
+              built.cAddress toolchain config c ≠ some addr := by
   obtain ⟨symbols, apart⟩ := linkUnits_osApart links
   intro sym isSvc unit member c imported addr placed same
   simp only [Build.cAddress, symbols, Option.map_eq_some_iff] at placed same
   obtain ⟨symAddr, symPlaced, rfl⟩ := placed
   obtain ⟨cAddr, cPlaced, shifted⟩ := same
-  exact apart sym isSvc unit member c imported symAddr symPlaced
-    (by rw [cPlaced, Nat.add_right_cancel shifted])
+  exact
+    apart sym isSvc unit member c imported symAddr symPlaced
+      (by rw [cPlaced, Nat.add_right_cancel shifted])
 
 /-! ## The table's entries -/
 
@@ -115,12 +128,13 @@ theorem Build.cAddress_osApart {toolchain : Toolchain} {units : List CompiledUni
 `CEntry.ofSig` makes there. -/
 theorem cEntryOf_ok {addr : String → Option Nat} {site : String × Core.Sig} {entry : CEntry}
     {width : Core.Width} (made : cEntryOf addr site width = .ok entry) :
-    addr site.1 = some entry.addr ∧ entry.addr < 2 ^ width.bits ∧
-      CEntry.ofSig entry.addr site.1 site.2 width = .ok entry := by
+    addr site.1 = some entry.addr ∧
+      entry.addr < 2 ^ width.bits ∧ CEntry.ofSig entry.addr site.1 site.2 width = .ok entry := by
   unfold cEntryOf at made
   cases found : addr site.1 with
   | none => simp [found, Bytes.throw_eq_ok] at made
-  | some address =>
+  | some
+    address =>
     simp only [found, Bytes.ite_eq_ok, Bytes.bind_eq_ok, Bytes.throw_eq_ok] at made
     obtain ⟨below, ofSig⟩ | ⟨-, _, ⟨⟩, -⟩ := made
     have same : entry.addr = address := by
@@ -136,8 +150,11 @@ two entries at one address are one. This is proof-only evidence. -/
 structure CEntries.Facts (addr : String → Option Nat) (calls : List (String × Core.Sig))
     (entries : List CEntry) (width : Core.Width := .w64) : Prop where
   /-- each call has its entry -/
-  site : ∀ site ∈ calls, ∃ entry ∈ entries, addr site.1 = some entry.addr ∧
-    entry.addr < 2 ^ width.bits ∧ CEntry.ofSig entry.addr site.1 site.2 width = .ok entry
+  site :
+    ∀ site ∈ calls,
+      ∃ entry ∈ entries,
+        addr site.1 = some entry.addr ∧
+          entry.addr < 2 ^ width.bits ∧ CEntry.ofSig entry.addr site.1 site.2 width = .ok entry
   /-- each entry is at the address of a call's symbol -/
   placed : ∀ entry ∈ entries, ∃ site ∈ calls, addr site.1 = some entry.addr
   /-- two entries at one address are one -/
@@ -153,7 +170,8 @@ theorem cEntries_facts {addr : String → Option Nat} {calls : List (String × C
   simp only [Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok] at made
   obtain ⟨distinct, made⟩ | ⟨-, _, ⟨⟩, -⟩ := made
   simp only [List.all_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at distinct
-  refine ⟨fun site member => ?_, fun entry member => ?_, fun entry member other otherMember same => ?_⟩
+  refine
+    ⟨fun site member => ?_, fun entry member => ?_, fun entry member other otherMember same => ?_⟩
   · obtain ⟨entry, entryMember, ok⟩ := Linker.mapM_ok_mem made site member
     exact ⟨entry, entryMember, cEntryOf_ok ok⟩
   · obtain ⟨site, siteMember, ok⟩ := Linker.mapM_ok_result made entry member
@@ -185,12 +203,12 @@ def Headline.CStatement (L : LinkTarget) : Prop :=
     (config : Loader.LoadConfig) (loaded : Loader.Loaded) (sourceStart : Reactor.State)
     (calls : List (String × Core.Sig)) (entries : List CEntry),
     Headline.CAssumptions L.target meaning cUnits units cSymbols entry built oracle config loaded
-      sourceStart →
-    (∀ steps, Steps L.toolchain units steps → CallSites L.toolchain steps calls) →
-    cEntries (built.cAddress L.toolchain config) calls L.width = .ok entries →
+        sourceStart →
+      (∀ steps, Steps L.toolchain units steps → CallSites L.toolchain steps calls) →
+      cEntries (built.cAddress L.toolchain config) calls L.width = .ok entries →
       Headline.Holds (sourceReactor L.target meaning entry oracle)
         (L.semanticsC oracle loaded entries) sourceStart (L.start loaded)
-        (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0)
-        config.stackTop built.stackBound built.stepBound
+        (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0) config.stackTop
+        built.stackBound built.stepBound
 
 end Millipede.Link

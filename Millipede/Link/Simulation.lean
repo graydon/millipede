@@ -50,13 +50,13 @@ inductive StarN (sem : Semantics) : Nat → sem.State → List Event → sem.Sta
   /-- no step -/
   | refl (state : sem.State) : StarN sem 0 state [] state
   /-- one step, then a run -/
-  | step {steps : Nat} {state next last : sem.State} {events trace : List Event} :
-      sem.Step state events next → StarN sem steps next trace last →
-      StarN sem (steps + 1) state (events ++ trace) last
+  |
+  step {steps : Nat} {state next last : sem.State} {events trace : List Event} :
+    sem.Step state events next →
+      StarN sem steps next trace last → StarN sem (steps + 1) state (events ++ trace) last
 
 /-- `sem` runs from `s` to `s'` in some number of steps, emitting `trace`. -/
-def Reaches (sem : Semantics) (start : sem.State) (trace : List Event) (last : sem.State) :
-    Prop :=
+def Reaches (sem : Semantics) (start : sem.State) (trace : List Event) (last : sem.State) : Prop :=
   ∃ steps : Nat, sem.StarN steps start trace last
 
 /-- A state makes progress when it has halted or it has a step. -/
@@ -82,12 +82,13 @@ none. This is proof-only evidence. Every semantics of Millipede is deterministic
 is fixed. -/
 structure Deterministic (sem : Semantics) : Prop where
   /-- two steps from one state emit the same events and reach the same state -/
-  step : ∀ {state next₁ next₂ : sem.State} {events₁ events₂ : List Event},
-    sem.Step state events₁ next₁ → sem.Step state events₂ next₂ →
-      events₁ = events₂ ∧ next₁ = next₂
+  step :
+    ∀ {state next₁ next₂ : sem.State} {events₁ events₂ : List Event},
+      sem.Step state events₁ next₁ →
+        sem.Step state events₂ next₂ → events₁ = events₂ ∧ next₁ = next₂
   /-- a halted state has no step -/
-  haltedNoStep : ∀ {state next : sem.State} {events : List Event},
-    sem.Halted state → ¬ sem.Step state events next
+  haltedNoStep :
+    ∀ {state next : sem.State} {events : List Event}, sem.Halted state → ¬sem.Step state events next
 
 /-- Two runs join into one. -/
 theorem StarN.trans {sem : Semantics} {steps₁ steps₂ : Nat} {first middle last : sem.State}
@@ -112,9 +113,8 @@ theorem StarN.single {sem : Semantics} {first last : sem.State} {events : List E
   simpa using StarN.step step (StarN.refl last)
 
 /-- A run of at least one step starts with a step, so its first state makes progress. -/
-theorem StarN.progress {sem : Semantics} {steps : Nat} {first last : sem.State}
-    {trace : List Event} (run : sem.StarN steps first trace last) (positive : 0 < steps) :
-    sem.Progress first := by
+theorem StarN.progress {sem : Semantics} {steps : Nat} {first last : sem.State} {trace : List Event}
+    (run : sem.StarN steps first trace last) (positive : 0 < steps) : sem.Progress first := by
   cases run with
   | refl => omega
   | step head _ => exact Or.inr ⟨_, _, head⟩
@@ -126,8 +126,8 @@ theorem StarN.prefix {sem : Semantics} (det : sem.Deterministic) {short long : N
     {first lastShort lastLong : sem.State} {traceShort traceLong : List Event}
     (runShort : sem.StarN short first traceShort lastShort)
     (runLong : sem.StarN long first traceLong lastLong) (le : short ≤ long) :
-    ∃ rest : List Event, sem.StarN (long - short) lastShort rest lastLong ∧
-      traceLong = traceShort ++ rest := by
+    ∃ rest : List Event,
+      sem.StarN (long - short) lastShort rest lastLong ∧ traceLong = traceShort ++ rest := by
   induction runShort generalizing long traceLong with
   | refl => exact ⟨traceLong, by simpa using runLong, rfl⟩
   | step headShort _ ih =>
@@ -151,8 +151,8 @@ theorem StarN.of_halted {sem : Semantics} (det : sem.Deterministic) {steps : Nat
 
 /-- A run that never gets stuck still never gets stuck after one step. -/
 theorem Safe.step {sem : Semantics} {first next : sem.State} {events : List Event}
-    (safe : sem.Safe first) (step : sem.Step first events next) : sem.Safe next :=
-  fun _ _ _ run => safe _ _ _ (StarN.step step run)
+    (safe : sem.Safe first) (step : sem.Step first events next) : sem.Safe next := fun _ _ _ run =>
+  safe _ _ _ (StarN.step step run)
 
 /-- A run that never gets stuck still never gets stuck from any state it reaches. -/
 theorem Safe.reaches {sem : Semantics} {first last : sem.State} {trace : List Event}
@@ -182,15 +182,18 @@ structure ForwardSim (src tgt : Semantics) where
   /-- the matching of source states with target states -/
   Match : Index → src.State → tgt.State → Prop
   /-- a target state matched with a halted source state has halted -/
-  halted : ∀ {index : Index} {source : src.State} {target : tgt.State},
-    Match index source target → src.Halted source → tgt.Halted target
+  halted :
+    ∀ {index : Index} {source : src.State} {target : tgt.State},
+      Match index source target → src.Halted source → tgt.Halted target
   /-- each source step is answered by a target run with the same events that reaches a matched
   pair, and the run takes a step or the index decreases -/
-  step : ∀ {index : Index} {source next : src.State} {target : tgt.State} {events : List Event},
-    Match index source target → src.Step source events next →
-      ∃ (index' : Index) (steps : Nat) (target' : tgt.State),
-        tgt.StarN steps target events target' ∧ Match index' next target' ∧
-          (0 < steps ∨ order index' index)
+  step :
+    ∀ {index : Index} {source next : src.State} {target : tgt.State} {events : List Event},
+      Match index source target →
+        src.Step source events next →
+        ∃ (index' : Index) (steps : Nat) (target' : tgt.State),
+          tgt.StarN steps target events target' ∧
+            Match index' next target' ∧ (0 < steps ∨ order index' index)
 
 namespace ForwardSim
 
@@ -250,42 +253,48 @@ run, which by determinism is either a prefix of the given run, leaving less to c
 extends past its end, which is where they meet. -/
 theorem catchUp {src tgt : Semantics} (sim : ForwardSim src tgt) (det : tgt.Deterministic) :
     ∀ (steps : Nat) (index : sim.Index) {source : src.State} {target last : tgt.State}
-      {trace : List Event}, sim.Match index source target → src.Safe source →
-      tgt.StarN steps target trace last →
-      ∃ (index' : sim.Index) (source' : src.State) (target' : tgt.State) (rest : List Event),
-        sim.CaughtUp source last trace index' source' target' rest := by
+      {trace : List Event},
+      sim.Match index source target →
+        src.Safe source →
+        tgt.StarN steps target trace last →
+        ∃ (index' : sim.Index) (source' : src.State) (target' : tgt.State) (rest : List Event),
+          sim.CaughtUp source last trace index' source' target' rest := by
   intro steps
   induction steps using Nat.strongRecOn with
   | ind steps ihSteps =>
-  intro index
-  induction index using sim.wf.induction with
-  | _ index ihIndex =>
-  intro source target last trace matched safe run
-  rcases safe 0 [] source (StarN.refl _) with halted | ⟨events, next, step⟩
-  · -- a halted source matches a halted target, which has not moved
-    obtain ⟨-, rfl, rfl⟩ := run.of_halted det (sim.halted matched halted)
-    exact ⟨index, source, target, [], ⟨⟨0, StarN.refl _⟩, ⟨0, StarN.refl _⟩, matched⟩⟩
-  · obtain ⟨index₁, answer, target₁, answerRun, matched₁, decreases⟩ := sim.step matched step
-    by_cases within : answer ≤ steps
-    · -- the answer is a prefix of the given run: catch up from the new matched pair
-      obtain ⟨remaining, remainingRun, traceEq⟩ := StarN.prefix det answerRun run within
-      have recurse :
-          ∃ (index' : sim.Index) (source' : src.State) (target' : tgt.State)
-            (rest : List Event), sim.CaughtUp next last remaining index' source' target' rest := by
-        by_cases zero : answer = 0
-        · subst zero
-          exact ihIndex index₁ (decreases.resolve_left (by omega)) matched₁ (safe.step step)
-            remainingRun
-        · exact ihSteps (steps - answer) (by omega) index₁ matched₁ (safe.step step) remainingRun
-      obtain ⟨index', source', target', rest, caught⟩ := recurse
-      obtain ⟨sourceSteps, sourceRun⟩ := caught.sourceRun
-      refine ⟨index', source', target', rest, ⟨⟨sourceSteps + 1, ?_⟩, caught.targetRun,
-        caught.matched⟩⟩
-      simpa [traceEq] using StarN.step step sourceRun
-    · -- the answer runs past the end of the given run, and there they meet
-      obtain ⟨rest, restRun, eventsEq⟩ := StarN.prefix det run answerRun (by omega)
-      exact ⟨index₁, next, target₁, rest,
-        ⟨⟨1, by simpa [eventsEq] using StarN.single step⟩, ⟨_, restRun⟩, matched₁⟩⟩
+    intro index
+    induction index using sim.wf.induction with
+    | _ index ihIndex =>
+      intro source target last trace matched safe run
+      rcases safe 0 [] source (StarN.refl _) with halted | ⟨events, next, step⟩
+      · -- a halted source matches a halted target, which has not moved
+        obtain ⟨-, rfl, rfl⟩ := run.of_halted det (sim.halted matched halted)
+        exact ⟨index, source, target, [], ⟨⟨0, StarN.refl _⟩, ⟨0, StarN.refl _⟩, matched⟩⟩
+      · obtain ⟨index₁, answer, target₁, answerRun, matched₁, decreases⟩ := sim.step matched step
+        by_cases within : answer ≤ steps
+        · -- the answer is a prefix of the given run: catch up from the new matched pair
+          obtain ⟨remaining, remainingRun, traceEq⟩ := StarN.prefix det answerRun run within
+          have recurse :
+            ∃ (index' : sim.Index) (source' : src.State) (target' : tgt.State) (rest : List Event),
+              sim.CaughtUp next last remaining index' source' target' rest := by
+            by_cases zero : answer = 0
+            · subst zero
+              exact
+                ihIndex index₁ (decreases.resolve_left (by omega)) matched₁ (safe.step step)
+                  remainingRun
+            · exact
+                ihSteps (steps - answer) (by omega) index₁ matched₁ (safe.step step) remainingRun
+          obtain ⟨index', source', target', rest, caught⟩ := recurse
+          obtain ⟨sourceSteps, sourceRun⟩ := caught.sourceRun
+          refine
+            ⟨index', source', target', rest,
+              ⟨⟨sourceSteps + 1, ?_⟩, caught.targetRun, caught.matched⟩⟩
+          simpa [traceEq] using StarN.step step sourceRun
+        · -- the answer runs past the end of the given run, and there they meet
+          obtain ⟨rest, restRun, eventsEq⟩ := StarN.prefix det run answerRun (by omega)
+          exact
+            ⟨index₁, next, target₁, rest,
+              ⟨⟨1, by simpa [eventsEq] using StarN.single step⟩, ⟨_, restRun⟩, matched₁⟩⟩
 
 /-- A deterministic target matched with a source that never gets stuck never gets stuck
 either. Each state the target reaches is followed by a matched state, and a target state that
@@ -305,8 +314,8 @@ theorem safe {src tgt : Semantics} (sim : ForwardSim src tgt) (det : tgt.Determi
 /-- A deterministic target matched with a source that never gets stuck has exactly the source's
 prefixes of traces. Every source trace is a target trace by `ForwardSim.traces_forward`, and
 every target trace is a prefix of a source trace by `ForwardSim.catchUp`. -/
-theorem prefixTraces_iff {src tgt : Semantics} (sim : ForwardSim src tgt)
-    (det : tgt.Deterministic) {index : sim.Index} {source : src.State} {target : tgt.State}
+theorem prefixTraces_iff {src tgt : Semantics} (sim : ForwardSim src tgt) (det : tgt.Deterministic)
+    {index : sim.Index} {source : src.State} {target : tgt.State}
     (matched : sim.Match index source target) (safe : src.Safe source) (trace : List Event) :
     src.PrefixTraces source trace ↔ tgt.PrefixTraces target trace := by
   constructor
@@ -315,8 +324,9 @@ theorem prefixTraces_iff {src tgt : Semantics} (sim : ForwardSim src tgt)
     exact ⟨longer, isPrefix, target', targetReaches⟩
   · rintro ⟨longer, isPrefix, last, steps, run⟩
     obtain ⟨_, source', _, rest, caught⟩ := sim.catchUp det steps index matched safe run
-    exact ⟨longer ++ rest, List.IsPrefix.trans isPrefix (List.prefix_append _ _), source',
-      caught.sourceRun⟩
+    exact
+      ⟨longer ++ rest, List.IsPrefix.trans isPrefix (List.prefix_append _ _), source',
+        caught.sourceRun⟩
 
 /-- A run of the target from `target` answers a run of the source to `next` from a state matched
 with `target`, which is what `ForwardSim.starMatch` gives for each run of the middle semantics in
@@ -331,8 +341,8 @@ structure RunAnswer {src tgt : Semantics} (sim : ForwardSim src tgt) (index : si
   /-- the ends match -/
   matched : sim.Match index' next target'
   /-- the source run was empty, the target ran, or the index decreased -/
-  decreases : (sourceSteps = 0 ∧ index' = index) ∨ 0 < steps ∨
-    Relation.TransGen sim.order index' index
+  decreases :
+    (sourceSteps = 0 ∧ index' = index) ∨ 0 < steps ∨ Relation.TransGen sim.order index' index
 
 /-- A step answered by `first` target steps or a decrease of the index to `middle`, followed by a
 run answered as `RunAnswer` says, is answered by `first + rest` steps or a decrease of the index
@@ -342,7 +352,8 @@ theorem decreases_cons {Index : Type} {order : Index → Index → Prop} {first 
     (tail : (sourceSteps = 0 ∧ last = middle) ∨ 0 < rest ∨ Relation.TransGen order last middle) :
     0 < first + rest ∨ Relation.TransGen order last start := by
   rcases tail with ⟨-, rfl⟩ | positive | smaller₂ <;> rcases head with positive₁ | smaller₁
-  all_goals first
+  all_goals
+    first
     | exact Or.inl (by omega)
     | exact Or.inr (.single smaller₁)
     | exact Or.inr (.tail smaller₂ smaller₁)
@@ -353,8 +364,8 @@ target run that takes a step or decreases the composed index. -/
 theorem decreases_comp {Index₁ Index₂ : Type} {order₁ : Index₁ → Index₁ → Prop}
     {order₂ : Index₂ → Index₂ → Prop} {middleSteps steps : Nat} {index₁ index₁' : Index₁}
     {index₂ index₂' : Index₂} (head : 0 < middleSteps ∨ order₁ index₁' index₁)
-    (tail : (middleSteps = 0 ∧ index₂' = index₂) ∨ 0 < steps ∨
-      Relation.TransGen order₂ index₂' index₂) :
+    (tail :
+      (middleSteps = 0 ∧ index₂' = index₂) ∨ 0 < steps ∨ Relation.TransGen order₂ index₂' index₂) :
     0 < steps ∨ Prod.Lex (Relation.TransGen order₂) order₁ (index₂', index₁') (index₂, index₁) := by
   rcases tail with ⟨noMiddle, rfl⟩ | positive | smaller₂
   · rcases head with positive₁ | smaller₁
@@ -371,7 +382,8 @@ theorem starMatch {src tgt : Semantics} (sim : ForwardSim src tgt) {sourceSteps 
       sim.RunAnswer index sourceSteps next target trace index' steps target' := by
   induction run generalizing index target with
   | refl => exact ⟨index, 0, target, ⟨StarN.refl _, matched, Or.inl ⟨rfl, rfl⟩⟩⟩
-  | step head _ ih =>
+  | step head _
+    ih =>
     obtain ⟨index₁, steps₁, target₁, run₁, matched₁, decreases₁⟩ := sim.step matched head
     obtain ⟨index₂, steps₂, target₂, answer⟩ := ih matched₁
     refine ⟨index₂, steps₁ + steps₂, target₂, ⟨StarN.trans run₁ answer.run, answer.matched, ?_⟩⟩
@@ -383,7 +395,8 @@ simulation of `first` by `last`. A pair is matched when some middle state matche
 index is the pair of indices, ordered first by the second simulation's index, because a step of
 the middle may let the last semantics stutter, and then by the first's. -/
 def comp {first middle last : Semantics} (sim₁ : ForwardSim first middle)
-    (sim₂ : ForwardSim middle last) : ForwardSim first last where
+    (sim₂ : ForwardSim middle last) : ForwardSim first last
+    where
   Index := sim₂.Index × sim₁.Index
   order := Prod.Lex (Relation.TransGen sim₂.order) sim₁.order
   wf := (Prod.lex ⟨_, sim₂.wf.transGen⟩ ⟨_, sim₁.wf⟩).wf
@@ -396,7 +409,8 @@ def comp {first middle last : Semantics} (sim₁ : ForwardSim first middle)
     obtain ⟨index₁', middleSteps, between', middleRun, matched₁', decreases₁⟩ :=
       sim₁.step matched₁ step
     obtain ⟨index₂', steps, target', answer⟩ := sim₂.starMatch matched₂ middleRun
-    refine ⟨(index₂', index₁'), steps, target', answer.run, ⟨between', matched₁', answer.matched⟩, ?_⟩
+    refine
+      ⟨(index₂', index₁'), steps, target', answer.run, ⟨between', matched₁', answer.matched⟩, ?_⟩
     exact decreases_comp decreases₁ answer.decreases
 
 /-- A simulation is bounded by a cost on source states when it answers each source step from a
@@ -404,10 +418,11 @@ state `source` with at most `cost source` target steps. This is proof-only evide
 form of the simulation's `step`. -/
 def BoundedBy {src tgt : Semantics} (sim : ForwardSim src tgt) (cost : src.State → Nat) : Prop :=
   ∀ {index : sim.Index} {source next : src.State} {target : tgt.State} {events : List Event},
-    sim.Match index source target → src.Step source events next →
+    sim.Match index source target →
+      src.Step source events next →
       ∃ (index' : sim.Index) (steps : Nat) (target' : tgt.State),
-        tgt.StarN steps target events target' ∧ sim.Match index' next target' ∧
-          (0 < steps ∨ sim.order index' index) ∧ steps ≤ cost source
+        tgt.StarN steps target events target' ∧
+          sim.Match index' next target' ∧ (0 < steps ∨ sim.order index' index) ∧ steps ≤ cost source
 
 /-- `CostRun sem cost s trace s' total` says that `sem` runs from `s` to `s'` emitting `trace`,
 and the costs of the states it steps from add up to `total`. -/
@@ -416,22 +431,25 @@ inductive CostRun (sem : Semantics) (cost : sem.State → Nat) :
   /-- no step, which costs nothing -/
   | refl (state : sem.State) : CostRun sem cost state [] state 0
   /-- one step, which costs the cost of the state it leaves, then a run -/
-  | step {state next last : sem.State} {events trace : List Event} {total : Nat} :
-      sem.Step state events next → CostRun sem cost next trace last total →
+  |
+  step {state next last : sem.State} {events trace : List Event} {total : Nat} :
+    sem.Step state events next →
+      CostRun sem cost next trace last total →
       CostRun sem cost state (events ++ trace) last (cost state + total)
 
 /-- A source run of total cost `total` is answered by a target run of at most `total` steps
 that ends matched, when the simulation is bounded by the cost. This carries a per-step bound
 computed from the source to the target. -/
-theorem BoundedBy.costRun {src tgt : Semantics} {sim : ForwardSim src tgt}
-    {cost : src.State → Nat} (bounded : sim.BoundedBy cost) {index : sim.Index}
-    {source last : src.State} {target : tgt.State} {trace : List Event} {total : Nat}
+theorem BoundedBy.costRun {src tgt : Semantics} {sim : ForwardSim src tgt} {cost : src.State → Nat}
+    (bounded : sim.BoundedBy cost) {index : sim.Index} {source last : src.State}
+    {target : tgt.State} {trace : List Event} {total : Nat}
     (matched : sim.Match index source target) (run : CostRun src cost source trace last total) :
     ∃ (index' : sim.Index) (steps : Nat) (target' : tgt.State),
       tgt.StarN steps target trace target' ∧ sim.Match index' last target' ∧ steps ≤ total := by
   induction run generalizing index target with
   | refl => exact ⟨index, 0, target, StarN.refl _, matched, Nat.zero_le _⟩
-  | step head _ ih =>
+  | step head _
+    ih =>
     obtain ⟨index₁, steps₁, target₁, run₁, matched₁, -, bound₁⟩ := bounded matched head
     obtain ⟨index₂, steps₂, target₂, run₂, matched₂, bound₂⟩ := ih matched₁
     exact ⟨index₂, steps₁ + steps₂, target₂, StarN.trans run₁ run₂, matched₂, by omega⟩
@@ -448,12 +466,12 @@ theorem BoundedBy.starMatch {src tgt : Semantics} {sim : ForwardSim src tgt} {bo
         steps ≤ sourceSteps * bound := by
   induction run generalizing index target with
   | refl => exact ⟨index, 0, target, ⟨StarN.refl _, matched, Or.inl ⟨rfl, rfl⟩⟩, Nat.zero_le _⟩
-  | @step sourceSteps _ _ _ _ _ head _ ih =>
+  | @step sourceSteps _ _ _ _ _ head _
+    ih =>
     obtain ⟨index₁, steps₁, target₁, run₁, matched₁, decreases₁, bound₁⟩ := bounded matched head
     obtain ⟨index₂, steps₂, target₂, answer, bound₂⟩ := ih matched₁
     dsimp only at bound₁
-    refine ⟨index₂, steps₁ + steps₂, target₂,
-      ⟨StarN.trans run₁ answer.run, answer.matched, ?_⟩, ?_⟩
+    refine ⟨index₂, steps₁ + steps₂, target₂, ⟨StarN.trans run₁ answer.run, answer.matched, ?_⟩, ?_⟩
     · exact Or.inr (decreases_cons decreases₁ answer.decreases)
     · rw [Nat.succ_mul]
       omega
@@ -469,61 +487,67 @@ theorem BoundedBy.comp {first middle last : Semantics} {sim₁ : ForwardSim firs
   obtain ⟨index₁', middleSteps, between', middleRun, matched₁', decreases₁, bound₁⟩ :=
     bounded₁ matched₁ step
   obtain ⟨index₂', steps, target', answer, bound₂⟩ := bounded₂.starMatch matched₂ middleRun
-  refine ⟨(index₂', index₁'), steps, target', answer.run, ⟨between', matched₁', answer.matched⟩,
-    ?_, Nat.le_trans bound₂ (Nat.mul_le_mul_right _ bound₁)⟩
+  refine
+    ⟨(index₂', index₁'), steps, target', answer.run, ⟨between', matched₁', answer.matched⟩, ?_,
+      Nat.le_trans bound₂ (Nat.mul_le_mul_right _ bound₁)⟩
   exact decreases_comp decreases₁ answer.decreases
 
 /-- Every state a run of at most `steps` steps from `first` passes through, both ends included,
 satisfies `holds`. For a deterministic semantics these are the states of its one run. -/
 def _root_.Millipede.Sim.Semantics.AllAlong (sem : Semantics) (holds : sem.State → Prop)
     (first : sem.State) (steps : Nat) : Prop :=
-  ∀ (k : Nat) (trace : List Event) (state : sem.State), k ≤ steps →
-    sem.StarN k first trace state → holds state
+  ∀ (k : Nat) (trace : List Event) (state : sem.State),
+    k ≤ steps → sem.StarN k first trace state → holds state
 
 /-- A simulation keeps a property of target states along its answers when it answers each source
 step from a matched pair with a run all of whose states satisfy it. This is proof-only evidence:
 a stronger form of the simulation's `step`. -/
-def KeepsAlong {src tgt : Semantics} (sim : ForwardSim src tgt) (holds : tgt.State → Prop) :
-    Prop :=
+def KeepsAlong {src tgt : Semantics} (sim : ForwardSim src tgt) (holds : tgt.State → Prop) : Prop :=
   ∀ {index : sim.Index} {source next : src.State} {target : tgt.State} {events : List Event},
-    sim.Match index source target → src.Step source events next →
+    sim.Match index source target →
+      src.Step source events next →
       ∃ (index' : sim.Index) (steps : Nat) (target' : tgt.State),
-        tgt.StarN steps target events target' ∧ sim.Match index' next target' ∧
+        tgt.StarN steps target events target' ∧
+          sim.Match index' next target' ∧
           (0 < steps ∨ sim.order index' index) ∧ tgt.AllAlong holds target steps
 
 /-- A property that holds at every matched target state and along every answer holds at every
 state a deterministic target reaches from a matched pair whose source never gets stuck. The
 proof follows `ForwardSim.catchUp`: a state within the first answer is on that answer, and a state
 beyond it is reached from the next matched pair. -/
-theorem KeepsAlong.holds {src tgt : Semantics} {sim : ForwardSim src tgt}
-    {holds : tgt.State → Prop} (keeps : sim.KeepsAlong holds) (det : tgt.Deterministic)
-    (atMatched : ∀ {index : sim.Index} {source : src.State} {target : tgt.State},
-      sim.Match index source target → holds target) :
+theorem KeepsAlong.holds {src tgt : Semantics} {sim : ForwardSim src tgt} {holds : tgt.State → Prop}
+    (keeps : sim.KeepsAlong holds) (det : tgt.Deterministic)
+    (atMatched :
+      ∀ {index : sim.Index} {source : src.State} {target : tgt.State},
+        sim.Match index source target → holds target) :
     ∀ (steps : Nat) (index : sim.Index) {source : src.State} {target last : tgt.State}
-      {trace : List Event}, sim.Match index source target → src.Safe source →
-      tgt.StarN steps target trace last → holds last := by
+      {trace : List Event},
+      sim.Match index source target →
+        src.Safe source → tgt.StarN steps target trace last → holds last := by
   intro steps
   induction steps using Nat.strongRecOn with
   | ind steps ihSteps =>
-  intro index
-  induction index using sim.wf.induction with
-  | _ index ihIndex =>
-  intro source target last trace matched safe run
-  rcases safe 0 [] source (StarN.refl _) with halted | ⟨events, next, step⟩
-  · -- a halted source matches a halted target, which has not moved
-    obtain ⟨-, rfl, -⟩ := run.of_halted det (sim.halted matched halted)
-    exact atMatched matched
-  · obtain ⟨index₁, answer, target₁, answerRun, matched₁, decreases, along⟩ := keeps matched step
-    by_cases within : steps ≤ answer
-    · -- the state lies on the answer
-      exact along steps trace last within run
-    · -- the answer is a prefix of the given run: go on from the next matched pair
-      obtain ⟨remaining, remainingRun, -⟩ := StarN.prefix det answerRun run (by omega)
-      by_cases zero : answer = 0
-      · subst zero
-        exact ihIndex index₁ (decreases.resolve_left (by omega)) matched₁ (safe.step step)
-          remainingRun
-      · exact ihSteps (steps - answer) (by omega) index₁ matched₁ (safe.step step) remainingRun
+    intro index
+    induction index using sim.wf.induction with
+    | _ index ihIndex =>
+      intro source target last trace matched safe run
+      rcases safe 0 [] source (StarN.refl _) with halted | ⟨events, next, step⟩
+      · -- a halted source matches a halted target, which has not moved
+        obtain ⟨-, rfl, -⟩ := run.of_halted det (sim.halted matched halted)
+        exact atMatched matched
+      · obtain ⟨index₁, answer, target₁, answerRun, matched₁, decreases, along⟩ :=
+          keeps matched step
+        by_cases within : steps ≤ answer
+        · -- the state lies on the answer
+          exact along steps trace last within run
+        · -- the answer is a prefix of the given run: go on from the next matched pair
+          obtain ⟨remaining, remainingRun, -⟩ := StarN.prefix det answerRun run (by omega)
+          by_cases zero : answer = 0
+          · subst zero
+            exact
+              ihIndex index₁ (decreases.resolve_left (by omega)) matched₁ (safe.step step)
+                remainingRun
+          · exact ihSteps (steps - answer) (by omega) index₁ matched₁ (safe.step step) remainingRun
 
 end ForwardSim
 

@@ -48,7 +48,8 @@ def declaredEffects (clause? : Option (TSyntax ``mpEffects)) : Option (List Name
     | _ => []
 
 /-- The constant `Cap.narrow`, which a call names in the checked body before the erasure. -/
-def narrowName : Name := ``Millipede.Cap.narrow
+def narrowName : Name :=
+  ``Millipede.Cap.narrow
 
 /-- Whether `ty` is a capability token type `Cap c`. -/
 def MTy.isCap : MTy → Bool
@@ -72,9 +73,11 @@ partial def MTy.mentionsCap : MTy → Bool
 /-- The class of the token type `Cap c` or `&Cap c`, from its index. -/
 def capClass (ty : MTy) : MetaM Name := do
   match ty with
-  | .struct { indices := [.lit (.strVal cls)], .. } _ | .ref _ (.struct { indices := [.lit (.strVal cls)], .. } _) =>
+  | .struct { indices := [.lit (.strVal cls)], .. } _ |
+    .ref _ (.struct { indices := [.lit (.strVal cls)], .. } _) =>
     return cls.toName
-  | _ => throwError "the class of the capability {ty.display} is not a string known before the program runs"
+  | _ =>
+    throwError "the class of the capability {ty.display} is not a string known before the program runs"
 
 /-- The message for a token where none may be. -/
 def capPlacement : MessageData :=
@@ -85,12 +88,17 @@ def capPlacement : MessageData :=
 borrows, whose class covers the class of the token the context expects. -/
 def capNarrow (stx : Syntax) (arg : Ex) (expected : Option MTy) : MetaM Ex := do
   let some target := expected.filter MTy.isCap
-    | throwErrorAt stx "the class of the capability that `Cap.narrow` derives must be known from its \
+    |
+    throwErrorAt stx "the class of the capability that `Cap.narrow` derives must be known from its \
         context"
-  let place ← match arg with
-    | .read p => pure p
-    | .var id name ty => pure (Pl.var id name ty)
-    | _ => throwErrorAt stx "`Cap.narrow` takes a capability that is a variable or a parameter"
+  let place ←
+    match arg with
+    | .read p =>
+      pure p
+    | .var id name ty =>
+      pure (Pl.var id name ty)
+    | _ =>
+      throwErrorAt stx "`Cap.narrow` takes a capability that is a variable or a parameter"
   unless place.ty.isCap do
     throwErrorAt stx "`Cap.narrow` takes a capability, but this has type {place.ty.display}"
   let (held, wanted) := (← capClass place.ty, ← capClass target)
@@ -109,7 +117,8 @@ def capArgOk : Ex → Bool
   | _ => false
 
 /-- The erasure's state: the gated externs the body calls, each with its classes. -/
-abbrev EraseM := StateT (List (Name × List Name)) MetaM
+abbrev EraseM :=
+  StateT (List (Name × List Name)) MetaM
 
 /-- Refuse a token that the erasure meets where the body could still read it. -/
 def capLeak {α : Type} : EraseM α :=

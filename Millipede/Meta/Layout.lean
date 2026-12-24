@@ -45,7 +45,8 @@ syntax bitfieldField := ident " : " num
 
 /-- `mp bitfield T : C where f : w …` declares a word of type `C`, `UInt8` or `UInt64`, split into
 fields from the most significant bit down. -/
-syntax (name := mpBitfield) (docComment)? "mp " "bitfield " ident " : " ident " where" (ppLine bitfieldField)+ :
+syntax (name :=
+  mpBitfield) (docComment)? "mp " "bitfield " ident " : " ident " where" (ppLine bitfieldField)+ :
   command
 
 /-- One field of a bitfield, placed in its word. This is data. -/
@@ -59,7 +60,8 @@ structure BitField where
 
 /-- The fields `fields`, each a name and a width, placed from bit `size` down, refused unless they
 cover the `size` bits of the word exactly and their names differ. -/
-def placeFields (ref : Syntax) (size : Nat) (fields : List (Name × Nat)) : CommandElabM (List BitField) := do
+def placeFields (ref : Syntax) (size : Nat) (fields : List (Name × Nat)) :
+    CommandElabM (List BitField) := do
   let total := fields.foldl (· + ·.2) 0
   unless total == size do
     throwErrorAt ref "the fields cover {total} bits, but the word has {size}; name every bit, \
@@ -68,8 +70,9 @@ def placeFields (ref : Syntax) (size : Nat) (fields : List (Name × Nat)) : Comm
     throwErrorAt ref "the field `{f}` has no bits"
   unless (fields.map (·.1)).eraseDups.length == fields.length do
     throwErrorAt ref "two fields have the same name"
-  let (_, placed) := fields.foldl (init := (size, [])) fun (top, acc) (name, width) =>
-    (top - width, acc ++ [{ name, offset := top - width, width }])
+  let (_, placed) :=
+    fields.foldl (init := (size, [])) fun (top, acc) (name, width) =>
+      (top - width, acc ++ [{ name, offset := top - width, width }])
   return placed
 
 /-- `getF` or `setF` for the field `f`. -/
@@ -78,7 +81,8 @@ def accessorName (verb : String) (field : Name) : Name :=
   .mkSimple (verb ++ s.capitalize)
 
 /-- A numeral. -/
-def numLit (n : Nat) : Term := Syntax.mkNumLit (toString n)
+def numLit (n : Nat) : Term :=
+  Syntax.mkNumLit (toString n)
 
 /-- Declare a bitfield: its structure, the models of its fields, and their getters and setters
 with their proofs. -/
@@ -194,7 +198,8 @@ def flagCtors (enumId : Ident) : CommandElabM (Name × List Name) := do
   let some (.inductInfo ind) := (← getEnv).find? decl
     | throwErrorAt enumId "`{decl}` is not an enum"
   for ctor in ind.ctors do
-    let some (.ctorInfo c) := (← getEnv).find? ctor | throwErrorAt enumId "`{ctor}` is not a constructor"
+    let some (.ctorInfo c) :=
+      (← getEnv).find? ctor | throwErrorAt enumId "`{ctor}` is not a constructor"
     unless c.numFields == 0 && c.numParams == 0 do
       throwErrorAt enumId "the flags of a set are constructors without fields, but `{ctor}` has one"
   unless ind.ctors.length ≤ 64 do
@@ -284,10 +289,15 @@ def elabFlagsDecl (doc? : Option (TSyntax ``Lean.Parser.Command.docComment)) (se
     vcgen [$(name `inter):ident]
     all_goals exact Millipede.Flags.model_inter $a $b))
 
-@[command_elab mpFlags] def elabMpFlags : CommandElab := fun stx => failClosed do
-  requireModule stx "mp flags"
-  let `($[$doc?:docComment]? mp flags $setId:ident : $enumId:ident) := stx | throwUnsupportedSyntax
-  elabFlagsDecl doc? setId enumId
+@[command_elab mpFlags]
+def elabMpFlags : CommandElab := fun stx =>
+  failClosed do
+    requireModule stx "mp flags"
+    let
+      `(
+$[$doc?:docComment]?mp flags $setId:ident : $enumId:ident) :=
+      stx | throwUnsupportedSyntax
+    elabFlagsDecl doc? setId enumId
 
 /-! ## Tables -/
 
@@ -298,10 +308,13 @@ syntax (name := mpTable) (docComment)? "mp " "table " ident " : " term " := " te
 partial def kernelNats (e : Expr) (acc : Array Nat := #[]) : MetaM (Array Nat) := do
   let whnfK (e : Expr) : MetaM Expr := do
     match Kernel.whnf (← getEnv) {} e with
-    | .ok e => pure e
-    | .error _ => throwError "the kernel does not evaluate{indentExpr e}"
+    | .ok e =>
+      pure e
+    | .error _ =>
+      throwError "the kernel does not evaluate{indentExpr e}"
   let e ← whnfK e
-  if e.isAppOfArity ``List.nil 1 then return acc
+  if e.isAppOfArity ``List.nil 1 then
+    return acc
   unless e.isAppOfArity ``List.cons 3 do
     throwError "the entries of a table do not evaluate to a list:{indentExpr e}"
   let head ← whnfK e.appFn!.appArg!
@@ -364,13 +377,21 @@ partial def kernelNats (e : Expr) (acc : Array Nat := #[]) : MetaM (Array Nat) :
       vcgen [$make:ident]
       all_goals exact rfl))
 
-@[command_elab mpBitfield] def elabMpBitfield : CommandElab := fun stx => failClosed do
-  requireModule stx "mp bitfield"
-  let `($[$doc?:docComment]? mp bitfield $typeId:ident : $wordId:ident where $fields*) := stx
-    | throwUnsupportedSyntax
-  let fields ← fields.toList.mapM fun (field : TSyntax ``bitfieldField) => match field with
-    | `(bitfieldField| $f:ident : $w:num) => pure (f.getId, w.getNat)
-    | _ => throwUnsupportedSyntax
-  elabBitfieldDecl stx doc? typeId wordId fields
+@[command_elab mpBitfield]
+def elabMpBitfield : CommandElab := fun stx =>
+  failClosed do
+    requireModule stx "mp bitfield"
+    let
+      `(
+$[$doc?:docComment]?mp bitfield $typeId:ident : $wordId:ident where
+$fields*) :=
+      stx
+      | throwUnsupportedSyntax
+    let fields ←
+      fields.toList.mapM fun (field : TSyntax ``bitfieldField) =>
+          match field with
+          | `(bitfieldField| $f:ident : $w:num) => pure (f.getId, w.getNat)
+          | _ => throwUnsupportedSyntax
+    elabBitfieldDecl stx doc? typeId wordId fields
 
 end Millipede.Meta

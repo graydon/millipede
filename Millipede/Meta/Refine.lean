@@ -28,12 +28,13 @@ namespace Millipede
 namespace Op
 
 /-- Continue with `k` and a proof of `p`, defined when `p` holds. A ghost field's obligation. -/
-@[spec] def ghost {α : Type} (p : Prop) [Decidable p] (k : p → Option α) : Option α :=
+@[spec]
+def ghost {α : Type} (p : Prop) [Decidable p] (k : p → Option α) : Option α :=
   if h : p then k h else throw ()
 
 /-- The value `a` of a refinement type, defined when `a` meets the refinement. -/
-@[reducible, spec] def refine {α : Type} {p : α → Prop} [DecidablePred p] (a : α) :
-    Option (Subtype p) :=
+@[reducible, spec]
+def refine {α : Type} {p : α → Prop} [DecidablePred p] (a : α) : Option (Subtype p) :=
   ghost (p a) fun h => pure ⟨a, h⟩
 
 /-- A construction with a ghost field gives a value exactly when its proposition holds and the
@@ -49,7 +50,9 @@ end Op
 instance {α : Type} [Data α] {p : α → Prop} : Data (Subtype p) :=
   ⟨.struct (Core.TyList.ofList [Data.ty α]) false, fun x => .agg [Data.toVal x.val]⟩
 
-@[simp] theorem Data.toVal_subtype {α : Type} [Data α] {p : α → Prop} (x : Subtype p) :
-    Data.toVal x = .agg [Data.toVal x.val] := (rfl)
+@[simp]
+theorem Data.toVal_subtype {α : Type} [Data α] {p : α → Prop} (x : Subtype p) :
+    Data.toVal x = .agg [Data.toVal x.val] :=
+  (rfl)
 
 end Millipede

@@ -46,6 +46,7 @@ theorem patterns : target.Patterns where
 
 /-- **RISC-V selection is correct**: the patched bytes of a selected and assembled Lin function
 realise its Lin meaning, provided the symbols it calls realise theirs. -/
-theorem select_correct : target.SelectCorrect := Backend.select_correct target laws patterns
+theorem select_correct : target.SelectCorrect :=
+  Backend.select_correct target laws patterns
 
 end Millipede.RV64

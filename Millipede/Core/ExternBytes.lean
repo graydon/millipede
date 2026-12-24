@@ -22,15 +22,18 @@ as `layBytes` says.
 namespace Millipede.Core
 
 /-- The Core value of a byte. -/
-def byteVal (b : UInt8) : Val := .scalar .u8 b.toNat
+def byteVal (b : UInt8) : Val :=
+  .scalar .u8 b.toNat
 
 /-- Two runs of bytes with the same values are the same bytes. -/
-@[simp] theorem map_byteVal_inj {first second : List UInt8} :
+@[simp]
+theorem map_byteVal_inj {first second : List UInt8} :
     first.map byteVal = second.map byteVal ↔ first = second :=
   List.map_inj_right fun _ _ same => UInt8.toNat_inj.mp (Val.scalar.inj same).2
 
 /-- An array of `n` bytes holds a run of bytes exactly when the run has `n` bytes. -/
-@[simp] theorem exists_vector_bytes {n : Nat} {bytes : List UInt8} :
+@[simp]
+theorem exists_vector_bytes {n : Nat} {bytes : List UInt8} :
     (∃ a : Vector UInt8 n, a.toList.map byteVal = bytes.map byteVal) ↔ bytes.length = n := by
   constructor
   · rintro ⟨a, same⟩
@@ -40,9 +43,11 @@ def byteVal (b : UInt8) : Val := .scalar .u8 b.toNat
     exact ⟨⟨bytes.toArray, by simpa using length⟩, by simp⟩
 
 /-- An array of `n` elements holds a list exactly when the list has `n` elements. -/
-@[simp] theorem exists_vector_toList {α : Type} {n : Nat} {l : List α} :
+@[simp]
+theorem exists_vector_toList {α : Type} {n : Nat} {l : List α} :
     (∃ a : Vector α n, a.toList = l) ↔ l.length = n :=
-  ⟨fun ⟨a, same⟩ => same ▸ a.length_toList, fun length => ⟨⟨l.toArray, by simpa using length⟩, by simp⟩⟩
+  ⟨fun ⟨a, same⟩ => same ▸ a.length_toList, fun length =>
+    ⟨⟨l.toArray, by simpa using length⟩, by simp⟩⟩
 
 /-- The bytes an exclusive buffer that held `old` holds after a call whose answer writes `out`:
 the first `old.length` bytes of `out`, then the bytes of `old` past them, as `externFinals` lays
@@ -50,8 +55,8 @@ them. -/
 def layBytes (old out : List UInt8) : List UInt8 :=
   out.take old.length ++ old.drop (out.take old.length).length
 
-@[simp, grind =] theorem layBytes_length (old out : List UInt8) :
-    (layBytes old out).length = old.length := by
+@[simp, grind =]
+theorem layBytes_length (old out : List UInt8) : (layBytes old out).length = old.length := by
   simp only [layBytes, List.length_append, List.length_take, List.length_drop]
   omega
 
@@ -73,8 +78,9 @@ theorem encode_bytes (width : Width) (bytes : List UInt8) :
     (Ty.arr (.scalar .u8) bytes.length).encode width (.agg (bytes.map byteVal)) = some bytes := by
   rw [Ty.encode]
   simp only [List.length_map, ↓reduceIte]
-  rw [List.mapM_map, mapM_eq_some_map (Ty.encode width (Ty.scalar .u8) ∘ byteVal) (fun b => [b])
-    _ (fun b _ => encode_byte width b)]
+  rw [List.mapM_map,
+    mapM_eq_some_map (Ty.encode width (Ty.scalar .u8) ∘ byteVal) (fun b => [b]) _
+      (fun b _ => encode_byte width b)]
   simp only [Option.map_some, Option.some.injEq]
   induction bytes <;> simp_all
 
@@ -100,21 +106,26 @@ theorem decode_bytes (width : Width) (bytes : List UInt8) :
     simp [byteVal, Scalar.size, getElem!_pos, inRange, bytes[i].toNat_lt]
 
 /-- Any run of bytes is the encoding of exactly the array of those bytes. -/
-@[simp] theorem ofBytes_bytes (width : Width) (bytes : List UInt8) :
+@[simp]
+theorem ofBytes_bytes (width : Width) (bytes : List UInt8) :
     (Ty.arr (.scalar .u8) bytes.length).ofBytes? width bytes = some (.agg (bytes.map byteVal)) := by
   simp [Ty.ofBytes?, decode_bytes, encode_bytes]
 
 /-- A byte slice crosses an extern call as its length word and its bytes. -/
-@[simp] theorem externParam_bytes (width : Width) (exclusive : Bool) (bytes : List UInt8) :
+@[simp]
+theorem externParam_bytes (width : Width) (exclusive : Bool) (bytes : List UInt8) :
     externParam width (.slice exclusive (.scalar .u8)) (.agg (bytes.map byteVal)) =
       some ⟨[bytes.length], some (.arr (.scalar .u8) bytes.length), bytes, exclusive⟩ := by
   simp only [externParam, List.length_map, encode_bytes, Option.map_some]
 
-@[simp] theorem externFinals_nil (width : Width) (out : List UInt8) :
-    externFinals width [] out = some ⟨[], out⟩ := rfl
+@[simp]
+theorem externFinals_nil (width : Width) (out : List UInt8) :
+    externFinals width [] out = some ⟨[], out⟩ :=
+  rfl
 
 /-- A parameter that the callee may not write takes none of the answer's bytes. -/
-@[simp] theorem externFinals_shared (width : Width) (words : List Nat) (passes : Option Ty)
+@[simp]
+theorem externFinals_shared (width : Width) (words : List Nat) (passes : Option Ty)
     (bytes out : List UInt8) (params : List ExternParam) :
     externFinals width (⟨words, passes, bytes, false⟩ :: params) out =
       externFinals width params out := by
@@ -122,10 +133,10 @@ theorem decode_bytes (width : Width) (bytes : List UInt8) :
 
 /-- The answer's bytes laid over an exclusive byte slice give it the bytes `layBytes` says, and
 the parameters after it take the answer's bytes past the slice's length. -/
-@[simp] theorem externFinals_bytes (width : Width) (bytes out : List UInt8)
-    (params : List ExternParam) :
-    externFinals width (⟨[bytes.length], some (.arr (.scalar .u8) bytes.length), bytes, true⟩ ::
-      params) out =
+@[simp]
+theorem externFinals_bytes (width : Width) (bytes out : List UInt8) (params : List ExternParam) :
+    externFinals width
+        (⟨[bytes.length], some (.arr (.scalar .u8) bytes.length), bytes, true⟩ :: params) out =
       (externFinals width params (out.drop bytes.length)).map fun later =>
         { later with finals := .agg ((layBytes bytes out).map byteVal) :: later.finals } := by
   have laid := ofBytes_bytes width (layBytes bytes out)

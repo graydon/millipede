@@ -41,17 +41,19 @@ structure FieldKind where
 /-- The fields of the structure `decl` in order, or none when `decl` is not a structure. -/
 def fieldKinds? (decl : Name) : MetaM (Option (List FieldKind)) := do
   let env ← getEnv
-  unless isStructure env decl do return none
+  unless isStructure env decl do
+    return none
   let fields := (getStructureFields env decl).toList
   let ctor := getStructureCtor env decl
   forallTelescope ctor.type fun xs _ => do
-    -- the type's parameters come first, and are indices, not fields
-    let named := fields.zip (xs.toList.drop ctor.numParams)
-    some <$> named.mapM fun (f, x) => do
-      let ty ← inferType x
-      let mentions := named.filterMap fun (g, y) =>
-        if ty.containsFVar y.fvarId! then some g else none
-      return { name := f, ghost := ← isProp ty, mentions }
+      -- the type's parameters come first, and are indices, not fields
+      let named := fields.zip (xs.toList.drop ctor.numParams)
+      some <$>
+          named.mapM fun (f, x) => do
+            let ty ← inferType x
+            let mentions :=
+              named.filterMap fun (g, y) => if ty.containsFVar y.fvarId! then some g else none
+            return { name := f, ghost := ← isProp ty, mentions }
 
 /-- Whether the field `f` of the structure `decl` is ghost data. -/
 def isGhostField (decl f : Name) : MetaM Bool := do
@@ -62,7 +64,8 @@ def isGhostField (decl f : Name) : MetaM Bool := do
 definitions such as an `abbrev`, to a `Subtype` of `α`. -/
 def refinementBase? (c : Name) : MetaM (Option Expr) := do
   let some (.defnInfo info) := (← getEnv).find? c | return none
-  unless info.levelParams.isEmpty do return none
+  unless info.levelParams.isEmpty do
+    return none
   let ty ← whnfR (mkConst c)
   return if ty.isAppOfArity ``Subtype 2 then some ty.appFn!.appArg! else none
 
@@ -70,14 +73,17 @@ def refinementBase? (c : Name) : MetaM (Option Expr) := do
 through a checked constructor. -/
 def hasGhost (decl : Name) : MetaM Bool := do
   match ← fieldKinds? decl with
-  | some kinds => return kinds.any (·.ghost)
-  | none => return (← refinementBase? decl).isSome
+  | some kinds =>
+    return kinds.any (·.ghost)
+  | none =>
+    return (← refinementBase? decl).isSome
 
 /-- The normal form of building a value of the structure or refinement type `decl` from the terms
 of its data fields, when it has ghost data: a call of its checked constructor, which is `none`
 where the proposition fails. -/
 def ghostBuild? (decl : Name) (args : Array Term) : MetaM (Option Term) := do
-  unless ← hasGhost decl do return none
+  unless ← hasGhost decl do
+    return none
   if isStructure (← getEnv) decl then
     return some (← `(($(mkCIdent (decl ++ `mk?)) $args*)))
   let some a := args[0]? | return none
@@ -88,14 +94,20 @@ field mentions `f`: `b` built again from its data fields, so that the propositio
 again. Assigning a field that no proposition mentions keeps the proofs, as `{ b with f := v }`
 does, and gives none here. -/
 def ghostUpdate? (ty : MTy) (f : Name) (b v : Term) : MetaM (Option Term) := do
-  let .struct head fields := (match ty with | .ref _ t => t | t => t) | return none
+  let .struct head fields :=
+    (match ty with
+    | .ref _ t => t
+    | t => t) | return none
   let decl := head.decl
-  let mentioned ← match ← fieldKinds? decl with
-    | some kinds => pure (kinds.any fun k => k.ghost && k.mentions.contains f)
-    | none => pure (← hasGhost decl)
-  unless mentioned do return none
-  let args ← fields.toArray.mapM fun (g, _) =>
-    if g == f then pure v else `(($b).$(mkIdent g):ident)
+  let mentioned ←
+    match ← fieldKinds? decl with
+    | some kinds =>
+      pure (kinds.any fun k => k.ghost && k.mentions.contains f)
+    | none =>
+      pure (← hasGhost decl)
+  unless mentioned do
+    return none
+  let args ← fields.toArray.mapM fun (g, _) => if g == f then pure v else `(($b).$(mkIdent g):ident)
   return (← ghostBuild? decl args).map fun t => ⟨t.raw⟩
 
 /-- The commands that `deriving Data` runs for the ghost data of a structure, and the parts of the

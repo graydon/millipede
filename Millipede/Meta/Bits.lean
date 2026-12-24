@@ -22,7 +22,8 @@ word.
 namespace Millipede
 
 /-- The field of `w` bits at bit `o` of `n`. -/
-def bitsAt (n o w : Nat) : Nat := n / 2 ^ o % 2 ^ w
+def bitsAt (n o w : Nat) : Nat :=
+  n / 2 ^ o % 2 ^ w
 
 /-- Bit `i` of a field is bit `o + i` of the word, below the field's width. -/
 theorem testBit_bitsAt (n o w i : Nat) :
@@ -42,9 +43,8 @@ instance (clear o w size : Nat) : Decidable (ClearMask clear o w size) :=
   inferInstanceAs (Decidable (∀ i, i < size → _))
 
 /-- The setter's field reads back the value it wrote. -/
-theorem bitsAt_setField_same {n clear v o w size : Nat}
-    (hclear : ClearMask clear o w size) (hv : v < 2 ^ w) (hfit : o + w ≤ size) :
-    bitsAt ((n &&& clear) ||| (v <<< o)) o w = v := by
+theorem bitsAt_setField_same {n clear v o w size : Nat} (hclear : ClearMask clear o w size)
+    (hv : v < 2 ^ w) (hfit : o + w ≤ size) : bitsAt ((n &&& clear) ||| (v <<< o)) o w = v := by
   apply Nat.eq_of_testBit_eq
   intro i
   rw [testBit_bitsAt]
@@ -78,26 +78,30 @@ theorem toNat_getField (b o m : UInt64) (w : Nat) (ho : o.toNat < 64) (hm : m.to
 
 /-- A setter's word, as a number: the old word with the field cleared, and the value shifted into
 it, which does not reach past the word. -/
-theorem toNat_setField (b clear v o : UInt64) (w : Nat) (hv : v.toNat < 2 ^ w)
-    (ho : o.toNat < 64) (hfit : o.toNat + w ≤ 64) :
+theorem toNat_setField (b clear v o : UInt64) (w : Nat) (hv : v.toNat < 2 ^ w) (ho : o.toNat < 64)
+    (hfit : o.toNat + w ≤ 64) :
     ((b &&& clear) ||| (v <<< o)).toNat = (b.toNat &&& clear.toNat) ||| (v.toNat <<< o.toNat) := by
   have hlt : v.toNat <<< o.toNat < 2 ^ 64 := by
     rw [Nat.shiftLeft_eq]
-    calc v.toNat * 2 ^ o.toNat < 2 ^ w * 2 ^ o.toNat :=
-          Nat.mul_lt_mul_of_pos_right hv (Nat.two_pow_pos _)
+    calc
+      v.toNat * 2 ^ o.toNat < 2 ^ w * 2 ^ o.toNat :=
+        Nat.mul_lt_mul_of_pos_right hv (Nat.two_pow_pos _)
       _ = 2 ^ (w + o.toNat) := (Nat.pow_add ..).symm
       _ ≤ 2 ^ 64 := Nat.pow_le_pow_right (by omega) (by omega)
-  simp only [UInt64.toNat_or, UInt64.toNat_and, UInt64.toNat_shiftLeft, Nat.mod_eq_of_lt ho, Nat.mod_eq_of_lt hlt]
+  simp only [UInt64.toNat_or, UInt64.toNat_and, UInt64.toNat_shiftLeft, Nat.mod_eq_of_lt ho,
+    Nat.mod_eq_of_lt hlt]
 
 /-- A field is below `2^w`. -/
-theorem bitsAt_lt (n o w : Nat) : bitsAt n o w < 2 ^ w := Nat.mod_lt _ (Nat.two_pow_pos w)
+theorem bitsAt_lt (n o w : Nat) : bitsAt n o w < 2 ^ w :=
+  Nat.mod_lt _ (Nat.two_pow_pos w)
 
 /-- A setter's word stays in a word of `size` bits, so a byte's setter writes a byte. -/
 theorem setField_lt {n clear v o w size : Nat} (hclear : clear < 2 ^ size) (hv : v < 2 ^ w)
     (hfit : o + w ≤ size) : (n &&& clear) ||| (v <<< o) < 2 ^ size := by
   refine Nat.or_lt_two_pow (Nat.and_lt_two_pow n hclear) ?_
   rw [Nat.shiftLeft_eq]
-  calc v * 2 ^ o < 2 ^ w * 2 ^ o := Nat.mul_lt_mul_of_pos_right hv (Nat.two_pow_pos _)
+  calc
+    v * 2 ^ o < 2 ^ w * 2 ^ o := Nat.mul_lt_mul_of_pos_right hv (Nat.two_pow_pos _)
     _ = 2 ^ (w + o) := (Nat.pow_add ..).symm
     _ ≤ 2 ^ size := Nat.pow_le_pow_right (by omega) (by omega)
 
@@ -127,23 +131,24 @@ instance {E : Type} : Data (Flags E) where
   toVal s := Core.Val.agg [Data.toVal s.bits]
 
 /-- The encoding of a flag set, which the proofs of `f.denote_eq` rewrite with. -/
-@[simp] theorem Flags.toVal_eq {E : Type} (s : Flags E) :
-    Data.toVal s = Core.Val.agg [Data.toVal s.bits] := (rfl)
+@[simp]
+theorem Flags.toVal_eq {E : Type} (s : Flags E) : Data.toVal s = Core.Val.agg [Data.toVal s.bits] :=
+  (rfl)
 
 namespace Flags
 
 variable {E : Type} [FlagEnum E]
 
 /-- The set as a predicate: whether it holds `e`, which the contracts of a set's functions state. -/
-def model (s : Flags E) (e : E) : Bool := s.bits.toNat.testBit (FlagEnum.idx e)
+def model (s : Flags E) (e : E) : Bool :=
+  s.bits.toNat.testBit (FlagEnum.idx e)
 
 /-- The bit of `e` is bit `i` exactly when `e` has index `i`. -/
 theorem idx_eq_iff (e y : E) : FlagEnum.idx e = FlagEnum.idx y ↔ y = e :=
   ⟨fun h => (FlagEnum.idx_inj _ _ h).symm, fun h => h ▸ rfl⟩
 
 /-- The empty set, `⟨0⟩`, holds nothing. -/
-theorem model_zero (y : E) : model (⟨0⟩ : Flags E) y = false := by
-  simp [model]
+theorem model_zero (y : E) : model (⟨0⟩ : Flags E) y = false := by simp [model]
 
 /-- The set of the bit of `e` holds `e` alone. -/
 theorem model_single [DecidableEq E] (e : E) (m : UInt64) (hm : m.toNat = 2 ^ FlagEnum.idx e)
@@ -151,8 +156,9 @@ theorem model_single [DecidableEq E] (e : E) (m : UInt64) (hm : m.toNat = 2 ^ Fl
   simp [model, hm, Nat.testBit_two_pow, idx_eq_iff]
 
 /-- Setting the bit of `e` adds `e`. -/
-theorem model_insert [DecidableEq E] (s : Flags E) (e : E) (m : UInt64) (hm : m.toNat = 2 ^ FlagEnum.idx e)
-    (y : E) : model (⟨s.bits ||| m⟩ : Flags E) y = (s.model y || decide (y = e)) := by
+theorem model_insert [DecidableEq E] (s : Flags E) (e : E) (m : UInt64)
+    (hm : m.toNat = 2 ^ FlagEnum.idx e) (y : E) :
+    model (⟨s.bits ||| m⟩ : Flags E) y = (s.model y || decide (y = e)) := by
   simp [model, hm, Nat.testBit_two_pow, idx_eq_iff]
 
 /-- Clearing the bit of `e` removes `e`. -/
@@ -165,14 +171,18 @@ theorem model_erase [DecidableEq E] (s : Flags E) (e : E) (m : UInt64)
 theorem contains_eq (s : Flags E) (e : E) (m : UInt64) (hm : m.toNat = 2 ^ FlagEnum.idx e) :
     (s.bits &&& m != 0) = s.model e := by
   -- the word and the mask share at most the bit of `e`, which is set exactly when `e` is held
-  have hbits : ∀ i, (s.bits &&& m).toNat.testBit i =
-      (decide (i = FlagEnum.idx e) && s.bits.toNat.testBit (FlagEnum.idx e)) := by
+  have hbits :
+    ∀ i,
+      (s.bits &&& m).toNat.testBit i =
+        (decide (i = FlagEnum.idx e) && s.bits.toNat.testBit (FlagEnum.idx e)) := by
     intro i
     by_cases hi : i = FlagEnum.idx e <;> simp [hm, hi, eq_comm]
   unfold model
   cases hbit : s.bits.toNat.testBit (FlagEnum.idx e)
-  · have hzero : s.bits &&& m = 0 := UInt64.toNat_inj.mp
-      (Nat.eq_of_testBit_eq fun i => by rw [hbits]; simp [hbit])
+  · have hzero : s.bits &&& m = 0 :=
+      UInt64.toNat_inj.mp
+        (Nat.eq_of_testBit_eq fun i => by
+          rw [hbits]; simp [hbit])
     simp [hzero]
   · have hne : s.bits &&& m ≠ 0 := fun h => by
       have := hbits (FlagEnum.idx e)
@@ -181,13 +191,11 @@ theorem contains_eq (s : Flags E) (e : E) (m : UInt64) (hm : m.toNat = 2 ^ FlagE
 
 /-- The union holds what either set holds. -/
 theorem model_union (a b : Flags E) (y : E) :
-    model (⟨a.bits ||| b.bits⟩ : Flags E) y = (a.model y || b.model y) := by
-  simp [model]
+    model (⟨a.bits ||| b.bits⟩ : Flags E) y = (a.model y || b.model y) := by simp [model]
 
 /-- The intersection holds what both sets hold. -/
 theorem model_inter (a b : Flags E) (y : E) :
-    model (⟨a.bits &&& b.bits⟩ : Flags E) y = (a.model y && b.model y) := by
-  simp [model]
+    model (⟨a.bits &&& b.bits⟩ : Flags E) y = (a.model y && b.model y) := by simp [model]
 
 end Flags
 
@@ -199,8 +207,8 @@ def Arr.ofFn {α : Type} {n : Nat} (f : Nat → α) : Arr α n :=
   ⟨((List.range n).map f).toArray, by simp⟩
 
 /-- Element `i` of `Arr.ofFn f` is `f i`. -/
-@[simp] theorem Arr.getElem_ofFn {α : Type} {n : Nat} (f : Nat → α) (i : Nat) (h : i < n) :
-    (Arr.ofFn f : Arr α n)[i] = f i := by
-  simp [Arr.ofFn]
+@[simp]
+theorem Arr.getElem_ofFn {α : Type} {n : Nat} (f : Nat → α) (i : Nat) (h : i < n) :
+    (Arr.ofFn f : Arr α n)[i] = f i := by simp [Arr.ofFn]
 
 end Millipede

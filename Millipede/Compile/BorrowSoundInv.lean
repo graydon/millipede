@@ -120,12 +120,23 @@ def refPair : TyList → Bool → Option (Ty × Ty)
 of exclusive references to values without references holds one or two references, and a value
 of any other type holds none, because the checks give no variable such a type. -/
 def shapeOk : Ty → Val → Bool
-  | .ref _ t, v => !Lower.Ty.holdsRef t && (match v with | .ref _ => true | _ => false)
-  | .slice _ t, v => !Lower.Ty.holdsRef t && (match v with | .slice .. => true | _ => false)
+  | .ref _ t, v =>
+    !Lower.Ty.holdsRef t &&
+      (match v with
+      | .ref _ => true
+      | _ => false)
+  | .slice _ t, v =>
+    !Lower.Ty.holdsRef t &&
+      (match v with
+      | .slice .. => true
+      | _ => false)
   | .struct fields linear, v =>
     match refPair fields linear with
-    | some (a, b) => !Lower.Ty.holdsRef a && !Lower.Ty.holdsRef b &&
-        (match v with | .agg [.ref _, .ref _] => true | _ => false)
+    | some (a, b) =>
+      !Lower.Ty.holdsRef a && !Lower.Ty.holdsRef b &&
+        (match v with
+        | .agg [.ref _, .ref _] => true
+        | _ => false)
     | none => !Lower.Ty.holdsRef (.struct fields linear) && refFree v
   | t@.unit, v | t@(.scalar _), v | t@(.arr ..), v | t@(.enum ..), v | t@(.slots ..), v =>
     !Lower.Ty.holdsRef t && refFree v
@@ -156,7 +167,8 @@ def reachesVia (via : Held) (steps : List Step) (path : Path) : Bool :=
     match afterSlot via.sel steps, via.span.run, path.sel.drop base.sel.length with
     | some [], _, _ => true
     | some (.deref :: rest), none, sel => stepsMatch rest sel
-    | some (.index a :: rest), some (start, _), j :: sel => indexMay a start j && stepsMatch rest sel
+    | some (.index a :: rest), some (start, _), j :: sel =>
+      indexMay a start j && stepsMatch rest sel
     | _, _, _ => false
 
 /-! ## The checker's state at a term -/
@@ -176,7 +188,9 @@ namespace Ghost
 
 /-- The context the borrow checker sees at the term, without the callable functions and the
 loop flag, which only the type check reads, as `Borrow.fn` starts it. -/
-def borrowCtx (g : Ghost) : Check.Ctx := { g.ctx with inLoop := false, callable := [] }
+def borrowCtx (g : Ghost) : Check.Ctx :=
+  { g.ctx with
+    inLoop := false, callable := [] }
 
 /-- The type of the variable at level `h`. -/
 def varTy (g : Ghost) (h : Nat) : Option Ty :=
@@ -210,8 +224,7 @@ reference `x` through the reference `x'` of `h'`, exclusive when `x` is exclusiv
 is shared. -/
 def linked (g : Ghost) (h h' : Nat) (x x' : Held) : Bool :=
   g.loans.any fun loan =>
-    loan.holder == h && loan.target.root == h' &&
-      reachesVia x' loan.target.path x.span.path &&
+    loan.holder == h && loan.target.root == h' && reachesVia x' loan.target.path x.span.path &&
       (loan.target.exclusive || !g.exclusiveAt h x) &&
       (loan.target.exclusive || g.exclusiveAt h' x')
 
@@ -221,20 +234,22 @@ def pairOk (g : Ghost) (live : List Nat) (a b : Nat × Held) : Bool :=
   let (h, x) := a
   let (h', x') := b
   !(h != h' && live.contains h && live.contains h' && x.span.touches x'.span &&
-      (g.exclusiveAt h x || g.exclusiveAt h' x')) ||
-    g.linked h h' x x' || g.linked h' h x' x
+        (g.exclusiveAt h x || g.exclusiveAt h' x')) ||
+    g.linked h h' x x' ||
+    g.linked h' h x' x
 
 /-- The invariant that ties the checker's state to a state of the run, given the live levels. -/
 def inv (g : Ghost) (live : List Nat) (st : State) : Bool :=
-  st.cells.length == g.base + g.ctx.vars.length &&
-    pointsDown st &&
+  st.cells.length == g.base + g.ctx.vars.length && pointsDown st &&
     (List.range g.base).all (fun lvl => (st.cellAt lvl).all refFree) &&
-    st.cells.all (fun v =>
-      heldApart (held v) && (held v).all fun x => (st.cellAt x.span.path.root).all refFree) &&
-    (List.range g.ctx.vars.length).all (fun h =>
-      match g.varTy h, st.cellAt (g.base + h) with
-      | some ty, some v => shapeOk ty v
-      | _, _ => true) &&
+    st.cells.all
+      (fun v =>
+        heldApart (held v) && (held v).all fun x => (st.cellAt x.span.path.root).all refFree) &&
+    (List.range g.ctx.vars.length).all
+      (fun h =>
+        match g.varTy h, st.cellAt (g.base + h) with
+        | some ty, some v => shapeOk ty v
+        | _, _ => true) &&
     g.loans.all (fun l => l.holder < g.ctx.vars.length && l.target.root ≤ l.holder) &&
     (g.heldAt st).all (fun a => g.covered a.1 a.2) &&
     let all := g.heldAt st
@@ -249,8 +264,9 @@ structure Inv (g : Ghost) (live : List Nat) (st : State) : Prop where
   /-- the target cells hold no reference -/
   targets : ∀ lvl, lvl < g.base → (st.cellAt lvl).all refFree = true
   /-- the references of one cell are apart, and each points at a cell without references -/
-  cells : ∀ v ∈ st.cells, heldApart (held v) = true ∧
-    ∀ x ∈ held v, (st.cellAt x.span.path.root).all refFree = true
+  cells :
+    ∀ v ∈ st.cells,
+      heldApart (held v) = true ∧ ∀ x ∈ held v, (st.cellAt x.span.path.root).all refFree = true
   /-- each variable's cell has the shape of its type -/
   shapes : ∀ h ty v, g.varTy h = some ty → st.cellAt (g.base + h) = some v → shapeOk ty v = true
   /-- every loan's holder is in scope, and its place's root is no younger than the holder -/
@@ -266,12 +282,16 @@ theorem varTy_lt {g : Ghost} {h : Nat} {ty : Ty} (hty : g.varTy h = some ty) :
 
 theorem inv_iff {g : Ghost} {live : List Nat} {st : State} :
     g.inv live st = true ↔ g.Inv live st := by
-  simp only [inv, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range,
-    decide_eq_true_eq, and_assoc]
-  refine ⟨fun ⟨a, b, c, d, e, f, i, j⟩ => ⟨a, b, c, d, fun h ty v hty hv => ?_, f, i, j⟩,
-    fun h => ⟨h.len, h.down, h.targets, h.cells, fun lvl _ => ?_, h.scope, h.covered, h.pairs⟩⟩
+  simp only [inv, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range, decide_eq_true_eq,
+    and_assoc]
+  refine
+    ⟨fun ⟨a, b, c, d, e, f, i, j⟩ => ⟨a, b, c, d, fun h ty v hty hv => ?_, f, i, j⟩, fun h =>
+      ⟨h.len, h.down, h.targets, h.cells, fun lvl _ => ?_, h.scope, h.covered, h.pairs⟩⟩
   · simpa [hty, hv] using e h (varTy_lt hty)
-  · split <;> first | rfl | exact h.shapes _ _ _ ‹_› ‹_›
+  · split <;>
+      first
+      | rfl
+      | exact h.shapes _ _ _ ‹_› ‹_›
 
 /-- The invariant depends on the checker's state only through its variables, loans and base. -/
 theorem Inv.congr {g g' : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)
@@ -304,16 +324,17 @@ def Ghost.arm (g : Ghost) (payloads : TyList) (k : Nat) : Ghost :=
 mutual
 /-- The visits of a run of a term from a state, each with the checker's state at it. -/
 def cvisits (ctx : Ctx) (g : Ghost) : Exp → State → List CVisit
-  | e@(.atom _), st | e@(.bin ..), st | e@(.checked ..), st | e@(.un ..), st
-  | e@(.read _), st | e@(.borrow ..), st | e@(.borrow2 ..), st | e@(.slice ..), st
-  | e@(.len _), st | e@(.mk ..), st | e@(.ctor ..), st | e@(.call ..), st
-  | e@.brk, st | e@.cont, st | e@(.ret _), st => [⟨⟨e, st⟩, g⟩]
+  | e@(.atom _), st | e@(.bin ..), st | e@(.checked ..), st | e@(.un ..), st | e@(.read _), st |
+    e@(.borrow ..), st | e@(.borrow2 ..), st | e@(.slice ..), st | e@(.len _), st | e@(.mk ..), st |
+    e@(.ctor ..), st | e@(.call ..), st | e@.brk, st | e@.cont, st | e@(.ret _), st =>
+    [⟨⟨e, st⟩, g⟩]
   | e@(.letIn ty bound body), st =>
     let inner := g.ctx.push ty .local
     let boundLive := g.liveAfter ++ usedLevels inner body
     let targets := (borrowExp g.borrowCtx g.loans boundLive bound).toOption.getD []
     let bodyGhost : Ghost :=
-      { g with ctx := inner, loans := targets.map (⟨inner.vars.length - 1, ·⟩) ++ g.loans }
+      { g with
+        ctx := inner, loans := targets.map (⟨inner.vars.length - 1, ·⟩) ++ g.loans }
     ⟨⟨e, st⟩, g⟩ :: cvisits ctx { g with liveAfter := boundLive } bound st.tick ++
       match bound.eval ctx st.tick with
       | some ⟨.normal v, st'⟩ => cvisits ctx bodyGhost body (st'.push v)
@@ -323,7 +344,7 @@ def cvisits (ctx : Ctx) (g : Ghost) : Exp → State → List CVisit
       cvisits ctx { g with liveAfter := g.liveAfter ++ placeLevels g.ctx p } rhs st.tick
   | e@(.seq first second), st =>
     ⟨⟨e, st⟩, g⟩ ::
-      cvisits ctx { g with liveAfter := g.liveAfter ++ usedLevels g.ctx second } first st.tick ++
+        cvisits ctx { g with liveAfter := g.liveAfter ++ usedLevels g.ctx second } first st.tick ++
       match first.eval ctx st.tick with
       | some ⟨.normal _, st'⟩ => cvisits ctx g second st'
       | _ => []
@@ -355,8 +376,9 @@ def cvisits (ctx : Ctx) (g : Ghost) : Exp → State → List CVisit
       | none => []
   | e@(.loop ty lo hi limit body), st =>
     let bodyGhost : Ghost :=
-      { g with ctx := { g.ctx.push (.scalar ty) .counter with inLoop := true },
-               liveAfter := g.liveAfter ++ usedLevels g.ctx e }
+      { g with
+        ctx := { g.ctx.push (.scalar ty) .counter with inLoop := true },
+        liveAfter := g.liveAfter ++ usedLevels g.ctx e }
     ⟨⟨e, st⟩, g⟩ ::
       match lo.evalScalar ctx.width st.cells ty, hi.evalScalar ctx.width st.cells ty with
       | some l, some h =>
@@ -384,8 +406,9 @@ def CVisit.good (cv : CVisit) : Bool :=
 
 /-- The checker's state at a function's body, with `base` target cells below the parameters. -/
 def Ghost.entry (width : Width) (callable : List (String × Sig)) (f : Fn) (base : Nat) : Ghost where
-  ctx := { width, vars := f.sig.params.reverse.map (⟨·, .param⟩), result := f.sig.result,
-           inLoop := false, callable }
+  ctx :=
+    { width, vars := f.sig.params.reverse.map (⟨·, .param⟩), result := f.sig.result,
+      inLoop := false, callable }
   loans := []
   liveAfter := []
   base := base
@@ -409,7 +432,8 @@ def Ghost.post (g : Ghost) (e : Exp) (out : Outcome) : Bool :=
     | .ok (some ty), .ok targets =>
       let n := g.ctx.vars.length
       let valueGhost : Ghost :=
-        { g with ctx := g.ctx.push ty .local, loans := targets.map (⟨n, ·⟩) ++ g.loans }
+        { g with
+          ctx := g.ctx.push ty .local, loans := targets.map (⟨n, ·⟩) ++ g.loans }
       valueGhost.inv (g.liveAfter ++ [n]) (out.state.push v)
     | _, _ => false
   | _ => g.inv g.liveAfter out.state

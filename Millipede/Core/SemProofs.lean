@@ -55,16 +55,23 @@ theorem Exp.iterate_extends {small large : Nat → State → Option Outcome}
       rw [sub _ _ _ hs]; rw [hs] at h
       obtain ⟨signal, st'⟩ := o
       cases signal <;> simp only at h ⊢ <;>
-        first | exact h | exact Exp.iterate_extends sub count (counter + 1) st' out h
+        first
+        | exact h
+        | exact Exp.iterate_extends sub count (counter + 1) st' out h
 
 /-- A call in an environment that gives the callee's results gives the same result. -/
 theorem Ctx.call_extends {ctx : Ctx} {larger : Env} {callee : Callee} {sig : Sig}
     {passed : List Val} {world : World} {r : CallResult}
-    (ext : ∀ sym, callee = .fn sym → ∀ args world r, ctx.env sym args world = some r →
-      larger sym args world = some r)
+    (ext :
+      ∀ sym,
+        callee = .fn sym →
+          ∀ args world r, ctx.env sym args world = some r → larger sym args world = some r)
     (called : ctx.call callee sig passed world = some r) :
     ({ ctx with env := larger } : Ctx).call callee sig passed world = some r := by
-  cases callee <;> first | exact ext _ rfl _ _ _ called | exact called
+  cases callee <;>
+    first
+    | exact ext _ rfl _ _ _ called
+    | exact called
 
 mutual
 /-- **Evaluation needs only the callees' meanings.** A term that evaluates to an outcome in one
@@ -72,12 +79,13 @@ environment evaluates to the same outcome in an environment that gives every cal
 at least the results the first gives. The proof follows the term: every node but a call of a
 function reads only the width and the oracle, and a call reads its callee's meaning. -/
 theorem Exp.eval_extends (ctx : Ctx) (larger : Env) :
-    ∀ (e : Exp) (st : State) (out : Outcome), Env.Extends e.callees ctx.env larger →
-      e.eval ctx st = some out → e.eval { ctx with env := larger } st = some out
-  | .atom _, _, _, _, h | .bin .., _, _, _, h | .checked .., _, _, _, h | .un .., _, _, _, h
-  | .read _, _, _, _, h | .borrow .., _, _, _, h | .borrow2 .., _, _, _, h
-  | .slice .., _, _, _, h | .len _, _, _, _, h | .mk .., _, _, _, h | .ctor .., _, _, _, h
-  | .brk, _, _, _, h | .cont, _, _, _, h | .ret _, _, _, _, h => h
+    ∀ (e : Exp) (st : State) (out : Outcome),
+      Env.Extends e.callees ctx.env larger →
+        e.eval ctx st = some out → e.eval { ctx with env := larger } st = some out
+  | .atom _, _, _, _, h | .bin .., _, _, _, h | .checked .., _, _, _, h | .un .., _, _, _, h |
+    .read _, _, _, _, h | .borrow .., _, _, _, h | .borrow2 .., _, _, _, h | .slice .., _, _, _, h |
+    .len _, _, _, _, h | .mk .., _, _, _, h | .ctor .., _, _, _, h | .brk, _, _, _, h | .cont, _, _,
+    _, h | .ret _, _, _, _, h => h
   | .call callee sig args, st, out, ext, h => by
     simp only [Exp.eval] at h ⊢
     (repeat' split at h) <;> try contradiction
@@ -99,7 +107,8 @@ theorem Exp.eval_extends (ctx : Ctx) (larger : Env) :
     simp only [Exp.eval] at h ⊢
     cases hb : rhs.eval ctx st.tick with
     | none => simp [hb] at h
-    | some o => rw [Exp.eval_extends ctx larger rhs _ _ ext hb]; rw [hb] at h; exact h
+    | some o =>
+      rw [Exp.eval_extends ctx larger rhs _ _ ext hb]; rw [hb] at h; exact h
   | .seq first second, st, out, ext, h => by
     simp only [Exp.callees] at ext
     simp only [Exp.eval] at h ⊢
@@ -108,7 +117,10 @@ theorem Exp.eval_extends (ctx : Ctx) (larger : Env) :
     | some o =>
       rw [Exp.eval_extends ctx larger first _ _ ext.left hb]; rw [hb] at h
       obtain ⟨signal, st'⟩ := o
-      cases signal <;> first | exact h | exact Exp.eval_extends ctx larger second _ _ ext.right h
+      cases signal <;>
+        first
+        | exact h
+        | exact Exp.eval_extends ctx larger second _ _ ext.right h
   | .ite cond a b, st, out, ext, h => by
     simp only [Exp.callees] at ext
     simp only [Exp.eval] at h ⊢
@@ -120,8 +132,8 @@ theorem Exp.eval_extends (ctx : Ctx) (larger : Env) :
     simp only [Exp.eval] at h ⊢
     (repeat' split at h) <;> try contradiction
     obtain ⟨o', ran, rfl⟩ := Option.map_eq_some_iff.mp h
-    exact Option.map_eq_some_iff.mpr
-      ⟨o', ExpList.evalArm_extends ctx larger arms _ _ _ ext ran, rfl⟩
+    exact
+      Option.map_eq_some_iff.mpr ⟨o', ExpList.evalArm_extends ctx larger arms _ _ _ ext ran, rfl⟩
   | .switch scrut cases arms dflt, st, out, ext, h => by
     simp only [Exp.callees] at ext
     simp only [Exp.eval] at h ⊢
@@ -138,12 +150,11 @@ theorem Exp.eval_extends (ctx : Ctx) (larger : Env) :
     simp only [Option.map_eq_some_iff] at ran ⊢
     obtain ⟨o', ran, rfl⟩ := ran
     exact ⟨o', Exp.eval_extends ctx larger body _ _ ext ran, rfl⟩
-
 /-- Evaluating an arm needs only the callees' meanings, as `Exp.eval_extends` says of a term. -/
 theorem ExpList.evalArm_extends (ctx : Ctx) (larger : Env) :
     ∀ (arms : ExpList) (k : Nat) (st : State) (out : Outcome),
       Env.Extends arms.callees ctx.env larger →
-      arms.evalArm ctx k st = some out → arms.evalArm { ctx with env := larger } k st = some out
+        arms.evalArm ctx k st = some out → arms.evalArm { ctx with env := larger } k st = some out
   | .nil, _, _, _, _, h => by simp [ExpList.evalArm] at h
   | .cons arm rest, 0, st, out, ext, h => Exp.eval_extends ctx larger arm _ _ ext.left h
   | .cons arm rest, k + 1, st, out, ext, h =>
@@ -171,14 +182,21 @@ theorem Fn.meaning_congr {ctx : Ctx} {other : Env} {f : Fn}
   funext args world
   cases mine : f.meaning ctx args world with
   | some r =>
-    exact Fn.meaning_extends
-      (fun sym member _ _ _ found => by rw [← agree sym member]; exact found) mine
+    exact
+      Fn.meaning_extends
+        (fun sym member _ _ _ found => by
+          rw [← agree sym member]; exact found)
+        mine
   | none =>
     cases theirs : f.meaning { ctx with env := other } args world with
     | none => rfl
-    | some r =>
-      have back := Fn.meaning_extends (ctx := { ctx with env := other }) (larger := ctx.env)
-        (fun sym member args world r found => by rw [agree sym member]; exact found) theirs
+    | some
+      r =>
+      have back :=
+        Fn.meaning_extends (ctx := { ctx with env := other }) (larger := ctx.env)
+          (fun sym member args world r found => by
+            rw [agree sym member]; exact found)
+          theirs
       rw [show ({ ({ ctx with env := other } : Ctx) with env := ctx.env } : Ctx) = ctx from rfl,
         mine] at back
       cases back
@@ -199,13 +217,14 @@ def Env.Keeps (keep : World → World → Prop) (syms : List String) (env : Env)
   ∀ sym ∈ syms, ∀ args world r, env sym args world = some r → keep world r.world
 
 /-- The meanings `env` gives the symbols `syms` only append events to the world. -/
-abbrev Env.Appends (syms : List String) (env : Env) : Prop := Env.Keeps (· <+: ·) syms env
+abbrev Env.Appends (syms : List String) (env : Env) : Prop :=
+  Env.Keeps (· <+: ·) syms env
 
 /-- The calls of the externs `names` keep the relation `keep` between the world before a call
 and the world after it. -/
 def Ctx.ExternsKeep (keep : World → World → Prop) (names : List ExternName) (ctx : Ctx) : Prop :=
-  ∀ name ∈ names, ∀ sig passed world r, ctx.callExtern name sig passed world = some r →
-    keep world r.world
+  ∀ name ∈ names,
+    ∀ sig passed world r, ctx.callExtern name sig passed world = some r → keep world r.world
 
 mutual
 /-- The externs a term calls, each once for every call. -/
@@ -232,7 +251,9 @@ theorem Ctx.callExtern_event {ctx : Ctx} {name : ExternName} {sig : Sig} {passed
     ∃ event : Event, event.call.name = name ∧ r.world = world ++ [event] := by
   unfold Ctx.callExtern at h
   cases name <;> simp only [Bool.true_or, Bool.false_or] at h <;> (repeat' split at h) <;>
-    first | (obtain rfl := Option.some.inj h; exact ⟨_, rfl, rfl⟩) | cases h
+    first
+    | (obtain rfl := Option.some.inj h; exact ⟨_, rfl, rfl⟩)
+    | cases h
 
 /-- An extern call appends one event to the world. -/
 theorem Ctx.callExtern_world {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
@@ -247,12 +268,14 @@ theorem Exp.iterate_keeps {keep : World → World → Prop} (order : WorldOrder 
     (keeps : ∀ i st out, body i st = some out → keep st.world out.state.world) :
     ∀ (count counter : Nat) (st : State) (out : Outcome),
       Exp.iterate body count counter st = some out → keep st.world out.state.world
-  | 0, _, st, out, h => by cases h; exact order.refl _
+  | 0, _, st, out, h => by
+    cases h; exact order.refl _
   | count + 1, counter, st, out, h => by
     simp only [Exp.iterate] at h
     split at h <;> try contradiction
     all_goals rename_i hs; have first := keeps _ _ _ hs
-    all_goals first
+    all_goals
+      first
       | (cases h; exact first)
       | exact order.trans first (Exp.iterate_keeps order keeps count (counter + 1) _ out h)
 
@@ -262,16 +285,18 @@ context whose callees and externs keep a reflexive and transitive relation betwe
 before a call and after it, ends in a world related to the one it started in. Only a call
 changes the world, and the relation holds across each call and composes along the run. -/
 theorem Exp.eval_keeps {keep : World → World → Prop} (order : WorldOrder keep) (ctx : Ctx) :
-    ∀ (e : Exp) (st : State) (out : Outcome), Env.Keeps keep e.callees ctx.env →
-      ctx.ExternsKeep keep e.externs → e.eval ctx st = some out → keep st.world out.state.world
-  | .atom _, st, out, _, _, h | .bin .., st, out, _, _, h | .checked .., st, out, _, _, h
-  | .un .., st, out, _, _, h | .read _, st, out, _, _, h | .borrow .., st, out, _, _, h
-  | .borrow2 .., st, out, _, _, h | .slice .., st, out, _, _, h | .len _, st, out, _, _, h
-  | .mk .., st, out, _, _, h | .ctor .., st, out, _, _, h | .brk, st, out, _, _, h
-  | .cont, st, out, _, _, h | .ret _, st, out, _, _, h => by
+    ∀ (e : Exp) (st : State) (out : Outcome),
+      Env.Keeps keep e.callees ctx.env →
+        ctx.ExternsKeep keep e.externs → e.eval ctx st = some out → keep st.world out.state.world
+  | .atom _, st, out, _, _, h | .bin .., st, out, _, _, h | .checked .., st, out, _, _, h | .un ..,
+    st, out, _, _, h | .read _, st, out, _, _, h | .borrow .., st, out, _, _, h | .borrow2 .., st,
+    out, _, _, h | .slice .., st, out, _, _, h | .len _, st, out, _, _, h | .mk .., st, out, _, _,
+    h | .ctor .., st, out, _, _, h | .brk, st, out, _, _, h | .cont, st, out, _, _, h | .ret _, st,
+    out, _, _, h => by
     simp only [Exp.eval] at h
     repeat' split at h
-    all_goals first
+    all_goals
+      first
       | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; exact order.refl _)
       | (cases h; exact order.refl _)
       | cases h
@@ -287,8 +312,8 @@ theorem Exp.eval_keeps {keep : World → World → Prop} (order : WorldOrder kee
     | externC sym => exact externs (.cfn sym) (by simp [Exp.externs]) _ _ _ _ called
     | syscall number => exact externs (.syscall number) (by simp [Exp.externs]) _ _ _ _ called
   | .letIn ty bound body, st, out, fns, externs, h => by
-    simp only [Exp.callees, Exp.externs, Env.Keeps, Ctx.ExternsKeep, List.forall_mem_append]
-      at fns externs
+    simp only [Exp.callees, Exp.externs, Env.Keeps, Ctx.ExternsKeep,
+      List.forall_mem_append] at fns externs
     simp only [Exp.eval] at h
     split at h <;> try contradiction
     all_goals rename_i hb; have first := Exp.eval_keeps order ctx bound _ _ fns.1 externs.1 hb
@@ -306,16 +331,16 @@ theorem Exp.eval_keeps {keep : World → World → Prop} (order : WorldOrder kee
       unfold State.set at set; (repeat' split at set) <;> cases set <;> exact first
     · cases h; exact first
   | .seq a b, st, out, fns, externs, h => by
-    simp only [Exp.callees, Exp.externs, Env.Keeps, Ctx.ExternsKeep, List.forall_mem_append]
-      at fns externs
+    simp only [Exp.callees, Exp.externs, Env.Keeps, Ctx.ExternsKeep,
+      List.forall_mem_append] at fns externs
     simp only [Exp.eval] at h
     split at h <;> try contradiction
     all_goals rename_i hb; have first := Exp.eval_keeps order ctx a _ _ fns.1 externs.1 hb
     · exact order.trans first (Exp.eval_keeps order ctx b _ _ fns.2 externs.2 h)
     · cases h; exact first
   | .ite cond a b, st, out, fns, externs, h => by
-    simp only [Exp.callees, Exp.externs, Env.Keeps, Ctx.ExternsKeep, List.forall_mem_append]
-      at fns externs
+    simp only [Exp.callees, Exp.externs, Env.Keeps, Ctx.ExternsKeep,
+      List.forall_mem_append] at fns externs
     simp only [Exp.eval] at h
     split at h <;> try contradiction
     · exact (Exp.eval_keeps order ctx a _ _ fns.1 externs.1 h :)
@@ -327,8 +352,8 @@ theorem Exp.eval_keeps {keep : World → World → Prop} (order : WorldOrder kee
     obtain ⟨o', ran, rfl⟩ := Option.map_eq_some_iff.mp h
     exact (ExpList.evalArm_keeps order ctx arms _ _ _ fns externs ran :)
   | .switch scrut cases arms dflt, st, out, fns, externs, h => by
-    simp only [Exp.callees, Exp.externs, Env.Keeps, Ctx.ExternsKeep, List.forall_mem_append]
-      at fns externs
+    simp only [Exp.callees, Exp.externs, Env.Keeps, Ctx.ExternsKeep,
+      List.forall_mem_append] at fns externs
     simp only [Exp.eval] at h
     (repeat' split at h) <;> try contradiction
     · exact (ExpList.evalArm_keeps order ctx arms _ _ _ fns.1 externs.1 h :)
@@ -341,13 +366,12 @@ theorem Exp.eval_keeps {keep : World → World → Prop} (order : WorldOrder kee
     simp only [Option.map_eq_some_iff] at ran
     obtain ⟨o', ran, rfl⟩ := ran
     exact (Exp.eval_keeps order ctx body _ _ fns externs ran :)
-
 /-- Evaluating an arm keeps a relation of worlds, as `Exp.eval_keeps` says of a term. -/
-theorem ExpList.evalArm_keeps {keep : World → World → Prop} (order : WorldOrder keep)
-    (ctx : Ctx) :
-    ∀ (arms : ExpList) (k : Nat) (st : State) (out : Outcome), Env.Keeps keep arms.callees ctx.env →
-      ctx.ExternsKeep keep arms.externs → arms.evalArm ctx k st = some out →
-      keep st.world out.state.world
+theorem ExpList.evalArm_keeps {keep : World → World → Prop} (order : WorldOrder keep) (ctx : Ctx) :
+    ∀ (arms : ExpList) (k : Nat) (st : State) (out : Outcome),
+      Env.Keeps keep arms.callees ctx.env →
+        ctx.ExternsKeep keep arms.externs →
+        arms.evalArm ctx k st = some out → keep st.world out.state.world
   | .nil, _, _, _, _, _, h => by simp [ExpList.evalArm] at h
   | .cons arm rest, k, st, out, fns, externs, h => by
     simp only [ExpList.callees, ExpList.externs, Env.Keeps, Ctx.ExternsKeep,
@@ -383,7 +407,8 @@ def World.AppendsOnly (allowed : ExternName → Prop) (before after : World) : P
 
 /-- Appending only admitted events is reflexive and transitive. -/
 theorem World.appendsOnly_order (allowed : ExternName → Prop) :
-    WorldOrder (World.AppendsOnly allowed) where
+    WorldOrder (World.AppendsOnly allowed)
+    where
   refl _ := ⟨[], by simp, by simp⟩
   trans := by
     rintro _ _ _ ⟨first, rfl, ok⟩ ⟨second, rfl, ok'⟩
@@ -393,14 +418,16 @@ theorem World.appendsOnly_order (allowed : ExternName → Prop) :
 that `allowed` admits, and whose callees' meanings append only events that it admits, appends
 only such events: a function whose effect set excludes a class adds no event of that class, when
 `allowed` admits exactly the externs outside it. -/
-theorem Fn.meaning_appendsOnly {allowed : ExternName → Prop} {ctx : Ctx} {f : Fn}
-    {args : List Val} {world : World} {r : CallResult}
+theorem Fn.meaning_appendsOnly {allowed : ExternName → Prop} {ctx : Ctx} {f : Fn} {args : List Val}
+    {world : World} {r : CallResult}
     (fns : Env.Keeps (World.AppendsOnly allowed) f.body.callees ctx.env)
-    (externs : ∀ name ∈ f.body.externs, allowed name)
-    (called : f.meaning ctx args world = some r) : World.AppendsOnly allowed world r.world :=
-  Fn.meaning_keeps (World.appendsOnly_order allowed) fns (fun name member _ _ _ _ h => by
-    obtain ⟨event, named, eq⟩ := Ctx.callExtern_event h
-    exact ⟨[event], eq, by simp [named, externs name member]⟩) called
+    (externs : ∀ name ∈ f.body.externs, allowed name) (called : f.meaning ctx args world = some r) :
+    World.AppendsOnly allowed world r.world :=
+  Fn.meaning_keeps (World.appendsOnly_order allowed) fns
+    (fun name member _ _ _ _ h => by
+      obtain ⟨event, named, eq⟩ := Ctx.callExtern_event h
+      exact ⟨[event], eq, by simp [named, externs name member]⟩)
+    called
 
 /-! ## Extern calls of scalars -/
 
@@ -409,9 +436,9 @@ theorem _root_.Millipede.Memory.natBytes_mod (value count : Nat) :
     Memory.natBytes (value % 256 ^ count) count = Memory.natBytes value count := by
   induction count generalizing value with
   | zero => rfl
-  | succ count ih =>
-    rw [Memory.natBytes_succ, Memory.natBytes_succ, Nat.pow_succ', Nat.mod_mul_right_div_self,
-      ih]
+  | succ count
+    ih =>
+    rw [Memory.natBytes_succ, Memory.natBytes_succ, Nat.pow_succ', Nat.mod_mul_right_div_self, ih]
     congr 1
     apply UInt8.toNat_inj.mp
     simp [Nat.mod_mod_of_dvd _ (Nat.dvd_mul_right 256 (256 ^ count))]
@@ -438,8 +465,8 @@ theorem externResult_scalar {width : Width} {s : Scalar} (notBool : s ≠ .bool)
   have lt : answer.result % 256 ^ s.bytes width < 256 ^ s.bytes width :=
     Nat.mod_lt _ (Nat.pow_pos (by decide))
   simp only [externResult, Ty.size, Ty.shape, small, ↓reduceIte, Ty.ofBytes?, Ty.decode,
-    List.take_of_length_le (Nat.le_of_eq (Memory.natBytes_length _ _)),
-    Layout.bytesToNat_natBytes, range, lt, Ty.encode, and_self, Memory.natBytes_mod]
+    List.take_of_length_le (Nat.le_of_eq (Memory.natBytes_length _ _)), Layout.bytesToNat_natBytes,
+    range, lt, Ty.encode, and_self, Memory.natBytes_mod]
 
 /-- A value admitted by a scalar type is a scalar of that type below its size. -/
 theorem Ty.admits_scalar_iff {width : Width} {s : Scalar} {v : Val} :
@@ -449,7 +476,6 @@ theorem Ty.admits_scalar_iff {width : Width} {s : Scalar} {v : Val} :
 
 /-- The only value admitted by `Unit` is `()`. -/
 theorem Ty.admits_unit_iff {width : Width} {v : Val} :
-    Ty.unit.admits width v = true ↔ v = .unit := by
-  cases v <;> simp [Ty.admits]
+    Ty.unit.admits width v = true ↔ v = .unit := by cases v <;> simp [Ty.admits]
 
 end Millipede.Core

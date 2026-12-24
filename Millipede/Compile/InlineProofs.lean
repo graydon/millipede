@@ -35,7 +35,8 @@ def unretSignal : Signal → Signal
   | signal => signal
 
 /-- An outcome with `return` made a normal end. -/
-def unretOutcome (out : Core.Outcome) : Core.Outcome := { out with signal := unretSignal out.signal }
+def unretOutcome (out : Core.Outcome) : Core.Outcome :=
+  { out with signal := unretSignal out.signal }
 
 /-- Iterating a loop body whose outcomes never return never returns. -/
 theorem iterate_unret {body : Nat → State → Option Core.Outcome}
@@ -53,13 +54,16 @@ theorem iterate_unret {body : Nat → State → Option Core.Outcome}
       obtain ⟨signal, st'⟩ := o
       cases signal
       case ret v => simp [unretOutcome, unretSignal] at one
-      all_goals first | rfl | exact iterate_unret noReturn count (counter + 1) st'
+      all_goals
+        first
+        | rfl
+        | exact iterate_unret noReturn count (counter + 1) st'
 
 /-- Ending a scope keeps an outcome that never returns. -/
 theorem map_unret_pop {x : Option Core.Outcome} (h : x.map unretOutcome = x) :
     (x.map Outcome.pop).map unretOutcome = x.map Outcome.pop := by
-  rw [Option.map_map, show unretOutcome ∘ Outcome.pop = Outcome.pop ∘ unretOutcome from rfl,
-    ← Option.map_map, h]
+  rw [Option.map_map, show unretOutcome ∘ Outcome.pop = Outcome.pop ∘ unretOutcome from rfl, ←
+    Option.map_map, h]
 
 private theorem unret_map {α : Type} {x : Option α} {f : α → Core.Outcome}
     (hf : ∀ a, unretOutcome (f a) = f a) : (x.map f).map unretOutcome = x.map f := by
@@ -68,15 +72,21 @@ private theorem unret_map {α : Type} {x : Option α} {f : α → Core.Outcome}
   | some a => simp [hf a]
 
 private theorem unret_leaf (ctx : Ctx) (e : Exp) (st : State)
-    (h : (match e with
-       | .ret _ | .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum ..
-       | .switch .. | .loop .. => false
-       | _ => true) = true) :
+    (h :
+      (match e with
+        | .ret _ | .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. |
+          .loop .. => false
+        | _ => true) =
+        true) :
     (e.eval ctx st).map unretOutcome = e.eval ctx st := by
-  cases e <;> first
+  cases e <;>
+    first
     | (cases h; done)
-    | (simp only [Exp.eval]; repeat' split
-       all_goals first | rfl | exact unret_map (fun _ => rfl))
+    | ( simp only [Exp.eval]; repeat' split
+        all_goals
+          first
+          | rfl
+          | exact unret_map (fun _ => rfl))
 
 private theorem unret_ne_ret {o : Option Core.Outcome} {v : Val} {st' : State}
     (found : o = some ⟨.ret v, st'⟩) (h : o.map unretOutcome = o) : False := by
@@ -97,43 +107,83 @@ theorem noRet_eval (ctx : Ctx) :
     cases found : bound.eval ctx st.tick with
     | none => rfl
     | some o =>
-      rcases o with ⟨sig, st'⟩; cases sig <;> first | rfl | exact absurd first (unret_ne_ret found) |
-        exact map_unret_pop (noRet_eval ctx body _ h.2)
+      rcases o with ⟨sig, st'⟩;
+      cases sig <;>
+        first
+        | rfl
+        | exact absurd first (unret_ne_ret found)
+        | exact map_unret_pop (noRet_eval ctx body _ h.2)
   | .assign p rhs, st, h => by
     simp only [noRet] at h; have first := noRet_eval ctx rhs st.tick h; simp only [Exp.eval]
     cases found : rhs.eval ctx st.tick with
     | none => rfl
     | some o =>
-      rcases o with ⟨sig, st'⟩; cases sig <;> first | rfl | exact absurd first (unret_ne_ret found) |
-        (dsimp only; cases p.resolve ctx.width st' with | none => rfl | some _ => exact unret_map (fun _ => rfl))
+      rcases o with ⟨sig, st'⟩;
+      cases sig <;>
+        first
+        | rfl
+        | exact absurd first (unret_ne_ret found)
+        |
+          (dsimp only;
+           cases p.resolve ctx.width st' with
+           | none => rfl
+           | some _ => exact unret_map (fun _ => rfl))
   | .seq a b, st, h => by
     simp only [noRet, Bool.and_eq_true] at h
     have first := noRet_eval ctx a st.tick h.1; simp only [Exp.eval]
     cases found : a.eval ctx st.tick with
     | none => rfl
     | some o =>
-      rcases o with ⟨sig, st'⟩; cases sig <;> first | rfl | exact absurd first (unret_ne_ret found) |
-        exact noRet_eval ctx b st' h.2
+      rcases o with ⟨sig, st'⟩;
+      cases sig <;>
+        first
+        | rfl
+        | exact absurd first (unret_ne_ret found)
+        | exact noRet_eval ctx b st' h.2
   | .ite c a b, st, h => by
     simp only [noRet, Bool.and_eq_true] at h; simp only [Exp.eval]
-    split <;> first | exact noRet_eval ctx a _ h.1 | exact noRet_eval ctx b _ h.2 | rfl
+    split <;>
+      first
+      | exact noRet_eval ctx a _ h.1
+      | exact noRet_eval ctx b _ h.2
+      | rfl
   | .matchEnum p arms, st, h => by
     simp only [noRet] at h; simp only [Exp.eval]
-    split <;> first | (split <;> first | exact map_unret_pop (armsNoRet_eval ctx arms _ _ h) | rfl) | rfl
+    split <;>
+      first
+      |
+        (split <;>
+            first
+            | exact map_unret_pop (armsNoRet_eval ctx arms _ _ h)
+            | rfl)
+      | rfl
   | .switch a cases arms dflt, st, h => by
     simp only [noRet, Bool.and_eq_true] at h; simp only [Exp.eval]
-    split <;> first | (split <;> first | exact armsNoRet_eval ctx arms _ _ h.1 | exact noRet_eval ctx dflt _ h.2) | rfl
+    split <;>
+      first
+      |
+        (split <;>
+            first
+            | exact armsNoRet_eval ctx arms _ _ h.1
+            | exact noRet_eval ctx dflt _ h.2)
+      | rfl
   | .loop ty lo hi limit body, st, h => by
     simp only [noRet] at h; simp only [Exp.eval]
-    split <;> first | (split <;> first | exact iterate_unret (fun i s => map_unret_pop (noRet_eval ctx body _ h)) _ _ _ | rfl) | rfl
-  | .atom _, st, _ | .bin .., st, _ | .checked .., st, _ | .un .., st, _ | .read _, st, _
-  | .borrow .., st, _ | .borrow2 .., st, _ | .slice .., st, _ | .len _, st, _ | .mk .., st, _
-  | .ctor .., st, _ | .call .., st, _ | .brk, st, _ | .cont, st, _ => unret_leaf ctx _ st rfl
-
+    split <;>
+      first
+      |
+        (split <;>
+            first
+            | exact iterate_unret (fun i s => map_unret_pop (noRet_eval ctx body _ h)) _ _ _
+            | rfl)
+      | rfl
+  | .atom _, st, _ | .bin .., st, _ | .checked .., st, _ | .un .., st, _ | .read _, st, _ |
+    .borrow .., st, _ | .borrow2 .., st, _ | .slice .., st, _ | .len _, st, _ | .mk .., st, _ |
+    .ctor .., st, _ | .call .., st, _ | .brk, st, _ | .cont, st, _ => unret_leaf ctx _ st rfl
 /-- **Arms without `return` never return.** -/
 theorem armsNoRet_eval (ctx : Ctx) :
-    ∀ (arms : ExpList) (k : Nat) (st : State), armsNoRet arms = true →
-      (arms.evalArm ctx k st).map unretOutcome = arms.evalArm ctx k st
+    ∀ (arms : ExpList) (k : Nat) (st : State),
+      armsNoRet arms = true → (arms.evalArm ctx k st).map unretOutcome = arms.evalArm ctx k st
   | .nil, _, _, _ => rfl
   | .cons arm rest, k, st, h => by
     simp only [armsNoRet, Bool.and_eq_true] at h
@@ -150,14 +200,19 @@ theorem guard_some {p : Prop} [Decidable p] {u : Unit} (h : (guard p : Option Un
   · assumption
   · cases h
 
-private theorem tail_guard_bind {p : Prop} [Decidable p] {α : Type} {f : Unit → Option α}
-    {y : α} (h : ((guard p : Option Unit) >>= f) = some y) : p ∧ f () = some y := by
+private theorem tail_guard_bind {p : Prop} [Decidable p] {α : Type} {f : Unit → Option α} {y : α}
+    (h : ((guard p : Option Unit) >>= f) = some y) : p ∧ f () = some y := by
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨_, hp, hy⟩ := h
   exact ⟨guard_some hp, hy⟩
 
 private theorem tail_guard_self {e e' : Exp} {p : Bool}
-    (h : (do guard (p = true); pure e) = some e') : p = true ∧ e = e' := by
+    (h :
+      (do
+          guard (p = true);
+          pure e) =
+        some e') :
+    p = true ∧ e = e' := by
   obtain ⟨hp, eq⟩ := tail_guard_bind h
   exact ⟨hp, Option.some.inj eq⟩
 
@@ -171,8 +226,8 @@ mutual
 term returned.** The parts of the term that are not in tail position have no `return`, so they
 run as before by `noRet_eval`. -/
 theorem tailValue_eval (ctx : Ctx) :
-    ∀ (e e' : Exp) (st : State), tailValue e = some e' →
-      e'.eval ctx st = (e.eval ctx st).map unretOutcome
+    ∀ (e e' : Exp) (st : State),
+      tailValue e = some e' → e'.eval ctx st = (e.eval ctx st).map unretOutcome
   | .ret a, e', st, h => by
     simp only [tailValue, Option.some.injEq] at h; subst h
     simp only [Exp.eval, Option.map_map]; rfl
@@ -183,8 +238,12 @@ theorem tailValue_eval (ctx : Ctx) :
     cases found : bound.eval ctx st.tick with
     | none => rfl
     | some o =>
-      rcases o with ⟨sig, _⟩; cases sig <;> first | rfl | (rw [found] at first; exact first.symm) |
-        (dsimp only; rw [tailValue_eval ctx body body' _ tail', pop_unret])
+      rcases o with ⟨sig, _⟩;
+      cases sig <;>
+        first
+        | rfl
+        | (rw [found] at first; exact first.symm)
+        | (dsimp only; rw [tailValue_eval ctx body body' _ tail', pop_unret])
   | .seq a b, e', st, h => by
     obtain ⟨plain, tail⟩ := tail_guard_bind (by simpa only [tailValue] using h)
     obtain ⟨b', tail', rfl⟩ := option_bind_pure tail
@@ -192,8 +251,12 @@ theorem tailValue_eval (ctx : Ctx) :
     cases found : a.eval ctx st.tick with
     | none => rfl
     | some o =>
-      rcases o with ⟨sig, _⟩; cases sig <;> first | rfl | (rw [found] at first; exact first.symm) |
-        exact tailValue_eval ctx b b' _ tail'
+      rcases o with ⟨sig, _⟩;
+      cases sig <;>
+        first
+        | rfl
+        | (rw [found] at first; exact first.symm)
+        | exact tailValue_eval ctx b b' _ tail'
   | .ite c a b, e', st, h => by
     simp only [tailValue, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at h
@@ -224,17 +287,16 @@ theorem tailValue_eval (ctx : Ctx) :
   | .loop ty lo hi limit body, e', st, h => by
     obtain ⟨plain, rfl⟩ := tail_guard_self (by simpa only [tailValue] using h)
     exact (noRet_eval ctx (.loop ty lo hi limit body) st plain).symm
-  | .atom _, e', st, h | .bin .., e', st, h | .checked .., e', st, h | .un .., e', st, h
-  | .read _, e', st, h | .borrow .., e', st, h | .borrow2 .., e', st, h | .slice .., e', st, h
-  | .len _, e', st, h | .mk .., e', st, h | .ctor .., e', st, h | .call .., e', st, h
-  | .brk, e', st, h | .cont, e', st, h => by
+  | .atom _, e', st, h | .bin .., e', st, h | .checked .., e', st, h | .un .., e', st, h | .read _,
+    e', st, h | .borrow .., e', st, h | .borrow2 .., e', st, h | .slice .., e', st, h | .len _, e',
+    st, h | .mk .., e', st, h | .ctor .., e', st, h | .call .., e', st, h | .brk, e', st, h | .cont,
+    e', st, h => by
     simp only [tailValue, Option.some.injEq] at h; subst h
     exact (noRet_eval ctx _ st rfl).symm
-
 /-- Arms with their tail `return`s made values run as the arms, as `tailValue_eval` says. -/
 theorem tailArms_eval (ctx : Ctx) :
-    ∀ (arms arms' : ExpList) (k : Nat) (st : State), tailArms arms = some arms' →
-      arms'.evalArm ctx k st = (arms.evalArm ctx k st).map unretOutcome
+    ∀ (arms arms' : ExpList) (k : Nat) (st : State),
+      tailArms arms = some arms' → arms'.evalArm ctx k st = (arms.evalArm ctx k st).map unretOutcome
   | .nil, arms', k, st, h => by
     simp only [tailArms, Option.some.injEq] at h; subst h; rfl
   | .cons arm rest, arms', k, st, h => by
@@ -253,15 +315,16 @@ open Borrow.NoAlias (Visit visits visitArm visitIterate)
 /-- A call passes what a substitute reads: a reference for each reference parameter, a slice for
 each slice parameter, and values without references. This is a `Prop`. -/
 def ArgsPassed (width : Width) (st : State) (sig : Sig) (args : List Atom) : Prop :=
-  ∀ vals, args.mapM (Atom.eval width st.cells) = some vals →
-    (∀ (i : Nat) (exclusive : Bool) (target : Ty) (v : Val),
-      sig.params[i]? = some (.ref exclusive target) → vals[i]? = some v →
-        ∃ path, v = .ref path) ∧
-    (∀ (i : Nat) (exclusive : Bool) (target : Ty) (v : Val),
-      sig.params[i]? = some (.slice exclusive target) → vals[i]? = some v →
-        ∃ array start len, v = .slice array start len) ∧
-    ∀ passed, st.passArgs sig.params vals = some passed →
-      ∀ v ∈ passed, Borrow.NoAlias.refFree v = true
+  ∀ vals,
+    args.mapM (Atom.eval width st.cells) = some vals →
+      (∀ (i : Nat) (exclusive : Bool) (target : Ty) (v : Val),
+          sig.params[i]? = some (.ref exclusive target) →
+            vals[i]? = some v → ∃ path, v = .ref path) ∧
+        (∀ (i : Nat) (exclusive : Bool) (target : Ty) (v : Val),
+          sig.params[i]? = some (.slice exclusive target) →
+            vals[i]? = some v → ∃ array start len, v = .slice array start len) ∧
+        ∀ passed,
+          st.passArgs sig.params vals = some passed → ∀ v ∈ passed, Borrow.NoAlias.refFree v = true
 
 /-- A visit that is a call passes what a substitute reads. This is a `Prop`. -/
 def passesArgs (width : Width) (visit : Visit) : Prop :=
@@ -273,10 +336,12 @@ def passesArgs (width : Width) (visit : Visit) : Prop :=
 in which the call passes what the substitute reads, to the same signal, cells and world. This is
 a `Prop`. -/
 def CallSim (ctx : Ctx) (inlinable : List Fn) (sym : String) : Prop :=
-  ∀ (sig : Sig) (args : List Atom) (e : Exp), substitute inlinable sym sig args = some e →
-    ∀ (st : State) (out : Core.Outcome), ArgsPassed ctx.width st sig args →
-      (Exp.call (.fn sym) sig args).eval ctx st = some out →
-        ∃ out', e.eval ctx st = some out' ∧ out.Same out'
+  ∀ (sig : Sig) (args : List Atom) (e : Exp),
+    substitute inlinable sym sig args = some e →
+      ∀ (st : State) (out : Core.Outcome),
+        ArgsPassed ctx.width st sig args →
+          (Exp.call (.fn sym) sig args).eval ctx st = some out →
+          ∃ out', e.eval ctx st = some out' ∧ out.Same out'
 
 /-- What a run gives the inliner, for the symbols `syms` its term calls and the visits `run` of
 its run: each substitute for a call of those symbols runs as the call, and each call passes what
@@ -288,7 +353,8 @@ structure Sound (ctx : Ctx) (inlinable : List Fn) (syms : List String) (run : Li
   /-- each call of the run passes what a substitute reads -/
   args : ∀ visit ∈ run, passesArgs ctx.width visit
 
-theorem sameTick {a b : State} (same : a.Same b) : a.tick.Same b.tick := same
+theorem sameTick {a b : State} (same : a.Same b) : a.tick.Same b.tick :=
+  same
 
 theorem samePush {a b : State} (same : a.Same b) (v : Val) : (a.push v).Same (b.push v) :=
   ⟨by simp [State.push, same.1], same.2⟩
@@ -312,7 +378,8 @@ theorem set_same {a b : State} (same : a.Same b) (path : Path) (v : Val) :
     cases a; cases b; simp only [State.Same] at same; simp [same.1, same.2]
   rw [reset] at written
   cases found : ({ b with steps := 0 } : State).set path v with
-  | none => rw [found] at written; cases written
+  | none =>
+    rw [found] at written; cases written
   | some s =>
     rw [found] at written
     obtain rfl := Option.some.inj written
@@ -327,12 +394,15 @@ private theorem Core.Outcome.Same.unpack {o o' : Core.Outcome} (h : o.Same o') :
 alike, when each iteration's visits satisfy what the bodies assume. -/
 theorem iterate_same {small large : Nat → State → Option Core.Outcome}
     {visitBody : Nat → State → List Visit} {good : Visit → Prop}
-    (alike : ∀ i st out, (∀ visit ∈ visitBody i st, good visit) → small i st = some out →
-      ∀ st', st.Same st' → ∃ out', large i st' = some out' ∧ out.Same out') :
+    (alike :
+      ∀ i st out,
+        (∀ visit ∈ visitBody i st, good visit) →
+          small i st = some out →
+          ∀ st', st.Same st' → ∃ out', large i st' = some out' ∧ out.Same out') :
     ∀ (count counter : Nat) (st : State) (out : Core.Outcome),
       (∀ visit ∈ visitIterate visitBody small count counter st, good visit) →
-      Exp.iterate small count counter st = some out → ∀ st', st.Same st' →
-        ∃ out', Exp.iterate large count counter st' = some out' ∧ out.Same out'
+        Exp.iterate small count counter st = some out →
+        ∀ st', st.Same st' → ∃ out', Exp.iterate large count counter st' = some out' ∧ out.Same out'
   | 0, _, st, out, _, h, st', same => by
     simp only [Exp.iterate, Option.some.injEq] at h ⊢; subst h
     exact ⟨_, rfl, rfl, same⟩
@@ -347,20 +417,28 @@ theorem iterate_same {small large : Nat → State → Option Core.Outcome}
       rw [ran]
       obtain ⟨sig, s, s', rfl, rfl, sameS⟩ := Core.Outcome.Same.unpack sameO
       cases sig with
-      | normal _ | cont =>
-        exact iterate_same alike count (counter + 1) s out
-          (fun _ m => goodAll _ (.inr (by rw [found]; exact m))) h s' sameS
-      | brk | ret _ => cases h; exact ⟨_, rfl, rfl, sameS⟩
+      | normal _
+      | cont =>
+        exact
+          iterate_same alike count (counter + 1) s out
+            (fun _ m =>
+              goodAll _
+                (.inr
+                  (by
+                    rw [found]; exact m)))
+            h s' sameS
+      | brk
+      | ret _ =>
+        cases h; exact ⟨_, rfl, rfl, sameS⟩
 
 private theorem Sound.sub {ctx : Ctx} {inlinable : List Fn} {syms syms' : List String}
-    {run run' : List Visit} (s : Sound ctx inlinable syms run)
-    (hSyms : ∀ sym ∈ syms', sym ∈ syms) (hRun : ∀ v ∈ run', v ∈ run) :
-    Sound ctx inlinable syms' run' :=
+    {run run' : List Visit} (s : Sound ctx inlinable syms run) (hSyms : ∀ sym ∈ syms', sym ∈ syms)
+    (hRun : ∀ v ∈ run', v ∈ run) : Sound ctx inlinable syms' run' :=
   ⟨fun sym m => s.calls sym (hSyms sym m), fun v m => s.args v (hRun v m)⟩
 
-private theorem inlineExp_eval_eq {ctx : Ctx} {inlinable : List Fn} {e : Exp}
-    {st st' : State} {out : Core.Outcome} (eq : inlineExp inlinable e = e)
-    (h : e.eval ctx st = some out) (same : st.Same st') :
+private theorem inlineExp_eval_eq {ctx : Ctx} {inlinable : List Fn} {e : Exp} {st st' : State}
+    {out : Core.Outcome} (eq : inlineExp inlinable e = e) (h : e.eval ctx st = some out)
+    (same : st.Same st') :
     ∃ out', (inlineExp inlinable e).eval ctx st' = some out' ∧ out.Same out' := by
   rw [eq]; exact Exp.eval_same same h
 
@@ -372,28 +450,25 @@ and world to an outcome with the same signal, cells and world. The proof follows
 substituted call runs by `CallSim`, and every other node runs as before by `Core.Exp.eval_same`. -/
 theorem inlineExp_eval (ctx : Ctx) (inlinable : List Fn) :
     ∀ (e : Exp) (st : State) (out : Core.Outcome),
-      Sound ctx inlinable e.callees (visits ctx e st) → e.eval ctx st = some out →
-      ∀ st', st.Same st' →
-        ∃ out', (inlineExp inlinable e).eval ctx st' = some out' ∧ out.Same out'
-  | .atom _, _, _, _, h, _, same | .bin .., _, _, _, h, _, same
-  | .checked .., _, _, _, h, _, same | .un .., _, _, _, h, _, same
-  | .read _, _, _, _, h, _, same | .borrow .., _, _, _, h, _, same
-  | .borrow2 .., _, _, _, h, _, same | .slice .., _, _, _, h, _, same
-  | .len _, _, _, _, h, _, same | .mk .., _, _, _, h, _, same
-  | .ctor .., _, _, _, h, _, same | .brk, _, _, _, h, _, same
-  | .cont, _, _, _, h, _, same | .ret _, _, _, _, h, _, same
-  | .call (.externC _) .., _, _, _, h, _, same
-  | .call (.syscall _) .., _, _, _, h, _, same =>
-    inlineExp_eval_eq rfl h same
+      Sound ctx inlinable e.callees (visits ctx e st) →
+        e.eval ctx st = some out →
+        ∀ st',
+          st.Same st' → ∃ out', (inlineExp inlinable e).eval ctx st' = some out' ∧ out.Same out'
+  | .atom _, _, _, _, h, _, same | .bin .., _, _, _, h, _, same | .checked .., _, _, _, h, _, same |
+    .un .., _, _, _, h, _, same | .read _, _, _, _, h, _, same | .borrow .., _, _, _, h, _, same |
+    .borrow2 .., _, _, _, h, _, same | .slice .., _, _, _, h, _, same | .len _, _, _, _, h, _,
+    same | .mk .., _, _, _, h, _, same | .ctor .., _, _, _, h, _, same | .brk, _, _, _, h, _, same |
+    .cont, _, _, _, h, _, same | .ret _, _, _, _, h, _, same | .call (.externC _) .., _, _, _, h, _,
+    same | .call (.syscall _) .., _, _, _, h, _, same => inlineExp_eval_eq rfl h same
   | .call (.fn sym) sig args, st, out, ⟨calls, good⟩, h, st', same => by
     simp only [inlineExp]
     cases found : substitute inlinable sym sig args with
     | none => exact Exp.eval_same same h
-    | some e =>
+    | some
+      e =>
       have refs : ArgsPassed ctx.width st sig args := by
         simpa [passesArgs] using good ⟨.call (.fn sym) sig args, st⟩ (by simp [visits])
-      obtain ⟨out', ran, sameO⟩ :=
-        calls sym (by simp [Exp.callees]) sig args e found st out refs h
+      obtain ⟨out', ran, sameO⟩ := calls sym (by simp [Exp.callees]) sig args e found st out refs h
       obtain ⟨out'', ran', sameO'⟩ := Exp.eval_same same ran
       exact ⟨out'', ran', sameO.trans sameO'⟩
   | .letIn ty bound body, st, out, sound, h, st', same => by
@@ -402,16 +477,19 @@ theorem inlineExp_eval (ctx : Ctx) (inlinable : List Fn) :
     | none => simp [found] at h
     | some o =>
       rw [found] at h
-      obtain ⟨_, ran, sameO⟩ := inlineExp_eval ctx inlinable bound _ _
-        (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m]))
-        found _ (sameTick same)
+      obtain ⟨_, ran, sameO⟩ :=
+        inlineExp_eval ctx inlinable bound _ _
+          (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m])) found _
+          (sameTick same)
       obtain ⟨sig, s, s', rfl, rfl, sameS⟩ := Core.Outcome.Same.unpack sameO; rw [ran]
       cases sig
       case normal v =>
         simp only [Option.map_eq_some_iff] at h ⊢; obtain ⟨o2, ran2, rfl⟩ := h
-        obtain ⟨o2', ran2', same2⟩ := inlineExp_eval ctx inlinable body _ _
-          (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, found, m]))
-          ran2 _ (samePush sameS v)
+        obtain ⟨o2', ran2', same2⟩ :=
+          inlineExp_eval ctx inlinable body _ _
+            (sound.sub (fun _ m => by simp [Exp.callees, m])
+              (fun _ m => by simp [visits, found, m]))
+            ran2 _ (samePush sameS v)
         exact ⟨o2'.pop, ⟨o2', ran2', rfl⟩, samePop same2⟩
       all_goals (cases h; exact ⟨_, rfl, rfl, sameS⟩)
   | .assign p rhs, st, out, sound, h, st', same => by
@@ -420,8 +498,9 @@ theorem inlineExp_eval (ctx : Ctx) (inlinable : List Fn) :
     | none => simp [found] at h
     | some o =>
       rw [found] at h
-      obtain ⟨_, ran, sameO⟩ := inlineExp_eval ctx inlinable rhs _ _
-        (sound.sub (fun _ m => m) (fun _ m => by simp [visits, m])) found _ (sameTick same)
+      obtain ⟨_, ran, sameO⟩ :=
+        inlineExp_eval ctx inlinable rhs _ _
+          (sound.sub (fun _ m => m) (fun _ m => by simp [visits, m])) found _ (sameTick same)
       obtain ⟨sig, s, s', rfl, rfl, sameS⟩ := Core.Outcome.Same.unpack sameO; rw [ran]
       cases sig
       case normal v =>
@@ -439,25 +518,33 @@ theorem inlineExp_eval (ctx : Ctx) (inlinable : List Fn) :
     | none => simp [found] at h
     | some o =>
       rw [found] at h
-      obtain ⟨_, ran, sameO⟩ := inlineExp_eval ctx inlinable first _ _
-        (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m]))
-        found _ (sameTick same)
+      obtain ⟨_, ran, sameO⟩ :=
+        inlineExp_eval ctx inlinable first _ _
+          (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m])) found _
+          (sameTick same)
       obtain ⟨sig, s, s', rfl, rfl, sameS⟩ := Core.Outcome.Same.unpack sameO; rw [ran]
       cases sig
       case normal _ =>
-        exact inlineExp_eval ctx inlinable second _ _
-          (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, found, m]))
-          h _ sameS
+        exact
+          inlineExp_eval ctx inlinable second _ _
+            (sound.sub (fun _ m => by simp [Exp.callees, m])
+              (fun _ m => by simp [visits, found, m]))
+            h _ sameS
       all_goals (cases h; exact ⟨_, rfl, rfl, sameS⟩)
   | .ite cond a b, st, out, sound, h, st', same => by
     simp only [Exp.eval] at h; simp only [inlineExp, Exp.eval, ← same.1]
     split at h
     · rename_i isTrue
-      exact inlineExp_eval ctx inlinable a _ _
-        (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, isTrue, m])) h _ (sameTick same)
+      exact
+        inlineExp_eval ctx inlinable a _ _
+          (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, isTrue, m]))
+          h _ (sameTick same)
     · rename_i isFalse
-      exact inlineExp_eval ctx inlinable b _ _
-        (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, isFalse, m])) h _ (sameTick same)
+      exact
+        inlineExp_eval ctx inlinable b _ _
+          (sound.sub (fun _ m => by simp [Exp.callees, m])
+            (fun _ m => by simp [visits, isFalse, m]))
+          h _ (sameTick same)
     · cases h
   | .matchEnum scrut arms, st, out, sound, h, st', same => by
     simp only [Exp.eval] at h; simp only [inlineExp, Exp.eval, resolve_same same]
@@ -467,9 +554,10 @@ theorem inlineExp_eval (ctx : Ctx) (inlinable : List Fn) :
     split at h <;> (try cases h)
     rename_i tag payload got
     simp only [Option.map_eq_some_iff] at h ⊢; obtain ⟨o, ran, rfl⟩ := h
-    obtain ⟨o', ran', sameO⟩ := inlineArms_eval ctx inlinable arms _ _ _
-      (sound.sub (fun _ m => m) (fun _ m => by simp [visits, resolved, got, m]))
-      ran _ (samePush (sameTick same) payload)
+    obtain ⟨o', ran', sameO⟩ :=
+      inlineArms_eval ctx inlinable arms _ _ _
+        (sound.sub (fun _ m => m) (fun _ m => by simp [visits, resolved, got, m])) ran _
+        (samePush (sameTick same) payload)
     exact ⟨o'.pop, ⟨o', ran', rfl⟩, samePop sameO⟩
   | .switch scrut brs arms dflt, st, out, sound, h, st', same => by
     simp only [Exp.eval] at h; simp only [inlineExp, Exp.eval, ← same.1]
@@ -477,45 +565,57 @@ theorem inlineExp_eval (ctx : Ctx) (inlinable : List Fn) :
     rename_i n found
     cases picked : firstCase brs n with
     | some k =>
-      exact inlineArms_eval ctx inlinable arms _ _ _
-        (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, found, picked, m]))
-        (by simpa [picked] using h) _ (sameTick same)
+      exact
+        inlineArms_eval ctx inlinable arms _ _ _
+          (sound.sub (fun _ m => by simp [Exp.callees, m])
+            (fun _ m => by simp [visits, found, picked, m]))
+          (by simpa [picked] using h) _ (sameTick same)
     | none =>
-      exact inlineExp_eval ctx inlinable dflt _ _
-        (sound.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, found, picked, m]))
-        (by simpa [picked] using h) _ (sameTick same)
+      exact
+        inlineExp_eval ctx inlinable dflt _ _
+          (sound.sub (fun _ m => by simp [Exp.callees, m])
+            (fun _ m => by simp [visits, found, picked, m]))
+          (by simpa [picked] using h) _ (sameTick same)
   | .loop ty lo hi limit body, st, out, sound, h, st', same => by
     simp only [Exp.eval] at h; simp only [inlineExp, Exp.eval, ← same.1]
     split at h <;> (try cases h)
     rename_i l u lOk uOk
     split at h <;> (try cases h)
     rename_i fits; rw [ite_eq_left fits]
-    refine iterate_same (good := passesArgs ctx.width) (fun i s o goodBody ran s' sameS => ?_) _ _ _ _
-      (fun _ m => sound.args _ (by simp only [visits, List.mem_cons, lOk, uOk, fits, ↓reduceIte]; exact .inr m))
-      h _ (sameTick same)
+    refine
+      iterate_same (good := passesArgs ctx.width) (fun i s o goodBody ran s' sameS => ?_) _ _ _ _
+        (fun _ m =>
+          sound.args _
+            (by
+              simp only [visits, List.mem_cons, lOk, uOk, fits, ↓reduceIte]; exact .inr m))
+        h _ (sameTick same)
     simp only [Option.map_eq_some_iff] at ran ⊢; obtain ⟨o', ran, rfl⟩ := ran
-    obtain ⟨o'', ran', sameO⟩ := inlineExp_eval ctx inlinable body _ _
-      ⟨fun sym m => sound.calls sym (by simp [Exp.callees, m]), goodBody⟩ ran _ (samePush sameS _)
+    obtain ⟨o'', ran', sameO⟩ :=
+      inlineExp_eval ctx inlinable body _ _
+        ⟨fun sym m => sound.calls sym (by simp [Exp.callees, m]), goodBody⟩ ran _ (samePush sameS _)
     exact ⟨o''.pop, ⟨o'', ran', rfl⟩, samePop sameO⟩
-
 /-- The inlined arms run as the arms, as `inlineExp_eval` says of a term. -/
 theorem inlineArms_eval (ctx : Ctx) (inlinable : List Fn) :
     ∀ (arms : ExpList) (k : Nat) (st : State) (out : Core.Outcome),
       Sound ctx inlinable arms.callees (visitArm ctx arms k st) →
-      arms.evalArm ctx k st = some out → ∀ st', st.Same st' →
-        ∃ out', (inlineArms inlinable arms).evalArm ctx k st' = some out' ∧ out.Same out'
+        arms.evalArm ctx k st = some out →
+        ∀ st',
+          st.Same st' →
+            ∃ out', (inlineArms inlinable arms).evalArm ctx k st' = some out' ∧ out.Same out'
   | .nil, _, _, _, _, h, _, _ => by simp [ExpList.evalArm] at h
   | .cons arm rest, k, st, out, sound, h, st', same => by
     simp only [inlineArms]
     cases k with
     | zero =>
-      exact inlineExp_eval ctx inlinable arm _ _
-        (sound.sub (fun _ m => by simp [ExpList.callees, m]) (fun _ m => by simp [visitArm, m]))
-        h _ same
+      exact
+        inlineExp_eval ctx inlinable arm _ _
+          (sound.sub (fun _ m => by simp [ExpList.callees, m]) (fun _ m => by simp [visitArm, m])) h
+          _ same
     | succ k =>
-      exact inlineArms_eval ctx inlinable rest k _ _
-        (sound.sub (fun _ m => by simp [ExpList.callees, m]) (fun _ m => by simp [visitArm, m]))
-        h _ same
+      exact
+        inlineArms_eval ctx inlinable rest k _ _
+          (sound.sub (fun _ m => by simp [ExpList.callees, m]) (fun _ m => by simp [visitArm, m])) h
+          _ same
 end
 
 /-! ## The theorem of a function -/
@@ -523,19 +623,22 @@ end
 /-- Each substitute for a call of `g` runs as the call does, from a state in which the call
 passes what the substitute reads. This is a `Prop`. -/
 def SubstitutesRun (ctx : Ctx) (g : Fn) : Prop :=
-  ∀ (args : List Atom) (e : Exp), substituteFn g args = some e →
-    ∀ (st : State) (out : Core.Outcome), ArgsPassed ctx.width st g.sig args →
-      (Exp.call (.fn g.name) g.sig args).eval ctx st = some out →
-      ∃ out', e.eval ctx st = some out' ∧ out.Same out'
+  ∀ (args : List Atom) (e : Exp),
+    substituteFn g args = some e →
+      ∀ (st : State) (out : Core.Outcome),
+        ArgsPassed ctx.width st g.sig args →
+          (Exp.call (.fn g.name) g.sig args).eval ctx st = some out →
+          ∃ out', e.eval ctx st = some out' ∧ out.Same out'
 
 /-- **A substitute runs as the call it replaces**: each substitute for a call of a function that
 passes the checks, whose symbol means its body, and which and whose callees give back no
 reference when passed none, runs as the call, when the call passes a reference for each
 reference parameter and values without references. -/
 def Call.Statement : Prop :=
-  ∀ (ctx : Ctx) (callable : List (String × Sig)) (g : Fn), checked ctx.width callable g →
-    ctx.env g.name = g.meaning ctx → (∀ sym ∈ g.name :: g.body.callees, RefFree (ctx.env sym)) →
-    SubstitutesRun ctx g
+  ∀ (ctx : Ctx) (callable : List (String × Sig)) (g : Fn),
+    checked ctx.width callable g →
+      ctx.env g.name = g.meaning ctx →
+      (∀ sym ∈ g.name :: g.body.callees, RefFree (ctx.env sym)) → SubstitutesRun ctx g
 
 /-- The final values of a function's parameters depend only on the cells. -/
 theorem finalValues_cells {a b : State} (cells : a.cells = b.cells) :
@@ -582,26 +685,38 @@ theorem statement_of_call (call : Call.Statement) : Statement := by
   | none => simp [entryFound] at called
   | some entry =>
     simp only [entryFound] at called ⊢
-    cases ran : f.body.eval ctx { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 } with
+    cases ran :
+      f.body.eval ctx
+        { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 } with
     | none => simp [ran] at called
     | some out =>
       rw [ran] at called
-      have calls : ∀ sym ∈ f.body.callees, CallSim ctx inlinable sym := fun sym member sig args' e
-          found st o refs ranCall => by
+      have calls : ∀ sym ∈ f.body.callees, CallSim ctx inlinable sym :=
+        fun sym member sig args' e found st o refs ranCall => by
         obtain ⟨g, isCallee, rfl, rfl, sub⟩ := substitute_callee member found
         obtain ⟨calls, checked⟩ := premises.inlinableChecked g isCallee
-        exact call ctx calls g checked (premises.envMeans g isCallee) (fun sym called => by
-          rcases List.mem_cons.mp called with rfl | called
-          · exact premises.calleesRefFree _ (List.mem_append_left _ member)
-          · exact premises.calleesRefFree sym
-              (List.mem_append_right _ (List.mem_flatMap.mpr ⟨g, isCallee, called⟩)))
-          args' e sub st o refs ranCall
-      have good : ∀ visit ∈ visits ctx f.body
-          { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 },
-          passesArgs ctx.width visit := fun visit member =>
-        fnVisits_pass ⟨premises.fnChecked.1, premises.fnChecked.2, free,
-            fun sym called => premises.calleesRefFree sym (List.mem_append_left _ called)⟩
-          visit (by simp only [Borrow.NoAlias.fnVisits, entryFound]; exact member)
+        exact
+          call ctx calls g checked (premises.envMeans g isCallee)
+            (fun sym called => by
+              rcases List.mem_cons.mp called with rfl | called
+              · exact premises.calleesRefFree _ (List.mem_append_left _ member)
+              · exact
+                  premises.calleesRefFree sym
+                    (List.mem_append_right _ (List.mem_flatMap.mpr ⟨g, isCallee, called⟩)))
+            args' e sub st o refs ranCall
+      have good :
+        ∀
+          visit ∈
+            visits ctx f.body
+              { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 },
+          passesArgs ctx.width visit :=
+        fun visit member =>
+        fnVisits_pass
+          ⟨premises.fnChecked.1, premises.fnChecked.2, free, fun sym called =>
+            premises.calleesRefFree sym (List.mem_append_left _ called)⟩
+          visit
+          (by
+            simp only [Borrow.NoAlias.fnVisits, entryFound]; exact member)
       obtain ⟨out', ranInlined, same⟩ :=
         inlineExp_eval ctx inlinable f.body _ _ ⟨calls, good⟩ ran _ (State.Same.refl _)
       rw [ranInlined]; simp only [← same.1, finalValues_cells same.2.1.symm, ← same.2.2]

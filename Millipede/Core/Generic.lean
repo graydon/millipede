@@ -34,13 +34,16 @@ namespace Millipede.Core
 namespace Generic
 
 /-- The least placeholder: no length, size or static bound of a program reaches it. -/
-def holeBase : Nat := 2 ^ 64
+def holeBase : Nat :=
+  2 ^ 64
 
 /-- The placeholder of size parameter `k`. -/
-def sizeHole (k : Nat) : Nat := holeBase + k
+def sizeHole (k : Nat) : Nat :=
+  holeBase + k
 
 /-- The placeholder of type parameter `k`, a row of unit cells longer than any program has. -/
-def typeHole (k : Nat) : Ty := .slots .unit (2 * holeBase + k)
+def typeHole (k : Nat) : Ty :=
+  .slots .unit (2 * holeBase + k)
 
 /-- A number with a size placeholder replaced by the argument given for it. -/
 def natInst (args : List GenericArg) (n : Nat) : Nat :=
@@ -210,10 +213,15 @@ end
 
 /-- A function with the symbol of each function its body calls renamed by `rename`. -/
 def Fn.renameCalls (rename : String → String) (f : Fn) : Fn :=
-  { f with body := f.body.renameCalls rename,
-           labels := f.labels.map fun info => { info with callees := info.callees.map fun
-             | (.fn sym, labels) => (.fn (rename sym), labels)
-             | other => other } }
+  { f with
+    body := f.body.renameCalls rename,
+    labels :=
+      f.labels.map fun info =>
+        { info with
+          callees :=
+            info.callees.map fun
+              | (.fn sym, labels) => (.fn (rename sym), labels)
+              | other => other } }
 
 /-! ## Instance symbols -/
 
@@ -284,8 +292,8 @@ def factorValue (width : Width) (params : List GenericParam) (args : List Generi
   | none => 0
 
 /-- The value of each named quantity at an instance: the product of its factors. -/
-def quantity (width : Width) (params : List GenericParam) (args : List GenericArg)
-    (name : String) : Nat :=
+def quantity (width : Width) (params : List GenericParam) (args : List GenericArg) (name : String) :
+    Nat :=
   (name.splitOn "*").foldl (fun acc factor => acc * factorValue width params args factor) 1
 
 mutual
@@ -311,10 +319,11 @@ parameter, of its kind, each type not linear and fitting a type parameter, and e
 the placeholders of types. An argument may name the placeholders of the caller's own parameters,
 when a generic function calls another at its own parameters. -/
 def argsFitOpen (params : List GenericParam) (args : List GenericArg) : Bool :=
-  params.length == args.length && (params.zip args).all fun
-    | (.type _, .type ty) => ty.fitsParam && !ty.isLinear
-    | (.size _, .size n) => n < 2 * holeBase
-    | _ => false
+  params.length == args.length &&
+    (params.zip args).all fun
+      | (.type _, .type ty) => ty.fitsParam && !ty.isLinear
+      | (.size _, .size n) => n < 2 * holeBase
+      | _ => false
 
 /-- Whether an argument has no placeholder. -/
 def _root_.Millipede.Core.GenericArg.closed : GenericArg → Bool
@@ -334,7 +343,8 @@ def _root_.Millipede.Core.GenericArg.inst (args : List GenericArg) : GenericArg 
 /-- Whether an instance has no placeholder, so that it is compiled as it is. An instance with
 placeholders is called by a generic function at its own parameters, and each instance of that
 function calls the instance under its arguments. -/
-def _root_.Millipede.Core.Instance.closed (inst : Instance) : Bool := inst.args.all (·.closed)
+def _root_.Millipede.Core.Instance.closed (inst : Instance) : Bool :=
+  inst.args.all (·.closed)
 
 /-- The instance that an instance with placeholders, called by a generic function, stands for in
 the instance of that function under `args`. -/
@@ -348,10 +358,12 @@ end Generic
 namespace LinExpr
 
 /-- The constant `n`. -/
-def ofNat (n : Nat) : LinExpr := { const := n, terms := [] }
+def ofNat (n : Nat) : LinExpr :=
+  { const := n, terms := [] }
 
 /-- The quantity `name` times `coeff`. -/
-def term (name : String) (coeff : Nat := 1) : LinExpr := { const := 0, terms := [(name, coeff)] }
+def term (name : String) (coeff : Nat := 1) : LinExpr :=
+  { const := 0, terms := [(name, coeff)] }
 
 /-- The coefficient of the quantity `name`. -/
 def coeff (e : LinExpr) (name : String) : Nat :=
@@ -365,7 +377,8 @@ def normalize (e : LinExpr) : LinExpr :=
 protected def add (a b : LinExpr) : LinExpr :=
   normalize { const := a.const + b.const, terms := a.terms ++ b.terms }
 
-instance : Add LinExpr := ⟨LinExpr.add⟩
+instance : Add LinExpr :=
+  ⟨LinExpr.add⟩
 
 /-- The name of the product of two quantities, with its factors sorted, so that equal products
 have equal names. -/
@@ -376,18 +389,21 @@ def mulName (a b : String) : String :=
 protected def mul (a b : LinExpr) : LinExpr :=
   normalize
     { const := a.const * b.const,
-      terms := a.terms.map (fun t => (t.1, t.2 * b.const)) ++
-        b.terms.map (fun t => (t.1, t.2 * a.const)) ++
-        a.terms.flatMap fun ta => b.terms.map fun tb => (mulName ta.1 tb.1, ta.2 * tb.2) }
+      terms :=
+        a.terms.map (fun t => (t.1, t.2 * b.const)) ++
+          b.terms.map (fun t => (t.1, t.2 * a.const)) ++
+          a.terms.flatMap fun ta => b.terms.map fun tb => (mulName ta.1 tb.1, ta.2 * tb.2) }
 
-instance : Mul LinExpr := ⟨LinExpr.mul⟩
+instance : Mul LinExpr :=
+  ⟨LinExpr.mul⟩
 
 /-- A function at least as large as each of two, taking the larger coefficient of each
 quantity. -/
 def maxCw (a b : LinExpr) : LinExpr :=
   { const := max a.const b.const,
-    terms := ((a.terms ++ b.terms).map (·.1)).eraseDups.map fun name =>
-      (name, max (a.coeff name) (b.coeff name)) }
+    terms :=
+      ((a.terms ++ b.terms).map (·.1)).eraseDups.map fun name =>
+        (name, max (a.coeff name) (b.coeff name)) }
 
 end LinExpr
 
@@ -407,17 +423,19 @@ mutual
 its own words; an array has at most its length times its element's words, because every element
 type is aligned to at most a word. -/
 def wordsPoly (width : Width) (params : List GenericParam) (ty : Ty) : LinExpr :=
-  if ty.closed then .ofNat ((ty.size width + 7) / 8) else match ty with
-  | .slots elem len =>
-    if elem = .unit ∧ 2 * holeBase ≤ len then
-      match params[len - 2 * holeBase]? with
-      | some param => .term param.quantity
-      | none => .ofNat 0
-    else natPoly params len * (wordsPoly width params elem + .ofNat 1)
-  | .arr elem len => natPoly params len * wordsPoly width params elem
-  | .struct fields _ => .ofNat 1 + wordsListPoly width params fields
-  | .enum payloads _ => .ofNat 1 + wordsMaxPoly width params payloads
-  | ty => .ofNat ((ty.size width + 7) / 8)
+  if ty.closed then .ofNat ((ty.size width + 7) / 8)
+  else
+    match ty with
+    | .slots elem len =>
+      if elem = .unit ∧ 2 * holeBase ≤ len then
+        match params[len - 2 * holeBase]? with
+        | some param => .term param.quantity
+        | none => .ofNat 0
+      else natPoly params len * (wordsPoly width params elem + .ofNat 1)
+    | .arr elem len => natPoly params len * wordsPoly width params elem
+    | .struct fields _ => .ofNat 1 + wordsListPoly width params fields
+    | .enum payloads _ => .ofNat 1 + wordsMaxPoly width params payloads
+    | ty => .ofNat ((ty.size width + 7) / 8)
 /-- At least the words of the fields of a structure. -/
 def wordsListPoly (width : Width) (params : List GenericParam) : TyList → LinExpr
   | .nil => .ofNat 0
@@ -466,7 +484,8 @@ def expBound (ctx : BoundCtx) : Exp → LinExpr
   | .switch _ _ arms dflt => ctx.node + (armsBound ctx arms).maxCw (expBound ctx dflt)
   | .loop _ _ _ limit body => ctx.node + natPoly ctx.params limit * expBound ctx body
   | .call callee _ _ =>
-    ctx.node + match callee with
+    ctx.node +
+      match callee with
       | .fn sym => ctx.callee sym
       | _ => .ofNat 0
   | _ => ctx.node
@@ -481,7 +500,8 @@ end Generic
 /-- The declaration of the instance of the generic function `decl` under `args`, which is what a
 caller's compile reads: the instance's symbol and signature, and the generic function's bounds at
 the arguments. It is refused when `decl` is not generic or the arguments do not fit. -/
-def Decl.instantiate (width : Width) (decl : Decl) (args : List GenericArg) : Except String Decl := do
+def Decl.instantiate (width : Width) (decl : Decl) (args : List GenericArg) : Except String Decl :=
+  do
   let some generic := decl.generic
     | throw s!"{decl.name} is not generic"
   let params := generic.params
@@ -489,8 +509,7 @@ def Decl.instantiate (width : Width) (decl : Decl) (args : List GenericArg) : Ex
     throw s!"the arguments of an instance of {decl.name} do not fit its parameters"
   let value : String → Nat := Generic.quantity width params args
   let sym := Generic.instanceSymbol decl.name args
-  return { name := sym, sig := decl.sig.inst args,
-           cost := .ofNat (decl.cost.eval value), stack := generic.stack.eval value,
-           bounded := decl.bounded, labels := decl.labels }
+  return { name := sym, sig := decl.sig.inst args, cost := .ofNat (decl.cost.eval value),
+           stack := generic.stack.eval value, bounded := decl.bounded, labels := decl.labels }
 
 end Millipede.Core

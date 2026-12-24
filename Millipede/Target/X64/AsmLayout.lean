@@ -25,22 +25,35 @@ theorem readBytes_add (mem : Memory) (addr count more : Nat) :
   simp [Memory.readBytes, List.range_add, Function.comp_def, Nat.add_assoc]
 
 /-- The machine fetches, at an offset of placed code that holds an encoding, what it encodes. -/
-theorem fetch_at (env : MachEnv) (state : MachState) (placement : Backend.Placement) (offset : Nat) (bytes enc : List UInt8)
-    (instr : MachInstr) (placed : CodePlaced env state.mem placement bytes)
-    (hrip : state.rip = BitVec.ofNat 64 (placement.codeBase + offset)) (henc : encode instr = some enc)
-    (hlen : enc.length ≤ maxInstrLength) (hfit : offset + enc.length ≤ bytes.length)
+theorem fetch_at (env : MachEnv) (state : MachState) (placement : Backend.Placement) (offset : Nat)
+    (bytes enc : List UInt8) (instr : MachInstr) (placed : CodePlaced env state.mem placement bytes)
+    (hrip : state.rip = BitVec.ofNat 64 (placement.codeBase + offset))
+    (henc : encode instr = some enc) (hlen : enc.length ≤ maxInstrLength)
+    (hfit : offset + enc.length ≤ bytes.length)
     (hslice : (bytes.drop offset).take enc.length = enc) :
     fetch env state = some { instr, length := enc.length } := by
   have hripNat : state.rip.toNat = placement.codeBase + offset := by
-    rw [hrip, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by have := placed.noWrap; omega)]
+    rw [hrip, BitVec.toNat_ofNat,
+      Nat.mod_eq_of_lt
+        (by
+          have := placed.noWrap; omega)]
   -- the bytes from the offset are the encoding, since each byte of the code is at its address
   have hencAt : state.mem.readBytes (placement.codeBase + offset) enc.length = enc := by
-    refine Eq.trans (List.ext_getElem (by simp [Memory.readBytes]; omega) fun i h1 _ => ?_) hslice
+    refine
+      Eq.trans
+        (List.ext_getElem
+          (by
+            simp [Memory.readBytes]; omega)
+          fun i h1 _ => ?_)
+        hslice
     have := congrArg (·[offset + i]?) placed.bytesAt
     simp only [Memory.readBytes, List.length_map, List.length_range] at h1
     simpa [Memory.readBytes, Nat.add_assoc, show offset + i < bytes.length by omega] using this
-  have hread : state.mem.readBytes (placement.codeBase + offset) maxInstrLength =
-      enc ++ state.mem.readBytes (placement.codeBase + offset + enc.length) (maxInstrLength - enc.length) := by
+  have hread :
+    state.mem.readBytes (placement.codeBase + offset) maxInstrLength =
+      enc ++
+        state.mem.readBytes (placement.codeBase + offset + enc.length)
+          (maxInstrLength - enc.length) := by
     rw [show maxInstrLength = enc.length + (maxInstrLength - enc.length) by omega, readBytes_add,
       hencAt]
     simp
@@ -58,32 +71,47 @@ theorem fetch_at (env : MachEnv) (state : MachState) (placement : Backend.Placem
 theorem patch_preserves (bytes field : List UInt8) (offset : Nat) (hfield : field.length = 4)
     (hfit : offset + 4 ≤ bytes.length) :
     (bytes.take offset ++ field ++ bytes.drop (offset + 4)).length = bytes.length ∧
-      ∀ p, p < offset ∨ offset + 4 ≤ p →
-        (bytes.take offset ++ field ++ bytes.drop (offset + 4))[p]? = bytes[p]? := by
-  refine ⟨by simp [hfield]; omega, fun p hp => ?_⟩
+      ∀ p,
+        p < offset ∨ offset + 4 ≤ p →
+          (bytes.take offset ++ field ++ bytes.drop (offset + 4))[p]? = bytes[p]? := by
+  refine
+    ⟨by
+      simp [hfield]; omega, fun p hp => ?_⟩
   rcases hp with hp | hp
-  · rw [List.append_assoc, List.getElem?_append_left (by simp; omega), List.getElem?_take]
+  · rw [List.append_assoc,
+      List.getElem?_append_left
+        (by
+          simp; omega),
+      List.getElem?_take]
     simp [hp]
-  · rw [List.getElem?_append_right (by simp [hfield]; omega), List.getElem?_drop]
+  · rw [List.getElem?_append_right
+        (by
+          simp [hfield]; omega),
+      List.getElem?_drop]
     congr 1; simp [hfield]; omega
 
 /-- A fold of patches that each keep the bytes outside their field keeps those bytes. -/
 theorem foldlM_patch (f : List UInt8 → AsmReloc → Option (List UInt8))
-    (hf : ∀ bytes reloc out, f bytes reloc = some out → reloc.offset + 4 ≤ bytes.length →
-      out.length = bytes.length ∧
-        ∀ p, p < reloc.offset ∨ reloc.offset + 4 ≤ p → out[p]? = bytes[p]?)
+    (hf :
+      ∀ bytes reloc out,
+        f bytes reloc = some out →
+          reloc.offset + 4 ≤ bytes.length →
+          out.length = bytes.length ∧
+            ∀ p, p < reloc.offset ∨ reloc.offset + 4 ≤ p → out[p]? = bytes[p]?)
     (relocs : List AsmReloc) (init result : List UInt8) (h : relocs.foldlM f init = some result)
     (hfit : ∀ reloc ∈ relocs, reloc.offset + 4 ≤ init.length) (p : Nat)
     (hp : ∀ reloc ∈ relocs, p < reloc.offset ∨ reloc.offset + 4 ≤ p) :
     result.length = init.length ∧ result[p]? = init[p]? := by
   induction relocs generalizing init with
-  | nil => simp at h; simp [h]
-  | cons reloc rest ih =>
+  | nil =>
+    simp at h; simp [h]
+  | cons reloc rest
+    ih =>
     simp only [List.foldlM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨mid, hstep, h⟩ := h
     obtain ⟨hlen, hkeep⟩ := hf init reloc mid hstep (hfit reloc (by simp))
-    obtain ⟨hlen', hkeep'⟩ := ih mid h (fun r hr => hlen ▸ hfit r (by simp [hr]))
-      (fun r hr => hp r (by simp [hr]))
+    obtain ⟨hlen', hkeep'⟩ :=
+      ih mid h (fun r hr => hlen ▸ hfit r (by simp [hr])) (fun r hr => hp r (by simp [hr]))
     exact ⟨hlen'.trans hlen, hkeep'.trans (hkeep p (hp reloc (by simp)))⟩
 
 /-! ## Plain instructions -/
@@ -91,7 +119,8 @@ theorem foldlM_patch (f : List UInt8 → AsmReloc → Option (List UInt8))
 /-- A plain instruction other than `ret` runs alike whatever address it falls through to. -/
 theorem execPlain_rip (state : MachState) (next next' : BitVec 64) (instr : Instr)
     (hret : instr ≠ .ret) :
-    execPlain state next' instr = (execPlain state next instr).map fun t => { t with rip := next' } := by
+    execPlain state next' instr =
+      (execPlain state next instr).map fun t => { t with rip := next' } := by
   cases instr <;> simp [execPlain, Function.comp_def] at hret ⊢
   -- `div` and `idiv`, whose divisor may be zero
   case div src =>
@@ -99,7 +128,6 @@ theorem execPlain_rip (state : MachState) (next next' : BitVec 64) (instr : Inst
     · simp
     · cases state.regs src <;> cases state.regs .rax <;> simp
       split <;> simp
-
 
 /-! ## The checked layout -/
 
@@ -110,8 +138,10 @@ structure AsmOut.Layout (out : AsmOut) (instrs : List Instr) : Prop where
   /-- the last offset is the end of the bytes -/
   last : out.offsets.getD instrs.length 0 = out.bytes.length
   /-- each instruction is laid out right between its offset and the next -/
-  instrOk : ∀ index instr, instrs[index]? = some instr →
-    out.instrOk instr (out.offsets.getD index 0) (out.offsets.getD (index + 1) 0) = true
+  instrOk :
+    ∀ index instr,
+      instrs[index]? = some instr →
+        out.instrOk instr (out.offsets.getD index 0) (out.offsets.getD (index + 1) 0) = true
   /-- the relocations are those the instructions ask for -/
   relocs : out.relocs = out.expectedRelocs instrs
   /-- no label is listed twice -/
@@ -142,8 +172,9 @@ theorem AsmOut.Layout.mono {out : AsmOut} {instrs : List Instr} (layout : out.La
   | zero => exact Nat.le_refl _
   | succ gap ih =>
     have hlt : i + gap < instrs.length := by omega
-    exact Nat.le_trans (ih (by omega) (by omega))
-      (instrOk_le _ _ _ (layout.instrOk (i + gap) instrs[i + gap] (List.getElem?_eq_getElem hlt)))
+    exact
+      Nat.le_trans (ih (by omega) (by omega))
+        (instrOk_le _ _ _ (layout.instrOk (i + gap) instrs[i + gap] (List.getElem?_eq_getElem hlt)))
 
 /-- Every offset is within the bytes. -/
 theorem AsmOut.Layout.le_length {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs)
@@ -151,26 +182,31 @@ theorem AsmOut.Layout.le_length {out : AsmOut} {instrs : List Instr} (layout : o
   layout.last ▸ layout.mono i instrs.length hi (Nat.le_refl _)
 
 /-- Each relocation is one an instruction asks for, its field within that instruction's bytes. -/
-theorem AsmOut.Layout.reloc_field {out : AsmOut} {instrs : List Instr}
-    (layout : out.Layout instrs) (reloc : AsmReloc) (hmem : reloc ∈ out.relocs) :
-    ∃ index instr, instrs[index]? = some instr ∧
-      relocAt instr (out.offsets.getD index 0) = some reloc ∧
-      out.offsets.getD index 0 ≤ reloc.offset ∧
-      reloc.offset + 4 ≤ out.offsets.getD (index + 1) 0 := by
+theorem AsmOut.Layout.reloc_field {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs)
+    (reloc : AsmReloc) (hmem : reloc ∈ out.relocs) :
+    ∃ index instr,
+      instrs[index]? = some instr ∧
+        relocAt instr (out.offsets.getD index 0) = some reloc ∧
+        out.offsets.getD index 0 ≤ reloc.offset ∧
+        reloc.offset + 4 ≤ out.offsets.getD (index + 1) 0 := by
   rw [layout.relocs, AsmOut.expectedRelocs, List.mem_filterMap] at hmem
   obtain ⟨⟨instr, index⟩, hzip, hreloc⟩ := hmem
   rw [List.mem_zipIdx_iff_getElem?] at hzip
   have hok := layout.instrOk index instr hzip
   refine ⟨index, instr, hzip, hreloc, ?_⟩
   cases instr <;> simp [relocAt] at hreloc <;> subst hreloc <;>
-    simp [AsmOut.instrOk, expectedAt, encode, fitsSigned, leSigned, leBytes, leaRelLength] at hok ⊢ <;>
+    simp [AsmOut.instrOk, expectedAt, encode, fitsSigned, leSigned, leBytes,
+      leaRelLength] at hok ⊢ <;>
     omega
 
 /-- Each relocation's field lies within the bytes. -/
 theorem AsmOut.Layout.reloc_fit {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs) :
     ∀ reloc ∈ out.relocs, reloc.offset + 4 ≤ out.bytes.length := fun reloc hmem => by
   obtain ⟨index, _, hget, -, -, hend⟩ := layout.reloc_field reloc hmem
-  have := layout.le_length (index + 1) (by have := (List.getElem?_eq_some_iff.mp hget).1; omega)
+  have :=
+    layout.le_length (index + 1)
+      (by
+        have := (List.getElem?_eq_some_iff.mp hget).1; omega)
   omega
 
 /-- In a list of labels with no label twice, looking a listed label up finds its entry. -/
@@ -179,7 +215,8 @@ theorem find_label (labels : List LabelOffset) (nodup : (labels.map (·.label)).
     labels.find? (·.label == entry.label) = some entry := by
   induction labels with
   | nil => cases hmem
-  | cons head rest ih =>
+  | cons head rest
+    ih =>
     simp only [List.map_cons, List.nodup_cons, List.mem_map] at nodup
     rcases List.mem_cons.mp hmem with rfl | hrest
     · simp
@@ -188,11 +225,9 @@ theorem find_label (labels : List LabelOffset) (nodup : (labels.map (·.label)).
       simp only [List.find?_cons, hlabel, ih nodup.2 hrest]
 
 /-- A jump's label is found at the offset of the instruction `label`. -/
-theorem AsmOut.Layout.label_offset {out : AsmOut} {instrs : List Instr}
-    (layout : out.Layout instrs) (label target : Nat)
-    (htarget : instrs[target]? = some (.label label)) :
-    out.labels.find? (·.label == label) =
-      some { label, offset := out.offsets.getD target 0 } := by
+theorem AsmOut.Layout.label_offset {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs)
+    (label target : Nat) (htarget : instrs[target]? = some (.label label)) :
+    out.labels.find? (·.label == label) = some { label, offset := out.offsets.getD target 0 } := by
   have hok := layout.instrOk target _ htarget
   simp only [AsmOut.instrOk, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hok
   exact find_label out.labels layout.labelsNodup _ hok.2

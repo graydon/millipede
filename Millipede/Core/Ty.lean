@@ -36,23 +36,23 @@ enum is its list of constructor payloads, so two declarations with the same shap
 Core type. References and slices appear only as the types of parameters and `let` bindings,
 which the checks enforce. -/
 inductive Ty where
-  /-- `Unit`, which takes no space -/
+    /-- `Unit`, which takes no space -/
   | unit
-  /-- a scalar -/
+    /-- a scalar -/
   | scalar (s : Scalar)
-  /-- a fixed-size array `Arr elem len` -/
+    /-- a fixed-size array `Arr elem len` -/
   | arr (elem : Ty) (len : Nat)
-  /-- a structure, or a pair, with its fields in declaration order; `linear` marks a structure
+    /-- a structure, or a pair, with its fields in declaration order; `linear` marks a structure
   declared linear even when no field is -/
   | struct (fields : TyList) (linear : Bool)
-  /-- an enum, laid out as a tag word followed by the payload of its constructor; a
+    /-- an enum, laid out as a tag word followed by the payload of its constructor; a
   constructor without a field has payload `unit` -/
   | enum (payloads : TyList) (linear : Bool)
-  /-- a shared (`exclusive := false`) or exclusive (`exclusive := true`) reference to a place -/
+    /-- a shared (`exclusive := false`) or exclusive (`exclusive := true`) reference to a place -/
   | ref (exclusive : Bool) (target : Ty)
-  /-- a shared or exclusive slice of consecutive elements, passed as a pointer and a length -/
+    /-- a shared or exclusive slice of consecutive elements, passed as a pointer and a length -/
   | slice (exclusive : Bool) (elem : Ty)
-  /-- `Slots elem n`, a row of `n` cells, each of which is empty or full -/
+    /-- `Slots elem n`, a row of `n` cells, each of which is empty or full -/
   | slots (elem : Ty) (len : Nat)
 /-- A list of Core types, the fields of a structure or the payloads of an enum. -/
 inductive TyList where
@@ -61,30 +61,49 @@ inductive TyList where
 end
 
 deriving instance DecidableEq for Ty
+
 deriving instance Repr for Ty
 
-instance : Inhabited Ty := ⟨.unit⟩
+instance : Inhabited Ty :=
+  ⟨.unit⟩
 
 namespace Ty
 
 /-- `UInt64` -/
-abbrev u64 : Ty := .scalar .u64
+abbrev u64 : Ty :=
+  .scalar .u64
+
 /-- `UInt8` -/
-abbrev u8 : Ty := .scalar .u8
+abbrev u8 : Ty :=
+  .scalar .u8
+
 /-- `Bool` -/
-abbrev bool : Ty := .scalar .bool
+abbrev bool : Ty :=
+  .scalar .bool
+
 /-- `usize` -/
-abbrev usize : Ty := .scalar .usize
+abbrev usize : Ty :=
+  .scalar .usize
+
 /-- `Int64` -/
-abbrev i64 : Ty := .scalar .i64
+abbrev i64 : Ty :=
+  .scalar .i64
+
 /-- `UInt32` -/
-abbrev u32 : Ty := .scalar .u32
+abbrev u32 : Ty :=
+  .scalar .u32
+
 /-- `Int32` -/
-abbrev i32 : Ty := .scalar .i32
+abbrev i32 : Ty :=
+  .scalar .i32
+
 /-- A pair `A × B`, which is a structure of two fields. -/
-abbrev pair (a b : Ty) : Ty := .struct (.cons a (.cons b .nil)) false
+abbrev pair (a b : Ty) : Ty :=
+  .struct (.cons a (.cons b .nil)) false
+
 /-- `Result ε α`, the linear enum whose constructor 0 is `ok a` and constructor 1 is `err e`. -/
-abbrev result (err ok : Ty) : Ty := .enum (.cons ok (.cons err .nil)) true
+abbrev result (err ok : Ty) : Ty :=
+  .enum (.cons ok (.cons err .nil)) true
 
 end Ty
 

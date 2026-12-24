@@ -35,21 +35,29 @@ agrees with the classification `classes` on the externs `f` calls and with `budg
 functions `f` calls. This is proof-only evidence, which the build's check of each function
 gives. -/
 def FnChecked (classes : ExternName → List String) (budgets : String → Budgets) (f : Fn) : Prop :=
-  ∃ scope : Scope, scope.check f.body (budgets f.name) = true ∧
-    (∀ name ∈ f.body.externs, ∀ cls ∈ classes name, cls ∈ scope.classesOf name) ∧
-    (∀ sym ∈ f.body.callees, scope.budgetsOf sym = budgets sym)
+  ∃ scope : Scope,
+    scope.check f.body (budgets f.name) = true ∧
+      (∀ name ∈ f.body.externs, ∀ cls ∈ classes name, cls ∈ scope.classesOf name) ∧
+      (∀ sym ∈ f.body.callees, scope.budgetsOf sym = budgets sym)
 
 /-- Extending an environment that keeps the budgets by functions whose checks pass keeps them:
 each function keeps its own by `fn_within`, because the functions before it keep theirs. -/
-theorem extendEnv_keeps {classes : ExternName → List String} {budgets : String → Budgets} {width : Width}
-    {oracle : Oracle} : ∀ (fns : List Fn) {env : Env}, EnvKeeps classes budgets env →
-      (∀ f ∈ fns, FnChecked classes budgets f) → EnvKeeps classes budgets (extendEnv width oracle env fns)
+theorem extendEnv_keeps {classes : ExternName → List String} {budgets : String → Budgets}
+    {width : Width} {oracle : Oracle} :
+    ∀ (fns : List Fn) {env : Env},
+      EnvKeeps classes budgets env →
+        (∀ f ∈ fns, FnChecked classes budgets f) →
+        EnvKeeps classes budgets (extendEnv width oracle env fns)
   | [], _, keeps, _ => keeps
-  | f :: fns, env, keeps, checked => extendEnv_keeps fns (fun sym cls args world r called => by
-      dsimp only at called; split at called
-      · next h => subst h; obtain ⟨_, chk, ext, cal⟩ := checked f (.head _)
-                  exact fn_within chk ⟨ext, fun s m c => cal s m ▸ keeps s c⟩ cls called
-      · exact keeps sym cls args world r called) fun g m => checked g (.tail _ m)
+  | f :: fns, env, keeps, checked =>
+    extendEnv_keeps fns
+      (fun sym cls args world r called => by
+        dsimp only at called; split at called
+        · next h =>
+            subst h; obtain ⟨_, chk, ext, cal⟩ := checked f (.head _)
+            exact fn_within chk ⟨ext, fun s m c => cal s m ▸ keeps s c⟩ cls called
+        · exact keeps sym cls args world r called)
+      fun g m => checked g (.tail _ m)
 
 /-- The meanings of a program whose every function passes its check, built by the same fold over
 modules as `Sources`. This is proof-only evidence. -/
@@ -58,14 +66,18 @@ inductive Checked (width : Width) (classes : ExternName → List String)
   /-- the program with no modules -/
   | empty : Checked width classes budgets (fun _ _ _ _ => none)
   /-- one more module, whose functions pass their checks -/
-  | add {meaning : Oracle → Env} (module : Module) : Checked width classes budgets meaning →
+  |
+  add {meaning : Oracle → Env} (module : Module) :
+    Checked width classes budgets meaning →
       (∀ f ∈ module.fns, FnChecked classes budgets f) →
       Checked width classes budgets (fun oracle => moduleEnv width oracle (meaning oracle) module)
 
 /-- **Every function of a checked program keeps its budgets**, under every oracle. -/
-theorem Checked.keeps {width : Width} {classes : ExternName → List String} {budgets : String → Budgets}
-    {meaning : Oracle → Env} (checked : Checked width classes budgets meaning) (oracle : Oracle) :
-    EnvKeeps classes budgets (meaning oracle) := match checked with
+theorem Checked.keeps {width : Width} {classes : ExternName → List String}
+    {budgets : String → Budgets} {meaning : Oracle → Env}
+    (checked : Checked width classes budgets meaning) (oracle : Oracle) :
+    EnvKeeps classes budgets (meaning oracle) :=
+  match checked with
   | .empty => fun _ _ _ _ _ h => nomatch h
   | .add module c fns => extendEnv_keeps module.fns (c.keeps oracle) fns
 
@@ -81,8 +93,9 @@ theorem reactor_step_count_le {classes : ExternName → List String} {budgets : 
     (keeps : EnvKeeps classes budgets env) {state next : Reactor.State} {events : List Event}
     (step : Reactor.transition exits env entry state = some { events, next }) :
     World.count (counts classes cls) events ≤ stepBudget budgets entry cls :=
-  have callLe {sym root world} (called : Reactor.call exits env sym root world = some { events, next }) :
-      World.count (counts classes cls) events ≤ (budgets sym).get cls := by
+  have callLe {sym root world}
+    (called : Reactor.call exits env sym root world = some { events, next }) :
+    World.count (counts classes cls) events ≤ (budgets sym).get cls := by
     unfold Reactor.call at called; split at called <;> cases called
     obtain ⟨appended, eq, le⟩ := keeps sym cls _ _ _ ‹_›; dsimp only at eq; rw [eq, List.drop_left]
     exact Nat.le_trans (World.count_le_of_prefix (Reactor.cutAtExit_prefix exits appended)) le
@@ -94,7 +107,8 @@ theorem reactor_step_count_le {classes : ExternName → List String} {budgets : 
 /-- A run of `n` steps, each of which emits at most `perStep` counted events, emits at most
 `n * perStep`. -/
 theorem StarN.count_le {sem : Semantics} {counted : ExternName → Bool} {perStep : Nat}
-    (stepLe : ∀ state events next, sem.Step state events next → World.count counted events ≤ perStep)
+    (stepLe :
+      ∀ state events next, sem.Step state events next → World.count counted events ≤ perStep)
     {steps : Nat} {start last : sem.State} {trace : List Event}
     (run : sem.StarN steps start trace last) : World.count counted trace ≤ steps * perStep := by
   induction run with
@@ -114,15 +128,19 @@ theorem Headline.events_within {target : Target} {meaning : Oracle → Env} {ent
     (checked : Checked target.toolchain.width classes budgets meaning) {machine : Semantics}
     {sourceStart : Reactor.State} {start : machine.State} {stackPointer : machine.State → Nat}
     {stackTop : Nat} {stackBound stepBound : Option Nat}
-    (holds : Headline.Holds (sourceReactor target meaning entry oracle) machine sourceStart start
-      stackPointer stackTop stackBound stepBound)
+    (holds :
+      Headline.Holds (sourceReactor target meaning entry oracle) machine sourceStart start
+        stackPointer stackTop stackBound stepBound)
     (cls : String) {steps : Nat} {trace : List Event} {state : machine.State}
     (run : machine.StarN steps start trace state) :
-    ∃ (n : Nat) (longer : List Event) (last : Reactor.State), trace <+: longer ∧
-      (sourceReactor target meaning entry oracle).StarN n sourceStart longer last ∧
-      World.count (counts classes cls) trace ≤ n * stepBudget budgets entry cls :=
-  let ⟨longer, isPrefix, last, n, sourceRun⟩ := (holds.traces trace).mpr ⟨trace, List.prefix_refl _, state, steps, run⟩
-  ⟨n, longer, last, isPrefix, sourceRun, Nat.le_trans (World.count_le_of_prefix isPrefix)
-    (StarN.count_le (fun _ _ _ => reactor_step_count_le cls (checked.keeps oracle)) sourceRun)⟩
+    ∃ (n : Nat) (longer : List Event) (last : Reactor.State),
+      trace <+: longer ∧
+        (sourceReactor target meaning entry oracle).StarN n sourceStart longer last ∧
+        World.count (counts classes cls) trace ≤ n * stepBudget budgets entry cls :=
+  let ⟨longer, isPrefix, last, n, sourceRun⟩ :=
+    (holds.traces trace).mpr ⟨trace, List.prefix_refl _, state, steps, run⟩
+  ⟨n, longer, last, isPrefix, sourceRun,
+    Nat.le_trans (World.count_le_of_prefix isPrefix)
+      (StarN.count_le (fun _ _ _ => reactor_step_count_le cls (checked.keeps oracle)) sourceRun)⟩
 
 end Millipede.Link

@@ -43,11 +43,15 @@ def tailValue : Exp → Option Exp
   | .ite c t e => return .ite c (← tailValue t) (← tailValue e)
   | .matchEnum p arms => return .matchEnum p (← tailArms arms)
   | .switch a cases arms dflt => return .switch a cases (← tailArms arms) (← tailValue dflt)
-  | .assign p rhs => do guard (noRet rhs); return .assign p rhs
-  | .loop ty lo hi limit body => do guard (noRet body); return .loop ty lo hi limit body
-  | e@(.atom _) | e@(.bin ..) | e@(.checked ..) | e@(.un ..) | e@(.read _) | e@(.borrow ..)
-  | e@(.borrow2 ..) | e@(.slice ..) | e@(.len _) | e@(.mk ..) | e@(.ctor ..) | e@(.call ..)
-  | e@.brk | e@.cont => some e
+  | .assign p rhs => do
+    guard (noRet rhs);
+    return .assign p rhs
+  | .loop ty lo hi limit body => do
+    guard (noRet body);
+    return .loop ty lo hi limit body
+  | e@(.atom _) | e@(.bin ..) | e@(.checked ..) | e@(.un ..) | e@(.read _) | e@(.borrow ..) |
+    e@(.borrow2 ..) | e@(.slice ..) | e@(.len _) | e@(.mk ..) | e@(.ctor ..) | e@(.call ..) |
+    e@.brk | e@.cont => some e
 /-- The arms with their tail `return`s replaced. -/
 def tailArms : ExpList → Option ExpList
   | .nil => some .nil
@@ -60,8 +64,8 @@ def noRet : Exp → Bool
   | .switch _ _ arms dflt => armsNoRet arms && noRet dflt
   | .assign _ rhs => noRet rhs
   | .loop _ _ _ _ body => noRet body
-  | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice ..
-  | .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont => true
+  | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice .. |
+    .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont => true
 /-- Whether no arm has a `return`. -/
 def armsNoRet : ExpList → Bool
   | .nil => true
@@ -126,8 +130,9 @@ def paramsRefusal (refSeen : Bool) : List Ty → Option String
       else paramsRefusal true rest
     | .slice exclusive _ =>
       if !exclusive then some "a parameter is a shared slice"
-      else if refSeen then some "a slice parameter comes after a reference or slice parameter"
-      else paramsRefusal true rest
+      else
+        if refSeen then some "a slice parameter comes after a reference or slice parameter"
+        else paramsRefusal true rest
     | _ => paramsRefusal refSeen rest
 
 /-- Why the inliner never substitutes a call of `g`, or `none` when it substitutes every call

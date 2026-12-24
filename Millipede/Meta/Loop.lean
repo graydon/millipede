@@ -64,24 +64,29 @@ def run {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (init : 
 
 /-- One iteration of a loop as a step of Lean's `forIn`, over the pair of the value of a `return`
 and the carried state. -/
-@[spec] def forStep {α ρ β : Type} (body : α → β → Option (Step ρ β)) (i : α) (s : Option ρ × β) :
+@[spec]
+def forStep {α ρ β : Type} (body : α → β → Option (Step ρ β)) (i : α) (s : Option ρ × β) :
     Option (ForInStep (Option ρ × β)) := do
   match ← body i s.2 with
-  | .next s' => pure (.yield (none, s'))
-  | .brk s' => pure (.done (none, s'))
-  | .ret v s' => pure (.done (some v, s'))
+  | .next s' =>
+    pure (.yield (none, s'))
+  | .brk s' =>
+    pure (.done (none, s'))
+  | .ret v s' =>
+    pure (.done (some v, s'))
 
 /-- What follows a loop whose `return` gave `r`: the function's return of the value, or `next`
 when the loop finished without one. `vcgen` splits on the two. -/
-@[spec] def after {ρ A : Type} (r : Option ρ) (ret : ρ → Option A) (next : Option A) : Option A :=
+@[spec]
+def after {ρ A : Type} (r : Option ρ) (ret : ρ → Option A) (next : Option A) : Option A :=
   match r with
   | some v => ret v
   | none => next
 
 /-- What follows an `if` whose branch may return: the function's return of the value `v` the
 branch returned, or `next` of the value it gave. `vcgen` splits on the two. -/
-@[spec] def afterIf {ρ β A : Type} (v : ρ ⊕ β) (ret : ρ → Option A) (next : β → Option A) :
-    Option A :=
+@[spec]
+def afterIf {ρ β A : Type} (v : ρ ⊕ β) (ret : ρ → Option A) (next : β → Option A) : Option A :=
   match v with
   | .inl r => ret r
   | .inr x => next x
@@ -98,7 +103,8 @@ inductive Leave (ρ : Type) where
 /-- What follows an `if` whose branch may leave the block: the function's return of the value
 the branch returned, the loop's `brk` or `cont`, or `next` of the value the branch gave. `vcgen`
 splits on the four. -/
-@[spec] def afterLeave {ρ β A : Type} (v : Leave ρ ⊕ β) (ret : ρ → Option A) (brk cont : Option A)
+@[spec]
+def afterLeave {ρ β A : Type} (v : Leave ρ ⊕ β) (ret : ρ → Option A) (brk cont : Option A)
     (next : β → Option A) : Option A :=
   match v with
   | .inl (.ret r) => ret r
@@ -113,7 +119,8 @@ theorem forIn_forStep {α ρ β : Type} [Counter α] (body : α → β → Optio
         iterate (fun i s => body (Counter.ofNat i) s) count lo s := by
   intro count
   induction count with
-  | zero => intro lo s; rfl
+  | zero =>
+    intro lo s; rfl
   | succ count ih =>
     -- one iteration, then the rest by induction, or the end of the loop
     intro lo s
@@ -128,7 +135,8 @@ theorem forIn_forStep {α ρ β : Type} [Counter α] (body : α → β → Optio
 
 /-- A loop is a `forIn` over its range's counter values, after the test of its static bound, so
 `vcgen` proves it with an invariant. -/
-@[spec] theorem run_eq {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (init : β)
+@[spec]
+theorem run_eq {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (init : β)
     (body : α → β → Option (Step ρ β)) :
     run range limit init body =
       if Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit then
@@ -175,8 +183,9 @@ a state that holds the same carried state. This is the hypothesis of the simulat
 each loop by evaluating both bodies. -/
 def StepsAgree {ρ β : Type} [Data ρ] (frame : Frame β) (nf : Nat → β → Option (Step ρ β))
     (core : Nat → State → Option Outcome) (lo hi : Nat) : Prop :=
-  ∀ (i : Nat) (s : β) (st : State), lo ≤ i → i < hi → frame.Holds s st →
-    ∀ step, nf i s = some step → StepAgrees frame step (core i st)
+  ∀ (i : Nat) (s : β) (st : State),
+    lo ≤ i →
+      i < hi → frame.Holds s st → ∀ step, nf i s = some step → StepAgrees frame step (core i st)
 
 /-- **The loops agree.** When every iteration agrees, `count` iterations of the normal form from a
 state that a Core state holds agree with `count` iterations of the Core body from it. The proof is
@@ -184,8 +193,11 @@ by induction on `count`, with a case for each way an iteration ends. -/
 theorem iterate_agrees {ρ β : Type} [Data ρ] {frame : Frame β} {nf : Nat → β → Option (Step ρ β)}
     {core : Nat → State → Option Outcome} {lo hi : Nat} (steps : StepsAgree frame nf core lo hi) :
     ∀ (count counter : Nat) (s : β) (st : State) (result : Option ρ × β),
-      lo ≤ counter → count ≤ hi - counter → frame.Holds s st → iterate nf count counter s = some result →
-      ExitAgrees frame result (Exp.iterate core count counter st) := by
+      lo ≤ counter →
+        count ≤ hi - counter →
+        frame.Holds s st →
+        iterate nf count counter s = some result →
+        ExitAgrees frame result (Exp.iterate core count counter st) := by
   intro count
   induction count with
   | zero =>
@@ -205,11 +217,14 @@ theorem iterate_agrees {ρ β : Type} [Data ρ] {frame : Frame β} {nf : Nat →
       simp only [Exp.iterate]
       rcases hc : core counter st with _ | ⟨_ | _ | _ | _, st'⟩ <;>
         simp only [hc, StepAgrees] at hstep ⊢
-    all_goals first
+    all_goals
+      first
       | exact ih (counter + 1) _ _ result (by omega) (by omega) hstep h
       | (simp only [Option.some.injEq] at h; subst h; done)
-      | (simp only [Option.some.injEq] at h; subst h
-         first | exact ⟨_, rfl, hstep⟩ | exact ⟨_, by rw [hstep.1], hstep.2⟩)
+      | ( simp only [Option.some.injEq] at h; subst h
+          first
+          | exact ⟨_, rfl, hstep⟩
+          | exact ⟨_, by rw [hstep.1], hstep.2⟩)
 
 /-- A Core loop, but for its static bound, which is the normal form's, and what it is evaluated
 against. This is data. -/
@@ -246,10 +261,16 @@ structure Agrees {α ρ β : Type} [Counter α] [Data ρ] (core : CoreLoop) (st 
   /-- the Core loop's upper bound is the normal form's -/
   evalHi : core.hi.evalScalar core.ctx.width st.cells core.ty = some (Scalar.toNat nf.range.hi)
   /-- each iteration of the normal form agrees with the Core body's for the same counter -/
-  steps : ∀ (c : α) (s : β) (st' : State), Scalar.toNat nf.range.lo ≤ Scalar.toNat c →
-    Scalar.toNat c < Scalar.toNat nf.range.hi → frame.Holds s st' → ∀ step, nf.body c s = some step →
-    StepAgrees frame step
-      ((core.body.eval core.ctx (st'.push (.scalar core.ty (Scalar.toNat c)))).map Outcome.pop)
+  steps :
+    ∀ (c : α) (s : β) (st' : State),
+      Scalar.toNat nf.range.lo ≤ Scalar.toNat c →
+        Scalar.toNat c < Scalar.toNat nf.range.hi →
+        frame.Holds s st' →
+        ∀ step,
+          nf.body c s = some step →
+            StepAgrees frame step
+              ((core.body.eval core.ctx (st'.push (.scalar core.ty (Scalar.toNat c)))).map
+                Outcome.pop)
   /-- the state before the loop holds the initial carried state -/
   init : frame.Holds nf.init st
 
@@ -258,21 +279,27 @@ the initial state agree, the result of the normal form's loop and the outcome of
 agree. The counter value `i` of a Core iteration is the normal form's `Counter.ofNat i`, which
 stands for `i` because it is below the upper bound, so `iterate_agrees` applies. -/
 theorem eval_agrees {α ρ β : Type} [Counter α] [Data ρ] {core : CoreLoop} {st : State}
-    {frame : Frame β} {nf : NfLoop α ρ β} {result : Option ρ × β}
-    (agrees : Agrees core st frame nf) (h : run nf.range nf.limit nf.init nf.body = some result) :
+    {frame : Frame β} {nf : NfLoop α ρ β} {result : Option ρ × β} (agrees : Agrees core st frame nf)
+    (h : run nf.range nf.limit nf.init nf.body = some result) :
     ExitAgrees frame result
       (Exp.eval core.ctx (.loop core.ty core.lo core.hi nf.limit core.body) st) := by
   simp only [run] at h
   split at h
   · rename_i hlimit
     simp only [Exp.eval, agrees.evalLo, agrees.evalHi, hlimit, ite_true]
-    refine iterate_agrees (lo := Scalar.toNat nf.range.lo) (hi := Scalar.toNat nf.range.hi) ?_ _ _
-      nf.init _ result (Nat.le_refl _) (Nat.le_refl _) ⟨agrees.init.1, agrees.init.2⟩ h
+    refine
+      iterate_agrees (lo := Scalar.toNat nf.range.lo) (hi := Scalar.toNat nf.range.hi) ?_ _ _
+        nf.init _ result (Nat.le_refl _) (Nat.le_refl _) ⟨agrees.init.1, agrees.init.2⟩ h
     -- an iteration at counter value `i` is the normal form's at `Counter.ofNat i`
     intro i s st' hlo hlt hold step hstep
     have hc : Scalar.toNat (Counter.ofNat i : α) = i := Counter.toNat_ofNat i nf.range.hi hlt
-    have := agrees.steps (Counter.ofNat i) s st' (by rw [hc]; exact hlo) (by rw [hc]; exact hlt)
-      hold step hstep
+    have :=
+      agrees.steps (Counter.ofNat i) s st'
+        (by
+          rw [hc]; exact hlo)
+        (by
+          rw [hc]; exact hlt)
+        hold step hstep
     rwa [hc] at this
   · simp at h
 

@@ -23,10 +23,12 @@ open Millipede.Backend (SelTarget Spot Src wordOf regMoves Move)
 takes, and moves of them that `parallelMove` makes. -/
 theorem syscallSetup_ok {ctx : SelCtx} {args : List Src} {code : List Instr}
     (h : syscallSetup ctx args = .ok code) :
-    ∃ number rest native argCode, args = .imm number :: rest ∧
-      Backend.genericNumber number = some native ∧ linuxSyscallArity number = some rest.length ∧
-      moves.parallelMove scratch0 (regMoves syscallArgRegs rest) = .ok argCode ∧
-      code = argCode ++ movImm .a7 native := by
+    ∃ number rest native argCode,
+      args = .imm number :: rest ∧
+        Backend.genericNumber number = some native ∧
+        linuxSyscallArity number = some rest.length ∧
+        moves.parallelMove scratch0 (regMoves syscallArgRegs rest) = .ok argCode ∧
+        code = argCode ++ movImm .a7 native := by
   rcases args with _ | ⟨(s | number), rest⟩ <;>
     simp [syscallSetup, Backend.SelCtx.refuse, bind, Except.bind] at h
   (split at h <;> try (cases h; done)); rename_i native arity hn ha
@@ -36,65 +38,91 @@ theorem syscallSetup_ok {ctx : SelCtx} {args : List Src} {code : List Instr}
   exact ⟨number, rest, native, _, rfl, hn, same ▸ ha, hm, h.symm⟩
 
 /-- RISC-V's moves run, as the parallel move needs. -/
-theorem moveLaws : target.MoveLaws := ⟨moveTo_runs, by decide, by decide, by decide, by decide⟩
+theorem moveLaws : target.MoveLaws :=
+  ⟨moveTo_runs, by decide, by decide, by decide, by decide⟩
 
 /-- **The setup of a system call** puts its arguments in `a0` to `a5` and the model's number in
 `a7`, where `ecall` reads them, writing only those, which are in the save order, and scratch
 registers. -/
-theorem setup_runs : ∀ (ctx : SelCtx) base state (args : List (Lin.Operand (Loc Reg))) code vals,
-    ctx.frame.wordBytes = target.wordBytes →
-    target.kit.syscallSetup ctx (args.map ctx.src) = .ok code →
-    target.InBody base ctx.frame.stackBytes state → (∀ arg ∈ args, target.OperandOk ctx.frame arg) →
-    (args.map ctx.src).mapM (target.srcValue state) = some vals →
-    ∃ next, target.Straight code state next ∧ target.trapReady next vals ∧
-      ∃ regs, target.Writes regs [] state next ∧
-        ∀ r ∈ regs, r ∈ target.kit.saveOrder ∨ r ∈ target.kit.conv.scratch :=
-  SelTarget.SetupFacts.runs (t := target) (argRegs := syscallArgRegs) (numReg := Reg.a7)
-    (numCode := movImm .a7)
+theorem setup_runs :
+    ∀ (ctx : SelCtx) base state (args : List (Lin.Operand (Loc Reg))) code vals,
+      ctx.frame.wordBytes = target.wordBytes →
+        target.kit.syscallSetup ctx (args.map ctx.src) = .ok code →
+        target.InBody base ctx.frame.stackBytes state →
+        (∀ arg ∈ args, target.OperandOk ctx.frame arg) →
+        (args.map ctx.src).mapM (target.srcValue state) = some vals →
+        ∃ next,
+          target.Straight code state next ∧
+            target.trapReady next vals ∧
+            ∃ regs,
+              target.Writes regs [] state next ∧
+                ∀ r ∈ regs, r ∈ target.kit.saveOrder ∨ r ∈ target.kit.conv.scratch :=
+  SelTarget.SetupFacts.runs (t := target) (argRegs := syscallArgRegs) (numReg := Reg.a7) (numCode :=
+    movImm .a7)
     { moveLaws, accepts := fun _ _ _ => syscallSetup_ok,
-      regsOk := show ∀ r ∈ syscallArgRegs, r ∈ regConv.allocatable ∧ r ∈ saveOrder ∧ r ≠ .a7 by
-        decide,
+      regsOk :=
+        show ∀ r ∈ syscallArgRegs, r ∈ regConv.allocatable ∧ r ∈ saveOrder ∧ r ≠ .a7 by decide,
       nodup := show syscallArgRegs.Nodup by decide, numSaved := show Reg.a7 ∈ saveOrder by decide,
       alloc := show ∀ r ∈ regConv.allocatable, r ∉ regConv.scratch by decide,
       number := fun native state => movImm_runs (by decide) (by decide) native state }
 
 /-! ## Labels -/
 
-@[simp] theorem toReg_noLabel (scratch : Reg) (src : Src) : NoLabel (toReg scratch src).code := by
+@[simp]
+theorem toReg_noLabel (scratch : Reg) (src : Src) : NoLabel (toReg scratch src).code := by
   unfold toReg; split <;> (try split) <;> simp
 
-@[simp] theorem moveSp_noLabel (down : Bool) (bytes : Nat) : NoLabel (moveSp down bytes) := by
+@[simp]
+theorem moveSp_noLabel (down : Bool) (bytes : Nat) : NoLabel (moveSp down bytes) := by
   unfold moveSp; split <;> (try split) <;> simp
 
-@[simp] private theorem finish_noLabel (dst : Spot) : NoLabel (finish dst) := by simp [finish]
+@[simp]
+private theorem finish_noLabel (dst : Spot) : NoLabel (finish dst) := by simp [finish]
 
 /-- **A binary operation defines no label of its own**, as RISC-V's patterns define none. -/
-theorem bin_labels : ∀ (ctx : SelCtx) pc dst op lhs rhs, ∀ instr ∈ target.kit.bin ctx pc dst op lhs
-      rhs, ∀ l, target.ctl instr = .label l → l = ctx.freshBase + pc := by
+theorem bin_labels :
+    ∀ (ctx : SelCtx) pc dst op lhs rhs,
+      ∀ instr ∈ target.kit.bin ctx pc dst op lhs rhs,
+        ∀ l, target.ctl instr = .label l → l = ctx.freshBase + pc := by
   intro ctx pc (dst : Spot) op (lhs : Src) (rhs : Src) instr mem l hctl
-  exact absurd hctl (NoLabel.noLabels (by
-    change NoLabel (selectBin dst op lhs rhs); unfold selectBin binOpCode
-    split <;> simp <;> (try split) <;> (try simp) <;> (try split) <;> (try simp)) instr mem l)
+  exact
+    absurd hctl
+      (NoLabel.noLabels
+        (by
+          change NoLabel (selectBin dst op lhs rhs); unfold selectBin binOpCode
+          split <;> simp <;> (try split) <;> (try simp) <;> (try split) <;> (try simp))
+        instr mem l)
 
 /-- **The pieces other than binary operations define no label.** -/
-theorem pieces_noLabels : ∀ (ctx : SelCtx), (∀ dst total code, target.kit.frameAddr ctx dst total =
-      .ok code → target.NoLabels code) ∧ (∀ dst width addr offset code, target.kit.load ctx dst
-      width addr offset = .ok code → target.NoLabels code) ∧ (∀ width addr offset src code,
-      target.kit.store ctx width addr offset src = .ok code → target.NoLabels code) ∧
-    (∀ src l, target.NoLabels (target.kit.jnz src l)) ∧ (∀ cmp lhs rhs l, target.NoLabels
-      (target.kit.jcmp cmp lhs rhs l)) ∧ (∀ args code, target.kit.syscallSetup ctx args =
-      .ok code → target.NoLabels code) ∧ target.NoLabels target.kit.trapPost ∧
-    (∀ frame, target.NoLabels (target.kit.enter frame)) ∧
-    (∀ frame, target.NoLabels (target.kit.leave frame)) := by
-  intro ctx; refine ⟨fun (dst : Spot) _ _ h => ?_, fun (dst : Spot) _ (_ : Src) _ _ h => ?_,
-    fun _ (_ : Src) _ (_ : Src) _ h => ?_, fun (_ : Src) _ => ?_, fun c (_ _ : Src) _ => ?_,
-    fun (_ : List Src) _ h => ?_, ?_, fun (_ : Frame) => ?_, fun (_ : Frame) => ?_⟩ <;>
-    (try cases h) <;> apply NoLabel.noLabels <;> try (simp [selectFrameAddr, selectLoad,
-      selectStore, kit, enter, pushRecord, storeSlot, leave, loadSlot]; done)
+theorem pieces_noLabels :
+    ∀ (ctx : SelCtx),
+      (∀ dst total code, target.kit.frameAddr ctx dst total = .ok code → target.NoLabels code) ∧
+        (∀ dst width addr offset code,
+          target.kit.load ctx dst width addr offset = .ok code → target.NoLabels code) ∧
+        (∀ width addr offset src code,
+          target.kit.store ctx width addr offset src = .ok code → target.NoLabels code) ∧
+        (∀ src l, target.NoLabels (target.kit.jnz src l)) ∧
+        (∀ cmp lhs rhs l, target.NoLabels (target.kit.jcmp cmp lhs rhs l)) ∧
+        (∀ args code, target.kit.syscallSetup ctx args = .ok code → target.NoLabels code) ∧
+        target.NoLabels target.kit.trapPost ∧
+        (∀ frame, target.NoLabels (target.kit.enter frame)) ∧
+        (∀ frame, target.NoLabels (target.kit.leave frame)) := by
+  intro ctx;
+  refine
+      ⟨fun (dst : Spot) _ _ h => ?_, fun (dst : Spot) _ (_ : Src) _ _ h => ?_,
+        fun _ (_ : Src) _ (_ : Src) _ h => ?_, fun (_ : Src) _ => ?_, fun c (_ _ : Src) _ => ?_,
+        fun (_ : List Src) _ h => ?_, ?_, fun (_ : Frame) => ?_, fun (_ : Frame) => ?_⟩ <;>
+    (try cases h) <;>
+    apply NoLabel.noLabels <;>
+    try
+      (simp [selectFrameAddr, selectLoad, selectStore, kit, enter, pushRecord, storeSlot, leave,
+         loadSlot];
+       done)
   · cases c <;> simp [target_kit, kit, branchOf]
   · obtain ⟨_, _, _, _, -, -, -, hm, rfl⟩ := syscallSetup_ok h
     obtain ⟨_, -, rfl⟩ := SelTarget.parallelMove_seq (t := target) hm
-    exact (noLabel_append _ _).mpr
-      ⟨(noLabel_flatMap _ _).mpr fun _ _ => moveTo_noLabel _ _, movImm_noLabel _ _⟩
+    exact
+      (noLabel_append _ _).mpr
+        ⟨(noLabel_flatMap _ _).mpr fun _ _ => moveTo_noLabel _ _, movImm_noLabel _ _⟩
 
 end Millipede.RV64

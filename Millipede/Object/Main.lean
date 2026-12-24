@@ -70,9 +70,11 @@ def usage : String :=
 /-- Detect the object format from the leading magic bytes of the first input file. -/
 def detectFormat (bytes : List UInt8) : Except String Format :=
   if bytes.take 4 == [0x7F, 0x45, 0x4C, 0x46] then pure .elf
-  else if bytes.take 4 == [0xCF, 0xFA, 0xED, 0xFE] then pure .macho
-  else if bytes.take 2 == [0x64, 0x86] then pure .pe
-  else throw "cannot detect object format from magic bytes"
+  else
+    if bytes.take 4 == [0xCF, 0xFA, 0xED, 0xFE] then pure .macho
+    else
+      if bytes.take 2 == [0x64, 0x86] then pure .pe
+      else throw "cannot detect object format from magic bytes"
 
 /-- The `ObjectFormat` used to read objects, and to link them for the first object's machine when
 linking ELF. -/
@@ -84,19 +86,25 @@ def objectFormat (format : Format) (machine : Obj.Machine := .x86_64) : ObjectFo
 
 /-- Read, link and emit an executable in the named or detected format. -/
 def linkBytes (args : Args) (files : List (String × List UInt8)) : Except String (List UInt8) := do
-  let format : Format ← match args.format, files with
-    | some format, _ => pure format
-    | none, (_, bytes) :: _ => detectFormat bytes
-    | none, [] => throw "no input files"
+  let format : Format ←
+    match args.format, files with
+    | some format, _ =>
+      pure format
+    | none, (_, bytes) :: _ =>
+      detectFormat bytes
+    | none, [] =>
+      throw "no input files"
   let reader : ObjectFormat := objectFormat format
-  let objects : List Obj.Object ← files.mapM fun (input, bytes) =>
-    match reader.readObject bytes with
-    | .ok object => pure object
-    | .error message => throw s!"{input}: {message}"
+  let objects : List Obj.Object ←
+    files.mapM fun (input, bytes) =>
+        match reader.readObject bytes with
+        | .ok object => pure object
+        | .error message => throw s!"{input}: {message}"
   let machine : Obj.Machine := (objects.head?.map (·.machine)).getD .x86_64
   let targetFormat : ObjectFormat := objectFormat format machine
-  let image : Obj.Image ← targetFormat.link objects
-    { entry := args.entry, positionIndependent := args.positionIndependent }
+  let image : Obj.Image ←
+    targetFormat.link objects
+        { entry := args.entry, positionIndependent := args.positionIndependent }
   pure (targetFormat.writeExecutable image)
 
 end Millipede.LinkMain
@@ -105,16 +113,24 @@ open Millipede in
 /-- Run `millipede-link`. -/
 public def main (argv : List String) : IO UInt32 := do
   match LinkMain.parseArgs argv {} with
-  | .error message => IO.eprintln s!"{message}\n{LinkMain.usage}"; pure 2
-  | .ok { output := none, .. } | .ok { inputs := [], .. } => IO.eprintln LinkMain.usage; pure 2
+  | .error message =>
+    IO.eprintln s!"{message}\n{LinkMain.usage}";
+    pure 2
+  | .ok { output := none, .. } | .ok { inputs := [], .. } =>
+    IO.eprintln LinkMain.usage;
+    pure 2
   | .ok args@{ output := some path, .. } =>
     try
-      let files : List (String × List UInt8) ← args.inputs.mapM fun (input : String) => do
-        pure (input, (← IO.FS.readBinFile input).toList)
+      let files : List (String × List UInt8) ←
+        args.inputs.mapM fun (input : String) => do
+            pure (input, (← IO.FS.readBinFile input).toList)
       match LinkMain.linkBytes args files with
-      | .error message => IO.eprintln s!"millipede-link: {message}"; pure 1
+      | .error message =>
+        IO.eprintln s!"millipede-link: {message}";
+        pure 1
       | .ok bytes =>
         Emit.writeExecutableFile path ⟨bytes.toArray⟩
         pure 0
     catch error =>
-      IO.eprintln s!"millipede-link: {error}"; pure 1
+      IO.eprintln s!"millipede-link: {error}";
+      pure 1

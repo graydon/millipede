@@ -34,33 +34,42 @@ open Millipede.Obj Millipede.Bytes Millipede.Coff
 /-! ## Constants -/
 
 /-- The base address the image prefers, `ImageBase`. -/
-def imageBase : Nat := 0x140000000
+def imageBase : Nat :=
+  0x140000000
 
 /-- The page size, which is both the alignment of sections in memory and in the file. -/
-def pageSize : Nat := 0x1000
+def pageSize : Nat :=
+  0x1000
 
 /-- The file offset of the PE signature, which the DOS header gives as `e_lfanew`. -/
-def peOffset : Nat := 0x40
+def peOffset : Nat :=
+  0x40
 
 /-- The size of the PE32+ optional header with its 16 data directories. -/
-def optionalSize : Nat := 240
+def optionalSize : Nat :=
+  240
 
 /-- The file offset of the section table, after the signature, the file header and the optional
 header. -/
-def sectionTable : Nat := peOffset + 24 + optionalSize
+def sectionTable : Nat :=
+  peOffset + 24 + optionalSize
 
 /-- The bytes of stack the executable reserves and commits, 1 MiB. -/
-def stackSize : Nat := 0x100000
+def stackSize : Nat :=
+  0x100000
 
 /-- The DLL characteristics: `HIGH_ENTROPY_VA`, `DYNAMIC_BASE`, `NX_COMPAT` and
 `TERMINAL_SERVER_AWARE`. -/
-def dllCharacteristics : Nat := 0x8160
+def dllCharacteristics : Nat :=
+  0x8160
 
 /-- The size of the thunk of an import on x86-64, `Linker.thunkOf .x86_64`. -/
-def thunkSize : Nat := 8
+def thunkSize : Nat :=
+  8
 
 /-- The characteristics of the import section, initialized data that is read. -/
-def importFlags : Nat := 0x40000040
+def importFlags : Nat :=
+  0x40000040
 
 /-! ## Sections -/
 
@@ -75,8 +84,8 @@ def segmentHeader (placed : PlacedSegment) : SectionHeader :=
   { name := field8 (sectName segment.kind).toUTF8.toList, virtualSize := segment.memSize,
     virtualAddress := segment.vaddr,
     rawSize := if segment.kind = .bss then 0 else alignUp segment.bytes.length pageSize,
-    rawPointer := if segment.kind = .bss then 0 else placed.offset,
-    relocPointer := 0, relocCount := 0, flags := kindFlags segment.kind }
+    rawPointer := if segment.kind = .bss then 0 else placed.offset, relocPointer := 0,
+    relocCount := 0, flags := kindFlags segment.kind }
 
 /-- The address of the import section relative to the image's: the first page after the
 segments. -/
@@ -94,10 +103,12 @@ def importNames (image : Image) : StringTable :=
 
 /-- The offset of the lookup tables in the import section, after the descriptors and the null
 descriptor that ends them. -/
-def lookupStart (image : Image) : Nat := 20 * (image.imports.length + 1)
+def lookupStart (image : Image) : Nat :=
+  20 * (image.imports.length + 1)
 
 /-- The offset of the names in the import section, after the lookup tables. -/
-def namesStart (image : Image) : Nat := lookupStart image + 16 * image.imports.length
+def namesStart (image : Image) : Nat :=
+  lookupStart image + 16 * image.imports.length
 
 /-- The address of the hint/name entry of the `index`-th import: two bytes before its name. -/
 def hintName (image : Image) (index : Nat) : Nat :=
@@ -117,7 +128,8 @@ def lookupBytes (image : Image) (index : Nat) : List UInt8 :=
 /-- The import section: the descriptors and a null one, the lookup tables and the names. -/
 def importBytes (image : Image) : List UInt8 :=
   (image.imports.zipIdx.map (descriptorBytes image)).flatten ++ le 20 0 ++
-    (((List.range image.imports.length).map (lookupBytes image)).flatten ++ (importNames image).bytes)
+    (((List.range image.imports.length).map (lookupBytes image)).flatten ++
+      (importNames image).bytes)
 
 /-- The header of the import section. -/
 def importHeader (image : Image) : SectionHeader :=
@@ -160,17 +172,49 @@ structure Header where
 COFF file header of an executable image that handles addresses above 2 GiB, and the PE32+
 optional header of a console program with its data directories. -/
 def Header.bytes (header : Header) : List UInt8 :=
-  le 2 0x5A4D ++ le 58 0 ++ le 4 peOffset ++ le 4 0x4550 ++
-    le 2 machineAmd64 ++ le 2 header.sections ++ le 4 0 ++ le 4 0 ++ le 4 0 ++ le 2 optionalSize ++
+  le 2 0x5A4D ++ le 58 0 ++ le 4 peOffset ++ le 4 0x4550 ++ le 2 machineAmd64 ++
+    le 2 header.sections ++
+    le 4 0 ++
+    le 4 0 ++
+    le 4 0 ++
+    le 2 optionalSize ++
     le 2 0x22 ++
-    le 2 0x20B ++ le 1 14 ++ le 1 0 ++ le 4 header.codeSize ++ le 4 header.dataSize ++
-    le 4 header.bssSize ++ le 4 header.entry ++ le 4 header.codeBase ++
-    le 8 imageBase ++ le 4 pageSize ++ le 4 pageSize ++ le 2 6 ++ le 2 0 ++ le 2 0 ++ le 2 0 ++
-    le 2 6 ++ le 2 0 ++ le 4 0 ++ le 4 header.imageSize ++ le 4 pageSize ++ le 4 0 ++ le 2 3 ++
-    le 2 dllCharacteristics ++ le 8 stackSize ++ le 8 stackSize ++ le 8 0x100000 ++ le 8 0x1000 ++
-    le 4 0 ++ le 4 16 ++
-    le 8 0 ++ le 4 header.importRva ++ le 4 header.importSize ++ le 80 0 ++
-    le 4 header.iatRva ++ le 4 header.iatSize ++ le 24 0
+    le 2 0x20B ++
+    le 1 14 ++
+    le 1 0 ++
+    le 4 header.codeSize ++
+    le 4 header.dataSize ++
+    le 4 header.bssSize ++
+    le 4 header.entry ++
+    le 4 header.codeBase ++
+    le 8 imageBase ++
+    le 4 pageSize ++
+    le 4 pageSize ++
+    le 2 6 ++
+    le 2 0 ++
+    le 2 0 ++
+    le 2 0 ++
+    le 2 6 ++
+    le 2 0 ++
+    le 4 0 ++
+    le 4 header.imageSize ++
+    le 4 pageSize ++
+    le 4 0 ++
+    le 2 3 ++
+    le 2 dllCharacteristics ++
+    le 8 stackSize ++
+    le 8 stackSize ++
+    le 8 0x100000 ++
+    le 8 0x1000 ++
+    le 4 0 ++
+    le 4 16 ++
+    le 8 0 ++
+    le 4 header.importRva ++
+    le 4 header.importSize ++
+    le 80 0 ++
+    le 4 header.iatRva ++
+    le 4 header.iatSize ++
+    le 24 0
 
 /-- Whether the numbers of a header that the loader reads fit their fields. -/
 def Header.fits (header : Header) : Bool :=
@@ -181,12 +225,13 @@ def Header.fits (header : Header) : Bool :=
 def sectionFits (header : SectionHeader) : Bool :=
   header.name.length == 8 && header.relocCount < 2 ^ 16 &&
     [header.virtualSize, header.virtualAddress, header.rawSize, header.rawPointer,
-      header.relocPointer, header.flags].all (· < 2 ^ 32)
+          header.relocPointer, header.flags].all
+      (· < 2 ^ 32)
 
 /-- The total size in memory of an image's segments of some kinds. -/
 def kindSize (image : Image) (kinds : List SectionKind) : Nat :=
-  ((image.segments.filter fun segment => kinds.contains segment.kind).map
-    fun segment => alignUp segment.memSize pageSize).sum
+  ((image.segments.filter fun segment => kinds.contains segment.kind).map fun segment =>
+      alignUp segment.memSize pageSize).sum
 
 /-- The headers of an image's executable. The import address table is the run of the imports'
 words, which starts the first segment of data. -/
@@ -209,7 +254,10 @@ at a file offset congruent to its address, and the import section from the next 
 padded to a whole page. -/
 def executableBytes (image : Image) : List UInt8 :=
   let bodies : List UInt8 := segmentBodies pageSize (placedImage image)
-  headerPage image ++ (bodies ++ (zeros (importOffset image - (pageSize + bodies.length)) ++
-    (importBytes image ++ zeros (alignUp (importBytes image).length pageSize - (importBytes image).length))))
+  headerPage image ++
+    (bodies ++
+      (zeros (importOffset image - (pageSize + bodies.length)) ++
+        (importBytes image ++
+          zeros (alignUp (importBytes image).length pageSize - (importBytes image).length))))
 
 end Millipede.Pe

@@ -32,7 +32,8 @@ def quantVal (e : Ex) : Ex :=
   | e => .proj e 0 `val .u64
 
 /-- The quantity of type `ty` whose word is `e`. -/
-def quantMk (ty : MTy) (e : Ex) : Ex := .mk ty [e]
+def quantMk (ty : MTy) (e : Ex) : Ex :=
+  .mk ty [e]
 
 /-- The dimension and the number of base units of a quantity's unit, from its reduced index. -/
 def unitScale (head : TyHead) : MetaM (Expr × Nat) := do
@@ -42,8 +43,10 @@ def unitScale (head : TyHead) : MetaM (Expr × Nat) := do
     throwError "the unit of {head.shown} does not reduce to a `Measure` as every module sees it; \
       a unit's value is exposed, as an `abbrev` is, so that every module converts alike"
   match args[2]!.nat? <|> args[2]!.rawNatLit? with
-  | some n => return (args[1]!, n)
-  | none => throwError "the scale of the unit of {head.shown} must be known before the program runs"
+  | some n =>
+    return (args[1]!, n)
+  | none =>
+    throwError "the scale of the unit of {head.shown} must be known before the program runs"
 
 /-- Refuse two quantities of different units. -/
 def sameUnit (stx : Syntax) (a b : TyHead) (what : String) : MetaM Unit := do
@@ -55,7 +58,8 @@ def sameUnit (stx : Syntax) (a b : TyHead) (what : String) : MetaM Unit := do
 `none` when neither is. -/
 def quantArith? (stx : Syntax) (op : BinOp) (a b : Ex) : MetaM (Option Ex) := do
   match quantity? a.ty, quantity? b.ty with
-  | none, none => return none
+  | none, none =>
+    return none
   | some u, some v =>
     if op == .add || op == .sub || op == .addW || op == .subW || op == .mod then
       sameUnit stx u v "this combines"
@@ -68,13 +72,15 @@ def quantArith? (stx : Syntax) (op : BinOp) (a b : Ex) : MetaM (Option Ex) := do
         algebra of dimensions; multiply a quantity by a plain number"
     throwErrorAt stx "this operation does not apply to quantities; apply it to `.val`"
   | some _, none =>
-    unless b.ty == .u64 do throwErrorAt stx "a quantity is scaled by a `UInt64`"
+    unless b.ty == .u64 do
+      throwErrorAt stx "a quantity is scaled by a `UInt64`"
     unless op == .mul || op == .mulW || op == .div do
       throwErrorAt stx "this combines a quantity in {a.ty.display} with a plain number; give the \
         number a unit with `⟨n⟩`"
     return some (quantMk a.ty (.bin op .u64 (quantVal a) b))
   | none, some _ =>
-    unless a.ty == .u64 do throwErrorAt stx "a quantity is scaled by a `UInt64`"
+    unless a.ty == .u64 do
+      throwErrorAt stx "a quantity is scaled by a `UInt64`"
     unless op == .mul || op == .mulW do
       throwErrorAt stx "this combines a plain number with a quantity in {b.ty.display}; give the \
         number a unit with `⟨n⟩`"
@@ -84,11 +90,13 @@ def quantArith? (stx : Syntax) (op : BinOp) (a b : Ex) : MetaM (Option Ex) := do
 neither is. -/
 def quantCompare? (stx : Syntax) (op : BinOp) (a b : Ex) : MetaM (Option Ex) := do
   match quantity? a.ty, quantity? b.ty with
-  | none, none => return none
+  | none, none =>
+    return none
   | some u, some v =>
     sameUnit stx u v "this compares"
     return some (.bin op .u64 (quantVal a) (quantVal b))
-  | _, _ => throwErrorAt stx "a quantity is compared only with a quantity of its unit"
+  | _, _ =>
+    throwErrorAt stx "a quantity is compared only with a quantity of its unit"
 
 /-- `Q.conv` of the quantity `e` into the quantity type `target`: the word times the exact factor
 from a coarse unit to a fine one, or divided by it from a fine unit to a coarse one. Units of

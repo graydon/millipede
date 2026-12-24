@@ -32,21 +32,23 @@ namespace Millipede.Link
 
 /-- Extending meanings by functions none of which is named `sym` keeps the meaning of `sym`. -/
 theorem extendEnv_not_mem {width : Core.Width} {oracle : Oracle} {sym : String} :
-    ∀ {before : Core.Env} {fns : List Core.Fn}, sym ∉ fns.map (·.name) →
-      extendEnv width oracle before fns sym = before sym
+    ∀ {before : Core.Env} {fns : List Core.Fn},
+      sym ∉ fns.map (·.name) → extendEnv width oracle before fns sym = before sym
   | _, [], _ => rfl
   | before, fn :: rest, absent => by
     simp only [List.map_cons, List.mem_cons, not_or] at absent
-    have later := extendEnv_not_mem (width := width) (oracle := oracle) (before := fun s =>
-      if s = fn.name then fn.meaning { width, env := before, oracle } else before s) absent.2
+    have later :=
+      extendEnv_not_mem (width := width) (oracle := oracle) (before := fun s =>
+        if s = fn.name then fn.meaning { width, env := before, oracle } else before s) absent.2
     simp only [extendEnv, List.foldl_cons] at later ⊢
     rw [later, ite_eq_right absent.1]
 
 /-- The functions of a list are in order when each calls only functions before it in the list or
 symbols the list does not define. This is a `Prop`. -/
 def CallsInOrder (fns : List Core.Fn) : Prop :=
-  ∀ (index : Nat) (fn : Core.Fn), fns[index]? = some fn → ∀ sym ∈ fn.body.callees,
-    sym ∈ (fns.take index).map (·.name) ∨ sym ∉ fns.map (·.name)
+  ∀ (index : Nat) (fn : Core.Fn),
+    fns[index]? = some fn →
+      ∀ sym ∈ fn.body.callees, sym ∈ (fns.take index).map (·.name) ∨ sym ∉ fns.map (·.name)
 
 /-- **Each function means its body in the meanings it extends.** Extending meanings by functions
 of distinct names, each calling only functions before it or symbols the list does not define,
@@ -55,35 +57,42 @@ meaning is taken in the meanings before it, which agree with the extended ones o
 because no later function has the name of one of them, by `Core.Fn.meaning_congr`. -/
 theorem extendEnv_self {width : Core.Width} {oracle : Oracle} {before : Core.Env}
     {fns : List Core.Fn} (distinct : (fns.map (·.name)).Nodup) (inOrder : CallsInOrder fns) :
-    ∀ fn ∈ fns, extendEnv width oracle before fns fn.name =
-      fn.meaning { width, env := extendEnv width oracle before fns, oracle } := by
+    ∀ fn ∈ fns,
+      extendEnv width oracle before fns fn.name =
+        fn.meaning { width, env := extendEnv width oracle before fns, oracle } := by
   intro fn member
   obtain ⟨index, lt, rfl⟩ := List.getElem_of_mem member
   have split : fns = fns.take index ++ fns[index] :: fns.drop (index + 1) := by
-    conv => lhs; rw [← List.take_append_drop index fns]
+    conv =>
+      lhs; rw [← List.take_append_drop index fns]
     rw [List.drop_eq_getElem_cons lt]
   have found : fns[index]? = some fns[index] := List.getElem?_eq_getElem lt
   generalize fns[index] = fn at split found ⊢
   let earlier : Core.Env := extendEnv width oracle before (fns.take index)
-  have whole : extendEnv width oracle before fns =
-      extendEnv width oracle (fun s => if s = fn.name then
-        fn.meaning { width, env := earlier, oracle } else earlier s) (fns.drop (index + 1)) := by
-    conv => lhs; rw [split]
+  have whole :
+    extendEnv width oracle before fns =
+      extendEnv width oracle
+        (fun s => if s = fn.name then fn.meaning { width, env := earlier, oracle } else earlier s)
+        (fns.drop (index + 1)) := by
+    conv =>
+      lhs; rw [split]
     simp only [extendEnv, List.foldl_append, List.foldl_cons]
     rfl
   rw [split, List.map_append, List.nodup_append, List.map_cons, List.nodup_cons] at distinct
   obtain ⟨-, ⟨notLater, -⟩, disjoint⟩ := distinct
-  have own : extendEnv width oracle before fns fn.name =
-      fn.meaning { width, env := earlier, oracle } := by
+  have own :
+    extendEnv width oracle before fns fn.name = fn.meaning { width, env := earlier, oracle } := by
     rw [whole, extendEnv_not_mem notLater, ite_eq_left rfl]
-  have agree : ∀ sym ∈ fn.body.callees,
-      earlier sym = extendEnv width oracle before fns sym := by
+  have agree : ∀ sym ∈ fn.body.callees, earlier sym = extendEnv width oracle before fns sym := by
     intro sym called
     rw [whole]
     have notThere : sym ∉ (fn :: fns.drop (index + 1)).map (·.name) := by
       rcases inOrder index fn found sym called with inEarlier | absent
       · exact fun h => disjoint sym inEarlier sym h rfl
-      · exact fun h => absent (by rw [split, List.map_append]; exact List.mem_append_right _ h)
+      · exact fun h =>
+          absent
+            (by
+              rw [split, List.map_append]; exact List.mem_append_right _ h)
     simp only [List.map_cons, List.mem_cons, not_or] at notThere
     rw [extendEnv_not_mem notThere.2, ite_eq_right notThere.1]
   rw [own]
@@ -98,11 +107,12 @@ def stepNames (steps : List CompileStep) : List String :=
 /-- The compiles of a program, in link order, as `Separate` makes them: each module compiles
 against declarations of the units before it, and the units are the program's. This is
 proof-only evidence. -/
-structure Steps (toolchain : Toolchain) (units : List CompiledUnit)
-    (steps : List CompileStep) : Prop where
+structure Steps (toolchain : Toolchain) (units : List CompiledUnit) (steps : List CompileStep) :
+    Prop where
   /-- each module compiles against declarations of the units before it -/
-  compile : ∀ (index : Nat) (step : CompileStep), steps[index]? = some step →
-    step.After toolchain ((steps.take index).map (·.unit))
+  compile :
+    ∀ (index : Nat) (step : CompileStep),
+      steps[index]? = some step → step.After toolchain ((steps.take index).map (·.unit))
   /-- the units are the program's -/
   units : units = steps.map (·.unit)
 
@@ -110,14 +120,20 @@ structure Steps (toolchain : Toolchain) (units : List CompiledUnit)
 symbol of each function that is not generic means the function in the meanings of the whole
 program, and each such function calls only functions of the program. This is proof-only
 evidence. -/
-structure StepsMean (width : Core.Width) (meaning : Oracle → Core.Env)
-    (steps : List CompileStep) : Prop where
+structure StepsMean (width : Core.Width) (meaning : Oracle → Core.Env) (steps : List CompileStep) :
+    Prop where
   /-- each function's symbol means the function -/
-  self : ∀ oracle, ∀ step ∈ steps, ∀ fn ∈ step.module.fns, fn.params.isEmpty = true →
-    meaning oracle fn.name = fn.meaning { width, env := meaning oracle, oracle }
+  self :
+    ∀ oracle,
+      ∀ step ∈ steps,
+        ∀ fn ∈ step.module.fns,
+          fn.params.isEmpty = true →
+            meaning oracle fn.name = fn.meaning { width, env := meaning oracle, oracle }
   /-- each function calls only functions of the program -/
-  callees : ∀ step ∈ steps, ∀ fn ∈ step.module.fns, fn.params.isEmpty = true →
-    ∀ sym ∈ fn.body.callees, sym ∈ stepNames steps
+  callees :
+    ∀ step ∈ steps,
+      ∀ fn ∈ step.module.fns,
+        fn.params.isEmpty = true → ∀ sym ∈ fn.body.callees, sym ∈ stepNames steps
 
 /-- The functions of a compile none of whose functions is generic call only functions before them
 and declarations of the compile that are not generic. -/
@@ -125,8 +141,9 @@ theorem StepFacts.callees {toolchain : Toolchain} {step : CompileStep}
     {parts : Driver.UnitParts toolchain} (facts : StepFacts toolchain step parts)
     (concrete : ∀ fn ∈ step.module.fns, fn.params.isEmpty = true) (index : Nat) (fn : Core.Fn)
     (found : step.module.fns[index]? = some fn) :
-    ∀ sym ∈ fn.body.callees, sym ∈ (step.module.fns.take index).map (·.name) ∨
-      ∃ decl ∈ step.known, decl.name = sym ∧ decl.generic = none := by
+    ∀ sym ∈ fn.body.callees,
+      sym ∈ (step.module.fns.take index).map (·.name) ∨
+        ∃ decl ∈ step.known, decl.name = sym ∧ decl.generic = none := by
   obtain ⟨instances, imported, checked⟩ := facts.facts.importsOk
   rw [facts.instances] at imported
   cases imported
@@ -142,14 +159,14 @@ functions'. -/
 theorem declaredSymbols_steps {toolchain : Toolchain} :
     ∀ {steps : List CompileStep},
       (∀ step ∈ steps, ∃ units, step.After toolchain units) →
-      declaredSymbols (steps.map (·.unit)) = stepNames steps
+        declaredSymbols (steps.map (·.unit)) = stepNames steps
   | [], _ => rfl
   | step :: rest, compiled => by
     obtain ⟨_, after⟩ := compiled step List.mem_cons_self
     obtain ⟨_, facts⟩ := after.compiles.facts
     have names := facts.names
-    have later := declaredSymbols_steps (fun other member =>
-      compiled other (List.mem_cons_of_mem _ member))
+    have later :=
+      declaredSymbols_steps (fun other member => compiled other (List.mem_cons_of_mem _ member))
     simp only [declaredSymbols, CompiledUnit.exports, List.map_cons, List.flatMap_cons,
       List.map_append, stepNames] at later ⊢
     rw [names, later]
@@ -162,20 +179,21 @@ module is an earlier one's, so the earlier functions' meanings stay and `extendE
 the new ones. -/
 theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
     {units : List CompiledUnit} (separate : Separate toolchain meaning units) :
-    ∃ steps, Steps toolchain units steps ∧
-      ((declaredSymbols units).Nodup → StepsMean toolchain.width meaning steps) := by
+    ∃ steps,
+      Steps toolchain units steps ∧
+        ((declaredSymbols units).Nodup → StepsMean toolchain.width meaning steps) := by
   induction separate with
   | empty =>
-    exact ⟨[], ⟨fun _ _ found => (by cases found), rfl⟩,
-      fun _ => ⟨fun _ _ member => (by cases member), fun _ member => (by cases member)⟩⟩
+    exact
+      ⟨[], ⟨fun _ _ found => (by cases found), rfl⟩, fun _ =>
+        ⟨fun _ _ member => (by cases member), fun _ member => (by cases member)⟩⟩
   | add step separate after ih =>
     rename_i meaning units
     obtain ⟨steps, ⟨compile, unitsAre⟩, mean⟩ := ih
     have compiledAll : ∀ s ∈ steps, ∃ units, s.After toolchain units := fun s member =>
       let ⟨index, found⟩ := List.getElem?_of_mem member
       ⟨_, compile index s found⟩
-    refine ⟨steps ++ [step], ⟨fun index s found => ?_, by simp [unitsAre]⟩,
-      fun distinct => ?_⟩
+    refine ⟨steps ++ [step], ⟨fun index s found => ?_, by simp [unitsAre]⟩, fun distinct => ?_⟩
     · -- the new compile is against declarations of the units before it
       rcases Nat.lt_or_ge index steps.length with lt | ge
       · rw [List.getElem?_append_left lt] at found
@@ -194,29 +212,38 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
       obtain ⟨_, facts⟩ := after.compiles.facts
       have earlierNames : declaredSymbols units = stepNames steps :=
         unitsAre ▸ declaredSymbols_steps compiledAll
-      have split : declaredSymbols (units ++ [step.unit]) =
+      have split :
+        declaredSymbols (units ++ [step.unit]) =
           stepNames steps ++ step.module.fns.map (·.name) := by
         simp only [declaredSymbols, CompiledUnit.exports, List.map_append, List.flatMap_append,
           List.flatMap_cons, List.flatMap_nil, List.append_nil, ← facts.names, ← earlierNames]
       rw [split, List.nodup_append] at distinct
       obtain ⟨distinctEarlier, distinctModule, disjoint⟩ := distinct
-      have known := mean (by rw [earlierNames]; exact distinctEarlier)
+      have known :=
+        mean
+          (by
+            rw [earlierNames]; exact distinctEarlier)
       have fresh : ∀ sym ∈ stepNames steps, sym ∉ step.module.fns.map (·.name) :=
         fun sym earlier mine => disjoint sym earlier sym mine rfl
       -- a function of the new module that is not generic calls a function before it or an
       -- earlier module's
-      have callsEarlier : ∀ fn ∈ step.module.fns, fn.params.isEmpty = true →
-          ∀ index, step.module.fns[index]? = some fn → ∀ sym ∈ fn.body.callees,
-            sym ∈ (step.module.fns.take index).map (·.name) ∨ sym ∈ stepNames steps := by
+      have callsEarlier :
+        ∀ fn ∈ step.module.fns,
+          fn.params.isEmpty = true →
+            ∀ index,
+              step.module.fns[index]? = some fn →
+                ∀ sym ∈ fn.body.callees,
+                  sym ∈ (step.module.fns.take index).map (·.name) ∨ sym ∈ stepNames steps := by
         intro fn fnMember plain index found sym called
-        rcases facts.callees (facts.concrete fnMember plain) index fn found sym called with
-          before | ⟨decl, member, named, -⟩
+        rcases facts.callees (facts.concrete fnMember plain) index fn found sym called with before |
+          ⟨decl, member, named, -⟩
         · exact Or.inl before
         · refine Or.inr ?_
           rw [← earlierNames, declaredSymbols, ← named]
           exact List.mem_map_of_mem (after.imports decl member)
-      refine ⟨fun oracle s member fn fnMember plain => ?_,
-        fun s member fn fnMember plain sym called => ?_⟩
+      refine
+        ⟨fun oracle s member fn fnMember plain => ?_, fun s member fn fnMember plain sym called =>
+          ?_⟩
       · simp only [List.mem_append, List.mem_singleton] at member
         rcases member with earlier | rfl
         · -- an earlier function keeps its meaning, and so do its callees
@@ -225,19 +252,23 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
           show extendEnv _ _ _ step.module.fns fn.name = _
           rw [extendEnv_not_mem notMine, known.self oracle s earlier fn fnMember plain]
           refine (Core.Fn.meaning_congr fun sym called => ?_).symm
-          exact (extendEnv_not_mem
-            (fresh sym (known.callees s earlier fn fnMember plain sym called))).symm
+          exact
+            (extendEnv_not_mem
+                (fresh sym (known.callees s earlier fn fnMember plain sym called))).symm
         · -- the module's functions are not generic, and each calls one before it or an earlier
           -- module's
           have inOrder : CallsInOrder s.module.fns := by
             intro index g found sym called
-            rcases callsEarlier g (List.mem_of_getElem? found)
+            rcases
+              callsEarlier g (List.mem_of_getElem? found)
                 (facts.concrete fnMember plain g (List.mem_of_getElem? found)) index found sym
-                called with before | earlier
+                called with
+              before | earlier
             · exact Or.inl before
             · exact Or.inr (fresh sym earlier)
-          exact extendEnv_self (width := toolchain.width) (oracle := oracle)
-            (before := meaning oracle) distinctModule inOrder fn fnMember
+          exact
+            extendEnv_self (width := toolchain.width) (oracle := oracle) (before := meaning oracle)
+              distinctModule inOrder fn fnMember
       · simp only [stepNames, List.flatMap_append, List.mem_append]
         simp only [List.mem_append, List.mem_singleton] at member
         rcases member with earlier | rfl
@@ -245,8 +276,9 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
         · obtain ⟨index, found⟩ := List.getElem?_of_mem fnMember
           rcases callsEarlier fn fnMember plain index found sym called with before | earlier
           · rw [List.map_take] at before
-            exact Or.inr (List.mem_flatMap.mpr ⟨_, List.mem_singleton_self _,
-              List.mem_of_mem_take before⟩)
+            exact
+              Or.inr
+                (List.mem_flatMap.mpr ⟨_, List.mem_singleton_self _, List.mem_of_mem_take before⟩)
           · exact Or.inl earlier
 
 /-! ## What the link checks -/
@@ -254,12 +286,15 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
 /-- What `linkUnits` checks of the units' symbols: each is declared by one unit, and each C
 function a unit calls is declared by no unit and defined by the object of some unit or given an
 address. -/
-theorem linkUnits_symbols {toolchain : Toolchain} {units : List CompiledUnit}
-    {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
+theorem linkUnits_symbols {toolchain : Toolchain} {units : List CompiledUnit} {entry : ProgramEntry}
+    {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) :
-    (declaredSymbols units).Nodup ∧ ∀ unit ∈ units, ∀ sym ∈ unit.cImports,
-      sym ∉ declaredSymbols units ∧ ((∃ other ∈ units, sym ∈ other.object.definedGlobals) ∨
-        ∃ addr, (sym, addr) ∈ cSymbols) := by
+    (declaredSymbols units).Nodup ∧
+      ∀ unit ∈ units,
+        ∀ sym ∈ unit.cImports,
+          sym ∉ declaredSymbols units ∧
+            ((∃ other ∈ units, sym ∈ other.object.definedGlobals) ∨
+              ∃ addr, (sym, addr) ∈ cSymbols) := by
   have checked : checkSymbols units cSymbols = .ok () := by
     simp only [linkUnits, bind, Except.bind] at links
     split at links; · cases links
@@ -271,8 +306,8 @@ theorem linkUnits_symbols {toolchain : Toolchain} {units : List CompiledUnit}
     refine ⟨distinct, fun unit member sym imported => ?_⟩
     split at checked
     · rename_i none
-      have := List.filterMap_eq_nil_iff.mp
-        (List.flatMap_eq_nil_iff.mp none unit member) sym imported
+      have :=
+        List.filterMap_eq_nil_iff.mp (List.flatMap_eq_nil_iff.mp none unit member) sym imported
       by_cases declared : sym ∈ declaredSymbols units
       · simp_all
       · by_cases given : cSymbols.any (·.1 == sym) = true
@@ -285,21 +320,24 @@ theorem linkUnits_symbols {toolchain : Toolchain} {units : List CompiledUnit}
 
 private theorem apart_of_all {addrOf : String → Option Nat} {syms : List String}
     {units : List CompiledUnit} (ok : symbolsApart syms units addrOf = true) :
-    ∀ sym ∈ syms, ∀ unit ∈ units, ∀ c ∈ unit.cImports, ∀ addr,
-      addrOf sym = some addr → addrOf c ≠ some addr := by
+    ∀ sym ∈ syms,
+      ∀ unit ∈ units,
+        ∀ c ∈ unit.cImports, ∀ addr, addrOf sym = some addr → addrOf c ≠ some addr := by
   intro sym inSyms unit inUnits c inImports addr placed same
-  have h := List.all_eq_true.mp
-    (List.all_eq_true.mp (List.all_eq_true.mp ok sym inSyms) unit inUnits) c inImports
+  have h :=
+    List.all_eq_true.mp (List.all_eq_true.mp (List.all_eq_true.mp ok sym inSyms) unit inUnits) c
+      inImports
   simp [placed, same] at h
 
 private theorem linkUnits_apart_ok {toolchain : Toolchain} {units : List CompiledUnit}
     {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) :
     built.cSymbols = cSymbols ∧
-      let resolved := toolchain.objectFormat.resolveInputs built.objects
-        { entry := toolchain.entrySymbol, cSymbols }
+      let resolved :=
+        toolchain.objectFormat.resolveInputs built.objects
+          { entry := toolchain.entrySymbol, cSymbols }
       cApart units (symbolAddress resolved.1 resolved.2) = true ∧
-      osApart toolchain units (symbolAddress resolved.1 resolved.2) = true := by
+        osApart toolchain units (symbolAddress resolved.1 resolved.2) = true := by
   simp only [linkUnits, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
     exists_false, and_false, false_or] at links
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ended⟩ := links
@@ -310,29 +348,37 @@ private theorem linkUnits_apart_ok {toolchain : Toolchain} {units : List Compile
 
 /-- **The link keeps Millipede's symbols apart from C's**: no symbol a unit declares is at the
 address the link gives a C function a unit calls. -/
-theorem linkUnits_apart {toolchain : Toolchain} {units : List CompiledUnit}
-    {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
+theorem linkUnits_apart {toolchain : Toolchain} {units : List CompiledUnit} {entry : ProgramEntry}
+    {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) :
-    let resolved := toolchain.objectFormat.resolveInputs built.objects
-      { entry := toolchain.entrySymbol, cSymbols }
-    built.cSymbols = cSymbols ∧ ∀ sym ∈ declaredSymbols units, ∀ unit ∈ units,
-      ∀ c ∈ unit.cImports, ∀ addr,
-        symbolAddress resolved.1 resolved.2 sym = some addr →
-          symbolAddress resolved.1 resolved.2 c ≠ some addr :=
+    let resolved :=
+      toolchain.objectFormat.resolveInputs built.objects
+        { entry := toolchain.entrySymbol, cSymbols }
+    built.cSymbols = cSymbols ∧
+      ∀ sym ∈ declaredSymbols units,
+        ∀ unit ∈ units,
+          ∀ c ∈ unit.cImports,
+            ∀ addr,
+              symbolAddress resolved.1 resolved.2 sym = some addr →
+                symbolAddress resolved.1 resolved.2 c ≠ some addr :=
   let ⟨cSyms, hApart, _⟩ := linkUnits_apart_ok links
   ⟨cSyms, apart_of_all hApart⟩
 
 /-- Every OS service symbol of `toolchain` lies apart from every C function a unit calls: under
 `resolveInputs`, no OS service symbol shares an address with any C import of `units`. -/
-theorem linkUnits_osApart {toolchain : Toolchain} {units : List CompiledUnit}
-    {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
+theorem linkUnits_osApart {toolchain : Toolchain} {units : List CompiledUnit} {entry : ProgramEntry}
+    {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) :
-    let resolved := toolchain.objectFormat.resolveInputs built.objects
-      { entry := toolchain.entrySymbol, cSymbols }
-    built.cSymbols = cSymbols ∧ ∀ sym ∈ serviceSymbols toolchain, ∀ unit ∈ units,
-      ∀ c ∈ unit.cImports, ∀ addr,
-        symbolAddress resolved.1 resolved.2 sym = some addr →
-          symbolAddress resolved.1 resolved.2 c ≠ some addr :=
+    let resolved :=
+      toolchain.objectFormat.resolveInputs built.objects
+        { entry := toolchain.entrySymbol, cSymbols }
+    built.cSymbols = cSymbols ∧
+      ∀ sym ∈ serviceSymbols toolchain,
+        ∀ unit ∈ units,
+          ∀ c ∈ unit.cImports,
+            ∀ addr,
+              symbolAddress resolved.1 resolved.2 sym = some addr →
+                symbolAddress resolved.1 resolved.2 c ≠ some addr :=
   let ⟨cSyms, _, hOs⟩ := linkUnits_apart_ok links
   ⟨cSyms, apart_of_all hOs⟩
 
@@ -344,12 +390,13 @@ only what the unit declares, by `Driver.checkDefines_mem`, and the link refuses 
 unit declares. So the functions the program's Millipede units call and define are separate from
 its C functions: no symbol of a Millipede function is a C function's. -/
 theorem Steps.cDefined {toolchain : Toolchain} {cUnits units : List CompiledUnit}
-    {steps : List CompileStep} (compiles : Steps toolchain units steps)
-    {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
+    {steps : List CompileStep} (compiles : Steps toolchain units steps) {entry : ProgramEntry}
+    {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain (cUnits ++ units) entry cSymbols = .ok built) :
-    ∀ step ∈ steps, ∀ sym ∈ step.unit.cImports,
-      sym ∉ declaredSymbols (cUnits ++ units) ∧
-        ((∃ c ∈ cUnits, sym ∈ c.object.definedGlobals) ∨ ∃ addr, (sym, addr) ∈ cSymbols) := by
+    ∀ step ∈ steps,
+      ∀ sym ∈ step.unit.cImports,
+        sym ∉ declaredSymbols (cUnits ++ units) ∧
+          ((∃ c ∈ cUnits, sym ∈ c.object.definedGlobals) ∨ ∃ addr, (sym, addr) ∈ cSymbols) := by
   intro step member sym imported
   obtain ⟨-, resolved⟩ := linkUnits_symbols links
   have unitMember : step.unit ∈ cUnits ++ units := by
@@ -370,24 +417,31 @@ theorem Steps.cDefined {toolchain : Toolchain} {cUnits units : List CompiledUnit
       Driver.checkDefines_mem (facts.object ▸ facts.defines) sym (facts.object ▸ defined)
     apply notDeclared
     rw [declaredSymbols, ← named]
-    exact List.mem_map_of_mem (List.mem_flatMap.mpr ⟨otherStep.unit,
-      List.mem_append_right _ (by rw [compiles.units]; exact List.mem_map_of_mem otherStepMember),
-      declMember⟩)
+    exact
+      List.mem_map_of_mem
+        (List.mem_flatMap.mpr
+          ⟨otherStep.unit,
+            List.mem_append_right _
+              (by
+                rw [compiles.units]; exact List.mem_map_of_mem otherStepMember),
+            declMember⟩)
 
 /-- **A linked program of Millipede modules alone calls no C function.** With no C object and no
 address given, each unit lists no C function: a C function must be defined by a C object or given
 an address. -/
-theorem Steps.noC {toolchain : Toolchain}
-    {units : List CompiledUnit} {steps : List CompileStep}
+theorem Steps.noC {toolchain : Toolchain} {units : List CompiledUnit} {steps : List CompileStep}
     (compiles : Steps toolchain units steps) {entry : ProgramEntry} {built : Build}
     (links : linkUnits toolchain units entry = .ok built) :
     ∀ step ∈ steps, step.unit.cImports = [] := by
   intro step member
   cases imports : step.unit.cImports with
   | nil => rfl
-  | cons sym rest =>
-    obtain ⟨-, ⟨c, cMember, -⟩ | ⟨addr, given⟩⟩ := compiles.cDefined (cUnits := [])
-      (List.nil_append units ▸ links) step member sym (by rw [imports]; exact List.mem_cons_self)
+  | cons sym
+    rest =>
+    obtain ⟨-, ⟨c, cMember, -⟩ | ⟨addr, given⟩⟩ :=
+      compiles.cDefined (cUnits := []) (List.nil_append units ▸ links) step member sym
+        (by
+          rw [imports]; exact List.mem_cons_self)
     · cases cMember
     · cases given
 

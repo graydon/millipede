@@ -29,13 +29,10 @@ renamed environment gives the old name, and every other node reads only the widt
 oracle. -/
 theorem Exp.eval_renameCalls (rename : String → String) (ctx : Ctx) :
     ∀ (e : Exp) (st : State),
-      (e.renameCalls rename).eval ctx st =
-        e.eval { ctx with env := ctx.env.renamed rename } st
-  | .atom _, _ | .bin .., _ | .checked .., _ | .un .., _ | .read _, _ | .borrow .., _
-  | .borrow2 .., _ | .slice .., _ | .len _, _ | .mk .., _ | .ctor .., _ | .brk, _ | .cont, _
-  | .ret _, _ => rfl
-  | .call callee sig args, st => by
-    cases callee <;> rfl
+      (e.renameCalls rename).eval ctx st = e.eval { ctx with env := ctx.env.renamed rename } st
+  | .atom _, _ | .bin .., _ | .checked .., _ | .un .., _ | .read _, _ | .borrow .., _ | .borrow2 ..,
+    _ | .slice .., _ | .len _, _ | .mk .., _ | .ctor .., _ | .brk, _ | .cont, _ | .ret _, _ => rfl
+  | .call callee sig args, st => by cases callee <;> rfl
   | .letIn ty bound body, st => by
     simp only [Exp.renameCalls, Exp.eval, Exp.eval_renameCalls rename ctx bound,
       Exp.eval_renameCalls rename ctx body]
@@ -54,7 +51,6 @@ theorem Exp.eval_renameCalls (rename : String → String) (ctx : Ctx) :
       Exp.eval_renameCalls rename ctx dflt]
   | .loop ty lo hi limit body, st => by
     simp only [Exp.renameCalls, Exp.eval, Exp.eval_renameCalls rename ctx body]
-
 /-- Renaming the calls of a list of arms keeps the evaluation of each arm, as
 `Exp.eval_renameCalls` says of a term. -/
 theorem ExpList.evalArm_renameCalls (rename : String → String) (ctx : Ctx) :

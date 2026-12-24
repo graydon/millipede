@@ -54,7 +54,8 @@ def readNat (mem : Memory) (addr count : Nat) : Nat :=
 
 /-- Write a list of bytes from `addr`. -/
 def writeBytes (mem : Memory) (addr : Nat) (data : List UInt8) : Memory :=
-  { mem with bytes := fun a =>
+  { mem with
+    bytes := fun a =>
       if addr ≤ a ∧ a < addr + data.length then data.getD (a - addr) 0 else mem.bytes a }
 
 /-- The little-endian bytes of the low `count` bytes of a number. -/

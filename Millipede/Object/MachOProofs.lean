@@ -23,7 +23,8 @@ open Millipede.Obj Millipede.Bytes
 /-- Skipping a prefix of length `k ≤ off` shifts the `readLe` offset. -/
 theorem readLe_skip {pre rest : List UInt8} {k off n : Nat} (len : pre.length = k)
     (past : k ≤ off) : readLe (pre ++ rest) off n = readLe rest (off - k) n := by
-  rw [readLe_eq, List.drop_append, List.drop_eq_nil_of_le (by omega), List.nil_append, len, readLe_eq]
+  rw [readLe_eq, List.drop_append, List.drop_eq_nil_of_le (by omega), List.nil_append, len,
+    readLe_eq]
 
 /-- Skipping a little-endian `le c v` field past its end shifts the read offset. -/
 theorem readLe_skip_le {c v : Nat} {rest : List UInt8} {off n : Nat} (past : c ≤ off) :
@@ -78,9 +79,10 @@ theorem commands_flatten (pre : List UInt8) (cmds : List (List UInt8)) (rest : L
   | nil => rfl
   | cons cmd later ih =>
     obtain ⟨size, long⟩ := sized cmd List.mem_cons_self
-    have shape : pre ++ ((cmd :: later).flatten ++ rest) = (pre ++ cmd) ++ (later.flatten ++ rest) := by
-      simp
-    have next : readLe ((pre ++ cmd) ++ (later.flatten ++ rest)) (pre.length + 4) 4 = cmd.length := by
+    have shape :
+      pre ++ ((cmd :: later).flatten ++ rest) = (pre ++ cmd) ++ (later.flatten ++ rest) := by simp
+    have next :
+      readLe ((pre ++ cmd) ++ (later.flatten ++ rest)) (pre.length + 4) 4 = cmd.length := by
       rw [← readLe_drop, List.append_assoc, List.drop_left, readLe_append_left (by omega), size]
     rw [shape, List.length_cons, commands, next, ← List.length_append,
       ih (pre ++ cmd) (fun other mem => sized other (List.mem_cons_of_mem _ mem))]
@@ -96,9 +98,12 @@ structure SectionHeader.Fits (header : SectionHeader) : Prop where
   /-- the address and size fit in 64 bits -/
   wide : header.addr < 2 ^ 64 ∧ header.size < 2 ^ 64
   /-- the other numbers fit in 32 bits -/
-  narrow : header.offset < 2 ^ 32 ∧ header.align < 2 ^ 32 ∧ header.reloff < 2 ^ 32 ∧
-    header.nreloc < 2 ^ 32 ∧ header.flags < 2 ^ 32 ∧ header.reserved1 < 2 ^ 32 ∧
-    header.reserved2 < 2 ^ 32
+  narrow :
+    header.offset < 2 ^ 32 ∧
+      header.align < 2 ^ 32 ∧
+      header.reloff < 2 ^ 32 ∧
+      header.nreloc < 2 ^ 32 ∧
+      header.flags < 2 ^ 32 ∧ header.reserved1 < 2 ^ 32 ∧ header.reserved2 < 2 ^ 32
 
 /-- A field of 16 bytes takes 16 bytes. -/
 theorem field16_length (bytes : List UInt8) : (field16 bytes).length = 16 := by
@@ -106,8 +111,7 @@ theorem field16_length (bytes : List UInt8) : (field16 bytes).length = 16 := by
 
 /-- A field of 16 bytes holds bytes that take 16 bytes as they are. -/
 theorem field16_of_length {bytes : List UInt8} (sized : bytes.length = 16) :
-    field16 bytes = bytes := by
-  simp [field16, ← sized]
+    field16 bytes = bytes := by simp [field16, ← sized]
 
 /-- A section header takes 80 bytes. -/
 theorem SectionHeader.bytes_length (header : SectionHeader) :
@@ -117,16 +121,16 @@ theorem SectionHeader.bytes_length (header : SectionHeader) :
 /-- A section header reads back, whatever bytes follow it, when its numbers fit. -/
 theorem readSectionHeader_bytes {header : SectionHeader} (fits : header.Fits) (rest : List UInt8) :
     readSectionHeader (header.bytes ++ rest) 0 = header := by
-  obtain ⟨⟨sectname, segname⟩, ⟨addr, size⟩, ⟨offset, align, reloff, nreloc, flags, r1, r2⟩⟩ :=
-    fits
-  have names : (header.bytes ++ rest).take 16 = header.sectname ∧
+  obtain ⟨⟨sectname, segname⟩, ⟨addr, size⟩, ⟨offset, align, reloff, nreloc, flags, r1, r2⟩⟩ := fits
+  have names :
+    (header.bytes ++ rest).take 16 = header.sectname ∧
       ((header.bytes ++ rest).drop 16).take 16 = header.segname := by
     simp only [SectionHeader.bytes, List.append_assoc, field16_of_length sectname,
       field16_of_length segname]
     exact ⟨List.take_left' sectname, by rw [List.drop_left' sectname, List.take_left' segname]⟩
   simp only [readSectionHeader, List.drop_zero, Nat.zero_add, names]
-  simp only [SectionHeader.bytes, List.append_assoc, readLe_skip (field16_length _),
-    readLe_skip_le, Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
+  simp only [SectionHeader.bytes, List.append_assoc, readLe_skip (field16_length _), readLe_skip_le,
+    Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
   rw [readLe_here_le (by omega), readLe_here_le (by omega), readLe_here_le (by omega),
     readLe_here_le (by omega), readLe_here_le (by omega), readLe_here_le (by omega),
     readLe_here_le (by omega), readLe_here_le (by omega), readLe_here_le (by omega)]
@@ -177,14 +181,21 @@ theorem SegmentCommand.sized {seg : SegmentCommand} (count : seg.sections.length
 
 /-- The fields of a segment command after its type and size. -/
 def SegmentCommand.fields (seg : SegmentCommand) (tail : List UInt8) : List UInt8 :=
-  field16 seg.segname ++ (le 8 seg.vmaddr ++ (le 8 seg.vmsize ++ (le 8 seg.fileoff ++
-    (le 8 seg.filesize ++ (le 4 seg.prot ++ (le 4 seg.prot ++ (le 4 seg.sections.length ++
-      (le 4 0 ++ ((seg.sections.map SectionHeader.bytes).flatten ++ tail)))))))))
+  field16 seg.segname ++
+    (le 8 seg.vmaddr ++
+      (le 8 seg.vmsize ++
+        (le 8 seg.fileoff ++
+          (le 8 seg.filesize ++
+            (le 4 seg.prot ++
+              (le 4 seg.prot ++
+                (le 4 seg.sections.length ++
+                  (le 4 0 ++ ((seg.sections.map SectionHeader.bytes).flatten ++ tail)))))))))
 
 /-- A segment command's fields follow its type and size. -/
 theorem SegmentCommand.drop_fields (seg : SegmentCommand) (rest : List UInt8) :
     ∃ tail, (seg.bytes ++ rest).drop 8 = seg.fields tail :=
-  ⟨_, by rw [SegmentCommand.bytes, command_drop]; simp only [List.append_assoc]; rfl⟩
+  ⟨_, by
+    rw [SegmentCommand.bytes, command_drop]; simp only [List.append_assoc]; rfl⟩
 
 /-- A field at `offset` of a segment command is the field `offset - 8` of its fields. -/
 theorem SegmentCommand.read_fields {seg : SegmentCommand} {rest tail : List UInt8}
@@ -220,17 +231,21 @@ theorem SegmentCommand.readsBack {seg : SegmentCommand} (fits : seg.Fits) (rest 
   obtain ⟨isSegment, segname, nsects⟩ := SegmentCommand.read_shape count rest
   obtain ⟨tail, body⟩ := seg.drop_fields rest
   refine ⟨isSegment, segname, ?_, ?_, ?_, ?_, nsects, ?_⟩
-  all_goals try (rw [SegmentCommand.read_fields body _ (by decide)]
-                 simp only [SegmentCommand.fields, readLe_skip (field16_length _), readLe_skip_le,
-                   Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
-                 exact readLe_here_le (by omega))
+  all_goals
+    try (
+        rw [SegmentCommand.read_fields body _ (by decide)]
+        simp only [SegmentCommand.fields, readLe_skip (field16_length _), readLe_skip_le,
+          Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
+        exact readLe_here_le (by omega))
   -- the `k`-th section header follows `k` others after the command's first 72 bytes
   rw [sectionHeaders, nsects]
-  conv => rhs; rw [← map_range_getD seg.sections]
+  conv =>
+    rhs; rw [← map_range_getD seg.sections]
   apply List.map_congr_left
   intro k inRange
   rw [List.mem_range] at inRange
-  have skip : (seg.bytes ++ rest).drop segmentHeaderSize =
+  have skip :
+    (seg.bytes ++ rest).drop segmentHeaderSize =
       (seg.sections.map SectionHeader.bytes).flatten ++ tail := by
     rw [show segmentHeaderSize = 8 + 64 from rfl, ← List.drop_drop, body]
     simp [SegmentCommand.fields, List.drop_append, field16_length, length_le,
@@ -244,7 +259,8 @@ theorem SegmentCommand.readsBack {seg : SegmentCommand} (fits : seg.Fits) (rest 
 
 /-- The commands of two lists one after the other. -/
 theorem suffixes_append (front back : List (List UInt8)) (rest : List UInt8) :
-    suffixes (front ++ back) rest = suffixes front (back.flatten ++ rest) ++ suffixes back rest := by
+    suffixes (front ++ back) rest =
+      suffixes front (back.flatten ++ rest) ++ suffixes back rest := by
   induction front <;> simp_all [suffixes]
 
 /-- Keeping the commands a predicate holds of, when it holds of each whatever follows it. -/
@@ -256,8 +272,7 @@ theorem filter_suffixes_all {keep : List UInt8 → Bool} {cmds : List (List UInt
 /-- Mapping the commands with a function that reads only each command. -/
 theorem map_suffixes {β : Type} {read : List UInt8 → β} {view : List UInt8 → β}
     {cmds : List (List UInt8)} (same : ∀ cmd ∈ cmds, ∀ tail, read (cmd ++ tail) = view cmd)
-    (rest : List UInt8) :
-    (suffixes cmds rest).map read = cmds.map view := by
+    (rest : List UInt8) : (suffixes cmds rest).map read = cmds.map view := by
   induction cmds <;> simp_all [suffixes]
 
 /-! ## File headers -/

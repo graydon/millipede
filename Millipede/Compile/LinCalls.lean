@@ -40,26 +40,35 @@ at most `perTick` for each unit of cost the instruction charges and `perStep`. T
 structure CallsBounded (code : List (Instr L)) (callCost : String → Nat) (potential : Nat → Nat)
     (perTick perStep : Nat) : Prop where
   /-- the potential falls along an instruction by the cost of its callee, up to its charge -/
-  falls : ∀ pc instr, code[pc]? = some instr → ∀ q ∈ instr.succs code pc, (code[q]?).isSome →
-    instr.callCharge callCost + potential q ≤ potential pc + instr.charge * perTick + perStep
+  falls :
+    ∀ pc instr,
+      code[pc]? = some instr →
+        ∀ q ∈ instr.succs code pc,
+          (code[q]?).isSome →
+            instr.callCharge callCost + potential q ≤
+              potential pc + instr.charge * perTick + perStep
 
 /-- **A run that returns starts at an instruction and only adds cost.** -/
 theorem runSteps_cost_le {setting : Setting L width} {code : List (Instr L)} :
     ∀ (fuel : Nat) (state : State L width) (out : Returned width),
       runSteps setting code fuel (.running state) = some (.returned out) →
-      (code[state.pc]?).isSome ∧ state.cost ≤ out.cost
+        (code[state.pc]?).isSome ∧ state.cost ≤ out.cost
   | 0, _, _, h => by cases h
   | fuel + 1, state, out, h => by
     simp only [runSteps] at h
     cases hstep : step setting code state with
-    | none => rw [hstep] at h; cases h
+    | none =>
+      rw [hstep] at h; cases h
     | some config =>
       rw [hstep] at h
       cases config with
-      | returned out' =>
+      | returned
+        out' =>
         simp only [runSteps_returned, Option.some.injEq, Config.returned.injEq] at h
         obtain ⟨vals, hget, hcost⟩ := step_returned hstep
-        exact ⟨by simp [hget], by rw [← h, hcost]; exact Nat.le_refl _⟩
+        exact
+          ⟨by simp [hget], by
+            rw [← h, hcost]; exact Nat.le_refl _⟩
       | running next =>
         obtain ⟨instr, hget, -, hcost⟩ := step_running hstep
         have := (runSteps_cost_le fuel next out h).2
@@ -74,29 +83,34 @@ def succTable (code : List (Instr L)) : Array (List Nat) :=
 
 /-- Whether a path of continuations from one of `start` reaches `target`, searching depth first
 and visiting each index once. -/
-def reaches (table : Array (List Nat)) (start : List Nat) (target : Nat) : Bool := Id.run do
-  let mut seen : Array Bool := Array.replicate table.size false
-  let mut stack : List Nat := start
-  for _ in [0:3 * table.size + start.length + 1] do
-    match stack with
-    | [] => return false
-    | pc :: rest =>
-      if pc == target then return true
-      stack := rest
-      if !seen[pc]! then
-        seen := seen.set! pc true
-        stack := table[pc]! ++ stack
-  return false
+def reaches (table : Array (List Nat)) (start : List Nat) (target : Nat) : Bool :=
+  Id.run do
+    let mut seen : Array Bool := Array.replicate table.size false
+    let mut stack : List Nat := start
+    for _ in [0:3 * table.size + start.length + 1] do
+      match stack with
+      | [] =>
+        return false
+      | pc :: rest =>
+        if pc == target then
+          return true
+        stack := rest
+        if !seen[pc]! then
+          seen := seen.set! pc true
+          stack := table[pc]! ++ stack
+    return false
 
 /-- The largest rise of the potential per unit of cost that the check tries: the sum of the costs
 of the callees of the calls that lie on a cycle of the code. Every cycle charges at least one unit
 of cost when the code has a `Lin.tickSpan`, so this rise pays for every call of a cycle. -/
 def cyclePerTick (code : List (Instr L)) (callCost : String → Nat) : Nat :=
   let table := succTable code
-  ((List.range code.length).zip code).foldl (fun sum (pc, instr) =>
-    match instr with
-    | .call sym _ _ _ => if reaches table table[pc]! pc then sum + callCost sym else sum
-    | _ => sum) 0
+  ((List.range code.length).zip code).foldl
+    (fun sum (pc, instr) =>
+      match instr with
+      | .call sym _ _ _ => if reaches table table[pc]! pc then sum + callCost sym else sum
+      | _ => sum)
+    0
 
 /-- One pass of the potential the check tries, over the instructions from the last to the first:
 each takes the largest potential of its continuations plus the cost of its callee, less
@@ -104,10 +118,12 @@ each takes the largest potential of its continuations plus the cost of its calle
 def relaxCalls (code : List (Instr L)) (table : Array (List Nat)) (callCost : String → Nat)
     (perTick : Nat) (potential : Array Nat) : Array Nat :=
   let instrs := code.toArray
-  (List.range code.length).reverse.foldl (fun potential pc =>
-    let instr := instrs[pc]!
-    let most := table[pc]!.foldl (fun most q => max most potential[q]!) 0
-    potential.set! pc (most + instr.callCharge callCost - instr.charge * perTick)) potential
+  (List.range code.length).reverse.foldl
+    (fun potential pc =>
+      let instr := instrs[pc]!
+      let most := table[pc]!.foldl (fun most q => max most potential[q]!) 0
+      potential.set! pc (most + instr.callCharge callCost - instr.charge * perTick))
+    potential
 
 /-- The potential the check tries, relaxed until it stops changing, at most once for each
 instruction and once more. The check below does not trust it. -/
@@ -127,9 +143,12 @@ def checkCalls (code : List (Instr L)) (callCost : String → Nat) (potential : 
   (List.range code.length).all fun pc =>
     match code[pc]? with
     | none => true
-    | some instr => (instr.succs code pc).all fun q => !decide (q < code.length) ||
-        decide (instr.callCharge callCost + potential.getD q 0 ≤
-          potential.getD pc 0 + instr.charge * perTick)
+    | some instr =>
+      (instr.succs code pc).all fun q =>
+        !decide (q < code.length) ||
+          decide
+            (instr.callCharge callCost + potential.getD q 0 ≤
+              potential.getD pc 0 + instr.charge * perTick)
 
 /-- What the callees of a function may cost a run of its code, as `callBound` finds it. This is
 data. -/
@@ -161,21 +180,22 @@ omit [DecidableEq L] in
 `CallsBounded` says. -/
 theorem callBound_bounded {code : List (Instr L)} {callCost : String → Nat} {bound : CallBound}
     (h : callBound code callCost = some bound) :
-    ∃ potential, CallsBounded code callCost potential bound.perTick 0 ∧
-      potential 0 = bound.entry := by
+    ∃ potential,
+      CallsBounded code callCost potential bound.perTick 0 ∧ potential 0 = bound.entry := by
   obtain ⟨perTick, -, h⟩ := List.exists_of_findSome?_eq_some h
   unfold callBoundAt at h
   dsimp only at h
   split at h
   · rename_i checked
     cases h
-    refine ⟨fun pc => (callPotential code callCost perTick).getD pc 0,
-      ⟨fun pc instr hget q hq valid => ?_⟩, rfl⟩
+    refine
+      ⟨fun pc => (callPotential code callCost perTick).getD pc 0,
+        ⟨fun pc instr hget q hq valid => ?_⟩, rfl⟩
     have hpc : pc < code.length := (List.getElem?_eq_some_iff.mp hget).1
-    have checkedAt := List.all_eq_true.mp (by simpa only [checkCalls] using checked) pc
-      (List.mem_range.mpr hpc)
-    simp only [hget, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true',
-      decide_eq_false_iff_not, decide_eq_true_eq] at checkedAt
+    have checkedAt :=
+      List.all_eq_true.mp (by simpa only [checkCalls] using checked) pc (List.mem_range.mpr hpc)
+    simp only [hget, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not,
+      decide_eq_true_eq] at checkedAt
     rcases checkedAt q hq with out | le
     · obtain ⟨i, hi⟩ := Option.isSome_iff_exists.mp valid
       exact absurd (List.getElem?_eq_some_iff.mp hi).1 out

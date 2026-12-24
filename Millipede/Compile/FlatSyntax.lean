@@ -25,12 +25,18 @@ inductive Operand where
 
 /-- The width of a memory access in bytes. -/
 inductive Width where
-  | w1 | w2 | w4 | w8
+  | w1
+  | w2
+  | w4
+  | w8
   deriving DecidableEq, Repr, Inhabited
 
 /-- The number of bytes of an access width. -/
 def Width.bytes : Width → Nat
-  | .w1 => 1 | .w2 => 2 | .w4 => 4 | .w8 => 8
+  | .w1 => 1
+  | .w2 => 2
+  | .w4 => 4
+  | .w8 => 8
 
 /-- The binary operations on words, all of which are total. Division by zero gives zero, and
 `lower` emits a division only where Core proved the divisor nonzero. `mulhu` gives the high word
@@ -39,9 +45,26 @@ of the unsigned product. The `s` forms read the words as two's-complement intege
 Comparisons give 0 or 1, and `rol32` rotates the low 32 bits left by the right operand modulo 32,
 zero-extended. -/
 inductive BinOp where
-  | add | sub | mul | mulhu | udiv | urem | band | bor | bxor | shl | shr
-  | eq | ne | ult | ule
-  | sdiv | srem | sar | slt | sle
+  | add
+  | sub
+  | mul
+  | mulhu
+  | udiv
+  | urem
+  | band
+  | bor
+  | bxor
+  | shl
+  | shr
+  | eq
+  | ne
+  | ult
+  | ule
+  | sdiv
+  | srem
+  | sar
+  | slt
+  | sle
   | rol32
   deriving DecidableEq, Repr, Inhabited
 

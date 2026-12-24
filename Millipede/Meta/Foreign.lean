@@ -51,8 +51,8 @@ def foreignDecl? (env : Environment) (modules : Array Name) (n : Name) : Option 
   | some i =>
     let mod := modules[i.toNat]!
     if admitsSyntaxOf mod then none else some m!"`{n}`, declared in `{mod}`"
-  | none => if (env.setExporting false).contains n then some m!"`{n}`, declared in this file"
-    else none
+  | none =>
+    if (env.setExporting false).contains n then some m!"`{n}`, declared in this file" else none
 
 /-- The data of an entry of a module, global or scoped. -/
 def entryData {α : Type} : ScopedEnvExtension.Entry α → α
@@ -64,19 +64,21 @@ def entryData {α : Type} : ScopedEnvExtension.Entry α → α
 admitted ones. -/
 def readImported {α β σ : Type} [Inhabited σ] (ext : ScopedEnvExtension α β σ) (what : String)
     (binding : α → Option (Name × Name)) (env : Environment) (imp : ImportedSyntax) :
-    ImportedSyntax := Id.run do
-  let modules := imp.modules
-  let mut imp := imp
-  for h : i in [0:modules.size] do
-    let mod := modules[i]
-    let entries := ext.ext.getModuleEntries env i
-    if admitsSyntaxOf mod then
-      for e in entries do
-        if let some (key, n) := binding (entryData e) then
-          imp := { imp with bound := imp.bound.insert (what, key, n) }
-    else unless entries.isEmpty do
-      imp := { imp with foreign := imp.foreign.push m!"the {what} entries that `{mod}` adds" }
-  return imp
+    ImportedSyntax :=
+  Id.run do
+    let modules := imp.modules
+    let mut imp := imp
+    for h : i in [0:modules.size] do
+      let mod := modules[i]
+      let entries := ext.ext.getModuleEntries env i
+      if admitsSyntaxOf mod then
+        for e in entries do
+          if let some (key, n) := binding (entryData e) then
+            imp := { imp with bound := imp.bound.insert (what, key, n) }
+      else
+        unless entries.isEmpty do
+          imp := { imp with foreign := imp.foreign.push m!"the {what} entries that `{mod}` adds" }
+    return imp
 
 /-- A keyed table of macros or elaborators, as `mp` reads it. -/
 structure KeyedTable where
@@ -94,8 +96,9 @@ structure KeyedTable where
 /-- The table of the attribute `attr`. -/
 def KeyedTable.of {γ : Type} (attr : KeyedDeclsAttribute γ) (what : String) : KeyedTable where
   what
-  inForce env := (attr.ext.getState env).table.fold (init := #[]) fun acc key es =>
-    es.foldl (init := acc) fun acc e => acc.push (key, e.declName)
+  inForce env :=
+    (attr.ext.getState env).table.fold (init := #[]) fun acc key es =>
+      es.foldl (init := acc) fun acc e => acc.push (key, e.declName)
   read := readImported attr.ext what fun o => some (o.key, o.declName)
   addsNone env := (attr.ext.ext.getState env).newEntries.isEmpty
   builtin := do
@@ -105,24 +108,32 @@ def KeyedTable.of {γ : Type} (attr : KeyedDeclsAttribute γ) (what : String) : 
 /-- The tables of macros and of term, command, tactic and `do` element elaborators. -/
 def keyedTables : List KeyedTable :=
   [.of macroAttribute "macro", .of Term.termElabAttribute "term elaborator",
-   .of Command.commandElabAttribute "command elaborator",
-   .of Tactic.tacticElabAttribute "tactic elaborator",
-   .of Do.doElemElabAttribute "do element elaborator"]
+    .of Command.commandElabAttribute "command elaborator",
+    .of Tactic.tacticElabAttribute "tactic elaborator",
+    .of Do.doElemElabAttribute "do element elaborator"]
 
 /-- Read what the imports hold. -/
-def readImportedSyntax (env : Environment) : ImportedSyntax := Id.run do
-  let mut imp : ImportedSyntax := { modules := env.header.moduleNames, foreign := #[], bound := {} }
-  for table in keyedTables do imp := table.read env imp
-  readImported Parser.parserExtension "parser"
-    (fun | .parser cat n _ => some (cat, n) | _ => none) env imp
+def readImportedSyntax (env : Environment) : ImportedSyntax :=
+  Id.run do
+    let mut imp : ImportedSyntax :=
+      { modules := env.header.moduleNames, foreign := #[], bound := {} }
+    for table in keyedTables do
+      imp := table.read env imp
+    readImported Parser.parserExtension "parser"
+        (fun
+          | .parser cat n _ => some (cat, n)
+          | _ => none)
+        env imp
 
 /-- What the imports hold, read at the first `mp` command of a file and kept, for the others, in
 the environment, which no other file sees. -/
-initialize importedSyntaxExt : EnvExtension (Option ImportedSyntax) ← registerEnvExtension (pure none)
+initialize importedSyntaxExt : EnvExtension (Option ImportedSyntax) ←
+  registerEnvExtension (pure none)
 
 /-- What the imports hold, read once per file. -/
 def importedSyntax : Command.CommandElabM ImportedSyntax := do
-  if let some imp := importedSyntaxExt.getState (← getEnv) then return imp
+  if let some imp := importedSyntaxExt.getState (← getEnv) then
+    return imp
   let imp := readImportedSyntax (← getEnv)
   modifyEnv (importedSyntaxExt.setState · (some imp))
   return imp
@@ -137,13 +148,15 @@ def foreignSyntax : Command.CommandElabM (Array MessageData) := do
   let mut out := imp.foreign
   for table in keyedTables do
     let what := table.what
-    unless table.addsNone env do out := out.push m!"the {what} entries that this file adds"
+    unless table.addsNone env do
+      out := out.push m!"the {what} entries that this file adds"
     let isBuiltin ← table.builtin
     for (key, n) in table.inForce env do
       if let some msg := foreignDecl? env imp.modules n then
         out := out.push m!"a {what} {msg}"
-      else unless isBuiltin key n || imp.bound.contains (what, key, n) do
-        out := out.push m!"a {what} `{n}` bound to `{key}` in this file"
+      else
+        unless isBuiltin key n || imp.bound.contains (what, key, n) do
+          out := out.push m!"a {what} `{n}` bound to `{key}` in this file"
   unless (Parser.parserExtension.ext.getState env).newEntries.isEmpty do
     out := out.push m!"the parser entries that this file adds"
   let builtinParsers ← Parser.builtinParserCategoriesRef.get
@@ -153,9 +166,11 @@ def foreignSyntax : Command.CommandElabM (Array MessageData) := do
     for (n, _) in info.kinds do
       if let some msg := foreignDecl? env imp.modules n then
         out := out.push m!"a parser {msg}"
-      else unless (builtinParsers.find? cat).any (·.kinds.contains n) ||
-          imp.bound.contains ("parser", cat, n) do
-        out := out.push m!"a parser `{n}` added to `{cat}` in this file"
+      else
+        unless
+          (builtinParsers.find? cat).any (·.kinds.contains n) ||
+            imp.bound.contains ("parser", cat, n) do
+          out := out.push m!"a parser `{n}` added to `{cat}` in this file"
   return out
 
 /-- Refuse the `mp` command `cmd` while a syntax extension that `mp` does not admit is in force,

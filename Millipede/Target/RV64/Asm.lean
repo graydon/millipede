@@ -19,8 +19,8 @@ namespace Millipede.RV64
 /-- The machine instructions an instruction stands for at `offset` before the linker patches a
 call: a jump or branch reaches its label, a long branch skips a jump, a call calls itself, and a
 label stands for none. -/
-def machInstrsAt (long : Bool) (labels : List Backend.LabelOffset) (instr : Instr)
-    (offset : Nat) : Except String (List MachInstr) :=
+def machInstrsAt (long : Bool) (labels : List Backend.LabelOffset) (instr : Instr) (offset : Nat) :
+    Except String (List MachInstr) :=
   match instr with
   | .label _ => .ok []
   | .j label => do
@@ -30,8 +30,9 @@ def machInstrsAt (long : Bool) (labels : List Backend.LabelOffset) (instr : Inst
     let target ← Backend.findLabelOffset labels label
     if long then
       return [.branchRel cond.invert lhs rhs (2 * instrLength),
-              .jalRel .zero ((target : Int) - (offset + instrLength))]
-    else return [.branchRel cond lhs rhs ((target : Int) - offset)]
+          .jalRel .zero ((target : Int) - (offset + instrLength))]
+    else
+      return [.branchRel cond lhs rhs ((target : Int) - offset)]
   | .call _ => .ok [.jalRel .ra 0]
   | instr => .ok [.plain instr]
 
@@ -42,7 +43,9 @@ def fixedAsm (long : Bool) : Backend.FixedAsm Instr MachInstr where
     | .label _ => 0
     | .branch _ _ _ _ => if long then 2 * instrLength else instrLength
     | _ => instrLength
-  label? | .label label => some label | _ => none
+  label?
+    | .label label => some label
+    | _ => none
   machInstrsAt := machInstrsAt long
   encode := encodeBytes
   relocAt

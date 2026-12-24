@@ -44,8 +44,11 @@ innermost first: a value without references, or a reference or slice into an old
 no reference and has its label. This is a `Prop`. -/
 def CellOk (cells : List Cell) (idx : Nat) (cell : Cell) (v : Val) : Prop :=
   (cell.ref = false → refFree v = true) ∧
-  (cell.ref = true → ∃ path, v.target = some path ∧ path.root + idx + 1 < cells.length ∧
-      cells[cells.length - 1 - path.root]? = some ⟨cell.secret, false⟩)
+    (cell.ref = true →
+      ∃ path,
+        v.target = some path ∧
+          path.root + idx + 1 < cells.length ∧
+          cells[cells.length - 1 - path.root]? = some ⟨cell.secret, false⟩)
 
 /-- A store holds what the labels `cells` say of each of its cells. This is a `Prop`. -/
 structure Holds (cells : List Cell) (st : State) : Prop where
@@ -62,12 +65,13 @@ structure Rel (labels : Callee → Option FnLabels) (cells : List Cell) (st₁ s
   /-- the second store holds -/
   holds₂ : Holds cells st₂
   /-- the public cells are equal -/
-  same : ∀ (idx : Nat) (c : Cell), cells[idx]? = some c → c.secret = false →
-    st₁.cells[idx]? = st₂.cells[idx]?
+  same :
+    ∀ (idx : Nat) (c : Cell),
+      cells[idx]? = some c → c.secret = false → st₁.cells[idx]? = st₂.cells[idx]?
   /-- every cell holding a slice holds one of the same length in both runs -/
-  sliceLen : ∀ (idx : Nat) (a₁ a₂ : Path) (s₁ s₂ n₁ n₂ : Nat),
-    st₁.cells[idx]? = some (.slice a₁ s₁ n₁) → st₂.cells[idx]? = some (.slice a₂ s₂ n₂) →
-    n₁ = n₂
+  sliceLen :
+    ∀ (idx : Nat) (a₁ a₂ : Path) (s₁ s₂ n₁ n₂ : Nat),
+      st₁.cells[idx]? = some (.slice a₁ s₁ n₁) → st₂.cells[idx]? = some (.slice a₂ s₂ n₂) → n₁ = n₂
   /-- the worlds agree on public events -/
   world : publicTrace labels st₁.world = publicTrace labels st₂.world
 
@@ -75,26 +79,29 @@ structure Rel (labels : Callee → Option FnLabels) (cells : List Cell) (st₁ s
 event. This is a `Prop`. -/
 structure Keeps (cells : List Cell) (st st' : State) : Prop where
   /-- the public cells and the cells holding a reference or slice are as they were -/
-  same : ∀ (idx : Nat) (c : Cell), cells[idx]? = some c → (c.secret = false ∨ c.ref = true) →
-    st'.cells[idx]? = st.cells[idx]?
+  same :
+    ∀ (idx : Nat) (c : Cell),
+      cells[idx]? = some c → (c.secret = false ∨ c.ref = true) → st'.cells[idx]? = st.cells[idx]?
   /-- the world is as it was -/
   world : st'.world = st.world
 
-theorem Keeps.refl (cells : List Cell) (st : State) : Keeps cells st st := ⟨fun _ _ _ _ => rfl, rfl⟩
+theorem Keeps.refl (cells : List Cell) (st : State) : Keeps cells st st :=
+  ⟨fun _ _ _ _ => rfl, rfl⟩
 
-theorem Keeps.trans {cells : List Cell} {a b c : State} (ab : Keeps cells a b) (bc : Keeps cells b c) :
-    Keeps cells a c :=
+theorem Keeps.trans {cells : List Cell} {a b c : State} (ab : Keeps cells a b)
+    (bc : Keeps cells b c) : Keeps cells a c :=
   ⟨fun idx cell h s => (bc.same idx cell h s).trans (ab.same idx cell h s), bc.world.trans ab.world⟩
 
 /-- Two related stores, each changed by a run that keeps the public cells, the reference cells
 and the world, stay related when the changed stores hold. -/
-theorem Rel.keeps {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ st₁' st₂' : State}
-    (rel : Rel labels cells st₁ st₂) (k₁ : Keeps cells st₁ st₁') (k₂ : Keeps cells st₂ st₂')
-    (h₁ : Holds cells st₁') (h₂ : Holds cells st₂') : Rel labels cells st₁' st₂' := by
-  refine ⟨h₁, h₂, fun idx c hc s => by
-    rw [k₁.same idx c hc (.inl s), k₂.same idx c hc (.inl s), rel.same idx c hc s],
-    fun idx a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ => ?_,
-    by rw [k₁.world, k₂.world, rel.world]⟩
+theorem Rel.keeps {labels : Callee → Option FnLabels} {cells : List Cell}
+    {st₁ st₂ st₁' st₂' : State} (rel : Rel labels cells st₁ st₂) (k₁ : Keeps cells st₁ st₁')
+    (k₂ : Keeps cells st₂ st₂') (h₁ : Holds cells st₁') (h₂ : Holds cells st₂') :
+    Rel labels cells st₁' st₂' := by
+  refine
+    ⟨h₁, h₂, fun idx c hc s => by
+      rw [k₁.same idx c hc (.inl s), k₂.same idx c hc (.inl s), rel.same idx c hc s],
+      fun idx a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ => ?_, by rw [k₁.world, k₂.world, rel.world]⟩
   have lt : idx < cells.length := h₁.length ▸ (List.getElem?_eq_some_iff.mp g₁).1
   obtain ⟨c, hc⟩ : ∃ c, cells[idx]? = some c := ⟨cells[idx], List.getElem?_eq_getElem lt⟩
   have ref : c.ref = true := by
@@ -110,12 +117,29 @@ theorem index_of_level {n root : Nat} (lt : root < n) : n - 1 - (n - 1 - root) =
 
 /-! ## Ticks, pushes and pops -/
 
-@[simp] theorem tick_cells (st : State) : st.tick.cells = st.cells := rfl
-@[simp] theorem tick_world (st : State) : st.tick.world = st.world := rfl
-@[simp] theorem push_cells (st : State) (v : Val) : (st.push v).cells = v :: st.cells := rfl
-@[simp] theorem push_world (st : State) (v : Val) : (st.push v).world = st.world := rfl
-@[simp] theorem pop_cells (st : State) : st.pop.cells = st.cells.tail := rfl
-@[simp] theorem pop_world (st : State) : st.pop.world = st.world := rfl
+@[simp]
+theorem tick_cells (st : State) : st.tick.cells = st.cells :=
+  rfl
+
+@[simp]
+theorem tick_world (st : State) : st.tick.world = st.world :=
+  rfl
+
+@[simp]
+theorem push_cells (st : State) (v : Val) : (st.push v).cells = v :: st.cells :=
+  rfl
+
+@[simp]
+theorem push_world (st : State) (v : Val) : (st.push v).world = st.world :=
+  rfl
+
+@[simp]
+theorem pop_cells (st : State) : st.pop.cells = st.cells.tail :=
+  rfl
+
+@[simp]
+theorem pop_world (st : State) : st.pop.world = st.world :=
+  rfl
 
 theorem Holds.tick {cells : List Cell} {st : State} (h : Holds cells st) : Holds cells st.tick :=
   ⟨h.length, h.cell⟩
@@ -127,14 +151,19 @@ theorem Rel.tick {labels : Callee → Option FnLabels} {cells : List Cell} {st�
 /-- The label of an older cell, by level, under one more, younger cell. -/
 theorem level_push {α : Type} {cells : List α} {c : α} {root : Nat} (lt : root < cells.length) :
     (c :: cells)[(c :: cells).length - 1 - root]? = cells[cells.length - 1 - root]? := by
-  rw [show (c :: cells).length - 1 - root = (cells.length - 1 - root) + 1 by simp; omega]; simp
+  rw [show (c :: cells).length - 1 - root = (cells.length - 1 - root) + 1 by
+      simp; omega];
+  simp
 
 /-- What a cell holds stays so under one more, younger cell. -/
 theorem CellOk.push {cells : List Cell} {idx : Nat} {c new : Cell} {v : Val}
     (ok : CellOk cells idx c v) : CellOk (new :: cells) (idx + 1) c v := by
   refine ⟨ok.1, fun r => ?_⟩
   obtain ⟨path, target, lt, hat⟩ := ok.2 r
-  exact ⟨path, target, by simp; omega, by rw [level_push (by omega)]; exact hat⟩
+  exact
+    ⟨path, target, by
+      simp; omega, by
+      rw [level_push (by omega)]; exact hat⟩
 
 /-- What a cell holds stays so once the youngest cell is gone. -/
 theorem CellOk.pop {cells : List Cell} {idx : Nat} {c new : Cell} {v : Val}
@@ -142,47 +171,55 @@ theorem CellOk.pop {cells : List Cell} {idx : Nat} {c new : Cell} {v : Val}
   refine ⟨ok.1, fun r => ?_⟩
   obtain ⟨path, target, lt, hat⟩ := ok.2 r
   simp only [List.length_cons] at lt
-  exact ⟨path, target, by omega, by rw [level_push (by omega)] at hat; exact hat⟩
+  exact
+    ⟨path, target, by omega, by
+      rw [level_push (by omega)] at hat; exact hat⟩
 
 theorem Holds.push {cells : List Cell} {st : State} {c : Cell} {v : Val} (h : Holds cells st)
-    (top : CellOk (c :: cells) 0 c v) :
-    Holds (c :: cells) (st.push v) := by
+    (top : CellOk (c :: cells) 0 c v) : Holds (c :: cells) (st.push v) := by
   refine ⟨by simp [h.length], fun idx c' v' hc hv => ?_⟩
   cases idx with
-  | zero => simp at hc hv; subst hc hv; exact top
-  | succ idx => simp at hc hv; exact (h.cell idx c' v' hc hv).push
+  | zero =>
+    simp at hc hv; subst hc hv; exact top
+  | succ idx =>
+    simp at hc hv; exact (h.cell idx c' v' hc hv).push
 
 theorem Holds.pop {cells : List Cell} {st : State} {c : Cell} (h : Holds (c :: cells) st) :
     Holds cells st.pop := by
   have get : ∀ {idx v'}, st.pop.cells[idx]? = some v' → st.cells[idx + 1]? = some v' := by
     intro idx v' hv; simp only [pop_cells] at hv; rw [← hv]; cases st.cells <;> simp
-  exact ⟨by simp [h.length], fun idx c' v' hc hv =>
-    (h.cell (idx + 1) c' v' (by simpa using hc) (get hv)).pop⟩
+  exact
+    ⟨by simp [h.length], fun idx c' v' hc hv =>
+      (h.cell (idx + 1) c' v' (by simpa using hc) (get hv)).pop⟩
 
-theorem Rel.push {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State} {c : Cell}
-    {v₁ v₂ : Val} (rel : Rel labels cells st₁ st₂) (top₁ : CellOk (c :: cells) 0 c v₁)
+theorem Rel.push {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+    {c : Cell} {v₁ v₂ : Val} (rel : Rel labels cells st₁ st₂) (top₁ : CellOk (c :: cells) 0 c v₁)
     (top₂ : CellOk (c :: cells) 0 c v₂) (same : c.secret = false → v₁ = v₂)
     (slice : ∀ a₁ a₂ s₁ s₂ n₁ n₂, v₁ = .slice a₁ s₁ n₁ → v₂ = .slice a₂ s₂ n₂ → n₁ = n₂) :
     Rel labels (c :: cells) (st₁.push v₁) (st₂.push v₂) := by
-  refine ⟨rel.holds₁.push top₁, rel.holds₂.push top₂, fun idx c' hc s => ?_,
-    fun idx a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ => ?_, rel.world⟩
+  refine
+    ⟨rel.holds₁.push top₁, rel.holds₂.push top₂, fun idx c' hc s => ?_,
+      fun idx a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ => ?_, rel.world⟩
   · cases idx with
-    | zero => simp at hc; subst hc; simp [same s]
+    | zero =>
+      simp at hc; subst hc; simp [same s]
     | succ idx => simpa using rel.same idx c' (by simpa using hc) s
   · cases idx with
-    | zero => simp at g₁ g₂; exact slice a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂
+    | zero =>
+      simp at g₁ g₂; exact slice a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂
     | succ idx =>
       simpa using rel.sliceLen idx a₁ a₂ s₁ s₂ n₁ n₂ (by simpa using g₁) (by simpa using g₂)
 
 theorem Rel.pop {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State} {c : Cell}
     (rel : Rel labels (c :: cells) st₁ st₂) : Rel labels cells st₁.pop st₂.pop := by
-  refine ⟨rel.holds₁.pop, rel.holds₂.pop, fun idx c' hc s => ?_,
-    fun idx a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ => ?_, rel.world⟩
+  refine
+    ⟨rel.holds₁.pop, rel.holds₂.pop, fun idx c' hc s => ?_, fun idx a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ => ?_,
+      rel.world⟩
   · have := rel.same (idx + 1) c' (by simpa using hc) s
     simp only [pop_cells]
-    rcases h₁ : st₁.cells with _ | ⟨_, _⟩ <;> rcases h₂ : st₂.cells with _ | ⟨_, _⟩ <;>
-      simp_all
-  · have get : ∀ {st : State} {v : Val}, st.pop.cells[idx]? = some v → st.cells[idx + 1]? = some v := by
+    rcases h₁ : st₁.cells with _ | ⟨_, _⟩ <;> rcases h₂ : st₂.cells with _ | ⟨_, _⟩ <;> simp_all
+  · have get :
+      ∀ {st : State} {v : Val}, st.pop.cells[idx]? = some v → st.cells[idx + 1]? = some v := by
       intro st v hv; simp only [pop_cells] at hv; rw [← hv]; cases st.cells <;> simp
     exact rel.sliceLen (idx + 1) a₁ a₂ s₁ s₂ n₁ n₂ (get g₁) (get g₂)
 
@@ -201,25 +238,28 @@ theorem atomLabel_var {cells : List Cell} {idx : Nat} {l : Bool}
   simp only [atomLabel] at h
   rcases hc : cells[idx]? with _ | c <;> rw [hc] at h
   · cases h
-  · cases hr : c.ref <;> simp only [hr, refuse, Bool.false_eq_true, ite_false, ite_true,
-      reduceCtorEq, Except.ok.injEq] at h
+  · cases hr : c.ref <;>
+      simp only [hr, refuse, Bool.false_eq_true, ite_false, ite_true, reduceCtorEq,
+        Except.ok.injEq] at h
     exact ⟨c, rfl, hr, h⟩
 
 /-- The value of an atom the check accepts holds no reference. -/
 theorem Holds.atom_free {cells : List Cell} {st : State} {width : Width} {a : Atom} {l : Bool}
-    {v : Val} (h : Holds cells st) (hl : atomLabel cells a = .ok l) (hv : a.eval width st.cells = some v) :
-    refFree v = true := by
+    {v : Val} (h : Holds cells st) (hl : atomLabel cells a = .ok l)
+    (hv : a.eval width st.cells = some v) : refFree v = true := by
   cases a with
   | var idx =>
     obtain ⟨c, hc, plain, -⟩ := atomLabel_var hl
     exact (h.cell idx c v hc hv).1 plain
-  | lit ty n => simp only [Atom.eval] at hv; split at hv <;> cases hv; rfl
-  | unit => cases hv; rfl
+  | lit ty n =>
+    simp only [Atom.eval] at hv; split at hv <;> cases hv; rfl
+  | unit =>
+    cases hv; rfl
 
 /-- Two related runs give a public atom the same value. -/
 theorem Rel.atom_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
-    {width : Width} {a : Atom} (rel : Rel labels cells st₁ st₂) (hl : atomLabel cells a = .ok false) :
-    a.eval width st₁.cells = a.eval width st₂.cells := by
+    {width : Width} {a : Atom} (rel : Rel labels cells st₁ st₂)
+    (hl : atomLabel cells a = .ok false) : a.eval width st₁.cells = a.eval width st₂.cells := by
   cases a with
   | var idx =>
     obtain ⟨c, hc, -, s⟩ := atomLabel_var hl
@@ -242,8 +282,7 @@ theorem Rel.atom_nat {labels : Callee → Option FnLabels} {cells : List Cell} {
 /-! ## Places -/
 
 theorem cellAt_eq {st : State} {root : Nat} (lt : root < st.cells.length) :
-    st.cellAt root = st.cells[st.cells.length - 1 - root]? := by
-  simp [State.cellAt, lt]
+    st.cellAt root = st.cells[st.cells.length - 1 - root]? := by simp [State.cellAt, lt]
 
 theorem get_eq {st : State} {path : Path} (lt : path.root < st.cells.length) :
     st.get path = (st.cells[st.cells.length - 1 - path.root]?).bind (·.get path.sel) := by
@@ -275,11 +314,11 @@ theorem Holds.get_free {cells : List Cell} {st : State} {path : Path} {s : Bool}
 
 /-- A variable seen as an array lies in its own cell when it holds an array, and a slice in it
 points into a cell of its label. -/
-theorem Holds.resolve_view {cells : List Cell} {st : State} {idx : Nat} {l : PlaceLabel}
-    {v : Val} (h : Holds cells st) (hl : viewLabel cells idx = .ok l) (lt : idx < st.cells.length)
+theorem Holds.resolve_view {cells : List Cell} {st : State} {idx : Nat} {l : PlaceLabel} {v : Val}
+    (h : Holds cells st) (hl : viewLabel cells idx = .ok l) (lt : idx < st.cells.length)
     (got : st.get ⟨st.cells.length - 1 - idx, []⟩ = some v) :
     (∀ elems, v = .agg elems → LiesIn cells ⟨st.cells.length - 1 - idx, []⟩ l.root) ∧
-    (∀ array start len, v = .slice array start len → LiesIn cells array l.root) := by
+      (∀ array start len, v = .slice array start len → LiesIn cells array l.root) := by
   rw [get_var lt] at got
   simp only [viewLabel] at hl
   rcases hc : cells[idx]? with _ | c <;> rw [hc] at hl
@@ -290,7 +329,10 @@ theorem Holds.resolve_view {cells : List Cell} {st : State} {idx : Nat} {l : Pla
   constructor
   · rintro elems rfl
     cases hr : c.ref
-    · refine ⟨show st.cells.length - 1 - idx < cells.length by have := h.length; omega, ?_⟩
+    · refine
+        ⟨show st.cells.length - 1 - idx < cells.length by
+            have := h.length; omega,
+          ?_⟩
       show cells[cells.length - 1 - (st.cells.length - 1 - idx)]? = _
       rw [h.length, index_of_level lt', hc]; cases c; simp_all
     · obtain ⟨_, ht, -⟩ := ok.2 hr; simp [Val.target] at ht
@@ -303,12 +345,15 @@ theorem Holds.resolve_view {cells : List Cell} {st : State} {idx : Nat} {l : Pla
 
 theorem placeLabel_index {cells : List Cell} {base : Place} {i : Atom} {l : PlaceLabel}
     (hl : placeLabel cells (.index base i) = .ok l) :
-    ∃ view li, viewPlace cells base = .ok view ∧ atomLabel cells i = .ok li ∧ l.root = view.root ∧
-      l.index = (view.index || li) := by
-  have e : placeLabel cells (.index base i) = (do
-      let index ← atomLabel cells i
-      let view ← viewPlace cells base
-      return { view with index := view.index || index }) := by
+    ∃ view li,
+      viewPlace cells base = .ok view ∧
+        atomLabel cells i = .ok li ∧ l.root = view.root ∧ l.index = (view.index || li) := by
+  have e :
+    placeLabel cells (.index base i) =
+      (do
+        let index ← atomLabel cells i
+        let view ← viewPlace cells base
+        return { view with index := view.index || index }) := by
     cases base <;> rfl
   rw [e] at hl
   simp only [bind, Except.bind] at hl
@@ -330,8 +375,9 @@ theorem Holds.resolve {cells : List Cell} {st : State} {width : Width} (h : Hold
     simp only [placeLabel] at hl
     rcases hc : cells[idx]? with _ | c <;> rw [hc] at hl
     · cases hl
-    cases hcr : c.ref <;> simp only [hcr, refuse, ite_true, ite_false,
-      Bool.false_eq_true, reduceCtorEq, Except.ok.injEq] at hl
+    cases hcr : c.ref <;>
+      simp only [hcr, refuse, ite_true, ite_false, Bool.false_eq_true, reduceCtorEq,
+        Except.ok.injEq] at hl
     subst hl
     simp only [Place.resolve] at hr
     split at hr <;> cases hr
@@ -339,7 +385,10 @@ theorem Holds.resolve {cells : List Cell} {st : State} {width : Width} (h : Hold
     have lt' : idx < cells.length := h.length ▸ lt
     have at_ : cells[cells.length - 1 - (st.cells.length - 1 - idx)]? = some c := by
       rw [h.length, index_of_level lt', hc]
-    refine ⟨show st.cells.length - 1 - idx < cells.length by have := h.length; omega, ?_⟩
+    refine
+      ⟨show st.cells.length - 1 - idx < cells.length by
+          have := h.length; omega,
+        ?_⟩
     show cells[cells.length - 1 - (st.cells.length - 1 - idx)]? = _
     rw [at_]; cases c; simp_all
   | .field base k =>
@@ -347,16 +396,20 @@ theorem Holds.resolve {cells : List Cell} {st : State} {width : Width} (h : Hold
     split at hr <;> cases hr
     rename_i bp hb
     exact h.resolve (width := width) (p := base) (path := bp) hl hb
-  | .index base i =>
+  |
+  .index base
+      i =>
     have ih := fun {l path} => h.resolve (width := width) (p := base) (l := l) (path := path)
     obtain ⟨view, -, hview, -, hroot, -⟩ := placeLabel_index hl
     rw [hroot]
     simp only [Place.resolve] at hr
     split at hr <;> try cases hr
     rename_i bp n hbp hn
-    have views : ∀ v, st.get bp = some v →
-        (∀ elems, v = .agg elems → LiesIn cells bp view.root) ∧
-        (∀ array start len, v = .slice array start len → LiesIn cells array view.root) := by
+    have views :
+      ∀ v,
+        st.get bp = some v →
+          (∀ elems, v = .agg elems → LiesIn cells bp view.root) ∧
+            (∀ array start len, v = .slice array start len → LiesIn cells array view.root) := by
       intro v got
       cases base with
       | var idx =>
@@ -383,8 +436,9 @@ theorem Holds.resolve {cells : List Cell} {st : State} {width : Width} (h : Hold
       simp only [refLabel] at hlr
       rcases hc : cells[idx]? with _ | c <;> rw [hc] at hlr
       · cases hlr
-      cases hcr : c.ref <;> simp only [hcr, refuse, ite_true, ite_false, Bool.false_eq_true,
-        reduceCtorEq, Except.ok.injEq] at hlr
+      cases hcr : c.ref <;>
+        simp only [hcr, refuse, ite_true, ite_false, Bool.false_eq_true, reduceCtorEq,
+          Except.ok.injEq] at hlr
       subst hlr
       simp only [Place.resolve] at hr
       by_cases lt : idx < st.cells.length

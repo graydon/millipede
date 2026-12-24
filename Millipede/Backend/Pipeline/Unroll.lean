@@ -24,263 +24,426 @@ open Millipede.Lin
 
 section LoopSim
 
-variable (width : Nat) (setting : Setting Nat width) (pre : List (Instr Nat))
-  (lp : Loop) (post unrolled : List (Instr Nat))
+variable (width : Nat) (setting : Setting Nat width) (pre : List (Instr Nat)) (lp : Loop)
+  (post unrolled : List (Instr Nat))
 
 private structure LoopCtx : Prop where
   nodupOld : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup
   nodupU : (labelsOf unrolled).Nodup
   safe : LoopSafe width pre lp post
   hasExit : ∃ tail, post = .label lp.lExit :: tail
-  fresh : ∀ l' ∈ labelsOf unrolled, l' ∉ labelsOf (pre ++ lp.toInstrs ++ post) ∧ l' ∉ jumpTargets (pre ++ lp.toInstrs ++ post)
+  fresh :
+    ∀ l' ∈ labelsOf unrolled,
+      l' ∉ labelsOf (pre ++ lp.toInstrs ++ post) ∧ l' ∉ jumpTargets (pre ++ lp.toInstrs ++ post)
 
 private inductive Rel (width : Nat) (pre : List (Instr Nat)) (lp : Loop)
     (post unrolled : List (Instr Nat)) : State Nat width → State Nat width → Prop where
-  | pre (oldSt newSt : State Nat width) :
-      oldSt.pc < pre.length → newSt.pc = oldSt.pc → Agree width (scratch lp) oldSt newSt →
-      Rel width pre lp post unrolled oldSt newSt
-  | post (oldSt newSt : State Nat width) (d : Nat) :
-      oldSt.pc = pre.length + lp.toInstrs.length + d → newSt.pc = pre.length + unrolled.length + d →
+  |
+  pre (oldSt newSt : State Nat width) :
+    oldSt.pc < pre.length →
+      newSt.pc = oldSt.pc →
       Agree width (scratch lp) oldSt newSt → Rel width pre lp post unrolled oldSt newSt
-  | enter (oldSt newSt : State Nat width) :
-      oldSt.pc = pre.length → newSt.pc = pre.length → Agree width (scratch lp) oldSt newSt →
-      Rel width pre lp post unrolled oldSt newSt
-  | iter (oldSt newSt : State Nat width) (k : Nat) (before body rest : List (Instr Nat)) (f : Nat → Nat) (innerPc : Nat) :
-      k < lp.hi - lp.lo → unrolled = before ++ body ++ rest → UnrollBody lp k f body →
-      UnrollTail lp (k + 1) (lp.hi - lp.lo) rest → innerPc ≤ lp.body.length →
+  |
+  post (oldSt newSt : State Nat width) (d : Nat) :
+    oldSt.pc = pre.length + lp.toInstrs.length + d →
+      newSt.pc = pre.length + unrolled.length + d →
+      Agree width (scratch lp) oldSt newSt → Rel width pre lp post unrolled oldSt newSt
+  |
+  enter (oldSt newSt : State Nat width) :
+    oldSt.pc = pre.length →
+      newSt.pc = pre.length →
+      Agree width (scratch lp) oldSt newSt → Rel width pre lp post unrolled oldSt newSt
+  |
+  iter (oldSt newSt : State Nat width) (k : Nat) (before body rest : List (Instr Nat))
+    (f : Nat → Nat) (innerPc : Nat) :
+    k < lp.hi - lp.lo →
+      unrolled = before ++ body ++ rest →
+      UnrollBody lp k f body →
+      UnrollTail lp (k + 1) (lp.hi - lp.lo) rest →
+      innerPc ≤ lp.body.length →
       oldSt.pc = pre.length + lp.initInstrs.length + lp.guardInstrs.length + innerPc →
-      newSt.pc = pre.length + before.length + 1 + innerPc → Agree width (guardRegs lp) oldSt newSt →
+      newSt.pc = pre.length + before.length + 1 + innerPc →
+      Agree width (guardRegs lp) oldSt newSt →
       oldSt.vals lp.counter = BitVec.ofNat width (lp.lo + k) →
       (∀ b, lp.bound = some b → oldSt.vals b = BitVec.ofNat width lp.hi) →
       Rel width pre lp post unrolled oldSt newSt
 
 private abbrev RunIH (fuel : Nat) (out : Returned width) : Prop :=
-  ∀ f', f' < fuel → ∀ a b, Rel width pre lp post unrolled a b →
-    runSteps setting (pre ++ lp.toInstrs ++ post) f' (.running a) = some (.returned out) →
-    ∃ nf, runSteps setting (pre ++ unrolled ++ post) nf (.running b) = some (.returned out)
+  ∀ f',
+    f' < fuel →
+      ∀ a b,
+        Rel width pre lp post unrolled a b →
+          runSteps setting (pre ++ lp.toInstrs ++ post) f' (.running a) = some (.returned out) →
+          ∃ nf, runSteps setting (pre ++ unrolled ++ post) nf (.running b) = some (.returned out)
 
-private theorem outer_jump_rel (ctx : LoopCtx width pre lp post unrolled)
-    {t : Nat} (ht : t ∉ loopLabels lp ∧ t ∉ labelsOf lp.body) {oldSt' newSt : State Nat width}
-    (hfind : findLabel (pre ++ lp.toInstrs ++ post) t = some oldSt'.pc) (ha : Agree width (scratch lp) oldSt' newSt)
-    (hjump : ∀ npc, findLabel (pre ++ unrolled ++ post) t = some npc →
-      step setting (pre ++ unrolled ++ post) newSt = some (.running { newSt with pc := npc })) :
-    ∃ npc, step setting (pre ++ unrolled ++ post) newSt = some (.running { newSt with pc := npc }) ∧
-      Rel width pre lp post unrolled oldSt' { newSt with pc := npc } := by
+private theorem outer_jump_rel (ctx : LoopCtx width pre lp post unrolled) {t : Nat}
+    (ht : t ∉ loopLabels lp ∧ t ∉ labelsOf lp.body) {oldSt' newSt : State Nat width}
+    (hfind : findLabel (pre ++ lp.toInstrs ++ post) t = some oldSt'.pc)
+    (ha : Agree width (scratch lp) oldSt' newSt)
+    (hjump :
+      ∀ npc,
+        findLabel (pre ++ unrolled ++ post) t = some npc →
+          step setting (pre ++ unrolled ++ post) newSt = some (.running { newSt with pc := npc })) :
+    ∃ npc,
+      step setting (pre ++ unrolled ++ post) newSt = some (.running { newSt with pc := npc }) ∧
+        Rel width pre lp post unrolled oldSt' { newSt with pc := npc } := by
   have hmem := (findLabel_mem_labelsOf hfind).1
   by_cases hpre : t ∈ labelsOf pre
   · rw [List.append_assoc, findLabel_append_mem hpre] at hfind
-    have hfn : findLabel (pre ++ unrolled ++ post) t = some oldSt'.pc := by rw [List.append_assoc, findLabel_append_mem hpre, hfind]
-    exact ⟨_, hjump _ hfn, Rel.pre oldSt' _ (findLabel_mem_labelsOf hfind).2 rfl ⟨ha.vals, ha.mem, ha.world, ha.cost, ha.calls⟩⟩
-  · have hnotin1 : t ∉ labelsOf (pre ++ lp.toInstrs) := by rw [labelsOf_append, labelsOf_toInstrs]; simp [hpre, ht.1, ht.2]
-    rw [findLabel_append_notin hnotin1] at hfind; obtain ⟨d, hd, hpc1⟩ := Option.map_eq_some_iff.mp hfind
+    have hfn : findLabel (pre ++ unrolled ++ post) t = some oldSt'.pc := by
+      rw [List.append_assoc, findLabel_append_mem hpre, hfind]
+    exact
+      ⟨_, hjump _ hfn,
+        Rel.pre oldSt' _ (findLabel_mem_labelsOf hfind).2 rfl
+          ⟨ha.vals, ha.mem, ha.world, ha.cost, ha.calls⟩⟩
+  · have hnotin1 : t ∉ labelsOf (pre ++ lp.toInstrs) := by
+      rw [labelsOf_append, labelsOf_toInstrs]; simp [hpre, ht.1, ht.2]
+    rw [findLabel_append_notin hnotin1] at hfind;
+    obtain ⟨d, hd, hpc1⟩ := Option.map_eq_some_iff.mp hfind
     have hnotin2 : t ∉ labelsOf (pre ++ unrolled) := by
-      rw [labelsOf_append, List.mem_append]; rintro (h | hm); exact hpre h; exact (ctx.fresh t hm).1 hmem
+      rw [labelsOf_append, List.mem_append]; rintro (h | hm); exact hpre h;
+      exact (ctx.fresh t hm).1 hmem
     have hfn : findLabel (pre ++ unrolled ++ post) t = some (pre.length + unrolled.length + d) := by
       rw [findLabel_append_notin hnotin2, hd]; simp [List.length_append]
-    exact ⟨_, hjump _ hfn, Rel.post oldSt' _ d (by simpa [List.length_append] using hpc1.symm) rfl ⟨ha.vals, ha.mem, ha.world, ha.cost, ha.calls⟩⟩
+    exact
+      ⟨_, hjump _ hfn,
+        Rel.post oldSt' _ d (by simpa [List.length_append] using hpc1.symm) rfl
+          ⟨ha.vals, ha.mem, ha.world, ha.cost, ha.calls⟩⟩
 
-private theorem agree_after_mov_counter {width : Nat} {lp : Loop} {st1 st2 newSt : State Nat width} {n : Nat}
-    (hs1 : Agree width (scratch lp) st1 newSt) (hs2 : Agree width (guardRegs lp) st1 st2)
+private theorem agree_after_mov_counter {width : Nat} {lp : Loop} {st1 st2 newSt : State Nat width}
+    {n : Nat} (hs1 : Agree width (scratch lp) st1 newSt) (hs2 : Agree width (guardRegs lp) st1 st2)
     (hcnt : st2.vals lp.counter = BitVec.ofNat width n) :
     Agree width (guardRegs lp) st2
-      { newSt with pc := newSt.pc + 1, vals := setVal newSt.vals lp.counter (BitVec.ofNat width n) } := by
-  refine ⟨fun x hx => ?_, hs2.mem.symm.trans hs1.mem, hs2.world.symm.trans hs1.world,
-    hs2.cost.symm.trans hs1.cost, hs2.calls.symm.trans hs1.calls⟩
+      { newSt with
+        pc := newSt.pc + 1, vals := setVal newSt.vals lp.counter (BitVec.ofNat width n) } := by
+  refine
+    ⟨fun x hx => ?_, hs2.mem.symm.trans hs1.mem, hs2.world.symm.trans hs1.world,
+      hs2.cost.symm.trans hs1.cost, hs2.calls.symm.trans hs1.calls⟩
   by_cases hxc : x = lp.counter; subst hxc; simp [hcnt, setVal]
   simp [setVal, hxc, ← hs2.vals x hx, hs1.vals x (by simp [scratch, hxc, hx])]
 
-private theorem step_outer (ctx : LoopCtx width pre lp post unrolled)
-    {oi : Instr Nat} {oldSt newSt : State Nat width} {fuel : Nat} {out : Returned width}
-    (hoi : oi ∈ pre ++ post) (hold : (pre ++ lp.toInstrs ++ post)[oldSt.pc]? = some oi)
-    (hnew : (pre ++ unrolled ++ post)[newSt.pc]? = some oi) (ha : Agree width (scratch lp) oldSt newSt)
-    (hrun : runSteps setting (pre ++ lp.toInstrs ++ post) fuel (.running oldSt) = some (.returned out))
+private theorem step_outer (ctx : LoopCtx width pre lp post unrolled) {oi : Instr Nat}
+    {oldSt newSt : State Nat width} {fuel : Nat} {out : Returned width} (hoi : oi ∈ pre ++ post)
+    (hold : (pre ++ lp.toInstrs ++ post)[oldSt.pc]? = some oi)
+    (hnew : (pre ++ unrolled ++ post)[newSt.pc]? = some oi)
+    (ha : Agree width (scratch lp) oldSt newSt)
+    (hrun :
+      runSteps setting (pre ++ lp.toInstrs ++ post) fuel (.running oldSt) = some (.returned out))
     (ih : RunIH width setting pre lp post unrolled fuel out)
-    (hNext : ∀ a b, a.pc = oldSt.pc + 1 → b.pc = newSt.pc + 1 → Agree width (scratch lp) a b → Rel width pre lp post unrolled a b) :
-    ∃ nf, runSteps setting (pre ++ unrolled ++ post) nf (.running newSt) = some (.returned out) := by
+    (hNext :
+      ∀ a b,
+        a.pc = oldSt.pc + 1 →
+          b.pc = newSt.pc + 1 → Agree width (scratch lp) a b → Rel width pre lp post unrolled a b) :
+    ∃ nf,
+      runSteps setting (pre ++ unrolled ++ post) nf (.running newSt) = some (.returned out) := by
   cases fuel with
   | zero => simp [runSteps] at hrun
   | succ f =>
     simp only [runSteps] at hrun
     cases hstep : step setting (pre ++ lp.toInstrs ++ post) oldSt with
-    | none => rw [hstep] at hrun; cases hrun
+    | none =>
+      rw [hstep] at hrun; cases hrun
     | some cfg =>
       rw [hstep] at hrun
-      have hnew' : (pre ++ unrolled ++ post)[newSt.pc]? = some (renameInstrLabels id oi) := by cases oi <;> exact hnew
+      have hnew' : (pre ++ unrolled ++ post)[newSt.pc]? = some (renameInstrLabels id oi) := by
+        cases oi <;> exact hnew
       have hls := step_lockstep hold hnew' hstep (ctx.safe.outerUses oi hoi) ha
       cases cfg with
-      | returned out' => simp only [runSteps_returned, Option.some.injEq, Config.returned.injEq] at hrun; subst hrun; exact ⟨1, by rw [runSteps, hls.1 out' rfl]; rfl⟩
-      | running oldSt' =>
+      | returned out' =>
+        simp only [runSteps_returned, Option.some.injEq, Config.returned.injEq] at hrun; subst hrun;
+        exact
+          ⟨1, by
+            rw [runSteps, hls.1 out' rfl]; rfl⟩
+      | running
+        oldSt' =>
         rcases hls.2 oldSt' rfl with ⟨hpc1, newSt', hsn, hpc2, ha'⟩ | ⟨t, ht, hfind, ha', hjump⟩
-        · exact runSteps_cons hsn (ih f (Nat.lt_succ_self f) oldSt' newSt' (hNext _ _ hpc1 hpc2 ha') hrun)
-        · obtain ⟨_, hsn, hrel⟩ := outer_jump_rel width setting pre lp post unrolled ctx (ctx.safe.outerJumps oi hoi t ht) hfind ha' hjump
+        · exact
+            runSteps_cons hsn
+              (ih f (Nat.lt_succ_self f) oldSt' newSt' (hNext _ _ hpc1 hpc2 ha') hrun)
+        · obtain ⟨_, hsn, hrel⟩ :=
+            outer_jump_rel width setting pre lp post unrolled ctx (ctx.safe.outerJumps oi hoi t ht)
+              hfind ha' hjump
           exact runSteps_cons hsn (ih f (Nat.lt_succ_self f) oldSt' _ hrel hrun)
 
-private theorem rel_sim_head (ctx : LoopCtx width pre lp post unrolled)
-    {fuel f1 k : Nat} {st1 newSt : State Nat width} {out : Returned width}
-    (before rest : List (Instr Nat)) (hunr : unrolled = before ++ rest) (hTail : UnrollTail lp k (lp.hi - lp.lo) rest)
-    (hpc1 : st1.pc = pre.length + lp.initInstrs.length) (hpc2 : newSt.pc = pre.length + before.length)
-    (ha1 : Agree width (scratch lp) st1 newSt) (hn : lp.lo + k < 2 ^ width) (hc1 : st1.vals lp.counter = BitVec.ofNat width (lp.lo + k))
+private theorem rel_sim_head (ctx : LoopCtx width pre lp post unrolled) {fuel f1 k : Nat}
+    {st1 newSt : State Nat width} {out : Returned width} (before rest : List (Instr Nat))
+    (hunr : unrolled = before ++ rest) (hTail : UnrollTail lp k (lp.hi - lp.lo) rest)
+    (hpc1 : st1.pc = pre.length + lp.initInstrs.length)
+    (hpc2 : newSt.pc = pre.length + before.length) (ha1 : Agree width (scratch lp) st1 newSt)
+    (hn : lp.lo + k < 2 ^ width) (hc1 : st1.vals lp.counter = BitVec.ofNat width (lp.lo + k))
     (hb1 : ∀ b, lp.bound = some b → st1.vals b = BitVec.ofNat width lp.hi) (hlt1 : f1 < fuel)
     (hr1 : runSteps setting (pre ++ lp.toInstrs ++ post) f1 (.running st1) = some (.returned out))
     (ih : RunIH width setting pre lp post unrolled fuel out) :
-    ∃ nf, runSteps setting (pre ++ unrolled ++ post) nf (.running newSt) = some (.returned out) := by
+    ∃ nf,
+      runSteps setting (pre ++ unrolled ++ post) nf (.running newSt) = some (.returned out) := by
   by_cases hk : k < lp.hi - lp.lo
   · cases hTail with
     | done _ _ h => exact False.elim (Nat.not_le_of_gt hk h)
     | more _hlt hBody hRest =>
       rename_i f' body' rest'
       obtain ⟨f2, st2, hlt2, hr2, hpc2', ha2, hc2, hb2⟩ :=
-        (runGuard_exec width setting pre lp post ctx.nodupOld ctx.safe ctx.hasExit hpc1 hn hc1 hb1 hr1).1 (by omega)
-      have hmov : (pre ++ unrolled ++ post)[newSt.pc]? = some (.mov lp.counter (.imm (lp.lo + k))) := by
-        have hmid := getElem?_mid (pre ++ before) (body' ++ rest') post (i := 0) (by rw [hBody.1]; simp)
-        rw [show pre ++ unrolled ++ post = (pre ++ before) ++ (body' ++ rest') ++ post by rw [hunr]; simp [List.append_assoc],
+        (runGuard_exec width setting pre lp post ctx.nodupOld ctx.safe ctx.hasExit hpc1 hn hc1 hb1
+              hr1).1
+          (by omega)
+      have hmov :
+        (pre ++ unrolled ++ post)[newSt.pc]? = some (.mov lp.counter (.imm (lp.lo + k))) := by
+        have hmid :=
+          getElem?_mid (pre ++ before) (body' ++ rest') post (i := 0)
+            (by
+              rw [hBody.1]; simp)
+        rw [show pre ++ unrolled ++ post = (pre ++ before) ++ (body' ++ rest') ++ post by
+            rw [hunr]; simp [List.append_assoc],
           hpc2, show pre.length + before.length = (pre ++ before).length + 0 by simp, hmid,
-          List.getElem?_append_left (by rw [hBody.1]; simp), hBody.1]; rfl
+          List.getElem?_append_left
+            (by
+              rw [hBody.1]; simp),
+          hBody.1];
+        rfl
       have hsn := Backend.step_mov setting hmov; dsimp only [State.next, Operand.eval] at hsn
-      exact runSteps_cons hsn (ih f2 (by omega) st2 _
-        (Rel.iter st2 _ k before body' rest' f' 0 hk (by rw [hunr, List.append_assoc]) hBody hRest
-          (Nat.zero_le _) hpc2' (by simp [hpc2]) (agree_after_mov_counter ha1 ha2 hc2) hc2 hb2) hr2)
+      exact
+        runSteps_cons hsn
+          (ih f2 (by omega) st2 _
+            (Rel.iter st2 _ k before body' rest' f' 0 hk (by rw [hunr, List.append_assoc]) hBody
+              hRest (Nat.zero_le _) hpc2' (by simp [hpc2]) (agree_after_mov_counter ha1 ha2 hc2) hc2
+              hb2)
+            hr2)
   · cases hTail with
     | done =>
       obtain ⟨f2, st2, hlt2, hr2, hpc2', ha2⟩ :=
-        (runGuard_exec width setting pre lp post ctx.nodupOld ctx.safe ctx.hasExit hpc1 hn hc1 hb1 hr1).2 (by omega)
-      exact ih f2 (by omega) st2 newSt (Rel.post st2 newSt 0 hpc2' (by rw [hunr]; simp [hpc2]) (agree_trans (agree_symm ha2) ha1)) hr2
+        (runGuard_exec width setting pre lp post ctx.nodupOld ctx.safe ctx.hasExit hpc1 hn hc1 hb1
+              hr1).2
+          (by omega)
+      exact
+        ih f2 (by omega) st2 newSt
+          (Rel.post st2 newSt 0 hpc2'
+            (by
+              rw [hunr]; simp [hpc2])
+            (agree_trans (agree_symm ha2) ha1))
+          hr2
     | more h => exact False.elim (hk h)
 
-private theorem rel_sim_iter_step (ctx : LoopCtx width pre lp post unrolled)
-    {fuel k innerPc : Nat} {oldSt newSt : State Nat width} {out : Returned width}
-    {before body rest : List (Instr Nat)} {f : Nat → Nat} (hk : k < lp.hi - lp.lo) (hunr : unrolled = before ++ body ++ rest)
-    (hBody : UnrollBody lp k f body) (hRest : UnrollTail lp (k + 1) (lp.hi - lp.lo) rest) (hlt : innerPc < lp.body.length)
+private theorem rel_sim_iter_step (ctx : LoopCtx width pre lp post unrolled) {fuel k innerPc : Nat}
+    {oldSt newSt : State Nat width} {out : Returned width} {before body rest : List (Instr Nat)}
+    {f : Nat → Nat} (hk : k < lp.hi - lp.lo) (hunr : unrolled = before ++ body ++ rest)
+    (hBody : UnrollBody lp k f body) (hRest : UnrollTail lp (k + 1) (lp.hi - lp.lo) rest)
+    (hlt : innerPc < lp.body.length)
     (hpc1 : oldSt.pc = pre.length + lp.initInstrs.length + lp.guardInstrs.length + innerPc)
-    (hpc2 : newSt.pc = pre.length + before.length + 1 + innerPc) (ha : Agree width (guardRegs lp) oldSt newSt)
+    (hpc2 : newSt.pc = pre.length + before.length + 1 + innerPc)
+    (ha : Agree width (guardRegs lp) oldSt newSt)
     (hc : oldSt.vals lp.counter = BitVec.ofNat width (lp.lo + k))
     (hb : ∀ b, lp.bound = some b → oldSt.vals b = BitVec.ofNat width lp.hi)
-    (hrun : runSteps setting (pre ++ lp.toInstrs ++ post) fuel (.running oldSt) = some (.returned out))
+    (hrun :
+      runSteps setting (pre ++ lp.toInstrs ++ post) fuel (.running oldSt) = some (.returned out))
     (ih : RunIH width setting pre lp post unrolled fuel out) :
-    ∃ nf, runSteps setting (pre ++ unrolled ++ post) nf (.running newSt) = some (.returned out) := by
+    ∃ nf,
+      runSteps setting (pre ++ unrolled ++ post) nf (.running newSt) = some (.returned out) := by
   cases fuel with
   | zero => simp [runSteps] at hrun
   | succ f0 =>
-    simp only [runSteps] at hrun; let oi := lp.body[innerPc]; have hoimem : oi ∈ lp.body := List.getElem_mem hlt
+    simp only [runSteps] at hrun; let oi := lp.body[innerPc];
+    have hoimem : oi ∈ lp.body := List.getElem_mem hlt
     have hold : (pre ++ lp.toInstrs ++ post)[oldSt.pc]? = some oi := by
-      have hmid := getElem?_mid (pre ++ lp.initInstrs ++ lp.guardInstrs) lp.body (lp.stepInstrs ++ post) hlt
-      rw [show pre ++ lp.toInstrs ++ post = (pre ++ lp.initInstrs ++ lp.guardInstrs) ++ lp.body ++ (lp.stepInstrs ++ post)
-        by simp [Loop.toInstrs, List.append_assoc], hpc1]
+      have hmid :=
+        getElem?_mid (pre ++ lp.initInstrs ++ lp.guardInstrs) lp.body (lp.stepInstrs ++ post) hlt
+      rw [show
+          pre ++ lp.toInstrs ++ post =
+            (pre ++ lp.initInstrs ++ lp.guardInstrs) ++ lp.body ++ (lp.stepInstrs ++ post)
+          by simp [Loop.toInstrs, List.append_assoc],
+        hpc1]
       simpa [List.length_append, Nat.add_assoc, List.getElem?_eq_getElem hlt, oi] using hmid
     have hnew : (pre ++ unrolled ++ post)[newSt.pc]? = some (renameInstrLabels f oi) := by
-      have hmid := getElem?_mid (pre ++ before) body (rest ++ post) (i := innerPc + 1) (by rw [hBody.1]; simp; omega)
+      have hmid :=
+        getElem?_mid (pre ++ before) body (rest ++ post) (i := innerPc + 1)
+          (by
+            rw [hBody.1]; simp; omega)
       rw [hBody.1, List.getElem?_cons_succ, List.getElem?_map, List.getElem?_eq_getElem hlt] at hmid
-      rw [show pre ++ unrolled ++ post = (pre ++ before) ++ body ++ (rest ++ post) by rw [hunr]; simp [List.append_assoc],
-        hpc2, hBody.1, show pre.length + before.length + 1 + innerPc = (pre ++ before).length + (innerPc + 1) by simp; omega]
+      rw [show pre ++ unrolled ++ post = (pre ++ before) ++ body ++ (rest ++ post) by
+          rw [hunr]; simp [List.append_assoc],
+        hpc2, hBody.1,
+        show pre.length + before.length + 1 + innerPc = (pre ++ before).length + (innerPc + 1) by
+          simp; omega]
       exact hmid
     cases hstep : step setting (pre ++ lp.toInstrs ++ post) oldSt with
-    | none => rw [hstep] at hrun; cases hrun
+    | none =>
+      rw [hstep] at hrun; cases hrun
     | some cfg =>
       rw [hstep] at hrun; have hls := step_lockstep hold hnew hstep (ctx.safe.bodyUses oi hoimem) ha
       cases cfg with
-      | returned out' => simp only [runSteps_returned, Option.some.injEq, Config.returned.injEq] at hrun; subst hrun; exact ⟨1, by rw [runSteps, hls.1 out' rfl]; rfl⟩
-      | running oldSt' =>
+      | returned out' =>
+        simp only [runSteps_returned, Option.some.injEq, Config.returned.injEq] at hrun; subst hrun;
+        exact
+          ⟨1, by
+            rw [runSteps, hls.1 out' rfl]; rfl⟩
+      | running
+        oldSt' =>
         have hpres : ∀ x, x ∈ scratch lp → oldSt'.vals x = oldSt.vals x := fun x hx =>
-          step_preserves_vals (ctx.safe.bodyNoCall oi hoimem) hold hstep fun r hr h => ctx.safe.bodyDefs oi hoimem r hr (h ▸ hx)
+          step_preserves_vals (ctx.safe.bodyNoCall oi hoimem) hold hstep fun r hr h =>
+            ctx.safe.bodyDefs oi hoimem r hr (h ▸ hx)
         have hc' := (hpres lp.counter (by simp [scratch])).trans hc
         have hb' : ∀ b, lp.bound = some b → oldSt'.vals b = BitVec.ofNat width lp.hi :=
           fun b hbeq => (hpres b (by simp [scratch, guardRegs, hbeq])).trans (hb b hbeq)
         rcases hls.2 oldSt' rfl with ⟨hpc1', newSt', hsn, hpc2', ha'⟩ | ⟨t, ht, hfind, ha', hjump⟩
-        · exact runSteps_cons hsn (ih f0 (Nat.lt_succ_self f0) oldSt' newSt'
-            (Rel.iter oldSt' newSt' k before body rest f (innerPc + 1) hk hunr hBody hRest (by omega) (by omega) (by omega) ha' hc' hb') hrun)
+        · exact
+            runSteps_cons hsn
+              (ih f0 (Nat.lt_succ_self f0) oldSt' newSt'
+                (Rel.iter oldSt' newSt' k before body rest f (innerPc + 1) hk hunr hBody hRest
+                  (by omega) (by omega) (by omega) ha' hc' hb')
+                hrun)
         · by_cases htmem : t ∈ labelsOf lp.body
           · have hnotpfx : t ∉ labelsOf (pre ++ lp.initInstrs ++ lp.guardInstrs) := by
-              have hsub : labelsOf (pre ++ lp.toInstrs ++ post) =
-                  labelsOf (pre ++ lp.initInstrs ++ lp.guardInstrs) ++ labelsOf lp.body ++ labelsOf (lp.stepInstrs ++ post) := by
+              have hsub :
+                labelsOf (pre ++ lp.toInstrs ++ post) =
+                  labelsOf (pre ++ lp.initInstrs ++ lp.guardInstrs) ++ labelsOf lp.body ++
+                    labelsOf (lp.stepInstrs ++ post) := by
                 simp [Loop.toInstrs, labelsOf_append, List.append_assoc]
               have hnd := ctx.nodupOld; rw [hsub, List.nodup_append] at hnd
               intro hm; exact (List.nodup_append.mp hnd.1).2.2 _ hm _ htmem rfl
             have hfold := hfind
-            rw [show pre ++ lp.toInstrs ++ post = (pre ++ lp.initInstrs ++ lp.guardInstrs) ++ (lp.body ++ (lp.stepInstrs ++ post))
-              by simp [Loop.toInstrs, List.append_assoc], findLabel_append_notin hnotpfx, findLabel_append_mem htmem] at hfold
-            obtain ⟨tPc, htPc, hpcOld⟩ := Option.map_eq_some_iff.mp hfold; have htlt := (findLabel_mem_labelsOf htPc).2
-            have hftmem : f t ∈ labelsOf body := by rw [hBody.1, labelsOf_cons]; simp [Backend.labelOf, labelsOf_map_rename]; exact ⟨t, htmem, rfl⟩
+            rw [show
+                pre ++ lp.toInstrs ++ post =
+                  (pre ++ lp.initInstrs ++ lp.guardInstrs) ++ (lp.body ++ (lp.stepInstrs ++ post))
+                by simp [Loop.toInstrs, List.append_assoc],
+              findLabel_append_notin hnotpfx, findLabel_append_mem htmem] at hfold
+            obtain ⟨tPc, htPc, hpcOld⟩ := Option.map_eq_some_iff.mp hfold;
+            have htlt := (findLabel_mem_labelsOf htPc).2
+            have hftmem : f t ∈ labelsOf body := by
+              rw [hBody.1, labelsOf_cons]; simp [Backend.labelOf, labelsOf_map_rename];
+              exact ⟨t, htmem, rfl⟩
             have hfnot : f t ∉ labelsOf (pre ++ before) := by
               rw [labelsOf_append, List.mem_append]; rintro (hm | hm)
-              · exact (ctx.fresh (f t) (by rw [hunr]; simp [labelsOf_append, hftmem])).1 (by simp [labelsOf_append, hm])
-              · have hu := ctx.nodupU; rw [hunr, labelsOf_append, labelsOf_append, List.nodup_append] at hu
+              · exact
+                  (ctx.fresh (f t)
+                        (by
+                          rw [hunr]; simp [labelsOf_append, hftmem])).1
+                    (by simp [labelsOf_append, hm])
+              · have hu := ctx.nodupU;
+                rw [hunr, labelsOf_append, labelsOf_append, List.nodup_append] at hu
                 exact (List.nodup_append.mp hu.1).2.2 _ hm _ hftmem rfl
-            have hfnew : findLabel (pre ++ unrolled ++ post) (f t) = some (pre.length + before.length + 1 + tPc) := by
-              rw [show pre ++ unrolled ++ post = (pre ++ before) ++ (body ++ (rest ++ post)) by rw [hunr]; simp [List.append_assoc],
-                findLabel_append_notin hfnot, findLabel_append_mem (xs := body) hftmem, hBody.1, Backend.findLabel_cons]
-              simp [Backend.labelOf, findLabel_rename_mem hBody.2.2 htmem, htPc, List.length_append, Nat.add_assoc, Nat.add_comm tPc 1]
-            exact runSteps_cons (hjump _ hfnew) (ih f0 (Nat.lt_succ_self f0) oldSt' _
-              (Rel.iter oldSt' _ k before body rest f tPc hk hunr hBody hRest (by omega)
-                (by rw [← hpcOld]; simp [List.length_append, Nat.add_assoc]) rfl
-                ⟨ha'.vals, ha'.mem, ha'.world, ha'.cost, ha'.calls⟩ hc' hb') hrun)
+            have hfnew :
+              findLabel (pre ++ unrolled ++ post) (f t) =
+                some (pre.length + before.length + 1 + tPc) := by
+              rw [show pre ++ unrolled ++ post = (pre ++ before) ++ (body ++ (rest ++ post)) by
+                  rw [hunr]; simp [List.append_assoc],
+                findLabel_append_notin hfnot, findLabel_append_mem (xs := body) hftmem, hBody.1,
+                Backend.findLabel_cons]
+              simp [Backend.labelOf, findLabel_rename_mem hBody.2.2 htmem, htPc, List.length_append,
+                Nat.add_assoc, Nat.add_comm tPc 1]
+            exact
+              runSteps_cons (hjump _ hfnew)
+                (ih f0 (Nat.lt_succ_self f0) oldSt' _
+                  (Rel.iter oldSt' _ k before body rest f tPc hk hunr hBody hRest (by omega)
+                    (by
+                      rw [← hpcOld]; simp [List.length_append, Nat.add_assoc])
+                    rfl ⟨ha'.vals, ha'.mem, ha'.world, ha'.cost, ha'.calls⟩ hc' hb')
+                  hrun)
           · rw [hBody.2.1 t htmem] at hjump
-            obtain ⟨_, hsn, hrel⟩ := outer_jump_rel width setting pre lp post unrolled ctx
-              ⟨ctx.safe.bodyJumps oi hoimem t ht, htmem⟩ hfind (agree_mono (fun _ => List.mem_cons_of_mem _) ha') hjump
+            obtain ⟨_, hsn, hrel⟩ :=
+              outer_jump_rel width setting pre lp post unrolled ctx
+                ⟨ctx.safe.bodyJumps oi hoimem t ht, htmem⟩ hfind
+                (agree_mono (fun _ => List.mem_cons_of_mem _) ha') hjump
             exact runSteps_cons hsn (ih f0 (Nat.lt_succ_self f0) oldSt' _ hrel hrun)
 
 private theorem rel_sim (ctx : LoopCtx width pre lp post unrolled)
     (hTail : UnrollTail lp 0 (lp.hi - lp.lo) unrolled) (fuel : Nat) :
-    ∀ oldSt newSt out, Rel width pre lp post unrolled oldSt newSt →
-      runSteps setting (pre ++ lp.toInstrs ++ post) fuel (.running oldSt) = some (.returned out) →
-      ∃ nf, runSteps setting (pre ++ unrolled ++ post) nf (.running newSt) = some (.returned out) := by
+    ∀ oldSt newSt out,
+      Rel width pre lp post unrolled oldSt newSt →
+        runSteps setting (pre ++ lp.toInstrs ++ post) fuel (.running oldSt) = some (.returned out) →
+        ∃ nf,
+          runSteps setting (pre ++ unrolled ++ post) nf (.running newSt) =
+            some (.returned out) := by
   induction fuel using Nat.strongRecOn with
   | ind fuel ih =>
     intro oldSt newSt out hrel hrun
-    have ih' : RunIH width setting pre lp post unrolled fuel out := fun f' hf' a b hr => ih f' hf' a b out hr
+    have ih' : RunIH width setting pre lp post unrolled fuel out := fun f' hf' a b hr =>
+      ih f' hf' a b out hr
     cases hrel with
-    | pre hlt hpc ha =>
-      obtain ⟨oi, hoi⟩ : ∃ oi, pre[oldSt.pc]? = some oi := ⟨pre[oldSt.pc], List.getElem?_eq_getElem hlt⟩
-      refine step_outer width setting pre lp post unrolled ctx (List.mem_append_left post (List.mem_of_getElem? hoi))
-        (by rw [List.append_assoc, List.getElem?_append_left hlt, hoi])
-        (by rw [hpc, List.append_assoc, List.getElem?_append_left hlt, hoi]) ha hrun ih' fun a b _ _ ha' => ?_
-      by_cases hlt' : a.pc < pre.length; exact Rel.pre a b hlt' (by omega) ha'; exact Rel.enter a b (by omega) (by omega) ha'
+    | pre hlt hpc
+      ha =>
+      obtain ⟨oi, hoi⟩ : ∃ oi, pre[oldSt.pc]? = some oi :=
+        ⟨pre[oldSt.pc], List.getElem?_eq_getElem hlt⟩
+      refine
+        step_outer width setting pre lp post unrolled ctx
+          (List.mem_append_left post (List.mem_of_getElem? hoi))
+          (by rw [List.append_assoc, List.getElem?_append_left hlt, hoi])
+          (by rw [hpc, List.append_assoc, List.getElem?_append_left hlt, hoi]) ha hrun ih'
+          fun a b _ _ ha' => ?_
+      by_cases hlt' : a.pc < pre.length; exact Rel.pre a b hlt' (by omega) ha';
+      exact Rel.enter a b (by omega) (by omega) ha'
     | post d hpc1 hpc2 ha =>
       by_cases hd : d < post.length
       · obtain ⟨oi, hoi⟩ : ∃ oi, post[d]? = some oi := ⟨post[d], List.getElem?_eq_getElem hd⟩
-        exact step_outer width setting pre lp post unrolled ctx (List.mem_append_right pre (List.mem_of_getElem? hoi))
-          (by rw [hpc1, List.getElem?_append_right (by simp [List.length_append])]; simpa [List.length_append] using hoi)
-          (by rw [hpc2, List.getElem?_append_right (by simp [List.length_append])]; simpa [List.length_append] using hoi)
-          ha hrun ih' fun a b _ _ ha' => Rel.post a b (d + 1) (by omega) (by omega) ha'
+        exact
+          step_outer width setting pre lp post unrolled ctx
+            (List.mem_append_right pre (List.mem_of_getElem? hoi))
+            (by
+              rw [hpc1, List.getElem?_append_right (by simp [List.length_append])];
+              simpa [List.length_append] using hoi)
+            (by
+              rw [hpc2, List.getElem?_append_right (by simp [List.length_append])];
+              simpa [List.length_append] using hoi)
+            ha hrun ih' fun a b _ _ ha' => Rel.post a b (d + 1) (by omega) (by omega) ha'
       · have hnone : (pre ++ (lp.toInstrs ++ post))[oldSt.pc]? = none := by
           rw [← List.append_assoc, hpc1, List.getElem?_append_right (by simp [List.length_append])]
-          exact List.getElem?_eq_none (by simp [List.length_append]; omega)
-        cases fuel with | zero => simp [runSteps] at hrun | succ f => simp [runSteps, Backend.step_none setting hnone] at hrun
-    | enter hpc1 hpc2 ha =>
-      obtain ⟨f1, st1, hlt1, hr1, hpc1', ha1, hc1, hb1⟩ := runInit width setting pre lp post ctx.safe hpc1 hrun
-      exact rel_sim_head width setting pre lp post unrolled ctx [] unrolled rfl hTail hpc1' (by simpa using hpc2)
-        (agree_trans (agree_symm ha1) ha) (by simpa using ctx.safe.loLt) hc1 hb1 hlt1 hr1 ih'
-    | iter k before body rest f innerPc hk hunr hBody hRest hin hpc1 hpc2 ha hc hb =>
+          exact
+            List.getElem?_eq_none
+              (by
+                simp [List.length_append]; omega)
+        cases fuel with
+        | zero => simp [runSteps] at hrun
+        | succ f => simp [runSteps, Backend.step_none setting hnone] at hrun
+    | enter hpc1 hpc2
+      ha =>
+      obtain ⟨f1, st1, hlt1, hr1, hpc1', ha1, hc1, hb1⟩ :=
+        runInit width setting pre lp post ctx.safe hpc1 hrun
+      exact
+        rel_sim_head width setting pre lp post unrolled ctx [] unrolled rfl hTail hpc1'
+          (by simpa using hpc2) (agree_trans (agree_symm ha1) ha) (by simpa using ctx.safe.loLt) hc1
+          hb1 hlt1 hr1 ih'
+    | iter k before body rest f innerPc hk hunr hBody hRest hin hpc1 hpc2 ha hc
+      hb =>
       by_cases hlt : innerPc < lp.body.length
-      · exact rel_sim_iter_step width setting pre lp post unrolled ctx hk hunr hBody hRest hlt hpc1 hpc2 ha hc hb hrun ih'
+      · exact
+          rel_sim_iter_step width setting pre lp post unrolled ctx hk hunr hBody hRest hlt hpc1 hpc2
+            ha hc hb hrun ih'
       · have hlen : innerPc = lp.body.length := by omega
         subst hlen
-        obtain ⟨f1, st1, hlt1, hr1, hpc1', ha1, hc1, hb1⟩ := runStepToHead width setting pre lp post ctx.nodupOld ctx.safe hpc1 hc hrun
-        exact rel_sim_head width setting pre lp post unrolled ctx (before ++ body) rest (by rw [hunr, List.append_assoc]) hRest hpc1'
-          (by rw [hBody.1]; simp [hpc2, List.length_append]; omega)
-          (agree_trans (agree_symm ha1) (agree_mono (fun _ => List.mem_cons_of_mem _) ha))
-          (by have := ctx.safe.hiLt; omega) hc1 (fun b hbeq => (hb1 b hbeq).trans (hb b hbeq)) hlt1 hr1 ih'
+        obtain ⟨f1, st1, hlt1, hr1, hpc1', ha1, hc1, hb1⟩ :=
+          runStepToHead width setting pre lp post ctx.nodupOld ctx.safe hpc1 hc hrun
+        exact
+          rel_sim_head width setting pre lp post unrolled ctx (before ++ body) rest
+            (by rw [hunr, List.append_assoc]) hRest hpc1'
+            (by
+              rw [hBody.1]; simp [hpc2, List.length_append]; omega)
+            (agree_trans (agree_symm ha1) (agree_mono (fun _ => List.mem_cons_of_mem _) ha))
+            (by
+              have := ctx.safe.hiLt; omega)
+            hc1 (fun b hbeq => (hb1 b hbeq).trans (hb b hbeq)) hlt1 hr1 ih'
 
 end LoopSim
 
 /-- Replacing one safe loop slice by its validated unrolling keeps every return and cost. -/
-theorem replaceLoop_keeps {width : Nat} {fn : Fn Nat} {pre : List (Instr Nat)}
-    {lp : Loop} {post unrolled : List (Instr Nat)}
-    (hPost : ∃ tail, post = .label lp.lExit :: tail) (hSafe : LoopSafe width pre lp post)
-    (hNodupOld : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup) (hNodupU : (labelsOf unrolled).Nodup)
-    (hFresh : ∀ l' ∈ labelsOf unrolled,
-      l' ∉ labelsOf (pre ++ lp.toInstrs ++ post) ∧ l' ∉ jumpTargets (pre ++ lp.toInstrs ++ post))
+theorem replaceLoop_keeps {width : Nat} {fn : Fn Nat} {pre : List (Instr Nat)} {lp : Loop}
+    {post unrolled : List (Instr Nat)} (hPost : ∃ tail, post = .label lp.lExit :: tail)
+    (hSafe : LoopSafe width pre lp post) (hNodupOld : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup)
+    (hNodupU : (labelsOf unrolled).Nodup)
+    (hFresh :
+      ∀ l' ∈ labelsOf unrolled,
+        l' ∉ labelsOf (pre ++ lp.toInstrs ++ post) ∧ l' ∉ jumpTargets (pre ++ lp.toInstrs ++ post))
     (hTail : UnrollTail lp 0 (lp.hi - lp.lo) unrolled) :
-    Opt.Keeps width (Opt.withCode fn (pre ++ lp.toInstrs ++ post)) (Opt.withCode fn (pre ++ unrolled ++ post)) := by
+    Opt.Keeps width (Opt.withCode fn (pre ++ lp.toInstrs ++ post))
+      (Opt.withCode fn (pre ++ unrolled ++ post)) := by
   refine Backend.keeps_of_runSteps fun setting st0 steps out hpc0 hrun => ?_
   have hrefl : Agree width (scratch lp) st0 st0 := ⟨fun _ _ => rfl, rfl, rfl, rfl, rfl⟩
   have hrel0 : Rel width pre lp post unrolled st0 st0 := by
     cases pre with
     | nil => exact Rel.enter st0 st0 (by simp [hpc0]) (by simp [hpc0]) hrefl
     | cons _ _ => exact Rel.pre st0 st0 (by simp [hpc0]) rfl hrefl
-  exact rel_sim width setting pre lp post unrolled ⟨hNodupOld, hNodupU, hSafe, hPost, hFresh⟩ hTail steps st0 st0 out hrel0 hrun
+  exact
+    rel_sim width setting pre lp post unrolled ⟨hNodupOld, hNodupU, hSafe, hPost, hFresh⟩ hTail
+      steps st0 st0 out hrel0 hrun
 
-private theorem nodup_splice {α : Type} {a b c d : List α} (hOld : (a ++ b ++ c).Nodup) (hD : d.Nodup)
-    (hFresh : ∀ x ∈ d, x ∉ a ++ b ++ c) : (a ++ d ++ c).Nodup := by
+private theorem nodup_splice {α : Type} {a b c d : List α} (hOld : (a ++ b ++ c).Nodup)
+    (hD : d.Nodup) (hFresh : ∀ x ∈ d, x ∉ a ++ b ++ c) : (a ++ d ++ c).Nodup := by
   simp only [List.nodup_append] at hOld ⊢
   refine ⟨⟨hOld.1.1, hD, fun x hxa y hxd heq => hFresh y hxd (by simp [← heq, hxa])⟩, hOld.2.1, ?_⟩
   intro x hxad y hxc heq; subst heq; rcases List.mem_append.mp hxad with hxa | hxd
@@ -288,44 +451,60 @@ private theorem nodup_splice {α : Type} {a b c d : List α} (hOld : (a ++ b ++ 
   · exact hFresh x hxd (by simp [hxc])
 
 theorem checkLoopStep_sound {width : Nat} {fn : Fn Nat} {done : List (Instr Nat)} {lp : Loop}
-    {post unrolled : List (Instr Nat)}
-    (hPost : ∃ tail, post = .label lp.lExit :: tail) (hNodupOld : (labelsOf (done ++ lp.toInstrs ++ post)).Nodup)
+    {post unrolled : List (Instr Nat)} (hPost : ∃ tail, post = .label lp.lExit :: tail)
+    (hNodupOld : (labelsOf (done ++ lp.toInstrs ++ post)).Nodup)
     (h : checkLoopStep width done lp post unrolled = .ok ()) :
-    Opt.Keeps width (Opt.withCode fn (done ++ lp.toInstrs ++ post)) (Opt.withCode fn (done ++ unrolled ++ post)) ∧
-    (labelsOf (done ++ unrolled ++ post)).Nodup := by
+    Opt.Keeps width (Opt.withCode fn (done ++ lp.toInstrs ++ post))
+        (Opt.withCode fn (done ++ unrolled ++ post)) ∧
+      (labelsOf (done ++ unrolled ++ post)).Nodup := by
   unfold checkLoopStep at h; dsimp only at h; iterate 3 (split at h <;> try contradiction)
   rename_i hsafe hnodupU hfresh
-  refine ⟨replaceLoop_keeps hPost (loopSafeOk_sound hsafe) hNodupOld hnodupU hfresh (checkUnrollTail_sound h), ?_⟩
+  refine
+    ⟨replaceLoop_keeps hPost (loopSafeOk_sound hsafe) hNodupOld hnodupU hfresh
+        (checkUnrollTail_sound h),
+      ?_⟩
   simp only [labelsOf_append] at hNodupOld ⊢
-  exact nodup_splice hNodupOld hnodupU fun x hx hm => (hfresh x hx).1 (by simpa [labelsOf_append] using hm)
+  exact
+    nodup_splice hNodupOld hnodupU fun x hx hm =>
+      (hfresh x hx).1 (by simpa [labelsOf_append] using hm)
 
 theorem checkFrom_keeps {width : Nat} {fn : Fn Nat} (done : List (Instr Nat)) :
-    ∀ (oldRest newRest : List (Instr Nat)), (labelsOf (done ++ oldRest)).Nodup →
-      checkFrom width done oldRest newRest = .ok () →
-      Opt.Keeps width (Opt.withCode fn (done ++ oldRest)) (Opt.withCode fn (done ++ newRest))
+    ∀ (oldRest newRest : List (Instr Nat)),
+      (labelsOf (done ++ oldRest)).Nodup →
+        checkFrom width done oldRest newRest = .ok () →
+        Opt.Keeps width (Opt.withCode fn (done ++ oldRest)) (Opt.withCode fn (done ++ newRest))
   | [], [], _, _ => Opt.Keeps.refl _ _
-  | [], _ :: _, _, h | _ :: _, [], _, h => by unfold checkFrom at h; contradiction
+  | [], _ :: _, _, h | _ :: _, [], _, h => by
+    unfold checkFrom at h; contradiction
   | oi :: oldTail, ni :: newTail, hNodup, h => by
     unfold checkFrom at h; dsimp only at h
-    have stepHeadKeeps : (if oi == ni then checkFrom width (done ++ [oi]) oldTail newTail
-        else .error "instruction mismatch during unrolling validation") = .ok () →
-        Opt.Keeps width (Opt.withCode fn (done ++ (oi :: oldTail))) (Opt.withCode fn (done ++ (ni :: newTail))) := fun hs => by
+    have stepHeadKeeps :
+      (if oi == ni then checkFrom width (done ++ [oi]) oldTail newTail
+          else .error "instruction mismatch during unrolling validation") =
+          .ok () →
+        Opt.Keeps width (Opt.withCode fn (done ++ (oi :: oldTail)))
+          (Opt.withCode fn (done ++ (ni :: newTail))) :=
+      fun hs => by
       split at hs <;> try contradiction
       obtain rfl := beq_iff_eq.mp ‹_›
       simpa only [List.append_assoc, List.cons_append, List.nil_append] using
         checkFrom_keeps (fn := fn) (done ++ [oi]) oldTail newTail
           (by simpa only [List.append_assoc, List.cons_append, List.nil_append] using hNodup) hs
     cases hParse : parseLoop (oi :: oldTail) with
-    | none => rw [hParse] at h; exact stepHeadKeeps h
+    | none =>
+      rw [hParse] at h; exact stepHeadKeeps h
     | some pair =>
       obtain ⟨lp, post⟩ := pair; rw [hParse] at h; dsimp only at h
       split at h <;> try exact stepHeadKeeps h
       split at h <;> try exact stepHeadKeeps h
       rename_i ok; obtain ⟨hEqLoop, hPost⟩ := parseLoop_eq hParse
       have hSub := List.take_append_drop ((lp.hi - lp.lo) * (lp.body.length + 1)) (ni :: newTail)
-      have hNodup' : (labelsOf (done ++ lp.toInstrs ++ post)).Nodup := by simpa only [List.append_assoc] using (hEqLoop ▸ hNodup)
+      have hNodup' : (labelsOf (done ++ lp.toInstrs ++ post)).Nodup := by
+        simpa only [List.append_assoc] using (hEqLoop ▸ hNodup)
       have ⟨hk1, hNodupMid⟩ := checkLoopStep_sound (fn := fn) hPost hNodup' ok
-      have hk2 := checkFrom_keeps (fn := fn) (done ++ (ni :: newTail).take _) post ((ni :: newTail).drop _) hNodupMid h
+      have hk2 :=
+        checkFrom_keeps (fn := fn) (done ++ (ni :: newTail).take _) post ((ni :: newTail).drop _)
+          hNodupMid h
       have hk12 := hk1.trans hk2; rw [List.append_assoc done lp.toInstrs post, ← hEqLoop] at hk12
       simpa only [List.append_assoc, hSub] using hk12
 termination_by oldRest _ _ _ => oldRest.length

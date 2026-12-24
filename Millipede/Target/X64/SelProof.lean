@@ -18,6 +18,7 @@ namespace Millipede.X64
 
 /-- **x86-64 selection is correct**: the patched bytes of a selected and assembled Lin function
 realise its Lin meaning, provided the symbols it calls realise theirs. -/
-theorem select_correct : target.SelectCorrect := Backend.select_correct target Sel.laws Sel.patterns
+theorem select_correct : target.SelectCorrect :=
+  Backend.select_correct target Sel.laws Sel.patterns
 
 end Millipede.X64

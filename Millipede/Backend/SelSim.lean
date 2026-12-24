@@ -76,8 +76,9 @@ structure Entered (frameAt : t.FrameAt) (frame : Frame t.Reg) : Prop where
   /-- the saved registers are callee-saved -/
   savedCallee : ∀ r ∈ frame.savedRegs, r ∈ t.kit.conv.calleeSaved
   /-- the head of the prologue runs from the entry to `headed` -/
-  ran : t.RunsIn (frameAt.top - frame.stackBytes) frameAt.top (t.kit.enter frame) frameAt.entry
-    frameAt.headed
+  ran :
+    t.RunsIn (frameAt.top - frame.stackBytes) frameAt.top (t.kit.enter frame) frameAt.entry
+      frameAt.headed
 
 end FrameAt
 
@@ -86,18 +87,24 @@ evidence. -/
 structure Agrees (t : SelTarget) (ctx : SelCtx t.Reg) (frameAt : t.FrameAt)
     (lin : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State) : Prop where
   /-- every location live before Lin's next instruction holds its word in its spot -/
-  live : ∀ loc, (ctx.live.liveBefore lin.pc).contains (t.kit.locIndex loc) = true →
-    t.spotValue mach (ctx.spot loc) = some (lin.vals loc)
+  live :
+    ∀ loc,
+      (ctx.live.liveBefore lin.pc).contains (t.kit.locIndex loc) = true →
+        t.spotValue mach (ctx.spot loc) = some (lin.vals loc)
   /-- the stack pointer is the body's -/
   sp : t.regs mach t.sp = some frameAt.sp
   /-- Lin's memory is a view of the machine's -/
   mem : MemView lin.mem (t.mem mach) (frameAt.hidden ctx.frame)
   /-- the bytes the caller hides outside the call's stack are as at entry -/
-  callerKept : ∀ addr, frameAt.callerHidden addr = true → frameAt.inStack addr = false →
-    (t.mem mach).bytes addr = (t.mem frameAt.entry).bytes addr
+  callerKept :
+    ∀ addr,
+      frameAt.callerHidden addr = true →
+        frameAt.inStack addr = false → (t.mem mach).bytes addr = (t.mem frameAt.entry).bytes addr
   /-- the saved area is as the head of the prologue left it -/
-  savedKept : ∀ addr, frameAt.savedArea ctx.frame addr = true →
-    (t.mem mach).bytes addr = (t.mem frameAt.headed).bytes addr
+  savedKept :
+    ∀ addr,
+      frameAt.savedArea ctx.frame addr = true →
+        (t.mem mach).bytes addr = (t.mem frameAt.headed).bytes addr
   /-- the events are the same -/
   world : t.world mach = lin.world
   /-- the process is running -/
@@ -105,8 +112,9 @@ structure Agrees (t : SelTarget) (ctx : SelCtx t.Reg) (frameAt : t.FrameAt)
   /-- the frame sits just below the caller's stack pointer -/
   frameTop : frameAt.sp.toNat + ctx.frame.stackBytes = frameAt.top
   /-- the stack the call may use lies below the frame and may be written -/
-  stackWritable : frameAt.low ≤ frameAt.sp.toNat ∧
-    (t.mem mach).writable frameAt.low (frameAt.top - frameAt.low) = true
+  stackWritable :
+    frameAt.low ≤ frameAt.sp.toNat ∧
+      (t.mem mach).writable frameAt.low (frameAt.top - frameAt.low) = true
   /-- the frame does not wrap around the end of the address space -/
   noWrap : frameAt.top < 2 ^ t.wordBits
   /-- no byte is undefined -/
@@ -118,18 +126,22 @@ structure Agrees (t : SelTarget) (ctx : SelCtx t.Reg) (frameAt : t.FrameAt)
   /-- the kept registers hold values -/
   keptDefined : ∀ r ∈ t.keptRegs, (t.regs mach r).isSome
   /-- the callee-saved registers the function does not save are as at entry -/
-  unsavedKept : ∀ r ∈ t.kit.conv.calleeSaved, r ∉ ctx.frame.savedRegs →
-    t.regs mach r = t.regs frameAt.entry r
+  unsavedKept :
+    ∀ r ∈ t.kit.conv.calleeSaved, r ∉ ctx.frame.savedRegs → t.regs mach r = t.regs frameAt.entry r
   /-- without the region of the data block, Lin's memory reaches nothing of the call's stack -/
-  leaveView : ∀ addr,
-    (leaveFrame lin.mem (frameAt.sp.toNat + ctx.frame.dataOffset) ctx.frame.dataBytes).readable
-      addr 1 = true → frameAt.inStack addr = false
+  leaveView :
+    ∀ addr,
+      (leaveFrame lin.mem (frameAt.sp.toNat + ctx.frame.dataOffset) ctx.frame.dataBytes).readable
+            addr 1 =
+          true →
+        frameAt.inStack addr = false
   /-- the function was entered as `frameAt` says -/
   entered : frameAt.Entered ctx.frame
 
 /-- The Lin setting of a selected function whose frame is at `frameAt`. -/
-def frameSetting (t : SelTarget) (env : t.Env) (calls : CallEnv t.wordBits) (fn : Lin.Fn (Loc t.Reg))
-    (frameAt : t.FrameAt) (junk : Nat → Loc t.Reg → Word t.wordBits) : Lin.Setting (Loc t.Reg) t.wordBits :=
+def frameSetting (t : SelTarget) (env : t.Env) (calls : CallEnv t.wordBits)
+    (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt) (junk : Nat → Loc t.Reg → Word t.wordBits) :
+    Lin.Setting (Loc t.Reg) t.wordBits :=
   { oracle := t.oracle env, syscalls := t.syscalls env, calls, junk,
     dataAddr := frameAt.top - (t.frameOf fn).stackBytes + (t.frameOf fn).dataOffset,
     clobbered := t.kit.conv.callClobbers }
@@ -182,11 +194,14 @@ structure SelPlaced (t : SelTarget) (image : t.SelImage) : Prop where
   /-- the code is aligned -/
   aligned : image.placement.codeBase % t.codeAlign = 0
   /-- the patched bytes are a piece of the loaded code -/
-  placed : ∃ bytes, t.patch image.placement image.asm = some bytes ∧
-    ⟨image.placement.codeBase, bytes⟩ ∈ image.placement.code
+  placed :
+    ∃ bytes,
+      t.patch image.placement image.asm = some bytes ∧
+        ⟨image.placement.codeBase, bytes⟩ ∈ image.placement.code
   /-- the symbols the function calls realise the call environment, each within its cost -/
-  callees : t.CalleesWithin image.env image.placement image.calls image.cost (callSyms image.fn.code)
-    image.fn.hiddenCalls
+  callees :
+    t.CalleesWithin image.env image.placement image.calls image.cost (callSyms image.fn.code)
+      image.fn.hiddenCalls
 
 /-- Every symbol the function calls has a cost, at most what `callCost` gives it, so a call of one
 takes at most that many steps. -/

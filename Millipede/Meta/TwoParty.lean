@@ -88,7 +88,8 @@ def Chunk.isByte : Chunk → Bool
   | _ => false
 
 /-- The messages of a view that go the way `dir` says. -/
-def along {α : Type} (dir : Dir) (view : List (Msg α)) : List (Msg α) := view.filter (·.dir == dir)
+def along {α : Type} (dir : Dir) (view : List (Msg α)) : List (Msg α) :=
+  view.filter (·.dir == dir)
 
 /-- The channel delivers each direction in order: the messages to the server in the server's view,
 which it received, are a prefix of those in the client's view, which it sent, and the messages to
@@ -110,13 +111,11 @@ structure Merges {α : Type} (merged server client : List (Msg α)) : Prop where
 /-- Pushing a map of options into the branches of an `if`, which `monitor_step` does to the letters
 of a port. -/
 theorem option_map_ite {α β : Type} {c : Prop} [Decidable c] (f : α → β) (a b : Option α) :
-    (if c then a else b).map f = if c then a.map f else b.map f := by
-  split <;> rfl
+    (if c then a else b).map f = if c then a.map f else b.map f := by split <;> rfl
 
 /-- Pushing a bind of options into the branches of an `if`. -/
-theorem option_bind_ite {α β : Type} {c : Prop} [Decidable c] (a b : Option α)
-    (f : α → Option β) : (if c then a else b).bind f = if c then a.bind f else b.bind f := by
-  split <;> rfl
+theorem option_bind_ite {α β : Type} {c : Prop} [Decidable c] (a b : Option α) (f : α → Option β) :
+    (if c then a else b).bind f = if c then a.bind f else b.bind f := by split <;> rfl
 
 /-- Two views that differ only after a common first message deliver in order when the rest do. -/
 theorem InOrder.tail {α : Type} {m : Msg α} {server client : List (Msg α)}
@@ -155,29 +154,36 @@ def view (port : Event → Option (List (Port α))) (role : Role) (t : List Even
 /-- In each state the global monitor lets one party speak: two data letters it accepts in one
 state go the same way. -/
 def OneSpeaker (global : Monitor σ (Msg α)) (data : α → Bool) : Prop :=
-  ∀ state (a b : Msg α) (next next' : σ), data a.payload → data b.payload →
-    global.step state a = some next → global.step state b = some next' → a.dir = b.dir
+  ∀ state (a b : Msg α) (next next' : σ),
+    data a.payload →
+      data b.payload →
+      global.step state a = some next → global.step state b = some next' → a.dir = b.dir
 
 /-- After a letter that is not data the global monitor accepts no data: such a letter leads to a
 state where `ended` holds, and from such a state every letter the monitor accepts leads to another
 and is not data. This is proof-only. -/
 structure EndsFinal (global : Monitor σ (Msg α)) (data : α → Bool) (ended : σ → Prop) : Prop where
   /-- a letter that is not data ends the conversation -/
-  enters : ∀ state (m : Msg α) next, data m.payload = false → global.step state m = some next →
-    ended next
+  enters :
+    ∀ state (m : Msg α) next, data m.payload = false → global.step state m = some next → ended next
   /-- an ended conversation stays ended and carries no more data -/
-  stays : ∀ state (m : Msg α) next, ended state → global.step state m = some next →
-    ended next ∧ data m.payload = false
+  stays :
+    ∀ state (m : Msg α) next,
+      ended state → global.step state m = some next → ended next ∧ data m.payload = false
 
 /-- The data of a view: its messages whose letters are data. -/
 def dataOf (data : α → Bool) (view : List (Msg α)) : List (Msg α) :=
   view.filter fun m => data m.payload
 
-@[simp] theorem dataOf_nil (data : α → Bool) : dataOf data [] = [] := rfl
+@[simp]
+theorem dataOf_nil (data : α → Bool) : dataOf data [] = [] :=
+  rfl
 
-@[simp] theorem dataOf_cons (data : α → Bool) (m : Msg α) (view : List (Msg α)) :
-    dataOf data (m :: view) = if data m.payload then m :: dataOf data view else dataOf data view :=
-  by simp [dataOf, List.filter_cons]
+@[simp]
+theorem dataOf_cons (data : α → Bool) (m : Msg α) (view : List (Msg α)) :
+    dataOf data (m :: view) =
+      if data m.payload then m :: dataOf data view else dataOf data view := by
+  simp [dataOf, List.filter_cons]
 
 /-- Two views of one conversation from the state `state` of the global protocol: the global monitor
 runs both from it, every letter of both is data, and the channel delivers them in order. This is
@@ -197,23 +203,23 @@ structure Views (global : Monitor σ (Msg α)) (data : α → Bool) (state : σ)
 Both first messages are accepted in the same state, so they go the same way, and the channel makes
 the receiver's message the sender's; so the views agree message by message until one ends. -/
 theorem comparable {global : Monitor σ (Msg α)} {data : α → Bool} (one : global.OneSpeaker data) :
-    ∀ {state : σ} {server client : List (Msg α)}, Views global data state server client →
-      server <+: client ∨ client <+: server
+    ∀ {state : σ} {server client : List (Msg α)},
+      Views global data state server client → server <+: client ∨ client <+: server
   | _, [], _, _ => .inl (List.nil_prefix)
   | _, _ :: _, [], _ => .inr (List.nil_prefix)
   | state, a :: server, b :: client, views => by
-    obtain ⟨sa, stepA, runA⟩ : ∃ next, global.step state a = some next ∧
-        (global.run next server).isSome := by
+    obtain ⟨sa, stepA, runA⟩ :
+      ∃ next, global.step state a = some next ∧ (global.run next server).isSome := by
       have h := views.runsServer
       rw [run_cons] at h
       cases found : global.step state a <;> simp_all
-    obtain ⟨sb, stepB, runB⟩ : ∃ next, global.step state b = some next ∧
-        (global.run next client).isSome := by
+    obtain ⟨sb, stepB, runB⟩ :
+      ∃ next, global.step state b = some next ∧ (global.run next client).isSome := by
       have h := views.runsClient
       rw [run_cons] at h
       cases found : global.step state b <;> simp_all
-    have dir := one state a b sa sb (views.isData a (by simp)) (views.isData b (by simp)) stepA
-      stepB
+    have dir :=
+      one state a b sa sb (views.isData a (by simp)) (views.isData b (by simp)) stepA stepB
     -- the receiver's first message is the sender's first
     have same : a = b := by
       have toServer := views.inOrder.toServer
@@ -222,9 +228,11 @@ theorem comparable {global : Monitor σ (Msg α)} {data : α → Bool} (one : gl
       cases hb : b.dir <;> simp_all [List.cons_prefix_cons]
     subst same
     obtain rfl : sa = sb := Option.some.inj (stepA.symm.trans stepB)
-    have rest := comparable one (state := sa)
-      ⟨runA, runB, fun m mem => views.isData m (by rcases List.mem_append.mp mem with h | h <;> simp [h]),
-        views.inOrder.tail⟩
+    have rest :=
+      comparable one (state := sa)
+        ⟨runA, runB, fun m mem =>
+          views.isData m (by rcases List.mem_append.mp mem with h | h <;> simp [h]),
+          views.inOrder.tail⟩
     exact rest.imp (List.prefix_cons_inj a).mpr (List.prefix_cons_inj a).mpr
 
 /-- Two views in which one is a prefix of the other, and which deliver in order, agree on the
@@ -247,8 +255,8 @@ theorem coupled {global : Monitor σ (Msg α)} {data : α → Bool} (one : globa
 /-- From an ended state the monitor accepts no data. -/
 theorem dataOf_of_ended {global : Monitor σ (Msg α)} {data : α → Bool} {ended : σ → Prop}
     (ends : global.EndsFinal data ended) :
-    ∀ {state : σ} {view : List (Msg α)}, ended state → (global.run state view).isSome →
-      dataOf data view = []
+    ∀ {state : σ} {view : List (Msg α)},
+      ended state → (global.run state view).isSome → dataOf data view = []
   | _, [], _, _ => rfl
   | state, m :: view, isEnded, runs => by
     rw [run_cons] at runs
@@ -263,8 +271,8 @@ theorem dataOf_of_ended {global : Monitor σ (Msg α)} {data : α → Bool} {end
 runs. -/
 theorem run_dataOf {global : Monitor σ (Msg α)} {data : α → Bool} {ended : σ → Prop}
     (ends : global.EndsFinal data ended) :
-    ∀ {state : σ} {view : List (Msg α)}, (global.run state view).isSome →
-      (global.run state (dataOf data view)).isSome
+    ∀ {state : σ} {view : List (Msg α)},
+      (global.run state view).isSome → (global.run state (dataOf data view)).isSome
   | _, [], _ => rfl
   | state, m :: view, runs => by
     rw [run_cons] at runs
@@ -274,8 +282,7 @@ theorem run_dataOf {global : Monitor σ (Msg α)} {data : α → Bool} {ended : 
       simp only [found, Option.bind_some] at runs
       cases isData : data m.payload
       · -- an end: nothing of the view after it is data
-        simp [isData,
-          dataOf_of_ended ends (ends.enters state m next isData found) runs]
+        simp [isData, dataOf_of_ended ends (ends.enters state m next isData found) runs]
       · simp [isData, run_cons, found, run_dataOf ends runs]
 
 /-- What a conforming trace of `role` shows, the global monitor runs from its start. -/
@@ -294,14 +301,16 @@ of their data that the global monitor accepts. Each view's data is accepted, by 
 theorem project_coupled {global : Monitor σ (Msg α)} {port : Event → Option (List (Port α))}
     {data : α → Bool} {ended : σ → Prop} (one : global.OneSpeaker data)
     (ends : global.EndsFinal data ended) {server client : List Event}
-    (conforms : (global.project port .server).Accepts server ∧
-      (global.project port .client).Accepts client)
-    (inOrder : InOrder (dataOf data (view port .server server))
-      (dataOf data (view port .client client))) :
-    ∃ merged, Merges merged (dataOf data (view port .server server))
-      (dataOf data (view port .client client)) ∧ global.Accepts merged :=
-  coupled one ⟨run_dataOf ends (run_view conforms.1), run_dataOf ends (run_view conforms.2),
-    fun m mem => by
+    (conforms :
+      (global.project port .server).Accepts server ∧ (global.project port .client).Accepts client)
+    (inOrder :
+      InOrder (dataOf data (view port .server server)) (dataOf data (view port .client client))) :
+    ∃ merged,
+      Merges merged (dataOf data (view port .server server))
+          (dataOf data (view port .client client)) ∧
+        global.Accepts merged :=
+  coupled one
+    ⟨run_dataOf ends (run_view conforms.1), run_dataOf ends (run_view conforms.2), fun m mem => by
       rcases List.mem_append.mp mem with h | h <;> exact (List.mem_filter.mp h).2, inOrder⟩
 
 end Monitor

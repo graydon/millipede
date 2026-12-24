@@ -20,12 +20,13 @@ namespace Millipede.A64
 /-- The registers of a system call's number and arguments, as `svc` reads them: the number of the
 kernel's generic table in `x8` for the x86-64 number Lin names, and the arguments from `x0`. -/
 def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
-  ∃ number rest native, vals = number :: rest ∧
-    Backend.genericCanonical native = some number.toNat ∧
-    state.regs .x8 = some (BitVec.ofNat 64 native) ∧
-    linuxSyscallArity number.toNat = some rest.length ∧
-    ∀ i (h : i < rest.length) (h' : i < syscallArgRegs.length),
-      state.regs syscallArgRegs[i] = some rest[i]
+  ∃ number rest native,
+    vals = number :: rest ∧
+      Backend.genericCanonical native = some number.toNat ∧
+      state.regs .x8 = some (BitVec.ofNat 64 native) ∧
+      linuxSyscallArity number.toNat = some rest.length ∧
+      ∀ i (h : i < rest.length) (h' : i < syscallArgRegs.length),
+        state.regs syscallArgRegs[i] = some rest[i]
 
 /-- AArch64 under AAPCS64, as the statement and the proof of selection see it. A call leaves its
 return address in `x30`, and a call of the entry of a C function is one step of the machine, which
@@ -65,7 +66,12 @@ abbrev target : Backend.SelTarget where
   assemble := assemble
   patch := Backend.patchedBytes
 
-@[simp] theorem target_wordBits : target.wordBits = 64 := rfl
-@[simp] theorem target_wordBytes : target.wordBytes = 8 := rfl
+@[simp]
+theorem target_wordBits : target.wordBits = 64 :=
+  rfl
+
+@[simp]
+theorem target_wordBytes : target.wordBytes = 8 :=
+  rfl
 
 end Millipede.A64

@@ -46,19 +46,20 @@ structure LinCtx where
   outer : Option (List Nat) := none
 
 /-- Whether a type is linear. -/
-def MTy.isLinear (ty : MTy) : Bool := ty.core.isLinear
+def MTy.isLinear (ty : MTy) : Bool :=
+  ty.core.isLinear
 
 /-- How a variable is named in a message. -/
 def linName (name : Name) : MessageData :=
   if name == `_unused then m!"the value bound by `let _`"
-  else if name == `__mp_whole then m!"the value taken apart"
-  else m!"`{name}`"
+  else if name == `__mp_whole then m!"the value taken apart" else m!"`{name}`"
 
 /-- Refuse a variable whose scope ends before its linear value is used: a linear variable must be
 moved, and one taken apart must have had each linear field read. -/
 def LinState.checkUsed (s : LinState) : Nat × Name × MTy → MetaM Unit
   | (id, name, ty) => do
-    unless ty.isLinear do return
+    unless ty.isLinear do
+      return
     unless s.moved.contains id do
       throwError "the linear value of {linName name}, of type {ty.display}, is never used"
     let .struct _ fields := ty | return
@@ -90,24 +91,26 @@ def linJoin (c : LinCtx) : Option LinState → Option LinState → MetaM (Option
   | some a, some b => do
     let same (x y : List Nat) := x.all y.contains && y.all x.contains
     let diff := (a.moved.filter (!b.moved.contains ·)) ++ (b.moved.filter (!a.moved.contains ·))
-    unless same a.moved b.moved && same a.opened b.opened &&
-        a.taken.all b.taken.contains && b.taken.all a.taken.contains do
+    unless
+      same a.moved b.moved && same a.opened b.opened && a.taken.all b.taken.contains &&
+        b.taken.all a.taken.contains do
       let name := (diff.head?.bind fun id => (c.vars.find? (·.1 == id)).map (·.2.1)).getD `_
       throwError "{linName name} is moved on one branch and not on the other, but a linear value \
         is used the same on every path"
     return some a
 
 mutual
-
 /-- The state after an expression. -/
 partial def linEx (c : LinCtx) (s : LinState) : Ex → MetaM LinState
   | .var id name ty => do
-    unless ty.isLinear do return s
+    unless ty.isLinear do
+      return s
     s.notMoved id name
     c.notOuter id name
     return { s with moved := id :: s.moved }
   | .lit .. | .unit => pure s
-  | .bin _ _ a b | .checked _ _ a b => do linEx c (← linEx c s a) b
+  | .bin _ _ a b | .checked _ _ a b => do
+    linEx c (← linEx c s a) b
   | .and a b | .or a b => do
     let s ← linEx c s a
     let s' ← linEx c s b
@@ -128,24 +131,29 @@ partial def linEx (c : LinCtx) (s : LinState) : Ex → MetaM LinState
         apart with `let ⟨…⟩`"
     linEx c s e
   | .replace .. => throwError "`replace` is the right side of a `let`"
-  | .slice _ p lo hi => do linEx c (← linEx c (← linPlaceUse c s p) lo) hi
+  | .slice _ p lo hi => do
+    linEx c (← linEx c (← linPlaceUse c s p) lo) hi
   | .len p => linPlaceUse c s p
-  | .elem e i _ => do linEx c (← linEx c s e) i
-
+  | .elem e i _ => do
+    linEx c (← linEx c s e) i
 /-- The state after the indices of a place are read and its root is checked to hold a value. -/
 partial def linPlaceUse (c : LinCtx) (s : LinState) : Pl → MetaM LinState
-  | .var id name _ => do s.notMoved id name; pure s
+  | .var id name _ => do
+    s.notMoved id name;
+    pure s
   | .field base .. | .deref base _ => linPlaceUse c s base
-  | .index base i _ => do linEx c (← linPlaceUse c s base) i
-
+  | .index base i _ => do
+    linEx c (← linPlaceUse c s base) i
 /-- The state after reading a place. A linear variable is moved, a field of a variable of a
 linear structure may take it apart, and any other linear value is refused. -/
 partial def linRead (c : LinCtx) (s : LinState) (p : Pl) : MetaM LinState := do
   match p with
-  | .var id name ty => linEx c s (.var id name ty)
+  | .var id name ty =>
+    linEx c s (.var id name ty)
   | .field (.var id name ty@(.struct head _)) k f fty =>
     if ty.isLinear && (head.linear || fty.isLinear || s.opened.contains id) then
-      if s.moved.contains id && !s.opened.contains id then s.notMoved id name
+      if s.moved.contains id && !s.opened.contains id then
+        s.notMoved id name
       if fty.isLinear && s.taken.contains (id, k) then
         throwError "the linear field `{f}` of {linName name} is read twice"
       c.notOuter id name
@@ -158,7 +166,6 @@ partial def linRead (c : LinCtx) (s : LinState) (p : Pl) : MetaM LinState := do
       throwError "a linear value of type {p.ty.display} is taken out of a part of `{p.root.1}` or \
         a reference only by `let x := replace p e`, which puts `e` in its place"
     linPlaceUse c s p
-
 end
 
 /-- Refuse a scope's end, by leaving its block or by `return`, `break` or `continue`, while one of
@@ -167,7 +174,6 @@ def linLeave (s : LinState) (vars : List (Nat × Name × MTy)) : MetaM Unit :=
   vars.forM s.checkUsed
 
 mutual
-
 /-- The state after a block, or `none` when it never finishes normally. The variables the block
 declares must have been used when it ends, and are forgotten after it. -/
 partial def linBlock (c : LinCtx) (s : LinState) (b : List St) : MetaM (Option LinState) := do
@@ -182,16 +188,18 @@ partial def linBlock (c : LinCtx) (s : LinState) (b : List St) : MetaM (Option L
       declared := (id, name, ty) :: declared
   linLeave s declared
   return some (s.forget (declared.map (·.1)))
-
 /-- The state after one statement, or `none` when it never finishes normally. -/
 partial def linStmt (c : LinCtx) (s : LinState) : St → MetaM (Option LinState)
-  | .letDecl _ _ _ _ (.replace p rhs) => do linEx c (← linPlaceUse c s p) rhs
+  | .letDecl _ _ _ _ (.replace p rhs) => do
+    linEx c (← linPlaceUse c s p) rhs
   | .letDecl _ _ _ _ rhs | .expr rhs => linEx c s rhs
   | .assign p rhs => do
     let s ← linEx c (← linPlaceIndices c s p) rhs
-    unless p.ty.isLinear do return ← linPlaceUse c s p
+    unless p.ty.isLinear do
+      return ← linPlaceUse c s p
     let .var id name ty := p
-      | throwError "assigning a part of `{p.root.1}` drops its linear value; take the value out \
+      |
+      throwError "assigning a part of `{p.root.1}` drops its linear value; take the value out \
           with `let x := replace p e`"
     unless s.moved.contains id do
       throwError "assigning {linName name} drops its linear value, which is not used"
@@ -215,27 +223,31 @@ partial def linStmt (c : LinCtx) (s : LinState) : St → MetaM (Option LinState)
   | .matchEnum scrut arms => do
     let s ← linEx c s scrut
     arms.foldlM (init := none) fun acc (.mk ctor id name? ty body) => do
-      let name := name?.getD (ctor.updatePrefix .anonymous)
-      let here ← linBlock { c with vars := (id, name, ty) :: c.vars } s body
-      let here ← here.mapM fun s => do
-        unless name?.isSome || !ty.isLinear do
-          throwError "the linear payload of `{ctor}` is never used; bind it in the pattern"
-        linLeave s [(id, name, ty)]
-        pure (s.forget [id])
-      if acc.isNone && here.isNone then pure none else linJoin c acc here
-
+        let name := name?.getD (ctor.updatePrefix .anonymous)
+        let here ← linBlock { c with vars := (id, name, ty) :: c.vars } s body
+        let here ←
+          here.mapM fun s => do
+              unless name?.isSome || !ty.isLinear do
+                throwError "the linear payload of `{ctor}` is never used; bind it in the pattern"
+              linLeave s [(id, name, ty)]
+              pure (s.forget [id])
+        if acc.isNone && here.isNone then
+          pure none
+        else
+          linJoin c acc here
 /-- The state after the indices of a place are read. -/
 partial def linPlaceIndices (c : LinCtx) (s : LinState) : Pl → MetaM LinState
   | .var .. => pure s
   | .field base .. | .deref base _ => linPlaceIndices c s base
-  | .index base i _ => do linEx c (← linPlaceIndices c s base) i
-
+  | .index base i _ => do
+    linEx c (← linPlaceIndices c s base) i
 end
 
 /-- Check the linearity of a body whose parameters are `params`, by unique id, name and type: each
 linear value is used exactly once on every path, and each linear parameter by the end. -/
 def checkLinear (params : List (Nat × Name × MTy)) (body : List St) : MetaM Unit := do
   let c : LinCtx := { vars := params.reverse }
-  if let some s ← linBlock c {} body then linLeave s c.vars
+  if let some s← linBlock c {} body then
+    linLeave s c.vars
 
 end Millipede.Meta

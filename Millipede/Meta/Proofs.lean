@@ -30,13 +30,18 @@ with a clause carries its invariant in the normal form, so `vcgen` asks for none
 partial def loopWorlds (effectful : Bool) (b : List St) : MetaM (List Bool) :=
   b.foldlM (init := []) fun acc st => do
     -- each arm gives its value with `pure`, since a `return` in an arm would leave the fold's step
-    let loops ← match st with
-      | .ite _ t e => pure ((← loopWorlds effectful t) ++ (← loopWorlds effectful e))
+    let loops ←
+      match st with
+      | .ite _ t e =>
+        pure ((← loopWorlds effectful t) ++ (← loopWorlds effectful e))
       | .loop _ name _ _ _ _ body =>
         let inner ← loopWorlds effectful body
-        if LoopClause.hasClause name then pure inner
-        else pure ((effectful && (← (blockCallees body).anyM isEffectful)) :: inner)
-      | _ => pure []
+        if LoopClause.hasClause name then
+          pure inner
+        else
+          pure ((effectful && (← (blockCallees body).anyM isEffectful)) :: inner)
+      | _ =>
+        pure []
     return acc ++ loops
 
 /-- The `simp` arguments naming `names`. -/
@@ -50,7 +55,8 @@ def toValTerms (ys : Array Ident) : TermElabM (Array Term) :=
   ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
 
 def mkTuple (xs : Array Term) : TermElabM Term :=
-  if xs.isEmpty then `(()) else if xs.size == 1 then pure xs[0]! else `(($(xs[0]!), $(xs[1:].toArray),*))
+  if xs.isEmpty then `(())
+  else if xs.size == 1 then pure xs[0]! else `(($(xs[0]!), $(xs[1:].toArray),*))
 
 def foldTuple (xs : Array Term) (init : Term) : TermElabM Term :=
   xs.foldrM (fun w acc => `(⟨$w, $acc⟩)) init
@@ -58,12 +64,15 @@ def foldTuple (xs : Array Term) (init : Term) : TermElabM Term :=
 /-- Take apart every hypothesis that is a conjunction or an existential. -/
 partial def splitHyps : Tactic.TacticM Unit := do
   let goal ← Tactic.getMainGoal
-  let found ← goal.withContext do
-    for decl in ← getLCtx do
-      if decl.isImplementationDetail then continue
-      let ty ← whnfR (← instantiateMVars decl.type)
-      if ty.isAppOfArity ``And 2 || ty.isAppOfArity ``Exists 2 then return some decl.fvarId
-    return none
+  let found ←
+    goal.withContext do
+        for decl in ← getLCtx do
+          if decl.isImplementationDetail then
+            continue
+          let ty ← whnfR (← instantiateMVars decl.type)
+          if ty.isAppOfArity ``And 2 || ty.isAppOfArity ``Exists 2 then
+            return some decl.fvarId
+        return none
   let some fvar := found | return
   let subgoals ← goal.cases fvar
   Tactic.setGoals (subgoals.toList.map (·.mvarId) ++ (← Tactic.getGoals).tail)
@@ -80,66 +89,70 @@ elab "mp_same_ty" : tactic => do
   let goal ← Tactic.getMainGoal
   let ty ← instantiateMVars (← goal.getType)
   let some (_, a, b) := ty.eq? | throwError "`mp_same_ty` proves an equation"
-  unless ← withTransparency .all (isDefEq a b) do throwError "`mp_same_ty`: the sides differ"
+  unless ← withTransparency .all (isDefEq a b) do
+    throwError "`mp_same_ty`: the sides differ"
   goal.assign (← mkExpectedTypeHint (← mkEqRefl a) ty)
   Tactic.replaceMainGoal []
 
 /-- The lemmas that instantiate the Core term of a generic function at the arguments its
 statements are about, which replace each placeholder by a parameter's Lean variable. -/
-def instLemmas : Array Name := #[
-  ``Millipede.Core.Fn.inst, ``Millipede.Core.Sig.inst, ``Millipede.Core.Exp.inst,
-  ``Millipede.Core.ExpList.inst, ``Millipede.Core.Place.inst, ``Millipede.Core.Atom.inst,
-  ``Millipede.Core.Ty.inst, ``Millipede.Core.TyList.inst, ``Millipede.Core.Generic.natInst,
-  ``Millipede.Core.Generic.typeHole, ``Millipede.Core.Generic.sizeHole,
-  ``Millipede.Core.Generic.holeBase, ``List.map_cons, ``List.map_nil, ``List.getElem?_cons_zero,
-  ``List.getElem?_cons_succ, ``Nat.add_sub_cancel_left, ``Nat.sub_self, ``and_true, ``true_and,
-  ``and_false, ``false_and, ``ite_true, ``ite_false, ``and_self, ``reduceCtorEq]
+def instLemmas : Array Name :=
+  #[``Millipede.Core.Fn.inst, ``Millipede.Core.Sig.inst, ``Millipede.Core.Exp.inst,
+    ``Millipede.Core.ExpList.inst, ``Millipede.Core.Place.inst, ``Millipede.Core.Atom.inst,
+    ``Millipede.Core.Ty.inst, ``Millipede.Core.TyList.inst, ``Millipede.Core.Generic.natInst,
+    ``Millipede.Core.Generic.typeHole, ``Millipede.Core.Generic.sizeHole,
+    ``Millipede.Core.Generic.holeBase, ``List.map_cons, ``List.map_nil, ``List.getElem?_cons_zero,
+    ``List.getElem?_cons_succ, ``Nat.add_sub_cancel_left, ``Nat.sub_self, ``and_true, ``true_and,
+    ``and_false, ``false_and, ``ite_true, ``ite_false, ``and_self, ``reduceCtorEq]
 
 /-- The lemmas that show a callee's arguments admitted and its precondition met, and read the
 result it gives back. -/
-def calleeLemmas : Array Name := #[
-  ``Millipede.Core.Sig.admitsArgs, ``Millipede.Core.admitsArgList, ``Millipede.Core.Ty.admitsPassed,
-  ``Millipede.Core.Scalar.size, ``Millipede.Core.Sig.admitsResult, ``Millipede.Core.admitsFinalList,
-  ``Millipede.Core.Ty.isExclusive, ``Millipede.Core.Ty.admits_scalar_iff, ``Millipede.Data.toVal_i64,
-  ``Millipede.Core.Ty.admits_unit_iff, ``Millipede.Data.toVal_u64, ``Millipede.Effect.spec,
-  ``Millipede.Effect.exists_eq_toNat_u64_and, ``Millipede.Effect.exists_eq_toNat_u64, ``Prod.exists,
-  ``Millipede.Effect.exists_eq_toNat_i64, ``List.cons.injEq, ``Millipede.Core.Val.scalar.injEq,
-  ``List.isEmpty_iff, ``Bool.and_eq_true, ``decide_eq_true_eq, ``beq_iff_eq,
-  ``Millipede.toNat_lt_u64, ``Nat.mod_lt]
+def calleeLemmas : Array Name :=
+  #[``Millipede.Core.Sig.admitsArgs, ``Millipede.Core.admitsArgList,
+    ``Millipede.Core.Ty.admitsPassed, ``Millipede.Core.Scalar.size,
+    ``Millipede.Core.Sig.admitsResult, ``Millipede.Core.admitsFinalList,
+    ``Millipede.Core.Ty.isExclusive, ``Millipede.Core.Ty.admits_scalar_iff,
+    ``Millipede.Data.toVal_i64, ``Millipede.Core.Ty.admits_unit_iff, ``Millipede.Data.toVal_u64,
+    ``Millipede.Effect.spec, ``Millipede.Effect.exists_eq_toNat_u64_and,
+    ``Millipede.Effect.exists_eq_toNat_u64, ``Prod.exists, ``Millipede.Effect.exists_eq_toNat_i64,
+    ``List.cons.injEq, ``Millipede.Core.Val.scalar.injEq, ``List.isEmpty_iff, ``Bool.and_eq_true,
+    ``decide_eq_true_eq, ``beq_iff_eq, ``Millipede.toNat_lt_u64, ``Nat.mod_lt]
 
 /-- The lemmas that evaluate an extern call that passes and returns scalars, at a width that is
 known, and read what the specification of an effectful function says of the world. -/
-def effectLemmas : Array Name := #[
-  ``Millipede.Core.Ctx.callExtern, ``Millipede.Core.Sig.syscallForm, ``Millipede.Core.externParams,
-  ``Millipede.Core.externParam_scalar, ``Millipede.Core.externResult_scalar, ``Nat.reducePow,
-  ``Millipede.Core.externFinals, ``List.getElem?_cons_zero, ``List.getElem?_cons_succ, ``Nat.mod_lt,
-  ``Millipede.Core.Exp.eval.eq_19, ``Millipede.toNat_lt_u64, ``Millipede.Effect.externResult_unit,
-  ``Millipede.Core.scalarWords, ``Millipede.Core.Scalar.size, ``Millipede.World.callExtern,
-  ``Millipede.Core.Scalar.bytes, ``Millipede.Core.Width.bytes, ``Millipede.Core.Width.w32,
-  ``Millipede.Core.Width.w64, ``Millipede.Data.toVal_u64, ``Millipede.Data.toVal_u8,
-  ``Millipede.Data.toVal_bool, ``Millipede.Data.toVal_unit, ``Prod.mk.injEq, ``List.append_assoc,
-  ``List.cons_append, ``List.nil_append, ``List.append_cancel_left_eq, ``exists_eq_left',
-  ``exists_eq_left, ``Option.some.injEq, ``exists_eq', ``and_true, ``true_and, ``ite_true,
-  ``ite_false, ``Nat.reduceDiv, ``Nat.reduceLT, ``Nat.reduceLeDiff, ``List.length_cons,
-  ``List.length_nil, ``Millipede.Trace.Calls, ``Millipede.Effect.exists_toNat_u64, ``UInt64.toNat_inj,
-  ``Millipede.Effect.exists_toNat_u8, ``Millipede.Data.toVal_i64, ``Millipede.Effect.exists_toNat_i64,
-  ``Millipede.Effect.exists_eq_toNat_i64, ``Millipede.Core.Val.scalar.injEq]
+def effectLemmas : Array Name :=
+  #[``Millipede.Core.Ctx.callExtern, ``Millipede.Core.Sig.syscallForm,
+    ``Millipede.Core.externParams, ``Millipede.Core.externParam_scalar,
+    ``Millipede.Core.externResult_scalar, ``Nat.reducePow, ``Millipede.Core.externFinals,
+    ``List.getElem?_cons_zero, ``List.getElem?_cons_succ, ``Nat.mod_lt,
+    ``Millipede.Core.Exp.eval.eq_19, ``Millipede.toNat_lt_u64, ``Millipede.Effect.externResult_unit,
+    ``Millipede.Core.scalarWords, ``Millipede.Core.Scalar.size, ``Millipede.World.callExtern,
+    ``Millipede.Core.Scalar.bytes, ``Millipede.Core.Width.bytes, ``Millipede.Core.Width.w32,
+    ``Millipede.Core.Width.w64, ``Millipede.Data.toVal_u64, ``Millipede.Data.toVal_u8,
+    ``Millipede.Data.toVal_bool, ``Millipede.Data.toVal_unit, ``Prod.mk.injEq, ``List.append_assoc,
+    ``List.cons_append, ``List.nil_append, ``List.append_cancel_left_eq, ``exists_eq_left',
+    ``exists_eq_left, ``Option.some.injEq, ``exists_eq', ``and_true, ``true_and, ``ite_true,
+    ``ite_false, ``Nat.reduceDiv, ``Nat.reduceLT, ``Nat.reduceLeDiff, ``List.length_cons,
+    ``List.length_nil, ``Millipede.Trace.Calls, ``Millipede.Effect.exists_toNat_u64,
+    ``UInt64.toNat_inj, ``Millipede.Effect.exists_toNat_u8, ``Millipede.Data.toVal_i64,
+    ``Millipede.Effect.exists_toNat_i64, ``Millipede.Effect.exists_eq_toNat_i64,
+    ``Millipede.Core.Val.scalar.injEq]
 
 /-- The lemmas that read a goal about the world after a call, once its appends are regrouped to
 the right: the events that a world extends another by found. -/
-def worldLemmas : Array Name := #[
-  ``List.cons_append, ``List.nil_append, ``List.append_cancel_left_eq, ``exists_eq_left',
-  ``exists_eq', ``exists_eq_left, ``and_true, ``true_and, ``List.self_eq_append_right,
-  ``List.append_right_eq_self, ``exists_eq, ``List.length_append, ``List.length_cons,
-  ``List.length_nil, ``Millipede.Trace.always_append, ``Millipede.Trace.always_cons,
-  ``Millipede.Trace.always_nil, ``Millipede.Trace.Calls]
+def worldLemmas : Array Name :=
+  #[``List.cons_append, ``List.nil_append, ``List.append_cancel_left_eq, ``exists_eq_left',
+    ``exists_eq', ``exists_eq_left, ``and_true, ``true_and, ``List.self_eq_append_right,
+    ``List.append_right_eq_self, ``exists_eq, ``List.length_append, ``List.length_cons,
+    ``List.length_nil, ``Millipede.Trace.always_append, ``Millipede.Trace.always_cons,
+    ``Millipede.Trace.always_nil, ``Millipede.Trace.Calls]
 
 /-- The lemmas that read the fit of what an effectful call gives back, `Sig.admitsResult` of the
 callee's signature, as the fit of each final value at its parameter's type. -/
-def admittedLemmas : Array Name := #[
-  ``Millipede.Core.Sig.admitsResult, ``Millipede.Core.admitsFinalList, ``ite_true, ``ite_false,
-  ``Millipede.Core.Ty.isExclusive, ``Millipede.Core.Ty.admitsPassed, ``Bool.and_eq_true,
-  ``List.isEmpty_nil, ``and_true, ``true_and, ``Bool.false_eq_true, ``Bool.and_true, ``reduceIte]
+def admittedLemmas : Array Name :=
+  #[``Millipede.Core.Sig.admitsResult, ``Millipede.Core.admitsFinalList, ``ite_true, ``ite_false,
+    ``Millipede.Core.Ty.isExclusive, ``Millipede.Core.Ty.admitsPassed, ``Bool.and_eq_true,
+    ``List.isEmpty_nil, ``and_true, ``true_and, ``Bool.false_eq_true, ``Bool.and_true, ``reduceIte]
 
 /-- `n` numbered identifiers with prefix `stem`. -/
 def numberedIdents (stem : String) (n : Nat) : Array Ident :=
@@ -153,7 +166,8 @@ def foldProd (tys : Array Term) : TermElabM Term :=
 def foldAnd (ps : Array Term) (dflt? : Option Term := none) : TermElabM Term :=
   match dflt? with
   | some d => ps.foldrM (init := d) fun p acc => `($p ∧ $acc)
-  | none => if ps.isEmpty then `(True) else ps.pop.foldrM (init := ps.back!) fun p acc => `($p ∧ $acc)
+  | none =>
+    if ps.isEmpty then `(True) else ps.pop.foldrM (init := ps.back!) fun p acc => `($p ∧ $acc)
 
 /-- Parameter binders `($y : ty)` as `bracketedBinder`s. -/
 def paramBinders (g : FnDecl) (ys : Array Ident) :
@@ -189,17 +203,30 @@ structure ExternSetup where
 def externSetup? (c : Name) (g : FnDecl) (ys : Array Ident) (ctx : Ident) :
     TermElabM (Option ExternSetup) := do
   let some callee := g.extern? | return none
-  let (calleeTerm, name, readsAll) ← match callee with
-    | .externC sym => pure (← `(Millipede.Core.Callee.externC $(quote sym)), ← `(Millipede.ExternName.cfn $(quote sym)), true)
-    | .syscall n => pure (← `(Millipede.Core.Callee.syscall $(quote n)), ← `(Millipede.ExternName.syscall $(quote n)), false)
-    | .fn _ => return none
+  let (calleeTerm, name, readsAll) ←
+    match callee with
+    | .externC sym =>
+      pure
+          (← `(Millipede.Core.Callee.externC $(quote sym)),
+            ← `(Millipede.ExternName.cfn $(quote sym)), true)
+    | .syscall n =>
+      pure
+          (← `(Millipede.Core.Callee.syscall $(quote n)),
+            ← `(Millipede.ExternName.syscall $(quote n)), false)
+    | .fn _ =>
+      return none
   let vals ← toValTerms ys
-  let finals := if g.params.any (·.2 matches .slice ..) then
-      (g.params.toArray.zip ys).filterMap fun ((_, ty), y) => if ty matches .slice true _ then some y else none
+  let finals :=
+    if g.params.any (·.2 matches .slice ..) then
+      (g.params.toArray.zip ys).filterMap fun ((_, ty), y) =>
+        if ty matches .slice true _ then some y else none
     else #[]
-  let (_, enc) ← callEncoding (← g.result.lean) (← finals.mapM fun _ => `(Millipede.Slice UInt8)) (mkIdent `__mp_b)
-  let generic ← `(@Millipede.Effect.extern_triple _ $ctx $calleeTerm $(mkCIdent (c ++ `sig))
-    [$vals,*] __mp_w $enc $name (fun _ _ => rfl))
+  let (_, enc) ←
+    callEncoding (← g.result.lean) (← finals.mapM fun _ => `(Millipede.Slice UInt8))
+        (mkIdent `__mp_b)
+  let generic ←
+    `(@Millipede.Effect.extern_triple _ $ctx $calleeTerm $(mkCIdent (c ++ `sig)) [$vals,*] __mp_w
+          $enc $name (fun _ _ => rfl))
   return some { calleeTerm, name, readsAll, vals, finals, enc, generic }
 
 /-- The triple of a call of the extern `c`, whose declaration is `g`, at the run's context
@@ -282,14 +309,14 @@ def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Te
 /-- Downward `simp` lemmas for `Data.admits` before unfolding `Ty.admits`. -/
 def downAdmitsLemmas : MetaM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) := do
   #[``Millipede.Data.admits_of_fits, ``Millipede.Data.admits_of_admitted,
-    ``Millipede.Effect.admitsPassed_slice].mapM fun n =>
-    `(Lean.Parser.Tactic.simpLemma| ↓ $(mkCIdent n):ident)
+          ``Millipede.Effect.admitsPassed_slice].mapM
+      fun n => `(Lean.Parser.Tactic.simpLemma| ↓ $(mkCIdent n):ident)
 
 /-- Tactic step splitting conjuncts and closing each admitted-argument obligation. -/
 def closeAdmittedTac : CoreM (TSyntax `tactic) :=
-  `(tactic| (
-    mp_split_hyps; repeat' apply And.intro
-    all_goals (refine Millipede.Data.admitted_of_same ?_ (by assumption); mp_same_ty)))
+  `(tactic|
+    ( mp_split_hyps; repeat' apply And.intro
+      all_goals (refine Millipede.Data.admitted_of_same ?_ (by assumption); mp_same_ty)))
 
 /-- The `simp` arguments that show the arguments of the calls of effectful functions among
 `callees` admitted, as the arguments of `info` are, with the discharger
@@ -298,25 +325,35 @@ def admitLemmas (info : FnDecl) (callees : List Name) :
     MetaM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) := do
   let env ← getEnv
   let sigs := (callees.eraseDups.filter fun c => (findFn? env c).any (·.effectful)).map (· ++ `sig)
-  return (← downAdmitsLemmas) ++ (← simpArgs (calleeLemmas ++ #[info.name ++ `sig,
-    ``Millipede.Data.ty, ``Millipede.Core.Ty.admits, ``Millipede.Data.toVal_usize,
-    ``Millipede.Data.toVal_u8, ``Millipede.Data.toVal_bool, ``Millipede.toNat_lt_u8,
-    ``Millipede.toNat_le_u64, ``Millipede.Effect.lt_pow_bits] ++ sigs.toArray))
+  return (← downAdmitsLemmas) ++
+      (←
+        simpArgs
+            (calleeLemmas ++
+              #[info.name ++ `sig, ``Millipede.Data.ty, ``Millipede.Core.Ty.admits,
+                ``Millipede.Data.toVal_usize, ``Millipede.Data.toVal_u8,
+                ``Millipede.Data.toVal_bool, ``Millipede.toNat_lt_u8, ``Millipede.toNat_le_u64,
+                ``Millipede.Effect.lt_pow_bits] ++
+              sigs.toArray))
 
 /-- `mp_admits_disch` discharges the side conditions of the lemmas that `admitLemmas` gives: an
 arithmetic bound, a hypothesis `Data.Admitted` of a value an earlier call gave back, or the
 equation of a Lean type's Core type with the literal type a signature holds. -/
 macro "mp_admits_disch" : tactic =>
-  `(tactic| first | omega | (with_reducible assumption) | mp_same_ty)
+  `(tactic|
+    first
+    | omega
+    | (with_reducible assumption)
+    | mp_same_ty)
 
 /-- Collect the closed arguments of `Millipede.Data.toVal` appearing in `e`. -/
 def collectToValArgs (e : Expr) : MetaM (Array Expr) := do
   let ref ← IO.mkRef #[]
   e.forEach' fun x => do
-    if x.isAppOfArity ``Millipede.Data.toVal 3 then
-      let arg := x.getArg! 2
-      if !arg.hasLooseBVars && !arg.hasMVar then ref.modify (·.push arg)
-    return true
+      if x.isAppOfArity ``Millipede.Data.toVal 3 then
+        let arg := x.getArg! 2
+        if !arg.hasLooseBVars && !arg.hasMVar then
+          ref.modify (·.push arg)
+      return true
   ref.get
 
 /-- Find an argument `e` of an enum or `Result` type inside `Data.toVal e` in `ty` that is not
@@ -324,12 +361,15 @@ already a constructor, so `mp_split_admits` splits only values left unclosed by 
 def findSplitTarget? (ty : Expr) : MetaM (Option Expr) := do
   let env ← getEnv
   for arg in ← collectToValArgs ty do
-    if arg.getAppFn.constName?.any (env.find? · matches some (.ctorInfo _)) then continue
+    if arg.getAppFn.constName?.any (env.find? · matches some (.ctorInfo _)) then
+      continue
     let argTy ← whnf (← inferType arg)
     let .const indName _ := argTy.getAppFn | continue
-    if indName == ``Bool then continue
+    if indName == ``Bool then
+      continue
     if let some (.inductInfo info) := env.find? indName then
-      if info.numCtors > 1 then return some arg
+      if info.numCtors > 1 then
+        return some arg
   return none
 
 /-- One step reducing or splitting an unclosed enum/`Result` `Data.toVal` in `goal`, or `none`
@@ -337,27 +377,37 @@ when no such subterm remains. -/
 def splitAdmitsGoal? (goal : MVarId) : MetaM (Option (List MVarId)) :=
   goal.withContext do
     let ty ← instantiateMVars (← goal.getType)
-    if let some arg ← findSplitTarget? ty then
-      if let .fvar fv := arg then return some ((← goal.cases fv).toList.map (·.mvarId))
-      let (fvs, g2) ← goal.generalize #[{ expr := arg, xName? := some `_mp_e, hName? := some `_mp_he }]
+    if let some arg← findSplitTarget? ty then
+      if let .fvar fv := arg then
+        return some ((← goal.cases fv).toList.map (·.mvarId))
+      let (fvs, g2) ←
+        goal.generalize #[{ expr := arg, xName? := some `_mp_e, hName? := some `_mp_he }]
       return some ((← g2.cases fvs[0]!).toList.map (·.mvarId))
     let hasToVal := (ty.find? (·.isAppOfArity ``Millipede.Data.toVal 3)).isSome
-    if !hasToVal then return none
-    if ty.isAppOfArity ``And 2 then return some (← goal.applyConst ``And.intro)
-    if ty.isForall then return some [(← goal.intro1P).2]
+    if !hasToVal then
+      return none
+    if ty.isAppOfArity ``And 2 then
+      return some (← goal.applyConst ``And.intro)
+    if ty.isForall then
+      return some [(← goal.intro1P).2]
     return none
 
 /-- Split any unreduced enum or `Result` values remaining in `Data.toVal` after `simp`, re-running
 `simpStep` after each split. Returns immediately when `Data.admits_of_fits` already closed them. -/
-partial def splitAdmitsLoop (simpStep : TSyntax `tactic) (fuel : Nat := 16) : Tactic.TacticM Unit := do
-  if fuel == 0 then return
+partial def splitAdmitsLoop (simpStep : TSyntax `tactic) (fuel : Nat := 16) : Tactic.TacticM Unit :=
+  do
+  if fuel == 0 then
+    return
   let mut progress := false
   let mut nextGoals := []
   for goal in ← Tactic.getGoals do
-    if ← goal.isAssigned then continue
-    if let some gs ← splitAdmitsGoal? goal then
-      progress := true; nextGoals := nextGoals ++ gs
-    else nextGoals := nextGoals.concat goal
+    if ← goal.isAssigned then
+      continue
+    if let some gs← splitAdmitsGoal? goal then
+      progress := true;
+      nextGoals := nextGoals ++ gs
+    else
+      nextGoals := nextGoals.concat goal
   Tactic.setGoals nextGoals
   if progress then
     Tactic.evalTactic (← `(tactic| all_goals (try $simpStep:tactic)))
@@ -369,18 +419,25 @@ elab "mp_split_admits " tac:tactic : tactic => splitAdmitsLoop tac
 
 /-- Whether `Guard.Admits.holds width x` reduces to `Data.Admitted ...`. -/
 def admitsIsAdmitted (width x : Expr) : MetaM Bool := do
-  return (← withReducibleAndInstances <| whnf (← mkAppM ``Millipede.Guard.Admits.holds #[width, x])).isAppOf
-    ``Millipede.Data.Admitted
+  return (←
+          withReducibleAndInstances <|
+              whnf (← mkAppM ``Millipede.Guard.Admits.holds #[width, x])).isAppOf
+      ``Millipede.Data.Admitted
 
 /-- What the fact about a call's result asks of the argument `y` of a parameter of type `ty`, at
 the run's context `ctx`, so that the call's admission follows: a size is below `2^32`, and a value
 that `Guard.Admits` reads as `Data.Admitted` is admitted. -/
 def argCondition (ctx y : Ident) (ty : MTy) : TermElabM (Option Term) := do
-  let target := match ty with | .ref _ target => target | ty => ty
-  if target matches .scalar .usize then return some (← `($y < 2 ^ 32))
+  let target :=
+    match ty with
+    | .ref _ target => target
+    | ty => ty
+  if target matches .scalar .usize then
+    return some (← `($y < 2 ^ 32))
   let some _ := target.guardType? | return none
   let width ← mkAppM ``Millipede.Core.Ctx.width #[← mkFreshExprMVar (mkConst ``Millipede.Core.Ctx)]
-  unless ← admitsIsAdmitted width (← mkFreshExprMVar (← elabType (← target.lean))) do return none
+  unless ← admitsIsAdmitted width (← mkFreshExprMVar (← elabType (← target.lean))) do
+    return none
   return some (← `(Millipede.Data.Admitted ($ctx).width $y))
 
 /-- The hypotheses of the proof of an effectful function's specification about its calls of the
@@ -556,17 +613,25 @@ elab "mp_simp_facts " "[" names:ident,* "]" : tactic => do
   let mut thms : SimpTheorems ← ({} : SimpTheorems).addConst ``List.append_assoc (post := false)
   for n in names.getElems do
     let name ← realizeGlobalConstNoOverload n
-    thms ← if (← isProp (← getConstInfo name).type) then thms.addConst name
-      else thms.addDeclToUnfold name
+    thms ←
+      if (← isProp (← getConstInfo name).type) then
+        thms.addConst name
+      else
+        thms.addDeclToUnfold name
   let ctx ← Simp.mkContext (simpTheorems := #[thms]) (congrTheorems := ← getSimpCongrTheorems)
-  let fvars ← goal.withContext do
-    (← getLCtx).foldlM (init := #[]) fun acc decl => do
-      if decl.isImplementationDetail || !(← isProp decl.type) ||
-          isJoinFact (← instantiateMVars decl.type) then return acc
-      return acc.push decl.fvarId
+  let fvars ←
+    goal.withContext do
+        (← getLCtx).foldlM (init := #[]) fun acc decl => do
+            if
+                decl.isImplementationDetail || !(← isProp decl.type) ||
+                  isJoinFact (← instantiateMVars decl.type) then
+              return acc
+            return acc.push decl.fvarId
   match ← simpGoal goal ctx (fvarIdsToSimp := fvars) with
-  | (none, _) => Tactic.replaceMainGoal []
-  | (some (_, goal), _) => Tactic.replaceMainGoal [goal]
+  | (none, _) =>
+    Tactic.replaceMainGoal []
+  | (some (_, goal), _) =>
+    Tactic.replaceMainGoal [goal]
 
 /-- `mp_first_error tac` runs `tac` without error recovery, so that `all_goals` and `<;>` in it stop
 at the first goal that fails, with its error, rather than trying the remaining goals. -/
@@ -574,18 +639,17 @@ elab "mp_first_error " tac:tactic : tactic =>
   withReader ({ · with recover := false }) (Lean.Elab.Tactic.evalTactic tac)
 
 /-- Add `structName` and all parent structures from `extends` to `acc`. -/
-partial def addStructParents (env : Environment) (structName : Name)
-    (acc : Array Name) : Array Name :=
+partial def addStructParents (env : Environment) (structName : Name) (acc : Array Name) :
+    Array Name :=
   let acc := if acc.contains structName then acc else acc.push structName
   match getStructureInfo? env structName with
-  | some info =>
-    info.parentInfo.foldl (init := acc) fun a p => addStructParents env p.structName a
+  | some info => info.parentInfo.foldl (init := acc) fun a p => addStructParents env p.structName a
   | none => acc
 
 /-- The Lean structure declarations reachable inside `ty`, collected for `grind`'s extensionality
 when an `atomic` function lends a field of an exclusive parameter. -/
-partial def collectStructDecls (env : Environment) (ty : MTy)
-    (acc : Array Name := #[]) : Array Name :=
+partial def collectStructDecls (env : Environment) (ty : MTy) (acc : Array Name := #[]) :
+    Array Name :=
   match ty with
   | .ref _ target => collectStructDecls env target acc
   | .arr elem _ | .slice _ elem => collectStructDecls env elem acc
@@ -603,9 +667,11 @@ partial def collectStructDecls (env : Environment) (ty : MTy)
 `atomic` function. -/
 def atomicStructParams (env : Environment) (params : List (Name × MTy)) :
     TermElabM (Array (TSyntax ``Lean.Parser.Tactic.grindParam)) := do
-  let names := params.foldl (init := #[]) fun acc (_, ty) => match ty with
-    | .ref true _ => collectStructDecls env ty acc
-    | _ => acc
+  let names :=
+    params.foldl (init := #[]) fun acc (_, ty) =>
+      match ty with
+      | .ref true _ => collectStructDecls env ty acc
+      | _ => acc
   grindParams (names.map mkCIdent)
 
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the
@@ -688,7 +754,10 @@ of triples, as `open Std.WP` would. -/
 def withStdWP {α : Type} (x : CommandElabM α) : CommandElabM α := do
   pushScope
   activateScoped `Std.WP
-  try x finally popScope
+  try
+    x
+  finally
+    popScope
 
 /-- Add the theorem `name` of type `ty` with the proof `value`, which `checkSealed` checks, and
 record it as a contract theorem of its function unless `record` is false. Constants that the
@@ -696,7 +765,7 @@ proof made since `env` stay private. On refusal, return why and restore `env`. -
 def addProof (name : Name) (ty value : Expr) (env : Environment) (record := true) :
     TermElabM (Option MessageData) := do
   let value ← keepNewConstantsPrivate env value
-  if let some why ← checkSealed name.getPrefix ty value then
+  if let some why← checkSealed name.getPrefix ty value then
     setEnv env
     return some m!"`{name}` is refused: {why}"
   addDecl <| .thmDecl { name, levelParams := [], type := ty, value := ← withStandardAxioms value }
@@ -707,15 +776,15 @@ def addProof (name : Name) (ty value : Expr) (env : Environment) (record := true
 
 /-- `set_option mp.proofHeartbeats n` bounds each proof that `mp def` and `mp prove` attempt to
 `n` thousand heartbeats; a proof that runs out leaves its theorem unproved. -/
-register_option mp.proofHeartbeats : Nat := {
-  defValue := 400000
-  descr := "the heartbeats, in thousands, of each proof that `mp def` attempts"
-}
+register_option mp.proofHeartbeats : Nat :=
+  { defValue := 400000
+    descr := "the heartbeats, in thousands, of each proof that `mp def` attempts" }
 
 /-- Refuse overwriting an existing non-`mp` declaration reserved for `name`. -/
 def checkReservedName (name : Name) : CoreM (Option MessageData) := do
   if (← getEnv).contains name then
-    return some m!"`{name}` is refused: a declaration that `mp` did not make has its name, which \
+    return some
+        m!"`{name}` is refused: a declaration that `mp` did not make has its name, which \
       is reserved for a contract theorem of `{name.getPrefix}`"
   return none
 
@@ -727,47 +796,67 @@ either way, and the proof is refused when it relies on the body of another funct
 module. -/
 def tryProve (name : Name) (stmt : TermElabM Expr) (tac : TSyntax `tactic)
     (goal? : Option (TermElabM Expr) := none) (record := true) :
-    CommandElabM (Option MessageData) := withStdWP <| liftTermElabM <| withCurrHeartbeats <|
+    CommandElabM (Option MessageData) :=
+  withStdWP <|
+    liftTermElabM <|
+    withCurrHeartbeats <|
     -- the tactic's own bound is below, and what follows it, such as the checks of the proof, has
     -- as much again
-    withTheReader Core.Context (fun c =>
-      { c with maxHeartbeats := 2 * mp.proofHeartbeats.get c.options * 1000 }) do
-  if let some msg ← checkReservedName name then return some msg
-  let ty ← stmt
-  let goal ← mkFreshExprMVar (← goal?.getD (pure ty))
-  let env ← getEnv
-  let before ← Core.getMessageLog
-  Core.resetMessageLog
-  -- each attempt has its own bound on heartbeats, and running out of them leaves the theorem
-  -- unproved rather than failing the command
-  let budget := mp.proofHeartbeats.get (← getOptions)
-  let attempt := withCurrHeartbeats <| withTheReader Core.Context
-    (fun c => { c with maxHeartbeats := budget * 1000 }) <| Tactic.run goal.mvarId! (Tactic.evalTactic tac)
-  let fail (msg : MessageData) : TermElabM (Option MessageData) := do setEnv env; return some msg
-  let remaining ← match ← tryCatchRuntimeEx (Except.ok <$> attempt) (pure ∘ Except.error ∘ (·.toMessageData)) with
-    | .ok r => r.filterM fun g => return !(← g.isAssigned)
-    | .error msg => Core.setMessageLog before; return ← fail m!"`{name}` is not proved: {msg}"
-  let logged ← Core.getMessageLog; Core.setMessageLog before
-  let value ← instantiateMVars goal
-  if logged.hasErrors then
-    let errs := logged.toList.filter (·.severity == .error) |>.map (·.data)
-    return ← fail m!"`{name}` is not proved:\n{MessageData.joinSep errs "\n"}"
-  if !remaining.isEmpty then
-    let goals ← remaining.mapM fun g => do pure m!"{← Meta.ppGoal g}"
-    return ← fail m!"`{name}` is not proved; goals left:\n{MessageData.joinSep goals "\n\n"}"
-  if value.hasSyntheticSorry || value.hasMVar then return ← fail m!"`{name}` is not proved"
-  addProof name ty value env record
+    withTheReader Core.Context
+      (fun c => { c with maxHeartbeats := 2 * mp.proofHeartbeats.get c.options * 1000 }) do
+      if let some msg← checkReservedName name then
+        return some msg
+      let ty ← stmt
+      let goal ← mkFreshExprMVar (← goal?.getD (pure ty))
+      let env ← getEnv
+      let before ← Core.getMessageLog
+      Core.resetMessageLog
+      -- each attempt has its own bound on heartbeats, and running out of them leaves the theorem
+      -- unproved rather than failing the command
+      let budget := mp.proofHeartbeats.get (← getOptions)
+      let attempt :=
+        withCurrHeartbeats <|
+          withTheReader Core.Context (fun c => { c with maxHeartbeats := budget * 1000 }) <|
+          Tactic.run goal.mvarId! (Tactic.evalTactic tac)
+      let fail (msg : MessageData) : TermElabM (Option MessageData) := do
+        setEnv env;
+        return some msg
+      let remaining ←
+        match
+          ← tryCatchRuntimeEx (Except.ok <$> attempt) (pure ∘ Except.error ∘ (·.toMessageData)) with
+        | .ok r =>
+          r.filterM fun g => return !(← g.isAssigned)
+        | .error msg =>
+          Core.setMessageLog before;
+          return ← fail m!"`{name}` is not proved: {msg}"
+      let logged ← Core.getMessageLog;
+      Core.setMessageLog before
+      let value ← instantiateMVars goal
+      if logged.hasErrors then
+        let errs := logged.toList.filter (·.severity == .error) |>.map (·.data)
+        return ← fail m!"`{name}` is not proved:\n{MessageData.joinSep errs "\n"}"
+      if !remaining.isEmpty then
+        let goals ←
+          remaining.mapM fun g => do
+              pure m!"{← Meta.ppGoal g}"
+        return ← fail m!"`{name}` is not proved; goals left:\n{MessageData.joinSep goals "\n\n"}"
+      if value.hasSyntheticSorry || value.hasMVar then
+        return ← fail m!"`{name}` is not proved"
+      addProof name ty value env record
 
 /-- Add the theorem `name` of a function with the proof term that `proof` builds of `stmt`, as
 `tryProve` adds one that a tactic proves, and return why it is refused, if it is. -/
 def proveByTerm (name : Name) (stmt : Expr) (proof : TermElabM Expr) :
-    CommandElabM (Option MessageData) := liftTermElabM do
-  if let some msg ← checkReservedName name then return some msg
-  addProof name stmt (← proof) (← getEnv)
+    CommandElabM (Option MessageData) :=
+  liftTermElabM do
+    if let some msg← checkReservedName name then
+      return some msg
+    addProof name stmt (← proof) (← getEnv)
 
 /-- Whether `mp def` or `mp prove` has made the contract theorem `name`. A theorem of the same name
 made any other way does not count. -/
-def hasTheorem (name : Name) : CommandElabM Bool := return (contractFn? (← getEnv) name).isSome
+def hasTheorem (name : Name) : CommandElabM Bool :=
+  return (contractFn? (← getEnv) name).isSome
 
 /-- Whether a type holds an enum, a `Result`, or a generic type parameter anywhere inside it. -/
 partial def hasEnumOrResult : MTy → Bool
@@ -812,17 +901,24 @@ callee's precondition and signature, so `checkSealed` checks it with the bodies 
 of the module sealed. A generic callee, whose signature an instance's arguments fill in, has none,
 and neither has a callee whose theorem fails, whose callers prove the fit at the call. -/
 def calleeAdmits? (callee : FnDecl) : CommandElabM (Option Name) := do
-  unless callee.generic.isEmpty && !callee.effectful do return none
+  unless callee.generic.isEmpty && !callee.effectful do
+    return none
   let name := mkPrivateName (← getEnv) (callee.name ++ `admits_mp)
-  if ((← getEnv).setExporting false).contains name then return some name
+  if ((← getEnv).setExporting false).contains name then
+    return some name
   let ys := numberedIdents "__mp_y" callee.params.length
   let tac ← `(tactic| (intro __mp_width $ys* this; $(← admitsTactic callee ys #[]):tactic))
-  let stmt := withParamsOf callee <| withParamVars callee.params fun xs =>
-    withLocalDeclD `width (Lean.mkConst ``Millipede.Core.Width) fun width => do
-      let fits ← mkEq (mkApp3 (Lean.mkConst ``Millipede.Core.Sig.admitsArgs)
-        (Lean.mkConst (callee.name ++ `sig)) width (← valsExpr xs)) (toExpr true)
-      mkForallFVars (#[width] ++ xs)
-        (← mkImp (← appExpr (Lean.mkConst (callee.name ++ `Pre)) xs) fits)
+  let stmt :=
+    withParamsOf callee <|
+      withParamVars callee.params fun xs =>
+        withLocalDeclD `width (Lean.mkConst ``Millipede.Core.Width) fun width => do
+          let fits ←
+            mkEq
+                (mkApp3 (Lean.mkConst ``Millipede.Core.Sig.admitsArgs)
+                  (Lean.mkConst (callee.name ++ `sig)) width (← valsExpr xs))
+                (toExpr true)
+          mkForallFVars (#[width] ++ xs)
+              (← mkImp (← appExpr (Lean.mkConst (callee.name ++ `Pre)) xs) fits)
   -- the theorem's name is no function's, so `checkSealed` seals the body of every function
   return if (← tryProve name stmt tac (record := false)).isNone then some name else none
 
@@ -840,25 +936,40 @@ def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : 
   let vals ← liftTermElabM <| toValTerms ys
   let named ← liftTermElabM <| call?.elim (pure #[]) (instanceNamedArgs callee ·)
   let sym := call?.elim callee.sym (·.request.symbol)
-  let (agrees, coreSpecId) := (appNamed (mkCIdent (callee.name ++ `Agrees)) named, mkCIdent (callee.name ++ `coreSpec))
+  let (agrees, coreSpecId) :=
+    (appNamed (mkCIdent (callee.name ++ `Agrees)) named, mkCIdent (callee.name ++ `coreSpec))
   let (coreSpec, specs) := (appNamed coreSpecId named, mkCIdent (info.name ++ `specs))
   let preOfSome ← appIdents (mkCIdent (callee.name ++ `pre_of_isSome)) ys
   let held ← liftTermElabM <| foldTuple (ys.map (⟨·.raw⟩)) (← `(⟨rfl, $preOfSome __mp_some⟩))
   -- the fit of the arguments, from the module's theorem of the callee when it has one
-  let admits ← match ← (if call?.isSome then pure none else calleeAdmits? callee) with
-    | some lemma => `(tactic| exact $(mkCIdent lemma) _ $ys* this)
-    | none => admitsTactic callee ys (← liftTermElabM <| simpArgs instLemmas) (call?.map (·.args.toArray))
-  let agree ← if callee.hasEnsures then `(__mp_ens.1) else `(__mp_ens)
-  let agree ← if ys.isEmpty then `($agree rfl __mp_res __mp_hres) else `($agree $ys* rfl __mp_res __mp_hres)
-  `(tactic| have $hyp:ident : $agrees (setting.env $(quote sym)) := by
-      intro $ys* __mp_w __mp_some
-      obtain ⟨__mp_res, __mp_hres⟩ := Option.isSome_iff_exists.mp __mp_some
-      obtain ⟨__mp_r, __mp_hr, -, __mp_ens⟩ := setting.meets $(quote sym) $coreSpec
-        (by simp [$specs:ident]) [$vals,*] __mp_w
-        (by have := $preOfSome __mp_some; $admits:tactic)
-        (by dsimp only [$coreSpecId:ident]; exact $held)
-      dsimp only [$coreSpecId:ident] at __mp_ens; rw [__mp_hr, __mp_hres, Option.map_some]
-      exact congrArg some $agree)
+  let admits ←
+    match ← (if call?.isSome then pure none else calleeAdmits? callee) with
+    | some lemma =>
+      `(tactic| exact $(mkCIdent lemma) _ $ys* this)
+    | none =>
+      admitsTactic callee ys (← liftTermElabM <| simpArgs instLemmas) (call?.map (·.args.toArray))
+  let agree ←
+    if callee.hasEnsures then
+      `(__mp_ens.1)
+    else
+      `(__mp_ens)
+  let agree ←
+    if ys.isEmpty then
+      `($agree rfl __mp_res __mp_hres)
+    else
+      `($agree $ys* rfl __mp_res __mp_hres)
+  `(tactic|
+      have $hyp:ident : $agrees (setting.env $(quote sym)) := by
+        intro $ys* __mp_w __mp_some
+        obtain ⟨__mp_res, __mp_hres⟩ := Option.isSome_iff_exists.mp __mp_some
+        obtain ⟨__mp_r, __mp_hr, -, __mp_ens⟩ :=
+          setting.meets $(quote sym) $coreSpec (by simp [$specs:ident]) [$vals,*] __mp_w
+            (by
+              have := $preOfSome __mp_some; $admits:tactic)
+            (by
+              dsimp only [$coreSpecId:ident]; exact $held)
+        dsimp only [$coreSpecId:ident] at __mp_ens; rw [__mp_hr, __mp_hres, Option.map_some]
+        exact congrArg some $agree)
 
 /-- What a proof by `bridgeTactic` proves: `f.safe` from the normal form's specification `f.spec`,
 `f.safe` from a triple that says only that the normal form gives a result, proved by the tactic
@@ -875,76 +986,125 @@ inductive BridgeGoal where
 normal form's specification and `f.denote_eq`. -/
 def bridgeTactic (info : FnDecl) (callees : List (FnDecl × Option InstanceCall))
     (goal : BridgeGoal) : CommandElabM (TSyntax `tactic) := do
-  let (denote, spec, coreSpec) := (mkCIdent (info.name ++ `denote_eq), mkCIdent (info.name ++ `spec), mkCIdent (info.name ++ `coreSpec))
-  let (xs, f, hyps, contract) := (info.paramIdents, mkCIdent info.name, numberedIdents "__mp_callee" callees.length, goal matches .contract)
+  let (denote, spec, coreSpec) :=
+    (mkCIdent (info.name ++ `denote_eq), mkCIdent (info.name ++ `spec),
+      mkCIdent (info.name ++ `coreSpec))
+  let (xs, f, hyps, contract) :=
+    (info.paramIdents, mkCIdent info.name, numberedIdents "__mp_callee" callees.length,
+      goal matches .contract)
   let stmt := mkCIdent (info.name ++ if contract then `Contract else `SafeGoal)
   let generic := if info.effectful then #[] else genericBinderNames info ++ genericHypNames info
   let peelReq (ids : Array Ident) : CommandElabM (Array (TSyntax `tactic)) := do
-    return (← ids.mapM fun x => `(tactic| obtain ⟨$x:ident, hreq⟩ := hreq)).push (← `(tactic| obtain ⟨hargs, hpre⟩ := hreq))
+    return (← ids.mapM fun x => `(tactic| obtain ⟨$x:ident, hreq⟩ := hreq)).push
+        (← `(tactic| obtain ⟨hargs, hpre⟩ := hreq))
   let mut tacs : Array (TSyntax `tactic) := #[← `(tactic| unfold $stmt:ident)]
   if info.effectful && contract then
-    let introArgs ← if xs.isEmpty then `(tactic| intro _ hargs hpre) else `(tactic| intro $xs* hargs hpre)
-    tacs := tacs.push (← `(tactic|
-      (intro width setting res hres; simp only [$coreSpec:ident, Millipede.Effect.spec, Prod.forall]; $introArgs:tactic)))
+    let introArgs ←
+      if xs.isEmpty then
+        `(tactic| intro _ hargs hpre)
+      else
+        `(tactic| intro $xs* hargs hpre)
+    tacs :=
+      tacs.push
+        (←
+          `(tactic|
+              (intro width setting res hres;
+                simp only [$coreSpec:ident, Millipede.Effect.spec, Prod.forall];
+                $introArgs:tactic)))
   else
-    tacs := tacs.push (← if contract then `(tactic| (intro $generic* width setting res hres; have hreq := setting.«requires»))
-      else `(tactic| (intro $generic* width setting; have hreq := setting.«requires»)))
+    tacs :=
+      tacs.push
+        (←
+          if contract then
+            `(tactic| (intro $generic* width setting res hres; have hreq := setting.«requires»))
+          else
+            `(tactic| (intro $generic* width setting; have hreq := setting.«requires»)))
     if info.effectful then
-      tacs := tacs.push (← `(tactic| simp only [$coreSpec:ident, Millipede.Effect.spec, Prod.exists] at hreq))
+      tacs :=
+        tacs.push
+          (← `(tactic| simp only [$coreSpec:ident, Millipede.Effect.spec, Prod.exists] at hreq))
     tacs := tacs ++ (← peelReq (if info.effectful && xs.isEmpty then #[mkIdent `__mp_unit] else xs))
   for ((callee, call?), hyp) in callees.zip hyps.toList do
     tacs := tacs.push (← calleeAgreement info callee call? hyp)
-  let evalMeaning (ys : Array Ident) (r : Term) : CommandElabM (TSyntax `tactic) := do `(tactic| (
-    have hm := @$denote $generic* width setting.env setting.oracle $hyps* $ys*
-      setting.world (by simp only [$r:term, Option.isSome_some])
-    rw [$r:term, Option.map_some] at hm))
-  let simpHres (ys : Array Ident) (r harg : Term) : CommandElabM (TSyntax `tactic) := do `(tactic| (
-    $(← evalMeaning ys r):tactic
-    simp only [Millipede.Core.Fn.Setting.ctx, $harg:term, hm, Option.some.injEq] at hres))
-  let safeEnd (rTac : TSyntax `tactic) : CommandElabM (TSyntax `tactic) := do `(tactic| (
-    $rTac:tactic
-    $(← evalMeaning xs (← `(hr))):tactic
-    simp only [Millipede.Core.Fn.Setting.ctx, hargs]; rw [hm]; simp))
+  let evalMeaning (ys : Array Ident) (r : Term) : CommandElabM (TSyntax `tactic) := do
+    `(tactic|
+        ( have hm :=
+            @$denote $generic* width setting.env setting.oracle $hyps* $ys* setting.world
+              (by simp only [$r:term, Option.isSome_some])
+          rw [$r:term, Option.map_some] at hm))
+  let simpHres (ys : Array Ident) (r harg : Term) : CommandElabM (TSyntax `tactic) := do
+    `(tactic|
+        ( $(← evalMeaning ys r):tactic
+          simp only [Millipede.Core.Fn.Setting.ctx, $harg:term, hm, Option.some.injEq] at hres))
+  let safeEnd (rTac : TSyntax `tactic) : CommandElabM (TSyntax `tactic) := do
+    `(tactic|
+        ( $rTac:tactic
+          $(← evalMeaning xs (← `(hr))):tactic
+          simp only [Millipede.Core.Fn.Setting.ctx, hargs]; rw [hm]; simp))
   if info.effectful then
     let r := mkIdent `__mp_nf
-    let adm ← `(tactic| (have hadm := setting.admits; simp only [$coreSpec:ident, Millipede.Effect.spec, hargs] at hadm))
+    let adm ←
+      `(tactic|
+          (have hadm := setting.admits;
+            simp only [$coreSpec:ident, Millipede.Effect.spec, hargs] at hadm))
     if contract then
       let outs := (← liftTermElabM (tupleParts r (info.finals.length + 1))).pop
       let b ← liftTermElabM <| mkTuple outs
-      tacs := tacs ++ #[adm, ← `(tactic| (
-        obtain ⟨$r:ident, hr, events, hev, hpost⟩ := Millipede.Triple.option_some
-          ($spec setting.ctx setting.meets setting.world $xs* hadm) hpre
-        simp only [Millipede.Core.Fn.Setting.ctx] at hr hpost
-        $(← simpHres xs (← `(hr)) (← `(hargs))):tactic
-        subst hres; exact ⟨$b, events, rfl, hev, hpost⟩))]
+      tacs :=
+        tacs ++
+          #[adm,
+            ←
+              `(tactic|
+                  ( obtain ⟨$r:ident, hr, events, hev, hpost⟩ :=
+                      Millipede.Triple.option_some
+                        ($spec setting.ctx setting.meets setting.world $xs* hadm) hpre
+                    simp only [Millipede.Core.Fn.Setting.ctx] at hr hpost
+                    $(← simpHres xs (← `(hr)) (← `(hargs))):tactic
+                    subst hres; exact ⟨$b, events, rfl, hev, hpost⟩))]
     else
-      tacs := tacs.push (← safeEnd (← `(tactic| (
-        $adm:tactic
-        obtain ⟨$r:ident, hr, -⟩ := Millipede.Triple.option_some
-          ($spec setting.ctx setting.meets setting.world $xs* hadm) hpre
-        simp only [Millipede.Core.Fn.Setting.ctx] at hr))))
-  else match goal with
+      tacs :=
+        tacs.push
+          (←
+            safeEnd
+                (←
+                  `(tactic|
+                      ( $adm:tactic
+                        obtain ⟨$r:ident, hr, -⟩ :=
+                          Millipede.Triple.option_some
+                            ($spec setting.ctx setting.meets setting.world $xs* hadm) hpre
+                        simp only [Millipede.Core.Fn.Setting.ctx] at hr))))
+  else
+    match goal with
     | .contract =>
       let ys := numberedIdents "__mp_x" xs.size
-      let agree ← `(tactic| (
-        intro $ys* hy res' hres'
-        $(← simpHres ys (← `(hres')) (← `(hy))):tactic; exact hres.symm))
+      let agree ←
+        `(tactic|
+            ( intro $ys* hy res' hres'
+              $(← simpHres ys (← `(hres')) (← `(hy))):tactic; exact hres.symm))
       if info.hasEnsures then
         let sp ← appIdents spec xs
-        let witnesses ← liftTermElabM <| foldTuple (xs.map (⟨·.raw⟩) ++ #[← `(hargs)]) (← `(⟨r, hres.symm, hpost⟩))
-        let meetsPost ← `(tactic| (
-          obtain ⟨r, hr, hpost⟩ := Millipede.Triple.option_some $sp hpre
-          $(← simpHres xs (← `(hr)) (← `(hargs))):tactic; exact $witnesses))
+        let witnesses ←
+          liftTermElabM <|
+              foldTuple (xs.map (⟨·.raw⟩) ++ #[← `(hargs)]) (← `(⟨r, hres.symm, hpost⟩))
+        let meetsPost ←
+          `(tactic|
+              ( obtain ⟨r, hr, hpost⟩ := Millipede.Triple.option_some $sp hpre
+                $(← simpHres xs (← `(hr)) (← `(hargs))):tactic; exact $witnesses))
         tacs := tacs ++ #[← `(tactic| refine ⟨?_, ?_⟩), agree, meetsPost]
-      else tacs := tacs.push agree
+      else
+        tacs := tacs.push agree
     | .safeBySpec | .safeByTriple _ =>
-      let triple ← match goal with
+      let triple ←
+        match goal with
         | .safeByTriple tac =>
           let pre ← appIdents (mkCIdent (info.name ++ `Pre)) xs
           `((show Std.WP.Triple $(← appIdents f xs) $pre (fun _ => True) Lean.Order.bot by
-              simp only [$f:ident]; $tac:tactic))
-        | _ => appIdents spec xs
-      tacs := tacs.push (← safeEnd (← `(tactic| obtain ⟨r, hr, -⟩ := Millipede.Triple.option_some $triple hpre)))
+                simp only [$f:ident]; $tac:tactic))
+        | _ =>
+          appIdents spec xs
+      tacs :=
+        tacs.push
+          (← safeEnd (← `(tactic| obtain ⟨r, hr, -⟩ := Millipede.Triple.option_some $triple hpre)))
   `(tactic| ($tacs;*))
 
 /-- Prove `f.pre_of_isSome` of a function with a normal form: by the test the normal form starts
@@ -973,89 +1133,125 @@ def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax 
   let mut left : List MessageData := []
   let (denoteName, env) := (info.name ++ `denote_eq, ← getEnv)
   let pushMsg (xs : List MessageData) (m? : Option MessageData) := m?.elim xs (xs ++ [·])
-  let calleeDecls : List (FnDecl × Option InstanceCall) := (pureCallees env callees).flatMap fun c =>
-    match findFn? env c with
-    | some decl => if decl.generic.isEmpty then [(decl, none)]
-      else (info.instanceCalls.filter (·.fn == c)).map (decl, some ·)
-    | none => []
+  let calleeDecls : List (FnDecl × Option InstanceCall) :=
+    (pureCallees env callees).flatMap fun c =>
+      match findFn? env c with
+      | some decl =>
+        if decl.generic.isEmpty then [(decl, none)]
+        else (info.instanceCalls.filter (·.fn == c)).map (decl, some ·)
+      | none => []
   let (specProved, denoteProved, safeName) :=
-    (← hasTheorem (info.name ++ `spec), info.hasNormalForm && (← hasTheorem denoteName), info.name ++ `safe)
+    (← hasTheorem (info.name ++ `spec), info.hasNormalForm && (← hasTheorem denoteName),
+      info.name ++ `safe)
   -- the interval analysis needs the numbers of a Core term, which a generic function's lacks; its
   -- proof is a term, which the kernel checks by running the analysis
   if !(← hasTheorem safeName) && info.generic.isEmpty && Core.Fn.check info.body then
     let core := Lean.mkConst (coreName env info.name)
-    left := pushMsg left <| ← proveByTerm safeName (Lean.mkConst (info.name ++ `SafeGoal)) do
-      let hsig ← mkEqRefl (mkApp (Lean.mkConst ``Millipede.Core.Fn.sig) core)
-      let checked ← mkEqRefl (Lean.mkConst ``Bool.true)
-      withLocalDeclD `width (Lean.mkConst ``Millipede.Core.Width) fun width =>
-        mkLambdaFVars #[width] (mkAppN (Lean.mkConst ``Millipede.Core.Fn.safe_of_check)
-          #[core, width, Lean.mkConst (info.name ++ `specs), Lean.mkConst (info.name ++ `coreSpec), hsig, checked])
+    left :=
+      pushMsg left <|
+        ←
+          proveByTerm safeName (Lean.mkConst (info.name ++ `SafeGoal)) do
+              let hsig ← mkEqRefl (mkApp (Lean.mkConst ``Millipede.Core.Fn.sig) core)
+              let checked ← mkEqRefl (Lean.mkConst ``Bool.true)
+              withLocalDeclD `width (Lean.mkConst ``Millipede.Core.Width) fun width =>
+                  mkLambdaFVars #[width]
+                    (mkAppN (Lean.mkConst ``Millipede.Core.Fn.safe_of_check)
+                      #[core, width, Lean.mkConst (info.name ++ `specs),
+                        Lean.mkConst (info.name ++ `coreSpec), hsig, checked])
   if !(← hasTheorem safeName) then
     let mut tacs := #[]
-    if denoteProved && specProved then tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls .safeBySpec)
+    if denoteProved && specProved then
+      tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls .safeBySpec)
     if let (true, some triple) := (denoteProved && !info.effectful && info.hasEnsures, triple?) then
       tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls (.safeByTriple triple))
     if tacs.isEmpty then
-      left := left ++ [m!"`{safeName}` is not proved: {if info.generic.isEmpty then
+      left :=
+        left ++
+          [m!"`{safeName}` is not proved: {if info.generic.isEmpty then
         m!"the interval analysis does not show it" else m!"the interval analysis does not read a generic function"}"]
     else
-      let tac ← tacs[1:].foldlM (init := tacs[0]!) fun acc t => `(tactic| first | $acc:tactic | $t:tactic)
+      let tac ←
+        tacs[1:].foldlM (init := tacs[0]!) fun acc t =>
+            `(tactic|
+              first
+              | $acc:tactic
+              | $t:tactic)
       left := pushMsg left <| ← tryProve safeName (pure (Lean.mkConst (info.name ++ `SafeGoal))) tac
-  let (contractName, contractStmt) := (info.name ++ `contract, Lean.mkConst (info.name ++ `Contract))
+  let (contractName, contractStmt) :=
+    (info.name ++ `contract, Lean.mkConst (info.name ++ `Contract))
   if !(← hasTheorem contractName) then
     let msg? ←
-      if denoteProved && (if info.effectful then info.hasNormalForm && specProved else specProved || !info.hasEnsures) then
-        tryProve contractName (pure contractStmt) (← bridgeTactic info.toFnDecl calleeDecls .contract)
+      if
+          denoteProved &&
+            (if info.effectful then info.hasNormalForm && specProved
+            else specProved || !info.hasEnsures) then
+        tryProve contractName (pure contractStmt)
+            (← bridgeTactic info.toFnDecl calleeDecls .contract)
       else if info.effectful && !info.hasNormalForm && !info.hasEnsures then
         proveByTerm contractName contractStmt do
-          forallTelescopeReducing contractStmt fun xs _ => mkLambdaFVars xs (mkConst ``True.intro)
+            forallTelescopeReducing contractStmt fun xs _ => mkLambdaFVars xs (mkConst ``True.intro)
       else
-        let reason := if !info.hasNormalForm then m!"a function without a normal form has no proof of it yet"
-          else if !info.effectful && !denoteProved then m!"`{denoteName}` is not proved"
-          else m!"`{info.name}.spec` is not proved"
+        let reason :=
+          if !info.hasNormalForm then m!"a function without a normal form has no proof of it yet"
+          else
+            if !info.effectful && !denoteProved then m!"`{denoteName}` is not proved"
+            else m!"`{info.name}.spec` is not proved"
         pure (some m!"`{contractName}` is not proved, because {reason}")
     left := pushMsg left msg?
   let proved := (← hasTheorem safeName) && (← hasTheorem contractName)
-  let claims := if info.hasNormalForm then [`spec, `denote_eq, `safe, `contract] else [`safe, `contract]
+  let claims :=
+    if info.hasNormalForm then [`spec, `denote_eq, `safe, `contract] else [`safe, `contract]
   let openClaims ← claims.filterM fun c => return !(← hasTheorem (info.name ++ c))
-  modifyEnv fun env => addLocalFn env { info with proved, openClaims }
+  modifyEnv fun env =>
+      addLocalFn env
+        { info with
+          proved, openClaims }
   return left
 
 /-- Whether `f.safe` is left unproved while `f.spec` is proved, for a function with a normal form.
 `f.safe` follows from `f.spec` and `f.denote_eq`, so this is an error rather than a goal left for
 `mp prove`, which proves only the specification. -/
 def safeLeftWithSpec (info : LocalFn) : CommandElabM Bool := do
-  return !info.effectful && coreStated (← getEnv) info &&
-    (← hasTheorem (info.name ++ `spec)) && !(← hasTheorem (info.name ++ `safe))
+  return !info.effectful && coreStated (← getEnv) info && (← hasTheorem (info.name ++ `spec)) &&
+      !(← hasTheorem (info.name ++ `safe))
 
 /-- Prove the specification `f.spec` of the normal form with `tac` and tag it `@[spec]`. -/
 def proveSpec (info : FnDecl) (tac : TSyntax `tactic) : CommandElabM (Option MessageData) := do
   let specName := info.name ++ `spec
-  if let some msg ← tryProve specName (specStatement info) tac
-      (some (specStatement info (hiddenName (← getEnv) info.name))) then
+  if let some msg←
+      tryProve specName (specStatement info) tac
+        (some (specStatement info (hiddenName (← getEnv) info.name))) then
     return some msg
-  elabGenerated (← `(attribute [spec] $(mkCIdent specName)))
+  elabGenerated
+      (←
+        `(
+attribute [spec] $(mkCIdent specName)))
   return none
 
 /-- Prove `f.denote_eq` of a function with a typed body: `Typed.Exp.agrees` at the body, which
 `checkSealed` and the kernel check as any other proof. -/
 def proveTypedDenote (info : LocalFn) (b : Translate.Body) : CommandElabM Unit := do
-  let msg? ← liftTermElabM do
-    let env ← getEnv
-    let some (.defnInfo stmt) := (env.setExporting false).find? (info.name ++ `DenoteEq)
-      | throwError "`{info.name ++ `DenoteEq}` is not defined"
-    addProof (info.name ++ `denote_eq) (mkConst (info.name ++ `DenoteEq)) (← Translate.denoteProof b stmt.value) env
-  if let some msg := msg? then logError msg
+  let msg? ←
+    liftTermElabM do
+        let env ← getEnv
+        let some (.defnInfo stmt) := (env.setExporting false).find? (info.name ++ `DenoteEq)
+          | throwError "`{info.name ++ `DenoteEq}` is not defined"
+        addProof (info.name ++ `denote_eq) (mkConst (info.name ++ `DenoteEq))
+            (← Translate.denoteProof b stmt.value) env
+  if let some msg := msg? then
+    logError msg
 
 /-- Elaborate `t` as a number known before the program runs, or refuse it; `what` names the number
 in the refusal. -/
 def elabStaticNat (t : Term) (what : String) (own : List FnDecl := []) : CommandElabM Nat :=
-  liftTermElabM <| withSealedBodies do
-    let e ← elabTermEnsuringType t (some (mkConst ``Nat))
-    synthesizeSyntheticMVarsNoPostponing
-    let e ← withRef t <| reduceStatic e own
-    let some n := e.nat? <|> e.rawNatLit? | throwErrorAt t "{what} is a number known before the program runs"
-    pure n
+  liftTermElabM <|
+    withSealedBodies do
+      let e ← elabTermEnsuringType t (some (mkConst ``Nat))
+      synthesizeSyntheticMVarsNoPostponing
+      let e ← withRef t <| reduceStatic e own
+      let some n :=
+        e.nat? <|> e.rawNatLit? | throwErrorAt t "{what} is a number known before the program runs"
+      pure n
 
 /-- Infer the bound on the instructions of one call of a function from its Core term, with the
 callees' declared bounds for their calls, a C function's being what its `cost` clause declares,
@@ -1066,12 +1262,15 @@ public by name only. -/
 def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn := do
   let env ← getEnv
   let calleeCost (sym : String) : Nat :=
-    ((findSym? env sym).map (·.costBound) <|> (findCSym? env sym).bind (·.declaredCost?) <|>
-      instanceCost? env info.instances sym).getD 0
+    ((findSym? env sym).map (·.costBound) <|>
+          (findCSym? env sym).bind (·.declaredCost?) <|> instanceCost? env info.instances sym).getD
+      0
   let bound := Core.Fn.costBound Millipede.declaredCostModel Core.Width.w64 info.body
   let inferred := bound.eval calleeCost
-  let declared ← match written? with
-    | none => pure (roundCost inferred)
+  let declared ←
+    match written? with
+    | none =>
+      pure (roundCost inferred)
     | some t =>
       let n ← elabStaticNat t "a cost bound" [info.toFnDecl]
       unless inferred ≤ n do
@@ -1081,10 +1280,12 @@ def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn
   liftTermElabM (addMpDef costName (mkConst ``Nat) (mkNatLit declared) (expose := true))
   -- each callee's cost is the number its declaration record publishes
   let costLe := info.name ++ `CostLe
-  let stmt ← liftTermElabM do
-    let stmt ← costStatement info (bound.terms.toArray.map fun (sym, _) => (sym, calleeCost sym))
-    addStatement costLe (mkSort .zero) stmt (expose := false)
-    return stmt
+  let stmt ←
+    liftTermElabM do
+        let stmt ←
+          costStatement info (bound.terms.toArray.map fun (sym, _) => (sym, calleeCost sym))
+        addStatement costLe (mkSort .zero) stmt (expose := false)
+        return stmt
   -- the kernel decides the statement, which holds because the inferred bound is at most the
   -- declared one
   let _ ← proveByTerm (info.name ++ `cost_le) (mkConst costLe) (mkDecideProof stmt)
