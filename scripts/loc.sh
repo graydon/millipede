@@ -18,6 +18,10 @@ THM_RE = re.compile(
     r"^(?:(?:public|private|protected|noncomputable|unsafe|partial|meta|@\[[^\]]*\])\s+)*(?:theorem|lemma)\b"
 )
 PRIV_RE = re.compile(r"\bprivate\b")
+PUB_RE = re.compile(r"\bpublic\b")
+PUB_SEC_RE = re.compile(r"^(?:@\[[^\]]*\]\s+)*public\s+(?:meta\s+)?section\b")
+PLAIN_SCOPE_RE = re.compile(r"^(?:(?:meta\s+)?section|namespace)\b")
+END_SCOPE_RE = re.compile(r"^end\b")
 DECL_START_RE = re.compile(
     r"^(?:(?:public|private|protected|noncomputable|unsafe|partial|meta|@\[[^\]]*\])\s+)*"
     r"(?:theorem|lemma|def|abbrev|structure|inductive|class|instance|axiom|opaque|example|"
@@ -125,6 +129,8 @@ def count_file(path: Path) -> tuple[int, int, int, int, int]:
     thm_indent = 0
     depth = 0
     pending_attr = False
+    is_module = False
+    scope_stack: list[bool] = []
 
     for raw in lines:
         stripped = raw.strip()
@@ -152,7 +158,10 @@ def count_file(path: Path) -> tuple[int, int, int, int, int]:
         is_attr_only = stripped.startswith("@[") and stripped.endswith("]")
         is_thm = bool(THM_RE.match(stripped))
         if is_thm:
-            if PRIV_RE.search(stripped.split("theorem")[0].split("lemma")[0]):
+            prefix = stripped.split("theorem")[0].split("lemma")[0]
+            if PRIV_RE.search(prefix):
+                priv += 1
+            elif is_module and not any(scope_stack) and not PUB_RE.search(prefix):
                 priv += 1
             else:
                 non_priv += 1
@@ -162,6 +171,14 @@ def count_file(path: Path) -> tuple[int, int, int, int, int]:
             state = "proof" if split else "thm_stmt"
             pending_attr = False
         else:
+            if stripped == "module":
+                is_module = True
+            elif PUB_SEC_RE.match(stripped):
+                scope_stack.append(True)
+            elif PLAIN_SCOPE_RE.match(stripped):
+                scope_stack.append(False)
+            elif END_SCOPE_RE.match(stripped) and scope_stack:
+                scope_stack.pop()
             defs_code += 1
             pending_attr = is_attr_only
 
