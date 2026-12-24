@@ -66,6 +66,21 @@ public abbrev sshMaxPacket : Nat :=
 public abbrev sftpVersion : Nat :=
   3
 
+public abbrev sftpHdrLen : Nat :=
+  9
+
+public abbrev sftpStatusLen : Nat :=
+  13
+
+public abbrev sftpHandleFrameLen : Nat :=
+  17
+
+public abbrev sftpOpenPktLen : Nat :=
+  22
+
+public abbrev sftpStatusCodeOk : UInt64 :=
+  0
+
 public abbrev fxpInit : UInt8 :=
   1
 

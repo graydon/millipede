@@ -51,6 +51,55 @@ public inductive SessionPhase where
   | rejected
   deriving @[expose]DecidableEq, Repr, Data
 
+/-- Valid state transitions of `SessionPhase`. Allows single-step protocol moves, batched
+handshake/channel stage moves used by the reactor, re-authentication, and initialization reset,
+while forbidding skipping handshake or authentication stages. -/
+public inductive SessionPhase.Step : SessionPhase → SessionPhase → Prop where
+  /-- initialize or reset to `.init` -/
+  | reset (s : SessionPhase) : Step s .init
+  /-- protocol error or rejection from any phase -/
+  | fail (s : SessionPhase) : Step s .rejected
+  /-- exchange SSH-2.0 version banners -/
+  | banner : Step .init .bannerExchanged
+  /-- exchange `KEXINIT` -/
+  | kexInit : Step .bannerExchanged .kexInit
+  /-- complete key exchange -/
+  | kexDone : Step .kexInit .kexDone
+  /-- activate new keys -/
+  | newKeys : Step .kexDone .newKeys
+  /-- enter user authentication after `NEWKEYS` + service request -/
+  | userAuth : Step .newKeys .userAuth
+  /-- batched KEX + `NEWKEYS` + service request stage transition -/
+  | kexStage : Step .bannerExchanged .userAuth
+  /-- retry user authentication -/
+  | authRetry : Step .userAuth .userAuth
+  /-- user authentication rejected -/
+  | authReject : Step .userAuth .rejected
+  /-- user authentication succeeded -/
+  | authSuccess : Step .userAuth .authenticated
+  /-- open session channel -/
+  | channelOpen : Step .authenticated .channelOpen
+  /-- `"sftp"` subsystem ready -/
+  | sftpReady : Step .channelOpen .sftpReady
+  /-- batched channel open + `"sftp"` subsystem stage transition -/
+  | channelStage : Step .authenticated .sftpReady
+  /-- SFTP `INIT` / `VERSION` completed -/
+  | sftpOpen : Step .sftpReady .sftpOpen
+  /-- SFTP handle opened -/
+  | sftpHandleOpen : Step .sftpOpen .sftpHandleOpen
+  /-- SFTP handle closed -/
+  | sftpHandleClose : Step .sftpHandleOpen .sftpOpen
+  /-- channel closed from SFTP open -/
+  | closeFromOpen : Step .sftpOpen .closed
+  /-- channel closed from SFTP handle open -/
+  | closeFromHandle : Step .sftpHandleOpen .closed
+  /-- stay closed -/
+  | stayClosed : Step .closed .closed
+  /-- stay rejected -/
+  | stayRejected : Step .rejected .rejected
+
+mp guard SessionPhase step SessionPhase.Step
+
 /-- An event driving the SSH + SFTP session state machine. Proof-only data. -/
 public inductive SessionMsg where
   | banner
@@ -60,8 +109,7 @@ public inductive SessionMsg where
   deriving @[expose]DecidableEq, Repr
 
 /-- Monotone stage rank of `SessionPhase` up to `sftpOpen`, with `closed` and `rejected` terminal. -/
-@[expose]
-public def SessionPhase.rank : SessionPhase → Nat
+public abbrev SessionPhase.rank : SessionPhase → Nat
   | .init => 0
   | .bannerExchanged => 1
   | .kexInit => 2
@@ -106,19 +154,25 @@ public def SessionMsg.toTransport? : SessionMsg → Option TransportEvent
 public def sessionStep (phase : SessionPhase) (msg : SessionMsg) : Option SessionPhase :=
   match phase, msg with
   | .init, .banner => some .bannerExchanged
-  | .bannerExchanged, .packet m => if m.toNat = 20 then some .kexInit else none
-  | .kexInit, .packet m => if 30 ≤ m.toNat ∧ m.toNat ≤ 49 then some .kexDone else none
-  | .kexDone, .packet m => if m.toNat = 21 then some .newKeys else none
-  | .newKeys, .packet m => if m.toNat = 5 || m.toNat = 6 then some .userAuth else none
+  | .bannerExchanged, .packet m => if m = KexAuth.msgKexInit then some .kexInit else none
+  | .kexInit, .packet m =>
+    if msgKexMin.toNat ≤ m.toNat ∧ m.toNat ≤ msgKexMax.toNat then some .kexDone else none
+  | .kexDone, .packet m => if m = msgNewKeys then some .newKeys else none
+  | .newKeys, .packet m =>
+    if m = msgServiceRequest || m = msgServiceAccept then some .userAuth else none
   | .userAuth, .packet m =>
-    if m.toNat = 50 then some .userAuth
-    else if m.toNat = 51 then some .rejected else if m.toNat = 52 then some .authenticated else none
-  | .authenticated, .packet m => if m.toNat = 90 || m.toNat = 91 then some .channelOpen else none
-  | .channelOpen, .packet m => if m.toNat = 98 || m.toNat = 99 then some .sftpReady else none
-  | .sftpReady, .sftp f => if f.toNat = 1 || f.toNat = 2 then some .sftpOpen else none
-  | .sftpOpen, .sftp f => if f.toNat = 3 || f.toNat = 102 then some .sftpHandleOpen else none
-  | .sftpHandleOpen, .sftp f => if f.toNat = 4 || f.toNat = 101 then some .sftpOpen else none
-  | .sftpOpen, .packet m => if m.toNat = 97 then some .closed else none
+    if m = msgUserAuthReq then some .userAuth
+    else if m = msgUserAuthFailure then some .rejected
+    else if m = KexAuth.msgUserAuthSuccess then some .authenticated
+    else none
+  | .authenticated, .packet m =>
+    if m = sshMsgChannelOpen || m = sshMsgChannelOpenConfirm then some .channelOpen else none
+  | .channelOpen, .packet m =>
+    if m = Sftp.sshMsgChannelRequest || m = sshMsgChannelSuccess then some .sftpReady else none
+  | .sftpReady, .sftp f => if f = fxpInit || f = fxpVersion then some .sftpOpen else none
+  | .sftpOpen, .sftp f => if f = fxpOpen || f = fxpHandle then some .sftpHandleOpen else none
+  | .sftpHandleOpen, .sftp f => if f = fxpClose || f = fxpStatus then some .sftpOpen else none
+  | .sftpOpen, .packet m => if m = sshMsgChannelClose then some .closed else none
   | .closed, .close => some .closed
   | .rejected, .close => some .rejected
   | _, _ => none
@@ -127,6 +181,17 @@ public def sessionStep (phase : SessionPhase) (msg : SessionMsg) : Option Sessio
 @[expose]
 public def sessionMonitor : Trace.Monitor SessionPhase SessionMsg :=
   ⟨.init, sessionStep⟩
+
+/-- Every accepted transition of `sessionStep` is a valid `SessionPhase.Step`. -/
+public theorem sessionStep_implies_Step {phase next : SessionPhase} {msg : SessionMsg}
+    (h : sessionStep phase msg = some next) : SessionPhase.Step phase next := by
+  cases phase <;> cases msg <;> simp only [sessionStep] at h <;>
+    repeat
+      (first
+        | contradiction
+        | (cases h; constructor)
+        | split at h)
+  all_goals (cases h; constructor)
 
 /-- Every accepted transition of `sessionStep` preserves or advances `SessionPhase.rank`. -/
 public theorem sessionStep_mono {phase next : SessionPhase} {msg : SessionMsg}
@@ -152,7 +217,13 @@ public theorem sessionStep_refines_transport {phase next : SessionPhase} {msg : 
         |
           (cases h;
            simp_all [SessionMsg.toTransport?, SessionPhase.toTransport, transportStepSpec,
-             isKexMethodMsg, isConnectionMsg, isUserauthMsg, isGenericTransport];
+             isKexMethodMsg, isConnectionMsg, isUserauthMsg, isGenericTransport,
+             ← UInt8.toNat_inj, UInt8.toNat_ofNat,
+             KexAuth.msgKexInit, msgKexMin, msgKexMax, msgNewKeys, msgServiceRequest,
+             msgServiceAccept, msgUserAuthReq, msgUserAuthFailure, KexAuth.msgUserAuthSuccess,
+             sshMsgChannelOpen, sshMsgChannelOpenConfirm, Sftp.sshMsgChannelRequest,
+             sshMsgChannelSuccess, sshMsgChannelClose, fxpInit, fxpVersion, fxpOpen, fxpHandle,
+             fxpClose, fxpStatus];
            try omega)
         | split at h)
 
@@ -220,8 +291,10 @@ public theorem sessionStep_rejects_channel_before_auth {phase : SessionPhase} {m
         | rfl
         | (rw [ite_eq_right (by omega)]))
   all_goals
-    simp only [Bool.or_eq_true, decide_eq_true_eq]
-    rw [ite_eq_right (by omega)]
+    simp only [Bool.or_eq_true, decide_eq_true_eq, ← UInt8.toNat_inj, UInt8.toNat_ofNat,
+      KexAuth.msgKexInit, msgKexMin, msgKexMax, msgNewKeys, msgServiceRequest, msgServiceAccept,
+      msgUserAuthReq, msgUserAuthFailure, KexAuth.msgUserAuthSuccess]
+    repeat (rw [ite_eq_right (by omega)])
 
 /-! ## Two-party global protocol and coupling -/
 
@@ -294,6 +367,10 @@ public theorem sshGlobal_oneSpeaker_kex_sftp {phase next1 next2 : SessionPhase}
 public abbrev sessionWireMax : usize :=
   1024
 
+/-- Maximum `packet_length` wire body size (`sessionWireMax - 4`). -/
+public abbrev sessionWireBodyMax : UInt64 :=
+  1020
+
 /-- Maximum binary packet payload size used by the session executables. -/
 public abbrev sessionPayloadMax : usize :=
   960
@@ -302,22 +379,92 @@ public abbrev sessionPayloadMax : usize :=
 public abbrev sessionBannerMax : usize :=
   256
 
+/-- Minimum `SSH_MSG_KEXINIT` payload length (1 message byte + 16 cookie bytes). -/
+public abbrev sessionKexInitMin : usize :=
+  17
+
+/-- Buffered `Io.Input` buffer size. -/
+public abbrev sessionIoBufMax : usize :=
+  4096
+
+/-- Initial SSH channel window size. -/
+public abbrev sessionChannelInitWin : UInt32 :=
+  65536
+
+/-- Maximum SSH channel packet size. -/
+public abbrev sessionChannelMaxPkt : UInt32 :=
+  32768
+
+/-- Wire length of `SSH_MSG_CHANNEL_OPEN_CONFIRMATION`. -/
+public abbrev sessionChannelOpenConfLen : usize :=
+  17
+
+/-- Buffer size for encoding `SSH_MSG_CHANNEL_OPEN`. -/
+public abbrev sessionChannelOpenLen : usize :=
+  24
+
+/-- Buffer size for encoding `SSH_MSG_CHANNEL_REQUEST`. -/
+public abbrev sessionChannelReqMax : usize :=
+  512
+
+/-- Wire length of `SSH_MSG_CHANNEL_CLOSE` and `SSH_MSG_CHANNEL_SUCCESS`. -/
+public abbrev sessionChannelCtrlLen : usize :=
+  5
+
+/-- Maximum SFTP payload length wrapped in `buildChannelDataPayload`. -/
+public abbrev sessionSftpDataMax : usize :=
+  200
+
+/-- Fixed 4-byte cookie word used in Stage 1 `SSH_MSG_KEXINIT`. -/
+public abbrev sessionKexCookieWord : UInt64 :=
+  0x11111111
+
+/-- Maximum authentication attempts before `UserAuthState` transitions to `.failed`. -/
+public abbrev sessionAuthMaxAttempts : UInt64 :=
+  3
+
+/-- Base64-encoded length of a 32-byte Ed25519 public key (`"QkJC...="`). -/
+public abbrev sessionAuthKeyB64Len : usize :=
+  44
+
 /-- Fixed 32-byte authorized Ed25519 public key (all `0x42` bytes in hex/raw) encoded in Base64:
 `"QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI="` (44 bytes). -/
 public abbrev authKeyByte : UInt8 :=
   0x42
 
+/-- Server SSH-2.0 software banner body (`"millipedesshd1.0"`). -/
+@[expose]
+public def serverBannerBytes : List UInt8 :=
+  [109, 105, 108, 108, 105, 112, 101, 100, 101, 115, 115, 104, 100, 49, 46, 48]
+
+/-- Client SSH-2.0 software banner body (`"millipedesshc1.0"`). -/
+@[expose]
+public def clientBannerBytes : List UInt8 :=
+  [109, 105, 108, 108, 105, 112, 101, 100, 101, 115, 115, 104, 99, 49, 46, 48]
+
+/-- Well-formedness witness for `serverBannerBytes`. -/
+public theorem serverBanner_wf :
+    ∃ b : BannerSpec, b.Wf ∧ serverBannerBytes = bannerBodyBytes b := by
+  refine ⟨⟨serverBannerBytes, none⟩, ?_, rfl⟩
+  simp [serverBannerBytes, BannerSpec.Wf, bannerBodyBytes, isSoftwareByte, bannerBodyMax]
+
+/-- Well-formedness witness for `clientBannerBytes`. -/
+public theorem clientBanner_wf :
+    ∃ b : BannerSpec, b.Wf ∧ clientBannerBytes = bannerBodyBytes b := by
+  refine ⟨⟨clientBannerBytes, none⟩, ?_, rfl⟩
+  simp [clientBannerBytes, BannerSpec.Wf, bannerBodyBytes, isSoftwareByte, bannerBodyMax]
+
 /- Read a `\n`-terminated SSH-2.0 banner line into `out` via buffered `Io.getByte`. -/
-public mp def readBannerLine (inp : &mut Input) (ibuf : &mut Arr UInt8 4096)
-  (out : &mut Arr UInt8 256) ensures result ≤ 256 ∧ Trace.Always (Trace.Calls (.syscall 0)) events :
-  usize := do
+public mp def readBannerLine (inp : &mut Input) (ibuf : &mut Arr UInt8 sessionIoBufMax)
+  (out : &mut Arr UInt8 sessionBannerMax) ensures
+  result ≤ sessionBannerMax ∧ Trace.Always (Trace.Calls (.syscall 0)) events : usize := do
   let mut pos : usize := 0
   let mut done := false
   for _ in 0...<255
       invariant _ _ => pos' ≤ 255 ∧ Trace.Always (Trace.Calls (.syscall 0)) events do
     if !done && pos < 255 then
       let b := getByte (&mut inp) (&mut ibuf)
-      if b ≥ 256 then
+      if b ≥ sessionBannerMax.toUInt64 then
         pos := 0
         done := true
       else
@@ -328,15 +475,16 @@ public mp def readBannerLine (inp : &mut Input) (ibuf : &mut Arr UInt8 4096)
   return pos
 
 /- Read exactly `n` bytes into `out[off...<off + n]` via buffered `Io.getByte`. -/
-public mp def readExact (inp : &mut Input) (ibuf : &mut Arr UInt8 4096) (out : &mut Arr UInt8 1024)
-  (off n : usize) requires off ≤ 1024 ∧ n ≤ 1024 - off ensures
+public mp def readExact (inp : &mut Input) (ibuf : &mut Arr UInt8 sessionIoBufMax)
+  (out : &mut Arr UInt8 sessionWireMax) (off n : usize) requires
+  off ≤ sessionWireMax ∧ n ≤ sessionWireMax - off ensures
   Trace.Always (Trace.Calls (.syscall 0)) events : Result Unit Unit := do
   let mut failed := false
-  for i in 0...<1024
+  for i in 0...<sessionWireMax
       invariant _ _ => Trace.Always (Trace.Calls (.syscall 0)) events do
-    if !failed && i < n && i < 1024 - off then
+    if !failed && i < n && i < sessionWireMax - off then
       let b := getByte (&mut inp) (&mut ibuf)
-      if b ≥ 256 then
+      if b ≥ sessionBannerMax.toUInt64 then
         failed := true
       else
         out[off + i] := b.toUInt8
@@ -346,15 +494,17 @@ public mp def readExact (inp : &mut Input) (ibuf : &mut Arr UInt8 4096) (out : &
 
 /- Frame `payload` into an RFC 4253 binary packet using `Transport.minPadForLen` and
 `Transport.encodePacket`, then write it to `fd` via `Io.writeAll`. -/
-public mp def sendPacket (fd : UInt64) (payload : &[UInt8]) (wireBuf : &mut Arr UInt8 1024) requires
+public mp def sendPacket (fd : UInt64) (payload : &[UInt8])
+  (wireBuf : &mut Arr UInt8 sessionWireMax) requires
   1 ≤ payload.len ∧ payload.len ≤ sessionPayloadMax ensures
   Trace.Always (Trace.Calls (.syscall 1)) events : Result Unit Unit := do
   let padLen := minPadForLen payload.len
   if padLen > 16 then
     return err ()
   let mut padBuf : Arr UInt8 16 := .replicate _ 0
-  let wireLen := try? encodePacket payload (&padBuf[0...<padLen]) (&mut wireBuf[0...<1024])
-  if wireLen > 1024 then
+  let wireLen := try? encodePacket payload (&padBuf[0...<padLen])
+    (&mut wireBuf[0...<sessionWireMax])
+  if wireLen > sessionWireMax then
     return err ()
   let okWrite := writeAll fd (&wireBuf[0...<wireLen])
   if !okWrite then
@@ -363,31 +513,33 @@ public mp def sendPacket (fd : UInt64) (payload : &[UInt8]) (wireBuf : &mut Arr 
 
 /- Read an RFC 4253 binary packet from `inp` and decode its payload into `payloadOut` via
 `Transport.decodePacket`. -/
-public mp def recvPacket (inp : &mut Input) (ibuf : &mut Arr UInt8 4096)
-  (wire : &mut Arr UInt8 1024) (payloadOut : &mut Arr UInt8 960) ensures
-  (∀ n, result = ok n → n ≤ 960) ∧ Trace.Always (Trace.Calls (.syscall 0)) events :
+public mp def recvPacket (inp : &mut Input) (ibuf : &mut Arr UInt8 sessionIoBufMax)
+  (wire : &mut Arr UInt8 sessionWireMax) (payloadOut : &mut Arr UInt8 sessionPayloadMax) ensures
+  (∀ n, result = ok n → n ≤ sessionPayloadMax) ∧
+    Trace.Always (Trace.Calls (.syscall 0)) events :
   Result Unit usize := do
   try? readExact (&mut inp) (&mut ibuf) (&mut wire) 0 4
   let hdrSlice := &wire[0...<4]
   let mut hr := hdrSlice.reader
   let pktLen64 := try? Codec.readBE4 (&mut hr)
-  if pktLen64 < 12 || pktLen64 > 1020 then
+  if pktLen64 < minPacketBodyLen.toUInt64 || pktLen64 > sessionWireBodyMax then
     return err ()
   let pktLen := pktLen64.toUsize
-  if (pktLen + 4) % 8 != 0 then
+  if (pktLen + 4) % packetBlockSize != 0 then
     return err ()
   try? readExact (&mut inp) (&mut ibuf) (&mut wire) 4 pktLen
-  return decodePacket (&wire[0...<4 + pktLen]) (&mut payloadOut[0...<960])
+  return decodePacket (&wire[0...<4 + pktLen]) (&mut payloadOut[0...<sessionPayloadMax])
 
 /- Build a valid `SSH_MSG_KEXINIT` payload advertising `mlkem768x25519-sha256`, `ssh-ed25519`,
 and `chacha20-poly1305@openssh.com` into `out`, returning the written length. -/
-public mp def buildKexInitPayload (out : &mut Arr UInt8 256) ensures result ≤ 256 : usize := do
+public mp def buildKexInitPayload (out : &mut Arr UInt8 sessionBannerMax) ensures
+  result ≤ sessionBannerMax : usize := do
   let mut w := out.writer
   Codec.writeU8 (&mut w) KexAuth.msgKexInit
-  Codec.writeBE4 (&mut w) 0x11111111
-  Codec.writeBE4 (&mut w) 0x11111111
-  Codec.writeBE4 (&mut w) 0x11111111
-  Codec.writeBE4 (&mut w) 0x11111111
+  Codec.writeBE4 (&mut w) sessionKexCookieWord
+  Codec.writeBE4 (&mut w) sessionKexCookieWord
+  Codec.writeBE4 (&mut w) sessionKexCookieWord
+  Codec.writeBE4 (&mut w) sessionKexCookieWord
   Codec.writeLengthPrefixed (&mut w) (&"mlkem768x25519-sha256")
   Codec.writeLengthPrefixed (&mut w) (&"ssh-ed25519")
   Codec.writeLengthPrefixed (&mut w) (&"chacha20-poly1305@openssh.com")
@@ -404,8 +556,9 @@ public mp def buildKexInitPayload (out : &mut Arr UInt8 256) ensures result ≤ 
 
 /- Build an `SSH_MSG_USERAUTH_REQUEST` payload for `"publickey"` using `Keys.encodeEd25519PubBlobExec`
 into `out`, returning the written length. -/
-public mp def buildPubkeyAuthPayload (pk : &[UInt8]) (out : &mut Arr UInt8 256) requires
-  pk.len = ed25519PubKeyLen ensures result ≤ 256 : usize := do
+public mp def buildPubkeyAuthPayload (pk : &[UInt8])
+  (out : &mut Arr UInt8 sessionBannerMax) requires
+  pk.len = ed25519PubKeyLen ensures result ≤ sessionBannerMax : usize := do
   let mut blob : Arr UInt8 64 := .replicate _ 0
   let mut bw := blob.writer
   encodeEd25519PubBlobExec (&mut bw) pk
@@ -423,25 +576,19 @@ public mp def buildPubkeyAuthPayload (pk : &[UInt8]) (out : &mut Arr UInt8 256) 
 /- Decode the authorized 32-byte Ed25519 key from Base64 using `Base64.decodeBase64` into the
 front of `pkOut`. -/
 public mp def decodeAuthorizedKey (b64 : &[UInt8]) (pkOut : &mut Arr UInt8 36) requires
-  b64.len = 44 ensures True : Result Unit Unit := do
+  b64.len = sessionAuthKeyB64Len ensures True : Result Unit Unit := do
   let mut r := b64.reader
   let mut w := pkOut.writer
   return decodeBase64 (&mut r) (&mut w)
 
-/- Compare two 32-byte public keys for equality. -/
-public mp def eqPubKey32 (a b : &[UInt8]) requires a.len = 32 ∧ b.len = 32 ensures True : Bool := do
-  let mut eq := true
-  for i in 0...<32 do
-    if a[i] != b[i] then
-      eq := false
-  return eq
-
 /- Verify an `SSH_MSG_USERAUTH_REQUEST` packet against `expectedPk` using
-`KexAuth.parseUserAuthReq`, `Keys.decodeEd25519PubBlobExec`, and `KexAuth.stepUserAuth`. -/
+`KexAuth.parseUserAuthReq`, `Keys.decodeEd25519PubBlobExec`, `KexAuth.ctEqBytes`, and
+`KexAuth.stepUserAuth`. -/
 public mp def verifyPubkeyAuth (pkt : &[UInt8]) (expectedPk : &[UInt8])
   (authSt : &mut UserAuthState) requires
-  expectedPk.len = 32 ∧ Spec.UserAuthWf authSt ∧ 0 < authSt.maxAttempts ensures
-  Spec.UserAuthWf authSt' ∧ authSt'.maxAttempts = authSt.maxAttempts : Bool := do
+  expectedPk.len = ed25519PubKeyLen ∧ Spec.UserAuthWf authSt ∧ 0 < authSt.maxAttempts ensures
+  Spec.UserAuthWf authSt' ∧ authSt'.maxAttempts = authSt.maxAttempts ∧
+    (result = true → authSt'.phase = .succeeded) : Bool := do
   match parseUserAuthReq pkt with
   | err _ =>
     let _ := stepUserAuth (&mut authSt) .publickey false false
@@ -452,13 +599,13 @@ public mp def verifyPubkeyAuth (pkt : &[UInt8]) (expectedPk : &[UInt8])
       return false
     let blobSlice := &pkt[view.blob.off...<view.blob.off + view.blob.len]
     let mut br := blobSlice.reader
-    let mut gotPk : Arr UInt8 32 := .replicate _ 0
-    match decodeEd25519PubBlobExec (&mut br) (&mut gotPk[0...<32]) with
+    let mut gotPk : Arr UInt8 ed25519PubKeyLen := .replicate _ 0
+    match decodeEd25519PubBlobExec (&mut br) (&mut gotPk[0...<ed25519PubKeyLen]) with
     | err _ =>
       let _ := stepUserAuth (&mut authSt) .publickey false false
       return false
     | ok _ =>
-      let matched := eqPubKey32 (&gotPk[0...<32]) expectedPk
+      let matched := ctEqBytes (&gotPk[0...<ed25519PubKeyLen]) expectedPk != 0
       let phase := stepUserAuth (&mut authSt) .publickey false matched
       match phase with
       | .succeeded =>
@@ -468,8 +615,9 @@ public mp def verifyPubkeyAuth (pkt : &[UInt8]) (expectedPk : &[UInt8])
 
 /- Build an `SSH_MSG_CHANNEL_DATA` (94) packet wrapping `sftpPkt` into `out`, returning the
 written length. -/
-public mp def buildChannelDataPayload (sftpPkt : &[UInt8]) (out : &mut Arr UInt8 256) requires
-  sftpPkt.len ≤ 200 ensures result ≤ 256 : usize := do
+public mp def buildChannelDataPayload (sftpPkt : &[UInt8])
+  (out : &mut Arr UInt8 sessionBannerMax) requires
+  sftpPkt.len ≤ sessionSftpDataMax ensures result ≤ sessionBannerMax : usize := do
   let mut w := out.writer
   Codec.writeU8 (&mut w) sshMsgChannelData
   Codec.writeBE4 (&mut w) 0
@@ -477,35 +625,37 @@ public mp def buildChannelDataPayload (sftpPkt : &[UInt8]) (out : &mut Arr UInt8
   return w.pos
 
 /- Unwrap an `SSH_MSG_CHANNEL_DATA` (94) packet into `sftpOut`, returning the SFTP packet length. -/
-public mp def parseChannelDataPayload (pkt : &[UInt8]) (sftpOut : &mut Arr UInt8 256) ensures
-  (∀ n, result = ok n → n ≤ 256) : Result Unit usize := do
+public mp def parseChannelDataPayload (pkt : &[UInt8])
+  (sftpOut : &mut Arr UInt8 sessionBannerMax) ensures
+  (∀ n, result = ok n → n ≤ sessionBannerMax) : Result Unit usize := do
   let mut r := pkt.reader
   let msg := try? Codec.readU8 (&mut r)
   if msg != sshMsgChannelData then
     return err ()
   let _ := try? Codec.readBE4 (&mut r)
-  return Codec.readLengthPrefixed (&mut r) 256 (&mut sftpOut[0...<256])
+  return Codec.readLengthPrefixed (&mut r) sessionBannerMax (&mut sftpOut[0...<sessionBannerMax])
 
 /-- Buffered I/O and packet framing buffers for an SSH session party. This is data. -/
 public structure IoStream where
   /-- buffered standard input reader state -/
   inp : Io.Input
   /-- 4096-byte buffer backing `inp` -/
-  ibuf : Arr UInt8 4096
+  ibuf : Arr UInt8 sessionIoBufMax
   /-- 1024-byte wire framing buffer -/
-  wire : Arr UInt8 1024
+  wire : Arr UInt8 sessionWireMax
   /-- 960-byte decoded payload buffer -/
-  pkt : Arr UInt8 960
+  pkt : Arr UInt8 sessionPayloadMax
   deriving Data
 
 /- Read an RFC 4253 binary packet from `io` and decode its payload into `io.pkt`. -/
 public mp def recvStreamPacket (io : &mut IoStream) ensures
-  (∀ n, result = ok n → n ≤ 960) ∧ Trace.Always (Trace.Calls (.syscall 0)) events :
+  (∀ n, result = ok n → n ≤ sessionPayloadMax) ∧
+    Trace.Always (Trace.Calls (.syscall 0)) events :
   Result Unit usize := recvPacket (&mut io.inp) (&mut io.ibuf) (&mut io.wire) (&mut io.pkt)
 
 /- Read an `\n`-terminated SSH-2.0 banner line from `io` into `out`. -/
-public mp def readStreamBanner (io : &mut IoStream) (out : &mut Arr UInt8 256) ensures
-  result ≤ 256 ∧ Trace.Always (Trace.Calls (.syscall 0)) events : usize :=
+public mp def readStreamBanner (io : &mut IoStream) (out : &mut Arr UInt8 sessionBannerMax) ensures
+  result ≤ sessionBannerMax ∧ Trace.Always (Trace.Calls (.syscall 0)) events : usize :=
   readBannerLine (&mut io.inp) (&mut io.ibuf) (&mut out)
 
 /- Frame `payload` and write it to `fd` using `io.wire`. -/
@@ -513,6 +663,101 @@ public mp def sendStreamPacket (fd : UInt64) (payload : &[UInt8]) (io : &mut IoS
   1 ≤ payload.len ∧ payload.len ≤ sessionPayloadMax ensures
   Trace.Always (Trace.Calls (.syscall 1)) events : Result Unit Unit :=
   sendPacket fd payload (&mut io.wire)
+
+/- Format the server or client SSH-2.0 banner into `bufB`. -/
+set_option mp.autoProve false in
+public mp def sessionFormatBanner (isServer : Bool)
+  (bufB : &mut Arr UInt8 sessionBannerMax) ensures
+  (∀ n, result = ok n → n ≤ sessionBannerMax) : Result Unit usize := do
+  if isServer then
+    return formatBanner (&"millipedesshd1.0") (&mut bufB[0...<sessionBannerMax])
+  else
+    return formatBanner (&"millipedesshc1.0") (&mut bufB[0...<sessionBannerMax])
+
+mp prove sessionFormatBanner by
+  mp_vcgen
+  all_goals
+    simp_all [sessionFormatBanner.Pre, sessionFormatBanner.Post, formatBanner.Pre,
+      formatBanner.Post, Slice.len, sizeMax]
+  all_goals try omega
+  · exact serverBanner_wf
+  · intro n hn
+    have := (h_formatBanner.1.1 n hn).1
+    omega
+  · exact clientBanner_wf
+  · intro n hn
+    have := (h_formatBanner.1.1 n hn).1
+    omega
+
+/- Format and write the server or client SSH-2.0 banner to `fd`. -/
+public mp def sessionSendBanner (fd : UInt64) (isServer : Bool)
+  (bufB : &mut Arr UInt8 sessionBannerMax) ensures True : Result Unit Unit := do
+  let n := try? sessionFormatBanner isServer (&mut bufB)
+  if n > sessionBannerMax then
+    return err ()
+  if !writeAll fd (&bufB[0...<n]) then
+    return err ()
+  return ok ()
+
+/- Read and parse the peer's SSH-2.0 banner from `io` into `bufA`. -/
+public mp def sessionReadBanner (io : &mut IoStream) (bufA : &mut Arr UInt8 sessionBannerMax)
+  ensures True : Result Unit Unit := do
+  let rlen := readStreamBanner (&mut io) (&mut bufA)
+  if rlen == 0 || rlen > sessionBannerMax then
+    return err ()
+  let mut span : BannerSpan := ⟨1, 1, false⟩
+  try? parseBanner (&bufA[0...<rlen]) (&mut span)
+  return ok ()
+
+private theorem _root_.Millipede.Examples.Ssh.KexAuth.negotiateKex.admits_mp (width : Core.Width)
+    (cPkt sPkt : Slice UInt8) (cv sv : KexInitView) (hpre : negotiateKex.Pre cPkt sPkt cv sv) :
+    Core.Sig.admitsArgs negotiateKex.sig width
+        [Data.toVal cPkt, Data.toVal sPkt, Data.toVal cv, Data.toVal sv] =
+      true := by
+  have hc := Slice.bounded cPkt
+  have hs := Slice.bounded sPkt
+  have hw := Effect.pow_bits_ge width
+  have hsm := sizeMax_eq
+  simp [negotiateKex.Pre, Spec.KexInitOk, Spec.OkSpan, Slice.len] at hpre
+  simp [negotiateKex.sig, Core.Sig.admitsArgs, Core.admitsArgList, Core.Ty.admitsPassed,
+    Core.Ty.admits, Core.TyList.admitsAll, Core.Scalar.size, Data.toVal_usize, Data.toVal_bool,
+    List.all_map, List.all_eq_true, Millipede.toNat_lt_u8, Bool.and_eq_true]
+  repeat' apply And.intro
+  all_goals
+    exact
+      decide_eq_true
+        (by
+          first
+          | omega
+          | (cases cv.firstFollows <;> decide)
+          | (cases sv.firstFollows <;> decide))
+
+/- Negotiate `KEXINIT` payloads `cPkt` and `sPkt`. -/
+set_option mp.autoProve false in
+public mp def sessionNegotiateKex (cPkt sPkt : &[UInt8]) requires
+  sessionKexInitMin ≤ cPkt.len ∧ cPkt.len ≤ sessionPayloadMax ∧
+    sessionKexInitMin ≤ sPkt.len ∧ sPkt.len ≤ sessionPayloadMax ensures
+  True : Result Unit Unit := do
+  let cv := try? parseKexInit cPkt
+  let sv := try? parseKexInit sPkt
+  let _ := try? negotiateKex cPkt sPkt (&cv) (&sv)
+  return ok ()
+
+mp prove sessionNegotiateKex by
+  all_goals try (intro cPkt sPkt; have := Slice.bounded cPkt; have := Slice.bounded sPkt)
+  mp_vcgen
+  all_goals try (have := Effect.pow_bits_ge ‹Core.Width›)
+  all_goals
+    simp_all [sessionNegotiateKex.Pre, sessionNegotiateKex.Post, parseKexInit.Pre,
+      parseKexInit.Post, negotiateKex.Pre, Spec.KexInitOk, Spec.OkSpan, Slice.len, sizeMax]
+  all_goals try omega
+
+/- Encode `SSH_MSG_CHANNEL_CLOSE` into `cl`. -/
+public mp def encodeChannelClose (cl : &mut Arr UInt8 sessionChannelCtrlLen) ensures True :
+  Unit := do
+  let mut clw := cl.writer
+  Codec.writeU8 (&mut clw) sshMsgChannelClose
+  Codec.writeBE4 (&mut clw) 0
 
 end Millipede.Examples.Ssh.Session
 
