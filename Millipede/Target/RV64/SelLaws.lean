@@ -718,11 +718,11 @@ public theorem trap_step :
     ⟨_, hstep, by simp [target, MachState.get], rfl, fun hexit => by
       simp at *; simp [hexit], fun hexit =>
       ⟨by
-        simp at hexit; simp [hexit, target], rfl, _,
+        simp at hexit; simp [hexit], rfl, _,
         .cons _ _ _ _ _ rfl rfl (by simp [target, kit, scratch0, MachState.get]) (.nil _), ?_,
-        fun (r : Reg) hsave hscratch => ?_, fun (r : Reg) hr => ?_, by simp [target], fun _ => rfl,
-        by simp [target], by
-        simp at hexit; simp [hexit, target]⟩⟩
+        fun (r : Reg) hsave hscratch => ?_, fun (r : Reg) hr => ?_, by simp, fun _ => rfl,
+        by simp, by
+        simp at hexit; simp [hexit]⟩⟩
   · rw [perform_results hperform]; simp [target, kit, scratch0, MachState.get, ImmOp.eval]
   · simp [target, kit, scratch0,
       show r ≠ .t5 from fun h => hscratch (h ▸ (by decide : Reg.t5 ∈ regConv.scratch)),

@@ -109,7 +109,7 @@ private theorem resolve_no_dup_global :
     ∀ {runs : List Linker.KindRun} {object : Nat} {exports : List Linker.Export}
       {objs : List Obj.Object} {res : Linker.Resolution},
       Linker.resolve runs object exports objs = .ok res →
-        ∀ {obj : Obj.Object} (hmem : obj ∈ objs) {sym : Obj.Symbol} (hsym : sym ∈ obj.symbols),
+        ∀ {obj : Obj.Object} (_hmem : obj ∈ objs) {sym : Obj.Symbol} (_hsym : sym ∈ obj.symbols),
           sym.global = true → sym.def?.isSome = true → ∀ ex ∈ exports, ex.name ≠ sym.name
   | _, _, _, [], _, _, _, hmem, _, _, _, _, _, _ => by cases hmem
   | runs, object, exports, o :: os, res, hok, obj, hmem, sym, hsym, hglob, hdef, ex, hex => by
@@ -185,12 +185,12 @@ private theorem patchedBytes_congr {p1 p2 : Placement} {asm : AsmOut}
     simp only [List.foldlM_cons, bind, Option.bind]
     rw [hrs r (.head _), hbase]
     cases hs2 : p2.symbolAddr r.symbol with
-    | none => simp [hs2]
+    | none => simp
     | some v =>
       cases hr2 :
         (Linker.relocField (Linker.FieldRequest.mk r.kind v (p2.codeBase + r.offset) r.addend)
             true).toOption with
-      | none => simp [Option.bind, hr2]
+      | none => simp [hr2]
       | some f =>
         simpa only [hbase, bind, Option.bind, hr2] using
           ih (Linker.patch b r.offset f) fun r' hr' => hrs r' (.tail _ hr')

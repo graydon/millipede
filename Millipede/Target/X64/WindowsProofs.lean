@@ -275,7 +275,7 @@ private theorem Trace.mk0 {ctx : RunCtx} {rsp0 : BitVec 64} (hrun0 : ctx.base.ex
     (hex : executable ctx.env ctx.placement.codeBase ctx.bytes.length = true)
     (hro : ∀ o < ctx.bytes.length, ctx.base.mem.writable (ctx.placement.codeBase + o) 1 = false)
     (hrip : ctx.base.rip = BitVec.ofNat 64 ctx.placement.codeBase)
-    (hrsp : ctx.base.regs .rsp = some rsp0) (hm : 128 ≤ rsp0.toNat) (hx : rsp0.toNat + 8 < 2 ^ 64) :
+    (hrsp : ctx.base.regs .rsp = some rsp0) (_hm : 128 ≤ rsp0.toNat) (_hx : rsp0.toNat + 8 < 2 ^ 64) :
     Trace ctx rsp0 0 0 ctx.base :=
   ⟨rfl, hrun0, ⟨hbs, hex, hro, ctx.noWrap⟩,
     (by

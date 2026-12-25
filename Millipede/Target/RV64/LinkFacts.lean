@@ -124,7 +124,7 @@ public theorem link_facts : link.Facts where
   fnAlign_pos := by decide
   cCall_appends _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).1
   cHidden_made env addr _ _ := fun ⟨_, found, ofSig⟩ => by
-    simp [link, found, CEntry.ofSig_hiddenResult ofSig]
+    simp [found, CEntry.ofSig_hiddenResult ofSig]
   cCall_keepsRegions _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).2
   fnAlign_dvd_page := by decide
   codeAlign_dvd := by decide

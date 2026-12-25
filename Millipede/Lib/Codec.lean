@@ -859,7 +859,7 @@ mp prove readBE2 by
         Parser.be2_eq_some]
       have hlt2 : 2 ≤ (Window.rest r_data ‹Window 0 r_data.toList.length›).length := by
         rw [Window.rest_length_of_slice]
-        try simp only [Window.len, Window.start_lo, Window.start_hi, decide_eq_true_eq] at *
+        try simp only [Window.start_lo] at *
         omega
       have htake := take_two_eq (Window.rest r_data ‹Window 0 r_data.toList.length›) hlt2
       have he0 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 0 (by omega)
@@ -925,7 +925,7 @@ mp prove readLE2 by
         Parser.le2_eq_some]
       have hlt2 : 2 ≤ (Window.rest r_data ‹Window 0 r_data.toList.length›).length := by
         rw [Window.rest_length_of_slice]
-        try simp only [Window.len, Window.start_lo, Window.start_hi, decide_eq_true_eq] at *
+        try simp only [Window.start_lo] at *
         omega
       have htake := take_two_eq (Window.rest r_data ‹Window 0 r_data.toList.length›) hlt2
       have he0 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 0 (by omega)
@@ -992,7 +992,7 @@ mp prove readBE4 by
         Parser.be4_eq_some]
       have hlt4 : 4 ≤ (Window.rest r_data ‹Window 0 r_data.toList.length›).length := by
         rw [Window.rest_length_of_slice]
-        try simp only [Window.len, Window.start_lo, Window.start_hi, decide_eq_true_eq] at *
+        try simp only [Window.start_lo] at *
         omega
       have htake := take_four_eq (Window.rest r_data ‹Window 0 r_data.toList.length›) hlt4
       have he0 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 0 (by omega)
@@ -1061,7 +1061,7 @@ mp prove readLE4 by
         Parser.le4_eq_some]
       have hlt4 : 4 ≤ (Window.rest r_data ‹Window 0 r_data.toList.length›).length := by
         rw [Window.rest_length_of_slice]
-        try simp only [Window.len, Window.start_lo, Window.start_hi, decide_eq_true_eq] at *
+        try simp only [Window.start_lo] at *
         omega
       have htake := take_four_eq (Window.rest r_data ‹Window 0 r_data.toList.length›) hlt4
       have he0 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 0 (by omega)
@@ -1132,7 +1132,7 @@ mp prove readBE8 by
         Parser.be8_eq_some]
       have hlt8 : 8 ≤ (Window.rest r_data ‹Window 0 r_data.toList.length›).length := by
         rw [Window.rest_length_of_slice]
-        try simp only [Window.len, Window.start_lo, Window.start_hi, decide_eq_true_eq] at *
+        try simp only [Window.start_lo] at *
         omega
       have htake := take_eight_eq (Window.rest r_data ‹Window 0 r_data.toList.length›) hlt8
       have he0 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 0 (by omega)
@@ -1207,7 +1207,7 @@ mp prove readLE8 by
         Parser.le8_eq_some]
       have hlt8 : 8 ≤ (Window.rest r_data ‹Window 0 r_data.toList.length›).length := by
         rw [Window.rest_length_of_slice]
-        try simp only [Window.len, Window.start_lo, Window.start_hi, decide_eq_true_eq] at *
+        try simp only [Window.start_lo] at *
         omega
       have htake := take_eight_eq (Window.rest r_data ‹Window 0 r_data.toList.length›) hlt8
       have he0 := reader_elem_eq r_data ‹Window 0 r_data.toList.length› 0 (by omega)
