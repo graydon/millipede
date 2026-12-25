@@ -6,10 +6,11 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `fb854b28` (`main`, `gate: green` 27/27), `compiler` is `122,549` LOC (`<= 150,000`, `lean-fmt`
-formatted), `stdlib` is `25,400` LOC, `examples` is `59,691` LOC, and `tests` is `15,782` LOC.
-Baseline `audit-surface.sh`: `3,977` non-private / `590` private compiler theorems (`14,742`
-non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-headline closure).
+At `91c42624` (`main`, `gate: green` 27/27), `compiler` is `123,542` LOC (`<= 150,000`, `lean-fmt`
+formatted), `stdlib` is `25,396` LOC, `examples` is `59,594` LOC, and `tests` is `15,806` LOC.
+Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theorems (down from
+`3,977` / `590` baseline; `11,824` non-private / `16,229` private in Lean env, down from `14,742` /
+`13,058`; `5,805` Millipede constants in 9-headline closure).
 `scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`572` functions).
 `P2.2` (`Gzip` speedup + RFC 1952 `gunzip` proof, `dc1b803e`) and all stages of
 `doc/plans/codec.md` (`Stage 1`–`Stage 4`, ending at `fa948592`) are landed on `main`.
@@ -65,9 +66,10 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
     `Tests/LibCodec.lean`, `Examples/Ssh/Channel.lean`).
   - **Wave 2B (`50b7eca1`):** Applied `~/.local/bin/lean-fmt` (`line-width = 100`) across 351
     compiler files (`compiler 122,738` LOC) and removed the 6 stale pre-batch formatting branches.
-  - **Wave 2C (`dfa29fde`, `e47b79be`, `c2421bc7`):** Tightened `Link` (27 files),
-    `Object` (27 files), `Backend` (56 files), `Core` (22 files), `Translate` (3 files), and
-    `Target` (84 files) off blanket `@[expose] public section`.
+  - **Wave 2C (`dfa29fde`, `e47b79be`, `c2421bc7`, `91c42624`):** Tightened `Link` (27 files),
+    `Object` (27 files), `Backend` (56 files), `Core` (22 files), `Translate` (3 files),
+    `Target` (84 files), and `Compile` (81 files) off blanket `@[expose] public section`
+    (`2,337` non-private / `2,294` private theorems, down from `3,977` / `590`).
   - **Wave 2D — Sugar Migration 1 (`fb854b28`):** Migrated `Examples/Ssh/*` (`Channel`, `Keys`,
     `Sftp`, `Transport`, `KexAuth`, `Session`, `SshServer`, `SshClient`) to `Monad Parser` `do`
     notation and Swift-like `try`.
@@ -82,10 +84,12 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
     `Session` helpers, `Channel.encodeChannelRequestExec` wiring, `mp guard SessionPhase`, and
     coupled `ServerRoot.Inv`/`ClientRoot.Inv` invariants in `Examples/Ssh/`.
 - **Active workstreams:**
-  - **Wave 2C (`Compile`):** 81 files (`taskset -c 24-29`) — running
   - **SSH Stage 2 (`doc/plans/ssh.md`):** end-to-end verified cryptography (`getrandom`,
     `mlkem768x25519-sha256` / `curve25519-sha256` KEX, `NEWKEYS`, AEAD packet framing, Ed25519
     host/user auth under `Secret UInt8` + `mp.constantTime`) (`taskset -c 0-5`) — running
+  - **32-bit Stage 3 (`doc/plans/32bit.md`):** generalize `Millipede/Compile/Lower.lean` and
+    `LowerScalar.lean` (plus `Core/{Value,Interval}.lean` if needed) to `Core.Width.w32`
+    (`taskset -c 6-11`) — running
 - **Modularity audit:**
   - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `3bd4b608` (2026-12-25T01:40Z,
     covering `fdd3b9ce..3bd4b608`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
@@ -96,12 +100,10 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
     `scripts/githooks` and no guard files changed since `fdd3b9ce` or differ from `HEAD`.
 - **Queued after active workstreams:**
-  1. **Wave 2C follow-up:** Run final `scripts/audit-surface.sh` on `main` after `Compile` lands and
-     record before/after numbers here.
-  2. **32-bit Stage 3 (`doc/plans/32bit.md`):** Generalize `Millipede/Compile/Lower.lean` and
-     `LowerScalar.lean` to `Core.Width.w32` (after `Compile` Wave 2C lands).
-  3. **SSH Stage 3 (`doc/plans/ssh.md`):** Real TCP (`listen`/`accept4`/`setsockopt`), config &
+  1. **SSH Stage 3 (`doc/plans/ssh.md`):** Real TCP (`listen`/`accept4`/`setsockopt`), config &
      OpenSSH key-file loading, jailed filesystem SFTP, and OpenSSH interop.
+  2. **32-bit Stage 4 (`doc/plans/32bit.md`):** Add `Millipede/Target/RV32` with RV32IM machine
+     model, assembler, round-trip proofs, selector, and `SelProof`.
 - **Deferred owner decision:**
   - SIMD (`doc/plans/simd.md`) remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
 
