@@ -93,3 +93,8 @@ uint64_t mp_writebyte(uint64_t fd, uint64_t b) {
 uint64_t mp_putbyte(uint8_t b) {
   return (uint64_t)syscall3(1, 1, (long)&b, 1);
 }
+
+/* `getrandom(buf, len, flags)`: the number of random bytes written, or a negated error number. */
+uint64_t mp_getrandom(unsigned char *buf, uint64_t len, uint64_t flags) {
+  return (uint64_t)syscall3(318, (long)buf, (long)len, (long)flags);
+}
