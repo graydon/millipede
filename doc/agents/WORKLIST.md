@@ -92,6 +92,11 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
     `RoundTrip`, `Sem`, `Frame`, `Select`, `SelProof`, `Toolchain`, `LinkFacts`) + `Tests/RV32*`.
   - **Warning cleanup & Target proof refactor (`2c6a2657`):** zero `unusedSimpArgs`/`unusedVariables`
     warnings in `Lib/Codec` + `Target/{RV64,X64}`, and factored `kRun_binWithRcx` in `SelOkBin`.
+  - **32-bit Stage 5 prep (`bbf083f5`):** generalized `Loader.StackPlaced`, `ObjectFormat`, and
+    `Link.Reactor`/`Placed`/`Built` over `wordBits`, added `RV32/ReactorRun.lean`, and updated
+    `Tests/LinkScope.lean`.
+  - **Backend proof deduplication (`bbf083f5`):** factored `simplifyBin_eval` in
+    `Backend/Pipeline/Peephole.lean` (`-279` LOC).
 - **Active workstreams:**
   - **32-bit Stage 3 (`doc/plans/32bit.md`):** generalize `Millipede/Compile/Lower.lean` and
     `LowerScalar.lean` (plus `Core/{Value,Interval}.lean` if needed) to `Core.Width.w32`
@@ -99,12 +104,10 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
   - **SSH Stage 3 (`doc/plans/ssh.md`):** real TCP (`listen`/`accept4`/`setsockopt`), config &
     OpenSSH key-file loading, jailed filesystem SFTP, and OpenSSH interop (`taskset -c 0-5`) —
     running
-  - **32-bit Stage 5 prep (`RV32` Reactor & Link width):** generalize `Link.Reactor` (`h64`) and
-    `Loader.StackPlaced` (`2^47` -> `wordBits`), and add `RV32/{ReactorRun,CHeadline}.lean`
-    (`taskset -c 12-17`) — running
-  - **LZ4 Frame spec & round-trip (`doc/agents/NEXT.md`):** pure LZ4 frame + CRC-32 trailer spec
-    and whole-frame encode/decode round-trip in `Examples/Lz4/Lz4Frame.lean` (`taskset -c 18-23`) —
-    running
+  - **Shared `Target/RV/` core refactor (6h hygiene `8fad7184`):** extract shared `Millipede/Target/RV/`
+    core across `RV32/` and `RV64/`, share `Tests/RV32Samples` + `RV64Samples` helpers, factor
+    `binOpCode_runs` (`rol32_runs`) and `divRemOpOf` (`taskset -c 12-17`) — running
+  - **LZ4 Frame spec & round-trip (`c54ab40f`)** — in merge gate
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
