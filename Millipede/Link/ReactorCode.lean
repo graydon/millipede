@@ -86,12 +86,13 @@ public structure Callee where
 /-! ## What the loader gives -/
 
 /-- When the loader of a Linux target loads a file, the top of the stack is aligned to 16 bytes
-and above the stack's size, the stack lies above the first page and below `2^47`, the stack
-pointer starts at its top, and the stack region may be written, as every verified object format's
-loader guarantees. -/
+and above the stack's size, the stack lies above the first page and below `2^32` (for 32-bit) or
+`2^47` (for 64-bit), the stack pointer starts at its top, and the stack region may be written, as
+every verified object format's loader guarantees. -/
 public theorem load_stack {L : LinkTarget} {config : Loader.LoadConfig} {file : List UInt8}
     {loaded : Loader.Loaded} (loads : L.toolchain.objectFormat.load config file = .ok loaded) :
-    Loader.StackPlaced 0 config loaded :=
+    Loader.StackPlaced 0 config loaded
+      (if L.textLayout.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) :=
   (ObjectFormat.elf_verified L.textLayout.machine).loadStack config file loaded loads
 
 /-! ## What the link gives -/

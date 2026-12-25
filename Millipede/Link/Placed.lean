@@ -160,11 +160,12 @@ public structure LoadedLink where
   state : loaded = Loaded.ofImage config image
   /-- no two mappings overlap -/
   disjoint : disjointRegions (loaded.mappings.map Mapping.region) = true
-  /-- each mapping covers its bytes and ends at or below `2^47` -/
+  /-- each mapping covers its bytes and ends below `2^32` (for 32-bit) or at or below `2^47` (for 64-bit) -/
   sized :
     ∀ mapping ∈ loaded.mappings,
       mapping.bytes.length ≤ mapping.region.size ∧
-        mapping.region.base + mapping.region.size ≤ 2 ^ 47
+        mapping.region.base + mapping.region.size ≤
+          (if opts.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47)
   /-- the load bias of a position independent image is a multiple of the page size -/
   biasAligned : image.positionIndependent = true → config.loadBias % Elf.pageSize = 0
 
@@ -227,7 +228,9 @@ public theorem segment_mapped {seg : Segment} (segMem : seg ∈ l.image.segments
     exact List.mem_append_left _ (List.mem_map_of_mem segMem)
   obtain ⟨covers, below⟩ := l.sized _ mapped
   simp only [imageMapping] at covers below
-  refine ⟨mapped, covers, below, fun {low count} inside => ?_⟩
+  have below47 : l.bias + seg.vaddr + seg.memSize ≤ 2 ^ 47 := by
+    split at below <;> omega
+  refine ⟨mapped, covers, below47, fun {low count} inside => ?_⟩
   have disjoint := l.disjoint
   rw [loaded_eq] at disjoint ⊢
   apply
@@ -255,12 +258,15 @@ public theorem textCode_in {L : LinkTarget} {env : L.Env}
       ∀ addr count,
         L.executable env addr count =
           (List.range count).all fun i => l.loaded.executableRegions.any (·.contains (addr + i)))
-    (h64 : L.wordBits = 64) : L.CodeIn env l.loaded.memory l.textCode := by
+    (bound_lt : (if l.opts.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) < 2 ^ L.wordBits) :
+    L.CodeIn env l.loaded.memory l.textCode := by
   intro piece member
   simp only [textCode, List.mem_flatMap, List.mem_filter, List.mem_range, List.mem_map,
     beq_iff_eq] at member
   obtain ⟨seg, ⟨segMem, text⟩, low, lowLt, count, countLt, rfl⟩ := member
-  obtain ⟨mapped, covers, below, reads⟩ := segment_mapped segMem
+  obtain ⟨mapped, covers, _, reads⟩ := segment_mapped segMem
+  have below : l.bias + seg.vaddr + seg.memSize ≤ (if l.opts.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) :=
+    (l.sized _ mapped).2
   have inside : low + count ≤ seg.bytes.length := by omega
   have length : ((seg.bytes.drop low).take count).length = count := by
     simp; omega
@@ -271,10 +277,13 @@ public theorem textCode_in {L : LinkTarget} {env : L.Env}
     intro i lt
     simp only [imageMapping, Region.contains, Bool.and_eq_true]
     exact ⟨decide_eq_true (by omega), decide_eq_true (by omega)⟩
+  have belowBits := Nat.lt_of_le_of_lt below bound_lt
+  have hpiece :
+    l.bias + seg.vaddr + low + ((seg.bytes.drop low).take count).length < 2 ^ L.wordBits := by
+    rw [length]; exact Nat.lt_of_le_of_lt (by omega) belowBits
   refine
     ⟨by
-      rw [length]; exact reads inside, ?_, ?_, by
-      rw [h64]; simp only [List.length_take, List.length_drop]; omega⟩
+      rw [length]; exact reads inside, ?_, ?_, hpiece⟩
   · rw [executable]
     simp only [Loaded.executableRegions, length, List.all_eq_true, List.mem_range, List.any_eq_true,
       List.mem_map, List.mem_filter]
@@ -639,7 +648,7 @@ public structure ProgramBuilt (L : LinkTarget) (run : HeadlineRun) (steps : List
   /-- its patched bytes -/
   bytes : List UInt8
   /-- the reactor assembles -/
-  assembled : L.assemble (L.reactorInstrs run.stub) = .ok asm
+  assembled : L.assemble (L.reactorInstrs (run.stub L.width)) = .ok asm
   /-- it is at an address the code's alignment divides -/
   aligned : placement.codeBase % L.codeAlign = 0
   /-- its calls are patched -/
@@ -668,24 +677,24 @@ public structure ProgramBuilt (L : LinkTarget) (run : HeadlineRun) (steps : List
         (∃ step ∈ steps, ∃ f ∈ step.module.fns, f.name = sym ∧ f.params.isEmpty = true) ∧
           (∃ addr, program.symbolAddr sym = some addr) ∧
           program.sigs sym = some run.entry.reactorSig ∧
-          L.stubStack run.rootBytes + program.symbolStack sym ≤ run.config.stackSize ∧
+          L.stubStack (run.rootBytes L.width) + program.symbolStack sym ≤ run.config.stackSize ∧
           ∀ bound,
             run.built.stackBound = some bound →
-              L.stubStack run.rootBytes + program.symbolStack sym ≤ bound
+              L.stubStack (run.rootBytes L.width) + program.symbolStack sym ≤ bound
   /-- the reactor's instructions and those of `init` fit the step bound -/
   initSteps :
     ∀ bound,
       run.built.stepBound = some bound →
         ∃ cost,
           program.symbolCost run.entry.init = some cost ∧
-            (L.stubSteps run.rootBytes).1 + cost ≤ bound
+            (L.stubSteps (run.rootBytes L.width)).1 + cost ≤ bound
   /-- the reactor's instructions and those of `step` fit the step bound -/
   stepSteps :
     ∀ bound,
       run.built.stepBound = some bound →
         ∃ cost,
           program.symbolCost run.entry.step = some cost ∧
-            (L.stubSteps run.rootBytes).2 + cost ≤ bound
+            (L.stubSteps (run.rootBytes L.width)).2 + cost ≤ bound
 
 /-! ## The program a run links -/
 
@@ -718,8 +727,8 @@ public structure RunLink (L : LinkTarget) (run : HeadlineRun) (steps : List Comp
   cDeclare : ∀ c ∈ run.cUnits, c.interface.exports = []
   /-- width bits match wordBits -/
   hbits : L.width.bits = L.wordBits
-  /-- 64-bit ELF target -/
-  h64 : L.wordBits = 64
+  /-- segment upper bound is strictly below `2^L.wordBits` -/
+  bound_lt : (if L.textLayout.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) < 2 ^ L.wordBits
 
 namespace RunLink
 
@@ -781,7 +790,7 @@ public theorem codeIn (link : RunLink L run steps) (linked : run.CLinked L) :
     link.link.textCode_in (L := L) (env := run.env L)
       (by
         rw [link.loaded]; exact linked.executable)
-      link.h64
+      (by rw [link.opts]; exact link.bound_lt)
   rw [link.loaded] at placed
   exact placed
 
@@ -898,7 +907,7 @@ symbol, which is the loader's entry. The stacks of `init` and `step` are within 
 which fits the loader's stack region, and within the stack bound when there is one. -/
 public theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
     (assumptions : run.Assumptions L.target) (linked : run.CLinked L) {steps : List CompileStep}
-    (compiles : Steps L.toolchain run.units steps) (h64 : L.wordBits = 64) :
+    (compiles : Steps L.toolchain run.units steps) :
     Nonempty (ProgramBuilt L run steps) := by
   obtain ⟨linux⟩ := linkUnits_linux assumptions.links
   obtain ⟨-, resolution, resolved, -, -, start, startFound, -, entryIs, -, -⟩ :=
@@ -929,7 +938,7 @@ public theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineR
           biasAligned := Elf.load_bias_aligned loads }
       linux, objects := rfl, opts := rfl, image := rfl, config := rfl, loaded := rfl, compiles,
       distinct := (linkUnits_symbols assumptions.links).1, cDeclare := assumptions.cDeclare,
-      hbits := L.width_bits proved.wordBits_eq, h64 }
+      hbits := L.width_bits proved.wordBits_eq, bound_lt := proved.mappingBound_lt }
   have exports := link.exports_eq
   -- the reactor's object holds its code, which the link places at the entry symbol
   have stubOk := linux.stubOk
@@ -955,18 +964,17 @@ public theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineR
   have initFound := linux.initFound
   have stepFound := linux.stepFound
   rw [exports] at initFound stepFound
-  have hw : L.width = .w64 := by simp [LinkTarget.width, h64]
   refine
     ⟨{  program := link.program, env := rfl, core := rfl,
         units := fun step member =>
           link.unitPlaced proved linked (List.getElem?_of_mem member).choose_spec,
         placement := link.program.placementAt (link.link.bias + start.addr), asm := fn.asm, bytes,
-        assembled := hw ▸ assembled,
+        assembled := assembled,
         aligned := Nat.mod_eq_zero_of_dvd (Nat.dvd_trans proved.codeAlign_dvd aligned),
-        patched := (proved.patch_eq _ _ _ (hw ▸ assembled)).trans (here.patched _ rfl rfl),
+        patched := (proved.patch_eq _ _ _ assembled).trans (here.patched _ rfl rfl),
         piece := here.piece,
         start := by
-          simp only [Backend.SelTarget.codeAddr, proved.offset_zero _ _ (hw ▸ assembled),
+          simp only [Backend.SelTarget.codeAddr, proved.offset_zero _ _ assembled,
             Nat.add_zero, entryAt]
         code := rfl, symbols := rfl, codeIn := link.codeIn linked, addrs := link.symbolAddr_eq,
         cStack := fun sym absent => ?_, entries := ?_, initSteps := ?_, stepSteps := ?_ }⟩
@@ -990,19 +998,17 @@ public theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineR
     have named : decl.name = sym := by simpa using List.find?_some found
     obtain ⟨fnIn, addrIn⟩ := link.decl_placed proved linked (List.mem_of_find?_eq_some found) plain
     rw [named] at fnIn addrIn
-    have hw : L.width = .w64 := by simp [LinkTarget.width, h64]
     have codeStack := linux.codeStack
     have fits := assumptions.stackFits
     simp only [RunLink.program, found, Option.map_some, Option.getD_some]
     refine
       ⟨fnIn, addrIn, by rw [sig], by
-        simp only [HeadlineRun.rootBytes, ← hw]; omega, fun bound isBound => ?_⟩
+        simp only [HeadlineRun.rootBytes]; omega, fun bound isBound => ?_⟩
     rw [linux.stackBound bound isBound, codeStack]
-    simp only [HeadlineRun.rootBytes, ← hw]
+    simp only [HeadlineRun.rootBytes]
     omega
   all_goals
     intro bound isBound
-    have hw : L.width = .w64 := by simp [LinkTarget.width, h64]
     obtain ⟨initBounded, stepBounded, initConst, stepConst, rfl⟩ := linux.stepBound bound isBound
     have :=
       le_powerOfTwoAbove
@@ -1013,11 +1019,11 @@ public theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineR
       exact
         ⟨linux.init.cost.const, by
           simp [RunLink.program, initFound, Core.Decl.bound, initBounded, initConst], by
-          simp only [HeadlineRun.rootBytes, ← hw]; omega⟩
+          simp only [HeadlineRun.rootBytes]; omega⟩
     |
       exact
         ⟨linux.step.cost.const, by
           simp [RunLink.program, stepFound, Core.Decl.bound, stepBounded, stepConst], by
-          simp only [HeadlineRun.rootBytes, ← hw]; omega⟩
+          simp only [HeadlineRun.rootBytes]; omega⟩
 
 end Millipede.Link

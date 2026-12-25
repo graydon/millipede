@@ -944,7 +944,8 @@ private theorem userCode_in {env : MachEnv}
     macosTarget.CodeIn (env, loaded.imports) loaded.memory m.userCode := by
   have hbaseIn : A64.link.CodeIn env m.link.loaded.memory m.link.textCode :=
     m.link.textCode_in
-      (fun addr count => by simpa [A64.link, m.execRegionsEq] using hexec addr count) rfl
+      (fun addr count => by simpa [A64.link, m.execRegionsEq] using hexec addr count)
+      (by cases m.link.opts.machine <;> decide)
   intro piece hp; simp only [userCode, List.mem_filter, decide_eq_true_eq] at hp;
   obtain ⟨htc, habove⟩ := hp; have hpBase := hbaseIn piece htc
   simp only [Link.LoadedLink.textCode, List.mem_flatMap, List.mem_map, List.mem_filter,
@@ -3712,7 +3713,7 @@ private theorem macos_stackFits {run : Link.HeadlineRun}
   refine
     ⟨hSp.2.1, by
       have := hSp.2.2.1.1; change 8 ≤ run.config.stackTop - run.config.stackSize; omega,
-      hSp.2.2.1.2, by
+      hSp.2.2.1.2, by have := hSp.2.2.1.2; change run.config.stackTop < 2 ^ 64; omega, by
       rw [Link.HeadlineRun.rootAddr, Link.HeadlineRun.stackLow, hrb, macosLink_stubStack_eq]; omega,
       by
       rw [Link.HeadlineRun.rootAddr, hrb, macosLink_stubStack_eq]; have := hSp.2.1;

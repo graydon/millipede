@@ -444,7 +444,7 @@ private theorem reactor_placed (code : ReactorCode link run) {mem : Memory}
 /-- The stack the loader gives and the reactor's frame lie as `StackFits` says. -/
 private theorem reactor_stackFits (assumptions : run.Assumptions link.target)
     (code : ReactorCode link run) : StackFits link run :=
-  code.stackFits
+  code.stackFits link_facts
     (fun _ => by
       simp only [reactorStack, roundUp16]; omega)
     assumptions
@@ -526,10 +526,10 @@ private theorem reactor_enter (assumptions : run.Assumptions link.target) (code 
   have frameMid : code.InFrame mid := inFrame_setA0 frame _ _
   obtain ⟨entry, stepped, entered, world, bytes, within⟩ :=
     ReactorCode.call_enters (L := link) laws patterns code fits reaches
-      (reactor_aligned assumptions code) (by decide) (by decide) frameMid rfl getCall
+      (reactor_aligned assumptions code) (by decide) frameMid rfl getCall
       ⟨.a0, rfl, by
         show mid.get .a0 = _; rw [get_setA0_self, value]⟩
-  obtain ⟨-, -, below, -, root⟩ := fits
+  obtain ⟨-, -, below, -, -, root⟩ := fits
   have ran1 : link.stepN (run.env link) 1 state = some mid := by
     show (target.step (run.env link) state).bind some = _; rw [stepA]; rfl
   refine
@@ -644,7 +644,7 @@ public def reactorRun : ReactorRun link where
       ⟨2, entry, by omega, by
         show 2 + 1 ≤ 3; omega, ran, entered, world, bytes, within⟩
   stepReturns {run} assumptions code state frame atRet := by
-    obtain ⟨-, -, below, -, root⟩ := reactor_stackFits assumptions code
+    obtain ⟨-, -, below, -, -, root⟩ := reactor_stackFits assumptions code
     have stepped :=
       j_step (reactor_placed code frame.code) frame.running atRet (reactorInstrs_tail run.stub 5)
         (reactorInstrs_labelIndex run.stub)
@@ -667,7 +667,7 @@ namespace Millipede.Link
 `Compose.link_headline` for `RV64.link`, whose machine `reactorSim` proves simulates the source
 reactor. -/
 public theorem Compose.rv64_headline : Headline.Statement RV64.linux :=
-  Compose.link_headline RV64.link_facts (fun h => reactorSim RV64.link_facts RV64.reactorRun h rfl)
+  Compose.link_headline RV64.link_facts (fun h => reactorSim RV64.link_facts RV64.reactorRun h)
     rfl
 
 /-- **The machine's call of C on RISC-V 64 is Core's extern call.** The entry the table marks at an

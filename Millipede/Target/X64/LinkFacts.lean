@@ -241,5 +241,6 @@ public theorem link_facts : link.Facts where
   fnAlign_pos := by decide
   fnAlign_dvd_page := by decide
   codeAlign_dvd := Nat.one_dvd _
+  machine32 := rfl
 
 end Millipede.X64

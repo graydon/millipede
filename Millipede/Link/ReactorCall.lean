@@ -30,7 +30,7 @@ instruction after the call as the return address. The step keeps the events and 
 the root up, and the stack pointer stays between the callee's entry and the root. -/
 public theorem call_enters (laws : L.Laws) (patterns : L.Patterns) (code : ReactorCode L run)
     (fits : StackFits L run) {callee : Callee} (reaches : code.CallReaches callee)
-    (aligned : run.rootAddr L % 16 = 0) (retBytes_le : L.retBytes ≤ 8) (h64 : L.wordBits = 64)
+    (aligned : run.rootAddr L % 16 = 0) (retBytes_le : L.retBytes ≤ 8)
     {state : L.State} {pc : Nat} (frame : code.InFrame state)
     (atCall : L.pc state = codeAddr code.placement code.asm pc L.wordBits)
     (getAt : (L.reactorInstrs (run.stub L.width))[pc]? = some (L.kit.call callee.sym))
@@ -44,15 +44,13 @@ public theorem call_enters (laws : L.Laws) (patterns : L.Patterns) (code : React
         L.world entry = L.world state ∧
         (∀ a, run.rootAddr L ≤ a → (L.mem entry).bytes a = (L.mem state).bytes a) ∧
         L.SpWithin (run.env L) state 1 (run.rootAddr L - L.retBytes) (run.rootAddr L) := by
-  obtain ⟨sized, above, below, frameFits, rootFits⟩ := fits
+  obtain ⟨sized, above, below, belowBits, frameFits, rootFits⟩ := fits
   have room := reaches.room
   have calleeFits := reaches.fits
   have stackAbove := reaches.above
   have rootNat : (BitVec.ofNat L.wordBits (run.rootAddr L)).toNat = run.rootAddr L := by
-    simp only [BitVec.toNat_ofNat];
-    rw [Nat.mod_eq_of_lt
-        (by
-          rw [h64]; omega)]
+    simp only [BitVec.toNat_ofNat]
+    rw [Nat.mod_eq_of_lt (by omega)]
   have placed :
     L.Placed (run.env L) code.placement (L.reactorInstrs (run.stub L.width)) code.asm
       (L.mem state) :=
@@ -81,13 +79,7 @@ public theorem call_enters (laws : L.Laws) (patterns : L.Patterns) (code : React
   obtain ⟨argReg, argAt, argHeld⟩ := argument
   have entrySpNat : (run.entrySp L).toNat = run.rootAddr L - L.retBytes := by
     simp only [HeadlineRun.entrySp]
-    rw [ofNat_sub_ofNat (by omega)
-        (by
-          rw [h64]; omega),
-      BitVec.toNat_ofNat,
-      Nat.mod_eq_of_lt
-        (by
-          rw [h64]; omega)]
+    rw [ofNat_sub_ofNat (by omega) (by omega), BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
   have entrySpNat' :
     (BitVec.ofNat L.wordBits (run.rootAddr L) - BitVec.ofNat L.wordBits L.retBytes).toNat =
       run.rootAddr L - L.retBytes :=

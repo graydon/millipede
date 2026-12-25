@@ -136,7 +136,8 @@ private theorem windows_reactor_enter {run : Link.HeadlineRun}
   have below := fits.below
   have rootFits := fits.root
   have hFits : Link.StackFits windowsLink run :=
-    ⟨fits.sized, fits.above, fits.below, fits.frameFits, fits.root⟩
+    ⟨fits.sized, fits.above, fits.below, by change run.config.stackTop < 2 ^ 64; omega,
+      fits.frameFits, fits.root⟩
   have rootNat : (BitVec.ofNat 64 (run.rootAddr windowsLink)).toNat = run.rootAddr windowsLink := by
     simp only [BitVec.toNat_ofNat]; rw [Nat.mod_eq_of_lt (by omega)]
   let mid : MachState :=
@@ -183,7 +184,7 @@ private theorem windows_reactor_enter {run : Link.HeadlineRun}
       (spIn _ sp) (spIn _ frameMid.sp)
   obtain ⟨entry, stepped, entered, world, bytes, within'⟩ :=
     Link.ReactorCode.call_enters windows_laws windows_patterns code hFits reaches
-      (windows_reactor_aligned assumptions code) (by decide) (h64 := rfl) frameMid rfl
+      (windows_reactor_aligned assumptions code) (by decide) frameMid rfl
       (by
         change (.aluRI .sub .rsp 8 :: reactorInstrs run.stub : List Instr)[pc + 2]? = _
         rw [List.getElem?_cons_succ]; exact getCall)

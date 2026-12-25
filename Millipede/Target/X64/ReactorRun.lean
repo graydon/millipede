@@ -438,7 +438,7 @@ private theorem reactor_enter (assumptions : run.Assumptions link.target) (code 
         entry.world = state.world ∧
         (∀ a, run.rootAddr link ≤ a → entry.mem.bytes a = state.mem.bytes a) ∧
         link.SpWithin (run.env link) state steps (run.rootAddr link - 8) (run.rootAddr link) := by
-  obtain ⟨-, -, below, -, root⟩ := code.stackFits frameHoldsRoot assumptions
+  obtain ⟨-, -, below, -, -, root⟩ := code.stackFits link_facts frameHoldsRoot assumptions
   let mid0 : MachState :=
     { state.setReg .rdi (BitVec.ofNat 64 (run.rootAddr link)) with rip := state.rip }
   let mid : MachState := target.withPc mid0 (codeAddr code.placement code.asm (pc + 1))
@@ -458,8 +458,8 @@ private theorem reactor_enter (assumptions : run.Assumptions link.target) (code 
           (by simp [target, mid0, execPlain, sp])).within
       (spIn _ sp) (spIn _ frameMid.sp)
   obtain ⟨entry, stepped, entered, world, bytes, within'⟩ :=
-    ReactorCode.call_enters Sel.laws Sel.patterns code (code.stackFits frameHoldsRoot assumptions)
-      reaches (reactor_aligned assumptions code) (by decide) rfl frameMid rfl getCall
+    ReactorCode.call_enters Sel.laws Sel.patterns code (code.stackFits link_facts frameHoldsRoot assumptions)
+      reaches (reactor_aligned assumptions code) (by decide) frameMid rfl getCall
       ⟨.rdi, rfl, by simp [target, mid, mid0, MachState.setReg]⟩
   refine
     ⟨first + 1, entry, by omega, by omega, ?_, entered, world, bytes,
@@ -494,7 +494,7 @@ public def X64.reactorRun : ReactorRun X64.link where
         show (startState run.loaded).regs .rsp = _; simp [startState, pointer]; rfl⟩
   initEnters {run} assumptions code reaches := by
     obtain ⟨-, sized, -, pointer, writable⟩ := load_stack (L := X64.link) assumptions.loads
-    obtain ⟨-, -, below, frameFits, -⟩ := code.stackFits frameHoldsRoot assumptions
+    obtain ⟨-, -, below, -, frameFits, -⟩ := code.stackFits link_facts frameHoldsRoot assumptions
     have stubFits := code.initCode.fits
     simp only [HeadlineRun.rootAddr, HeadlineRun.stackLow,
       show link.width = .w64 from rfl] at frameFits stubFits
@@ -566,7 +566,7 @@ public def X64.reactorRun : ReactorRun X64.link where
       ⟨steps, entry, positive, by
         simp only [reactorSteps]; show steps + 1 ≤ 3; omega, ran, entered, world, bytes, within⟩
   stepReturns {run} assumptions code state frame atRet := by
-    obtain ⟨-, -, below, -, root⟩ := code.stackFits frameHoldsRoot assumptions
+    obtain ⟨-, -, below, -, -, root⟩ := code.stackFits link_facts frameHoldsRoot assumptions
     have jumpAt :
       (reactorInstrs run.stub : List target.Instr)[loopIndex run.rootBytes + 3]? = some (.jmp 0) :=
       reactorInstrs_tail run.stub 5
@@ -597,6 +597,6 @@ public theorem Compose.x64_ccall : Pending.CCall.Statement X64.link :=
 `Compose.link_headline` for `X64.link`, whose machine `reactorSim` proves simulates the source
 reactor. -/
 public theorem Compose.x64_headline : Headline.Statement X64.linux :=
-  Compose.link_headline X64.link_facts (fun h => reactorSim X64.link_facts X64.reactorRun h rfl) rfl
+  Compose.link_headline X64.link_facts (fun h => reactorSim X64.link_facts X64.reactorRun h) rfl
 
 end Millipede.Link
