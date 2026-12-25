@@ -2,49 +2,29 @@ module
 
 public import Millipede.Target.RV32.SelLaws
 public import Millipede.Target.RV32.SelPatternsEnter
-public import Millipede.Backend.SelCompose
+public import Millipede.Target.RV.SelProof
 
 /-!
 # RISC-V 32 selection is correct
 
-`select_correct` proves `RV32.SelectCorrect`: the patched bytes of a selected and assembled Lin
-function, placed at an address aligned to four bytes in executable memory, realise its Lin meaning
-on the RISC-V 32 model, within the stack `target.stackNeed` gives, provided the symbols its calls
-name realise theirs. It is `Backend.select_correct` for `target`, from `laws` and `patterns`,
-which gathers the proofs of each piece of the selector on the model.
+`select_correct` proves `RV32.SelectCorrect` via `RV.select_correct_of`.
 -/
 
 namespace Millipede.RV32
 
+private theorem target_eq' : target = spec.target := by
+  simp only [target, RV.TargetSpec.target, spec, RV.TargetSpec.kit, kit]
+  rfl
+
 /-- **Each piece of RISC-V 32 selection runs on the model** as `Backend.SelTarget.Patterns` asks. -/
-public theorem patterns : target.Patterns where
-  moveTo_runs := moveTo_runs
-  moveTo_noLabels := moveTo_noLabels
-  bin_runs ctx pc base state dst op lhs rhs x y hin hdst hlhs hrhs hx hy hkept hneeds _ :=
-    bin_runs ctx pc base state dst op lhs rhs x y hin hdst hlhs hrhs hx hy hkept hneeds
-  bin_labels := bin_labels
-  frameAddr_runs := frameAddr_runs
-  load_runs := load_runs
-  store_runs := store_runs
-  -- the target has no indexed addressing, so selection refuses indexed accesses
-  loadIdx_runs _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := by cases h
-  storeIdx_runs _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := by cases h
-  idx_noLabels _ := ⟨fun _ _ _ _ _ _ _ h => (by cases h), fun _ _ _ _ _ _ _ h => (by cases h)⟩
-  jnz_runs := jnz_runs
-  jcmp_runs := jcmp_runs
-  pieces_noLabels := pieces_noLabels
-  enter_runs := enter_runs
-  leave_runs := leave_runs
-  ret_step := ret_step
-  call_step := call_step
-  ccall_step := ccall_step
-  hccall_step := hccall_step
-  setup_runs := setup_runs
-  trap_step := trap_step
+public theorem patterns : target.Patterns :=
+  RV.patternsOf lawsSpec target_eq'
+    (fun hx hy h0 hsp ht5 _ ht4r => RV.rol32_runs_32 spec rfl hx hy h0 hsp ht5 ht4r)
+    (fun _ _ _ => by simp [spec, rol32Code])
 
 /-- **RISC-V 32 selection is correct**: the patched bytes of a selected and assembled Lin function
 realise its Lin meaning, provided the symbols it calls realise theirs. -/
 public theorem select_correct : target.SelectCorrect :=
-  Backend.select_correct target laws patterns
+  RV.select_correct_of lawsSpec target_eq' patterns
 
 end Millipede.RV32

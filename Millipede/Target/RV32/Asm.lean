@@ -1,57 +1,24 @@
 module
 
 public import Millipede.Target.RV32.Encode
-public import Millipede.Backend.Asm
+public import Millipede.Target.RV.Asm
 
 /-!
 # The RISC-V 32 assembler
 
-The assembler gives the bytes of one function in one pass, since every instruction takes four
-bytes and a label none. A call becomes `jal ra` with a `jal` relocation against the symbol. A
-conditional branch reaches 4 KiB, so in a function of 4 KiB or more every conditional branch
-becomes the inverted branch over a `j label`, whose reach is 1 MiB.
+One-pass fixed-width assembler for RV32, delegating to `Millipede.RV.Asm`.
 -/
 
 namespace Millipede.RV32
 
-/-- The machine instructions an instruction stands for at `offset` before the linker patches a
-call: a jump or branch reaches its label, a long branch skips a jump, a call calls itself, and a
-label stands for none. -/
-@[expose] public def machInstrsAt (long : Bool) (labels : List Backend.LabelOffset) (instr : Instr) (offset : Nat) :
-    Except String (List MachInstr) :=
-  match instr with
-  | .label _ => .ok []
-  | .j label => do
-    let target ← Backend.findLabelOffset labels label
-    return [.jalRel .zero ((target : Int) - offset)]
-  | .branch cond lhs rhs label => do
-    let target ← Backend.findLabelOffset labels label
-    if long then
-      return [.branchRel cond.invert lhs rhs (2 * instrLength),
-          .jalRel .zero ((target : Int) - (offset + instrLength))]
-    else
-      return [.branchRel cond lhs rhs ((target : Int) - offset)]
-  | .call _ => .ok [.jalRel .ra 0]
-  | instr => .ok [.plain instr]
+public abbrev machInstrsAt := @RV.machInstrsAt MemWidth
 
 /-- The assembler of RISC-V 32 as a fixed-width assembler, with long branches when `long` holds. -/
-@[expose] public def fixedAsm (long : Bool) : Backend.FixedAsm Instr MachInstr where
-  name := "rv32"
-  size
-    | .label _ => 0
-    | .branch _ _ _ _ => if long then 2 * instrLength else instrLength
-    | _ => instrLength
-  label?
-    | .label label => some label
-    | _ => none
-  machInstrsAt := machInstrsAt long
-  encode := encodeBytes
-  relocAt
-    | .call symbol, offset => some { offset, symbol, kind := .jal, addend := 0 }
-    | _, _ => none
+@[expose] public def fixedAsm (long : Bool) : Backend.FixedAsm Instr MachInstr :=
+  RV.fixedAsmWith "rv32" false loadPattern storePattern long
 
 /-- Assemble one function, with long branches when it is 4 KiB or longer with short ones. -/
-@[expose] public def assemble (instrs : List Instr) : Except String Backend.AsmOut :=
-  (fixedAsm (4096 ≤ ((fixedAsm false).offsets instrs 0).getLastD 0)).assemble instrs
+@[expose] public def assemble : List Instr → Except String Backend.AsmOut :=
+  RV.assembleWith "rv32" false loadPattern storePattern
 
 end Millipede.RV32

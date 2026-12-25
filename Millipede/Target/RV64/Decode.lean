@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Target.RV64.Encode
+public import Millipede.Target.RV.Decode
 
 /-!
 # The RISC-V 64 decoder
@@ -11,75 +12,31 @@ gathering a scattered immediate back into one number. A word no form matches dec
 
 namespace Millipede.RV64
 
-open Millipede.Backend (readWord)
-
-/-- The register with a five-bit field. -/
-@[expose] public def Reg.ofBits (field : BitVec 5) : Reg :=
-  Reg.ofNum field.toNat
-
-/-- The `rd` field. -/
-@[expose] public def rdOf (word : BitVec 32) : BitVec 5 :=
-  word.extractLsb' 7 5
-
-/-- The `rs1` field. -/
-@[expose] public def rs1Of (word : BitVec 32) : BitVec 5 :=
-  word.extractLsb' 15 5
-
-/-- The `rs2` field. -/
-@[expose] public def rs2Of (word : BitVec 32) : BitVec 5 :=
-  word.extractLsb' 20 5
-
-/-- The immediate of shape I. -/
-@[expose] public def iImmOf (word : BitVec 32) : BitVec 12 :=
-  word.extractLsb' 20 12
-
-/-- The amount of a shift. -/
-@[expose] public def shamtOf (word : BitVec 32) : BitVec 6 :=
-  word.extractLsb' 20 6
-
-/-- The immediate of shape U. -/
-@[expose] public def uImmOf (word : BitVec 32) : BitVec 20 :=
-  word.extractLsb' 12 20
-
-/-- The immediate of shape S, gathered from bits 25 to 31 and 7 to 11. -/
-@[expose] public def sImmOf (word : BitVec 32) : BitVec 12 :=
-  word.extractLsb' 25 7 ++ word.extractLsb' 7 5
-
-/-- The offset in halfwords of shape B, gathered from bits 31, 7, 25 to 30 and 8 to 11. -/
-@[expose] public def bImmOf (word : BitVec 32) : BitVec 12 :=
-  word.extractLsb' 31 1 ++ word.extractLsb' 7 1 ++ word.extractLsb' 25 6 ++ word.extractLsb' 8 4
-
-/-- The offset in halfwords of shape J, gathered from bits 31, 12 to 19, 20 and 21 to 30. -/
-@[expose] public def jImmOf (word : BitVec 32) : BitVec 20 :=
-  word.extractLsb' 31 1 ++ word.extractLsb' 12 8 ++ word.extractLsb' 20 1 ++ word.extractLsb' 21 10
+public abbrev Reg.ofBits := RV.Reg.ofBits
+public abbrev rdOf := RV.rdOf
+public abbrev rs1Of := RV.rs1Of
+public abbrev rs2Of := RV.rs2Of
+public abbrev iImmOf := RV.iImmOf
+public abbrev shamtOf := RV.shamtOfK 6
+public abbrev uImmOf := RV.uImmOf
+public abbrev sImmOf := RV.sImmOf
+public abbrev bImmOf := RV.bImmOf
+public abbrev jImmOf := RV.jImmOf
 
 /-- The instruction a word of a form holds, read from its fields. -/
-@[expose] public def Form.read (form : Form) (word : BitVec 32) : MachInstr :=
-  let rd := Reg.ofBits (rdOf word)
-  let rs1 := Reg.ofBits (rs1Of word)
-  let rs2 := Reg.ofBits (rs2Of word)
-  match form with
-  | .reg op => .plain (.reg op rd rs1 rs2)
-  | .imm op => .plain (.imm op rd rs1 (iImmOf word).toInt)
-  | .slli => .plain (.slli rd rs1 (shamtOf word).toNat)
-  | .lui => .plain (.lui rd (uImmOf word).toInt)
-  | .load width => .plain (.load width rd rs1 (iImmOf word).toInt)
-  | .store width => .plain (.store width rs2 rs1 (sImmOf word).toInt)
-  | .branch cond => .branchRel cond rs1 rs2 (2 * (bImmOf word).toInt)
-  | .jal => .jalRel rd (2 * (jImmOf word).toInt)
-  | .ret => .plain .ret
-  | .ecall => .plain .ecall
+@[expose] public def Form.read : Form → BitVec 32 → MachInstr :=
+  RV.Form.readWith 6
 
 /-- The forms of the subset with their patterns and masks. -/
-@[expose] public def Form.table : Backend.FormTable Form :=
-  { forms := Form.all, pattern := Form.pattern, mask := Form.mask }
+public abbrev Form.table : Backend.FormTable Form :=
+  RV.Form.tableOf true [.w1, .w2, .w4, .w8] loadPattern storePattern
 
 /-- Decode one word: the instruction of the form it matches, if any. -/
-@[expose] public def decodeWord (word : BitVec 32) : Option MachInstr :=
-  (Form.table.find? word).map (·.read word)
+@[expose] public def decodeWord : BitVec 32 → Option MachInstr :=
+  RV.decodeWordWith 6 Form.table
 
 /-- Decode the instruction at the front of `bytes`. -/
-@[expose] public def decode (bytes : List UInt8) : Option MachInstr :=
-  (readWord bytes).bind decodeWord
+@[expose] public def decode : List UInt8 → Option MachInstr :=
+  RV.decodeWith 6 Form.table
 
 end Millipede.RV64
