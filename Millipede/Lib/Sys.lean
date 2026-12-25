@@ -86,6 +86,10 @@ mp extern c "mp_ioctl" fdIoctl (fd : UInt64) (request : UInt64) (arg : &mut [UIn
 /- Make `fd` non-blocking, so that reading it with nothing to read answers `-EAGAIN`: 0, or a
 negated error number. -/
 mp extern c "mp_nonblock" fdNonblock (fd : UInt64) stack 16 cost 64 : Int64
+/- `getrandom(buf, buf.len, flags)`: the number of random bytes written into `buf`, or a negated
+error number. -/
+mp extern c "mp_getrandom" getRandom (buf : &mut [UInt8]) (fl : UInt64)
+  stack 16 cost 64 : Int64
 
 /- `socket(domain, kind, protocol)`: the new socket's descriptor. -/
 mp extern syscall 41 sysSocket (domain : UInt64) (kind : UInt64) (protocol : UInt64) : UInt64
@@ -211,6 +215,29 @@ public mp def tryNonblock (fd : UInt64)
   if r == 0 then
     return ok ()
   return err (if r < 0 then r else errInvalid)
+
+/- Fill the first `len` bytes of `buf` with random bytes via `getrandom`, returning `len` or a
+negated errno. -/
+public mp def tryGetRandom (buf : &mut Arr UInt8 96) (len : usize) (fl : UInt64) requires
+    len ≤ 96 ensures (∀ n, result = ok n → n = len.toInt64) ∧
+      Trace.Always (Trace.Calls (.cfn "mp_getrandom")) events : Result Int64 Int64 := do
+  let mut off : usize := 0
+  let mut errCode : Int64 := 0
+  for _ in 0...<96
+      invariant _ _ => off' ≤ len ∧ Trace.Always (Trace.Calls (.cfn "mp_getrandom")) events do
+    if errCode == 0 && off < len then
+      let r := getRandom (&mut buf[off...<len]) fl
+      if r < 0 then
+        errCode := r
+      else if r == 0 || r > (len - off).toInt64 then
+        errCode := errIo
+      else
+        off := off + r.toUsize
+  if errCode != 0 then
+    return err errCode
+  if off == len then
+    return ok off.toInt64
+  return err errIo
 
 /- Encode an IPv4 `sockaddr_in` for `ip0.ip1.ip2.ip3` and `port` into `addr`. -/
 set_option mp.autoProve false in
