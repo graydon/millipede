@@ -93,6 +93,13 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
   - **SSH Stage 3 (`doc/plans/ssh.md`):** real TCP (`listen`/`accept4`/`setsockopt`), config &
     OpenSSH key-file loading, jailed filesystem SFTP, and OpenSSH interop (`taskset -c 0-5`) —
     running
+  - **32-bit Stage 4 (`doc/plans/32bit.md`):** `Millipede/Target/RV32/` RV32IM machine model,
+    assembler, round-trip proofs, selector, and `SelProof` (`taskset -c 12-17`) — running
+  - **Struct-field slicing (`doc/agents/NEXT.md`):** `&b.data[lo...<hi]` / `&mut b.data[lo...<hi]`
+    in `Millipede/Meta/` (`taskset -c 18-23`) — running
+  - **Warning cleanup & Target proof refactor:** eliminate `unusedSimpArgs`/`unusedVariables`
+    warnings in `Lib/Codec` + `Target/{RV64,X64}` and deduplicate `Target/` proof boilerplate
+    (`taskset -c 24-29`) — running
 - **Modularity audit:**
   - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `7d986cbb` (2026-12-25T13:40Z,
     covering `3bd4b608..7d986cbb`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
