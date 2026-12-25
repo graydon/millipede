@@ -914,49 +914,90 @@ if wait "$p_ssh_emit"; then
     elif ! python3 - "$clean/ssh/sshServer.run" "$clean/ssh/sshClient.run" <<'PY'
 import os, subprocess, sys, threading
 server, client = sys.argv[1], sys.argv[2]
-c2s_r, c2s_w = os.pipe()
-s2c_r, s2c_w = os.pipe()
-srv_in_r, srv_in_w = os.pipe()
-cli_in_r, cli_in_w = os.pipe()
-srv = subprocess.Popen([server], stdin=srv_in_r, stdout=s2c_w)
-cli = subprocess.Popen([client], stdin=cli_in_r, stdout=c2s_w)
-for fd in (srv_in_r, s2c_w, cli_in_r, c2s_w):
-    os.close(fd)
-def relay_c2s():
-    corrupted = False
-    while True:
-        chunk = os.read(c2s_r, 4096)
-        if not chunk:
-            break
-        if not corrupted:
-            idx = chunk.find(b"\x42" * 32)
-            if idx != -1:
-                chunk = chunk[:idx] + bytes([chunk[idx] ^ 1]) + chunk[idx + 1:]
-                corrupted = True
-        try:
-            os.write(srv_in_w, chunk)
-        except BrokenPipeError:
-            break
-    os.close(srv_in_w)
-def relay_s2c():
-    while True:
-        chunk = os.read(s2c_r, 4096)
-        if not chunk:
-            break
-        try:
-            os.write(cli_in_w, chunk)
-        except BrokenPipeError:
-            break
-    os.close(cli_in_w)
-t1 = threading.Thread(target=relay_c2s, daemon=True)
-t2 = threading.Thread(target=relay_s2c, daemon=True)
-t1.start(); t2.start()
-srv_rc = srv.wait(timeout=15)
-cli_rc = cli.wait(timeout=15)
-sys.exit(1 if (srv_rc == 0 or cli_rc == 0) else 0)
+
+def run_mitm(tamper_dir, skip_pkts, tamper_offset):
+    c2s_r, c2s_w = os.pipe()
+    s2c_r, s2c_w = os.pipe()
+    srv_in_r, srv_in_w = os.pipe()
+    cli_in_r, cli_in_w = os.pipe()
+    srv = subprocess.Popen([server], stdin=srv_in_r, stdout=s2c_w)
+    cli = subprocess.Popen([client], stdin=cli_in_r, stdout=c2s_w)
+    for fd in (srv_in_r, s2c_w, cli_in_r, c2s_w):
+        os.close(fd)
+    did_tamper = [False]
+    def make_relay(src_fd, dst_fd, do_tamper):
+        buf = bytearray()
+        banner_done = False
+        pkts_seen = 0
+        tampered = False
+        while True:
+            chunk = os.read(src_fd, 4096)
+            if not chunk:
+                break
+            if do_tamper and not tampered:
+                buf.extend(chunk)
+                if not banner_done:
+                    nl = buf.find(b"\n")
+                    if nl != -1:
+                        out = bytes(buf[:nl + 1])
+                        del buf[:nl + 1]
+                        banner_done = True
+                        try:
+                            os.write(dst_fd, out)
+                        except BrokenPipeError:
+                            break
+                if banner_done:
+                    while len(buf) >= 4:
+                        pkt_len = int.from_bytes(buf[:4], "big")
+                        if pkts_seen < skip_pkts:
+                            total = 4 + pkt_len
+                            if len(buf) < total:
+                                break
+                            out = bytes(buf[:total])
+                            del buf[:total]
+                            pkts_seen += 1
+                            try:
+                                os.write(dst_fd, out)
+                            except BrokenPipeError:
+                                break
+                        else:
+                            if len(buf) > tamper_offset:
+                                buf[tamper_offset] ^= 1
+                                tampered = True
+                                did_tamper[0] = True
+                            out = bytes(buf)
+                            buf.clear()
+                            try:
+                                os.write(dst_fd, out)
+                            except BrokenPipeError:
+                                break
+                            break
+                continue
+            try:
+                if buf:
+                    os.write(dst_fd, bytes(buf))
+                    buf.clear()
+                os.write(dst_fd, chunk)
+            except BrokenPipeError:
+                break
+        if buf:
+            try:
+                os.write(dst_fd, bytes(buf))
+            except BrokenPipeError:
+                pass
+        os.close(dst_fd)
+    t1 = threading.Thread(target=make_relay, args=(c2s_r, srv_in_w, tamper_dir == "c2s"), daemon=True)
+    t2 = threading.Thread(target=make_relay, args=(s2c_r, cli_in_w, tamper_dir == "s2c"), daemon=True)
+    t1.start(); t2.start()
+    srv_rc = srv.wait(timeout=15)
+    cli_rc = cli.wait(timeout=15)
+    return did_tamper[0] and srv_rc != 0 and cli_rc != 0
+
+if not run_mitm("c2s", 3, 8) or not run_mitm("s2c", 1, 100):
+    sys.exit(1)
 PY
     then
-      echo "test-examples: sshServer/sshClient auth-rejection negative test failed" >"$jobs/ssh.msg"
+      echo "test-examples: sshServer/sshClient tamper-rejection negative test failed" >"$jobs/ssh.msg"
     fi
   ) &
   run_pids+=($!)
