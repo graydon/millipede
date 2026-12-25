@@ -83,13 +83,16 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
   - **SSH Stage 1 (`04f9ca75`):** named constants, deduplicated CT byte comparisons & shared
     `Session` helpers, `Channel.encodeChannelRequestExec` wiring, `mp guard SessionPhase`, and
     coupled `ServerRoot.Inv`/`ClientRoot.Inv` invariants in `Examples/Ssh/`.
+  - **SSH Stage 2 (`932b946d`):** `mp_getrandom`, `mlkem768x25519-sha256` KEX + exchange hash `H`,
+    `chacha20-poly1305@openssh.com` AEAD framing (`CipherState` + `mp guard`), and Ed25519
+    host/user-auth signature verification under `Secret UInt8` + `mp.constantTime`.
 - **Active workstreams:**
-  - **SSH Stage 2 (`doc/plans/ssh.md`):** end-to-end verified cryptography (`getrandom`,
-    `mlkem768x25519-sha256` / `curve25519-sha256` KEX, `NEWKEYS`, AEAD packet framing, Ed25519
-    host/user auth under `Secret UInt8` + `mp.constantTime`) (`taskset -c 0-5`) — running
   - **32-bit Stage 3 (`doc/plans/32bit.md`):** generalize `Millipede/Compile/Lower.lean` and
     `LowerScalar.lean` (plus `Core/{Value,Interval}.lean` if needed) to `Core.Width.w32`
     (`taskset -c 6-11`) — running
+  - **SSH Stage 3 (`doc/plans/ssh.md`):** real TCP (`listen`/`accept4`/`setsockopt`), config &
+    OpenSSH key-file loading, jailed filesystem SFTP, and OpenSSH interop (`taskset -c 0-5`) —
+    running
 - **Modularity audit:**
   - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `3bd4b608` (2026-12-25T01:40Z,
     covering `fdd3b9ce..3bd4b608`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
@@ -100,10 +103,11 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
     `scripts/githooks` and no guard files changed since `fdd3b9ce` or differ from `HEAD`.
 - **Queued after active workstreams:**
-  1. **SSH Stage 3 (`doc/plans/ssh.md`):** Real TCP (`listen`/`accept4`/`setsockopt`), config &
-     OpenSSH key-file loading, jailed filesystem SFTP, and OpenSSH interop.
-  2. **32-bit Stage 4 (`doc/plans/32bit.md`):** Add `Millipede/Target/RV32` with RV32IM machine
+  1. **32-bit Stage 4 (`doc/plans/32bit.md`):** Add `Millipede/Target/RV32` with RV32IM machine
      model, assembler, round-trip proofs, selector, and `SelProof`.
+  2. **SSH Stage 4 (`doc/plans/ssh.md`):** Interactive PTY and shell forwarding (`/dev/ptmx`,
+     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`, `poll`
+     multiplexing loop).
 - **Deferred owner decision:**
   - SIMD (`doc/plans/simd.md`) remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
 
