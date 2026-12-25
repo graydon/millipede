@@ -398,6 +398,7 @@ where
     unless base.ty matches .arr .. | .slice .. do
       throwErrorAt a "only an array or a slice is sliced, but this has type {base.ty.display}"
     if exclusive then
+      k.refuse a
       if base.ty matches .slice false _ then
         throwErrorAt a "an exclusive slice is cut only from an array or an exclusive slice"
       let root := base.root.1

@@ -532,3 +532,116 @@ mp def stickyWithoutLib (w : &mut StickyWriter UInt8) : Unit := do
   w.put 1
 
 end MetaWriter
+
+namespace MetaStructSlice
+
+public structure Buf where
+  tag : UInt64
+  data : Arr UInt64 4
+  other : Arr UInt64 4
+  deriving Data
+
+public structure Outer where
+  inner : Buf
+  extra : UInt64
+  deriving Data
+
+mp def twoSlices (a : &mut [UInt64]) (b : &mut [UInt64])
+    requires 0 < a.len ∧ 0 < b.len : Unit := do
+  a[0] := 1
+  b[0] := 2
+
+mp def readFieldSlice (b : Buf) : UInt64 := MetaSlice.first (&b.data[1...<3])
+#check (readFieldSlice.denote_eq : readFieldSlice.DenoteEq)
+#check (readFieldSlice.safe : readFieldSlice.SafeGoal)
+
+mp def readRefFieldSlice (b : &Buf) : UInt64 := MetaSlice.first (&b.data[1...<3])
+#check (readRefFieldSlice.denote_eq : readRefFieldSlice.DenoteEq)
+#check (readRefFieldSlice.safe : readRefFieldSlice.SafeGoal)
+
+mp def writeLocalFieldSlice : UInt64 := do
+  let mut b : Buf := Buf.mk 0 (.replicate 4 0) (.replicate 4 0)
+  MetaSlice.setFirst (&mut b.data[1...<3]) 7
+  b.data[1]
+#check (writeLocalFieldSlice.denote_eq : writeLocalFieldSlice.DenoteEq)
+#check (writeLocalFieldSlice.safe : writeLocalFieldSlice.SafeGoal)
+
+mp def writeRefFieldSlice (b : &mut Buf) : Unit := MetaSlice.setFirst (&mut b.data[1...<3]) 7
+#check (writeRefFieldSlice.denote_eq : writeRefFieldSlice.DenoteEq)
+#check (writeRefFieldSlice.safe : writeRefFieldSlice.SafeGoal)
+
+mp def writeNestedFieldSlice (o : &mut Outer) : Unit :=
+  MetaSlice.setFirst (&mut o.inner.data[1...<3]) 7
+#check (writeNestedFieldSlice.denote_eq : writeNestedFieldSlice.DenoteEq)
+#check (writeNestedFieldSlice.safe : writeNestedFieldSlice.SafeGoal)
+
+mp def writeDisjointFields (b : &mut Buf) : Unit :=
+  twoSlices (&mut b.data[0...<2]) (&mut b.other[0...<2])
+#check (writeDisjointFields.denote_eq : writeDisjointFields.DenoteEq)
+#check (writeDisjointFields.safe : writeDisjointFields.SafeGoal)
+
+mp def readLocalLetFieldSlice (b : Buf) : UInt64 := do
+  let s := &b.data[1...<3]
+  s[1]
+#check (readLocalLetFieldSlice.denote_eq : readLocalLetFieldSlice.DenoteEq)
+#check (readLocalLetFieldSlice.safe : readLocalLetFieldSlice.SafeGoal)
+
+mp def wholeFieldSlice (b : Buf) : UInt64 := MetaSlice.first (&b.data)
+#check (wholeFieldSlice.denote_eq : wholeFieldSlice.DenoteEq)
+#check (wholeFieldSlice.safe : wholeFieldSlice.SafeGoal)
+
+mp def wholeMutFieldSlice (b : &mut Buf) : Unit := MetaSlice.setFirst (&mut b.data) 9
+#check (wholeMutFieldSlice.denote_eq : wholeMutFieldSlice.DenoteEq)
+#check (wholeMutFieldSlice.safe : wholeMutFieldSlice.SafeGoal)
+
+mp def loopFieldSlice (b : &mut Buf) : Unit := do
+  for x in &mut b.data do
+    x := 0
+#check (loopFieldSlice.denote_eq : loopFieldSlice.DenoteEq)
+#check (loopFieldSlice.safe : loopFieldSlice.SafeGoal)
+
+set_option mp.constantTime true in
+mp def ctFieldSlice (b : &mut Buf) (secret idx : UInt64) : UInt64 := do
+  b.tag := secret
+  MetaSlice.setFirst (&mut b.data[1...<3]) 7
+  let s := &b.data[0...<2]
+  s[0] +% idx *% 0
+#check (ctFieldSlice.denote_eq : ctFieldSlice.DenoteEq)
+
+-- Negative: slice past end of struct field fails VC
+set_option mp.autoProve false in
+public mp def overrunFieldSlice (b : Buf) : UInt64 := MetaSlice.first (&b.data[2...<5])
+/-- error: Unknown constant `MetaStructSlice.overrunFieldSlice.safe` -/
+#guard_msgs in
+#check (overrunFieldSlice.safe : overrunFieldSlice.SafeGoal)
+
+-- Negative: mutable slice of immutable struct
+/-- error: `b` is not mutable; declare it with `let mut` -/
+#guard_msgs in
+mp def mutSliceImmutableStruct (b : Buf) : Unit :=
+  MetaSlice.setFirst (&mut b.data[0...<2]) 1
+
+-- Negative: mutable slice through shared borrow alias
+/--
+error: `r` names a place through a shared borrow, through which nothing is written; borrow it with `&mut` to write it
+-/
+#guard_msgs in
+mp def mutSliceSharedAlias : Unit := do
+  let mut b : Buf := Buf.mk 0 (.replicate 4 0) (.replicate 4 0)
+  let r := &b
+  MetaSlice.setFirst (&mut r.data[0...<2]) 1
+
+-- Negative: mutating struct field while field slice is live (refused by Core's borrow checker)
+mp def mutateWhileFieldSliced : UInt64 := do
+  let mut b : Buf := Buf.mk 0 (.replicate 4 1) (.replicate 4 0)
+  let s := &b.data[0...<2]
+  b.data[0] := 9
+  s[0]
+example : (Borrow.fn .w64 mutateWhileFieldSliced.core).toBool = false := by with_unfolding_all decide
+
+-- Negative: two mutable slices of the same struct field passed to one call (refused by Core's borrow checker)
+mp def twoSameFieldSlices (b : &mut Buf) : Unit :=
+  twoSlices (&mut b.data[0...<2]) (&mut b.data[2...<4])
+example : (Borrow.fn .w64 twoSameFieldSlices.core).toBool = false := by with_unfolding_all decide
+
+end MetaStructSlice
