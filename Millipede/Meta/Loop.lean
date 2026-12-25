@@ -24,8 +24,6 @@ carried values when its cells are those that `Frame.cellsOf` gives for them, and
 `Frame.worldOf` gives. The proof is one induction on the number of iterations, in `iterate_agrees`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Loop
 
 open Millipede.Core
@@ -33,7 +31,7 @@ open Millipede.Core
 /-- How one iteration of a loop's normal form ends, with the carried state after it: it goes on to
 the next iteration, it leaves the loop with `break`, or it leaves the function with `return v`.
 An iteration that ends normally or with `continue` goes on. -/
-inductive Step (ρ β : Type) where
+public inductive Step (ρ β : Type) where
   /-- the loop goes on -/
   | next (s : β)
   /-- the loop ends with `break` -/
@@ -43,7 +41,7 @@ inductive Step (ρ β : Type) where
 
 /-- Run `count` iterations of a loop body from counter value `counter`, as `Core.Exp.iterate`
 does. The result is the carried state after the loop, with the value of a `return` that left it. -/
-def iterate {ρ β : Type} (body : Nat → β → Option (Step ρ β)) :
+@[expose] public def iterate {ρ β : Type} (body : Nat → β → Option (Step ρ β)) :
     Nat → Nat → β → Option (Option ρ × β)
   | 0, _, s => some (none, s)
   | count + 1, counter, s =>
@@ -55,7 +53,7 @@ def iterate {ρ β : Type} (body : Nat → β → Option (Step ρ β)) :
 
 /-- The loop `for i in range` over the carried state `init`, which is stuck when it would run
 more than `limit` times. -/
-def run {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (init : β)
+@[expose] public def run {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (init : β)
     (body : α → β → Option (Step ρ β)) : Option (Option ρ × β) :=
   if Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit then
     iterate (fun i s => body (Counter.ofNat i) s) (Scalar.toNat range.hi - Scalar.toNat range.lo)
@@ -64,8 +62,8 @@ def run {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (init : 
 
 /-- One iteration of a loop as a step of Lean's `forIn`, over the pair of the value of a `return`
 and the carried state. -/
-@[spec]
-def forStep {α ρ β : Type} (body : α → β → Option (Step ρ β)) (i : α) (s : Option ρ × β) :
+@[spec, expose]
+public def forStep {α ρ β : Type} (body : α → β → Option (Step ρ β)) (i : α) (s : Option ρ × β) :
     Option (ForInStep (Option ρ × β)) := do
   match ← body i s.2 with
   | .next s' =>
@@ -77,22 +75,22 @@ def forStep {α ρ β : Type} (body : α → β → Option (Step ρ β)) (i : α
 
 /-- What follows a loop whose `return` gave `r`: the function's return of the value, or `next`
 when the loop finished without one. `vcgen` splits on the two. -/
-@[spec]
-def after {ρ A : Type} (r : Option ρ) (ret : ρ → Option A) (next : Option A) : Option A :=
+@[spec, expose]
+public def after {ρ A : Type} (r : Option ρ) (ret : ρ → Option A) (next : Option A) : Option A :=
   match r with
   | some v => ret v
   | none => next
 
 /-- What follows an `if` whose branch may return: the function's return of the value `v` the
 branch returned, or `next` of the value it gave. `vcgen` splits on the two. -/
-@[spec]
-def afterIf {ρ β A : Type} (v : ρ ⊕ β) (ret : ρ → Option A) (next : β → Option A) : Option A :=
+@[spec, expose]
+public def afterIf {ρ β A : Type} (v : ρ ⊕ β) (ret : ρ → Option A) (next : β → Option A) : Option A :=
   match v with
   | .inl r => ret r
   | .inr x => next x
 
 /-- How a branch of an `if` left the block: by `return` of a value, `break` or `continue`. -/
-inductive Leave (ρ : Type) where
+public inductive Leave (ρ : Type) where
   /-- `return` of the value -/
   | ret (v : ρ)
   /-- `break` -/
@@ -103,8 +101,8 @@ inductive Leave (ρ : Type) where
 /-- What follows an `if` whose branch may leave the block: the function's return of the value
 the branch returned, the loop's `brk` or `cont`, or `next` of the value the branch gave. `vcgen`
 splits on the four. -/
-@[spec]
-def afterLeave {ρ β A : Type} (v : Leave ρ ⊕ β) (ret : ρ → Option A) (brk cont : Option A)
+@[spec, expose]
+public def afterLeave {ρ β A : Type} (v : Leave ρ ⊕ β) (ret : ρ → Option A) (brk cont : Option A)
     (next : β → Option A) : Option A :=
   match v with
   | .inl (.ret r) => ret r
@@ -136,7 +134,7 @@ theorem forIn_forStep {α ρ β : Type} [Counter α] (body : α → β → Optio
 /-- A loop is a `forIn` over its range's counter values, after the test of its static bound, so
 `vcgen` proves it with an invariant. -/
 @[spec]
-theorem run_eq {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (init : β)
+public theorem run_eq {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (init : β)
     (body : α → β → Option (Step ρ β)) :
     run range limit init body =
       if Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit then
@@ -149,7 +147,7 @@ theorem run_eq {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (
 
 /-- How a Core state holds a loop's carried state: the cells it has for each carried state, and
 its world. This is data that a proof builds for one loop. -/
-structure Frame (β : Type) where
+public structure Frame (β : Type) where
   /-- the cells of a state that holds the carried state `s` -/
   cellsOf : β → List Val
   /-- the world of a state that holds the carried state `s`, which is the same for every `s` in a
@@ -157,13 +155,13 @@ structure Frame (β : Type) where
   worldOf : β → World
 
 /-- A Core state holds the carried state `s`. -/
-def Frame.Holds {β : Type} (frame : Frame β) (s : β) (st : State) : Prop :=
+@[expose] public def Frame.Holds {β : Type} (frame : Frame β) (s : β) (st : State) : Prop :=
   st.cells = frame.cellsOf s ∧ st.world = frame.worldOf s
 
 /-- An iteration of the normal form that ends in `step` agrees with a Core iteration that ends in
 `out`: the two end alike, with a Core state that holds the carried state and the encoding of the
 returned value. -/
-def StepAgrees {ρ β : Type} [Data ρ] (frame : Frame β) : Step ρ β → Option Outcome → Prop
+@[expose] public def StepAgrees {ρ β : Type} [Data ρ] (frame : Frame β) : Step ρ β → Option Outcome → Prop
   | .next s, some ⟨.normal _, st⟩ => st.cells = frame.cellsOf s ∧ st.world = frame.worldOf s
   | .next s, some ⟨.cont, st⟩ => st.cells = frame.cellsOf s ∧ st.world = frame.worldOf s
   | .brk s, some ⟨.brk, st⟩ => st.cells = frame.cellsOf s ∧ st.world = frame.worldOf s
@@ -174,7 +172,7 @@ def StepAgrees {ρ β : Type} [Data ρ] (frame : Frame β) : Step ρ β → Opti
 /-- A loop of the normal form that ends in `result` agrees with a Core loop that ends in `out`:
 the Core loop finishes normally or returns the encoding of the returned value, with a state that
 holds the carried state. -/
-def ExitAgrees {ρ β : Type} [Data ρ] (frame : Frame β) : Option ρ × β → Option Outcome → Prop
+@[expose] public def ExitAgrees {ρ β : Type} [Data ρ] (frame : Frame β) : Option ρ × β → Option Outcome → Prop
   | (none, s), out => ∃ st : State, out = some ⟨.normal .unit, st⟩ ∧ frame.Holds s st
   | (some v, s), out => ∃ st : State, out = some ⟨.ret (Data.toVal v), st⟩ ∧ frame.Holds s st
 
@@ -228,7 +226,7 @@ theorem iterate_agrees {ρ β : Type} [Data ρ] {frame : Frame β} {nf : Nat →
 
 /-- A Core loop, but for its static bound, which is the normal form's, and what it is evaluated
 against. This is data. -/
-structure CoreLoop where
+public structure CoreLoop where
   /-- what the loop is evaluated against -/
   ctx : Ctx
   /-- the counter's type -/
@@ -241,7 +239,7 @@ structure CoreLoop where
   body : Exp
 
 /-- A loop of the normal form: `Loop.run range limit init body`. This is data. -/
-structure NfLoop (α ρ β : Type) where
+public structure NfLoop (α ρ β : Type) where
   /-- the counter values -/
   range : Range α
   /-- the static bound on the number of iterations -/
@@ -254,7 +252,7 @@ structure NfLoop (α ρ β : Type) where
 /-- What the proof of a Core loop from the state `st` needs: its bounds evaluate to the normal
 form's, every iteration agrees, and `st` holds the initial carried state. This is proof-only
 evidence. -/
-structure Agrees {α ρ β : Type} [Counter α] [Data ρ] (core : CoreLoop) (st : State)
+public structure Agrees {α ρ β : Type} [Counter α] [Data ρ] (core : CoreLoop) (st : State)
     (frame : Frame β) (nf : NfLoop α ρ β) : Prop where
   /-- the Core loop's lower bound is the normal form's -/
   evalLo : core.lo.evalScalar core.ctx.width st.cells core.ty = some (Scalar.toNat nf.range.lo)
@@ -278,7 +276,7 @@ structure Agrees {α ρ β : Type} [Counter α] [Data ρ] (core : CoreLoop) (st 
 the initial state agree, the result of the normal form's loop and the outcome of the Core loop
 agree. The counter value `i` of a Core iteration is the normal form's `Counter.ofNat i`, which
 stands for `i` because it is below the upper bound, so `iterate_agrees` applies. -/
-theorem eval_agrees {α ρ β : Type} [Counter α] [Data ρ] {core : CoreLoop} {st : State}
+public theorem eval_agrees {α ρ β : Type} [Counter α] [Data ρ] {core : CoreLoop} {st : State}
     {frame : Frame β} {nf : NfLoop α ρ β} {result : Option ρ × β} (agrees : Agrees core st frame nf)
     (h : run nf.range nf.limit nf.init nf.body = some result) :
     ExitAgrees frame result

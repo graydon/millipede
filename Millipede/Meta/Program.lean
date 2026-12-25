@@ -54,8 +54,6 @@ property that `T` gives, closed under prefixes, to the machine's traces. Both `i
 must be effectful, since a pure function has no trace contract.
 -/
 
-@[expose] public section
-
 namespace Millipede.Meta
 
 open Millipede.Core
@@ -84,7 +82,7 @@ private theorem mapM_range_admits {α : Type} {f : Nat → Option α} {xs : List
 
 mutual
 /-- Any Core value decoded by `Core.Ty.decode` is admitted at that type and word width. -/
-theorem tyDecode_admits (width : Width) :
+public theorem tyDecode_admits (width : Width) :
     ∀ (ty : Ty) (bs : List UInt8) (v : Val),
       Ty.decode width ty bs = some v → Ty.admits width ty v = true
   | .unit, bs, v, h => by
@@ -207,17 +205,17 @@ end
 
 /-- Typeclass witnessing that every Core value admitted at `Data.ty α` comes from some Lean value
 of type `α` via `Data.toVal`. This is a proof obligation. -/
-class DataSurj (α : Type) [Data α] : Prop where
+public class DataSurj (α : Type) [Data α] : Prop where
   /-- witness a Lean value `a : α` whose encoding equals an admitted Core value `v` -/
   surj :
     ∀ {width : Width} {v : Val}, Ty.admits width (Data.ty α) v = true → ∃ a : α, Data.toVal a = v
 
-instance : DataSurj Unit where
+public instance : DataSurj Unit where
   surj {width v} h := by
     cases v <;> simp [Data.ty, Ty.admits] at h
     exact ⟨(), Data.toVal_unit ()⟩
 
-instance : DataSurj Bool where
+public instance : DataSurj Bool where
   surj {width v} h := by
     cases v with
     | scalar s
@@ -230,7 +228,7 @@ instance : DataSurj Bool where
       · exact ⟨true, rfl⟩
     | _ => simp [Data.ty, Ty.bool, Ty.admits] at h
 
-instance : DataSurj UInt8 where
+public instance : DataSurj UInt8 where
   surj {width v} h := by
     cases v with
     | scalar s
@@ -241,7 +239,7 @@ instance : DataSurj UInt8 where
       exact ⟨UInt8.ofNat n, by simp [Data.toVal, Val.u8, Nat.mod_eq_of_lt hlt]⟩
     | _ => simp [Data.ty, Ty.u8, Ty.admits] at h
 
-instance : DataSurj UInt32 where
+public instance : DataSurj UInt32 where
   surj {width v} h := by
     cases v with
     | scalar s
@@ -252,7 +250,7 @@ instance : DataSurj UInt32 where
       exact ⟨UInt32.ofNat n, by simp [Data.toVal, Nat.mod_eq_of_lt hlt]⟩
     | _ => simp [Data.ty, Ty.u32, Ty.admits] at h
 
-instance : DataSurj UInt64 where
+public instance : DataSurj UInt64 where
   surj {width v} h := by
     cases v with
     | scalar s
@@ -263,7 +261,7 @@ instance : DataSurj UInt64 where
       exact ⟨UInt64.ofNat n, by simp [Data.toVal, Val.u64, Nat.mod_eq_of_lt hlt]⟩
     | _ => simp [Data.ty, Ty.u64, Ty.admits] at h
 
-instance : DataSurj Int32 where
+public instance : DataSurj Int32 where
   surj {width v} h := by
     cases v with
     | scalar s
@@ -274,7 +272,7 @@ instance : DataSurj Int32 where
       exact ⟨Int32.ofBitVec (BitVec.ofNat 32 n), by simp [Data.toVal, Nat.mod_eq_of_lt hlt]⟩
     | _ => simp [Data.ty, Ty.admits] at h
 
-instance : DataSurj Int64 where
+public instance : DataSurj Int64 where
   surj {width v} h := by
     cases v with
     | scalar s
@@ -286,7 +284,7 @@ instance : DataSurj Int64 where
         ⟨Int64.ofBitVec (BitVec.ofNat 64 n), by simp [Data.toVal, Val.i64, Nat.mod_eq_of_lt hlt]⟩
     | _ => simp [Data.ty, Ty.i64, Ty.admits] at h
 
-instance : DataSurj usize where
+public instance : DataSurj usize where
   surj {width v} h := by
     cases v with
     | scalar s
@@ -296,7 +294,7 @@ instance : DataSurj usize where
       exact ⟨n, rfl⟩
     | _ => simp [Data.ty, Ty.usize, Ty.admits] at h
 
-instance {α β : Type} [Data α] [Data β] [DataSurj α] [DataSurj β] : DataSurj (α × β) where
+public instance {α β : Type} [Data α] [Data β] [DataSurj α] [DataSurj β] : DataSurj (α × β) where
   surj {width v} h := by
     cases v with
     | agg vs =>
@@ -345,7 +343,7 @@ theorem vec_surj {α : Type} [Data α] [DataSurj α] {width : Width} :
       simp [Vector.toList]
     rw [hlist, List.map_cons, hx, hxs]
 
-instance {α : Type} {n : Nat} [Data α] [DataSurj α] : DataSurj (Arr α n) where
+public instance {α : Type} {n : Nat} [Data α] [DataSurj α] : DataSurj (Arr α n) where
   surj {width v} h := by
     cases v with
     | agg vs =>
@@ -354,7 +352,7 @@ instance {α : Type} {n : Nat} [Data α] [DataSurj α] : DataSurj (Arr α n) whe
       exact ⟨xs, by rw [Data.toVal_arr, hxs]⟩
     | _ => simp [Data.ty, Ty.admits] at h
 
-instance {ε α : Type} [Data ε] [Data α] [DataSurj ε] [DataSurj α] : DataSurj (Result ε α) where
+public instance {ε α : Type} [Data ε] [Data α] [DataSurj ε] [DataSurj α] : DataSurj (Result ε α) where
   surj {width v} h := by
     cases v with
     | enum tag payload =>
@@ -370,7 +368,7 @@ instance {ε α : Type} [Data ε] [Data α] [DataSurj ε] [DataSurj α] : DataSu
 
 /-- When no public symbol of `pub` has prefix `pref`, any member `sym` of `pub` fails
 `hasCharPrefix pref`. -/
-theorem not_hasCharPrefix_of_mem_all {pub : List String} {pref sym : String}
+public theorem not_hasCharPrefix_of_mem_all {pub : List String} {pref sym : String}
     (nonePref : (pub.all fun s => !hasCharPrefix pref s) = true) (hmem : pub.contains sym = true) :
     (!hasCharPrefix pref sym) = true := by
   rw [List.all_eq_true] at nonePref
@@ -378,7 +376,7 @@ theorem not_hasCharPrefix_of_mem_all {pub : List String} {pref sym : String}
 
 /-- A string matching prefix `p` fails `hasCharPrefix q` when `p` and `q` differ within their
 shared byte length. -/
-theorem not_hasCharPrefix_of_disjoint {p q sym : String}
+public theorem not_hasCharPrefix_of_disjoint {p q sym : String}
     (disjoint :
       ((strBytes p).take (min (strBytes p).length (strBytes q).length) !=
           (strBytes q).take (min (strBytes p).length (strBytes q).length)) =
@@ -389,16 +387,16 @@ theorem not_hasCharPrefix_of_disjoint {p q sym : String}
   exact hasCharPrefix_disjoint disjoint hp hq
 
 /-- Lift a Lean root invariant `inv : R → Prop` to a Core invariant over `Core.Val`. -/
-def coreInvariant {R : Type} [Data R] (inv : R → Prop) (root : Val) : Prop :=
+@[expose] public def coreInvariant {R : Type} [Data R] (inv : R → Prop) (root : Val) : Prop :=
   ∃ r : R, root = Data.toVal r ∧ inv r
 
 /-- Every initial Core value decoded by `Link.ProgramEntry.rootStart` is admitted by `entry.root`. -/
-theorem rootStart_admits {width : Width} {entry : Link.ProgramEntry} {v : Val}
+public theorem rootStart_admits {width : Width} {entry : Link.ProgramEntry} {v : Val}
     (h : Link.ProgramEntry.rootStart width entry = some v) : Ty.admits width entry.root v = true :=
   tyDecode_admits width entry.root _ v h
 
 /-- Establish `Link.SourceObligations.initRequires` from root surjectivity and `initPre`. -/
-theorem initRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [Data R]
+public theorem initRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [Data R]
     {contracts : String → Contract} {initPre : R → Prop}
     (surj : ∀ (w : Width) (v : Val), Ty.admits w entry.root v = true → ∃ r : R, Data.toVal r = v)
     (hReq : ∀ r : R, initPre r → (contracts entry.init).requires width [Data.toVal r])
@@ -409,7 +407,7 @@ theorem initRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [
   exact ⟨hadm, hr ▸ hReq r (hPre r)⟩
 
 /-- Establish `Link.SourceObligations.stepRequires` from `coreInvariant inv` and `stepPre`. -/
-theorem stepRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [Data R]
+public theorem stepRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [Data R]
     {contracts : String → Contract} {inv stepPre : R → Prop}
     (hReq : ∀ r : R, stepPre r → (contracts entry.step).requires width [Data.toVal r])
     (hPre : ∀ r : R, inv r → stepPre r) {root : Val} (hInv : coreInvariant inv root) :
@@ -418,7 +416,7 @@ theorem stepRequires_of {width : Width} {entry : Link.ProgramEntry} {R : Type} [
   exact hReq r (hPre r hr)
 
 /-- Establish `Link.SourceObligations.initEstablishes` for a pure `init` function. -/
-theorem initEstablishes_pure {width : Width} {exits : ExternCall → Bool} {entry : Link.ProgramEntry}
+public theorem initEstablishes_pure {width : Width} {exits : ExternCall → Bool} {entry : Link.ProgramEntry}
     {R : Type} [Data R] {contracts : String → Contract} {inv initPre : R → Prop}
     {initFn : R → Option (Unit × R)}
     (surj : ∀ (w : Width) (v : Val), Ty.admits w entry.root v = true → ∃ r : R, Data.toVal r = v)
@@ -445,7 +443,7 @@ theorem initEstablishes_pure {width : Width} {exits : ExternCall → Bool} {entr
   exact ⟨p.2, hfin.symm, hEst r0 p hp⟩
 
 /-- Establish `Link.SourceObligations.stepPreserves` for a pure `step` function. -/
-theorem stepPreserves_pure {width : Width} {exits : ExternCall → Bool} {entry : Link.ProgramEntry}
+public theorem stepPreserves_pure {width : Width} {exits : ExternCall → Bool} {entry : Link.ProgramEntry}
     {R : Type} [Data R] {contracts : String → Contract} {inv stepPre : R → Prop}
     {stepFn : R → Option (Unit × R)} (hPre : ∀ r : R, inv r → stepPre r)
     (hSpec : ∀ r : R, stepPre r → ∃ res, stepFn r = some res)
@@ -471,7 +469,7 @@ theorem stepPreserves_pure {width : Width} {exits : ExternCall → Bool} {entry 
   exact ⟨p.2, hfin.symm, hStep r0 p hr0 hp⟩
 
 /-- Establish `Link.SourceObligations.initEstablishes` for an effectful `init` function. -/
-theorem initEstablishes_effect {width : Width} {exits : ExternCall → Bool}
+public theorem initEstablishes_effect {width : Width} {exits : ExternCall → Bool}
     {entry : Link.ProgramEntry} {R : Type} [Data R] {contracts : String → Contract}
     {inv initPre : R → Prop} {initPost : R → Unit → R → World → List Event → Width → Prop}
     (surj : ∀ (w : Width) (v : Val), Ty.admits w entry.root v = true → ∃ r : R, Data.toVal r = v)
@@ -503,7 +501,7 @@ theorem initEstablishes_effect {width : Width} {exits : ExternCall → Bool}
   exact ⟨r1, hfin'.symm, hEst r0 r1 world events (hPre r0) hpost hcont'⟩
 
 /-- Establish `Link.SourceObligations.stepPreserves` for an effectful `step` function. -/
-theorem stepPreserves_effect {width : Width} {exits : ExternCall → Bool} {entry : Link.ProgramEntry}
+public theorem stepPreserves_effect {width : Width} {exits : ExternCall → Bool} {entry : Link.ProgramEntry}
     {R : Type} [Data R] {contracts : String → Contract} {inv stepPre : R → Prop}
     {stepPost : R → Unit → R → World → List Event → Width → Prop}
     (hPre : ∀ r : R, inv r → stepPre r)
@@ -534,43 +532,41 @@ theorem stepPreserves_effect {width : Width} {exits : ExternCall → Bool} {entr
   exact ⟨r1, hfin'.symm, hStep r0 r1 world events hr0 hpost hcont'⟩
 
 /-- Unfold `Core.Ty.admits` on a struct value `Core.Val.agg`. -/
-theorem admits_struct_agg {width : Width} {fields : TyList} {linear : Bool} {vs : List Val} :
+public theorem admits_struct_agg {width : Width} {fields : TyList} {linear : Bool} {vs : List Val} :
     Ty.admits width (.struct fields linear) (.agg vs) = TyList.admitsAll width fields vs := by rfl
 
 /-- Unfold `Core.TyList.admitsAll` at `nil` and `[]`. -/
-theorem admitsAll_nil {width : Width} : TyList.admitsAll width .nil [] = true := by rfl
+public theorem admitsAll_nil {width : Width} : TyList.admitsAll width .nil [] = true := by rfl
 
 /-- Unfold `Core.TyList.admitsAll` at `cons` and `::`. -/
-theorem admitsAll_cons {width : Width} {t : Ty} {ts : TyList} {v : Val} {vs : List Val} :
+public theorem admitsAll_cons {width : Width} {t : Ty} {ts : TyList} {v : Val} {vs : List Val} :
     TyList.admitsAll width (.cons t ts) (v :: vs) =
       (Ty.admits width t v && TyList.admitsAll width ts vs) := by
   rfl
 
 /-- Unfold `Core.Ty.admits` on an enum value `Core.Val.enum`. -/
-theorem admits_enum_val {width : Width} {payloads : TyList} {linear : Bool} {tag : Nat}
+public theorem admits_enum_val {width : Width} {payloads : TyList} {linear : Bool} {tag : Nat}
     {payload : Val} :
     Ty.admits width (.enum payloads linear) (.enum tag payload) =
       TyList.admitsAt width payloads tag payload := by
   rfl
 
 /-- Unfold `Core.TyList.admitsAt` at tag `0`. -/
-theorem admitsAt_cons_zero {width : Width} {t : Ty} {ts : TyList} {v : Val} :
+public theorem admitsAt_cons_zero {width : Width} {t : Ty} {ts : TyList} {v : Val} :
     TyList.admitsAt width (.cons t ts) 0 v = Ty.admits width t v := by rfl
 
 /-- Unfold `Core.TyList.admitsAt` at tag `k + 1`. -/
-theorem admitsAt_cons_succ {width : Width} {t : Ty} {ts : TyList} {k : Nat} {v : Val} :
+public theorem admitsAt_cons_succ {width : Width} {t : Ty} {ts : TyList} {k : Nat} {v : Val} :
     TyList.admitsAt width (.cons t ts) (k + 1) v = TyList.admitsAt width ts k v := by rfl
 
 open Std.WP in
 /-- Extract the result existence witness from a `Triple` specification and precondition. -/
-theorem spec_is_some {α : Type} {x : Option α} {P : Prop} {Q : α → Prop}
+public theorem spec_is_some {α : Type} {x : Option α} {P : Prop} {Q : α → Prop}
     (h : Std.WP.Triple x P Q Lean.Order.bot) (hp : P) : ∃ res, x = some res :=
   let ⟨res, hres, _⟩ := Millipede.Triple.option_some h hp
   ⟨res, hres⟩
 
 end Millipede.Meta
-
-end
 
 @[expose] public meta section
 
