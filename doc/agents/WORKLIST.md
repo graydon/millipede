@@ -88,6 +88,10 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
     host/user-auth signature verification under `Secret UInt8` + `mp.constantTime`.
   - **Struct-field slicing (`7912febf`):** `&b.data[lo...<hi]` / `&mut b.data[lo...<hi]`
     verified in `Millipede/Meta/` + `k.refuse` alias fix in `Slice.lean` + `Tests/MetaSlice.lean`.
+  - **32-bit Stage 4 (`2c6a2657`):** `Millipede/Target/RV32/` (RV32IM `Instr`, `Encode`/`Decode`,
+    `RoundTrip`, `Sem`, `Frame`, `Select`, `SelProof`, `Toolchain`, `LinkFacts`) + `Tests/RV32*`.
+  - **Warning cleanup & Target proof refactor (`2c6a2657`):** zero `unusedSimpArgs`/`unusedVariables`
+    warnings in `Lib/Codec` + `Target/{RV64,X64}`, and factored `kRun_binWithRcx` in `SelOkBin`.
 - **Active workstreams:**
   - **32-bit Stage 3 (`doc/plans/32bit.md`):** generalize `Millipede/Compile/Lower.lean` and
     `LowerScalar.lean` (plus `Core/{Value,Interval}.lean` if needed) to `Core.Width.w32`
@@ -95,7 +99,9 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
   - **SSH Stage 3 (`doc/plans/ssh.md`):** real TCP (`listen`/`accept4`/`setsockopt`), config &
     OpenSSH key-file loading, jailed filesystem SFTP, and OpenSSH interop (`taskset -c 0-5`) —
     running
-  - **32-bit Stage 4 (`3e87386e`) + Warning cleanup (`67857da0`)** — in merge gate
+  - **32-bit Stage 5 prep (`RV32` Reactor & Link width):** generalize `Link.Reactor` (`h64`) and
+    `Loader.StackPlaced` (`2^47` -> `wordBits`), and add `RV32/{ReactorRun,CHeadline}.lean`
+    (`taskset -c 12-17`) — running
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
@@ -111,8 +117,9 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
     `scripts/githooks` and no guard files changed since `3bd4b608` or differ from `HEAD`.
 - **Queued after active workstreams:**
-  1. **32-bit Stage 4 (`doc/plans/32bit.md`):** Add `Millipede/Target/RV32` with RV32IM machine
-     model, assembler, round-trip proofs, selector, and `SelProof`.
+  1. **32-bit Stage 5 (`doc/plans/32bit.md`):** Wire `RV32.linuxToolchain` into
+     `Millipede/Target/Target.lean` and `lakefile.toml` (`MillipedeElab`) once Stage 3 lands, and
+     verify against GCC + QEMU user-mode emulation.
   2. **SSH Stage 4 (`doc/plans/ssh.md`):** Interactive PTY and shell forwarding (`/dev/ptmx`,
      `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`, `poll`
      multiplexing loop).
