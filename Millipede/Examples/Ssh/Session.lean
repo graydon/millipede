@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Lib.Io
+public import Millipede.Lib.Args
 public import Millipede.Examples.Ssh.Base64
 public import Millipede.Examples.Ssh.Transport
 public import Millipede.Examples.Ssh.KexAuth
@@ -87,6 +88,8 @@ public inductive SessionPhase.Step : SessionPhase → SessionPhase → Prop wher
   | channelStage : Step .authenticated .sftpReady
   /-- SFTP `INIT` / `VERSION` completed -/
   | sftpOpen : Step .sftpReady .sftpOpen
+  /-- SFTP request/response loop in `sftpOpen` -/
+  | sftpLoop : Step .sftpOpen .sftpOpen
   /-- SFTP handle opened -/
   | sftpHandleOpen : Step .sftpOpen .sftpHandleOpen
   /-- SFTP handle closed -/
@@ -870,7 +873,8 @@ mp prove sessionFormatBanner by
 
 /- Format and write the server or client SSH-2.0 banner to `fd`. -/
 public mp def sessionSendBanner (fd : UInt64) (isServer : Bool)
-  (bufB : &mut Arr UInt8 sessionBannerMax) ensures True : Result Unit Unit := do
+  (bufB : &mut Arr UInt8 sessionBannerMax) ensures
+  Trace.Always (Trace.Calls (.syscall 1)) events : Result Unit Unit := do
   let n := try? sessionFormatBanner isServer (&mut bufB)
   if n > sessionBannerMax then
     return err ()
@@ -880,7 +884,7 @@ public mp def sessionSendBanner (fd : UInt64) (isServer : Bool)
 
 /- Read and parse the peer's SSH-2.0 banner from `io` into `bufA`. -/
 public mp def sessionReadBanner (io : &mut IoStream) (bufA : &mut Arr UInt8 sessionBannerMax)
-  ensures True : Result Unit Unit := do
+  ensures Trace.Always (Trace.Calls (.syscall 0)) events : Result Unit Unit := do
   let rlen := readStreamBanner (&mut io) (&mut bufA)
   if rlen == 0 || rlen > sessionBannerMax then
     return err ()
@@ -937,6 +941,270 @@ public mp def encodeChannelClose (cl : &mut Arr UInt8 sessionChannelCtrlLen) ens
   let mut clw := cl.writer
   Codec.writeU8 (&mut clw) sshMsgChannelClose
   Codec.writeBE4 (&mut clw) 0
+
+/-! ## CLI argument parsing, OpenSSH key-file loading, and TCP socket helpers -/
+
+/- Copy `src` into `dst` when `src.len ≤ 255`. -/
+public mp def copySlice256 (src : &[UInt8]) (dst : &mut Arr UInt8 256) ensures
+  (∀ n, result = ok n → n ≤ 255) : Result Unit usize := do
+  if src.len > 255 then
+    return err ()
+  for i in 0...<min src.len 255 do
+    dst[i] := src[i]
+  return ok src.len
+
+/- Parse an ASCII decimal port number (`1..65535`). -/
+public mp def parseDecimalU64 (s : &[UInt8]) ensures
+  (∀ p, result = ok p → 1 ≤ p ∧ p < 65536) : Result Unit UInt64 := do
+  if s.len == 0 || s.len > 5 then
+    return err ()
+  let mut acc : usize := 0
+  let mut overflow := false
+  for i in 0...<min s.len 5 invariant _ _ => (∀ v, result = some v → v = err ()) ∧ acc' < 100000 do
+    let b := s[i]
+    if b < 48 || b > 57 then
+      return err ()
+    if acc < 10000 then
+      acc := acc * 10 + (b - 48).toUsize
+    else
+      overflow := true
+  if overflow || acc == 0 || acc > 65535 then
+    return err ()
+  return ok acc.toUInt64
+
+/- Parse `"2222"` or `"127.0.0.1:2222"` into a port in `1..65535`. -/
+public mp def parsePortArg (s : &[UInt8]) ensures
+  (∀ p, result = ok p → 1 ≤ p ∧ p < 65536) : Result Unit UInt64 := do
+  if s.len > 255 then
+    return err ()
+  let mut colon : usize := s.len
+  for i in 0...<min s.len 255 invariant _ _ => colon' ≤ s.len do
+    if s[i] == 58 then
+      colon := i
+  if colon < s.len then
+    return parseDecimalU64 (&s[colon + 1...<s.len])
+  return parseDecimalU64 s
+
+/- Compare two byte slices for exact equality (`a.len ≤ 256`). -/
+public mp def sliceEq (a b : &[UInt8]) : Bool := do
+  if a.len != b.len || a.len > 256 then
+    return false
+  let mut eq := true
+  for i in 0...<min a.len 256 do
+    if a[i] != b[i] then
+      eq := false
+  return eq
+
+/- Find `--flag <value>` in `cmdBuf[0...<cmdLen]`, copying `<value>` into `outVal`. -/
+public mp def findFlagValue (cmdBuf : &Arr UInt8 4096) (cmdLen : usize) (flag : &[UInt8])
+  (outVal : &mut Arr UInt8 256) requires cmdLen ≤ 4096 ∧ flag.len ≤ 256 ensures
+  True : Result Unit usize := do
+  let mut found := false
+  let mut outLen : usize := 0
+  for idx in 1...<32 invariant _ _ => True do
+    if !found then
+      let s := Args.argStart (&cmdBuf) cmdLen idx.toUInt64
+      if s < cmdLen then
+        let e := Args.argEnd (&cmdBuf) cmdLen s
+        if sliceEq (&cmdBuf[s...<e]) flag then
+          let s2 := Args.argStart (&cmdBuf) cmdLen (idx + 1).toUInt64
+          if s2 < cmdLen then
+            let e2 := Args.argEnd (&cmdBuf) cmdLen s2
+            match copySlice256 (&cmdBuf[s2...<e2]) (&mut outVal) with
+            | ok n =>
+              outLen := n
+              found := true
+            | err _ =>
+              let _ := 0
+  if found && outLen ≤ 255 then
+    return ok outLen
+  return err ()
+
+/- Check whether `flag` appears in `cmdBuf[0...<cmdLen]`. -/
+public mp def hasFlag (cmdBuf : &Arr UInt8 4096) (cmdLen : usize) (flag : &[UInt8])
+  requires cmdLen ≤ 4096 : Bool := do
+  let mut found := false
+  for idx in 1...<32 do
+    if !found then
+      let s := Args.argStart (&cmdBuf) cmdLen idx.toUInt64
+      if s < cmdLen then
+        let e := Args.argEnd (&cmdBuf) cmdLen s
+        if sliceEq (&cmdBuf[s...<e]) flag then
+          found := true
+  return found
+
+/- Read entire file `path` into `buf`, returning byte count or `err ()`. -/
+public mp def readFileToBuf (path : &[UInt8]) (buf : &mut Arr UInt8 1024) ensures
+  (∀ n, result = ok n → n ≤ 1024) : Result Unit usize := do
+  match Sys.tryOpen path Sys.oRdonly 0 with
+  | err _ => return err ()
+  | ok fd =>
+    let mut len : usize := 0
+    let mut ended := false
+    let mut failed := false
+    for _ in 0...<2048 invariant _ _ => len' ≤ 1024 do
+      if !ended && !failed && len < 1024 then
+        let n := Sys.fdRead fd (&mut buf[len...<1024])
+        if n < 0 || n > (1024 - len).toInt64 then
+          failed := true
+        else if n == 0 then
+          ended := true
+        else
+          len := len + n.toUsize
+    match Sys.tryClose fd with
+    | err _ => return err ()
+    | ok _ =>
+      if failed then
+        return err ()
+      if !ended && len == 1024 then
+        return err ()
+      return ok len
+
+/- Load the first `ssh-ed25519` public key from an `authorized_keys` or `.pub` file. -/
+public mp def loadAuthorizedEd25519Key (path : &[UInt8]) (fbuf : &mut Arr UInt8 1024)
+  (pkOut : &mut Arr UInt8 32) ensures True : Result Unit Unit := do
+  let flen := try? readFileToBuf path (&mut fbuf)
+  if flen == 0 || flen > 1024 then
+    return err ()
+  let lineSlice := &fbuf[0...<flen]
+  let mut r := lineSlice.reader
+  try? Keys.decodeAuthEd25519LineExec (&mut r) (&mut pkOut[0...<32])
+  return ok ()
+
+/- Strip PEM armor (`-----BEGIN OPENSSH PRIVATE KEY-----` .. `-----END OPENSSH PRIVATE KEY-----`)
+and whitespace into `b64Out`, returning the Base64 byte count. -/
+public mp def stripOpenSshPem (raw : &[UInt8]) (b64Out : &mut Arr UInt8 1024)
+  requires raw.len ≤ 1024 ensures (∀ n, result = ok n → n ≤ 1024) : Result Unit usize := do
+  let mut pos : usize := 0
+  let mut foundBegin := false
+  for i in 0...<min raw.len 1024 invariant _ _ => pos' ≤ raw.len do
+    if !foundBegin && raw[i] == 10 then
+      pos := i + 1
+      foundBegin := true
+  if !foundBegin || pos ≥ raw.len then
+    return err ()
+  let mut b64Len : usize := 0
+  let mut ended := false
+  let mut overflow := false
+  for i in 0...<min raw.len 1024 invariant _ _ => b64Len' ≤ 1024 do
+    if pos ≤ i && !ended && !overflow then
+      let b := raw[i]
+      if b == 45 then
+        ended := true
+      else if b != 10 && b != 13 && b != 32 then
+        if b64Len < 1024 then
+          b64Out[b64Len] := b
+          b64Len := b64Len + 1
+        else
+          overflow := true
+  if overflow || !ended || b64Len == 0 then
+    return err ()
+  return ok b64Len
+
+/- Parse an unencrypted `Ed25519PrivBlock` from `priv`, verify its checkints and public key
+match `expectedPk`, and extract the 32-byte Ed25519 seed into `skOut`. -/
+public mp def parseEd25519PrivBlock (priv : &[UInt8]) (expectedPk : &Arr UInt8 32)
+  (skOut : &mut Arr UInt8 32) ensures True : Result Unit Unit := do
+  let mut r := priv.reader
+  let c1 := try? Codec.readBE4 (&mut r)
+  let c2 := try? Codec.readBE4 (&mut r)
+  if c1 != c2 then
+    return err ()
+  let mut algBuf : Arr UInt8 32 := .replicate _ 0
+  let algLen := try? Codec.readLengthPrefixed (&mut r) 32 (&mut algBuf[0...<32])
+  if algLen != 11 || !sliceEq (&algBuf[0...<11]) (&"ssh-ed25519") then
+    return err ()
+  let mut pkBuf : Arr UInt8 64 := .replicate _ 0
+  let pkLen := try? Codec.readLengthPrefixed (&mut r) 64 (&mut pkBuf[0...<64])
+  if pkLen != 32 || !sliceEq (&pkBuf[0...<32]) (&expectedPk[0...<32]) then
+    return err ()
+  let mut skBuf : Arr UInt8 64 := .replicate _ 0
+  let skLen := try? Codec.readLengthPrefixed (&mut r) 64 (&mut skBuf[0...<64])
+  if skLen != 64 then
+    return err ()
+  for i in 0...<32 invariant _ _ => True do
+    skOut[i] := skBuf[i]
+    skBuf[i] := 0
+  return ok ()
+
+/- Load an unencrypted `openssh-key-v1` Ed25519 private key file from `path`. -/
+public mp def loadOpenSshEd25519Key (path : &[UInt8]) (raw b64Buf : &mut Arr UInt8 1024)
+  (binBuf : &mut Arr UInt8 768) (privOut : &mut Arr UInt8 512)
+  (skOut : &mut Arr UInt8 32) (pkOut : &mut Arr UInt8 32)
+  ensures True : Result Unit Unit := do
+  let rawLen := try? readFileToBuf path (&mut raw)
+  let b64Len := try? stripOpenSshPem (&raw[0...<rawLen]) (&mut b64Buf)
+  let b64Slice := &b64Buf[0...<b64Len]
+  let mut b64R := b64Slice.reader
+  let mut binW := binBuf.writer
+  try? Base64.decodeBase64 (&mut b64R) (&mut binW)
+  let binLen := binW.pos
+  if binLen == 0 || binLen > 768 then
+    return err ()
+  let envSlice := &binBuf[0...<binLen]
+  let mut envR := envSlice.reader
+  let mut saltOut : Arr UInt8 32 := .replicate _ 0
+  let mut tagOut : Arr UInt8 16 := .replicate _ 0
+  let env := try? Keys.decodeOpenSshEnvelopeExec (&mut envR) (&mut saltOut[0...<32])
+    (&mut pkOut[0...<32]) (&mut privOut[0...<512]) (&mut tagOut[0...<16])
+  match env.cipher with
+  | .none =>
+    match env.kdfKind with
+    | .none =>
+      if env.privLen < 8 || env.privLen > 512 then
+        return err ()
+      return parseEd25519PrivBlock (&privOut[0...<env.privLen]) (&pkOut) (&mut skOut)
+    | _ => return err ()
+  | _ => return err ()
+
+/- Open, bind, and listen on `127.0.0.1:<port>` with `SO_REUSEADDR`. -/
+public mp def tcpListen (port : UInt64) requires 1 ≤ port ∧ port < 65536
+  ensures True : Result Unit UInt64 := do
+  match Sys.trySocket Sys.afInet Sys.sockStream 0 with
+  | err _ => return err ()
+  | ok fd =>
+    match Sys.trySetsockoptReuseaddr fd with
+    | err _ =>
+      match Sys.tryClose fd with
+      | ok _ => return err ()
+      | err _ => return err ()
+    | ok _ =>
+      let mut addr : Arr UInt8 16 := .replicate _ 0
+      Sys.sockaddrIn 127 0 0 1 port (&mut addr)
+      match Sys.tryBind fd (&addr[0...<16]) with
+      | err _ =>
+        match Sys.tryClose fd with
+        | ok _ => return err ()
+        | err _ => return err ()
+      | ok _ =>
+        match Sys.tryListen fd 4 with
+        | err _ =>
+          match Sys.tryClose fd with
+          | ok _ => return err ()
+          | err _ => return err ()
+        | ok _ => return ok fd
+
+/- Accept one TCP connection on listening socket `lfd`. -/
+public mp def tcpAccept (lfd : UInt64) ensures True : Result Unit UInt64 := do
+  let mut peer : Arr UInt8 16 := .replicate _ 0
+  match Sys.tryAccept lfd (&mut peer) with
+  | err _ => return err ()
+  | ok fd => return ok fd
+
+/- Connect a TCP socket to `ip0.ip1.ip2.ip3:port`. -/
+public mp def tcpConnect (ip0 ip1 ip2 ip3 : UInt8) (port : UInt64)
+  requires 1 ≤ port ∧ port < 65536 ensures True : Result Unit UInt64 := do
+  match Sys.trySocket Sys.afInet Sys.sockStream 0 with
+  | err _ => return err ()
+  | ok fd =>
+    let mut addr : Arr UInt8 16 := .replicate _ 0
+    Sys.sockaddrIn ip0 ip1 ip2 ip3 port (&mut addr)
+    match Sys.tryConnect fd (&addr[0...<16]) with
+    | err _ =>
+      match Sys.tryClose fd with
+      | ok _ => return err ()
+      | err _ => return err ()
+    | ok _ => return ok fd
 
 end Millipede.Examples.Ssh.Session
 

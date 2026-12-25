@@ -25,6 +25,7 @@ mp emit Millipede.Lib.Writer "$work/writer.o"
 mp emit Millipede.Lib.Codec "$work/codec.o"
 mp emit Millipede.Lib.Sys "$work/sys.o"
 mp emit Millipede.Lib.Io "$work/io.o"
+mp emit Millipede.Lib.Args "$work/args.o"
 mp emit Millipede.Lib.Crypto.Sha256 "$work/sha256.o"
 mp emit Millipede.Lib.Crypto.Field25519 "$work/libf25519.o"
 mp emit Millipede.Lib.Crypto.Ed25519 "$work/ed25519.o"
@@ -176,3 +177,74 @@ run_mitm("s2c", 1, 1200, "host-sig-tamper")
 PY
 
 echo "PASS: SSH end-to-end pipe tests"
+
+# 4. Stage 3: Real TCP + OpenSSH key-file loading + jailed SFTP v3 tests
+ssh-keygen -q -t ed25519 -N "" -f "$work/host_key"
+ssh-keygen -q -t ed25519 -N "" -f "$work/client_key"
+mkdir -p "$work/jail"
+
+pick_port() {
+  python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'
+}
+
+# (a) Positive TCP SFTP v3 roundtrip (OPEN/WRITE/CLOSE/STAT/OPEN/READ/CLOSE/OPENDIR/READDIR/CLOSE)
+port1=$(pick_port)
+timeout 15s "$work/sshServer.run" --listen "$port1" --host-key "$work/host_key" \
+  --authorized-keys "$work/client_key.pub" --root "$work/jail" &
+srv1=$!
+sleep 0.2
+timeout 15s "$work/sshClient.run" --connect "$port1" --key "$work/client_key" \
+  --host-pub "$work/host_key.pub"
+cli1_rc=$?
+wait "$srv1"
+srv1_rc=$?
+if [ "$srv1_rc" -ne 0 ] || [ "$cli1_rc" -ne 0 ]; then
+  echo "FAIL: TCP SFTP roundtrip exited server=$srv1_rc client=$cli1_rc"
+  exit 1
+fi
+if [ ! -f "$work/jail/hello.txt" ] || [ "$(cat "$work/jail/hello.txt")" != "hello from millipede sftp" ]; then
+  echo "FAIL: jailed file hello.txt missing or unexpected contents"
+  exit 1
+fi
+echo "PASS: TCP SFTP v3 roundtrip + OpenSSH key files + jailed write/read/stat/readdir"
+
+# (b) Path-traversal rejection (../etc/passwd)
+port2=$(pick_port)
+timeout 15s "$work/sshServer.run" --listen "$port2" --host-key "$work/host_key" \
+  --authorized-keys "$work/client_key.pub" --root "$work/jail" &
+srv2=$!
+sleep 0.2
+timeout 15s "$work/sshClient.run" --connect "$port2" --key "$work/client_key" \
+  --host-pub "$work/host_key.pub" --bad-path "../etc/passwd"
+cli2_rc=$?
+wait "$srv2"
+srv2_rc=$?
+if [ "$srv2_rc" -ne 0 ] || [ "$cli2_rc" -ne 0 ]; then
+  echo "FAIL: path-traversal rejection test exited server=$srv2_rc client=$cli2_rc"
+  exit 1
+fi
+echo "PASS: path-traversal ../etc/passwd rejected by sshServer"
+
+# (c) Live OpenSSH /usr/bin/sftp interop probe
+if command -v sftp >/dev/null 2>&1; then
+  port3=$(pick_port)
+  timeout 10s "$work/sshServer.run" --listen "$port3" --host-key "$work/host_key" \
+    --authorized-keys "$work/client_key.pub" --root "$work/jail" &
+  srv3=$!
+  sleep 0.2
+  set +e
+  printf 'ls\nquit\n' | timeout 8s sftp -v -P "$port3" -i "$work/client_key" \
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o BatchMode=yes -o KexAlgorithms=mlkem768x25519-sha256 \
+    -o Ciphers=chacha20-poly1305@openssh.com -o HostKeyAlgorithms=ssh-ed25519 \
+    -b - test@127.0.0.1 >"$work/sftp_interop.log" 2>&1
+  sftp_rc=$?
+  wait "$srv3" 2>/dev/null
+  srv3_rc=$?
+  set -e
+  if grep -q "millipedesshd1.0" "$work/sftp_interop.log"; then
+    echo "INFO: OpenSSH sftp connected and negotiated banner millipedesshd1.0 (sftp_rc=$sftp_rc, srv_rc=$srv3_rc)"
+  else
+    echo "INFO: OpenSSH sftp probe exited sftp_rc=$sftp_rc srv_rc=$srv3_rc"
+  fi
+fi
