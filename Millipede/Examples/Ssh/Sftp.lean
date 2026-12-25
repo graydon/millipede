@@ -2338,6 +2338,430 @@ mp prove Channel.closeChan by
   all_goals simp_all [Channel.closeChan.Pre, Channel.closeChan.Post, Channel.Wf]
   all_goals try omega
 
+/-! ## Proved SFTP path jail -/
+
+/-- Split a byte list on `'/'` (47) into path components. -/
+@[expose] public def splitSlash : List UInt8 → List (List UInt8)
+  | [] => [[]]
+  | b :: bs =>
+    match splitSlash bs with
+    | [] => if b == 47 then [[], []] else [[b]]
+    | cur :: rest => if b == 47 then [] :: cur :: rest else (b :: cur) :: rest
+
+/-- A relative SFTP path is jailed inside `root` when both are non-empty, NUL-free, `rel` does
+not start with `'/'`, `rel` has no `".."` component, and `root ++ "/" ++ rel` fits in 255 bytes. -/
+@[expose] public def JailedPathOk (root rel : List UInt8) : Prop :=
+  1 ≤ root.length ∧
+  1 ≤ rel.length ∧
+  (0 : UInt8) ∉ root ∧
+  (0 : UInt8) ∉ rel ∧
+  rel.head? ≠ some 47 ∧
+  [46, 46] ∉ splitSlash rel ∧
+  root.length + 1 + rel.length ≤ 255
+
+/-- Pure path join `root ++ "/" ++ rel`. -/
+@[expose] public def resolveJailedPathPure (root rel : List UInt8) : List UInt8 :=
+  root ++ [47] ++ rel
+
+/-- Every valid jailed path resolves strictly inside `root` with length ≤ 255 and no NUL bytes. -/
+public theorem jailedPath_confined {root rel : List UInt8} (h : JailedPathOk root rel) :
+    (resolveJailedPathPure root rel).take (root.length + 1) = root ++ [47] ∧
+    root.length + 1 < (resolveJailedPathPure root rel).length ∧
+    (resolveJailedPathPure root rel).length ≤ 255 ∧
+    (0 : UInt8) ∉ resolveJailedPathPure root rel ∧
+    [46, 46] ∉ splitSlash rel := by
+  rcases h with ⟨_hroot1, hrel1, hnulRoot, hnulRel, _hhead, hnoDotDot, hlen⟩
+  refine ⟨?_, ?_, ?_, ?_, hnoDotDot⟩
+  · simp only [resolveJailedPathPure]
+    rw [show root ++ [47] ++ rel = (root ++ [47]) ++ rel by simp,
+      show root.length + 1 = (root ++ [47]).length by simp]
+    exact List.take_left
+  · simp [resolveJailedPathPure, List.length_append]; omega
+  · simp [resolveJailedPathPure, List.length_append]; omega
+  · simp only [resolveJailedPathPure, List.mem_append, List.mem_singleton, not_or]
+    exact ⟨⟨hnulRoot, by decide⟩, hnulRel⟩
+
+/-- True iff `rel` has a `".."` path component starting at byte index `i`. -/
+@[expose] public def isDotDotAt (rel : List UInt8) (i : Nat) : Bool :=
+  (i == 0 || rel[i - 1]! == 47) &&
+  (i + 1 < rel.length) &&
+  (rel[i]! == 46) &&
+  (rel[i + 1]! == 46) &&
+  (i + 2 == rel.length || rel[i + 2]! == 47)
+
+private theorem splitSlash_ne_nil (bs : List UInt8) : splitSlash bs ≠ [] := by
+  induction bs with
+  | nil => simp [splitSlash]
+  | cons b bs ih =>
+    simp only [splitSlash]
+    cases h : splitSlash bs with
+    | nil => exact absurd h ih
+    | cons c r => by_cases hb : b == 47 <;> simp [hb]
+
+private theorem splitSlash_head_empty (cs : List UInt8) (rest : List (List UInt8))
+    (h : splitSlash cs = [] :: rest) : cs = [] ∨ ∃ cs', cs = 47 :: cs' := by
+  cases cs with
+  | nil => left; rfl
+  | cons c cs' =>
+    right
+    simp only [splitSlash] at h
+    cases hsub : splitSlash cs' with
+    | nil => exact absurd hsub (splitSlash_ne_nil cs')
+    | cons c' r' =>
+      rw [hsub] at h
+      by_cases hc : c == 47
+      · have hc47 : c = 47 := by simpa using hc
+        exact ⟨cs', by simp [hc47]⟩
+      · simp [hc] at h
+
+private theorem splitSlash_head_dotdot (bs : List UInt8) (rest : List (List UInt8))
+    (h : splitSlash bs = [46, 46] :: rest) :
+    1 < bs.length ∧ bs[0]! = 46 ∧ bs[1]! = 46 ∧
+      (2 = bs.length ∨ bs[2]! = 47) := by
+  match bs with
+  | [] => simp [splitSlash] at h
+  | [a] =>
+    simp [splitSlash] at h
+    split at h <;> simp at h
+  | a :: b :: cs =>
+    simp only [splitSlash] at h
+    cases hcs : splitSlash cs with
+    | nil => exact absurd hcs (splitSlash_ne_nil cs)
+    | cons cur rest' =>
+      rw [hcs] at h
+      by_cases hb : b == 47
+      · simp only [hb, ↓reduceIte] at h
+        by_cases ha : a == 47 <;> simp_all
+      · simp only [hb, Bool.false_eq_true, ↓reduceIte] at h
+        by_cases ha : a == 47
+        · simp_all
+        · simp only [ha, Bool.false_eq_true, ↓reduceIte, List.cons.injEq] at h
+          rcases h with ⟨hcur, _⟩
+          cases cur with
+          | nil =>
+            simp only [List.cons.injEq, and_true] at hcur
+            refine ⟨by simp, by simp [hcur.1], by simp [hcur.2], ?_⟩
+            rcases splitSlash_head_empty cs rest' hcs with rfl | ⟨cs', rfl⟩ <;> simp
+          | cons c1 cur1 =>
+            simp at hcur
+
+private theorem isDotDotAt_cons_succ {b : UInt8} {bs : List UInt8} {i : Nat} (hi : 0 < i) :
+    isDotDotAt (b :: bs) (i + 1) = isDotDotAt bs i := by
+  cases i with
+  | zero => contradiction
+  | succ j =>
+    simp [isDotDotAt]
+
+private theorem splitSlash_tail_dotdot (bs : List UInt8) (cur : List UInt8)
+    (rest : List (List UInt8)) (hbs : splitSlash bs = cur :: rest)
+    (hmem : [46, 46] ∈ rest) :
+    ∃ i < bs.length, 0 < i ∧ isDotDotAt bs i = true := by
+  induction bs generalizing cur rest with
+  | nil => simp [splitSlash] at hbs; cases hbs.2 ▸ hmem
+  | cons b bs ih =>
+    simp only [splitSlash] at hbs
+    cases hsub : splitSlash bs with
+    | nil => exact absurd hsub (splitSlash_ne_nil bs)
+    | cons c r =>
+      rw [hsub] at hbs
+      by_cases hb : b == 47
+      · simp only [hb, ↓reduceIte, List.cons.injEq] at hbs
+        rcases hbs with ⟨_, rfl⟩
+        simp only [List.mem_cons] at hmem
+        have hb47 : b = 47 := by simpa using hb
+        subst hb47
+        rcases hmem with rfl | hr
+        · rcases splitSlash_head_dotdot bs r hsub with ⟨hlen, h0, h1, h2⟩
+          refine ⟨1, by simp; omega, by omega, ?_⟩
+          simp only [isDotDotAt, Nat.sub_self, List.getElem!_cons_zero, beq_self_eq_true,
+            List.length_cons, List.getElem!_cons_succ, h0, h1, Nat.reduceAdd,
+            Bool.true_or, Bool.true_and, decide_eq_true_eq]
+          rcases h2 with h2 | h2
+          · simp [h2, (by omega : 2 < bs.length + 1)]
+          · rcases Nat.lt_or_ge 2 bs.length with hlt2 | hge
+            · have hne3 : (3 == bs.length + 1) = false := beq_false_of_ne (by omega)
+              rw [getElem!_pos bs 2 hlt2] at h2
+              simp [hlt2, hne3, h2]
+              omega
+            · have : bs[2]! = (0 : UInt8) := getElem!_neg _ _ (by omega)
+              rw [this] at h2
+              exact absurd h2 (by decide)
+        · rcases ih c r hsub hr with ⟨i, hi, hpos, hid⟩
+          refine ⟨i + 1, by simp; omega, by omega, ?_⟩
+          rw [isDotDotAt_cons_succ hpos]
+          exact hid
+      · simp only [hb, Bool.false_eq_true, ↓reduceIte, List.cons.injEq] at hbs
+        rcases hbs with ⟨_, rfl⟩
+        rcases ih c r hsub hmem with ⟨i, hi, hpos, hid⟩
+        refine ⟨i + 1, by simp; omega, by omega, ?_⟩
+        rw [isDotDotAt_cons_succ hpos]
+        exact hid
+
+private theorem splitSlash_mem_dotdot_imp (bs : List UInt8)
+    (h : [46, 46] ∈ splitSlash bs) :
+    ∃ i < bs.length, isDotDotAt bs i = true := by
+  cases hbs : splitSlash bs with
+  | nil => rw [hbs] at h; simp at h
+  | cons cur rest =>
+    rw [hbs] at h
+    rcases List.mem_cons.mp h with rfl | hmem
+    · rcases splitSlash_head_dotdot bs rest hbs with ⟨hlen, h0, h1, h2⟩
+      refine ⟨0, by omega, ?_⟩
+      simp only [isDotDotAt, beq_self_eq_true, Bool.true_or, Bool.true_and, hlen,
+        decide_eq_true_eq, h0, h1, Nat.zero_add]
+      rcases h2 with h2 | h2
+      · simp [h2]
+      · simp [h2]
+    · rcases splitSlash_tail_dotdot bs cur rest hbs hmem with ⟨i, hi, _, hid⟩
+      exact ⟨i, hi, hid⟩
+
+/- Check that `s` (`s.len ≤ 255`) contains no NUL byte. -/
+public mp def checkNoNul (s : &[UInt8]) requires s.len ≤ 255
+    ensures result = true ↔ (0 : UInt8) ∉ s.toList : Bool := do
+  let mut okNul := true
+  for i in 0...<255
+      invariant pref _ => okNul' = true ↔ ∀ j < min pref.length s.len, s[j]! ≠ 0 do
+    if i < s.len && s[i] == 0 then
+      okNul := false
+  return okNul
+
+mp prove checkNoNul by
+  mp_vcgen
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals simp_all [checkNoNul.Pre, checkNoNul.Post, Slice.len, Range.toList]
+  all_goals try omega
+  · exact ⟨pref.length, by omega, by
+      rw [getElem!_pos _ _ (by omega)]; exact ‹s.toVector[pref.length] = 0›⟩
+  · constructor
+    · intro h j hj
+      by_cases hjp : j < min pref.length s.toList.length
+      · exact h j hjp
+      · have : j = pref.length := by omega
+        subst this
+        rw [getElem!_pos _ _ (by omega)]
+        exact ‹¬s.toVector[pref.length] = 0›
+    · intro h j hj
+      exact h j (by omega)
+  all_goals try (
+    try simp only [Nat.min_eq_right (by omega : s.toList.length ≤ pref.length + 1)]
+    constructor
+    · intro h j hj; rw [getElem!_pos _ _ (by omega)]; exact h j (by omega)
+    · intro h j hj; have := h j (by omega); rwa [getElem!_pos _ _ (by omega)] at this)
+  all_goals try (
+    constructor
+    · intro h hmem
+      rw [List.mem_iff_getElem] at hmem
+      rcases hmem with ⟨j, hj, h0⟩
+      exact h j hj h0
+    · intro hnot j hj h0
+      exact hnot (h0 ▸ List.getElem_mem hj))
+
+private theorem isDotDotAt_true_elim (rel : Slice UInt8) (i : Nat)
+    (h : isDotDotAt rel.toList i = true) :
+    (i = 0 ∨ ∃ h1 : i - 1 < rel.toList.length, rel.toVector[i - 1] = 47) ∧
+    (i + 1 < rel.toList.length) ∧
+    (∃ h2 : i < rel.toList.length, rel.toVector[i] = 46) ∧
+    (∃ h3 : i + 1 < rel.toList.length, rel.toVector[i + 1] = 46) ∧
+    (i + 2 = rel.toList.length ∨ ∃ h4 : i + 2 < rel.toList.length, rel.toVector[i + 2] = 47) := by
+  simp only [isDotDotAt, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  rcases h with ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩
+  have hlt : i < rel.toList.length := by omega
+  have hlt1 : i - 1 < rel.toList.length := by omega
+  have hvec : ∀ k (hk : k < rel.toList.length),
+      rel.toList[k]! = rel.toVector[k]'(by simpa [Slice.toList_toVector] using hk) := by
+    intro k hk
+    rw [getElem!_pos rel.toList k hk]
+    rfl
+  refine ⟨?_, h2, ⟨hlt, ?_⟩, ⟨h2, ?_⟩, ?_⟩
+  · rcases h1 with rfl | h1
+    · left; rfl
+    · right; refine ⟨hlt1, ?_⟩
+      rw [← hvec (i - 1) hlt1]; exact h1
+  · rw [← hvec i hlt]; exact h3
+  · rw [← hvec (i + 1) h2]; exact h4
+  · rcases h5 with h5 | h5
+    · left; exact h5
+    · right
+      rcases Nat.lt_or_ge (i + 2) rel.toList.length with hlt2 | hle
+      · refine ⟨hlt2, ?_⟩
+        rw [← hvec (i + 2) hlt2]; exact h5
+      · have hz := getElem!_neg rel.toList (i + 2) (by omega)
+        rw [hz] at h5
+        exact absurd h5 (by decide)
+
+private theorem isDotDotAt_eq_true_of (rel : Slice UInt8) (i : Nat)
+    (h1 : i = 0 ∨ ∃ h : i - 1 < rel.toList.length, rel.toVector[i - 1] = 47)
+    (h2 : i + 1 < rel.toList.length)
+    (h3 : ∃ h : i < rel.toList.length, rel.toVector[i] = 46)
+    (h4 : ∃ h : i + 1 < rel.toList.length, rel.toVector[i + 1] = 46)
+    (h5 : i + 2 = rel.toList.length ∨ ∃ h : i + 2 < rel.toList.length, rel.toVector[i + 2] = 47) :
+    isDotDotAt rel.toList i = true := by
+  have hvec : ∀ k (hk : k < rel.toList.length),
+      rel.toList[k]! = rel.toVector[k]'(by simpa [Slice.toList_toVector] using hk) := by
+    intro k hk; rw [getElem!_pos rel.toList k hk]; rfl
+  simp only [isDotDotAt, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq]
+  rcases h3 with ⟨hi, h3⟩
+  rcases h4 with ⟨hi1, h4⟩
+  refine ⟨⟨⟨⟨?_, h2⟩, ?_⟩, ?_⟩, ?_⟩
+  · rcases h1 with rfl | ⟨hi0, h1⟩
+    · left; rfl
+    · right; rw [hvec (i - 1) hi0]; exact h1
+  · rw [hvec i hi]; exact h3
+  · rw [hvec (i + 1) hi1]; exact h4
+  · rcases h5 with h5 | ⟨hi2, h5⟩
+    · left; exact h5
+    · right; rw [hvec (i + 2) hi2]; exact h5
+
+/- Check that `rel` (`rel.len ≤ 255`) contains no `".."` path component. -/
+public mp def checkNoDotDot (rel : &[UInt8]) requires rel.len ≤ 255
+    ensures result = true ↔ ∀ i < rel.len, isDotDotAt rel.toList i = false : Bool := do
+  let mut okDot := true
+  for i in 0...<255
+      invariant pref _ => okDot' = true ↔ ∀ j < min pref.length rel.len, isDotDotAt rel.toList j = false do
+    if i < rel.len then
+      let prevSlash := if i == 0 then true else rel[i - 1] == 47
+      if prevSlash && i + 1 < rel.len then
+        if rel[i] == 46 && rel[i + 1] == 46 then
+          let nextSlash := if i + 2 == rel.len then true else rel[i + 2] == 47
+          if nextSlash then
+            okDot := false
+  return okDot
+
+mp prove checkNoDotDot by
+  mp_vcgen
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals simp only [checkNoDotDot.Pre, checkNoDotDot.Post, Slice.len, Range.toList,
+    Scalar.toNat_usize, Scalar.bound_usize, Nat.sub_zero, Nat.zero_add, List.length_map,
+    List.length_range', List.length_append, List.length_cons, List.length_nil,
+    decide_eq_true_eq, beq_iff_eq, Bool.false_eq_true, sizeMax_eq] at *
+  all_goals try contradiction
+  all_goals try (obtain ⟨rfl, _⟩ := ‹i = pref.length ∧ _›)
+  all_goals try omega
+  all_goals try (rw [Nat.min_eq_right ‹rel.toList.length ≤ 255›] at hinv; exact hinv)
+  all_goals
+    try (
+      rw [Nat.min_eq_right (by omega : rel.toList.length ≤ pref.length + 1)] at *
+      rw [hinv]
+      constructor <;> intro h j hj <;> exact h j (by omega))
+  all_goals try (simp only [Nat.zero_min, Nat.not_lt_zero, false_implies, implies_true, iff_self])
+  all_goals
+    try (
+      constructor
+      · intro hf; exact False.elim hf
+      · intro h
+        have hbad := h pref.length (by omega)
+        have hgood := isDotDotAt_eq_true_of rel pref.length
+          (by first | left; assumption | right; exact ⟨by omega, by assumption⟩)
+          (by omega) ⟨by omega, by assumption⟩ ⟨by omega, by assumption⟩
+          (by first | left; assumption | right; exact ⟨by omega, by assumption⟩)
+        rw [hbad] at hgood
+        exact absurd hgood (by decide))
+  all_goals
+    try (
+      rw [hinv]
+      constructor
+      · intro h j hj
+        by_cases hjp : j < min pref.length rel.toList.length
+        · exact h j hjp
+        · have hj_eq : j = pref.length := by omega
+          subst hj_eq
+          cases hval : isDotDotAt rel.toList pref.length
+          · rfl
+          · exfalso
+            rcases isDotDotAt_true_elim rel pref.length hval with ⟨h1, h2, ⟨_, h3⟩, ⟨_, h4⟩, h5⟩
+            simp_all
+            try omega
+      · intro h j hj
+        exact h j (by omega))
+  all_goals
+    try (
+      constructor
+      · intro hok j hj
+        by_cases hjp : j < min pref.length rel.toList.length
+        · first
+          | exact (‹okDot = true ↔ _›.mp hok) j hjp
+          | exact (‹(okDot = true) ↔ _›.mp hok) j hjp
+          | exact hok j hjp
+        · have hj_eq : j = pref.length := by omega
+          subst hj_eq
+          simp only [isDotDotAt, Bool.and_eq_false_eq_eq_false_or_eq_false,
+            Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq, decide_eq_false_iff_not, not_lt]
+          simp_all [getElem!_pos]
+      · intro hforall
+        first
+        | (intro j hj; exact hforall j (by omega))
+        | (have hpref := hforall pref.length (by omega)
+           simp only [isDotDotAt, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
+             decide_eq_true_eq] at hpref
+           simp_all [getElem!_pos]))
+
+/- Validate `rel` against `root` and write `root ++ "/" ++ rel` into `out`, proving
+`JailedPathOk root.toList rel.toList` and that `out` holds `resolveJailedPathPure`. -/
+/- Validate `rel` against `root` and write `root ++ "/" ++ rel` into `out`, proving
+`JailedPathOk root.toList rel.toList` and that `out` holds `resolveJailedPathPure`. -/
+public mp def validateAndJoinJailedPath (root rel : &[UInt8]) (out : &mut Arr UInt8 256)
+    ensures
+    (∀ n, result = ok n →
+      JailedPathOk root.toList rel.toList ∧
+      n = root.len + 1 + rel.len ∧
+      n ≤ 255 ∧
+      out'.toList.take n = resolveJailedPathPure root.toList rel.toList) :
+    Result Unit usize := do
+  if root.len == 0 || rel.len == 0 || root.len > 255 || rel.len > 255 then
+    return err ()
+  if root.len + 1 + rel.len > 255 then
+    return err ()
+  if rel[0] == 47 then
+    return err ()
+  if !checkNoNul root || !checkNoNul rel || !checkNoDotDot rel then
+    return err ()
+  let mut w := out.writer
+  Codec.writeBytes (&mut w) root
+  Codec.writeU8 (&mut w) 47
+  Codec.writeBytes (&mut w) rel
+  return ok w.pos
+
+mp prove validateAndJoinJailedPath by
+  mp_vcgen
+  all_goals simp only [validateAndJoinJailedPath.Pre, validateAndJoinJailedPath.Post,
+    checkNoNul.Pre, checkNoNul.Post, checkNoDotDot.Pre, checkNoDotDot.Post,
+    Codec.writeBytes.Pre, Codec.writeBytes.Post, Codec.writeU8.Pre, Codec.writeU8.Post,
+    Window.pos, Window.end, written,
+    Slice.len, Slice.toList_ofVector, Slice.toList_toVector, Vector.length_toList,
+    Scalar.toNat_usize, Scalar.bound_usize, Nat.zero_add, Nat.sub_zero,
+    decide_eq_true_eq, beq_iff_eq, sizeMax_eq, and_self, ↓reduceIte] at *
+  all_goals try contradiction
+  all_goals try omega
+  all_goals try (intro n hn; cases hn)
+  all_goals try (change (_ : Nat) ≤ (_ : Nat); simp_all; omega)
+  all_goals simp_all
+  all_goals try omega
+  · have hmem : [46, 46] ∉ splitSlash rel.toList := by
+      intro hbad
+      rcases splitSlash_mem_dotdot_imp rel.toList hbad with ⟨i, hi, hid⟩
+      simp_all
+    have hhead : rel.toList.head? ≠ some 47 := by
+      cases hrl : rel.toList with
+      | nil => simp [hrl] at *
+      | cons hd tl =>
+        intro hbad
+        simp only [List.head?_cons, Option.some.injEq] at hbad
+        have h0 : rel.toVector[0] = hd := by
+          rw [← Vector.getElem_toList (xs := rel.toVector) (i := 0) (by simp [Slice.toList_toVector, hrl])]
+          simp [Slice.toList_toVector, hrl]
+        exact ‹¬rel.toVector[0] = 47› (h0.trans hbad)
+    have hpos1 : 1 ≤ root.toList.length := by cases h : root.toList <;> simp_all
+    have hpos2 : 1 ≤ rel.toList.length := by cases h : rel.toList <;> simp_all
+    refine ⟨⟨hpos1, hpos2, by simp_all, by simp_all, hhead, hmem, by omega⟩, ?_⟩
+    rcases h_writeBytes with ⟨⟨hwb1, hwb1_lo, _⟩, _⟩
+    rcases h_writeU8 with ⟨⟨hwu, hwu_lo, _⟩, _⟩
+    rcases h_writeBytes_2 with ⟨⟨hwb2, hwb2_lo, _⟩, _⟩
+    simp only [resolveJailedPathPure]
+    rw [hwb1_lo] at hwb1
+    rw [hwu_lo] at hwu
+    rw [hwb2_lo] at hwb2
+    rw [hwb2, hwu, hwb1, List.append_assoc]
+
 end Millipede.Examples.Ssh.Sftp
 
 mp unit

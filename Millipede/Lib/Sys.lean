@@ -90,6 +90,45 @@ mp extern c "mp_nonblock" fdNonblock (fd : UInt64) stack 16 cost 64 : Int64
 error number. -/
 mp extern c "mp_getrandom" getRandom (buf : &mut [UInt8]) (fl : UInt64)
   stack 16 cost 64 : Int64
+/- `listen(fd, backlog)`: 0, or a negated error number. -/
+mp extern c "mp_listen" socketListen (fd : UInt64) (backlog : UInt64)
+  stack 16 cost 64 : Int64
+/- `accept(fd, peer, &len)` with `len` at most `peer.len`: the accepted descriptor, or a negated
+error number. -/
+mp extern c "mp_accept" socketAccept (fd : UInt64) (peer : &mut [UInt8])
+  stack 32 cost 64 : Int64
+/- `setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &1, 4)`: 0, or a negated error number. -/
+mp extern c "mp_setsockopt_reuseaddr" socketReuseAddr (fd : UInt64)
+  stack 16 cost 64 : Int64
+/- `lseek(fd, offset, whence)`: the new file offset, or a negated error number. -/
+mp extern c "mp_lseek" fdLseek (fd : UInt64) (offset : UInt64) (whence : UInt64)
+  stack 16 cost 64 : Int64
+/- `pread64(fd, buf, buf.len, offset)`: bytes read, or a negated error number. -/
+mp extern c "mp_pread" fdPread (fd : UInt64) (buf : &mut [UInt8]) (offset : UInt64)
+  stack 16 cost 64 : Int64
+/- `pwrite64(fd, data, data.len, offset)`: bytes written, or a negated error number. -/
+mp extern c "mp_pwrite" fdPwrite (fd : UInt64) (data : &[UInt8]) (offset : UInt64)
+  stack 16 cost 64 : Int64
+/- `fstat(fd, &st)` packing `(st_size:8, st_mode:4, st_mtime:4)` into `out16`: 0, or a negated
+error number. -/
+mp extern c "mp_fstat_size" fdFstatSize (fd : UInt64) (out16 : &mut [UInt8])
+  stack 192 cost 128 : Int64
+/- `newfstatat(AT_FDCWD, path, &st, AT_SYMLINK_NOFOLLOW)` packing `(size:8, mode:4, mtime:4)`
+into `out16`: 0, or a negated error number. -/
+mp extern c "mp_lstat_path" lstatPath (path : &[UInt8]) (out16 : &mut [UInt8])
+  stack 448 cost 1536 : Int64
+/- `mkdirat(AT_FDCWD, path, mode)`: 0, or a negated error number. -/
+mp extern c "mp_mkdirat" mkdirAt (path : &[UInt8]) (mode : UInt64)
+  stack 320 cost 1536 : Int64
+/- `unlinkat(AT_FDCWD, path, fl)`: 0, or a negated error number. -/
+mp extern c "mp_unlinkat" unlinkAt (path : &[UInt8]) (fl : UInt64)
+  stack 320 cost 1536 : Int64
+/- `renameat(AT_FDCWD, oldPath, AT_FDCWD, newPath)`: 0, or a negated error number. -/
+mp extern c "mp_renameat" renameAt (oldPath : &[UInt8]) (newPath : &[UInt8])
+  stack 576 cost 2048 : Int64
+/- `getdents64(fd, buf, buf.len)`: bytes read into `buf`, 0 at end, or a negated error number. -/
+mp extern c "mp_getdents64" getdents64 (fd : UInt64) (buf : &mut [UInt8])
+  stack 16 cost 64 : Int64
 
 /- `socket(domain, kind, protocol)`: the new socket's descriptor. -/
 mp extern syscall 41 sysSocket (domain : UInt64) (kind : UInt64) (protocol : UInt64) : UInt64
@@ -135,6 +174,16 @@ public abbrev oCreat : UInt64 := 0x40
 public abbrev oTrunc : UInt64 := 0x200
 /-- Open flag for non-blocking I/O, `O_NONBLOCK`. -/
 public abbrev oNonblock : UInt64 := 0x800
+/-- Open flag requiring a directory, `O_DIRECTORY`. -/
+public abbrev oDirectory : UInt64 := 0x10000
+/-- `lseek` whence `SEEK_SET`. -/
+public abbrev seekSet : UInt64 := 0
+/-- `lseek` whence `SEEK_CUR`. -/
+public abbrev seekCur : UInt64 := 1
+/-- `lseek` whence `SEEK_END`. -/
+public abbrev seekEnd : UInt64 := 2
+/-- `unlinkat` flag `AT_REMOVEDIR`. -/
+public abbrev atRemovedir : UInt64 := 0x200
 
 /-- The `poll` event mask for readable data, `POLLIN`. -/
 public abbrev pollIn : UInt64 := 1
@@ -306,6 +355,117 @@ public mp def readClockMillis (clock : UInt64) (now : &mut UInt64)
     (tsp[12].toUInt64 <<< 32) ||| (tsp[13].toUInt64 <<< 40) ||| (tsp[14].toUInt64 <<< 48) ||| (tsp[15].toUInt64 <<< 56)
   now := secs *% 1000 +% nsec / 1000000
   return ok ()
+
+/- Listen on socket `fd` with `backlog`, returning `ok ()` on 0 or a negated errno. -/
+public mp def tryListen (fd : UInt64) (backlog : UInt64)
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_listen" : Result Int64 Unit := do
+  let r := socketListen fd backlog
+  if r == 0 then
+    return ok ()
+  return err (if r < 0 then r else errInvalid)
+
+/- Accept a connection on listening socket `fd`, writing peer address to `peer`. -/
+public mp def tryAccept (fd : UInt64) (peer : &mut Arr UInt8 16)
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_accept" : Result Int64 UInt64 := do
+  let r := socketAccept fd (&mut peer[0...<16])
+  if r < 0 then
+    return err r
+  return ok r.toUInt64
+
+/- Enable `SO_REUSEADDR` on socket `fd`. -/
+public mp def trySetsockoptReuseaddr (fd : UInt64)
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_setsockopt_reuseaddr" : Result Int64 Unit := do
+  let r := socketReuseAddr fd
+  if r == 0 then
+    return ok ()
+  return err (if r < 0 then r else errInvalid)
+
+/- Reposition read/write file offset on `fd`. -/
+public mp def tryLseek (fd : UInt64) (offset : UInt64) (whence : UInt64)
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_lseek" : Result Int64 Int64 := do
+  let r := fdLseek fd offset whence
+  if r < 0 then
+    return err r
+  return ok r
+
+/- Read up to `len` (`≤ 512`) bytes from `fd` at `offset` into `buf`, returning byte count or negated errno. -/
+public mp def tryPread (fd : UInt64) (buf : &mut Arr UInt8 512) (len : usize) (offset : UInt64)
+    requires len ≤ 512
+    ensures (∀ n, result = ok n → n ≤ len) ∧
+      ∃ e, events = [e] ∧ e.call.name = .cfn "mp_pread" : Result Int64 usize := do
+  let r := fdPread fd (&mut buf[0...<len]) offset
+  if r < 0 then
+    return err r
+  if r > len.toInt64 then
+    return err errIo
+  return ok r.toUsize
+
+/- Write up to `data.len` bytes to `fd` at `offset`, returning byte count or negated errno. -/
+public mp def tryPwrite (fd : UInt64) (data : &[UInt8]) (offset : UInt64)
+    ensures (∀ n, result = ok n → n ≤ data.len) ∧
+      ∃ e, events = [e] ∧ e.call.name = .cfn "mp_pwrite" ∧ e.call.bytesIn = data.toList :
+    Result Int64 usize := do
+  let r := fdPwrite fd data offset
+  if r < 0 then
+    return err r
+  if r > data.len.toInt64 then
+    return err errIo
+  return ok r.toUsize
+
+/- Stat open file descriptor `fd` into `out16` (`size:8, mode:4, mtime:4`). -/
+public mp def tryFstatSize (fd : UInt64) (out16 : &mut Arr UInt8 16)
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_fstat_size" : Result Int64 Unit := do
+  let r := fdFstatSize fd (&mut out16[0...<16])
+  if r == 0 then
+    return ok ()
+  return err (if r < 0 then r else errInvalid)
+
+/- Lstat `path` relative to CWD into `out16` (`size:8, mode:4, mtime:4`). -/
+public mp def tryLstatPath (path : &[UInt8]) (out16 : &mut Arr UInt8 16)
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_lstat_path" :
+    Result Int64 Unit := do
+  let r := lstatPath path (&mut out16[0...<16])
+  if r == 0 then
+    return ok ()
+  return err (if r < 0 then r else errInvalid)
+
+/- Create directory `path` relative to CWD with `mode`. -/
+public mp def tryMkdirAt (path : &[UInt8]) (mode : UInt64)
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_mkdirat" ∧ e.call.bytesIn = path.toList :
+    Result Int64 Unit := do
+  let r := mkdirAt path mode
+  if r == 0 then
+    return ok ()
+  return err (if r < 0 then r else errInvalid)
+
+/- Unlink `path` relative to CWD with `fl`. -/
+public mp def tryUnlinkAt (path : &[UInt8]) (fl : UInt64)
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_unlinkat" ∧ e.call.bytesIn = path.toList :
+    Result Int64 Unit := do
+  let r := unlinkAt path fl
+  if r == 0 then
+    return ok ()
+  return err (if r < 0 then r else errInvalid)
+
+/- Rename `oldPath` to `newPath` relative to CWD. -/
+public mp def tryRenameAt (oldPath : &[UInt8]) (newPath : &[UInt8])
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_renameat" ∧
+      e.call.bytesIn = oldPath.toList ++ newPath.toList : Result Int64 Unit := do
+  let r := renameAt oldPath newPath
+  if r == 0 then
+    return ok ()
+  return err (if r < 0 then r else errInvalid)
+
+/- Read `getdents64` records from directory `fd` into `buf`. -/
+public mp def tryGetdents64 (fd : UInt64) (buf : &mut Arr UInt8 512)
+    ensures (∀ n, result = ok n → n ≤ 512) ∧
+      ∃ e, events = [e] ∧ e.call.name = .cfn "mp_getdents64" : Result Int64 usize := do
+  let r := getdents64 fd (&mut buf[0...<512])
+  if r < 0 then
+    return err r
+  if r > 512 then
+    return err errIo
+  return ok r.toUsize
 
 end Millipede.Lib.Sys
 
