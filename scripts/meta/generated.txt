@@ -9483,6 +9483,26 @@ MetaSlice.word.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Opt
 _private.Millipede.Tests.MetaSlice.0.MetaSlice.word.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaSlice.word.core_body✝ #3421771083501508917
 _private.Millipede.Tests.MetaSlice.0.MetaSlice.word.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <8980 characters> #9960869484503325072
 _private.Millipede.Tests.MetaSlice.0.MetaSlice.word_body._@.Millipede.Tests.MetaSlice._hyg.1 : (c_data : Millipede.Slice UInt8) →   (c : Millipede.Window 0 c_data.len) → Option (Prod UInt64 (Millipede.Window c.lo c.hi)) #11612188548364681387 := <1285 characters> #6398948560983476716
+## Millipede.Tests.MetaSlice MetaStructSlice.overrunFieldSlice
+MetaStructSlice.overrunFieldSlice : MetaStructSlice.Buf → Option UInt64 #16504682859009932959 := fun b => _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.overrunFieldSlice_body✝ b #9018262584757330901
+MetaStructSlice.overrunFieldSlice.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <654 characters> #15347277411607606365
+MetaStructSlice.overrunFieldSlice.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.overrunFieldSlice.core width     MetaStructSlice.overrunFieldSlice.specs MetaStructSlice.overrunFieldSlice.coreSpec #2546282997562143407
+MetaStructSlice.overrunFieldSlice.CostLe : Prop #16206377925492777055 := <388 characters> #1734158322029210831
+MetaStructSlice.overrunFieldSlice.DenoteEq : Prop #16206377925492777055 := <460 characters> #10664351641007216638
+MetaStructSlice.overrunFieldSlice.Post : MetaStructSlice.Buf → UInt64 → Prop #6299670484032350710 := fun b result => True #2814442287357544532
+MetaStructSlice.overrunFieldSlice.Pre : MetaStructSlice.Buf → Prop #11401536224926414639 := fun b => True #5272911180510671653
+MetaStructSlice.overrunFieldSlice.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.overrunFieldSlice.core width     MetaStructSlice.overrunFieldSlice.specs MetaStructSlice.overrunFieldSlice.coreSpec #7057333405788519055
+MetaStructSlice.overrunFieldSlice.contract : MetaStructSlice.overrunFieldSlice.Contract #6609564943167681042
+MetaStructSlice.overrunFieldSlice.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1162 characters> #14671264382277702860
+MetaStructSlice.overrunFieldSlice.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+MetaStructSlice.overrunFieldSlice.cost_le : MetaStructSlice.overrunFieldSlice.CostLe #13145540374855540891
+MetaStructSlice.overrunFieldSlice.denote_eq : MetaStructSlice.overrunFieldSlice.DenoteEq #9739803482870526649
+MetaStructSlice.overrunFieldSlice.pre_of_isSome : (b : MetaStructSlice.Buf) →   Eq (Option.isSome (MetaStructSlice.overrunFieldSlice b)) Bool.true → MetaStructSlice.overrunFieldSlice.Pre b #2191617208602947353
+MetaStructSlice.overrunFieldSlice.sig : Millipede.Core.Sig #2713158258867833678 := <492 characters> #12635469724901158474
+MetaStructSlice.overrunFieldSlice.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "_private.Millipede.Tests.MetaSlice.0.MetaSlice.first")     (Option.some _private.Millipede.Tests.MetaSlice.0.MetaSlice.first.coreSpec) Option.none #2178020724695086012
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.overrunFieldSlice.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.overrunFieldSlice.core_body✝ #4079931383665456281
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.overrunFieldSlice.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1337 characters> #14355620963946645840
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.overrunFieldSlice_body._@.Millipede.Tests.MetaSlice._hyg.1 : MetaStructSlice.Buf → Option UInt64 #16504682859009932959 := fun b =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   do   let x ← Millipede.Op.span 2 5 4   let x ← Millipede.Op.spanElems (MetaStructSlice.Buf.data b) x   let r ← _private.Millipede.Tests.MetaSlice.0.MetaSlice.first x   instAlternativeOption.pure r #359869851985223382
 ## Millipede.Tests.MetaSlice MetaWriter.overrun
 MetaWriter.overrun : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     Option (Prod Unit (Prod (Millipede.Arr UInt8 w_data.len) (Millipede.Window w.lo w.hi))) #9403603125959818553 := fun w_data w => _private.Millipede.Tests.MetaSlice.0.MetaWriter.overrun_body✝ w_data w #6894638154525012243
 MetaWriter.overrun.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <698 characters> #11804320561501158416
@@ -9920,6 +9940,314 @@ _private.Millipede.Tests.MetaSlice.0.MetaSlice.writeWhileLent.sig : Millipede.Co
 _private.Millipede.Tests.MetaSlice.0.MetaSlice.writeWhileLent.spec : ∀ (a : Millipede.Arr UInt64 4),   Std.WP.Triple (_private.Millipede.Tests.MetaSlice.0.MetaSlice.writeWhileLent a)     (_private.Millipede.Tests.MetaSlice.0.MetaSlice.writeWhileLent.Pre a)     (fun __mp_r => _private.Millipede.Tests.MetaSlice.0.MetaSlice.writeWhileLent.Post a __mp_r) Lean.Order.bot #8216157228111020035
 _private.Millipede.Tests.MetaSlice.0.MetaSlice.writeWhileLent.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
 _private.Millipede.Tests.MetaSlice.0.MetaSlice.writeWhileLent_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Arr UInt64 4 → Option UInt64 #12435742897173293521 := <328 characters> #13190070393556685555
+## Millipede.Tests.MetaSlice _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice : MetaStructSlice.Buf → UInt64 → UInt64 → Option (Prod UInt64 MetaStructSlice.Buf) #1783934859195986187 := fun b secret idx => _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice_body✝ b secret idx #17409662771644347139
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1268 characters> #8114278722258056555
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.core width     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.specs     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.coreSpec #18023900011606699727
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.CostLe : Prop #16206377925492777055 := <418 characters> #4385344262468107216
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.DenoteEq : Prop #16206377925492777055 := <493 characters> #13720243650676133574
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.Post : MetaStructSlice.Buf → UInt64 → UInt64 → UInt64 → MetaStructSlice.Buf → Prop #11525381193974038596 := fun b secret idx result b' => True #3463307024596268638
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.Pre : MetaStructSlice.Buf → UInt64 → UInt64 → Prop #6451210797145772953 := fun b secret idx => True #9501195285340785842
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.core width     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.specs     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.coreSpec #2077343005535045863
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.contract : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.Contract #12542308841611561964
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.core_body✝ #6851032151573292870
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.coreSpec : Millipede.Core.Spec #15653003677477802974 := <2088 characters> #9811847868439994948
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <2984 characters> #530310728606186871
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.cost : Nat #17138770655250818868 := 512 #9261495517617903407
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.cost_le : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.CostLe #18344171443072313150
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.denote_eq : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.DenoteEq #5072336864140865838
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.pre_of_isSome : (b : MetaStructSlice.Buf) →   (secret idx : UInt64) →     Eq (Option.isSome (_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice b secret idx)) Bool.true →       _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.Pre b secret idx #13302209707936901934
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.safe : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.SafeGoal #12355996778811769912
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.sig : Millipede.Core.Sig #2713158258867833678 := <682 characters> #10724609485457225753
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.spec : <387 characters> #9524549221069103608
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "_private.Millipede.Tests.MetaSlice.0.MetaSlice.setFirst")     (Option.some _private.Millipede.Tests.MetaSlice.0.MetaSlice.setFirst.coreSpec) Option.none #3970100578129799586
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.ctFieldSlice_body._@.Millipede.Tests.MetaSlice._hyg.1 : MetaStructSlice.Buf → UInt64 → UInt64 → Option (Prod UInt64 MetaStructSlice.Buf) #1783934859195986187 := <856 characters> #3935238179657895945
+## Millipede.Tests.MetaSlice _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice : MetaStructSlice.Buf → Option (Prod Unit MetaStructSlice.Buf) #9153220063977805950 := fun b => _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice_body✝ b #6370319589891131147
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1012 characters> #15525617605383740066
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.Contract : Prop #16206377925492777055 := <301 characters> #17765729405882695880
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.CostLe : Prop #16206377925492777055 := <309 characters> #11861057592340071481
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.DenoteEq : Prop #16206377925492777055 := <346 characters> #12266167499892898512
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.Post : MetaStructSlice.Buf → Unit → MetaStructSlice.Buf → Prop #5747642527318188830 := fun b result b' => True #14700722284817949439
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.Pre : MetaStructSlice.Buf → Prop #11401536224926414639 := fun b => True #5272911180510671653
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.core width     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.specs     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.coreSpec #13087919487174677831
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.contract : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.Contract #4622619108844995722
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.core_body✝ #9338233750973737330
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1556 characters> #2697134516305087332
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1046 characters> #10507907235602091221
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.cost_le : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.CostLe #16305231315658536209
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.denote_eq : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.DenoteEq #6043542555393843813
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.pre_of_isSome : (b : MetaStructSlice.Buf) →   Eq (Option.isSome (_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice b)) Bool.true →     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.Pre b #6985409983643218022
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.safe : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.SafeGoal #9542340942076021635
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.sig : Millipede.Core.Sig #2713158258867833678 := <516 characters> #9518532274907654957
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.spec : <332 characters> #14019774324287671024
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.loopFieldSlice_body._@.Millipede.Tests.MetaSlice._hyg.1 : MetaStructSlice.Buf → Option (Prod Unit MetaStructSlice.Buf) #9153220063977805950 := <590 characters> #11674266635053494606
+## Millipede.Tests.MetaSlice _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced : Option UInt64 #11663051141940849032 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced_body✝ #3485398309653678916
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <414 characters> #5203970616620696969
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.Contract : Prop #16206377925492777055 := <325 characters> #14688297378855959868
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.CostLe : Prop #16206377925492777055 := <325 characters> #963161743790000890
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.DenoteEq : Prop #16206377925492777055 := <362 characters> #1622511306750620390
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.Post : UInt64 → Prop #3301450977233025382 := fun result => True #10381880485415692783
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.Pre : Prop #16206377925492777055 := True #5077850081105066906
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.SafeGoal : Prop #16206377925492777055 := <320 characters> #6427835807709920736
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.contract : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.Contract #17939915541301173529
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.core_body✝ #10964887761361686125
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.coreSpec : Millipede.Core.Spec #15653003677477802974 := <637 characters> #9468069207813451153
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <3021 characters> #1170325068199064490
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.cost_le : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.CostLe #6178648553940099263
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.denote_eq : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.DenoteEq #5211456234074097039
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.pre_of_isSome : Eq (Option.isSome _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced) Bool.true →   _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.Pre #14899078224409702543
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.safe : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.SafeGoal #8234576692345478909
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.nil, result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #8160743261313018326
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.spec : Std.WP.Triple _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced   _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.Pre   (fun __mp_r => _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.Post __mp_r) Lean.Order.bot #12972811342402947469
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.mutateWhileFieldSliced_body._@.Millipede.Tests.MetaSlice._hyg.1 : Option UInt64 #11663051141940849032 := <676 characters> #13740269837196567133
+## Millipede.Tests.MetaSlice _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice : MetaStructSlice.Buf → Option UInt64 #16504682859009932959 := fun b => _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice_body✝ b #307550111646524184
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <722 characters> #10207947561686295885
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.Contract : Prop #16206377925492777055 := <301 characters> #7170881729074191394
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.CostLe : Prop #16206377925492777055 := <419 characters> #3987383201763353492
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.DenoteEq : Prop #16206377925492777055 := <491 characters> #7786416779113151445
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.Post : MetaStructSlice.Buf → UInt64 → Prop #6299670484032350710 := fun b result => True #2814442287357544532
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.Pre : MetaStructSlice.Buf → Prop #11401536224926414639 := fun b => True #5272911180510671653
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.core width     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.specs     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.coreSpec #14119533942712957843
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.contract : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.Contract #11246506514092590737
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.core_body✝ #14943470832620368508
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1264 characters> #10007538081924107440
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1371 characters> #12134523894409213801
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.cost_le : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.CostLe #3219923483672669221
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.denote_eq : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.DenoteEq #10361470990797833591
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.pre_of_isSome : (b : MetaStructSlice.Buf) →   Eq (Option.isSome (_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice b)) Bool.true →     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.Pre b #13800912357364690326
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.safe : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.SafeGoal #5903364860070468854
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.sig : Millipede.Core.Sig #2713158258867833678 := <492 characters> #12635469724901158474
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.spec : <313 characters> #6338083306023498710
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "_private.Millipede.Tests.MetaSlice.0.MetaSlice.first")     (Option.some _private.Millipede.Tests.MetaSlice.0.MetaSlice.first.coreSpec) Option.none #2178020724695086012
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readFieldSlice_body._@.Millipede.Tests.MetaSlice._hyg.1 : MetaStructSlice.Buf → Option UInt64 #16504682859009932959 := fun b =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   do   let x ← Millipede.Op.span 1 3 4   let x ← Millipede.Op.spanElems (MetaStructSlice.Buf.data b) x   let r ← _private.Millipede.Tests.MetaSlice.0.MetaSlice.first x   instAlternativeOption.pure r #7229806444577812236
+## Millipede.Tests.MetaSlice _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice : MetaStructSlice.Buf → Option UInt64 #16504682859009932959 := fun b => _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice_body✝ b #13224987015120386631
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <738 characters> #3029639288345336383
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.Contract : Prop #16206377925492777055 := <325 characters> #5650330369703811722
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.CostLe : Prop #16206377925492777055 := <325 characters> #2145038589473062039
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.DenoteEq : Prop #16206377925492777055 := <362 characters> #408722603778569547
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.Post : MetaStructSlice.Buf → UInt64 → Prop #6299670484032350710 := fun b result => True #2814442287357544532
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.Pre : MetaStructSlice.Buf → Prop #11401536224926414639 := fun b => True #5272911180510671653
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.SafeGoal : Prop #16206377925492777055 := <320 characters> #16055125038850040692
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.contract : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.Contract #18195024784713706803
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.core_body✝ #873846972231411325
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1288 characters> #176420202825460758
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1102 characters> #8041833177244786031
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.cost : Nat #17138770655250818868 := 128 #9652866694857486872
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.cost_le : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.CostLe #4653408437240027793
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.denote_eq : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.DenoteEq #10239013180281244461
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.pre_of_isSome : (b : MetaStructSlice.Buf) →   Eq (Option.isSome (_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice b)) Bool.true →     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.Pre b #9951419831887560666
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.safe : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.SafeGoal #17922060930059641286
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.sig : Millipede.Core.Sig #2713158258867833678 := <492 characters> #12635469724901158474
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.spec : <341 characters> #14506621646579767909
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readLocalLetFieldSlice_body._@.Millipede.Tests.MetaSlice._hyg.1 : MetaStructSlice.Buf → Option UInt64 #16504682859009932959 := fun b =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   do   let x ← Millipede.Op.span 1 3 4   have s : Millipede.Span := x   let x ← Millipede.Op.spanIdx (MetaStructSlice.Buf.data b) s 1   instAlternativeOption.pure x #14232774602227738410
+## Millipede.Tests.MetaSlice _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice : MetaStructSlice.Buf → Option UInt64 #16504682859009932959 := fun b => _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice_body✝ b #13378922167093805964
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <728 characters> #2550437929533369055
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.Contract : Prop #16206377925492777055 := <310 characters> #1104828644705885447
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.CostLe : Prop #16206377925492777055 := <425 characters> #15368016072346919131
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.DenoteEq : Prop #16206377925492777055 := <497 characters> #4633862446503431707
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.Post : MetaStructSlice.Buf → UInt64 → Prop #6299670484032350710 := fun b result => True #2814442287357544532
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.Pre : MetaStructSlice.Buf → Prop #11401536224926414639 := fun b => True #5272911180510671653
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.SafeGoal : Prop #16206377925492777055 := <305 characters> #12516374602937134308
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.contract : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.Contract #15729061699365824594
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.core_body✝ #12002541769562055262
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1273 characters> #15056649814150649076
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1437 characters> #1333769745095637939
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.cost_le : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.CostLe #1626052439985138483
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.denote_eq : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.DenoteEq #13321826787825046227
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.pre_of_isSome : (b : MetaStructSlice.Buf) →   Eq (Option.isSome (_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice b)) Bool.true →     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.Pre b #16894821767923398589
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.safe : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.SafeGoal #472724481586558751
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.sig : Millipede.Core.Sig #2713158258867833678 := <545 characters> #12794792795370629753
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.spec : <322 characters> #4703691129274549069
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "_private.Millipede.Tests.MetaSlice.0.MetaSlice.first")     (Option.some _private.Millipede.Tests.MetaSlice.0.MetaSlice.first.coreSpec) Option.none #2178020724695086012
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.readRefFieldSlice_body._@.Millipede.Tests.MetaSlice._hyg.1 : MetaStructSlice.Buf → Option UInt64 #16504682859009932959 := fun b =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   do   let x ← Millipede.Op.span 1 3 4   let x ← Millipede.Op.spanElems (MetaStructSlice.Buf.data b) x   let r ← _private.Millipede.Tests.MetaSlice.0.MetaSlice.first x   instAlternativeOption.pure r #7229806444577812236
+## Millipede.Tests.MetaSlice _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices : MetaStructSlice.Buf → Option (Prod Unit MetaStructSlice.Buf) #9153220063977805950 := fun b => _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices_body✝ b #896356357633308033
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1020 characters> #14416263576890740940
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.Contract : Prop #16206377925492777055 := <313 characters> #5090190776960657121
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.CostLe : Prop #16206377925492777055 := <449 characters> #1384185295096845545
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.DenoteEq : Prop #16206377925492777055 := <519 characters> #10082097912444292811
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.Post : MetaStructSlice.Buf → Unit → MetaStructSlice.Buf → Prop #5747642527318188830 := fun b result b' => True #14700722284817949439
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.Pre : MetaStructSlice.Buf → Prop #11401536224926414639 := fun b => True #5272911180510671653
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.SafeGoal : Prop #16206377925492777055 := <308 characters> #4396263426516612801
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.contract : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.Contract #10345477968666251061
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.core_body✝ #17915694663448985129
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1568 characters> #12291295216230756112
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1915 characters> #16277730358809097740
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.cost : Nat #17138770655250818868 := 512 #9261495517617903407
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.cost_le : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.CostLe #1846688617958788647
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.denote_eq : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.DenoteEq #7861457945325710406
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.pre_of_isSome : (b : MetaStructSlice.Buf) →   Eq (Option.isSome (_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices b)) Bool.true →     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.Pre b #16869139917440681402
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.safe : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.SafeGoal #12620711860940071557
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.sig : Millipede.Core.Sig #2713158258867833678 := <516 characters> #9518532274907654957
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.spec : <344 characters> #789745491586780698
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices")     (Option.some _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.coreSpec) Option.none #6191114062003778419
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSameFieldSlices_body._@.Millipede.Tests.MetaSlice._hyg.1 : MetaStructSlice.Buf → Option (Prod Unit MetaStructSlice.Buf) #9153220063977805950 := <847 characters> #2829800244486723216
+## Millipede.Tests.MetaSlice _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices : (a b : Millipede.Slice UInt64) → Option (Prod Unit (Prod (Millipede.Arr UInt64 a.len) (Millipede.Arr UInt64 b.len))) #4877713199732849042 := fun a b => _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices_body✝ a b #2895839672948198049
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <729 characters> #3731997264051841722
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.core width     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.specs     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.coreSpec #6092809682385659617
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.cost #3256673725725082479
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.DenoteEq : Prop #16206377925492777055 := <336 characters> #2742007322257709640
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.Post : (a b : Millipede.Slice UInt64) → Unit → Millipede.Arr UInt64 a.len → Millipede.Arr UInt64 b.len → Prop #5822728766099992382 := fun a b result a' b' => True #15479809290101491117
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.Pre : Millipede.Slice UInt64 → Millipede.Slice UInt64 → Prop #6223723655203393685 := fun a b => And (instLTNat.lt 0 a.len) (instLTNat.lt 0 b.len) #12943386593596667946
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.core width     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.specs     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.coreSpec #12021810824352026835
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.contract : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.Contract #935055882267045769
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.core_body✝ #3010337676868927066
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1230 characters> #15933706476189192701
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <840 characters> #962909376215157180
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.cost_le : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.CostLe #13203701852690152631
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.denote_eq : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.DenoteEq #16460254980241697497
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.pre_of_isSome : (a b : Millipede.Slice UInt64) →   Eq (Option.isSome (_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices a b)) Bool.true →     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.Pre a b #3294942847832867774
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.safe : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.SafeGoal #13127044783156794377
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.slice Bool.true (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64))       (List.cons (Millipede.Core.Ty.slice Bool.true (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64)) List.nil),   result := Millipede.Core.Ty.unit } #13457447936264420067
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.spec : <353 characters> #7506634223601933496
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices_body._@.Millipede.Tests.MetaSlice._hyg.1 : (a b : Millipede.Slice UInt64) → Option (Prod Unit (Prod (Millipede.Arr UInt64 a.len) (Millipede.Arr UInt64 b.len))) #4877713199732849042 := <611 characters> #8132275066540419657
+## Millipede.Tests.MetaSlice _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice : MetaStructSlice.Buf → Option UInt64 #16504682859009932959 := fun b => _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice_body✝ b #15334825677251177794
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <724 characters> #825234780516352562
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.Contract : Prop #16206377925492777055 := <304 characters> #10524408158883968328
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.CostLe : Prop #16206377925492777055 := <421 characters> #5174877293574600027
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.DenoteEq : Prop #16206377925492777055 := <493 characters> #12630172684738688993
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.Post : MetaStructSlice.Buf → UInt64 → Prop #6299670484032350710 := fun b result => True #2814442287357544532
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.Pre : MetaStructSlice.Buf → Prop #11401536224926414639 := fun b => True #5272911180510671653
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.core width     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.specs     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.coreSpec #9731044583868472346
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.contract : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.Contract #17218080424696333359
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.core_body✝ #8086512610971904240
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1267 characters> #5451768663718103110
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1372 characters> #8407053428909213470
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.cost_le : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.CostLe #13320341316192976867
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.denote_eq : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.DenoteEq #11639162110470167745
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.pre_of_isSome : (b : MetaStructSlice.Buf) →   Eq (Option.isSome (_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice b)) Bool.true →     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.Pre b #14641246652223903280
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.safe : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.SafeGoal #3003774849099137388
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.sig : Millipede.Core.Sig #2713158258867833678 := <492 characters> #12635469724901158474
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.spec : <316 characters> #11380718763183792279
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "_private.Millipede.Tests.MetaSlice.0.MetaSlice.first")     (Option.some _private.Millipede.Tests.MetaSlice.0.MetaSlice.first.coreSpec) Option.none #2178020724695086012
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeFieldSlice_body._@.Millipede.Tests.MetaSlice._hyg.1 : MetaStructSlice.Buf → Option UInt64 #16504682859009932959 := fun b =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   do   let x ← Millipede.Op.span 0 4 4   let x ← Millipede.Op.spanElems (MetaStructSlice.Buf.data b) x   let r ← _private.Millipede.Tests.MetaSlice.0.MetaSlice.first x   instAlternativeOption.pure r #6890349330014688067
+## Millipede.Tests.MetaSlice _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice : MetaStructSlice.Buf → Option (Prod Unit MetaStructSlice.Buf) #9153220063977805950 := fun b => _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice_body✝ b #1799256787151683673
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1020 characters> #14797111127618002605
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.Contract : Prop #16206377925492777055 := <313 characters> #9152569812141433999
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.CostLe : Prop #16206377925492777055 := <430 characters> #1098358467025822033
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.DenoteEq : Prop #16206377925492777055 := <505 characters> #17268863896217296032
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.Post : MetaStructSlice.Buf → Unit → MetaStructSlice.Buf → Prop #5747642527318188830 := fun b result b' => True #14700722284817949439
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.Pre : MetaStructSlice.Buf → Prop #11401536224926414639 := fun b => True #5272911180510671653
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.SafeGoal : Prop #16206377925492777055 := <308 characters> #2250333844852925045
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.contract : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.Contract #11382572893623511822
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.core_body✝ #5034639226346239601
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1568 characters> #6579677122787734977
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1522 characters> #16051559127499937697
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.cost_le : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.CostLe #12030576326985254519
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.denote_eq : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.DenoteEq #5650592470046511315
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.pre_of_isSome : (b : MetaStructSlice.Buf) →   Eq (Option.isSome (_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice b)) Bool.true →     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.Pre b #687071269162361355
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.safe : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.SafeGoal #3002370039981932236
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.sig : Millipede.Core.Sig #2713158258867833678 := <516 characters> #9518532274907654957
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.spec : <344 characters> #5441007173992956274
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "_private.Millipede.Tests.MetaSlice.0.MetaSlice.setFirst")     (Option.some _private.Millipede.Tests.MetaSlice.0.MetaSlice.setFirst.coreSpec) Option.none #3970100578129799586
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.wholeMutFieldSlice_body._@.Millipede.Tests.MetaSlice._hyg.1 : MetaStructSlice.Buf → Option (Prod Unit MetaStructSlice.Buf) #9153220063977805950 := <601 characters> #6201680987085140918
+## Millipede.Tests.MetaSlice _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields : MetaStructSlice.Buf → Option (Prod Unit MetaStructSlice.Buf) #9153220063977805950 := fun b => _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields_body✝ b #3901445180421829240
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1022 characters> #4313978415219856852
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.Contract : Prop #16206377925492777055 := <316 characters> #11283842447182817970
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.CostLe : Prop #16206377925492777055 := <451 characters> #1754883774626744150
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.DenoteEq : Prop #16206377925492777055 := <521 characters> #6450802363836513772
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.Post : MetaStructSlice.Buf → Unit → MetaStructSlice.Buf → Prop #5747642527318188830 := fun b result b' => True #14700722284817949439
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.Pre : MetaStructSlice.Buf → Prop #11401536224926414639 := fun b => True #5272911180510671653
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.SafeGoal : Prop #16206377925492777055 := <311 characters> #5566815926041254924
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.contract : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.Contract #17928264686257764720
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.core_body✝ #4198585759155492376
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1571 characters> #5406357643382416419
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1916 characters> #8084037842618581862
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.cost : Nat #17138770655250818868 := 512 #9261495517617903407
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.cost_le : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.CostLe #6745836892961321509
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.denote_eq : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.DenoteEq #10094116365925635722
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.pre_of_isSome : (b : MetaStructSlice.Buf) →   Eq (Option.isSome (_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields b)) Bool.true →     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.Pre b #16677823859927647188
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.safe : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.SafeGoal #13449376472026075945
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.sig : Millipede.Core.Sig #2713158258867833678 := <516 characters> #9518532274907654957
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.spec : <353 characters> #2418031041917904421
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices")     (Option.some _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.twoSlices.coreSpec) Option.none #6191114062003778419
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeDisjointFields_body._@.Millipede.Tests.MetaSlice._hyg.1 : MetaStructSlice.Buf → Option (Prod Unit MetaStructSlice.Buf) #9153220063977805950 := <846 characters> #9938305676918289489
+## Millipede.Tests.MetaSlice _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice : Option UInt64 #11663051141940849032 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice_body✝ #9402281172850152988
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <410 characters> #14503515467212720917
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.Contract : Prop #16206377925492777055 := <319 characters> #12815799504097945021
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.CostLe : Prop #16206377925492777055 := <434 characters> #9785243402074271048
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.DenoteEq : Prop #16206377925492777055 := <509 characters> #5245834259652582663
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.Post : UInt64 → Prop #3301450977233025382 := fun result => True #10381880485415692783
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.Pre : Prop #16206377925492777055 := True #5077850081105066906
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.SafeGoal : Prop #16206377925492777055 := <314 characters> #11003726259029330268
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.contract : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.Contract #7848233803696872536
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.core_body✝ #3082083656467545986
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.coreSpec : Millipede.Core.Spec #15653003677477802974 := <631 characters> #9987952403399831254
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <3379 characters> #3397586478631249469
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.cost : Nat #17138770655250818868 := 512 #9261495517617903407
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.cost_le : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.CostLe #17839891721666539968
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.denote_eq : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.DenoteEq #10306383192792844820
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.pre_of_isSome : Eq (Option.isSome _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice) Bool.true →   _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.Pre #16559951969819882489
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.safe : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.SafeGoal #1478934106725787374
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.nil, result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #8160743261313018326
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.spec : Std.WP.Triple _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice   _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.Pre   (fun __mp_r => _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.Post __mp_r) Lean.Order.bot #14233050927534844095
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "_private.Millipede.Tests.MetaSlice.0.MetaSlice.setFirst")     (Option.some _private.Millipede.Tests.MetaSlice.0.MetaSlice.setFirst.coreSpec) Option.none #3970100578129799586
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeLocalFieldSlice_body._@.Millipede.Tests.MetaSlice._hyg.1 : Option UInt64 #11663051141940849032 := <745 characters> #5677594098983281090
+## Millipede.Tests.MetaSlice _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice : MetaStructSlice.Outer → Option (Prod Unit MetaStructSlice.Outer) #9101295288872883296 := fun o => _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice_body✝ o #3826475760779744444
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1046 characters> #14954735466974400718
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.Contract : Prop #16206377925492777055 := <322 characters> #7187315590940691865
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.CostLe : Prop #16206377925492777055 := <436 characters> #17652615228339627385
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.DenoteEq : Prop #16206377925492777055 := <511 characters> #7518811122812724457
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.Post : MetaStructSlice.Outer → Unit → MetaStructSlice.Outer → Prop #7776101247863976995 := fun o result o' => True #2813658016158883791
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.Pre : MetaStructSlice.Outer → Prop #17810437882658294916 := fun o => True #1945489122640110139
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.SafeGoal : Prop #16206377925492777055 := <317 characters> #18375508932174625872
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.contract : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.Contract #11097939150565636982
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.core_body✝ #3840059365972824881
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1605 characters> #4051759647403988505
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1808 characters> #11036097974130917765
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.cost_le : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.CostLe #7903645370057154659
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.denote_eq : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.DenoteEq #18278113492142344658
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.pre_of_isSome : (o : MetaStructSlice.Outer) →   Eq (Option.isSome (_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice o)) Bool.true →     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.Pre o #12358509805171694251
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.safe : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.SafeGoal #8881143111729838995
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.sig : Millipede.Core.Sig #2713158258867833678 := <755 characters> #8204319214324529768
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.spec : <361 characters> #17852250994138949301
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "_private.Millipede.Tests.MetaSlice.0.MetaSlice.setFirst")     (Option.some _private.Millipede.Tests.MetaSlice.0.MetaSlice.setFirst.coreSpec) Option.none #3970100578129799586
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeNestedFieldSlice_body._@.Millipede.Tests.MetaSlice._hyg.1 : MetaStructSlice.Outer → Option (Prod Unit MetaStructSlice.Outer) #9101295288872883296 := <836 characters> #10315912534409372395
+## Millipede.Tests.MetaSlice _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice : MetaStructSlice.Buf → Option (Prod Unit MetaStructSlice.Buf) #9153220063977805950 := fun b => _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice_body✝ b #16330056393872323421
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1020 characters> #11860298439389078105
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.Contract : Prop #16206377925492777055 := <313 characters> #15348959381085545879
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.CostLe : Prop #16206377925492777055 := <430 characters> #7923494646818680428
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.DenoteEq : Prop #16206377925492777055 := <505 characters> #16777810871624509804
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.Post : MetaStructSlice.Buf → Unit → MetaStructSlice.Buf → Prop #5747642527318188830 := fun b result b' => True #14700722284817949439
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.Pre : MetaStructSlice.Buf → Prop #11401536224926414639 := fun b => True #5272911180510671653
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.SafeGoal : Prop #16206377925492777055 := <308 characters> #12875024645197352824
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.contract : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.Contract #15799285131113328840
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.core_body✝ #17973276159762901276
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1568 characters> #1675978326041197339
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.core_body._@.Millipede.Tests.MetaSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1522 characters> #3627957249108011941
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.cost_le : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.CostLe #6844854685121044334
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.denote_eq : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.DenoteEq #3026303988641242395
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.pre_of_isSome : (b : MetaStructSlice.Buf) →   Eq (Option.isSome (_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice b)) Bool.true →     _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.Pre b #1117421306537123430
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.safe : _private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.SafeGoal #6615104556016072651
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.sig : Millipede.Core.Sig #2713158258867833678 := <516 characters> #9518532274907654957
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.spec : <344 characters> #13129328536797543965
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "_private.Millipede.Tests.MetaSlice.0.MetaSlice.setFirst")     (Option.some _private.Millipede.Tests.MetaSlice.0.MetaSlice.setFirst.coreSpec) Option.none #3970100578129799586
+_private.Millipede.Tests.MetaSlice.0.MetaStructSlice.writeRefFieldSlice_body._@.Millipede.Tests.MetaSlice._hyg.1 : MetaStructSlice.Buf → Option (Prod Unit MetaStructSlice.Buf) #9153220063977805950 := <601 characters> #2047985500735481302
 ## Millipede.Tests.MetaSlice _private.Millipede.Tests.MetaSlice.0.MetaWriter.intoArray
 _private.Millipede.Tests.MetaSlice.0.MetaWriter.intoArray : UInt8 → Option UInt8 #6174347951050145014 := fun x => _private.Millipede.Tests.MetaSlice.0.MetaWriter.intoArray_body✝ x #14380727347009772563
 _private.Millipede.Tests.MetaSlice.0.MetaWriter.intoArray.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <443 characters> #7630271265878182759
