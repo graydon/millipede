@@ -13,15 +13,13 @@ word with the case's numeral into a fresh slot and running the case's arm when t
 gives that arm's finish from the state after the tests, which change only temporaries.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
 variable {w : Nat} {ctx : Flat.Ctx w}
 
 /-- Arm `k` of a list of arms. -/
-def armAt : ExpList → Nat → Option Exp
+@[expose] public def armAt : ExpList → Nat → Option Exp
   | .nil, _ => none
   | .cons arm _, 0 => some arm
   | .cons _ rest, k + 1 => armAt rest k
@@ -29,7 +27,7 @@ def armAt : ExpList → Nat → Option Exp
 /-- What the chain of tests of a `match` on numerals needs: 64-bit words, the scrutinee's number
 `n` in its operand, whose slot was allocated before the chain, and numbers and cases below
 `2 ^ 64`. This is proof-only evidence. -/
-structure ChainReady (alloc : Alloc) (fst : Flat.State w) (op : Flat.Operand) (cases : List Nat)
+public structure ChainReady (alloc : Alloc) (fst : Flat.State w) (op : Flat.Operand) (cases : List Nat)
     (n : Nat) : Prop where
   /-- the words are 64 bits wide -/
   bits : w = 64
@@ -45,7 +43,7 @@ structure ChainReady (alloc : Alloc) (fst : Flat.State w) (op : Flat.Operand) (c
 /-- One test of a chain compares the scrutinee's number with `c` into a fresh slot `t` and runs
 `thenCode` when they are equal and `elseCode` otherwise, from a state that differs only in that
 slot, where the operand still holds the number. -/
-theorem ChainReady.test {alloc : Alloc} {fst : Flat.State w} {op : Flat.Operand} {cases : List Nat}
+public theorem ChainReady.test {alloc : Alloc} {fst : Flat.State w} {op : Flat.Operand} {cases : List Nat}
     {n c t : Nat} {thenCode elseCode : Flat.Stmt} {G : Flat.Outcome w → Prop}
     (ready : ChainReady alloc fst op cases n) (above : alloc.nextSlot ≤ t) (cSmall : c < 2 ^ 64)
     (next :
@@ -70,7 +68,7 @@ theorem ChainReady.test {alloc : Alloc} {fst : Flat.State w} {op : Flat.Operand}
 /-- The chain of tests that `lowerCases` writes runs the arm of the first case equal to the
 scrutinee's number, or the default when there is none, from a state that differs from the chain's
 first only in temporaries. -/
-theorem cases_ends {scope : Scope} {dflt : Flat.Stmt} {op : Flat.Operand} {dest : Dest}
+private theorem cases_ends {scope : Scope} {dflt : Flat.Stmt} {op : Flat.Operand} {dest : Dest}
     {G : Flat.Outcome w → Prop} {n : Nat} :
     ∀ (cases : List Nat) (arms : ExpList) (m m' : Alloc) (code : Flat.Stmt) (fst : Flat.State w),
       lowerCases scope cases arms dflt op dest m = .ok (code, m') →
@@ -124,7 +122,7 @@ theorem cases_ends {scope : Scope} {dflt : Flat.Stmt} {op : Flat.Operand} {dest 
 
 /-- What arm `k` of a list is when it is `arm`: it runs, is visited and simulates as `arm`, and
 makes only the list's calls. This is proof-only evidence. -/
-structure ArmAt (arms : ExpList) (k : Nat) (arm : Exp) : Prop where
+public structure ArmAt (arms : ExpList) (k : Nat) (arm : Exp) : Prop where
   /-- it runs as the arm -/
   eval : ∀ ctx st, arms.evalArm ctx k st = arm.eval ctx st
   /-- it is visited as the arm -/
@@ -139,7 +137,7 @@ structure ArmAt (arms : ExpList) (k : Nat) (arm : Exp) : Prop where
   syscalls : ∀ x ∈ syscallSites arm, x ∈ syscallSites.armSites arms
 
 /-- Arm `k` of a list is what `ArmAt` says. -/
-theorem armAt_some :
+public theorem armAt_some :
     ∀ {arms : ExpList} {k : Nat} {arm : Exp}, armAt arms k = some arm → ArmAt arms k arm
   | .cons _ _, 0, _, h => by
     simp only [armAt, Option.some.injEq] at h; subst h
@@ -157,7 +155,7 @@ theorem armAt_some :
   | .nil, _, _, h => by simp [armAt] at h
 
 /-- Each arm of a `match` on numerals has a type that is the arms' whenever it is some type. -/
-theorem casesTy_at {ctx : Check.Ctx} :
+public theorem casesTy_at {ctx : Check.Ctx} :
     ∀ {count : Nat} {arms : ExpList} {ty : Option Ty} {k : Nat} {arm : Exp},
       Check.casesTy ctx count arms = .ok ty →
         armAt arms k = some arm →
@@ -175,7 +173,7 @@ theorem casesTy_at {ctx : Check.Ctx} :
   | 0, .cons _ _, _, _, _, h, _ | _ + 1, .nil, _, _, _, h, _ => by simp [Check.casesTy] at h
 
 /-- Each arm of a `match` on numerals passes the borrow checker when the arms do. -/
-theorem borrowCases_at {ctx : Check.Ctx} {loans : List Borrow.Loan} {live : List Nat} :
+private theorem borrowCases_at {ctx : Check.Ctx} {loans : List Borrow.Loan} {live : List Nat} :
     ∀ {arms : ExpList} {k : Nat} {arm : Exp} {r : List Borrow.Target},
       Borrow.borrowCases ctx loans live arms = .ok r →
         armAt arms k = some arm → ∃ r', Borrow.borrowExp ctx loans live arm = .ok r'
@@ -191,7 +189,7 @@ theorem borrowCases_at {ctx : Check.Ctx} {loans : List Borrow.Loan} {live : List
 
 /-- How the checker sees a `match` on numerals: a scalar scrutinee, cases that fit its type,
 and arms and a default whose types join into the `match`'s. -/
-theorem typed_switch {ctx : Check.Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList}
+public theorem typed_switch {ctx : Check.Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList}
     {dflt : Exp} {ty : Option Ty} (h : Check.typeOf ctx (.switch scrut cases arms dflt) = .ok ty) :
     ∃ s armsTy dfltTy,
       Check.atomTy ctx scrut = .ok (.scalar s) ∧
@@ -213,7 +211,7 @@ theorem typed_switch {ctx : Check.Ctx} {scrut : Atom} {cases : List Nat} {arms :
 /-- A `match` on numerals simulates when its arms and its default do. The scrutinee's code
 leaves its word, `cases_ends` follows the chain of tests to the arm Core runs or to the default,
 and `branch_ends` gives that branch's finish as the `match`'s. -/
-theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp}
+public theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp}
     (simArms : ArmsSim width arms) (simDflt : ExpSim width dflt) :
     ExpSim width (.switch scrut cases arms dflt) := by
   intro run low chk st fst out before eval

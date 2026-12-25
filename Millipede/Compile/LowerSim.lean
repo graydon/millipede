@@ -16,15 +16,13 @@ atom, and `emitReturn` returns it in words, read from its bytes, or through the 
 buffer, which lies apart from every cell.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
 /-- `return` simulates: its code finds the atom and returns words that represent its value, with
 `Inv` kept, so it finishes as Core's `return` does. -/
-theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
+private theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
   intro run low chk st fst out before eval
   obtain ⟨⟨code, src, ty⟩, mid, srcOk, ret, after, retOk, lowCode, rfl⟩ := by
     simpa only [lowerExp_ret, M.bind_ok, M.pure_ok, seqs] using before.lowered
@@ -56,7 +54,7 @@ theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
 mutual
 /-- Every term simulates. The proof is by structural induction on the term, applying the theorem
 of each construct to its parts. -/
-theorem expSim (width : Width) : (e : Exp) → ExpSim width e
+private theorem expSim (width : Width) : (e : Exp) → ExpSim width e
   | .atom a => atom_sim width a
   | .bin op ty lhs rhs => bin_sim width op ty lhs rhs
   | .checked op ty lhs rhs => checked_sim width op ty lhs rhs
@@ -81,14 +79,14 @@ theorem expSim (width : Width) : (e : Exp) → ExpSim width e
   | .cont => cont_sim width
   | .ret a => ret_sim width a
 /-- Every arm of a list simulates. -/
-theorem armsSim (width : Width) : (arms : ExpList) → ArmsSim width arms
+private theorem armsSim (width : Width) : (arms : ExpList) → ArmsSim width arms
   | .nil => trivial
   | .cons arm rest => ⟨expSim width arm, armsSim width rest⟩
 end
 
 /-- **`lower` keeps meanings.** The body of every function simulates by `expSim`, and `fn_sim`
 makes the function realise its Core meaning. -/
-theorem _root_.Millipede.Lower.statement : Lower.Statement :=
+public theorem _root_.Millipede.Lower.statement : Lower.Statement :=
   fun width core flat f flatFn dataAddr free lowered premises =>
   fn_sim width core flat f flatFn dataAddr free (expSim width f.body) lowered premises
 

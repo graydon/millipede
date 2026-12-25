@@ -20,13 +20,11 @@ move `Inv` and `Finish` to the state with that cost, and `Finish.uncharge` back 
 less, as when a part runs from a state charged ahead with the cost of code after it.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower
 
 /-- A lowering step that is a `bind` succeeds exactly when its first step does and the rest
 does from the state after it. -/
-theorem M.bind_ok {α β : Type} {m : M α} {f : α → M β} {a a' : Alloc} {r : β} :
+public theorem M.bind_ok {α β : Type} {m : M α} {f : α → M β} {a a' : Alloc} {r : β} :
     (m >>= f) a = .ok (r, a') ↔ ∃ x a₁, m a = .ok (x, a₁) ∧ f x a₁ = .ok (r, a') := by
   constructor
   · intro hm;
@@ -36,22 +34,22 @@ theorem M.bind_ok {α β : Type} {m : M α} {f : α → M β} {a a' : Alloc} {r 
   · rintro ⟨x, a₁, hx, hf⟩; simp only [bind, StateT.bind, Except.bind, hx, hf]
 
 /-- A lowering step that is `pure` gives its value and keeps the allocation state. -/
-theorem M.pure_ok {α : Type} {x r : α} {a a' : Alloc} :
+public theorem M.pure_ok {α : Type} {x r : α} {a a' : Alloc} :
     (pure x : M α) a = .ok (r, a') ↔ x = r ∧ a = a' := by simp [pure, StateT.pure, Except.pure]
 
 /-- A refusal never succeeds. -/
 @[simp]
-theorem M.refuse_ok {α : Type} {msg : String} {a a' : Alloc} {r : α} :
+public theorem M.refuse_ok {α : Type} {msg : String} {a a' : Alloc} {r : α} :
     (refuse msg : M α) a = .ok (r, a') ↔ False := by
   simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map, Except.map]
 
 /-- A fresh slot is the first free slot, and the next one becomes the first free. -/
-theorem freshSlot_ok {a a' : Alloc} {n : Nat} :
+public theorem freshSlot_ok {a a' : Alloc} {n : Nat} :
     freshSlot a = .ok (n, a') ↔ n = a.nextSlot ∧ a' = { a with nextSlot := a.nextSlot + 1 } := by
   simp [freshSlot, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure, eq_comm]
 
 /-- A memory access of a number of bytes has that many bytes, and allocates nothing. -/
-theorem accessOf_ok {a a' : Alloc} {count : Nat} {w : Flat.Width}
+public theorem accessOf_ok {a a' : Alloc} {count : Nat} {w : Flat.Width}
     (h : accessOf count a = .ok (w, a')) : w.bytes = count ∧ a' = a := by
   unfold accessOf at h
   split at h <;>
@@ -69,13 +67,13 @@ variable {width : Width} {run : Run width} {scope : Scope} {alloc a b : Alloc} {
   {out : Core.Outcome} {o : Flat.Outcome width.bits}
 
 /-- A checking step that is a `bind` succeeds exactly when both of its steps do. -/
-theorem except_bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {r : β} :
+public theorem except_bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {r : β} :
     (x >>= f) = .ok r ↔ ∃ a, x = .ok a ∧ f a = .ok r := by cases x <;> simp [bind, Except.bind]
 
 /-! ## Running Flat sequences -/
 
 /-- A run that ends does so with any more fuel. -/
-theorem exec_more {width : Nat} {ctx : Flat.Ctx width} {code : Flat.Stmt} {st : Flat.State width}
+public theorem exec_more {width : Nat} {ctx : Flat.Ctx width} {code : Flat.Stmt} {st : Flat.State width}
     {out : Flat.Outcome width} {fuel more : Nat} (h : Flat.exec ctx fuel code st = out)
     (fueled : out ≠ .outOfFuel) (le : fuel ≤ more) : Flat.exec ctx more code st = out := by
   obtain ⟨k, rfl⟩ := Nat.exists_eq_add_of_le le
@@ -85,7 +83,7 @@ theorem exec_more {width : Nat} {ctx : Flat.Ctx width} {code : Flat.Stmt} {st : 
     h]
 
 /-- A sequence whose first statement falls through runs its second from the state after it. -/
-theorem exec_seq_normal {width : Nat} {ctx : Flat.Ctx width} {fuel₁ fuel₂ : Nat}
+public theorem exec_seq_normal {width : Nat} {ctx : Flat.Ctx width} {fuel₁ fuel₂ : Nat}
     {first second : Flat.Stmt} {st mid : Flat.State width} {out : Flat.Outcome width}
     (h₁ : Flat.exec ctx fuel₁ first st = .normal mid) (h₂ : Flat.exec ctx fuel₂ second mid = out)
     (fueled : out ≠ .outOfFuel) :
@@ -94,7 +92,7 @@ theorem exec_seq_normal {width : Nat} {ctx : Flat.Ctx width} {fuel₁ fuel₂ : 
     exec_more h₂ fueled (Nat.le_max_right ..)]
 
 /-- A sequence whose first statement does not fall through ends as it does. -/
-theorem exec_seq_stop {width : Nat} {ctx : Flat.Ctx width} {fuel : Nat} {first second : Flat.Stmt}
+public theorem exec_seq_stop {width : Nat} {ctx : Flat.Ctx width} {fuel : Nat} {first second : Flat.Stmt}
     {st : Flat.State width} {out : Flat.Outcome width} (h : Flat.exec ctx fuel first st = out)
     (stops : ∀ mid, out ≠ .normal mid) : Flat.exec ctx (fuel + 1) (.seq first second) st = out := by
   cases out <;>
@@ -103,14 +101,14 @@ theorem exec_seq_stop {width : Nat} {ctx : Flat.Ctx width} {fuel : Nat} {first s
     | simp only [Flat.exec, h]
 
 /-- A sequence that starts with `tick n` runs the rest from the state with `n` more cost. -/
-theorem exec_tick {width : Nat} {ctx : Flat.Ctx width} {fuel n : Nat} {rest : Flat.Stmt}
+public theorem exec_tick {width : Nat} {ctx : Flat.Ctx width} {fuel n : Nat} {rest : Flat.Stmt}
     {st : Flat.State width} :
     Flat.exec ctx (fuel + 2) (.seq (.tick n) rest) st =
       Flat.exec ctx (fuel + 1) rest { st with cost := st.cost + n } := by
   simp only [Flat.exec, Flat.execSimple]
 
 /-- An outcome with `d` more cost charged in its state. -/
-def _root_.Millipede.Flat.Outcome.addCost {width : Nat} (d : Nat) :
+@[expose] public def _root_.Millipede.Flat.Outcome.addCost {width : Nat} (d : Nat) :
     Flat.Outcome width → Flat.Outcome width
   | .normal st => .normal { st with cost := st.cost + d }
   | .branch depth st => .branch depth { st with cost := st.cost + d }
@@ -120,7 +118,7 @@ def _root_.Millipede.Flat.Outcome.addCost {width : Nat} (d : Nat) :
 /-- **A run does not read the cost.** A run from a state with `d` more cost is the run from the
 state, with `d` more cost in its outcome. The proof follows `Flat.exec`, statement by
 statement. -/
-theorem exec_addCost {width : Nat} (ctx : Flat.Ctx width) (d : Nat) :
+public theorem exec_addCost {width : Nat} (ctx : Flat.Ctx width) (d : Nat) :
     ∀ (fuel : Nat) (code : Flat.Stmt) (st : Flat.State width),
       Flat.exec ctx fuel code { st with cost := st.cost + d } =
         (Flat.exec ctx fuel code st).addCost d
@@ -146,7 +144,7 @@ theorem exec_addCost {width : Nat} (ctx : Flat.Ctx width) (d : Nat) :
 /-! ## Moving `Inv` -/
 
 /-- `Allocated` holds of every later allocation state whose data-block top is within its size. -/
-theorem Allocated.grow (h : Allocated run scope a) (grows : Alloc.Grows a b) : Allocated run scope b
+public theorem Allocated.grow (h : Allocated run scope a) (grows : Alloc.Grows a b) : Allocated run scope b
     where
   slots n mem := ⟨Nat.lt_of_lt_of_le (h.slots n mem).1 grows.slots, (h.slots n mem).2⟩
   hidden n mem := Nat.lt_of_lt_of_le (h.hidden n mem) grows.slots
@@ -155,28 +153,28 @@ theorem Allocated.grow (h : Allocated run scope a) (grows : Alloc.Grows a b) : A
 
 /-- `Inv` holds at another allocation state whose `Allocated` part holds, because no other part
 of it reads the allocation state. -/
-theorem Inv.realloc (inv : Inv run scope a st fst) (allocated : Allocated run scope b) :
+public theorem Inv.realloc (inv : Inv run scope a st fst) (allocated : Allocated run scope b) :
     Inv run scope b st fst :=
   { inv with allocated }
 
 /-- A node's step of Core pays for its tick and at most `work` more units of its own code. -/
-theorem charge_le {work cost steps more : Nat} (h : cost ≤ (work + 1) * steps) (le : more ≤ work) :
+public theorem charge_le {work cost steps more : Nat} (h : cost ≤ (work + 1) * steps) (le : more ≤ work) :
     cost + 1 + more ≤ (work + 1) * (steps + 1) := by
   rw [Nat.mul_succ]; omega
 
 /-- `Inv` holds of the Flat state with any cost within what Core's steps allow, because no other
 part of it reads the cost. -/
-theorem Inv.withCost (inv : Inv run scope alloc st fst) {cost : Nat}
+public theorem Inv.withCost (inv : Inv run scope alloc st fst) {cost : Nat}
     (le : cost ≤ (run.work + 1) * st.steps) : Inv run scope alloc st { fst with cost } :=
   { inv with cost := le }
 
 /-- Counting a Core step and charging one unit of Flat cost keep `Inv`. -/
-theorem Inv.tick (inv : Inv run scope alloc st fst) :
+public theorem Inv.tick (inv : Inv run scope alloc st fst) :
     Inv run scope alloc st.tick { fst with cost := fst.cost + 1 } :=
   { inv with cost := by simpa [State.tick] using charge_le inv.cost (Nat.zero_le run.work) }
 
 /-- Whether a cell holds a value depends only on the cell's slots and on memory. -/
-theorem Holds.congr {homeOf : Path → Option PathHome} {cell : Cell} {v : Val}
+public theorem Holds.congr {homeOf : Path → Option PathHome} {cell : Cell} {v : Val}
     (h : Holds width homeOf fst cell v)
     (slots : ∀ n ∈ cell.slots, fst'.frame.slots n = fst.frame.slots n) (mem : fst'.mem = fst.mem) :
     Holds width homeOf fst' cell v := by
@@ -191,7 +189,7 @@ theorem Holds.congr {homeOf : Path → Option PathHome} {cell : Cell} {v : Val}
 
 /-- `Inv` reads only the slots of the cells and the hidden pointer, the memory, the world and the
 data block's address of the Flat state, so a state that agrees with it on those keeps it. -/
-theorem Inv.frame (inv : Inv run scope alloc st fst)
+public theorem Inv.frame (inv : Inv run scope alloc st fst)
     (slots :
       ∀ n,
         (n ∈ (cellsOf run scope).flatMap Cell.slots ∨ n ∈ hiddenSlots scope) →
@@ -215,26 +213,26 @@ theorem Inv.frame (inv : Inv run scope alloc st fst)
 
 /-- What a part that writes no destination leaves alone, it leaves alone for any destination and
 type. -/
-theorem Keeps.weaken (h : Keeps run scope alloc ty' .none fst₀ fst) :
+public theorem Keeps.weaken (h : Keeps run scope alloc ty' .none fst₀ fst) :
     Keeps run scope alloc ty dest fst₀ fst
     where
   slots n below cells _ := h.slots n below cells (by simp [destWrites])
   bytes a lo hi cells _ := h.bytes a lo hi cells (by simp [destCell])
 
 /-- The slot that holds a destination's address, when it is in memory. -/
-def destReads : Dest → List Nat
+@[expose] public def destReads : Dest → List Nat
   | .mem a _ => [a]
   | _ => []
 
 /-- What a term leaves alone from one state it leaves alone from another with the same frame and
 memory, such as the state before its tick. -/
-theorem Keeps.restart (h : Keeps run scope alloc ty dest fst₀' fst)
+public theorem Keeps.restart (h : Keeps run scope alloc ty dest fst₀' fst)
     (frame : fst₀'.frame = fst₀.frame) (mem : fst₀'.mem = fst₀.mem) :
     Keeps run scope alloc ty dest fst₀ fst := by
   cases fst₀; cases fst₀'; simp only at frame mem; subst frame mem; exact ⟨h.slots, h.bytes⟩
 
 /-- A destination's cell depends only on the slot that holds its address. -/
-theorem destCell_congr {width : Nat} {fst fst' : Flat.State width} {ty : Ty}
+public theorem destCell_congr {width : Nat} {fst fst' : Flat.State width} {ty : Ty}
     (slots : ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n) :
     destCell fst' ty dest = destCell fst ty dest := by
   cases dest <;> simp only [destCell, destReads, List.mem_singleton] at slots ⊢
@@ -243,7 +241,7 @@ theorem destCell_congr {width : Nat} {fst fst' : Flat.State width} {ty : Ty}
 /-- What a part that writes no destination leaves alone, followed by what the rest leaves alone
 from a later allocation state, is left alone by both, when the rest's destination keeps its
 slots across the part. -/
-theorem Keeps.trans (first : Keeps run scope a ty' .none fst₀ fst₁)
+public theorem Keeps.trans (first : Keeps run scope a ty' .none fst₀ fst₁)
     (second : Keeps run scope b ty dest fst₁ fst₂) (grows : Alloc.Grows a b)
     (destKept : ∀ t, ty = some t → ∀ n ∈ destReads dest, fst₁.frame.slots n = fst₀.frame.slots n) :
     Keeps run scope a ty dest fst₀ fst₂
@@ -260,16 +258,16 @@ theorem Keeps.trans (first : Keeps run scope a ty' .none fst₀ fst₁)
       (first.bytes addr lo hi cells (by simp [destCell]))
 
 /-- Counting one unit of Flat cost keeps everything. -/
-theorem Keeps.tick : Keeps run scope alloc ty dest fst { fst with cost := fst.cost + 1 } :=
+public theorem Keeps.tick : Keeps run scope alloc ty dest fst { fst with cost := fst.cost + 1 } :=
   ⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩
 
 /-- A finished term never ran out of fuel. -/
-theorem Finish.fueled (h : Finish run scope alloc ty dest fst₀ out o) : o ≠ .outOfFuel := by
+public theorem Finish.fueled (h : Finish run scope alloc ty dest fst₀ out o) : o ≠ .outOfFuel := by
   rintro rfl; exact h
 
 /-- A term finishes from one state as from another with the same frame and memory, such as the
 state before its tick. -/
-theorem Finish.restart (h : Finish run scope alloc ty dest fst₀' out o)
+public theorem Finish.restart (h : Finish run scope alloc ty dest fst₀' out o)
     (frame : fst₀'.frame = fst₀.frame) (mem : fst₀'.mem = fst₀.mem) :
     Finish run scope alloc ty dest fst₀ out o := by
   cases o <;>
@@ -278,7 +276,7 @@ theorem Finish.restart (h : Finish run scope alloc ty dest fst₀' out o)
     | exact ⟨h.1.restart frame mem, h.2⟩
 
 /-- A term finishes normally at a state with more cost, within what Core's steps allow. -/
-theorem Finish.charge (h : Finish run scope alloc ty dest fst₀ out (.normal fst)) {d : Nat}
+public theorem Finish.charge (h : Finish run scope alloc ty dest fst₀ out (.normal fst)) {d : Nat}
     (le : fst.cost + d ≤ (run.work + 1) * out.state.steps) :
     Finish run scope alloc ty dest fst₀ out (.normal { fst with cost := fst.cost + d }) := by
   obtain ⟨keeps, rest⟩ := h; refine ⟨⟨keeps.slots, keeps.bytes⟩, ?_⟩
@@ -289,7 +287,7 @@ theorem Finish.charge (h : Finish run scope alloc ty dest fst₀ out (.normal fs
     | exact id
 
 /-- A term finishes as it does at a state with more cost at the state with less. -/
-theorem Finish.uncharge {d : Nat} (h : Finish run scope alloc ty dest fst₀ out (o.addCost d)) :
+public theorem Finish.uncharge {d : Nat} (h : Finish run scope alloc ty dest fst₀ out (o.addCost d)) :
     Finish run scope alloc ty dest fst₀ out o := by
   match o, h with
   | .normal fst, ⟨keeps, rest⟩ =>
@@ -308,7 +306,7 @@ theorem Finish.uncharge {d : Nat} (h : Finish run scope alloc ty dest fst₀ out
 
 /-- What a term whose code runs a prefix and then a part needs of the prefix. This is proof-only
 evidence. -/
-structure Prefix {width : Width} (run : Run width) (scope : Scope) (a b : Alloc) (ty : Option Ty)
+public structure Prefix {width : Width} (run : Run width) (scope : Scope) (a b : Alloc) (ty : Option Ty)
     (dest : Dest) (fst₀ fst₁ : Flat.State width.bits) : Prop where
   /-- the prefix keeps what every term keeps -/
   keeps : Keeps run scope a none .none fst₀ fst₁
@@ -321,7 +319,7 @@ structure Prefix {width : Width} (run : Run width) (scope : Scope) (a b : Alloc)
 
 /-- A part's finish from the state after a prefix is the finish of the term made of both from
 the state before the prefix. -/
-theorem Finish.after (h : Finish run scope b ty dest fst₁ out o)
+public theorem Finish.after (h : Finish run scope b ty dest fst₁ out o)
     (pre : Prefix run scope a b ty dest fst₀ fst₁) : Finish run scope a ty dest fst₀ out o := by
   cases o <;> try exact h
   case ret =>
@@ -337,7 +335,7 @@ theorem Finish.after (h : Finish run scope b ty dest fst₁ out o)
 
 /-- A part that writes no destination and does not finish normally finishes as a term around it
 that starts from the same state, and its Flat code does not fall through. -/
-theorem Finish.stop (h : Finish run scope alloc ty' .none fst₀ out o)
+public theorem Finish.stop (h : Finish run scope alloc ty' .none fst₀ out o)
     (signal : ∀ v, out.signal ≠ .normal v) :
     Finish run scope alloc ty dest fst₀ out o ∧ ∀ mid, o ≠ .normal mid := by
   match o, h with
@@ -352,7 +350,7 @@ theorem Finish.stop (h : Finish run scope alloc ty' .none fst₀ out o)
 
 /-- What a term of a type leaves alone it leaves alone as a term of a type that is the same
 whenever the first is some type, such as the type of a conditional around it. -/
-theorem Keeps.retype (h : Keeps run scope alloc ty dest fst₀ fst)
+public theorem Keeps.retype (h : Keeps run scope alloc ty dest fst₀ fst)
     (same : ∀ t, ty = some t → ty' = some t) : Keeps run scope alloc ty' dest fst₀ fst
     where
   slots := h.slots
@@ -360,7 +358,7 @@ theorem Keeps.retype (h : Keeps run scope alloc ty dest fst₀ fst)
 
 /-- A term of a type finishes as a term of a type that is the same whenever the first is some
 type, such as the type of a conditional around it. -/
-theorem Finish.retype (h : Finish run scope alloc ty dest fst₀ out o)
+public theorem Finish.retype (h : Finish run scope alloc ty dest fst₀ out o)
     (same : ∀ t, ty = some t → ty' = some t) : Finish run scope alloc ty' dest fst₀ out o := by
   match o, h with
   | .normal fst, ⟨keeps, rest⟩ =>
@@ -374,14 +372,14 @@ theorem Finish.retype (h : Finish run scope alloc ty dest fst₀ out o)
 /-! ## Destinations -/
 
 /-- Nowhere is a destination for every value. -/
-theorem DestOk.none {ty : Ty} : DestOk run scope alloc fst ty .none where
+public theorem DestOk.none {ty : Ty} : DestOk run scope alloc fst ty .none where
   below := by simp [destSlots]
   fits := rfl
   fresh := ⟨by simp [destSlots], by simp [destCell]⟩
   noWrap _ _ h := nomatch h
 
 /-- A slot a destination's address is read from is one of its slots that it does not write. -/
-theorem destReads_slots {dest : Dest} {n : Nat} (h : n ∈ destReads dest) :
+public theorem destReads_slots {dest : Dest} {n : Nat} (h : n ∈ destReads dest) :
     n ∈ destSlots dest ∧ n ∉ destWrites dest := by
   cases dest <;>
     simp only [destReads, destSlots, destWrites, List.mem_singleton, List.not_mem_nil,
@@ -390,7 +388,7 @@ theorem destReads_slots {dest : Dest} {n : Nat} (h : n ∈ destReads dest) :
 
 /-- A term that writes a destination leaves alone the slot of the destination's address, which is
 a fresh temporary that no cell occupies. -/
-theorem Keeps.reads {ty : Ty} (h : Keeps run scope alloc ty' dest fst₀ fst)
+public theorem Keeps.reads {ty : Ty} (h : Keeps run scope alloc ty' dest fst₀ fst)
     (ok : DestOk run scope alloc fst₀ ty dest) :
     ∀ n ∈ destReads dest, fst.frame.slots n = fst₀.frame.slots n := fun n hn =>
   h.slots n (ok.below n (destReads_slots hn).1).1
@@ -398,7 +396,7 @@ theorem Keeps.reads {ty : Ty} (h : Keeps run scope alloc ty' dest fst₀ fst)
 
 /-- A destination stays one across a part that writes no destination, lowered before it. Its
 address slot holds a fresh temporary or a reference, which the part leaves alone. -/
-theorem DestOk.keep {ty : Ty} (h : DestOk run scope a fst ty dest)
+public theorem DestOk.keep {ty : Ty} (h : DestOk run scope a fst ty dest)
     (keeps : Keeps run scope a ty' .none fst fst') (grows : Alloc.Grows a b) :
     DestOk run scope b fst' ty dest ∧
       ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n := by
@@ -421,7 +419,7 @@ theorem DestOk.keep {ty : Ty} (h : DestOk run scope a fst ty dest)
 
 /-- The state `fst'` differs from `fst` only in slots from `alloc.nextSlot` on, which hold the
 temporaries of code lowered from `alloc`. This is proof-only evidence. -/
-structure OnlyFresh {width : Nat} (alloc : Alloc) (fst fst' : Flat.State width) : Prop where
+public structure OnlyFresh {width : Nat} (alloc : Alloc) (fst fst' : Flat.State width) : Prop where
   /-- the slots allocated before keep their words -/
   slots : ∀ n, n < alloc.nextSlot → fst'.frame.slots n = fst.frame.slots n
   /-- the data block's address is kept -/
@@ -433,17 +431,17 @@ structure OnlyFresh {width : Nat} (alloc : Alloc) (fst fst' : Flat.State width) 
   /-- the cost is kept -/
   cost : fst'.cost = fst.cost
 
-theorem OnlyFresh.refl {width : Nat} (alloc : Alloc) (fst : Flat.State width) :
+public theorem OnlyFresh.refl {width : Nat} (alloc : Alloc) (fst : Flat.State width) :
     OnlyFresh alloc fst fst :=
   ⟨fun _ _ => rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Writing a slot at or above the first free slot changes only temporaries. -/
-theorem OnlyFresh.set {width : Nat} {fst : Flat.State width} {n : Nat} (above : alloc.nextSlot ≤ n)
+public theorem OnlyFresh.set {width : Nat} {fst : Flat.State width} {n : Nat} (above : alloc.nextSlot ≤ n)
     (value : Word width) : OnlyFresh alloc fst { fst with frame := fst.frame.set n value } :=
   ⟨fun m lt => by
     simp only [Flat.Frame.set]; rw [ite_eq_right_iff]; omega, rfl, rfl, rfl, rfl⟩
 
-theorem OnlyFresh.trans {width : Nat} {fst₀ fst₁ fst₂ : Flat.State width}
+public theorem OnlyFresh.trans {width : Nat} {fst₀ fst₁ fst₂ : Flat.State width}
     (first : OnlyFresh alloc fst₀ fst₁) (second : OnlyFresh alloc fst₁ fst₂) :
     OnlyFresh alloc fst₀ fst₂ :=
   ⟨fun n lt => (second.slots n lt).trans (first.slots n lt), second.dataAddr.trans first.dataAddr,
@@ -451,21 +449,21 @@ theorem OnlyFresh.trans {width : Nat} {fst₀ fst₁ fst₂ : Flat.State width}
 
 /-- An operand whose slot was allocated before keeps its word through code that changes only
 temporaries. -/
-theorem OnlyFresh.operand {width : Nat} {fst fst' : Flat.State width} (h : OnlyFresh alloc fst fst')
+public theorem OnlyFresh.operand {width : Nat} {fst fst' : Flat.State width} (h : OnlyFresh alloc fst fst')
     {op : Flat.Operand} (below : ∀ k, op = .slot k → k < alloc.nextSlot) :
     op.eval fst'.frame = op.eval fst.frame := by
   cases op <;> simp only [Flat.Operand.eval]
   exact h.slots _ (below _ rfl)
 
 /-- Code that changes only temporaries keeps `Inv`, whose cells lie below the first free slot. -/
-theorem OnlyFresh.inv (h : OnlyFresh alloc fst fst') (inv : Inv run scope alloc st fst) :
+public theorem OnlyFresh.inv (h : OnlyFresh alloc fst fst') (inv : Inv run scope alloc st fst) :
     Inv run scope alloc st fst' :=
   inv.frame
     (fun n mem => h.slots n (mem.elim (inv.allocated.slots n · |>.1) (inv.allocated.hidden n)))
     h.mem h.world h.dataAddr h.cost
 
 /-- Code that changes only temporaries keeps what every term keeps. -/
-theorem OnlyFresh.keeps (h : OnlyFresh alloc fst fst') : Keeps run scope alloc ty .none fst fst'
+public theorem OnlyFresh.keeps (h : OnlyFresh alloc fst fst') : Keeps run scope alloc ty .none fst fst'
     where
   slots n lt _ _ := h.slots n lt
   bytes _ _ _ _ _ := by rw [h.mem]
@@ -473,7 +471,7 @@ theorem OnlyFresh.keeps (h : OnlyFresh alloc fst fst') : Keeps run scope alloc t
 /-! ## Atoms -/
 
 /-- The number a run of bytes holds little-endian is the number of the list of bytes read. -/
-theorem readNat_eq_bytesToNat (mem : Memory) (addr count : Nat) :
+public theorem readNat_eq_bytesToNat (mem : Memory) (addr count : Nat) :
     mem.readNat addr count = Layout.bytesToNat (mem.readBytes addr count) := by
   unfold Memory.readNat Memory.readBytes
   induction List.range count with
@@ -483,7 +481,7 @@ theorem readNat_eq_bytesToNat (mem : Memory) (addr count : Nat) :
 
 /-- The operand `atomOperand` gives a scalar atom holds the atom's word after the operand's code
 runs, and the code changes only temporaries. -/
-theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {code : Flat.Stmt}
+public theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {code : Flat.Stmt}
     {op : Flat.Operand} {after : Alloc}
     (lowered : atomOperand scope a alloc = .ok ((code, op), after)) {s : Scalar} {n : Nat}
     (value : a.eval width st.cells = some (.scalar s n)) :
@@ -588,7 +586,7 @@ theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {code : F
 /-! ## Callees -/
 
 /-- The calls of a part of a term are among the term's. This is proof-only evidence. -/
-structure SitesWithin (part whole : Exp) : Prop where
+public structure SitesWithin (part whole : Exp) : Prop where
   /-- the Millipede calls -/
   fns : ∀ x ∈ callSites part, x ∈ callSites whole
   /-- the C calls -/
@@ -597,7 +595,7 @@ structure SitesWithin (part whole : Exp) : Prop where
   syscalls : ∀ x ∈ syscallSites part, x ∈ syscallSites whole
 
 /-- A part of a term has the term's callees. -/
-theorem Callees.mono {e e' : Exp} (h : Callees run e) (within : SitesWithin e' e) : Callees run e'
+public theorem Callees.mono {e e' : Exp} (h : Callees run e) (within : SitesWithin e' e) : Callees run e'
     where
   fns sym sig mem := h.fns sym sig (within.fns _ mem)
   externs sym sig mem := h.externs sym sig (within.externs _ mem)

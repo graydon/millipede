@@ -14,8 +14,6 @@ a loan's steps, `reachesVia`, and the other by a place's steps, `ExactVia`. `tou
 proves that a span that touches a place inside another span, `Within`, touches that span.
 -/
 
-@[expose] public section
-
 namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
@@ -23,31 +21,31 @@ open Millipede.Core
 /-! ## One step -/
 
 /-- Whether one of the checker's steps may select element or field `j`. -/
-def stepMay : Step → Nat → Bool
+@[expose] public def stepMay : Step → Nat → Bool
   | .field k, j => k == j
   | .index (.lit _ i), j => i == j
   | .index (.var _), _ | .index .unit, _ => true
   | .deref, _ => false
 
 /-- Whether two of the checker's steps may select one element or field. -/
-def stepMeet : Step → Step → Bool
+private def stepMeet : Step → Step → Bool
   | .field k, .field l => k == l
   | .index (.lit _ i), .index (.lit _ j) => i == j
   | _, _ => true
 
-theorem stepsMatch_cons (s : Step) (steps : List Step) (j : Nat) (sel : List Nat) :
+private theorem stepsMatch_cons (s : Step) (steps : List Step) (j : Nat) (sel : List Nat) :
     stepsMatch (s :: steps) (j :: sel) = (stepMay s j && stepsMatch steps sel) := by
   rcases s with _ | ⟨_ | _ | _⟩ | _ <;> simp [stepsMatch, stepMay]
 
-theorem stepsMatch_nil_right (s : Step) (steps : List Step) :
+private theorem stepsMatch_nil_right (s : Step) (steps : List Step) :
     stepsMatch (s :: steps) [] = false := by rcases s with _ | ⟨_ | _ | _⟩ | _ <;> simp [stepsMatch]
 
-theorem overlap_cons (a b : Step) (as bs : List Step) :
+private theorem overlap_cons (a b : Step) (as bs : List Step) :
     overlap (a :: as) (b :: bs) = (stepMeet a b && overlap as bs) := by
   rcases a with _ | ⟨_ | _ | _⟩ | _ <;> rcases b with _ | ⟨_ | _ | _⟩ | _ <;>
     simp [overlap, stepMeet]
 
-theorem stepMeet_of_may {a b : Step} {j : Nat} (ha : stepMay a j = true) (hb : stepMay b j = true) :
+private theorem stepMeet_of_may {a b : Step} {j : Nat} (ha : stepMay a j = true) (hb : stepMay b j = true) :
     stepMeet a b = true := by
   rcases a with _ | ⟨_ | _ | _⟩ | _ <;> rcases b with _ | ⟨_ | _ | _⟩ | _ <;>
     simp_all [stepMay, stepMeet]
@@ -55,7 +53,7 @@ theorem stepMeet_of_may {a b : Step} {j : Nat} (ha : stepMay a j = true) (hb : s
 /-! ## Steps and paths -/
 
 /-- Steps that match a list of selectors match every longer one. -/
-theorem stepsMatch_append :
+public theorem stepsMatch_append :
     ∀ {steps : List Step} {sel : List Nat} (t : List Nat),
       stepsMatch steps sel = true → stepsMatch steps (sel ++ t) = true
   | [], _, _, _ => by simp [stepsMatch]
@@ -65,10 +63,10 @@ theorem stepsMatch_append :
     exact ⟨h.1, stepsMatch_append t h.2⟩
 
 /-- Steps that give a list of selectors exactly: each step matches its selector, one for one. -/
-def Exact (steps : List Step) (sel : List Nat) : Prop :=
+@[expose] public def Exact (steps : List Step) (sel : List Nat) : Prop :=
   stepsMatch steps sel = true ∧ steps.length = sel.length
 
-theorem Exact.snoc :
+public theorem Exact.snoc :
     ∀ {steps : List Step} {sel : List Nat},
       Exact steps sel →
         ∀ {s : Step} {j : Nat}, stepMay s j = true → Exact (steps ++ [s]) (sel ++ [j])
@@ -79,15 +77,15 @@ theorem Exact.snoc :
   | [], _ :: _, ⟨_, hl⟩, _, _, _ | _ :: _, [], ⟨_, hl⟩, _, _, _ => by cases hl
 
 /-- Whether one list of selectors is a prefix of the other. -/
-def Comparable (a b : List Nat) : Prop :=
+@[expose] public def Comparable (a b : List Nat) : Prop :=
   a <+: b ∨ b <+: a
 
-theorem Comparable.cons {j j' : Nat} {a b : List Nat} (h : Comparable (j :: a) (j' :: b)) :
+public theorem Comparable.cons {j j' : Nat} {a b : List Nat} (h : Comparable (j :: a) (j' :: b)) :
     j = j' ∧ Comparable a b := by rcases h with ⟨t, ⟨⟩⟩ | ⟨t, ⟨⟩⟩ <;> simp [Comparable]
 
 /-- The steps of two places whose paths are comparable overlap, when the steps of one match its
 path and the steps of the other give its path exactly. -/
-theorem overlap_exact :
+public theorem overlap_exact :
     ∀ {A B : List Step} {s1 s2 : List Nat},
       stepsMatch A s1 = true → Exact B s2 → Comparable s1 s2 → overlap A B = true
   | [], _, _, _, _, _, _ => by simp [overlap]
@@ -103,13 +101,13 @@ theorem overlap_exact :
 /-! ## Spans -/
 
 /-- The conditions of `Span.touches` for a span `b` whose path extends `a`'s by `t`. -/
-def Span.touchTail (a b : Span) : List Nat → Bool
+private def Span.touchTail (a b : Span) : List Nat → Bool
   | [] => a.touchAtPath b
   | j :: _ => a.hasElem j
 
 /-- Two spans touch when they have one root and one's path extends the other's by selectors
 whose first is an element of the other, or their paths are equal and they touch there. -/
-theorem Span.touches_iff {a b : Span} :
+private theorem Span.touches_iff {a b : Span} :
     a.touches b = true ↔
       a.path.root = b.path.root ∧
         ((∃ t, b.path.sel = a.path.sel ++ t ∧ a.touchTail b t = true) ∨
@@ -132,7 +130,7 @@ theorem Span.touches_iff {a b : Span} :
 /-- How a new reference lies inside a reference or slice it is made through: below the place,
 at an element of it, or at the place itself with a run inside the slice's. This is proof-only
 evidence. -/
-inductive Within (X Y : Span) : Prop
+public inductive Within (X Y : Span) : Prop
   /-- below the place, at one of its elements -/
   |
   below (j : Nat) (u : List Nat) (hroot : X.path.root = Y.path.root)
@@ -145,13 +143,13 @@ inductive Within (X Y : Span) : Prop
         ∃ s n s' n', Y.run = some (s, n) ∧ X.run = some (s', n') ∧ s ≤ s' ∧ s' + n' ≤ s + n)
 
 /-- A span that touches an element of a span touches the span at its path. -/
-theorem touchAtPath_of_elem {a Y : Span} {j : Nat} (ha : a.hasElem j = true)
+private theorem touchAtPath_of_elem {a Y : Span} {j : Nat} (ha : a.hasElem j = true)
     (hy : Y.hasElem j = true) : a.touchAtPath Y = true := by
   unfold Span.hasElem at ha hy; unfold Span.touchAtPath
   rcases hr : a.run with _ | ⟨t, k⟩ <;> rcases hs : Y.run with _ | ⟨s, n⟩ <;> simp_all <;> omega
 
 /-- A span that touches a slice, at its path or below it, touches every slice around it. -/
-theorem touchTail_within {a X Y : Span} {t : List Nat}
+private theorem touchTail_within {a X Y : Span} {t : List Nat}
     (hrun :
       Y.run = none ∨
         ∃ s n s' n', Y.run = some (s, n) ∧ X.run = some (s', n') ∧ s ≤ s' ∧ s' + n' ≤ s + n) :
@@ -164,7 +162,7 @@ theorem touchTail_within {a X Y : Span} {t : List Nat}
 
 /-- A span that touches a new reference inside a reference or slice touches the reference or
 slice. -/
-theorem touches_within {a X Y : Span} (hw : Within X Y) (h : a.touches X = true) :
+public theorem touches_within {a X Y : Span} (hw : Within X Y) (h : a.touches X = true) :
     a.touches Y = true := by
   obtain ⟨hr, h⟩ := Span.touches_iff.mp h
   refine Span.touches_iff.mpr ⟨hr.trans (by cases hw <;> assumption), ?_⟩
@@ -186,7 +184,7 @@ theorem touches_within {a X Y : Span} (hw : Within X Y) (h : a.touches X = true)
         (fun ⟨t, ht, hb⟩ => ⟨t, ht, (touchTail_within hrun).1 hb⟩)
 
 /-- Two spans that touch have one root and comparable selectors. -/
-theorem touches_comparable {a b : Span} (h : a.touches b = true) :
+public theorem touches_comparable {a b : Span} (h : a.touches b = true) :
     a.path.root = b.path.root ∧ Comparable a.path.sel b.path.sel := by
   simp only [Span.touches, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
     List.isPrefixOf_iff_prefix] at h
@@ -197,7 +195,7 @@ theorem touches_comparable {a b : Span} (h : a.touches b = true) :
 /-- How the checker's steps after a variable's slot give a path through the reference or slice
 `x` that the slot holds: they stop at the slot, whose reference is the path's, or dereference `x`
 or index the slice, and then give the rest of the path exactly. This is proof-only evidence. -/
-inductive TailExact (x : Held) (path : Path) : List Step → Prop
+public inductive TailExact (x : Held) (path : Path) : List Step → Prop
   /-- the steps stop at the slot -/
   | copy : TailExact x path []
   /-- the steps dereference the reference -/
@@ -214,7 +212,7 @@ inductive TailExact (x : Held) (path : Path) : List Step → Prop
 
 /-- How a place's steps from a variable give its path through the reference or slice `x` that
 one of the variable's slots holds. This is proof-only evidence. -/
-structure ExactVia (x : Held) (steps : List Step) (path : Path) : Prop where
+public structure ExactVia (x : Held) (steps : List Step) (path : Path) : Prop where
   /-- the path is in the cell `x` points into -/
   root : path.root = x.span.path.root
   /-- the path is below `x`'s -/
@@ -223,7 +221,7 @@ structure ExactVia (x : Held) (steps : List Step) (path : Path) : Prop where
   tail : ∃ t, afterSlot x.sel steps = some t ∧ TailExact x path t
 
 /-- A place's steps that give its path through a reference reach it through that reference. -/
-theorem reachesVia_of_exactVia {x : Held} {steps : List Step} {path : Path}
+public theorem reachesVia_of_exactVia {x : Held} {steps : List Step} {path : Path}
     (h : ExactVia x steps path) : reachesVia x steps path = true := by
   obtain ⟨t, ht, hte⟩ := h.tail
   simp only [reachesVia, h.root, beq_self_eq_true, Bool.true_and, Bool.and_eq_true,
@@ -231,7 +229,7 @@ theorem reachesVia_of_exactVia {x : Held} {steps : List Step} {path : Path}
   refine ⟨h.below, ?_⟩; cases hte <;> simp_all [Exact]
 
 /-- A loan that reaches a path through a reference reaches every path below it. -/
-theorem reachesVia_extend {y : Held} {L : List Step} {p p' : Path} (h : reachesVia y L p = true)
+public theorem reachesVia_extend {y : Held} {L : List Step} {p p' : Path} (h : reachesVia y L p = true)
     (hroot : p'.root = p.root) (hp : p.sel <+: p'.sel) : reachesVia y L p' = true := by
   obtain ⟨t, ht⟩ := hp
   simp only [reachesVia, Bool.and_eq_true, beq_iff_eq, List.isPrefixOf_iff_prefix] at h ⊢
@@ -241,7 +239,7 @@ theorem reachesVia_extend {y : Held} {L : List Step} {p p' : Path} (h : reachesV
   split at hm <;> simp_all [stepsMatch_append]
 
 /-- Two lists of steps that both select one slot overlap when their steps after the slot do. -/
-theorem overlap_afterSlot :
+private theorem overlap_afterSlot :
     ∀ {sel : List Nat} {A B tA tB : List Step},
       afterSlot sel A = some tA →
         afterSlot sel B = some tB → overlap tA tB = true → overlap A B = true
@@ -256,14 +254,14 @@ theorem overlap_afterSlot :
     _, hB, _ => by cases hB
   | _ :: _, .index _ :: _, _, _, _, hA, _, _ | _ :: _, .deref :: _, _, _, _, hA, _, _ => by cases hA
 
-theorem Comparable.drop {base a b : List Nat} (h : Comparable a b) (ha : base <+: a)
+public theorem Comparable.drop {base a b : List Nat} (h : Comparable a b) (ha : base <+: a)
     (hb : base <+: b) : Comparable (a.drop base.length) (b.drop base.length) := by
   obtain ⟨ta, rfl⟩ := ha; obtain ⟨tb, rfl⟩ := hb; simp only [List.drop_left]
   exact h.imp (List.prefix_append_right_inj base).mp (List.prefix_append_right_inj base).mp
 
 /-- A loan's steps that reach a path through a reference, and a place's steps that give a path
 comparable to it through the same reference, overlap. -/
-theorem overlap_via {x : Held} {L S : List Step} {y p : Path} (hy : reachesVia x L y = true)
+public theorem overlap_via {x : Held} {L S : List Step} {y p : Path} (hy : reachesVia x L y = true)
     (hp : ExactVia x S p) (hc : Comparable y.sel p.sel) : overlap L S = true := by
   obtain ⟨tS, hS, hte⟩ := hp.tail
   simp only [reachesVia, Bool.and_eq_true, beq_iff_eq, List.isPrefixOf_iff_prefix] at hy

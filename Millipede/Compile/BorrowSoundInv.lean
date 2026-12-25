@@ -30,8 +30,6 @@ evaluates the invariant along runs of the accepted examples. `good_sound` and
 `statement_of_preserved` prove the guarantee from it.
 -/
 
-@[expose] public section
-
 namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
@@ -39,7 +37,7 @@ open Millipede.Core
 /-! ## The references a store holds -/
 
 /-- A reference or slice inside a value: the selectors to it and its span. This is data. -/
-structure Held where
+public structure Held where
   /-- the field and element numbers from the value to the reference -/
   sel : List Nat
   /-- the places the reference passes -/
@@ -48,26 +46,26 @@ structure Held where
 
 mutual
 /-- The references and slices a value holds. -/
-def held : Val → List Held
+@[expose] public def held : Val → List Held
   | .unit | .scalar .. => []
   | .ref target => [⟨[], ⟨target, none⟩⟩]
   | .slice array start len => [⟨[], ⟨array, some (start, len)⟩⟩]
   | .agg elems => heldElems 0 elems
   | .enum _ payload => held payload
 /-- The references and slices that a list of values holds, the first being element `k`. -/
-def heldElems (k : Nat) : List Val → List Held
+public def heldElems (k : Nat) : List Val → List Held
   | [] => []
   | v :: vs => (held v).map (fun x => { x with sel := k :: x.sel }) ++ heldElems (k + 1) vs
 end
 
 mutual
 /-- Whether the part at a list of field numbers of a value of a type is an exclusive reference. -/
-def slotExclusive : Ty → List Nat → Bool
+@[expose] public def slotExclusive : Ty → List Nat → Bool
   | .ref exclusive _, [] | .slice exclusive _, [] => exclusive
   | .struct fields _, k :: rest => fieldExclusive fields k rest
   | _, _ => false
 /-- `slotExclusive` of field `k` of a list of field types. -/
-def fieldExclusive : TyList → Nat → List Nat → Bool
+public def fieldExclusive : TyList → Nat → List Nat → Bool
   | .nil, _, _ => false
   | .cons t _, 0, rest => slotExclusive t rest
   | .cons _ ts, k + 1, rest => fieldExclusive ts k rest
@@ -76,7 +74,7 @@ end
 /-- Whether the checker's steps from a variable reach the place at a list of field and element
 numbers in its cell, or a part of it: an index variable reaches any element, and a dereference
 nothing in the cell. -/
-def stepsMatch : List Step → List Nat → Bool
+@[expose] public def stepsMatch : List Step → List Nat → Bool
   | [], _ => true
   | .field k :: steps, j :: sel => k == j && stepsMatch steps sel
   | .index (.lit _ i) :: steps, j :: sel => i == j && stepsMatch steps sel
@@ -87,39 +85,39 @@ def stepsMatch : List Step → List Nat → Bool
 
 /-- Whether two spans whose paths are equal may share a place: two runs that intersect, or any
 span and a reference. Unlike `Span.meetAtPath`, an empty run counts as its first place. -/
-def Span.touchAtPath (a b : Span) : Bool :=
+@[expose] public def Span.touchAtPath (a b : Span) : Bool :=
   match a.run, b.run with
   | some (s, n), some (t, m) => s < t + m && t < s + n
   | _, _ => true
 
 /-- Whether span `b`, whose path extends `a`'s, may share a place with `a`. -/
-def Span.touchBelow (a b : Span) : Bool :=
+@[expose] public def Span.touchBelow (a b : Span) : Bool :=
   match b.path.sel.drop a.path.sel.length with
   | [] => a.touchAtPath b
   | index :: _ => a.hasElem index
 
 /-- Whether two spans may share a place, which `Span.overlaps` implies. -/
-def Span.touches (a b : Span) : Bool :=
+@[expose] public def Span.touches (a b : Span) : Bool :=
   a.path.root == b.path.root &&
     ((a.path.sel.isPrefixOf b.path.sel && a.touchBelow b) ||
       (b.path.sel.isPrefixOf a.path.sel && b.touchBelow a))
 
 /-- Whether no two references of a list touch. -/
-def heldApart : List Held → Bool
+@[expose] public def heldApart : List Held → Bool
   | [] => true
   | x :: rest => rest.all (fun y => !x.span.touches y.span) && heldApart rest
 
 /-! ## The shapes of variables -/
 
 /-- The target types of a double borrow's pair of exclusive references, given a structure type. -/
-def refPair : TyList → Bool → Option (Ty × Ty)
+@[expose] public def refPair : TyList → Bool → Option (Ty × Ty)
   | .cons (.ref true a) (.cons (.ref true b) .nil), false => some (a, b)
   | _, _ => none
 
 /-- Whether a value has the shape that a variable's type allows: a reference, a slice or a pair
 of exclusive references to values without references holds one or two references, and a value
 of any other type holds none, because the checks give no variable such a type. -/
-def shapeOk : Ty → Val → Bool
+@[expose] public def shapeOk : Ty → Val → Bool
   | .ref _ t, v =>
     !Lower.Ty.holdsRef t &&
       (match v with
@@ -146,14 +144,14 @@ def shapeOk : Ty → Val → Bool
 /-- The checker's steps after the steps `sel.map .field` that select a slot of a variable's
 cell, if they start with them, and no steps if they stop above the slot, so that they reach the
 whole slot. -/
-def afterSlot : List Nat → List Step → Option (List Step)
+@[expose] public def afterSlot : List Nat → List Step → Option (List Step)
   | [], steps => some steps
   | _ :: _, [] => some []
   | k :: sel, .field j :: steps => if k == j then afterSlot sel steps else none
   | _ :: _, _ :: _ => none
 
 /-- Whether an index atom may select element `j` of a slice that starts at element `start`. -/
-def indexMay (a : Atom) (start j : Nat) : Bool :=
+@[expose] public def indexMay (a : Atom) (start j : Nat) : Bool :=
   match a with
   | .lit _ i => j == start + i
   | _ => true
@@ -161,7 +159,7 @@ def indexMay (a : Atom) (start j : Nat) : Bool :=
 /-- Whether a loan's steps, from the variable that holds the reference `via`, reach the
 reference place `path`: they select `via`'s slot and either stop there, covering every place
 under `via`, or go on through it by a dereference or an index and match the rest of `path`. -/
-def reachesVia (via : Held) (steps : List Step) (path : Path) : Bool :=
+@[expose] public def reachesVia (via : Held) (steps : List Step) (path : Path) : Bool :=
   let base := via.span.path
   path.root == base.root && base.sel.isPrefixOf path.sel &&
     match afterSlot via.sel steps, via.span.run, path.sel.drop base.sel.length with
@@ -174,7 +172,7 @@ def reachesVia (via : Held) (steps : List Step) (path : Path) : Bool :=
 /-! ## The checker's state at a term -/
 
 /-- The borrow checker's state at a term of a run. This is data, computed while checking it. -/
-structure Ghost where
+public structure Ghost where
   /-- the variables in scope, with the function's result type and callable functions -/
   ctx : Check.Ctx
   /-- the loans recorded for the variables in scope that hold references -/
@@ -188,22 +186,22 @@ namespace Ghost
 
 /-- The context the borrow checker sees at the term, without the callable functions and the
 loop flag, which only the type check reads, as `Borrow.fn` starts it. -/
-def borrowCtx (g : Ghost) : Check.Ctx :=
+@[expose] public def borrowCtx (g : Ghost) : Check.Ctx :=
   { g.ctx with
     inLoop := false, callable := [] }
 
 /-- The type of the variable at level `h`. -/
-def varTy (g : Ghost) (h : Nat) : Option Ty :=
+@[expose] public def varTy (g : Ghost) (h : Nat) : Option Ty :=
   if h < g.ctx.vars.length then (g.ctx.vars[g.ctx.vars.length - 1 - h]?).map (·.ty) else none
 
 /-- Whether the reference `x` held by the variable at level `h` is exclusive, by its type. -/
-def exclusiveAt (g : Ghost) (h : Nat) (x : Held) : Bool :=
+@[expose] public def exclusiveAt (g : Ghost) (h : Nat) (x : Held) : Bool :=
   match g.varTy h with
   | some ty => slotExclusive ty x.sel
   | none => false
 
 /-- The references held by the variables, each with its holder's level. -/
-def heldAt (g : Ghost) (st : State) : List (Nat × Held) :=
+@[expose] public def heldAt (g : Ghost) (st : State) : List (Nat × Held) :=
   (List.range g.ctx.vars.length).flatMap fun h =>
     match st.cellAt (g.base + h) with
     | some v => (held v).map (h, ·)
@@ -212,7 +210,7 @@ def heldAt (g : Ghost) (st : State) : List (Nat × Held) :=
 /-- Whether a reference held by the variable at level `h` is covered by a loan of that variable:
 it points at a target cell, or a loan's place is in the cell it points at, matches its path and
 is exclusive when it is. -/
-def covered (g : Ghost) (h : Nat) (x : Held) : Bool :=
+@[expose] public def covered (g : Ghost) (h : Nat) (x : Held) : Bool :=
   x.span.path.root < g.base ||
     g.loans.any fun loan =>
       loan.holder == h && g.base + loan.target.root == x.span.path.root &&
@@ -222,7 +220,7 @@ def covered (g : Ghost) (h : Nat) (x : Held) : Bool :=
 /-- Whether the variable at level `h` has a loan on the variable at level `h'` that reaches its
 reference `x` through the reference `x'` of `h'`, exclusive when `x` is exclusive and unless `x'`
 is shared. -/
-def linked (g : Ghost) (h h' : Nat) (x x' : Held) : Bool :=
+@[expose] public def linked (g : Ghost) (h h' : Nat) (x x' : Held) : Bool :=
   g.loans.any fun loan =>
     loan.holder == h && loan.target.root == h' && reachesVia x' loan.target.path x.span.path &&
       (loan.target.exclusive || !g.exclusiveAt h x) &&
@@ -230,7 +228,7 @@ def linked (g : Ghost) (h h' : Nat) (x x' : Held) : Bool :=
 
 /-- Whether two references held by different live variables either do not conflict, because
 they do not overlap or both are shared, or one variable has a loan on the other. -/
-def pairOk (g : Ghost) (live : List Nat) (a b : Nat × Held) : Bool :=
+@[expose] public def pairOk (g : Ghost) (live : List Nat) (a b : Nat × Held) : Bool :=
   let (h, x) := a
   let (h', x') := b
   !(h != h' && live.contains h && live.contains h' && x.span.touches x'.span &&
@@ -239,7 +237,7 @@ def pairOk (g : Ghost) (live : List Nat) (a b : Nat × Held) : Bool :=
     g.linked h' h x' x
 
 /-- The invariant that ties the checker's state to a state of the run, given the live levels. -/
-def inv (g : Ghost) (live : List Nat) (st : State) : Bool :=
+@[expose] public def inv (g : Ghost) (live : List Nat) (st : State) : Bool :=
   st.cells.length == g.base + g.ctx.vars.length && pointsDown st &&
     (List.range g.base).all (fun lvl => (st.cellAt lvl).all refFree) &&
     st.cells.all
@@ -256,7 +254,7 @@ def inv (g : Ghost) (live : List Nat) (st : State) : Bool :=
     all.all fun a => all.all fun b => g.pairOk live a b
 
 /-- `Ghost.inv`, one field per conjunct, read by name in proofs. This is proof-only evidence. -/
-structure Inv (g : Ghost) (live : List Nat) (st : State) : Prop where
+public structure Inv (g : Ghost) (live : List Nat) (st : State) : Prop where
   /-- the store has a cell for each target and each variable -/
   len : st.cells.length = g.base + g.ctx.vars.length
   /-- every reference points at an older cell -/
@@ -276,11 +274,11 @@ structure Inv (g : Ghost) (live : List Nat) (st : State) : Prop where
   /-- no two references of live variables conflict without a loan -/
   pairs : ∀ a ∈ g.heldAt st, ∀ b ∈ g.heldAt st, g.pairOk live a b = true
 
-theorem varTy_lt {g : Ghost} {h : Nat} {ty : Ty} (hty : g.varTy h = some ty) :
+public theorem varTy_lt {g : Ghost} {h : Nat} {ty : Ty} (hty : g.varTy h = some ty) :
     h < g.ctx.vars.length := by
   unfold varTy at hty; split at hty <;> simp_all
 
-theorem inv_iff {g : Ghost} {live : List Nat} {st : State} :
+public theorem inv_iff {g : Ghost} {live : List Nat} {st : State} :
     g.inv live st = true ↔ g.Inv live st := by
   simp only [inv, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range, decide_eq_true_eq,
     and_assoc]
@@ -294,14 +292,14 @@ theorem inv_iff {g : Ghost} {live : List Nat} {st : State} :
       | exact h.shapes _ _ _ ‹_› ‹_›
 
 /-- The invariant depends on the checker's state only through its variables, loans and base. -/
-theorem Inv.congr {g g' : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)
+public theorem Inv.congr {g g' : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)
     (hvars : g'.ctx.vars = g.ctx.vars) (hloans : g'.loans = g.loans) (hbase : g'.base = g.base) :
     g'.Inv live st := by
   rcases g with ⟨⟨⟩⟩; rcases g' with ⟨⟨⟩⟩; simp only at hvars hloans hbase; subst_vars
   exact ⟨h.len, h.down, h.targets, h.cells, h.shapes, h.scope, h.covered, h.pairs⟩
 
 /-- The invariant depends on a state only through its cells. -/
-theorem Inv.ofCells {g : Ghost} {live : List Nat} {st st' : State} (h : g.Inv live st)
+public theorem Inv.ofCells {g : Ghost} {live : List Nat} {st st' : State} (h : g.Inv live st)
     (hcells : st'.cells = st.cells) : g.Inv live st' := by
   cases st; cases st'; simp only at hcells; subst hcells
   exact ⟨h.len, h.down, h.targets, h.cells, h.shapes, h.scope, h.covered, h.pairs⟩
@@ -311,19 +309,19 @@ end Ghost
 /-! ## The checker's state along a run -/
 
 /-- A visit of a run with the checker's state at it. This is data. -/
-structure CVisit where
+public structure CVisit where
   /-- the visit -/
   visit : Visit
   /-- the checker's state at the visit's term -/
   ghost : Ghost
 
 /-- The checker's state at arm `k` of a `match` on an enum with the given payload types. -/
-def Ghost.arm (g : Ghost) (payloads : TyList) (k : Nat) : Ghost :=
+@[expose] public def Ghost.arm (g : Ghost) (payloads : TyList) (k : Nat) : Ghost :=
   { g with ctx := g.ctx.push ((payloads.get? k).getD .unit) .payload }
 
 mutual
 /-- The visits of a run of a term from a state, each with the checker's state at it. -/
-def cvisits (ctx : Ctx) (g : Ghost) : Exp → State → List CVisit
+@[expose] public def cvisits (ctx : Ctx) (g : Ghost) : Exp → State → List CVisit
   | e@(.atom _), st | e@(.bin ..), st | e@(.checked ..), st | e@(.un ..), st | e@(.read _), st |
     e@(.borrow ..), st | e@(.borrow2 ..), st | e@(.slice ..), st | e@(.len _), st | e@(.mk ..), st |
     e@(.ctor ..), st | e@(.call ..), st | e@.brk, st | e@.cont, st | e@(.ret _), st =>
@@ -388,7 +386,7 @@ def cvisits (ctx : Ctx) (g : Ghost) : Exp → State → List CVisit
         else []
       | _, _ => []
 /-- The visits of a run of arm `k` of a list of arms, with the checker's state at each arm. -/
-def cvisitArm (ctx : Ctx) (armGhost : Nat → Ghost) : ExpList → Nat → State → List CVisit
+@[expose] public def cvisitArm (ctx : Ctx) (armGhost : Nat → Ghost) : ExpList → Nat → State → List CVisit
   | .nil, _, _ => []
   | .cons arm rest, k, st =>
     match k with
@@ -398,14 +396,14 @@ end
 
 /-- Whether a visit keeps the invariant with its checker's state, the live variables being those
 used at its term or after it, and the checks accept its term in that state. -/
-def CVisit.good (cv : CVisit) : Bool :=
+@[expose] public def CVisit.good (cv : CVisit) : Bool :=
   let g := cv.ghost
   g.inv (g.liveAfter ++ usedLevels g.ctx cv.visit.exp) cv.visit.state &&
     (Check.typeOf g.ctx cv.visit.exp).toOption.isSome &&
     (borrowExp g.borrowCtx g.loans g.liveAfter cv.visit.exp).toOption.isSome
 
 /-- The checker's state at a function's body, with `base` target cells below the parameters. -/
-def Ghost.entry (width : Width) (callable : List (String × Sig)) (f : Fn) (base : Nat) : Ghost where
+@[expose] public def Ghost.entry (width : Width) (callable : List (String × Sig)) (f : Fn) (base : Nat) : Ghost where
   ctx :=
     { width, vars := f.sig.params.reverse.map (⟨·, .param⟩), result := f.sig.result,
       inLoop := false, callable }
@@ -414,7 +412,7 @@ def Ghost.entry (width : Width) (callable : List (String × Sig)) (f : Fn) (base
   base := base
 
 /-- The visits of a run of a function's body, each with the checker's state at it. -/
-def fnCVisits (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val)
+@[expose] public def fnCVisits (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val)
     (world : World) : List CVisit :=
   match entryCells f.sig.params args 0 with
   | some entry =>
@@ -425,7 +423,7 @@ def fnCVisits (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : Lis
 /-- Whether an outcome of a term keeps the invariant, given the checker's state at the term:
 with its value pushed as a new live variable whose loans are the places `Borrow.borrowExp` gives,
 as a `let` binds it, or, after `break`, `continue` or `return`, with the variables used after. -/
-def Ghost.post (g : Ghost) (e : Exp) (out : Outcome) : Bool :=
+@[expose] public def Ghost.post (g : Ghost) (e : Exp) (out : Outcome) : Bool :=
   match out.signal with
   | .normal v =>
     match Check.typeOf g.ctx e, borrowExp g.borrowCtx g.loans g.liveAfter e with
@@ -439,14 +437,14 @@ def Ghost.post (g : Ghost) (e : Exp) (out : Outcome) : Bool :=
   | _ => g.inv g.liveAfter out.state
 
 /-- Whether the outcome of a visit's term, if it has one, keeps the invariant. -/
-def CVisit.postOk (ctx : Ctx) (cv : CVisit) : Bool :=
+@[expose] public def CVisit.postOk (ctx : Ctx) (cv : CVisit) : Bool :=
   match cv.visit.exp.eval ctx cv.visit.state with
   | some out => cv.ghost.post cv.visit.exp out
   | none => true
 
 /-- Every visit of a run of a function that passes the checks keeps the invariant with the
 checker's state at it, and the checks accept its term in that state. -/
-def Preserved : Prop :=
+@[expose] public def Preserved : Prop :=
   ∀ (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val) (world : World),
     Premises ctx callable f args → ∀ cv ∈ fnCVisits ctx callable f args world, cv.good
 

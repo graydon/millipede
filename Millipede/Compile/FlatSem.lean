@@ -21,13 +21,11 @@ fuel never changes an outcome that did not run out of fuel. A forward simulation
 one fuel for which the target reaches the outcome of the source.
 -/
 
-@[expose] public section
-
 namespace Millipede.Flat
 
 /-- What is fixed for a whole run of one function, which is data: the meanings of the symbols it
 calls, the oracle that answers its system calls, and the target's model of system calls. -/
-structure Ctx (width : Nat) where
+public structure Ctx (width : Nat) where
   /-- the meaning of each callable symbol -/
   env : CallEnv width
   /-- the oracle that answers system calls -/
@@ -37,24 +35,24 @@ structure Ctx (width : Nat) where
 
 /-- The frame of one activation: the words in its numbered slots and the address of its data
 block, which the stack oracle chose. This is data. -/
-structure Frame (width : Nat) where
+public structure Frame (width : Nat) where
   /-- the word in each slot -/
   slots : Nat → Word width
   /-- the address of the frame's data block -/
   dataAddr : Nat
 
 /-- Set slot `n` of a frame to `value`. -/
-def Frame.set {width : Nat} (frame : Frame width) (n : Nat) (value : Word width) : Frame width :=
+@[expose] public def Frame.set {width : Nat} (frame : Frame width) (n : Nat) (value : Word width) : Frame width :=
   { frame with slots := fun k => if k = n then value else frame.slots k }
 
 /-- Set the named slots to the values of a list, pairwise, the first pair first. -/
-def Frame.setAll {width : Nat} (frame : Frame width) : List Nat → List (Word width) → Frame width
+@[expose] public def Frame.setAll {width : Nat} (frame : Frame width) : List Nat → List (Word width) → Frame width
   | n :: ns, v :: vs => (frame.set n v).setAll ns vs
   | _, _ => frame
 
 /-- The state of a run of a function body: its frame, the memory, the world and the cost charged
 so far by `tick`. This is data. -/
-structure State (width : Nat) where
+public structure State (width : Nat) where
   /-- the current activation's frame -/
   frame : Frame width
   /-- the byte memory -/
@@ -66,7 +64,7 @@ structure State (width : Nat) where
 
 /-- How running a statement ends: it falls through, branches by `br depth`, returns, is stuck on
 an access the semantics does not define, or runs out of fuel first. -/
-inductive Outcome (width : Nat) where
+public inductive Outcome (width : Nat) where
   | normal (st : State width)
   | branch (depth : Nat) (st : State width)
   | ret (vals : List (Word width)) (st : State width)
@@ -74,13 +72,13 @@ inductive Outcome (width : Nat) where
   | outOfFuel
 
 /-- The word an operand stands for in a frame; an immediate is taken modulo the width. -/
-def Operand.eval {width : Nat} (frame : Frame width) : Operand → Word width
+@[expose] public def Operand.eval {width : Nat} (frame : Frame width) : Operand → Word width
   | .slot n => frame.slots n
   | .imm v => BitVec.ofNat width v
 
 /-- The outcome of a call's result in the calling state, whose result words go to the slots
 `dsts`. A result of the wrong number of words is stuck. -/
-def finishCall {width : Nat} (st : State width) (dsts : List Nat) :
+@[expose] public def finishCall {width : Nat} (st : State width) (dsts : List Nat) :
     Option (CallOutcome width) → Outcome width
   | none => .stuck
   | some out =>
@@ -91,7 +89,7 @@ def finishCall {width : Nat} (st : State width) (dsts : List Nat) :
     else .stuck
 
 /-- Run one statement that has no substatements. -/
-def execSimple {width : Nat} (ctx : Ctx width) (st : State width) : Stmt → Outcome width
+@[expose] public def execSimple {width : Nat} (ctx : Ctx width) (st : State width) : Stmt → Outcome width
   | .skip => .normal st
   | .mov dst src => .normal { st with frame := st.frame.set dst (src.eval st.frame) }
   | .bin dst op lhs rhs =>
@@ -121,7 +119,7 @@ def execSimple {width : Nat} (ctx : Ctx width) (st : State width) : Stmt → Out
 /-- Run a statement with `fuel`, one unit for each nested statement and each iteration of a loop.
 A `block` turns `br 0` from its body into falling through, a `loop` runs its body again on `br 0`
 and is left when the body falls through, and both pass `br (d + 1)` outwards as `br d`. -/
-def exec {width : Nat} (ctx : Ctx width) : Nat → Stmt → State width → Outcome width
+@[expose] public def exec {width : Nat} (ctx : Ctx width) : Nat → Stmt → State width → Outcome width
   | 0, _, _ => .outOfFuel
   | fuel + 1, .seq first second, st =>
     match exec ctx fuel first st with
@@ -142,27 +140,27 @@ def exec {width : Nat} (ctx : Ctx width) : Nat → Stmt → State width → Outc
   | _ + 1, s, st => execSimple ctx st s
 
 /-- What a whole run of a function leaves behind, which is data: what its caller sees, and cost. -/
-structure Returned (width : Nat) where
+public structure Returned (width : Nat) where
   /-- what the caller sees -/
   outcome : CallOutcome width
   /-- the cost units charged by the function's own `tick`s -/
   cost : Nat
 
 /-- How a run of a whole function ends: it returned, it got stuck, or the fuel ran out. -/
-inductive RunResult (width : Nat) where
+public inductive RunResult (width : Nat) where
   | returned (out : Returned width)
   | stuck
   | outOfFuel
 
 /-- The frame a function starts with: the argument words in slots `0` to `args.length - 1`, every
 other slot zero, and the data block at `dataAddr`. -/
-def Frame.entry {width : Nat} (args : List (Word width)) (dataAddr : Nat) : Frame width :=
+@[expose] public def Frame.entry {width : Nat} (args : List (Word width)) (dataAddr : Nat) : Frame width :=
   { slots := fun k => args.getD k 0, dataAddr }
 
 /-- Run a function on its argument words from `world` and `mem`, with its data block a fresh
 region at `dataAddr` from entry to return. The run is stuck when a region of `mem` overlaps the
 block, on a wrong number of words, a branch out of the body, or a missing result at its end. -/
-def Fn.run {width : Nat} (ctx : Ctx width) (fn : Fn) (fuel dataAddr : Nat) (world : World)
+@[expose] public def Fn.run {width : Nat} (ctx : Ctx width) (fn : Fn) (fuel dataAddr : Nat) (world : World)
     (args : List (Word width)) (mem : Memory) : RunResult width :=
   if args.length ≠ fn.params then .stuck
   else
@@ -196,7 +194,7 @@ def Fn.run {width : Nat} (ctx : Ctx width) (fn : Fn) (fuel dataAddr : Nat) (worl
 
 /-- Running a statement with more fuel gives the same outcome, unless the fuel ran out. The proof
 is by induction on the fuel, with one case for each statement that recurses. -/
-theorem exec_fuel_succ {width : Nat} (ctx : Ctx width) (fuel : Nat) (s : Stmt) (st : State width)
+private theorem exec_fuel_succ {width : Nat} (ctx : Ctx width) (fuel : Nat) (s : Stmt) (st : State width)
     (h : exec ctx fuel s st ≠ .outOfFuel) : exec ctx (fuel + 1) s st = exec ctx fuel s st := by
   induction fuel generalizing s st with
   | zero => simp [exec] at h
@@ -225,7 +223,7 @@ theorem exec_fuel_succ {width : Nat} (ctx : Ctx width) (fuel : Nat) (s : Stmt) (
     | _ => rfl
 
 /-- Running a statement with any more fuel gives the same outcome, unless the fuel ran out. -/
-theorem exec_fuel_mono {width : Nat} (ctx : Ctx width) (fuel extra : Nat) (s : Stmt)
+public theorem exec_fuel_mono {width : Nat} (ctx : Ctx width) (fuel extra : Nat) (s : Stmt)
     (st : State width) (h : exec ctx fuel s st ≠ .outOfFuel) :
     exec ctx (fuel + extra) s st = exec ctx fuel s st := by
   induction extra with

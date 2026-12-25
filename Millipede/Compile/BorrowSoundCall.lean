@@ -19,8 +19,6 @@ it only removes references from the cell it writes, and `assign_keeps` proves th
 assignment keeps the invariant when its right side does.
 -/
 
-@[expose] public section
-
 namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
@@ -29,7 +27,7 @@ open Millipede.Core
 
 /-- The values a map over a list succeeds on hold no reference when every value it succeeds on
 holds none. -/
-theorem allPointBelow_of_mapM {α : Type} {f : Val → Option α}
+private theorem allPointBelow_of_mapM {α : Type} {f : Val → Option α}
     (hf : ∀ v c, f v = some c → refFree v = true) :
     ∀ {vs : List Val} {out : List α}, vs.mapM f = some out → allPointBelow 0 vs = true
   | [], _, _ => rfl
@@ -39,7 +37,7 @@ theorem allPointBelow_of_mapM {α : Type} {f : Val → Option α}
     exact Bool.and_eq_true _ _ |>.mpr ⟨hf v c hc, allPointBelow_of_mapM hf hcs⟩
 
 mutual
-theorem encode_refFree (width : Width) :
+public theorem encode_refFree (width : Width) :
     ∀ (ty : Ty) (v : Val) (bytes : List UInt8), ty.encode width v = some bytes → refFree v = true
   | .unit, v, _, h | .scalar _, v, _, h => by
     cases v <;> simp [Ty.encode] at h; rfl
@@ -60,7 +58,7 @@ theorem encode_refFree (width : Width) :
     · rfl
     · exact (encode_refFree width elem _ _ (Option.map_eq_some_iff.mp hc).choose_spec.1 :)
     · cases hc
-theorem encodeFields_refFree (width : Width) :
+private theorem encodeFields_refFree (width : Width) :
     ∀ (fields : TyList) (vs : List Val) (offset : Nat) (bytes : List UInt8),
       fields.encodeFields width vs offset = some bytes → allPointBelow 0 vs = true
   | .nil, vs, _, _, h => by
@@ -71,7 +69,7 @@ theorem encodeFields_refFree (width : Width) :
     exact
       Bool.and_eq_true _ _ |>.mpr
         ⟨encode_refFree width t v _ ‹_›, encodeFields_refFree width ts rest _ _ ‹_›⟩
-theorem encodeAt_refFree (width : Width) :
+private theorem encodeAt_refFree (width : Width) :
     ∀ (payloads : TyList) (tag : Nat) (v : Val) (bytes : List UInt8),
       payloads.encodeAt width tag v = some bytes → refFree v = true
   | .nil, _, _, _, h => by simp [TyList.encodeAt] at h
@@ -79,12 +77,12 @@ theorem encodeAt_refFree (width : Width) :
   | .cons _ ts, k + 1, v, bytes, h => encodeAt_refFree width ts k v bytes h
 end
 
-theorem ofBytes_refFree {width : Width} {ty : Ty} {bytes : List UInt8} {v : Val}
+private theorem ofBytes_refFree {width : Width} {ty : Ty} {bytes : List UInt8} {v : Val}
     (h : ty.ofBytes? width bytes = some v) : refFree v = true := by
   unfold Ty.ofBytes? at h; split at h <;> (try split at h) <;> cases h;
   exact encode_refFree width ty _ bytes ‹_›
 
-theorem externFinals_refFree {width : Width} :
+private theorem externFinals_refFree {width : Width} :
     ∀ {params : List ExternParam} {out : List UInt8} {ef : ExternFinals},
       externFinals width params out = some ef → ∀ f ∈ ef.finals, refFree f = true
   | [], _, _, h => by
@@ -95,7 +93,7 @@ theorem externFinals_refFree {width : Width} :
       exact List.forall_mem_cons.mpr ⟨ofBytes_refFree ‹_›, externFinals_refFree ‹_›⟩
     · exact externFinals_refFree h
 
-theorem callExtern_refFree {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
+public theorem callExtern_refFree {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
     {world : World} {r : CallResult} (h : ctx.callExtern name sig passed world = some r) :
     refFree r.result = true ∧ ∀ f ∈ r.finals, refFree f = true := by
   unfold Ctx.callExtern at h; cases name <;> dsimp only at h <;> repeat' split at h
@@ -105,7 +103,7 @@ theorem callExtern_refFree {ctx : Ctx} {name : ExternName} {sig : Sig} {passed :
     have hr := ‹externResult _ _ _ _ = some _›
     simp only [externResult] at hr; split at hr <;> exact ofBytes_refFree hr
 
-theorem heldElems_set_sublist {elem elem' : Val} (hsub : (held elem').Sublist (held elem)) :
+private theorem heldElems_set_sublist {elem elem' : Val} (hsub : (held elem').Sublist (held elem)) :
     ∀ (elems : List Val) (k j : Nat),
       elems[k]? = some elem → (heldElems j (elems.set k elem')).Sublist (heldElems j elems)
   | [], _, _, h => by cases h
@@ -114,7 +112,7 @@ theorem heldElems_set_sublist {elem elem' : Val} (hsub : (held elem').Sublist (h
     (List.Sublist.refl _).append (heldElems_set_sublist hsub es k (j + 1) (by simpa using h))
 
 /-- Writing a value without references keeps only references the cell held. -/
-theorem held_set_sublist {new : Val} (hnew : refFree new = true) :
+public theorem held_set_sublist {new : Val} (hnew : refFree new = true) :
     ∀ {cell : Val} {sel : List Nat} {c : Val},
       cell.set sel new = some c → (held c).Sublist (held cell)
   | _, [], _, h => by simp_all [Val.set, held_of_refFree]
@@ -124,7 +122,7 @@ theorem held_set_sublist {new : Val} (hnew : refFree new = true) :
   | .unit, _ :: _, _, h | .scalar .., _ :: _, _, h | .enum .., _ :: _, _, h | .ref _, _ :: _, _, h |
     .slice .., _ :: _, _, h => by simp [Val.set] at h
 
-theorem heldApart_sublist {l l' : List Held} (hsub : l'.Sublist l) (h : heldApart l = true) :
+private theorem heldApart_sublist {l l' : List Held} (hsub : l'.Sublist l) (h : heldApart l = true) :
     heldApart l' = true := by
   induction hsub with
   | slnil => rfl
@@ -135,7 +133,7 @@ theorem heldApart_sublist {l l' : List Held} (hsub : l'.Sublist l) (h : heldApar
 /-- How writing a value without references into a cell without references changes the store:
 each cell keeps its value, or held no reference and still holds none, and keeps only references
 it held. This is proof-only evidence. -/
-structure SetFree (st st' : State) : Prop where
+private structure SetFree (st st' : State) : Prop where
   /-- the store keeps its size -/
   len : st'.cells.length = st.cells.length
   /-- each cell keeps its value, or held no reference and holds none, and keeps only references
@@ -147,7 +145,7 @@ structure SetFree (st st' : State) : Prop where
           st.cellAt lvl = some w ∧
             (held w').Sublist (held w) ∧ (w' = w ∨ refFree w = true ∧ refFree w' = true)
 
-theorem State.setFree {st st' : State} {path : Path} {v : Val}
+private theorem State.setFree {st st' : State} {path : Path} {v : Val}
     (hcell : (st.cellAt path.root).all refFree = true) (hv : refFree v = true)
     (h : st.set path v = some st') : SetFree st st' := by
   unfold State.set at h; split at h <;> (try split at h) <;> cases h
@@ -169,14 +167,14 @@ theorem State.setFree {st st' : State} {path : Path} {v : Val}
     · rw [List.getElem?_set_ne (by omega)] at hw'; simp [‹lvl < st.cells.length›, hw']
     · cases hw'
 
-theorem SetFree.freeAt {st st' : State} (h : SetFree st st') {lvl : Nat}
+private theorem SetFree.freeAt {st st' : State} (h : SetFree st st') {lvl : Nat}
     (hl : (st.cellAt lvl).all refFree = true) : (st'.cellAt lvl).all refFree = true := by
   rcases hw' : st'.cellAt lvl with _ | w'; · rfl
   obtain ⟨_, _, _, hfree⟩ := h.cell lvl w' hw'; rcases hfree with rfl | ⟨-, hf⟩ <;> simp_all
 
 /-- Writing a value without references at a path keeps the invariant, because it only removes
 references from the cell it writes. -/
-theorem Ghost.Inv.setRefFree {g : Ghost} {live : List Nat} {st st' : State} {path : Path} {v : Val}
+private theorem Ghost.Inv.setRefFree {g : Ghost} {live : List Nat} {st st' : State} {path : Path} {v : Val}
     (h : g.Inv live st) (hcell : (st.cellAt path.root).all refFree = true) (hv : refFree v = true)
     (hset : st.set path v = some st') : g.Inv live st' := by
   have hs := State.setFree hcell hv hset
@@ -207,7 +205,7 @@ theorem Ghost.Inv.setRefFree {g : Ghost} {live : List Nat} {st st' : State} {pat
 /-! ## Writing back a call's final values -/
 
 /-- What writing back a call's final values needs. This is proof-only evidence. -/
-structure WriteOk (g : Ghost) (live : List Nat) (st : State) (vals finals : List Val) : Prop where
+public structure WriteOk (g : Ghost) (live : List Nat) (st : State) (vals finals : List Val) : Prop where
   /-- the invariant before the writes -/
   inv : g.Inv live st
   /-- the references the arguments hold point at cells without references -/
@@ -215,7 +213,7 @@ structure WriteOk (g : Ghost) (live : List Nat) (st : State) (vals finals : List
   /-- the final values hold no reference -/
   finals : ∀ f ∈ finals, refFree f = true
 
-theorem WriteOk.set {g : Ghost} {live : List Nat} {st st' : State} {vals finals : List Val}
+public theorem WriteOk.set {g : Ghost} {live : List Nat} {st st' : State} {vals finals : List Val}
     (h : WriteOk g live st vals finals) {path : Path} {v : Val}
     (hcell : (st.cellAt path.root).all refFree = true) (hv : refFree v = true)
     (hset : st.set path v = some st') : WriteOk g live st' vals finals :=
@@ -223,7 +221,7 @@ theorem WriteOk.set {g : Ghost} {live : List Nat} {st st' : State} {vals finals 
     (State.setFree hcell hv hset).freeAt (h.pointsAt w hw x hx), h.finals⟩
 
 /-- Writing back one final value keeps the invariant. -/
-theorem WriteOk.writeArg {g : Ghost} {live : List Nat} {st st' : State} {vals finals : List Val}
+public theorem WriteOk.writeArg {g : Ghost} {live : List Nat} {st st' : State} {vals finals : List Val}
     (h : WriteOk g live st vals finals) {v final : Val} (hv : v ∈ vals) (hf : final ∈ finals)
     (hw : st.writeArg v final = some st') : WriteOk g live st' vals finals := by
   unfold State.writeArg at hw; split at hw
@@ -239,7 +237,7 @@ theorem WriteOk.writeArg {g : Ghost} {live : List Nat} {st st' : State} {vals fi
   · cases hw
 
 /-- Writing back a call's final values keeps the invariant. -/
-theorem WriteOk.writeBack {g : Ghost} {live : List Nat} {vals finals : List Val} :
+public theorem WriteOk.writeBack {g : Ghost} {live : List Nat} {vals finals : List Val} :
     ∀ {tys : List Ty} {vs fs : List Val} {st st' : State},
       WriteOk g live st vals finals →
         (∀ v ∈ vs, v ∈ vals) →
@@ -260,7 +258,7 @@ theorem WriteOk.writeBack {g : Ghost} {live : List Nat} {vals finals : List Val}
 
 /-- A call the types accept has its signature's result type, and its signature has a word
 convention. -/
-theorem typeOf_call {c : Check.Ctx} {callee : Callee} {sig : Sig} {args : List Atom} {t : Option Ty}
+private theorem typeOf_call {c : Check.Ctx} {callee : Callee} {sig : Sig} {args : List Atom} {t : Option Ty}
     (h : Check.typeOf c (.call callee sig args) = .ok t) :
     t = some sig.result ∧ ∃ conv, Lower.Convention.ofSig c.width sig = .ok conv := by
   simp only [Check.typeOf] at h; split at h; · exact absurd h throw_ne_ok
@@ -273,7 +271,7 @@ theorem typeOf_call {c : Check.Ctx} {callee : Callee} {sig : Sig} {args : List A
       | split at h
 
 /-- The references an argument holds point at cells without references. -/
-theorem args_pointAt {g : Ghost} {live : List Nat} {st : State} {width : Width} {args : List Atom}
+private theorem args_pointAt {g : Ghost} {live : List Nat} {st : State} {width : Width} {args : List Atom}
     {vals : List Val} (h : g.Inv live st)
     (hvals : args.mapM (Atom.eval width st.cells) = some vals) :
     ∀ v ∈ vals, ∀ x ∈ held v, (st.cellAt x.span.path.root).all refFree = true := by
@@ -285,14 +283,14 @@ theorem args_pointAt {g : Ghost} {live : List Nat} {st : State} {width : Width} 
 
 /-- Whether a parameter type passes the signature check's rule about references: a reference or
 a slice to values without references, or a type without references. -/
-def paramTyOk : Ty → Bool
+@[expose] public def paramTyOk : Ty → Bool
   | .ref _ t | .slice _ t => !Lower.Ty.holdsRef t
   | t@.unit | t@(.scalar _) | t@(.arr ..) | t@(.struct ..) | t@(.enum ..) | t@(.slots ..) =>
     !Lower.Ty.holdsRef t
 
 /-- Every parameter type of a signature with a word convention passes the rule about
 references. -/
-theorem paramTyOk_of_classes {width : Width} :
+private theorem paramTyOk_of_classes {width : Width} :
     ∀ {index : Nat} {tys : List Ty} {cs : List Lower.ParamClass},
       Lower.paramClasses width index tys = .ok cs → ∀ ty ∈ tys, paramTyOk ty = true
   | _, [], _, _, _, hty => by cases hty
@@ -310,7 +308,7 @@ theorem paramTyOk_of_classes {width : Width} :
 
 /-- A signature with a word convention has parameter types that pass the rule about references
 and a result without references. -/
-theorem ofSig_ok {width : Width} {sig : Sig} {conv : Lower.Convention}
+public theorem ofSig_ok {width : Width} {sig : Sig} {conv : Lower.Convention}
     (h : Lower.Convention.ofSig width sig = .ok conv) :
     (∀ ty ∈ sig.params, paramTyOk ty = true) ∧ Lower.Ty.holdsRef sig.result = false := by
   simp only [Lower.Convention.ofSig, bind, Except.bind] at h
@@ -320,7 +318,7 @@ theorem ofSig_ok {width : Width} {sig : Sig} {conv : Lower.Convention}
   rename_i hres; unfold Lower.ResultClass.ofTy at hres; split at hres <;> simp_all
 
 /-- An atom's value has the shape of its type. -/
-theorem shapeOk_atom {g : Ghost} {live : List Nat} {st : State} {width : Width} {a : Atom} {t : Ty}
+public theorem shapeOk_atom {g : Ghost} {live : List Nat} {st : State} {width : Width} {a : Atom} {t : Ty}
     {v : Val} (hinv : g.Inv live st) (hty : Check.atomTy g.ctx a = .ok t)
     (hv : a.eval width st.cells = some v) : shapeOk t v = true := by
   cases a with
@@ -333,7 +331,7 @@ theorem shapeOk_atom {g : Ghost} {live : List Nat} {st : State} {width : Width} 
     simp only [Check.atomTy, Atom.eval] at hty hv
     (try split at hty) <;> (try split at hv) <;> cases hty <;> cases hv <;> rfl
 
-theorem mapM_getElem? {f : Atom → Option Val} :
+public theorem mapM_getElem? {f : Atom → Option Val} :
     ∀ {args : List Atom} {vals : List Val},
       args.mapM f = some vals →
         ∀ (i : Nat) (v : Val), vals[i]? = some v → ∃ a, args[i]? = some a ∧ f a = some v
@@ -347,7 +345,7 @@ theorem mapM_getElem? {f : Atom → Option Val} :
     · exact ⟨a, rfl, Option.some.inj hv ▸ hw⟩
     · exact mapM_getElem? hws i v hv
 
-theorem passArgs_getElem? {st : State} :
+public theorem passArgs_getElem? {st : State} :
     ∀ {tys : List Ty} {vals passed : List Val},
       st.passArgs tys vals = some passed →
         ∀ w ∈ passed,
@@ -366,7 +364,7 @@ theorem passArgs_getElem? {st : State} :
 slice for each slice parameter, and values without references, because the arguments have the shapes of their types, a reference
 or slice points into a cell without references, and a parameter of any other type holds
 none. -/
-theorem Good.callArgs {g : Ghost} {callee : Callee} {sig : Sig} {args : List Atom} {st : State}
+public theorem Good.callArgs {g : Ghost} {callee : Callee} {sig : Sig} {args : List Atom} {st : State}
     (h : Good g (.call callee sig args) st) (width : Width) :
     ∀ vals,
       args.mapM (Atom.eval width st.cells) = some vals →
@@ -400,7 +398,7 @@ theorem Good.callArgs {g : Ghost} {callee : Callee} {sig : Sig} {args : List Ato
     exact refFree_of_shapeOk (by cases ty <;> simp_all [paramTyOk, Ty.isByRef]) (hshape hty hv)
 
 /-- The levels live after a value is pushed, below the value's own, are those live before. -/
-theorem mem_live_push {live : List Nat} {n x : Nat} (hx : x ∈ live ++ [n]) (hlt : x < n) :
+private theorem mem_live_push {live : List Nat} {n x : Nat} (hx : x ∈ live ++ [n]) (hlt : x < n) :
     x ∈ live :=
   (List.mem_append.mp hx).resolve_right
     (by
@@ -408,7 +406,7 @@ theorem mem_live_push {live : List Nat} {n x : Nat} (hx : x ∈ live ++ [n]) (hl
 
 /-- A call keeps the invariant: it writes back final values without references into cells
 without references and gives a result without references. -/
-theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) :
+public theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) :
     Keeps ctx (.call callee sig args) := by
   intro g st hcalls hgood; have hgood := good_iff.mp hgood
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
@@ -441,7 +439,7 @@ theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) 
 
 /-! ## Assignments -/
 
-theorem typeOf_assign {c : Check.Ctx} {p : Place} {rhs : Exp} {tt : Option Ty}
+private theorem typeOf_assign {c : Check.Ctx} {p : Place} {rhs : Exp} {tt : Option Ty}
     (h : Check.typeOf c (.assign p rhs) = .ok tt) :
     ∃ t tr,
       Check.placeTy c p = .ok t ∧
@@ -457,7 +455,7 @@ theorem typeOf_assign {c : Check.Ctx} {p : Place} {rhs : Exp} {tt : Option Ty}
 
 /-- An assignment keeps the invariant when its right side does: the right side's value is of a
 type without references, so it holds none, and writing it only removes references. -/
-theorem assign_keeps (ctx : Ctx) (p : Place) (rhs : Exp) (hkr : Keeps ctx rhs) :
+public theorem assign_keeps (ctx : Ctx) (p : Place) (rhs : Exp) (hkr : Keeps ctx rhs) :
     Keeps ctx (.assign p rhs) := by
   intro g st hcalls hgood; have hgood := good_iff.mp hgood
   obtain ⟨tt, ht⟩ := hgood.typed; obtain ⟨targets, hb⟩ := hgood.borrowed

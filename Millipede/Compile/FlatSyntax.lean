@@ -11,12 +11,10 @@ Flat and `linearize` translates Flat to Lin.
 The syntax does not depend on the width of a word, which the semantics takes as a parameter.
 -/
 
-@[expose] public section
-
 namespace Millipede.Flat
 
 /-- An operand: the word in a frame slot, or an immediate taken modulo the width. -/
-inductive Operand where
+public inductive Operand where
   /-- the word held in frame slot `n` -/
   | slot (n : Nat)
   /-- an immediate word -/
@@ -24,7 +22,7 @@ inductive Operand where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The width of a memory access in bytes. -/
-inductive Width where
+public inductive Width where
   | w1
   | w2
   | w4
@@ -32,7 +30,7 @@ inductive Width where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The number of bytes of an access width. -/
-def Width.bytes : Width → Nat
+@[expose] public def Width.bytes : Width → Nat
   | .w1 => 1
   | .w2 => 2
   | .w4 => 4
@@ -44,7 +42,7 @@ of the unsigned product. The `s` forms read the words as two's-complement intege
 `srem` truncate toward zero, `sar` shifts right arithmetically, and `slt` and `sle` compare.
 Comparisons give 0 or 1, and `rol32` rotates the low 32 bits left by the right operand modulo 32,
 zero-extended. -/
-inductive BinOp where
+public inductive BinOp where
   | add
   | sub
   | mul
@@ -69,7 +67,7 @@ inductive BinOp where
   deriving DecidableEq, Repr, Inhabited
 
 /-- A Flat statement. -/
-inductive Stmt where
+public inductive Stmt where
   /-- do nothing -/
   | skip
   /-- `dst := src` -/
@@ -105,7 +103,7 @@ inductive Stmt where
 
 /-- A Flat function: the number of parameter words, which arrive in slots `0` to `params - 1`,
 the number of slots, the size of the data block and the body. This is data. -/
-structure Fn where
+public structure Fn where
   /-- the function's symbol -/
   name : String
   /-- the number of parameter words -/
@@ -131,7 +129,7 @@ structure Fn where
 
 /-- A Flat module: its functions and the symbols of the functions it calls but does not
 define. This is data. -/
-structure Module where
+public structure Module where
   /-- the module's name -/
   name : String
   /-- the functions -/

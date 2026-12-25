@@ -16,19 +16,17 @@ attacker can do is bounded by the cost the run charges, which Flat's cost bound 
 constant of the function's code.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lin
 
 variable {L : Type} [DecidableEq L] {width : Nat}
 
 /-- The units of cost an instruction charges. -/
-def Instr.charge : Instr L → Nat
+@[expose] public def Instr.charge : Instr L → Nat
   | .tick n => n
   | _ => 0
 
 /-- The indices an instruction at `pc` may continue at. -/
-def Instr.succs (code : List (Instr L)) (pc : Nat) : Instr L → List Nat
+@[expose] public def Instr.succs (code : List (Instr L)) (pc : Nat) : Instr L → List Nat
   | .jmp l => (findLabel code l).toList
   | .jnz _ l | .jcmp _ _ _ l => (pc + 1) :: (findLabel code l).toList
   | .ret _ => []
@@ -36,7 +34,7 @@ def Instr.succs (code : List (Instr L)) (pc : Nat) : Instr L → List Nat
 
 /-- A rank of the instructions of `code`, below `span`, that falls from an instruction to every
 instruction it may continue at when it charges nothing. This is a `Prop`. -/
-structure Ranked (code : List (Instr L)) (rank : Nat → Nat) (span : Nat) : Prop where
+public structure Ranked (code : List (Instr L)) (rank : Nat → Nat) (span : Nat) : Prop where
   /-- every rank is below the span -/
   below : ∀ pc instr, code[pc]? = some instr → rank pc < span
   /-- the rank falls along an instruction that charges nothing -/
@@ -46,7 +44,7 @@ structure Ranked (code : List (Instr L)) (rank : Nat → Nat) (span : Nat) : Pro
         instr.charge = 0 → ∀ q ∈ instr.succs code pc, (code[q]?).isSome → rank q < rank pc
 
 /-- What one instruction does: the instruction run, where it goes and what it charges. -/
-theorem step_running {setting : Setting L width} {code : List (Instr L)}
+public theorem step_running {setting : Setting L width} {code : List (Instr L)}
     {state state' : State L width} (h : step setting code state = some (.running state')) :
     ∃ instr,
       code[state.pc]? = some instr ∧
@@ -69,7 +67,7 @@ theorem step_running {setting : Setting L width} {code : List (Instr L)}
       (try (right; assumption))
 
 /-- A step that returns is a `ret`, and the cost it leaves is the cost charged. -/
-theorem step_returned {setting : Setting L width} {code : List (Instr L)} {state : State L width}
+public theorem step_returned {setting : Setting L width} {code : List (Instr L)} {state : State L width}
     {out : Returned width} (h : step setting code state = some (.returned out)) :
     ∃ vals, code[state.pc]? = some (.ret vals) ∧ out.cost = state.cost := by
   unfold step at h
@@ -88,7 +86,7 @@ theorem step_returned {setting : Setting L width} {code : List (Instr L)} {state
 /-- **A run that returns takes few steps for the cost it charges.** From a state at an instruction
 of a ranked code, a run that returns takes at most as many steps as lets them and the cost already
 charged, in spans, stay within the cost the run leaves, plus the state's rank and one. -/
-theorem Ranked.steps_le {code : List (Instr L)} {rank : Nat → Nat} {span : Nat}
+private theorem Ranked.steps_le {code : List (Instr L)} {rank : Nat → Nat} {span : Nat}
     (ranked : Ranked code rank span) (setting : Setting L width) :
     ∀ (fuel : Nat) (state : State L width) (out : Returned width),
       runSteps setting code fuel (.running state) = some (.returned out) →
@@ -140,7 +138,7 @@ theorem Ranked.steps_le {code : List (Instr L)} {rank : Nat → Nat} {span : Nat
 
 /-- **A function of ranked code that returns does so in at most `cost + 1` spans of steps**, where
 `cost` is the cost it charges. -/
-theorem Fn.runs_bounded {fn : Fn L} {rank : Nat → Nat} {span : Nat}
+public theorem Fn.runs_bounded {fn : Fn L} {rank : Nat → Nat} {span : Nat}
     (ranked : Ranked fn.code rank span) {setting : Setting L width} {args : List (Word width)}
     {mem : Memory} {world : World} {out : Returned width} (h : fn.Runs setting args mem world out) :
     ∃ steps,
@@ -175,7 +173,7 @@ theorem Fn.runs_bounded {fn : Fn L} {rank : Nat → Nat} {span : Nat}
 /-- The ranks the check tries: the length of the longest run of instructions that charge nothing
 from each instruction, found by relaxing along the continuations as many times as there are
 instructions. The check below does not trust them. -/
-def ranks (code : List (Instr L)) : Array Nat :=
+private def ranks (code : List (Instr L)) : Array Nat :=
   let n := code.length
   let instrs := code.toArray
   let table : Array (List Nat) :=
@@ -187,7 +185,7 @@ def ranks (code : List (Instr L)) : Array Nat :=
   (List.range n).foldl (fun r _ => relax r) (Array.replicate n 0)
 
 /-- Whether the ranks fall along every instruction that charges nothing. -/
-def checkRanks (code : List (Instr L)) (rank : Array Nat) : Bool :=
+private def checkRanks (code : List (Instr L)) (rank : Array Nat) : Bool :=
   (List.range code.length).all fun pc =>
     match code[pc]? with
     | none => true
@@ -198,12 +196,12 @@ def checkRanks (code : List (Instr L)) (rank : Array Nat) : Bool :=
 
 /-- The span of the code: one more than its largest rank, when the ranks fall along every
 instruction that charges nothing, so that no cycle of the code avoids a charge. -/
-def tickSpan (code : List (Instr L)) : Option Nat :=
+public def tickSpan (code : List (Instr L)) : Option Nat :=
   let rank := ranks code
   if checkRanks code rank then some (rank.foldl max 0 + 1) else none
 
 /-- A list element is at most the fold of `max` over the list. -/
-theorem le_foldl_max :
+private theorem le_foldl_max :
     ∀ (xs : List Nat) (start x : Nat), (x ≤ start ∨ x ∈ xs) → x ≤ xs.foldl max start
   | [], start, x, h => by simpa using h
   | y :: xs, start, x, h => by
@@ -217,7 +215,7 @@ theorem le_foldl_max :
 
 omit [DecidableEq L] in
 /-- The ranks the check accepts are a rank of the code below its span. -/
-theorem tickSpan_ranked {code : List (Instr L)} {span : Nat} (h : tickSpan code = some span) :
+public theorem tickSpan_ranked {code : List (Instr L)} {span : Nat} (h : tickSpan code = some span) :
     ∃ rank, Ranked code rank span := by
   unfold tickSpan at h
   dsimp only at h

@@ -18,8 +18,6 @@ result class of a type, `ofTy_ok`, the result words of a scalar and of bytes rea
 the type `atomSrc` gives an atom, `atomSrc_typed`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -28,19 +26,19 @@ open Millipede.Borrow.NoAlias
 /-! ## Levels of the store -/
 
 /-- The cells of a scope with one more variable are its cell and the scope's. -/
-theorem cellsOf_push {width : Width} (run : Run width) (scope : Scope) (v : Var) :
+public theorem cellsOf_push {width : Width} (run : Run width) (scope : Scope) (v : Var) :
     cellsOf run (scope.push v) = varCell run.dataAddr v :: cellsOf run scope := by
   simp [cellsOf, Scope.push]
 
 /-- A new innermost cell leaves the cells at the existing levels where they were. -/
-theorem cellAt_cons {cells : List Cell} {level : Nat} (cell : Cell) (lt : level < cells.length) :
+public theorem cellAt_cons {cells : List Cell} {level : Nat} (cell : Cell) (lt : level < cells.length) :
     cellAt (cell :: cells) level = cellAt cells level := by
   simp only [cellAt, List.length_cons, show level < cells.length + 1 by omega, lt, ↓reduceIte]
   rw [show cells.length + 1 - 1 - level = (cells.length - 1 - level) + 1 by omega,
     List.getElem?_cons_succ]
 
 /-- A new innermost cell leaves where the paths into the existing cells live. -/
-theorem pathHome_cons {width : Width} {cells : List Cell} {path : Path} (cell : Cell)
+public theorem pathHome_cons {width : Width} {cells : List Cell} {path : Path} (cell : Cell)
     (lt : path.root < cells.length) :
     pathHome width (cell :: cells) path = pathHome width cells path := by
   simp only [pathHome, cellAt_cons cell lt]
@@ -48,7 +46,7 @@ theorem pathHome_cons {width : Width} {cells : List Cell} {path : Path} (cell : 
 /-! ## Where references point -/
 
 /-- Two functions agree on each element of a list, so mapping either gives the same. -/
-theorem mapM_congr {α β : Type} {f g : α → Option β} (xs : List α) (h : ∀ x ∈ xs, f x = g x) :
+public theorem mapM_congr {α β : Type} {f g : α → Option β} (xs : List α) (h : ∀ x ∈ xs, f x = g x) :
     xs.mapM f = xs.mapM g := by
   induction xs with
   | nil => rfl
@@ -66,7 +64,7 @@ variable {lvl : Nat}
 
 mutual
 /-- A value's encoding depends only on where the paths its references name live. -/
-theorem Ty.encodeIn_congr (agree : ∀ path, path.root < lvl → homeOf' path = homeOf path) :
+private theorem Ty.encodeIn_congr (agree : ∀ path, path.root < lvl → homeOf' path = homeOf path) :
     (ty : Ty) →
       (v : Val) →
       pointsBelow lvl v = true → Ty.encodeIn width homeOf' ty v = Ty.encodeIn width homeOf ty v
@@ -84,7 +82,7 @@ theorem Ty.encodeIn_congr (agree : ∀ path, path.root < lvl → homeOf' path = 
     cases v <;> simp only [Ty.encodeIn]
     rename_i p; simp only [refAddr, agree p (by simpa [pointsBelow] using h)]
 /-- A structure's encoding depends only on where the paths its references name live. -/
-theorem TyList.encodeFieldsIn_congr (agree : ∀ path, path.root < lvl → homeOf' path = homeOf path) :
+private theorem TyList.encodeFieldsIn_congr (agree : ∀ path, path.root < lvl → homeOf' path = homeOf path) :
     (fields : TyList) →
       (vs : List Val) →
       (offset : Nat) →
@@ -97,7 +95,7 @@ theorem TyList.encodeFieldsIn_congr (agree : ∀ path, path.root < lvl → homeO
     simp only [TyList.encodeFieldsIn, Ty.encodeIn_congr agree t v h.1,
       TyList.encodeFieldsIn_congr agree ts rest _ h.2]
 /-- An enum payload's encoding depends only on where the paths its references name live. -/
-theorem TyList.encodeAtIn_congr (agree : ∀ path, path.root < lvl → homeOf' path = homeOf path) :
+private theorem TyList.encodeAtIn_congr (agree : ∀ path, path.root < lvl → homeOf' path = homeOf path) :
     (payloads : TyList) →
       (tag : Nat) →
       (v : Val) →
@@ -112,7 +110,7 @@ end
 
 /-- Whether a cell holds a value depends only on where the paths the value's references name
 live. -/
-theorem Holds.congrHome {fst : Flat.State width.bits} {cell : Cell} {v : Val}
+public theorem Holds.congrHome {fst : Flat.State width.bits} {cell : Cell} {v : Val}
     (agree : ∀ path, path.root < lvl → homeOf' path = homeOf path)
     (below : pointsBelow lvl v = true) (h : Holds width homeOf fst cell v) :
     Holds width homeOf' fst cell v := by
@@ -132,7 +130,7 @@ end congr
 /-! ## Spans -/
 
 /-- Two spans that share no byte are disjoint. -/
-theorem Span.disjoint_of_bytes {s t : Span}
+private theorem Span.disjoint_of_bytes {s t : Span}
     (apart : ∀ a, s.contains a = true → t.contains a = true → False) : s.disjoint t = true := by
   by_cases h : s.disjoint t = true
   · exact h
@@ -154,12 +152,12 @@ theorem Span.disjoint_of_bytes {s t : Span}
               simp [Span.contains]; omega))
 
 /-- Disjointness of spans does not depend on their order. -/
-theorem Span.disjoint_comm (s t : Span) : s.disjoint t = t.disjoint s := by
+public theorem Span.disjoint_comm (s t : Span) : s.disjoint t = t.disjoint s := by
   apply Bool.eq_iff_iff.2
   simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq]; omega
 
 /-- The bytes of the data block below its size are readable and writable. -/
-theorem frame_access {mem : Memory} {dataAddr dataBytes : Nat} {rest : List Region}
+public theorem frame_access {mem : Memory} {dataAddr dataBytes : Nat} {rest : List Region}
     (regions : mem.regions = frameRegion dataAddr dataBytes :: rest) {addr len : Nat}
     (lo : dataAddr ≤ addr) (hi : addr + len ≤ dataAddr + dataBytes) :
     mem.readable addr len = true ∧ mem.writable addr len = true := by
@@ -170,7 +168,7 @@ theorem frame_access {mem : Memory} {dataAddr dataBytes : Nat} {rest : List Regi
 
 /-- Every reference in the store points at a cell older than its own: the cell at index `i`,
 level `length - 1 - i`, points below that level. -/
-theorem pointsDown_iff {st : State} :
+public theorem pointsDown_iff {st : State} :
     pointsDown st = true ↔
       ∀ i v, st.cells[i]? = some v → pointsBelow (st.cells.length - 1 - i) v = true := by
   simp only [pointsDown, State.cellAt, List.all_eq_true, List.mem_range]
@@ -187,7 +185,7 @@ theorem pointsDown_iff {st : State} :
       exact (show st.cells.length - 1 - (st.cells.length - 1 - level) = level by omega) ▸ h _ _ hc
 
 /-- A path into a cell of a scope lives where it did once a variable is pushed. -/
-theorem homeIn_push {width : Width} {run : Run width} {scope : Scope} {nv : Var} {path : Path}
+private theorem homeIn_push {width : Width} {run : Run width} {scope : Scope} {nv : Var} {path : Path}
     (lt : path.root < (cellsOf run scope).length) :
     homeIn run (scope.push nv) path = homeIn run scope path := by
   simp only [homeIn, cellsOf_push, pathHome_cons _ lt]
@@ -196,7 +194,7 @@ theorem homeIn_push {width : Width} {run : Run width} {scope : Scope} {nv : Var}
 
 /-- Dropping the innermost variable's cell keeps `Inv`, because the cells below it hold no
 reference to it. -/
-theorem Inv.pop {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {nv : Var}
+public theorem Inv.pop {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {nv : Var}
     {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run (scope.push nv) alloc st fst) :
     Inv run scope alloc st.pop fst := by
   have len := inv.cells.1; rw [cellsOf_push, List.length_cons] at len
@@ -237,7 +235,7 @@ theorem Inv.pop {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc
 /-- What a new variable's home must be for `Inv` to extend to it: its slots and bytes were
 allocated from `alloc` on and before `alloc'`, which fits in the data block. This is proof-only
 evidence. -/
-structure FreshHome {width : Width} (run : Run width) (alloc alloc' : Alloc) (nv : Var) : Prop where
+public structure FreshHome {width : Width} (run : Run width) (alloc alloc' : Alloc) (nv : Var) : Prop where
   /-- the allocation state grows -/
   grows : Alloc.Grows alloc alloc'
   /-- the data block holds what is allocated -/
@@ -249,7 +247,7 @@ structure FreshHome {width : Width} (run : Run width) (alloc alloc' : Alloc) (nv
     ∀ off, nv.home = .frame off → alloc.dataTop ≤ off ∧ off + nv.ty.size width ≤ alloc'.dataTop
 
 /-- A variable's cell has a span only when its home is in the data block. -/
-theorem varCell_span {width : Width} {dataAddr : Nat} {v : Var} {s : Span}
+public theorem varCell_span {width : Width} {dataAddr : Nat} {v : Var} {s : Span}
     (h : (varCell dataAddr v).span width = some s) :
     ∃ off, v.home = .frame off ∧ s = ⟨dataAddr + off, v.ty.size width, v.writable⟩ := by
   cases hv : v.home <;> cases ht : v.ty <;>
@@ -258,7 +256,7 @@ theorem varCell_span {width : Width} {dataAddr : Nat} {v : Var} {s : Span}
 
 /-- A new variable's cell, in new storage, shares no byte with the cells of the scope or the
 hidden result buffer, and its bytes are readable, writable and in the free stack. -/
-theorem FreshHome.span {width : Width} {run : Run width} {scope : Scope} {alloc alloc' : Alloc}
+public theorem FreshHome.span {width : Width} {run : Run width} {scope : Scope} {alloc alloc' : Alloc}
     {st : Core.State} {fst : Flat.State width.bits} {nv : Var} (inv : Inv run scope alloc st fst)
     (home : FreshHome run alloc alloc' nv) {s : Span}
     (hs : (varCell run.dataAddr nv).span width = some s) :
@@ -303,7 +301,7 @@ theorem FreshHome.span {width : Width} {run : Run width} {scope : Scope} {alloc 
 
 /-- A new innermost variable, in new storage that holds its value, extends `Inv` to the scope
 with the variable, when the references in the store still point down. -/
-theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc alloc' : Alloc} {nv : Var}
+public theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc alloc' : Alloc} {nv : Var}
     {st : Core.State} {fst : Flat.State width.bits} {v : Val} (inv : Inv run scope alloc st fst)
     (home : FreshHome run alloc alloc' nv)
     (holds : Holds width (homeIn run scope) fst (varCell run.dataAddr nv) v)
@@ -381,7 +379,7 @@ theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc alloc'
 
 /-- A cell holds a value in a state whose frame is the same and whose memory agrees with it on
 the cell's bytes. -/
-theorem Holds.congrMem {width : Width} {homeOf : Path → Option PathHome}
+public theorem Holds.congrMem {width : Width} {homeOf : Path → Option PathHome}
     {fst fst' : Flat.State width.bits} {cell : Cell} {v : Val} (h : Holds width homeOf fst cell v)
     (frame : fst'.frame = fst.frame)
     (mem :
@@ -403,14 +401,14 @@ theorem Holds.congrMem {width : Width} {homeOf : Path → Option PathHome}
               have := List.mem_range.1 hi; omega⟩)
 
 /-- A byte that a write changes lies in the bytes written. -/
-theorem writeBytes_changed {mem : Memory} {addr : Nat} {data : List UInt8} {a : Nat}
+public theorem writeBytes_changed {mem : Memory} {addr : Nat} {data : List UInt8} {a : Nat}
     (ne : (mem.writeBytes addr data).bytes a ≠ mem.bytes a) : addr ≤ a ∧ a < addr + data.length :=
   Classical.byContradiction fun h => ne (by simp [Memory.writeBytes, h])
 
 /-! ## Writing storage no cell occupies -/
 
 /-- Writing bytes that share none with a cell and that the run may change keeps `Inv`. -/
-theorem Inv.writeApart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+public theorem Inv.writeApart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {addr : Nat}
     {data : List UInt8}
     (apart :
@@ -441,7 +439,7 @@ theorem Inv.writeApart {width : Width} {run : Run width} {scope : Scope} {alloc 
 /-- What the result class of a type says of the type: it holds no reference, and the class is
 no word for a type of no bytes, one word for at most a word's bytes, two words for at most two
 words' bytes, and the hidden pointer otherwise. -/
-theorem ofTy_ok {width : Width} {ty : Ty} {cls : ResultClass}
+public theorem ofTy_ok {width : Width} {ty : Ty} {cls : ResultClass}
     (h : ResultClass.ofTy width ty = .ok cls) :
     Ty.holdsRef ty = false ∧
       (cls = .none ∧ ty.size width = 0 ∨
@@ -459,7 +457,7 @@ theorem ofTy_ok {width : Width} {ty : Ty} {cls : ResultClass}
       all_goals (cases h; simp; omega)
 
 /-- The checker gives the atom of a `return` the function's result type. -/
-theorem typed_ret {ctx : Check.Ctx} {a : Atom} {ty : Option Ty}
+public theorem typed_ret {ctx : Check.Ctx} {a : Atom} {ty : Option Ty}
     (h : Check.typeOf ctx (.ret a) = .ok ty) : Check.atomTy ctx a = .ok ctx.result := by
   simp only [Check.typeOf, Check.expectAtom, except_bind_ok] at h
   obtain ⟨u, ⟨t, typed, same⟩, -⟩ := h
@@ -469,7 +467,7 @@ theorem typed_ret {ctx : Check.Ctx} {a : Atom} {ty : Option Ty}
   exact (beq_iff_eq.1 hb) ▸ typed
 
 /-- The single result word of a scalar is its number. -/
-theorem resultWords_scalar {width : Width} {s : Scalar} {n : Nat} (small : s.bytes width ≤ 8)
+public theorem resultWords_scalar {width : Width} {s : Scalar} {n : Nat} (small : s.bytes width ≤ 8)
     (fits : n < s.size width) : resultWords (Memory.natBytes n (s.bytes width)) 1 = [n] := by
   have lt := Nat.lt_of_lt_of_le fits (Layout.scalar_size_le width s)
   simp only [resultWords, List.range_one, List.map_cons, List.map_nil, Nat.mul_zero, Layout.window,
@@ -481,7 +479,7 @@ theorem resultWords_scalar {width : Width} {s : Scalar} {n : Nat} (small : s.byt
 
 /-- The result words of the bytes of at most two words read from memory are the numbers of their
 first eight bytes and of the rest. -/
-theorem resultWords_read (mem : Memory) (addr size : Nat) :
+public theorem resultWords_read (mem : Memory) (addr size : Nat) :
     resultWords (mem.readBytes addr size) 1 =
         [Layout.bytesToNat (mem.readBytes addr (min size 8))] ∧
       resultWords (mem.readBytes addr size) 2 =
@@ -496,7 +494,7 @@ theorem resultWords_read (mem : Memory) (addr size : Nat) :
   refine ⟨?_, ?_⟩ <;> simp [resultWords, List.range_succ, window]
 
 /-- The type `atomSrc` gives an atom is the type the checker gives it. -/
-theorem atomSrc_typed {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope ctx) {a : Atom}
+public theorem atomSrc_typed {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope ctx) {a : Atom}
     {t : Ty} (typed : Check.atomTy ctx a = .ok t) {alloc mid : Alloc} {code : Flat.Stmt} {src : Src}
     {ty : Ty} (lowered : atomSrc scope a alloc = .ok ((code, src, ty), mid)) : ty = t := by
   cases a with
@@ -522,15 +520,15 @@ theorem atomSrc_typed {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope c
 
 /-! ## Returning -/
 
-theorem Ends.ret {w : Nat} {ctx : Flat.Ctx w} (st : Flat.State w) (ops : List Flat.Operand) :
+public theorem Ends.ret {w : Nat} {ctx : Flat.Ctx w} (st : Flat.State w) (ops : List Flat.Operand) :
     Ends ctx (.ret ops) st (.ret (ops.map (·.eval st.frame)) st) :=
   ⟨by simp, 1, rfl⟩
 
-theorem OnlyFresh.mono {w : Nat} {a b : Alloc} {fst fst' : Flat.State w} (h : OnlyFresh b fst fst')
+public theorem OnlyFresh.mono {w : Nat} {a b : Alloc} {fst fst' : Flat.State w} (h : OnlyFresh b fst fst')
     (le : a.nextSlot ≤ b.nextSlot) : OnlyFresh a fst fst' :=
   ⟨fun n lt => h.slots n (Nat.lt_of_lt_of_le lt le), h.dataAddr, h.mem, h.world, h.cost⟩
 
-theorem readBytes_writeBytes_self (mem : Memory) (addr : Nat) (data : List UInt8) :
+public theorem readBytes_writeBytes_self (mem : Memory) (addr : Nat) (data : List UInt8) :
     (mem.writeBytes addr data).readBytes addr data.length = data := by
   apply List.ext_getElem
   · simp [Memory.readBytes]
@@ -545,7 +543,7 @@ theorem readBytes_writeBytes_self (mem : Memory) (addr : Nat) (data : List UInt8
 
 /-- `bytesToWord` into the first free slot leaves there the number of the bytes it reads,
 changes no slot allocated before, and takes one more fresh slot. -/
-theorem bytesToWord_fresh {w : Nat} {ctx : Flat.Ctx w} {mid after : Alloc} {size src off : Nat}
+public theorem bytesToWord_fresh {w : Nat} {ctx : Flat.Ctx w} {mid after : Alloc} {size src off : Nat}
     {code : Flat.Stmt} {fst : Flat.State w}
     (lowered :
       bytesToWord size src off mid.nextSlot { mid with nextSlot := mid.nextSlot + 1 } =
@@ -567,14 +565,14 @@ theorem bytesToWord_fresh {w : Nat} {ctx : Flat.Ctx w} {mid after : Alloc} {size
   rfl
 
 /-- The number of at most eight bytes is below `2 ^ 64`. -/
-theorem bytesToNat_readBytes_lt (mem : Memory) (a : Nat) {n : Nat} (le : n ≤ 8) :
+public theorem bytesToNat_readBytes_lt (mem : Memory) (a : Nat) {n : Nat} (le : n ≤ 8) :
     Layout.bytesToNat (mem.readBytes a n) < 2 ^ 64 := by
   have := bytesToNat_lt (mem.readBytes a n)
   have : (256 : Nat) ^ n ≤ 256 ^ 8 := Nat.pow_le_pow_right (by decide) le
   simp only [readBytes_length] at *; omega
 
 /-- Results that represent a value are as many as the result class's words. -/
-theorem resultRepresents_length {width : Width} {cls : ResultClass} {ty : Ty} {v : Val}
+public theorem resultRepresents_length {width : Width} {cls : ResultClass} {ty : Ty} {v : Val}
     {words results : List Nat} {mem : Memory}
     (h : resultRepresents width cls ty v words results mem = true) :
     results.length = cls.wordCount := by
@@ -591,7 +589,7 @@ theorem resultRepresents_length {width : Width} {cls : ResultClass} {ty : Ty} {v
 
 /-- Running `sext32 t op` puts the sign-extended low 32 bits of `op` into slot `t`, touching no
 earlier slot. -/
-theorem sext32_reaches {width : Width} (bits : width.bits = 64) {ctx : Flat.Ctx width.bits}
+public theorem sext32_reaches {width : Width} (bits : width.bits = 64) {ctx : Flat.Ctx width.bits}
     {alloc : Alloc} {fst : Flat.State width.bits} {t : Nat} (ht : alloc.nextSlot ≤ t)
     (op : Flat.Operand) :
     ∃ fst',

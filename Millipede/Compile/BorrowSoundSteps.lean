@@ -13,21 +13,19 @@ is proved on its own (`exit_keeps` for `break`, `continue` and `return`), and
 of the accepted examples.
 -/
 
-@[expose] public section
-
 namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
 
 /-- Every function a term calls gives back a result and final values that hold no reference. -/
-def CallsRefFree (ctx : Ctx) (e : Exp) : Prop :=
+@[expose] public def CallsRefFree (ctx : Ctx) (e : Exp) : Prop :=
   ∀ sym ∈ e.callees,
     ∀ passed world r,
       (∀ v ∈ passed, refFree v = true) →
         ctx.env sym passed world = some r → refFree r.result ∧ ∀ v ∈ r.finals, refFree v
 
 /-- A term keeps the invariant: from a good visit, its run's visits and its outcome are good. -/
-def Keeps (ctx : Ctx) (e : Exp) : Prop :=
+@[expose] public def Keeps (ctx : Ctx) (e : Exp) : Prop :=
   ∀ (g : Ghost) (st : State),
     CallsRefFree ctx e →
       CVisit.good ⟨⟨e, st⟩, g⟩ = true →
@@ -35,26 +33,26 @@ def Keeps (ctx : Ctx) (e : Exp) : Prop :=
         ∀ out, e.eval ctx st = some out → g.post e out = true
 
 /-- Every term of a list keeps the invariant. -/
-def KeepsArms (ctx : Ctx) : ExpList → Prop
+@[expose] public def KeepsArms (ctx : Ctx) : ExpList → Prop
   | .nil => True
   | .cons arm rest => Keeps ctx arm ∧ KeepsArms ctx rest
 
 /-! ## `break`, `continue` and `return` -/
 
-theorem Ghost.pairOk_mono {g : Ghost} {live live' : List Nat} (hsub : ∀ h ∈ live', h ∈ live)
+private theorem Ghost.pairOk_mono {g : Ghost} {live live' : List Nat} (hsub : ∀ h ∈ live', h ∈ live)
     {a b : Nat × Held} (h : g.pairOk live a b = true) : g.pairOk live' a b = true := by
   simp only [Ghost.pairOk] at h ⊢
   grind
 
 /-- The invariant with fewer live variables follows from the invariant with more. -/
-theorem Ghost.inv_mono {g : Ghost} {live live' : List Nat} {st : State}
+public theorem Ghost.inv_mono {g : Ghost} {live live' : List Nat} {st : State}
     (hsub : ∀ h ∈ live', h ∈ live) (h : g.inv live st = true) : g.inv live' st = true := by
   simp only [Ghost.inv, Bool.and_eq_true, List.all_eq_true] at h ⊢
   exact ⟨h.1, fun a ha b hb => Ghost.pairOk_mono hsub (h.2 a ha b hb)⟩
 
 /-- A term that leaves at once, with the state ticked, keeps the invariant when the variables
 it uses are only live at it. -/
-theorem keeps_of_exit {ctx : Ctx} {e : Exp} (hvisits : ∀ g st, cvisits ctx g e st = [⟨⟨e, st⟩, g⟩])
+private theorem keeps_of_exit {ctx : Ctx} {e : Exp} (hvisits : ∀ g st, cvisits ctx g e st = [⟨⟨e, st⟩, g⟩])
     (heval :
       ∀ st out,
         e.eval ctx st = some out →
@@ -68,7 +66,7 @@ theorem keeps_of_exit {ctx : Ctx} {e : Exp} (hvisits : ∀ g st, cvisits ctx g e
     Ghost.inv_mono (fun h hh => List.mem_append_left _ hh) hgood.1.1
   rcases hsig with hsig | hsig | hsig <;> simp [Ghost.post, hsig, hst, this]
 
-theorem exit_keeps (ctx : Ctx) : Keeps ctx .brk ∧ Keeps ctx .cont ∧ ∀ a, Keeps ctx (.ret a) := by
+public theorem exit_keeps (ctx : Ctx) : Keeps ctx .brk ∧ Keeps ctx .cont ∧ ∀ a, Keeps ctx (.ret a) := by
   refine
       ⟨keeps_of_exit (fun _ _ => by simp [cvisits]) ?_,
         keeps_of_exit (fun _ _ => by simp [cvisits]) ?_, fun a =>

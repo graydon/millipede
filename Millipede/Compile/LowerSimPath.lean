@@ -15,14 +15,12 @@ value at the path, of the home's type, whose bytes memory holds at the home's ad
 below `2 ^ bits`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
 /-- Element `i`'s chunk follows `i` chunks, and replacing the element replaces just its chunk. -/
-theorem mapM_flatten_at {α : Type} {f : α → Option (List UInt8)} {size : Nat}
+private theorem mapM_flatten_at {α : Type} {f : α → Option (List UInt8)} {size : Nat}
     (each : ∀ x chunk, f x = some chunk → chunk.length = size) :
     ∀ (xs : List α) (chunks : List (List UInt8)),
       xs.mapM f = some chunks →
@@ -57,7 +55,7 @@ section
 variable {width : Width} {homeOf : Path → Option PathHome}
 
 /-- A field of fields laid out from `offset` lies at its offset, and replacing it replaces it. -/
-theorem encodeFieldsIn_at :
+private theorem encodeFieldsIn_at :
     ∀ (fields : TyList) (vs : List Val) (offset : Nat) (bytes : List UInt8),
       TyList.encodeFieldsIn width homeOf fields vs offset = some bytes →
         ∀ k fty off,
@@ -96,7 +94,7 @@ theorem encodeFieldsIn_at :
 
 /-- The part of a value that `partAt` selects, a field or an element, lies at its offset in the
 value's bytes, and replacing it replaces just its bytes. -/
-theorem encodeIn_part {ty : Ty} {v : Val} {bytes : List UInt8} {k off : Nat} {fty : Ty}
+private theorem encodeIn_part {ty : Ty} {v : Val} {bytes : List UInt8} {k off : Nat} {fty : Ty}
     (enc : Ty.encodeIn width homeOf ty v = some bytes) (h : partAt width ty k = some (off, fty)) :
     ∃ elems e eb pre post,
       v = .agg elems ∧
@@ -136,7 +134,7 @@ theorem encodeIn_part {ty : Ty} {v : Val} {bytes : List UInt8} {k off : Nat} {ft
       Ty.encodeIn_length width homeOf fty _ _ heb]
 
 /-- A value's part at a path `selAddr` accepts lies at its address, and is replaced in place. -/
-theorem Ty.encodeIn_set :
+public theorem Ty.encodeIn_set :
     (sel : List Nat) →
       ∀ (ty : Ty) (v : Val) (bytes : List UInt8) (addr : Nat) (found : Nat × Ty),
         Ty.encodeIn width homeOf ty v = some bytes →
@@ -172,7 +170,7 @@ theorem Ty.encodeIn_set :
 end
 
 /-- Memory that holds a run of bytes holds each part of it at the part's offset. -/
-theorem readBytes_part {mem : Memory} {addr : Nat} {pre part post : List UInt8}
+public theorem readBytes_part {mem : Memory} {addr : Nat} {pre part post : List UInt8}
     (h : mem.readBytes addr (pre ++ part ++ post).length = pre ++ part ++ post) :
     mem.readBytes (addr + pre.length) part.length = part := by
   simp only [List.length_append, readBytes_add] at h
@@ -183,7 +181,7 @@ theorem readBytes_part {mem : Memory} {addr : Nat} {pre part post : List UInt8}
 /-! ## Paths in a state -/
 
 /-- The cell at a level of the store is the cell at the matching index, innermost first. -/
-theorem cellAt_index {cells : List Cell} {level : Nat} {cell : Cell}
+public theorem cellAt_index {cells : List Cell} {level : Nat} {cell : Cell}
     (h : cellAt cells level = some cell) :
     level < cells.length ∧ cells[cells.length - 1 - level]? = some cell := by
   unfold cellAt at h; split at h
@@ -191,12 +189,12 @@ theorem cellAt_index {cells : List Cell} {level : Nat} {cell : Cell}
   · cases h
 
 /-- The value of the cell at a level of a state is the value at the matching index. -/
-theorem State.cellAt_index {st : State} {level : Nat} (lt : level < st.cells.length) :
+public theorem State.cellAt_index {st : State} {level : Nat} (lt : level < st.cells.length) :
     st.cellAt level = st.cells[st.cells.length - 1 - level]? := by simp [State.cellAt, lt]
 
 /-- A path whose home `homeIn` finds starts in a cell in memory, from which `selAddr` finds the
 home. -/
-theorem homeIn_cell {width : Width} {run : Run width} {scope : Scope} {path : Path}
+public theorem homeIn_cell {width : Width} {run : Run width} {scope : Scope} {path : Path}
     {home : PathHome} (h : homeIn run scope path = some home) :
     ∃ ty₀ base,
       cellAt (cellsOf run scope) path.root = some ⟨ty₀, .mem base, home.writable⟩ ∧
@@ -209,7 +207,7 @@ theorem homeIn_cell {width : Width} {run : Run width} {scope : Scope} {path : Pa
 type, whose bytes memory holds at the home's address, and the home's bytes end below
 `2 ^ bits`. The value is the part of the root cell's value at the path's selectors, which
 `Ty.encodeIn_set` finds in the cell's bytes. -/
-theorem Inv.pathValue {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+public theorem Inv.pathValue {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
     {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path} {home : PathHome}
     (h : homeIn run scope path = some home) :
     home.addr + home.ty.size width ≤ 2 ^ width.bits ∧

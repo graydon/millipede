@@ -33,14 +33,12 @@ so a Flat run charges at most `work + 1` units for each Core node the source eva
 return at most `work` more.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower
 
 open Millipede.Core
 
 /-- Where a variable lives. This is data. -/
-inductive Home where
+public inductive Home where
   /-- nowhere, for a value of `Unit` -/
   | none
   /-- frame slot `n`, for a scalar or a reference; slots `n` and `n + 1` for a slice -/
@@ -50,7 +48,7 @@ inductive Home where
   deriving DecidableEq, Repr, Inhabited
 
 /-- A variable in scope: its type and its home. This is data. -/
-structure Var where
+public structure Var where
   /-- the variable's type -/
   ty : Ty
   /-- where its value lives -/
@@ -61,7 +59,7 @@ structure Var where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Where a value is put. This is data. -/
-inductive Dest where
+public inductive Dest where
   /-- nowhere, because the value is not used -/
   | none
   /-- frame slot `n`, for a word -/
@@ -73,7 +71,7 @@ inductive Dest where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Where a value is found. This is data. -/
-inductive Src where
+public inductive Src where
   /-- nowhere, for a value of `Unit` -/
   | none
   /-- a word, in a slot or as an immediate -/
@@ -86,7 +84,7 @@ inductive Src where
 
 /-- What lowering one function keeps track of as it goes: the next unused slot, the data block's
 allocation and the iterations of the word loops emitted so far. This is data. -/
-structure Alloc where
+public structure Alloc where
   /-- the first slot not yet used -/
   nextSlot : Nat
   /-- the first byte of the data block not in use in the current scope -/
@@ -99,12 +97,12 @@ structure Alloc where
   work : Nat := 0
 
 /-- The lowering monad: allocation state, and refusal with a message. -/
-abbrev M :=
+public abbrev M :=
   StateT Alloc (Except String)
 
 /-- What is fixed while one function is lowered: the target's word width, the variables in
 scope, whether the code is inside a loop, and how the function returns. This is data. -/
-structure Scope where
+public structure Scope where
   /-- the width of a word -/
   width : Width
   /-- the variables in scope, innermost first, matching the de Bruijn indices -/
@@ -120,19 +118,19 @@ structure Scope where
   hiddenSlot : Nat
 
 /-- The scope with one more innermost variable. -/
-def Scope.push (scope : Scope) (v : Var) : Scope :=
+@[expose] public def Scope.push (scope : Scope) (v : Var) : Scope :=
   { scope with vars := v :: scope.vars }
 
 /-- Refuse with a message. -/
-def refuse {α : Type} (msg : String) : M α :=
+@[expose] public def refuse {α : Type} (msg : String) : M α :=
   throw msg
 
 /-- A fresh slot. -/
-def freshSlot : M Nat :=
+@[expose] public def freshSlot : M Nat :=
   modifyGet fun a => (a.nextSlot, { a with nextSlot := a.nextSlot + 1 })
 
 /-- Allocate the data-block bytes for a value of a type and give their offset. -/
-def allocData (width : Width) (ty : Ty) : M Nat :=
+@[expose] public def allocData (width : Width) (ty : Ty) : M Nat :=
   modifyGet fun a =>
     let align := max 1 (ty.align width)
     let offset := Layout.roundUp a.dataTop align
@@ -142,20 +140,20 @@ def allocData (width : Width) (ty : Ty) : M Nat :=
         dataTop := top, dataMax := max a.dataMax top, dataAlign := max a.dataAlign align })
 
 /-- Run a lowering step and then free the data-block bytes it allocated. -/
-def withinScope {α : Type} (m : M α) : M α := do
+@[expose] public def withinScope {α : Type} (m : M α) : M α := do
   let top := (← get).dataTop
   let r ← m
   modify fun a => { a with dataTop := top }
   return r
 
 /-- Run a list of statements in order. -/
-def seqs : List Flat.Stmt → Flat.Stmt
+@[expose] public def seqs : List Flat.Stmt → Flat.Stmt
   | [] => .skip
   | [s] => s
   | s :: ss => .seq s (seqs ss)
 
 /-- The access width of a number of bytes. -/
-def accessOf : Nat → M Flat.Width
+@[expose] public def accessOf : Nat → M Flat.Width
   | 1 => pure .w1
   | 2 => pure .w2
   | 4 => pure .w4
@@ -164,7 +162,7 @@ def accessOf : Nat → M Flat.Width
 
 /-- The pieces of a run of `size` bytes as accesses: 8-byte pieces, then at most one each of
 4, 2 and 1 bytes. Each piece is its offset from the run's start and its access width. -/
-def pieces (size : Nat) : List (Nat × Flat.Width) :=
+@[expose] public def pieces (size : Nat) : List (Nat × Flat.Width) :=
   let wide := (List.range (size / 8)).map fun i => (8 * i, Flat.Width.w8)
   let o4 := 8 * (size / 8)
   let r := size % 8
@@ -176,18 +174,18 @@ def pieces (size : Nat) : List (Nat × Flat.Width) :=
   wide ++ four ++ two ++ one
 
 /-- The largest run of bytes copied or zeroed by straight-line code; a longer one uses a loop. -/
-def unrollLimit : Nat :=
+@[expose] public def unrollLimit : Nat :=
   64
 
 /-- Count `n` more iterations of word loops. -/
-def addWork (n : Nat) : M Unit :=
+@[expose] public def addWork (n : Nat) : M Unit :=
   modify fun a => { a with work := a.work + n }
 
 /-- Code that runs `pieceCode` over the 8-byte words of a run of `words` words with the address
 slots `addrs` advanced by 8 after each, in a Flat loop. Each iteration charges one unit of cost
 after the loop's test, so every cycle of the loop charges, and the allocation state counts the
 `words` iterations. -/
-def wordLoop (words : Nat) (addrs : List Nat) (pieceCode : Flat.Stmt) : M Flat.Stmt := do
+@[expose] public def wordLoop (words : Nat) (addrs : List Nat) (pieceCode : Flat.Stmt) : M Flat.Stmt := do
   let counter ← freshSlot
   let test ← freshSlot
   addWork words
@@ -204,7 +202,7 @@ def wordLoop (words : Nat) (addrs : List Nat) (pieceCode : Flat.Stmt) : M Flat.S
 
 /-- Code that copies `size` bytes from the address in slot `src` plus `srcOff` to the address in
 slot `dst` plus `dstOff`. -/
-def copyBytes (size src srcOff dst dstOff : Nat) : M Flat.Stmt := do
+@[expose] public def copyBytes (size src srcOff dst dstOff : Nat) : M Flat.Stmt := do
   let t ← freshSlot
   let run (s d n : Nat) :=
     (pieces n).flatMap fun (o, w) =>
@@ -219,7 +217,7 @@ def copyBytes (size src srcOff dst dstOff : Nat) : M Flat.Stmt := do
   return seqs ([.mov s (.slot src), .mov d (.slot dst), loop] ++ run s d (size % 8))
 
 /-- Code that writes `size` zero bytes at the address in slot `dst` plus `offset`. -/
-def zeroBytes (size dst offset : Nat) : M Flat.Stmt := do
+@[expose] public def zeroBytes (size dst offset : Nat) : M Flat.Stmt := do
   let run (d n : Nat) :=
     (pieces n).map fun (o, w) => Flat.Stmt.store w (.slot d) (offset + o) (.imm 0)
   if size ≤ unrollLimit then
@@ -230,7 +228,7 @@ def zeroBytes (size dst offset : Nat) : M Flat.Stmt := do
 
 /-- Code that puts into slot `dst` the little-endian number held in `size` bytes, at most 8, at
 the address in slot `src` plus `offset`. -/
-def bytesToWord (size src offset dst : Nat) : M Flat.Stmt := do
+@[expose] public def bytesToWord (size src offset dst : Nat) : M Flat.Stmt := do
   let t ← freshSlot
   return seqs
       (.mov dst (.imm 0) ::
@@ -240,7 +238,7 @@ def bytesToWord (size src offset dst : Nat) : M Flat.Stmt := do
 
 /-- Code that writes the low `size` bytes, at most 8, of the word `word` little-endian at the
 address in slot `dst` plus `offset`. -/
-def wordToBytes (size : Nat) (word : Flat.Operand) (dst offset : Nat) : M Flat.Stmt := do
+@[expose] public def wordToBytes (size : Nat) (word : Flat.Operand) (dst offset : Nat) : M Flat.Stmt := do
   let t ← freshSlot
   return seqs
       ((pieces size).flatMap fun (o, w) =>
@@ -248,14 +246,14 @@ def wordToBytes (size : Nat) (word : Flat.Operand) (dst offset : Nat) : M Flat.S
 
 /-- The number of bytes a word-held value of a type occupies in memory: a scalar's size, or a
 word for a reference. -/
-def wordBytes (width : Width) (ty : Ty) : M Nat :=
+@[expose] public def wordBytes (width : Width) (ty : Ty) : M Nat :=
   match ty with
   | .scalar s => pure (s.bytes width)
   | .ref _ _ => pure width.bytes
   | _ => refuse "a value that is not a scalar or a reference is not a word"
 
 /-- Whether values of a type are held as one word. -/
-def Ty.isWord : Ty → Bool
+@[expose] public def Ty.isWord : Ty → Bool
   | .scalar _ | .ref _ _ => true
   | _ => false
 
@@ -263,7 +261,7 @@ def Ty.isWord : Ty → Bool
 whose low bytes, `s.bytes`, are the scalar's: nothing for a type as wide as a word, a mask for a
 narrower unsigned type, and for a narrower signed type a shift left and an arithmetic shift right,
 which copy its top bit into the bits above it. -/
-def canonOf (width : Width) (s : Scalar) (r : Nat) : Flat.Stmt :=
+@[expose] public def canonOf (width : Width) (s : Scalar) (r : Nat) : Flat.Stmt :=
   if s.bytes width < width.bytes then
     if s.signed then
       let k := width.bits - 8 * s.bytes width
@@ -273,15 +271,15 @@ def canonOf (width : Width) (s : Scalar) (r : Nat) : Flat.Stmt :=
 
 /-- Whether `ty` is a 32-bit scalar, whose word in C's RISC-V convention extends its sign to 64
 bits. -/
-def isWord32 (ty : Ty) : Bool :=
+@[expose] public def isWord32 (ty : Ty) : Bool :=
   ty == .scalar .i32 || ty == .scalar .u32
 
 /-- Code that extends bit 31 of `op` into bits 32 through 63 of slot `t`. -/
-def sext32 (t : Nat) (op : Flat.Operand) : Flat.Stmt :=
+@[expose] public def sext32 (t : Nat) (op : Flat.Operand) : Flat.Stmt :=
   .seq (.bin t .shl op (.imm 32)) (.bin t .sar (.slot t) (.imm 32))
 
 /-- Code that copies a value of type `ty` from `src` to `dest`. -/
-def copy (width : Width) (ty : Ty) (src : Src) (dest : Dest) : M Flat.Stmt :=
+@[expose] public def copy (width : Width) (ty : Ty) (src : Src) (dest : Dest) : M Flat.Stmt :=
   match src, dest with
   | _, .none | .none, _ => pure .skip
   | .word op, .slot n => pure (.mov n op)
@@ -303,7 +301,7 @@ def copy (width : Width) (ty : Ty) (src : Src) (dest : Dest) : M Flat.Stmt :=
   | _, _ => refuse "a value cannot be moved between these locations"
 
 /-- The type and the location of a variable. -/
-def varSrc (scope : Scope) (idx : Nat) : M (Flat.Stmt × Src × Ty) :=
+@[expose] public def varSrc (scope : Scope) (idx : Nat) : M (Flat.Stmt × Src × Ty) :=
   match scope.vars[idx]? with
   | none => refuse s!"variable {idx} is not in scope"
   | some v =>
@@ -319,13 +317,13 @@ def varSrc (scope : Scope) (idx : Nat) : M (Flat.Stmt × Src × Ty) :=
     | .frame off => freshSlot >>= fun t => pure (.frameAddr t off, .mem t 0, v.ty)
 
 /-- The type and the location of an atom's value. -/
-def atomSrc (scope : Scope) : Atom → M (Flat.Stmt × Src × Ty)
+@[expose] public def atomSrc (scope : Scope) : Atom → M (Flat.Stmt × Src × Ty)
   | .lit ty value => pure (.skip, .word (.imm (ty.word value)), .scalar ty)
   | .unit => pure (.skip, .none, .unit)
   | .var idx => varSrc scope idx
 
 /-- An operand holding the word of a scalar or reference atom, with the code that computes it. -/
-def atomOperand (scope : Scope) (a : Atom) : M (Flat.Stmt × Flat.Operand) := do
+@[expose] public def atomOperand (scope : Scope) (a : Atom) : M (Flat.Stmt × Flat.Operand) := do
   let (code, src, ty) ← atomSrc scope a
   match src with
   | .word op =>
@@ -338,7 +336,7 @@ def atomOperand (scope : Scope) (a : Atom) : M (Flat.Stmt × Flat.Operand) := do
     refuse "an atom that is not a word is used as a word"
 
 /-- Where a resolved place is. This is data. -/
-inductive Loc where
+public inductive Loc where
   /-- a variable of `Unit` -/
   | none
   /-- a whole word variable in slot `n` -/
@@ -350,14 +348,14 @@ inductive Loc where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The location of a resolved place as a source. -/
-def Loc.src : Loc → Src
+@[expose] public def Loc.src : Loc → Src
   | .none => .none
   | .slot n => .word (.slot n)
   | .pair n => .pair n
   | .mem a o => .mem a o
 
 /-- The location of a resolved place as a destination. -/
-def Loc.dest : Loc → Dest
+@[expose] public def Loc.dest : Loc → Dest
   | .none => .none
   | .slot n => .slot n
   | .pair n => .pair n
@@ -365,7 +363,7 @@ def Loc.dest : Loc → Dest
 
 /-- A resolved place: the code that computes its address, where it is, and its type. This is
 data. -/
-structure Resolved where
+public structure Resolved where
   /-- the code that computes the address -/
   code : Flat.Stmt
   /-- where the place is -/
@@ -375,7 +373,7 @@ structure Resolved where
 
 /-- Code that puts into a fresh slot the address `index * elemSize` past the address in slot
 `base` plus nothing, given the index operand. -/
-def indexAddr (base : Flat.Operand) (index : Flat.Operand) (elemSize : Nat) : M (Flat.Stmt × Nat) :=
+@[expose] public def indexAddr (base : Flat.Operand) (index : Flat.Operand) (elemSize : Nat) : M (Flat.Stmt × Nat) :=
   do
   let t ← freshSlot
   if elemSize = 1 then
@@ -386,7 +384,7 @@ def indexAddr (base : Flat.Operand) (index : Flat.Operand) (elemSize : Nat) : M 
 
 /-- Resolve a place. A literal index into an array in memory is an offset, as a field is, so the
 element needs no address of its own. -/
-def resolvePlace (scope : Scope) : Place → M Resolved
+@[expose] public def resolvePlace (scope : Scope) : Place → M Resolved
   | .var idx => do
     match scope.vars[idx]? with
     | none =>
@@ -442,7 +440,7 @@ def resolvePlace (scope : Scope) : Place → M Resolved
 
 /-- The variable at the root of a place when the path to it has no dereference, so that
 borrowing the place borrows the variable. -/
-def directRoot : Place → Option Nat
+private def directRoot : Place → Option Nat
   | .var idx => some idx
   | .field base _ => directRoot base
   | .index base _ => directRoot base
@@ -450,7 +448,7 @@ def directRoot : Place → Option Nat
 
 mutual
 /-- Whether a term borrows the variable with de Bruijn index `k`, or a part of it. -/
-def borrowsAt (k : Nat) : Exp → Bool
+public def borrowsAt (k : Nat) : Exp → Bool
   | .borrow _ p => directRoot p == some k
   | .borrow2 p q => directRoot p == some k || directRoot q == some k
   | .slice _ p _ _ => directRoot p == some k
@@ -464,14 +462,14 @@ def borrowsAt (k : Nat) : Exp → Bool
   | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .len _ | .mk .. | .ctor .. | .call .. |
     .brk | .cont | .ret _ => false
 /-- Whether any term of a list borrows the variable with de Bruijn index `k`. -/
-def armsBorrowAt (k : Nat) : ExpList → Bool
+private def armsBorrowAt (k : Nat) : ExpList → Bool
   | .nil => false
   | .cons e es => borrowsAt k e || armsBorrowAt k es
 end
 
 /-- The home of a new variable of type `ty`: a slot for an unborrowed scalar or reference, two
 slots for a slice, nothing for `Unit`, and the data block otherwise. -/
-def homeFor (width : Width) (ty : Ty) (borrowed : Bool) : M Home :=
+@[expose] public def homeFor (width : Width) (ty : Ty) (borrowed : Bool) : M Home :=
   match ty with
   | .unit => pure .none
   | .scalar _ | .ref _ _ =>
@@ -487,7 +485,7 @@ def homeFor (width : Width) (ty : Ty) (borrowed : Bool) : M Home :=
 
 /-- The destination of a home of a variable of type `ty`, with the code that computes its
 address. -/
-def homeDest (ty : Ty) (home : Home) : M (Flat.Stmt × Dest) :=
+@[expose] public def homeDest (ty : Ty) (home : Home) : M (Flat.Stmt × Dest) :=
   match home with
   | .none => pure (.skip, .none)
   | .slot n =>
@@ -499,7 +497,7 @@ def homeDest (ty : Ty) (home : Home) : M (Flat.Stmt × Dest) :=
   | .frame off => freshSlot >>= fun t => pure (.frameAddr t off, .mem t 0)
 
 /-- Code that puts a word, computed into a slot by `make`, at a destination. -/
-def toDest (width : Width) (ty : Ty) (dest : Dest) (make : Nat → Flat.Stmt) : M Flat.Stmt :=
+@[expose] public def toDest (width : Width) (ty : Ty) (dest : Dest) (make : Nat → Flat.Stmt) : M Flat.Stmt :=
   match dest with
   | .none => pure .skip
   | .slot n => pure (make n)
@@ -510,7 +508,7 @@ def toDest (width : Width) (ty : Ty) (dest : Dest) (make : Nat → Flat.Stmt) : 
 /-- The Flat operation of a Core binary operation, and the mask that wraps its result to the
 type, if one is needed. A narrow signed type's division, remainder, right shift and bitwise
 operations are made canonical too, so that their words need no argument of their own. -/
-def binOpOf (width : Width) (op : BinOp) (ty : Scalar) : Flat.BinOp × Option Nat :=
+@[expose] public def binOpOf (width : Width) (op : BinOp) (ty : Scalar) : Flat.BinOp × Option Nat :=
   let mask : Option Nat := if ty.bytes width < 8 then some (2 ^ (8 * ty.bytes width) - 1) else none
   let signed := ty.signed
   let signedMask : Option Nat := if signed then mask else none
@@ -537,7 +535,7 @@ def binOpOf (width : Width) (op : BinOp) (ty : Scalar) : Flat.BinOp × Option Na
 /-- The code that puts into slot `t` the value of a Core binary operation on two operands: the
 Flat operation, then the mask or sign extension that makes its result canonical for the type, if
 one is needed. -/
-def binCode (width : Width) (op : BinOp) (ty : Scalar) (t : Nat) (a b : Flat.Operand) : Flat.Stmt :=
+@[expose] public def binCode (width : Width) (op : BinOp) (ty : Scalar) (t : Nat) (a b : Flat.Operand) : Flat.Stmt :=
   match binOpOf width op ty with
   | (fop, none) => .bin t fop a b
   | (fop, some m) =>
@@ -545,14 +543,14 @@ def binCode (width : Width) (op : BinOp) (ty : Scalar) (t : Nat) (a b : Flat.Ope
       (if ty.signed then canonOf width ty t else .bin t .band (.slot t) (.imm m))
 
 /-- The destination's address slot and offset, which a value built in memory needs. -/
-def memDest (dest : Dest) (what : String) : M (Nat × Nat) :=
+@[expose] public def memDest (dest : Dest) (what : String) : M (Nat × Nat) :=
   match dest with
   | .mem a o => pure (a, o)
   | _ => refuse s!"{what} must be built in memory"
 
 /-- A destination in fresh storage for a value of a type, with the code that computes its
 address and the matching source. -/
-def tempFor (width : Width) (ty : Ty) : M (Flat.Stmt × Dest × Src) :=
+@[expose] public def tempFor (width : Width) (ty : Ty) : M (Flat.Stmt × Dest × Src) :=
   match ty with
   | .unit => pure (.skip, .none, .none)
   | .scalar _ | .ref _ _ => freshSlot >>= fun n => pure (.skip, .slot n, .word (.slot n))
@@ -567,7 +565,7 @@ def tempFor (width : Width) (ty : Ty) : M (Flat.Stmt × Dest × Src) :=
 
 /-- The words of one argument of a call, with the code that computes them. When `cCall` holds,
 32-bit scalar arguments are sign-extended to 64 bits to match C's RISC-V calling convention. -/
-def argWords (scope : Scope) (cCall : Bool) (cls : ParamClass) (a : Atom) :
+@[expose] public def argWords (scope : Scope) (cCall : Bool) (cls : ParamClass) (a : Atom) :
     M (Flat.Stmt × List Flat.Operand) :=
   match cls with
   | .none => pure (.skip, [])
@@ -606,7 +604,7 @@ def argWords (scope : Scope) (cCall : Bool) (cls : ParamClass) (a : Atom) :
   | .wide => refuse "a scalar argument wider than a word, which only a 32-bit target has"
 
 /-- The words of all the arguments of a call. -/
-def argsWords (scope : Scope) (cCall : Bool) :
+@[expose] public def argsWords (scope : Scope) (cCall : Bool) :
     List ParamClass → List Atom → M (Flat.Stmt × List Flat.Operand)
   | [], [] => return (.skip, [])
   | [], _ :: _ => refuse "a call has the wrong number of arguments"
@@ -618,7 +616,7 @@ def argsWords (scope : Scope) (cCall : Bool) :
 
 /-- Code that returns from the function with the value at `src`. 32-bit scalar results are
 sign-extended to 64 bits to match C's RISC-V calling convention. -/
-def emitReturn (scope : Scope) (src : Src) : M Flat.Stmt :=
+@[expose] public def emitReturn (scope : Scope) (src : Src) : M Flat.Stmt :=
   match scope.result with
   | .none => pure (.ret [])
   | .words count bytes =>
@@ -648,7 +646,7 @@ def emitReturn (scope : Scope) (src : Src) : M Flat.Stmt :=
     | _ => refuse "a result through a hidden pointer that is not in memory"
 
 /-- How a call passes its hidden result pointer, if it has one. This is data. -/
-structure Hidden where
+public structure Hidden where
   /-- the code that computes the pointer -/
   code : Flat.Stmt
   /-- the pointer as argument words, empty when there is none -/
@@ -661,7 +659,7 @@ structure Hidden where
 /-- The hidden result pointer of a call whose result has class `result`. Its buffer is fresh,
 because the destination may be a place that a reference argument of the call also reaches, and
 the result is copied there after the call. -/
-def hiddenOf (scope : Scope) (sig : Sig) (result : ResultClass) (dest : Dest) : M Hidden :=
+@[expose] public def hiddenOf (scope : Scope) (sig : Sig) (result : ResultClass) (dest : Dest) : M Hidden :=
   match result with
   | .hidden _ => do
     let (c, d, src) ← tempFor scope.width sig.result
@@ -673,7 +671,7 @@ def hiddenOf (scope : Scope) (sig : Sig) (result : ResultClass) (dest : Dest) : 
 
 /-- The statement of a call by symbol or system call, with the hidden pointer's words
 `hiddenWords`, the argument words `words` and the result slots `dsts`. -/
-def callStmtOf (scope : Scope) (callee : Callee) (hiddenWords words : List Flat.Operand)
+@[expose] public def callStmtOf (scope : Scope) (callee : Callee) (hiddenWords words : List Flat.Operand)
     (dsts : List Nat) : M Flat.Stmt :=
   match callee with
   | .fn sym => pure (.call sym (hiddenWords ++ words) dsts false)
@@ -690,14 +688,14 @@ def callStmtOf (scope : Scope) (callee : Callee) (hiddenWords words : List Flat.
 /-- The code that makes a scalar result narrower than a word canonical, as Core takes an
 extern's result modulo the size of its type, because a C callee leaves the bytes above it
 unspecified. -/
-def maskOf (width : Width) (ty : Ty) (dsts : List Nat) : Flat.Stmt :=
+@[expose] public def maskOf (width : Width) (ty : Ty) (dsts : List Nat) : Flat.Stmt :=
   match ty, dsts with
   | .scalar s, [r] => canonOf width s r
   | _, _ => .skip
 
 /-- The code that writes the result words `dsts` of a result of type `ty` and class `result`
 to the destination. -/
-def resultCodeOf (width : Width) (ty : Ty) (result : ResultClass) (dsts : List Nat) (dest : Dest) :
+@[expose] public def resultCodeOf (width : Width) (ty : Ty) (result : ResultClass) (dsts : List Nat) (dest : Dest) :
     M Flat.Stmt :=
   match result, dsts with
   | .words 1 _, [r] =>
@@ -716,7 +714,7 @@ def resultCodeOf (width : Width) (ty : Ty) (result : ResultClass) (dsts : List N
 
 /-- The code of a call: the argument words, the call by symbol or system call, and the result
 words written to the destination. -/
-def lowerCall (scope : Scope) (callee : Callee) (sig : Sig) (args : List Atom) (dest : Dest) :
+@[expose] public def lowerCall (scope : Scope) (callee : Callee) (sig : Sig) (args : List Atom) (dest : Dest) :
     M Flat.Stmt := do
   let conv ←
     match Convention.ofSig scope.width sig with
@@ -738,12 +736,12 @@ def lowerCall (scope : Scope) (callee : Callee) (sig : Sig) (args : List Atom) (
         hidden.copyOut]
 
 /-- Code that tests whether a word equals a number, into a fresh slot. -/
-def testEq (op : Flat.Operand) (n : Nat) : M (Flat.Stmt × Flat.Operand) := do
+@[expose] public def testEq (op : Flat.Operand) (n : Nat) : M (Flat.Stmt × Flat.Operand) := do
   let t ← freshSlot
   return (.bin t .eq op (.imm n), .slot t)
 
 /-- Lower a checked operation into a `Result` destination. -/
-def lowerChecked (scope : Scope) (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom) (dest : Dest) :
+@[expose] public def lowerChecked (scope : Scope) (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom) (dest : Dest) :
     M Flat.Stmt := do
   let (c1, a) ← atomOperand scope lhs
   let (c2, b) ← atomOperand scope rhs
@@ -791,7 +789,7 @@ def lowerChecked (scope : Scope) (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom)
     return seqs [.tick 1, c1, c2, compute, zero, .ite (.slot bad) errCode okCode]
 
 /-- Lower a unary operation. -/
-def lowerUn (scope : Scope) (op : UnOp) (ty : Scalar) (arg : Atom) (dest : Dest) : M Flat.Stmt := do
+@[expose] public def lowerUn (scope : Scope) (op : UnOp) (ty : Scalar) (arg : Atom) (dest : Dest) : M Flat.Stmt := do
   let (c, a) ← atomOperand scope arg
   let resTy : Ty :=
     match op with
@@ -816,7 +814,7 @@ def lowerUn (scope : Scope) (op : UnOp) (ty : Scalar) (arg : Atom) (dest : Dest)
   return seqs [.tick 1, c, ← toDest scope.width resTy dest make]
 
 /-- Lower a pair of borrows `&p, &q`. -/
-def lowerBorrow2 (scope : Scope) (p q : Place) (dest : Dest) : M Flat.Stmt := do
+@[expose] public def lowerBorrow2 (scope : Scope) (p q : Place) (dest : Dest) : M Flat.Stmt := do
   let rp ← resolvePlace scope p;
   let rq ← resolvePlace scope q
   match rp.loc, rq.loc with
@@ -836,7 +834,7 @@ def lowerBorrow2 (scope : Scope) (p q : Place) (dest : Dest) : M Flat.Stmt := do
     refuse "a double borrow of places that are not in memory"
 
 /-- Lower a slice operation. -/
-def lowerSlice (scope : Scope) (p : Place) (lo hi : Atom) (dest : Dest) : M Flat.Stmt := do
+@[expose] public def lowerSlice (scope : Scope) (p : Place) (lo hi : Atom) (dest : Dest) : M Flat.Stmt := do
   let r ← resolvePlace scope p;
   let (c1, l) ← atomOperand scope lo
   let (c2, h) ← atomOperand scope hi
@@ -861,7 +859,7 @@ def lowerSlice (scope : Scope) (p : Place) (lo hi : Atom) (dest : Dest) : M Flat
         .mov (pair + 1) (.slot len), c3]
 
 /-- Lower a `.len` query on an array or slice. -/
-def lowerLen (scope : Scope) (p : Place) (dest : Dest) : M Flat.Stmt := do
+@[expose] public def lowerLen (scope : Scope) (p : Place) (dest : Dest) : M Flat.Stmt := do
   let r ← resolvePlace scope p
   match r.ty, r.loc with
   | .slice _ _, .pair f =>
@@ -874,7 +872,7 @@ def lowerLen (scope : Scope) (p : Place) (dest : Dest) : M Flat.Stmt := do
     refuse "the length of a value that is not an array or a slice"
 
 /-- Lower a structure or array construction. -/
-def lowerMk (scope : Scope) (ty : Ty) (args : List Atom) (dest : Dest) : M Flat.Stmt := do
+@[expose] public def lowerMk (scope : Scope) (ty : Ty) (args : List Atom) (dest : Dest) : M Flat.Stmt := do
   match dest with
   | .none =>
     return .tick 1
@@ -898,7 +896,7 @@ def lowerMk (scope : Scope) (ty : Ty) (args : List Atom) (dest : Dest) : M Flat.
     return seqs ([.tick 1, zero] ++ writes)
 
 /-- Lower an enum constructor. -/
-def lowerCtor (scope : Scope) (ty : Ty) (tag : Nat) (payload : Atom) (dest : Dest) : M Flat.Stmt :=
+@[expose] public def lowerCtor (scope : Scope) (ty : Ty) (tag : Nat) (payload : Atom) (dest : Dest) : M Flat.Stmt :=
   do
   match dest with
   | .none =>
@@ -927,7 +925,7 @@ def lowerCtor (scope : Scope) (ty : Ty) (tag : Nat) (payload : Atom) (dest : Des
     return seqs [.tick 1, zero, .store tagW (.slot a) o (.imm tag), c, write]
 
 /-- Lower a binary operation, placing its scalar or boolean result at `dest`. -/
-def lowerBin (scope : Scope) (op : BinOp) (ty : Scalar) (lhs rhs : Atom) (dest : Dest) :
+@[expose] public def lowerBin (scope : Scope) (op : BinOp) (ty : Scalar) (lhs rhs : Atom) (dest : Dest) :
     M Flat.Stmt := do
   let (c1, a) ← atomOperand scope lhs;
   let (c2, b) ← atomOperand scope rhs
@@ -939,7 +937,7 @@ def lowerBin (scope : Scope) (op : BinOp) (ty : Scalar) (lhs rhs : Atom) (dest :
   return seqs [.tick 1, c1, c2, c3]
 
 /-- Lower a borrow of a place, producing the address of its memory location. -/
-def lowerBorrow (scope : Scope) (p : Place) (dest : Dest) : M Flat.Stmt := do
+@[expose] public def lowerBorrow (scope : Scope) (p : Place) (dest : Dest) : M Flat.Stmt := do
   let r ← resolvePlace scope p
   match r.loc with
   | .mem a o =>
@@ -950,7 +948,7 @@ def lowerBorrow (scope : Scope) (p : Place) (dest : Dest) : M Flat.Stmt := do
 
 mutual
 /-- Lower a term, putting its value at `dest`. -/
-def lowerExp (scope : Scope) (e : Exp) (dest : Dest) : M Flat.Stmt :=
+@[expose] public def lowerExp (scope : Scope) (e : Exp) (dest : Dest) : M Flat.Stmt :=
   match e with
   | .atom a => do
     let (code, src, ty) ← atomSrc scope a
@@ -1041,7 +1039,7 @@ def lowerExp (scope : Scope) (e : Exp) (dest : Dest) : M Flat.Stmt :=
     return seqs [.tick 1, c, ← emitReturn scope src]
 /-- Lower the arms of a `match` from constructor `k` on, as a chain of tests of the tag; the
 last arm runs without a test. Each arm binds a copy of the payload at `payload`. -/
-def lowerArms (scope : Scope) (payloads : TyList) :
+@[expose] public def lowerArms (scope : Scope) (payloads : TyList) :
     ExpList → Nat → Flat.Operand → Src → Dest → M Flat.Stmt
   | .nil, _, _, _, _ => refuse "a match without arms"
   | .cons arm rest, k, tag, payload, dest => do
@@ -1066,7 +1064,7 @@ def lowerArms (scope : Scope) (payloads : TyList) :
       let others ← lowerArms scope payloads rest (k + 1) tag payload dest
       return seqs [tc, .ite test armCode others]
 /-- Lower the arms of a `switch` as a chain of comparisons, ending in the lowered default. -/
-def lowerCases (scope : Scope) : List Nat → ExpList → Flat.Stmt → Flat.Operand → Dest → M Flat.Stmt
+@[expose] public def lowerCases (scope : Scope) : List Nat → ExpList → Flat.Stmt → Flat.Operand → Dest → M Flat.Stmt
   | [], .nil, dflt, _, _ => return dflt
   | [], .cons _ _, _, _, _ => refuse "a switch with different numbers of cases and arms"
   | _ :: _, .nil, _, _, _ => refuse "a switch with different numbers of cases and arms"
@@ -1080,64 +1078,64 @@ end
 /-! Explicit unfolding lemmas for `lowerExp`, `lowerArms`, and `lowerCases`, avoiding
 Lean's equation-lemma regeneration on the mutual definition. -/
 
-theorem lowerExp_atom (scope : Scope) (a : Atom) (dest : Dest) :
+public theorem lowerExp_atom (scope : Scope) (a : Atom) (dest : Dest) :
     lowerExp scope (.atom a) dest =
       (do
         let (code, src, ty) ← atomSrc scope a
         return seqs [.tick 1, code, ← copy scope.width ty src dest]) :=
   rfl
 
-theorem lowerExp_bin (scope : Scope) (op : BinOp) (ty : Scalar) (lhs rhs : Atom) (dest : Dest) :
+public theorem lowerExp_bin (scope : Scope) (op : BinOp) (ty : Scalar) (lhs rhs : Atom) (dest : Dest) :
     lowerExp scope (.bin op ty lhs rhs) dest = lowerBin scope op ty lhs rhs dest :=
   rfl
 
-theorem lowerExp_checked (scope : Scope) (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom)
+public theorem lowerExp_checked (scope : Scope) (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom)
     (dest : Dest) :
     lowerExp scope (.checked op ty lhs rhs) dest = lowerChecked scope op ty lhs rhs dest :=
   rfl
 
-theorem lowerExp_un (scope : Scope) (op : UnOp) (ty : Scalar) (arg : Atom) (dest : Dest) :
+public theorem lowerExp_un (scope : Scope) (op : UnOp) (ty : Scalar) (arg : Atom) (dest : Dest) :
     lowerExp scope (.un op ty arg) dest = lowerUn scope op ty arg dest :=
   rfl
 
-theorem lowerExp_read (scope : Scope) (p : Place) (dest : Dest) :
+public theorem lowerExp_read (scope : Scope) (p : Place) (dest : Dest) :
     lowerExp scope (.read p) dest =
       (do
         let r ← resolvePlace scope p
         return seqs [.tick 1, r.code, ← copy scope.width r.ty r.loc.src dest]) :=
   rfl
 
-theorem lowerExp_borrow (scope : Scope) (mut_ : Bool) (p : Place) (dest : Dest) :
+public theorem lowerExp_borrow (scope : Scope) (mut_ : Bool) (p : Place) (dest : Dest) :
     lowerExp scope (.borrow mut_ p) dest = lowerBorrow scope p dest :=
   rfl
 
-theorem lowerExp_borrow2 (scope : Scope) (p q : Place) (dest : Dest) :
+public theorem lowerExp_borrow2 (scope : Scope) (p q : Place) (dest : Dest) :
     lowerExp scope (.borrow2 p q) dest = lowerBorrow2 scope p q dest :=
   rfl
 
-theorem lowerExp_slice (scope : Scope) (mut_ : Bool) (p : Place) (lo hi : Atom) (dest : Dest) :
+public theorem lowerExp_slice (scope : Scope) (mut_ : Bool) (p : Place) (lo hi : Atom) (dest : Dest) :
     lowerExp scope (.slice mut_ p lo hi) dest = lowerSlice scope p lo hi dest :=
   rfl
 
-theorem lowerExp_len (scope : Scope) (p : Place) (dest : Dest) :
+public theorem lowerExp_len (scope : Scope) (p : Place) (dest : Dest) :
     lowerExp scope (.len p) dest = lowerLen scope p dest :=
   rfl
 
-theorem lowerExp_mk (scope : Scope) (ty : Ty) (args : List Atom) (dest : Dest) :
+public theorem lowerExp_mk (scope : Scope) (ty : Ty) (args : List Atom) (dest : Dest) :
     lowerExp scope (.mk ty args) dest = lowerMk scope ty args dest :=
   rfl
 
-theorem lowerExp_ctor (scope : Scope) (ty : Ty) (tag : Nat) (payload : Atom) (dest : Dest) :
+public theorem lowerExp_ctor (scope : Scope) (ty : Ty) (tag : Nat) (payload : Atom) (dest : Dest) :
     lowerExp scope (.ctor ty tag payload) dest = lowerCtor scope ty tag payload dest :=
   rfl
 
-theorem lowerExp_call (scope : Scope) (callee : Callee) (sig : Sig) (args : List Atom)
+public theorem lowerExp_call (scope : Scope) (callee : Callee) (sig : Sig) (args : List Atom)
     (dest : Dest) :
     lowerExp scope (.call callee sig args) dest =
       return .seq (.tick 1) (← lowerCall scope callee sig args dest) :=
   rfl
 
-theorem lowerExp_letIn (scope : Scope) (ty : Ty) (bound body : Exp) (dest : Dest) :
+public theorem lowerExp_letIn (scope : Scope) (ty : Ty) (bound body : Exp) (dest : Dest) :
     lowerExp scope (.letIn ty bound body) dest =
       (withinScope do
         let home ← homeFor scope.width ty (borrowsAt 0 body);
@@ -1147,7 +1145,7 @@ theorem lowerExp_letIn (scope : Scope) (ty : Ty) (bound body : Exp) (dest : Dest
         return seqs [.tick 1, hc, b, rest]) :=
   rfl
 
-theorem lowerExp_assign (scope : Scope) (p : Place) (rhs : Exp) (dest : Dest) :
+public theorem lowerExp_assign (scope : Scope) (p : Place) (rhs : Exp) (dest : Dest) :
     lowerExp scope (.assign p rhs) dest =
       (do
         let ty := (← resolvePlace scope p).ty
@@ -1157,7 +1155,7 @@ theorem lowerExp_assign (scope : Scope) (p : Place) (rhs : Exp) (dest : Dest) :
         return seqs [.tick 1, tc, c, r.code, ← copy scope.width r.ty ts r.loc.dest]) :=
   rfl
 
-theorem lowerExp_seq (scope : Scope) (first second : Exp) (dest : Dest) :
+public theorem lowerExp_seq (scope : Scope) (first second : Exp) (dest : Dest) :
     lowerExp scope (.seq first second) dest =
       (do
         let a ← lowerExp scope first .none;
@@ -1165,7 +1163,7 @@ theorem lowerExp_seq (scope : Scope) (first second : Exp) (dest : Dest) :
         return seqs [.tick 1, a, b]) :=
   rfl
 
-theorem lowerExp_ite (scope : Scope) (cond : Atom) (thenBranch elseBranch : Exp) (dest : Dest) :
+public theorem lowerExp_ite (scope : Scope) (cond : Atom) (thenBranch elseBranch : Exp) (dest : Dest) :
     lowerExp scope (.ite cond thenBranch elseBranch) dest =
       (do
         let (c, op) ← atomOperand scope cond
@@ -1174,7 +1172,7 @@ theorem lowerExp_ite (scope : Scope) (cond : Atom) (thenBranch elseBranch : Exp)
         return seqs [.tick 1, c, .ite op t e]) :=
   rfl
 
-theorem lowerExp_matchEnum (scope : Scope) (scrut : Place) (arms : ExpList) (dest : Dest) :
+public theorem lowerExp_matchEnum (scope : Scope) (scrut : Place) (arms : ExpList) (dest : Dest) :
     lowerExp scope (.matchEnum scrut arms) dest =
       (do
         let r ← resolvePlace scope scrut
@@ -1189,7 +1187,7 @@ theorem lowerExp_matchEnum (scope : Scope) (scrut : Place) (arms : ExpList) (des
           refuse "a match on a value that is not an enum in memory") :=
   rfl
 
-theorem lowerExp_switch (scope : Scope) (scrut : Atom) (cases : List Nat) (arms : ExpList)
+public theorem lowerExp_switch (scope : Scope) (scrut : Atom) (cases : List Nat) (arms : ExpList)
     (dflt : Exp) (dest : Dest) :
     lowerExp scope (.switch scrut cases arms dflt) dest =
       (do
@@ -1199,7 +1197,7 @@ theorem lowerExp_switch (scope : Scope) (scrut : Atom) (cases : List Nat) (arms 
         return seqs [.tick 1, c, chain]) :=
   rfl
 
-theorem lowerExp_loop (scope : Scope) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body : Exp)
+public theorem lowerExp_loop (scope : Scope) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body : Exp)
     (dest : Dest) :
     lowerExp scope (.loop ty lo hi limit body) dest =
       (do
@@ -1233,30 +1231,30 @@ theorem lowerExp_loop (scope : Scope) (ty : Scalar) (lo hi : Atom) (limit : Nat)
                           .bin counter .add (.slot counter) (.imm 1), .br 0]))]) :=
   rfl
 
-theorem lowerExp_brk (scope : Scope) (dest : Dest) :
+public theorem lowerExp_brk (scope : Scope) (dest : Dest) :
     lowerExp scope .brk dest =
       (if scope.inLoop then return .seq (.tick 1) (.br 2) else refuse "`break` outside a loop") :=
   rfl
 
-theorem lowerExp_cont (scope : Scope) (dest : Dest) :
+public theorem lowerExp_cont (scope : Scope) (dest : Dest) :
     lowerExp scope .cont dest =
       (if scope.inLoop then return .seq (.tick 1) (.br 0)
       else refuse "`continue` outside a loop") :=
   rfl
 
-theorem lowerExp_ret (scope : Scope) (a : Atom) (dest : Dest) :
+public theorem lowerExp_ret (scope : Scope) (a : Atom) (dest : Dest) :
     lowerExp scope (.ret a) dest =
       (do
         let (c, src, _) ← atomSrc scope a;
         return seqs [.tick 1, c, ← emitReturn scope src]) :=
   rfl
 
-theorem lowerArms_nil (scope : Scope) (payloads : TyList) (k : Nat) (tag : Flat.Operand)
+public theorem lowerArms_nil (scope : Scope) (payloads : TyList) (k : Nat) (tag : Flat.Operand)
     (payload : Src) (dest : Dest) :
     lowerArms scope payloads .nil k tag payload dest = refuse "a match without arms" :=
   rfl
 
-theorem lowerArms_cons (scope : Scope) (payloads : TyList) (arm : Exp) (rest : ExpList) (k : Nat)
+public theorem lowerArms_cons (scope : Scope) (payloads : TyList) (arm : Exp) (rest : ExpList) (k : Nat)
     (tag : Flat.Operand) (payload : Src) (dest : Dest) :
     lowerArms scope payloads (.cons arm rest) k tag payload dest =
       (do
@@ -1282,23 +1280,23 @@ theorem lowerArms_cons (scope : Scope) (payloads : TyList) (arm : Exp) (rest : E
           return seqs [tc, .ite test armCode others]) :=
   rfl
 
-theorem lowerCases_nil_nil (scope : Scope) (dflt : Flat.Stmt) (op : Flat.Operand) (dest : Dest) :
+public theorem lowerCases_nil_nil (scope : Scope) (dflt : Flat.Stmt) (op : Flat.Operand) (dest : Dest) :
     lowerCases scope [] .nil dflt op dest = return dflt :=
   rfl
 
-theorem lowerCases_nil_cons (scope : Scope) (arm : Exp) (rest : ExpList) (dflt : Flat.Stmt)
+public theorem lowerCases_nil_cons (scope : Scope) (arm : Exp) (rest : ExpList) (dflt : Flat.Stmt)
     (op : Flat.Operand) (dest : Dest) :
     lowerCases scope [] (.cons arm rest) dflt op dest =
       refuse "a switch with different numbers of cases and arms" :=
   rfl
 
-theorem lowerCases_cons_nil (scope : Scope) (c : Nat) (cs : List Nat) (dflt : Flat.Stmt)
+public theorem lowerCases_cons_nil (scope : Scope) (c : Nat) (cs : List Nat) (dflt : Flat.Stmt)
     (op : Flat.Operand) (dest : Dest) :
     lowerCases scope (c :: cs) .nil dflt op dest =
       refuse "a switch with different numbers of cases and arms" :=
   rfl
 
-theorem lowerCases_cons_cons (scope : Scope) (c : Nat) (cs : List Nat) (arm : Exp) (rest : ExpList)
+public theorem lowerCases_cons_cons (scope : Scope) (c : Nat) (cs : List Nat) (arm : Exp) (rest : ExpList)
     (dflt : Flat.Stmt) (op : Flat.Operand) (dest : Dest) :
     lowerCases scope (c :: cs) (.cons arm rest) dflt op dest =
       (do
@@ -1311,7 +1309,7 @@ theorem lowerCases_cons_cons (scope : Scope) (c : Nat) (cs : List Nat) (arm : Ex
 /-- The homes of a function's parameters and the code that stores, at entry, each parameter
 that lives in the data block. Parameters are numbered from the first, whose words start at slot
 `firstSlot`. This is data, the result of `lowerParams`. -/
-structure Params where
+public structure Params where
   /-- the parameters as variables, in parameter order -/
   vars : List Var
   /-- the code that copies parameters into the data block -/
@@ -1319,7 +1317,7 @@ structure Params where
 
 /-- The homes of the parameters `tys` with classes `classes`, whose words start at slot `slot`;
 `count` is the number of parameters after these, used to find each one's de Bruijn index. -/
-def lowerParams (width : Width) (body : Exp) : List Ty → List ParamClass → Nat → Nat → M Params
+@[expose] public def lowerParams (width : Width) (body : Exp) : List Ty → List ParamClass → Nat → Nat → M Params
   | [], [], _, _ => return ⟨[], .skip⟩
   | [], _ :: _, _, _ => refuse "a signature with the wrong number of parameter classes"
   | _ :: _, [], _, _ => refuse "a signature with the wrong number of parameter classes"
@@ -1359,7 +1357,7 @@ def lowerParams (width : Width) (body : Exp) : List Ty → List ParamClass → N
     return ⟨v :: rest.vars, .seq entry rest.entry⟩
 
 /-- The calls of Millipede functions a term makes, with their signatures. -/
-def callSites : Exp → List (String × Sig)
+@[expose] public def callSites : Exp → List (String × Sig)
   | .call (.fn sym) sig _ => [(sym, sig)]
   | .letIn _ a b | .seq a b | .ite _ a b => callSites a ++ callSites b
   | .assign _ rhs => callSites rhs
@@ -1374,7 +1372,7 @@ where
     | .cons arm rest => callSites arm ++ armSites rest
 
 /-- The calls of C functions a term makes, with their symbols and signatures. -/
-def externSites : Exp → List (String × Sig)
+@[expose] public def externSites : Exp → List (String × Sig)
   | .call (.externC sym) sig _ => [(sym, sig)]
   | .letIn _ a b | .seq a b | .ite _ a b => externSites a ++ externSites b
   | .assign _ rhs => externSites rhs
@@ -1390,14 +1388,14 @@ where
 
 /-- The symbols a term calls, as functions or as C functions, at a signature whose result goes
 through a hidden pointer. -/
-def hiddenCalls (width : Width) (body : Exp) : List String :=
+@[expose] public def hiddenCalls (width : Width) (body : Exp) : List String :=
   ((callSites body ++ externSites body).filter fun site => Convention.hiddenOf width site.2).map
     (·.1)
 
 /-- Lower one function. The parameter words arrive in slots from 0, the hidden result pointer
 first when there is one. The function's `work` is the iterations of all its word loops, which
 bounds those of the loops one node runs. -/
-def lowerFn (width : Width) (f : Core.Fn) : Except String Flat.Fn := do
+@[expose] public def lowerFn (width : Width) (f : Core.Fn) : Except String Flat.Fn := do
   if width.bits ≠ 64 then
     throw "lower supports only targets with 64-bit words"
   let conv ←
@@ -1436,7 +1434,7 @@ def lowerFn (width : Width) (f : Core.Fn) : Except String Flat.Fn := do
              hiddenCalls := hiddenCalls width f.body }
 
 /-- The symbols a Flat statement calls. -/
-def stmtCallees : Flat.Stmt → List String
+public def stmtCallees : Flat.Stmt → List String
   | .call sym _ _ _ => [sym]
   | .seq a b | .ite _ a b => stmtCallees a ++ stmtCallees b
   | .block body | .loop body => stmtCallees body
@@ -1444,7 +1442,7 @@ def stmtCallees : Flat.Stmt → List String
 
 /-- Lower a module: each function on its own, and the symbols the functions call that the
 module does not define as its externs. -/
-def lower (width : Width) (m : Core.Module) : Except String Flat.Module := do
+@[expose] public def lower (width : Width) (m : Core.Module) : Except String Flat.Module := do
   let fns ← m.fns.mapM (lowerFn width)
   let defined := fns.map (·.name)
   let called := (fns.flatMap fun f => stmtCallees f.body).eraseDups

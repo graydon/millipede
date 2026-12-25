@@ -15,8 +15,6 @@ slot of the root's cell holds, `Slot`, which `ref_slot` finds. `NewRefOk.covered
 `slice_keeps` and `read_keeps` put this together; a read of a field of a pair is a new reference.
 -/
 
-@[expose] public section
-
 namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
@@ -26,7 +24,7 @@ open Millipede.Core
 /-- A new reference the checker records as borrowing a place: the level of the place's root
 variable, the steps from it, the span the reference passes, and whether it is exclusive. This
 is data. -/
-structure NewRef where
+public structure NewRef where
   /-- the level of the place's root variable -/
   root : Nat
   /-- the steps from the root variable to the place -/
@@ -39,7 +37,7 @@ structure NewRef where
 /-- How a new reference lies in the store: in the root variable's cell, which then holds no
 reference, at the path the steps give exactly, or through a reference or slice the root variable
 holds, inside it, and exclusive only through an exclusive one. This is proof-only evidence. -/
-inductive Made (g : Ghost) (st : State) (n : NewRef) : Prop
+public inductive Made (g : Ghost) (st : State) (n : NewRef) : Prop
   /-- in the root variable's own cell -/
   |
   own (hroot : n.span.path.root = g.base + n.root) (hexact : Exact n.steps n.span.path.sel)
@@ -53,7 +51,7 @@ inductive Made (g : Ghost) (st : State) (n : NewRef) : Prop
 
 /-- Steps longer than a slot's selectors that select the slot go on after it, and go on by more
 when more steps follow. -/
-theorem afterSlot_long :
+private theorem afterSlot_long :
     ∀ {sel : List Nat} {steps t : List Step},
       afterSlot sel steps = some t →
         sel.length < steps.length →
@@ -66,14 +64,14 @@ theorem afterSlot_long :
     split at h <;> simp_all; exact afterSlot_long h (by simpa using hl)
 
 /-- The steps that select a slot field by field, and then go on, go on after the slot. -/
-theorem afterSlot_map (t : List Step) :
+private theorem afterSlot_map (t : List Step) :
     ∀ sel : List Nat, afterSlot sel (sel.map .field ++ t) = some t
   | [] => rfl
   | k :: sel => by simp [afterSlot, afterSlot_map t sel]
 
 /-- A path reached through a reference by a dereference or an index lies inside the
 reference. -/
-theorem within_of_exactVia {x : Held} {steps : List Step} {p : Path} (h : ExactVia x steps p)
+private theorem within_of_exactVia {x : Held} {steps : List Step} {p : Path} (h : ExactVia x steps p)
     (hnc : x.sel.length < steps.length) (run : Option (Nat × Nat)) :
     ∀ a : Span, a.touches ⟨p, run⟩ = true → a.touches x.span = true := fun _ =>
   touches_within
@@ -95,14 +93,14 @@ theorem within_of_exactVia {x : Held} {steps : List Step} {p : Path} (h : ExactV
 
 /-- Where a new reference lies, with the references of the root variable's cell above its
 steps, so that more steps go past them. This is proof-only evidence. -/
-def MadeAbove (g : Ghost) (st : State) (n : NewRef) : Prop :=
+public def MadeAbove (g : Ghost) (st : State) (n : NewRef) : Prop :=
   Made g st n ∧
     ∀ cell x,
       st.cellAt (g.base + n.root) = some cell → x ∈ held cell → x.sel.length < n.steps.length
 
 /-- One more step below where a new reference lies lies there too, when the references of the
 root variable's cell lie above the steps. -/
-theorem MadeAbove.snoc {g : Ghost} {st : State} {n : NewRef} (h : MadeAbove g st n) {s : Step}
+private theorem MadeAbove.snoc {g : Ghost} {st : State} {n : NewRef} (h : MadeAbove g st n) {s : Step}
     {j : Nat} (hs : stepMay s j = true) (run : Option (Nat × Nat)) :
     MadeAbove g st
       ⟨n.root, n.steps ++ [s], ⟨⟨n.span.path.root, n.span.path.sel ++ [j]⟩, run⟩, n.exclusive⟩ := by
@@ -134,7 +132,7 @@ theorem MadeAbove.snoc {g : Ghost} {st : State} {n : NewRef} (h : MadeAbove g st
 
 /-- A place the checks accept, of a type without references, and the path it resolves to. This
 is proof-only evidence. -/
-structure PlaceOk (g : Ghost) (st : State) (width : Width) (p : Place) (R : Path) : Prop where
+private structure PlaceOk (g : Ghost) (st : State) (width : Width) (p : Place) (R : Path) : Prop where
   /-- the place has a type without references -/
   ty : ∃ t, Check.placeTy g.ctx p = .ok t ∧ Lower.Ty.holdsRef t = false
   /-- the place resolves to the path -/
@@ -142,7 +140,7 @@ structure PlaceOk (g : Ghost) (st : State) (width : Width) (p : Place) (R : Path
 
 /-- A slot of the cell of the root variable `rp.1` that holds the reference or slice `x` and no
 reference below it, and that the steps `rp.2` select. This is proof-only evidence. -/
-structure Slot (g : Ghost) (st : State) (rp : Nat × List Step) (cell : Val) (x : Held) : Prop where
+public structure Slot (g : Ghost) (st : State) (rp : Nat × List Step) (cell : Val) (x : Held) : Prop where
   /-- the root variable's cell -/
   cellAt : st.cellAt (g.base + rp.1) = some cell
   /-- the cell holds `x` -/
@@ -152,14 +150,14 @@ structure Slot (g : Ghost) (st : State) (rp : Nat × List Step) (cell : Val) (x 
   /-- the steps select the slot -/
   steps : rp.2 = x.sel.map .field
 
-theorem resolve_field {width : Width} {st : State} {base : Place} {k : Nat} {R : Path}
+private theorem resolve_field {width : Width} {st : State} {base : Place} {k : Nat} {R : Path}
     (h : (Place.field base k).resolve width st = some R) :
     ∃ bp, base.resolve width st = some bp ∧ R = ⟨bp.root, bp.sel ++ [k]⟩ := by
   simp only [Place.resolve] at h; split at h <;> cases h; exact ⟨_, by assumption, rfl⟩
 
 /-- A place whose value is a reference or slice is a slot of its root variable's cell, as only
 a variable or a field of a pair of references holds one, exclusive as the place's type is. -/
-theorem ref_slot {g : Ghost} {live : List Nat} {st : State} {width : Width} {p : Place} {t : Ty}
+private theorem ref_slot {g : Ghost} {live : List Nat} {st : State} {width : Width} {p : Place} {t : Ty}
     {bp : Path} {sp : Span} (hinv : g.Inv live st) (ht : Check.placeTy g.ctx p = .ok t)
     (hres : p.resolve width st = some bp) (hv : ∃ v, st.get bp = some v ∧ held v = [⟨[], sp⟩]) :
     ∃ cell sel,
@@ -191,7 +189,7 @@ theorem ref_slot {g : Ghost} {live : List Nat} {st : State} {width : Width} {p :
 
 /-- A new reference one step past a slot that holds a reference or slice lies through it, and
 the references of the slot's cell lie above its steps. -/
-theorem Slot.made {g : Ghost} {st : State} {rp : Nat × List Step} {cell : Val} {x : Held}
+public theorem Slot.made {g : Ghost} {st : State} {rp : Nat × List Step} {cell : Val} {x : Held}
     (h : Slot g st rp cell x) {s : Step} {path : Path} (hte : TailExact x path [s])
     (hpath : path.root = x.span.path.root ∧ x.span.path.sel <+: path.sel) {ex : Bool}
     (hex : ex = true → g.exclusiveAt rp.1 x = true) (run : Option (Nat × Nat)) :
@@ -205,7 +203,7 @@ theorem Slot.made {g : Ghost} {st : State} {rp : Nat × List Step} {cell : Val} 
 
 /-- A new reference that copies the reference or slice of a slot, or lies inside it, lies
 through it. -/
-theorem Slot.copy {g : Ghost} {st : State} {rp : Nat × List Step} {cell : Val} {x : Held}
+public theorem Slot.copy {g : Ghost} {st : State} {rp : Nat × List Step} {cell : Val} {x : Held}
     (h : Slot g st rp cell x) {X : Span} (hX : X.path = x.span.path)
     (hw : ∀ a : Span, a.touches X = true → a.touches x.span = true) {ex : Bool}
     (hex : ex = true → g.exclusiveAt rp.1 x = true) : Made g st ⟨rp.1, rp.2, X, ex⟩ :=
@@ -217,7 +215,7 @@ theorem Slot.copy {g : Ghost} {st : State} {rp : Nat × List Step} {cell : Val} 
 
 /-- Where the path a place resolves to lies: `Made`, for every run, and the references of the
 place's root variable lie above the place's steps. -/
-theorem resolve_made {g : Ghost} {live : List Nat} {st : State} {width : Width} {ex : Bool}
+private theorem resolve_made {g : Ghost} {live : List Nat} {st : State} {width : Width} {ex : Bool}
     (hinv : g.Inv live st) (run : Option (Nat × Nat)) :
     ∀ {p : Place} {R : Path},
       PlaceOk g st width p R →
@@ -289,7 +287,7 @@ theorem resolve_made {g : Ghost} {live : List Nat} {st : State} {width : Width} 
 
 /-- What a new reference needs of the checker's state and the store at its borrow, given the
 places the checker says it points at. This is proof-only evidence. -/
-structure NewRefOk (g : Ghost) (st : State) (n : NewRef) (targets : List Target) : Prop where
+public structure NewRefOk (g : Ghost) (st : State) (n : NewRef) (targets : List Target) : Prop where
   /-- the invariant, with the root variable live -/
   inv : g.Inv (g.liveAfter ++ [n.root]) st
   /-- where the new reference lies -/
@@ -307,12 +305,12 @@ structure NewRefOk (g : Ghost) (st : State) (n : NewRef) (targets : List Target)
   /-- the new reference points where the root variable's loans point -/
   inherits : ∀ l ∈ g.loans, l.holder = n.root → l.target ∈ targets
 
-theorem State.mem_of_cellAt {st : State} {lvl : Nat} {c : Val} (h : st.cellAt lvl = some c) :
+private theorem State.mem_of_cellAt {st : State} {lvl : Nat} {c : Val} (h : st.cellAt lvl = some c) :
     c ∈ st.cells := by
   unfold State.cellAt at h; split at h <;> try contradiction
   exact List.mem_of_getElem? h
 
-theorem Ghost.Inv.lt_of_cellAt {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)
+private theorem Ghost.Inv.lt_of_cellAt {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)
     {r : Nat} {c : Val} (hc : st.cellAt (g.base + r) = some c) : r < g.ctx.vars.length := by
   have := h.len; unfold State.cellAt at hc; split at hc <;> simp_all <;> omega
 
@@ -322,7 +320,7 @@ made through. A reference into the root variable's cell is covered by a loan the
 refuses, and a reference that touches one made through the root variable's reference touches
 that reference, so the invariant links it to the root variable, whose links the new reference
 inherits, or links the root variable to it by a loan the checker's access refuses. -/
-theorem NewRefOk.pushed {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
+public theorem NewRefOk.pushed {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
     (h : NewRefOk g st n p.targets) {xn : Held} (hs : xn.span = n.span)
     (hex : (g.pushed p).exclusiveAt g.ctx.vars.length xn = n.exclusive) :
     (g.pushed p).covered g.ctx.vars.length xn = true ∧
@@ -404,7 +402,7 @@ theorem NewRefOk.pushed {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
 
 /-- Each reference a value pushed as a new variable holds is a new reference that `NewRefOk`
 holds of, rooted at a variable in scope and exclusive as its slot. -/
-def NewRefs (g : Ghost) (st : State) (p : Pushed) : Prop :=
+public def NewRefs (g : Ghost) (st : State) (p : Pushed) : Prop :=
   ∀ x ∈ held p.v,
     ∃ n,
       NewRefOk g st n p.targets ∧
@@ -413,7 +411,7 @@ def NewRefs (g : Ghost) (st : State) (p : Pushed) : Prop :=
 
 /-- What pushing a value whose references are new references needs. This is proof-only
 evidence. -/
-structure NewValue (g : Ghost) (st : State) (p : Pushed) : Prop where
+public structure NewValue (g : Ghost) (st : State) (p : Pushed) : Prop where
   /-- the value's references are new references -/
   news : NewRefs g st p
   /-- the value's references are apart -/
@@ -424,7 +422,7 @@ structure NewValue (g : Ghost) (st : State) (p : Pushed) : Prop where
   scope : ∀ t ∈ p.targets, t.root ≤ g.ctx.vars.length
 
 /-- Pushing a value whose references are new references keeps the invariant. -/
-theorem NewValue.push {g : Ghost} {st : State} {p : Pushed} (h : NewValue g st p) {L : List Nat}
+public theorem NewValue.push {g : Ghost} {st : State} {p : Pushed} (h : NewValue g st p) {L : List Nat}
     (hinv : g.Inv (g.liveAfter ++ L) st) :
     (g.pushed p).Inv (g.liveAfter ++ [g.ctx.vars.length]) (st.push p.v) := by
   have lies :
@@ -456,7 +454,7 @@ theorem NewValue.push {g : Ghost} {st : State} {p : Pushed} (h : NewValue g st p
 
 /-- A new reference or slice value that `NewRefOk` holds of, of a type exclusive as it is,
 holds only new references. -/
-theorem NewRefOk.single {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
+public theorem NewRefOk.single {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
     (h : NewRefOk g st n p.targets) (hr : n.root < g.ctx.vars.length)
     (hv : held p.v = [⟨[], n.span⟩] ∧ slotExclusive p.ty [] = n.exclusive) : NewRefs g st p := by
   intro x hx; rw [hv.1, List.mem_singleton] at hx; subst hx
@@ -464,11 +462,11 @@ theorem NewRefOk.single {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
 
 /-! ## The borrows -/
 
-theorem rootPath_borrowCtx (g : Ghost) : ∀ p, rootPath g.borrowCtx p = rootPath g.ctx p
+private theorem rootPath_borrowCtx (g : Ghost) : ∀ p, rootPath g.borrowCtx p = rootPath g.ctx p
   | .var _ => rfl
   | .field base _ | .index base _ | .deref base => by simp [rootPath, rootPath_borrowCtx g base]
 
-theorem rootPath_lt {c : Check.Ctx} :
+private theorem rootPath_lt {c : Check.Ctx} :
     ∀ {p : Place} {t : Ty}, Check.placeTy c p = .ok t → (rootPath c p).1 < c.vars.length
   | .var _, _, h => by
     obtain ⟨_, hv, _⟩ := placeTy_var.mp h; have := (List.getElem?_eq_some_iff.mp hv).1
@@ -480,13 +478,13 @@ theorem rootPath_lt {c : Check.Ctx} :
   | .deref base, _, h => by
     obtain ⟨_, hb⟩ := placeTy_deref h; exact rootPath_lt (p := base) hb
 
-theorem rootPath_mem_placeLevels (c : Check.Ctx) : ∀ p : Place, (rootPath c p).1 ∈ placeLevels c p
+private theorem rootPath_mem_placeLevels (c : Check.Ctx) : ∀ p : Place, (rootPath c p).1 ∈ placeLevels c p
   | .var _ => by simp [rootPath, placeLevels]
   | .field base _ | .deref base => rootPath_mem_placeLevels c base
   | .index base _ => List.mem_append_left _ (rootPath_mem_placeLevels c base)
 
 /-- The places a borrow points at are rooted at variables in scope. -/
-theorem borrowTargets_scope {g : Ghost} {live : List Nat} {st : State} (hinv : g.Inv live st)
+private theorem borrowTargets_scope {g : Ghost} {live : List Nat} {st : State} (hinv : g.Inv live st)
     {ex : Bool} {p : Place} {t : Ty} (hpt : Check.placeTy g.ctx p = .ok t) :
     ∀ x ∈ borrowTargets g.borrowCtx g.loans ex p, x.root ≤ g.ctx.vars.length := by
   intro x hx; have hlt := rootPath_lt hpt
@@ -496,7 +494,7 @@ theorem borrowTargets_scope {g : Ghost} {live : List Nat} {st : State} (hinv : g
 
 /-- What the checker gives at a borrow of a place, exclusive when `ex` is set, with the
 variables `L` live at it besides those live after it. This is proof-only evidence. -/
-structure BorrowFacts (g : Ghost) (L : List Nat) (ex : Bool) (p : Place) : Prop where
+private structure BorrowFacts (g : Ghost) (L : List Nat) (ex : Bool) (p : Place) : Prop where
   /-- the place's variables are live -/
   live : ∀ x ∈ placeLevels g.ctx p, x ∈ L
   /-- the checker's access to the place -/
@@ -504,7 +502,7 @@ structure BorrowFacts (g : Ghost) (L : List Nat) (ex : Bool) (p : Place) : Prop 
 
 /-- A borrow of a place the checker accepts, which points at the places `borrowTargets` gives,
 makes a new reference that `NewRefOk` holds of, given where it lies. -/
-theorem BorrowFacts.newRefOk {g : Ghost} {L : List Nat} {st : State} {ex : Bool} {p : Place}
+private theorem BorrowFacts.newRefOk {g : Ghost} {L : List Nat} {st : State} {ex : Bool} {p : Place}
     {X : Span} {targets : List Target} (h : BorrowFacts g L ex p)
     (ht : ∀ t ∈ borrowTargets g.borrowCtx g.loans ex p, t ∈ targets)
     (hinv : g.Inv (g.liveAfter ++ L) st)
@@ -524,17 +522,17 @@ theorem BorrowFacts.newRefOk {g : Ghost} {L : List Nat} {st : State} {ex : Bool}
           simp only [borrowTargets, hrp, List.mem_cons]
           exact .inr ((show l.holder = (rootPath g.ctx p).1 from hh) ▸ mem_heldBy hl))⟩
 
-theorem expectWritable_ok {c : Check.Ctx} {p : Place} {what : String}
+public theorem expectWritable_ok {c : Check.Ctx} {p : Place} {what : String}
     (h : Check.expectWritable c p what = .ok ()) : Check.placeWritable c p = .ok true := by
   unfold Check.expectWritable at h; obtain ⟨b, hb, h⟩ := bind_eq_ok h
   cases b <;> simp_all [throw_ne_ok]
 
-theorem throw_bind_ne {α : Type} {m : String} {k : Unit → Except String α} {r : α} :
+private theorem throw_bind_ne {α : Type} {m : String} {k : Unit → Except String α} {r : α} :
     (throw m >>= k) ≠ .ok r := fun h => by
   obtain ⟨_, h, _⟩ := bind_eq_ok h; exact throw_ne_ok h
 
 /-- A term whose run visits only itself keeps the invariant when its outcomes do. -/
-theorem keeps_one {ctx : Ctx} {e : Exp} (hv : ∀ g st, cvisits ctx g e st = [⟨⟨e, st⟩, g⟩])
+private theorem keeps_one {ctx : Ctx} {e : Exp} (hv : ∀ g st, cvisits ctx g e st = [⟨⟨e, st⟩, g⟩])
     (h : ∀ g st out, Good g e st → e.eval ctx st = some out → g.post e out = true) : Keeps ctx e :=
   fun g st _ hgood => ⟨by simp [hv, hgood], fun out hout => h g st out (good_iff.mp hgood) hout⟩
 
@@ -558,7 +556,7 @@ private theorem single_post {g : Ghost} {e : Exp} {st : State} {ty pt : Ty} {ex 
         rfl⟩
 
 /-- A borrow keeps the invariant. -/
-theorem borrow_keeps (ctx : Ctx) (ex : Bool) (p : Place) : Keeps ctx (.borrow ex p) := by
+public theorem borrow_keeps (ctx : Ctx) (ex : Bool) (p : Place) : Keeps ctx (.borrow ex p) := by
   refine keeps_one (fun _ _ => by simp [cvisits]) fun g st out hgood hout => ?_
   obtain ⟨t, ht⟩ := hgood.typed; obtain ⟨targets, hb⟩ := hgood.borrowed
   have ht' := ht; simp only [Check.typeOf] at ht'; obtain ⟨tp, hpt, ht'⟩ := bind_eq_ok ht'
@@ -586,7 +584,7 @@ theorem borrow_keeps (ctx : Ctx) (ex : Bool) (p : Place) : Keeps ctx (.borrow ex
 
 /-- A slice keeps the invariant: a slice of an array is a new reference to the array's place,
 and a slice of a slice lies inside the slice it is taken from. -/
-theorem slice_keeps (ctx : Ctx) (ex : Bool) (p : Place) (lo hi : Atom) :
+public theorem slice_keeps (ctx : Ctx) (ex : Bool) (p : Place) (lo hi : Atom) :
     Keeps ctx (.slice ex p lo hi) := by
   refine keeps_one (fun _ _ => by simp [cvisits]) fun g st out hgood hout => ?_
   obtain ⟨t, ht⟩ := hgood.typed; obtain ⟨targets, hb⟩ := hgood.borrowed; have ht' := ht
@@ -635,7 +633,7 @@ theorem slice_keeps (ctx : Ctx) (ex : Bool) (p : Place) (lo hi : Atom) :
 
 /-- A double borrow keeps the invariant: each of its two references is a new reference, and the
 two do not touch. -/
-theorem borrow2_keeps (ctx : Ctx) (p q : Place) : Keeps ctx (.borrow2 p q) := by
+public theorem borrow2_keeps (ctx : Ctx) (p q : Place) : Keeps ctx (.borrow2 p q) := by
   refine keeps_one (fun _ _ => by simp [cvisits]) fun g st out hgood hout => ?_
   obtain ⟨t, ht⟩ := hgood.typed; obtain ⟨targets, hb⟩ := hgood.borrowed; have ht' := ht
   simp only [Check.typeOf] at ht'; obtain ⟨tp, hpt, ht'⟩ := bind_eq_ok ht'
@@ -697,7 +695,7 @@ theorem borrow2_keeps (ctx : Ctx) (p q : Place) : Keeps ctx (.borrow2 p q) := by
 /-- A read of a place keeps the invariant: a value without references holds none, a read of a
 variable is a copy of it, and a read of a field of a pair is a new reference that copies the
 pair's reference there. -/
-theorem read_keeps (ctx : Ctx) (p : Place) : Keeps ctx (.read p) := by
+public theorem read_keeps (ctx : Ctx) (p : Place) : Keeps ctx (.read p) := by
   refine keeps_one (fun _ _ => by simp [cvisits]) fun g st out hgood hout => ?_
   obtain ⟨targets, hb⟩ := hgood.borrowed; obtain ⟨ty, hpt, hacc, htargets⟩ := readChecked_ok hb
   rw [placeTy_congr (c := g.borrowCtx) (c' := g.ctx) rfl rfl] at hpt;

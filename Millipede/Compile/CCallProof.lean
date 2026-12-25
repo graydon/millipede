@@ -12,8 +12,6 @@ from the same oracle. It is the proof of `Millipede.Link.Pending.CCall.Statement
 whose C step means `cCallMeaning`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -21,12 +19,12 @@ open Millipede.Core
 /-! ## Writing the answer over the buffers -/
 
 /-- The span of a buffer that a call writes, given the call's argument words. -/
-def _root_.Millipede.Buffer.span (buf : Buffer) (words : List Nat) : Span :=
+public def _root_.Millipede.Buffer.span (buf : Buffer) (words : List Nat) : Span :=
   ⟨buf.addr words, buf.len, true⟩
 
 /-- Memory `mem'` holds, over each buffer in order, the answer's bytes taken in turn laid over the
 bytes `mem` held there. -/
-def Laid (mem' mem : Memory) (words : List Nat) : List Buffer → List UInt8 → Prop
+@[expose] public def Laid (mem' mem : Memory) (words : List Nat) : List Buffer → List UInt8 → Prop
   | [], _ => True
   | buf :: bufs, out =>
     mem'.readBytes (buf.addr words) buf.len =
@@ -35,14 +33,14 @@ def Laid (mem' mem : Memory) (words : List Nat) : List Buffer → List UInt8 →
       Laid mem' mem words bufs (out.drop buf.len)
 
 /-- The start of a list of laid buffers is laid. -/
-theorem Laid.append_left {mem' mem : Memory} {words : List Nat} :
+private theorem Laid.append_left {mem' mem : Memory} {words : List Nat} :
     ∀ {bufs bufs' : List Buffer} {out : List UInt8},
       Laid mem' mem words (bufs ++ bufs') out → Laid mem' mem words bufs out
   | [], _, _, _ => trivial
   | _ :: _, _, _, h => ⟨h.1, Laid.append_left h.2⟩
 
 /-- The end of a list of laid buffers is laid over the rest of the answer. -/
-theorem Laid.append_right {mem' mem : Memory} {words : List Nat} :
+private theorem Laid.append_right {mem' mem : Memory} {words : List Nat} :
     ∀ {bufs bufs' : List Buffer} {out : List UInt8},
       Laid mem' mem words (bufs ++ bufs') out →
         Laid mem' mem words bufs' (out.drop (bufs.map (·.len)).sum)
@@ -52,7 +50,7 @@ theorem Laid.append_right {mem' mem : Memory} {words : List Nat} :
     simpa [List.drop_drop, Nat.add_comm] using this
 
 /-- Buffers laid over memory that agrees with another on them are laid over the other. -/
-theorem Laid.congr {mem' mem mem₁ : Memory} {words : List Nat} :
+public theorem Laid.congr {mem' mem mem₁ : Memory} {words : List Nat} :
     ∀ {bufs : List Buffer} {out : List UInt8},
       (∀ buf ∈ bufs,
           mem₁.readBytes (buf.addr words) buf.len = mem.readBytes (buf.addr words) buf.len) →
@@ -63,7 +61,7 @@ theorem Laid.congr {mem' mem mem₁ : Memory} {words : List Nat} :
       Laid.congr (fun b m => same b (List.mem_cons_of_mem _ m)) h.2⟩
 
 /-- The exclusive spans of a list that `exclusiveApart` accepts are pairwise disjoint. -/
-theorem _root_.Millipede.Lower.exclusiveApart_pairwise {spans : List Span}
+public theorem _root_.Millipede.Lower.exclusiveApart_pairwise {spans : List Span}
     (apart : exclusiveApart spans = true) :
     (spans.filter (·.exclusive)).Pairwise fun s t => s.disjoint t = true := by
   rw [List.pairwise_filter, List.pairwise_iff_getElem]
@@ -78,7 +76,7 @@ theorem _root_.Millipede.Lower.exclusiveApart_pairwise {spans : List Span}
   · exact disjoint
 
 /-- Writing at most `n` bytes at `at_` leaves the bytes of a span disjoint from `at_`'s `n` bytes. -/
-theorem readBytes_writeBytes_disjoint (mem : Memory) (addr count at_ n : Nat) (data : List UInt8)
+private theorem readBytes_writeBytes_disjoint (mem : Memory) (addr count at_ n : Nat) (data : List UInt8)
     (le : data.length ≤ n) (apart : (Span.disjoint ⟨addr, count, true⟩ ⟨at_, n, true⟩) = true) :
     (mem.writeBytes at_ data).readBytes addr count = mem.readBytes addr count := by
   simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at apart
@@ -89,7 +87,7 @@ theorem readBytes_writeBytes_disjoint (mem : Memory) (addr count at_ n : Nat) (d
   · exact readBytes_writeBytes_apart mem data (Or.inr (by omega))
 
 /-- Writing the answer over buffers that are apart from a span leaves its bytes as they were. -/
-theorem readBytes_writeBuffers_apart (words : List Nat) (addr count : Nat) :
+private theorem readBytes_writeBuffers_apart (words : List Nat) (addr count : Nat) :
     ∀ (bufs : List Buffer) (out : List UInt8) (mem : Memory),
       (∀ buf ∈ bufs, (Span.disjoint ⟨addr, count, true⟩ (buf.span words)) = true) →
         (mem.writeBuffers words bufs out).readBytes addr count = mem.readBytes addr count
@@ -105,7 +103,7 @@ theorem readBytes_writeBuffers_apart (words : List Nat) (addr count : Nat) :
         (apart buf (List.mem_cons_self ..))
 
 /-- Writing the answer over buffers changes no byte outside them. -/
-theorem writeBuffers_bytes (words : List Nat) (a : Nat) :
+private theorem writeBuffers_bytes (words : List Nat) (a : Nat) :
     ∀ (bufs : List Buffer) (out : List UInt8) (mem : Memory),
       (∀ buf ∈ bufs, (buf.span words).contains a = false) →
         (mem.writeBuffers words bufs out).bytes a = mem.bytes a
@@ -115,7 +113,7 @@ theorem writeBuffers_bytes (words : List Nat) (a : Nat) :
       simp [Buffer.span, Span.contains, h1, h2] at this
 
 /-- Writing the answer over buffers that are apart lays it over each in turn. -/
-theorem laid_writeBuffers (words : List Nat) :
+private theorem laid_writeBuffers (words : List Nat) :
     ∀ (bufs : List Buffer) (out : List UInt8) (mem : Memory),
       bufs.Pairwise (fun b c => (b.span words).disjoint (c.span words) = true) →
         Laid (mem.writeBuffers words bufs out) mem words bufs out
@@ -142,12 +140,12 @@ section Buffers
 
 variable (words : List Nat) (index : Nat) (classes : List ParamClass) (tys : List Ty)
 
-theorem paramBuffers_none :
+private theorem paramBuffers_none :
     paramBuffers .w64 words index (.none :: classes) (.unit :: tys) =
       paramBuffers .w64 words index classes tys :=
   rfl
 
-theorem paramBuffers_word (size : Nat) (ty : Ty) (noRef : ∀ ex t, ty ≠ .ref ex t)
+private theorem paramBuffers_word (size : Nat) (ty : Ty) (noRef : ∀ ex t, ty ≠ .ref ex t)
     (noSlice : ∀ ex t, ty ≠ .slice ex t) :
     paramBuffers .w64 words index (.word size :: classes) (ty :: tys) =
       paramBuffers .w64 words (index + 1) classes tys := by
@@ -156,7 +154,7 @@ theorem paramBuffers_word (size : Nat) (ty : Ty) (noRef : ∀ ex t, ty ≠ .ref 
   | slice => exact absurd rfl (noSlice _ _)
   | _ => rfl
 
-theorem paramBuffers_ref (ex : Bool) (target : Ty) :
+private theorem paramBuffers_ref (ex : Bool) (target : Ty) :
     paramBuffers .w64 words index (.ref :: classes) (.ref ex target :: tys) =
       let later := paramBuffers .w64 words (index + 1) classes tys
       { later with
@@ -164,7 +162,7 @@ theorem paramBuffers_ref (ex : Bool) (target : Ty) :
         outputs := if ex then ⟨index, target.size .w64⟩ :: later.outputs else later.outputs } :=
   rfl
 
-theorem paramBuffers_slice (ex : Bool) (elem : Ty) :
+private theorem paramBuffers_slice (ex : Bool) (elem : Ty) :
     paramBuffers .w64 words index (.slice :: classes) (.slice ex elem :: tys) =
       let later := paramBuffers .w64 words (index + 2) classes tys
       { later with
@@ -189,7 +187,7 @@ private theorem paramBuffers_shape_step {ins outs : List Buffer} {index len wc :
 
 /-- The buffers of parameters from `index` on: no other buffer is the call's output, the buffers it
 writes are among those it reads, and the address words are at `index` or after. -/
-theorem paramBuffers_shape :
+private theorem paramBuffers_shape :
     ∀ (index : Nat) (classes : List ParamClass) (tys : List Ty),
       (paramBuffers .w64 words index classes tys).output = none ∧
         (∀ b ∈ (paramBuffers .w64 words index classes tys).outputs,
@@ -205,7 +203,7 @@ theorem paramBuffers_shape :
 
 /-- The address words of the buffers of parameters from `index` on are those of the buffers they
 read, and they are at `index` or after. -/
-theorem paramBuffers_addrArgs (x : Nat) :
+private theorem paramBuffers_addrArgs (x : Nat) :
     x ∈ (paramBuffers .w64 words index classes tys).addrArgs ↔
       ∃ b ∈ (paramBuffers .w64 words index classes tys).inputs, b.addrArg = x := by
   obtain ⟨out, sub, -⟩ := paramBuffers_shape words index classes tys
@@ -218,15 +216,15 @@ end Buffers
 /-! ## The classes of parameters -/
 
 @[simp]
-theorem w64_bits : Width.w64.bits = 64 :=
+public theorem w64_bits : Width.w64.bits = 64 :=
   rfl
 
 @[simp]
-theorem w64_bytes : Width.w64.bytes = 8 :=
+public theorem w64_bytes : Width.w64.bytes = 8 :=
   rfl
 
 /-- A parameter of class `none` is a `Unit`. -/
-theorem ofTy_none {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok .none) : ty = .unit := by
+private theorem ofTy_none {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok .none) : ty = .unit := by
   rcases ofTy_class rfl h with ⟨-, rfl⟩ | ⟨_, c, _⟩ | ⟨_, _, c, _⟩ | ⟨_, _, c, _⟩ <;>
     first
     | cases c
@@ -234,7 +232,7 @@ theorem ofTy_none {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok .none
 
 /-- A parameter of class `word size` is a scalar or an aggregate of `size` bytes, at most eight,
 neither a unit, a reference nor a slice. -/
-theorem ofTy_word {k size : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok (.word size)) :
+public theorem ofTy_word {k size : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok (.word size)) :
     ty ≠ .unit ∧
       (∀ ex t, ty ≠ .ref ex t) ∧ (∀ ex e, ty ≠ .slice ex e) ∧ ty.size .w64 = size ∧ size ≤ 8 := by
   rcases ofTy_class rfl h with ⟨c, _⟩ | ⟨_, hcls, -, sz, sm, byRef⟩ | ⟨_, _, c, _⟩ | ⟨_, _, c, _⟩
@@ -254,7 +252,7 @@ theorem ofTy_word {k size : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok 
   all_goals cases c
 
 /-- A parameter of class `ref` is a reference. -/
-theorem ofTy_ref {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok .ref) :
+private theorem ofTy_ref {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok .ref) :
     ∃ ex t, ty = .ref ex t := by
   rcases ofTy_class rfl h with ⟨c, _⟩ | ⟨_, c, _⟩ | ⟨_, _, -, rfl, -⟩ | ⟨_, _, c, _⟩ <;>
     first
@@ -262,7 +260,7 @@ theorem ofTy_ref {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok .ref) 
     | exact ⟨_, _, rfl⟩
 
 /-- A parameter of class `slice` is a slice. -/
-theorem ofTy_slice {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok .slice) :
+private theorem ofTy_slice {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok .slice) :
     ∃ ex e, ty = .slice ex e := by
   rcases ofTy_class rfl h with ⟨c, _⟩ | ⟨_, c, _⟩ | ⟨_, _, c, _⟩ | ⟨_, _, -, rfl, -⟩ <;>
     first
@@ -270,26 +268,26 @@ theorem ofTy_slice {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok .sli
     | exact ⟨_, _, rfl⟩
 
 /-- No parameter has class `wide` on a 64-bit target. -/
-theorem ofTy_wide {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok .wide) : False := by
+private theorem ofTy_wide {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok .wide) : False := by
   rcases ofTy_class rfl h with ⟨c, _⟩ | ⟨_, c, _⟩ | ⟨_, _, c, _⟩ | ⟨_, _, c, _⟩ <;> cases c
 
 /-! ## What the parameters of a call of C show -/
 
-theorem paramBytes_ref (classes : List ParamClass) :
+private theorem paramBytes_ref (classes : List ParamClass) :
     Convention.paramBytes .w64 (.ref :: classes) = 8 :: Convention.paramBytes .w64 classes :=
   rfl
 
-theorem paramBytes_slice (classes : List ParamClass) :
+private theorem paramBytes_slice (classes : List ParamClass) :
     Convention.paramBytes .w64 (.slice :: classes) = 8 :: 8 :: Convention.paramBytes .w64 classes :=
   rfl
 
 /-- A `Unit` crosses an extern call in no word. -/
-theorem externParam_unit {v : Val} {here : ExternParam} (h : externParam .w64 .unit v = some here) :
+private theorem externParam_unit {v : Val} {here : ExternParam} (h : externParam .w64 .unit v = some here) :
     here = ⟨[], none, [], false⟩ := by
   simp only [externParam] at h; split at h <;> simp_all
 
 /-- A scalar or an aggregate of one word crosses an extern call in the number of its bytes. -/
-theorem externParam_word {ty : Ty} {v : Val} {here : ExternParam} {size : Nat}
+private theorem externParam_word {ty : Ty} {v : Val} {here : ExternParam} {size : Nat}
     (notUnit : ty ≠ .unit) (notRef : ∀ ex t, ty ≠ .ref ex t) (notSlice : ∀ ex e, ty ≠ .slice ex e)
     (sized : ty.size .w64 = size) (small : size ≤ 8) (h : externParam .w64 ty v = some here) :
     ∃ bytes,
@@ -310,14 +308,14 @@ theorem externParam_word {ty : Ty} {v : Val} {here : ExternParam} {size : Nat}
     · cases h
 
 /-- A reference crosses an extern call as the memory of its target. -/
-theorem externParam_ref {ex : Bool} {t : Ty} {v : Val} {here : ExternParam}
+private theorem externParam_ref {ex : Bool} {t : Ty} {v : Val} {here : ExternParam}
     (h : externParam .w64 (.ref ex t) v = some here) :
     ∃ bytes, t.encode .w64 v = some bytes ∧ here = ⟨[], some t, bytes, ex⟩ :=
   let ⟨bytes, enc, eq⟩ := Option.map_eq_some_iff.1 h;
   ⟨bytes, enc, eq.symm⟩
 
 /-- A slice crosses an extern call as its length and the memory of its elements. -/
-theorem externParam_slice {ex : Bool} {e : Ty} {v : Val} {here : ExternParam}
+private theorem externParam_slice {ex : Bool} {e : Ty} {v : Val} {here : ExternParam}
     (h : externParam .w64 (.slice ex e) v = some here) :
     ∃ elems bytes,
       v = .agg elems ∧
@@ -332,7 +330,7 @@ the event's words with the addresses of the buffers dropped, the bytes the buffe
 buffer is accessible, the spans of the buffers the call writes, and the final values of the
 exclusive parameters once the answer's bytes are laid over their buffers in order. Proof-only
 evidence. -/
-structure CAgree (mem : Memory) (words : List Nat) (index : Nat) (tys : List Ty)
+private structure CAgree (mem : Memory) (words : List Nat) (index : Nat) (tys : List Ty)
     (classes : List ParamClass) (vals : List Val) (ps : List ExternParam) : Prop where
   /-- the event's words -/
   events :
@@ -367,7 +365,7 @@ structure CAgree (mem : Memory) (words : List Nat) (index : Nat) (tys : List Ty)
             out.drop ((paramBuffers .w64 words index classes tys).outputs.map (·.len)).sum
 
 /-- Spans after those of the parameters change nothing about the final values. -/
-theorem finalsRepresent_append (mem : Memory) :
+private theorem finalsRepresent_append (mem : Memory) :
     ∀ (tys : List Ty) (spans extra : List Span) (finals : List Val),
       finalsRepresent .w64 mem tys spans finals = true →
         finalsRepresent .w64 mem tys (spans ++ extra) finals = true
@@ -397,7 +395,7 @@ theorem finalsRepresent_append (mem : Memory) :
                     exact ⟨h.1, finalsRepresent_append mem tys spans extra finals h.2⟩))
 
 /-- A parameter that is neither a reference nor a slice adds no span or final value. -/
-theorem finalsRepresent_skip {ty : Ty} (notRef : ∀ ex t, ty ≠ .ref ex t)
+private theorem finalsRepresent_skip {ty : Ty} (notRef : ∀ ex t, ty ≠ .ref ex t)
     (notSlice : ∀ ex e, ty ≠ .slice ex e) (mem : Memory) (tys : List Ty) (spans : List Span)
     (finals : List Val) :
     finalsRepresent .w64 mem (ty :: tys) spans finals =
@@ -409,7 +407,7 @@ theorem finalsRepresent_skip {ty : Ty} (notRef : ∀ ex t, ty ≠ .ref ex t)
 
 /-- A parameter that is neither a reference nor a slice, passed in one word, passes no span, and the
 word represents it when its low bytes are the value's encoding. -/
-theorem paramView_word {ty : Ty} (notRef : ∀ ex t, ty ≠ .ref ex t)
+private theorem paramView_word {ty : Ty} (notRef : ∀ ex t, ty ≠ .ref ex t)
     (notSlice : ∀ ex e, ty ≠ .slice ex e) (mem : Memory) (size : Nat) (v : Val) (w : Nat)
     {bytes : List UInt8} (enc : ty.encode .w64 v = some bytes) :
     paramView .w64 mem (.word size) ty v [w] =
@@ -546,7 +544,7 @@ private theorem cAgree_finals_ex {mem mem' : Memory} {words : List Nat} {index s
       rw [hrep, Bool.and_eq_true]; exact ⟨hp lb0 lenE, ih'.1⟩, by
       simp [lenB, ih'.2, List.drop_drop]⟩
 
-theorem cAgree (mem : Memory) (words : List Nat) (bounded : ∀ w ∈ words, w < 2 ^ 64) :
+private theorem cAgree (mem : Memory) (words : List Nat) (bounded : ∀ w ∈ words, w < 2 ^ 64) :
     ∀ (tys : List Ty) (k index : Nat) (classes : List ParamClass) (vals : List Val)
       (ps : List ExternParam),
       paramClasses .w64 k tys = .ok classes →
@@ -768,7 +766,7 @@ theorem cAgree (mem : Memory) (words : List Nat) (bounded : ∀ w ∈ words, w <
 /-! ## The result -/
 
 /-- A result of class `none` takes no bytes. -/
-theorem resultClass_none {ty : Ty} (h : ResultClass.ofTy .w64 ty = .ok .none) :
+private theorem resultClass_none {ty : Ty} (h : ResultClass.ofTy .w64 ty = .ok .none) :
     ty.size .w64 = 0 := by
   rcases (ofTy_ok h).2 with ⟨-, sz⟩ | ⟨c, _⟩ | ⟨c, _⟩ | ⟨c, _⟩ <;>
     first
@@ -776,7 +774,7 @@ theorem resultClass_none {ty : Ty} (h : ResultClass.ofTy .w64 ty = .ok .none) :
     | exact sz
 
 /-- A result of class `words count bytes` has that many bytes, which fit in `count` words. -/
-theorem resultClass_words {ty : Ty} {count bytes : Nat}
+private theorem resultClass_words {ty : Ty} {count bytes : Nat}
     (h : ResultClass.ofTy .w64 ty = .ok (.words count bytes)) :
     ty.size .w64 = bytes ∧
       0 < bytes ∧ (count = 1 ∧ bytes ≤ 8 ∨ count = 2 ∧ 8 < bytes ∧ bytes ≤ 16) := by
@@ -787,7 +785,7 @@ theorem resultClass_words {ty : Ty} {count bytes : Nat}
   · cases c
 
 /-- A result of class `hidden bytes` has more than two words of bytes. -/
-theorem resultClass_hidden {ty : Ty} {bytes : Nat}
+private theorem resultClass_hidden {ty : Ty} {bytes : Nat}
     (h : ResultClass.ofTy .w64 ty = .ok (.hidden bytes)) : ty.size .w64 = bytes ∧ 16 < bytes := by
   rcases (ofTy_ok h).2 with ⟨c, _⟩ | ⟨c, _⟩ | ⟨c, _⟩ | ⟨c, gt⟩ <;> cases c
   exact
@@ -804,14 +802,14 @@ private theorem mod_mod_lt_64 (x : Nat) {k : Nat} (hk : k ≤ 8) :
   rw [h1, Nat.mod_eq_of_lt h2]
 
 /-- The result words of a value of at most eight bytes. -/
-theorem resultWords_one (n size : Nat) (h : size ≤ 8) :
+private theorem resultWords_one (n size : Nat) (h : size ≤ 8) :
     resultWords (Memory.natBytes n size) 1 = [n % 256 ^ size] := by
   simp only [resultWords, List.range_one, List.map_cons, List.map_nil, Nat.mul_zero, Layout.window,
     List.drop_zero]
   rw [List.take_of_length_le (by simpa using h), Layout.bytesToNat_natBytes]
 
 /-- The result words of a value of more than eight and at most sixteen bytes. -/
-theorem resultWords_two (n s : Nat) (h : s ≤ 8) :
+private theorem resultWords_two (n s : Nat) (h : s ≤ 8) :
     resultWords (Memory.natBytes n (8 + s)) 2 = [n % 256 ^ 8, n / 256 ^ 8 % 256 ^ s] := by
   have l8 : (Memory.natBytes n 8).length = 8 := Memory.natBytes_length _ _
   have lS : (Memory.natBytes (n / 256 ^ 8) s).length ≤ 8 := by simpa using h
@@ -830,7 +828,7 @@ theorem resultWords_two (n s : Nat) (h : s ≤ 8) :
 
 /-- A result of one or two words, which a C function returns in the result registers with
 whatever it leaves above the result's bytes, is read from them as the result's encoding. -/
-theorem result_words {sig : Sig} {v : Val} {n count bytes : Nat} {words : List Nat} {mem : Memory}
+private theorem result_words {sig : Sig} {v : Val} {n count bytes : Nat} {words : List Nat} {mem : Memory}
     (cls : ResultClass.ofTy .w64 sig.result = .ok (.words count bytes))
     (enc : sig.result.encode .w64 v = some (Memory.natBytes n bytes)) :
     resultRepresents .w64 (.words count bytes) sig.result v words
@@ -878,7 +876,7 @@ theorem result_words {sig : Sig} {v : Val} {n count bytes : Nat} {words : List N
 
 /-- The result of an extern call whose result has at most two words is the encoding of the low
 bytes of the answer's word. -/
-theorem externResult_encode {ty : Ty} {answer : ExternAnswer} {rest : List UInt8} {result : Val}
+private theorem externResult_encode {ty : Ty} {answer : ExternAnswer} {rest : List UInt8} {result : Val}
     (small : ty.size .w64 ≤ 16) (h : externResult .w64 ty answer rest = some result) :
     ty.encode .w64 result = some (Memory.natBytes answer.result (ty.size .w64)) := by
   simp only [externResult, small, show 2 * Width.w64.bytes = 16 from rfl, ↓reduceIte] at h
@@ -886,7 +884,7 @@ theorem externResult_encode {ty : Ty} {answer : ExternAnswer} {rest : List UInt8
 
 /-- The answer's bytes written over buffers that are the exclusive spans of an accepted list are
 laid over each buffer in order, and no byte outside the exclusive spans changes. -/
-theorem writes_facts (words : List Nat) (mem : Memory) (writes : List Buffer) (spans : List Span)
+private theorem writes_facts (words : List Nat) (mem : Memory) (writes : List Buffer) (spans : List Span)
     (out : List UInt8) (hW : writes.map (·.span words) = spans.filter (·.exclusive))
     (apart : exclusiveApart spans = true) :
     Laid (mem.writeBuffers words writes out) mem words writes out ∧
@@ -939,7 +937,7 @@ private theorem cCallMeaning_eq (oracle : Oracle) {addr : Nat} {sym : String} {s
 /-- **A machine's call of the C entry that `CEntry.ofSig` makes from a signature realises Core's
 extern call of the function.** Both answer from the oracle, and the machine's outcome, with its
 result words cut to the bytes of the result, represents Core's. -/
-theorem cCallMeaning_realises (oracle : Oracle) {addr : Nat} {sym : String} {sig : Sig}
+public theorem cCallMeaning_realises (oracle : Oracle) {addr : Nat} {sym : String} {sig : Sig}
     {entry : CEntry} (made : CEntry.ofSig addr sym sig = .ok entry) (core : Env)
     (free : Nat → Bool) :
     RealisesC .w64 free sig

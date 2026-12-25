@@ -15,8 +15,6 @@ a reference variable's, which no code writes. A place the checker lets the code 
 cell that may be written.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -24,7 +22,7 @@ open Millipede.Core
 /-! ## Whole cells -/
 
 /-- A whole cell holds the value at its path. -/
-theorem Inv.rootHolds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+private theorem Inv.rootHolds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
     {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {root : Nat} {c : Cell}
     (h : cellAt (cellsOf run scope) root = some c) {v : Val} (get : st.get ⟨root, []⟩ = some v) :
     Holds width (homeIn run scope) fst c v := by
@@ -37,14 +35,14 @@ theorem Inv.rootHolds {width : Width} {run : Run width} {scope : Scope} {alloc :
 /-! ## Where a resolved place is -/
 
 /-- The slots a location uses. -/
-def locSlots : Loc → List Nat
+@[expose] public def locSlots : Loc → List Nat
   | .none => []
   | .slot n => [n]
   | .pair n => [n, n + 1]
   | .mem a _ => [a]
 
 /-- The place of a cell that a location names, for a location that is a whole cell. -/
-def cellPlaceOf : Loc → Option Place
+@[expose] public def cellPlaceOf : Loc → Option Place
   | .none => some .none
   | .slot n => some (.slot n)
   | .pair n => some (.pair n)
@@ -54,7 +52,7 @@ def cellPlaceOf : Loc → Option Place
 location: a whole cell kept in slots or nowhere, or bytes in memory at the path's home, whose
 address is the slot's word plus the offset, without wrapping when the place has bytes. The slot
 of an address is a temporary or a reference's. This is proof-only evidence. -/
-def LocAt {width : Width} (run : Run width) (scope : Scope) (fst : Flat.State width.bits) (ty : Ty)
+@[expose] public def LocAt {width : Width} (run : Run width) (scope : Scope) (fst : Flat.State width.bits) (ty : Ty)
     (path : Path) : Loc → Prop
   | .mem a o =>
     ∃ home,
@@ -69,13 +67,13 @@ def LocAt {width : Width} (run : Run width) (scope : Scope) (fst : Flat.State wi
         cellAt (cellsOf run scope) path.root = some c ∧ cellPlaceOf loc = some c.place ∧ c.ty = ty
 
 /-- The cell at a path's root may be written. -/
-def RootWritable {width : Width} (run : Run width) (scope : Scope) (path : Path) : Prop :=
+@[expose] public def RootWritable {width : Width} (run : Run width) (scope : Scope) (path : Path) : Prop :=
   ∃ c, cellAt (cellsOf run scope) path.root = some c ∧ c.writable = true
 
 /-- What the code that resolves a place leaves, from `fst` to `fst'`: it changes only
 temporaries, and the place lives where the location says, in slots allocated before `mid`.
 Proof-only evidence. -/
-structure PlaceFound {width : Width} (run : Run width) (scope : Scope) (alloc mid : Alloc)
+public structure PlaceFound {width : Width} (run : Run width) (scope : Scope) (alloc mid : Alloc)
     (r : Resolved) (fst fst' : Flat.State width.bits) (path : Path) : Prop where
   /-- the code runs -/
   reach : Reaches run.flat r.code fst fst'
@@ -89,7 +87,7 @@ structure PlaceFound {width : Width} (run : Run width) (scope : Scope) (alloc mi
 /-! ## Facts the cases share -/
 
 /-- A slot at or above the first free slot is no cell's and not the hidden pointer's. -/
-theorem Allocated.temp {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+public theorem Allocated.temp {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     (h : Allocated run scope alloc) {t : Nat} (ge : alloc.nextSlot ≤ t) :
     (∀ c ∈ cellsOf run scope, t ∉ c.slots) ∧ t ∉ hiddenSlots scope :=
   ⟨fun c hc ht => by
@@ -97,7 +95,7 @@ theorem Allocated.temp {width : Width} {run : Run width} {scope : Scope} {alloc 
     have := h.hidden t ht; omega⟩
 
 /-- The place a reference's word names lives in memory at that word, read from a slot. -/
-theorem Inv.derefAt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+private theorem Inv.derefAt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
     {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {home : PathHome} {path : Path}
     (h : homeIn run scope path = some home) {k : Nat}
     (slot : fst.frame.slots k = BitVec.ofNat width.bits home.addr)
@@ -109,7 +107,7 @@ theorem Inv.derefAt {width : Width} {run : Run width} {scope : Scope} {alloc : A
     rw [slot]; simp, refSlot⟩
 
 /-- A path's home is readable. -/
-theorem Inv.homeReadable {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+public theorem Inv.homeReadable {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path}
     {home : PathHome} (h : homeIn run scope path = some home) :
     fst.mem.readable home.addr (home.ty.size width) = true := by
@@ -121,7 +119,7 @@ theorem Inv.homeReadable {width : Width} {run : Run width} {scope : Scope} {allo
         simp only; omega)
 
 /-- A slot of a cell that holds a reference is no other cell's, so no code writes it. -/
-theorem Inv.refSlot {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+private theorem Inv.refSlot {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
     {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {root n : Nat} {c : Cell}
     (h : cellAt (cellsOf run scope) root = some c) (inC : n ∈ c.slots) (isRef : c.isRef = true) :
     ∀ d ∈ cellsOf run scope, n ∈ d.slots → d.isRef = true := by
@@ -132,7 +130,7 @@ theorem Inv.refSlot {width : Width} {run : Run width} {scope : Scope} {alloc : A
 
 /-- `indexAddr` puts into a fresh slot the base plus the index times the element size, and
 changes only temporaries. -/
-theorem indexAddr_reaches {w : Nat} {ctx : Flat.Ctx w} {base index : Flat.Operand} {es : Nat}
+private theorem indexAddr_reaches {w : Nat} {ctx : Flat.Ctx w} {base index : Flat.Operand} {es : Nat}
     {alloc after : Alloc} {code : Flat.Stmt} {t : Nat} (fst : Flat.State w)
     (lowered : indexAddr base index es alloc = .ok ((code, t), after))
     (reads : ∀ k, (base = .slot k ∨ index = .slot k) → k < alloc.nextSlot) :
@@ -194,7 +192,7 @@ variable {width : Width} {run : Run width} {scope : Scope} {ctx : Check.Ctx} {al
   {st : State} {fst : Flat.State width.bits}
 
 /-- How a place was lowered, typed and resolved. This is proof-only evidence. -/
-structure Resolves (scope : Scope) (ctx : Check.Ctx) (st : State) (alloc : Alloc) (p : Core.Place)
+public structure Resolves (scope : Scope) (ctx : Check.Ctx) (st : State) (alloc : Alloc) (p : Core.Place)
     (r : Resolved) (mid : Alloc) (t : Ty) (path : Path) : Prop where
   /-- `resolvePlace` gave `r` -/
   lowered : resolvePlace scope p alloc = .ok (r, mid)
@@ -205,7 +203,7 @@ structure Resolves (scope : Scope) (ctx : Check.Ctx) (st : State) (alloc : Alloc
 
 /-- What `resolvePlace_found` gives: the type, where the code leaves the place, and that a place
 the checker lets the code write is in a cell that may be written. This is proof-only evidence. -/
-structure Found (run : Run width) (scope : Scope) (ctx : Check.Ctx) (alloc mid : Alloc)
+public structure Found (run : Run width) (scope : Scope) (ctx : Check.Ctx) (alloc mid : Alloc)
     (fst : Flat.State width.bits) (p : Core.Place) (r : Resolved) (t : Ty) (path : Path) :
     Prop where
   /-- the resolved type is the checker's -/
@@ -216,7 +214,7 @@ structure Found (run : Run width) (scope : Scope) (ctx : Check.Ctx) (alloc mid :
   writable : Check.placeWritable ctx p = .ok true → RootWritable run scope path
 
 /-- The type `resolvePlace` gives a place is the checker's. -/
-theorem resolvePlace_ty {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope ctx) :
+public theorem resolvePlace_ty {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope ctx) :
     ∀ (p : Core.Place) {a a' : Alloc} {r : Resolved} {t : Ty},
       resolvePlace scope p a = .ok (r, a') → Check.placeTy ctx p = .ok t → r.ty = t
   | .var idx, a, a', r, t, low, typed => by
@@ -273,7 +271,7 @@ theorem resolvePlace_ty {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope
 
 /-- A variable resolves to its cell: in slots or nowhere, in place, or in memory at the address
 of its bytes, which `frameAddr` puts in a fresh slot. -/
-theorem found_var (inv : Inv run scope alloc st fst) (agrees : Agrees scope ctx) {idx : Nat}
+private theorem found_var (inv : Inv run scope alloc st fst) (agrees : Agrees scope ctx) {idx : Nat}
     {r : Resolved} {mid : Alloc} {t : Ty} {path : Path}
     (h : Resolves scope ctx st alloc (.var idx) r mid t path) :
     Found run scope ctx alloc mid fst (.var idx) r t path := by
@@ -339,13 +337,13 @@ theorem found_var (inv : Inv run scope alloc st fst) (agrees : Agrees scope ctx)
       · unfold varCell; split <;> (try split) <;> dsimp only <;> rw [← hw] <;> exact Except.ok.inj w
 
 /-- The induction hypothesis of `resolvePlace_found` for a place's base. -/
-abbrev BaseFound (run : Run width) (scope : Scope) (ctx : Check.Ctx) (st : State) (alloc : Alloc)
+public abbrev BaseFound (run : Run width) (scope : Scope) (ctx : Check.Ctx) (st : State) (alloc : Alloc)
     (fst : Flat.State width.bits) (base : Core.Place) : Prop :=
   ∀ {r : Resolved} {mid : Alloc} {t : Ty} {path : Path},
     Resolves scope ctx st alloc base r mid t path → Found run scope ctx alloc mid fst base r t path
 
 /-- A field resolves to its offset past its structure's address. -/
-theorem found_field (inv : Inv run scope alloc st fst) {base : Core.Place} {k : Nat} {r : Resolved}
+private theorem found_field (inv : Inv run scope alloc st fst) {base : Core.Place} {k : Nat} {r : Resolved}
     {mid : Alloc} {t : Ty} {path : Path}
     (h : Resolves scope ctx st alloc (.field base k) r mid t path)
     (ih : BaseFound run scope ctx st alloc fst base) :
@@ -375,7 +373,7 @@ theorem found_field (inv : Inv run scope alloc st fst) {base : Core.Place} {k : 
 
 /-- The target of a reference's word is a home of the reference's target type, in a cell that
 may be written when the reference is exclusive. -/
-theorem refTarget {width : Width} {run : Run width} {scope : Scope} {ex : Bool} {target : Ty}
+private theorem refTarget {width : Width} {run : Run width} {scope : Scope} {ex : Bool} {target : Ty}
     {p : Path} {w : Nat} (h : refAddr (homeIn run scope) ex target p = some w) :
     ∃ home,
       homeIn run scope p = some home ∧
@@ -392,7 +390,7 @@ theorem refTarget {width : Width} {run : Run width} {scope : Scope} {ex : Bool} 
 
 /-- A dereference resolves to the address its reference holds: the reference's slot, or a
 fresh slot loaded from the reference's bytes. -/
-theorem found_deref (inv : Inv run scope alloc st fst) {base : Core.Place} {r : Resolved}
+private theorem found_deref (inv : Inv run scope alloc st fst) {base : Core.Place} {r : Resolved}
     {mid : Alloc} {t : Ty} {path : Path}
     (h : Resolves scope ctx st alloc (.deref base) r mid t path)
     (ih : BaseFound run scope ctx st alloc fst base) :
@@ -481,7 +479,7 @@ theorem found_deref (inv : Inv run scope alloc st fst) {base : Core.Place} {r : 
 
 /-- An index resolves to the element's address, computed from the address of the array, or the
 address of a slice's first element, by `indexAddr`. -/
-theorem found_index (inv : Inv run scope alloc st fst) {base : Core.Place} {i : Atom} {r : Resolved}
+private theorem found_index (inv : Inv run scope alloc st fst) {base : Core.Place} {i : Atom} {r : Resolved}
     {mid : Alloc} {t : Ty} {path : Path}
     (h : Resolves scope ctx st alloc (.index base i) r mid t path)
     (ih : BaseFound run scope ctx st alloc fst base) :
@@ -639,7 +637,7 @@ theorem found_index (inv : Inv run scope alloc st fst) {base : Core.Place} {i : 
 
 /-- The code of a resolved place leaves the place where its location says, from related states
 and a checker's context that describes the scope, by induction over the place. -/
-theorem resolvePlace_found (inv : Inv run scope alloc st fst) (agrees : Agrees scope ctx) :
+public theorem resolvePlace_found (inv : Inv run scope alloc st fst) (agrees : Agrees scope ctx) :
     ∀ p : Core.Place, BaseFound run scope ctx st alloc fst p
   | .var _, _, _, _, _, h => found_var inv agrees h
   | .field base _, _, _, _, _, h => found_field inv h (resolvePlace_found inv agrees base)
@@ -650,7 +648,7 @@ end found
 
 /-- A term on a place resolves the place after its tick as `resolvePlace_found` says, when Core
 resolves it before the tick. -/
-theorem Before.placeFound {width : Width} {run : Run width} {low : Lowered} {chk : Checked}
+public theorem Before.placeFound {width : Width} {run : Run width} {low : Lowered} {chk : Checked}
     {e : Exp} {st : State} {fst : Flat.State width.bits} (before : Before run low chk e st fst)
     {p : Core.Place} {r : Resolved} {mid : Alloc} {t : Ty} {path : Path}
     (lowered : resolvePlace low.scope p low.before = .ok (r, mid))
@@ -662,7 +660,7 @@ theorem Before.placeFound {width : Width} {run : Run width} {low : Lowered} {chk
       exact (Core.Place.resolve_addSteps _ st 1 p).trans resolved⟩
 
 /-- A cell of an array type holds the array's elements, as many as its type says. -/
-theorem Holds.arr {width : Width} {homeOf : Path → Option PathHome} {fst : Flat.State width.bits}
+public theorem Holds.arr {width : Width} {homeOf : Path → Option PathHome} {fst : Flat.State width.bits}
     {elem : Ty} {n : Nat} {place : Place} {writable : Bool} {v : Val}
     (holds : Holds width homeOf fst ⟨.arr elem n, place, writable⟩ v) :
     ∃ elems, v = .agg elems ∧ elems.length = n := by
@@ -680,7 +678,7 @@ theorem Holds.arr {width : Width} {homeOf : Path → Option PathHome} {fst : Fla
       | cases enc
 
 /-- A cell of a slice type holds a slice in its pair of slots. -/
-theorem Holds.slice {width : Width} {homeOf : Path → Option PathHome} {fst : Flat.State width.bits}
+public theorem Holds.slice {width : Width} {homeOf : Path → Option PathHome} {fst : Flat.State width.bits}
     {ex : Bool} {elem : Ty} {place : Place} {writable : Bool} {v : Val}
     (holds : Holds width homeOf fst ⟨.slice ex elem, place, writable⟩ v) :
     ∃ f array start len,
@@ -700,7 +698,7 @@ theorem Holds.slice {width : Width} {homeOf : Path → Option PathHome} {fst : F
 /-! ## Reading a place -/
 
 /-- The value at a resolved place is where its location says, as a source to copy from. -/
-theorem LocAt.srcOk {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
+public theorem LocAt.srcOk {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
     {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {ty : Ty}
     {path : Path} {loc : Loc} {v : Val} (at_ : LocAt run scope fst ty path loc)
     (below : ∀ n ∈ locSlots loc, n < mid.nextSlot ∧ n ∉ hiddenSlots scope)
@@ -749,7 +747,7 @@ theorem LocAt.srcOk {width : Width} {run : Run width} {scope : Scope} {alloc mid
 
 /-- Reading a place copies the value at its path, which the resolved place's code leaves where
 its location says, to the destination. -/
-theorem read_sim (width : Width) (p : Core.Place) : ExpSim width (.read p) := by
+public theorem read_sim (width : Width) (p : Core.Place) : ExpSim width (.read p) := by
   intro run low chk st fst out before eval
   obtain ⟨r, mid, rOk, copyCode, after, copyOk, lowCode, rfl⟩ := by
     simpa only [lowerExp_read, M.bind_ok, M.pure_ok] using before.lowered
@@ -774,7 +772,7 @@ theorem read_sim (width : Width) (p : Core.Place) : ExpSim width (.read p) := by
 
 /-- The value at a resolved place is held by a cell of the place's type: its whole cell, or its
 home's bytes. -/
-theorem LocAt.holds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+public theorem LocAt.holds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
     {fst fst' : Flat.State width.bits} (inv : Inv run scope alloc st fst) {ty : Ty} {path : Path}
     {loc : Loc} {v : Val} (at_ : LocAt run scope fst' ty path loc) (get : st.get path = some v) :
     ∃ c : Cell,
@@ -800,7 +798,7 @@ theorem LocAt.holds {width : Width} {run : Run width} {scope : Scope} {alloc : A
 
 /-- The length of an array or slice place is a number put at the destination: the array's
 length as an immediate, or a slice's length from its second slot. -/
-theorem len_sim (width : Width) (p : Core.Place) : ExpSim width (.len p) := by
+public theorem len_sim (width : Width) (p : Core.Place) : ExpSim width (.len p) := by
   intro run low chk st fst out before eval
   obtain ⟨r, mid, rOk, rest⟩ := by
     simpa only [lowerExp_len, lowerLen, M.bind_ok] using before.lowered
@@ -877,14 +875,14 @@ theorem len_sim (width : Width) (p : Core.Place) : ExpSim width (.len p) := by
 /-! ## Borrows -/
 
 /-- A place whose root cell may be written has a home that may be written. -/
-theorem RootWritable.home {width : Width} {run : Run width} {scope : Scope} {path : Path}
+public theorem RootWritable.home {width : Width} {run : Run width} {scope : Scope} {path : Path}
     {home : PathHome} (h : RootWritable run scope path) (hh : homeIn run scope path = some home) :
     home.writable = true := by
   obtain ⟨_, _, hc', -⟩ := homeIn_cell hh; obtain ⟨c, hc, w⟩ := h
   rw [hc] at hc'; cases Option.some.inj hc'; exact w
 
 /-- A place the checker accepts as written may be written. -/
-theorem expectWritable_ok {ctx : Check.Ctx} {p : Core.Place} {what : String} {u : Unit}
+public theorem expectWritable_ok {ctx : Check.Ctx} {p : Core.Place} {what : String} {u : Unit}
     (h : Check.expectWritable ctx p what = .ok u) : Check.placeWritable ctx p = .ok true := by
   unfold Check.expectWritable at h
   cases hw : Check.placeWritable ctx p <;> (try rename_i b; cases b) <;>
@@ -894,7 +892,7 @@ theorem expectWritable_ok {ctx : Check.Ctx} {p : Core.Place} {what : String} {u 
 
 /-- The checker's test that a place may be written when `ex` holds passes, and so does what
 follows it. -/
-theorem expectWritableIf_ok {ctx : Check.Ctx} {p : Core.Place} {what : String} {ex : Bool}
+public theorem expectWritableIf_ok {ctx : Check.Ctx} {p : Core.Place} {what : String} {ex : Bool}
     {α : Type} {k : Except String α} {r : α}
     (h : (if ex = true then Check.expectWritable ctx p what >>= fun _ => k else k) = .ok r) :
     (ex = true → Check.placeWritable ctx p = .ok true) ∧ k = .ok r := by
@@ -903,12 +901,12 @@ theorem expectWritableIf_ok {ctx : Check.Ctx} {p : Core.Place} {what : String} {
   · obtain ⟨u, ok, rest⟩ := h; exact ⟨fun _ => expectWritable_ok ok, rest⟩
 
 /-- A reference's code does not depend on whether it is exclusive. -/
-theorem toDest_ref {width : Width} (e e' : Bool) (t : Ty) (dest : Dest) (make : Nat → Flat.Stmt) :
+private theorem toDest_ref {width : Width} (e e' : Bool) (t : Ty) (dest : Dest) (make : Nat → Flat.Stmt) :
     toDest width (.ref e t) dest make = toDest width (.ref e' t) dest make := by cases dest <;> rfl
 
 /-- A borrow puts the address of its place's home at the destination: the address slot of the
 resolved place plus its offset. -/
-theorem borrow_sim (width : Width) (exclusive : Bool) (p : Core.Place) :
+public theorem borrow_sim (width : Width) (exclusive : Bool) (p : Core.Place) :
     ExpSim width (.borrow exclusive p) := by
   intro run low chk st fst out before eval
   obtain ⟨r, mid, rOk, rest⟩ := by
@@ -934,7 +932,7 @@ theorem borrow_sim (width : Width) (exclusive : Bool) (p : Core.Place) :
 
 /-- A double borrow puts the addresses of its two places' homes at the destination, as the two
 words of a pair, each the address slot of its resolved place plus its offset. -/
-theorem borrow2_sim (width : Width) (p q : Core.Place) : ExpSim width (.borrow2 p q) := by
+public theorem borrow2_sim (width : Width) (p q : Core.Place) : ExpSim width (.borrow2 p q) := by
   intro run low chk st fst out before eval
   obtain ⟨rp, m₁, pOk, rq, m₂, qOk, rest⟩ := by
     simpa only [lowerExp_borrow2, lowerBorrow2, M.bind_ok] using before.lowered
@@ -1046,7 +1044,7 @@ theorem borrow2_sim (width : Width) (p q : Core.Place) : ExpSim width (.borrow2 
 /-! ## Slices -/
 
 /-- A move reaches the state with the moved word in its slot. -/
-theorem Reaches.mov_to {w : Nat} {ctx : Flat.Ctx w} {st : Flat.State w} {dst : Nat}
+private theorem Reaches.mov_to {w : Nat} {ctx : Flat.Ctx w} {st : Flat.State w} {dst : Nat}
     {src : Flat.Operand} {v : Word w} (h : src.eval st.frame = v) :
     Reaches ctx (.mov dst src) st { st with frame := st.frame.set dst v } :=
   h ▸ Reaches.mov st dst src
@@ -1054,7 +1052,7 @@ theorem Reaches.mov_to {w : Nat} {ctx : Flat.Ctx w} {st : Flat.State w} {dst : N
 /-- The pieces of a slice's code after its base address, and the slice it makes: the base slot,
 the bounds' operands and numbers, and the array, its home, its length and where the slice of
 the base starts in it. This is data. -/
-structure SliceArgs where
+public structure SliceArgs where
   /-- the slot of the base address -/
   base : Nat
   /-- the operands of the bounds -/
@@ -1074,7 +1072,7 @@ structure SliceArgs where
 /-- What the code of a slice's base address leaves: the base slot, allocated before `m`, holds
 the address of the element the base starts from, in an array that has a home, and the bounds lie
 inside the array. Proof-only evidence. -/
-structure SliceBase {width : Width} (run : Run width) (scope : Scope) (m : Alloc)
+public structure SliceBase {width : Width} (run : Run width) (scope : Scope) (m : Alloc)
     (fst : Flat.State width.bits) (ex : Bool) (elem : Ty) (a : SliceArgs) : Prop where
   /-- the base slot was allocated before -/
   below : a.base < m.nextSlot
@@ -1091,7 +1089,7 @@ structure SliceBase {width : Width} (run : Run width) (scope : Scope) (m : Alloc
 /-- What the code of a slice needs after its base address: the destination may receive the
 slice, the base is as `SliceBase` says, and the bounds' operands, whose slots were allocated
 before, hold the bounds. Proof-only evidence. -/
-structure SliceTail {width : Width} (run : Run width) (scope : Scope) (m : Alloc) (st : State)
+public structure SliceTail {width : Width} (run : Run width) (scope : Scope) (m : Alloc) (st : State)
     (fst : Flat.State width.bits) (ex : Bool) (elem : Ty) (dest : Dest) (a : SliceArgs) : Prop where
   /-- the destination may receive the slice -/
   ready : StoreReady run scope m st fst (.slice ex elem) dest
@@ -1107,7 +1105,7 @@ structure SliceTail {width : Width} (run : Run width) (scope : Scope) (m : Alloc
 /-- The code after a slice's base address stores the slice from the lower bound to the upper
 one at the destination: the address of its first element by `indexAddr`, its length, the two in
 fresh slots, and their copy. -/
-theorem SliceTail.stored {width : Width} {run : Run width} {scope : Scope} {m m₅ after : Alloc}
+public theorem SliceTail.stored {width : Width} {run : Run width} {scope : Scope} {m m₅ after : Alloc}
     {st : State} {fst : Flat.State width.bits} {ex : Bool} {elem : Ty} {dest : Dest} {a : SliceArgs}
     {ac c3 : Flat.Stmt} {ptr : Nat} (tail : SliceTail run scope m st fst ex elem dest a)
     (acOk : indexAddr (.slot a.base) a.lop (elem.size width) m = .ok ((ac, ptr), m₅))
@@ -1185,7 +1183,7 @@ theorem SliceTail.stored {width : Width} {run : Run width} {scope : Scope} {m m�
 /-- A slice of an array or slice place puts the address of its first element and its length in
 the destination: the address of the array's or the slice's first element, then
 `SliceTail.stored`. -/
-theorem slice_sim (width : Width) (exclusive : Bool) (p : Core.Place) (lo hi : Atom) :
+public theorem slice_sim (width : Width) (exclusive : Bool) (p : Core.Place) (lo hi : Atom) :
     ExpSim width (.slice exclusive p lo hi) := by
   intro run low chk st fst out before eval
   obtain ⟨r, m₁, rOk, ⟨c1, lop⟩, m₂, loOk, ⟨c2, hop⟩, m₃, hiOk, rest⟩ := by

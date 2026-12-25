@@ -40,14 +40,12 @@ The predicates that read only finite data are `Bool` functions, so they are chec
 examples by evaluation, as `Tests/FrontLowerCorrect.lean` does for `kindOf` and `twice`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower
 
 open Millipede.Core
 
 /-- A run of bytes in memory and whether the callee may write it. This is data. -/
-structure Span where
+public structure Span where
   /-- the first address -/
   addr : Nat
   /-- the number of bytes -/
@@ -57,21 +55,21 @@ structure Span where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Whether an address lies in a span. -/
-def Span.contains (span : Span) (a : Nat) : Bool :=
+@[expose] public def Span.contains (span : Span) (a : Nat) : Bool :=
   span.addr ≤ a && a < span.addr + span.len
 
 /-- Whether two spans share no address. -/
-def Span.disjoint (s t : Span) : Bool :=
+@[expose] public def Span.disjoint (s t : Span) : Bool :=
   s.len == 0 || t.len == 0 || s.addr + s.len ≤ t.addr || t.addr + t.len ≤ s.addr
 
 /-- Whether memory holds `bytes` at `addr` and they may be accessed as a span says. -/
-def holdsBytes (mem : Memory) (addr : Nat) (bytes : List UInt8) (exclusive : Bool) : Bool :=
+@[expose] public def holdsBytes (mem : Memory) (addr : Nat) (bytes : List UInt8) (exclusive : Bool) : Bool :=
   mem.readBytes addr bytes.length == bytes &&
     (if exclusive then mem.writable addr bytes.length else mem.readable addr bytes.length)
 
 /-- What one parameter's words show of the memory a call passes: the span of its target for a
 reference or slice. This is data. -/
-structure ParamView where
+public structure ParamView where
   /-- whether the words and memory represent the parameter's value -/
   represents : Bool
   /-- the span the parameter passes, if it is a reference or a slice -/
@@ -81,7 +79,7 @@ structure ParamView where
 value `v` passed for it, in memory `mem`. A word represents a value when its low bytes hold the
 value's encoding, and the two words of a scalar wider than a word hold the low word's bytes and then
 the rest. -/
-def paramView (width : Width) (mem : Memory) (cls : ParamClass) (ty : Ty) (v : Val)
+@[expose] public def paramView (width : Width) (mem : Memory) (cls : ParamClass) (ty : Ty) (v : Val)
     (words : List Nat) : ParamView :=
   match cls, ty, words with
   | .none, _, [] => ⟨v == .unit, none⟩
@@ -117,7 +115,7 @@ def paramView (width : Width) (mem : Memory) (cls : ParamClass) (ty : Ty) (v : V
 
 /-- What the argument words of a call show: whether they represent the Core arguments, and the
 spans the reference and slice parameters pass, in parameter order. This is data. -/
-structure ArgsView where
+public structure ArgsView where
   /-- whether the words and memory represent the arguments -/
   represents : Bool
   /-- the spans of the reference and slice parameters, in parameter order -/
@@ -125,7 +123,7 @@ structure ArgsView where
 
 /-- How the words `words` represent the Core arguments `vals` of parameters of types `tys` and
 classes `classes`, in memory `mem`. -/
-def argsView (width : Width) (mem : Memory) :
+@[expose] public def argsView (width : Width) (mem : Memory) :
     List ParamClass → List Ty → List Val → List Nat → ArgsView
   | [], [], [], [] => ⟨true, []⟩
   | cls :: classes, ty :: tys, v :: vals, words =>
@@ -135,7 +133,7 @@ def argsView (width : Width) (mem : Memory) :
   | _, _, _, _ => ⟨false, []⟩
 
 /-- Whether every exclusive span shares no address with any other span of a list. -/
-def exclusiveApart (spans : List Span) : Bool :=
+@[expose] public def exclusiveApart (spans : List Span) : Bool :=
   (List.range spans.length).all fun i =>
     (List.range spans.length).all fun j =>
       i == j || !(spans.getD i default).exclusive && !(spans.getD j default).exclusive ||
@@ -143,20 +141,20 @@ def exclusiveApart (spans : List Span) : Bool :=
 
 /-- The hidden result buffer of a call with convention `conv` and argument words `words`, if the
 result goes through one. -/
-def hiddenSpan (conv : Convention) (words : List Nat) : Option Span :=
+@[expose] public def hiddenSpan (conv : Convention) (words : List Nat) : Option Span :=
   match conv.result, words with
   | .hidden bytes, addr :: _ => some ⟨addr, bytes, true⟩
   | _, _ => none
 
 /-- The words that follow the hidden result pointer, if there is one. -/
-def paramWords (conv : Convention) (words : List Nat) : List Nat :=
+@[expose] public def paramWords (conv : Convention) (words : List Nat) : List Nat :=
   match conv.result with
   | .hidden _ => words.drop 1
   | _ => words
 
 /-- Everything a call's input shows: whether the words represent the arguments, and the spans of
 the references, slices and hidden result, in that order. This is data. -/
-structure CallView where
+public structure CallView where
   /-- whether the input represents the arguments and its spans are apart as they must be -/
   represents : Bool
   /-- the spans the call passes -/
@@ -164,7 +162,7 @@ structure CallView where
 
 /-- What a call of a function with signature `sig` and convention `conv` shows when it is made
 with the words `words` and memory `mem` for the Core arguments `vals`. -/
-def callView (width : Width) (sig : Sig) (conv : Convention) (vals : List Val) (words : List Nat)
+@[expose] public def callView (width : Width) (sig : Sig) (conv : Convention) (vals : List Val) (words : List Nat)
     (mem : Memory) : CallView :=
   let args := argsView width mem conv.params sig.params vals (paramWords conv words)
   let hidden := (hiddenSpan conv words).toList
@@ -177,12 +175,12 @@ def callView (width : Width) (sig : Sig) (conv : Convention) (vals : List Val) (
 
 /-- The `count` result words of a value whose encoding is `bytes`: word `k` is the little-endian
 number of the bytes from `8 * k`, so the bits above a narrow value are zero. -/
-def resultWords (bytes : List UInt8) (count : Nat) : List Nat :=
+@[expose] public def resultWords (bytes : List UInt8) (count : Nat) : List Nat :=
   (List.range count).map fun k => Layout.bytesToNat (Layout.window bytes (8 * k) 8)
 
 /-- The result words of a value of type `ty` whose encoding is `bytes` in `count` words:
 32-bit scalars are sign-extended across a 64-bit word to satisfy RISC-V's C convention. -/
-def resultWordsFor (ty : Ty) (bytes : List UInt8) (count : Nat) : List Nat :=
+@[expose] public def resultWordsFor (ty : Ty) (bytes : List UInt8) (count : Nat) : List Nat :=
   if count = 1 ∧ (ty = .scalar .i32 ∨ ty = .scalar .u32) then
     [Scalar.word .i32 (Layout.bytesToNat bytes)]
   else resultWords bytes count
@@ -192,7 +190,7 @@ def resultWordsFor (ty : Ty) (bytes : List UInt8) (count : Nat) : List Nat :=
 exactly `resultWordsFor` of the encoding, sign-extended for 32-bit scalars and zero above other
 narrow values, as a lowered function returns them. A result of class `none` takes no word and is a
 value of a type of no bytes, such as `()` or an empty structure. -/
-def resultRepresents (width : Width) (cls : ResultClass) (ty : Ty) (v : Val) (words : List Nat)
+@[expose] public def resultRepresents (width : Width) (cls : ResultClass) (ty : Ty) (v : Val) (words : List Nat)
     (results : List Nat) (mem : Memory) : Bool :=
   match cls with
   | .none => results.isEmpty && ty.encode width v == some []
@@ -207,7 +205,7 @@ def resultRepresents (width : Width) (cls : ResultClass) (ty : Ty) (v : Val) (wo
 
 /-- Whether memory holds the final values `finals` of the exclusive references and slices among
 the parameters of types `tys`, whose spans are `spans` in parameter order. -/
-def finalsRepresent (width : Width) (mem : Memory) : List Ty → List Span → List Val → Bool
+@[expose] public def finalsRepresent (width : Width) (mem : Memory) : List Ty → List Span → List Val → Bool
   | [], _, finals => finals.isEmpty
   | ty :: tys, spans, finals =>
     match ty with
@@ -242,7 +240,7 @@ def finalsRepresent (width : Width) (mem : Memory) : List Ty → List Span → L
 /-- A call may change the byte at an address only when it lies in an exclusive span passed to the
 call or in the free stack, and it leaves the regions as they were. Every other byte, inside a
 region or not, keeps its value, so what a call leaves is determined outside the free stack. -/
-def Untouched (free : Nat → Bool) (spans : List Span) (mem mem' : Memory) : Prop :=
+@[expose] public def Untouched (free : Nat → Bool) (spans : List Span) (mem mem' : Memory) : Prop :=
   mem'.regions = mem.regions ∧
     ∀ a,
       free a = false →
@@ -251,7 +249,7 @@ def Untouched (free : Nat → Bool) (spans : List Span) (mem mem' : Memory) : Pr
 /-- What a call leaves behind represents what the Core call gives back: the same events, result
 words and memory that represent the result, memory that holds the final values of the exclusive
 references and slices, and no change outside the passed spans and the free stack. -/
-structure Represents (width : Width) (free : Nat → Bool) (sig : Sig) (conv : Convention)
+public structure Represents (width : Width) (free : Nat → Bool) (sig : Sig) (conv : Convention)
     (words : List Nat) (mem : Memory) (spans : List Span) (r : CallResult)
     (out : CallOutcome width.bits) : Prop where
   /-- the events are the Core call's -/
@@ -270,7 +268,7 @@ structure Represents (width : Width) (free : Nat → Bool) (sig : Sig) (conv : C
 every call whose words fit in a machine word and, with memory, represent the Core arguments, whose
 memory has no region that covers the free stack, and whose Core call gives back a result, the Flat
 meaning gives back an outcome that represents it. -/
-def Realises (width : Width) (free : Nat → Bool) (sig : Sig) (core : FnMeaning)
+@[expose] public def Realises (width : Width) (free : Nat → Bool) (sig : Sig) (core : FnMeaning)
     (flat : World → List Nat → Memory → CallOutcome width.bits → Prop) : Prop :=
   ∀ (conv : Convention),
     Convention.ofSig width sig = .ok conv →
@@ -286,7 +284,7 @@ def Realises (width : Width) (free : Nat → Bool) (sig : Sig) (core : FnMeaning
 
 /-- A Flat meaning that may depend on the Core arguments realises a Core meaning, as `Realises`
 says with the Flat meaning at the arguments of each call. -/
-def RealisesAt (width : Width) (free : Nat → Bool) (sig : Sig) (core : FnMeaning)
+@[expose] public def RealisesAt (width : Width) (free : Nat → Bool) (sig : Sig) (core : FnMeaning)
     (flat : List Val → World → List Nat → Memory → CallOutcome width.bits → Prop) : Prop :=
   ∀ (conv : Convention),
     Convention.ofSig width sig = .ok conv →
@@ -303,7 +301,7 @@ def RealisesAt (width : Width) (free : Nat → Bool) (sig : Sig) (core : FnMeani
 /-- The result words of a call of a function with signature `sig` as a caller of a C function
 reads them: word `k` cut to the bytes of the result it carries, because C leaves the bytes above
 a narrow result unspecified. -/
-def cutResults {bits : Nat} (width : Width) (sig : Sig) (results : List (Word bits)) :
+@[expose] public def cutResults {bits : Nat} (width : Width) (sig : Sig) (results : List (Word bits)) :
     List (Word bits) :=
   results.mapIdx fun k word =>
     let low := word.toNat % 2 ^ (8 * min 8 (sig.result.size width - 8 * k))
@@ -315,14 +313,14 @@ def cutResults {bits : Nat} (width : Width) (sig : Sig) (results : List (Word bi
 /-- A C function's Flat meaning realises a Core meaning for a signature: it does as `Realises`
 says once its result words are cut to the bytes of the result, which is all a caller reads of
 them. -/
-def RealisesC (width : Width) (free : Nat → Bool) (sig : Sig) (core : FnMeaning)
+@[expose] public def RealisesC (width : Width) (free : Nat → Bool) (sig : Sig) (core : FnMeaning)
     (flat : World → List Nat → Memory → CallOutcome width.bits → Prop) : Prop :=
   Realises width free sig core fun world words mem out =>
     ∃ raw, flat world words mem raw ∧ out = { raw with results := cutResults width sig raw.results }
 
 /-- A Flat environment realises a Core environment for the symbols and signatures a module
 calls: each callee's Flat meaning realises its Core meaning, with the free stack `free`. -/
-def EnvRealises (width : Width) (free : Nat → Bool) (calls : List (String × Sig)) (core : Env)
+@[expose] public def EnvRealises (width : Width) (free : Nat → Bool) (calls : List (String × Sig)) (core : Env)
     (flat : CallEnv width.bits) : Prop :=
   ∀ sym sig,
     (sym, sig) ∈ calls →
@@ -331,7 +329,7 @@ def EnvRealises (width : Width) (free : Nat → Bool) (calls : List (String × S
 
 /-- The Flat meaning of a lowered function with its data block at `dataAddr`: some run with
 enough fuel returns the outcome, having charged at most `bound` units of cost. -/
-def Runs (width : Width) (ctx : Flat.Ctx width.bits) (flatFn : Flat.Fn) (dataAddr bound : Nat)
+@[expose] public def Runs (width : Width) (ctx : Flat.Ctx width.bits) (flatFn : Flat.Fn) (dataAddr bound : Nat)
     (world : World) (words : List Nat) (mem : Memory) (out : CallOutcome width.bits) : Prop :=
   ∃ fuel cost,
     flatFn.run ctx fuel dataAddr world (words.map (BitVec.ofNat width.bits)) mem =
@@ -339,7 +337,7 @@ def Runs (width : Width) (ctx : Flat.Ctx width.bits) (flatFn : Flat.Fn) (dataAdd
       cost ≤ bound
 
 /-- The system calls a term makes, with their numbers and signatures. -/
-def syscallSites : Exp → List (Nat × Sig)
+@[expose] public def syscallSites : Exp → List (Nat × Sig)
   | .call (.syscall number) sig _ => [(number, sig)]
   | .letIn _ a b | .seq a b | .ite _ a b => syscallSites a ++ syscallSites b
   | .assign _ rhs => syscallSites rhs
@@ -358,7 +356,7 @@ the lowered call passes, the input buffers are the shared byte slices in order, 
 and length words, the output buffer is the only exclusive byte slice, if there is one, and the
 call writes no other buffer. This is a fact about the trusted system-call model, checked per
 system call the function makes. -/
-def SyscallAgrees (width : Width) (spec : SyscallSpec) (number : Nat) (sig : Sig) : Prop :=
+@[expose] public def SyscallAgrees (width : Width) (spec : SyscallSpec) (number : Nat) (sig : Sig) : Prop :=
   ∀ conv,
     Convention.ofSig width sig = .ok conv →
       ∀ words : List Nat,
@@ -373,7 +371,7 @@ def SyscallAgrees (width : Width) (spec : SyscallSpec) (number : Nat) (sig : Sig
 
 /-- What `Lower.Statement` assumes of one lowered function: where its data block lies and what
 its callees and system calls do. This is proof-only evidence. -/
-structure Premises (width : Width) (core : Ctx) (flat : Flat.Ctx width.bits) (f : Fn)
+public structure Premises (width : Width) (core : Ctx) (flat : Flat.Ctx width.bits) (f : Fn)
     (flatFn : Flat.Fn) (dataAddr : Nat) (free : Nat → Bool) : Prop where
   /-- the Flat semantics runs on words of the target's width -/
   sameWidth : core.width = width
@@ -414,27 +412,27 @@ structure Premises (width : Width) (core : Ctx) (flat : Flat.Ctx width.bits) (f 
 /-- The units of cost a run of a lowered function may charge: each node of Core's run charges one
 unit and the copy and zero loops of its own code at most `flatFn.work`, and the function's entry
 and exit charge at most `flatFn.work` each. This is data. -/
-def tickBound (width : Width) (f : Fn) (flatFn : Flat.Fn) : Nat :=
+public def tickBound (width : Width) (f : Fn) (flatFn : Flat.Fn) : Nat :=
   (flatFn.work + 1) * (f.body.stepBound width + 2)
 
 /-- The units of cost a run of a lowered function may charge for the arguments `vals`: as
 `tickBound`, with the nodes of Core's run bounded also by `Fn.sized` at the sizes of the
 arguments. This is data. -/
-def tickBoundAt (width : Width) (f : Fn) (flatFn : Flat.Fn) (vals : List Val) : Nat :=
+@[expose] public def tickBoundAt (width : Width) (f : Fn) (flatFn : Flat.Fn) (vals : List Val) : Nat :=
   (flatFn.work + 1) * (min (f.body.stepBound width) (f.sized.eval (vals.map Val.size)) + 2)
 
 /-- The units of cost at given arguments are at most those of every call. -/
-theorem tickBoundAt_le (width : Width) (f : Fn) (flatFn : Flat.Fn) (vals : List Val) :
+public theorem tickBoundAt_le (width : Width) (f : Fn) (flatFn : Flat.Fn) (vals : List Val) :
     tickBoundAt width f flatFn vals ≤ tickBound width f flatFn :=
   Nat.mul_le_mul_left _ (Nat.add_le_add_right (Nat.min_le_left _ _) 2)
 
 /-- The units of cost of `tickBoundAt` as a linear function in the sizes of the arguments, from
 `Fn.sized` alone. This is data. -/
-def tickSized (f : Fn) (flatFn : Flat.Fn) : SizeLin :=
+public def tickSized (f : Fn) (flatFn : Flat.Fn) : SizeLin :=
   .scale (flatFn.work + 1) (.plus 2 f.sized)
 
 /-- The units of cost at given arguments are at most `tickSized` at their sizes. -/
-theorem tickBoundAt_le_sized (width : Width) (f : Fn) (flatFn : Flat.Fn) (vals : List Val) :
+public theorem tickBoundAt_le_sized (width : Width) (f : Fn) (flatFn : Flat.Fn) (vals : List Val) :
     tickBoundAt width f flatFn vals ≤ (tickSized f flatFn).eval (vals.map Val.size) := by
   simp only [tickBoundAt, tickSized, SizeLin.eval_scale, SizeLin.eval_plus]
   have := Nat.min_le_right (f.body.stepBound width) (f.sized.eval (vals.map Val.size))
@@ -445,7 +443,7 @@ placement of its data block, the lowered function realises the Core function, wi
 `free`, and a call's run charges at most `tickBoundAt` units of cost at its arguments, because
 each node of Core's run is one unit of cost in Flat's and its copy and zero loops a bounded number
 more. -/
-def Statement : Prop :=
+@[expose] public def Statement : Prop :=
   ∀ (width : Width) (core : Ctx) (flat : Flat.Ctx width.bits) (f : Fn) (flatFn : Flat.Fn)
     (dataAddr : Nat) (free : Nat → Bool),
     lowerFn width f = .ok flatFn →
@@ -455,7 +453,7 @@ def Statement : Prop :=
 
 /-- Arguments that words and memory represent hold no reference, because each has an
 encoding. -/
-theorem argsView_refFree {width : Width} {mem : Memory} :
+private theorem argsView_refFree {width : Width} {mem : Memory} :
     ∀ {classes : List ParamClass} {tys : List Ty} {vals : List Val} {words : List Nat},
       (argsView width mem classes tys vals words).represents = true →
         ∀ v ∈ vals, Borrow.NoAlias.refFree v = true
@@ -475,7 +473,7 @@ theorem argsView_refFree {width : Width} {mem : Memory} :
     by simp [argsView] at h
 
 /-- The arguments of a call that its words and memory represent hold no reference. -/
-theorem callView_refFree {width : Width} {sig : Sig} {conv : Convention} {vals : List Val}
+public theorem callView_refFree {width : Width} {sig : Sig} {conv : Convention} {vals : List Val}
     {words : List Nat} {mem : Memory}
     (represents : (callView width sig conv vals words mem).represents = true) :
     ∀ v ∈ vals, Borrow.NoAlias.refFree v = true := by

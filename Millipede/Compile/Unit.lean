@@ -17,13 +17,11 @@ module's own generic functions and the declarations the module was compiled agai
 the driver compiles each instance once for a program.
 -/
 
-@[expose] public section
-
 namespace Millipede
 
 /-- The result of compiling one module: its object, its interface and the C functions it calls.
 This is data. -/
-structure CompiledUnit where
+public structure CompiledUnit where
   /-- the relocatable object of the module -/
   object : Obj.Object
   /-- the declarations of the module's exports -/
@@ -43,7 +41,7 @@ structure CompiledUnit where
   deriving Inhabited
 
 /-- The declarations of the exports of a list of units, in order. -/
-def CompiledUnit.exports (units : List CompiledUnit) : List Core.Decl :=
+@[expose] public def CompiledUnit.exports (units : List CompiledUnit) : List Core.Decl :=
   units.flatMap (·.interface.exports)
 
 end Millipede

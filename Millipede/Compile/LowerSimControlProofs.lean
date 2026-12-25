@@ -12,14 +12,12 @@ no destination and its second into the sequence's, and `ite_sim` runs the branch
 the condition's code, which changes only temporaries, by `branch_ends`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
 /-- The code of `break` or `continue` that `lower` accepts: one unit of cost and a branch. -/
-theorem lowered_jump {scope : Scope} {before after : Alloc} {code : Flat.Stmt} {depth : Nat}
+private theorem lowered_jump {scope : Scope} {before after : Alloc} {code : Flat.Stmt} {depth : Nat}
     {msg : String}
     (h :
       (if scope.inLoop = true then
@@ -33,7 +31,7 @@ theorem lowered_jump {scope : Scope} {before after : Alloc} {code : Flat.Stmt} {
   · exact (M.refuse_ok.1 h).elim
 
 /-- `break` simulates: its code charges one unit and branches by `br 2`. -/
-theorem brk_sim (width : Width) : ExpSim width .brk := fun _ _ _ _ _ _ before eval => by
+public theorem brk_sim (width : Width) : ExpSim width .brk := fun _ _ _ _ _ _ before eval => by
   simp only [Exp.eval, Option.some.injEq] at eval; subst eval
   exact
     ⟨2,
@@ -41,7 +39,7 @@ theorem brk_sim (width : Width) : ExpSim width .brk := fun _ _ _ _ _ _ before ev
         ⟨Keeps.tick, .inl ⟨rfl, rfl⟩, before.inv.tick⟩⟩
 
 /-- `continue` simulates: its code charges one unit and branches by `br 0`. -/
-theorem cont_sim (width : Width) : ExpSim width .cont := fun _ _ _ _ _ _ before eval => by
+public theorem cont_sim (width : Width) : ExpSim width .cont := fun _ _ _ _ _ _ before eval => by
   simp only [Exp.eval, Option.some.injEq] at eval; subst eval
   exact
     ⟨2,
@@ -53,7 +51,7 @@ theorem cont_sim (width : Width) : ExpSim width .cont := fun _ _ _ _ _ _ before 
 /-- A sequence simulates when its two terms do. The first term runs with no destination, and
 when it finishes normally the second runs from the state it leaves and its finish is the
 sequence's. -/
-theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width first)
+public theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width first)
     (simSecond : ExpSim width second) : ExpSim width (.seq first second) := by
   intro run low chk st fst out before eval
   obtain ⟨codeFirst, mid, lowFirst, codeSecond, _, lowSecond, code, rfl⟩ := by
@@ -134,7 +132,7 @@ theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width fi
 
 /-! ## Branches -/
 
-theorem Ends.ite_true {w : Nat} {ctx : Flat.Ctx w} {cond : Flat.Operand} {a b : Flat.Stmt}
+public theorem Ends.ite_true {w : Nat} {ctx : Flat.Ctx w} {cond : Flat.Operand} {a b : Flat.Stmt}
     {st : Flat.State w} {out : Flat.Outcome w} (nonzero : cond.eval st.frame ≠ 0)
     (h : Ends ctx a st out) : Ends ctx (.ite cond a b) st out :=
   let ⟨fueled, fuel, e⟩ := h
@@ -144,7 +142,7 @@ theorem Ends.ite_true {w : Nat} {ctx : Flat.Ctx w} {cond : Flat.Operand} {a b : 
 /-- A branch of a term: lowered into the term's destination with an allocation state between the
 term's, checked in its context with a type that is the term's whenever it is some type, and
 making only the term's calls. This is proof-only evidence. -/
-structure IteBranch (low : Lowered) (chk : Checked) (whole branch : Exp) (branchLow : Lowered)
+public structure IteBranch (low : Lowered) (chk : Checked) (whole branch : Exp) (branchLow : Lowered)
     (ty : Option Ty) : Prop where
   /-- the branch was lowered into the term's destination -/
   lowered :
@@ -164,7 +162,7 @@ structure IteBranch (low : Lowered) (chk : Checked) (whole branch : Exp) (branch
 
 /-- What two pieces of code that write no destination leave alone, one after the other, both
 leave alone. -/
-theorem Keeps.then {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+public theorem Keeps.then {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {fst₀ fst₁ fst₂ : Flat.State width.bits} (first : Keeps run scope alloc none .none fst₀ fst₁)
     (second : Keeps run scope alloc none .none fst₁ fst₂) :
     Keeps run scope alloc none .none fst₀ fst₂ :=
@@ -172,7 +170,7 @@ theorem Keeps.then {width : Width} {run : Run width} {scope : Scope} {alloc : Al
 
 /-- A branch of a term whose code runs it after the tick and code that changes only temporaries
 ends as the term finishes, by `Finish.after`. -/
-theorem branch_ends {width : Width} {run : Run width} {low : Lowered} {chk : Checked}
+public theorem branch_ends {width : Width} {run : Run width} {low : Lowered} {chk : Checked}
     {whole e : Exp} {branchLow : Lowered} {ty : Option Ty} {st : State}
     {fst fst' : Flat.State width.bits} {out : Core.Outcome} (sim : ExpSim width e)
     (part : IteBranch low chk whole e branchLow ty) (before : Before run low chk whole st fst)
@@ -201,7 +199,7 @@ theorem branch_ends {width : Width} {run : Run width} {low : Lowered} {chk : Che
 /-! ## Conditionals -/
 
 /-- The common type of two branches is each one's whenever that is some type. -/
-theorem join_some {a b c : Option Ty} {what : String} (h : Check.join a b what = .ok c) :
+public theorem join_some {a b c : Option Ty} {what : String} (h : Check.join a b what = .ok c) :
     (∀ t, a = some t → c = some t) ∧ ∀ t, b = some t → c = some t := by
   unfold Check.join at h
   cases a <;> cases b <;> dsimp only at h
@@ -220,7 +218,7 @@ theorem join_some {a b c : Option Ty} {what : String} (h : Check.join a b what =
 /-- A conditional simulates when its branches do. The condition's code changes only temporaries
 and leaves the condition's word in its operand, so the Flat `ite` runs the branch Core runs, and
 `branch_ends` gives that branch's finish as the conditional's. -/
-theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Exp}
+public theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Exp}
     (simThen : ExpSim width thenBranch) (simElse : ExpSim width elseBranch) :
     ExpSim width (.ite cond thenBranch elseBranch) := by
   intro run low chk st fst out before eval

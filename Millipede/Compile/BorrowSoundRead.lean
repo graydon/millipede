@@ -13,27 +13,25 @@ of exclusive references, `place_ref_cases`, and every place's type is one a vari
 `Millipede.Compile.BorrowSoundBorrow`, uses them.
 -/
 
-@[expose] public section
-
 namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
 
 /-! ## The type check of a place, taken apart -/
 
-theorem placeTy_var {c : Check.Ctx} {idx : Nat} {t : Ty} :
+public theorem placeTy_var {c : Check.Ctx} {idx : Nat} {t : Ty} :
     Check.placeTy c (.var idx) = .ok t ↔ ∃ var, c.vars[idx]? = some var ∧ var.ty = t := by
   simp only [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var]
   cases c.vars[idx]? <;> simp [bind, Except.bind, pure, Except.pure]
 
-theorem placeTy_field {c : Check.Ctx} {base : Place} {k : Nat} {t : Ty}
+public theorem placeTy_field {c : Check.Ctx} {base : Place} {k : Nat} {t : Ty}
     (h : Check.placeTy c (.field base k) = .ok t) :
     ∃ fs l, Check.placeTy c base = .ok (.struct fs l) ∧ fs.get? k = some t := by
   simp only [Check.placeTy, Check.placeWritable.placeTy] at h ⊢; obtain ⟨_, htb, h⟩ := bind_eq_ok h
   split at h <;> (try split at h) <;> try exact absurd h throw_ne_ok
   exact ⟨_, _, htb, pure_eq_ok h ▸ by assumption⟩
 
-theorem placeTy_index {c : Check.Ctx} {base : Place} {a : Atom} {t : Ty}
+public theorem placeTy_index {c : Check.Ctx} {base : Place} {a : Atom} {t : Ty}
     (h : Check.placeTy c (.index base a) = .ok t) :
     (∃ n, Check.placeTy c base = .ok (.arr t n)) ∨
       ∃ ex, Check.placeTy c base = .ok (.slice ex t) := by
@@ -43,7 +41,7 @@ theorem placeTy_index {c : Check.Ctx} {base : Place} {a : Atom} {t : Ty}
   · exact .inr ⟨_, pure_eq_ok h ▸ htb⟩
   · exact absurd h throw_ne_ok
 
-theorem placeTy_deref {c : Check.Ctx} {base : Place} {t : Ty}
+public theorem placeTy_deref {c : Check.Ctx} {base : Place} {t : Ty}
     (h : Check.placeTy c (.deref base) = .ok t) : ∃ ex, Check.placeTy c base = .ok (.ref ex t) := by
   simp only [Check.placeTy, Check.placeWritable.placeTy] at h ⊢; obtain ⟨_, htb, h⟩ := bind_eq_ok h
   split at h
@@ -53,7 +51,7 @@ theorem placeTy_deref {c : Check.Ctx} {base : Place} {t : Ty}
 /-! ## The places whose types hold references -/
 
 /-- A variable's cell exists and has the shape of the variable's type. -/
-theorem Ghost.Inv.varCell {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st) {idx : Nat}
+public theorem Ghost.Inv.varCell {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st) {idx : Nat}
     {var : Check.Var} (hvar : g.ctx.vars[idx]? = some var) :
     ∃ v, st.cellAt (g.base + level g.ctx idx) = some v ∧ shapeOk var.ty v = true := by
   have hidx : idx < g.ctx.vars.length := (List.getElem?_eq_some_iff.mp hvar).1
@@ -64,7 +62,7 @@ theorem Ghost.Inv.varCell {g : Ghost} {live : List Nat} {st : State} (h : g.Inv 
   | some v => exact ⟨v, hcell.trans hv, h.shapes _ _ v (Ghost.varTy_level hvar) (hcell.trans hv)⟩
 
 /-- A variable in scope resolves to the start of its cell. -/
-theorem Ghost.Inv.resolve_var {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)
+public theorem Ghost.Inv.resolve_var {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)
     {width : Width} {idx : Nat} {bp : Path} (hidx : idx < g.ctx.vars.length)
     (hr : (Place.var idx).resolve width st = some bp) : bp = ⟨g.base + level g.ctx idx, []⟩ := by
   have := h.len; simp only [Place.resolve] at hr; split at hr <;> cases hr
@@ -72,7 +70,7 @@ theorem Ghost.Inv.resolve_var {g : Ghost} {live : List Nat} {st : State} (h : g.
 
 /-- A place's type is one a place may have, and when it holds a reference the place is a
 variable or a field of a variable that holds a pair of exclusive references. -/
-theorem place_ref_cases {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st) :
+public theorem place_ref_cases {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st) :
     ∀ {p : Place} {t : Ty},
       Check.placeTy g.ctx p = .ok t →
         TyOk t ∧
@@ -110,13 +108,13 @@ theorem place_ref_cases {g : Ghost} {live : List Nat} {st : State} (h : g.Inv li
 
 /-! ## What the checker gives for a read -/
 
-theorem accessPlace_access {c : Check.Ctx} {loans : List Loan} {live : List Nat} {w : Bool}
+public theorem accessPlace_access {c : Check.Ctx} {loans : List Loan} {live : List Nat} {w : Bool}
     {p : Place} (h : accessPlace c loans live w p = .ok ()) : access c loans live w p = .ok () := by
   unfold accessPlace at h; obtain ⟨⟨⟩, h, _⟩ := bind_eq_ok h; exact h
 
 /-- A read the borrow checker accepts: the place's type, the access it makes, which is exclusive
 when the type holds an exclusive reference, and the places the value points at. -/
-theorem readChecked_ok {c : Check.Ctx} {loans : List Loan} {live : List Nat} {p : Place}
+public theorem readChecked_ok {c : Check.Ctx} {loans : List Loan} {live : List Nat} {p : Place}
     {t : List Target} (h : readChecked c loans live p = .ok t) :
     ∃ ty,
       Check.placeTy c p = .ok ty ∧
@@ -133,7 +131,7 @@ theorem readChecked_ok {c : Check.Ctx} {loans : List Loan} {live : List Nat} {p 
 
 /-- An access that the checker accepts conflicts with no live loan of another holder on its
 root at an overlapping place, unless both are shared. -/
-theorem access_refuses {c : Check.Ctx} {loans : List Loan} {live : List Nat} {write : Bool}
+public theorem access_refuses {c : Check.Ctx} {loans : List Loan} {live : List Nat} {write : Bool}
     {p : Place} (h : access c loans live write p = .ok ()) {l : Loan} (hl : l ∈ loans)
     (hlive : l.holder ∈ live) (hne : l.holder ≠ (rootPath c p).1)
     (hroot : l.target.root = (rootPath c p).1)

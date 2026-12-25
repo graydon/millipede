@@ -15,8 +15,6 @@ is of its type and the array it views is of the array type. The proof of Core's 
 this to show that a slice passes as many elements as its length.
 -/
 
-@[expose] public section
-
 namespace Millipede.TypeSound
 
 open Millipede.Core
@@ -27,20 +25,20 @@ open Millipede.Lower.Sim (armAt armAt_some evalArm_some)
 
 /-- A visit is typed: its term is checked in a scope that agrees with its store, under what a run
 assumes. This is a `Prop`. -/
-def Typed (ctx : Ctx) (visit : Visit) : Prop :=
+public def Typed (ctx : Ctx) (visit : Visit) : Prop :=
   ∃ scope ty, Run ctx scope visit.exp visit.state ∧ Check.typeOf scope.check visit.exp = .ok ty
 
 /-- Every visit of every run of a term the checks accept is typed. This is a `Prop`. -/
-def VisitsTyped (ctx : Ctx) (e : Exp) : Prop :=
+@[expose] public def VisitsTyped (ctx : Ctx) (e : Exp) : Prop :=
   ∀ scope st ty,
     Run ctx scope e st → Check.typeOf scope.check e = .ok ty → ∀ x ∈ visits ctx e st, Typed ctx x
 
 /-- Every visit of every run of an arm of a list is typed. This is a `Prop`. -/
-def ArmsTyped (ctx : Ctx) : ExpList → Prop
+@[expose] public def ArmsTyped (ctx : Ctx) : ExpList → Prop
   | .nil => True
   | .cons arm rest => VisitsTyped ctx arm ∧ ArmsTyped ctx rest
 
-theorem ArmsTyped.at {ctx : Ctx} :
+public theorem ArmsTyped.at {ctx : Ctx} :
     ∀ {arms : ExpList} {k : Nat} {arm : Exp},
       ArmsTyped ctx arms → armAt arms k = some arm → VisitsTyped ctx arm
   | .cons _ _, 0, _, ok, found => by
@@ -48,7 +46,7 @@ theorem ArmsTyped.at {ctx : Ctx} :
   | .cons _ rest, k + 1, _, ok, found => ArmsTyped.at (arms := rest) (k := k) ok.2 found
   | .nil, _, _, _, found => by simp [armAt] at found
 
-theorem visitArm_of_armAt {ctx : Ctx} :
+private theorem visitArm_of_armAt {ctx : Ctx} :
     ∀ {arms : ExpList} {k : Nat} {arm : Exp} {st : State},
       armAt arms k = some arm → visitArm ctx arms k st = visits ctx arm st
   | .cons _ _, 0, _, _, found => by
@@ -57,7 +55,7 @@ theorem visitArm_of_armAt {ctx : Ctx} :
     simpa [visitArm] using visitArm_of_armAt (arms := rest) (k := k) found
   | .nil, _, _, _, found => by simp [armAt] at found
 
-theorem visitArm_none {ctx : Ctx} :
+private theorem visitArm_none {ctx : Ctx} :
     ∀ {arms : ExpList} {k : Nat} {st : State}, armAt arms k = none → visitArm ctx arms k st = []
   | .nil, _, _, _ => by simp [visitArm]
   | .cons _ _, 0, _, found => by simp [armAt] at found
@@ -65,14 +63,14 @@ theorem visitArm_none {ctx : Ctx} :
     simpa [visitArm] using visitArm_none (arms := rest) (k := k) found
 
 /-- A term without parts has only its own visit. -/
-theorem leaf_typed {ctx : Ctx} {e : Exp} (leaf : ∀ st, visits ctx e st = [⟨e, st⟩]) :
+private theorem leaf_typed {ctx : Ctx} {e : Exp} (leaf : ∀ st, visits ctx e st = [⟨e, st⟩]) :
     VisitsTyped ctx e := by
   intro scope st ty run typed x member
   rw [leaf st] at member
   simp only [List.mem_singleton] at member; subst member
   exact ⟨scope, ty, run, typed⟩
 
-theorem letIn_typed {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : VisitsTyped ctx bound)
+private theorem letIn_typed {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : VisitsTyped ctx bound)
     (okBody : VisitsTyped ctx body) : VisitsTyped ctx (.letIn ty bound body) := by
   intro scope st t run typed x member
   obtain ⟨tb, typedB, -, someB⟩ := Lower.Sim.typed_let typed
@@ -91,7 +89,7 @@ theorem letIn_typed {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : VisitsTy
       letIn_body_run run typed someB evalB (exp_ok ctx bound scope st.tick tb _ runB typedB evalB)
     exact okBody _ _ t runBody typedBody x member
 
-theorem assign_typed {ctx : Ctx} {p : Place} {rhs : Exp} (okRhs : VisitsTyped ctx rhs) :
+private theorem assign_typed {ctx : Ctx} {p : Place} {rhs : Exp} (okRhs : VisitsTyped ctx rhs) :
     VisitsTyped ctx (.assign p rhs) := by
   intro scope st ty run typed x member
   obtain ⟨-, -, tyR, -, -, typedR, -⟩ := Lower.Sim.typed_assign typed
@@ -103,7 +101,7 @@ theorem assign_typed {ctx : Ctx} {p : Place} {rhs : Exp} (okRhs : VisitsTyped ct
         (run.tickSub (fun _ m => by simp [visits, m]) (fun _ m => by simp [callSites, m])) typedR x
         member
 
-theorem seq_typed {ctx : Ctx} {first second : Exp} (okFirst : VisitsTyped ctx first)
+private theorem seq_typed {ctx : Ctx} {first second : Exp} (okFirst : VisitsTyped ctx first)
     (okSecond : VisitsTyped ctx second) : VisitsTyped ctx (.seq first second) := by
   intro scope st ty run typed x member
   obtain ⟨⟨tf, typedF⟩, same⟩ := Borrow.NoAlias.typeOf_seq typed
@@ -126,7 +124,7 @@ theorem seq_typed {ctx : Ctx} {first second : Exp} (okFirst : VisitsTyped ctx fi
           (fun _ m => by simp [callSites, m]))
         typed x member
 
-theorem ite_typed {ctx : Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
+private theorem ite_typed {ctx : Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
     (okThen : VisitsTyped ctx thenBranch) (okElse : VisitsTyped ctx elseBranch) :
     VisitsTyped ctx (.ite cond thenBranch elseBranch) := by
   intro scope st ty run typed x member
@@ -150,7 +148,7 @@ theorem ite_typed {ctx : Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
         typedE x member
   · simp at member
 
-theorem matchEnum_typed {ctx : Ctx} {scrut : Place} {arms : ExpList} (okArms : ArmsTyped ctx arms) :
+private theorem matchEnum_typed {ctx : Ctx} {scrut : Place} {arms : ExpList} (okArms : ArmsTyped ctx arms) :
     VisitsTyped ctx (.matchEnum scrut arms) := by
   intro scope st ty run typed x member
   simp only [visits, List.mem_cons] at member
@@ -168,7 +166,7 @@ theorem matchEnum_typed {ctx : Ctx} {scrut : Place} {arms : ExpList} (okArms : A
     obtain ⟨pty, tk, runArm, typedArm, -⟩ := matchEnum_arm_run run typed resolved got found
     exact okArms.at found _ _ tk runArm typedArm x member
 
-theorem switch_typed {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp}
+private theorem switch_typed {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp}
     (okArms : ArmsTyped ctx arms) (okDflt : VisitsTyped ctx dflt) :
     VisitsTyped ctx (.switch scrut cases arms dflt) := by
   intro scope st ty run typed x member
@@ -199,7 +197,7 @@ theorem switch_typed {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpLi
         typedDflt x member
 
 /-- The visits of the iterations of a loop are typed. -/
-theorem iterate_typed {ctx : Ctx} {scope : Scope} {s : Scalar} {body : Exp} {h : Nat}
+private theorem iterate_typed {ctx : Ctx} {scope : Scope} {s : Scalar} {body : Exp} {h : Nat}
     (okBody : VisitsTyped ctx body)
     (runBody :
       ∀ i st,
@@ -247,7 +245,7 @@ theorem iterate_typed {ctx : Ctx} {scope : Scope} {s : Scalar} {body : Exp} {h :
       | brk
       | ret _ => simp only [evalBody, Option.map_some, Outcome.pop, List.not_mem_nil] at member
 
-theorem loop_typed {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
+private theorem loop_typed {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
     (okBody : VisitsTyped ctx body) : VisitsTyped ctx (.loop s lo hi limit body) := by
   intro scope st ty run typed x member
   simp only [visits, List.mem_cons] at member
@@ -268,7 +266,7 @@ theorem loop_typed {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat} {body :
 mutual
 /-- Every visit of a run of a term the checks accept is typed, by structural induction on the
 term. -/
-theorem visits_typed (ctx : Ctx) : (e : Exp) → VisitsTyped ctx e
+private theorem visits_typed (ctx : Ctx) : (e : Exp) → VisitsTyped ctx e
   | .letIn _ bound body => letIn_typed (visits_typed ctx bound) (visits_typed ctx body)
   | .assign _ rhs => assign_typed (visits_typed ctx rhs)
   | .seq first second => seq_typed (visits_typed ctx first) (visits_typed ctx second)
@@ -281,7 +279,7 @@ theorem visits_typed (ctx : Ctx) : (e : Exp) → VisitsTyped ctx e
     .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont | .ret _ =>
     leaf_typed fun _ => by simp only [visits]
 /-- Every visit of a run of an arm of a list is typed. -/
-theorem arms_typed (ctx : Ctx) : (arms : ExpList) → ArmsTyped ctx arms
+private theorem arms_typed (ctx : Ctx) : (arms : ExpList) → ArmsTyped ctx arms
   | .nil => trivial
   | .cons arm rest => ⟨visits_typed ctx arm, arms_typed ctx rest⟩
 end
@@ -289,7 +287,7 @@ end
 /-! ## Functions and slices -/
 
 /-- Every visit of a run of a checked function, passed what fits its signature, is typed. -/
-theorem fn_typed {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) {passed : List Val}
+public theorem fn_typed {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) {passed : List Val}
     {world : World} (passedFit : Each PassedFits f.sig.params passed) :
     ∀ x ∈ Borrow.NoAlias.fnVisits ctx f passed world, Typed ctx x := by
   intro x member
@@ -301,14 +299,14 @@ theorem fn_typed {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) {passed : Li
   exact visits_typed ctx f.body _ _ tyB run typed x member
 
 /-- Every slice the store holds lies within its array. This is a `Prop`. -/
-def _root_.Millipede.Core.State.SlicesWithin (st : State) : Prop :=
+@[expose] public def _root_.Millipede.Core.State.SlicesWithin (st : State) : Prop :=
   ∀ (idx : Nat) (array : Path) (start len : Nat),
     st.cells[idx]? = some (.slice array start len) →
       ∃ elems, st.get array = some (.agg elems) ∧ start + len ≤ elems.length
 
 /-- In a store of its types every slice lies within its array, because the array is of an array
 type as long as the slice's type says. -/
-theorem StoreOk.within {tys : List Ty} {st : State} (store : StoreOk tys st) : st.SlicesWithin := by
+public theorem StoreOk.within {tys : List Ty} {st : State} (store : StoreOk tys st) : st.SlicesWithin := by
   intro idx array start len got
   have lt : idx < st.cells.length := (List.getElem?_eq_some_iff.mp got).1
   have cell : st.cellAt (st.cells.length - 1 - idx) = some (.slice array start len) := by
@@ -339,14 +337,14 @@ theorem StoreOk.within {tys : List Ty} {st : State} (store : StoreOk tys st) : s
   · cases h
 
 /-- At a typed visit every slice the store holds lies within its array. -/
-theorem Typed.within {ctx : Ctx} {x : Borrow.NoAlias.Visit} (typed : Typed ctx x) :
+public theorem Typed.within {ctx : Ctx} {x : Borrow.NoAlias.Visit} (typed : Typed ctx x) :
     x.state.SlicesWithin := by
   obtain ⟨_, _, run, -⟩ := typed
   exact run.ok.store.within
 
 /-- At a typed visit of a call, what the call passes fits the parameters of the signature it calls
 at. -/
-theorem Typed.passed {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List Atom} {st : State}
+public theorem Typed.passed {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List Atom} {st : State}
     (typed : Typed ctx ⟨.call callee sig args, st⟩) {vals passed : List Val}
     (got : args.mapM (Atom.eval ctx.width st.cells) = some vals)
     (passedIs : st.passArgs sig.params vals = some passed) : Each PassedFits sig.params passed := by
@@ -359,7 +357,7 @@ theorem Typed.passed {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List Atom
     · exact (Borrow.NoAlias.ofSig_ok ‹_›).1
   exact passArgs_fits run.ok.store (run.ok.args checked (run.width ▸ got)) params passedIs
 
-theorem checkArgs_at {ctx : Check.Ctx} :
+private theorem checkArgs_at {ctx : Check.Ctx} :
     ∀ {tys : List Ty} {args : List Atom},
       Check.checkArgs ctx tys args = .ok () →
         ∀ (k : Nat) (ty : Ty) (a : Atom),
@@ -375,7 +373,7 @@ theorem checkArgs_at {ctx : Check.Ctx} :
   | _ :: _, [], checked, _, _, _, _, _ => by simp [Check.checkArgs] at checked
 
 /-- At a typed visit of a call, an argument variable for a slice parameter holds a slice. -/
-theorem Typed.call_slice {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List Atom} {st : State}
+public theorem Typed.call_slice {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List Atom} {st : State}
     (typed : Typed ctx ⟨.call callee sig args, st⟩) {k idx : Nat} {ty : Ty} {v : Val}
     (hty : sig.params[k]? = some ty) (sl : Inline.isSlice ty = true)
     (ha : args[k]? = some (.var idx)) (hv : st.cells[idx]? = some v) :

@@ -13,8 +13,6 @@ places the value points at pass `Borrow.escape`, carrying each pair of reference
 levels by `Ghost.pairOk_move`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
@@ -23,7 +21,7 @@ open Millipede.Core
 holders may have other levels, when the two holders stay apart, are live in the second state
 only if they are in the first, have the same exclusiveness, and each link of the first is a
 link of the second. -/
-theorem Ghost.pairOk_move {g g' : Ghost} {live live' : List Nat} {h1 h2 h1' h2' : Nat}
+private theorem Ghost.pairOk_move {g g' : Ghost} {live live' : List Nat} {h1 h2 h1' h2' : Nat}
     {x1 x2 : Held} (h : g.pairOk live (h1, x1) (h2, x2) = true) (hne : h1' ≠ h2' → h1 ≠ h2)
     (hlive : h1' ∈ live' → h2' ∈ live' → h1 ∈ live ∧ h2 ∈ live)
     (hex1 : g'.exclusiveAt h1' x1 = g.exclusiveAt h1 x1)
@@ -35,14 +33,14 @@ theorem Ghost.pairOk_move {g g' : Ghost} {live live' : List Nat} {h1 h2 h1' h2' 
   grind
 
 /-- `Borrow.escape` keeps every place not rooted at the variable going out of scope. -/
-theorem escape_keep {lvl : Nat} {ty : Ty} {binder : String} {targets t : List Target}
+private theorem escape_keep {lvl : Nat} {ty : Ty} {binder : String} {targets t : List Target}
     (h : escape lvl ty binder targets = .ok t) : ∀ x ∈ targets, x.root ≠ lvl → x ∈ t := by
   unfold escape at h; split at h; · cases h; exact fun _ hx _ => hx
   split at h <;> cases h; exact fun _ hx hne => List.mem_filter.mpr ⟨hx, bne_iff_ne.mpr hne⟩
 
 /-- A variable dropped from under a value: the state below both, the dropped variable, the
 value, and the places the value points at after the drop. This is data. -/
-structure Drop where
+public structure Drop where
   /-- the state below the dropped variable -/
   st : State
   /-- the dropped variable, its value and its loans -/
@@ -54,7 +52,7 @@ structure Drop where
 
 /-- What dropping a variable from under a value needs, with the variables `live` live after
 it besides the value. This is proof-only evidence. -/
-structure DropOk (g : Ghost) (d : Drop) (live : List Nat) : Prop where
+public structure DropOk (g : Ghost) (d : Drop) (live : List Nat) : Prop where
   /-- the invariant with the dropped variable and the value, the value live -/
   inv :
     ((g.pushed d.dropped).pushed d.value).Inv (live ++ [g.ctx.vars.length + 1])
@@ -75,7 +73,7 @@ it after the drop, by `Ghost.Inv.push`, whose conditions on the value hold befor
 value holds no reference into the dropped cell: such a reference is covered by a loan on the
 dropped variable, which `Borrow.escape` allows only when the variable holds references, and no
 reference points into a cell that holds references. -/
-theorem Ghost.Inv.drop {g : Ghost} {d : Drop} {live : List Nat} (h : DropOk g d live) :
+public theorem Ghost.Inv.drop {g : Ghost} {d : Drop} {live : List Nat} (h : DropOk g d live) :
     (g.pushed ⟨d.value.ty, d.value.binder, d.targets, d.value.v⟩).Inv (live ++ [g.ctx.vars.length])
       (d.st.push d.value.v) := by
   have hold := h.inv; obtain ⟨_, _, hesc, hsub⟩ := h.escape

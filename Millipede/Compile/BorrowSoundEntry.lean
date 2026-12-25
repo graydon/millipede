@@ -12,15 +12,13 @@ parameter a value of the shape of its type. So every reference points down at a 
 references, no loan is needed to cover it, and no two parameters' references share a cell.
 -/
 
-@[expose] public section
-
 namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
 
 /-- What `Core.entryCells` lays out, given the parameter types and the first target level.
 This is proof-only evidence. -/
-structure EntrySpec (tys : List Ty) (next : Nat) (e : EntryCells) : Prop where
+public structure EntrySpec (tys : List Ty) (next : Nat) (e : EntryCells) : Prop where
   /-- one cell per parameter -/
   len : e.params.length = tys.length
   /-- the target cells hold no reference -/
@@ -37,7 +35,7 @@ structure EntrySpec (tys : List Ty) (next : Nat) (e : EntryCells) : Prop where
   distinct :
     e.params.Pairwise (fun a b => ∀ x ∈ held a, ∀ y ∈ held b, x.span.path.root ≠ y.span.path.root)
 
-theorem entrySpec :
+public theorem entrySpec :
     ∀ {tys : List Ty} {vs : List Val} {next : Nat} {e : EntryCells},
       (∀ v ∈ vs, refFree v = true) → entryCells tys vs next = some e → EntrySpec tys next e
   | [], [], _, _, _, h => by
@@ -69,13 +67,13 @@ theorem entrySpec :
 /-! ## The state at entry -/
 
 /-- The store at entry holds the target cells and then the parameters, oldest first. -/
-theorem start_cellAt {e : EntryCells} {world : World} (lvl : Nat) :
+public theorem start_cellAt {e : EntryCells} {world : World} (lvl : Nat) :
     ({ cells := e.params.reverse ++ e.targets.reverse, world, steps := 0 } : State).cellAt lvl =
       (e.targets ++ e.params)[lvl]? := by
   rw [← List.reverse_append]; simp only [State.cellAt, List.length_reverse]; grind
 
 /-- The visit of the body of a function that passes the checks, at its entry, is good. -/
-theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val)
+public theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val)
     (world : World) {entry : EntryCells} (hprem : Premises ctx callable f args)
     (hentry : entryCells f.sig.params args 0 = some entry) :
     CVisit.good

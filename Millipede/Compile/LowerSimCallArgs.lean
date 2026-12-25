@@ -15,8 +15,6 @@ values of the exclusive references and slices it was passed over their spans, an
 keeps `Inv` with memory that holds the callee's bytes over those spans, `copyBack`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -25,7 +23,7 @@ open Millipede.Core
 parameter of type `ty`, where `homeOf` finds the homes of paths. When `cCall` holds, a 32-bit
 scalar word is sign-extended across 64 bits to match C's RISC-V calling convention. Proof-only
 evidence. -/
-def ArgHolds (width : Width) (homeOf : Path → Option PathHome) (cCall : Bool := false) :
+@[expose] public def ArgHolds (width : Width) (homeOf : Path → Option PathHome) (cCall : Bool := false) :
     ParamClass → Ty → Val → List Nat → Prop
   | .none, _, v, ws => v = .unit ∧ ws = []
   | .word size, ty, v, ws =>
@@ -50,7 +48,7 @@ def ArgHolds (width : Width) (homeOf : Path → Option PathHome) (cCall : Bool :
   | _, _, _, _ => False
 
 /-- What the words of a call's arguments show of the values passed, parameter by parameter. -/
-def ArgsHold (width : Width) (homeOf : Path → Option PathHome) (cCall : Bool := false) :
+@[expose] public def ArgsHold (width : Width) (homeOf : Path → Option PathHome) (cCall : Bool := false) :
     List ParamClass → List Ty → List Val → List Nat → Prop
   | [], [], [], ws => ws = []
   | c :: cs, t :: ts, v :: vs, ws =>
@@ -59,7 +57,7 @@ def ArgsHold (width : Width) (homeOf : Path → Option PathHome) (cCall : Bool :
   | _, _, _, _ => False
 
 /-- A cell of type `Unit` holds `()`. -/
-theorem Holds.unit {width : Width} {homeOf : Path → Option PathHome} {fst : Flat.State width.bits}
+public theorem Holds.unit {width : Width} {homeOf : Path → Option PathHome} {fst : Flat.State width.bits}
     {cell : Cell} {v : Val} (h : Holds width homeOf fst cell v) (unit : cell.ty = .unit) :
     v = .unit := by
   unfold Holds at h; split at h
@@ -73,7 +71,7 @@ theorem Holds.unit {width : Width} {homeOf : Path → Option PathHome} {fst : Fl
   · obtain ⟨w, enc, -⟩ := h; cases v <;> simp only [Ty.encodeIn, unit, reduceCtorEq] at enc; rfl
 
 /-- What the class of a parameter's type says of the type, on a target with 64-bit words. -/
-theorem ofTy_class {width : Width} (bits : width.bits = 64) {i : Nat} {ty : Ty} {cls : ParamClass}
+public theorem ofTy_class {width : Width} (bits : width.bits = 64) {i : Nat} {ty : Ty} {cls : ParamClass}
     (h : ParamClass.ofTy width i ty = .ok cls) :
     (cls = .none ∧ ty = .unit) ∨
       (∃ size,
@@ -105,7 +103,7 @@ theorem ofTy_class {width : Width} (bits : width.bits = 64) {i : Nat} {ty : Ty} 
 
 /-- What the code of one argument starts from: the states are related, and the atom has the
 checked type and a value. Proof-only evidence. -/
-structure ArgStart {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (st : State)
+public structure ArgStart {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (st : State)
     (fst : Flat.State width.bits) (a : Atom) (ty : Ty) (v : Val) : Prop where
   /-- the states are related -/
   inv : Inv run scope alloc st fst
@@ -115,7 +113,7 @@ structure ArgStart {width : Width} (run : Run width) (scope : Scope) (alloc : Al
   value : a.eval width st.cells = some v
 
 /-- The type `atomSrc` gives an argument is its checked type. -/
-theorem ArgStart.srcTy {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
+private theorem ArgStart.srcTy {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
     {st : State} {fst : Flat.State width.bits} {a : Atom} {ty ty' : Ty} {v : Val} {code : Flat.Stmt}
     {src : Src} (start : ArgStart run scope alloc st fst a ty v)
     (lowered : atomSrc scope a alloc = .ok ((code, src, ty'), mid)) : ty' = ty :=
@@ -124,7 +122,7 @@ theorem ArgStart.srcTy {width : Width} {run : Run width} {scope : Scope} {alloc 
 
 /-- The operand `atomOperand` gives a word-held atom holds the atom's word after its code, which
 changes only temporaries, and a slot it names was allocated. -/
-theorem atomOperand_holds {width : Width} {run : Run width} {scope : Scope} {alloc after : Alloc}
+private theorem atomOperand_holds {width : Width} {run : Run width} {scope : Scope} {alloc after : Alloc}
     {st : State} {fst : Flat.State width.bits} {a : Atom} {ty : Ty} {v : Val} {code : Flat.Stmt}
     {op : Flat.Operand} (start : ArgStart run scope alloc st fst a ty v)
     (isWord : Ty.isWord ty = true) (lowered : atomOperand scope a alloc = .ok ((code, op), after)) :
@@ -171,7 +169,7 @@ theorem atomOperand_holds {width : Width} {run : Run width} {scope : Scope} {all
   | pair _ => simp at rest
 
 /-- `atomSrc` finds an atom in memory at the start of the bytes its slot points at. -/
-theorem atomSrc_mem_zero {scope : Scope} {a : Atom} {alloc mid : Alloc} {code : Flat.Stmt}
+private theorem atomSrc_mem_zero {scope : Scope} {a : Atom} {alloc mid : Alloc} {code : Flat.Stmt}
     {t o : Nat} {ty : Ty} (h : atomSrc scope a alloc = .ok ((code, .mem t o, ty), mid)) :
     o = 0 := by
   cases a <;>
@@ -186,7 +184,7 @@ theorem atomSrc_mem_zero {scope : Scope} {a : Atom} {alloc mid : Alloc} {code : 
   · obtain ⟨_, _, _, ⟨_, hx, _⟩, _⟩ := h; cases hx; rfl
 
 /-- An argument of type `Unit` is `()`. -/
-theorem ArgStart.unit {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+public theorem ArgStart.unit {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
     {fst : Flat.State width.bits} {a : Atom} {v : Val}
     (start : ArgStart run scope alloc st fst a .unit v) : v = .unit := by
   obtain ⟨ctx, agrees, typed⟩ := start.agrees; have value := start.value
@@ -239,7 +237,7 @@ private theorem argWords_sext32 {width : Width} {homeOf : Path → Option PathHo
 
 /-- The words `argWords` gives one argument show its value as `ArgHolds` says, after code that
 changes only temporaries, and a slot they name was allocated. -/
-theorem argWords_holds {width : Width} {run : Run width} {scope : Scope} {alloc after : Alloc}
+private theorem argWords_holds {width : Width} {run : Run width} {scope : Scope} {alloc after : Alloc}
     {st : State} {fst : Flat.State width.bits} {a : Atom} {ty : Ty} {v : Val} {i : Nat}
     {cCall : Bool} {cls : ParamClass} {code : Flat.Stmt} {ops : List Flat.Operand}
     (start : ArgStart run scope alloc st fst a ty v)
@@ -410,7 +408,7 @@ theorem argWords_holds {width : Width} {run : Run width} {scope : Scope} {alloc 
     | mem _ _ => simp at rest
 
 /-- An argument's words are as many as its class takes. -/
-theorem ArgHolds.length {width : Width} {homeOf : Path → Option PathHome} {cCall : Bool}
+public theorem ArgHolds.length {width : Width} {homeOf : Path → Option PathHome} {cCall : Bool}
     {cls : ParamClass} {ty : Ty} {v : Val} {ws : List Nat}
     (h : ArgHolds width homeOf cCall cls ty v ws) : ws.length = cls.wordCount := by
   unfold ArgHolds at h; split at h
@@ -421,7 +419,7 @@ theorem ArgHolds.length {width : Width} {homeOf : Path → Option PathHome} {cCa
   · cases h
 
 /-- Operands whose slots a run leaves alone keep their words. -/
-theorem OnlyFresh.operands {w : Nat} {alloc : Alloc} {fst fst' : Flat.State w}
+public theorem OnlyFresh.operands {w : Nat} {alloc : Alloc} {fst fst' : Flat.State w}
     (fresh : OnlyFresh alloc fst fst') {ops : List Flat.Operand}
     (below : ∀ op ∈ ops, ∀ n, op = .slot n → n < alloc.nextSlot) :
     ops.map (fun op => (op.eval fst'.frame).toNat) =
@@ -432,7 +430,7 @@ theorem OnlyFresh.operands {w : Nat} {alloc : Alloc} {fst fst' : Flat.State w}
     | imm _ => rfl
 
 /-- What the code of a call's arguments starts from. Proof-only evidence. -/
-structure ArgsStart {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (st : State)
+public structure ArgsStart {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (st : State)
     (fst : Flat.State width.bits) (classes : List ParamClass) (tys : List Ty) (args : List Atom)
     (vals : List Val) : Prop where
   /-- the states are related -/
@@ -446,7 +444,7 @@ structure ArgsStart {width : Width} (run : Run width) (scope : Scope) (alloc : A
 
 /-- The words `argsWords` gives show the arguments' values as `ArgsHold` says, after code that
 changes only temporaries, and a slot they name was allocated. -/
-theorem argsWords_holds {width : Width} {run : Run width} {scope : Scope} {st : State}
+public theorem argsWords_holds {width : Width} {run : Run width} {scope : Scope} {st : State}
     {cCall : Bool} :
     ∀ {classes : List ParamClass} {tys : List Ty} {args : List Atom} {vals : List Val}
       {alloc after : Alloc} {fst : Flat.State width.bits} {code : Flat.Stmt}
@@ -516,7 +514,7 @@ theorem argsWords_holds {width : Width} {run : Run width} {scope : Scope} {st : 
 /-! ## What a call's words show -/
 
 /-- An array's encoding is the encodings of three runs of its elements, one after another. -/
-theorem Ty.encode_arr_append (width : Width) (elem : Ty) (A B C : List Val) (bytes : List UInt8) :
+private theorem Ty.encode_arr_append (width : Width) (elem : Ty) (A B C : List Val) (bytes : List UInt8) :
     Ty.encode width (.arr elem (A ++ B ++ C).length) (.agg (A ++ B ++ C)) = some bytes ↔
       ∃ bA bB bC,
         Ty.encode width (.arr elem A.length) (.agg A) = some bA ∧
@@ -529,7 +527,7 @@ theorem Ty.encode_arr_append (width : Width) (elem : Ty) (A B C : List Val) (byt
 
 /-- An array's encoding is those of the elements before a run, of the run and of the elements
 after it, and replacing the run's elements by as many others replaces the run's bytes. -/
-theorem Ty.encode_run {width : Width} {elem : Ty} {count start len : Nat} {old : Val}
+private theorem Ty.encode_run {width : Width} {elem : Ty} {count start len : Nat} {old : Val}
     {bytes : List UInt8} (enc : Ty.encode width (.arr elem count) old = some bytes)
     (fit : start + len ≤ count) :
     ∃ elems bA bB bC,
@@ -571,7 +569,7 @@ theorem Ty.encode_run {width : Width} {elem : Ty} {count start len : Nat} {old :
 
 /-- The bytes a reference or a slice passes, from the home of its path, when it may pass them:
 its first byte, as a word holds it, its number of bytes, and whether it is exclusive. -/
-def spanIn (width : Width) (homeOf : Path → Option PathHome) (exclusive : Bool)
+public def spanIn (width : Width) (homeOf : Path → Option PathHome) (exclusive : Bool)
     (s : Borrow.NoAlias.Span) : Option Span :=
   (homeOf s.path).bind fun home =>
     if (!exclusive || home.writable) = true then
@@ -579,18 +577,18 @@ def spanIn (width : Width) (homeOf : Path → Option PathHome) (exclusive : Bool
     else none
 
 /-- The span an argument of a parameter type passes, if it passes one. -/
-def argSpan (width : Width) (homeOf : Path → Option PathHome) (ty : Ty) (v : Val) : Option Span :=
+private def argSpan (width : Width) (homeOf : Path → Option PathHome) (ty : Ty) (v : Val) : Option Span :=
   if ty.isByRef then (Borrow.NoAlias.Span.ofVal v).bind (spanIn width homeOf ty.isExclusive)
   else none
 
 /-- The spans the arguments of a call pass, in parameter order. -/
-def argSpans (width : Width) (homeOf : Path → Option PathHome) : List Ty → List Val → List Span
+public def argSpans (width : Width) (homeOf : Path → Option PathHome) : List Ty → List Val → List Span
   | ty :: tys, v :: vs => (argSpan width homeOf ty v).toList ++ argSpans width homeOf tys vs
   | _, _ => []
 
 /-- A run of a place's bytes lies inside a cell, ends below `2 ^ bits` and is readable, and
 writable where the run may write when the place may be written. -/
-theorem Inv.runAccess {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+private theorem Inv.runAccess {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
     {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path} {home : PathHome}
     (h : homeIn run scope path = some home) {r : Option (Nat × Nat)} {lo len : Nat}
     (hr : runIn width home.ty home.addr r = some (lo, len)) :
@@ -620,7 +618,7 @@ theorem Inv.runAccess {width : Width} {run : Run width} {scope : Scope} {alloc :
 
 /-- Memory holds bytes read from a run of a place's bytes, at the run's first byte as a word
 holds it, and they may be accessed as the place may. -/
-theorem Inv.holdsRun {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+private theorem Inv.holdsRun {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
     {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path} {home : PathHome}
     (h : homeIn run scope path = some home) {r : Option (Nat × Nat)} {lo len : Nat}
     (hr : runIn width home.ty home.addr r = some (lo, len)) {bytes : List UInt8}
@@ -640,7 +638,7 @@ theorem Inv.holdsRun {width : Width} {run : Run width} {scope : Scope} {alloc : 
 
 /-- An address and a size that end at most at `2 ^ bits` end there with the address taken
 modulo `2 ^ bits`. -/
-theorem mod_add_le {a size n : Nat} (h : a + size ≤ 2 ^ n) : a % 2 ^ n + size ≤ 2 ^ n := by
+private theorem mod_add_le {a size n : Nat} (h : a + size ≤ 2 ^ n) : a % 2 ^ n + size ≤ 2 ^ n := by
   rcases Nat.eq_zero_or_pos size with rfl | pos
   · exact Nat.le_of_lt (by simpa using Nat.mod_lt a (Nat.two_pow_pos n))
   · rw [Nat.mod_eq_of_lt (by omega)]; exact h
@@ -656,7 +654,7 @@ private theorem argSpan_some {width : Width} {homeOf : Path → Option PathHome}
 
 /-- Words that show an argument's value as `ArgHolds` says represent the value the call passes
 for it, and the span they pass is the one `argSpan` finds. -/
-theorem paramView_holds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+private theorem paramView_holds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {i : Nat}
     {cCall : Bool} {cls : ParamClass} {ty : Ty} {v : Val} {ws : List Nat}
     (classOk : ParamClass.ofTy width i ty = .ok cls)
@@ -717,7 +715,7 @@ theorem paramView_holds {width : Width} {run : Run width} {scope : Scope} {alloc
 
 /-- Words that show a call's arguments as `ArgsHold` says represent the values the call passes,
 with the spans `argSpans` finds. -/
-theorem argsView_holds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+private theorem argsView_holds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {cCall : Bool} :
     ∀ (classes : List ParamClass) (tys : List Ty) (vals : List Val) (ws : List Nat) (i : Nat),
       paramClasses width i tys = .ok classes →
@@ -745,7 +743,7 @@ theorem argsView_holds {width : Width} {run : Run width} {scope : Scope} {alloc 
 
 /-- Spans of which every exclusive one shares no byte with another, as a pairwise relation, lie
 apart as a call needs. -/
-theorem exclusiveApart_of_pairwise {spans : List Span}
+private theorem exclusiveApart_of_pairwise {spans : List Span}
     (h : spans.Pairwise fun s t => (s.exclusive || t.exclusive) = true → s.disjoint t = true) :
     exclusiveApart spans = true := by
   simp only [exclusiveApart, List.all_eq_true, List.mem_range, List.getD_eq_getElem?_getD]
@@ -760,7 +758,7 @@ theorem exclusiveApart_of_pairwise {spans : List Span}
   · simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hx; simp [hx]
 
 /-- The spans `argSpans` finds are those of the borrow checker's spans that have a home. -/
-theorem argSpans_filterMap (width : Width) (homeOf : Path → Option PathHome) :
+public theorem argSpans_filterMap (width : Width) (homeOf : Path → Option PathHome) :
     ∀ (tys : List Ty) (vals : List Val),
       argSpans width homeOf tys vals =
         (Borrow.NoAlias.argSpans tys vals).filterMap fun p => spanIn width homeOf p.2 p.1
@@ -778,7 +776,7 @@ theorem argSpans_filterMap (width : Width) (homeOf : Path → Option PathHome) :
 
 /-- Two spans of a call's arguments, of which one is exclusive and which do not overlap in Core,
 share no byte. -/
-theorem spanIn_apart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+private theorem spanIn_apart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
     {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a b : Borrow.NoAlias.Span}
     {ea eb : Bool} {sa sb : Span} (ha : spanIn width (homeIn run scope) ea a = some sa)
     (hb : spanIn width (homeIn run scope) eb b = some sb)
@@ -825,7 +823,7 @@ theorem spanIn_apart {width : Width} {run : Run width} {scope : Scope} {alloc : 
       simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at this; omega
 
 /-- The borrow checker's guarantee at a call, as a pairwise relation of the arguments' spans. -/
-theorem apart_pairwise :
+private theorem apart_pairwise :
     ∀ {l : List (Borrow.NoAlias.Span × Bool)},
       Borrow.NoAlias.apart l = true →
         l.Pairwise fun p q => (!(p.2 || q.2) || !p.1.overlaps q.1) = true
@@ -835,7 +833,7 @@ theorem apart_pairwise :
     exact List.Pairwise.cons (fun q hq => h.1 q hq) (apart_pairwise h.2)
 
 /-- A span `spanIn` finds is exclusive as asked, and lies inside a cell when it has bytes. -/
-theorem spanIn_cell {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+public theorem spanIn_cell {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
     {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {ex : Bool}
     {s : Borrow.NoAlias.Span} {S : Span} (h : spanIn width (homeIn run scope) ex s = some S) :
     S.exclusive = ex ∧
@@ -850,7 +848,7 @@ theorem spanIn_cell {width : Width} {run : Run width} {scope : Scope} {alloc : A
   simp only at pos ⊢; rw [Nat.mod_eq_of_lt (by omega)]; exact ⟨lo₀, hi₀⟩
 
 /-- A call's arguments' words take as many words as their classes. -/
-theorem ArgsHold.length {width : Width} {homeOf : Path → Option PathHome} {cCall : Bool} :
+public theorem ArgsHold.length {width : Width} {homeOf : Path → Option PathHome} {cCall : Bool} :
     ∀ {classes : List ParamClass} {tys : List Ty} {vals : List Val} {ws : List Nat},
       ArgsHold width homeOf cCall classes tys vals ws → ws.length = (classes.map (·.wordCount)).sum
   | [], [], [], _, h => by
@@ -863,7 +861,7 @@ theorem ArgsHold.length {width : Width} {homeOf : Path → Option PathHome} {cCa
 /-- The words of a call's hidden result pointer: none when the result does not go through one,
 and else the address of a buffer of the result's bytes that ends below `2 ^ bits`, may be
 written and shares no byte with a cell. Proof-only evidence. -/
-def HiddenWords {width : Width} (run : Run width) (scope : Scope) (mem : Memory) (cls : ResultClass)
+@[expose] public def HiddenWords {width : Width} (run : Run width) (scope : Scope) (mem : Memory) (cls : ResultClass)
     (hw : List Nat) : Prop :=
   match cls with
   | .hidden bytes =>
@@ -877,7 +875,7 @@ def HiddenWords {width : Width} (run : Run width) (scope : Scope) (mem : Memory)
 /-- Words that show a call's arguments as `ArgsHold` says, after the words of a hidden result
 pointer, are a call's input that represents the values the call passes, when the borrow checker's
 guarantee holds at the call. -/
-theorem callView_holds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+public theorem callView_holds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {cCall : Bool}
     {sig : Sig} {conv : Convention} {vals : List Val} {ws hw : List Nat}
     (convOk : Convention.ofSig width sig = .ok conv)
@@ -927,13 +925,13 @@ theorem callView_holds {width : Width} {run : Run width} {scope : Scope} {alloc 
 /-! ## Writing the final values back -/
 
 /-- Memory `mem` with the bytes of memory `M` over every exclusive span, the later last. -/
-def copyBack (M : Memory) (spans : List Span) (mem : Memory) : Memory :=
+@[expose] public def copyBack (M : Memory) (spans : List Span) (mem : Memory) : Memory :=
   spans.foldl (fun m s => if s.exclusive then m.writeBytes s.addr (M.readBytes s.addr s.len) else m)
     mem
 
 /-- Copying bytes back keeps the regions, gives `M`'s bytes over the exclusive spans and keeps
 every other byte. -/
-theorem copyBack_bytes (M : Memory) :
+public theorem copyBack_bytes (M : Memory) :
     ∀ (spans : List Span) (mem : Memory),
       (copyBack M spans mem).regions = mem.regions ∧
         ∀ a,
@@ -961,7 +959,7 @@ theorem copyBack_bytes (M : Memory) :
     · simp
 
 /-- Bytes that end below `2 ^ bits` are written at their address taken modulo `2 ^ bits`. -/
-theorem writeBytes_mod {mem : Memory} {addr n bits : Nat} {bytes : List UInt8}
+private theorem writeBytes_mod {mem : Memory} {addr n bits : Nat} {bytes : List UInt8}
     (len : bytes.length = n) (fits : addr + n ≤ 2 ^ bits) :
     mem.writeBytes (addr % 2 ^ bits) bytes = mem.writeBytes addr bytes := by
   rcases Nat.eq_zero_or_pos n with zero | pos
@@ -970,7 +968,7 @@ theorem writeBytes_mod {mem : Memory} {addr n bits : Nat} {bytes : List UInt8}
 
 /-- The parameters' types allow the call and the words show the arguments, for some classes.
 Proof-only evidence. -/
-def ArgsOk (width : Width) (homeOf : Path → Option PathHome) (cCall : Bool) (tys : List Ty)
+@[expose] public def ArgsOk (width : Width) (homeOf : Path → Option PathHome) (cCall : Bool) (tys : List Ty)
     (vals : List Val) : Prop :=
   ∃ classes ws i,
     paramClasses width i tys = .ok classes ∧ ArgsHold width homeOf cCall classes tys vals ws
@@ -988,7 +986,7 @@ private theorem copyBack_write {width : Width} {run : Run width} {scope : Scope}
 
 /-- Writing the final values of a call's exclusive references and slices back to their places
 keeps `Inv`, with memory that holds the bytes of the callee's memory `M` over their spans. -/
-theorem writeBack_inv {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {M : Memory}
+public theorem writeBack_inv {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {M : Memory}
     {cCall : Bool} {extra : List Span} :
     ∀ (tys : List Ty) (vals finals : List Val) {st st' : State} {F : Flat.State width.bits},
       Inv run scope alloc st F →

@@ -11,8 +11,6 @@ Every term that computes a value ends with code that puts the value at its desti
 home of a place changes one cell, and `Inv.update` keeps `Inv` with that cell's new value.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -23,7 +21,7 @@ variable {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st :
 /-! ## Changing one cell -/
 
 /-- What a change from `fst₀` to `fst` that writes `v` to cell `i` keeps. Proof-only evidence. -/
-structure CellWrite {width : Width} (run : Run width) (scope : Scope) (st : State)
+private structure CellWrite {width : Width} (run : Run width) (scope : Scope) (st : State)
     (fst₀ fst : Flat.State width.bits) (i : Nat) (v : Val) : Prop where
   /-- the cell is in the store -/
   index : i < st.cells.length
@@ -54,7 +52,7 @@ structure CellWrite {width : Width} (run : Run width) (scope : Scope) (st : Stat
   down : pointsBelow (st.cells.length - 1 - i) v = true
 
 /-- Two cells at different indices of a list whose slots are distinct share no slot. -/
-theorem slots_apart {cells : List Cell} (nodup : (cells.flatMap Cell.slots).Nodup) {i j : Nat}
+public theorem slots_apart {cells : List Cell} (nodup : (cells.flatMap Cell.slots).Nodup) {i j : Nat}
     (ne : i ≠ j) {c d : Cell} (hc : cells[i]? = some c) (hd : cells[j]? = some d) {n : Nat}
     (inC : n ∈ c.slots) : n ∉ d.slots := by
   induction cells generalizing i j with
@@ -70,7 +68,7 @@ theorem slots_apart {cells : List Cell} (nodup : (cells.flatMap Cell.slots).Nodu
     · exact ih nodup.2.1 (by omega) hc hd
 
 /-- Changing one cell as `CellWrite` says keeps `Inv` of the state with that cell's new value. -/
-theorem Inv.update {i : Nat} (inv : Inv run scope alloc st fst₀)
+private theorem Inv.update {i : Nat} (inv : Inv run scope alloc st fst₀)
     (write : CellWrite run scope st fst₀ fst i v) :
     Inv run scope alloc { st with cells := st.cells.set i v } fst := by
   have len := inv.cells.1
@@ -139,7 +137,7 @@ theorem Inv.update {i : Nat} (inv : Inv run scope alloc st fst₀)
 /-! ## What code that stores a value leaves -/
 
 /-- What code that puts `v` at a destination leaves, run from `fst₀`. Proof-only evidence. -/
-def Stored {width : Width} (homeOf : Path → Option PathHome) (alloc : Alloc) (ty : Ty) (v : Val)
+@[expose] public def Stored {width : Width} (homeOf : Path → Option PathHome) (alloc : Alloc) (ty : Ty) (v : Val)
     (fst₀ fst : Flat.State width.bits) : Dest → Prop
   | .none => OnlyFresh alloc fst₀ fst
   | .slot n =>
@@ -157,7 +155,7 @@ def Stored {width : Width} (homeOf : Path → Option PathHome) (alloc : Alloc) (
           { fst₀ with mem := fst₀.mem.writeBytes (effectiveAddr (fst₀.frame.slots a) o) bytes } fst
 
 /-- What `stored_finish` needs before the code that stores a value. Proof-only evidence. -/
-structure StoreReady {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (st : State)
+public structure StoreReady {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (st : State)
     (fst₀ : Flat.State width.bits) (ty : Ty) (dest : Dest) : Prop where
   /-- the states are related -/
   inv : Inv run scope alloc st fst₀
@@ -167,7 +165,7 @@ structure StoreReady {width : Width} (run : Run width) (scope : Scope) (alloc : 
   fits : alloc.dataMax ≤ run.dataBytes
 
 /-- Code that stores a value leaves alone what every term of the value's type must. -/
-theorem Stored.keeps (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest)
+public theorem Stored.keeps (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest)
     (below : ∀ n ∈ destReads dest, n < alloc.nextSlot) :
     Keeps run scope alloc (some ty) dest fst₀ fst := by
   cases dest with
@@ -197,7 +195,7 @@ theorem Stored.keeps (stored : Stored (homeIn run scope) alloc ty v fst₀ fst d
             have := writeBytes_changed (fresh.mem ▸ ne); simp [Span.contains] at outside; omega⟩
 
 /-- Code that stores a value keeps the cost. -/
-theorem Stored.cost {homeOf : Path → Option PathHome}
+public theorem Stored.cost {homeOf : Path → Option PathHome}
     (stored : Stored homeOf alloc ty v fst₀ fst dest) : fst.cost = fst₀.cost := by
   cases dest with
   | none => exact OnlyFresh.cost stored
@@ -209,12 +207,12 @@ theorem Stored.cost {homeOf : Path → Option PathHome}
     obtain ⟨_, _, h⟩ := stored; exact h.cost
 
 /-- The slot of a destination's address was allocated before the term. -/
-theorem DestOk.reads (h : DestOk run scope alloc fst ty dest) :
+public theorem DestOk.reads (h : DestOk run scope alloc fst ty dest) :
     ∀ n ∈ destReads dest, n < alloc.nextSlot := by
   cases dest <;> simp [destReads]; exact (h.below _ (by simp [destSlots])).1
 
 /-- Storing a value in fresh storage keeps `Inv` and `Keeps` and leaves the value there. -/
-theorem stored_fresh (ready : StoreReady run scope alloc st fst₀ ty dest)
+public theorem stored_fresh (ready : StoreReady run scope alloc st fst₀ ty dest)
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest) :
     Keeps run scope alloc (some ty) dest fst₀ fst ∧
       Inv run scope alloc st fst ∧
@@ -283,7 +281,7 @@ theorem stored_fresh (ready : StoreReady run scope alloc st fst₀ ty dest)
 /-- Whether a destination is the home of the place at `path`, which has the type `ty`, holds no
 reference and may be written. A place in memory is reached through a slot that no cell occupies
 or that holds a reference, which no code writes. This is proof-only evidence. -/
-structure PlaceDest {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
+public structure PlaceDest {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
     (fst : Flat.State width.bits) (ty : Ty) (dest : Dest) (path : Path) : Prop where
   /-- the destination's slots were allocated before the store -/
   below : ∀ n ∈ destSlots dest, n < alloc.nextSlot ∧ n ∉ hiddenSlots scope
@@ -312,7 +310,7 @@ structure PlaceDest {width : Width} (run : Run width) (scope : Scope) (alloc : A
     ∀ a o, dest = .mem a o → 0 < ty.size width → (fst.frame.slots a).toNat + o < 2 ^ width.bits
 
 /-- The cell at a place's root level has a value, and setting the place sets that cell. -/
-theorem cell_of_cellAt (inv : Inv run scope alloc st fst) {c : Cell}
+private theorem cell_of_cellAt (inv : Inv run scope alloc st fst) {c : Cell}
     (h : cellAt (cellsOf run scope) path.root = some c) (v : Val) :
     ∃ old,
       path.root < st.cells.length ∧
@@ -331,7 +329,7 @@ theorem cell_of_cellAt (inv : Inv run scope alloc st fst) {c : Cell}
       simp only [State.set, State.cellAt, lt, ↓reduceIte, value, set]⟩
 
 /-- Writing bytes over a part of a run of bytes in memory replaces that part of the run. -/
-theorem readBytes_writeBytes_inside {mem : Memory} {base : Nat} {pre old post new : List UInt8}
+private theorem readBytes_writeBytes_inside {mem : Memory} {base : Nat} {pre old post new : List UInt8}
     (holds : mem.readBytes base (pre ++ old ++ post).length = pre ++ old ++ post)
     (same : new.length = old.length) :
     (mem.writeBytes (base + pre.length) new).readBytes base (pre ++ new ++ post).length =
@@ -345,7 +343,7 @@ theorem readBytes_writeBytes_inside {mem : Memory} {base : Nat} {pre old post ne
     readBytes_writeBytes_apart _ _ (by omega), same, h₂]
 
 /-- Replacing a part of a value by a value with no reference keeps its references below a level. -/
-theorem pointsBelow_set {lvl : Nat} {new : Val} (hnew : pointsBelow 0 new = true) :
+private theorem pointsBelow_set {lvl : Nat} {new : Val} (hnew : pointsBelow 0 new = true) :
     ∀ {cell : Val} {sel : List Nat} {c : Val},
       pointsBelow lvl cell = true → cell.set sel new = some c → pointsBelow lvl c = true
   | _, [], _, _, h => by
@@ -364,7 +362,7 @@ theorem pointsBelow_set {lvl : Nat} {new : Val} (hnew : pointsBelow 0 new = true
 /-- Writing, at the home of a place of a type without references that may be written, the bytes
 by which a new value's encoding differs from the old value's sets the place in Core and keeps
 `Inv`. The new encoding keeps the old one's bytes before and after the run written. -/
-theorem Inv.writePath (inv : Inv run scope alloc st fst) {addr : Nat}
+public theorem Inv.writePath (inv : Inv run scope alloc st fst) {addr : Nat}
     (home : homeIn run scope path = some ⟨addr, ty, true⟩) (noRef : Lower.Ty.holdsRef ty = false)
     {old v : Val} {pre mid mid' post : List UInt8} (get : st.get path = some old)
     (oldEnc : ty.encode width old = some (pre ++ mid ++ post))
@@ -403,7 +401,7 @@ theorem Inv.writePath (inv : Inv run scope alloc st fst) {addr : Nat}
         post ++ post₀) (by simpa [split] using oread) same
 
 /-- Code that stores a value finishes as a term of its type that ends normally with it. -/
-theorem stored_finish (ready : StoreReady run scope alloc st fst₀ ty dest)
+public theorem stored_finish (ready : StoreReady run scope alloc st fst₀ ty dest)
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest) (unit : ty = .unit → v = .unit) :
     Finish run scope alloc (some ty) dest fst₀ ⟨.normal v, st⟩ (.normal fst) := by
   obtain ⟨keeps, inv, holds⟩ := stored_fresh ready stored
@@ -413,7 +411,7 @@ theorem stored_finish (ready : StoreReady run scope alloc st fst₀ ty dest)
 
 /-- Storing a value at a place's home sets the place in Core and keeps `Inv`: a place in memory
 by `Inv.writePath`, and a slot or `Unit` variable by `Inv.update` of its cell. -/
-theorem stored_place (inv : Inv run scope alloc st fst₀)
+public theorem stored_place (inv : Inv run scope alloc st fst₀)
     (destOk : PlaceDest run scope alloc fst₀ ty dest path)
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest) (unit : ty = .unit → v = .unit) :
     ∃ st', st.set path v = some st' ∧ Inv run scope alloc st' fst := by

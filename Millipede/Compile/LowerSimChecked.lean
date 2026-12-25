@@ -10,8 +10,6 @@ it does not fit, by `compute_add`, `compute_sub` and `compute_mul`, and then wri
 `Result`'s encoding at the destination, by `checked_tail`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -19,7 +17,7 @@ variable {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a b : Flat.O
   {x y r bad : Nat} {ty : Scalar} {res : Val}
 
 /-- A write inside bytes just written replaces part of them. -/
-theorem writeBytes_inside (mem : Memory) (addr k : Nat) (outer inner : List UInt8)
+public theorem writeBytes_inside (mem : Memory) (addr k : Nat) (outer inner : List UInt8)
     (inside : k + inner.length ≤ outer.length) :
     (mem.writeBytes addr outer).writeBytes (addr + k) inner =
       mem.writeBytes addr (outer.take k ++ inner ++ outer.drop (k + inner.length)) := by
@@ -50,7 +48,7 @@ theorem writeBytes_inside (mem : Memory) (addr k : Nat) (outer inner : List UInt
     · rfl
 
 /-- What a checked operation's computation leaves in `r` and `bad`. Proof-only evidence. -/
-structure Computed (width : Width) (r bad : Nat) (fst fst' : Flat.State 64) (res : Val)
+private structure Computed (width : Width) (r bad : Nat) (fst fst' : Flat.State 64) (res : Val)
     (ty : Scalar) : Prop where
   /-- the slots below `r` are kept -/
   slots : ∀ j, j < r → fst'.frame.slots j = fst.frame.slots j
@@ -66,7 +64,7 @@ structure Computed (width : Width) (r bad : Nat) (fst fst' : Flat.State 64) (res
       (res = .err .unit ∧ fst'.frame.slots bad ≠ 0)
 
 /-- An operand whose slot is below `r` keeps its word when a slot from `r` on is set. -/
-theorem Operand.eval_set_above {a : Flat.Operand} {r k : Nat} (below : ∀ j, a = .slot j → j < r)
+private theorem Operand.eval_set_above {a : Flat.Operand} {r k : Nat} (below : ∀ j, a = .slot j → j < r)
     (le : r ≤ k) (frame : Flat.Frame 64) (v : Word 64) : a.eval (frame.set k v) = a.eval frame := by
   cases a with
   | imm _ => rfl
@@ -74,7 +72,7 @@ theorem Operand.eval_set_above {a : Flat.Operand} {r k : Nat} (below : ∀ j, a 
     have := below j rfl; simp [Flat.Operand.eval, show j ≠ k by omega]
 
 /-- A checked operation on numbers of its type gives `ok` of the exact result, or `err ()`. -/
-theorem checked_apply {op : CheckedOp} {x y : Nat} (h : op.apply width ty x y = some res)
+private theorem checked_apply {op : CheckedOp} {x y : Nat} (h : op.apply width ty x y = some res)
     (hx : x < ty.size width) :
     ∃ exact,
       (exact < ty.size width ∧ res = .ok (.scalar ty exact) ∨
@@ -105,7 +103,7 @@ theorem checked_apply {op : CheckedOp} {x y : Nat} (h : op.apply width ty x y = 
         nofun, fun _ => rfl, nofun⟩
 
 /-- What a checked operation's code needs of its operands and slots. Proof-only evidence. -/
-structure ComputeReady (width : Width) (fst : Flat.State 64) (a b : Flat.Operand) (x y r : Nat)
+private structure ComputeReady (width : Width) (fst : Flat.State 64) (a b : Flat.Operand) (x y r : Nat)
     (ty : Scalar) : Prop where
   /-- the first operand's word -/
   ha : a.eval fst.frame = BitVec.ofNat 64 x
@@ -123,7 +121,7 @@ structure ComputeReady (width : Width) (fst : Flat.State 64) (a b : Flat.Operand
   size : ty.size width = 2 ^ 64 ∨ ty.size width ≤ 256
 
 /-- The code of a checked addition leaves the sum and whether it does not fit. -/
-theorem compute_add (ready : ComputeReady width fst a b x y r ty)
+private theorem compute_add (ready : ComputeReady width fst a b x y r ty)
     (h : CheckedOp.apply width .add ty x y = some res) :
     ∃ fst',
       Reaches ctx
@@ -148,7 +146,7 @@ theorem compute_add (ready : ComputeReady width fst a b x y r ty)
     | exact .inr ⟨rfl, by omega⟩
 
 /-- The code of a checked subtraction leaves the difference and whether it does not fit. -/
-theorem compute_sub (ready : ComputeReady width fst a b x y r ty)
+private theorem compute_sub (ready : ComputeReady width fst a b x y r ty)
     (h : CheckedOp.apply width .sub ty x y = some res) :
     ∃ fst',
       Reaches ctx (seqs [.bin r .sub a b, .bin (r + 1) .ult a b]) fst fst' ∧
@@ -171,7 +169,7 @@ theorem compute_sub (ready : ComputeReady width fst a b x y r ty)
   · exact .inr ⟨rfl, lt⟩
 
 /-- The code of a checked multiplication leaves the product and whether it does not fit. -/
-theorem compute_mul (ready : ComputeReady width fst a b x y r ty)
+private theorem compute_mul (ready : ComputeReady width fst a b x y r ty)
     (h : CheckedOp.apply width .mul ty x y = some res) :
     ∃ fst',
       Reaches ctx
@@ -230,14 +228,14 @@ theorem compute_mul (ready : ComputeReady width fst a b x y r ty)
       | exact .inr ⟨rfl, by omega⟩
 
 /-- A `Result` of a scalar takes sixteen bytes on a 64-bit target. -/
-theorem result_size {valid : 64 = 32 ∨ 64 = 64} (ty : Scalar) :
+private theorem result_size {valid : 64 = 32 ∨ 64 = 64} (ty : Scalar) :
     Ty.size ⟨64, valid⟩ (.result .unit (.scalar ty)) = 16 := by
   cases ty <;>
     simp [Ty.size, Ty.shape, TyList.shapes, Layout.enumShape, Layout.payloadOffset, Layout.maxAlign,
       Layout.maxSize, Layout.roundUp, Scalar.bytes, Width.bytes]
 
 /-- The payload of a `Result` of a scalar starts at offset 8 on a 64-bit target. -/
-theorem result_payload {valid : 64 = 32 ∨ 64 = 64} (ty : Scalar) :
+private theorem result_payload {valid : 64 = 32 ∨ 64 = 64} (ty : Scalar) :
     Layout.payloadOffset ⟨64, valid⟩
         (TyList.shapes ⟨64, valid⟩ (.cons (.scalar ty) (.cons .unit .nil))) =
       8 := by
@@ -246,7 +244,7 @@ theorem result_payload {valid : 64 = 32 ∨ 64 = 64} (ty : Scalar) :
       Layout.roundUp]
 
 /-- A conditional whose condition is zero runs its else branch. -/
-theorem Reaches.ite_false {w : Nat} {ctx : Flat.Ctx w} {cond : Flat.Operand} {a b : Flat.Stmt}
+public theorem Reaches.ite_false {w : Nat} {ctx : Flat.Ctx w} {cond : Flat.Operand} {a b : Flat.Stmt}
     {st st' : Flat.State w} (zero : cond.eval st.frame = 0) (h : Reaches ctx b st st') :
     Reaches ctx (.ite cond a b) st st' :=
   let ⟨fuel, e⟩ := h
@@ -254,7 +252,7 @@ theorem Reaches.ite_false {w : Nat} {ctx : Flat.Ctx w} {cond : Flat.Operand} {a 
     simp only [Flat.exec, zero, ↓reduceIte]; exact e⟩
 
 /-- The code after a checked operation's computation writes the `Result`'s encoding. -/
-theorem checked_tail {valid : 64 = 32 ∨ 64 = 64} {homeOf : Path → Option PathHome}
+private theorem checked_tail {valid : 64 = 32 ∨ 64 = 64} {homeOf : Path → Option PathHome}
     {r bad addr off : Nat} {acc : Flat.Width} (checked : ty.hasChecked = true)
     (accBytes : acc.bytes = ty.bytes ⟨64, valid⟩)
     (result :
@@ -355,7 +353,7 @@ theorem checked_tail {valid : 64 = 32 ∨ 64 = 64} {homeOf : Path → Option Pat
     rw [writeBytes_inside _ _ 0 _ _ (by simp)] at t; simpa using t
 
 /-- A checked operation simulates, by the lemmas about its computation and `checked_tail`. -/
-theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom) :
+public theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom) :
     ExpSim width (.checked op ty lhs rhs) := by
   obtain ⟨wb, valid⟩ := width
   intro run low chk st fst out before eval

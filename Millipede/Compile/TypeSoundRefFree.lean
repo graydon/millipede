@@ -13,8 +13,6 @@ body finishes with has the shape of the result type, which holds none. A returne
 atom of the result type at a visit of `return`, `ret_from`, whose cell has the shape of that type.
 -/
 
-@[expose] public section
-
 namespace Millipede.TypeSound
 
 open Millipede.Core
@@ -23,7 +21,7 @@ open Millipede.Lower (callSites)
 
 /-- A run of a term that returns a value returns it at a visit of `return` an atom of that value,
 whose checker's state has the term's result type. This is a `Prop`. -/
-def RetFrom (ctx : Ctx) (e : Exp) : Prop :=
+@[expose] public def RetFrom (ctx : Ctx) (e : Exp) : Prop :=
   ∀ g st v st',
     e.eval ctx st = some ⟨.ret v, st'⟩ →
       ∃ cv ∈ cvisits ctx g e st,
@@ -32,11 +30,11 @@ def RetFrom (ctx : Ctx) (e : Exp) : Prop :=
             a.eval ctx.width cv.visit.state.cells = some v ∧ cv.ghost.ctx.result = g.ctx.result
 
 /-- Every arm of a list returns as `RetFrom` says. This is a `Prop`. -/
-def ArmsRetFrom (ctx : Ctx) : ExpList → Prop
+@[expose] public def ArmsRetFrom (ctx : Ctx) : ExpList → Prop
   | .nil => True
   | .cons arm rest => RetFrom ctx arm ∧ ArmsRetFrom ctx rest
 
-theorem ArmsRetFrom.at {ctx : Ctx} :
+public theorem ArmsRetFrom.at {ctx : Ctx} :
     ∀ {arms : ExpList} {k : Nat} {arm : Exp},
       ArmsRetFrom ctx arms → armAt arms k = some arm → RetFrom ctx arm
   | .cons _ _, 0, _, ok, found => by
@@ -45,7 +43,7 @@ theorem ArmsRetFrom.at {ctx : Ctx} :
   | .nil, _, _, _, found => by simp [armAt] at found
 
 /-- A term without `return` never returns. -/
-theorem retFrom_noRet {ctx : Ctx} {e : Exp} (plain : Inline.noRet e = true) : RetFrom ctx e := by
+private theorem retFrom_noRet {ctx : Ctx} {e : Exp} (plain : Inline.noRet e = true) : RetFrom ctx e := by
   intro g st v st' returned
   have same := Inline.noRet_eval ctx e st plain
   rw [returned] at same
@@ -53,7 +51,7 @@ theorem retFrom_noRet {ctx : Ctx} {e : Exp} (plain : Inline.noRet e = true) : Re
 
 /-- What a part of a term returns, at a visit of the part with the same result type, the term
 returns. -/
-theorem RetFrom.part {ctx : Ctx} {e : Exp} {g : Ghost} {st' : State} {v : Val} {out : State}
+public theorem RetFrom.part {ctx : Ctx} {e : Exp} {g : Ghost} {st' : State} {v : Val} {out : State}
     {cvs : List CVisit} (ok : RetFrom ctx e) (returned : e.eval ctx st' = some ⟨.ret v, out⟩)
     (g' : Ghost) (within : ∀ cv ∈ cvisits ctx g' e st', cv ∈ cvs)
     (result : g'.ctx.result = g.ctx.result) :
@@ -64,7 +62,7 @@ theorem RetFrom.part {ctx : Ctx} {e : Exp} {g : Ghost} {st' : State} {v : Val} {
   obtain ⟨cv, member, a, isRet, value, same⟩ := ok g' st' v out returned
   exact ⟨cv, within cv member, a, isRet, value, same.trans result⟩
 
-theorem letIn_retFrom {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : RetFrom ctx bound)
+private theorem letIn_retFrom {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : RetFrom ctx bound)
     (okBody : RetFrom ctx body) : RetFrom ctx (.letIn ty bound body) := by
   intro g st v st' returned; simp only [Exp.eval] at returned
   cases evalB : bound.eval ctx st.tick with
@@ -85,7 +83,7 @@ theorem letIn_retFrom {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : RetFro
       · intro _ m; simp only [cvisits]; exact List.mem_cons_of_mem _ (List.mem_append_left _ m)
       · rfl
 
-theorem assign_retFrom {ctx : Ctx} {p : Place} {rhs : Exp} (okRhs : RetFrom ctx rhs) :
+private theorem assign_retFrom {ctx : Ctx} {p : Place} {rhs : Exp} (okRhs : RetFrom ctx rhs) :
     RetFrom ctx (.assign p rhs) := by
   intro g st v st' returned; simp only [Exp.eval] at returned
   cases evalR : rhs.eval ctx st.tick with
@@ -101,7 +99,7 @@ theorem assign_retFrom {ctx : Ctx} {p : Place} {rhs : Exp} (okRhs : RetFrom ctx 
       · intro _ m; simp only [cvisits]; exact List.mem_cons_of_mem _ m
       · rfl
 
-theorem seq_retFrom {ctx : Ctx} {first second : Exp} (okFirst : RetFrom ctx first)
+private theorem seq_retFrom {ctx : Ctx} {first second : Exp} (okFirst : RetFrom ctx first)
     (okSecond : RetFrom ctx second) : RetFrom ctx (.seq first second) := by
   intro g st v st' returned; simp only [Exp.eval] at returned
   cases evalF : first.eval ctx st.tick with
@@ -117,7 +115,7 @@ theorem seq_retFrom {ctx : Ctx} {first second : Exp} (okFirst : RetFrom ctx firs
       · intro _ m; simp only [cvisits]; exact List.mem_cons_of_mem _ (List.mem_append_left _ m)
       · rfl
 
-theorem ite_retFrom {ctx : Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
+private theorem ite_retFrom {ctx : Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
     (okThen : RetFrom ctx thenBranch) (okElse : RetFrom ctx elseBranch) :
     RetFrom ctx (.ite cond thenBranch elseBranch) := by
   intro g st v st' returned; simp only [Exp.eval] at returned
@@ -126,7 +124,7 @@ theorem ite_retFrom {ctx : Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
   · rename_i isFalse; exact okElse.part returned _ (fun _ m => by simp [cvisits, isFalse, m]) rfl
   · cases returned
 
-theorem matchEnum_retFrom {ctx : Ctx} {scrut : Place} {arms : ExpList}
+private theorem matchEnum_retFrom {ctx : Ctx} {scrut : Place} {arms : ExpList}
     (okArms : ArmsRetFrom ctx arms) : RetFrom ctx (.matchEnum scrut arms) := by
   intro g st v st' returned; simp only [Exp.eval] at returned
   split at returned <;> try cases returned
@@ -145,7 +143,7 @@ theorem matchEnum_retFrom {ctx : Ctx} {scrut : Place} {arms : ExpList}
       exact List.mem_cons_of_mem _ m
     · rfl
 
-theorem switch_retFrom {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp}
+private theorem switch_retFrom {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp}
     (okArms : ArmsRetFrom ctx arms) (okDflt : RetFrom ctx dflt) :
     RetFrom ctx (.switch scrut cases arms dflt) := by
   intro g st v st' returned; simp only [Exp.eval] at returned
@@ -165,7 +163,7 @@ theorem switch_retFrom {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : Exp
   · rename_i none
     exact okDflt.part returned _ (fun _ m => by simp [cvisits, gotN, none, m]) rfl
 
-theorem loop_retFrom {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
+private theorem loop_retFrom {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
     (okBody : RetFrom ctx body) : RetFrom ctx (.loop s lo hi limit body) := by
   intro g st v st' returned
   simp only [Exp.eval] at returned
@@ -219,7 +217,7 @@ theorem loop_retFrom {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat} {body
 
 mutual
 /-- Every term returns as `RetFrom` says, by structural induction on the term. -/
-theorem ret_from (ctx : Ctx) : (e : Exp) → RetFrom ctx e
+private theorem ret_from (ctx : Ctx) : (e : Exp) → RetFrom ctx e
   | .ret a => fun g st v st' returned => by
     simp only [Exp.eval, Option.map_eq_some_iff] at returned
     obtain ⟨w, value, same⟩ := returned
@@ -235,7 +233,7 @@ theorem ret_from (ctx : Ctx) : (e : Exp) → RetFrom ctx e
   | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice .. |
     .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont => retFrom_noRet (by simp [Inline.noRet])
 /-- Every arm of a list returns as `RetFrom` says. -/
-theorem arms_retFrom (ctx : Ctx) : (arms : ExpList) → ArmsRetFrom ctx arms
+private theorem arms_retFrom (ctx : Ctx) : (arms : ExpList) → ArmsRetFrom ctx arms
   | .nil => trivial
   | .cons arm rest => ⟨ret_from ctx arm, arms_retFrom ctx rest⟩
 end
@@ -243,7 +241,7 @@ end
 /-! ## The function -/
 
 /-- An `entryCells` layout has one target cell per reference or slice parameter. -/
-theorem entryCells_targets :
+private theorem entryCells_targets :
     ∀ {tys : List Ty} {vs : List Val} {next : Nat} {e : EntryCells},
       entryCells tys vs next = some e → e.targets.length = (tys.filter Ty.isByRef).length
   | [], [], _, e, made => by
@@ -264,7 +262,7 @@ theorem entryCells_targets :
   | [], _ :: _, _, _, made | _ :: _, [], _, _, made => by simp [entryCells] at made
 
 /-- The final values of target cells that hold no reference hold none. -/
-theorem finalValues_refFree {st : State} :
+private theorem finalValues_refFree {st : State} :
     ∀ {tys : List Ty} {next : Nat} {finals : List Val},
       (∀ k < (tys.filter Ty.isByRef).length, (st.cellAt (next + k)).all refFree = true) →
         finalValues st tys next = some finals → ∀ v ∈ finals, refFree v = true
@@ -296,7 +294,7 @@ theorem finalValues_refFree {st : State} :
 /-- **A checked function gives back no reference when passed none** when its callees do the
 same: the borrow checker's invariant holds at its end, where the target cells hold no reference,
 and the value it finishes with or returns has the shape of its result type, which holds none. -/
-theorem fn_refFree {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) :
+public theorem fn_refFree {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) :
     Inline.RefFree (f.meaning ctx) := by
   intro passed world r free called
   obtain ⟨⟨-, noRef⟩, tyB, typed, tyIs⟩ := checked_fn premises.checked

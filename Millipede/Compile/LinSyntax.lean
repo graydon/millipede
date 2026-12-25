@@ -12,20 +12,24 @@ test of a condition slot into a compare and jump, register allocation replaces s
 locations, and `select` translates Lin to machine instructions.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lin
 
 open Millipede.Flat (Width BinOp)
 
 /-- An operand: the word at a location or an immediate. -/
-inductive Operand (L : Type) where
+public inductive Operand (L : Type) where
   | loc (l : L)
   | imm (value : Nat)
-  deriving DecidableEq, Repr, Inhabited
+  deriving Repr, Inhabited
+
+public instance {L : Type} [DecidableEq L] : DecidableEq (Operand L)
+  | .loc a, .loc b => if h : a = b then isTrue (h ▸ rfl) else isFalse (fun e => h (Operand.loc.inj e))
+  | .imm a, .imm b => if h : a = b then isTrue (h ▸ rfl) else isFalse (fun e => h (Operand.imm.inj e))
+  | .loc _, .imm _ => isFalse (fun e => by cases e)
+  | .imm _, .loc _ => isFalse (fun e => by cases e)
 
 /-- A comparison for a conditional jump, unsigned. -/
-inductive Cmp where
+public inductive Cmp where
   | eq
   | ne
   | ult
@@ -35,7 +39,7 @@ inductive Cmp where
   deriving DecidableEq, Repr, Inhabited
 
 /-- A Lin instruction over locations of type `L`. Labels are numbers local to a function. -/
-inductive Instr (L : Type) where
+public inductive Instr (L : Type) where
   /-- `dst := src` -/
   | mov (dst : L) (src : Operand L)
   /-- `dst := lhs op rhs` -/
@@ -70,13 +74,13 @@ inductive Instr (L : Type) where
 
 /-- A location after register allocation: a machine register of type `R`, or a stack slot
 numbered from zero in the frame's spill area. -/
-inductive Loc (R : Type) where
+public inductive Loc (R : Type) where
   | reg (r : R)
   | stack (n : Nat)
   deriving DecidableEq, Repr, Inhabited
 
 /-- A Lin function over locations of type `L`. This is data. -/
-structure Fn (L : Type) where
+public structure Fn (L : Type) where
   /-- the function's symbol -/
   name : String
   /-- the locations the parameter words arrive in -/
@@ -97,7 +101,7 @@ structure Fn (L : Type) where
   deriving Repr, Inhabited
 
 /-- A Lin module. This is data. -/
-structure Module (L : Type) where
+public structure Module (L : Type) where
   /-- the module's name -/
   name : String
   /-- the functions, numbered by position -/

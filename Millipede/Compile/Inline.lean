@@ -35,37 +35,35 @@ replaces, and a checked function passes a reference wherever a callee takes one 
 without references.
 -/
 
-@[expose] public section
-
 namespace Millipede.Inline
 
 open Millipede.Core
 
 /-- An atom with its variable index raised by `k`, for use under `k` more bindings. -/
-def shiftAtom (k : Nat) : Atom → Atom
+@[expose] public def shiftAtom (k : Nat) : Atom → Atom
   | .var idx => .var (idx + k)
   | a => a
 
 /-- The type a reference points at, or the type itself when it is not a reference. -/
-def refTarget : Ty → Ty
+public def refTarget : Ty → Ty
   | .ref _ target => target
   | ty => ty
 
 /-- The types of the parameters passed by reference with their arguments, in parameter order. -/
-def refArgs {α : Type} : List Ty → List α → List (Ty × α)
+@[expose] public def refArgs {α : Type} : List Ty → List α → List (Ty × α)
   | ty :: tys, a :: as => if ty.isByRef then (ty, a) :: refArgs tys as else refArgs tys as
   | _, _ => []
 
 /-- `rest` under a `let` of each reference argument, the `k`th read under the `k` bindings
 before it, so that the write-back after the body finds the places the call was passed. -/
-def bindRefs (rest : Exp) : List (Ty × Atom) → Nat → Exp
+@[expose] public def bindRefs (rest : Exp) : List (Ty × Atom) → Nat → Exp
   | [], _ => rest
   | (ty, a) :: more, k => .letIn ty (.atom (shiftAtom k a)) (bindRefs rest more (k + 1))
 
 /-- `rest` under a `let` of a copy of the value each of `count` references of types `tys` points
 at, each read through the reference bound `count` bindings before it. A slice's elements are not
 copied, and its copy is `()`. -/
-def bindCopies (rest : Exp) (count : Nat) : List Ty → Exp
+@[expose] public def bindCopies (rest : Exp) (count : Nat) : List Ty → Exp
   | [] => rest
   | ty :: more =>
     if isSlice ty then .letIn .unit (.atom .unit) (bindCopies rest count more)
@@ -74,7 +72,7 @@ def bindCopies (rest : Exp) (count : Nat) : List Ty → Exp
 /-- The body under a `let` of each parameter, in order, above the `count` references and their
 `count` copies: parameter `i`, the `j`th passed by reference, borrows its copy or, for a slice,
 is the argument bound with the references, and any other parameter is its argument. -/
-def bindParams (body : Exp) (count : Nat) : List Ty → List Atom → Nat → Nat → Exp
+@[expose] public def bindParams (body : Exp) (count : Nat) : List Ty → List Atom → Nat → Nat → Exp
   | ty :: tys, a :: as, i, j =>
     if ty.isByRef then
       .letIn ty
@@ -87,7 +85,7 @@ def bindParams (body : Exp) (count : Nat) : List Ty → List Atom → Nat → Na
 /-- The write-back after the body, whose value is bound above the `count` references of types
 `tys` and their copies: the copy of each exclusive reference's value, the `j`th, is assigned
 through the reference in parameter order, and the value is the body's. -/
-def writeBacks (count : Nat) : List Ty → Nat → Exp
+@[expose] public def writeBacks (count : Nat) : List Ty → Nat → Exp
   | [], _ => .atom (.var 0)
   | ty :: more, j =>
     if writesBack ty then
@@ -97,7 +95,7 @@ def writeBacks (count : Nat) : List Ty → Nat → Exp
 
 /-- The substitute for a call of `g` with arguments `args`: the call's copy-in, the body with its
 tail `return`s made values, and the call's write-back, or `none` when `g` cannot be substituted. -/
-def substituteFn (g : Fn) (args : List Atom) : Option Exp := do
+@[expose] public def substituteFn (g : Fn) (args : List Atom) : Option Exp := do
   guard (args.length == g.sig.params.length && (refusal g).isNone)
   let body ← tailValue g.body
   let refs := refArgs g.sig.params args
@@ -110,16 +108,16 @@ def substituteFn (g : Fn) (args : List Atom) : Option Exp := do
 
 /-- The most Core AST nodes a private function without an `inline` mark may have for the inliner
 to inline its calls automatically within its module. -/
-def autoInlineLimit : Nat :=
+public def autoInlineLimit : Nat :=
   32
 
 /-- Whether `sym` names a private function of its module, whose name Lean places under `_private.`
 and whose body no module interface publishes. -/
-def isPrivateSym (sym : String) : Bool :=
+private def isPrivateSym (sym : String) : Bool :=
   sym.startsWith "_private."
 
 /-- The number of nodes of a Core term. -/
-def expNodes : Exp → Nat
+public def expNodes : Exp → Nat
   | .letIn _ a b | .seq a b | .ite _ a b => 1 + expNodes a + expNodes b
   | .assign _ rhs | .loop _ _ _ _ rhs => 1 + expNodes rhs
   | .matchEnum _ arms => 1 + armNodes arms
@@ -134,13 +132,13 @@ where
 /-- Whether the inliner may substitute calls of `g`: either `g` is marked `inline`, or `g` is a
 concrete private function whose body has a shape the inliner substitutes and at most
 `autoInlineLimit` nodes. -/
-def canInline (g : Fn) : Bool :=
+public def canInline (g : Fn) : Bool :=
   g.inline ||
     (isPrivateSym g.name && g.params.isEmpty && (refusal g).isNone &&
       expNodes g.body ≤ autoInlineLimit)
 
 /-- The substitute for a call of an inlinable function among `inlinable`, if there is one. -/
-def substitute (inlinable : List Fn) (sym : String) (sig : Sig) (args : List Atom) : Option Exp :=
+@[expose] public def substitute (inlinable : List Fn) (sym : String) (sig : Sig) (args : List Atom) : Option Exp :=
   do
   let g ← inlinable.find? fun g => canInline g && g.name == sym
   guard (g.sig == sig)
@@ -148,7 +146,7 @@ def substitute (inlinable : List Fn) (sym : String) (sig : Sig) (args : List Ato
 
 mutual
 /-- A term with every call of an inlinable function replaced by its substitute. -/
-def inlineExp (inlinable : List Fn) : Exp → Exp
+@[expose] public def inlineExp (inlinable : List Fn) : Exp → Exp
   | e@(.call (.fn sym) sig args) => (substitute inlinable sym sig args).getD e
   | .letIn ty bound body => .letIn ty (inlineExp inlinable bound) (inlineExp inlinable body)
   | .assign p rhs => .assign p (inlineExp inlinable rhs)
@@ -162,7 +160,7 @@ def inlineExp (inlinable : List Fn) : Exp → Exp
     e@(.borrow2 ..) | e@(.slice ..) | e@(.len _) | e@(.mk ..) | e@(.ctor ..) |
     e@(.call (.externC _) ..) | e@(.call (.syscall _) ..) | e@.brk | e@.cont | e@(.ret _) => e
 /-- The arms with every call of an inlinable function replaced. -/
-def inlineArms (inlinable : List Fn) : ExpList → ExpList
+@[expose] public def inlineArms (inlinable : List Fn) : ExpList → ExpList
   | .nil => .nil
   | .cons arm rest => .cons (inlineExp inlinable arm) (inlineArms inlinable rest)
 end
@@ -171,37 +169,37 @@ end
 `imports` publish, and those of the functions `earlier` in the module that `canInline` accepts.
 A public function not marked `inline` and any private function above `autoInlineLimit` are never
 handed to the inliner, so an edit of such a function changes no other function. -/
-def visible (imports : List Decl) (earlier : List Fn) : List Fn :=
+@[expose] public def visible (imports : List Decl) (earlier : List Fn) : List Fn :=
   imports.filterMap (·.inlineBody) ++ earlier.filter canInline
 
 /-- Inline a module's calls. A function's calls are replaced using the bodies `visible` gives
 it from the functions of the module before it, so the inliner sees an imported function only
 through its declaration and a function of the module only when it is marked `inline` or is a
 small private function. -/
-def module (imports : List Decl) (m : Module) : Module :=
+@[expose] public def module (imports : List Decl) (m : Module) : Module :=
   { m with
     fns :=
       m.fns.mapIdx fun i f => { f with body := inlineExp (visible imports (m.fns.take i)) f.body } }
 
 /-- The functions among `inlinable` that `canInline` accepts and that the body of `f` calls,
 which are the only ones whose bodies inlining into `f` substitutes. -/
-def callees (inlinable : List Fn) (f : Fn) : List Fn :=
+@[expose] public def callees (inlinable : List Fn) (f : Fn) : List Fn :=
   inlinable.filter fun g => canInline g && f.body.callees.contains g.name
 
 /-- A function passes every check: its types and signature, and its linearity and borrows. -/
-def checked (width : Width) (callable : List (String × Sig)) (f : Fn) : Prop :=
+@[expose] public def checked (width : Width) (callable : List (String × Sig)) (f : Fn) : Prop :=
   Check.fn width callable f = .ok () ∧ Borrow.fn width f = .ok ()
 
 open Borrow.NoAlias (refFree) in
 /-- A meaning gives back a result and final values without references whenever it is passed
 values without references. This is a `Prop`. -/
-def RefFree (meaning : FnMeaning) : Prop :=
+@[expose] public def RefFree (meaning : FnMeaning) : Prop :=
   ∀ passed world r,
     (∀ v ∈ passed, refFree v = true) →
       meaning passed world = some r → refFree r.result = true ∧ ∀ v ∈ r.finals, refFree v = true
 
 /-- What inlining into one function assumes. This is proof-only evidence. -/
-structure Premises (ctx : Ctx) (callable : List (String × Sig)) (inlinable : List Fn) (f : Fn) :
+public structure Premises (ctx : Ctx) (callable : List (String × Sig)) (inlinable : List Fn) (f : Fn) :
     Prop where
   /-- the environment gives each `inline` function the body calls the meaning of its own body -/
   envMeans : ∀ g ∈ callees inlinable f, ctx.env g.name = g.meaning ctx
@@ -224,7 +222,7 @@ higher in the store, and the checks make sure that the body follows only referen
 was passed, which move with it. A value of a type without references that held one anyway, as
 an argument or a callee's result, would not move, and the body could follow it by indexing an
 array, so the arguments and the callees' results must hold none. -/
-def Statement : Prop :=
+@[expose] public def Statement : Prop :=
   ∀ (ctx : Ctx) (callable : List (String × Sig)) (inlinable : List Fn) (f : Fn) (args : List Val)
     (world : World) (r : CallResult),
     Premises ctx callable inlinable f →

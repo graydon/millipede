@@ -33,8 +33,6 @@ variable its own `let` or arm binds (`escape`), and an assignment whose right si
 variable that indexes the assigned place (`indexKept`).
 -/
 
-@[expose] public section
-
 namespace Millipede.Borrow
 
 open Millipede.Core
@@ -42,22 +40,22 @@ open Millipede.Check (Binder placeTy placeRoot)
 
 /-- The de Bruijn level of the variable with index `idx`, counted from the outermost variable,
 which does not change as more variables are bound. -/
-def level (ctx : Check.Ctx) (idx : Nat) : Nat :=
+@[expose] public def level (ctx : Check.Ctx) (idx : Nat) : Nat :=
   ctx.vars.length - 1 - idx
 
 /-! ## Linearity -/
 
 /-- The type of the variable at a level, if it is in scope. -/
-def typeAt (ctx : Check.Ctx) (lvl : Nat) : Option Ty :=
+@[expose] public def typeAt (ctx : Check.Ctx) (lvl : Nat) : Option Ty :=
   (ctx.vars[ctx.vars.length - 1 - lvl]?).map (·.ty)
 
 /-- Whether the variable at a level has a linear type. -/
-def linearAt (ctx : Check.Ctx) (lvl : Nat) : Bool :=
+@[expose] public def linearAt (ctx : Check.Ctx) (lvl : Nat) : Bool :=
   ((typeAt ctx lvl).map Ty.isLinear).getD false
 
 /-- The variables used up on the path so far, by level, which is data: those moved, those taken
 apart by reading their fields, and the linear fields read out of those, by level and position. -/
-structure Moved where
+public structure Moved where
   /-- the variables moved or taken apart -/
   vars : List Nat := []
   /-- the variables taken apart -/
@@ -68,14 +66,14 @@ structure Moved where
   hole : Option Place := none
 
 /-- `m` without the variable at level `lvl`, whose scope has ended or which holds a value again. -/
-def Moved.drop (m : Moved) (lvl : Nat) : Moved :=
+@[expose] public def Moved.drop (m : Moved) (lvl : Nat) : Moved :=
   { m with
     vars := m.vars.filter (· != lvl), opened := m.opened.filter (· != lvl),
     taken := m.taken.filter (·.1 != lvl) }
 
 /-- Whether the variable at level `lvl` holds no linear value left to use: it is not linear, or it
 was moved, or it was taken apart and each of its linear fields read. -/
-def Moved.used (ctx : Check.Ctx) (m : Moved) (lvl : Nat) : Bool :=
+@[expose] public def Moved.used (ctx : Check.Ctx) (m : Moved) (lvl : Nat) : Bool :=
   !linearAt ctx lvl ||
     m.vars.contains lvl &&
       (!m.opened.contains lvl ||
@@ -85,13 +83,13 @@ def Moved.used (ctx : Check.Ctx) (m : Moved) (lvl : Nat) : Bool :=
         | _ => true)
 
 /-- Refuse a use of a moved variable. -/
-def notMoved (ctx : Check.Ctx) (moved : Moved) (idx : Nat) : Except String Unit :=
+@[expose] public def notMoved (ctx : Check.Ctx) (moved : Moved) (idx : Nat) : Except String Unit :=
   if moved.vars.contains (level ctx idx) then .error s!"variable {idx} is used after it was moved"
   else .ok ()
 
 /-- Refuse moving the variable at level `lvl`, with index `idx`, inside a loop that it is bound
 outside of. `loopBase` is the level of the innermost loop's counter. -/
-def notOuter (loopBase : Option Nat) (lvl idx : Nat) : Except String Unit :=
+@[expose] public def notOuter (loopBase : Option Nat) (lvl idx : Nat) : Except String Unit :=
   match loopBase with
   | some base =>
     if lvl < base then .error s!"variable {idx} is linear, bound outside a loop and moved inside it"
@@ -100,7 +98,7 @@ def notOuter (loopBase : Option Nat) (lvl idx : Nat) : Except String Unit :=
 
 /-- Move the variable with index `idx` when its type is linear, and refuse a use of a moved
 variable. -/
-def moveVar (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) (idx : Nat) :
+@[expose] public def moveVar (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) (idx : Nat) :
     Except String Moved := do
   notMoved ctx moved idx
   let lvl := level ctx idx
@@ -111,19 +109,19 @@ def moveVar (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) (idx : Nat
     return moved
 
 /-- Move the variable of an atom. -/
-def moveAtom (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) : Atom → Except String Moved
+@[expose] public def moveAtom (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) : Atom → Except String Moved
   | .var idx => moveVar ctx loopBase moved idx
   | _ => .ok moved
 
 /-- Move the variables of a list of atoms in order. -/
-def moveAtoms (ctx : Check.Ctx) (loopBase : Option Nat) : Moved → List Atom → Except String Moved
+@[expose] public def moveAtoms (ctx : Check.Ctx) (loopBase : Option Nat) : Moved → List Atom → Except String Moved
   | moved, [] => .ok moved
   | moved, a :: as => do
     moveAtoms ctx loopBase (← moveAtom ctx loopBase moved a) as
 
 /-- Read field `k`, of type `ty`, of the variable with index `idx`, which takes the variable
 apart: the variable is used up, and a linear field may be read once. -/
-def takeField (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) (idx k : Nat) (ty : Ty) :
+@[expose] public def takeField (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) (idx k : Nat) (ty : Ty) :
     Except String Moved := do
   let lvl := level ctx idx
   unless moved.opened.contains lvl do
@@ -138,7 +136,7 @@ def takeField (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) (idx k :
 /-- Read a place: a linear value is moved, which only a whole variable may be, a field of a
 variable of a linear structure declared linear, or a linear field, takes the variable apart, and
 any other read needs its root not to have been moved. -/
-def readPlace (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) (p : Place) :
+@[expose] public def readPlace (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) (p : Place) :
     Except String Moved := do
   let ty ← placeTy ctx p
   if let .field (.var idx) k := p then
@@ -158,14 +156,14 @@ def readPlace (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) (p : Pla
     return moved
 
 /-- Refuse when a linear variable at one of the levels from `lowest` up has not been used. -/
-def allMovedFrom (ctx : Check.Ctx) (lowest : Nat) (moved : Moved) (what : String) :
+@[expose] public def allMovedFrom (ctx : Check.Ctx) (lowest : Nat) (moved : Moved) (what : String) :
     Except String Unit := do
   for lvl in List.range ctx.vars.length do
     if lowest ≤ lvl && !moved.used ctx lvl then
       throw s!"the linear variable {ctx.vars.length - 1 - lvl} is not used before {what}"
 
 /-- The moved variables after both branches, which must agree when both finish normally. -/
-def joinMoved (a b : Option Moved) : Except String (Option Moved) :=
+@[expose] public def joinMoved (a b : Option Moved) : Except String (Option Moved) :=
   match a, b with
   | none, m | m, none => .ok m
   | some x, some y =>
@@ -180,7 +178,7 @@ def joinMoved (a b : Option Moved) : Except String (Option Moved) :=
 
 /-- End the scope of the innermost variable: it must have been used if it is linear, and its
 level is forgotten. -/
-def endScope (ctx : Check.Ctx) (moved : Option Moved) : Except String (Option Moved) :=
+@[expose] public def endScope (ctx : Check.Ctx) (moved : Option Moved) : Except String (Option Moved) :=
   match moved with
   | none => .ok none
   | some m =>
@@ -189,7 +187,7 @@ def endScope (ctx : Check.Ctx) (moved : Option Moved) : Except String (Option Mo
     else .ok (some (m.drop lvl))
 
 /-- A place under one more binder. -/
-def liftPlace : Place → Place
+@[expose] public def liftPlace : Place → Place
   | .var idx => .var (idx + 1)
   | .field base k => .field (liftPlace base) k
   | .index base a =>
@@ -200,7 +198,7 @@ def liftPlace : Place → Place
   | .deref base => .deref (liftPlace base)
 
 /-- Whether two places are the same path from the same variable. -/
-def samePlace : Place → Place → Bool
+@[expose] public def samePlace : Place → Place → Bool
   | .var i, .var j => i == j
   | .field b k, .field c l => k == l && samePlace b c
   | .index b a, .index c x => decide (a = x) && samePlace b c
@@ -209,14 +207,14 @@ def samePlace : Place → Place → Bool
 
 /-- The place that `let x := replace p e` reads and writes, if `bound` and `body` are the value
 and the body of such a `let`: `p` is read, then written under the new binder. -/
-def replacedPlace? (bound body : Exp) : Option Place :=
+@[expose] public def replacedPlace? (bound body : Exp) : Option Place :=
   match bound, body with
   | .read p, .seq (.assign q _) _ => if samePlace q (liftPlace p) then some p else none
   | _, _ => none
 
 mutual
 /-- The moved variables after a term finishes normally, or `none` when it never does. -/
-def linExp (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) :
+@[expose] public def linExp (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) :
     Exp → Except String (Option Moved)
   | .atom a => return some (← moveAtom ctx loopBase moved a)
   | .bin _ _ l r | .checked _ _ l r => return some (← moveAtoms ctx loopBase moved [l, r])
@@ -303,7 +301,7 @@ def linExp (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) :
     allMovedFrom ctx 0 m "`return`"
     return none
 /-- The moved variables after the arms of an enum `match`, each binding its payload. -/
-def linArms (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) :
+@[expose] public def linArms (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) :
     TyList → ExpList → Except String (Option Moved)
   | .cons t ts, .cons arm rest => do
     let inner := ctx.push t .payload
@@ -315,7 +313,7 @@ def linArms (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) :
       joinMoved here (← linArms ctx loopBase moved ts rest)
   | _, _ => .error "a `match` whose arms are not one per constructor"
 /-- The moved variables after the arms of a `match` on numerals. -/
-def linCases (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) :
+@[expose] public def linCases (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) :
     ExpList → Except String (Option Moved)
   | .nil => .ok none
   | .cons arm rest => do
@@ -325,7 +323,7 @@ end
 /-! ## Borrowing -/
 
 /-- One step of a path from a variable to a place. This is data. -/
-inductive Step where
+public inductive Step where
   /-- a field -/
   | field (k : Nat)
   /-- an element at an index -/
@@ -335,7 +333,7 @@ inductive Step where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The root variable of a place, by level, and the steps from it, outermost first. -/
-def rootPath (ctx : Check.Ctx) : Place → Nat × List Step
+@[expose] public def rootPath (ctx : Check.Ctx) : Place → Nat × List Step
   | .var idx => (level ctx idx, [])
   | .field base k =>
     let (r, s) := rootPath ctx base;
@@ -349,7 +347,7 @@ def rootPath (ctx : Check.Ctx) : Place → Nat × List Step
 
 /-- Whether two paths from one variable may reach overlapping places: one is a prefix of the
 other, where indices may be equal unless both are different literals. -/
-def overlap : List Step → List Step → Bool
+@[expose] public def overlap : List Step → List Step → Bool
   | [], _ | _, [] => true
   | .field k :: ps, .field l :: qs => k == l && overlap ps qs
   | .index (.lit _ i) :: ps, .index (.lit _ j) :: qs => i == j && overlap ps qs
@@ -357,7 +355,7 @@ def overlap : List Step → List Step → Bool
 
 /-- A place that a reference value points at: the level of the place's root variable, the steps
 from it, and whether the reference is exclusive. This is data. -/
-structure Target where
+public structure Target where
   /-- the level of the place's root variable -/
   root : Nat
   /-- the steps from the root to the place -/
@@ -368,7 +366,7 @@ structure Target where
 
 /-- A live borrow: the level of the variable that holds a reference, and a place the reference
 points at. This is data. -/
-structure Loan where
+public structure Loan where
   /-- the level of the variable that holds the reference -/
   holder : Nat
   /-- the place the reference points at -/
@@ -377,7 +375,7 @@ structure Loan where
 
 /-- Refuse an access to a place, a write when `write` is set, that conflicts with a loan whose
 holder is in `live`. -/
-def access (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) (write : Bool) (p : Place) :
+@[expose] public def access (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) (write : Bool) (p : Place) :
     Except String Unit := do
   let (root, path) := rootPath ctx p
   for loan in loans do
@@ -390,34 +388,34 @@ def access (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) (write : Bool
       throw s!"variable {ctx.vars.length - 1 - root} is {use} while it is borrowed{how}"
 
 /-- Refuse a read of an atom's variable that conflicts with a live loan. -/
-def accessAtom (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) : Atom → Except String Unit
+@[expose] public def accessAtom (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) : Atom → Except String Unit
   | .var idx => access ctx loans live false (.var idx)
   | _ => .ok ()
 
 /-- Refuse passing an atom for a parameter of type `ty` when it conflicts with a live loan.
 Passing an exclusive reference or slice is an exclusive use of the variable, as a write is,
 because the callee may write where it points. -/
-def accessArg (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) (ty : Ty) :
+@[expose] public def accessArg (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) (ty : Ty) :
     Atom → Except String Unit
   | .var idx => access ctx loans live ty.isExclusive (.var idx)
   | _ => .ok ()
 
 /-- The atoms that index a place, outermost first. -/
-def indexAtoms : Place → List Atom
+@[expose] public def indexAtoms : Place → List Atom
   | .var _ => []
   | .field base _ | .deref base => indexAtoms base
   | .index base a => indexAtoms base ++ [a]
 
 /-- Refuse an access to a place, or a read of a variable that indexes it, that conflicts with a
 live loan. -/
-def accessPlace (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) (write : Bool) (p : Place) :
+@[expose] public def accessPlace (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) (write : Bool) (p : Place) :
     Except String Unit := do
   access ctx loans live write p
   for a in indexAtoms p do
     accessAtom ctx loans live a
 
 /-- The levels of the variables named by a place. -/
-def placeLevels (ctx : Check.Ctx) : Place → List Nat
+@[expose] public def placeLevels (ctx : Check.Ctx) : Place → List Nat
   | .var idx => [level ctx idx]
   | .field base _ | .deref base => placeLevels ctx base
   | .index base a =>
@@ -427,14 +425,14 @@ def placeLevels (ctx : Check.Ctx) : Place → List Nat
       | _ => [])
 
 /-- The levels of the variables named by atoms. -/
-def atomLevels (ctx : Check.Ctx) (atoms : List Atom) : List Nat :=
+@[expose] public def atomLevels (ctx : Check.Ctx) (atoms : List Atom) : List Nat :=
   atoms.filterMap fun
     | .var idx => some (level ctx idx)
     | _ => none
 
 mutual
 /-- The levels of the variables a term names, counting only variables bound outside it. -/
-def usedLevels (ctx : Check.Ctx) : Exp → List Nat
+@[expose] public def usedLevels (ctx : Check.Ctx) : Exp → List Nat
   | .atom a | .un _ _ a | .ctor _ _ a | .ret a => atomLevels ctx [a]
   | .bin _ _ l r | .checked _ _ l r => atomLevels ctx [l, r]
   | .read p | .borrow _ p | .len p => placeLevels ctx p
@@ -452,17 +450,17 @@ def usedLevels (ctx : Check.Ctx) : Exp → List Nat
   | .brk | .cont => []
 /-- The levels of the variables the arms of a `match` name; a payload's level is counted too,
 which is harmless because no loan names it. -/
-def usedArms (ctx : Check.Ctx) : ExpList → List Nat
+@[expose] public def usedArms (ctx : Check.Ctx) : ExpList → List Nat
   | .nil => []
   | .cons arm rest => usedLevels (ctx.push .unit .payload) arm ++ usedArms ctx rest
 /-- The levels of the variables the arms of a `match` on numerals name, which bind nothing. -/
-def usedCases (ctx : Check.Ctx) : ExpList → List Nat
+@[expose] public def usedCases (ctx : Check.Ctx) : ExpList → List Nat
   | .nil => []
   | .cons arm rest => usedLevels ctx arm ++ usedCases ctx rest
 end
 
 /-- Whether a type holds an exclusive reference or slice. -/
-def holdsExclusive : Ty → Bool
+@[expose] public def holdsExclusive : Ty → Bool
   | .ref exclusive _ | .slice exclusive _ => exclusive
   | .unit | .scalar _ => false
   | .arr elem _ | .slots elem _ => holdsExclusive elem
@@ -474,13 +472,13 @@ where
     | .cons t ts => holdsExclusive t || listHoldsExclusive ts
 
 /-- The places that the references held by the variable at a level point at. -/
-def heldBy (loans : List Loan) (lvl : Nat) : List Target :=
+@[expose] public def heldBy (loans : List Loan) (lvl : Nat) : List Target :=
   (loans.filter (·.holder == lvl)).map (·.target)
 
 /-- The places a borrow or slice of a place points at: the place itself, and, when its root
 variable holds a reference, every place that variable points at, because the borrow reaches
 those places through it. -/
-def borrowTargets (ctx : Check.Ctx) (loans : List Loan) (exclusive : Bool) (p : Place) :
+@[expose] public def borrowTargets (ctx : Check.Ctx) (loans : List Loan) (exclusive : Bool) (p : Place) :
     List Target :=
   let (root, path) := rootPath ctx p
   ⟨root, path, exclusive⟩ :: heldBy loans root
@@ -489,7 +487,7 @@ def borrowTargets (ctx : Check.Ctx) (loans : List Loan) (exclusive : Bool) (p : 
 reference. Such a value points where the place's root variable points, and when it holds an
 exclusive reference it also borrows the place it was read from exclusively, so that the copy and
 the original are never used at once. -/
-def readTargets (ctx : Check.Ctx) (loans : List Loan) (p : Place) : Except String (List Target) :=
+@[expose] public def readTargets (ctx : Check.Ctx) (loans : List Loan) (p : Place) : Except String (List Target) :=
   do
   let ty ← placeTy ctx p
   if !Lower.Ty.holdsRef ty then
@@ -501,7 +499,7 @@ def readTargets (ctx : Check.Ctx) (loans : List Loan) (p : Place) : Except Strin
 /-- Check a read of a place against the live loans and give the places its value points at.
 Reading a value that holds an exclusive reference is an exclusive use of the place, as a write
 is, because the copy may then write where the place points. -/
-def readChecked (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) (p : Place) :
+@[expose] public def readChecked (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) (p : Place) :
     Except String (List Target) := do
   accessPlace ctx loans live (holdsExclusive (← placeTy ctx p)) p
   readTargets ctx loans p
@@ -511,7 +509,7 @@ the term binds, goes out of scope. A place inside a variable that holds a refere
 borrowed only through that reference, so the value points where the variable points, which are
 among its other places, and the place is dropped. A place inside any other variable is refused,
 because the value would outlive it. -/
-def escape (lvl : Nat) (ty : Ty) (binder : String) (targets : List Target) :
+@[expose] public def escape (lvl : Nat) (ty : Ty) (binder : String) (targets : List Target) :
     Except String (List Target) :=
   if targets.all (·.root != lvl) then .ok targets
   else
@@ -519,19 +517,19 @@ def escape (lvl : Nat) (ty : Ty) (binder : String) (targets : List Target) :
     else .error s!"a reference to the variable that {binder} binds outlives that variable"
 
 /-- The type of the variable with index `idx`, if it is in scope. -/
-def varTy (ctx : Check.Ctx) (idx : Nat) : Option Ty :=
+@[expose] public def varTy (ctx : Check.Ctx) (idx : Nat) : Option Ty :=
   match ctx.vars[idx]? with
   | some v => some v.ty
   | none => none
 
 /-- The index of an atom's variable, if it is one. -/
-def atomVar : Atom → Option Nat
+@[expose] public def atomVar : Atom → Option Nat
   | .var idx => some idx
   | _ => none
 
 /-- Refuse a call that passes one variable twice when it is an exclusive reference or slice,
 because the callee would see two exclusive references to one place. -/
-def distinctExclusive (ctx : Check.Ctx) (args : List Atom) : Except String Unit := do
+@[expose] public def distinctExclusive (ctx : Check.Ctx) (args : List Atom) : Except String Unit := do
   let vars := args.filterMap atomVar
   for idx in vars do
     if ((varTy ctx idx).map Ty.isExclusive).getD false && vars.count idx > 1 then
@@ -540,7 +538,7 @@ def distinctExclusive (ctx : Check.Ctx) (args : List Atom) : Except String Unit 
 mutual
 /-- The roots of the places that a term borrows exclusively, directly or through a reference
 it borrows from, by level. -/
-def exclusiveRoots (ctx : Check.Ctx) (loans : List Loan) : Exp → List Nat
+@[expose] public def exclusiveRoots (ctx : Check.Ctx) (loans : List Loan) : Exp → List Nat
   | .borrow exclusive p | .slice exclusive p _ _ =>
     if exclusive then ((borrowTargets ctx loans true p).filter (·.exclusive)).map (·.root) else []
   | .borrow2 p q =>
@@ -556,12 +554,12 @@ def exclusiveRoots (ctx : Check.Ctx) (loans : List Loan) : Exp → List Nat
   | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .len _ | .mk .. | .ctor .. | .call .. |
     .brk | .cont | .ret _ => []
 /-- The roots of the places that the arms of a `match` borrow exclusively. -/
-def exclusiveRootsArms (ctx : Check.Ctx) (loans : List Loan) : ExpList → List Nat
+@[expose] public def exclusiveRootsArms (ctx : Check.Ctx) (loans : List Loan) : ExpList → List Nat
   | .nil => []
   | .cons arm rest =>
     exclusiveRoots (ctx.push .unit .payload) loans arm ++ exclusiveRootsArms ctx loans rest
 /-- The roots of the places that the arms of a `match` on numerals borrow exclusively. -/
-def exclusiveRootsCases (ctx : Check.Ctx) (loans : List Loan) : ExpList → List Nat
+@[expose] public def exclusiveRootsCases (ctx : Check.Ctx) (loans : List Loan) : ExpList → List Nat
   | .nil => []
   | .cons arm rest => exclusiveRoots ctx loans arm ++ exclusiveRootsCases ctx loans rest
 end
@@ -570,7 +568,7 @@ end
 place, through an exclusive reference that it borrows or that a variable it uses holds. Core
 finds the assigned place after the right side runs and the compiled code before, so such a
 change would make them write different places. -/
-def indexKept (ctx : Check.Ctx) (loans : List Loan) (p : Place) (rhs : Exp) : Except String Unit :=
+@[expose] public def indexKept (ctx : Check.Ctx) (loans : List Loan) (p : Place) (rhs : Exp) : Except String Unit :=
   do
   let changed :=
     exclusiveRoots ctx loans rhs ++
@@ -585,7 +583,7 @@ mutual
 /-- Check the accesses of a term against the live loans, where `liveAfter` holds the levels of
 the variables used after the term, and give the places that the term's value points at, which
 are none unless the value holds a reference. -/
-def borrowExp (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) :
+@[expose] public def borrowExp (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) :
     Exp → Except String (List Target)
   | .atom a =>
     match a with
@@ -668,7 +666,7 @@ def borrowExp (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) :
   | .brk | .cont => .ok []
 /-- Check the arms of an enum `match`, each with its payload bound, and give the places their
 values point at. -/
-def borrowArms (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) :
+@[expose] public def borrowArms (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) :
     TyList → ExpList → Except String (List Target)
   | _, .nil => .ok []
   | .cons ty tys, .cons arm rest => do
@@ -677,7 +675,7 @@ def borrowArms (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) :
     return here ++ (← borrowArms ctx loans liveAfter tys rest)
   | .nil, .cons .. => .error "a `match` whose arms are not one per constructor"
 /-- Check the arms of a `match` on numerals and give the places their values point at. -/
-def borrowCases (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) :
+@[expose] public def borrowCases (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) :
     ExpList → Except String (List Target)
   | .nil => .ok []
   | .cons arm rest => do
@@ -685,7 +683,7 @@ def borrowCases (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) :
 end
 
 /-- Check the linearity and the borrows of one function, whose types have been checked. -/
-def fn (width : Width) (f : Fn) : Except String Unit := do
+@[expose] public def fn (width : Width) (f : Fn) : Except String Unit := do
   let vars : List Check.Var := f.sig.params.reverse.map fun t => ⟨t, Binder.param⟩
   let ctx : Check.Ctx := { width, vars, result := f.sig.result, inLoop := false, callable := [] }
   let fail (msg : String) : Except String Unit := .error s!"function {f.name}: {msg}"
@@ -707,7 +705,7 @@ def fn (width : Width) (f : Fn) : Except String Unit := do
     pure ()
 
 /-- Check the linearity and the borrows of every function of a module. -/
-def module (width : Width) (m : Module) : Except String Unit :=
+@[expose] public def module (width : Width) (m : Module) : Except String Unit :=
   m.fns.forM fun f => fn width f
 
 end Millipede.Borrow

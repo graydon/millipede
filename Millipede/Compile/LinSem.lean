@@ -21,15 +21,13 @@ calls and system calls mean what they mean in Flat, through `Millipede.Compile.S
 number of steps, and `Fn.Runs` says that a function runs from its entry to a `ret`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lin
 
 open Millipede.Flat (Width BinOp)
 
 /-- What a run of Lin code is judged against, which is data fixed for a whole run: the oracle,
 the system calls, the called symbols, the data block's address, and what a call destroys. -/
-structure Setting (L : Type) (width : Nat) where
+public structure Setting (L : Type) (width : Nat) where
   /-- the oracle that answers system calls -/
   oracle : Oracle
   /-- which buffers each system call reads and writes -/
@@ -45,7 +43,7 @@ structure Setting (L : Type) (width : Nat) where
   junk : (count : Nat) → L → Word width
 
 /-- The state of a running Lin function. This is data. -/
-structure State (L : Type) (width : Nat) where
+public structure State (L : Type) (width : Nat) where
   /-- the index in the code of the next instruction -/
   pc : Nat
   /-- the word at every location -/
@@ -62,12 +60,12 @@ structure State (L : Type) (width : Nat) where
 
 /-- What a function leaves when it returns: what its caller sees and the cost it charged, as for
 Flat. This is data. -/
-abbrev Returned (width : Nat) :=
+public abbrev Returned (width : Nat) :=
   Flat.Returned width
 
 /-- A configuration of a run: a running state, or the outcome of a function that has
 returned. -/
-inductive Config (L : Type) (width : Nat) where
+public inductive Config (L : Type) (width : Nat) where
   /-- the function is running -/
   | running (state : State L width)
   /-- the function has returned -/
@@ -81,16 +79,16 @@ variable [DecidableEq L]
 variable {width : Nat}
 
 /-- The word an operand denotes. An immediate is taken modulo the width. -/
-def Operand.eval (vals : L → Word width) : Operand L → Word width
+@[expose] public def Operand.eval (vals : L → Word width) : Operand L → Word width
   | .loc l => vals l
   | .imm value => BitVec.ofNat width value
 
 /-- The words a list of operands denotes. -/
-def Operand.evalList (vals : L → Word width) (ops : List (Operand L)) : List (Word width) :=
+@[expose] public def Operand.evalList (vals : L → Word width) (ops : List (Operand L)) : List (Word width) :=
   ops.map (Operand.eval vals)
 
 /-- Whether a comparison holds, unsigned. -/
-def Cmp.eval (cmp : Cmp) (lhs rhs : Word width) : Bool :=
+@[expose] public def Cmp.eval (cmp : Cmp) (lhs rhs : Word width) : Bool :=
   match cmp with
   | .eq => lhs == rhs
   | .ne => lhs != rhs
@@ -100,40 +98,40 @@ def Cmp.eval (cmp : Cmp) (lhs rhs : Word width) : Bool :=
   | .uge => decide (rhs.toNat ≤ lhs.toNat)
 
 /-- The valuation with `dst` set to `value`. -/
-def setVal (vals : L → Word width) (dst : L) (value : Word width) : L → Word width := fun l =>
+@[expose] public def setVal (vals : L → Word width) (dst : L) (value : Word width) : L → Word width := fun l =>
   if l = dst then value else vals l
 
 /-- The valuation with each destination set to the word in the same position, or `none` when the
 lists differ in length. A later destination wins over an earlier one equal to it. -/
-def setVals (vals : L → Word width) : List L → List (Word width) → Option (L → Word width)
+@[expose] public def setVals (vals : L → Word width) : List L → List (Word width) → Option (L → Word width)
   | [], [] => some vals
   | dst :: dsts, value :: values => setVals (setVal vals dst value) dsts values
   | _, _ => none
 
 /-- The index of the first instruction `label l` in the code. -/
-def findLabel : List (Instr L) → Nat → Option Nat
+@[expose] public def findLabel : List (Instr L) → Nat → Option Nat
   | [], _ => none
   | .label l' :: code, l => if l' = l then some 0 else (findLabel code l).map (· + 1)
   | _ :: code, l => (findLabel code l).map (· + 1)
 
 /-- The address `base + index * 2^scale + offset` of an indexed access, wrapping as `bin` does. -/
-def indexedAddr (base index : Word width) (scale offset : Nat) : Nat :=
+@[expose] public def indexedAddr (base index : Word width) (scale offset : Nat) : Nat :=
   effectiveAddr (base + index * BitVec.ofNat width (2 ^ scale)) offset
 
 /-- The state that continues at the next instruction with valuation `vals`. -/
-def State.next (state : State L width) (vals : L → Word width) : Config L width :=
+@[expose] public def State.next (state : State L width) (vals : L → Word width) : Config L width :=
   .running
     { state with
       pc := state.pc + 1, vals }
 
 /-- The state that continues at label `l`, or `none` when the code has no such label. -/
-def State.jump (code : List (Instr L)) (state : State L width) (l : Nat) :
+@[expose] public def State.jump (code : List (Instr L)) (state : State L width) (l : Nat) :
     Option (Config L width) :=
   (findLabel code l).map fun pc => .running { state with pc }
 
 /-- Run one instruction: the configuration after it, or `none` when the function is stuck past
 the code, on a missing label, an access outside memory, or a stuck or ill-fitting call. -/
-def step (setting : Setting L width) (code : List (Instr L)) (state : State L width) :
+@[expose] public def step (setting : Setting L width) (code : List (Instr L)) (state : State L width) :
     Option (Config L width) :=
   match code[state.pc]? with
   | none => none
@@ -208,7 +206,7 @@ def step (setting : Setting L width) (code : List (Instr L)) (state : State L wi
 
 /-- Run `steps` instructions from a configuration. A returned configuration stays as it is, and
 the run is `none` when it gets stuck. -/
-def runSteps (setting : Setting L width) (code : List (Instr L)) :
+@[expose] public def runSteps (setting : Setting L width) (code : List (Instr L)) :
     Nat → Config L width → Option (Config L width)
   | 0, config => some config
   | _ + 1, .returned outcome => some (.returned outcome)
@@ -220,7 +218,7 @@ def runSteps (setting : Setting L width) (code : List (Instr L)) :
 /-- The state at a function's entry: the argument words in the parameter locations, junk words of
 count 0 elsewhere, and the caller's memory with the fresh region of the data block added. It is
 `none` when the arguments do not fit the parameters or a region of the memory overlaps the block. -/
-def Fn.entry (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (mem : Memory)
+@[expose] public def Fn.entry (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (mem : Memory)
     (world : World) : Option (State L width) :=
   (enterFrame mem setting.dataAddr fn.dataBytes).bind fun entryMem =>
     (setVals (setting.junk 0) fn.params args).map fun vals =>
@@ -228,7 +226,7 @@ def Fn.entry (setting : Setting L width) (fn : Fn L) (args : List (Word width)) 
 
 /-- What the caller sees of a configuration: a return without the region of the function's data
 block, and a running state as it is. -/
-def Config.leave (dataAddr dataBytes : Nat) : Config L width → Config L width
+@[expose] public def Config.leave (dataAddr dataBytes : Nat) : Config L width → Config L width
   | .running state => .running state
   | .returned out =>
     .returned
@@ -237,7 +235,7 @@ def Config.leave (dataAddr dataBytes : Nat) : Config L width → Config L width
 
 /-- Run a function from its entry for at most `steps` instructions. A return removes the region
 of the data block that the entry added. -/
-def Fn.run (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (mem : Memory)
+@[expose] public def Fn.run (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (mem : Memory)
     (world : World) (steps : Nat) : Option (Config L width) :=
   (fn.entry setting args mem world).bind fun state =>
     (runSteps setting fn.code steps (.running state)).map
@@ -245,14 +243,14 @@ def Fn.run (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (m
 
 /-- A function called with `args` on `mem` and `world` runs from its entry to a `ret` that leaves
 `out`, with as many result words as the function has results. -/
-def Fn.Runs (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (mem : Memory)
+@[expose] public def Fn.Runs (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (mem : Memory)
     (world : World) (out : Returned width) : Prop :=
   (∃ steps : Nat, fn.run setting args mem world steps = some (.returned out)) ∧
     out.outcome.results.length = fn.results
 
 /-- What a caller gives one call of a Lin function: the argument words, its memory and its world.
 This is data, which the theorems that compare two functions run on the same call take whole. -/
-structure CallInputs (width : Nat) where
+public structure CallInputs (width : Nat) where
   /-- the argument words -/
   args : List (Word width)
   /-- the caller's memory -/
@@ -261,7 +259,7 @@ structure CallInputs (width : Nat) where
   world : World
 
 /-- Running `first` steps and then `second` more is running `first + second` steps. -/
-theorem runSteps_add (setting : Setting L width) (code : List (Instr L)) (first second : Nat)
+public theorem runSteps_add (setting : Setting L width) (code : List (Instr L)) (first second : Nat)
     (config : Config L width) :
     runSteps setting code (first + second) config =
       (runSteps setting code first config).bind (runSteps setting code second) := by
@@ -276,7 +274,7 @@ theorem runSteps_add (setting : Setting L width) (code : List (Instr L)) (first 
 
 /-- A returned configuration stays returned for any number of steps. -/
 @[simp]
-theorem runSteps_returned (setting : Setting L width) (code : List (Instr L)) (steps : Nat)
+public theorem runSteps_returned (setting : Setting L width) (code : List (Instr L)) (steps : Nat)
     (outcome : Returned width) :
     runSteps setting code steps (.returned outcome) = some (.returned outcome) := by
   cases steps <;> rfl

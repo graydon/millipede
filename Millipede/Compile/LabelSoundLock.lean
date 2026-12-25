@@ -19,8 +19,6 @@ and `Rel.keeps` relates the ends. A call meets its callee's guarantee: a functio
 hypothesis for its call site's signature, and an extern's from `ExternsNoninterfere`.
 -/
 
-@[expose] public section
-
 namespace Millipede.LabelSound
 
 open Millipede.Core
@@ -35,35 +33,35 @@ open Millipede.TypeSound (Typed)
 /-- Two runs' signals agree for an observer: they are of the same kind, with the same value when
 `value`, the label of the term's value, is public, and the same returned value when the result is
 public. This is a `Prop`. -/
-def Agree (scope : Scope) (value : Bool) : Signal → Signal → Prop
+@[expose] public def Agree (scope : Scope) (value : Bool) : Signal → Signal → Prop
   | .normal v₁, .normal v₂ => value = false → v₁ = v₂
   | .brk, .brk | .cont, .cont => True
   | .ret v₁, .ret v₂ => scope.result = false → v₁ = v₂
   | _, _ => False
 
-theorem Agree.mono {scope : Scope} {v v' : Bool} {s₁ s₂ : Signal} (h : Agree scope v s₁ s₂)
+private theorem Agree.mono {scope : Scope} {v v' : Bool} {s₁ s₂ : Signal} (h : Agree scope v s₁ s₂)
     (le : v' = false → v = false) : Agree scope v' s₁ s₂ := by
   cases s₁ <;> cases s₂ <;> simp_all [Agree]
 
 /-- Signals that agree leave early together. -/
-theorem Agree.early {scope : Scope} {v : Bool} {s₁ s₂ : Signal} (h : Agree scope v s₁ s₂) :
+private theorem Agree.early {scope : Scope} {v : Bool} {s₁ s₂ : Signal} (h : Agree scope v s₁ s₂) :
     s₁.early = s₂.early := by cases s₁ <;> cases s₂ <;> simp_all [Agree, Signal.early]
 
 /-- Early signals that agree do so whatever the label of the value. -/
-theorem Agree.of_early {scope : Scope} {v v' : Bool} {s₁ s₂ : Signal} (h : Agree scope v s₁ s₂)
+private theorem Agree.of_early {scope : Scope} {v v' : Bool} {s₁ s₂ : Signal} (h : Agree scope v s₁ s₂)
     (early : s₁.early = true) : Agree scope v' s₁ s₂ := by
   cases s₁ <;> cases s₂ <;> simp_all [Agree, Signal.early]
 
 /-- What two runs of a term the check accepts under a public program counter, with outcome
 `out`, give: related stores, and signals that agree unless the term may leave early under a
 secret program counter. This is a `Prop`. -/
-structure Lock (scope : Scope) (cells : List Cell) (out : Out) (r₁ r₂ : Outcome) : Prop where
+public structure Lock (scope : Scope) (cells : List Cell) (out : Out) (r₁ r₂ : Outcome) : Prop where
   /-- the stores after the runs are related -/
   rel : Rel scope.labels cells r₁.state r₂.state
   /-- the signals agree when the term does not leave early under a secret program counter -/
   agree : out.exit = false → Agree scope out.value r₁.signal r₂.signal
 
-theorem Lock.mono {scope : Scope} {cells : List Cell} {o out : Out} {r₁ r₂ : Outcome}
+private theorem Lock.mono {scope : Scope} {cells : List Cell} {o out : Out} {r₁ r₂ : Outcome}
     (l : Lock scope cells o r₁ r₂) (exit : out.exit = false → o.exit = false)
     (value : out.value = false → o.value = false) : Lock scope cells out r₁ r₂ :=
   ⟨l.rel, fun e => (l.agree (exit e)).mono value⟩
@@ -95,22 +93,22 @@ private theorem Rel.push_free {labels : Callee → Option FnLabels} {cells : Lis
   rel.push ⟨fun _ => f₁, nofun⟩ ⟨fun _ => f₂, nofun⟩ same fun _ _ _ _ _ _ hv => by
     subst hv; simp [pointsBelow] at f₁
 
-theorem Lock.pop {scope : Scope} {cells : List Cell} {c : Cell} {out : Out} {r₁ r₂ : Outcome}
+private theorem Lock.pop {scope : Scope} {cells : List Cell} {c : Cell} {out : Out} {r₁ r₂ : Outcome}
     (l : Lock scope (c :: cells) out r₁ r₂) : Lock scope cells out r₁.pop r₂.pop :=
   ⟨l.rel.pop, l.agree⟩
 
-theorem Rel.keep₁ {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ st : State}
+private theorem Rel.keep₁ {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ st : State}
     (rel : Rel labels cells st₁ st₂) (k : Keeps cells st₁ st) (h : Holds cells st) :
     Rel labels cells st st₂ :=
   rel.keeps k (Keeps.refl _ _) h rel.holds₂
 
-theorem Rel.keep₂ {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ st : State}
+private theorem Rel.keep₂ {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ st : State}
     (rel : Rel labels cells st₁ st₂) (k : Keeps cells st₂ st) (h : Holds cells st) :
     Rel labels cells st₁ st :=
   rel.keeps (Keeps.refl _ _) k rel.holds₁ h
 
 /-- A run under a secret program counter whose outcome allows no early exit finishes normally. -/
-theorem Ran.normal {cells : List Cell} {out : Out} {st : State} {r : Outcome}
+private theorem Ran.normal {cells : List Cell} {out : Out} {st : State} {r : Outcome}
     (ran : Ran cells true out st r) (exit : out.exit = false) : ∃ v, r.signal = .normal v := by
   cases h : r.signal with
   | normal v => exact ⟨v, rfl⟩
@@ -120,7 +118,7 @@ theorem Ran.normal {cells : List Cell} {out : Out} {st : State} {r : Outcome}
 /-- **Two confined runs lock**: two runs from related stores, each confined under a secret
 program counter, end in related stores, and both finish normally when the outcome allows no early
 exit. -/
-theorem lock_secret {scope : Scope} {cells : List Cell} {out : Out} {st₁ st₂ : State}
+private theorem lock_secret {scope : Scope} {cells : List Cell} {out : Out} {st₁ st₂ : State}
     {r₁ r₂ : Outcome} (rel : Rel scope.labels cells st₁ st₂) (ran₁ : Ran cells true out st₁ r₁)
     (ran₂ : Ran cells true out st₂ r₂)
     (value :
@@ -134,12 +132,12 @@ theorem lock_secret {scope : Scope} {cells : List Cell} {out : Out} {st₁ st₂
 
 /-! ## Places -/
 
-theorem Rel.length {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+public theorem Rel.length {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     (rel : Rel labels cells st₁ st₂) : st₁.cells.length = st₂.cells.length :=
   rel.holds₁.length.trans rel.holds₂.length.symm
 
 /-- Two related stores agree at a path into a public cell. -/
-theorem Rel.get_same {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+private theorem Rel.get_same {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {path : Path} (rel : Rel labels cells st₁ st₂) (lies : LiesIn cells path false) :
     st₁.get path = st₂.get path := by
   have l₁ := rel.holds₁.length; have l₂ := rel.holds₂.length; obtain ⟨lt, cell⟩ := lies
@@ -147,7 +145,7 @@ theorem Rel.get_same {labels : Callee → Option FnLabels} {cells : List Cell} {
     get_eq (by omega : path.root < st₂.cells.length), l₁, l₂, rel.same _ _ cell rfl]
 
 /-- Two related stores agree at a path that a place of public root resolves to. -/
-theorem Rel.lies {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+private theorem Rel.lies {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {width : Width} {p : Place} {l : PlaceLabel} {path : Path} (rel : Rel labels cells st₁ st₂)
     (hl : placeLabel cells p = .ok l) (root : l.root = false)
     (hp : p.resolve width st₁ = some path) : st₁.get path = st₂.get path :=
@@ -156,7 +154,7 @@ theorem Rel.lies {labels : Callee → Option FnLabels} {cells : List Cell} {st�
       have := rel.holds₁.resolve hl hp; rwa [root] at this)
 
 /-- Two related stores agree at a public variable's cell. -/
-theorem Rel.var_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+private theorem Rel.var_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {idx : Nat} {c : Cell} (rel : Rel labels cells st₁ st₂) (hc : cells[idx]? = some c)
     (pub : c.secret = false) :
     idx < st₁.cells.length ∧
@@ -167,7 +165,7 @@ theorem Rel.var_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st
   refine ⟨by omega, by omega, ?_⟩
   rw [get_var (by omega), get_var (by omega)]; exact rel.same idx c hc pub
 
-theorem viewPlace_of_placeLabel {cells : List Cell} {p : Place} {l : PlaceLabel}
+private theorem viewPlace_of_placeLabel {cells : List Cell} {p : Place} {l : PlaceLabel}
     (h : placeLabel cells p = .ok l) : viewPlace cells p = .ok l := by
   cases p with
   | var idx =>
@@ -180,7 +178,7 @@ theorem viewPlace_of_placeLabel {cells : List Cell} {p : Place} {l : PlaceLabel}
 
 /-- **Public places resolve alike**: two related stores resolve a place whose labels are public
 to the same path, and agree on the value there. -/
-theorem Rel.view_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+private theorem Rel.view_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {width : Width} (rel : Rel labels cells st₁ st₂) :
     ∀ {p : Place} {l : PlaceLabel},
       viewPlace cells p = .ok l →
@@ -224,7 +222,7 @@ theorem Rel.view_eq {labels : Callee → Option FnLabels} {cells : List Cell} {s
   | .deref (.field ..), _, hl, _, _ | .deref (.index ..), _, hl, _, _ | .deref (.deref ..), _, hl,
     _, _ => by cases hl
 
-theorem Rel.resolve_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+private theorem Rel.resolve_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {width : Width} {p : Place} {l : PlaceLabel} (rel : Rel labels cells st₁ st₂)
     (hl : placeLabel cells p = .ok l) (root : l.root = false) (index : l.index = false) :
     p.resolve width st₁ = p.resolve width st₂ :=
@@ -232,7 +230,7 @@ theorem Rel.resolve_eq {labels : Callee → Option FnLabels} {cells : List Cell}
 
 /-- Writing the same value at the same path into a public cell of two related stores keeps them
 related. -/
-theorem Rel.set_same {labels : Callee → Option FnLabels} {cells : List Cell}
+private theorem Rel.set_same {labels : Callee → Option FnLabels} {cells : List Cell}
     {st₁ st₂ st₁' st₂' : State} {path : Path} {v : Val} (rel : Rel labels cells st₁ st₂)
     (lies : LiesIn cells path false) (h₁ : Holds cells st₁') (h₂ : Holds cells st₂')
     (s₁ : st₁.set path v = some st₁') (s₂ : st₂.set path v = some st₂') :
@@ -255,7 +253,7 @@ theorem Rel.set_same {labels : Callee → Option FnLabels} {cells : List Cell}
 
 /-- Two runs of a term that finishes at once lock when their values are equal where the value's
 label is public. -/
-theorem lock_value {scope : Scope} {cells : List Cell} {l : Bool} {st₁ st₂ : State} {v₁ v₂ : Val}
+private theorem lock_value {scope : Scope} {cells : List Cell} {l : Bool} {st₁ st₂ : State} {v₁ v₂ : Val}
     (rel : Rel scope.labels cells st₁ st₂) (same : l = false → v₁ = v₂) :
     Lock scope cells (.at false l false) (.value v₁ st₁.tick) (.value v₂ st₂.tick) :=
   ⟨rel.tick, fun _ h => same (by simpa [Out.at] using h)⟩
@@ -263,7 +261,7 @@ theorem lock_value {scope : Scope} {cells : List Cell} {l : Bool} {st₁ st₂ :
 /-- Every two runs of a term the check accepts under a public program counter, from related
 stores, whose visits are typed and whose called functions noninterfere at each call site's
 signature, lock against oracles `o₁` and `o₂`. This is a `Prop`. -/
-def LockOk (scope : Scope) (env : Oracle → Env) (width : Width) (o₁ o₂ : Oracle) (e : Exp) : Prop :=
+private def LockOk (scope : Scope) (env : Oracle → Env) (width : Width) (o₁ o₂ : Oracle) (e : Exp) : Prop :=
   ∀ (cells : List Cell) (out : Out) (st₁ st₂ : State) (r₁ r₂ : Outcome),
     check scope cells false e = .ok out →
       Rel scope.labels cells st₁ st₂ →
@@ -279,7 +277,7 @@ def LockOk (scope : Scope) (env : Oracle → Env) (width : Width) (o₁ o₂ : O
 
 /-- Every two runs of the same arm of a list the check accepts under a public program counter
 lock. This is a `Prop`. -/
-def ArmsLockOk (scope : Scope) (env : Oracle → Env) (width : Width) (o₁ o₂ : Oracle)
+private def ArmsLockOk (scope : Scope) (env : Oracle → Env) (width : Width) (o₁ o₂ : Oracle)
     (arms : ExpList) : Prop :=
   ∀ (cells : List Cell) (out : Out) (k : Nat) (st₁ st₂ : State) (r₁ r₂ : Outcome),
     checkArms scope cells false arms = .ok out →
@@ -296,7 +294,7 @@ def ArmsLockOk (scope : Scope) (env : Oracle → Env) (width : Width) (o₁ o₂
 
 variable {scope : Scope} {env : Oracle → Env} {width : Width} {o₁ o₂ : Oracle}
 
-theorem atom_lock (a : Atom) : LockOk scope env width o₁ o₂ (.atom a) := by
+private theorem atom_lock (a : Atom) : LockOk scope env width o₁ o₂ (.atom a) := by
   intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   obtain ⟨l, hl, h⟩ :=
     bind_eq_ok
@@ -309,7 +307,7 @@ theorem atom_lock (a : Atom) : LockOk scope env width o₁ o₂ (.atom a) := by
     lock_value rel fun e => by
       subst e; rw [rel.atom_eq hl] at hv₁; simp_all
 
-theorem arith_lock (e : Exp)
+private theorem arith_lock (e : Exp)
     (arith :
       (∃ op ty a b, e = .bin op ty a b) ∨
         (∃ op ty a b, e = .checked op ty a b) ∨ ∃ op ty a, e = .un op ty a) :
@@ -338,7 +336,7 @@ theorem arith_lock (e : Exp)
     obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp ev₂
     refine lock_value rel fun e => ?_; subst e; simp_all [rel.atom_scalar ha]
 
-theorem read_lock (p : Place) : LockOk scope env width o₁ o₂ (.read p) := by
+private theorem read_lock (p : Place) : LockOk scope env width o₁ o₂ (.read p) := by
   intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   obtain ⟨l, hl, h⟩ :=
     bind_eq_ok
@@ -357,7 +355,7 @@ theorem read_lock (p : Place) : LockOk scope env width o₁ o₂ (.read p) := by
   subst hp₁
   rw [hv₂, Option.some.injEq] at hv₁; exact hv₁.symm
 
-theorem len_lock (p : Place) : LockOk scope env width o₁ o₂ (.len p) := by
+private theorem len_lock (p : Place) : LockOk scope env width o₁ o₂ (.len p) := by
   intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   obtain ⟨b, hb, h⟩ :=
     bind_eq_ok
@@ -403,7 +401,7 @@ theorem len_lock (p : Place) : LockOk scope env width o₁ o₂ (.len p) := by
       all_goals repeat' split at ev₂ <;> try cases ev₂
       all_goals exact lock_value rel fun e' => absurd (by simpa [refVar] using e') e
 
-theorem mapM_mem {α β ε : Type} {f : α → Except ε β} :
+private theorem mapM_mem {α β ε : Type} {f : α → Except ε β} :
     ∀ {xs : List α} {ys : List β}, xs.mapM f = .ok ys → ∀ x ∈ xs, ∃ y ∈ ys, f x = .ok y
   | [], _, _, _, hx => by simp at hx
   | _ :: _, _, h, y, hy => by
@@ -413,14 +411,14 @@ theorem mapM_mem {α β ε : Type} {f : α → Except ε β} :
     · exact ⟨b, by simp, hb⟩
     · obtain ⟨z, hz, e⟩ := mapM_mem hbs y hy; exact ⟨z, by simp [hz], e⟩
 
-theorem mapM_congr {α β : Type} {f g : α → Option β} :
+private theorem mapM_congr {α β : Type} {f g : α → Option β} :
     ∀ {xs : List α}, (∀ x ∈ xs, f x = g x) → xs.mapM f = xs.mapM g
   | [], _ => rfl
   | x :: _, h => by
     simp only [List.mapM_cons, h x (by simp),
       mapM_congr fun y hy => h y (List.mem_cons_of_mem _ hy)]
 
-theorem mk_lock (ty : Ty) (args : List Atom) : LockOk scope env width o₁ o₂ (.mk ty args) := by
+private theorem mk_lock (ty : Ty) (args : List Atom) : LockOk scope env width o₁ o₂ (.mk ty args) := by
   intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   obtain ⟨ls, hls, h⟩ :=
     bind_eq_ok
@@ -439,7 +437,7 @@ theorem mk_lock (ty : Ty) (args : List Atom) : LockOk scope env width o₁ o₂ 
       | exact absurd (List.any_eq_false.mp e true hl) (by simp)
   exact rel.atom_eq ha
 
-theorem ctor_lock (ty : Ty) (tag : Nat) (a : Atom) :
+private theorem ctor_lock (ty : Ty) (tag : Nat) (a : Atom) :
     LockOk scope env width o₁ o₂ (.ctor ty tag a) := by
   intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   obtain ⟨l, hl, h⟩ :=
@@ -454,18 +452,18 @@ theorem ctor_lock (ty : Ty) (tag : Nat) (a : Atom) :
       subst e; rw [rel.atom_eq hl] at hv₁; simp_all
 
 /-- A reference made outside a `let` is refused. -/
-theorem ref_lock (e : Exp)
+private theorem ref_lock (e : Exp)
     (ref :
       (∃ x p, e = .borrow x p) ∨ (∃ p q, e = .borrow2 p q) ∨ ∃ x p lo hi, e = .slice x p lo hi) :
     LockOk scope env width o₁ o₂ e := by
   intro _ _ _ _ _ _ h; rcases ref with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;> cases h
 
-theorem exit_lock (e : Exp) (leaves : e = .brk ∨ e = .cont) : LockOk scope env width o₁ o₂ e := by
+private theorem exit_lock (e : Exp) (leaves : e = .brk ∨ e = .cont) : LockOk scope env width o₁ o₂ e := by
   intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   obtain ⟨-, rfl⟩ := check_exit leaves h
   rcases leaves with rfl | rfl <;> cases ev₁ <;> cases ev₂ <;> exact ⟨rel.tick, fun _ => trivial⟩
 
-theorem ret_lock (a : Atom) : LockOk scope env width o₁ o₂ (.ret a) := by
+private theorem ret_lock (a : Atom) : LockOk scope env width o₁ o₂ (.ret a) := by
   intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   obtain ⟨l, hl, _, rfl⟩ := check_ret h
   obtain ⟨_, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁;
@@ -478,7 +476,7 @@ theorem ret_lock (a : Atom) : LockOk scope env width o₁ o₂ (.ret a) := by
 
 /-- A run of a term that runs a part first and goes on only when the part finishes normally either
 goes on from the part's normal end or ends with the part's early signal. -/
-theorem eval_then {x : Option Outcome} {k : Val → State → Option Outcome} {r : Outcome}
+private theorem eval_then {x : Option Outcome} {k : Val → State → Option Outcome} {r : Outcome}
     (ev :
       (match x with
         | some ⟨.normal v, st'⟩ => k v st'
@@ -497,7 +495,7 @@ theorem eval_then {x : Option Outcome} {k : Val → State → Option Outcome} {r
 
 /-- Two runs that end at once stay related when each is confined under a secret program counter,
 and their signals need not agree when the outcome allows an early exit. -/
-theorem lock_keeps {cells : List Cell} {out : Out} {st₁ st₂ : State} {r₁ r₂ : Outcome}
+private theorem lock_keeps {cells : List Cell} {out : Out} {st₁ st₂ : State} {r₁ r₂ : Outcome}
     (rel : Rel scope.labels cells st₁ st₂) (k₁ : Holds cells r₁.state ∧ Keeps cells st₁ r₁.state)
     (k₂ : Holds cells r₂.state ∧ Keeps cells st₂ r₂.state) (exit : out.exit = true) :
     Lock scope cells out r₁ r₂ :=
@@ -506,7 +504,7 @@ theorem lock_keeps {cells : List Cell} {out : Out} {st₁ st₂ : State} {r₁ r
 /-- **Two runs of a part and then the rest lock**: when the parts lock and the rests lock after
 two normal ends, the wholes lock. A part that ends early in one run only may leave early under a
 secret program counter, so the rest of the other run is confined, which `one₁` and `one₂` say. -/
-theorem lock_then {cells : List Cell} {a out : Out} {x₁ x₂ r₁ r₂ : Outcome}
+private theorem lock_then {cells : List Cell} {a out : Out} {x₁ x₂ r₁ r₂ : Outcome}
     {k₁ k₂ : Val → State → Option Outcome} (first : Lock scope cells a x₁ x₂)
     (exit : out.exit = false → a.exit = false)
     (both :
@@ -548,7 +546,7 @@ theorem lock_then {cells : List Cell} {a out : Out} {x₁ x₂ r₁ r₂ : Outco
     exact ⟨first.rel.keep₂ (one₂ ae v₂ s₂ k₂).2 (one₂ ae v₂ s₂ k₂).1, fun e => by simp_all⟩
   · exact ⟨first.rel, fun e => (first.agree (exit e)).of_early e₁⟩
 
-theorem seq_lock (envOk : EnvLabelled scope.labels env) {first second : Exp}
+private theorem seq_lock (envOk : EnvLabelled scope.labels env) {first second : Exp}
     (okFirst : LockOk scope env width o₁ o₂ first)
     (okSecond : LockOk scope env width o₁ o₂ second) :
     LockOk scope env width o₁ o₂ (.seq first second) := by
@@ -591,12 +589,12 @@ theorem seq_lock (envOk : EnvLabelled scope.labels env) {first second : Exp}
 
 /-- What an assignment does once its right-hand side has finished with the value `v`: it writes
 `v` at the place `p`. -/
-abbrev assignRest (width : Width) (p : Place) (v : Val) (st : State) : Option Outcome :=
+private abbrev assignRest (width : Width) (p : Place) (v : Val) (st : State) : Option Outcome :=
   match p.resolve width st with
   | some path => (st.set path v).map fun st'' => Outcome.value .unit st''
   | none => none
 
-theorem assign_lock (envOk : EnvLabelled scope.labels env) {p : Place} {rhs : Exp}
+private theorem assign_lock (envOk : EnvLabelled scope.labels env) {p : Place} {rhs : Exp}
     (okRhs : LockOk scope env width o₁ o₂ rhs) : LockOk scope env width o₁ o₂ (.assign p rhs) := by
   intro cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
   obtain ⟨o, l, ho, hl, fits, rfl⟩ := check_assign h
@@ -656,7 +654,7 @@ theorem assign_lock (envOk : EnvLabelled scope.labels env) {p : Place} {rhs : Ex
 
 /-- The signal of a slice from what it reads: the path of its place, its bounds, and the value at
 the path. This is data. -/
-def sliceSignal (path : Option Path) (lo hi : Option Nat) (get : Path → Option Val) :
+private def sliceSignal (path : Option Path) (lo hi : Option Nat) (get : Path → Option Val) :
     Option Signal :=
   match path, lo, hi with
   | some path, some l, some h =>
@@ -669,7 +667,7 @@ def sliceSignal (path : Option Path) (lo hi : Option Nat) (get : Path → Option
   | _, _, _ => none
 
 /-- The signal of a slice is `sliceSignal` of what it reads. -/
-theorem slice_signal (ctx : Ctx) (st : State) (x : Bool) (p : Place) (lo hi : Atom) :
+private theorem slice_signal (ctx : Ctx) (st : State) (x : Bool) (p : Place) (lo hi : Atom) :
     ((Exp.slice x p lo hi).eval ctx st).map (·.signal) =
       sliceSignal (p.resolve ctx.width st) (lo.evalScalar ctx.width st.cells .usize)
         (hi.evalScalar ctx.width st.cells .usize) st.get := by
@@ -683,7 +681,7 @@ theorem slice_signal (ctx : Ctx) (st : State) (x : Bool) (p : Place) (lo hi : At
     simp only [apply_ite (Option.map (fun o : Outcome => o.signal)), Option.map_some,
       Option.map_none, Outcome.value]
 
-theorem sliceSignal_congr {path : Path} {lo hi : Option Nat} {g₁ g₂ : Path → Option Val}
+private theorem sliceSignal_congr {path : Path} {lo hi : Option Nat} {g₁ g₂ : Path → Option Val}
     (same : g₁ path = g₂ path) :
     sliceSignal (some path) lo hi g₁ = sliceSignal (some path) lo hi g₂ := by
   cases lo <;> cases hi <;> simp only [sliceSignal, same]
@@ -711,7 +709,7 @@ private theorem refBound_var_cell {cells : List Cell} {idx : Nat} {cell : Cell}
   split at h <;> cases h; exact ⟨‹_›, ‹_›⟩
 
 /-- Two related stores give a reference or slice of public label the same value. -/
-theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List Cell}
+private theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List Cell}
     {st₁ st₂ : State} {bound : Exp} {cell : Cell} {direct : Option Nat} {e₁ e₂ : Env}
     (rel : Rel labels cells st₁ st₂) (h : refBound cells bound = some (.ok (cell, direct)))
     (pub : cell.secret = false) :
@@ -745,7 +743,7 @@ theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List
 /-- When `refBound` gives a slice, both runs give slices of the same length, even of a secret
 target: a cut slice takes public bounds, and a copy of a slice variable reads the variable's own
 cell. -/
-theorem Rel.refBound_sliceLen {labels : Callee → Option FnLabels} {cells : List Cell}
+private theorem Rel.refBound_sliceLen {labels : Callee → Option FnLabels} {cells : List Cell}
     {st₁ st₂ : State} {bound : Exp} {cell : Cell} {direct : Option Nat} {e₁ e₂ : Env} {w₁ w₂ : Val}
     {st₁' st₂' : State} (rel : Rel labels cells st₁ st₂)
     (h : refBound cells bound = some (.ok (cell, direct)))
@@ -795,7 +793,7 @@ theorem Rel.refBound_sliceLen {labels : Callee → Option FnLabels} {cells : Lis
     .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. | .loop .. | .brk |
     .cont | .ret .. => cases h
 
-theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bound body : Exp}
+private theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bound body : Exp}
     (okBound : LockOk scope env width o₁ o₂ bound) (okBody : LockOk scope env width o₁ o₂ body) :
     LockOk scope env width o₁ o₂ (.letIn ty bound body) := by
   intro cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
@@ -873,7 +871,7 @@ theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bound body 
 
 /-- **Two runs of a term on a secret lock**: a term that the check also accepts under a secret
 program counter, with the same early exits, is confined in both runs. -/
-theorem lock_raised (envOk : EnvLabelled scope.labels env) {cells : List Cell} {e : Exp}
+private theorem lock_raised (envOk : EnvLabelled scope.labels env) {cells : List Cell} {e : Exp}
     {out out' : Out} {st₁ st₂ : State} {r₁ r₂ : Outcome} (rel : Rel scope.labels cells st₁ st₂)
     (h : check scope cells true e = .ok out') (exit : out'.exit = out.exit)
     (ev₁ : e.eval ⟨width, env o₁, o₁⟩ st₁ = some r₁)
@@ -885,7 +883,7 @@ theorem lock_raised (envOk : EnvLabelled scope.labels env) {cells : List Cell} {
     ((run envOk h rel.holds₁ ev₁).sub (fun _ => Keeps.refl _ _) id fun _ x => exit ▸ x)
     ((run envOk h rel.holds₂ ev₂).sub (fun _ => Keeps.refl _ _) id fun _ x => exit ▸ x) value
 
-theorem ite_lock (envOk : EnvLabelled scope.labels env) {c : Atom} {t f : Exp}
+private theorem ite_lock (envOk : EnvLabelled scope.labels env) {c : Atom} {t f : Exp}
     (okThen : LockOk scope env width o₁ o₂ t) (okElse : LockOk scope env width o₁ o₂ f) :
     LockOk scope env width o₁ o₂ (.ite c t f) := by
   intro cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
@@ -927,7 +925,7 @@ theorem ite_lock (envOk : EnvLabelled scope.labels env) {c : Atom} {t f : Exp}
           dsimp only [check]; simp [hc, ht, hf]; rfl)
         rfl ev₁ ev₂ (by simp [Out.at])
 
-theorem switch_lock (envOk : EnvLabelled scope.labels env) {a : Atom} {cases : List Nat}
+private theorem switch_lock (envOk : EnvLabelled scope.labels env) {a : Atom} {cases : List Nat}
     {arms : ExpList} {dflt : Exp} (okArms : ArmsLockOk scope env width o₁ o₂ arms)
     (okDflt : LockOk scope env width o₁ o₂ dflt) :
     LockOk scope env width o₁ o₂ (.switch a cases arms dflt) := by
@@ -972,7 +970,7 @@ theorem switch_lock (envOk : EnvLabelled scope.labels env) {a : Atom} {cases : L
           dsimp only [check]; simp [ha, harms, hd]; rfl)
         rfl ev₁ ev₂ (by simp [Out.at])
 
-theorem matchEnum_lock (envOk : EnvLabelled scope.labels env) {p : Place} {arms : ExpList}
+private theorem matchEnum_lock (envOk : EnvLabelled scope.labels env) {p : Place} {arms : ExpList}
     (okArms : ArmsLockOk scope env width o₁ o₂ arms) :
     LockOk scope env width o₁ o₂ (.matchEnum p arms) := by
   intro cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
@@ -1009,7 +1007,7 @@ theorem matchEnum_lock (envOk : EnvLabelled scope.labels env) {p : Place} {arms 
           dsimp only [check]; simp [hl, ho, unbind]; rfl)
         rfl ev₁ ev₂ (by simp [inner, Out.at])
 
-theorem cons_lock {e : Exp} {es : ExpList} (okArm : LockOk scope env width o₁ o₂ e)
+private theorem cons_lock {e : Exp} {es : ExpList} (okArm : LockOk scope env width o₁ o₂ e)
     (okRest : ArmsLockOk scope env width o₁ o₂ es) :
     ArmsLockOk scope env width o₁ o₂ (.cons e es) := by
   intro cells out k st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
@@ -1030,17 +1028,17 @@ theorem cons_lock {e : Exp} {es : ExpList} (okArm : LockOk scope env width o₁ 
 
 /-- Whether a loop goes on after an iteration that ends with a signal: after a normal end or
 `continue`. -/
-def _root_.Millipede.Core.Signal.goesOn : Signal → Bool
+private def _root_.Millipede.Core.Signal.goesOn : Signal → Bool
   | .normal _ | .cont => true
   | .brk | .ret _ => false
 
 /-- The signal a loop leaves with after an iteration that stops it with a signal. -/
-def _root_.Millipede.Core.Signal.leave : Signal → Signal
+private def _root_.Millipede.Core.Signal.leave : Signal → Signal
   | .brk => .normal .unit
   | s => s
 
 /-- An iteration of a loop either goes on to the rest of the iterations or stops the loop. -/
-theorem iterate_succ {body : Nat → State → Option Outcome} {count counter : Nat} {st : State}
+private theorem iterate_succ {body : Nat → State → Option Outcome} {count counter : Nat} {st : State}
     {r : Outcome} (ev : Exp.iterate body (count + 1) counter st = some r) :
     ∃ y,
       body counter st = some y ∧
@@ -1054,7 +1052,7 @@ theorem iterate_succ {body : Nat → State → Option Outcome} {count counter : 
   cases ev
 
 /-- A loop finishes normally only with `()`. -/
-theorem iterate_unit {body : Nat → State → Option Outcome} :
+private theorem iterate_unit {body : Nat → State → Option Outcome} :
     ∀ {count counter : Nat} {st : State} {r : Outcome} {v : Val},
       Exp.iterate body count counter st = some r → r.signal = .normal v → v = .unit
   | 0, _, _, _, _, ev, sig => by
@@ -1064,7 +1062,7 @@ theorem iterate_unit {body : Nat → State → Option Outcome} :
     · exact iterate_unit it sig
     · revert stop sig; cases y.signal <;> simp [Signal.goesOn, Signal.leave, eq_comm]
 
-theorem loop_unit {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp} {st : State}
+private theorem loop_unit {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp} {st : State}
     {r : Outcome} {v : Val} (ev : (Exp.loop ty lo hi limit body).eval ctx st = some r)
     (sig : r.signal = .normal v) : v = .unit := by
   simp only [Exp.eval] at ev
@@ -1073,10 +1071,10 @@ theorem loop_unit {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body :
   · exact iterate_unit ev sig
   · cases ev
 
-theorem Agree.goesOn {scope : Scope} {v : Bool} {s₁ s₂ : Signal} (h : Agree scope v s₁ s₂) :
+private theorem Agree.goesOn {scope : Scope} {v : Bool} {s₁ s₂ : Signal} (h : Agree scope v s₁ s₂) :
     s₁.goesOn = s₂.goesOn := by cases s₁ <;> cases s₂ <;> simp_all [Agree, Signal.goesOn]
 
-theorem Agree.leave {scope : Scope} {s₁ s₂ : Signal} (h : Agree scope true s₁ s₂)
+private theorem Agree.leave {scope : Scope} {s₁ s₂ : Signal} (h : Agree scope true s₁ s₂)
     (stop : s₁.goesOn = false) : Agree scope false s₁.leave s₂.leave := by
   cases s₁ <;> cases s₂ <;> simp_all [Agree, Signal.goesOn, Signal.leave]
 
@@ -1092,7 +1090,7 @@ private theorem visitIterate_tail {α : Type} {V : Nat → State → List α} {P
 /-- **Two runs of the same iterations lock**: iterations of two loop bodies that lock, from
 related stores, lock. An iteration that stops one loop only may leave early under a secret
 program counter, which `x` says, and then the other loop's remaining iterations are confined. -/
-theorem iterate_lock {cells : List Cell} {x : Bool} {oc : Out} {V₁ V₂ : Nat → State → List Visit}
+private theorem iterate_lock {cells : List Cell} {x : Bool} {oc : Out} {V₁ V₂ : Nat → State → List Visit}
     {P₁ P₂ : Visit → Prop} {B₁ B₂ : Nat → State → Option Outcome}
     (step :
       ∀ i s₁ s₂ r₁ r₂,
@@ -1144,10 +1142,10 @@ theorem iterate_lock {cells : List Cell} {x : Bool} {oc : Out} {V₁ V₂ : Nat 
     · exact ⟨rel', fun e => by simp [Out.at] at e⟩
 
 /-- How a loop runs its body, given the counter's value and the state. -/
-abbrev loopBody (ctx : Ctx) (ty : Scalar) (body : Exp) (i : Nat) (s : State) : Option Outcome :=
+private abbrev loopBody (ctx : Ctx) (ty : Scalar) (body : Exp) (i : Nat) (s : State) : Option Outcome :=
   (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop
 
-theorem loop_lock (envOk : EnvLabelled scope.labels env) {ty : Scalar} {lo hi : Atom} {limit : Nat}
+private theorem loop_lock (envOk : EnvLabelled scope.labels env) {ty : Scalar} {lo hi : Atom} {limit : Nat}
     {body : Exp} (okBody : LockOk scope env width o₁ o₂ body) :
     LockOk scope env width o₁ o₂ (.loop ty lo hi limit body) := by
   intro cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
@@ -1233,14 +1231,14 @@ theorem loop_lock (envOk : EnvLabelled scope.labels env) {ty : Scalar} {lo hi : 
 /-- The labels of a call of `callee`, whose labels are `own`, with parameter types `tys` at the
 instantiation `inst`: its parameters', its final values' as `finalLabels` gives them, its
 result's, and which parameters are slices. -/
-def callLabels (callee : Callee) (own : FnLabels) (tys : List Ty) (inst : Nat → Bool) :
+@[expose] public def callLabels (callee : Callee) (own : FnLabels) (tys : List Ty) (inst : Nat → Bool) :
     CallLabels :=
   ⟨own.params.map (·.at inst), finalLabels callee own tys inst, own.result.at inst, own.slices⟩
 
 /-- Every extern call noninterferes for the labels the check gives it, when the extern's labels
 name no label variable, give each parameter a label and say which parameters are slices. Each
 final value has the label of its parameter joined with the result's. This is a `Prop`. -/
-def ExternsNoninterfere (width : Width) (labels : Callee → Option FnLabels) : Prop :=
+@[expose] public def ExternsNoninterfere (width : Width) (labels : Callee → Option FnLabels) : Prop :=
   ∀ (name : ExternName) (sig : Sig) (own : FnLabels) (inst : Nat → Bool),
     labels (calleeOf name) = some own →
       (own.params.all (·.fixed) && own.result.fixed) = true →
@@ -1251,7 +1249,7 @@ def ExternsNoninterfere (width : Width) (labels : Callee → Option FnLabels) : 
 
 /-- A callee the check accepts noninterferes for the labels of the call: a function by the
 hypothesis for its call site, and an extern by `ExternsNoninterfere`. -/
-theorem callee_noninterferes (ext : ExternsNoninterfere width scope.labels) {callee : Callee}
+private theorem callee_noninterferes (ext : ExternsNoninterfere width scope.labels) {callee : Callee}
     {own : FnLabels} {sig : Sig} (inst : Nat → Bool) (hown : scope.labels callee = some own)
     (fnOk :
       ∀ sym,
@@ -1268,7 +1266,7 @@ theorem callee_noninterferes (ext : ExternsNoninterfere width scope.labels) {cal
   | syscall n => exact ext (.syscall n) sig own inst hown (fixed nofun) len slices
 
 /-- What a callee gives back holds no reference. -/
-theorem call_free (envOk : EnvLabelled scope.labels env) {o : Oracle} {callee : Callee} {sig : Sig}
+private theorem call_free (envOk : EnvLabelled scope.labels env) {o : Oracle} {callee : Callee} {sig : Sig}
     {passed : List Val} {w : World} {res : CallResult} (free : ∀ v ∈ passed, refFree v = true)
     (hc : (⟨width, env o, o⟩ : Ctx).call callee sig passed w = some res) :
     ∀ f ∈ res.finals, refFree f = true := by
@@ -1277,15 +1275,15 @@ theorem call_free (envOk : EnvLabelled scope.labels env) {o : Oracle} {callee : 
   | externC _
   | syscall _ => exact (callExtern_refFree (by simpa only [Ctx.call] using hc)).2
 
-theorem PublicAgree.head {l : Bool} {ls : List Bool} {v₁ v₂ : Val} {vs₁ vs₂ : List Val}
+public theorem PublicAgree.head {l : Bool} {ls : List Bool} {v₁ v₂ : Val} {vs₁ vs₂ : List Val}
     (h : PublicAgree (l :: ls) (v₁ :: vs₁) (v₂ :: vs₂)) (pub : l = false) : v₁ = v₂ := by
   simpa using h.2 0 (by simp [pub])
 
-theorem PublicAgree.tail {l : Bool} {ls : List Bool} {v₁ v₂ : Val} {vs₁ vs₂ : List Val}
+public theorem PublicAgree.tail {l : Bool} {ls : List Bool} {v₁ v₂ : Val} {vs₁ vs₂ : List Val}
     (h : PublicAgree (l :: ls) (v₁ :: vs₁) (v₂ :: vs₂)) : PublicAgree ls vs₁ vs₂ :=
   ⟨by simpa using h.1, fun k hk => by simpa using h.2 (k + 1) (by simpa using hk)⟩
 
-theorem passArgs_at {st : State} :
+private theorem passArgs_at {st : State} :
     ∀ {tys : List Ty} {vals passed : List Val},
       st.passArgs tys vals = some passed →
         vals.length = tys.length ∧
@@ -1304,7 +1302,7 @@ theorem passArgs_at {st : State} :
     | succ i => simpa using rest i t u (by simpa using ht) (by simpa using hu)
   | [], _ :: _, _, h | _ :: _, [], _, h => by simp [State.passArgs] at h
 
-theorem argLabels_length {cells : List Cell} :
+private theorem argLabels_length {cells : List Cell} :
     ∀ {tys : List Ty} {args : List Atom} {ls : List Bool},
       argLabels cells tys args = .ok ls → ls.length = tys.length
   | [], [], _, h => by
@@ -1314,7 +1312,7 @@ theorem argLabels_length {cells : List Cell} :
     obtain ⟨_, hrest, h⟩ := bind_eq_ok h; cases h; simp [argLabels_length hrest]
   | [], _ :: _, _, h | _ :: _, [], _, h => by cases h
 
-theorem flowsAll_getElem :
+private theorem flowsAll_getElem :
     ∀ {ls ps : List Bool} {k : Nat} {p : Bool},
       flowsAll ls ps = true → ps[k]? = some p → ∃ l, ls[k]? = some l ∧ (!l || p) = true
   | [], [], _, _, _, hp => by simp at hp
@@ -1326,14 +1324,14 @@ theorem flowsAll_getElem :
     | succ _ => simpa using flowsAll_getElem h.2 (by simpa using hp)
   | [], _ :: _, _, _, h, _ | _ :: _, [], _, _, h, _ => by simp [flowsAll] at h
 
-theorem flowsAll_length : ∀ {ls ps : List Bool}, flowsAll ls ps = true → ls.length = ps.length
+private theorem flowsAll_length : ∀ {ls ps : List Bool}, flowsAll ls ps = true → ls.length = ps.length
   | [], [], _ => rfl
   | _ :: _, _ :: _, h => by
     simp only [flowsAll, Bool.and_eq_true] at h; simp [flowsAll_length h.2]
   | [], _ :: _, h | _ :: _, [], h => by simp [flowsAll] at h
 
 /-- Two related runs give an argument of public label the same value. -/
-theorem Rel.arg_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+private theorem Rel.arg_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {ty : Ty} {a : Atom} (rel : Rel labels cells st₁ st₂) (h : argLabel cells ty a = .ok false) :
     a.eval width st₁.cells = a.eval width st₂.cells := by
   by_cases byRef : ty.isByRef = true
@@ -1371,7 +1369,7 @@ private theorem Rel.args_same {labels : Callee → Option FnLabels} {cells : Lis
       subst pub; rw [rel.arg_eq hal, e₂, Option.some.injEq] at e₁; exact e₁.symm⟩
 
 /-- Two related runs pass the same value for a reference or slice into a public cell. -/
-theorem Rel.passArg_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+private theorem Rel.passArg_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {ty : Ty} {v : Val} {path : Path} (rel : Rel labels cells st₁ st₂)
     (points : v.target = some path) (lies : LiesIn cells path false) :
     st₁.passArg ty v = st₂.passArg ty v := by
@@ -1381,7 +1379,7 @@ theorem Rel.passArg_eq {labels : Callee → Option FnLabels} {cells : List Cell}
 
 /-- **Public arguments are passed alike**: two related runs pass the same value for each
 parameter whose label is public, since each argument's label flows to its parameter's. -/
-theorem Rel.passed_agree {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+private theorem Rel.passed_agree {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {tys : List Ty} {args : List Atom} {vals₁ vals₂ passed₁ passed₂ : List Val} {ls ps : List Bool}
     (rel : Rel labels cells st₁ st₂) (hls : argLabels cells tys args = .ok ls)
     (flows : flowsAll ls ps = true) (hv₁ : args.mapM (Atom.eval width st₁.cells) = some vals₁)
@@ -1409,7 +1407,7 @@ theorem Rel.passed_agree {labels : Callee → Option FnLabels} {cells : List Cel
 /-- **Slices are passed alike in length**: two related runs pass arrays of the same length for
 each slice parameter, because `Rel` gives every slice variable the same length in both runs and
 each run's typed visit keeps the slice within its array. -/
-theorem Rel.passed_shape {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+private theorem Rel.passed_shape {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {callee : Callee} {sig : Sig} {args : List Atom} {vals₁ vals₂ passed₁ passed₂ : List Val}
     {ls : List Bool} {ctx₁ ctx₂ : Ctx} (typed₁ : Typed ctx₁ ⟨.call callee sig args, st₁⟩)
     (typed₂ : Typed ctx₂ ⟨.call callee sig args, st₂⟩) (rel : Rel labels cells st₁ st₂)
@@ -1444,7 +1442,7 @@ theorem Rel.passed_shape {labels : Callee → Option FnLabels} {cells : List Cel
 
 /-- Writing back the same final value through the same reference or slice into a public cell of
 two related stores keeps them related. -/
-theorem Rel.writeArg_same {labels : Callee → Option FnLabels} {cells : List Cell}
+private theorem Rel.writeArg_same {labels : Callee → Option FnLabels} {cells : List Cell}
     {st₁ st₂ st₁' st₂' : State} {v final : Val} {path : Path} (rel : Rel labels cells st₁ st₂)
     (points : v.target = some path) (lies : LiesIn cells path false) (h₁ : Holds cells st₁')
     (h₂ : Holds cells st₂') (w₁ : st₁.writeArg v final = some st₁')
@@ -1462,7 +1460,7 @@ theorem Rel.writeArg_same {labels : Callee → Option FnLabels} {cells : List Ce
 /-- **A write-back keeps two stores related**: the check lets a call write a final value of
 secret label only into a secret cell, so two related runs write back the same public final value
 through the same reference into each public cell. -/
-theorem Rel.writeBack {labels : Callee → Option FnLabels} {cells : List Cell} :
+private theorem Rel.writeBack {labels : Callee → Option FnLabels} {cells : List Cell} :
     ∀ {tys : List Ty} {args : List Atom} {ls fs : List Bool} {vals₁ vals₂ fin₁ fin₂ : List Val}
       {st₁ st₂ st₁' st₂' : State},
       Rel labels cells st₁ st₂ →
@@ -1536,7 +1534,7 @@ private theorem evalCall_some {ctx : Ctx} {callee : Callee} {sig : Sig} {args : 
   obtain ⟨st', hw, rfl⟩ := Option.map_eq_some_iff.mp ev;
   exact ⟨_, _, _, st', ‹_›, ‹_›, ‹_›, hw, rfl⟩
 
-theorem call_lock (envOk : EnvLabelled scope.labels env)
+private theorem call_lock (envOk : EnvLabelled scope.labels env)
     (ext : ExternsNoninterfere width scope.labels) (agree : OraclesAgree scope.labels o₁ o₂)
     (callee : Callee) (sig : Sig) (args : List Atom) :
     LockOk scope env width o₁ o₂ (.call callee sig args) := by
@@ -1576,7 +1574,7 @@ theorem call_lock (envOk : EnvLabelled scope.labels env)
 mutual
 /-- Every two runs of a term the check accepts under a public program counter lock, by structural
 induction on the term. -/
-theorem locks (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere width scope.labels)
+private theorem locks (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere width scope.labels)
     (agree : OraclesAgree scope.labels o₁ o₂) : (e : Exp) → LockOk scope env width o₁ o₂ e
   | .atom a => atom_lock a
   | .bin op ty a b => arith_lock _ (.inl ⟨op, ty, a, b, rfl⟩)
@@ -1603,7 +1601,7 @@ theorem locks (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere 
   | .cont => exit_lock _ (.inr rfl)
   | .ret a => ret_lock a
 /-- Every two runs of the same arm of a list the check accepts lock. -/
-theorem armsLocks (envOk : EnvLabelled scope.labels env)
+private theorem armsLocks (envOk : EnvLabelled scope.labels env)
     (ext : ExternsNoninterfere width scope.labels) (agree : OraclesAgree scope.labels o₁ o₂) :
     (arms : ExpList) → ArmsLockOk scope env width o₁ o₂ arms
   | .nil => fun _ _ _ _ _ _ _ _ _ _ _ _ ev => by cases ev
@@ -1617,7 +1615,7 @@ typed and whose called functions noninterfere at each call site's signature, end
 Their signals agree unless the term may leave early under a secret program counter: both finish
 normally, with the same value when the value's label is public, or both leave by the same `break`,
 `continue` or `return`, with the same returned value when the result is public. -/
-theorem lock (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere width scope.labels)
+public theorem lock (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere width scope.labels)
     (agree : OraclesAgree scope.labels o₁ o₂) {e : Exp} {cells : List Cell} {out : Out}
     {st₁ st₂ : State} {r₁ r₂ : Outcome} (h : check scope cells false e = .ok out)
     (rel : Rel scope.labels cells st₁ st₂)

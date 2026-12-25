@@ -15,8 +15,6 @@ are written back, `writeBack_inv`, and the result words, or the hidden result bu
 at the destination.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -24,7 +22,7 @@ open Millipede.Core
 /-! ## Slots and memory after a call -/
 
 /-- `n` fresh slots are the next `n` slots. -/
-theorem freshSlots_ok {α : Type} :
+private theorem freshSlots_ok {α : Type} :
     ∀ (l : List α) {a a' : Alloc} {ds : List Nat},
       l.mapM (fun _ => freshSlot) a = .ok (ds, a') →
         ds = (List.range l.length).map (a.nextSlot + ·) ∧
@@ -46,7 +44,7 @@ theorem freshSlots_ok {α : Type} :
         by simp [Nat.add_assoc, Nat.add_comm 1]⟩
 
 /-- Setting slots to a list of words changes only those slots. -/
-theorem setAll_slots {w : Nat} :
+private theorem setAll_slots {w : Nat} :
     ∀ (frame : Flat.Frame w) (ns : List Nat) (vs : List (Word w)) (k : Nat),
       k ∉ ns → (frame.setAll ns vs).slots k = frame.slots k
   | _, [], _, _, _ | _, _ :: _, [], _, _ => rfl
@@ -55,7 +53,7 @@ theorem setAll_slots {w : Nat} :
     rw [Flat.Frame.setAll, setAll_slots _ ns vs k h.2]; simp [Frame.set_slots, h.1]
 
 /-- Setting distinct slots to as many words puts each word in its slot. -/
-theorem setAll_map {w : Nat} :
+private theorem setAll_map {w : Nat} :
     ∀ (frame : Flat.Frame w) (ns : List Nat) (vs : List (Word w)),
       ns.Nodup → ns.length = vs.length → ns.map (frame.setAll ns vs).slots = vs
   | _, [], [], _, _ => rfl
@@ -66,7 +64,7 @@ theorem setAll_map {w : Nat} :
   | _, [], _ :: _, _, h | _, _ :: _, [], _, h => by simp at h
 
 @[simp]
-theorem setAll_dataAddr' {w : Nat} :
+private theorem setAll_dataAddr' {w : Nat} :
     ∀ (frame : Flat.Frame w) (ns : List Nat) (vs : List (Word w)),
       (frame.setAll ns vs).dataAddr = frame.dataAddr
   | _, [], _ | _, _ :: _, [] => rfl
@@ -75,7 +73,7 @@ theorem setAll_dataAddr' {w : Nat} :
 
 /-- `Inv` holds after a call that keeps the slots allocated before and the regions, changes no
 byte of a cell or outside the free stack, and makes the events those of the Core call. -/
-theorem Inv.afterCall {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+public theorem Inv.afterCall {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
     {F G : Flat.State width.bits} (inv : Inv run scope alloc st F)
     (slots : ∀ n, n < alloc.nextSlot → G.frame.slots n = F.frame.slots n)
     (dataAddr : G.frame.dataAddr = F.frame.dataAddr) (regions : G.mem.regions = F.mem.regions)
@@ -114,7 +112,7 @@ theorem Inv.afterCall {width : Width} {run : Run width} {scope : Scope} {alloc :
 /-- A call of a Millipede function or a C function that the Core call answers gives back, through
 `Callees` alone, an outcome of as many result words as the convention returns that answers the
 call as Core does. -/
-theorem callee_outcome {width : Width} {run : Run width} {callee : Callee} {sig : Sig}
+private theorem callee_outcome {width : Width} {run : Run width} {callee : Callee} {sig : Sig}
     {args : List Atom} (callees : Callees run (.call callee sig args)) {sym : String}
     (hsym : callee = .fn sym ∨ callee = .externC sym) {conv : Convention} {passed : List Val}
     {world : World} {r : CallResult} {words : List Nat} {mem : Memory}
@@ -155,7 +153,7 @@ theorem callee_outcome {width : Width} {run : Run width} {callee : Callee} {sig 
 /-- The call statement `stmt` answers a call from `fst` as Core's call answers it with `r`: it
 sets the slots `dsts` to the result words of an outcome that `Answers` relates to Core's, and
 takes that outcome's memory and events. Proof-only evidence. -/
-def StmtAnswers {width : Width} (run : Run width) (sig : Sig) (conv : Convention)
+@[expose] public def StmtAnswers {width : Width} (run : Run width) (sig : Sig) (conv : Convention)
     (passed : List Val) (words : List Nat) (stmt : Flat.Stmt) (dsts : List Nat)
     (fst : Flat.State width.bits) (r : CallResult) : Prop :=
   ∃ raw out,
@@ -170,7 +168,7 @@ def StmtAnswers {width : Width} (run : Run width) (sig : Sig) (conv : Convention
 when the result does not go through one, and else a fresh buffer of the data block above the
 term's storage, whose address its pointer word and a slot `t₀` hold, and the code that copies
 the result from it to the destination, lowered from `mid`. Proof-only evidence. -/
-def HiddenAfter {width : Width} (run : Run width) (scope : Scope) (sig : Sig) (a₁ a₂ : Alloc)
+private def HiddenAfter {width : Width} (run : Run width) (scope : Scope) (sig : Sig) (a₁ a₂ : Alloc)
     (fst : Flat.State width.bits) (cls : ResultClass) (dest : Dest) (hidden : Hidden) : Prop :=
   match cls with
   | .hidden bytes =>
@@ -186,7 +184,7 @@ def HiddenAfter {width : Width} (run : Run width) (scope : Scope) (sig : Sig) (a
 
 /-- The code of a call's hidden result pointer changes only temporaries and leaves words that
 `HiddenWords` accepts, a fresh buffer when the result goes through one. -/
-theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a₂ : Alloc}
+private theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a₂ : Alloc}
     {st : State} {fst : Flat.State width.bits} (inv : Inv run scope a₁ st fst) {sig : Sig}
     {cls : ResultClass} {dest : Dest} {hidden : Hidden}
     (clsOk : ResultClass.ofTy width sig.result = .ok cls)
@@ -254,7 +252,7 @@ theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a
 /-! ## The call itself -/
 
 /-- A byte of a cell lies in the data block below its top, or outside the free stack. -/
-theorem Inv.cell_byte {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+private theorem Inv.cell_byte {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
     {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {c : Cell}
     (hc : c ∈ cellsOf run scope) {s : Span} (hs : c.span width = some s) {a : Nat}
     (ha : s.contains a = true) :
@@ -266,7 +264,7 @@ theorem Inv.cell_byte {width : Width} {run : Run width} {scope : Scope} {alloc :
   · exact .inr (inv.runOk.targets c target s hs a ha)
 
 /-- A span of the hidden result pointer's words is the buffer its first word points at. -/
-theorem hiddenSpan_mem {conv : Convention} {words : List Nat} {S : Span}
+private theorem hiddenSpan_mem {conv : Convention} {words : List Nat} {S : Span}
     (h : S ∈ (hiddenSpan conv words).toList) :
     ∃ bytes addr rest,
       conv.result = .hidden bytes ∧ words = addr :: rest ∧ S = ⟨addr, bytes, true⟩ := by
@@ -279,7 +277,7 @@ theorem hiddenSpan_mem {conv : Convention} {words : List Nat} {S : Span}
 hidden result pointer and of the arguments are as `HiddenWords` and `ArgsHold` say, the hidden
 buffer is fresh storage of the data block, and the borrow checker's guarantee holds at the call.
 Proof-only evidence. -/
-structure CallStart {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (st : State)
+public structure CallStart {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (st : State)
     (fst : Flat.State width.bits) (sig : Sig) (conv : Convention) (vals : List Val) {cCall : Bool}
     (hw ws : List Nat) : Prop where
   /-- the states are related -/
@@ -301,7 +299,7 @@ structure CallStart {width : Width} (run : Run width) (scope : Scope) (alloc : A
 
 /-- What Core's call gives: the passed values, the callee's answer and the state with the final
 values written back. Proof-only evidence. -/
-structure CoreCall (core : Core.Ctx) (callee : Callee) (sig : Sig) (st : State) (vals : List Val)
+public structure CoreCall (core : Core.Ctx) (callee : Callee) (sig : Sig) (st : State) (vals : List Val)
     (r : CallResult) (st' : State) : Prop where
   /-- the values passed and the callee's answer -/
   answer :
@@ -314,7 +312,7 @@ structure CoreCall (core : Core.Ctx) (callee : Callee) (sig : Sig) (st : State) 
 the slots it writes, no byte of the data block below its top outside the cells, and leaves result
 words that agree with words that represent the result, when the statement answers the call as
 `StmtAnswers` says. -/
-theorem call_step {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st st' : State}
+public theorem call_step {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st st' : State}
     {fst : Flat.State width.bits} {sig : Sig} {conv : Convention} {vals : List Val} {cCall : Bool}
     {hw ws : List Nat}
     (start : CallStart run scope alloc st fst sig conv vals (cCall := cCall) hw ws)
@@ -420,7 +418,7 @@ theorem call_step {width : Width} {run : Run width} {scope : Scope} {alloc : All
 
 /-- Result slots that agree with represented result words leave the result's bytes as
 `ResultSlots` says. -/
-theorem resultSlots_of {width : Width} {sig : Sig} {fst : Flat.State width.bits} {dsts : List Nat}
+private theorem resultSlots_of {width : Width} {sig : Sig} {fst : Flat.State width.bits} {dsts : List Nat}
     {outs : List (Word width.bits)} {count size : Nat} {v : Val} {words : List Nat} {mem : Memory}
     {bytes : List UInt8}
     (rep :
@@ -474,7 +472,7 @@ theorem resultSlots_of {width : Width} {sig : Sig} {fst : Flat.State width.bits}
 /-! ## The whole call -/
 
 /-- The checker gives a call its signature's result type, and its arguments the parameters'. -/
-theorem typed_call {ctx : Check.Ctx} {callee : Callee} {sig : Sig} {args : List Atom}
+public theorem typed_call {ctx : Check.Ctx} {callee : Callee} {sig : Sig} {args : List Atom}
     {ty : Option Ty} (h : Check.typeOf ctx (.call callee sig args) = .ok ty) :
     ty = some sig.result ∧ Check.checkArgs ctx sig.params args = .ok () := by
   simp only [Check.typeOf] at h;
@@ -487,7 +485,7 @@ theorem typed_call {ctx : Check.Ctx} {callee : Callee} {sig : Sig} {args : List 
 
 /-- The statement of a system call passes its number and the argument words and writes the one
 result slot, or a fresh slot when the result has no word. -/
-theorem callStmtOf_syscall {scope : Scope} {number : Nat} {hidden words : List Flat.Operand}
+private theorem callStmtOf_syscall {scope : Scope} {number : Nat} {hidden words : List Flat.Operand}
     {dsts : List Nat} {a a' : Alloc} {stmt : Flat.Stmt}
     (h : callStmtOf scope (.syscall number) hidden words dsts a = .ok (stmt, a')) :
     number < 2 ^ scope.width.bits ∧
@@ -503,7 +501,7 @@ theorem callStmtOf_syscall {scope : Scope} {number : Nat} {hidden words : List F
     · simp only [M.refuse_ok] at h
 
 /-- A call simulates, of a Millipede function, a C function or a system call. -/
-theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom) :
+public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom) :
     ExpSim width (.call callee sig args) := by
   intro run low chk st fst out before eval; obtain ⟨tyEq, checked⟩ := typed_call before.typed
   have bits := before.inv.runOk.bits; have scopeWidth := before.inv.scopeWidth

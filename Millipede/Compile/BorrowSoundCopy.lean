@@ -11,25 +11,23 @@ the invariant: the loans `Borrow.heldBy` copies cover and link its references, a
 access to the copied variable refuses a live loan that would conflict with the copy.
 -/
 
-@[expose] public section
-
 namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
 
 /-! ## Facts about the new variable -/
 
-theorem Ghost.varTy_value_top (g : Ghost) (ty : Ty) (targets : List Target) :
+public theorem Ghost.varTy_value_top (g : Ghost) (ty : Ty) (targets : List Target) :
     (g.value ty targets).varTy g.ctx.vars.length = some ty := by
   simp [Ghost.value, Ghost.pushed, Ghost.varTy, Ghost.pushVar, Check.Ctx.push]
 
 mutual
-theorem slotExclusive_holds :
+private theorem slotExclusive_holds :
     ∀ (t : Ty) (sel : List Nat), slotExclusive t sel = true → holdsExclusive t = true
   | t, sel, h => by
     cases t <;> cases sel <;> simp_all [slotExclusive, holdsExclusive]
     exact fieldExclusive_holds _ _ _ h
-theorem fieldExclusive_holds :
+private theorem fieldExclusive_holds :
     ∀ (fields : TyList) (k : Nat) (rest : List Nat),
       fieldExclusive fields k rest = true → holdsExclusive.listHoldsExclusive fields = true
   | fields, k, rest, h => by
@@ -38,20 +36,20 @@ theorem fieldExclusive_holds :
     · exact .inr (fieldExclusive_holds _ _ _ h)
 end
 
-theorem mem_heldBy {loans : List Loan} {l : Loan} (hl : l ∈ loans) :
+public theorem mem_heldBy {loans : List Loan} {l : Loan} (hl : l ∈ loans) :
     l.target ∈ heldBy loans l.holder :=
   List.mem_map.mpr ⟨l, List.mem_filter.mpr ⟨hl, by simp⟩, rfl⟩
 
-theorem overlap_nil_right (p : List Step) : overlap p [] = true := by cases p <;> simp [overlap]
+public theorem overlap_nil_right (p : List Step) : overlap p [] = true := by cases p <;> simp [overlap]
 
 /-- A reference held by a variable is one its cell holds. -/
-theorem held_of_mem_heldAt {g : Ghost} {st : State} {h : Nat} {x : Held} {v : Val}
+public theorem held_of_mem_heldAt {g : Ghost} {st : State} {h : Nat} {x : Held} {v : Val}
     (hx : (h, x) ∈ g.heldAt st) (hv : st.cellAt (g.base + h) = some v) : x ∈ held v := by
   obtain ⟨h', _, hx⟩ := List.mem_flatMap.mp hx
   split at hx <;> simp_all
 
 /-- Two overlapping references of one value are one, because a value's references are apart. -/
-theorem heldApart_eq :
+public theorem heldApart_eq :
     ∀ {l : List Held},
       heldApart l = true → ∀ {x y : Held}, x ∈ l → y ∈ l → x.span.touches y.span = true → x = y
   | [], _, _, _, hx, _, _ => by cases hx
@@ -66,7 +64,7 @@ theorem heldApart_eq :
 
 /-- What pushing a copy of the variable at level `lvl`, which holds references, needs. This is
 proof-only evidence. -/
-structure CopyOk (g : Ghost) (st : State) (lvl : Nat) (ty : Ty) (targets : List Target) : Prop where
+public structure CopyOk (g : Ghost) (st : State) (lvl : Nat) (ty : Ty) (targets : List Target) : Prop where
   /-- the invariant at the copy, with the copied variable live -/
   inv : g.Inv (g.liveAfter ++ [lvl]) st
   /-- the copied variable is in scope and has the type -/
@@ -84,7 +82,7 @@ structure CopyOk (g : Ghost) (st : State) (lvl : Nat) (ty : Ty) (targets : List 
         l.holder ≠ lvl → l.target.root = lvl → (l.target.exclusive || holdsExclusive ty) = false
 
 /-- Pushing a copy of the cell of a variable that holds references keeps the invariant. -/
-theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targets : List Target}
+public theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targets : List Target}
     (h : CopyOk g st lvl ty targets) {v : Val} (hcell : st.cellAt (g.base + lvl) = some v) :
     (g.value ty targets).Inv (g.liveAfter ++ [g.ctx.vars.length]) (st.push v) := by
   show (g.pushed ⟨ty, .local, targets, v⟩).Inv _ _
@@ -150,7 +148,7 @@ theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targets : Li
 /-! ## Atoms -/
 
 /-- A copy of a variable keeps the invariant: it holds no reference, or it meets `CopyOk`. -/
-theorem var_keeps (ctx : Ctx) (idx : Nat) : Keeps ctx (.atom (.var idx)) := by
+public theorem var_keeps (ctx : Ctx) (idx : Nat) : Keeps ctx (.atom (.var idx)) := by
   intro g st _ hgood; refine ⟨by simp [cvisits, hgood], fun out hout => ?_⟩
   have hgood := good_iff.mp hgood
   obtain ⟨t, hty⟩ := hgood.typed; obtain ⟨_, hvty, ht⟩ := bind_eq_ok hty
@@ -192,7 +190,7 @@ theorem var_keeps (ctx : Ctx) (idx : Nat) : Keeps ctx (.atom (.var idx)) := by
 
 /-- An atom keeps the invariant: a literal and `()` hold no reference, and a variable is
 copied. -/
-theorem atom_keeps (ctx : Ctx) : ∀ a : Atom, Keeps ctx (.atom a)
+public theorem atom_keeps (ctx : Ctx) : ∀ a : Atom, Keeps ctx (.atom a)
   | .var idx => var_keeps ctx idx
   | .lit .. | .unit =>
     keeps_of_refFree_value (fun _ _ => rfl)

@@ -10,28 +10,26 @@ A result of one or two words that is not a word-held value is written to memory 
 that it writes the word's little-endian bytes.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
 /-- The low `count` bytes of a number depend only on it modulo `256 ^ count`. -/
-theorem natBytes_mod_pow (x count : Nat) :
+private theorem natBytes_mod_pow (x count : Nat) :
     Memory.natBytes (x % 256 ^ count) count = Memory.natBytes x count := by
   rw [← Layout.bytesToNat_natBytes]
   simpa using natBytes_bytesToNat (Memory.natBytes x count)
 
 /-- What the result words of a call leave in their slots: word `k`'s bytes that the result
 carries are the `k`-th eight of the result's bytes. A C function leaves other bytes above them. -/
-def ResultSlots {w : Nat} (fst : Flat.State w) (dsts : List Nat) (bytes : List UInt8) : Prop :=
+@[expose] public def ResultSlots {w : Nat} (fst : Flat.State w) (dsts : List Nat) (bytes : List UInt8) : Prop :=
   ∀ k d,
     dsts[k]? = some d →
       (fst.frame.slots d).toNat % 2 ^ (8 * min 8 (bytes.length - 8 * k)) =
         Layout.bytesToNat (Layout.window bytes (8 * k) 8)
 
 /-- The bytes of a result word `k` are the `k`-th eight of the result's bytes. -/
-theorem ResultSlots.bytes {w : Nat} {fst : Flat.State w} {dsts : List Nat} {bytes : List UInt8}
+public theorem ResultSlots.bytes {w : Nat} {fst : Flat.State w} {dsts : List Nat} {bytes : List UInt8}
     (h : ResultSlots fst dsts bytes) {k d : Nat} (hd : dsts[k]? = some d) :
     Memory.natBytes (fst.frame.slots d).toNat (min 8 (bytes.length - 8 * k)) =
       Layout.window bytes (8 * k) 8 := by
@@ -44,7 +42,7 @@ theorem ResultSlots.bytes {w : Nat} {fst : Flat.State w} {dsts : List Nat} {byte
   rw [← len, natBytes_bytesToNat]
 
 /-- A slot receives a value without references only of a scalar type. -/
-theorem destFits_slot {ty : Ty} {n : Nat} (fits : destFits ty (.slot n) = true)
+public theorem destFits_slot {ty : Ty} {n : Nat} (fits : destFits ty (.slot n) = true)
     (noRef : Lower.Ty.holdsRef ty = false) : ∃ s, ty = .scalar s := by
   cases ty <;>
     simp only [destFits, Ty.isWord, Lower.Ty.holdsRef, Bool.false_eq_true,
@@ -52,14 +50,14 @@ theorem destFits_slot {ty : Ty} {n : Nat} (fits : destFits ty (.slot n) = true)
   exact ⟨_, rfl⟩
 
 /-- A pair of slots receives no value without references. -/
-theorem destFits_pair {ty : Ty} {n : Nat} (fits : destFits ty (.pair n) = true)
+public theorem destFits_pair {ty : Ty} {n : Nat} (fits : destFits ty (.pair n) = true)
     (noRef : Lower.Ty.holdsRef ty = false) : False := by
   cases ty <;>
     simp only [destFits, Lower.Ty.holdsRef, Bool.false_eq_true, Bool.true_eq_false] at fits noRef
 
 /-- The code after a call that puts a result of one or two words at the destination, masking a
 narrow scalar first, stores the result there. -/
-theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope}
+public theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope}
     {alloc mid after : Alloc} {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val}
     {dest : Dest} {count size : Nat} {bytes : List UInt8} {dsts : List Nat} {code : Flat.Stmt}
     (ready : StoreReady run scope alloc st fst ty dest)

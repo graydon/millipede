@@ -14,8 +14,6 @@ a fresh destination, `resolvePlace_found` in the state after it, `copy_stored`, 
 `stored_finish`, which sets the place in Core as `State.set` does.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -23,7 +21,7 @@ open Millipede.Core
 /-- How the checker saw an assignment: its place may be written and has a type that holds no
 reference, its right side has that type or never finishes normally, and the assignment's value
 is `()`. -/
-theorem typed_assign {ctx : Check.Ctx} {p : Core.Place} {rhs : Exp} {ty : Option Ty}
+public theorem typed_assign {ctx : Check.Ctx} {p : Core.Place} {rhs : Exp} {ty : Option Ty}
     (h : Check.typeOf ctx (.assign p rhs) = .ok ty) :
     Check.placeWritable ctx p = .ok true ∧
       ∃ t tyR,
@@ -53,7 +51,7 @@ theorem typed_assign {ctx : Check.Ctx} {p : Core.Place} {rhs : Exp} {ty : Option
 
 /-- What storing at a place's home leaves alone is what every term leaves alone: the place is in
 a cell that may be written and holds no reference. -/
-theorem Keeps.ofPlace {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+private theorem Keeps.ofPlace {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {path : Path}
     (h : Keeps run scope alloc (some ty) dest fst₀ fst)
     (ok : PlaceDest run scope alloc fst₀ ty dest path) : Keeps run scope alloc none .none fst₀ fst
@@ -89,7 +87,7 @@ theorem Keeps.ofPlace {width : Width} {run : Run width} {scope : Scope} {alloc :
 
 /-- A resolved place that may be written and whose type holds no reference is a destination
 that stands for the place. -/
-theorem LocAt.placeDest {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+private theorem LocAt.placeDest {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {ty : Ty}
     {path : Path} {loc : Loc} (at_ : LocAt run scope fst ty path loc)
     (below : ∀ n ∈ locSlots loc, n < alloc.nextSlot ∧ n ∉ hiddenSlots scope)
@@ -142,7 +140,7 @@ theorem LocAt.placeDest {width : Width} {run : Run width} {scope : Scope} {alloc
     rw [addr pos]; omega
 
 /-- Setting a value at a path keeps the steps. -/
-theorem State.set_steps {st st' : State} {path : Path} {v : Val} (h : st.set path v = some st') :
+private theorem State.set_steps {st st' : State} {path : Path} {v : Val} (h : st.set path v = some st') :
     st'.steps = st.steps := by
   unfold State.set at h; split at h <;> (try split at h) <;> cases h; rfl
 
@@ -150,7 +148,7 @@ theorem State.set_steps {st st' : State} {path : Path} {v : Val} (h : st.set pat
 fresh destination as a `let`'s home; when it finishes normally, the place is resolved in the
 state after it, the temporary is copied to the place's home, and the place holds the value as
 `State.set` says. A right side that does not finish normally ends the assignment the same way. -/
-theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim width rhs) :
+public theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim width rhs) :
     ExpSim width (.assign p rhs) := by
   intro run low chk st fst out before eval
   obtain

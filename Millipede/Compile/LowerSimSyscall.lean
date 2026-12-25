@@ -14,8 +14,6 @@ land on the one exclusive slice as Core's `externFinals` lays them. `params_agre
 parameters one at a time for all of this.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -24,7 +22,7 @@ open Millipede.Core
 
 /-- Result words that agree with the words of a represented result on the bytes the result
 carries, as a C function leaves them. Proof-only evidence. -/
-def CutTo {bits : Nat} (width : Width) (sig : Sig) (raw out : List (Word bits)) : Prop :=
+@[expose] public def CutTo {bits : Nat} (width : Width) (sig : Sig) (raw out : List (Word bits)) : Prop :=
   raw.length = out.length ∧
     ∀ k x y,
       raw[k]? = some x →
@@ -33,7 +31,7 @@ def CutTo {bits : Nat} (width : Width) (sig : Sig) (raw out : List (Word bits)) 
           y.toNat % 2 ^ (8 * min 8 (sig.result.size width - 8 * k))
 
 /-- Result words agree with themselves cut to the bytes the result carries. -/
-theorem cutTo_cutResults {width : Width} (bits : width.bits = 64) (sig : Sig)
+public theorem cutTo_cutResults {width : Width} (bits : width.bits = 64) (sig : Sig)
     (raw : List (Word width.bits)) : CutTo width sig raw (cutResults width sig raw) := by
   refine ⟨by simp [cutResults], fun k x y hx hy => ?_⟩
   simp only [cutResults, List.getElem?_mapIdx, hx, Option.map_some, Option.some.injEq] at hy;
@@ -54,7 +52,7 @@ theorem cutTo_cutResults {width : Width} (bits : width.bits = 64) (sig : Sig)
       Nat.mod_mod]
 
 /-- The first words of words that agree agree. -/
-theorem CutTo.take {bits : Nat} {width : Width} {sig : Sig} {raw out : List (Word bits)}
+public theorem CutTo.take {bits : Nat} {width : Width} {sig : Sig} {raw out : List (Word bits)}
     (cut : CutTo width sig raw out) (n : Nat) : CutTo width sig (raw.take n) (out.take n) :=
   ⟨by simp [cut.1], fun k x y hx hy => by
     rw [List.getElem?_take] at hx hy
@@ -63,7 +61,7 @@ theorem CutTo.take {bits : Nat} {width : Width} {sig : Sig} {raw out : List (Wor
 /-- What a call of a Millipede function, a C function or a system call needs of its input to
 reach the callee through `Callees`: the words fit in a word and represent the passed values, and
 no region of memory covers the callee's free stack. Proof-only evidence. -/
-structure CallInput {width : Width} (run : Run width) (sig : Sig) (conv : Convention)
+public structure CallInput {width : Width} (run : Run width) (sig : Sig) (conv : Convention)
     (passed : List Val) (words : List Nat) (mem : Memory) : Prop where
   /-- the convention is the signature's -/
   convOk : Convention.ofSig width sig = .ok conv
@@ -78,7 +76,7 @@ structure CallInput {width : Width} (run : Run width) (sig : Sig) (conv : Conven
 call answers it with `r`: its memory and events are those of an outcome `out` that represents
 `r`, and its first result words agree with `out`'s on the bytes the result carries. A system call
 leaves a result word even when the result has no bytes. Proof-only evidence. -/
-structure Answers {width : Width} (run : Run width) (sig : Sig) (conv : Convention)
+public structure Answers {width : Width} (run : Run width) (sig : Sig) (conv : Convention)
     (passed : List Val) (words : List Nat) (mem : Memory) (r : CallResult)
     (raw out : CallOutcome width.bits) : Prop where
   /-- `out` represents Core's answer -/
@@ -95,7 +93,7 @@ structure Answers {width : Width} (run : Run width) (sig : Sig) (conv : Conventi
 /-! ## The slices among the parameters -/
 
 /-- Every slice of `sliceSlots` from `start` has its address word at or after `start`. -/
-theorem sliceSlots_ge :
+private theorem sliceSlots_ge :
     ∀ {start : Nat} {tys : List Ty} {classes : List ParamClass} {s : Nat × Bool},
       s ∈ sliceSlots start tys classes → start ≤ s.1
   | _, [], _, _, h | _, _ :: _, [], _, h => by simp [sliceSlots] at h
@@ -106,7 +104,7 @@ theorem sliceSlots_ge :
     · have := sliceSlots_ge h; omega
 
 /-- A value read from bytes encodes as those bytes. -/
-theorem ofBytes_encode {width : Width} {ty : Ty} {bytes : List UInt8} {v : Val}
+public theorem ofBytes_encode {width : Width} {ty : Ty} {bytes : List UInt8} {v : Val}
     (h : ty.ofBytes? width bytes = some v) : ty.encode width v = some bytes := by
   unfold Ty.ofBytes? at h;
   split at h <;>
@@ -120,7 +118,7 @@ theorem ofBytes_encode {width : Width} {ty : Ty} {bytes : List UInt8} {v : Val}
 classes, the argument words `ws` as the lowered code leaves them for the values `vals`, the same
 words with memory representing the passed values `passed`, each parameter a scalar or a byte
 slice, and Core's view `ps` of how they cross the call. Proof-only evidence. -/
-structure SysParams (width : Width) (homeOf : Path → Option PathHome) (mem : Memory) (index : Nat)
+private structure SysParams (width : Width) (homeOf : Path → Option PathHome) (mem : Memory) (index : Nat)
     (tys : List Ty) (classes : List ParamClass) (vals passed : List Val) (ws : List Nat)
     (ps : List ExternParam) : Prop where
   /-- the classes of the parameters -/
@@ -143,7 +141,7 @@ structure SysParams (width : Width) (homeOf : Path → Option PathHome) (mem : M
 theirs, with `slots` their slices as `sliceSlots` finds them: the event's words with the slices'
 addresses dropped, the bytes of the shared slices, the spans, their access, and the final values
 of the exclusive slices once the answer's bytes are laid over them. Proof-only evidence. -/
-structure SysAgree (width : Width) (mem : Memory) (pre ws : List Nat) (tys : List Ty)
+private structure SysAgree (width : Width) (mem : Memory) (pre ws : List Nat) (tys : List Ty)
     (classes : List ParamClass) (passed : List Val) (ps : List ExternParam) : Prop where
   /-- the event's words -/
   events :
@@ -186,7 +184,7 @@ structure SysAgree (width : Width) (mem : Memory) (pre ws : List Nat) (tys : Lis
 /-- The parameters of a system call show what `SysAgree` says, by induction on the parameters:
 a scalar's word is its number, which the event records, and a slice's two words are its address,
 which the event drops, and its length, whose bytes in memory are the slice's. -/
-theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : Memory}
+private theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : Memory}
     (bits : width.bits = 64) :
     ∀ {index : Nat} {tys : List Ty} {classes : List ParamClass} {vals passed : List Val}
       {ws : List Nat} {ps : List ExternParam} (pre : List Nat),
@@ -385,7 +383,7 @@ theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : 
 
 /-- Writing at most `count` bytes at the start of a run of `count` bytes leaves them followed by
 the run's old bytes after them. -/
-theorem readBytes_writeBytes_prefix (mem : Memory) (addr count : Nat) (data : List UInt8)
+public theorem readBytes_writeBytes_prefix (mem : Memory) (addr count : Nat) (data : List UInt8)
     (le : data.length ≤ count) :
     (mem.writeBytes addr data).readBytes addr count =
       data ++ (mem.readBytes addr count).drop data.length := by
@@ -398,7 +396,7 @@ theorem readBytes_writeBytes_prefix (mem : Memory) (addr count : Nat) (data : Li
 events `world`: the words represent the passed values and are the lowered code's, Core's call of
 the system call answers with `r`, the number fits in a word, and Core's words are the target's
 64-bit ones. Proof-only evidence. -/
-structure SyscallInput {width : Width} (run : Run width) (number : Nat) (sig : Sig)
+public structure SyscallInput {width : Width} (run : Run width) (number : Nat) (sig : Sig)
     (conv : Convention) (passed : List Val) (ws : List Nat) (mem : Memory) (world : World)
     (r : CallResult) : Prop where
   /-- the words represent the passed values -/
@@ -416,7 +414,7 @@ structure SyscallInput {width : Width} (run : Run width) (number : Nat) (sig : S
 
 /-- A system call that Core's call answers has the form `Sig.syscallForm` asks for, so its
 result is `()`, which crosses the call in no word, or a scalar, which crosses it in one. -/
-theorem syscall_result {width : Width} (bits : width.bits = 64) {core : Ctx} {number : Nat}
+public theorem syscall_result {width : Width} (bits : width.bits = 64) {core : Ctx} {number : Nat}
     {sig : Sig} {passed : List Val} {world : World} {r : CallResult} {conv : Convention}
     (answer : core.call (.syscall number) sig passed world = some r)
     (convOk : Convention.ofSig width sig = .ok conv) :
@@ -458,7 +456,7 @@ private theorem buffer_at {bs : List Buffer} {S : List (Nat × Bool)} {ws : List
 with Core's view of the call and both answer from Core's oracle. The proof unfolds both calls,
 finds by `params_agree` that they make the same event, and lays the answer's bytes over the
 exclusive slice; the result word, cut to the result's bytes, is Core's result. -/
-theorem syscall_perform {width : Width} {run : Run width} {number : Nat} {sig : Sig}
+public theorem syscall_perform {width : Width} {run : Run width} {number : Nat} {sig : Sig}
     {args : List Atom} (callees : Callees run (.call (.syscall number) sig args))
     {conv : Convention} {passed : List Val} {ws : List Nat} {mem : Memory} {world : World}
     {r : CallResult} (call : SyscallInput run number sig conv passed ws mem world r) :
