@@ -6,7 +6,7 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `dfc503fe` (`main`, `gate: green` 27/27), `compiler` is `125,568` LOC (`<= 150,000`, `lean-fmt`
+At `3921b170` (`main`, `gate: green` 27/27), `compiler` is `125,542` LOC (`<= 150,000`, `lean-fmt`
 formatted), `stdlib` is `25,418` LOC, `examples` is `61,391` LOC, and `tests` is `16,036` LOC.
 `audit-surface.sh`: `2,398` non-private / `2,296` private compiler theorems (`11,912`
 non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-headline closure).
@@ -104,6 +104,8 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
     `Target/`, `-36` LOC in `tests/`).
   - **Meta visibility tightening (`dfc503fe`):** tightened 18 `Millipede/Meta/*.lean` files off
     blanket `public section` (`Meta NonPriv: 270 -> 256`, `Priv: 1 -> 15`).
+  - **X64/A64 proof deduplication (`3921b170`):** factored `MacosProofs`, `SelPatternsOps`,
+    `WindowsHeadline`, `WindowsProgram`, `WindowsProofs`, and `WindowsTarget` (`-26` LOC).
 - **Active workstreams:**
   - **32-bit Stage 3 (`doc/plans/32bit.md`):** generalize `Millipede/Compile/Lower.lean` and
     `LowerScalar.lean` (plus `Core/{Value,Interval}.lean` if needed) to `Core.Width.w32`
