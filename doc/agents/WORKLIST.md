@@ -94,14 +94,14 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
     OpenSSH key-file loading, jailed filesystem SFTP, and OpenSSH interop (`taskset -c 0-5`) —
     running
 - **Modularity audit:**
-  - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `3bd4b608` (2026-12-25T01:40Z,
-    covering `fdd3b9ce..3bd4b608`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
-    `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (543 modules audited, 0 findings; 13+4
-    seeded refusals ok), and independent `research` diff review (`20fd3f4a`) all pass.
+  - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `7d986cbb` (2026-12-25T13:40Z,
+    covering `3bd4b608..7d986cbb`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
+    `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (546 modules audited, 0 findings; 13+4
+    seeded refusals ok), and independent `research` diff review (`8fef6982`) all pass.
     `check-hooks.sh` reports only the pre-existing Dec 8 `/home/dev/.millipede-guard.pin` mismatch
     for the 6 guard files modified Dec 8–18 (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`,
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
-    `scripts/githooks` and no guard files changed since `fdd3b9ce` or differ from `HEAD`.
+    `scripts/githooks` and no guard files changed since `3bd4b608` or differ from `HEAD`.
 - **Queued after active workstreams:**
   1. **32-bit Stage 4 (`doc/plans/32bit.md`):** Add `Millipede/Target/RV32` with RV32IM machine
      model, assembler, round-trip proofs, selector, and `SelProof`.
