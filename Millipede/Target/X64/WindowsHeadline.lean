@@ -570,6 +570,193 @@ private theorem windows_starN_of_stepN {env : windowsTarget.Env}
       change mid.world = state.world ++ ev1 at hw1
       exact ⟨ev1 ++ ev2, by rw [hw2, hw1, List.append_assoc], .step ⟨hs, hw1⟩ star⟩
 
+private theorem windows_callRuns {run : Link.HeadlineRun}
+    (assumptions : Link.HeadlineRun.Assumptions X64.windows run)
+    (code : Link.ReactorCode windowsLink run)
+    {callee : Link.Callee} {entry : MachState} {ret : BitVec 64} {root : Core.Val}
+    {bytes : List UInt8} {world : World} {r : Core.CallResult}
+    (ok : Link.ReactorCode.Callee.Ok code callee) (entered : code.Entered callee ret entry)
+    (hworld : windowsLink.world entry = world)
+    (encoded : run.entry.root.encode .w64 root = some bytes)
+    (held : (windowsLink.mem entry).readBytes (run.rootAddr windowsLink) bytes.length = bytes)
+    (called : callee.meaning [root] world = some r) :
+    ∃ (steps : Nat) (final : MachState),
+      windowsLink.stepN (run.env windowsLink) steps entry = some final ∧
+        (∀ bound, callee.cost = some bound → steps ≤ bound) ∧
+        windowsLink.SpWithin (run.env windowsLink) entry steps
+          (run.rootAddr windowsLink - callee.need) (run.rootAddr windowsLink) ∧
+        ((code.InFrame final ∧
+            windowsLink.pc final = ret ∧
+            windowsLink.world final = r.world ∧
+            ∀ root',
+              r.finals = [root'] →
+                ∃ bytes',
+                  run.entry.root.encode .w64 root' = some bytes' ∧
+                    (windowsLink.mem final).readBytes (run.rootAddr windowsLink) bytes'.length =
+                      bytes') ∨
+          ((windowsLink.exitStatus final).isSome = true ∧ windowsLink.world final <+: r.world)) := by
+  have fits := windows_stackFits assumptions code
+  have hlo : 8 ≤ run.stackLow := ok.reaches.above
+  have hfits : run.stackLow + callee.need ≤ run.rootAddr windowsLink := ok.reaches.fits
+  have hroom : 8 ≤ callee.need := ok.reaches.room
+  have hbelow : run.config.stackTop ≤ 2 ^ 47 := fits.below
+  have hroot : run.rootAddr windowsLink + run.rootBytes ≤ run.config.stackTop := fits.root
+  have spNat : (run.entrySp windowsLink).toNat = run.rootAddr windowsLink - 8 := by
+    simp only [Link.HeadlineRun.entrySp]
+    have h8 : 8 ≤ run.rootAddr windowsLink := by omega
+    have hlt : run.rootAddr windowsLink < 2 ^ 64 := by omega
+    rw [BitVec.toNat_sub_of_le
+        (by
+          show
+            (BitVec.ofNat 64 windowsLink.retBytes).toNat ≤
+              (BitVec.ofNat 64 (run.rootAddr windowsLink)).toNat
+          change (BitVec.ofNat 64 8).toNat ≤ _
+          rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt,
+            Nat.mod_eq_of_lt (by decide)]
+          exact h8)]
+    change (BitVec.ofNat 64 (run.rootAddr windowsLink)).toNat - (BitVec.ofNat 64 8).toNat = _
+    rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt,
+      Nat.mod_eq_of_lt (by decide)]
+  have length : bytes.length = run.rootBytes :=
+    (Core.Layout.roundTrip .w64 run.entry.root root bytes encoded).1
+  let linMem := Link.rootView (windowsLink.mem entry) (run.rootAddr windowsLink) run.rootBytes
+  have memOk : ∀ {a}, linMem.readable a 1 = true →
+    (run.rootAddr windowsLink ≤ a ∧ a < run.rootAddr windowsLink + run.rootBytes) ∧
+      (windowsLink.mem entry).writable a 1 = true := fun {a} hr =>
+    let ⟨lo, hi⟩ : run.rootAddr windowsLink ≤ a ∧ a < run.rootAddr windowsLink + run.rootBytes :=
+      by simpa [linMem, Link.rootView, Memory.readable, Region.contains] using hr
+    ⟨⟨lo, hi⟩, Backend.SelTarget.writable_sub entered.stack (by omega) (by omega)⟩
+  have view :
+    MemView linMem (windowsLink.mem entry)
+      (fun a => false || Link.callStack windowsLink (run.entrySp windowsLink) callee.need a) :=
+    ⟨fun _ _ => rfl, fun a hr =>
+      let ⟨⟨_, _⟩, w⟩ := memOk hr
+      ⟨Memory.readable_of_writable w, by
+        simp only [Link.callStack, Backend.inRange, Bool.false_or, Bool.and_eq_false_iff,
+          decide_eq_false_iff_not, spNat]
+        rw [show windowsLink.retBytes = 8 from rfl]
+        omega⟩,
+      fun a hw => (memOk (Memory.readable_of_writable hw)).2⟩
+  have argsNat :
+    [BitVec.ofNat 64 (run.rootAddr windowsLink)].map BitVec.toNat =
+      [run.rootAddr windowsLink] := by
+    simp [Nat.mod_eq_of_lt (show run.rootAddr windowsLink < 2 ^ 64 by omega)]
+  have viewIs :
+    Lower.callView .w64 run.entry.reactorSig Link.reactorConvention [root]
+        [run.rootAddr windowsLink] linMem =
+      ⟨true, [⟨run.rootAddr windowsLink, bytes.length, true⟩]⟩ :=
+    Link.callView_root encoded ((Link.Memory.readBytes_congr fun _ _ => rfl).trans held)
+      (by simp [linMem, Link.rootView, Memory.writable, Region.contains, length])
+      (by rw [length]; have hwb : Core.Width.w64.bits = 64 := rfl; rw [hwb]; omega)
+  have notHidden : Lower.Convention.hiddenOf windowsLink.width run.entry.reactorSig = false := by
+    erw [Lower.Convention.hiddenOf, ok.conv]; rfl
+  obtain ⟨outcome, steps, final, represents, ran, exit, within, cost⟩ :=
+    ok.realises entry (run.entrySp windowsLink) ret [BitVec.ofNat 64 (run.rootAddr windowsLink)]
+      linMem (fun _ => false) Link.reactorConvention [root] r entered.code
+      (notHidden ▸ entered.entryOk) view entered.defined ok.conv (by erw [argsNat, viewIs])
+      (hworld ▸ called)
+  erw [argsNat, viewIs] at represents
+  rw [spNat,
+    show
+      run.rootAddr windowsLink - 8 + windowsLink.retBytes - callee.need =
+        run.rootAddr windowsLink - callee.need
+      by change _ + 8 - _ = _; omega,
+    show run.rootAddr windowsLink - 8 + windowsLink.retBytes = run.rootAddr windowsLink by
+      change _ + 8 = _; omega] at within
+  rcases exit with returned | ended
+  · exact
+      ⟨steps, final, ran, cost, within,
+        .inl
+          ⟨⟨returned.running, by
+              have hsp : windowsLink.regs final windowsLink.sp = _ := returned.spKept
+              rw [hsp, Link.HeadlineRun.entrySp]
+              exact congrArg some (BitVec.sub_add_cancel _ _), fun reg m =>
+              returned.kept reg m ▸ entered.entryOk.keptDefined reg m, by
+              have hreg := returned.regions
+              change final.mem.writable run.stackLow (run.config.stackTop - run.stackLow) = true
+              simp only [Memory.writable]
+              change final.mem.regions = entry.mem.regions at hreg
+              rw [hreg]; exact entered.stack, returned.defined,
+              entered.code.of_kept (Backend.SelTarget.MemKept.of_stepN windows_laws _ ran)⟩,
+            returned.pc, by
+            change windowsTarget.world final = r.world
+            exact returned.world.trans represents.world, fun root' finals =>
+            let ⟨bytes', encoded', held'⟩ :=
+              Link.finalsRepresent_root (finals ▸ represents.finals)
+            let held'' :
+              outcome.mem.readBytes (run.rootAddr windowsLink) bytes'.length = bytes' := held'
+            ⟨bytes', encoded',
+              (Link.Memory.readBytes_congr fun i hi => by
+                    have hmem :
+                      final.mem.bytes (run.rootAddr windowsLink + i) =
+                        outcome.mem.bytes (run.rootAddr windowsLink + i) :=
+                      returned.mem (run.rootAddr windowsLink + i)
+                        (by
+                          simp only [Backend.inRange, Bool.and_eq_false_iff,
+                            decide_eq_false_iff_not, spNat]
+                          rw [show windowsLink.retBytes = 8 from rfl]
+                          omega)
+                    exact hmem).trans
+                held''⟩⟩⟩
+  · exact
+      ⟨steps, final, ran, cost, within,
+        .inr ⟨ended.ended, by have hp := ended.eventsPrefix; rw [represents.world] at hp; exact hp⟩⟩
+
+private theorem windows_afterCall {run : Link.HeadlineRun}
+    (adds : windowsLink.StepsAddEvent (run.env windowsLink))
+    (code : Link.ReactorCode windowsLink run)
+    {steps : Nat} {state final : MachState} {world : World} {r : Core.CallResult}
+    {root' : Core.Val}
+    (hrun : state.exitStatus = none) (hworld : windowsLink.world state = world)
+    (ran : windowsLink.stepN (run.env windowsLink) steps state = some final)
+    (ends :
+      (code.InFrame final ∧
+          windowsLink.pc final = windowsReactorRun.loopAddr code ∧
+          windowsLink.world final = r.world ∧
+          ∃ bytes',
+            run.entry.root.encode .w64 root' = some bytes' ∧
+              (windowsLink.mem final).readBytes (run.rootAddr windowsLink) bytes'.length =
+                bytes') ∨
+        ((windowsLink.exitStatus final).isSome = true ∧ windowsLink.world final <+: r.world))
+    (hspIn : windowsLink.SpIn code.lowest run.config.stackTop final) :
+    (run.machine windowsLink).StarN steps state
+        (Link.Reactor.cutAtExit Backend.linuxExits (r.world.drop world.length)).1 final ∧
+      code.Match (windowsReactorRun.loopAddr code)
+        (if (Link.Reactor.cutAtExit Backend.linuxExits (r.world.drop world.length)).2 then
+          .ended
+            (world ++ (Link.Reactor.cutAtExit Backend.linuxExits (r.world.drop world.length)).1)
+        else .running root' r.world)
+        final := by
+  obtain ⟨ev, grown, cut⟩ := windows_stepN_events adds hrun ran
+  obtain ⟨ev', grown', star⟩ := windows_starN_of_stepN adds ran
+  change final.world = state.world ++ ev at grown
+  change final.world = state.world ++ ev' at grown'
+  obtain rfl : ev' = ev := List.append_cancel_left (grown'.symm.trans grown)
+  change state.world = world at hworld
+  rw [hworld] at grown
+  rcases ends with ⟨frame, atLoop, lastWorld, held⟩ | ⟨ended, othersIs⟩
+  · change final.world = r.world at lastWorld
+    have hdrop : List.drop world.length r.world = ev' := by
+      have h1 := congrArg (List.drop world.length) (lastWorld.symm.trans grown)
+      simpa [List.drop_left] using h1
+    have hrun' : final.exitStatus = none := frame.running
+    have hcut :
+      Link.Reactor.cutAtExit Backend.linuxExits (r.world.drop world.length) = (ev', false) := by
+      change
+        Link.Reactor.cutAtExit Backend.linuxExits (List.drop world.length r.world) = (ev', false)
+      rw [hdrop, cut, hrun']; rfl
+    rw [hcut]
+    exact ⟨star, frame, atLoop, lastWorld, held⟩
+  · obtain ⟨others, othersIs'⟩ := othersIs
+    have hcut :
+      Link.Reactor.cutAtExit Backend.linuxExits (r.world.drop world.length) = (ev', true) := by
+      change final.world ++ others = r.world at othersIs'
+      rw [← othersIs', grown, List.append_assoc, List.drop_left]
+      have hended : final.exitStatus.isSome = true := ended
+      exact Link.cutAtExit_ended_append others (by rw [cut, hended])
+    rw [hcut]
+    exact ⟨star, ended, grown, hspIn⟩
+
 private theorem windows_answers {run : Link.HeadlineRun}
     (assumptions : Link.HeadlineRun.Assumptions X64.windows run)
     (adds : windowsLink.StepsAddEvent (run.env windowsLink))
@@ -591,195 +778,6 @@ private theorem windows_answers {run : Link.HeadlineRun}
     Nat.sub_le_sub_left (Nat.le_max_left _ _) _
   have stepLow : code.lowest ≤ run.rootAddr windowsLink - code.step.need :=
     Nat.sub_le_sub_left (Nat.le_max_right _ _) _
-  have callRuns :
-    ∀ {callee : Link.Callee} {entry : MachState} {ret : BitVec 64} {root : Core.Val}
-      {bytes : List UInt8} {world : World} {r : CallResult}
-      (ok : Link.ReactorCode.Callee.Ok code callee) (entered : code.Entered callee ret entry),
-      windowsLink.world entry = world →
-        run.entry.root.encode .w64 root = some bytes →
-        (windowsLink.mem entry).readBytes (run.rootAddr windowsLink) bytes.length = bytes →
-        callee.meaning [root] world = some r →
-        ∃ (steps : Nat) (final : MachState),
-          windowsLink.stepN (run.env windowsLink) steps entry = some final ∧
-            (∀ bound, callee.cost = some bound → steps ≤ bound) ∧
-            windowsLink.SpWithin (run.env windowsLink) entry steps
-              (run.rootAddr windowsLink - callee.need) (run.rootAddr windowsLink) ∧
-            ((code.InFrame final ∧
-                windowsLink.pc final = ret ∧
-                windowsLink.world final = r.world ∧
-                ∀ root',
-                  r.finals = [root'] →
-                    ∃ bytes',
-                      run.entry.root.encode .w64 root' = some bytes' ∧
-                        (windowsLink.mem final).readBytes (run.rootAddr windowsLink) bytes'.length =
-                          bytes') ∨
-              ((windowsLink.exitStatus final).isSome = true ∧
-                windowsLink.world final <+: r.world)) := by
-    intro callee entry ret root bytes world r ok entered hworld encoded held called
-    have hlo : 8 ≤ run.stackLow := ok.reaches.above
-    have hfits : run.stackLow + callee.need ≤ run.rootAddr windowsLink := ok.reaches.fits
-    have hroom : 8 ≤ callee.need := ok.reaches.room
-    have hbelow : run.config.stackTop ≤ 2 ^ 47 := fits.below
-    have hroot : run.rootAddr windowsLink + run.rootBytes ≤ run.config.stackTop := fits.root
-    have spNat : (run.entrySp windowsLink).toNat = run.rootAddr windowsLink - 8 := by
-      simp only [Link.HeadlineRun.entrySp]
-      have h8 : 8 ≤ run.rootAddr windowsLink := by omega
-      have hlt : run.rootAddr windowsLink < 2 ^ 64 := by omega
-      rw [BitVec.toNat_sub_of_le
-          (by
-            show
-              (BitVec.ofNat 64 windowsLink.retBytes).toNat ≤
-                (BitVec.ofNat 64 (run.rootAddr windowsLink)).toNat
-            change (BitVec.ofNat 64 8).toNat ≤ _
-            rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt,
-              Nat.mod_eq_of_lt (by decide)]
-            exact h8)]
-      change (BitVec.ofNat 64 (run.rootAddr windowsLink)).toNat - (BitVec.ofNat 64 8).toNat = _
-      rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt,
-        Nat.mod_eq_of_lt (by decide)]
-    have length : bytes.length = run.rootBytes :=
-      (Core.Layout.roundTrip .w64 run.entry.root root bytes encoded).1
-    let linMem := Link.rootView (windowsLink.mem entry) (run.rootAddr windowsLink) run.rootBytes
-    have memOk {a} (hr : linMem.readable a 1 = true) :
-      (run.rootAddr windowsLink ≤ a ∧ a < run.rootAddr windowsLink + run.rootBytes) ∧
-        (windowsLink.mem entry).writable a 1 = true :=
-      let ⟨lo, hi⟩ : run.rootAddr windowsLink ≤ a ∧ a < run.rootAddr windowsLink + run.rootBytes :=
-        by simpa [linMem, Link.rootView, Memory.readable, Region.contains] using hr
-      ⟨⟨lo, hi⟩, Backend.SelTarget.writable_sub entered.stack (by omega) (by omega)⟩
-    have view :
-      MemView linMem (windowsLink.mem entry)
-        (fun a => false || Link.callStack windowsLink (run.entrySp windowsLink) callee.need a) :=
-      ⟨fun _ _ => rfl, fun a hr =>
-        let ⟨⟨_, _⟩, w⟩ := memOk hr
-        ⟨Memory.readable_of_writable w, by
-          simp only [Link.callStack, Backend.inRange, Bool.false_or, Bool.and_eq_false_iff,
-            decide_eq_false_iff_not, spNat]
-          rw [show windowsLink.retBytes = 8 from rfl]
-          omega⟩,
-        fun a hw => (memOk (Memory.readable_of_writable hw)).2⟩
-    have argsNat :
-      [BitVec.ofNat 64 (run.rootAddr windowsLink)].map BitVec.toNat =
-        [run.rootAddr windowsLink] := by
-      simp [Nat.mod_eq_of_lt (show run.rootAddr windowsLink < 2 ^ 64 by omega)]
-    have viewIs :
-      Lower.callView .w64 run.entry.reactorSig Link.reactorConvention [root]
-          [run.rootAddr windowsLink] linMem =
-        ⟨true, [⟨run.rootAddr windowsLink, bytes.length, true⟩]⟩ :=
-      Link.callView_root encoded ((Link.Memory.readBytes_congr fun _ _ => rfl).trans held)
-        (by simp [linMem, Link.rootView, Memory.writable, Region.contains, length])
-        (by
-          rw [length]; have hwb : Core.Width.w64.bits = 64 := rfl; rw [hwb]; omega)
-    have notHidden : Lower.Convention.hiddenOf windowsLink.width run.entry.reactorSig = false := by
-      erw [Lower.Convention.hiddenOf, ok.conv]; rfl
-    obtain ⟨outcome, steps, final, represents, ran, exit, within, cost⟩ :=
-      ok.realises entry (run.entrySp windowsLink) ret [BitVec.ofNat 64 (run.rootAddr windowsLink)]
-        linMem (fun _ => false) Link.reactorConvention [root] r entered.code
-        (notHidden ▸ entered.entryOk) view entered.defined ok.conv (by erw [argsNat, viewIs])
-        (hworld ▸ called)
-    erw [argsNat, viewIs] at represents
-    rw [spNat,
-      show
-        run.rootAddr windowsLink - 8 + windowsLink.retBytes - callee.need =
-          run.rootAddr windowsLink - callee.need
-        by
-        change _ + 8 - _ = _; omega,
-      show run.rootAddr windowsLink - 8 + windowsLink.retBytes = run.rootAddr windowsLink by
-        change _ + 8 = _; omega] at within
-    rcases exit with returned | ended
-    · exact
-        ⟨steps, final, ran, cost, within,
-          .inl
-            ⟨⟨returned.running, by
-                have hsp : windowsLink.regs final windowsLink.sp = _ := returned.spKept
-                rw [hsp, Link.HeadlineRun.entrySp]
-                exact congrArg some (BitVec.sub_add_cancel _ _), fun reg m =>
-                returned.kept reg m ▸ entered.entryOk.keptDefined reg m, by
-                have hreg := returned.regions
-                change final.mem.writable run.stackLow (run.config.stackTop - run.stackLow) = true
-                simp only [Memory.writable]
-                change final.mem.regions = entry.mem.regions at hreg
-                rw [hreg]; exact entered.stack, returned.defined,
-                entered.code.of_kept (Backend.SelTarget.MemKept.of_stepN windows_laws _ ran)⟩,
-              returned.pc, by
-              change windowsTarget.world final = r.world
-              exact returned.world.trans represents.world, fun root' finals =>
-              let ⟨bytes', encoded', held'⟩ :=
-                Link.finalsRepresent_root (finals ▸ represents.finals)
-              let held'' :
-                outcome.mem.readBytes (run.rootAddr windowsLink) bytes'.length = bytes' := held'
-              ⟨bytes', encoded',
-                (Link.Memory.readBytes_congr fun i hi => by
-                      have hmem :
-                        final.mem.bytes (run.rootAddr windowsLink + i) =
-                          outcome.mem.bytes (run.rootAddr windowsLink + i) :=
-                        returned.mem (run.rootAddr windowsLink + i)
-                          (by
-                            simp only [Backend.inRange, Bool.and_eq_false_iff,
-                              decide_eq_false_iff_not, spNat]
-                            rw [show windowsLink.retBytes = 8 from rfl]
-                            omega)
-                      exact hmem).trans
-                  held''⟩⟩⟩
-    · exact
-        ⟨steps, final, ran, cost, within,
-          .inr
-            ⟨ended.ended, by
-              have hp := ended.eventsPrefix
-              rw [represents.world] at hp
-              exact hp⟩⟩
-  have afterCall :
-    ∀ {steps : Nat} {state final : MachState} {world : World} {r : Core.CallResult}
-      {root' : Core.Val},
-      state.exitStatus = none →
-        windowsLink.world state = world →
-        windowsLink.stepN (run.env windowsLink) steps state = some final →
-        ((code.InFrame final ∧
-            windowsLink.pc final = windowsReactorRun.loopAddr code ∧
-            windowsLink.world final = r.world ∧
-            ∃ bytes',
-              run.entry.root.encode .w64 root' = some bytes' ∧
-                (windowsLink.mem final).readBytes (run.rootAddr windowsLink) bytes'.length =
-                  bytes') ∨
-          ((windowsLink.exitStatus final).isSome = true ∧ windowsLink.world final <+: r.world)) →
-        windowsLink.SpIn code.lowest run.config.stackTop final →
-        (run.machine windowsLink).StarN steps state
-            (Link.Reactor.cutAtExit Backend.linuxExits (r.world.drop world.length)).1 final ∧
-          code.Match (windowsReactorRun.loopAddr code)
-            (if (Link.Reactor.cutAtExit Backend.linuxExits (r.world.drop world.length)).2 then
-              .ended
-                (world ++ (Link.Reactor.cutAtExit Backend.linuxExits (r.world.drop world.length)).1)
-            else .running root' r.world)
-            final := by
-    intro steps state final world r root' hrun hworld ran ends hspIn
-    obtain ⟨ev, grown, cut⟩ := windows_stepN_events adds hrun ran
-    obtain ⟨ev', grown', star⟩ := windows_starN_of_stepN adds ran
-    change final.world = state.world ++ ev at grown
-    change final.world = state.world ++ ev' at grown'
-    obtain rfl : ev' = ev := List.append_cancel_left (grown'.symm.trans grown)
-    change state.world = world at hworld
-    rw [hworld] at grown
-    rcases ends with ⟨frame, atLoop, lastWorld, held⟩ | ⟨ended, othersIs⟩
-    · change final.world = r.world at lastWorld
-      have hdrop : List.drop world.length r.world = ev' := by
-        have h1 := congrArg (List.drop world.length) (lastWorld.symm.trans grown)
-        simpa [List.drop_left] using h1
-      have hrun' : final.exitStatus = none := frame.running
-      have hcut :
-        Link.Reactor.cutAtExit Backend.linuxExits (r.world.drop world.length) = (ev', false) := by
-        change
-          Link.Reactor.cutAtExit Backend.linuxExits (List.drop world.length r.world) = (ev', false)
-        rw [hdrop, cut, hrun']; rfl
-      rw [hcut]
-      exact ⟨star, frame, atLoop, lastWorld, held⟩
-    · obtain ⟨others, othersIs'⟩ := othersIs
-      have hcut :
-        Link.Reactor.cutAtExit Backend.linuxExits (r.world.drop world.length) = (ev', true) := by
-        change final.world ++ others = r.world at othersIs'
-        rw [← othersIs', grown, List.append_assoc, List.drop_left]
-        have hended : final.exitStatus.isSome = true := ended
-        exact Link.cutAtExit_ended_append others (by rw [cut, hended])
-      rw [hcut]
-      exact ⟨star, ended, grown, hspIn⟩
   have stepN_add_eq :
     ∀ {n m : Nat} {s mid last : windowsTarget.State},
       windowsLink.stepN (run.env windowsLink) n s = some mid →
@@ -800,17 +798,13 @@ private theorem windows_answers {run : Link.HeadlineRun}
     obtain ⟨steps1, entry, pos, fewer1, ran1, entered, world1, zeroBytes, within1⟩ :=
       windowsReactorRun.initEnters assumptions code initOk.reaches
     obtain ⟨steps2, final, ran2, cost2, within2, ends⟩ :=
-      callRuns (world := []) initOk entered
-        (by
-          change entry.world = _; rw [world1, started.world])
-        zero
-        (by
-          rw [List.length_replicate]; exact zeroBytes)
-        (by
-          rw [code.initCode.meaning, code.initSym]; exact called)
+      windows_callRuns assumptions code initOk entered
+        (by change entry.world = _; rw [world1, started.world])
+        zero (by rw [List.length_replicate]; exact zeroBytes)
+        (by rw [code.initCode.meaning, code.initSym]; exact called)
     have ran12 := stepN_add_eq ran1 ran2
     obtain ⟨star, matched'⟩ :=
-      afterCall started.running started.world ran12
+      windows_afterCall adds code started.running started.world ran12
         (ends.imp (fun ⟨f, l, w, fn⟩ => ⟨f, l, w, fn root' (by rfl)⟩) id)
         ((within2 steps2 final (Nat.le_refl _) ran2).widen initLow rootBelow)
     dsimp only at matched'
@@ -822,8 +816,7 @@ private theorem windows_answers {run : Link.HeadlineRun}
           (within1.widen (Nat.le_trans initLow (Nat.sub_le_sub_left initOk.reaches.room _))
             (Nat.le_refl _))
           ran1 (within2.widen initLow rootBelow)⟩
-  | running root
-    world =>
+  | running root world =>
     obtain ⟨frame, atLoop, atWorld, bytes, encoded, held⟩ := matched
     obtain ⟨root', world', called, tr⟩ := Link.Reactor.call_some stepped
     cases tr
@@ -831,7 +824,7 @@ private theorem windows_answers {run : Link.HeadlineRun}
     obtain ⟨steps1, entry, pos, fewer1, ran1, entered, world1, bytesKept, within1⟩ :=
       windowsReactorRun.stepEnters assumptions code stepOk.reaches frame atLoop
     obtain ⟨steps2, final, ran2, cost2, within2, ends⟩ :=
-      callRuns (world := world) stepOk entered
+      windows_callRuns assumptions code stepOk entered
         (by
           change entry.world = world
           change entry.world = state.world at world1
@@ -841,8 +834,7 @@ private theorem windows_answers {run : Link.HeadlineRun}
         ((Link.Memory.readBytes_congr fun i _ =>
               bytesKept (run.rootAddr windowsLink + i) (Nat.le_add_right _ _)).trans
           held)
-        (by
-          rw [code.stepCode.meaning, code.stepSym]; exact called)
+        (by rw [code.stepCode.meaning, code.stepSym]; exact called)
     have ran12 := stepN_add_eq ran1 ran2
     have within12 :=
       Backend.SelTarget.SpWithin.append
@@ -853,7 +845,7 @@ private theorem windows_answers {run : Link.HeadlineRun}
         windowsReactorRun.stepReturns assumptions code final frame2 rip2
       have ran123 := stepN_add_eq ran12 ran3
       obtain ⟨star, matched'⟩ :=
-        afterCall frame.running atWorld ran123
+        windows_afterCall adds code frame.running atWorld ran123
           (.inl
             ⟨frame3, atLoop3, world3.trans world2,
               (finals2 root' rfl).imp fun _ ⟨e, h'⟩ =>
@@ -882,7 +874,7 @@ private theorem windows_answers {run : Link.HeadlineRun}
             (within3.widen (Nat.le_trans stepLow (Nat.sub_le _ _)) rootBelow)⟩
     · rw [show windowsReactorRun.tailSteps run.rootBytes = 3 from rfl] at fewer1
       obtain ⟨star, matched'⟩ :=
-        afterCall frame.running atWorld ran12 (.inr ended)
+        windows_afterCall adds code frame.running atWorld ran12 (.inr ended)
           ((within2 steps2 final (Nat.le_refl _) ran2).widen stepLow rootBelow)
       dsimp only at matched'
       exact
