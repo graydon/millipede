@@ -368,4 +368,98 @@ theorem pack_unpack_frame {hdrIn hdrOut trlIn trlOut : Arr UInt8 packedMax}
   have henc : Spec.EncodesFrame raws.flatten stream := ⟨pairs, hflat, hp, hstream⟩
   exact ⟨henc, Spec.decodeFrame_of_encodesFrame henc⟩
 
+/-- A sequence of `blockLength` and `unpackBlock` steps chaining the running CRC-32 accumulator
+across framed compressed blocks. -/
+inductive UnpackChain : UInt64 → List (List UInt8) → List (List UInt8) → UInt64 → Prop where
+  | nil (crc : UInt64) : UnpackChain crc [] [] crc
+  | cons {crc0 crc1 crc2 : UInt64} {comp : List UInt8}
+      {field : Arr UInt8 headerSize} {size : UInt64}
+      {decBuf : Arr UInt8 packedMax} {decRaw decRaw' : Arr UInt8 blockMax} {k : Nat}
+      {comps decRaws : List (List UInt8)}
+      (hfield : field.toList.take fieldSize = Spec.le32 comp.length)
+      (hlen : blockLength.Post field (ok size))
+      (hcopy : decBuf.toList.take size.toNat = comp)
+      (hunpack : unpackBlock.Post decBuf size decRaw crc0 (ok k) decRaw' crc1)
+      (htail : UnpackChain crc1 comps decRaws crc2) :
+      UnpackChain crc0 (comp :: comps) (decRaw'.toList.take k :: decRaws) crc2
+
+/-- Decoding every block of a `FrameChain` via `UnpackChain` from the same starting CRC-32
+accumulator recovers the exact uncompressed blocks and produces the same final CRC-32
+accumulator. -/
+theorem FrameChain.unpack {crc0 encCrcEnd decCrcEnd : UInt64}
+    {raws comps decRaws : List (List UInt8)}
+    (henc : FrameChain crc0 raws comps encCrcEnd)
+    (hdec : UnpackChain crc0 comps decRaws decCrcEnd) :
+    decRaws = raws ∧ decCrcEnd = encCrcEnd := by
+  induction henc generalizing decRaws with
+  | nil _ =>
+    cases hdec
+    exact ⟨rfl, rfl⟩
+  | @cons crc0 crc1 encCrcEnd raw len hashes hashes' packed packed' n raws comps
+      _ hle hpack htail ih =>
+    cases hdec with
+    | @cons _ decCrc1 _ _ field size decBuf decRaw decRaw' k _ decRawsTail
+        hfield hlen hcopy hunpack htailDec =>
+      obtain ⟨_, hn_le, _, henc⟩ := hpack.2.2 n rfl
+      have hcomp_len :
+          ((packed'.toList.drop fieldSize).take (n - fieldSize)).length = n - fieldSize := by
+        rw [List.length_take, List.length_drop, Vector.length_toList]
+        have hpm : packedMax = 66064 := rfl
+        have hfs : fieldSize = 4 := rfl
+        omega
+      have hcomp_lt : ((packed'.toList.drop fieldSize).take (n - fieldSize)).length <
+          fieldRange := by
+        have hpm : packedMax = 66064 := rfl
+        have hfs : fieldSize = 4 := rfl
+        have hfr : fieldRange = 0x1_0000_0000 := rfl
+        omega
+      rcases hlen with ⟨v, hv_eq, hv_dec, -⟩
+      cases hv_eq
+      have hsize_eq : size.toNat =
+          ((packed'.toList.drop fieldSize).take (n - fieldSize)).length := by
+        rw [hv_dec, hfield, Spec.decodeLE_le32 hcomp_lt]
+      have hraw_len : (raw.toList.take len).length = len := by
+        rw [List.length_take, Vector.length_toList]
+        exact Nat.min_eq_left hle
+      have hdecomp : Spec.decompress (decBuf.toList.take size.toNat) blockMax =
+          some (raw.toList.take len) := by
+        rw [hcopy]
+        exact Spec.decompress_of_encodes henc (by rw [hraw_len]; exact hle)
+      obtain ⟨_, _, hdecomp_out, hdec_crc⟩ := hunpack.2.1 k rfl
+      rw [hdecomp] at hdecomp_out
+      have hblock_eq : decRaw'.toList.take k = raw.toList.take len :=
+        (Option.some.inj hdecomp_out).symm
+      have hcrc_eq : decCrc1 = crc1 := by
+        apply UInt64.toNat_inj.mp
+        rw [hdec_crc, hpack.1, hblock_eq]
+      subst hcrc_eq
+      obtain ⟨htail_eq, hcrc_end⟩ := ih htailDec
+      exact ⟨by rw [hblock_eq, htail_eq], hcrc_end⟩
+
+/-- Runtime whole-frame round-trip: feeding the header from `putHeader`, the blocks from a
+`FrameChain` starting at `crcMask`, and the trailer from `putTrailer` into `checkHeader`, an
+`UnpackChain`, `blockLength`, and `checkTrailer` accepts the header and trailer, recovers every
+uncompressed block, and sees the `0`-length end-of-frame marker. -/
+theorem pack_unpack_frame_runtime {hdrIn hdrOut trlIn trlOut : Arr UInt8 packedMax}
+    {hn tn : Nat} {encCrcEnd decCrcEnd : UInt64} {raws comps decRaws : List (List UInt8)}
+    (hhdr : putHeader.Post hdrIn hn hdrOut)
+    (hchain : FrameChain crcMask raws comps encCrcEnd)
+    (htrl : putTrailer.Post trlIn encCrcEnd tn trlOut)
+    {hdrField : Arr UInt8 headerSize} {hdrOk : Bool}
+    (hhdrCopy : hdrField.toList = hdrOut.toList.take headerSize)
+    (hchkHdr : checkHeader.Post hdrField hdrOk)
+    (hdecChain : UnpackChain crcMask comps decRaws decCrcEnd)
+    {trlField : Arr UInt8 headerSize} {trlLenRes : Result Unit UInt64}
+    {chkBuf : Arr UInt8 packedMax} {trlOk : Bool}
+    (htrlField : trlField.toList.take fieldSize = trlOut.toList.take fieldSize)
+    (htrlLen : blockLength.Post trlField trlLenRes)
+    (htrlCopy : chkBuf.toList.take fieldSize = (trlOut.toList.take headerSize).drop fieldSize)
+    (hchkTrl : checkTrailer.Post chkBuf decCrcEnd trlOk) :
+    hdrOk = true ∧ decRaws = raws ∧ trlLenRes = ok 0 ∧ trlOk = true := by
+  have h1 := (putHeader_checkHeader hhdr hhdrCopy hchkHdr).2
+  obtain ⟨h2, hcrc⟩ := hchain.unpack hdecChain
+  have h3 := putTrailer_checkTrailer htrl htrlField htrlLen htrlCopy hchkTrl
+  refine ⟨h1, h2, h3.2.1, h3.2.2.mpr ?_⟩
+  rw [hcrc]
+
 end Millipede.Examples.Lz4
