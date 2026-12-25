@@ -13,8 +13,6 @@ share no byte, `selAddr_apart`. The fields of a structure lie one after another,
 `fieldOffsets_le` and `fieldOffsets_apart`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -22,7 +20,7 @@ open Millipede.Core
 /-! ## The fields of a structure -/
 
 /-- The offset after a structure's fields is at least the offset they start from. -/
-theorem fieldsEnd_ge (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
+public theorem fieldsEnd_ge (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
     ∀ o, o ≤ Layout.fieldsEnd ss o := fun o =>
   match ss with
   | [] => by simp [Layout.fieldsEnd]
@@ -31,7 +29,7 @@ theorem fieldsEnd_ge (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
       (Nat.le_trans (Nat.le_add_right _ _) (fieldsEnd_ge ss (fun s h => pos s (by simp [h])) _))
 
 /-- A field starts at or after the offset the fields start from. -/
-theorem fieldOffsets_ge (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
+private theorem fieldOffsets_ge (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
     ∀ (o k off : Nat), (Layout.fieldOffsets ss o)[k]? = some off → o ≤ off := fun o k off h =>
   match ss, k with
   | [], _ => by simp [Layout.fieldOffsets] at h
@@ -44,7 +42,7 @@ theorem fieldOffsets_ge (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
       (fieldOffsets_ge ss (fun s h => pos s (by simp [h])) _ k off h)
 
 /-- A field ends before the fields' end. -/
-theorem fieldOffsets_le (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
+private theorem fieldOffsets_le (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
     ∀ (o k off : Nat) (s : Shape),
       (Layout.fieldOffsets ss o)[k]? = some off →
         ss[k]? = some s → off + s.size ≤ Layout.fieldsEnd ss o :=
@@ -57,7 +55,7 @@ theorem fieldOffsets_le (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
   | _ :: ss, k + 1 => fieldOffsets_le ss (fun s h => pos s (by simp [h])) _ k off s hoff hs
 
 /-- An earlier field ends before a later one starts. -/
-theorem fieldOffsets_apart (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
+private theorem fieldOffsets_apart (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
     ∀ (o k₁ k₂ off₁ off₂ : Nat) (s₁ : Shape),
       k₁ < k₂ →
         (Layout.fieldOffsets ss o)[k₁]? = some off₁ →
@@ -74,7 +72,7 @@ theorem fieldOffsets_apart (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
   | _ :: _, _, 0 => by omega
 
 /-- The field of a structure type at a number has its shape among the fields' shapes. -/
-theorem TyList.shapes_get (width : Width) :
+private theorem TyList.shapes_get (width : Width) :
     ∀ (fields : TyList) (k : Nat) (fty : Ty),
       fields.get? k = some fty → (fields.shapes width)[k]? = some (fty.shape width)
   | .nil, _, _, h => by simp [TyList.get?] at h
@@ -84,7 +82,7 @@ theorem TyList.shapes_get (width : Width) :
     simpa [TyList.shapes] using TyList.shapes_get width ts k fty (by simpa [TyList.get?] using h)
 
 /-- Every field's alignment is at least 1. -/
-theorem TyList.shapes_pos (width : Width) :
+public theorem TyList.shapes_pos (width : Width) :
     ∀ (fields : TyList), ∀ s ∈ fields.shapes width, 0 < s.align
   | .nil => by simp [TyList.shapes]
   | .cons t ts => by
@@ -92,7 +90,7 @@ theorem TyList.shapes_pos (width : Width) :
     exact ⟨Ty.align_pos width t, TyList.shapes_pos width ts⟩
 
 /-- On a target with 64-bit words, a word has eight bytes and a scalar from one to eight. -/
-theorem Scalar.bytes_le {width : Width} (bits : width.bits = 64) (s : Scalar) :
+public theorem Scalar.bytes_le {width : Width} (bits : width.bits = 64) (s : Scalar) :
     width.bytes = 8 ∧ 0 < s.bytes width ∧ s.bytes width ≤ 8 := by
   have : width.bytes = 8 := by simp [Width.bytes, bits]
   cases s <;> simp [Scalar.bytes, this]
@@ -101,7 +99,7 @@ theorem Scalar.bytes_le {width : Width} (bits : width.bits = 64) (s : Scalar) :
 
 /-- The offset and the type of the part of a value of type `ty` that a field or element number
 selects. -/
-def partAt (width : Width) : Ty → Nat → Option (Nat × Ty)
+@[expose] public def partAt (width : Width) : Ty → Nat → Option (Nat × Ty)
   | .struct fields _, k =>
     match fields.get? k, (fields.fieldOffsets width)[k]? with
     | some fty, some off => some (off, fty)
@@ -110,7 +108,7 @@ def partAt (width : Width) : Ty → Nat → Option (Nat × Ty)
   | _, _ => none
 
 /-- A selection's first number picks a part, from which the rest goes on. -/
-theorem selAddr_cons (width : Width) (ty : Ty) (addr k : Nat) (rest : List Nat) :
+public theorem selAddr_cons (width : Width) (ty : Ty) (addr k : Nat) (rest : List Nat) :
     selAddr width ty addr (k :: rest) =
       (partAt width ty k).bind fun p => selAddr width p.2 (addr + p.1) rest := by
   cases ty with
@@ -122,7 +120,7 @@ theorem selAddr_cons (width : Width) (ty : Ty) (addr k : Nat) (rest : List Nat) 
   | _ => rfl
 
 /-- A selection of selections is the second applied to the part the first selects. -/
-theorem selAddr_append (width : Width) :
+public theorem selAddr_append (width : Width) :
     ∀ (s r : List Nat) (ty : Ty) (addr : Nat),
       selAddr width ty addr (s ++ r) =
         (selAddr width ty addr s).bind fun p => selAddr width p.2 p.1 r
@@ -131,7 +129,7 @@ theorem selAddr_append (width : Width) :
     simp only [List.cons_append, selAddr_cons, selAddr_append width s r, Option.bind_assoc]
 
 /-- A part lies inside the value. -/
-theorem partAt_within {width : Width} {ty : Ty} {k off : Nat} {t : Ty}
+private theorem partAt_within {width : Width} {ty : Ty} {k off : Nat} {t : Ty}
     (h : partAt width ty k = some (off, t)) : off + t.size width ≤ ty.size width := by
   cases ty <;> simp only [partAt, reduceCtorEq] at h <;> split at h <;> cases h
   · simp only [Ty.size, Ty.shape]
@@ -146,7 +144,7 @@ theorem partAt_within {width : Width} {ty : Ty} {k off : Nat} {t : Ty}
     simp only [Ty.size, Ty.shape, Layout.structShape]; omega
 
 /-- Two different parts of a value share no byte. -/
-theorem partAt_apart {width : Width} {ty : Ty} {k₁ k₂ off₁ off₂ : Nat} {t₁ t₂ : Ty} (ne : k₁ ≠ k₂)
+private theorem partAt_apart {width : Width} {ty : Ty} {k₁ k₂ off₁ off₂ : Nat} {t₁ t₂ : Ty} (ne : k₁ ≠ k₂)
     (h₁ : partAt width ty k₁ = some (off₁, t₁)) (h₂ : partAt width ty k₂ = some (off₂, t₂)) :
     off₁ + t₁.size width ≤ off₂ ∨ off₂ + t₂.size width ≤ off₁ := by
   cases ty <;> simp only [partAt, reduceCtorEq] at h₁ h₂ <;> split at h₁ <;> split at h₂ <;>
@@ -163,7 +161,7 @@ theorem partAt_apart {width : Width} {ty : Ty} {k₁ k₂ off₁ off₂ : Nat} {
     · exact .inr (fieldOffsets_apart _ pos 0 _ _ _ _ _ lt o₂ (TyList.shapes_get width _ _ _ g₂) o₁)
 
 /-- The place a selection finds lies inside the value. -/
-theorem selAddr_within (width : Width) :
+public theorem selAddr_within (width : Width) :
     ∀ (sel : List Nat) (ty : Ty) (addr a : Nat) (t : Ty),
       selAddr width ty addr sel = some (a, t) → addr ≤ a ∧ a + t.size width ≤ addr + ty.size width
   | [], ty, addr, a, t, h => by
@@ -178,7 +176,7 @@ theorem selAddr_within (width : Width) :
 /-- The first byte and the number of bytes that a reference, `none`, or a slice of `len` elements
 from `start` passes of a place of type `ty` at `addr`, or `none` when the run is not inside an
 array. -/
-def runIn (width : Width) (ty : Ty) (addr : Nat) : Option (Nat × Nat) → Option (Nat × Nat)
+@[expose] public def runIn (width : Width) (ty : Ty) (addr : Nat) : Option (Nat × Nat) → Option (Nat × Nat)
   | none => some (addr, ty.size width)
   | some (start, len) =>
     match ty with
@@ -188,7 +186,7 @@ def runIn (width : Width) (ty : Ty) (addr : Nat) : Option (Nat × Nat) → Optio
     | _ => none
 
 /-- What a run passes lies inside its place. -/
-theorem runIn_within {width : Width} {ty : Ty} {addr lo len : Nat} {run : Option (Nat × Nat)}
+public theorem runIn_within {width : Width} {ty : Ty} {addr lo len : Nat} {run : Option (Nat × Nat)}
     (h : runIn width ty addr run = some (lo, len)) :
     addr ≤ lo ∧ lo + len ≤ addr + ty.size width := by
   unfold runIn at h
@@ -199,7 +197,7 @@ theorem runIn_within {width : Width} {ty : Ty} {addr lo len : Nat} {run : Option
     simp only [Ty.size, Ty.shape] at *; rw [Nat.add_mul] at this; omega
 
 /-- What a slice passes is a run of elements of an array. -/
-theorem runIn_some {width : Width} {ty : Ty} {addr start len lo n : Nat}
+private theorem runIn_some {width : Width} {ty : Ty} {addr start len lo n : Nat}
     (h : runIn width ty addr (some (start, len)) = some (lo, n)) :
     ∃ elem count,
       ty = .arr elem count ∧
@@ -210,7 +208,7 @@ theorem runIn_some {width : Width} {ty : Ty} {addr start len lo n : Nat}
   exact ⟨_, _, rfl, ‹_›, rfl, rfl⟩
 
 /-- Two lists neither of which is a prefix of the other part ways after a common prefix. -/
-theorem parting {α : Type} :
+private theorem parting {α : Type} :
     ∀ (l₁ l₂ : List α),
       ¬l₁ <+: l₂ → ¬l₂ <+: l₁ → ∃ c k₁ r₁ k₂ r₂, k₁ ≠ k₂ ∧ l₁ = c ++ k₁ :: r₁ ∧ l₂ = c ++ k₂ :: r₂
   | [], _, h, _ | _ :: _, [], _, h => absurd (List.nil_prefix) h
@@ -225,7 +223,7 @@ theorem parting {α : Type} :
 
 /-- Where a span is found, from the cell of type `ty₀` at `base` its path starts in. This is
 proof-only evidence. -/
-structure SpanAt (width : Width) (ty₀ : Ty) (base : Nat) (s : Borrow.NoAlias.Span) (lo len : Nat) :
+public structure SpanAt (width : Width) (ty₀ : Ty) (base : Nat) (s : Borrow.NoAlias.Span) (lo len : Nat) :
     Prop where
   /-- the place at the span's path -/
   place :
@@ -235,7 +233,7 @@ structure SpanAt (width : Width) (ty₀ : Ty) (base : Nat) (s : Borrow.NoAlias.S
 
 /-- A span whose path extends another's, and which does not meet it below, shares no byte with
 it. -/
-theorem SpanAt.apart_below {width : Width} {ty₀ : Ty} {base : Nat} {a b : Borrow.NoAlias.Span}
+private theorem SpanAt.apart_below {width : Width} {ty₀ : Ty} {base : Nat} {a b : Borrow.NoAlias.Span}
     {la na lb nb : Nat} (ha : SpanAt width ty₀ base a la na) (hb : SpanAt width ty₀ base b lb nb)
     (pre : a.path.sel <+: b.path.sel) (meet : a.meetBelow b = false) :
     na = 0 ∨ nb = 0 ∨ la + na ≤ lb ∨ lb + nb ≤ la := by
@@ -273,7 +271,7 @@ theorem SpanAt.apart_below {width : Width} {ty₀ : Ty} {base : Nat} {a b : Borr
       obtain ⟨_, _, -, -, -, rfl⟩ := runIn_some rb; simp at empty; simp [empty]
 
 /-- Two spans in one cell that do not overlap share no byte. -/
-theorem SpanAt.apart {width : Width} {ty₀ : Ty} {base : Nat} {a b : Borrow.NoAlias.Span}
+public theorem SpanAt.apart {width : Width} {ty₀ : Ty} {base : Nat} {a b : Borrow.NoAlias.Span}
     {la na lb nb : Nat} (ha : SpanAt width ty₀ base a la na) (hb : SpanAt width ty₀ base b lb nb)
     (no :
       (a.path.sel.isPrefixOf b.path.sel && a.meetBelow b ||

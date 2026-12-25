@@ -15,8 +15,6 @@ bytes, and runs the chain of tests that `lowerArms` writes, one per arm but the 
 value, by `letHome` and `Inv.push`, and `LetBound.body` drops it again after the arm's body.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -25,7 +23,7 @@ open Millipede.Core
 
 /-- An enum value at a path's home holds its tag in the first word and its payload, encoded as
 its constructor's payload type, at the payload's offset, inside the home's readable bytes. -/
-theorem Inv.enumAt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+private theorem Inv.enumAt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
     {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path} {home : PathHome}
     {payloads : TyList} {lin : Bool} {tag : Nat} {payload : Val}
     (hh : homeIn run scope path = some home) (hty : home.ty = .enum payloads lin)
@@ -91,7 +89,7 @@ theorem Inv.enumAt {width : Width} {run : Run width} {scope : Scope} {alloc : Al
 /-! ## The chain of tests -/
 
 /-- Arm `k` of a list that Core runs is there. -/
-theorem evalArm_some {ctx : Core.Ctx} :
+public theorem evalArm_some {ctx : Core.Ctx} :
     ∀ {arms : ExpList} {k : Nat} {st : State} {out : Outcome},
       arms.evalArm ctx k st = some out → ∃ arm, armAt arms k = some arm ∧ arm.eval ctx st = some out
   | .nil, _, _, _, h => by simp [ExpList.evalArm] at h
@@ -100,7 +98,7 @@ theorem evalArm_some {ctx : Core.Ctx} :
 
 /-- Each arm of a `match` on an enum has, in the context with its payload, a type that is the
 arms' whenever it is some type. -/
-theorem armsTy_at {ctx : Check.Ctx} :
+public theorem armsTy_at {ctx : Check.Ctx} :
     ∀ {payloads : TyList} {arms : ExpList} {ty : Option Ty} {k : Nat} {arm : Exp} {pty : Ty},
       Check.armsTy ctx payloads arms = .ok ty →
         armAt arms k = some arm →
@@ -129,7 +127,7 @@ theorem armsTy_at {ctx : Check.Ctx} :
 
 /-- Each arm of a `match` on an enum passes the borrow checker, in the context with its payload,
 when the arms do. -/
-theorem borrowArms_at {ctx : Check.Ctx} {loans : List Borrow.Loan} {live : List Nat} :
+private theorem borrowArms_at {ctx : Check.Ctx} {loans : List Borrow.Loan} {live : List Nat} :
     ∀ {payloads : TyList} {arms : ExpList} {k : Nat} {arm : Exp} {pty : Ty}
       {r : List Borrow.Target},
       Borrow.borrowArms ctx loans live payloads arms = .ok r →
@@ -150,7 +148,7 @@ variable {w : Nat} {ctx : Flat.Ctx w}
 /-- The chain of tests that `lowerArms` writes from constructor `k` on runs the arm of the tag
 `n`, as the chain of that one arm, from a state that differs from the chain's first only in
 temporaries. -/
-theorem arms_ends {scope : Scope} {payloads : TyList} {op : Flat.Operand} {payload : Src}
+private theorem arms_ends {scope : Scope} {payloads : TyList} {op : Flat.Operand} {payload : Src}
     {dest : Dest} {G : Flat.Outcome w → Prop} {n : Nat} :
     ∀ (arms : ExpList) (k : Nat) (m m' : Alloc) (code : Flat.Stmt) (fst : Flat.State w),
       lowerArms scope payloads arms k op payload dest m = .ok (code, m') →
@@ -224,7 +222,7 @@ theorem arms_ends {scope : Scope} {payloads : TyList} {op : Flat.Operand} {paylo
 its home, from which the tag is loaded; `arms_ends` follows the chain of tests to the arm of the
 tag, which copies the payload from its offset into a new home as a `let` binds its value, binds it
 by `Inv.push`, runs the arm's body, and drops the payload by `LetBound.body`. -/
-theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
+public theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
     (simArms : ArmsSim width arms) : ExpSim width (.matchEnum scrut arms) := by
   intro run low chk st fst out before eval
   have bits := before.inv.runOk.bits; have sw := before.inv.scopeWidth

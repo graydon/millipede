@@ -13,8 +13,6 @@ parameters', `entry_ok`, keeps them by `exp_ok`, and finishes with a result of i
 target cells whose final values fit the exclusive parameters, `finals_fit`.
 -/
 
-@[expose] public section
-
 namespace Millipede.TypeSound
 
 open Millipede.Core
@@ -24,7 +22,7 @@ open Millipede.Lower (callSites)
 /-- The types of the target cells of a function's reference and slice parameters, given what is
 passed for them: a reference's target type, and an array of a slice's elements as long as the
 array passed. -/
-def targetTys : List Ty → List Val → List Ty
+@[expose] public def targetTys : List Ty → List Val → List Ty
   | .ref _ t :: tys, _ :: vs => t :: targetTys tys vs
   | .slice _ elem :: tys, .agg elems :: vs => .arr elem elems.length :: targetTys tys vs
   | _ :: tys, _ :: vs => targetTys tys vs
@@ -47,7 +45,7 @@ private theorem targetTys_cons_shift {t0 : Ty} {ts : List Ty} {tys : List Ty} {b
 /-- The cells a call starts its callee with are of their types: each target cell fits its type,
 which holds no reference, and each parameter is of its type in any store whose types hold the
 target types from level `next`. -/
-theorem entry_ok :
+private theorem entry_ok :
     ∀ {params : List Ty} {passed : List Val} {next : Nat} {entry : EntryCells},
       Each PassedFits params passed →
         (∀ ty ∈ params, paramTyOk ty = true) →
@@ -107,7 +105,7 @@ theorem entry_ok :
 
 /-- The final values of the target cells, read back after the body, fit the exclusive parameters
 when the target cells from level `next` fit their types. -/
-theorem finals_fit {st : State} :
+private theorem finals_fit {st : State} :
     ∀ {params : List Ty} {passed : List Val} {next : Nat} {finals : List Val},
       Each PassedFits params passed →
         (∀ k t v,
@@ -178,7 +176,7 @@ theorem finals_fit {st : State} :
 
 /-- What a function's theorem assumes of it and of the functions it calls. This is proof-only
 evidence. -/
-structure FnPremises (ctx : Ctx) (f : Fn) : Prop where
+public structure FnPremises (ctx : Ctx) (f : Fn) : Prop where
   /-- Core evaluates with 64-bit words -/
   width : ctx.width = .w64
   /-- its types and signature pass the checks -/
@@ -190,7 +188,7 @@ structure FnPremises (ctx : Ctx) (f : Fn) : Prop where
   /-- the functions it calls give back no reference when passed none -/
   calleesRefFree : ∀ sym ∈ f.body.callees, Inline.RefFree (ctx.env sym)
 
-theorem Each.get {rel : Ty → Val → Prop} :
+public theorem Each.get {rel : Ty → Val → Prop} :
     ∀ {tys : List Ty} {vs : List Val} {k : Nat} {t : Ty},
       Each rel tys vs → tys[k]? = some t → ∃ v, vs[k]? = some v ∧ rel t v
   | _ :: _, _ :: _, 0, _, each, found => by
@@ -201,7 +199,7 @@ theorem Each.get {rel : Ty → Val → Prop} :
   | _ :: _, [], _, _, each, _ => each.elim
 
 /-- What a call passes that fits its parameters holds no reference. -/
-theorem PassedFits.refFree {ty : Ty} {v : Val} (fits : PassedFits ty v) :
+public theorem PassedFits.refFree {ty : Ty} {v : Val} (fits : PassedFits ty v) :
     Borrow.NoAlias.refFree v = true := by
   cases ty <;> simp only [PassedFits] at fits
   all_goals
@@ -209,7 +207,7 @@ theorem PassedFits.refFree {ty : Ty} {v : Val} (fits : PassedFits ty v) :
     | exact fits.refFree
     | (obtain ⟨_, -, -, fits⟩ := fits; exact fits.refFree)
 
-theorem Each.mem {rel : Ty → Val → Prop} {p : Val → Prop} (each_ : ∀ ty v, rel ty v → p v) :
+public theorem Each.mem {rel : Ty → Val → Prop} {p : Val → Prop} (each_ : ∀ ty v, rel ty v → p v) :
     ∀ {tys : List Ty} {vs : List Val}, Each rel tys vs → ∀ v ∈ vs, p v
   | [], [], _ => by simp
   | _ :: _, _ :: _, each => by
@@ -218,12 +216,12 @@ theorem Each.mem {rel : Ty → Val → Prop} {p : Val → Prop} (each_ : ∀ ty 
   | [], _ :: _, each | _ :: _, [], each => each.elim
 
 /-- The checker's state at a function's body, with 64-bit words. -/
-def entryCheck (f : Fn) : Check.Ctx :=
+@[expose] public def entryCheck (f : Fn) : Check.Ctx :=
   ⟨.w64, f.sig.params.reverse.map (fun ty => ⟨ty, .param⟩), f.sig.result, false, callSites f.body⟩
 
 /-- What the checks of a function's types say: its parameter types hold references only as
 `Check.fn` allows, its result type holds none, and its body has the result type, if any. -/
-theorem checked_fn {f : Fn} (checked : Check.fn .w64 (callSites f.body) f = .ok ()) :
+public theorem checked_fn {f : Fn} (checked : Check.fn .w64 (callSites f.body) f = .ok ()) :
     ((∀ ty ∈ f.sig.params, paramTyOk ty = true) ∧ Lower.Ty.holdsRef f.sig.result = false) ∧
       ∃ tyB,
         Check.typeOf (entryCheck f) f.body = .ok tyB ∧ ∀ t, tyB = some t → t = f.sig.result := by
@@ -242,7 +240,7 @@ theorem checked_fn {f : Fn} (checked : Check.fn .w64 (callSites f.body) f = .ok 
       · cases checked
 
 /-- What a checked function starts from: its entry store, target cells, and run facts. -/
-theorem fn_entry_run {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) {passed : List Val}
+public theorem fn_entry_run {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) {passed : List Val}
     {world : World} {entry : EntryCells} (passedFit : Each PassedFits f.sig.params passed)
     (entryIs : entryCells f.sig.params passed 0 = some entry) :
     let tys := targetTys f.sig.params passed ++ f.sig.params
@@ -298,7 +296,7 @@ theorem fn_entry_run {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) {passed 
 
 /-- **A checked function gives back what fits its signature** when it is passed what fits it and
 the functions it calls do the same. -/
-theorem fn_fits {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) :
+public theorem fn_fits {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) :
     MeaningFits f.sig (f.meaning ctx) := by
   intro passed world r passedFit called
   simp only [Fn.meaning] at called

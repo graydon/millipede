@@ -12,26 +12,24 @@ On a 64-bit target the Flat code that `lower` emits for a Core binary operation 
 says that `binCode` puts that word in its destination slot.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower
 
 open Millipede.Core
 
 /-- The number of a scalar value, and 0 for any other value. -/
-def valNumber : Val → Nat
+@[expose] public def valNumber : Val → Nat
   | .scalar _ n => n
   | _ => 0
 
 /-- The type of a binary operation's result: `Bool` for a comparison, else the operands'. -/
-def binResult (op : Core.BinOp) (ty : Scalar) : Scalar :=
+@[expose] public def binResult (op : Core.BinOp) (ty : Scalar) : Scalar :=
   match op with
   | .eq | .ne | .lt | .le => .bool
   | _ => ty
 
 /-- The word that `canonOf` leaves on a 64-bit target from a word whose low bytes are a scalar's:
 the word itself, masked for a narrow unsigned type, or sign-extended for a narrow signed one. -/
-def canonWord (s : Scalar) (x : BitVec 64) : BitVec 64 :=
+private def canonWord (s : Scalar) (x : BitVec 64) : BitVec 64 :=
   if s.bytes .w64 < Width.bytes .w64 then
     if s.signed then
       let k := Width.w64.bits - 8 * s.bytes .w64
@@ -41,28 +39,28 @@ def canonWord (s : Scalar) (x : BitVec 64) : BitVec 64 :=
 
 /-- The word that the Flat code of a binary operation leaves: the operation, then its mask or
 sign extension. -/
-def binWord (op : Core.BinOp) (ty : Scalar) (a b : BitVec 64) : BitVec 64 :=
+public def binWord (op : Core.BinOp) (ty : Scalar) (a b : BitVec 64) : BitVec 64 :=
   match binOpOf .w64 op ty with
   | (fop, none) => fop.eval a b
   | (fop, some m) =>
     if ty.signed then canonWord ty (fop.eval a b) else fop.eval a b &&& BitVec.ofNat 64 m
 
 /-- Every scalar fits in a 64-bit word. -/
-theorem scalar_size_le (ty : Scalar) : ty.size .w64 ≤ 2 ^ 64 := by
+public theorem scalar_size_le (ty : Scalar) : ty.size .w64 ≤ 2 ^ 64 := by
   cases ty <;> simp [Scalar.size, Width.w64]
 
 /-- Two numbers below `2 ^ 64` are equal exactly when their words are. -/
-theorem ofNat_eq_iff (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
+public theorem ofNat_eq_iff (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
     BitVec.ofNat 64 a = BitVec.ofNat 64 b ↔ a = b :=
   ⟨fun h => by simpa [Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb] using congrArg BitVec.toNat h,
     congrArg _⟩
 
 /-- A word is its number modulo `2 ^ 64`. -/
-theorem ofNat_mod (x : Nat) : BitVec.ofNat 64 (x % 2 ^ 64) = BitVec.ofNat 64 x :=
+private theorem ofNat_mod (x : Nat) : BitVec.ofNat 64 (x % 2 ^ 64) = BitVec.ofNat 64 x :=
   BitVec.eq_of_toNat_eq (by simp)
 
 /-- Masking a word with `2 ^ k - 1` takes its number modulo `2 ^ k`. -/
-theorem mask_ofNat (x k : Nat) (hk : k ≤ 64) :
+public theorem mask_ofNat (x k : Nat) (hk : k ≤ 64) :
     BitVec.ofNat 64 x &&& BitVec.ofNat 64 (2 ^ k - 1) = BitVec.ofNat 64 (x % 2 ^ k) := by
   have hp : 2 ^ k ≤ 2 ^ 64 := Nat.pow_le_pow_right (by omega) hk
   apply BitVec.eq_of_toNat_eq
@@ -72,18 +70,18 @@ theorem mask_ofNat (x k : Nat) (hk : k ≤ 64) :
     Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.two_pow_pos k)) hp)]
 
 /-- Subtracting words wraps: it is the number plus `2 ^ 64` minus the subtrahend. -/
-theorem ofNat_sub (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
+public theorem ofNat_sub (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
     BitVec.ofNat 64 a - BitVec.ofNat 64 b = BitVec.ofNat 64 (a + 2 ^ 64 - b) :=
   BitVec.eq_of_toNat_eq
     (by
       simp; omega)
 
 /-- Shifting a word left is shifting its number left, modulo the word. -/
-theorem ofNat_shiftLeft (a b : Nat) : BitVec.ofNat 64 a <<< b = BitVec.ofNat 64 (a <<< b) :=
+private theorem ofNat_shiftLeft (a b : Nat) : BitVec.ofNat 64 a <<< b = BitVec.ofNat 64 (a <<< b) :=
   BitVec.eq_of_toNat_eq (by simp [Nat.shiftLeft_eq, Nat.mod_mul_mod])
 
 /-- Shifting a word right is shifting its number right. -/
-theorem ofNat_shiftRight (a b : Nat) (ha : a < 2 ^ 64) :
+private theorem ofNat_shiftRight (a b : Nat) (ha : a < 2 ^ 64) :
     BitVec.ofNat 64 a >>> b = BitVec.ofNat 64 (a >>> b) :=
   BitVec.eq_of_toNat_eq
     (by
@@ -91,7 +89,7 @@ theorem ofNat_shiftRight (a b : Nat) (ha : a < 2 ^ 64) :
         Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.div_le_self _ _) ha)])
 
 /-- Dividing words divides their numbers. -/
-theorem ofNat_div (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
+private theorem ofNat_div (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
     BitVec.ofNat 64 a / BitVec.ofNat 64 b = BitVec.ofNat 64 (a / b) :=
   BitVec.eq_of_toNat_eq
     (by
@@ -99,7 +97,7 @@ theorem ofNat_div (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
         Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.div_le_self _ _) ha)])
 
 /-- The remainder of words is the remainder of their numbers. -/
-theorem ofNat_umod (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
+private theorem ofNat_umod (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
     BitVec.ofNat 64 a % BitVec.ofNat 64 b = BitVec.ofNat 64 (a % b) :=
   BitVec.eq_of_toNat_eq
     (by
@@ -109,7 +107,7 @@ theorem ofNat_umod (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
 /-! ## Signed words -/
 
 /-- The integer a word stands for is the integer its `Int64` number stands for. -/
-theorem toInt_ofNat_i64 (a : Nat) (ha : a < 2 ^ 64) :
+private theorem toInt_ofNat_i64 (a : Nat) (ha : a < 2 ^ 64) :
     (BitVec.ofNat 64 a).toInt = Scalar.toInt .w64 .i64 a := by
   rw [BitVec.toInt_eq_toNat_cond, Scalar.toInt];
   simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Scalar.signed, Scalar.size, Bool.true_and,
@@ -117,14 +115,14 @@ theorem toInt_ofNat_i64 (a : Nat) (ha : a < 2 ^ 64) :
   by_cases h : 18446744073709551616 ≤ 2 * a <;> simp [h] <;> omega
 
 /-- The word of the `Int64` number that holds an integer is the integer modulo the word. -/
-theorem ofNat_ofInt_i64 (i : Int) :
+private theorem ofNat_ofInt_i64 (i : Int) :
     BitVec.ofNat 64 (Scalar.ofInt .w64 .i64 i) = BitVec.ofInt 64 i :=
   BitVec.eq_of_toNat_eq
     (by
       simp only [Scalar.ofInt, Scalar.size, BitVec.toNat_ofNat, BitVec.toNat_ofInt]; omega)
 
 /-- The word of an `Int64` number is the integer it stands for, modulo the word. -/
-theorem ofNat_eq_ofInt_i64 (a : Nat) (ha : a < 2 ^ 64) :
+private theorem ofNat_eq_ofInt_i64 (a : Nat) (ha : a < 2 ^ 64) :
     BitVec.ofNat 64 a = BitVec.ofInt 64 (Scalar.toInt .w64 .i64 a) := by
   rw [← toInt_ofNat_i64 a ha, BitVec.ofInt_toInt]
 
@@ -132,7 +130,7 @@ theorem ofNat_eq_ofInt_i64 (a : Nat) (ha : a < 2 ^ 64) :
 
 /-- Shifting a word left by 32 and back arithmetically gives the `Int32` word of its low 32
 bits. -/
-theorem sext_word (w : BitVec 64) :
+private theorem sext_word (w : BitVec 64) :
     (w <<< 32).sshiftRight 32 = BitVec.ofNat 64 (Scalar.word .i32 (w.toNat % 4294967296)) := by
   apply BitVec.eq_of_toInt_eq;
   rw [BitVec.toInt_sshiftRight, BitVec.toInt_eq_toNat_cond, BitVec.toInt_eq_toNat_cond]
@@ -142,25 +140,25 @@ theorem sext_word (w : BitVec 64) :
   split <;> split <;> split <;> omega
 
 /-- `canonWord` sign-extends an `Int32` from its low 32 bits. -/
-theorem canonWord_i32 (w : BitVec 64) :
+private theorem canonWord_i32 (w : BitVec 64) :
     canonWord .i32 w = BitVec.ofNat 64 (Scalar.word .i32 (w.toNat % 4294967296)) := by
   rw [← sext_word]; rfl
 
 /-- The Flat code of `canonOf` on a 64-bit target sign-extends an `Int32` from its low 32 bits. -/
-theorem sext_eval (w : BitVec 64) :
+public theorem sext_eval (w : BitVec 64) :
     Flat.BinOp.sar.eval (Flat.BinOp.shl.eval w (BitVec.ofNat 64 32)) (BitVec.ofNat 64 32) =
       BitVec.ofNat 64 (Scalar.word .i32 (w.toNat % 4294967296)) :=
   canonWord_i32 w
 
 /-- The word of a scalar's number is the integer it stands for, modulo the word. -/
-theorem ofNat_word (s : Scalar) (n : Nat) :
+private theorem ofNat_word (s : Scalar) (n : Nat) :
     BitVec.ofNat 64 (s.word n) = BitVec.ofInt 64 (s.toInt .w64 n) :=
   BitVec.eq_of_toNat_eq
     (by
       have := Scalar.word_emod .w64 s n; simp only [BitVec.toNat_ofNat, BitVec.toNat_ofInt]; omega)
 
 /-- The integer an `Int32`'s number stands for. -/
-theorem toInt_i32 (w : Width) (a : Nat) :
+private theorem toInt_i32 (w : Width) (a : Nat) :
     Scalar.toInt w .i32 a = if a < 2147483648 then (a : Int) else a - 4294967296 := by
   simp only [Scalar.toInt, Scalar.signed, Bool.true_and, Scalar.size, Nat.reducePow]
   by_cases h : a < 2147483648
@@ -168,13 +166,13 @@ theorem toInt_i32 (w : Width) (a : Nat) :
   · simp [show 4294967296 ≤ 2 * a by omega, h]
 
 /-- The integer an `Int32`'s word stands for is the integer its number stands for. -/
-theorem toInt_word_i32 (a : Nat) (ha : a < 4294967296) :
+private theorem toInt_word_i32 (a : Nat) (ha : a < 4294967296) :
     (BitVec.ofNat 64 (Scalar.word .i32 a)).toInt = Scalar.toInt .w64 .i32 a := by
   rw [BitVec.toInt_eq_toNat_cond, toInt_i32]; simp only [BitVec.toNat_ofNat, Scalar.word];
   split <;> split <;> omega
 
 /-- The low 32 bits of a word's number. -/
-theorem toNat_mod32 (w : BitVec 64) : w.toNat % 4294967296 = (w.toInt % 4294967296).toNat := by
+private theorem toNat_mod32 (w : BitVec 64) : w.toNat % 4294967296 = (w.toInt % 4294967296).toNat := by
   rw [BitVec.toInt_eq_toNat_cond]; have := w.isLt; split <;> omega
 
 private theorem word_i32_mod {a : Nat} (ha : a < 4294967296) :
@@ -201,7 +199,7 @@ private theorem word_i32_mod64 {b : Nat} (hb : b < 32) :
 the Core result: the plain arithmetic fits, so its word is its integer's; the comparisons read the
 words as integers; and every other operation is sign-extended from its low 32 bits, which are the
 Core result's number. -/
-theorem binWord_i32 (op : Core.BinOp) (a b : Nat) (v : Val) (ha : a < 4294967296)
+private theorem binWord_i32 (op : Core.BinOp) (a b : Nat) (v : Val) (ha : a < 4294967296)
     (hb : b < 4294967296) (h : op.apply .w64 .i32 a b = some v) :
     binWord op .i32 (BitVec.ofNat 64 (Scalar.word .i32 a)) (BitVec.ofNat 64 (Scalar.word .i32 b)) =
       BitVec.ofNat 64 ((binResult op .i32).word (valNumber v)) := by
@@ -289,7 +287,7 @@ theorem binWord_i32 (op : Core.BinOp) (a b : Nat) (v : Val) (ha : a < 4294967296
 
 /-- On any type but `Int32` the Flat code of a binary operation is the operation, then its mask:
 the other signed type, `Int64`, fills the word and needs neither. -/
-theorem binWord_of_ne {op : Core.BinOp} {ty : Scalar} (hty : ty ≠ .i32) (a b : BitVec 64) :
+private theorem binWord_of_ne {op : Core.BinOp} {ty : Scalar} (hty : ty ≠ .i32) (a b : BitVec 64) :
     binWord op ty a b =
       match binOpOf .w64 op ty with
       | (fop, none) => fop.eval a b
@@ -309,7 +307,7 @@ theorem binWord_of_ne {op : Core.BinOp} {ty : Scalar} (hty : ty ≠ .i32) (a b :
 /-- On a 64-bit target the Flat code of a signed operation on two `Int64` numbers leaves the Core
 result's number: the plain arithmetic wraps as the word does, and the division, remainder, shift
 and comparisons read the words as integers. -/
-theorem binWord_signed (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val) (ha : a < ty.size .w64)
+private theorem binWord_signed (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val) (ha : a < ty.size .w64)
     (hb : b < ty.size .w64) (signed : (ty.signed && op.isSigned) = true) (hty : ty ≠ .i32)
     (h : op.applySigned .w64 ty a b = some v) :
     binWord op ty (BitVec.ofNat 64 a) (BitVec.ofNat 64 b) = BitVec.ofNat 64 (valNumber v) := by
@@ -358,7 +356,7 @@ theorem binWord_signed (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val) (ha
 
 /-- On a 64-bit target a binary operation's Flat code on any type but `Int32`, whose words are its
 numbers, leaves the Core result's number. -/
-theorem binWord_number (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val) (hty : ty ≠ .i32)
+private theorem binWord_number (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val) (hty : ty ≠ .i32)
     (ha : a < ty.size .w64) (hb : b < ty.size .w64) (h : op.apply .w64 ty a b = some v) :
     binWord op ty (BitVec.ofNat 64 a) (BitVec.ofNat 64 b) = BitVec.ofNat 64 (valNumber v) := by
   by_cases signed : (ty.signed && op.isSigned) = true
@@ -438,12 +436,12 @@ theorem binWord_number (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val) (ht
     by_cases hab : a < b <;> by_cases hab' : a ≤ b <;> simp [hab, hab']
 
 /-- The result type of an operation on any type but `Int32` is not `Int32`. -/
-theorem binResult_ne (op : Core.BinOp) {ty : Scalar} (hty : ty ≠ .i32) :
+private theorem binResult_ne (op : Core.BinOp) {ty : Scalar} (hty : ty ≠ .i32) :
     binResult op ty ≠ .i32 := by cases op <;> simp [binResult, hty]
 
 /-- On a 64-bit target a binary operation's Flat code on the operands' words leaves the word of
 the Core result. -/
-theorem binWord_correct (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val)
+public theorem binWord_correct (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val)
     (ha : a < ty.size .w64) (hb : b < ty.size .w64) (h : op.apply .w64 ty a b = some v) :
     binWord op ty (BitVec.ofNat 64 (ty.word a)) (BitVec.ofNat 64 (ty.word b)) =
       BitVec.ofNat 64 ((binResult op ty).word (valNumber v)) := by
@@ -453,18 +451,18 @@ theorem binWord_correct (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val)
   exact binWord_number op ty a b v hty ha hb h
 
 /-- Setting a slot to the value it holds leaves the frame as it was. -/
-theorem Frame.set_same {w : Nat} (frame : Flat.Frame w) (r : Nat) :
+public theorem Frame.set_same {w : Nat} (frame : Flat.Frame w) (r : Nat) :
     frame.set r (frame.slots r) = frame := by
   simp only [Flat.Frame.set]; congr; funext k; split <;> simp_all
 
 /-- Setting a slot twice keeps the second value. -/
 @[simp]
-theorem Frame.set_set {w : Nat} (frame : Flat.Frame w) (r : Nat) (x y : BitVec w) :
+public theorem Frame.set_set {w : Nat} (frame : Flat.Frame w) (r : Nat) (x y : BitVec w) :
     (frame.set r x).set r y = frame.set r y := by
   simp only [Flat.Frame.set]; congr; funext k; split <;> rfl
 
 /-- Running `canonOf` sets its slot to `canonWord` of the word it holds. -/
-theorem exec_canonOf (ctx : Flat.Ctx 64) (fuel : Nat) (s : Scalar) (r : Nat) (st : Flat.State 64) :
+private theorem exec_canonOf (ctx : Flat.Ctx 64) (fuel : Nat) (s : Scalar) (r : Nat) (st : Flat.State 64) :
     Flat.exec ctx (fuel + 2) (canonOf .w64 s r) st =
       .normal { st with frame := st.frame.set r (canonWord s (st.frame.slots r)) } := by
   unfold canonOf canonWord; split
@@ -476,7 +474,7 @@ theorem exec_canonOf (ctx : Flat.Ctx 64) (fuel : Nat) (s : Scalar) (r : Nat) (st
   · simp [Flat.exec, Flat.execSimple, Frame.set_same]
 
 /-- Masking a word to its low `k` bits leaves the number of those bits. -/
-theorem mask_word {w : Nat} (x : BitVec w) (k : Nat) (hk : k ≤ w) :
+private theorem mask_word {w : Nat} (x : BitVec w) (k : Nat) (hk : k ≤ w) :
     x &&& BitVec.ofNat w (2 ^ k - 1) = BitVec.ofNat w (x.toNat % 2 ^ k) := by
   have hp : 2 ^ k ≤ 2 ^ w := Nat.pow_le_pow_right (by omega) hk
   have := Nat.two_pow_pos k
@@ -489,7 +487,7 @@ theorem mask_word {w : Nat} (x : BitVec w) (k : Nat) (hk : k ≤ w) :
 
 /-- A scalar that is not a narrow signed one has its number as its word, modulo the word: only an
 `Int32` has a word apart from its number, and on a 32-bit target it fills the word. -/
-theorem ofNat_word_of_wide {width : Width} {s : Scalar} {n : Nat} (hn : n < s.size width)
+public theorem ofNat_word_of_wide {width : Width} {s : Scalar} {n : Nat} (hn : n < s.size width)
     (wide : (s.signed && decide (s.bytes width < width.bytes)) = false) :
     BitVec.ofNat width.bits (s.word n) = BitVec.ofNat width.bits n := by
   by_cases hs : s = .i32
@@ -507,7 +505,7 @@ theorem ofNat_word_of_wide {width : Width} {s : Scalar} {n : Nat} (hn : n < s.si
 /-- Running `canonOf` on a slot whose low bytes hold a scalar's number sets the slot to the
 scalar's word: a narrow unsigned scalar is masked, an `Int32` on a 64-bit target is sign-extended,
 and a scalar that fills the word is its word already. -/
-theorem exec_canonOf_word {width : Width} (ctx : Flat.Ctx width.bits) (fuel : Nat) (s : Scalar)
+public theorem exec_canonOf_word {width : Width} (ctx : Flat.Ctx width.bits) (fuel : Nat) (s : Scalar)
     (r n : Nat) (st : Flat.State width.bits)
     (low : (st.frame.slots r).toNat % 2 ^ (8 * s.bytes width) = n) :
     Flat.exec ctx (fuel + 2) (canonOf width s r) st =
@@ -552,7 +550,7 @@ theorem exec_canonOf_word {width : Width} (ctx : Flat.Ctx width.bits) (fuel : Na
     simp [Flat.exec, Flat.execSimple, word, Frame.set_same]
 
 /-- Running `binCode` sets its destination slot to `binWord` of the operands' words. -/
-theorem exec_binCode (ctx : Flat.Ctx 64) (fuel : Nat) (op : Core.BinOp) (ty : Scalar) (t : Nat)
+public theorem exec_binCode (ctx : Flat.Ctx 64) (fuel : Nat) (op : Core.BinOp) (ty : Scalar) (t : Nat)
     (a b : Flat.Operand) (st : Flat.State 64) :
     Flat.exec ctx (fuel + 3) (binCode .w64 op ty t a b) st =
       .normal

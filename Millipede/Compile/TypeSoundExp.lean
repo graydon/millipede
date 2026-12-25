@@ -16,8 +16,6 @@ A value of a type that no variable may hold, a pair of references to places that
 is never kept, so `Post` says nothing of it.
 -/
 
-@[expose] public section
-
 namespace Millipede.TypeSound
 
 open Millipede.Core
@@ -29,7 +27,7 @@ open Millipede.Lower.Sim (armAt armAt_some evalArm_some)
 /-! ## Runs and what they give -/
 
 /-- What a run of a term from a state assumes. This is proof-only evidence. -/
-structure Run (ctx : Ctx) (scope : Scope) (e : Exp) (st : State) : Prop where
+public structure Run (ctx : Ctx) (scope : Scope) (e : Exp) (st : State) : Prop where
   /-- Core evaluates with 64-bit words -/
   width : ctx.width = .w64
   /-- the store agrees with the scope -/
@@ -44,7 +42,7 @@ structure Run (ctx : Ctx) (scope : Scope) (e : Exp) (st : State) : Prop where
 /-- What a run of a term gives keeps the scope's types: the store is of them, a value the term
 finishes with is of its type when a variable may hold that type, and a returned value fits the
 function's result type. This is a `Prop`. -/
-def Post (scope : Scope) (ty : Option Ty) (out : Outcome) : Prop :=
+@[expose] public def Post (scope : Scope) (ty : Option Ty) (out : Outcome) : Prop :=
   StoreOk scope.tys out.state ∧
     match out.signal with
     | .normal v =>
@@ -53,17 +51,17 @@ def Post (scope : Scope) (ty : Option Ty) (out : Outcome) : Prop :=
     | .brk | .cont => True
 
 /-- Every run of a term the checks accept keeps the types they give. This is a `Prop`. -/
-def ExpOk (ctx : Ctx) (e : Exp) : Prop :=
+@[expose] public def ExpOk (ctx : Ctx) (e : Exp) : Prop :=
   ∀ scope st ty out,
     Run ctx scope e st →
       Check.typeOf scope.check e = .ok ty → e.eval ctx st = some out → Post scope ty out
 
 /-- Every arm of a list keeps the types. This is a `Prop`. -/
-def ArmsOk (ctx : Ctx) : ExpList → Prop
+@[expose] public def ArmsOk (ctx : Ctx) : ExpList → Prop
   | .nil => True
   | .cons arm rest => ExpOk ctx arm ∧ ArmsOk ctx rest
 
-theorem ArmsOk.at {ctx : Ctx} :
+public theorem ArmsOk.at {ctx : Ctx} :
     ∀ {arms : ExpList} {k : Nat} {arm : Exp},
       ArmsOk ctx arms → armAt arms k = some arm → ExpOk ctx arm
   | .cons _ _, 0, _, ok, found => by
@@ -72,7 +70,7 @@ theorem ArmsOk.at {ctx : Ctx} :
   | .nil, _, _, _, found => by simp [armAt] at found
 
 /-- A run of a part of a term, from a store that agrees with a scope of the same result type. -/
-theorem Run.sub {ctx : Ctx} {scope scope' : Scope} {e e' : Exp} {st st' : State}
+public theorem Run.sub {ctx : Ctx} {scope scope' : Scope} {e e' : Exp} {st st' : State}
     (run : Run ctx scope e st) (ok : scope'.Ok st')
     (result : scope'.check.result = scope.check.result)
     (visited : ∀ v ∈ visits ctx e' st', v ∈ visits ctx e st)
@@ -80,16 +78,16 @@ theorem Run.sub {ctx : Ctx} {scope scope' : Scope} {e e' : Exp} {st st' : State}
   ⟨run.width, ok, result ▸ run.result, fun v member => run.below v (visited v member),
     fun sym sig member => run.calls sym sig (calls _ member)⟩
 
-theorem Run.tickSub {ctx : Ctx} {scope : Scope} {e e' : Exp} {st : State} (run : Run ctx scope e st)
+public theorem Run.tickSub {ctx : Ctx} {scope : Scope} {e e' : Exp} {st : State} (run : Run ctx scope e st)
     (visited : ∀ v ∈ visits ctx e' st.tick, v ∈ visits ctx e st)
     (calls : ∀ x ∈ callSites e', x ∈ callSites e) : Run ctx scope e' st.tick :=
   run.sub (run.ok.cells rfl) rfl visited calls
 
-theorem Post.value {scope : Scope} {st : State} {ty : Ty} {v : Val} (ok : scope.Ok st)
+public theorem Post.value {scope : Scope} {st : State} {ty : Ty} {v : Val} (ok : scope.Ok st)
     (valOk : ValOk scope.tys scope.tys.length ty v) : Post scope (some ty) (.value v st.tick) :=
   ⟨(ok.cells (st' := st.tick) rfl).store, ty, rfl, fun _ => valOk⟩
 
-theorem Post.mono {scope : Scope} {a b : Option Ty} {out : Outcome} (post : Post scope a out)
+public theorem Post.mono {scope : Scope} {a b : Option Ty} {out : Outcome} (post : Post scope a out)
     (sub : ∀ t, a = some t → b = some t) : Post scope b out := by
   rcases out with ⟨signal, st⟩
   cases signal <;> simp only [Post] at post ⊢
@@ -99,7 +97,7 @@ theorem Post.mono {scope : Scope} {a b : Option Ty} {out : Outcome} (post : Post
 
 /-- What a run gives in a scope with one more variable, once the variable is dropped, when its
 value points below the variable. -/
-theorem Post.pop {scope : Scope} {check : Check.Ctx} {ty : Ty} {t : Option Ty} {out : Outcome}
+public theorem Post.pop {scope : Scope} {check : Check.Ctx} {ty : Ty} {t : Option Ty} {out : Outcome}
     (post : Post ⟨check, scope.tys ++ [ty]⟩ t out) (result : check.result = scope.check.result)
     (below : ∀ v, out.signal = .normal v → pointsBelow scope.tys.length v = true) :
     Post scope t out.pop := by
@@ -115,7 +113,7 @@ theorem Post.pop {scope : Scope} {check : Check.Ctx} {ty : Ty} {t : Option Ty} {
 
 /-- A value of a type that is neither a reference, a slice nor a pair fits its type, which holds
 no reference. -/
-theorem ValOk.plain {tys : List Ty} {bound : Nat} {ty : Ty} {v : Val} (ok : ValOk tys bound ty v)
+public theorem ValOk.plain {tys : List Ty} {bound : Nat} {ty : Ty} {v : Val} (ok : ValOk tys bound ty v)
     (plain : ∀ w, ¬RefOk tys bound ty w) (single : ∀ a b, ty ≠ .pair a b) :
     Lower.Ty.holdsRef ty = false ∧ Fits ty v := by
   rcases ok.cases with ok | ref | ⟨a, b, _, _, rfl, -⟩
@@ -123,7 +121,7 @@ theorem ValOk.plain {tys : List Ty} {bound : Nat} {ty : Ty} {v : Val} (ok : ValO
   · exact (plain _ ref).elim
   · exact (single a b rfl).elim
 
-theorem localTyOk_of_noRef {ty : Ty} (noRef : Lower.Ty.holdsRef ty = false) :
+public theorem localTyOk_of_noRef {ty : Ty} (noRef : Lower.Ty.holdsRef ty = false) :
     Check.localTyOk ty = true := by
   cases ty with
   | ref _ _
@@ -137,7 +135,7 @@ theorem localTyOk_of_noRef {ty : Ty} (noRef : Lower.Ty.holdsRef ty = false) :
       | _ => simp [Check.localTyOk, noRef]
   | _ => simp [Check.localTyOk, noRef]
 
-theorem holdsRef_mem_false :
+private theorem holdsRef_mem_false :
     ∀ {fields : TyList} {t : Ty},
       Lower.Ty.holdsRef.TyList.holdsRef fields = false →
         t ∈ fields.toList → Lower.Ty.holdsRef t = false
@@ -149,7 +147,7 @@ theorem holdsRef_mem_false :
     · exact noRef.1
     · exact holdsRef_mem_false (fields := rest) noRef.2 member
 
-theorem usize_ok {tys : List Ty} {bound n : Nat} (lt : n < 2 ^ 64) :
+private theorem usize_ok {tys : List Ty} {bound n : Nat} (lt : n < 2 ^ 64) :
     ValOk tys bound .usize (.usize n) :=
   .of_fits rfl (fits_scalar.mpr ⟨n, rfl, by simpa [Scalar.size, Width.w64] using lt⟩)
 
@@ -168,7 +166,7 @@ private theorem ite_throw_first {ε β : Type} {c : Bool} {msg : ε} {k : Except
 
 /-! ## Terms that make a value -/
 
-theorem atom_ok (ctx : Ctx) (a : Atom) : ExpOk ctx (.atom a) := by
+private theorem atom_ok (ctx : Ctx) (a : Atom) : ExpOk ctx (.atom a) := by
   intro scope st ty out run typed eval
   obtain ⟨t, typedA, typed⟩ := bind_eq_ok typed
   cases pure_eq_ok typed
@@ -176,7 +174,7 @@ theorem atom_ok (ctx : Ctx) (a : Atom) : ExpOk ctx (.atom a) := by
   obtain ⟨v, got, rfl⟩ := eval
   exact .value run.ok (run.ok.atom typedA got)
 
-theorem bin_ok (ctx : Ctx) (op : BinOp) (s : Scalar) (lhs rhs : Atom) :
+private theorem bin_ok (ctx : Ctx) (op : BinOp) (s : Scalar) (lhs rhs : Atom) :
     ExpOk ctx (.bin op s lhs rhs) := by
   intro scope st ty out run typed eval
   obtain ⟨_, typedL, typed⟩ := bind_eq_ok typed
@@ -192,7 +190,7 @@ theorem bin_ok (ctx : Ctx) (op : BinOp) (s : Scalar) (lhs rhs : Atom) :
       (binOp_ok (run.ok.scalar (expectAtom_ok typedL) gotA)
         (run.ok.scalar (expectAtom_ok typedR) gotB) binT applied)
 
-theorem checked_ok (ctx : Ctx) (op : CheckedOp) (s : Scalar) (lhs rhs : Atom) :
+private theorem checked_ok (ctx : Ctx) (op : CheckedOp) (s : Scalar) (lhs rhs : Atom) :
     ExpOk ctx (.checked op s lhs rhs) := by
   intro scope st ty out run typed eval
   obtain ⟨_, typedL, _, -, typed⟩ := by
@@ -207,7 +205,7 @@ theorem checked_ok (ctx : Ctx) (op : CheckedOp) (s : Scalar) (lhs rhs : Atom) :
   obtain ⟨v, applied, rfl⟩ := Option.map_eq_some_iff.mp eval
   exact .value run.ok (checkedOp_ok (run.ok.scalar (expectAtom_ok typedL) gotA) applied)
 
-theorem un_ok (ctx : Ctx) (op : UnOp) (s : Scalar) (arg : Atom) : ExpOk ctx (.un op s arg) := by
+private theorem un_ok (ctx : Ctx) (op : UnOp) (s : Scalar) (arg : Atom) : ExpOk ctx (.un op s arg) := by
   intro scope st ty out run typed eval
   obtain ⟨_, typedA, typed⟩ := bind_eq_ok typed
   obtain ⟨t, unT, typed⟩ := bind_eq_ok typed; cases pure_eq_ok typed
@@ -217,7 +215,7 @@ theorem un_ok (ctx : Ctx) (op : UnOp) (s : Scalar) (arg : Atom) : ExpOk ctx (.un
   obtain ⟨v, applied, rfl⟩ := Option.map_eq_some_iff.mp eval
   exact .value run.ok (unOp_ok (run.ok.scalar (expectAtom_ok typedA) gotA) unT applied)
 
-theorem read_ok (ctx : Ctx) (p : Place) : ExpOk ctx (.read p) := by
+private theorem read_ok (ctx : Ctx) (p : Place) : ExpOk ctx (.read p) := by
   intro scope st ty out run typed eval
   obtain ⟨t, typedP, typed⟩ := bind_eq_ok typed; cases pure_eq_ok typed
   simp only [Exp.eval, run.width] at eval
@@ -228,7 +226,7 @@ theorem read_ok (ctx : Ctx) (p : Place) : ExpOk ctx (.read p) := by
   rw [got] at got'; cases got'
   exact .value run.ok ok
 
-theorem borrow_ok (ctx : Ctx) (exclusive : Bool) (p : Place) : ExpOk ctx (.borrow exclusive p) := by
+private theorem borrow_ok (ctx : Ctx) (exclusive : Bool) (p : Place) : ExpOk ctx (.borrow exclusive p) := by
   intro scope st ty out run typed eval
   obtain ⟨t, typedP, checks⟩ := by simpa only [Check.typeOf, Lower.Sim.except_bind_ok] using typed
   obtain ⟨-, rest⟩ := Lower.Sim.expectWritableIf_ok checks
@@ -238,7 +236,7 @@ theorem borrow_ok (ctx : Ctx) (exclusive : Bool) (p : Place) : ExpOk ctx (.borro
   obtain ⟨path, resolved, rfl⟩ := eval
   exact .value run.ok (.of_refOk ⟨noRef, run.ok.place p typedP resolved⟩)
 
-theorem borrow2_ok (ctx : Ctx) (p q : Place) : ExpOk ctx (.borrow2 p q) := by
+private theorem borrow2_ok (ctx : Ctx) (p q : Place) : ExpOk ctx (.borrow2 p q) := by
   intro scope st ty out run typed eval
   obtain ⟨tp, typedP, tq, typedQ, _, -, _, -, rest⟩ := by
     simpa only [Check.typeOf, Lower.Sim.except_bind_ok] using typed
@@ -255,7 +253,7 @@ theorem borrow2_ok (ctx : Ctx) (p q : Place) : ExpOk ctx (.borrow2 p q) := by
         ⟨_, _, _, _, rfl, rfl, ⟨holds.1, run.ok.place p typedP resolvedP⟩,
           ⟨holds.2, run.ok.place q typedQ resolvedQ⟩⟩)
 
-theorem slice_ok (ctx : Ctx) (exclusive : Bool) (p : Place) (lo hi : Atom) :
+private theorem slice_ok (ctx : Ctx) (exclusive : Bool) (p : Place) (lo hi : Atom) :
     ExpOk ctx (.slice exclusive p lo hi) := by
   intro scope st ty out run typed eval
   obtain ⟨_, -, _, typedHi, t, typedP, typed⟩ := by
@@ -287,7 +285,7 @@ theorem slice_ok (ctx : Ctx) (exclusive : Bool) (p : Place) (lo hi : Atom) :
     exact .value run.ok (.of_refOk ⟨noRef, by omega, n, by omega, arrTo⟩)
   · exact absurd typed throw_ne_ok
 
-theorem len_ok (ctx : Ctx) (p : Place) : ExpOk ctx (.len p) := by
+private theorem len_ok (ctx : Ctx) (p : Place) : ExpOk ctx (.len p) := by
   intro scope st ty out run typed eval
   obtain ⟨t, typedP, typed⟩ := bind_eq_ok typed
   simp only [Exp.eval, run.width] at eval
@@ -320,7 +318,7 @@ theorem len_ok (ctx : Ctx) (p : Place) : ExpOk ctx (.len p) := by
     exact .value run.ok (usize_ok ref.2.1)
   · exact absurd typed throw_ne_ok
 
-theorem mk_ok (ctx : Ctx) (ty : Ty) (args : List Atom) : ExpOk ctx (.mk ty args) := by
+private theorem mk_ok (ctx : Ctx) (ty : Ty) (args : List Atom) : ExpOk ctx (.mk ty args) := by
   intro scope st t out run typed eval
   obtain ⟨rfl, noRef, tys, checked, shape⟩ := Lower.Sim.typed_mk typed
   simp only [Exp.eval, run.width, Option.map_eq_some_iff] at eval
@@ -337,7 +335,7 @@ theorem mk_ok (ctx : Ctx) (ty : Ty) (args : List Atom) : ExpOk ctx (.mk ty args)
   · exact fits_struct.mpr ⟨vs, rfl, fit.fieldsFit⟩
   · exact fits_arr.mpr ⟨vs, rfl, by simpa using fit.length, fit.replicate⟩
 
-theorem ctor_ok (ctx : Ctx) (ty : Ty) (tag : Nat) (payload : Atom) :
+private theorem ctor_ok (ctx : Ctx) (ty : Ty) (tag : Nat) (payload : Atom) :
     ExpOk ctx (.ctor ty tag payload) := by
   intro scope st t out run typed eval
   have tagLt : tag < 2 ^ 64 := by
@@ -355,7 +353,7 @@ theorem ctor_ok (ctx : Ctx) (ty : Ty) (tag : Nat) (payload : Atom) :
       (.of_fits noRef
         (fits_enum.mpr ⟨tag, v, pty, rfl, tagLt, found, (run.ok.atom typedP got).fits ptyNoRef⟩))
 
-theorem call_ok (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) :
+private theorem call_ok (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) :
     ExpOk ctx (.call callee sig args) := by
   intro scope st t out run typed eval
   obtain ⟨rfl, checked⟩ := Lower.Sim.typed_call typed
@@ -389,17 +387,17 @@ theorem call_ok (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) :
 
 /-! ## Terms that leave -/
 
-theorem brk_ok (ctx : Ctx) : ExpOk ctx .brk := by
+private theorem brk_ok (ctx : Ctx) : ExpOk ctx .brk := by
   intro scope st ty out run typed eval
   cases eval
   exact ⟨(run.ok.cells (st' := st.tick) rfl).store, trivial⟩
 
-theorem cont_ok (ctx : Ctx) : ExpOk ctx .cont := by
+private theorem cont_ok (ctx : Ctx) : ExpOk ctx .cont := by
   intro scope st ty out run typed eval
   cases eval
   exact ⟨(run.ok.cells (st' := st.tick) rfl).store, trivial⟩
 
-theorem ret_ok (ctx : Ctx) (a : Atom) : ExpOk ctx (.ret a) := by
+private theorem ret_ok (ctx : Ctx) (a : Atom) : ExpOk ctx (.ret a) := by
   intro scope st ty out run typed eval
   simp only [Exp.eval, run.width, Option.map_eq_some_iff] at eval
   obtain ⟨v, got, rfl⟩ := eval
@@ -409,7 +407,7 @@ theorem ret_ok (ctx : Ctx) (a : Atom) : ExpOk ctx (.ret a) := by
 
 /-! ## Terms with parts -/
 
-theorem letIn_body_run {ctx : Ctx} {scope : Scope} {ty : Ty} {bound body : Exp} {st : State}
+public theorem letIn_body_run {ctx : Ctx} {scope : Scope} {ty : Ty} {bound body : Exp} {st : State}
     {t tb : Option Ty} {v : Val} {st' : State} (run : Run ctx scope (.letIn ty bound body) st)
     (typed : Check.typeOf scope.check (.letIn ty bound body) = .ok t)
     (someB : ∀ tv, tb = some tv → tv = ty ∧ Check.typeOf (scope.check.push ty .local) body = .ok t)
@@ -430,7 +428,7 @@ theorem letIn_body_run {ctx : Ctx} {scope : Scope} {ty : Ty} {bound body : Exp} 
         (fun x member => by simp [visits, evalB, member])
         (fun x member => by simp [callSites, member])⟩
 
-theorem letIn_ok {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : ExpOk ctx bound)
+private theorem letIn_ok {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : ExpOk ctx bound)
     (okBody : ExpOk ctx body) : ExpOk ctx (.letIn ty bound body) := by
   intro scope st t out run typed eval
   obtain ⟨tb, typedB, -, someB⟩ := Lower.Sim.typed_let typed
@@ -461,7 +459,7 @@ theorem letIn_ok {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : ExpOk ctx b
     | cont =>
       simp only [evalB, Option.some.injEq] at eval; subst eval; exact ⟨postB.1, postB.2⟩
 
-theorem assign_ok {ctx : Ctx} {p : Place} {rhs : Exp} (okRhs : ExpOk ctx rhs) :
+private theorem assign_ok {ctx : Ctx} {p : Place} {rhs : Exp} (okRhs : ExpOk ctx rhs) :
     ExpOk ctx (.assign p rhs) := by
   intro scope st ty out run typed eval
   obtain ⟨-, t, tyR, typedP, noRef, typedR, -, someR⟩ := Lower.Sim.typed_assign typed
@@ -494,7 +492,7 @@ theorem assign_ok {ctx : Ctx} {p : Place} {rhs : Exp} (okRhs : ExpOk ctx rhs) :
       simp only [evalR, Option.some.injEq] at eval; subst eval
       exact ⟨postR.1, postR.2⟩
 
-theorem seq_ok {ctx : Ctx} {first second : Exp} (okFirst : ExpOk ctx first)
+private theorem seq_ok {ctx : Ctx} {first second : Exp} (okFirst : ExpOk ctx first)
     (okSecond : ExpOk ctx second) : ExpOk ctx (.seq first second) := by
   intro scope st ty out run typed eval
   obtain ⟨⟨tf, typedF⟩, same⟩ := Borrow.NoAlias.typeOf_seq typed
@@ -525,7 +523,7 @@ theorem seq_ok {ctx : Ctx} {first second : Exp} (okFirst : ExpOk ctx first)
       simp only [evalF, Option.some.injEq] at eval; subst eval
       exact ⟨postF.1, postF.2⟩
 
-theorem ite_ok {ctx : Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
+private theorem ite_ok {ctx : Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
     (okThen : ExpOk ctx thenBranch) (okElse : ExpOk ctx elseBranch) :
     ExpOk ctx (.ite cond thenBranch elseBranch) := by
   intro scope st ty out run typed eval
@@ -551,7 +549,7 @@ theorem ite_ok {ctx : Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
         joined.2
   · cases eval
 
-theorem matchEnum_arm_run {ctx : Ctx} {scope : Scope} {scrut : Place} {arms : ExpList} {st : State}
+public theorem matchEnum_arm_run {ctx : Ctx} {scope : Scope} {scrut : Place} {arms : ExpList} {st : State}
     {ty : Option Ty} {path : Path} {tag : Nat} {payload : Val} {arm : Exp}
     (run : Run ctx scope (.matchEnum scrut arms) st)
     (typed : Check.typeOf scope.check (.matchEnum scrut arms) = .ok ty)
@@ -583,7 +581,7 @@ theorem matchEnum_arm_run {ctx : Ctx} {scope : Scope} {scrut : Place} {arms : Ex
         (fun x member => by simp [callSites, at_.calls x member]),
       typedArm, joined⟩
 
-theorem matchEnum_ok {ctx : Ctx} {scrut : Place} {arms : ExpList} (okArms : ArmsOk ctx arms) :
+private theorem matchEnum_ok {ctx : Ctx} {scrut : Place} {arms : ExpList} (okArms : ArmsOk ctx arms) :
     ExpOk ctx (.matchEnum scrut arms) := by
   intro scope st ty out run typed eval
   simp only [Exp.eval, run.width] at eval
@@ -604,7 +602,7 @@ theorem matchEnum_ok {ctx : Ctx} {scrut : Place} {arms : ExpList} (okArms : Arms
         simp [Exp.eval, run.width, resolved, got, evalArms, Outcome.pop])
   rwa [run.ok.store.length] at this
 
-theorem switch_ok {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp}
+private theorem switch_ok {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp}
     (okArms : ArmsOk ctx arms) (okDflt : ExpOk ctx dflt) :
     ExpOk ctx (.switch scrut cases arms dflt) := by
   intro scope st ty out run typed eval
@@ -635,7 +633,7 @@ theorem switch_ok {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList}
 
 /-- The iterations of a loop keep the types: each runs the body with the counter pushed, below
 the loop's bound, and drops it. -/
-theorem iterate_ok {ctx : Ctx} {scope : Scope} {s : Scalar} {body : Exp} {h : Nat}
+private theorem iterate_ok {ctx : Ctx} {scope : Scope} {s : Scalar} {body : Exp} {h : Nat}
     (okBody : ExpOk ctx body) (hLt : h < s.size .w64)
     (runBody :
       ∀ i st,
@@ -684,7 +682,7 @@ theorem iterate_ok {ctx : Ctx} {scope : Scope} {s : Scalar} {body : Exp} {h : Na
             (fun x member => below x (.inr member)) iterated
       · cases iterated; exact ⟨store'.pop, post⟩
 
-theorem loop_body_run {ctx : Ctx} {scope : Scope} {s : Scalar} {lo hi : Atom} {limit : Nat}
+public theorem loop_body_run {ctx : Ctx} {scope : Scope} {s : Scalar} {lo hi : Atom} {limit : Nat}
     {body : Exp} {st : State} {ty : Option Ty} {h : Nat}
     (run : Run ctx scope (.loop s lo hi limit body) st)
     (typed : Check.typeOf scope.check (.loop s lo hi limit body) = .ok ty)
@@ -713,7 +711,7 @@ theorem loop_body_run {ctx : Ctx} {scope : Scope} {s : Scalar} {lo hi : Atom} {l
         run.result, below, fun sym sig member =>
         run.calls sym sig (by simpa [callSites] using member)⟩⟩
 
-theorem loop_ok {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
+private theorem loop_ok {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
     (okBody : ExpOk ctx body) : ExpOk ctx (.loop s lo hi limit body) := by
   intro scope st ty out run typed eval
   simp only [Exp.eval, run.width] at eval
@@ -732,7 +730,7 @@ theorem loop_ok {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat} {body : Ex
 mutual
 /-- Every run of a term the checks accept keeps the types they give, by structural induction on
 the term. -/
-theorem exp_ok (ctx : Ctx) : (e : Exp) → ExpOk ctx e
+public theorem exp_ok (ctx : Ctx) : (e : Exp) → ExpOk ctx e
   | .atom a => atom_ok ctx a
   | .bin op s lhs rhs => bin_ok ctx op s lhs rhs
   | .checked op s lhs rhs => checked_ok ctx op s lhs rhs
@@ -756,7 +754,7 @@ theorem exp_ok (ctx : Ctx) : (e : Exp) → ExpOk ctx e
   | .cont => cont_ok ctx
   | .ret a => ret_ok ctx a
 /-- Every arm of a list keeps the types. -/
-theorem arms_ok (ctx : Ctx) : (arms : ExpList) → ArmsOk ctx arms
+private theorem arms_ok (ctx : Ctx) : (arms : ExpList) → ArmsOk ctx arms
   | .nil => trivial
   | .cons arm rest => ⟨exp_ok ctx arm, arms_ok ctx rest⟩
 end

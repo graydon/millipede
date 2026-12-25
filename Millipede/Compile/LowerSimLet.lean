@@ -10,8 +10,6 @@ import Millipede.Meta.ProofTactics
 no reference to its variable, which `Before.sound` gives at the `let`'s own visit, from the borrow
 variable for the body, and `LetBound.body` drops it from the body's finish. -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -22,7 +20,7 @@ variable {width : Width} {run : Run width} {scope : Scope} {nv : Var} {dest : De
 
 /-- How the type checker sees a `let`: the bound term's type, which is the variable's whenever it
 is some type, and the body's type in the context with the variable, which is the `let`'s. -/
-theorem typed_let {ctx : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Option Ty}
+public theorem typed_let {ctx : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Option Ty}
     (h : Check.typeOf ctx (.letIn ty bound body) = .ok t) :
     ∃ tyBound,
       Check.typeOf ctx bound = .ok tyBound ∧
@@ -45,7 +43,7 @@ theorem typed_let {ctx : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Option Ty}
 /-- The homes `homeFor` and `homeDest` give a variable of type `ty`: nowhere for `Unit`, a new
 slot for a word, two new slots for a slice, or new bytes of the data block whose address the
 code puts in a new slot. This is proof-only evidence. -/
-inductive HomeShape (width : Width) (ty : Ty) (alloc : Alloc) :
+public inductive HomeShape (width : Width) (ty : Ty) (alloc : Alloc) :
     Home → Flat.Stmt → Dest → Alloc → Prop where
   /-- a variable of `Unit` lives nowhere -/
   | none : ty = .unit → HomeShape width ty alloc .none .skip .none alloc
@@ -71,7 +69,7 @@ inductive HomeShape (width : Width) (ty : Ty) (alloc : Alloc) :
         { a with nextSlot := a.nextSlot + 1 }
 
 /-- `homeFor` and `homeDest` give one of the homes `HomeShape` lists. -/
-theorem homeShape {width : Width} {ty : Ty} {borrowed : Bool} {alloc a₁ a₂ : Alloc} {home : Home}
+public theorem homeShape {width : Width} {ty : Ty} {borrowed : Bool} {alloc a₁ a₂ : Alloc} {home : Home}
     {hc : Flat.Stmt} {hd : Dest} (homeOk : homeFor width ty borrowed alloc = .ok (home, a₁))
     (destOk : Lower.homeDest ty home a₁ = .ok ((hc, hd), a₂)) :
     HomeShape width ty alloc home hc hd a₂ := by
@@ -100,7 +98,7 @@ run to `fst`: the destination is fresh storage for a value of the variable's typ
 there is held by the variable's cell as long as the address slot is kept, the home is a
 `FreshHome` from `alloc` to any later allocation state that fits, and the destination's storage
 lies above `alloc`. This is proof-only evidence. -/
-structure LetHome {width : Width} (run : Run width) (scope : Scope) (alloc a₂ : Alloc) (nv : Var)
+public structure LetHome {width : Width} (run : Run width) (scope : Scope) (alloc a₂ : Alloc) (nv : Var)
     (hd : Dest) (fst : Flat.State width.bits) : Prop where
   /-- the destination is fresh storage for the variable's value -/
   dest : DestOk run scope a₂ fst nv.ty hd
@@ -123,7 +121,7 @@ structure LetHome {width : Width} (run : Run width) (scope : Scope) (alloc a₂ 
 
 /-- A home in slots or nowhere: its code does nothing, and a home in the data block: its code puts
 the address of the home's bytes in a new slot. Either way the home is a `LetHome`. -/
-theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc st fst) {hc : Flat.Stmt}
+public theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc st fst) {hc : Flat.Stmt}
     {hd : Dest} {a₂ : Alloc} (shape : HomeShape scope.width nv.ty alloc nv.home hc hd a₂)
     (fits : a₂.dataMax ≤ run.dataBytes) :
     ∃ fst',
@@ -288,7 +286,7 @@ theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc st fst) 
 
 /-- What a term that writes a fresh destination above `a` leaves alone, from a later allocation
 state, it leaves alone as a term that writes no destination, from `a`. -/
-theorem Keeps.fromFresh {a b : Alloc} {ty : Option Ty} (h : Keeps run scope b ty dest fst₀ fst)
+public theorem Keeps.fromFresh {a b : Alloc} {ty : Option Ty} (h : Keeps run scope b ty dest fst₀ fst)
     (grows : Alloc.Grows a b) (slots : ∀ n ∈ destSlots dest, a.nextSlot ≤ n)
     (bytes :
       ∀ t cell,
@@ -315,7 +313,7 @@ theorem Keeps.fromFresh {a b : Alloc} {ty : Option Ty} (h : Keeps run scope b ty
       · have := bytes t' cell ht hc s hs pos; omega
       · omega
 
-theorem Keeps.push {a : Alloc} {ty : Option Ty} (h : Keeps run scope a ty dest fst₀ fst) :
+public theorem Keeps.push {a : Alloc} {ty : Option Ty} (h : Keeps run scope a ty dest fst₀ fst) :
     Keeps run (scope.push nv) a ty dest fst₀ fst
     where
   slots n below cells :=
@@ -323,7 +321,7 @@ theorem Keeps.push {a : Alloc} {ty : Option Ty} (h : Keeps run scope a ty dest f
   bytes addr lo hi cells :=
     h.bytes addr lo hi fun c hc => cells c (cellsOf_push .. ▸ List.mem_cons_of_mem _ hc)
 
-theorem DestOk.push {a b : Alloc} {ty : Ty} (h : DestOk run scope a fst ty dest)
+public theorem DestOk.push {a b : Alloc} {ty : Ty} (h : DestOk run scope a fst ty dest)
     (home : FreshHome run a b nv) : DestOk run (scope.push nv) a fst ty dest
     where
   below := h.below; fits := h.fits; noWrap := h.noWrap
@@ -343,7 +341,7 @@ theorem DestOk.push {a b : Alloc} {ty : Ty} (h : DestOk run scope a fst ty dest)
 the state `fst` to the body's `fstB`, has put the value `v` in its variable's new home: that code
 kept what every term keeps, the cells lie in storage allocated before it, the variable's storage
 is new, the states are related, and the variable's cell holds `v`. This is proof-only evidence. -/
-structure LetBound {width : Width} (run : Run width) (scope : Scope) (before inBody : Alloc)
+public structure LetBound {width : Width} (run : Run width) (scope : Scope) (before inBody : Alloc)
     (nv : Var) (st : State) (v : Val) (fst fstB : Flat.State width.bits) : Prop where
   /-- the code kept what every term keeps -/
   keeps : Keeps run scope before none .none fst fstB
@@ -359,7 +357,7 @@ structure LetBound {width : Width} (run : Run width) (scope : Scope) (before inB
 /-- The body of a `let` or an arm of a `match`, run in the scope with its variable by `Inv.push`,
 finishes as the term around it once the variable is dropped, when its value holds no reference to
 the variable. `mk` gives the body's `Before` from its states and destination. -/
-theorem LetBound.body {before inBody after : Alloc} {st : State} {v : Val} {e : Exp}
+public theorem LetBound.body {before inBody after : Alloc} {st : State} {v : Val} {e : Exp}
     {code : Flat.Stmt} {chk chkB : Checked} {out : Core.Outcome}
     (b : LetBound run scope before inBody nv st v fst fstB) (sim : ExpSim width e)
     (sound : ∀ visit ∈ Borrow.NoAlias.visits run.core e (st.push v), VisitOk width run.core visit)
@@ -412,7 +410,7 @@ normally, neither does the term; otherwise the code runs on to `fstB`, keeping w
 keeps, and the home holds the part's value. The part's run is followed from the state charged
 ahead with `run.work` units, which the term's step pays for, so that `fstB`'s cost leaves room
 for the word loops of code after the part. `mk` gives the part's `Before` from its state. -/
-theorem Before.intoHome {low : Lowered} {chk : Checked} {st : State} {e part : Exp}
+public theorem Before.intoHome {low : Lowered} {chk : Checked} {st : State} {e part : Exp}
     {a aPart aEnd : Alloc} {hc partCode y : Flat.Stmt} {ys : List Flat.Stmt} {hd : Dest}
     {chkP : Checked} {outP : Core.Outcome} (before : Before run low chk e st fst)
     (g₀ : Alloc.Grows low.before a) (shape : HomeShape low.scope.width nv.ty a nv.home hc hd aPart)
@@ -504,7 +502,7 @@ variable by `Visit.valueBelow` at its visit. The bound term runs into the variab
 destination by `letHome`; when it does not finish normally, neither does the `let`. Otherwise the
 home holds the bound value, `Inv.push` binds the variable, the body runs in the scope with it, and
 `LetBound.body` drops the variable from the body's finish. -/
-theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp} (simBound : ExpSim width bound)
+public theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp} (simBound : ExpSim width bound)
     (simBody : ExpSim width body) : ExpSim width (.letIn ty bound body) := by
   intro run low chk st fst out before eval
   obtain ⟨_, inner, after⟩ := withinScope_ok (by simpa only [lowerExp_letIn] using before.lowered)
@@ -601,7 +599,7 @@ theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp} (simBound : ExpSi
             rw [exec]; exact fin⟩
 
 /-- A convention gives the parameters the classes of their types and the result its class. -/
-theorem ofSig_parts {width : Width} {sig : Sig} {conv : Convention}
+public theorem ofSig_parts {width : Width} {sig : Sig} {conv : Convention}
     (h : Convention.ofSig width sig = .ok conv) :
     paramClasses width 0 sig.params = .ok conv.params ∧
       ResultClass.ofTy width sig.result = .ok conv.result := by

@@ -11,8 +11,6 @@ variable, and an enum `match` binds the payload of the matched constructor and r
 and `Scoped.post` drops the variable when the body finishes, by `Ghost.Inv.drop`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
@@ -22,7 +20,7 @@ open Millipede.Core
 /-- A term that binds a variable and runs `body` with it in scope, as the checks see it: the
 term is accepted, the places the body's value points at, once the variable goes out of scope,
 are among the term's, and the term's type is the body's. This is proof-only evidence. -/
-structure Scoped (g : Ghost) (e body : Exp) (p : Pushed) (targets : List Target) : Prop where
+public structure Scoped (g : Ghost) (e body : Exp) (p : Pushed) (targets : List Target) : Prop where
   /-- every loan's holder is in scope and no younger than its place's root -/
   scope : ∀ l ∈ g.loans, l.holder < g.ctx.vars.length ∧ l.target.root ≤ l.holder
   /-- the borrow checker accepts the term -/
@@ -39,7 +37,7 @@ structure Scoped (g : Ghost) (e body : Exp) (p : Pushed) (targets : List Target)
 /-- The outcome of the body of a term that binds a variable keeps the invariant for the term
 once the variable is popped: a value is pushed in place of the variable by `Ghost.Inv.drop`,
 and an early exit drops the variable with its loans. -/
-theorem Scoped.post {g : Ghost} {e body : Exp} {p : Pushed} {targets : List Target}
+public theorem Scoped.post {g : Ghost} {e body : Exp} {p : Pushed} {targets : List Target}
     (hs : Scoped g e body p targets) {out : Outcome} (h : (g.pushed p).post body out = true) :
     g.post e out.pop = true := by
   obtain ⟨sig, st⟩ := out
@@ -72,7 +70,7 @@ theorem Scoped.post {g : Ghost} {e body : Exp} {p : Pushed} {targets : List Targ
 
 /-! ## `let` -/
 
-theorem typeOf_letIn {c : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Option Ty}
+private theorem typeOf_letIn {c : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Option Ty}
     (h : Check.typeOf c (.letIn ty bound body) = .ok t) :
     ∃ tb,
       Check.typeOf c bound = .ok tb ∧
@@ -91,7 +89,7 @@ theorem typeOf_letIn {c : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Option Ty
 the body's variables live after it, its value is pushed as the new variable with the places it
 points at as loans, and the body's value is pushed in place of the variable when the body
 finishes. -/
-theorem letIn_keeps (ctx : Ctx) (ty : Ty) (bound body : Exp) (hkb : Keeps ctx bound)
+public theorem letIn_keeps (ctx : Ctx) (ty : Ty) (bound body : Exp) (hkb : Keeps ctx bound)
     (hkd : Keeps ctx body) : Keeps ctx (.letIn ty bound body) := by
   intro g st hcalls hgood; have hgood := good_iff.mp hgood
   obtain ⟨t, ht⟩ := hgood.typed; obtain ⟨targets, hb⟩ := hgood.borrowed
@@ -160,7 +158,7 @@ theorem letIn_keeps (ctx : Ctx) (ty : Ty) (bound body : Exp) (hkb : Keeps ctx bo
 
 /-- The arm of an enum `match` the types accept has a payload type and a type, which is the
 `match`'s when it finishes normally. -/
-theorem armsTy_at {c : Check.Ctx} :
+public theorem armsTy_at {c : Check.Ctx} :
     ∀ {payloads : TyList} {arms : ExpList} {k : Nat} {arm : Exp} {r : Option Ty},
       Check.armsTy c payloads arms = .ok r →
         armAt arms k = some arm →
@@ -186,7 +184,7 @@ theorem armsTy_at {c : Check.Ctx} :
 
 /-- The arm of an enum `match` the borrow checker accepts is accepted with its payload bound, and
 the places its value points at, once the payload goes out of scope, are among the `match`'s. -/
-theorem borrowArms_at {c : Check.Ctx} {loans : List Loan} {live : List Nat} :
+private theorem borrowArms_at {c : Check.Ctx} {loans : List Loan} {live : List Nat} :
     ∀ {payloads : TyList} {arms : ExpList} {k : Nat} {arm : Exp} {pty : Ty} {ts : List Target},
       borrowArms c loans live payloads arms = .ok ts →
         armAt arms k = some arm →
@@ -210,7 +208,7 @@ theorem borrowArms_at {c : Check.Ctx} {loans : List Loan} {live : List Nat} :
 /-- An enum `match` keeps the invariant when its arms do: the matched constructor's payload,
 which holds no reference because the enum's type holds none, is pushed as the arm's variable, and
 dropped from under the arm's value when the arm finishes. -/
-theorem matchEnum_keeps (ctx : Ctx) (scrut : Place) (arms : ExpList) (hka : KeepsArms ctx arms) :
+public theorem matchEnum_keeps (ctx : Ctx) (scrut : Place) (arms : ExpList) (hka : KeepsArms ctx arms) :
     Keeps ctx (.matchEnum scrut arms) := by
   intro g st hcalls hgood; have hgood := good_iff.mp hgood
   obtain ⟨t, ht⟩ := hgood.typed; obtain ⟨targets, hb⟩ := hgood.borrowed

@@ -23,8 +23,6 @@ Because the headline theorem gives the machine exactly the source's trace of eve
 oracle, a program whose functions noninterfere has machine traces that noninterfere too.
 -/
 
-@[expose] public section
-
 namespace Millipede.LabelSound
 
 open Millipede.Core
@@ -38,7 +36,7 @@ open Millipede.TypeSound (Each PassedFits MeaningFits)
 of the slices, from worlds with the same public part and against oracles that agree on public
 calls, that both give back, agree on the public part of the world after them, on the result when it
 is public, and on each public final value. This is a `Prop`. -/
-def Noninterferes (labels : Callee → Option FnLabels) (params : List Ty) (own : CallLabels)
+@[expose] public def Noninterferes (labels : Callee → Option FnLabels) (params : List Ty) (own : CallLabels)
     (meaning : Oracle → FnMeaning) : Prop :=
   ∀ (o₁ o₂ : Oracle) (args₁ args₂ : List Val) (w₁ w₂ : World) (r₁ r₂ : CallResult),
     OraclesAgree labels o₁ o₂ →
@@ -55,7 +53,7 @@ def Noninterferes (labels : Callee → Option FnLabels) (params : List Ty) (own 
 /-- What the environment's functions are assumed to meet beyond their call sites' signatures: pure
 callees keep the world, and every callee gives back values without references when passed none. This
 is a `Prop`. -/
-structure EnvLabelled (labels : Callee → Option FnLabels) (env : Oracle → Env) : Prop where
+public structure EnvLabelled (labels : Callee → Option FnLabels) (env : Oracle → Env) : Prop where
   /-- a function whose labels say that it does not reach the world keeps it -/
   keeps :
     ∀ sym own o args w r,
@@ -68,7 +66,7 @@ structure EnvLabelled (labels : Callee → Option FnLabels) (env : Oracle → En
 
 /-- What the label guarantee of a function assumes of the function and its callees. This is
 proof-only evidence. -/
-structure Premises (labels : Callee → Option FnLabels) (env : Oracle → Env) (f : Fn)
+public structure Premises (labels : Callee → Option FnLabels) (env : Oracle → Env) (f : Fn)
     (own : FnLabels) : Prop where
   /-- the function passes Core's label check at `own` -/
   labelled : fnOk labels f own = .ok ()
@@ -91,7 +89,7 @@ structure Premises (labels : Callee → Option FnLabels) (env : Oracle → Env) 
 /-- The claim, proved by `statement`: a function that Core's label check accepts and whose types
 and borrows pass the checks noninterferes at every instantiation of its label variables, under the
 premises of `Premises`. -/
-def Statement : Prop :=
+@[expose] public def Statement : Prop :=
   ∀ (labels : Callee → Option FnLabels) (env : Oracle → Env) (f : Fn) (own : FnLabels),
     Premises labels env f own →
       ∀ inst : Nat → Bool,

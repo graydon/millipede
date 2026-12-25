@@ -19,8 +19,6 @@ The lemmas before `eval_embed` show that reading, writing, resolving, passing an
 commute with the embedding.
 -/
 
-@[expose] public section
-
 namespace Millipede.Inline
 
 open Millipede.Core
@@ -31,7 +29,7 @@ open Borrow.NoAlias (refFree pointsBelow allPointBelow Visit visits visitArm vis
 
 /-- Replacing a part of a value at a path in two parts replaces the second part inside the
 first. -/
-theorem Val.set_append :
+private theorem Val.set_append :
     ∀ (v : Val) (a b : List Nat) (x : Val),
       v.set (a ++ b) x = (v.get a).bind fun u => (u.set b x).bind fun u' => v.set a u'
   | v, [], b, x => by
@@ -59,7 +57,7 @@ private theorem Val.set_cons_some {elems : List Val} {k : Nat} {rest : List Nat}
   exact ⟨elem, _, rfl, hs, h.symm⟩
 
 /-- A part just replaced reads as its replacement. -/
-theorem Val.get_set_self :
+private theorem Val.get_set_self :
     ∀ (v : Val) (sel : List Nat) (x v' : Val), v.set sel x = some v' → v'.get sel = some x
   | _, [], _, _, h => by
     cases h; rfl
@@ -71,7 +69,7 @@ theorem Val.get_set_self :
     _ :: _, _, _, h | .slice .., _ :: _, _, _, h => by cases h
 
 /-- Replacing a part twice is replacing it with the second value. -/
-theorem Val.set_set_self :
+private theorem Val.set_set_self :
     ∀ (v : Val) (sel : List Nat) (x y v' : Val), v.set sel x = some v' → v'.set sel y = v.set sel y
   | _, [], _, _, _, h => by
     cases h; rfl
@@ -85,7 +83,7 @@ theorem Val.set_set_self :
   | .unit, _ :: _, _, _, _, h | .scalar .., _ :: _, _, _, _, h | .enum .., _ :: _, _, _, _, h |
     .ref _, _ :: _, _, _, _, h | .slice .., _ :: _, _, _, _, h => by cases h
 
-theorem State.set_append {st : State} {root : Nat} {a b : List Nat} {x : Val} :
+private theorem State.set_append {st : State} {root : Nat} {a b : List Nat} {x : Val} :
     st.set ⟨root, a ++ b⟩ x =
       (st.get ⟨root, a⟩).bind fun u => (u.set b x).bind fun u' => st.set ⟨root, a⟩ u' := by
   simp only [State.set, State.get]
@@ -98,7 +96,7 @@ theorem State.set_append {st : State} {root : Nat} {a b : List Nat} {x : Val} :
     | some u =>
       simp only [Option.bind_some]; cases u.set b x <;> rfl
 
-theorem State.get_append {st : State} {root : Nat} {a b : List Nat} :
+private theorem State.get_append {st : State} {root : Nat} {a b : List Nat} :
     st.get ⟨root, a ++ b⟩ = (st.get ⟨root, a⟩).bind (·.get b) := by
   simp only [State.get]
   cases st.cellAt root with
@@ -113,7 +111,7 @@ private theorem cellAt_lt {st : State} {level : Nat} {v : Val} (h : st.cellAt le
     | assumption
     | cases h
 
-theorem State.cellAt_set_self {st st' : State} {path : Path} {v : Val}
+private theorem State.cellAt_set_self {st st' : State} {path : Path} {v : Val}
     (h : st.set path v = some st') :
     ∃ cell cell',
       st.cellAt path.root = some cell ∧
@@ -131,12 +129,12 @@ theorem State.cellAt_set_self {st st' : State} {path : Path} {v : Val}
       simp only [State.cellAt, List.length_set, ite_eq_left lt]
       exact List.getElem?_set_self (by omega), rfl, rfl, rfl⟩
 
-theorem State.get_set_self {st st' : State} {path : Path} {v : Val} (h : st.set path v = some st') :
+private theorem State.get_set_self {st st' : State} {path : Path} {v : Val} (h : st.set path v = some st') :
     st'.get path = some v := by
   obtain ⟨_, cell', _, set, got, _⟩ := State.cellAt_set_self h
   simp only [State.get, got]; exact Val.get_set_self _ _ _ _ set
 
-theorem State.set_set_self {st st' : State} {path : Path} {v w : Val}
+private theorem State.set_set_self {st st' : State} {path : Path} {v w : Val}
     (h : st.set path v = some st') : st'.set path w = st.set path w := by
   obtain ⟨cell, cell', found, set, got, cells, world, steps⟩ := State.cellAt_set_self h
   simp only [State.set, got, found, Val.set_set_self _ _ _ w _ set, cells, List.length_set]
@@ -147,13 +145,13 @@ theorem State.set_set_self {st st' : State} {path : Path} {v w : Val}
     simp only at world steps
     simp only [List.set_set, world, steps]
 
-theorem cellAt_above {st : State} {above : List Val} {level : Nat} (lt : level < st.cells.length) :
+public theorem cellAt_above {st : State} {above : List Val} {level : Nat} (lt : level < st.cells.length) :
     ({ st with cells := above ++ st.cells } : State).cellAt level = st.cellAt level := by
   simp only [State.cellAt, List.length_append, ite_eq_left lt,
     ite_eq_left (by omega : level < above.length + st.cells.length)]
   rw [List.getElem?_append_right (by omega)]; congr 1; omega
 
-theorem root_lt {st : State} {path : Path} {v : Val} (h : st.get path = some v) :
+private theorem root_lt {st : State} {path : Path} {v : Val} (h : st.get path = some v) :
     path.root < st.cells.length := by
   simp only [State.get] at h
   cases found : st.cellAt path.root with
@@ -168,12 +166,12 @@ private theorem cellAt_above_eq {s st : State} {above : List Val} {level : Nat}
   exact cellAt_above lt
 
 /-- A path into the cells below reads the same value with more cells above them. -/
-theorem get_above {s st : State} {above : List Val} {path : Path} {v : Val}
+public theorem get_above {s st : State} {above : List Val} {path : Path} {v : Val}
     (cells : s.cells = above ++ st.cells) (h : st.get path = some v) : s.get path = some v := by
   simp only [State.get, cellAt_above_eq cells (root_lt h)]; exact h
 
 /-- A path into the cells below writes them alike with more cells above them. -/
-theorem set_above {s st st' : State} {above : List Val} {path : Path} {v : Val}
+public theorem set_above {s st st' : State} {above : List Val} {path : Path} {v : Val}
     (cells : s.cells = above ++ st.cells) (h : st.set path v = some st') :
     s.set path v = some { s with cells := above ++ st'.cells } := by
   obtain ⟨_, _, found, _⟩ := State.cellAt_set_self h
@@ -194,7 +192,7 @@ theorem set_above {s st st' : State} {above : List Val} {path : Path} {v : Val}
 /-- Where the elements of a slice parameter lie: the frame's target cell at `level` stands for
 the run of `len` elements from element `start` of the array at `array`, in the cells below the
 frame. This is data. -/
-structure Window where
+public structure Window where
   /-- the level of the slice parameter's target cell in the frame -/
   level : Nat
   /-- the path of the caller's array, in the cells below the frame -/
@@ -207,7 +205,7 @@ structure Window where
 /-- How a callee's frame sits in a caller's store: on the cells `below`, each of its levels moved
 up by their number, and with at most one target cell a window onto an array below. This is
 data. -/
-structure Embed where
+public structure Embed where
   /-- the cells below the frame -/
   below : List Val
   /-- the window, when a slice parameter's elements stay in the caller's array -/
@@ -216,35 +214,35 @@ structure Embed where
 namespace Embed
 
 /-- The window whose target cell is at a level. -/
-def at? (embed : Embed) (level : Nat) : Option Window :=
+@[expose] public def at? (embed : Embed) (level : Nat) : Option Window :=
   embed.window.filter (·.level == level)
 
 /-- A selector into the window's cell as one into the caller's array, its first element moved
 past the run's start. -/
-def shiftSel (start : Nat) : List Nat → List Nat
+@[expose] public def shiftSel (start : Nat) : List Nat → List Nat
   | [] => []
   | k :: rest => (start + k) :: rest
 
 /-- The path in the caller's store of a path of the frame. -/
-def path (embed : Embed) (p : Path) : Path :=
+@[expose] public def path (embed : Embed) (p : Path) : Path :=
   match embed.at? p.root with
   | some w => ⟨w.array.root, w.array.sel ++ shiftSel w.start p.sel⟩
   | none => ⟨p.root + embed.below.length, p.sel⟩
 
 /-- How far a slice of the array at a path starts in the caller's array past its own start: the
 run's start for the window's cell, and nothing for any other array. -/
-def offset (embed : Embed) (p : Path) : Nat :=
+@[expose] public def offset (embed : Embed) (p : Path) : Nat :=
   match embed.at? p.root, p.sel with
   | some w, [] => w.start
   | _, _ => 0
 
 /-- Whether a path names the window's cell as a whole. -/
-def whole (embed : Embed) (p : Path) : Bool :=
+@[expose] public def whole (embed : Embed) (p : Path) : Bool :=
   (embed.at? p.root).isSome && p.sel.isEmpty
 
 mutual
 /-- The value in the caller's store, every reference and slice it holds moved. -/
-def val (embed : Embed) : Val → Val
+@[expose] public def val (embed : Embed) : Val → Val
   | .unit => .unit
   | .scalar ty n => .scalar ty n
   | .agg elems => .agg (embed.vals elems)
@@ -252,32 +250,32 @@ def val (embed : Embed) : Val → Val
   | .ref target => .ref (embed.path target)
   | .slice array start len => .slice (embed.path array) (embed.offset array + start) len
 /-- The values in the caller's store. -/
-def vals (embed : Embed) : List Val → List Val
+@[expose] public def vals (embed : Embed) : List Val → List Val
   | [] => []
   | v :: vs => embed.val v :: embed.vals vs
 end
 
 @[simp]
-theorem vals_eq (embed : Embed) : ∀ vs : List Val, embed.vals vs = vs.map embed.val
+public theorem vals_eq (embed : Embed) : ∀ vs : List Val, embed.vals vs = vs.map embed.val
   | [] => rfl
   | v :: vs => by simp [vals, vals_eq embed vs]
 
 /-- How a signal's value reads in the caller's store. -/
-def signal (embed : Embed) : Signal → Signal
+@[expose] public def signal (embed : Embed) : Signal → Signal
   | .normal v => .normal (embed.val v)
   | .ret v => .ret (embed.val v)
   | signal => signal
 
 /-- The frame's cells in the caller's store, innermost first: each value moved, and the
 window's cell `()`, since its elements are in the caller's array. -/
-def frame (embed : Embed) : List Val → List Val
+@[expose] public def frame (embed : Embed) : List Val → List Val
   | [] => []
   | v :: vs => (if (embed.at? vs.length).isSome then .unit else embed.val v) :: embed.frame vs
 
 /-- The cells below the frame in the caller's store, given the frame's state: `below`, with the
 window's run of elements replaced by those of the window's cell, moved. The caller's array has
 room for the run unless the run is empty. This is a `Prop`. -/
-def Low (embed : Embed) (small : State) (low : List Val) : Prop :=
+@[expose] public def Low (embed : Embed) (small : State) (low : List Val) : Prop :=
   match embed.window with
   | none => low = embed.below
   | some w =>
@@ -292,7 +290,7 @@ def Low (embed : Embed) (small : State) (low : List Val) : Prop :=
 
 /-- A state of the caller's store holds a state of the frame: its cells are the frame's above the
 cells `Low` gives, and its world and steps are the frame's. This is a `Prop`. -/
-structure Holds (embed : Embed) (small big : State) : Prop where
+public structure Holds (embed : Embed) (small big : State) : Prop where
   /-- the frame's cells, moved, above the cells below -/
   cells : ∃ low, big.cells = embed.frame small.cells ++ low ∧ embed.Low small low
   /-- the same world -/
@@ -303,7 +301,7 @@ structure Holds (embed : Embed) (small big : State) : Prop where
 mutual
 /-- Whether a value names the window's cell only through its elements: no reference names the
 cell as a whole, and a slice of the cell lies inside it. -/
-def okVal (embed : Embed) : Val → Bool
+@[expose] public def okVal (embed : Embed) : Val → Bool
   | .unit | .scalar .. => true
   | .agg elems => embed.okVals elems
   | .enum _ payload => embed.okVal payload
@@ -313,23 +311,23 @@ def okVal (embed : Embed) : Val → Bool
     | some w, [] => decide (start + len ≤ w.len)
     | _, _ => true
 /-- Whether each value names the window's cell only through its elements. -/
-def okVals (embed : Embed) : List Val → Bool
+@[expose] public def okVals (embed : Embed) : List Val → Bool
   | [] => true
   | v :: vs => embed.okVal v && embed.okVals vs
 end
 
 /-- The cells of a state name the window's cell only through its elements. This is a `Prop`. -/
-def Fine (embed : Embed) (st : State) : Prop :=
+@[expose] public def Fine (embed : Embed) (st : State) : Prop :=
   ∀ v ∈ st.cells, embed.okVal v = true
 
 /-- The window's cell lies below the `k` innermost cells of a state, which are the only ones a
 term in scope of `k` variables names. This is a `Prop`. -/
-def Room (embed : Embed) (k : Nat) (st : State) : Prop :=
+@[expose] public def Room (embed : Embed) (k : Nat) (st : State) : Prop :=
   ∀ w, embed.window = some w → w.level + k < st.cells.length
 
 /-! ### Values -/
 
-theorem at?_eq_some {embed : Embed} {level : Nat} {w : Window} :
+public theorem at?_eq_some {embed : Embed} {level : Nat} {w : Window} :
     embed.at? level = some w ↔ embed.window = some w ∧ w.level = level := by
   cases h : embed.window with
   | none => simp only [at?, h, Option.filter_none, reduceCtorEq, false_and]
@@ -338,7 +336,7 @@ theorem at?_eq_some {embed : Embed} {level : Nat} {w : Window} :
     · rintro rfl; exact eq
     · rintro rfl eq'; exact eq eq'
 
-theorem okVals_iff (embed : Embed) :
+private theorem okVals_iff (embed : Embed) :
     ∀ vs : List Val, embed.okVals vs = true ↔ ∀ v ∈ vs, embed.okVal v = true
   | [] => by simp only [okVals, List.not_mem_nil, false_implies, implies_true]
   | v :: vs => by
@@ -346,14 +344,14 @@ theorem okVals_iff (embed : Embed) :
 
 mutual
 /-- A value without references does not move. -/
-theorem val_free (embed : Embed) : ∀ v : Val, refFree v = true → embed.val v = v
+public theorem val_free (embed : Embed) : ∀ v : Val, refFree v = true → embed.val v = v
   | .unit, _ | .scalar .., _ => rfl
   | .agg elems, h => by
     simp only [val, vals_eq, Val.agg.injEq]; exact vals_free embed elems h
   | .enum tag payload, h => congrArg (Val.enum tag) (val_free embed payload h)
   | .ref _, h | .slice .., h => by cases h
 /-- Values without references do not move. -/
-theorem vals_free (embed : Embed) :
+private theorem vals_free (embed : Embed) :
     ∀ vs : List Val, allPointBelow 0 vs = true → vs.map embed.val = vs
   | [], _ => rfl
   | v :: vs, h => by
@@ -361,19 +359,19 @@ theorem vals_free (embed : Embed) :
     simp only [List.map_cons, val_free embed v h.1, vals_free embed vs h.2]
 end
 
-theorem vals_free' {embed : Embed} {vs : List Val} (h : ∀ v ∈ vs, refFree v = true) :
+public theorem vals_free' {embed : Embed} {vs : List Val} (h : ∀ v ∈ vs, refFree v = true) :
     vs.map embed.val = vs :=
   (List.map_congr_left fun v member => val_free embed v (h v member)).trans (List.map_id' vs)
 
 mutual
 /-- A value without references names no cell at all. -/
-theorem okVal_free (embed : Embed) : ∀ v : Val, refFree v = true → embed.okVal v = true
+public theorem okVal_free (embed : Embed) : ∀ v : Val, refFree v = true → embed.okVal v = true
   | .unit, _ | .scalar .., _ => rfl
   | .agg elems, h => okVals_free embed elems h
   | .enum _ payload, h => okVal_free embed payload h
   | .ref _, h | .slice .., h => by cases h
 /-- Values without references name no cell at all. -/
-theorem okVals_free (embed : Embed) :
+private theorem okVals_free (embed : Embed) :
     ∀ vs : List Val, allPointBelow 0 vs = true → embed.okVals vs = true
   | [], _ => rfl
   | v :: vs, h => by
@@ -382,7 +380,7 @@ theorem okVals_free (embed : Embed) :
 end
 
 /-- Selecting a part of a moved value selects the moved part. -/
-theorem get_val (embed : Embed) :
+private theorem get_val (embed : Embed) :
     ∀ (sel : List Nat) (v : Val), (embed.val v).get sel = (v.get sel).map embed.val
   | [], _ => rfl
   | k :: rest, v => by
@@ -392,7 +390,7 @@ theorem get_val (embed : Embed) :
     cases elems[k]? <;> simp only [Option.map_none, Option.map_some, get_val embed rest]
 
 /-- Replacing a part of a moved value by a moved value moves the replaced value. -/
-theorem set_val (embed : Embed) :
+private theorem set_val (embed : Embed) :
     ∀ (sel : List Nat) (v new : Val),
       (embed.val v).set sel (embed.val new) = (v.set sel new).map embed.val
   | [], _, _ => rfl
@@ -408,7 +406,7 @@ theorem set_val (embed : Embed) :
         simp only [Option.map_none, Option.map_some, List.map_set, val, vals_eq]
 
 /-- A part of a value that names the window's cell only through its elements does too. -/
-theorem okVal_get (embed : Embed) :
+private theorem okVal_get (embed : Embed) :
     ∀ (sel : List Nat) (v u : Val), embed.okVal v = true → v.get sel = some u → embed.okVal u = true
   | [], _, _, ok, h => by
     cases h; exact ok
@@ -425,7 +423,7 @@ theorem okVal_get (embed : Embed) :
     .ref _, _, _, h | _ :: _, .slice .., _, _, h => by cases h
 
 /-- Replacing a part of such a value by such a value gives such a value. -/
-theorem okVal_set (embed : Embed) :
+private theorem okVal_set (embed : Embed) :
     ∀ (sel : List Nat) (v new u : Val),
       embed.okVal v = true → embed.okVal new = true → v.set sel new = some u → embed.okVal u = true
   | [], _, _, _, _, okNew, h => by
@@ -443,12 +441,12 @@ theorem okVal_set (embed : Embed) :
 /-! ### The frame's cells -/
 
 @[simp]
-theorem frame_length (embed : Embed) : ∀ cells : List Val, (embed.frame cells).length = cells.length
+public theorem frame_length (embed : Embed) : ∀ cells : List Val, (embed.frame cells).length = cells.length
   | [] => rfl
   | _ :: vs => congrArg Nat.succ (frame_length embed vs)
 
 /-- The cell at index `idx` of the frame in the caller's store. -/
-theorem frame_getElem (embed : Embed) :
+public theorem frame_getElem (embed : Embed) :
     ∀ (cells : List Val) (idx : Nat) (v : Val),
       cells[idx]? = some v →
         (embed.frame cells)[idx]? =
@@ -462,7 +460,7 @@ theorem frame_getElem (embed : Embed) :
       show vs.length + 1 - 1 - (idx + 1) = vs.length - 1 - idx by omega]
 
 /-- Writing a cell of the frame writes its moved value, or nothing for the window's cell. -/
-theorem frame_set (embed : Embed) :
+private theorem frame_set (embed : Embed) :
     ∀ (cells : List Val) (idx : Nat) (v : Val),
       idx < cells.length →
         embed.frame (cells.set idx v) =
@@ -477,7 +475,7 @@ theorem frame_set (embed : Embed) :
 
 /-! ### States -/
 
-theorem Low.length {embed : Embed} {small : State} {low : List Val} (h : embed.Low small low) :
+public theorem Low.length {embed : Embed} {small : State} {low : List Val} (h : embed.Low small low) :
     low.length = embed.below.length := by
   cases hw : embed.window with
   | none =>
@@ -488,7 +486,7 @@ theorem Low.length {embed : Embed} {small : State} {low : List Val} (h : embed.L
     simpa using State.set_length set
 
 /-- `Low` reads only the window's cell. -/
-theorem Low.congr {embed : Embed} {small small' : State} {low : List Val} (h : embed.Low small low)
+public theorem Low.congr {embed : Embed} {small small' : State} {low : List Val} (h : embed.Low small low)
     (same : ∀ w, embed.window = some w → small'.cellAt w.level = small.cellAt w.level) :
     embed.Low small' low := by
   cases hw : embed.window with
@@ -498,13 +496,13 @@ theorem Low.congr {embed : Embed} {small small' : State} {low : List Val} (h : e
     simp only [Low, hw] at h ⊢; rw [same w hw]; exact h
 
 /-- The caller's array lies in the cells below the frame. -/
-theorem Low.array_lt {embed : Embed} {small : State} {low : List Val} {w : Window}
+private theorem Low.array_lt {embed : Embed} {small : State} {low : List Val} {w : Window}
     (h : embed.Low small low) (hw : embed.window = some w) : w.array.root < embed.below.length := by
   simp only [Low, hw] at h
   obtain ⟨_, _, _, _, got, _⟩ := h
   exact root_lt got
 
-theorem at?_none_of_lt {embed : Embed} {level : Nat}
+public theorem at?_none_of_lt {embed : Embed} {level : Nat}
     (lt : ∀ w, embed.window = some w → w.level < level) : embed.at? level = none := by
   cases h : embed.at? level with
   | none => rfl
@@ -512,12 +510,12 @@ theorem at?_none_of_lt {embed : Embed} {level : Nat}
     obtain ⟨hw, eq⟩ := at?_eq_some.mp h; have := lt w hw; omega
 
 /-- A variable in scope names no window's cell. -/
-theorem at?_var {embed : Embed} {k idx : Nat} {small : State} (room : embed.Room k small)
+public theorem at?_var {embed : Embed} {k idx : Nat} {small : State} (room : embed.Room k small)
     (lt : idx < k) : embed.at? (small.cells.length - 1 - idx) = none :=
   at?_none_of_lt fun w hw => by
     have := room w hw; omega
 
-theorem Holds.cellAt {embed : Embed} {small big : State} (holds : embed.Holds small big)
+public theorem Holds.cellAt {embed : Embed} {small big : State} (holds : embed.Holds small big)
     {level : Nat} (free : embed.at? level = none) :
     big.cellAt (level + embed.below.length) = (small.cellAt level).map embed.val := by
   obtain ⟨low, cells, lowOk⟩ := holds.cells
@@ -539,11 +537,11 @@ theorem Holds.cellAt {embed : Embed} {small big : State} (holds : embed.Holds sm
     rfl
   · rw [ite_eq_right (by omega), ite_eq_right lt]; rfl
 
-theorem Holds.tick {embed : Embed} {small big : State} (holds : embed.Holds small big) :
+public theorem Holds.tick {embed : Embed} {small big : State} (holds : embed.Holds small big) :
     embed.Holds small.tick big.tick :=
   ⟨holds.cells, holds.world, by simp [State.tick, holds.steps]⟩
 
-theorem Holds.push {embed : Embed} {small big : State} (holds : embed.Holds small big)
+public theorem Holds.push {embed : Embed} {small big : State} (holds : embed.Holds small big)
     (room : embed.Room 0 small) (v : Val) :
     embed.Holds (small.push v) (big.push (embed.val v)) := by
   obtain ⟨low, cells, lowOk⟩ := holds.cells
@@ -558,7 +556,7 @@ theorem Holds.push {embed : Embed} {small big : State} (holds : embed.Holds smal
         (by
           have := room w hw; omega)]
 
-theorem Holds.pop {embed : Embed} {small big : State} (holds : embed.Holds small big)
+public theorem Holds.pop {embed : Embed} {small big : State} (holds : embed.Holds small big)
     (room : embed.Room 1 small) (nonempty : small.cells ≠ []) : embed.Holds small.pop big.pop := by
   obtain ⟨low, cells, lowOk⟩ := holds.cells
   obtain ⟨v, rest, hs⟩ := List.exists_cons_of_ne_nil nonempty
@@ -574,7 +572,7 @@ theorem Holds.pop {embed : Embed} {small big : State} (holds : embed.Holds small
           simp only [State.pop, hs, List.tail_cons, List.length_cons] at this ⊢; omega)]
     simp only [State.pop, State.push, hs, List.tail_cons]
 
-theorem Holds.atom {embed : Embed} {small big : State} (holds : embed.Holds small big) {k : Nat}
+public theorem Holds.atom {embed : Embed} {small big : State} (holds : embed.Holds small big) {k : Nat}
     (room : embed.Room k small) {width : Width} {a : Atom} (scope : inScopeAtom k a = true)
     {v : Val} (h : a.eval width small.cells = some v) :
     a.eval width big.cells = some (embed.val v) := by
@@ -595,7 +593,7 @@ theorem Holds.atom {embed : Embed} {small big : State} (holds : embed.Holds smal
   | unit =>
     cases h; rfl
 
-theorem Holds.scalar {embed : Embed} {small big : State} (holds : embed.Holds small big) {k : Nat}
+public theorem Holds.scalar {embed : Embed} {small big : State} (holds : embed.Holds small big) {k : Nat}
     (room : embed.Room k small) {width : Width} {a : Atom} (scope : inScopeAtom k a = true)
     {ty : Scalar} {n : Nat} (h : a.evalScalar width small.cells ty = some n) :
     a.evalScalar width big.cells ty = some n := by
@@ -603,14 +601,14 @@ theorem Holds.scalar {embed : Embed} {small big : State} (holds : embed.Holds sm
   split at h <;> try cases h
   rw [holds.atom room scope ‹_›]; simp only [val]; exact h
 
-theorem Holds.nat {embed : Embed} {small big : State} (holds : embed.Holds small big) {k : Nat}
+private theorem Holds.nat {embed : Embed} {small big : State} (holds : embed.Holds small big) {k : Nat}
     (room : embed.Room k small) {width : Width} {a : Atom} (scope : inScopeAtom k a = true)
     {n : Nat} (h : a.evalNat width small.cells = some n) : a.evalNat width big.cells = some n := by
   simp only [Atom.evalNat] at h ⊢
   split at h <;> cases h
   rw [holds.atom room scope ‹_›]; rfl
 
-theorem Holds.mapM {embed : Embed} {small big : State} (holds : embed.Holds small big) {k : Nat}
+public theorem Holds.mapM {embed : Embed} {small big : State} (holds : embed.Holds small big) {k : Nat}
     (room : embed.Room k small) {width : Width} :
     ∀ {as : List Atom} {vs : List Val},
       as.all (inScopeAtom k) = true →
@@ -627,21 +625,21 @@ theorem Holds.mapM {embed : Embed} {small big : State} (holds : embed.Holds smal
 
 /-! ### Values the frame holds -/
 
-theorem fine_cellAt {embed : Embed} {st : State} (fine : embed.Fine st) {level : Nat} {v : Val}
+private theorem fine_cellAt {embed : Embed} {st : State} (fine : embed.Fine st) {level : Nat} {v : Val}
     (h : st.cellAt level = some v) : embed.okVal v = true := by
   simp only [State.cellAt] at h
   split at h
   · exact fine v (List.mem_of_getElem? h)
   · cases h
 
-theorem fine_get {embed : Embed} {st : State} (fine : embed.Fine st) {p : Path} {v : Val}
+private theorem fine_get {embed : Embed} {st : State} (fine : embed.Fine st) {p : Path} {v : Val}
     (h : st.get p = some v) : embed.okVal v = true := by
   simp only [State.get] at h
   split at h
   · exact okVal_get embed _ _ _ (fine_cellAt fine ‹_›) h
   · cases h
 
-theorem fine_atom {embed : Embed} {st : State} (fine : embed.Fine st) {width : Width} {a : Atom}
+private theorem fine_atom {embed : Embed} {st : State} (fine : embed.Fine st) {width : Width} {a : Atom}
     {v : Val} (h : a.eval width st.cells = some v) : embed.okVal v = true := by
   cases a with
   | var idx => exact fine v (List.mem_of_getElem? h)
@@ -650,7 +648,7 @@ theorem fine_atom {embed : Embed} {st : State} (fine : embed.Fine st) {width : W
   | unit =>
     cases h; rfl
 
-theorem Fine.push {embed : Embed} {st : State} (fine : embed.Fine st) {v : Val}
+public theorem Fine.push {embed : Embed} {st : State} (fine : embed.Fine st) {v : Val}
     (ok : embed.okVal v = true) : embed.Fine (st.push v) := by
   intro x member
   simp only [State.push, List.mem_cons] at member
@@ -658,10 +656,10 @@ theorem Fine.push {embed : Embed} {st : State} (fine : embed.Fine st) {v : Val}
   · exact ok
   · exact fine x member
 
-theorem Fine.pop {embed : Embed} {st : State} (fine : embed.Fine st) : embed.Fine st.pop :=
+public theorem Fine.pop {embed : Embed} {st : State} (fine : embed.Fine st) : embed.Fine st.pop :=
   fun x member => fine x (List.mem_of_mem_tail member)
 
-theorem Fine.set {embed : Embed} {st st' : State} (fine : embed.Fine st) {p : Path} {v : Val}
+public theorem Fine.set {embed : Embed} {st st' : State} (fine : embed.Fine st) {p : Path} {v : Val}
     (ok : embed.okVal v = true) (h : st.set p v = some st') : embed.Fine st' := by
   obtain ⟨cell, cell', found, set, _, cells, _⟩ := State.cellAt_set_self h
   intro x member
@@ -672,7 +670,7 @@ theorem Fine.set {embed : Embed} {st st' : State} (fine : embed.Fine st) {p : Pa
 
 /-! ### Paths -/
 
-theorem path_index (embed : Embed) (a : Path) (n : Nat) :
+private theorem path_index (embed : Embed) (a : Path) (n : Nat) :
     embed.path ⟨a.root, a.sel ++ [n]⟩ =
       ⟨(embed.path a).root, (embed.path a).sel ++ [embed.offset a + n]⟩ := by
   simp only [path, offset]
@@ -680,21 +678,21 @@ theorem path_index (embed : Embed) (a : Path) (n : Nat) :
   | none => simp
   | some w => cases a.sel <;> simp [shiftSel]
 
-theorem offset_of_whole {embed : Embed} {p : Path} (h : embed.whole p = false) :
+private theorem offset_of_whole {embed : Embed} {p : Path} (h : embed.whole p = false) :
     embed.offset p = 0 := by
   unfold offset; split <;> simp_all [whole]
 
-theorem path_field {embed : Embed} {p : Path} (h : embed.whole p = false) (k : Nat) :
+private theorem path_field {embed : Embed} {p : Path} (h : embed.whole p = false) (k : Nat) :
     embed.path ⟨p.root, p.sel ++ [k]⟩ = ⟨(embed.path p).root, (embed.path p).sel ++ [k]⟩ := by
   rw [path_index, offset_of_whole h, Nat.zero_add]
 
-theorem whole_extend (embed : Embed) (p : Path) (k : Nat) :
+private theorem whole_extend (embed : Embed) (p : Path) (k : Nat) :
     embed.whole ⟨p.root, p.sel ++ [k]⟩ = false := by simp [whole]
 
 /-! ### The window's elements -/
 
 /-- A path that reads a part of a value can write it with any value. -/
-theorem _root_.Millipede.Inline.Val.set_of_get :
+private theorem _root_.Millipede.Inline.Val.set_of_get :
     ∀ (v : Val) (sel : List Nat) (u x : Val), v.get sel = some u → ∃ v', v.set sel x = some v'
   | _, [], _, x, _ => ⟨x, rfl⟩
   | v, k :: rest, u, x, h => by
@@ -709,7 +707,7 @@ theorem _root_.Millipede.Inline.Val.set_of_get :
         exact ⟨.agg (elems.set k e'), by simp [Val.set, found, set]⟩
     | _ => simp [Val.get] at h
 
-theorem _root_.Millipede.Inline.State.set_of_get {st : State} {p : Path} {u : Val}
+private theorem _root_.Millipede.Inline.State.set_of_get {st : State} {p : Path} {u : Val}
     (h : st.get p = some u) (x : Val) :
     ∃ st', st.set p x = some st' ∧ st'.world = st.world ∧ st'.steps = st.steps := by
   simp only [State.get] at h
@@ -722,7 +720,7 @@ theorem _root_.Millipede.Inline.State.set_of_get {st : State} {p : Path} {u : Va
       ⟨{ st with cells := st.cells.set (st.cells.length - 1 - p.root) c' }, by
         simp [State.set, found, set], rfl, rfl⟩
 
-theorem getElem?_run {α : Type} {arr mid tail : List α} {s k : Nat} (fits : s ≤ arr.length)
+public theorem getElem?_run {α : Type} {arr mid tail : List α} {s k : Nat} (fits : s ≤ arr.length)
     (lt : k < mid.length) : (arr.take s ++ mid ++ tail)[s + k]? = mid[k]? := by
   have short : (arr.take s).length = s := by
     simp; omega
@@ -731,7 +729,7 @@ theorem getElem?_run {α : Type} {arr mid tail : List α} {s k : Nat} (fits : s 
         simp only [List.length_append]; omega),
     List.getElem?_append_right (by omega), short, Nat.add_sub_cancel_left]
 
-theorem set_run {α : Type} {arr mid tail : List α} {s k : Nat} {x : α} (fits : s ≤ arr.length)
+private theorem set_run {α : Type} {arr mid tail : List α} {s k : Nat} {x : α} (fits : s ≤ arr.length)
     (lt : k < mid.length) :
     (arr.take s ++ mid ++ tail).set (s + k) x = arr.take s ++ mid.set k x ++ tail := by
   have short : (arr.take s).length = s := by
@@ -741,7 +739,7 @@ theorem set_run {α : Type} {arr mid tail : List α} {s k : Nat} {x : α} (fits 
         simp only [List.length_append]; omega),
     List.set_append_right _ _ (by omega), short, Nat.add_sub_cancel_left]
 
-theorem State.cellAt_set_ne {st st' : State} {path : Path} {v : Val} (h : st.set path v = some st')
+private theorem State.cellAt_set_ne {st st' : State} {path : Path} {v : Val} (h : st.set path v = some st')
     {level : Nat} (ne : level ≠ path.root) : st'.cellAt level = st.cellAt level := by
   obtain ⟨_, _, found, _, _, cells, _⟩ := State.cellAt_set_self h
   have lt := cellAt_lt found
@@ -751,7 +749,7 @@ theorem State.cellAt_set_ne {st st' : State} {path : Path} {v : Val} (h : st.set
   · rfl
 
 /-- Writing the window's cell leaves the frame in the caller's store as it was. -/
-theorem frame_set_window (embed : Embed) (cells : List Val) (idx : Nat) (v : Val)
+private theorem frame_set_window (embed : Embed) (cells : List Val) (idx : Nat) (v : Val)
     (lt : idx < cells.length) (atw : (embed.at? (cells.length - 1 - idx)).isSome = true) :
     embed.frame (cells.set idx v) = embed.frame cells := by
   rw [frame_set embed cells idx v lt, ite_eq_left atw]
@@ -760,7 +758,7 @@ theorem frame_set_window (embed : Embed) (cells : List Val) (idx : Nat) (v : Val
   apply List.ext_getElem?; intro i
   rw [List.getElem?_set]; split <;> simp_all
 
-theorem Holds.getWindow {embed : Embed} {small big : State} (holds : embed.Holds small big)
+private theorem Holds.getWindow {embed : Embed} {small big : State} (holds : embed.Holds small big)
     {w : Window} (hw : embed.window = some w) {k : Nat} {rest : List Nat} {v : Val}
     (h : small.get ⟨w.level, k :: rest⟩ = some v) :
     big.get (embed.path ⟨w.level, k :: rest⟩) = some (embed.val v) := by
@@ -807,7 +805,7 @@ private theorem Holds.replaceWindow {embed : Embed} {small big small' : State}
           rfl)]
   · simp only [Low, hw]; exact ⟨_, arr, got', len', got, fits, set''⟩
 
-theorem Holds.setWindow {embed : Embed} {small big small' : State} (holds : embed.Holds small big)
+private theorem Holds.setWindow {embed : Embed} {small big small' : State} (holds : embed.Holds small big)
     {w : Window} (hw : embed.window = some w) {k : Nat} {rest : List Nat} {v : Val}
     (h : small.set ⟨w.level, k :: rest⟩ v = some small') :
     ∃ big',
@@ -836,7 +834,7 @@ theorem Holds.setWindow {embed : Embed} {small big small' : State} (holds : embe
     ⟨_, by
       simp only [path, atw, shiftSel]; exact set_above (st := ⟨low, [], 0⟩) cells lowSet, holds'⟩
 
-theorem Holds.get {embed : Embed} {small big : State} (holds : embed.Holds small big) {p : Path}
+public theorem Holds.get {embed : Embed} {small big : State} (holds : embed.Holds small big) {p : Path}
     {v : Val} (h : small.get p = some v) (notWhole : embed.whole p = false) :
     big.get (embed.path p) = some (embed.val v) := by
   cases atp : embed.at? p.root with
@@ -855,7 +853,7 @@ theorem Holds.get {embed : Embed} {small big : State} (holds : embed.Holds small
         Bool.true_eq_false] at notWhole
     | cons k rest => exact holds.getWindow hw h
 
-theorem Holds.set {embed : Embed} {small big small' : State} (holds : embed.Holds small big)
+public theorem Holds.set {embed : Embed} {small big small' : State} (holds : embed.Holds small big)
     {p : Path} {v : Val} (h : small.set p v = some small') (notWhole : embed.whole p = false) :
     ∃ big', big.set (embed.path p) (embed.val v) = some big' ∧ embed.Holds small' big' := by
   cases atp : embed.at? p.root with
@@ -892,7 +890,7 @@ theorem Holds.set {embed : Embed} {small big small' : State} (holds : embed.Hold
 
 /-- A place in scope resolves in the caller's store to the moved path, which never names the
 window's cell as a whole. -/
-theorem Holds.resolve {embed : Embed} {small big : State} (holds : embed.Holds small big) {k : Nat}
+public theorem Holds.resolve {embed : Embed} {small big : State} (holds : embed.Holds small big) {k : Nat}
     (room : embed.Room k small) (fine : embed.Fine small) {width : Width} :
     ∀ {p : Place} {path : Path},
       inScopePlace k p = true →
@@ -933,14 +931,14 @@ theorem Holds.resolve {embed : Embed} {small big : State} (holds : embed.Holds s
       split at h <;> cases h; rw [ite_eq_left ‹_›]
       exact ⟨by rw [path_index, Nat.add_assoc], whole_extend embed array (start + i)⟩
 
-theorem isPrefixOf_append : ∀ (l a b : List Nat), (l ++ a).isPrefixOf (l ++ b) = a.isPrefixOf b
+private theorem isPrefixOf_append : ∀ (l a b : List Nat), (l ++ a).isPrefixOf (l ++ b) = a.isPrefixOf b
   | [], _, _ => rfl
   | _ :: l, a, b => by
     simp only [List.cons_append, List.isPrefixOf_cons_cons, beq_self_eq_true, Bool.true_and,
       isPrefixOf_append l a b]
 
 /-- Two paths that are apart stay apart in the caller's store. -/
-theorem Holds.disjoint {embed : Embed} {small big : State} (holds : embed.Holds small big)
+public theorem Holds.disjoint {embed : Embed} {small big : State} (holds : embed.Holds small big)
     {p q : Path} (pNot : embed.whole p = false) (qNot : embed.whole q = false)
     (apart : p.disjoint q = true) : (embed.path p).disjoint (embed.path q) = true := by
   obtain ⟨low, _, lowOk⟩ := holds.cells
@@ -964,7 +962,7 @@ theorem Holds.disjoint {embed : Embed} {small big : State} (holds : embed.Holds 
 
 /-! ### Calls -/
 
-theorem take_drop_run {α : Type} {arr mid tail : List α} {s start len : Nat} (fits : s ≤ arr.length)
+private theorem take_drop_run {α : Type} {arr mid tail : List α} {s start len : Nat} (fits : s ≤ arr.length)
     (inside : start + len ≤ mid.length) :
     ((arr.take s ++ mid ++ tail).drop (s + start)).take len = (mid.drop start).take len := by
   have short : (arr.take s).length = s := by
@@ -1001,7 +999,7 @@ private theorem Holds.windowArray {embed : Embed} {small big : State}
   simp only [State.get, cell, Val.get, Option.some.injEq, Val.agg.injEq] at got; subst got
   exact ⟨w, low, arr, hw, rfl, atw, ok, len', cell, cells, gotA, fits, set⟩
 
-theorem Holds.passArg {embed : Embed} {small big : State} (holds : embed.Holds small big) {ty : Ty}
+public theorem Holds.passArg {embed : Embed} {small big : State} (holds : embed.Holds small big) {ty : Ty}
     {v x : Val} (ok : embed.okVal v = true) (h : small.passArg ty v = some x) :
     big.passArg ty (embed.val v) = some (embed.val x) := by
   cases byRef : ty.isByRef
@@ -1036,7 +1034,7 @@ theorem Holds.passArg {embed : Embed} {small big : State} (holds : embed.Holds s
   | _ =>
     simp only [State.passArg, byRef] at h; cases h
 
-theorem splice_run {α : Type} {arr mid tail new : List α} {s start len : Nat}
+private theorem splice_run {α : Type} {arr mid tail new : List α} {s start len : Nat}
     (fits : mid.length = 0 ∨ s ≤ arr.length) (inside : start + len ≤ mid.length)
     (newLen : new.length = len) :
     (arr.take s ++ mid ++ tail).take (s + start) ++ new ++
@@ -1058,7 +1056,7 @@ theorem splice_run {α : Type} {arr mid tail new : List α} {s start len : Nat}
       List.drop_append_of_le_length (by omega)]
     simp
 
-theorem okVal_splice {embed : Embed} {elems new : List Val} {start len : Nat}
+private theorem okVal_splice {embed : Embed} {elems new : List Val} {start len : Nat}
     (old : embed.okVal (.agg elems) = true) (fresh : embed.okVal (.agg new) = true) :
     embed.okVal (.agg (elems.take start ++ new ++ elems.drop (start + len))) = true := by
   simp only [okVal, okVals_iff] at old fresh ⊢
@@ -1069,7 +1067,7 @@ theorem okVal_splice {embed : Embed} {elems new : List Val} {start len : Nat}
   · exact fresh x member
   · exact old x (List.mem_of_mem_drop member)
 
-theorem Holds.writeArg {embed : Embed} {small big small' : State} (holds : embed.Holds small big)
+public theorem Holds.writeArg {embed : Embed} {small big small' : State} (holds : embed.Holds small big)
     (fine : embed.Fine small) {v final : Val} (okV : embed.okVal v = true)
     (okF : embed.okVal final = true) (h : small.writeArg v final = some small') :
     ∃ big',
@@ -1134,7 +1132,7 @@ theorem Holds.writeArg {embed : Embed} {small big small' : State} (holds : embed
     | _ => simp only [State.writeArg, reduceCtorEq] at h
   | _ => simp only [State.writeArg, reduceCtorEq] at h
 
-theorem Holds.writeBack {embed : Embed} :
+public theorem Holds.writeBack {embed : Embed} :
     ∀ (tys : List Ty) (vs finals : List Val) (small big small' : State),
       embed.Holds small big →
         embed.Fine small →
@@ -1162,7 +1160,7 @@ theorem Holds.writeBack {embed : Embed} :
   | [], [], _ :: _, _, _, _, _, _, _, _, h | [], _ :: _, _, _, _, _, _, _, _, _, h | _ :: _, [], _,
     _, _, _, _, _, _, _, h => by cases h
 
-theorem Holds.passArgs {embed : Embed} {small big : State} (holds : embed.Holds small big) :
+public theorem Holds.passArgs {embed : Embed} {small big : State} (holds : embed.Holds small big) :
     ∀ (tys : List Ty) (vs passed : List Val),
       embed.okVals vs = true →
         small.passArgs tys vs = some passed →
@@ -1180,7 +1178,7 @@ theorem Holds.passArgs {embed : Embed} {small big : State} (holds : embed.Holds 
     simp only [List.map_cons, State.passArgs, holds.passArg ok.1 one,
       Holds.passArgs holds tys vs _ ok.2 rest]
 
-theorem fine_mapM {embed : Embed} {st : State} (fine : embed.Fine st) {width : Width} :
+private theorem fine_mapM {embed : Embed} {st : State} (fine : embed.Fine st) {width : Width} :
     ∀ {as : List Atom} {vs : List Val},
       as.mapM (Atom.eval width st.cells) = some vs → embed.okVals vs = true
   | [], vs, h => by
@@ -1191,16 +1189,16 @@ theorem fine_mapM {embed : Embed} {st : State} (fine : embed.Fine st) {width : W
     obtain ⟨v, found, rest, more, rfl⟩ := h
     simp only [okVals, fine_atom fine found, fine_mapM fine more, Bool.and_self]
 
-theorem okVal_slice {embed : Embed} {array : Path} (h : embed.whole array = false)
+private theorem okVal_slice {embed : Embed} {array : Path} (h : embed.whole array = false)
     (start len : Nat) : embed.okVal (.slice array start len) = true := by
   simp only [okVal]
   split <;> simp_all [whole]
 
-theorem val_slice {embed : Embed} {array : Path} (h : embed.whole array = false) (start len : Nat) :
+private theorem val_slice {embed : Embed} {array : Path} (h : embed.whole array = false) (start len : Nat) :
     embed.val (.slice array start len) = .slice (embed.path array) start len := by
   simp [val, offset_of_whole h]
 
-theorem okVal_subslice {embed : Embed} {array : Path} {start len l u : Nat}
+private theorem okVal_subslice {embed : Embed} {array : Path} {start len l u : Nat}
     (ok : embed.okVal (.slice array start len) = true) (lu : l ≤ u) (un : u ≤ len) :
     embed.okVal (.slice array (start + l) (u - l)) = true := by
   simp only [okVal] at ok ⊢
@@ -1209,13 +1207,13 @@ theorem okVal_subslice {embed : Embed} {array : Path} {start len l u : Nat}
 /-! ## Runs -/
 
 /-- Whether a signal's value names the window's cell only through its elements. -/
-def okSignal (embed : Embed) : Signal → Bool
+public def okSignal (embed : Embed) : Signal → Bool
   | .normal v | .ret v => embed.okVal v
   | .brk | .cont => true
 
 /-- What a run of a term in scope of `k` variables needs in the frame's state `small` and the
 caller's store `big`. This is a `Prop`. -/
-structure Fits (embed : Embed) (k : Nat) (small big : State) : Prop where
+public structure Fits (embed : Embed) (k : Nat) (small big : State) : Prop where
   /-- the caller's store holds the frame -/
   holds : embed.Holds small big
   /-- no value names the window's cell as a whole -/
@@ -1225,7 +1223,7 @@ structure Fits (embed : Embed) (k : Nat) (small big : State) : Prop where
 
 /-- How the outcome `out'` of a run in the caller's store follows the outcome `out` of the run in
 the frame. This is a `Prop`. -/
-structure Ran (embed : Embed) (out out' : Core.Outcome) : Prop where
+public structure Ran (embed : Embed) (out out' : Core.Outcome) : Prop where
   /-- the signal, its value moved -/
   signal : out'.signal = embed.signal out.signal
   /-- the caller's store holds the frame -/
@@ -1235,37 +1233,37 @@ structure Ran (embed : Embed) (out out' : Core.Outcome) : Prop where
   /-- nor does the signal's value -/
   ok : embed.okSignal out.signal = true
 
-theorem Room.grow {embed : Embed} {k j : Nat} {st st' : State} (room : embed.Room k st)
+private theorem Room.grow {embed : Embed} {k j : Nat} {st st' : State} (room : embed.Room k st)
     (len : st'.cells.length = st.cells.length + j) : embed.Room (k + j) st' := fun w hw => by
   have := room w hw; omega
 
-theorem Room.le {embed : Embed} {k j : Nat} {st : State} (room : embed.Room k st) (le : j ≤ k) :
+public theorem Room.le {embed : Embed} {k j : Nat} {st : State} (room : embed.Room k st) (le : j ≤ k) :
     embed.Room j st := fun w hw => by
   have := room w hw; omega
 
-theorem Fits.tick {embed : Embed} {k : Nat} {small big : State} (fits : embed.Fits k small big) :
+public theorem Fits.tick {embed : Embed} {k : Nat} {small big : State} (fits : embed.Fits k small big) :
     embed.Fits k small.tick big.tick :=
   ⟨fits.holds.tick, fits.fine, fits.room⟩
 
-theorem Fits.push {embed : Embed} {k : Nat} {small big : State} (fits : embed.Fits k small big)
+public theorem Fits.push {embed : Embed} {k : Nat} {small big : State} (fits : embed.Fits k small big)
     {v : Val} (ok : embed.okVal v = true) :
     embed.Fits (k + 1) (small.push v) (big.push (embed.val v)) :=
   ⟨fits.holds.push (fits.room.le (Nat.zero_le k)) v, fits.fine.push ok, fits.room.grow rfl⟩
 
 /-- A run that ends as it started, and its outcome. -/
-theorem Ran.fits {embed : Embed} {k : Nat} {small : State} {out out' : Core.Outcome}
+public theorem Ran.fits {embed : Embed} {k : Nat} {small : State} {out out' : Core.Outcome}
     (ran : embed.Ran out out') (room : embed.Room k small)
     (len : out.state.cells.length = small.cells.length) : embed.Fits k out.state out'.state :=
   ⟨ran.holds, ran.fine, room.grow (j := 0) len⟩
 
-theorem Ran.pop {embed : Embed} {small : State} {v : Val} {out out' : Core.Outcome}
+public theorem Ran.pop {embed : Embed} {small : State} {v : Val} {out out' : Core.Outcome}
     (ran : embed.Ran out out') (room : embed.Room 0 small)
     (len : out.state.cells.length = (small.push v).cells.length) : embed.Ran out.pop out'.pop := by
   have nonempty : out.state.cells ≠ [] := by
     intro empty; simp [empty, State.push] at len
   exact ⟨ran.signal, ran.holds.pop (room.grow (j := 1) len) nonempty, ran.fine.pop, ran.ok⟩
 
-theorem ran_value {embed : Embed} {k : Nat} {small big : State} (fits : embed.Fits k small big)
+private theorem ran_value {embed : Embed} {k : Nat} {small big : State} (fits : embed.Fits k small big)
     {v : Val} (ok : embed.okVal v = true) :
     embed.Ran (Outcome.value v small.tick) (Outcome.value (embed.val v) big.tick) :=
   ⟨rfl, fits.holds.tick, fits.fine, ok⟩
@@ -1277,7 +1275,7 @@ end Embed
 /-- What a run needs of its callees and calls, for the symbols `syms` its term calls and the
 visits `run` of its run: the callees give back no reference when passed none, and each call
 passes values without references. This is proof-only evidence. -/
-structure Movable (ctx : Ctx) (syms : List String) (run : List Visit) : Prop where
+public structure Movable (ctx : Ctx) (syms : List String) (run : List Visit) : Prop where
   /-- the callees give back no reference when passed none -/
   refFree : ∀ sym ∈ syms, RefFree (ctx.env sym)
   /-- each call of the run passes values without references -/
@@ -1292,7 +1290,7 @@ private theorem Embed.Ran.unpack {embed : Embed} {k : Nat} {small : State} {o o'
   exact ⟨sig, s, s', rfl, rfl, ran.fits room len⟩
 
 /-- Iterating loop bodies that run the same way in the caller's store does too. -/
-theorem iterate_embed {embed : Embed} {k : Nat} {body : Nat → State → Option Core.Outcome}
+private theorem iterate_embed {embed : Embed} {k : Nat} {body : Nat → State → Option Core.Outcome}
     {visitBody : Nat → State → List Visit} {good : Visit → Prop}
     (step :
       ∀ i small big out,
@@ -1356,7 +1354,7 @@ with the window's cell below the term's variables and no value naming that cell 
 outcome that holds the frame's outcome. The proof follows the term: each node reads and writes
 the moved paths, the window's elements in the caller's array, and a call passes and gets back the
 same values, which hold no reference. -/
-theorem eval_embed (ctx : Ctx) (embed : Embed) :
+public theorem eval_embed (ctx : Ctx) (embed : Embed) :
     ∀ (e : Exp) (k : Nat) (small big : State) (out : Core.Outcome),
       Movable ctx e.callees (visits ctx e small) →
         inScope k e = true →
@@ -1625,7 +1623,7 @@ theorem eval_embed (ctx : Ctx) (embed : Embed) :
         rw [ran2']; rfl, r.pop (fitsI.room.le (Nat.zero_le k)) len, ?_⟩
     simp only [Outcome.pop, State.pop, List.length_tail, len, State.push, List.length_cons]; omega
 /-- Arms run the same way in the caller's store, as `eval_embed` says of a term. -/
-theorem evalArm_embed (ctx : Ctx) (embed : Embed) :
+private theorem evalArm_embed (ctx : Ctx) (embed : Embed) :
     ∀ (arms : ExpList) (i k : Nat) (small big : State) (out : Core.Outcome),
       Movable ctx arms.callees (visitArm ctx arms i small) →
         inScopeArms k arms = true →

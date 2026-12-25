@@ -20,8 +20,6 @@ program counter's label, which `assign_run` uses, and `exit_result`, that the ch
 early exit under a secret program counter only when the function's result is secret.
 -/
 
-@[expose] public section
-
 namespace Millipede.LabelSound
 
 open Millipede.Core
@@ -37,10 +35,10 @@ outcome built from them. -/
 
 /-! ## Labels of reads -/
 
-theorem unbind_ok {α : Type} {r : Result α} {a : α} (h : unbind r = .ok a) : r = .ok a := by
+private theorem unbind_ok {α : Type} {r : Result α} {a : α} (h : unbind r = .ok a) : r = .ok a := by
   unfold unbind at h; split at h <;> simp_all [refuse]
 
-theorem check_seq {scope : Scope} {cells : List Cell} {pc : Bool} {first second : Exp} {out : Out}
+public theorem check_seq {scope : Scope} {cells : List Cell} {pc : Bool} {first second : Exp} {out : Out}
     (h : check scope cells pc (.seq first second) = .ok out) :
     ∃ a b,
       check scope cells pc first = .ok a ∧
@@ -50,7 +48,7 @@ theorem check_seq {scope : Scope} {cells : List Cell} {pc : Bool} {first second 
   obtain ⟨a, ha, h⟩ := bind_eq_ok h; obtain ⟨b, hb, h⟩ := bind_eq_ok h
   exact ⟨a, b, ha, hb, (Except.ok.inj h).symm⟩
 
-theorem check_letIn {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Ty} {bound body : Exp}
+public theorem check_letIn {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Ty} {bound body : Exp}
     {out : Out} (h : check scope cells pc (.letIn ty bound body) = .ok out) :
     (∃ cell direct,
         refBound cells bound = some (.ok (cell, direct)) ∧
@@ -74,7 +72,7 @@ theorem check_letIn {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Ty} {b
     · exact ⟨true, o, hb, fun _ => rfl, unbind_ok ho, (Except.ok.inj h).symm⟩
     · exact ⟨b.value, o, hb, id, unbind_ok ho, (Except.ok.inj h).symm⟩
 
-theorem check_assign {scope : Scope} {cells : List Cell} {pc : Bool} {p : Place} {rhs : Exp}
+public theorem check_assign {scope : Scope} {cells : List Cell} {pc : Bool} {p : Place} {rhs : Exp}
     {out : Out} (h : check scope cells pc (.assign p rhs) = .ok out) :
     ∃ r l,
       check scope cells pc rhs = .ok r ∧
@@ -86,7 +84,7 @@ theorem check_assign {scope : Scope} {cells : List Cell} {pc : Bool} {p : Place}
   · split at h <;> cases h
   · exact ⟨r, l, hr, hl, fun e => by simp_all, (Except.ok.inj h).symm⟩
 
-theorem check_ite {scope : Scope} {cells : List Cell} {pc : Bool} {c : Atom} {t e : Exp} {out : Out}
+public theorem check_ite {scope : Scope} {cells : List Cell} {pc : Bool} {c : Atom} {t e : Exp} {out : Out}
     (h : check scope cells pc (.ite c t e) = .ok out) :
     ∃ lc ot oe,
       atomLabel cells c = .ok lc ∧
@@ -97,7 +95,7 @@ theorem check_ite {scope : Scope} {cells : List Cell} {pc : Bool} {c : Atom} {t 
   obtain ⟨lc, hc, h⟩ := bind_eq_ok h; obtain ⟨ot, ht, h⟩ := bind_eq_ok h
   obtain ⟨oe, he, h⟩ := bind_eq_ok h; exact ⟨lc, ot, oe, hc, ht, he, (Except.ok.inj h).symm⟩
 
-theorem check_matchEnum {scope : Scope} {cells : List Cell} {pc : Bool} {p : Place} {arms : ExpList}
+public theorem check_matchEnum {scope : Scope} {cells : List Cell} {pc : Bool} {p : Place} {arms : ExpList}
     {out : Out} (h : check scope cells pc (.matchEnum p arms) = .ok out) :
     ∃ l o,
       placeLabel cells p = .ok l ∧
@@ -108,7 +106,7 @@ theorem check_matchEnum {scope : Scope} {cells : List Cell} {pc : Bool} {p : Pla
   obtain ⟨l, hl, h⟩ := bind_eq_ok h; obtain ⟨o, ho, h⟩ := bind_eq_ok h
   exact ⟨l, o, hl, unbind_ok ho, (Except.ok.inj h).symm⟩
 
-theorem check_switch {scope : Scope} {cells : List Cell} {pc : Bool} {a : Atom} {cases : List Nat}
+public theorem check_switch {scope : Scope} {cells : List Cell} {pc : Bool} {a : Atom} {cases : List Nat}
     {arms : ExpList} {dflt : Exp} {out : Out}
     (h : check scope cells pc (.switch a cases arms dflt) = .ok out) :
     ∃ la oa od,
@@ -120,7 +118,7 @@ theorem check_switch {scope : Scope} {cells : List Cell} {pc : Bool} {a : Atom} 
   obtain ⟨la, ha, h⟩ := bind_eq_ok h; obtain ⟨oa, hoa, h⟩ := bind_eq_ok h
   obtain ⟨od, hod, h⟩ := bind_eq_ok h; exact ⟨la, oa, od, ha, hoa, hod, (Except.ok.inj h).symm⟩
 
-theorem check_loop {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Scalar} {lo hi : Atom}
+public theorem check_loop {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Scalar} {lo hi : Atom}
     {limit : Nat} {body : Exp} {out : Out}
     (h : check scope cells pc (.loop ty lo hi limit body) = .ok out) :
     ∃ ll lh o,
@@ -144,14 +142,14 @@ theorem check_loop {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Scalar}
       ⟨ll, lh, o, hll, hlh, unbind_ok ho,
         .inl ⟨(Except.ok.inj h).symm, fun hin => by cases hx : o.exit <;> simp_all⟩⟩
 
-theorem check_call {scope : Scope} {cells : List Cell} {pc : Bool} {callee : Callee} {sig : Sig}
+public theorem check_call {scope : Scope} {cells : List Cell} {pc : Bool} {callee : Callee} {sig : Sig}
     {args : List Atom} {out : Out} (h : check scope cells pc (.call callee sig args) = .ok out) :
     ∃ value,
       callLabel scope.labels cells pc callee sig args = .ok value ∧ out = .at pc value false := by
   dsimp only [check] at h
   obtain ⟨value, hv, h⟩ := bind_eq_ok h; exact ⟨value, hv, (Except.ok.inj h).symm⟩
 
-theorem check_ret {scope : Scope} {cells : List Cell} {pc : Bool} {a : Atom} {out : Out}
+public theorem check_ret {scope : Scope} {cells : List Cell} {pc : Bool} {a : Atom} {out : Out}
     (h : check scope cells pc (.ret a) = .ok out) :
     ∃ la,
       atomLabel cells a = .ok la ∧
@@ -162,7 +160,7 @@ theorem check_ret {scope : Scope} {cells : List Cell} {pc : Bool} {a : Atom} {ou
     | (cases h; done)
     | exact ⟨la, ha, fun e => by simp_all, (Except.ok.inj h).symm⟩
 
-theorem check_exit {scope : Scope} {cells : List Cell} {pc : Bool} {e : Exp} {out : Out}
+public theorem check_exit {scope : Scope} {cells : List Cell} {pc : Bool} {e : Exp} {out : Out}
     (leaves : e = .brk ∨ e = .cont) (h : check scope cells pc e = .ok out) :
     (pc = true → scope.result = true) ∧ out = .at pc false pc := by
   rcases leaves with rfl | rfl <;> dsimp only [check] at h <;> obtain ⟨u, hu, h⟩ := bind_eq_ok h <;>
@@ -172,7 +170,7 @@ theorem check_exit {scope : Scope} {cells : List Cell} {pc : Bool} {e : Exp} {ou
     | cases hu; done
     | exact ⟨fun e => by simp_all, (Except.ok.inj h).symm⟩
 
-theorem checkArms_cons {scope : Scope} {cells : List Cell} {pc : Bool} {e : Exp} {es : ExpList}
+public theorem checkArms_cons {scope : Scope} {cells : List Cell} {pc : Bool} {e : Exp} {es : ExpList}
     {out : Out} (h : checkArms scope cells pc (.cons e es) = .ok out) :
     ∃ o os,
       check scope cells pc e = .ok o ∧
@@ -185,7 +183,7 @@ theorem checkArms_cons {scope : Scope} {cells : List Cell} {pc : Bool} {e : Exp}
 
 /-- What the check gives any term it accepts: a value label at least the program counter, and an
 early exit under a secret program counter only when the result is secret. This is a `Prop`. -/
-structure Bounded (scope : Scope) (pc : Bool) (out : Out) : Prop where
+public structure Bounded (scope : Scope) (pc : Bool) (out : Out) : Prop where
   /-- the value is secret under a secret program counter -/
   value : pc = true → out.value = true
   /-- an early exit under a secret program counter needs a secret result -/
@@ -193,19 +191,19 @@ structure Bounded (scope : Scope) (pc : Bool) (out : Out) : Prop where
   /-- a term that may leave early under a secret program counter has a secret value -/
   exitValue : out.exit = true → out.value = true
 
-theorem Bounded.at {scope : Scope} {pc value exit : Bool} (ok : exit = true → scope.result = true) :
+public theorem Bounded.at {scope : Scope} {pc value exit : Bool} (ok : exit = true → scope.result = true) :
     Bounded scope pc (.at pc value exit) :=
   ⟨fun e => by simp [Out.at, e], ok, fun e => by simp_all [Out.at]⟩
 
 /-- Two early exits joined need a secret result when each does. -/
-theorem exit_or {a b result : Bool} (ha : a = true → result = true)
+private theorem exit_or {a b result : Bool} (ha : a = true → result = true)
     (hb : b = true → result = true) : (a || b) = true → result = true := by cases a <;> simp_all
 
 mutual
 /-- **The check bounds the labels it gives**: a term's value label is at least the program
 counter, and a term may leave early under a secret program counter only when the function's result
 is secret, which `exitOk` and the check of `return` require. -/
-theorem check_bounded (scope : Scope) :
+public theorem check_bounded (scope : Scope) :
     ∀ (e : Exp) (cells : List Cell) (pc : Bool) (out : Out),
       check scope cells pc e = .ok out → Bounded scope pc out
   | .borrow .., _, _, _, h | .borrow2 .., _, _, _, h | .slice .., _, _, _, h => by cases h
@@ -255,7 +253,7 @@ theorem check_bounded (scope : Scope) :
     obtain ⟨_, -, ok, rfl⟩ := check_ret h; exact Bounded.at fun e => ok (by simp [e])
 /-- The check bounds the labels it gives the arms of a `match`, as `check_bounded` says of a
 term. -/
-theorem checkArms_bounded (scope : Scope) :
+private theorem checkArms_bounded (scope : Scope) :
     ∀ (arms : ExpList) (cells : List Cell) (pc : Bool) (out : Out),
       checkArms scope cells pc arms = .ok out → Bounded scope pc out
   | .nil, _, _, _, h => by
@@ -271,19 +269,19 @@ end
 
 /-- **An early exit needs a secret result**: a term the check accepts leaves early under a secret
 program counter only when the function's result is secret. -/
-theorem exit_result {scope : Scope} {cells : List Cell} {pc : Bool} {e : Exp} {out : Out}
+public theorem exit_result {scope : Scope} {cells : List Cell} {pc : Bool} {e : Exp} {out : Out}
     (h : check scope cells pc e = .ok out) (exit : out.exit = true) : scope.result = true :=
   (check_bounded scope e cells pc out h).exit exit
 
 /-! ## What a run keeps -/
 
 /-- Whether the value a signal carries, when it carries one, holds no reference. -/
-def _root_.Millipede.Core.Signal.free : Signal → Bool
+@[expose] public def _root_.Millipede.Core.Signal.free : Signal → Bool
   | .normal v | .ret v => refFree v
   | .brk | .cont => true
 
 /-- Whether a signal leaves its block early, by `break`, `continue` or `return`. -/
-def _root_.Millipede.Core.Signal.early : Signal → Bool
+@[expose] public def _root_.Millipede.Core.Signal.early : Signal → Bool
   | .normal _ => false
   | .brk | .cont | .ret _ => true
 
@@ -292,7 +290,7 @@ def _root_.Millipede.Core.Signal.early : Signal → Bool
 term finishes or returns with holds no reference, and under a secret program counter the run
 changes no public cell and no event and leaves early only where `out` says it may. This is a
 `Prop`. -/
-structure Ran (cells : List Cell) (pc : Bool) (out : Out) (st : State) (r : Outcome) : Prop where
+public structure Ran (cells : List Cell) (pc : Bool) (out : Out) (st : State) (r : Outcome) : Prop where
   /-- the store after the run holds what the labels say -/
   holds : Holds cells r.state
   /-- the value the run finishes or returns with holds no reference -/
@@ -302,17 +300,17 @@ structure Ran (cells : List Cell) (pc : Bool) (out : Out) (st : State) (r : Outc
   /-- under a secret program counter, an early exit is one the check allowed -/
   exit : pc = true → r.signal.early = true → out.exit = true
 
-theorem Keeps.tick (cells : List Cell) (st : State) : Keeps cells st st.tick :=
+public theorem Keeps.tick (cells : List Cell) (st : State) : Keeps cells st st.tick :=
   ⟨fun _ _ _ _ => rfl, rfl⟩
 
 /-- A run that finishes at once with a value without references keeps the store. -/
-theorem Ran.value {cells : List Cell} {pc : Bool} {out : Out} {st : State} {v : Val}
+public theorem Ran.value {cells : List Cell} {pc : Bool} {out : Out} {st : State} {v : Val}
     (h : Holds cells st) (free : refFree v = true) : Ran cells pc out st (.value v st.tick) :=
   ⟨h.tick, free, fun _ => Keeps.tick cells st, nofun⟩
 
 /-- A run of a part of a term, from a state the run of the whole reached under a program counter
 at most the part's, is a run of the whole when the part's early exits are the whole's. -/
-theorem Ran.sub {cells : List Cell} {pc pc' : Bool} {out out' : Out} {st st' : State} {r : Outcome}
+public theorem Ran.sub {cells : List Cell} {pc pc' : Bool} {out out' : Out} {st st' : State} {r : Outcome}
     (ran : Ran cells pc' out' st' r) (keeps : pc = true → Keeps cells st st')
     (raised : pc = true → pc' = true) (exit : pc = true → out'.exit = true → out.exit = true) :
     Ran cells pc out st r :=
@@ -325,26 +323,26 @@ private theorem Ran.subTick {cells : List Cell} {pc pc' : Bool} {out out' : Out}
   ran.sub (fun _ => Keeps.tick cells st) raised exit
 
 /-- A run in the scope of one more cell is a run outside it once the cell is gone. -/
-theorem Ran.pop {cells : List Cell} {c : Cell} {pc : Bool} {out : Out} {st : State} {v : Val}
+public theorem Ran.pop {cells : List Cell} {c : Cell} {pc : Bool} {out : Out} {st : State} {v : Val}
     {r : Outcome} (ran : Ran (c :: cells) pc out (st.push v) r) : Ran cells pc out st r.pop :=
   ⟨ran.holds.pop, ran.free, fun e => (ran.keeps e).push, ran.exit⟩
 
 /-- Every run of a term the check accepts keeps what the store's labels say. This is a `Prop`. -/
-def RunOk (scope : Scope) (ctx : Ctx) (e : Exp) : Prop :=
+private def RunOk (scope : Scope) (ctx : Ctx) (e : Exp) : Prop :=
   ∀ (cells : List Cell) (pc : Bool) (out : Out) (st : State) (r : Outcome),
     check scope cells pc e = .ok out →
       Holds cells st → e.eval ctx st = some r → Ran cells pc out st r
 
 /-- Every run of an arm of a list the check accepts keeps what the store's labels say. This is a
 `Prop`. -/
-def ArmsRunOk (scope : Scope) (ctx : Ctx) (arms : ExpList) : Prop :=
+private def ArmsRunOk (scope : Scope) (ctx : Ctx) (arms : ExpList) : Prop :=
   ∀ (cells : List Cell) (pc : Bool) (out : Out) (k : Nat) (st : State) (r : Outcome),
     checkArms scope cells pc arms = .ok out →
       Holds cells st → arms.evalArm ctx k st = some r → Ran cells pc out st r
 
 /-! ## Terms that only compute a value -/
 
-theorem atom_run (scope : Scope) (ctx : Ctx) (a : Atom) : RunOk scope ctx (.atom a) := by
+private theorem atom_run (scope : Scope) (ctx : Ctx) (a : Atom) : RunOk scope ctx (.atom a) := by
   intro cells pc out st r h holds ev
   obtain ⟨_, hl, -⟩ :=
     bind_eq_ok
@@ -354,7 +352,7 @@ theorem atom_run (scope : Scope) (ctx : Ctx) (a : Atom) : RunOk scope ctx (.atom
   exact Ran.value holds (holds.atom_free hl hv)
 
 /-- An operation on scalars gives a scalar or a `Result` of one, which holds no reference. -/
-theorem arith_run (scope : Scope) (ctx : Ctx) (e : Exp)
+private theorem arith_run (scope : Scope) (ctx : Ctx) (e : Exp)
     (arith :
       (∃ op ty a b, e = .bin op ty a b) ∨
         (∃ op ty a b, e = .checked op ty a b) ∨ ∃ op ty a, e = .un op ty a) :
@@ -376,7 +374,7 @@ theorem arith_run (scope : Scope) (ctx : Ctx) (e : Exp)
       rfl
   · cases op <;> simp only [UnOp.apply] at hv <;> (try split at hv) <;> cases hv <;> rfl
 
-theorem read_run (scope : Scope) (ctx : Ctx) (p : Place) : RunOk scope ctx (.read p) := by
+private theorem read_run (scope : Scope) (ctx : Ctx) (p : Place) : RunOk scope ctx (.read p) := by
   intro cells pc out st r h holds ev
   obtain ⟨_, hl, -⟩ :=
     bind_eq_ok
@@ -386,7 +384,7 @@ theorem read_run (scope : Scope) (ctx : Ctx) (p : Place) : RunOk scope ctx (.rea
   rename_i _ hpath; obtain ⟨_, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
   exact Ran.value holds (holds.get_free (holds.resolve hl hpath) hv)
 
-theorem len_run (scope : Scope) (ctx : Ctx) (p : Place) : RunOk scope ctx (.len p) := by
+private theorem len_run (scope : Scope) (ctx : Ctx) (p : Place) : RunOk scope ctx (.len p) := by
   intro cells pc out st r _ holds ev
   dsimp only [Exp.eval] at ev; repeat' split at ev
   all_goals
@@ -394,7 +392,7 @@ theorem len_run (scope : Scope) (ctx : Ctx) (p : Place) : RunOk scope ctx (.len 
     | cases ev; done
     | (cases ev; exact Ran.value holds rfl)
 
-theorem mapM_ok {α β ε : Type} {f : α → Except ε β} :
+private theorem mapM_ok {α β ε : Type} {f : α → Except ε β} :
     ∀ {xs : List α} {ys : List β}, xs.mapM f = .ok ys → ∀ x ∈ xs, ∃ y, f x = .ok y
   | [], _, _, _, hx => by simp at hx
   | _ :: xs, _, h, y, hy => by
@@ -402,7 +400,7 @@ theorem mapM_ok {α β ε : Type} {f : α → Except ε β} :
     obtain ⟨b, hb, h⟩ := bind_eq_ok h; obtain ⟨_, hbs, -⟩ := bind_eq_ok h
     exact (List.mem_cons.mp hy).elim (· ▸ ⟨b, hb⟩) (mapM_ok hbs y)
 
-theorem mk_run (scope : Scope) (ctx : Ctx) (ty : Ty) (args : List Atom) :
+private theorem mk_run (scope : Scope) (ctx : Ctx) (ty : Ty) (args : List Atom) :
     RunOk scope ctx (.mk ty args) := by
   intro cells pc out st r h holds ev
   obtain ⟨_, hls, -⟩ :=
@@ -416,7 +414,7 @@ theorem mk_run (scope : Scope) (ctx : Ctx) (ty : Ty) (args : List Atom) :
   obtain ⟨l, hl⟩ := mapM_ok hls a (List.mem_of_getElem? ha)
   exact holds.atom_free hl hav
 
-theorem ctor_run (scope : Scope) (ctx : Ctx) (ty : Ty) (tag : Nat) (a : Atom) :
+private theorem ctor_run (scope : Scope) (ctx : Ctx) (ty : Ty) (tag : Nat) (a : Atom) :
     RunOk scope ctx (.ctor ty tag a) := by
   intro cells pc out st r h holds ev
   obtain ⟨_, hl, -⟩ :=
@@ -427,28 +425,28 @@ theorem ctor_run (scope : Scope) (ctx : Ctx) (ty : Ty) (tag : Nat) (a : Atom) :
   exact Ran.value holds (by simpa [pointsBelow] using holds.atom_free hl hv)
 
 /-- A reference made outside a `let` is refused. -/
-theorem ref_run (scope : Scope) (ctx : Ctx) (e : Exp)
+private theorem ref_run (scope : Scope) (ctx : Ctx) (e : Exp)
     (ref :
       (∃ x p, e = .borrow x p) ∨ (∃ p q, e = .borrow2 p q) ∨ ∃ x p lo hi, e = .slice x p lo hi) :
     RunOk scope ctx e := by
   intro _ _ _ _ _ h
   rcases ref with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;> cases h
 
-theorem exit_run (scope : Scope) (ctx : Ctx) (e : Exp) (leaves : e = .brk ∨ e = .cont) :
+private theorem exit_run (scope : Scope) (ctx : Ctx) (e : Exp) (leaves : e = .brk ∨ e = .cont) :
     RunOk scope ctx e := by
   intro cells pc out st r h holds ev
   obtain ⟨-, rfl⟩ := check_exit leaves h
   rcases leaves with rfl | rfl <;> cases ev <;>
     exact ⟨holds.tick, rfl, fun _ => Keeps.tick cells st, fun e _ => e⟩
 
-theorem ret_run (scope : Scope) (ctx : Ctx) (a : Atom) : RunOk scope ctx (.ret a) := by
+private theorem ret_run (scope : Scope) (ctx : Ctx) (a : Atom) : RunOk scope ctx (.ret a) := by
   intro cells pc out st r h holds ev
   obtain ⟨_, hl, -, rfl⟩ := check_ret h; obtain ⟨_, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
   exact ⟨holds.tick, holds.atom_free hl hv, fun _ => Keeps.tick cells st, fun e _ => e⟩
 
 /-! ## Terms that run others -/
 
-theorem seq_run {scope : Scope} {ctx : Ctx} {first second : Exp} (okFirst : RunOk scope ctx first)
+private theorem seq_run {scope : Scope} {ctx : Ctx} {first second : Exp} (okFirst : RunOk scope ctx first)
     (okSecond : RunOk scope ctx second) : RunOk scope ctx (.seq first second) := by
   intro cells pc out st r h holds ev
   obtain ⟨a, b, ha, hb, rfl⟩ := check_seq h
@@ -461,7 +459,7 @@ theorem seq_run {scope : Scope} {ctx : Ctx} {first second : Exp} (okFirst : RunO
     exact (okFirst _ _ _ _ _ ha holds.tick hf).subTick id (by simp_all [Out.at])
   · cases ev
 
-theorem ite_run {scope : Scope} {ctx : Ctx} {c : Atom} {t f : Exp} (okThen : RunOk scope ctx t)
+private theorem ite_run {scope : Scope} {ctx : Ctx} {c : Atom} {t f : Exp} (okThen : RunOk scope ctx t)
     (okElse : RunOk scope ctx f) : RunOk scope ctx (.ite c t f) := by
   intro cells pc out st r h holds ev
   obtain ⟨lc, ot, of, -, ht, hf, rfl⟩ := check_ite h
@@ -470,7 +468,7 @@ theorem ite_run {scope : Scope} {ctx : Ctx} {c : Atom} {t f : Exp} (okThen : Run
   · exact (okElse _ _ _ _ _ hf holds.tick ev).subTick (by simp_all) (by simp_all [Out.at])
   · cases ev
 
-theorem switch_run {scope : Scope} {ctx : Ctx} {a : Atom} {cases : List Nat} {arms : ExpList}
+private theorem switch_run {scope : Scope} {ctx : Ctx} {a : Atom} {cases : List Nat} {arms : ExpList}
     {dflt : Exp} (okArms : ArmsRunOk scope ctx arms) (okDflt : RunOk scope ctx dflt) :
     RunOk scope ctx (.switch a cases arms dflt) := by
   intro cells pc out st r h holds ev
@@ -480,7 +478,7 @@ theorem switch_run {scope : Scope} {ctx : Ctx} {a : Atom} {cases : List Nat} {ar
   · exact (okArms _ _ _ _ _ _ ha holds.tick ev).subTick (by simp_all) (by simp_all [Out.at])
   · exact (okDflt _ _ _ _ _ hd holds.tick ev).subTick (by simp_all) (by simp_all [Out.at])
 
-theorem cons_run {scope : Scope} {ctx : Ctx} {e : Exp} {es : ExpList} (okArm : RunOk scope ctx e)
+private theorem cons_run {scope : Scope} {ctx : Ctx} {e : Exp} {es : ExpList} (okArm : RunOk scope ctx e)
     (okRest : ArmsRunOk scope ctx es) : ArmsRunOk scope ctx (.cons e es) := by
   intro cells pc out k st r h holds ev
   obtain ⟨o, os, ho, hos, rfl⟩ := checkArms_cons h
@@ -495,7 +493,7 @@ theorem cons_run {scope : Scope} {ctx : Ctx} {e : Exp} {es : ExpList} (okArm : R
 reference keeps what the store holds, and changes only that cell, so a write into a secret cell
 keeps the public cells, the reference cells, and the world. The written cell held no reference, and
 a part of it replaced by a value without one leaves it without one. -/
-theorem Holds.set {cells : List Cell} {st st' : State} {path : Path} {secret : Bool} {v : Val}
+public theorem Holds.set {cells : List Cell} {st st' : State} {path : Path} {secret : Bool} {v : Val}
     (h : Holds cells st) (lies : LiesIn cells path secret) (free : refFree v = true)
     (set : st.set path v = some st') : Holds cells st' ∧ (secret = true → Keeps cells st st') := by
   unfold State.set at set
@@ -527,7 +525,7 @@ theorem Holds.set {cells : List Cell} {st st' : State} {path : Path} {secret : B
 
 /-- A cell bound to a reference or slice into an older cell that holds no reference and has the
 new cell's label holds what its label says. -/
-theorem CellOk.top {cells : List Cell} {cell : Cell} {v : Val} (ref : cell.ref = true)
+public theorem CellOk.top {cells : List Cell} {cell : Cell} {v : Val} (ref : cell.ref = true)
     (ok :
       ∃ path,
         v.target = some path ∧
@@ -542,7 +540,7 @@ theorem CellOk.top {cells : List Cell} {cell : Cell} {v : Val} (ref : cell.ref =
         rw [level_push lt]; exact label⟩⟩
 
 /-- A cell that holds a reference or slice points into an older cell of its label. -/
-theorem Holds.copy {cells : List Cell} {st : State} {idx : Nat} {c : Cell} {v : Val}
+private theorem Holds.copy {cells : List Cell} {st : State} {idx : Nat} {c : Cell} {v : Val}
     (h : Holds cells st) (hc : cells[idx]? = some c) (ref : c.ref = true)
     (got : st.cells[idx]? = some v) :
     ∃ path,
@@ -554,7 +552,7 @@ theorem Holds.copy {cells : List Cell} {st : State} {idx : Nat} {c : Cell} {v : 
 
 /-- A place the check accepts as an array or slice resolves into a cell of the label it gives,
 or holds a slice into one. -/
-theorem Holds.view {cells : List Cell} {st : State} {width : Width} {p : Place} {l : PlaceLabel}
+public theorem Holds.view {cells : List Cell} {st : State} {width : Width} {p : Place} {l : PlaceLabel}
     {path : Path} {v : Val} (h : Holds cells st) (hl : viewPlace cells p = .ok l)
     (hr : p.resolve width st = some path) (got : st.get path = some v) :
     (∀ elems, v = .agg elems → LiesIn cells path l.root) ∧
@@ -578,7 +576,7 @@ private theorem refBound_var {cells : List Cell} {st : State} {cell : Cell} {dir
 without changing the store, a reference or slice into a cell that holds no reference and has the
 label `refBound` gives. A borrow resolves its place into such a cell, a slice views one, and a
 copy of a reference variable points where the variable's own cell does. -/
-theorem refBound_run {cells : List Cell} {bound : Exp} {cell : Cell} {direct : Option Nat}
+public theorem refBound_run {cells : List Cell} {bound : Exp} {cell : Cell} {direct : Option Nat}
     {ctx : Ctx} {st : State} {r : Outcome} (h : refBound cells bound = some (.ok (cell, direct)))
     (holds : Holds cells st) (ev : bound.eval ctx st = some r) :
     ∃ v, r = .value v st.tick ∧ CellOk (cell :: cells) 0 cell v := by
@@ -616,7 +614,7 @@ theorem refBound_run {cells : List Cell} {bound : Exp} {cell : Cell} {direct : O
 
 /-! ## Terms that bind or write -/
 
-theorem letIn_run {scope : Scope} {ctx : Ctx} {ty : Ty} {bound body : Exp}
+private theorem letIn_run {scope : Scope} {ctx : Ctx} {ty : Ty} {bound body : Exp}
     (okBound : RunOk scope ctx bound) (okBody : RunOk scope ctx body) :
     RunOk scope ctx (.letIn ty bound body) := by
   intro cells pc out st r h holds ev
@@ -643,7 +641,7 @@ theorem letIn_run {scope : Scope} {ctx : Ctx} {ty : Ty} {bound body : Exp}
       exact (okBound _ _ _ _ _ hb holds.tick hv).subTick id (by simp_all [Out.at])
     · cases ev
 
-theorem assign_run {scope : Scope} {ctx : Ctx} {p : Place} {rhs : Exp}
+private theorem assign_run {scope : Scope} {ctx : Ctx} {p : Place} {rhs : Exp}
     (okRhs : RunOk scope ctx rhs) : RunOk scope ctx (.assign p rhs) := by
   intro cells pc out st r h holds ev
   obtain ⟨o, l, ho, hl, fits, rfl⟩ := check_assign h
@@ -663,7 +661,7 @@ theorem assign_run {scope : Scope} {ctx : Ctx} {p : Place} {rhs : Exp}
     exact (okRhs _ _ _ _ _ ho holds.tick hv).subTick id (by simp_all [Out.at])
   · cases ev
 
-theorem matchEnum_run {scope : Scope} {ctx : Ctx} {p : Place} {arms : ExpList}
+private theorem matchEnum_run {scope : Scope} {ctx : Ctx} {p : Place} {arms : ExpList}
     (okArms : ArmsRunOk scope ctx arms) : RunOk scope ctx (.matchEnum p arms) := by
   intro cells pc out st r h holds ev
   obtain ⟨l, o, hl, ho, rfl⟩ := check_matchEnum h
@@ -677,7 +675,7 @@ theorem matchEnum_run {scope : Scope} {ctx : Ctx} {p : Place} {arms : ExpList}
       (by simp_all [Out.at])
 
 /-- Iterations of a loop body that each keep the store keep it. -/
-theorem iterate_ran {cells : List Cell} {pc : Bool} {out : Out}
+public theorem iterate_ran {cells : List Cell} {pc : Bool} {out : Out}
     {body : Nat → State → Option Outcome}
     (step : ∀ i st r, Holds cells st → body i st = some r → Ran cells pc out st r) :
     ∀ (count counter : Nat) (st : State) (r : Outcome),
@@ -694,7 +692,7 @@ theorem iterate_ran {cells : List Cell} {pc : Bool} {out : Out}
     · rename_i hb; cases ev; exact step _ _ _ holds hb
     · cases ev
 
-theorem loop_run {scope : Scope} {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
+private theorem loop_run {scope : Scope} {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
     (okBody : RunOk scope ctx body) : RunOk scope ctx (.loop ty lo hi limit body) := by
   intro cells pc out st r h holds ev
   obtain ⟨ll, lh, o, -, -, ho, alt⟩ := check_loop h
@@ -713,7 +711,7 @@ theorem loop_run {scope : Scope} {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit
 /-! ## Calls -/
 
 /-- Labels that fit the parameters mark exactly the slices. -/
-theorem slicesFit_iff {slices : List Bool} {tys : List Ty} (h : slicesFit slices tys = true)
+public theorem slicesFit_iff {slices : List Bool} {tys : List Ty} (h : slicesFit slices tys = true)
     (k : Nat) : slices[k]? = some true ↔ (tys.map Inline.isSlice)[k]? = some true := by
   simp only [slicesFit, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
   rw [← h.2, List.getElem?_append]
@@ -725,12 +723,12 @@ theorem slicesFit_iff {slices : List Bool} {tys : List Ty} (h : slicesFit slices
 
 /-- Two lists of values that agree in shape at the slices one list of marks gives agree at the
 slices another gives, when both mark the same. -/
-theorem _root_.Millipede.Core.Noninterference.ShapeAgree.congr {a b : List Bool}
+public theorem _root_.Millipede.Core.Noninterference.ShapeAgree.congr {a b : List Bool}
     {vs₁ vs₂ : List Val} (same : ∀ k : Nat, a[k]? = some true ↔ b[k]? = some true)
     (h : Noninterference.ShapeAgree a vs₁ vs₂) : Noninterference.ShapeAgree b vs₁ vs₂ :=
   fun k e₁ e₂ hk => h k e₁ e₂ ((same k).mpr hk)
 
-theorem callLabel_ok {labels : Callee → Option FnLabels} {cells : List Cell} {pc : Bool}
+public theorem callLabel_ok {labels : Callee → Option FnLabels} {cells : List Cell} {pc : Bool}
     {callee : Callee} {sig : Sig} {args : List Atom} {value : Bool}
     (h : callLabel labels cells pc callee sig args = .ok value) :
     ∃ own ls,
@@ -760,7 +758,7 @@ theorem callLabel_ok {labels : Callee → Option FnLabels} {cells : List Cell} {
           | simp_all,
           by simp_all, by simp_all, fun _ => by simp_all, hw, (Except.ok.inj h).symm⟩
 
-theorem argLabels_getElem {cells : List Cell} :
+private theorem argLabels_getElem {cells : List Cell} :
     ∀ {tys : List Ty} {args : List Atom} {ls : List Bool},
       argLabels cells tys args = .ok ls →
         ∀ (i : Nat) (ty : Ty) (a : Atom),
@@ -775,11 +773,11 @@ theorem argLabels_getElem {cells : List Cell} :
     | succ i => simpa using argLabels_getElem hrest i t b (by simpa using ht) (by simpa using hb)
   | [], _ :: _, _, h, _, _, _, _, _ | _ :: _, [], _, h, _, _, _, _, _ => by cases h
 
-theorem isByRef_of_isExclusive {ty : Ty} (h : ty.isExclusive = true) : ty.isByRef = true := by
+public theorem isByRef_of_isExclusive {ty : Ty} (h : ty.isExclusive = true) : ty.isByRef = true := by
   cases ty <;> simp_all [Ty.isExclusive, Ty.isByRef]
 
 /-- Under a secret program counter, the check lets a call write back only into secret cells. -/
-theorem writesOk_secret :
+private theorem writesOk_secret :
     ∀ {tys : List Ty} {args : List Atom} {ls finals : List Bool},
       writesOk true tys args ls finals = .ok () →
         ∀ (i : Nat) (ty : Ty) (l : Bool),
@@ -804,7 +802,7 @@ theorem writesOk_secret :
   | _ :: _, [], _, _, h, _, _, _, _, _, _ | _ :: _, _ :: _, [], _, h, _, _, _, _, _, _ => by cases h
 
 /-- The label `argLabel` gives a reference or slice variable is its cell's. -/
-theorem argLabel_var {cells : List Cell} {ty : Ty} {idx : Nat} {l : Bool}
+public theorem argLabel_var {cells : List Cell} {ty : Ty} {idx : Nat} {l : Bool}
     (byRef : ty.isByRef = true) (hl : argLabel cells ty (.var idx) = .ok l) :
     ∃ c, cells[idx]? = some c ∧ c.ref = true ∧ c.secret = l := by
   simp only [argLabel, byRef, ite_true, refLabel] at hl
@@ -817,7 +815,7 @@ theorem argLabel_var {cells : List Cell} {ty : Ty} {idx : Nat} {l : Bool}
 
 /-- An argument the check accepts for a parameter passed by reference holds a reference or slice
 into a cell of the label it gives, and any other argument holds no reference. -/
-theorem Holds.arg {cells : List Cell} {st : State} {width : Width} {ty : Ty} {a : Atom} {l : Bool}
+private theorem Holds.arg {cells : List Cell} {st : State} {width : Width} {ty : Ty} {a : Atom} {l : Bool}
     {v : Val} (h : Holds cells st) (hl : argLabel cells ty a = .ok l)
     (hv : a.eval width st.cells = some v) :
     (ty.isByRef = true → ∃ path, v.target = some path ∧ LiesIn cells path l) ∧
@@ -836,7 +834,7 @@ theorem Holds.arg {cells : List Cell} {st : State} {width : Width} {ty : Ty} {a 
 
 /-- Each argument of a call the check accepts has a label, and points into a cell of that label
 when its parameter is passed by reference, or holds no reference when it is not. -/
-theorem Holds.args {cells : List Cell} {st : State} {width : Width} {tys : List Ty}
+public theorem Holds.args {cells : List Cell} {st : State} {width : Width} {tys : List Ty}
     {args : List Atom} {vals : List Val} {ls : List Bool} (h : Holds cells st)
     (hvals : args.mapM (Atom.eval width st.cells) = some vals)
     (hls : argLabels cells tys args = .ok ls) (i : Nat) (ty : Ty) (v : Val)
@@ -854,7 +852,7 @@ theorem Holds.args {cells : List Cell} {st : State} {width : Width} {tys : List 
 
 /-- The values a call passes hold no reference: a reference or slice argument points into a cell
 that holds none, and any other argument holds none. -/
-theorem Holds.passArgs {cells : List Cell} {st : State} {tys : List Ty} {vals passed : List Val}
+public theorem Holds.passArgs {cells : List Cell} {st : State} {tys : List Ty} {vals passed : List Val}
     (h : Holds cells st)
     (args :
       ∀ (i : Nat) (ty : Ty) (v : Val),
@@ -876,7 +874,7 @@ theorem Holds.passArgs {cells : List Cell} {st : State} {tys : List Ty} {vals pa
 
 /-- Writing back the final value of an exclusive argument that points into a cell that holds no
 reference keeps the store, and keeps the public cells when the cell is secret. -/
-theorem Holds.writeArg {cells : List Cell} {st st' : State} {v final : Val} {path : Path}
+public theorem Holds.writeArg {cells : List Cell} {st st' : State} {v final : Val} {path : Path}
     {secret : Bool} (h : Holds cells st) (points : v.target = some path)
     (lies : LiesIn cells path secret) (free : refFree final = true)
     (w : st.writeArg v final = some st') :
@@ -897,7 +895,7 @@ theorem Holds.writeArg {cells : List Cell} {st st' : State} {v final : Val} {pat
 /-- **A write-back keeps the store**: writing back final values without references through
 exclusive arguments that point into cells that hold none keeps the store, and keeps the public
 cells when, under a secret program counter, every such cell is secret. -/
-theorem Holds.writeBack {cells : List Cell} {pc : Bool} :
+public theorem Holds.writeBack {cells : List Cell} {pc : Bool} :
     ∀ {tys : List Ty} {vals finals : List Val} {st st' : State},
       Holds cells st →
         (∀ (i : Nat) (ty : Ty) (v : Val),
@@ -931,7 +929,7 @@ theorem Holds.writeBack {cells : List Cell} {pc : Bool} :
 back values without references, and writes them only into cells that hold none. Under a secret
 program counter the check lets it write back only into secret cells and refuses a callee that may
 reach the world, so the callee is a function whose labels say that it keeps the world. -/
-theorem call_run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
+private theorem call_run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
     (width : Width) (o : Oracle) (callee : Callee) (sig : Sig) (args : List Atom) :
     RunOk scope ⟨width, env o, o⟩ (.call callee sig args) := by
   intro cells pc out st r h holds ev
@@ -974,7 +972,7 @@ theorem call_run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled sco
 mutual
 /-- Every run of a term the check accepts keeps the store's labels, by structural induction on the
 term. -/
-theorem runs {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
+private theorem runs {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
     (width : Width) (o : Oracle) : (e : Exp) → RunOk scope ⟨width, env o, o⟩ e
   | .atom a => atom_run _ _ a
   | .bin op ty a b => arith_run _ _ _ (.inl ⟨op, ty, a, b, rfl⟩)
@@ -999,7 +997,7 @@ theorem runs {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.l
   | .cont => exit_run _ _ _ (.inr rfl)
   | .ret a => ret_run _ _ a
 /-- Every run of an arm of a list the check accepts keeps the store's labels. -/
-theorem armsRuns {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
+private theorem armsRuns {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
     (width : Width) (o : Oracle) : (arms : ExpList) → ArmsRunOk scope ⟨width, env o, o⟩ arms
   | .nil => fun _ _ _ _ _ _ _ _ ev => by cases ev
   | .cons e es => cons_run (runs envOk width o e) (armsRuns envOk width o es)
@@ -1010,7 +1008,7 @@ end
 labels `cells` say, ends in a store that holds what they say and with a value without references.
 Under a secret program counter it changes no public cell and no event, and it leaves its block
 early only when the check's outcome says that it may. -/
-theorem run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
+public theorem run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
     {width : Width} {o : Oracle} {e : Exp} {cells : List Cell} {pc : Bool} {out : Out} {st : State}
     {r : Outcome} (h : check scope cells pc e = .ok out) (holds : Holds cells st)
     (ev : e.eval ⟨width, env o, o⟩ st = some r) : Ran cells pc out st r :=

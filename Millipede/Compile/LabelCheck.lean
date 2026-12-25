@@ -35,15 +35,13 @@ function's result secret. A function generic over label variables is checked at 
 instantiation of them.
 -/
 
-@[expose] public section
-
 namespace Millipede.LabelCheck
 
 open Millipede.Core
 
 /-- What the check knows of a cell of the store: whether its value is secret and whether it holds a
 reference or slice, whose label is then that of the cell it points into. This is data. -/
-structure Cell where
+public structure Cell where
   /-- whether the value is secret -/
   secret : Bool
   /-- whether the cell holds a reference or a slice -/
@@ -52,7 +50,7 @@ structure Cell where
 
 /-- Why a check fails: a cell, by de Bruijn index, that must be secret, which the `let` that binds
 it makes secret and checks again, or a refusal with its reason. -/
-inductive Fail where
+public inductive Fail where
   /-- the cell with this index must be secret -/
   | raise (idx : Nat)
   /-- a refusal -/
@@ -60,16 +58,16 @@ inductive Fail where
   deriving Repr, Inhabited
 
 /-- What a check gives. -/
-abbrev Result (α : Type) :=
+public abbrev Result (α : Type) :=
   Except Fail α
 
 /-- Refuse with `reason`. -/
-def refuse {α : Type} (reason : String) : Result α :=
+@[expose] public def refuse {α : Type} (reason : String) : Result α :=
   .error (.refuse reason)
 
 /-- A failure as the scope outside one more binder sees it: a cell the binder binds can no longer
 be raised. -/
-def unbind {α : Type} : Result α → Result α
+@[expose] public def unbind {α : Type} : Result α → Result α
   | .error (.raise 0) => refuse "a variable would need a secret label that it cannot take"
   | .error (.raise (idx + 1)) => .error (.raise idx)
   | r => r
@@ -78,7 +76,7 @@ def unbind {α : Type} : Result α → Result α
 
 /-- The label of an atom's value: a literal is public, and a variable that holds a reference has
 no value an operation may use. -/
-def atomLabel (cells : List Cell) : Atom → Result Bool
+@[expose] public def atomLabel (cells : List Cell) : Atom → Result Bool
   | .var idx =>
     match cells[idx]? with
     | some cell => if cell.ref then refuse "a reference is used as a value" else .ok cell.secret
@@ -86,7 +84,7 @@ def atomLabel (cells : List Cell) : Atom → Result Bool
   | .lit .. | .unit => .ok false
 
 /-- The label of the cell a reference or slice variable points into. -/
-def refLabel (cells : List Cell) (idx : Nat) : Result Bool :=
+@[expose] public def refLabel (cells : List Cell) (idx : Nat) : Result Bool :=
   match cells[idx]? with
   | some cell => if cell.ref then .ok cell.secret else refuse "a variable is not a reference"
   | none => refuse "a variable is out of scope"
@@ -94,7 +92,7 @@ def refLabel (cells : List Cell) (idx : Nat) : Result Bool :=
 /-- The labels of a place, which is data: the label of the cell it lies in, the join of the
 labels of the indices that choose it within the cell, and the variable it starts from, whose
 `let` may raise the cell's label, or the `let` of the variable it borrows when it is a reference. -/
-structure PlaceLabel where
+public structure PlaceLabel where
   /-- the label of the cell -/
   root : Bool
   /-- the join of the labels of the indices -/
@@ -104,14 +102,14 @@ structure PlaceLabel where
 
 /-- The labels of a variable seen as the array a slice views: a slice variable lies in the cell
 it points into, and any other variable is its own cell. -/
-def viewLabel (cells : List Cell) (idx : Nat) : Result PlaceLabel :=
+@[expose] public def viewLabel (cells : List Cell) (idx : Nat) : Result PlaceLabel :=
   match cells[idx]? with
   | some cell => .ok ⟨cell.secret, false, some idx⟩
   | none => refuse "a variable is out of scope"
 
 /-- The labels of a place. A place starts from a variable that holds no reference, dereferences a
 reference variable, or indexes a slice variable. -/
-def placeLabel (cells : List Cell) : Place → Result PlaceLabel
+@[expose] public def placeLabel (cells : List Cell) : Place → Result PlaceLabel
   | .var idx =>
     match cells[idx]? with
     | some cell =>
@@ -135,13 +133,13 @@ def placeLabel (cells : List Cell) : Place → Result PlaceLabel
     | _ => refuse "only a reference variable is dereferenced"
 
 /-- The labels of a place seen as an array or a slice. -/
-def viewPlace (cells : List Cell) (p : Place) : Result PlaceLabel :=
+@[expose] public def viewPlace (cells : List Cell) (p : Place) : Result PlaceLabel :=
   match p with
   | .var idx => viewLabel cells idx
   | _ => placeLabel cells p
 
 /-- Whether a place is a variable that holds a reference or a slice. -/
-def isRefVar (cells : List Cell) : Place → Bool
+@[expose] public def isRefVar (cells : List Cell) : Place → Bool
   | .var idx =>
     match cells[idx]? with
     | some cell => cell.ref
@@ -150,7 +148,7 @@ def isRefVar (cells : List Cell) : Place → Bool
 
 /-- The label of the length of a place seen as an array or a slice: public for a slice variable,
 and otherwise its elements' label joined with the label of the indices that choose it. -/
-def lenLabel (cells : List Cell) (p : Place) : Result Bool := do
+@[expose] public def lenLabel (cells : List Cell) (p : Place) : Result Bool := do
   let l ← viewPlace cells p
   return (l.root && !isRefVar cells p) || l.index
 
@@ -158,7 +156,7 @@ def lenLabel (cells : List Cell) (p : Place) : Result Bool := do
 a reference variable, or none for any other term: the label of the cell it points into, to which
 the indices that choose its target flow, and the variable whose `let` may raise the label. A slice
 is cut only at public bounds. -/
-def refBound (cells : List Cell) : Exp → Option (Result (Cell × Option Nat))
+@[expose] public def refBound (cells : List Cell) : Exp → Option (Result (Cell × Option Nat))
   | .borrow _ p =>
     some do
       let l ← placeLabel cells p
@@ -191,7 +189,7 @@ def refBound (cells : List Cell) : Exp → Option (Result (Cell × Option Nat))
 
 /-- The label of a call's argument for a parameter of type `ty`: a reference or slice argument has
 the label of the cell it points into, and any other the label of its value. -/
-def argLabel (cells : List Cell) (ty : Ty) (a : Atom) : Result Bool :=
+@[expose] public def argLabel (cells : List Cell) (ty : Ty) (a : Atom) : Result Bool :=
   if ty.isByRef then
     match a with
     | .var idx => refLabel cells idx
@@ -199,7 +197,7 @@ def argLabel (cells : List Cell) (ty : Ty) (a : Atom) : Result Bool :=
   else atomLabel cells a
 
 /-- The labels of a call's arguments, one for each parameter. -/
-def argLabels (cells : List Cell) : List Ty → List Atom → Result (List Bool)
+@[expose] public def argLabels (cells : List Cell) : List Ty → List Atom → Result (List Bool)
   | [], [] => .ok []
   | ty :: tys, a :: as => do
     return (← argLabel cells ty a) :: (← argLabels cells tys as)
@@ -208,11 +206,11 @@ def argLabels (cells : List Cell) : List Ty → List Atom → Result (List Bool)
 /-- The instantiation of a callee's label variables at a call: a variable is secret when an
 argument is secret at a parameter whose label names it, the least instantiation at which every
 argument flows to its parameter. -/
-def instOf (params : List SigLabel) (args : List Bool) (var : Nat) : Bool :=
+@[expose] public def instOf (params : List SigLabel) (args : List Bool) (var : Nat) : Bool :=
   (params.zip args).any fun pair => pair.2 && pair.1.vars.contains var
 
 /-- Whether each argument's label flows to its parameter's. -/
-def flowsAll : List Bool → List Bool → Bool
+@[expose] public def flowsAll : List Bool → List Bool → Bool
   | [], [] => true
   | a :: as, p :: ps => (!a || p) && flowsAll as ps
   | _, _ => false
@@ -221,7 +219,7 @@ def flowsAll : List Bool → List Bool → Bool
 argument points into: the final values' labels `finals`, joined with the program counter, flow to
 the labels `labels` of the arguments `args` of the exclusive parameters among `tys`. A public
 argument that would take a secret is raised. -/
-def writesOk (pc : Bool) : List Ty → List Atom → List Bool → List Bool → Result Unit
+@[expose] public def writesOk (pc : Bool) : List Ty → List Atom → List Bool → List Bool → Result Unit
   | [], [], [], [] => .ok ()
   | ty :: tys, a :: as, l :: ls, finals =>
     if ty.isExclusive then
@@ -237,14 +235,14 @@ def writesOk (pc : Bool) : List Ty → List Atom → List Bool → List Bool →
   | _, _, _, _ => refuse "a callee's labels do not fit its parameters"
 
 /-- The labels of the exclusive parameters among `tys`, of labels `labels`. -/
-def exclusiveLabels {α : Type} : List Ty → List α → List α
+@[expose] public def exclusiveLabels {α : Type} : List Ty → List α → List α
   | ty :: tys, l :: ls =>
     if ty.isExclusive then l :: exclusiveLabels tys ls else exclusiveLabels tys ls
   | _, _ => []
 
 /-- Whether a call of a callee with labels `labels` may append events to the world: a function as
 its labels say, and an extern always. -/
-def reachesWorld (callee : Callee) (labels : FnLabels) : Bool :=
+@[expose] public def reachesWorld (callee : Callee) (labels : FnLabels) : Bool :=
   match callee with
   | .fn _ => labels.effectful
   | _ => true
@@ -253,7 +251,7 @@ def reachesWorld (callee : Callee) (labels : FnLabels) : Bool :=
 function's as its labels say, and an extern's the label of its parameter joined with the label of
 its result, because the oracle chooses what an extern writes. The answer's bytes are laid over the
 exclusive parameters at offsets that their types and their lengths set, which are public. -/
-def finalLabels (callee : Callee) (labels : FnLabels) (tys : List Ty) (inst : Nat → Bool) :
+@[expose] public def finalLabels (callee : Callee) (labels : FnLabels) (tys : List Ty) (inst : Nat → Bool) :
     List Bool :=
   match callee with
   | .fn _ => labels.finals.map (·.at inst)
@@ -261,17 +259,17 @@ def finalLabels (callee : Callee) (labels : FnLabels) (tys : List Ty) (inst : Na
 
 /-- Whether `slices` says which of the parameters of types `tys` are slices, those after its end
 none. -/
-def slicesFit (slices : List Bool) (tys : List Ty) : Bool :=
+@[expose] public def slicesFit (slices : List Bool) (tys : List Ty) : Bool :=
   slices.length ≤ tys.length &&
     slices ++ List.replicate (tys.length - slices.length) false == tys.map Inline.isSlice
 
 /-- Whether a label names no label variable. -/
-def _root_.Millipede.Core.SigLabel.fixed (label : SigLabel) : Bool :=
+@[expose] public def _root_.Millipede.Core.SigLabel.fixed (label : SigLabel) : Bool :=
   label.vars.isEmpty
 
 /-- The label of a call's result, with the checks of its arguments against the callee's labels
 at the least instantiation of the callee's variables. An extern's labels name no variable. -/
-def callLabel (labels : Callee → Option FnLabels) (cells : List Cell) (pc : Bool) (callee : Callee)
+@[expose] public def callLabel (labels : Callee → Option FnLabels) (cells : List Cell) (pc : Bool) (callee : Callee)
     (sig : Sig) (args : List Atom) : Result Bool := do
   let some own := labels callee | refuse "a callee has no labels"
   let argLs ← argLabels cells sig.params args
@@ -297,7 +295,7 @@ def callLabel (labels : Callee → Option FnLabels) (cells : List Cell) (pc : Bo
 /-- What the check gives for a term, which is data: the label of its value, joined with the
 program counter and with `exit`, and whether it may leave its block early, by `break`, `continue`
 or `return`, under a secret program counter. -/
-structure Out where
+public structure Out where
   /-- the label of the value -/
   value : Bool
   /-- whether the term may leave early under a secret program counter -/
@@ -305,12 +303,12 @@ structure Out where
 
 /-- The outcome of a term under the program counter `pc` with value label `value` and exit label
 `exit`. -/
-def Out.at (pc value exit : Bool) : Out :=
+@[expose] public def Out.at (pc value exit : Bool) : Out :=
   ⟨value || pc || exit, exit⟩
 
 /-- What the check of a function's body reads, which is data: the labels of the callees and the
 label of the result. -/
-structure Scope where
+public structure Scope where
   /-- the labels of each callee -/
   labels : Callee → Option FnLabels
   /-- the label of the result -/
@@ -318,7 +316,7 @@ structure Scope where
 
 /-- Refuse an early exit under a secret program counter when the result is public, since whether
 the function leaves there shows the condition. -/
-def exitOk (scope : Scope) (pc : Bool) : Result Unit :=
+@[expose] public def exitOk (scope : Scope) (pc : Bool) : Result Unit :=
   if pc && !scope.result then
     refuse
       "a function with a public result leaves early under a secret \
@@ -328,7 +326,7 @@ def exitOk (scope : Scope) (pc : Bool) : Result Unit :=
 mutual
 /-- Check a term run in a store whose cells have the labels `cells`, innermost first, under the
 program counter `pc`. -/
-def check (scope : Scope) : List Cell → Bool → Exp → Result Out
+@[expose] public def check (scope : Scope) : List Cell → Bool → Exp → Result Out
   | cells, pc, .atom a => do
     return .at pc (← atomLabel cells a) false
   | cells, pc, .bin _ _ a b => do
@@ -419,7 +417,7 @@ def check (scope : Scope) : List Cell → Bool → Exp → Result Out
     else
       return .at pc false pc
 /-- Check each arm of a `match`. -/
-def checkArms (scope : Scope) : List Cell → Bool → ExpList → Result Out
+@[expose] public def checkArms (scope : Scope) : List Cell → Bool → ExpList → Result Out
   | _, pc, .nil => .ok (.at pc false false)
   | cells, pc, .cons e es => do
     let o ← check scope cells pc e
@@ -432,17 +430,17 @@ end
 /-- The labels of the cells a function's body starts with, innermost first: the parameters, the
 last one first, above the targets of the reference and slice parameters, which have their
 parameters' labels and hold no reference. -/
-def entryCells (params : List Ty) (secret : List Bool) : List Cell :=
+@[expose] public def entryCells (params : List Ty) (secret : List Bool) : List Cell :=
   let pairs := params.zip secret
   (pairs.map fun pair => ⟨pair.2, pair.1.isByRef⟩).reverse ++
     ((pairs.filter (·.1.isByRef)).map fun pair => ⟨pair.2, false⟩).reverse
 
 /-- Whether the labels of a function name only its own label variables. -/
-def _root_.Millipede.Core.FnLabels.closed (own : FnLabels) : Bool :=
+@[expose] public def _root_.Millipede.Core.FnLabels.closed (own : FnLabels) : Bool :=
   (own.result :: own.params ++ own.finals).all fun l => l.vars.all (· < own.vars)
 
 /-- Check a function at one instantiation `inst` of its label variables. -/
-def fnAt (labels : Callee → Option FnLabels) (f : Fn) (own : FnLabels) (inst : Nat → Bool) :
+@[expose] public def fnAt (labels : Callee → Option FnLabels) (f : Fn) (own : FnLabels) (inst : Nat → Bool) :
     Result Unit := do
   let params := own.params.map (·.at inst)
   let result := own.result.at inst
@@ -462,12 +460,12 @@ def fnAt (labels : Callee → Option FnLabels) (f : Fn) (own : FnLabels) (inst :
           .ok ()
 
 /-- Every instantiation of `count` label variables, each a list of their labels. -/
-def instantiations : Nat → List (List Bool)
+@[expose] public def instantiations : Nat → List (List Bool)
   | 0 => [[]]
   | count + 1 => (instantiations count).flatMap fun inst => [false :: inst, true :: inst]
 
 /-- Check a function at every instantiation of its label variables. -/
-def fnOk (labels : Callee → Option FnLabels) (f : Fn) (own : FnLabels) : Result Unit := do
+@[expose] public def fnOk (labels : Callee → Option FnLabels) (f : Fn) (own : FnLabels) : Result Unit := do
   if !own.closed then
     refuse "the labels name a label variable the function does not have"
   else
@@ -477,7 +475,7 @@ def fnOk (labels : Callee → Option FnLabels) (f : Fn) (own : FnLabels) : Resul
 
 mutual
 /-- What each call of a term calls. -/
-def calleesOf : Exp → List Callee
+public def calleesOf : Exp → List Callee
   | .call callee _ _ => [callee]
   | .letIn _ a b | .seq a b | .ite _ a b => calleesOf a ++ calleesOf b
   | .assign _ rhs | .loop _ _ _ _ rhs => calleesOf rhs
@@ -486,7 +484,7 @@ def calleesOf : Exp → List Callee
   | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice .. |
     .len _ | .mk .. | .ctor .. | .brk | .cont | .ret _ => []
 /-- What each call of a list of arms calls. -/
-def armCallees : ExpList → List Callee
+public def armCallees : ExpList → List Callee
   | .nil => []
   | .cons arm rest => calleesOf arm ++ armCallees rest
 end
@@ -494,7 +492,7 @@ end
 /-- The labels a module may rely on for the function or instance with symbol `sym`: those of the
 module's own function, of the generic function of one of its instances, or of a declaration it is
 compiled with, or `none` when it names no label. A symbol that none of them defines is an error. -/
-def declaredLabels (imports : List Decl) (module : Module) (sym : String) :
+private def declaredLabels (imports : List Decl) (module : Module) (sym : String) :
     Except String (Option FnLabels) :=
   match module.fns.find? (·.name == sym), module.instances.find? (·.symbol == sym),
     Decl.find? imports sym with
@@ -509,12 +507,12 @@ def declaredLabels (imports : List Decl) (module : Module) (sym : String) :
 
 /-- Whether labels make every parameter public, as a function that names no label has them. A
 secret result or final value is what a caller may always assume. -/
-def _root_.Millipede.Core.FnLabels.public (labels : FnLabels) : Bool :=
+public def _root_.Millipede.Core.FnLabels.public (labels : FnLabels) : Bool :=
   labels.params.all fun l => !l.secret && l.vars.isEmpty
 
 /-- Check the labels a function records for each function it calls against what the callee
 publishes. An extern's labels are trusted, as its contract is. -/
-def checkTable (imports : List Decl) (module : Module) (f : Fn) (info : LabelInfo) :
+private def checkTable (imports : List Decl) (module : Module) (f : Fn) (info : LabelInfo) :
     Except String Unit :=
   info.callees.forM fun
     | (.fn sym, labels) => do
@@ -529,7 +527,7 @@ def checkTable (imports : List Decl) (module : Module) (f : Fn) (info : LabelInf
 
 /-- Check one function: its record of its callees' labels, then, unless it releases information
 with `declassify` or `endorse`, its body. -/
-def checkFn (imports : List Decl) (module : Module) (f : Fn) : Except String Unit :=
+private def checkFn (imports : List Decl) (module : Module) (f : Fn) : Except String Unit :=
   match f.labels with
   | none => .ok ()
   | some info => do
@@ -545,7 +543,7 @@ def checkFn (imports : List Decl) (module : Module) (f : Fn) : Except String Uni
       .error s!"{f.name}: a parameter would need a secret label"
 
 /-- Check the labels of each function of a module, against the declarations it is compiled with. -/
-def module (imports : List Decl) (module : Module) : Except String Unit :=
+public def module (imports : List Decl) (module : Module) : Except String Unit :=
   module.fns.forM (checkFn imports module)
 
 end Millipede.LabelCheck

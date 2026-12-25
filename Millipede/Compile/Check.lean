@@ -20,14 +20,12 @@ A term that leaves by `return`, `break` or `continue` on every path has the type
 agrees with any other type where two branches of an `if` or `match` meet.
 -/
 
-@[expose] public section
-
 namespace Millipede.Check
 
 open Millipede.Core
 
 /-- How a variable was bound, which decides whether it may be assigned. This is data. -/
-inductive Binder where
+public inductive Binder where
   /-- a parameter of the function -/
   | param
   /-- a `let` of the body -/
@@ -40,7 +38,7 @@ inductive Binder where
 
 /-- A variable in scope while a function is checked: its type and how it was bound. This is
 data. -/
-structure Var where
+public structure Var where
   /-- the variable's type -/
   ty : Ty
   /-- how the variable was bound -/
@@ -49,7 +47,7 @@ structure Var where
 
 /-- What a term is checked against, which is data: the word width, the variables in scope, the
 function's result type, whether the term is inside a loop, and the functions it may call. -/
-structure Ctx where
+public structure Ctx where
   /-- the width of a word -/
   width : Width
   /-- the variables in scope, innermost first -/
@@ -62,17 +60,17 @@ structure Ctx where
   callable : List (String × Sig)
 
 /-- The context with one more innermost variable. -/
-def Ctx.push (ctx : Ctx) (ty : Ty) (binder : Binder) : Ctx :=
+@[expose] public def Ctx.push (ctx : Ctx) (ty : Ty) (binder : Binder) : Ctx :=
   { ctx with vars := ⟨ty, binder⟩ :: ctx.vars }
 
 /-- The variable with de Bruijn index `idx`. -/
-def Ctx.var (ctx : Ctx) (idx : Nat) : Except String Var :=
+@[expose] public def Ctx.var (ctx : Ctx) (idx : Nat) : Except String Var :=
   match ctx.vars[idx]? with
   | some v => .ok v
   | none => .error s!"variable {idx} is not in scope"
 
 /-- The type of an atom. A literal must fit its type. -/
-def atomTy (ctx : Ctx) : Atom → Except String Ty
+@[expose] public def atomTy (ctx : Ctx) : Atom → Except String Ty
   | .var idx => return (← ctx.var idx).ty
   | .lit s value =>
     if value < s.size ctx.width then .ok (.scalar s)
@@ -80,14 +78,14 @@ def atomTy (ctx : Ctx) : Atom → Except String Ty
   | .unit => .ok .unit
 
 /-- Require an atom to have a type. -/
-def expectAtom (ctx : Ctx) (a : Atom) (ty : Ty) (what : String) : Except String Unit := do
+@[expose] public def expectAtom (ctx : Ctx) (a : Atom) (ty : Ty) (what : String) : Except String Unit := do
   let t ← atomTy ctx a
   unless t == ty do
     throw s!"{what}: expected {repr ty}, found {repr t}"
 
 /-- Whether a place may be written: an element of an exclusive slice, a place reached through an
 exclusive reference, or a path without dereference or slice from a local variable. -/
-def placeWritable (ctx : Ctx) : Place → Except String Bool
+@[expose] public def placeWritable (ctx : Ctx) : Place → Except String Bool
   | .var idx => return (← ctx.var idx).binder == .local
   | .field base _ => placeWritable ctx base
   | .index base _ => do
@@ -133,17 +131,17 @@ where
         throw s!"a dereference of a value of type {repr t}, which is not a reference"
 
 /-- The type of a place. -/
-abbrev placeTy (ctx : Ctx) (p : Place) : Except String Ty :=
+public abbrev placeTy (ctx : Ctx) (p : Place) : Except String Ty :=
   placeWritable.placeTy ctx p
 
 /-- Require a place to be writable. -/
-def expectWritable (ctx : Ctx) (p : Place) (what : String) : Except String Unit := do
+@[expose] public def expectWritable (ctx : Ctx) (p : Place) (what : String) : Except String Unit := do
   unless ← placeWritable ctx p do
     throw s!"{what} of a place that is not a `let mut` variable or reached through `&mut`"
 
 /-- Whether a type may be held by a `let` variable: a value type, or a reference or slice to
 values that hold no reference, or a pair of exclusive references from a double borrow. -/
-def localTyOk : Ty → Bool
+@[expose] public def localTyOk : Ty → Bool
   | .ref _ t | .slice _ t => !Lower.Ty.holdsRef t
   | .struct (.cons (.ref true a) (.cons (.ref true b) .nil)) false =>
     !Lower.Ty.holdsRef a && !Lower.Ty.holdsRef b
@@ -151,12 +149,12 @@ def localTyOk : Ty → Bool
 
 /-- Whether a scalar type is `Int64`, `UInt32` or `Int32`, whose conversions are `conv` and
 `convW`. -/
-def _root_.Millipede.Core.Scalar.usesConv : Scalar → Bool
+@[expose] public def _root_.Millipede.Core.Scalar.usesConv : Scalar → Bool
   | .i64 | .u32 | .i32 => true
   | _ => false
 
 /-- The type of a scalar operation's result, or a refusal when the type lacks the operation. -/
-def binTy (op : BinOp) (s : Scalar) : Except String Ty :=
+@[expose] public def binTy (op : BinOp) (s : Scalar) : Except String Ty :=
   let ok (allowed : Bool) (name : String) : Except String Ty :=
     if allowed then .ok (.scalar s) else .error s!"{name} is not defined on {repr s}"
   match op with
@@ -168,7 +166,7 @@ def binTy (op : BinOp) (s : Scalar) : Except String Ty :=
   | .eq | .ne | .lt | .le => .ok .bool
 
 /-- The type of a unary operation's result, or a refusal. -/
-def unTy (op : UnOp) (s : Scalar) : Except String Ty :=
+@[expose] public def unTy (op : UnOp) (s : Scalar) : Except String Ty :=
   match op, s with
   | .not, .usize => .error "`not` is not defined on usize"
   | .not, s => .ok (.scalar s)
@@ -183,7 +181,7 @@ def unTy (op : UnOp) (s : Scalar) : Except String Ty :=
     else .error s!"no wrapping conversion from {repr s} to {repr target}"
 
 /-- Whether two places are the same path. -/
-def samePlace : Place → Place → Bool
+@[expose] public def samePlace : Place → Place → Bool
   | .var i, .var j => i == j
   | .field p k, .field q l => k == l && samePlace p q
   | .index p i, .index q j => i == j && samePlace p q
@@ -191,14 +189,14 @@ def samePlace : Place → Place → Bool
   | _, _ => false
 
 /-- The variable at the root of a place. -/
-def placeRoot : Place → Nat
+@[expose] public def placeRoot : Place → Nat
   | .var idx => idx
   | .field base _ | .index base _ | .deref base => placeRoot base
 
 mutual
 /-- Whether a term assigns to a place whose root variable is bound outside it, where `depth`
 variables are bound between the term and the point where it is checked. -/
-def assignsOutside (depth : Nat) : Exp → Bool
+@[expose] public def assignsOutside (depth : Nat) : Exp → Bool
   | .assign p rhs => depth ≤ placeRoot p || assignsOutside depth rhs
   | .letIn _ bound body => assignsOutside depth bound || assignsOutside (depth + 1) body
   | .seq a b | .ite _ a b => assignsOutside depth a || assignsOutside depth b
@@ -209,25 +207,25 @@ def assignsOutside (depth : Nat) : Exp → Bool
     .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont | .ret _ => false
 /-- Whether any of a list of arms, each binding `depth` variables more than the point where it
 is checked, assigns to a place whose root variable is bound outside it. -/
-def armsAssignOutside (depth : Nat) : ExpList → Bool
+@[expose] public def armsAssignOutside (depth : Nat) : ExpList → Bool
   | .nil => false
   | .cons arm rest => assignsOutside depth arm || armsAssignOutside depth rest
 end
 
 /-- The common type of two branches, either of which may never finish normally. -/
-def join (a b : Option Ty) (what : String) : Except String (Option Ty) :=
+@[expose] public def join (a b : Option Ty) (what : String) : Except String (Option Ty) :=
   match a, b with
   | none, t | t, none => .ok t
   | some s, some t =>
     if s == t then .ok (some s) else .error s!"{what} have different types {repr s} and {repr t}"
 
 /-- Whether a parameter type may be passed to a system call: a scalar, or a slice of bytes. -/
-def externParamOk : Ty → Bool
+@[expose] public def externParamOk : Ty → Bool
   | .scalar _ | .slice _ (.scalar .u8) => true
   | _ => false
 
 /-- Check the arguments of a call against the parameter types. -/
-def checkArgs (ctx : Ctx) : List Ty → List Atom → Except String Unit
+@[expose] public def checkArgs (ctx : Ctx) : List Ty → List Atom → Except String Unit
   | [], [] => .ok ()
   | t :: ts, a :: as => do
     expectAtom ctx a t "an argument"
@@ -236,7 +234,7 @@ def checkArgs (ctx : Ctx) : List Ty → List Atom → Except String Unit
 
 mutual
 /-- The type of a term, or `none` when it never finishes normally. -/
-def typeOf (ctx : Ctx) : Exp → Except String (Option Ty)
+@[expose] public def typeOf (ctx : Ctx) : Exp → Except String (Option Ty)
   | .atom a => return some (← atomTy ctx a)
   | .bin op s lhs rhs => do
     expectAtom ctx lhs (.scalar s) "an operand"
@@ -418,14 +416,14 @@ def typeOf (ctx : Ctx) : Exp → Except String (Option Ty)
     expectAtom ctx a ctx.result "the value of `return`"
     return none
 /-- The common type of the arms of an enum `match`, one per payload type. -/
-def armsTy (ctx : Ctx) : TyList → ExpList → Except String (Option Ty)
+@[expose] public def armsTy (ctx : Ctx) : TyList → ExpList → Except String (Option Ty)
   | .nil, .nil => .error "a `match` without arms"
   | .cons t .nil, .cons arm .nil => typeOf (ctx.push t .payload) arm
   | .cons t ts, .cons arm rest => do
     join (← typeOf (ctx.push t .payload) arm) (← armsTy ctx ts rest) "the arms of a `match`"
   | _, _ => .error "a `match` whose arms are not one per constructor"
 /-- The common type of `count` arms of a `match` on numerals. -/
-def casesTy (ctx : Ctx) : Nat → ExpList → Except String (Option Ty)
+@[expose] public def casesTy (ctx : Ctx) : Nat → ExpList → Except String (Option Ty)
   | 0, .nil => .ok none
   | n + 1, .cons arm rest => do
     join (← typeOf ctx arm) (← casesTy ctx n rest) "the arms of a `match`"
@@ -434,7 +432,7 @@ end
 
 /-- Check one function, given the functions it may call: its signature has a word convention,
 and its body has its result type. -/
-def fn (width : Width) (callable : List (String × Sig)) (f : Fn) : Except String Unit := do
+@[expose] public def fn (width : Width) (callable : List (String × Sig)) (f : Fn) : Except String Unit := do
   let fail (msg : String) : Except String Unit := .error s!"function {f.name}: {msg}"
   match Lower.Convention.ofSig width f.sig with
   | .error e =>
@@ -455,7 +453,7 @@ def fn (width : Width) (callable : List (String × Sig)) (f : Fn) : Except Strin
         fail s!"the body has type {repr t} but the result type is {repr f.sig.result}"
 
 /-- Check a module: each function may call the imports and the functions before it. -/
-def module (width : Width) (m : Module) : Except String Unit := do
+@[expose] public def module (width : Width) (m : Module) : Except String Unit := do
   let mut callable := m.imports
   for f in m.fns do
     fn width callable f

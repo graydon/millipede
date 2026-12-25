@@ -19,8 +19,6 @@ elements back first, as the body writes them in place before the substitute's wr
 Runs are compared by `Runs`, which ignores the count of steps.
 -/
 
-@[expose] public section
-
 namespace Millipede.Inline
 
 open Millipede.Core
@@ -30,35 +28,35 @@ open Borrow.NoAlias (refFree)
 
 /-- A term runs from every state with the cells and world of `st` to an outcome with the signal,
 cells and world of `out`, whatever steps each counts. This is a `Prop`. -/
-def Runs (ctx : Ctx) (e : Exp) (st : State) (out : Core.Outcome) : Prop :=
+public def Runs (ctx : Ctx) (e : Exp) (st : State) (out : Core.Outcome) : Prop :=
   ∀ st', st.Same st' → ∃ out', e.eval ctx st' = some out' ∧ out.Same out'
 
 /-- An outcome with `k` cells dropped from its state, as the ends of `k` scopes drop them. -/
-def popN : Nat → Core.Outcome → Core.Outcome
+private def popN : Nat → Core.Outcome → Core.Outcome
   | 0, out => out
   | k + 1, out => (popN k out).pop
 
-theorem popN_cells :
+private theorem popN_cells :
     ∀ (k : Nat) (out : Core.Outcome), (popN k out).state.cells = out.state.cells.drop k
   | 0, _ => rfl
   | k + 1, out => by simp only [popN, Outcome.pop, State.pop, popN_cells k out, List.tail_drop]
 
-theorem popN_signal : ∀ (k : Nat) (out : Core.Outcome), (popN k out).signal = out.signal
+private theorem popN_signal : ∀ (k : Nat) (out : Core.Outcome), (popN k out).signal = out.signal
   | 0, _ => rfl
   | k + 1, out => popN_signal k out
 
-theorem popN_world : ∀ (k : Nat) (out : Core.Outcome), (popN k out).state.world = out.state.world
+private theorem popN_world : ∀ (k : Nat) (out : Core.Outcome), (popN k out).state.world = out.state.world
   | 0, _ => rfl
   | k + 1, out => popN_world k out
 
 /-- A term that ends normally with a value and leaves the cells and world alone. -/
-theorem runs_value {ctx : Ctx} {e : Exp} {st : State} {v : Val}
+private theorem runs_value {ctx : Ctx} {e : Exp} {st : State} {v : Val}
     (ran : e.eval ctx st = some (.value v st.tick)) : Runs ctx e st (.value v st) := by
   intro _ same; obtain ⟨out', ran', sameO⟩ := Exp.eval_same same ran; exact ⟨out', ran', sameO⟩
 
 /-- A `let` runs its body from the state its bound term ends in, with the value pushed, and
 drops the value's cell at the end. -/
-theorem runs_letIn {ctx : Ctx} {ty : Ty} {bound body : Exp} {st mid : State} {v : Val}
+private theorem runs_letIn {ctx : Ctx} {ty : Ty} {bound body : Exp} {st mid : State} {v : Val}
     {out : Core.Outcome} (first : Runs ctx bound st (.value v mid))
     (second : Runs ctx body (mid.push v) out) : Runs ctx (.letIn ty bound body) st out.pop := by
   intro st' same
@@ -68,34 +66,34 @@ theorem runs_letIn {ctx : Ctx} {ty : Ty} {bound body : Exp} {st mid : State} {v 
   exact ⟨o'.pop, by simp only [Exp.eval, ran, ran', Option.map_some], samePop sameO⟩
 
 /-- A term runs alike from states with the same cells and world. -/
-theorem Runs.congr {ctx : Ctx} {e : Exp} {a b : State} {out : Core.Outcome}
+public theorem Runs.congr {ctx : Ctx} {e : Exp} {a b : State} {out : Core.Outcome}
     (runs : Runs ctx e b out) (cells : a.cells = b.cells) (world : a.world = b.world) :
     Runs ctx e a out := fun st' same => runs st' ⟨cells ▸ same.1, world ▸ same.2⟩
 
 /-- A term that runs to an outcome runs to any outcome with the same signal, cells and world. -/
-theorem Runs.same {ctx : Ctx} {e : Exp} {st : State} {a b : Core.Outcome} (runs : Runs ctx e st a)
+public theorem Runs.same {ctx : Ctx} {e : Exp} {st : State} {a b : Core.Outcome} (runs : Runs ctx e st a)
     (same : b.Same a) : Runs ctx e st b := by
   intro st' sameSt; obtain ⟨o, ran, sameO⟩ := runs st' sameSt; exact ⟨o, ran, same.trans sameO⟩
 
 /-! ## Variables -/
 
-theorem shiftAtom_eval {width : Width} {cells : List Val} (k : Nat) (a : Atom) :
+private theorem shiftAtom_eval {width : Width} {cells : List Val} (k : Nat) (a : Atom) :
     (shiftAtom k a).eval width cells = a.eval width (cells.drop k) := by
   cases a <;> simp only [shiftAtom, Atom.eval, List.getElem?_drop, Nat.add_comm]
 
-theorem cellAt_var {st : State} {idx : Nat} (lt : idx < st.cells.length) :
+private theorem cellAt_var {st : State} {idx : Nat} (lt : idx < st.cells.length) :
     st.cellAt (st.cells.length - 1 - idx) = st.cells[idx]? := by
   simp only [State.cellAt, ite_eq_left (by omega : st.cells.length - 1 - idx < st.cells.length),
     show st.cells.length - 1 - (st.cells.length - 1 - idx) = idx by omega]
 
-theorem resolve_var {width : Width} {st : State} {idx : Nat} {v : Val}
+private theorem resolve_var {width : Width} {st : State} {idx : Nat} {v : Val}
     (h : st.cells[idx]? = some v) :
     (Place.var idx).resolve width st = some ⟨st.cells.length - 1 - idx, []⟩ ∧
       st.get ⟨st.cells.length - 1 - idx, []⟩ = some v := by
   have lt := (List.getElem?_eq_some_iff.mp h).1
   simp only [Place.resolve, State.get, ite_eq_left lt, cellAt_var lt, h, Val.get, and_self]
 
-theorem resolve_deref {width : Width} {st : State} {idx : Nat} {path : Path}
+private theorem resolve_deref {width : Width} {st : State} {idx : Nat} {path : Path}
     (h : st.cells[idx]? = some (.ref path)) :
     (Place.deref (.var idx)).resolve width st = some path := by
   simp only [Place.resolve, ite_eq_left (List.getElem?_eq_some_iff.mp h).1,
@@ -103,7 +101,7 @@ theorem resolve_deref {width : Width} {st : State} {idx : Nat} {path : Path}
 
 /-! ## The arguments passed by reference -/
 
-theorem isByRef_of_exclusive {ty : Ty} (h : ty.isExclusive = true) : ty.isByRef = true := by
+private theorem isByRef_of_exclusive {ty : Ty} (h : ty.isExclusive = true) : ty.isByRef = true := by
   cases ty <;>
     first
     | rfl
@@ -112,14 +110,14 @@ theorem isByRef_of_exclusive {ty : Ty} (h : ty.isExclusive = true) : ty.isByRef 
 /-- How a call passes the argument `r` of a parameter of type `ty` passed by reference as the
 target `t`: the value at the place a reference names, or the run of elements a slice names.
 This is a `Prop`. -/
-def Passes (st : State) (ty : Ty) (r t : Val) : Prop :=
+private def Passes (st : State) (ty : Ty) (r t : Val) : Prop :=
   match ty, r with
   | .ref .., .ref path => st.get path = some t
   | .slice .., .slice array start len =>
     ∃ arr, st.get array = some (.agg arr) ∧ t = .agg ((arr.drop start).take len)
   | _, _ => False
 
-theorem passes_of {st : State} {ty : Ty} {r t : Val} (byRef : ty.isByRef = true)
+private theorem passes_of {st : State} {ty : Ty} {r t : Val} (byRef : ty.isByRef = true)
     (pass : st.passArg ty r = some t)
     (refs : ∀ ex target, ty = .ref ex target → ∃ path, r = .ref path)
     (slices : ∀ ex target, ty = .slice ex target → ∃ array start len, r = .slice array start len) :
@@ -136,7 +134,7 @@ theorem passes_of {st : State} {ty : Ty} {r t : Val} (byRef : ty.isByRef = true)
   | _ => simp only [Ty.isByRef, Bool.false_eq_true] at byRef
 
 /-- The arguments passed by reference evaluate to the values of those parameters. -/
-theorem refArgs_eval {f : Atom → Option Val} :
+private theorem refArgs_eval {f : Atom → Option Val} :
     ∀ (tys : List Ty) (as : List Atom) (vs : List Val),
       as.mapM f = some vs →
         ((refArgs tys as).map (·.2)).mapM f = some ((refArgs tys vs).map (·.2)) ∧
@@ -152,7 +150,7 @@ theorem refArgs_eval {f : Atom → Option Val} :
     simp only [refArgs]
     split <;> simp [value, later.1, later.2]
 
-theorem refArgs_byRef {α : Type} :
+private theorem refArgs_byRef {α : Type} :
     ∀ (tys : List Ty) (vs : List α), ∀ ty ∈ (refArgs tys vs).map (·.1), ty.isByRef = true
   | [], _ | _ :: _, [] => by
     simp only [refArgs, List.map_nil, List.not_mem_nil, false_implies, implies_true]
@@ -163,7 +161,7 @@ theorem refArgs_byRef {α : Type} :
     · exact refArgs_byRef tys vs
 
 /-- An argument passed by reference is the argument of a parameter. -/
-theorem refArgs_getElem {α : Type} :
+private theorem refArgs_getElem {α : Type} :
     ∀ (tys : List Ty) (vs : List α) (k : Nat) (ty : Ty) (v : α),
       (refArgs tys vs)[k]? = some (ty, v) → ∃ i : Nat, tys[i]? = some ty ∧ vs[i]? = some v
   | [], _, _, _, _, h | _ :: _, [], _, _, _, h => by
@@ -180,7 +178,7 @@ theorem refArgs_getElem {α : Type} :
     · obtain ⟨i, a, b⟩ := refArgs_getElem tys vs k ty v h
       exact ⟨i + 1, a, b⟩
 
-theorem passArgs_length {st : State} :
+private theorem passArgs_length {st : State} :
     ∀ {tys : List Ty} {vals passed : List Val},
       st.passArgs tys vals = some passed → vals.length = tys.length
   | [], [], _, _ => rfl
@@ -191,7 +189,7 @@ theorem passArgs_length {st : State} :
   | [], _ :: _, _, h | _ :: _, [], _, h => by cases h
 
 /-- The values passed by reference are those a call passes for the arguments. -/
-theorem refArgs_passed {st : State} :
+private theorem refArgs_passed {st : State} :
     ∀ (tys : List Ty) (vals passed : List Val),
       st.passArgs tys vals = some passed →
         (refArgs tys vals).map (·.1) = (refArgs tys passed).map (·.1) ∧
@@ -216,14 +214,14 @@ theorem refArgs_passed {st : State} :
       exact ih
   | [], _ :: _, _, h | _ :: _, [], _, h => by simp [State.passArgs] at h
 
-theorem byRef_cases {ty : Ty} (h : ty.isByRef = true) :
+private theorem byRef_cases {ty : Ty} (h : ty.isByRef = true) :
     (∃ ex target, ty = .ref ex target) ∨ ∃ ex target, ty = .slice ex target := by
   cases ty with
   | ref ex target => exact .inl ⟨ex, target, rfl⟩
   | slice ex target => exact .inr ⟨ex, target, rfl⟩
   | _ => exact False.elim (Bool.noConfusion h)
 
-theorem entryCells_value {ty : Ty} {tys : List Ty} {v : Val} {vs : List Val} {next : Nat}
+private theorem entryCells_value {ty : Ty} {tys : List Ty} {v : Val} {vs : List Val} {next : Nat}
     (byValue : ty.isByRef = false) :
     entryCells (ty :: tys) (v :: vs) next =
       (entryCells tys vs next).map fun later => ⟨v :: later.params, later.targets⟩ := by
@@ -254,7 +252,7 @@ private theorem entryCells_ref_inv {ty : Ty} {tys : List Ty} {v : Val} {vs : Lis
     | _ => simp [entryCells] at h
 
 /-- The entry cells' targets are the values passed by reference. -/
-theorem entryCells_targets :
+private theorem entryCells_targets :
     ∀ (tys : List Ty) (passed : List Val) (next : Nat) (entry : EntryCells),
       entryCells tys passed next = some entry →
         entry.targets = (refArgs tys passed).map (·.2) ∧ entry.params.length = tys.length
@@ -274,7 +272,7 @@ theorem entryCells_targets :
   | [], _ :: _, _, _, h | _ :: _, [], _, _, h => by cases h
 
 /-- Each argument passed by reference passes its target as `Passes` says. -/
-theorem refArgs_passes {width : Width} {st : State} {sig : Sig} {args : List Atom}
+private theorem refArgs_passes {width : Width} {st : State} {sig : Sig} {args : List Atom}
     {vals passed : List Val} (found : args.mapM (Atom.eval width st.cells) = some vals)
     (passes : ArgsPassed width st sig args)
     (passedFound : st.passArgs sig.params vals = some passed) (k : Nat) (ty : Ty) (r t : Val)
@@ -296,7 +294,7 @@ private theorem paramsRefusal_byValue {refSeen : Bool} {ty : Ty} {tys : List Ty}
 
 /-- The types of the parameters passed by reference, when the inliner passes them: references,
 after one exclusive slice when no earlier parameter is passed by reference. -/
-theorem refusal_shape {α : Type} :
+private theorem refusal_shape {α : Type} :
     ∀ (refSeen : Bool) (tys : List Ty) (xs : List α),
       paramsRefusal refSeen tys = none →
         (∀ ty ∈ (refArgs tys xs).map (·.1), ∃ ex t, ty = .ref ex t) ∨
@@ -332,7 +330,7 @@ theorem refusal_shape {α : Type} :
 
 /-- A function the inliner can substitute has parameters it can pass and a body in scope of
 them. -/
-theorem refusal_none {g : Fn} (h : (refusal g).isNone = true) :
+private theorem refusal_none {g : Fn} (h : (refusal g).isNone = true) :
     paramsRefusal false g.sig.params = none ∧ inScope g.sig.params.length g.body = true := by
   simp only [refusal] at h
   split at h; · cases h
@@ -342,7 +340,7 @@ theorem refusal_none {g : Fn} (h : (refusal g).isNone = true) :
   · cases h
 
 /-- A call writes back only through its arguments passed by reference. -/
-theorem writeBack_refArgs :
+private theorem writeBack_refArgs :
     ∀ (st : State) (tys : List Ty) (vals finals : List Val),
       tys.length = vals.length →
         st.writeBack tys vals finals =
@@ -367,7 +365,7 @@ theorem writeBack_refArgs :
   | _, [], _ :: _, _, h | _, _ :: _, [], _, h => by cases h
 
 /-- The final values of a function come only from its parameters passed by reference. -/
-theorem finalValues_refArgs (st : State) :
+private theorem finalValues_refArgs (st : State) :
     ∀ (tys : List Ty) (vals : List Val) (next : Nat),
       tys.length = vals.length →
         finalValues st tys next = finalValues st ((refArgs tys vals).map (·.1)) next
@@ -385,7 +383,7 @@ theorem finalValues_refArgs (st : State) :
 
 /-- The `let`s of the arguments passed by reference, the first under `k` bindings, push the
 arguments' values in order. -/
-theorem bindRefs_runs {ctx : Ctx} {rest : Exp} {out : Core.Outcome} :
+private theorem bindRefs_runs {ctx : Ctx} {rest : Exp} {out : Core.Outcome} :
     ∀ (refs : List (Ty × Atom)) (k : Nat) (vs : List Val) (st : State),
       (refs.map (·.2)).mapM (Atom.eval ctx.width (st.cells.drop k)) = some vs →
         Runs ctx rest { st with cells := vs.reverse ++ st.cells } out →
@@ -405,13 +403,13 @@ theorem bindRefs_runs {ctx : Ctx} {rest : Exp} {out : Core.Outcome} :
 
 /-- The copy a substitute binds for a target: `()` for a slice's, whose elements stay in the
 caller's array, and the target itself for a reference's. -/
-def copy (ty : Ty) (t : Val) : Val :=
+private def copy (ty : Ty) (t : Val) : Val :=
   if isSlice ty then .unit else t
 
 /-- The `let`s of the copies push the values the references point at in order, and `()` for a
 slice. Each copy reads through the reference `count` bindings down, the next reference after the
 copies made. -/
-theorem bindCopies_runs {ctx : Ctx} {rest : Exp} {out : Core.Outcome} {count : Nat} {base : State} :
+private theorem bindCopies_runs {ctx : Ctx} {rest : Exp} {out : Core.Outcome} {count : Nat} {base : State} :
     ∀ (tys : List Ty) (refs targets done mid : List Val) (st : State),
       tys.length = refs.length →
         targets.length = refs.length →
@@ -461,7 +459,7 @@ theorem bindCopies_runs {ctx : Ctx} {rest : Exp} {out : Core.Outcome} {count : N
 `j`th passed by reference if it is: a reference's target cell is not the window, a slice is the
 slice argument, which the slice of its target cell moves to, and any other parameter's argument
 has the value passed, without references, in the caller's cells `base`. This is a `Prop`. -/
-def ArgAt (width : Width) (base : List Val) (embed : Embed) (refs : List Val) (ty : Ty) (a : Atom)
+private def ArgAt (width : Width) (base : List Val) (embed : Embed) (refs : List Val) (ty : Ty) (a : Atom)
     (v : Val) (j : Nat) : Prop :=
   if ty.isByRef then
     if isSlice ty then
@@ -472,7 +470,7 @@ def ArgAt (width : Width) (base : List Val) (embed : Embed) (refs : List Val) (t
 /-- What the callee's frame holds for a parameter of type `ty`, passed as `v`, the `j`th passed
 by reference if it is: a reference's target cell is not the window, a slice of the window lies
 inside it, and any other value holds no reference. This is a `Prop`. -/
-def ParamOk (embed : Embed) (ty : Ty) (_ : Atom) (v : Val) (j : Nat) : Prop :=
+private def ParamOk (embed : Embed) (ty : Ty) (_ : Atom) (v : Val) (j : Nat) : Prop :=
   if ty.isByRef then
     if isSlice ty then ∀ elems, v = .agg elems → embed.okVal (.slice ⟨j, []⟩ 0 elems.length) = true
     else embed.at? j = none
@@ -480,13 +478,13 @@ def ParamOk (embed : Embed) (ty : Ty) (_ : Atom) (v : Val) (j : Nat) : Prop :=
 
 /-- Each parameter satisfies `Q`, given its type, argument, value passed and, if it is passed by
 reference, its index among those, counted from `j`. This is a `Prop`. -/
-def EachParam (Q : Ty → Atom → Val → Nat → Prop) : List Ty → List Atom → List Val → Nat → Prop
+private def EachParam (Q : Ty → Atom → Val → Nat → Prop) : List Ty → List Atom → List Val → Nat → Prop
   | [], [], [], _ => True
   | ty :: tys, a :: as, v :: vs, j =>
     Q ty a v j ∧ EachParam Q tys as vs (if ty.isByRef then j + 1 else j)
   | [], _ :: _, _, _ | [], [], _ :: _, _ | _ :: _, [], _, _ | _ :: _, _ :: _, [], _ => False
 
-theorem eachParam_of {Q : Ty → Atom → Val → Nat → Prop} {width : Width} {base : List Val}
+private theorem eachParam_of {Q : Ty → Atom → Val → Nat → Prop} {width : Width} {base : List Val}
     {any : State} :
     ∀ (tys : List Ty) (as : List Atom) (vs passed : List Val) (j : Nat),
       as.mapM (Atom.eval width base) = some vs →
@@ -538,7 +536,7 @@ theorem eachParam_of {Q : Ty → Atom → Val → Nat → Prop} {width : Width} 
     | (subst found; cases passedFound)
 
 /-- The parameters of the callee's frame name the window only through its elements. -/
-theorem params_fine {embed : Embed} :
+private theorem params_fine {embed : Embed} :
     ∀ (tys : List Ty) (as : List Atom) (passed : List Val) (j : Nat) (entry : EntryCells),
       EachParam (ParamOk embed) tys as passed j →
         entryCells tys passed j = some entry → ∀ p ∈ entry.params, embed.okVal p = true
@@ -571,7 +569,7 @@ parameter, the `j`th passed by reference, borrows its copy, which sits at level 
 cells below the frame; a slice parameter is its argument, `count` bindings below its copy; and
 any other parameter is bound to its argument, read in the caller's cells below the arguments
 passed by reference and their copies. -/
-theorem bindParams_runs {ctx : Ctx} {body : Exp} {out : Core.Outcome} {count : Nat}
+private theorem bindParams_runs {ctx : Ctx} {body : Exp} {out : Core.Outcome} {count : Nat}
     {base : List Val} {embed : Embed} {refs : List Val} :
     ∀ (tys : List Ty) (as : List Atom) (passed : List Val) (i j : Nat) (entry : EntryCells)
       (st : State),
@@ -647,14 +645,14 @@ theorem bindParams_runs {ctx : Ctx} {body : Exp} {out : Core.Outcome} {count : N
 
 /-! ## The write-back after the body -/
 
-theorem runs_of_same {ctx : Ctx} {e : Exp} {st : State} {out out' : Core.Outcome}
+private theorem runs_of_same {ctx : Ctx} {e : Exp} {st : State} {out out' : Core.Outcome}
     (ran : e.eval ctx st = some out) (same : out'.Same out) : Runs ctx e st out' := by
   intro st' sameSt
   obtain ⟨o, ran', sameO⟩ := Exp.eval_same sameSt ran
   exact ⟨o, ran', same.trans sameO⟩
 
 /-- A sequence whose first term ends normally runs its second term from where the first ends. -/
-theorem runs_seq {ctx : Ctx} {first second : Exp} {st mid : State} {v : Val} {out : Core.Outcome}
+private theorem runs_seq {ctx : Ctx} {first second : Exp} {st mid : State} {v : Val} {out : Core.Outcome}
     (one : Runs ctx first st (.value v mid)) (two : Runs ctx second mid out) :
     Runs ctx (.seq first second) st out := by
   intro st' same
@@ -665,14 +663,14 @@ theorem runs_seq {ctx : Ctx} {first second : Exp} {st mid : State} {v : Val} {ou
     ⟨o', by
       simp only [Exp.eval, ran]; exact ran', sameO⟩
 
-theorem read_var {ctx : Ctx} {st : State} {idx : Nat} {v : Val} (h : st.cells[idx]? = some v) :
+private theorem read_var {ctx : Ctx} {st : State} {idx : Nat} {v : Val} (h : st.cells[idx]? = some v) :
     (Exp.read (.var idx)).eval ctx st = some (.value v st.tick) := by
   simp only [Exp.eval, (resolve_var (width := ctx.width) h).1,
     (resolve_var (width := ctx.width) h).2, Option.map_some]
 
 /-- An assignment of a variable's value through a reference to a place in the cells below writes
 them as a write of the place in those cells alone does. -/
-theorem assign_eval {ctx : Ctx} {st cur cur' : State} {above : List Val} {dst src : Nat}
+private theorem assign_eval {ctx : Ctx} {st cur cur' : State} {above : List Val} {dst src : Nat}
     {path : Path} {v : Val} (refIn : st.cells[dst]? = some (.ref path))
     (copyAt : st.cells[src]? = some v) (cells : st.cells = above ++ cur.cells)
     (set : cur.set path v = some cur') :
@@ -688,7 +686,7 @@ theorem assign_eval {ctx : Ctx} {st cur cur' : State} {above : List Val} {dst sr
 argument passed by reference on, of types `tys`: above the caller's cells lie `top`, the body's
 value, the `count` copies and the `count` arguments, and the arguments `refs` are references
 kept in `top`. This is proof-only evidence. -/
-structure WriteBackAt (count : Nat) (top : List Val) (tys : List Ty) (refs : List Val) (j : Nat) :
+public structure WriteBackAt (count : Nat) (top : List Val) (tys : List Ty) (refs : List Val) (j : Nat) :
     Prop where
   /-- `top` holds the value, the copies and the arguments -/
   length : top.length = 2 * count + 1
@@ -699,7 +697,7 @@ structure WriteBackAt (count : Nat) (top : List Val) (tys : List Ty) (refs : Lis
   /-- each argument is a reference, kept in `top` -/
   refs : ∀ k r, refs[k]? = some r → (∃ path, r = .ref path) ∧ top[2 * count - (j + k)]? = some r
 
-theorem WriteBackAt.next {count j : Nat} {top refs : List Val} {ty : Ty} {tys : List Ty} {r : Val}
+public theorem WriteBackAt.next {count j : Nat} {top refs : List Val} {ty : Ty} {tys : List Ty} {r : Val}
     (at' : WriteBackAt count top (ty :: tys) (r :: refs) j) :
     WriteBackAt count top tys refs (j + 1) :=
   ⟨at'.length, by
@@ -708,7 +706,7 @@ theorem WriteBackAt.next {count j : Nat} {top refs : List Val} {ty : Ty} {tys : 
 
 /-- **The write-back assigns each copy back through its reference**, as `State.writeBack` writes
 the final values, which the copies hold, back to the places the references name. -/
-theorem writeBacks_runs {ctx : Ctx} {count : Nat} {top : List Val} {v : Val}
+private theorem writeBacks_runs {ctx : Ctx} {count : Nat} {top : List Val} {v : Val}
     (value : top[0]? = some v) :
     ∀ (tys : List Ty) (refs finals : List Val) (j : Nat) (cur cur' s : State),
       WriteBackAt count top tys refs j →
@@ -774,7 +772,7 @@ theorem writeBacks_runs {ctx : Ctx} {count : Nat} {top : List Val} {v : Val}
           (writeBacks_runs value tys refs finals' (j + 1) cur1 cur' _ at'.next more written rfl)
 
 /-- Final values read from cells that hold the images of others are the images. -/
-theorem finalValues_map {a b : State} {f : Val → Val} :
+private theorem finalValues_map {a b : State} {f : Val → Val} :
     ∀ (tys : List Ty) (next : Nat) (finals : List Val),
       (∀ ty ∈ tys, ty.isByRef = true) →
         (∀ level,
@@ -807,7 +805,7 @@ theorem finalValues_map {a b : State} {f : Val → Val} :
       exact ih finals later shifted found
 
 /-- A `let` of a term whose body is its variable runs as the term. -/
-theorem runs_of_letIn_var {ctx : Ctx} {ty : Ty} {bound : Exp} {st : State} {out : Core.Outcome}
+private theorem runs_of_letIn_var {ctx : Ctx} {ty : Ty} {bound : Exp} {st : State} {out : Core.Outcome}
     (runs : Runs ctx (.letIn ty bound (.atom (.var 0))) st out) : Runs ctx bound st out := by
   intro st' same
   obtain ⟨out', ran, sameO⟩ := runs st'.tick same
@@ -826,7 +824,7 @@ theorem runs_of_letIn_var {ctx : Ctx} {ty : Ty} {bound : Exp} {st : State} {out 
       subst ran <;>
       exact ⟨rfl, rfl, rfl⟩
 
-theorem writeBacks_shared {count : Nat} :
+private theorem writeBacks_shared {count : Nat} :
     ∀ (tys : List Ty) (j : Nat),
       tys.any writesBack = false → writeBacks count tys j = .atom (.var 0)
   | [], _, _ => rfl
@@ -837,7 +835,7 @@ theorem writeBacks_shared {count : Nat} :
 
 /-- The cells above the body's value, the targets' cells of a frame moved by `embed`, hold the
 moved values of the frame's cells, counted from level 0 of the frame, outside the window. -/
-theorem cellAt_top {embed : Embed} {frame : State} {value : Val} {rest : List Val}
+private theorem cellAt_top {embed : Embed} {frame : State} {value : Val} {rest : List Val}
     {params count level : Nat} (frameLen : frame.cells.length = params + count) (lt : level < count)
     (free : embed.at? level = none) :
     (⟨(value :: (embed.frame frame.cells).drop params ++ rest).take (count + 1), [], 0⟩ :
@@ -872,7 +870,7 @@ theorem cellAt_top {embed : Embed} {frame : State} {value : Val} {rest : List Va
   exact idx _ (by omega)
 
 /-- The arguments passed by reference are found `2 * count` cells down from the body's value. -/
-theorem getElem_top {value : Val} {copies : List Val} {refs : List Val} {count k : Nat}
+private theorem getElem_top {value : Val} {copies : List Val} {refs : List Val} {count k : Nat}
     (copiesLen : copies.length = count) (refsLen : refs.length = count) (lt : k < count) :
     (value :: copies ++ refs.reverse)[2 * count - k]? = refs[k]? := by
   rw [show 2 * count - k = (count + 1) + (count - 1 - k) by omega,
@@ -885,7 +883,7 @@ theorem getElem_top {value : Val} {copies : List Val} {refs : List Val} {count k
 
 /-! ## The window -/
 
-theorem Val.set_get_self :
+private theorem Val.set_get_self :
     ∀ (v : Val) (sel : List Nat) (u : Val), v.get sel = some u → v.set sel u = some v
   | _, [], _, h => by
     cases h; rfl
@@ -903,7 +901,7 @@ theorem Val.set_get_self :
     | _ => simp [Val.get] at h
 
 /-- Writing a place with the value it holds leaves the state as it is. -/
-theorem State.set_get_self {st : State} {path : Path} {v : Val} (h : st.get path = some v) :
+private theorem State.set_get_self {st : State} {path : Path} {v : Val} (h : st.get path = some v) :
     st.set path v = some st := by
   simp only [State.get] at h
   split at h <;> try cases h
@@ -920,7 +918,7 @@ theorem State.set_get_self {st : State} {path : Path} {v : Val} (h : st.get path
   have := List.getElem?_eq_some_iff.mp got
   rw [← this.2, List.set_getElem_self]
 
-theorem take_drop_self {α : Type} (arr : List α) (s n : Nat) :
+private theorem take_drop_self {α : Type} (arr : List α) (s n : Nat) :
     arr.take s ++ (arr.drop s).take n ++ arr.drop (s + ((arr.drop s).take n).length) = arr := by
   rw [List.append_assoc, ← List.drop_drop, List.length_take]
   have : (arr.drop s).drop (min n (arr.drop s).length) = (arr.drop s).drop n := by
@@ -929,7 +927,7 @@ theorem take_drop_self {α : Type} (arr : List α) (s n : Nat) :
     · rw [Nat.min_eq_right h, List.drop_eq_nil_of_le h, List.drop_eq_nil_of_le (by omega)]
   rw [this, List.take_append_drop, List.take_append_drop]
 
-theorem frame_append_free (embed : Embed) :
+private theorem frame_append_free (embed : Embed) :
     ∀ (xs ys : List Val),
       (∀ level, ys.length ≤ level → level < ys.length + xs.length → embed.at? level = none) →
         embed.frame (xs ++ ys) = xs.map embed.val ++ embed.frame ys
@@ -946,7 +944,7 @@ theorem frame_append_free (embed : Embed) :
               simp; omega))]
     rfl
 
-theorem okVal_none {embed : Embed} (none' : embed.window = none) (v : Val) :
+private theorem okVal_none {embed : Embed} (none' : embed.window = none) (v : Val) :
     embed.okVal v = true := by
   have free : ∀ level, embed.at? level = none := fun level => by
     simp only [Embed.at?, none', Option.filter_none]
@@ -965,7 +963,7 @@ theorem okVal_none {embed : Embed} (none' : embed.window = none) (v : Val) :
 
 /-- The body with its tail `return`s made values runs as the body does, ending normally where
 the body returned. -/
-theorem body_runs {ctx : Ctx} {body body' : Exp} {st : State} {out : Core.Outcome}
+private theorem body_runs {ctx : Ctx} {body body' : Exp} {st : State} {out : Core.Outcome}
     (tail : tailValue body = some body') (ran : body.eval ctx st = some out) :
     Runs ctx body' st (unretOutcome out) := by
   intro st' same
@@ -979,7 +977,7 @@ references are split off: `j0` of them, a slice or none, which the window stands
 runs in the caller's store as `embed` moves it, the substitute binds the slice's argument as the
 parameter, and the call writes the slice back first, to `st1`, from which it writes back the
 rest. This is proof-only evidence. -/
-structure Laid (ctx : Ctx) (st : State) (g : Fn) (args : List Atom) (passed : List Val)
+private structure Laid (ctx : Ctx) (st : State) (g : Fn) (args : List Atom) (passed : List Val)
     (tys : List Ty) (refs : List Val) (entry : EntryCells) (outB : Core.Outcome) (finals : List Val)
     (st2 : State) (embed : Embed) (j0 : Nat) (st1 : State) (outB' : Core.Outcome) : Prop where
   /-- the cells below the frame are the arguments passed by reference and the caller's -/
@@ -1015,7 +1013,7 @@ structure Laid (ctx : Ctx) (st : State) (g : Fn) (args : List Atom) (passed : Li
   /-- and the caller's store holds `st1` below the frame after the body -/
   low : outB'.state.cells = embed.frame outB.state.cells ++ refs.reverse ++ st1.cells
 
-theorem pair_of_maps {α β : Type} {l : List (α × β)} {k : Nat} {a : α} {b : β}
+private theorem pair_of_maps {α β : Type} {l : List (α × β)} {k : Nat} {a : α} {b : β}
     (first : (l.map (·.1))[k]? = some a) (second : (l.map (·.2))[k]? = some b) :
     l[k]? = some (a, b) := by
   simp only [List.getElem?_map, Option.map_eq_some_iff] at first second
@@ -1023,7 +1021,7 @@ theorem pair_of_maps {α β : Type} {l : List (α × β)} {k : Nat} {a : α} {b 
   obtain ⟨⟨a'', b''⟩, h', rfl⟩ := second
   rw [h] at h'; cases h'; exact h
 
-theorem passes_ref {st : State} {ex : Bool} {target : Ty} {r t : Val}
+private theorem passes_ref {st : State} {ex : Bool} {target : Ty} {r t : Val}
     (h : Passes st (.ref ex target) r t) : ∃ path, r = .ref path := by
   cases r <;>
     first
@@ -1037,7 +1035,7 @@ private theorem passes_slice {st : State} {ex : Bool} {t : Ty} {r v : Val}
   cases r <;> simp [Passes] at h
   obtain ⟨arr, getA, eq⟩ := h; exact ⟨_, _, _, arr, rfl, getA, eq⟩
 
-theorem zipWith_copy_refs :
+private theorem zipWith_copy_refs :
     ∀ (tys : List Ty) (targets : List Val),
       (∀ ty ∈ tys, ∃ ex target, ty = .ref ex target) →
         tys.length = targets.length → List.zipWith copy tys targets = targets
@@ -1051,7 +1049,7 @@ theorem zipWith_copy_refs :
         (by simpa using lengths)
   | [], _ :: _, _, h | _ :: _, [], _, h => by simp at h
 
-theorem cellAt_last {cells : List Val} {x : Val} {world : World} {steps : Nat} :
+private theorem cellAt_last {cells : List Val} {x : Val} {world : World} {steps : Nat} :
     (⟨cells ++ [x], world, steps⟩ : State).cellAt 0 = some x := by simp [State.cellAt]
 
 /-- **A substitute runs as the call it replaces.** The substitute binds the arguments passed by
@@ -1061,7 +1059,7 @@ so the callee's body runs as in the call by `eval_embed`. Its value and final va
 reference, so they do not move. The body writes a slice's elements in place, as the call writes
 them back first, and the write-back assigns the other final values, which the copies hold,
 through the references as the call writes them back. -/
-theorem call_statement : Call.Statement := by
+private theorem call_statement : Call.Statement := by
   intro ctx callable g checked means free args e sub st out passes ran
   simp only [substituteFn, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
     Option.some.injEq] at sub
@@ -1434,7 +1432,7 @@ theorem call_statement : Call.Statement := by
         omega)]
 
 /-- **The inliner keeps the meaning of a function**, by `statement_of_call`. -/
-theorem statement : Statement :=
+public theorem statement : Statement :=
   statement_of_call call_statement
 
 end Millipede.Inline

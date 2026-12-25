@@ -12,8 +12,6 @@ left are the value's encoding, by `writeParts_fields` and `writeParts_elems`, so
 `ctor_sim` finish with `stored_finish`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -23,11 +21,11 @@ variable {width : Width} {run : Run width} {scope : Scope} {st : State}
 /-! ## Bytes written over parts -/
 
 /-- The bytes `L` with `b` written over them from offset `off`. -/
-def overlay (L : List UInt8) (off : Nat) (b : List UInt8) : List UInt8 :=
+private def overlay (L : List UInt8) (off : Nat) (b : List UInt8) : List UInt8 :=
   L.take off ++ b ++ L.drop (off + b.length)
 
 /-- Bytes zero over `[lo, hi)` stay zero there when bytes are written before `lo`. -/
-theorem overlay_zero {L b : List UInt8} {off lo hi : Nat}
+private theorem overlay_zero {L b : List UInt8} {off lo hi : Nat}
     (zero : ∀ i (h : i < L.length), lo ≤ i → i < hi → L[i] = 0) (before : off + b.length ≤ lo) :
     ∀ i (h : i < (overlay L off b).length), lo ≤ i → i < hi → (overlay L off b)[i] = 0 := by
   intro i h lo' hi'
@@ -41,7 +39,7 @@ theorem overlay_zero {L b : List UInt8} {off lo hi : Nat}
 
 /-- The bytes `L` with the encoding of each part written over them at its offset, or `none` when
 a part has no encoding of its type. -/
-def writeParts (width : Width) (homeOf : Path → Option PathHome) :
+private def writeParts (width : Width) (homeOf : Path → Option PathHome) :
     List ((Ty × Nat) × Val) → List UInt8 → Option (List UInt8)
   | [], L => some L
   | ((t, off), v) :: rest, L =>
@@ -65,7 +63,7 @@ private theorem take_drop_zeros {L : List UInt8} {a k : Nat} (fit : a + k ≤ L.
 
 /-- Two runs of bytes written over zero bytes, the second after the first, leave them with the
 zeros between. -/
-theorem overlay_overlay {L b c : List UInt8} {off gap gap' : Nat}
+private theorem overlay_overlay {L b c : List UInt8} {off gap gap' : Nat}
     (fits : off + gap + b.length + gap' + c.length ≤ L.length)
     (zero :
       ∀ i (h : i < L.length), off ≤ i → i < off + gap + b.length + gap' + c.length → L[i] = 0) :
@@ -102,7 +100,7 @@ theorem overlay_overlay {L b c : List UInt8} {off gap gap' : Nat}
 /-! ## Layout facts -/
 
 /-- A structure has an offset for each field. -/
-theorem fieldOffsets_length (width : Width) :
+private theorem fieldOffsets_length (width : Width) :
     ∀ (fields : TyList) (offset : Nat),
       (Layout.fieldOffsets (fields.shapes width) offset).length = fields.toList.length
   | .nil, _ => rfl
@@ -110,7 +108,7 @@ theorem fieldOffsets_length (width : Width) :
     simp [TyList.shapes, Layout.fieldOffsets, TyList.toList, fieldOffsets_length width ts]
 
 /-- Each field of a structure ends before the fields' end. -/
-theorem fields_inside (width : Width) :
+private theorem fields_inside (width : Width) :
     ∀ (fields : TyList) (offset : Nat),
       ∀ p ∈ fields.toList.zip (Layout.fieldOffsets (fields.shapes width) offset),
         p.2 + p.1.size width ≤ Layout.fieldsEnd (fields.shapes width) offset
@@ -124,7 +122,7 @@ theorem fields_inside (width : Width) :
     · exact fields_inside width ts _ p h
 
 /-- A payload of an enum is no larger than the largest. -/
-theorem maxSize_ge (width : Width) :
+private theorem maxSize_ge (width : Width) :
     ∀ (ts : TyList) (k : Nat) (t : Ty),
       ts.get? k = some t → t.size width ≤ Layout.maxSize (ts.shapes width)
   | .nil, _, _, h => by simp [TyList.get?] at h
@@ -140,7 +138,7 @@ variable {width : Width} {homeOf : Path → Option PathHome}
 
 /-- The fields of a structure, each written at its offset over zero bytes, leave the bytes that
 `TyList.encodeFieldsIn` gives them. -/
-theorem writeParts_fields :
+private theorem writeParts_fields :
     ∀ (fields : TyList) (vs : List Val) (offset : Nat) (L L' : List UInt8),
       vs.length = fields.toList.length →
         Layout.fieldsEnd (fields.shapes width) offset ≤ L.length →
@@ -184,7 +182,7 @@ theorem writeParts_fields :
 
 /-- The elements of an array, each written at its offset over zero bytes, leave the bytes of
 their encodings in order. -/
-theorem writeParts_elems {elem : Ty} :
+private theorem writeParts_elems {elem : Ty} :
     ∀ (vs : List Val) (off : Nat) (L L' : List UInt8),
       off + vs.length * elem.size width ≤ L.length →
         (∀ i (h : i < L.length), off ≤ i → i < off + vs.length * elem.size width → L[i] = 0) →
@@ -227,7 +225,7 @@ end
 
 /-- The code that finds an atom is `skip` or takes a frame address, so it runs the same way over
 any memory. -/
-theorem atomSrc_memFree {scope : Scope} {a : Atom} {alloc mid : Alloc} {code : Flat.Stmt}
+private theorem atomSrc_memFree {scope : Scope} {a : Atom} {alloc mid : Alloc} {code : Flat.Stmt}
     {src : Src} (h : atomSrc scope a alloc = .ok ((code, src, ty), mid)) {w : Nat}
     {ctx : Flat.Ctx w} {st st' : Flat.State w} (reach : Reaches ctx code st st') (mem : Memory) :
     Reaches ctx code { st with mem } { st' with mem } := by
@@ -258,7 +256,7 @@ theorem atomSrc_memFree {scope : Scope} {a : Atom} {alloc mid : Alloc} {code : F
 /-- A value being built in memory: the run and the scope, the allocation state and the states
 before its code, its type, the slot and offset of the destination's address, what the
 destination stands for, and the checker's context. This is data. -/
-structure Building (width : Width) where
+public structure Building (width : Width) where
   /-- the run -/
   run : Run width
   /-- the scope -/
@@ -279,12 +277,12 @@ structure Building (width : Width) where
   ctx : Check.Ctx
 
 /-- The address the value is built at. -/
-def Building.base {width : Width} (b : Building width) : Nat :=
+public def Building.base {width : Width} (b : Building width) : Nat :=
   (b.fst.frame.slots b.addr).toNat + b.offset
 
 /-- What building a value needs: the destination may receive it, and the checker's context
 describes the scope. This is proof-only evidence. -/
-structure Building.Ok {width : Width} (b : Building width) : Prop where
+public structure Building.Ok {width : Width} (b : Building width) : Prop where
   /-- the destination may receive the value -/
   ready : StoreReady b.run b.scope b.alloc b.st b.fst b.ty (.mem b.addr b.offset)
   /-- the checker's context describes the scope -/
@@ -292,14 +290,14 @@ structure Building.Ok {width : Width} (b : Building width) : Prop where
 
 /-- The state `fst` holds the bytes `L` over the value's bytes and otherwise differs from the
 state before only in temporaries. -/
-def Building.At {width : Width} (b : Building width) (L : List UInt8)
+public def Building.At {width : Width} (b : Building width) (L : List UInt8)
     (fst : Flat.State width.bits) : Prop :=
   L.length = b.ty.size width ∧
     OnlyFresh b.alloc { b.fst with mem := b.fst.mem.writeBytes b.base L } fst
 
 /-- A part of a value of type `ty`: its atom has the part's type, which holds no reference, and
 lies inside `ty` at the part's offset. This is proof-only evidence. -/
-structure PartOk (ctx : Check.Ctx) (width : Width) (ty : Ty) (part : (Ty × Nat) × Atom) : Prop where
+private structure PartOk (ctx : Check.Ctx) (width : Width) (ty : Ty) (part : (Ty × Nat) × Atom) : Prop where
   /-- the atom has the part's type -/
   typed : Check.atomTy ctx part.2 = .ok part.1.1
   /-- the part's type holds no reference -/
@@ -309,13 +307,13 @@ structure PartOk (ctx : Check.Ctx) (width : Width) (ty : Ty) (part : (Ty × Nat)
 
 /-- The code that writes one part of a value built at the address in slot `a` plus `o`, as
 `lowerExp` writes it. -/
-def partWrite (scope : Scope) (a o : Nat) : (Ty × Nat) × Atom → M Flat.Stmt :=
+private def partWrite (scope : Scope) (a o : Nat) : (Ty × Nat) × Atom → M Flat.Stmt :=
   fun ((pty, poff), arg) => do
   let (c, src, _) ← atomSrc scope arg
   return .seq c (← copy scope.width pty src (.mem a (o + poff)))
 
 /-- A cell in memory with bytes shares no byte with a destination, which is fresh storage. -/
-theorem StoreReady.apart {alloc : Alloc} {a o : Nat}
+public theorem StoreReady.apart {alloc : Alloc} {a o : Nat}
     (ready : StoreReady run scope alloc st fst ty (.mem a o)) (pos : 0 < ty.size width) {j : Nat}
     {c : Cell} {x : Nat} (cell : (cellsOf run scope)[j]? = some c) (place : c.place = .mem x)
     (cpos : 0 < c.ty.size width) :
@@ -332,7 +330,7 @@ theorem StoreReady.apart {alloc : Alloc} {a o : Nat}
 /-- The code of one part copies the atom's value over the part's bytes and changes nothing else
 but temporaries. The atom is found as if memory were as before the value's code, which differs
 only inside the value, apart from the atom's bytes. -/
-theorem part_written {b : Building width} (ok : b.Ok) {part : (Ty × Nat) × Atom}
+private theorem part_written {b : Building width} (ok : b.Ok) {part : (Ty × Nat) × Atom}
     (pok : PartOk b.ctx width b.ty part) (value : part.2.eval width b.st.cells = some v)
     {L : List UInt8} (now : b.At L fst) {mid after : Alloc} {code : Flat.Stmt}
     (grows : Alloc.Grows b.alloc mid)
@@ -433,7 +431,7 @@ theorem part_written {b : Building width} (ok : b.Ok) {part : (Ty × Nat) × Ato
 
 /-- The code of the parts of a value, one after another, writes each part's encoding over the
 bytes so far. -/
-theorem parts_written {b : Building width} (ok : b.Ok) :
+private theorem parts_written {b : Building width} (ok : b.Ok) :
     ∀ (items : List ((Ty × Nat) × Atom)) (vs : List Val) {L : List UInt8}
       {fst : Flat.State width.bits} {mid after : Alloc} {codes : List Flat.Stmt},
       (∀ p ∈ items, PartOk b.ctx width b.ty p) →
@@ -473,7 +471,7 @@ theorem parts_written {b : Building width} (ok : b.Ok) :
 
 /-! ## Structures and arrays -/
 
-theorem mapM_length {α β : Type} {f : α → Option β} :
+private theorem mapM_length {α β : Type} {f : α → Option β} :
     ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ys.length = xs.length
   | [], ys, h => by
     simp at h; simp [← h]
@@ -485,7 +483,7 @@ theorem mapM_length {α β : Type} {f : α → Option β} :
 
 /-- A construction the types accept builds a structure or an array without references from atoms
 of its parts' types. -/
-theorem typed_mk {ctx : Check.Ctx} {args : List Atom} {t : Option Ty}
+public theorem typed_mk {ctx : Check.Ctx} {args : List Atom} {t : Option Ty}
     (h : Check.typeOf ctx (.mk ty args) = .ok t) :
     t = some ty ∧
       Lower.Ty.holdsRef ty = false ∧
@@ -522,7 +520,7 @@ private theorem notMem_tick {dest : Dest} {msg : String} {k : Nat × Nat → M F
 /-- A term that builds its value in memory finishes with it: with no destination its code is
 the tick, which `other` gives, and at a destination in memory its code after the tick leaves the
 value's encoding over the destination's bytes and changes nothing else but temporaries. -/
-theorem Before.built {low : Lowered} {chk : Checked} {e : Exp}
+public theorem Before.built {low : Lowered} {chk : Checked} {e : Exp}
     (before : Before run low chk e st fst) (chkTy : chk.ty = some ty)
     (unit : ty = .unit → v = .unit)
     (other : (∀ a o, low.dest ≠ .mem a o) → low.dest = .none ∧ low.code = .tick 1)
@@ -605,7 +603,7 @@ private theorem zero_built {width : Width} {b : Building width} (ok : b.Ok) {zer
 
 /-- A structure or an array built from atoms is encoded at the destination: its code writes
 zeros over the value's bytes, then each part's encoding at its offset. -/
-theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk ty args) := by
+public theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk ty args) := by
   intro run low chk st fst out before eval
   obtain ⟨chkTy, noRef, tys, checked, shape⟩ := typed_mk before.typed
   obtain ⟨tysLen, tysOk⟩ := Borrow.NoAlias.checkArgs_ok checked
@@ -703,7 +701,7 @@ theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk 
 
 /-- A constructor the types accept builds an enum value without references from an atom of its
 payload's type. -/
-theorem typed_ctor {ctx : Check.Ctx} {tag : Nat} {payload : Atom} {t : Option Ty}
+public theorem typed_ctor {ctx : Check.Ctx} {tag : Nat} {payload : Atom} {t : Option Ty}
     (h : Check.typeOf ctx (.ctor ty tag payload) = .ok t) :
     t = some ty ∧
       Lower.Ty.holdsRef ty = false ∧
@@ -718,7 +716,7 @@ theorem typed_ctor {ctx : Check.Ctx} {tag : Nat} {payload : Atom} {t : Option Ty
       Borrow.NoAlias.expectAtom_ok ‹_›⟩
 
 /-- The payload of constructor `tag` is encoded as the payload type of that constructor. -/
-theorem encodeAtIn_eq {homeOf : Path → Option PathHome} :
+public theorem encodeAtIn_eq {homeOf : Path → Option PathHome} :
     ∀ (payloads : TyList) (tag : Nat) (v : Val),
       TyList.encodeAtIn width homeOf payloads tag v =
         (payloads.get? tag).bind fun pty => Ty.encodeIn width homeOf pty v
@@ -729,7 +727,7 @@ theorem encodeAtIn_eq {homeOf : Path → Option PathHome} :
 /-- An enum value built from a constructor and a payload atom is encoded at the destination: its
 code writes zeros over the value's bytes, then the tag, then the payload's encoding at the
 payload's offset. -/
-theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
+public theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
     ExpSim width (.ctor ty tag payload) := by
   intro run low chk st fst out before eval
   obtain ⟨chkTy, noRef, payloads, name, pty, rfl, hpty, typed⟩ := typed_ctor before.typed

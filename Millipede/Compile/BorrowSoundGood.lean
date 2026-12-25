@@ -14,15 +14,13 @@ by a loan, which the checker refuses to pass (`GoodCall.not_linked`), and one va
 twice is refused when its type is exclusive (`GoodCall.pair_ok`).
 -/
 
-@[expose] public section
-
 namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
 
 /-! ## `cvisits` follows `visits` -/
 
-theorem visitIterate_map {α β : Type} (φ : α → β) (visitBody : Nat → State → List α)
+private theorem visitIterate_map {α β : Type} (φ : α → β) (visitBody : Nat → State → List α)
     (body : Nat → State → Option Outcome) :
     ∀ count counter st,
       (visitIterate visitBody body count counter st).map φ =
@@ -33,7 +31,7 @@ theorem visitIterate_map {α β : Type} (φ : α → β) (visitBody : Nat → St
     split <;> simp [visitIterate_map φ visitBody body count]
 
 mutual
-theorem cvisits_map (ctx : Ctx) :
+private theorem cvisits_map (ctx : Ctx) :
     ∀ (g : Ghost) (e : Exp) (st : State), (cvisits ctx g e st).map (·.visit) = visits ctx e st
   | _, .atom _, _ | _, .bin .., _ | _, .checked .., _ | _, .un .., _ | _, .read _, _ | _,
     .borrow .., _ | _, .borrow2 .., _ | _, .slice .., _ | _, .len _, _ | _, .mk .., _ | _, .ctor ..,
@@ -51,7 +49,7 @@ theorem cvisits_map (ctx : Ctx) :
   | g, .loop _ _ _ _ body, st => by
     simp only [cvisits, visits]; split <;> simp_all only [List.map_cons, List.map_nil]
     split <;> simp_all only [List.map_nil, visitIterate_map, cvisits_map ctx _ body]
-theorem cvisitArm_map (ctx : Ctx) :
+private theorem cvisitArm_map (ctx : Ctx) :
     ∀ (armGhost : Nat → Ghost) (arms : ExpList) (k : Nat) (st : State),
       (cvisitArm ctx armGhost arms k st).map (·.visit) = visitArm ctx arms k st
   | _, .nil, _, _ => rfl
@@ -60,7 +58,7 @@ theorem cvisitArm_map (ctx : Ctx) :
 end
 
 /-- Every visit of a function's run is the visit of one of its visits with the checker's state. -/
-theorem mem_fnCVisits (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val)
+public theorem mem_fnCVisits (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val)
     (world : World) (visit : Visit) (h : visit ∈ fnVisits ctx f args world) :
     ∃ cv ∈ fnCVisits ctx callable f args world, cv.visit = visit := by
   unfold fnVisits at h; unfold fnCVisits
@@ -73,7 +71,7 @@ theorem mem_fnCVisits (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (ar
 /-! ## The checks at a call -/
 
 /-- A loop whose body never stops it early succeeds only when its body succeeds on each element. -/
-theorem forIn_ok {α : Type} {xs : List α} {f : α → PUnit → Except String (ForInStep PUnit)}
+private theorem forIn_ok {α : Type} {xs : List α} {f : α → PUnit → Except String (ForInStep PUnit)}
     (h : forIn xs PUnit.unit f = .ok PUnit.unit)
     (hf : ∀ x, f x PUnit.unit ≠ .ok (.done PUnit.unit)) :
     ∀ x ∈ xs, f x PUnit.unit = .ok (.yield PUnit.unit) := by
@@ -92,7 +90,7 @@ private theorem forIn_guard {α : Type} {xs : List α} {p : α → Bool}
 /-- An access that the checker accepts conflicts with no loan of a live holder other than the
 place's root on an overlapping place of the root, unless the loan is shared and the access is a
 read. -/
-theorem access_ok {ctx : Check.Ctx} {loans : List Loan} {live : List Nat} {write : Bool} {p : Place}
+public theorem access_ok {ctx : Check.Ctx} {loans : List Loan} {live : List Nat} {write : Bool} {p : Place}
     (h : access ctx loans live write p = .ok ()) :
     ∀ loan ∈ loans,
       (live.contains loan.holder && loan.holder != (rootPath ctx p).1 &&
@@ -109,7 +107,7 @@ theorem access_ok {ctx : Check.Ctx} {loans : List Loan} {live : List Nat} {write
 
 /-- An access to a variable that the checker accepts conflicts with no live loan on that
 variable of another holder, unless the loan is shared and the access is a read. -/
-theorem access_var_ok {ctx : Check.Ctx} {loans : List Loan} {live : List Nat} {write : Bool}
+public theorem access_var_ok {ctx : Check.Ctx} {loans : List Loan} {live : List Nat} {write : Bool}
     {idx : Nat} (h : access ctx loans live write (.var idx) = .ok ()) :
     ∀ loan ∈ loans,
       live.contains loan.holder = true →
@@ -121,19 +119,19 @@ theorem access_var_ok {ctx : Check.Ctx} {loans : List Loan} {live : List Nat} {w
   simp_all [rootPath]
 
 /-- A sequence of two steps succeeds only when the first does. -/
-theorem bind_eq_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
+public theorem bind_eq_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
     (h : (x >>= f) = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b :=
   match x, h with
   | .ok a, h => ⟨a, rfl, h⟩
 
 /-- An atom the types accept as of type `t` has type `t`. -/
-theorem expectAtom_ok {ctx : Check.Ctx} {a : Atom} {t : Ty} {what : String} {u : Unit}
+public theorem expectAtom_ok {ctx : Check.Ctx} {a : Atom} {t : Ty} {what : String} {u : Unit}
     (h : Check.expectAtom ctx a t what = .ok u) : Check.atomTy ctx a = .ok t := by
   simp only [Check.expectAtom, bind, Except.bind] at h
   split at h <;> (try split at h) <;> simp_all [throw, throwThe, MonadExceptOf.throw]
 
 /-- The arguments of a call the types accept have their parameters' types. -/
-theorem checkArgs_ok {ctx : Check.Ctx} :
+public theorem checkArgs_ok {ctx : Check.Ctx} :
     ∀ {tys : List Ty} {args : List Atom},
       Check.checkArgs ctx tys args = .ok () →
         tys.length = args.length ∧ ∀ p ∈ tys.zip args, Check.atomTy ctx p.2 = .ok p.1
@@ -145,7 +143,7 @@ theorem checkArgs_ok {ctx : Check.Ctx} :
   | [], _ :: _, h | _ :: _, [], h => by simp [Check.checkArgs] at h
 
 /-- A call the types accept passes arguments of its parameters' types. -/
-theorem typeOf_call_ok {ctx : Check.Ctx} {callee : Callee} {sig : Sig} {args : List Atom}
+public theorem typeOf_call_ok {ctx : Check.Ctx} {callee : Callee} {sig : Sig} {args : List Atom}
     {t : Option Ty} (h : Check.typeOf ctx (.call callee sig args) = .ok t) :
     Check.checkArgs ctx sig.params args = .ok () := by
   simp only [Check.typeOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
@@ -153,7 +151,7 @@ theorem typeOf_call_ok {ctx : Check.Ctx} {callee : Callee} {sig : Sig} {args : L
   cases callee <;> dsimp only at h <;> (repeat' split at h) <;> cases h <;> exact ‹_›
 
 /-- A call the checker accepts passes no exclusive variable twice. -/
-theorem distinctExclusive_ok {ctx : Check.Ctx} {args : List Atom}
+private theorem distinctExclusive_ok {ctx : Check.Ctx} {args : List Atom}
     (h : distinctExclusive ctx args = .ok ()) :
     ∀ idx ∈ args.filterMap atomVar,
       ((varTy ctx idx).map Ty.isExclusive).getD false = true →
@@ -171,7 +169,7 @@ theorem distinctExclusive_ok {ctx : Check.Ctx} {args : List Atom}
   simp only [hex, Bool.true_and, decide_eq_false_iff_not, Nat.not_lt] at this; exact this
 
 /-- A call the checker accepts passes no exclusive variable twice and no argument against a loan. -/
-theorem borrowExp_call_ok {ctx : Check.Ctx} {loans : List Loan} {liveAfter : List Nat}
+private theorem borrowExp_call_ok {ctx : Check.Ctx} {loans : List Loan} {liveAfter : List Nat}
     {callee : Callee} {sig : Sig} {args : List Atom} {targets : List Target}
     (h : borrowExp ctx loans liveAfter (.call callee sig args) = .ok targets) :
     distinctExclusive ctx args = .ok () ∧
@@ -202,7 +200,7 @@ private theorem touchBelow_of_meetBelow {a b : Span} (h : a.meetBelow b = true) 
     rw [heq] at h; exact (Bool.and_eq_true .. |>.mp h).1
 
 /-- Two spans that overlap touch. -/
-theorem Span.touches_of_overlaps {a b : Span} (h : a.overlaps b = true) : a.touches b = true := by
+private theorem Span.touches_of_overlaps {a b : Span} (h : a.overlaps b = true) : a.touches b = true := by
   simp only [Span.overlaps, Span.touches, Bool.and_eq_true, Bool.or_eq_true] at h ⊢
   exact
     ⟨h.1,
@@ -210,15 +208,15 @@ theorem Span.touches_of_overlaps {a b : Span} (h : a.overlaps b = true) : a.touc
         ⟨hp, touchBelow_of_meetBelow hm⟩⟩
 
 /-- `apart` says that a list is pairwise apart. -/
-theorem apart_iff (spans : List (Span × Bool)) :
+private theorem apart_iff (spans : List (Span × Bool)) :
     apart spans = true ↔ spans.Pairwise fun a b => (!(a.2 || b.2) || !a.1.overlaps b.1) = true := by
   induction spans <;> simp_all [apart]
 
 /-- The span an argument passes and whether its parameter is exclusive, given that parameter. -/
-def argSpan (width : Width) (cells : List Val) (p : Ty × Atom) : Option (Span × Bool) :=
+public def argSpan (width : Width) (cells : List Val) (p : Ty × Atom) : Option (Span × Bool) :=
   if p.1.isByRef then ((p.2.eval width cells).bind Span.ofVal).map (·, p.1.isExclusive) else none
 
-theorem argSpans_eq (width : Width) (cells : List Val) :
+private theorem argSpans_eq (width : Width) (cells : List Val) :
     ∀ (tys : List Ty) (args : List Atom) (vals : List Val),
       args.mapM (Atom.eval width cells) = some vals →
         argSpans tys vals = (tys.zip args).filterMap (argSpan width cells)
@@ -234,29 +232,29 @@ theorem argSpans_eq (width : Width) (cells : List Val) :
     split <;> cases Span.ofVal v <;> simp_all
 
 /-- The references a reference or slice value holds are itself. -/
-theorem held_of_ofVal {v : Val} {span : Span} (h : Span.ofVal v = some span) :
+private theorem held_of_ofVal {v : Val} {span : Span} (h : Span.ofVal v = some span) :
     held v = [⟨[], span⟩] := by
   cases v <;> simp only [Span.ofVal, Option.some.injEq, reduceCtorEq] at h <;> subst h <;> rfl
 
 /-- The cell of the variable with index `idx` is at its level above the base. -/
-theorem cellAt_var {g : Ghost} {st : State} {idx : Nat}
+public theorem cellAt_var {g : Ghost} {st : State} {idx : Nat}
     (hlen : st.cells.length = g.base + g.ctx.vars.length) (hidx : idx < g.ctx.vars.length) :
     st.cellAt (g.base + level g.ctx idx) = st.cells[idx]? := by
   simp only [State.cellAt, level, hlen,
     show g.base + (g.ctx.vars.length - 1 - idx) < g.base + g.ctx.vars.length by omega, ↓reduceIte];
   congr 1; omega
 
-theorem mem_heldAt {g : Ghost} {st : State} {h : Nat} {v : Val} {x : Held}
+public theorem mem_heldAt {g : Ghost} {st : State} {h : Nat} {v : Val} {x : Held}
     (hh : h < g.ctx.vars.length) (hv : st.cellAt (g.base + h) = some v) (hx : x ∈ held v) :
     (h, x) ∈ g.heldAt st :=
   List.mem_flatMap.mpr ⟨h, List.mem_range.mpr hh, by simp [hv, hx]⟩
 
-theorem atomTy_var {ctx : Check.Ctx} {idx : Nat} {t : Ty}
+public theorem atomTy_var {ctx : Check.Ctx} {idx : Nat} {t : Ty}
     (h : Check.atomTy ctx (.var idx) = .ok t) : ∃ v, ctx.vars[idx]? = some v ∧ v.ty = t := by
   cases hv : ctx.vars[idx]? <;>
     simp_all [Check.atomTy, Check.Ctx.var, bind, Except.bind, pure, Except.pure]
 
-theorem mem_zip_swap {α β : Type} :
+private theorem mem_zip_swap {α β : Type} :
     ∀ {l1 : List α} {l2 : List β} {a : α} {b : β}, (a, b) ∈ l1.zip l2 → (b, a) ∈ l2.zip l1
   | _ :: _, _ :: _, _, _, h =>
     (List.mem_cons.mp h).elim
@@ -266,7 +264,7 @@ theorem mem_zip_swap {α β : Type} :
   | [], _, _, _, h | _ :: _, [], _, _, h => by simp at h
 
 /-- A call visit that is good, taken apart. This is proof-only evidence. -/
-structure GoodCall (g : Ghost) (st : State) (sig : Sig) (args : List Atom) : Prop where
+private structure GoodCall (g : Ghost) (st : State) (sig : Sig) (args : List Atom) : Prop where
   /-- the invariant, with the live variables of the call -/
   inv : g.inv (g.liveAfter ++ atomLevels g.ctx args) st = true
   /-- the arguments have the parameters' types -/
@@ -279,7 +277,7 @@ structure GoodCall (g : Ghost) (st : State) (sig : Sig) (args : List Atom) : Pro
       accessArg g.ctx g.loans (g.liveAfter ++ atomLevels g.ctx args) p.2 p.1 = .ok ()
 
 /-- An argument that passes a span is a variable whose cell holds a reference or slice. -/
-theorem argSpan_var {width : Width} {cells : List Val} {t : Ty} {a : Atom} {b : Span × Bool}
+private theorem argSpan_var {width : Width} {cells : List Val} {t : Ty} {a : Atom} {b : Span × Bool}
     (h : b ∈ argSpan width cells (t, a)) :
     ∃ idx v,
       a = .var idx ∧
@@ -289,26 +287,26 @@ theorem argSpan_var {width : Width} {cells : List Val} {t : Ty} {a : Atom} {b : 
     simp_all [Span.ofVal, Option.bind_eq_some_iff, Option.map_eq_some_iff]
   obtain ⟨v, hv, s, hs, rfl⟩ := h; exact ⟨v, hv, hs, rfl⟩
 
-theorem Ghost.varTy_level {g : Ghost} {idx : Nat} {var : Check.Var}
+public theorem Ghost.varTy_level {g : Ghost} {idx : Nat} {var : Check.Var}
     (hvar : g.ctx.vars[idx]? = some var) : g.varTy (level g.ctx idx) = some var.ty := by
   have hidx : idx < g.ctx.vars.length := (List.getElem?_eq_some_iff.mp hvar).1
   simp only [Ghost.varTy, level, show g.ctx.vars.length - 1 - idx < g.ctx.vars.length by omega,
     ↓reduceIte, show g.ctx.vars.length - 1 - (g.ctx.vars.length - 1 - idx) = idx by omega, hvar]
   rfl
 
-theorem exclusiveAt_var {g : Ghost} {idx : Nat} {var : Check.Var} {span : Span}
+private theorem exclusiveAt_var {g : Ghost} {idx : Nat} {var : Check.Var} {span : Span}
     (hvar : g.ctx.vars[idx]? = some var) (hby : var.ty.isByRef = true) :
     g.exclusiveAt (level g.ctx idx) ⟨[], span⟩ = var.ty.isExclusive := by
   simp only [Ghost.exclusiveAt, Ghost.varTy_level hvar]
   cases h : var.ty <;> simp_all [slotExclusive, Ty.isExclusive, Ty.isByRef]
 
-theorem mem_atomLevels {ctx : Check.Ctx} {args : List Atom} {idx : Nat} (h : Atom.var idx ∈ args) :
+private theorem mem_atomLevels {ctx : Check.Ctx} {args : List Atom} {idx : Nat} (h : Atom.var idx ∈ args) :
     level ctx idx ∈ atomLevels ctx args :=
   List.mem_filterMap.mpr ⟨.var idx, h, rfl⟩
 
 /-- An argument variable has no loan on another argument variable passed for a reference or
 slice parameter, because the checker would have refused passing the second. -/
-theorem GoodCall.not_linked {g : Ghost} {st : State} {sig : Sig} {args : List Atom}
+private theorem GoodCall.not_linked {g : Ghost} {st : State} {sig : Sig} {args : List Atom}
     (hc : GoodCall g st sig args) {x y : Nat} {var' : Check.Var} {span span' : Span}
     {sel : List Nat} (hx : Atom.var x ∈ args) (hmem' : (var'.ty, Atom.var y) ∈ sig.params.zip args)
     (hvar' : g.ctx.vars[y]? = some var') (hby' : var'.ty.isByRef = true)
@@ -322,7 +320,7 @@ theorem GoodCall.not_linked {g : Ghost} {st : State} {sig : Sig} {args : List At
   simp_all [exclusiveAt_var hvar' hby']
 
 /-- Two arguments of a good call that pass spans do not conflict: they are apart or both shared. -/
-theorem GoodCall.pair_ok {g : Ghost} {st : State} {sig : Sig} {args : List Atom}
+private theorem GoodCall.pair_ok {g : Ghost} {st : State} {sig : Sig} {args : List Atom}
     (hc : GoodCall g st sig args) (width : Width) :
     ∀ {p q : Ty × Atom},
       List.Sublist [p, q] (sig.params.zip args) →
@@ -371,11 +369,11 @@ theorem GoodCall.pair_ok {g : Ghost} {st : State} {sig : Sig} {args : List Atom}
 
 /-! ## The guarantee -/
 
-theorem isSome_toOption {ε α : Type} {x : Except ε α} (h : x.toOption.isSome = true) :
+public theorem isSome_toOption {ε α : Type} {x : Except ε α} (h : x.toOption.isSome = true) :
     ∃ a, x = .ok a := by cases x <;> simp_all [Except.toOption]
 
 /-- A good visit keeps the borrow checker's guarantee. -/
-theorem good_sound (width : Width) (cv : CVisit) (h : cv.good = true) :
+private theorem good_sound (width : Width) (cv : CVisit) (h : cv.good = true) :
     cv.visit.sound width = true := by
   simp only [CVisit.good, Bool.and_eq_true, Visit.sound] at h ⊢
   refine ⟨(Ghost.inv_iff.mp h.1.1).down, ?_⟩
@@ -389,7 +387,7 @@ theorem good_sound (width : Width) (cv : CVisit) (h : cv.good = true) :
   exact fun {p q} hs => GoodCall.pair_ok ⟨h.1.1, typeOf_call_ok htyped, hb.1, hb.2⟩ width hs
 
 /-- The borrow checker's guarantee holds when every visit of a run of a checked function is good. -/
-theorem statement_of_preserved (h : Preserved) : Statement :=
+public theorem statement_of_preserved (h : Preserved) : Statement :=
   fun ctx callable f args world hp v hv =>
   let ⟨cv, hcv, hc⟩ := mem_fnCVisits ctx callable f args world v hv
   hc ▸ good_sound ctx.width cv (h ctx callable f args world hp cv hcv)

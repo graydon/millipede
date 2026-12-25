@@ -23,8 +23,6 @@ give the same result, and the final values of the public exclusive parameters ar
 public cells, which are equal.
 -/
 
-@[expose] public section
-
 namespace Millipede.LabelSound
 
 open Millipede.Core
@@ -35,20 +33,20 @@ open Millipede.TypeSound (Each PassedFits MeaningFits)
 
 /-! ## Instantiations -/
 
-theorem forM_ok {α ε : Type} {f : α → Except ε Unit} :
+private theorem forM_ok {α ε : Type} {f : α → Except ε Unit} :
     ∀ {xs : List α}, xs.forM f = .ok () → ∀ x ∈ xs, f x = .ok ()
   | [], _, _, hx => by simp at hx
   | _ :: _, h, x, hx => by
     obtain ⟨_, hu, h⟩ := bind_eq_ok h
     exact (List.mem_cons.mp hx).elim (· ▸ hu) (forM_ok h x)
 
-theorem mem_instantiations : ∀ (l : List Bool), l ∈ instantiations l.length
+private theorem mem_instantiations : ∀ (l : List Bool), l ∈ instantiations l.length
   | [] => by simp [instantiations]
   | b :: l => by
     simp only [instantiations, List.length_cons, List.mem_flatMap]
     exact ⟨l, mem_instantiations l, by cases b <;> simp⟩
 
-theorem any_congr {xs : List Nat} {i j : Nat → Bool} (h : ∀ v ∈ xs, i v = j v) :
+private theorem any_congr {xs : List Nat} {i j : Nat → Bool} (h : ∀ v ∈ xs, i v = j v) :
     xs.any i = xs.any j := by
   induction xs with
   | nil => rfl
@@ -56,7 +54,7 @@ theorem any_congr {xs : List Nat} {i j : Nat → Bool} (h : ∀ v ∈ xs, i v = 
 
 /-- A function's labels name only its own label variables, so they are the same at two
 instantiations that agree on those. -/
-theorem FnLabels.at_congr {own : FnLabels} {i j : Nat → Bool} (closed : own.closed = true)
+private theorem FnLabels.at_congr {own : FnLabels} {i j : Nat → Bool} (closed : own.closed = true)
     (h : ∀ v < own.vars, i v = j v) : own.at i = own.at j := by
   have each : ∀ l ∈ own.result :: own.params ++ own.finals, l.at i = l.at j := fun l hl => by
     have below := List.all_eq_true.mp closed l hl
@@ -67,7 +65,7 @@ theorem FnLabels.at_congr {own : FnLabels} {i j : Nat → Bool} (closed : own.cl
     ⟨List.map_congr_left fun l hl => each l (by simp [hl]),
       List.map_congr_left fun l hl => each l (by simp [hl]), each _ (by simp), trivial⟩
 
-theorem fnAt_ok {labels : Callee → Option FnLabels} {f : Fn} {own : FnLabels} {inst : Nat → Bool}
+private theorem fnAt_ok {labels : Callee → Option FnLabels} {f : Fn} {own : FnLabels} {inst : Nat → Bool}
     (h : fnAt labels f own inst = .ok ()) :
     own.params.length = f.sig.params.length ∧
       own.finals = exclusiveLabels f.sig.params own.params ∧
@@ -87,30 +85,30 @@ theorem fnAt_ok {labels : Callee → Option FnLabels} {f : Fn} {own : FnLabels} 
 /-! ## The store at entry -/
 
 /-- The labels of a function's target cells, oldest first. -/
-def targetCells (tys : List Ty) (secret : List Bool) : List Cell :=
+private def targetCells (tys : List Ty) (secret : List Bool) : List Cell :=
   ((tys.zip secret).filter (·.1.isByRef)).map fun pair => ⟨pair.2, false⟩
 
 /-- The labels of a function's parameter cells, oldest first. -/
-def paramCells (tys : List Ty) (secret : List Bool) : List Cell :=
+private def paramCells (tys : List Ty) (secret : List Bool) : List Cell :=
   (tys.zip secret).map fun pair => ⟨pair.2, pair.1.isByRef⟩
 
-theorem entryCells_eq (tys : List Ty) (secret : List Bool) :
+private theorem entryCells_eq (tys : List Ty) (secret : List Bool) :
     LabelCheck.entryCells tys secret =
       (targetCells tys secret ++ paramCells tys secret).reverse := by
   simp [LabelCheck.entryCells, targetCells, paramCells]
 
-theorem targetCells_byRef {ty : Ty} {tys : List Ty} {s : Bool} {ss : List Bool}
+private theorem targetCells_byRef {ty : Ty} {tys : List Ty} {s : Bool} {ss : List Bool}
     (h : ty.isByRef = true) :
     targetCells (ty :: tys) (s :: ss) = ⟨s, false⟩ :: targetCells tys ss := by simp [targetCells, h]
 
-theorem targetCells_byVal {ty : Ty} {tys : List Ty} {s : Bool} {ss : List Bool}
+private theorem targetCells_byVal {ty : Ty} {tys : List Ty} {s : Bool} {ss : List Bool}
     (h : ty.isByRef = false) : targetCells (ty :: tys) (s :: ss) = targetCells tys ss := by
   simp [targetCells, h]
 
 /-- What the entry cells of one run hold, the target cells numbered from level `next`: a parameter
 that holds no reference holds an argument, and a reference or slice parameter points at its own
 target cell, which has its label. This is a `Prop`. -/
-structure EntryOk (next : Nat) (tys : List Ty) (secret : List Bool) (vals : List Val)
+private structure EntryOk (next : Nat) (tys : List Ty) (secret : List Bool) (vals : List Val)
     (e : EntryCells) : Prop where
   /-- one target cell for each reference or slice parameter -/
   targets : e.targets.length = (targetCells tys secret).length
@@ -129,7 +127,7 @@ structure EntryOk (next : Nat) (tys : List Ty) (secret : List Bool) (vals : List
               v.target = some ⟨next + j, []⟩ ∧
                 (targetCells tys secret)[j]? = some ⟨c.secret, false⟩)
 
-theorem EntryOk.byRef {next : Nat} {tys : List Ty} {ss : List Bool} {vals : List Val}
+private theorem EntryOk.byRef {next : Nat} {tys : List Ty} {ss : List Bool} {vals : List Val}
     {e : EntryCells} {ty : Ty} {s : Bool} {v p : Val} (ok : EntryOk (next + 1) tys ss vals e)
     (byRef : ty.isByRef = true) (points : p.target = some ⟨next, []⟩) :
     EntryOk next (ty :: tys) (s :: ss) (v :: vals) ⟨p :: e.params, v :: e.targets⟩ := by
@@ -152,7 +150,7 @@ theorem EntryOk.byRef {next : Nat} {tys : List Ty} {ss : List Bool} {vals : List
         let ⟨j, t, hj⟩ := ref r
         ⟨j + 1, by rw [t, show next + 1 + j = next + (j + 1) by omega], by simpa using hj⟩⟩
 
-theorem EntryOk.byVal {next : Nat} {tys : List Ty} {ss : List Bool} {vals : List Val}
+private theorem EntryOk.byVal {next : Nat} {tys : List Ty} {ss : List Bool} {vals : List Val}
     {e : EntryCells} {ty : Ty} {s : Bool} {v : Val} (ok : EntryOk next tys ss vals e)
     (byVal : ty.isByRef = false) :
     EntryOk next (ty :: tys) (s :: ss) (v :: vals) ⟨v :: e.params, e.targets⟩ := by
@@ -170,7 +168,7 @@ theorem EntryOk.byVal {next : Nat} {tys : List Ty} {ss : List Bool} {vals : List
     obtain ⟨bv, ref⟩ := ok.param k c w (by simpa [paramCells] using hc) (by simpa using hw);
     exact ⟨fun r => .tail _ (bv r), ref⟩
 
-theorem same_cons {cs : List Cell} {xs ys : List Val} {c₀ : Cell} {a b : Val}
+private theorem same_cons {cs : List Cell} {xs ys : List Val} {c₀ : Cell} {a b : Val}
     (h₀ : c₀.secret = false → a = b)
     (h : ∀ (j : Nat) (c : Cell), cs[j]? = some c → c.secret = false → xs[j]? = ys[j]?) :
     ∀ (j : Nat) (c : Cell),
@@ -179,7 +177,7 @@ theorem same_cons {cs : List Cell} {xs ys : List Val} {c₀ : Cell} {a b : Val}
     simp at hc; subst hc; simp [h₀ pub]
   | j + 1, c, hc, pub => by simpa using h j c (by simpa using hc) pub
 
-theorem PublicAgree.cons {l : Bool} {ls : List Bool} {v₁ v₂ : Val} {vs₁ vs₂ : List Val}
+private theorem PublicAgree.cons {l : Bool} {ls : List Bool} {v₁ v₂ : Val} {vs₁ vs₂ : List Val}
     (head : l = false → v₁ = v₂) (tail : PublicAgree ls vs₁ vs₂) :
     PublicAgree (l :: ls) (v₁ :: vs₁) (v₂ :: vs₂) :=
   ⟨by simp [tail.1], fun k hk => by
@@ -187,23 +185,23 @@ theorem PublicAgree.cons {l : Bool} {ls : List Bool} {v₁ v₂ : Val} {vs₁ vs
     | zero => simp_all
     | succ k => simpa using tail.2 k (by simpa using hk)⟩
 
-theorem ShapeAgree.tail {b : Bool} {bs : List Bool} {v₁ v₂ : Val} {vs₁ vs₂ : List Val}
+private theorem ShapeAgree.tail {b : Bool} {bs : List Bool} {v₁ v₂ : Val} {vs₁ vs₂ : List Val}
     (h : ShapeAgree (b :: bs) (v₁ :: vs₁) (v₂ :: vs₂)) : ShapeAgree bs vs₁ vs₂ :=
   fun k e₁ e₂ hk h₁ h₂ =>
   h (k + 1) e₁ e₂ (by simpa using hk) (by simpa using h₁) (by simpa using h₂)
 
 /-- What `Core.entryCells` puts in the cell of a reference or slice parameter whose target cell is
 at level `next`. -/
-def entryParam (ty : Ty) (next : Nat) (v : Val) : Val :=
+private def entryParam (ty : Ty) (next : Nat) (v : Val) : Val :=
   match ty, v with
   | .slice _ _, .agg elems => .slice ⟨next, []⟩ 0 elems.length
   | _, _ => .ref ⟨next, []⟩
 
-theorem entryParam_target (ty : Ty) (next : Nat) (v : Val) :
+private theorem entryParam_target (ty : Ty) (next : Nat) (v : Val) :
     (entryParam ty next v).target = some ⟨next, []⟩ := by
   unfold entryParam; split <;> rfl
 
-theorem entryCells_cons {ty : Ty} {tys : List Ty} {v : Val} {vs : List Val} {next : Nat}
+private theorem entryCells_cons {ty : Ty} {tys : List Ty} {v : Val} {vs : List Val} {next : Nat}
     {e : EntryCells} (h : Core.entryCells (ty :: tys) (v :: vs) next = some e) :
     (ty.isByRef = true ∧
         (Inline.isSlice ty = true → ∃ elems, v = .agg elems) ∧
@@ -221,7 +219,7 @@ theorem entryCells_cons {ty : Ty} {tys : List Ty} {v : Val} {vs : List Val} {nex
 /-- **Two runs' entry cells**: the entry cells of two runs whose arguments agree on the public
 parameters and on the lengths of the slices hold what `EntryOk` says, agree on the public cells,
 and give every slice parameter a slice of the same length in both runs. -/
-theorem entry_rel {tys : List Ty} :
+private theorem entry_rel {tys : List Ty} :
     ∀ {secret : List Bool} {vals₁ vals₂ : List Val} {next : Nat} {e₁ e₂ : EntryCells},
       secret.length = tys.length →
         PublicAgree secret vals₁ vals₂ →
@@ -291,7 +289,7 @@ theorem entry_rel {tys : List Ty} :
 /-- What cells hold, level by level from the oldest: a cell without references holds a value
 without one, and a reference or slice points into an older cell that holds no reference and has
 its label, as `CellOk` says. This is a `Prop`. -/
-def LevelsOk (cs : List Cell) (vs : List Val) : Prop :=
+private def LevelsOk (cs : List Cell) (vs : List Val) : Prop :=
   ∀ (lvl : Nat) (c : Cell) (v : Val),
     cs[lvl]? = some c →
       vs[lvl]? = some v →
@@ -299,7 +297,7 @@ def LevelsOk (cs : List Cell) (vs : List Val) : Prop :=
         (c.ref = true →
           ∃ path, v.target = some path ∧ path.root < lvl ∧ cs[path.root]? = some ⟨c.secret, false⟩)
 
-theorem holds_levels {cs : List Cell} {vs : List Val} {w : World} {n : Nat}
+private theorem holds_levels {cs : List Cell} {vs : List Val} {w : World} {n : Nat}
     (len : vs.length = cs.length) (ok : LevelsOk cs vs) : Holds cs.reverse ⟨vs.reverse, w, n⟩ := by
   refine ⟨by simp [len], fun idx c v hc hv => ?_⟩
   have lt : idx < cs.length := by simpa using (List.getElem?_eq_some_iff.mp hc).1
@@ -318,7 +316,7 @@ theorem holds_levels {cs : List Cell} {vs : List Val} {w : World} {n : Nat}
           show cs.length - 1 - (cs.length - 1 - path.root) = path.root by omega];
         exact label⟩⟩
 
-theorem rel_levels {labels : Callee → Option FnLabels} {cs : List Cell} {vs₁ vs₂ : List Val}
+private theorem rel_levels {labels : Callee → Option FnLabels} {cs : List Cell} {vs₁ vs₂ : List Val}
     {w₁ w₂ : World} (len₁ : vs₁.length = cs.length) (len₂ : vs₂.length = cs.length)
     (ok₁ : LevelsOk cs vs₁) (ok₂ : LevelsOk cs vs₂)
     (same : ∀ (lvl : Nat) (c : Cell), cs[lvl]? = some c → c.secret = false → vs₁[lvl]? = vs₂[lvl]?)
@@ -342,7 +340,7 @@ theorem rel_levels {labels : Callee → Option FnLabels} {cs : List Cell} {vs₁
     rw [List.getElem?_reverse (by simpa [len₂] using lt), len₂] at g₂
     exact slice _ a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂
 
-theorem EntryOk.levels {tys : List Ty} {secret : List Bool} {vals : List Val} {e : EntryCells}
+private theorem EntryOk.levels {tys : List Ty} {secret : List Bool} {vals : List Val} {e : EntryCells}
     (ok : EntryOk 0 tys secret vals e) (free : ∀ v ∈ vals, refFree v = true) :
     LevelsOk (targetCells tys secret ++ paramCells tys secret) (e.targets ++ e.params) := by
   intro lvl c v hc hv
@@ -369,7 +367,7 @@ theorem EntryOk.levels {tys : List Ty} {secret : List Bool} {vals : List Val} {e
 /-- **Two runs' stores at entry are related**: the stores a function's body starts from, for two
 calls whose arguments agree on the public parameters and on the lengths of the slices and hold no
 reference, are related at the labels the check gives the entry cells. -/
-theorem start_rel {labels : Callee → Option FnLabels} {tys : List Ty} {secret : List Bool}
+private theorem start_rel {labels : Callee → Option FnLabels} {tys : List Ty} {secret : List Bool}
     {args₁ args₂ : List Val} {e₁ e₂ : EntryCells} {w₁ w₂ : World} (len : secret.length = tys.length)
     (agree : PublicAgree secret args₁ args₂)
     (shape : ShapeAgree (tys.map Inline.isSlice) args₁ args₂)
@@ -414,7 +412,7 @@ theorem start_rel {labels : Callee → Option FnLabels} {tys : List Ty} {secret 
 
 /-! ## Final values -/
 
-theorem exclusiveLabels_map {α β : Type} (f : α → β) :
+private theorem exclusiveLabels_map {α β : Type} (f : α → β) :
     ∀ (tys : List Ty) (ls : List α), (exclusiveLabels tys ls).map f = exclusiveLabels tys (ls.map f)
   | ty :: tys, l :: ls => by
     by_cases h : ty.isExclusive <;> simp [exclusiveLabels, h, exclusiveLabels_map f tys ls]
@@ -422,7 +420,7 @@ theorem exclusiveLabels_map {α β : Type} (f : α → β) :
   | _ :: _, [] => rfl
 
 /-- Two stores that agree on the public target cells give the same public final values. -/
-theorem finalValues_agree {st₁ st₂ : State} :
+private theorem finalValues_agree {st₁ st₂ : State} :
     ∀ {tys : List Ty} {secret : List Bool} {next : Nat} {f₁ f₂ : List Val},
       secret.length = tys.length →
         (∀ (j : Nat) (c : Cell),
@@ -476,7 +474,7 @@ theorem finalValues_agree {st₁ st₂ : State} :
   | _ :: _, [], _, _, _, len, _, _, _ => by simp at len
 
 /-- Two related stores at entry agree on a public target cell. -/
-theorem Rel.cellAt_same {labels : Callee → Option FnLabels} {tys : List Ty} {secret : List Bool}
+private theorem Rel.cellAt_same {labels : Callee → Option FnLabels} {tys : List Ty} {secret : List Bool}
     {st₁ st₂ : State} (rel : Rel labels (LabelCheck.entryCells tys secret) st₁ st₂) {j : Nat}
     {c : Cell} (hc : (targetCells tys secret)[j]? = some c) (pub : c.secret = false) :
     st₁.cellAt j = st₂.cellAt j := by
@@ -507,7 +505,7 @@ theorem Rel.cellAt_same {labels : Callee → Option FnLabels} {tys : List Ty} {s
 /-- Two lists of how parameters of types `tys` and labels `secret` cross an extern call agree:
 each exclusive parameter passes memory of the same type and size in both, and a public parameter
 crosses alike. This is a `Prop`. -/
-def ExclAgree : List Ty → List Bool → List ExternParam → List ExternParam → Prop
+private def ExclAgree : List Ty → List Bool → List ExternParam → List ExternParam → Prop
   | [], [], [], [] => True
   | ty :: tys, s :: ss, p :: ps, q :: qs =>
     p.exclusive = ty.isExclusive ∧
@@ -520,7 +518,7 @@ def ExclAgree : List Ty → List Bool → List ExternParam → List ExternParam 
 /-- The same answer's bytes, laid over exclusive parameters that agree, leave the same bytes after
 them and give the same final value of each public parameter, since each parameter takes as many
 bytes in both. -/
-theorem externFinals_agree {width : Width} :
+private theorem externFinals_agree {width : Width} :
     ∀ {tys : List Ty} {secret : List Bool} {ps qs : List ExternParam} {out : List UInt8}
       {r₁ r₂ : ExternFinals},
       ExclAgree tys secret ps qs →
@@ -551,7 +549,7 @@ theorem externFinals_agree {width : Width} :
     _, _, _, h, _, _ | _ :: _, [], _, _, _, _, _, h, _, _ | _ :: _, _ :: _, [], _, _, _, _, h, _,
     _ | _ :: _, _ :: _, _ :: _, [], _, _, _, h, _, _ => by cases h
 
-theorem externFinals_length {width : Width} :
+private theorem externFinals_length {width : Width} :
     ∀ {ps : List ExternParam} {out : List UInt8} {r : ExternFinals},
       (∀ p ∈ ps, p.exclusive = true → p.passes.isSome = true) →
         externFinals width ps out = some r → r.finals.length = (ps.map (·.exclusive)).count true
@@ -566,7 +564,7 @@ theorem externFinals_length {width : Width} :
       split at h <;> try cases h
       simp [externFinals_length rest ‹_›]
 
-theorem externParam_shape {width : Width} {ty : Ty} {v : Val} {p : ExternParam}
+private theorem externParam_shape {width : Width} {ty : Ty} {v : Val} {p : ExternParam}
     (h : externParam width ty v = some p) :
     p.exclusive = ty.isExclusive ∧ (p.exclusive = true → p.passes.isSome = true) := by
   unfold externParam at h
@@ -580,7 +578,7 @@ theorem externParam_shape {width : Width} {ty : Ty} {v : Val} {p : ExternParam}
     split at h <;> cases h
     cases ty <;> simp_all [Ty.isExclusive]
 
-theorem externParams_shape {width : Width} :
+private theorem externParams_shape {width : Width} :
     ∀ {tys : List Ty} {vs : List Val} {ps : List ExternParam},
       externParams width tys vs = some ps →
         vs.length = tys.length ∧
@@ -601,7 +599,7 @@ theorem externParams_shape {width : Width} :
 /-- A parameter crosses an extern call passing memory of the same type and size for two values
 of the same shape: a reference's target type sets its size, and a slice's length and element type
 set its array's. -/
-theorem externParam_agree {width : Width} {ty : Ty} {v₁ v₂ : Val} {p q : ExternParam}
+private theorem externParam_agree {width : Width} {ty : Ty} {v₁ v₂ : Val} {p q : ExternParam}
     (shape :
       Inline.isSlice ty = true → ∀ e₁ e₂, v₁ = .agg e₁ → v₂ = .agg e₂ → e₁.length = e₂.length)
     (h₁ : externParam width ty v₁ = some p) (h₂ : externParam width ty v₂ = some q) :
@@ -629,7 +627,7 @@ theorem externParam_agree {width : Width} {ty : Ty} {v₁ v₂ : Val} {p q : Ext
 
 /-- Two runs that agree on the public arguments and on the lengths of the slices cross an extern
 call alike: in shape at each exclusive parameter, and wholly at each public one. -/
-theorem externParams_agree {width : Width} :
+private theorem externParams_agree {width : Width} :
     ∀ {tys : List Ty} {secret : List Bool} {vs₁ vs₂ : List Val} {ps₁ ps₂ : List ExternParam},
       secret.length = tys.length →
         PublicAgree secret vs₁ vs₂ →
@@ -660,7 +658,7 @@ theorem externParams_agree {width : Width} :
     by simp at len
 
 /-- Lists that agree where the labels are public, with only public labels, are equal. -/
-theorem eq_of_public {secret : List Bool} {vs₁ vs₂ : List Val} (agree : PublicAgree secret vs₁ vs₂)
+private theorem eq_of_public {secret : List Bool} {vs₁ vs₂ : List Val} (agree : PublicAgree secret vs₁ vs₂)
     (len : vs₁.length = secret.length) (pub : secret.any id = false) : vs₁ = vs₂ :=
   List.ext_getElem? fun k => by
     by_cases lt : k < secret.length
@@ -672,7 +670,7 @@ theorem eq_of_public {secret : List Bool} {vs₁ vs₂ : List Val} (agree : Publ
           (by
             have := agree.1; omega)]
 
-theorem mem_exclusiveLabels {α : Type} {x : α} :
+private theorem mem_exclusiveLabels {α : Type} {x : α} :
     ∀ {tys : List Ty} {ls : List α}, x ∈ exclusiveLabels tys ls → x ∈ ls
   | ty :: tys, l :: ls, h => by
     by_cases e : ty.isExclusive <;>
@@ -682,7 +680,7 @@ theorem mem_exclusiveLabels {α : Type} {x : α} :
   | [], _, h | _ :: _, [], h => by simp [exclusiveLabels] at h
 
 /-- The call an extern call records, given how its parameters cross it. -/
-def externCall (name : ExternName) (ps : List ExternParam) : ExternCall :=
+private def externCall (name : ExternName) (ps : List ExternParam) : ExternCall :=
   let readsExclusive : Bool :=
     match name with
     | .cfn _ => true
@@ -690,7 +688,7 @@ def externCall (name : ExternName) (ps : List ExternParam) : ExternCall :=
   { name, args := ps.flatMap (·.words),
     bytesIn := ps.flatMap fun p => if p.exclusive && !readsExclusive then [] else p.bytes }
 
-theorem callExtern_some {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
+private theorem callExtern_some {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
     {world : World} {r : CallResult} (h : ctx.callExtern name sig passed world = some r) :
     ∃ ps written,
       externParams ctx.width sig.params passed = some ps ∧
@@ -706,11 +704,11 @@ theorem callExtern_some {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : Li
     | (cases h; done)
     | (cases h; exact ⟨_, _, ‹_›, ‹_›, ‹_›, rfl, rfl⟩)
 
-theorem externCall_name {name : ExternName} {ps : List ExternParam} :
+private theorem externCall_name {name : ExternName} {ps : List ExternParam} :
     (externCall name ps).name = name :=
   rfl
 
-theorem SigLabel.at_fixed {l : SigLabel} (inst : Nat → Bool) (h : l.fixed = true) :
+private theorem SigLabel.at_fixed {l : SigLabel} (inst : Nat → Bool) (h : l.fixed = true) :
     l.at inst = l.secret := by
   simp only [SigLabel.fixed, List.isEmpty_iff] at h
   simp [SigLabel.at, h]
@@ -721,7 +719,7 @@ public, and its answer, which the oracles agree on, only when its result is publ
 result is public both runs get the same answer, and lay it over exclusive parameters of the same
 sizes, since a slice's length is public, so they read the same result and the same final value of
 each public exclusive parameter. -/
-theorem externs_noninterfere (width : Width) (labels : Callee → Option FnLabels) :
+private theorem externs_noninterfere (width : Width) (labels : Callee → Option FnLabels) :
     ExternsNoninterfere width labels := by
   intro name sig own inst hown fixed len slices o₁ o₂ _ _ w₁ w₂ r₁ r₂ agree trace pub shape _ _ m₁
     m₂
@@ -790,7 +788,7 @@ private theorem fn_meaning_some {ctx : Ctx} {f : Fn} {args : List Val} {world : 
 check, type check and borrow check accept at labels `own` noninterferes at every instantiation of
 its label variables, when every extern call noninterferes for the labels the check gives it. This
 is `Millipede.LabelSound.Statement` under the hypothesis `ExternsNoninterfere`. -/
-theorem noninterferes_of_externs (labels : Callee → Option FnLabels) (env : Oracle → Env) (f : Fn)
+private theorem noninterferes_of_externs (labels : Callee → Option FnLabels) (env : Oracle → Env) (f : Fn)
     (own : FnLabels) (prem : Premises labels env f own) (ext : ExternsNoninterfere .w64 labels)
     (inst : Nat → Bool) :
     Noninterferes labels f.sig.params (own.at inst) (fun o => f.meaning ⟨.w64, env o, o⟩) := by
@@ -853,7 +851,7 @@ theorem noninterferes_of_externs (labels : Callee → Option FnLabels) (env : Or
 
 /-- **Core's label check is sound**: a function the label, type and borrow checks accept
 noninterferes at every instantiation of its label variables, under `Premises`. -/
-theorem statement : Statement := fun labels env f own prem inst =>
+private theorem statement : Statement := fun labels env f own prem inst =>
   noninterferes_of_externs labels env f own prem (externs_noninterfere .w64 labels) inst
 
 end Millipede.LabelSound

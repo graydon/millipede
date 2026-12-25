@@ -17,14 +17,12 @@ returns in result words, lowest bytes first, and a wider one goes through a hidd
 caller passes as the first argument word and the callee returns, as the C convention does.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower
 
 open Millipede.Core
 
 /-- How one parameter crosses a call. This is data. -/
-inductive ParamClass where
+public inductive ParamClass where
   /-- a value of `Unit`, which takes no word -/
   | none
   /-- a scalar, or an aggregate of at most one word, as one word; `bytes` is its size -/
@@ -39,7 +37,7 @@ inductive ParamClass where
   deriving DecidableEq, Repr, Inhabited
 
 /-- How the result crosses a call. This is data. -/
-inductive ResultClass where
+public inductive ResultClass where
   /-- the result is `Unit` and takes no word -/
   | none
   /-- the result's `bytes` bytes return in `words` words, one or two, lowest bytes first -/
@@ -50,7 +48,7 @@ inductive ResultClass where
 
 /-- The convention of one signature: how each parameter and the result cross a call. This is
 data, computed by `Convention.ofSig` from the signature alone. -/
-structure Convention where
+public structure Convention where
   /-- the class of each parameter, in order -/
   params : List ParamClass
   /-- the class of the result -/
@@ -58,7 +56,7 @@ structure Convention where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The number of words a parameter of a class takes. -/
-def ParamClass.wordCount : ParamClass → Nat
+@[expose] public def ParamClass.wordCount : ParamClass → Nat
   | .none => 0
   | .word _ => 1
   | .ref => 1
@@ -66,32 +64,31 @@ def ParamClass.wordCount : ParamClass → Nat
   | .wide => 2
 
 /-- The number of result words a result of a class returns. -/
-def ResultClass.wordCount : ResultClass → Nat
+@[expose] public def ResultClass.wordCount : ResultClass → Nat
   | .none => 0
   | .words count _ => count
   | .hidden _ => 1
 
 /-- Whether a result of a class goes through a hidden pointer. -/
-def ResultClass.isHidden : ResultClass → Bool
+@[expose] public def ResultClass.isHidden : ResultClass → Bool
   | .hidden _ => true
   | _ => false
 
 /-- The number of argument words of a call, the hidden pointer included. -/
-def Convention.argWords (conv : Convention) : Nat :=
+@[expose] public def Convention.argWords (conv : Convention) : Nat :=
   (match conv.result with
     | .hidden _ => 1
     | _ => 0) +
     (conv.params.map (·.wordCount)).sum
 
 /-- The number of result words of a call. -/
-def Convention.resultWords (conv : Convention) : Nat :=
+@[expose] public def Convention.resultWords (conv : Convention) : Nat :=
   conv.result.wordCount
 
 /-- The slices among parameters of types `tys` and classes `classes` whose words start at index
 `start`: the index of each slice's address word and whether the slice is exclusive. Its equations
 are simp lemmas, so a signature's slices compute by `simp`. -/
-@[simp]
-def sliceSlots : Nat → List Ty → List ParamClass → List (Nat × Bool)
+@[simp, expose] public def sliceSlots : Nat → List Ty → List ParamClass → List (Nat × Bool)
   | start, ty :: tys, cls :: classes =>
     (match ty with
       | .slice exclusive _ => [(start, exclusive)]
@@ -102,7 +99,7 @@ def sliceSlots : Nat → List Ty → List ParamClass → List (Nat × Bool)
 
 /-- Whether a type contains a reference or a slice, which no value stored in memory or returned
 may hold. -/
-def Ty.holdsRef : Ty → Bool
+@[expose] public def Ty.holdsRef : Ty → Bool
   | .ref _ _ | .slice _ _ => true
   | .unit | .scalar _ => false
   | .arr elem _ | .slots elem _ => Ty.holdsRef elem
@@ -115,7 +112,7 @@ where
 
 /-- The class of a parameter of type `ty` on a target whose word has width `width`, or a refusal
 naming the parameter. -/
-def ParamClass.ofTy (width : Width) (index : Nat) (ty : Ty) : Except String ParamClass :=
+@[expose] public def ParamClass.ofTy (width : Width) (index : Nat) (ty : Ty) : Except String ParamClass :=
   match ty with
   | .unit => .ok .none
   | .scalar s => .ok (if s.bytes width ≤ width.bytes then .word (s.bytes width) else .wide)
@@ -140,7 +137,7 @@ def ParamClass.ofTy (width : Width) (index : Nat) (ty : Ty) : Except String Para
 
 /-- The class of a result of type `ty` on a target whose word has width `width`, or a
 refusal. -/
-def ResultClass.ofTy (width : Width) (ty : Ty) : Except String ResultClass :=
+@[expose] public def ResultClass.ofTy (width : Width) (ty : Ty) : Except String ResultClass :=
   if Ty.holdsRef ty then .error "the result may not be or hold a reference or a slice"
   else
     match ty with
@@ -153,7 +150,7 @@ def ResultClass.ofTy (width : Width) (ty : Ty) : Except String ResultClass :=
         else if bytes ≤ 2 * width.bytes then .ok (.words 2 bytes) else .ok (.hidden bytes)
 
 /-- The classes of a list of parameters, numbered from `index`. -/
-def paramClasses (width : Width) : Nat → List Ty → Except String (List ParamClass)
+@[expose] public def paramClasses (width : Width) : Nat → List Ty → Except String (List ParamClass)
   | _, [] => .ok []
   | index, ty :: tys => do
     let c ← ParamClass.ofTy width index ty
@@ -162,14 +159,14 @@ def paramClasses (width : Width) : Nat → List Ty → Except String (List Param
 
 /-- The convention of a signature on a target whose word has width `width`, or a refusal naming
 the parameter or the result that cannot cross a call. -/
-def Convention.ofSig (width : Width) (sig : Sig) : Except String Convention := do
+@[expose] public def Convention.ofSig (width : Width) (sig : Sig) : Except String Convention := do
   let params ← paramClasses width 0 sig.params
   let result ← ResultClass.ofTy width sig.result
   return { params, result }
 
 /-- Whether a call of a function of signature `sig` passes a hidden result pointer, which is false
 for a signature that cannot cross a call. -/
-def Convention.hiddenOf (width : Width) (sig : Sig) : Bool :=
+@[expose] public def Convention.hiddenOf (width : Width) (sig : Sig) : Bool :=
   match Convention.ofSig width sig with
   | .ok conv => conv.result.isHidden
   | .error _ => false

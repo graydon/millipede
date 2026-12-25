@@ -17,22 +17,20 @@ Reads and assignments use it: a read of a place whose type holds no reference gi
 without references, and an assignment writes into a cell without references.
 -/
 
-@[expose] public section
-
 namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
 
 /-! ## Parts of values -/
 
-theorem allPointBelow_iff {lvl : Nat} :
+public theorem allPointBelow_iff {lvl : Nat} :
     ∀ {vs : List Val}, allPointBelow lvl vs = true ↔ ∀ v ∈ vs, pointsBelow lvl v = true
   | [] => by simp [allPointBelow]
   | _ :: vs => by simp [allPointBelow, allPointBelow_iff (vs := vs)]
 
 mutual
 /-- A reference that a part of a value holds is one the value holds. -/
-theorem held_get :
+private theorem held_get :
     ∀ {v : Val} {sel : List Nat} {w : Val},
       v.get sel = some w → ∀ x ∈ held w, ∃ y ∈ held v, y.span = x.span
   | _, [], _, h, x, hx => by
@@ -44,7 +42,7 @@ theorem held_get :
     obtain ⟨z, hz, hzspan⟩ := heldElems_get 0 _ k ‹_› y hy
     exact ⟨z, by simpa [held] using hz, hzspan.trans hspan⟩
 /-- A reference that an element of a list of values holds is one the list holds. -/
-theorem heldElems_get :
+private theorem heldElems_get :
     ∀ (j : Nat) (elems : List Val) (k : Nat) {elem : Val},
       elems[k]? = some elem → ∀ y ∈ held elem, ∃ z ∈ heldElems j elems, z.span = y.span
   | _, [], _, _, h, _, _ => by cases h
@@ -56,32 +54,32 @@ theorem heldElems_get :
 end
 
 /-- A value whose references point below a level points below it. -/
-theorem pointsBelow_of_held {lvl : Nat} {v : Val} (h : ∀ x ∈ held v, x.span.path.root < lvl) :
+public theorem pointsBelow_of_held {lvl : Nat} {v : Val} (h : ∀ x ∈ held v, x.span.path.root < lvl) :
     pointsBelow lvl v = true :=
   (pointsBelow_held v).mpr h
 
-theorem allPointBelow_of_heldElems {lvl : Nat} (k : Nat) {vs : List Val}
+private theorem allPointBelow_of_heldElems {lvl : Nat} (k : Nat) {vs : List Val}
     (h : ∀ x ∈ heldElems k vs, x.span.path.root < lvl) : allPointBelow lvl vs = true :=
   (allPointBelow_held vs k).mpr h
 
 /-- A part of a value without references holds none. -/
-theorem get_refFree {cell : Val} {sel : List Nat} {w : Val} (hc : refFree cell = true)
+public theorem get_refFree {cell : Val} {sel : List Nat} {w : Val} (hc : refFree cell = true)
     (h : cell.get sel = some w) : refFree w = true :=
   pointsBelow_of_held fun x hx => by
     simpa [held_of_refFree _ hc] using (held_get h x hx).choose_spec.1
 
 /-- The value at a path is selected from its root's cell. -/
-theorem State.get_eq (st : State) (path : Path) :
+public theorem State.get_eq (st : State) (path : Path) :
     st.get path = (st.cellAt path.root).bind (·.get path.sel) := by
   unfold State.get; cases st.cellAt path.root <;> rfl
 
 /-- A cell of the store is one of its cells. -/
-theorem State.cellAt_mem {st : State} {lvl : Nat} {cell : Val} (h : st.cellAt lvl = some cell) :
+public theorem State.cellAt_mem {st : State} {lvl : Nat} {cell : Val} (h : st.cellAt lvl = some cell) :
     cell ∈ st.cells := by
   unfold State.cellAt at h; split at h; exact List.mem_of_getElem? h; cases h
 
 /-- The value at a path in a cell without references holds none. -/
-theorem State.get_refFree {st : State} {path : Path} {w : Val}
+public theorem State.get_refFree {st : State} {path : Path} {w : Val}
     (hcell : (st.cellAt path.root).all refFree = true) (h : st.get path = some w) :
     refFree w = true := by
   unfold State.get at h; split at h
@@ -89,14 +87,14 @@ theorem State.get_refFree {st : State} {path : Path} {w : Val}
   · cases h
 
 /-- Selecting one more field or element of a path selects it in the value at the path. -/
-theorem State.get_snoc {st : State} {path : Path} {k : Nat} {w : Val}
+private theorem State.get_snoc {st : State} {path : Path} {k : Nat} {w : Val}
     (h : st.get { path with sel := path.sel ++ [k] } = some w) :
     ∃ wb, st.get path = some wb ∧ wb.get [k] = some w := by
   simp only [State.get_eq, Val.get_append, Option.bind_eq_some_iff] at h ⊢
   obtain ⟨c, hc, wb, hwb, hw⟩ := h; exact ⟨wb, ⟨c, hc, hwb⟩, hw⟩
 
 /-- A reference held by a value in the store points at a cell without references. -/
-theorem Ghost.Inv.get_pointsAt {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)
+private theorem Ghost.Inv.get_pointsAt {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)
     {path : Path} {w : Val} (hw : st.get path = some w) :
     ∀ x ∈ held w, (st.cellAt x.span.path.root).all refFree = true := by
   intro x hx; unfold State.get at hw; split at hw
@@ -107,16 +105,16 @@ theorem Ghost.Inv.get_pointsAt {g : Ghost} {live : List Nat} {st : State} (h : g
 /-! ## Types of places -/
 
 /-- A value with the shape of a reference type is a reference to values without references. -/
-theorem shapeOk_ref {ex : Bool} {t : Ty} {v : Val} (h : shapeOk (.ref ex t) v = true) :
+public theorem shapeOk_ref {ex : Bool} {t : Ty} {v : Val} (h : shapeOk (.ref ex t) v = true) :
     Lower.Ty.holdsRef t = false ∧ ∃ p, v = .ref p := by cases v <;> simp_all [shapeOk]
 
 /-- A value with the shape of a slice type is a slice of values without references. -/
-theorem shapeOk_slice {ex : Bool} {t : Ty} {v : Val} (h : shapeOk (.slice ex t) v = true) :
+public theorem shapeOk_slice {ex : Bool} {t : Ty} {v : Val} (h : shapeOk (.slice ex t) v = true) :
     Lower.Ty.holdsRef t = false ∧ ∃ arr start len, v = .slice arr start len := by
   cases v <;> simp_all [shapeOk]
 
 /-- A value with the shape of a pair of exclusive references is a pair of references. -/
-theorem shapeOk_pair {a b : Ty} {v : Val}
+public theorem shapeOk_pair {a b : Ty} {v : Val}
     (h : shapeOk (.struct (.cons (.ref true a) (.cons (.ref true b) .nil)) false) v = true) :
     Lower.Ty.holdsRef a = false ∧
       Lower.Ty.holdsRef b = false ∧ ∃ p q, v = .agg [.ref p, .ref q] := by
@@ -125,38 +123,38 @@ theorem shapeOk_pair {a b : Ty} {v : Val}
   split at h <;> simp_all
 
 /-- A field of a pair of exclusive references is one of the two references. -/
-theorem pair_get {a b t : Ty} {k : Nat}
+public theorem pair_get {a b t : Ty} {k : Nat}
     (hk : (TyList.cons (.ref true a) (.cons (.ref true b) .nil)).get? k = some t) :
     (k = 0 ∧ t = .ref true a) ∨ (k = 1 ∧ t = .ref true b) := by
   rcases k with _ | _ | k <;> simp [TyList.get?] at hk <;> simp [hk]
 
 /-- Whether a type is one that a variable or a place may have: some value has its shape. -/
-def TyOk (t : Ty) : Prop :=
+@[expose] public def TyOk (t : Ty) : Prop :=
   ∃ v, shapeOk t v = true
 
-theorem TyOk.of_shapeOk {t : Ty} {v : Val} (h : shapeOk t v = true) : TyOk t :=
+private theorem TyOk.of_shapeOk {t : Ty} {v : Val} (h : shapeOk t v = true) : TyOk t :=
   ⟨v, h⟩
 
 /-- The target of a reference a place may have holds no reference. -/
-theorem TyOk.ref {ex : Bool} {t : Ty} (h : TyOk (.ref ex t)) : Lower.Ty.holdsRef t = false :=
+public theorem TyOk.ref {ex : Bool} {t : Ty} (h : TyOk (.ref ex t)) : Lower.Ty.holdsRef t = false :=
   h.elim fun _ hv => by simp_all [shapeOk]
 
 /-- The elements of a slice a place may have hold no reference. -/
-theorem TyOk.slice {ex : Bool} {t : Ty} (h : TyOk (.slice ex t)) : Lower.Ty.holdsRef t = false :=
+public theorem TyOk.slice {ex : Bool} {t : Ty} (h : TyOk (.slice ex t)) : Lower.Ty.holdsRef t = false :=
   h.elim fun _ hv => by simp_all [shapeOk]
 
 /-- An array a place may have holds no reference. -/
-theorem TyOk.arr {e : Ty} {n : Nat} (h : TyOk (.arr e n)) : Lower.Ty.holdsRef (.arr e n) = false :=
+public theorem TyOk.arr {e : Ty} {n : Nat} (h : TyOk (.arr e n)) : Lower.Ty.holdsRef (.arr e n) = false :=
   h.elim fun _ hv => by simp_all [shapeOk]
 
 /-- An enum a place may have holds no reference. -/
-theorem TyOk.enum {ps : TyList} {l : Bool} (h : TyOk (.enum ps l)) :
+public theorem TyOk.enum {ps : TyList} {l : Bool} (h : TyOk (.enum ps l)) :
     Lower.Ty.holdsRef (.enum ps l) = false :=
   h.elim fun _ hv => by simp_all [shapeOk]
 
 /-- A structure a place may have is a pair of exclusive references to values without
 references, or holds no reference. -/
-theorem TyOk.struct {fs : TyList} {l : Bool} (h : TyOk (.struct fs l)) :
+public theorem TyOk.struct {fs : TyList} {l : Bool} (h : TyOk (.struct fs l)) :
     (∃ a b,
         refPair fs l = some (a, b) ∧ Lower.Ty.holdsRef a = false ∧ Lower.Ty.holdsRef b = false) ∨
       Lower.Ty.holdsRef (.struct fs l) = false := by
@@ -168,7 +166,7 @@ theorem TyOk.struct {fs : TyList} {l : Bool} (h : TyOk (.struct fs l)) :
 
 /-- A value with the shape of a type and without references is of a type without
 references. -/
-theorem holdsRef_of_shapeOk {t : Ty} {v : Val} (h : shapeOk t v = true) (hv : refFree v = true) :
+public theorem holdsRef_of_shapeOk {t : Ty} {v : Val} (h : shapeOk t v = true) (hv : refFree v = true) :
     Lower.Ty.holdsRef t = false := by
   cases t with
   | ref _ _
@@ -180,7 +178,7 @@ theorem holdsRef_of_shapeOk {t : Ty} {v : Val} (h : shapeOk t v = true) (hv : re
   | _ => simp_all [shapeOk]
 
 /-- The type of a place depends only on the variables and the word's width. -/
-theorem placeTy_congr {c c' : Check.Ctx} (hv : c.vars = c'.vars) (hw : c.width = c'.width) :
+public theorem placeTy_congr {c c' : Check.Ctx} (hv : c.vars = c'.vars) (hw : c.width = c'.width) :
     ∀ p, Check.placeTy c p = Check.placeTy c' p
   | .var _ => by simp [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var, hv]
   | .field base _ | .deref base | .index base _ => by
@@ -192,7 +190,7 @@ theorem placeTy_congr {c c' : Check.Ctx} (hv : c.vars = c'.vars) (hw : c.width =
 
 /-- What the store holds at the path a place resolves to, given the place's type. This is
 proof-only evidence. -/
-structure PlaceAt (st : State) (t : Ty) (path : Path) : Prop where
+public structure PlaceAt (st : State) (t : Ty) (path : Path) : Prop where
   /-- some value has the shape of the type -/
   ty : TyOk t
   /-- the value at the path has the shape of the type -/
@@ -200,21 +198,21 @@ structure PlaceAt (st : State) (t : Ty) (path : Path) : Prop where
   /-- the path lies in a cell without references when the type holds none -/
   cell : Lower.Ty.holdsRef t = false → (st.cellAt path.root).all refFree = true
 
-theorem holdsRef_fieldTy {fs : TyList} {l : Bool} {k : Nat} {t : Ty}
+public theorem holdsRef_fieldTy {fs : TyList} {l : Bool} {k : Nat} {t : Ty}
     (hs : Lower.Ty.holdsRef (.struct fs l) = false) (hk : fs.get? k = some t) :
     Lower.Ty.holdsRef t = false :=
   holdsRef_get_false (by simpa [Lower.Ty.holdsRef] using hs) hk
 
 /-- A place of a type without references in a cell without references holds what its type
 says. -/
-theorem PlaceAt.of_cell {st : State} {t : Ty} {path : Path} (ht : Lower.Ty.holdsRef t = false)
+private theorem PlaceAt.of_cell {st : State} {t : Ty} {path : Path} (ht : Lower.Ty.holdsRef t = false)
     (hcell : (st.cellAt path.root).all refFree = true) : PlaceAt st t path :=
   ⟨⟨.unit, shapeOk_of_refFree ht rfl⟩, fun _ hw =>
     shapeOk_of_refFree ht (State.get_refFree hcell hw), fun _ => hcell⟩
 
 /-- The value at the path a place resolves to has the shape of the place's type, and lies in a
 cell without references when the type holds none. -/
-theorem resolve_placeAt {g : Ghost} {live : List Nat} {st : State} {width : Width}
+public theorem resolve_placeAt {g : Ghost} {live : List Nat} {st : State} {width : Width}
     (hinv : g.Inv live st) :
     ∀ {p : Place} {t : Ty} {path : Path},
       Check.placeTy g.ctx p = .ok t → p.resolve width st = some path → PlaceAt st t path

@@ -14,8 +14,6 @@ code `lowerParams` gives runs once for each parameter, and each parameter is the
 code that writes a word's bytes does, which a parameter kept in the data block needs.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -24,7 +22,7 @@ open Millipede.Core
 
 /-- The cells of the targets of the reference and slice parameters, in parameter order, at the
 spans the call passes. -/
-def targetCells : List Ty → List Val → List Span → List Cell
+@[expose] public def targetCells : List Ty → List Val → List Span → List Cell
   | .ref _ target :: tys, _ :: vals, span :: spans =>
     ⟨target, .mem span.addr, span.exclusive⟩ :: targetCells tys vals spans
   | .slice _ elem :: tys, .agg elems :: vals, span :: spans =>
@@ -35,7 +33,7 @@ def targetCells : List Ty → List Val → List Span → List Cell
 /-- What a call shows of the target of one reference or slice parameter: its cell lies at the
 span the caller passed, which holds the encoding of the target's value, a value of a type that
 holds no reference, and ends below `2 ^ bits`. This is proof-only evidence. -/
-structure TargetOk (width : Width) (mem : Memory) (cell : Cell) (span : Span) (v : Val) : Prop where
+public structure TargetOk (width : Width) (mem : Memory) (cell : Cell) (span : Span) (v : Val) : Prop where
   /-- the cell lies at the span -/
   place : cell.place = .mem span.addr
   /-- the cell may be written when the span is exclusive -/
@@ -52,13 +50,13 @@ structure TargetOk (width : Width) (mem : Memory) (cell : Cell) (span : Span) (v
   fits : span.addr + span.len ≤ 2 ^ width.bits
 
 /-- `TargetOk` of each cell, span and value of three lists of one length. -/
-def TargetsOk (width : Width) (mem : Memory) : List Cell → List Span → List Val → Prop
+@[expose] public def TargetsOk (width : Width) (mem : Memory) : List Cell → List Span → List Val → Prop
   | [], [], [] => True
   | c :: cs, s :: ss, v :: vs => TargetOk width mem c s v ∧ TargetsOk width mem cs ss vs
   | _, _, _ => False
 
 /-- A parameter not passed by reference passes no span. -/
-theorem paramView_span {width : Width} {mem : Memory} {cls : ParamClass} {ty : Ty} {v : Val}
+private theorem paramView_span {width : Width} {mem : Memory} {cls : ParamClass} {ty : Ty} {v : Val}
     {words : List Nat} (h : ty.isByRef = false) :
     (paramView width mem cls ty v words).span = none := by
   unfold paramView;
@@ -68,7 +66,7 @@ theorem paramView_span {width : Width} {mem : Memory} {cls : ParamClass} {ty : T
     | cases h
 
 /-- A parameter not passed by reference adds no cell to the targets. -/
-theorem targetCells_plain {width : Width} {mem : Memory} {cls : ParamClass} {ty : Ty}
+private theorem targetCells_plain {width : Width} {mem : Memory} {cls : ParamClass} {ty : Ty}
     {tys : List Ty} {v : Val} {vals : List Val} {words : List Nat} (byRef : ty.isByRef = false)
     (spans : List Span) :
     targetCells (ty :: tys) (v :: vals)
@@ -81,7 +79,7 @@ theorem targetCells_plain {width : Width} {mem : Memory} {cls : ParamClass} {ty 
   | _ => rfl
 
 /-- A parameter not passed by reference adds its value to the parameters' values and no target. -/
-theorem entryCells_plain {ty : Ty} {tys : List Ty} {v : Val} {vals : List Val} {next : Nat}
+private theorem entryCells_plain {ty : Ty} {tys : List Ty} {v : Val} {vals : List Val} {next : Nat}
     {en : EntryCells} (byRef : ty.isByRef = false)
     (h : entryCells (ty :: tys) (v :: vals) next = some en) :
     ∃ later, entryCells tys vals next = some later ∧ en = ⟨v :: later.params, later.targets⟩ := by
@@ -92,7 +90,7 @@ theorem entryCells_plain {ty : Ty} {tys : List Ty} {v : Val} {vals : List Val} {
     exact ⟨later, hl, rfl⟩
 
 /-- A reference parameter adds its value as a target and a reference to its level. -/
-theorem entryCells_ref {ex : Bool} {target : Ty} {tys : List Ty} {v : Val} {vals : List Val}
+public theorem entryCells_ref {ex : Bool} {target : Ty} {tys : List Ty} {v : Val} {vals : List Val}
     {next : Nat} {en : EntryCells}
     (h : entryCells (.ref ex target :: tys) (v :: vals) next = some en) :
     ∃ later,
@@ -102,7 +100,7 @@ theorem entryCells_ref {ex : Bool} {target : Ty} {tys : List Ty} {v : Val} {vals
   exact ⟨later, hl, rfl⟩
 
 /-- A slice parameter adds its aggregate as a target and a slice to its level. -/
-theorem entryCells_slice {ex : Bool} {target : Ty} {tys : List Ty} {v : Val} {vals : List Val}
+public theorem entryCells_slice {ex : Bool} {target : Ty} {tys : List Ty} {v : Val} {vals : List Val}
     {next : Nat} {en : EntryCells}
     (h : entryCells (.slice ex target :: tys) (v :: vals) next = some en) :
     ∃ elems later,
@@ -113,7 +111,7 @@ theorem entryCells_slice {ex : Bool} {target : Ty} {tys : List Ty} {v : Val} {va
   obtain ⟨later, hl, rfl⟩ := h; exact ⟨_, later, rfl, hl, rfl⟩
 
 /-- Words that represent a parameter are as many as its class takes. -/
-theorem paramView_length {width : Width} {mem : Memory} {cls : ParamClass} {ty : Ty} {v : Val}
+private theorem paramView_length {width : Width} {mem : Memory} {cls : ParamClass} {ty : Ty} {v : Val}
     {words : List Nat} (h : (paramView width mem cls ty v words).represents = true) :
     words.length = cls.wordCount := by
   unfold paramView at h;
@@ -123,7 +121,7 @@ theorem paramView_length {width : Width} {mem : Memory} {cls : ParamClass} {ty :
     | cases h
 
 /-- The classes of a list of parameters are the first one's and then the others'. -/
-theorem paramClasses_cons {width : Width} {index : Nat} {ty : Ty} {tys : List Ty}
+public theorem paramClasses_cons {width : Width} {index : Nat} {ty : Ty} {tys : List Ty}
     {classes : List ParamClass} (h : paramClasses width index (ty :: tys) = .ok classes) :
     ∃ c cs,
       classes = c :: cs ∧
@@ -133,7 +131,7 @@ theorem paramClasses_cons {width : Width} {index : Nat} {ty : Ty} {tys : List Ty
 
 /-- The parameters of a call whose words represent its arguments pass spans at which their targets'
 cells hold the targets' values, as `TargetOk` says. -/
-theorem targets_ok {width : Width} {mem : Memory} :
+private theorem targets_ok {width : Width} {mem : Memory} :
     ∀ {tys : List Ty} {vals : List Val} {classes : List ParamClass} {words : List Nat}
       {index next : Nat} {en : EntryCells},
       paramClasses width index tys = .ok classes →
@@ -182,7 +180,7 @@ theorem targets_ok {width : Width} {mem : Memory} :
               targets_ok hcs rest laterOk⟩
 
 /-- `TargetsOk` at each position of its lists, which have one length. -/
-theorem TargetsOk.get {width : Width} {mem : Memory} :
+public theorem TargetsOk.get {width : Width} {mem : Memory} :
     ∀ {cs : List Cell} {ss : List Span} {vs : List Val},
       TargetsOk width mem cs ss vs →
         cs.length = vs.length ∧
@@ -200,12 +198,12 @@ theorem TargetsOk.get {width : Width} {mem : Memory} :
   | [], [], _ :: _, h | [], _ :: _, _, h | _ :: _, [], _, h | _ :: _, _ :: _, [], h => h.elim
 
 /-- A target's cell spans exactly the span its parameter passes. -/
-theorem TargetOk.span {width : Width} {mem : Memory} {c : Cell} {s : Span} {v : Val}
+public theorem TargetOk.span {width : Width} {mem : Memory} {c : Cell} {s : Span} {v : Val}
     (h : TargetOk width mem c s v) : c.span width = some s := by
   simp only [Cell.span, h.place, h.writable, ← h.len]
 
 /-- Two spans of a list whose exclusive spans are apart are apart when either is exclusive. -/
-theorem exclusiveApart_get {spans : List Span} (apart : exclusiveApart spans = true) {i j : Nat}
+private theorem exclusiveApart_get {spans : List Span} (apart : exclusiveApart spans = true) {i j : Nat}
     (ne : i ≠ j) {s t : Span} (hs : spans[i]? = some s) (ht : spans[j]? = some t)
     (either : (s.exclusive || t.exclusive) = true) : s.disjoint t = true := by
   simp only [exclusiveApart, List.all_eq_true, List.mem_range] at apart
@@ -221,7 +219,7 @@ theorem exclusiveApart_get {spans : List Span} (apart : exclusiveApart spans = t
   · exact h
 
 /-- The bytes of a target's span may be read, and written when the span is exclusive. -/
-theorem TargetOk.access {width : Width} {mem : Memory} {c : Cell} {s : Span} {v : Val}
+private theorem TargetOk.access {width : Width} {mem : Memory} {c : Cell} {s : Span} {v : Val}
     (h : TargetOk width mem c s v) :
     mem.readable s.addr s.len = true ∧ (s.exclusive = true → mem.writable s.addr s.len = true) := by
   obtain ⟨bytes, enc, held⟩ := h.holds; rw [h.len, ← (Layout.roundTrip width _ _ _ enc).1]
@@ -231,7 +229,7 @@ theorem TargetOk.access {width : Width} {mem : Memory} {c : Cell} {s : Span} {v 
   · exact ⟨Memory.readable_of_writable held.2, fun _ => held.2⟩
 
 /-- The cell at a level below the targets' count is a target's. -/
-theorem cellAt_targets {l r : List Cell} {k : Nat} (lt : k < r.length) :
+public theorem cellAt_targets {l r : List Cell} {k : Nat} (lt : k < r.length) :
     cellAt (l ++ r.reverse) k = r[k]? := by
   simp only [cellAt, List.length_append, List.length_reverse, show k < l.length + r.length by omega,
     ↓reduceIte, show l.length + r.length - 1 - k = l.length + (r.length - 1 - k) by omega,
@@ -240,7 +238,7 @@ theorem cellAt_targets {l r : List Cell} {k : Nat} (lt : k < r.length) :
   congr 2; omega
 
 /-- Memory with one more region may read and write what it could. -/
-theorem access_cons {mem : Memory} {region : Region} {addr len : Nat} :
+private theorem access_cons {mem : Memory} {region : Region} {addr len : Nat} :
     let mem' : Memory := { mem with regions := region :: mem.regions }
     (mem.readable addr len = true → mem'.readable addr len = true) ∧
       (mem.writable addr len = true → mem'.writable addr len = true) := by
@@ -251,7 +249,7 @@ theorem access_cons {mem : Memory} {region : Region} {addr len : Nat} :
 /-- One call of a lowered function: the contexts, the function and its lowering, where its data
 block lies, the free stack, the function's convention, and the arguments, world, words and memory
 the caller passes. This is data. -/
-structure Entry (width : Width) where
+public structure Entry (width : Width) where
   /-- the Core context -/
   core : Core.Ctx
   /-- the Flat context -/
@@ -280,21 +278,21 @@ namespace Entry
 variable {width : Width} (e : Entry width)
 
 /-- What the call shows of its parameters. -/
-def args : ArgsView :=
+@[expose] public def args : ArgsView :=
   argsView width e.mem e.conv.params e.fn.sig.params e.vals (paramWords e.conv e.words)
 
 /-- What the call shows. -/
-def view : CallView :=
+@[expose] public def view : CallView :=
   callView width e.fn.sig e.conv e.vals e.words e.mem
 
 /-- The number of argument words of the hidden result pointer. -/
-def hiddenCount : Nat :=
+@[expose] public def hiddenCount : Nat :=
   match e.conv.result with
   | .hidden _ => 1
   | _ => 0
 
 /-- The run of the call. -/
-def run : Run width where
+@[expose] public def run : Run width where
   core := e.core
   flat := e.flat
   dataAddr := e.dataAddr
@@ -307,12 +305,12 @@ def run : Run width where
   hidden := if e.hiddenCount = 1 then e.words.headD 0 else 0
 
 /-- The scope at entry, before the parameters are bound. -/
-def scope : Scope :=
+@[expose] public def scope : Scope :=
   { width, vars := [], inLoop := false, resultTy := e.fn.sig.result, result := e.conv.result,
     hiddenSlot := 0 }
 
 /-- The Flat state at entry: the words in the first slots and the data block a new region. -/
-def start : Flat.State width.bits where
+@[expose] public def start : Flat.State width.bits where
   frame := Flat.Frame.entry (e.words.map (BitVec.ofNat width.bits)) e.dataAddr
   mem := { e.mem with regions := frameRegion e.dataAddr e.flatFn.dataBytes :: e.mem.regions }
   world := e.world
@@ -320,7 +318,7 @@ def start : Flat.State width.bits where
 
 /-- What a call that `Realises` speaks of assumes, with the function lowered and placed as
 `Lower.Premises` says. This is proof-only evidence. -/
-structure Ok : Prop where
+public structure Ok : Prop where
   /-- the words are 64 bits wide -/
   bits : width.bits = 64
   /-- Core evaluates with the target's width -/
@@ -341,7 +339,7 @@ structure Ok : Prop where
 variable {e}
 
 /-- What the view of a call that represents its arguments says, part by part. -/
-theorem Ok.parts (ok : e.Ok) :
+public theorem Ok.parts (ok : e.Ok) :
     e.words.length = e.conv.argWords ∧
       e.args.represents = true ∧
       (∀ span,
@@ -353,7 +351,7 @@ theorem Ok.parts (ok : e.Ok) :
   exact ⟨h.1.1.1, h.1.1.2, fun span hs => by simpa [hs] using h.1.2, h.2, rfl⟩
 
 /-- The targets of the call's references and slices hold their values, as `TargetsOk` says. -/
-theorem Ok.targets (ok : e.Ok) {en : EntryCells}
+public theorem Ok.targets (ok : e.Ok) {en : EntryCells}
     (hen : entryCells e.fn.sig.params e.vals 0 = some en) :
     TargetsOk width e.mem (targetCells e.fn.sig.params e.vals e.args.spans) e.args.spans
       en.targets :=
@@ -361,7 +359,7 @@ theorem Ok.targets (ok : e.Ok) {en : EntryCells}
 
 /-- The hidden result buffer of a call that has one is the span of the run's hidden address,
 the first argument word. -/
-theorem Ok.hiddenSpan (ok : e.Ok) {bytes : Nat} (h : e.conv.result = .hidden bytes) :
+public theorem Ok.hiddenSpan (ok : e.Ok) {bytes : Nat} (h : e.conv.result = .hidden bytes) :
     ∃ rest,
       e.words = e.run.hidden :: rest ∧
         Lower.hiddenSpan e.conv e.words = some ⟨e.run.hidden, bytes, true⟩ := by
@@ -375,12 +373,12 @@ theorem Ok.hiddenSpan (ok : e.Ok) {bytes : Nat} (h : e.conv.result = .hidden byt
     exact ⟨_, rfl, trivial⟩
 
 /-- The targets' cells are the cells of the scope at entry. -/
-theorem cellsOf_scope :
+private theorem cellsOf_scope :
     cellsOf e.run e.scope = (targetCells e.fn.sig.params e.vals e.args.spans).reverse := by
   simp [cellsOf, scope, run]
 
 /-- At entry, with only the targets' cells in scope, `Inv` holds. -/
-theorem Ok.baseInv (ok : e.Ok) {en : EntryCells}
+private theorem Ok.baseInv (ok : e.Ok) {en : EntryCells}
     (hen : entryCells e.fn.sig.params e.vals 0 = some en) :
     Inv e.run e.scope { nextSlot := e.hiddenCount }
       { cells := en.targets.reverse, world := e.world, steps := 0 } e.start := by
@@ -505,7 +503,7 @@ end Entry
 values `vals` and words `words`, the first word in slot `slot`, and their targets' cells at the
 levels from `next`: the parameters before are bound, `Inv` holds with the slots from `slot` not
 yet in use, and those slots hold the words. This is proof-only evidence. -/
-structure ParamsAt {width : Width} (e : Entry width) (tys : List Ty) (classes : List ParamClass)
+public structure ParamsAt {width : Width} (e : Entry width) (tys : List Ty) (classes : List ParamClass)
     (vals : List Val) (words : List Nat) (slot next : Nat) (a : Alloc) (scope : Scope) (st : State)
     (fst : Flat.State width.bits) : Prop where
   /-- the states are related -/
@@ -531,7 +529,7 @@ structure ParamsAt {width : Width} (e : Entry width) (tys : List Ty) (classes : 
 /-- What binding one parameter of `wc` words leaves after its code: `Inv` before it is bound, a
 new home that holds its value, which points below its cell, and the slots of the words after it
 kept. This is proof-only evidence. -/
-structure Bound {width : Width} (e : Entry width) (scope : Scope) (slot wc : Nat) (a a₁ : Alloc)
+public structure Bound {width : Width} (e : Entry width) (scope : Scope) (slot wc : Nat) (a a₁ : Alloc)
     (st : State) (fst fst₁ : Flat.State width.bits) (nv : Var) (pv : Val) : Prop where
   /-- the states are related -/
   inv : Inv e.run scope { a with nextSlot := slot } st fst₁
@@ -545,7 +543,7 @@ structure Bound {width : Width} (e : Entry width) (scope : Scope) (slot wc : Nat
   slots : ∀ n, slot + wc ≤ n → n < a.nextSlot → fst₁.frame.slots n = fst.frame.slots n
 
 /-- Binding a parameter moves `ParamsAt` to the parameters after it. -/
-theorem ParamsAt.next {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty} {cls : ParamClass}
+public theorem ParamsAt.next {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty} {cls : ParamClass}
     {classes : List ParamClass} {v pv : Val} {vals : List Val} {words : List Nat} {slot next : Nat}
     {a a₁ : Alloc} {scope : Scope} {st : State} {fst fst₁ : Flat.State width.bits} {nv : Var}
     {pre : List Cell}
@@ -596,7 +594,7 @@ theorem ParamsAt.next {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
 
 /-- A parameter kept in its own slots, which are the slots from its first word's, has a new
 home and allocates nothing. -/
-theorem FreshHome.ofSlots {width : Width} {run : Run width} {a : Alloc} {slot wc : Nat} {nv : Var}
+private theorem FreshHome.ofSlots {width : Width} {run : Run width} {a : Alloc} {slot wc : Nat} {nv : Var}
     (fits : a.dataMax ≤ run.dataBytes)
     (slots : ∀ n ∈ (varCell run.dataAddr nv).slots, slot ≤ n ∧ n < slot + wc)
     (notFrame : ∀ off, nv.home ≠ .frame off) :
@@ -608,7 +606,7 @@ theorem FreshHome.ofSlots {width : Width} {run : Run width} {a : Alloc} {slot wc
 holds no reference, is bound by its code, which gives it a home in new bytes of the data block as
 `letHome` gives a `let`'s variable one, and stores there the word's low bytes, which encode its
 value. This leaves `ParamsAt` for the parameters after it. -/
-theorem ParamsAt.frame {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty} {b : Nat}
+public theorem ParamsAt.frame {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty} {b : Nat}
     {classes : List ParamClass} {v : Val} {vals : List Val} {words : List Nat} {slot next off : Nat}
     {a a₁ a₂ : Alloc} {scope : Scope} {st : State} {fst : Flat.State width.bits} {store : Flat.Stmt}
     (at_ : ParamsAt e (ty :: tys) (.word b :: classes) (v :: vals) words slot next a scope st fst)
@@ -721,7 +719,7 @@ private theorem lowerParams_frame_ok {width : Width} {body : Exp} {ty : Ty} {tys
 
 /-- The code of one parameter binds it, leaving `ParamsAt` for the parameters after it, whose
 code is lowered from there. -/
-theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty} {cls : ParamClass}
+public theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty} {cls : ParamClass}
     {classes : List ParamClass} {v : Val} {vals : List Val} {words : List Nat}
     {slot next count : Nat} {a a' : Alloc} {scope : Scope} {st : State}
     {fst : Flat.State width.bits} {en : EntryCells} {params : Params}
@@ -890,7 +888,7 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
       ⟨_, _, rest, a₃, rfl, restOk, wcLe, rfl, rfl, fst₁, _, [], later, reach, laterOk, rfl, nextAt⟩
 
 /-- The code of the parameters binds each of them, as `Inv.push` binds a variable. -/
-theorem ParamsAt.entry {width : Width} {e : Entry width} :
+public theorem ParamsAt.entry {width : Width} {e : Entry width} :
     ∀ {tys : List Ty} {classes : List ParamClass} {vals : List Val} {words : List Nat}
       {slot next count : Nat} {a a' : Alloc} {params : Params} {scope : Scope} {st : State}
       {fst : Flat.State width.bits} {en : EntryCells},
@@ -938,7 +936,7 @@ theorem ParamsAt.entry {width : Width} {e : Entry width} :
 
 /-- At the end of the parameters' code, every parameter is bound and `Inv` holds of the scope
 of the function's body, with the parameters' types. -/
-theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok) {en : EntryCells}
+public theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok) {en : EntryCells}
     (hen : entryCells e.fn.sig.params e.vals 0 = some en) {params : Params} {a' : Alloc}
     (lowered :
       lowerParams width e.fn.body e.fn.sig.params e.conv.params e.hiddenCount e.fn.sig.params.length

@@ -24,8 +24,6 @@ where `work`, the function's, bounds the iterations of the word loops of any one
 node's tick and its own word loops are paid for by its step.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -33,7 +31,7 @@ open Millipede.Core
 /-! ## Cells and addresses -/
 
 /-- Where one cell of the Core store lives in the Flat state. This is data. -/
-inductive Place where
+public inductive Place where
   /-- nowhere, for a value of `Unit` -/
   | none
   /-- one frame slot, for a scalar or a reference -/
@@ -46,7 +44,7 @@ inductive Place where
 
 /-- One cell of the Core store as the Flat state holds it: its type, where it lives, and whether
 the lowered code may write it. This is data. -/
-structure Cell where
+public structure Cell where
   /-- the type of the cell's value -/
   ty : Ty
   /-- where the value lives -/
@@ -56,7 +54,7 @@ structure Cell where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The cell of a variable of a frame whose data block is at `dataAddr`. -/
-def varCell (dataAddr : Nat) (v : Var) : Cell :=
+@[expose] public def varCell (dataAddr : Nat) (v : Var) : Cell :=
   match v.home with
   | .none => ⟨v.ty, .none, v.writable⟩
   | .slot n =>
@@ -66,7 +64,7 @@ def varCell (dataAddr : Nat) (v : Var) : Cell :=
   | .frame off => ⟨v.ty, .mem (dataAddr + off), v.writable⟩
 
 /-- The slots a cell occupies. -/
-def Cell.slots (cell : Cell) : List Nat :=
+@[expose] public def Cell.slots (cell : Cell) : List Nat :=
   match cell.place with
   | .slot n => [n]
   | .pair n => [n, n + 1]
@@ -74,7 +72,7 @@ def Cell.slots (cell : Cell) : List Nat :=
 
 /-- Whether a cell holds a reference, which no lowered code writes once the cell is bound,
 because the checks refuse an assignment of a reference. -/
-def Cell.isRef (cell : Cell) : Bool :=
+@[expose] public def Cell.isRef (cell : Cell) : Bool :=
   match cell.ty with
   | .ref _ _ => true
   | _ => false
@@ -82,7 +80,7 @@ def Cell.isRef (cell : Cell) : Bool :=
 /-- The address of the part of a value of type `ty` at address `addr` that a list of field and
 element numbers selects, and the part's type, or `none` when a field does not exist or an index
 is out of range, so that a value of the type has a part at every list it accepts. -/
-def selAddr (width : Width) : Ty → Nat → List Nat → Option (Nat × Ty)
+@[expose] public def selAddr (width : Width) : Ty → Nat → List Nat → Option (Nat × Ty)
   | ty, addr, [] => some (addr, ty)
   | .struct fields _, addr, k :: rest =>
     match fields.get? k, (fields.fieldOffsets width)[k]? with
@@ -94,12 +92,12 @@ def selAddr (width : Width) : Ty → Nat → List Nat → Option (Nat × Ty)
 
 /-- The cell at a level of the store, counted from the oldest, given the cells innermost
 first. -/
-def cellAt (cells : List Cell) (level : Nat) : Option Cell :=
+@[expose] public def cellAt (cells : List Cell) (level : Nat) : Option Cell :=
   if level < cells.length then cells[cells.length - 1 - level]? else none
 
 /-- Where the place at a path lives when its cell lives in memory: its address, its type, and
 whether its cell may be written. This is data. -/
-structure PathHome where
+public structure PathHome where
   /-- the address of the place's bytes -/
   addr : Nat
   /-- the place's type -/
@@ -109,7 +107,7 @@ structure PathHome where
   deriving DecidableEq, Repr
 
 /-- Where a path's place lives, when its cell lives in memory. -/
-def pathHome (width : Width) (cells : List Cell) (path : Path) : Option PathHome :=
+@[expose] public def pathHome (width : Width) (cells : List Cell) (path : Path) : Option PathHome :=
   match cellAt cells path.root with
   | some ⟨ty, .mem addr, writable⟩ =>
     (selAddr width ty addr path.sel).map fun found => ⟨found.1, found.2, writable⟩
@@ -117,7 +115,7 @@ def pathHome (width : Width) (cells : List Cell) (path : Path) : Option PathHome
 
 /-- The word of a reference of type `.ref exclusive target` to a path: the address of the path's
 place, when the place has the type `target` and, for an exclusive reference, may be written. -/
-def refAddr (homeOf : Path → Option PathHome) (exclusive : Bool) (target : Ty) (path : Path) :
+@[expose] public def refAddr (homeOf : Path → Option PathHome) (exclusive : Bool) (target : Ty) (path : Path) :
     Option Nat :=
   match homeOf path with
   | some home =>
@@ -130,7 +128,7 @@ mutual
 /-- The bytes of a value of a type with padding zero, where a reference is the address
 `refAddr` gives its path, or `none` when the value is not of the type. It is `Ty.encode` on every
 type that holds no reference. A slice has no bytes, because it lives only in slots. -/
-def Ty.encodeIn (width : Width) (homeOf : Path → Option PathHome) : Ty → Val → Option (List UInt8)
+@[expose] public def Ty.encodeIn (width : Width) (homeOf : Path → Option PathHome) : Ty → Val → Option (List UInt8)
   | .unit, v =>
     match v with
     | .unit => some []
@@ -165,7 +163,7 @@ def Ty.encodeIn (width : Width) (homeOf : Path → Option PathHome) : Ty → Val
   | .slots elem len, v => Ty.encode width (.slots elem len) v
 /-- The bytes of a structure's fields from `offset`, as `TyList.encodeFields` gives them, with
 references as their addresses. -/
-def TyList.encodeFieldsIn (width : Width) (homeOf : Path → Option PathHome) :
+@[expose] public def TyList.encodeFieldsIn (width : Width) (homeOf : Path → Option PathHome) :
     TyList → List Val → Nat → Option (List UInt8)
   | .nil, vs, _ =>
     match vs with
@@ -181,7 +179,7 @@ def TyList.encodeFieldsIn (width : Width) (homeOf : Path → Option PathHome) :
       | _, _ => none
     | [] => none
 /-- The bytes of the payload of constructor `tag`, with references as their addresses. -/
-def TyList.encodeAtIn (width : Width) (homeOf : Path → Option PathHome) :
+@[expose] public def TyList.encodeAtIn (width : Width) (homeOf : Path → Option PathHome) :
     TyList → Nat → Val → Option (List UInt8)
   | .nil, _, _ => none
   | .cons t ts, tag, v =>
@@ -192,7 +190,7 @@ end
 
 /-- The word that holds a scalar or a reference of a type: a scalar's word is `Scalar.word` of
 its number, which sign-extends an `Int32`. -/
-def wordOf (homeOf : Path → Option PathHome) : Ty → Val → Option Nat
+@[expose] public def wordOf (homeOf : Path → Option PathHome) : Ty → Val → Option Nat
   | .scalar _, .scalar s n => some (s.word n)
   | .ref exclusive target, .ref path => refAddr homeOf exclusive target path
   | _, _ => none
@@ -200,7 +198,7 @@ def wordOf (homeOf : Path → Option PathHome) : Ty → Val → Option Nat
 /-- Whether slots `n` and `n + 1` hold a slice of type `.slice exclusive elem`: the address of
 its first element and its length, where the slice's array is a place of an array type with at
 least `start + len` elements of type `elem`, writable when the slice is exclusive. -/
-def SliceHolds (width : Width) (homeOf : Path → Option PathHome) (fst : Flat.State width.bits)
+@[expose] public def SliceHolds (width : Width) (homeOf : Path → Option PathHome) (fst : Flat.State width.bits)
     (n : Nat) (exclusive : Bool) (elem : Ty) (array : Path) (start len : Nat) : Prop :=
   ∃ home count,
     homeOf array = some home ∧
@@ -214,7 +212,7 @@ def SliceHolds (width : Width) (homeOf : Path → Option PathHome) (fst : Flat.S
 /-- Whether the Flat state `fst` holds the value `v` of a cell: `()` in a cell of type `Unit`,
 which lives nowhere, a word in its slot, a slice's address and length in its two slots, or the
 value's bytes in memory. -/
-def Holds (width : Width) (homeOf : Path → Option PathHome) (fst : Flat.State width.bits)
+@[expose] public def Holds (width : Width) (homeOf : Path → Option PathHome) (fst : Flat.State width.bits)
     (cell : Cell) (v : Val) : Prop :=
   match cell.place with
   | .none => cell.ty = .unit ∧ v = .unit
@@ -236,7 +234,7 @@ def Holds (width : Width) (homeOf : Path → Option PathHome) (fst : Flat.State 
 free stack, the caller's memory and the spans it passed, the cells of the targets of its
 reference and slice parameters, the address of the hidden result buffer, and the function's
 `work`. This is data. -/
-structure Run (width : Width) where
+public structure Run (width : Width) where
   /-- the Core context -/
   core : Core.Ctx
   /-- the Flat context -/
@@ -260,21 +258,21 @@ structure Run (width : Width) where
 
 /-- The cells of the store, innermost first: the variables in scope, then the parameters'
 targets. -/
-def cellsOf {width : Width} (run : Run width) (scope : Scope) : List Cell :=
+@[expose] public def cellsOf {width : Width} (run : Run width) (scope : Scope) : List Cell :=
   scope.vars.map (varCell run.dataAddr) ++ run.targets
 
 /-- Where a path's place lives in a run with these variables in scope. -/
-def homeIn {width : Width} (run : Run width) (scope : Scope) (path : Path) : Option PathHome :=
+@[expose] public def homeIn {width : Width} (run : Run width) (scope : Scope) (path : Path) : Option PathHome :=
   pathHome width (cellsOf run scope) path
 
 /-- The bytes `[addr, addr + len)` of a cell that lives in memory. -/
-def Cell.span (width : Width) (cell : Cell) : Option Span :=
+@[expose] public def Cell.span (width : Width) (cell : Cell) : Option Span :=
   match cell.place with
   | .mem addr => some ⟨addr, cell.ty.size width, cell.writable⟩
   | _ => none
 
 /-- Two cells in memory share no byte when either may be written. -/
-def CellsApart (width : Width) (cells : List Cell) : Prop :=
+@[expose] public def CellsApart (width : Width) (cells : List Cell) : Prop :=
   ∀ i j : Nat,
     i ≠ j →
       ∀ s t : Span,
@@ -283,20 +281,20 @@ def CellsApart (width : Width) (cells : List Cell) : Prop :=
           (s.exclusive || t.exclusive) = true → s.disjoint t = true
 
 /-- The slot of the hidden result pointer, when the function returns its result through one. -/
-def hiddenSlots (scope : Scope) : List Nat :=
+@[expose] public def hiddenSlots (scope : Scope) : List Nat :=
   match scope.result with
   | .hidden _ => [scope.hiddenSlot]
   | _ => []
 
 /-- Whether a byte may be changed by the run: it is in the free stack or in an exclusive span
 the caller passed. -/
-def Run.mayWrite {width : Width} (run : Run width) (a : Nat) : Prop :=
+@[expose] public def Run.mayWrite {width : Width} (run : Run width) (a : Nat) : Prop :=
   run.free a = true ∨ ∃ span ∈ run.spans, span.exclusive = true ∧ span.contains a = true
 
 /-- What holds of a run whatever the point of its body: the widths agree, the free stack is
 covered by no region of the caller's memory and holds the data block, which ends below
 `2 ^ bits`, and the targets' cells lie outside the free stack. This is proof-only evidence. -/
-structure RunOk {width : Width} (run : Run width) : Prop where
+public structure RunOk {width : Width} (run : Run width) : Prop where
   /-- Core evaluates with the target's width -/
   coreWidth : run.core.width = width
   /-- the target's words are 64 bits wide -/
@@ -314,7 +312,7 @@ structure RunOk {width : Width} (run : Run width) : Prop where
 /-- Where a scope's cells lie in a Flat state's memory: each cell's span ends below `2 ^ bits`
 and is readable, and a cell the code may write is writable and lies where the run may write.
 This is proof-only evidence. -/
-def SpansOk {width : Width} (run : Run width) (scope : Scope) (mem : Memory) : Prop :=
+@[expose] public def SpansOk {width : Width} (run : Run width) (scope : Scope) (mem : Memory) : Prop :=
   ∀ c ∈ cellsOf run scope,
     ∀ s,
       c.span width = some s →
@@ -326,7 +324,7 @@ def SpansOk {width : Width} (run : Run width) (scope : Scope) (mem : Memory) : P
 /-- The hidden result buffer of a function that returns `bytes` bytes through one: it ends below
 `2 ^ bits`, is writable, lies in exclusive spans outside the free stack, and shares no byte with
 a cell. This is proof-only evidence. -/
-def HiddenOk {width : Width} (run : Run width) (scope : Scope) (mem : Memory) : Prop :=
+@[expose] public def HiddenOk {width : Width} (run : Run width) (scope : Scope) (mem : Memory) : Prop :=
   ∀ bytes,
     scope.result = .hidden bytes →
       run.hidden + bytes ≤ 2 ^ width.bits ∧
@@ -343,7 +341,7 @@ def HiddenOk {width : Width} (run : Run width) (scope : Scope) (mem : Memory) : 
 slots and the hidden pointer's are below its first free slot, and the variables' bytes are below
 the top of its data block, which is at most the data block's size so far. This is proof-only
 evidence. -/
-structure Allocated {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) : Prop where
+public structure Allocated {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) : Prop where
   /-- the cells' slots are below the first free slot and not the hidden pointer's -/
   slots : ∀ n ∈ (cellsOf run scope).flatMap Cell.slots, n < alloc.nextSlot ∧ n ∉ hiddenSlots scope
   /-- the hidden pointer's slot is below the first free slot -/
@@ -356,7 +354,7 @@ structure Allocated {width : Width} (run : Run width) (scope : Scope) (alloc : A
 /-- The relation between a Core state and a Flat state at a point of a lowered body whose
 variables are `scope.vars`, lowered with allocation state `alloc`. This is proof-only
 evidence. -/
-structure Inv {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (st : Core.State)
+public structure Inv {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (st : Core.State)
     (fst : Flat.State width.bits) : Prop where
   /-- what holds of the run -/
   runOk : RunOk run
@@ -402,14 +400,14 @@ structure Inv {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) 
 
 /-- Where a destination's value lives, as a cell of type `ty` would, or `none` when the value is
 discarded. -/
-def destCell {width : Nat} (fst : Flat.State width) (ty : Ty) : Dest → Option Cell
+@[expose] public def destCell {width : Nat} (fst : Flat.State width) (ty : Ty) : Dest → Option Cell
   | .none => none
   | .slot n => some ⟨ty, .slot n, true⟩
   | .pair n => some ⟨ty, .pair n, true⟩
   | .mem a o => some ⟨ty, .mem (effectiveAddr (fst.frame.slots a) o), true⟩
 
 /-- The slots a destination reads or writes. -/
-def destSlots : Dest → List Nat
+@[expose] public def destSlots : Dest → List Nat
   | .none => []
   | .slot n => [n]
   | .pair n => [n, n + 1]
@@ -417,7 +415,7 @@ def destSlots : Dest → List Nat
 
 /-- Whether a destination's kind fits a value of type `ty`: one slot for a word, two slots for a
 slice, memory for anything but a slice. -/
-def destFits (ty : Ty) : Dest → Bool
+@[expose] public def destFits (ty : Ty) : Dest → Bool
   | .none => true
   | .slot _ => Ty.isWord ty
   | .pair _ =>
@@ -432,7 +430,7 @@ def destFits (ty : Ty) : Dest → Bool
 /-- Whether a destination may receive a value of type `ty`: its slots lie below the first free
 slot, its kind fits the type, and it is storage that no cell occupies, inside the data block below
 its top. This is proof-only evidence. -/
-structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
+public structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
     (fst : Flat.State width.bits) (ty : Ty) (dest : Dest) : Prop where
   /-- the destination's slots were allocated before the term -/
   below : ∀ n ∈ destSlots dest, n < alloc.nextSlot ∧ n ∉ hiddenSlots scope
@@ -458,12 +456,12 @@ structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Allo
 
 /-- Whether result words and memory represent a value returned from the function, as
 `resultRepresents` says for the function's result class. -/
-def Returns {width : Width} (run : Run width) (scope : Scope) (v : Val)
+@[expose] public def Returns {width : Width} (run : Run width) (scope : Scope) (v : Val)
     (vals : List (Word width.bits)) (mem : Memory) : Prop :=
   resultRepresents width scope.result scope.resultTy v [run.hidden] (vals.map (·.toNat)) mem = true
 
 /-- The slots a destination is written through. -/
-def destWrites : Dest → List Nat
+@[expose] public def destWrites : Dest → List Nat
   | .slot n => [n]
   | .pair n => [n, n + 1]
   | _ => []
@@ -473,7 +471,7 @@ every slot allocated before it that is neither the destination's nor a writable 
 a reference's, and every byte of the data block below its top that lies in no cell and not at the
 destination. The term's own temporaries lie above both, so a term after it finds what it left
 there. This is proof-only evidence. -/
-structure Keeps {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (ty : Option Ty)
+public structure Keeps {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (ty : Option Ty)
     (dest : Dest) (fst₀ fst : Flat.State width.bits) : Prop where
   /-- the slots of no writable cell but a reference's and not of the destination keep their
   words -/
@@ -499,7 +497,7 @@ finishes when the Core term finishes with `out`: normally with the value at the 
 which only a term with a type does, and which is `()` when the type is `Unit`, by `br 2` for
 `break` and `br 0` for `continue`, or by returning words that represent the returned value, with
 `Inv` after it in every case. When the code does not return, it keeps what `Keeps` says. -/
-def Finish {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (ty : Option Ty)
+@[expose] public def Finish {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (ty : Option Ty)
     (dest : Dest) (fst₀ : Flat.State width.bits) (out : Core.Outcome) :
     Flat.Outcome width.bits → Prop
   | .normal fst =>
@@ -523,13 +521,13 @@ def Finish {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (ty
 /-! ## The simulation of one term -/
 
 /-- The free stack of a callee of a run: the run's, without its data block. -/
-def calleeFree {width : Width} (run : Run width) (a : Nat) : Bool :=
+@[expose] public def calleeFree {width : Width} (run : Run width) (a : Nat) : Bool :=
   run.free a && !(run.dataAddr ≤ a && a < run.dataAddr + run.dataBytes)
 
 /-- What a run's environment does for the calls of a term: its Millipede callees and C
 functions realise their Core meanings, and the target's model of its system calls agrees with
 Core's. This is proof-only evidence, the part of `Lower.Premises` about one term. -/
-structure Callees {width : Width} (run : Run width) (e : Exp) : Prop where
+public structure Callees {width : Width} (run : Run width) (e : Exp) : Prop where
   /-- the Millipede callees realise their Core meanings -/
   fns : EnvRealises width (calleeFree run) (callSites e) run.core.env run.flat.env
   /-- the C functions realise Core's extern calls of them, up to the bytes above a narrow
@@ -549,7 +547,7 @@ structure Callees {width : Width} (run : Run width) (e : Exp) : Prop where
 
 /-- One lowering of a term: the scope and destination it was lowered with, the allocation state
 before and after, and the code. This is data. -/
-structure Lowered where
+public structure Lowered where
   /-- the scope the term was lowered in -/
   scope : Scope
   /-- where the term's value goes -/
@@ -563,7 +561,7 @@ structure Lowered where
 
 /-- How the checks saw a term: the checker's context, the term's type, which is `none` when it
 never finishes normally, the live loans and the levels used after the term. This is data. -/
-structure Checked where
+public structure Checked where
   /-- the type checker's context -/
   ctx : Check.Ctx
   /-- the term's type -/
@@ -575,7 +573,7 @@ structure Checked where
 
 /-- The checker's context describes a scope: the same width, variable types, loop and result
 type. -/
-structure Agrees (scope : Scope) (ctx : Check.Ctx) : Prop where
+public structure Agrees (scope : Scope) (ctx : Check.Ctx) : Prop where
   /-- the width is the scope's -/
   width : ctx.width = scope.width
   /-- the variables have the scope's types -/
@@ -591,12 +589,12 @@ structure Agrees (scope : Scope) (ctx : Check.Ctx) : Prop where
 
 /-- What the borrow checker guarantees at a visit of a run: the visit is `Visit.sound`, and the
 value of a term that finishes points below the term's own cells. This is proof-only evidence. -/
-def VisitOk (width : Width) (ctx : Core.Ctx) (visit : Borrow.NoAlias.Visit) : Prop :=
+@[expose] public def VisitOk (width : Width) (ctx : Core.Ctx) (visit : Borrow.NoAlias.Visit) : Prop :=
   visit.sound width = true ∧ visit.valueBelow ctx
 
 /-- Everything `ExpSim` assumes of one term before it runs: how it was lowered and checked,
 what its callees do, and the relation of the states. This is proof-only evidence. -/
-structure Before {width : Width} (run : Run width) (low : Lowered) (chk : Checked) (e : Exp)
+public structure Before {width : Width} (run : Run width) (low : Lowered) (chk : Checked) (e : Exp)
     (st : Core.State) (fst : Flat.State width.bits) : Prop where
   /-- the term was lowered to the code -/
   lowered : lowerExp low.scope e low.dest low.before = .ok (low.code, low.after)
@@ -623,7 +621,7 @@ structure Before {width : Width} (run : Run width) (low : Lowered) (chk : Checke
 
 /-- The lowered code of a term simulates it: from related states, when the Core term finishes,
 some run of its Flat code finishes the same way, with the states related after it. -/
-def ExpSim (width : Width) (e : Exp) : Prop :=
+@[expose] public def ExpSim (width : Width) (e : Exp) : Prop :=
   ∀ (run : Run width) (low : Lowered) (chk : Checked) (st : Core.State)
     (fst : Flat.State width.bits) (out : Core.Outcome),
     Before run low chk e st fst →
@@ -633,7 +631,7 @@ def ExpSim (width : Width) (e : Exp) : Prop :=
           (Flat.exec run.flat fuel low.code fst)
 
 /-- Every arm of a list simulates. -/
-def ArmsSim (width : Width) : ExpList → Prop
+@[expose] public def ArmsSim (width : Width) : ExpList → Prop
   | .nil => True
   | .cons arm rest => ExpSim width arm ∧ ArmsSim width rest
 

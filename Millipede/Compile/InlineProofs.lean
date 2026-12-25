@@ -21,8 +21,6 @@ the call it replaces, which `Core.Exp.eval_same` allows.
 each `return` made a value, which is how a substitute ends normally where the callee returned.
 -/
 
-@[expose] public section
-
 namespace Millipede.Inline
 
 open Millipede.Core
@@ -30,16 +28,16 @@ open Millipede.Core
 /-! ## Tail returns -/
 
 /-- A signal with `return` made a normal end. -/
-def unretSignal : Signal → Signal
+@[expose] public def unretSignal : Signal → Signal
   | .ret v => .normal v
   | signal => signal
 
 /-- An outcome with `return` made a normal end. -/
-def unretOutcome (out : Core.Outcome) : Core.Outcome :=
+@[expose] public def unretOutcome (out : Core.Outcome) : Core.Outcome :=
   { out with signal := unretSignal out.signal }
 
 /-- Iterating a loop body whose outcomes never return never returns. -/
-theorem iterate_unret {body : Nat → State → Option Core.Outcome}
+private theorem iterate_unret {body : Nat → State → Option Core.Outcome}
     (noReturn : ∀ i st, (body i st).map unretOutcome = body i st) :
     ∀ (count counter : Nat) (st : State),
       (Exp.iterate body count counter st).map unretOutcome = Exp.iterate body count counter st
@@ -60,7 +58,7 @@ theorem iterate_unret {body : Nat → State → Option Core.Outcome}
         | exact iterate_unret noReturn count (counter + 1) st'
 
 /-- Ending a scope keeps an outcome that never returns. -/
-theorem map_unret_pop {x : Option Core.Outcome} (h : x.map unretOutcome = x) :
+private theorem map_unret_pop {x : Option Core.Outcome} (h : x.map unretOutcome = x) :
     (x.map Outcome.pop).map unretOutcome = x.map Outcome.pop := by
   rw [Option.map_map, show unretOutcome ∘ Outcome.pop = Outcome.pop ∘ unretOutcome from rfl, ←
     Option.map_map, h]
@@ -98,7 +96,7 @@ private theorem pop_unret (x : Option Core.Outcome) :
 
 mutual
 /-- **A term without `return` never returns.** -/
-theorem noRet_eval (ctx : Ctx) :
+public theorem noRet_eval (ctx : Ctx) :
     ∀ (e : Exp) (st : State), noRet e = true → (e.eval ctx st).map unretOutcome = e.eval ctx st
   | .ret _, _, h => by simp [noRet] at h
   | .letIn _ bound body, st, h => by
@@ -181,7 +179,7 @@ theorem noRet_eval (ctx : Ctx) :
     .borrow .., st, _ | .borrow2 .., st, _ | .slice .., st, _ | .len _, st, _ | .mk .., st, _ |
     .ctor .., st, _ | .call .., st, _ | .brk, st, _ | .cont, st, _ => unret_leaf ctx _ st rfl
 /-- **Arms without `return` never return.** -/
-theorem armsNoRet_eval (ctx : Ctx) :
+private theorem armsNoRet_eval (ctx : Ctx) :
     ∀ (arms : ExpList) (k : Nat) (st : State),
       armsNoRet arms = true → (arms.evalArm ctx k st).map unretOutcome = arms.evalArm ctx k st
   | .nil, _, _, _ => rfl
@@ -193,7 +191,7 @@ theorem armsNoRet_eval (ctx : Ctx) :
 end
 
 /-- A `guard` that passes holds. -/
-theorem guard_some {p : Prop} [Decidable p] {u : Unit} (h : (guard p : Option Unit) = some u) :
+public theorem guard_some {p : Prop} [Decidable p] {u : Unit} (h : (guard p : Option Unit) = some u) :
     p := by
   unfold guard at h
   split at h
@@ -225,7 +223,7 @@ mutual
 /-- **A term with its tail `return`s made values runs as the term, ending normally where the
 term returned.** The parts of the term that are not in tail position have no `return`, so they
 run as before by `noRet_eval`. -/
-theorem tailValue_eval (ctx : Ctx) :
+public theorem tailValue_eval (ctx : Ctx) :
     ∀ (e e' : Exp) (st : State),
       tailValue e = some e' → e'.eval ctx st = (e.eval ctx st).map unretOutcome
   | .ret a, e', st, h => by
@@ -294,7 +292,7 @@ theorem tailValue_eval (ctx : Ctx) :
     simp only [tailValue, Option.some.injEq] at h; subst h
     exact (noRet_eval ctx _ st rfl).symm
 /-- Arms with their tail `return`s made values run as the arms, as `tailValue_eval` says. -/
-theorem tailArms_eval (ctx : Ctx) :
+private theorem tailArms_eval (ctx : Ctx) :
     ∀ (arms arms' : ExpList) (k : Nat) (st : State),
       tailArms arms = some arms' → arms'.evalArm ctx k st = (arms.evalArm ctx k st).map unretOutcome
   | .nil, arms', k, st, h => by
@@ -314,7 +312,7 @@ open Borrow.NoAlias (Visit visits visitArm visitIterate)
 
 /-- A call passes what a substitute reads: a reference for each reference parameter, a slice for
 each slice parameter, and values without references. This is a `Prop`. -/
-def ArgsPassed (width : Width) (st : State) (sig : Sig) (args : List Atom) : Prop :=
+@[expose] public def ArgsPassed (width : Width) (st : State) (sig : Sig) (args : List Atom) : Prop :=
   ∀ vals,
     args.mapM (Atom.eval width st.cells) = some vals →
       (∀ (i : Nat) (exclusive : Bool) (target : Ty) (v : Val),
@@ -327,7 +325,7 @@ def ArgsPassed (width : Width) (st : State) (sig : Sig) (args : List Atom) : Pro
           st.passArgs sig.params vals = some passed → ∀ v ∈ passed, Borrow.NoAlias.refFree v = true
 
 /-- A visit that is a call passes what a substitute reads. This is a `Prop`. -/
-def passesArgs (width : Width) (visit : Visit) : Prop :=
+@[expose] public def passesArgs (width : Width) (visit : Visit) : Prop :=
   match visit.exp with
   | .call _ sig args => ArgsPassed width visit.state sig args
   | _ => True
@@ -335,7 +333,7 @@ def passesArgs (width : Width) (visit : Visit) : Prop :=
 /-- Each substitute the inliner makes for a call of `sym` runs as the call does, from a state
 in which the call passes what the substitute reads, to the same signal, cells and world. This is
 a `Prop`. -/
-def CallSim (ctx : Ctx) (inlinable : List Fn) (sym : String) : Prop :=
+private def CallSim (ctx : Ctx) (inlinable : List Fn) (sym : String) : Prop :=
   ∀ (sig : Sig) (args : List Atom) (e : Exp),
     substitute inlinable sym sig args = some e →
       ∀ (st : State) (out : Core.Outcome),
@@ -346,30 +344,30 @@ def CallSim (ctx : Ctx) (inlinable : List Fn) (sym : String) : Prop :=
 /-- What a run gives the inliner, for the symbols `syms` its term calls and the visits `run` of
 its run: each substitute for a call of those symbols runs as the call, and each call passes what
 a substitute reads. This is proof-only evidence. -/
-structure Sound (ctx : Ctx) (inlinable : List Fn) (syms : List String) (run : List Visit) :
+private structure Sound (ctx : Ctx) (inlinable : List Fn) (syms : List String) (run : List Visit) :
     Prop where
   /-- each substitute for a call of the symbols runs as the call -/
   calls : ∀ sym ∈ syms, CallSim ctx inlinable sym
   /-- each call of the run passes what a substitute reads -/
   args : ∀ visit ∈ run, passesArgs ctx.width visit
 
-theorem sameTick {a b : State} (same : a.Same b) : a.tick.Same b.tick :=
+private theorem sameTick {a b : State} (same : a.Same b) : a.tick.Same b.tick :=
   same
 
-theorem samePush {a b : State} (same : a.Same b) (v : Val) : (a.push v).Same (b.push v) :=
+public theorem samePush {a b : State} (same : a.Same b) (v : Val) : (a.push v).Same (b.push v) :=
   ⟨by simp [State.push, same.1], same.2⟩
 
-theorem samePop {a b : Core.Outcome} (same : a.Same b) : a.pop.Same b.pop :=
+public theorem samePop {a b : Core.Outcome} (same : a.Same b) : a.pop.Same b.pop :=
   ⟨same.1, by simp [Outcome.pop, State.pop, same.2.1], same.2.2⟩
 
 /-- States with the same cells resolve every place alike. -/
-theorem resolve_same {width : Width} {a b : State} (same : a.Same b) (p : Place) :
+private theorem resolve_same {width : Width} {a b : State} (same : a.Same b) (p : Place) :
     p.resolve width b = p.resolve width a := by
   rw [State.eq_addSteps a, State.eq_addSteps b, Place.resolve_addSteps, Place.resolve_addSteps]
   cases a; cases b; simp only [State.Same] at same; simp [same.1, same.2]
 
 /-- States with the same cells and world set a place alike. -/
-theorem set_same {a b : State} (same : a.Same b) (path : Path) (v : Val) :
+private theorem set_same {a b : State} (same : a.Same b) (path : Path) (v : Val) :
     ∀ a', a.set path v = some a' → ∃ b', b.set path v = some b' ∧ a'.Same b' := by
   intro a' written
   rw [State.eq_addSteps a, State.addSteps_set] at written
@@ -392,7 +390,7 @@ private theorem Core.Outcome.Same.unpack {o o' : Core.Outcome} (h : o.Same o') :
 
 /-- Iterating loop bodies that run alike from states that differ only in their counts runs
 alike, when each iteration's visits satisfy what the bodies assume. -/
-theorem iterate_same {small large : Nat → State → Option Core.Outcome}
+private theorem iterate_same {small large : Nat → State → Option Core.Outcome}
     {visitBody : Nat → State → List Visit} {good : Visit → Prop}
     (alike :
       ∀ i st out,
@@ -448,7 +446,7 @@ calls pass a reference for each reference parameter, and whose calls of function
 may substitute run as their substitutes, runs after inlining from any state with the same cells
 and world to an outcome with the same signal, cells and world. The proof follows the term: a
 substituted call runs by `CallSim`, and every other node runs as before by `Core.Exp.eval_same`. -/
-theorem inlineExp_eval (ctx : Ctx) (inlinable : List Fn) :
+private theorem inlineExp_eval (ctx : Ctx) (inlinable : List Fn) :
     ∀ (e : Exp) (st : State) (out : Core.Outcome),
       Sound ctx inlinable e.callees (visits ctx e st) →
         e.eval ctx st = some out →
@@ -595,7 +593,7 @@ theorem inlineExp_eval (ctx : Ctx) (inlinable : List Fn) :
         ⟨fun sym m => sound.calls sym (by simp [Exp.callees, m]), goodBody⟩ ran _ (samePush sameS _)
     exact ⟨o''.pop, ⟨o'', ran', rfl⟩, samePop sameO⟩
 /-- The inlined arms run as the arms, as `inlineExp_eval` says of a term. -/
-theorem inlineArms_eval (ctx : Ctx) (inlinable : List Fn) :
+private theorem inlineArms_eval (ctx : Ctx) (inlinable : List Fn) :
     ∀ (arms : ExpList) (k : Nat) (st : State) (out : Core.Outcome),
       Sound ctx inlinable arms.callees (visitArm ctx arms k st) →
         arms.evalArm ctx k st = some out →
@@ -622,7 +620,7 @@ end
 
 /-- Each substitute for a call of `g` runs as the call does, from a state in which the call
 passes what the substitute reads. This is a `Prop`. -/
-def SubstitutesRun (ctx : Ctx) (g : Fn) : Prop :=
+@[expose] public def SubstitutesRun (ctx : Ctx) (g : Fn) : Prop :=
   ∀ (args : List Atom) (e : Exp),
     substituteFn g args = some e →
       ∀ (st : State) (out : Core.Outcome),
@@ -634,14 +632,14 @@ def SubstitutesRun (ctx : Ctx) (g : Fn) : Prop :=
 passes the checks, whose symbol means its body, and which and whose callees give back no
 reference when passed none, runs as the call, when the call passes a reference for each
 reference parameter and values without references. -/
-def Call.Statement : Prop :=
+@[expose] public def Call.Statement : Prop :=
   ∀ (ctx : Ctx) (callable : List (String × Sig)) (g : Fn),
     checked ctx.width callable g →
       ctx.env g.name = g.meaning ctx →
       (∀ sym ∈ g.name :: g.body.callees, RefFree (ctx.env sym)) → SubstitutesRun ctx g
 
 /-- The final values of a function's parameters depend only on the cells. -/
-theorem finalValues_cells {a b : State} (cells : a.cells = b.cells) :
+private theorem finalValues_cells {a b : State} (cells : a.cells = b.cells) :
     ∀ (tys : List Ty) (next : Nat), finalValues a tys next = finalValues b tys next
   | [], _ => rfl
   | ty :: tys, next => by
@@ -650,7 +648,7 @@ theorem finalValues_cells {a b : State} (cells : a.cells = b.cells) :
     simp only [finalValues, cellAt, finalValues_cells cells tys]
 
 /-- The substitute for a call of an inlinable function is one for a function that `callees` gives. -/
-theorem substitute_callee {inlinable : List Fn} {f : Fn} {sym : String} {sig : Sig}
+private theorem substitute_callee {inlinable : List Fn} {f : Fn} {sym : String} {sig : Sig}
     {args : List Atom} {e : Exp} (called : sym ∈ f.body.callees)
     (found : substitute inlinable sym sig args = some e) :
     ∃ g ∈ callees inlinable f, g.name = sym ∧ g.sig = sig ∧ substituteFn g args = some e := by
@@ -665,7 +663,7 @@ theorem substitute_callee {inlinable : List Fn} {f : Fn} {sym : String} {sig : S
 
 /-- Every call in a run of a checked function passes what a substitute reads, by
 `Borrow.NoAlias.callArgs`. -/
-theorem fnVisits_pass {ctx : Ctx} {callable : List (String × Sig)} {f : Fn} {args : List Val}
+public theorem fnVisits_pass {ctx : Ctx} {callable : List (String × Sig)} {f : Fn} {args : List Val}
     {world : World} (premises : Borrow.NoAlias.Premises ctx callable f args) :
     ∀ visit ∈ Borrow.NoAlias.fnVisits ctx f args world, passesArgs ctx.width visit := by
   intro visit member
@@ -678,7 +676,7 @@ theorem fnVisits_pass {ctx : Ctx} {callable : List (String × Sig)} {f : Fn} {ar
 replaces, since every call of a checked function passes references where they are taken. The run
 of the inlined body follows the run of the body by `inlineExp_eval`, so it ends with the same
 signal, cells and world, and so with the same result, final values and world. -/
-theorem statement_of_call (call : Call.Statement) : Statement := by
+public theorem statement_of_call (call : Call.Statement) : Statement := by
   intro ctx callable inlinable f args world r premises free called
   unfold Fn.meaning at called ⊢; simp only at called ⊢
   cases entryFound : entryCells f.sig.params args 0 with

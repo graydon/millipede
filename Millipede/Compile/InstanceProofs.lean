@@ -10,7 +10,7 @@ A caller's compile reads an instance of a generic function through `Core.Decl.in
 generic function's declaration at the instance's arguments, and the instance is compiled once by
 `Driver.compileInstance` from the body the owner's unit holds. This file proves that the two
 agree. `Decl.instantiate_ok` reads the declaration of an instance back: its symbol is the
-instance's, its signature is the generic signature with the arguments in place of the
+public instance's, its signature is the generic signature with the arguments in place of the
 parameters, and its bounds are the generic bounds evaluated at the arguments.
 `compileInstance_ok` reads a successful compile back as an `InstanceBuild`, and
 `InstanceBuild.sig` and `InstanceBuild.name` show that the compiled function, `Core.Fn.inst` of
@@ -20,8 +20,6 @@ that its cost under its cost model and the stack of its code are within the decl
 the compile checks them.
 -/
 
-@[expose] public section
-
 namespace Millipede
 
 open Bytes (bind_eq_ok throw_eq_ok)
@@ -30,26 +28,26 @@ namespace Core
 
 /-- The instance of a function has the given symbol. -/
 @[simp]
-theorem Fn.inst_name (sym : String) (args : List GenericArg) (f : Fn) :
+public theorem Fn.inst_name (sym : String) (args : List GenericArg) (f : Fn) :
     (f.inst sym args).name = sym :=
   rfl
 
 /-- The instance of a function has its signature with the arguments in place of the
 parameters. -/
 @[simp]
-theorem Fn.inst_sig (sym : String) (args : List GenericArg) (f : Fn) :
+public theorem Fn.inst_sig (sym : String) (args : List GenericArg) (f : Fn) :
     (f.inst sym args).sig = f.sig.inst args :=
   rfl
 
 /-- Renaming the calls of a function keeps its symbol. -/
 @[simp]
-theorem Fn.renameCalls_name (rename : String → String) (f : Fn) :
+public theorem Fn.renameCalls_name (rename : String → String) (f : Fn) :
     (f.renameCalls rename).name = f.name :=
   rfl
 
 /-- Renaming the calls of a function keeps its signature. -/
 @[simp]
-theorem Fn.renameCalls_sig (rename : String → String) (f : Fn) :
+public theorem Fn.renameCalls_sig (rename : String → String) (f : Fn) :
     (f.renameCalls rename).sig = f.sig :=
   rfl
 
@@ -57,7 +55,7 @@ theorem Fn.renameCalls_sig (rename : String → String) (f : Fn) :
 declaration is generic, the arguments fit its parameters, and the declaration of the instance
 has the instance's symbol, the generic signature at the arguments, and the generic cost and
 stack evaluated at the arguments' quantities. The proof unfolds the two checks. -/
-theorem Decl.instantiate_ok {width : Width} {decl : Decl} {args : List GenericArg} {inst : Decl}
+public theorem Decl.instantiate_ok {width : Width} {decl : Decl} {args : List GenericArg} {inst : Decl}
     (accepted : decl.instantiate width args = .ok inst) :
     ∃ generic,
       decl.generic = some generic ∧
@@ -85,7 +83,7 @@ function the unit holds and its declaration, the instance's declaration, the ins
 function compiled as a module of its own, and the declaration computed from its code, which is
 within the instance's declaration. This is a mix: the generic function, the declarations, the
 parts and the compiled function are data, the other fields proofs. -/
-structure InstanceBuild (toolchain : Toolchain) (known : List Core.Decl) (owner : CompiledUnit)
+public structure InstanceBuild (toolchain : Toolchain) (known : List Core.Decl) (owner : CompiledUnit)
     (request : Core.Instance) where
   /-- the generic function the owner's unit holds -/
   generic : Core.Fn
@@ -133,11 +131,11 @@ variable {toolchain : Toolchain} {known : List Core.Decl} {owner : CompiledUnit}
 
 /-- The instance's function, `Core.Fn.inst` of the generic body under the instance's symbol,
 calling the instances the body calls at the instance's arguments. -/
-def instFn (build : InstanceBuild toolchain known owner request) : Core.Fn :=
+@[expose] public def instFn (build : InstanceBuild toolchain known owner request) : Core.Fn :=
   instanceFn owner build.generic build.promised.name request
 
 /-- The compiled instance has the symbol of the instance. -/
-theorem name (build : InstanceBuild toolchain known owner request) :
+public theorem name (build : InstanceBuild toolchain known owner request) :
     build.instFn.name = request.symbol := by
   obtain ⟨_, _, _, promised⟩ := Core.Decl.instantiate_ok build.instantiated
   have named : build.decl.name = request.generic := by
@@ -148,7 +146,7 @@ theorem name (build : InstanceBuild toolchain known owner request) :
 /-- **The compiled instance has the signature its declaration gives**: the generic signature with
 the arguments in place of the parameters, which is what every caller's compile checks its calls
 against. -/
-theorem sig (build : InstanceBuild toolchain known owner request) :
+public theorem sig (build : InstanceBuild toolchain known owner request) :
     build.instFn.sig = build.promised.sig := by
   obtain ⟨_, _, _, promised⟩ := Core.Decl.instantiate_ok build.instantiated
   simp [instFn, instanceFn, promised, build.sameSig]
@@ -156,9 +154,9 @@ theorem sig (build : InstanceBuild toolchain known owner request) :
 end InstanceBuild
 
 /-- **A successful compile of an instance gives an `InstanceBuild`**, and the unit declares the
-instance by its declaration alone. The proof unfolds each check of `compileInstance` and keeps the
+public instance by its declaration alone. The proof unfolds each check of `compileInstance` and keeps the
 branch that does not throw. The unit also lists the C functions the instance calls. -/
-theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Decl} {owner : CompiledUnit}
+public theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Decl} {owner : CompiledUnit}
     {request : Core.Instance} {unit : CompiledUnit}
     (compiles : compileInstance toolchain known owner request = .ok unit) :
     ∃ build : InstanceBuild toolchain known owner request,

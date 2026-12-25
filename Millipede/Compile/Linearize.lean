@@ -20,19 +20,17 @@ because falling off the end of a Flat body returns no words. The correctness the
 `Linearize.correct` in `Millipede.Compile.LinearizeCorrect`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Linearize
 
 open Millipede.Flat (Stmt)
 
 /-- The Lin operand of a Flat operand: a slot becomes the location that is the same slot. -/
-def operand : Flat.Operand → Lin.Operand Nat
+@[expose] public def operand : Flat.Operand → Lin.Operand Nat
   | .slot n => .loc n
   | .imm value => .imm value
 
 /-- The code of one statement and the next unused label number. This is data. -/
-structure Out where
+public structure Out where
   /-- the statement's code -/
   code : List (Lin.Instr Nat)
   /-- the first label number the code does not use -/
@@ -40,7 +38,7 @@ structure Out where
 
 /-- The code of a statement whose enclosing `block`s and `loop`s, innermost first, have the
 labels `targets`, with labels numbered from `next` on. -/
-def stmt : Stmt → (targets : List Nat) → (next : Nat) → Out
+@[expose] public def stmt : Stmt → (targets : List Nat) → (next : Nat) → Out
   | .skip, _, next => ⟨[], next⟩
   | .mov dst src, _, next => ⟨[.mov dst (operand src)], next⟩
   | .bin dst op lhs rhs, _, next => ⟨[.bin dst op (operand lhs) (operand rhs)], next⟩
@@ -76,7 +74,7 @@ def stmt : Stmt → (targets : List Nat) → (next : Nat) → Out
 
 /-- The Lin function of a Flat function. Its parameter words arrive in slots `0` to
 `params - 1`, as in Flat. -/
-def fn (flatFn : Flat.Fn) : Lin.Fn Nat where
+@[expose] public def fn (flatFn : Flat.Fn) : Lin.Fn Nat where
   name := flatFn.name
   params := List.range flatFn.params
   results := flatFn.results
@@ -91,7 +89,7 @@ end Millipede.Linearize
 namespace Millipede
 
 /-- Translate a Flat module to Lin over frame slots, one function at a time. -/
-def linearize (flatModule : Flat.Module) : Lin.Module Nat where
+@[expose] public def linearize (flatModule : Flat.Module) : Lin.Module Nat where
   name := flatModule.name
   fns := flatModule.fns.map Linearize.fn
   externs := flatModule.externs

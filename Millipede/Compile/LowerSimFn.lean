@@ -20,8 +20,6 @@ most `work` more, so the run's cost is within `tickBoundAt`, by `Exp.eval_steps_
 `Fn.steps_le_sized`.
 -/
 
-@[expose] public section
-
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
@@ -31,7 +29,7 @@ open Millipede.Core
 /-- What `emitReturn` needs: the states are related with the value at its source, whose slots
 were allocated before `emitReturn`, the scope's result class is its result type's, and bytes in
 memory share none with the hidden result buffer when there is one. This is proof-only evidence. -/
-structure ReturnReady {width : Width} (run : Run width) (scope : Scope) (alloc mid : Alloc)
+public structure ReturnReady {width : Width} (run : Run width) (scope : Scope) (alloc mid : Alloc)
     (st : State) (fst : Flat.State width.bits) (src : Src) (v : Val) : Prop where
   /-- the states are related -/
   inv : Inv run scope alloc st fst
@@ -74,7 +72,7 @@ private theorem return_sext32 {width : Width} {run : Run width} {scope : Scope} 
 word loops. A value of no bytes returns no word; a scalar in an operand is its own word; the
 bytes of a value of one or two words are read into words by `bytesToWord`; and a wider value is
 copied into the hidden buffer, whose address is returned. -/
-theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc mid after : Alloc}
+public theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc mid after : Alloc}
     {st : State} {fst : Flat.State width.bits} {src : Src} {v : Val} {code : Flat.Stmt}
     (ready : ReturnReady run scope alloc mid st fst src v)
     (lowered : emitReturn scope src mid = .ok (code, after)) :
@@ -277,7 +275,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
 
 /-- A found atom is ready to be returned: its bytes in memory are a cell's, which shares none
 with the hidden result buffer. -/
-theorem AtomFound.returnReady {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
+public theorem AtomFound.returnReady {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
     {code : Flat.Stmt} {st : State} {fst₀ fst : Flat.State width.bits} {src : Src} {v : Val}
     (found : AtomFound run scope alloc mid code fst₀ fst scope.resultTy v src)
     (inv : Inv run scope alloc st fst₀)
@@ -301,13 +299,13 @@ theorem AtomFound.returnReady {width : Width} {run : Run width} {scope : Scope} 
 
 /-- The source `tempFor` gives a temporary's value: nothing, its slot or pair of slots, or its
 bytes at the address in its slot. -/
-def TempSrc (dest : Dest) (src : Src) : Prop :=
+@[expose] public def TempSrc (dest : Dest) (src : Src) : Prop :=
   dest = .none ∧ src = .none ∨
     (∃ n, dest = .slot n ∧ src = .word (.slot n)) ∨
     (∃ n, dest = .pair n ∧ src = .pair n) ∨ ∃ t, dest = .mem t 0 ∧ src = .mem t 0
 
 /-- `tempFor` gives a home as a `let`'s variable gets one, with the source of its value. -/
-theorem tempFor_shape {width : Width} {ty : Ty} {a a' : Alloc} {dc : Flat.Stmt} {dest : Dest}
+public theorem tempFor_shape {width : Width} {ty : Ty} {a a' : Alloc} {dc : Flat.Stmt} {dest : Dest}
     {src : Src} (h : tempFor width ty a = .ok ((dc, dest, src), a')) :
     ∃ home, HomeShape width ty a home dc dest a' ∧ TempSrc dest src := by
   cases ty <;> simp only [tempFor, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at h
@@ -323,7 +321,7 @@ theorem tempFor_shape {width : Width} {ty : Ty} {a a' : Alloc} {dc : Flat.Stmt} 
       exact ⟨_, .frame _ _ (by simp) (by simp) alloc, by simp [TempSrc]⟩
 
 /-- A destination stays one in a state whose slots that hold its address are the same. -/
-theorem DestOk.reframe {width : Width} {run : Run width} {scope : Scope} {a : Alloc}
+public theorem DestOk.reframe {width : Width} {run : Run width} {scope : Scope} {a : Alloc}
     {fst fst' : Flat.State width.bits} {ty : Ty} {dest : Dest} (h : DestOk run scope a fst ty dest)
     (kept : ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n) :
     DestOk run scope a fst' ty dest :=
@@ -334,7 +332,7 @@ theorem DestOk.reframe {width : Width} {run : Run width} {scope : Scope} {a : Al
 /-! ## What a call leaves -/
 
 /-- A data block in the free stack, which no region of the caller's memory covers, enters. -/
-theorem enterFrame_ok {mem : Memory} {addr bytes : Nat}
+private theorem enterFrame_ok {mem : Memory} {addr bytes : Nat}
     (free : ∀ a, addr ≤ a → a < addr + bytes → (mem.regions.any fun r => r.contains a) = false) :
     enterFrame mem addr bytes =
       some { mem with regions := frameRegion addr bytes :: mem.regions } := by
@@ -347,7 +345,7 @@ theorem enterFrame_ok {mem : Memory} {addr bytes : Nat}
 
 /-- Only the first result word of a call, the hidden pointer when there is one, counts for
 whether its results represent a value. -/
-theorem resultRepresents_words {width : Width} {cls : ResultClass} {ty : Ty} {v : Val} {w : Nat}
+private theorem resultRepresents_words {width : Width} {cls : ResultClass} {ty : Ty} {v : Val} {w : Nat}
     {words : List Nat} {results : List Nat} {mem : Memory}
     (head : ∀ b, cls = .hidden b → words.head? = some w) :
     resultRepresents width cls ty v words results mem =
@@ -361,7 +359,7 @@ theorem resultRepresents_words {width : Width} {cls : ResultClass} {ty : Ty} {v 
 
 /-- The final values of the exclusive references and slices are what the targets' cells hold,
 whose bytes are their encodings. -/
-theorem finals_represent {width : Width} {mem : Memory} {homeOf : Path → Option PathHome}
+private theorem finals_represent {width : Width} {mem : Memory} {homeOf : Path → Option PathHome}
     {fst : Flat.State width.bits} {st : State} :
     ∀ {tys : List Ty} {vals : List Val} {spans : List Span} {next next' : Nat} {en : EntryCells}
       {finals : List Val},
@@ -414,7 +412,7 @@ theorem finals_represent {width : Width} {mem : Memory} {homeOf : Path → Optio
 
 /-- A value held at a temporary, fresh storage, is held by the temporary's source, whose slots
 are the temporary's. -/
-theorem StoreReady.tempSrc {width : Width} {run : Run width} {scope : Scope} {a : Alloc}
+public theorem StoreReady.tempSrc {width : Width} {run : Run width} {scope : Scope} {a : Alloc}
     {st : State} {fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {src : Src} {v : Val}
     (ready : StoreReady run scope a st fst ty dest) (srcIs : TempSrc dest src)
     (unit : dest = .none → ty = .unit ∧ v = .unit)
@@ -440,7 +438,7 @@ theorem StoreReady.tempSrc {width : Width} {run : Run width} {scope : Scope} {a 
 /-- A body's value held at its result's temporary, fresh storage of the data block, is ready to
 be returned from its source: the temporary's bytes, in the free stack, share none with the hidden
 result buffer, which lies outside it. -/
-theorem tempReady {width : Width} {run : Run width} {scope : Scope} {a mid : Alloc} {st : State}
+private theorem tempReady {width : Width} {run : Run width} {scope : Scope} {a mid : Alloc} {st : State}
     {fst : Flat.State width.bits} {dest : Dest} {src : Src} {v : Val}
     (ready : StoreReady run scope a st fst scope.resultTy dest) (srcIs : TempSrc dest src)
     (unit : dest = .none → scope.resultTy = .unit ∧ v = .unit)
@@ -467,7 +465,7 @@ theorem tempReady {width : Width} {run : Run width} {scope : Scope} {a mid : All
 
 /-! ## The function -/
 
-theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f : Core.Fn)
+public theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f : Core.Fn)
     (flatFn : Flat.Fn) (dataAddr : Nat) (free : Nat → Bool) (simBody : ExpSim width f.body)
     (lowered : lowerFn width f = .ok flatFn)
     (premises : Premises width core flat f flatFn dataAddr free) :

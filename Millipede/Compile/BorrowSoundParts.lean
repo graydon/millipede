@@ -20,15 +20,13 @@ and `keeps_ctor`, sequences, `if` and `match` on numerals by `seq_keeps`, `ite_k
 below the term's own cells.
 -/
 
-@[expose] public section
-
 namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
 
 mutual
 /-- Every term keeps the invariant. -/
-theorem keeps_all (ctx : Ctx) : ∀ e, Keeps ctx e
+public theorem keeps_all (ctx : Ctx) : ∀ e, Keeps ctx e
   | .atom a => atom_keeps ctx a
   | .bin op ty l r => keeps_bin ctx op ty l r
   | .checked op ty l r => keeps_checked ctx op ty l r
@@ -52,13 +50,13 @@ theorem keeps_all (ctx : Ctx) : ∀ e, Keeps ctx e
   | .switch scrut cases arms dflt =>
     switch_keeps ctx scrut cases arms dflt (keepsArms_all ctx arms) (keeps_all ctx dflt)
   | .loop ty lo hi limit body => loop_keeps ctx ty lo hi limit body (keeps_all ctx body)
-theorem keepsArms_all (ctx : Ctx) : ∀ arms, KeepsArms ctx arms
+private theorem keepsArms_all (ctx : Ctx) : ∀ arms, KeepsArms ctx arms
   | .nil => trivial
   | .cons arm rest => ⟨keeps_all ctx arm, keepsArms_all ctx rest⟩
 end
 
 /-- Every visit of a run of a checked function is good. -/
-theorem preserved : Preserved := fun ctx callable f args world hprem cv hcv => by
+private theorem preserved : Preserved := fun ctx callable f args world hprem cv hcv => by
   unfold fnCVisits at hcv
   split at hcv <;>
     first
@@ -70,12 +68,12 @@ theorem preserved : Preserved := fun ctx callable f args world hprem cv hcv => b
           cv hcv
 
 /-- The borrow checker is sound. -/
-theorem statement : Statement :=
+public theorem statement : Statement :=
   statement_of_preserved preserved
 
 /-! ## The value of a `let` -/
 
-theorem visitIterate_mem {α : Type} {f : Nat → State → List α}
+private theorem visitIterate_mem {α : Type} {f : Nat → State → List α}
     {body : Nat → State → Option Outcome} :
     ∀ {count i : Nat} {s : State} {x : α}, x ∈ visitIterate f body count i s → ∃ i s, x ∈ f i s
   | 0, _, _, _, h => by cases h
@@ -89,7 +87,7 @@ theorem visitIterate_mem {α : Type} {f : Nat → State → List α}
 
 mutual
 /-- A term that a run of a term visits calls only functions the term calls. -/
-theorem visits_callees (ctx : Ctx) :
+private theorem visits_callees (ctx : Ctx) :
     ∀ (e : Exp) (st : State), ∀ v ∈ visits ctx e st, ∀ s ∈ v.exp.callees, s ∈ e.callees
   | .letIn _ a b, st, v, h | .seq a b, st, v, h => by
     simp only [visits, List.mem_cons, List.mem_append] at h
@@ -136,7 +134,7 @@ theorem visits_callees (ctx : Ctx) :
     _, v, h | .ctor .., _, v, h | .call .., _, v, h | .brk, _, v, h | .cont, _, v, h | .ret _, _, v,
     h => by
     simp only [visits, List.mem_singleton] at h; subst h; exact fun _ h => h
-theorem visitArm_callees (ctx : Ctx) :
+private theorem visitArm_callees (ctx : Ctx) :
     ∀ (arms : ExpList) (k : Nat) (st : State),
       ∀ v ∈ visitArm ctx arms k st, ∀ s ∈ v.exp.callees, s ∈ arms.callees
   | .nil, _, _, v, h => by cases h
@@ -149,7 +147,7 @@ end
 /-- In a run of a function that passes the checks, under the premises of `Statement`, the value
 of every term points below the term's own cells, so it holds no reference to the variable that a
 `let` or a `match` arm drops. -/
-theorem valueNoEscape :
+public theorem valueNoEscape :
     ∀ (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val) (world : World),
       Premises ctx callable f args → ∀ visit ∈ fnVisits ctx f args world, visit.valueBelow ctx := by
   intro ctx callable f args world hprem visit hv w st' heval
@@ -175,7 +173,7 @@ theorem valueNoEscape :
 /-- In a run of a function that passes the checks, under the premises of `Statement`, every
 call passes a reference for each reference parameter, a slice for each slice parameter, and
 values without references. -/
-theorem callArgs :
+public theorem callArgs :
     ∀ (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val) (world : World),
       Premises ctx callable f args →
         ∀ visit ∈ fnVisits ctx f args world,

@@ -23,8 +23,6 @@ and nor does it show that a slice the caller passes lies inside its array.
 inliner then leaves every call of it in place.
 -/
 
-@[expose] public section
-
 namespace Millipede.Inline
 
 open Millipede.Core
@@ -32,7 +30,7 @@ open Millipede.Core
 mutual
 /-- The term with each `return` in tail position replaced by its atom, or `none` when a
 `return` is somewhere else. -/
-def tailValue : Exp → Option Exp
+@[expose] public def tailValue : Exp → Option Exp
   | .ret a => some (.atom a)
   | .letIn ty bound body => do
     guard (noRet bound)
@@ -53,11 +51,11 @@ def tailValue : Exp → Option Exp
     e@(.borrow2 ..) | e@(.slice ..) | e@(.len _) | e@(.mk ..) | e@(.ctor ..) | e@(.call ..) |
     e@.brk | e@.cont => some e
 /-- The arms with their tail `return`s replaced. -/
-def tailArms : ExpList → Option ExpList
+@[expose] public def tailArms : ExpList → Option ExpList
   | .nil => some .nil
   | .cons arm rest => return .cons (← tailValue arm) (← tailArms rest)
 /-- Whether a term has no `return`. -/
-def noRet : Exp → Bool
+@[expose] public def noRet : Exp → Bool
   | .ret _ => false
   | .letIn _ a b | .seq a b | .ite _ a b => noRet a && noRet b
   | .matchEnum _ arms => armsNoRet arms
@@ -67,18 +65,18 @@ def noRet : Exp → Bool
   | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice .. |
     .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont => true
 /-- Whether no arm has a `return`. -/
-def armsNoRet : ExpList → Bool
+@[expose] public def armsNoRet : ExpList → Bool
   | .nil => true
   | .cons arm rest => noRet arm && armsNoRet rest
 end
 
 /-- Whether an atom names only variables below `k`. -/
-def inScopeAtom (k : Nat) : Atom → Bool
+@[expose] public def inScopeAtom (k : Nat) : Atom → Bool
   | .var idx => decide (idx < k)
   | .lit .. | .unit => true
 
 /-- Whether a place names only variables below `k`. -/
-def inScopePlace (k : Nat) : Place → Bool
+@[expose] public def inScopePlace (k : Nat) : Place → Bool
   | .var idx => decide (idx < k)
   | .field base _ => inScopePlace k base
   | .index base a => inScopePlace k base && inScopeAtom k a
@@ -87,7 +85,7 @@ def inScopePlace (k : Nat) : Place → Bool
 mutual
 /-- Whether a term names only variables below `k`, counting its own bindings: a term in scope of
 the `k` variables nearest to it names no cell below them. -/
-def inScope (k : Nat) : Exp → Bool
+@[expose] public def inScope (k : Nat) : Exp → Bool
   | .atom a | .un _ _ a | .ctor _ _ a | .ret a => inScopeAtom k a
   | .bin _ _ a b | .checked _ _ a b => inScopeAtom k a && inScopeAtom k b
   | .read p | .borrow _ p | .len p => inScopePlace k p
@@ -103,25 +101,25 @@ def inScope (k : Nat) : Exp → Bool
   | .loop _ lo hi _ body => inScopeAtom k lo && inScopeAtom k hi && inScope (k + 1) body
   | .brk | .cont => true
 /-- Whether every arm names only variables below `k`. -/
-def inScopeArms (k : Nat) : ExpList → Bool
+@[expose] public def inScopeArms (k : Nat) : ExpList → Bool
   | .nil => true
   | .cons arm rest => inScope k arm && inScopeArms k rest
 end
 
 /-- Whether a parameter type is a slice. -/
-def isSlice : Ty → Bool
+@[expose] public def isSlice : Ty → Bool
   | .slice .. => true
   | _ => false
 
 /-- Whether the substitute writes a parameter's copy back after the body: an exclusive
 reference. A slice is written in place. -/
-def writesBack : Ty → Bool
+@[expose] public def writesBack : Ty → Bool
   | .ref exclusive _ => exclusive
   | _ => false
 
 /-- Why the inliner cannot pass the arguments of parameters of types `tys`, or `none` when it
 can. `refSeen` says whether an earlier parameter is passed by reference. -/
-def paramsRefusal (refSeen : Bool) : List Ty → Option String
+@[expose] public def paramsRefusal (refSeen : Bool) : List Ty → Option String
   | [] => none
   | ty :: rest =>
     match ty with
@@ -137,7 +135,7 @@ def paramsRefusal (refSeen : Bool) : List Ty → Option String
 
 /-- Why the inliner never substitutes a call of `g`, or `none` when it substitutes every call
 made with one argument per parameter. -/
-def refusal (g : Fn) : Option String :=
+@[expose] public def refusal (g : Fn) : Option String :=
   match tailValue g.body with
   | none => some "it returns from somewhere other than the end of its body"
   | some _ =>
