@@ -97,6 +97,8 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
     `Tests/LinkScope.lean`.
   - **Backend proof deduplication (`bbf083f5`):** factored `simplifyBin_eval` in
     `Backend/Pipeline/Peephole.lean` (`-279` LOC).
+  - **LZ4 Frame spec & round-trip (`e79b58cb`):** added `UnpackChain`, `FrameChain.unpack`, and
+    `pack_unpack_frame_runtime` in `Examples/Lz4/Lz4RoundTrip.lean` + `Tests/Programs/Lz4.lean`.
 - **Active workstreams:**
   - **32-bit Stage 3 (`doc/plans/32bit.md`):** generalize `Millipede/Compile/Lower.lean` and
     `LowerScalar.lean` (plus `Core/{Value,Interval}.lean` if needed) to `Core.Width.w32`
@@ -107,7 +109,6 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
   - **Shared `Target/RV/` core refactor (6h hygiene `8fad7184`):** extract shared `Millipede/Target/RV/`
     core across `RV32/` and `RV64/`, share `Tests/RV32Samples` + `RV64Samples` helpers, factor
     `binOpCode_runs` (`rol32_runs`) and `divRemOpOf` (`taskset -c 12-17`) — running
-  - **LZ4 Frame spec & round-trip (`c54ab40f`)** — in merge gate
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
