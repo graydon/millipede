@@ -616,7 +616,7 @@ public theorem userCode_in {env : MachEnv}
       (fun addr count => by
         change X64.executable env addr count = _
         simpa [m.execRegionsEq] using hexec addr count)
-      rfl
+      (by cases m.link.opts.machine <;> decide)
   intro piece hp
   simp only [userCode, List.mem_filter, decide_eq_true_eq] at hp
   obtain ⟨htc, habove⟩ := hp

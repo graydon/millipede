@@ -116,11 +116,11 @@ model describes: its loadable segments must lie below `2^32`. -/
       throw "a segment runs past the file"
     if header.memSize < header.fileSize then
       throw "a segment is smaller than its file bytes"
-    if 2 ^ 32 < bias + header.vaddr + header.memSize then
-      throw "a segment lies above 2^32"
+    if 2 ^ 32 - 1 < bias + header.vaddr + header.memSize then
+      throw "a segment lies at or above 2^32"
   if headers.any (fun header => header.type = ptGnuStack && header.flags % 2 = 1) then
     throw "the stack is executable"
-  checkStack 0 config
+  checkStack 0 config (2 ^ 32 - 1)
   let segments : List Mapping := loads.map (segmentMapping file bias)
   let loaded : Loaded := Loaded.ofSegments config segments (bias + readLe file 24 4)
   if !disjointRegions (loaded.mappings.map Mapping.region) then
@@ -174,5 +174,6 @@ image that does not fit an ELF executable, and the loader model of Linux. -/
     return image
   writeExecutable := Elf.executableBytes
   load := Elf.load machine
+  stackMaxTop := if machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47
 
 end Millipede

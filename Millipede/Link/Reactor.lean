@@ -59,6 +59,8 @@ public structure StackFits (L : LinkTarget) (run : HeadlineRun) : Prop where
   above : 8 ≤ run.stackLow
   /-- the top of the stack is at or below `2^47` -/
   below : run.config.stackTop ≤ 2 ^ 47
+  /-- the top of the stack fits in a machine word -/
+  belowBits : run.config.stackTop < 2 ^ L.wordBits
   /-- the reactor's frame lies in the region -/
   frame : run.stackLow ≤ run.rootAddr L
   /-- the root lies in the reactor's frame -/
@@ -294,11 +296,13 @@ private theorem step_bound_le {placement : Backend.Placement}
 
 /-- The stack the loader gives and the reactor's frame lie as `StackFits` says, when the frame
 holds the root. -/
-public theorem stackFits (holds : ∀ rootBytes, rootBytes ≤ L.stubStack rootBytes)
+public theorem stackFits (proved : L.Facts) (holds : ∀ rootBytes, rootBytes ≤ L.stubStack rootBytes)
     (assumptions : run.Assumptions L.target) (code : ReactorCode L run) : StackFits L run := by
   obtain ⟨-, sized, ⟨low, below⟩, -, -⟩ := load_stack (L := L) assumptions.loads
   have := code.initCode.fits; have := holds (run.rootBytes L.width)
-  refine ⟨sized, ?_, below, ?_, ?_⟩ <;>
+  have h47 := proved.stackMaxTop_le_47
+  have hbits := proved.stackMaxTop_lt
+  refine ⟨sized, ?_, by omega, by omega, ?_, ?_⟩ <;>
     simp only [HeadlineRun.rootAddr, HeadlineRun.stackLow] at * <;>
     omega
 
@@ -484,7 +488,7 @@ theorem lowest_le (code : ReactorCode L run) {bound : Nat}
 first that ends the process, to matched states, within the step bound, keeping the stack pointer
 between the lowest the program reaches and the top of the stack. -/
 public theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : ReactorRun L)
-    (assumptions : run.Assumptions L.target) (code : ReactorCode L run) (h64 : L.wordBits = 64)
+    (assumptions : run.Assumptions L.target) (code : ReactorCode L run)
     {source next : Reactor.State} {state : L.State} {events : List Event}
     (matched : code.Match (runs.loopAddr code) source state)
     (stepped :
@@ -496,7 +500,7 @@ public theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (
         code.Match (runs.loopAddr code) next state' ∧
         (∀ bound, run.built.stepBound = some bound → steps ≤ bound) ∧
         L.SpWithin (run.env L) state steps code.lowest run.config.stackTop := by
-  have fits := code.stackFits runs.frameHoldsRoot assumptions
+  have fits := code.stackFits proved runs.frameHoldsRoot assumptions
   have rootBelow : run.rootAddr L ≤ run.config.stackTop :=
     Nat.le_trans (Nat.le_add_right _ _) fits.root
   have initLow : code.lowest ≤ run.rootAddr L - code.init.need :=
@@ -517,8 +521,7 @@ public theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (
           rw [List.length_replicate]; exact zeroBytes)
         (by
           rw [code.initCode.meaning, code.initSym, world1, started.world]; exact called)
-        (by
-          have := fits.below; rw [h64]; omega)
+        fits.belowBits
     obtain ⟨star, matched'⟩ :=
       code.after_call proved adds (stepN_add_eq ran1 ran2) started.running started.world
         (ends.imp (fun ⟨f, l, w, fn⟩ => ⟨f, l, w, fn root' rfl⟩) id)
@@ -544,8 +547,7 @@ public theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (
           held)
         (by
           rw [code.stepCode.meaning, code.stepSym, world1, atWorld]; exact called)
-        (by
-          have := fits.below; rw [h64]; omega)
+        fits.belowBits
     have ran12 := stepN_add_eq ran1 ran2;
     have within12 :=
       SpWithin.append
@@ -559,10 +561,8 @@ public theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (
           (.inl
             ⟨frame3, atLoop3, world3.trans world2,
               (finals2 root' rfl).imp fun _ ⟨e, h'⟩ => ⟨e, mem3 ▸ h'⟩⟩)
-          (spIn_ofNat frame3.sp
-            (by
-              have := fits.below; rw [h64]; omega)
-            (Nat.sub_le _ _) rootBelow)
+          (spIn_ofNat frame3.sp (Nat.lt_of_le_of_lt rootBelow fits.belowBits) (Nat.sub_le _ _)
+            rootBelow)
       exact
         ⟨steps1 + steps2 + steps3, next, by omega, star, matched', fun _ hb =>
           step_bound_le code.stepCode hb cost2 (by omega),
@@ -577,35 +577,30 @@ public theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (
 /-- The simulation of the source reactor by the machine, with one index: a matched pair answers
 each step with at least one step of the machine. -/
 @[expose] public def sim (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : ReactorRun L)
-    (code : ReactorCode L run) (assumptions : run.Assumptions L.target) (h64 : L.wordBits = 64) :
+    (code : ReactorCode L run) (assumptions : run.Assumptions L.target) :
     Sim.ForwardSim (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L)
     where
   Index := Unit; order _ _ := False; wf := ⟨fun index => ⟨index, fun _ smaller => smaller.elim⟩⟩
   Match _ := code.Match (runs.loopAddr code); halted := fun matched ⟨_, eq⟩ => (eq ▸ matched).1
   step := fun matched stepped =>
     let ⟨steps, state', pos, ran, matched', _, _⟩ :=
-      code.answers proved adds runs assumptions h64 matched stepped
+      code.answers proved adds runs assumptions matched stepped
     ⟨(), steps, state', ran, matched', .inl pos⟩
 
 /-- A matched machine state has the stack pointer between the lowest the program reaches and the
 top of the stack. -/
-theorem match_spIn (runs : ReactorRun L) (assumptions : run.Assumptions L.target)
-    (code : ReactorCode L run) (h64 : L.wordBits = 64) {source : Reactor.State} {state : L.State}
+theorem match_spIn (proved : L.Facts) (runs : ReactorRun L) (assumptions : run.Assumptions L.target)
+    (code : ReactorCode L run) {source : Reactor.State} {state : L.State}
     (matched : code.Match (runs.loopAddr code) source state) :
     L.SpIn code.lowest run.config.stackTop state :=
-  have fits := code.stackFits runs.frameHoldsRoot assumptions
+  have fits := code.stackFits proved runs.frameHoldsRoot assumptions
   have hi : run.rootAddr L ≤ run.config.stackTop := Nat.le_trans (Nat.le_add_right _ _) fits.root
   match source with
   | .beforeInit _ _ =>
-    spIn_ofNat (matched.1 ▸ (runs.start assumptions).sp)
-      (by
-        have := fits.below; rw [h64]; omega)
+    spIn_ofNat (matched.1 ▸ (runs.start assumptions).sp) fits.belowBits
       (Nat.le_trans (Nat.sub_le _ _) hi) (Nat.le_refl _)
   | .running _ _ =>
-    spIn_ofNat matched.1.sp
-      (by
-        have := fits.below; rw [h64]; omega)
-      (Nat.sub_le _ _) hi
+    spIn_ofNat matched.1.sp (Nat.lt_of_le_of_lt hi fits.belowBits) (Nat.sub_le _ _) hi
   | .ended _ => matched.2.2
 
 /-- The stack pointer within the bounds of the program lies within the stack bound. -/
@@ -624,11 +619,11 @@ target runs its own reactor as `ReactorRun` says. The simulation starts matched,
 of the reactor within the step bound and keeps the stack pointer within the stack bound at matched
 states and along every answer. -/
 public theorem reactorSim {L : LinkTarget} (proved : L.Facts) (runs : ReactorRun L)
-    (placed : ReactorCode.Holds L) (h64 : L.wordBits = 64) : ReactorSim L :=
+    (placed : ReactorCode.Holds L) : ReactorSim L :=
   fun run assumptions linked =>
   let ⟨code⟩ := placed run assumptions linked;
   let adds := linked.stepEvents
-  ⟨code.sim proved adds runs assumptions h64, (),
+  ⟨code.sim proved adds runs assumptions, (),
     (let ⟨_, found, zero, _⟩ := linkUnits_root assumptions.links;
     have starts := assumptions.starts
     by
@@ -636,14 +631,14 @@ public theorem reactorSim {L : LinkTarget} (proved : L.Facts) (runs : ReactorRun
     exact ⟨rfl, rfl, zero⟩),
     fun bound hasBound {_ _ _ _ _} matched stepped =>
       let ⟨steps, state', pos, ran, matched', fewer, _⟩ :=
-      code.answers proved adds runs assumptions h64 matched stepped
+      code.answers proved adds runs assumptions matched stepped
       ⟨(), steps, state', ran, matched', .inl pos, fewer bound hasBound⟩,
     fun bound hasBound =>
     ⟨fun {_ _ _} matched =>
-      code.stackWithin_of_spIn hasBound (code.match_spIn runs assumptions h64 matched),
+      code.stackWithin_of_spIn hasBound (code.match_spIn proved runs assumptions matched),
       fun {_ _ _ _ _} matched stepped =>
         let ⟨steps, state', pos, ran, matched', _, within⟩ :=
-        code.answers proved adds runs assumptions h64 matched stepped
+        code.answers proved adds runs assumptions matched stepped
         ⟨(), steps, state', ran, matched', .inl pos, fun k _ reached le star =>
         code.stackWithin_of_spIn hasBound (within k reached le (stepN_of_starN star))⟩⟩⟩
 

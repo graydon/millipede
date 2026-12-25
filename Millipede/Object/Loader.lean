@@ -103,16 +103,17 @@ the rest of each mapping zero. -/
 /-- Check the stack the configuration places, as every operating system Millipede targets gives
 it: its top `residue` above a multiple of 16, as the system leaves the stack pointer at the entry,
 which is 8 on x86-64 Windows, which calls the entry, and 0 elsewhere, and the whole region above
-the first page, the 4096 bytes from address zero, and at or below `2^47`. -/
-@[expose] public def checkStack (residue : Nat) (config : LoadConfig) : Except String Unit := do
+the first page, the 4096 bytes from address zero, and at or below `maxTop`. -/
+@[expose] public def checkStack (residue : Nat) (config : LoadConfig) (maxTop : Nat := 2 ^ 47) :
+    Except String Unit := do
   if config.stackSize > config.stackTop then
     throw "the stack region starts below address zero"
   if config.stackTop % 16 ≠ residue then
     throw "the stack top is not aligned as the system leaves it"
   if config.stackTop - config.stackSize < 4096 then
     throw "the stack reaches the first page"
-  if 2 ^ 47 < config.stackTop then
-    throw "the stack lies above 2^47"
+  if maxTop < config.stackTop then
+    throw s!"the stack lies above {maxTop}"
 
 /-- The mapping of the stack region, below the stack top. -/
 @[expose] public def stackMapping (config : LoadConfig) : Mapping :=
@@ -175,19 +176,20 @@ public theorem Loaded.ofImage_of_imports {config : LoadConfig} {image : Image}
   simp [Loaded.ofImage, none]
 
 /-- What every loader guarantees of the stack it gives: the top is `residue` above a multiple of
-16 and above the stack's size, the region lies above the first page and at or below `2^47`, the
+16 and above the stack's size, the region lies above the first page and at or below `maxTop`, the
 stack pointer starts at the top, and the region may be written. -/
-@[expose] public def StackPlaced (residue : Nat) (config : LoadConfig) (loaded : Loaded) : Prop :=
+@[expose] public def StackPlaced (residue : Nat) (config : LoadConfig) (loaded : Loaded)
+    (maxTop : Nat := 2 ^ 47) : Prop :=
   config.stackTop % 16 = residue ∧
     config.stackSize ≤ config.stackTop ∧
-    (4096 ≤ config.stackTop - config.stackSize ∧ config.stackTop ≤ 2 ^ 47) ∧
+    (4096 ≤ config.stackTop - config.stackSize ∧ config.stackTop ≤ maxTop) ∧
     loaded.stackPointer = config.stackTop ∧
     loaded.memory.writable (config.stackTop - config.stackSize) config.stackSize = true
 
 /-- A loader that checks the stack and gives the state of its segments places the stack. -/
-public theorem stackPlaced_ofSegments {residue : Nat} {config : LoadConfig}
-    (checked : checkStack residue config = .ok ()) (segments : List Mapping) (entry : Nat) :
-    StackPlaced residue config (Loaded.ofSegments config segments entry) := by
+public theorem stackPlaced_ofSegments {residue : Nat} {config : LoadConfig} {maxTop : Nat}
+    (checked : checkStack residue config maxTop = .ok ()) (segments : List Mapping) (entry : Nat) :
+    StackPlaced residue config (Loaded.ofSegments config segments entry) maxTop := by
   simp only [checkStack] at checked
   repeat (split at checked; · cases checked)
   refine ⟨by omega, by omega, ⟨by omega, by omega⟩, rfl, ?_⟩
