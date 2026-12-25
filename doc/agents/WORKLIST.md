@@ -87,14 +87,14 @@ non-private / `13,058` private in Lean env; `5,764` Millipede constants in 9-hea
     `mlkem768x25519-sha256` / `curve25519-sha256` KEX, `NEWKEYS`, AEAD packet framing, Ed25519
     host/user auth under `Secret UInt8` + `mp.constantTime`) (`taskset -c 0-5`) — running
 - **Modularity audit:**
-  - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `fdd3b9ce` (2026-12-24T18:34Z,
-    covering `6ee3eee9..fdd3b9ce`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
+  - 12-hour cron scheduled (`0 */12 * * *`). Last scheduled audit at `3bd4b608` (2026-12-25T01:40Z,
+    covering `fdd3b9ce..3bd4b608`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
     `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (543 modules audited, 0 findings; 13+4
-    seeded refusals ok), and independent `research` diff review (`2a46ff59`) all pass.
+    seeded refusals ok), and independent `research` diff review (`20fd3f4a`) all pass.
     `check-hooks.sh` reports only the pre-existing Dec 8 `/home/dev/.millipede-guard.pin` mismatch
     for the 6 guard files modified Dec 8–18 (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`,
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
-    `scripts/githooks` and no guard files changed since `6ee3eee9` or differ from `HEAD`.
+    `scripts/githooks` and no guard files changed since `fdd3b9ce` or differ from `HEAD`.
 - **Queued after active workstreams:**
   1. **Wave 2C follow-up:** Run final `scripts/audit-surface.sh` on `main` after `Compile` lands and
      record before/after numbers here.
