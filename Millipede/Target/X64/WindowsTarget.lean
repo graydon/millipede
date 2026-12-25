@@ -830,6 +830,12 @@ public theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
             split at hp
             · rename_i hacc'; exact hacc'
             · cases hp
+        have haccBuf :
+          (number = 0 → linMem.writable buf.toNat len.toNat = true) ∧
+            (number = 1 → linMem.readable buf.toNat len.toNat = true) := by
+          constructor <;> intro hn <;> subst hn <;>
+            simpa [SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.accessible,
+              SyscallBuffers.writes, Buffer.ofSlot, Buffer.addr] using hacc
         have hdisj :
           ∀ rsp,
             entry.regs .rsp = some rsp →
@@ -841,32 +847,25 @@ public theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
           exact
             Classical.byContradiction fun hnot => by
               let a := if buf.toNat ≤ sp.toNat - 128 then sp.toNat - 128 else buf.toNat
-              have ha1 : buf.toNat ≤ a := by
-                dsimp [a]; split <;> omega
+              have ha1 : buf.toNat ≤ a := by dsimp [a]; split <;> omega
               have ha2 : a < buf.toNat + len.toNat := by
                 dsimp [a]; split
                 · exact Nat.lt_of_not_ge fun h => hnot (.inl h)
                 · exact Nat.lt_add_of_pos_right hpos
-              have ha3 : sp.toNat - 128 ≤ a := by
-                dsimp [a]; split <;> omega
+              have ha3 : sp.toNat - 128 ≤ a := by dsimp [a]; split <;> omega
               have ha4 : a < sp.toNat + 8 := by
                 dsimp [a]; split
                 · have : 128 ≤ (sp : BitVec 64).toNat := hspMin; omega
                 · exact Nat.lt_of_not_ge fun h => hnot (.inr h)
               have hlinRead : linMem.readable a 1 = true := by
                 rcases hnum01 with rfl | rfl
-                · simp only [SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.accessible,
-                    SyscallBuffers.writes, Buffer.ofSlot, Buffer.addr] at hacc
-                  simp at hacc
-                  exact
-                    Memory.readable_of_writable (SelTarget.writable_sub hacc (by omega) (by omega))
-                · simp only [SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.accessible,
-                    SyscallBuffers.writes, Buffer.ofSlot, Buffer.addr] at hacc
-                  simp at hacc
-                  simp only [Memory.readable, List.all_eq_true, List.mem_range] at hacc ⊢
+                · exact Memory.readable_of_writable
+                    (SelTarget.writable_sub (haccBuf.1 rfl) (by omega) (by omega))
+                · have hr := haccBuf.2 rfl
+                  simp only [Memory.readable, List.all_eq_true, List.mem_range] at hr ⊢
                   intro j hj
                   simpa [show a + j = buf.toNat + (a - buf.toNat) by omega] using
-                    hacc (a - buf.toNat) (by omega)
+                    hr (a - buf.toNat) (by omega)
               have hnotHid := (hview.readable a hlinRead).2
               simp only [Bool.or_eq_false_iff, Backend.inRange, Bool.and_eq_false_iff,
                 decide_eq_false_iff_not] at hnotHid
@@ -876,26 +875,19 @@ public theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
                     ¬a < (sp : BitVec 64).toNat + 8 - need + need) at hnotHid
               rcases hnotHid.2 with hlt | hge <;> omega
         refine ⟨⟨fd, hregRdi, hfd3⟩, buf, len, h1, h2, hlen32, fun hn0 => ?_, fun hn1 => ?_, hdisj⟩
-        · subst hn0
-          simp only [SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.accessible,
-            SyscallBuffers.writes, Buffer.ofSlot, Buffer.addr] at hacc
-          simp at hacc
+        · have hwAcc := haccBuf.1 hn0
           simp only [Memory.writable, List.all_eq_true, List.mem_range]
           intro i hi
-          have hw1 :=
-            hview.writable (buf.toNat + i) (SelTarget.writable_sub hacc (by omega) (by omega))
+          have hw1 := hview.writable (buf.toNat + i) (SelTarget.writable_sub hwAcc (by omega) (by omega))
           simp only [Memory.writable, List.all_eq_true, List.mem_range] at hw1
           simpa [Nat.add_zero] using hw1 0 (by omega)
-        · subst hn1
-          simp only [SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.accessible,
-            SyscallBuffers.writes, Buffer.ofSlot, Buffer.addr] at hacc
-          simp at hacc
+        · have hrAcc := haccBuf.2 hn1
           refine ⟨?_, by simp [hbufDef]⟩
           simp only [Memory.readable, List.all_eq_true, List.mem_range]
           intro i hi
           have hread1 : linMem.readable (buf.toNat + i) 1 = true := by
-            simp only [Memory.readable, List.all_eq_true, List.mem_range] at hacc ⊢
-            intro j hj; rw [Nat.add_assoc]; exact hacc (i + j) (by omega)
+            simp only [Memory.readable, List.all_eq_true, List.mem_range] at hrAcc ⊢
+            intro j hj; rw [Nat.add_assoc]; exact hrAcc (i + j) (by omega)
           have hr1 := (hview.readable (buf.toNat + i) hread1).1
           simp only [Memory.readable, List.all_eq_true, List.mem_range] at hr1
           simpa [Nat.add_zero] using hr1 0 (by omega)
@@ -910,23 +902,11 @@ public theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
                   have h1 := hall imp himp
                   have h2 := himp64 imp himp
                   have hnw : rtPlacement.codeBase + hplaced.bytes.length < 2 ^ 64 := hcp.noWrap
-                  have hlt : rtPlacement.codeBase + off < 2 ^ 64 := by omega
-                  have heqNat : imp.entry = rtPlacement.codeBase + off := by
-                    have hb1 : (BitVec.ofNat 64 imp.entry).toNat = imp.entry := by
-                      rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt h2]
-                    have hb2 :
-                      (BitVec.ofNat 64 (rtPlacement.codeBase + off)).toNat =
-                        rtPlacement.codeBase + off := by
-                      rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]
-                    have hb := congrArg BitVec.toNat (beq_iff_eq.mp heq)
-                    dsimp only at hb
-                    exact hb1.symm.trans (hb.trans hb2)
-                  rcases
-                      (by simpa [Backend.inRange, Nat.mod_eq_of_lt h2] using h1 :
-                        imp.entry < rtPlacement.codeBase ∨
-                          rtPlacement.codeBase + hplaced.bytes.length ≤ imp.entry) with
-                      hlt1 | hge1 <;>
-                    omega⟩
+                  have hb := congrArg BitVec.toNat (beq_iff_eq.mp heq)
+                  simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt h2,
+                    Nat.mod_eq_of_lt (by omega : rtPlacement.codeBase + off < 2 ^ 64)] at hb
+                  simp [Backend.inRange, Nat.mod_eq_of_lt h2] at h1
+                  omega⟩
           thunks := hplaced.thunks
           machine := ⟨hentry.running, hnoC, hs⟩
           stack := ⟨sp, hentry.spAt, hsp8, hspMin, hspMax, hspWrit, retAddr, hretAt⟩

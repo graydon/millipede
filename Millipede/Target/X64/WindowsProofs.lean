@@ -836,6 +836,62 @@ private theorem exit_realises (call : RuntimeCall) (he : call.Entered) (hnum : c
         rw [hrG] at ha; simp only [hnum]; exact hk05.undef a ha),
       (fun hne => absurd hnum hne), by simp [hnum, final]⟩
 
+private theorem Trace.zero4_rsp_sub {ctx : RunCtx} {rsp0 : BitVec 64} {pc steps : Nat}
+    {s : MachState} (tr : Trace ctx rsp0 pc steps s) (k : Nat)
+    (hg0 : ctx.instrs[pc]? = some (.store64 { base := .rsp, disp := (0 : Int) } .rcx))
+    (hg1 : ctx.instrs[pc + 1]? = some (.store64 { base := .rsp, disp := (8 : Int) } .rcx))
+    (hg2 : ctx.instrs[pc + 2]? = some (.store64 { base := .rsp, disp := (16 : Int) } .rcx))
+    (hg3 : ctx.instrs[pc + 3]? = some (.store64 { base := .rsp, disp := (24 : Int) } .rcx))
+    (hr : s.regs .rsp = some (rsp0 - BitVec.ofNat 64 k)) (hk : k ≤ rsp0.toNat) (hk24 : 24 ≤ k)
+    (hrcx : s.regs .rcx = some 0#64)
+    (hw : ∀ off, off ≤ 24 → s.mem.writable (rsp0.toNat - (k - off)) 8 = true)
+    (hlo : ∀ off, off ≤ 24 → rsp0.toNat - 128 ≤ rsp0.toNat - (k - off))
+    (hhi : ∀ off, off ≤ 24 → rsp0.toNat - (k - off) + 8 ≤ rsp0.toNat - 40) :
+    ∃ m,
+      Trace ctx rsp0 (pc + 4) (steps + 4) m ∧
+        Kept s m (rsp0.toNat - 128) (rsp0.toNat - 40) ∧
+        m.regs .rsp = some (rsp0 - BitVec.ofNat 64 k) ∧
+        (∀ r, r ≠ .rsp → m.regs r = s.regs r) ∧
+        m.world = s.world ∧
+        m.exitStatus = s.exitStatus ∧
+        ((∀ x, x < rsp0.toNat - k ∨ rsp0.toNat - (k - 32) ≤ x → s.undef x = false) →
+          ∀ x, m.undef x = false) ∧
+        (∀ x, s.undef x = false → m.undef x = false) := by
+  have tr1 := tr.store64_rsp_sub k 0 hg0 hr hk (by omega) hrcx (hw 0 (by omega))
+  have tr2 :=
+    tr1.store64_rsp_sub k 8 hg1
+      (by simp [MachState.stored, markBytes]; exact hr) hk (by omega)
+      (by simp [MachState.stored, markBytes]; exact hrcx)
+      (by simp only [MachState.stored, Memory.writable, Memory.writeNat]; exact hw 8 (by omega))
+  have tr3 :=
+    tr2.store64_rsp_sub k 16 hg2
+      (by simp [MachState.stored, markBytes]; exact hr) hk (by omega)
+      (by simp [MachState.stored, markBytes]; exact hrcx)
+      (by simp only [MachState.stored, Memory.writable, Memory.writeNat]; exact hw 16 (by omega))
+  have tr4 :=
+    tr3.store64_rsp_sub k 24 hg3
+      (by simp [MachState.stored, markBytes]; exact hr) hk (by omega)
+      (by simp [MachState.stored, markBytes]; exact hrcx)
+      (by simp only [MachState.stored, Memory.writable, Memory.writeNat]; exact hw 24 (by omega))
+  have hkSt : ∀ {b : MachState} {pc1 off : Nat}, off ≤ 24 →
+      Kept b (nx ctx pc1 (b.stored 8 (rsp0.toNat - (k - off)) 0#64)) (rsp0.toNat - 128)
+        (rsp0.toNat - 40) := fun {b pc1 off} hoff =>
+    Kept.of_stored rfl rfl (hlo off hoff) (hhi off hoff)
+  refine
+    ⟨_, tr4,
+      (hkSt (by omega)).trans
+        ((hkSt (by omega)).trans ((hkSt (by omega)).trans (hkSt (by omega)))),
+      by simp [MachState.stored, markBytes]; exact hr,
+      fun r _ => by simp [MachState.stored, markBytes], rfl, rfl,
+      fun hs x => by
+        simp only [MachState.stored, markBytes]
+        repeat' (split; · rfl)
+        exact hs x (by omega),
+      fun x hx => by
+        simp only [MachState.stored, markBytes]
+        repeat' split
+        all_goals first | rfl | exact hx⟩
+
 private theorem transfer_realises (call : RuntimeCall) (he : call.Entered) (tf : String)
     (htf : (call.number = 0 ∧ tf = "ReadFile") ∨ (call.number = 1 ∧ tf = "WriteFile")) :
     ∃ steps final outcome event,
@@ -1127,74 +1183,45 @@ private theorem transfer_realises (call : RuntimeCall) (he : call.Entered) (tf :
     fun off hoff =>
     (access_of_regions (hmk18.regions.trans hk17.regions) _ _).2 ▸
       writable_sub hw (by omega) (by omega)
-  have tr25 :=
-    (((((tr19.load32_rsp_sub 72 40 rfl hrsp18 (by omega) (by decide) hlc (by decide)).reg rfl rfl
-                      rfl (by decide)).store64_rsp_sub
-                  (v := 0#64) 72 0 rfl
-                  (by
-                    simp [setReg]; exact hrsp18)
-                  (by omega) (by decide) (by simp [setReg]) (hwScrub 0 (by omega))).store64_rsp_sub
-              (v := 0#64) 72 8 rfl
-              (by
-                simp [MachState.stored, markBytes, setReg]; exact hrsp18)
-              (by omega) (by decide) (by simp [MachState.stored, markBytes, setReg])
-              (by
-                simp only [nx, MachState.stored, Memory.writable, Memory.writeNat];
-                exact hwScrub 8 (by omega))).store64_rsp_sub
-          (v := 0#64) 72 16 rfl
-          (by
-            simp [MachState.stored, markBytes, setReg]; exact hrsp18)
-          (by omega) (by decide) (by simp [MachState.stored, markBytes, setReg])
-          (by
-            simp only [nx, MachState.stored, Memory.writable, Memory.writeNat];
-            exact hwScrub 16 (by omega))).store64_rsp_sub
-      (v := 0#64) 72 24 rfl
-      (by
-        simp [MachState.stored, markBytes, setReg]; exact hrsp18)
-      (by omega) (by decide) (by simp [MachState.stored, markBytes, setReg])
-      (by
-        simp only [nx, MachState.stored, Memory.writable, Memory.writeNat];
-        exact hwScrub 24 (by omega))
-  have hkSt {b : MachState} {pc1 off : Nat} (hoff : off ≤ 24) :
-    Kept b (nx ctx pc1 (b.stored 8 (rsp.toNat - (72 - off)) 0#64)) (rsp.toNat - 128)
-      (rsp.toNat - 40) :=
-    Kept.of_stored rfl rfl (by omega) (by omega)
-  have hk25 :=
+  have tr21 :=
+    (tr19.load32_rsp_sub 72 40 rfl hrsp18 (by omega) (by decide) hlc (by decide)).reg rfl rfl rfl
+      (by decide)
+  obtain ⟨m25, tr25, hk25_4, hrsp25, hregs25, hw25, hex25, hundef25, _⟩ :=
+    tr21.zero4_rsp_sub 72 rfl rfl rfl rfl
+      (by simp [setReg]; exact hrsp18) (by omega) (by omega) (by simp [setReg]) hwScrub
+      (fun off hoff => by omega) (fun off hoff => by omega)
+  have hk25 :
+    Kept s18 m25 (rsp.toNat - 128) (rsp.toNat - 40) :=
     (⟨rfl, fun _ _ => rfl, fun _ _ => rfl⟩ :
           Kept s18
             ((nx ctx 18
                   (nx ctx 17
                     (s18.setReg .rax (BitVec.ofNat 64 (ev.answer.result % 2 ^ 32))))).setReg
               .rcx 0#64)
-            (rsp.toNat - 128) (rsp.toNat - 40)).trans
-      ((hkSt (pc1 := 19) (off := 0) (by omega)).trans
-        ((hkSt (pc1 := 20) (off := 8) (by omega)).trans
-          ((hkSt (pc1 := 21) (off := 16) (by omega)).trans
-            (hkSt (pc1 := 22) (off := 24) (by omega)))))
+            (rsp.toNat - 128) (rsp.toNat - 40)).trans hk25_4
+  have hregs25_rax : m25.regs .rax = some (BitVec.ofNat 64 (ev.answer.result % 2 ^ 32)) := by
+    rw [hregs25 .rax (by decide)]; simp [setReg]
   have tr29 :=
-    (((tr25.aluRI_rsp (nextR := rsp - 24) rfl
-                  (by
-                    simp [MachState.stored, markBytes, setReg]; exact hrsp18)
+    (((tr25.aluRI_rsp (nextR := rsp - 24) rfl hrsp25
                   (congrArg some (bv_sub_add rsp 72 48 (by omega) (by omega)))
-                  (by
-                    rw [h24]; exact ⟨by omega, by omega⟩)).pop
-              24 rfl (by simp [MachState.stored, markBytes, setReg]) hmin (by decide) (by decide)
+                  (by rw [h24]; exact ⟨by omega, by omega⟩)).pop
+              24 rfl (by simp [setReg]) hmin (by decide) (by decide)
               (loadAt_eq_of rfl rfl
                 ((hk25.loadAt_apart (Or.inr (by omega))).trans
                   ((hlTop (by omega) (by omega) (by omega) hk16).trans hld16.2.2.1)))
               (by decide)).pop
-          16 rfl (by simp [nx, setRegOpt, setReg]) hmin (by decide) (by decide)
+          16 rfl (by simp [setRegOpt, setReg]) hmin (by decide) (by decide)
           (loadAt_eq_of rfl rfl
             ((hk25.loadAt_apart (Or.inr (by omega))).trans
               ((hlTop (by omega) (by omega) (by omega) hk16).trans hld16.2.1)))
           (by decide)).pop
-      8 rfl (by simp [nx, setRegOpt, setReg]) hmin (by decide) (by decide)
+      8 rfl (by simp [setRegOpt, setReg]) hmin (by decide) (by decide)
       (loadAt_eq_of rfl rfl
         ((hk25.loadAt_apart (Or.inr (by omega))).trans
           ((hlTop (by omega) (by omega) (by omega) hk16).trans hld16.1)))
       (by decide)
   obtain ⟨hrunT, hspT⟩ :=
-    tr29.ret (r := rsp) rfl (by simp [nx, setRegOpt, setReg, hretR])
+    tr29.ret (r := rsp) rfl (by simp [setRegOpt, setReg, hretR])
       (loadAt_eq_of rfl rfl
         ((hk25.loadAt_apart (Or.inr (by omega))).trans
           ((hlTop (by omega) (Nat.le_refl _) (by omega) hk17).trans hlRet)))
@@ -1210,8 +1237,8 @@ private theorem transfer_realises (call : RuntimeCall) (he : call.Entered) (tf :
     ⟨30, _, out, ev, hrunT, Nat.le_refl _,
       (fun k m hk hr' => by
         rw [hrG]; exact hspT k m hk hr'),
-      (by simpa [hne60, hfd, hbuf, hlen] using hp0), ⟨hwo, hwc, hn⟩,
-      hmk18.regions.trans hk17.regions,
+      (by simpa [hne60, hfd, hbuf, hlen] using hp0), ⟨hwo, hw25.trans hwc, hn⟩,
+      hk25.regions.trans (hmk18.regions.trans hk17.regions),
       (fun a ha' => by
         rw [hrG] at ha'; exact hfk18.bytes a ha'),
       (fun a ha' => by
@@ -1254,30 +1281,31 @@ private theorem transfer_realises (call : RuntimeCall) (he : call.Entered) (tf :
             first
             | omega
             | exact hcountedDef x hx
-        simp only [setRegOpt, setReg, MachState.stored, markBytes]
-        repeat' (split; · rfl)
-        exact hs18def a (by omega)),
+        simp only [setRegOpt, setReg]
+        exact hundef25 hs18def a),
       ?_⟩
   simp only [hne60, ↓reduceIte]
   refine
-    ⟨hcexit,
+    ⟨hex25.trans hcexit,
       (by
         rw [hrG]; exact hlRet),
       (by simp [hr, setRegOpt, setReg, hretR]),
       (fun hsmall => by
-        simp [MachState.stored, markBytes, setRegOpt, setReg, Nat.mod_eq_of_lt hsmall]),
+        simp [setRegOpt, setReg, hregs25_rax, Nat.mod_eq_of_lt hsmall]),
       fun reg hreg => ?_⟩
   rcases
       (by
         revert reg hreg; decide :
         reg = .rbp ∨ reg = .rbx ∨ reg = .r12 ∨ reg = .r13 ∨ reg = .r14 ∨ reg = .r15) with
       rfl | rfl | rfl | rfl | rfl | rfl <;>
-    simp only [MachState.stored, markBytes, setRegOpt, setReg] <;>
+    simp only [setRegOpt, setReg] <;>
     first
     | exact hrbp0.symm
     | exact hrbx0.symm
     | exact hr120.symm
-    | ( rw [hregs18 _ (by decide) (by decide) (by decide), hrg17 _ (by decide)]
+    | ( rw [hregs25 _ (by decide)]
+        simp only [setReg]
+        rw [hregs18 _ (by decide) (by decide) (by decide), hrg17 _ (by decide)]
         exact hoth16 _ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
 
 /-- Every runtime call realises its system call within 30 steps, keeping `rsp` within the frame

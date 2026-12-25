@@ -472,8 +472,18 @@ public theorem bin_runs :
       have hmask :
         (BitVec.ofNat 64 0xffff &&& ~~~wideMask 1) ||| BitVec.ofNat 64 (0xffff * 2 ^ 16) = m32 := by
         decide
-      have r :=
+      have loadM32 : ∀ {pre : List Instr} {regs : List Reg} {s : MachState},
+          target.Runs pre regs [] state s →
+          target.Runs (pre ++ [.movz .x30 0xffff 0] ++ [.movk .x30 0xffff 1])
+            (regs ++ [.x30] ++ [.x30]) [] state
+            ((s.setReg .x30 (BitVec.ofNat 64 0xffff)).setReg .x30 m32) := fun {pre regs s} h =>
         Runs.then_setReg
+          (Runs.then_setReg h (instr := .movz .x30 0xffff 0) (r := .x30)
+            (value := BitVec.ofNat 64 0xffff) rfl (by simp [execBasic]; rfl) (by decide))
+          (instr := .movk .x30 0xffff 1) (r := .x30) (value := m32) rfl
+          (by simp [execBasic, hmask]; rfl) (by decide)
+      have r :=
+        loadM32
           (Runs.then_setReg
             (Runs.then_setReg
               (Runs.then_setReg
@@ -481,62 +491,28 @@ public theorem bin_runs :
                   (Runs.then_setReg
                     (Runs.then_setReg
                       (Runs.then_setReg
-                        (Runs.then_setReg
-                          (Runs.then_setReg
-                            (Runs.then_setReg
-                              (Runs.then_setReg (lhsIn.append rhsIn) (instr := .movz .x30 0xffff 0)
-                                (r := .x30) (value := BitVec.ofNat 64 0xffff) rfl
-                                (by
-                                  simp [execBasic]; rfl)
-                                (by decide))
-                              (instr := .movk .x30 0xffff 1) (r := .x30) (value := m32) rfl
-                              (by
-                                simp [execBasic, hmask]; rfl)
-                              (by decide))
-                            (instr := .reg .and scratch0 scratch0 .x30) (r := scratch0) (value :=
-                            x32) rfl
-                            (by
-                              simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl)
-                            (by decide))
-                          (instr := .movz .x30 31 0) (r := .x30) (value := BitVec.ofNat 64 31) rfl
-                          (by
-                            simp [execBasic]; rfl)
-                          (by decide))
-                        (instr := .reg .and scratch1 scratch1 .x30) (r := scratch1) (value := k) rfl
-                        (by
-                          simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl)
-                        (by decide))
-                      (instr := .movz .x30 32 0) (r := .x30) (value := BitVec.ofNat 64 32) rfl
-                      (by
-                        simp [execBasic]; rfl)
-                      (by decide))
-                    (instr := .reg .sub .x30 .x30 scratch1) (r := .x30) (value := nk) rfl
-                    (by
-                      simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl)
-                    (by decide))
-                  (instr := .reg .lsrv .x30 scratch0 .x30) (r := .x30) (value :=
-                  x32 >>> (nk.toNat % 64)) rfl
-                  (by
-                    simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl)
-                  (by decide))
-                (instr := .reg .lslv scratch0 scratch0 scratch1) (r := scratch0) (value :=
-                x32 <<< (k.toNat % 64)) rfl
-                (by
-                  simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl)
-                (by decide))
-              (instr := .reg .orr scratch0 scratch0 .x30) (r := scratch0) (value :=
-              (x32 <<< (k.toNat % 64)) ||| (x32 >>> (nk.toNat % 64))) rfl
-              (by
-                simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl)
-              (by decide))
-            (instr := .movz .x30 0xffff 0) (r := .x30) (value := BitVec.ofNat 64 0xffff) rfl
-            (by
-              simp [execBasic]; rfl)
-            (by decide))
-          (instr := .movk .x30 0xffff 1) (r := .x30) (value := m32) rfl
-          (by
-            simp [execBasic, hmask]; rfl)
-          (by decide)
+                        (Runs.then_setReg (loadM32 (lhsIn.append rhsIn))
+                          (instr := .reg .and scratch0 scratch0 .x30) (r := scratch0)
+                          (value := x32) rfl
+                          (by simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl) (by decide))
+                        (instr := .movz .x30 31 0) (r := .x30) (value := BitVec.ofNat 64 31) rfl
+                        (by simp [execBasic]; rfl) (by decide))
+                      (instr := .reg .and scratch1 scratch1 .x30) (r := scratch1)
+                      (value := k) rfl
+                      (by simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl) (by decide))
+                    (instr := .movz .x30 32 0) (r := .x30) (value := BitVec.ofNat 64 32) rfl
+                    (by simp [execBasic]; rfl) (by decide))
+                  (instr := .reg .sub .x30 .x30 scratch1) (r := .x30) (value := nk) rfl
+                  (by simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl) (by decide))
+                (instr := .reg .lsrv .x30 scratch0 .x30) (r := .x30)
+                (value := x32 >>> (nk.toNat % 64)) rfl
+                (by simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl) (by decide))
+              (instr := .reg .lslv scratch0 scratch0 scratch1) (r := scratch0)
+              (value := x32 <<< (k.toNat % 64)) rfl
+              (by simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl) (by decide))
+            (instr := .reg .orr scratch0 scratch0 .x30) (r := scratch0)
+            (value := (x32 <<< (k.toNat % 64)) ||| (x32 >>> (nk.toNat % 64))) rfl
+            (by simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl) (by decide))
       simpa [selectRol32, List.append_assoc] using
         Runs.result body ok ⟨r, by simp [scratch0, scratch1]⟩
           ⟨rfl, by
