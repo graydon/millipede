@@ -6,8 +6,8 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `91c42624` (`main`, `gate: green` 27/27), `compiler` is `123,542` LOC (`<= 150,000`, `lean-fmt`
-formatted), `stdlib` is `25,396` LOC, `examples` is `59,594` LOC, and `tests` is `15,806` LOC.
+At `fe0180f8` (`main`, `gate: green` 27/27), `compiler` is `125,570` LOC (`<= 150,000`, `lean-fmt`
+formatted), `stdlib` is `25,418` LOC, `examples` is `61,391` LOC, and `tests` is `16,036` LOC.
 Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theorems (down from
 `3,977` / `590` baseline; `11,824` non-private / `16,229` private in Lean env, down from `14,742` /
 `13,058`; `5,805` Millipede constants in 9-headline closure).
@@ -99,6 +99,10 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
     `Backend/Pipeline/Peephole.lean` (`-279` LOC).
   - **LZ4 Frame spec & round-trip (`e79b58cb`):** added `UnpackChain`, `FrameChain.unpack`, and
     `pack_unpack_frame_runtime` in `Examples/Lz4/Lz4RoundTrip.lean` + `Tests/Programs/Lz4.lean`.
+  - **Shared `Target/RV/` core refactor (`fe0180f8`):** extracted 19 shared modules under
+    `Millipede/Target/RV/` across `RV32/` and `RV64/`, shared `Tests/RVSamplesCommon.lean`,
+    factored `rol32_runs`/`divRem_runs` & `divRemOpOf`, and fixed `ExecGen` (`-1,479` LOC in
+    `Target/`, `-36` LOC in `tests/`).
 - **Active workstreams:**
   - **32-bit Stage 3 (`doc/plans/32bit.md`):** generalize `Millipede/Compile/Lower.lean` and
     `LowerScalar.lean` (plus `Core/{Value,Interval}.lean` if needed) to `Core.Width.w32`
@@ -106,9 +110,8 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
   - **SSH Stage 3 (`doc/plans/ssh.md`):** real TCP (`listen`/`accept4`/`setsockopt`), config &
     OpenSSH key-file loading, jailed filesystem SFTP, and OpenSSH interop (`taskset -c 0-5`) —
     running
-  - **Shared `Target/RV/` core refactor (6h hygiene `8fad7184`):** extract shared `Millipede/Target/RV/`
-    core across `RV32/` and `RV64/`, share `Tests/RV32Samples` + `RV64Samples` helpers, factor
-    `binOpCode_runs` (`rol32_runs`) and `divRemOpOf` (`taskset -c 12-17`) — running
+  - **Meta visibility tightening:** tighten remaining ~20 `Millipede/Meta/*.lean` files off
+    blanket `public section` (`taskset -c 18-23`) — running
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
