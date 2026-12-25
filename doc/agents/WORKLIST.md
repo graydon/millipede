@@ -106,8 +106,12 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
     workstreams active when `< 90 GiB` is used.
-  - **6-hour code-hygiene audit (`0 */6 * * *`):** audits newly landed commits since `7f269f62`
-    for magic literals, duplicated code, missing shared helpers, and overlong definitions/proofs.
+  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `b07c9d35` (2026-12-25T18:30Z,
+    covering `7f269f62..b07c9d35` via `8fad7184`): `Meta/Slice.lean`, `Tests/MetaSlice.lean`, and
+    `67857da0` are clean; flagged near-verbatim `RV32`/`RV64` duplication across `Target/RV32/`
+    (~4,127 lines), `Tests/RV32Samples.lean`, `RV32/SelPatternsBody.lean` (`binOpCode_runs`, 140
+    lines), and `RV32/Select.lean` (`divRemOpOf`). Queued to factor shared `Millipede/Target/RV/`
+    core right after `task-1007` lands.
   - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `7d986cbb` (2026-12-25T13:40Z,
     covering `3bd4b608..7d986cbb`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
     `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (546 modules audited, 0 findings; 13+4
