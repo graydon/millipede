@@ -19,23 +19,21 @@ are built, so a token costs nothing at run time and a signature's calling conven
 depend on the tokens it takes. `Millipede/Meta/Capability.lean` holds the checks and the erasure.
 -/
 
-@[expose] public section
-
 namespace Millipede
 
 /-- A capability token of the class `cls`, which only `mp program` grants and `Cap.narrow`
 derives. This is a token with no data, which the elaborator erases before Core. -/
-structure Cap (cls : String) where
+public structure Cap (cls : String) where
   /-- nothing, which a token's holder drops with `let ⟨_⟩ := t` -/
   tok : Unit
 
 /-- A token is linear: it is passed on or dropped exactly once. -/
-instance Cap.instLinear {cls : String} : Linear (Cap cls) :=
+public instance Cap.instLinear {cls : String} : Linear (Cap cls) :=
   ⟨⟩
 
 /-- The token of class `narrower` that a body derives from the token `t` it borrows. `mp def`
 recognises a call of this function and checks that the class of `t` covers `narrower`. -/
-def Cap.narrow {cls narrower : String} (_t : Cap cls) : Cap narrower :=
+@[expose] public def Cap.narrow {cls narrower : String} (_t : Cap cls) : Cap narrower :=
   ⟨()⟩
 
 end Millipede

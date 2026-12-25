@@ -23,12 +23,10 @@ result for the encoded arguments and leaves the world as it was. The statement `
 callees agree with theirs.
 -/
 
-@[expose] public section
-
 namespace Millipede
 
 /-- A Lean type that stands for a Core type. This is data: the Core type and the encoding. -/
-class Data (α : Type) where
+public class Data (α : Type) where
   /-- the Core type the Lean type stands for -/
   ty : Core.Ty
   /-- the Core value of a Lean value -/
@@ -36,105 +34,105 @@ class Data (α : Type) where
 
 /-- A user type declared linear, by `deriving Linear, Data`: each of its values is used exactly
 once, and its Core type has the `linear` flag set. -/
-class Linear (α : Type) : Prop
+public class Linear (α : Type) : Prop
 
 /-- The old value of a place that `let x := replace p e` binds to `x`, putting `e` in its place,
 which is how a body takes a linear value out of a structure or a reference. `mp def` recognises a
 call of this function on the right of a `let`. -/
-def replace {α : Type} (old _new : α) : α :=
+@[expose] public def replace {α : Type} (old _new : α) : α :=
   old
 
-instance : Data UInt64 :=
+public instance : Data UInt64 :=
   ⟨.u64, fun x => .u64 x.toNat⟩
 
-instance : Data UInt8 :=
+public instance : Data UInt8 :=
   ⟨.u8, fun x => .u8 x.toNat⟩
 
-instance : Data Bool :=
+public instance : Data Bool :=
   ⟨.bool, fun b => .bool b⟩
 
-instance : Data usize :=
+public instance : Data usize :=
   ⟨.usize, fun n => .usize n⟩
 
 /-- An `Int64` is held as its two's-complement pattern. -/
-instance : Data Int64 :=
+public instance : Data Int64 :=
   ⟨.i64, fun x => .i64 x.toBitVec.toNat⟩
 
-instance : Data UInt32 :=
+public instance : Data UInt32 :=
   ⟨.u32, fun x => .scalar .u32 x.toNat⟩
 
 /-- An `Int32` is held as its two's-complement pattern. -/
-instance : Data Int32 :=
+public instance : Data Int32 :=
   ⟨.i32, fun x => .scalar .i32 x.toBitVec.toNat⟩
 
-instance : Data Unit :=
+public instance : Data Unit :=
   ⟨.unit, fun _ => .unit⟩
 
 /-- `Empty` has no values; it is the type of what a loop without `return` returns. -/
-instance : Data Empty :=
+public instance : Data Empty :=
   ⟨.unit, fun e => nomatch e⟩
 
-instance {α : Type} {n : Nat} [Data α] : Data (Arr α n) :=
+public instance {α : Type} {n : Nat} [Data α] : Data (Arr α n) :=
   ⟨.arr (Data.ty α) n, fun a => .agg (a.toList.map Data.toVal)⟩
 
-instance {ε α : Type} [Data ε] [Data α] : Data (Result ε α) where
+public instance {ε α : Type} [Data ε] [Data α] : Data (Result ε α) where
   ty := Core.Ty.result (Data.ty ε) (Data.ty α)
   toVal
     | .ok a => Core.Val.ok (Data.toVal a)
     | .err e => Core.Val.err (Data.toVal e)
 
-instance {α β : Type} [Data α] [Data β] : Data (α × β) :=
+public instance {α β : Type} [Data α] [Data β] : Data (α × β) :=
   ⟨Core.Ty.pair (Data.ty α) (Data.ty β), fun p => .agg [Data.toVal p.1, Data.toVal p.2]⟩
 
 @[simp]
-theorem Data.toVal_u64 (x : UInt64) : Data.toVal x = .u64 x.toNat :=
+public theorem Data.toVal_u64 (x : UInt64) : Data.toVal x = .u64 x.toNat :=
   (rfl)
 
 @[simp]
-theorem Data.toVal_u8 (x : UInt8) : Data.toVal x = .u8 x.toNat :=
+public theorem Data.toVal_u8 (x : UInt8) : Data.toVal x = .u8 x.toNat :=
   (rfl)
 
 @[simp]
-theorem Data.toVal_bool (b : Bool) : Data.toVal b = .bool b :=
+public theorem Data.toVal_bool (b : Bool) : Data.toVal b = .bool b :=
   (rfl)
 
 @[simp]
-theorem Data.toVal_usize (n : usize) : Data.toVal n = .usize n :=
+public theorem Data.toVal_usize (n : usize) : Data.toVal n = .usize n :=
   (rfl)
 
 @[simp]
-theorem Data.toVal_i64 (x : Int64) : Data.toVal x = .i64 x.toBitVec.toNat :=
+public theorem Data.toVal_i64 (x : Int64) : Data.toVal x = .i64 x.toBitVec.toNat :=
   (rfl)
 
 @[simp]
-theorem Data.toVal_u32 (x : UInt32) : Data.toVal x = .scalar .u32 x.toNat :=
+public theorem Data.toVal_u32 (x : UInt32) : Data.toVal x = .scalar .u32 x.toNat :=
   (rfl)
 
 @[simp]
-theorem Data.toVal_i32 (x : Int32) : Data.toVal x = .scalar .i32 x.toBitVec.toNat :=
+public theorem Data.toVal_i32 (x : Int32) : Data.toVal x = .scalar .i32 x.toBitVec.toNat :=
   (rfl)
 
 @[simp]
-theorem Data.toVal_unit (u : Unit) : Data.toVal u = .unit :=
+public theorem Data.toVal_unit (u : Unit) : Data.toVal u = .unit :=
   (rfl)
 
 @[simp]
-theorem Data.toVal_ok {ε α : Type} [Data ε] [Data α] (a : α) :
+public theorem Data.toVal_ok {ε α : Type} [Data ε] [Data α] (a : α) :
     Data.toVal (Result.ok a : Result ε α) = Core.Val.ok (Data.toVal a) :=
   (rfl)
 
 @[simp]
-theorem Data.toVal_err {ε α : Type} [Data ε] [Data α] (e : ε) :
+public theorem Data.toVal_err {ε α : Type} [Data ε] [Data α] (e : ε) :
     Data.toVal (Result.err e : Result ε α) = Core.Val.err (Data.toVal e) :=
   (rfl)
 
 @[simp]
-theorem Data.toVal_pair {α β : Type} [Data α] [Data β] (p : α × β) :
+public theorem Data.toVal_pair {α β : Type} [Data α] [Data β] (p : α × β) :
     Data.toVal p = .agg [Data.toVal p.1, Data.toVal p.2] :=
   (rfl)
 
 @[simp]
-theorem Data.toVal_arr {α : Type} {n : Nat} [Data α] (a : Arr α n) :
+public theorem Data.toVal_arr {α : Type} {n : Nat} [Data α] (a : Arr α n) :
     Data.toVal a = .agg (a.toList.map Data.toVal) :=
   (rfl)
 
@@ -143,46 +141,46 @@ field is left out of the encoding, but it is a proof, so two values that differ 
 equal too. A caller of an effectful function reads the values the call gives back through it, as
 `Effect.Exact` asks. This is proof-only, and `deriving Data` gives an instance to each structure
 and enum whose fields have one. -/
-class Data.Inj (α : Type) [Data α] : Prop where
+public class Data.Inj (α : Type) [Data α] : Prop where
   /-- two values with one encoding are equal -/
   inj : ∀ a b : α, Data.toVal a = Data.toVal b → a = b
 
 @[simp]
-theorem Data.toVal_inj {α : Type} [Data α] [Data.Inj α] {a b : α} :
+public theorem Data.toVal_inj {α : Type} [Data α] [Data.Inj α] {a b : α} :
     Data.toVal a = Data.toVal b ↔ a = b :=
   ⟨Data.Inj.inj a b, congrArg _⟩
 
-instance : Data.Inj UInt64 :=
+public instance : Data.Inj UInt64 :=
   ⟨fun _ _ h => UInt64.toNat_inj.mp (Core.Val.scalar.inj h).2⟩
 
-instance : Data.Inj UInt8 :=
+public instance : Data.Inj UInt8 :=
   ⟨fun _ _ h => UInt8.toNat_inj.mp (Core.Val.scalar.inj h).2⟩
 
-instance : Data.Inj Bool :=
+public instance : Data.Inj Bool :=
   ⟨fun a b h => by cases a <;> cases b <;> simp_all [Data.toVal]⟩
 
-instance : Data.Inj usize :=
+public instance : Data.Inj usize :=
   ⟨fun _ _ h => (Core.Val.scalar.inj h).2⟩
 
-instance : Data.Inj Int64 :=
+public instance : Data.Inj Int64 :=
   ⟨fun _ _ h => Int64.toBitVec_inj.mp (BitVec.eq_of_toNat_eq (Core.Val.scalar.inj h).2)⟩
 
-instance : Data.Inj UInt32 :=
+public instance : Data.Inj UInt32 :=
   ⟨fun _ _ h => UInt32.toNat_inj.mp (Core.Val.scalar.inj h).2⟩
 
-instance : Data.Inj Int32 :=
+public instance : Data.Inj Int32 :=
   ⟨fun _ _ h => Int32.toBitVec_inj.mp (BitVec.eq_of_toNat_eq (Core.Val.scalar.inj h).2)⟩
 
-instance : Data.Inj Unit :=
+public instance : Data.Inj Unit :=
   ⟨fun _ _ _ => rfl⟩
 
-instance {α : Type} {n : Nat} [Data α] [Data.Inj α] : Data.Inj (Arr α n) :=
+public instance {α : Type} {n : Nat} [Data α] [Data.Inj α] : Data.Inj (Arr α n) :=
   ⟨fun _ _ h => Vector.toList_inj.mp ((List.map_inj_right Data.Inj.inj).mp (Core.Val.agg.inj h))⟩
 
-instance {α β : Type} [Data α] [Data β] [Data.Inj α] [Data.Inj β] : Data.Inj (α × β) :=
+public instance {α β : Type} [Data α] [Data β] [Data.Inj α] [Data.Inj β] : Data.Inj (α × β) :=
   ⟨fun _ _ h => by simp_all [Prod.ext_iff]⟩
 
-instance {ε α : Type} [Data ε] [Data α] [Data.Inj ε] [Data.Inj α] : Data.Inj (Result ε α) :=
+public instance {ε α : Type} [Data ε] [Data α] [Data.Inj ε] [Data.Inj α] : Data.Inj (Result ε α) :=
   ⟨fun a b h => by cases a <;> cases b <;> simp_all⟩
 
 /-- A type each of whose values fits its Core type at every width, which holds of a type that
@@ -190,13 +188,13 @@ holds no `usize`, since a size fits only below the word's size. A call's argumen
 signature, and the automation reads that of a value of such a type, whatever it was computed by.
 This is proof-only, and `deriving Data` gives an instance to each structure and enum whose fields
 have one. -/
-class Data.Fits (α : Type) [Data α] : Prop where
+public class Data.Fits (α : Type) [Data α] : Prop where
   /-- every value fits the type at every width -/
   fits : ∀ (width : Core.Width) (a : α), (Data.ty α).admits width (Data.toVal a) = true
 
 /-- A value of a type that fits is admitted at the type's Core type, which the automation
 rewrites with before it unfolds `Ty.admits`, discharging the equation of the types by `rfl`. -/
-theorem Data.admits_of_fits {α : Type} [Data α] [Data.Fits α] {width : Core.Width} {ty : Core.Ty}
+public theorem Data.admits_of_fits {α : Type} [Data α] [Data.Fits α] {width : Core.Width} {ty : Core.Ty}
     (a : α) (same : Data.ty α = ty) : ty.admits width (Data.toVal a) = true :=
   same ▸ Data.Fits.fits width a
 
@@ -204,18 +202,18 @@ theorem Data.admits_of_fits {α : Type} [Data α] [Data.Fits α] {width : Core.W
 effectful call gave back, since the callee's signature admits it, and needs when it passes the
 value to another call. It is a definition of its own, so the automation reads it only as a
 hypothesis. This is proof-only. -/
-def Data.Admitted {α : Type} [Data α] (width : Core.Width) (a : α) : Prop :=
+@[expose] public def Data.Admitted {α : Type} [Data α] (width : Core.Width) (a : α) : Prop :=
   (Data.ty α).admits width (Data.toVal a) = true
 
 /-- A value admitted at a Core type equal to its own type is `Data.Admitted`. -/
-theorem Data.admitted_of_same {α : Type} [Data α] {width : Core.Width} {ty : Core.Ty} {a : α}
+public theorem Data.admitted_of_same {α : Type} [Data α] {width : Core.Width} {ty : Core.Ty} {a : α}
     (same : Data.ty α = ty) (h : ty.admits width (Data.toVal a) = true) :
     Data.Admitted width a := by
   unfold Data.Admitted; rw [same]; exact h
 
 /-- A value that is `Data.Admitted` is admitted at its type's Core type, which the automation
 rewrites with before it unfolds `Ty.admits`, as it does with `admits_of_fits`. -/
-theorem Data.admits_of_admitted {α : Type} [Data α] {width : Core.Width} {ty : Core.Ty} (a : α)
+public theorem Data.admits_of_admitted {α : Type} [Data α] {width : Core.Width} {ty : Core.Ty} (a : α)
     (same : Data.ty α = ty) (h : Data.Admitted width a) :
     ty.admits width (Data.toVal a) = true := by
   rw [← same]; exact h
@@ -223,85 +221,85 @@ theorem Data.admits_of_admitted {α : Type} [Data α] {width : Core.Width} {ty :
 /-! The admission of a structure's fields and of an enum's payload, one rule per shape, which the
 proof of a derived `Data.Fits` reads without unfolding `Ty.admits` at its fields. -/
 
-theorem Data.admits_struct {width : Core.Width} {fields : Core.TyList} {linear : Bool}
+public theorem Data.admits_struct {width : Core.Width} {fields : Core.TyList} {linear : Bool}
     {elems : List Core.Val} :
     (Core.Ty.struct fields linear).admits width (.agg elems) = fields.admitsAll width elems :=
   rfl
 
-theorem Data.admitsAll_cons {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList} {v : Core.Val}
+public theorem Data.admitsAll_cons {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList} {v : Core.Val}
     {vs : List Core.Val} :
     (Core.TyList.cons ty tys).admitsAll width (v :: vs) =
       (ty.admits width v && tys.admitsAll width vs) :=
   rfl
 
-theorem Data.admitsAll_nil {width : Core.Width} : Core.TyList.nil.admitsAll width [] = true :=
+public theorem Data.admitsAll_nil {width : Core.Width} : Core.TyList.nil.admitsAll width [] = true :=
   rfl
 
-theorem Data.admits_enum {width : Core.Width} {payloads : Core.TyList} {linear : Bool} {tag : Nat}
+public theorem Data.admits_enum {width : Core.Width} {payloads : Core.TyList} {linear : Bool} {tag : Nat}
     {payload : Core.Val} :
     (Core.Ty.enum payloads linear).admits width (.enum tag payload) =
       payloads.admitsAt width tag payload :=
   rfl
 
-theorem Data.admitsAt_zero {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList} {v : Core.Val} :
+public theorem Data.admitsAt_zero {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList} {v : Core.Val} :
     (Core.TyList.cons ty tys).admitsAt width 0 v = ty.admits width v :=
   rfl
 
-theorem Data.admitsAt_succ {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList} {tag : Nat}
+public theorem Data.admitsAt_succ {width : Core.Width} {ty : Core.Ty} {tys : Core.TyList} {tag : Nat}
     {v : Core.Val} :
     (Core.TyList.cons ty tys).admitsAt width (tag + 1) v = tys.admitsAt width tag v :=
   rfl
 
-theorem Data.admits_unit {width : Core.Width} : Core.Ty.unit.admits width .unit = true :=
+public theorem Data.admits_unit {width : Core.Width} : Core.Ty.unit.admits width .unit = true :=
   rfl
 
-instance : Data.Fits UInt64 :=
+public instance : Data.Fits UInt64 :=
   ⟨fun _ a => by
     have := a.toNat_lt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size];
     exact decide_eq_true (by omega)⟩
 
-instance : Data.Fits UInt8 :=
+public instance : Data.Fits UInt8 :=
   ⟨fun _ a => by
     have := a.toNat_lt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size];
     exact decide_eq_true (by omega)⟩
 
-instance : Data.Fits Int64 :=
+public instance : Data.Fits Int64 :=
   ⟨fun _ a => by
     have := a.toBitVec.isLt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size];
     exact decide_eq_true (by omega)⟩
 
-instance : Data.Fits UInt32 :=
+public instance : Data.Fits UInt32 :=
   ⟨fun _ a => by
     have := a.toNat_lt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size];
     exact decide_eq_true (by omega)⟩
 
-instance : Data.Fits Int32 :=
+public instance : Data.Fits Int32 :=
   ⟨fun _ a => by
     have := a.toBitVec.isLt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size];
     exact decide_eq_true (by omega)⟩
 
-instance : Data.Fits Bool :=
+public instance : Data.Fits Bool :=
   ⟨fun _ a => by cases a <;> simp [Data.ty, Core.Ty.admits, Core.Scalar.size]⟩
 
-instance : Data.Fits Unit :=
+public instance : Data.Fits Unit :=
   ⟨fun _ _ => rfl⟩
 
-instance {α : Type} {n : Nat} [Data α] [Data.Fits α] : Data.Fits (Arr α n) :=
+public instance {α : Type} {n : Nat} [Data α] [Data.Fits α] : Data.Fits (Arr α n) :=
   ⟨fun w a => by simp [Data.ty, Core.Ty.admits, Data.Fits.fits]⟩
 
-instance {ε α : Type} [Data ε] [Data α] [Data.Fits ε] [Data.Fits α] : Data.Fits (Result ε α) :=
+public instance {ε α : Type} [Data ε] [Data α] [Data.Fits ε] [Data.Fits α] : Data.Fits (Result ε α) :=
   ⟨fun w r => by
     cases r <;>
       simp [Data.ty, Core.Ty.admits, Data.admitsAt_zero, Data.admitsAt_succ, Data.Fits.fits]⟩
 
-instance {α β : Type} [Data α] [Data β] [Data.Fits α] [Data.Fits β] : Data.Fits (α × β) :=
+public instance {α β : Type} [Data α] [Data β] [Data.Fits α] [Data.Fits β] : Data.Fits (α × β) :=
   ⟨fun w p => by
     simp [Data.ty, Core.Ty.admits, Data.admitsAll_cons, Data.admitsAll_nil, Data.Fits.fits]⟩
 
 /-- The cost model of declared bounds: a generous number of instructions for every node of a
 Core term and for a function's entry and exit, so that the bound covers what the backend
 emits for any node. The build checks the compiled code against the declared number. -/
-def declaredCostModel : Core.CostModel :=
+@[expose] public def declaredCostModel : Core.CostModel :=
   ⟨fun _ _ => 16, 64⟩
 
 end Millipede

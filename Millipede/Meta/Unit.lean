@@ -39,18 +39,16 @@ is compiled with a warning that names the functions left, and its unit records t
 link of the unit is refused unless it asks for an executable that no theorem covers.
 -/
 
-@[expose] public section
-
 namespace Millipede.Meta
 
 /-- The UTF-8 byte list of `s`, projected without decoding code points so the kernel reduces
 prefix checks directly. -/
-def strBytes (s : String) : List UInt8 :=
+@[expose] public def strBytes (s : String) : List UInt8 :=
   s.toByteArray.data.toList
 
 /-- Whether the string `s` begins with `pref`, compared over UTF-8 bytes so the kernel reduces
 it directly. -/
-def hasCharPrefix (pref s : String) : Bool :=
+@[expose] public def hasCharPrefix (pref s : String) : Bool :=
   (strBytes pref).isPrefixOf (strBytes s)
 
 /-- The prefix tested by `List.isPrefixOf` equals taking `p.length` elements of `s`. -/
@@ -64,7 +62,7 @@ theorem isPrefixOf_take {α : Type} [DecidableEq α] :
     simp [isPrefixOf_take hp]
 
 /-- Two prefixes that differ within their shared byte length cannot both prefix the same string. -/
-theorem hasCharPrefix_disjoint {p q s : String}
+public theorem hasCharPrefix_disjoint {p q s : String}
     (disjoint :
       ((strBytes p).take (min (strBytes p).length (strBytes q).length) !=
           (strBytes q).take (min (strBytes p).length (strBytes q).length)) =
@@ -78,7 +76,7 @@ theorem hasCharPrefix_disjoint {p q s : String}
   exact disjoint (h1.symm.trans h2)
 
 /-- Every element of `a` fails `b.contains`, so membership in `a` rules out membership in `b`. -/
-theorem contains_false_of_disjoint {a b : List String} {sym : String}
+public theorem contains_false_of_disjoint {a b : List String} {sym : String}
     (disj : (a.all fun s => !b.contains s) = true) (ha : a.contains sym = true) :
     (!b.contains sym) = true := by
   rw [List.all_eq_true] at disj
@@ -86,7 +84,7 @@ theorem contains_false_of_disjoint {a b : List String} {sym : String}
 
 /-- When no element of `pub` has prefix `pref`, any string with prefix `pref` is absent from
 `pub`. -/
-theorem not_contains_of_hasCharPrefix {pub : List String} {pref sym : String}
+public theorem not_contains_of_hasCharPrefix {pub : List String} {pref sym : String}
     (nonePref : (pub.all fun s => !hasCharPrefix pref s) = true)
     (hp : hasCharPrefix pref sym = true) : (!pub.contains sym) = true := by
   rw [Bool.not_eq_true', Bool.eq_false_iff]
@@ -97,27 +95,27 @@ theorem not_contains_of_hasCharPrefix {pub : List String} {pref sym : String}
 
 /-- When a function's specs agree wherever `specs` gives one and its target specs coincide, it
 realises its spec against `specs'` as well. -/
-theorem fnRealizes_of_equiv {f : Core.Fn} {width : Core.Width} {specs specs' : Core.Specs}
+public theorem fnRealizes_of_equiv {f : Core.Fn} {width : Core.Width} {specs specs' : Core.Specs}
     {spec spec' : Core.Spec} (real : f.Realizes width specs spec)
     (sub : ∀ sym sp, specs sym = some sp → specs' sym = some sp) (same : spec' = spec) :
     f.Realizes width specs' spec' := fun env oracle meets =>
   same ▸ real env oracle (fun sym spec found => meets sym spec (sub sym spec found))
 
 /-- An exclusive slice passed back as an `Arr α n` fits `Ty.slice` when its elements fit. -/
-theorem admitsPassed_arr_slice {α : Type} [Data α] [Data.Fits α] {width : Core.Width}
+public theorem admitsPassed_arr_slice {α : Type} [Data α] [Data.Fits α] {width : Core.Width}
     {exclusive : Bool} {n : Nat} {ty : Core.Ty} (same : Data.ty α = ty) (a : Arr α n) :
     (Core.Ty.slice exclusive ty).admitsPassed width (Data.toVal a) = true := by
   subst same
   simp [Core.Ty.admitsPassed, Data.toVal_arr, List.all_map, Function.comp_def, Data.Fits.fits]
 
 /-- Returning an `Arr α s.len` preserves the element count of the incoming `Slice α`. -/
-theorem length_arr_eq_slice {α : Type} [Data α] (s : Slice α) (a : Arr α s.len) :
+public theorem length_arr_eq_slice {α : Type} [Data α] (s : Slice α) (a : Arr α s.len) :
     ((s.toList.map Data.toVal).length == (a.toList.map Data.toVal).length) = true := by
   simp [Slice.len]
 
 /-- A window `Window lo₀ hi₀` fits its Core structure type at every word width, because its
 bounds lie below `sizeMax < 2^32`. -/
-theorem admits_window {width : Core.Width} {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) :
+public theorem admits_window {width : Core.Width} {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) :
     (Data.ty (Window lo₀ hi₀)).admits width (Data.toVal w) = true := by
   have := w.inside
   have hlo :=
@@ -134,26 +132,26 @@ theorem admits_window {width : Core.Width} {lo₀ hi₀ : Nat} (w : Window lo₀
   rfl
 
 /-- Mirror of `Link.fnSpec` on Core types alone. -/
-def unitFnSpec (contracts : String → Core.Contract) (f : Core.Fn) : Core.Spec :=
+@[expose] public def unitFnSpec (contracts : String → Core.Contract) (f : Core.Fn) : Core.Spec :=
   { sig := f.sig, contract := contracts f.name }
 
 /-- Mirror of `Link.extendSpecs` on Core types alone. -/
-def unitExtendSpecs (contracts : String → Core.Contract) (before : Core.Specs)
+@[expose] public def unitExtendSpecs (contracts : String → Core.Contract) (before : Core.Specs)
     (fns : List Core.Fn) : Core.Specs :=
   fns.foldl
     (fun before fn sym => if sym = fn.name then some (unitFnSpec contracts fn) else before sym)
     before
 
 /-- Mirror of `Link.importSpecs` on Core types alone. -/
-def unitImportSpecs (contracts : String → Core.Contract) (imports : List (String × Core.Sig)) :
+@[expose] public def unitImportSpecs (contracts : String → Core.Contract) (imports : List (String × Core.Sig)) :
     Core.Specs := fun sym => (imports.lookup sym).map fun sig => { sig, contract := contracts sym }
 
 /-- Mirror of `Link.calleeSpecs` on Core types alone. -/
-def unitCalleeSpecs (f : Core.Fn) (specs : Core.Specs) : Core.Specs := fun sym =>
+@[expose] public def unitCalleeSpecs (f : Core.Fn) (specs : Core.Specs) : Core.Specs := fun sym =>
   if sym ∈ f.body.callees then specs sym else none
 
 /-- Mirror of `Link.FnsRealize` on Core types alone. -/
-def UnitFnsRealize (width : Core.Width) (contracts : String → Core.Contract) :
+@[expose] public def UnitFnsRealize (width : Core.Width) (contracts : String → Core.Contract) :
     Core.Specs → List Core.Fn → Prop
   | _, [] => True
   | callees, f :: fns =>
@@ -161,7 +159,7 @@ def UnitFnsRealize (width : Core.Width) (contracts : String → Core.Contract) :
       UnitFnsRealize width contracts (unitExtendSpecs contracts callees [f]) fns
 
 /-- One step of `UnitFnsRealize` from the head function's realization and the tail's. -/
-theorem fnsRealize_cons {width : Core.Width} {contracts : String → Core.Contract}
+public theorem fnsRealize_cons {width : Core.Width} {contracts : String → Core.Contract}
     {callees : Core.Specs} {f : Core.Fn} {fns : List Core.Fn}
     (head : f.Realizes width (unitCalleeSpecs f callees) (unitFnSpec contracts f))
     (tail : UnitFnsRealize width contracts (unitExtendSpecs contracts callees [f]) fns) :
@@ -169,7 +167,7 @@ theorem fnsRealize_cons {width : Core.Width} {contracts : String → Core.Contra
   ⟨head, tail⟩
 
 /-- Extending `before` by `[f]` updates only `f.name`. -/
-theorem extendSpecs_single (contracts : String → Core.Contract) (before : Core.Specs) (f : Core.Fn)
+public theorem extendSpecs_single (contracts : String → Core.Contract) (before : Core.Specs) (f : Core.Fn)
     (sym : String) :
     unitExtendSpecs contracts before [f] sym =
       if sym = f.name then some (unitFnSpec contracts f) else before sym := by
@@ -177,7 +175,7 @@ theorem extendSpecs_single (contracts : String → Core.Contract) (before : Core
 
 /-- Appending `[f]` on the right of `fns` in `unitExtendSpecs` updates `sym = f.name` and falls
 back to `unitExtendSpecs contracts before fns` otherwise. -/
-theorem extendSpecs_snoc (contracts : String → Core.Contract) (before : Core.Specs)
+public theorem extendSpecs_snoc (contracts : String → Core.Contract) (before : Core.Specs)
     (fns : List Core.Fn) (f : Core.Fn) (sym : String) :
     unitExtendSpecs contracts before (fns ++ [f]) sym =
       if sym = f.name then some (unitFnSpec contracts f)
@@ -185,7 +183,7 @@ theorem extendSpecs_snoc (contracts : String → Core.Contract) (before : Core.S
   rw [unitExtendSpecs, List.foldl_append]; rfl
 
 /-- Unfold one entry of `unitImportSpecs` for a concrete `(sym', sig') :: rest` import list. -/
-theorem importSpecs_cons {contracts : String → Core.Contract} {specs : Core.Specs}
+public theorem importSpecs_cons {contracts : String → Core.Contract} {specs : Core.Specs}
     {sym' sym : String} {sig' : Core.Sig} {rest : List (String × Core.Sig)} {spec : Core.Spec}
     (here : specs sym' = some { sig := sig', contract := contracts sym' })
     (later : unitImportSpecs contracts rest sym = some spec → specs sym = some spec)
@@ -205,7 +203,7 @@ theorem importSpecs_cons {contracts : String → Core.Contract} {specs : Core.Sp
     exact here
 
 /-- Look up an import whose symbol is found in `imports` via `List.lookup`. -/
-theorem importSpecs_of_lookup {contracts : String → Core.Contract}
+public theorem importSpecs_of_lookup {contracts : String → Core.Contract}
     {imports : List (String × Core.Sig)} {sym : String} {sig : Core.Sig}
     (h : imports.lookup sym = some sig) :
     unitImportSpecs contracts imports sym = some { sig := sig, contract := contracts sym } := by
@@ -217,7 +215,7 @@ theorem importSpecs_of_lookup {contracts : String → Core.Contract}
   rfl
 
 /-- Peel one branch off an `ite`-chain spec map `fun s => if s = c then some sp else rest s`. -/
-theorem specs_ite_step {specs' : Core.Specs} {c : String} {sp : Core.Spec} {rest : Core.Specs}
+public theorem specs_ite_step {specs' : Core.Specs} {c : String} {sp : Core.Spec} {rest : Core.Specs}
     (here : specs' c = some sp) (later : ∀ sym s, rest sym = some s → specs' sym = some s) :
     ∀ sym s, (if sym = c then some sp else rest sym) = some s → specs' sym = some s := by
   intro sym s h
@@ -226,37 +224,37 @@ theorem specs_ite_step {specs' : Core.Specs} {c : String} {sp : Core.Spec} {rest
   · simp only [heq, ite_false] at h; exact later sym s h
 
 /-- Resolve `unitCalleeSpecs f callees c` when `c ∈ f.body.callees` and `callees c = some sp`. -/
-theorem calleeSpecs_of_mem {f : Core.Fn} {callees : Core.Specs} {c : String} {sp : Core.Spec}
+public theorem calleeSpecs_of_mem {f : Core.Fn} {callees : Core.Specs} {c : String} {sp : Core.Spec}
     (mem : c ∈ f.body.callees) (eq : callees c = some sp) :
     unitCalleeSpecs f callees c = some sp := by
   show (if c ∈ f.body.callees then callees c else none) = some sp
   rw [ite_eq_left mem, eq]
 
 /-- Construct a `Core.Spec` equality from signature and contract equalities. -/
-theorem fnSpec_eq_of {sig₁ sig₂ : Core.Sig} {c₁ c₂ : Core.Contract} (hsig : sig₁ = sig₂)
+public theorem fnSpec_eq_of {sig₁ sig₂ : Core.Sig} {c₁ c₂ : Core.Contract} (hsig : sig₁ = sig₂)
     (hc : c₁ = c₂) :
     ({ sig := sig₁, contract := c₁ } : Core.Spec) = { sig := sig₂, contract := c₂ } := by
   cases hsig; cases hc; rfl
 
 /-- Simplify `if a = b then x else y` when `a = b`. -/
-theorem ite_str_pos {α : Type} {a b : String} {x y : α} (h : a = b) :
+public theorem ite_str_pos {α : Type} {a b : String} {x y : α} (h : a = b) :
     (if a = b then x else y) = x :=
   ite_eq_left h
 
 /-- Simplify `if a = b then x else y` when `a ≠ b`. -/
-theorem ite_str_neg {α : Type} {a b : String} {x y : α} (h : a ≠ b) :
+public theorem ite_str_neg {α : Type} {a b : String} {x y : α} (h : a ≠ b) :
     (if a = b then x else y) = y :=
   ite_eq_right h
 
 /-- A string in `xs` differs from a string absent from `xs`. -/
-theorem ne_of_contains_false {xs : List String} {sym target : String}
+public theorem ne_of_contains_false {xs : List String} {sym target : String}
     (hmem : xs.contains target = true) (hnot : (!xs.contains sym) = true) : sym ≠ target := by
   intro h; subst h
   rw [Bool.not_eq_true'] at hnot
   exact Bool.noConfusion (hmem.symm.trans hnot)
 
 /-- A string with prefix `pref` differs from a string without prefix `pref`. -/
-theorem ne_of_hasCharPrefix_false {pref sym target : String}
+public theorem ne_of_hasCharPrefix_false {pref sym target : String}
     (hmem : hasCharPrefix pref target = true) (hnot : (!hasCharPrefix pref sym) = true) :
     sym ≠ target := by
   intro h; subst h
@@ -264,28 +262,28 @@ theorem ne_of_hasCharPrefix_false {pref sym target : String}
   exact Bool.noConfusion (hmem.symm.trans hnot)
 
 /-- Transfer `sym ≠ a` across `a = b` to obtain `sym ≠ b`. -/
-theorem ne_of_ne_eq {sym a b : String} (hne : sym ≠ a) (heq : a = b) : sym ≠ b :=
+public theorem ne_of_ne_eq {sym a b : String} (hne : sym ≠ a) (heq : a = b) : sym ≠ b :=
   heq ▸ hne
 
 /-- Deduce `¬ a = b` from `b ≠ a` for `ite_str_neg` over `sym = f.name` vs `f.name = sym`. -/
-theorem ne_symm_str {a b : String} (h : a ≠ b) : b ≠ a :=
+public theorem ne_symm_str {a b : String} (h : a ≠ b) : b ≠ a :=
   h.symm
 
 /-- Construct `UnitFnsRealize` at the empty list. -/
-theorem fnsRealize_nil {width : Core.Width} {contracts : String → Core.Contract}
+public theorem fnsRealize_nil {width : Core.Width} {contracts : String → Core.Contract}
     {callees : Core.Specs} : UnitFnsRealize width contracts callees [] :=
   trivial
 
 /-- Extending `before` by `[]` is `before`. -/
-theorem extendSpecs_nil (contracts : String → Core.Contract) (before : Core.Specs) :
+public theorem extendSpecs_nil (contracts : String → Core.Contract) (before : Core.Specs) :
     unitExtendSpecs contracts before [] = before := by rfl
 
 /-- Unfold `Core.admitsFinalList` at empty lists. -/
-theorem admitsFinalList_nil {width : Core.Width} {vs : List Core.Val} :
+public theorem admitsFinalList_nil {width : Core.Width} {vs : List Core.Val} :
     Core.admitsFinalList width [] vs [] = true := by rfl
 
 /-- Unfold `Core.admitsFinalList` across a non-exclusive parameter type. -/
-theorem admitsFinalList_nonMut {width : Core.Width} {ty : Core.Ty} {tys : List Core.Ty}
+public theorem admitsFinalList_nonMut {width : Core.Width} {ty : Core.Ty} {tys : List Core.Ty}
     {v : Core.Val} {vs fs : List Core.Val} (h : ty.isExclusive = false) :
     Core.admitsFinalList width (ty :: tys) (v :: vs) fs = Core.admitsFinalList width tys vs fs := by
   change (if ty.isExclusive then _ else Core.admitsFinalList width tys vs fs) = _
@@ -293,7 +291,7 @@ theorem admitsFinalList_nonMut {width : Core.Width} {ty : Core.Ty} {tys : List C
   rfl
 
 /-- Unfold `Core.admitsFinalList` across a mutable reference parameter type. -/
-theorem admitsFinalList_ref_true {width : Core.Width} {t : Core.Ty} {tys : List Core.Ty}
+public theorem admitsFinalList_ref_true {width : Core.Width} {t : Core.Ty} {tys : List Core.Ty}
     {v f : Core.Val} {vs fs : List Core.Val} :
     Core.admitsFinalList width (.ref true t :: tys) (v :: vs) (f :: fs) =
       (Core.Ty.admits width t f && Core.admitsFinalList width tys vs fs) := by
@@ -301,7 +299,7 @@ theorem admitsFinalList_ref_true {width : Core.Width} {t : Core.Ty} {tys : List 
   rw [Bool.and_true]
 
 /-- Unfold `Core.admitsFinalList` across a mutable slice parameter type encoded via `Data.toVal`. -/
-theorem admitsFinalList_slice_true {width : Core.Width} {elem : Core.Ty} {tys : List Core.Ty}
+public theorem admitsFinalList_slice_true {width : Core.Width} {elem : Core.Ty} {tys : List Core.Ty}
     {α : Type} [Data α] {n : Nat} (s : Slice α) (a : Arr α n) {vs fs : List Core.Val} :
     Core.admitsFinalList width (.slice true elem :: tys) (Data.toVal s :: vs) (Data.toVal a :: fs) =
       (Core.Ty.admitsPassed width (.slice true elem) (Data.toVal a) &&
@@ -311,7 +309,7 @@ theorem admitsFinalList_slice_true {width : Core.Width} {elem : Core.Ty} {tys : 
   rfl
 
 /-- Unfold `Core.Sig.admitsResult` without realizing an external equation lemma at `mp unit`. -/
-theorem sig_admitsResult_eq (sig : Core.Sig) (width : Core.Width) (args : List Core.Val)
+public theorem sig_admitsResult_eq (sig : Core.Sig) (width : Core.Width) (args : List Core.Val)
     (r : Core.CallResult) :
     sig.admitsResult width args r =
       (sig.result.admits width r.result &&
@@ -319,12 +317,10 @@ theorem sig_admitsResult_eq (sig : Core.Sig) (width : Core.Width) (args : List C
   rfl
 
 /-- Derive any proposition `P` from `none = some x`. -/
-theorem absurd_none_some {α : Type} {P : Prop} {x : α} (h : (none : Option α) = some x) : P := by
+public theorem absurd_none_some {α : Type} {P : Prop} {x : α} (h : (none : Option α) = some x) : P := by
   cases h
 
 end Millipede.Meta
-
-end
 
 @[expose] public meta section
 

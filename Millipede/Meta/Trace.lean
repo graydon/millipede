@@ -29,79 +29,77 @@ state after the trace so far, `Monitor.Conforms`, so the state costs nothing at 
 program states that as its trace invariant, and `Monitor.gives` reads it as acceptance.
 -/
 
-@[expose] public section
-
 namespace Millipede.Trace
 
 /-- Every event of the trace meets `p`. -/
-def Always (p : Event → Prop) (trace : List Event) : Prop :=
+@[expose] public def Always (p : Event → Prop) (trace : List Event) : Prop :=
   ∀ e ∈ trace, p e
 
 /-- Some event of the trace meets `p`. -/
-def Eventually (p : Event → Prop) (trace : List Event) : Prop :=
+@[expose] public def Eventually (p : Event → Prop) (trace : List Event) : Prop :=
   ∃ e ∈ trace, p e
 
 /-- Some event of the trace meets `q`, and every event before the first such meets `p`. -/
-def Until (p q : Event → Prop) (trace : List Event) : Prop :=
+@[expose] public def Until (p q : Event → Prop) (trace : List Event) : Prop :=
   ∃ before e after, trace = before ++ e :: after ∧ q e ∧ Always p before
 
 /-- A property of traces that holds of every prefix of a trace it holds of. -/
-def PrefixClosed {α : Type} (P : List α → Prop) : Prop :=
+@[expose] public def PrefixClosed {α : Type} (P : List α → Prop) : Prop :=
   ∀ t t', t' <+: t → P t → P t'
 
 /-- The event is a call of the extern `name`. -/
-def Calls (name : ExternName) (e : Event) : Prop :=
+@[expose] public def Calls (name : ExternName) (e : Event) : Prop :=
   e.call.name = name
 
 @[simp]
-theorem always_nil (p : Event → Prop) : Always p [] := by simp [Always]
+public theorem always_nil (p : Event → Prop) : Always p [] := by simp [Always]
 
 @[simp]
-theorem always_cons {p : Event → Prop} {e : Event} {t : List Event} :
+public theorem always_cons {p : Event → Prop} {e : Event} {t : List Event} :
     Always p (e :: t) ↔ p e ∧ Always p t := by simp [Always]
 
 @[simp]
-theorem always_append {p : Event → Prop} {s t : List Event} :
+public theorem always_append {p : Event → Prop} {s t : List Event} :
     Always p (s ++ t) ↔ Always p s ∧ Always p t := by
   simp only [Always, List.mem_append]
   grind
 
 /-- `Always` holds of every prefix. -/
-theorem always_prefixClosed (p : Event → Prop) : PrefixClosed (Always p) := by
+public theorem always_prefixClosed (p : Event → Prop) : PrefixClosed (Always p) := by
   rintro t t' ⟨rest, rfl⟩ h
   exact (always_append.mp h).1
 
 /-- `Always` of a weaker property follows. -/
-theorem Always.mono {p q : Event → Prop} {t : List Event} (h : Always p t)
+public theorem Always.mono {p q : Event → Prop} {t : List Event} (h : Always p t)
     (weaker : ∀ e, p e → q e) : Always q t := fun e mem => weaker e (h e mem)
 
 @[simp]
-theorem eventually_nil (p : Event → Prop) : ¬Eventually p [] := by simp [Eventually]
+public theorem eventually_nil (p : Event → Prop) : ¬Eventually p [] := by simp [Eventually]
 
 @[simp]
-theorem eventually_cons {p : Event → Prop} {e : Event} {t : List Event} :
+public theorem eventually_cons {p : Event → Prop} {e : Event} {t : List Event} :
     Eventually p (e :: t) ↔ p e ∨ Eventually p t := by simp [Eventually]
 
 @[simp]
-theorem eventually_append {p : Event → Prop} {s t : List Event} :
+public theorem eventually_append {p : Event → Prop} {s t : List Event} :
     Eventually p (s ++ t) ↔ Eventually p s ∨ Eventually p t := by
   simp only [Eventually, List.mem_append]
   grind
 
 /-- `Until` holds of an extension of a trace it holds of. -/
-theorem Until.append {p q : Event → Prop} {s : List Event} (h : Until p q s) (t : List Event) :
+public theorem Until.append {p q : Event → Prop} {s : List Event} (h : Until p q s) (t : List Event) :
     Until p q (s ++ t) := by
   obtain ⟨before, e, after, rfl, hq, hp⟩ := h
   exact ⟨before, e, after ++ t, by simp, hq, hp⟩
 
 /-- `Until` holds of a trace with an earlier part that meets `p`. -/
-theorem Until.prepend {p q : Event → Prop} {s t : List Event} (hs : Always p s) (h : Until p q t) :
+public theorem Until.prepend {p q : Event → Prop} {s t : List Event} (hs : Always p s) (h : Until p q t) :
     Until p q (s ++ t) := by
   obtain ⟨before, e, after, rfl, hq, hp⟩ := h
   exact ⟨s ++ before, e, after, by simp, hq, always_append.mpr ⟨hs, hp⟩⟩
 
 /-- A trace on which `p` holds until `q` holds has an event that meets `q`. -/
-theorem Until.eventually {p q : Event → Prop} {t : List Event} (h : Until p q t) :
+public theorem Until.eventually {p q : Event → Prop} {t : List Event} (h : Until p q t) :
     Eventually q t := by
   obtain ⟨before, e, after, rfl, hq, -⟩ := h
   exact ⟨e, by simp, hq⟩
@@ -110,7 +108,7 @@ theorem Until.eventually {p q : Event → Prop} {t : List Event} (h : Until p q 
 under prefixes, holds of the empty trace and holds of every trace in which the invariant holds of
 some root. `Link.TraceObligations` carries such a `P` to the machine's traces. This is
 proof-only. -/
-structure Gives {R : Type} (inv : R → List Event → Prop) (P : List Event → Prop) : Prop where
+public structure Gives {R : Type} (inv : R → List Event → Prop) (P : List Event → Prop) : Prop where
   /-- `P` is closed under prefixes -/
   closed : PrefixClosed P
   /-- `P` holds of the empty trace -/
@@ -121,31 +119,31 @@ structure Gives {R : Type} (inv : R → List Event → Prop) (P : List Event →
 /-! ## Past-time operators -/
 
 /-- The last event of the trace meets `p`. -/
-def Previously (p : Event → Prop) (trace : List Event) : Prop :=
+@[expose] public def Previously (p : Event → Prop) (trace : List Event) : Prop :=
   ∃ e, trace.getLast? = some e ∧ p e
 
 /-- Some event of the trace meets `q`, and every event after the last such meets `p`. -/
-def Since (p q : Event → Prop) (trace : List Event) : Prop :=
+@[expose] public def Since (p q : Event → Prop) (trace : List Event) : Prop :=
   ∃ before e after, trace = before ++ e :: after ∧ q e ∧ Always p after
 
 /-- The property `P` holds of every prefix of the trace. -/
-def Historically (P : List Event → Prop) (trace : List Event) : Prop :=
+@[expose] public def Historically (P : List Event → Prop) (trace : List Event) : Prop :=
   ∀ t, t <+: trace → P t
 
 @[simp]
-theorem previously_nil (p : Event → Prop) : ¬Previously p [] := by simp [Previously]
+public theorem previously_nil (p : Event → Prop) : ¬Previously p [] := by simp [Previously]
 
 @[simp]
-theorem previously_append_single {p : Event → Prop} {t : List Event} {e : Event} :
+public theorem previously_append_single {p : Event → Prop} {t : List Event} {e : Event} :
     Previously p (t ++ [e]) ↔ p e := by simp [Previously]
 
 @[simp]
-theorem since_nil (p q : Event → Prop) : ¬Since p q [] := by simp [Since]
+public theorem since_nil (p q : Event → Prop) : ¬Since p q [] := by simp [Since]
 
 /-- `Since` after one more event: the event meets `q`, or `Since` held before and the event meets
 `p`. -/
 @[simp]
-theorem since_append_single {p q : Event → Prop} {t : List Event} {e : Event} :
+public theorem since_append_single {p q : Event → Prop} {t : List Event} {e : Event} :
     Since p q (t ++ [e]) ↔ q e ∨ (Since p q t ∧ p e) := by
   constructor
   · rintro ⟨before, e', after, split, hq, hp⟩
@@ -162,11 +160,11 @@ theorem since_append_single {p q : Event → Prop} {t : List Event} {e : Event} 
     · exact ⟨before, e', after ++ [e], by simp, hq, by simp [hp, he]⟩
 
 /-- `Historically` holds of every prefix. -/
-theorem historically_prefixClosed (P : List Event → Prop) : PrefixClosed (Historically P) :=
+public theorem historically_prefixClosed (P : List Event → Prop) : PrefixClosed (Historically P) :=
   fun _ _ shorter h t isPrefix => h t (isPrefix.trans shorter)
 
 /-- A property that holds historically holds now. -/
-theorem Historically.now {P : List Event → Prop} {t : List Event} (h : Historically P t) : P t :=
+public theorem Historically.now {P : List Event → Prop} {t : List Event} (h : Historically P t) : P t :=
   h t (List.prefix_refl t)
 
 /-! ## Monitors
@@ -181,7 +179,7 @@ root's data, so the monitor costs nothing at run time.
 
 /-- A deterministic automaton over letters, which are events unless `α` says otherwise: its start
 state and its transition, `none` where it refuses the letter. This is proof-only data. -/
-structure Monitor (σ : Type) (α : Type := Event) where
+public structure Monitor (σ : Type) (α : Type := Event) where
   /-- the state before any letter -/
   start : σ
   /-- the state after one more letter, or `none` when the monitor refuses it -/
@@ -196,7 +194,7 @@ variable {α : Type}
 
 /-- The state after the events of a trace, from `state`, or `none` when the monitor refuses one
 of them. -/
-def run (m : Monitor σ α) (state : σ) : List α → Option σ
+@[expose] public def run (m : Monitor σ α) (state : σ) : List α → Option σ
   | [] => some state
   | e :: rest =>
     match m.step state e with
@@ -204,33 +202,33 @@ def run (m : Monitor σ α) (state : σ) : List α → Option σ
     | none => none
 
 /-- The monitor accepts the trace: it refuses none of its events. -/
-def Accepts (m : Monitor σ α) (trace : List α) : Prop :=
+@[expose] public def Accepts (m : Monitor σ α) (trace : List α) : Prop :=
   ∃ state, m.run m.start trace = some state
 
 /-- The root `root` conforms to the monitor after the trace: the monitor, run on the trace from
 its start, reaches the state `view` gives the root. -/
-def Conforms {R : Type} (m : Monitor σ α) (view : R → σ) (root : R) (trace : List α) : Prop :=
+@[expose] public def Conforms {R : Type} (m : Monitor σ α) (view : R → σ) (root : R) (trace : List α) : Prop :=
   m.run m.start trace = some (view root)
 
 @[simp, grind =]
-theorem run_nil (m : Monitor σ α) (state : σ) : m.run state [] = some state :=
+public theorem run_nil (m : Monitor σ α) (state : σ) : m.run state [] = some state :=
   rfl
 
 @[simp, grind =]
-theorem run_cons (m : Monitor σ α) (state : σ) (e : α) (rest : List α) :
+public theorem run_cons (m : Monitor σ α) (state : σ) (e : α) (rest : List α) :
     m.run state (e :: rest) = (m.step state e).bind (m.run · rest) := by
   simp only [run]
   cases m.step state e <;> rfl
 
 @[grind =]
-theorem run_append (m : Monitor σ α) (state : σ) (t u : List α) :
+public theorem run_append (m : Monitor σ α) (state : σ) (t u : List α) :
     m.run state (t ++ u) = (m.run state t).bind (m.run · u) := by
   induction t generalizing state with
   | nil => rfl
   | cons e t ih => cases h : m.step state e <;> simp [h, ih]
 
 /-- The traces a monitor accepts are closed under prefixes. -/
-theorem accepts_prefixClosed (m : Monitor σ α) : PrefixClosed m.Accepts := by
+public theorem accepts_prefixClosed (m : Monitor σ α) : PrefixClosed m.Accepts := by
   rintro t t' ⟨rest, rfl⟩ ⟨state, h⟩
   rw [run_append] at h
   cases found : m.run m.start t' with
@@ -238,20 +236,20 @@ theorem accepts_prefixClosed (m : Monitor σ α) : PrefixClosed m.Accepts := by
   | some s => exact ⟨s, found⟩
 
 /-- A root that conforms after a trace accepted by the monitor. -/
-theorem Conforms.accepts {R : Type} {m : Monitor σ α} {view : R → σ} {root : R} {t : List α}
+public theorem Conforms.accepts {R : Type} {m : Monitor σ α} {view : R → σ} {root : R} {t : List α}
     (h : m.Conforms view root t) : m.Accepts t :=
   ⟨view root, h⟩
 
 /-- A root conforms after the events of a first call, when the monitor runs on them from its
 start to the state of the root after the call. -/
-theorem Conforms.init {R : Type} {m : Monitor σ α} {view : R → σ} {root : R} {events : List α}
+public theorem Conforms.init {R : Type} {m : Monitor σ α} {view : R → σ} {root : R} {events : List α}
     (h : m.run m.start events = some (view root)) : m.Conforms view root events :=
   h
 
 /-- A step keeps conformance: when the root conforms after a trace and the monitor runs on the
 step's events from the root's state to the state of the root after the step, the new root
 conforms after the longer trace. -/
-theorem Conforms.step {R : Type} {m : Monitor σ α} {view : R → σ} {root root' : R}
+public theorem Conforms.step {R : Type} {m : Monitor σ α} {view : R → σ} {root root' : R}
     {t events : List α} (h : m.Conforms view root t)
     (runs : m.run (view root) events = some (view root')) :
     m.Conforms view root' (t ++ events) := by
@@ -259,7 +257,7 @@ theorem Conforms.step {R : Type} {m : Monitor σ α} {view : R → σ} {root roo
   rw [run_append, h, Option.bind_some, runs]
 
 /-- Conformance to a monitor gives the traces the monitor accepts. -/
-theorem gives {R : Type} (m : Monitor σ) (view : R → σ) : Gives (m.Conforms view) m.Accepts where
+public theorem gives {R : Type} (m : Monitor σ) (view : R → σ) : Gives (m.Conforms view) m.Accepts where
   closed := m.accepts_prefixClosed
   empty := ⟨m.start, rfl⟩
   implies _ _ h := h.accepts
@@ -267,13 +265,13 @@ theorem gives {R : Type} (m : Monitor σ) (view : R → σ) : Gives (m.Conforms 
 /-- The monitor `m` read through `letters`, which gives the letters of `m` that each letter of
 another alphabet stands for, or `none` for a letter the pulled-back monitor refuses. The
 pulled-back monitor moves on a letter as `m` moves on the letters it stands for. -/
-def comap {β : Type} (m : Monitor σ α) (letters : β → Option (List α)) : Monitor σ β where
+@[expose] public def comap {β : Type} (m : Monitor σ α) (letters : β → Option (List α)) : Monitor σ β where
   start := m.start
   step state b := (letters b).bind (m.run state)
 
 /-- A run of a pulled-back monitor is a run of the monitor over the letters the trace stands
 for. -/
-theorem run_of_comap {β : Type} {m : Monitor σ α} {letters : β → Option (List α)} :
+public theorem run_of_comap {β : Type} {m : Monitor σ α} {letters : β → Option (List α)} :
     ∀ {state final : σ} {t : List β},
       (m.comap letters).run state t = some final →
         m.run state (t.filterMap letters).flatten = some final

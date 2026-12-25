@@ -23,8 +23,6 @@ The proof of a pure function's `f.keeps` reads such a loop with `runWith_only`, 
 places lent in place of the clause.
 -/
 
-@[expose] public section
-
 namespace Millipede.Guard
 
 /-- What an effectful function's proof knows of a value that a join or a loop calling the world
@@ -32,28 +30,28 @@ gives back: a value whose type does not fit at every width, other than a size, i
 the run's width, as `Data.Admitted`, and any other value meets nothing. A size is left out, since
 an effectful callee's precondition bounds each size it is passed. This is a proposition per type,
 found by instances. -/
-class Admits (β : Type) where
+public class Admits (β : Type) where
   /-- what the value `x` meets at the width `width` -/
   holds : Core.Width → β → Prop
 
-instance (priority := 10) Admits.other {β : Type} : Admits β :=
+public instance (priority := 10) Admits.other {β : Type} : Admits β :=
   ⟨fun _ _ => True⟩
 
-instance (priority := 20) Admits.data {β : Type} [Data β] : Admits β :=
+public instance (priority := 20) Admits.data {β : Type} [Data β] : Admits β :=
   ⟨fun width x => Data.Admitted width x⟩
 
-instance (priority := 30) Admits.fits {β : Type} [Data β] [Data.Fits β] : Admits β :=
+public instance (priority := 30) Admits.fits {β : Type} [Data β] [Data.Fits β] : Admits β :=
   ⟨fun _ _ => True⟩
 
-instance Admits.size : Admits usize :=
+public instance Admits.size : Admits usize :=
   ⟨fun _ _ => True⟩
 
-instance Admits.prod {α β : Type} [Admits α] [Admits β] : Admits (α × β) :=
+public instance Admits.prod {α β : Type} [Admits α] [Admits β] : Admits (α × β) :=
   ⟨fun width x => Admits.holds width x.1 ∧ Admits.holds width x.2⟩
 
 /-- The width of a run tracks the values that a state carries after the world: they are
 admitted, as `Admits` says. A state that does not start with the world is tracked by nothing. -/
-instance (priority := high) Tracks.world {β : Type} [Admits β] : Tracks Core.Width (World × β) :=
+public instance (priority := high) Tracks.world {β : Type} [Admits β] : Tracks Core.Width (World × β) :=
   ⟨fun width x => Admits.holds width x.2⟩
 
 open Std.WP in
@@ -62,7 +60,7 @@ back the world before it followed by events, with values that `p` tracks, and wh
 it from every such result the join gives. `mp def` hands this rule to `vcgen` with the run's width
 for `p`, so a value that a branch's call gave back may be passed to a call after the join, and the
 goals after it hold the world as the world before the join followed by events. -/
-theorem bindJoin_world_tracks {σ : Type} (p : σ) {α β : Type} [Tracks σ (World × α)] {w : World}
+public theorem bindJoin_world_tracks {σ : Type} (p : σ) {α β : Type} [Tracks σ (World × α)] {w : World}
     {x : Option (World × α)} {k : World → α → Option β} {post : β → Prop} {epost : Unit → Prop} :
     Triple (Effect.bindJoin w x k)
       (Lean.Order.meet (wp x (fun r => (∃ events, r.1 = w ++ events) ∧ Tracks.holds p r) epost)
@@ -85,7 +83,7 @@ open Std.WP Lean.Order in
 exit, when the state it carries stays tracked by `p` as well. It is `Loop.runWith_spec` with the
 invariant `Tracks.holds p s.2 ∧ inv`, which `vcgen` uses when the proof hands it this rule: the
 proof of `f.keeps` tracks the places lent, and an effectful function the run's width. -/
-theorem runWith_tracks {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks σ β] {range : Range α}
+public theorem runWith_tracks {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks σ β] {range : Range α}
     {limit : Nat} {init : β} {body : α → β → Option (Loop.Step ρ β)} {names : Loop.Names}
     {inv : List α → List α → Option ρ × β → Prop} {pre : Prop} {post : Option ρ × β → Prop}
     {epost : Unit → Prop}
@@ -115,7 +113,7 @@ open Std.WP Lean.Order in
 gives, when each iteration keeps the state tracked. It is `Loop.runWith_spec` with the invariant
 `Tracks.holds p s.2` in place of the clause, which the proof of a pure function's `f.keeps` uses,
 since that proof has no precondition to establish the clause from. -/
-theorem runWith_only {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks σ β] {range : Range α}
+public theorem runWith_only {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks σ β] {range : Range α}
     {limit : Nat} {init : β} {body : α → β → Option (Loop.Step ρ β)} {names : Loop.Names}
     {inv : List α → List α → Option ρ × β → Prop} {pre : Prop} {post : Option ρ × β → Prop}
     {epost : Unit → Prop}
@@ -144,7 +142,7 @@ tracked fact give at its exit, when each iteration keeps them. The loop's normal
 read its invariant, so this is `runWith_tracks` with the conjuncts that name the events dropped.
 The proof of an effectful function's `f.keeps` uses it, since no precondition names the world,
 and the monitors such conjuncts run are costly for `grind`. -/
-theorem runWith_forget {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks σ β] {range : Range α}
+public theorem runWith_forget {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks σ β] {range : Range α}
     {limit : Nat} {init : β} {body : α → β → Option (Loop.Step ρ β)} {names : Loop.Names}
     {kept : List α → List α → Option ρ × β → Prop}
     {named : List α → List α → Option ρ × β → List Event → Prop} {pre : Prop}

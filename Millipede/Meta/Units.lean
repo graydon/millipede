@@ -19,33 +19,33 @@ by the exact factor from a coarse unit to a fine one, which carries the obligati
 fits, or dividing by it from a fine unit to a coarse one, which rounds down.
 -/
 
-@[expose] public section
-
 namespace Millipede
 
 /-- A unit of the dimensions `D`: a dimension and the number of base units in one of this unit.
 This is data, which the elaborator reads when it converts between units. -/
-structure Measure (D : Type) where
+public structure Measure (D : Type) where
   /-- the dimension the unit measures -/
   dim : D
   /-- the number of base units, the smallest of the dimension, in one of this unit -/
   perBase : Nat
 
+@[expose] public section
 /-- A quantity of the unit `u`, a word whose value counts units `u`. -/
 structure Q {D : Type} (u : Measure D) where
   /-- the number of units -/
   val : UInt64
   deriving DecidableEq
+end
 
 /-- A quantity is laid out as the structure of its word, whatever its unit, as `deriving Data`
 lays out a structure. -/
-instance {D : Type} {u : Measure D} : Data (Q u) where
+public instance {D : Type} {u : Measure D} : Data (Q u) where
   ty := Core.Ty.struct (Core.TyList.ofList [Data.ty UInt64]) false
   toVal q := Core.Val.agg [Data.toVal q.val]
 
 /-- The encoding of a quantity, which the proofs of `f.denote_eq` rewrite with. -/
 @[simp]
-theorem Q.toVal_eq {D : Type} {u : Measure D} (q : Q u) :
+public theorem Q.toVal_eq {D : Type} {u : Measure D} (q : Q u) :
     Data.toVal q = Core.Val.agg [Data.toVal q.val] :=
   (rfl)
 
@@ -53,7 +53,7 @@ theorem Q.toVal_eq {D : Type} {u : Measure D} (q : Q u) :
 `v`, rounded down and wrapped to a word. `mp def` recognises a call of this function, refuses
 units of different dimensions or scales that do not divide, and adds the obligation that a product
 fits in a word, so a checked body never wraps. -/
-def Q.conv {D : Type} {u v : Measure D} (q : Q u) : Q v :=
+@[expose] public def Q.conv {D : Type} {u v : Measure D} (q : Q u) : Q v :=
   ⟨(q.val.toNat * u.perBase / v.perBase).toUInt64⟩
 
 end Millipede
