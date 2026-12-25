@@ -315,8 +315,7 @@ info: @programBuilt : ∀ {L : LinkTarget},
     ∀ {run : HeadlineRun},
       HeadlineRun.Assumptions L.target run →
         HeadlineRun.CLinked L run →
-          ∀ {steps : List CompileStep},
-            Steps L.toolchain run.units steps → L.wordBits = 64 → Nonempty (ProgramBuilt L run steps)
+          ∀ {steps : List CompileStep}, Steps L.toolchain run.units steps → Nonempty (ProgramBuilt L run steps)
 -/
 #guard_msgs in #check @programBuilt
 
@@ -331,7 +330,7 @@ fields:
   Millipede.Link.ProgramBuilt.placement : Backend.Placement
   Millipede.Link.ProgramBuilt.asm : Backend.AsmOut
   Millipede.Link.ProgramBuilt.bytes : List UInt8
-  Millipede.Link.ProgramBuilt.assembled : L.assemble (L.reactorInstrs run.stub) = Except.ok self.asm
+  Millipede.Link.ProgramBuilt.assembled : L.assemble (L.reactorInstrs (run.stub L.width)) = Except.ok self.asm
   Millipede.Link.ProgramBuilt.aligned : self.placement.codeBase % L.codeAlign = 0
   Millipede.Link.ProgramBuilt.patched : L.patch self.placement self.asm = some self.bytes
   Millipede.Link.ProgramBuilt.piece : { base := self.placement.codeBase, bytes := self.bytes } ∈ self.placement.code
@@ -349,20 +348,24 @@ fields:
         (∃ step, step ∈ steps ∧ ∃ f, f ∈ step.module.fns ∧ f.name = sym ∧ f.params.isEmpty = true) ∧
           (∃ addr, self.program.symbolAddr sym = some addr) ∧
             self.program.sigs sym = some run.entry.reactorSig ∧
-              L.stubStack run.rootBytes + self.program.symbolStack sym ≤ run.config.stackSize ∧
+              L.stubStack (run.rootBytes L.width) + self.program.symbolStack sym ≤ run.config.stackSize ∧
                 ∀ (bound : Nat),
-                  run.built.stackBound = some bound → L.stubStack run.rootBytes + self.program.symbolStack sym ≤ bound
+                  run.built.stackBound = some bound →
+                    L.stubStack (run.rootBytes L.width) + self.program.symbolStack sym ≤ bound
   Millipede.Link.ProgramBuilt.initSteps : ∀ (bound : Nat),
       run.built.stepBound = some bound →
-        ∃ cost, self.program.symbolCost run.entry.init = some cost ∧ (L.stubSteps run.rootBytes).fst + cost ≤ bound
+        ∃ cost,
+          self.program.symbolCost run.entry.init = some cost ∧ (L.stubSteps (run.rootBytes L.width)).fst + cost ≤ bound
   Millipede.Link.ProgramBuilt.stepSteps : ∀ (bound : Nat),
       run.built.stepBound = some bound →
-        ∃ cost, self.program.symbolCost run.entry.step = some cost ∧ (L.stubSteps run.rootBytes).snd + cost ≤ bound
+        ∃ cost,
+          self.program.symbolCost run.entry.step = some cost ∧ (L.stubSteps (run.rootBytes L.width)).snd + cost ≤ bound
 constructor:
   Millipede.Link.ProgramBuilt.mk {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
     (program : ProgramCode L) (env : program.env = run.env L) (core : program.core = run.meaning run.oracle)
     (units : ∀ (step : CompileStep), step ∈ steps → UnitPlaced program step) (placement : Backend.Placement)
-    (asm : Backend.AsmOut) (bytes : List UInt8) (assembled : L.assemble (L.reactorInstrs run.stub) = Except.ok asm)
+    (asm : Backend.AsmOut) (bytes : List UInt8)
+    (assembled : L.assemble (L.reactorInstrs (run.stub L.width)) = Except.ok asm)
     (aligned : placement.codeBase % L.codeAlign = 0) (patched : L.patch placement asm = some bytes)
     (piece : { base := placement.codeBase, bytes := bytes } ∈ placement.code)
     (start : Backend.SelTarget.codeAddr placement asm 0 L.wordBits = BitVec.ofNat L.wordBits run.loaded.entry)
@@ -376,17 +379,20 @@ constructor:
           (∃ step, step ∈ steps ∧ ∃ f, f ∈ step.module.fns ∧ f.name = sym ∧ f.params.isEmpty = true) ∧
             (∃ addr, program.symbolAddr sym = some addr) ∧
               program.sigs sym = some run.entry.reactorSig ∧
-                L.stubStack run.rootBytes + program.symbolStack sym ≤ run.config.stackSize ∧
+                L.stubStack (run.rootBytes L.width) + program.symbolStack sym ≤ run.config.stackSize ∧
                   ∀ (bound : Nat),
-                    run.built.stackBound = some bound → L.stubStack run.rootBytes + program.symbolStack sym ≤ bound)
+                    run.built.stackBound = some bound →
+                      L.stubStack (run.rootBytes L.width) + program.symbolStack sym ≤ bound)
     (initSteps :
       ∀ (bound : Nat),
         run.built.stepBound = some bound →
-          ∃ cost, program.symbolCost run.entry.init = some cost ∧ (L.stubSteps run.rootBytes).fst + cost ≤ bound)
+          ∃ cost,
+            program.symbolCost run.entry.init = some cost ∧ (L.stubSteps (run.rootBytes L.width)).fst + cost ≤ bound)
     (stepSteps :
       ∀ (bound : Nat),
         run.built.stepBound = some bound →
-          ∃ cost, program.symbolCost run.entry.step = some cost ∧ (L.stubSteps run.rootBytes).snd + cost ≤ bound) :
+          ∃ cost,
+            program.symbolCost run.entry.step = some cost ∧ (L.stubSteps (run.rootBytes L.width)).snd + cost ≤ bound) :
     ProgramBuilt L run steps
 -/
 #guard_msgs in #print ProgramBuilt
