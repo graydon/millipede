@@ -239,383 +239,102 @@ private theorem bitvec_ofNat_allOnes_self (width : Nat) (hw : 0 < width) :
   (bitvec_ofNat_allOnes hw
       (Nat.mod_eq_of_lt (Nat.sub_lt (Nat.two_pow_pos width) Nat.zero_lt_one))).symm
 
-private theorem bitvec_sdiv_zero {width : Nat} (y : BitVec width) :
-    (0 : BitVec width).sdiv y = 0 := by
-  simp only [BitVec.sdiv]
-  split <;> simp
-
-private theorem bitvec_srem_zero {width : Nat} (y : BitVec width) :
-    (0 : BitVec width).srem y = 0 := by
-  simp only [BitVec.srem]
-  split <;> simp
-
-private theorem bitvec_sshiftRight_zero {width : Nat} (k : Nat) :
-    (0 : BitVec width).sshiftRight k = 0 := by
-  apply BitVec.eq_of_toNat_eq
-  simp [BitVec.sshiftRight]
+private theorem simplifyBin_mask_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
+    {lhs rhs res : Operand Nat} (hop : op = .band ∨ op = .bor)
+    (h : simplifyBin width op lhs rhs = some res) :
+    BinOp.eval op (Operand.eval vals lhs) (Operand.eval vals rhs) = Operand.eval vals res := by
+  have step : ∀ {m : Nat} {out : Operand Nat},
+      (if 0 < width && m % 2 ^ width == 2 ^ width - 1 then some out
+       else if lhs == rhs then some lhs else none) = some res →
+      (0 < width ∧ m % 2 ^ width = 2 ^ width - 1 ∧ res = out) ∨
+        (Operand.eval vals lhs = Operand.eval vals rhs ∧ res = lhs) := by
+    intro m out ho
+    split at ho
+    · rename_i hm; simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hm
+      cases ho; exact .inl ⟨hm.1, hm.2, rfl⟩
+    · split at ho <;> cases ho
+      rename_i heq; simp only [beq_iff_eq] at heq; exact .inr ⟨congrArg _ heq, rfl⟩
+  rcases hop with rfl | rfl <;> simp only [simplifyBin] at h
+  · rcases lhs with _ | (_ | _) <;> rcases rhs with _ | (_ | _) <;> simp only at h
+    · split at h <;> cases h; rename_i heq; simp only [beq_iff_eq] at heq; rw [heq]
+      simp [BinOp.eval, Operand.eval]
+    · cases h; simp [BinOp.eval, Operand.eval]
+    · rcases step h with ⟨h1, h2, rfl⟩ | ⟨heq, rfl⟩
+      · simp [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes h1 h2]
+      · simp only [BinOp.eval, heq]; simp
+    · cases h; simp [BinOp.eval, Operand.eval]
+    · cases h; simp [BinOp.eval, Operand.eval]
+    · cases h; simp [BinOp.eval, Operand.eval]
+    · rcases step h with ⟨h1, h2, rfl⟩ | ⟨heq, rfl⟩
+      · simp [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes h1 h2]
+      · simp only [BinOp.eval, heq]; simp
+    · cases h; simp [BinOp.eval, Operand.eval]
+    · rcases step h with ⟨h1, h2, rfl⟩ | ⟨heq, rfl⟩
+      · simp [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes h1 h2]
+      · simp only [BinOp.eval, heq]; simp
+  · rcases lhs with _ | (_ | _) <;> rcases rhs with _ | (_ | _) <;> simp only at h
+    · split at h <;> cases h; rename_i heq; simp only [beq_iff_eq] at heq; rw [heq]
+      simp [BinOp.eval, Operand.eval]
+    · cases h; simp [BinOp.eval, Operand.eval]
+    · rcases step h with ⟨h1, h2, rfl⟩ | ⟨heq, rfl⟩
+      · simp only [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes h1 h2, BitVec.or_allOnes]
+        exact bitvec_ofNat_allOnes_self width h1
+      · simp only [BinOp.eval, heq]; simp
+    · cases h; simp [BinOp.eval, Operand.eval]
+    · cases h; simp [BinOp.eval, Operand.eval]
+    · cases h; simp [BinOp.eval, Operand.eval]
+    · rcases step h with ⟨h1, h2, rfl⟩ | ⟨heq, rfl⟩
+      · simp only [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes h1 h2, BitVec.allOnes_or]
+        exact bitvec_ofNat_allOnes_self width h1
+      · simp only [BinOp.eval, heq]; simp
+    · cases h; simp [BinOp.eval, Operand.eval]
+    · rcases step h with ⟨h1, h2, rfl⟩ | ⟨heq, rfl⟩
+      · simp only [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes h1 h2, BitVec.or_allOnes]
+        exact bitvec_ofNat_allOnes_self width h1
+      · simp only [BinOp.eval, heq]; simp
 
 public theorem simplifyBin_eval {width : Nat} (vals : Nat → Word width) {op : BinOp}
     {lhs rhs res : Operand Nat} (h : simplifyBin width op lhs rhs = some res) :
     BinOp.eval op (Operand.eval vals lhs) (Operand.eval vals rhs) = Operand.eval vals res := by
+  have hSelf : ∀ {out : Operand Nat},
+      (if lhs == rhs then some out else none) = some res →
+      Operand.eval vals lhs = Operand.eval vals rhs ∧ res = out := by
+    intro out ho; split at ho <;> cases ho
+    rename_i heq; simp only [beq_iff_eq] at heq; exact ⟨congrArg _ heq, rfl⟩
   cases op
-  case add =>
-    cases lhs with
-    | loc _ =>
-      cases rhs with
-      | loc _ => simp [simplifyBin] at h
-      | imm b =>
-        cases b with
-        | zero =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | succ _ => simp [simplifyBin] at h
-    | imm a =>
-      cases a with
-      | zero =>
-        cases rhs with
-        | loc _ =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
-      | succ _ =>
-        cases rhs with
-        | loc _ => simp [simplifyBin] at h
-        | imm b =>
-          cases b with
-          | zero =>
-            cases h; simp [BinOp.eval, Operand.eval]
-          | succ _ => simp [simplifyBin] at h
+  case band => exact simplifyBin_mask_eval vals (.inl rfl) h
+  case bor => exact simplifyBin_mask_eval vals (.inr rfl) h
+  case rol32 => simp [simplifyBin] at h
+  case eq | ule | sle | ne | ult | slt =>
+    simp only [simplifyBin] at h
+    obtain ⟨heq, rfl⟩ := hSelf h
+    simp only [BinOp.eval, heq]; simp [Operand.eval, BitVec.sle, BitVec.slt]
+  case sdiv | srem =>
+    simp only [simplifyBin] at h
+    rcases lhs with _ | (_ | _) <;> cases h
+    simp [BinOp.eval, Operand.eval]
   case sub =>
-    cases rhs with
-    | loc _ =>
-      simp only [simplifyBin] at h
-      split at h <;> try contradiction
-      cases h; rename_i heq; simp only [beq_iff_eq] at heq; subst heq
-      simp [BinOp.eval, Operand.eval]
-    | imm b =>
-      cases b with
-      | zero =>
-        cases lhs with
-        | loc _ =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | imm _ =>
-          cases h; simp [BinOp.eval, Operand.eval]
-      | succ _ =>
-        simp only [simplifyBin] at h
-        split at h <;> try contradiction
-        cases h; rename_i heq; simp only [beq_iff_eq] at heq; rw [heq]
-        simp [BinOp.eval, Operand.eval]
-  case mul =>
-    cases lhs with
-    | loc _ =>
-      cases rhs with
-      | loc _ => simp [simplifyBin] at h
-      | imm b =>
-        rcases b with _ | _ | _
-        · cases h; simp [BinOp.eval, Operand.eval]
-        · cases h; simp [BinOp.eval, Operand.eval]
-        · simp [simplifyBin] at h
-    | imm a =>
-      rcases a with _ | _ | _
-      · cases rhs with
-        | loc _ =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | imm b => rcases b with _ | _ | _ <;> (cases h; simp [BinOp.eval, Operand.eval])
-      · cases rhs with
-        | loc _ =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | imm b => rcases b with _ | _ | _ <;> (cases h; simp [BinOp.eval, Operand.eval])
-      · cases rhs with
-        | loc _ => simp [simplifyBin] at h
-        | imm b =>
-          rcases b with _ | _ | _
-          · cases h; simp [BinOp.eval, Operand.eval]
-          · cases h; simp [BinOp.eval, Operand.eval]
-          · simp [simplifyBin] at h
-  case mulhu =>
-    cases lhs with
-    | loc _ =>
-      cases rhs with
-      | loc _ => simp [simplifyBin] at h
-      | imm b =>
-        cases b with
-        | zero =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | succ _ => simp [simplifyBin] at h
-    | imm a =>
-      cases a with
-      | zero =>
-        cases rhs with
-        | loc _ =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
-      | succ _ =>
-        cases rhs with
-        | loc _ => simp [simplifyBin] at h
-        | imm b =>
-          cases b with
-          | zero =>
-            cases h; simp [BinOp.eval, Operand.eval]
-          | succ _ => simp [simplifyBin] at h
-  case udiv =>
-    cases lhs with
-    | loc _ =>
-      cases rhs with
-      | loc _ => simp [simplifyBin] at h
-      | imm b =>
-        rcases b with _ | _ | _
-        · simp [simplifyBin] at h
-        · cases h; simp [BinOp.eval, Operand.eval]; rintro rfl; exact Subsingleton.elim _ _
-        · simp [simplifyBin] at h
-    | imm a =>
-      cases a with
-      | zero =>
-        cases rhs with
-        | loc _ =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
-      | succ _ =>
-        cases rhs with
-        | loc _ => simp [simplifyBin] at h
-        | imm b =>
-          rcases b with _ | _ | _
-          · simp [simplifyBin] at h
-          · cases h; simp [BinOp.eval, Operand.eval]; rintro rfl; exact Subsingleton.elim _ _
-          · simp [simplifyBin] at h
-  case urem =>
-    cases lhs with
-    | loc _ =>
-      cases rhs with
-      | loc _ => simp [simplifyBin] at h
-      | imm b =>
-        rcases b with _ | _ | _
-        · simp [simplifyBin] at h
-        · cases h; simp [BinOp.eval, Operand.eval]
-        · simp [simplifyBin] at h
-    | imm a =>
-      cases a with
-      | zero =>
-        cases rhs with
-        | loc _ =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
-      | succ _ =>
-        cases rhs with
-        | loc _ => simp [simplifyBin] at h
-        | imm b =>
-          rcases b with _ | _ | _
-          · simp [simplifyBin] at h
-          · cases h; simp [BinOp.eval, Operand.eval]
-          · simp [simplifyBin] at h
-  case sdiv =>
-    cases lhs with
-    | loc _ => simp [simplifyBin] at h
-    | imm a =>
-      cases a with
-      | zero =>
-        cases h; simp only [BinOp.eval, Operand.eval, BitVec.ofNat_eq_ofNat]
-        split <;> simp
-      | succ _ => simp [simplifyBin] at h
-  case srem =>
-    cases lhs with
-    | loc _ => simp [simplifyBin] at h
-    | imm a =>
-      cases a with
-      | zero =>
-        cases h; simp only [BinOp.eval, Operand.eval, BitVec.ofNat_eq_ofNat]
-        split <;> simp
-      | succ _ => simp [simplifyBin] at h
-  case band =>
-    cases lhs with
-    | loc s =>
-      cases rhs with
-      | loc t =>
-        simp only [simplifyBin] at h
-        split at h <;> try contradiction
-        cases h; rename_i heq; simp only [beq_iff_eq] at heq; rw [heq]
-        simp [BinOp.eval, Operand.eval]
-      | imm b =>
-        cases b with
-        | zero =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | succ _ =>
-          simp only [simplifyBin] at h
-          split at h <;> try contradiction
-          cases h; rename_i hm
-          simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hm
-          simp [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes hm.1 hm.2]
-    | imm a =>
-      cases a with
-      | zero =>
-        cases rhs with
-        | loc _ =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
-      | succ _ =>
-        cases rhs with
-        | loc t =>
-          simp only [simplifyBin] at h
-          split at h <;> try contradiction
-          cases h; rename_i hm
-          simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hm
-          simp [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes hm.1 hm.2]
-        | imm b =>
-          cases b with
-          | zero =>
-            cases h; simp [BinOp.eval, Operand.eval]
-          | succ _ =>
-            simp only [simplifyBin] at h
-            split at h
-            · cases h; rename_i hm
-              simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hm
-              simp [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes hm.1 hm.2]
-            · split at h <;> try contradiction
-              cases h; rename_i heq; simp only [beq_iff_eq] at heq; rw [heq]
-              simp [BinOp.eval, Operand.eval]
-  case bor =>
-    cases lhs with
-    | loc s =>
-      cases rhs with
-      | loc t =>
-        simp only [simplifyBin] at h
-        split at h <;> try contradiction
-        cases h; rename_i heq; simp only [beq_iff_eq] at heq; rw [heq]
-        simp [BinOp.eval, Operand.eval]
-      | imm b =>
-        cases b with
-        | zero =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | succ _ =>
-          simp only [simplifyBin] at h
-          split at h <;> try contradiction
-          cases h; rename_i hm
-          simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hm
-          simp only [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes hm.1 hm.2, BitVec.or_allOnes]
-          exact bitvec_ofNat_allOnes_self width hm.1
-    | imm a =>
-      cases a with
-      | zero =>
-        cases rhs with
-        | loc _ =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
-      | succ _ =>
-        cases rhs with
-        | loc t =>
-          simp only [simplifyBin] at h
-          split at h <;> try contradiction
-          cases h; rename_i hm
-          simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hm
-          simp only [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes hm.1 hm.2, BitVec.allOnes_or]
-          exact bitvec_ofNat_allOnes_self width hm.1
-        | imm b =>
-          cases b with
-          | zero =>
-            cases h; simp [BinOp.eval, Operand.eval]
-          | succ _ =>
-            simp only [simplifyBin] at h
-            split at h
-            · cases h; rename_i hm
-              simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hm
-              simp only [BinOp.eval, Operand.eval, bitvec_ofNat_allOnes hm.1 hm.2,
-                BitVec.or_allOnes]
-              exact bitvec_ofNat_allOnes_self width hm.1
-            · split at h <;> try contradiction
-              cases h; rename_i heq; simp only [beq_iff_eq] at heq; rw [heq]
-              simp [BinOp.eval, Operand.eval]
+    simp only [simplifyBin] at h
+    rcases rhs with _ | (_ | _) <;> simp only at h
+    · obtain ⟨heq, rfl⟩ := hSelf h; simp only [BinOp.eval, heq]; simp [Operand.eval]
+    · cases h; simp [BinOp.eval, Operand.eval]
+    · obtain ⟨heq, rfl⟩ := hSelf h; simp only [BinOp.eval, heq]; simp [Operand.eval]
   case bxor =>
-    cases lhs with
-    | loc _ =>
-      cases rhs with
-      | loc _ =>
-        simp only [simplifyBin] at h
-        split at h <;> try contradiction
-        cases h; rename_i heq; simp only [beq_iff_eq] at heq; rw [heq]
-        simp [BinOp.eval, Operand.eval]
-      | imm b =>
-        cases b with
-        | zero =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | succ _ => simp [simplifyBin] at h
-    | imm a =>
-      cases a with
-      | zero =>
-        cases rhs with
-        | loc _ =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
-      | succ _ =>
-        cases rhs with
-        | loc _ => simp [simplifyBin] at h
-        | imm b =>
-          cases b with
-          | zero =>
-            cases h; simp [BinOp.eval, Operand.eval]
-          | succ _ =>
-            simp only [simplifyBin] at h
-            split at h <;> try contradiction
-            cases h; rename_i heq; simp only [beq_iff_eq] at heq; rw [heq]
-            simp [BinOp.eval, Operand.eval]
-  case shl | shr =>
-    cases lhs with
-    | loc _ =>
-      cases rhs with
-      | loc _ => simp [simplifyBin] at h
-      | imm b =>
-        cases b with
-        | zero =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | succ _ => simp [simplifyBin] at h
-    | imm a =>
-      cases a with
-      | zero =>
-        cases rhs with
-        | loc _ =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
-      | succ _ =>
-        cases rhs with
-        | loc _ => simp [simplifyBin] at h
-        | imm b =>
-          cases b with
-          | zero =>
-            cases h; simp [BinOp.eval, Operand.eval]
-          | succ _ => simp [simplifyBin] at h
-  case sar =>
-    cases lhs with
-    | loc _ =>
-      cases rhs with
-      | loc _ => simp [simplifyBin] at h
-      | imm b =>
-        cases b with
-        | zero =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | succ _ => simp [simplifyBin] at h
-    | imm a =>
-      cases a with
-      | zero =>
-        cases rhs with
-        | loc _ =>
-          cases h; simp [BinOp.eval, Operand.eval]
-        | imm b => cases b <;> (cases h; simp [BinOp.eval, Operand.eval])
-      | succ _ =>
-        cases rhs with
-        | loc _ => simp [simplifyBin] at h
-        | imm b =>
-          cases b with
-          | zero =>
-            cases h; simp [BinOp.eval, Operand.eval]
-          | succ _ => simp [simplifyBin] at h
-  case eq | ule | sle =>
     simp only [simplifyBin] at h
-    split at h <;> try contradiction
-    cases h; rename_i heq; simp only [beq_iff_eq] at heq; rw [heq]
-    simp [BinOp.eval, Operand.eval, BitVec.sle]
-  case ne | ult | slt =>
+    rcases lhs with _ | (_ | _) <;> rcases rhs with _ | (_ | _) <;> simp only at h <;>
+      first
+      | (cases h; simp [BinOp.eval, Operand.eval])
+      | (obtain ⟨heq, rfl⟩ := hSelf h; simp only [BinOp.eval, heq]; simp [Operand.eval])
+  case add | shl | shr | sar | mulhu =>
     simp only [simplifyBin] at h
-    split at h <;> try contradiction
-    cases h; rename_i heq; simp only [beq_iff_eq] at heq; rw [heq]
-    simp [BinOp.eval, Operand.eval, BitVec.slt]
-  case rol32 =>
-    simp only [simplifyBin] at h; cases h
+    rcases lhs with _ | (_ | _) <;> rcases rhs with _ | (_ | _) <;> cases h <;>
+      simp [BinOp.eval, Operand.eval]
+  case mul | udiv | urem =>
+    simp only [simplifyBin] at h
+    rcases lhs with _ | (_ | _ | _) <;> rcases rhs with _ | (_ | _ | _) <;> cases h <;>
+      (simp [BinOp.eval, Operand.eval];
+       try (rintro rfl; exact Subsingleton.elim _ _);
+       try (by_cases hw : width = 0; (subst hw; exact Subsingleton.elim _ _); simp [hw]))
 
 private theorem step_emitMov {width : Nat} (setting : Setting Nat width)
     (code code' : List (Instr Nat)) (state : State Nat width) (known : Known)
