@@ -116,7 +116,7 @@ public theorem pieces_noLabels :
       (simp [selectFrameAddr, selectLoad, selectStore, kit, enter, pushRecord, storeSlot, leave,
          loadSlot];
        done)
-  · cases c <;> simp [target_kit, kit, branchOf]
+  · cases c <;> simp [kit, branchOf]
   · obtain ⟨_, _, _, _, -, -, -, hm, rfl⟩ := syscallSetup_ok h
     obtain ⟨_, -, rfl⟩ := SelTarget.parallelMove_seq (t := target) hm
     exact

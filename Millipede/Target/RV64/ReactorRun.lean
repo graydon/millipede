@@ -397,7 +397,7 @@ private theorem labelIndex_eq {instrs : List target.Instr} {l k : Nat} (get : in
   obtain ⟨length, isLabel⟩ := List.getElem?_eq_some_iff.mp get
   refine
     ⟨length, by
-      rw [isLabel]; simp [target], fun j lt => ?_⟩
+      rw [isLabel]; simp, fun j lt => ?_⟩
   have := before j (by omega) lt _ rfl
   cases hctl : target.ctl instrs[j] with
   | label l' => exact absurd hctl (this l')
