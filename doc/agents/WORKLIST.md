@@ -6,11 +6,10 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `fe0180f8` (`main`, `gate: green` 27/27), `compiler` is `125,570` LOC (`<= 150,000`, `lean-fmt`
+At `dfc503fe` (`main`, `gate: green` 27/27), `compiler` is `125,568` LOC (`<= 150,000`, `lean-fmt`
 formatted), `stdlib` is `25,418` LOC, `examples` is `61,391` LOC, and `tests` is `16,036` LOC.
-Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theorems (down from
-`3,977` / `590` baseline; `11,824` non-private / `16,229` private in Lean env, down from `14,742` /
-`13,058`; `5,805` Millipede constants in 9-headline closure).
+`audit-surface.sh`: `2,398` non-private / `2,296` private compiler theorems (`11,912`
+non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-headline closure).
 `scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`572` functions).
 `P2.2` (`Gzip` speedup + RFC 1952 `gunzip` proof, `dc1b803e`) and all stages of
 `doc/plans/codec.md` (`Stage 1`–`Stage 4`, ending at `fa948592`) are landed on `main`.
@@ -103,6 +102,8 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
     `Millipede/Target/RV/` across `RV32/` and `RV64/`, shared `Tests/RVSamplesCommon.lean`,
     factored `rol32_runs`/`divRem_runs` & `divRemOpOf`, and fixed `ExecGen` (`-1,479` LOC in
     `Target/`, `-36` LOC in `tests/`).
+  - **Meta visibility tightening (`dfc503fe`):** tightened 18 `Millipede/Meta/*.lean` files off
+    blanket `public section` (`Meta NonPriv: 270 -> 256`, `Priv: 1 -> 15`).
 - **Active workstreams:**
   - **32-bit Stage 3 (`doc/plans/32bit.md`):** generalize `Millipede/Compile/Lower.lean` and
     `LowerScalar.lean` (plus `Core/{Value,Interval}.lean` if needed) to `Core.Width.w32`
@@ -110,8 +111,6 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
   - **SSH Stage 3 (`doc/plans/ssh.md`):** real TCP (`listen`/`accept4`/`setsockopt`), config &
     OpenSSH key-file loading, jailed filesystem SFTP, and OpenSSH interop (`taskset -c 0-5`) —
     running
-  - **Meta visibility tightening:** tighten remaining ~20 `Millipede/Meta/*.lean` files off
-    blanket `public section` (`taskset -c 18-23`) — running
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
