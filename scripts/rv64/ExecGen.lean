@@ -443,7 +443,7 @@ def runCase (spec : CaseSpec) : Array (Option (BitVec 64)) × List UInt8 × Opti
     let initRegs := match spec.body with
       | .asm _ true oddRa =>
         let target := codeBase + code.length + (if oddRa then 1 else 0)
-        spec.initRegs.set! Reg.ra.num (some (BitVec.ofNat 64 target))
+        spec.initRegs.set! (RV.Reg.ra).num (some (BitVec.ofNat 64 target))
       | _ => spec.initRegs
     let codeArr := code.toArray
     let mem : Memory :=
