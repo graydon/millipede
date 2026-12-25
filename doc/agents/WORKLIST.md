@@ -86,6 +86,8 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
   - **SSH Stage 2 (`932b946d`):** `mp_getrandom`, `mlkem768x25519-sha256` KEX + exchange hash `H`,
     `chacha20-poly1305@openssh.com` AEAD framing (`CipherState` + `mp guard`), and Ed25519
     host/user-auth signature verification under `Secret UInt8` + `mp.constantTime`.
+  - **Struct-field slicing (`7912febf`):** `&b.data[lo...<hi]` / `&mut b.data[lo...<hi]`
+    verified in `Millipede/Meta/` + `k.refuse` alias fix in `Slice.lean` + `Tests/MetaSlice.lean`.
 - **Active workstreams:**
   - **32-bit Stage 3 (`doc/plans/32bit.md`):** generalize `Millipede/Compile/Lower.lean` and
     `LowerScalar.lean` (plus `Core/{Value,Interval}.lean` if needed) to `Core.Width.w32`
@@ -93,13 +95,7 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
   - **SSH Stage 3 (`doc/plans/ssh.md`):** real TCP (`listen`/`accept4`/`setsockopt`), config &
     OpenSSH key-file loading, jailed filesystem SFTP, and OpenSSH interop (`taskset -c 0-5`) —
     running
-  - **32-bit Stage 4 (`doc/plans/32bit.md`):** `Millipede/Target/RV32/` RV32IM machine model,
-    assembler, round-trip proofs, selector, and `SelProof` (`taskset -c 12-17`) — running
-  - **Struct-field slicing (`doc/agents/NEXT.md`):** `&b.data[lo...<hi]` / `&mut b.data[lo...<hi]`
-    in `Millipede/Meta/` (`taskset -c 18-23`) — running
-  - **Warning cleanup & Target proof refactor:** eliminate `unusedSimpArgs`/`unusedVariables`
-    warnings in `Lib/Codec` + `Target/{RV64,X64}` and deduplicate `Target/` proof boilerplate
-    (`taskset -c 24-29`) — running
+  - **32-bit Stage 4 (`3e87386e`) + Warning cleanup (`67857da0`)** — in merge gate
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
