@@ -102,6 +102,9 @@ Wave 2C `audit-surface.sh`: `2,337` non-private / `2,294` private compiler theor
   - **32-bit Stage 5 prep (`RV32` Reactor & Link width):** generalize `Link.Reactor` (`h64`) and
     `Loader.StackPlaced` (`2^47` -> `wordBits`), and add `RV32/{ReactorRun,CHeadline}.lean`
     (`taskset -c 12-17`) — running
+  - **LZ4 Frame spec & round-trip (`doc/agents/NEXT.md`):** pure LZ4 frame + CRC-32 trailer spec
+    and whole-frame encode/decode round-trip in `Examples/Lz4/Lz4Frame.lean` (`taskset -c 18-23`) —
+    running
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
