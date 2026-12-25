@@ -224,7 +224,7 @@ public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) (h64 : L.wo
             List.mem_append] at isDeclared ⊢;
           exact Or.inr isDeclared),
       cLinked⟩
-  obtain ⟨built⟩ := programBuilt proved assumptions cLinked compiles h64
+  obtain ⟨built⟩ := programBuilt proved assumptions cLinked compiles
   have hw : L.width = .w64 := by simp [LinkTarget.width, h64]
   obtain ⟨initAddr, initCode⟩ := built.entryCode proved linked (Or.inl rfl) built.initSteps hw
   obtain ⟨stepAddr, stepCode⟩ := built.entryCode proved linked (Or.inr rfl) built.stepSteps hw

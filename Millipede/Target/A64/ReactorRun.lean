@@ -643,6 +643,7 @@ public theorem initEnters {run : HeadlineRun} (assumptions : run.Assumptions lin
   have loads := load_stack (L := link) assumptions.loads
   obtain ⟨topAligned, _, ⟨low, below⟩, pointer, writable⟩ :=
     load_stack (L := link) assumptions.loads
+  change run.config.stackTop ≤ 2 ^ 47 at below
   have fits : reactorStack run.rootBytes + code.init.need ≤ run.config.stackSize :=
     code.initCode.fits
   have stubSteps : (link.stubSteps run.rootBytes).1 = (prologue run.rootBytes).length + 1 := by
@@ -725,6 +726,7 @@ public theorem stepEnters {run : HeadlineRun} (assumptions : run.Assumptions lin
   intro state frame atLoop
   have loads := load_stack (L := link) assumptions.loads
   obtain ⟨_, _, ⟨_, below⟩, _, _⟩ := load_stack (L := link) assumptions.loads
+  change run.config.stackTop ≤ 2 ^ 47 at below
   have sp : state.regs .sp = some (BitVec.ofNat 64 (run.rootAddr link)) := frame.sp
   have rootLe : run.rootAddr link ≤ run.config.stackTop := by
     simp only [HeadlineRun.rootAddr]; omega
@@ -781,6 +783,7 @@ public theorem stepReturns {run : HeadlineRun} (assumptions : run.Assumptions li
     (code : ReactorCode link run) : StepReturns code (stepRet code) (loopAddr code) 1 := by
   intro state frame atRet
   obtain ⟨-, -, ⟨_, below⟩, -, -⟩ := load_stack (L := link) assumptions.loads
+  change run.config.stackTop ≤ 2 ^ 47 at below
   have stepped :
     target.stepCode (reactorInstrs run.stub) ((prologue run.rootBytes).length + 4) state =
       some { pc := (prologue run.rootBytes).length + 1, state := state } := by
@@ -831,7 +834,7 @@ namespace Millipede.Link.Compose
 `Compose.link_headline` for `A64.link`, whose machine `reactorSim` proves simulates the source
 reactor. -/
 public theorem a64_headline : Headline.Statement A64.linux :=
-  Compose.link_headline A64.link_facts (fun h => reactorSim A64.link_facts A64.reactorRun h rfl) rfl
+  Compose.link_headline A64.link_facts (fun h => reactorSim A64.link_facts A64.reactorRun h) rfl
 
 /-- **The machine's call of C on AArch64 is Core's extern call.** The entry the table marks at an
 address for a symbol and signature is `CEntry.ofSig` of them, and the target's call of it means

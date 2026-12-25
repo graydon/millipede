@@ -223,10 +223,27 @@ public structure Facts : Prop where
   /-- the alignment of functions is a multiple of the alignment the target's code needs, so code
   placed at a function's address is aligned -/
   codeAlign_dvd : L.codeAlign ∣ L.textLayout.fnAlign
+  /-- the object machine's address width matches `wordBits` -/
+  machine32 : L.textLayout.machine.is32Bit = decide (L.wordBits = 32)
 
 /-- Selection is correct, as `Backend.select_correct` proves it from the target's laws. -/
 public theorem Facts.select {L : LinkTarget} (proved : L.Facts) : L.SelectCorrect :=
   Backend.SelTarget.SelectCorrectWithin.selectCorrect _ proved.selectWithin
+
+/-- The loader's `stackMaxTop` fits in `L.wordBits`. -/
+public theorem Facts.stackMaxTop_lt {L : LinkTarget} (proved : L.Facts) :
+    (if L.textLayout.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) < 2 ^ L.wordBits := by
+  rcases proved.wordBits_eq with h | h <;> simp [proved.machine32, h]
+
+/-- The loader's `stackMaxTop` is at most `2^47`. -/
+public theorem Facts.stackMaxTop_le_47 {L : LinkTarget} (proved : L.Facts) :
+    (if L.textLayout.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) ≤ 2 ^ 47 := by
+  rcases proved.wordBits_eq with h | h <;> simp [proved.machine32, h]
+
+/-- The loader's segment upper bound is strictly below `2^L.wordBits`. -/
+public theorem Facts.mappingBound_lt {L : LinkTarget} (proved : L.Facts) :
+    (if L.textLayout.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) < 2 ^ L.wordBits := by
+  rcases proved.wordBits_eq with h | h <;> simp [proved.machine32, h]
 
 end LinkTarget
 

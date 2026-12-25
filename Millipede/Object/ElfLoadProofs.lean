@@ -573,7 +573,7 @@ theorem load32_ok {machine : Machine} {config : LoadConfig} {file : List UInt8} 
     let headers : List ProgramHeader :=
       (List.range (readLe file 44 2)).map fun i =>
         readProgramHeader32 file (readLe file 28 4 + i * programHeaderSize32)
-    checkStack 0 config = .ok () ∧
+    checkStack 0 config (2 ^ 32 - 1) = .ok () ∧
       loaded =
         Loaded.ofSegments config
           ((headers.filter fun header => header.type = ptLoad).map (segmentMapping file bias))
@@ -588,11 +588,11 @@ theorem load32_ok {machine : Machine} {config : LoadConfig} {file : List UInt8} 
 /-- Every state the ELF loader gives places the stack. -/
 public theorem load_stackPlaced {machine : Machine} {config : LoadConfig} {file : List UInt8}
     {loaded : Loaded} (loads : load machine config file = .ok loaded) :
-    StackPlaced 0 config loaded := by
+    StackPlaced 0 config loaded (if machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) := by
   by_cases h32 : machine.is32Bit
-  · simp only [load, h32, ite_true] at loads
+  · simp only [load, h32, ite_true] at loads ⊢
     exact (load32_ok loads).2 ▸ stackPlaced_ofSegments (load32_ok loads).1 _ _
-  · simp only [load, h32, Bool.false_eq_true, ite_false] at loads
+  · simp only [load, h32, Bool.false_eq_true, ite_false] at loads ⊢
     exact (load64_ok loads).2 ▸ stackPlaced_ofSegments (load64_ok loads).1 _ _
 
 /-- The ELF64 loader maps the segments the program headers of the file name as `imageMapping`
@@ -747,18 +747,21 @@ public theorem imageFits_fits {image : Image} (fits : imageFits image = true) : 
           exact fun segment mem => (fits.2 segment mem).2⟩
 
 /-- **What the loader of Linux checks of the mappings it gives**: no two of them overlap, and each
-ends at or below `2^47` and holds no more bytes than it covers. The proof reads the checks of
-`load` back, each segment's from the loop over the program headers. -/
+ends below `2^32` (for 32-bit) or at or below `2^47` (for 64-bit) and holds no more bytes than it
+covers. The proof reads the checks of `load` back, each segment's from the loop over the program
+headers. -/
 public theorem load_mappings {machine : Machine} {config : LoadConfig} {file : List UInt8}
     {loaded : Loaded} (loads : (ObjectFormat.elf machine).load config file = .ok loaded) :
     disjointRegions (loaded.mappings.map Mapping.region) = true ∧
       ∀ mapping ∈ loaded.mappings,
         mapping.bytes.length ≤ mapping.region.size ∧
-          mapping.region.base + mapping.region.size ≤ 2 ^ 47 := by
+          mapping.region.base + mapping.region.size ≤
+            (if machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) := by
   by_cases h32 : machine.is32Bit
   · unfold ObjectFormat.elf load load32 at loads
     simp only [h32, ite_true, ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false,
       and_false, false_or] at loads
+    simp only [h32, ite_true]
     obtain ⟨-, -, -, -, -, _, loop, -, _, checked, disjoint, final⟩ := loads
     simp only [pure, Except.pure, Except.ok.injEq] at final
     subst final
@@ -785,6 +788,7 @@ public theorem load_mappings {machine : Machine} {config : LoadConfig} {file : L
   · unfold ObjectFormat.elf load load64 at loads
     simp only [h32, Bool.false_eq_true, ite_false, ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and,
       exists_false, and_false, false_or] at loads
+    simp only [h32, Bool.false_eq_true, ite_false]
     obtain ⟨-, -, -, -, -, _, loop, -, _, checked, disjoint, final⟩ := loads
     simp only [pure, Except.pure, Except.ok.injEq] at final
     subst final

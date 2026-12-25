@@ -46,6 +46,8 @@ public structure ObjectFormat where
   /-- how far above a multiple of 16 the system leaves the stack pointer at the entry: 8 when it
   calls the entry on x86-64, as Windows does, and 0 otherwise -/
   stackResidue : Nat := 0
+  /-- the largest address the loader permits for `stackTop` -/
+  stackMaxTop : Nat := 2 ^ 47
 
 /-- What every object format proves of its writers, reader and loader. This is proof-only
 evidence. -/
@@ -64,6 +66,7 @@ public structure ObjectFormat.Verified (format : ObjectFormat) : Prop where
   /-- every state the loader gives places the stack -/
   loadStack :
     ∀ config file loaded,
-      format.load config file = .ok loaded → Loader.StackPlaced format.stackResidue config loaded
+      format.load config file = .ok loaded →
+        Loader.StackPlaced format.stackResidue config loaded format.stackMaxTop
 
 end Millipede
