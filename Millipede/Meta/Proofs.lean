@@ -34,6 +34,9 @@ partial def loopWorlds (effectful : Bool) (b : List St) : MetaM (List Bool) :=
       match st with
       | .ite _ t e =>
         pure ((← loopWorlds effectful t) ++ (← loopWorlds effectful e))
+      | .matchEnum _ arms =>
+        arms.foldlM (init := []) fun a (.mk _ _ _ _ armBody) =>
+          return a ++ (← loopWorlds effectful armBody)
       | .loop _ name _ _ _ _ body =>
         let inner ← loopWorlds effectful body
         if LoopClause.hasClause name then
