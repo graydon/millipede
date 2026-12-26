@@ -450,6 +450,76 @@ public theorem packetWireSpec_encodePacketSpec {p : PacketSpec} (hw : p.Wf) :
     show pktLen - 1 - p.padding.length = p.payload.length by omega,
     Parser.take_append p.payload.length p.payload p.padding rfl]
 
+/-- Every wire byte sequence accepted by `packetWireSpec` equals `encodePacketSpec p`. -/
+public theorem packetWireSpec_canonical {wire : List UInt8} {p : PacketSpec}
+    (hd : packetWireSpec wire = some p) : wire = encodePacketSpec p := by
+  unfold packetWireSpec at hd
+  split at hd
+  · rename_i hwire
+    cases hbe : Parser.be4 wire with
+    | none => simp [hbe] at hd
+    | some lenPair =>
+      rcases lenPair with ⟨pktLen, afterLen⟩
+      simp only [hbe] at hd
+      cases hu : Parser.u8 afterLen with
+      | none => simp [hu] at hd
+      | some padPair =>
+        rcases padPair with ⟨padByte, body⟩
+        simp only [hu] at hd
+        split at hd
+        · rename_i hcond
+          cases ht : Parser.take (pktLen - 1 - padByte.toNat) body with
+          | none => simp [ht] at hd
+          | some payPair =>
+            rcases payPair with ⟨payload, padding⟩
+            simp only [ht, Option.some.injEq] at hd
+            subst hd
+            have hwireEq := Parser.canonical_be4 wire pktLen afterLen hbe
+            have hafterEq := Parser.canonical_u8 afterLen padByte body hu
+            have hbodyEq := Parser.canonical_take (pktLen - 1 - padByte.toNat) body payload padding ht
+            have ⟨htle, hpay, _⟩ := (Parser.take_eq_some _ body payload padding).mp ht
+            have hpayLen : payload.length = pktLen - 1 - padByte.toNat := by
+              rw [hpay, List.length_take, Nat.min_eq_left htle]
+            have hlenWire : wire.length = 4 + 1 + body.length := by
+              rw [hwireEq, hafterEq, List.length_append, Parser.length_fmtBE, List.length_append,
+                Parser.fmtU8, List.length_cons, List.length_nil]
+              omega
+            have hlenBody : body.length = payload.length + padding.length := by
+              rw [hbodyEq, List.length_append]; rfl
+            have hpadLen : padding.length = padByte.toNat := by omega
+            have hpadByte : padByte = UInt8.ofNat padding.length := by
+              rw [hpadLen]
+              exact (UInt8.ofNat_toNat).symm
+            have hpktLen : pktLen = 1 + payload.length + padding.length := by omega
+            rw [hwireEq, hafterEq, hbodyEq, hpadByte, hpktLen]
+            simp [encodePacketSpec, List.append_assoc]
+        · contradiction
+  · contradiction
+
+/-- `packetWireSpec` lifted to a whole-input `Parser` is `Parser.Canonical` with respect to
+`encodePacketSpec`. -/
+public theorem canonical_packetWireSpec :
+    Parser.Canonical (fun bs => (packetWireSpec bs).map (·, [])) encodePacketSpec := by
+  intro bs p tail h
+  cases hspec : packetWireSpec bs with
+  | none => simp [hspec] at h
+  | some p' =>
+    simp only [hspec, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+    rcases h with ⟨rfl, rfl⟩
+    simpa using packetWireSpec_canonical hspec
+
+/-- Two wire byte sequences that decode to the same `PacketSpec` are identical. -/
+public theorem packetWireSpec_unique {b₁ b₂ : List UInt8} {p : PacketSpec}
+    (h₁ : packetWireSpec b₁ = some p) (h₂ : packetWireSpec b₂ = some p) : b₁ = b₂ :=
+  Parser.canonical_unique canonical_packetWireSpec (v := p) (by simp [h₁]) (by simp [h₂])
+
+/-- `packetWireSpec` rejects any non-empty trailing bytes appended to a valid packet. -/
+public theorem packetWireSpec_no_trailing {b extra : List UInt8} {p : PacketSpec}
+    (h₁ : packetWireSpec b = some p) (h₂ : packetWireSpec (b ++ extra) = some p) :
+    extra = [] :=
+  Parser.canonical_no_trailing canonical_packetWireSpec (b := b) (v := p)
+    (by simp [h₁]) (by simp [h₂])
+
 /-! ## Transport state machine specification (`transportStepSpec`) -/
 
 /-- Phase index of `TransportState`, used to state monotonicity and no-skipping invariants. -/

@@ -555,6 +555,14 @@ end ConstantTimeChecks
 #guard_msgs (whitespace := lax) in
 #print axioms Millipede.Examples.Ssh.Keys.decodeOpenSshEnvelope_encode
 
+/-- info: 'Millipede.Examples.Ssh.Keys.decodeOpenSshEnvelope_canonical' depends on axioms:
+[propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Millipede.Examples.Ssh.Keys.decodeOpenSshEnvelope_canonical
+
+example : decodeOpenSshEnvelope (realOpenSshUnencKeyBytes ++ [0]) = none := by
+  decide +kernel
+
 /-- info: 'Millipede.Examples.Ssh.Keys.decodeAuthEd25519LineExec.spec' depends on axioms:
 [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

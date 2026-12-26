@@ -31,6 +31,14 @@ theorem aeadOpen_aeadSeal (key nonce aad pt : List Nat) (hk : key.length = 32)
   rw [List.take_left' hlen, List.drop_left' hlen, aeadOpen, ite_eq_left rfl, encrypt, encrypt,
     encryptWords_encryptWords _ _ _ _ hkw hnw]
 
+/-- Opening succeeds with `some pt` iff `received` matches the Poly1305 tag over `aad` and `ct`
+and `pt` is the ChaCha20 decryption of `ct`. -/
+theorem aeadOpen_some_iff (key nonce aad ct received pt : List Nat) :
+    aeadOpen key nonce aad ct received = some pt ↔
+      tag key nonce aad ct = received ∧ pt = encrypt key 1 nonce ct := by
+  unfold aeadOpen
+  split <;> simp_all [eq_comm]
+
 end Millipede.Examples.Rfc8439
 
 namespace Millipede.Examples.Aead
@@ -54,5 +62,66 @@ theorem aeadSeal_opens (key : Vector LE4 8) (nonce : Vector LE4 3) (aad pt out :
   have := Rfc8439.aeadOpen_aeadSeal (Rfc8439.fieldBytes key) (Rfc8439.fieldBytes nonce)
     (aad.toList.map UInt8.toNat) (pt.toList.map UInt8.toNat) (by simp) (by simp)
   simpa using this
+
+/-- `aeadOpen` succeeds with `ok n` iff `n = ct.len`, `received` matches the RFC 8439 Poly1305
+tag, and the first `n` bytes of `out'` equal the ChaCha20 decryption of `ct` (given valid input
+bounds when proving the forward implication from tag match). -/
+theorem aeadOpen_some_iff (key : Vector LE4 8) (nonce : Vector LE4 3) (aad ct received : Slice UInt8)
+    (out : Slice UInt8) (res : Result Unit usize) (out' : Vector UInt8 out.toList.length)
+    (hpost : aeadOpen.Post key nonce aad ct received out res out')
+    (hbounds : aad.len ≤ maxLen ∧ ct.len ≤ maxLen ∧ ct.len ≤ out.len ∧ received.len = 16) :
+    (∃ n, res = ok n) ↔
+      Rfc8439.tag (Rfc8439.fieldBytes key) (Rfc8439.fieldBytes nonce)
+        (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat) =
+        received.toList.map UInt8.toNat ∧
+      (∀ n, res = ok n → n = ct.len ∧
+        (out'.toList.map UInt8.toNat).take n =
+          Rfc8439.encrypt (Rfc8439.fieldBytes key) 1 (Rfc8439.fieldBytes nonce)
+            (ct.toList.map UInt8.toNat)) := by
+  rcases hpost with ⟨⟨h_ok, h_err⟩, _⟩
+  constructor
+  · rintro ⟨n, rfl⟩
+    obtain ⟨hn, hopen⟩ := h_ok n rfl
+    rw [Rfc8439.aeadOpen_some_iff] at hopen
+    exact ⟨hopen.1, fun m hm => by cases hm; exact ⟨hn, hopen.2⟩⟩
+  · rintro ⟨htag, _⟩
+    cases res with
+    | ok n => exact ⟨n, rfl⟩
+    | err e =>
+      exfalso
+      cases e
+      rcases h_err rfl with h1 | h2 | h3 | h4 | h5
+      · unfold maxLen at *; omega
+      · unfold maxLen at *; omega
+      · omega
+      · omega
+      · simp [Rfc8439.aeadOpen, htag] at h5
+
+/-- When `aeadOpen` fails (returns `err ()`), `out'` is completely unmodified (`out' = out.toVector`). -/
+theorem aeadOpen_err_unmodified (key : Vector LE4 8) (nonce : Vector LE4 3)
+    (aad ct received : Slice UInt8) (out : Slice UInt8)
+    (out' : Vector UInt8 out.toList.length)
+    (hpost : aeadOpen.Post key nonce aad ct received out (err ()) out') :
+    out' = out.toVector :=
+  hpost.2 () rfl
+
+/-- On any Poly1305 tag mismatch, `aeadOpen` fails and leaves `out` completely unmodified. -/
+theorem aeadOpen_tag_mismatch_unmodified (key : Vector LE4 8) (nonce : Vector LE4 3)
+    (aad ct received : Slice UInt8) (out : Slice UInt8)
+    (res : Result Unit usize) (out' : Vector UInt8 out.toList.length)
+    (hpost : aeadOpen.Post key nonce aad ct received out res out')
+    (hmismatch : Rfc8439.tag (Rfc8439.fieldBytes key) (Rfc8439.fieldBytes nonce)
+      (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat) ≠
+      received.toList.map UInt8.toNat) :
+    res = err () ∧ out' = out.toVector := by
+  cases res with
+  | err e =>
+    cases e
+    exact ⟨rfl, hpost.2 () rfl⟩
+  | ok n =>
+    exfalso
+    have hopen := (hpost.1.1 n rfl).2
+    rw [Rfc8439.aeadOpen_some_iff] at hopen
+    exact hmismatch hopen.1
 
 end Millipede.Examples.Aead
