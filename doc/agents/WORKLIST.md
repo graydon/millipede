@@ -6,8 +6,8 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `3921b170` (`main`, `gate: green` 27/27), `compiler` is `125,542` LOC (`<= 150,000`, `lean-fmt`
-formatted), `stdlib` is `25,418` LOC, `examples` is `61,391` LOC, and `tests` is `16,036` LOC.
+At `c69f0996` (`main`, `gate: green` 27/27), `compiler` is `135,306` LOC (`<= 150,000`, `lean-fmt`
+formatted), `stdlib` is `25,534` LOC, `examples` is `63,229` LOC, and `tests` is `16,239` LOC.
 `audit-surface.sh`: `2,398` non-private / `2,296` private compiler theorems (`11,912`
 non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-headline closure).
 `scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`572` functions).
@@ -109,15 +109,17 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
   - **SSH Stage 3 (`5820a9de`):** TCP (`mp_listen`/`mp_accept`/`setsockopt`), OpenSSH key-file
     loading, jailed filesystem SFTP v3 (`jailedPath_confined` + pre-auth `Trace` confinement),
     and TCP SFTP roundtrip + traversal rejection tests.
+  - **32-bit Stage 3 (`c69f0996`):** generalized `Core/{Value,Sem}`, `Compile/{Driver,Lower,LowerScalar,LowerCorrect,CCallProof,LowerSim*}`
+    (with `LowerSimWide*`) and `Link/{Canonical,CoreChain,Determined}` to `Core.Width.w32` +
+    `Tests/Lower32.lean`.
 - **Active workstreams:**
-  - **32-bit Stage 3 (`doc/plans/32bit.md`):** generalize `Millipede/Compile/Lower.lean` and
-    `LowerScalar.lean` (plus `Core/{Value,Interval}.lean` if needed) to `Core.Width.w32`
-    (`taskset -c 6-11`) — running
-  - **Loop relation & `keeps` (`doc/agents/NEXT.md`):** carry non-mutated / `keeps` facts around
-    loops without an explicit `invariant` clause (`taskset -c 12-17`) — running
   - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
     `poll` multiplexing loop) (`taskset -c 0-5`) — running
+  - **32-bit Stage 5 (`doc/plans/32bit.md`):** generalize `TypeSound*`/`CCallProof` to `width`,
+    add `RV32/CHeadline.lean`, wire `RV32.linuxToolchain` into `Target.lean` + `lakefile.toml`,
+    and verify with `qemu-riscv32` (`taskset -c 6-11`) — running
+  - **Loop relation & `keeps` (`c3a94cdf`)** — in merge gate
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
@@ -136,10 +138,7 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
     `scripts/githooks` and no guard files changed since `3bd4b608` or differ from `HEAD`.
 - **Queued after active workstreams:**
-  1. **32-bit Stage 5 (`doc/plans/32bit.md`):** Generalize `TypeSound*`/`CCallProof` to `width`,
-     add `RV32/CHeadline.lean`, wire `RV32.linuxToolchain` into `Millipede/Target/Target.lean`
-     and `lakefile.toml`, and verify against GCC + QEMU user-mode emulation.
-  2. **SSH Stage 3+4 hygiene cleanup (6h audit `c225c73d`):** Factor `sys.c` `copy_cstr` + named
+  1. **SSH Stage 3+4 hygiene cleanup (6h audit `c225c73d`):** Factor `sys.c` `copy_cstr` + named
      errno/stat constants, move shared SFTP/key helpers into `Session.lean`, extract
      `serverReject`/`serverExitClose`/`clientSftpRpcExpect`, and name remaining SFTP/ASCII literals
      (after SSH Stage 4 lands).
