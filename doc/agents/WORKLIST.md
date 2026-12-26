@@ -116,10 +116,12 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
   - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
     `poll` multiplexing loop) (`taskset -c 0-5`) — running
-  - **32-bit Stage 5 (`doc/plans/32bit.md`):** generalize `TypeSound*`/`CCallProof` to `width`,
-    add `RV32/CHeadline.lean`, wire `RV32.linuxToolchain` into `Target.lean` + `lakefile.toml`,
-    and verify with `qemu-riscv32` (`taskset -c 6-11`) — running
-  - **Loop relation & `keeps` (`c3a94cdf`)** — in merge gate
+  - **32-bit Stage 5 (`doc/plans/32bit.md`):** `fd0e44e4` complete (`RV32/CHeadline.lean`,
+    `qemu-riscv32` `test-rv32: green`, `audit: green`) — queued for merge gate after `task-1343`
+  - **Loop relation & `keeps` (`b1727c67`):** in `merge-worktree` gate (`task-1343`)
+  - **Track 1A — `F4` parts 1 & 2 (`taskset -c 18-23`):** generic `Canonical` non-malleability
+    combinators in `Lib/Parser.lean` / `Lib/Codec.lean` + functional `insert`/`lookup`/`delete`
+    refinement in `Lib/Map.lean` — running
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
@@ -128,7 +130,7 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
     covering `b07c9d35..665cd1e6` via `c225c73d`): `Lz4RoundTrip.lean`, `Target/RV/`, and
     `X64/A64` dedup are clean; flagged SSH Stage 3 duplication/boilerplate/magic literals across
     `Examples/Ssh/{SshServer,SshClient,Session,Sftp}.lean` and `scripts/examples/sys.c` (overlaps
-    active SSH Stage 4). Queued for cleanup right after SSH Stage 4 lands.
+    active SSH Stage 4). Folded into Track 1C & Track 2S Pass S1 after SSH Stage 4 lands.
   - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `824f573c` (2026-12-26T01:40Z,
     covering `7d986cbb..824f573c`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
     `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (591 modules audited, 0 findings; 13+4
@@ -137,13 +139,35 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
     for the 6 guard files modified Dec 8–18 (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`,
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
     `scripts/githooks` and no guard files changed since `7d986cbb` or differ from `HEAD`.
-- **Queued after active workstreams:**
-  1. **SSH Stage 3+4 hygiene cleanup (6h audit `c225c73d`):** Factor `sys.c` `copy_cstr` + named
-     errno/stat constants, move shared SFTP/key helpers into `Session.lean`, extract
-     `serverReject`/`serverExitClose`/`clientSftpRpcExpect`, and name remaining SFTP/ASCII literals
-     (after SSH Stage 4 lands).
-- **Deferred owner decision:**
-  - SIMD (`doc/plans/simd.md`) remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
+- **Queued consolidated roadmap (owner-approved, bottom-up, batched to avoid throwaway work):**
+  1. **Track 1D (after `task-1343` + `32-bit Stage 5` land):** `Meta/Label.lean` per-field secrecy
+     / secret-root support + `D3` static Core `mp.constantTime` & declassification-minimization
+     audit.
+  2. **Track 1B (after SSH Stage 4 lands):** Move CRC-32 (`Net.Udp`) → `Lib/Crc32.lean`; move
+     `Examples/Crypto/*` (`Aead`/`Poly1305` + `aeadOpen_some_iff`, `Blake2s`/`Hkdf`, `X25519`) →
+     `Lib/Crypto/` with `Field25519` dedup and remove redundant `CtB`/`Record`; delete
+     `Examples/{Lru,Kv,Net,Servers,Sums,Small,Crypto}/` and update `Tests/` & `scripts/` fixtures
+     cleanly with zero weakened guards.
+  3. **Track 1C (after SSH Stage 4 lands):** `F5` — harden `scripts/examples/sys.c`
+     (`openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)`, embedded-NUL guards, `copy_cstr`/named
+     constants), promote clean pure-slice Linux syscalls to verified `mp extern syscall`s, expose
+     `e.call.args` on file I/O shims, and add `SysShimSpec`.
+  4. **Track 2W (after Layer 1):** WireGuard combined passes — Pass W1 (Sec 4 #8 fixes +
+     `WgCookie` proofs + responder cookie load-shedding + `WgRoute` bit proofs + unified `WgProto`
+     trace theorems `C2`, `C3`, `C4`, `C5` expiry/`D2`, `D1`/`D3`, `F1`); Pass W2 (`C1`
+     `Noise_IKpsk2` functional refinement + `C5` two-peer UDP coupling).
+  5. **Track 2S (after Layer 1):** SSH & SFTP combined passes — Pass S1 (Sec 4 #1–#6 fixes +
+     stale comments `6b4aa975` + 6h hygiene `c225c73d` + `strict-kex`/OpenSSH AEAD framing +
+     `rootFd`/`openat2` + handle ownership/mode/close-on-error + `Secret` keys/zeroization +
+     unified `sshServer`/`sshClient` trace theorems `A1`, `A3`, `A4`, `B1`, `B2`, `B3`, `D1`,
+     `D2`, `D3`, `F1`); Pass S2 (`A2` session-bound crypto auth refinement + `A5` two-party
+     `sshServer ↔ sshClient` coupling).
+- **Deferred / Postponed:**
+  - **Nebula (`slackhq/nebula`):** postponed for a subsequent week.
+  - **Theme E (`E1`–`E4` algebraic crypto proofs):** deferred unless requested later (`A2`/`C1`
+    refine against pure specs and parameterize on DH commutativity).
+  - **SIMD (`doc/plans/simd.md`):** remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
+  - **Skipped:** `F2`, `F3`, `F4` part 3, and `Lz4` trace obligations.
 
 ## Resource and memory cap
 
