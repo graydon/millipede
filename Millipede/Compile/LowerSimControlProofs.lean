@@ -237,7 +237,6 @@ public theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Ex
   have growsCond := grows_atomOperand low.scope cond low.before _ _ condOk
   have growsThen := lowerExp_grows thenBranch low.scope low.dest afterCond _ _ thenOk
   have coreWidth := before.inv.runOk.coreWidth
-  have bits := before.inv.runOk.bits
   have soundIte := before.sound
   rw [Borrow.NoAlias.visits.eq_def] at soundIte
   simp only [Exp.eval, coreWidth] at eval soundIte
@@ -265,7 +264,8 @@ public theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Ex
       obtain ⟨-, fuel, ran⟩ :=
         Ends.seq_normal (Reaches.tick fst 1)
           (Ends.seq_normal ⟨fuelCond, execCond⟩
-            (Ends.ite_true (cond := op) (by simp [opWord, bits]) ends))
+            (Ends.ite_true (cond := op)
+              (by simp [opWord]; rcases width.valid with h | h <;> simp [h]) ends))
       exact
         ⟨fuel, by
           rw [← code, ran]; exact finish⟩

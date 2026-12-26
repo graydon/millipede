@@ -274,7 +274,7 @@ where
 /-- The most words of any type that a function names, in its signature or its inlined body. -/
 public def maxWords (width : Core.Width) (fn : Core.Fn) : Nat :=
   let tys : List Core.Ty := fn.sig.result :: fn.sig.params ++ expTypes fn.body
-  (tys.map fun ty => (ty.size width + 7) / 8).foldl max 0
+  (tys.map fun ty => (ty.size width + width.bytes - 1) / width.bytes).foldl max 0
 
 /-- The cost model of one function, chosen by the widest type it names and nothing else. -/
 public def fnCostModel (toolchain : Toolchain) (fn : Core.Fn) : Core.CostModel :=

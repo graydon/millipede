@@ -232,7 +232,9 @@ private theorem atomSrc_memFree {scope : Scope} {a : Atom} {alloc mid : Alloc} {
   have skip : code = .skip → Reaches ctx code { st with mem } { st' with mem } := by
     rintro rfl; rw [reach.skip_inv]; exact Reaches.skip _
   cases a with
-  | lit
+  | lit =>
+    simp only [atomSrc] at h
+    split at h <;> simp only [M.pure_ok, Prod.mk.injEq] at h <;> exact skip h.1.1.symm
   | unit =>
     simp only [atomSrc, M.pure_ok, Prod.mk.injEq] at h; exact skip h.1.1.symm
   | var idx =>
@@ -345,7 +347,7 @@ private theorem part_written {b : Building width} (ok : b.Ok) {part : (Ty × Nat
   obtain ⟨⟨c, src, aty⟩, m₁, srcOk, cp, m₂, copyOk, rfl, rfl⟩ := by
     simpa only [partWrite, M.bind_ok, M.pure_ok] using lowered
   have tyEq := atomSrc_typed ok.agrees typed srcOk; subst aty
-  obtain ⟨len, state⟩ := now; have inv := ok.ready.inv; have bits := inv.runOk.bits
+  obtain ⟨len, state⟩ := now; have inv := ok.ready.inv
   rw [inv.scopeWidth] at copyOk
   have aBelow := ok.ready.dest.reads b.addr (by simp [destReads])
   have g₁ := grows_atomSrc _ _ _ _ _ srcOk
@@ -383,7 +385,7 @@ private theorem part_written {b : Building width} (ok : b.Ok) {part : (Ty × Nat
     | _ => exact found.holds
   obtain ⟨fst', charged, le, reach', bytes, enc, fresh⟩ :=
     copy_stored (ctx := b.run.flat) (alloc := m₁)
-      { bits, grows := Nat.le_refl _, holds, srcBelow := found.below
+      { grows := Nat.le_refl _, holds, srcBelow := found.below
         destBelow := fun n h => by
           simp only [destReads, List.mem_singleton] at h; subst h
           exact Nat.lt_of_lt_of_le aBelow (grows.trans g₁).slots
@@ -401,7 +403,7 @@ private theorem part_written {b : Building width} (ok : b.Ok) {part : (Ty × Nat
               show fst.mem.writable _ _ = true
               rw [state.mem, writable_writeBytes, slotsV _ aBelow, ← Nat.add_assoc];
               exact writable_within writable inside⟩
-        pairApart := fun _ _ _ h => by cases h
+        pairApart := by simp
         memApart := fun t o' b' p' hs hd => by
           cases hd; rcases Nat.eq_zero_or_pos (pty.size width) with zero | pos
           · omega
@@ -515,7 +517,8 @@ private theorem notMem_tick {dest : Dest} {msg : String} {k : Nat × Nat → M F
     simp only [M.pure_ok] at h; exact ⟨rfl, h.1.symm⟩
   | mem a o => exact (notMem a o rfl).elim
   | slot _
-  | pair _ => simp [memDest, M.bind_ok] at h
+  | pair _
+  | wide _ _ => simp [memDest, M.bind_ok] at h
 
 /-- A term that builds its value in memory finishes with it: with no destination its code is
 the tick, which `other` gives, and at a destination in memory its code after the tick leaves the
@@ -580,25 +583,24 @@ public theorem Before.built {low : Lowered} {chk : Checked} {e : Exp}
 /-- Zero-filling the destination bytes reaches `Building.At` of zeros, shared by `mk_sim` and
 `ctor_sim`. -/
 private theorem zero_built {width : Width} {b : Building width} (ok : b.Ok) {zero : Flat.Stmt}
-    {a₃ : Alloc} (zeroOk : zeroBytes (b.ty.size width) b.addr b.offset b.alloc = .ok (zero, a₃)) :
+    {a₃ : Alloc} (zeroOk : zeroBytes width.bytes (b.ty.size width) b.addr b.offset b.alloc = .ok (zero, a₃)) :
     ∃ fst₂ c₂,
       c₂ ≤ a₃.work ∧
         Reaches b.run.flat zero b.fst { fst₂ with cost := fst₂.cost + c₂ } ∧
         b.At (Layout.zeros (b.ty.size width)) fst₂ := by
-  have bits := ok.ready.inv.runOk.bits
+  have bits := width.valid
   have room := fun pos => DestOk.room ok.ready (ty := b.ty) pos
   obtain ⟨fst₂, c₂, le₂, reach₂, fresh₂⟩ :=
     zeroBytes_reaches (ctx := b.run.flat) zeroOk
       { bits, below := ok.ready.dest.reads b.addr (by simp [destReads])
-        fits := fun pos => by
-          rw [← bits]; exact (room pos).1
+        fits := fun pos => (room pos).1
         writable := by
           rcases Nat.eq_zero_or_pos (b.ty.size width) with zero | pos
           · simp [zero, Memory.writable]
           · exact (room pos).2 }
   exact
     ⟨fst₂, c₂, by
-      have := (grows_zeroBytes (b.ty.size width) b.addr b.offset _ _ _ zeroOk).work; omega, reach₂,
+      have := (grows_zeroBytes width.bytes (b.ty.size width) b.addr b.offset _ _ _ zeroOk).work; omega, reach₂,
       by simpa [Layout.zeros, Building.At, Building.base] using fresh₂⟩
 
 /-- A structure or an array built from atoms is encoded at the destination: its code writes
@@ -619,7 +621,7 @@ public theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim widt
     ∃ (parts : List (Ty × Nat)) (zero : Flat.Stmt) (writes : List Flat.Stmt) (a₃ a₄ : Alloc),
       parts.length = args.length ∧
         (∀ p ∈ parts.zip args, PartOk chk.ctx width ty p) ∧
-        zeroBytes (ty.size width) a o low.before = .ok (zero, a₃) ∧
+        zeroBytes width.bytes (ty.size width) a o low.before = .ok (zero, a₃) ∧
         (parts.zip args).mapM (partWrite low.scope a o) a₃ = .ok (writes, a₄) ∧
         low.code = seqs ([.tick 1, zero] ++ writes) ∧
         a₄ = low.after ∧
@@ -689,7 +691,7 @@ public theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim widt
     parts_written ok (parts.zip args) vs oks
       (by
         rw [List.map_snd_zip (by omega)]; exact values)
-      now₂ (grows_zeroBytes (ty.size width) a o _ _ _ zeroOk) writesOk
+      now₂ (grows_zeroBytes width.bytes (ty.size width) a o _ _ _ zeroOk) writesOk
   rw [List.map_fst_zip (by omega)] at write
   exact
     ⟨_, fst', L', c' + c₂, by
@@ -747,17 +749,13 @@ public theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
       ⟨zero, a₃, zeroOk, tagW, a₄, tagOk, ⟨c, src, aty⟩, a₅, srcOk, write, a₆, copyOk, code,
         afterEq⟩ :=
       by simpa only [M.bind_ok, M.pure_ok] using rest
-    have bits := ok.ready.inv.runOk.bits
     rw [scopeWidth] at zeroOk tagOk tagFits
     obtain ⟨tagBytes, rfl⟩ := accessOf_ok tagOk
-    obtain rfl : tagW = .w8 := by
-      cases tagW <;> simp only [Flat.Width.bytes, Width.bytes, bits] at tagBytes <;>
-        first
-        | rfl
-        | cases tagBytes
-    have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
-    have payAfter : 8 ≤ Layout.payloadOffset width (payloads.shapes width) :=
-      bytes8 ▸ Layout.roundUp_ge _ _ (Layout.maxAlign_pos _)
+    have tagBytes' : tagW.bytes = width.bytes := by
+      rcases width.valid with hw | hw <;> cases tagW <;>
+        simp [Width.bytes, hw, Flat.Width.bytes] at tagBytes ⊢
+    have payAfter : width.bytes ≤ Layout.payloadOffset width (payloads.shapes width) :=
+      Layout.roundUp_ge _ _ (Layout.maxAlign_pos _)
     have payInside :
       Layout.payloadOffset width (payloads.shapes width) + pty.size width ≤
         (Ty.enum payloads name).size width :=
@@ -766,38 +764,39 @@ public theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
           have := maxSize_ge width payloads tag pty hpty; omega)
         (Layout.roundUp_ge _ _
           (Nat.lt_of_lt_of_le (_root_.Millipede.Core.Width.bytes_pos width) (Nat.le_max_left _ _)))
-    have pos : 0 < (Ty.enum payloads name).size width := by omega
+    have pos : 0 < (Ty.enum payloads name).size width := by
+      have := _root_.Millipede.Core.Width.bytes_pos width; omega
     obtain ⟨fits, writable⟩ := DestOk.room ok.ready pos; dsimp only at fits writable
     have aBelow := ok.ready.dest.reads a (by simp [destReads])
     obtain ⟨fst₂, c₂, le₂, reach₂, now₂⟩ := zero_built ok zeroOk
     have fresh₂ := now₂.2
+    have tag_lt_bits : tag < 2 ^ width.bits := by
+      rcases width.valid with hw | hw <;> simp [hw] at tagFits ⊢ <;> omega
     have store :=
-      Reaches.store (ctx := run.flat) (st := fst₂) (width := .w8) (base := .slot a) (offset := o)
+      Reaches.store (ctx := run.flat) (st := fst₂) (width := tagW) (base := .slot a) (offset := o)
         (src := .imm tag)
-        (effectiveAddr_ofNat (base := (fst.frame.slots a).toNat) (by omega)
+        (effectiveAddr_ofNat (base := (fst.frame.slots a).toNat)
+          (by rcases width.valid with hw | hw <;> simp [hw] at fits ⊢ <;> omega)
           (by simp [Flat.Operand.eval, fresh₂.slots a aBelow]))
         (by
           rw [fresh₂.mem, writable_writeBytes];
-          exact writable_within (start := 0) (len := 8) (by simpa using writable) (by omega))
+          simpa [tagBytes'] using writable_within (start := 0) (len := width.bytes)
+            (by simpa [tagBytes'] using writable) (by omega))
     have now₃ :
       Building.At (width := width)
         ⟨run, low.scope, low.before, st.tick, { fst with cost := fst.cost + 1 },
           .enum payloads name, a, o, chk.ctx⟩
-        (overlay (Layout.zeros ((Ty.enum payloads name).size width)) 0 (Memory.natBytes tag 8))
+        (overlay (Layout.zeros ((Ty.enum payloads name).size width)) 0 (Memory.natBytes tag width.bytes))
         { fst₂ with
           mem :=
-            (fst₂.mem.writeNat ((fst.frame.slots a).toNat + o) Flat.Width.w8.bytes
+            (fst₂.mem.writeNat ((fst.frame.slots a).toNat + o) tagW.bytes
               ((Flat.Operand.imm tag).eval fst₂.frame).toNat) } :=
       ⟨by
         simp [overlay, Layout.zeros]; omega, fresh₂.slots, fresh₂.dataAddr, by
-        simpa [Building.base, overlay, Memory.writeNat, Flat.Width.bytes, Operand.eval_imm,
-          BitVec.toNat_ofNat, bits,
-          Nat.mod_eq_of_lt
-              (show tag < 2 ^ 64 by
-                rw [← bits]; omega),
-          fresh₂.mem] using
+        simpa [Building.base, overlay, Memory.writeNat, tagBytes', Operand.eval_imm,
+          BitVec.toNat_ofNat, Nat.mod_eq_of_lt tag_lt_bits, fresh₂.mem] using
           writeBytes_inside fst.mem ((fst.frame.slots a).toNat + o) 0
-            (Layout.zeros ((Ty.enum payloads name).size width)) (Memory.natBytes tag 8)
+            (Layout.zeros ((Ty.enum payloads name).size width)) (Memory.natBytes tag width.bytes)
             (by
               simp [Layout.zeros]; omega),
         fresh₂.world, fresh₂.cost⟩
@@ -807,21 +806,21 @@ public theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
         ⟨typed, Borrow.NoAlias.holdsRef_get_false (by simpa [Lower.Ty.holdsRef] using noRef) hpty,
           by
           rw [scopeWidth]; exact payInside⟩
-        value now₃ (grows_zeroBytes ((Ty.enum payloads name).size width) a o _ _ _ zeroOk)
+        value now₃ (grows_zeroBytes width.bytes ((Ty.enum payloads name).size width) a o _ _ _ zeroOk)
         (by
           simp only [partWrite, M.bind_ok, M.pure_ok]; exact ⟨_, _, srcOk, _, _, copyOk, rfl, rfl⟩)
     simp only [scopeWidth] at enc now'
     have blen := Ty.encodeIn_length width _ pty v bytes enc
     have ov :=
       overlay_overlay (L := Layout.zeros ((Ty.enum payloads name).size width)) (off := 0) (gap := 0)
-        (b := Memory.natBytes tag 8) (c := bytes) (gap' :=
-        Layout.payloadOffset width (payloads.shapes width) - 8)
+        (b := Memory.natBytes tag width.bytes) (c := bytes) (gap' :=
+        Layout.payloadOffset width (payloads.shapes width) - width.bytes)
         (by
           simp [Layout.zeros]; omega)
         (fun i h _ _ => by simp [Layout.zeros])
     simp only [Nat.zero_add, Memory.natBytes_length,
       show
-          8 + (Layout.payloadOffset width (payloads.shapes width) - 8) =
+          width.bytes + (Layout.payloadOffset width (payloads.shapes width) - width.bytes) =
             Layout.payloadOffset width (payloads.shapes width)
           by omega] at ov
     exact
@@ -832,11 +831,11 @@ public theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
             (Reaches.seqs_cons (ss := [c, write]) (store.addCost c₂) (reach'.addCost c₂))),
         by
         rw [ov];
-        simp [Ty.encodeIn, show tag < 2 ^ width.bits by omega, encodeAtIn_eq, hpty, enc,
-          Layout.enumBytes, bytes8, Ty.size, Ty.shape, overlay, Layout.zeros, List.drop_replicate,
+        simp [Ty.encodeIn, tag_lt_bits, encodeAtIn_eq, hpty, enc,
+          Layout.enumBytes, Ty.size, Ty.shape, overlay, Layout.zeros, List.drop_replicate,
           Nat.sub_sub,
           show
-              8 + (Layout.payloadOffset width (payloads.shapes width) - 8 + bytes.length) =
+              width.bytes + (Layout.payloadOffset width (payloads.shapes width) - width.bytes + bytes.length) =
                 Layout.payloadOffset width (payloads.shapes width) + bytes.length
               by omega],
         now'⟩

@@ -91,7 +91,7 @@ hidden pointer, if the convention passes one, starting from the memory `written`
   match conv.result, sig.result.encode width result, words.head? with
   | .none, _, _ => some ([], written)
   | .words count _, some bytes, _ =>
-    some ((Lower.resultWordsFor sig.result bytes count).map (BitVec.ofNat width.bits), written)
+    some ((Lower.resultWordsFor width sig.result bytes count).map (BitVec.ofNat width.bits), written)
   | .hidden _, some bytes, some addr =>
     some ([BitVec.ofNat width.bits addr], written.writeBytes addr bytes)
   | _, _, _ => none

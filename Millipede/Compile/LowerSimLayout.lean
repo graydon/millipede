@@ -89,11 +89,10 @@ public theorem TyList.shapes_pos (width : Width) :
     simp only [TyList.shapes, List.mem_cons, forall_eq_or_imp]
     exact ⟨Ty.align_pos width t, TyList.shapes_pos width ts⟩
 
-/-- On a target with 64-bit words, a word has eight bytes and a scalar from one to eight. -/
-public theorem Scalar.bytes_le {width : Width} (bits : width.bits = 64) (s : Scalar) :
-    width.bytes = 8 ∧ 0 < s.bytes width ∧ s.bytes width ≤ 8 := by
-  have : width.bytes = 8 := by simp [Width.bytes, bits]
-  cases s <;> simp [Scalar.bytes, this]
+/-- A word has four or eight bytes and a scalar from one to eight. -/
+public theorem Scalar.bytes_le (width : Width) (s : Scalar) :
+    (width.bytes = 4 ∨ width.bytes = 8) ∧ 0 < s.bytes width ∧ s.bytes width ≤ 8 := by
+  rcases width.valid with h | h <;> cases s <;> simp [Scalar.bytes, Width.bytes, h]
 
 /-! ## The parts of a value -/
 

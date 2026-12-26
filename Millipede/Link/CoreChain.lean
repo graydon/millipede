@@ -137,7 +137,6 @@ private theorem lowerFn_header {width : Core.Width} {f : Core.Fn} {flatFn : Flat
       flatFn.hiddenCalls = Lower.hiddenCalls width f.body := by
   simp only [Lower.lowerFn, bind, Except.bind, pure, Except.pure, throw, throwThe,
     MonadExceptOf.throw] at lowered
-  split at lowered; · cases lowered
   split at lowered; rotate_left 1; · cases lowered
   split at lowered; · cases lowered
   cases lowered; exact ⟨rfl, rfl, rfl⟩

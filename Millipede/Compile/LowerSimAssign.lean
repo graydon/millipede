@@ -52,7 +52,8 @@ public theorem typed_assign {ctx : Check.Ctx} {p : Core.Place} {rhs : Exp} {ty :
 /-- What storing at a place's home leaves alone is what every term leaves alone: the place is in
 a cell that may be written and holds no reference. -/
 private theorem Keeps.ofPlace {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {path : Path}
+    {st : State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {path : Path}
+    (inv : Inv run scope alloc st fst₀)
     (h : Keeps run scope alloc (some ty) dest fst₀ fst)
     (ok : PlaceDest run scope alloc fst₀ ty dest path) : Keeps run scope alloc none .none fst₀ fst
     where
@@ -60,7 +61,7 @@ private theorem Keeps.ofPlace {width : Width} {run : Run width} {scope : Scope} 
     h.slots n lt cells fun hn => by
       have place := ok.home; have noRef := ok.noRef; have fits := ok.fits
       cases dest <;> simp only [destWrites, List.mem_cons, List.not_mem_nil] at hn
-      case pair => cases ty <;> simp [destFits, Lower.Ty.holdsRef] at fits noRef
+      case wide => exact place.elim
       case slot =>
         obtain ⟨-, c, hc, head, cty, w⟩ := place
         have inC : n ∈ c.slots := by
@@ -69,6 +70,44 @@ private theorem Keeps.ofPlace {width : Width} {run : Run width} {scope : Scope} 
               Option.some.injEq] at head
           all_goals subst head; simp only [or_false] at hn; subst hn; simp [Cell.slots, hp]
         rcases cells c (List.mem_of_getElem? (cellAt_index hc).2) inC with r | r
+        · cases ty <;> simp [Cell.isRef, cty, Lower.Ty.holdsRef] at r noRef
+        · rw [w] at r; cases r
+      case pair =>
+        obtain ⟨-, c, hc, head, cty, w⟩ := place
+        have hcMem := List.mem_of_getElem? (cellAt_index hc).2
+        have ⟨ltRoot, idx⟩ := cellAt_index hc
+        have hbd : (cellsOf run scope).length - 1 - path.root < st.cells.length := by
+          have := inv.cells.1; omega
+        have hholds := inv.cells.2 _ _ _ idx (List.getElem?_eq_getElem hbd)
+        have hwide : Lower.Ty.isWide width c.ty = true := by
+          rw [cty]; cases ty <;> simp [destFits, Lower.Ty.holdsRef, Lower.Ty.isWide] at fits noRef ⊢
+          exact fits
+        have isPair : ∃ m, c.place = .pair m := by
+          rcases c with ⟨cty', cp, _⟩; dsimp only at hwide
+          cases cp with
+          | pair m => exact ⟨m, rfl⟩
+          | slot m =>
+            cases cty' with
+            | scalar s =>
+              simp only [Lower.Ty.isWide, Bool.and_eq_true, decide_eq_true_eq] at hwide
+              simp only [Holds, cellPlaceOf] at hholds
+              rcases hholds with ⟨hadm, w, hword, -⟩
+              cases hval : st.cells[(cellsOf run scope).length - 1 - path.root]'hbd <;>
+                simp [hval, Ty.admits, wordOf] at hadm hword
+              rcases hadm with ⟨rfl, -⟩
+              omega
+            | _ => simp [Lower.Ty.isWide] at hwide
+          | mem _ | none =>
+            simp only [Cell.slots, List.head?_nil, reduceCtorEq] at head
+        obtain ⟨m, hm⟩ := isPair
+        have inC : n ∈ c.slots := by
+          simp only [hm, Cell.slots, List.head?_cons, Option.some.injEq] at head
+          subst head
+          rcases hn with rfl | rfl | hfalse
+          · simp [Cell.slots, hm]
+          · simp [Cell.slots, hm]
+          · exact hfalse.elim
+        rcases cells c hcMem inC with r | r
         · cases ty <;> simp [Cell.isRef, cty, Lower.Ty.holdsRef] at r noRef
         · rw [w] at r; cases r
   bytes a lo hi cells _ :=
@@ -93,7 +132,6 @@ private theorem LocAt.placeDest {width : Width} {run : Run width} {scope : Scope
     (below : ∀ n ∈ locSlots loc, n < alloc.nextSlot ∧ n ∉ hiddenSlots scope)
     (writable : RootWritable run scope path) (noRef : Lower.Ty.holdsRef ty = false) :
     PlaceDest run scope alloc fst ty loc.dest path := by
-  have bits := inv.runOk.bits
   refine
     ⟨fun n hn =>
       below n
@@ -118,7 +156,13 @@ private theorem LocAt.placeDest {width : Width} {run : Run width} {scope : Scope
       subst cty
       generalize st.cells[(cellsOf run scope).length - 1 - path.root]'hbd = val at holds
       cases cty' <;> cases val <;>
-        simp [wordOf, Loc.dest, destFits, Ty.isWord, Lower.Ty.holdsRef] at holds noRef ⊢
+        simp [wordOf, Loc.dest, destFits, Ty.isWord, Lower.Ty.holdsRef, Lower.Ty.isWide] at holds noRef ⊢
+      all_goals
+        simp only [Ty.admits, beq_iff_eq, Bool.and_eq_true] at holds
+        obtain ⟨rfl, _⟩ := holds.1
+        first
+        | exact holds.2.1
+        | (obtain ⟨_, ⟨h, -⟩, -⟩ := holds.2; exact h)
   · obtain ⟨c, hc, cw⟩ := writable
     cases loc with
     | mem a o =>
@@ -157,7 +201,6 @@ public theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs :
   obtain ⟨wr, t, tyR, typedP, noRef, typedR, -, someR⟩ := typed_assign before.typed
   obtain ⟨_, borrowed⟩ := before.borrowed
   obtain ⟨_, borrowR, -⟩ := by simpa only [Borrow.borrowExp, except_bind_ok] using borrowed
-  have bits := before.inv.runOk.bits
   have sw : low.scope.width = run.core.width :=
     before.inv.scopeWidth.trans before.inv.runOk.coreWidth.symm
   have g₁ := grows_resolvePlace _ _ _ _ _ r₀Ok;
@@ -219,7 +262,7 @@ public theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs :
             StoreReady.tempSrc (st := stR)
               ⟨invR, temp.dest.reframe keptR,
                 Nat.le_trans (g₃.trans (g₄.trans g₅)).size before.fits⟩
-              srcIs
+              (before.inv.scopeWidth ▸ srcIs)
               (fun h => by
                 subst h; cases shape; exact ⟨‹_›, unitImp ‹_›⟩)
               holdsR
@@ -227,17 +270,83 @@ public theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs :
             Nat.lt_of_lt_of_le (temp.dest.below n (srcIn n h)).1 g₃.slots
           obtain ⟨fstC, charged, le, reachC, stored⟩ :=
             copy_stored (ctx := run.flat)
-              { bits, grows := Nat.le_refl _, holds := srcR.fresh found.fresh tempBelow
+              { grows := Nat.le_refl _, holds := srcR.fresh found.fresh tempBelow
                 srcBelow := fun n h => Nat.lt_of_lt_of_le (tempBelow n h) g₄.slots
                 destBelow := fun n h => (destP.below n (destReads_slots h).1).1, fits := destP.fits
                 room := fun b q h pos => by
                   subst h; exact destP.room invP' pos
-                pairApart := fun f g hs _ => by
-                  rcases srcIs with ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;>
-                    cases hs
-                  cases shape; rw [‹t = .slice _ _›] at noRef; cases noRef
+                pairApart :=
+                  ⟨fun f g hs hd => by
+                    rcases srcIs with
+                        ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, _, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;>
+                      cases hs
+                    cases hty : t <;>
+                      simp only [hty, tempFor, Lower.Ty.holdsRef] at tempOk noRef
+                    all_goals
+                      try contradiction
+                      try (simp only [M.pure_ok, Prod.mk.injEq, reduceCtorEq,
+                        false_and, and_false] at tempOk; done)
+                      try (simp only [M.bind_ok, freshSlot_ok, M.pure_ok, Prod.mk.injEq,
+                        reduceCtorEq, false_and, and_false, exists_false] at tempOk; done)
+                    split at tempOk
+                    · simp only [M.bind_ok, freshSlot_ok, M.pure_ok, Prod.mk.injEq] at tempOk
+                      rcases tempOk with ⟨n, a₁', ⟨rfl, rfl⟩, _, a', -, hrest⟩
+                      obtain ⟨⟨-, hpair, -⟩, -⟩ := hrest
+                      cases hpair; subst hd
+                      obtain ⟨-, c, hc, head, cty, _⟩ := destP.home
+                      have hcMem := List.mem_of_getElem? (cellAt_index hc).2
+                      have gInC : g ∈ c.slots := by
+                        rcases c with ⟨_, cp, _⟩; cases cp <;>
+                          simp only [Cell.slots, List.head?_cons, List.head?_nil, reduceCtorEq,
+                            Option.some.injEq] at head
+                        all_goals subst head; simp [Cell.slots]
+                      have hgLt : g < low.before.nextSlot :=
+                        (before.inv.allocated.slots g (List.mem_flatMap.2 ⟨c, hcMem, gInC⟩)).1
+                      have := g₁.slots; omega
+                    · simp only [M.bind_ok, freshSlot_ok, M.pure_ok, Prod.mk.injEq,
+                        reduceCtorEq, false_and, and_false, exists_false] at tempOk,
+                  fun lo hi g hs hd => by
+                    rcases srcIs with
+                        ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, wide, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;>
+                      cases hs
+                    cases hty : t <;> simp [hty, Lower.Ty.isWide] at wide
+                    rename_i s
+                    have hlt : low.scope.width.bytes < s.bytes low.scope.width := wide
+                    simp only [hty, tempFor, hlt, ↓reduceIte, M.bind_ok, freshSlot_ok, M.pure_ok,
+                      Prod.mk.injEq] at tempOk
+                    obtain ⟨lo', a₁', ⟨rfl, rfl⟩, hi', a', ⟨-, rfl⟩, ⟨⟨-, -, hwide⟩, -⟩⟩ := tempOk
+                    cases hwide
+                    subst hd
+                    obtain ⟨-, c, hc, head, cty, _⟩ := destP.home
+                    have hcMem := List.mem_of_getElem? (cellAt_index hc).2
+                    have cBelow := before.inv.allocated.slots
+                    have gInC : g ∈ c.slots := by
+                      rcases c with ⟨_, cp, _⟩; cases cp <;>
+                        simp only [Cell.slots, List.head?_cons, List.head?_nil, reduceCtorEq,
+                          Option.some.injEq] at head
+                      all_goals subst head; simp [Cell.slots]
+                    have hgLt : g < low.before.nextSlot :=
+                      (cBelow g (List.mem_flatMap.2 ⟨c, hcMem, gInC⟩)).1
+                    have := g₁.slots
+                    intro heq; cases heq; omega,
+                  fun a o g hs hd => by
+                    rcases srcIs with
+                        ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, _, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;>
+                      cases hs
+                    have fits := destP.fits; rw [hd] at fits
+                    cases hty : t with
+                    | scalar s =>
+                      simp only [hty, destFits, Lower.Ty.isWide, decide_eq_true_eq] at fits
+                      have hlt : low.scope.width.bytes < s.bytes low.scope.width := by
+                        rw [before.inv.scopeWidth]; exact fits
+                      simp only [hty, tempFor, hlt, ↓reduceIte, M.bind_ok, freshSlot_ok] at tempOk
+                      obtain ⟨_, a₁', -, hmap⟩ := tempOk
+                      cases hfs : freshSlot a₁' <;>
+                        simp [hfs, Functor.map, StateT.map, Except.map, M.pure_ok] at hmap
+                    | _ => simp [hty, destFits, Lower.Ty.isWide, Lower.Ty.holdsRef] at fits noRef⟩
                 memApart := fun tSlot o b q hs hd => by
-                  rcases srcIs with ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;>
+                  rcases srcIs with
+                      ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, _, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;>
                     cases hs
                   subst hd; obtain ⟨⟨addr, home', at_⟩, -⟩ := destP.home
                   have := temp.dest.freshApart home' (y := addr) ⟨Nat.le_refl _, Nat.le_refl _⟩
@@ -253,7 +362,7 @@ public theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs :
           rw [hset, Option.some.injEq] at set; subst set
           have keepsAll : Keeps run low.scope low.before none .none fst fstC :=
             (keepsB.then (found.fresh.mono (g₁.trans (g₂.trans g₃)).slots).keeps).trans
-              (Keeps.ofPlace (stored.keeps fun n h => (destP.below n (destReads_slots h).1).1)
+              (Keeps.ofPlace invP' (stored.keeps fun n h => (destP.below n (destReads_slots h).1).1)
                 destP)
               (g₁.trans (g₂.trans (g₃.trans g₄))) (by simp [destReads])
           obtain ⟨-, fuel, ex⟩ := cont (Reaches.seqs_cons (ss := [cc]) found.reach reachC).ends
