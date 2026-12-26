@@ -112,16 +112,14 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
   - **32-bit Stage 3 (`c69f0996`):** generalized `Core/{Value,Sem}`, `Compile/{Driver,Lower,LowerScalar,LowerCorrect,CCallProof,LowerSim*}`
     (with `LowerSimWide*`) and `Link/{Canonical,CoreChain,Determined}` to `Core.Width.w32` +
     `Tests/Lower32.lean`.
+  - **Loop relation & `keeps` (`d68d670c`):** `Loop.runAuto`, `Guard.runAuto_tracks`, and
+    `mp_auto_loops` across `Meta/{LoopInvariant,Carry,Proofs,Keeps,Command}.lean` +
+    `Tests/MetaPlace.lean`.
 - **Active workstreams:**
   - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
     `poll` multiplexing loop) (`taskset -c 0-5`) — running
-  - **32-bit Stage 5 (`doc/plans/32bit.md`):** `fd0e44e4` complete (`RV32/CHeadline.lean`,
-    `qemu-riscv32` `test-rv32: green`, `audit: green`) — queued for merge gate after `task-1343`
-  - **Loop relation & `keeps` (`b1727c67`):** in `merge-worktree` gate (`task-1343`)
-  - **Track 1A — `F4` parts 1 & 2 (`taskset -c 18-23`):** generic `Canonical` non-malleability
-    combinators in `Lib/Parser.lean` / `Lib/Codec.lean` + functional `insert`/`lookup`/`delete`
-    refinement in `Lib/Map.lean` — running
+  - **32-bit Stage 5 (`fd0e44e4`) + Track 1A `F4.1`/`F4.2` (`2643cbc3`):** in `merge-worktree` gate
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
