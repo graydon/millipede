@@ -10,9 +10,9 @@ in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `fbd549bf` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `135,655` LOC
+At `084e17ac` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `135,645` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,150` LOC, `examples` is `63,229` LOC, and
-`tests` is `16,592` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+`tests` is `16,589` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
 
@@ -34,8 +34,9 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Track 2S-Prep (`taskset -c 18-23`):** `E5.1` (`aeadOpen_some_iff`), `A3.4` canonical parser
     non-malleability, `A3.1` `strict-kex` pure helpers, `B3` `parseDirents64`, `B2` handle/FD
     model, `D2` key zeroizer posts, and `A2`/`A4` crypto specs (disjoint from `Session`/`SshServer`/`SshClient`) — running
-  - **Track 1B-Crc32 (`taskset -c 6-11`):** extract `Lib/Crc32.lean` from `Examples/Net/Udp.lean`
-    and migrate `Gzip/`, `Lz4/`, and `Tests/Programs/{CostSized,Network}.lean` — running
+  - **Track 1B-Crc32 (`3b7ff7f4`):** in `merge-worktree` gate (`task-1748`)
+  - **Track 1D-Followup (`taskset -c 6-11`):** Core per-field `LabelCheck` + `LabelSound`
+    generalization (removing `info.perField` bypass in `Compile/LabelCheck.lean`) — running
   - **Track NEXT-CostBounds (`taskset -c 24-29`):** per-instruction Lin `maxInstrLen` bound in
     `Backend/Sel{Step,Runs,Compose,Sim}.lean`, `Compile/Driver.lean`, `Link/`, and
     `Tests/Programs/CostCalls.lean` (`doc/agents/NEXT.md`) — running
@@ -45,7 +46,7 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
     `Lib/Crypto/MlKem.lean` (`mlKem{KeyGen,Encaps,Decaps}Internal`, `ek` modulus check, FO
     implicit rejection; Section 4 #9) — running
-  - **Post-Land Hygiene Cleanup (`00822598`):** in `merge-worktree` gate (`task-1652`)
+  - **Post-Land Hygiene Cleanup (`00822598` -> `084e17ac`):** landed on `main` (`gate: green` 28/28)
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
