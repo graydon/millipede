@@ -4,6 +4,14 @@ public import Millipede.Tests.E2EPrograms
 meta import Millipede.Tests.E2EPrograms
 public import Millipede.Link.Built
 meta import Millipede.Link.Built
+public import Millipede.Target.A64.Toolchain
+meta import Millipede.Target.A64.Toolchain
+public import Millipede.Target.RV64.Toolchain
+meta import Millipede.Target.RV64.Toolchain
+public import Millipede.Target.RV32.Toolchain
+meta import Millipede.Target.RV32.Toolchain
+public import Millipede.Backend.LinuxSyscall
+meta import Millipede.Backend.LinuxSyscall
 
 /-!
 # The checks of the link and of the compile after the inliner
@@ -108,6 +116,70 @@ def writeSwapped : Core.Fn :=
 -- the system calls of the end-to-end programs agree with the model
 #guard X64.linuxToolchain.syscallAgrees 1 ⟨[.u64, .slice false .u8], .u64⟩
 #guard X64.linuxToolchain.syscallAgrees 60 ⟨[.u64], .u64⟩
+
+-- the promoted Linux system calls agree with the model across all four Linux targets
+private def promotedSyscallChecks : List (Nat × Nat × Core.Sig) :=
+  [ (8, 62, ⟨[.u64, .u64, .u64], .u64⟩),                       -- lseek
+    (17, 67, ⟨[.u64, .slice true .u8, .u64], .u64⟩),           -- pread64
+    (18, 68, ⟨[.u64, .slice false .u8, .u64], .u64⟩),          -- pwrite64
+    (50, 201, ⟨[.u64, .u64], .u64⟩),                           -- listen
+    (112, 157, ⟨[], .u64⟩),                                    -- setsid
+    (217, 61, ⟨[.u64, .slice true .u8], .u64⟩),                -- getdents64
+    (292, 24, ⟨[.u64, .u64, .u64], .u64⟩),                     -- dup3
+    (318, 278, ⟨[.slice true .u8, .u64], .u64⟩) ]              -- getrandom
+
+#guard promotedSyscallChecks.all fun (x64Num, genNum, sig) =>
+  Backend.genericNumber x64Num == some genNum &&
+    Backend.genericCanonical genNum == some x64Num &&
+    X64.linuxToolchain.syscallAgrees x64Num sig &&
+    A64.linuxToolchain.syscallAgrees x64Num sig &&
+    RV64.linuxToolchain.syscallAgrees x64Num sig
+
+#guard RV32.linuxToolchain.syscallAgrees 8 ⟨[.usize, .usize, .usize], .usize⟩
+#guard RV32.linuxToolchain.syscallAgrees 17 ⟨[.usize, .slice true .u8, .usize], .usize⟩
+#guard RV32.linuxToolchain.syscallAgrees 18 ⟨[.usize, .slice false .u8, .usize], .usize⟩
+#guard RV32.linuxToolchain.syscallAgrees 50 ⟨[.usize, .usize], .usize⟩
+#guard RV32.linuxToolchain.syscallAgrees 112 ⟨[], .usize⟩
+#guard RV32.linuxToolchain.syscallAgrees 217 ⟨[.usize, .slice true .u8], .usize⟩
+#guard RV32.linuxToolchain.syscallAgrees 292 ⟨[.usize, .usize, .usize], .usize⟩
+#guard RV32.linuxToolchain.syscallAgrees 318 ⟨[.slice true .u8, .usize], .usize⟩
+
+-- negative checks: wrong slice mutability or arity is refused
+#guard !X64.linuxToolchain.syscallAgrees 17 ⟨[.u64, .slice false .u8, .u64], .u64⟩
+#guard !X64.linuxToolchain.syscallAgrees 18 ⟨[.u64, .slice true .u8, .u64], .u64⟩
+#guard !X64.linuxToolchain.syscallAgrees 318 ⟨[.slice false .u8, .u64], .u64⟩
+#guard (Driver.compileUnit X64.linuxToolchain []
+  { name := "BadSetsid",
+    fns := [{ name := "f", sig := ⟨[.u64], .u64⟩,
+              body := .call (.syscall 112) ⟨[.u64], .u64⟩ [.var 0] }],
+    imports := [] }).toOption.isNone
+
+private def promotedSyscallModule (wordTy : Core.Ty) : Core.Module :=
+  { name := "PromotedSyscalls",
+    fns := [
+      { name := "do_lseek", sig := ⟨[wordTy, wordTy, wordTy], wordTy⟩,
+        body := .call (.syscall 8) ⟨[wordTy, wordTy, wordTy], wordTy⟩ [.var 2, .var 1, .var 0] },
+      { name := "do_pread", sig := ⟨[wordTy, .slice true .u8, wordTy], wordTy⟩,
+        body := .call (.syscall 17) ⟨[wordTy, .slice true .u8, wordTy], wordTy⟩ [.var 2, .var 1, .var 0] },
+      { name := "do_pwrite", sig := ⟨[wordTy, .slice false .u8, wordTy], wordTy⟩,
+        body := .call (.syscall 18) ⟨[wordTy, .slice false .u8, wordTy], wordTy⟩ [.var 2, .var 1, .var 0] },
+      { name := "do_listen", sig := ⟨[wordTy, wordTy], wordTy⟩,
+        body := .call (.syscall 50) ⟨[wordTy, wordTy], wordTy⟩ [.var 1, .var 0] },
+      { name := "do_setsid", sig := ⟨[], wordTy⟩,
+        body := .call (.syscall 112) ⟨[], wordTy⟩ [] },
+      { name := "do_getdents64", sig := ⟨[wordTy, .slice true .u8], wordTy⟩,
+        body := .call (.syscall 217) ⟨[wordTy, .slice true .u8], wordTy⟩ [.var 1, .var 0] },
+      { name := "do_dup3", sig := ⟨[wordTy, wordTy, wordTy], wordTy⟩,
+        body := .call (.syscall 292) ⟨[wordTy, wordTy, wordTy], wordTy⟩ [.var 2, .var 1, .var 0] },
+      { name := "do_getrandom", sig := ⟨[.slice true .u8, wordTy], wordTy⟩,
+        body := .call (.syscall 318) ⟨[.slice true .u8, wordTy], wordTy⟩ [.var 1, .var 0] }
+    ],
+    imports := [] }
+
+#guard (Driver.compileUnit X64.linuxToolchain [] (promotedSyscallModule .u64)).toOption.isSome
+#guard (Driver.compileUnit A64.linuxToolchain [] (promotedSyscallModule .u64)).toOption.isSome
+#guard (Driver.compileUnit RV64.linuxToolchain [] (promotedSyscallModule .u64)).toOption.isSome
+#guard (Driver.compileUnit RV32.linuxToolchain [] (promotedSyscallModule .usize)).toOption.isSome
 
 end Millipede.Tests.LinkChecks
 
