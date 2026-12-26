@@ -61,14 +61,14 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
     `Dwarf.load_executableBytes_eq` (172 lines). Disjoint cleanup subagent launched
     (`taskset -c 6-11`); earlier SSH Stage 3 findings (`c225c73d`) remain folded into Track 1C
     & Track 2S Pass S1 after SSH Stage 4 lands.
-  - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `373e1af0` (2026-12-26T13:40Z,
-    covering `824f573c..373e1af0`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
-    `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (593 modules audited, 0 findings; 13+4
-    seeded refusals ok), and independent `research` diff review (`6d17dd1c`) all pass.
+  - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `66095001` (2026-12-26T21:48Z,
+    covering `373e1af0..66095001`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
+    `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (594 modules audited, 0 findings; 13+4
+    seeded refusals ok), and independent `research` diff review (`8676688c`) all pass.
     `check-hooks.sh` reports only the pre-existing Dec 8 `/home/dev/.millipede-guard.pin` mismatch
     for the 6 guard files modified Dec 8–18 (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`,
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
-    `scripts/githooks` and no guard files changed since `824f573c` or differ from `HEAD`.
+    `scripts/githooks` and no guard files changed since `373e1af0` or differ from `HEAD`.
 - **Queued consolidated roadmap (self-contained, bottom-up, batched to avoid throwaway work):**
   - *Reference:* Subagents executing Tracks 1A–1D, 2W, and 2S MUST consult
     `doc/plans/theorem_shopping_list.md` for full theorem sketches, TCB boundaries, required
