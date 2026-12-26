@@ -2,15 +2,15 @@ module
 
 public import Millipede.Examples.Gzip.GzipSpec
 public import Millipede.Examples.Gzip.DeflateWriteProof
-public import Millipede.Examples.Net.Udp
+public import Millipede.Lib.Crc32
 
 /-!
 # The facts behind the proof of the gzip encoder
 
-This module connects the compressor of `Deflate.lean` and the CRC-32 of `Udp.lean` to the RFC
+This module connects the compressor of `Deflate.lean` and the CRC-32 of `Lib/Crc32.lean` to the RFC
 1952 specification of `GzipSpec.lean`.
 
-`crc32_of_crcFold` proves that the table-driven `Udp.crcFold` starting from `0xFFFFFFFF` matches
+`crc32_of_crcFold` proves that the table-driven `Lib.crcFold` starting from `0xFFFFFFFF` matches
 the bit-by-bit `Spec.crc32` of RFC 1952 section 8, because one CRC bit step is linear over XOR and
 shifting an eight-bit multiple eight times clears its low byte. `member_of_gzipStream` then shows
 that the ten-byte gzip header, a `BodyOk` run of DEFLATE blocks ended by an empty fixed block and
@@ -26,7 +26,7 @@ the input read so far; once `exit` occurs at the end, the emitted bytes decode t
 
 namespace Millipede.Examples.Deflate
 
-open Millipede.Examples.Deflate.Spec Millipede.Examples.Udp Millipede.Lib
+open Millipede.Examples.Deflate.Spec Millipede.Lib
 
 /-! ## Equivalence of table-driven CRC-32 and RFC 1952 -/
 

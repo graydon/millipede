@@ -33,7 +33,7 @@ set_option experimental.vcgen true
 
 namespace Millipede.Examples.Deflate
 
-open Millipede Millipede.Lib Millipede.Examples.Udp
+open Millipede Millipede.Lib
 
 /-- The root of `gunzip`. This is data. -/
 public structure GunzipRoot where
@@ -1753,7 +1753,7 @@ mp prove gunzipStep by
             exact hr_cont
 
 mp program gunzip units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Codec,
-  Millipede.Lib.BitReader, Millipede.Examples.Net.Ipv4, Millipede.Examples.Net.Udp,
+  Millipede.Lib.BitReader, Millipede.Lib.Crc32,
   Millipede.Examples.Lz4.Lz4Encode, Millipede.Examples.Gzip.Huffman,
   Millipede.Examples.Gzip.Inflate, Millipede.Examples.Gzip.Gzip,
   Millipede.Examples.Gzip.Deflate]
@@ -1842,7 +1842,7 @@ mp prove crcBlock by
   case post.else =>
     simp only [decide_eq_true_eq, Nat.zero_add, Nat.sub_zero, sizeMax_eq] at *
     omega
-  case pre.Millipede.Examples.Udp.crc32.else =>
+  case pre.Millipede.Lib.crc32.else =>
     simp only [crc32.Pre, crcTab.make.Post, Slice.len, Nat.sub_zero, List.drop_zero] at *
     refine ⟨h_make, ?_⟩
     by_cases h65 : len = 65535 <;> simp_all [List.length_take, Vector.length_toList] <;> omega
@@ -2167,7 +2167,7 @@ public mp def gzipStep (r : &mut GzipRoot)
     gzipFinish (&mut r)
 
 mp program gzip units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Codec,
-  Millipede.Lib.BitReader, Millipede.Examples.Net.Ipv4, Millipede.Examples.Net.Udp,
+  Millipede.Lib.BitReader, Millipede.Lib.Crc32,
   Millipede.Examples.Lz4.Lz4Encode, Millipede.Examples.Gzip.Huffman,
   Millipede.Examples.Gzip.Inflate, Millipede.Examples.Gzip.Gzip,
   Millipede.Examples.Gzip.Deflate]
