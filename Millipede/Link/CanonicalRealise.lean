@@ -124,7 +124,7 @@ the canonical environment gives the symbol realises its Core meaning, for every 
 `Lower.Realises` says. The canonical call reads the arguments back, by
 `decodeArgs_of_represents`, runs the Core meaning and builds its outcome, which represents the
 result by `canonical_represents`. -/
-public theorem canonical_realises {width : Core.Width} (h64 : width = .w64) {core : Core.Env}
+public theorem canonical_realises {width : Core.Width} {core : Core.Env}
     {sigs : String → Option Core.Sig} {sym : String} {sig : Core.Sig} (sigOf : sigs sym = some sig)
     (representable : MeaningRepresentable sig (core sym) width)
     (appends : ∀ args world r, core sym args world = some r → world <+: r.world)
@@ -132,16 +132,15 @@ public theorem canonical_realises {width : Core.Width} (h64 : width = .w64) {cor
     Lower.Realises width free sig (core sym) fun world words mem out =>
       canonicalCalls width core sigs sym world (words.map (BitVec.ofNat width.bits)) mem =
         some out := by
-  subst h64
   intro conv convOk vals world r words mem small represents _ called
   let call : CallSite := ⟨sig, conv, words, mem, vals⟩
-  have ok : call.Ok .w64 := ⟨convOk, small, represents⟩
+  have ok : call.Ok width := ⟨convOk, small, represents⟩
   have repr := representable call rfl ok world r called
   obtain ⟨writes⟩ := repr.writes ok
   obtain ⟨results, outcomeIs, -⟩ := canonicalOutcome_eq ok repr writes.finalsOk
-  refine ⟨_, ?_, canonical_represents rfl ok repr free outcomeIs⟩
+  refine ⟨_, ?_, canonical_represents ok repr free outcomeIs⟩
   -- the canonical call reads the arguments back and runs the Core meaning
-  have decoded : decodeArgs .w64 mem conv.params sig.params (paramWords conv words) = some vals :=
+  have decoded : decodeArgs width mem conv.params sig.params (paramWords conv words) = some vals :=
     decodeArgs_of_represents (paramClasses_word_sizes (Convention.ofSig_ok convOk).1)
       (call.view_facts represents).2.1
   have extending : world.isPrefixOf r.world = true := by
@@ -159,7 +158,7 @@ signature is `sig` and whose results are representable, realises the meaning the
 environment gives `sym`, as `SelTarget.Realises` asks of a callee. A canonical call is a Core call of
 represented arguments, whose result the code's run represents, and `represents_agree` shows that
 the run's outcome and the canonical one agree wherever the exit can see. -/
-public theorem realisesCore_canonical {L : LinkTarget} (h64 : L.width = .w64)
+public theorem realisesCore_canonical {L : LinkTarget}
     {hbits : L.width.bits = L.wordBits} {env : L.Env} {code : List Backend.CodePiece}
     {addr need : Nat} {cost : Option Nat} {core : Core.Env} {sigs : String → Option Core.Sig}
     {sym : String} {sig : Core.Sig} (sigOf : sigs sym = some sig)
@@ -200,7 +199,7 @@ public theorem realisesCore_canonical {L : LinkTarget} (h64 : L.width = .w64)
       rintro _ rfl xs o hr; exact hr
     exact hrep hbits args outcome' represents
   obtain ⟨world, results, regions, bytes⟩ :=
-    represents_agree h64 canonical.ok repr outcomeIs represents'
+    represents_agree canonical.ok repr outcomeIs represents'
   have world' : outcome'.world = outcome.world := by
     have f :
       ∀ {w : Nat} (h : L.width.bits = w) {o1 o2 : CallOutcome w},

@@ -19,15 +19,15 @@ open Millipede Millipede.Link
 
 /--
 info: Millipede.Link.FnBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts) (fn : FnBuild program)
-  (facts : FnFacts program fn) (callees : ∀ (sym : String), sym ∈ fn.sourceCalls → program.Realises sym)
-  (h64 : L.width = Core.Width.w64) : program.Realises fn.src.name
+  (facts : FnFacts program fn) (callees : ∀ (sym : String), sym ∈ fn.sourceCalls → program.Realises sym) :
+  program.Realises fn.src.name
 -/
 #guard_msgs in #check FnBuild.realises
 
 /--
 info: Millipede.Link.UnitBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts)
-  (unit : UnitBuild program) (linked : UnitLinked program unit.step) (h64 : L.width = Core.Width.w64)
-  (fn : FnBuild program) : fn ∈ unit.fns → program.Realises fn.src.name
+  (unit : UnitBuild program) (linked : UnitLinked program unit.step) (fn : FnBuild program) :
+  fn ∈ unit.fns → program.Realises fn.src.name
 -/
 #guard_msgs in #check UnitBuild.realises
 
@@ -409,7 +409,7 @@ fields:
   Millipede.Link.ProgramCode.Realises.stackRoom : ∀ (addr : Nat),
       program.symbolAddr sym = some addr → L.retBytes ≤ program.symbolStack sym
   Millipede.Link.ProgramCode.Realises.typed : ∀ (sig : Core.Sig),
-      program.sigs sym = some sig → TypeSound.MeaningFits sig (program.core sym)
+      program.sigs sym = some sig → TypeSound.MeaningFits sig (program.core sym) L.width
   Millipede.Link.ProgramCode.Realises.appends : ∀ (args : List Core.Val) (world : World) (r : Core.CallResult),
       program.core sym args world = some r → world <+: r.world
   Millipede.Link.ProgramCode.Realises.refFree : Inline.RefFree (program.core sym)
@@ -431,7 +431,7 @@ constructor:
           RealisesWithin (program.site addr sym) (program.symbolCost sym) (program.canonical sym))
     (noC : ∀ (addr : Nat), program.symbolAddr sym = some addr → L.cCall program.env addr = none)
     (stackRoom : ∀ (addr : Nat), program.symbolAddr sym = some addr → L.retBytes ≤ program.symbolStack sym)
-    (typed : ∀ (sig : Core.Sig), program.sigs sym = some sig → TypeSound.MeaningFits sig (program.core sym))
+    (typed : ∀ (sig : Core.Sig), program.sigs sym = some sig → TypeSound.MeaningFits sig (program.core sym) L.width)
     (appends :
       ∀ (args : List Core.Val) (world : World) (r : Core.CallResult),
         program.core sym args world = some r → world <+: r.world)
@@ -455,18 +455,18 @@ constructor:
 info: structure Millipede.TypeSound.FnPremises (ctx : Core.Ctx) (f : Core.Fn) : Prop
 number of parameters: 2
 fields:
-  Millipede.TypeSound.FnPremises.width : ctx.width = Core.Width.w64
-  Millipede.TypeSound.FnPremises.checked : Check.fn Core.Width.w64 (Lower.callSites f.body) f = Except.ok ()
-  Millipede.TypeSound.FnPremises.borrowed : Borrow.fn Core.Width.w64 f = Except.ok ()
+  Millipede.TypeSound.FnPremises.checked : Check.fn ctx.width (Lower.callSites f.body) f = Except.ok ()
+  Millipede.TypeSound.FnPremises.borrowed : Borrow.fn ctx.width f = Except.ok ()
   Millipede.TypeSound.FnPremises.calls : ∀ (sym : String) (sig : Core.Sig),
-      (sym, sig) ∈ Lower.callSites f.body → TypeSound.MeaningFits sig (ctx.env sym)
+      (sym, sig) ∈ Lower.callSites f.body → TypeSound.MeaningFits sig (ctx.env sym) ctx.width
   Millipede.TypeSound.FnPremises.calleesRefFree : ∀ (sym : String), sym ∈ f.body.callees → Inline.RefFree (ctx.env sym)
 constructor:
-  Millipede.TypeSound.FnPremises.mk {ctx : Core.Ctx} {f : Core.Fn} (width : ctx.width = Core.Width.w64)
-    (checked : Check.fn Core.Width.w64 (Lower.callSites f.body) f = Except.ok ())
-    (borrowed : Borrow.fn Core.Width.w64 f = Except.ok ())
+  Millipede.TypeSound.FnPremises.mk {ctx : Core.Ctx} {f : Core.Fn}
+    (checked : Check.fn ctx.width (Lower.callSites f.body) f = Except.ok ())
+    (borrowed : Borrow.fn ctx.width f = Except.ok ())
     (calls :
-      ∀ (sym : String) (sig : Core.Sig), (sym, sig) ∈ Lower.callSites f.body → TypeSound.MeaningFits sig (ctx.env sym))
+      ∀ (sym : String) (sig : Core.Sig),
+        (sym, sig) ∈ Lower.callSites f.body → TypeSound.MeaningFits sig (ctx.env sym) ctx.width)
     (calleesRefFree : ∀ (sym : String), sym ∈ f.body.callees → Inline.RefFree (ctx.env sym)) :
     TypeSound.FnPremises ctx f
 -/

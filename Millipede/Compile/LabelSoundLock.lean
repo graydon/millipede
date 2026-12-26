@@ -271,7 +271,7 @@ private def LockOk (scope : Scope) (env : Oracle → Env) (width : Width) (o₁ 
         (sym, sig) ∈ Lower.callSites e →
           ∀ own inst,
             scope.labels (.fn sym) = some own →
-              Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym)) →
+              Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym) width) →
       e.eval ⟨width, env o₁, o₁⟩ st₁ = some r₁ →
       e.eval ⟨width, env o₂, o₂⟩ st₂ = some r₂ → Lock scope cells out r₁ r₂
 
@@ -288,7 +288,7 @@ private def ArmsLockOk (scope : Scope) (env : Oracle → Env) (width : Width) (o
         (sym, sig) ∈ Lower.callSites.armSites arms →
           ∀ own inst,
             scope.labels (.fn sym) = some own →
-              Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym)) →
+              Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym) width) →
       arms.evalArm ⟨width, env o₁, o₁⟩ k st₁ = some r₁ →
       arms.evalArm ⟨width, env o₂, o₂⟩ k st₂ = some r₂ → Lock scope cells out r₁ r₂
 
@@ -1245,7 +1245,7 @@ final value has the label of its parameter joined with the result's. This is a `
       own.params.length = sig.params.length →
       slicesFit own.slices sig.params = true →
       Noninterferes labels sig.params (callLabels (calleeOf name) own sig.params inst)
-        (fun o => (⟨width, fun _ _ _ => none, o⟩ : Ctx).callExtern name sig)
+        (fun o => (⟨width, fun _ _ _ => none, o⟩ : Ctx).callExtern name sig) width
 
 /-- A callee the check accepts noninterferes for the labels of the call: a function by the
 hypothesis for its call site, and an extern by `ExternsNoninterfere`. -/
@@ -1253,13 +1253,14 @@ private theorem callee_noninterferes (ext : ExternsNoninterfere width scope.labe
     {own : FnLabels} {sig : Sig} (inst : Nat → Bool) (hown : scope.labels callee = some own)
     (fnOk :
       ∀ sym,
-        callee = .fn sym → Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym))
+        callee = .fn sym →
+          Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym) width)
     (fixed :
       (∀ sym, callee = .fn sym → False) → (own.params.all (·.fixed) && own.result.fixed) = true)
     (len : own.params.length = sig.params.length)
     (slices : slicesFit own.slices sig.params = true) :
     Noninterferes scope.labels sig.params (callLabels callee own sig.params inst)
-      (fun o => (⟨width, env o, o⟩ : Ctx).call callee sig) := by
+      (fun o => (⟨width, env o, o⟩ : Ctx).call callee sig) width := by
   cases callee with
   | fn sym => exact fnOk sym rfl
   | externC sym => exact ext (.cfn sym) sig own inst hown (fixed nofun) len slices
@@ -1626,7 +1627,7 @@ public theorem lock (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninte
         (sym, sig) ∈ Lower.callSites e →
           ∀ own inst,
             scope.labels (.fn sym) = some own →
-              Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym))
+              Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym) width)
     (ev₁ : e.eval ⟨width, env o₁, o₁⟩ st₁ = some r₁)
     (ev₂ : e.eval ⟨width, env o₂, o₂⟩ st₂ = some r₂) : Lock scope cells out r₁ r₂ :=
   locks envOk ext agree e cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂

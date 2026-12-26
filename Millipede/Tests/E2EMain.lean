@@ -49,6 +49,8 @@ public def main (argv : List String) : IO UInt32 := do
     | IO.eprintln s!"millipede-e2e: no target {target}; {usage}"; return 2
   IO.FS.createDirAll dir
   let mut ok := true
-  for (program, expected) in Tests.E2E.programs do
+  let suite :=
+    if toolchain.width.bits == 32 then Tests.E2E.programs32 else Tests.E2E.programs
+  for (program, expected) in suite do
     ok := (← buildInto toolchain dir program expected) && ok
   pure (if ok then 0 else 1)

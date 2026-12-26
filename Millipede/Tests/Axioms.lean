@@ -61,6 +61,9 @@ list changes, so a `sorry` or a new axiom anywhere beneath one of these theorems
 /-- info: 'Millipede.Link.Compose.rv64_ccall' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.Compose.rv64_ccall
 
+/-- info: 'Millipede.Link.Compose.rv32_ccall' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.Compose.rv32_ccall
+
 /-- info: 'Millipede.Lower.statement' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Lower.statement
 
@@ -111,6 +114,15 @@ list changes, so a `sorry` or a new axiom anywhere beneath one of these theorems
 
 /-- info: 'Millipede.RV64.link_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.RV64.link_facts
+
+/-- info: 'Millipede.Link.Compose.rv32_headline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.Compose.rv32_headline
+
+/-- info: 'Millipede.Link.Compose.rv32_cheadline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.Compose.rv32_cheadline
+
+/-- info: 'Millipede.RV32.link_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.RV32.link_facts
 
 /-- info: 'Millipede.X64.decode_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.X64.decode_encode

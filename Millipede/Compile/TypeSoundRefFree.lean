@@ -306,14 +306,12 @@ public theorem fn_refFree {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) :
   split at called <;> try cases called
   rename_i result finals resultIs finalsIs
   have prem : Borrow.NoAlias.Premises ctx (callSites f.body) f passed :=
-    ⟨by
-      rw [premises.width]; exact premises.checked, by
-      rw [premises.width]; exact premises.borrowed, free, premises.calleesRefFree⟩
+    ⟨premises.checked, premises.borrowed, free, premises.calleesRefFree⟩
   let g := Ghost.entry ctx.width (callSites f.body) f entry.targets.length
   have keeps :=
     Borrow.NoAlias.keeps_all ctx f.body g _ prem.calleesRefFree
       (Borrow.NoAlias.entry_good ctx _ f passed world prem entryIs)
-  have sameCtx : g.ctx = entryCheck f := by simp [g, Ghost.entry, entryCheck, premises.width]
+  have sameCtx : g.ctx = entryCheck f ctx.width := by simp [g, Ghost.entry, entryCheck]
   -- the target cells hold no reference at the end, nor what the body finishes with
   obtain ⟨targetsFree, resultFree⟩ :
     (∀ lvl < entry.targets.length, (out.state.cellAt lvl).all refFree = true) ∧

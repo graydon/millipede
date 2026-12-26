@@ -150,7 +150,7 @@ public theorem RealisesCore.mono {L : LinkTarget} {hbits : L.width.bits = L.word
 /-- **Code that realises a symbol's canonical meaning realises its Core meaning.** The converse of
 `realisesCore_canonical`: a Core call of represented arguments is a canonical call, by
 `canonical_realises`, whose outcome represents the Core result. -/
-public theorem canonical_realisesCore {L : LinkTarget} (h64 : L.width = .w64)
+public theorem canonical_realisesCore {L : LinkTarget}
     {hbits : L.width.bits = L.wordBits} {site : CodeSite L} {cost : Option Nat} {core : Core.Env}
     {sigs : String → Option Core.Sig} {sym : String} {sig : Core.Sig} (sigOf : sigs sym = some sig)
     (representable : MeaningRepresentable sig (core sym) L.width)
@@ -164,7 +164,7 @@ public theorem canonical_realisesCore {L : LinkTarget} (h64 : L.width = .w64)
   intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
     represents called
   obtain ⟨outcome, canonical, outRepresents⟩ :=
-    canonical_realises h64 sigOf representable appends (callStack L sp site.need) conv convOk vals
+    canonical_realises sigOf representable appends (callStack L sp site.need) conv convOk vals
       (L.world entry) result (args.map BitVec.toNat) linMem
       (by
         rw [hbits]; exact map_toNat_lt args)
@@ -350,7 +350,7 @@ public structure Realises (program : ProgramCode L) (sym : String) : Prop where
   /-- its stack holds its return address -/
   stackRoom : ∀ addr, program.symbolAddr sym = some addr → L.retBytes ≤ program.symbolStack sym
   /-- its Core meaning gives back what fits its signature -/
-  typed : ∀ sig, program.sigs sym = some sig → TypeSound.MeaningFits sig (program.core sym)
+  typed : ∀ sig, program.sigs sym = some sig → TypeSound.MeaningFits sig (program.core sym) L.width
   /-- its Core meaning only appends events -/
   appends : ∀ args world r, program.core sym args world = some r → world <+: r.world
   /-- its Core meaning gives back no reference when passed none -/
@@ -503,7 +503,7 @@ from `Lower.Sim.cCallMeaning_realises`. -/
 table marks at an address for a symbol and signature is `CEntry.ofSig` of them, and the machine's
 call of it means `cCallMeaning` against the machine's oracle, the machine's call is Core's extern
 call, by `Lower.Sim.cCallMeaning_realises`. -/
-theorem Pending.CCall.of_ofSig {L : LinkTarget} (h64 : L.width = .w64)
+theorem Pending.CCall.of_ofSig {L : LinkTarget}
     (means :
       ∀ env addr sym sig meaning,
         L.cMade env addr sym sig →
@@ -515,7 +515,7 @@ theorem Pending.CCall.of_ofSig {L : LinkTarget} (h64 : L.width = .w64)
   obtain ⟨entry, ofSig, eq⟩ := means env addr sym sig meaning made called
   subst eq
   have helper :
-    ∀ (w : Core.Width) (hw : w = .w64) (hb : w.bits = L.wordBits),
+    ∀ (w : Core.Width) (hb : w.bits = L.wordBits),
       CEntry.ofSig addr sym sig w = .ok entry →
         Lower.RealisesC w free sig
           (({ width := w, env := core, oracle := L.oracle env } : Core.Ctx).callExtern (.cfn sym)
@@ -523,25 +523,25 @@ theorem Pending.CCall.of_ofSig {L : LinkTarget} (h64 : L.width = .w64)
           (fun world words mem out =>
             cCallMeaning (L.oracle env) entry world (words.map (BitVec.ofNat L.wordBits)) mem =
               some (hb ▸ out)) := by
-    rintro _ rfl hb hofSig
+    rintro w hb hofSig
     have hreal := Lower.Sim.cCallMeaning_realises (L.oracle env) hofSig core free
     have f :
-      ∀ {w' : Nat} (h : Core.Width.bits .w64 = w'),
-        Lower.RealisesC .w64 free sig
-            (({ width := .w64, env := core, oracle := L.oracle env } : Core.Ctx).callExtern
+      ∀ {w' : Nat} (h : w.bits = w'),
+        Lower.RealisesC w free sig
+            (({ width := w, env := core, oracle := L.oracle env } : Core.Ctx).callExtern
               (.cfn sym) sig)
             (fun world words mem out =>
-              cCallMeaning (L.oracle env) entry world (words.map (BitVec.ofNat 64)) mem =
+              cCallMeaning (L.oracle env) entry world (words.map (BitVec.ofNat w.bits)) mem =
                 some out) →
-          Lower.RealisesC .w64 free sig
-            (({ width := .w64, env := core, oracle := L.oracle env } : Core.Ctx).callExtern
+          Lower.RealisesC w free sig
+            (({ width := w, env := core, oracle := L.oracle env } : Core.Ctx).callExtern
               (.cfn sym) sig)
             (fun world words mem out =>
               cCallMeaning (L.oracle env) entry world (words.map (BitVec.ofNat w')) mem =
                 some (h ▸ out)) := by
       rintro _ rfl hr; exact hr
     exact f hb hreal
-  exact helper L.width h64 hbits ofSig
+  exact helper L.width hbits ofSig
 
 /-- **The claim holds of a target that keeps a table of C entries.** When the target marks an
 address as a function's C entry exactly when its table holds there the entry `CEntry.ofSig` makes,
@@ -552,9 +552,9 @@ public theorem Pending.CCall.of_table {L : LinkTarget} (entryAt : L.Env → Nat 
       ∀ env addr sym sig,
         L.cMade env addr sym sig →
           ∃ entry, entryAt env addr = some entry ∧ CEntry.ofSig addr sym sig L.width = .ok entry)
-    (call : ∀ env addr, L.cCall env addr = (entryAt env addr).map (cCallMeaning (L.oracle env)))
-    (h64 : L.width = .w64) : Pending.CCall.Statement L :=
-  Pending.CCall.of_ofSig h64 fun env addr sym sig meaning isMade called =>
+    (call : ∀ env addr, L.cCall env addr = (entryAt env addr).map (cCallMeaning (L.oracle env))) :
+    Pending.CCall.Statement L :=
+  Pending.CCall.of_ofSig fun env addr sym sig meaning isMade called =>
     let ⟨entry, found, ofSig⟩ := made env addr sym sig isMade
     ⟨entry, ofSig, by
       rw [call, found] at called; exact (Option.some.inj called).symm⟩
@@ -820,8 +820,7 @@ theorem callee_of_code (fn : FnBuild program) (core : Core.Env) (cost : String �
 
 theorem coreCompiled (fn : FnBuild program) (core : Core.Env) (cost : String → Option Nat)
     (facts : FnFacts program fn)
-    (callees : ∀ sym ∈ fn.sourceCalls, (program.narrow core cost).Realises sym)
-    (h64 : L.width = .w64) :
+    (callees : ∀ sym ∈ fn.sourceCalls, (program.narrow core cost).Realises sym) :
     CoreCompiled program.hbits (program.narrow core cost).coreCtx fn.core fn.flatFn fn.allocated
       program.env (program.placementAt fn.addr) (program.narrow core cost).calls
     where
@@ -838,8 +837,8 @@ theorem coreCompiled (fn : FnBuild program) (core : Core.Env) (cost : String →
           have := fn.dataFits; rw [program.hbits]; omega⟩
       callees := fun sym sig member =>
         have callee := callees sym (fn.mem_sourceCalls_of_callSites member)
-        (canonical_realises h64 (fn.callSigs sym sig member)
-              ((callee.typed sig (fn.callSigs sym sig member)).representable L.width h64)
+        (canonical_realises (fn.callSigs sym sig member)
+              ((callee.typed sig (fn.callSigs sym sig member)).representable L.width)
               callee.appends _).flat
           fun world args mem out called =>
           (show
@@ -968,8 +967,7 @@ public theorem coreWithinBy (proved : L.Facts) (fn : FnBuild program) (facts : F
       ∀ vals,
         machineBound (Lower.tickBoundAt L.width fn.core fn.flatFn vals)
             ((Lin.tickSpan fn.allocated.code).getD 0) length calls ≤
-          bound vals)
-    (h64 : L.width = .w64) :
+          bound vals) :
     RealisesCoreAt L program.hbits program.env (program.placementAt fn.addr).code
       (program.placementAt fn.addr).codeBase
       (L.stackNeed (program.placementAt fn.addr) fn.allocated) (fun vals => some (bound vals))
@@ -981,7 +979,7 @@ public theorem coreWithinBy (proved : L.Facts) (fn : FnBuild program) (facts : F
   refine
     RealisesCoreAt.narrow (fun vals _ _ free called => ⟨?_, fun b' h => ⟨b', h, Nat.le_refl _⟩⟩)
       (core_realises_within (bound := bound) proved Lower.statement
-        (fn.coreCompiled _ _ facts callees' h64)
+        (fn.coreCompiled _ _ facts callees')
         (fn.calleesWithin proved _ _
           (fun sym m => fn.callee_of_code _ _ facts callees' sym (List.mem_append_left _ m)) facts
           callees')
@@ -1016,7 +1014,7 @@ bound is a number, and within no bound otherwise. The declaration is at least `m
 `Lower.tickBound`, which is at least `Lower.tickBoundAt` at every call's arguments, so
 `coreWithinBy` gives the bound. -/
 theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts program fn)
-    (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) (h64 : L.width = .w64) :
+    (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) :
     RealisesCore L program.hbits program.env (program.placementAt fn.addr).code
       (program.placementAt fn.addr).codeBase
       (L.stackNeed (program.placementAt fn.addr) fn.allocated) (program.symbolCost fn.src.name)
@@ -1024,7 +1022,7 @@ theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts pr
   cases symbolIs : program.symbolCost fn.src.name with
   | none =>
     exact
-      core_realises proved Lower.statement (fn.coreCompiled _ _ facts callees h64)
+      core_realises proved Lower.statement (fn.coreCompiled _ _ facts callees)
         (fn.calleesWithin proved program.core program.symbolCost
             (fun sym m => fn.callee_of_code _ _ facts callees sym (List.mem_append_left _ m)) facts
             callees).toRealise
@@ -1039,8 +1037,7 @@ theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts pr
           ⟨bound, rfl, by
             cases h; exact boundLe⟩)
         (coreWithinBy proved fn facts callees lengthOk found callsOk
-          (fun vals => Nat.le_trans (machineBound_mono _ _ _ (Lower.tickBoundAt_le _ _ _ vals)) le)
-          h64)
+          (fun vals => Nat.le_trans (machineBound_mono _ _ _ (Lower.tickBoundAt_le _ _ _ vals)) le))
 
 /-- **A function's code keeps its cost in the sizes of its arguments.** When the declaration of a
 function has a bound in the sizes of its arguments, its code realises the meaning of its body after
@@ -1048,7 +1045,7 @@ the inliner within that bound at the sizes of each call's arguments, by `coreWit
 `Driver.declare_sized`. -/
 public theorem coreWithinSized (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts program fn)
     (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) {sized : Core.SizeLin}
-    (isSized : fn.decl.sizeCost = some sized) (h64 : L.width = .w64) :
+    (isSized : fn.decl.sizeCost = some sized) :
     RealisesCoreAt L program.hbits program.env (program.placementAt fn.addr).code
       (program.placementAt fn.addr).codeBase
       (L.stackNeed (program.placementAt fn.addr) fn.allocated)
@@ -1057,7 +1054,7 @@ public theorem coreWithinSized (proved : L.Facts) (fn : FnBuild program) (facts 
   obtain ⟨length, flatFn, calls, lengthOk, lowered, found, callsOk, le⟩ :=
     Driver.declare_sized fn.declared isSized
   obtain rfl : flatFn = fn.flatFn := Except.ok.inj (lowered.symm.trans fn.lowered);
-  exact coreWithinBy proved fn facts callees lengthOk found callsOk le h64
+  exact coreWithinBy proved fn facts callees lengthOk found callsOk le
 
 /-- **One function realises its declaration** when the symbols it calls realise theirs.
 `core_realises` gives code that realises the meaning of its body after the inliner, which gives
@@ -1066,7 +1063,7 @@ that into a realisation of its canonical meaning, and `coreWithin` bounds its in
 `TypeSound.fn_fits` and `TypeSound.fn_refFree`, and only appends events by `Core.Fn.meaning_world`, each from its
 callees'. -/
 public theorem realises (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts program fn)
-    (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) (h64 : L.width = .w64) :
+    (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) :
     program.Realises fn.src.name := by
   have sameSig : fn.core.sig = fn.src.sig := by rw [fn.inlined]
   have inlined :
@@ -1084,13 +1081,12 @@ public theorem realises (proved : L.Facts) (fn : FnBuild program) (facts : FnFac
             free (facts.source ▸ called))
     cases r; cases r'; cases hr'; exact eq
   have premises :=
-    TypeSound.FnPremises.mk (ctx := program.coreCtx) (f := fn.core) h64 (h64 ▸ facts.checked.1)
-      (h64 ▸ facts.checked.2)
+    TypeSound.FnPremises.mk (ctx := program.coreCtx) (f := fn.core) facts.checked.1 facts.checked.2
       (fun sym sig member =>
         (callees sym (fn.mem_sourceCalls_of_callSites member)).typed sig
           (fn.callSigs sym sig member))
       fun sym member => (callees sym (List.mem_append_left _ member)).refFree
-  have typed : TypeSound.MeaningFits fn.src.sig (program.core fn.src.name) :=
+  have typed : TypeSound.MeaningFits fn.src.sig (program.core fn.src.name) L.width :=
     (sameSig ▸ TypeSound.fn_fits premises).mono inlined
   have appends : ∀ args world r, program.core fn.src.name args world = some r → world <+: r.world :=
     fun _ _ _ called =>
@@ -1122,16 +1118,16 @@ public theorem realises (proved : L.Facts) (fn : FnBuild program) (facts : FnFac
           exact h)
         (Backend.SelTarget.RealisesWithin.mono_need _ fn.stack
           (kind.symm ▸
-            realisesCore_canonical h64 fn.sig (typed.representable L.width h64)
-              (RealisesCore.mono inlined (sameSig ▸ fn.coreWithin proved facts callees h64))))
+            realisesCore_canonical fn.sig (typed.representable L.width)
+              (RealisesCore.mono inlined (sameSig ▸ fn.coreWithin proved facts callees))))
   · cases fn.placed.symm.trans found; obtain ⟨own, isOwn, ownLe⟩ := fn.sized b isSized
     exact
       Backend.SelTarget.RealisesWithin.mono_need _ fn.stack
         (kind.symm ▸
-          realisesCore_canonical h64 (core := fun _ => _) fn.sig
-            ((typed.mono fun _ _ _ _ h => (Core.FnMeaning.restrict_some h).1).representable L.width
-              h64)
-            ((sameSig ▸ fn.coreWithinSized proved facts callees isOwn h64).narrow
+          realisesCore_canonical (core := fun _ => _) fn.sig
+            ((typed.mono fun _ _ _ _ h => (Core.FnMeaning.restrict_some h).1).representable
+              L.width)
+            ((sameSig ▸ fn.coreWithinSized proved facts callees isOwn).narrow
               fun vals world r free h =>
               let ⟨full, inside⟩ := Core.FnMeaning.restrict_some h
               ⟨inlined vals world r free full, fun _ isN =>
@@ -1233,7 +1229,7 @@ declarations the module is compiled against that are not generic are realised. T
 module's functions, with the declarations trusted and `FnBuild.realises` as the step of each
 function. -/
 public theorem realises (proved : L.Facts) (unit : UnitBuild program)
-    (linked : UnitLinked program unit.step) (h64 : L.width = .w64) :
+    (linked : UnitLinked program unit.step) :
     ∀ fn ∈ unit.fns, program.Realises fn.src.name :=
   have composed :=
     realise_parts (Realises := program.Realises) (trusted := fun sym =>
@@ -1248,7 +1244,7 @@ public theorem realises (proved : L.Facts) (unit : UnitBuild program)
               .inl
         part := fun part member callees => by
           obtain ⟨fn, fnMember, rfl⟩ := List.mem_map.mp member;
-          exact fn.realises proved (unit.fnFacts linked fn fnMember) callees h64
+          exact fn.realises proved (unit.fnFacts linked fn fnMember) callees
         trustedRealise := fun _ ⟨decl, member, named, plain⟩ =>
           named ▸ linked.imports decl member plain }
   fun fn member => composed _ (List.mem_map_of_mem member)

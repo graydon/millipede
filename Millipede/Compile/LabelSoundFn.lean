@@ -816,7 +816,7 @@ private theorem noninterferes_of_externs (labels : Callee → Option FnLabels) (
       TypeSound.Typed ⟨.w64, env o, o⟩ x := by
     simpa only [Borrow.NoAlias.fnVisits, he] using
       TypeSound.fn_typed (ctx := ⟨.w64, env o, o⟩)
-        ⟨rfl, prem.checked, prem.borrowed, fun sym sig m => prem.fits sym sig m o, fun sym _ =>
+        ⟨prem.checked, prem.borrowed, fun sym sig m => prem.fits sym sig m o, fun sym _ =>
           prem.envOk.refFree sym o⟩
         (world := w) fit
   have len : (own.params.map (·.at inst')).length = f.sig.params.length := by simpa using plen

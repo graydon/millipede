@@ -120,7 +120,7 @@ private theorem seq_typed {ctx : Ctx} {first second : Exp} (okFirst : VisitsType
     rw [same t typedF] at typed
     exact
       okSecond scope st' ty
-        (run.sub ⟨run.ok.width, run.ok.vars, storeF⟩ rfl (fun _ m => by simp [visits, evalF, m])
+        (run.sub ⟨run.ok.vars, storeF⟩ rfl rfl (fun _ m => by simp [visits, evalF, m])
           (fun _ m => by simp [callSites, m]))
         typed x member
 
@@ -202,7 +202,7 @@ private theorem iterate_typed {ctx : Ctx} {scope : Scope} {s : Scalar} {body : E
     (runBody :
       ∀ i st,
         i < h →
-          StoreOk scope.tys st →
+          StoreOk scope.tys st scope.check.width →
           (∀ x ∈ visits ctx body (st.push (.scalar s i)), x.valueBelow ctx) →
           Run ctx ⟨(scope.check.push (.scalar s) .counter).withLoop true, scope.tys ++ [.scalar s]⟩
             body (st.push (.scalar s i)))
@@ -210,7 +210,7 @@ private theorem iterate_typed {ctx : Ctx} {scope : Scope} {s : Scalar} {body : E
       ∃ tb, Check.typeOf ((scope.check.push (.scalar s) .counter).withLoop true) body = .ok tb) :
     ∀ count counter st,
       count = 0 ∨ counter + count ≤ h →
-        StoreOk scope.tys st →
+        StoreOk scope.tys st scope.check.width →
         (∀
           x ∈
             visitIterate (fun i s' => visits ctx body (s'.push (.scalar s i)))
@@ -255,7 +255,6 @@ private theorem loop_typed {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat}
   split at member <;> try simp at member
   rename_i l h gotL gotH
   obtain ⟨small, member⟩ := member
-  replace small : h - l ≤ limit := by omega
   obtain ⟨-, -, typedBody, runBody⟩ := loop_body_run run typed gotH
   exact
     iterate_typed okBody runBody typedBody (h - l) l st.tick (by omega)
@@ -288,7 +287,7 @@ end
 
 /-- Every visit of a run of a checked function, passed what fits its signature, is typed. -/
 public theorem fn_typed {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) {passed : List Val}
-    {world : World} (passedFit : Each PassedFits f.sig.params passed) :
+    {world : World} (passedFit : Each (PassedFits · · ctx.width) f.sig.params passed) :
     ∀ x ∈ Borrow.NoAlias.fnVisits ctx f passed world, Typed ctx x := by
   intro x member
   unfold Borrow.NoAlias.fnVisits at member
@@ -306,7 +305,8 @@ public theorem fn_typed {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) {pass
 
 /-- In a store of its types every slice lies within its array, because the array is of an array
 type as long as the slice's type says. -/
-public theorem StoreOk.within {tys : List Ty} {st : State} (store : StoreOk tys st) : st.SlicesWithin := by
+public theorem StoreOk.within {width : Width} {tys : List Ty} {st : State}
+    (store : StoreOk tys st width) : st.SlicesWithin := by
   intro idx array start len got
   have lt : idx < st.cells.length := (List.getElem?_eq_some_iff.mp got).1
   have cell : st.cellAt (st.cells.length - 1 - idx) = some (.slice array start len) := by
@@ -347,7 +347,8 @@ at. -/
 public theorem Typed.passed {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List Atom} {st : State}
     (typed : Typed ctx ⟨.call callee sig args, st⟩) {vals passed : List Val}
     (got : args.mapM (Atom.eval ctx.width st.cells) = some vals)
-    (passedIs : st.passArgs sig.params vals = some passed) : Each PassedFits sig.params passed := by
+    (passedIs : st.passArgs sig.params vals = some passed) :
+    Each (PassedFits · · ctx.width) sig.params passed := by
   obtain ⟨scope, ty, run, typedCall⟩ := typed
   obtain ⟨-, checked⟩ := Lower.Sim.typed_call typedCall
   have params : ∀ ty ∈ sig.params, Borrow.NoAlias.paramTyOk ty = true := by
@@ -355,7 +356,7 @@ public theorem Typed.passed {ctx : Ctx} {callee : Callee} {sig : Sig} {args : Li
     split at typedCall
     · exact absurd typedCall (by simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind])
     · exact (Borrow.NoAlias.ofSig_ok ‹_›).1
-  exact passArgs_fits run.ok.store (run.ok.args checked (run.width ▸ got)) params passedIs
+  exact run.width ▸ passArgs_fits run.ok.store (run.ok.args checked (run.width ▸ got)) params passedIs
 
 private theorem checkArgs_at {ctx : Check.Ctx} :
     ∀ {tys : List Ty} {args : List Atom},

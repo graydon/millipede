@@ -37,14 +37,14 @@ of the slices, from worlds with the same public part and against oracles that ag
 calls, that both give back, agree on the public part of the world after them, on the result when it
 is public, and on each public final value. This is a `Prop`. -/
 @[expose] public def Noninterferes (labels : Callee → Option FnLabels) (params : List Ty) (own : CallLabels)
-    (meaning : Oracle → FnMeaning) : Prop :=
+    (meaning : Oracle → FnMeaning) (width : Width := .w64) : Prop :=
   ∀ (o₁ o₂ : Oracle) (args₁ args₂ : List Val) (w₁ w₂ : World) (r₁ r₂ : CallResult),
     OraclesAgree labels o₁ o₂ →
       publicTrace labels w₁ = publicTrace labels w₂ →
       PublicAgree own.params args₁ args₂ →
       ShapeAgree own.slices args₁ args₂ →
-      Each PassedFits params args₁ →
-      Each PassedFits params args₂ →
+      Each (PassedFits · · width) params args₁ →
+      Each (PassedFits · · width) params args₂ →
       meaning o₁ args₁ w₁ = some r₁ →
       meaning o₂ args₂ w₂ = some r₂ →
       publicTrace labels r₁.world = publicTrace labels r₂.world ∧
