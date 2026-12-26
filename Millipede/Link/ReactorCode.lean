@@ -92,7 +92,7 @@ every verified object format's loader guarantees. -/
 public theorem load_stack {L : LinkTarget} {config : Loader.LoadConfig} {file : List UInt8}
     {loaded : Loader.Loaded} (loads : L.toolchain.objectFormat.load config file = .ok loaded) :
     Loader.StackPlaced 0 config loaded
-      (if L.textLayout.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) :=
+      (match L.textLayout.machine.width with | .w32 => 2 ^ 32 - 1 | .w64 => 2 ^ 47) :=
   (ObjectFormat.elf_verified L.textLayout.machine).loadStack config file loaded loads
 
 /-! ## What the link gives -/

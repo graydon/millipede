@@ -25,7 +25,7 @@ open Millipede.Obj Millipede.Bytes Millipede.Loader
 
 /-! ## Little-endian fields -/
 
-private theorem ident_length : ident.length = 16 := by decide
+private theorem ident64_length : ident64.length = 16 := by decide
 
 private theorem ident32_length : ident32.length = 16 := by decide
 
@@ -39,78 +39,85 @@ private theorem readLe_here_le {c v : Nat} {rest : List UInt8} (fits : v < 256 ^
   rw [readLe_eq, List.drop_zero, take_le_append]
   exact (leValue_le c v).trans (Nat.mod_eq_of_lt fits)
 
-/-- A file header takes `fileHeaderSize` bytes. -/
-public theorem _root_.Millipede.Elf.FileHeader.bytes_length (header : FileHeader) :
-    header.bytes.length = fileHeaderSize := by
-  simp only [FileHeader.bytes, List.length_append, ident_length, length_le, fileHeaderSize]
+/-- An ELF64 file header takes `fileHeaderSize64` bytes. -/
+public theorem _root_.Millipede.Elf.FileHeader.bytes64_length (header : FileHeader) :
+    header.bytes64.length = fileHeaderSize64 := by
+  simp only [FileHeader.bytes64, List.length_append, ident64_length, length_le, fileHeaderSize64]
 
-/-- What follows a file header starts at `fileHeaderSize`. -/
-theorem drop_fileHeader (header : FileHeader) (rest : List UInt8) (k : Nat) :
-    (header.bytes ++ rest).drop (fileHeaderSize + k) = rest.drop k := by
-  rw [← header.bytes_length, List.drop_length_add_append]
+/-- What follows an ELF64 file header starts at `fileHeaderSize64`. -/
+theorem drop_fileHeader64 (header : FileHeader) (rest : List UInt8) (k : Nat) :
+    (header.bytes64 ++ rest).drop (fileHeaderSize64 + k) = rest.drop k := by
+  rw [← header.bytes64_length, List.drop_length_add_append]
 
-/-- A file header starts with the ELF magic, class and byte order. -/
-public theorem _root_.Millipede.Elf.FileHeader.read_magic (header : FileHeader) (rest : List UInt8) :
-    (header.bytes ++ rest).take 8 = ident.take 8 := by
-  simp only [FileHeader.bytes, List.append_assoc]
+/-- An ELF64 file header starts with the ELF64 magic, class and byte order. -/
+public theorem _root_.Millipede.Elf.FileHeader.read_magic64 (header : FileHeader)
+    (rest : List UInt8) : (header.bytes64 ++ rest).take 8 = ident64.take 8 := by
+  simp only [FileHeader.bytes64, List.append_assoc]
   rw [List.take_append_of_le_length
       (by
-        rw [ident_length]; decide)]
+        rw [ident64_length]; decide)]
 
-/-- The file type of a file header reads back, when it fits in 16 bits. -/
-public theorem _root_.Millipede.Elf.FileHeader.read_fileType (header : FileHeader) (rest : List UInt8)
-    (fits : header.fileType < 2 ^ 16) : readLe (header.bytes ++ rest) 16 2 = header.fileType := by
-  simp only [FileHeader.bytes, List.append_assoc, readLe_skip ident_length, Nat.le_refl,
+/-- The file type of an ELF64 file header reads back, when it fits in 16 bits. -/
+public theorem _root_.Millipede.Elf.FileHeader.read_fileType64 (header : FileHeader)
+    (rest : List UInt8) (fits : header.fileType < 2 ^ 16) :
+    readLe (header.bytes64 ++ rest) 16 2 = header.fileType := by
+  simp only [FileHeader.bytes64, List.append_assoc, readLe_skip ident64_length, Nat.le_refl,
     Nat.sub_self]
   exact readLe_here_le (by omega)
 
-/-- The machine of a file header reads back as its number. -/
-public theorem _root_.Millipede.Elf.FileHeader.read_machine (header : FileHeader) (rest : List UInt8) :
-    readLe (header.bytes ++ rest) 18 2 = header.machine.number := by
-  simp only [FileHeader.bytes, List.append_assoc, readLe_skip ident_length,
+/-- The machine of an ELF64 file header reads back as its number. -/
+public theorem _root_.Millipede.Elf.FileHeader.read_machine64 (header : FileHeader)
+    (rest : List UInt8) : readLe (header.bytes64 ++ rest) 18 2 = header.machine.number := by
+  simp only [FileHeader.bytes64, List.append_assoc, readLe_skip ident64_length,
     readLe_skip (length_le _ _), Nat.reduceLeDiff, Nat.reduceSub]
   exact readLe_here_le (by cases header.machine <;> decide)
 
-/-- The entry of a file header reads back, when it fits in 64 bits. -/
-public theorem _root_.Millipede.Elf.FileHeader.read_entry (header : FileHeader) (rest : List UInt8)
-    (fits : header.entry < 2 ^ 64) : readLe (header.bytes ++ rest) 24 8 = header.entry := by
-  simp only [FileHeader.bytes, List.append_assoc, readLe_skip ident_length,
+/-- The entry of an ELF64 file header reads back, when it fits in 64 bits. -/
+public theorem _root_.Millipede.Elf.FileHeader.read_entry64 (header : FileHeader)
+    (rest : List UInt8) (fits : header.entry < 2 ^ 64) :
+    readLe (header.bytes64 ++ rest) 24 8 = header.entry := by
+  simp only [FileHeader.bytes64, List.append_assoc, readLe_skip ident64_length,
     readLe_skip (length_le _ _), Nat.reduceLeDiff, Nat.reduceSub]
   exact readLe_here_le (by omega)
 
-/-- The program header offset of a file header reads back, when it fits in 64 bits. -/
-public theorem _root_.Millipede.Elf.FileHeader.read_phoff (header : FileHeader) (rest : List UInt8)
-    (fits : header.phoff < 2 ^ 64) : readLe (header.bytes ++ rest) 32 8 = header.phoff := by
-  simp only [FileHeader.bytes, List.append_assoc, readLe_skip ident_length,
+/-- The program header offset of an ELF64 file header reads back, when it fits in 64 bits. -/
+public theorem _root_.Millipede.Elf.FileHeader.read_phoff64 (header : FileHeader)
+    (rest : List UInt8) (fits : header.phoff < 2 ^ 64) :
+    readLe (header.bytes64 ++ rest) 32 8 = header.phoff := by
+  simp only [FileHeader.bytes64, List.append_assoc, readLe_skip ident64_length,
     readLe_skip (length_le _ _), Nat.reduceLeDiff, Nat.reduceSub]
   exact readLe_here_le (by omega)
 
-/-- The section header offset of a file header reads back, when it fits in 64 bits. -/
-public theorem _root_.Millipede.Elf.FileHeader.read_shoff (header : FileHeader) (rest : List UInt8)
-    (fits : header.shoff < 2 ^ 64) : readLe (header.bytes ++ rest) 40 8 = header.shoff := by
-  simp only [FileHeader.bytes, List.append_assoc, readLe_skip ident_length,
+/-- The section header offset of an ELF64 file header reads back, when it fits in 64 bits. -/
+public theorem _root_.Millipede.Elf.FileHeader.read_shoff64 (header : FileHeader)
+    (rest : List UInt8) (fits : header.shoff < 2 ^ 64) :
+    readLe (header.bytes64 ++ rest) 40 8 = header.shoff := by
+  simp only [FileHeader.bytes64, List.append_assoc, readLe_skip ident64_length,
     readLe_skip (length_le _ _), Nat.reduceLeDiff, Nat.reduceSub]
   exact readLe_here_le (by omega)
 
-/-- The number of program headers of a file header reads back, when it fits in 16 bits. -/
-public theorem _root_.Millipede.Elf.FileHeader.read_phnum (header : FileHeader) (rest : List UInt8)
-    (fits : header.phnum < 2 ^ 16) : readLe (header.bytes ++ rest) 56 2 = header.phnum := by
-  simp only [FileHeader.bytes, List.append_assoc, readLe_skip ident_length,
+/-- The number of program headers of an ELF64 file header reads back, when it fits in 16 bits. -/
+public theorem _root_.Millipede.Elf.FileHeader.read_phnum64 (header : FileHeader)
+    (rest : List UInt8) (fits : header.phnum < 2 ^ 16) :
+    readLe (header.bytes64 ++ rest) 56 2 = header.phnum := by
+  simp only [FileHeader.bytes64, List.append_assoc, readLe_skip ident64_length,
     readLe_skip (length_le _ _), Nat.reduceLeDiff, Nat.reduceSub]
   exact readLe_here_le (by omega)
 
-/-- The number of section headers of a file header reads back, when it fits in 16 bits. -/
-public theorem _root_.Millipede.Elf.FileHeader.read_shnum (header : FileHeader) (rest : List UInt8)
-    (fits : header.shnum < 2 ^ 16) : readLe (header.bytes ++ rest) 60 2 = header.shnum := by
-  simp only [FileHeader.bytes, List.append_assoc, readLe_skip ident_length,
+/-- The number of section headers of an ELF64 file header reads back, when it fits in 16 bits. -/
+public theorem _root_.Millipede.Elf.FileHeader.read_shnum64 (header : FileHeader)
+    (rest : List UInt8) (fits : header.shnum < 2 ^ 16) :
+    readLe (header.bytes64 ++ rest) 60 2 = header.shnum := by
+  simp only [FileHeader.bytes64, List.append_assoc, readLe_skip ident64_length,
     readLe_skip (length_le _ _), Nat.reduceLeDiff, Nat.reduceSub]
   exact readLe_here_le (by omega)
 
-/-- The index of the section names' table of a file header reads back, when it fits in 16
-bits. -/
-public theorem _root_.Millipede.Elf.FileHeader.read_shstrndx (header : FileHeader) (rest : List UInt8)
-    (fits : header.shstrndx < 2 ^ 16) : readLe (header.bytes ++ rest) 62 2 = header.shstrndx := by
-  simp only [FileHeader.bytes, List.append_assoc, readLe_skip ident_length,
+/-- The index of the section names' table of an ELF64 file header reads back, when it fits in
+16 bits. -/
+public theorem _root_.Millipede.Elf.FileHeader.read_shstrndx64 (header : FileHeader)
+    (rest : List UInt8) (fits : header.shstrndx < 2 ^ 16) :
+    readLe (header.bytes64 ++ rest) 62 2 = header.shstrndx := by
+  simp only [FileHeader.bytes64, List.append_assoc, readLe_skip ident64_length,
     readLe_skip (length_le _ _), Nat.reduceLeDiff, Nat.reduceSub]
   exact readLe_here_le (by omega)
 
@@ -208,9 +215,9 @@ public theorem _root_.Millipede.Elf.FileHeader.read_shstrndx32 (header : FileHea
 @[expose] public def stackHeader : ProgramHeader :=
   { type := ptGnuStack, flags := 6, offset := 0, vaddr := 0, fileSize := 0, memSize := 0 }
 
-/-- The numbers of a placed segment's program header fit in 64 bits. This is proof-only
+/-- The numbers of a placed segment's ELF64 program header fit in 64 bits. This is proof-only
 evidence. -/
-structure HeaderFits (placed : PlacedSegment) : Prop where
+structure HeaderFits64 (placed : PlacedSegment) : Prop where
   /-- the segment's offset in the file -/
   offset : placed.offset < 2 ^ 64
   /-- the segment's address -/
@@ -220,24 +227,25 @@ structure HeaderFits (placed : PlacedSegment) : Prop where
   /-- the segment's size in memory -/
   memSize : placed.segment.memSize < 2 ^ 64
 
-/-- The program header of a segment reads back, whatever bytes follow it, when its numbers fit in
-64 bits. -/
-theorem readProgramHeader_load (placed : PlacedSegment) (fits : HeaderFits placed)
-    (rest : List UInt8) : readProgramHeader (loadHeaderBytes placed ++ rest) 0 = placed.header := by
+/-- The ELF64 program header of a segment reads back, whatever bytes follow it, when its numbers fit
+in 64 bits. -/
+theorem readProgramHeader64_load (placed : PlacedSegment) (fits : HeaderFits64 placed)
+    (rest : List UInt8) :
+    readProgramHeader64 (loadHeaderBytes64 placed ++ rest) 0 = placed.header := by
   obtain ⟨offset, vaddr, fileSize, memSize⟩ := fits
   have flags : segmentFlags placed.segment.kind < 2 ^ 32 := by cases placed.segment.kind <;> decide
   have pt : ptLoad < 2 ^ 32 := by decide
-  simp only [readProgramHeader, loadHeaderBytes, List.append_assoc, PlacedSegment.header,
+  simp only [readProgramHeader64, loadHeaderBytes64, List.append_assoc, PlacedSegment.header,
     Nat.zero_add, readLe_skip (length_le _ _), Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl,
     Nat.sub_self]
   rw [readLe_here_le (by omega), readLe_here_le (by omega), readLe_here_le (by omega),
     readLe_here_le (by omega), readLe_here_le (by omega), readLe_here_le (by omega)]
 
-/-- The program header of the stack reads back. -/
-theorem readProgramHeader_stack (rest : List UInt8) :
-    readProgramHeader (stackHeaderBytes ++ rest) 0 = stackHeader := by
-  simp [readProgramHeader, readLe_eq, stackHeaderBytes, drop_le_append, take_le_append, leValue_le,
-    stackHeader, ptGnuStack, zeros, Core.Layout.bytesToNat]
+/-- The ELF64 program header of the stack reads back. -/
+theorem readProgramHeader64_stack (rest : List UInt8) :
+    readProgramHeader64 (stackHeaderBytes64 ++ rest) 0 = stackHeader := by
+  simp [readProgramHeader64, readLe_eq, stackHeaderBytes64, drop_le_append, take_le_append,
+    leValue_le, stackHeader, ptGnuStack, zeros, Core.Layout.bytesToNat]
 
 /-- The numbers of a placed segment's ELF32 program header fit in 32 bits. This is proof-only
 evidence. -/
@@ -273,64 +281,64 @@ theorem readProgramHeader32_stack (rest : List UInt8) :
 
 /-! ## Where the writer puts the segments -/
 
-/-- The file offset of the first segment's bytes, after the file header and the program
-headers. -/
-@[expose] public def segmentsStart (image : Image) : Nat :=
-  fileHeaderSize + (image.segments.length + 1) * programHeaderSize
+/-- The file offset of the first segment's bytes in an ELF64 executable, after the file header and
+the program headers. -/
+@[expose] public def segmentsStart64 (image : Image) : Nat :=
+  fileHeaderSize64 + (image.segments.length + 1) * programHeaderSize64
 
-/-- The segments of an image as the writer places them in the file. -/
-@[expose] public def placedSegments (image : Image) : List PlacedSegment :=
-  placeSegments pageSize (segmentsStart image) image.segments
+/-- The segments of an image as the ELF64 writer places them in the file. -/
+@[expose] public def placedSegments64 (image : Image) : List PlacedSegment :=
+  placeSegments pageSize (segmentsStart64 image) image.segments
 
-/-- The file header the writer gives an image. -/
-@[expose] public def executableHeader (image : Image) : FileHeader :=
+/-- The file header the ELF64 writer gives an image. -/
+@[expose] public def executableHeader64 (image : Image) : FileHeader :=
   { fileType := if image.positionIndependent then 3 else 2, machine := image.machine,
-    entry := image.entry, phoff := fileHeaderSize, phnum := image.segments.length + 1, shoff := 0,
+    entry := image.entry, phoff := fileHeaderSize64, phnum := image.segments.length + 1, shoff := 0,
     shnum := 0, shstrndx := 0 }
 
-/-- The bytes the writer puts before the first segment: the file header and the program
+/-- The bytes the ELF64 writer puts before the first segment: the file header and the program
 headers. -/
-@[expose] public def executablePrefix (image : Image) : List UInt8 :=
-  (executableHeader image).bytes ++ ((placedSegments image).map loadHeaderBytes).flatten ++
-    stackHeaderBytes
+@[expose] public def executablePrefix64 (image : Image) : List UInt8 :=
+  (executableHeader64 image).bytes64 ++ ((placedSegments64 image).map loadHeaderBytes64).flatten ++
+    stackHeaderBytes64
 
-/-- An executable is its headers followed by its segments. -/
-theorem executableBytes_eq (image : Image) :
+/-- An ELF64 executable is its headers followed by its segments. -/
+theorem executableBytes64_eq (image : Image) :
     executableBytes64 image =
-      executablePrefix image ++ segmentBodies (segmentsStart image) (placedSegments image) :=
+      executablePrefix64 image ++ segmentBodies (segmentsStart64 image) (placedSegments64 image) :=
   (rfl)
 
-/-- An executable starts with its file header. -/
-public theorem executableBytes_header (image : Image) :
+/-- An ELF64 executable starts with its file header. -/
+public theorem executableBytes64_header (image : Image) :
     executableBytes64 image =
-      (executableHeader image).bytes ++
-        (((placedSegments image).map loadHeaderBytes).flatten ++ stackHeaderBytes ++
-          segmentBodies (segmentsStart image) (placedSegments image)) := by
-  simp [executableBytes_eq, executablePrefix]
+      (executableHeader64 image).bytes64 ++
+        (((placedSegments64 image).map loadHeaderBytes64).flatten ++ stackHeaderBytes64 ++
+          segmentBodies (segmentsStart64 image) (placedSegments64 image)) := by
+  simp [executableBytes64_eq, executablePrefix64]
 
-/-- A program header takes `programHeaderSize` bytes. -/
-public theorem loadHeaderBytes_length (placed : PlacedSegment) :
-    (loadHeaderBytes placed).length = programHeaderSize := by
-  simp [loadHeaderBytes, length_le, programHeaderSize]
+/-- An ELF64 program header takes `programHeaderSize64` bytes. -/
+public theorem loadHeaderBytes64_length (placed : PlacedSegment) :
+    (loadHeaderBytes64 placed).length = programHeaderSize64 := by
+  simp [loadHeaderBytes64, length_le, programHeaderSize64]
 
-/-- The headers of an executable end where its segments start. -/
-public theorem executablePrefix_length (image : Image) :
-    (executablePrefix image).length = segmentsStart image := by
-  simp [executablePrefix, FileHeader.bytes_length, stackHeaderBytes, length_le, zeros,
-    length_flatten_records _ loadHeaderBytes_length, placedSegments, segmentsStart,
-    placeSegments_length, fileHeaderSize, programHeaderSize]
+/-- The headers of an ELF64 executable end where its segments start. -/
+public theorem executablePrefix64_length (image : Image) :
+    (executablePrefix64 image).length = segmentsStart64 image := by
+  simp [executablePrefix64, FileHeader.bytes64_length, stackHeaderBytes64, length_le, zeros,
+    length_flatten_records _ loadHeaderBytes64_length, placedSegments64, segmentsStart64,
+    placeSegments_length, fileHeaderSize64, programHeaderSize64]
   omega
 
-/-- The bytes of each placed segment lie in the file at the segment's offset. -/
-public theorem executableBytes_segment {image : Image} {placed : PlacedSegment}
-    (mem : placed ∈ placedSegments image) :
+/-- The bytes of each placed segment lie in the ELF64 file at the segment's offset. -/
+public theorem executableBytes64_segment {image : Image} {placed : PlacedSegment}
+    (mem : placed ∈ placedSegments64 image) :
     ∃ before tail : List UInt8,
       executableBytes64 image = before ++ placed.segment.bytes ++ tail ∧
         before.length = placed.offset := by
   obtain ⟨before, tail, split, length⟩ := segmentBodies_split (by decide) mem
-  refine ⟨executablePrefix image ++ before, tail, ?_, ?_⟩
-  · rw [executableBytes_eq, placedSegments, split]; simp
-  · simp [executablePrefix_length]; omega
+  refine ⟨executablePrefix64 image ++ before, tail, ?_, ?_⟩
+  · rw [executableBytes64_eq, placedSegments64, split]; simp
+  · simp [executablePrefix64_length]; omega
 
 /-- The file offset of the first segment's bytes in an ELF32 executable. -/
 @[expose] public def segmentsStart32 (image : Image) : Nat :=
@@ -411,88 +419,93 @@ public structure ImageFits (image : Image) : Prop where
   /-- the image imports nothing, which a static ELF executable cannot -/
   imports : image.imports = []
   /-- the entry address fits in a word -/
-  entry : image.entry < if image.machine.is32Bit then 2 ^ 32 else 2 ^ 64
+  entry : image.entry < match image.machine.width with | .w32 => 2 ^ 32 | .w64 => 2 ^ 64
   /-- the program headers, one per segment and one for the stack, number fewer than `2^16` -/
   count : image.segments.length + 1 < 2 ^ 16
   /-- each segment's address and memory size fit in a word -/
   segments :
     ∀ segment ∈ image.segments,
-      segment.vaddr < (if image.machine.is32Bit then 2 ^ 32 else 2 ^ 64) ∧
-        segment.memSize < (if image.machine.is32Bit then 2 ^ 32 else 2 ^ 64)
+      segment.vaddr < (match image.machine.width with | .w32 => 2 ^ 32 | .w64 => 2 ^ 64) ∧
+        segment.memSize < (match image.machine.width with | .w32 => 2 ^ 32 | .w64 => 2 ^ 64)
   /-- the segment sizes keep every file offset and file size within range -/
   bytes :
-    if image.machine.is32Bit then
+    match image.machine.width with
+    | .w32 =>
       (image.segments.map fun segment => segment.bytes.length + pageSize).sum +
           fileHeaderSize32 + (image.segments.length + 1) * programHeaderSize32 <
         2 ^ 32
-    else ∀ segment ∈ image.segments, segment.bytes.length < 2 ^ 47
+    | .w64 => ∀ segment ∈ image.segments, segment.bytes.length < 2 ^ 47
 
 /-- The file the writer gives for an image that fits is shorter than `2^32` (32-bit) or `2^64`
 (64-bit) bytes. -/
 public theorem ImageFits.file {image : Image} (fits : ImageFits image) :
-    (executableBytes image).length < if image.machine.is32Bit then 2 ^ 32 else 2 ^ 64 := by
-  by_cases h32 : image.machine.is32Bit
-  · simp only [executableBytes, h32, ite_true]
+    (executableBytes image).length <
+      match image.machine.width with | .w32 => 2 ^ 32 | .w64 => 2 ^ 64 := by
+  cases h : image.machine.width
+  · simp only [executableBytes, h]
     have bodies := segmentBodies_length_le_sum (by decide : 0 < pageSize) (segmentsStart32 image)
       image.segments
     have hBytes := fits.bytes
-    simp only [h32, ite_true] at hBytes
+    simp only [h] at hBytes
     rw [executableBytes32_eq, List.length_append, executablePrefix32_length]
     simp only [placedSegments32, segmentsStart32] at bodies ⊢
     omega
-  · simp only [executableBytes, h32, Bool.false_eq_true, ite_false]
+  · simp only [executableBytes, h]
     have hBytes := fits.bytes
-    simp only [h32, Bool.false_eq_true, ite_false] at hBytes
+    simp only [h] at hBytes
     have bodies :=
-      segmentBodies_length_le (by decide : 0 < pageSize) (segmentsStart image) image.segments
+      segmentBodies_length_le (by decide : 0 < pageSize) (segmentsStart64 image) image.segments
         (fun segment mem => Nat.le_of_lt (hBytes segment mem))
     have count := fits.count
-    rw [executableBytes_eq, List.length_append, executablePrefix_length]
-    simp only [placedSegments, segmentsStart, fileHeaderSize, programHeaderSize, pageSize] at bodies ⊢
+    rw [executableBytes64_eq, List.length_append, executablePrefix64_length]
+    simp only [placedSegments64, segmentsStart64, fileHeaderSize64, programHeaderSize64,
+      pageSize] at bodies ⊢
     have := Nat.mul_le_mul_right (2 ^ 47 + 4096) (Nat.le_of_lt count); omega
 
-/-- A program header reads the same from the bytes after its offset. -/
-public theorem readProgramHeader_drop (file : List UInt8) (offset : Nat) :
-    readProgramHeader file offset = readProgramHeader (file.drop offset) 0 := by
-  simp [readProgramHeader, readLe_eq, List.drop_drop]
+/-- An ELF64 program header reads the same from the bytes after its offset. -/
+public theorem readProgramHeader64_drop (file : List UInt8) (offset : Nat) :
+    readProgramHeader64 file offset = readProgramHeader64 (file.drop offset) 0 := by
+  simp [readProgramHeader64, readLe_eq, List.drop_drop]
 
-/-- The program header of a segment of a 64-bit image that fits reads back. -/
-theorem readProgramHeader_placed {image : Image} (h64 : image.machine.is32Bit = false)
-    (fits : ImageFits image) {placed : PlacedSegment} (mem : placed ∈ placedSegments image) :
-    ∀ rest, readProgramHeader (loadHeaderBytes placed ++ rest) 0 = placed.header := fun rest => by
-  obtain ⟨before, tail, split, length⟩ := executableBytes_segment mem
+/-- The ELF64 program header of a segment of a 64-bit image that fits reads back. -/
+theorem readProgramHeader64_placed {image : Image} (h64 : image.machine.width = .w64)
+    (fits : ImageFits image) {placed : PlacedSegment} (mem : placed ∈ placedSegments64 image) :
+    ∀ rest, readProgramHeader64 (loadHeaderBytes64 placed ++ rest) 0 = placed.header :=
+  fun rest => by
+  obtain ⟨before, tail, split, length⟩ := executableBytes64_segment mem
   have short := fits.file; rw [executableBytes, h64] at short
-  simp only [Bool.false_eq_true, ite_false] at short
   rw [split] at short; simp at short
   have inImage : placed.segment ∈ image.segments := by
-    rw [← placeSegments_segments pageSize (segmentsStart image) image.segments]
+    rw [← placeSegments_segments pageSize (segmentsStart64 image) image.segments]
     exact List.mem_map_of_mem mem
   have seg := fits.segments _ inImage
-  simp only [h64, Bool.false_eq_true, ite_false] at seg
-  exact readProgramHeader_load placed ⟨by omega, seg.1, by omega, seg.2⟩ rest
+  simp only [h64] at seg
+  exact readProgramHeader64_load placed ⟨by omega, seg.1, by omega, seg.2⟩ rest
 
-/-- The program headers of the file the 64-bit writer gives read back as one per segment and the
+/-- The program headers of the file the ELF64 writer gives read back as one per segment and the
 stack's. Each header is found in the table with `drop_flatten_records`. -/
-public theorem programHeaders_executableBytes {image : Image} (h64 : image.machine.is32Bit = false)
+public theorem programHeaders_executableBytes64 {image : Image} (h64 : image.machine.width = .w64)
     (fits : ImageFits image) :
     (List.range (image.segments.length + 1)).map
         (fun i =>
-          readProgramHeader (executableBytes64 image) (fileHeaderSize + i * programHeaderSize)) =
-      (placedSegments image).map PlacedSegment.header ++ [stackHeader] := by
-  have count : (placedSegments image).length = image.segments.length := placeSegments_length _ _ _
+          readProgramHeader64 (executableBytes64 image)
+            (fileHeaderSize64 + i * programHeaderSize64)) =
+      (placedSegments64 image).map PlacedSegment.header ++ [stackHeader] := by
+  have count : (placedSegments64 image).length = image.segments.length :=
+    placeSegments_length _ _ _
   apply List.ext_getElem (by simp [count])
   intro i inRange _
   simp only [List.getElem_map, List.getElem_range]
-  rw [readProgramHeader_drop, executableBytes_header, drop_fileHeader, List.append_assoc]
+  rw [readProgramHeader64_drop, executableBytes64_header, drop_fileHeader64, List.append_assoc]
   simp only [List.length_map, List.length_range] at inRange
   by_cases last : i = image.segments.length
   · subst last
-    rw [List.drop_left' (by rw [length_flatten_records _ loadHeaderBytes_length, count]),
-      readProgramHeader_stack, List.getElem_append_right (by simp [count])]
+    rw [List.drop_left' (by rw [length_flatten_records _ loadHeaderBytes64_length, count]),
+      readProgramHeader64_stack, List.getElem_append_right (by simp [count])]
     simp [count]
-  · have before : i < (placedSegments image).length := by omega
-    rw [drop_flatten_records _ loadHeaderBytes_length _ _ before,
-      readProgramHeader_placed h64 fits (List.getElem_mem before),
+  · have before : i < (placedSegments64 image).length := by omega
+    rw [drop_flatten_records _ loadHeaderBytes64_length _ _ before,
+      readProgramHeader64_placed h64 fits (List.getElem_mem before),
       List.getElem_append_left (by simpa using before)]
     simp
 
@@ -502,23 +515,23 @@ public theorem readProgramHeader32_drop (file : List UInt8) (offset : Nat) :
   simp [readProgramHeader32, readLe_eq, List.drop_drop]
 
 /-- The ELF32 program header of a segment of a 32-bit image that fits reads back. -/
-theorem readProgramHeader32_placed {image : Image} (h32 : image.machine.is32Bit = true)
+theorem readProgramHeader32_placed {image : Image} (h32 : image.machine.width = .w32)
     (fits : ImageFits image) {placed : PlacedSegment} (mem : placed ∈ placedSegments32 image) :
     ∀ rest, readProgramHeader32 (loadHeaderBytes32 placed ++ rest) 0 = placed.header :=
   fun rest => by
   obtain ⟨before, tail, split, length⟩ := executableBytes32_segment mem
-  have short := fits.file; rw [executableBytes, h32] at short; simp only [ite_true] at short
+  have short := fits.file; rw [executableBytes, h32] at short
   rw [split] at short; simp at short
   have inImage : placed.segment ∈ image.segments := by
     rw [← placeSegments_segments pageSize (segmentsStart32 image) image.segments]
     exact List.mem_map_of_mem mem
   have seg := fits.segments _ inImage
-  simp only [h32, ite_true] at seg
+  simp only [h32] at seg
   exact readProgramHeader32_load placed ⟨by omega, seg.1, by omega, seg.2⟩ rest
 
 /-- The program headers of the file the ELF32 writer gives read back as one per segment and the
 stack's. -/
-public theorem programHeaders_executableBytes32 {image : Image} (h32 : image.machine.is32Bit = true)
+public theorem programHeaders_executableBytes32 {image : Image} (h32 : image.machine.width = .w32)
     (fits : ImageFits image) :
     (List.range (image.segments.length + 1)).map
         (fun i =>
@@ -552,7 +565,7 @@ theorem load64_ok {machine : Machine} {config : LoadConfig} {file : List UInt8} 
     let bias : Nat := if readLe file 16 2 = 3 then config.loadBias else 0
     let headers : List ProgramHeader :=
       (List.range (readLe file 56 2)).map fun i =>
-        readProgramHeader file (readLe file 32 8 + i * programHeaderSize)
+        readProgramHeader64 file (readLe file 32 8 + i * programHeaderSize64)
     checkStack 0 config = .ok () ∧
       loaded =
         Loaded.ofSegments config
@@ -588,25 +601,25 @@ theorem load32_ok {machine : Machine} {config : LoadConfig} {file : List UInt8} 
 /-- Every state the ELF loader gives places the stack. -/
 public theorem load_stackPlaced {machine : Machine} {config : LoadConfig} {file : List UInt8}
     {loaded : Loaded} (loads : load machine config file = .ok loaded) :
-    StackPlaced 0 config loaded (if machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) := by
-  by_cases h32 : machine.is32Bit
-  · simp only [load, h32, ite_true] at loads ⊢
+    StackPlaced 0 config loaded (match machine.width with | .w32 => 2 ^ 32 - 1 | .w64 => 2 ^ 47) := by
+  cases h : machine.width
+  · simp only [load, h] at loads ⊢
     exact (load32_ok loads).2 ▸ stackPlaced_ofSegments (load32_ok loads).1 _ _
-  · simp only [load, h32, Bool.false_eq_true, ite_false] at loads ⊢
+  · simp only [load, h] at loads ⊢
     exact (load64_ok loads).2 ▸ stackPlaced_ofSegments (load64_ok loads).1 _ _
 
 /-- The ELF64 loader maps the segments the program headers of the file name as `imageMapping`
 does. -/
-theorem segmentMappings_executableBytes (image : Image) (bias : Nat) :
-    ((placedSegments image).map PlacedSegment.header).map
+theorem segmentMappings_executableBytes64 (image : Image) (bias : Nat) :
+    ((placedSegments64 image).map PlacedSegment.header).map
         (segmentMapping (executableBytes64 image) bias) =
       image.segments.map (imageMapping bias) := by
   conv =>
-    rhs; rw [← placeSegments_segments pageSize (segmentsStart image) image.segments]
+    rhs; rw [← placeSegments_segments pageSize (segmentsStart64 image) image.segments]
   simp only [List.map_map]
   apply List.map_congr_left
   intro placed mem
-  obtain ⟨before, tail, split, length⟩ := executableBytes_segment mem
+  obtain ⟨before, tail, split, length⟩ := executableBytes64_segment mem
   cases kind : placed.segment.kind <;>
     simp [segmentMapping, imageMapping, PlacedSegment.header, split, ← length, segmentFlags, kind]
 
@@ -629,18 +642,18 @@ theorem segmentMappings_executableBytes32 (image : Image) (bias : Nat) :
 and `ET_EXEC` otherwise. -/
 theorem executableBytes_fileType (image : Image) :
     readLe (executableBytes image) 16 2 = if image.positionIndependent then 3 else 2 := by
-  by_cases h32 : image.machine.is32Bit
-  · simp only [executableBytes, h32, ite_true]
+  cases h : image.machine.width
+  · simp only [executableBytes, h]
     rw [executableBytes32_header,
       FileHeader.read_fileType32 _ _
         (by
           simp only [executableHeader32]; split <;> decide)]
     rfl
-  · simp only [executableBytes, h32, Bool.false_eq_true, ite_false]
-    rw [executableBytes_header,
-      FileHeader.read_fileType _ _
+  · simp only [executableBytes, h]
+    rw [executableBytes64_header,
+      FileHeader.read_fileType64 _ _
         (by
-          simp only [executableHeader]; split <;> decide)]
+          simp only [executableHeader64]; split <;> decide)]
     rfl
 
 /-- Loading the file the writer gives for an image whose numbers fit the file's fields gives the
@@ -653,23 +666,18 @@ public theorem load_executableBytes {config : LoadConfig} {image : Image} (fits 
       load image.machine config (executableBytes image) = .ok loaded →
         loaded = Loaded.ofImage config image := by
   intro loaded loads
-  have loadsOnly :
-      ((placedSegments image).map PlacedSegment.header ++ [stackHeader]).filter
-          (fun header => header.type = ptLoad) =
-        (placedSegments image).map PlacedSegment.header := by
-      simp [List.filter_append, stackHeader, ptLoad, ptGnuStack, PlacedSegment.header]
   have bias :
       (if (if image.positionIndependent then 3 else 2) = 3 then config.loadBias else 0) =
         if image.positionIndependent then config.loadBias else 0 := by
       cases image.positionIndependent <;> rfl
-  by_cases h32 : image.machine.is32Bit
-  · simp only [load, executableBytes, h32, ite_true] at loads
+  cases h : image.machine.width
+  · simp only [load, executableBytes, h] at loads
     have phoff : readLe (executableBytes32 image) 28 4 = fileHeaderSize32 :=
       executableBytes32_header image ▸
         FileHeader.read_phoff32 _ _ (by simp [executableHeader32, fileHeaderSize32])
     have phnum : readLe (executableBytes32 image) 44 2 = image.segments.length + 1 :=
       executableBytes32_header image ▸ FileHeader.read_phnum32 _ _ fits.count
-    have hEntry := fits.entry; simp only [h32, ite_true] at hEntry
+    have hEntry := fits.entry; simp only [h] at hEntry
     have entry : readLe (executableBytes32 image) 24 4 = image.entry :=
       executableBytes32_header image ▸ FileHeader.read_entry32 _ _ hEntry
     have loadsOnly32 :
@@ -680,28 +688,32 @@ public theorem load_executableBytes {config : LoadConfig} {image : Image} (fits 
     have shape := (load32_ok loads).2
     have ft : readLe (executableBytes32 image) 16 2 = if image.positionIndependent then 3 else 2 := by
       have := executableBytes_fileType image
-      simp only [executableBytes, h32, ite_true] at this
+      simp only [executableBytes, h] at this
       exact this
-    simp only [ft, phoff, phnum, entry, programHeaders_executableBytes32 h32 fits, loadsOnly32,
+    simp only [ft, phoff, phnum, entry, programHeaders_executableBytes32 h fits, loadsOnly32,
       bias, segmentMappings_executableBytes32] at shape
     rw [Loaded.ofImage_of_imports fits.imports]; exact shape
-  · simp only [load, executableBytes, h32, Bool.false_eq_true, ite_false] at loads
-    have phoff : readLe (executableBytes64 image) 32 8 = fileHeaderSize :=
-      executableBytes_header image ▸
-        FileHeader.read_phoff _ _ (by simp [executableHeader, fileHeaderSize])
+  · simp only [load, executableBytes, h] at loads
+    have phoff : readLe (executableBytes64 image) 32 8 = fileHeaderSize64 :=
+      executableBytes64_header image ▸
+        FileHeader.read_phoff64 _ _ (by simp [executableHeader64, fileHeaderSize64])
     have phnum : readLe (executableBytes64 image) 56 2 = image.segments.length + 1 :=
-      executableBytes_header image ▸ FileHeader.read_phnum _ _ fits.count
-    have hEntry := fits.entry; simp only [h32, Bool.false_eq_true, ite_false] at hEntry
+      executableBytes64_header image ▸ FileHeader.read_phnum64 _ _ fits.count
+    have hEntry := fits.entry; simp only [h] at hEntry
     have entry : readLe (executableBytes64 image) 24 8 = image.entry :=
-      executableBytes_header image ▸ FileHeader.read_entry _ _ hEntry
+      executableBytes64_header image ▸ FileHeader.read_entry64 _ _ hEntry
+    have loadsOnly64 :
+      ((placedSegments64 image).map PlacedSegment.header ++ [stackHeader]).filter
+          (fun header => header.type = ptLoad) =
+        (placedSegments64 image).map PlacedSegment.header := by
+      simp [List.filter_append, stackHeader, ptLoad, ptGnuStack, PlacedSegment.header]
     have shape := (load64_ok loads).2
     have ft : readLe (executableBytes64 image) 16 2 = if image.positionIndependent then 3 else 2 := by
       have := executableBytes_fileType image
-      simp only [executableBytes, h32, Bool.false_eq_true, ite_false] at this
+      simp only [executableBytes, h] at this
       exact this
-    simp only [ft, phoff, phnum, entry,
-      programHeaders_executableBytes (Bool.eq_false_iff.mpr h32) fits, loadsOnly, bias,
-      segmentMappings_executableBytes] at shape
+    simp only [ft, phoff, phnum, entry, programHeaders_executableBytes64 h fits, loadsOnly64,
+      bias, segmentMappings_executableBytes64] at shape
     rw [Loaded.ofImage_of_imports fits.imports]; exact shape
 
 /-- **The loader refuses a load bias that is not page aligned**, so the bias of a position
@@ -712,38 +724,38 @@ public theorem load_bias_aligned {machine : Machine} {config : LoadConfig} {imag
     (independent : image.positionIndependent = true) : config.loadBias % pageSize = 0 := by
   have ft : readLe (executableBytes image) 16 2 = 3 := by
     rw [executableBytes_fileType, independent]; rfl
-  by_cases h32 : machine.is32Bit
+  cases h : machine.width
   · unfold ObjectFormat.elf load load32 at loads
-    simp only [h32, ite_true, ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false,
-      and_false, false_or] at loads
+    simp only [h, ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
+      false_or] at loads
     obtain ⟨-, -, -, -, aligned, -⟩ := loads
     simpa [ft] using aligned
   · unfold ObjectFormat.elf load load64 at loads
-    simp only [h32, Bool.false_eq_true, ite_false, ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and,
-      exists_false, and_false, false_or] at loads
+    simp only [h, ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
+      false_or] at loads
     obtain ⟨-, -, -, -, aligned, -⟩ := loads
     simpa [ft] using aligned
 
 /-- An image `imageFits` accepts fits the fields of its ELF executable. -/
 public theorem imageFits_fits {image : Image} (fits : imageFits image = true) : ImageFits image := by
-  by_cases h32 : image.machine.is32Bit
-  · simp only [imageFits, h32, ite_true, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
+  cases h : image.machine.width
+  · simp only [imageFits, h, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
       List.isEmpty_iff] at fits
     exact
-      ⟨fits.1.1.1.1, by simp only [h32, ite_true]; exact fits.1.1.1.2, fits.1.1.2,
+      ⟨fits.1.1.1.1, by simp only [h]; exact fits.1.1.1.2, fits.1.1.2,
         fun segment mem => by
-          simp only [h32, ite_true]
+          simp only [h]
           exact ⟨(fits.2 segment mem).1, (fits.2 segment mem).2⟩,
-        by simp only [h32, ite_true]; exact fits.1.2⟩
-  · simp only [imageFits, h32, Bool.false_eq_true, ite_false, Bool.and_eq_true,
-      decide_eq_true_eq, List.all_eq_true, List.isEmpty_iff] at fits
+        by simp only [h]; exact fits.1.2⟩
+  · simp only [imageFits, h, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
+      List.isEmpty_iff] at fits
     exact
-      ⟨fits.1.1.1, by simp only [h32, Bool.false_eq_true, ite_false]; exact fits.1.1.2, fits.1.2,
+      ⟨fits.1.1.1, by simp only [h]; exact fits.1.1.2, fits.1.2,
         fun segment mem => by
-          simp only [h32, Bool.false_eq_true, ite_false]
+          simp only [h]
           exact ⟨(fits.2 segment mem).1.1, (fits.2 segment mem).1.2⟩,
         by
-          simp only [h32, Bool.false_eq_true, ite_false]
+          simp only [h]
           exact fun segment mem => (fits.2 segment mem).2⟩
 
 /-- **What the loader of Linux checks of the mappings it gives**: no two of them overlap, and each
@@ -756,12 +768,11 @@ public theorem load_mappings {machine : Machine} {config : LoadConfig} {file : L
       ∀ mapping ∈ loaded.mappings,
         mapping.bytes.length ≤ mapping.region.size ∧
           mapping.region.base + mapping.region.size ≤
-            (if machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) := by
-  by_cases h32 : machine.is32Bit
+            (match machine.width with | .w32 => 2 ^ 32 - 1 | .w64 => 2 ^ 47) := by
+  cases h : machine.width
   · unfold ObjectFormat.elf load load32 at loads
-    simp only [h32, ite_true, ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false,
-      and_false, false_or] at loads
-    simp only [h32, ite_true]
+    simp only [h, ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
+      false_or] at loads
     obtain ⟨-, -, -, -, -, _, loop, -, _, checked, disjoint, final⟩ := loads
     simp only [pure, Except.pure, Except.ok.injEq] at final
     subst final
@@ -786,9 +797,8 @@ public theorem load_mappings {machine : Machine} {config : LoadConfig} {file : L
       have := stack.2.1; have := stack.2.2.1.2
       omega
   · unfold ObjectFormat.elf load load64 at loads
-    simp only [h32, Bool.false_eq_true, ite_false, ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and,
-      exists_false, and_false, false_or] at loads
-    simp only [h32, Bool.false_eq_true, ite_false]
+    simp only [h, ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
+      false_or] at loads
     obtain ⟨-, -, -, -, -, _, loop, -, _, checked, disjoint, final⟩ := loads
     simp only [pure, Except.pure, Except.ok.injEq] at final
     subst final

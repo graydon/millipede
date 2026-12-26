@@ -35,7 +35,7 @@ public structure ProgramHeader where
   deriving DecidableEq, Repr
 
 /-- The ELF64 program header at `offset` of a file. -/
-@[expose] public def readProgramHeader (file : List UInt8) (offset : Nat) : ProgramHeader :=
+@[expose] public def readProgramHeader64 (file : List UInt8) (offset : Nat) : ProgramHeader :=
   { type := readLe file offset 4, flags := readLe file (offset + 4) 4,
     offset := readLe file (offset + 8) 8, vaddr := readLe file (offset + 16) 8,
     fileSize := readLe file (offset + 32) 8, memSize := readLe file (offset + 40) 8 }
@@ -54,10 +54,10 @@ public structure ProgramHeader where
     executable := header.flags % 2 = 1, bytes := (file.drop header.offset).take header.fileSize }
 
 /-- Load an ELF64 executable for `machine`, or refuse it when Linux would not run it as the
-model describes. -/
+model describes: its loadable segments must lie at or below `2^47`. -/
 @[expose] public def load64 (machine : Machine) (config : LoadConfig) (file : List UInt8) :
     Except String Loaded := do
-  if file.take 8 ≠ ident.take 8 then
+  if file.take 8 ≠ ident64.take 8 then
     throw "not an ELF64 little-endian file"
   let fileType : Nat := readLe file 16 2
   if fileType ≠ 2 ∧ fileType ≠ 3 then
@@ -66,10 +66,10 @@ model describes. -/
     throw "not a file for the machine"
   let phoff : Nat := readLe file 32 8
   let phnum : Nat := readLe file 56 2
-  if phnum ≠ 0 ∧ readLe file 54 2 ≠ programHeaderSize then
+  if phnum ≠ 0 ∧ readLe file 54 2 ≠ programHeaderSize64 then
     throw "unexpected program header size"
   let headers : List ProgramHeader :=
-    (List.range phnum).map fun i => readProgramHeader file (phoff + i * programHeaderSize)
+    (List.range phnum).map fun i => readProgramHeader64 file (phoff + i * programHeaderSize64)
   let bias : Nat := if fileType = 3 then config.loadBias else 0
   if bias % pageSize ≠ 0 then
     throw "the load bias is not page aligned"
@@ -134,12 +134,15 @@ each other nor the stack, and whose stack is not executable, and the stack must 
 `checkStack`. -/
 @[expose] public def load (machine : Machine) (config : LoadConfig) (file : List UInt8) :
     Except String Loaded :=
-  if machine.is32Bit then load32 machine config file else load64 machine config file
+  match machine.width with
+  | .w32 => load32 machine config file
+  | .w64 => load64 machine config file
 
 /-- Whether the numbers of an image fit the fields of the ELF executable written for it, which
 imports nothing. -/
 @[expose] public def imageFits (image : Image) : Bool :=
-  if image.machine.is32Bit then
+  match image.machine.width with
+  | .w32 =>
     image.imports.isEmpty && decide (image.entry < 2 ^ 32) &&
       decide (image.segments.length + 1 < 2 ^ 16) &&
       decide
@@ -148,7 +151,7 @@ imports nothing. -/
           2 ^ 32) &&
       image.segments.all fun segment =>
         decide (segment.vaddr < 2 ^ 32) && decide (segment.memSize < 2 ^ 32)
-  else
+  | .w64 =>
     image.imports.isEmpty && decide (image.entry < 2 ^ 64) &&
       decide (image.segments.length + 1 < 2 ^ 16) &&
       image.segments.all fun segment =>
@@ -159,10 +162,13 @@ end Millipede.Elf
 
 namespace Millipede
 
-/-- The object format of Linux on a machine: ELF64 files, Millipede's linker, which refuses an
-image that does not fit an ELF executable, and the loader model of Linux. -/
+/-- The object format of Linux on a machine: ELF32 or ELF64 files, Millipede's linker, which
+refuses an image that does not fit an ELF executable, and the loader model of Linux. -/
 @[expose] public def ObjectFormat.elf (machine : Obj.Machine) : ObjectFormat where
-  name := "ELF64"
+  name :=
+    match machine.width with
+    | .w32 => "ELF32"
+    | .w64 => "ELF64"
   writeObject := Elf.relocatableBytes
   readObject := Elf.readRelocatable
   normalize := Elf.normalize
@@ -174,6 +180,9 @@ image that does not fit an ELF executable, and the loader model of Linux. -/
     return image
   writeExecutable := Elf.executableBytes
   load := Elf.load machine
-  stackMaxTop := if machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47
+  stackMaxTop :=
+    match machine.width with
+    | .w32 => 2 ^ 32 - 1
+    | .w64 => 2 ^ 47
 
 end Millipede

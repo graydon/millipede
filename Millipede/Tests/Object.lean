@@ -18,9 +18,9 @@ the addresses the linker gives, the fields it patches, its refusals, and that lo
 written executable gives the state `Loader.Loaded.ofImage` describes, as
 `Elf.load_executableBytes` proves for every image that fits. Seeding the bug of an addend off
 by one in `Linker.relocField` fails the guards on the patched fields, and seeding a wrong offset
-in `Elf.loadHeaderBytes` fails the guard on the loaded mappings. Reading back the written sample
+in `Elf.loadHeaderBytes64` fails the guard on the loaded mappings. Reading back the written sample
 objects gives them in the writer's form, as `Elf.readRelocatable_relocatableBytes` proves for
-every well-formed object, and seeding a symbol index off by one in `Elf.readReloc` fails those
+every well-formed object, and seeding a symbol index off by one in `Elf.readReloc64` fails those
 guards.
 -/
 

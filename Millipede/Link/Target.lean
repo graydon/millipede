@@ -224,7 +224,7 @@ public structure Facts : Prop where
   placed at a function's address is aligned -/
   codeAlign_dvd : L.codeAlign ∣ L.textLayout.fnAlign
   /-- the object machine's address width matches `wordBits` -/
-  machine32 : L.textLayout.machine.is32Bit = decide (L.wordBits = 32)
+  machineWidth : L.textLayout.machine.width.bits = L.wordBits
 
 /-- Selection is correct, as `Backend.select_correct` proves it from the target's laws. -/
 public theorem Facts.select {L : LinkTarget} (proved : L.Facts) : L.SelectCorrect :=
@@ -232,18 +232,21 @@ public theorem Facts.select {L : LinkTarget} (proved : L.Facts) : L.SelectCorrec
 
 /-- The loader's `stackMaxTop` fits in `L.wordBits`. -/
 public theorem Facts.stackMaxTop_lt {L : LinkTarget} (proved : L.Facts) :
-    (if L.textLayout.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) < 2 ^ L.wordBits := by
-  rcases proved.wordBits_eq with h | h <;> simp [proved.machine32, h]
+    (match L.textLayout.machine.width with | .w32 => 2 ^ 32 - 1 | .w64 => 2 ^ 47) <
+      2 ^ L.wordBits := by
+  have hw := proved.machineWidth
+  cases h : L.textLayout.machine.width <;> simp_all [Obj.WordWidth.bits] <;> rw [← hw] <;> decide
 
 /-- The loader's `stackMaxTop` is at most `2^47`. -/
-public theorem Facts.stackMaxTop_le_47 {L : LinkTarget} (proved : L.Facts) :
-    (if L.textLayout.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) ≤ 2 ^ 47 := by
-  rcases proved.wordBits_eq with h | h <;> simp [proved.machine32, h]
+public theorem Facts.stackMaxTop_le_47 {L : LinkTarget} (_proved : L.Facts) :
+    (match L.textLayout.machine.width with | .w32 => 2 ^ 32 - 1 | .w64 => 2 ^ 47) ≤ 2 ^ 47 := by
+  cases L.textLayout.machine.width <;> decide
 
 /-- The loader's segment upper bound is strictly below `2^L.wordBits`. -/
 public theorem Facts.mappingBound_lt {L : LinkTarget} (proved : L.Facts) :
-    (if L.textLayout.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) < 2 ^ L.wordBits := by
-  rcases proved.wordBits_eq with h | h <;> simp [proved.machine32, h]
+    (match L.textLayout.machine.width with | .w32 => 2 ^ 32 - 1 | .w64 => 2 ^ 47) <
+      2 ^ L.wordBits := by
+  exact proved.stackMaxTop_lt
 
 end LinkTarget
 

@@ -108,7 +108,7 @@ public theorem link_facts_of {W : Type} [Repr W] {xlen : Nat} {spec : TargetSpec
     (hcodeLen :
       ∀ fn count instrs,
         codeLength fn = .ok count → spec.kit.select fn = .ok instrs → instrs.length ≤ count)
-    (hmachine32 : textLayout.machine.is32Bit = decide (xlen = 32))
+    (hmachineWidth : textLayout.machine.width.bits = xlen)
     (hfnAlign : textLayout.fnAlign = 16) :
     Link.LinkTarget.Facts
       { toSelTarget := t
@@ -163,6 +163,6 @@ public theorem link_facts_of {W : Type} [Repr W] {xlen : Nat} {spec : TargetSpec
       cCall_keepsRegions := fun _ _ _ isC _ _ _ _ called => (cCall_outcome isC called).2
       fnAlign_dvd_page := by rw [hfnAlign]; decide
       codeAlign_dvd := by simp [hfnAlign]
-      machine32 := hmachine32 }
+      machineWidth := hmachineWidth }
 
 end Millipede.RV
