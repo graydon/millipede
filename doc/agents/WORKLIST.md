@@ -165,20 +165,25 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
     `Dwarf.load_executableBytes_eq` (172 lines). Disjoint cleanup subagent launched
     (`taskset -c 6-11`); earlier SSH Stage 3 findings (`c225c73d`) remain folded into Track 1C
     & Track 2S Pass S1 after SSH Stage 4 lands.
-  - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `824f573c` (2026-12-26T01:40Z,
-    covering `7d986cbb..824f573c`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
-    `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (591 modules audited, 0 findings; 13+4
-    seeded refusals ok), and independent `research` diff review (`ba3500cf`) all pass.
+  - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `373e1af0` (2026-12-26T13:40Z,
+    covering `824f573c..373e1af0`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
+    `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (593 modules audited, 0 findings; 13+4
+    seeded refusals ok), and independent `research` diff review (`6d17dd1c`) all pass.
     `check-hooks.sh` reports only the pre-existing Dec 8 `/home/dev/.millipede-guard.pin` mismatch
     for the 6 guard files modified Dec 8–18 (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`,
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
-    `scripts/githooks` and no guard files changed since `7d986cbb` or differ from `HEAD`.
+    `scripts/githooks` and no guard files changed since `824f573c` or differ from `HEAD`.
 - **Queued consolidated roadmap (self-contained, bottom-up, batched to avoid throwaway work):**
   - *Reference:* Subagents executing Tracks 1A–1D, 2W, and 2S MUST consult
     `doc/plans/theorem_shopping_list.md` for full theorem sketches, TCB boundaries, required
     infrastructure, dependency layers, and Section 4 bug details (notably items `A1`–`A5`,
     `B1`–`B3`, `C1`–`C5`, `D1`–`D3`, `E5` part 1, `F1`, `F4.1`/`F4.2`, `F5`, and Section 4
     #1–#9).
+  0. **Track 1D-Followup (after `01b26648` hygiene cleanup lands) — Core per-field `LabelCheck` + `LabelSound`:**
+     - Generalize `Compile/LabelCheck.lean` (`Cell` / `fnOk`) and `Compile/LabelSound*.lean` to
+       check per-field `Secret` struct labels in Core (removing the `info.perField` bypass at
+       `Compile/LabelCheck.lean:535`) so `LabelSound.statement` covers reactor functions with
+       `Secret` struct fields (`D1`).
   1. **Track 1B (after SSH Stage 4 lands) — Examples pruning & `Lib/Crypto` consolidation:**
      - Move CRC-32 (`Examples/Net/Udp.lean`) → `Millipede/Lib/Crc32.lean` (updating `Gzip/` &
        `Lz4/`).
