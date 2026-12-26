@@ -96,41 +96,41 @@ mp prove hasIndex by
 -- is already checked, and kept in `bufs.init`.
 set_option mp.autoProve false in
 mp def onDatagram (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer)
-    (bufs : &mut Bufs) (n : usize) requires n ≤ 2048 ∧ slot < 16 ∧ peer.Inv
+    (pkeys : &mut (Secret PeerKeys)) (bufs : &mut Bufs) (n : usize) requires n ≤ 2048 ∧ slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
   if rx.datagram[0] == 1 then
-    onInit (&iface) slot (&mut peer) (&rx) (&mut bufs) n
+    onInit (&iface) slot (&mut peer) (&mut pkeys) (&rx) (&mut bufs) n
   else if rx.datagram[0] == 3 then
     onCookie iface.now (&peer.conf) (&mut peer.marks) (&rx.datagram) n
   else if rx.datagram[0] == 2 then
-    onResponse (&iface) slot (&mut peer) (&rx) (&mut bufs) n
+    onResponse (&iface) slot (&mut peer) (&mut pkeys) (&rx) (&mut bufs) n
   else
-    onTransport (&iface) slot (&mut peer) (&rx) (&mut bufs) n
+    onTransport (&iface) slot (&mut peer) (&mut pkeys) (&rx) (&mut bufs) n
 
 mp prove onDatagram by
   intro ctx meets world
-  have h_init := fun iface slot peer rx bufs n w =>
+  have h_init := fun iface slot peer pkeys rx bufs n w =>
     Millipede.Effect.call_triple
       (meets "Millipede.Examples.Wg.onInit" onInit.coreSpec (by simp [onDatagram.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, peer, rx, bufs, n) w
-  have h_resp := fun iface slot peer rx bufs n w =>
+      (iface, slot, peer, pkeys, rx, bufs, n) w
+  have h_resp := fun iface slot peer pkeys rx bufs n w =>
     Millipede.Effect.call_triple
       (meets "Millipede.Examples.Wg.onResponse" onResponse.coreSpec (by simp [onDatagram.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, peer, rx, bufs, n) w
-  have h_tr := fun iface slot peer rx bufs n w =>
+      (iface, slot, peer, pkeys, rx, bufs, n) w
+  have h_tr := fun iface slot peer pkeys rx bufs n w =>
     Millipede.Effect.call_triple
       (meets "Millipede.Examples.Wg.onTransport" onTransport.coreSpec (by simp [onDatagram.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, peer, rx, bufs, n) w
+      (iface, slot, peer, pkeys, rx, bufs, n) w
   dsimp only at h_init h_resp h_tr
   mp_vcgen [h_init, h_resp, h_tr]
   all_goals try clear h_init h_resp h_tr meets
@@ -150,24 +150,27 @@ mp prove onDatagram by
 
 -- Take the datagram of `n` bytes in `rx` for the peer in slot `k` of the table.
 set_option mp.autoProve false in
-mp def takeFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (k : usize)
-    (bufs : &mut Bufs) (n : usize) requires k < 16 ∧ n ≤ 2048 ∧ AllInv peers
+mp def takeFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
+    (peerKeys : &mut Arr PeerKeys 16) (k : usize) (bufs : &mut Bufs) (n : usize)
+    requires k < 16 ∧ n ≤ 2048 ∧ AllInv peers
     ensures AllInv peers' ∧
       protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do
   let mut p := peers[k]
-  onDatagram (&iface) (&rx) k.toUInt64 (&mut p) (&mut bufs) n
+  let mut pk := peerKeys[k]
+  onDatagram (&iface) (&rx) k.toUInt64 (&mut p) (&mut pk) (&mut bufs) n
   peers[k] := p
+  peerKeys[k] := pk
 
 mp prove takeFor by
   intro ctx meets world
-  have h_dg := fun iface rx slot peer bufs n w =>
+  have h_dg := fun iface rx slot peer pkeys bufs n w =>
     Millipede.Effect.call_triple
       (meets "_private.Millipede.Examples.Wg.WgTable.0.Millipede.Examples.Wg.onDatagram"
         onDatagram.coreSpec (by simp [takeFor.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, rx, slot, peer, bufs, n) w
+      (iface, rx, slot, peer, pkeys, bufs, n) w
   dsimp only at h_dg
   mp_vcgen [h_dg]
   all_goals try clear h_dg meets
@@ -182,18 +185,97 @@ mp prove takeFor by
     (try mp_split_hyps)
     first | done | exact True.intro | omega | grind [AllInv, slot_toNat, view_lift, allInv_set]
 
+private theorem view_noop {iface iface' : Iface} {rx : Rx} {peers : Vector Peer 16}
+    {t : List Event} (hrecvs : iface'.recvs = iface.recvs)
+    (h : (peerMon 0 (ctxOf iface rx)).run peers[0].mon.phase t = some peers[0].mon.phase) :
+    protocol.run (view iface rx peers) t = some (view iface' rx peers) := by
+  have hv := view_lift (iface := iface) (rx := rx) (peers := peers) (k := 0) (by omega) h
+  simp only [Vector.set_getElem_self] at hv
+  rwa [show view iface' rx peers = view iface rx peers by simp [view, ctxOf, hrecvs]]
+
+-- Check `mac1`/cookie load-shedding, open an initiation, and dispatch to the matching peer.
+set_option mp.autoProve false in
+mp def takeInitiation (iface : &mut Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
+    (peerKeys : &mut Arr PeerKeys 16) (bufs : &mut Bufs) (n : usize)
+    requires n ≤ 2048 ∧ rx.datagram[0] = 1 ∧ AllInv peers
+    ensures iface'.recvs = iface.recvs ∧ AllInv peers' ∧
+      protocol.run (view iface rx peers) events = some (view iface' rx peers') : Unit := do
+  if !checkInitiationLoad (&mut iface) (&rx) (&mut bufs) then
+    return
+  if !takeInit (&iface.priv) (&iface.pub) (&rx.datagram) (&mut bufs.init) then
+    return
+  let mut found : usize := 16
+  for j in 0...<16 do
+    let conf := peers[j].conf
+    if j.toUInt64 < iface.peers && sameKey (&conf.statics.peer) (&bufs.init.peer) then
+      found := j
+  if found ≥ 16 then
+    return
+  takeFor (&iface) (&rx) (&mut peers) (&mut peerKeys) found (&mut bufs) n
+
+mp prove takeInitiation by
+  intro ctx meets world
+  have h_cl := fun iface rx bufs w =>
+    Millipede.Effect.call_triple
+      (meets "Millipede.Examples.Wg.checkInitiationLoad" checkInitiationLoad.coreSpec
+        (by simp [takeInitiation.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, bufs) w
+  have h_tf := fun iface rx peers peerKeys k bufs n w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.WgTable.0.Millipede.Examples.Wg.takeFor" takeFor.coreSpec
+        (by simp [takeInitiation.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, peers, peerKeys, k, bufs, n) w
+  dsimp only at h_cl h_tf
+  mp_vcgen [h_cl, h_tf]
+  all_goals try clear h_cl h_tf meets
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
+  all_goals
+    mp_admitted_args
+    (try mp_split_hyps)
+    have := Millipede.Effect.pow_bits_ge ctx.width
+    (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+      Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+      Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Bool.and_eq_true,
+      Millipede.Data.toVal_usize, takeInitiation.sig, checkInitiationLoad.sig, takeFor.sig] at *)
+    (try simp only [takeInitiation.Pre, takeInitiation.Post, checkInitiationLoad.Pre,
+      checkInitiationLoad.Post, takeFor.Pre, takeFor.Post, Scalar.toNat_usize,
+      decide_eq_true_eq, true_and] at *)
+    (try mp_split_hyps)
+    first
+    | done
+    | exact True.intro
+    | omega
+    | (refine ⟨_, ‹_ = world ++ _›, ‹_ = iface.recvs›, ‹AllInv _›, ?_⟩
+       first
+       | exact view_noop ‹_ = iface.recvs› (‹∀ p, _› _)
+       | (rw [Trace.Monitor.run_append, view_noop ‹_ = iface.recvs› (‹∀ p, _› _)]; exact ‹_›))
+    | (refine ⟨_, ‹_ = world ++ _›, ‹AllInv _›, ?_⟩
+       first
+       | exact view_noop ‹_ = iface.recvs› (‹∀ p, _› _)
+       | (rw [Trace.Monitor.run_append, view_noop ‹_ = iface.recvs› (‹∀ p, _› _)]; exact ‹_›))
+    | grind [Trace.Monitor.run_append, view_noop, view, ctxOf, List.append_nil,
+        List.append_assoc]
+
 -- Take the datagram of `n` bytes in `rx` for the peer it is for: by the receiver index it carries,
 -- that of a session or, for a response or a cookie reply, that of the initiation in progress, or,
--- for an initiation whose first MAC holds, by the static key it opens to, which it keeps with the
--- rest of the initiation in `bufs.init`. The peer is found here, not by a function that returns
--- its slot, because the check of a call that passes the table asks that each of its 160 `Bool`s
--- be 0 or 1, which `grind` does not finish.
+-- for an initiation, checking `mac1`/cookie load-shedding and opening to the matching peer.
 set_option mp.autoProve false in
-public mp def takeDatagram (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs : &mut Bufs)
-    (n : usize) requires n ≤ 2048 ∧ AllInv peers
-    ensures AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do
+public mp def takeDatagram (iface : &mut Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
+    (peerKeys : &mut Arr PeerKeys 16) (bufs : &mut Bufs) (n : usize)
+    requires n ≤ 2048 ∧ AllInv peers
+    ensures iface'.recvs = iface.recvs ∧ AllInv peers' ∧
+      protocol.run (view iface rx peers) events = some (view iface' rx peers') : Unit := do
   let kind := rx.datagram[0]
+  if kind == 1 && n == initiationLen then
+    takeInitiation (&mut iface) (&rx) (&mut peers) (&mut peerKeys) (&mut bufs) n
+    return
   let mut found : usize := 16
   if kind == 4 && n ≥ 32 then
     let idx := le32At (&rx.datagram) 4
@@ -209,44 +291,43 @@ public mp def takeDatagram (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16
       let hs := peers[j].hs
       if hs.active && hs.sender == idx then
         found := j
-  else if kind == 1 && n == initiationLen then
-    if !initMacOk (&iface.pub) (&rx.datagram) then
-      return
-    if !takeInit (&iface.priv) (&iface.pub) (&rx.datagram) (&mut bufs.init) then
-      return
-    for j in 0...<16 do
-      let conf := peers[j].conf
-      if j.toUInt64 < iface.peers && sameKey (&conf.statics.peer) (&bufs.init.peer) then
-        found := j
   if found ≥ 16 then
     return
-  takeFor (&iface) (&rx) (&mut peers) found (&mut bufs) n
+  takeFor (&iface) (&rx) (&mut peers) (&mut peerKeys) found (&mut bufs) n
 
 mp prove takeDatagram by
   intro ctx meets world
-  have h_tf := fun iface rx peers k bufs n w =>
+  have h_ti := fun iface rx peers peerKeys bufs n w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.WgTable.0.Millipede.Examples.Wg.takeInitiation"
+        takeInitiation.coreSpec (by simp [takeDatagram.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, peers, peerKeys, bufs, n) w
+  have h_tf := fun iface rx peers peerKeys k bufs n w =>
     Millipede.Effect.call_triple
       (meets "_private.Millipede.Examples.Wg.WgTable.0.Millipede.Examples.Wg.takeFor" takeFor.coreSpec
         (by simp [takeDatagram.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, rx, peers, k, bufs, n) w
-  dsimp only at h_tf
-  mp_vcgen [h_tf]
-  all_goals try clear h_tf meets
+      (iface, rx, peers, peerKeys, k, bufs, n) w
+  dsimp only at h_ti h_tf
+  mp_vcgen [h_ti, h_tf]
+  all_goals try clear h_ti h_tf meets
   all_goals try exact fun _ _ _ => True
   all_goals
     first
     | done
     | exact True.intro
     | omega
-    | ((try simp only [takeFor.Pre, le32At.Pre])
+    | ((try simp only [takeFor.Pre, le32At.Pre, takeInitiation.Pre])
        first | done | exact True.intro | omega |
          ((try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›)
           (try mp_split_hyps)
           (try simp only [takeDatagram.Pre, takeDatagram.Post, takeFor.Post,
-            Scalar.toNat_usize, decide_eq_true_eq] at *)
+            takeInitiation.Post, Scalar.toNat_usize, decide_eq_true_eq, true_and] at *)
           (try mp_split_hyps)
           first | done | exact True.intro | omega |
             (refine ⟨[], (List.append_nil world).symm, by assumption, rfl⟩) |
@@ -256,29 +337,30 @@ mp prove takeDatagram by
                Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
                Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits,
                Millipede.Core.Scalar.size, Bool.and_eq_true, Millipede.Data.toVal_usize,
-               takeFor.sig] at *
-             first | done | exact True.intro | omega | grind)))
+               takeFor.sig, takeInitiation.sig] at *
+             first | done | exact True.intro | omega |
+               grind [view, ctxOf])))
 
 -- Send the first `len` bytes of `bufs.pkt` to the peer in slot `slot`, or keep them in
 -- `bufs.held` until a session can carry them, when none can, for the handshake `sendData` asks
 -- for.
 set_option mp.autoProve false in
-mp def sendOn (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
-    (len : usize) requires slot < 16 ∧ len ≤ 2000 ∧ peer.Inv
+mp def sendOn (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer)
+    (pkeys : &(Secret PeerKeys)) (bufs : &mut Bufs) (len : usize) requires slot < 16 ∧ len ≤ 2000 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
-  if !sendData (&iface) slot (&mut peer) (&mut bufs) len then
+  if !sendData (&iface) slot (&mut peer) (&pkeys) (&mut bufs) len then
     holdPacket (&mut bufs) slot len
 
 mp prove sendOn by
   intro ctx meets world
-  have h_send := fun iface slot peer bufs len w =>
+  have h_send := fun iface slot peer pkeys bufs len w =>
     Millipede.Effect.call_triple
       (meets "Millipede.Examples.Wg.sendData" sendData.coreSpec (by simp [sendOn.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, peer, bufs, len) w
+      (iface, slot, peer, pkeys, bufs, len) w
   dsimp only at h_send
   mp_vcgen [h_send]
   all_goals try clear h_send meets
@@ -296,24 +378,26 @@ mp prove sendOn by
 
 -- Send the first `len` bytes of `bufs.pkt` to the peer in slot `k` of the table.
 set_option mp.autoProve false in
-public mp def sendFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (k : usize)
-    (bufs : &mut Bufs) (len : usize) requires k < 16 ∧ len ≤ 2000 ∧ AllInv peers
+public mp def sendFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
+    (peerKeys : &Arr PeerKeys 16) (k : usize) (bufs : &mut Bufs) (len : usize)
+    requires k < 16 ∧ len ≤ 2000 ∧ AllInv peers
     ensures AllInv peers' ∧
       protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do
   let mut p := peers[k]
-  sendOn (&iface) (&rx) k.toUInt64 (&mut p) (&mut bufs) len
+  let pk := peerKeys[k]
+  sendOn (&iface) (&rx) k.toUInt64 (&mut p) (&pk) (&mut bufs) len
   peers[k] := p
 
 mp prove sendFor by
   intro ctx meets world
-  have h_so := fun iface rx slot peer bufs len w =>
+  have h_so := fun iface rx slot peer pkeys bufs len w =>
     Millipede.Effect.call_triple
       (meets "_private.Millipede.Examples.Wg.WgTable.0.Millipede.Examples.Wg.sendOn" sendOn.coreSpec
         (by simp [sendFor.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, rx, slot, peer, bufs, len) w
+      (iface, rx, slot, peer, pkeys, bufs, len) w
   dsimp only at h_so
   mp_vcgen [h_so]
   all_goals try clear h_so meets
@@ -331,55 +415,55 @@ mp prove sendFor by
 -- Run the timers of the handshake and of the keepalives of the peer in slot `slot`.
 set_option mp.autoProve false in
 mp def peerTimers (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer)
-    (bufs : &mut Bufs) requires slot < 16 ∧ peer.Inv
+    (pkeys : &mut (Secret PeerKeys)) (bufs : &mut Bufs) requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
-  resend (&iface) slot (&mut peer) (&mut bufs)
-  startWanted (&iface) slot (&mut peer) (&mut bufs)
-  sendHeld (&iface) slot (&mut peer) (&mut bufs)
-  passiveKeepalive (&iface) slot (&mut peer) (&mut bufs)
-  persistentKeepalive (&iface) slot (&mut peer) (&mut bufs)
+  resend (&iface) slot (&mut peer) (&mut pkeys) (&mut bufs)
+  startWanted (&iface) slot (&mut peer) (&mut pkeys) (&mut bufs)
+  sendHeld (&iface) slot (&mut peer) (&pkeys) (&mut bufs)
+  passiveKeepalive (&iface) slot (&mut peer) (&pkeys) (&mut bufs)
+  persistentKeepalive (&iface) slot (&mut peer) (&pkeys) (&mut bufs)
 
 mp prove peerTimers by
   intro ctx meets world
-  have h_r := fun iface slot peer bufs w =>
+  have h_r := fun iface slot peer pkeys bufs w =>
     Millipede.Effect.call_triple
       (meets "Millipede.Examples.Wg.resend" resend.coreSpec (by simp [peerTimers.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, peer, bufs) w
-  have h_sw := fun iface slot peer bufs w =>
+      (iface, slot, peer, pkeys, bufs) w
+  have h_sw := fun iface slot peer pkeys bufs w =>
     Millipede.Effect.call_triple
       (meets "Millipede.Examples.Wg.startWanted" startWanted.coreSpec
         (by simp [peerTimers.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, peer, bufs) w
-  have h_sh := fun iface slot peer bufs w =>
+      (iface, slot, peer, pkeys, bufs) w
+  have h_sh := fun iface slot peer pkeys bufs w =>
     Millipede.Effect.call_triple
       (meets "Millipede.Examples.Wg.sendHeld" sendHeld.coreSpec (by simp [peerTimers.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, peer, bufs) w
-  have h_pk := fun iface slot peer bufs w =>
+      (iface, slot, peer, pkeys, bufs) w
+  have h_pk := fun iface slot peer pkeys bufs w =>
     Millipede.Effect.call_triple
       (meets "Millipede.Examples.Wg.passiveKeepalive" passiveKeepalive.coreSpec
         (by simp [peerTimers.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, peer, bufs) w
-  have h_psk := fun iface slot peer bufs w =>
+      (iface, slot, peer, pkeys, bufs) w
+  have h_psk := fun iface slot peer pkeys bufs w =>
     Millipede.Effect.call_triple
       (meets "Millipede.Examples.Wg.persistentKeepalive" persistentKeepalive.coreSpec
         (by simp [peerTimers.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, peer, bufs) w
+      (iface, slot, peer, pkeys, bufs) w
   dsimp only at h_r h_sw h_sh h_pk h_psk
   mp_vcgen [h_r, h_sw, h_sh, h_pk, h_psk]
   all_goals try clear h_r h_sw h_sh h_pk h_psk meets
@@ -390,7 +474,8 @@ mp prove peerTimers by
       Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
       Bool.and_eq_true, peerTimers.sig, resend.sig, startWanted.sig, sendHeld.sig,
       passiveKeepalive.sig, persistentKeepalive.sig] at *)
-    (try simp only [peerTimers.Pre, peerTimers.Post, resend.Pre, resend.Post, startWanted.Pre,
+    (try simp only [peerTimers.Pre, peerTimers.Post,
+      resend.Pre, resend.Post, startWanted.Pre,
       startWanted.Post, sendHeld.Pre, sendHeld.Post, passiveKeepalive.Pre, passiveKeepalive.Post,
       persistentKeepalive.Pre, persistentKeepalive.Post] at *)
     (try mp_split_hyps)
@@ -399,24 +484,28 @@ mp prove peerTimers by
 
 -- Run the timers of the peer in slot `k` of the table.
 set_option mp.autoProve false in
-public mp def timersFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (k : usize)
+public mp def timersFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
+    (peerKeys : &mut Arr PeerKeys 16) (k : usize)
     (bufs : &mut Bufs) requires k < 16 ∧ AllInv peers
     ensures AllInv peers' ∧
       protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do
   let mut p := peers[k]
-  peerTimers (&iface) (&rx) k.toUInt64 (&mut p) (&mut bufs)
+  let mut pk := peerKeys[k]
+  expireSessions iface.now (&mut p.cur) (&mut p.prev) (&mut p.next) (&mut pk)
+  peerTimers (&iface) (&rx) k.toUInt64 (&mut p) (&mut pk) (&mut bufs)
   peers[k] := p
+  peerKeys[k] := pk
 
 mp prove timersFor by
   intro ctx meets world
-  have h_pt := fun iface rx slot peer bufs w =>
+  have h_pt := fun iface rx slot peer pkeys bufs w =>
     Millipede.Effect.call_triple
       (meets "_private.Millipede.Examples.Wg.WgTable.0.Millipede.Examples.Wg.peerTimers"
         peerTimers.coreSpec (by simp [timersFor.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, rx, slot, peer, bufs) w
+      (iface, rx, slot, peer, pkeys, bufs) w
   dsimp only at h_pt
   mp_vcgen [h_pt]
   all_goals try clear h_pt meets
@@ -426,28 +515,30 @@ mp prove timersFor by
     (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
       Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
       Bool.and_eq_true, timersFor.sig, peerTimers.sig] at *)
-    (try simp only [timersFor.Pre, timersFor.Post, peerTimers.Pre, peerTimers.Post] at *)
+    (try simp only [timersFor.Pre, timersFor.Post, expireSessions.Pre, expireSessions.Post,
+      peerTimers.Pre, peerTimers.Post, Peer.Inv, Session.Covers] at *)
     (try mp_split_hyps)
-    first | done | exact True.intro | omega | grind [AllInv, slot_toNat, view_lift, allInv_set]
+    first | done | exact True.intro | omega |
+      grind [AllInv, slot_toNat, view_lift, allInv_set, Peer.Inv, Session.Covers]
 
 -- Send the first initiation to the peer in slot `slot`, when it has an endpoint.
 set_option mp.autoProve false in
 mp def initiateOn (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer)
-    (bufs : &mut Bufs) requires slot < 16 ∧ peer.Inv
+    (pkeys : &mut (Secret PeerKeys)) (bufs : &mut Bufs) requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
   peer.hs.startedAt := iface.now
-  initiate (&iface) slot (&mut peer) (&mut bufs)
+  initiate (&iface) slot (&mut peer) (&mut pkeys) (&mut bufs)
 
 mp prove initiateOn by
   intro ctx meets world
-  have h_init := fun iface slot peer bufs w =>
+  have h_init := fun iface slot peer pkeys bufs w =>
     Millipede.Effect.call_triple
       (meets "Millipede.Examples.Wg.initiate" initiate.coreSpec (by simp [initiateOn.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, peer, bufs) w
+      (iface, slot, peer, pkeys, bufs) w
   dsimp only at h_init
   mp_vcgen [h_init]
   all_goals try clear h_init meets
@@ -464,24 +555,27 @@ mp prove initiateOn by
 
 -- Send the first initiation to the peer in slot `k` of the table, when it has an endpoint.
 set_option mp.autoProve false in
-public mp def initiateFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (k : usize)
+public mp def initiateFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
+    (peerKeys : &mut Arr PeerKeys 16) (k : usize)
     (bufs : &mut Bufs) requires k < 16 ∧ AllInv peers
     ensures AllInv peers' ∧
       protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do
   let mut p := peers[k]
-  initiateOn (&iface) (&rx) k.toUInt64 (&mut p) (&mut bufs)
+  let mut pk := peerKeys[k]
+  initiateOn (&iface) (&rx) k.toUInt64 (&mut p) (&mut pk) (&mut bufs)
   peers[k] := p
+  peerKeys[k] := pk
 
 mp prove initiateFor by
   intro ctx meets world
-  have h_io := fun iface rx slot peer bufs w =>
+  have h_io := fun iface rx slot peer pkeys bufs w =>
     Millipede.Effect.call_triple
       (meets "_private.Millipede.Examples.Wg.WgTable.0.Millipede.Examples.Wg.initiateOn"
         initiateOn.coreSpec (by simp [initiateFor.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, rx, slot, peer, bufs) w
+      (iface, rx, slot, peer, pkeys, bufs) w
   dsimp only at h_io
   mp_vcgen [h_io]
   all_goals try clear h_io meets

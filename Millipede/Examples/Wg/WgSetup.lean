@@ -585,6 +585,10 @@ public mp def setup (iface : &mut Iface) (input : &mut Input)
   if !readConf (&mut input.line) (&mut input.text) (&mut input.conf) then
     return false
   iface.priv := input.conf.priv
+  iface.cookieSecret := .replicate _ 0
+  iface.cookieSecretAt := 0
+  iface.loadWindowAt := 0
+  iface.loadCount := 0
   iface.limits := input.conf.limits
   iface.routes := input.conf.routes
   iface.peers := input.conf.opts.peers
