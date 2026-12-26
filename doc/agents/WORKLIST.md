@@ -31,9 +31,9 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Track 2W Pass W1 (`taskset -c 12-17`):** `WgCookie` proofs + responder cookie
     load-shedding + `WgRoute` bit proofs + `Secret` peer keys + `WgProto`/`Headline.Holds`
     trace theorems (`C2`, `C3`, `C4`, `C5` expiry/`D2`, `D1`/`D3`, `F1`) — running
-  - **Track 2S-Prep (`taskset -c 18-23`):** `E5.1` (`aeadOpen_some_iff`), `A3.4` canonical parser
-    non-malleability, `A3.1` `strict-kex` pure helpers, `B3` `parseDirents64`, `B2` handle/FD
-    model, `D2` key zeroizer posts, and `A2`/`A4` crypto specs (disjoint from `Session`/`SshServer`/`SshClient`) — running
+  - **Track 2S-Prep (`f818d0af`):** completed on branch (`E5.1`, `A3.4`, `A3.1`, `B3`, `B2`, `D2`,
+    `A4`, `A2` across `AeadProof.lean` & `Examples/Ssh/*`); queued for `merge-worktree` after
+    `task-1802`
   - **Track 1B-Crc32 (`3b7ff7f4` -> `0d13db3a`):** landed on `main` (`Lib/Crc32.lean` extracted;
     `Gzip/`, `Lz4/`, `Tests/Programs/{CostSized,Network}.lean`, and `scripts/test-examples.sh`
     migrated; `gate: green` 28/28)
