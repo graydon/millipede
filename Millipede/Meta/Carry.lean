@@ -172,4 +172,28 @@ public theorem runWith_forget {σ : Type} (p : σ) {α ρ β : Type} [Counter α
         post epost :=
   runWith_tracks (inv := kept) p limitOk entry step exit
 
+open Std.WP Lean.Order in
+/-- A loop without an `invariant` clause meets any postcondition that its synthesized invariant
+`inv` gives at its exit, when the state it carries stays tracked by `p` as well. -/
+public theorem runAuto_tracks {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks σ β]
+    {range : Range α} {limit : Nat} {init : β} {body : α → β → Option (Loop.Step ρ β)}
+    {inv : List α → List α → Option ρ × β → Prop} {pre : Prop} {post : Option ρ × β → Prop}
+    {epost : Unit → Prop}
+    (limitOk : pre → Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit)
+    (entry : pre → Tracks.holds p init ∧ inv [] range.toList (none, init))
+    (step :
+      ∀ (pref : List α) (cur : α) (suff : List α) (_split : range.toList = pref ++ cur :: suff)
+        (s : Option ρ × β),
+        Tracks.holds p s.2 ∧ inv pref (cur :: suff) s →
+          wp (Loop.forStep body cur s)
+            (fun r =>
+              match r with
+              | .yield s' => Tracks.holds p s'.2 ∧ inv (pref ++ [cur]) suff s'
+              | .done s' => Tracks.holds p s'.2 ∧ inv range.toList [] s')
+            epost)
+    (exit : ∀ s, Tracks.holds p s.2 ∧ inv range.toList [] s → post s) :
+    pre ⊑ wp (Loop.runAuto range limit init body inv) post epost :=
+  Loop.runAuto_spec (inv := fun pref suff s => Tracks.holds p s.2 ∧ inv pref suff s)
+    limitOk entry step exit
+
 end Millipede.Guard

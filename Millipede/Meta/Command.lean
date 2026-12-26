@@ -548,7 +548,7 @@ def elabMpDef : CommandElab := fun stx =>
     let auto ←
       liftTermElabM do
           autoTactic info.toFnDecl (← loopWorlds (info.effectful && info.hasNormalForm) body)
-              info.callees
+              info.callees none (← collectAutoLoopMuts body)
     let tryAuto := info.hasNormalForm && mp.autoProve.get (← getOptions)
     let specMsg ←
       if tryAuto then
