@@ -10,7 +10,7 @@ in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `0d13db3a` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `135,645` LOC
+At `910e6c8c` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `135,710` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,204` LOC, `examples` is `63,229` LOC, and
 `tests` is `16,590` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
@@ -31,19 +31,18 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Track 2W Pass W1 (`taskset -c 12-17`):** `WgCookie` proofs + responder cookie
     load-shedding + `WgRoute` bit proofs + `Secret` peer keys + `WgProto`/`Headline.Holds`
     trace theorems (`C2`, `C3`, `C4`, `C5` expiry/`D2`, `D1`/`D3`, `F1`) — running
-  - **Track 2S-Prep (`f818d0af`):** completed on branch (`E5.1`, `A3.4`, `A3.1`, `B3`, `B2`, `D2`,
-    `A4`, `A2` across `AeadProof.lean` & `Examples/Ssh/*`); queued for `merge-worktree` after
-    `task-1802`
+  - **Track 2S-Prep (`f818d0af`) + Track NEXT-CT-Core (`12b67acb`):** batched in `merge-worktree`
+    gate (`task-1856`)
   - **Track 1B-Crc32 (`3b7ff7f4` -> `0d13db3a`):** landed on `main` (`Lib/Crc32.lean` extracted;
     `Gzip/`, `Lz4/`, `Tests/Programs/{CostSized,Network}.lean`, and `scripts/test-examples.sh`
     migrated; `gate: green` 28/28)
   - **Track 1D-Followup (`taskset -c 6-11`):** Core per-field `LabelCheck` + `LabelSound`
     generalization (removing `info.perField` bypass in `Compile/LabelCheck.lean`) — running
-  - **Track NEXT-CostBounds (`3554f312`):** in `merge-worktree` gate (`task-1802`)
+  - **Track NEXT-CostBounds (`3554f312` -> `910e6c8c`):** landed on `main` (`SelKit.maxInstrLen`
+    step bounds, `Link.steps_le_machineBound`, `crc32` cost `2^30 -> 2^27`; `gate: green` 28/28)
   - **Track NEXT-CostSized (`taskset -c 24-29`):** symbolic slice/struct-field loop cost bounds in
     `Core/CostSized.lean` and `Tests/Programs/CostSized.lean` (`doc/agents/NEXT.md`) — running
-  - **Track NEXT-CT-Core (`12b67acb`):** completed on branch (`Core/Leakage.lean`,
-    `Compile/CtSound.lean`, `Tests/CtSound.lean`); queued for `merge-worktree` after `task-1802`
+  - **Track NEXT-CT-Core (`12b67acb`):** batched with `Track 2S-Prep` in `merge-worktree` gate (`task-1856`)
   - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
     `Lib/Crypto/MlKem.lean` (`mlKem{KeyGen,Encaps,Decaps}Internal`, `ek` modulus check, FO
     implicit rejection; Section 4 #9) — running
