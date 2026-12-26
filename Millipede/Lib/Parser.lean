@@ -897,4 +897,430 @@ public theorem allSat_iff (p : CharClass) (bs res tail : List UInt8) :
   · have hnot : ¬(∀ b ∈ bs, p b = true) := fun hall => h ((List.all_eq_true).mpr hall)
     simp [h, hnot]
 
+/-! ## Canonical parsing and non-malleability -/
+
+/-- A parser `p` is canonical with respect to `fmt` when every successful parse consumes
+exactly `fmt v` from the front of the input, leaving `tail`. -/
+@[expose]
+public def Canonical {α : Type} (p : Parser α) (fmt : Format α) : Prop :=
+  ∀ bs v tail, p bs = some (v, tail) → bs = fmt v ++ tail
+
+/-- A canonical parser admits at most one byte representation for any value when no trailing
+bytes remain. -/
+public theorem canonical_unique {α : Type} {p : Parser α} {fmt : Format α}
+    (hc : Canonical p fmt) {b₁ b₂ : List UInt8} {v : α}
+    (h₁ : p b₁ = some (v, [])) (h₂ : p b₂ = some (v, [])) : b₁ = b₂ := by
+  have e₁ := hc b₁ v [] h₁
+  have e₂ := hc b₂ v [] h₂
+  simp only [List.append_nil] at e₁ e₂
+  exact e₁.trans e₂.symm
+
+/-- Two inputs that parse to the same value under a canonical parser share the exact same
+consumed prefix `fmt v`. -/
+public theorem canonical_prefix_unique {α : Type} {p : Parser α} {fmt : Format α}
+    (hc : Canonical p fmt) {b₁ b₂ r₁ r₂ : List UInt8} {v : α}
+    (h₁ : p b₁ = some (v, r₁)) (h₂ : p b₂ = some (v, r₂)) :
+    b₁.take (fmt v).length = b₂.take (fmt v).length := by
+  rw [hc b₁ v r₁ h₁, hc b₂ v r₂ h₂, List.take_left, List.take_left]
+
+/-- A canonical parser rejects trailing bytes whenever it succeeds with an empty tail. -/
+public theorem canonical_no_trailing {α : Type} {p : Parser α} {fmt : Format α}
+    (hc : Canonical p fmt) {b extra : List UInt8} {v : α}
+    (h₁ : p b = some (v, [])) (h₂ : p (b ++ extra) = some (v, [])) : extra = [] := by
+  have e₁ := hc b v [] h₁
+  have e₂ := hc (b ++ extra) v [] h₂
+  simp only [List.append_nil] at e₁ e₂
+  rw [e₁] at e₂
+  simpa using e₂
+
+/-- `within frame p = some v` determines `frame = fmt v` when `p` is canonical. -/
+public theorem canonical_within {α : Type} {p : Parser α} {fmt : Format α}
+    (hc : Canonical p fmt) {frame : List UInt8} {v : α}
+    (h : within frame p = some v) : frame = fmt v := by
+  have hp := (within_some frame p v).mp h
+  simpa using hc frame v [] hp
+
+/-- Two frames that parse to the same value via `within` are identical when `p` is canonical. -/
+public theorem canonical_within_unique {α : Type} {p : Parser α} {fmt : Format α}
+    (hc : Canonical p fmt) {f₁ f₂ : List UInt8} {v : α}
+    (h₁ : within f₁ p = some v) (h₂ : within f₂ p = some v) : f₁ = f₂ :=
+  (canonical_within hc h₁).trans (canonical_within hc h₂).symm
+
+/-- Encoding `decodeBE l` at width `l.length` recovers `l`. -/
+public theorem encodeBE_decodeBE (l : List UInt8) : encodeBE l.length (decodeBE l) = l := by
+  suffices h : ∀ r : List UInt8, encodeBE r.length (decodeBE r.reverse) = r.reverse by
+    simpa using h l.reverse
+  intro r
+  induction r with
+  | nil => rfl
+  | cons b r ih =>
+    have hb : b.toNat < 256 := b.toNat_lt
+    simp only [List.length_cons, List.reverse_cons, decodeBE_append, encodeBE]
+    rw [show (decodeBE r.reverse * 256 + b.toNat) / 256 = decodeBE r.reverse by omega, ih]
+    congr 1
+    simp only [List.cons.injEq, and_true]
+    apply UInt8.toNat_inj.mp
+    rw [UInt8.toNat_ofNat']
+    omega
+
+/-- Encoding `decodeLE l` at width `l.length` recovers `l`. -/
+public theorem encodeLE_decodeLE (l : List UInt8) : encodeLE l.length (decodeLE l) = l := by
+  unfold encodeLE decodeLE
+  rw [← List.length_reverse (as := l), encodeBE_decodeBE l.reverse, List.reverse_reverse]
+
+/-- `pureP a` is canonical with empty format. -/
+public theorem canonical_pureP {α : Type} (a : α) : Canonical (pureP a) (fun _ => []) := by
+  intro bs v tail h
+  simp only [pureP, Option.some.injEq, Prod.mk.injEq] at h
+  simp [h.2]
+
+/-- `failP` is vacuously canonical for any format. -/
+public theorem canonical_failP {α : Type} (fmt : Format α) :
+    Canonical (failP : Parser α) fmt := by
+  intro bs v tail h
+  simp [failP] at h
+
+/-- `guardP cond` is canonical with empty format. -/
+public theorem canonical_guardP (cond : Bool) : Canonical (guardP cond) (fun _ => []) := by
+  intro bs v tail h
+  unfold guardP at h
+  split at h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    simp [h.2]
+  · simp at h
+
+/-- `eofP` is canonical with empty format. -/
+public theorem canonical_eofP : Canonical eofP (fun _ => []) := by
+  intro bs v tail h
+  cases bs with
+  | nil =>
+    simp only [eofP, Option.some.injEq, Prod.mk.injEq] at h
+    simp [h.2]
+  | cons _ _ => simp [eofP] at h
+
+/-- `u8` is canonical with `fmtU8`. -/
+public theorem canonical_u8 : Canonical u8 fmtU8 := by
+  intro bs v tail h
+  rw [u8_eq_some] at h
+  simp [fmtU8, h]
+
+/-- `take n` is canonical with `id`. -/
+public theorem canonical_take (n : Nat) : Canonical (take n) id := by
+  intro bs v tail h
+  obtain ⟨_, rfl, rfl⟩ := (take_eq_some n bs v tail).mp h
+  exact (List.take_append_drop n bs).symm
+
+/-- `rest` is canonical with `id`. -/
+public theorem canonical_rest : Canonical rest id := by
+  intro bs v tail h
+  simp only [rest, Option.some.injEq, Prod.mk.injEq] at h
+  simp [h.1, h.2]
+
+/-- `tag lit` is canonical with `fmtTag lit`. -/
+public theorem canonical_tag (lit : List UInt8) : Canonical (tag lit) (fmtTag lit) := by
+  intro bs v tail h
+  obtain ⟨hp, rfl⟩ := (tag_eq_some lit bs tail).mp h
+  obtain ⟨_, htake⟩ := (isPrefixOf_iff_take lit bs).mp hp
+  simpa [fmtTag, htake] using (List.take_append_drop lit.length bs).symm
+
+private theorem canonical_beN (w : Nat) :
+    Canonical (mapP decodeBE (take w)) (fmtBE w) := by
+  intro bs v tail h
+  simp only [mapP] at h
+  cases ht : take w bs with
+  | none => simp [ht] at h
+  | some p =>
+    rw [ht] at h
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨hlen, htake, hdrop⟩ := (take_eq_some w bs p.1 p.2).mp ht
+    have hlen1 : p.1.length = w := by rw [htake, List.length_take, Nat.min_eq_left hlen]
+    rw [← h.1, ← h.2, fmtBE, ← hlen1, encodeBE_decodeBE p.1, htake, hdrop]
+    exact (List.take_append_drop w bs).symm
+
+private theorem canonical_leN (w : Nat) :
+    Canonical (mapP decodeLE (take w)) (fmtLE w) := by
+  intro bs v tail h
+  simp only [mapP] at h
+  cases ht : take w bs with
+  | none => simp [ht] at h
+  | some p =>
+    rw [ht] at h
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨hlen, htake, hdrop⟩ := (take_eq_some w bs p.1 p.2).mp ht
+    have hlen1 : p.1.length = w := by rw [htake, List.length_take, Nat.min_eq_left hlen]
+    rw [← h.1, ← h.2, fmtLE, ← hlen1, encodeLE_decodeLE p.1, htake, hdrop]
+    exact (List.take_append_drop w bs).symm
+
+/-- `be2` is canonical with `fmtBE 2`. -/
+public theorem canonical_be2 : Canonical be2 (fmtBE 2) := canonical_beN 2
+
+/-- `be4` is canonical with `fmtBE 4`. -/
+public theorem canonical_be4 : Canonical be4 (fmtBE 4) := canonical_beN 4
+
+/-- `be8` is canonical with `fmtBE 8`. -/
+public theorem canonical_be8 : Canonical be8 (fmtBE 8) := canonical_beN 8
+
+/-- `le2` is canonical with `fmtLE 2`. -/
+public theorem canonical_le2 : Canonical le2 (fmtLE 2) := canonical_leN 2
+
+/-- `le4` is canonical with `fmtLE 4`. -/
+public theorem canonical_le4 : Canonical le4 (fmtLE 4) := canonical_leN 4
+
+/-- `le8` is canonical with `fmtLE 8`. -/
+public theorem canonical_le8 : Canonical le8 (fmtLE 8) := canonical_leN 8
+
+/-- `u32BE` is canonical with `fun v => fmtBE 4 v.toNat`. -/
+public theorem canonical_u32BE : Canonical u32BE (fun v => fmtBE 4 v.toNat) := by
+  intro bs v tail h
+  simp only [u32BE, mapP] at h
+  cases hb : be4 bs with
+  | none => simp [hb] at h
+  | some p =>
+    rw [hb] at h
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    have hlt : p.1 < 2 ^ 32 := be4_lt hb
+    have hnat : v.toNat = p.1 := by
+      rw [← h.1]
+      exact UInt32.toNat_ofNat_of_lt hlt
+    dsimp only
+    rw [hnat, ← h.2]
+    exact canonical_be4 bs p.1 p.2 hb
+
+/-- `u64BE` is canonical with `fun v => fmtBE 8 v.toNat`. -/
+public theorem canonical_u64BE : Canonical u64BE (fun v => fmtBE 8 v.toNat) := by
+  intro bs v tail h
+  simp only [u64BE, mapP] at h
+  cases hb : be8 bs with
+  | none => simp [hb] at h
+  | some p =>
+    rw [hb] at h
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    have hlt : p.1 < 2 ^ 64 := be8_lt hb
+    have hnat : v.toNat = p.1 := by
+      rw [← h.1]
+      exact UInt64.toNat_ofNat_of_lt hlt
+    dsimp only
+    rw [hnat, ← h.2]
+    exact canonical_be8 bs p.1 p.2 hb
+
+/-- `mapP f p` is canonical when `p` is canonical and `fmt` agrees with `fmtP` on `f`. -/
+public theorem canonical_mapP {α β : Type} {p : Parser α} {fmtP : Format α} {fmt : Format β}
+    {f : α → β} (hc : Canonical p fmtP) (hfmt : ∀ a, fmt (f a) = fmtP a) :
+    Canonical (mapP f p) fmt := by
+  intro bs v tail h
+  simp only [mapP] at h
+  cases hp : p bs with
+  | none => simp [hp] at h
+  | some r =>
+    rw [hp] at h
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.1, ← h.2, hfmt r.1]
+    exact hc bs r.1 r.2 hp
+
+/-- `mapP f p` is canonical with `fmtP ∘ inv` when `inv` is a left inverse of `f`. -/
+public theorem canonical_mapP_inv {α β : Type} {p : Parser α} {fmtP : Format α}
+    {f : α → β} {inv : β → α} (hc : Canonical p fmtP) (hinv : ∀ a, inv (f a) = a) :
+    Canonical (mapP f p) (fun b => fmtP (inv b)) :=
+  canonical_mapP hc (fun a => by simp [hinv a])
+
+/-- `seqRightP p q` is canonical when `p` consumes a fixed prefix `pre` and `q` is canonical. -/
+public theorem canonical_seqRightP {α β : Type} {p : Parser α} {q : Parser β}
+    {pre : List UInt8} {fmtQ : Format β}
+    (hp : Canonical p (fun _ => pre)) (hq : Canonical q fmtQ) :
+    Canonical (seqRightP p q) (fun v => pre ++ fmtQ v) := by
+  intro bs v tail h
+  simp only [seqRightP] at h
+  cases hp' : p bs with
+  | none => simp [hp'] at h
+  | some r =>
+    rw [hp'] at h
+    have e₁ := hp bs r.1 r.2 hp'
+    have e₂ := hq r.2 v tail h
+    rw [e₁, e₂, List.append_assoc]
+
+/-- `bindP p f` is canonical when `p` and `f a` are canonical and `fmt` combines their formats. -/
+public theorem canonical_bindP {α β : Type} {p : Parser α} {f : α → Parser β}
+    {fmtP : Format α} {fmtF : α → Format β} {fmt : Format β}
+    (hp : Canonical p fmtP) (hf : ∀ a, Canonical (f a) (fmtF a))
+    (hfmt : ∀ a rest v tail, f a rest = some (v, tail) → fmt v = fmtP a ++ fmtF a v) :
+    Canonical (bindP p f) fmt := by
+  intro bs v tail h
+  simp only [bindP] at h
+  cases hp' : p bs with
+  | none => simp [hp'] at h
+  | some r =>
+    rw [hp'] at h
+    have e₁ := hp bs r.1 r.2 hp'
+    have e₂ := hf r.1 r.2 v tail h
+    rw [e₁, e₂, hfmt r.1 r.2 v tail h, List.append_assoc]
+
+/-- Pairing `p` with `q` via `bindP` preserves canonicity. -/
+public theorem canonical_pair {α β : Type} {p : Parser α} {q : α → Parser β}
+    {fmtP : Format α} {fmtQ : α → Format β}
+    (hp : Canonical p fmtP) (hq : ∀ a, Canonical (q a) (fmtQ a)) :
+    Canonical (bindP p fun a => mapP (a, ·) (q a)) (fun (a, b) => fmtP a ++ fmtQ a b) := by
+  refine canonical_bindP (fmtF := fun a (_, b) => fmtQ a b) hp
+    (fun a => canonical_mapP (hq a) (fun _ => rfl)) ?_
+  intro a rest v tail h
+  simp only [mapP] at h
+  cases hq' : q a rest with
+  | none => simp [hq'] at h
+  | some r =>
+    rw [hq'] at h
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.1]
+
+/-- `orElseP p q` is canonical when both branches are canonical for the same format `fmt`. -/
+public theorem canonical_orElseP {α : Type} {p q : Parser α} {fmt : Format α}
+    (hp : Canonical p fmt) (hq : Canonical q fmt) :
+    Canonical (orElseP p q) fmt := by
+  intro bs v tail h
+  simp only [orElseP] at h
+  cases hp' : p bs with
+  | some r =>
+    rw [hp'] at h
+    cases h
+    exact hp bs v tail hp'
+  | none =>
+    rw [hp'] at h
+    exact hq bs v tail h
+
+/-- `optionalP p` is canonical when `p` is canonical. -/
+public theorem canonical_optionalP {α : Type} {p : Parser α} {fmt : Format α}
+    (hp : Canonical p fmt) :
+    Canonical (optionalP p) (fun | some a => fmt a | none => []) := by
+  intro bs v tail h
+  simp only [optionalP] at h
+  cases hp' : p bs with
+  | some r =>
+    rw [hp'] at h
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.1, ← h.2]
+    exact hp bs r.1 r.2 hp'
+  | none =>
+    rw [hp'] at h
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.1, ← h.2]
+    rfl
+
+/-- `framed lenP inner` is canonical when both `lenP` and `inner` are canonical. -/
+public theorem canonical_framed {α : Type} {lenP : Parser Nat} {inner : Parser α}
+    {fmtLen : Format Nat} {fmtInner : Format α}
+    (hlen : Canonical lenP fmtLen) (hinner : Canonical inner fmtInner) :
+    Canonical (framed lenP inner) (fun v => fmtLen (fmtInner v).length ++ fmtInner v) := by
+  intro bs v tail h
+  unfold framed at h
+  cases hl : lenP bs with
+  | none => simp [hl] at h
+  | some p =>
+    rw [hl] at h
+    dsimp only at h
+    cases ht : take p.1 p.2 with
+    | none => simp [ht] at h
+    | some q =>
+      rw [ht] at h
+      dsimp only at h
+      cases hw : within q.1 inner with
+      | none => simp [hw] at h
+      | some a =>
+        rw [hw] at h
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl⟩
+        have eLen := hlen bs p.1 p.2 hl
+        have eTake := canonical_take p.1 p.2 q.1 q.2 ht
+        have eFrame : q.1 = fmtInner a := canonical_within hinner hw
+        have hlenQ : q.1.length = p.1 := by
+          obtain ⟨hle, htk, _⟩ := (take_eq_some p.1 p.2 q.1 q.2).mp ht
+          rw [htk, List.length_take, Nat.min_eq_left hle]
+        rw [eLen, eTake, eFrame, List.append_assoc, ← hlenQ, eFrame]
+        simp only [id_eq]
+
+/-- `lengthPrefixed maxLen` is canonical with `fmtLengthPrefixed`. -/
+public theorem canonical_lengthPrefixed (maxLen : Nat) :
+    Canonical (lengthPrefixed maxLen) fmtLengthPrefixed := by
+  intro bs v tail h
+  obtain ⟨n, afterLen, hbe, _, hn, hv, htail⟩ := (lengthPrefixed_eq_some maxLen bs v tail).mp h
+  have eBe := canonical_be4 bs n afterLen hbe
+  have hlenV : v.length = n := by rw [hv, List.length_take, Nat.min_eq_left hn]
+  rw [eBe, fmtLengthPrefixed, fmtBE, hlenV, hv, htail, List.append_assoc, List.take_append_drop]
+
+/-- `takeWhile p` is canonical with `id`. -/
+public theorem canonical_takeWhile (p : CharClass) : Canonical (takeWhile p) id := by
+  intro bs v tail h
+  simp only [takeWhile, Option.some.injEq, Prod.mk.injEq] at h
+  rw [← h.1, ← h.2]
+  exact List.takeWhile_append_dropWhile.symm
+
+/-- `splitByte delim` is canonical with `fun pref => pref ++ [delim]`. -/
+public theorem canonical_splitByte (delim : UInt8) :
+    Canonical (splitByte delim) (fun pref => pref ++ [delim]) := by
+  intro bs
+  induction bs with
+  | nil =>
+    intro v tail h
+    simp [splitByte] at h
+  | cons b bs ih =>
+    intro v tail h
+    simp only [splitByte] at h
+    by_cases hbd : (b == delim) = true
+    · simp only [hbd, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+      rcases h with ⟨rfl, rfl⟩
+      simp [beq_iff_eq.mp hbd]
+    · simp only [hbd, Bool.false_eq_true, ↓reduceIte] at h
+      cases hs : splitByte delim bs with
+      | none => simp [hs] at h
+      | some r =>
+        rw [hs] at h
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl⟩
+        have ih' := ih r.1 r.2 hs
+        simp [ih']
+
+/-- `allSat p` is canonical with `id`. -/
+public theorem canonical_allSat (p : CharClass) : Canonical (allSat p) id := by
+  intro bs v tail h
+  obtain ⟨_, rfl, rfl⟩ := (allSat_iff p bs v tail).mp h
+  simp
+
+/-- A successful `takeLine` always consumes the entire input and strips either `\r\n` or `\n`. -/
+public theorem takeLine_eq_some_append (maxLen : Nat) (bs line tail : List UInt8)
+    (h : takeLine maxLen bs = some (line, tail)) :
+    tail = [] ∧ (bs = line ++ [0x0d, 0x0a] ∨ bs = line ++ [0x0a]) := by
+  unfold takeLine at h
+  by_cases hlen : bs.length ≤ maxLen
+  · simp only [hlen, ↓reduceIte] at h
+    by_cases hlf : 1 ≤ bs.length ∧ bs[bs.length - 1]? = some 0x0a
+    · simp only [hlf] at h
+      rcases hlf with ⟨hpos, ha⟩
+      have h1 : bs[bs.length - 1] = 0x0a := by
+        simpa [List.getElem?_eq_getElem (by omega : bs.length - 1 < bs.length)] using ha
+      by_cases hcr : 2 ≤ bs.length ∧ bs[bs.length - 2]? = some 0x0d
+      · simp only [hcr] at h
+        cases h
+        refine ⟨rfl, Or.inl ?_⟩
+        have h2 : bs[bs.length - 2] = 0x0d := by
+          simpa [List.getElem?_eq_getElem (by omega : bs.length - 2 < bs.length)] using hcr.2
+        have hdrop : bs.drop (bs.length - 2) = [0x0d, 0x0a] := by
+          apply List.ext_getElem
+          · simp; omega
+          · intro i hi _
+            rcases i with _ | _ | i
+            · simp [List.getElem_drop, show bs.length - 2 + 0 = bs.length - 2 by omega, h2]
+            · simp [List.getElem_drop, show bs.length - 2 + 1 = bs.length - 1 by omega, h1]
+            · simp at hi; omega
+        rw [← hdrop, List.take_append_drop]
+      · simp only [hcr, ↓reduceIte] at h
+        cases h
+        refine ⟨rfl, Or.inr ?_⟩
+        have hdrop : bs.drop (bs.length - 1) = [0x0a] := by
+          apply List.ext_getElem
+          · simp; omega
+          · intro i hi _
+            rcases i with _ | i
+            · simp [List.getElem_drop, h1]
+            · simp at hi; omega
+        rw [← hdrop, List.take_append_drop]
+    · simp [hlf] at h
+  · simp [hlen] at h
+
 end Millipede.Lib.Parser

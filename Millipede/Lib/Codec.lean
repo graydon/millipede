@@ -3446,6 +3446,67 @@ mp prove stickyReader by
 
 end
 
+/-! ## Canonical reader bridges -/
+
+/-- Any canonical parser reconstructs the input bytes from the parsed value and unread tail. -/
+public theorem reader_canonical {α : Type} {p : Parser.Parser α} {fmt : Parser.Format α}
+    (hc : Parser.Canonical p fmt) {bytes tail : List UInt8} {v : α}
+    (h : p bytes = some (v, tail)) : bytes = fmt v ++ tail :=
+  hc bytes v tail h
+
+/-- Two inputs that parse to the same value with no unread tail under a canonical parser are
+equal. -/
+public theorem reader_canonical_unique {α : Type} {p : Parser.Parser α} {fmt : Parser.Format α}
+    (hc : Parser.Canonical p fmt) {b₁ b₂ : List UInt8} {v : α}
+    (h₁ : p b₁ = some (v, [])) (h₂ : p b₂ = some (v, [])) : b₁ = b₂ :=
+  Parser.canonical_unique hc h₁ h₂
+
+/-- `readU8`'s specification parser is canonical. -/
+public theorem readU8_canonical {bytes tail : List UInt8} {v : UInt8}
+    (h : Parser.u8 bytes = some (v, tail)) : bytes = Parser.fmtU8 v ++ tail :=
+  Parser.canonical_u8 bytes v tail h
+
+/-- `readBE2`'s specification parser is canonical. -/
+public theorem readBE2_canonical {bytes tail : List UInt8} {v : Nat}
+    (h : Parser.be2 bytes = some (v, tail)) : bytes = Parser.fmtBE 2 v ++ tail :=
+  Parser.canonical_be2 bytes v tail h
+
+/-- `readLE2`'s specification parser is canonical. -/
+public theorem readLE2_canonical {bytes tail : List UInt8} {v : Nat}
+    (h : Parser.le2 bytes = some (v, tail)) : bytes = Parser.fmtLE 2 v ++ tail :=
+  Parser.canonical_le2 bytes v tail h
+
+/-- `readBE4`'s specification parser is canonical. -/
+public theorem readBE4_canonical {bytes tail : List UInt8} {v : Nat}
+    (h : Parser.be4 bytes = some (v, tail)) : bytes = Parser.fmtBE 4 v ++ tail :=
+  Parser.canonical_be4 bytes v tail h
+
+/-- `readLE4`'s specification parser is canonical. -/
+public theorem readLE4_canonical {bytes tail : List UInt8} {v : Nat}
+    (h : Parser.le4 bytes = some (v, tail)) : bytes = Parser.fmtLE 4 v ++ tail :=
+  Parser.canonical_le4 bytes v tail h
+
+/-- `readBE8`'s specification parser is canonical. -/
+public theorem readBE8_canonical {bytes tail : List UInt8} {v : Nat}
+    (h : Parser.be8 bytes = some (v, tail)) : bytes = Parser.fmtBE 8 v ++ tail :=
+  Parser.canonical_be8 bytes v tail h
+
+/-- `readLE8`'s specification parser is canonical. -/
+public theorem readLE8_canonical {bytes tail : List UInt8} {v : Nat}
+    (h : Parser.le8 bytes = some (v, tail)) : bytes = Parser.fmtLE 8 v ++ tail :=
+  Parser.canonical_le8 bytes v tail h
+
+/-- `expectTag`'s specification parser is canonical. -/
+public theorem expectTag_canonical {lit bytes tail : List UInt8}
+    (h : Parser.tag lit bytes = some ((), tail)) : bytes = lit ++ tail :=
+  Parser.canonical_tag lit bytes () tail h
+
+/-- `readLengthPrefixed`'s specification parser is canonical. -/
+public theorem readLengthPrefixed_canonical {maxLen : Nat} {bytes payload tail : List UInt8}
+    (h : Parser.lengthPrefixed maxLen bytes = some (payload, tail)) :
+    bytes = Parser.fmtLengthPrefixed payload ++ tail :=
+  Parser.canonical_lengthPrefixed maxLen bytes payload tail h
+
 end Millipede.Lib.Codec
 
 mp unit
