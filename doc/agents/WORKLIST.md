@@ -28,9 +28,9 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
     `poll` multiplexing loop) (`taskset -c 0-5`) — running
-  - **Track 2W Pass W1 (`taskset -c 12-17`):** `WgCookie` proofs + responder cookie
-    load-shedding + `WgRoute` bit proofs + `Secret` peer keys + `WgProto`/`Headline.Holds`
-    trace theorems (`C2`, `C3`, `C4`, `C5` expiry/`D2`, `D1`/`D3`, `F1`) — running
+  - **Track 2W Pass W1 (`ff8e04ed`):** completed on branch (`WgCookie` proofs + CT `ctEqMask` +
+    responder cookie load-shedding, `WgRoute` RFC bit proofs, `Secret` peer keys + expiry/rekey/exit
+    zeroization, `WgProto`/`Wg.wg_conforms_send4_bound`); queued for `merge-worktree` after `task-1856`
   - **Track 2S-Prep (`f818d0af`) + Track NEXT-CT-Core (`12b67acb`):** batched in `merge-worktree`
     gate (`task-1856`)
   - **Track 1B-Crc32 (`3b7ff7f4` -> `0d13db3a`):** landed on `main` (`Lib/Crc32.lean` extracted;
