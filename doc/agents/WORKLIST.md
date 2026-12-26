@@ -153,6 +153,18 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
   - **Track 2S-Prep (`taskset -c 18-23`):** `E5.1` (`aeadOpen_some_iff`), `A3.4` canonical parser
     non-malleability, `A3.1` `strict-kex` pure helpers, `B3` `parseDirents64`, `B2` handle/FD
     model, `D2` key zeroizer posts, and `A2`/`A4` crypto specs (disjoint from `Session`/`SshServer`/`SshClient`) — running
+  - **Track 1B-Crc32 (`taskset -c 6-11`):** extract `Lib/Crc32.lean` from `Examples/Net/Udp.lean`
+    and migrate `Gzip/`, `Lz4/`, and `Tests/Programs/{CostSized,Network}.lean` — running
+  - **Track NEXT-CostBounds (`taskset -c 24-29`):** per-instruction Lin `maxInstrLen` bound in
+    `Backend/Sel{Step,Runs,Compose,Sim}.lean`, `Compile/Driver.lean`, `Link/`, and
+    `Tests/Programs/CostCalls.lean` (`doc/agents/NEXT.md`) — running
+  - **Track NEXT-CT-Core (`taskset -c 30-35`):** `Core/Leakage.lean` + `Compile/CtSound.lean`
+    proving `LabelCheck.ctCheck` preserves Core leakage traces (`D3` / `doc/agents/NEXT.md`) —
+    running
+  - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
+    `Lib/Crypto/MlKem.lean` (`mlKem{KeyGen,Encaps,Decaps}Internal`, `ek` modulus check, FO
+    implicit rejection; Section 4 #9) — running
+  - **Post-Land Hygiene Cleanup (`00822598`):** in `merge-worktree` gate (`task-1652`)
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
