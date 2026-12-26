@@ -96,6 +96,50 @@ public theorem runWith_spec {α ρ β : Type} [Counter α] {range : Range α} {l
     exact Triple.entails_wp_of_pre_post h (fun _ => entry ⟨⟩ hpre) (exit ⟨⟩) hpre
   · exact absurd (limitOk ⟨⟩ hpre) ‹_›
 
+/-- `Loop.run range limit init body` with an automatically synthesized invariant `inv` attached
+for `vcgen` on a loop without an `invariant` clause. -/
+@[expose] public def runAuto {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (init : β)
+    (body : α → β → Option (Step ρ β)) (_inv : List α → List α → Option ρ × β → Prop) :
+    Option (Option ρ × β) :=
+  run range limit init body
+
+open Std.WP Lean.Order in
+/-- **A loop without an `invariant` clause meets any postcondition that its synthesized invariant
+`inv` gives at its exit.** -/
+@[spec]
+public theorem runAuto_spec {α ρ β : Type} [Counter α] {range : Range α} {limit : Nat} {init : β}
+    {body : α → β → Option (Step ρ β)} {inv : List α → List α → Option ρ × β → Prop}
+    {pre : Prop} {post : Option ρ × β → Prop} {epost : Unit → Prop}
+    (limitOk : pre → Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit)
+    (entry : pre → inv [] range.toList (none, init))
+    (step :
+      ∀ (pref : List α) (cur : α) (suff : List α) (_split : range.toList = pref ++ cur :: suff)
+        (s : Option ρ × β),
+        inv pref (cur :: suff) s →
+          wp (forStep body cur s)
+            (fun r =>
+              match r with
+              | .yield s' => inv (pref ++ [cur]) suff s'
+              | .done s' => inv range.toList [] s')
+            epost)
+    (exit : ∀ s, inv range.toList [] s → post s) :
+    pre ⊑ wp (runAuto range limit init body inv) post epost := by
+  intro hpre
+  simp only [runAuto, run_eq]
+  split
+  · have h :=
+      Spec.forIn_list (m := Option) (xs := range.toList) (init := (none, init)) (f := forStep body)
+        inv (epost := epost)
+        (fun pref cur suff split s =>
+          ⟨fun h => by
+            refine
+              (show _ → _ from WP.wp_consequence (forStep body cur s) _ _ epost ?_)
+                (step pref cur suff split s h)
+            intro r
+            cases r <;> exact id⟩)
+    exact Triple.entails_wp_of_pre_post h (fun _ => entry hpre) exit hpre
+  · exact absurd (limitOk hpre) ‹_›
+
 end Millipede.Loop
 
 namespace Millipede.Branch

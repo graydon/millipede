@@ -122,5 +122,71 @@ mp def lowThenQuitSlice (p : &mut Pool) (s : &[UInt64]) : Unit := do
 
 #check (lowThenQuitSlice.denote_eq : lowThenQuitSlice.DenoteEq)
 
+/-! ## Loops without an `invariant` clause in `keeps` proofs -/
+
+public structure Tally where
+  val : UInt64
+  deriving Data
+
+mp def Tally.raise (m : &mut Tally) (v : UInt64)
+    ensures m.val.toNat ≤ m'.val.toNat ∧ v ≤ m'.val.toNat : Unit := do
+  if m.val < v then
+    m.val := v
+
+mp guard Tally ops [Tally.raise] rel fun a b => a.val.toNat ≤ b.val.toNat
+
+public structure Cursor where
+  hits : Tally
+  pos : UInt64
+  deriving Data
+
+mp guard Cursor
+
+mp def checkPos (p : UInt64) requires p ≤ 8 ensures True : Unit := do
+  let _ := quit p
+
+mp def checkTally5 (t : &mut Tally) requires 5 ≤ t.val.toNat ensures True : Unit := do
+  let _ := quit t.val
+
+-- positive: `c.pos` is not mutated in the loop, so `requires c.pos ≤ 8` holds across iterations
+mp def loopUnmutatedField (c : &mut Cursor) requires c.pos ≤ 8 ensures True : Unit := do
+  for _ in 0...<4 do
+    Tally.raise (&mut c.hits) (quit 0)
+    checkPos c.pos
+
+#check (loopUnmutatedField.keeps)
+#check (loopUnmutatedField.spec)
+
+-- positive: `c.pos ≤ 8` established by a branch before the loop is kept for the unmutated field
+#guard_msgs (drop warning) in
+mp def loopPriorIf (c : &mut Cursor) ensures True : Unit := do
+  if c.pos ≤ 8 then
+    for _ in 0...<4 do
+      Tally.raise (&mut c.hits) (quit 0)
+      checkPos c.pos
+
+#check (loopPriorIf.keeps)
+
+-- positive: `5 ≤ t.val.toNat` established before the loop is kept by `Guarded.rel` from loop entry
+#guard_msgs (drop warning) in
+mp def loopPriorCall (t : &mut Tally) ensures True : Unit := do
+  Tally.raise (&mut t) 5
+  for _ in 0...<4 do
+    Tally.raise (&mut t) (quit 0)
+    checkTally5 (&mut t)
+
+#check (loopPriorCall.keeps)
+
+-- negative: `c.pos` IS mutated in the loop, so `c.pos ≤ 8` must not be carried without an invariant
+#guard_msgs (drop error, drop warning) in
+public mp def loopMutatedField (c : &mut Cursor) requires c.pos ≤ 8 ensures True : Unit := do
+  for _ in 0...<4 do
+    c.pos := c.pos +% 1
+    checkPos c.pos
+
+/-- error: Unknown constant `Millipede.Tests.PlaceUse.loopMutatedField.keeps` -/
+#guard_msgs in
+#check loopMutatedField.keeps
+
 end Millipede.Tests.PlaceUse
 
