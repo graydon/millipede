@@ -115,11 +115,21 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
   - **Loop relation & `keeps` (`d68d670c`):** `Loop.runAuto`, `Guard.runAuto_tracks`, and
     `mp_auto_loops` across `Meta/{LoopInvariant,Carry,Proofs,Keeps,Command}.lean` +
     `Tests/MetaPlace.lean`.
+  - **32-bit Stage 5 (`a4f83eb1`, completing `doc/plans/32bit.md`):** generalized
+    `TypeSound*`/`CCallProof`/`LabelSound*`/`Link*` over `width`, added `RV32/CHeadline.lean`
+    (`rv32_headline`, `rv32_ccall`, `rv32_cheadline`), wired `RV32.linuxToolchain` into
+    `Target.lean` + `lakefile.toml`, and verified ELF32 binaries under `qemu-riscv32`
+    (`scripts/test-rv32.sh`).
+  - **Track 1A — `F4.1`/`F4.2` (`a0a0e057`):** generic `Canonical` non-malleability combinators
+    in `Lib/{Parser,Codec}.lean` + `Map.toAssoc` functional refinement in `Lib/Map.lean` +
+    `Tests/{LibCodec,LibMap}.lean`.
 - **Active workstreams:**
   - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
     `poll` multiplexing loop) (`taskset -c 0-5`) — running
-  - **32-bit Stage 5 (`fd0e44e4`) + Track 1A `F4.1`/`F4.2` (`2643cbc3`):** in `merge-worktree` gate
+  - **Track 1D — Per-field `Secret` & `D3` CT/declassify audit (`taskset -c 6-11`):**
+    `Meta/Label.lean` per-field secrecy / secret-root support + static Core `mp.constantTime` &
+    declassification-minimization audit — running
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
@@ -138,10 +148,7 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
     `scripts/githooks` and no guard files changed since `7d986cbb` or differ from `HEAD`.
 - **Queued consolidated roadmap (owner-approved, bottom-up, batched to avoid throwaway work):**
-  1. **Track 1D (after `task-1343` + `32-bit Stage 5` land):** `Meta/Label.lean` per-field secrecy
-     / secret-root support + `D3` static Core `mp.constantTime` & declassification-minimization
-     audit.
-  2. **Track 1B (after SSH Stage 4 lands):** Move CRC-32 (`Net.Udp`) → `Lib/Crc32.lean`; move
+  1. **Track 1B (after SSH Stage 4 lands):** Move CRC-32 (`Net.Udp`) → `Lib/Crc32.lean`; move
      `Examples/Crypto/*` (`Aead`/`Poly1305` + `aeadOpen_some_iff`, `Blake2s`/`Hkdf`, `X25519`) →
      `Lib/Crypto/` with `Field25519` dedup and remove redundant `CtB`/`Record`; delete
      `Examples/{Lru,Kv,Net,Servers,Sums,Small,Crypto}/` and update `Tests/` & `scripts/` fixtures
