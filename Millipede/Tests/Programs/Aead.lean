@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Examples.Crypto.Aead
+public import Millipede.Examples.Crypto.AeadProof
 
 /-!
 # Tests of ChaCha20-Poly1305
@@ -79,6 +80,15 @@ example : aeadOpen (List.range' 0x80 32) ([7, 0, 0, 0] ++ List.range' 0x40 8) aa
 -- the tag with its first byte changed does not open
 example : aeadOpen (List.range' 0x80 32) ([7, 0, 0, 0] ++ List.range' 0x40 8) aad
     (sealed.take 114) (0x1b :: sealed.drop 115) = none := by
+  decide +kernel
+
+-- `aeadOpen_some_iff` characterizes exact tag and decryption equality on section 2.8.2
+example :
+    tag (List.range' 0x80 32) ([7, 0, 0, 0] ++ List.range' 0x40 8) aad (sealed.take 114) =
+        sealed.drop 114 ∧
+      sunscreen = encrypt (List.range' 0x80 32) 1 ([7, 0, 0, 0] ++ List.range' 0x40 8)
+        (sealed.take 114) := by
+  rw [← aeadOpen_some_iff]
   decide +kernel
 
 /-! ## Refusals of constant-time mode -/

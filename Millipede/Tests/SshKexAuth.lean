@@ -484,6 +484,61 @@ mp prove frameSignedKexTranscript by
   all_goals try simp_all
   all_goals try grind only [Slice.bounded, Window.inside, sizeMax]
 
+/-! ## `strict-kex`, `first_kex_packet_follows`, and canonical `KEXINIT` tests -/
+
+example :
+    Spec.negotiateStrictKex
+        (bytesOf "mlkem768x25519-sha256,kex-strict-c-v00@openssh.com")
+        (bytesOf "mlkem768x25519-sha256,kex-strict-s-v00@openssh.com") = true := by
+  decide +kernel
+
+example :
+    Spec.negotiateStrictKex
+        (bytesOf "mlkem768x25519-sha256")
+        (bytesOf "mlkem768x25519-sha256,kex-strict-s-v00@openssh.com") = false := by
+  decide +kernel
+
+example :
+    Spec.strictKexAllowsPreNewKeys true 2 = false ∧
+      Spec.strictKexAllowsPreNewKeys true 4 = false ∧
+      Spec.strictKexAllowsPreNewKeys true msgKexInit = true ∧
+      Spec.strictKexResetSeq true 42 = 0 ∧
+      Spec.firstKexFollowsMisguessSkip true false = true := by
+  decide +kernel
+
+private def sampleKexInitSpec : Spec.KexInitSpec :=
+  ⟨List.replicate 16 0x11,
+    bytesOf "mlkem768x25519-sha256,kex-strict-c-v00@openssh.com",
+    bytesOf "ssh-ed25519",
+    bytesOf "chacha20-poly1305@openssh.com",
+    bytesOf "chacha20-poly1305@openssh.com",
+    bytesOf "implicit",
+    bytesOf "implicit",
+    bytesOf "none",
+    bytesOf "none",
+    [],
+    [],
+    true⟩
+
+example : Spec.parseKexInitSpec (Spec.encodeKexInitSpec sampleKexInitSpec) = some sampleKexInitSpec := by
+  apply Spec.parseKexInitSpec_encodeKexInitSpec
+  constructor <;> decide
+
+example : Spec.parseKexInitSpec (Spec.encodeKexInitSpec sampleKexInitSpec) = some sampleKexInitSpec := by
+  apply Spec.parseKexInitSpec_encodeKexInitSpec
+  constructor <;> decide
+
+example :
+    Spec.parseKexInitSpec (Spec.encodeKexInitSpec sampleKexInitSpec ++ [0]) ≠ some sampleKexInitSpec := by
+  intro h
+  have h1 : Spec.parseKexInitSpec (Spec.encodeKexInitSpec sampleKexInitSpec) = some sampleKexInitSpec := by
+    apply Spec.parseKexInitSpec_encodeKexInitSpec
+    constructor <;> decide
+  exact List.cons_ne_nil _ _ (Spec.parseKexInitSpec_no_trailing h1 h)
+
+example : Spec.parseKexInitSpec [] = none ∧ Spec.parseKexInitSpec [msgKexInit] = none := by
+  decide
+
 /-! ## Negative constant-time secrecy tests (`#guard_msgs`) -/
 
 /--
