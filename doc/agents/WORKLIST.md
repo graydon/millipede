@@ -129,14 +129,14 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
     `X64/A64` dedup are clean; flagged SSH Stage 3 duplication/boilerplate/magic literals across
     `Examples/Ssh/{SshServer,SshClient,Session,Sftp}.lean` and `scripts/examples/sys.c` (overlaps
     active SSH Stage 4). Queued for cleanup right after SSH Stage 4 lands.
-  - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `7d986cbb` (2026-12-25T13:40Z,
-    covering `3bd4b608..7d986cbb`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
-    `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (546 modules audited, 0 findings; 13+4
-    seeded refusals ok), and independent `research` diff review (`8fef6982`) all pass.
+  - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `824f573c` (2026-12-26T01:40Z,
+    covering `7d986cbb..824f573c`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
+    `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (591 modules audited, 0 findings; 13+4
+    seeded refusals ok), and independent `research` diff review (`ba3500cf`) all pass.
     `check-hooks.sh` reports only the pre-existing Dec 8 `/home/dev/.millipede-guard.pin` mismatch
     for the 6 guard files modified Dec 8–18 (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`,
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
-    `scripts/githooks` and no guard files changed since `3bd4b608` or differ from `HEAD`.
+    `scripts/githooks` and no guard files changed since `7d986cbb` or differ from `HEAD`.
 - **Queued after active workstreams:**
   1. **SSH Stage 3+4 hygiene cleanup (6h audit `c225c73d`):** Factor `sys.c` `copy_cstr` + named
      errno/stat constants, move shared SFTP/key helpers into `Session.lean`, extract
