@@ -157,14 +157,14 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
     workstreams active when `< 90 GiB` is used.
-  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `00c7f612` (2026-12-26T06:30Z,
-    covering `665cd1e6..00c7f612` via `7769a041`): `Lib/{Parser,Codec,Map}`, `Meta/*`, `Target/RV32/*`,
-    `Link/*`, and `TypeSound*` are clean; flagged duplicated bitwise/wide helpers
-    (`binWide_bits_reaches`, `Reaches.ite_false`, `two_pow_32`/`two_pow_64`, `div`/`mod`), raw
-    `2^32`/`2^64` literals in `Lower*.lean`/`Core/Sem.lean`, and overlong proofs in
-    `LowerSimWide*.lean`/`LowerSimValueProofs.lean`/`LowerSimChecked.lean`/`LowerSimCopy.lean`/`CCallProof.lean`/`LowerSimLoop.lean`.
-    Disjoint cleanup subagent launched (`taskset -c 12-17`); earlier SSH Stage 3 findings (`c225c73d`)
-    remain folded into Track 1C & Track 2S Pass S1 after SSH Stage 4 lands.
+  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `89b0cb25` (2026-12-26T12:30Z,
+    covering `00c7f612..89b0cb25` via `3605073d`): `Object/{Obj,Elf,ElfReadProofs,ElfLoadProofs}`,
+    `Meta/{Registry,Command}`, and `LowerScalar`/`LowerSimBytes` are clean; flagged raw reloc/ELF
+    offset/4294967296 literals in `ElfRead`/`Dwarf`/`LowerSim*`, duplicated `checkElfIdent`/
+    `ctPlaceOk_iff_index_false`/`exprLabelTree`/`linuxSyscallArity`/`genericNumber`, and
+    `Dwarf.load_executableBytes_eq` (172 lines). Disjoint cleanup subagent launched
+    (`taskset -c 6-11`); earlier SSH Stage 3 findings (`c225c73d`) remain folded into Track 1C
+    & Track 2S Pass S1 after SSH Stage 4 lands.
   - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `824f573c` (2026-12-26T01:40Z,
     covering `7d986cbb..824f573c`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
     `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (591 modules audited, 0 findings; 13+4
