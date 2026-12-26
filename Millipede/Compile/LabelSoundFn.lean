@@ -367,7 +367,7 @@ private theorem EntryOk.levels {tys : List Ty} {secret : List Bool} {vals : List
 /-- **Two runs' stores at entry are related**: the stores a function's body starts from, for two
 calls whose arguments agree on the public parameters and on the lengths of the slices and hold no
 reference, are related at the labels the check gives the entry cells. -/
-private theorem start_rel {labels : Callee → Option FnLabels} {tys : List Ty} {secret : List Bool}
+public theorem start_rel {labels : Callee → Option FnLabels} {tys : List Ty} {secret : List Bool}
     {args₁ args₂ : List Val} {e₁ e₂ : EntryCells} {w₁ w₂ : World} (len : secret.length = tys.length)
     (agree : PublicAgree secret args₁ args₂)
     (shape : ShapeAgree (tys.map Inline.isSlice) args₁ args₂)
@@ -719,7 +719,7 @@ public, and its answer, which the oracles agree on, only when its result is publ
 result is public both runs get the same answer, and lay it over exclusive parameters of the same
 sizes, since a slice's length is public, so they read the same result and the same final value of
 each public exclusive parameter. -/
-private theorem externs_noninterfere (width : Width) (labels : Callee → Option FnLabels) :
+public theorem externs_noninterfere (width : Width) (labels : Callee → Option FnLabels) :
     ExternsNoninterfere width labels := by
   intro name sig own inst hown fixed len slices o₁ o₂ _ _ w₁ w₂ r₁ r₂ agree trace pub shape _ _ m₁
     m₂
