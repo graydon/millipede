@@ -815,9 +815,9 @@ private theorem windows_fn_coreCompiled {run : Link.HeadlineRun} (ctx : WindowsP
           have hnotSvc : decl.name ∉ (Os.windows.serviceCalls.getD []).map Prod.snd :=
             ctx.wio.noServiceDecls decl hdm
           exact
-            (Link.canonical_realises (h64 := rfl) (fn.callSigs decl.name sig member)
+            (Link.canonical_realises (fn.callSigs decl.name sig member)
                   ((callee.typed sig (fn.callSigs decl.name sig member)).representable
-                    windowsLink.width rfl)
+                    windowsLink.width)
                   callee.appends _).flat
               fun world _ mem out called => by
               show
@@ -1041,7 +1041,7 @@ private theorem windows_fn_realises {run : Link.HeadlineRun} (ctx : WindowsProgC
   have sameSig : fn.fn.core.sig = fn.src.sig := by rw [fn.core]; rfl
   have inlined := windows_fn_inlined ctx hCallees
   have premises :=
-    TypeSound.FnPremises.mk (ctx := program.coreCtx) (f := fn.fn.core) rfl hCoreRec.1.1 hCoreRec.1.2
+    TypeSound.FnPremises.mk (ctx := program.coreCtx) (f := fn.fn.core) hCoreRec.1.1 hCoreRec.1.2
       (fun sym sig member =>
         (hCallees sym (List.mem_append_left _ (Driver.mem_callees_of_callSites member))).typed sig
           (fn.callSigs sym sig member))
@@ -1151,8 +1151,8 @@ private theorem windows_fn_realises {run : Link.HeadlineRun} (ctx : WindowsProgC
       Backend.SelTarget.RealisesWithin.mono_need _ fn.stackLe
         (by
           have hr :=
-            Link.realisesCore_canonical (h64 := rfl) fn.declFacts.1
-              (typed.representable windowsLink.width rfl) (sameSig ▸ core)
+            Link.realisesCore_canonical fn.declFacts.1
+              (typed.representable windowsLink.width) (sameSig ▸ core)
           erw [← kind] at hr
           refine
             Link.RealisesWithin.mono (site :=
@@ -1200,9 +1200,9 @@ private theorem windows_fn_realises {run : Link.HeadlineRun} (ctx : WindowsProgC
             Nat.le_trans (ownLe _) (Nat.le_trans (Core.SizeLin.eval_le_evalWithin fits isM) mLe))
         core
     have canonical :=
-      Link.realisesCore_canonical (h64 := rfl) (core := fun _ => narrowed) fn.declFacts.1
+      Link.realisesCore_canonical (core := fun _ => narrowed) fn.declFacts.1
         ((typed.mono fun _ _ _ _ called => (Core.FnMeaning.restrict_some called).1).representable
-          windowsLink.width rfl)
+          windowsLink.width)
         source
     erw [← kind] at canonical
     exact Backend.SelTarget.RealisesWithin.mono_need _ fn.stackLe canonical
@@ -1554,9 +1554,9 @@ public theorem windows_reactorCode_of {run : Link.HeadlineRun}
     have hSigOf : (windowsProgram run ctx.m).sigs decl.name = some run.entry.reactorSig :=
       hDecls.1.trans (congrArg some hsig)
     have hCanon :=
-      Link.canonical_realisesCore (L := windowsLink) (h64 := rfl) (hbits := rfl) (site :=
+      Link.canonical_realisesCore (L := windowsLink) (hbits := rfl) (site :=
         (windowsProgram run ctx.m).site addr decl.name) (cost := callee.cost) hSigOf
-        ((hRealSym.typed run.entry.reactorSig hSigOf).representable windowsLink.width rfl)
+        ((hRealSym.typed run.entry.reactorSig hSigOf).representable windowsLink.width)
         (by
           change (windowsProgram run ctx.m).hiddenResult decl.name = _
           rw [Link.ProgramCode.hiddenResult, hSigOf, Option.any_some])

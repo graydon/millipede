@@ -2,6 +2,7 @@ module
 
 public import Millipede.Link.Reactor
 public import Millipede.Link.ReactorCall
+public import Millipede.Link.Built
 public import Millipede.Backend.SelCount
 public import Millipede.Target.RV32.LinkFacts
 public import Millipede.Target.RV32.SelPatternsEnter
@@ -44,3 +45,20 @@ public theorem reactor_sim (placed : Link.ReactorCode.Holds link) : Link.Reactor
   Link.reactorSim link_facts reactorRun placed
 
 end Millipede.RV32
+
+namespace Millipede.Link
+
+/-- **The headline theorem of RISC-V 32 Linux**, from the theorems of the passes and the proof
+that the target's machine simulates the reactor: it is `Compose.link_headline` for `RV32.link`,
+whose machine `reactorSim` proves simulates the source reactor. -/
+public theorem Compose.rv32_headline : Headline.Statement RV32.linux :=
+  Compose.link_headline RV32.link_facts (fun h => reactorSim RV32.link_facts RV32.reactorRun h)
+
+/-- **The machine's call of C on RISC-V 32 is Core's extern call.** The entry the table marks at an
+address for a symbol and signature is `CEntry.ofSig` of them, and the target's call of it means
+`cCallMeaning`, so `Pending.CCall.of_table` gives the claim. -/
+public theorem Compose.rv32_ccall : Pending.CCall.Statement RV32.link :=
+  Pending.CCall.of_table (fun env addr => env.cEntryAt addr (wordBits := 32))
+    (fun _ _ _ _ made => made) (fun _ _ => rfl)
+
+end Millipede.Link

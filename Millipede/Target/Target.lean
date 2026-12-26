@@ -10,6 +10,10 @@ public import Millipede.Target.RV64.Toolchain
 public import Millipede.Target.RV64.RoundTrip
 public import Millipede.Target.RV64.SelProof
 public import Millipede.Target.RV64.LinkFacts
+public import Millipede.Target.RV32.Toolchain
+public import Millipede.Target.RV32.RoundTrip
+public import Millipede.Target.RV32.SelProof
+public import Millipede.Target.RV32.LinkFacts
 
 /-!
 # The targets built
@@ -23,11 +27,11 @@ namespace Millipede
 
 /-- The toolchains Millipede builds, the default first. -/
 public def toolchains : List Toolchain :=
-  [X64.linuxToolchain, A64.linuxToolchain, RV64.linuxToolchain, A64.macosToolchain,
-    X64.windowsToolchain]
+  [X64.linuxToolchain, A64.linuxToolchain, RV64.linuxToolchain, RV32.linuxToolchain,
+    A64.macosToolchain, X64.windowsToolchain]
 
 /-- The toolchain with a name, such as `x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
-`arm64-macos` or `x86_64-windows`. -/
+`riscv32-linux`, `arm64-macos` or `x86_64-windows`. -/
 public def toolchainNamed? (name : String) : Option Toolchain :=
   toolchains.find? (·.name == name)
 

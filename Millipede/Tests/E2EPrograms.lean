@@ -372,6 +372,92 @@ structure Expected where
 def programs : List (TestProgram × Expected) :=
   [(countdown, ⟨42, ""⟩), (hello, ⟨0, "hi\n"⟩), (bumper, ⟨42, ""⟩), (multi, ⟨42, ""⟩)]
 
+/-- `init` of `countdown32`: `*root := 40`. -/
+def countdown32Init : Core.Fn where
+  name := "countdown_init"
+  sig := ⟨[.ref true .usize], .unit⟩
+  body := .assign (.deref (.var 0)) (.atom (.lit .usize 40))
+
+/-- `step` of `countdown32`: `let v := *root + 1; *root := v; if v < 42 then () else exit(v)`. -/
+def countdown32Step : Core.Fn where
+  name := "countdown_step"
+  sig := ⟨[.ref true .usize], .unit⟩
+  body :=
+    .letIn .usize (.read (.deref (.var 0))) <|
+    .letIn .usize (.bin .add .usize (.var 0) (.lit .usize 1)) <|
+    .seq (.assign (.deref (.var 2)) (.atom (.var 0))) <|
+    .letIn .bool (.bin .lt .usize (.var 0) (.lit .usize 42)) <|
+    .ite (.var 0) (.atom .unit)
+      (.letIn .usize (.call (.syscall 60) ⟨[.usize], .usize⟩ [.var 1]) (.atom .unit))
+
+/-- The 32-bit `countdown` program, which exits with status 42 after two steps. -/
+def countdown32 : TestProgram :=
+  { entry := { name := "countdown", root := .usize, init := "countdown_init", step := "countdown_step" }
+    compile := fun toolchain =>
+      (Driver.compileUnit toolchain []
+        { name := "countdown", fns := [countdown32Init, countdown32Step], imports := [] }).map ([·])
+    meaning := fun oracle =>
+      Link.moduleEnv .w32 oracle (fun _ _ _ => none)
+        { name := "countdown", fns := [countdown32Init, countdown32Step], imports := [] } }
+
+/-- `step` of `hello32`: `write(1, &(*root)[0...<3])`, then `exit(0)`. -/
+def hello32Step : Core.Fn where
+  name := "hello_step"
+  sig := ⟨[.ref true (.arr .u8 3)], .unit⟩
+  body :=
+    .letIn (.slice false .u8) (.slice false (.deref (.var 0)) (.lit .usize 0) (.lit .usize 3)) <|
+    .letIn .usize (.call (.syscall 1) ⟨[.usize, .slice false .u8], .usize⟩ [.lit .usize 1, .var 0]) <|
+    .letIn .usize (.call (.syscall 60) ⟨[.usize], .usize⟩ [.lit .usize 0]) (.atom .unit)
+
+/-- The 32-bit `hello` program, which writes `hi` and a newline and exits with status 0. -/
+def hello32 : TestProgram :=
+  { entry := { name := "hello", root := .arr .u8 3, init := "hello_init", step := "hello_step" }
+    compile := fun toolchain =>
+      (Driver.compileUnit toolchain []
+        { name := "hello", fns := [helloInit, hello32Step], imports := [] }).map ([·])
+    meaning := fun oracle =>
+      Link.moduleEnv .w32 oracle (fun _ _ _ => none)
+        { name := "hello", fns := [helloInit, hello32Step], imports := [] } }
+
+/-- `bump32`: `*p := *p + 1`. -/
+def bump32 : Core.Fn where
+  name := "bumper_bump"
+  sig := ⟨[.ref true .usize], .unit⟩
+  body :=
+    .letIn .usize (.read (.deref (.var 0))) <|
+    .assign (.deref (.var 1)) (.bin .add .usize (.var 0) (.lit .usize 1))
+
+/-- `init` of `bumper32`: `*root := 40`. -/
+def bumper32Init : Core.Fn where
+  name := "bumper_init"
+  sig := ⟨[.ref true .usize], .unit⟩
+  body := .assign (.deref (.var 0)) (.atom (.lit .usize 40))
+
+/-- `step` of `bumper32`: `bump(root); if *root < 42 then () else exit(*root)`. -/
+def bumper32Step : Core.Fn where
+  name := "bumper_step"
+  sig := ⟨[.ref true .usize], .unit⟩
+  body :=
+    .seq (.letIn .unit (.call (.fn "bumper_bump") ⟨[.ref true .usize], .unit⟩ [.var 0]) (.atom .unit)) <|
+    .letIn .usize (.read (.deref (.var 0))) <|
+    .letIn .bool (.bin .lt .usize (.var 0) (.lit .usize 42)) <|
+    .ite (.var 0) (.atom .unit)
+      (.letIn .usize (.call (.syscall 60) ⟨[.usize], .usize⟩ [.var 1]) (.atom .unit))
+
+/-- The 32-bit `bumper` program, which exits with status 42 after two steps. -/
+def bumper32 : TestProgram :=
+  { entry := { name := "bumper", root := .usize, init := "bumper_init", step := "bumper_step" }
+    compile := fun toolchain =>
+      (Driver.compileUnit toolchain []
+        { name := "bumper", fns := [bump32, bumper32Init, bumper32Step], imports := [] }).map ([·])
+    meaning := fun oracle =>
+      Link.moduleEnv .w32 oracle (fun _ _ _ => none)
+        { name := "bumper", fns := [bump32, bumper32Init, bumper32Step], imports := [] } }
+
+/-- The programs of the 32-bit test, each with what the host must see. -/
+def programs32 : List (TestProgram × Expected) :=
+  [(countdown32, ⟨42, ""⟩), (hello32, ⟨0, "hi\n"⟩), (bumper32, ⟨42, ""⟩)]
+
 /-- An oracle that answers every extern call with zero. -/
 def zeroOracle : Oracle := fun _ _ => ⟨0, []⟩
 

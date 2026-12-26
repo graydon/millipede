@@ -28,8 +28,8 @@ open Millipede.Lower.Sim (armAt armAt_some evalArm_some)
 
 /-- What a run of a term from a state assumes. This is proof-only evidence. -/
 public structure Run (ctx : Ctx) (scope : Scope) (e : Exp) (st : State) : Prop where
-  /-- Core evaluates with 64-bit words -/
-  width : ctx.width = .w64
+  /-- Core's word width matches the checker's -/
+  width : ctx.width = scope.check.width
   /-- the store agrees with the scope -/
   ok : scope.Ok st
   /-- the function's result type holds no reference -/
@@ -37,17 +37,19 @@ public structure Run (ctx : Ctx) (scope : Scope) (e : Exp) (st : State) : Prop w
   /-- the value of every term of the run points below the term's own cells -/
   below : ∀ visit ∈ visits ctx e st, visit.valueBelow ctx
   /-- the functions the term calls give back what fits the signatures it calls them at -/
-  calls : ∀ sym sig, (sym, sig) ∈ callSites e → MeaningFits sig (ctx.env sym)
+  calls : ∀ sym sig, (sym, sig) ∈ callSites e → MeaningFits sig (ctx.env sym) ctx.width
 
 /-- What a run of a term gives keeps the scope's types: the store is of them, a value the term
 finishes with is of its type when a variable may hold that type, and a returned value fits the
 function's result type. This is a `Prop`. -/
 @[expose] public def Post (scope : Scope) (ty : Option Ty) (out : Outcome) : Prop :=
-  StoreOk scope.tys out.state ∧
+  StoreOk scope.tys out.state scope.check.width ∧
     match out.signal with
     | .normal v =>
-      ∃ t, ty = some t ∧ (Check.localTyOk t = true → ValOk scope.tys scope.tys.length t v)
-    | .ret v => Fits scope.check.result v
+      ∃ t,
+        ty = some t ∧
+          (Check.localTyOk t = true → ValOk scope.tys scope.tys.length t v scope.check.width)
+    | .ret v => Fits scope.check.result v scope.check.width
     | .brk | .cont => True
 
 /-- Every run of a term the checks accept keeps the types they give. This is a `Prop`. -/
@@ -72,19 +74,21 @@ public theorem ArmsOk.at {ctx : Ctx} :
 /-- A run of a part of a term, from a store that agrees with a scope of the same result type. -/
 public theorem Run.sub {ctx : Ctx} {scope scope' : Scope} {e e' : Exp} {st st' : State}
     (run : Run ctx scope e st) (ok : scope'.Ok st')
+    (width : scope'.check.width = scope.check.width)
     (result : scope'.check.result = scope.check.result)
     (visited : ∀ v ∈ visits ctx e' st', v ∈ visits ctx e st)
     (calls : ∀ x ∈ callSites e', x ∈ callSites e) : Run ctx scope' e' st' :=
-  ⟨run.width, ok, result ▸ run.result, fun v member => run.below v (visited v member),
+  ⟨run.width.trans width.symm, ok, result ▸ run.result, fun v member => run.below v (visited v member),
     fun sym sig member => run.calls sym sig (calls _ member)⟩
 
 public theorem Run.tickSub {ctx : Ctx} {scope : Scope} {e e' : Exp} {st : State} (run : Run ctx scope e st)
     (visited : ∀ v ∈ visits ctx e' st.tick, v ∈ visits ctx e st)
     (calls : ∀ x ∈ callSites e', x ∈ callSites e) : Run ctx scope e' st.tick :=
-  run.sub (run.ok.cells rfl) rfl visited calls
+  run.sub (run.ok.cells rfl) rfl rfl visited calls
 
 public theorem Post.value {scope : Scope} {st : State} {ty : Ty} {v : Val} (ok : scope.Ok st)
-    (valOk : ValOk scope.tys scope.tys.length ty v) : Post scope (some ty) (.value v st.tick) :=
+    (valOk : ValOk scope.tys scope.tys.length ty v scope.check.width) :
+    Post scope (some ty) (.value v st.tick) :=
   ⟨(ok.cells (st' := st.tick) rfl).store, ty, rfl, fun _ => valOk⟩
 
 public theorem Post.mono {scope : Scope} {a b : Option Ty} {out : Outcome} (post : Post scope a out)
@@ -98,24 +102,25 @@ public theorem Post.mono {scope : Scope} {a b : Option Ty} {out : Outcome} (post
 /-- What a run gives in a scope with one more variable, once the variable is dropped, when its
 value points below the variable. -/
 public theorem Post.pop {scope : Scope} {check : Check.Ctx} {ty : Ty} {t : Option Ty} {out : Outcome}
-    (post : Post ⟨check, scope.tys ++ [ty]⟩ t out) (result : check.result = scope.check.result)
+    (post : Post ⟨check, scope.tys ++ [ty]⟩ t out) (width : check.width = scope.check.width)
+    (result : check.result = scope.check.result)
     (below : ∀ v, out.signal = .normal v → pointsBelow scope.tys.length v = true) :
     Post scope t out.pop := by
   rcases out with ⟨signal, st⟩
   obtain ⟨store, post⟩ := post
-  refine ⟨store.pop, ?_⟩
+  refine ⟨width ▸ store.pop, ?_⟩
   cases signal <;> simp only [Outcome.pop] at post below ⊢
   · obtain ⟨tv, rfl, ok⟩ := post
     exact
       ⟨tv, rfl, fun holds =>
-        (ok holds).move (.inr (below _ rfl)) fun i lt => List.getElem?_append_left lt⟩
-  · rw [← result]; exact post
+        width ▸ (ok holds).move (.inr (below _ rfl)) fun i lt => List.getElem?_append_left lt⟩
+  · rw [← result, ← width]; exact post
 
 /-- A value of a type that is neither a reference, a slice nor a pair fits its type, which holds
 no reference. -/
-public theorem ValOk.plain {tys : List Ty} {bound : Nat} {ty : Ty} {v : Val} (ok : ValOk tys bound ty v)
-    (plain : ∀ w, ¬RefOk tys bound ty w) (single : ∀ a b, ty ≠ .pair a b) :
-    Lower.Ty.holdsRef ty = false ∧ Fits ty v := by
+public theorem ValOk.plain {width : Width} {tys : List Ty} {bound : Nat} {ty : Ty} {v : Val}
+    (ok : ValOk tys bound ty v width) (plain : ∀ w, ¬RefOk tys bound ty w width)
+    (single : ∀ a b, ty ≠ .pair a b) : Lower.Ty.holdsRef ty = false ∧ Fits ty v width := by
   rcases ok.cases with ok | ref | ⟨a, b, _, _, rfl, -⟩
   · exact ok
   · exact (plain _ ref).elim
@@ -147,9 +152,9 @@ private theorem holdsRef_mem_false :
     · exact noRef.1
     · exact holdsRef_mem_false (fields := rest) noRef.2 member
 
-private theorem usize_ok {tys : List Ty} {bound n : Nat} (lt : n < 2 ^ 64) :
-    ValOk tys bound .usize (.usize n) :=
-  .of_fits rfl (fits_scalar.mpr ⟨n, rfl, by simpa [Scalar.size, Width.w64] using lt⟩)
+private theorem usize_ok {width : Width} {tys : List Ty} {bound n : Nat} (lt : n < 2 ^ width.bits) :
+    ValOk tys bound .usize (.usize n) width :=
+  .of_fits rfl (fits_scalar.mpr ⟨n, rfl, by simpa [Scalar.size, Width.max] using lt⟩)
 
 private theorem ite_throw_first {ε β : Type} {c : Bool} {msg : ε} {k : Except ε β} {x y : β}
     (h :
@@ -261,8 +266,8 @@ private theorem slice_ok (ctx : Ctx) (exclusive : Bool) (p : Place) (lo hi : Ato
   simp only [Exp.eval, run.width] at eval
   split at eval <;> try cases eval
   rename_i path l h resolved gotL gotH
-  have hLt : h < 2 ^ 64 := by
-    simpa [Scalar.size, Width.w64] using run.ok.scalar (expectAtom_ok typedHi) gotH
+  have hLt : h < 2 ^ scope.check.width.bits := by
+    simpa [Scalar.size, Width.max] using run.ok.scalar (expectAtom_ok typedHi) gotH
   obtain ⟨w, got, okW⟩ := run.ok.store.get (run.ok.place p typedP resolved) (Nat.le_refl _)
   have to := run.ok.place p typedP resolved
   rw [got] at eval
@@ -303,12 +308,7 @@ private theorem len_ok (ctx : Ctx) (p : Place) : ExpOk ctx (.len p) := by
     obtain ⟨-, fits⟩ := okW.plain (fun _ => by simp [RefOk]) nofun
     obtain ⟨elems, rfl, length, -⟩ := fits_arr.mp fits
     cases eval
-    rw [run.ok.width] at small
-    exact
-      .value run.ok
-        (usize_ok
-          (by
-            simp [Width.w64] at small; omega))
+    exact .value run.ok (usize_ok (by simp at small; omega))
   · -- a slice's length fits a word, as the call that passed it or the slicing gave it
     cases pure_eq_ok typed
     have ref := okW.asSlice
@@ -324,7 +324,7 @@ private theorem mk_ok (ctx : Ctx) (ty : Ty) (args : List Atom) : ExpOk ctx (.mk 
   simp only [Exp.eval, run.width, Option.map_eq_some_iff] at eval
   obtain ⟨vs, got, rfl⟩ := eval
   have each := run.ok.args checked got
-  have fit : Each Fits tys vs := by
+  have fit : Each (Fits · · scope.check.width) tys vs := by
     refine each.mono fun t member v ok => ok.fits ?_
     -- the two checks name the same types, which hold no reference
     rcases shape with ⟨fields, name, rfl, rfl⟩ | ⟨elem, n, rfl, rfl⟩
@@ -338,12 +338,11 @@ private theorem mk_ok (ctx : Ctx) (ty : Ty) (args : List Atom) : ExpOk ctx (.mk 
 private theorem ctor_ok (ctx : Ctx) (ty : Ty) (tag : Nat) (payload : Atom) :
     ExpOk ctx (.ctor ty tag payload) := by
   intro scope st t out run typed eval
-  have tagLt : tag < 2 ^ 64 := by
+  have tagLt : tag < 2 ^ scope.check.width.bits := by
     have typed' := typed
     simp only [Check.typeOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at typed'
-    rw [run.ok.width] at typed'
     cases ty <;> simp only [] at typed' <;> (repeat' split at typed') <;> cases typed'
-    rename_i hlt; simp [Width.w64] at hlt; exact hlt
+    rename_i hlt; omega
   obtain ⟨rfl, noRef, payloads, name, pty, rfl, found, typedP⟩ := Lower.Sim.typed_ctor typed
   simp only [Exp.eval, run.width, Option.map_eq_some_iff] at eval
   obtain ⟨v, got, rfl⟩ := eval
@@ -377,11 +376,16 @@ private theorem call_ok (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List A
   have passedFit := passArgs_fits run.ok.store each params passedIs
   -- the callee gives back what fits its signature
   obtain ⟨resultFits, finalsFit⟩ :
-    Fits sig.result r.result ∧ FinalsFit sig.params passed r.finals := by
+    Fits sig.result r.result scope.check.width ∧ FinalsFit sig.params passed r.finals scope.check.width := by
     cases callee with
-    | fn sym => exact run.calls sym sig (by simp [callSites]) passed st.world r passedFit called
-    | externC sym => exact callExtern_fits run.width (by simpa [Ctx.call] using called)
-    | syscall number => exact callExtern_fits run.width (by simpa [Ctx.call] using called)
+    | fn sym =>
+      exact
+        run.width ▸
+          run.calls sym sig (by simp [callSites]) passed st.world r (run.width ▸ passedFit) called
+    | externC sym =>
+      exact run.width ▸ callExtern_fits (by simpa [Ctx.call] using called)
+    | syscall number =>
+      exact run.width ▸ callExtern_fits (by simpa [Ctx.call] using called)
   have store := writeBack_ok run.ok.store each finalsFit written
   exact ⟨⟨store.length, store.cells⟩, _, rfl, fun _ => .of_fits noRef resultFits⟩
 
@@ -424,7 +428,7 @@ public theorem letIn_body_run {ctx : Ctx} {scope : Scope} {ty : Ty} {bound body 
   obtain ⟨rfl, typedBody⟩ := someB tv rfl
   exact
     ⟨rfl, typedBody,
-      run.sub (Scope.Ok.push ⟨run.ok.width, run.ok.vars, storeB⟩ (okV holdsOk) rfl rfl) rfl
+      run.sub (Scope.Ok.push ⟨run.ok.vars, storeB⟩ (okV holdsOk) rfl rfl) rfl rfl
         (fun x member => by simp [visits, evalB, member])
         (fun x member => by simp [callSites, member])⟩
 
@@ -447,7 +451,7 @@ private theorem letIn_ok {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : Exp
       simp only [evalB, Option.map_eq_some_iff] at eval
       obtain ⟨outBody, evalBody, rfl⟩ := eval
       obtain ⟨-, typedBody, runBody⟩ := letIn_body_run run typed someB evalB postB
-      refine (okBody _ _ t outBody runBody typedBody evalBody).pop rfl fun w normal => ?_
+      refine (okBody _ _ t outBody runBody typedBody evalBody).pop rfl rfl fun w normal => ?_
       have :=
         run.below ⟨.letIn ty bound body, st⟩ (by simp [visits]) w outBody.state.pop
           (by
@@ -481,7 +485,7 @@ private theorem assign_ok {ctx : Ctx} {p : Place} {rhs : Exp} (okRhs : ExpOk ctx
       obtain ⟨st'', written, rfl⟩ := Option.map_eq_some_iff.mp eval
       obtain ⟨storeR, r, rfl, okV⟩ := postR
       obtain ⟨rfl, rfl⟩ := someR r rfl
-      have okR : scope.Ok st' := ⟨run.ok.width, run.ok.vars, storeR⟩
+      have okR : scope.Ok st' := ⟨run.ok.vars, storeR⟩
       have store :=
         storeR.set (okR.place p typedP resolved) noRef ((okV (localTyOk_of_noRef noRef)).fits noRef)
           written
@@ -513,7 +517,7 @@ private theorem seq_ok {ctx : Ctx} {first second : Exp} (okFirst : ExpOk ctx fir
       rw [same t typedF] at typed
       exact
         okSecond scope st' ty out
-          (run.sub ⟨run.ok.width, run.ok.vars, storeF⟩ rfl
+          (run.sub ⟨run.ok.vars, storeF⟩ rfl rfl
             (fun x member => by simp [visits, evalF, member])
             (fun x member => by simp [callSites, member]))
           typed eval
@@ -553,7 +557,8 @@ public theorem matchEnum_arm_run {ctx : Ctx} {scope : Scope} {scrut : Place} {ar
     {ty : Option Ty} {path : Path} {tag : Nat} {payload : Val} {arm : Exp}
     (run : Run ctx scope (.matchEnum scrut arms) st)
     (typed : Check.typeOf scope.check (.matchEnum scrut arms) = .ok ty)
-    (resolved : scrut.resolve .w64 st = some path) (got : st.get path = some (.enum tag payload))
+    (resolved : scrut.resolve scope.check.width st = some path)
+    (got : st.get path = some (.enum tag payload))
     (found : armAt arms tag = some arm) :
     ∃ pty tk,
       Run ctx ⟨scope.check.push pty .payload, scope.tys ++ [pty]⟩ arm (st.tick.push payload) ∧
@@ -570,14 +575,14 @@ public theorem matchEnum_arm_run {ctx : Ctx} {scope : Scope} {scrut : Place} {ar
   obtain ⟨_, _, pty, same, -, foundP, fitsP⟩ := fits_enum.mp fits
   cases same
   obtain ⟨tk, typedArm, joined⟩ := Lower.Sim.armsTy_at typed' found foundP
-  have okP : ValOk scope.tys scope.tys.length pty payload :=
+  have okP : ValOk scope.tys scope.tys.length pty payload scope.check.width :=
     .of_fits (holdsRef_get_false (by simpa [Lower.Ty.holdsRef] using noRef) foundP) fitsP
   exact
     ⟨pty, tk,
       run.sub
         (Scope.Ok.push (run.ok.cells (st' := st.tick) rfl) okP (check :=
           scope.check.push pty .payload) rfl rfl)
-        rfl (fun x member => by simp [visits, run.width, resolved, got, at_.visit, member])
+        rfl rfl (fun x member => by simp [visits, run.width, resolved, got, at_.visit, member])
         (fun x member => by simp [callSites, at_.calls x member]),
       typedArm, joined⟩
 
@@ -593,7 +598,8 @@ private theorem matchEnum_ok {ctx : Ctx} {scrut : Place} {arms : ExpList} (okArm
   obtain ⟨arm, found, evalA⟩ := evalArm_some evalArms
   obtain ⟨pty, tk, runArm, typedArm, joined⟩ := matchEnum_arm_run run typed resolved got found
   refine
-    ((okArms.at found _ _ tk armOut runArm typedArm evalA).pop rfl fun v normal => ?_).mono joined
+    ((okArms.at found _ _ tk armOut runArm typedArm evalA).pop rfl rfl fun v normal => ?_).mono
+      joined
   -- the arm's value is the `match`'s, which points below its cells
   have :=
     run.below ⟨.matchEnum scrut arms, st⟩ (by simp [visits]) v armOut.state.pop
@@ -634,11 +640,11 @@ private theorem switch_ok {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : 
 /-- The iterations of a loop keep the types: each runs the body with the counter pushed, below
 the loop's bound, and drops it. -/
 private theorem iterate_ok {ctx : Ctx} {scope : Scope} {s : Scalar} {body : Exp} {h : Nat}
-    (okBody : ExpOk ctx body) (hLt : h < s.size .w64)
+    (okBody : ExpOk ctx body) (hLt : h < s.size scope.check.width)
     (runBody :
       ∀ i st,
         i < h →
-          StoreOk scope.tys st →
+          StoreOk scope.tys st scope.check.width →
           (∀ x ∈ visits ctx body (st.push (.scalar s i)), x.valueBelow ctx) →
           Run ctx ⟨(scope.check.push (.scalar s) .counter).withLoop true, scope.tys ++ [.scalar s]⟩
             body (st.push (.scalar s i)))
@@ -646,7 +652,7 @@ private theorem iterate_ok {ctx : Ctx} {scope : Scope} {s : Scalar} {body : Exp}
       ∃ tb, Check.typeOf ((scope.check.push (.scalar s) .counter).withLoop true) body = .ok tb) :
     ∀ count counter st out,
       count = 0 ∨ counter + count ≤ h →
-        StoreOk scope.tys st →
+        StoreOk scope.tys st scope.check.width →
         (∀
           x ∈
             Borrow.NoAlias.visitIterate (fun i s' => visits ctx body (s'.push (.scalar s i)))
@@ -686,13 +692,13 @@ public theorem loop_body_run {ctx : Ctx} {scope : Scope} {s : Scalar} {lo hi : A
     {body : Exp} {st : State} {ty : Option Ty} {h : Nat}
     (run : Run ctx scope (.loop s lo hi limit body) st)
     (typed : Check.typeOf scope.check (.loop s lo hi limit body) = .ok ty)
-    (gotH : hi.evalScalar .w64 st.cells s = some h) :
+    (gotH : hi.evalScalar scope.check.width st.cells s = some h) :
     ty = some .unit ∧
-      h < s.size .w64 ∧
+      h < s.size scope.check.width ∧
       (∃ tb, Check.typeOf ((scope.check.push (.scalar s) .counter).withLoop true) body = .ok tb) ∧
       ∀ i st',
         i < h →
-          StoreOk scope.tys st' →
+          StoreOk scope.tys st' scope.check.width →
           (∀ x ∈ Borrow.NoAlias.visits ctx body (st'.push (.scalar s i)), x.valueBelow ctx) →
           Run ctx ⟨(scope.check.push (.scalar s) .counter).withLoop true, scope.tys ++ [.scalar s]⟩
             body (st'.push (.scalar s i)) := by
@@ -705,7 +711,7 @@ public theorem loop_body_run {ctx : Ctx} {scope : Scope} {s : Scalar} {lo hi : A
   refine
     ⟨rfl, hLt, typedBody, fun i st' lt store below =>
       ⟨run.width,
-        Scope.Ok.push ⟨run.ok.width, run.ok.vars, store⟩
+        Scope.Ok.push ⟨run.ok.vars, store⟩
           (.of_fits rfl (fits_scalar.mpr ⟨i, rfl, by omega⟩)) (check :=
           (scope.check.push (.scalar s) .counter).withLoop true) rfl rfl,
         run.result, below, fun sym sig member =>

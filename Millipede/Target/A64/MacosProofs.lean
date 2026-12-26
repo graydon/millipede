@@ -2533,8 +2533,8 @@ private theorem macos_fn_coreCompiled {run : Link.HeadlineRun} (ctx : MacosProgC
           obtain ⟨_, ha', hab⟩ := ctx.userSym decl hdm hgn;
           have callee := hCallees decl.name (Driver.mem_callees_of_callSites member)
           exact
-            (Link.canonical_realises rfl (fn.callSigs decl.name sig member)
-                  ((callee.typed sig (fn.callSigs decl.name sig member)).representable _ rfl)
+            (Link.canonical_realises (fn.callSigs decl.name sig member)
+                  ((callee.typed sig (fn.callSigs decl.name sig member)).representable _)
                   callee.appends _).flat
               fun world words mem out called => by
               show
@@ -2744,7 +2744,7 @@ private theorem macos_fn_realises {run : Link.HeadlineRun} (ctx : MacosProgCtx r
   have sameSig : fn.fn.core.sig = fn.src.sig := by rw [fn.core]; rfl
   have inlined := macos_fn_inlined ctx hCallees
   have premises :=
-    TypeSound.FnPremises.mk (ctx := program.coreCtx) (f := fn.fn.core) rfl hCoreRec.1.1 hCoreRec.1.2
+    TypeSound.FnPremises.mk (ctx := program.coreCtx) (f := fn.fn.core) hCoreRec.1.1 hCoreRec.1.2
       (fun sym sig member =>
         (hCallees sym (List.mem_append_left _ (Driver.mem_callees_of_callSites member))).typed sig
           (fn.callSigs sym sig member))
@@ -2853,8 +2853,8 @@ private theorem macos_fn_realises {run : Link.HeadlineRun} (ctx : MacosProgCtx r
               program.calls_of_noC noC
             rw [← eq]; exact called)
           (kind ▸
-            Link.realisesCore_canonical rfl (hbits := rfl) fn.declFacts.1
-              (typed.representable _ rfl)
+            Link.realisesCore_canonical (hbits := rfl) fn.declFacts.1
+              (typed.representable _)
               (Link.RealisesCore.mono (smaller := program.core fn.src.name) inlined
                 (sameSig ▸ core))))
   · have := Link.stackBytes_le_stackNeed macosLink (program.placementAt fn.addr) fn.fn.allocated
@@ -2884,9 +2884,8 @@ private theorem macos_fn_realises {run : Link.HeadlineRun} (ctx : MacosProgCtx r
             Nat.le_trans (ownLe _) (Nat.le_trans (Core.SizeLin.eval_le_evalWithin fits isM) mLe))
         core
     have canonical :=
-      Link.realisesCore_canonical rfl (hbits := rfl) (core := fun _ => narrowed) fn.declFacts.1
-        ((typed.mono fun _ _ _ _ called => (Core.FnMeaning.restrict_some called).1).representable _
-          rfl)
+      Link.realisesCore_canonical (hbits := rfl) (core := fun _ => narrowed) fn.declFacts.1
+        ((typed.mono fun _ _ _ _ called => (Core.FnMeaning.restrict_some called).1).representable _)
         source
     rw [← kind] at canonical
     exact Backend.SelTarget.RealisesWithin.mono_need _ fn.stackLe canonical
@@ -2953,7 +2952,7 @@ private theorem macos_stepsAddEvent {oracle : Oracle} {loaded : Loader.Loaded} {
 /-- A call of a C entry in `macosLink` executes `cCallMeaning` against the machine's oracle. -/
 private theorem macos_ccall : Link.Pending.CCall.Statement macosLink :=
   Link.Pending.CCall.of_table (fun env => env.1.cEntryAt) (fun _ _ _ _ made => made)
-    (fun _ _ => rfl) rfl
+    (fun _ _ => rfl)
 
 /-- Facts extracted from a successful `Link.linkUnits` on `A64.macosToolchain`. -/
 private structure MacosLinked (units : List CompiledUnit) (entry : Link.ProgramEntry)
@@ -3224,9 +3223,9 @@ private theorem macos_reactorCode_core {run : Link.HeadlineRun} (ctx : MacosProg
     have hSigOf : (macosProgram run ctx.m).sigs decl.name = some run.entry.reactorSig :=
       hDecls.1.trans (congrArg some hsig)
     have hCanon :=
-      Link.canonical_realisesCore rfl (L := macosLink) (hbits := rfl) (site :=
+      Link.canonical_realisesCore (L := macosLink) (hbits := rfl) (site :=
         (macosProgram run ctx.m).site addr decl.name) (cost := callee.cost) hSigOf
-        (TypeSound.MeaningFits.representable _ rfl (hRealSym.typed run.entry.reactorSig hSigOf))
+        (TypeSound.MeaningFits.representable _ (hRealSym.typed run.entry.reactorSig hSigOf))
         (by
           change (macosProgram run ctx.m).hiddenResult decl.name = _;
           rw [Link.ProgramCode.hiddenResult, hSigOf, Option.any_some])

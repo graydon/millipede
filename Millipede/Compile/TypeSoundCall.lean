@@ -37,38 +37,39 @@ is a `Prop`. -/
 /-- What a call passes for a parameter fits it: a value of a reference's target type, an array
 of a slice's element type whose length fits a word, and a value of any other parameter's type.
 This is a `Prop`. -/
-@[expose] public def PassedFits : Ty → Val → Prop
-  | .ref _ target, v => Fits target v
-  | .slice _ elem, v =>
-    ∃ elems, v = .agg elems ∧ elems.length < 2 ^ 64 ∧ Fits (.arr elem elems.length) v
-  | ty, v => Fits ty v
+@[expose] public def PassedFits : Ty → Val → (width : Width := .w64) → Prop
+  | .ref _ target, v, width => Fits target v width
+  | .slice _ elem, v, width =>
+    ∃ elems, v = .agg elems ∧ elems.length < 2 ^ width.bits ∧ Fits (.arr elem elems.length) v width
+  | ty, v, width => Fits ty v width
 
 /-- The final value of an exclusive reference or slice fits it, given what was passed for it: a
 value of the target's type, or an array of the slice's elements as long as the one passed. This
 is a `Prop`. -/
-@[expose] public def FinalFits : Ty → Val → Val → Prop
-  | .ref _ target, _, final => Fits target final
-  | .slice _ elem, passed, final =>
-    ∃ elems, passed = .agg elems ∧ Fits (.arr elem elems.length) final
-  | _, _, _ => False
+@[expose] public def FinalFits : Ty → Val → Val → (width : Width := .w64) → Prop
+  | .ref _ target, _, final, width => Fits target final width
+  | .slice _ elem, passed, final, width =>
+    ∃ elems, passed = .agg elems ∧ Fits (.arr elem elems.length) final width
+  | _, _, _, _ => False
 
 /-- The final values of a call fit its exclusive parameters, one each, given what was passed. This
 is a `Prop`. -/
-@[expose] public def FinalsFit : List Ty → List Val → List Val → Prop
-  | [], [], finals => finals = []
-  | ty :: tys, v :: vs, finals =>
+@[expose] public def FinalsFit : List Ty → List Val → List Val → (width : Width := .w64) → Prop
+  | [], [], finals, _ => finals = []
+  | ty :: tys, v :: vs, finals, width =>
     if ty.isExclusive then
-      ∃ final rest, finals = final :: rest ∧ FinalFits ty v final ∧ FinalsFit tys vs rest
-    else FinalsFit tys vs finals
-  | _, _, _ => False
+      ∃ final rest,
+        finals = final :: rest ∧ FinalFits ty v final width ∧ FinalsFit tys vs rest width
+    else FinalsFit tys vs finals width
+  | _, _, _, _ => False
 
 /-- A meaning gives back what fits its signature whenever it is passed what fits it. This is a
 `Prop`. -/
-@[expose] public def MeaningFits (sig : Sig) (meaning : FnMeaning) : Prop :=
+@[expose] public def MeaningFits (sig : Sig) (meaning : FnMeaning) (width : Width := .w64) : Prop :=
   ∀ passed world r,
-    Each PassedFits sig.params passed →
+    Each (PassedFits · · width) sig.params passed →
       meaning passed world = some r →
-      Fits sig.result r.result ∧ FinalsFit sig.params passed r.finals
+      Fits sig.result r.result width ∧ FinalsFit sig.params passed r.finals width
 
 /-! ## Arguments -/
 
@@ -76,8 +77,8 @@ is a `Prop`. -/
 public theorem Scope.Ok.args {scope : Scope} {st : State} (ok : scope.Ok st) :
     ∀ {tys : List Ty} {args : List Atom} {vals : List Val},
       Check.checkArgs scope.check tys args = .ok () →
-        args.mapM (Atom.eval .w64 st.cells) = some vals →
-        Each (ValOk scope.tys scope.tys.length) tys vals
+        args.mapM (Atom.eval scope.check.width st.cells) = some vals →
+        Each (fun ty v => ValOk scope.tys scope.tys.length ty v scope.check.width) tys vals
   | [], [], vals, _, got => by
     simp at got; subst got; trivial
   | ty :: tys, a :: args, vals, checked, got => by
@@ -101,14 +102,16 @@ public theorem Each.length {rel : Ty → Val → Prop} :
   | _ :: _, _ :: _, each => by simp [Each.length each.2]
   | [], _ :: _, each | _ :: _, [], each => each.elim
 
-public theorem Each.fieldsFit :
-    ∀ {fields : TyList} {vs : List Val}, Each Fits fields.toList vs → FieldsFit fields vs
+public theorem Each.fieldsFit {width : Width} :
+    ∀ {fields : TyList} {vs : List Val},
+      Each (Fits · · width) fields.toList vs → FieldsFit fields vs width
   | .nil, [], _ => rfl
   | .cons _ _, _ :: _, each => ⟨each.1, Each.fieldsFit each.2⟩
   | .nil, _ :: _, each | .cons _ _, [], each => each.elim
 
-public theorem Each.replicate {elem : Ty} :
-    ∀ {n : Nat} {vs : List Val}, Each Fits (List.replicate n elem) vs → ∀ v ∈ vs, Fits elem v
+public theorem Each.replicate {width : Width} {elem : Ty} :
+    ∀ {n : Nat} {vs : List Val},
+      Each (Fits · · width) (List.replicate n elem) vs → ∀ v ∈ vs, Fits elem v width
   | 0, [], _ => by simp
   | n + 1, _ :: _, each => by
     simp only [List.mem_cons, forall_eq_or_imp]
@@ -116,9 +119,10 @@ public theorem Each.replicate {elem : Ty} :
   | 0, _ :: _, each | _ + 1, [], each => each.elim
 
 /-- What a call passes for an argument of its parameter's type fits the parameter. -/
-private theorem passArg_fits {tys : List Ty} {st : State} {ty : Ty} {v w : Val} (store : StoreOk tys st)
-    (ok : ValOk tys tys.length ty v) (param : Borrow.NoAlias.paramTyOk ty = true)
-    (passed : st.passArg ty v = some w) : PassedFits ty w := by
+private theorem passArg_fits {width : Width} {tys : List Ty} {st : State} {ty : Ty} {v w : Val}
+    (store : StoreOk tys st width) (ok : ValOk tys tys.length ty v width)
+    (param : Borrow.NoAlias.paramTyOk ty = true) (passed : st.passArg ty v = some w) :
+    PassedFits ty w width := by
   rcases ok.cases with ⟨noRef, fits⟩ | ref | ⟨a, b, x, y, rfl, rfl, _, -⟩
   · have byRef : ty.isByRef = false := by
       cases ty <;>
@@ -156,14 +160,15 @@ private theorem passArg_fits {tys : List Ty} {st : State} {ty : Ty} {v w : Val} 
       refine ⟨_, rfl, by omega, fits_arr.mpr ⟨_, rfl, rfl, fun x member => ?_⟩⟩
       exact fit x (List.mem_of_mem_drop (List.mem_of_mem_take member))
   · simp [Borrow.NoAlias.paramTyOk, Lower.Ty.holdsRef, Lower.Ty.holdsRef.TyList.holdsRef,
-      ‹RefOk _ _ a _›.holdsRef] at param
+      ‹RefOk _ _ a _ width›.holdsRef] at param
 
 /-- What a call passes for arguments of its parameters' types fits the parameters. -/
-public theorem passArgs_fits {tys : List Ty} {st : State} (store : StoreOk tys st) :
+public theorem passArgs_fits {width : Width} {tys : List Ty} {st : State}
+    (store : StoreOk tys st width) :
     ∀ {params : List Ty} {vals passed : List Val},
-      Each (ValOk tys tys.length) params vals →
+      Each (ValOk tys tys.length · · width) params vals →
         (∀ ty ∈ params, Borrow.NoAlias.paramTyOk ty = true) →
-        st.passArgs params vals = some passed → Each PassedFits params passed
+        st.passArgs params vals = some passed → Each (PassedFits · · width) params passed
   | [], [], passed, _, _, got => by
     simp [State.passArgs] at got; subst got; trivial
   | ty :: params, v :: vals, passed, each, ok, got => by
@@ -175,12 +180,12 @@ public theorem passArgs_fits {tys : List Ty} {st : State} (store : StoreOk tys s
   | [], _ :: _, _, each, _, _ | _ :: _, [], _, each, _, _ => each.elim
 
 /-- Writing back final values that fit the exclusive parameters keeps the store's types. -/
-public theorem writeBack_ok {tys : List Ty} :
+public theorem writeBack_ok {width : Width} {tys : List Ty} :
     ∀ {params : List Ty} {vals passed finals : List Val} {st st' : State},
-      StoreOk tys st →
-        Each (ValOk tys tys.length) params vals →
-        FinalsFit params passed finals →
-        st.writeBack params vals finals = some st' → StoreOk tys st'
+      StoreOk tys st width →
+        Each (ValOk tys tys.length · · width) params vals →
+        FinalsFit params passed finals width →
+        st.writeBack params vals finals = some st' → StoreOk tys st' width
   | [], [], [], finals, st, st', store, _, fit, written => by
     cases fit; simp only [State.writeBack, Option.some.injEq] at written; subst written; exact store
   | ty :: params, v :: vals, p :: passed, finals, st, st', store, each, fit, written => by
@@ -230,16 +235,16 @@ public theorem writeBack_ok {tys : List Ty} :
 
 /-! ## Extern calls -/
 
-private theorem ofBytes_fits {ty : Ty} {bytes : List UInt8} {v : Val}
-    (read : ty.ofBytes? .w64 bytes = some v) : Fits ty v := by
+private theorem ofBytes_fits {width : Width} {ty : Ty} {bytes : List UInt8} {v : Val}
+    (read : ty.ofBytes? width bytes = some v) : Fits ty v width := by
   rw [Fits, Lower.Sim.ofBytes_encode read]; rfl
 
 /-- The final values Core reads back from an extern call's answer fit the exclusive parameters. -/
-private theorem externFinals_fit :
+private theorem externFinals_fit {width : Width} :
     ∀ {tys : List Ty} {passed : List Val} {params : List ExternParam} {out : List UInt8}
       {written : ExternFinals},
-      externParams .w64 tys passed = some params →
-        externFinals .w64 params out = some written → FinalsFit tys passed written.finals
+      externParams width tys passed = some params →
+        externFinals width params out = some written → FinalsFit tys passed written.finals width
   | [], [], params, out, written, crossed, read => by
     simp only [externParams, Option.some.injEq] at crossed; subst crossed
     simp only [externFinals, Option.some.injEq] at read; subst read; rfl
@@ -271,12 +276,11 @@ private theorem externFinals_fit :
     simp [externParams] at crossed
 
 /-- A C function or a system call gives back what fits its signature. -/
-public theorem callExtern_fits {ctx : Ctx} (width : ctx.width = .w64) {name : ExternName} {sig : Sig}
+public theorem callExtern_fits {ctx : Ctx} {name : ExternName} {sig : Sig}
     {passed : List Val} {world : World} {r : CallResult}
     (called : ctx.callExtern name sig passed world = some r) :
-    Fits sig.result r.result ∧ FinalsFit sig.params passed r.finals := by
+    Fits sig.result r.result ctx.width ∧ FinalsFit sig.params passed r.finals ctx.width := by
   unfold Ctx.callExtern at called
-  rw [width] at called
   repeat'
     (first
       | split at called
@@ -290,19 +294,19 @@ public theorem callExtern_fits {ctx : Ctx} (width : ctx.width = .w64) {name : Ex
 
 /-! ## Operations on scalars -/
 
-private theorem size_pow (s : Scalar) : ∃ k, s.size .w64 = 2 ^ k := by
-  cases s <;>
+private theorem size_pow (width : Width) (s : Scalar) : ∃ k, s.size width = 2 ^ k := by
+  rcases width.valid with h | h <;> cases s <;> simp only [Scalar.size, h] <;>
     first
     | exact ⟨64, rfl⟩
     | exact ⟨8, rfl⟩
     | exact ⟨1, rfl⟩
     | exact ⟨32, rfl⟩
 
-private theorem size_pos (s : Scalar) : 0 < s.size .w64 :=
-  Nat.pos_of_dvd_of_pos (Scalar.size_dvd .w64 s) (by decide)
+private theorem size_pos (width : Width) (s : Scalar) : 0 < s.size width :=
+  Nat.pos_of_dvd_of_pos (Scalar.size_dvd width s) (by decide)
 
-private theorem valOk_scalar {tys : List Ty} {bound : Nat} {s : Scalar} {n : Nat}
-    (lt : n < s.size .w64) : ValOk tys bound (.scalar s) (.scalar s n) :=
+private theorem valOk_scalar {width : Width} {tys : List Ty} {bound : Nat} {s : Scalar} {n : Nat}
+    (lt : n < s.size width) : ValOk tys bound (.scalar s) (.scalar s n) width :=
   .of_fits rfl (fits_scalar.mpr ⟨_, rfl, lt⟩)
 
 private theorem binTy_arith {op : BinOp} {s : Scalar} {ty : Ty} (h : Check.binTy op s = .ok ty) :
@@ -315,24 +319,25 @@ private theorem binTy_arith {op : BinOp} {s : Scalar} {ty : Ty} (h : Check.binTy
     | (split at h <;> cases h; rfl)
 
 /-- An operation on numbers of a scalar type gives a value of its result type. -/
-public theorem binOp_ok {tys : List Ty} {bound : Nat} {op : BinOp} {s : Scalar} {a b : Nat} {ty : Ty}
-    {v : Val} (fitsA : a < s.size .w64) (fitsB : b < s.size .w64)
-    (typed : Check.binTy op s = .ok ty) (applied : op.apply .w64 s a b = some v) :
-    ValOk tys bound ty v := by
-  obtain ⟨k, pow⟩ := size_pow s
-  have boolOk : ∀ flag : Bool, ValOk tys bound (.scalar .bool) (.bool flag) := fun flag =>
-    .of_fits rfl (fits_scalar.mpr ⟨_, rfl, by cases flag <;> decide⟩)
+public theorem binOp_ok {width : Width} {tys : List Ty} {bound : Nat} {op : BinOp} {s : Scalar}
+    {a b : Nat} {ty : Ty} {v : Val} (fitsA : a < s.size width) (fitsB : b < s.size width)
+    (typed : Check.binTy op s = .ok ty) (applied : op.apply width s a b = some v) :
+    ValOk tys bound ty v width := by
+  obtain ⟨k, pow⟩ := size_pow width s
+  have boolOk : ∀ flag : Bool, ValOk tys bound (.scalar .bool) (.bool flag) width := fun flag =>
+    .of_fits rfl (fits_scalar.mpr ⟨_, rfl, by cases flag <;> simp [Scalar.size]⟩)
   have resultOk :
-    ∀ ok n, n < s.size .w64 → s.result ok n = some v → ValOk tys bound (.scalar s) v :=
+    ∀ ok n, n < s.size width → s.result ok n = some v → ValOk tys bound (.scalar s) v width :=
     fun ok n lt h => by
     simp only [Scalar.result] at h; split at h <;> cases h; exact valOk_scalar lt
   -- a signed operation gives an `Int64` or `Int32` modulo its size, or a comparison's `Bool`
   by_cases signed : (s.signed && op.isSigned) = true
-  · have ofIntOk : ∀ ok z, s.result ok (s.ofInt .w64 z) = some v → ValOk tys bound (.scalar s) v :=
+  · have ofIntOk :
+      ∀ ok z, s.result ok (s.ofInt width z) = some v → ValOk tys bound (.scalar s) v width :=
       fun ok z h =>
       resultOk ok _
         (by
-          have pos : (0 : Int) < s.size .w64 := by exact_mod_cast size_pos s
+          have pos : (0 : Int) < s.size width := by exact_mod_cast size_pos width s
           have := Int.emod_lt_of_pos z pos; simp only [Scalar.ofInt]; omega)
         h
     simp only [BinOp.apply, signed, ↓reduceIte] at applied
@@ -376,7 +381,7 @@ public theorem binOp_ok {tys : List Ty} {bound : Nat} {op : BinOp} {s : Scalar} 
   | mulW
   | shl =>
     cases binTy_arith typed; simp only [BinOp.applyNat] at applied
-    exact resultOk _ _ (Nat.mod_lt _ (size_pos s)) applied
+    exact resultOk _ _ (Nat.mod_lt _ (size_pos width s)) applied
   | mulHi =>
     cases binTy_arith typed; simp only [BinOp.applyNat] at applied
     exact resultOk _ _ (Nat.div_lt_of_lt_mul (Nat.mul_lt_mul'' fitsA fitsB)) applied
@@ -391,15 +396,17 @@ public theorem binOp_ok {tys : List Ty} {bound : Nat} {op : BinOp} {s : Scalar} 
     | exact Nat.xor_lt_two_pow fitsA fitsB
 
 /-- A checked operation gives a `Result` of its type. -/
-public theorem checkedOp_ok {tys : List Ty} {bound : Nat} {op : CheckedOp} {s : Scalar} {a b : Nat}
-    {v : Val} (fitsA : a < s.size .w64) (applied : op.apply .w64 s a b = some v) :
-    ValOk tys bound (.result .unit (.scalar s)) v := by
+public theorem checkedOp_ok {width : Width} {tys : List Ty} {bound : Nat} {op : CheckedOp}
+    {s : Scalar} {a b : Nat} {v : Val} (fitsA : a < s.size width)
+    (applied : op.apply width s a b = some v) :
+    ValOk tys bound (.result .unit (.scalar s)) v width := by
   refine .of_fits (by simp [Lower.Ty.holdsRef, Lower.Ty.holdsRef.TyList.holdsRef]) ?_
   have fit :
     ∀ tag p t,
       (TyList.cons (.scalar s) (.cons .unit .nil)).get? tag = some t →
-        Fits t p → tag < 2 → Fits (.result .unit (.scalar s)) (.enum tag p) :=
-    fun tag p t got fits lt => fits_enum.mpr ⟨tag, p, t, rfl, by omega, got, fits⟩
+        Fits t p width → tag < 2 → Fits (.result .unit (.scalar s)) (.enum tag p) width :=
+    fun tag p t got fits lt =>
+      fits_enum.mpr ⟨tag, p, t, rfl, by rcases width.valid with h | h <;> simp [h] <;> omega, got, fits⟩
   simp only [CheckedOp.apply] at applied
   split at applied <;> try cases applied
   cases op <;> cases applied <;> split
@@ -409,9 +416,9 @@ public theorem checkedOp_ok {tys : List Ty} {bound : Nat} {op : CheckedOp} {s : 
     | exact fit 1 _ _ rfl (fits_unit.mpr rfl) (by omega)
 
 /-- A unary operation on a number of a scalar type gives a value of its result type. -/
-public theorem unOp_ok {tys : List Ty} {bound : Nat} {op : UnOp} {s : Scalar} {a : Nat} {ty : Ty} {v : Val}
-    (fitsA : a < s.size .w64) (typed : Check.unTy op s = .ok ty)
-    (applied : op.apply .w64 s a = some v) : ValOk tys bound ty v := by
+public theorem unOp_ok {width : Width} {tys : List Ty} {bound : Nat} {op : UnOp} {s : Scalar}
+    {a : Nat} {ty : Ty} {v : Val} (fitsA : a < s.size width) (typed : Check.unTy op s = .ok ty)
+    (applied : op.apply width s a = some v) : ValOk tys bound ty v width := by
   -- a conversion keeps the number, or takes it modulo the target's size
   cases op
   case conv t =>
@@ -419,7 +426,7 @@ public theorem unOp_ok {tys : List Ty} {bound : Nat} {op : UnOp} {s : Scalar} {a
     obtain ⟨_, rfl, lt, -⟩ := UnOp.conv_word applied fitsA; exact valOk_scalar lt
   case convW t =>
     simp only [Check.unTy] at typed; split at typed <;> cases typed
-    obtain rfl := UnOp.convW_number applied; exact valOk_scalar (Nat.mod_lt _ (size_pos t))
+    obtain rfl := UnOp.convW_number applied; exact valOk_scalar (Nat.mod_lt _ (size_pos width t))
   case not =>
     cases s <;> cases typed <;> cases applied <;>
       exact
@@ -427,7 +434,7 @@ public theorem unOp_ok {tys : List Ty} {bound : Nat} {op : UnOp} {s : Scalar} {a
           (by
             simp only [Scalar.size] at fitsA ⊢; omega)
   case toU64 =>
-    cases typed; cases applied; have := Nat.le_of_dvd (by decide) (Scalar.size_dvd .w64 s)
+    cases typed; cases applied; have := Nat.le_of_dvd (by decide) (Scalar.size_dvd width s)
     exact
       valOk_scalar
         (by
@@ -449,6 +456,7 @@ public theorem unOp_ok {tys : List Ty} {bound : Nat} {op : UnOp} {s : Scalar} {a
     exact
       valOk_scalar
         (by
-          simp only [Scalar.size, Width.w64, Width.max] at *; omega)
+          have := Nat.two_pow_pos width.bits
+          simp only [Scalar.size, Width.max] at *; omega)
 
 end Millipede.TypeSound

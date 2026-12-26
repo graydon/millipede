@@ -126,8 +126,7 @@ and the compile's own symbols mean its functions by `Separate.steps`, so `UnitBu
 applies to the build `unitBuilt` gives. A compile with a function that is not generic has no
 generic function, as `StepFacts.concrete` says. -/
 public theorem realise_steps {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
-    {steps : List CompileStep} (built : ProgramBuilt L run steps) (linked : StepsLinked L run steps)
-    (h64 : L.width = .w64) :
+    {steps : List CompileStep} (built : ProgramBuilt L run steps) (linked : StepsLinked L run steps) :
     ∀ step ∈ steps,
       ∀ f ∈ step.module.fns, f.params.isEmpty = true → built.program.Realises f.name :=
   fun step member => by
@@ -166,7 +165,7 @@ public theorem realise_steps {L : LinkTarget} (proved : L.Facts) {run : Headline
     unit.realises proved
       { externs := fun p po fn fm sym sig s => built.cFn proved linked member po fm s,
         syscalls := (built.units _ member).syscalls, means, imports }
-      h64 fn fnMem
+      fn fnMem
 
 namespace ProgramBuilt
 
@@ -185,21 +184,20 @@ public theorem entryCode (proved : L.Facts) (built : ProgramBuilt L run steps)
     (stepsFit :
       ∀ bound,
         run.built.stepBound = some bound →
-          ∃ cost, built.program.symbolCost sym = some cost ∧ stubSteps + cost ≤ bound)
-    (h64 : L.width = .w64) :
+          ∃ cost, built.program.symbolCost sym = some cost ∧ stubSteps + cost ≤ bound) :
     ∃ addr, EntryCode L run built.placement stubSteps (built.callee sym addr) := by
   obtain ⟨⟨step, stepMem, f, fMem, named, plain⟩, ⟨addr, placed⟩, sigOf, fits, stack⟩ :=
     built.entries sym isEntry
   subst named
-  have realised := realise_steps proved built linked h64 step stepMem f fMem plain
+  have realised := realise_steps proved built linked step stepMem f fMem plain
   have core :=
-    canonical_realisesCore h64 (hbits := built.program.hbits) sigOf
-      ((realised.typed _ sigOf).representable L.width h64)
+    canonical_realisesCore (hbits := built.program.hbits) sigOf
+      ((realised.typed _ sigOf).representable L.width)
       (by simp [ProgramCode.hiddenResult, sigOf]) realised.appends (realised.codeCanonical placed)
   simp only [built.env, built.core, ← built.code] at core
   exact
     ⟨addr, rfl, built.symbols ▸ placed, built.program.hbits, core, realised.stackRoom addr placed,
-      h64 ▸ fits, h64 ▸ stack, stepsFit, built.env ▸ realised.noC addr placed⟩
+      fits, stack, stepsFit, built.env ▸ realised.noC addr placed⟩
 
 end ProgramBuilt
 
@@ -208,7 +206,7 @@ end ProgramBuilt
 `ProgramBuilt` lists, by `programBuilt`. The program's compiles come from `Separate.steps`, whose
 symbols mean their functions because the link refuses a symbol declared twice, and the code of
 `init` and `step` realises their Core meanings by `ProgramBuilt.entryCode`. -/
-public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) (h64 : L.wordBits = 64) :
+public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) :
     ReactorCode.Holds L := by
   intro run assumptions cLinked
   obtain ⟨steps, compiles, mean⟩ := assumptions.compiles.steps
@@ -225,15 +223,14 @@ public theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) (h64 : L.wo
           exact Or.inr isDeclared),
       cLinked⟩
   obtain ⟨built⟩ := programBuilt proved assumptions cLinked compiles
-  have hw : L.width = .w64 := by simp [LinkTarget.width, h64]
-  obtain ⟨initAddr, initCode⟩ := built.entryCode proved linked (Or.inl rfl) built.initSteps hw
-  obtain ⟨stepAddr, stepCode⟩ := built.entryCode proved linked (Or.inr rfl) built.stepSteps hw
+  obtain ⟨initAddr, initCode⟩ := built.entryCode proved linked (Or.inl rfl) built.initSteps
+  obtain ⟨stepAddr, stepCode⟩ := built.entryCode proved linked (Or.inr rfl) built.stepSteps
   exact
     ⟨{ placement := built.placement, asm := built.asm, bytes := built.bytes,
        init := built.callee run.entry.init initAddr, step := built.callee run.entry.step stepAddr,
-       assembled := hw ▸ built.assembled, aligned := built.aligned, patched := built.patched,
+       assembled := built.assembled, aligned := built.aligned, patched := built.patched,
        piece := built.piece, start := built.start, codeIn := built.code ▸ built.codeIn,
-       initSym := rfl, stepSym := rfl, initCode := hw ▸ initCode, stepCode := hw ▸ stepCode }⟩
+       initSym := rfl, stepSym := rfl, initCode := initCode, stepCode := stepCode }⟩
 
 /-- **The headline theorem for one run of a Linux target**, from the theorems of the passes and the
 target's proof that its machine simulates the reactor: the build and the loader place the reactor
@@ -243,12 +240,12 @@ properties hold by `Compose.holds`. The run may call C functions, whose entries 
 holds as `HeadlineRun.CLinked` says. -/
 public theorem Compose.link_run {L : LinkTarget} (proved : L.Facts)
     (reactorSim : ReactorCode.Holds L → ReactorSim L) {run : HeadlineRun}
-    (assumptions : run.Assumptions L.target) (linked : run.CLinked L) (h64 : L.wordBits = 64) :
+    (assumptions : run.Assumptions L.target) (linked : run.CLinked L) :
     Headline.Holds (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L)
       run.sourceStart (L.start run.loaded)
       (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0) run.config.stackTop
       run.built.stackBound run.built.stepBound :=
-  Compose.holds (reactorSim (reactorCode_holds proved h64) run assumptions linked)
+  Compose.holds (reactorSim (reactorCode_holds proved) run assumptions linked)
     (LinkTarget.semantics_deterministic proved _) assumptions.safe
 
 /-- A run without C functions has what `CLinked` asks, by the target's facts: its machine, with
@@ -278,14 +275,14 @@ theorem HeadlineRun.CLinked.of_noC {L : LinkTarget} (proved : L.Facts) {run : He
 proof that its machine simulates the reactor: it is `Compose.link_run` for a run without C
 functions, whose machine is the loaded program's. -/
 public theorem Compose.link_headline {L : LinkTarget} (proved : L.Facts)
-    (reactorSim : ReactorCode.Holds L → ReactorSim L) (h64 : L.wordBits = 64) :
+    (reactorSim : ReactorCode.Holds L → ReactorSim L) :
     Headline.Statement L.target := by
   intro meaning units entry built oracle config loaded sourceStart assumptions
   have holds :=
     Compose.link_run proved reactorSim (run :=
       { meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits := [],
         cSymbols := [], entries := [] })
-      assumptions (HeadlineRun.CLinked.of_noC proved rfl rfl assumptions.links) h64
+      assumptions (HeadlineRun.CLinked.of_noC proved rfl rfl assumptions.links)
   dsimp only [LinkTarget.semanticsC, HeadlineRun.machine, HeadlineRun.env] at holds;
   rwa [proved.withC_nil] at holds
 

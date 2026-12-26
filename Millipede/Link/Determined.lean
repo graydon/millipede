@@ -666,32 +666,33 @@ theorem resultWrites_held {width : Core.Width} {call : CallSite} {result : Core.
   | _ => simp [conv] at member
 
 /-- The machine words of the canonical result are the result words Lower states. -/
-theorem toNat_resultWords (ty : Core.Ty) (bytes : List UInt8) (count : Nat)
-    (len : bytes.length = ty.size .w64) :
-    ((resultWordsFor .w64 ty bytes count).map (BitVec.ofNat 64)).map BitVec.toNat =
-      resultWordsFor .w64 ty bytes count := by
-  have h64 : Core.Width.w64.bits = 64 := rfl
-  have hb : Core.Width.w64.bytes = 8 := rfl
+theorem toNat_resultWords (width : Core.Width) (ty : Core.Ty) (bytes : List UInt8) (count : Nat)
+    (len : bytes.length = ty.size width) :
+    ((resultWordsFor width ty bytes count).map (BitVec.ofNat width.bits)).map BitVec.toNat =
+      resultWordsFor width ty bytes count := by
   unfold resultWordsFor
   split
-  · next
-      h =>
+  · next h =>
       have sz4 : bytes.length = 4 := by
         rcases h.2.2 with rfl | rfl <;>
           simpa [Core.Ty.size, Core.Ty.shape, Core.Scalar.bytes] using len
       have lt32 : Core.Layout.bytesToNat bytes < 2 ^ 32 := by
         simpa [sz4, show (256 : Nat) ^ 4 = 2 ^ 32 by decide] using bytesToNat_lt bytes
-      have lt64 : Core.Scalar.word .w64 .i32 (Core.Layout.bytesToNat bytes) < 2 ^ 64 := by
-        have hsub : 2 ^ Core.Width.w64.bits - 2 ^ 32 = 18446744069414584320 := rfl
-        simp only [Core.Scalar.word, hsub]; split <;> omega
-      simp only [List.map_cons, List.map_nil, BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt64]
-  · simp only [List.map_map, resultWords, hb]
+      have ltW : Core.Scalar.word width .i32 (Core.Layout.bytesToNat bytes) < 2 ^ width.bits := by
+        rcases width.valid with hw | hw
+        · simp [Core.Scalar.word, hw, lt32]
+        · have hw' : width = .w64 := by cases width; simp at hw; subst hw; rfl
+          simp only [hw', Core.Scalar.word, Core.Width.w64] at *; split <;> omega
+      simp only [List.map_cons, List.map_nil, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ltW]
+  · simp only [List.map_map, resultWords]
     refine List.map_congr_left fun k _ => ?_
-    have small := bytesToNat_lt (Core.Layout.window bytes (8 * k) 8)
-    have short : (Core.Layout.window bytes (8 * k) 8).length ≤ 8 := by
+    have small := bytesToNat_lt (Core.Layout.window bytes (width.bytes * k) width.bytes)
+    have short : (Core.Layout.window bytes (width.bytes * k) width.bytes).length ≤ width.bytes := by
       simp only [Core.Layout.window, List.length_take, List.length_drop]; omega
-    have fits : 2 ^ (8 * (Core.Layout.window bytes (8 * k) 8).length) ≤ 2 ^ 64 :=
-      Nat.pow_le_pow_right (by omega) (by omega)
+    have fits :
+        2 ^ (8 * (Core.Layout.window bytes (width.bytes * k) width.bytes).length) ≤ 2 ^ width.bits :=
+      Nat.pow_le_pow_right (by omega)
+        (by rcases width.valid with hw | hw <;> simp [Core.Width.bytes, hw] at short ⊢ <;> omega)
     simp only [Function.comp_apply, BitVec.toNat_ofNat]
     exact Nat.mod_eq_of_lt (by omega)
 
@@ -699,7 +700,7 @@ theorem toNat_resultWords (ty : Core.Ty) (bytes : List UInt8) (count : Nat)
 result is representable, the outcome `canonicalOutcome` builds has the result's world, its words
 or its bytes through the hidden pointer, the finals at their spans, and every other byte as it
 was, so it represents the result for every free stack. -/
-public theorem canonical_represents {width : Core.Width} (h64 : width = .w64) {call : CallSite}
+public theorem canonical_represents {width : Core.Width} {call : CallSite}
     (ok : call.Ok width) {r : Core.CallResult} (representable : Representable call r width)
     (free : Nat → Bool) {out : CallOutcome width.bits}
     (canonical :
@@ -707,7 +708,6 @@ public theorem canonical_represents {width : Core.Width} (h64 : width = .w64) {c
         some out) :
     Lower.Represents width free call.sig call.conv call.words call.mem (call.view width).spans r
       out := by
-  subst h64
   obtain ⟨writes⟩ := representable.writes ok
   obtain ⟨results, outIs, placed⟩ := canonicalOutcome_eq ok representable writes.finalsOk
   rw [outIs, Option.some.injEq] at canonical
@@ -730,7 +730,8 @@ public theorem canonical_represents {width : Core.Width} (h64 : width = .w64) {c
       simp only [encoded, Option.some.injEq, Prod.mk.injEq] at placed
       simp only [resultRepresents, encoded, ← placed.1, beq_iff_eq]
       exact
-        toNat_resultWords call.sig.result bytes count (Core.Layout.roundTrip .w64 _ _ _ encoded).1
+        toNat_resultWords width call.sig.result bytes count
+          (Core.Layout.roundTrip width _ _ _ encoded).1
     | hidden size =>
       rw [conv] at result placed
       obtain ⟨bytes, encoded, -⟩ := result
@@ -738,14 +739,14 @@ public theorem canonical_represents {width : Core.Width} (h64 : width = .w64) {c
       · simp [words, Convention.argWords, conv] at length
         omega
       simp only [encoded, words, List.head?_cons, Option.some.injEq, Prod.mk.injEq] at placed
-      have addrSmall : addr < 2 ^ 64 := ok.words addr (by simp [words])
+      have addrSmall : addr < 2 ^ width.bits := ok.words addr (by simp [words])
       have held :=
         readBack ⟨⟨addr, size, true⟩, bytes⟩
           (by simp [allWrites, CallSite.resultWrites, hiddenSpan, conv, words, encoded])
       simp only [resultRepresents, encoded, ← placed.1, Bool.and_eq_true, beq_iff_eq]
       exact
         ⟨by
-          show [(BitVec.ofNat 64 addr).toNat] = [addr]
+          show [(BitVec.ofNat width.bits addr).toNat] = [addr]
           simp [Nat.mod_eq_of_lt addrSmall], held⟩
   · -- the finals are held at their spans
     exact
@@ -758,7 +759,7 @@ public theorem canonical_represents {width : Core.Width} (h64 : width = .w64) {c
 representable Core result of a well-formed call has the canonical outcome's world, regions and
 result words, and its bytes outside the free stack: inside a write both hold the write's bytes,
 and outside every exclusive span both keep the call's bytes. -/
-public theorem represents_agree {width : Core.Width} (h64 : width = .w64) {call : CallSite}
+public theorem represents_agree {width : Core.Width} {call : CallSite}
     (ok : call.Ok width) {r : Core.CallResult} (representable : Representable call r width)
     {free : Nat → Bool} {out out' : CallOutcome width.bits}
     (canonical :
@@ -771,8 +772,7 @@ public theorem represents_agree {width : Core.Width} (h64 : width = .w64) {call 
       out'.results = out.results ∧
       out'.mem.regions = out.mem.regions ∧
       ∀ addr, free addr = false → out'.mem.bytes addr = out.mem.bytes addr := by
-  subst h64
-  have mine := canonical_represents rfl ok representable free canonical
+  have mine := canonical_represents ok representable free canonical
   obtain ⟨writes⟩ := representable.writes ok
   obtain ⟨results, outIs, -⟩ := canonicalOutcome_eq ok representable writes.finalsOk
   rw [outIs, Option.some.injEq] at canonical
@@ -782,17 +782,17 @@ public theorem represents_agree {width : Core.Width} (h64 : width = .w64) {call 
     exact results_agree represents.result mine.result
   -- the bytes of every write are held by the represented outcome
   have held :
-    ∀ write ∈ allWrites call writes.finals r,
+    ∀ write ∈ allWrites call writes.finals r width,
       out'.mem.readBytes write.span.addr write.bytes.length = write.bytes := by
     intro write member
     rcases List.mem_append.mp member with final | hidden
     · exact (finalsRepresent_iff writes.finalsOk).mp represents.finals write final
     · exact resultWrites_held represents.result write hidden
-  by_cases inside : ∃ write ∈ allWrites call writes.finals r, write.span.contains addr = true
+  by_cases inside : ∃ write ∈ allWrites call writes.finals r width, write.span.contains addr = true
   · obtain ⟨write, member, contains⟩ := inside
     exact applyWrites_determined writes.pairwise writes.lengths held member contains
   · -- outside every write, which covers every exclusive span, nothing changed
-    have apart : ∀ span ∈ call.view.spans, span.exclusive → span.contains addr = false := by
+    have apart : ∀ span ∈ (call.view width).spans, span.exclusive → span.contains addr = false := by
       intro span member exclusive
       obtain ⟨write, writeMember, rfl⟩ :=
         List.mem_map.mp <| writes.spans ▸ List.mem_filter.mpr ⟨member, exclusive⟩
