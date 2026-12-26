@@ -31,20 +31,19 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Track 2W Pass W1 (`taskset -c 12-17`):** `WgCookie` proofs + responder cookie
     load-shedding + `WgRoute` bit proofs + `Secret` peer keys + `WgProto`/`Headline.Holds`
     trace theorems (`C2`, `C3`, `C4`, `C5` expiry/`D2`, `D1`/`D3`, `F1`) — running
-  - **Track 2S-Prep (`taskset -c 18-23`):** `E5.1` (`aeadOpen_some_iff`), `A3.4` canonical parser
-    non-malleability, `A3.1` `strict-kex` pure helpers, `B3` `parseDirents64`, `B2` handle/FD
-    model, `D2` key zeroizer posts, and `A2`/`A4` crypto specs (disjoint from `Session`/`SshServer`/`SshClient`) — running
+  - **Track 2S-Prep (`f818d0af`):** completed on branch (`E5.1`, `A3.4`, `A3.1`, `B3`, `B2`, `D2`,
+    `A4`, `A2` across `AeadProof.lean` & `Examples/Ssh/*`); queued for `merge-worktree` after
+    `task-1802`
   - **Track 1B-Crc32 (`3b7ff7f4` -> `0d13db3a`):** landed on `main` (`Lib/Crc32.lean` extracted;
     `Gzip/`, `Lz4/`, `Tests/Programs/{CostSized,Network}.lean`, and `scripts/test-examples.sh`
     migrated; `gate: green` 28/28)
   - **Track 1D-Followup (`taskset -c 6-11`):** Core per-field `LabelCheck` + `LabelSound`
     generalization (removing `info.perField` bypass in `Compile/LabelCheck.lean`) — running
-  - **Track NEXT-CostBounds (`taskset -c 24-29`):** per-instruction Lin `maxInstrLen` bound in
-    `Backend/Sel{Step,Runs,Compose,Sim}.lean`, `Compile/Driver.lean`, `Link/`, and
-    `Tests/Programs/CostCalls.lean` (`doc/agents/NEXT.md`) — running
-  - **Track NEXT-CT-Core (`taskset -c 30-35`):** `Core/Leakage.lean` + `Compile/CtSound.lean`
-    proving `LabelCheck.ctCheck` preserves Core leakage traces (`D3` / `doc/agents/NEXT.md`) —
-    running
+  - **Track NEXT-CostBounds (`3554f312`):** in `merge-worktree` gate (`task-1802`)
+  - **Track NEXT-CostSized (`taskset -c 24-29`):** symbolic slice/struct-field loop cost bounds in
+    `Core/CostSized.lean` and `Tests/Programs/CostSized.lean` (`doc/agents/NEXT.md`) — running
+  - **Track NEXT-CT-Core (`12b67acb`):** completed on branch (`Core/Leakage.lean`,
+    `Compile/CtSound.lean`, `Tests/CtSound.lean`); queued for `merge-worktree` after `task-1802`
   - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
     `Lib/Crypto/MlKem.lean` (`mlKem{KeyGen,Encaps,Decaps}Internal`, `ek` modulus check, FO
     implicit rejection; Section 4 #9) — running
@@ -61,14 +60,14 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
     `Dwarf.load_executableBytes_eq` (172 lines). Disjoint cleanup subagent launched
     (`taskset -c 6-11`); earlier SSH Stage 3 findings (`c225c73d`) remain folded into Track 1C
     & Track 2S Pass S1 after SSH Stage 4 lands.
-  - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `373e1af0` (2026-12-26T13:40Z,
-    covering `824f573c..373e1af0`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
-    `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (593 modules audited, 0 findings; 13+4
-    seeded refusals ok), and independent `research` diff review (`6d17dd1c`) all pass.
+  - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `66095001` (2026-12-26T21:48Z,
+    covering `373e1af0..66095001`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
+    `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (594 modules audited, 0 findings; 13+4
+    seeded refusals ok), and independent `research` diff review (`8676688c`) all pass.
     `check-hooks.sh` reports only the pre-existing Dec 8 `/home/dev/.millipede-guard.pin` mismatch
     for the 6 guard files modified Dec 8–18 (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`,
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
-    `scripts/githooks` and no guard files changed since `824f573c` or differ from `HEAD`.
+    `scripts/githooks` and no guard files changed since `373e1af0` or differ from `HEAD`.
 - **Queued consolidated roadmap (self-contained, bottom-up, batched to avoid throwaway work):**
   - *Reference:* Subagents executing Tracks 1A–1D, 2W, and 2S MUST consult
     `doc/plans/theorem_shopping_list.md` for full theorem sketches, TCB boundaries, required
