@@ -22,7 +22,7 @@ namespace Millipede
 /-- An object format with the loader of its operating system. This is data, except `Faithful`,
 which is the proof-only condition under which the reader gives back what the writer wrote. -/
 public structure ObjectFormat where
-  /-- the format's name, such as `ELF64` -/
+  /-- the format's name, such as `ELF32` or `ELF64` -/
   name : String
   /-- the bytes of a relocatable object file -/
   writeObject : Obj.Object → List UInt8

@@ -165,7 +165,7 @@ public structure LoadedLink where
     ∀ mapping ∈ loaded.mappings,
       mapping.bytes.length ≤ mapping.region.size ∧
         mapping.region.base + mapping.region.size ≤
-          (if opts.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47)
+          (match opts.machine.width with | .w32 => 2 ^ 32 - 1 | .w64 => 2 ^ 47)
   /-- the load bias of a position independent image is a multiple of the page size -/
   biasAligned : image.positionIndependent = true → config.loadBias % Elf.pageSize = 0
 
@@ -258,14 +258,17 @@ public theorem textCode_in {L : LinkTarget} {env : L.Env}
       ∀ addr count,
         L.executable env addr count =
           (List.range count).all fun i => l.loaded.executableRegions.any (·.contains (addr + i)))
-    (bound_lt : (if l.opts.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) < 2 ^ L.wordBits) :
+    (bound_lt :
+      (match l.opts.machine.width with | .w32 => 2 ^ 32 - 1 | .w64 => 2 ^ 47) < 2 ^ L.wordBits) :
     L.CodeIn env l.loaded.memory l.textCode := by
   intro piece member
   simp only [textCode, List.mem_flatMap, List.mem_filter, List.mem_range, List.mem_map,
     beq_iff_eq] at member
   obtain ⟨seg, ⟨segMem, text⟩, low, lowLt, count, countLt, rfl⟩ := member
   obtain ⟨mapped, covers, _, reads⟩ := segment_mapped segMem
-  have below : l.bias + seg.vaddr + seg.memSize ≤ (if l.opts.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) :=
+  have below :
+      l.bias + seg.vaddr + seg.memSize ≤
+        (match l.opts.machine.width with | .w32 => 2 ^ 32 - 1 | .w64 => 2 ^ 47) :=
     (l.sized _ mapped).2
   have inside : low + count ≤ seg.bytes.length := by omega
   have length : ((seg.bytes.drop low).take count).length = count := by
@@ -728,7 +731,8 @@ public structure RunLink (L : LinkTarget) (run : HeadlineRun) (steps : List Comp
   /-- width bits match wordBits -/
   hbits : L.width.bits = L.wordBits
   /-- segment upper bound is strictly below `2^L.wordBits` -/
-  bound_lt : (if L.textLayout.machine.is32Bit then 2 ^ 32 - 1 else 2 ^ 47) < 2 ^ L.wordBits
+  bound_lt :
+    (match L.textLayout.machine.width with | .w32 => 2 ^ 32 - 1 | .w64 => 2 ^ 47) < 2 ^ L.wordBits
 
 namespace RunLink
 

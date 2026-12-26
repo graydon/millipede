@@ -302,7 +302,8 @@ public theorem stackFits (proved : L.Facts) (holds : ∀ rootBytes, rootBytes �
   have := code.initCode.fits; have := holds (run.rootBytes L.width)
   have h47 := proved.stackMaxTop_le_47
   have hbits := proved.stackMaxTop_lt
-  refine ⟨sized, ?_, by omega, by omega, ?_, ?_⟩ <;>
+  cases h : L.textLayout.machine.width <;> simp only [h] at below h47 hbits <;>
+    refine ⟨sized, ?_, by omega, by omega, ?_, ?_⟩ <;>
     simp only [HeadlineRun.rootAddr, HeadlineRun.stackLow] at * <;>
     omega
 

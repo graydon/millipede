@@ -23,7 +23,7 @@ namespace Millipede.LinkMain
 
 /-- The object and executable format of a link. This is data. -/
 inductive Format where
-  /-- ELF64 relocatable objects and executable -/
+  /-- ELF32 and ELF64 relocatable objects and executables -/
   | elf
   /-- 64-bit Mach-O relocatable objects and executable for arm64 macOS -/
   | macho

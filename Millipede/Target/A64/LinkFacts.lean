@@ -132,6 +132,6 @@ public theorem link_facts : link.Facts where
   cCall_keepsRegions _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).2
   fnAlign_dvd_page := by decide
   codeAlign_dvd := by decide
-  machine32 := rfl
+  machineWidth := rfl
 
 end Millipede.A64

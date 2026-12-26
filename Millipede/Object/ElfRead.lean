@@ -5,12 +5,12 @@ public import Millipede.Object.Elf
 /-!
 # ELF reader
 
-The reader gives the `Obj.Object` of an ELF64 relocatable file for x86-64, AArch64 or RISC-V 64,
-so that Millipede's linker can take objects from disk. It reads the sections with the `SHF_ALLOC`
-flag, the symbol table and their relocations, and ignores every other section. It refuses a
-symbol of a kind the linker does not know and a relocation type the writer does not emit, and
-drops the symbols of source files and of sections that are not loaded. Reading what the writer
-writes gives the object in the writer's form, `normalize`, as
+The reader gives the `Obj.Object` of an ELF32 or ELF64 relocatable file for x86-64, AArch64,
+RISC-V 64 or RISC-V 32, so that Millipede's linker can take objects from disk. It reads the
+sections with the `SHF_ALLOC` flag, the symbol table and their relocations, and ignores every other
+section. It refuses a symbol of a kind the linker does not know and a relocation type the writer
+does not emit, and drops the symbols of source files and of sections that are not loaded. Reading
+what the writer writes gives the object in the writer's form, `normalize`, as
 `readRelocatable_relocatableBytes` proves for every well-formed object.
 -/
 
@@ -42,7 +42,7 @@ public instance : Inhabited SectionHeader :=
   ⟨{ name := 0, type := 0, flags := 0, offset := 0, size := 0, link := 0, info := 0, align := 0 }⟩
 
 /-- The section header at `offset` of an ELF64 file. -/
-@[expose] public def readSectionHeader (file : List UInt8) (offset : Nat) : SectionHeader :=
+@[expose] public def readSectionHeader64 (file : List UInt8) (offset : Nat) : SectionHeader :=
   { name := readLe file offset 4, type := readLe file (offset + 4) 4,
     flags := readLe file (offset + 8) 8, offset := readLe file (offset + 24) 8,
     size := readLe file (offset + 32) 8, link := readLe file (offset + 40) 4,
@@ -73,10 +73,10 @@ public instance : Inhabited SectionHeader :=
   if loaded.contains elfIndex then pure (loaded.idxOf elfIndex)
   else throw s!"section {elfIndex} is referred to but is not a loaded section"
 
-/-- The symbol whose 24 bytes start at `offset`, or nothing for a source file's name or a section
-symbol of a section that is not loaded. -/
-@[expose] public def readSymbol (file : List UInt8) (names : List UInt8) (loaded : List Nat) (offset : Nat) :
-    Except String (Option Symbol) := do
+/-- The ELF64 symbol whose 24 bytes start at `offset`, or nothing for a source file's name or a
+section symbol of a section that is not loaded. -/
+@[expose] public def readSymbol64 (file : List UInt8) (names : List UInt8) (loaded : List Nat)
+    (offset : Nat) : Except String (Option Symbol) := do
   let name : String ← readName names (readLe file offset 4)
   let info : Nat := readLe file (offset + 4) 1
   let shndx : Nat := readLe file (offset + 6) 2
@@ -129,10 +129,10 @@ section symbol of a section that is not loaded. -/
   | .riscv32, 17 => some .jal
   | _, _ => none
 
-/-- The relocation whose 24 bytes start at `offset`, in the object section `sectionIdx` of a file
-for `machine`, given the ELF indices of the symbols kept. -/
-@[expose] public def readReloc (machine : Machine) (file : List UInt8) (kept : List Nat) (sectionIdx offset : Nat) :
-    Except String Reloc := do
+/-- The ELF64 relocation whose 24 bytes start at `offset`, in the object section `sectionIdx` of
+a file for `machine`, given the ELF indices of the symbols kept. -/
+@[expose] public def readReloc64 (machine : Machine) (file : List UInt8) (kept : List Nat)
+    (sectionIdx offset : Nat) : Except String Reloc := do
   let info : Nat := readLe file (offset + 8) 8
   let kind : RelocKind ←
     match relocKindOf machine (info % 2 ^ 32) with
@@ -167,16 +167,16 @@ a file for `machine`, given the ELF indices of the symbols kept. -/
 
 /-- The object of an ELF64 relocatable file, or a message saying why it is refused. -/
 @[expose] public def readRelocatable64 (file : List UInt8) : Except String Object := do
-  if file.take 8 ≠ ident.take 8 then
+  if file.take 8 ≠ ident64.take 8 then
     throw "not an ELF64 little-endian file"
   if readLe file 16 2 ≠ 1 then
     throw "not a relocatable file"
-  let some machine := Machine.ofNumber (readLe file 18 2)
+  let some machine := Machine.ofNumber .w64 (readLe file 18 2)
     | throw "not an x86-64, AArch64 or RISC-V 64 file"
   let shoff : Nat := readLe file 40 8
   let shnum : Nat := readLe file 60 2
   let headers : List SectionHeader :=
-    (List.range shnum).map fun i => readSectionHeader file (shoff + i * sectionHeaderSize)
+    (List.range shnum).map fun i => readSectionHeader64 file (shoff + i * sectionHeaderSize64)
   let sectionNames : List UInt8 := contents file (headers.getD (readLe file 62 2) default)
   let loaded : List Nat := (List.range shnum).filter fun i => isLoaded (headers.getD i default)
   let sections : List Section ←
@@ -192,16 +192,16 @@ a file for `machine`, given the ELF indices of the symbols kept. -/
       pure []
     | some symtab =>
       let names : List UInt8 := contents file (headers.getD symtab.link default)
-      ((List.range (symtab.size / entrySize)).drop 1).filterMapM fun i => do
-          pure ((← readSymbol file names loaded (symtab.offset + i * entrySize)).map (i, ·))
+      ((List.range (symtab.size / symEntrySize64)).drop 1).filterMapM fun i => do
+          pure ((← readSymbol64 file names loaded (symtab.offset + i * symEntrySize64)).map (i, ·))
   let kept : List Nat := read.map Prod.fst
   let relaSections : List SectionHeader :=
     headers.filter fun header => header.type = shtRela && loaded.contains header.info
   let relocs : List (List Reloc) ←
     relaSections.mapM fun rela => do
         let sectionIdx : Nat ← objectIndex loaded rela.info
-        (List.range (rela.size / entrySize)).mapM fun i =>
-            readReloc machine file kept sectionIdx (rela.offset + i * entrySize)
+        (List.range (rela.size / relaEntrySize64)).mapM fun i =>
+            readReloc64 machine file kept sectionIdx (rela.offset + i * relaEntrySize64)
   pure { sections := sections, symbols := read.map Prod.snd, relocs := relocs.flatten, machine }
 
 /-- The object of an ELF32 relocatable file, or a message saying why it is refused. -/
@@ -210,7 +210,7 @@ a file for `machine`, given the ELF indices of the symbols kept. -/
     throw "not an ELF32 little-endian file"
   if readLe file 16 2 ≠ 1 then
     throw "not a relocatable file"
-  let some machine := Machine.ofNumber32 (readLe file 18 2)
+  let some machine := Machine.ofNumber .w32 (readLe file 18 2)
     | throw "not a RISC-V 32 file"
   let shoff : Nat := readLe file 32 4
   let shnum : Nat := readLe file 48 2
@@ -263,11 +263,15 @@ by section and renumbered with the symbols, and every alignment at least one. -/
 
 /-- The unsigned word bound of a machine: `2^32` on 32-bit targets and `2^64` on 64-bit. -/
 @[expose] public def wordBound (machine : Machine) : Nat :=
-  if machine.is32Bit then 2 ^ 32 else 2 ^ 64
+  match machine.width with
+  | .w32 => 2 ^ 32
+  | .w64 => 2 ^ 64
 
 /-- The signed addend bound of a machine: `2^31` on 32-bit targets and `2^63` on 64-bit. -/
 @[expose] public def addendBound (machine : Machine) : Int :=
-  if machine.is32Bit then 2 ^ 31 else 2 ^ 63
+  match machine.width with
+  | .w32 => 2 ^ 31
+  | .w64 => 2 ^ 63
 
 /-- An object the writer stores faithfully, so that reading its file gives it back. The file
 shorter than `2^32` bytes keeps every offset within its field. This is proof-only evidence. -/
@@ -297,7 +301,7 @@ public structure WellFormed (obj : Object) : Prop where
   /-- the section headers, at most two per section and five more, number fewer than `2^16` -/
   count : 2 * obj.sections.length + 5 < 2 ^ 16
   /-- on 32-bit targets, the symbols fit in the 24-bit ELF32 relocation symbol field -/
-  symCount : obj.machine.is32Bit = true → obj.symbols.length < 2 ^ 24
+  symCount : obj.machine.width = .w32 → obj.symbols.length < 2 ^ 24
   /-- the file is shorter than `2^32` bytes -/
   file : (relocatableBytes obj).length < 2 ^ 32
 

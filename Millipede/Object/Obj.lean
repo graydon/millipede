@@ -23,10 +23,23 @@ public inductive Machine where
   | riscv32
   deriving DecidableEq, Repr, Inhabited
 
-/-- Whether a machine uses 32-bit addresses and ELF32 objects. -/
-@[expose] public def Machine.is32Bit : Machine → Bool
-  | .riscv32 => true
-  | _ => false
+/-- The address width of a machine and its object format: 32-bit or 64-bit. -/
+public inductive WordWidth where
+  /-- 32-bit addresses and ELF32 objects -/
+  | w32
+  /-- 64-bit addresses and ELF64 objects -/
+  | w64
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The number of bits in a `WordWidth`: `32` or `64`. -/
+@[expose] public def WordWidth.bits : WordWidth → Nat
+  | .w32 => 32
+  | .w64 => 64
+
+/-- The address width of a machine. -/
+@[expose] public def Machine.width : Machine → WordWidth
+  | .x86_64 | .aarch64 | .riscv64 => .w64
+  | .riscv32 => .w32
 
 /-- The ELF machine number of a machine. -/
 @[expose] public def Machine.number : Machine → Nat
@@ -35,25 +48,17 @@ public inductive Machine where
   | .riscv64 => 243
   | .riscv32 => 243
 
-/-- The 64-bit machine with an ELF machine number, if it is one Millipede knows. -/
-@[expose] public def Machine.ofNumber : Nat → Option Machine
-  | 62 => some .x86_64
-  | 183 => some .aarch64
-  | 243 => some .riscv64
-  | _ => none
+/-- The machine of an address width with an ELF machine number, if it is one Millipede knows. -/
+@[expose] public def Machine.ofNumber : WordWidth → Nat → Option Machine
+  | .w64, 62 => some .x86_64
+  | .w64, 183 => some .aarch64
+  | .w64, 243 => some .riscv64
+  | .w32, 243 => some .riscv32
+  | _, _ => none
 
-/-- The 32-bit machine with an ELF machine number, if it is one Millipede knows. -/
-@[expose] public def Machine.ofNumber32 : Nat → Option Machine
-  | 243 => some .riscv32
-  | _ => none
-
-public theorem Machine.ofNumber_number {machine : Machine} (h64 : machine.is32Bit = false) :
-    Machine.ofNumber machine.number = some machine := by
-  cases machine <;> simp_all [Machine.is32Bit, Machine.number, Machine.ofNumber]
-
-public theorem Machine.ofNumber32_number {machine : Machine} (h32 : machine.is32Bit = true) :
-    Machine.ofNumber32 machine.number = some machine := by
-  cases machine <;> simp_all [Machine.is32Bit, Machine.number, Machine.ofNumber32]
+public theorem Machine.ofNumber_number {machine : Machine} :
+    Machine.ofNumber machine.width machine.number = some machine := by
+  cases machine <;> rfl
 
 /-- The kind of a section, which fixes its permissions when loaded. -/
 public inductive SectionKind where
