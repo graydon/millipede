@@ -115,5 +115,29 @@ mp def sumLocalArr (k : usize) requires k ≤ 8 : UInt64 := do
 
 example : sumLocalArr.core.sized = { const := 59, perArg := [] } := by decide +kernel
 
+-- a loop `for i in 0...<min dst.len 8` passing `&mut dst` to a callee keeps its snapshot bound
+mp def bumpAt (dst : &mut [UInt8]) (i : usize) (v : UInt8) : Unit := do
+  if i < dst.len then
+    dst[i] := dst[i] +% v
+
+mp def bumpPrefix (dst : &mut [UInt8]) : Unit := do
+  for i in 0...<min dst.len 8 do
+    bumpAt dst i 1
+
+example : (bumpPrefix.core.sized.perArg.headD 0) > 0 := by decide +kernel
+
+-- a loop over a slice held in a struct field keeps its symbolic bound
+open Millipede.Core in
+def sumStructFieldSlice : Exp :=
+  let stTy : Ty := .struct (.cons (.scalar .u64) (.cons (.slice false (.scalar .u8)) .nil)) false
+  .letIn (.slice false (.scalar .u8)) (.atom (.var 0))
+    (.letIn stTy (.mk stTy [.lit .u64 0, .var 0])
+      (.letIn (.slice false (.scalar .u8)) (.read (.field (.var 0) 1))
+        (.letIn (.scalar .usize) (.len (.var 0))
+          (.loop .usize (.lit .usize 0) (.var 0) 0 (.atom (.lit .u64 1))))))
+
+example : (Exp.sizedField [true] [.leaf (some (SizeLin.single 0 1))] sumStructFieldSlice).perArg.headD 0 > 0 := by
+  decide +kernel
+
 end Millipede.Tests.Programs.CostSized
 
