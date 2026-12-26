@@ -371,3 +371,15 @@ describes the proofs of the compiler.
   goals are closed before paths are dispatched by name.
 - `build`, `flags`, `from` and `step` are keywords of the embedding, and a doc comment before `mp
   def` is refused, so the examples use line comments.
+
+## Toolchain-upgrade checkpoints
+
+- `Millipede/Meta/` depends only on Lean core and `Std`, without `Qq`, and keeps two custom
+  mechanisms: `Check.lean`, because Lean's `do` elaborator erases places, `&mut`, borrows,
+  linearity, and checked versus wrapping arithmetic, and `checkSealed` in `Sealed.lean`, which
+  enforces intra-module sealing alongside Lean's cross-module hiding.
+- Four parts of `Millipede/Meta/` read Lean internals and are checked first on any toolchain
+  upgrade: `Foreign.lean`, which reads Lean's macro, elaborator, and parser tables; `Check.lean`,
+  which walks Lean `do`-notation syntax directly; `keepNewConstantsPrivate`, `addEqnLemmas`, and
+  export flags, which track Lean's module visibility rules under `scripts/test-multimodule.sh`;
+  and `spec` and `safe`, which depend on `vcgen` and `grind` behaviour.
