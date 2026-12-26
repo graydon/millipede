@@ -149,17 +149,101 @@ def paramLabels (binders : Array Syntax) : SliceM (List (List Expr)) := do
         out := out.push labels
   return out.toList
 
-/-- The `let`s of a body whose types carry labels, each with its variable's name and labels, in
-the order they are written. A label written in a type ascription `(e : T)` is refused, because only
-a variable keeps one. -/
-partial def letLabels (stx : Syntax) : SliceM (List (Name × List Expr)) := do
+/-- A tree of label expressions read from a type: a leaf holds the labels written on a
+non-struct type (or a struct with no per-field labels), and a node holds the labels on a struct
+itself together with one tree per data field. This is data. -/
+inductive ExprLabelTree where
+  /-- a leaf with the labels written on the type -/
+  | leaf (ls : List Expr)
+  /-- a struct with its own labels and one tree per data field -/
+  | node (ls : List Expr) (fields : List ExprLabelTree)
+  deriving Inhabited
+
+/-- All label expressions anywhere in an `ExprLabelTree`. -/
+def ExprLabelTree.allLabels : ExprLabelTree → List Expr
+  | .leaf ls => ls
+  | .node ls fs => ls ++ fs.flatMap allLabels
+
+/-- Prepend a label expression `l` to the root of an `ExprLabelTree`. -/
+def ExprLabelTree.prepend (l : Expr) : ExprLabelTree → ExprLabelTree
+  | .leaf ls => .leaf (l :: ls)
+  | .node ls fs => .node (l :: ls) fs
+
+/-- The tree of label expressions written in the Lean type `e`, guided by `mty?` so that `mp
+struct` types keep one branch per field while other types collect labels at a leaf. -/
+partial def exprLabelTree (mty? : Option MTy) (e : Expr) : StateT NameSet MetaM ExprLabelTree := do
+  let e ← instantiateMVars e
+  if e.isAppOfArity ``Millipede.Labeled 3 then
+    let label := e.getArg! 1
+    if (label.hasFVar && !label.isFVar) || label.hasMVar then
+      throwError "the label{indentExpr label}\nmust be known before the program runs, or be a label \
+        variable"
+    return (← exprLabelTree mty? (e.getArg! 2)).prepend label
+  if let some (.struct _ mfields) := mty? then
+    if let some c := e.getAppFn.constName? then
+      let env ← getEnv
+      if isStructure env c then
+        if (← get).contains c then
+          return .leaf []
+        modify (·.insert c)
+        let fieldExprs ←
+          try
+            pure ((← structFieldTypesAt c e.getAppArgs).map (·.2))
+          catch _ =>
+            pure []
+        if fieldExprs.length == mfields.length && !fieldExprs.isEmpty then
+          let fieldTrees ←
+            (fieldExprs.zip mfields).mapM fun (fe, (_, fm)) => exprLabelTree (some fm) fe
+          if fieldTrees.any (!·.allLabels.isEmpty) then
+            return .node [] fieldTrees
+          return .leaf []
+  return .leaf (← exprLabels e)
+
+/-- The tree of label expressions written in a type of a signature or a `let`, guided by
+`mty?`. -/
+partial def typeLabelTree (stx : Term) (mty? : Option MTy) : SliceM ExprLabelTree := do
+  match stx with
+  | `(($t)) =>
+    typeLabelTree t mty?
+  | `(&[$t]) | `(&mut [$t]) =>
+    typeLabelTree t (mty?.map MTy.elemTy)
+  | _ =>
+    if let some (_, target) ← refType? stx then
+      return ← typeLabelTree target (mty?.map fun | .ref _ t => t | t => t)
+    withRef stx <| (exprLabelTree mty? (← elabTypeAt stx)).run' {}
+
+/-- The label trees of each parameter of a signature, in the order of `readParams`. -/
+def paramLabelTrees (binders : Array Syntax) (paramTys : List MTy) :
+    SliceM (List ExprLabelTree) := do
+  let mut out := #[]
+  let mut tys := paramTys
+  for b in binders do
+    let `(bracketedBinder| ($xs* : $ty)) := b | continue
+    for x in xs do
+      if let some ps ← readerParams? x.raw.getId ty fun _ => pure .unit then
+        let mty? := tys.head?
+        let tree ← typeLabelTree ty mty?
+        out := out.push tree
+        tys := tys.drop ps.length
+        for _ in ps.tail do
+          out := out.push (.leaf [])
+      else
+        let mty? := tys.head?
+        tys := tys.drop 1
+        out := out.push (← typeLabelTree ty mty?)
+  return out.toList
+
+/-- The `let`s of a body whose types carry labels, each with its variable's name and type syntax,
+in the order they are written. A label written in a type ascription `(e : T)` is refused, because
+only a variable keeps one. -/
+partial def letLabelTerms (stx : Syntax) : SliceM (List (Name × Term)) := do
   let here ←
     match stx with
     | `(doElem| let $x:ident : $t := $_) | `(doElem| let mut $x:ident : $t := $_) |
       `(let $x:ident : $t := $_;
         $_) =>
       let labels ← typeLabels t
-      pure (if labels.isEmpty then [] else [(x.getId, labels)])
+      pure (if labels.isEmpty then [] else [(x.getId, t)])
     | `(($_ : $t)) =>
       unless (← typeLabels t).isEmpty do
         throwErrorAt t "a label is written on a parameter, a result, a `let` or an extern, not on \
@@ -167,7 +251,7 @@ partial def letLabels (stx : Syntax) : SliceM (List (Name × List Expr)) := do
       pure []
     | _ =>
       pure []
-  return here ++ (← stx.getArgs.toList.flatMapM letLabels)
+  return here ++ (← stx.getArgs.toList.flatMapM letLabelTerms)
 
 /-! ## Lattices -/
 
@@ -312,6 +396,46 @@ structure Lbl where
 def Lbl.of (l : Lab) : Lbl :=
   ⟨l, l⟩
 
+/-- A tree of labels for a value during the walk: a leaf holds one label, and a struct node holds
+the label of the whole struct together with one tree per field. This is data. -/
+inductive LblTree where
+  /-- a single label -/
+  | leaf (l : Lbl)
+  /-- a struct with its own label and one tree per field -/
+  | node (l : Lbl) (fields : Array LblTree)
+  deriving BEq, Inhabited
+
+/-- Whether a `LblTree` has per-field structure whose leaves do not all carry the same label. -/
+partial def LblTree.hasMixed : LblTree → Bool
+  | .leaf _ => false
+  | .node _ fs =>
+    if fs.isEmpty then false
+    else fs.any hasMixed || !(fs.toList.eraseDups.length ≤ 1)
+
+/-- Convert an `ExprLabelTree` into a `LblTree` in `lat`. -/
+partial def LblTree.ofExprLabelTree (lat : Lattice) (vars : List Expr) :
+    ExprLabelTree → MetaM LblTree
+  | .leaf ls => return .leaf (.of (← lat.labOf vars ls))
+  | .node ls fs => do
+    let l := .of (← lat.labOf vars ls)
+    let fts ← fs.mapM (ofExprLabelTree lat vars)
+    return .node l fts.toArray
+
+/-- Default `LblTree` for an unlabelled `MTy`, preserving struct fields so local unlabelled structs
+track per-field labels. -/
+partial def LblTree.ofMTy (bot : Lbl) : MTy → LblTree
+  | .struct _ fields => .node bot (fields.map fun (_, fty) => ofMTy bot fty).toArray
+  | _ => .leaf bot
+
+/-- Publish a `LblTree` as a `LabelSigTree` (if it has a `.node`), or `none` for a plain leaf. -/
+partial def LblTree.toSigTree? (lat : Lattice) : LblTree → Option LabelSigTree
+  | .leaf _ => none
+  | .node l fs =>
+    let rec go : LblTree → LabelSigTree
+      | .leaf x => .leaf (lat.published x.flow) x.flow.vs
+      | .node x gs => .node (lat.published x.flow) x.flow.vs (gs.toList.map go)
+    some (go (.node l fs))
+
 /-- What the walk of a body reads: the lattice, the function, the names of its label variables,
 the fixed labels of its parameters and labelled `let`s, the label of its result, the program
 counter, the mode, and whether it releases. This is data. -/
@@ -322,12 +446,12 @@ structure LabelCx where
   fn : Name
   /-- the names of the function's label variables -/
   names : List Name
-  /-- the fixed label of each parameter and labelled `let`, by unique id -/
-  fixed : Std.HashMap Nat Lbl
+  /-- the fixed label tree of each parameter and labelled `let`, by unique id -/
+  fixed : Std.HashMap Nat LblTree
   /-- the unique ids of the parameters, whose slices' lengths are public in constant-time mode -/
   params : List Nat
-  /-- the label of the result, or none when the result is `Unit` and shows nothing -/
-  target? : Option Lbl
+  /-- the label tree of the result, or none when the result is `Unit` and shows nothing -/
+  target? : Option LblTree
   /-- the label of the control path -/
   pc : Lbl
   /-- whether the function is checked in constant-time mode -/
@@ -335,12 +459,12 @@ structure LabelCx where
   /-- whether the function releases, so that Core's check does not check it -/
   releases : Bool := false
 
-/-- What the walk changes: the inferred label of each variable that is not fixed, the label of the
-bounds of each slice bound by `let`, and the join of the program counters at which the body has
-left a block early. This is data. -/
+/-- What the walk changes: the inferred label tree of each variable that is not fixed, the label
+of the bounds of each slice bound by `let`, and the join of the program counters at which the body
+has left a block early. This is data. -/
 structure LabelState where
-  /-- the label of each variable that is not fixed, by unique id -/
-  vars : Std.HashMap Nat Lbl := {}
+  /-- the label tree of each variable that is not fixed, by unique id -/
+  vars : Std.HashMap Nat LblTree := {}
   /-- the label of the bounds of each slice bound by `let`, by unique id -/
   lens : Std.HashMap Nat Lbl := {}
   /-- the join of the program counters at each `return`, `break` and `continue` so far -/
@@ -389,27 +513,109 @@ def constant (cx : LabelCx) (what : MessageData) (l : Lbl) : LabelM Unit := do
     throwError "`{cx.fn}` is checked in constant-time mode, but {what} has the label \
       `{← cx.shown l.ct}`, so its time would depend on a secret"
 
-/-- The label of the variable `id`. -/
-def varLabel (cx : LabelCx) (id : Nat) : LabelM Lbl := do
-  match cx.fixed.get? id with
-  | some l =>
-    pure l
-  | none =>
-    return (← get).vars.getD id cx.bot
+end LabelCx
 
-/-- Let the variable `id` hold a value of label `l`: check it against a fixed label, or raise an
+/-- Collapse a `LblTree` to a single `Lbl` by joining all its nodes and fields. -/
+partial def LblTree.collapse (cx : LabelCx) : LblTree → MetaM Lbl
+  | .leaf l => pure l
+  | .node l fs => fs.foldlM (fun acc f => do cx.join acc (← f.collapse cx)) l
+
+/-- Join two `LblTree`s, broadcasting a leaf into all fields of a struct node. -/
+partial def LblTree.join (cx : LabelCx) : LblTree → LblTree → MetaM LblTree
+  | .leaf a, .leaf b => .leaf <$> cx.join a b
+  | .node a fs, .node b gs => do
+    if fs.size == gs.size then
+      let merged ← (fs.toList.zip gs.toList).mapM fun (f, g) => f.join cx g
+      return .node (← cx.join a b) merged.toArray
+    else
+      return .leaf (← cx.join (← (LblTree.node a fs).collapse cx) (← (LblTree.node b gs).collapse cx))
+  | .leaf a, .node b gs => do
+    let merged ← gs.mapM fun g => (LblTree.leaf a).join cx g
+    return .node (← cx.join a b) merged
+  | .node a fs, .leaf b => do
+    let merged ← fs.mapM fun f => f.join cx (.leaf b)
+    return .node (← cx.join a b) merged
+
+/-- Read the sub-tree at field path `path`. -/
+partial def LblTree.atPath (cx : LabelCx) (t : LblTree) : List Nat → MetaM LblTree
+  | [] => pure t
+  | k :: rest =>
+    match t with
+    | .leaf l => pure (.leaf l)
+    | .node l fs =>
+      match fs[k]? with
+      | some sub => do (LblTree.leaf l).join cx (← sub.atPath cx rest)
+      | none => pure (.leaf l)
+
+/-- Raise the sub-tree at field path `path` by joining `val` into it. -/
+partial def LblTree.raiseAtPath (cx : LabelCx) (t : LblTree) (path : List Nat) (val : LblTree) :
+    MetaM LblTree := do
+  match path, t with
+  | [], _ => t.join cx val
+  | _ :: _, .leaf _ => t.join cx val
+  | k :: rest, .node l fs =>
+    if h : k < fs.size then
+      let updated ← fs[k].raiseAtPath cx rest val
+      return .node l (fs.set k updated h)
+    else
+      t.join cx val
+
+/-- Instantiate a `LabelSigTree` at `inst`. -/
+partial def LblTree.ofSigTree (cx : LabelCx) (inst : Array Lbl) : LabelSigTree → MetaM LblTree
+  | .leaf c vs => do
+    let l ← vs.foldlM (fun acc v => cx.join acc inst[v]!) (.of { c := c.getD cx.lat.bot })
+    return .leaf l
+  | .node c vs fs => do
+    let l ← vs.foldlM (fun acc v => cx.join acc inst[v]!) (.of { c := c.getD cx.lat.bot })
+    let fts ← fs.mapM (ofSigTree cx inst)
+    return .node l fts.toArray
+
+namespace LabelCx
+
+/-- The label tree of the variable `id`. -/
+def varTree (cx : LabelCx) (id : Nat) : LabelM LblTree := do
+  match cx.fixed.get? id with
+  | some t => pure t
+  | none => return (← get).vars.getD id (.leaf cx.bot)
+
+/-- The collapsed label of the variable `id`. -/
+def varLabel (cx : LabelCx) (id : Nat) : LabelM Lbl := do
+  (← cx.varTree id).collapse cx
+
+/-- Check that `a` flows to `b` field by field. -/
+partial def flowsTree (cx : LabelCx) (what : MessageData) (a b : LblTree) : LabelM Unit := do
+  match a, b with
+  | .leaf la, .leaf lb => cx.flows what la lb
+  | .node la fs, .node lb gs =>
+    if fs.size == gs.size then
+      cx.flows what la lb
+      for (f, g) in fs.toList.zip gs.toList do
+        cx.flowsTree what f (← (LblTree.leaf lb).join cx g)
+    else
+      cx.flows what (← a.collapse cx) (← b.collapse cx)
+  | .leaf la, .node lb gs =>
+    cx.flows what la lb
+    for g in gs.toList do
+      cx.flowsTree what (.leaf la) g
+  | .node _ _, .leaf lb =>
+    cx.flows what (← a.collapse cx) lb
+
+/-- Let the variable `id` at field path `path` hold `t`: check against a fixed tree, or raise an
 inferred one. -/
-def raise (cx : LabelCx) (id : Nat) (l : Lbl) (what : MessageData) : LabelM Unit := do
+def raiseAt (cx : LabelCx) (id : Nat) (path : List Nat) (t : LblTree) (what : MessageData) :
+    LabelM Unit := do
   match cx.fixed.get? id with
   | some fixed =>
-    cx.flows what l fixed
+    cx.flowsTree what t (← fixed.atPath cx path)
   | none =>
-    let old ← cx.varLabel id
-    let new ← cx.join old l
+    let old ← cx.varTree id
+    let new ← old.raiseAtPath cx path t
     unless new == old do
-      modify fun s =>
-          { s with
-            vars := s.vars.insert id new, changed := true }
+      modify fun s => { s with vars := s.vars.insert id new, changed := true }
+
+/-- Let the variable `id` hold a value of label `l`. -/
+def raise (cx : LabelCx) (id : Nat) (l : Lbl) (what : MessageData) : LabelM Unit :=
+  cx.raiseAt id [] (.leaf l) what
 
 /-- Leave a block early at the program counter now. -/
 def leave (cx : LabelCx) : LabelM Unit := do
@@ -438,62 +644,86 @@ def checkConst (cx : LabelCx) (what : MessageData) (l : Lbl) : LabelM Lbl := do
   pure l
 
 mutual
-/-- The label of an expression's value, with the checks of everything it evaluates. -/
-partial def exLabel (cx : LabelCx) : Ex → LabelM Lbl
-  | .var id .. => cx.varLabel id
-  | .lit .. | .unit => pure cx.bot
+/-- The label tree of an expression's value, with the checks of everything it evaluates. -/
+partial def exLabelTree (cx : LabelCx) : Ex → LabelM LblTree
+  | .var id .. => cx.varTree id
+  | .lit .. | .unit => pure (.leaf cx.bot)
   | .bin op _ a b => do
     let l ← cx.join (← exLabel cx a) (← exLabel cx b)
     if ctVariableLatency.contains op then
       cx.constant m!"an operand of `{opShown op}`, whose time on some target depends on it," l
-    pure l
+    pure (.leaf l)
   | .checked _ _ a b => do
-    cx.join (← exLabel cx a) (← exLabel cx b)
-  | .un _ _ _ a => exLabel cx a
+    pure (.leaf (← cx.join (← exLabel cx a) (← exLabel cx b)))
+  | .un _ _ _ a => exLabelTree cx a
   | .and a b | .or a b => do
     let la ←
       checkConst cx m!"the left operand of `&&` or `||`, which decides whether the right one runs,"
           (← exLabel cx a)
-    cx.join la (← exLabel (← cx.under la) b)
+    pure (.leaf (← cx.join la (← exLabel (← cx.under la) b)))
   | .minLit a _ _ => do
-    checkConst cx m!"the operand of `min`, which is compared and branched on," (← exLabel cx a)
-  | .read p => placeLabel cx p
-  | .mk _ args => joinEx cx args
-  | .call fn _ _ args _ => callLabel cx fn args
+    pure (.leaf (← checkConst cx m!"the operand of `min`, which is compared and branched on,"
+      (← exLabel cx a)))
+  | .read p => placeLabelTree cx p
+  | .mk (.struct _ _) args => do
+    let argTrees ← args.mapM (exLabelTree cx)
+    pure (.node cx.bot argTrees.toArray)
+  | .mk _ args => .leaf <$> joinEx cx args
+  | .call fn _ _ args _ => callLabelTree cx fn args
   | .ite c a b _ => do
     let lc ← checkConst cx m!"the condition of an `if`" (← exLabel cx c)
     let cx' ← cx.under lc
-    cx.join lc (← cx.join (← exLabel cx' a) (← exLabel cx' b))
-  | .ctor _ _ _ payload => exLabel cx payload
-  | .borrow _ p => placeLabel cx p
-  | .proj e .. => exLabel cx e
+    (LblTree.leaf lc).join cx (← (← exLabelTree cx' a).join cx (← exLabelTree cx' b))
+  | .ctor _ _ _ payload => exLabelTree cx payload
+  | .borrow _ p => placeLabelTree cx p
+  | .proj e k _ _ => do
+    (← exLabelTree cx e).atPath cx [k]
   | .replace p e => do
-    let old ← placeLabel cx p
-    writePlace cx p (← exLabel cx e) m!"the value `replace` writes into `{p.root.1}`"
+    let old ← placeLabelTree cx p
+    writePlaceTree cx p (← exLabelTree cx e) m!"the value `replace` writes into `{p.root.1}`"
     pure old
   | .slice _ p lo hi => do
     let l ← checkConst cx m!"a bound of a slice" (← cx.join (← exLabel cx lo) (← exLabel cx hi))
     -- a slice's length is public, so it is cut only at public bounds
     cx.flows m!"a bound of a slice, whose length is public," l cx.bot
-    cx.join (← placeLabel cx p) l
-  | .len p => lenLabel cx p
+    (LblTree.leaf l).join cx (← placeLabelTree cx p)
+  | .len p => .leaf <$> lenLabel cx p
   | .elem e i _ => do
-    cx.join (← exLabel cx e) (← checkConst cx m!"an index" (← exLabel cx i))
+    .leaf <$> cx.join (← exLabel cx e) (← checkConst cx m!"an index" (← exLabel cx i))
+/-- The collapsed label of an expression's value, with the checks of everything it evaluates. -/
+partial def exLabel (cx : LabelCx) (e : Ex) : LabelM Lbl := do
+  (← exLabelTree cx e).collapse cx
 /-- The join of the labels of `es`. -/
 partial def joinEx (cx : LabelCx) (es : List Ex) : LabelM Lbl :=
   es.foldlM
     (fun acc e => do
       cx.join acc (← exLabel cx e))
     cx.bot
-/-- The label of the indices of a place, which choose the part it names. -/
-partial def indexLabel (cx : LabelCx) : Pl → LabelM Lbl
-  | .var .. => pure cx.bot
-  | .field base .. | .deref base _ => indexLabel cx base
+/-- Decompose a place into its root variable id, its struct field path, and the join of its
+array index labels. -/
+partial def placeParts (cx : LabelCx) : Pl → LabelM (Nat × List Nat × Lbl)
+  | .var id _ _ => pure (id, [], cx.bot)
+  | .deref base _ => placeParts cx base
+  | .field base k _ _ => do
+    let (id, path, idx) ← placeParts cx base
+    pure (id, path ++ [k], idx)
   | .index base i _ => do
-    cx.join (← indexLabel cx base) (← checkConst cx m!"an array index" (← exLabel cx i))
+    let (id, path, idx) ← placeParts cx base
+    let li ← checkConst cx m!"an array index" (← exLabel cx i)
+    pure (id, path, ← cx.join idx li)
+/-- The label of the indices of a place, which choose the part it names. -/
+partial def indexLabel (cx : LabelCx) (p : Pl) : LabelM Lbl := do
+  let (_, _, idx) ← placeParts cx p
+  pure idx
+/-- The label tree of the value of a place: its root's tree at its field path, joined with its
+indices' labels. -/
+partial def placeLabelTree (cx : LabelCx) (p : Pl) : LabelM LblTree := do
+  let (id, path, idx) ← placeParts cx p
+  let sub ← (← cx.varTree id).atPath cx path
+  (LblTree.leaf idx).join cx sub
 /-- The label of the value of a place: its root's and its indices'. -/
 partial def placeLabel (cx : LabelCx) (p : Pl) : LabelM Lbl := do
-  cx.join (← cx.varLabel p.root.2) (← indexLabel cx p)
+  (← placeLabelTree cx p).collapse cx
 /-- The label of the length of the slice place `p`. A flow sees the least label for a slice
 variable, and constant-time mode sees the least label for a parameter, whose length its caller
 chose, and the label of the bounds of a slice bound by `let`. -/
@@ -522,22 +752,26 @@ partial def argLenLabel (cx : LabelCx) (e : Ex) : LabelM Lab := do
     return (← lenLabel cx (.var id name ty)).flow
   | _ =>
     return (← exLabel cx e).flow
-/-- Write a value of label `l` into the place `p`, at the program counter now. -/
-partial def writePlace (cx : LabelCx) (p : Pl) (l : Lbl) (what : MessageData) : LabelM Unit := do
-  let l ← cx.join l (← cx.join (← cx.pcNow) (← indexLabel cx p))
-  cx.raise p.root.2 l what
-/-- The label of a call's result, with the checks of its arguments against the callee's
+/-- Write a value of label tree `t` into the place `p`, at the program counter now. -/
+partial def writePlaceTree (cx : LabelCx) (p : Pl) (t : LblTree) (what : MessageData) :
+    LabelM Unit := do
+  let (id, path, idx) ← placeParts cx p
+  let joined ← (LblTree.leaf (← cx.join (← cx.pcNow) idx)).join cx t
+  cx.raiseAt id path joined what
+/-- The label tree of a call's result, with the checks of its arguments against the callee's
 declaration. Each label variable of the callee takes the join of the labels of the arguments at
 the parameters whose labels name it, the least value at which every argument flows. -/
-partial def callLabel (cx : LabelCx) (fn : Name) (args : List Ex) : LabelM Lbl := do
+partial def callLabelTree (cx : LabelCx) (fn : Name) (args : List Ex) : LabelM LblTree := do
   if releaseNames.contains fn then
-    return ← releaseLabel cx fn args
-  let some decl := findFn? (← getEnv) fn | joinEx cx args
+    return .leaf (← releaseLabel cx fn args)
+  let some decl := findFn? (← getEnv) fn | .leaf <$> joinEx cx args
   let sig := decl.labels
   if decl.effectful then
     cx.flows m!"the call of `{fn}`, an event of the world that shows it was made," (← cx.pcNow)
         cx.bot
-  let labels ← args.mapM fun arg => if arg.ty.holdsCap then pure cx.bot else exLabel cx arg
+  let argTrees ← args.mapM fun arg =>
+    if arg.ty.holdsCap then pure (.leaf cx.bot) else exLabelTree cx arg
+  let labels ← argTrees.mapM (·.collapse cx)
   let mut inst := Array.replicate sig.vars.length cx.bot
   for (l, vs) in labels.zip sig.paramVars do
     for v in vs do
@@ -545,30 +779,38 @@ partial def callLabel (cx : LabelCx) (fn : Name) (args : List Ex) : LabelM Lbl :
   let at_ (c : Option Expr) (vs : List Nat) : LabelM Lbl :=
     vs.foldlM (fun acc v => cx.join acc inst[v]!) (.of { c := c.getD cx.lat.bot })
   let result ← at_ sig.result sig.resultVars
-  for ((arg, l), k) in (args.zip labels).zipIdx do
+  let resultTree ←
+    match sig.resultTree with
+    | some st => LblTree.ofSigTree cx inst st
+    | none => pure (.leaf result)
+  for (((arg, argTree), l), k) in ((args.zip argTrees).zip labels).zipIdx do
     if arg.ty.holdsCap then
       continue
     let target ← at_ sig.params[k]?.join (sig.paramVars[k]?.getD [])
+    let targetTree ←
+      match sig.paramTrees[k]?.join with
+      | some st => LblTree.ofSigTree cx inst st
+      | none => pure (.leaf target)
     match arg with
     | .borrow true p | .slice true p .. =>
       let root := p.root.1
-      cx.flows m!"`{root}`, lent to `{fn}`," l target
+      cx.flowsTree m!"`{root}`, lent to `{fn}`," argTree targetTree
       -- what an extern writes comes from its answer, which may depend on all it is given
-      let written ←
+      let writtenTree ←
         if decl.extern?.isSome then
-          cx.join target result
+          (LblTree.leaf result).join cx targetTree
         else
-          pure target
-      writePlace cx p written m!"what `{fn}` writes into `{root}`"
+          pure targetTree
+      writePlaceTree cx p writtenTree m!"what `{fn}` writes into `{root}`"
     | _ =>
-      cx.flows m!"argument {k + 1} of `{fn}`" l target
+      cx.flowsTree m!"argument {k + 1} of `{fn}`" argTree targetTree
     -- the callee sees a slice parameter's length as public
     if arg.ty matches .slice .. then
       cx.flows m!"the length of argument {k + 1} of `{fn}`, which it sees as public,"
           (.of (← argLenLabel cx arg)) cx.bot
     if decl.extern?.isNone && !sig.constantTime then
       cx.constant m!"argument {k + 1} of `{fn}`, which was not checked in constant-time mode," l
-  return result
+  return resultTree
   /-- The label of `declassify v` or `endorse v`, the program counter now, with the checks of its
 capability. -/
   partial def releaseLabel (cx : LabelCx) (fn : Name) (args : List Ex) : LabelM Lbl := do
@@ -604,14 +846,17 @@ end
 mutual
 /-- Walk a statement. With `value`, it is the last of a block whose value is the result. -/
 partial def stLabels (cx : LabelCx) (value : Bool) : St → LabelM Unit
-  | .letDecl id name _ _ rhs => do
-    let l ← exLabel cx rhs
-    cx.raise id (← cx.join l (← cx.pcNow)) m!"the value bound to `{name}`"
+  | .letDecl id name ty _ rhs => do
+    if !cx.fixed.contains id && !(← get).vars.contains id then
+      if ty matches .struct _ _ then
+        modify fun s => { s with vars := s.vars.insert id (LblTree.ofMTy cx.bot ty) }
+    let t ← exLabelTree cx rhs
+    cx.raiseAt id [] (← (LblTree.leaf (← cx.pcNow)).join cx t) m!"the value bound to `{name}`"
     if let .slice _ _ lo hi := rhs then
       let bounds ← cx.join (← exLabel cx lo) (← exLabel cx hi)
       modify fun s => { s with lens := s.lens.insert id bounds }
   | .assign p rhs => do
-    writePlace cx p (← exLabel cx rhs) m!"the value assigned to `{p.root.1}`"
+    writePlaceTree cx p (← exLabelTree cx rhs) m!"the value assigned to `{p.root.1}`"
   | .ite c t e => do
     let cx' ← cx.under (← checkConst cx m!"the condition of an `if`" (← exLabel cx c))
     blockLabels cx' value t
@@ -624,15 +869,15 @@ partial def stLabels (cx : LabelCx) (value : Bool) : St → LabelM Unit
     loopLabels cx' body 0
   | .brk | .cont => cx.leave
   | .ret e => do
-    let l ← cx.join (← exLabel cx e) (← cx.pcNow)
+    let t ← (LblTree.leaf (← cx.pcNow)).join cx (← exLabelTree cx e)
     if let some target := cx.target? then
-      cx.flows m!"the value returned" l target
+      cx.flowsTree m!"the value returned" t target
     cx.leave
   | .expr e => do
-    let l ← exLabel cx e
+    let t ← (.leaf (← cx.pcNow) : LblTree).join cx (← exLabelTree cx e)
     if value then
       if let some target := cx.target? then
-        cx.flows m!"the value of the body" (← cx.join l (← cx.pcNow)) target
+        cx.flowsTree m!"the value of the body" t target
   | .matchEnum scrut arms => do
     let cx' ← cx.under (← checkConst cx m!"the value a `match` takes apart" (← exLabel cx scrut))
     for arm in arms do
@@ -712,15 +957,17 @@ end
 /-! ## The check -/
 
 /-- The `let`s of a body that the labelled `let`s `anns` name, in order: each labelled `let`
-gives its labels to the first unclaimed `let` of its name in the order the body is walked. -/
-partial def claimLets (sts : List St) : StateM (List (Name × List Expr)) (List (Nat × List Expr)) :=
+gives its type syntax and `MTy` to the first unclaimed `let` of its name in the order the body is
+walked. -/
+partial def claimLets (sts : List St) :
+    StateM (List (Name × Term)) (List (Nat × MTy × Term)) :=
   sts.flatMapM fun
-    | .letDecl id name .. => do
+    | .letDecl id name ty .. => do
       let pending ← get
       match pending.findIdx? (·.1 == name) with
       | some k =>
         set (pending.eraseIdx k);
-        return [(id, pending[k]!.2)]
+        return [(id, ty, pending[k]!.2)]
       | none =>
         return []
     | .ite _ t e => return (← claimLets t) ++ (← claimLets e)
@@ -742,6 +989,8 @@ structure LabelInput where
   bodyStx : Term
   /-- the unique ids of its parameters, capabilities included, in order -/
   paramIds : List Nat
+  /-- the types of its parameters, capabilities included, in order -/
+  paramTys : List MTy := []
   /-- its result type -/
   result : MTy
   /-- the typed body -/
@@ -763,43 +1012,62 @@ def checkLabels (input : LabelInput) : SliceM Labelled := do
   let ct := mp.constantTime.get (← getOptions)
   let stripped := input.body.map stripSt
   let releases := input.callees.any releaseNames.contains
-  let params ← paramLabels input.binders
-  let result ← typeLabels input.resultStx
-  let anns ← letLabels input.bodyStx
+  let paramTys :=
+    if input.paramTys.length == input.paramIds.length then input.paramTys
+    else List.replicate input.paramIds.length .unit
+  let paramExprTrees ← paramLabelTrees input.binders paramTys
+  let resultExprTree ← typeLabelTree input.resultStx (some input.result)
+  let annTerms ← letLabelTerms input.bodyStx
+  let claimedAnns := Id.run ((claimLets input.body).run' annTerms)
+  let letExprTrees ← claimedAnns.mapM fun (id, ty, stx) => do
+    return (id, ← typeLabelTree stx (some ty))
   let env ← getEnv
   -- the lattice of each callee that names a label
   let calleeTypes :=
     input.callees.filterMap (findFn? env) |>.filterMap fun d =>
       let s := d.labels
       if s.params.any Option.isSome || s.result.isSome || !s.vars.isEmpty then s.lattice else none
-  let written := params.flatten ++ result ++ anns.flatMap (·.2)
+  let paramFlat := paramExprTrees.map ExprLabelTree.allLabels
+  let resultFlat := resultExprTree.allLabels
+  let letFlat := letExprTrees.flatMap fun (_, t) => t.allLabels
+  let written := paramFlat.flatten ++ resultFlat ++ letFlat
   let some lat ←
     latticeOf?
         ((← written.mapM fun l => inferType l) ++
           calleeTypes) | return { body := stripped, sig := { constantTime := ct, releases } }
-  unless params.length == input.paramIds.length do
+  unless paramExprTrees.length == input.paramIds.length do
     throwError "the labels of the parameters of `{input.name}` were not all read"
   -- the label variables, in the order the signature first names them
-  let vars := (params.flatten ++ result).filter (·.isFVar) |>.eraseDups
-  let paramLabels ← params.mapM fun ls => lat.labOf vars ls
-  let resultLabel ← lat.labOf vars result
-  let letAnns ←
-    (Id.run ((claimLets input.body).run' anns)).mapM fun (id, ls) =>
-        return (id, ← lat.labOf vars ls)
+  let vars := (paramFlat.flatten ++ resultFlat).filter (·.isFVar) |>.eraseDups
+  let paramTrees ← paramExprTrees.mapM fun t => liftM (LblTree.ofExprLabelTree lat vars t)
+  let resultTree ← LblTree.ofExprLabelTree lat vars resultExprTree
+  let letTrees ← letExprTrees.mapM fun (id, t) => do
+    return (id, ← LblTree.ofExprLabelTree lat vars t)
   let fixed :=
-    (input.paramIds.zip paramLabels ++ letAnns).foldl (init := {}) fun m (id, l) =>
-      m.insert id (.of l)
+    (input.paramIds.zip paramTrees ++ letTrees).foldl (init := {}) fun m (id, t) =>
+      m.insert id t
   let names ← vars.mapM fun v => return (← v.fvarId!.getDecl).userName
-  let target? := if input.result == .unit then none else some (.of resultLabel)
+  let target? := if input.result == .unit then none else some resultTree
   let cx : LabelCx :=
     { lat, fn := input.name, names, fixed, params := input.paramIds, target?,
       pc := .of { c := lat.bot }, ct, releases }
-  discard <| (blockLabels cx (input.result != .unit) input.body).run { exit := cx.bot }
+  let (_, st) ← (blockLabels cx (input.result != .unit) input.body).run { exit := cx.bot }
+  let paramCollapsed ← paramTrees.mapM (·.collapse cx)
+  let resultCollapsed ← resultTree.collapse cx
+  let perField :=
+    paramTrees.any LblTree.hasMixed || resultTree.hasMixed ||
+      letTrees.any (·.2.hasMixed) || st.vars.toList.any (·.2.hasMixed)
   return { body := stripped,
            sig :=
-             { params := paramLabels.map lat.published, result := lat.published resultLabel,
-               constantTime := ct, vars := names, paramVars := paramLabels.map (·.vs),
-               resultVars := resultLabel.vs, checked := true, releases, lattice := some lat.type } }
+             { params := paramCollapsed.map (fun l => lat.published l.flow),
+               result := lat.published resultCollapsed.flow,
+               constantTime := ct, vars := names,
+               paramVars := paramCollapsed.map (·.flow.vs),
+               resultVars := resultCollapsed.flow.vs, checked := true, releases,
+               lattice := some lat.type,
+               paramTrees := paramTrees.map (·.toSigTree? lat),
+               resultTree := resultTree.toSigTree? lat,
+               perField } }
 
 /-! ## The labels Core's check reads -/
 
@@ -832,6 +1100,89 @@ def coreLabelInfo (env : Environment) (info : LocalFn) : Option LabelInfo := do
   let callees :=
     (LabelCheck.calleesOf info.body.body).eraseDups.filterMap fun callee =>
       (declOf callee).map fun d => (callee, coreLabels d)
-  return { own := coreLabels info.toFnDecl, callees, releases := info.labels.releases }
+  return { own := coreLabels info.toFnDecl, callees, releases := info.labels.releases,
+           perField := info.labels.perField }
+
+/-! ## Constant-time and declassification audit (D3) -/
+
+/-- Whether a `LabelSigTree` contains any non-least constant label or label variable. -/
+partial def LabelSigTree.hasSecret : LabelSigTree → Bool
+  | .leaf c vs => c.isSome || !vs.isEmpty
+  | .node c vs fs => c.isSome || !vs.isEmpty || fs.any hasSecret
+
+/-- Whether `decl` has any secret or label-variable parameter, result, or struct field. -/
+def FnDecl.hasSecretLabel (decl : FnDecl) : Bool :=
+  let s := decl.labels
+  s.params.any Option.isSome || !s.paramVars.all List.isEmpty ||
+    s.result.isSome || !s.resultVars.isEmpty ||
+    s.paramTrees.any (·.any LabelSigTree.hasSecret) ||
+    (s.resultTree.any LabelSigTree.hasSecret)
+
+/-- The transitive closure of Millipede functions reachable from `roots` via `LocalFn.callees`,
+in breadth-first order. -/
+partial def reachableFns (env : Environment) (roots : List Name) : List Name :=
+  go roots {} []
+where
+  go (queue : List Name) (seen : NameSet) (acc : List Name) : List Name :=
+    match queue with
+    | [] => acc.reverse
+    | fn :: rest =>
+      if seen.contains fn then
+        go rest seen acc
+      else
+        let seen' := seen.insert fn
+        let next :=
+          match findLocal? env fn with
+          | some lfn => lfn.callees
+          | none => []
+        go (rest ++ next) seen' (fn :: acc)
+
+/-- Every function in the transitive closure of `roots` whose `LabelSig.releases` is true. -/
+def releaseFns (env : Environment) (roots : List Name) : List Name :=
+  (reachableFns env roots).filter fun fn =>
+    (findFn? env fn).any (·.labels.releases)
+
+/-- Verify that every releasing function reachable from `roots` is in `allowlist`. -/
+def auditReleases (env : Environment) (roots allowlist : List Name) : Except String Unit := do
+  let unexpected := (releaseFns env roots).filter (!allowlist.contains ·)
+  unless unexpected.isEmpty do
+    throw s!"unexpected `declassify`/`endorse` in: {unexpected}"
+
+/-- Verify that every non-extern, non-releasing function reachable from `roots` that operates on
+secret or label-polymorphic inputs/fields was checked in constant-time mode (`mp.constantTime`)
+and passes Core's `LabelCheck.ctCheck` when applicable. Returns the audited function names. -/
+def auditConstantTime (env : Environment) (roots : List Name) : Except String (List Name) := do
+  let fns := reachableFns env roots
+  let mut audited := #[]
+  for fn in fns do
+    let some decl := findFn? env fn | continue
+    if decl.extern?.isSome || decl.labels.releases then
+      continue
+    if decl.hasSecretLabel then
+      unless decl.labels.constantTime do
+        throw s!"`{fn}` operates on secret data but was not checked with `mp.constantTime`"
+      if let some lfn := findLocal? env fn then
+        if let some info := lfn.body.labels then
+          if !info.releases && !info.perField then
+            let labels : Core.Callee → Option Core.FnLabels := fun c => info.callees.lookup c
+            for inst in LabelCheck.instantiations info.own.vars do
+              let instFn := fun v => inst.getD v false
+              let params := info.own.params.map (·.at instFn)
+              let result := info.own.result.at instFn
+              match LabelCheck.ctCheck ⟨labels, result⟩
+                  (LabelCheck.entryCells lfn.body.sig.params params) false lfn.body.body with
+              | .ok _ => pure ()
+              | .error (.refuse reason) =>
+                throw s!"`{fn}` failed Core `ctCheck`: {reason}"
+              | .error (.raise _) =>
+                throw s!"`{fn}` failed Core `ctCheck`: a parameter would need a secret label"
+      audited := audited.push fn
+  return audited.toList
+
+/-- Run both `auditReleases` and `auditConstantTime` over the transitive closure of `roots`. -/
+def auditProgram (env : Environment) (roots releaseAllowlist : List Name) :
+    Except String (List Name) := do
+  auditReleases env roots releaseAllowlist
+  auditConstantTime env roots
 
 end Millipede.Meta

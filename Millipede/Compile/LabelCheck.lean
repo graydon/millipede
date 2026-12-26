@@ -526,13 +526,13 @@ private def checkTable (imports : List Decl) (module : Module) (f : Fn) (info : 
     | _ => pure ()
 
 /-- Check one function: its record of its callees' labels, then, unless it releases information
-with `declassify` or `endorse`, its body. -/
+with `declassify` or `endorse` or uses per-field struct labels, its body. -/
 private def checkFn (imports : List Decl) (module : Module) (f : Fn) : Except String Unit :=
   match f.labels with
   | none => .ok ()
   | some info => do
     checkTable imports module f info
-    if info.releases then
+    if info.releases || info.perField then
       return
     match fnOk (fun callee => info.callees.lookup callee) f info.own with
     | .ok () =>
@@ -545,5 +545,269 @@ private def checkFn (imports : List Decl) (module : Module) (f : Fn) : Except St
 /-- Check the labels of each function of a module, against the declarations it is compiled with. -/
 public def module (imports : List Decl) (module : Module) : Except String Unit :=
   module.fns.forM (checkFn imports module)
+
+/-! ## Constant-time and declassification audit (D3) -/
+
+/-- Whether a binary operation has variable latency on some target (`div` or `mod`). -/
+@[expose] public def isVarLatencyOp : BinOp → Bool
+  | .div | .mod => true
+  | _ => false
+
+/-- The names of the functions in `fns` whose `LabelInfo` marks a `declassify` or `endorse`
+release. -/
+@[expose] public def coreReleases (fns : List Fn) : List String :=
+  fns.filterMap fun f =>
+    match f.labels with
+    | some info => if info.releases then some f.name else none
+    | none => none
+
+/-- Whether every function in `fns` that releases information is in `allowlist`. -/
+@[expose] public def coreReleasesAllowed (fns : List Fn) (allowlist : List String) : Bool :=
+  (coreReleases fns).all (allowlist.contains ·)
+
+/-- Soundness and completeness of `coreReleasesAllowed` against `Fn.labels`. -/
+public theorem coreReleasesAllowed_iff (fns : List Fn) (allowlist : List String) :
+    coreReleasesAllowed fns allowlist = true ↔
+      ∀ f ∈ fns, (∃ info, f.labels = some info ∧ info.releases = true) → f.name ∈ allowlist := by
+  simp only [coreReleasesAllowed, coreReleases, List.all_eq_true, List.mem_filterMap,
+    List.contains_iff_mem]
+  constructor
+  · intro h f hf ⟨info, hlab, hrel⟩
+    exact h f.name ⟨f, hf, by simp [hlab, hrel]⟩
+  · intro h name ⟨f, hf, hfm⟩
+    cases hlab : f.labels with
+    | none => simp [hlab] at hfm
+    | some info =>
+      simp only [hlab] at hfm
+      split at hfm
+      · rename_i hrel
+        cases hfm
+        exact h f hf ⟨info, hlab, hrel⟩
+      · cases hfm
+
+/-- Whether every array index in `p` is public under `cells`. -/
+@[expose] public def ctPlaceOk (cells : List Cell) : Place → Bool
+  | .var _ | .deref _ => true
+  | .field base _ => ctPlaceOk cells base
+  | .index base i =>
+    ctPlaceOk cells base &&
+      match atomLabel cells i with
+      | .ok false => true
+      | _ => false
+
+/-- Soundness and completeness of `ctPlaceOk` against `placeLabel`: when `placeLabel` accepts `p`,
+`ctPlaceOk` holds iff `p` has no secret array index. -/
+public theorem ctPlaceOk_iff_index_false (cells : List Cell) :
+    ∀ (p : Place) (l : PlaceLabel),
+      placeLabel cells p = .ok l → (ctPlaceOk cells p = true ↔ l.index = false)
+  | .var idx, l, h => by
+    simp only [placeLabel] at h
+    cases hc : cells[idx]? with
+    | none => simp [hc, refuse] at h
+    | some c =>
+      cases hcr : c.ref <;> simp [hc, hcr, refuse] at h
+      subst h
+      simp [ctPlaceOk]
+  | .deref (.var idx), l, h => by
+    simp only [placeLabel] at h
+    cases hlr : refLabel cells idx with
+    | error e => simp [hlr, bind, Except.bind] at h
+    | ok lr =>
+      simp [hlr, bind, Except.bind, pure, Except.pure] at h
+      cases h
+      simp [ctPlaceOk]
+  | .deref (.field _ _), _, h | .deref (.index _ _), _, h | .deref (.deref _), _, h => by
+    simp [placeLabel, refuse] at h
+  | .field base _, l, h =>
+    ctPlaceOk_iff_index_false cells base l h
+  | .index base i, l, h => by
+    simp only [placeLabel] at h
+    cases hli : atomLabel cells i with
+    | error e => simp [hli, bind, Except.bind] at h
+    | ok li =>
+      simp only [hli, bind, Except.bind] at h
+      have hi :
+          (match atomLabel cells i with | .ok false => true | _ => false) = true ↔
+            li = false := by
+        cases li <;> simp [hli]
+      cases base with
+      | var idx =>
+        simp only at h
+        cases hc : cells[idx]? with
+        | none => simp [hc, viewLabel, refuse] at h
+        | some c =>
+          simp only [hc, viewLabel, pure, Except.pure, Except.ok.injEq] at h
+          cases h
+          cases li <;> simp [ctPlaceOk, hli]
+      | field b k =>
+        simp only at h
+        cases hb : placeLabel cells (.field b k) with
+        | error e => simp [hb] at h
+        | ok view =>
+          simp only [hb, pure, Except.pure, Except.ok.injEq] at h
+          cases h
+          have ih := ctPlaceOk_iff_index_false cells (.field b k) view hb
+          simp only [ctPlaceOk] at ih
+          cases li <;> simp [ctPlaceOk, ih, hli]
+      | index b j =>
+        simp only at h
+        cases hb : placeLabel cells (.index b j) with
+        | error e => simp [hb] at h
+        | ok view =>
+          simp only [hb, pure, Except.pure, Except.ok.injEq] at h
+          cases h
+          have ih := ctPlaceOk_iff_index_false cells (.index b j) view hb
+          simp only [ctPlaceOk] at ih
+          cases li <;> simp [ctPlaceOk, ih, hli]
+      | deref b =>
+        simp only at h
+        cases hb : placeLabel cells (.deref b) with
+        | error e => simp [hb] at h
+        | ok view =>
+          simp only [hb, pure, Except.pure, Except.ok.injEq] at h
+          cases h
+          have ih := ctPlaceOk_iff_index_false cells (.deref b) view hb
+          simp only [ctPlaceOk] at ih
+          cases li <;> simp [ctPlaceOk, ← ih, hli]
+
+mutual
+/-- Check that a Core term satisfies constant-time discipline under `cells` and `pc`: no
+variable-latency binary operation (`div`/`mod`) on a secret operand, no secret branch, loop,
+match, or switch condition, no secret array index, and no secret slice bound. -/
+@[expose] public def ctCheck (scope : Scope) : List Cell → Bool → Exp → Result Out
+  | cells, pc, .atom a => do
+    return .at pc (← atomLabel cells a) false
+  | cells, pc, .bin op _ a b => do
+    let la ← atomLabel cells a
+    let lb ← atomLabel cells b
+    if isVarLatencyOp op && (la || lb) then
+      refuse "a variable-latency operation has a secret operand"
+    else
+      return .at pc (la || lb) false
+  | cells, pc, .checked _ _ a b => do
+    return .at pc ((← atomLabel cells a) || (← atomLabel cells b)) false
+  | cells, pc, .un _ _ a => do
+    return .at pc (← atomLabel cells a) false
+  | cells, pc, .read p => do
+    let l ← placeLabel cells p
+    if l.index then
+      refuse "a place is read at a secret array index"
+    else
+      return .at pc l.root false
+  | _, _, .borrow .. | _, _, .borrow2 .. | _, _, .slice .. =>
+    refuse "a reference is made only to be bound by a `let`"
+  | cells, pc, .len p => do
+    let l ← placeLabel cells p
+    if l.index then
+      refuse "a length is read at a secret array index"
+    else
+      return .at pc (← lenLabel cells p) false
+  | cells, pc, .mk _ args => do
+    return .at pc ((← args.mapM (atomLabel cells)).any id) false
+  | cells, pc, .ctor _ _ a => do
+    return .at pc (← atomLabel cells a) false
+  | cells, pc, .call callee sig args => do
+    return .at pc (← callLabel scope.labels cells pc callee sig args) false
+  | cells, pc, .letIn _ bound body =>
+    match refBound cells bound with
+    | some label => do
+      let (cell, direct) ← label
+      match ctCheck scope (cell :: cells) pc body, direct with
+      | .error (.raise 0), some idx => .error (.raise idx)
+      | r, _ => unbind r
+    | none => do
+      let b ← ctCheck scope cells pc bound
+      let after := pc || b.exit
+      let o ←
+        match ctCheck scope (⟨b.value, false⟩ :: cells) after body with
+        | .error (.raise 0) => unbind (ctCheck scope (⟨true, false⟩ :: cells) after body)
+        | r => unbind r
+      return .at pc o.value (b.exit || o.exit)
+  | cells, pc, .assign p rhs => do
+    let r ← ctCheck scope cells pc rhs
+    let l ← placeLabel cells p
+    if l.index then
+      refuse "a place is assigned at a secret array index"
+    else if r.value && !l.root then
+      match l.direct with
+      | some idx => .error (.raise idx)
+      | none => refuse "a secret is written through a reference into a public place"
+    else
+      return .at pc false r.exit
+  | cells, pc, .seq first second => do
+    let a ← ctCheck scope cells pc first
+    let b ← ctCheck scope cells (pc || a.exit) second
+    return .at pc b.value (a.exit || b.exit)
+  | cells, pc, .ite c t e => do
+    let lc ← atomLabel cells c
+    if lc then
+      refuse "a branch condition is secret"
+    else
+      let ot ← ctCheck scope cells pc t
+      let oe ← ctCheck scope cells pc e
+      return .at pc (ot.value || oe.value) (ot.exit || oe.exit)
+  | cells, pc, .matchEnum p arms => do
+    let l ← placeLabel cells p
+    if l.root || l.index then
+      refuse "a `match` scrutinee is secret"
+    else
+      let o ← unbind (ctCheckArms scope (⟨pc, false⟩ :: cells) pc arms)
+      return .at pc o.value o.exit
+  | cells, pc, .switch a _ arms dflt => do
+    let la ← atomLabel cells a
+    if la then
+      refuse "a `switch` scrutinee is secret"
+    else
+      let oa ← ctCheckArms scope cells pc arms
+      let od ← ctCheck scope cells pc dflt
+      return .at pc (oa.value || od.value) (oa.exit || od.exit)
+  | cells, pc, .loop _ lo hi _ body => do
+    let llo ← atomLabel cells lo
+    let lhi ← atomLabel cells hi
+    if llo || lhi then
+      refuse "a loop bound is secret"
+    else
+      let o ← unbind (ctCheck scope (⟨pc, false⟩ :: cells) pc body)
+      if o.exit && !pc then
+        let o' ← unbind (ctCheck scope (⟨true, false⟩ :: cells) true body)
+        return .at pc false o'.exit
+      else
+        return .at pc false o.exit
+  | _, pc, .brk | _, pc, .cont => do
+    exitOk scope pc
+    return .at pc false pc
+  | cells, pc, .ret a => do
+    let la ← atomLabel cells a
+    if (la || pc) && !scope.result then
+      refuse "a secret is returned as a public result"
+    else
+      return .at pc false pc
+/-- Check each arm of a `match` or `switch` in constant-time mode. -/
+@[expose] public def ctCheckArms (scope : Scope) : List Cell → Bool → ExpList → Result Out
+  | _, pc, .nil => .ok (.at pc false false)
+  | cells, pc, .cons e es => do
+    let o ← ctCheck scope cells pc e
+    let os ← ctCheckArms scope cells pc es
+    return ⟨o.value || os.value, o.exit || os.exit⟩
+end
+
+/-- Soundness of `ctCheck` for variable-latency binary operations: if `ctCheck` accepts
+`.bin op s a b` and `isVarLatencyOp op = true`, both operands are public. -/
+public theorem ctCheck_bin_sound (scope : Scope) (cells : List Cell) (pc : Bool) (op : BinOp)
+    (s : Scalar) (a b : Atom) (o : Out)
+    (h : ctCheck scope cells pc (.bin op s a b) = .ok o) (hvar : isVarLatencyOp op = true) :
+    atomLabel cells a = .ok false ∧ atomLabel cells b = .ok false := by
+  simp only [ctCheck] at h
+  cases hla : atomLabel cells a with
+  | error e => simp [hla, bind, Except.bind] at h
+  | ok la =>
+    cases hlb : atomLabel cells b with
+    | error e => simp [hla, hlb, bind, Except.bind] at h
+    | ok lb =>
+      simp only [hla, hlb, bind, Except.bind, hvar, Bool.true_and] at h
+      cases hlab : (la || lb)
+      · simp only [Bool.or_eq_false_iff] at hlab
+        exact ⟨by simp [hlab.1], by simp [hlab.2]⟩
+      · simp [hlab, refuse] at h
 
 end Millipede.LabelCheck

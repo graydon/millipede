@@ -443,6 +443,109 @@ public mp def ctBranchSubReader (r : &mut Reader (Secret UInt8)) (n : usize)
 
 end ReaderStickyCT
 
+/-! ## Per-field `Secret` in `mp struct` (Track 1D) -/
+
+section PerFieldStruct
+
+set_option mp.constantTime true
+
+public structure ReactorKeys where
+  encKey : Arr (Secret UInt8) 32
+  seqNo : UInt64
+  deriving Data
+
+public structure ReactorRoot where
+  pubPort : UInt64
+  pubCounter : UInt64
+  secByte : Secret UInt8
+  secKey : Arr (Secret UInt8) 32
+  keys : ReactorKeys
+  deriving Data
+
+mp def bumpPublic (x : &mut UInt64) : Unit := do
+  x := x +% 1
+
+mp def xorSecretByte (key : &mut Arr (Secret UInt8) 32) (k : Secret UInt8) : Unit := do
+  key[0] := key[0] ^^^ k
+
+mp def reactorSubStep (net : &Cap "net") (r : &mut ReactorRoot) : Unit := do
+  if r.pubCounter < 10 then
+    let _ := send r.pubPort
+    bumpPublic (&mut r.pubCounter)
+
+-- Public I/O on public fields compiles cleanly without `declassify` while secret fields remain
+-- `.secret` and can be written or borrowed mutably.
+public mp def reactorStep (net : &Cap "net") (r : &mut ReactorRoot) (k : Secret UInt8)
+    (key : &Arr (Secret UInt8) 32) : Unit := do
+  if r.pubCounter == 0 then
+    let _ := send r.pubPort
+  r.secByte := k
+  r.keys.encKey[0] := key[0]
+  xorSecretByte (&mut r.secKey) k
+  bumpPublic (&mut r.pubCounter)
+  reactorSubStep (&net) (&mut r)
+
+/-- error: in `MetaLabels.reactorLeakSecField`, argument 1 of `MetaLabels.send` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+public mp def reactorLeakSecField (net : &Cap "net") (r : &mut ReactorRoot) : Unit := do
+  let _ := send r.secByte.toUInt64
+
+/-- error: in `MetaLabels.reactorLeakSecKey`, the value of the body has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+public mp def reactorLeakSecKey (r : &ReactorRoot) : UInt8 :=
+  r.secKey[0]
+
+/-- error: in `MetaLabels.reactorTaintPubField`, the value assigned to `r` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+public mp def reactorTaintPubField (r : &mut ReactorRoot) (k : Secret UInt8) : Unit := do
+  r.pubCounter := k.toUInt64
+
+/-- error: `MetaLabels.reactorBranchSecField` is checked in constant-time mode, but the condition of an `if` has the label `Secrecy.secret`, so its time would depend on a secret -/
+#guard_msgs in
+public mp def reactorBranchSecField (r : &ReactorRoot) : Secret UInt8 :=
+  if r.secByte == 0 then 1 else 0
+
+public mp def takePubByte (x : &mut UInt8) : Unit := do
+  x := 0
+
+/-- error: in `MetaLabels.reactorBorrowLeak`, `r`, lent to `MetaLabels.takePubByte`, has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+public mp def reactorBorrowLeak (r : &mut ReactorRoot) : Unit := do
+  takePubByte (&mut r.secByte)
+
+end PerFieldStruct
+
+/-! ## Static Core CT & declassification audit (D3) -/
+
+section CtAuditTests
+
+open Millipede.LabelCheck
+
+-- `coreReleases` finds only `reveal`, and `coreReleasesAllowed` enforces the exact allowlist.
+example : coreReleases [ctEq4.core, reveal.core] = [reveal.core.name] := by
+  with_unfolding_all decide
+example : coreReleasesAllowed [ctEq4.core, reveal.core] [reveal.core.name] = true := by
+  with_unfolding_all decide
+example : coreReleasesAllowed [ctEq4.core, reveal.core] [] = false := by
+  with_unfolding_all decide
+
+-- `ctCheck` accepts `ctEq4.core` (constant-time) and rejects `earlyEq4.core` (secret branch).
+example :
+    (ctCheck ⟨fun _ => none, true⟩
+      (entryCells ctEq4.core.sig.params [true, true]) false ctEq4.core.body).isOk = true := by
+  with_unfolding_all decide
+
+example :
+    (ctCheck ⟨fun _ => none, true⟩
+      (entryCells earlyEq4.core.sig.params [true, true]) false earlyEq4.core.body).isOk = false := by
+  with_unfolding_all decide
+
+-- `ctPlaceOk` accepts public array indexing and rejects secret array indexing.
+example : ctPlaceOk [⟨false, false⟩, ⟨false, false⟩] (.index (.var 0) (.var 1)) = true := rfl
+example : ctPlaceOk [⟨false, false⟩, ⟨true, false⟩] (.index (.var 0) (.var 1)) = false := rfl
+
+end CtAuditTests
+
 end MetaLabels
 
 mp unit

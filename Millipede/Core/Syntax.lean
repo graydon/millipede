@@ -160,6 +160,8 @@ public structure LabelInfo where
   callees : List (Callee × FnLabels)
   /-- whether the body releases information, so that Core does not check it -/
   releases : Bool := false
+  /-- whether the function uses per-field struct labels, which the elaborator checks per field -/
+  perField : Bool := false
   deriving Repr, Inhabited
 
 mutual

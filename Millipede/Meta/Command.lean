@@ -308,7 +308,8 @@ def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
     -- the labels are checked, and `declassify` and `endorse` removed
     let labelled ←
       checkLabels
-          { name, binders, resultStx, bodyStx, paramIds := ids.toList, result, body,
+          { name, binders, resultStx, bodyStx, paramIds := ids.toList,
+            paramTys := params.map (·.2), result, body,
             callees := (blockCallees body).eraseDups }
     let body := labelled.body
     -- the capabilities are checked and erased, and everything after is made without them
