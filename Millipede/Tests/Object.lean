@@ -151,7 +151,7 @@ def rv32Caller : Object :=
     relocs := [{ sectionIdx := 0, offset := 0, symbol := 0, kind := .jal, addend := 0 }],
     machine := .riscv32 }
 
-#guard (Elf.relocatableBytes rv32Callee).take 8 == Elf.ident32.take 8
+#guard (Elf.relocatableBytes rv32Callee).take 8 == (Elf.ident .w32).take 8
 #guard (Elf.readRelocatable (Elf.relocatableBytes rv32Callee)).toOption ==
   some (Elf.normalize rv32Callee)
 #guard (Elf.readRelocatable (Elf.relocatableBytes rv32Caller)).toOption ==

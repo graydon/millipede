@@ -241,8 +241,8 @@ def parseSectionHeaders (file : List UInt8) : List ParsedSection :=
   let shnum := readLe file 60 2
   let shstrndx := readLe file 62 2
   let rawHeaders := (List.range shnum).map fun i =>
-    (i, readSectionHeader64 file (shoff + i * sectionHeaderSize64),
-      readSectionAddr file (shoff + i * sectionHeaderSize64))
+    (i, readSectionHeader .w64 file (shoff + i * sectionHeaderSize .w64),
+      readSectionAddr file (shoff + i * sectionHeaderSize .w64))
   let shstrHdr := (rawHeaders.getD shstrndx (0, default, 0)).2.1
   let shstrBytes := Elf.contents file shstrHdr
   rawHeaders.map fun (index, header, addr) =>
@@ -437,7 +437,7 @@ def seedAllocFlagOnDebugLine (file : List UInt8) : List UInt8 :=
   let shoff := readLe file 40 8
   match secs.find? fun s => s.name == ".debug_line" with
   | none => file
-  | some s => setByteAt file (shoff + s.index * sectionHeaderSize64 + 8) 2
+  | some s => setByteAt file (shoff + s.index * sectionHeaderSize .w64 + 8) 2
 
 /-- Seeded bug 2: corrupt the `.debug_line` DWARF version from `4` to `99`. -/
 def seedBadDebugLineVersion (file : List UInt8) : List UInt8 :=
@@ -558,8 +558,8 @@ def seedBadDebugLineVersion (file : List UInt8) : List UInt8 :=
   let relaLine := secs.find? fun s => s.name == ".rela.debug_line"
   checkElfDwarfHeaders relBytes &&
     checkReadRelocMatches relBytes multiFnObj &&
-    (relaInfo.map (·.header.size)) == some (3 * Elf.relaEntrySize64) &&
-    (relaLine.map (·.header.size)) == some Elf.relaEntrySize64
+    (relaInfo.map (·.header.size)) == some (3 * Elf.relaEntrySize .w64) &&
+    (relaLine.map (·.header.size)) == some (Elf.relaEntrySize .w64)
 
 -- Linked `ET_EXEC` DWARF executable checks + `Elf.load` invariance
 #guard checkElfDwarfHeaders (Dwarf.executableBytes linkedExecImage (linkedExecDebug linkedExecImage))

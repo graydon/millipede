@@ -25,45 +25,50 @@ open Millipede.Obj Millipede.Bytes
 
 /-! ## ELF constants -/
 
-/-- The size of the ELF64 file header. -/
-@[expose] public def fileHeaderSize64 : Nat :=
-  64
+/-- The byte size of a word on `w`: `4` on 32-bit and `8` on 64-bit. -/
+@[expose] public def wordBytes : WordWidth → Nat
+  | .w32 => 4
+  | .w64 => 8
 
-/-- The size of one ELF64 section header. -/
-@[expose] public def sectionHeaderSize64 : Nat :=
-  64
+/-- The size of the ELF file header for `w`. -/
+@[expose] public def fileHeaderSize : WordWidth → Nat
+  | .w32 => 52
+  | .w64 => 64
 
-/-- The size of one ELF64 program header. -/
-@[expose] public def programHeaderSize64 : Nat :=
-  56
+/-- The size of one ELF section header for `w`. -/
+@[expose] public def sectionHeaderSize : WordWidth → Nat
+  | .w32 => 40
+  | .w64 => 64
 
-/-- The size of one ELF64 symbol. -/
-@[expose] public def symEntrySize64 : Nat :=
-  24
+/-- The size of one ELF program header for `w`. -/
+@[expose] public def programHeaderSize : WordWidth → Nat
+  | .w32 => 32
+  | .w64 => 56
 
-/-- The size of one ELF64 relocation with addend. -/
-@[expose] public def relaEntrySize64 : Nat :=
-  24
+/-- The size of one ELF symbol for `w`. -/
+@[expose] public def symEntrySize : WordWidth → Nat
+  | .w32 => 16
+  | .w64 => 24
 
-/-- The size of the ELF32 file header. -/
-@[expose] public def fileHeaderSize32 : Nat :=
-  52
+/-- The size of one ELF relocation with addend for `w`. -/
+@[expose] public def relaEntrySize : WordWidth → Nat
+  | .w32 => 12
+  | .w64 => 24
 
-/-- The size of one ELF32 section header. -/
-@[expose] public def sectionHeaderSize32 : Nat :=
-  40
+/-- The word alignment in bytes for `w`. -/
+@[expose] public def wordAlign : WordWidth → Nat
+  | .w32 => 4
+  | .w64 => 8
 
-/-- The size of one ELF32 program header. -/
-@[expose] public def programHeaderSize32 : Nat :=
-  32
+/-- The maximum user address for `w`: `2^32 - 1` on 32-bit and `2^47` on 64-bit. -/
+@[expose] public def addrMax : WordWidth → Nat
+  | .w32 => 2 ^ 32 - 1
+  | .w64 => 2 ^ 47
 
-/-- The size of one ELF32 symbol. -/
-@[expose] public def symEntrySize32 : Nat :=
-  16
-
-/-- The size of one ELF32 relocation with addend. -/
-@[expose] public def relaEntrySize32 : Nat :=
-  12
+/-- The shift of the symbol index in an ELF relocation's `r_info` field for `w`. -/
+@[expose] public def relocSymShift : WordWidth → Nat
+  | .w32 => 2 ^ 8
+  | .w64 => 2 ^ 32
 
 /-- The page size the executable's segments are aligned to. -/
 @[expose] public def pageSize : Nat :=
@@ -132,13 +137,10 @@ open Millipede.Obj Millipede.Bytes
   | .data => 6
   | .bss => 6
 
-/-- The ELF64 identification bytes: magic, 64-bit class, little-endian, version 1, System V ABI. -/
-@[expose] public def ident64 : List UInt8 :=
-  [0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0] ++ zeros 8
-
-/-- The ELF32 identification bytes: magic, 32-bit class, little-endian, version 1, System V ABI. -/
-@[expose] public def ident32 : List UInt8 :=
-  [0x7f, 0x45, 0x4c, 0x46, 1, 1, 1, 0] ++ zeros 8
+/-- The ELF identification bytes for `w`: magic, class, little-endian, version 1, System V ABI. -/
+@[expose] public def ident : WordWidth → List UInt8
+  | .w32 => [0x7f, 0x45, 0x4c, 0x46, 1, 1, 1, 0] ++ zeros 8
+  | .w64 => [0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0] ++ zeros 8
 
 /-- The fields of a file header that differ between files. This is data. -/
 public structure FileHeader where
@@ -159,29 +161,18 @@ public structure FileHeader where
   /-- the index of the section names' string table -/
   shstrndx : Nat
 
-/-- The 64 bytes of an ELF64 file header. -/
-@[expose] public def FileHeader.bytes64 (header : FileHeader) : List UInt8 :=
-  ident64 ++ le 2 header.fileType ++ le 2 header.machine.number ++ le 4 1 ++ le 8 header.entry ++
-    le 8 header.phoff ++
-    le 8 header.shoff ++
+/-- The bytes of an ELF file header for `w`. -/
+@[expose] public def FileHeader.bytes (header : FileHeader) (w : WordWidth) : List UInt8 :=
+  let wb := wordBytes w
+  ident w ++ le 2 header.fileType ++ le 2 header.machine.number ++ le 4 1 ++
+    le wb header.entry ++
+    le wb header.phoff ++
+    le wb header.shoff ++
     le 4 0 ++
-    le 2 fileHeaderSize64 ++
-    le 2 (if header.phnum = 0 then 0 else programHeaderSize64) ++
+    le 2 (fileHeaderSize w) ++
+    le 2 (if header.phnum = 0 then 0 else programHeaderSize w) ++
     le 2 header.phnum ++
-    le 2 (if header.shnum = 0 then 0 else sectionHeaderSize64) ++
-    le 2 header.shnum ++
-    le 2 header.shstrndx
-
-/-- The 52 bytes of an ELF32 file header. -/
-@[expose] public def FileHeader.bytes32 (header : FileHeader) : List UInt8 :=
-  ident32 ++ le 2 header.fileType ++ le 2 header.machine.number ++ le 4 1 ++ le 4 header.entry ++
-    le 4 header.phoff ++
-    le 4 header.shoff ++
-    le 4 0 ++
-    le 2 fileHeaderSize32 ++
-    le 2 (if header.phnum = 0 then 0 else programHeaderSize32) ++
-    le 2 header.phnum ++
-    le 2 (if header.shnum = 0 then 0 else sectionHeaderSize32) ++
+    le 2 (if header.shnum = 0 then 0 else sectionHeaderSize w) ++
     le 2 header.shnum ++
     le 2 header.shstrndx
 
@@ -264,15 +255,13 @@ public structure SectionEntry where
   | .riscv32, .jal => rRiscv_JAL
   | .riscv32, .call26 | .riscv32, .abs64 => 0
 
-/-- The 24 bytes of one ELF64 relocation with addend. -/
-@[expose] public def relocBytes64 (obj : Object) (reloc : Reloc) : List UInt8 :=
-  le 8 reloc.offset ++ le 8 (elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc) ++
-    leInt64 reloc.addend
-
-/-- The 12 bytes of one ELF32 relocation with addend. -/
-@[expose] public def relocBytes32 (obj : Object) (reloc : Reloc) : List UInt8 :=
-  le 4 reloc.offset ++ le 4 (elfSymbolIndex obj reloc.symbol * 2 ^ 8 + relocType obj reloc) ++
-    leInt32 reloc.addend
+/-- The bytes of one ELF relocation with addend for `w`. -/
+@[expose] public def relocBytes (w : WordWidth) (obj : Object) (reloc : Reloc) : List UInt8 :=
+  let wb := wordBytes w
+  let addend : List UInt8 := match w with | .w32 => leInt32 reloc.addend | .w64 => leInt64 reloc.addend
+  le wb reloc.offset ++
+    le wb (elfSymbolIndex obj reloc.symbol * relocSymShift w + relocType obj reloc) ++
+    addend
 
 /-- The ELF symbol type and binding of a symbol, packed as `st_info`. -/
 @[expose] public def symbolInfo (obj : Object) (sym : Symbol) : Nat :=
@@ -283,33 +272,33 @@ public structure SectionEntry where
     | some place => if isTextSection obj place.1 then 2 else 1
   binding * 16 + type
 
-/-- The 24 bytes of one ELF64 symbol, given the offset of its name. -/
-@[expose] public def symbolBytes64 (obj : Object) (nameOffset : Nat) (sym : Symbol) : List UInt8 :=
+/-- The bytes of one ELF symbol for `w`, given the offset of its name. -/
+@[expose] public def symbolBytes (w : WordWidth) (obj : Object) (nameOffset : Nat)
+    (sym : Symbol) : List UInt8 :=
   let place : Nat × Nat := sym.def?.getD (0, 0)
   let shndx : Nat := if sym.def?.isSome then place.1 + 1 else 0
-  le 4 nameOffset ++ le 1 (symbolInfo obj sym) ++ le 1 0 ++ le 2 shndx ++ le 8 place.2 ++
-    le 8 sym.size
-
-/-- The 16 bytes of one ELF32 symbol, given the offset of its name. -/
-@[expose] public def symbolBytes32 (obj : Object) (nameOffset : Nat) (sym : Symbol) : List UInt8 :=
-  let place : Nat × Nat := sym.def?.getD (0, 0)
-  let shndx : Nat := if sym.def?.isSome then place.1 + 1 else 0
-  le 4 nameOffset ++ le 4 place.2 ++ le 4 sym.size ++ le 1 (symbolInfo obj sym) ++ le 1 0 ++
-    le 2 shndx
+  match w with
+  | .w32 =>
+    le 4 nameOffset ++ le 4 place.2 ++ le 4 sym.size ++ le 1 (symbolInfo obj sym) ++ le 1 0 ++
+      le 2 shndx
+  | .w64 =>
+    le 4 nameOffset ++ le 1 (symbolInfo obj sym) ++ le 1 0 ++ le 2 shndx ++ le 8 place.2 ++
+      le 8 sym.size
 
 /-- The sections of an object that have relocations, with their indices. -/
 @[expose] public def withRelocs (obj : Object) : List (Nat × Section) :=
   ((List.range obj.sections.length).zip obj.sections).filter fun entry =>
     obj.relocs.any fun reloc => reloc.sectionIdx = entry.1
 
-/-- The `.rela` section the ELF64 writer gives a section of an object with relocations. Its link
-is the symbol table, which follows the relocation sections and `.note.GNU-stack`. -/
-@[expose] public def relaEntry64 (obj : Object) (entry : Nat × Section) : SectionEntry :=
+/-- The `.rela` section the writer gives a section of an object with relocations for `w`. Its
+link is the symbol table, which follows the relocation sections and `.note.GNU-stack`. -/
+@[expose] public def relaEntry (w : WordWidth) (obj : Object) (entry : Nat × Section) :
+    SectionEntry :=
   let body : List UInt8 :=
-    ((obj.relocs.filter fun reloc => reloc.sectionIdx = entry.1).map (relocBytes64 obj)).flatten
+    ((obj.relocs.filter fun reloc => reloc.sectionIdx = entry.1).map (relocBytes w obj)).flatten
   { name := ".rela" ++ entry.2.name, type := shtRela, flags := 0x40,
-    link := obj.sections.length + (withRelocs obj).length + 2, info := entry.1 + 1, align := 8,
-    entsize := relaEntrySize64, body := body, size := body.length }
+    link := obj.sections.length + (withRelocs obj).length + 2, info := entry.1 + 1,
+    align := wordAlign w, entsize := relaEntrySize w, body := body, size := body.length }
 
 /-- The symbols of an object in the order of its symbol table. -/
 @[expose] public def orderedSymbols (obj : Object) : List Symbol :=
@@ -319,36 +308,37 @@ is the symbol table, which follows the relocation sections and `.note.GNU-stack`
 @[expose] public def symbolNames (obj : Object) : StringTable :=
   StringTable.build ((orderedSymbols obj).map Symbol.name)
 
-/-- The ELF64 symbol table of an object's file. -/
-@[expose] public def symbolTable64 (obj : Object) : List UInt8 :=
-  zeros symEntrySize64 ++
+/-- The ELF symbol table of an object's file for `w`. -/
+@[expose] public def symbolTable (w : WordWidth) (obj : Object) : List UInt8 :=
+  zeros (symEntrySize w) ++
     ((List.range (orderedSymbols obj).length).zip (orderedSymbols obj) |>.map fun entry =>
-        symbolBytes64 obj ((symbolNames obj).offset entry.1) entry.2).flatten
+        symbolBytes w obj ((symbolNames obj).offset entry.1) entry.2).flatten
 
-/-- The section names' table of an ELF64 object's file. -/
-@[expose] public def sectionNames64 (obj : Object) : StringTable :=
+/-- The section names' table of an object's file for `w`. -/
+@[expose] public def sectionNames (w : WordWidth) (obj : Object) : StringTable :=
   StringTable.build
-    ((obj.sections.map objectSection ++ (withRelocs obj).map (relaEntry64 obj)).map
+    ((obj.sections.map objectSection ++ (withRelocs obj).map (relaEntry w obj)).map
         SectionEntry.name ++
       [".note.GNU-stack", ".symtab", ".strtab", ".shstrtab"])
 
-/-- The sections of an ELF64 object's file that follow its relocation sections. -/
-@[expose] public def tailSections64 (obj : Object) : List SectionEntry :=
+/-- The sections of an object's file that follow its relocation sections for `w`. -/
+@[expose] public def tailSections (w : WordWidth) (obj : Object) : List SectionEntry :=
   [{ name := ".note.GNU-stack", type := shtProgbits, flags := 0, align := 1, body := [],
      size := 0 },
     { name := ".symtab", type := shtSymtab, flags := 0,
       link := obj.sections.length + (withRelocs obj).length + 3, info := 1 + localCount obj,
-      align := 8, entsize := symEntrySize64, body := symbolTable64 obj,
-      size := (symbolTable64 obj).length },
+      align := wordAlign w, entsize := symEntrySize w, body := symbolTable w obj,
+      size := (symbolTable w obj).length },
     { name := ".strtab", type := shtStrtab, flags := 0, align := 1, body := (symbolNames obj).bytes,
       size := (symbolNames obj).bytes.length },
     { name := ".shstrtab", type := shtStrtab, flags := 0, align := 1,
-      body := (sectionNames64 obj).bytes, size := (sectionNames64 obj).bytes.length }]
+      body := (sectionNames w obj).bytes, size := (sectionNames w obj).bytes.length }]
 
-/-- The ELF64 sections of an object after the null section: its own sections, one `.rela` section
-for each of them with relocations, `.note.GNU-stack`, `.symtab`, `.strtab` and `.shstrtab`. -/
-@[expose] public def fileSections64 (obj : Object) : List SectionEntry :=
-  obj.sections.map objectSection ++ ((withRelocs obj).map (relaEntry64 obj) ++ tailSections64 obj)
+/-- The ELF sections of an object after the null section for `w`: its own sections, one `.rela`
+section for each of them with relocations, `.note.GNU-stack`, `.symtab`, `.strtab` and
+`.shstrtab`. -/
+@[expose] public def fileSections (w : WordWidth) (obj : Object) : List SectionEntry :=
+  obj.sections.map objectSection ++ ((withRelocs obj).map (relaEntry w obj) ++ tailSections w obj)
 
 /-- A section placed in the file: the section and the offset of its contents. This is data. -/
 public structure PlacedSection where
@@ -376,127 +366,46 @@ public structure PlacedSection where
     zeros (placed.offset - pos) ++ placed.entry.body ++
       placedBodies (placed.offset + placed.entry.body.length) rest
 
-/-- The 64 bytes of an ELF64 section header, given the offset of the section's name. -/
-@[expose] public def sectionHeaderBytes64 (nameOffset : Nat) (placed : PlacedSection) :
-    List UInt8 :=
+/-- The bytes of an ELF section header for `w`, given the offset of the section's name. -/
+@[expose] public def sectionHeaderBytes (w : WordWidth) (nameOffset : Nat)
+    (placed : PlacedSection) : List UInt8 :=
   let entry : SectionEntry := placed.entry
-  le 4 nameOffset ++ le 4 entry.type ++ le 8 entry.flags ++ le 8 0 ++ le 8 placed.offset ++
-    le 8 entry.size ++
+  let wb := wordBytes w
+  le 4 nameOffset ++ le 4 entry.type ++ le wb entry.flags ++ le wb 0 ++ le wb placed.offset ++
+    le wb entry.size ++
     le 4 entry.link ++
     le 4 entry.info ++
-    le 8 (max entry.align 1) ++
-    le 8 entry.entsize
+    le wb (max entry.align 1) ++
+    le wb entry.entsize
 
-/-- The sections of an ELF64 object's file as the writer places them after the file header. -/
-@[expose] public def placedFile64 (obj : Object) : List PlacedSection :=
-  placeSections fileHeaderSize64 (fileSections64 obj)
+/-- The sections of an object's file as the writer places them after the file header for `w`. -/
+@[expose] public def placedFile (w : WordWidth) (obj : Object) : List PlacedSection :=
+  placeSections (fileHeaderSize w) (fileSections w obj)
 
-/-- The file offset of an ELF64 object's section header table, after the sections' contents. -/
-@[expose] public def headersOffset64 (obj : Object) : Nat :=
-  alignUp (placedEnd fileHeaderSize64 (placedFile64 obj)) 8
+/-- The file offset of an object's section header table for `w`, after the sections' contents. -/
+@[expose] public def headersOffset (w : WordWidth) (obj : Object) : Nat :=
+  alignUp (placedEnd (fileHeaderSize w) (placedFile w obj)) (wordAlign w)
 
-/-- The section header table of an ELF64 object's file, the null header first. -/
-@[expose] public def headerTable64 (obj : Object) : List UInt8 :=
-  zeros sectionHeaderSize64 ++
-    ((List.range (placedFile64 obj).length).zip (placedFile64 obj) |>.map fun entry =>
-        sectionHeaderBytes64 ((sectionNames64 obj).offset entry.1) entry.2).flatten
+/-- The section header table of an object's file for `w`, the null header first. -/
+@[expose] public def headerTable (w : WordWidth) (obj : Object) : List UInt8 :=
+  zeros (sectionHeaderSize w) ++
+    ((List.range (placedFile w obj).length).zip (placedFile w obj) |>.map fun entry =>
+        sectionHeaderBytes w ((sectionNames w obj).offset entry.1) entry.2).flatten
 
-/-- The file header the ELF64 writer gives an object. -/
-@[expose] public def relocatableHeader64 (obj : Object) : FileHeader :=
+/-- The file header the writer gives an object for `w`. -/
+@[expose] public def relocatableHeader (w : WordWidth) (obj : Object) : FileHeader :=
   { fileType := 1, machine := obj.machine, entry := 0, phoff := 0, phnum := 0,
-    shoff := headersOffset64 obj, shnum := (placedFile64 obj).length + 1,
-    shstrndx := (placedFile64 obj).length }
-
-/-- The bytes of the ELF64 relocatable object of an object: its file header, its sections'
-contents and its section headers. -/
-@[expose] public def relocatableBytes64 (obj : Object) : List UInt8 :=
-  (relocatableHeader64 obj).bytes64 ++
-    (placedBodies fileHeaderSize64 (placedFile64 obj) ++
-      zeros (headersOffset64 obj - placedEnd fileHeaderSize64 (placedFile64 obj)) ++
-      headerTable64 obj)
-
-/-- The `.rela` section the ELF32 writer gives a section of an object with relocations. -/
-@[expose] public def relaEntry32 (obj : Object) (entry : Nat × Section) : SectionEntry :=
-  let body : List UInt8 :=
-    ((obj.relocs.filter fun reloc => reloc.sectionIdx = entry.1).map (relocBytes32 obj)).flatten
-  { name := ".rela" ++ entry.2.name, type := shtRela, flags := 0x40,
-    link := obj.sections.length + (withRelocs obj).length + 2, info := entry.1 + 1, align := 4,
-    entsize := relaEntrySize32, body := body, size := body.length }
-
-/-- The ELF32 symbol table of an object's file. -/
-@[expose] public def symbolTable32 (obj : Object) : List UInt8 :=
-  zeros symEntrySize32 ++
-    ((List.range (orderedSymbols obj).length).zip (orderedSymbols obj) |>.map fun entry =>
-        symbolBytes32 obj ((symbolNames obj).offset entry.1) entry.2).flatten
-
-/-- The section names' table of an ELF32 object's file. -/
-@[expose] public def sectionNames32 (obj : Object) : StringTable :=
-  StringTable.build
-    ((obj.sections.map objectSection ++ (withRelocs obj).map (relaEntry32 obj)).map
-        SectionEntry.name ++
-      [".note.GNU-stack", ".symtab", ".strtab", ".shstrtab"])
-
-/-- The sections of an ELF32 object's file that follow its relocation sections. -/
-@[expose] public def tailSections32 (obj : Object) : List SectionEntry :=
-  [{ name := ".note.GNU-stack", type := shtProgbits, flags := 0, align := 1, body := [],
-     size := 0 },
-    { name := ".symtab", type := shtSymtab, flags := 0,
-      link := obj.sections.length + (withRelocs obj).length + 3, info := 1 + localCount obj,
-      align := 4, entsize := symEntrySize32, body := symbolTable32 obj,
-      size := (symbolTable32 obj).length },
-    { name := ".strtab", type := shtStrtab, flags := 0, align := 1, body := (symbolNames obj).bytes,
-      size := (symbolNames obj).bytes.length },
-    { name := ".shstrtab", type := shtStrtab, flags := 0, align := 1,
-      body := (sectionNames32 obj).bytes, size := (sectionNames32 obj).bytes.length }]
-
-/-- The ELF32 sections of an object after the null section. -/
-@[expose] public def fileSections32 (obj : Object) : List SectionEntry :=
-  obj.sections.map objectSection ++ ((withRelocs obj).map (relaEntry32 obj) ++ tailSections32 obj)
-
-/-- The 40 bytes of an ELF32 section header, given the offset of the section's name. -/
-@[expose] public def sectionHeaderBytes32 (nameOffset : Nat) (placed : PlacedSection) :
-    List UInt8 :=
-  let entry : SectionEntry := placed.entry
-  le 4 nameOffset ++ le 4 entry.type ++ le 4 entry.flags ++ le 4 0 ++ le 4 placed.offset ++
-    le 4 entry.size ++
-    le 4 entry.link ++
-    le 4 entry.info ++
-    le 4 (max entry.align 1) ++
-    le 4 entry.entsize
-
-/-- The sections of an ELF32 object's file as the writer places them after the file header. -/
-@[expose] public def placedFile32 (obj : Object) : List PlacedSection :=
-  placeSections fileHeaderSize32 (fileSections32 obj)
-
-/-- The file offset of an ELF32 object's section header table, after the sections' contents. -/
-@[expose] public def headersOffset32 (obj : Object) : Nat :=
-  alignUp (placedEnd fileHeaderSize32 (placedFile32 obj)) 4
-
-/-- The section header table of an ELF32 object's file, the null header first. -/
-@[expose] public def headerTable32 (obj : Object) : List UInt8 :=
-  zeros sectionHeaderSize32 ++
-    ((List.range (placedFile32 obj).length).zip (placedFile32 obj) |>.map fun entry =>
-        sectionHeaderBytes32 ((sectionNames32 obj).offset entry.1) entry.2).flatten
-
-/-- The file header the ELF32 writer gives an object. -/
-@[expose] public def relocatableHeader32 (obj : Object) : FileHeader :=
-  { fileType := 1, machine := obj.machine, entry := 0, phoff := 0, phnum := 0,
-    shoff := headersOffset32 obj, shnum := (placedFile32 obj).length + 1,
-    shstrndx := (placedFile32 obj).length }
-
-/-- The bytes of the ELF32 relocatable object of an object. -/
-@[expose] public def relocatableBytes32 (obj : Object) : List UInt8 :=
-  (relocatableHeader32 obj).bytes32 ++
-    (placedBodies fileHeaderSize32 (placedFile32 obj) ++
-      zeros (headersOffset32 obj - placedEnd fileHeaderSize32 (placedFile32 obj)) ++
-      headerTable32 obj)
+    shoff := headersOffset w obj, shnum := (placedFile w obj).length + 1,
+    shstrndx := (placedFile w obj).length }
 
 /-- The bytes of the ELF relocatable object of an object: its file header, its sections' contents
 and its section headers. This is the model that `writeRelocatable` is proved equal to. -/
 @[expose] public def relocatableBytes (obj : Object) : List UInt8 :=
-  match obj.machine.width with
-  | .w32 => relocatableBytes32 obj
-  | .w64 => relocatableBytes64 obj
+  let w := obj.machine.width
+  (relocatableHeader w obj).bytes w ++
+    (placedBodies (fileHeaderSize w) (placedFile w obj) ++
+      zeros (headersOffset w obj - placedEnd (fileHeaderSize w) (placedFile w obj)) ++
+      headerTable w obj)
 
 /-- The bytes of the ELF relocatable object of an object. -/
 @[expose] public def writeRelocatable (obj : Object) : ByteArray :=
@@ -512,61 +421,52 @@ and its section headers. This is the model that `writeRelocatable` is proved equ
 @[expose] public def ptGnuStack : Nat :=
   0x6474e551
 
-/-- The 56 bytes of the ELF64 program header of a placed segment. -/
-@[expose] public def loadHeaderBytes64 (placed : PlacedSegment) : List UInt8 :=
+/-- The bytes of the ELF program header of a placed segment for `w`. -/
+@[expose] public def loadHeaderBytes (w : WordWidth) (placed : PlacedSegment) : List UInt8 :=
   let segment : Segment := placed.segment
-  le 4 ptLoad ++ le 4 (segmentFlags segment.kind) ++ le 8 placed.offset ++ le 8 segment.vaddr ++
-    le 8 segment.vaddr ++
-    le 8 segment.bytes.length ++
-    le 8 segment.memSize ++
-    le 8 pageSize
+  match w with
+  | .w32 =>
+    le 4 ptLoad ++ le 4 placed.offset ++ le 4 segment.vaddr ++ le 4 segment.vaddr ++
+      le 4 segment.bytes.length ++
+      le 4 segment.memSize ++
+      le 4 (segmentFlags segment.kind) ++
+      le 4 pageSize
+  | .w64 =>
+    le 4 ptLoad ++ le 4 (segmentFlags segment.kind) ++ le 8 placed.offset ++ le 8 segment.vaddr ++
+      le 8 segment.vaddr ++
+      le 8 segment.bytes.length ++
+      le 8 segment.memSize ++
+      le 8 pageSize
 
-/-- The ELF64 program header that makes the stack readable and writable but not executable. -/
-@[expose] public def stackHeaderBytes64 : List UInt8 :=
-  le 4 ptGnuStack ++ le 4 6 ++ zeros 40 ++ le 8 16
+/-- The ELF program header for `w` that makes the stack readable and writable but not
+executable. -/
+@[expose] public def stackHeaderBytes (w : WordWidth) : List UInt8 :=
+  match w with
+  | .w32 => le 4 ptGnuStack ++ zeros 20 ++ le 4 6 ++ le 4 16
+  | .w64 => le 4 ptGnuStack ++ le 4 6 ++ zeros 40 ++ le 8 16
 
-/-- The bytes of the ELF64 executable of an image. -/
-@[expose] public def executableBytes64 (image : Image) : List UInt8 :=
-  let phnum : Nat := image.segments.length + 1
-  let headersEnd : Nat := fileHeaderSize64 + phnum * programHeaderSize64
-  let placed : List PlacedSegment := placeSegments pageSize headersEnd image.segments
-  let header : FileHeader :=
-    { fileType := if image.positionIndependent then 3 else 2, machine := image.machine,
-      entry := image.entry, phoff := fileHeaderSize64, phnum := phnum, shoff := 0, shnum := 0,
-      shstrndx := 0 }
-  header.bytes64 ++ (placed.map loadHeaderBytes64).flatten ++ stackHeaderBytes64 ++
-    segmentBodies headersEnd placed
+/-- The file offset of the first segment's bytes in an ELF executable for `w`, after the file
+header and the program headers. -/
+@[expose] public def segmentsStart (w : WordWidth) (image : Image) : Nat :=
+  fileHeaderSize w + (image.segments.length + 1) * programHeaderSize w
 
-/-- The 32 bytes of the ELF32 program header of a placed segment. -/
-@[expose] public def loadHeaderBytes32 (placed : PlacedSegment) : List UInt8 :=
-  let segment : Segment := placed.segment
-  le 4 ptLoad ++ le 4 placed.offset ++ le 4 segment.vaddr ++ le 4 segment.vaddr ++
-    le 4 segment.bytes.length ++
-    le 4 segment.memSize ++
-    le 4 (segmentFlags segment.kind) ++
-    le 4 pageSize
+/-- The segments of an image as the ELF writer places them in the file for `w`. -/
+@[expose] public def placedSegments (w : WordWidth) (image : Image) : List PlacedSegment :=
+  placeSegments pageSize (segmentsStart w image) image.segments
 
-/-- The ELF32 program header that makes the stack readable and writable but not executable. -/
-@[expose] public def stackHeaderBytes32 : List UInt8 :=
-  le 4 ptGnuStack ++ zeros 20 ++ le 4 6 ++ le 4 16
-
-/-- The bytes of the ELF32 executable of an image. -/
-@[expose] public def executableBytes32 (image : Image) : List UInt8 :=
-  let phnum : Nat := image.segments.length + 1
-  let headersEnd : Nat := fileHeaderSize32 + phnum * programHeaderSize32
-  let placed : List PlacedSegment := placeSegments pageSize headersEnd image.segments
-  let header : FileHeader :=
-    { fileType := if image.positionIndependent then 3 else 2, machine := image.machine,
-      entry := image.entry, phoff := fileHeaderSize32, phnum := phnum, shoff := 0, shnum := 0,
-      shstrndx := 0 }
-  header.bytes32 ++ (placed.map loadHeaderBytes32).flatten ++ stackHeaderBytes32 ++
-    segmentBodies headersEnd placed
+/-- The file header the ELF writer gives an image for `w`. -/
+@[expose] public def executableHeader (w : WordWidth) (image : Image) : FileHeader :=
+  { fileType := if image.positionIndependent then 3 else 2, machine := image.machine,
+    entry := image.entry, phoff := fileHeaderSize w, phnum := image.segments.length + 1, shoff := 0,
+    shnum := 0, shstrndx := 0 }
 
 /-- The bytes of the ELF executable of an image, the model of `writeExecutable`. -/
 @[expose] public def executableBytes (image : Image) : List UInt8 :=
-  match image.machine.width with
-  | .w32 => executableBytes32 image
-  | .w64 => executableBytes64 image
+  let w := image.machine.width
+  let placed := placedSegments w image
+  (executableHeader w image).bytes w ++ (placed.map (loadHeaderBytes w)).flatten ++
+    stackHeaderBytes w ++
+    segmentBodies (segmentsStart w image) placed
 
 /-- The bytes of the ELF executable of an image. -/
 @[expose] public def writeExecutable (image : Image) : ByteArray :=
