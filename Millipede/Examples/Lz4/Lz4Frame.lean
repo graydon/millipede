@@ -3,7 +3,7 @@ module
 public import Millipede.Lib.Codec
 public import Millipede.Examples.Lz4.Lz4Decode
 public import Millipede.Examples.Lz4.Lz4Encode
-public import Millipede.Examples.Net.Udp
+public import Millipede.Lib.Crc32
 
 /-!
 # The frame of the LZ4 programs
@@ -20,7 +20,7 @@ on the wire, `hashes` for the compressor's table and `field` for a field the dec
 read. `putHeader`, `packBlock` and `putTrailer` write the parts of a frame through sticky writers
 using `Millipede.Lib.Codec.stickyLE4`, and `checkHeader`, `blockLength`, `unpackBlock` and
 `checkTrailer` read them through readers using `Millipede.Lib.Codec.readLE4`. The CRC is `crc32` of
-`Millipede.Examples.Net.Udp`, over the table that `mp table` computes. Each tests the lengths it
+`Millipede.Lib.Crc32`, over the table that `mp table` computes. Each tests the lengths it
 is given rather than requiring them, except that `packBlock` requires a block of at most
 `blockMax` bytes, because a caller's proof needs a bound on every size it passes. `packBlock`,
 `blockLength` and `unpackBlock` return `err` where they fail.
@@ -30,7 +30,7 @@ set_option experimental.vcgen true
 
 namespace Millipede.Examples.Lz4
 
-open Millipede Millipede.Lib Millipede.Examples.Udp
+open Millipede Millipede.Lib
 
 /-- The bytes of a field of a frame: a block's length, the header's two fields and the trailer. -/
 public abbrev fieldSize : Nat :=
@@ -343,8 +343,8 @@ mp prove packBlock by
       try
         grind
         done
-  mp_case pre.Millipede.Examples.Udp.crcTab.make => simp [crcTab.make.Pre]
-  mp_case pre.Millipede.Examples.Udp.crc32 =>
+  mp_case pre.Millipede.Lib.crcTab.make => simp [crcTab.make.Pre]
+  mp_case pre.Millipede.Lib.crc32 =>
     simp_all [crcTab.make.Post]
     by_cases _hlen : len = 65536
     · simp_all
@@ -570,9 +570,9 @@ mp prove unpackBlock by
       simp_all [decodeBlock.Pre, crc32.Pre, Slice.len, sizeMax, decide_eq_true_eq,
         UInt64.lt_iff_toNat_lt, UInt64.reduceToNat]
       try omega
-  mp_case pre.Millipede.Examples.Udp.crcTab.make => simp [crcTab.make.Pre]
+  mp_case pre.Millipede.Lib.crcTab.make => simp [crcTab.make.Pre]
   mp_case
-    pre.Millipede.Examples.Udp.crc32 =>
+    pre.Millipede.Lib.crc32 =>
     have hslice_le :
       ∀ {k : Nat} {l xs : List UInt8},
         l.length = 65536 → (if k = 65536 then xs = l else xs = l.take k) → xs.length ≤ 65536 := by
