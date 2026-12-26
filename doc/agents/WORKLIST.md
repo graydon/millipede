@@ -1,8 +1,11 @@
 # Work list
 
 This file is the coordinator's plan and to-do list, kept so that the work can resume after an
-interruption. The design of the optimiser is in `OPT_PLAN.md` and the verdicts of finished work
-are in `EXTENSIONS_PLAN.md` under "Results for the owner".
+interruption. The design of the optimiser is in `OPT_PLAN.md`, the verdicts of finished work
+are in `EXTENSIONS_PLAN.md` under "Results for the owner", and the detailed verification theorem
+specs, TCB boundaries, dependency graph, and Section 4 bug list for the active roadmap live in
+`doc/plans/theorem_shopping_list.md` (with the deferred Nebula evaluation in
+`doc/plans/nebula_evaluation.md`).
 
 ## State of main
 
@@ -152,6 +155,11 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
     `scripts/githooks` and no guard files changed since `7d986cbb` or differ from `HEAD`.
 - **Queued consolidated roadmap (self-contained, bottom-up, batched to avoid throwaway work):**
+  - *Reference:* Subagents executing Tracks 1A–1D, 2W, and 2S MUST consult
+    `doc/plans/theorem_shopping_list.md` for full theorem sketches, TCB boundaries, required
+    infrastructure, dependency layers, and Section 4 bug details (notably items `A1`–`A5`,
+    `B1`–`B3`, `C1`–`C5`, `D1`–`D3`, `E5` part 1, `F1`, `F4.1`/`F4.2`, `F5`, and Section 4
+    #1–#9).
   1. **Track 1B (after SSH Stage 4 lands) — Examples pruning & `Lib/Crypto` consolidation:**
      - Move CRC-32 (`Examples/Net/Udp.lean`) → `Millipede/Lib/Crc32.lean` (updating `Gzip/` &
        `Lz4/`).
@@ -224,7 +232,7 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
        commutativity) + `A5` (full `sshGlobalFull` two-party coupling `sshServer ↔ sshClient` +
        `SshServer`/`SshClient` SFTP encoder refinement).
 - **Deferred / Postponed / Skipped:**
-  - **Nebula (`slackhq/nebula`):** postponed for a subsequent week.
+  - **Nebula (`slackhq/nebula`):** postponed for a subsequent week (see `doc/plans/nebula_evaluation.md`).
   - **Theme E (`E1`–`E4` algebraic crypto proofs: Ed25519 group law, ML-KEM-768/ML-DSA full math,
     X25519 DH commutativity):** deferred unless requested later (`A2`/`C1` refine against pure
     specs and parameterize on DH commutativity).
