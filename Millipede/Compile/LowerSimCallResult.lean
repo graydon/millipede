@@ -198,7 +198,7 @@ public theorem resultCode_stored {width : Width} {run : Run width} {scope : Scop
           rw [hcut, Layout.window] at this
           simpa [List.drop_left', List.take_of_length_le, Memory.natBytes_length,
             Layout.bytesToNat_natBytes, show (256 : Nat) ^ 4 = 2 ^ 32 by decide,
-            Nat.mod_eq_of_lt (show n / 4294967296 < 4294967296 by omega)] using this
+            Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)] using this
         have maskSkip :
             maskOf .w32 (.scalar s) ((List.range 2).map (alloc.nextSlot + ·)) = .skip := by
           simp [maskOf, List.range_succ]

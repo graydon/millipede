@@ -95,7 +95,7 @@ private theorem windowsServiceCalls_implements {oracle : Oracle} {calls : CallEn
     num = 60 ∨ ∃ fd buf len, args = [fd, buf, len] ∧ fd.toNat < 3 ∧ len.toNat < 2 ^ 32 := by
     rcases hnum with rfl | rfl | rfl
     · right
-      simp only [linuxSyscallArity, Option.some.injEq] at harity
+      simp only [linuxSyscallArity, linuxBufferSlots, Option.map_some, Option.some.injEq] at harity
       obtain ⟨_, rfl, hlen⟩ := harity
       rcases args with _ | ⟨fd, _ | ⟨buf, _ | ⟨len, _ | _⟩⟩⟩ <;> simp at hlen
       obtain ⟨_, _, _, _, ev, hcons, -, hworld, hname⟩ := SelTarget.perform_shape hperf
@@ -120,7 +120,7 @@ private theorem windowsServiceCalls_implements {oracle : Oracle} {calls : CallEn
           rw [hargs'.1]; exact hfd', by
           rw [hargs'.2]; exact hlen'⟩
     · right
-      simp only [linuxSyscallArity, Option.some.injEq] at harity
+      simp only [linuxSyscallArity, linuxBufferSlots, Option.map_some, Option.some.injEq] at harity
       obtain ⟨_, rfl, hlen⟩ := harity
       rcases args with _ | ⟨fd, _ | ⟨buf, _ | ⟨len, _ | _⟩⟩⟩ <;> simp at hlen
       obtain ⟨_, _, _, _, ev, hcons, -, hworld, hname⟩ := SelTarget.perform_shape hperf

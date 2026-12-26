@@ -16,48 +16,47 @@ x86-64 number, which `genericCanonical` gives back.
 
 namespace Millipede.Backend
 
+/-- Pairs `(x86_64Number, genericNumber)` for every Linux system call Millipede models. -/
+@[expose] public def linuxGenericTable : List (Nat × Nat) :=
+  [ (0, 63), (1, 64), (3, 57), (8, 62), (17, 67), (18, 68),
+    (41, 198), (42, 203), (44, 206), (49, 200), (50, 201), (60, 93),
+    (112, 157), (217, 61), (231, 94), (292, 24), (318, 278) ]
+
 /-- The number of a system call in the kernel's generic table, which AArch64 and RISC-V Linux
 use, for a call named by its x86-64 number. -/
-@[expose] public def genericNumber : Nat → Option Nat
-  | 0 => some 63
-  | 1 => some 64
-  | 3 => some 57
-  | 8 => some 62
-  | 17 => some 67
-  | 18 => some 68
-  | 41 => some 198
-  | 42 => some 203
-  | 44 => some 206
-  | 49 => some 200
-  | 50 => some 201
-  | 60 => some 93
-  | 112 => some 157
-  | 217 => some 61
-  | 231 => some 94
-  | 292 => some 24
-  | 318 => some 278
-  | _ => none
+@[expose] public def genericNumber (x64 : Nat) : Option Nat :=
+  (linuxGenericTable.find? (·.1 == x64)).map (·.2)
 
 /-- The x86-64 number of a system call of the kernel's generic table, which names it in an event. -/
-@[expose] public def genericCanonical : Nat → Option Nat
-  | 24 => some 292
-  | 57 => some 3
-  | 61 => some 217
-  | 62 => some 8
-  | 63 => some 0
-  | 64 => some 1
-  | 67 => some 17
-  | 68 => some 18
-  | 93 => some 60
-  | 94 => some 231
-  | 157 => some 112
-  | 198 => some 41
-  | 200 => some 49
-  | 201 => some 50
-  | 203 => some 42
-  | 206 => some 44
-  | 278 => some 318
-  | _ => none
+@[expose] public def genericCanonical (generic : Nat) : Option Nat :=
+  (linuxGenericTable.find? (·.2 == generic)).map (·.1)
+
+/-- Every generic system call number that `genericCanonical` maps back fits in 32 bits. -/
+public theorem genericCanonical_lt {native number : Nat}
+    (h : genericCanonical native = some number) : native < 2 ^ 32 := by
+  simp only [genericCanonical, Option.map_eq_some_iff] at h
+  obtain ⟨⟨x, g⟩, hfind, rfl⟩ := h
+  have hmem := List.mem_of_find?_eq_some hfind
+  have heq : g = native := by simpa using List.find?_some hfind
+  subst heq
+  simp only [linuxGenericTable, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hmem
+  omega
+
+/-- The generic number of a modelled system call maps back to the x86-64 number, which fits in
+32 bits. -/
+public theorem genericNumber_canonical {number native : Nat}
+    (h : genericNumber number = some native) :
+    genericCanonical native = some number ∧ number < 2 ^ 32 := by
+  simp only [genericNumber, Option.map_eq_some_iff] at h
+  obtain ⟨⟨x, g⟩, hfind, rfl⟩ := h
+  have hmem := List.mem_of_find?_eq_some hfind
+  have heq : x = number := by simpa using List.find?_some hfind
+  subst heq
+  simp only [linuxGenericTable, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hmem
+  rcases hmem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
+    ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
+    ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    decide
 
 /-- How a target's kernel takes a system call: its number and argument registers and the x86-64
 number of each of its numbers. This is data, one value per target. -/

@@ -606,7 +606,7 @@ public theorem sext32_reaches {width : Width} (bits : width.bits = 64) {ctx : Fl
     ∃ fst',
       Reaches ctx (sext32 t op) fst fst' ∧
         OnlyFresh alloc fst fst' ∧
-        (fst'.frame.slots t).toNat = Scalar.word .w64 .i32 ((op.eval fst.frame).toNat % 4294967296) := by
+        (fst'.frame.slots t).toNat = Scalar.word .w64 .i32 ((op.eval fst.frame).toNat % 2 ^ 32) := by
   have wEq : width = .w64 := by
     cases width; cases bits; rfl
   subst wEq
@@ -614,7 +614,7 @@ public theorem sext32_reaches {width : Width} (bits : width.bits = 64) {ctx : Fl
     ∀ w : BitVec Width.w64.bits,
       Flat.BinOp.sar.eval (Flat.BinOp.shl.eval w (BitVec.ofNat Width.w64.bits 32))
           (BitVec.ofNat Width.w64.bits 32) =
-        BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 (w.toNat % 4294967296)) :=
+        BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 (w.toNat % 2 ^ 32)) :=
     sext_eval
   let shl := Flat.BinOp.shl.eval (op.eval fst.frame) (BitVec.ofNat Width.w64.bits 32)
   let fst₁ : Flat.State Width.w64.bits := { fst with frame := fst.frame.set t shl }
@@ -628,7 +628,7 @@ public theorem sext32_reaches {width : Width} (bits : width.bits = 64) {ctx : Fl
     show Flat.Operand.eval (fst.frame.set t shl) (.imm 32) = BitVec.ofNat Width.w64.bits 32 from
         rfl,
     shl, sext64, BitVec.toNat_ofNat]
-  have := Nat.mod_lt (op.eval fst.frame).toNat (by decide : 0 < 4294967296)
+  have := Nat.mod_lt (op.eval fst.frame).toNat (by decide : 0 < 2 ^ 32)
   simp only [Scalar.word, show Width.w64.bits = 64 from rfl]; split <;> omega
 
 end Millipede.Lower.Sim

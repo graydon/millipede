@@ -548,7 +548,9 @@ public def module (imports : List Decl) (module : Module) : Except String Unit :
 
 /-! ## Constant-time and declassification audit (D3) -/
 
-/-- Whether a binary operation has variable latency on some target (`div` or `mod`). -/
+/-- Whether a binary operation has variable latency on some target (`div` or `mod`). Mirrors
+`Millipede.ctVariableLatency` (in `Millipede/Meta/Labeled.lean`) at the Core level so `Compile`
+stays independent of `Meta`. -/
 @[expose] public def isVarLatencyOp : BinOp → Bool
   | .div | .mod => true
   | _ => false
@@ -630,8 +632,8 @@ public theorem ctPlaceOk_iff_index_false (cells : List Cell) :
           (match atomLabel cells i with | .ok false => true | _ => false) = true ↔
             li = false := by
         cases li <;> simp [hli]
-      cases base with
-      | var idx =>
+      by_cases hvar : ∃ idx, base = .var idx
+      · obtain ⟨idx, rfl⟩ := hvar
         simp only at h
         cases hc : cells[idx]? with
         | none => simp [hc, viewLabel, refuse] at h
@@ -639,36 +641,15 @@ public theorem ctPlaceOk_iff_index_false (cells : List Cell) :
           simp only [hc, viewLabel, pure, Except.pure, Except.ok.injEq] at h
           cases h
           cases li <;> simp [ctPlaceOk, hli]
-      | field b k =>
-        simp only at h
-        cases hb : placeLabel cells (.field b k) with
-        | error e => simp [hb] at h
-        | ok view =>
-          simp only [hb, pure, Except.pure, Except.ok.injEq] at h
-          cases h
-          have ih := ctPlaceOk_iff_index_false cells (.field b k) view hb
-          simp only [ctPlaceOk] at ih
-          cases li <;> simp [ctPlaceOk, ih, hli]
-      | index b j =>
-        simp only at h
-        cases hb : placeLabel cells (.index b j) with
-        | error e => simp [hb] at h
-        | ok view =>
-          simp only [hb, pure, Except.pure, Except.ok.injEq] at h
-          cases h
-          have ih := ctPlaceOk_iff_index_false cells (.index b j) view hb
-          simp only [ctPlaceOk] at ih
-          cases li <;> simp [ctPlaceOk, ih, hli]
-      | deref b =>
-        simp only at h
-        cases hb : placeLabel cells (.deref b) with
-        | error e => simp [hb] at h
-        | ok view =>
-          simp only [hb, pure, Except.pure, Except.ok.injEq] at h
-          cases h
-          have ih := ctPlaceOk_iff_index_false cells (.deref b) view hb
-          simp only [ctPlaceOk] at ih
-          cases li <;> simp [ctPlaceOk, ← ih, hli]
+      · split at h
+        · exact False.elim (hvar ⟨_, rfl⟩)
+        · cases hb : placeLabel cells base with
+          | error e => simp [hb] at h
+          | ok view =>
+            simp only [hb, pure, Except.pure, Except.ok.injEq] at h
+            cases h
+            have ih := ctPlaceOk_iff_index_false cells base view hb
+            cases li <;> simp [ctPlaceOk, ih, hli]
 
 mutual
 /-- Check that a Core term satisfies constant-time discipline under `cells` and `pc`: no

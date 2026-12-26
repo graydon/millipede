@@ -514,8 +514,7 @@ private theorem callServiceStub_realises {env : MachEnv} {imports : List Loader.
   case isFalse => cases hcall
   case isTrue harity =>
     obtain ⟨arity, har, hlen⟩ := harity;
-    have har6 : arity ≤ 6 := by
-      unfold linuxSyscallArity at har; split at har <;> cases har <;> decide
+    have har6 : arity ≤ 6 := (linuxSyscallArity_bounds har).2
     obtain ⟨out', hperf', hres, hworld, hview', hreg', hhid'⟩ := SelTarget.perform_view hview hcall
     obtain ⟨-, _, _, res', _, hlist, hresList, hworld', hname⟩ :=
       SelTarget.perform_shape (hs ▸ hperf')
@@ -626,9 +625,7 @@ private theorem callServiceStub_realises {env : MachEnv} {imports : List Loader.
             writable := hview'.writable }
       · right;
         have hnum : (BitVec.ofNat 64 number).toNat = number :=
-          Nat.mod_eq_of_lt
-            (by
-              unfold linuxSyscallArity at har; split at har <;> cases har <;> omega)
+          Nat.mod_eq_of_lt (by have := (linuxSyscallArity_bounds har).1; omega)
         simp only [List.cons.injEq] at hlist; obtain ⟨rfl, rfl⟩ := hlist
         exact
           ⟨by simp [nextState, macosTarget, hex], by

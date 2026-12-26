@@ -782,7 +782,7 @@ public theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
       have hargRegs := hentry.args.regArgs
       have hargsPos : 0 < args.length := by
         rcases hbounds with rfl | ⟨_, _, _, rfl, _⟩
-        · simp [linuxSyscallArity] at har; erw [hlen, ← har]; exact Nat.zero_lt_one
+        · simp [linuxSyscallArity, linuxBufferSlots] at har; erw [hlen, ← har]; exact Nat.zero_lt_one
         · exact Nat.zero_lt_succ 2
       have hregRdi : entry.regs .rdi = some args[0] := hargRegs 0 (by decide) hargsPos
       have hargsEntered :
@@ -922,7 +922,7 @@ public theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
           else [(entry.regs .rdi).getD 0, (entry.regs .rsi).getD 0, (entry.regs .rdx).getD 0]) =
           args := by
         rcases hbounds with rfl | ⟨fd, buf, len, rfl, -⟩
-        · simp only [linuxSyscallArity, Option.some.injEq] at har
+        · simp only [linuxSyscallArity, linuxBufferSlots, Option.map_some, Option.some.injEq] at har
           rcases args with _ | ⟨a0, _ | _⟩
           · have h0' : ([] : List (BitVec 64)).length = arity := hlen
             rw [← har] at h0'; cases h0'
@@ -933,7 +933,7 @@ public theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
             hnumSet.elim (fun h => by omega) fun h =>
               h.elim (fun h => by omega)
                 (fun h => by
-                  exfalso; rw [h] at har; simp [linuxSyscallArity] at har; simp at hlen; omega)
+                  exfalso; rw [h] at har; simp [linuxSyscallArity, linuxBufferSlots] at har; simp at hlen; omega)
           obtain ⟨buf', len', h1, h2, -⟩ := (hargsEntered.2 hne).2
           have h0' : entry.regs .rdi = some fd := hargRegs 0 (by decide) (by simp)
           have hbufEq : buf' = buf := by

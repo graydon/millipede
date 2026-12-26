@@ -460,12 +460,12 @@ private theorem resultSlots_of {width : Width} {sig : Sig} {fst : Flat.State wid
       simp [resultWordsFor, w32, show Width.w64.bits = 64 from rfl] at this
       exact this
     obtain rfl : k = 0 := by omega
-    have lt32 : Layout.bytesToNat bytes < 4294967296 := by
-      simpa [blen, sz4, show (256 : Nat) ^ 4 = 4294967296 by decide] using bytesToNat_lt bytes
+    have lt32 : Layout.bytesToNat bytes < 2 ^ 32 := by
+      simpa [blen, sz4, show (256 : Nat) ^ 4 = 2 ^ 32 by decide] using bytesToNat_lt bytes
     have w64bits : Width.w64.bits = 64 := rfl
     have wb8 : Width.w64.bytes = 8 := rfl
     have modEq :
-      Scalar.word .w64 .i32 (Layout.bytesToNat bytes) % 4294967296 = Layout.bytesToNat bytes := by
+      Scalar.word .w64 .i32 (Layout.bytesToNat bytes) % 2 ^ 32 = Layout.bytesToNat bytes := by
       simp only [Scalar.word, w64bits]; split <;> omega
     have winEq : Layout.window bytes 0 8 = bytes := by
       simpa only [Layout.window, List.drop_zero] using
@@ -473,7 +473,7 @@ private theorem resultSlots_of {width : Width} {sig : Sig} {fst : Flat.State wid
     rw [sz4, wb8] at wlt ⊢
     simp only [List.getElem?_map, hy, resultWordsFor, w32, w64bits, and_self, ↓reduceIte,
       List.getElem?_cons_zero, Option.map_some, Option.some.injEq] at this
-    simp only [Nat.mul_zero, winEq, this, wb8, show 2 ^ (8 * min 8 4) = 4294967296 by decide,
+    simp only [Nat.mul_zero, winEq, this, wb8, show 2 ^ (8 * min 8 4) = 2 ^ 32 by decide,
       modEq]
   · simp only [List.getElem?_map, hy, resultWordsFor, h32, ↓reduceIte, resultWords,
       List.getElem?_range

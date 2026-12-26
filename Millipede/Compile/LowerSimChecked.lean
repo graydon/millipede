@@ -514,8 +514,7 @@ private theorem compute_add_wide {ctx : Flat.Ctx 32} {fst : Flat.State 32}
     · have : 2 ^ 32 ≤ x / 2 ^ 32 + y / 2 ^ 32 := by omega
       omega
     · have hlt_sum : (x + y) % 2 ^ 32 < x % 2 ^ 32 := by omega
-      have hlt_sum' : (x + y) % 4294967296 < x % 4294967296 := hlt_sum
-      simp only [hlt_sum', ↓reduceIte, show (1#32 : BitVec 32).toNat = 1 by decide]
+      simp only [hlt_sum, ↓reduceIte, show (1#32 : BitVec 32).toNat = 1 by decide]
       omega
 
 private theorem compute_sub_wide {ctx : Flat.Ctx 32} {fst : Flat.State 32}
