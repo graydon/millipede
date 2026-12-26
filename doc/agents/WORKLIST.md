@@ -136,22 +136,23 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
     `Millipede/Compile/{Lower*,CCallProof}` + `Core/Sem.lean` (deduplicated
     `binWide_bits_reaches`/`Reaches.ite_false`/`two_pow_{32,64}`/`divMod_i64`, named `u32Mask`
     & `2^32`/`2^64`, and split overlong proofs).
+  - **ELF 32/64-bit Width-Parameterization Refactor (`cb1d2c09`):** factored ELF32/ELF64
+    layout constants and 4 entry-level leaf codecs on `Obj.WordWidth`, collapsing duplicated
+    writer/reader/loader definitions and proofs across `Millipede/Object/Elf*.lean` (`-940`
+    `Object` LOC).
 - **Active workstreams:**
   - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
     `poll` multiplexing loop) (`taskset -c 0-5`) — running
-  - **ELF 32/64-bit Width-Parameterization Refactor (`taskset -c 6-11`):** factor ELF32/ELF64
-    layout constants and 4 entry-level leaf codecs on `Obj.WordWidth`, collapsing duplicated
-    writer/reader/loader definitions and proofs across `Millipede/Object/Elf*.lean` — running
   - **Track 2W Pass W1 (`taskset -c 12-17`):** `WgCookie` proofs + responder cookie
     load-shedding + `WgRoute` bit proofs + `Secret` peer keys + `WgProto`/`Headline.Holds`
     trace theorems (`C2`, `C3`, `C4`, `C5` expiry/`D2`, `D1`/`D3`, `F1`) — running
   - **Track 2S-Prep (`taskset -c 18-23`):** `E5.1` (`aeadOpen_some_iff`), `A3.4` canonical parser
     non-malleability, `A3.1` `strict-kex` pure helpers, `B3` `parseDirents64`, `B2` handle/FD
     model, `D2` key zeroizer posts, and `A2`/`A4` crypto specs (disjoint from `Session`/`SshServer`/`SshClient`) — running
-  - **Track 1C-Part1 (`taskset -c 24-29`):** `F5` promote `lseek`, `pread64`, `pwrite64`,
+  - **Track 1C-Part1 (`d26bad56`):** `F5` promote `lseek`, `pread64`, `pwrite64`,
     `listen`, `setsid`, `getdents64`, `getrandom`, `dup3` to verified `mp extern syscall`s across
-    all 4 Linux targets — running
+    all 4 Linux targets — in `merge-worktree` gate
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
