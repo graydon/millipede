@@ -140,6 +140,9 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
     layout constants and 4 entry-level leaf codecs on `Obj.WordWidth`, collapsing duplicated
     writer/reader/loader definitions and proofs across `Millipede/Object/Elf*.lean` (`-940`
     `Object` LOC).
+  - **Track 1C-Part1 (`f160cd6e`):** promoted `lseek`, `pread64`, `pwrite64`, `listen`, `setsid`,
+    `getdents64`, `getrandom`, `dup3` to verified `mp extern syscall`s across all 4 Linux targets
+    (`Compile/Syscall.lean`, `Backend/LinuxSyscall.lean`, `Tests/LinkChecks.lean`).
 - **Active workstreams:**
   - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
@@ -150,9 +153,6 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
   - **Track 2S-Prep (`taskset -c 18-23`):** `E5.1` (`aeadOpen_some_iff`), `A3.4` canonical parser
     non-malleability, `A3.1` `strict-kex` pure helpers, `B3` `parseDirents64`, `B2` handle/FD
     model, `D2` key zeroizer posts, and `A2`/`A4` crypto specs (disjoint from `Session`/`SshServer`/`SshClient`) — running
-  - **Track 1C-Part1 (`d26bad56`):** `F5` promote `lseek`, `pread64`, `pwrite64`,
-    `listen`, `setsid`, `getdents64`, `getrandom`, `dup3` to verified `mp extern syscall`s across
-    all 4 Linux targets — in `merge-worktree` gate
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
