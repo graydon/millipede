@@ -60,3 +60,4 @@ public import Millipede.Tests.LibCodec
 public import Millipede.Tests.LibMap
 public import Millipede.Tests.SshKeys
 public import Millipede.Tests.Lower32
+public import Millipede.Tests.CtSound

@@ -21,4 +21,5 @@ public import Millipede.Compile.LabelSoundState
 public import Millipede.Compile.LabelSoundRun
 public import Millipede.Compile.LabelSoundLock
 public import Millipede.Compile.LabelSoundFn
+public import Millipede.Compile.CtSound
 public import Millipede.Compile.TypeSoundVisits
