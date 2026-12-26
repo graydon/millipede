@@ -1071,10 +1071,11 @@ bounded stacks when no unit calls C. A C function that declares its cost and sta
 bounded stacks. The stack bound of the headline is therefore proved from the
 realisation of each function, with `programBuilt`, which reads these numbers off the link.
 
-A function's declared cost is `Driver.costFactor` times twice the length of its selected code, plus
-what `Lin.callBound` finds its callees may cost, rounded up to a power of two by `Driver.bounds`.
-The factor is `(ticks + 1) * span + 1`, where `ticks` is `Lower.tickBound` of the function and
-`span` is `Lin.tickSpan` of its allocated code. A callee called outside every cycle of the allocated
+A function's declared cost is `2 * length + (ticks + 1) * span * (2 * maxInstrLen) + calls.entry +
+calls.perTick * ticks`, rounded up to a power of two by `Driver.bounds`, where `length` is the
+selected code's length, `ticks` is `Lower.tickBound` of the function, `span` is `Lin.tickSpan` of
+its allocated code, `maxInstrLen` is the longest pattern selected for any Lin instruction, and
+`calls` is what `Lin.callBound` finds its callees may cost. A callee called outside every cycle of the allocated
 code adds its charge once, and the callees called on cycles add at most the sum of their charges for
 each of the `ticks` units of cost, so declared costs add along a chain of calls and multiply only
 where a loop calls a function. A callee's charge, `Driver.chargedCost`, is its declared cost, a C
