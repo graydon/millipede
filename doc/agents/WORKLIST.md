@@ -130,6 +130,10 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
   - **Track 1D — Per-field `Secret` & `D3` CT/declassify audit (`taskset -c 6-11`):**
     `Meta/Label.lean` per-field secrecy / secret-root support + static Core `mp.constantTime` &
     declassification-minimization audit — running
+  - **Object/ELF 32/64-bit Symmetry Cleanup (`taskset -c 18-23`):** replace `Machine.is32Bit`
+    `Bool` with 2-constructor `Obj.WordWidth` enum (`w32`/`w64`), rename asymmetric `foo`/`foo32`
+    pairs in `Millipede/Object/` to `foo64`/`foo32` (or `WordWidth`-parameterized), and make
+    docstrings/comments symmetric — running
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
@@ -147,32 +151,86 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
     for the 6 guard files modified Dec 8–18 (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`,
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
     `scripts/githooks` and no guard files changed since `7d986cbb` or differ from `HEAD`.
-- **Queued consolidated roadmap (owner-approved, bottom-up, batched to avoid throwaway work):**
-  1. **Track 1B (after SSH Stage 4 lands):** Move CRC-32 (`Net.Udp`) → `Lib/Crc32.lean`; move
-     `Examples/Crypto/*` (`Aead`/`Poly1305` + `aeadOpen_some_iff`, `Blake2s`/`Hkdf`, `X25519`) →
-     `Lib/Crypto/` with `Field25519` dedup and remove redundant `CtB`/`Record`; delete
-     `Examples/{Lru,Kv,Net,Servers,Sums,Small,Crypto}/` and update `Tests/` & `scripts/` fixtures
-     cleanly with zero weakened guards.
-  3. **Track 1C (after SSH Stage 4 lands):** `F5` — harden `scripts/examples/sys.c`
-     (`openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)`, embedded-NUL guards, `copy_cstr`/named
-     constants), promote clean pure-slice Linux syscalls to verified `mp extern syscall`s, expose
-     `e.call.args` on file I/O shims, and add `SysShimSpec`.
-  4. **Track 2W (after Layer 1):** WireGuard combined passes — Pass W1 (Sec 4 #8 fixes +
-     `WgCookie` proofs + responder cookie load-shedding + `WgRoute` bit proofs + unified `WgProto`
-     trace theorems `C2`, `C3`, `C4`, `C5` expiry/`D2`, `D1`/`D3`, `F1`); Pass W2 (`C1`
-     `Noise_IKpsk2` functional refinement + `C5` two-peer UDP coupling).
-  5. **Track 2S (after Layer 1):** SSH & SFTP combined passes — Pass S1 (Sec 4 #1–#6 fixes +
-     stale comments `6b4aa975` + 6h hygiene `c225c73d` + `strict-kex`/OpenSSH AEAD framing +
-     `rootFd`/`openat2` + handle ownership/mode/close-on-error + `Secret` keys/zeroization +
-     unified `sshServer`/`sshClient` trace theorems `A1`, `A3`, `A4`, `B1`, `B2`, `B3`, `D1`,
-     `D2`, `D3`, `F1`); Pass S2 (`A2` session-bound crypto auth refinement + `A5` two-party
-     `sshServer ↔ sshClient` coupling).
-- **Deferred / Postponed:**
+- **Queued consolidated roadmap (self-contained, bottom-up, batched to avoid throwaway work):**
+  1. **Track 1B (after SSH Stage 4 lands) — Examples pruning & `Lib/Crypto` consolidation:**
+     - Move CRC-32 (`Examples/Net/Udp.lean`) → `Millipede/Lib/Crc32.lean` (updating `Gzip/` &
+       `Lz4/`).
+     - Move `Examples/Crypto/*` (`Aead`/`AeadFacts`/`AeadProof`/`Poly1305`/`CtA`/`Rfc8439`,
+       `Blake2s`/`Hkdf`/`Rfc7693`, `X25519`/`Rfc7748`) → `Millipede/Lib/Crypto/`, deduplicate
+       `Examples/Crypto/Field25519.lean` vs `Lib/Crypto/Field25519.lean`, add `aeadOpen_some_iff`
+       + `out' = out` on tag mismatch (`E5` part 1), and delete redundant `CtB.lean` &
+       `Record.lean`.
+     - Delete `Millipede/Examples/{Lru,Kv,Net,Servers,Sums,Small,Crypto}/` and update
+       `Millipede/Examples.lean`, `Millipede/Tests/` (preserving compiler/cost/program tests via
+       clean fixtures), and `scripts/` with zero weakened guards.
+  2. **Track 1C (after SSH Stage 4 lands) — `F5` Syscall-shim hardening & TCB reduction:**
+     - Fix `scripts/examples/sys.c` (`AT_FDCWD` symlink-escape hole in `mp_open` → `openat2`
+       with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` or `O_NOFOLLOW` from `rootFd`; add
+       embedded-NUL guards in `mp_open`/`mp_lstat_path`/`mp_mkdirat`/`mp_unlinkat`/`mp_renameat`;
+       factor `copy_cstr` & named errno/stat constants from 6h hygiene audit `c225c73d`).
+     - Promote clean pure-slice Linux syscalls (`getrandom`, `listen`, `accept`, `lseek`,
+       `pread64`, `pwrite64`, `mkdirat`, `unlinkat`, `renameat`, `getdents64`) to verified
+       `mp extern syscall`s across `Target/{X64,A64,RV64}/Syscall.lean` + `Lib/Sys.lean` where
+       clean; expose `e.call.args` on `tryPread`/`tryPwrite`/`tryFstatSize`/`tryGetdents64` for
+       FD tracking; add `SysShimSpec` + differential checks for remaining `sys.c` shims.
+  3. **Track 2W (after Layer 1) — WireGuard combined verification passes (`Millipede/Examples/Wg/`):**
+     - *Pass W1 (bugs + trace security + hygiene):* Fix Section 4 #8 gaps (`WgCookie.lean` proofs
+       for `hchacha20`, `xaeadSeal`/`xaeadOpen`, `cookieKey`/`makeCookie`/`sealCookie`/`openCookie`,
+       `mac1Ok`/`mac2Ok`; replace non-CT `sameAt` with `Codec.ctEqMask`; wire responder cookie
+       load-shedding; remove `storeKey` public release using `Secret` fields from Track 1D;
+       prove `WgRoute` `addRoute`/`dstKey`/`srcKey` RFC CIDR/header bit-level specs). Lift into
+       `WgProto` + `Headline.Holds` trace theorems:
+       - `C2`: Inbound/outbound CryptoKey `AllowedIPs` routing down to TUN `fdWrite`/`mp_send`.
+       - `C3`: Transport anti-replay (counter marked strictly after `openMsg`, no counter causes
+         two TUN writes) + `stampAfter` TAI64N strict monotonicity on accepted type-1 init.
+       - `C4`: Cookie anti-amplification UDP bound (`≤ 64/148` cookie reply, `0` sends/`0` DH on
+         bad `mac1`).
+       - `C5` (expiry) & `D2`: `clock_gettime` 180s `rejectAfterTime` enforcement + key
+         zeroization on expiry/rekey/exit.
+       - `D1` & `D3`: `LabelSound` zero-key-leakage + no plaintext TUN packet on UDP +
+         `mp.constantTime` / minimal-declassification audit.
+       - `F1`: Invalid datagrams leave all peer `cur`/`prev`/`window`/`mon` state untouched and
+         exhausted peer/route tables fail closed.
+     - *Pass W2 (handshake & coupling):* `C1` (`Noise_IKpsk2` pure-spec refinement for
+       `WgHandshake`/`WgResponder`, parameterized on X25519 DH commutativity) + `C5` (two-peer
+       compiled `wg` coupling over reordering UDP).
+  4. **Track 2S (after Layer 1) — SSH & SFTP combined verification passes (`Millipede/Examples/Ssh/`):**
+     - *Pass S1 (bugs + hygiene + trace security):* Fix all Section 4 #1–#6 gaps (`SshServer`
+       `mp program` `trace` clause covering all 7 FS externs; remove/gate silent
+       `serverInitDefaultKeys` `0x31`/`0x42` fallback behind `keysLoaded`; call
+       `serverSftpCloseAllHandles` on all error paths + track `canRead`/`canWrite` in
+       `HandleTable`; `strict-kex` + `first_kex_packet_follows` + check `"ssh-userauth"` service
+       name + expose `NegotiatedKex` from `sessionNegotiateKex`; OpenSSH-standard
+       `chacha20-poly1305@openssh.com` dual-key length encryption + BE `seq` + non-zero padding;
+       move `hostSk`/`userSk`/`encKeyBytes`/`decKeyBytes` to `Secret` fields + add zeroization
+       postconditions & scrub `trBuf`/`dk`/`xSkS`/`rawK`; enable `set_option mp.constantTime
+       true`; apply `6b4aa975` stale-comment/dead-code cleanup and `c225c73d` 6h hygiene
+       refactor). Prove over `Headline.Holds`:
+       - `A1`: Pre-auth confinement of all 7 FS externs across `serverStep`/`sshServer`.
+       - `A3`: `strict-kex` Terrapin prefix-truncation impossibility + no algorithm downgrade +
+         canonical parser non-malleability (`Transport`, `Keys`, `KexAuth`, `Sftp` via `F4.1`).
+       - `A4`: Trace-level AEAD nonce uniqueness & monotonic `seq < sshSeqMax`, no plaintext
+         fallback after `NEWKEYS`, and bounded rekeying.
+       - `B1`: Syscall-trace path-jail confinement (`rootFd` + `openat2` / `O_NOFOLLOW` relative
+         paths only).
+       - `B2`: `FdTracker` handle/FD ownership, injectivity, mode discipline, no use-after-close,
+         and zero leaked FDs on exit.
+       - `B3`: `getdents64` pure spec + `FXP_NAME` refinement (no stale stack byte leak).
+       - `D1`, `D2`, `D3`, `F1`: `LabelSound` zero-key-leakage + no-plaintext-after-`NEWKEYS`,
+         zeroization, `mp.constantTime`/declassify audit, bounded pre-auth crypto & handle
+         exhaustion non-interference.
+     - *Pass S2 (auth & two-party coupling):* `A2` (session-bound Ed25519 host/user-auth
+       refinement against pure `Ed25519`/`Sha256`/`MlKem` specs, parameterized on X25519 DH
+       commutativity) + `A5` (full `sshGlobalFull` two-party coupling `sshServer ↔ sshClient` +
+       `SshServer`/`SshClient` SFTP encoder refinement).
+- **Deferred / Postponed / Skipped:**
   - **Nebula (`slackhq/nebula`):** postponed for a subsequent week.
-  - **Theme E (`E1`–`E4` algebraic crypto proofs):** deferred unless requested later (`A2`/`C1`
-    refine against pure specs and parameterize on DH commutativity).
+  - **Theme E (`E1`–`E4` algebraic crypto proofs: Ed25519 group law, ML-KEM-768/ML-DSA full math,
+    X25519 DH commutativity):** deferred unless requested later (`A2`/`C1` refine against pure
+    specs and parameterize on DH commutativity).
   - **SIMD (`doc/plans/simd.md`):** remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
-  - **Skipped:** `F2`, `F3`, `F4` part 3, and `Lz4` trace obligations.
+  - **Skipped:** `F2` (`Lz4` CLI trace theorems), `F3` (`Kv` linearizability), `F4.3` (`LruServer`
+    trace lift), and `Lz4` trace obligations (Section 4 #10).
 
 ## Resource and memory cap
 
