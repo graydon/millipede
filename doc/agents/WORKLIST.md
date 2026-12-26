@@ -10,7 +10,7 @@ in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `0d13db3a` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `135,645` LOC
+At `910e6c8c` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `135,710` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,204` LOC, `examples` is `63,229` LOC, and
 `tests` is `16,590` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
@@ -28,22 +28,26 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
     `poll` multiplexing loop) (`taskset -c 0-5`) — running
-  - **Track 2W Pass W1 (`taskset -c 12-17`):** `WgCookie` proofs + responder cookie
-    load-shedding + `WgRoute` bit proofs + `Secret` peer keys + `WgProto`/`Headline.Holds`
-    trace theorems (`C2`, `C3`, `C4`, `C5` expiry/`D2`, `D1`/`D3`, `F1`) — running
-  - **Track 2S-Prep (`f818d0af`):** completed on branch (`E5.1`, `A3.4`, `A3.1`, `B3`, `B2`, `D2`,
-    `A4`, `A2` across `AeadProof.lean` & `Examples/Ssh/*`); queued for `merge-worktree` after
-    `task-1802`
+  - **Track 2W Pass W1 (`ff8e04ed`):** completed on branch (`WgCookie` proofs + CT `ctEqMask` +
+    responder cookie load-shedding, `WgRoute` RFC bit proofs, `Secret` peer keys + expiry/rekey/exit
+    zeroization, `WgProto`/`Wg.wg_conforms_send4_bound`); queued for `merge-worktree` after `task-1856`
+  - **Track 2S-Prep (`f818d0af`) + Track NEXT-CT-Core (`12b67acb`):** batched in `merge-worktree`
+    gate (`task-1856`)
   - **Track 1B-Crc32 (`3b7ff7f4` -> `0d13db3a`):** landed on `main` (`Lib/Crc32.lean` extracted;
     `Gzip/`, `Lz4/`, `Tests/Programs/{CostSized,Network}.lean`, and `scripts/test-examples.sh`
     migrated; `gate: green` 28/28)
   - **Track 1D-Followup (`taskset -c 6-11`):** Core per-field `LabelCheck` + `LabelSound`
     generalization (removing `info.perField` bypass in `Compile/LabelCheck.lean`) — running
-  - **Track NEXT-CostBounds (`3554f312`):** in `merge-worktree` gate (`task-1802`)
-  - **Track NEXT-CostSized (`taskset -c 24-29`):** symbolic slice/struct-field loop cost bounds in
-    `Core/CostSized.lean` and `Tests/Programs/CostSized.lean` (`doc/agents/NEXT.md`) — running
-  - **Track NEXT-CT-Core (`12b67acb`):** completed on branch (`Core/Leakage.lean`,
-    `Compile/CtSound.lean`, `Tests/CtSound.lean`); queued for `merge-worktree` after `task-1802`
+  - **Track NEXT-CostBounds (`3554f312` -> `910e6c8c`):** landed on `main` (`SelKit.maxInstrLen`
+    step bounds, `Link.steps_le_machineBound`, `crc32` cost `2^30 -> 2^27`; `gate: green` 28/28)
+  - **Track NEXT-CostSized (`50de197a`):** completed on branch (`Core/CostSized{,Proofs}.lean` +
+    `Tests/Programs/CostSized.lean`); queued for `merge-worktree` after `task-1856`
+  - **Track NEXT-CrossModuleExternCheck (`taskset -c 12-17`):** refuse conflicting extern event
+    classes / C bounds across sibling modules (`Meta/Program`, `Meta/Events`, `Link/`, `Tests/`) —
+    running
+  - **Track Refactor-TargetProofs (`taskset -c 18-23`):** deduplicate & shrink `Target/X64/`
+    and `Target/A64/` selection/encoding/round-trip proofs (strictly negative LOC) — running
+  - **Track NEXT-CT-Core (`12b67acb`):** batched with `Track 2S-Prep` in `merge-worktree` gate (`task-1856`)
   - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
     `Lib/Crypto/MlKem.lean` (`mlKem{KeyGen,Encaps,Decaps}Internal`, `ek` modulus check, FO
     implicit rejection; Section 4 #9) — running
@@ -52,14 +56,13 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
     workstreams active when `< 90 GiB` is used.
-  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `89b0cb25` (2026-12-26T12:30Z,
-    covering `00c7f612..89b0cb25` via `3605073d`): `Object/{Obj,Elf,ElfReadProofs,ElfLoadProofs}`,
-    `Meta/{Registry,Command}`, and `LowerScalar`/`LowerSimBytes` are clean; flagged raw reloc/ELF
-    offset/4294967296 literals in `ElfRead`/`Dwarf`/`LowerSim*`, duplicated `checkElfIdent`/
-    `ctPlaceOk_iff_index_false`/`exprLabelTree`/`linuxSyscallArity`/`genericNumber`, and
-    `Dwarf.load_executableBytes_eq` (172 lines). Disjoint cleanup subagent launched
-    (`taskset -c 6-11`); earlier SSH Stage 3 findings (`c225c73d`) remain folded into Track 1C
-    & Track 2S Pass S1 after SSH Stage 4 lands.
+  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `8be06935` (2026-12-26T22:36Z,
+    covering `89b0cb25..8be06935` via `91411cfc`): magic numbers, missing helpers, and overlong
+    definitions are **clean**; flagged (1) dead `Driver.costFactor` in `Compile/Driver.lean:337-341`
+    (disjoint cleanup subagent launched on `taskset -c 30-35`) and (2) remaining CRC-32 copy in
+    `Examples/Net/Udp.lean:212-293` + `Sums`/`CrcRecords`/`CostCalls`/`bench.c` callers (already
+    covered by queued **Track 1B-Delete** after `SSH Stage 4` & `Track 2W Pass W1` land). Earlier
+    SSH Stage 3 findings (`c225c73d`) remain folded into Track 1C & Track 2S Pass S1.
   - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `66095001` (2026-12-26T21:48Z,
     covering `373e1af0..66095001`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
     `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (594 modules audited, 0 findings; 13+4
