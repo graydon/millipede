@@ -132,12 +132,14 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
   - **Object/ELF 32/64-bit Symmetry Cleanup (`889b5bab`):** replaced `Machine.is32Bit` with
     `Obj.WordWidth` (`w32`/`w64`), unified `Machine.ofNumber`, renamed `Millipede/Object/`
     pairs symmetrically (`*64`/`*32`), and updated docstrings across 18 files.
+  - **Compile Hygiene Refactor (`db1dce6c`):** 6h audit (`7769a041`) cleanup across 11 files in
+    `Millipede/Compile/{Lower*,CCallProof}` + `Core/Sem.lean` (deduplicated
+    `binWide_bits_reaches`/`Reaches.ite_false`/`two_pow_{32,64}`/`divMod_i64`, named `u32Mask`
+    & `2^32`/`2^64`, and split overlong proofs).
 - **Active workstreams:**
   - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
     `poll` multiplexing loop) (`taskset -c 0-5`) — running
-  - **Compile Hygiene Refactor (`taskset -c 12-17`):** 6h audit (`7769a041`) cleanup across
-    `Millipede/Compile/{Lower*,CCallProof}.lean` — running
   - **ELF 32/64-bit Width-Parameterization Refactor (`taskset -c 6-11`):** factor ELF32/ELF64
     layout constants and 4 entry-level leaf codecs on `Obj.WordWidth`, collapsing duplicated
     writer/reader/loader definitions and proofs across `Millipede/Object/Elf*.lean` — running
