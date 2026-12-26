@@ -24,7 +24,7 @@ of `GzipSpec.lean`:
 
 namespace Millipede.Examples.Deflate
 
-open Millipede Millipede.Examples.Deflate.Spec Millipede.Examples.Udp Millipede.Lib
+open Millipede Millipede.Examples.Deflate.Spec Millipede.Lib
 
 /-! ## Local phase aliases, snapshot, and slices -/
 

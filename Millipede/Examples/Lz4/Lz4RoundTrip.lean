@@ -34,7 +34,7 @@ theorem encode_decode {n m : Nat} {src dst : Slice UInt8} {hashes hashes' : Vect
 
 namespace Spec
 
-open Millipede.Lib Millipede.Examples.Net Millipede.Examples.Udp
+open Millipede.Lib
 
 /-- Decoding an 8-byte trailer succeeds with the accumulated bytes iff the checksum matches
 `Spec.crc32 acc`. -/
@@ -158,7 +158,7 @@ theorem decodeFrame_badHeader {frame : List UInt8}
 
 end Spec
 
-open Millipede.Lib Millipede.Examples.Net Millipede.Examples.Udp
+open Millipede.Lib
 
 /-- Runtime header round-trip: `checkHeader` accepts the bytes emitted by `putHeader`. -/
 theorem putHeader_checkHeader {packed packed' : Arr UInt8 packedMax} {n : Nat}

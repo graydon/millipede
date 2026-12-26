@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Examples.Gzip.Inflate
-public import Millipede.Examples.Net.Udp
+public import Millipede.Lib.Crc32
 public import Millipede.Examples.Gzip.GzipDecodeProof
 
 /-!
@@ -32,7 +32,7 @@ set_option experimental.vcgen true
 
 namespace Millipede.Examples.Deflate
 
-open Millipede Millipede.Lib Millipede.Examples.Udp
+open Millipede Millipede.Lib
 
 /-! ## The reader's state -/
 
