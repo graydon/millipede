@@ -20,6 +20,10 @@ Every change obeys the following rules.
   its replacement, because writing new code that fits costs less than repairing code that does
   not.
 - Search for an existing lemma before writing one, and do not add a parallel copy.
+- Extract variation into parameters, enums, or shared helpers *before* writing a second copy of
+  any algorithm, codec, per-instruction/per-expression case, or proof — across backends, target
+  OSes, object formats, ISAs, passes, stdlib containers, and crypto. Refactor and deduplicate as
+  you work rather than leaving parallel copies behind.
 - Docs keep no history, and a status line names the theorem, test file or script that is its
   evidence.
 - Keep the compiler under 150kloc and the build cycle time under 5 minutes.
@@ -104,8 +108,9 @@ Work is handed to agents under the following rules.
 
 - One deliverable per agent, with a brief that names the files the agent owns. Two agents never
   reshape one type at once, and a shared record is introduced upstream first.
-- Every brief states a net line budget, which can be negative, and tells the agent to delete what its
-  work supersedes.
+- Every brief states a net line budget, which can be negative, tells the agent to delete what its
+  work supersedes, and requires upfront parameterization/factoring and in-flight deduplication
+  rather than copying code or proofs.
 - An agent commits a green state and reports before its context is spent. A report names what is
   proved, what is open by exact name, what turned out false, and the files touched.
 - An agent denied a permission does not ask another agent to do the edit. The work goes to the

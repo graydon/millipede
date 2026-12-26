@@ -22,6 +22,11 @@ decisions about the design. This file holds how the work is done.
 - When a second target needs code, the target-independent part is first moved into `Backend/`
   behind a generic interface, the existing proofs are ported to it, and only then is the new
   target added. No per-target copy of an algorithm or its proof.
+- The same rule holds everywhere in the codebase — backends, target OSes, object formats, ISAs,
+  passes, per-instruction or per-expression proof cases, stdlib containers, cryptography, and
+  sequence/codec algorithms: extract the varying constants, field offsets, types, or lemmas into
+  parameters, enums, or shared helpers *before* writing a second copy, and deduplicate and factor
+  while working rather than sprawling parallel copies for a later cleanup pass.
 - The compiler (excluding `Millipede/Lib/` stdlib), proofs included, stays under 150,000 lines of
   code as `scripts/loc.sh` counts them (formatted honestly with `lean-fmt` rather than cramming
   lines), and a clean build under about five minutes. Proofs are factored, lean on automation, and

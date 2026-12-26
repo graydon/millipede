@@ -193,3 +193,8 @@ says plainly when something failed, when a statement turned out false, or when a
       plain form carries a comment naming the block, and the block is reported. The WireGuard
       configuration parser was first written as index arithmetic over ASCII codes, which no
       check refused and which read as assembly.
+14. Factor shared structure and parameterise variation before writing a second copy. When two
+    definitions, backends, object formats, passes, crypto routines, container operations, or
+    per-instruction/per-expression proofs differ only in a few constants, widths, offsets, types,
+    or lemmas, extract those differences into a small record, enum, or helper function and write
+    the logic and its proof once.

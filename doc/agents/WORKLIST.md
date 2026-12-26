@@ -138,6 +138,9 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
     `poll` multiplexing loop) (`taskset -c 0-5`) — running
   - **Compile Hygiene Refactor (`taskset -c 12-17`):** 6h audit (`7769a041`) cleanup across
     `Millipede/Compile/{Lower*,CCallProof}.lean` — running
+  - **ELF 32/64-bit Width-Parameterization Refactor (`taskset -c 6-11`):** factor ELF32/ELF64
+    layout constants and 4 entry-level leaf codecs on `Obj.WordWidth`, collapsing duplicated
+    writer/reader/loader definitions and proofs across `Millipede/Object/Elf*.lean` — running
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
