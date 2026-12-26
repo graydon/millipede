@@ -22,25 +22,41 @@ use, for a call named by its x86-64 number. -/
   | 0 => some 63
   | 1 => some 64
   | 3 => some 57
+  | 8 => some 62
+  | 17 => some 67
+  | 18 => some 68
   | 41 => some 198
   | 42 => some 203
   | 44 => some 206
   | 49 => some 200
+  | 50 => some 201
   | 60 => some 93
+  | 112 => some 157
+  | 217 => some 61
   | 231 => some 94
+  | 292 => some 24
+  | 318 => some 278
   | _ => none
 
 /-- The x86-64 number of a system call of the kernel's generic table, which names it in an event. -/
 @[expose] public def genericCanonical : Nat → Option Nat
+  | 24 => some 292
+  | 57 => some 3
+  | 61 => some 217
+  | 62 => some 8
   | 63 => some 0
   | 64 => some 1
-  | 57 => some 3
-  | 198 => some 41
-  | 203 => some 42
-  | 206 => some 44
-  | 200 => some 49
+  | 67 => some 17
+  | 68 => some 18
   | 93 => some 60
   | 94 => some 231
+  | 157 => some 112
+  | 198 => some 41
+  | 200 => some 49
+  | 201 => some 50
+  | 203 => some 42
+  | 206 => some 44
+  | 278 => some 318
   | _ => none
 
 /-- How a target's kernel takes a system call: its number and argument registers and the x86-64

@@ -120,19 +120,28 @@ public structure SyscallSpec where
 /-- The buffers of the Linux system calls Millipede models, by their numbers on x86-64, as the
 argument words the call takes after its number and the buffers among them: each buffer as the
 index of the word that holds its address, which the next word follows with its length, and
-whether the call writes it. `read` writes its buffer; `write`, `connect`, `bind` and `sendto`
-read theirs, `sendto` its data and then the peer's address; `close`, `socket`, `exit` and
-`exit_group` pass none. -/
+whether the call writes it. `read`, `pread64`, `getdents64` and `getrandom` write their buffer;
+`write`, `pwrite64`, `connect`, `bind` and `sendto` read theirs, `sendto` its data and then the
+peer's address; `close`, `lseek`, `socket`, `listen`, `exit`, `setsid`, `exit_group` and `dup3`
+pass none. -/
 @[expose] public def linuxBufferSlots : Nat → Option (Nat × List (Nat × Bool))
   | 0 => some (3, [(1, true)])
   | 1 => some (3, [(1, false)])
   | 3 => some (1, [])
+  | 8 => some (3, [])
+  | 17 => some (4, [(1, true)])
+  | 18 => some (4, [(1, false)])
   | 41 => some (3, [])
   | 42 => some (3, [(1, false)])
   | 44 => some (6, [(1, false), (4, false)])
   | 49 => some (3, [(1, false)])
+  | 50 => some (2, [])
   | 60 => some (1, [])
+  | 112 => some (0, [])
+  | 217 => some (3, [(1, true)])
   | 231 => some (1, [])
+  | 292 => some (3, [])
+  | 318 => some (3, [(0, true)])
   | _ => none
 
 /-- The buffer of a system call whose address is word `addrArg` of `args` and whose length is the
@@ -160,12 +169,20 @@ which Core and every level down to Lin use to name a system call on every target
   | 0 => some 3
   | 1 => some 3
   | 3 => some 1
+  | 8 => some 3
+  | 17 => some 4
+  | 18 => some 4
   | 41 => some 3
   | 42 => some 3
   | 44 => some 6
   | 49 => some 3
+  | 50 => some 2
   | 60 => some 1
+  | 112 => some 0
+  | 217 => some 3
   | 231 => some 1
+  | 292 => some 3
+  | 318 => some 3
   | _ => none
 
 /-- The arity of each modelled system call is the count of its words in `linuxBufferSlots`. -/
@@ -173,6 +190,11 @@ private theorem linuxSyscallArity_slots (number : Nat) :
     linuxSyscallArity number = (linuxBufferSlots number).map (·.1) := by
   unfold linuxSyscallArity linuxBufferSlots
   split <;> rfl
+
+/-- Every modelled system call has an x86-64 number below `2 ^ 32` and at most six arguments. -/
+public theorem linuxSyscallArity_bounds {number arity : Nat}
+    (h : linuxSyscallArity number = some arity) : number < 2 ^ 32 ∧ arity ≤ 6 := by
+  unfold linuxSyscallArity at h; split at h <;> cases h <;> decide
 
 /-- Whether a system call, by its number on x86-64, ends the process. -/
 @[expose] public def linuxSyscallExits (number : Nat) : Bool :=
