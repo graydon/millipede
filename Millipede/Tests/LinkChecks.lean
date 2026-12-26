@@ -135,14 +135,12 @@ private def promotedSyscallChecks : List (Nat × Nat × Core.Sig) :=
     A64.linuxToolchain.syscallAgrees x64Num sig &&
     RV64.linuxToolchain.syscallAgrees x64Num sig
 
-#guard RV32.linuxToolchain.syscallAgrees 8 ⟨[.usize, .usize, .usize], .usize⟩
-#guard RV32.linuxToolchain.syscallAgrees 17 ⟨[.usize, .slice true .u8, .usize], .usize⟩
-#guard RV32.linuxToolchain.syscallAgrees 18 ⟨[.usize, .slice false .u8, .usize], .usize⟩
-#guard RV32.linuxToolchain.syscallAgrees 50 ⟨[.usize, .usize], .usize⟩
-#guard RV32.linuxToolchain.syscallAgrees 112 ⟨[], .usize⟩
-#guard RV32.linuxToolchain.syscallAgrees 217 ⟨[.usize, .slice true .u8], .usize⟩
-#guard RV32.linuxToolchain.syscallAgrees 292 ⟨[.usize, .usize, .usize], .usize⟩
-#guard RV32.linuxToolchain.syscallAgrees 318 ⟨[.slice true .u8, .usize], .usize⟩
+private def promotedRv32Sig (sig : Core.Sig) : Core.Sig :=
+  { params := sig.params.map fun t => if t == .u64 then .usize else t,
+    result := if sig.result == .u64 then .usize else sig.result }
+
+#guard promotedSyscallChecks.all fun (x64Num, _, sig) =>
+  RV32.linuxToolchain.syscallAgrees x64Num (promotedRv32Sig sig)
 
 -- negative checks: wrong slice mutability or arity is refused
 #guard !X64.linuxToolchain.syscallAgrees 17 ⟨[.u64, .slice false .u8, .u64], .u64⟩

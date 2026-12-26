@@ -87,7 +87,7 @@ private theorem run_regMoves :
 /-- A modelled system call's number is below `2^64` and it takes at most six arguments. -/
 private theorem linuxSyscallArity_lt {number arity : Nat} (h : linuxSyscallArity number = some arity) :
     number < 2 ^ 64 ∧ arity ≤ 6 := by
-  unfold linuxSyscallArity at h; split at h <;> cases h <;> decide
+  have := linuxSyscallArity_bounds h; omega
 
 /-- What `syscallSetup` checked: a modelled call's number, its arguments, the parallel move, and
 the copy into `r10` after it. -/

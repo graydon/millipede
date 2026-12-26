@@ -237,9 +237,9 @@ structure ParsedSection where
 
 /-- Parse all section headers from an ELF64 file byte list. -/
 def parseSectionHeaders (file : List UInt8) : List ParsedSection :=
-  let shoff := readLe file 40 8
-  let shnum := readLe file 60 2
-  let shstrndx := readLe file 62 2
+  let shoff := readLe file (shoffOffset .w64) 8
+  let shnum := readLe file (shnumOffset .w64) 2
+  let shstrndx := readLe file (shstrndxOffset .w64) 2
   let rawHeaders := (List.range shnum).map fun i =>
     (i, readSectionHeader .w64 file (shoff + i * sectionHeaderSize .w64),
       readSectionAddr file (shoff + i * sectionHeaderSize .w64))
@@ -434,7 +434,7 @@ def setByteAt (xs : List UInt8) (idx : Nat) (val : UInt8) : List UInt8 :=
 /-- Seeded bug 1: mark the `.debug_line` section header with `SHF_ALLOC` (`0x2`). -/
 def seedAllocFlagOnDebugLine (file : List UInt8) : List UInt8 :=
   let secs := parseSectionHeaders file
-  let shoff := readLe file 40 8
+  let shoff := readLe file (shoffOffset .w64) 8
   match secs.find? fun s => s.name == ".debug_line" with
   | none => file
   | some s => setByteAt file (shoff + s.index * sectionHeaderSize .w64 + 8) 2

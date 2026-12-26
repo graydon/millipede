@@ -63,10 +63,7 @@ each other nor the stack, and whose stack is not executable, and the stack must 
     Except String Loaded := do
   let w := machine.width
   let wb := wordBytes w
-  if file.take 8 ≠ (ident w).take 8 then
-    throw (match w with
-      | .w32 => "not an ELF32 little-endian file"
-      | .w64 => "not an ELF64 little-endian file")
+  checkElfIdent w file
   let fileType : Nat := readLe file 16 2
   if fileType ≠ 2 ∧ fileType ≠ 3 then
     throw "not an executable"

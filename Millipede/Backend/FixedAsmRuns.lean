@@ -754,17 +754,10 @@ public theorem SyscallAbi.ready_of {R : Type} {wordBits : Nat} {abi : SyscallAbi
             regs abi.argRegs[i] = some rest[i])
     (h32 : 32 ≤ wordBits) : ∃ number rest, vals = number :: rest ∧ abi.Ready regs number rest := by
   obtain ⟨number, rest, native, rfl, hgeneric, hreg, harity, hargs⟩ := h
-  have hlt32 : native < 2 ^ 32 := by
-    revert hgeneric; unfold genericCanonical;
-    split <;> intro hgeneric <;>
-      first
-      | (simp only [Option.some.injEq] at hgeneric; omega)
-      | cases hgeneric
-      | omega
+  have hlt32 : native < 2 ^ 32 := genericCanonical_lt hgeneric
   have hlt : native < 2 ^ wordBits :=
     Nat.lt_of_lt_of_le hlt32 (Nat.pow_le_pow_right (by decide) h32)
-  have : rest.length ≤ 6 := by
-    unfold linuxSyscallArity at harity; split at harity <;> simp at harity <;> omega
+  have : rest.length ≤ 6 := (linuxSyscallArity_bounds harity).2
   exact ⟨number, rest, rfl, ⟨native, hlt, hcanon ▸ hgeneric, hreg⟩, harity, by omega, hargs⟩
 
 end Millipede.Backend
