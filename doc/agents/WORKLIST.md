@@ -129,14 +129,13 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
   - **Track 1D — Per-field `Secret` & `D3` CT/declassify audit (`d082bb37`):** per-field secrecy
     in `Meta/Label.lean` / `Compile/LabelCheck.lean` + `ctCheck`/`coreReleasesAllowed`/
     `auditProgram` + `Tests/MetaLabels.lean`.
+  - **Object/ELF 32/64-bit Symmetry Cleanup (`889b5bab`):** replaced `Machine.is32Bit` with
+    `Obj.WordWidth` (`w32`/`w64`), unified `Machine.ofNumber`, renamed `Millipede/Object/`
+    pairs symmetrically (`*64`/`*32`), and updated docstrings across 18 files.
 - **Active workstreams:**
   - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
     `poll` multiplexing loop) (`taskset -c 0-5`) — running
-  - **Object/ELF 32/64-bit Symmetry Cleanup (`taskset -c 18-23`):** replace `Machine.is32Bit`
-    `Bool` with 2-constructor `Obj.WordWidth` enum (`w32`/`w64`), rename asymmetric `foo`/`foo32`
-    pairs in `Millipede/Object/` to `foo64`/`foo32` (or `WordWidth`-parameterized), and make
-    docstrings/comments symmetric — running
   - **Compile Hygiene Refactor (`taskset -c 12-17`):** 6h audit (`7769a041`) cleanup across
     `Millipede/Compile/{Lower*,CCallProof}.lean` — running
 - **Standing crons:**
