@@ -10,9 +10,9 @@ in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `084e17ac` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `135,645` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,150` LOC, `examples` is `63,229` LOC, and
-`tests` is `16,589` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+At `0d13db3a` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `135,645` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,204` LOC, `examples` is `63,229` LOC, and
+`tests` is `16,590` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
 
@@ -34,7 +34,9 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Track 2S-Prep (`taskset -c 18-23`):** `E5.1` (`aeadOpen_some_iff`), `A3.4` canonical parser
     non-malleability, `A3.1` `strict-kex` pure helpers, `B3` `parseDirents64`, `B2` handle/FD
     model, `D2` key zeroizer posts, and `A2`/`A4` crypto specs (disjoint from `Session`/`SshServer`/`SshClient`) — running
-  - **Track 1B-Crc32 (`3b7ff7f4`):** in `merge-worktree` gate (`task-1748`)
+  - **Track 1B-Crc32 (`3b7ff7f4` -> `0d13db3a`):** landed on `main` (`Lib/Crc32.lean` extracted;
+    `Gzip/`, `Lz4/`, `Tests/Programs/{CostSized,Network}.lean`, and `scripts/test-examples.sh`
+    migrated; `gate: green` 28/28)
   - **Track 1D-Followup (`taskset -c 6-11`):** Core per-field `LabelCheck` + `LabelSound`
     generalization (removing `info.perField` bypass in `Compile/LabelCheck.lean`) — running
   - **Track NEXT-CostBounds (`taskset -c 24-29`):** per-instruction Lin `maxInstrLen` bound in
