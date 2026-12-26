@@ -321,37 +321,62 @@ public theorem Scalar.size_dvd (width : Width) (s : Scalar) : s.size width ∣ 2
 
 /-- The word of every scalar but an `Int32` is its number. -/
 @[simp]
-public theorem Scalar.word_of_ne {s : Scalar} (h : s ≠ .i32) (n : Nat) : s.word n = n := by
+public theorem Scalar.word_of_ne (width : Width) {s : Scalar} (h : s ≠ .i32) (n : Nat) :
+    s.word width n = n := by
   cases s <;>
     first
     | exact absurd rfl h
     | rfl
 
-/-- A scalar's word stands for the integer its number stands for, modulo `2^64`. -/
+/-- A scalar's word stands for the integer its number stands for, modulo `2 ^ width.bits`. -/
 public theorem Scalar.word_emod (width : Width) (s : Scalar) (x : Nat) :
-    (s.word x : Int) % 18446744073709551616 = s.toInt width x % 18446744073709551616 := by
-  cases s <;>
-    simp only [Scalar.word, Scalar.toInt, Scalar.signed, Scalar.size, Bool.false_and, Bool.true_and,
-      Bool.false_eq_true, ↓reduceIte, Nat.reducePow]
+    (s.word width x : Int) % (2 ^ width.bits : Nat) = s.toInt width x % (2 ^ width.bits : Nat) := by
+  rcases width.valid with hw | hw <;> cases s <;>
+    simp only [Scalar.word, Scalar.toInt, Scalar.signed, Scalar.size, hw, Bool.false_and,
+      Bool.true_and, Bool.false_eq_true, ↓reduceIte, Nat.reducePow]
+  · by_cases h : 18446744073709551616 ≤ 2 * x <;> simp [h] <;> omega
+  · by_cases h : x < 2147483648 <;>
+      simp [h, show (4294967296 ≤ 2 * x) ↔ ¬x < 2147483648 by omega] <;>
+      omega
   · by_cases h : 18446744073709551616 ≤ 2 * x <;> simp [h] <;> omega
   · by_cases h : x < 2147483648 <;>
       simp [h, show (4294967296 ≤ 2 * x) ↔ ¬x < 2147483648 by omega] <;>
       omega
 
-/-- The word of a number below its type's size is below `2^64`. -/
+/-- A scalar's 64-bit word stands for the integer its number stands for, modulo `2^64`. -/
+public theorem Scalar.word_emod64 (width : Width) (s : Scalar) (x : Nat) :
+    (s.word .w64 x : Int) % 18446744073709551616 = s.toInt width x % 18446744073709551616 := by
+  have h64 : Width.w64.bits = 64 := rfl
+  cases s <;>
+    simp only [Scalar.word, h64, Scalar.toInt, Scalar.signed, Scalar.size, Bool.false_and,
+      Bool.true_and, Bool.false_eq_true, ↓reduceIte, Nat.reducePow]
+  · by_cases h : 18446744073709551616 ≤ 2 * x <;> simp [h] <;> omega
+  · by_cases h : x < 2147483648 <;>
+      simp [h, show (4294967296 ≤ 2 * x) ↔ ¬x < 2147483648 by omega] <;>
+      omega
+
+/-- The 64-bit word of a number below its type's size is below `2^64`. -/
 public theorem Scalar.word_lt {width : Width} {s : Scalar} {x : Nat} (hx : x < s.size width) :
-    s.word x < 18446744073709551616 := by
+    s.word .w64 x < 18446744073709551616 := by
+  have h64 : Width.w64.bits = 64 := rfl
   have := Nat.le_of_dvd (by decide) (Scalar.size_dvd width s)
-  cases s <;> simp only [Scalar.word, Scalar.size] at * <;> (try split) <;> omega
+  cases s <;> simp only [Scalar.word, h64, Scalar.size] at * <;> (try split) <;> omega
+
+/-- The word of a number of a single-word scalar is below `2 ^ width.bits`. -/
+public theorem Scalar.word_lt_bits {width : Width} {s : Scalar} {x : Nat} (hx : x < s.size width)
+    (hs : s ≠ .u64 ∧ s ≠ .i64) : s.word width x < 2 ^ width.bits := by
+  rcases width.valid with hw | hw <;> cases s <;>
+    simp only [Scalar.word, Scalar.size, hw] at * <;>
+    (try exact absurd rfl hs.1) <;> (try exact absurd rfl hs.2) <;> (try split) <;> omega
 
 /-- The number that holds the integer a number stands for, in a type of any size, is the number's
 word modulo that size: the integer and the word differ by a multiple of `2^64`. -/
 public theorem Scalar.ofInt_toInt {width : Width} {s t : Scalar} {x : Nat} :
-    t.ofInt width (s.toInt width x) = s.word x % t.size width := by
+    t.ofInt width (s.toInt width x) = s.word .w64 x % t.size width := by
   have dvd : ((t.size width : Nat) : Int) ∣ 18446744073709551616 :=
     Int.natCast_dvd_natCast.mpr (Scalar.size_dvd width t)
-  have e : s.toInt width x % t.size width = (s.word x : Int) % t.size width := by
-    rw [← Int.emod_emod_of_dvd _ dvd, ← Scalar.word_emod, Int.emod_emod_of_dvd _ dvd]
+  have e : s.toInt width x % t.size width = (s.word .w64 x : Int) % t.size width := by
+    rw [← Int.emod_emod_of_dvd _ dvd, ← Scalar.word_emod64, Int.emod_emod_of_dvd _ dvd]
   simp only [Scalar.ofInt, e]; omega
 
 /-- The integer of the number that holds an integer which fits a type is that integer. -/
@@ -380,18 +405,40 @@ public theorem Scalar.toInt_ofInt {width : Width} {t : Scalar} {i : Int} (fits :
 of an integer is the same in every type that holds it. -/
 public theorem UnOp.conv_word {width : Width} {t s : Scalar} {x : Nat} {v : Val}
     (h : (UnOp.conv t).apply width s x = some v) (hx : x < s.size width) :
-    ∃ y, v = .scalar t y ∧ y < t.size width ∧ t.word y = s.word x := by
+    ∃ y, v = .scalar t y ∧ y < t.size width ∧ t.word .w64 y = s.word .w64 x := by
   simp only [UnOp.apply] at h; split at h <;> cases h; rename_i hc
   have lt : t.ofInt width (s.toInt width x) < t.size width := by
     rw [Scalar.ofInt_toInt];
     exact Nat.mod_lt _ (Nat.pos_of_dvd_of_pos (Scalar.size_dvd width t) (by decide))
-  have e₁ := Scalar.word_emod width t (t.ofInt width (s.toInt width x))
-  rw [Scalar.toInt_ofInt (Bool.and_eq_true _ _ ▸ hc).2, ← Scalar.word_emod] at e₁
+  have e₁ := Scalar.word_emod64 width t (t.ofInt width (s.toInt width x))
+  rw [Scalar.toInt_ofInt (Bool.and_eq_true _ _ ▸ hc).2, ← Scalar.word_emod64] at e₁
   have := Scalar.word_lt lt; have := Scalar.word_lt hx; exact ⟨_, rfl, lt, by omega⟩
+
+/-- A conversion that keeps the integer keeps the target-width word when both types fit in a word. -/
+public theorem UnOp.conv_word_bits {width : Width} {t s : Scalar} {x : Nat} {v : Val}
+    (h : (UnOp.conv t).apply width s x = some v) (hx : x < s.size width)
+    (hs : s ≠ .u64 ∧ s ≠ .i64) (ht : t ≠ .u64 ∧ t ≠ .i64) :
+    ∃ y, v = .scalar t y ∧ y < t.size width ∧ t.word width y = s.word width x := by
+  obtain ⟨y, rfl, lt, wy⟩ := UnOp.conv_word h hx
+  refine ⟨y, rfl, lt, ?_⟩
+  have h1 := Scalar.word_lt_bits hx hs
+  have h2 := Scalar.word_lt_bits lt ht
+  rcases width.valid with hw | hw
+  · have h64 : Width.w64.bits = 64 := rfl
+    have mod32 : ∀ (s : Scalar) (n : Nat), s.word width n % 2 ^ 32 = s.word .w64 n % 2 ^ 32 := by
+      intro s n; cases s <;> simp only [Scalar.word, hw, h64] <;> try rfl
+      split <;> omega
+    have e : t.word width y % 2 ^ 32 = s.word width x % 2 ^ 32 := by
+      rw [mod32, wy, ← mod32]
+    rw [Nat.mod_eq_of_lt (by simpa [hw] using h2), Nat.mod_eq_of_lt (by simpa [hw] using h1)] at e
+    exact e
+  · have h64 : width = .w64 := by cases width; subst hw; rfl
+    subst h64; exact wy
 
 /-- A conversion that wraps keeps the word modulo the target's size. -/
 public theorem UnOp.convW_number {width : Width} {t s : Scalar} {x : Nat} {v : Val}
-    (h : (UnOp.convW t).apply width s x = some v) : v = .scalar t (s.word x % t.size width) := by
+    (h : (UnOp.convW t).apply width s x = some v) :
+    v = .scalar t (s.word .w64 x % t.size width) := by
   simp only [UnOp.apply] at h; split at h <;> cases h; simp only [Scalar.ofInt_toInt]
 
 /-! ## Atoms and places -/

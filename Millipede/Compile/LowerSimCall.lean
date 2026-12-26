@@ -117,7 +117,7 @@ private theorem callee_outcome {width : Width} {run : Run width} {callee : Calle
     (hsym : callee = .fn sym ∨ callee = .externC sym) {conv : Convention} {passed : List Val}
     {world : World} {r : CallResult} {words : List Nat} {mem : Memory}
     (input : CallInput run sig conv passed words mem)
-    (core : run.core.call callee sig passed world = some r) (bits : width.bits = 64) :
+    (core : run.core.call callee sig passed world = some r) :
     ∃ raw out,
       run.flat.env sym world (words.map (BitVec.ofNat width.bits)) mem = some raw ∧
         raw.results.length = conv.resultWords ∧
@@ -148,7 +148,7 @@ private theorem callee_outcome {width : Width} {run : Run width} {callee : Calle
   · obtain ⟨out, ⟨raw, env, rfl⟩, rep⟩ :=
       callees.externs sym sig (by simp [externSites]) conv convOk passed world r words mem bounded
         view free core
-    exact ⟨raw, _, env, answers rep rfl rfl (cutTo_cutResults bits sig raw.results)⟩
+    exact ⟨raw, _, env, answers rep rfl rfl (cutTo_cutResults sig raw.results)⟩
 
 /-- The call statement `stmt` answers a call from `fst` as Core's call answers it with `r`: it
 sets the slots `dsts` to the result words of an outcome that `Answers` relates to Core's, and
@@ -175,6 +175,7 @@ private def HiddenAfter {width : Width} (run : Run width) (scope : Scope) (sig :
     hidden.dest = .none ∧
       ∃ t₀ mid off,
         copy scope.width sig.result (.mem t₀ 0) dest mid = .ok (hidden.copyOut, a₂) ∧
+          a₁.nextSlot ≤ t₀ ∧
           t₀ < mid.nextSlot ∧
           a₁.nextSlot ≤ mid.nextSlot ∧
           hidden.words.map (fun op => (op.eval fst.frame).toNat) = [run.dataAddr + off] ∧
@@ -198,7 +199,7 @@ private theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope}
   obtain ⟨noRef, shape⟩ := ofTy_ok clsOk; have growsH := grows_hiddenOf _ _ _ _ _ _ _ lowered
   cases cls with
   | hidden bytes =>
-    have bits := inv.runOk.bits; rcases shape with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, big⟩ <;> simp at h
+    rcases shape with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, big⟩ <;> simp at h
     subst h; simp only [hiddenOf, M.bind_ok, M.pure_ok] at lowered
     obtain ⟨⟨c, d, src⟩, a₃, tempOk, ⟨b, o⟩, a₄, memOk, t, a₅, tOk, out, a₆, copyOk, ⟨rfl⟩, rfl⟩ :=
       lowered
@@ -212,8 +213,11 @@ private theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope}
       cases hty : sig.result with
       | unit => simp [hty, Ty.size, Ty.shape] at big
       | scalar s =>
-        have := (Scalar.bytes_le bits s).2.2;
-        simp [hty, Ty.size, Ty.shape, Width.bytes, bits] at big; omega
+        have := (Scalar.bytes_le width s).2.2
+        simp [hty, Ty.size, Ty.shape] at big
+        cases width.valid with
+        | inl h => simp [Width.bytes, h] at big; omega
+        | inr h => simp [Width.bytes, h] at big; omega
       | ref _ _
       | slice _ _ => simp [hty, Lower.Ty.holdsRef] at noRef
       | _ => simp [tempFor]
@@ -241,6 +245,7 @@ private theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope}
           fitsH, by simpa [fst₁] using writable, fun c hc t ht => by
           rw [Span.disjoint_comm]; exact apart c hc t ht⟩,
         rfl, a'.nextSlot, _, off, inv.scopeWidth ▸ copyOk, by
+        simp [slotsEq], by
         simp; omega, by
         simp [slotsEq]; omega, by simp [Flat.BinOp.eval, fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt],
         by simp [fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt], lo, by
@@ -430,37 +435,46 @@ private theorem resultSlots_of {width : Width} {sig : Sig} {fst : Flat.State wid
   have hx : (dsts.map fst.frame.slots)[k]? = some (fst.frame.slots d) := by simp [hd]
   have lt : k < outs.length := by
     have := (List.getElem?_eq_some_iff.1 hx).1; rw [← cut.1]; exact this
+  have wb : width.bits / 8 = width.bytes := rfl
+  rw [wb]
   have hy := List.getElem?_eq_getElem lt; rw [blen, cut.2 k _ _ hx hy]
-  have wlen : (Layout.window bytes (8 * k) 8).length = min 8 (sig.result.size width - 8 * k) := by
+  have wlen :
+      (Layout.window bytes (width.bytes * k) width.bytes).length =
+        min width.bytes (sig.result.size width - width.bytes * k) := by
     simp [Layout.window, blen]
-  have wlt := bytesToNat_lt (Layout.window bytes (8 * k) 8)
+  have wlt := bytesToNat_lt (Layout.window bytes (width.bytes * k) width.bytes)
   rw [wlen,
     show
-      (256 : Nat) ^ min 8 (sig.result.size width - 8 * k) =
-        2 ^ (8 * min 8 (sig.result.size width - 8 * k))
+      (256 : Nat) ^ min width.bytes (sig.result.size width - width.bytes * k) =
+        2 ^ (8 * min width.bytes (sig.result.size width - width.bytes * k))
       by rw [Nat.pow_mul]] at wlt
   have := congrArg (·[k]?) rep
-  by_cases h32 : count = 1 ∧ (sig.result = .scalar .i32 ∨ sig.result = .scalar .u32)
-  · obtain ⟨rfl, w32⟩ := h32
-    have sz4 : sig.result.size width = 4 := by
+  by_cases h32 : width.bits = 64 ∧ count = 1 ∧ (sig.result = .scalar .i32 ∨ sig.result = .scalar .u32)
+  · obtain ⟨hw64bits, rfl, w32⟩ := h32
+    have hw64 : width = .w64 := by cases width; subst hw64bits; rfl
+    subst hw64
+    have sz4 : sig.result.size .w64 = 4 := by
       rcases w32 with h | h <;> simp [h, Ty.size, Ty.shape, Scalar.bytes]
-    have ltOne := by
-      have := congrArg List.length rep; simp [resultWordsFor, w32] at this; exact this
+    have ltOne : outs.length = 1 := by
+      have := congrArg List.length rep
+      simp [resultWordsFor, w32, show Width.w64.bits = 64 from rfl] at this
+      exact this
     obtain rfl : k = 0 := by omega
     have lt32 : Layout.bytesToNat bytes < 4294967296 := by
       simpa [blen, sz4, show (256 : Nat) ^ 4 = 4294967296 by decide] using bytesToNat_lt bytes
+    have w64bits : Width.w64.bits = 64 := rfl
+    have wb8 : Width.w64.bytes = 8 := rfl
     have modEq :
-      Scalar.word .i32 (Layout.bytesToNat bytes) % 4294967296 = Layout.bytesToNat bytes := by
-      simp only [Scalar.word]; split <;> omega
+      Scalar.word .w64 .i32 (Layout.bytesToNat bytes) % 4294967296 = Layout.bytesToNat bytes := by
+      simp only [Scalar.word, w64bits]; split <;> omega
     have winEq : Layout.window bytes 0 8 = bytes := by
       simpa only [Layout.window, List.drop_zero] using
-        List.take_of_length_le
-          (by
-            rw [blen, sz4]; omega)
-    rw [sz4] at wlt ⊢
-    simp only [List.getElem?_map, hy, resultWordsFor, w32, and_self, ↓reduceIte,
+        List.take_of_length_le (by rw [blen, sz4]; omega)
+    rw [sz4, wb8] at wlt ⊢
+    simp only [List.getElem?_map, hy, resultWordsFor, w32, w64bits, and_self, ↓reduceIte,
       List.getElem?_cons_zero, Option.map_some, Option.some.injEq] at this
-    simp [winEq, this, modEq]
+    simp only [Nat.mul_zero, winEq, this, wb8, show 2 ^ (8 * min 8 4) = 4294967296 by decide,
+      modEq]
   · simp only [List.getElem?_map, hy, resultWordsFor, h32, ↓reduceIte, resultWords,
       List.getElem?_range
           (show k < count by
@@ -504,7 +518,7 @@ private theorem callStmtOf_syscall {scope : Scope} {number : Nat} {hidden words 
 public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom) :
     ExpSim width (.call callee sig args) := by
   intro run low chk st fst out before eval; obtain ⟨tyEq, checked⟩ := typed_call before.typed
-  have bits := before.inv.runOk.bits; have scopeWidth := before.inv.scopeWidth
+  have scopeWidth := before.inv.scopeWidth
   -- the code: the arguments' words, the hidden pointer, the call, and the result
   obtain ⟨callCode, a₁, callOk, codeEq, rfl⟩ := by
     simpa only [lowerExp_call, M.bind_ok, M.pure_ok] using before.lowered
@@ -577,7 +591,8 @@ public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : Li
             simp [dstsEq, h]
         refine ⟨[a₄.nextSlot], by simp, by simp, take, fun passed r input core => ?_⟩
         have noHidden : hidden.words = [] := by
-          rcases (syscall_result bits core convOk).2 with ⟨h, -⟩ | ⟨_, -, h, -⟩ <;>
+          rcases (syscall_result (by simpa [dstsEq] using short) core convOk).2 with
+              ⟨h, -⟩ | ⟨_, -, h, -⟩ <;>
             simp only [HiddenAfter, h] at hiddenAfter <;>
             rw [hiddenAfter.1]
         simp only [noHidden, List.map_nil, List.nil_append] at input ⊢
@@ -586,7 +601,8 @@ public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : Li
             ⟨input,
               ⟨_, _, by
                 rw [fresh₂.operands below₁]; exact holds₁⟩,
-              core, by rwa [scopeWidth] at fitsN, before.inv.runOk.coreWidth, bits⟩
+              core, by rwa [scopeWidth] at fitsN, before.inv.runOk.coreWidth,
+              by simpa [dstsEq] using short⟩
         rw [opsBV] at perform
         exact
           ⟨raw, out,
@@ -608,7 +624,7 @@ public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : Li
                 rw [dstsEq]; simp),
             fun passed r input core => ?_⟩
         obtain ⟨raw, out, env, rawLen, answers⟩ :=
-          callee_outcome before.callees (sym := sym) (by simp) input core bits
+          callee_outcome before.callees (sym := sym) (by simp) input core
         have len : raw.results.length = dsts.length := by
           rw [rawLen, dstsEq]; simp
         simp only [List.map_append, opsBV] at env
@@ -621,7 +637,7 @@ public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : Li
           rw [fresh₂.operands below₁]; exact holds₁, hiddenW, fun S mem a h => by
           obtain ⟨bytes, addr, rest, hcls, hws, rfl⟩ := hiddenSpan_mem mem
           simp only [HiddenAfter, hcls] at hiddenAfter
-          obtain ⟨-, t₀, mid, off, -, -, -, wordsEq, -, lo, hi, -⟩ := hiddenAfter
+          obtain ⟨-, t₀, mid, off, -, -, -, -, wordsEq, -, lo, hi, -⟩ := hiddenAfter
           rw [wordsEq] at hws; cases hws;
           simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at h; omega, sound.2⟩
         ⟨⟨passed, (State.addSteps_passArgs (st := st) (d := 1) _ _).trans hpass, hr⟩,
@@ -667,15 +683,14 @@ public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : Li
       unfold HiddenAfter at hiddenAfter; unfold resultRepresents at resRep; split at hiddenAfter
       · next bytes hcls =>
           rw [hcls] at resRep shape
-          obtain ⟨hdest, t₀, mid, off, copyOk, t₀Below, midAbove, wordsEq, t₀At, lo, hi, size⟩ :=
+          obtain ⟨hdest, t₀, mid, off, copyOk, t₀Above, t₀Below, midAbove, wordsEq, t₀At, lo, hi, size⟩ :=
             hiddenAfter
           rw [scopeWidth] at copyOk
-          have big : 16 < sig.result.size width := by
-            have : width.bytes = 8 := by simp [Width.bytes, bits]
+          have big : 2 * width.bytes < sig.result.size width := by
             rcases shape with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨-, h⟩ <;>
               first
               | simp at h
-              | omega
+              | exact h
           rw [hcls, hdest] at resOk
           obtain ⟨rfl, -⟩ :=
             M.pure_ok.1
@@ -695,7 +710,7 @@ public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : Li
             obtain ⟨fst₄, charged, le, reach, stored⟩ :=
               copy_stored (ctx := run.flat) (alloc := a₃) (mid := mid) (homeOf :=
                 homeIn run low.scope) (fst := fst₃) (src := .mem t₀ 0) (v := r.result)
-                { bits, grows := midAbove
+                { grows := midAbove
                   holds :=
                     ⟨bs, Ty.encodeIn_eq width _ _ noRef _ ▸ enc, fun _ => by
                       rw [t₀Same, t₀At]; omega, by
@@ -706,7 +721,19 @@ public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : Li
                   fits := ready.dest.fits,
                   room := fun b p h pos => by
                     have r := ready; rw [h] at r; exact DestOk.room r pos
-                  pairApart := nofun
+                  pairApart := ⟨nofun, nofun, fun _ _ _ _ h₂ _ => by
+                    have fits := ready.dest.fits
+                    rw [h₂] at fits
+                    have wide := destFits_pair fits noRef
+                    cases hty : sig.result with
+                    | scalar s =>
+                      simp [hty, Lower.Ty.isWide, Ty.size, Ty.shape] at wide big
+                      cases s <;> simp [Scalar.bytes] at wide big
+                      all_goals
+                        cases width.valid with
+                        | inl h => simp [Width.bytes, h] at big
+                        | inr h => simp [Width.bytes, h] at big
+                    | _ => simp [hty, Lower.Ty.isWide] at wide⟩
                   memApart := fun a o b p hs hd => by
                     cases hs; have pos : 0 < sig.result.size width := by omega
                     obtain ⟨lo', hi', -⟩ :=
@@ -726,7 +753,10 @@ public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : Li
               List.map]
             have maskSkip : maskOf width sig.result [a₄.nextSlot] = .skip := by
               cases hty : sig.result <;> try rfl
-              have := (Scalar.bytes_le bits ‹_›).2.2; simp [hty, Ty.size, Ty.shape] at big; omega
+              have := (Scalar.bytes_le width ‹_›).2.2; simp [hty, Ty.size, Ty.shape] at big
+              cases width.valid with
+              | inl h => simp [Width.bytes, h] at big; omega
+              | inr h => simp [Width.bytes, h] at big; omega
             exact (maskSkip ▸ Reaches.skip _).seqs_cons ((Reaches.skip _).seqs_cons reach)
       · next hcls =>
           obtain ⟨rfl, rfl⟩ := hiddenAfter; simp only at resOk ⊢;
@@ -749,8 +779,23 @@ public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : Li
             cases hd : low.dest <;> rw [hd] at fits
             · exact OnlyFresh.refl _ _
             · obtain ⟨s, hs⟩ := destFits_slot fits noRef; rw [hs] at zero
-              cases s <;> simp [Ty.size, Ty.shape, Scalar.bytes, Width.bytes, bits] at zero
-            · exact (destFits_pair fits noRef).elim
+              cases s <;> simp [Ty.size, Ty.shape, Scalar.bytes] at zero
+              cases width.valid with
+              | inl h => simp [Width.bytes, h] at zero
+              | inr h => simp [Width.bytes, h] at zero
+            · have wide := destFits_pair fits noRef
+              cases hty : sig.result with
+              | scalar s =>
+                simp [hty, Lower.Ty.isWide, Ty.size, Ty.shape] at wide zero
+                cases s <;> simp [Scalar.bytes] at wide zero
+              | _ => simp [hty, Lower.Ty.isWide] at wide
+            · simp only [destFits] at fits
+              cases hty : sig.result with
+              | scalar s =>
+                have wide := fits
+                simp [hty, Lower.Ty.isWide, Ty.size, Ty.shape] at wide zero
+                cases s <;> simp [Scalar.bytes] at wide zero
+              | _ => simp [hty, Lower.Ty.isWide] at fits
             · exact
                 ⟨[], by
                   rw [Ty.encodeIn_eq width _ _ noRef]; exact resRep.2, by

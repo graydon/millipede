@@ -153,6 +153,13 @@ private theorem Inv.update {i : Nat} (inv : Inv run scope alloc st fst₀)
       Ty.encodeIn width homeOf ty v = some bytes ∧
         OnlyFresh alloc
           { fst₀ with mem := fst₀.mem.writeBytes (effectiveAddr (fst₀.frame.slots a) o) bytes } fst
+  | .wide (.slot lo) (.slot hi) =>
+    ∃ w₁ w₂ s val,
+      ty = .scalar s ∧ v = .scalar s val ∧ ty.admits width v = true ∧
+        OnlyFresh alloc { fst₀ with frame := (fst₀.frame.set lo w₁).set hi w₂ } fst ∧
+        fst.frame.slots lo = BitVec.ofNat width.bits (val % 2 ^ width.bits) ∧
+        fst.frame.slots hi = BitVec.ofNat width.bits (val / 2 ^ width.bits)
+  | .wide _ _ => False
 
 /-- What `stored_finish` needs before the code that stores a value. Proof-only evidence. -/
 public structure StoreReady {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (st : State)
@@ -193,6 +200,15 @@ public theorem Stored.keeps (stored : Stored (homeIn run scope) alloc ty v fst�
         exact
           Classical.byContradiction fun ne => by
             have := writeBytes_changed (fresh.mem ▸ ne); simp [Span.contains] at outside; omega⟩
+  | wide lo hi =>
+    cases lo <;> cases hi <;> (try exact False.elim stored)
+    obtain ⟨_, _, _, _, _, _, _, fresh, -⟩ := stored
+    exact
+      ⟨fun m lt _ nd => by
+        simp only [destWrites, operandSlots, List.mem_append, List.mem_cons, List.not_mem_nil,
+          or_false, not_or] at nd
+        rw [fresh.slots m lt]; simp [Frame.set_slots, nd.1, nd.2], fun _ _ _ _ _ => by
+        rw [fresh.mem]⟩
 
 /-- Code that stores a value keeps the cost. -/
 public theorem Stored.cost {homeOf : Path → Option PathHome}
@@ -205,6 +221,9 @@ public theorem Stored.cost {homeOf : Path → Option PathHome}
     obtain ⟨_, _, h, -⟩ := stored; exact h.cost
   | mem _ _ =>
     obtain ⟨_, _, h⟩ := stored; exact h.cost
+  | wide lo hi =>
+    cases lo <;> cases hi <;> (try exact False.elim stored)
+    obtain ⟨_, _, _, _, _, _, _, h, -⟩ := stored; exact h.cost
 
 /-- The slot of a destination's address was allocated before the term. -/
 public theorem DestOk.reads (h : DestOk run scope alloc fst ty dest) :
@@ -247,6 +266,18 @@ public theorem stored_fresh (ready : StoreReady run scope alloc st fst₀ ty des
             rfl rfl rfl rfl),
         fun _ hc => by
         cases hc; exact holds⟩
+  | wide lo hi =>
+    cases lo <;> cases hi <;> (try exact False.elim stored)
+    rename_i nlo nhi
+    obtain ⟨w₁, w₂, _, _, _, _, _, fresh, -⟩ := stored
+    exact
+      ⟨fresh.inv
+          (inv.frame
+            (fun m hm => by
+              simp [notCell nlo (by simp [destSlots, operandSlots]) m hm,
+                notCell nhi (by simp [destSlots, operandSlots]) m hm])
+            rfl rfl rfl rfl),
+        fun _ hc => by simp [destCell] at hc⟩
   | mem a o =>
     obtain ⟨bytes, enc, fresh⟩ := stored
     have len := Ty.encodeIn_length width _ ty v bytes enc
@@ -286,7 +317,7 @@ public structure PlaceDest {width : Width} (run : Run width) (scope : Scope) (al
   /-- the destination's slots were allocated before the store -/
   below : ∀ n ∈ destSlots dest, n < alloc.nextSlot ∧ n ∉ hiddenSlots scope
   /-- the destination's kind fits the type -/
-  fits : destFits ty dest = true
+  fits : destFits width ty dest = true
   /-- the place's home is the destination, of type `ty` and writable -/
   home :
     match dest with
@@ -303,6 +334,7 @@ public structure PlaceDest {width : Width} (run : Run width) (scope : Scope) (al
     | .none =>
       path.sel = [] ∧
         ∃ c, cellAt (cellsOf run scope) path.root = some c ∧ c.place = .none ∧ c.ty = ty
+    | .wide _ _ => False
   /-- the place's type holds no reference, because the checks refuse an assignment of one -/
   noRef : Lower.Ty.holdsRef ty = false
   /-- the address of bytes in memory is the slot's number plus the offset, with no wrap -/
@@ -463,7 +495,8 @@ public theorem stored_place (inv : Inv run scope alloc st fst₀)
         simp only [Cell.slots, hp, List.head?_cons, List.head?_nil, reduceCtorEq,
           Option.some.injEq] at head
       · subst head; rfl
-      · simp [Holds, hp, cTy] at holdsOld
+      · cases old <;> simp [Holds, hp, cTy] at holdsOld
+        simp [destFits, Ty.isWord] at fits; omega
     refine
       ⟨_,
         set _
@@ -478,6 +511,36 @@ public theorem stored_place (inv : Inv run scope alloc st fst₀)
             rw [cell] at hc'; cases hc'; obtain ⟨_, _, _⟩ := c; cases cTy; cases cPlace;
             exact holds, by
             obtain ⟨-, w', word, -⟩ := holds; cases v <;> simp [wordOf] at word; rfl⟩⟩
-  | pair n => cases ty <;> simp [destFits, Ty.holdsRef] at fits noRef
+  | pair n =>
+    cases ty <;> try simp [destFits, Ty.isWide, Ty.holdsRef] at fits noRef
+    rename_i s
+    obtain ⟨sel, c, hc, head, cTy, -⟩ := place
+    obtain ⟨old, lt, cell, value, set⟩ := cell_of_cellAt inv hc v
+    obtain ⟨w₁, w₂, fresh, holds⟩ := stored
+    have holdsOld := inv.cells.2 _ c old cell value
+    have cPlace : c.place = .pair n := by
+      cases hp : c.place <;>
+        simp only [Cell.slots, hp, List.head?_cons, List.head?_nil, reduceCtorEq,
+          Option.some.injEq] at head
+      · subst head; cases old <;> simp [Holds, hp, cTy, wordOf, Ty.admits] at holdsOld
+        obtain ⟨⟨rfl, -⟩, _, ⟨hle, -⟩, -⟩ := holdsOld; omega
+      · subst head; rfl
+    refine
+      ⟨_,
+        set _
+          (by
+            rw [sel]; rfl),
+        inv.update
+          ⟨by omega, fun m hm other => by
+            rw [fresh.slots m (below m hm)]
+            have hne1 : m ≠ n := fun eq => other c cell (by simp [Cell.slots, cPlace, eq])
+            have hne2 : m ≠ n + 1 := fun eq => other c cell (by simp [Cell.slots, cPlace, eq])
+            simp [Frame.set_slots, hne1, hne2],
+            fun a ne => absurd (by rw [fresh.mem]) ne, by rw [fresh.mem], fresh.dataAddr,
+            fresh.world, fresh.cost, fun c' hc' => by
+            rw [cell] at hc'; cases hc'; obtain ⟨_, _, _⟩ := c; cases cTy; cases cPlace;
+            exact holds, by
+            cases v <;> simp [Holds] at holds; rfl⟩⟩
+  | wide _ _ => exact False.elim place
 
 end Millipede.Lower.Sim

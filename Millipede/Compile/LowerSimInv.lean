@@ -54,13 +54,15 @@ public structure Cell where
   deriving DecidableEq, Repr, Inhabited
 
 /-- The cell of a variable of a frame whose data block is at `dataAddr`. -/
-@[expose] public def varCell (dataAddr : Nat) (v : Var) : Cell :=
+@[expose] public def varCell (width : Width) (dataAddr : Nat) (v : Var) : Cell :=
   match v.home with
   | .none => ⟨v.ty, .none, v.writable⟩
   | .slot n =>
-    match v.ty with
-    | .slice _ _ => ⟨v.ty, .pair n, v.writable⟩
-    | _ => ⟨v.ty, .slot n, v.writable⟩
+    if Ty.isWide width v.ty then ⟨v.ty, .pair n, v.writable⟩
+    else
+      match v.ty with
+      | .slice _ _ => ⟨v.ty, .pair n, v.writable⟩
+      | _ => ⟨v.ty, .slot n, v.writable⟩
   | .frame off => ⟨v.ty, .mem (dataAddr + off), v.writable⟩
 
 /-- The slots a cell occupies. -/
@@ -190,8 +192,8 @@ end
 
 /-- The word that holds a scalar or a reference of a type: a scalar's word is `Scalar.word` of
 its number, which sign-extends an `Int32`. -/
-@[expose] public def wordOf (homeOf : Path → Option PathHome) : Ty → Val → Option Nat
-  | .scalar _, .scalar s n => some (s.word n)
+@[expose] public def wordOf (width : Width) (homeOf : Path → Option PathHome) : Ty → Val → Option Nat
+  | .scalar _, .scalar s n => if s.bytes width ≤ width.bytes then some (s.word width n) else none
   | .ref exclusive target, .ref path => refAddr homeOf exclusive target path
   | _, _ => none
 
@@ -218,11 +220,15 @@ value's bytes in memory. -/
   | .none => cell.ty = .unit ∧ v = .unit
   | .slot n =>
     cell.ty.admits width v = true ∧
-      ∃ w, wordOf homeOf cell.ty v = some w ∧ fst.frame.slots n = BitVec.ofNat width.bits w
+      ∃ w, wordOf width homeOf cell.ty v = some w ∧ fst.frame.slots n = BitVec.ofNat width.bits w
   | .pair n =>
     match cell.ty, v with
     | .slice exclusive elem, .slice array start len =>
       SliceHolds width homeOf fst n exclusive elem array start len
+    | .scalar s, .scalar s' val =>
+      s = s' ∧ width.bytes < s.bytes width ∧ cell.ty.admits width v = true ∧
+        fst.frame.slots n = BitVec.ofNat width.bits (val % 2 ^ width.bits) ∧
+        fst.frame.slots (n + 1) = BitVec.ofNat width.bits (val / 2 ^ width.bits)
     | _, _ => False
   | .mem addr =>
     ∃ bytes,
@@ -259,7 +265,7 @@ public structure Run (width : Width) where
 /-- The cells of the store, innermost first: the variables in scope, then the parameters'
 targets. -/
 @[expose] public def cellsOf {width : Width} (run : Run width) (scope : Scope) : List Cell :=
-  scope.vars.map (varCell run.dataAddr) ++ run.targets
+  scope.vars.map (varCell width run.dataAddr) ++ run.targets
 
 /-- Where a path's place lives in a run with these variables in scope. -/
 @[expose] public def homeIn {width : Width} (run : Run width) (scope : Scope) (path : Path) : Option PathHome :=
@@ -297,8 +303,6 @@ covered by no region of the caller's memory and holds the data block, which ends
 public structure RunOk {width : Width} (run : Run width) : Prop where
   /-- Core evaluates with the target's width -/
   coreWidth : run.core.width = width
-  /-- the target's words are 64 bits wide -/
-  bits : width.bits = 64
   /-- no region of the caller's memory covers the free stack -/
   free : ∀ a, run.free a = true → (run.entry.regions.any fun region => region.contains a) = false
   /-- the data block lies in the free stack -/
@@ -405,6 +409,12 @@ discarded. -/
   | .slot n => some ⟨ty, .slot n, true⟩
   | .pair n => some ⟨ty, .pair n, true⟩
   | .mem a o => some ⟨ty, .mem (effectiveAddr (fst.frame.slots a) o), true⟩
+  | .wide _ _ => none
+
+/-- The slots an operand reads. -/
+@[expose] public def operandSlots : Flat.Operand → List Nat
+  | .slot n => [n]
+  | .imm _ => []
 
 /-- The slots a destination reads or writes. -/
 @[expose] public def destSlots : Dest → List Nat
@@ -412,20 +422,22 @@ discarded. -/
   | .slot n => [n]
   | .pair n => [n, n + 1]
   | .mem a _ => [a]
+  | .wide lo hi => operandSlots lo ++ operandSlots hi
 
 /-- Whether a destination's kind fits a value of type `ty`: one slot for a word, two slots for a
-slice, memory for anything but a slice. -/
-@[expose] public def destFits (ty : Ty) : Dest → Bool
+slice or wide scalar, memory for anything but a slice. -/
+@[expose] public def destFits (width : Width) (ty : Ty) : Dest → Bool
   | .none => true
-  | .slot _ => Ty.isWord ty
+  | .slot _ => Ty.isWord width ty
   | .pair _ =>
     match ty with
     | .slice _ _ => true
-    | _ => false
+    | _ => Ty.isWide width ty
   | .mem _ _ =>
     match ty with
     | .slice _ _ => false
     | _ => true
+  | .wide _ _ => Ty.isWide width ty
 
 /-- Whether a destination may receive a value of type `ty`: its slots lie below the first free
 slot, its kind fits the type, and it is storage that no cell occupies, inside the data block below
@@ -435,7 +447,7 @@ public structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc
   /-- the destination's slots were allocated before the term -/
   below : ∀ n ∈ destSlots dest, n < alloc.nextSlot ∧ n ∉ hiddenSlots scope
   /-- the destination's kind fits the type -/
-  fits : destFits ty dest = true
+  fits : destFits width ty dest = true
   /-- the destination shares no slot or byte with a cell, and its bytes, if it has any, are in
   the data block -/
   fresh :
@@ -464,6 +476,7 @@ public structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc
 @[expose] public def destWrites : Dest → List Nat
   | .slot n => [n]
   | .pair n => [n, n + 1]
+  | .wide lo hi => operandSlots lo ++ operandSlots hi
   | _ => []
 
 /-- What the code of a term of type `ty` leaves alone, from `fst₀` before it to `fst` after it:

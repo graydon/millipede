@@ -205,7 +205,7 @@ private theorem arms_ends {scope : Scope} {payloads : TyList} {op : Flat.Operand
               ((Alloc.Grows.bump a₁ 1).trans gOthers) fst₁ fresh₁
         simpa [same] using
           ih _ _ others fst₁ othersOk
-            ⟨ready.bits, word, fun j h => Nat.lt_of_lt_of_le (ready.below j h) grows₁.slots,
+            ⟨ready.w_pos, word, fun j h => Nat.lt_of_lt_of_le (ready.below j h) grows₁.slots,
               ready.small, by simp⟩
             (by omega)
             (by
@@ -225,7 +225,7 @@ by `Inv.push`, runs the arm's body, and drops the payload by `LetBound.body`. -/
 public theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
     (simArms : ArmsSim width arms) : ExpSim width (.matchEnum scrut arms) := by
   intro run low chk st fst out before eval
-  have bits := before.inv.runOk.bits; have sw := before.inv.scopeWidth
+  have sw := before.inv.scopeWidth
   obtain ⟨r, m₁, rOk, rest⟩ := by simpa only [lowerExp_matchEnum, M.bind_ok] using before.lowered
   obtain ⟨t, typedP, armsTyOk⟩ := by simpa only [Check.typeOf, except_bind_ok] using before.typed
   obtain ⟨_, borrowed⟩ := before.borrowed
@@ -260,17 +260,29 @@ public theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpLis
           obtain ⟨eh, hh, homeTy, addr, -, -⟩ := found.at_; simp only at homeTy addr
           obtain ⟨small, sizeGe, tagRead, pty, pb, hk, penc, payIn, payRead, payReadable⟩ :=
             invT.enumAt hh homeTy hget
-          have fits := (invT.pathValue hh).1;
-          have b8 : width.bytes = 8 := by simp [Width.bytes, bits]
-          have sizeE := sizeGe; rw [homeTy] at payIn fits sizeE;
+          have fits := (invT.pathValue hh).1
+          have sizeE := sizeGe; rw [homeTy] at payIn fits sizeE
           have addrEq :=
             addr
               (by
-                rw [← homeTy]; omega)
+                rw [← homeTy]
+                cases width.valid with
+                | inl h => simp [Width.bytes, h] at sizeGe; omega
+                | inr h => simp [Width.bytes, h] at sizeGe; omega)
           have aBelow : a < m₁.nextSlot := (found.below a (by simp [locSlots])).1
           have tagAt : effectiveAddr ((Flat.Operand.slot a).eval fst₁.frame) o = eh.addr := by
-            rw [Operand.eval_slot, effectiveAddr_of_fits (size := 8) (by omega) (by omega), addrEq]
-          have load :=
+            rw [Operand.eval_slot, effectiveAddr_of_fits (size := width.bytes)
+              (by
+                cases width.valid with
+                | inl h => simp [Width.bytes, h]
+                | inr h => simp [Width.bytes, h])
+              (by omega), addrEq]
+          let fstL : Flat.State width.bits :=
+            { fst₁ with
+              frame :=
+                fst₁.frame.set m₁.nextSlot
+                  (BitVec.ofNat width.bits (fst₁.mem.readNat eh.addr tagW.bytes)) }
+          have load : Reaches run.flat (.load m₁.nextSlot tagW (.slot a) o) fst₁ fstL :=
             Reaches.load (ctx := run.flat) (dst := m₁.nextSlot) (width := tagW) tagAt
               (by
                 rw [tagBytes, found.fresh.mem];
@@ -278,14 +290,12 @@ public theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpLis
                   readable_within (invT.homeReadable hh) (start := 0) (len := width.bytes)
                     (by omega))
           have tagWord :
-            (Flat.Operand.slot m₁.nextSlot).eval
-                (fst₁.frame.set m₁.nextSlot
-                  (BitVec.ofNat width.bits (fst₁.mem.readNat eh.addr tagW.bytes))) =
+            (Flat.Operand.slot m₁.nextSlot).eval fstL.frame =
               BitVec.ofNat width.bits tag := by
-            simp only [Operand.eval_slot, Frame.set_slots, ↓reduceIte, readNat_eq_bytesToNat,
+            simp only [fstL, Operand.eval_slot, Frame.set_slots, ↓reduceIte, readNat_eq_bytesToNat,
               tagBytes, found.fresh.mem]
             rw [tagRead, Layout.bytesToNat_natBytes, Width.pow_bytes, Nat.mod_eq_of_lt small]
-          have freshL :=
+          have freshL : OnlyFresh low.before { fst with cost := fst.cost + 1 } fstL :=
             found.fresh.trans
               (OnlyFresh.set (alloc := low.before) g₁.slots
                 (BitVec.ofNat width.bits (fst₁.mem.readNat eh.addr tagW.bytes)))
@@ -293,9 +303,10 @@ public theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpLis
             g₁.trans (Alloc.Grows.bump _ 1)
           obtain ⟨o', ends, goal⟩ :=
             arms_ends (ctx := run.flat) (G := fun o =>
-              Finish run low.scope low.before chk.ty low.dest fst outArm.pop o) arms 0 _ _ chain _
-              chainOk
-              { bits, word := tagWord, below := by simp, small := by simpa [bits] using small,
+              Finish run low.scope low.before chk.ty low.dest fst outArm.pop o) arms 0 _ _ chain
+              fstL chainOk
+              { w_pos := by cases width.valid with | inl h => omega | inr h => omega
+                word := tagWord, below := by simp, small := small,
                 casesSmall := by simp }
               (Nat.zero_le _) (by simp [hat])
               (fun arm₀ m₀ m₀' armCode hat₀ lowA g₀ g₁' fst' freshT => by
@@ -310,7 +321,7 @@ public theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpLis
                 obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 pureOk
                 let nv : Var := ⟨pty, vhome, false⟩; have gM₀ := gM.trans g₀
                 have growsHome :=
-                  (grows_homeFor _ _ _ _ _ _ homeOk).trans (grows_homeDest _ _ _ _ _ destOk)
+                  (grows_homeFor _ _ _ _ _ _ homeOk).trans (grows_homeDest _ _ _ _ _ _ destOk)
                 have growsBind := grows_copy _ _ _ _ _ _ _ bindOk;
                 have growsBody := lowerExp_grows _ _ _ _ _ _ bodyOk
                 have fitsAll : aBody.dataMax ≤ run.dataBytes := Nat.le_trans g₁'.size before.fits
@@ -326,7 +337,7 @@ public theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpLis
                   rw [freshH.slots a
                       (Nat.lt_of_lt_of_le (show a < m₁.nextSlot + 1 by omega) g₀.slots),
                     freshT.slots a (show a < m₁.nextSlot + 1 by omega)]
-                  simp [Frame.set_slots, show a ≠ m₁.nextSlot by omega]
+                  simp [fstL, Frame.set_slots, show a ≠ m₁.nextSlot by omega]
                 have memH : fstH.mem = fst.mem := by rw [freshH.mem, freshA.mem]
                 have srcAt :
                   (fstH.frame.slots a).toNat +
@@ -337,7 +348,7 @@ public theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpLis
                 obtain ⟨fstB, charged, le, reachB, stored⟩ :=
                   copy_stored (ctx := run.flat) (v := payload) (ty := pty) (src :=
                     .mem a (o + Layout.payloadOffset width (payloads.shapes width))) (dest := hd)
-                    { bits, grows := Nat.le_refl _, fits := home.dest.fits
+                    { grows := Nat.le_refl _, fits := home.dest.fits
                       holds :=
                         ⟨pb, penc, fun _ => by
                           rw [srcAt]; omega, by
@@ -352,7 +363,12 @@ public theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpLis
                       destBelow := home.dest.reads,
                       room := fun b p h pos => by
                         subst h; exact DestOk.room readyH pos
-                      pairApart := fun _ _ h => nomatch h
+                      pairApart := ⟨nofun, nofun, fun a₁ _ g ha hhd heq => by
+                        cases ha; subst heq
+                        have h1 := home.slotsAbove a (by simp [destSlots, hhd])
+                        have h2 := g₀.slots
+                        dsimp only at h2
+                        omega⟩
                       memApart := fun t o'' b p hs hd' => by
                         cases hs; subst hd'; rw [srcAt];
                         have plen := Ty.encodeIn_length width _ _ _ _ penc
