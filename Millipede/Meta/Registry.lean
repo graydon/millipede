@@ -42,6 +42,15 @@ structure CapSig where
   gated : Bool := false
   deriving Inhabited
 
+/-- The per-field label tree of a parameter or result, when it is a structure with per-field
+labels: a node's own constant label and label variables, and one tree per field. -/
+inductive LabelSigTree where
+  /-- a leaf label -/
+  | leaf (c : Option Expr) (vars : List Nat)
+  /-- a structure node with its own label and one tree per field -/
+  | node (c : Option Expr) (vars : List Nat) (fields : List LabelSigTree)
+  deriving Inhabited
+
 /-- The labels of a function's parameters and result, which callers' checks read and nothing
 after the elaborator does. A label is a constant part joined with some of the function's label
 variables. The constant part is the join of the constant labels written in the type, reduced, or
@@ -68,6 +77,13 @@ structure LabelSig where
   releases : Bool := false
   /-- the Lean type of the labels, when the function names any -/
   lattice : Option Expr := none
+  /-- per-field label trees of the parameters, when any parameter is a struct with per-field
+  labels -/
+  paramTrees : List (Option LabelSigTree) := []
+  /-- per-field label tree of the result, when it is a struct with per-field labels -/
+  resultTree : Option LabelSigTree := none
+  /-- whether the function uses per-field struct labels -/
+  perField : Bool := false
   deriving Inhabited
 
 /-- The declaration record of a Millipede function or extern: what a caller's check, its normal
