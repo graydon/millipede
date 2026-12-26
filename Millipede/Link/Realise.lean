@@ -966,7 +966,8 @@ public theorem coreWithinBy (proved : L.Facts) (fn : FnBuild program) (facts : F
     (le :
       ∀ vals,
         machineBound (Lower.tickBoundAt L.width fn.core fn.flatFn vals)
-            ((Lin.tickSpan fn.allocated.code).getD 0) length calls ≤
+            ((Lin.tickSpan fn.allocated.code).getD 0) length (L.kit.maxInstrLen fn.allocated)
+            calls ≤
           bound vals) :
     RealisesCoreAt L program.hbits program.env (program.placementAt fn.addr).code
       (program.placementAt fn.addr).codeBase
@@ -985,13 +986,8 @@ public theorem coreWithinBy (proved : L.Facts) (fn : FnBuild program) (facts : F
           callees')
         checked (fun sym member => ?_) callsOk fun vals instrs selected =>
         Nat.le_trans
-          (Nat.add_le_add_right
-            (Nat.add_le_add_right
-              (Nat.mul_le_mul_left _
-                (Nat.mul_le_mul_left 2
-                  (proved.codeLength_ge fn.allocated length instrs lengthOk selected)))
-              _)
-            _)
+          (machineBound_mono_length _ span (L.kit.maxInstrLen fn.allocated) calls
+            (proved.codeLength_ge fn.allocated length instrs lengthOk selected))
           (le vals))
   · exact
       Core.Fn.meaning_restrict program.coreCtx fn.core _
@@ -1037,7 +1033,7 @@ theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts pr
           ⟨bound, rfl, by
             cases h; exact boundLe⟩)
         (coreWithinBy proved fn facts callees lengthOk found callsOk
-          (fun vals => Nat.le_trans (machineBound_mono _ _ _ (Lower.tickBoundAt_le _ _ _ vals)) le))
+          (fun vals => Nat.le_trans (machineBound_mono _ _ _ _ (Lower.tickBoundAt_le _ _ _ vals)) le))
 
 /-- **A function's code keeps its cost in the sizes of its arguments.** When the declaration of a
 function has a bound in the sizes of its arguments, its code realises the meaning of its body after

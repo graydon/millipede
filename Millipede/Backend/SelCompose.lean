@@ -114,8 +114,8 @@ private theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patte
               image.CostsLe callCost →
                 Lin.CallsBounded image.fn.code callCost potential perTick perStep →
                 steps + perTick * lin.cost ≤
-                  count * (2 * image.instrs.length) + potential lin.pc + perTick * last.cost +
-                    perStep * count := by
+                  count * (2 * t.kit.maxInstrLen image.fn) + potential lin.pc +
+                    perTick * last.cost + perStep * count := by
   intro count
   induction count with
   | zero =>
@@ -249,7 +249,8 @@ public theorem select_correct_within (t : SelTarget) (laws : t.Laws) (patterns :
             (by
               rw [← hleave] at ticksLe; exact ticksLe)
         rw [pcIs] at rest
-        rw [Nat.succ_mul]; omega⟩
+        have := Nat.mul_le_mul_left 2 prologueLe
+        omega⟩
 
 /-- **Selection is correct for every target that proves its laws and patterns.** When the selector
 accepts a Lin function and the assembler assembles its instructions, the patched bytes placed in

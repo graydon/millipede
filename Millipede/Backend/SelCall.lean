@@ -41,8 +41,8 @@ public structure CallStepAt (t : SelTarget) (image : t.SelImage) (frameAt : t.Fr
 
 /-- The machine answers Lin's step: it runs from `mach` to `mach'` within the call's stack, to the
 start of the next pattern agreeing with `lin'`, or to an `exit` whose events begin Lin's. It takes
-at most two steps for each instruction of the selected code, and when Lin's instruction at `pc` is
-a call, as many more as its callee takes. -/
+at most twice the longest pattern of any Lin instruction of the function, and when Lin's
+instruction at `pc` is a call, as many more as its callee takes. -/
 @[expose] public def CallStepDone (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt) (pc : Nat)
     (lin' : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State) (steps : Nat) (mach' : t.State) :
     Prop :=
@@ -51,7 +51,7 @@ a call, as many more as its callee takes. -/
     (t.AtPattern image frameAt lin' mach' ∨
       t.ExitedEarly { results := [], mem := lin'.mem, world := lin'.world } mach') ∧
     ∀ callCost,
-      image.CostsLe callCost → steps ≤ 2 * image.instrs.length + image.callCharge callCost pc
+      image.CostsLe callCost → steps ≤ 2 * t.kit.maxInstrLen image.fn + image.callCharge callCost pc
 
 /-- An early exit stays one against an outcome whose events extend the outcome's. -/
 public theorem ExitedEarly.extend {t : SelTarget} {outcome outcome' : CallOutcome t.wordBits}
@@ -89,7 +89,7 @@ public theorem Reached.done {t : SelTarget} (laws : t.Laws) {image : t.SelImage}
     (bound :
       ∀ callCost,
         image.CostsLe callCost →
-          steps + 2 * count ≤ 2 * image.instrs.length + image.callCharge callCost pc) :
+          steps + 2 * count ≤ 2 * t.kit.maxInstrLen image.fn + image.callCharge callCost pc) :
     ∃ steps mach', t.CallStepDone image frameAt pc lin' mach steps mach' := by
   obtain ⟨more, hm, hmore, within⟩ :=
     run.machine laws (placed.placedIn reached.codeIn) reached.running agrees.spIn
@@ -371,6 +371,7 @@ public theorem around_done {t : SelTarget} (laws : t.Laws) {image : t.SelImage} 
       PieceAt image.instrs (pre ++ instr :: post) (t.patternStart image.fn lin.pc) ∧
         t.patternStart image.fn lin'.pc =
           t.patternStart image.fn lin.pc + (pre ++ instr :: post).length)
+    (patLen : (pre ++ instr :: post).length ≤ t.kit.maxInstrLen image.fn)
     (runPre : t.Straight pre mach mid ∧ t.PreWrites image.fn frameAt mach mid)
     (middle :
       image.instrs[t.patternStart image.fn lin.pc + pre.length]? = some instr →
@@ -414,7 +415,7 @@ public theorem around_done {t : SelTarget} (laws : t.Laws) {image : t.SelImage} 
       (hpre.withPc laws _)
   have ran : t.stepN image.env (first + steps) mach = some final := by
     rw [stepN_add, hfirst, Option.bind_some]; exact run
-  have := shape.1.length_le; simp only [List.length_append, List.length_cons] at this
+  simp only [List.length_append, List.length_cons] at patLen
   rcases done with ⟨pc, after, runPost, agrees'⟩ | early
   · have cs :=
       runPost.codeSteps (PieceAt.append (first := [instr]) pieces.2).2
@@ -1362,6 +1363,7 @@ public theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patter
   have placed := at_.placed; have agrees := at_.at_.agrees; obtain ⟨_, hstep⟩ := at_.step;
   have ok := select_ok placed.selected
   obtain ⟨pat, hpat, -, hat, hnext⟩ := pattern_at placed.selected hget
+  have hpatLen : pat.length ≤ t.kit.maxInstrLen image.fn := t.kit.maxInstrLen_ge image.fn hget hpat
   have dstOk loc (hl : loc ∈ dsts) :=
     (⟨placed.selected, agrees, hget, hpat, hat, hnext⟩ :
           t.StepAt image.fn image.instrs frameAt lin mach _ pat).locOk
@@ -1381,6 +1383,7 @@ public theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patter
         ⟨by
           rw [List.append_assoc] at hat; exact hat, by
           rw [List.append_assoc] at hnext; exact hnext⟩
+        (by simpa [List.append_assoc] using hpatLen)
         ⟨runArgs, pre⟩ fun instr codeIn pre => ?_
     obtain ⟨steps, final, stepsLe, run, within, res⟩ :=
       call_runs laws patterns at_ hget
@@ -1417,7 +1420,9 @@ public theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patter
     obtain ⟨mid, runArgs, argsAt, pre⟩ :=
       call_args_run laws patterns ok agrees hget (laws.argRegs_nodup true) (laws.argRegs_ok true)
         (laws.argRegs_long true) hargs
-    refine around_done laws at_ (post := []) ⟨hat, hnext⟩ ⟨runArgs, pre⟩ fun instr codeIn pre => ?_
+    refine
+      around_done laws at_ (post := []) ⟨hat, hnext⟩ hpatLen
+        ⟨runArgs, pre⟩ fun instr codeIn pre => ?_
     obtain ⟨steps, final, stepsLe, run, within, res⟩ :=
       hcall_runs laws patterns at_ hget (hk ▸ rfl) isHidden
         ⟨instr, laws.pc_withPc _ _, by

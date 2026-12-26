@@ -105,12 +105,12 @@ public structure StepAt (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List
   next : t.patternStart fn (lin.pc + 1) = t.patternStart fn lin.pc + pat.length
 
 /-- What each case of the step concludes: `stepCode` runs from the pattern of `lin`'s instruction,
-in `mach`, to the pattern of `lin'`'s, in at most as many steps as the selected code has instructions,
-in a state that agrees with `lin'`. -/
+in `mach`, to the pattern of `lin'`'s, in at most as many steps as the longest pattern of any Lin
+instruction of `fn`, in a state that agrees with `lin'`. -/
 @[expose] public def Reaches (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) (frameAt : t.FrameAt)
     (lin lin' : Lin.State (Loc t.Reg) t.wordBits) (mach : t.State) : Prop :=
   ∃ mach' steps,
-    steps ≤ instrs.length ∧
+    steps ≤ t.kit.maxInstrLen fn ∧
       t.CodeStepsIn instrs frameAt.low frameAt.top steps (t.patternStart fn lin.pc) mach
         (t.patternStart fn lin'.pc) mach' ∧
       t.Agrees (t.kit.ctxOf fn) frameAt lin' mach'
@@ -162,6 +162,11 @@ namespace StepAt
 variable {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr} {frameAt : t.FrameAt}
   {lin : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State} {instr : Lin.Instr (Loc t.Reg)}
   {pat : List t.Instr}
+
+/-- The pattern of `h`'s instruction is at most `t.kit.maxInstrLen fn` instructions long. -/
+private theorem pat_le (h : t.StepAt fn instrs frameAt lin mach instr pat) :
+    pat.length ≤ t.kit.maxInstrLen fn :=
+  t.kit.maxInstrLen_ge fn h.get h.selected
 
 /-- Every location the instruction reads or writes is one selection accepts. -/
 public theorem locOk (h : t.StepAt fn instrs frameAt lin mach instr pat) {loc : Loc t.Reg}
@@ -246,7 +251,7 @@ private theorem reachesFlow (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin 
     (sp : t.regs next t.sp = t.regs mach t.sp) : t.Reaches fn instrs frameAt lin lin' mach := by
   obtain ⟨regs, writes, scratch⟩ := writes
   refine
-    ⟨next, steps, Nat.le_trans le h.at_.length_le, run,
+    ⟨next, steps, Nat.le_trans le h.pat_le, run,
       h.agrees.of_writes
         ⟨⟨regs, [], writes, fun r hr callee =>
             absurd (scratch r hr) (laws.allocatable_ok r (laws.calleeSaved_ok r callee)).2, by
@@ -297,7 +302,7 @@ private theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin m
       | stack n =>
         simp only [SelCtx.spot, spotWords, List.mem_singleton] at hw; exact ⟨n, rfl, hw⟩
   refine
-    ⟨next, steps, Nat.le_trans le h.at_.length_le, run,
+    ⟨next, steps, Nat.le_trans le h.pat_le, run,
       h.agrees.of_writes
         ⟨⟨regs, words, writes, fun r hr isCallee =>
             let alloc := laws.allocatable_ok r (laws.calleeSaved_ok r isCallee)
@@ -523,7 +528,7 @@ private theorem step_storeAt (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin
       store
   obtain ⟨next, run, mem, defined, regs, writes, scratch⟩ := runs machMem machStore
   refine
-    ⟨next, pat.length, h.at_.length_le, h.straightRun run,
+    ⟨next, pat.length, h.pat_le, h.straightRun run,
       cont next regs mem writes run.sp
         (fun r hr callee => (laws.allocatable_ok r (laws.calleeSaved_ok r callee)).2 (scratch r hr))
         defined rfl fun loc live => ?_⟩
