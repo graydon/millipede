@@ -51,14 +51,13 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
     workstreams active when `< 90 GiB` is used.
-  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `89b0cb25` (2026-12-26T12:30Z,
-    covering `00c7f612..89b0cb25` via `3605073d`): `Object/{Obj,Elf,ElfReadProofs,ElfLoadProofs}`,
-    `Meta/{Registry,Command}`, and `LowerScalar`/`LowerSimBytes` are clean; flagged raw reloc/ELF
-    offset/4294967296 literals in `ElfRead`/`Dwarf`/`LowerSim*`, duplicated `checkElfIdent`/
-    `ctPlaceOk_iff_index_false`/`exprLabelTree`/`linuxSyscallArity`/`genericNumber`, and
-    `Dwarf.load_executableBytes_eq` (172 lines). Disjoint cleanup subagent launched
-    (`taskset -c 6-11`); earlier SSH Stage 3 findings (`c225c73d`) remain folded into Track 1C
-    & Track 2S Pass S1 after SSH Stage 4 lands.
+  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `8be06935` (2026-12-26T22:36Z,
+    covering `89b0cb25..8be06935` via `91411cfc`): magic numbers, missing helpers, and overlong
+    definitions are **clean**; flagged (1) dead `Driver.costFactor` in `Compile/Driver.lean:337-341`
+    (disjoint cleanup subagent launched on `taskset -c 30-35`) and (2) remaining CRC-32 copy in
+    `Examples/Net/Udp.lean:212-293` + `Sums`/`CrcRecords`/`CostCalls`/`bench.c` callers (already
+    covered by queued **Track 1B-Delete** after `SSH Stage 4` & `Track 2W Pass W1` land). Earlier
+    SSH Stage 3 findings (`c225c73d`) remain folded into Track 1C & Track 2S Pass S1.
   - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `66095001` (2026-12-26T21:48Z,
     covering `373e1af0..66095001`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
     `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (594 modules audited, 0 findings; 13+4
