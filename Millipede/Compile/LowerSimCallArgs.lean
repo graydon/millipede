@@ -256,7 +256,7 @@ private theorem argWords_sext32 {width : Width} {homeOf : Path → Option PathHo
     {ty : Ty} {v : Val} {bytes : List UInt8} (bits : width.bits = 64)
     (w32 : ty = .scalar .i32 ∨ ty = .scalar .u32) (enc : ty.encode width v = some bytes)
     (blen : bytes.length = 4)
-    (opMod : (op.eval fst.frame).toNat % 4294967296 = Layout.bytesToNat bytes) :
+    (opMod : (op.eval fst.frame).toNat % 2 ^ 32 = Layout.bytesToNat bytes) :
     ∃ fst',
       Reaches ctx (sext32 mid.nextSlot op) fst fst' ∧
         OnlyFresh mid fst fst' ∧
@@ -340,7 +340,7 @@ private theorem argWords_holds {width : Width} {run : Run width} {scope : Scope}
                     (by simp [Ty.encode, lt, sBytes]) rfl
                     (by
                       rw [opWord, BitVec.toNat_ofNat, pow, Layout.bytesToNat_natBytes,
-                        show (256 : Nat) ^ 4 = 4294967296 by decide, Nat.mod_eq_of_lt nLt,
+                        show (256 : Nat) ^ 4 = 2 ^ 32 by decide, Nat.mod_eq_of_lt nLt,
                         Nat.mod_mod_of_dvd _ (by decide : 2 ^ 32 ∣ 2 ^ 64)]
                       exact word_mod32 bits w32 nLt)
                 exact
@@ -362,9 +362,9 @@ private theorem argWords_holds {width : Width} {run : Run width} {scope : Scope}
                       simpa [Ty.size, Ty.shape, Scalar.bytes] using sizeEq, ?_⟩
                   simp only [List.map_cons, List.map_nil, Operand.eval_slot, Frame.set_slots,
                     ↓reduceIte, Operand.eval_imm, Flat.BinOp.eval, opWord, List.cons.injEq, and_true,
-                    Layout.bytesToNat_natBytes, BitVec.toNat_and, BitVec.toNat_ofNat, pow, bits]
-                  rw [show (4294967295 : Nat) = 2 ^ 32 - 1 from rfl,
-                    Nat.mod_eq_of_lt (a := 2 ^ 32 - 1) (by decide), Nat.and_two_pow_sub_one_eq_mod,
+                    Layout.bytesToNat_natBytes, BitVec.toNat_and, BitVec.toNat_ofNat, pow, bits,
+                    u32Mask]
+                  rw [Nat.mod_eq_of_lt (a := 2 ^ 32 - 1) (by decide), Nat.and_two_pow_sub_one_eq_mod,
                     Nat.mod_mod_of_dvd _ (by decide : 2 ^ 32 ∣ 2 ^ 64), word_mod32 bits (.inl rfl) nLt]
                   simp [show (256 : Nat) ^ 4 = 2 ^ 32 by decide, Nat.mod_eq_of_lt nLt]
                 · obtain ⟨⟨rfl, rfl⟩, rfl⟩ := by
@@ -439,8 +439,8 @@ private theorem argWords_holds {width : Width} {run : Run width} {scope : Scope}
           obtain rfl : size = 4 := by
             rcases w32 with rfl | rfl <;>
               simpa [Ty.size, Ty.shape, Scalar.bytes, bits] using sizeEq.symm
-          have lt32 : Layout.bytesToNat bytes < 4294967296 := by
-            simpa [len, show (256 : Nat) ^ 4 = 4294967296 by decide] using bytesToNat_lt bytes
+          have lt32 : Layout.bytesToNat bytes < 2 ^ 32 := by
+            simpa [len, show (256 : Nat) ^ 4 = 2 ^ 32 by decide] using bytesToNat_lt bytes
           obtain ⟨fst₃, reach₃, fresh₃, ah⟩ :=
             argWords_sext32 (fst := fst₂) (op := .slot mid.nextSlot) bits w32 enc len
               (by
@@ -548,7 +548,7 @@ private theorem argWords_holds {width : Width} {run : Run width} {scope : Scope}
     simp [wbits, List.take_left', List.drop_left', Memory.natBytes_length, Layout.bytesToNat_natBytes,
       loW, hiW, show (256 : Nat) ^ 4 = 2 ^ 32 by decide,
       Nat.mod_eq_of_lt (show n % 2 ^ 32 < 2 ^ 32 by omega),
-      Nat.mod_eq_of_lt (show n / 4294967296 < 4294967296 by omega)]
+      Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)]
   · simp only [argWords, M.bind_ok, M.pure_ok] at lowered
     obtain ⟨⟨c, op⟩, mid, opOk, ⟨rfl, rfl⟩, rfl⟩ := lowered
     obtain ⟨fst₁, reach, fresh, below, -, w, word, opWord⟩ :=

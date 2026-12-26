@@ -14,8 +14,8 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
-private theorem two_pow_32 : (2 : Nat) ^ 32 = 4294967296 := by decide
-private theorem two_pow_64 : (2 : Nat) ^ 64 = 4294967296 * 4294967296 := by decide
+public theorem two_pow_32 : (2 : Nat) ^ 32 = 4294967296 := by decide
+public theorem two_pow_64 : (2 : Nat) ^ 64 = 4294967296 * 4294967296 := by decide
 
 private theorem eval_set_ne {w : Nat} (fr : Flat.Frame w) (op : Flat.Operand) {k : Nat}
     (v : Word w) (hne : ∀ m ∈ operandSlots op, m ≠ k) :
@@ -139,6 +139,227 @@ private theorem slt32_iff {a b : Nat} (ha : a < 2 ^ 32) (hb : b < 2 ^ 32) :
 
 /-- `binWideCmpCode` computes a 64-bit comparison into slot `t`, writing only `t` and slots at
 or above `alloc.nextSlot`. -/
+private theorem binWideCmp_eq_ne {ctx : Flat.Ctx 32} {t n0 n1 : Nat} {op : BinOp} {ty : Scalar}
+    {alo ahi blo bhi : Flat.Operand} {st : Flat.State 32} {x y : Nat} {v : Val}
+    (hop : op = .eq ∨ op = .ne)
+    (hn0' : ∀ m ∈ operandSlots ahi, m ≠ n0)
+    (hn0''' : ∀ m ∈ operandSlots bhi, m ≠ n0)
+    (hn : n0 ≠ n1) (hn0_lt : ∀ k < n0, k ≠ t → k ≠ n0 ∧ k ≠ n1)
+    (halo : alo.eval st.frame = BitVec.ofNat 32 (x % 2 ^ 32))
+    (hahi : ahi.eval st.frame = BitVec.ofNat 32 (x / 2 ^ 32))
+    (hblo : blo.eval st.frame = BitVec.ofNat 32 (y % 2 ^ 32))
+    (hbhi : bhi.eval st.frame = BitVec.ofNat 32 (y / 2 ^ 32))
+    (hxt : x % 2 ^ 32 < 2 ^ 32 ∧ x / 2 ^ 32 < 2 ^ 32)
+    (hyt : y % 2 ^ 32 < 2 ^ 32 ∧ y / 2 ^ 32 < 2 ^ 32)
+    (h : op.apply ⟨32, Or.inl rfl⟩ ty x y = some v) (hty : ty = .u64 ∨ ty = .i64) :
+    let elemOp : Flat.BinOp := if op = .eq then .eq else .ne
+    let combOp : Flat.BinOp := if op = .eq then .band else .bor
+    ∃ st',
+      Reaches ctx (seqs [.bin n0 elemOp alo blo, .bin n1 elemOp ahi bhi,
+          .bin t combOp (.slot n0) (.slot n1)]) st st' ∧
+        (∀ k < n0, k ≠ t → st'.frame.slots k = st.frame.slots k) ∧
+          st'.frame.dataAddr = st.frame.dataAddr ∧ st'.mem = st.mem ∧
+            st'.world = st.world ∧ st'.cost = st.cost ∧
+              v = .scalar .bool (valNumber v) ∧ valNumber v < 2 ∧
+                st'.frame.slots t = BitVec.ofNat 32 (valNumber v) := by
+  intro elemOp combOp
+  have s1 := Reaches.bin (ctx := ctx) st n0 elemOp alo blo
+  let st1 := { st with frame := st.frame.set n0 (elemOp.eval (alo.eval st.frame) (blo.eval st.frame)) }
+  have s2 := Reaches.bin (ctx := ctx) st1 n1 elemOp ahi bhi
+  let st2 := { st1 with frame := st1.frame.set n1 (elemOp.eval (ahi.eval st1.frame) (bhi.eval st1.frame)) }
+  have s3 := Reaches.bin (ctx := ctx) st2 t combOp (.slot n0) (.slot n1)
+  let st3 := { st2 with frame := st2.frame.set t (combOp.eval (st2.frame.slots n0) (st2.frame.slots n1)) }
+  have reach : Reaches ctx (seqs [.bin n0 elemOp alo blo, .bin n1 elemOp ahi bhi,
+      .bin t combOp (.slot n0) (.slot n1)]) st st3 :=
+    Reaches.seqs_cons s1 (Reaches.seqs_cons s2 (by simpa [seqs] using s3))
+  have hlo_ne : x % 2 ^ 32 ≠ y % 2 ^ 32 →
+      BitVec.ofNat 32 (x % 2 ^ 32) ≠ BitVec.ofNat 32 (y % 2 ^ 32) := by
+    intro hne eq; have := congrArg BitVec.toNat eq
+    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.1, Nat.mod_eq_of_lt hyt.1] at this; exact hne this
+  have hhi_ne : x / 2 ^ 32 ≠ y / 2 ^ 32 →
+      BitVec.ofNat 32 (x / 2 ^ 32) ≠ BitVec.ofNat 32 (y / 2 ^ 32) := by
+    intro hne eq; have := congrArg BitVec.toNat eq
+    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.2, Nat.mod_eq_of_lt hyt.2] at this; exact hne this
+  rcases hop with rfl | rfl <;> rcases hty with rfl | rfl <;>
+    simp only [BinOp.apply, BinOp.applyNat, Scalar.signed, Bool.false_and,
+      Bool.true_and, BinOp.isSigned, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+  all_goals
+    subst h
+    refine ⟨st3, reach, fun k hk ht => ?_, rfl, rfl, rfl, rfl, rfl,
+      by dsimp only [valNumber]; split <;> omega, ?_⟩
+    · obtain ⟨h0, h1⟩ := hn0_lt k hk ht
+      simp [st3, st2, st1, Frame.set_slots, ht, h0, h1]
+    · simp only [st3, st2, st1, Frame.set_slots, ↓reduceIte, hn,
+        eval_set_ne _ _ _ hn0', eval_set_ne _ _ _ hn0''',
+        elemOp, combOp, ↓reduceIte, reduceCtorEq, Flat.BinOp.eval,
+        halo, hblo, hahi, hbhi, valNumber]
+      apply BitVec.eq_of_toNat_eq
+      by_cases hxy : x = y
+      · subst hxy; simp [BitVec.toNat_ofNat]
+      · have : x % 2 ^ 32 ≠ y % 2 ^ 32 ∨ x / 2 ^ 32 ≠ y / 2 ^ 32 := by omega
+        rcases this with hne | hne
+        · have hneq := hlo_ne hne
+          by_cases hhi : BitVec.ofNat 32 (x / 2 ^ 32) = BitVec.ofNat 32 (y / 2 ^ 32) <;>
+            simp [hxy, hneq, hhi] <;> decide
+        · have hneq := hhi_ne hne
+          by_cases hlo : BitVec.ofNat 32 (x % 2 ^ 32) = BitVec.ofNat 32 (y % 2 ^ 32) <;>
+            simp [hxy, hneq, hlo] <;> decide
+
+private theorem binWideCmp_lt_le {ctx : Flat.Ctx 32} {t n0 n1 n2 : Nat} {op : BinOp} {ty : Scalar}
+    {alo ahi blo bhi : Flat.Operand} {st : Flat.State 32} {x y : Nat} {v : Val}
+    (hop : op = .lt ∨ op = .le)
+    (halo0 : ∀ m ∈ operandSlots alo, m ≠ n0) (halo1 : ∀ m ∈ operandSlots alo, m ≠ n1)
+    (hahi0 : ∀ m ∈ operandSlots ahi, m ≠ n0)
+    (hblo0 : ∀ m ∈ operandSlots blo, m ≠ n0) (hblo1 : ∀ m ∈ operandSlots blo, m ≠ n1)
+    (hbhi0 : ∀ m ∈ operandSlots bhi, m ≠ n0)
+    (hn01 : n0 ≠ n1) (hn02 : n0 ≠ n2) (hn12 : n1 ≠ n2)
+    (hn_lt : ∀ k < n0, k ≠ t → k ≠ n0 ∧ k ≠ n1 ∧ k ≠ n2)
+    (halo : alo.eval st.frame = BitVec.ofNat 32 (x % 2 ^ 32))
+    (hahi : ahi.eval st.frame = BitVec.ofNat 32 (x / 2 ^ 32))
+    (hblo : blo.eval st.frame = BitVec.ofNat 32 (y % 2 ^ 32))
+    (hbhi : bhi.eval st.frame = BitVec.ofNat 32 (y / 2 ^ 32))
+    (hx : x < 2 ^ 64) (hy : y < 2 ^ 64)
+    (hxt : x % 2 ^ 32 < 2 ^ 32 ∧ x / 2 ^ 32 < 2 ^ 32)
+    (hyt : y % 2 ^ 32 < 2 ^ 32 ∧ y / 2 ^ 32 < 2 ^ 32)
+    (h : op.apply ⟨32, Or.inl rfl⟩ ty x y = some v) (hty : ty = .u64 ∨ ty = .i64) :
+    let hiOp : Flat.BinOp := if ty.signed then .slt else .ult
+    let loOp : Flat.BinOp := if op = .lt then .ult else .ule
+    ∃ st',
+      Reaches ctx (seqs [.bin n0 hiOp ahi bhi, .bin n1 .eq ahi bhi, .bin n2 loOp alo blo,
+          .bin n1 .band (.slot n1) (.slot n2), .bin t .bor (.slot n0) (.slot n1)]) st st' ∧
+        (∀ k < n0, k ≠ t → st'.frame.slots k = st.frame.slots k) ∧
+          st'.frame.dataAddr = st.frame.dataAddr ∧ st'.mem = st.mem ∧
+            st'.world = st.world ∧ st'.cost = st.cost ∧
+              v = .scalar .bool (valNumber v) ∧ valNumber v < 2 ∧
+                st'.frame.slots t = BitVec.ofNat 32 (valNumber v) := by
+  intro hiOp loOp
+  have s1 := Reaches.bin (ctx := ctx) st n0 hiOp ahi bhi
+  let st1 := { st with frame := st.frame.set n0 (hiOp.eval (ahi.eval st.frame) (bhi.eval st.frame)) }
+  have s2 := Reaches.bin (ctx := ctx) st1 n1 .eq ahi bhi
+  let st2 := { st1 with frame := st1.frame.set n1 (Flat.BinOp.eq.eval (ahi.eval st1.frame) (bhi.eval st1.frame)) }
+  have s3 := Reaches.bin (ctx := ctx) st2 n2 loOp alo blo
+  let st3 := { st2 with frame := st2.frame.set n2 (loOp.eval (alo.eval st2.frame) (blo.eval st2.frame)) }
+  have s4 := Reaches.bin (ctx := ctx) st3 n1 .band (.slot n1) (.slot n2)
+  let st4 := { st3 with frame := st3.frame.set n1 (Flat.BinOp.band.eval (st3.frame.slots n1) (st3.frame.slots n2)) }
+  have s5 := Reaches.bin (ctx := ctx) st4 t .bor (.slot n0) (.slot n1)
+  let st5 := { st4 with frame := st4.frame.set t (Flat.BinOp.bor.eval (st4.frame.slots n0) (st4.frame.slots n1)) }
+  have reach : Reaches ctx (seqs [.bin n0 hiOp ahi bhi, .bin n1 .eq ahi bhi, .bin n2 loOp alo blo,
+      .bin n1 .band (.slot n1) (.slot n2), .bin t .bor (.slot n0) (.slot n1)]) st st5 :=
+    Reaches.seqs_cons s1 (Reaches.seqs_cons s2 (Reaches.seqs_cons s3
+      (Reaches.seqs_cons s4 (by simpa [seqs] using s5))))
+  have heq_hi : (BitVec.ofNat 32 (x / 2 ^ 32) = BitVec.ofNat 32 (y / 2 ^ 32)) ↔
+      (x / 2 ^ 32 = y / 2 ^ 32) := by
+    constructor <;> intro eq
+    · have := congrArg BitVec.toNat eq
+      simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.2, Nat.mod_eq_of_lt hyt.2] using this
+    · simp [eq]
+  have hlt_hi : ((BitVec.ofNat 32 (x / 2 ^ 32)).toNat < (BitVec.ofNat 32 (y / 2 ^ 32)).toNat) ↔
+      (x / 2 ^ 32 < y / 2 ^ 32) := by
+    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.2, Nat.mod_eq_of_lt hyt.2]
+  have hlt_lo : ((BitVec.ofNat 32 (x % 2 ^ 32)).toNat < (BitVec.ofNat 32 (y % 2 ^ 32)).toNat) ↔
+      (x % 2 ^ 32 < y % 2 ^ 32) := by
+    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.1, Nat.mod_eq_of_lt hyt.1]
+  have hle_lo : ((BitVec.ofNat 32 (x % 2 ^ 32)).toNat ≤ (BitVec.ofNat 32 (y % 2 ^ 32)).toNat) ↔
+      (x % 2 ^ 32 ≤ y % 2 ^ 32) := by
+    simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.1, Nat.mod_eq_of_lt hyt.1]
+  have htoInt64 (z : Nat) (hz : z < 2 ^ 64) :
+      Scalar.i64.toInt ⟨32, Or.inl rfl⟩ z = if z < 2 ^ 63 then (z : Int) else (z : Int) - 2 ^ 64 := by
+    have hsz : Scalar.size ⟨32, Or.inl rfl⟩ .i64 = 2 ^ 64 := rfl
+    simp only [Scalar.toInt, Scalar.signed, hsz]; by_cases h' : z < 2 ^ 63
+    · have hnot : ¬ (2 ^ 64 ≤ 2 * z) := by omega
+      simp [h', hnot]
+    · have hle' : 2 ^ 64 ≤ 2 * z := by omega
+      simp [h', hle']
+  rcases hop with rfl | rfl <;> rcases hty with rfl | rfl
+  · simp only [BinOp.apply, BinOp.applyNat, Scalar.signed, Bool.false_and, Bool.false_eq_true,
+      ↓reduceIte, Option.some.injEq] at h
+    subst h
+    refine ⟨st5, reach, fun k hk ht => ?_, rfl, rfl, rfl, rfl, rfl,
+      by simp only [valNumber, Val.bool]; split <;> omega, ?_⟩
+    · obtain ⟨h0, h1, h2⟩ := hn_lt k hk ht
+      simp [st5, st4, st3, st2, st1, Frame.set_slots, ht, h0, h1, h2]
+    · simp only [st5, st4, st3, st2, st1, Frame.set_slots, ↓reduceIte, hn01, hn02, hn12,
+        eval_set_ne _ _ _ hahi0, eval_set_ne _ _ _ hbhi0,
+        eval_set_ne _ _ _ halo1, eval_set_ne _ _ _ halo0,
+        eval_set_ne _ _ _ hblo1, eval_set_ne _ _ _ hblo0,
+        hiOp, loOp, Scalar.signed, Bool.false_eq_true, ↓reduceIte, Flat.BinOp.eval,
+        halo, hblo, hahi, hbhi, valNumber, Val.bool]
+      apply BitVec.eq_of_toNat_eq
+      have hdx := Nat.div_add_mod x (2 ^ 32); have hdy := Nat.div_add_mod y (2 ^ 32)
+      by_cases h1 : x / 2 ^ 32 < y / 2 ^ 32 <;> by_cases h2 : x / 2 ^ 32 = y / 2 ^ 32 <;>
+        by_cases h3 : x % 2 ^ 32 < y % 2 ^ 32 <;> by_cases h4 : x < y
+      all_goals try omega
+      all_goals (simp only [heq_hi, hlt_hi, hlt_lo]; simp [h1, h2, h3, h4] <;> decide)
+  · simp only [BinOp.apply, BinOp.applySigned, Scalar.signed, BinOp.isSigned, Bool.and_self,
+      ↓reduceIte, Option.some.injEq] at h
+    subst h
+    refine ⟨st5, reach, fun k hk ht => ?_, rfl, rfl, rfl, rfl, rfl,
+      by simp only [valNumber, Val.bool]; split <;> omega, ?_⟩
+    · obtain ⟨h0, h1, h2⟩ := hn_lt k hk ht
+      simp [st5, st4, st3, st2, st1, Frame.set_slots, ht, h0, h1, h2]
+    · simp only [st5, st4, st3, st2, st1, Frame.set_slots, ↓reduceIte, hn01, hn02, hn12,
+        eval_set_ne _ _ _ hahi0, eval_set_ne _ _ _ hbhi0,
+        eval_set_ne _ _ _ halo1, eval_set_ne _ _ _ halo0,
+        eval_set_ne _ _ _ hblo1, eval_set_ne _ _ _ hblo0,
+        hiOp, loOp, Scalar.signed, ↓reduceIte, Flat.BinOp.eval,
+        halo, hblo, hahi, hbhi, valNumber, Val.bool]
+      apply BitVec.eq_of_toNat_eq
+      have hdx := Nat.div_add_mod x (2 ^ 32); have hdy := Nat.div_add_mod y (2 ^ 32)
+      rw [htoInt64 x hx, htoInt64 y hy]
+      simp only [slt32_iff hxt.2 hyt.2, heq_hi, hlt_lo]
+      by_cases h1 : (if x / 2 ^ 32 < 2 ^ 31 then ((x / 2 ^ 32 : Nat) : Int) else ((x / 2 ^ 32 : Nat) : Int) - 2 ^ 32) <
+          if y / 2 ^ 32 < 2 ^ 31 then ((y / 2 ^ 32 : Nat) : Int) else ((y / 2 ^ 32 : Nat) : Int) - 2 ^ 32 <;>
+        by_cases h2 : x / 2 ^ 32 = y / 2 ^ 32 <;>
+        by_cases h3 : x % 2 ^ 32 < y % 2 ^ 32 <;>
+        by_cases hs : (if x < 2 ^ 63 then (x : Int) else (x : Int) - 2 ^ 64) <
+          if y < 2 ^ 63 then (y : Int) else (y : Int) - 2 ^ 64
+      all_goals
+        first | omega | (simp only [h1, h2, h3, hs, Int.lt_irrefl, decide_true, decide_false, ↓reduceIte]; decide)
+  · simp only [BinOp.apply, BinOp.applyNat, Scalar.signed, Bool.false_and, Bool.false_eq_true,
+      ↓reduceIte, Option.some.injEq] at h
+    subst h
+    refine ⟨st5, reach, fun k hk ht => ?_, rfl, rfl, rfl, rfl, rfl,
+      by simp only [valNumber, Val.bool]; split <;> omega, ?_⟩
+    · obtain ⟨h0, h1, h2⟩ := hn_lt k hk ht
+      simp [st5, st4, st3, st2, st1, Frame.set_slots, ht, h0, h1, h2]
+    · simp only [st5, st4, st3, st2, st1, Frame.set_slots, ↓reduceIte, hn01, hn02, hn12,
+        eval_set_ne _ _ _ hahi0, eval_set_ne _ _ _ hbhi0,
+        eval_set_ne _ _ _ halo1, eval_set_ne _ _ _ halo0,
+        eval_set_ne _ _ _ hblo1, eval_set_ne _ _ _ hblo0,
+        hiOp, loOp, Scalar.signed, Bool.false_eq_true, ↓reduceIte, reduceCtorEq, Flat.BinOp.eval,
+        halo, hblo, hahi, hbhi, valNumber, Val.bool]
+      apply BitVec.eq_of_toNat_eq
+      have hdx := Nat.div_add_mod x (2 ^ 32); have hdy := Nat.div_add_mod y (2 ^ 32)
+      by_cases h1 : x / 2 ^ 32 < y / 2 ^ 32 <;> by_cases h2 : x / 2 ^ 32 = y / 2 ^ 32 <;>
+        by_cases h3 : x % 2 ^ 32 ≤ y % 2 ^ 32 <;> by_cases h4 : x ≤ y
+      all_goals try omega
+      all_goals (simp only [heq_hi, hlt_hi, hle_lo]; simp [h1, h2, h3, h4] <;> decide)
+  · simp only [BinOp.apply, BinOp.applySigned, Scalar.signed, BinOp.isSigned, Bool.and_self,
+      ↓reduceIte, Option.some.injEq] at h
+    subst h
+    refine ⟨st5, reach, fun k hk ht => ?_, rfl, rfl, rfl, rfl, rfl,
+      by simp only [valNumber, Val.bool]; split <;> omega, ?_⟩
+    · obtain ⟨h0, h1, h2⟩ := hn_lt k hk ht
+      simp [st5, st4, st3, st2, st1, Frame.set_slots, ht, h0, h1, h2]
+    · simp only [st5, st4, st3, st2, st1, Frame.set_slots, ↓reduceIte, hn01, hn02, hn12,
+        eval_set_ne _ _ _ hahi0, eval_set_ne _ _ _ hbhi0,
+        eval_set_ne _ _ _ halo1, eval_set_ne _ _ _ halo0,
+        eval_set_ne _ _ _ hblo1, eval_set_ne _ _ _ hblo0,
+        hiOp, loOp, Scalar.signed, ↓reduceIte, reduceCtorEq, Flat.BinOp.eval,
+        halo, hblo, hahi, hbhi, valNumber, Val.bool]
+      apply BitVec.eq_of_toNat_eq
+      have hdx := Nat.div_add_mod x (2 ^ 32); have hdy := Nat.div_add_mod y (2 ^ 32)
+      rw [htoInt64 x hx, htoInt64 y hy]
+      simp only [slt32_iff hxt.2 hyt.2, heq_hi, hle_lo]
+      by_cases h1 : (if x / 2 ^ 32 < 2 ^ 31 then ((x / 2 ^ 32 : Nat) : Int) else ((x / 2 ^ 32 : Nat) : Int) - 2 ^ 32) <
+          if y / 2 ^ 32 < 2 ^ 31 then ((y / 2 ^ 32 : Nat) : Int) else ((y / 2 ^ 32 : Nat) : Int) - 2 ^ 32 <;>
+        by_cases h2 : x / 2 ^ 32 = y / 2 ^ 32 <;>
+        by_cases h3 : x % 2 ^ 32 ≤ y % 2 ^ 32 <;>
+        by_cases hs : (if x < 2 ^ 63 then (x : Int) else (x : Int) - 2 ^ 64) ≤
+          if y < 2 ^ 63 then (y : Int) else (y : Int) - 2 ^ 64
+      all_goals
+        first | omega | (simp only [h1, h2, h3, hs, Int.lt_irrefl, decide_true, decide_false, ↓reduceIte]; decide)
+
 public theorem binWideCmpCode_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {code : Flat.Stmt}
     {op : BinOp} {ty : Scalar} {t : Nat} {alo ahi blo bhi : Flat.Operand} {st : Flat.State 32}
     {x y : Nat} {v : Val}
@@ -168,7 +389,7 @@ public theorem binWideCmpCode_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} 
   simp only [binWideCmpCode, M.bind_ok, freshSlot_ok] at lowered
   obtain ⟨u, a₁, ⟨rfl, rfl⟩, v', a₂, ⟨rfl, rfl⟩, w', a₃, ⟨rfl, rfl⟩, rest⟩ := lowered
   let n0 := alloc.nextSlot; let n1 := alloc.nextSlot + 1; let n2 := alloc.nextSlot + 1 + 1
-  have h32 := two_pow_32; have h64 := two_pow_64
+  have h64 := two_pow_64
   have hxt : x % 2 ^ 32 < 2 ^ 32 ∧ x / 2 ^ 32 < 2 ^ 32 :=
     ⟨Nat.mod_lt x (by decide), Nat.div_lt_of_lt_mul (h64 ▸ hx)⟩
   have hyt : y % 2 ^ 32 < 2 ^ 32 ∧ y / 2 ^ 32 < 2 ^ 32 :=
@@ -181,277 +402,25 @@ public theorem binWideCmpCode_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} 
     fun k hk m hm => by have := bloBelow m hm; omega
   have hbhi_ne : ∀ k, alloc.nextSlot ≤ k → ∀ m ∈ operandSlots bhi, m ≠ k :=
     fun k hk m hm => by have := bhiBelow m hm; omega
-  cases op <;> simp only [M.pure_ok, M.refuse_ok, Prod.mk.injEq] at rest
-  case eq =>
+  cases op <;> simp only [M.pure_ok, M.refuse_ok] at rest
+  case eq | ne =>
     obtain ⟨rfl, rfl⟩ := rest
-    have s1 := Reaches.bin (ctx := ctx) st n0 .eq alo blo
-    let st1 := { st with frame := st.frame.set n0 (Flat.BinOp.eq.eval (alo.eval st.frame) (blo.eval st.frame)) }
-    have s2 := Reaches.bin (ctx := ctx) st1 n1 .eq ahi bhi
-    let st2 := { st1 with frame := st1.frame.set n1 (Flat.BinOp.eq.eval (ahi.eval st1.frame) (bhi.eval st1.frame)) }
-    have s3 := Reaches.bin (ctx := ctx) st2 t .band (.slot n0) (.slot n1)
-    let st3 := { st2 with frame := st2.frame.set t (Flat.BinOp.band.eval (st2.frame.slots n0) (st2.frame.slots n1)) }
-    have reach : Reaches ctx (seqs [.bin n0 .eq alo blo, .bin n1 .eq ahi bhi, .bin t .band (.slot n0) (.slot n1)]) st st3 :=
-      Reaches.seqs_cons s1 (Reaches.seqs_cons s2 (by simpa [seqs] using s3))
-    rcases hty with rfl | rfl <;> simp only [BinOp.apply, BinOp.applyNat, Scalar.signed, Bool.false_and,
-      Bool.true_and, BinOp.isSigned, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
-    all_goals
-      subst h
-      refine ⟨st3, by dsimp; omega, rfl, reach, fun k hk ht => ?_, rfl, rfl, rfl, rfl, rfl,
-        by dsimp only [valNumber]; split <;> omega, ?_⟩
-      · simp [st3, st2, st1, Frame.set_slots, ht, show k ≠ n0 by omega, show k ≠ n1 by omega]
-      · simp only [st3, st2, st1, Frame.set_slots, ↓reduceIte, show n0 ≠ n1 by omega,
-          eval_set_ne _ _ _ (hahi_ne n0 (by omega)), eval_set_ne _ _ _ (hbhi_ne n0 (by omega)),
-          Flat.BinOp.eval, halo, hblo, hahi, hbhi, valNumber]
-        apply BitVec.eq_of_toNat_eq
-        by_cases hxy : x = y
-        · subst hxy; simp [BitVec.toNat_ofNat]
-        · have : x % 2 ^ 32 ≠ y % 2 ^ 32 ∨ x / 2 ^ 32 ≠ y / 2 ^ 32 := by omega
-          rcases this with hne | hne
-          · have hneq : BitVec.ofNat 32 (x % 2 ^ 32) ≠ BitVec.ofNat 32 (y % 2 ^ 32) := by
-              intro eq; have := congrArg BitVec.toNat eq
-              simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.1, Nat.mod_eq_of_lt hyt.1] at this; exact hne this
-            simp [hxy, hneq]
-          · have hneq : BitVec.ofNat 32 (x / 2 ^ 32) ≠ BitVec.ofNat 32 (y / 2 ^ 32) := by
-              intro eq; have := congrArg BitVec.toNat eq
-              simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.2, Nat.mod_eq_of_lt hyt.2] at this; exact hne this
-            simp [hxy, hneq]
-  case ne =>
+    obtain ⟨st', reach, hpre, hda, hmem, hw, hc, hv, hlt, ht⟩ :=
+      binWideCmp_eq_ne (ctx := ctx) (t := t) (n0 := n0) (n1 := n1)
+        (by first | exact .inl rfl | exact .inr rfl)
+        (hahi_ne n0 (by omega)) (hbhi_ne n0 (by omega))
+        (by omega) (fun k hk _ => ⟨by omega, by omega⟩) halo hahi hblo hbhi hxt hyt h hty
+    exact ⟨st', by dsimp; omega, rfl, reach, hpre, hda, hmem, hw, hc, hv, hlt, ht⟩
+  case lt | le =>
     obtain ⟨rfl, rfl⟩ := rest
-    have s1 := Reaches.bin (ctx := ctx) st n0 .ne alo blo
-    let st1 := { st with frame := st.frame.set n0 (Flat.BinOp.ne.eval (alo.eval st.frame) (blo.eval st.frame)) }
-    have s2 := Reaches.bin (ctx := ctx) st1 n1 .ne ahi bhi
-    let st2 := { st1 with frame := st1.frame.set n1 (Flat.BinOp.ne.eval (ahi.eval st1.frame) (bhi.eval st1.frame)) }
-    have s3 := Reaches.bin (ctx := ctx) st2 t .bor (.slot n0) (.slot n1)
-    let st3 := { st2 with frame := st2.frame.set t (Flat.BinOp.bor.eval (st2.frame.slots n0) (st2.frame.slots n1)) }
-    have reach : Reaches ctx (seqs [.bin n0 .ne alo blo, .bin n1 .ne ahi bhi, .bin t .bor (.slot n0) (.slot n1)]) st st3 :=
-      Reaches.seqs_cons s1 (Reaches.seqs_cons s2 (by simpa [seqs] using s3))
-    rcases hty with rfl | rfl <;> simp only [BinOp.apply, BinOp.applyNat, Scalar.signed, Bool.false_and,
-      Bool.true_and, BinOp.isSigned, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
-    all_goals
-      subst h
-      refine ⟨st3, by dsimp; omega, rfl, reach, fun k hk ht => ?_, rfl, rfl, rfl, rfl, rfl,
-        by dsimp only [valNumber]; split <;> omega, ?_⟩
-      · simp [st3, st2, st1, Frame.set_slots, ht, show k ≠ n0 by omega, show k ≠ n1 by omega]
-      · simp only [st3, st2, st1, Frame.set_slots, ↓reduceIte, show n0 ≠ n1 by omega,
-          eval_set_ne _ _ _ (hahi_ne n0 (by omega)), eval_set_ne _ _ _ (hbhi_ne n0 (by omega)),
-          Flat.BinOp.eval, halo, hblo, hahi, hbhi, valNumber]
-        apply BitVec.eq_of_toNat_eq
-        by_cases hxy : x = y
-        · subst hxy; simp [BitVec.toNat_ofNat]
-        · have : x % 2 ^ 32 ≠ y % 2 ^ 32 ∨ x / 2 ^ 32 ≠ y / 2 ^ 32 := by omega
-          rcases this with hne | hne
-          · have hneq : BitVec.ofNat 32 (x % 2 ^ 32) ≠ BitVec.ofNat 32 (y % 2 ^ 32) := by
-              intro eq; have := congrArg BitVec.toNat eq
-              simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.1, Nat.mod_eq_of_lt hyt.1] at this; exact hne this
-            by_cases hhi : BitVec.ofNat 32 (x / 2 ^ 32) = BitVec.ofNat 32 (y / 2 ^ 32) <;>
-              simp [hxy, hneq, hhi] <;> decide
-          · have hneq : BitVec.ofNat 32 (x / 2 ^ 32) ≠ BitVec.ofNat 32 (y / 2 ^ 32) := by
-              intro eq; have := congrArg BitVec.toNat eq
-              simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.2, Nat.mod_eq_of_lt hyt.2] at this; exact hne this
-            by_cases hlo : BitVec.ofNat 32 (x % 2 ^ 32) = BitVec.ofNat 32 (y % 2 ^ 32) <;>
-              simp [hxy, hneq, hlo] <;> decide
-  case lt =>
-    obtain ⟨rfl, rfl⟩ := rest
-    let hiOp : Flat.BinOp := if ty.signed then .slt else .ult
-    have s1 := Reaches.bin (ctx := ctx) st n0 hiOp ahi bhi
-    let st1 := { st with frame := st.frame.set n0 (hiOp.eval (ahi.eval st.frame) (bhi.eval st.frame)) }
-    have s2 := Reaches.bin (ctx := ctx) st1 n1 .eq ahi bhi
-    let st2 := { st1 with frame := st1.frame.set n1 (Flat.BinOp.eq.eval (ahi.eval st1.frame) (bhi.eval st1.frame)) }
-    have s3 := Reaches.bin (ctx := ctx) st2 n2 .ult alo blo
-    let st3 := { st2 with frame := st2.frame.set n2 (Flat.BinOp.ult.eval (alo.eval st2.frame) (blo.eval st2.frame)) }
-    have s4 := Reaches.bin (ctx := ctx) st3 n1 .band (.slot n1) (.slot n2)
-    let st4 := { st3 with frame := st3.frame.set n1 (Flat.BinOp.band.eval (st3.frame.slots n1) (st3.frame.slots n2)) }
-    have s5 := Reaches.bin (ctx := ctx) st4 t .bor (.slot n0) (.slot n1)
-    let st5 := { st4 with frame := st4.frame.set t (Flat.BinOp.bor.eval (st4.frame.slots n0) (st4.frame.slots n1)) }
-    have reach : Reaches ctx (seqs [.bin n0 hiOp ahi bhi, .bin n1 .eq ahi bhi, .bin n2 .ult alo blo,
-        .bin n1 .band (.slot n1) (.slot n2), .bin t .bor (.slot n0) (.slot n1)]) st st5 :=
-      Reaches.seqs_cons s1 (Reaches.seqs_cons s2 (Reaches.seqs_cons s3
-        (Reaches.seqs_cons s4 (by simpa [seqs] using s5))))
-    rcases hty with rfl | rfl
-    · simp only [BinOp.apply, BinOp.applyNat, Scalar.signed, Bool.false_and, Bool.false_eq_true,
-        ↓reduceIte, Option.some.injEq] at h
-      subst h
-      refine ⟨st5, by dsimp; omega, rfl, reach, fun k hk ht => ?_, rfl, rfl, rfl, rfl, rfl,
-        by simp only [valNumber, Val.bool]; split <;> omega, ?_⟩
-      · simp [st5, st4, st3, st2, st1, Frame.set_slots, ht, show k ≠ n0 by omega,
-          show k ≠ n1 by omega, show k ≠ n2 by omega]
-      · simp only [st5, st4, st3, st2, st1, Frame.set_slots, ↓reduceIte,
-          show n0 ≠ n1 by omega, show n0 ≠ n2 by omega, show n1 ≠ n2 by omega,
-          eval_set_ne _ _ _ (hahi_ne n0 (by omega)), eval_set_ne _ _ _ (hbhi_ne n0 (by omega)),
-          eval_set_ne _ _ _ (halo_ne n1 (by omega)), eval_set_ne _ _ _ (halo_ne n0 (by omega)),
-          eval_set_ne _ _ _ (hblo_ne n1 (by omega)), eval_set_ne _ _ _ (hblo_ne n0 (by omega)),
-          hiOp, Scalar.signed, Bool.false_eq_true, ↓reduceIte, Flat.BinOp.eval,
-          halo, hblo, hahi, hbhi, valNumber, Val.bool]
-        apply BitVec.eq_of_toNat_eq
-        have heq_hi : (BitVec.ofNat 32 (x / 2 ^ 32) = BitVec.ofNat 32 (y / 2 ^ 32)) ↔
-            (x / 2 ^ 32 = y / 2 ^ 32) := by
-          constructor <;> intro eq
-          · have := congrArg BitVec.toNat eq
-            simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.2, Nat.mod_eq_of_lt hyt.2] using this
-          · simp [eq]
-        have hlt_hi : ((BitVec.ofNat 32 (x / 2 ^ 32)).toNat < (BitVec.ofNat 32 (y / 2 ^ 32)).toNat) ↔
-            (x / 2 ^ 32 < y / 2 ^ 32) := by
-          simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.2, Nat.mod_eq_of_lt hyt.2]
-        have hlt_lo : ((BitVec.ofNat 32 (x % 2 ^ 32)).toNat < (BitVec.ofNat 32 (y % 2 ^ 32)).toNat) ↔
-            (x % 2 ^ 32 < y % 2 ^ 32) := by
-          simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.1, Nat.mod_eq_of_lt hyt.1]
-        have hdx := Nat.div_add_mod x (2 ^ 32)
-        have hdy := Nat.div_add_mod y (2 ^ 32)
-        by_cases h1 : x / 2 ^ 32 < y / 2 ^ 32 <;> by_cases h2 : x / 2 ^ 32 = y / 2 ^ 32 <;>
-          by_cases h3 : x % 2 ^ 32 < y % 2 ^ 32 <;> by_cases h4 : x < y
-        all_goals
-          try omega
-          try (simp only [heq_hi, hlt_hi, hlt_lo]; simp [h1, h2, h3, h4] <;> decide)
-    · simp only [BinOp.apply, BinOp.applySigned, Scalar.signed, BinOp.isSigned, Bool.and_self,
-        ↓reduceIte, Option.some.injEq] at h
-      subst h
-      refine ⟨st5, by dsimp; omega, rfl, reach, fun k hk ht => ?_, rfl, rfl, rfl, rfl, rfl,
-        by simp only [valNumber, Val.bool]; split <;> omega, ?_⟩
-      · simp [st5, st4, st3, st2, st1, Frame.set_slots, ht, show k ≠ n0 by omega,
-          show k ≠ n1 by omega, show k ≠ n2 by omega]
-      · simp only [st5, st4, st3, st2, st1, Frame.set_slots, ↓reduceIte,
-          show n0 ≠ n1 by omega, show n0 ≠ n2 by omega, show n1 ≠ n2 by omega,
-          eval_set_ne _ _ _ (hahi_ne n0 (by omega)), eval_set_ne _ _ _ (hbhi_ne n0 (by omega)),
-          eval_set_ne _ _ _ (halo_ne n1 (by omega)), eval_set_ne _ _ _ (halo_ne n0 (by omega)),
-          eval_set_ne _ _ _ (hblo_ne n1 (by omega)), eval_set_ne _ _ _ (hblo_ne n0 (by omega)),
-          hiOp, Scalar.signed, ↓reduceIte, Flat.BinOp.eval,
-          halo, hblo, hahi, hbhi, valNumber, Val.bool]
-        apply BitVec.eq_of_toNat_eq
-        have hdx := Nat.div_add_mod x (2 ^ 32)
-        have hdy := Nat.div_add_mod y (2 ^ 32)
-        have hsz : Scalar.size ⟨32, Or.inl rfl⟩ .i64 = 2 ^ 64 := rfl
-        have htoInt64 (z : Nat) (hz : z < 2 ^ 64) :
-            Scalar.i64.toInt ⟨32, Or.inl rfl⟩ z = if z < 2 ^ 63 then (z : Int) else (z : Int) - 2 ^ 64 := by
-          simp only [Scalar.toInt, Scalar.signed, hsz]; by_cases h' : z < 2 ^ 63
-          · have hnot : ¬ (2 ^ 64 ≤ 2 * z) := by omega
-            simp [h', hnot]
-          · have hle' : 2 ^ 64 ≤ 2 * z := by omega
-            simp [h', hle']
-        rw [htoInt64 x hx, htoInt64 y hy]
-        have heq_hi : (BitVec.ofNat 32 (x / 2 ^ 32) = BitVec.ofNat 32 (y / 2 ^ 32)) ↔
-            (x / 2 ^ 32 = y / 2 ^ 32) := by
-          constructor <;> intro eq
-          · have := congrArg BitVec.toNat eq
-            simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.2, Nat.mod_eq_of_lt hyt.2] using this
-          · simp [eq]
-        have hlt_lo : ((BitVec.ofNat 32 (x % 2 ^ 32)).toNat < (BitVec.ofNat 32 (y % 2 ^ 32)).toNat) ↔
-            (x % 2 ^ 32 < y % 2 ^ 32) := by
-          simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.1, Nat.mod_eq_of_lt hyt.1]
-        simp only [slt32_iff hxt.2 hyt.2, heq_hi, hlt_lo]
-        by_cases h1 : (if x / 2 ^ 32 < 2 ^ 31 then ((x / 2 ^ 32 : Nat) : Int) else ((x / 2 ^ 32 : Nat) : Int) - 2 ^ 32) <
-            if y / 2 ^ 32 < 2 ^ 31 then ((y / 2 ^ 32 : Nat) : Int) else ((y / 2 ^ 32 : Nat) : Int) - 2 ^ 32 <;>
-          by_cases h2 : x / 2 ^ 32 = y / 2 ^ 32 <;>
-          by_cases h3 : x % 2 ^ 32 < y % 2 ^ 32 <;>
-          by_cases hs : (if x < 2 ^ 63 then (x : Int) else (x : Int) - 2 ^ 64) <
-            if y < 2 ^ 63 then (y : Int) else (y : Int) - 2 ^ 64
-        all_goals
-          first
-          | omega
-          | (simp only [h1, h2, h3, hs, Int.lt_irrefl, decide_true, decide_false, ↓reduceIte]; decide)
-  case le =>
-    obtain ⟨rfl, rfl⟩ := rest
-    let hiOp : Flat.BinOp := if ty.signed then .slt else .ult
-    have s1 := Reaches.bin (ctx := ctx) st n0 hiOp ahi bhi
-    let st1 := { st with frame := st.frame.set n0 (hiOp.eval (ahi.eval st.frame) (bhi.eval st.frame)) }
-    have s2 := Reaches.bin (ctx := ctx) st1 n1 .eq ahi bhi
-    let st2 := { st1 with frame := st1.frame.set n1 (Flat.BinOp.eq.eval (ahi.eval st1.frame) (bhi.eval st1.frame)) }
-    have s3 := Reaches.bin (ctx := ctx) st2 n2 .ule alo blo
-    let st3 := { st2 with frame := st2.frame.set n2 (Flat.BinOp.ule.eval (alo.eval st2.frame) (blo.eval st2.frame)) }
-    have s4 := Reaches.bin (ctx := ctx) st3 n1 .band (.slot n1) (.slot n2)
-    let st4 := { st3 with frame := st3.frame.set n1 (Flat.BinOp.band.eval (st3.frame.slots n1) (st3.frame.slots n2)) }
-    have s5 := Reaches.bin (ctx := ctx) st4 t .bor (.slot n0) (.slot n1)
-    let st5 := { st4 with frame := st4.frame.set t (Flat.BinOp.bor.eval (st4.frame.slots n0) (st4.frame.slots n1)) }
-    have reach : Reaches ctx (seqs [.bin n0 hiOp ahi bhi, .bin n1 .eq ahi bhi, .bin n2 .ule alo blo,
-        .bin n1 .band (.slot n1) (.slot n2), .bin t .bor (.slot n0) (.slot n1)]) st st5 :=
-      Reaches.seqs_cons s1 (Reaches.seqs_cons s2 (Reaches.seqs_cons s3
-        (Reaches.seqs_cons s4 (by simpa [seqs] using s5))))
-    rcases hty with rfl | rfl
-    · simp only [BinOp.apply, BinOp.applyNat, Scalar.signed, Bool.false_and, Bool.false_eq_true,
-        ↓reduceIte, Option.some.injEq] at h
-      subst h
-      refine ⟨st5, by dsimp; omega, rfl, reach, fun k hk ht => ?_, rfl, rfl, rfl, rfl, rfl,
-        by simp only [valNumber, Val.bool]; split <;> omega, ?_⟩
-      · simp [st5, st4, st3, st2, st1, Frame.set_slots, ht, show k ≠ n0 by omega,
-          show k ≠ n1 by omega, show k ≠ n2 by omega]
-      · simp only [st5, st4, st3, st2, st1, Frame.set_slots, ↓reduceIte,
-          show n0 ≠ n1 by omega, show n0 ≠ n2 by omega, show n1 ≠ n2 by omega,
-          eval_set_ne _ _ _ (hahi_ne n0 (by omega)), eval_set_ne _ _ _ (hbhi_ne n0 (by omega)),
-          eval_set_ne _ _ _ (halo_ne n1 (by omega)), eval_set_ne _ _ _ (halo_ne n0 (by omega)),
-          eval_set_ne _ _ _ (hblo_ne n1 (by omega)), eval_set_ne _ _ _ (hblo_ne n0 (by omega)),
-          hiOp, Scalar.signed, Bool.false_eq_true, ↓reduceIte, Flat.BinOp.eval,
-          halo, hblo, hahi, hbhi, valNumber, Val.bool]
-        apply BitVec.eq_of_toNat_eq
-        have heq_hi : (BitVec.ofNat 32 (x / 2 ^ 32) = BitVec.ofNat 32 (y / 2 ^ 32)) ↔
-            (x / 2 ^ 32 = y / 2 ^ 32) := by
-          constructor <;> intro eq
-          · have := congrArg BitVec.toNat eq
-            simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.2, Nat.mod_eq_of_lt hyt.2] using this
-          · simp [eq]
-        have hlt_hi : ((BitVec.ofNat 32 (x / 2 ^ 32)).toNat < (BitVec.ofNat 32 (y / 2 ^ 32)).toNat) ↔
-            (x / 2 ^ 32 < y / 2 ^ 32) := by
-          simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.2, Nat.mod_eq_of_lt hyt.2]
-        have hle_lo : ((BitVec.ofNat 32 (x % 2 ^ 32)).toNat ≤ (BitVec.ofNat 32 (y % 2 ^ 32)).toNat) ↔
-            (x % 2 ^ 32 ≤ y % 2 ^ 32) := by
-          simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.1, Nat.mod_eq_of_lt hyt.1]
-        have hdx := Nat.div_add_mod x (2 ^ 32)
-        have hdy := Nat.div_add_mod y (2 ^ 32)
-        by_cases h1 : x / 2 ^ 32 < y / 2 ^ 32 <;> by_cases h2 : x / 2 ^ 32 = y / 2 ^ 32 <;>
-          by_cases h3 : x % 2 ^ 32 ≤ y % 2 ^ 32 <;> by_cases h4 : x ≤ y
-        all_goals
-          try omega
-          try (simp only [heq_hi, hlt_hi, hle_lo]; simp [h1, h2, h3, h4] <;> decide)
-    · simp only [BinOp.apply, BinOp.applySigned, Scalar.signed, BinOp.isSigned, Bool.and_self,
-        ↓reduceIte, Option.some.injEq] at h
-      subst h
-      refine ⟨st5, by dsimp; omega, rfl, reach, fun k hk ht => ?_, rfl, rfl, rfl, rfl, rfl,
-        by simp only [valNumber, Val.bool]; split <;> omega, ?_⟩
-      · simp [st5, st4, st3, st2, st1, Frame.set_slots, ht, show k ≠ n0 by omega,
-          show k ≠ n1 by omega, show k ≠ n2 by omega]
-      · simp only [st5, st4, st3, st2, st1, Frame.set_slots, ↓reduceIte,
-          show n0 ≠ n1 by omega, show n0 ≠ n2 by omega, show n1 ≠ n2 by omega,
-          eval_set_ne _ _ _ (hahi_ne n0 (by omega)), eval_set_ne _ _ _ (hbhi_ne n0 (by omega)),
-          eval_set_ne _ _ _ (halo_ne n1 (by omega)), eval_set_ne _ _ _ (halo_ne n0 (by omega)),
-          eval_set_ne _ _ _ (hblo_ne n1 (by omega)), eval_set_ne _ _ _ (hblo_ne n0 (by omega)),
-          hiOp, Scalar.signed, ↓reduceIte, Flat.BinOp.eval,
-          halo, hblo, hahi, hbhi, valNumber, Val.bool]
-        apply BitVec.eq_of_toNat_eq
-        have hdx := Nat.div_add_mod x (2 ^ 32)
-        have hdy := Nat.div_add_mod y (2 ^ 32)
-        have hsz : Scalar.size ⟨32, Or.inl rfl⟩ .i64 = 2 ^ 64 := rfl
-        have htoInt64 (z : Nat) (hz : z < 2 ^ 64) :
-            Scalar.i64.toInt ⟨32, Or.inl rfl⟩ z = if z < 2 ^ 63 then (z : Int) else (z : Int) - 2 ^ 64 := by
-          simp only [Scalar.toInt, Scalar.signed, hsz]; by_cases h' : z < 2 ^ 63
-          · have hnot : ¬ (2 ^ 64 ≤ 2 * z) := by omega
-            simp [h', hnot]
-          · have hle' : 2 ^ 64 ≤ 2 * z := by omega
-            simp [h', hle']
-        rw [htoInt64 x hx, htoInt64 y hy]
-        have heq_hi : (BitVec.ofNat 32 (x / 2 ^ 32) = BitVec.ofNat 32 (y / 2 ^ 32)) ↔
-            (x / 2 ^ 32 = y / 2 ^ 32) := by
-          constructor <;> intro eq
-          · have := congrArg BitVec.toNat eq
-            simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.2, Nat.mod_eq_of_lt hyt.2] using this
-          · simp [eq]
-        have hle_lo : ((BitVec.ofNat 32 (x % 2 ^ 32)).toNat ≤ (BitVec.ofNat 32 (y % 2 ^ 32)).toNat) ↔
-            (x % 2 ^ 32 ≤ y % 2 ^ 32) := by
-          simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxt.1, Nat.mod_eq_of_lt hyt.1]
-        simp only [slt32_iff hxt.2 hyt.2, heq_hi, hle_lo]
-        by_cases h1 : (if x / 2 ^ 32 < 2 ^ 31 then ((x / 2 ^ 32 : Nat) : Int) else ((x / 2 ^ 32 : Nat) : Int) - 2 ^ 32) <
-            if y / 2 ^ 32 < 2 ^ 31 then ((y / 2 ^ 32 : Nat) : Int) else ((y / 2 ^ 32 : Nat) : Int) - 2 ^ 32 <;>
-          by_cases h2 : x / 2 ^ 32 = y / 2 ^ 32 <;>
-          by_cases h3 : x % 2 ^ 32 ≤ y % 2 ^ 32 <;>
-          by_cases hs : (if x < 2 ^ 63 then (x : Int) else (x : Int) - 2 ^ 64) ≤
-            if y < 2 ^ 63 then (y : Int) else (y : Int) - 2 ^ 64
-        all_goals
-          first
-          | omega
-          | (simp only [h1, h2, h3, hs, Int.lt_irrefl, decide_true, decide_false, ↓reduceIte]; decide)
-
-private theorem Reaches.ite_false {w : Nat} {ctx : Flat.Ctx w} {cond : Flat.Operand} {a b : Flat.Stmt}
-    {st st' : Flat.State w} (zero : cond.eval st.frame = 0) (step : Reaches ctx b st st') :
-    Reaches ctx (.ite cond a b) st st' := by
-  obtain ⟨fuel, e⟩ := step
-  exact ⟨fuel + 1, by simp only [Flat.exec, zero, ↓reduceIte, e]⟩
+    obtain ⟨st', reach, hpre, hda, hmem, hw, hc, hv, hlt, ht⟩ :=
+      binWideCmp_lt_le (ctx := ctx) (t := t) (n0 := n0) (n1 := n1) (n2 := n2)
+        (by first | exact .inl rfl | exact .inr rfl)
+        (halo_ne n0 (by omega)) (halo_ne n1 (by omega)) (hahi_ne n0 (by omega))
+        (hblo_ne n0 (by omega)) (hblo_ne n1 (by omega)) (hbhi_ne n0 (by omega))
+        (by omega) (by omega) (by omega) (fun k hk _ => ⟨by omega, by omega, by omega⟩)
+        halo hahi hblo hbhi hx hy hxt hyt h hty
+    exact ⟨st', by dsimp; omega, rfl, reach, hpre, hda, hmem, hw, hc, hv, hlt, ht⟩
 
 private theorem two_mul_or_one (k : Nat) : (2 * k) ||| 1 = 2 * k + 1 := by
   apply Nat.eq_of_testBit_eq; intro i
@@ -628,6 +597,118 @@ private theorem udiv64_step_math {x y k : Nat} (hk : k < 64) (hx : x < 2 ^ 64) (
   · rw [Nat.mod_mul_mod, Nat.mul_assoc, ← Nat.pow_succ]
 
 /-- `udiv64Code` divides 64-bit `(alo, ahi)` by `(blo, bhi)` in 64 iterations, charging 64 cost. -/
+private theorem udiv64_ge_eval {y r' : Nat} (hy : y < 2 ^ 64) (hr'lt : r' < 2 ^ 64) :
+    Flat.BinOp.bor.eval
+      (Flat.BinOp.ult.eval (BitVec.ofNat 32 (y / 2 ^ 32)) (BitVec.ofNat 32 (r' / 2 ^ 32)))
+      (Flat.BinOp.band.eval
+        (Flat.BinOp.eq.eval (BitVec.ofNat 32 (y / 2 ^ 32)) (BitVec.ofNat 32 (r' / 2 ^ 32)))
+        (Flat.BinOp.ule.eval (BitVec.ofNat 32 (y % 2 ^ 32)) (BitVec.ofNat 32 (r' % 2 ^ 32)))) =
+      BitVec.ofNat 32 (if y ≤ r' then 1 else 0) := by
+  have h64 := two_pow_64
+  simp only [Flat.BinOp.eval]
+  apply BitVec.eq_of_toNat_eq
+  have hy1 : y % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+  have hy2 : y / 2 ^ 32 < 2 ^ 32 := Nat.div_lt_of_lt_mul (h64 ▸ hy)
+  have hr1 : r' % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+  have hr2 : r' / 2 ^ 32 < 2 ^ 32 := Nat.div_lt_of_lt_mul (h64 ▸ hr'lt)
+  have hdy := Nat.div_add_mod y (2 ^ 32)
+  have hdr := Nat.div_add_mod r' (2 ^ 32)
+  have heq_hi : (BitVec.ofNat 32 (y / 2 ^ 32) = BitVec.ofNat 32 (r' / 2 ^ 32)) ↔
+      (y / 2 ^ 32 = r' / 2 ^ 32) := by
+    constructor <;> intro e
+    · have := congrArg BitVec.toNat e
+      simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hy2, Nat.mod_eq_of_lt hr2] using this
+    · simp [e]
+  simp only [BitVec.ult, BitVec.ule, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hy1,
+    Nat.mod_eq_of_lt hy2, Nat.mod_eq_of_lt hr1, Nat.mod_eq_of_lt hr2, heq_hi]
+  by_cases h1 : y / 2 ^ 32 < r' / 2 ^ 32 <;> by_cases h2 : y / 2 ^ 32 = r' / 2 ^ 32 <;>
+    by_cases h3 : y % 2 ^ 32 ≤ r' % 2 ^ 32 <;> by_cases h4 : y ≤ r'
+  all_goals first
+  | omega
+  | decide
+  | (simp only [h1, h2, h3, h4, Nat.lt_irrefl, decide_eq_true_eq, decide_eq_false_iff_not, ↓reduceIte]; decide)
+
+private theorem udiv64_sub_lo {y r' : Nat} (hle : y ≤ r') :
+    BitVec.ofNat 32 (r' % 2 ^ 32) - BitVec.ofNat 32 (y % 2 ^ 32) =
+      BitVec.ofNat 32 ((r' - y) % 2 ^ 32) := by
+  apply BitVec.eq_of_toNat_eq
+  have hr1 : r' % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+  have hy1 : y % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hr1, Nat.mod_eq_of_lt hy1]
+  have hdr := Nat.div_add_mod r' (2 ^ 32)
+  have hdy := Nat.div_add_mod y (2 ^ 32)
+  have hdm := Nat.div_add_mod (r' - y) (2 ^ 32)
+  have hmod_lt : (r' - y) % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+  by_cases hbrw : r' % 2 ^ 32 < y % 2 ^ 32
+  · have h1 : 2 ^ 32 - y % 2 ^ 32 + r' % 2 ^ 32 < 2 ^ 32 := by omega
+    have hle_hi : y / 2 ^ 32 < r' / 2 ^ 32 := by omega
+    have hmul : 2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32 - 1) + 2 ^ 32 + 2 ^ 32 * (y / 2 ^ 32) =
+        2 ^ 32 * (r' / 2 ^ 32) := by
+      rw [← Nat.mul_succ, ← Nat.mul_add]; congr 1; omega
+    have hsub_eq : r' - y = 2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32 - 1) + (2 ^ 32 + r' % 2 ^ 32 - y % 2 ^ 32) := by
+      have h1' : r' = 2 ^ 32 * (r' / 2 ^ 32) + r' % 2 ^ 32 := (Nat.div_add_mod r' (2 ^ 32)).symm
+      have h2' : y = 2 ^ 32 * (y / 2 ^ 32) + y % 2 ^ 32 := (Nat.div_add_mod y (2 ^ 32)).symm
+      have h3' : 2 ^ 32 * (r' / 2 ^ 32) = 2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32 - 1) + 2 ^ 32 + 2 ^ 32 * (y / 2 ^ 32) := hmul.symm
+      calc r' - y
+          = (2 ^ 32 * (r' / 2 ^ 32) + r' % 2 ^ 32) - (2 ^ 32 * (y / 2 ^ 32) + y % 2 ^ 32) := by
+              rw [← h1', ← h2']
+        _ = 2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32 - 1) + (2 ^ 32 + r' % 2 ^ 32 - y % 2 ^ 32) := by
+              rw [h3']; omega
+    have hlt : 2 ^ 32 + r' % 2 ^ 32 - y % 2 ^ 32 < 2 ^ 32 := by omega
+    have h2 : (r' - y) % 2 ^ 32 = 2 ^ 32 + r' % 2 ^ 32 - y % 2 ^ 32 := by
+      rw [hsub_eq, Nat.mul_add_mod, Nat.mod_eq_of_lt hlt]
+    rw [Nat.mod_eq_of_lt h1, h2, Nat.mod_eq_of_lt hlt]; omega
+  · have h1 : 2 ^ 32 - y % 2 ^ 32 + r' % 2 ^ 32 = 2 ^ 32 + (r' % 2 ^ 32 - y % 2 ^ 32) := by omega
+    have h2 : r' % 2 ^ 32 - y % 2 ^ 32 < 2 ^ 32 := by omega
+    have h3 : (r' - y) % 2 ^ 32 = r' % 2 ^ 32 - y % 2 ^ 32 := by omega
+    rw [h1, Nat.add_mod_left, Nat.mod_eq_of_lt h2, h3, Nat.mod_eq_of_lt h2]
+
+private theorem udiv64_sub_hi {y r' : Nat} (hy : y < 2 ^ 64) (hr'lt : r' < 2 ^ 64) (hle : y ≤ r') :
+    (BitVec.ofNat 32 (r' / 2 ^ 32) - BitVec.ofNat 32 (y / 2 ^ 32)) -
+        Flat.BinOp.ult.eval (BitVec.ofNat 32 (r' % 2 ^ 32)) (BitVec.ofNat 32 (y % 2 ^ 32)) =
+      BitVec.ofNat 32 ((r' - y) / 2 ^ 32) := by
+  have h64 := two_pow_64
+  apply BitVec.eq_of_toNat_eq
+  have hr1 : r' % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+  have hr2 : r' / 2 ^ 32 < 2 ^ 32 := Nat.div_lt_of_lt_mul (h64 ▸ hr'lt)
+  have hy1 : y % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+  have hy2 : y / 2 ^ 32 < 2 ^ 32 := Nat.div_lt_of_lt_mul (h64 ▸ hy)
+  have hdr := Nat.div_add_mod r' (2 ^ 32)
+  have hdy := Nat.div_add_mod y (2 ^ 32)
+  have hdm := Nat.div_add_mod (r' - y) (2 ^ 32)
+  have hmod_lt : (r' - y) % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+  simp only [Flat.BinOp.eval, BitVec.ult]
+  by_cases hbrw : r' % 2 ^ 32 < y % 2 ^ 32
+  · simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hr1, Nat.mod_eq_of_lt hy1, hbrw, ↓reduceIte,
+      BitVec.toNat_sub, Nat.mod_eq_of_lt hr2, Nat.mod_eq_of_lt hy2,
+      show BitVec.toNat (1 : BitVec 32) = 1 by decide]
+    have hle_hi : y / 2 ^ 32 < r' / 2 ^ 32 := by omega
+    have hmod_sub : (2 ^ 32 - y / 2 ^ 32 + r' / 2 ^ 32) % 2 ^ 32 = r' / 2 ^ 32 - y / 2 ^ 32 := by
+      rw [show 2 ^ 32 - y / 2 ^ 32 + r' / 2 ^ 32 = 2 ^ 32 + (r' / 2 ^ 32 - y / 2 ^ 32) by omega,
+        Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
+    have hmod_sub2 : (2 ^ 32 - 1 + (r' / 2 ^ 32 - y / 2 ^ 32)) % 2 ^ 32 = r' / 2 ^ 32 - y / 2 ^ 32 - 1 := by
+      rw [show 2 ^ 32 - 1 + (r' / 2 ^ 32 - y / 2 ^ 32) = 2 ^ 32 + (r' / 2 ^ 32 - y / 2 ^ 32 - 1) by omega,
+        Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
+    rw [hmod_sub, hmod_sub2, Nat.mod_eq_of_lt (by omega : (r' - y) / 2 ^ 32 < 2 ^ 32)]
+    have hmul : 2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32 - 1) + 2 ^ 32 + 2 ^ 32 * (y / 2 ^ 32) =
+        2 ^ 32 * (r' / 2 ^ 32) := by
+      rw [← Nat.mul_succ, ← Nat.mul_add]; congr 1; omega
+    omega
+  · simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hr1, Nat.mod_eq_of_lt hy1, hbrw, ↓reduceIte,
+      BitVec.toNat_sub, Nat.mod_eq_of_lt hr2, Nat.mod_eq_of_lt hy2,
+      show BitVec.toNat (0 : BitVec 32) = 0 by decide]
+    have hle_hi : y / 2 ^ 32 ≤ r' / 2 ^ 32 := by omega
+    have hmod_sub : (2 ^ 32 - y / 2 ^ 32 + r' / 2 ^ 32) % 2 ^ 32 = r' / 2 ^ 32 - y / 2 ^ 32 := by
+      rw [show 2 ^ 32 - y / 2 ^ 32 + r' / 2 ^ 32 = 2 ^ 32 + (r' / 2 ^ 32 - y / 2 ^ 32) by omega,
+        Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
+    have hmod_sub2 : (2 ^ 32 - 0 + (r' / 2 ^ 32 - y / 2 ^ 32)) % 2 ^ 32 = r' / 2 ^ 32 - y / 2 ^ 32 := by
+      rw [show 2 ^ 32 - 0 + (r' / 2 ^ 32 - y / 2 ^ 32) = 2 ^ 32 + (r' / 2 ^ 32 - y / 2 ^ 32) by omega,
+        Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
+    rw [hmod_sub, hmod_sub2, Nat.mod_eq_of_lt (by omega : (r' - y) / 2 ^ 32 < 2 ^ 32)]
+    have hmul : 2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32) + 2 ^ 32 * (y / 2 ^ 32) = 2 ^ 32 * (r' / 2 ^ 32) := by
+      rw [← Nat.mul_add]; congr 1; omega
+    omega
+
 public theorem udiv64Code_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {code : Flat.Stmt}
     {alo ahi blo bhi : Flat.Operand} {qlo qhi rlo rhi : Nat} {st : Flat.State 32}
     {x y : Nat}
@@ -979,28 +1060,7 @@ public theorem udiv64Code_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {cod
           dsimp only [s_ge1]
           simp only [Frame.set_slots, ↓reduceIte]
           rw [hbhi_q1, hrhi_q1]
-          simp only [Flat.Operand.eval, Flat.BinOp.eval]
-          apply BitVec.eq_of_toNat_eq
-          have hy1 : y % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
-          have hy2 : y / 2 ^ 32 < 2 ^ 32 := Nat.div_lt_of_lt_mul (h64 ▸ hy)
-          have hr1 : r' % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
-          have hr2 : r' / 2 ^ 32 < 2 ^ 32 := Nat.div_lt_of_lt_mul (h64 ▸ hr'lt)
-          have hdy := Nat.div_add_mod y (2 ^ 32)
-          have hdr := Nat.div_add_mod r' (2 ^ 32)
-          have heq_hi : (BitVec.ofNat 32 (y / 2 ^ 32) = BitVec.ofNat 32 (r' / 2 ^ 32)) ↔
-              (y / 2 ^ 32 = r' / 2 ^ 32) := by
-            constructor <;> intro e
-            · have := congrArg BitVec.toNat e
-              simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hy2, Nat.mod_eq_of_lt hr2] using this
-            · simp [e]
-          simp only [BitVec.ult, BitVec.ule, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hy1,
-            Nat.mod_eq_of_lt hy2, Nat.mod_eq_of_lt hr1, Nat.mod_eq_of_lt hr2, heq_hi]
-          by_cases h1 : y / 2 ^ 32 < r' / 2 ^ 32 <;> by_cases h2 : y / 2 ^ 32 = r' / 2 ^ 32 <;>
-            by_cases h3 : y % 2 ^ 32 ≤ r' % 2 ^ 32 <;> by_cases h4 : y ≤ r'
-          all_goals first
-          | omega
-          | decide
-          | (simp only [h1, h2, h3, h4, Nat.lt_irrefl, decide_eq_true_eq, decide_eq_false_iff_not, ↓reduceIte]; decide)
+          exact udiv64_ge_eval hy hr'lt
         -- Now handle `.ite (.slot ge) subStep .skip`
         have hite_branch : ∃ s_after, Reaches ctx (.ite (.slot ge) subStep .skip) s_ge2 s_after ∧
             s_after.frame.dataAddr = st.frame.dataAddr ∧ s_after.mem = st.mem ∧
@@ -1087,39 +1147,7 @@ public theorem udiv64Code_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {cod
               simp only [s_brw, Frame.set_slots, ↓reduceIte, show rlo ≠ brw by omega,
                 hrlo_ge2, Flat.BinOp.eval]
               rw [← hr_next, if_pos hle]
-              apply BitVec.eq_of_toNat_eq
-              have hr1 : r' % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
-              have hy1 : y % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
-              simp only [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hr1, Nat.mod_eq_of_lt hy1]
-              have hdr := Nat.div_add_mod r' (2 ^ 32)
-              have hdy := Nat.div_add_mod y (2 ^ 32)
-              have hdm := Nat.div_add_mod (r' - y) (2 ^ 32)
-              have hmod_lt : (r' - y) % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
-              dsimp only [r'] at hdr hdm hmod_lt hr1 ⊢
-              by_cases hbrw : r' % 2 ^ 32 < y % 2 ^ 32
-              · have h1 : 2 ^ 32 - y % 2 ^ 32 + r' % 2 ^ 32 < 2 ^ 32 := by omega
-                have hle_hi : y / 2 ^ 32 < r' / 2 ^ 32 := by omega
-                have hmul : 2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32 - 1) + 2 ^ 32 + 2 ^ 32 * (y / 2 ^ 32) =
-                    2 ^ 32 * (r' / 2 ^ 32) := by
-                  rw [← Nat.mul_succ, ← Nat.mul_add]; congr 1; omega
-                have hsub_eq : r' - y = 2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32 - 1) + (2 ^ 32 + r' % 2 ^ 32 - y % 2 ^ 32) := by
-                  have h1' : r' = 2 ^ 32 * (r' / 2 ^ 32) + r' % 2 ^ 32 := (Nat.div_add_mod r' (2 ^ 32)).symm
-                  have h2' : y = 2 ^ 32 * (y / 2 ^ 32) + y % 2 ^ 32 := (Nat.div_add_mod y (2 ^ 32)).symm
-                  have h3' : 2 ^ 32 * (r' / 2 ^ 32) = 2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32 - 1) + 2 ^ 32 + 2 ^ 32 * (y / 2 ^ 32) := hmul.symm
-                  calc r' - y
-                      = (2 ^ 32 * (r' / 2 ^ 32) + r' % 2 ^ 32) - (2 ^ 32 * (y / 2 ^ 32) + y % 2 ^ 32) := by
-                          rw [← h1', ← h2']
-                    _ = 2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32 - 1) + (2 ^ 32 + r' % 2 ^ 32 - y % 2 ^ 32) := by
-                          rw [h3']; omega
-                have hlt : 2 ^ 32 + r' % 2 ^ 32 - y % 2 ^ 32 < 2 ^ 32 := by omega
-                have h2 : (r' - y) % 2 ^ 32 = 2 ^ 32 + r' % 2 ^ 32 - y % 2 ^ 32 := by
-                  rw [hsub_eq, Nat.mul_add_mod, Nat.mod_eq_of_lt hlt]
-                dsimp only [r'] at h1 h2 hlt
-                rw [Nat.mod_eq_of_lt h1, h2, Nat.mod_eq_of_lt hlt]; omega
-              · have h1 : 2 ^ 32 - y % 2 ^ 32 + r' % 2 ^ 32 = 2 ^ 32 + (r' % 2 ^ 32 - y % 2 ^ 32) := by omega
-                have h2 : r' % 2 ^ 32 - y % 2 ^ 32 < 2 ^ 32 := by omega
-                have h3 : (r' - y) % 2 ^ 32 = r' % 2 ^ 32 - y % 2 ^ 32 := by omega
-                rw [h1, Nat.add_mod_left, Nat.mod_eq_of_lt h2, h3, Nat.mod_eq_of_lt h2]
+              exact udiv64_sub_lo hle
             · -- rhi
               dsimp only [s_qlo', s_rhi2', s_rhi1']
               simp only [Frame.set_slots, ↓reduceIte, show rhi ≠ qlo by omega, show rhi ≠ rlo by omega]
@@ -1132,48 +1160,7 @@ public theorem udiv64Code_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {cod
               rw [hblo_ge2]
               simp only [Flat.BinOp.eval]
               rw [← hr_next, if_pos hle]
-              apply BitVec.eq_of_toNat_eq
-              have hr1 : r' % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
-              have hr2 : r' / 2 ^ 32 < 2 ^ 32 := Nat.div_lt_of_lt_mul (h64 ▸ hr'lt)
-              have hy1 : y % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
-              have hy2 : y / 2 ^ 32 < 2 ^ 32 := Nat.div_lt_of_lt_mul (h64 ▸ hy)
-              have hdr := Nat.div_add_mod r' (2 ^ 32)
-              have hdy := Nat.div_add_mod y (2 ^ 32)
-              have hdm := Nat.div_add_mod (r' - y) (2 ^ 32)
-              have hmod_lt : (r' - y) % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
-              by_cases hbrw : r' % 2 ^ 32 < y % 2 ^ 32
-              · simp only [Nat.mod_eq_of_lt hr1, Nat.mod_eq_of_lt hy1, hbrw, ↓reduceIte,
-                  BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hr2,
-                  Nat.mod_eq_of_lt hy2, show BitVec.toNat (1 : BitVec 32) = 1 by decide]
-                dsimp only [r'] at hdr hdm hmod_lt hr1 hr2 hr'lt ⊢
-                have hle_hi : y / 2 ^ 32 < r' / 2 ^ 32 := by omega
-                have hmod_sub : (2 ^ 32 - y / 2 ^ 32 + r' / 2 ^ 32) % 2 ^ 32 = r' / 2 ^ 32 - y / 2 ^ 32 := by
-                  rw [show 2 ^ 32 - y / 2 ^ 32 + r' / 2 ^ 32 = 2 ^ 32 + (r' / 2 ^ 32 - y / 2 ^ 32) by omega,
-                    Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
-                rw [hmod_sub]
-                have hmod_sub2 : (2 ^ 32 - 1 + (r' / 2 ^ 32 - y / 2 ^ 32)) % 2 ^ 32 = r' / 2 ^ 32 - y / 2 ^ 32 - 1 := by
-                  rw [show 2 ^ 32 - 1 + (r' / 2 ^ 32 - y / 2 ^ 32) = 2 ^ 32 + (r' / 2 ^ 32 - y / 2 ^ 32 - 1) by omega,
-                    Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
-                rw [hmod_sub2, Nat.mod_eq_of_lt (by omega : (r' - y) / 2 ^ 32 < 2 ^ 32)]
-                have hmul : 2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32 - 1) + 2 ^ 32 + 2 ^ 32 * (y / 2 ^ 32) =
-                    2 ^ 32 * (r' / 2 ^ 32) := by
-                  rw [← Nat.mul_succ, ← Nat.mul_add]; congr 1; omega
-                omega
-              · simp only [Nat.mod_eq_of_lt hr1, Nat.mod_eq_of_lt hy1, hbrw, ↓reduceIte,
-                  BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hr2,
-                  Nat.mod_eq_of_lt hy2, show BitVec.toNat (0 : BitVec 32) = 0 by decide]
-                dsimp only [r'] at hdr hdm hmod_lt hr1 hr2 hr'lt ⊢
-                have hle_hi : y / 2 ^ 32 ≤ r' / 2 ^ 32 := by omega
-                have hmod_sub : (2 ^ 32 - y / 2 ^ 32 + r' / 2 ^ 32) % 2 ^ 32 = r' / 2 ^ 32 - y / 2 ^ 32 := by
-                  rw [show 2 ^ 32 - y / 2 ^ 32 + r' / 2 ^ 32 = 2 ^ 32 + (r' / 2 ^ 32 - y / 2 ^ 32) by omega,
-                    Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
-                have hmod_sub2 : (2 ^ 32 - 0 + (r' / 2 ^ 32 - y / 2 ^ 32)) % 2 ^ 32 = r' / 2 ^ 32 - y / 2 ^ 32 := by
-                  rw [show 2 ^ 32 - 0 + (r' / 2 ^ 32 - y / 2 ^ 32) = 2 ^ 32 + (r' / 2 ^ 32 - y / 2 ^ 32) by omega,
-                    Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
-                rw [hmod_sub, hmod_sub2, Nat.mod_eq_of_lt (by omega : (r' - y) / 2 ^ 32 < 2 ^ 32)]
-                have hmul : 2 ^ 32 * (r' / 2 ^ 32 - y / 2 ^ 32) + 2 ^ 32 * (y / 2 ^ 32) = 2 ^ 32 * (r' / 2 ^ 32) := by
-                  rw [← Nat.mul_add]; congr 1; omega
-                omega
+              exact udiv64_sub_hi hy hr'lt hle
           · have hge0 : s_ge2.frame.slots ge = 0#32 := by simp [hge_val, hle]
             refine ⟨s_ge2, Reaches.ite_false (by simp [Flat.Operand.eval, hge0]) (Reaches.skip (ctx := ctx) (st := s_ge2)),
               hda, hmem, hworld, by simp [s_ge2, s_t2, s_leLo, s_eqHi, s_ge1, s_qlo1, s_qhi2,

@@ -127,8 +127,8 @@ private theorem toInt_ofNat_full {width : Width} {ty : Scalar}
   rcases hty with ⟨rfl, hw⟩ | ⟨rfl, hw⟩ <;>
     simp only [BitVec.toNat_ofNat, hw, Nat.mod_eq_of_lt (by simpa [hw] using ha), Scalar.signed,
       Scalar.size, Bool.true_and, Nat.reducePow]
-  · by_cases h : 18446744073709551616 ≤ 2 * a <;> simp [h] <;> omega
-  · by_cases h : 4294967296 ≤ 2 * a <;> simp [h] <;> omega
+  · by_cases h : 2 ^ 64 ≤ 2 * a <;> simp [h] <;> omega
+  · by_cases h : 2 ^ 32 ≤ 2 * a <;> simp [h] <;> omega
 
 /-- The word of the full-word signed number that holds an integer is the integer modulo the word. -/
 private theorem ofNat_ofInt_full {width : Width} {ty : Scalar}
@@ -152,7 +152,7 @@ private theorem ofNat_eq_ofInt_full {width : Width} {ty : Scalar}
 /-- Shifting a 64-bit word left by 32 and back arithmetically gives the `Int32` word of its low
 32 bits. -/
 private theorem sext_word (w : BitVec 64) :
-    (w <<< 32).sshiftRight 32 = BitVec.ofNat 64 (Scalar.word .w64 .i32 (w.toNat % 4294967296)) := by
+    (w <<< 32).sshiftRight 32 = BitVec.ofNat 64 (Scalar.word .w64 .i32 (w.toNat % 2 ^ 32)) := by
   apply BitVec.eq_of_toInt_eq;
   rw [BitVec.toInt_sshiftRight, BitVec.toInt_eq_toNat_cond, BitVec.toInt_eq_toNat_cond]
   have := w.isLt;
@@ -163,13 +163,13 @@ private theorem sext_word (w : BitVec 64) :
 
 /-- `canonWord` sign-extends an `Int32` from its low 32 bits on 64-bit. -/
 private theorem canonWord_i32 (w : BitVec 64) :
-    canonWord .w64 .i32 w = BitVec.ofNat 64 (Scalar.word .w64 .i32 (w.toNat % 4294967296)) := by
+    canonWord .w64 .i32 w = BitVec.ofNat 64 (Scalar.word .w64 .i32 (w.toNat % 2 ^ 32)) := by
   rw [← sext_word]; rfl
 
 /-- The Flat code of `canonOf` on a 64-bit target sign-extends an `Int32` from its low 32 bits. -/
 public theorem sext_eval (w : BitVec 64) :
     Flat.BinOp.sar.eval (Flat.BinOp.shl.eval w (BitVec.ofNat 64 32)) (BitVec.ofNat 64 32) =
-      BitVec.ofNat 64 (Scalar.word .w64 .i32 (w.toNat % 4294967296)) :=
+      BitVec.ofNat 64 (Scalar.word .w64 .i32 (w.toNat % 2 ^ 32)) :=
   canonWord_i32 w
 
 /-- The 64-bit word of a scalar's number is the integer it stands for, modulo the word. -/
@@ -183,34 +183,34 @@ private theorem ofNat_word64 (s : Scalar) (n : Nat) :
 
 /-- The integer an `Int32`'s number stands for. -/
 private theorem toInt_i32 (w : Width) (a : Nat) :
-    Scalar.toInt w .i32 a = if a < 2147483648 then (a : Int) else a - 4294967296 := by
+    Scalar.toInt w .i32 a = if a < 2 ^ 31 then (a : Int) else a - 2 ^ 32 := by
   simp only [Scalar.toInt, Scalar.signed, Bool.true_and, Scalar.size, Nat.reducePow]
-  by_cases h : a < 2147483648
-  · simp [show ¬4294967296 ≤ 2 * a by omega, h]
-  · simp [show 4294967296 ≤ 2 * a by omega, h]
+  by_cases h : a < 2 ^ 31
+  · simp [show ¬2 ^ 32 ≤ 2 * a by omega, h]
+  · simp [show 2 ^ 32 ≤ 2 * a by omega, h]
 
 /-- The integer an `Int32`'s 64-bit word stands for is the integer its number stands for. -/
-private theorem toInt_word_i32 (a : Nat) (ha : a < 4294967296) :
+private theorem toInt_word_i32 (a : Nat) (ha : a < 2 ^ 32) :
     (BitVec.ofNat 64 (Scalar.word .w64 .i32 a)).toInt = Scalar.toInt .w64 .i32 a := by
   have h64 : Width.w64.bits = 64 := rfl
   rw [BitVec.toInt_eq_toNat_cond, toInt_i32]; simp only [BitVec.toNat_ofNat, Scalar.word, h64]
   split <;> split <;> omega
 
 /-- The low 32 bits of a word's number. -/
-private theorem toNat_mod32 (w : BitVec 64) : w.toNat % 4294967296 = (w.toInt % 4294967296).toNat := by
+private theorem toNat_mod32 (w : BitVec 64) : w.toNat % 2 ^ 32 = (w.toInt % 2 ^ 32).toNat := by
   rw [BitVec.toInt_eq_toNat_cond]; have := w.isLt; split <;> omega
 
-private theorem word_i32_mod {a : Nat} (ha : a < 4294967296) :
-    Scalar.word .w64 .i32 a % 4294967296 = a := by
+private theorem word_i32_mod {a : Nat} (ha : a < 2 ^ 32) :
+    Scalar.word .w64 .i32 a % 2 ^ 32 = a := by
   have h64 : Width.w64.bits = 64 := rfl
   simp only [Scalar.word, h64]; split <;> omega
 
-private theorem word_i32_lt {a : Nat} (ha : a < 4294967296) :
-    Scalar.word .w64 .i32 a < 18446744073709551616 := by
+private theorem word_i32_lt {a : Nat} (ha : a < 2 ^ 32) :
+    Scalar.word .w64 .i32 a < 2 ^ 64 := by
   have h64 : Width.w64.bits = 64 := rfl
   simp only [Scalar.word, h64]; split <;> omega
 
-private theorem word_i32_ne_zero {b : Nat} (hb : b < 4294967296) (hb0 : b ≠ 0) :
+private theorem word_i32_ne_zero {b : Nat} (hb : b < 2 ^ 32) (hb0 : b ≠ 0) :
     BitVec.ofNat 64 (Scalar.word .w64 .i32 b) ≠ 0 := fun hz => by
   have h64 : Width.w64.bits = 64 := rfl
   have h := congrArg BitVec.toNat hz;
@@ -220,14 +220,14 @@ private theorem word_i32_ne_zero {b : Nat} (hb : b < 4294967296) (hb0 : b ≠ 0)
 private theorem word_i32_mod64 {b : Nat} (hb : b < 32) :
     (BitVec.ofNat 64 (Scalar.word .w64 .i32 b)).toNat % 64 = b := by
   have h64 : Width.w64.bits = 64 := rfl
-  have lb : b < 4294967296 := by omega
+  have lb : b < 2 ^ 32 := by omega
   rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (word_i32_lt lb)]; simp only [Scalar.word, h64];
   split <;> omega
 
 /-- On a 64-bit target the Flat code of a signed operation on two `Int32` words leaves the word of
 the Core result. -/
-private theorem binWord_i32_signed (op : Core.BinOp) (a b : Nat) (v : Val) (ha : a < 4294967296)
-    (hb : b < 4294967296) (hs : op.isSigned = true)
+private theorem binWord_i32_signed (op : Core.BinOp) (a b : Nat) (v : Val) (ha : a < 2 ^ 32)
+    (hb : b < 2 ^ 32) (hs : op.isSigned = true)
     (h : op.applySigned .w64 .i32 a b = some v) :
     binWord .w64 op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 a))
         (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 b)) =
@@ -245,7 +245,7 @@ private theorem binWord_i32_signed (op : Core.BinOp) (a b : Nat) (v : Val) (ha :
       BitVec.ofNat Width.w64.bits (s.word .w64 n) = BitVec.ofInt Width.w64.bits (s.toInt .w64 n) :=
     ofNat_word64
   have h_toNat_mod32 : ∀ w : BitVec Width.w64.bits,
-      w.toNat % 4294967296 = (w.toInt % 4294967296).toNat := toNat_mod32
+      w.toNat % 2 ^ 32 = (w.toInt % 2 ^ 32).toNat := toNat_mod32
   cases op <;> simp only [BinOp.isSigned] at hs <;> try cases hs
   case sub | add | mul =>
     simp only [BinOp.applySigned, Scalar.result] at h; split at h; rotate_left; · cases h
@@ -274,7 +274,7 @@ private theorem binWord_i32_signed (op : Core.BinOp) (a b : Nat) (v : Val) (ha :
     simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval, hsgn, Scalar.bytes,
       hb64, hlt48, ↓reduceIte]
     have hcw : ∀ w : BitVec Width.w64.bits, canonWord .w64 .i32 w =
-        BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 (w.toNat % 4294967296)) := canonWord_i32
+        BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 (w.toNat % 2 ^ 32)) := canonWord_i32
     rw [hcw]
     simp only [Scalar.ofInt, Scalar.size, Nat.reducePow]
     congr 2
@@ -315,8 +315,8 @@ private theorem binWord_i32_signed (op : Core.BinOp) (a b : Nat) (v : Val) (ha :
 
 /-- On a 64-bit target the Flat code of `eq` or `ne` on two `Int32` words leaves the word of the
 Core result. -/
-private theorem binWord_i32_eq (op : Core.BinOp) (a b : Nat) (v : Val) (ha : a < 4294967296)
-    (hb : b < 4294967296) (he : op = .eq ∨ op = .ne) (h : op.applyNat .w64 .i32 a b = some v) :
+private theorem binWord_i32_eq (op : Core.BinOp) (a b : Nat) (v : Val) (ha : a < 2 ^ 32)
+    (hb : b < 2 ^ 32) (he : op = .eq ∨ op = .ne) (h : op.applyNat .w64 .i32 a b = some v) :
     binWord .w64 op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 a))
         (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 b)) =
       BitVec.ofNat Width.w64.bits ((binResult op .i32).word .w64 (valNumber v)) := by
@@ -339,22 +339,22 @@ private theorem binWord_i32_eq (op : Core.BinOp) (a b : Nat) (v : Val) (ha : a <
        simp [hab, hc])
 
 private theorem canonWord_i32_and (w : BitVec Width.w64.bits) :
-    canonWord .w64 .i32 (w &&& BitVec.ofNat Width.w64.bits 4294967295) =
-      BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 (w.toNat % 4294967296)) := by
-  have hcw : canonWord .w64 .i32 (w &&& BitVec.ofNat Width.w64.bits 4294967295) =
+    canonWord .w64 .i32 (w &&& BitVec.ofNat Width.w64.bits (2 ^ 32 - 1)) =
+      BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 (w.toNat % 2 ^ 32)) := by
+  have hcw : canonWord .w64 .i32 (w &&& BitVec.ofNat Width.w64.bits (2 ^ 32 - 1)) =
       BitVec.ofNat Width.w64.bits
-        (Scalar.word .w64 .i32 ((w &&& BitVec.ofNat Width.w64.bits 4294967295).toNat % 4294967296)) :=
+        (Scalar.word .w64 .i32 ((w &&& BitVec.ofNat Width.w64.bits (2 ^ 32 - 1)).toNat % 2 ^ 32)) :=
     canonWord_i32 _
   rw [hcw]
   congr 2
-  rw [show (4294967296 : Nat) = 2 ^ 32 from rfl, BitVec.toNat_and, BitVec.toNat_ofNat,
-    show 4294967295 % 2 ^ Width.w64.bits = 2 ^ 32 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
+  rw [BitVec.toNat_and, BitVec.toNat_ofNat,
+    show (2 ^ 32 - 1) % 2 ^ Width.w64.bits = 2 ^ 32 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
     Nat.mod_mod_of_dvd _ (Nat.dvd_refl _)]
 
 /-- On a 64-bit target the Flat code of an operation on two `Int32` words leaves the word of
 the Core result. -/
-private theorem binWord_i32 (op : Core.BinOp) (a b : Nat) (v : Val) (ha : a < 4294967296)
-    (hb : b < 4294967296) (h : op.apply .w64 .i32 a b = some v) :
+private theorem binWord_i32 (op : Core.BinOp) (a b : Nat) (v : Val) (ha : a < 2 ^ 32)
+    (hb : b < 2 ^ 32) (h : op.apply .w64 .i32 a b = some v) :
     binWord .w64 op .i32 (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 a))
         (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 b)) =
       BitVec.ofNat Width.w64.bits ((binResult op .i32).word .w64 (valNumber v)) := by
@@ -364,7 +364,7 @@ private theorem binWord_i32 (op : Core.BinOp) (a b : Nat) (v : Val) (ha : a < 42
   have h64 : Width.w64.bits = 64 := rfl
   have wa := word_i32_mod ha; have wb := word_i32_mod hb
   have la := word_i32_lt ha; have lb := word_i32_lt hb
-  have size : Scalar.size .w64 .i32 = 4294967296 := rfl
+  have size : Scalar.size .w64 .i32 = 2 ^ 32 := rfl
   simp only [BinOp.apply, Bool.eq_false_iff.mpr hs, Bool.and_false, Bool.false_eq_true,
     ↓reduceIte] at h
   cases op <;> simp only [BinOp.isSigned] at hs <;> try exact absurd trivial hs
@@ -383,7 +383,7 @@ private theorem binWord_i32 (op : Core.BinOp) (a b : Nat) (v : Val) (ha : a < 42
       Width.bytes, h64, ↓reduceIte, show (4 : Nat) < 8 from by decide]
     try rw [canonWord_i32_and]
     try rw [show ∀ w : BitVec Width.w64.bits, canonWord .w64 .i32 w =
-        BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 (w.toNat % 4294967296)) from canonWord_i32]
+        BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 (w.toNat % 2 ^ 32)) from canonWord_i32]
     refine congrArg (fun n => BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 n)) ?_; rw [← hn]
     have hmod64 : ∀ b, b < 32 →
         (BitVec.ofNat Width.w64.bits (Scalar.word .w64 .i32 b)).toNat % 64 = b :=
@@ -402,17 +402,17 @@ private theorem binWord_i32 (op : Core.BinOp) (a b : Nat) (v : Val) (ha : a < 42
     rw [size, BitVec.toNat_mul, BitVec.toNat_ofNat, BitVec.toNat_ofNat, h64, Nat.mod_eq_of_lt la,
       Nat.mod_eq_of_lt lb, Nat.mod_mod_of_dvd _ (by decide), Nat.mul_mod, wa, wb]
   case band =>
-    rw [show (4294967296 : Nat) = 2 ^ 32 from rfl, BitVec.toNat_and, Nat.and_mod_two_pow,
+    rw [BitVec.toNat_and, Nat.and_mod_two_pow,
       BitVec.toNat_ofNat, BitVec.toNat_ofNat, h64, Nat.mod_eq_of_lt la, Nat.mod_eq_of_lt lb,
-      ← show (4294967296 : Nat) = 2 ^ 32 from rfl, wa, wb]
+      wa, wb]
   case bor =>
-    rw [show (4294967296 : Nat) = 2 ^ 32 from rfl, BitVec.toNat_or, Nat.or_mod_two_pow,
+    rw [BitVec.toNat_or, Nat.or_mod_two_pow,
       BitVec.toNat_ofNat, BitVec.toNat_ofNat, h64, Nat.mod_eq_of_lt la, Nat.mod_eq_of_lt lb,
-      ← show (4294967296 : Nat) = 2 ^ 32 from rfl, wa, wb]
+      wa, wb]
   case bxor =>
-    rw [show (4294967296 : Nat) = 2 ^ 32 from rfl, BitVec.toNat_xor, Nat.xor_mod_two_pow,
+    rw [BitVec.toNat_xor, Nat.xor_mod_two_pow,
       BitVec.toNat_ofNat, BitVec.toNat_ofNat, h64, Nat.mod_eq_of_lt la, Nat.mod_eq_of_lt lb,
-      ← show (4294967296 : Nat) = 2 ^ 32 from rfl, wa, wb]
+      wa, wb]
 
 /-- On any full-word or unsigned type the Flat code of a binary operation is the operation, then
 its mask. -/
