@@ -127,20 +127,27 @@ a section that is not loaded. -/
   pure (some { name := name, def? := def?, global := info / 16 ≠ 0, size := size })
 
 /-- The kind of the relocation of an ELF type on a machine, among those the writer emits. -/
-@[expose] public def relocKindOf : Machine → Nat → Option RelocKind
-  | .x86_64, 1 => some .abs64
-  | .x86_64, 2 => some .pc32
-  | .x86_64, 4 => some .pc32
-  | .aarch64, 257 => some .abs64
-  | .aarch64, 261 => some .pc32
-  | .aarch64, 283 => some .call26
-  | .riscv64, 2 => some .abs64
-  | .riscv64, 57 => some .pc32
-  | .riscv64, 17 => some .jal
-  | .riscv32, 1 => some .abs32
-  | .riscv32, 57 => some .pc32
-  | .riscv32, 17 => some .jal
-  | _, _ => none
+@[expose] public def relocKindOf (machine : Machine) (rType : Nat) : Option RelocKind :=
+  match machine with
+  | .x86_64 =>
+    if rType = rX86_64_64 then some .abs64
+    else if rType = rX86_64_PC32 || rType = rX86_64_PLT32 then some .pc32
+    else none
+  | .aarch64 =>
+    if rType = rAArch64_ABS64 then some .abs64
+    else if rType = rAArch64_PREL32 then some .pc32
+    else if rType = rAArch64_CALL26 then some .call26
+    else none
+  | .riscv64 =>
+    if rType = rRiscv_64 then some .abs64
+    else if rType = rRiscv_32_PCREL then some .pc32
+    else if rType = rRiscv_JAL then some .jal
+    else none
+  | .riscv32 =>
+    if rType = rRiscv_32 then some .abs32
+    else if rType = rRiscv_32_PCREL then some .pc32
+    else if rType = rRiscv_JAL then some .jal
+    else none
 
 /-- The raw fields `(offset, symIdx, relocType, addend)` of the ELF relocation at `offset` for
 `w`. -/
@@ -173,13 +180,18 @@ a section that is not loaded. -/
     { sectionIdx := sectionIdx, offset := rOffset, symbol := kept.idxOf symIdx, kind := kind,
       addend := addend }
 
-/-- The object of an ELF relocatable file of width `w`, or a message saying why it is refused. -/
-@[expose] public def readRelocatableOf (w : WordWidth) (file : List UInt8) :
-    Except String Object := do
+/-- Check that `file` starts with the 8-byte ELF identification prefix for `w`. -/
+@[expose] public def checkElfIdent (w : WordWidth) (file : List UInt8) : Except String Unit :=
   if file.take 8 ≠ (ident w).take 8 then
     throw (match w with
       | .w32 => "not an ELF32 little-endian file"
       | .w64 => "not an ELF64 little-endian file")
+  else pure ()
+
+/-- The object of an ELF relocatable file of width `w`, or a message saying why it is refused. -/
+@[expose] public def readRelocatableOf (w : WordWidth) (file : List UInt8) :
+    Except String Object := do
+  checkElfIdent w file
   if readLe file 16 2 ≠ 1 then
     throw "not a relocatable file"
   let some machine := Machine.ofNumber w (readLe file 18 2)

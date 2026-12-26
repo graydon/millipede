@@ -709,14 +709,15 @@ public theorem readReloc_bytes {w : WordWidth} {obj : Object} {reloc : Reloc} {s
       at offset low high symbols hType
     have info : elfSymbolIndex obj reloc.symbol * 2 ^ 8 + relocType obj reloc < 2 ^ 32 := by
       simp only [elfSymbolIndex]; omega
+    have add32 : reloc.addend % (2 : Int) ^ 32 < (2 : Int) ^ 32 := by omega
+    simp only [Int.reducePow] at add32
     have fields :
       readLe (relocBytes .w32 obj reloc ++ rest) 0 4 = reloc.offset ∧
         readLe (relocBytes .w32 obj reloc ++ rest) 4 4 =
           elfSymbolIndex obj reloc.symbol * 2 ^ 8 + relocType obj reloc ∧
         readLe (relocBytes .w32 obj reloc ++ rest) 8 4 = (reloc.addend % 2 ^ 32).toNat := by
       simp [readLe_eq, relocBytes, wordBytes, relocSymShift, leInt32, drop_le_append,
-        take_le_append, leValue_le, offset, info,
-        (by omega : reloc.addend % 4294967296 < 4294967296)]
+        take_le_append, leValue_le, offset, info, add32]
     have addB :
       (if (reloc.addend % 2 ^ 32).toNat < 2 ^ 31 then ((reloc.addend % 2 ^ 32).toNat : Int)
         else ((reloc.addend % 2 ^ 32).toNat : Int) - 2 ^ 32) =
@@ -744,14 +745,15 @@ public theorem readReloc_bytes {w : WordWidth} {obj : Object} {reloc : Reloc} {s
       at offset low high symbols hType
     have info : elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc < 2 ^ 64 := by
       simp only [elfSymbolIndex]; omega
+    have add64 : reloc.addend % (2 : Int) ^ 64 < (2 : Int) ^ 64 := by omega
+    simp only [Int.reducePow] at add64
     have fields :
       readLe (relocBytes .w64 obj reloc ++ rest) 0 8 = reloc.offset ∧
         readLe (relocBytes .w64 obj reloc ++ rest) 8 8 =
           elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc ∧
         readLe (relocBytes .w64 obj reloc ++ rest) 16 8 = (reloc.addend % 2 ^ 64).toNat := by
       simp [readLe_eq, relocBytes, wordBytes, relocSymShift, leInt64, drop_le_append,
-        take_le_append, leValue_le, offset, info,
-        (by omega : reloc.addend % 18446744073709551616 < 18446744073709551616)]
+        take_le_append, leValue_le, offset, info, add64]
     have addB :
       (if (reloc.addend % 2 ^ 64).toNat < 2 ^ 63 then ((reloc.addend % 2 ^ 64).toNat : Int)
         else ((reloc.addend % 2 ^ 64).toNat : Int) - 2 ^ 64) =
@@ -1038,7 +1040,7 @@ public theorem readRelocatableOf_relocatableBytes {obj : Object} (wellFormed : W
             (headersOffset obj.machine.width obj + i * sectionHeaderSize obj.machine.width)) =
       default :: fileHeaders obj.machine.width obj :=
     sectionHeaders_relocatableBytes (fun k inRange => fileHeaders_fit wellFormed inRange)
-  simp only [readRelocatableOf,
+  simp only [readRelocatableOf, checkElfIdent,
     show (relocatableBytes obj).take 8 = (ident obj.machine.width).take 8 by
       rw [relocatableBytes, FileHeader.read_magic],
     show readLe (relocatableBytes obj) 16 2 = 1 by

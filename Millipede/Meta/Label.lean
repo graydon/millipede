@@ -88,17 +88,22 @@ def labelCall? (stx : Syntax) (callee? : Option Name) (args : Array Term) (expec
 
 /-! ## Labels in types -/
 
+/-- If `e` is `Millipede.Labeled ℓ T`, validate `ℓ` and return `some (ℓ, T)`; otherwise `none`. -/
+def labeledParts? (e : Expr) : MetaM (Option (Expr × Expr)) := do
+  unless e.isAppOfArity ``Millipede.Labeled 3 do return none
+  let label := e.getArg! 1
+  if (label.hasFVar && !label.isFVar) || label.hasMVar then
+    throwError "the label{indentExpr label}\nmust be known before the program runs, or be a label \
+      variable"
+  return some (label, e.getArg! 2)
+
 /-- The labels written in the Lean type `e`: the label of each `Labeled ℓ T` in it, in the
 arguments of the types it applies, in the fields of the structures and enums it names, and in the
 reducible definitions it unfolds to. `seen` holds the user types already read. -/
 partial def exprLabels (e : Expr) : StateT NameSet MetaM (List Expr) := do
   let e ← instantiateMVars e
-  if e.isAppOfArity ``Millipede.Labeled 3 then
-    let label := e.getArg! 1
-    if (label.hasFVar && !label.isFVar) || label.hasMVar then
-      throwError "the label{indentExpr label}\nmust be known before the program runs, or be a label \
-        variable"
-    return label :: (← exprLabels (e.getArg! 2))
+  if let some (label, inner) ← labeledParts? e then
+    return label :: (← exprLabels inner)
   let some c := e.getAppFn.constName? | return []
   let fromArgs ← e.getAppArgs.toList.flatMapM exprLabels
   let env ← getEnv
@@ -173,12 +178,8 @@ def ExprLabelTree.prepend (l : Expr) : ExprLabelTree → ExprLabelTree
 struct` types keep one branch per field while other types collect labels at a leaf. -/
 partial def exprLabelTree (mty? : Option MTy) (e : Expr) : StateT NameSet MetaM ExprLabelTree := do
   let e ← instantiateMVars e
-  if e.isAppOfArity ``Millipede.Labeled 3 then
-    let label := e.getArg! 1
-    if (label.hasFVar && !label.isFVar) || label.hasMVar then
-      throwError "the label{indentExpr label}\nmust be known before the program runs, or be a label \
-        variable"
-    return (← exprLabelTree mty? (e.getArg! 2)).prepend label
+  if let some (label, inner) ← labeledParts? e then
+    return (← exprLabelTree mty? inner).prepend label
   if let some (.struct _ mfields) := mty? then
     if let some c := e.getAppFn.constName? then
       let env ← getEnv

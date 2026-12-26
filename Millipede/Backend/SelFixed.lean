@@ -83,11 +83,6 @@ private theorem mapM_getElem {α β : Type} {f : α → Option β} :
     | zero => simpa using hy
     | succ i => simpa using rest.2 i (by simpa using h) (by simpa using h')
 
-/-- The model's number of a system call names it back, and the number is below `2^64`. -/
-private theorem genericNumber_canonical {number native : Nat} (h : genericNumber number = some native) :
-    genericCanonical native = some number ∧ number < 2 ^ 64 := by
-  unfold genericNumber at h; split at h <;> cases h <;> decide
-
 namespace SelTarget
 
 open Millipede.Lin (Loc)
@@ -230,8 +225,7 @@ public theorem SetupFacts.runs {argRegs : List t.Reg} {numReg : t.Reg} {numCode 
       moved
   obtain ⟨next, runNum, numHeld⟩ := facts.number native moved'
   have hltNum : number < 2 ^ t.wordBits := by
-    have h32 : number < 2 ^ 32 := by
-      unfold genericNumber at hnative; split at hnative <;> cases hnative <;> decide
+    have h32 : number < 2 ^ 32 := (genericNumber_canonical hnative).2
     rcases facts.moveLaws.wordBits_eq with h | h <;> rw [h] <;> omega
   refine
     ⟨next, run.append runNum.straight,

@@ -352,10 +352,10 @@ theorem load_ok {machine : Machine} {config : LoadConfig} {file : List UInt8} {l
         Loaded.ofSegments config
           ((headers.filter fun header => header.type = ptLoad).map (segmentMapping file bias))
           (bias + readLe file 24 (wordBytes w)) := by
-  unfold load at loads
+  unfold load checkElfIdent at loads
   simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
     false_or] at loads
-  obtain ⟨-, -, -, -, -, _, -, -, _, checked, -, final⟩ := loads
+  obtain ⟨_, -, -, -, -, -, _, -, -, _, checked, -, final⟩ := loads
   simp only [pure, Except.pure, Except.ok.injEq] at final
   exact ⟨checked, final.symm⟩
 
@@ -439,10 +439,10 @@ public theorem load_bias_aligned {machine : Machine} {config : LoadConfig} {imag
     (independent : image.positionIndependent = true) : config.loadBias % pageSize = 0 := by
   have ft : readLe (executableBytes image) 16 2 = 3 := by
     rw [executableBytes_fileType, independent]; rfl
-  unfold ObjectFormat.elf load at loads
+  unfold ObjectFormat.elf load checkElfIdent at loads
   simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
     false_or] at loads
-  obtain ⟨-, -, -, -, aligned, -⟩ := loads
+  obtain ⟨_, -, -, -, -, aligned, -⟩ := loads
   simpa [ft] using aligned
 
 /-- An image `imageFits` accepts fits the fields of its ELF executable. -/
@@ -473,10 +473,10 @@ public theorem load_mappings {machine : Machine} {config : LoadConfig} {file : L
       ∀ mapping ∈ loaded.mappings,
         mapping.bytes.length ≤ mapping.region.size ∧
           mapping.region.base + mapping.region.size ≤ addrMax machine.width := by
-  unfold ObjectFormat.elf load at loads
+  unfold ObjectFormat.elf load checkElfIdent at loads
   simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
     false_or] at loads
-  obtain ⟨-, -, -, -, -, _, loop, -, _, checked, disjoint, final⟩ := loads
+  obtain ⟨_, -, -, -, -, -, _, loop, -, _, checked, disjoint, final⟩ := loads
   simp only [pure, Except.pure, Except.ok.injEq] at final
   subst final
   refine ⟨by simpa using disjoint, ?_⟩

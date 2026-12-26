@@ -24,11 +24,7 @@ private theorem stepEvents_nil {next : MachState} (running : next.exitStatus = n
 public theorem linuxSyscallArity_lt {number arity : Nat}
     (modelled : linuxSyscallArity number = some arity) :
     (BitVec.ofNat 64 number).toNat = number := by
-  unfold linuxSyscallArity at modelled
-  split at modelled <;>
-    first
-    | rfl
-    | cases modelled
+  exact Nat.mod_eq_of_lt (by have := (linuxSyscallArity_bounds modelled).1; omega)
 
 /-- **A step adds at most one event, which ends the process exactly when the step does.** A step
 either keeps the world and the exit status, or makes a system call, whose one event ends the

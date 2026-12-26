@@ -815,7 +815,8 @@ private theorem exit_realises (call : RuntimeCall) (he : call.Entered) (hnum : c
     simp only [kernel32Call, bind, pure, hrs5,
       (by
           rw [h48]; omega : (rsp - 48).toNat % 16 = 8),
-      hwS, hpop5, hrcx5, systemCall, linuxSyscall, hsy, hw5', linuxSyscallArity, linuxSyscallExits,
+      hwS, hpop5, hrcx5, systemCall, linuxSyscall, hsy, hw5', linuxSyscallArity, linuxBufferSlots,
+      Option.map_some, linuxSyscallExits,
       show (60#64).toNat = 60 from rfl, hm, hp5 s5.mem, List.head?, Option.bind_some, decide_true,
       Bool.true_or, ↓reduceIte]
     simp [SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.definedIn, setReg, final]

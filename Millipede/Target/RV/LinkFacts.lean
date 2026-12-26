@@ -21,12 +21,8 @@ private theorem stepEvents_nil {xlen : Nat} {next : MachState xlen}
 /-- A system call the model supports has a number below `2^xlen`. -/
 private theorem arity_lt {xlen : Nat} (hx : xlen = 32 ∨ xlen = 64) {number arity : Nat}
     (h : linuxSyscallArity number = some arity) : number < 2 ^ xlen := by
-  rcases hx with rfl | rfl <;>
-    { unfold linuxSyscallArity at h
-      split at h <;>
-        first
-        | omega
-        | cases h }
+  have hlt := (linuxSyscallArity_bounds h).1
+  rcases hx with rfl | rfl <;> omega
 
 /-- **A step adds at most one event, which ends the process exactly when the step does.** -/
 public theorem step_events_of {W : Type} {xlen : Nat} (hx : xlen = 32 ∨ xlen = 64)

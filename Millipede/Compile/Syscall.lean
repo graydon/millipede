@@ -163,38 +163,19 @@ one it writes, and every other call touches no memory. -/
     | none => { inputs := [], output := none }
 
 /-- The number of argument words of each modelled Linux system call, by its number on x86-64,
-which Core and every level down to Lin use to name a system call on every target. It is the count
-`linuxBufferSlots` gives, as `linuxSyscallArity_slots` checks. -/
-@[expose] public def linuxSyscallArity : Nat → Option Nat
-  | 0 => some 3
-  | 1 => some 3
-  | 3 => some 1
-  | 8 => some 3
-  | 17 => some 4
-  | 18 => some 4
-  | 41 => some 3
-  | 42 => some 3
-  | 44 => some 6
-  | 49 => some 3
-  | 50 => some 2
-  | 60 => some 1
-  | 112 => some 0
-  | 217 => some 3
-  | 231 => some 1
-  | 292 => some 3
-  | 318 => some 3
-  | _ => none
+which Core and every level down to Lin use to name a system call on every target. Derived from
+`linuxBufferSlots`. -/
+@[expose] public def linuxSyscallArity (number : Nat) : Option Nat :=
+  (linuxBufferSlots number).map (·.1)
 
 /-- The arity of each modelled system call is the count of its words in `linuxBufferSlots`. -/
 private theorem linuxSyscallArity_slots (number : Nat) :
-    linuxSyscallArity number = (linuxBufferSlots number).map (·.1) := by
-  unfold linuxSyscallArity linuxBufferSlots
-  split <;> rfl
+    linuxSyscallArity number = (linuxBufferSlots number).map (·.1) := rfl
 
 /-- Every modelled system call has an x86-64 number below `2 ^ 32` and at most six arguments. -/
 public theorem linuxSyscallArity_bounds {number arity : Nat}
     (h : linuxSyscallArity number = some arity) : number < 2 ^ 32 ∧ arity ≤ 6 := by
-  unfold linuxSyscallArity at h; split at h <;> cases h <;> decide
+  unfold linuxSyscallArity linuxBufferSlots at h; split at h <;> cases h <;> decide
 
 /-- Whether a system call, by its number on x86-64, ends the process. -/
 @[expose] public def linuxSyscallExits (number : Nat) : Bool :=
