@@ -45,6 +45,14 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
     running
   - **Track Refactor-TargetProofs (`taskset -c 18-23`):** deduplicate & shrink `Target/X64/`
     and `Target/A64/` selection/encoding/round-trip proofs (strictly negative LOC) — running
+  - **Track NEXT-CT-Lower (`taskset -c 24-29`):** extend Core leakage-trace noninterference
+    through `lower` to `Flat` (`Backend/FlatLeakage.lean`, `Compile/LowerCt.lean`,
+    `Tests/LowerCt.lean`) — running
+  - **Track NEXT-ExpSoundFits (`taskset -c 30-35`):** carry `ValFits`/`StoreFits` invariant
+    through `Typed.Exp.sound` & `Exp.agrees` (`Translate/Sound*.lean`,
+    `Tests/TranslateFits.lean`) — running
+  - **Track Refactor-BackendProofs (`taskset -c 42-47`):** deduplicate & shrink
+    `Backend/{Pipeline,Linearize,AllocCheck,RegAlloc}*` proofs (strictly negative LOC) — running
   - **Track NEXT-CT-Core (`12b67acb` -> `58e629c2`):** landed on `main` (`Core/Leakage.lean`,
     `Compile/CtSound.lean`, `Tests/CtSound.lean`; `gate: green` 28/28)
   - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
