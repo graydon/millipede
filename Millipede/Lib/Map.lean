@@ -806,6 +806,282 @@ mp prove Map.clear by
   all_goals grind [Map.clear.Post, Full, Map.get_of_none_full, Map.size_of_none_full, MapWf.remove,
     MapWf.vacate, Vector.getElem?_set]
 
+/-! ## Pure functional model and refinement -/
+
+namespace Map
+
+/-- Pure association-list model of a map, listing each full slot's `(key, val)` pair. -/
+@[expose] public def toAssoc (m : Map V n) : List (Nat × V) :=
+  (List.range n).filterMap fun i =>
+    if Full m.tags i then
+      (m.vals[i]?).map fun v => (keyOf m.keys i, v)
+    else none
+
+/-- Pure functional insertion into an association list, replacing any existing entry for `k`. -/
+@[expose] public def assocInsert (l : List (Nat × V)) (k : Nat) (v : V) : List (Nat × V) :=
+  (k, v) :: l.filter (fun p => p.1 != k)
+
+/-- Pure functional deletion from an association list, removing any entry for `k`. -/
+@[expose] public def assocDelete (l : List (Nat × V)) (k : Nat) : List (Nat × V) :=
+  l.filter (fun p => p.1 != k)
+
+private theorem nodupKeys_filterMap {l : List Nat} (hl : l.Nodup) {f : Nat → Option (Nat × V)}
+    (hinj : ∀ i ∈ l, ∀ j ∈ l, ∀ p q, f i = some p → f j = some q → p.1 = q.1 → i = j) :
+    ((l.filterMap f).map Prod.fst).Nodup := by
+  induction l with
+  | nil => simp
+  | cons i l ih =>
+    simp only [List.nodup_cons] at hl
+    have ih' := ih hl.2 fun a ha b hb => hinj a (by simp [ha]) b (by simp [hb])
+    simp only [List.filterMap_cons]
+    cases hi : f i with
+    | none => exact ih'
+    | some p =>
+      simp only [List.map_cons, List.nodup_cons]
+      refine ⟨?_, ih'⟩
+      intro hmem
+      simp only [List.mem_map, List.mem_filterMap] at hmem
+      rcases hmem with ⟨q, ⟨j, hj, hfj⟩, hq⟩
+      have heq := hinj i (by simp) j (by simp [hj]) p q hi hfj hq.symm
+      exact hl.1 (heq ▸ hj)
+
+/-- Every key appears at most once in `m.toAssoc`. -/
+public theorem toAssoc_nodupKeys (m : Map V n) : (m.toAssoc.map Prod.fst).Nodup := by
+  refine nodupKeys_filterMap List.nodup_range fun i hi j hj p q hp hq hpk => ?_
+  simp only [List.mem_range] at hi hj
+  by_cases hfi : Full m.tags i <;> by_cases hfj : Full m.tags j
+  · simp only [hfi, hfj, ↓reduceIte, Option.map_eq_some_iff] at hp hq
+    rcases hp with ⟨vi, _, rfl⟩
+    rcases hq with ⟨vj, _, rfl⟩
+    exact m.wf.2.1 i hi j hj ⟨hfi, hfj, hpk⟩
+  · simp [hfj] at hq
+  · simp [hfi] at hp
+  · simp [hfi] at hp
+
+/-- A pair `(k, v)` is in `m.toAssoc` iff `m.get k = some v`. -/
+public theorem mem_toAssoc_iff (m : Map V n) (k : Nat) (v : V) :
+    (k, v) ∈ m.toAssoc ↔ m.get k = some v := by
+  constructor
+  · intro hmem
+    simp only [toAssoc, List.mem_filterMap, List.mem_range] at hmem
+    rcases hmem with ⟨i, hi, hfi⟩
+    by_cases hfull : Full m.tags i
+    · simp only [hfull, ↓reduceIte, Option.map_eq_some_iff, Prod.mk.injEq] at hfi
+      rcases hfi with ⟨v', hv', rfl, rfl⟩
+      rw [get_slot hi hfull, hv']
+    · simp [hfull] at hfi
+  · intro hget
+    unfold get at hget
+    simp only [Bool.decide_and] at hget
+    cases hf : (List.range n).find? (fun i => decide (Full m.tags i) && decide (keyOf m.keys i = k)) with
+    | none => simp [hf] at hget
+    | some i =>
+      have hi := List.mem_range.mp (List.mem_of_find?_eq_some hf)
+      have hp := List.find?_some hf
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hp
+      rw [hf] at hget
+      simp only [Option.bind_some] at hget
+      simp only [toAssoc, List.mem_filterMap, List.mem_range]
+      exact ⟨i, hi, by simp [hp.1, hp.2, hget]⟩
+
+private theorem lookup_eq_some_iff_of_nodup :
+    ∀ {l : List (Nat × V)}, (l.map Prod.fst).Nodup →
+      ∀ k v, List.lookup k l = some v ↔ (k, v) ∈ l
+  | [], _, _, _ => by simp [List.lookup]
+  | (a, b) :: l, hnd, k, v => by
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    simp only [List.lookup, List.mem_cons, Prod.mk.injEq]
+    by_cases hka : k == a
+    · have hka' : k = a := beq_iff_eq.mp hka
+      subst hka'
+      simp only [beq_self_eq_true, Option.some.injEq]
+      constructor
+      · rintro rfl
+        exact Or.inl ⟨trivial, rfl⟩
+      · rintro (⟨_, rfl⟩ | hmem)
+        · rfl
+        · exact absurd (List.mem_map.mpr ⟨(k, v), hmem, rfl⟩) hnd.1
+    · have hne : k ≠ a := fun h => hka (beq_iff_eq.mpr h)
+      simp only [hka, lookup_eq_some_iff_of_nodup hnd.2 k v]
+      simp [hne]
+
+/-- Looking up `k` in `m.toAssoc` agrees with `m.get k`. -/
+public theorem lookup_toAssoc (m : Map V n) (k : Nat) :
+    List.lookup k m.toAssoc = m.get k := by
+  apply Option.ext
+  intro v
+  rw [lookup_eq_some_iff_of_nodup (toAssoc_nodupKeys m) k v, mem_toAssoc_iff]
+
+private theorem length_filterMap_ite {l : List Nat} (p : Nat → Bool)
+    (g : Nat → Option (Nat × V)) (hg : ∀ i ∈ l, p i = true → (g i).isSome) :
+    (l.filterMap (fun i => if p i then g i else none)).length = l.countP p := by
+  induction l with
+  | nil => simp
+  | cons i l ih =>
+    have ih' := ih fun j hj hp => hg j (by simp [hj]) hp
+    by_cases hp : p i = true
+    · obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (hg i (by simp) hp)
+      simp [hp, hv, ih']
+    · have hpf : p i = false := Bool.eq_false_iff.mpr hp
+      simp [hpf, ih']
+
+/-- The length of `m.toAssoc` equals `m.size`. -/
+public theorem toAssoc_length (m : Map V n) : m.toAssoc.length = m.size := by
+  unfold toAssoc
+  rw [show (fun i => if Full m.tags i then Option.map (fun v => (keyOf m.keys i, v)) m.vals[i]? else none) =
+      (fun i => if decide (Full m.tags i) = true then
+        Option.map (fun v => (keyOf m.keys i, v)) m.vals[i]? else none) by
+      funext i; simp]
+  rw [length_filterMap_ite (fun i => decide (Full m.tags i))
+    (fun i => (m.vals[i]?).map fun v => (keyOf m.keys i, v))]
+  · suffices h : ∀ k ≤ n,
+        (List.range k).countP (fun i => decide (Full m.tags i)) = (m.tags.toList.take k).count 1 by
+      have hn := h n (Nat.le_refl n)
+      rw [List.take_of_length_le (by simp)] at hn
+      exact hn
+    intro k hk
+    induction k with
+    | zero => simp
+    | succ k ih =>
+      have hk' : k < m.tags.toList.length := by simp; omega
+      rw [List.range_succ, List.countP_append, ih (by omega), List.take_succ_eq_append_getElem hk',
+        List.count_append]
+      simp [Full, Vector.getElem?_eq_getElem (by omega : k < n), List.count_cons, beq_iff_eq]
+  · intro i hi hfull
+    rw [List.mem_range] at hi
+    simp [Vector.getElem?_eq_getElem hi]
+
+/-- Looking up `x` after `assocInsert` returns `some v` for `k` and delegates otherwise. -/
+public theorem lookup_assocInsert (l : List (Nat × V)) (k : Nat) (v : V) (x : Nat) :
+    List.lookup x (assocInsert l k v) = if x = k then some v else List.lookup x l := by
+  unfold assocInsert
+  by_cases hxk : x = k
+  · subst hxk
+    simp [List.lookup]
+  · have hxb : (x == k) = false := beq_false_of_ne hxk
+    simp only [List.lookup, hxb, hxk]
+    induction l with
+    | nil => simp [List.lookup]
+    | cons p l ih =>
+      rcases p with ⟨a, b⟩
+      by_cases hak : a = k
+      · subst hak
+        simp [List.lookup, hxb, ih]
+      · have hab : (a != k) = true := bne_iff_ne.mpr hak
+        simp only [List.filter_cons, hab, ↓reduceIte, List.lookup]
+        by_cases hxa : x == a <;> simp [hxa, ih]
+
+/-- Looking up `x` after `assocDelete` returns `none` for `k` and delegates otherwise. -/
+public theorem lookup_assocDelete (l : List (Nat × V)) (k : Nat) (x : Nat) :
+    List.lookup x (assocDelete l k) = if x = k then none else List.lookup x l := by
+  unfold assocDelete
+  induction l with
+  | nil => simp [List.lookup]
+  | cons p l ih =>
+    rcases p with ⟨a, b⟩
+    by_cases hak : a = k
+    · subst hak
+      by_cases hxa : x = a
+      · subst hxa; simp [ih]
+      · have hxb' : (x == a) = false := beq_false_of_ne hxa
+        simp [List.lookup, hxb', hxa, ih]
+    · have hab : (a != k) = true := bne_iff_ne.mpr hak
+      simp only [List.filter_cons, hab, ↓reduceIte, List.lookup]
+      by_cases hxa : x == a
+      · have hxa' : x = a := beq_iff_eq.mp hxa
+        subst hxa'
+        simp [hak]
+      · simp [hxa, ih]
+
+/-- An insertion update preserves key uniqueness, never loses live entries, and refines
+`assocInsert`. -/
+public theorem toAssoc_insert_refines {m m' : Map V n} {k : Nat} {v : V}
+    (hget : ∀ x, m'.get x = if x = k then some v else m.get x) :
+    (∀ x, List.lookup x m'.toAssoc = List.lookup x (assocInsert m.toAssoc k v)) ∧
+      (∀ x w, (x, w) ∈ m'.toAssoc ↔ (x = k ∧ w = v) ∨ (x ≠ k ∧ (x, w) ∈ m.toAssoc)) ∧
+      (m'.toAssoc.map Prod.fst).Nodup := by
+  refine ⟨fun x => ?_, fun x w => ?_, toAssoc_nodupKeys m'⟩
+  · rw [lookup_toAssoc, hget x, lookup_assocInsert, lookup_toAssoc]
+  · rw [mem_toAssoc_iff, hget x]
+    by_cases hxk : x = k
+    · subst hxk; simp [mem_toAssoc_iff, eq_comm]
+    · simp [hxk, mem_toAssoc_iff]
+
+/-- A deletion update preserves key uniqueness, never loses live entries, and refines
+`assocDelete`. -/
+public theorem toAssoc_delete_refines {m m' : Map V n} {k : Nat}
+    (hget : ∀ x, m'.get x = if x = k then none else m.get x) :
+    (∀ x, List.lookup x m'.toAssoc = List.lookup x (assocDelete m.toAssoc k)) ∧
+      (∀ x w, (x, w) ∈ m'.toAssoc ↔ x ≠ k ∧ (x, w) ∈ m.toAssoc) ∧
+      (m'.toAssoc.map Prod.fst).Nodup := by
+  refine ⟨fun x => ?_, fun x w => ?_, toAssoc_nodupKeys m'⟩
+  · rw [lookup_toAssoc, hget x, lookup_assocDelete, lookup_toAssoc]
+  · rw [mem_toAssoc_iff, hget x]
+    by_cases hxk : x = k
+    · subst hxk; simp
+    · simp [hxk, mem_toAssoc_iff]
+
+/-- A cleared map has an empty association-list model. -/
+public theorem toAssoc_clear_eq {m' : Map V n} (hget : ∀ x, m'.get x = none) :
+    m'.toAssoc = [] := by
+  cases h : m'.toAssoc with
+  | nil => rfl
+  | cons p l =>
+    exfalso
+    have hmem : p ∈ m'.toAssoc := by simp [h]
+    have hg := (mem_toAssoc_iff m' p.1 p.2).mp hmem
+    rw [hget p.1] at hg
+    simp at hg
+
+/-- `Map.find`'s postcondition refines `List.lookup` on `m.toAssoc`. -/
+public theorem find_refines_toAssoc {m : Map V n} {k : UInt64} {res : Result Unit V}
+    (h : Map.find.Post m k res) :
+    (∀ v, res = ok v → List.lookup k.toNat m.toAssoc = some v) ∧
+      (res = err () → List.lookup k.toNat m.toAssoc = none) := by
+  simpa [Map.find.Post, lookup_toAssoc] using h
+
+/-- `Map.insert`'s postcondition refines `assocInsert` on `m.toAssoc`. -/
+public theorem insert_refines_toAssoc {m m' : Map V n} {k : UInt64} {v : V} {res : Result Unit Unit}
+    (h : Map.insert.Post m k v res m') :
+    (res = ok () →
+        (∀ x, List.lookup x m'.toAssoc = List.lookup x (assocInsert m.toAssoc k.toNat v)) ∧
+          m'.toAssoc.length =
+            if List.lookup k.toNat m.toAssoc = none then m.toAssoc.length + 1
+            else m.toAssoc.length) ∧
+      (res = err () → List.lookup k.toNat m.toAssoc = none ∧ m.toAssoc.length = n) := by
+  simp only [Map.insert.Post] at h
+  refine ⟨fun hok => ?_, fun herr => ?_⟩
+  · obtain ⟨hget, hsz⟩ := h.1.1 hok
+    refine ⟨(toAssoc_insert_refines hget).1, ?_⟩
+    rw [toAssoc_length, toAssoc_length, lookup_toAssoc]
+    exact hsz
+  · obtain ⟨hnone, hsz⟩ := h.1.2 herr
+    rw [lookup_toAssoc, toAssoc_length]
+    exact ⟨hnone, hsz⟩
+
+/-- `Map.remove`'s postcondition refines `assocDelete` on `m.toAssoc`. -/
+public theorem remove_refines_toAssoc {m m' : Map V n} {k : UInt64} {res : Result Unit Unit}
+    (h : Map.remove.Post m k res m') :
+    (res = ok () →
+        (∀ x, List.lookup x m'.toAssoc = List.lookup x (assocDelete m.toAssoc k.toNat)) ∧
+          m'.toAssoc.length + 1 = m.toAssoc.length) ∧
+      (res = err () → List.lookup k.toNat m.toAssoc = none) := by
+  simp only [Map.remove.Post] at h
+  refine ⟨fun hok => ?_, fun herr => ?_⟩
+  · obtain ⟨hget, hsz⟩ := h.1.1 hok
+    refine ⟨(toAssoc_delete_refines hget).1, ?_⟩
+    rw [toAssoc_length, toAssoc_length]
+    exact hsz
+  · rw [lookup_toAssoc]
+    exact h.1.2 herr
+
+/-- `Map.clear`'s postcondition empties `m'.toAssoc`. -/
+public theorem clear_refines_toAssoc {m m' : Map V n} (h : Map.clear.Post m () m') :
+    m'.toAssoc = [] :=
+  toAssoc_clear_eq h.1
+
+end Map
+
 end Millipede.Lib
 
 mp unit

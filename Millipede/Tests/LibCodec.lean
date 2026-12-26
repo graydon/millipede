@@ -910,6 +910,81 @@ Classical.choice, Quot.sound]
 #guard_msgs (whitespace := lax) in
 #print axioms Millipede.Tests.LibCodec.decodeDemoPacket.spec
 
+/-! ## Canonical parsing and non-malleability tests -/
+
+section CanonicalTests
+
+example : Canonical u8 fmtU8 := canonical_u8
+example : Canonical be2 (fmtBE 2) := canonical_be2
+example : Canonical be4 (fmtBE 4) := canonical_be4
+example : Canonical be8 (fmtBE 8) := canonical_be8
+example : Canonical le2 (fmtLE 2) := canonical_le2
+example : Canonical le4 (fmtLE 4) := canonical_le4
+example : Canonical le8 (fmtLE 8) := canonical_le8
+example : Canonical u32BE (fun v => fmtBE 4 v.toNat) := canonical_u32BE
+example : Canonical u64BE (fun v => fmtBE 8 v.toNat) := canonical_u64BE
+example : Canonical (take 4) id := canonical_take 4
+example : Canonical (lengthPrefixed 64) fmtLengthPrefixed := canonical_lengthPrefixed 64
+example : Canonical (takeWhile isLowerAscii) id := canonical_takeWhile isLowerAscii
+example : Canonical (splitByte 0x20) (fun pref => pref ++ [0x20]) := canonical_splitByte 0x20
+example : Canonical (allSat isLowerAscii) id := canonical_allSat isLowerAscii
+
+private def taggedFrameParser : Parser (Nat × List UInt8) :=
+  seqRightP (tag [0x4d, 0x50])
+    (bindP be2 fun ver => mapP (ver, ·) (lengthPrefixed 64))
+
+private def fmtTaggedFrame : Format (Nat × List UInt8) :=
+  fun (ver, payload) => [0x4d, 0x50] ++ fmtBE 2 ver ++ fmtLengthPrefixed payload
+
+private theorem canonical_taggedFrameParser : Canonical taggedFrameParser fmtTaggedFrame := by
+  unfold taggedFrameParser fmtTaggedFrame
+  exact canonical_seqRightP (canonical_tag [0x4d, 0x50])
+    (canonical_pair canonical_be2 (fun _ => canonical_lengthPrefixed 64))
+
+example {b₁ b₂ : List UInt8} {v : Nat × List UInt8}
+    (h₁ : taggedFrameParser b₁ = some (v, []))
+    (h₂ : taggedFrameParser b₂ = some (v, [])) : b₁ = b₂ :=
+  canonical_unique canonical_taggedFrameParser h₁ h₂
+
+example {b extra : List UInt8} {v : Nat × List UInt8}
+    (h₁ : taggedFrameParser b = some (v, []))
+    (h₂ : taggedFrameParser (b ++ extra) = some (v, [])) : extra = [] :=
+  canonical_no_trailing canonical_taggedFrameParser h₁ h₂
+
+example {f₁ f₂ : List UInt8} {v : Nat}
+    (h₁ : within f₁ be4 = some v) (h₂ : within f₂ be4 = some v) : f₁ = f₂ :=
+  canonical_within_unique canonical_be4 h₁ h₂
+
+example {bs tail : List UInt8} {v : Nat}
+    (h : Parser.be4 bs = some (v, tail)) : bs = Parser.fmtBE 4 v ++ tail :=
+  Millipede.Lib.Codec.readBE4_canonical h
+
+example {bs line tail : List UInt8}
+    (h : takeLine 32 bs = some (line, tail)) :
+    tail = [] ∧ (bs = line ++ [0x0d, 0x0a] ∨ bs = line ++ [0x0a]) :=
+  takeLine_eq_some_append 32 bs line tail h
+
+/--
+info: 'Millipede.Lib.Parser.canonical_unique' depends on axioms: [propext]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Millipede.Lib.Parser.canonical_unique
+
+/--
+info: 'Millipede.Lib.Parser.canonical_lengthPrefixed' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Millipede.Lib.Parser.canonical_lengthPrefixed
+
+/--
+info: '_private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.canonical_taggedFrameParser' depends on axioms: [propext,
+ Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Millipede.Tests.LibCodec.canonical_taggedFrameParser
+
+end CanonicalTests
+
 end Millipede.Tests.LibCodec
 
 mp unit
