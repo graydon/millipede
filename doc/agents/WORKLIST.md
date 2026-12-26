@@ -126,17 +126,19 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
   - **Track 1A — `F4.1`/`F4.2` (`a0a0e057`):** generic `Canonical` non-malleability combinators
     in `Lib/{Parser,Codec}.lean` + `Map.toAssoc` functional refinement in `Lib/Map.lean` +
     `Tests/{LibCodec,LibMap}.lean`.
+  - **Track 1D — Per-field `Secret` & `D3` CT/declassify audit (`d082bb37`):** per-field secrecy
+    in `Meta/Label.lean` / `Compile/LabelCheck.lean` + `ctCheck`/`coreReleasesAllowed`/
+    `auditProgram` + `Tests/MetaLabels.lean`.
 - **Active workstreams:**
   - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
     `poll` multiplexing loop) (`taskset -c 0-5`) — running
-  - **Track 1D — Per-field `Secret` & `D3` CT/declassify audit (`taskset -c 6-11`):**
-    `Meta/Label.lean` per-field secrecy / secret-root support + static Core `mp.constantTime` &
-    declassification-minimization audit — running
   - **Object/ELF 32/64-bit Symmetry Cleanup (`taskset -c 18-23`):** replace `Machine.is32Bit`
     `Bool` with 2-constructor `Obj.WordWidth` enum (`w32`/`w64`), rename asymmetric `foo`/`foo32`
     pairs in `Millipede/Object/` to `foo64`/`foo32` (or `WordWidth`-parameterized), and make
     docstrings/comments symmetric — running
+  - **Compile Hygiene Refactor (`taskset -c 12-17`):** 6h audit (`7769a041`) cleanup across
+    `Millipede/Compile/{Lower*,CCallProof}.lean` — running
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
