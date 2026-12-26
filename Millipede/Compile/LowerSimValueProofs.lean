@@ -753,12 +753,8 @@ private def unMake (width : Width) (op : Core.UnOp) (ty : Scalar) (a : Flat.Oper
   | .not, s => .bin t .bxor a (.imm (s.word width (s.size width - 1)))
   | .toU8W, _ => .bin t .band a (.imm 255)
   | .toU64, .i32 | .toUsize, .i32 =>
-    if width.bits = 64 then .bin t .band a (.imm 4294967295) else .mov t a
-  | .convW target, _ =>
-    if target.bytes width < width.bytes then
-      if target.signed then .seq (.mov t a) (canonOf width target t)
-      else .bin t .band a (.imm (target.size width - 1))
-    else .mov t a
+    if width.bits = 64 then .bin t .band a (.imm u32Mask) else .mov t a
+  | .convW target, _ => convWNarrow width target t a
   | _, _ => .mov t a
 
 private theorem unMake_convW (width : Width) (target ty : Scalar) (a : Flat.Operand) (t : Nat) :
@@ -792,16 +788,16 @@ public theorem Reaches.bin_to {w : Nat} {ctx : Flat.Ctx w} {st : Flat.State w} {
   h ▸ Reaches.bin st t op lhs rhs
 
 /-- Complementing an `Int32`'s word gives the word of its complement on 64-bit. -/
-private theorem not_i32 {x : Nat} (hx : x < 4294967296) :
+private theorem not_i32 {x : Nat} (hx : x < 2 ^ 32) :
     BitVec.ofNat 64 (Scalar.word .w64 .i32 x) ^^^
-        BitVec.ofNat 64 (Scalar.word .w64 .i32 4294967295) =
-      BitVec.ofNat 64 (Scalar.word .w64 .i32 (4294967295 - x)) := by
+        BitVec.ofNat 64 (Scalar.word .w64 .i32 (2 ^ 32 - 1)) =
+      BitVec.ofNat 64 (Scalar.word .w64 .i32 (2 ^ 32 - 1 - x)) := by
   have := congrArg BitVec.toNat
     (BitVec.xor_allOnes (x := BitVec.ofNat 64 (Scalar.word .w64 .i32 x)))
   simp only [BitVec.toNat_xor, BitVec.toNat_ofNat, BitVec.toNat_allOnes, BitVec.toNat_not] at this
   apply BitVec.eq_of_toNat_eq; simp only [BitVec.toNat_xor, BitVec.toNat_ofNat] at this ⊢
-  rw [show Scalar.word .w64 .i32 4294967295 = 18446744073709551615 from rfl,
-    show (18446744073709551615 : Nat) % 2 ^ 64 = 2 ^ 64 - 1 from rfl, this]
+  rw [show Scalar.word .w64 .i32 (2 ^ 32 - 1) = 2 ^ 64 - 1 from rfl,
+    show (2 ^ 64 - 1 : Nat) % 2 ^ 64 = 2 ^ 64 - 1 from rfl, this]
   dsimp only [Width.w64]; simp only [Scalar.word, Width.bits]; split <;> split <;> omega
 
 /-- A unary operation of its type gives a scalar of its result type, whose word its code computes
@@ -917,7 +913,7 @@ private theorem un_reaches {ctx : Flat.Ctx width.bits} {st : Flat.State width.bi
               | exact mask_ofNat x 8 (by omega))⟩
   · have e₃ : x < 2 → BitVec.ofNat 64 x ^^^ BitVec.ofNat 64 1 = BitVec.ofNat 64 (1 - x) := fun lt =>
       by rcases (show x = 0 ∨ x = 1 by omega) with rfl | rfl <;> decide
-    have wl : ty.word ⟨64, Or.inr rfl⟩ x < 18446744073709551616 := Scalar.word_lt hx
+    have wl : ty.word ⟨64, Or.inr rfl⟩ x < 2 ^ 64 := Scalar.word_lt hx
     cases op
     case conv target =>
       obtain ⟨y, rfl, lt, wy⟩ := Core.UnOp.conv_word h hx
@@ -957,18 +953,18 @@ private theorem un_reaches {ctx : Flat.Ctx width.bits} {st : Flat.State width.bi
             (by
               simp only [Operand.eval_imm, ha, Flat.BinOp.eval]; exact mask_ofNat _ 32 (by omega))
       · refine (Reaches.mov (ctx := ctx) st t a).seq ⟨2, ?_⟩
-        have mod32 : ty.word .w64 x % 4294967296 = x % 4294967296 := by
+        have mod32 : ty.word .w64 x % 2 ^ 32 = x % 2 ^ 32 := by
           cases ty <;> dsimp only [Width.w64, Scalar.word, Width.bits] <;>
             first
             | rfl
             | (split
                · rfl
-               · simp only [Nat.add_mod, show (2 ^ 64 - 2 ^ 32 : Nat) % 4294967296 = 0 by decide,
+               · simp only [Nat.add_mod, show (2 ^ 64 - 2 ^ 32 : Nat) % 2 ^ 32 = 0 by decide,
                     Nat.add_zero, Nat.mod_mod])
-        rw [exec_canonOf_word ctx 0 .i32 t (x % 4294967296) _
+        rw [exec_canonOf_word ctx 0 .i32 t (x % 2 ^ 32) _
             (by simp [ha, Scalar.bytes, Width.bytes, Width.bits,
-              Nat.mod_mod_of_dvd _ (by decide : 4294967296 ∣ 2 ^ 64),
-              show Scalar.word ⟨64, Or.inr rfl⟩ ty x % 4294967296 = x % 4294967296 from mod32])]
+              Nat.mod_mod_of_dvd _ (by decide : 2 ^ 32 ∣ 2 ^ 64),
+              show Scalar.word ⟨64, Or.inr rfl⟩ ty x % 2 ^ 32 = x % 2 ^ 32 from mod32])]
         simpa [Frame.set_set, show (⟨64, Or.inr rfl⟩ : Width) = .w64 from rfl, mod32]
     all_goals cases ty
     case not.i32 =>
@@ -987,7 +983,7 @@ private theorem un_reaches {ctx : Flat.Ctx width.bits} {st : Flat.State width.bi
       refine
         ⟨rfl, by
           simp [valNumber, unResult, Scalar.size]; omega, fun t => Reaches.bin_to ?_⟩
-      simp only [Operand.eval_imm, ha, Flat.BinOp.eval, valNumber, unResult, Scalar.word]
+      simp only [Operand.eval_imm, ha, Flat.BinOp.eval, valNumber, unResult, Scalar.word, u32Mask]
       (first
         | rw [mask_ofNat _ 32 (by omega)]
         | rw [mask_ofNat _ 8 (by omega)]);
@@ -998,7 +994,7 @@ private theorem un_reaches {ctx : Flat.Ctx width.bits} {st : Flat.State width.bi
         ⟨rfl, by
           simp only [valNumber, unResult, Scalar.size]; exact lt, fun t => ?_⟩
       have hmov := Reaches.mov (ctx := ctx) st t a; rw [ha] at hmov
-      simp only [Scalar.word, show x < 2147483648 by omega, ↓reduceIte] at hmov; exact hmov
+      simp only [Scalar.word, show x < 2 ^ 31 by omega, ↓reduceIte] at hmov; exact hmov
     all_goals simp only [Scalar.word] at ha wl
     all_goals
       simp only [Core.UnOp.apply, reduceCtorEq] at h <;> (try split at h) <;>
@@ -1080,7 +1076,7 @@ public theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom
       obtain ⟨c₂, m₂, h₂, lowCode, hafter⟩ : ∃ c₂ m₂,
           toDestWide low.scope.width (Ty.scalar (unResult op ty)) low.dest (fun rlo rhi =>
             match op with
-            | .not => pure (seqs [.bin rlo .bxor alo (.imm 4294967295), .bin rhi .bxor ahi (.imm 4294967295)])
+            | .not => pure (seqs [.bin rlo .bxor alo (.imm u32Mask), .bin rhi .bxor ahi (.imm u32Mask)])
             | _ => pure (seqs [.mov rlo alo, .mov rhi ahi])) mid = .ok (c₂, m₂) ∧
           seqs [.tick 1, c, c₂] = low.code ∧ m₂ = low.after := by
         cases op <;>
@@ -1103,7 +1099,7 @@ public theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom
           (∀ rlo rhi (a₀ a₁ : Alloc) mc, mid.nextSlot ≤ rlo → mid.nextSlot ≤ rhi →
             rlo < a₀.nextSlot → rhi < a₀.nextSlot → rlo ≠ rhi →
             ((match op with
-            | .not => pure (seqs [.bin rlo .bxor alo (.imm 4294967295), .bin rhi .bxor ahi (.imm 4294967295)])
+            | .not => pure (seqs [.bin rlo .bxor alo (.imm u32Mask), .bin rhi .bxor ahi (.imm u32Mask)])
             | _ => pure (seqs [.mov rlo alo, .mov rhi ahi])) : M Flat.Stmt) a₀ = .ok (mc, a₁) →
             ∃ (fst' : Flat.State _) (charged : Nat), a₀.nextSlot ≤ a₁.nextSlot ∧ a₀.work + charged ≤ a₁.work ∧
               Reaches run.flat mc fst₁ { fst' with cost := fst'.cost + charged } ∧
@@ -1153,14 +1149,14 @@ public theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom
             refine ⟨2 ^ 64 - 1 - x, rfl, by simp [unResult, Scalar.size]; omega,
               fun rlo rhi a₀ a₁ mc hrlo_ge _ _ _ hrNe hmc => ?_⟩
             obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hmc
-            have h1 : (BitVec.ofNat 32 (x % 2 ^ 32) ^^^ BitVec.ofNat 32 4294967295) =
+            have h1 : (BitVec.ofNat 32 (x % 2 ^ 32) ^^^ BitVec.ofNat 32 u32Mask) =
                 BitVec.ofNat 32 ((2 ^ 64 - 1 - x) % 2 ^ 32) := by
-              rw [show (4294967295 : Nat) = 2 ^ 32 - 1 from rfl,
+              rw [show (u32Mask : Nat) = 2 ^ 32 - 1 from rfl,
                 xor_mask (w := 32) (k := 32) (by omega) (Nat.mod_lt _ (by decide))]
               congr 1; omega
-            have h2 : (BitVec.ofNat 32 (x / 2 ^ 32) ^^^ BitVec.ofNat 32 4294967295) =
+            have h2 : (BitVec.ofNat 32 (x / 2 ^ 32) ^^^ BitVec.ofNat 32 u32Mask) =
                 BitVec.ofNat 32 ((2 ^ 64 - 1 - x) / 2 ^ 32) := by
-              rw [show (4294967295 : Nat) = 2 ^ 32 - 1 from rfl,
+              rw [show (u32Mask : Nat) = 2 ^ 32 - 1 from rfl,
                 xor_mask (w := 32) (k := 32) (by omega) (by omega)]
               congr 1; omega
             have hahi1 : ahi.eval (fst₁.frame.set rlo (BitVec.ofNat 32 ((2 ^ 64 - 1 - x) % 2 ^ 32))) =
@@ -1172,7 +1168,7 @@ public theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom
                 erw [Frame.set_slots]
                 simp [show k ≠ rlo by omega, show rlo ≠ k by omega]
             have hr1 := Reaches.bin_to (ctx := run.flat) (st := fst₁) (t := rlo) (op := .bxor)
-              (lhs := alo) (rhs := .imm 4294967295)
+              (lhs := alo) (rhs := .imm u32Mask)
               (v := BitVec.ofNat Width.w32.bits ((2 ^ 64 - 1 - x) % 2 ^ Width.w32.bits))
               (by
                 dsimp only [Flat.BinOp.eval, Operand.eval_imm]
@@ -1180,7 +1176,7 @@ public theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom
                 rw [halo]; exact h1)
             have hr2 := Reaches.bin_to (ctx := run.flat)
               (st := { fst₁ with frame := fst₁.frame.set rlo (BitVec.ofNat 32 ((2 ^ 64 - 1 - x) % 2 ^ 32)) })
-              (t := rhi) (op := .bxor) (lhs := ahi) (rhs := .imm 4294967295)
+              (t := rhi) (op := .bxor) (lhs := ahi) (rhs := .imm u32Mask)
               (v := BitVec.ofNat Width.w32.bits ((2 ^ 64 - 1 - x) / 2 ^ Width.w32.bits))
               (by
                 dsimp only [Flat.BinOp.eval, Operand.eval_imm]

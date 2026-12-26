@@ -277,14 +277,6 @@ private theorem result_payload (width : Width) (ty : Scalar) (ht : ¬(width.byte
     simp_all [Layout.payloadOffset, TyList.shapes, Ty.shape, Layout.maxAlign, Scalar.bytes, Width.bytes,
       Width.bits, Layout.roundUp]
 
-/-- A conditional whose condition is zero runs its else branch. -/
-public theorem Reaches.ite_false {w : Nat} {ctx : Flat.Ctx w} {cond : Flat.Operand} {a b : Flat.Stmt}
-    {st st' : Flat.State w} (zero : cond.eval st.frame = 0) (h : Reaches ctx b st st') :
-    Reaches ctx (.ite cond a b) st st' :=
-  let ⟨fuel, e⟩ := h
-  ⟨fuel + 1, by
-    simp only [Flat.exec, zero, ↓reduceIte]; exact e⟩
-
 /-- The code after a narrow checked operation's computation writes the `Result`'s encoding. -/
 private theorem checked_tail {width : Width} {ctx : Flat.Ctx width.bits}
     {fst : Flat.State width.bits} {homeOf : Path → Option PathHome}
@@ -598,37 +590,44 @@ private theorem compute_sub_wide {ctx : Flat.Ctx 32} {fst : Flat.State 32}
     · intro h0; omega
     · simp [show ¬(x / 2 ^ 32 < y / 2 ^ 32) by omega, heq, hbrw]
 
-private theorem compute_mul_wide {ctx : Flat.Ctx 32} {fst : Flat.State 32}
-    {alo ahi blo bhi : Flat.Operand} {x y r : Nat} {res : Val}
-    (ready : ComputeReadyWide fst alo ahi blo bhi x y r)
-    (h : CheckedOp.apply .w32 .mul .u64 x y = some res) :
-    ∃ fst',
+private theorem compute_mul_wide_arith {ctx : Flat.Ctx 32} {fst : Flat.State 32}
+    {alo ahi blo bhi : Flat.Operand} {x y r : Nat}
+    (halo : alo.eval fst.frame = BitVec.ofNat 32 (x % 2 ^ 32))
+    (hahi : ahi.eval fst.frame = BitVec.ofNat 32 (x / 2 ^ 32))
+    (hblo : blo.eval fst.frame = BitVec.ofNat 32 (y % 2 ^ 32))
+    (hbhi : bhi.eval fst.frame = BitVec.ofNat 32 (y / 2 ^ 32))
+    (aloB : ∀ j, alo = .slot j → j < r)
+    (ahiB : ∀ j, ahi = .slot j → j < r)
+    (bloB : ∀ j, blo = .slot j → j < r)
+    (bhiB : ∀ j, bhi = .slot j → j < r)
+    (hx : x < 2 ^ 64) (hy : y < 2 ^ 64) :
+    let x0 := x % 2 ^ 32; let x1 := x / 2 ^ 32
+    let y0 := y % 2 ^ 32; let y1 := y / 2 ^ 32
+    let p0h := x0 * y0 / 2 ^ 32
+    let p1l := x0 * y1 % 2 ^ 32
+    let p2l := x1 * y0 % 2 ^ 32
+    ∃ st9,
       Reaches ctx
-          (seqs
-            [.bin r .mul alo blo, .bin (r + 3) .mulhu alo blo,
-              .bin (r + 4) .mul alo bhi, .bin (r + 5) .mulhu alo bhi,
-              .bin (r + 6) .mul ahi blo, .bin (r + 7) .mulhu ahi blo,
-              .bin (r + 8) .add (.slot (r + 3)) (.slot (r + 4)),
-              .bin (r + 9) .ult (.slot (r + 8)) (.slot (r + 3)),
-              .bin (r + 1) .add (.slot (r + 8)) (.slot (r + 6)),
-              .bin (r + 10) .ult (.slot (r + 1)) (.slot (r + 8)),
-              .bin (r + 11) .ne ahi (.imm 0), .bin (r + 12) .ne bhi (.imm 0),
-              .bin (r + 13) .band (.slot (r + 11)) (.slot (r + 12)),
-              .bin (r + 14) .ne (.slot (r + 5)) (.imm 0),
-              .bin (r + 15) .ne (.slot (r + 7)) (.imm 0),
-              .bin (r + 2) .bor (.slot (r + 13)) (.slot (r + 14)),
-              .bin (r + 2) .bor (.slot (r + 2)) (.slot (r + 15)),
-              .bin (r + 2) .bor (.slot (r + 2)) (.slot (r + 9)),
-              .bin (r + 2) .bor (.slot (r + 2)) (.slot (r + 10))])
-          fst fst' ∧
-        ComputedWide r (r + 1) (r + 2) fst fst' res := by
-  obtain ⟨halo, hahi, hblo, hbhi, aloB, ahiB, bloB, bhiB, hx, hy⟩ := ready
-  obtain ⟨exact, cases, -, prod, -⟩ := checked_apply h (by simpa [Scalar.size] using hx)
-  obtain rfl := prod rfl
+        (seqs
+          [.bin r .mul alo blo, .bin (r + 3) .mulhu alo blo,
+            .bin (r + 4) .mul alo bhi, .bin (r + 5) .mulhu alo bhi,
+            .bin (r + 6) .mul ahi blo, .bin (r + 7) .mulhu ahi blo,
+            .bin (r + 8) .add (.slot (r + 3)) (.slot (r + 4)),
+            .bin (r + 9) .ult (.slot (r + 8)) (.slot (r + 3)),
+            .bin (r + 1) .add (.slot (r + 8)) (.slot (r + 6)),
+            .bin (r + 10) .ult (.slot (r + 1)) (.slot (r + 8))])
+        fst st9 ∧
+      (∀ j < r, st9.frame.slots j = fst.frame.slots j) ∧
+      st9.frame.dataAddr = fst.frame.dataAddr ∧ st9.mem = fst.mem ∧
+      st9.world = fst.world ∧ st9.cost = fst.cost ∧
+      st9.frame.slots r = BitVec.ofNat 32 (x0 * y0) ∧
+      st9.frame.slots (r + 1) = BitVec.ofNat 32 ((p0h + p1l) % 2 ^ 32 + p2l) ∧
+      st9.frame.slots (r + 5) = BitVec.ofNat 32 (x0 * y1 / 2 ^ 32) ∧
+      st9.frame.slots (r + 7) = BitVec.ofNat 32 (x1 * y0 / 2 ^ 32) ∧
+      st9.frame.slots (r + 9) = BitVec.ofNat 32 (if p0h + p1l ≥ 2 ^ 32 then 1 else 0) ∧
+      st9.frame.slots (r + 10) = BitVec.ofNat 32 (if (p0h + p1l) % 2 ^ 32 + p2l ≥ 2 ^ 32 then 1 else 0) := by
   let x0 := x % 2 ^ 32; let x1 := x / 2 ^ 32
   let y0 := y % 2 ^ 32; let y1 := y / 2 ^ 32
-  have hx_eq : x = x0 + 2 ^ 32 * x1 := by omega
-  have hy_eq : y = y0 + 2 ^ 32 * y1 := by omega
   have hx0 : x0 < 2 ^ 32 := Nat.mod_lt _ (by decide)
   have hy0 : y0 < 2 ^ 32 := Nat.mod_lt _ (by decide)
   have hx1 : x1 < 2 ^ 32 := by omega
@@ -638,7 +637,6 @@ private theorem compute_mul_wide {ctx : Flat.Ctx 32} {fst : Flat.State 32}
        blo.eval (f.set k v) = blo.eval f ∧ bhi.eval (f.set k v) = bhi.eval f) :=
     fun f k v hk => ⟨Operand.eval_set_above aloB hk f v, Operand.eval_set_above ahiB hk f v,
       Operand.eval_set_above bloB hk f v, Operand.eval_set_above bhiB hk f v⟩
-  -- Step 1: 6 multiply instructions into r, r+3, r+4, r+5, r+6, r+7
   have hmulhu : ∀ (u v : Nat), u < 2 ^ 32 → v < 2 ^ 32 →
       Flat.BinOp.eval .mulhu (BitVec.ofNat 32 u) (BitVec.ofNat 32 v) = BitVec.ofNat 32 (u * v / 2 ^ 32) := by
     intro u v hu hv
@@ -678,13 +676,10 @@ private theorem compute_mul_wide {ctx : Flat.Ctx 32} {fst : Flat.State 32}
       (by simp [st4, st3, st2, st1, st0, (eval_above _ (r+6) _ (by omega)), (eval_above _ (r+5) _ (by omega)),
         (eval_above _ (r+4) _ (by omega)), (eval_above _ (r+3) _ (by omega)),
         (eval_above _ r _ (by omega)), hahi, hblo, hmulhu _ _ hx1 hy0, x1, y0])
-  -- Step 2: additions s1 (r+8), c1s (r+9), rhi (r+1), c2s (r+10)
   let p0h := x0 * y0 / 2 ^ 32
-  let p1l := x0 * y1 % 2 ^ 32; let p1h := x0 * y1 / 2 ^ 32
-  let p2l := x1 * y0 % 2 ^ 32; let p2h := x1 * y0 / 2 ^ 32
+  let p1l := x0 * y1 % 2 ^ 32
+  let p2l := x1 * y0 % 2 ^ 32
   have hp0h : p0h < 2 ^ 32 := by have := Nat.mul_le_mul (by omega : x0 ≤ 2^32-1) (by omega : y0 ≤ 2^32-1); omega
-  have hp1h : p1h < 2 ^ 32 := by have := Nat.mul_le_mul (by omega : x0 ≤ 2^32-1) (by omega : y1 ≤ 2^32-1); omega
-  have hp2h : p2h < 2 ^ 32 := by have := Nat.mul_le_mul (by omega : x1 ≤ 2^32-1) (by omega : y0 ≤ 2^32-1); omega
   let st6 : Flat.State 32 := { st5 with frame := st5.frame.set (r + 8) (BitVec.ofNat 32 (p0h + x0 * y1)) }
   have s6 : Reaches ctx (.bin (r + 8) .add (.slot (r + 3)) (.slot (r + 4))) st5 st6 :=
     Reaches.bin_to (ctx := ctx) (st := st5) (t := r + 8) (op := .add) (lhs := .slot (r + 3)) (rhs := .slot (r + 4))
@@ -713,106 +708,54 @@ private theorem compute_mul_wide {ctx : Flat.Ctx 32} {fst : Flat.State 32}
         simp [st8, st7, st6, st5, st4, st3, st2, st1, st0, Flat.BinOp.eval, Flat.Operand.eval, Frame.set_slots, BitVec.toNat_ofNat]
         have hmod_lt : (p0h + x0 * y1) % 2 ^ 32 = (p0h + p1l) % 2 ^ 32 := by omega
         rw [hmod_lt]
-        by_cases h1 : (p0h + p1l) % 2 ^ 32 + p2l ≥ 2 ^ 32 <;>
-          simp [h1] <;> omega)
-  -- Step 3: overflow flags nzA (r+11), nzB (r+12), bothNz (r+13), nz1 (r+14), nz2 (r+15), bad (r+2)
-  have hne0 : ∀ u : Nat, u < 2 ^ 32 →
-      Flat.BinOp.eval .ne (BitVec.ofNat 32 u) (BitVec.ofNat 32 0) = BitVec.ofNat 32 (if u ≠ 0 then 1 else 0) := by
-    intro u hu
-    simp [Flat.BinOp.eval, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hu]
-    by_cases h : u = 0
-    · simp [h]
-    · simp [h]
-      intro heq
-      have := congrArg BitVec.toNat heq
-      simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hu] at this
-      exact h this
-  let st10 : Flat.State 32 := { st9 with frame := st9.frame.set (r + 11) (BitVec.ofNat 32 (if x1 ≠ 0 then 1 else 0)) }
-  have s10 : Reaches ctx (.bin (r + 11) .ne ahi (.imm 0)) st9 st10 :=
-    Reaches.bin_to (ctx := ctx) (st := st9) (t := r + 11) (op := .ne) (lhs := ahi) (rhs := .imm 0)
-      (v := BitVec.ofNat 32 (if x1 ≠ 0 then 1 else 0))
-      (by
-        have hev : ahi.eval st9.frame = BitVec.ofNat 32 x1 := by
-          simp [st9, st8, st7, st6, st5, st4, st3, st2, st1, st0,
-            (eval_above _ (r+10) _ (by omega)), (eval_above _ (r+1) _ (by omega)),
-            (eval_above _ (r+9) _ (by omega)), (eval_above _ (r+8) _ (by omega)),
-            (eval_above _ (r+7) _ (by omega)), (eval_above _ (r+6) _ (by omega)),
-            (eval_above _ (r+5) _ (by omega)), (eval_above _ (r+4) _ (by omega)),
-            (eval_above _ (r+3) _ (by omega)), (eval_above _ r _ (by omega)),
-            hahi]; rfl
-        rw [hev]
-        exact hne0 x1 hx1)
-  let st11 : Flat.State 32 := { st10 with frame := st10.frame.set (r + 12) (BitVec.ofNat 32 (if y1 ≠ 0 then 1 else 0)) }
-  have s11 : Reaches ctx (.bin (r + 12) .ne bhi (.imm 0)) st10 st11 :=
-    Reaches.bin_to (ctx := ctx) (st := st10) (t := r + 12) (op := .ne) (lhs := bhi) (rhs := .imm 0)
-      (v := BitVec.ofNat 32 (if y1 ≠ 0 then 1 else 0))
-      (by
-        simpa [st10, st9, st8, st7, st6, st5, st4, st3, st2, st1, st0,
-          (eval_above _ (r+11) _ (by omega)), (eval_above _ (r+10) _ (by omega)),
-          (eval_above _ (r+1) _ (by omega)), (eval_above _ (r+9) _ (by omega)),
-          (eval_above _ (r+8) _ (by omega)), (eval_above _ (r+7) _ (by omega)),
-          (eval_above _ (r+6) _ (by omega)), (eval_above _ (r+5) _ (by omega)),
-          (eval_above _ (r+4) _ (by omega)), (eval_above _ (r+3) _ (by omega)),
-          (eval_above _ r _ (by omega)),
-          hbhi] using hne0 y1 hy1)
-  let st12 : Flat.State 32 := { st11 with frame := st11.frame.set (r + 13) (BitVec.ofNat 32 (if x1 ≠ 0 ∧ y1 ≠ 0 then 1 else 0)) }
-  have s12 : Reaches ctx (.bin (r + 13) .band (.slot (r + 11)) (.slot (r + 12))) st11 st12 :=
-    Reaches.bin_to (ctx := ctx) (st := st11) (t := r + 13) (op := .band) (lhs := .slot (r + 11)) (rhs := .slot (r + 12))
-      (v := BitVec.ofNat 32 (if x1 ≠ 0 ∧ y1 ≠ 0 then 1 else 0))
-      (by
-        simp [st11, st10, Flat.BinOp.eval, Flat.Operand.eval, Frame.set_slots]
-        by_cases hx1z : x1 = 0 <;> by_cases hy1z : y1 = 0 <;> simp [hx1z, hy1z])
-  let st13 : Flat.State 32 := { st12 with frame := st12.frame.set (r + 14) (BitVec.ofNat 32 (if p1h ≠ 0 then 1 else 0)) }
-  have s13 : Reaches ctx (.bin (r + 14) .ne (.slot (r + 5)) (.imm 0)) st12 st13 :=
-    Reaches.bin_to (ctx := ctx) (st := st12) (t := r + 14) (op := .ne) (lhs := .slot (r + 5)) (rhs := .imm 0)
-      (v := BitVec.ofNat 32 (if p1h ≠ 0 then 1 else 0))
-      (by
-        simpa [st12, st11, st10, st9, st8, st7, st6, st5, st4, st3, Flat.Operand.eval, Frame.set_slots] using
-          hne0 p1h hp1h)
-  let st14 : Flat.State 32 := { st13 with frame := st13.frame.set (r + 15) (BitVec.ofNat 32 (if p2h ≠ 0 then 1 else 0)) }
-  have s14 : Reaches ctx (.bin (r + 15) .ne (.slot (r + 7)) (.imm 0)) st13 st14 :=
-    Reaches.bin_to (ctx := ctx) (st := st13) (t := r + 15) (op := .ne) (lhs := .slot (r + 7)) (rhs := .imm 0)
-      (v := BitVec.ofNat 32 (if p2h ≠ 0 then 1 else 0))
-      (by
-        simpa [st13, st12, st11, st10, st9, st8, st7, st6, st5, Flat.Operand.eval, Frame.set_slots] using
-          hne0 p2h hp2h)
-  let b_both := if x1 ≠ 0 ∧ y1 ≠ 0 then 1 else 0
-  let b_1h := if p1h ≠ 0 then 1 else 0
-  let b_2h := if p2h ≠ 0 then 1 else 0
-  let b_c1 := if p0h + p1l ≥ 2 ^ 32 then 1 else 0
-  let b_c2 := if (p0h + p1l) % 2 ^ 32 + p2l ≥ 2 ^ 32 then 1 else 0
-  let st15 : Flat.State 32 := { st14 with frame := st14.frame.set (r + 2) (BitVec.ofNat 32 (b_both ||| b_1h)) }
-  have s15 : Reaches ctx (.bin (r + 2) .bor (.slot (r + 13)) (.slot (r + 14))) st14 st15 :=
-    Reaches.bin_to (ctx := ctx) (st := st14) (t := r + 2) (op := .bor) (lhs := .slot (r + 13)) (rhs := .slot (r + 14))
-      (v := BitVec.ofNat 32 (b_both ||| b_1h))
-      (by simp [st14, st13, st12, Flat.BinOp.eval, Flat.Operand.eval, Frame.set_slots, b_both, b_1h])
-  let st16 : Flat.State 32 := { st15 with frame := st15.frame.set (r + 2) (BitVec.ofNat 32 (b_both ||| b_1h ||| b_2h)) }
-  have s16 : Reaches ctx (.bin (r + 2) .bor (.slot (r + 2)) (.slot (r + 15))) st15 st16 :=
-    Reaches.bin_to (ctx := ctx) (st := st15) (t := r + 2) (op := .bor) (lhs := .slot (r + 2)) (rhs := .slot (r + 15))
-      (v := BitVec.ofNat 32 (b_both ||| b_1h ||| b_2h))
-      (by simp [st15, st14, Flat.BinOp.eval, Flat.Operand.eval, Frame.set_slots, b_2h])
-  let st17 : Flat.State 32 := { st16 with frame := st16.frame.set (r + 2) (BitVec.ofNat 32 (b_both ||| b_1h ||| b_2h ||| b_c1)) }
-  have s17 : Reaches ctx (.bin (r + 2) .bor (.slot (r + 2)) (.slot (r + 9))) st16 st17 :=
-    Reaches.bin_to (ctx := ctx) (st := st16) (t := r + 2) (op := .bor) (lhs := .slot (r + 2)) (rhs := .slot (r + 9))
-      (v := BitVec.ofNat 32 (b_both ||| b_1h ||| b_2h ||| b_c1))
-      (by simp [st16, st15, st14, st13, st12, st11, st10, st9, st8, st7, Flat.BinOp.eval, Flat.Operand.eval, Frame.set_slots, b_c1])
-  let st18 : Flat.State 32 := { st17 with frame := st17.frame.set (r + 2) (BitVec.ofNat 32 (b_both ||| b_1h ||| b_2h ||| b_c1 ||| b_c2)) }
-  have s18 : Reaches ctx (.bin (r + 2) .bor (.slot (r + 2)) (.slot (r + 10))) st17 st18 :=
-    Reaches.bin_to (ctx := ctx) (st := st17) (t := r + 2) (op := .bor) (lhs := .slot (r + 2)) (rhs := .slot (r + 10))
-      (v := BitVec.ofNat 32 (b_both ||| b_1h ||| b_2h ||| b_c1 ||| b_c2))
-      (by simp [st17, st16, st15, st14, st13, st12, st11, st10, st9, Flat.BinOp.eval, Flat.Operand.eval, Frame.set_slots, b_c2])
-  have hreach := s0.seq (s1.seq (s2.seq (s3.seq (s4.seq (s5.seq (s6.seq (s7.seq (s8.seq
-    (s9.seq (s10.seq (s11.seq (s12.seq (s13.seq (s14.seq (s15.seq (s16.seq (s17.seq s18)))))))))))))))))
-  have hpre : ∀ j < r, st18.frame.slots j = fst.frame.slots j := by
-    intro j lt
-    simp [st18, st17, st16, st15, st14, st13, st12, st11, st10, st9,
-      st8, st7, st6, st5, st4, st3, st2, st1, st0, Frame.set_slots, show j ≠ r by omega,
-      show j ≠ r+1 by omega, show j ≠ r+2 by omega, show j ≠ r+3 by omega,
-      show j ≠ r+4 by omega, show j ≠ r+5 by omega, show j ≠ r+6 by omega,
-      show j ≠ r+7 by omega, show j ≠ r+8 by omega, show j ≠ r+9 by omega,
-      show j ≠ r+10 by omega, show j ≠ r+11 by omega, show j ≠ r+12 by omega,
-      show j ≠ r+13 by omega, show j ≠ r+14 by omega, show j ≠ r+15 by omega]
-  refine ⟨_, hreach, ⟨hpre, rfl, ⟨rfl, rfl, rfl⟩, ?_⟩⟩
+        by_cases h1 : (p0h + p1l) % 2 ^ 32 + p2l ≥ 2 ^ 32 <;> simp [h1] <;> omega)
+  refine ⟨st9, s0.seq (s1.seq (s2.seq (s3.seq (s4.seq (s5.seq (s6.seq (s7.seq (s8.seq s9)))))))),
+    fun j lt => by
+      simp [st9, st8, st7, st6, st5, st4, st3, st2, st1, st0, Frame.set_slots,
+        show j ≠ r by omega, show j ≠ r + 1 by omega, show j ≠ r + 3 by omega,
+        show j ≠ r + 4 by omega, show j ≠ r + 5 by omega, show j ≠ r + 6 by omega,
+        show j ≠ r + 7 by omega, show j ≠ r + 8 by omega, show j ≠ r + 9 by omega,
+        show j ≠ r + 10 by omega],
+    rfl, rfl, rfl, rfl,
+    by simp only [st9, st8, st7, st6, st5, st4, st3, st2, st1, st0, Frame.set_slots, ↓reduceIte,
+      show r ≠ r + 1 by omega, show r ≠ r + 3 by omega, show r ≠ r + 4 by omega,
+      show r ≠ r + 5 by omega, show r ≠ r + 6 by omega, show r ≠ r + 7 by omega,
+      show r ≠ r + 8 by omega, show r ≠ r + 9 by omega, show r ≠ r + 10 by omega]; rfl,
+    by simp only [st9, st8, Frame.set_slots, ↓reduceIte, show r + 1 ≠ r + 10 by omega]; rfl,
+    by simp only [st9, st8, st7, st6, st5, st4, st3, Frame.set_slots, ↓reduceIte,
+      show r + 5 ≠ r + 6 by omega, show r + 5 ≠ r + 7 by omega, show r + 5 ≠ r + 8 by omega,
+      show r + 5 ≠ r + 9 by omega, show r + 5 ≠ r + 10 by omega, show r + 5 ≠ r + 1 by omega]; rfl,
+    by simp only [st9, st8, st7, st6, st5, Frame.set_slots, ↓reduceIte,
+      show r + 7 ≠ r + 8 by omega, show r + 7 ≠ r + 9 by omega, show r + 7 ≠ r + 10 by omega,
+      show r + 7 ≠ r + 1 by omega]; rfl,
+    by simp only [st9, st8, st7, Frame.set_slots, ↓reduceIte,
+      show r + 9 ≠ r + 1 by omega, show r + 9 ≠ r + 10 by omega]; rfl,
+    by simp only [st9, Frame.set_slots, ↓reduceIte]; rfl⟩
+
+private theorem compute_mul_wide_check {x y : Nat} {res : Val}
+    (hx : x < 2 ^ 64) (hy : y < 2 ^ 64)
+    (cases : x * y < 2 ^ 64 ∧ res = .ok (.scalar .u64 (x * y)) ∨
+      2 ^ 64 ≤ x * y ∧ res = .err .unit) :
+    let x0 := x % 2 ^ 32; let x1 := x / 2 ^ 32
+    let y0 := y % 2 ^ 32; let y1 := y / 2 ^ 32
+    let p0h := x0 * y0 / 2 ^ 32
+    let p1l := x0 * y1 % 2 ^ 32; let p1h := x0 * y1 / 2 ^ 32
+    let p2l := x1 * y0 % 2 ^ 32; let p2h := x1 * y0 / 2 ^ 32
+    let b_both := if x1 ≠ 0 ∧ y1 ≠ 0 then 1 else 0
+    let b_1h := if p1h ≠ 0 then 1 else 0
+    let b_2h := if p2h ≠ 0 then 1 else 0
+    let b_c1 := if p0h + p1l ≥ 2 ^ 32 then 1 else 0
+    let b_c2 := if (p0h + p1l) % 2 ^ 32 + p2l ≥ 2 ^ 32 then 1 else 0
+    (∃ n,
+      res = .ok (.scalar .u64 n) ∧
+        n < Scalar.size .w32 .u64 ∧
+        BitVec.ofNat 32 (b_both ||| b_1h ||| b_2h ||| b_c1 ||| b_c2) = 0 ∧
+        BitVec.ofNat 32 (x0 * y0) = BitVec.ofNat 32 (n % 2 ^ 32) ∧
+        BitVec.ofNat 32 ((p0h + p1l) % 2 ^ 32 + p2l) = BitVec.ofNat 32 (n / 2 ^ 32)) ∨
+    (res = .err .unit ∧ BitVec.ofNat 32 (b_both ||| b_1h ||| b_2h ||| b_c1 ||| b_c2) ≠ 0) := by
+  intro x0 x1 y0 y1 p0h p1l p1h p2l p2h b_both b_1h b_2h b_c1 b_c2
+  have hx_eq : x = x0 + 2 ^ 32 * x1 := by omega
+  have hy_eq : y = y0 + 2 ^ 32 * y1 := by omega
   have hxy_decomp : x * y = x0 * y0 + 2 ^ 32 * (x0 * y1 + x1 * y0) + 2 ^ 64 * (x1 * y1) := by
     have hmul : (x0 + 2 ^ 32 * x1) * (y0 + 2 ^ 32 * y1) =
         x0 * y0 + 2 ^ 32 * (x0 * y1 + x1 * y0) + 2 ^ 64 * (x1 * y1) := by
@@ -825,22 +768,13 @@ private theorem compute_mul_wide {ctx : Flat.Ctx 32} {fst : Flat.State 32}
           (2 ^ 32 * x1) * (2 ^ 32 * y1) = (2 ^ 32 * 2 ^ 32) * (x1 * y1) := by ac_rfl
           _ = 2 ^ 64 * (x1 * y1) := by rw [h64]
       rw [ha, hb, hc]; omega
-    rw [← hx_eq, ← hy_eq] at hmul
-    exact hmul
+    rw [← hx_eq, ← hy_eq] at hmul; exact hmul
   have hmul_lo : x0 * y0 % 2 ^ 32 = (x * y) % 2 ^ 32 := by
     rw [hxy_decomp, show (2 ^ 64 : Nat) = 2 ^ 32 * 2 ^ 32 by decide]; omega
   have hmul_hi_eq : p0h + p1l + p2l + 2 ^ 32 * (p1h + p2h + x1 * y1) = (x * y) / 2 ^ 32 := by
     rw [hxy_decomp]; omega
-  have hrlo_slot : st18.frame.slots r = BitVec.ofNat 32 (x0 * y0) := by
-    simp [st18, st17, st16, st15, st14, st13, st12, st11, st10, st9, st8, st7, st6, st5, st4, st3, st2, st1, st0, Frame.set_slots]
-  have hrhi_slot : st18.frame.slots (r + 1) = BitVec.ofNat 32 ((p0h + p1l) % 2 ^ 32 + p2l) := by
-    simp [st18, st17, st16, st15, st14, st13, st12, st11, st10, st9, st8, Frame.set_slots]
-  have hbad_slot : st18.frame.slots (r + 2) = BitVec.ofNat 32 (b_both ||| b_1h ||| b_2h ||| b_c1 ||| b_c2) := by
-    simp [st18, Frame.set_slots]
-  rw [hrlo_slot, hrhi_slot, hbad_slot]
   rcases cases with ⟨lt, rfl⟩ | ⟨ge, rfl⟩
-  · simp only [Scalar.size, Width.bits, Width.w32] at lt
-    have hx1y1 : x1 * y1 = 0 := by omega
+  · have hx1y1 : x1 * y1 = 0 := by omega
     have h1h : p1h = 0 := by omega
     have h2h : p2h = 0 := by omega
     have hsum_lt : p0h + p1l + p2l < 2 ^ 32 := by omega
@@ -850,11 +784,11 @@ private theorem compute_mul_wide {ctx : Flat.Ctx 32} {fst : Flat.State 32}
     have h0_2h : b_2h = 0 := by simp [b_2h, h2h]
     have h0_c1 : b_c1 = 0 := by simp [b_c1]; omega
     have h0_c2 : b_c2 = 0 := by simp [b_c2]; omega
-    refine .inl ⟨x * y, rfl, lt, by simp [h0_both, h0_1h, h0_2h, h0_c1, h0_c2],
+    refine .inl ⟨x * y, rfl, (by simpa [Scalar.size, Width.bits, Width.w32] using lt),
+      by simp [h0_both, h0_1h, h0_2h, h0_c1, h0_c2],
       by apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_ofNat, hmul_lo],
       by apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_ofNat]; rw [← hmul_hi_eq, h1h, h2h, hx1y1]; omega⟩
-  · simp only [Scalar.size, Width.bits, Width.w32] at ge
-    refine .inr ⟨rfl, ?_⟩
+  · refine .inr ⟨rfl, ?_⟩
     have hc : x1 * y1 ≠ 0 ∨ p1h ≠ 0 ∨ p2h ≠ 0 ∨ 2 ^ 32 ≤ p0h + p1l ∨ 2 ^ 32 ≤ (p0h + p1l) % 2 ^ 32 + p2l := by
       rcases Nat.eq_zero_or_pos (x1 * y1) with hxy | hxy
       · rcases Nat.eq_zero_or_pos p1h with h1h | h1h
@@ -868,8 +802,7 @@ private theorem compute_mul_wide {ctx : Flat.Ctx 32} {fst : Flat.State 32}
                   have hx0y1 : x0 * y1 = p1l + 2 ^ 32 * p1h := by omega
                   have hx1y0 : x1 * y0 = p2l + 2 ^ 32 * p2h := by omega
                   have hx0y0 : x0 * y0 = x0 * y0 % 2 ^ 32 + 2 ^ 32 * p0h := by omega
-                  rw [hxy_decomp, hx0y1, hx1y0, hx0y0, h1h, h2h, hxy]
-                  omega
+                  rw [hxy_decomp, hx0y1, hx1y0, hx0y0, h1h, h2h, hxy]; omega
                 omega
           · exact .inr (.inr (.inl (by omega)))
         · exact .inr (.inl (by omega))
@@ -909,6 +842,131 @@ private theorem compute_mul_wide {ctx : Flat.Ctx 32} {fst : Flat.State 32}
       omega
     · have : b_c2 = 1 := by simp [b_c2]; omega
       omega
+
+private theorem compute_mul_wide {ctx : Flat.Ctx 32} {fst : Flat.State 32}
+    {alo ahi blo bhi : Flat.Operand} {x y r : Nat} {res : Val}
+    (ready : ComputeReadyWide fst alo ahi blo bhi x y r)
+    (h : CheckedOp.apply .w32 .mul .u64 x y = some res) :
+    ∃ fst',
+      Reaches ctx
+          (seqs
+            [.bin r .mul alo blo, .bin (r + 3) .mulhu alo blo,
+              .bin (r + 4) .mul alo bhi, .bin (r + 5) .mulhu alo bhi,
+              .bin (r + 6) .mul ahi blo, .bin (r + 7) .mulhu ahi blo,
+              .bin (r + 8) .add (.slot (r + 3)) (.slot (r + 4)),
+              .bin (r + 9) .ult (.slot (r + 8)) (.slot (r + 3)),
+              .bin (r + 1) .add (.slot (r + 8)) (.slot (r + 6)),
+              .bin (r + 10) .ult (.slot (r + 1)) (.slot (r + 8)),
+              .bin (r + 11) .ne ahi (.imm 0), .bin (r + 12) .ne bhi (.imm 0),
+              .bin (r + 13) .band (.slot (r + 11)) (.slot (r + 12)),
+              .bin (r + 14) .ne (.slot (r + 5)) (.imm 0),
+              .bin (r + 15) .ne (.slot (r + 7)) (.imm 0),
+              .bin (r + 2) .bor (.slot (r + 13)) (.slot (r + 14)),
+              .bin (r + 2) .bor (.slot (r + 2)) (.slot (r + 15)),
+              .bin (r + 2) .bor (.slot (r + 2)) (.slot (r + 9)),
+              .bin (r + 2) .bor (.slot (r + 2)) (.slot (r + 10))])
+          fst fst' ∧
+        ComputedWide r (r + 1) (r + 2) fst fst' res := by
+  obtain ⟨halo, hahi, hblo, hbhi, aloB, ahiB, bloB, bhiB, hx, hy⟩ := ready
+  obtain ⟨exact, cases, -, prod, -⟩ := checked_apply h (by simpa [Scalar.size, Width.bits, Width.w32] using hx)
+  obtain rfl := prod rfl
+  let x0 := x % 2 ^ 32; let x1 := x / 2 ^ 32
+  let y0 := y % 2 ^ 32; let y1 := y / 2 ^ 32
+  have hx1 : x1 < 2 ^ 32 := by omega
+  have hy1 : y1 < 2 ^ 32 := by omega
+  let p0h := x0 * y0 / 2 ^ 32
+  let p1l := x0 * y1 % 2 ^ 32; let p1h := x0 * y1 / 2 ^ 32
+  let p2l := x1 * y0 % 2 ^ 32; let p2h := x1 * y0 / 2 ^ 32
+  have hp1h : p1h < 2 ^ 32 := by have := Nat.mul_le_mul (by omega : x0 ≤ 2^32-1) (by omega : y1 ≤ 2^32-1); omega
+  have hp2h : p2h < 2 ^ 32 := by have := Nat.mul_le_mul (by omega : x1 ≤ 2^32-1) (by omega : y0 ≤ 2^32-1); omega
+  obtain ⟨st9, h_arith, h_pre9, h_da9, h_mem9, h_w9, h_c9, hr9, hr1_9, hr5_9, hr7_9, hr9_9, hr10_9⟩ :=
+    compute_mul_wide_arith (ctx := ctx) halo hahi hblo hbhi aloB ahiB bloB bhiB hx hy
+  have hahi9 : ahi.eval st9.frame = BitVec.ofNat 32 x1 := by
+    cases ahi with
+    | imm _ => exact hahi
+    | slot s => simp only [Flat.Operand.eval] at hahi ⊢; rw [h_pre9 s (ahiB s rfl), hahi]
+  have hbhi9 : bhi.eval st9.frame = BitVec.ofNat 32 y1 := by
+    cases bhi with
+    | imm _ => exact hbhi
+    | slot s => simp only [Flat.Operand.eval] at hbhi ⊢; rw [h_pre9 s (bhiB s rfl), hbhi]
+  have hne0 : ∀ u : Nat, u < 2 ^ 32 →
+      Flat.BinOp.eval .ne (BitVec.ofNat 32 u) (BitVec.ofNat 32 0) = BitVec.ofNat 32 (if u ≠ 0 then 1 else 0) := by
+    intro u hu
+    simp [Flat.BinOp.eval, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hu]
+    by_cases h : u = 0
+    · simp [h]
+    · simp [h]; intro heq; have := congrArg BitVec.toNat heq
+      simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hu] at this; exact h this
+  let st10 : Flat.State 32 := { st9 with frame := st9.frame.set (r + 11) (BitVec.ofNat 32 (if x1 ≠ 0 then 1 else 0)) }
+  have s10 : Reaches ctx (.bin (r + 11) .ne ahi (.imm 0)) st9 st10 :=
+    Reaches.bin_to (by rw [hahi9]; exact hne0 x1 hx1)
+  let st11 : Flat.State 32 := { st10 with frame := st10.frame.set (r + 12) (BitVec.ofNat 32 (if y1 ≠ 0 then 1 else 0)) }
+  have s11 : Reaches ctx (.bin (r + 12) .ne bhi (.imm 0)) st10 st11 :=
+    Reaches.bin_to (by
+      rw [Operand.eval_set_above bhiB (by omega : r ≤ r + 11), hbhi9]; exact hne0 y1 hy1)
+  let st12 : Flat.State 32 := { st11 with frame := st11.frame.set (r + 13) (BitVec.ofNat 32 (if x1 ≠ 0 ∧ y1 ≠ 0 then 1 else 0)) }
+  have s12 : Reaches ctx (.bin (r + 13) .band (.slot (r + 11)) (.slot (r + 12))) st11 st12 :=
+    Reaches.bin_to (by
+      simp [st11, st10, Flat.BinOp.eval, Flat.Operand.eval, Frame.set_slots]
+      by_cases hx1z : x1 = 0 <;> by_cases hy1z : y1 = 0 <;> simp [hx1z, hy1z])
+  let st13 : Flat.State 32 := { st12 with frame := st12.frame.set (r + 14) (BitVec.ofNat 32 (if p1h ≠ 0 then 1 else 0)) }
+  have s13 : Reaches ctx (.bin (r + 14) .ne (.slot (r + 5)) (.imm 0)) st12 st13 :=
+    Reaches.bin_to (by
+      simpa [st12, st11, st10, Flat.Operand.eval, Frame.set_slots, hr5_9] using hne0 p1h hp1h)
+  let st14 : Flat.State 32 := { st13 with frame := st13.frame.set (r + 15) (BitVec.ofNat 32 (if p2h ≠ 0 then 1 else 0)) }
+  have s14 : Reaches ctx (.bin (r + 15) .ne (.slot (r + 7)) (.imm 0)) st13 st14 :=
+    Reaches.bin_to (by
+      simpa [st13, st12, st11, st10, Flat.Operand.eval, Frame.set_slots, hr7_9] using hne0 p2h hp2h)
+  let b_both := if x1 ≠ 0 ∧ y1 ≠ 0 then 1 else 0
+  let b_1h := if p1h ≠ 0 then 1 else 0
+  let b_2h := if p2h ≠ 0 then 1 else 0
+  let b_c1 := if p0h + p1l ≥ 2 ^ 32 then 1 else 0
+  let b_c2 := if (p0h + p1l) % 2 ^ 32 + p2l ≥ 2 ^ 32 then 1 else 0
+  let st15 : Flat.State 32 := { st14 with frame := st14.frame.set (r + 2) (BitVec.ofNat 32 (b_both ||| b_1h)) }
+  have s15 : Reaches ctx (.bin (r + 2) .bor (.slot (r + 13)) (.slot (r + 14))) st14 st15 :=
+    Reaches.bin_to (by simp [st14, st13, st12, Flat.BinOp.eval, Flat.Operand.eval, Frame.set_slots, b_both, b_1h])
+  let st16 : Flat.State 32 := { st15 with frame := st15.frame.set (r + 2) (BitVec.ofNat 32 (b_both ||| b_1h ||| b_2h)) }
+  have s16 : Reaches ctx (.bin (r + 2) .bor (.slot (r + 2)) (.slot (r + 15))) st15 st16 :=
+    Reaches.bin_to (by simp [st15, st14, Flat.BinOp.eval, Flat.Operand.eval, Frame.set_slots, b_2h])
+  let st17 : Flat.State 32 := { st16 with frame := st16.frame.set (r + 2) (BitVec.ofNat 32 (b_both ||| b_1h ||| b_2h ||| b_c1)) }
+  have s17 : Reaches ctx (.bin (r + 2) .bor (.slot (r + 2)) (.slot (r + 9))) st16 st17 :=
+    Reaches.bin_to (by
+      simp [st16, st15, st14, st13, st12, st11, st10, Flat.BinOp.eval, Flat.Operand.eval,
+        Frame.set_slots, hr9_9, b_c1, p0h, p1l, x0, y0, y1, ← BitVec.ofNat_or])
+  let st18 : Flat.State 32 := { st17 with frame := st17.frame.set (r + 2) (BitVec.ofNat 32 (b_both ||| b_1h ||| b_2h ||| b_c1 ||| b_c2)) }
+  have s18 : Reaches ctx (.bin (r + 2) .bor (.slot (r + 2)) (.slot (r + 10))) st17 st18 :=
+    Reaches.bin_to (by
+      simp [st17, st16, st15, st14, st13, st12, st11, st10, Flat.BinOp.eval, Flat.Operand.eval,
+        Frame.set_slots, hr10_9, b_c2, p0h, p1l, p2l, x0, x1, y0, y1, ← BitVec.ofNat_or])
+  have h_tail : Reaches ctx
+      (seqs [.bin (r + 11) .ne ahi (.imm 0), .bin (r + 12) .ne bhi (.imm 0),
+        .bin (r + 13) .band (.slot (r + 11)) (.slot (r + 12)),
+        .bin (r + 14) .ne (.slot (r + 5)) (.imm 0),
+        .bin (r + 15) .ne (.slot (r + 7)) (.imm 0),
+        .bin (r + 2) .bor (.slot (r + 13)) (.slot (r + 14)),
+        .bin (r + 2) .bor (.slot (r + 2)) (.slot (r + 15)),
+        .bin (r + 2) .bor (.slot (r + 2)) (.slot (r + 9)),
+        .bin (r + 2) .bor (.slot (r + 2)) (.slot (r + 10))]) st9 st18 :=
+    Reaches.seqs_cons s10 (Reaches.seqs_cons s11 (Reaches.seqs_cons s12 (Reaches.seqs_cons s13
+      (Reaches.seqs_cons s14 (Reaches.seqs_cons s15 (Reaches.seqs_cons s16 (Reaches.seqs_cons s17
+        (by simpa [seqs] using s18))))))))
+  have hreach := Reaches.seqs_append h_arith h_tail
+  have hpre : ∀ j < r, st18.frame.slots j = fst.frame.slots j := fun j lt => by
+    simp [st18, st17, st16, st15, st14, st13, st12, st11, st10, Frame.set_slots,
+      show j ≠ r + 2 by omega, show j ≠ r + 11 by omega, show j ≠ r + 12 by omega,
+      show j ≠ r + 13 by omega, show j ≠ r + 14 by omega, show j ≠ r + 15 by omega, h_pre9 j lt]
+  refine ⟨st18, by simpa [seqs] using hreach, ⟨hpre, h_da9, ⟨h_mem9, h_w9, h_c9⟩, ?_⟩⟩
+  rw [show st18.frame.slots r = BitVec.ofNat 32 (x0 * y0) by
+      simp only [st18, st17, st16, st15, st14, st13, st12, st11, st10, Frame.set_slots, ↓reduceIte,
+        show r ≠ r + 2 by omega, show r ≠ r + 11 by omega, show r ≠ r + 12 by omega,
+        show r ≠ r + 13 by omega, show r ≠ r + 14 by omega, show r ≠ r + 15 by omega, hr9]; rfl,
+    show st18.frame.slots (r + 1) = BitVec.ofNat 32 ((p0h + p1l) % 2 ^ 32 + p2l) by
+      simp only [st18, st17, st16, st15, st14, st13, st12, st11, st10, Frame.set_slots, ↓reduceIte,
+        show r + 1 ≠ r + 2 by omega, show r + 1 ≠ r + 11 by omega, show r + 1 ≠ r + 12 by omega,
+        show r + 1 ≠ r + 13 by omega, show r + 1 ≠ r + 14 by omega, show r + 1 ≠ r + 15 by omega, hr1_9]; rfl,
+    show st18.frame.slots (r + 2) = BitVec.ofNat 32 (b_both ||| b_1h ||| b_2h ||| b_c1 ||| b_c2) by
+      simp only [st18, Frame.set_slots, ↓reduceIte]]
+  exact compute_mul_wide_check hx hy (by simpa [Scalar.size, Width.bits, Width.w32] using cases)
 
 private theorem result_size_wide :
     Ty.size .w32 (.result .unit .u64) = 16 := by
