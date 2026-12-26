@@ -334,30 +334,30 @@ public theorem Scalar.word_emod (width : Width) (s : Scalar) (x : Nat) :
   rcases width.valid with hw | hw <;> cases s <;>
     simp only [Scalar.word, Scalar.toInt, Scalar.signed, Scalar.size, hw, Bool.false_and,
       Bool.true_and, Bool.false_eq_true, ↓reduceIte, Nat.reducePow]
-  · by_cases h : 18446744073709551616 ≤ 2 * x <;> simp [h] <;> omega
-  · by_cases h : x < 2147483648 <;>
-      simp [h, show (4294967296 ≤ 2 * x) ↔ ¬x < 2147483648 by omega] <;>
+  · by_cases h : 2 ^ 64 ≤ 2 * x <;> simp [h] <;> omega
+  · by_cases h : x < 2 ^ 31 <;>
+      simp [h, show (2 ^ 32 ≤ 2 * x) ↔ ¬x < 2 ^ 31 by omega] <;>
       omega
-  · by_cases h : 18446744073709551616 ≤ 2 * x <;> simp [h] <;> omega
-  · by_cases h : x < 2147483648 <;>
-      simp [h, show (4294967296 ≤ 2 * x) ↔ ¬x < 2147483648 by omega] <;>
+  · by_cases h : 2 ^ 64 ≤ 2 * x <;> simp [h] <;> omega
+  · by_cases h : x < 2 ^ 31 <;>
+      simp [h, show (2 ^ 32 ≤ 2 * x) ↔ ¬x < 2 ^ 31 by omega] <;>
       omega
 
 /-- A scalar's 64-bit word stands for the integer its number stands for, modulo `2^64`. -/
 public theorem Scalar.word_emod64 (width : Width) (s : Scalar) (x : Nat) :
-    (s.word .w64 x : Int) % 18446744073709551616 = s.toInt width x % 18446744073709551616 := by
+    (s.word .w64 x : Int) % (2 ^ 64 : Nat) = s.toInt width x % (2 ^ 64 : Nat) := by
   have h64 : Width.w64.bits = 64 := rfl
   cases s <;>
     simp only [Scalar.word, h64, Scalar.toInt, Scalar.signed, Scalar.size, Bool.false_and,
       Bool.true_and, Bool.false_eq_true, ↓reduceIte, Nat.reducePow]
-  · by_cases h : 18446744073709551616 ≤ 2 * x <;> simp [h] <;> omega
-  · by_cases h : x < 2147483648 <;>
-      simp [h, show (4294967296 ≤ 2 * x) ↔ ¬x < 2147483648 by omega] <;>
+  · by_cases h : 2 ^ 64 ≤ 2 * x <;> simp [h] <;> omega
+  · by_cases h : x < 2 ^ 31 <;>
+      simp [h, show (2 ^ 32 ≤ 2 * x) ↔ ¬x < 2 ^ 31 by omega] <;>
       omega
 
 /-- The 64-bit word of a number below its type's size is below `2^64`. -/
 public theorem Scalar.word_lt {width : Width} {s : Scalar} {x : Nat} (hx : x < s.size width) :
-    s.word .w64 x < 18446744073709551616 := by
+    s.word .w64 x < 2 ^ 64 := by
   have h64 : Width.w64.bits = 64 := rfl
   have := Nat.le_of_dvd (by decide) (Scalar.size_dvd width s)
   cases s <;> simp only [Scalar.word, h64, Scalar.size] at * <;> (try split) <;> omega
@@ -373,7 +373,7 @@ public theorem Scalar.word_lt_bits {width : Width} {s : Scalar} {x : Nat} (hx : 
 word modulo that size: the integer and the word differ by a multiple of `2^64`. -/
 public theorem Scalar.ofInt_toInt {width : Width} {s t : Scalar} {x : Nat} :
     t.ofInt width (s.toInt width x) = s.word .w64 x % t.size width := by
-  have dvd : ((t.size width : Nat) : Int) ∣ 18446744073709551616 :=
+  have dvd : ((t.size width : Nat) : Int) ∣ (2 ^ 64 : Nat) :=
     Int.natCast_dvd_natCast.mpr (Scalar.size_dvd width t)
   have e : s.toInt width x % t.size width = (s.word .w64 x : Int) % t.size width := by
     rw [← Int.emod_emod_of_dvd _ dvd, ← Scalar.word_emod64, Int.emod_emod_of_dvd _ dvd]

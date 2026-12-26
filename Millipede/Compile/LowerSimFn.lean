@@ -55,7 +55,7 @@ private theorem return_sext32 {width : Width} (bits : width.bits = 64) {run : Ru
     {op : Flat.Operand} {v : Val} {n : Nat} {bytes : List UInt8}
     (inv : Inv run scope alloc st fst) (below : alloc.nextSlot ≤ mid.nextSlot)
     (one : scope.result = .words 1 4) (enc : Ty.encode width scope.resultTy v = some bytes)
-    (opMod : (op.eval fst.frame).toNat % 4294967296 = n)
+    (opMod : (op.eval fst.frame).toNat % 2 ^ 32 = n)
     (rwf : resultWordsFor width scope.resultTy bytes 1 = [Scalar.word width .i32 n]) :
     ∃ vals fst',
       fst'.cost = fst.cost ∧
@@ -129,7 +129,7 @@ public theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope}
       simp [List.take_left', List.drop_left', List.take_of_length_le, Memory.natBytes_length,
         Layout.bytesToNat_natBytes, show (256 : Nat) ^ 4 = 2 ^ 32 by decide,
         Nat.mod_eq_of_lt (show n % 2 ^ 32 < 2 ^ 32 by omega),
-        Nat.mod_eq_of_lt (show n / 4294967296 < 4294967296 by omega)]
+        Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)]
     refine ⟨_, fst, 0, Nat.zero_le _, rfl, Ends.ret fst [lo, hi], ?_, inv⟩
     have loNat : (lo.eval fst.frame).toNat = n % 2 ^ 32 := by
       rw [loEq, BitVec.toNat_ofNat]
@@ -190,7 +190,7 @@ public theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope}
     · by_cases w32 : s = .i32 ∨ s = .u32
       · have isW : isWord32 (.scalar s) = true := by rcases w32 with rfl | rfl <;> rfl
         have sBytes4 : s.bytes width = 4 := by rcases w32 with rfl | rfl <;> simp [Scalar.bytes]
-        have nLt : n < 4294967296 := by rcases w32 with rfl | rfl <;> simpa [Scalar.size] using fits
+        have nLt : n < 2 ^ 32 := by rcases w32 with rfl | rfl <;> simpa [Scalar.size] using fits
         obtain ⟨t, a₁, ⟨rfl, rfl⟩, rfl, rfl⟩ := by
           simpa only [emitReturn, one, sTy, inv.scopeWidth, bits, isW, and_self, ↓reduceIte,
             M.bind_ok, freshSlot_ok, M.pure_ok] using lowered
@@ -204,7 +204,7 @@ public theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope}
               · rw [Scalar.word_of_ne width (by decide)]; omega)
             (by
               simp [sTy, resultWordsFor, bits, w32, Layout.bytesToNat_natBytes,
-                show (256 : Nat) ^ 4 = 4294967296 by decide, Nat.mod_eq_of_lt nLt])
+                show (256 : Nat) ^ 4 = 2 ^ 32 by decide, Nat.mod_eq_of_lt nLt])
         exact ⟨vals, fst', 0, Nat.zero_le _, cost, ends, ret, inv'⟩
       · have isWF : isWord32 (.scalar s) = false := by
           cases s <;>
@@ -321,8 +321,8 @@ public theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope}
           obtain ⟨rfl, rfl⟩ := by
             simpa only [↓reduceIte, inv.scopeWidth, bits, isW, and_self, M.pure_ok] using lowered
           have lt32 :
-            Layout.bytesToNat (fst.mem.readBytes ((fst.frame.slots t).toNat + o) 4) < 4294967296 := by
-            simpa [readBytes_length, show (256 : Nat) ^ 4 = 4294967296 by decide] using
+            Layout.bytesToNat (fst.mem.readBytes ((fst.frame.slots t).toNat + o) 4) < 2 ^ 32 := by
+            simpa [readBytes_length, show (256 : Nat) ^ 4 = 2 ^ 32 by decide] using
               bytesToNat_lt (fst.mem.readBytes ((fst.frame.slots t).toNat + o) 4)
           rw [sz4, wb8, show min 4 8 = 4 from rfl] at r1Word
           obtain ⟨vals, fst₃, cost, ends, ret, inv₃⟩ :=

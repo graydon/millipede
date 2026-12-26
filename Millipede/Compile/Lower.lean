@@ -633,6 +633,17 @@ address and the matching source. -/
     let t ← freshSlot;
     pure (.frameAddr t off, .mem t 0, .mem t 0)
 
+/-- Bitmask for the low 32 bits (`2 ^ 32 - 1`). -/
+@[expose] public def u32Mask : Nat := 2 ^ 32 - 1
+
+/-- Narrow `src` to `target` in `t` when `target` is narrower than `width`. -/
+@[expose] public def convWNarrow (width : Width) (target : Scalar) (t : Nat) (src : Flat.Operand) :
+    Flat.Stmt :=
+  if target.bytes width < width.bytes then
+    if target.signed then .seq (.mov t src) (canonOf width target t)
+    else .bin t .band src (.imm (target.size width - 1))
+  else .mov t src
+
 /-- The words of one argument of a call, with the code that computes them. When `cCall` holds,
 32-bit scalar arguments are sign-extended to 64 bits to match C's RISC-V calling convention. -/
 @[expose] public def argWords (scope : Scope) (cCall : Bool) (cls : ParamClass) (a : Atom) :
@@ -660,7 +671,7 @@ address and the matching source. -/
         else if ty = .scalar .i32 then
           -- an `Int32`'s word extends its sign, and a Millipede or system call passes its number
           let t ← freshSlot;
-          pure (.seq c (.bin t .band op (.imm 4294967295)), [.slot t])
+          pure (.seq c (.bin t .band op (.imm u32Mask)), [.slot t])
         else
           pure (c, [op])
       else
@@ -1170,18 +1181,14 @@ into `(rlo, rhi)`. -/
     if outWide then
       let make (rlo rhi : Nat) : M Flat.Stmt :=
         match op with
-        | .not => pure (seqs [.bin rlo .bxor alo (.imm 4294967295), .bin rhi .bxor ahi (.imm 4294967295)])
+        | .not => pure (seqs [.bin rlo .bxor alo (.imm u32Mask), .bin rhi .bxor ahi (.imm u32Mask)])
         | _ => pure (seqs [.mov rlo alo, .mov rhi ahi])
       return seqs [.tick 1, c, ← toDestWide scope.width resTy dest make]
     else
       let make : Nat → Flat.Stmt := fun t =>
         match op with
         | .toU8W => .bin t .band alo (.imm 255)
-        | .convW target =>
-          if target.bytes scope.width < scope.width.bytes then
-            if target.signed then .seq (.mov t alo) (canonOf scope.width target t)
-            else .bin t .band alo (.imm (target.size scope.width - 1))
-          else .mov t alo
+        | .convW target => convWNarrow scope.width target t alo
         | _ => .mov t alo
       return seqs [.tick 1, c, ← toDest scope.width resTy dest make]
   else
@@ -1202,12 +1209,8 @@ into `(rlo, rhi)`. -/
         | .toU8W, _ => .bin t .band a (.imm 255)
         -- an `Int32`'s number is the low half of its word on 64-bit
         | .toU64, .i32 | .toUsize, .i32 =>
-          if scope.width.bits = 64 then .bin t .band a (.imm 4294967295) else .mov t a
-        | .convW target, _ =>
-          if target.bytes scope.width < scope.width.bytes then
-            if target.signed then .seq (.mov t a) (canonOf scope.width target t)
-            else .bin t .band a (.imm (target.size scope.width - 1))
-          else .mov t a
+          if scope.width.bits = 64 then .bin t .band a (.imm u32Mask) else .mov t a
+        | .convW target, _ => convWNarrow scope.width target t a
         | _, _ => .mov t a
       return seqs [.tick 1, c, ← toDest scope.width resTy dest make]
 

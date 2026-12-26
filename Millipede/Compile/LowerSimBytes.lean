@@ -99,6 +99,12 @@ public theorem Reaches.ite_true {cond : Flat.Operand} (nonzero : cond.eval st.fr
   ⟨fuel + 1, by
     simp only [Flat.exec, nonzero, ↓reduceIte]; exact e⟩
 
+public theorem Reaches.ite_false {cond : Flat.Operand} (zero : cond.eval st.frame = 0)
+    (h : Reaches ctx b st st') : Reaches ctx (.ite cond a b) st st' :=
+  let ⟨fuel, e⟩ := h;
+  ⟨fuel + 1, by
+    simp only [Flat.exec, zero, ↓reduceIte]; exact e⟩
+
 public theorem Ends.seqs_append {xs ys : List Flat.Stmt} (first : Reaches ctx (seqs xs) st mid)
     (second : Ends ctx (seqs ys) mid out) (nonempty : ys ≠ []) :
     Ends ctx (seqs (xs ++ ys)) st out := by
