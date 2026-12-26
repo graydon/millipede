@@ -709,7 +709,7 @@ private theorem refBound_var_cell {cells : List Cell} {idx : Nat} {cell : Cell}
   split at h <;> cases h; exact ⟨‹_›, ‹_›⟩
 
 /-- Two related stores give a reference or slice of public label the same value. -/
-private theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List Cell}
+public theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List Cell}
     {st₁ st₂ : State} {bound : Exp} {cell : Cell} {direct : Option Nat} {e₁ e₂ : Env}
     (rel : Rel labels cells st₁ st₂) (h : refBound cells bound = some (.ok (cell, direct)))
     (pub : cell.secret = false) :

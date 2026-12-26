@@ -468,6 +468,433 @@ public theorem kex_det {cPkt sPkt : List UInt8} {cv sv : KexInitView} {a b : Neg
     (ha : kex cPkt sPkt cv sv = some a) (hb : kex cPkt sPkt cv sv = some b) : a = b :=
   Option.some.inj (ha.symm.trans hb)
 
+/-! ### Canonical `SSH_MSG_KEXINIT` wire specification (`A3.4`) -/
+
+/-- Pure RFC 4253 §7.1 `SSH_MSG_KEXINIT` packet payload. This is data. -/
+public structure KexInitSpec where
+  /-- 16-byte random cookie -/
+  cookie : List UInt8
+  /-- `kex_algorithms` name-list -/
+  kexAlgs : List UInt8
+  /-- `server_host_key_algorithms` name-list -/
+  hostKeyAlgs : List UInt8
+  /-- `encryption_algorithms_client_to_server` name-list -/
+  encC2s : List UInt8
+  /-- `encryption_algorithms_server_to_client` name-list -/
+  encS2c : List UInt8
+  /-- `mac_algorithms_client_to_server` name-list -/
+  macC2s : List UInt8
+  /-- `mac_algorithms_server_to_client` name-list -/
+  macS2c : List UInt8
+  /-- `compression_algorithms_client_to_server` name-list -/
+  compC2s : List UInt8
+  /-- `compression_algorithms_server_to_client` name-list -/
+  compS2c : List UInt8
+  /-- `languages_client_to_server` name-list -/
+  langC2s : List UInt8
+  /-- `languages_server_to_client` name-list -/
+  langS2c : List UInt8
+  /-- `first_kex_packet_follows` boolean (strict `0` or `1` on wire) -/
+  firstFollows : Bool
+  deriving DecidableEq, Repr
+
+/-- Well-formedness of a `KexInitSpec`. This is proof-only evidence. -/
+public structure KexInitSpec.WellFormed (k : KexInitSpec) : Prop where
+  /-- cookie has 16 bytes -/
+  cookieLen : k.cookie.length = 16
+  /-- `kex_algorithms` fits in 4096 bytes -/
+  kexLen : k.kexAlgs.length ≤ 4096
+  /-- `server_host_key_algorithms` fits in 4096 bytes -/
+  hkLen : k.hostKeyAlgs.length ≤ 4096
+  /-- `encryption_algorithms_client_to_server` fits in 4096 bytes -/
+  encC2sLen : k.encC2s.length ≤ 4096
+  /-- `encryption_algorithms_server_to_client` fits in 4096 bytes -/
+  encS2cLen : k.encS2c.length ≤ 4096
+  /-- `mac_algorithms_client_to_server` fits in 4096 bytes -/
+  macC2sLen : k.macC2s.length ≤ 4096
+  /-- `mac_algorithms_server_to_client` fits in 4096 bytes -/
+  macS2cLen : k.macS2c.length ≤ 4096
+  /-- `compression_algorithms_client_to_server` fits in 4096 bytes -/
+  compC2sLen : k.compC2s.length ≤ 4096
+  /-- `compression_algorithms_server_to_client` fits in 4096 bytes -/
+  compS2cLen : k.compS2c.length ≤ 4096
+  /-- `languages_client_to_server` fits in 4096 bytes -/
+  langC2sLen : k.langC2s.length ≤ 4096
+  /-- `languages_server_to_client` fits in 4096 bytes -/
+  langS2cLen : k.langS2c.length ≤ 4096
+
+/-- Encode a `KexInitSpec` in canonical RFC 4253 §7.1 wire format. -/
+@[expose]
+public def encodeKexInitSpec : Parser.Format KexInitSpec := fun k =>
+  [msgKexInit] ++
+    k.cookie ++
+    Parser.fmtLengthPrefixed k.kexAlgs ++
+    Parser.fmtLengthPrefixed k.hostKeyAlgs ++
+    Parser.fmtLengthPrefixed k.encC2s ++
+    Parser.fmtLengthPrefixed k.encS2c ++
+    Parser.fmtLengthPrefixed k.macC2s ++
+    Parser.fmtLengthPrefixed k.macS2c ++
+    Parser.fmtLengthPrefixed k.compC2s ++
+    Parser.fmtLengthPrefixed k.compS2c ++
+    Parser.fmtLengthPrefixed k.langC2s ++
+    Parser.fmtLengthPrefixed k.langS2c ++
+    Parser.fmtU8 (if k.firstFollows then 1 else 0) ++
+    Parser.fmtBE 4 0
+
+/-- Canonical parser for `SSH_MSG_KEXINIT` enforcing strict `0`/`1` boolean and `0` reserved. -/
+@[expose]
+public def kexInitP : Parser.Parser KexInitSpec := do
+  let _ ← Parser.tag [msgKexInit]
+  let cookie ← Parser.take 16
+  let kexAlgs ← Parser.lengthPrefixed 4096
+  let hostKeyAlgs ← Parser.lengthPrefixed 4096
+  let encC2s ← Parser.lengthPrefixed 4096
+  let encS2c ← Parser.lengthPrefixed 4096
+  let macC2s ← Parser.lengthPrefixed 4096
+  let macS2c ← Parser.lengthPrefixed 4096
+  let compC2s ← Parser.lengthPrefixed 4096
+  let compS2c ← Parser.lengthPrefixed 4096
+  let langC2s ← Parser.lengthPrefixed 4096
+  let langS2c ← Parser.lengthPrefixed 4096
+  let ffByte ← Parser.u8
+  Parser.guardP (ffByte == 0 || ffByte == 1)
+  let reserved ← Parser.be4
+  Parser.guardP (reserved == 0)
+  pure ⟨cookie, kexAlgs, hostKeyAlgs, encC2s, encS2c, macC2s, macS2c, compC2s, compS2c,
+    langC2s, langS2c, ffByte == 1⟩
+
+/-- Decode a whole `SSH_MSG_KEXINIT` payload. -/
+@[expose]
+public def parseKexInitSpec (bs : List UInt8) : Option KexInitSpec :=
+  Parser.within bs kexInitP
+
+private theorem bindP_eq_some {α β : Type} {p : Parser.Parser α} {k : α → Parser.Parser β}
+    {b r : List UInt8} {v : β} :
+    Parser.bindP p k b = some (v, r) ↔ ∃ a r1, p b = some (a, r1) ∧ k a r1 = some (v, r) := by
+  simp only [Parser.bindP]
+  cases p b with
+  | none => simp
+  | some val => rcases val with ⟨a, r1⟩; exact ⟨fun h => ⟨a, r1, rfl, h⟩, fun ⟨_, _, h1, h2⟩ => by cases h1; exact h2⟩
+
+private theorem guardP_eq_some {c : Bool} {b r : List UInt8} {u : Unit} :
+    Parser.guardP c b = some (u, r) ↔ c = true ∧ r = b := by
+  by_cases h : c = true <;> simp [Parser.guardP, h, eq_comm]
+
+private theorem pureP_eq_some {α : Type} {a v : α} {b r : List UInt8} :
+    Parser.pureP a b = some (v, r) ↔ a = v ∧ b = r := by simp [Parser.pureP]
+
+private theorem bindP_some {α β : Type} {p : Parser.Parser α} {k : α → Parser.Parser β}
+    {b r1 : List UInt8} {a : α} (h : p b = some (a, r1)) :
+    Parser.bindP p k b = k a r1 := by
+  simp [Parser.bindP, h]
+
+private theorem bindP_guard_true {β : Type} {c : Bool} {k : Unit → Parser.Parser β}
+    {b : List UInt8} (hc : c = true) :
+    Parser.bindP (Parser.guardP c) k b = k () b := by
+  simp [Parser.bindP, Parser.guardP, hc]
+
+/-- `kexInitP` is `Parser.Canonical` with respect to `encodeKexInitSpec`. -/
+public theorem canonical_kexInitP : Parser.Canonical kexInitP encodeKexInitSpec := by
+  intro bs k tail h
+  simp only [kexInitP, Parser.parser_bind, Parser.parser_pure] at h
+  rcases bindP_eq_some.mp h with ⟨_, r0, ht, s0⟩
+  rcases bindP_eq_some.mp s0 with ⟨cookie, r1, hc, s1⟩
+  rcases bindP_eq_some.mp s1 with ⟨kexAlgs, r2, h1, s2⟩
+  rcases bindP_eq_some.mp s2 with ⟨hostKeyAlgs, r3, h2, s3⟩
+  rcases bindP_eq_some.mp s3 with ⟨encC2s, r4, h3, s4⟩
+  rcases bindP_eq_some.mp s4 with ⟨encS2c, r5, h4, s5⟩
+  rcases bindP_eq_some.mp s5 with ⟨macC2s, r6, h5, s6⟩
+  rcases bindP_eq_some.mp s6 with ⟨macS2c, r7, h6, s7⟩
+  rcases bindP_eq_some.mp s7 with ⟨compC2s, r8, h7, s8⟩
+  rcases bindP_eq_some.mp s8 with ⟨compS2c, r9, h8, s9⟩
+  rcases bindP_eq_some.mp s9 with ⟨langC2s, r10, h9, s10⟩
+  rcases bindP_eq_some.mp s10 with ⟨langS2c, r11, h10, s11⟩
+  rcases bindP_eq_some.mp s11 with ⟨ffByte, r12, hff, s12⟩
+  rcases bindP_eq_some.mp s12 with ⟨_, r12', hg1, s13⟩
+  rcases guardP_eq_some.mp hg1 with ⟨hffValid, hr12'⟩
+  subst hr12'
+  rcases bindP_eq_some.mp s13 with ⟨reserved, r13, hres, s14⟩
+  rcases bindP_eq_some.mp s14 with ⟨_, r13', hg2, s15⟩
+  rcases guardP_eq_some.mp hg2 with ⟨hres0, hr13'⟩
+  subst hr13'
+  rcases pureP_eq_some.mp s15 with ⟨rfl, rfl⟩
+  have hresEq : reserved = 0 := beq_iff_eq.mp hres0
+  have hffEq : ffByte = (if (ffByte == 1) then 1 else 0) := by
+    rcases Bool.or_eq_true_iff.mp hffValid with h0 | h1b
+    · have hb0 : ffByte = 0 := beq_iff_eq.mp h0; subst hb0; rfl
+    · have hb1 : ffByte = 1 := beq_iff_eq.mp h1b; subst hb1; rfl
+  rw [Parser.canonical_tag [msgKexInit] bs () r0 ht,
+      Parser.canonical_take 16 r0 cookie r1 hc,
+      Parser.canonical_lengthPrefixed 4096 r1 kexAlgs r2 h1,
+      Parser.canonical_lengthPrefixed 4096 r2 hostKeyAlgs r3 h2,
+      Parser.canonical_lengthPrefixed 4096 r3 encC2s r4 h3,
+      Parser.canonical_lengthPrefixed 4096 r4 encS2c r5 h4,
+      Parser.canonical_lengthPrefixed 4096 r5 macC2s r6 h5,
+      Parser.canonical_lengthPrefixed 4096 r6 macS2c r7 h6,
+      Parser.canonical_lengthPrefixed 4096 r7 compC2s r8 h7,
+      Parser.canonical_lengthPrefixed 4096 r8 compS2c r9 h8,
+      Parser.canonical_lengthPrefixed 4096 r9 langC2s r10 h9,
+      Parser.canonical_lengthPrefixed 4096 r10 langS2c r11 h10,
+      Parser.canonical_u8 r11 ffByte r12' hff,
+      Parser.canonical_be4 r12' reserved r13' hres, hresEq, hffEq]
+  simp [encodeKexInitSpec, Parser.fmtTag, List.append_assoc]
+
+/-- Every wire input accepted by `parseKexInitSpec` equals `encodeKexInitSpec k`. -/
+public theorem parseKexInitSpec_canonical {bs : List UInt8} {k : KexInitSpec}
+    (h : parseKexInitSpec bs = some k) : bs = encodeKexInitSpec k :=
+  Parser.canonical_within canonical_kexInitP h
+
+/-- `parseKexInitSpec` lifted to a whole-input `Parser` is `Parser.Canonical`. -/
+public theorem canonical_parseKexInitSpec :
+    Parser.Canonical (fun bs => (parseKexInitSpec bs).map (·, [])) encodeKexInitSpec := by
+  intro bs k tail h
+  cases hp : parseKexInitSpec bs with
+  | none => simp [hp] at h
+  | some k' =>
+    simp only [hp, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+    rcases h with ⟨rfl, rfl⟩
+    simpa using parseKexInitSpec_canonical hp
+
+/-- Two byte lists that decode to the same `KexInitSpec` are identical. -/
+public theorem parseKexInitSpec_unique {b₁ b₂ : List UInt8} {k : KexInitSpec}
+    (h₁ : parseKexInitSpec b₁ = some k) (h₂ : parseKexInitSpec b₂ = some k) : b₁ = b₂ :=
+  Parser.canonical_unique canonical_parseKexInitSpec (v := k) (by simp [h₁]) (by simp [h₂])
+
+/-- `parseKexInitSpec` rejects trailing bytes appended to a valid `KexInitSpec`. -/
+public theorem parseKexInitSpec_no_trailing {b extra : List UInt8} {k : KexInitSpec}
+    (h₁ : parseKexInitSpec b = some k) (h₂ : parseKexInitSpec (b ++ extra) = some k) :
+    extra = [] :=
+  Parser.canonical_no_trailing canonical_parseKexInitSpec (b := b) (v := k)
+    (by simp [h₁]) (by simp [h₂])
+
+/-- `parseKexInitSpec` inverts `encodeKexInitSpec` on every well-formed `KexInitSpec`. -/
+public theorem parseKexInitSpec_encodeKexInitSpec {k : KexInitSpec} (hwf : k.WellFormed) :
+    parseKexInitSpec (encodeKexInitSpec k) = some k := by
+  rw [parseKexInitSpec, Parser.within_some]
+  simp only [encodeKexInitSpec, kexInitP, Parser.parser_bind, Parser.parser_pure, List.append_assoc]
+  rw [show [msgKexInit] = Parser.fmtTag [msgKexInit] () by rfl,
+      bindP_some (Parser.tag_append _ _),
+      bindP_some (Parser.take_append 16 k.cookie _ hwf.cookieLen),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.kexLen (by have := hwf.kexLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.hkLen (by have := hwf.hkLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.encC2sLen (by have := hwf.encC2sLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.encS2cLen (by have := hwf.encS2cLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.macC2sLen (by have := hwf.macC2sLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.macS2cLen (by have := hwf.macS2cLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.compC2sLen (by have := hwf.compC2sLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.compS2cLen (by have := hwf.compS2cLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.langC2sLen (by have := hwf.langC2sLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.langS2cLen (by have := hwf.langS2cLen; omega))]
+  cases hff : k.firstFollows
+  · simp only [Parser.fmtU8, List.singleton_append]
+    rw [bindP_some (Parser.u8_cons _ _)]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    rw [bindP_guard_true (by decide),
+      ← List.append_nil (Parser.fmtBE 4 0),
+      bindP_some (Parser.be4_encode 0 (by decide) []),
+      bindP_guard_true (by decide)]
+    simp [Parser.pureP, ← hff]
+  · simp only [Parser.fmtU8, List.singleton_append]
+    rw [bindP_some (Parser.u8_cons _ _)]
+    simp only [↓reduceIte]
+    rw [bindP_guard_true (by decide),
+      ← List.append_nil (Parser.fmtBE 4 0),
+      bindP_some (Parser.be4_encode 0 (by decide) []),
+      bindP_guard_true (by decide)]
+    simp [Parser.pureP, ← hff]
+
+/-! ### `strict-kex` negotiation, misguess skip, and no-downgrade (`A3.1`) -/
+
+/-- OpenSSH `strict-kex` client capability token (`kex-strict-c-v00@openssh.com`). -/
+@[expose]
+public def strictKexClientTok : List UInt8 :=
+  #b"kex-strict-c-v00@openssh.com".toList
+
+/-- OpenSSH `strict-kex` server capability token (`kex-strict-s-v00@openssh.com`). -/
+@[expose]
+public def strictKexServerTok : List UInt8 :=
+  #b"kex-strict-s-v00@openssh.com".toList
+
+/-- Check whether the client `kex_algorithms` list advertises `strict-kex`. -/
+@[expose]
+public def hasStrictKexClient (cKex : List UInt8) : Bool :=
+  tokPos cKex strictKexClientTok < cKex.length
+
+/-- Check whether the server `kex_algorithms` list advertises `strict-kex`. -/
+@[expose]
+public def hasStrictKexServer (sKex : List UInt8) : Bool :=
+  tokPos sKex strictKexServerTok < sKex.length
+
+/-- Both endpoints must advertise their respective `strict-kex` pseudo-algorithms. -/
+@[expose]
+public def negotiateStrictKex (cKex sKex : List UInt8) : Bool :=
+  hasStrictKexClient cKex && hasStrictKexServer sKex
+
+/-- Under `strict-kex`, packet sequence numbers reset to `0` at `NEWKEYS`. -/
+@[expose]
+public def strictKexResetSeq (strict : Bool) (seq : Nat) : Nat :=
+  if strict then 0 else seq
+
+/-- Under `strict-kex`, `SSH_MSG_IGNORE` (2), `SSH_MSG_UNIMPLEMENTED` (3), and
+`SSH_MSG_DEBUG` (4) are forbidden prior to `NEWKEYS`. -/
+@[expose]
+public def strictKexAllowsPreNewKeys (strict : Bool) (msgType : UInt8) : Bool :=
+  if strict then
+    msgType == msgKexInit || msgType == msgKexDhInit || msgType == 31 || msgType == 21
+  else true
+
+/-- Under `strict-kex`, `SSH_MSG_IGNORE` (2), `SSH_MSG_UNIMPLEMENTED` (3), and
+`SSH_MSG_DEBUG` (4) are rejected before `NEWKEYS`, and sequence numbers reset to `0`. -/
+public theorem strictKex_prefix_truncation_rejected (seq : Nat) :
+    strictKexAllowsPreNewKeys true 2 = false ∧
+      strictKexAllowsPreNewKeys true 3 = false ∧
+      strictKexAllowsPreNewKeys true 4 = false ∧
+      strictKexResetSeq true seq = 0 := by
+  exact ⟨by decide, by decide, by decide, rfl⟩
+
+/-- Whether the receiver must skip one optimistic `KEX` packet due to a `first_kex_packet_follows`
+misguess. -/
+@[expose]
+public def shouldSkipFirstKexPacket (nk : NegotiatedKex) : Bool :=
+  !nk.guessOk
+
+/-- Pure predicate for skipping one optimistic KEX packet when `first_kex_packet_follows` is set
+and the guessed algorithm does not match. -/
+@[expose]
+public def firstKexFollowsMisguessSkip (firstFollows guessOk : Bool) : Bool :=
+  firstFollows && !guessOk
+
+/-- When `cv.firstFollows = true` and the client's first KEX/hostkey guess does not match both
+endpoints' first entries, `kex` sets `shouldSkipFirstKexPacket nk = true`. -/
+public theorem kex_firstFollows_skip {cPkt sPkt : List UInt8} {cv sv : KexInitView}
+    {nk : NegotiatedKex} (hk : kex cPkt sPkt cv sv = some nk)
+    (hf : cv.firstFollows = true)
+    (hmis : !(bothFirst (sliceSpan cPkt cv.kex) (sliceSpan sPkt sv.kex) (kexTok nk.kex) &&
+      bothFirst (sliceSpan cPkt cv.hostKey) (sliceSpan sPkt sv.hostKey) (hkTok nk.hostKey)) = true) :
+    shouldSkipFirstKexPacket nk = true := by
+  unfold kex at hk
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+    Option.some.injEq] at hk
+  rcases hk with ⟨kAlg, _, hkAlg, _, c2s, _, s2c, _, hnk⟩
+  cases hnk
+  simp_all [shouldSkipFirstKexPacket]
+
+/-- Policy predicate requiring the strongest post-quantum hybrid KEX, Ed25519 host key, and
+ChaCha20-Poly1305 AEAD in both directions. -/
+@[expose]
+public def requireStrongSuite (nk : NegotiatedKex) : Bool :=
+  nk.kex == .mlkem768x25519 &&
+    nk.hostKey == .sshEd25519 &&
+    nk.c2s.cipher == .chacha20Poly1305 &&
+    nk.s2c.cipher == .chacha20Poly1305
+
+/-- Client-preference invariant for `pick2`: the chosen token appears in both lists, and if
+the preferred first token `t0` appears in both lists then `isFirst = true`. -/
+public theorem pick2_client_first {c s t0 t1 : List UInt8} {isFirst : Bool}
+    (h : pick2 c s t0 t1 = some isFirst) :
+    let sel := if isFirst then t0 else t1
+    tokPos c sel < c.length ∧
+      tokPos s sel < s.length ∧
+      ((tokPos c t0 < c.length ∧ tokPos s t0 < s.length ∧
+        (tokPos c t0 ≤ tokPos c t1 ∨ !(tokPos c t1 < c.length && tokPos s t1 < s.length))) →
+          isFirst = true) := by
+  have hle0 : tokPos c t0 ≤ c.length := (tokPosAux_spec c t0 c.length).1
+  have hle1 : tokPos c t1 ≤ c.length := (tokPosAux_spec c t1 c.length).1
+  unfold pick2 candPos at h
+  by_cases hs0 : tokPos s t0 < s.length <;> by_cases hs1 : tokPos s t1 < s.length <;>
+    simp only [hs0, hs1, ↓reduceIte] at h
+  · split at h
+    · simp at h
+    · rename_i hnot
+      simp only [Option.some.injEq] at h
+      subst isFirst
+      simp only [Bool.and_eq_true, beq_iff_eq, not_and] at hnot
+      by_cases h01 : tokPos c t0 ≤ tokPos c t1
+      · have hc0 : tokPos c t0 < c.length := by
+          by_cases hlt : tokPos c t0 < c.length
+          · exact hlt
+          · exact absurd (by omega) (hnot (by omega))
+        simp [h01, hc0, hs0]
+      · have hc1 : tokPos c t1 < c.length := by omega
+        simp [h01, hc1, hs1, hs0]
+  · split at h
+    · simp at h
+    · rename_i hnot
+      simp only [Option.some.injEq] at h
+      subst isFirst
+      simp only [Bool.and_eq_true, beq_iff_eq, not_and] at hnot
+      have hc0 : tokPos c t0 < c.length := by
+        by_cases hlt : tokPos c t0 < c.length
+        · exact hlt
+        · exact absurd trivial (hnot (by omega))
+      have : tokPos c t0 ≤ c.length := by omega
+      simp [this, hc0, hs0]
+  · split at h
+    · simp at h
+    · rename_i hnot
+      simp only [Option.some.injEq] at h
+      subst isFirst
+      simp only [Bool.and_eq_true, beq_iff_eq, not_and] at hnot
+      have hc1 : tokPos c t1 < c.length := by
+        by_cases hlt : tokPos c t1 < c.length
+        · exact hlt
+        · exact absurd (by omega) (hnot trivial)
+      have : ¬(c.length ≤ tokPos c t1) := by omega
+      simp [this, hc1, hs1, hs0]
+  · simp at h
+
+/-- No-downgrade property for `Spec.kex`: every negotiated algorithm is present in both client and
+server lists, and when both sides support `mlkem768x25519-sha256` / `ssh-ed25519`, those
+strongest algorithms are selected without downgrade. -/
+public theorem negotiatedKex_no_downgrade {cPkt sPkt : List UInt8} {cv sv : KexInitView}
+    {nk : NegotiatedKex} (hk : kex cPkt sPkt cv sv = some nk) :
+    let c0 := sliceSpan cPkt cv.kex
+    let s0 := sliceSpan sPkt sv.kex
+    let c1 := sliceSpan cPkt cv.hostKey
+    let s1 := sliceSpan sPkt sv.hostKey
+    tokPos c0 (kexTok nk.kex) < c0.length ∧
+      tokPos s0 (kexTok nk.kex) < s0.length ∧
+      tokPos c1 (hkTok nk.hostKey) < c1.length ∧
+      tokPos s1 (hkTok nk.hostKey) < s1.length ∧
+      ((tokPos c0 (kexTok .mlkem768x25519) < c0.length ∧
+        tokPos s0 (kexTok .mlkem768x25519) < s0.length ∧
+        (tokPos c0 (kexTok .mlkem768x25519) ≤ tokPos c0 (kexTok .curve25519) ∨
+          !(tokPos c0 (kexTok .curve25519) < c0.length &&
+            tokPos s0 (kexTok .curve25519) < s0.length))) → nk.kex = .mlkem768x25519) ∧
+      ((tokPos c1 (hkTok .sshEd25519) < c1.length ∧
+        tokPos s1 (hkTok .sshEd25519) < s1.length ∧
+        (tokPos c1 (hkTok .sshEd25519) ≤ tokPos c1 (hkTok .mldsa65) ∨
+          !(tokPos c1 (hkTok .mldsa65) < c1.length &&
+            tokPos s1 (hkTok .mldsa65) < s1.length))) → nk.hostKey = .sshEd25519) := by
+  unfold kex at hk
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+    Option.some.injEq] at hk
+  rcases hk with ⟨kAlg, hkAlg, hkHost, hhost, _, _, _, _, rfl⟩
+  unfold pickKexSpec at hkAlg
+  unfold pickHkSpec at hhost
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+    Option.some.injEq] at hkAlg hhost
+  rcases hkAlg with ⟨isMl, hpickKex, rfl⟩
+  rcases hhost with ⟨isEd, hpickHk, rfl⟩
+  have h1 := pick2_client_first hpickKex
+  have h2 := pick2_client_first hpickHk
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · cases isMl <;> exact h1.1
+  · cases isMl <;> exact h1.2.1
+  · cases isEd <;> exact h2.1
+  · cases isEd <;> exact h2.2.1
+  · intro hboth; simp [h1.2.2 hboth]
+  · intro hboth; simp [h2.2.2 hboth]
+
+/-- `requireStrongSuite nk = true` implies exact suite selection without downgrade. -/
+public theorem requireStrongSuite_implies {nk : NegotiatedKex} (h : requireStrongSuite nk = true) :
+    nk.kex = .mlkem768x25519 ∧
+      nk.hostKey = .sshEd25519 ∧
+      nk.c2s.cipher = .chacha20Poly1305 ∧
+      nk.s2c.cipher = .chacha20Poly1305 := by
+  simp only [requireStrongSuite, Bool.and_eq_true, beq_iff_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
 @[expose]
 public def UserAuthReqOk (pkt : List UInt8) (v : UserAuthView) : Prop :=
   pkt[0]? = some msgUserAuthReq ∧
@@ -1824,7 +2251,9 @@ public mp def stepUserAuth (st : &mut UserAuthState) (method : AuthMethod)
   Spec.UserAuthWf st' ∧
     st'.maxAttempts = st.maxAttempts ∧
     (st.phase = .succeeded → st' = st ∧ result = .succeeded) ∧
-    (st.phase = .failed → st' = st ∧ result = .failed) ∧ result = st'.phase :
+    (st.phase = .failed → st' = st ∧ result = .failed) ∧
+    result = st'.phase ∧
+    (verified = false ∧ st.phase ≠ .succeeded → result ≠ .succeeded) :
   AuthPhase := do
   match st.phase with
   | .succeeded =>
@@ -1869,6 +2298,8 @@ mp prove stepUserAuth by
   all_goals mp_split_hyps
   all_goals repeat any_goals apply And.intro
   all_goals try exact fun _ => trivial
+  all_goals try exact fun ⟨_, h⟩ => absurd rfl h
+  all_goals try exact fun _ => by simp_all
   all_goals try trivial
   all_goals try omega
 
