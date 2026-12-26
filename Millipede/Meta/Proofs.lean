@@ -44,6 +44,227 @@ partial def loopWorlds (effectful : Bool) (b : List St) : MetaM (List Bool) :=
         pure []
     return acc ++ loops
 
+/-- The field path from the root of `p`, stopping at any array index. -/
+def fieldPath : Pl → List Name
+  | .var .. => []
+  | .deref base _ => fieldPath base
+  | .field base _ f _ => fieldPath base ++ [f]
+  | .index base _ _ => fieldPath base
+
+/-- The variable names and field paths mutated in `b`, directly or via `&mut`. -/
+def mutatedPaths (b : List St) : Array (Name × List Name) :=
+  let pushEx (acc : Array (Name × List Name)) : Ex → Array (Name × List Name)
+    | .borrow true p | .slice true p .. => acc.push (p.root.1, fieldPath p)
+    | _ => acc
+  let pushSt (acc : Array (Name × List Name)) : St → Array (Name × List Name)
+    | .assign p _ => acc.push (p.root.1, fieldPath p)
+    | .require _ args => args.foldl (Ex.fold pushEx (fun a _ => a)) acc
+    | _ => acc
+  blockFold #[] b pushSt pushEx
+
+/-- For each loop in `b` without an `invariant` clause, in pre-order, the variable names and
+field paths mutated in its body. -/
+partial def collectAutoLoopMuts (b : List St) : MetaM (List (Array (Name × List Name))) :=
+  b.foldlM (init := []) fun acc st => do
+    let loops ←
+      match st with
+      | .ite _ t e =>
+        pure ((← collectAutoLoopMuts t) ++ (← collectAutoLoopMuts e))
+      | .matchEnum _ arms =>
+        arms.foldlM (init := []) fun a (.mk _ _ _ _ armBody) =>
+          return a ++ (← collectAutoLoopMuts armBody)
+      | .loop _ name _ _ _ _ body =>
+        let inner ← collectAutoLoopMuts body
+        if LoopClause.hasClause name then
+          pure inner
+        else
+          pure (mutatedPaths body :: inner)
+      | _ =>
+        pure []
+    return acc ++ loops
+
+/-- Encode `collectAutoLoopMuts` output into a compact string for `mp_auto_loops`. -/
+def encodeAutoLoopMuts (loops : List (Array (Name × List Name))) : String :=
+  String.intercalate "|" <| loops.map fun muts =>
+    String.intercalate ";" <| muts.toList.map fun (v, path) =>
+      let p := if path.isEmpty then "*" else String.intercalate "." (path.map (·.toString))
+      s!"{v}:{p}"
+
+/-- Decode the string produced by `encodeAutoLoopMuts`. -/
+def decodeAutoLoopMuts (s : String) : List (Array (Name × List Name)) :=
+  if s.isEmpty then []
+  else
+    (s.splitOn "|").map fun loopStr =>
+      if loopStr.isEmpty then #[]
+      else
+        (loopStr.splitOn ";").toArray.filterMap fun entry =>
+          match entry.splitOn ":" with
+          | [v, p] =>
+            let path := if p == "*" then [] else (p.splitOn ".").map Name.mkSimple
+            some (Name.mkSimple v, path)
+          | _ => none
+
+def nonUserStructNames : List Name :=
+  [``Prod, ``Millipede.Arr, ``Vector, ``Millipede.Slice, ``Millipede.Window, ``Subtype,
+    ``PUnit, ``Unit]
+
+/-- Equalities `eS.f = eInit.f` for every non-ghost field (or nested field) `f` of `ty` that is
+not mutated in `varMuts`. -/
+partial def unmutatedFieldEqs (varMuts : Array (List Name)) (eS eInit ty : Expr)
+    (path : List Name := []) : MetaM (Array Expr) := do
+  if varMuts.any (· == path) then
+    return #[]
+  let ty ← whnfR (← instantiateMVars ty)
+  if ← isProp ty then
+    return #[]
+  let .const structName _ := ty.getAppFn | return #[]
+  let env ← getEnv
+  unless isStructure env structName && !nonUserStructNames.contains structName do
+    return #[]
+  let args := ty.getAppArgs
+  let fields ←
+    try structFieldTypesAt structName args
+    catch _ => return #[]
+  let mut eqs := #[]
+  for (f, fTy) in fields do
+    let fPath := path ++ [f]
+    if varMuts.any (· == fPath) then
+      continue
+    let sProj ← mkProjection eS f
+    let initProj ← mkProjection eInit f
+    if varMuts.any (fPath.isPrefixOf ·) then
+      eqs := eqs ++ (← unmutatedFieldEqs varMuts sProj initProj fTy fPath)
+    else
+      unless ← isProp fTy do
+        eqs := eqs.push (← mkEq sProj initProj)
+  return eqs
+
+/-- Extract `(varName, projOfSt)` bindings from the top of a loop body `b`. -/
+def carriedOfBody (st b : Expr) : Array (Name × Expr) :=
+  Id.run do
+    let mut b := b
+    let mut out := #[]
+    repeat
+      let .letE n _ v rest _ := b | break
+      let v' := match LoopClause.named? v with | some (_, p) => p | none => v
+      unless LoopClause.isProjOf st v' do
+        break
+      out := out.push (n.eraseMacroScopes, v')
+      b := rest.instantiate1 v'
+    return out
+
+/-- Build the synthesized invariant `fun pref suff s => ...` for a `Loop.run` without an
+`invariant` clause, carrying `Guarded.rel` from loop entry for `guardedParams`, unmutated field
+equalities from `muts`, and world extension/admission when `worldWidth?` is given. -/
+def buildAutoInv (muts : Array (Name × List Name)) (guardedParams : List Name)
+    (worldWidth? : Option (Expr × Expr)) (α ρ β init body : Expr) : MetaM Expr := do
+  let listTy ← mkAppM ``List #[α]
+  let lam := match LoopClause.named? body with | some (_, l) => l | none => body
+  let .lam _ _ (.lam _ _ b _) _ := lam
+    | return ← withLocalDeclD `pref listTy fun pref =>
+        withLocalDeclD `suff listTy fun suff => do
+          let sTy ← mkAppM ``Prod #[← mkAppM ``Option #[ρ], β]
+          withLocalDeclD `s sTy fun s => mkLambdaFVars #[pref, suff, s] (Lean.mkConst ``True)
+  let sTy ← mkAppM ``Prod #[← mkAppM ``Option #[ρ], β]
+  withLocalDeclD `i α fun i =>
+  withLocalDeclD `s sTy fun sVar => do
+    let sSnd ← mkAppM ``Prod.snd #[sVar]
+    let bInst := (b.instantiateRev #[i, sSnd])
+    let carried := carriedOfBody sSnd bInst
+    let mut conjuncts : Array Expr := #[]
+    if let some (world, width) := worldWidth? then
+      let wCur ← mkAppM ``Prod.fst #[sSnd]
+      let evEq ← withLocalDeclD `__mp_ev (Lean.mkConst ``Millipede.World) fun ev => do
+        let wApp ← mkAppM ``HAppend.hAppend #[world, ev]
+        mkAppM ``Exists #[← mkLambdaFVars #[ev] (← mkEq wCur wApp)]
+      let holds ← mkAppM ``Millipede.Guard.Tracks.holds #[width, sSnd]
+      conjuncts := conjuncts.push evEq |>.push holds
+    for (varName, projS) in carried do
+      let projInit := projS.replace fun e => if e == sSnd then some init else none
+      let varTy ← inferType projS
+      if guardedParams.contains varName then
+        try
+          conjuncts := conjuncts.push (← mkAppM ``Millipede.Guarded.rel #[projInit, projS])
+        catch _ => pure ()
+      let varMuts := muts.filter (·.1 == varName) |>.map (·.2)
+      let eqs ← unmutatedFieldEqs varMuts projS projInit varTy
+      conjuncts := conjuncts ++ eqs
+    let invBody ←
+      if conjuncts.isEmpty then pure (Lean.mkConst ``True)
+      else conjuncts.pop.foldrM (init := conjuncts.back!) fun h acc => mkAppM ``And #[h, acc]
+    withLocalDeclD `pref listTy fun pref =>
+    withLocalDeclD `suff listTy fun suff =>
+      mkLambdaFVars #[pref, suff, sVar] invBody
+
+partial def rewriteLoopAutoExpr (guardedParams : List Name)
+    (worldWidth? : Option (Expr × Expr)) (e : Expr) :
+    StateT (List (Array (Name × List Name)) × List Bool) MetaM Expr := do
+  match e with
+  | .lam n t b bi =>
+    withLocalDecl n bi t fun x => do
+      return .lam n t ((← rewriteLoopAutoExpr guardedParams worldWidth? (b.instantiate1 x)).abstract #[x]) bi
+  | .letE n t v b nondep =>
+    let v' ← rewriteLoopAutoExpr guardedParams worldWidth? v
+    withLetDecl n t v' fun x => do
+      return .letE n t v' ((← rewriteLoopAutoExpr guardedParams worldWidth? (b.instantiate1 x)).abstract #[x]) nondep
+  | .mdata d b =>
+    return .mdata d (← rewriteLoopAutoExpr guardedParams worldWidth? b)
+  | .proj s i b =>
+    return .proj s i (← rewriteLoopAutoExpr guardedParams worldWidth? b)
+  | .app .. =>
+    match e.getAppFnArgs with
+    | (``Millipede.Loop.run, #[α, ρ, β, inst, range, limit, init, body]) =>
+      let (mutsList, worldsList) ← get
+      let (muts, restMuts) := match mutsList with | h :: t => (h, t) | [] => (#[], [])
+      let (hasWorld, restWorlds) := match worldsList with | h :: t => (h, t) | [] => (false, [])
+      set (restMuts, restWorlds)
+      let range' ← rewriteLoopAutoExpr guardedParams worldWidth? range
+      let init' ← rewriteLoopAutoExpr guardedParams worldWidth? init
+      let body' ← rewriteLoopAutoExpr guardedParams worldWidth? body
+      let ww? := if hasWorld then worldWidth? else none
+      let inv ← buildAutoInv muts guardedParams ww? α ρ β init' body'
+      return mkAppN (mkConst ``Millipede.Loop.runAuto) #[α, ρ, β, inst, range', limit, init', body', inv]
+    | _ =>
+      e.withApp fun f args => do
+        return mkAppN (← rewriteLoopAutoExpr guardedParams worldWidth? f)
+          (← args.mapM (rewriteLoopAutoExpr guardedParams worldWidth?))
+  | _ => return e
+
+/-- `mp_auto_loops muts worlds [guarded...]` rewrites every `Loop.run` in the goal into
+`Loop.runAuto` with an automatically synthesized invariant carrying `Guarded.rel` from loop entry,
+unmutated field equalities, and (when `world` and `width` are given) world extension/admission. -/
+syntax (name := mpAutoLoops) "mp_auto_loops " ident str str (" (" ident ident ")")? (" [" ident,* "]")? : tactic
+
+@[tactic mpAutoLoops] def evalMpAutoLoops : Tactic.Tactic := fun stx => do
+  let fnName ← realizeGlobalConstNoOverload stx[1]
+  let mutsStr := stx[2].isStrLit?.getD ""
+  let worldsStr := stx[3].isStrLit?.getD ""
+  let mutsList := decodeAutoLoopMuts mutsStr
+  let worldsList :=
+    if worldsStr.isEmpty then []
+    else (worldsStr.splitOn ",").map (· == "1")
+  let guardedParams : List Name :=
+    if stx[5].isNone then [] else (stx[5][1].getSepArgs.map (·.getId)).toList
+  Tactic.liftMetaTactic fun goal =>
+    goal.withContext do
+      let worldWidth? ←
+        if stx[4].isNone then pure none
+        else
+          let wId := stx[4][1].getId
+          let ctxId := stx[4][2].getId
+          let lctx ← getLCtx
+          match lctx.findFromUserName? wId, lctx.findFromUserName? ctxId with
+          | some wd, some cd =>
+            let width ← mkAppM ``Millipede.Core.Ctx.width #[cd.toExpr]
+            pure (some (wd.toExpr, width))
+          | _, _ => pure none
+      let target ← instantiateMVars (← goal.getType)
+      let unfolded ← Core.betaReduce (← Meta.deltaExpand target (· == fnName))
+      let (target', _) ← (rewriteLoopAutoExpr guardedParams worldWidth? unfolded).run (mutsList, worldsList)
+      if target' != target then
+        return [← goal.replaceTargetDefEq target']
+      return [goal]
+
 /-- The `simp` arguments naming `names`. -/
 def simpArgs (names : Array Name) : MetaM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) :=
   names.mapM fun n => `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
@@ -683,7 +904,8 @@ The tactic stops at the first condition that `grind` cannot prove. `grind` leave
 place rather than in auxiliary theorems, whose statements would name the callees of an `if`'s
 result, which `checkSealed` refuses. A loop that carries the world carries it first. -/
 def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
-    (invariants? : Option (Array Term) := none) : TermElabM (TSyntax `tactic) := do
+    (invariants? : Option (Array Term) := none)
+    (autoMuts : List (Array (Name × List Name)) := []) : TermElabM (TSyntax `tactic) := do
   let env ← getEnv
   let (f, pre, post) := (mkCIdent (hiddenName env info.name), mkCIdent (info.name ++ `Pre), mkCIdent (info.name ++ `Post))
   let contracts := callees.eraseDups.flatMap fun c => ([c ++ `Pre, c ++ `Post].filter env.contains).map mkCIdent
@@ -694,11 +916,25 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
   -- a loop that carries the world keeps it an extension of the world before the call, and the
   -- values it carries admitted
   let width ← `($(mkIdent `__mp_ctx).width)
-  let invTerms ← invariants?.getDM <| loops.toArray.mapM fun
-    | false => `(fun _ _ _ => True)
-    | true => `(fun _ _ __mp_s => (∃ __mp_ev, __mp_s.2.1 = $(mkIdent `__mp_world) ++ __mp_ev) ∧
-        Millipede.Guard.Tracks.holds $width __mp_s.2)
+  let useAutoLoops := invariants?.isNone && !loops.isEmpty
+  let invTerms ←
+    if useAutoLoops then pure #[]
+    else invariants?.getDM <| loops.toArray.mapM fun
+      | false => `(fun _ _ _ => True)
+      | true => `(fun _ _ __mp_s => (∃ __mp_ev, __mp_s.2.1 = $(mkIdent `__mp_world) ++ __mp_ev) ∧
+          Millipede.Guard.Tracks.holds $width __mp_s.2)
   let invs ← invTerms.mapM fun t => `(Lean.Parser.Tactic.invariantDotAlt| · $t:term)
+  let autoLoopTacs ←
+    if useAutoLoops then
+      let mutsLit := Syntax.mkStrLit (encodeAutoLoopMuts autoMuts)
+      let worldsLit := Syntax.mkStrLit (String.intercalate "," (loops.map fun b => if b then "1" else "0"))
+      let rewrite ←
+        if info.effectful then
+          `(tactic| mp_auto_loops $f:ident $mutsLit:str $worldsLit:str ($(mkIdent `__mp_world) $(mkIdent `__mp_ctx)))
+        else
+          `(tactic| mp_auto_loops $f:ident $mutsLit:str $worldsLit:str)
+      pure #[rewrite]
+    else pure #[]
   -- an effectful function's calls of the world are read with their triples
   let (fxSetup, fxHyps, fxIds, fxFacts) ← if info.effectful then effectHyps info callees
     else pure (#[], #[], #[], #[])
@@ -739,14 +975,14 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
     let tacs := #[← `(tactic| intro $(mkIdent `__mp_ctx) $(mkIdent `__mp_meets) $(mkIdent `__mp_world)),
         ← `(tactic| intros), ← `(tactic| mp_admitted_args),
         ← `(tactic| (try simp (disch := mp_admits_disch) only [$admitArgs,*] at *))] ++
-      fxSetup ++ haves ++ carry ++ #[vc] ++ invChecks.toArray ++ #[← `(tactic| all_goals (
+      fxSetup ++ haves ++ carry ++ autoLoopTacs ++ #[vc] ++ invChecks.toArray ++ #[← `(tactic| all_goals (
         (try clear $fxIds* $joinW $loopW $(mkIdent `__mp_meets)) <;> mp_split_hyps <;>
         (try mp_simp_facts [$post:ident, Millipede.Guard.Tracks.holds, Millipede.Guard.Admits.holds, $worldIds,*]) <;>
         (try subst_vars) <;> (try mp_simp_facts [$errIds,*]) <;>
         (try simp only [↓ List.append_assoc, $worldArgs,*]) <;> (try monitor_step) <;>
         (try simp (disch := mp_admits_disch) only [$admitArgs,*]) <;> $grind:tactic))]
     return ← `(tactic| mp_first_error ($tacs;*))
-  let tacs := haves.push (← `(tactic| ($vc <;> $grind:tactic)))
+  let tacs := haves ++ autoLoopTacs ++ #[← `(tactic| ($vc <;> $grind:tactic))]
   `(tactic| (intros; first | (simp only [$f:ident, $pre:ident, $post:ident]; decide) | mp_first_error ($tacs;*)))
 
 /-- Run `x` with the scoped instances of `Std.WP` active, which make `Prop` the assertion lattice
