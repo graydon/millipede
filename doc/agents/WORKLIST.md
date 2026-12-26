@@ -106,13 +106,18 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
     blanket `public section` (`Meta NonPriv: 270 -> 256`, `Priv: 1 -> 15`).
   - **X64/A64 proof deduplication (`3921b170`):** factored `MacosProofs`, `SelPatternsOps`,
     `WindowsHeadline`, `WindowsProgram`, `WindowsProofs`, and `WindowsTarget` (`-26` LOC).
+  - **SSH Stage 3 (`5820a9de`):** TCP (`mp_listen`/`mp_accept`/`setsockopt`), OpenSSH key-file
+    loading, jailed filesystem SFTP v3 (`jailedPath_confined` + pre-auth `Trace` confinement),
+    and TCP SFTP roundtrip + traversal rejection tests.
 - **Active workstreams:**
   - **32-bit Stage 3 (`doc/plans/32bit.md`):** generalize `Millipede/Compile/Lower.lean` and
     `LowerScalar.lean` (plus `Core/{Value,Interval}.lean` if needed) to `Core.Width.w32`
     (`taskset -c 6-11`) — running
-  - **SSH Stage 3 (`doc/plans/ssh.md`):** real TCP (`listen`/`accept4`/`setsockopt`), config &
-    OpenSSH key-file loading, jailed filesystem SFTP, and OpenSSH interop (`taskset -c 0-5`) —
-    running
+  - **Loop relation & `keeps` (`doc/agents/NEXT.md`):** carry non-mutated / `keeps` facts around
+    loops without an explicit `invariant` clause (`taskset -c 12-17`) — running
+  - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
+    `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
+    `poll` multiplexing loop) (`taskset -c 0-5`) — running
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
@@ -132,12 +137,9 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
     `scripts/githooks` and no guard files changed since `3bd4b608` or differ from `HEAD`.
 - **Queued after active workstreams:**
-  1. **32-bit Stage 5 (`doc/plans/32bit.md`):** Wire `RV32.linuxToolchain` into
-     `Millipede/Target/Target.lean` and `lakefile.toml` (`MillipedeElab`) once Stage 3 lands, and
-     verify against GCC + QEMU user-mode emulation.
-  2. **SSH Stage 4 (`doc/plans/ssh.md`):** Interactive PTY and shell forwarding (`/dev/ptmx`,
-     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`, `poll`
-     multiplexing loop).
+  1. **32-bit Stage 5 (`doc/plans/32bit.md`):** Generalize `TypeSound*`/`CCallProof` to `width`,
+     add `RV32/CHeadline.lean`, wire `RV32.linuxToolchain` into `Millipede/Target/Target.lean`
+     and `lakefile.toml`, and verify against GCC + QEMU user-mode emulation.
 - **Deferred owner decision:**
   - SIMD (`doc/plans/simd.md`) remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
 
