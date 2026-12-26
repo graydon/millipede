@@ -66,6 +66,8 @@ public inductive Dest where
   | slot (n : Nat)
   /-- frame slots `n` and `n + 1`, for a slice -/
   | pair (n : Nat)
+  /-- two words of a wide scalar, low word first -/
+  | wide (lo hi : Flat.Operand)
   /-- memory at the address in slot `addr` plus `offset` -/
   | mem (addr offset : Nat)
   deriving DecidableEq, Repr, Inhabited
@@ -78,6 +80,8 @@ public inductive Src where
   | word (op : Flat.Operand)
   /-- frame slots `n` and `n + 1`, for a slice -/
   | pair (n : Nat)
+  /-- two words of a wide scalar, low word first -/
+  | wide (lo hi : Flat.Operand)
   /-- memory at the address in slot `addr` plus `offset` -/
   | mem (addr offset : Nat)
   deriving DecidableEq, Repr, Inhabited
@@ -160,14 +164,17 @@ public structure Scope where
   | 8 => pure .w8
   | n => refuse s!"no memory access of {n} bytes"
 
-/-- The pieces of a run of `size` bytes as accesses: 8-byte pieces, then at most one each of
-4, 2 and 1 bytes. Each piece is its offset from the run's start and its access width. -/
-@[expose] public def pieces (size : Nat) : List (Nat × Flat.Width) :=
-  let wide := (List.range (size / 8)).map fun i => (8 * i, Flat.Width.w8)
-  let o4 := 8 * (size / 8)
-  let r := size % 8
-  let four := if 4 ≤ r then [(o4, Flat.Width.w4)] else []
-  let o2 := o4 + (if 4 ≤ r then 4 else 0)
+/-- The pieces of a run of `size` bytes as accesses of at most `wordBytes` bytes: `wordBytes`-byte
+pieces, then at most one each of 4 (when `wordBytes = 8`), 2 and 1 bytes. Each piece is its offset
+from the run's start and its access width. -/
+@[expose] public def pieces (wordBytes size : Nat) : List (Nat × Flat.Width) :=
+  let step := if wordBytes = 8 then 8 else 4
+  let stepW := if wordBytes = 8 then Flat.Width.w8 else Flat.Width.w4
+  let wide := (List.range (size / step)).map fun i => (step * i, stepW)
+  let o4 := step * (size / step)
+  let r := size % step
+  let four := if step = 8 && 4 ≤ r then [(o4, Flat.Width.w4)] else []
+  let o2 := o4 + (if step = 8 && 4 ≤ r then 4 else 0)
   let two := if 2 ≤ r % 4 then [(o2, Flat.Width.w2)] else []
   let o1 := o2 + (if 2 ≤ r % 4 then 2 else 0)
   let one := if r % 2 = 1 then [(o1, Flat.Width.w1)] else []
@@ -181,15 +188,16 @@ public structure Scope where
 @[expose] public def addWork (n : Nat) : M Unit :=
   modify fun a => { a with work := a.work + n }
 
-/-- Code that runs `pieceCode` over the 8-byte words of a run of `words` words with the address
-slots `addrs` advanced by 8 after each, in a Flat loop. Each iteration charges one unit of cost
-after the loop's test, so every cycle of the loop charges, and the allocation state counts the
-`words` iterations. -/
-@[expose] public def wordLoop (words : Nat) (addrs : List Nat) (pieceCode : Flat.Stmt) : M Flat.Stmt := do
+/-- Code that runs `pieceCode` over the `wordBytes`-byte words of a run of `words` words with the
+address slots `addrs` advanced by `wordBytes` after each, in a Flat loop. Each iteration charges
+one unit of cost after the loop's test, so every cycle of the loop charges, and the allocation
+state counts the `words` iterations. -/
+@[expose] public def wordLoop (wordBytes words : Nat) (addrs : List Nat) (pieceCode : Flat.Stmt) :
+    M Flat.Stmt := do
   let counter ← freshSlot
   let test ← freshSlot
   addWork words
-  let advance := addrs.map fun a => Flat.Stmt.bin a .add (.slot a) (.imm 8)
+  let advance := addrs.map fun a => Flat.Stmt.bin a .add (.slot a) (.imm wordBytes)
   return seqs
       [.mov counter (.imm 0),
         .block
@@ -202,46 +210,49 @@ after the loop's test, so every cycle of the loop charges, and the allocation st
 
 /-- Code that copies `size` bytes from the address in slot `src` plus `srcOff` to the address in
 slot `dst` plus `dstOff`. -/
-@[expose] public def copyBytes (size src srcOff dst dstOff : Nat) : M Flat.Stmt := do
+@[expose] public def copyBytes (wordBytes size src srcOff dst dstOff : Nat) : M Flat.Stmt := do
   let t ← freshSlot
   let run (s d n : Nat) :=
-    (pieces n).flatMap fun (o, w) =>
+    (pieces wordBytes n).flatMap fun (o, w) =>
       [Flat.Stmt.load t w (.slot s) (srcOff + o), .store w (.slot d) (dstOff + o) (.slot t)]
   if size ≤ unrollLimit then
     return seqs (run src dst size)
   let s ← freshSlot;
   let d ← freshSlot
+  let w ← accessOf wordBytes
   let loop ←
-    wordLoop (size / 8) [s, d]
-        (seqs [.load t .w8 (.slot s) srcOff, .store .w8 (.slot d) dstOff (.slot t)])
-  return seqs ([.mov s (.slot src), .mov d (.slot dst), loop] ++ run s d (size % 8))
+    wordLoop wordBytes (size / wordBytes) [s, d]
+        (seqs [.load t w (.slot s) srcOff, .store w (.slot d) dstOff (.slot t)])
+  return seqs ([.mov s (.slot src), .mov d (.slot dst), loop] ++ run s d (size % wordBytes))
 
 /-- Code that writes `size` zero bytes at the address in slot `dst` plus `offset`. -/
-@[expose] public def zeroBytes (size dst offset : Nat) : M Flat.Stmt := do
+@[expose] public def zeroBytes (wordBytes size dst offset : Nat) : M Flat.Stmt := do
   let run (d n : Nat) :=
-    (pieces n).map fun (o, w) => Flat.Stmt.store w (.slot d) (offset + o) (.imm 0)
+    (pieces wordBytes n).map fun (o, w) => Flat.Stmt.store w (.slot d) (offset + o) (.imm 0)
   if size ≤ unrollLimit then
     return seqs (run dst size)
   let d ← freshSlot
-  let loop ← wordLoop (size / 8) [d] (.store .w8 (.slot d) offset (.imm 0))
-  return seqs ([.mov d (.slot dst), loop] ++ run d (size % 8))
+  let w ← accessOf wordBytes
+  let loop ← wordLoop wordBytes (size / wordBytes) [d] (.store w (.slot d) offset (.imm 0))
+  return seqs ([.mov d (.slot dst), loop] ++ run d (size % wordBytes))
 
-/-- Code that puts into slot `dst` the little-endian number held in `size` bytes, at most 8, at
-the address in slot `src` plus `offset`. -/
-@[expose] public def bytesToWord (size src offset dst : Nat) : M Flat.Stmt := do
+/-- Code that puts into slot `dst` the little-endian number held in `size` bytes, at most
+`wordBytes`, at the address in slot `src` plus `offset`. -/
+@[expose] public def bytesToWord (wordBytes size src offset dst : Nat) : M Flat.Stmt := do
   let t ← freshSlot
   return seqs
       (.mov dst (.imm 0) ::
-        (pieces size).flatMap fun (o, w) =>
+        (pieces wordBytes size).flatMap fun (o, w) =>
           [.load t w (.slot src) (offset + o), .bin t .shl (.slot t) (.imm (8 * o)),
             .bin dst .bor (.slot dst) (.slot t)])
 
-/-- Code that writes the low `size` bytes, at most 8, of the word `word` little-endian at the
-address in slot `dst` plus `offset`. -/
-@[expose] public def wordToBytes (size : Nat) (word : Flat.Operand) (dst offset : Nat) : M Flat.Stmt := do
+/-- Code that writes the low `size` bytes, at most `wordBytes`, of the word `word` little-endian
+at the address in slot `dst` plus `offset`. -/
+@[expose] public def wordToBytes (wordBytes size : Nat) (word : Flat.Operand) (dst offset : Nat) :
+    M Flat.Stmt := do
   let t ← freshSlot
   return seqs
-      ((pieces size).flatMap fun (o, w) =>
+      ((pieces wordBytes size).flatMap fun (o, w) =>
         [.bin t .shr word (.imm (8 * o)), .store w (.slot dst) (offset + o) (.slot t)])
 
 /-- The number of bytes a word-held value of a type occupies in memory: a scalar's size, or a
@@ -253,8 +264,14 @@ word for a reference. -/
   | _ => refuse "a value that is not a scalar or a reference is not a word"
 
 /-- Whether values of a type are held as one word. -/
-@[expose] public def Ty.isWord : Ty → Bool
-  | .scalar _ | .ref _ _ => true
+@[expose] public def Ty.isWord (width : Width) : Ty → Bool
+  | .scalar s => s.bytes width ≤ width.bytes
+  | .ref _ _ => true
+  | _ => false
+
+/-- Whether values of a type are held as two words (a 64-bit scalar on a 32-bit target). -/
+@[expose] public def Ty.isWide (width : Width) : Ty → Bool
+  | .scalar s => width.bytes < s.bytes width
   | _ => false
 
 /-- The code that makes slot `r` hold the canonical word of a scalar of type `s` from a word
@@ -286,8 +303,13 @@ bits. -/
   | .word op, .mem a o => do
     pure (.store (← accessOf (← wordBytes width ty)) (.slot a) o op)
   | .pair f, .pair g => pure (seqs [.mov g (.slot f), .mov (g + 1) (.slot (f + 1))])
-  | .pair f, .mem a o =>
-    pure (seqs [.store .w8 (.slot a) o (.slot f), .store .w8 (.slot a) (o + 8) (.slot (f + 1))])
+  | .pair f, .mem a o => do
+    let w ← accessOf width.bytes
+    pure (seqs [.store w (.slot a) o (.slot f), .store w (.slot a) (o + width.bytes) (.slot (f + 1))])
+  | .wide lo hi, .pair g => pure (seqs [.mov g lo, .mov (g + 1) hi])
+  | .wide lo hi, .mem a o => do
+    let w ← accessOf width.bytes
+    pure (seqs [.store w (.slot a) o lo, .store w (.slot a) (o + width.bytes) hi])
   | .mem a o, .slot n => do
     let load := Flat.Stmt.load n (← accessOf (← wordBytes width ty)) (.slot a) o
     -- a load zero-extends, so a narrow signed scalar is sign-extended after it
@@ -296,8 +318,10 @@ bits. -/
       pure (if s.signed && s.bytes width < width.bytes then .seq load (canonOf width s n) else load)
     | _ =>
       pure load
-  | .mem a o, .pair g => pure (seqs [.load g .w8 (.slot a) o, .load (g + 1) .w8 (.slot a) (o + 8)])
-  | .mem a o, .mem b p => copyBytes (ty.size width) a o b p
+  | .mem a o, .pair g => do
+    let w ← accessOf width.bytes
+    pure (seqs [.load g w (.slot a) o, .load (g + 1) w (.slot a) (o + width.bytes)])
+  | .mem a o, .mem b p => copyBytes width.bytes (ty.size width) a o b p
   | _, _ => refuse "a value cannot be moved between these locations"
 
 /-- The type and the location of a variable. -/
@@ -312,13 +336,18 @@ bits. -/
         (.skip,
           match v.ty with
           | .slice _ _ => .pair n
-          | _ => .word (.slot n),
+          | _ =>
+            if Ty.isWide scope.width v.ty then .wide (.slot n) (.slot (n + 1)) else .word (.slot n),
           v.ty)
     | .frame off => freshSlot >>= fun t => pure (.frameAddr t off, .mem t 0, v.ty)
 
 /-- The type and the location of an atom's value. -/
 @[expose] public def atomSrc (scope : Scope) : Atom → M (Flat.Stmt × Src × Ty)
-  | .lit ty value => pure (.skip, .word (.imm (ty.word value)), .scalar ty)
+  | .lit ty value =>
+    if scope.width.bytes < ty.bytes scope.width then
+      pure (.skip, .wide (.imm (value % 2 ^ 32)) (.imm (value / 2 ^ 32)), .scalar ty)
+    else
+      pure (.skip, .word (.imm (ty.word scope.width value)), .scalar ty)
   | .unit => pure (.skip, .none, .unit)
   | .var idx => varSrc scope idx
 
@@ -334,6 +363,21 @@ bits. -/
     return (.seq code load, .slot t)
   | _ =>
     refuse "an atom that is not a word is used as a word"
+
+/-- Two operands holding the low and high words of a wide scalar atom, with the code that
+computes them. -/
+@[expose] public def atomWide (scope : Scope) (a : Atom) : M (Flat.Stmt × Flat.Operand × Flat.Operand) :=
+  do
+  let (code, src, _) ← atomSrc scope a
+  match src with
+  | .wide lo hi => return (code, lo, hi)
+  | .mem addr off => do
+    let r1 ← freshSlot
+    let r2 ← freshSlot
+    let w ← accessOf scope.width.bytes
+    return (seqs [code, .load r1 w (.slot addr) off, .load r2 w (.slot addr) (off + scope.width.bytes)],
+      .slot r1, .slot r2)
+  | _ => refuse "an atom that is not a wide scalar is used as a wide scalar"
 
 /-- Where a resolved place is. This is data. -/
 public inductive Loc where
@@ -396,7 +440,7 @@ element needs no address of its own. -/
       | .slot n, ty@(.slice _ _) =>
         return ⟨.skip, .pair n, ty⟩
       | .slot n, ty =>
-        return ⟨.skip, .slot n, ty⟩
+        return ⟨.skip, if Ty.isWide scope.width ty then .pair n else .slot n, ty⟩
       | .frame off, ty =>
         let t ← freshSlot
         return ⟨.frameAddr t off, .mem t 0, ty⟩
@@ -433,8 +477,9 @@ element needs no address of its own. -/
     | .ref _ target, .slot n =>
       return ⟨r.code, .mem n 0, target⟩
     | .ref _ target, .mem a o =>
+      let w ← accessOf scope.width.bytes
       let t ← freshSlot
-      return ⟨.seq r.code (.load t .w8 (.slot a) o), .mem t 0, target⟩
+      return ⟨.seq r.code (.load t w (.slot a) o), .mem t 0, target⟩
     | _, _ =>
       refuse "a dereference of a value that is not a reference"
 
@@ -468,11 +513,18 @@ private def armsBorrowAt (k : Nat) : ExpList → Bool
 end
 
 /-- The home of a new variable of type `ty`: a slot for an unborrowed scalar or reference, two
-slots for a slice, nothing for `Unit`, and the data block otherwise. -/
+slots for a slice or a wide scalar, nothing for `Unit`, and the data block otherwise. -/
 @[expose] public def homeFor (width : Width) (ty : Ty) (borrowed : Bool) : M Home :=
   match ty with
   | .unit => pure .none
-  | .scalar _ | .ref _ _ =>
+  | .scalar s =>
+    if borrowed then allocData width ty >>= fun off => pure (.frame off)
+    else if width.bytes < s.bytes width then do
+      let n ← freshSlot
+      let _ ← freshSlot
+      pure (.slot n)
+    else freshSlot >>= fun n => pure (.slot n)
+  | .ref _ _ =>
     if borrowed then allocData width ty >>= fun off => pure (.frame off)
     else freshSlot >>= fun n => pure (.slot n)
   | .slice _ _ => do
@@ -485,7 +537,7 @@ slots for a slice, nothing for `Unit`, and the data block otherwise. -/
 
 /-- The destination of a home of a variable of type `ty`, with the code that computes its
 address. -/
-@[expose] public def homeDest (ty : Ty) (home : Home) : M (Flat.Stmt × Dest) :=
+@[expose] public def homeDest (width : Width) (ty : Ty) (home : Home) : M (Flat.Stmt × Dest) :=
   match home with
   | .none => pure (.skip, .none)
   | .slot n =>
@@ -493,7 +545,7 @@ address. -/
       (.skip,
         match ty with
         | .slice _ _ => .pair n
-        | _ => .slot n)
+        | _ => if Ty.isWide width ty then .pair n else .slot n)
   | .frame off => freshSlot >>= fun t => pure (.frameAddr t off, .mem t 0)
 
 /-- Code that puts a word, computed into a slot by `make`, at a destination. -/
@@ -505,11 +557,23 @@ address. -/
     let t ← freshSlot;
     pure (.seq (make t) (← copy width ty (.word (.slot t)) dest))
 
+/-- Code that puts two words of a wide scalar, computed into two slots by `make`, at a
+destination. -/
+@[expose] public def toDestWide (width : Width) (ty : Ty) (dest : Dest)
+    (make : Nat → Nat → M Flat.Stmt) : M Flat.Stmt :=
+  match dest with
+  | .none => pure .skip
+  | _ => do
+    let t1 ← freshSlot
+    let t2 ← freshSlot
+    pure (.seq (← make t1 t2) (← copy width ty (.wide (.slot t1) (.slot t2)) dest))
+
 /-- The Flat operation of a Core binary operation, and the mask that wraps its result to the
 type, if one is needed. A narrow signed type's division, remainder, right shift and bitwise
 operations are made canonical too, so that their words need no argument of their own. -/
 @[expose] public def binOpOf (width : Width) (op : BinOp) (ty : Scalar) : Flat.BinOp × Option Nat :=
-  let mask : Option Nat := if ty.bytes width < 8 then some (2 ^ (8 * ty.bytes width) - 1) else none
+  let mask : Option Nat :=
+    if ty.bytes width < width.bytes then some (2 ^ (8 * ty.bytes width) - 1) else none
   let signed := ty.signed
   let signedMask : Option Nat := if signed then mask else none
   match op with
@@ -553,7 +617,13 @@ address and the matching source. -/
 @[expose] public def tempFor (width : Width) (ty : Ty) : M (Flat.Stmt × Dest × Src) :=
   match ty with
   | .unit => pure (.skip, .none, .none)
-  | .scalar _ | .ref _ _ => freshSlot >>= fun n => pure (.skip, .slot n, .word (.slot n))
+  | .scalar s =>
+    if width.bytes < s.bytes width then do
+      let n ← freshSlot
+      let _ ← freshSlot
+      pure (.skip, .pair n, .wide (.slot n) (.slot (n + 1)))
+    else freshSlot >>= fun n => pure (.skip, .slot n, .word (.slot n))
+  | .ref _ _ => freshSlot >>= fun n => pure (.skip, .slot n, .word (.slot n))
   | .slice _ _ => do
     let n ← freshSlot;
     let _ ← freshSlot;
@@ -583,25 +653,30 @@ address and the matching source. -/
     let (c, src, ty) ← atomSrc scope a
     match src with
     | .word op =>
-      if cCall && isWord32 ty then
-        let t ← freshSlot;
-        pure (.seq c (sext32 t op), [.slot t])
-      else if ty = .scalar .i32 then
-        -- an `Int32`'s word extends its sign, and a Millipede or system call passes its number
-        let t ← freshSlot;
-        pure (.seq c (.bin t .band op (.imm 4294967295)), [.slot t])
+      if scope.width.bits = 64 then
+        if cCall && isWord32 ty then
+          let t ← freshSlot;
+          pure (.seq c (sext32 t op), [.slot t])
+        else if ty = .scalar .i32 then
+          -- an `Int32`'s word extends its sign, and a Millipede or system call passes its number
+          let t ← freshSlot;
+          pure (.seq c (.bin t .band op (.imm 4294967295)), [.slot t])
+        else
+          pure (c, [op])
       else
         pure (c, [op])
     | .mem addr off =>
       let t ← freshSlot;
-      let read ← bytesToWord bytes addr off t
-      if cCall && isWord32 ty then
+      let read ← bytesToWord scope.width.bytes bytes addr off t
+      if scope.width.bits = 64 && cCall && isWord32 ty then
         pure (.seq c (.seq read (sext32 t (.slot t))), [.slot t])
       else
         pure (.seq c read, [.slot t])
     | _ =>
       refuse "an argument that is not one word"
-  | .wide => refuse "a scalar argument wider than a word, which only a 32-bit target has"
+  | .wide => do
+    let (c, lo, hi) ← atomWide scope a
+    pure (c, [lo, hi])
 
 /-- The words of all the arguments of a call. -/
 @[expose] public def argsWords (scope : Scope) (cCall : Bool) :
@@ -622,20 +697,23 @@ sign-extended to 64 bits to match C's RISC-V calling convention. -/
   | .words count bytes =>
     match src with
     | .word op =>
-      if isWord32 scope.resultTy then
+      if scope.width.bits = 64 && isWord32 scope.resultTy then
         freshSlot >>= fun t => pure (.seq (sext32 t op) (.ret [.slot t]))
       else pure (.ret [op])
+    | .wide lo hi =>
+      pure (.ret [lo, hi])
     | .mem a o => do
+      let wb := scope.width.bytes
       let r1 ← freshSlot
-      let first ← bytesToWord (min bytes 8) a o r1
+      let first ← bytesToWord wb (min bytes wb) a o r1
       if count = 1 then
-        if isWord32 scope.resultTy then
+        if scope.width.bits = 64 && isWord32 scope.resultTy then
           pure (.seq first (.seq (sext32 r1 (.slot r1)) (.ret [.slot r1])))
         else
           pure (.seq first (.ret [.slot r1]))
       else
         let r2 ← freshSlot
-        let second ← bytesToWord (bytes - 8) a (o + 8) r2
+        let second ← bytesToWord wb (bytes - wb) a (o + wb) r2
         pure (seqs [first, second, .ret [.slot r1, .slot r2]])
     | _ => refuse "a result in words that is not a word or in memory"
   | .hidden _ =>
@@ -699,17 +777,19 @@ to the destination. -/
     M Flat.Stmt :=
   match result, dsts with
   | .words 1 _, [r] =>
-    if Ty.isWord ty then copy width ty (.word (.slot r)) dest
+    if Ty.isWord width ty then copy width ty (.word (.slot r)) dest
     else
       match dest with
-      | .mem a o => wordToBytes (ty.size width) (.slot r) a o
+      | .mem a o => wordToBytes width.bytes (ty.size width) (.slot r) a o
       | _ => pure .skip
   | .words 2 bytes, [r1, r2] =>
-    match dest with
-    | .mem a o => do
-      let low ← wordToBytes 8 (.slot r1) a o
-      pure (.seq low (← wordToBytes (bytes - 8) (.slot r2) a (o + 8)))
-    | _ => pure .skip
+    if Ty.isWide width ty then copy width ty (.wide (.slot r1) (.slot r2)) dest
+    else
+      match dest with
+      | .mem a o => do
+        let low ← wordToBytes width.bytes width.bytes (.slot r1) a o
+        pure (.seq low (← wordToBytes width.bytes (bytes - width.bytes) (.slot r2) a (o + width.bytes)))
+      | _ => pure .skip
   | _, _ => pure .skip
 
 /-- The code of a call: the argument words, the call by symbol or system call, and the result
@@ -740,78 +820,396 @@ words written to the destination. -/
   let t ← freshSlot
   return (.bin t .eq op (.imm n), .slot t)
 
+/-- Code that negates the 64-bit two-word value `(lo, hi)` into `(dstLo, dstHi)`. -/
+@[expose] public def neg64Code (lo hi : Flat.Operand) (dstLo dstHi : Nat) : M Flat.Stmt := do
+  let brw ← freshSlot
+  return seqs
+      [.bin brw .ne lo (.imm 0), .bin dstLo .sub (.imm 0) lo,
+        .bin dstHi .sub (.imm 0) hi, .bin dstHi .sub (.slot dstHi) (.slot brw)]
+
+/-- Code that divides the 64-bit unsigned integer `(alo, ahi)` by `(blo, bhi)` in 64 iterations,
+putting the quotient in `(qlo, qhi)` and the remainder in `(rlo, rhi)`. Each iteration charges
+one unit of cost. -/
+@[expose] public def udiv64Code (alo ahi blo bhi : Flat.Operand) (qlo qhi rlo rhi : Nat) :
+    M Flat.Stmt := do
+  let xlo ← freshSlot
+  let xhi ← freshSlot
+  let cnt ← freshSlot
+  let test ← freshSlot
+  let topX ← freshSlot
+  let t1 ← freshSlot
+  let t2 ← freshSlot
+  let ge ← freshSlot
+  let eqHi ← freshSlot
+  let leLo ← freshSlot
+  let brw ← freshSlot
+  addWork 64
+  let subStep :=
+    seqs
+      [.bin brw .ult (.slot rlo) blo, .bin rlo .sub (.slot rlo) blo,
+        .bin rhi .sub (.slot rhi) bhi, .bin rhi .sub (.slot rhi) (.slot brw),
+        .bin qlo .bor (.slot qlo) (.imm 1)]
+  return seqs
+      [.mov xlo alo, .mov xhi ahi, .mov qlo (.imm 0), .mov qhi (.imm 0), .mov rlo (.imm 0),
+        .mov rhi (.imm 0), .mov cnt (.imm 0),
+        .block
+          (.loop
+            (seqs
+              [.bin test .ult (.slot cnt) (.imm 64), .ite (.slot test) .skip (.br 1), .tick 1,
+                .bin topX .shr (.slot xhi) (.imm 31),
+                .bin rhi .shl (.slot rhi) (.imm 1), .bin t1 .shr (.slot rlo) (.imm 31),
+                .bin rhi .bor (.slot rhi) (.slot t1),
+                .bin rlo .shl (.slot rlo) (.imm 1), .bin rlo .bor (.slot rlo) (.slot topX),
+                .bin t1 .shr (.slot xlo) (.imm 31),
+                .bin xhi .shl (.slot xhi) (.imm 1), .bin xhi .bor (.slot xhi) (.slot t1),
+                .bin xlo .shl (.slot xlo) (.imm 1),
+                .bin t1 .shr (.slot qlo) (.imm 31),
+                .bin qhi .shl (.slot qhi) (.imm 1), .bin qhi .bor (.slot qhi) (.slot t1),
+                .bin qlo .shl (.slot qlo) (.imm 1),
+                .bin ge .ult bhi (.slot rhi), .bin eqHi .eq bhi (.slot rhi),
+                .bin leLo .ule blo (.slot rlo), .bin t2 .band (.slot eqHi) (.slot leLo),
+                .bin ge .bor (.slot ge) (.slot t2),
+                .ite (.slot ge) subStep .skip,
+                .bin cnt .add (.slot cnt) (.imm 1), .br 0]))]
+
+/-- Code that computes the 64-bit wide binary operation `op` on `(alo, ahi)` and `(blo, bhi)`
+into `(rlo, rhi)`. -/
+@[expose] public def binWideCode (op : BinOp) (ty : Scalar) (rlo rhi : Nat)
+    (alo ahi blo bhi : Flat.Operand) : M Flat.Stmt :=
+  match op with
+  | .add | .addW => do
+    let c ← freshSlot
+    return seqs
+        [.bin rlo .add alo blo, .bin c .ult (.slot rlo) alo, .bin rhi .add ahi bhi,
+          .bin rhi .add (.slot rhi) (.slot c)]
+  | .sub | .subW => do
+    let b ← freshSlot
+    return seqs
+        [.bin b .ult alo blo, .bin rlo .sub alo blo, .bin rhi .sub ahi bhi,
+          .bin rhi .sub (.slot rhi) (.slot b)]
+  | .mul | .mulW => do
+    let p0 ← freshSlot
+    let p1 ← freshSlot
+    let p2 ← freshSlot
+    return seqs
+        [.bin rlo .mul alo blo, .bin p0 .mulhu alo blo, .bin p1 .mul alo bhi,
+          .bin p2 .mul ahi blo, .bin rhi .add (.slot p0) (.slot p1),
+          .bin rhi .add (.slot rhi) (.slot p2)]
+  | .mulHi => do
+    let p00h ← freshSlot
+    let p01l ← freshSlot
+    let p01h ← freshSlot
+    let p10l ← freshSlot
+    let p10h ← freshSlot
+    let p11l ← freshSlot
+    let p11h ← freshSlot
+    let s1 ← freshSlot
+    let c1 ← freshSlot
+    let s2 ← freshSlot
+    let c2 ← freshSlot
+    let cmid ← freshSlot
+    let t1 ← freshSlot
+    let d1 ← freshSlot
+    let t2 ← freshSlot
+    let d2 ← freshSlot
+    let d3 ← freshSlot
+    let chi ← freshSlot
+    return seqs
+        [.bin p00h .mulhu alo blo,
+          .bin p01l .mul alo bhi, .bin p01h .mulhu alo bhi,
+          .bin p10l .mul ahi blo, .bin p10h .mulhu ahi blo,
+          .bin p11l .mul ahi bhi, .bin p11h .mulhu ahi bhi,
+          .bin s1 .add (.slot p00h) (.slot p01l), .bin c1 .ult (.slot s1) (.slot p00h),
+          .bin s2 .add (.slot s1) (.slot p10l), .bin c2 .ult (.slot s2) (.slot s1),
+          .bin cmid .add (.slot c1) (.slot c2),
+          .bin t1 .add (.slot p01h) (.slot p10h), .bin d1 .ult (.slot t1) (.slot p01h),
+          .bin t2 .add (.slot t1) (.slot p11l), .bin d2 .ult (.slot t2) (.slot t1),
+          .bin rlo .add (.slot t2) (.slot cmid), .bin d3 .ult (.slot rlo) (.slot t2),
+          .bin chi .add (.slot d1) (.slot d2), .bin chi .add (.slot chi) (.slot d3),
+          .bin rhi .add (.slot p11h) (.slot chi)]
+  | .band => pure (seqs [.bin rlo .band alo blo, .bin rhi .band ahi bhi])
+  | .bor => pure (seqs [.bin rlo .bor alo blo, .bin rhi .bor ahi bhi])
+  | .bxor => pure (seqs [.bin rlo .bxor alo blo, .bin rhi .bxor ahi bhi])
+  | .shl => do
+    let isZero ← freshSlot
+    let lt32 ← freshSlot
+    let inv ← freshSlot
+    let sub32 ← freshSlot
+    let t ← freshSlot
+    let smallCode :=
+      seqs
+        [.bin inv .sub (.imm 32) blo, .bin t .shr alo (.slot inv),
+          .bin rhi .shl ahi blo, .bin rhi .bor (.slot rhi) (.slot t),
+          .bin rlo .shl alo blo]
+    let bigCode :=
+      seqs [.bin sub32 .sub blo (.imm 32), .bin rhi .shl alo (.slot sub32), .mov rlo (.imm 0)]
+    return seqs
+        [.bin isZero .eq blo (.imm 0),
+          .ite (.slot isZero) (seqs [.mov rlo alo, .mov rhi ahi])
+            (seqs [.bin lt32 .ult blo (.imm 32), .ite (.slot lt32) smallCode bigCode])]
+  | .shr => do
+    let isZero ← freshSlot
+    let lt32 ← freshSlot
+    let inv ← freshSlot
+    let sub32 ← freshSlot
+    let t ← freshSlot
+    let hiOp : Flat.BinOp := if ty.signed then .sar else .shr
+    let smallCode :=
+      seqs
+        [.bin inv .sub (.imm 32) blo, .bin t .shl ahi (.slot inv),
+          .bin rlo .shr alo blo, .bin rlo .bor (.slot rlo) (.slot t),
+          .bin rhi hiOp ahi blo]
+    let bigHi := if ty.signed then Flat.Stmt.bin rhi .sar ahi (.imm 31) else Flat.Stmt.mov rhi (.imm 0)
+    let bigCode :=
+      seqs [.bin sub32 .sub blo (.imm 32), .bin rlo hiOp ahi (.slot sub32), bigHi]
+    return seqs
+        [.bin isZero .eq blo (.imm 0),
+          .ite (.slot isZero) (seqs [.mov rlo alo, .mov rhi ahi])
+            (seqs [.bin lt32 .ult blo (.imm 32), .ite (.slot lt32) smallCode bigCode])]
+  | .div | .mod => do
+    let qlo ← freshSlot
+    let qhi ← freshSlot
+    let remLo ← freshSlot
+    let remHi ← freshSlot
+    if !ty.signed then
+      let divCode ← udiv64Code alo ahi blo bhi qlo qhi remLo remHi
+      if op == .div then
+        return seqs [divCode, .mov rlo (.slot qlo), .mov rhi (.slot qhi)]
+      else
+        return seqs [divCode, .mov rlo (.slot remLo), .mov rhi (.slot remHi)]
+    else
+      let sa ← freshSlot
+      let sb ← freshSlot
+      let axlo ← freshSlot
+      let axhi ← freshSlot
+      let bxlo ← freshSlot
+      let bxhi ← freshSlot
+      let negA ← neg64Code alo ahi axlo axhi
+      let negB ← neg64Code blo bhi bxlo bxhi
+      let divCode ← udiv64Code (.slot axlo) (.slot axhi) (.slot bxlo) (.slot bxhi) qlo qhi remLo remHi
+      let prepA :=
+        Flat.Stmt.ite (.slot sa) negA (seqs [.mov axlo alo, .mov axhi ahi])
+      let prepB :=
+        Flat.Stmt.ite (.slot sb) negB (seqs [.mov bxlo blo, .mov bxhi bhi])
+      if op == .div then
+        let negSign ← freshSlot
+        let negQ ← neg64Code (.slot qlo) (.slot qhi) rlo rhi
+        return seqs
+            [.bin sa .shr ahi (.imm 31), .bin sb .shr bhi (.imm 31), prepA, prepB, divCode,
+              .bin negSign .bxor (.slot sa) (.slot sb),
+              .ite (.slot negSign) negQ (seqs [.mov rlo (.slot qlo), .mov rhi (.slot qhi)])]
+      else
+        let negR ← neg64Code (.slot remLo) (.slot remHi) rlo rhi
+        return seqs
+            [.bin sa .shr ahi (.imm 31), .bin sb .shr bhi (.imm 31), prepA, prepB, divCode,
+              .ite (.slot sa) negR (seqs [.mov rlo (.slot remLo), .mov rhi (.slot remHi)])]
+  | _ => refuse "wide binary operation is not arithmetic"
+
+/-- Code that computes a 64-bit wide comparison `op` on `(alo, ahi)` and `(blo, bhi)` into `t`. -/
+@[expose] public def binWideCmpCode (op : BinOp) (ty : Scalar) (t : Nat)
+    (alo ahi blo bhi : Flat.Operand) : M Flat.Stmt := do
+  let u ← freshSlot
+  let v ← freshSlot
+  let w ← freshSlot
+  match op with
+  | .eq =>
+    return seqs [.bin u .eq alo blo, .bin v .eq ahi bhi, .bin t .band (.slot u) (.slot v)]
+  | .ne =>
+    return seqs [.bin u .ne alo blo, .bin v .ne ahi bhi, .bin t .bor (.slot u) (.slot v)]
+  | .lt =>
+    let hiOp : Flat.BinOp := if ty.signed then .slt else .ult
+    return seqs
+        [.bin u hiOp ahi bhi, .bin v .eq ahi bhi, .bin w .ult alo blo,
+          .bin v .band (.slot v) (.slot w), .bin t .bor (.slot u) (.slot v)]
+  | .le =>
+    let hiOp : Flat.BinOp := if ty.signed then .slt else .ult
+    return seqs
+        [.bin u hiOp ahi bhi, .bin v .eq ahi bhi, .bin w .ule alo blo,
+          .bin v .band (.slot v) (.slot w), .bin t .bor (.slot u) (.slot v)]
+  | _ => refuse "wide comparison is not a comparison"
+
 /-- Lower a checked operation into a `Result` destination. -/
 @[expose] public def lowerChecked (scope : Scope) (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom) (dest : Dest) :
     M Flat.Stmt := do
-  let (c1, a) ← atomOperand scope lhs
-  let (c2, b) ← atomOperand scope rhs
-  match dest with
-  | .none =>
-    return seqs [.tick 1, c1, c2]
-  | _ =>
-    let (addr, off) ← memDest dest "a checked result"
-    let resTy : Ty := .result .unit (.scalar ty)
-    let r ← freshSlot
-    let bad ← freshSlot
-    let limit := ty.size scope.width - 1
-    -- the result word `r` and whether the operation does not fit, `bad`
-    let compute ←
-      match op with
-      | .add =>
-        pure
-            (seqs
-              [.bin r .add a b,
-                if limit + 1 = 2 ^ 64 then .bin bad .ult (.slot r) a
-                else .bin bad .ult (.imm limit) (.slot r)])
-      | .sub =>
-        pure (seqs [.bin r .sub a b, .bin bad .ult a b])
-      | .mul =>
-        if limit + 1 = 2 ^ 64 then
-          do
-            let q ← freshSlot
-            let nz ← freshSlot
-            pure
-                (seqs
-                  [.bin r .mul a b, .bin q .udiv (.slot r) a, .bin bad .ne (.slot q) b,
-                    .bin nz .ne a (.imm 0), .bin bad .band (.slot bad) (.slot nz)])
-        else
-          pure (seqs [.bin r .mul a b, .bin bad .ult (.imm limit) (.slot r)])
-    let payOff :=
-      Layout.payloadOffset scope.width
-        (TyList.shapes scope.width (.cons (.scalar ty) (.cons .unit .nil)))
-    let zero ← zeroBytes (resTy.size scope.width) addr off
-    let tagW ← accessOf scope.width.bytes
-    let okCode :=
-      seqs
-        [.store tagW (.slot addr) off (.imm 0),
-          ← copy scope.width (.scalar ty) (.word (.slot r)) (.mem addr (off + payOff))]
-    let errCode := Flat.Stmt.store tagW (.slot addr) off (.imm 1)
-    return seqs [.tick 1, c1, c2, compute, zero, .ite (.slot bad) errCode okCode]
+  if scope.width.bytes < ty.bytes scope.width then
+    let (c1, alo, ahi) ← atomWide scope lhs
+    let (c2, blo, bhi) ← atomWide scope rhs
+    match dest with
+    | .none =>
+      return seqs [.tick 1, c1, c2]
+    | _ =>
+      let (addr, off) ← memDest dest "a checked result"
+      let resTy : Ty := .result .unit (.scalar ty)
+      let rlo ← freshSlot
+      let rhi ← freshSlot
+      let bad ← freshSlot
+      let compute ←
+        match op with
+        | .add => do
+          let c1s ← freshSlot
+          let t ← freshSlot
+          let ch1 ← freshSlot
+          let ch2 ← freshSlot
+          pure
+              (seqs
+                [.bin rlo .add alo blo, .bin c1s .ult (.slot rlo) alo,
+                  .bin t .add ahi bhi, .bin ch1 .ult (.slot t) ahi,
+                  .bin rhi .add (.slot t) (.slot c1s), .bin ch2 .ult (.slot rhi) (.slot t),
+                  .bin bad .bor (.slot ch1) (.slot ch2)])
+        | .sub => do
+          let brw ← freshSlot
+          let hiLt ← freshSlot
+          let hiEq ← freshSlot
+          let hiBrw ← freshSlot
+          pure
+              (seqs
+                [.bin brw .ult alo blo, .bin rlo .sub alo blo,
+                  .bin rhi .sub ahi bhi, .bin rhi .sub (.slot rhi) (.slot brw),
+                  .bin hiLt .ult ahi bhi, .bin hiEq .eq ahi bhi,
+                  .bin hiBrw .band (.slot hiEq) (.slot brw),
+                  .bin bad .bor (.slot hiLt) (.slot hiBrw)])
+        | .mul => do
+          let p0h ← freshSlot
+          let p1l ← freshSlot
+          let p1h ← freshSlot
+          let p2l ← freshSlot
+          let p2h ← freshSlot
+          let s1 ← freshSlot
+          let c1s ← freshSlot
+          let c2s ← freshSlot
+          let nzA ← freshSlot
+          let nzB ← freshSlot
+          let bothNz ← freshSlot
+          let nz1 ← freshSlot
+          let nz2 ← freshSlot
+          pure
+              (seqs
+                [.bin rlo .mul alo blo, .bin p0h .mulhu alo blo,
+                  .bin p1l .mul alo bhi, .bin p1h .mulhu alo bhi,
+                  .bin p2l .mul ahi blo, .bin p2h .mulhu ahi blo,
+                  .bin s1 .add (.slot p0h) (.slot p1l), .bin c1s .ult (.slot s1) (.slot p0h),
+                  .bin rhi .add (.slot s1) (.slot p2l), .bin c2s .ult (.slot rhi) (.slot s1),
+                  .bin nzA .ne ahi (.imm 0), .bin nzB .ne bhi (.imm 0),
+                  .bin bothNz .band (.slot nzA) (.slot nzB),
+                  .bin nz1 .ne (.slot p1h) (.imm 0), .bin nz2 .ne (.slot p2h) (.imm 0),
+                  .bin bad .bor (.slot bothNz) (.slot nz1),
+                  .bin bad .bor (.slot bad) (.slot nz2),
+                  .bin bad .bor (.slot bad) (.slot c1s),
+                  .bin bad .bor (.slot bad) (.slot c2s)])
+      let payOff :=
+        Layout.payloadOffset scope.width
+          (TyList.shapes scope.width (.cons (.scalar ty) (.cons .unit .nil)))
+      let zero ← zeroBytes scope.width.bytes (resTy.size scope.width) addr off
+      let tagW ← accessOf scope.width.bytes
+      let okCode :=
+        seqs
+          [.store tagW (.slot addr) off (.imm 0),
+            ← copy scope.width (.scalar ty) (.wide (.slot rlo) (.slot rhi)) (.mem addr (off + payOff))]
+      let errCode := Flat.Stmt.store tagW (.slot addr) off (.imm 1)
+      return seqs [.tick 1, c1, c2, compute, zero, .ite (.slot bad) errCode okCode]
+  else
+    let (c1, a) ← atomOperand scope lhs
+    let (c2, b) ← atomOperand scope rhs
+    match dest with
+    | .none =>
+      return seqs [.tick 1, c1, c2]
+    | _ =>
+      let (addr, off) ← memDest dest "a checked result"
+      let resTy : Ty := .result .unit (.scalar ty)
+      let r ← freshSlot
+      let bad ← freshSlot
+      let limit := ty.size scope.width - 1
+      -- the result word `r` and whether the operation does not fit, `bad`
+      let compute ←
+        match op with
+        | .add =>
+          pure
+              (seqs
+                [.bin r .add a b,
+                  if limit + 1 = 2 ^ scope.width.bits then .bin bad .ult (.slot r) a
+                  else .bin bad .ult (.imm limit) (.slot r)])
+        | .sub =>
+          pure (seqs [.bin r .sub a b, .bin bad .ult a b])
+        | .mul =>
+          if limit + 1 = 2 ^ scope.width.bits then
+            do
+              let q ← freshSlot
+              let nz ← freshSlot
+              pure
+                  (seqs
+                    [.bin r .mul a b, .bin q .udiv (.slot r) a, .bin bad .ne (.slot q) b,
+                      .bin nz .ne a (.imm 0), .bin bad .band (.slot bad) (.slot nz)])
+          else
+            pure (seqs [.bin r .mul a b, .bin bad .ult (.imm limit) (.slot r)])
+      let payOff :=
+        Layout.payloadOffset scope.width
+          (TyList.shapes scope.width (.cons (.scalar ty) (.cons .unit .nil)))
+      let zero ← zeroBytes scope.width.bytes (resTy.size scope.width) addr off
+      let tagW ← accessOf scope.width.bytes
+      let okCode :=
+        seqs
+          [.store tagW (.slot addr) off (.imm 0),
+            ← copy scope.width (.scalar ty) (.word (.slot r)) (.mem addr (off + payOff))]
+      let errCode := Flat.Stmt.store tagW (.slot addr) off (.imm 1)
+      return seqs [.tick 1, c1, c2, compute, zero, .ite (.slot bad) errCode okCode]
 
 /-- Lower a unary operation. -/
 @[expose] public def lowerUn (scope : Scope) (op : UnOp) (ty : Scalar) (arg : Atom) (dest : Dest) : M Flat.Stmt := do
-  let (c, a) ← atomOperand scope arg
-  let resTy : Ty :=
+  let resScalar : Scalar :=
     match op with
-    | .not => .scalar ty
+    | .not => ty
     | .toU64 => .u64
     | .toU8 | .toU8W => .u8
     | .toUsize => .usize
-    | .conv target | .convW target => .scalar target
-  let make : Nat → Flat.Stmt := fun t =>
-    match op, ty with
-    | .not, .bool => .bin t .bxor a (.imm 1)
-    | .not, s => .bin t .bxor a (.imm (s.word (s.size scope.width - 1)))
-    | .toU8W, _ => .bin t .band a (.imm 255)
-    -- an `Int32`'s number is the low half of its word
-    | .toU64, .i32 | .toUsize, .i32 => .bin t .band a (.imm 4294967295)
-    | .convW target, _ =>
-      if target.bytes scope.width < 8 then
-        if target.signed then .seq (.mov t a) (canonOf scope.width target t)
-        else .bin t .band a (.imm (target.size scope.width - 1))
-      else .mov t a
-    | _, _ => .mov t a
-  return seqs [.tick 1, c, ← toDest scope.width resTy dest make]
+    | .conv target | .convW target => target
+  let resTy : Ty := .scalar resScalar
+  let inWide := scope.width.bytes < ty.bytes scope.width
+  let outWide := scope.width.bytes < resScalar.bytes scope.width
+  if inWide then
+    let (c, alo, ahi) ← atomWide scope arg
+    if outWide then
+      let make (rlo rhi : Nat) : M Flat.Stmt :=
+        match op with
+        | .not => pure (seqs [.bin rlo .bxor alo (.imm 4294967295), .bin rhi .bxor ahi (.imm 4294967295)])
+        | _ => pure (seqs [.mov rlo alo, .mov rhi ahi])
+      return seqs [.tick 1, c, ← toDestWide scope.width resTy dest make]
+    else
+      let make : Nat → Flat.Stmt := fun t =>
+        match op with
+        | .toU8W => .bin t .band alo (.imm 255)
+        | .convW target =>
+          if target.bytes scope.width < scope.width.bytes then
+            if target.signed then .seq (.mov t alo) (canonOf scope.width target t)
+            else .bin t .band alo (.imm (target.size scope.width - 1))
+          else .mov t alo
+        | _ => .mov t alo
+      return seqs [.tick 1, c, ← toDest scope.width resTy dest make]
+  else
+    let (c, a) ← atomOperand scope arg
+    if outWide then
+      let make (rlo rhi : Nat) : M Flat.Stmt :=
+        match op with
+        | .toU64 => pure (seqs [.mov rlo a, .mov rhi (.imm 0)])
+        | _ =>
+          if ty == .i32 then pure (seqs [.mov rlo a, .bin rhi .sar a (.imm 31)])
+          else pure (seqs [.mov rlo a, .mov rhi (.imm 0)])
+      return seqs [.tick 1, c, ← toDestWide scope.width resTy dest make]
+    else
+      let make : Nat → Flat.Stmt := fun t =>
+        match op, ty with
+        | .not, .bool => .bin t .bxor a (.imm 1)
+        | .not, s => .bin t .bxor a (.imm (s.word scope.width (s.size scope.width - 1)))
+        | .toU8W, _ => .bin t .band a (.imm 255)
+        -- an `Int32`'s number is the low half of its word on 64-bit
+        | .toU64, .i32 | .toUsize, .i32 =>
+          if scope.width.bits = 64 then .bin t .band a (.imm 4294967295) else .mov t a
+        | .convW target, _ =>
+          if target.bytes scope.width < scope.width.bytes then
+            if target.signed then .seq (.mov t a) (canonOf scope.width target t)
+            else .bin t .band a (.imm (target.size scope.width - 1))
+          else .mov t a
+        | _, _ => .mov t a
+      return seqs [.tick 1, c, ← toDest scope.width resTy dest make]
 
 /-- Lower a pair of borrows `&p, &q`. -/
 @[expose] public def lowerBorrow2 (scope : Scope) (p q : Place) (dest : Dest) : M Flat.Stmt := do
@@ -824,12 +1222,13 @@ words written to the destination. -/
       return seqs [.tick 1, rp.code, rq.code]
     | _ =>
       let (d, e) ← memDest dest "a pair of references"
+      let w ← accessOf scope.width.bytes
       let t ← freshSlot;
       let u ← freshSlot
       return seqs
           [.tick 1, rp.code, rq.code, .bin t .add (.slot a) (.imm o),
-            .bin u .add (.slot b) (.imm o'), .store .w8 (.slot d) e (.slot t),
-            .store .w8 (.slot d) (e + 8) (.slot u)]
+            .bin u .add (.slot b) (.imm o'), .store w (.slot d) e (.slot t),
+            .store w (.slot d) (e + scope.width.bytes) (.slot u)]
   | _, _ =>
     refuse "a double borrow of places that are not in memory"
 
@@ -888,7 +1287,7 @@ words written to the destination. -/
         refuse "a construction of a type that is not a structure or an array"
     if parts.length ≠ args.length then
       refuse "a construction with the wrong number of parts"
-    let zero ← zeroBytes (ty.size scope.width) a o
+    let zero ← zeroBytes scope.width.bytes (ty.size scope.width) a o
     let writes ←
       (parts.zip args).mapM fun ((pty, poff), arg) => do
           let (c, src, _) ← atomSrc scope arg
@@ -918,7 +1317,7 @@ words written to the destination. -/
     if 2 ^ scope.width.bits ≤ tag then
       refuse s!"constructor {tag} does not fit in a word"
     let payOff := Layout.payloadOffset scope.width (payloads.shapes scope.width)
-    let zero ← zeroBytes (ty.size scope.width) a o
+    let zero ← zeroBytes scope.width.bytes (ty.size scope.width) a o
     let tagW ← accessOf scope.width.bytes
     let (c, src, _) ← atomSrc scope payload
     let write ← copy scope.width pty src (.mem a (o + payOff))
@@ -927,14 +1326,34 @@ words written to the destination. -/
 /-- Lower a binary operation, placing its scalar or boolean result at `dest`. -/
 @[expose] public def lowerBin (scope : Scope) (op : BinOp) (ty : Scalar) (lhs rhs : Atom) (dest : Dest) :
     M Flat.Stmt := do
-  let (c1, a) ← atomOperand scope lhs;
-  let (c2, b) ← atomOperand scope rhs
-  let resultTy : Ty :=
+  if scope.width.bytes < ty.bytes scope.width then
+    let (c1, alo, ahi) ← atomWide scope lhs
+    let (c2, blo, bhi) ← atomWide scope rhs
     match op with
-    | .eq | .ne | .lt | .le => .bool
-    | _ => .scalar ty
-  let c3 ← toDest scope.width resultTy dest fun t => binCode scope.width op ty t a b
-  return seqs [.tick 1, c1, c2, c3]
+    | .eq | .ne | .lt | .le =>
+      match dest with
+      | .none => return seqs [.tick 1, c1, c2]
+      | .slot n =>
+        let cmp ← binWideCmpCode op ty n alo ahi blo bhi
+        return seqs [.tick 1, c1, c2, cmp]
+      | _ =>
+        let t ← freshSlot
+        let cmp ← binWideCmpCode op ty t alo ahi blo bhi
+        let cp ← copy scope.width .bool (.word (.slot t)) dest
+        return seqs [.tick 1, c1, c2, cmp, cp]
+    | _ =>
+      let c3 ← toDestWide scope.width (.scalar ty) dest fun rlo rhi =>
+        binWideCode op ty rlo rhi alo ahi blo bhi
+      return seqs [.tick 1, c1, c2, c3]
+  else
+    let (c1, a) ← atomOperand scope lhs;
+    let (c2, b) ← atomOperand scope rhs
+    let resultTy : Ty :=
+      match op with
+      | .eq | .ne | .lt | .le => .bool
+      | _ => .scalar ty
+    let c3 ← toDest scope.width resultTy dest fun t => binCode scope.width op ty t a b
+    return seqs [.tick 1, c1, c2, c3]
 
 /-- Lower a borrow of a place, producing the address of its memory location. -/
 @[expose] public def lowerBorrow (scope : Scope) (p : Place) (dest : Dest) : M Flat.Stmt := do
@@ -958,7 +1377,12 @@ mutual
   | .un op ty arg => lowerUn scope op ty arg dest
   | .read p => do
     let r ← resolvePlace scope p
-    return seqs [.tick 1, r.code, ← copy scope.width r.ty r.loc.src dest]
+    let src :=
+      match r.loc with
+      | .pair n =>
+        if Ty.isWide scope.width r.ty then Src.wide (.slot n) (.slot (n + 1)) else .pair n
+      | loc => loc.src
+    return seqs [.tick 1, r.code, ← copy scope.width r.ty src dest]
   | .borrow _ p => lowerBorrow scope p dest
   | .borrow2 p q => lowerBorrow2 scope p q dest
   | .slice _ p lo hi => lowerSlice scope p lo hi dest
@@ -969,7 +1393,7 @@ mutual
   | .letIn ty bound body => do
     withinScope do
         let home ← homeFor scope.width ty (borrowsAt 0 body);
-        let (hc, hd) ← homeDest ty home
+        let (hc, hd) ← homeDest scope.width ty home
         let b ← lowerExp scope bound hd;
         let rest ← lowerExp (scope.push ⟨ty, home, true⟩) body dest
         return seqs [.tick 1, hc, b, rest]
@@ -1002,35 +1426,86 @@ mutual
     | _, _ =>
       refuse "a match on a value that is not an enum in memory"
   | .switch scrut cases arms dflt => do
-    let (c, op) ← atomOperand scope scrut;
-    let dfltCode ← lowerExp scope dflt dest
-    let chain ← lowerCases scope cases arms dfltCode op dest
-    return seqs [.tick 1, c, chain]
+    let (_, _, scrutTy) ← atomSrc scope scrut
+    if Ty.isWide scope.width scrutTy then
+      let (c, alo, ahi) ← atomWide scope scrut
+      let dfltCode ← lowerExp scope dflt dest
+      let chain ← lowerCasesWide scope cases arms dfltCode alo ahi dest
+      return seqs [.tick 1, c, chain]
+    else
+      let (c, op) ← atomOperand scope scrut;
+      let dfltCode ← lowerExp scope dflt dest
+      let chain ← lowerCases scope cases arms dfltCode op dest
+      return seqs [.tick 1, c, chain]
   | .loop ty lo hi _ body => do
-    let (c1, l) ← atomOperand scope lo;
-    let (c2, h) ← atomOperand scope hi
-    let counter ← freshSlot;
-    let bound ← freshSlot;
-    let test ← freshSlot
-    withinScope do
-        let borrowed := borrowsAt 0 body
-        let (home, store) ←
-          if borrowed then
-            do
-              let off ← allocData scope.width (.scalar ty);
-              let t ← freshSlot
-              let w ← accessOf (ty.bytes scope.width)
-              pure (Home.frame off, seqs [.frameAddr t off, .store w (.slot t) 0 (.slot counter)])
-          else
-            pure (Home.slot counter, Flat.Stmt.skip)
-        let inner ← lowerExp { scope.push ⟨.scalar ty, home, false⟩ with inLoop := true } body .none
-        return seqs
-            [.tick 1, c1, c2, .mov bound h, .mov counter l,
-              .block
-                (.loop
-                  (seqs
-                    [.bin test .ult (.slot counter) (.slot bound), .ite (.slot test) .skip (.br 1),
-                      store, .block inner, .bin counter .add (.slot counter) (.imm 1), .br 0]))]
+    if scope.width.bytes < ty.bytes scope.width then
+      let (c1, lLo, lHi) ← atomWide scope lo
+      let (c2, hLo, hHi) ← atomWide scope hi
+      let cLo ← freshSlot
+      let cHi ← freshSlot
+      let bLo ← freshSlot
+      let bHi ← freshSlot
+      let ltHi ← freshSlot
+      let eqHi ← freshSlot
+      let ltLo ← freshSlot
+      let test ← freshSlot
+      let carry ← freshSlot
+      withinScope do
+          let borrowed := borrowsAt 0 body
+          let (home, store) ←
+            if borrowed then
+              do
+                let off ← allocData scope.width (.scalar ty)
+                let t ← freshSlot
+                let w ← accessOf scope.width.bytes
+                pure
+                    (Home.frame off,
+                      seqs
+                        [.frameAddr t off, .store w (.slot t) 0 (.slot cLo),
+                          .store w (.slot t) scope.width.bytes (.slot cHi)])
+            else
+              pure (Home.slot cLo, Flat.Stmt.skip)
+          let inner ←
+            lowerExp { scope.push ⟨.scalar ty, home, false⟩ with inLoop := true } body .none
+          return seqs
+              [.tick 1, c1, c2, .mov bLo hLo, .mov bHi hHi, .mov cLo lLo, .mov cHi lHi,
+                .block
+                  (.loop
+                    (seqs
+                      [.bin ltHi .ult (.slot cHi) (.slot bHi),
+                        .bin eqHi .eq (.slot cHi) (.slot bHi),
+                        .bin ltLo .ult (.slot cLo) (.slot bLo),
+                        .bin test .band (.slot eqHi) (.slot ltLo),
+                        .bin test .bor (.slot ltHi) (.slot test),
+                        .ite (.slot test) .skip (.br 1), store, .block inner,
+                        .bin cLo .add (.slot cLo) (.imm 1),
+                        .bin carry .eq (.slot cLo) (.imm 0),
+                        .bin cHi .add (.slot cHi) (.slot carry), .br 0]))]
+    else
+      let (c1, l) ← atomOperand scope lo;
+      let (c2, h) ← atomOperand scope hi
+      let counter ← freshSlot;
+      let bound ← freshSlot;
+      let test ← freshSlot
+      withinScope do
+          let borrowed := borrowsAt 0 body
+          let (home, store) ←
+            if borrowed then
+              do
+                let off ← allocData scope.width (.scalar ty);
+                let t ← freshSlot
+                let w ← accessOf (ty.bytes scope.width)
+                pure (Home.frame off, seqs [.frameAddr t off, .store w (.slot t) 0 (.slot counter)])
+            else
+              pure (Home.slot counter, Flat.Stmt.skip)
+          let inner ← lowerExp { scope.push ⟨.scalar ty, home, false⟩ with inLoop := true } body .none
+          return seqs
+              [.tick 1, c1, c2, .mov bound h, .mov counter l,
+                .block
+                  (.loop
+                    (seqs
+                      [.bin test .ult (.slot counter) (.slot bound), .ite (.slot test) .skip (.br 1),
+                        store, .block inner, .bin counter .add (.slot counter) (.imm 1), .br 0]))]
   | .brk => if scope.inLoop then return .seq (.tick 1) (.br 2) else refuse "`break` outside a loop"
   | .cont =>
     if scope.inLoop then return .seq (.tick 1) (.br 0) else refuse "`continue` outside a loop"
@@ -1052,7 +1527,7 @@ last arm runs without a test. Each arm binds a copy of the payload at `payload`.
     let armCode ←
       withinScope do
           let home ← homeFor scope.width pty (borrowsAt 0 arm);
-          let (hc, hd) ← homeDest pty home
+          let (hc, hd) ← homeDest scope.width pty home
           let bind ← copy scope.width pty payload hd
           let body ← lowerExp (scope.push ⟨pty, home, false⟩) arm dest
           return seqs [hc, bind, body]
@@ -1073,6 +1548,19 @@ last arm runs without a test. Each arm binds a copy of the payload at `payload`.
     let armCode ← lowerExp scope arm dest
     let others ← lowerCases scope cs rest dflt op dest
     return seqs [tc, .ite test armCode others]
+/-- Lower the arms of a `switch` on a 64-bit wide scalar as a chain of two-word comparisons. -/
+@[expose] public def lowerCasesWide (scope : Scope) :
+    List Nat → ExpList → Flat.Stmt → Flat.Operand → Flat.Operand → Dest → M Flat.Stmt
+  | [], .nil, dflt, _, _, _ => return dflt
+  | [], .cons _ _, _, _, _, _ => refuse "a switch with different numbers of cases and arms"
+  | _ :: _, .nil, _, _, _, _ => refuse "a switch with different numbers of cases and arms"
+  | c :: cs, .cons arm rest, dflt, alo, ahi, dest => do
+    let (tc1, eqLo) ← testEq alo (c % 2 ^ 32)
+    let (tc2, eqHi) ← testEq ahi (c / 2 ^ 32)
+    let test ← freshSlot
+    let armCode ← lowerExp scope arm dest
+    let others ← lowerCasesWide scope cs rest dflt alo ahi dest
+    return seqs [tc1, tc2, .bin test .band eqLo eqHi, .ite (.slot test) armCode others]
 end
 
 /-! Explicit unfolding lemmas for `lowerExp`, `lowerArms`, and `lowerCases`, avoiding
@@ -1102,7 +1590,12 @@ public theorem lowerExp_read (scope : Scope) (p : Place) (dest : Dest) :
     lowerExp scope (.read p) dest =
       (do
         let r ← resolvePlace scope p
-        return seqs [.tick 1, r.code, ← copy scope.width r.ty r.loc.src dest]) :=
+        let src :=
+          match r.loc with
+          | .pair n =>
+            if Ty.isWide scope.width r.ty then Src.wide (.slot n) (.slot (n + 1)) else .pair n
+          | loc => loc.src
+        return seqs [.tick 1, r.code, ← copy scope.width r.ty src dest]) :=
   rfl
 
 public theorem lowerExp_borrow (scope : Scope) (mut_ : Bool) (p : Place) (dest : Dest) :
@@ -1139,7 +1632,7 @@ public theorem lowerExp_letIn (scope : Scope) (ty : Ty) (bound body : Exp) (dest
     lowerExp scope (.letIn ty bound body) dest =
       (withinScope do
         let home ← homeFor scope.width ty (borrowsAt 0 body);
-        let (hc, hd) ← homeDest ty home
+        let (hc, hd) ← homeDest scope.width ty home
         let b ← lowerExp scope bound hd;
         let rest ← lowerExp (scope.push ⟨ty, home, true⟩) body dest
         return seqs [.tick 1, hc, b, rest]) :=
@@ -1191,44 +1684,95 @@ public theorem lowerExp_switch (scope : Scope) (scrut : Atom) (cases : List Nat)
     (dflt : Exp) (dest : Dest) :
     lowerExp scope (.switch scrut cases arms dflt) dest =
       (do
-        let (c, op) ← atomOperand scope scrut;
-        let dfltCode ← lowerExp scope dflt dest
-        let chain ← lowerCases scope cases arms dfltCode op dest
-        return seqs [.tick 1, c, chain]) :=
+        let (_, _, scrutTy) ← atomSrc scope scrut
+        if Ty.isWide scope.width scrutTy then
+          let (c, alo, ahi) ← atomWide scope scrut
+          let dfltCode ← lowerExp scope dflt dest
+          let chain ← lowerCasesWide scope cases arms dfltCode alo ahi dest
+          return seqs [.tick 1, c, chain]
+        else
+          let (c, op) ← atomOperand scope scrut;
+          let dfltCode ← lowerExp scope dflt dest
+          let chain ← lowerCases scope cases arms dfltCode op dest
+          return seqs [.tick 1, c, chain]) :=
   rfl
 
 public theorem lowerExp_loop (scope : Scope) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body : Exp)
     (dest : Dest) :
     lowerExp scope (.loop ty lo hi limit body) dest =
       (do
-        let (c1, l) ← atomOperand scope lo;
-        let (c2, h) ← atomOperand scope hi
-        let counter ← freshSlot;
-        let bound ← freshSlot;
-        let test ← freshSlot
-        withinScope do
-            let borrowed := borrowsAt 0 body
-            let (home, store) ←
-              if borrowed then
-                do
-                  let off ← allocData scope.width (.scalar ty);
-                  let t ← freshSlot
-                  let w ← accessOf (ty.bytes scope.width)
-                  pure
-                      (Home.frame off,
-                        seqs [.frameAddr t off, .store w (.slot t) 0 (.slot counter)])
-              else
-                pure (Home.slot counter, Flat.Stmt.skip)
-            let inner ←
-              lowerExp { scope.push ⟨.scalar ty, home, false⟩ with inLoop := true } body .none
-            return seqs
-                [.tick 1, c1, c2, .mov bound h, .mov counter l,
-                  .block
-                    (.loop
-                      (seqs
-                        [.bin test .ult (.slot counter) (.slot bound),
-                          .ite (.slot test) .skip (.br 1), store, .block inner,
-                          .bin counter .add (.slot counter) (.imm 1), .br 0]))]) :=
+        if scope.width.bytes < ty.bytes scope.width then
+          let (c1, lLo, lHi) ← atomWide scope lo
+          let (c2, hLo, hHi) ← atomWide scope hi
+          let cLo ← freshSlot
+          let cHi ← freshSlot
+          let bLo ← freshSlot
+          let bHi ← freshSlot
+          let ltHi ← freshSlot
+          let eqHi ← freshSlot
+          let ltLo ← freshSlot
+          let test ← freshSlot
+          let carry ← freshSlot
+          withinScope do
+              let borrowed := borrowsAt 0 body
+              let (home, store) ←
+                if borrowed then
+                  do
+                    let off ← allocData scope.width (.scalar ty)
+                    let t ← freshSlot
+                    let w ← accessOf scope.width.bytes
+                    pure
+                        (Home.frame off,
+                          seqs
+                            [.frameAddr t off, .store w (.slot t) 0 (.slot cLo),
+                              .store w (.slot t) scope.width.bytes (.slot cHi)])
+                else
+                  pure (Home.slot cLo, Flat.Stmt.skip)
+              let inner ←
+                lowerExp { scope.push ⟨.scalar ty, home, false⟩ with inLoop := true } body .none
+              return seqs
+                  [.tick 1, c1, c2, .mov bLo hLo, .mov bHi hHi, .mov cLo lLo, .mov cHi lHi,
+                    .block
+                      (.loop
+                        (seqs
+                          [.bin ltHi .ult (.slot cHi) (.slot bHi),
+                            .bin eqHi .eq (.slot cHi) (.slot bHi),
+                            .bin ltLo .ult (.slot cLo) (.slot bLo),
+                            .bin test .band (.slot eqHi) (.slot ltLo),
+                            .bin test .bor (.slot ltHi) (.slot test),
+                            .ite (.slot test) .skip (.br 1), store, .block inner,
+                            .bin cLo .add (.slot cLo) (.imm 1),
+                            .bin carry .eq (.slot cLo) (.imm 0),
+                            .bin cHi .add (.slot cHi) (.slot carry), .br 0]))]
+        else
+          let (c1, l) ← atomOperand scope lo;
+          let (c2, h) ← atomOperand scope hi
+          let counter ← freshSlot;
+          let bound ← freshSlot;
+          let test ← freshSlot
+          withinScope do
+              let borrowed := borrowsAt 0 body
+              let (home, store) ←
+                if borrowed then
+                  do
+                    let off ← allocData scope.width (.scalar ty);
+                    let t ← freshSlot
+                    let w ← accessOf (ty.bytes scope.width)
+                    pure
+                        (Home.frame off,
+                          seqs [.frameAddr t off, .store w (.slot t) 0 (.slot counter)])
+                else
+                  pure (Home.slot counter, Flat.Stmt.skip)
+              let inner ←
+                lowerExp { scope.push ⟨.scalar ty, home, false⟩ with inLoop := true } body .none
+              return seqs
+                  [.tick 1, c1, c2, .mov bound h, .mov counter l,
+                    .block
+                      (.loop
+                        (seqs
+                          [.bin test .ult (.slot counter) (.slot bound),
+                            .ite (.slot test) .skip (.br 1), store, .block inner,
+                            .bin counter .add (.slot counter) (.imm 1), .br 0]))]) :=
   rfl
 
 public theorem lowerExp_brk (scope : Scope) (dest : Dest) :
@@ -1267,7 +1811,7 @@ public theorem lowerArms_cons (scope : Scope) (payloads : TyList) (arm : Exp) (r
         let armCode ←
           withinScope do
               let home ← homeFor scope.width pty (borrowsAt 0 arm);
-              let (hc, hd) ← homeDest pty home
+              let (hc, hd) ← homeDest scope.width pty home
               let bind ← copy scope.width pty payload hd
               let body ← lowerExp (scope.push ⟨pty, home, false⟩) arm dest
               return seqs [hc, bind, body]
@@ -1338,7 +1882,7 @@ public structure Params where
           do
             let off ← allocData width ty
             let t ← freshSlot
-            let store ← wordToBytes bytes (.slot slot) t 0
+            let store ← wordToBytes width.bytes bytes (.slot slot) t 0
             pure (⟨ty, .frame off, false⟩, seqs [.frameAddr t off, store])
         else
           -- a C caller leaves the bytes above a narrow scalar unspecified, so they are cleared, or
@@ -1350,9 +1894,17 @@ public structure Params where
           let t ← freshSlot
           pure
               (⟨ty, .frame off, false⟩,
-                seqs [.frameAddr t off, ← wordToBytes bytes (.slot slot) t 0])
+                seqs [.frameAddr t off, ← wordToBytes width.bytes bytes (.slot slot) t 0])
       | .wide, _ =>
-        refuse "a scalar parameter wider than a word, which only a 32-bit target has"
+        if borrowed then
+          do
+            let off ← allocData width ty
+            let t ← freshSlot
+            let s1 ← wordToBytes width.bytes width.bytes (.slot slot) t 0
+            let s2 ← wordToBytes width.bytes width.bytes (.slot (slot + 1)) t width.bytes
+            pure (⟨ty, .frame off, false⟩, seqs [.frameAddr t off, s1, s2])
+        else
+          pure (⟨ty, .slot slot, false⟩, .skip)
     let rest ← lowerParams width body tys clss (slot + cls.wordCount) count
     return ⟨v :: rest.vars, .seq entry rest.entry⟩
 
@@ -1396,8 +1948,6 @@ through a hidden pointer. -/
 first when there is one. The function's `work` is the iterations of all its word loops, which
 bounds those of the loops one node runs. -/
 @[expose] public def lowerFn (width : Width) (f : Core.Fn) : Except String Flat.Fn := do
-  if width.bits ≠ 64 then
-    throw "lower supports only targets with 64-bit words"
   let conv ←
     match Convention.ofSig width f.sig with
     | .ok c =>

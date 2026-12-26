@@ -487,27 +487,33 @@ public theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {c
     (value : a.eval width st.cells = some (.scalar s n)) :
     ∃ fuel fst',
       Flat.exec run.flat fuel code fst = .normal fst' ∧
-        OnlyFresh alloc fst fst' ∧ op.eval fst'.frame = BitVec.ofNat width.bits (s.word n) := by
+        OnlyFresh alloc fst fst' ∧ op.eval fst'.frame = BitVec.ofNat width.bits (s.word width n) := by
   simp only [atomOperand, M.bind_ok] at lowered
   obtain ⟨⟨srcCode, src, ty⟩, mid, srcOk, rest⟩ := lowered
   cases a with
   | unit => simp [Atom.eval] at value
   | lit ty' v =>
-    simp only [atomSrc, M.pure_ok, Prod.mk.injEq] at srcOk rest
-    obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := rest
-    simp only [Atom.eval] at value
-    exact
-      ⟨1, fst, rfl, OnlyFresh.refl _ _, by
-        split at value <;> simp only [Option.some.injEq, reduceCtorEq] at value
-        obtain ⟨rfl, rfl⟩ := value; rfl⟩
+    simp only [atomSrc] at srcOk
+    by_cases hwide : scope.width.bytes < ty'.bytes scope.width
+    · simp only [hwide, ↓reduceIte, M.pure_ok, Prod.mk.injEq] at srcOk
+      obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk; simp at rest
+    · simp only [hwide, ↓reduceIte, M.pure_ok, Prod.mk.injEq] at srcOk
+      obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk
+      simp only [M.pure_ok, Prod.mk.injEq] at rest
+      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := rest
+      simp only [Atom.eval] at value
+      exact
+        ⟨1, fst, rfl, OnlyFresh.refl _ _, by
+          split at value <;> simp only [Option.some.injEq, reduceCtorEq] at value
+          obtain ⟨rfl, rfl⟩ := value; simp [Flat.Operand.eval, inv.scopeWidth]⟩
   | var idx =>
     simp only [Atom.eval] at value
     cases hv : scope.vars[idx]? with
     | none => simp [atomSrc, varSrc, hv] at srcOk
     | some v =>
       -- the variable's cell holds its number
-      have cell : (cellsOf run scope)[idx]? = some (varCell run.dataAddr v) := by
-        have hlt : idx < (scope.vars.map (varCell run.dataAddr)).length := by
+      have cell : (cellsOf run scope)[idx]? = some (varCell width run.dataAddr v) := by
+        have hlt : idx < (scope.vars.map (varCell width run.dataAddr)).length := by
           simp [(List.getElem?_eq_some_iff.1 hv).1]
         simp [cellsOf, List.getElem?_append_left hlt, hv]
       have holds := inv.cells.2 idx _ _ cell value
@@ -517,18 +523,30 @@ public theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {c
         simp [home] at srcOk; obtain ⟨⟨⟩, rfl⟩ := srcOk; simp at rest
       | slot m =>
         -- the variable's slot holds the word of its number; a slice's pair of slots is no word
-        cases hty : v.ty <;> obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := by simpa [home, hty] using srcOk
-        all_goals
-          (simp only [M.pure_ok, Prod.mk.injEq, M.refuse_ok] at rest) <;>
-            (obtain ⟨⟨rfl, rfl⟩, rfl⟩ := rest; simp only [varCell, home, hty, Holds] at holds;
-             obtain ⟨-, w, hw, slotEq⟩ := holds;
-             simp only [wordOf, Option.some.injEq, reduceCtorEq] at hw) <;>
-            (subst hw; exact ⟨1, fst, rfl, OnlyFresh.refl _ _, by simp [Flat.Operand.eval, slotEq]⟩)
+        by_cases hwide : Ty.isWide scope.width v.ty
+        · rw [hwide] at srcOk
+          cases hty : v.ty <;> simp only [home, hty, ↓reduceIte, M.pure_ok, Prod.mk.injEq] at srcOk
+          all_goals (obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk; simp at rest)
+        · have hw' : Ty.isWide scope.width v.ty = false := Bool.eq_false_iff.mpr hwide
+          rw [hw'] at srcOk
+          cases hty : v.ty <;>
+            obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := by simpa [home, hty] using srcOk
+          all_goals
+            (simp only [M.pure_ok, Prod.mk.injEq, M.refuse_ok] at rest) <;>
+              (obtain ⟨⟨rfl, rfl⟩, rfl⟩ := rest;
+               have hnw : Ty.isWide width v.ty = false := by rw [← inv.scopeWidth]; exact hw'
+               simp only [varCell, home, hty] at holds
+               simp only [hty] at hnw
+               simp only [hnw, Bool.false_eq_true, ↓reduceIte, Holds] at holds
+               obtain ⟨-, w, hw, slotEq⟩ := holds;
+               simp only [wordOf, reduceCtorEq] at hw;
+               try (split at hw <;> simp only [Option.some.injEq, reduceCtorEq] at hw)) <;>
+              (subst hw; exact ⟨1, fst, rfl, OnlyFresh.refl _ _, by simp [Flat.Operand.eval, slotEq]⟩)
       | frame off =>
         -- the variable's bytes are loaded through its address in a fresh slot
         obtain ⟨t, a₁, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, rfl⟩ := by
           simpa only [home, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] using srcOk
-        have vc : varCell run.dataAddr v = ⟨v.ty, .mem (run.dataAddr + off), v.writable⟩ := by
+        have vc : varCell width run.dataAddr v = ⟨v.ty, .mem (run.dataAddr + off), v.writable⟩ := by
           simp [varCell, home]
         have spans :=
           inv.spans _ (List.mem_of_getElem? cell) ⟨run.dataAddr + off, v.ty.size width, v.writable⟩
@@ -555,7 +573,7 @@ public theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {c
           (OnlyFresh.set (fst := fst) (n := alloc.nextSlot) (Nat.le_refl _)
                 (BitVec.ofNat width.bits (fst.frame.dataAddr + off))).trans
             (OnlyFresh.set (alloc := alloc) (n := alloc.nextSlot + 1) (by omega)
-              (BitVec.ofNat width.bits (s'.word n)))
+              (BitVec.ofNat width.bits (s'.word width n)))
         split
         · rename_i narrow
           have nLt : n < 2 ^ (8 * s'.bytes width) := by

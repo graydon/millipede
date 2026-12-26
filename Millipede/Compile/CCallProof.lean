@@ -225,7 +225,7 @@ public theorem w64_bytes : Width.w64.bytes = 8 :=
 
 /-- A parameter of class `none` is a `Unit`. -/
 private theorem ofTy_none {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok .none) : ty = .unit := by
-  rcases ofTy_class rfl h with ⟨-, rfl⟩ | ⟨_, c, _⟩ | ⟨_, _, c, _⟩ | ⟨_, _, c, _⟩ <;>
+  rcases ofTy_class h with ⟨-, rfl⟩ | ⟨_, c, _⟩ | ⟨c, _⟩ | ⟨_, _, c, _⟩ | ⟨_, _, c, _⟩ <;>
     first
     | cases c
     | rfl
@@ -235,7 +235,7 @@ neither a unit, a reference nor a slice. -/
 public theorem ofTy_word {k size : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok (.word size)) :
     ty ≠ .unit ∧
       (∀ ex t, ty ≠ .ref ex t) ∧ (∀ ex e, ty ≠ .slice ex e) ∧ ty.size .w64 = size ∧ size ≤ 8 := by
-  rcases ofTy_class rfl h with ⟨c, _⟩ | ⟨_, hcls, -, sz, sm, byRef⟩ | ⟨_, _, c, _⟩ | ⟨_, _, c, _⟩
+  rcases ofTy_class h with ⟨c, _⟩ | ⟨_, hcls, -, sz, sm, byRef⟩ | ⟨c, _⟩ | ⟨_, _, c, _⟩ | ⟨_, _, c, _⟩
   · cases c
   · cases hcls;
     exact
@@ -254,7 +254,7 @@ public theorem ofTy_word {k size : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty
 /-- A parameter of class `ref` is a reference. -/
 private theorem ofTy_ref {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok .ref) :
     ∃ ex t, ty = .ref ex t := by
-  rcases ofTy_class rfl h with ⟨c, _⟩ | ⟨_, c, _⟩ | ⟨_, _, -, rfl, -⟩ | ⟨_, _, c, _⟩ <;>
+  rcases ofTy_class h with ⟨c, _⟩ | ⟨_, c, _⟩ | ⟨c, _⟩ | ⟨_, _, -, rfl, -⟩ | ⟨_, _, c, _⟩ <;>
     first
     | cases c
     | exact ⟨_, _, rfl⟩
@@ -262,14 +262,19 @@ private theorem ofTy_ref {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .o
 /-- A parameter of class `slice` is a slice. -/
 private theorem ofTy_slice {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok .slice) :
     ∃ ex e, ty = .slice ex e := by
-  rcases ofTy_class rfl h with ⟨c, _⟩ | ⟨_, c, _⟩ | ⟨_, _, c, _⟩ | ⟨_, _, -, rfl, -⟩ <;>
+  rcases ofTy_class h with ⟨c, _⟩ | ⟨_, c, _⟩ | ⟨c, _⟩ | ⟨_, _, c, _⟩ | ⟨_, _, -, rfl, -⟩ <;>
     first
     | cases c
     | exact ⟨_, _, rfl⟩
 
 /-- No parameter has class `wide` on a 64-bit target. -/
 private theorem ofTy_wide {k : Nat} {ty : Ty} (h : ParamClass.ofTy .w64 k ty = .ok .wide) : False := by
-  rcases ofTy_class rfl h with ⟨c, _⟩ | ⟨_, c, _⟩ | ⟨_, _, c, _⟩ | ⟨_, _, c, _⟩ <;> cases c
+  rcases ofTy_class h with ⟨c, _⟩ | ⟨_, c, _⟩ | ⟨_, _, -, hlt, h8, _⟩ | ⟨_, _, c, _⟩ | ⟨_, _, c, _⟩
+  · cases c
+  · cases c
+  · simp only [w64_bytes] at hlt; omega
+  · cases c
+  · cases c
 
 /-! ## What the parameters of a call of C show -/
 
@@ -803,14 +808,14 @@ private theorem mod_mod_lt_64 (x : Nat) {k : Nat} (hk : k ≤ 8) :
 
 /-- The result words of a value of at most eight bytes. -/
 private theorem resultWords_one (n size : Nat) (h : size ≤ 8) :
-    resultWords (Memory.natBytes n size) 1 = [n % 256 ^ size] := by
-  simp only [resultWords, List.range_one, List.map_cons, List.map_nil, Nat.mul_zero, Layout.window,
-    List.drop_zero]
+    resultWords .w64 (Memory.natBytes n size) 1 = [n % 256 ^ size] := by
+  simp only [resultWords, show Width.w64.bytes = 8 from rfl, List.range_one, List.map_cons,
+    List.map_nil, Nat.mul_zero, Layout.window, List.drop_zero]
   rw [List.take_of_length_le (by simpa using h), Layout.bytesToNat_natBytes]
 
 /-- The result words of a value of more than eight and at most sixteen bytes. -/
 private theorem resultWords_two (n s : Nat) (h : s ≤ 8) :
-    resultWords (Memory.natBytes n (8 + s)) 2 = [n % 256 ^ 8, n / 256 ^ 8 % 256 ^ s] := by
+    resultWords .w64 (Memory.natBytes n (8 + s)) 2 = [n % 256 ^ 8, n / 256 ^ 8 % 256 ^ s] := by
   have l8 : (Memory.natBytes n 8).length = 8 := Memory.natBytes_length _ _
   have lS : (Memory.natBytes (n / 256 ^ 8) s).length ≤ 8 := by simpa using h
   have e0 :
@@ -823,8 +828,8 @@ private theorem resultWords_two (n s : Nat) (h : s ≤ 8) :
       Memory.natBytes (n / 256 ^ 8) s := by
     simp only [Layout.window]; rw [List.drop_left' l8, List.take_of_length_le (by omega)]
   have two : List.range 2 = [0, 1] := rfl
-  simp only [resultWords, two, List.map_cons, List.map_nil, natBytes_add, Nat.mul_zero, Nat.mul_one,
-    e0, e1, Layout.bytesToNat_natBytes]
+  simp only [resultWords, show Width.w64.bytes = 8 from rfl, two, List.map_cons, List.map_nil,
+    natBytes_add, Nat.mul_zero, Nat.mul_one, e0, e1, Layout.bytesToNat_natBytes]
 
 /-- A result of one or two words, which a C function returns in the result registers with
 whatever it leaves above the result's bytes, is read from them as the result's encoding. -/
@@ -838,6 +843,8 @@ private theorem result_words {sig : Sig} {v : Val} {n count bytes : Nat} {words 
           (·.toNat))
         mem =
       true := by
+  have h64 : Width.w64.bits = 64 := rfl
+  have hb : Width.w64.bytes = 8 := rfl
   obtain ⟨hsize, pos, hc⟩ := resultClass_words cls
   simp only [resultRepresents, enc, beq_iff_eq]
   rcases hc with ⟨rfl, small⟩ | ⟨rfl, big, le⟩
@@ -846,25 +853,25 @@ private theorem result_words {sig : Sig} {v : Val} {n count bytes : Nat} {words 
         rcases w32 with h | h <;> rw [h] at hsize <;>
           simpa [Ty.size, Ty.shape, Scalar.bytes] using hsize.symm
       subst hsz; have lt32 : n % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
-      have lt64 : Scalar.word .i32 (n % 2 ^ 32) < 2 ^ 64 := by
-        simp only [Scalar.word]; split <;> omega
-      simp only [resultWordsFor, w32, true_and, ↓reduceIte, Layout.bytesToNat_natBytes,
-        show (256 : Nat) ^ 4 = 2 ^ 32 by decide, cutResults, hsize, show (1 : Nat) ≠ 2 by omega,
+      have lt64 : Scalar.word .w64 .i32 (n % 2 ^ 32) < 2 ^ 64 := by
+        simp only [Scalar.word, h64]; split <;> omega
+      simp only [resultWordsFor, h64, w32, true_and, ↓reduceIte, Layout.bytesToNat_natBytes,
+        show (256 : Nat) ^ 4 = 2 ^ 32 by decide, cutResults, hb, hsize, show (1 : Nat) ≠ 2 by omega,
         List.take_succ_cons, List.take_zero, List.mapIdx_cons, List.mapIdx_nil, List.map_cons,
         List.map_nil, BitVec.toNat_ofNat, Nat.mul_zero, Nat.sub_zero, show min 8 4 = 4 by decide,
         Nat.mod_mod_of_dvd _ (by decide : 2 ^ 32 ∣ 2 ^ 64), Nat.mod_eq_of_lt lt64]
-    · simp only [resultWordsFor, w32, and_false, ↓reduceIte, resultWords_one n bytes small,
-        cutResults, hsize, List.take_succ_cons, List.take_zero, List.mapIdx_cons, List.mapIdx_nil,
-        List.map_cons, List.map_nil, BitVec.toNat_ofNat, Nat.mul_zero, Nat.sub_zero,
-        show (1 : Nat) ≠ 2 by omega, ↓reduceIte, List.cons.injEq, and_true,
+    · simp only [resultWordsFor, h64, w32, and_false, ↓reduceIte, resultWords_one n bytes small,
+        cutResults, hb, hsize, List.take_succ_cons, List.take_zero, List.mapIdx_cons,
+        List.mapIdx_nil, List.map_cons, List.map_nil, BitVec.toNat_ofNat, Nat.mul_zero,
+        Nat.sub_zero, show (1 : Nat) ≠ 2 by omega, ↓reduceIte, List.cons.injEq, and_true,
         show min 8 bytes = bytes by omega, Nat.pow_mul]
       simpa [Nat.pow_mul] using mod_mod_lt_64 n small
   · obtain ⟨s, rfl⟩ : ∃ s, bytes = 8 + s := ⟨bytes - 8, by omega⟩
     have nw32 : ¬(sig.result = .scalar .i32 ∨ sig.result = .scalar .u32) := by
       rintro (h | h) <;> rw [h] at hsize <;> simp [Ty.size, Ty.shape, Scalar.bytes] at hsize <;>
         omega
-    simp only [resultWordsFor, show (2 : Nat) ≠ 1 by omega, ↓reduceIte,
-      resultWords_two n s (by omega), cutResults, hsize, nw32, and_false, List.mapIdx_cons,
+    simp only [resultWordsFor, h64, show (2 : Nat) ≠ 1 by omega, ↓reduceIte,
+      resultWords_two n s (by omega), cutResults, hb, hsize, nw32, and_false, List.mapIdx_cons,
       List.mapIdx_nil, List.map_cons, List.map_nil, BitVec.toNat_ofNat, Nat.mul_zero, Nat.sub_zero,
       List.cons.injEq, and_true, show 8 + s - 8 * (0 + 1) = s by omega,
       show min 8 (8 + s) = 8 by omega, show min 8 s = s by omega,

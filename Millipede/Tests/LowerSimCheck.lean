@@ -69,7 +69,7 @@ def holdsB (homeOf : Path → Option PathHome) (fst : Flat.State 64) (cell : Cel
   | .none => cell.ty == .unit && v == .unit
   | .slot n =>
     cell.ty.admits .w64 v &&
-      match wordOf homeOf cell.ty v with
+      match wordOf .w64 homeOf cell.ty v with
       | some w => fst.frame.slots n == BitVec.ofNat 64 w
       | none => false
   | .pair n =>
@@ -162,7 +162,7 @@ def destOkB (run : Run .w64) (scope : Scope) (alloc : Alloc) (fst : Flat.State 6
     (dest : Dest) : Bool :=
   let cells := cellsOf run scope
   (destSlots dest).all (fun n => n < alloc.nextSlot && !(hiddenSlots scope).contains n) &&
-  destFits ty dest &&
+  destFits .w64 ty dest &&
   (match dest with
     | .mem a o => ty.size .w64 == 0 || (fst.frame.slots a).toNat + o < 2 ^ 64
     | _ => true) &&
@@ -273,7 +273,7 @@ def walk (ctx : Core.Ctx) : Exp → Scope → Checked → Dest → Alloc → Cor
     let bodyChk := checkedAt inner (held ++ chk.loans) chk.liveAfter body
     match runM (do
         let home ← homeFor scope.width ty (borrowsAt 0 body)
-        let (_, hd) ← homeDest ty home
+        let (_, hd) ← homeDest scope.width ty home
         pure (home, hd)) a with
     | some ((home, hd), a₁) =>
       let inBound := walk ctx bound scope boundChk hd a₁ st.tick

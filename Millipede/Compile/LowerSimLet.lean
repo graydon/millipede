@@ -50,9 +50,16 @@ public inductive HomeShape (width : Width) (ty : Ty) (alloc : Alloc) :
   /-- a word lives in a new slot -/
   |
   slot :
-    Ty.isWord ty = true →
+    Ty.isWord width ty = true →
+      Ty.isWide width ty = false →
       HomeShape width ty alloc (.slot alloc.nextSlot) .skip (.slot alloc.nextSlot)
         { alloc with nextSlot := alloc.nextSlot + 1 }
+  /-- a wide scalar lives in two new slots -/
+  |
+  wide :
+    Ty.isWide width ty = true →
+      HomeShape width ty alloc (.slot alloc.nextSlot) .skip (.pair alloc.nextSlot)
+        { alloc with nextSlot := alloc.nextSlot + 2 }
   /-- a slice lives in two new slots -/
   |
   pair (exclusive : Bool) (elem : Ty) :
@@ -71,27 +78,56 @@ public inductive HomeShape (width : Width) (ty : Ty) (alloc : Alloc) :
 /-- `homeFor` and `homeDest` give one of the homes `HomeShape` lists. -/
 public theorem homeShape {width : Width} {ty : Ty} {borrowed : Bool} {alloc a₁ a₂ : Alloc} {home : Home}
     {hc : Flat.Stmt} {hd : Dest} (homeOk : homeFor width ty borrowed alloc = .ok (home, a₁))
-    (destOk : Lower.homeDest ty home a₁ = .ok ((hc, hd), a₂)) :
+    (destOk : Lower.homeDest width ty home a₁ = .ok ((hc, hd), a₂)) :
     HomeShape width ty alloc home hc hd a₂ := by
-  cases ty <;> simp only [homeFor] at homeOk <;> (try split at homeOk) <;>
-    simp only [M.bind_ok, M.pure_ok, freshSlot_ok] at homeOk
-  all_goals
-    first
-    | obtain ⟨rfl, rfl⟩ := homeOk
-    | obtain ⟨_, _, (⟨rfl, rfl⟩ : _ ∧ _), rfl, rfl⟩ := homeOk
-    | obtain ⟨_, _, (⟨rfl, rfl⟩ : _ ∧ _), _, _, ⟨rfl, rfl⟩, rfl, rfl⟩ := homeOk
-    | obtain ⟨_, _, data, rfl, rfl⟩ := homeOk
-  all_goals simp only [Lower.homeDest, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at destOk
-  all_goals
-    first
-    | obtain ⟨⟨rfl, rfl⟩, rfl⟩ := destOk
-    | obtain ⟨_, _, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl⟩ := destOk
-  all_goals
-    first
-    | exact .none rfl
-    | exact .slot rfl
-    | exact .pair _ _ rfl
-    | exact .frame _ _ (by simp) (by simp) ‹_›
+  cases ty with
+  | scalar s =>
+    simp only [homeFor] at homeOk
+    by_cases hb : borrowed = true
+    · simp only [hb, ↓reduceIte, M.bind_ok, M.pure_ok] at homeOk
+      obtain ⟨_, _, data, rfl, rfl⟩ := homeOk
+      simp only [Lower.homeDest, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at destOk
+      obtain ⟨_, _, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl⟩ := destOk
+      exact .frame _ _ (by simp) (by simp) data
+    · simp only [hb, Bool.false_eq_true, ↓reduceIte] at homeOk
+      by_cases hw : width.bytes < s.bytes width
+      · simp only [hw, ↓reduceIte, M.bind_ok, M.pure_ok, freshSlot_ok] at homeOk
+        obtain ⟨n, a', ⟨hn, ha'⟩, _, b', ⟨_, hb'⟩, hhome, hb⟩ := homeOk
+        subst hhome hb hb' ha'
+        have hwide : Ty.isWide width (.scalar s) = true := by simpa [Ty.isWide] using hw
+        simp only [Lower.homeDest, hwide, ↓reduceIte, M.pure_ok, Prod.mk.injEq] at destOk
+        obtain ⟨⟨rfl, rfl⟩, rfl⟩ := destOk
+        simpa [hn] using HomeShape.wide hwide
+      · simp only [hw, ↓reduceIte, M.bind_ok, M.pure_ok, freshSlot_ok] at homeOk
+        obtain ⟨n, a', ⟨hn, ha'⟩, hhome, ha⟩ := homeOk
+        subst hhome ha ha'
+        have hnot : Ty.isWide width (.scalar s) = false := by simpa [Ty.isWide] using hw
+        simp only [Lower.homeDest, hnot, Bool.false_eq_true, ↓reduceIte, M.pure_ok,
+          Prod.mk.injEq] at destOk
+        obtain ⟨⟨rfl, rfl⟩, rfl⟩ := destOk
+        simpa [hn] using HomeShape.slot (by simpa [Ty.isWord] using hw) hnot
+  | _ =>
+    simp only [homeFor] at homeOk <;> (try split at homeOk) <;>
+      simp only [M.bind_ok, M.pure_ok, freshSlot_ok] at homeOk
+    all_goals
+      first
+      | obtain ⟨rfl, rfl⟩ := homeOk
+      | obtain ⟨_, _, (⟨rfl, rfl⟩ : _ ∧ _), rfl, rfl⟩ := homeOk
+      | obtain ⟨_, _, (⟨rfl, rfl⟩ : _ ∧ _), _, _, ⟨rfl, rfl⟩, rfl, rfl⟩ := homeOk
+      | obtain ⟨_, _, data, rfl, rfl⟩ := homeOk
+    all_goals
+      simp only [Lower.homeDest, Ty.isWide, Bool.false_eq_true, ↓reduceIte, M.bind_ok, M.pure_ok,
+        freshSlot_ok, Prod.mk.injEq] at destOk
+    all_goals
+      first
+      | obtain ⟨⟨rfl, rfl⟩, rfl⟩ := destOk
+      | obtain ⟨_, _, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl⟩ := destOk
+    all_goals
+      first
+      | exact .none rfl
+      | exact .slot (by simp [Ty.isWord]) (by simp [Ty.isWide])
+      | exact .pair _ _ rfl
+      | exact .frame _ _ (by simp) (by simp) ‹_›
 
 /-- What a new variable's home gives, once the code that computes its destination's address has
 run to `fst`: the destination is fresh storage for a value of the variable's type, a value held
@@ -108,7 +144,7 @@ public structure LetHome {width : Width} (run : Run width) (scope : Scope) (allo
       (∀ n ∈ destReads hd, fstB.frame.slots n = fst.frame.slots n) →
         (nv.ty = .unit → v = .unit) →
         (∀ cell, destCell fstB nv.ty hd = some cell → Holds width homeOf fstB cell v) →
-        Holds width homeOf fstB (varCell run.dataAddr nv) v
+        Holds width homeOf fstB (varCell width run.dataAddr nv) v
   /-- the home is new storage -/
   fresh : ∀ a₃, Alloc.Grows a₂ a₃ → a₃.dataMax ≤ run.dataBytes → FreshHome run alloc a₃ nv
   /-- the destination's slots are new -/
@@ -135,6 +171,7 @@ public theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc s
       have := (inv.allocated.slots n (List.mem_flatMap.2 ⟨cell, hc, hn⟩)).1; omega, fun hn => by
       have := inv.allocated.hidden n hn; omega⟩
   generalize homeEq : nv.home = home at shape
+  rw [inv.scopeWidth] at shape
   cases shape with
   | none unit =>
     exact
@@ -145,7 +182,7 @@ public theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc s
           fresh := fun _ grows fitsAll =>
             ⟨grows, fitsAll, by simp [varCell, homeEq, Cell.slots], by simp [homeEq]⟩
           slotsAbove := by simp [destSlots], bytesAbove := by simp [destCell] }⟩
-  | slot hword =>
+  | slot hword hnot =>
     exact
       ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _,
         { dest :=
@@ -168,7 +205,10 @@ public theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc s
                 (by
                   simp only [destCell]; rfl)
             cases hty : nv.ty <;> simp only [hty, Ty.isWord, Bool.false_eq_true] at hword
-            all_goals simp only [varCell, homeEq, hty, Holds] at this ⊢; exact this
+            all_goals
+              simp only [hty] at hnot
+              simp only [varCell, homeEq, hty, hnot, Bool.false_eq_true, ↓reduceIte, Holds] at this ⊢
+              exact this
           fresh := fun a₃ grows fitsAll => by
             have hslots : alloc.nextSlot + 1 ≤ a₃.nextSlot := grows.slots
             refine
@@ -176,9 +216,37 @@ public theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc s
                 fun n hn => ?_, by simp [homeEq]⟩
             cases hty : nv.ty <;> simp only [hty, Ty.isWord, Bool.false_eq_true] at hword
             all_goals
-              simp only [varCell, homeEq, hty, Cell.slots, List.mem_cons, List.not_mem_nil,
-                or_false] at hn;
+              simp only [hty] at hnot
+              simp only [varCell, homeEq, hty, hnot, Bool.false_eq_true, ↓reduceIte, Cell.slots,
+                List.mem_cons, List.not_mem_nil, or_false] at hn
               omega
+          slotsAbove := by simp [destSlots], bytesAbove := by simp [destCell, Cell.span] }⟩
+  | wide hwide =>
+    exact
+      ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _,
+        { dest :=
+            ⟨fun n hn =>
+              ⟨by simp [destSlots] at hn ⊢; omega,
+                (newSlot n (by simp [destSlots] at hn; omega)).2⟩,
+              by
+                cases hty : nv.ty <;> simp only [hty, Ty.isWide, Bool.false_eq_true] at hwide
+                simpa [destFits, hty, Ty.isWide] using hwide,
+              ⟨fun n hn => (newSlot n (by simp [destSlots] at hn; omega)).1,
+                by simp [destCell, Cell.span]⟩,
+              by simp⟩
+          holds := fun _ _ _ _ _ h => by
+            have h' := h _ (by simp only [destCell]; rfl)
+            cases hty : nv.ty <;> simp only [hty, Ty.isWide, Bool.false_eq_true] at hwide
+            simpa [varCell, homeEq, hty, Ty.isWide, hwide, Holds] using h'
+          fresh := fun a₃ grows fitsAll => by
+            have hslots : alloc.nextSlot + 2 ≤ a₃.nextSlot := grows.slots
+            refine
+              ⟨⟨by omega, grows.top, grows.size, grows.fit, grows.align, grows.work⟩, fitsAll,
+                fun n hn => ?_, by simp [homeEq]⟩
+            cases hty : nv.ty <;> simp only [hty, Ty.isWide, Bool.false_eq_true] at hwide
+            simp only [varCell, homeEq, hty, Ty.isWide, hwide, ↓reduceIte, Cell.slots,
+              List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hn
+            omega
           slotsAbove := by simp [destSlots], bytesAbove := by simp [destCell, Cell.span] }⟩
   | pair _ _ heq =>
     exact
@@ -202,7 +270,8 @@ public theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc s
               h _
                 (by
                   simp only [destCell]; rfl);
-            simp only [varCell, homeEq, Holds] at h' ⊢; simpa only [heq] using h'
+            simp only [varCell, homeEq, heq, Ty.isWide, Bool.false_eq_true, ↓reduceIte, Holds] at h' ⊢
+            exact h'
           fresh := fun a₃ grows fitsAll => by
             have hslots : alloc.nextSlot + 2 ≤ a₃.nextSlot := grows.slots
             exact
@@ -211,13 +280,13 @@ public theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc s
                 simp [varCell, homeEq, heq, Cell.slots] at hn; omega, by simp [homeEq]⟩
           slotsAbove := by simp [destSlots], bytesAbove := by simp [destCell, Cell.span] }⟩
   | frame off a notSlice notUnit alloc' =>
-    rw [inv.scopeWidth] at alloc'; obtain ⟨offLe, top, tSlot⟩ := allocData_ok alloc'
+    obtain ⟨offLe, top, tSlot⟩ := allocData_ok alloc'
     have growsA := grows_allocData _ _ _ _ _ alloc'
     have dataTop : a.dataTop ≤ a.dataMax := growsA.fit inv.allocated.top
     have dataMax : a.dataMax ≤ run.dataBytes := fits; have blockEnd := inv.runOk.blockEnd;
     have dataAddr := inv.dataAddr
     have below : run.dataAddr + off + nv.ty.size width ≤ 2 ^ width.bits := by omega
-    have vc : varCell run.dataAddr nv = ⟨nv.ty, .mem (run.dataAddr + off), nv.writable⟩ := by
+    have vc : varCell width run.dataAddr nv = ⟨nv.ty, .mem (run.dataAddr + off), nv.writable⟩ := by
       simp [varCell, homeEq]
     let fst' : Flat.State width.bits :=
       { fst with
@@ -352,7 +421,7 @@ public structure LetBound {width : Width} (run : Run width) (scope : Scope) (bef
   /-- the states are related -/
   inv : Inv run scope before st fstB
   /-- the variable's cell holds the value -/
-  holds : Holds width (homeIn run scope) fstB (varCell run.dataAddr nv) v
+  holds : Holds width (homeIn run scope) fstB (varCell width run.dataAddr nv) v
 
 /-- The body of a `let` or an arm of a `match`, run in the scope with its variable by `Inv.push`,
 finishes as the term around it once the variable is dropped, when its value holds no reference to

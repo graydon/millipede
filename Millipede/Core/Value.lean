@@ -91,8 +91,8 @@ for a signed type is its two's-complement pattern. -/
 /-- The canonical word that holds the number `n` of a scalar of type `ty` in a register: the
 number itself, except for an `Int32`, whose word is sign-extended, so a negative `Int32` has the
 bits above its 32 set, as C and the RISC-V convention keep an `int`. -/
-@[expose] public def Scalar.word : Scalar → Nat → Nat
-  | .i32, n => if n < 2147483648 then n else n + 18446744069414584320
+@[expose] public def Scalar.word (width : Width) : Scalar → Nat → Nat
+  | .i32, n => if n < 2147483648 then n else n + (2 ^ width.bits - 2 ^ 32)
   | _, n => n
 
 /-- A path into a store: the absolute level of a cell, counted from the oldest cell, and the

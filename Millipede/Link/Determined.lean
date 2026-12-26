@@ -668,21 +668,24 @@ theorem resultWrites_held {width : Core.Width} {call : CallSite} {result : Core.
 /-- The machine words of the canonical result are the result words Lower states. -/
 theorem toNat_resultWords (ty : Core.Ty) (bytes : List UInt8) (count : Nat)
     (len : bytes.length = ty.size .w64) :
-    ((resultWordsFor ty bytes count).map (BitVec.ofNat 64)).map BitVec.toNat =
-      resultWordsFor ty bytes count := by
+    ((resultWordsFor .w64 ty bytes count).map (BitVec.ofNat 64)).map BitVec.toNat =
+      resultWordsFor .w64 ty bytes count := by
+  have h64 : Core.Width.w64.bits = 64 := rfl
+  have hb : Core.Width.w64.bytes = 8 := rfl
   unfold resultWordsFor
   split
   · next
       h =>
       have sz4 : bytes.length = 4 := by
-        rcases h.2 with rfl | rfl <;>
+        rcases h.2.2 with rfl | rfl <;>
           simpa [Core.Ty.size, Core.Ty.shape, Core.Scalar.bytes] using len
       have lt32 : Core.Layout.bytesToNat bytes < 2 ^ 32 := by
         simpa [sz4, show (256 : Nat) ^ 4 = 2 ^ 32 by decide] using bytesToNat_lt bytes
-      have lt64 : Core.Scalar.word .i32 (Core.Layout.bytesToNat bytes) < 2 ^ 64 := by
-        simp only [Core.Scalar.word]; split <;> omega
-      simp [Nat.mod_eq_of_lt lt64]
-  · simp only [List.map_map, resultWords]
+      have lt64 : Core.Scalar.word .w64 .i32 (Core.Layout.bytesToNat bytes) < 2 ^ 64 := by
+        have hsub : 2 ^ Core.Width.w64.bits - 2 ^ 32 = 18446744069414584320 := rfl
+        simp only [Core.Scalar.word, hsub]; split <;> omega
+      simp only [List.map_cons, List.map_nil, BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt64]
+  · simp only [List.map_map, resultWords, hb]
     refine List.map_congr_left fun k _ => ?_
     have small := bytesToNat_lt (Core.Layout.window bytes (8 * k) 8)
     have short : (Core.Layout.window bytes (8 * k) 8).length ≤ 8 := by

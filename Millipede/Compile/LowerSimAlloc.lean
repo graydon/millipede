@@ -120,10 +120,13 @@ public theorem grows_copy (w : Core.Width) (ty : Core.Ty) (s : Src) (d : Dest) :
 public theorem grows_atomSrc (sc : Scope) (a : Core.Atom) : Grows (atomSrc sc a) := by
   unfold atomSrc; grows
 
+public theorem grows_atomWide (sc : Scope) (a : Core.Atom) : Grows (atomWide sc a) := by
+  unfold atomWide; grows
+
 public theorem grows_homeFor (w : Core.Width) (ty : Core.Ty) (b : Bool) : Grows (homeFor w ty b) := by
   unfold homeFor; grows
 
-public theorem grows_homeDest (ty : Core.Ty) (h : Home) : Grows (homeDest ty h) := by
+public theorem grows_homeDest (w : Core.Width) (ty : Core.Ty) (h : Home) : Grows (homeDest w ty h) := by
   unfold homeDest; grows
 
 public theorem grows_atomOperand (sc : Scope) (a : Core.Atom) : Grows (atomOperand sc a) := by
@@ -133,6 +136,30 @@ public theorem grows_toDest (w : Core.Width) (ty : Core.Ty) (d : Dest) (mk : Nat
     Grows (toDest w ty d mk) := by
   unfold toDest; grows
 
+public theorem grows_toDestWide (w : Core.Width) (ty : Core.Ty) (d : Dest)
+    (mk : Nat → Nat → M Flat.Stmt) (hmk : ∀ t1 t2, Grows (mk t1 t2)) :
+    Grows (toDestWide w ty d mk) := by
+  unfold toDestWide; grows
+
+public theorem grows_neg64Code (s1 s2 : Flat.Operand) (t1 t2 : Nat) :
+    Grows (neg64Code s1 s2 t1 t2) := by
+  unfold neg64Code; grows
+
+public theorem grows_udiv64Code (alo ahi blo bhi : Flat.Operand) (qlo qhi rlo rhi : Nat) :
+    Grows (udiv64Code alo ahi blo bhi qlo qhi rlo rhi) := by
+  unfold udiv64Code; grows
+
+public theorem grows_binWideCode (op : Core.BinOp) (ty : Core.Scalar) (rlo rhi : Nat)
+    (alo ahi blo bhi : Flat.Operand) : Grows (binWideCode op ty rlo rhi alo ahi blo bhi) := by
+  unfold binWideCode
+  have := grows_neg64Code
+  have := grows_udiv64Code
+  grows
+
+public theorem grows_binWideCmpCode (op : Core.BinOp) (ty : Core.Scalar) (t : Nat)
+    (alo ahi blo bhi : Flat.Operand) : Grows (binWideCmpCode op ty t alo ahi blo bhi) := by
+  unfold binWideCmpCode; grows
+
 public theorem grows_resolvePlace (sc : Scope) : (p : Core.Place) → Grows (resolvePlace sc p)
   | .var _ => by
     simp only [resolvePlace]; grows
@@ -141,12 +168,15 @@ public theorem grows_resolvePlace (sc : Scope) : (p : Core.Place) → Grows (res
 
 public theorem grows_argWords (sc : Scope) (c : Bool) (cls : ParamClass) (a : Core.Atom) :
     Grows (argWords sc c cls a) := by
+  have := grows_atomWide
   unfold argWords; grows
 
 public theorem grows_argsWords (sc : Scope) (c : Bool) :
     (cs : List ParamClass) → (as : List Core.Atom) → Grows (argsWords sc c cs as)
   | x :: cs, a :: as => by
-    have := grows_argsWords sc c cs as; simp only [argsWords]; grows
+    have := grows_argsWords sc c cs as
+    have := grows_atomWide
+    simp only [argsWords]; grows
   | [], [] | [], _ :: _ | _ :: _, [] => by
     simp only [argsWords]; grows
 
@@ -156,11 +186,11 @@ public theorem grows_tempFor (w : Core.Width) (ty : Core.Ty) : Grows (tempFor w 
 public theorem grows_emitReturn (sc : Scope) (s : Src) : Grows (emitReturn sc s) := by
   unfold emitReturn; grows
 
-public theorem grows_zeroBytes (sz dst off : Nat) : Grows (zeroBytes sz dst off) := by
+public theorem grows_zeroBytes (wb sz dst off : Nat) : Grows (zeroBytes wb sz dst off) := by
   unfold zeroBytes; grows
 
-public theorem grows_wordToBytes (sz : Nat) (word : Flat.Operand) (dst off : Nat) :
-    Grows (wordToBytes sz word dst off) := by
+public theorem grows_wordToBytes (wb sz : Nat) (word : Flat.Operand) (dst off : Nat) :
+    Grows (wordToBytes wb sz word dst off) := by
   unfold wordToBytes; grows
 
 public theorem grows_indexAddr (base idx : Flat.Operand) (esz : Nat) : Grows (indexAddr base idx esz) := by
@@ -196,11 +226,23 @@ public theorem lowerExp_grows :
   | .atom _, _, _ => by
     rw [lowerExp_atom]; grows
   | .bin .., _, _ => by
-    rw [lowerExp_bin]; unfold lowerBin; grows
+    rw [lowerExp_bin]; unfold lowerBin
+    have := grows_atomWide
+    have := grows_toDestWide
+    have := grows_binWideCode
+    have := grows_binWideCmpCode
+    grows
   | .checked .., _, _ => by
-    rw [lowerExp_checked]; unfold lowerChecked; grows
+    rw [lowerExp_checked]; unfold lowerChecked
+    have := grows_atomWide
+    have := grows_toDestWide
+    grows
   | .un .., _, _ => by
-    rw [lowerExp_un]; unfold lowerUn; grows
+    rw [lowerExp_un]; unfold lowerUn
+    have := grows_atomWide
+    have := grows_toDestWide
+    have := grows_neg64Code
+    grows
   | .read _, _, _ => by
     rw [lowerExp_read]; grows
   | .borrow .., _, _ => by
@@ -232,11 +274,13 @@ public theorem lowerExp_grows :
   | .assign _ e, _, _ => by
     have := lowerExp_grows e; rw [lowerExp_assign]; grows
   | .loop _ _ _ _ e, _, _ => by
-    have := lowerExp_grows e; rw [lowerExp_loop]; grows
+    have := lowerExp_grows e; have := grows_atomWide; rw [lowerExp_loop]; grows
   | .matchEnum _ arms, _, _ => by
     have := lowerArms_grows arms; rw [lowerExp_matchEnum]; grows
   | .switch _ _ arms dflt, _, _ => by
-    have := lowerCases_grows arms; have := lowerExp_grows dflt; rw [lowerExp_switch]; grows
+    have := lowerCases_grows arms; have := lowerCasesWide_grows arms; have := lowerExp_grows dflt
+    have := grows_atomWide
+    rw [lowerExp_switch]; grows
 /-- Lowering the arms of an enum `match` grows the allocation state. -/
 public theorem lowerArms_grows :
     (arms : Core.ExpList) →
@@ -265,6 +309,22 @@ public theorem lowerCases_grows :
     rw [lowerCases_nil_cons]; grows
   | .cons arm rest, _, _ :: _, _, _, _ => by
     have := lowerCases_grows rest; have := lowerExp_grows arm; rw [lowerCases_cons_cons]; grows
+/-- Lowering the arms of a `match` on two-word numerals grows the allocation state. -/
+public theorem lowerCasesWide_grows :
+    (arms : Core.ExpList) →
+      (scope : Scope) →
+      (cases : List Nat) →
+      (dflt : Flat.Stmt) →
+      (lo hi : Flat.Operand) → (dest : Dest) → Grows (lowerCasesWide scope cases arms dflt lo hi dest)
+  | .nil, _, [], _, _, _, _ => by
+    simp only [lowerCasesWide]; grows
+  | .nil, _, _ :: _, _, _, _, _ => by
+    simp only [lowerCasesWide]; grows
+  | .cons arm rest, _, [], _, _, _, _ => by
+    simp only [lowerCasesWide]; grows
+  | .cons arm rest, _, _ :: _, _, _, _, _ => by
+    have := lowerCasesWide_grows rest; have := lowerExp_grows arm
+    simp only [lowerCasesWide]; grows
 end
 
 end Millipede.Lower
