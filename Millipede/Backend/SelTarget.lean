@@ -696,11 +696,11 @@ meaning, with the stack `stackNeed` gives, provided the symbols its calls name r
 
 /-- What selection achieves in machine steps: when the selector accepts a Lin function, the
 patched bytes run it as `SelectCorrect` says, and whenever Lin runs it in `steps` instructions that
-charge `ticks` units of cost, the machine takes at most two steps for each instruction of the
-selected code for each of them and one more, and for each call as many more as its callee takes.
-The calls are counted by a potential of the code, `Lin.CallsBounded`, against costs `callCost` at
-least those of the callees: at most the potential at the entry, `perTick` for each unit of cost
-and `perStep` for each instruction of Lin. -/
+charge `ticks` units of cost, the machine takes at most twice the selected code for the prologue,
+plus for each Lin step twice the longest pattern of any Lin instruction of the function, and for
+each call as many more as its callee takes. The calls are counted by a potential of the code,
+`Lin.CallsBounded`, against costs `callCost` at least those of the callees: at most the potential
+at the entry, `perTick` for each unit of cost and `perStep` for each instruction of Lin. -/
 @[expose] public def SelectCorrectWithin : Prop :=
   ∀ (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) (asm : AsmOut) (env : t.Env)
     (placement : Placement) (bytes : List UInt8) (calls : CallEnv t.wordBits)
@@ -734,8 +734,8 @@ and `perStep` for each instruction of Lin. -/
                 (∀ sym ∈ callSyms fn.code, ∃ bound, cost sym = some bound ∧ bound ≤ callCost sym) →
                   Lin.CallsBounded fn.code callCost potential perTick perStep →
                   steps ≤
-                    (linSteps + 1) * (2 * instrs.length) + potential 0 + perTick * ticks +
-                      perStep * linSteps
+                    2 * instrs.length + linSteps * (2 * t.kit.maxInstrLen fn) + potential 0 +
+                      perTick * ticks + perStep * linSteps
 
 /-- Selection correct in few steps is selection correct. -/
 public theorem SelectCorrectWithin.selectCorrect (within : t.SelectCorrectWithin) : t.SelectCorrect :=

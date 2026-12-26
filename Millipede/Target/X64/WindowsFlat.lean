@@ -613,7 +613,9 @@ private theorem windows_flat_realises_within {flatFn : Flat.Fn} {servicedFn : Li
     (boundHolds :
       ∀ instrs : List Instr,
         windowsTarget.kit.select allocated = .ok instrs →
-          Link.machineBound ticks span instrs.length callBound ≤ bound)
+          Link.machineBound ticks span instrs.length (windowsTarget.kit.maxInstrLen allocated)
+              callBound ≤
+            bound)
     (entry : windowsTarget.State) (sp retAddr : BitVec 64) (args : List (BitVec 64))
     (linMem : Memory) (hidden : Nat → Bool) (outcome : CallOutcome 64)
     (hcodeIn : windowsTarget.CodeIn env (windowsTarget.mem entry) placement.code)
@@ -661,18 +663,12 @@ private theorem windows_flat_realises_within {flatFn : Flat.Fn} {servicedFn : Li
       hundef (hsys ▸ ⟨fun _ _ => 0, out, hrun, hruns.2, rfl, hcostLe⟩)
   refine ⟨steps, final, hstepN, hexit, hspWithin, fun b hb => ?_⟩
   cases hb
-  have hSelBound := hbound callCost potential callBound.perTick 0 costsLe hCallsBounded
-  have hMach := boundHolds instrs hsel
-  rw [Link.machineBound] at hMach
-  rw [hPot0, Nat.zero_mul, Nat.add_zero] at hSelBound
-  have hMul :
-    (linSteps + 1) * (2 * instrs.length) ≤ ((ticks + 1) * span + 1) * (2 * instrs.length) :=
-    Nat.mul_le_mul_right (2 * instrs.length)
-      (Nat.add_le_add_right
-        (Nat.le_trans hLinStepsLe (Nat.mul_le_mul_right span (Nat.add_le_add_right hcostLe 1))) 1)
   exact
-    Nat.le_trans hSelBound
-      (Nat.le_trans (Nat.add_le_add_right (Nat.add_le_add_right hMul _) _) hMach)
+    Nat.le_trans
+      (Link.steps_le_machineBound (hbound callCost potential callBound.perTick 0 costsLe hCallsBounded)
+        (Nat.le_trans hLinStepsLe (Nat.mul_le_mul_right _ (Nat.add_le_add_right hcostLe 1)))
+        (Nat.le_refl _) hPot0 rfl)
+      (boundHolds instrs hsel)
 
 /-- `Link.RealisesCore` for a compiled Core function on `windowsLink` without a step bound. -/
 public theorem windows_core_realises {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
@@ -727,7 +723,8 @@ public theorem windows_core_realises_within {core : Core.Ctx} {f : Core.Fn} {fla
     (boundHolds :
       ∀ vals (instrs : List Instr),
         windowsTarget.kit.select allocated = .ok instrs →
-          Link.machineBound (Lower.tickBoundAt .w64 f flatFn vals) span instrs.length callBound ≤
+          Link.machineBound (Lower.tickBoundAt .w64 f flatFn vals) span instrs.length
+              (windowsTarget.kit.maxInstrLen allocated) callBound ≤
             bound vals)
     {smaller : Core.FnMeaning}
     (hsub :

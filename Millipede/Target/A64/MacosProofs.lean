@@ -1323,7 +1323,9 @@ private theorem macos_flat_realises_within {flatFn : Flat.Fn} {servicedFn : Lin.
     (boundHolds :
       ∀ instrs : List Instr,
         macosTarget.kit.select allocated = .ok instrs →
-          Link.machineBound ticks span instrs.length callBound ≤ bound) :
+          Link.machineBound ticks span instrs.length (macosTarget.kit.maxInstrLen allocated)
+              callBound ≤
+            bound) :
     macosTarget.RealisesWithin env placement.code placement.codeBase
       (macosTarget.stackNeed placement allocated) allocated.hiddenResult (some bound)
       (Link.flatMeaningWithin macosLink
@@ -1343,17 +1345,12 @@ private theorem macos_flat_realises_within {flatFn : Flat.Fn} {servicedFn : Lin.
       hpiece callees entry sp retAddr args linMem hidden out.outcome hcodeIn hentryOk hview hundef
       (hsys ▸ ⟨fun _ _ => 0, out, hrun, hruns.2, rfl, hcostLe⟩)
   refine ⟨steps, final, hstepN, hexit, hspWithin, fun b hb => ?_⟩; cases hb
-  have hSelBound := hbound callCost potential callBound.perTick 0 costsLe hCallsBounded;
-  have hMach := boundHolds instrs hsel
-  rw [Link.machineBound] at hMach; rw [hPot0, Nat.zero_mul, Nat.add_zero] at hSelBound
-  have hMul :
-    (linSteps + 1) * (2 * instrs.length) ≤ ((ticks + 1) * span + 1) * (2 * instrs.length) :=
-    Nat.mul_le_mul_right (2 * instrs.length)
-      (Nat.add_le_add_right
-        (Nat.le_trans hLinStepsLe (Nat.mul_le_mul_right span (Nat.add_le_add_right hcostLe 1))) 1)
   exact
-    Nat.le_trans hSelBound
-      (Nat.le_trans (Nat.add_le_add_right (Nat.add_le_add_right hMul _) _) hMach)
+    Nat.le_trans
+      (Link.steps_le_machineBound (hbound callCost potential callBound.perTick 0 costsLe hCallsBounded)
+        (Nat.le_trans hLinStepsLe (Nat.mul_le_mul_right _ (Nat.add_le_add_right hcostLe 1)))
+        (Nat.le_refl _) hPot0 rfl)
+      (boundHolds instrs hsel)
 
 /-- A Core function compiled to a placed AArch64 macOS binary through `Lower.lowerFn`,
 `Backend.callServiceFn`, and `Backend.runFn`. -/
@@ -1517,7 +1514,8 @@ private theorem macos_core_realises_within {core : Core.Ctx} {f : Core.Fn} {flat
     (boundHolds :
       ∀ vals (instrs : List Instr),
         macosTarget.kit.select allocated = .ok instrs →
-          Link.machineBound (Lower.tickBoundAt .w64 f flatFn vals) span instrs.length callBound ≤
+          Link.machineBound (Lower.tickBoundAt .w64 f flatFn vals) span instrs.length
+              (macosTarget.kit.maxInstrLen allocated) callBound ≤
             bound vals) :
     Link.RealisesCoreAt macosLink rfl env placement.code placement.codeBase
       (macosLink.stackNeed placement allocated) (fun vals => some (bound vals)) f.sig
@@ -2652,7 +2650,8 @@ private theorem macos_fn_coreWithinBy {run : Link.HeadlineRun} (ctx : MacosProgC
     (le :
       ∀ vals,
         Link.machineBound (Lower.tickBoundAt .w64 fn.fn.core fn.flatFn vals)
-            ((Lin.tickSpan fn.fn.allocated.code).getD 0) length calls ≤
+            ((Lin.tickSpan fn.fn.allocated.code).getD 0) length
+            (macosToolchain.maxInstrLen fn.fn.allocated) calls ≤
           bound vals) :
     Link.RealisesCoreAt macosLink rfl (macosProgram run ctx.m).env
       ((macosProgram run ctx.m).placementAt fn.addr).code
@@ -2714,13 +2713,11 @@ private theorem macos_fn_coreWithinBy {run : Link.HeadlineRun} (ctx : MacosProgC
               rw [(fn.knownDecl isCallee).2.2.1, calleeBound], by
               simp [Driver.chargedCost, charge, Driver.declaredCost, isCallee]⟩
         | some c => exact ⟨c, by simp [charges, charge], by simp [Driver.chargedCost, charge]⟩)
-      callsOk fun vals instrs selected => by
-      have := A64.link_facts.codeLength_ge fn.fn.allocated length instrs lengthOk selected
-      refine Nat.le_trans ?_ (le vals); unfold Link.machineBound
-      have :=
-        Nat.mul_le_mul_left (((Lower.tickBoundAt .w64 fn.fn.core fn.flatFn vals) + 1) * span + 1)
-          (show 2 * instrs.length ≤ 2 * length by omega)
-      omega
+      callsOk fun vals instrs selected =>
+      Nat.le_trans
+        (Link.machineBound_mono_length _ span (A64.kit.maxInstrLen fn.fn.allocated) calls
+          (A64.link_facts.codeLength_ge fn.fn.allocated length instrs lengthOk selected))
+        (le vals)
   exact
     Link.RealisesCoreAt.narrow
       (fun vals world r free called =>
@@ -2836,7 +2833,7 @@ private theorem macos_fn_realises {run : Link.HeadlineRun} (ctx : MacosProgCtx r
             (fun _ b' isSome => ⟨bound, rfl, by cases isSome; exact boundLe⟩)
             (macos_fn_coreWithinBy ctx hCallees hCodeLength svcCost svcSizedNone lengthOk found' callsOk
               fun vals =>
-              Nat.le_trans (Link.machineBound_mono _ _ _ (Lower.tickBoundAt_le _ _ _ vals)) le)
+              Nat.le_trans (Link.machineBound_mono _ _ _ _ (Lower.tickBoundAt_le _ _ _ vals)) le)
     exact
       Backend.SelTarget.RealisesWithin.mono_need _ fn.stackLe
         (Link.RealisesWithin.mono (site :=

@@ -104,6 +104,7 @@ files linked with the runtime. -/
   stubSteps rootBytes := ((reactorSteps rootBytes).1 + 1, (reactorSteps rootBytes).2)
   costModel := Backend.costModel
   codeLength := codeLength
+  maxInstrLen := link.kit.maxInstrLen
   exits := Backend.linuxExits
   entryCode :=
     "X64.windowsReactorObject, run on the Windows model by Millipede.X64.windowsReactorRun"
