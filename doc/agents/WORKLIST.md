@@ -39,9 +39,9 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
     migrated; `gate: green` 28/28)
   - **Track 1D-Followup (`taskset -c 6-11`):** Core per-field `LabelCheck` + `LabelSound`
     generalization (removing `info.perField` bypass in `Compile/LabelCheck.lean`) — running
-  - **Track NEXT-CostBounds (`taskset -c 24-29`):** per-instruction Lin `maxInstrLen` bound in
-    `Backend/Sel{Step,Runs,Compose,Sim}.lean`, `Compile/Driver.lean`, `Link/`, and
-    `Tests/Programs/CostCalls.lean` (`doc/agents/NEXT.md`) — running
+  - **Track NEXT-CostBounds (`3554f312`):** in `merge-worktree` gate (`task-1802`)
+  - **Track NEXT-CostSized (`taskset -c 24-29`):** symbolic slice/struct-field loop cost bounds in
+    `Core/CostSized.lean` and `Tests/Programs/CostSized.lean` (`doc/agents/NEXT.md`) — running
   - **Track NEXT-CT-Core (`taskset -c 30-35`):** `Core/Leakage.lean` + `Compile/CtSound.lean`
     proving `LabelCheck.ctCheck` preserves Core leakage traces (`D3` / `doc/agents/NEXT.md`) —
     running
