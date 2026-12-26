@@ -40,8 +40,13 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
     generalization (removing `info.perField` bypass in `Compile/LabelCheck.lean`) — running
   - **Track NEXT-CostBounds (`3554f312` -> `910e6c8c`):** landed on `main` (`SelKit.maxInstrLen`
     step bounds, `Link.steps_le_machineBound`, `crc32` cost `2^30 -> 2^27`; `gate: green` 28/28)
-  - **Track NEXT-CostSized (`taskset -c 24-29`):** symbolic slice/struct-field loop cost bounds in
-    `Core/CostSized.lean` and `Tests/Programs/CostSized.lean` (`doc/agents/NEXT.md`) — running
+  - **Track NEXT-CostSized (`50de197a`):** completed on branch (`Core/CostSized{,Proofs}.lean` +
+    `Tests/Programs/CostSized.lean`); queued for `merge-worktree` after `task-1856`
+  - **Track NEXT-CrossModuleExternCheck (`taskset -c 12-17`):** refuse conflicting extern event
+    classes / C bounds across sibling modules (`Meta/Program`, `Meta/Events`, `Link/`, `Tests/`) —
+    running
+  - **Track Refactor-TargetProofs (`taskset -c 18-23`):** deduplicate & shrink `Target/X64/`
+    and `Target/A64/` selection/encoding/round-trip proofs (strictly negative LOC) — running
   - **Track NEXT-CT-Core (`12b67acb`):** batched with `Track 2S-Prep` in `merge-worktree` gate (`task-1856`)
   - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
     `Lib/Crypto/MlKem.lean` (`mlKem{KeyGen,Encaps,Decaps}Internal`, `ek` modulus check, FO
