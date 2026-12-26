@@ -1,148 +1,29 @@
 # Work list
 
-This file is the coordinator's plan and to-do list, kept so that the work can resume after an
-interruption. The design of the optimiser is in `OPT_PLAN.md`, the verdicts of finished work
-are in `EXTENSIONS_PLAN.md` under "Results for the owner", and the detailed verification theorem
-specs, TCB boundaries, dependency graph, and Section 4 bug list for the active roadmap live in
-`doc/plans/theorem_shopping_list.md` (with the deferred Nebula evaluation in
-`doc/plans/nebula_evaluation.md`).
+This file is the coordinator's live runbook and execution queue, kept so work can resume after an
+interruption. Compiler, cost, proof-automation, and language backlog items live in
+`doc/agents/NEXT.md`; detailed verification theorem specs, TCB boundaries, dependency layers, and
+Section 4 bug details for the active roadmap live in `doc/plans/theorem_shopping_list.md`; active
+SSH Stage 4 work lives in `doc/plans/ssh.md`; deferred designs live in `doc/plans/simd.md` and
+`doc/plans/nebula_evaluation.md`; standing rules, optimiser constraints, and feature notes live
+in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `c69f0996` (`main`, `gate: green` 27/27), `compiler` is `135,306` LOC (`<= 150,000`, `lean-fmt`
-formatted), `stdlib` is `25,534` LOC, `examples` is `63,229` LOC, and `tests` is `16,239` LOC.
-`audit-surface.sh`: `2,398` non-private / `2,296` private compiler theorems (`11,912`
-non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-headline closure).
-`scripts/test-generated.sh` is scoped to `Millipede/Tests/*.lean` (`572` functions).
-`P2.2` (`Gzip` speedup + RFC 1952 `gunzip` proof, `dc1b803e`) and all stages of
-`doc/plans/codec.md` (`Stage 1`–`Stage 4`, ending at `fa948592`) are landed on `main`.
+At `fbd549bf` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `135,655` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,150` LOC, `examples` is `63,229` LOC, and
+`tests` is `16,592` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+`riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
+theorems (`CHeadline` on Linux and arm64 macOS).
 
-- **Phase 1 (complete):** 5-target backend parity (`x86_64-linux`, `aarch64-linux`,
-  `riscv64-linux`, `arm64-macos`, `x86_64-windows`) has landed `W2.1` (`a64_macos_headline` +
-  `a64_macos_cheadline`), `W2.3` (`A64.zeroRoot_runs`), `W2.5a`–`W2.5g`, `W1.3`
-  (`X64.runtimeCall_holds`, zero open claims in `doc/claims/object.md`), and `W2.2`
-  (`x64_windows_headline` under Option C shadow-space scrub, 3 standard axioms in
-  `Tests/Axioms.lean`). All 5 targets have 3-axiom / `bv_decide`-axiom headline theorems.
-- **Phase 2 (landed):** `P2.1` (`SourceObligations` bridge), `P2.3` (`Wg` -50.4% elaboration
-  speedup), `P2.4` (`Examples/Crypto/*` zero warnings), `P2.5` (`KvServer` 2.6x speedup + EOF
-  coupling + `Lz4` frame/CRC-32 round-trip), `P2.6`–`P2.10` (`doc/agents/` & `Tests/` pruning,
-  `BufIo`/`Sys`/`Io`, `Writer`/`Sticky`/`atomic`), `P2.11` (`Net`/`Lru` proof depth & E2E),
-  `Ring`/`SortedVec` invariants, `doc/claims/*` and `doc/*.md` conciseness cleanups, and
-  compiler LOC/speedup refactors.
-- **Phase 3 (landed):** `Lib/Crypto/` (`Sha3`, `Sha256`, `Sha512`, `MlKem`, `Field25519`,
-  `Ed25519`, `Aes`, `MlDsa`), `Lib/Wire.lean`, `Lib/Scan.lean`, and `Examples/Ssh/` (`Sftp.lean`,
-  idiomatic `Transport.lean` rewrite, `KexAuth.lean`, formatted with `lean-fmt` v4.35.0).
-- **Phase 4 (landed):** `FrameMem` + `Rotate.pass`, verified `Peephole.pass` (`doubleRound` 1.14x
-  `gcc -O1`), DWARF v4 + `.debug_line` decoder/multi-function tests, `doc/plans/32bit.md`, and
-  `doc/plans/simd.md`.
-- **Meta ergonomics (landed):** `mp_norm` VC normalization tactic in `Meta/VcNames.lean` (`batch 2o`).
+Current baseline on `main`: 6-target compiler + `Backend/Pipeline/` optimiser (`FrameMem`,
+`Rotate`, `Peephole`) + shared `Target/RV/` core; `Lib/Parser`, `{ℓ : Secrecy}` `Lib/Codec`,
+`mp codec`, `try?` sugar, `mp_auto_loops`, and struct-field slicing; ELF 32/64-bit `Obj.WordWidth`
+symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-malleability and
+`Map.toAssoc`; per-field `Secret` labels in `Meta` (`Track 1D`, Core per-field followup queued);
+8 promoted native Linux `mp extern syscall`s (`Track 1C-Part1`); and SSH Stages 1–3.
 
 ## In flight & next
-
-- **Completed (`doc/plans/codec.md`):**
-  - **Stage 1 (`fc1376de`):** `Cursor` → `Reader`, `Sticky` → `StickyWriter`,
-    `restSlice`/`takeSlice`/`takeReader`, `r.bytes`/`w.bytes` views, and `mp_norm` list lemmas.
-  - **Stage 2 (`b9294aa2`):** `Millipede/Lib/Parser.lean`, unified `{ℓ : Secrecy}`
-    `Millipede/Lib/Codec.lean`, and `Millipede/Tests/LibCodec.lean`.
-  - **Stage 3 (`6916cf68`, `fa948592`):** `Ssh/{Transport,Sftp,KexAuth}.lean` migrated and
-    `Lib/Wire.lean` + `Lib/Scan.lean` retired (`3A`–`3C`); clean `Ssh/{Base64,Channel,Keys}.lean`
-    and `Tests/SshKeys.lean` built on `Lib.Parser` + `Lib.Codec` (`3D`, `fa948592`).
-  - **Stage 4 (`fa583ffa`, `df67f2fe`, `ff1019dd`, `38105d21`):** `Lib/Codec.lean` zero warnings
-    & public bridge lemmas (`4A`); `Kv` (`4B`) and `Lz4` (`4C`) migrated; `Ssh` &
-    `Tests/LibCodec` deduplicated (`4D`); `WgProto` migrated & `doc/REFERENCE.md`/`doc/status.md`
-    updated (`4E`).
-- **Completed (current batch):**
-  - **Workstream A (`dfb7c20d`):** `mp.constantTime` support for `Reader` and `StickyWriter`
-    (`Meta/{Label,Ir,Translate}.lean`, `Lib/{Writer,Codec}.lean`, `Tests/{MetaLabels,LibCodec}.lean`).
-  - **Workstream C (`a36f54ca`):** Stage 1 of `doc/plans/32bit.md` (width parameterization of
-    `Backend/`, `Compile/CCall.lean`, `Link/`, and 64-bit `Target/` proofs).
-  - **Workstream D (`0179c326`):** End-to-end SSH server/client wiring (`Examples/Ssh/Session.lean`,
-    `SshServer.lean`, `SshClient.lean`, `Sftp.lean` `mp unit`, `Tests/Programs/SshSession.lean`,
-    `scripts/examples/ssh/run.sh`, `scripts/test-examples.sh`).
-  - **Workstream B (`e50664ba`):** Declarative `mp codec` command (`Meta/Codec.lean`, `Meta.lean`,
-    `Tests/Programs/MetaCodec.lean`, `Tests/Programs.lean`).
-  - **Wave 2A — Auditability (`09d2fc56`):** `scripts/lib/Statements.lean --surface`,
-    `scripts/audit-surface.sh`, `scripts/loc.sh --breakdown`, and `doc/decisions.md` note.
-  - **Wave 2A — Ergonomics (`b1bbdb81`):** Swift-like leading `try` in `Meta/Check.lean` and
-    `Monad Parser` / `Alternative Parser` in `Lib/Parser.lean` (`Tests/MetaErgonomics.lean`,
-    `Tests/LibCodec.lean`, `Examples/Ssh/Channel.lean`).
-  - **Wave 2B (`50b7eca1`):** Applied `~/.local/bin/lean-fmt` (`line-width = 100`) across 351
-    compiler files (`compiler 122,738` LOC) and removed the 6 stale pre-batch formatting branches.
-  - **Wave 2C (`dfa29fde`, `e47b79be`, `c2421bc7`, `91c42624`):** Tightened `Link` (27 files),
-    `Object` (27 files), `Backend` (56 files), `Core` (22 files), `Translate` (3 files),
-    `Target` (84 files), and `Compile` (81 files) off blanket `@[expose] public section`
-    (`2,337` non-private / `2,294` private theorems, down from `3,977` / `590`).
-  - **Wave 2D — Sugar Migration 1 (`fb854b28`):** Migrated `Examples/Ssh/*` (`Channel`, `Keys`,
-    `Sftp`, `Transport`, `KexAuth`, `Session`, `SshServer`, `SshClient`) to `Monad Parser` `do`
-    notation and Swift-like `try`.
-  - **Wave 2D — Sugar Migration 2 (`093a3646`):** Migrated `Kv/{KvProto,KvStore}`, `Lz4Frame`,
-    `Wg/{WgConfig,WgText}`, `LruCache`, `Crypto/Record`, `Lib/BufIo`, and `Tests/LibCodec` to
-    `Monad Parser` `do` notation and Swift-like `try`.
-  - **Prefix `try?` syntax (`3b3d5382`):** Switched `Result` early-return sugar in `mp def` from
-    3-line `try` to 1-line prefix `try?` (`Meta/{Ops,Check}.lean`, `Tests/`, `Lib/`, `Examples/`).
-  - **32-bit Stage 2 (`3e7e4d50`):** `Obj.Machine.riscv32`, `RelocKind.abs32`, and ELF32
-    codecs/decoder/loader proofs in `Millipede/Object/`.
-  - **SSH Stage 1 (`04f9ca75`):** named constants, deduplicated CT byte comparisons & shared
-    `Session` helpers, `Channel.encodeChannelRequestExec` wiring, `mp guard SessionPhase`, and
-    coupled `ServerRoot.Inv`/`ClientRoot.Inv` invariants in `Examples/Ssh/`.
-  - **SSH Stage 2 (`932b946d`):** `mp_getrandom`, `mlkem768x25519-sha256` KEX + exchange hash `H`,
-    `chacha20-poly1305@openssh.com` AEAD framing (`CipherState` + `mp guard`), and Ed25519
-    host/user-auth signature verification under `Secret UInt8` + `mp.constantTime`.
-  - **Struct-field slicing (`7912febf`):** `&b.data[lo...<hi]` / `&mut b.data[lo...<hi]`
-    verified in `Millipede/Meta/` + `k.refuse` alias fix in `Slice.lean` + `Tests/MetaSlice.lean`.
-  - **32-bit Stage 4 (`2c6a2657`):** `Millipede/Target/RV32/` (RV32IM `Instr`, `Encode`/`Decode`,
-    `RoundTrip`, `Sem`, `Frame`, `Select`, `SelProof`, `Toolchain`, `LinkFacts`) + `Tests/RV32*`.
-  - **Warning cleanup & Target proof refactor (`2c6a2657`):** zero `unusedSimpArgs`/`unusedVariables`
-    warnings in `Lib/Codec` + `Target/{RV64,X64}`, and factored `kRun_binWithRcx` in `SelOkBin`.
-  - **32-bit Stage 5 prep (`bbf083f5`):** generalized `Loader.StackPlaced`, `ObjectFormat`, and
-    `Link.Reactor`/`Placed`/`Built` over `wordBits`, added `RV32/ReactorRun.lean`, and updated
-    `Tests/LinkScope.lean`.
-  - **Backend proof deduplication (`bbf083f5`):** factored `simplifyBin_eval` in
-    `Backend/Pipeline/Peephole.lean` (`-279` LOC).
-  - **LZ4 Frame spec & round-trip (`e79b58cb`):** added `UnpackChain`, `FrameChain.unpack`, and
-    `pack_unpack_frame_runtime` in `Examples/Lz4/Lz4RoundTrip.lean` + `Tests/Programs/Lz4.lean`.
-  - **Shared `Target/RV/` core refactor (`fe0180f8`):** extracted 19 shared modules under
-    `Millipede/Target/RV/` across `RV32/` and `RV64/`, shared `Tests/RVSamplesCommon.lean`,
-    factored `rol32_runs`/`divRem_runs` & `divRemOpOf`, and fixed `ExecGen` (`-1,479` LOC in
-    `Target/`, `-36` LOC in `tests/`).
-  - **Meta visibility tightening (`dfc503fe`):** tightened 18 `Millipede/Meta/*.lean` files off
-    blanket `public section` (`Meta NonPriv: 270 -> 256`, `Priv: 1 -> 15`).
-  - **X64/A64 proof deduplication (`3921b170`):** factored `MacosProofs`, `SelPatternsOps`,
-    `WindowsHeadline`, `WindowsProgram`, `WindowsProofs`, and `WindowsTarget` (`-26` LOC).
-  - **SSH Stage 3 (`5820a9de`):** TCP (`mp_listen`/`mp_accept`/`setsockopt`), OpenSSH key-file
-    loading, jailed filesystem SFTP v3 (`jailedPath_confined` + pre-auth `Trace` confinement),
-    and TCP SFTP roundtrip + traversal rejection tests.
-  - **32-bit Stage 3 (`c69f0996`):** generalized `Core/{Value,Sem}`, `Compile/{Driver,Lower,LowerScalar,LowerCorrect,CCallProof,LowerSim*}`
-    (with `LowerSimWide*`) and `Link/{Canonical,CoreChain,Determined}` to `Core.Width.w32` +
-    `Tests/Lower32.lean`.
-  - **Loop relation & `keeps` (`d68d670c`):** `Loop.runAuto`, `Guard.runAuto_tracks`, and
-    `mp_auto_loops` across `Meta/{LoopInvariant,Carry,Proofs,Keeps,Command}.lean` +
-    `Tests/MetaPlace.lean`.
-  - **32-bit Stage 5 (`a4f83eb1`, completing `doc/plans/32bit.md`):** generalized
-    `TypeSound*`/`CCallProof`/`LabelSound*`/`Link*` over `width`, added `RV32/CHeadline.lean`
-    (`rv32_headline`, `rv32_ccall`, `rv32_cheadline`), wired `RV32.linuxToolchain` into
-    `Target.lean` + `lakefile.toml`, and verified ELF32 binaries under `qemu-riscv32`
-    (`scripts/test-rv32.sh`).
-  - **Track 1A — `F4.1`/`F4.2` (`a0a0e057`):** generic `Canonical` non-malleability combinators
-    in `Lib/{Parser,Codec}.lean` + `Map.toAssoc` functional refinement in `Lib/Map.lean` +
-    `Tests/{LibCodec,LibMap}.lean`.
-  - **Track 1D — Per-field `Secret` & `D3` CT/declassify audit (`d082bb37`):** per-field secrecy
-    in `Meta/Label.lean` / `Compile/LabelCheck.lean` + `ctCheck`/`coreReleasesAllowed`/
-    `auditProgram` + `Tests/MetaLabels.lean`.
-  - **Object/ELF 32/64-bit Symmetry Cleanup (`889b5bab`):** replaced `Machine.is32Bit` with
-    `Obj.WordWidth` (`w32`/`w64`), unified `Machine.ofNumber`, renamed `Millipede/Object/`
-    pairs symmetrically (`*64`/`*32`), and updated docstrings across 18 files.
-  - **Compile Hygiene Refactor (`db1dce6c`):** 6h audit (`7769a041`) cleanup across 11 files in
-    `Millipede/Compile/{Lower*,CCallProof}` + `Core/Sem.lean` (deduplicated
-    `binWide_bits_reaches`/`Reaches.ite_false`/`two_pow_{32,64}`/`divMod_i64`, named `u32Mask`
-    & `2^32`/`2^64`, and split overlong proofs).
-  - **ELF 32/64-bit Width-Parameterization Refactor (`cb1d2c09`):** factored ELF32/ELF64
-    layout constants and 4 entry-level leaf codecs on `Obj.WordWidth`, collapsing duplicated
-    writer/reader/loader definitions and proofs across `Millipede/Object/Elf*.lean` (`-940`
-    `Object` LOC).
-  - **Track 1C-Part1 (`f160cd6e`):** promoted `lseek`, `pread64`, `pwrite64`, `listen`, `setsid`,
-    `getdents64`, `getrandom`, `dup3` to verified `mp extern syscall`s across all 4 Linux targets
-    (`Compile/Syscall.lean`, `Backend/LinuxSyscall.lean`, `Tests/LinkChecks.lean`).
 - **Active workstreams:**
   - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
@@ -153,6 +34,18 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
   - **Track 2S-Prep (`taskset -c 18-23`):** `E5.1` (`aeadOpen_some_iff`), `A3.4` canonical parser
     non-malleability, `A3.1` `strict-kex` pure helpers, `B3` `parseDirents64`, `B2` handle/FD
     model, `D2` key zeroizer posts, and `A2`/`A4` crypto specs (disjoint from `Session`/`SshServer`/`SshClient`) — running
+  - **Track 1B-Crc32 (`taskset -c 6-11`):** extract `Lib/Crc32.lean` from `Examples/Net/Udp.lean`
+    and migrate `Gzip/`, `Lz4/`, and `Tests/Programs/{CostSized,Network}.lean` — running
+  - **Track NEXT-CostBounds (`taskset -c 24-29`):** per-instruction Lin `maxInstrLen` bound in
+    `Backend/Sel{Step,Runs,Compose,Sim}.lean`, `Compile/Driver.lean`, `Link/`, and
+    `Tests/Programs/CostCalls.lean` (`doc/agents/NEXT.md`) — running
+  - **Track NEXT-CT-Core (`taskset -c 30-35`):** `Core/Leakage.lean` + `Compile/CtSound.lean`
+    proving `LabelCheck.ctCheck` preserves Core leakage traces (`D3` / `doc/agents/NEXT.md`) —
+    running
+  - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
+    `Lib/Crypto/MlKem.lean` (`mlKem{KeyGen,Encaps,Decaps}Internal`, `ek` modulus check, FO
+    implicit rejection; Section 4 #9) — running
+  - **Post-Land Hygiene Cleanup (`00822598`):** in `merge-worktree` gate (`task-1652`)
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
@@ -260,7 +153,7 @@ non-private / `16,294` private in Lean env; `5,831` Millipede constants in 9-hea
   - **Theme E (`E1`–`E4` algebraic crypto proofs: Ed25519 group law, ML-KEM-768/ML-DSA full math,
     X25519 DH commutativity):** deferred unless requested later (`A2`/`C1` refine against pure
     specs and parameterize on DH commutativity).
-  - **SIMD (`doc/plans/simd.md`):** remains deferred per `DECISIONS.md` #39 and `SIMD_PLAN.md`.
+  - **SIMD (`doc/plans/simd.md`):** remains deferred per `DECISIONS.md` item 39.
   - **Skipped:** `F2` (`Lz4` CLI trace theorems), `F3` (`Kv` linearizability), `F4.3` (`LruServer`
     trace lift), and `Lz4` trace obligations (Section 4 #10).
 

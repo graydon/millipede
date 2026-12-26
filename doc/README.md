@@ -11,4 +11,5 @@ how they fit together, what is trusted and what is open. `PHASES.md` follows a p
 reader from conventional compilers, through the phases of Lean and of Millipede and what crosses
 each boundary.
 `decisions.md` holds the standing rules that every change keeps, with their reasons, and
-`decisions/` holds the notes on each feature by area.
+`decisions/` holds the notes on each feature by area. `plans/` holds active and deferred feature
+and verification plans.

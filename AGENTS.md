@@ -20,10 +20,10 @@ Read the following documents before writing anything.
 | `doc/agents/OWNER_NOTES.md` | the owner's standing instructions on priorities, commits, merges, documents and explanations |
 | `doc/agents/WORKLIST.md` | the current plan: the state of main, the stopped and running work by branch, and the queue |
 
-Work in progress is resumed from `WORKLIST.md`. Finished work verdicts and optimiser constraints
-are recorded in `doc/agents/EXTENSIONS_PLAN.md` under "Results for the owner" and
-`doc/agents/OPT_PLAN.md`. A fresh clone must run `git config core.hooksPath scripts/githooks` so
-that the pre-commit checks run.
+Work in progress is resumed from `WORKLIST.md`, compiler/language backlog lives in
+`doc/agents/NEXT.md`, active and deferred project plans live in `doc/plans/`, and standing rules
+and design notes live in `doc/decisions.md` and `doc/decisions/`. A fresh clone must run
+`git config core.hooksPath scripts/githooks` so that the pre-commit checks run.
 
 `DESIGN.md` and `DECISIONS.md` are normative, and `STYLE.md` and `WORKING.md` bind every change
 from the first commit. The skeleton of the compiler and the statement of its headline theorem come

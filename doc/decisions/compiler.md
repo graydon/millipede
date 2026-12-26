@@ -222,3 +222,22 @@ shift by an immediate there need new instructions in each model and encoder.
   `Build.cAddress_apart` proves the separation from that check. `mp build` has no syntax for C at
   absolute addresses, since nothing places C code at a fixed address of an executable Millipede
   writes; `Tests/CLink.lean` runs such programs on the machine models.
+
+## Backend optimiser
+
+- Passes run on `Lin` over frame slots, one function at a time, in `Backend.runFn` between the
+  branch pass and register allocation. Inlining runs on `Core`, and base-index-scale addressing
+  extends selection operands. Every pass reads only the current function so compilation stays
+  module-at-a-time.
+- `Backend/Pipeline/` runs constant folding, branch-comparison folding, copy propagation, move
+  coalescing, base-index-scale addressing on x86-64 and AArch64, loop strength reduction on
+  RISC-V, intra-module inlining of small private functions, loop-invariant code motion,
+  constant-bound loop unrolling, `FrameMem`, `Rotate`, and `Peephole`.
+- Each pass is either proved directly or validated by a proved checker, so a refused output falls
+  back to the unoptimized function and logs the refusal. Every pass preserves `tick` instructions
+  and amounts so declared cost bounds and `LinTicks.Ranked` hold, and no pass increases
+  instruction length except inlining and unrolling under explicit size limits.
+- Optimiser passes stay within about 600 lines each including their checkers and proofs, elaborate
+  in under one minute per module, add under 5% clean-build time in `scripts/build-profile.sh`,
+  and slow `mp emit` by at most 10% on the largest example, with code-quality gains checked by
+  `scripts/bench.sh` and ChaCha20 double-round instruction counts.

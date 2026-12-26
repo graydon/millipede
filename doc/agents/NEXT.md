@@ -6,8 +6,7 @@ each open claim and what blocks it, and `doc/PROOFS.md` describes what is proved
 
 ## Tighter cost bounds
 
-The headlines for x86-64, AArch64 and RISC-V 64 rest on no open claim of the passes, and the step
-bound they keep is generous. A function's declared cost is `Driver.costFactor` times twice its
+The headlines for x86-64, AArch64, RISC-V 64, and RISC-V 32 (as well as arm64 macOS and x86-64 Windows without C headlines on Windows) rest on no open claim of the passes, and the step bound they keep is generous. A function's declared cost is `Driver.costFactor` times twice its
 selected code, plus the charge of each callee called outside every cycle of its code once, plus
 the sum of the charges of the callees called on cycles for each unit of cost the function may
 charge, by `Lin.callBound`. A callee's charge is its declared cost, or its cost in the sizes of its
@@ -43,7 +42,7 @@ arguments at the static bounds of what the calls pass when that is less, `Driver
 
 ## Programs that call C
 
-The C headline, `Link.Headline.CStatement`, is proved for x86-64, AArch64 and RISC-V 64. `linkUnits`
+The C headline, `Link.Headline.CStatement`, is proved for x86-64, AArch64, RISC-V 64, RISC-V 32, and arm64 macOS. `linkUnits`
 takes C functions at given addresses, `cSymbols`, but `mp build` has no syntax to give them, since
 nothing places C code at a fixed address of an executable that Millipede's linker writes. Such
 syntax waits for a use that a test can run, such as routines in a boot ROM.
@@ -53,14 +52,11 @@ syntax waits for a use that a test can run, such as routines in a boot ROM.
 The elaborator proves what it can of each function automatically, and the following gaps stop it
 or force a proof by hand in the examples.
 
-- A `keeps` proof carries only the relation around a loop without an `invariant` clause, so a
-  precondition of a call inside such a loop must follow from the relation alone.
+- Generic effectful functions publish no `keeps`, while concrete loop relation/world tracking
+  (`Loop.runAuto` / `mp_auto_loops`) is now handled automatically.
 - `mp def` adds `x < 2 ^ 32` to the precondition for each size passed by value, and a structure
   that holds a size bounds it in a ghost field. An invariant that every value of a run fits its
   type, carried through `Exp.sound`, would remove both.
-- A structure's field cannot be cut into a slice, `&mut b.data[lo...<hi]`, because a typed term
-  slices only an array variable or a reference's array, so a record layer passes its buffer and its
-  count as two parameters.
 - The label check over Core sees no types, and so gives a slice of a secret local array a secret
   length. A function that lends one passes the check only when it releases, and is then trusted.
   Seeing such a slice as fixed needs the array's length kept across whole writes and the calls that
@@ -71,5 +67,15 @@ or force a proof by hand in the examples.
 - A generic serialiser can serialise a `T` only by copying `T`s, and a sticky writer takes bytes
   only, so a library such as DEFLATE needs interfaces, or generic `inline` functions, to write
   values of a type parameter.
-- The LZ4 frame and its CRC-32 trailer are proved against no specification of the frame format,
-  which the round trip of whole files needs.
+
+## Open language and library ideas
+
+- **Core constructs without surface syntax:** `Exp.borrow2` (double borrow / disjoint `&mut` slice
+  splits and `chunks`) and `Ty.slots` (needed for generational handles `Handle b`).
+- **Proof-shaped library/type candidates:** folding cursors (`FoldCursor`), branded slice indices
+  (`Ix s`), arena-branded keys (`Key .brand`), wrapping sequence numbers (`Seq w`), affine clock
+  points and differences (`At c u`), permutation-only slices (`&perm [T]`), enum-indexed `Table E T`,
+  scoped acquisition (`with`/`onError`), and saturating `+|` / `-|` operators.
+- **Language and checker open items:** runtime refinement check `?` returning `Result`, capability
+  token ledger and per-function trace theorem, cross-module extern event-class agreement check,
+  and the open owner decision on default linearity for user types.

@@ -1,5 +1,7 @@
 # Fixed-size SIMD vectors
 
+> **Status: Deferred** per `doc/agents/DECISIONS.md` item 39 ("later, not next": register allocation, bulk byte operations, and scalar carry-less multiplication come before a vector type).
+
 Fixed-size SIMD vectors add 128-bit and 256-bit packed data types to Millipede for ChaCha20, AES, SHA, and ML-KEM/ML-DSA. Adopting this design updates `DECISIONS.md` item 39, which currently places SIMD outside the compiler's scope.
 
 ## Source and Core representation
@@ -39,3 +41,9 @@ The implementation proceeds in five small stages, starting with the 128-bit oper
 3. Add `XMMReg`, SSE2 encodings, dual-class `RegAlloc`/`AllocCheck`, and `SelTarget` vector state to `Target/X64/`, and benchmark a ChaCha20 block against `gcc`.
 4. Add NEON `VReg` and 128-bit encodings to `Target/A64/`, and verify the RV64 scalarized fallback on ChaCha20.
 5. Add `u16` lanes, 128-bit AES/carryless-multiply intrinsics, and 256-bit `vec256` support for AES, SHA, and ML-KEM/ML-DSA.
+
+## Cost, fallback, and benefit summary
+
+- **Estimated size:** Roughly 3,000 to 6,000 library lines (proofs included) for 128-bit integer vectors (~30 operations) on x86-64 SSE2–SSSE3 and AArch64 NEON, plus ~1,000–2,000 lines for AVX2; RVV, AVX-512, and floating point are each separate projects.
+- **Scalar fallback:** Correctness is cheap because lane-wise semantics lower mechanically to scalar ops and share multi-register splitting with 64-bit scalars on 32-bit targets, but 4-way vector code holds more live state and spills heavily on low-register targets, so hot code should keep a scalar path.
+- **Expected benefits:** ~3x throughput on ChaCha20, ~1.5–2x on BLAKE2s, ~10x on CRC-32 via scalar carry-less multiplication (`pclmulqdq` / `pmull` without needing full vector types), and cheap 16-byte bulk copy, zero, and compare operations.
