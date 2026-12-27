@@ -67,13 +67,23 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
     `Backend/Pipeline/`; `gate: green` 28/28)
   - **Track Refactor-CompileProofs (`6c0c9a3c` -> `dd0b2bd8`):** landed on `main` (`-217` LOC in
     `Compile/LowerSim*`; `gate: green` 28/28)
-  - **Track Refactor-LinkProofs (`taskset -c 6-11`):** deduplicate & shrink `Millipede/Link/*.lean`
-    proofs (strictly negative LOC) — running
-  - **Track NEXT-GenericCostBounds (`taskset -c 18-23`):** tighten generic declaration
-    cost/length/span estimates in `Compile/Driver.lean` (`doc/agents/NEXT.md`) — running
-  - **Track Refactor-FrontCompileProofs (`taskset -c 30-35`):** deduplicate & shrink
-    `Compile/{Inline*,Borrow*,Check*,TypeSound,TypeSoundFn,TypeSoundExp}` proofs (strictly
+  - **Track Refactor-LinkProofs (`68483949`):** ready for next `merge-worktree` gate (`-249` LOC
+    across 11 `Millipede/Link/` files)
+  - **Track Perf-UnitAndEqLemmas (`taskset -c 6-11`):** fix O(N²) `UnitBridge` + trim unused
+    `.eq_1`/`.eq_def` (`Meta/{Unit,Statements}.lean`) — running
+  - **Track NEXT-GenericCostBounds (`444ec9f8`):** ready for next `merge-worktree` gate (`145x–384x`
+    tighter generic bounds in `Compile/Driver.lean`, `Tests/Programs/CostCalls.lean`)
+  - **Track Perf-TranslateAndLoop (`taskset -c 18-23`):** cache `fieldOf`/`ctorRecord` in
+    `deriving Data`, read-only `FieldGet`, fix `0...<256` loop WHNF (`Meta/{Derive,Translate,Loop}.lean`,
+    `Translate/Term.lean`) — running
+  - **Track Refactor-FrontCompileProofs (`56200de6`):** ready for next `merge-worktree` gate (`-324`
+    LOC across 11 `Millipede/Compile/` files; waiting on `task-2269`)
+  - **Track Refactor-BackendCoreProofs (`taskset -c 30-35`):** deduplicate & shrink
+    `Millipede/Backend/*.lean` proofs (excluding `Pipeline/*` and `FlatLeakage.lean`; strictly
     negative LOC) — running
+  - **Track Refactor-CoreProofs (`taskset -c 42-47`):** deduplicate & shrink
+    `Millipede/Core/*.lean` proofs (excluding `Cost.lean`, `Leakage.lean`, `Noninterference.lean`;
+    strictly negative LOC) — running
   - **Track NEXT-CT-Core (`12b67acb` -> `58e629c2`):** landed on `main` (`Core/Leakage.lean`,
     `Compile/CtSound.lean`, `Tests/CtSound.lean`; `gate: green` 28/28)
   - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
@@ -84,13 +94,17 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
     workstreams active when `< 90 GiB` is used.
-  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `8be06935` (2026-12-26T22:36Z,
-    covering `89b0cb25..8be06935` via `91411cfc`): magic numbers, missing helpers, and overlong
-    definitions are **clean**; flagged (1) dead `Driver.costFactor` in `Compile/Driver.lean:337-341`
-    (disjoint cleanup subagent launched on `taskset -c 30-35`) and (2) remaining CRC-32 copy in
-    `Examples/Net/Udp.lean:212-293` + `Sums`/`CrcRecords`/`CostCalls`/`bench.c` callers (already
-    covered by queued **Track 1B-Delete** after `SSH Stage 4` & `Track 2W Pass W1` land). Earlier
-    SSH Stage 3 findings (`c225c73d`) remain folded into Track 1C & Track 2S Pass S1.
+  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `5a2d1cc4` (2026-12-27T04:36Z,
+    covering `8be06935..5a2d1cc4` via `f3ba1cc9`, skipping `Examples/Crypto/AeadProof.lean`
+    scheduled for deletion): `Core/{Leakage,Noninterference}`, `Compile/Label{Check,Sound*}`,
+    `Link/{Program,Steps}`, `Translate/{Term,Sound}`, `Backend/Pipeline/Opt`, and `Ssh/Transport`
+    are **clean**. Actionable findings queued (70/72 cores currently allocated): (1)
+    `Compile/CtSound.lean` (`exp_leak_eq`, `ctCheck_ok_and_raise`, `retryBody_exit_false`,
+    `iterateLeak_eq` >120 lines + 5x repeated constant-leakage snippet) — launch focused cleanup
+    subagent on next free 6-core slice; (2) `Examples/Ssh/{AeadCipher,Sftp,Crypto,UserAuthCrypto}.lean`
+    (`CipherKeys.{init,zeroize}`, `sshNonceOf{,BE}`, `releaseArr{32,64}`, `widenSlice512`, raw
+    `"ssh-ed25519"` bytes, `decodeSftpBody_canonical` >120 lines, raw `19`/`0x7FFFFFF0`/`16`,
+    duplicate `mp.autoProve`) — fold into **Track 2S Pass S1** alongside `c225c73d` & `6b4aa975`.
   - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `66095001` (2026-12-26T21:48Z,
     covering `373e1af0..66095001`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
     `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (594 modules audited, 0 findings; 13+4
@@ -190,15 +204,25 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Skipped:** `F2` (`Lz4` CLI trace theorems), `F3` (`Kv` linearizability), `F4.3` (`LruServer`
     trace lift), and `Lz4` trace obligations (Section 4 #10).
 
+### Compiler & elaborator performance roadmap (owner-approved, #1–#6)
+
+- **Wave 1 (all 3 running in parallel now):**
+  - **#1 + #2 (`Track Perf-CheckSealedAndGrind`, `e923bc0f`, `taskset -c 12-17`):** `grind (abstractProof := true)` safely under `checkSealed` + local-constant cache / fast path (`Meta/{Sealed,Proofs,Keeps}.lean`).
+  - **#4a (`Track Perf-TranslateAndLoop`, `f97954fd`, `taskset -c 18-23`):** cache `fieldOf`/`ctorRecord` in `deriving Data`, read-only `FieldGet`, fix `0...<256` constant-loop WHNF (`Meta/{Derive,Translate,Loop}.lean`, `Translate/Term.lean`).
+  - **#4b (`Track Perf-UnitAndEqLemmas`, `e93afbb1`, `taskset -c 6-11`):** O(N) `UnitBridge` + trim unused `.eq_1`/`.eq_def` (`Meta/{Unit,Statements}.lean`).
+- **Wave 2 (launch automatically as Wave 1 lands):**
+  - **#3 (`Track Perf-KeepsFromSpec`):** derive `keeps` from `spec` when `Guarded.rel` is already in `f.Post` (`Meta/{Command,Keeps,Atomic}.lean`) — launch right after `#1 + #2` lands.
+  - **#5 elab half (`Track Perf-OpaqueSetters`):** opaque field setters `T.set_f` + `modifies` framing (`Meta/{Derive,Translate,Check,Command}.lean`) — launch right after `#4a` and `#3` land (example-side `ServerRoot` sub-structing folded into `Track 2S Pass S1` after `SSH Stage 4` lands).
+- **Wave 3 (launch after Wave 2 settles on `Meta/Command.lean`):**
+  - **#6 (`Track Perf-AsyncMpDef`):** fork `mp def` proofs asynchronously via `Command.wrapAsyncAsSnapshot` (`Meta/{Command,Proofs,Registry}.lean`).
+
 ## Resource and memory cap
 
-Keep total container RAM strictly below `150 GiB` (leaving headroom for VS Code and the OS):
+No competing users on this machine; safe up to ~85% of the 72-core / `188 GiB` machine (~60–64 active cores, RAM strictly `< 155 GiB`, leaving headroom for VS Code and the OS):
 
-- Pin every subagent's `lake build` to a disjoint 4–6 core `taskset -c` slice, pass `-M 4096` to
+- Pin every subagent's `lake build` to a disjoint 6-core `taskset -c` slice, pass `-M 4096` to
   standalone `lake env lean` calls, and stop `leanq_host.py` / `lean --worker` daemons after checks.
-- Cap concurrent Lean-building subagents at 8–10, run merge gates under
-  `taskset -c 48-63 env MILLIPEDE_GENERATED_JOBS=8`, and check `free -h` (`< 110 GiB` used) before
-  launching another heavy build.
+- Run merge gates on `taskset -c 48-63` (`MILLIPEDE_GENERATED_JOBS=8`, or up to `12` when RAM `< 120 GiB`), and check `free -h` (`< 155 GiB` used) before launching another heavy build.
 
 ## How a merge is done
 
