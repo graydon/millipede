@@ -9,9 +9,9 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `c9fab97d` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,421` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,395` LOC, `examples` is `68,242` LOC, and
-`tests` is `16,987` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+At `70aedeea` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,390` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,842` LOC, `examples` is `68,242` LOC, and
+`tests` is `17,082` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
 
@@ -32,9 +32,9 @@ forwarding).
     `gate: green` 28/28)
   - **Track Hygiene-CtSound (`033680dd` -> `c9fab97d`):** landed on `main` (`CtSound.lean` proofs
     factored to `<= 107` lines; `gate: green` 28/28)
-  - **Track 1C-Part2 (`36a43ea2`):** in `merge-worktree` gate (`F5` — 7 pure-slice syscalls promoted
-    to `mp extern syscall`, `sys.c` hardened with `copy_cstr` + `mp_open_beneath`, `SysShimSpec`
-    + FD `e.call.args`; `850` jobs, `ssh/run.sh` 7/7 PASS, `test-examples: green`)
+  - **Track 1C-Part2 (`36a43ea2` -> `70aedeea`):** landed on `main` (`F5` — 7 pure-slice syscalls
+    promoted to `mp extern syscall`, `sys.c` hardened with `copy_cstr` + `mp_open_beneath`,
+    `SysShimSpec` + FD `e.call.args`; `gate: green` 28/28)
   - **Track 2W Pass W1 (`ff8e04ed` -> `e9e86fc3`):** landed on `main` (`WgCookie`, `WgRoute`, `Secret`
     keys + zeroization, cookie load-shedding, `WgProto`/`wg_conforms_send4_bound`; `gate: green`
     28/28)
@@ -61,9 +61,9 @@ forwarding).
   - **Track Perf-CheckSealedAndGrind (`14d1be0c` -> `c9fab97d`):** landed on `main`
     (`grind (abstractProof := true)` + `ShareCommon` + `checkSealed` local cache/fast path;
     `Line` `-41%`, `Ifs` `-37%`; `gate: green` 28/28)
-  - **Track Perf-KeepsFromSpec (`1ea0ea8c`):** in `merge-worktree` gate (Wave 2 #3 — derive
+  - **Track Perf-KeepsFromSpec (`1ea0ea8c` -> `70aedeea`):** landed on `main` (Wave 2 #3 — derive
     `keeps` from `spec` when `Guarded.rel` is in `f.Post`; `SshServer.olean.private` `-29.2%` /
-    `-88.7 MiB`; `852` jobs, `test-multimodule: green`, `test-meta-audit: ok`)
+    `-88.7 MiB`; `gate: green` 28/28, `test-elab-time` `26s`)
   - **Track Perf-AsyncMpDef (`taskset -c 12-17`):** Wave 3 (#6) — fork `mp def` proofs
     asynchronously via `Command.wrapAsyncAsSnapshot` (`Meta/{Command,Proofs,Registry}.lean`,
     built on `1ea0ea8c`) — running
@@ -82,8 +82,8 @@ forwarding).
     `Compile/LowerSim*`; `gate: green` 28/28)
   - **Track Refactor-LinkProofs (`68483949` -> `4a05e519`):** landed on `main` (`-249` LOC
     across 11 `Millipede/Link/` files; `gate: green` 28/28)
-  - **Track Perf-UnitAndEqLemmas (`7738aad8`):** in `merge-worktree` gate (O(N) `UnitBridge` +
-    trim unused `.eq_1`/`.eq_def`; `Wg.lean` `17m5s -> 13m8s`; `Meta/{Unit,Statements}`)
+  - **Track Perf-UnitAndEqLemmas (`7738aad8` -> `70aedeea`):** landed on `main` (O(N) `UnitBridge` +
+    trim unused `.eq_1`/`.eq_def`; `Wg.lean` `17m5s -> 13m8s`; `gate: green` 28/28)
   - **Track NEXT-GenericCostBounds (`444ec9f8` -> `4a05e519`):** landed on `main` (`145x–384x`
     tighter generic bounds in `Compile/Driver.lean`, `Tests/Programs/CostCalls.lean`;
     `gate: green` 28/28)
@@ -105,9 +105,9 @@ forwarding).
   - **Track Lib-MlDsaVerifySpec (`taskset -c 30-35`):** pure FIPS 204 verification specs &
     refinement for `mlDsaVerify` / `mlDsaVerify{44,65,87}` (`Lib/Crypto/MlDsa.lean`; Section 4 #9)
     — running
-  - **Track NEXT-SecretArraySliceLen (`0fc43414`):** in `merge-worktree` gate (fixed public
+  - **Track NEXT-SecretArraySliceLen (`0fc43414` -> `70aedeea`):** landed on `main` (fixed public
     array length tracking across whole writes & lending calls in `Compile/Label{Check,Sound*}`,
-    `Tests/MetaLabels`; `877` jobs, `test-generated: ok`)
+    `Tests/MetaLabels`; `gate: green` 28/28)
   - **Post-Land Hygiene Cleanup (`00822598` -> `084e17ac`):** landed on `main` (`gate: green` 28/28)
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
@@ -227,12 +227,12 @@ forwarding).
 
 ### Compiler & elaborator performance roadmap (owner-approved, #1–#6)
 
-- **Wave 1 (2 landed in queue, 1 running):**
-  - **#1 + #2 (`Track Perf-CheckSealedAndGrind`, `14d1be0c`):** complete (`Line` `-41%`, `Ifs` `-37%`).
-  - **#4a (`Track Perf-TranslateAndLoop`, `01a1c70b`):** complete (`bench` `15.8s -> 11.2s`, `init256` WHNF halved).
-  - **#4b (`Track Perf-UnitAndEqLemmas`, `7738aad8`):** complete (`Wg.lean` `17m5s -> 13m8s`, `test-meta-audit: ok`).
+- **Wave 1 (all 3 landed on main):**
+  - **#1 + #2 (`Track Perf-CheckSealedAndGrind`, `14d1be0c` -> `c9fab97d`):** landed (`Line` `-41%`, `Ifs` `-37%`).
+  - **#4a (`Track Perf-TranslateAndLoop`, `01a1c70b` -> `c9fab97d`):** landed (`bench` `15.8s -> 11.2s`, `init256` WHNF halved).
+  - **#4b (`Track Perf-UnitAndEqLemmas`, `7738aad8` -> `70aedeea`):** landed (`Wg.lean` `17m5s -> 13m8s`).
 - **Wave 2:**
-  - **#3 (`Track Perf-KeepsFromSpec`, `1ea0ea8c`):** complete (`SshServer.olean.private` `-29.2%` / `-88.7 MiB`, `test-multimodule: green`, `test-meta-audit: ok`).
+  - **#3 (`Track Perf-KeepsFromSpec`, `1ea0ea8c` -> `70aedeea`):** landed (`SshServer.olean.private` `-29.2%` / `-88.7 MiB`).
   - **#5a (`Track Perf-OpaqueSetters`, `388e6dad`, `taskset -c 18-23`):** opaque field setters `T.set_f` + `grind` projection lemmas (`Meta/{Derive,Translate}.lean`, built on `01a1c70b`) — running (example-side `ServerRoot` sub-structing folded into `Track 2S Pass S1`).
 - **Wave 3 (just launched):**
   - **#6 (`Track Perf-AsyncMpDef`, `taskset -c 12-17`):** fork `mp def` proofs asynchronously via `Command.wrapAsyncAsSnapshot` (`Meta/{Command,Proofs,Registry}.lean`, built on `1ea0ea8c`) — running.
