@@ -242,17 +242,14 @@ immediate. -/
   | .label _ | .call .. | .syscall .. | .jmp _ | .jnz .. | .jcmp .. | .ret _ => (instr, {})
 
 /-- Rewrite `code` from an initial `FrameState`. -/
-@[expose] public def rewriteFrom (width : Nat) (fs : FrameState) : List (Instr Nat) → List (Instr Nat)
-  | [] => []
-  | instr :: rest =>
-    let (instr', fs') := stepInstr width fs instr
-    instr' :: rewriteFrom width fs' rest
+@[expose] public def rewriteFrom (width : Nat) (fs : FrameState) (code : List (Instr Nat)) :
+    List (Instr Nat) :=
+  Opt.forwardRewrite (stepInstr width) fs code
 
 /-- The `FrameState` computed before index `pc` of `code`. -/
-@[expose] public def stateAt (width : Nat) (fs : FrameState) : List (Instr Nat) → Nat → FrameState
-  | [], _ => fs
-  | _, 0 => fs
-  | instr :: rest, pc + 1 => stateAt width (stepInstr width fs instr).2 rest pc
+@[expose] public def stateAt (width : Nat) (fs : FrameState) (code : List (Instr Nat)) (pc : Nat) :
+    FrameState :=
+  Opt.forwardStateAt (stepInstr width) fs code pc
 
 /-- Rewrite a function's code. -/
 @[expose] public def rewriteCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
@@ -261,29 +258,19 @@ immediate. -/
 /-! ## Structural facts -/
 
 public theorem rewriteFrom_length (width : Nat) (fs : FrameState) (code : List (Instr Nat)) :
-    (rewriteFrom width fs code).length = code.length := by
-  induction code generalizing fs <;> simp_all [rewriteFrom]
+    (rewriteFrom width fs code).length = code.length :=
+  Opt.forwardRewrite_length (stepInstr width) fs code
 
 public theorem rewriteFrom_get (width : Nat) :
     ∀ (fs : FrameState) (code : List (Instr Nat)) (pc : Nat) (instr : Instr Nat),
       code[pc]? = some instr →
-        (rewriteFrom width fs code)[pc]? = some (stepInstr width (stateAt width fs code pc) instr).1
-  | _, [], _, _, h => by simp at h
-  | _, _ :: _, 0, _, h => by
-    cases h; rfl
-  | fs, hd :: rest, pc + 1, instr, h =>
-    rewriteFrom_get width (stepInstr width fs hd).2 rest pc instr h
+        (rewriteFrom width fs code)[pc]? = some (stepInstr width (stateAt width fs code pc) instr).1 :=
+  Opt.forwardRewrite_get (stepInstr width)
 
 public theorem stateAt_succ (width : Nat) (fs : FrameState) (code : List (Instr Nat)) (pc : Nat)
     (instr : Instr Nat) (h : code[pc]? = some instr) :
-    stateAt width fs code (pc + 1) = (stepInstr width (stateAt width fs code pc) instr).2 := by
-  induction code generalizing fs pc with
-  | nil => simp at h
-  | cons hd rest ih =>
-    cases pc with
-    | zero =>
-      cases h; cases rest <;> rfl
-    | succ pc => exact ih (stepInstr width fs hd).2 pc h
+    stateAt width fs code (pc + 1) = (stepInstr width (stateAt width fs code pc) instr).2 :=
+  Opt.forwardStateAt_succ (stepInstr width) fs code pc instr h
 
 public theorem labelOf_stepInstr (width : Nat) (fs : FrameState) (instr : Instr Nat) :
     labelOf (stepInstr width fs instr).1 = labelOf instr := by
@@ -294,8 +281,8 @@ public theorem labelOf_stepInstr (width : Nat) (fs : FrameState) (instr : Instr 
         | split)
 
 public theorem rewriteFrom_labels (width : Nat) (fs : FrameState) (code : List (Instr Nat)) :
-    (rewriteFrom width fs code).map labelOf = code.map labelOf := by
-  induction code generalizing fs <;> simp_all [rewriteFrom, labelOf_stepInstr]
+    (rewriteFrom width fs code).map labelOf = code.map labelOf :=
+  Opt.forwardRewrite_labels (stepInstr width) (labelOf_stepInstr width) fs code
 
 private theorem findLabel_rewrite (width : Nat) (code : List (Instr Nat)) (l : Nat) :
     findLabel (rewriteCode width code) l = findLabel code l :=
@@ -851,12 +838,6 @@ public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code 
               FrameHold width setting next (stepInstr width fs instr).2)) := by
   have hlabels : ∀ l, findLabel (rewriteCode width code) l = findLabel code l :=
     findLabel_rewrite width code
-  have jumpLabel :
-    ∀ {l next},
-      state.jump code l = some (.running next) → ∃ l', code[next.pc]? = some (.label l') := by
-    intro l next hj
-    obtain ⟨_, found, hcfg⟩ := Option.map_eq_some_iff.mp hj
-    cases hcfg; exact ⟨l, findLabel_get found⟩
   have hload_step :
     ∀ {dst} {w : Width} {addr} {next},
       (loadWord width state.mem w.bytes addr).map (fun v => state.next (setVal state.vals dst v)) =
@@ -875,11 +856,7 @@ public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code 
             (cons_hold ⟨rfl, loadWord_toNat_lt hload⟩)⟩
   have hclear_step :
     ∀ {m : Option Memory} {next},
-      m.map
-            (fun m' =>
-              Config.running
-                { state with
-                  pc := state.pc + 1, mem := m' }) =
+      m.map (fun m' => Config.running { state with pc := state.pc + 1, mem := m' }) =
           some (Config.running next) →
         (∃ l, code[next.pc]? = some (.label l)) ∨
           (next.pc = state.pc + 1 ∧ FrameHold width setting next { fs with cells := [] }) := by
@@ -888,44 +865,28 @@ public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code 
     exact .inr ⟨rfl, hold.root, hold.addrs, hold.bound, fun _ h => nomatch h⟩
   cases instr with
   | tick n =>
-    simp only [stepInstr] at hget' ⊢; rw [step_tick setting hget, step_tick setting hget']
-    exact
-      ⟨rfl, fun _ h => by
-        cases h; exact .inr ⟨rfl, hold.nextPc (state.pc + 1) (state.cost + n)⟩⟩
-  | label l =>
-    simp only [stepInstr] at hget' ⊢; rw [step_label setting hget, step_label setting hget']
-    exact
-      ⟨rfl, fun _ h => by
-        cases h; exact .inr ⟨rfl, FrameHold.empty setting _⟩⟩
+    exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
+      rw [step_tick setting hget] at h; cases h; exact hold.nextPc (state.pc + 1) (state.cost + n)
   | mov dst src =>
     simp only [stepInstr] at hget' ⊢; rw [step_mov setting hget, step_mov setting hget']
-    exact
-      ⟨rfl, fun _ h => by
-        cases h; exact .inr ⟨rfl, stepMov_hold hold dst src (state.pc + 1)⟩⟩
+    exact ⟨rfl, fun _ h => by cases h; exact .inr ⟨rfl, stepMov_hold hold dst src (state.pc + 1)⟩⟩
   | frameAddr dst off =>
-    simp only [stepInstr] at hget' ⊢; rw [step_frameAddr setting hget, step_frameAddr setting hget']
-    refine
-      ⟨rfl, fun _ hnext => by
-        cases hnext;
-        exact
-          .inr
-            ⟨rfl,
-              hold.updateRegs dst _ (state.pc + 1) state.cost _ _ _
-                (fun r hr => by
-                  split at hr
-                  · cases hr; rename_i hc; simp only [Bool.and_eq_true, beq_iff_eq] at hc;
-                    exact .inr ⟨rfl, by simp [hc.1]⟩
-                  · exact .inl hr)
-                (cons_hold ⟨rfl, rfl⟩) (fun _ => .inl)⟩⟩
+    exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
+      rw [step_frameAddr setting hget] at h; cases h
+      exact hold.updateRegs dst _ (state.pc + 1) state.cost _ _ _
+        (fun r hr => by
+          split at hr
+          · cases hr; rename_i hc; simp only [Bool.and_eq_true, beq_iff_eq] at hc
+            exact .inr ⟨rfl, by simp [hc.1]⟩
+          · exact .inl hr)
+        (cons_hold ⟨rfl, rfl⟩) (fun _ => .inl)
   | bin dst op lhs rhs =>
     simp only [stepInstr] at hget' ⊢
     cases hsim : simplifyBin width fs op lhs rhs with
     | some src =>
       simp only [hsim] at hget' ⊢
       rw [step_bin setting hget, step_mov setting hget', simplifyBin_eval hold hsim]
-      exact
-        ⟨rfl, fun _ h => by
-          cases h; exact .inr ⟨rfl, stepMov_hold hold dst src (state.pc + 1)⟩⟩
+      exact ⟨rfl, fun _ h => by cases h; exact .inr ⟨rfl, stepMov_hold hold dst src (state.pc + 1)⟩⟩
     | none =>
       simp only [hsim] at hget' ⊢; rw [step_bin setting hget, step_bin setting hget']
       refine ⟨rfl, fun _ hnext => ?_⟩; cases hnext
@@ -962,9 +923,7 @@ public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code 
         simp only [hcell] at hget' ⊢
         rw [step_load setting hget, step_mov setting hget', resolveAddr_eq hold hres,
           hold.cells _ (lookupCell_mem hcell)]
-        exact
-          ⟨rfl, fun _ h => by
-            cases h; exact .inr ⟨rfl, stepMov_hold hold dst valOp (state.pc + 1)⟩⟩
+        exact ⟨rfl, fun _ h => by cases h; exact .inr ⟨rfl, stepMov_hold hold dst valOp (state.pc + 1)⟩⟩
       | none =>
         simp only [hcell] at hget' ⊢
         have hstep : step setting (rewriteCode width code) state = step setting code state := by
@@ -1001,125 +960,40 @@ public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code 
       split at hstore <;> cases hstore
       exact .inr ⟨rfl, hold.root, hold.addrs, hold.bound, cells_after_store hold ‹_›⟩
   | loadIdx dst w _ _ _ _ =>
-    simp only [stepInstr] at hget' ⊢; rw [step_loadIdx setting hget, step_loadIdx setting hget']
-    exact ⟨rfl, fun _ h => hload_step h⟩
+    exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
+      rw [step_loadIdx setting hget] at h
+      obtain ⟨value, hload, h⟩ := Option.map_eq_some_iff.mp h; cases h
+      exact hold.updateRegs dst value (state.pc + 1) state.cost _ _
+        ((dst, w.bytes) :: (fs.kill dst).bound) (fun _ => .inl) (fun _ => .inl)
+        (cons_hold ⟨rfl, loadWord_toNat_lt hload⟩)
   | storeIdx _ _ _ _ _ _ =>
-    simp only [stepInstr] at hget' ⊢; rw [step_storeIdx setting hget, step_storeIdx setting hget']
-    exact ⟨rfl, fun _ h => hclear_step h⟩
-  | call _ _ _ _
-  | syscall _ _ =>
-    simp only [stepInstr] at hget' ⊢
-    first
-    | rw [step_call setting hget, step_call setting hget']
-    | rw [step_syscall setting hget, step_syscall setting hget']
-    refine ⟨rfl, fun next hnext => ?_⟩
-    obtain ⟨_, _, hnext⟩ := Option.bind_eq_some_iff.mp hnext
-    obtain ⟨_, _, hnext⟩ := Option.map_eq_some_iff.mp hnext; cases hnext;
-    exact .inr ⟨rfl, FrameHold.empty setting _⟩
-  | jmp l =>
-    simp only [stepInstr] at hget' ⊢; rw [step_jmp setting hget, step_jmp setting hget']
-    exact ⟨by simp only [Lin.State.jump, hlabels l], fun _ h => .inl (jumpLabel h)⟩
-  | jnz _ l
-  | jcmp _ _ _ l =>
-    simp only [stepInstr] at hget' ⊢
-    first
-    | rw [step_jnz setting hget, step_jnz setting hget']
-    | rw [step_jcmp setting hget, step_jcmp setting hget']
-    refine ⟨by simp only [Lin.State.jump, hlabels l], fun next hnext => ?_⟩
-    split at hnext
-    · exact .inl (jumpLabel hnext)
-    · cases hnext; exact .inr ⟨rfl, FrameHold.empty setting _⟩
-  | ret vals =>
-    simp only [stepInstr] at hget' ⊢; rw [step_ret setting hget, step_ret setting hget']
-    exact ⟨rfl, fun _ h => by cases h⟩
+    exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
+      rw [step_storeIdx setting hget] at h
+      obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h; cases h
+      exact ⟨hold.root, hold.addrs, hold.bound, fun _ hm => nomatch hm⟩
+  | label _ | call _ _ _ _ | syscall _ _ | jmp _ | jnz _ _ | jcmp _ _ _ _ | ret _ =>
+    exact Opt.step_unchanged_empty hlabels hget hget' fun _ => FrameHold.empty setting _
 
 /-- The active `FrameState` before `pc`, resetting to empty at any label. -/
 @[expose] public def activeState (width : Nat) (code : List (Instr Nat)) (pc : Nat) : FrameState :=
-  match code[pc]? with
-  | some (.label _) => {}
-  | _ => stateAt width {} code pc
-
-private theorem stepInstr_active (width : Nat) (code : List (Instr Nat)) (pc : Nat)
-    {instr : Instr Nat} (h : code[pc]? = some instr) :
-    stepInstr width (activeState width code pc) instr =
-      stepInstr width (stateAt width {} code pc) instr := by
-  cases instr <;> simp only [activeState, h] <;> rfl
-
-private theorem frameHold_active_next {width : Nat} (setting : Setting Nat width)
-    (code : List (Instr Nat)) {pc : Nat} {instr : Instr Nat} (hget : code[pc]? = some instr)
-    {next : State Nat width}
-    (hn :
-      (∃ l, code[next.pc]? = some (.label l)) ∨
-        (next.pc = pc + 1 ∧
-          FrameHold width setting next (stepInstr width (stateAt width {} code pc) instr).2)) :
-    FrameHold width setting next (activeState width code next.pc) := by
-  simp only [activeState]
-  have fallback :
-    (∀ l, code[next.pc]? ≠ some (.label l)) →
-      FrameHold width setting next (stateAt width {} code next.pc) :=
-    fun hnl => by
-    rcases hn with ⟨l, hl⟩ | ⟨hpc, hhold⟩
-    · exact absurd hl (hnl l)
-    · rwa [hpc, stateAt_succ width {} code pc instr hget]
-  cases hnc : code[next.pc]? with
-  | none => exact fallback (by simp [hnc])
-  | some ni =>
-    cases ni with
-    | label _ => exact FrameHold.empty setting _
-    | _ => exact fallback (by simp [hnc])
-
-private theorem runSteps_rewriteCode {width : Nat} (setting : Setting Nat width) (code : List (Instr Nat)) :
-    ∀ (steps : Nat) (state : State Nat width) (cfg : Config Nat width),
-      FrameHold width setting state (activeState width code state.pc) →
-        runSteps setting code steps (.running state) = some cfg →
-        runSteps setting (rewriteCode width code) steps (.running state) = some cfg
-  | 0, _, _, _, hrun => hrun
-  | steps + 1, state, cfg, hold, hrun => by
-    simp only [runSteps] at hrun ⊢
-    cases hget : code[state.pc]? with
-    | none => simp [step, hget] at hrun
-    | some instr =>
-      have hact := stepInstr_active width code state.pc hget
-      have hget' :
-        (rewriteCode width code)[state.pc]? =
-          some (stepInstr width (activeState width code state.pc) instr).1 := by
-        change (rewriteFrom width {} code)[state.pc]? = _
-        rw [rewriteFrom_get width {} code state.pc instr hget, hact]
-      obtain ⟨hs, hn⟩ :=
-        step_stepInstr setting code state (activeState width code state.pc) hold hget hget'
-      rw [hs]
-      cases hst : step setting code state with
-      | none => simp [hst] at hrun
-      | some c =>
-        cases c with
-        | returned _ => simpa [hst] using hrun
-        | running next =>
-          rw [hact] at hn
-          exact
-            runSteps_rewriteCode setting code steps next cfg
-              (frameHold_active_next setting code hget (hn next hst)) (by simpa [hst] using hrun)
+  Opt.forwardActiveState {} (stepInstr width) code pc
 
 /-- **Frame memory forwarding and address normalization preserves function behavior.** -/
 public theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
-    Opt.Keeps width fn (Opt.withCode fn (rewriteCode width fn.code)) := by
-  intro setting call out ⟨⟨steps, hrun⟩, hres⟩
-  refine ⟨⟨steps, ?_⟩, hres⟩
-  simp only [Fn.run, Fn.entry] at hrun ⊢
-  cases hentry : enterFrame call.mem setting.dataAddr fn.dataBytes <;>
-    simp only [hentry, Option.bind_none, Option.bind_some, reduceCtorEq] at hrun ⊢
-  cases hvals : setVals (setting.junk 0) fn.params call.args <;>
-    simp only [hvals, Option.map_none, Option.map_some, Option.bind_none, Option.bind_some,
-      reduceCtorEq] at hrun ⊢
-  obtain ⟨cfg, hcfg, hleave⟩ := Option.map_eq_some_iff.mp hrun
-  refine Option.map_eq_some_iff.mpr ⟨cfg, ?_, hleave⟩
-  apply runSteps_rewriteCode setting fn.code steps _ cfg _ hcfg
-  have hinit : activeState width fn.code 0 = {} := by
-    simp only [activeState]
-    cases fn.code with
-    | nil => rfl
-    | cons ins _ => cases ins <;> rfl
-  rw [hinit]
-  exact FrameHold.empty setting _
+    Opt.Keeps width fn (Opt.withCode fn (rewriteCode width fn.code)) :=
+  Opt.keeps_of_runSteps_eq fun setting state steps cfg hpc hrun =>
+    Opt.runSteps_forwardRewrite (FrameHold width setting) {} (FrameHold.empty setting)
+      (stepInstr width) (fun _ _ => rfl) setting fn.code
+      (fun st fs instr hold hget hget' => step_stepInstr setting fn.code st fs hold hget hget')
+      steps state cfg
+      (by
+        have h0 : Opt.forwardActiveState {} (stepInstr width) fn.code state.pc = {} := by
+          rw [hpc]; simp only [Opt.forwardActiveState]
+          cases fn.code with
+          | nil => rfl
+          | cons ins _ => cases ins <;> rfl
+        rw [h0]; exact FrameHold.empty setting _)
+      hrun
 
 /-- The verified frame memory pass. -/
 @[expose] public def pass (width : Nat) : Opt.Pass width where

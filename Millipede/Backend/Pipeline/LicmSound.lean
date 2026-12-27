@@ -522,53 +522,8 @@ private theorem noEntryJump_succ {code : List (Instr Nat)} {plan : LoopPlan}
 private theorem step_preserves_nondef {setting : Setting Nat width} {code : List (Instr Nat)}
     {state state1 : State Nat width} {instr : Instr Nat} (hi : code[state.pc]? = some instr)
     (hnc : noCall instr = true) (hstep : step setting code state = some (.running state1)) {x : Nat}
-    (hx : x ∉ defsOf instr) : state1.vals x = state.vals x := by
-  have hne : ∀ {d}, defsOf instr = [d] → x ≠ d := fun hd => by
-    rw [hd, List.mem_singleton] at hx; exact hx
-  cases instr with
-  | call => cases hnc
-  | mov d _ =>
-    rw [step_mov setting hi] at hstep; cases hstep; simp [setVal, hne rfl]
-  | bin d _ _ _ =>
-    rw [step_bin setting hi] at hstep; cases hstep; simp [setVal, hne rfl]
-  | frameAddr d _ =>
-    rw [step_frameAddr setting hi] at hstep; cases hstep; simp [setVal, hne rfl]
-  | load d _ _ _ =>
-    rw [step_load setting hi] at hstep; obtain ⟨_, -, hEq⟩ := Option.map_eq_some_iff.mp hstep;
-    cases hEq; simp [setVal, hne rfl]
-  | loadIdx d _ _ _ _ _ =>
-    rw [step_loadIdx setting hi] at hstep; obtain ⟨_, -, hEq⟩ := Option.map_eq_some_iff.mp hstep;
-    cases hEq; simp [setVal, hne rfl]
-  | store =>
-    rw [step_store setting hi] at hstep; obtain ⟨_, -, hEq⟩ := Option.map_eq_some_iff.mp hstep;
-    cases hEq; rfl
-  | storeIdx =>
-    rw [step_storeIdx setting hi] at hstep; obtain ⟨_, -, hEq⟩ := Option.map_eq_some_iff.mp hstep;
-    cases hEq; rfl
-  | syscall =>
-    rw [step_syscall setting hi] at hstep; obtain ⟨_, -, hbind⟩ := Option.bind_eq_some_iff.mp hstep
-    obtain ⟨_, hset, hEq⟩ := Option.map_eq_some_iff.mp hbind; cases hEq; exact setVals_other hset hx
-  | label =>
-    rw [step_label setting hi] at hstep; cases hstep; rfl
-  | tick =>
-    rw [step_tick setting hi] at hstep; cases hstep; rfl
-  | jmp =>
-    rw [step_jmp setting hi] at hstep; obtain ⟨_, -, hEq⟩ := Option.map_eq_some_iff.mp hstep;
-    cases hEq; rfl
-  | jnz =>
-    rw [step_jnz setting hi] at hstep;
-    split at hstep <;>
-      first
-      | (obtain ⟨_, -, hEq⟩ := Option.map_eq_some_iff.mp hstep; cases hEq; rfl)
-      | (cases hstep; rfl)
-  | jcmp =>
-    rw [step_jcmp setting hi] at hstep;
-    split at hstep <;>
-      first
-      | (obtain ⟨_, -, hEq⟩ := Option.map_eq_some_iff.mp hstep; cases hEq; rfl)
-      | (cases hstep; rfl)
-  | ret =>
-    rw [step_ret setting hi] at hstep; cases hstep
+    (hx : x ∉ defsOf instr) : state1.vals x = state.vals x :=
+  Opt.step_noncall_vals setting hi (fun _ _ _ _ h => by subst h; cases hnc) hstep x hx
 
 private theorem step_nonJump_pc {setting : Setting Nat width} {code : List (Instr Nat)}
     {state state1 : State Nat width} {instr : Instr Nat} (hi : code[state.pc]? = some instr)

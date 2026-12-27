@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LinSem
+public import Millipede.Backend.LinStep
 
 /-!
 # The optimiser's passes over Lin
@@ -175,5 +176,289 @@ public theorem optimise_header {width : Nat} (passes : List (Pass width)) (fn : 
     rw [ih]
     unfold Pass.apply
     split <;> rfl
+
+/-! ## Shared straight-line pass helpers -/
+
+/-- If `code'` preserves every `runSteps` from `pc = 0` to `.returned out`, then `withCode fn code'`
+satisfies `Keeps width fn`. -/
+public theorem keeps_of_runSteps {width : Nat} {fn : Fn Nat} {code' : List (Instr Nat)}
+    (h :
+      ∀ (setting : Setting Nat width) (state : State Nat width) (steps : Nat)
+        (out : Returned width),
+        state.pc = 0 →
+          runSteps setting fn.code steps (.running state) = some (.returned out) →
+          ∃ steps', runSteps setting code' steps' (.running state) = some (.returned out)) :
+    Keeps width fn (withCode fn code') := by
+  intro setting call out ⟨⟨steps, hrun⟩, hres⟩
+  simp only [Fn.run, Fn.entry] at hrun
+  cases hentry : enterFrame call.mem setting.dataAddr fn.dataBytes with
+  | none => simp [hentry] at hrun
+  | some mem0 =>
+    cases hvals : setVals (setting.junk 0) fn.params call.args with
+    | none => simp [hentry, hvals] at hrun
+    | some vals0 =>
+      simp only [hentry, hvals, Option.bind_some] at hrun
+      obtain ⟨cfg, hcfg, hleave⟩ := Option.map_eq_some_iff.mp hrun
+      cases cfg with
+      | running _ => simp [Config.leave] at hleave
+      | returned out' =>
+        obtain ⟨steps', hrun'⟩ := h setting ⟨0, vals0, mem0, call.world, 0, 0⟩ steps out' rfl hcfg
+        exact ⟨⟨steps', by simp [Fn.run, Fn.entry, hentry, hvals, hrun', hleave]⟩, hres⟩
+
+/-- A specialization of `keeps_of_runSteps` when `code'` preserves `runSteps` in the same number
+of steps. -/
+public theorem keeps_of_runSteps_eq {width : Nat} {fn : Fn Nat} {code' : List (Instr Nat)}
+    (h :
+      ∀ (setting : Setting Nat width) (state : State Nat width) (steps : Nat)
+        (cfg : Config Nat width),
+        state.pc = 0 →
+          runSteps setting fn.code steps (.running state) = some cfg →
+          runSteps setting code' steps (.running state) = some cfg) :
+    Keeps width fn (withCode fn code') :=
+  keeps_of_runSteps fun setting state steps out hpc hrun =>
+    ⟨steps, h setting state steps (.returned out) hpc hrun⟩
+
+/-- Forward straight-line rewrite threading state `s` through `stepInstr`. -/
+@[expose] public def forwardRewrite {σ : Type} (stepInstr : σ → Instr Nat → Instr Nat × σ) (s : σ) :
+    List (Instr Nat) → List (Instr Nat)
+  | [] => []
+  | instr :: rest =>
+    let (instr', s') := stepInstr s instr
+    instr' :: forwardRewrite stepInstr s' rest
+
+/-- State computed at instruction index `pc` by `stepInstr` starting from `s`. -/
+@[expose] public def forwardStateAt {σ : Type} (stepInstr : σ → Instr Nat → Instr Nat × σ) (s : σ) :
+    List (Instr Nat) → Nat → σ
+  | [], _ => s
+  | _, 0 => s
+  | instr :: rest, pc + 1 => forwardStateAt stepInstr (stepInstr s instr).2 rest pc
+
+/-- Active state before `pc`, resetting to `empty` at any label. -/
+@[expose] public def forwardActiveState {σ : Type} (empty : σ)
+    (stepInstr : σ → Instr Nat → Instr Nat × σ) (code : List (Instr Nat)) (pc : Nat) : σ :=
+  match code[pc]? with
+  | some (.label _) => empty
+  | _ => forwardStateAt stepInstr empty code pc
+
+public theorem forwardRewrite_length {σ : Type} (stepInstr : σ → Instr Nat → Instr Nat × σ)
+    (s : σ) (code : List (Instr Nat)) :
+    (forwardRewrite stepInstr s code).length = code.length := by
+  induction code generalizing s <;> simp [forwardRewrite, *]
+
+public theorem forwardRewrite_get {σ : Type} (stepInstr : σ → Instr Nat → Instr Nat × σ)
+    (s : σ) (code : List (Instr Nat)) (pc : Nat) (instr : Instr Nat)
+    (h : code[pc]? = some instr) :
+    (forwardRewrite stepInstr s code)[pc]? =
+      some (stepInstr (forwardStateAt stepInstr s code pc) instr).1 := by
+  induction code generalizing s pc with
+  | nil => simp at h
+  | cons hd rest ih =>
+    cases pc with
+    | zero => cases h; rfl
+    | succ pc => exact ih (stepInstr s hd).2 pc h
+
+public theorem forwardRewrite_labels {σ : Type} (stepInstr : σ → Instr Nat → Instr Nat × σ)
+    (hlab : ∀ s instr, labelOf (stepInstr s instr).1 = labelOf instr)
+    (s : σ) (code : List (Instr Nat)) :
+    (forwardRewrite stepInstr s code).map labelOf = code.map labelOf := by
+  induction code generalizing s <;> simp_all [forwardRewrite]
+
+public theorem forwardStateAt_succ {σ : Type} (stepInstr : σ → Instr Nat → Instr Nat × σ)
+    (s : σ) (code : List (Instr Nat)) (pc : Nat) (instr : Instr Nat)
+    (h : code[pc]? = some instr) :
+    forwardStateAt stepInstr s code (pc + 1) =
+      (stepInstr (forwardStateAt stepInstr s code pc) instr).2 := by
+  induction code generalizing s pc with
+  | nil => simp at h
+  | cons hd rest ih =>
+    cases pc with
+    | zero => cases h; cases rest <;> rfl
+    | succ pc => exact ih (stepInstr s hd).2 pc h
+
+public theorem forwardActiveState_step {σ : Type} (empty : σ)
+    (stepInstr : σ → Instr Nat → Instr Nat × σ)
+    (hlab : ∀ s l, stepInstr s (.label l) = (.label l, empty))
+    (code : List (Instr Nat)) (pc : Nat) {instr : Instr Nat} (h : code[pc]? = some instr) :
+    stepInstr (forwardActiveState empty stepInstr code pc) instr =
+      stepInstr (forwardStateAt stepInstr empty code pc) instr := by
+  cases instr <;> simp only [forwardActiveState, h] <;> first | rfl | simp [hlab]
+
+public theorem forwardHold_active_next {width : Nat} {σ : Type}
+    (Hold : State Nat width → σ → Prop) (empty : σ)
+    (hEmpty : ∀ st, Hold st empty)
+    (stepInstr : σ → Instr Nat → Instr Nat × σ)
+    (code : List (Instr Nat)) {pc : Nat} {instr : Instr Nat} (hget : code[pc]? = some instr)
+    {next : State Nat width}
+    (hn :
+      (∃ l, code[next.pc]? = some (.label l)) ∨
+        (next.pc = pc + 1 ∧
+          Hold next (stepInstr (forwardStateAt stepInstr empty code pc) instr).2)) :
+    Hold next (forwardActiveState empty stepInstr code next.pc) := by
+  simp only [forwardActiveState]
+  have fallback :
+    (∀ l, code[next.pc]? ≠ some (.label l)) →
+      Hold next (forwardStateAt stepInstr empty code next.pc) := fun hnl => by
+    rcases hn with ⟨l, hl⟩ | ⟨hpc, hhold⟩
+    · exact absurd hl (hnl l)
+    · rwa [hpc, forwardStateAt_succ stepInstr empty code pc instr hget]
+  cases hnc : code[next.pc]? with
+  | none => exact fallback (by simp [hnc])
+  | some ni =>
+    cases ni with
+    | label _ => exact hEmpty next
+    | _ => exact fallback (by simp [hnc])
+
+/-- The lockstep step-and-invariant goal for a straight-line pass at `(state, s')`. -/
+@[expose] public def StepPreserves {width : Nat} {σ : Type} (Hold : State Nat width → σ → Prop)
+    (setting : Setting Nat width) (code code' : List (Instr Nat))
+    (state : State Nat width) (s' : σ) : Prop :=
+  step setting code' state = step setting code state ∧
+    ∀ next,
+      step setting code state = some (.running next) →
+        (∃ l, code[next.pc]? = some (.label l)) ∨
+          (next.pc = state.pc + 1 ∧ Hold next s')
+
+public theorem runSteps_forwardRewrite {width : Nat} {σ : Type}
+    (Hold : State Nat width → σ → Prop) (empty : σ)
+    (hEmpty : ∀ st, Hold st empty)
+    (stepInstr : σ → Instr Nat → Instr Nat × σ)
+    (hlab : ∀ s l, stepInstr s (.label l) = (.label l, empty))
+    (setting : Setting Nat width) (code : List (Instr Nat))
+    (hStep :
+      ∀ (state : State Nat width) (s : σ) (instr : Instr Nat),
+        Hold state s → code[state.pc]? = some instr →
+        (forwardRewrite stepInstr empty code)[state.pc]? = some (stepInstr s instr).1 →
+        StepPreserves Hold setting code (forwardRewrite stepInstr empty code) state
+          (stepInstr s instr).2) :
+    ∀ (steps : Nat) (state : State Nat width) (cfg : Config Nat width),
+      Hold state (forwardActiveState empty stepInstr code state.pc) →
+        runSteps setting code steps (.running state) = some cfg →
+        runSteps setting (forwardRewrite stepInstr empty code) steps (.running state) = some cfg
+  | 0, _, _, _, hrun => hrun
+  | steps + 1, state, cfg, hold, hrun => by
+    simp only [runSteps] at hrun ⊢
+    cases hget : code[state.pc]? with
+    | none => simp [step, hget] at hrun
+    | some instr =>
+      have hact := forwardActiveState_step empty stepInstr hlab code state.pc hget
+      have hget' :
+        (forwardRewrite stepInstr empty code)[state.pc]? =
+          some (stepInstr (forwardActiveState empty stepInstr code state.pc) instr).1 := by
+        rw [forwardRewrite_get stepInstr empty code state.pc instr hget, hact]
+      obtain ⟨hs, hn⟩ := hStep state (forwardActiveState empty stepInstr code state.pc) instr hold hget hget'
+      rw [hs]
+      cases hst : step setting code state with
+      | none => simp [hst] at hrun
+      | some c =>
+        cases c with
+        | returned _ => simpa [hst] using hrun
+        | running next =>
+          rw [hact] at hn
+          exact runSteps_forwardRewrite Hold empty hEmpty stepInstr hlab setting code hStep
+            steps next cfg (forwardHold_active_next Hold empty hEmpty stepInstr code hget (hn next hst))
+            (by simpa [hst] using hrun)
+
+public theorem forwardRewrite_keeps {width : Nat} {σ : Type}
+    (Hold : State Nat width → σ → Prop) (empty : σ)
+    (hEmpty : ∀ st, Hold st empty)
+    (stepInstr : σ → Instr Nat → Instr Nat × σ)
+    (hlab : ∀ s l, stepInstr s (.label l) = (.label l, empty))
+    (hStep :
+      ∀ (setting : Setting Nat width) (code : List (Instr Nat)) (state : State Nat width) (s : σ)
+        (instr : Instr Nat),
+        Hold state s → code[state.pc]? = some instr →
+        (forwardRewrite stepInstr empty code)[state.pc]? = some (stepInstr s instr).1 →
+        StepPreserves Hold setting code (forwardRewrite stepInstr empty code) state
+          (stepInstr s instr).2)
+    (fn : Fn Nat) :
+    Keeps width fn (withCode fn (forwardRewrite stepInstr empty fn.code)) :=
+  keeps_of_runSteps_eq fun setting state steps cfg hpc hrun =>
+    runSteps_forwardRewrite Hold empty hEmpty stepInstr hlab setting fn.code
+      (hStep setting fn.code) steps state cfg
+      (by
+        have h0 : forwardActiveState empty stepInstr fn.code state.pc = empty := by
+          rw [hpc]; simp only [forwardActiveState]
+          cases fn.code with
+          | nil => rfl
+          | cons ins _ => cases ins <;> rfl
+        rw [h0]; exact hEmpty state)
+      hrun
+
+public theorem step_unchanged_empty {width : Nat} {σ : Type} {Hold : State Nat width → σ → Prop}
+    {setting : Setting Nat width} {code code' : List (Instr Nat)} {state : State Nat width}
+    {s' : σ} {instr : Instr Nat}
+    (hlabels : ∀ l, findLabel code' l = findLabel code l)
+    (hget : code[state.pc]? = some instr) (hget' : code'[state.pc]? = some instr)
+    (hEmpty : ∀ st, Hold st s') :
+    StepPreserves Hold setting code code' state s' :=
+  ⟨step_congr setting (by rw [hget, hget']) hlabels, fun next h => by
+    rcases step_pc setting h with hpc | ⟨l, hfind⟩
+    · exact .inr ⟨hpc, hEmpty next⟩
+    · exact .inl ⟨l, findLabel_get hfind⟩⟩
+
+public theorem step_unchanged_keep {width : Nat} {σ : Type} {Hold : State Nat width → σ → Prop}
+    {setting : Setting Nat width} {code code' : List (Instr Nat)} {state : State Nat width}
+    {s' : σ} {instr : Instr Nat}
+    (hlabels : ∀ l, findLabel code' l = findLabel code l)
+    (hget : code[state.pc]? = some instr) (hget' : code'[state.pc]? = some instr)
+    (hKeep : ∀ next, next.pc = state.pc + 1 → step setting code state = some (.running next) →
+      Hold next s') :
+    StepPreserves Hold setting code code' state s' :=
+  ⟨step_congr setting (by rw [hget, hget']) hlabels, fun next h => by
+    rcases step_pc setting h with hpc | ⟨l, hfind⟩
+    · exact .inr ⟨hpc, hKeep next hpc h⟩
+    · exact .inl ⟨l, findLabel_get hfind⟩⟩
+
+/-- A step of an instruction that is not a `call` preserves every slot not in `defsOf instr`. -/
+public theorem step_noncall_vals {width : Nat} (setting : Setting Nat width) {code : List (Instr Nat)}
+    {state next : State Nat width} {instr : Instr Nat} (hi : code[state.pc]? = some instr)
+    (notCall : ∀ sym args dsts cCall, instr ≠ .call sym args dsts cCall)
+    (h : step setting code state = some (.running next)) :
+    ∀ x, x ∉ defsOf instr → next.vals x = state.vals x := by
+  intro x hx
+  have set1 : ∀ {dst : Nat} {val : Word width},
+      some (state.next (setVal state.vals dst val)) = some (.running next) →
+      defsOf instr = [dst] → next.vals x = state.vals x := by
+    intro dst val h' defs
+    cases h'
+    simp [setVal, show x ≠ dst from fun e => hx (defs ▸ e ▸ List.mem_singleton.mpr rfl)]
+  have jump1 : ∀ l, state.jump code l = some (.running next) → next.vals = state.vals := by
+    intro l hj
+    obtain ⟨_, _, hj⟩ := Option.map_eq_some_iff.mp hj
+    simp only [Config.running.injEq] at hj; rw [← hj]
+  cases instr with
+  | call => exact absurd rfl (notCall _ _ _ _)
+  | mov d _ => exact set1 ((step_mov setting hi).symm.trans h) rfl
+  | bin d _ _ _ => exact set1 ((step_bin setting hi).symm.trans h) rfl
+  | frameAddr d _ => exact set1 ((step_frameAddr setting hi).symm.trans h) rfl
+  | load d _ _ _ =>
+    rw [step_load setting hi] at h; obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
+    exact set1 (congrArg some h) rfl
+  | loadIdx d _ _ _ _ _ =>
+    rw [step_loadIdx setting hi] at h; obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
+    exact set1 (congrArg some h) rfl
+  | store _ _ _ _ =>
+    rw [step_store setting hi] at h; obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h; cases h; rfl
+  | storeIdx _ _ _ _ _ _ =>
+    rw [step_storeIdx setting hi] at h; obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h; cases h; rfl
+  | syscall _ _ =>
+    rw [step_syscall setting hi] at h
+    obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, hv, h⟩ := Option.map_eq_some_iff.mp h; cases h
+    exact setVals_other hv fun mem => hx (by simpa [defsOf] using mem)
+  | label _ => rw [step_label setting hi] at h; cases h; rfl
+  | tick _ => rw [step_tick setting hi] at h; cases h; rfl
+  | jmp l => rw [jump1 l ((step_jmp setting hi).symm.trans h)]
+  | jnz _ l =>
+    rw [step_jnz setting hi] at h
+    split at h
+    · rw [jump1 l h]
+    · cases h; rfl
+  | jcmp _ _ _ l =>
+    rw [step_jcmp setting hi] at h
+    split at h
+    · rw [jump1 l h]
+    · cases h; rfl
+  | ret _ => rw [step_ret setting hi] at h; cases h
 
 end Millipede.Backend.Opt
