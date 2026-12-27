@@ -1795,6 +1795,70 @@ private theorem refBound_refTarget {labels : Callee → Option FnLabels} {cells 
   · exact one_side (.inl ⟨rfl, rfl⟩) hx₁
   · exact one_side (.inr ⟨rfl, rfl⟩) hx₂
 
+private theorem letIn_agg_body {ty : Ty} {bound body : Exp}
+    {o' : Oracle} {st : State} {x : Outcome} {v : Val} {r : Outcome}
+    (typ : ∀ z ∈ visits ⟨width, env o', o'⟩ (.letIn ty bound body) st,
+      VisitRun ⟨width, env o', o'⟩ z)
+    (hx : bound.eval ⟨width, env o', o'⟩ st.tick = some x)
+    (sx : x.signal = .normal v)
+    (k : (body.eval ⟨width, env o', o'⟩ (x.state.push v)).map Outcome.pop = some r) :
+    ∀ (idx : Nat) (es' : List Val), r.state.cells[idx]? = some (Val.agg es') →
+      ∃ es, x.state.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length := by
+  intro idx es' h2
+  obtain ⟨r', ev, rfl⟩ := Option.map_eq_some_iff.mp k
+  have h_ev : bound.eval ⟨width, env o', o'⟩ st.tick = some ⟨.normal v, x.state⟩ := by
+    cases x; simp only at sx; subst sx; exact hx
+  have typB := run_letIn_body typ h_ev ⟨body, x.state.push v⟩ (by cases body <;> exact .head _)
+  simp only [Outcome.pop, State.pop] at h2
+  rw [List.getElem?_tail] at h2
+  obtain ⟨es, h1, hlen⟩ := typed_agg_len_eq typB ev (idx := idx + 1) h2
+  exact ⟨es, by simpa [State.push] using h1, hlen⟩
+
+private theorem letIn_arrB {ty : Ty} {bound body : Exp} {st₁ st₂ : State} {x₁ x₂ : Outcome}
+    {v₁ v₂ : Val}
+    (run₁ : ∀ z ∈ visits ⟨width, env o₁, o₁⟩ (.letIn ty bound body) st₁,
+      VisitRun ⟨width, env o₁, o₁⟩ z)
+    (run₂ : ∀ z ∈ visits ⟨width, env o₂, o₂⟩ (.letIn ty bound body) st₂,
+      VisitRun ⟨width, env o₂, o₂⟩ z)
+    (hx₁ : bound.eval ⟨width, env o₁, o₁⟩ st₁.tick = some x₁)
+    (hx₂ : bound.eval ⟨width, env o₂, o₂⟩ st₂.tick = some x₂)
+    (s₁ : x₁.signal = .normal v₁) (s₂ : x₂.signal = .normal v₂)
+    (hty : ty.isArr = true) :
+    ∀ es₁ es₂, v₁ = .agg es₁ → v₂ = .agg es₂ → es₁.length = es₂.length := by
+  intro es₁ es₂ hv₁ hv₂
+  subst hv₁ hv₂
+  obtain ⟨scope₁, _, runR₁, hty₁⟩ := run₁ _ (.head _)
+  obtain ⟨scope₂, _, runR₂, hty₂⟩ := run₂ _ (.head _)
+  obtain ⟨tb₁, htb₁, locOk, hlet₁⟩ := Lower.Sim.typed_let hty₁
+  obtain ⟨tb₂, htb₂, -, hlet₂⟩ := Lower.Sim.typed_let hty₂
+  have runB₁ : TypeSound.Run ⟨width, env o₁, o₁⟩ scope₁ bound st₁.tick :=
+    runR₁.tickSub (fun _ m => by simp [visits, m]) (fun _ m => by simp [Lower.callSites, m])
+  have runB₂ : TypeSound.Run ⟨width, env o₂, o₂⟩ scope₂ bound st₂.tick :=
+    runR₂.tickSub (fun _ m => by simp [visits, m]) (fun _ m => by simp [Lower.callSites, m])
+  have post₁ := TypeSound.exp_ok _ bound scope₁ st₁.tick tb₁ x₁ runB₁ htb₁ hx₁
+  have post₂ := TypeSound.exp_ok _ bound scope₂ st₂.tick tb₂ x₂ runB₂ htb₂ hx₂
+  have pv₁ := post₁.2; rw [s₁] at pv₁
+  have pv₂ := post₂.2; rw [s₂] at pv₂
+  obtain ⟨t₁, ht₁, hok₁⟩ := pv₁
+  obtain ⟨t₂, ht₂, hok₂⟩ := pv₂
+  have hbt₁ : t₁ = ty := (hlet₁ t₁ ht₁).1
+  have hbt₂ : t₂ = ty := (hlet₂ t₂ ht₂).1
+  subst hbt₁ hbt₂
+  cases t₂ with
+  | arr elem len =>
+    have locOk : Check.localTyOk (elem.arr len) = true := by
+      cases hloc : Check.localTyOk (elem.arr len)
+      · simp [Check.typeOf, hloc, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hty₁
+      · rfl
+    have hnr : Lower.Ty.holdsRef (elem.arr len) = false := by
+      simpa [Check.localTyOk] using locOk
+    have f₁ := (hok₁ locOk).fits hnr
+    have f₂ := (hok₂ locOk).fits hnr
+    obtain ⟨_, he₁, hl₁, -⟩ := TypeSound.fits_arr.mp f₁
+    obtain ⟨_, he₂, hl₂, -⟩ := TypeSound.fits_arr.mp f₂
+    cases he₁; cases he₂; omega
+  | _ => simp [Ty.isArr] at hty
+
 private theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bound body : Exp}
     (okBound : LockOk scope env width o₁ o₂ bound) (okBody : LockOk scope env width o₁ o₂ body) :
     LockOk scope env width o₁ o₂ (.letIn ty bound body) := by
@@ -1852,33 +1916,16 @@ private theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bou
             (h.push (c := ⟨targetTree, false⟩) ⟨fun _ => by simpa [sig, Signal.free] using free, nofun⟩)
             ev).pop
       exact ⟨ran.holds, ran.keeps rfl⟩
-    have agg_body : ∀ {o' : Oracle} {st : State} {x : Outcome} {v : Val} {r : Outcome},
-        (∀ z ∈ visits ⟨width, env o', o'⟩ (.letIn ty bound body) st,
-          VisitRun ⟨width, env o', o'⟩ z) →
-        bound.eval ⟨width, env o', o'⟩ st.tick = some x →
-        x.signal = .normal v →
-        (body.eval ⟨width, env o', o'⟩ (x.state.push v)).map Outcome.pop = some r →
-        ∀ (idx : Nat) (es' : List Val), r.state.cells[idx]? = some (Val.agg es') →
-          ∃ es, x.state.cells[idx]? = some (Val.agg es) ∧ es'.length = es.length := by
-      intro o' st x v r typ hx sx k idx es' h2
-      obtain ⟨r', ev, rfl⟩ := Option.map_eq_some_iff.mp k
-      have h_ev : bound.eval ⟨width, env o', o'⟩ st.tick = some ⟨.normal v, x.state⟩ := by
-        cases x; simp only at sx; subst sx; exact hx
-      have typB := run_letIn_body typ h_ev ⟨body, x.state.push v⟩ (by cases body <;> exact .head _)
-      simp only [Outcome.pop, State.pop] at h2
-      rw [List.getElem?_tail] at h2
-      obtain ⟨es, h1, hlen⟩ := typed_agg_len_eq typB ev (idx := idx + 1) h2
-      exact ⟨es, by simpa [State.push] using h1, hlen⟩
     refine
       lock_then (k₁ := fun v st => (body.eval ⟨width, env o₁, o₁⟩ (st.push v)).map Outcome.pop)
         (k₂ := fun v st => (body.eval ⟨width, env o₂, o₂⟩ (st.push v)).map Outcome.pop) first
         (by simp_all [Out.at]) (fun v₁ v₂ s₁ s₂ k₁ k₂ => ?_)
         (fun be _ s k =>
           let c := conf be first.rel.rel.holds₁ free₁ s k
-          ⟨c.1, c.2, fun hm => agg_body (run₁ hm) hx₁ s k⟩)
+          ⟨c.1, c.2, fun hm => letIn_agg_body (run₁ hm) hx₁ s k⟩)
         (fun be _ s k =>
           let c := conf be first.rel.rel.holds₂ free₂ s k
-          ⟨c.1, c.2, fun hm => agg_body (run₂ hm) hx₂ s k⟩)
+          ⟨c.1, c.2, fun hm => letIn_agg_body (run₂ hm) hx₂ s k⟩)
         ev₁ ev₂
     cases be : b.exit
     · obtain ⟨y₁, ey₁, rfl⟩ := Option.map_eq_some_iff.mp k₁
@@ -1886,45 +1933,11 @@ private theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bou
       have same : ValAgree targetTree v₁ v₂ := by
         have h' := first.agree be; rw [s₁, s₂] at h'
         exact raised v₁ v₂ h'
-      have arrB : mode.isSome = true → ty.isArr = true → ∀ es₁ es₂, v₁ = .agg es₁ → v₂ = .agg es₂ →
-          es₁.length = es₂.length := by
-        intro hm hty es₁ es₂ hv₁ hv₂
-        subst hv₁ hv₂
-        obtain ⟨scope₁, _, runR₁, hty₁⟩ := run₁ hm _ (.head _)
-        obtain ⟨scope₂, _, runR₂, hty₂⟩ := run₂ hm _ (.head _)
-        obtain ⟨tb₁, htb₁, locOk, hlet₁⟩ := Lower.Sim.typed_let hty₁
-        obtain ⟨tb₂, htb₂, -, hlet₂⟩ := Lower.Sim.typed_let hty₂
-        have runB₁ : TypeSound.Run ⟨width, env o₁, o₁⟩ scope₁ bound st₁.tick :=
-          runR₁.tickSub (fun _ m => by simp [visits, m]) (fun _ m => by simp [Lower.callSites, m])
-        have runB₂ : TypeSound.Run ⟨width, env o₂, o₂⟩ scope₂ bound st₂.tick :=
-          runR₂.tickSub (fun _ m => by simp [visits, m]) (fun _ m => by simp [Lower.callSites, m])
-        have post₁ := TypeSound.exp_ok _ bound scope₁ st₁.tick tb₁ x₁ runB₁ htb₁ hx₁
-        have post₂ := TypeSound.exp_ok _ bound scope₂ st₂.tick tb₂ x₂ runB₂ htb₂ hx₂
-        have pv₁ := post₁.2; rw [s₁] at pv₁
-        have pv₂ := post₂.2; rw [s₂] at pv₂
-        obtain ⟨t₁, ht₁, hok₁⟩ := pv₁
-        obtain ⟨t₂, ht₂, hok₂⟩ := pv₂
-        have hbt₁ : t₁ = ty := (hlet₁ t₁ ht₁).1
-        have hbt₂ : t₂ = ty := (hlet₂ t₂ ht₂).1
-        subst hbt₁ hbt₂
-        cases t₂ with
-        | arr elem len =>
-          have locOk : Check.localTyOk (elem.arr len) = true := by
-            cases hloc : Check.localTyOk (elem.arr len)
-            · simp [Check.typeOf, hloc, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hty₁
-            · rfl
-          have hnr : Lower.Ty.holdsRef (elem.arr len) = false := by
-            simpa [Check.localTyOk] using locOk
-          have f₁ := (hok₁ locOk).fits hnr
-          have f₂ := (hok₂ locOk).fits hnr
-          obtain ⟨_, he₁, hl₁, -⟩ := TypeSound.fits_arr.mp f₁
-          obtain ⟨_, he₂, hl₂, -⟩ := TypeSound.fits_arr.mp f₂
-          cases he₁; cases he₂; omega
-        | _ => simp [Ty.isArr] at hty
       exact
         (okBody _ (pushMode mode ty.isArr) _ _ _ _ _ (by simpa [be] using ho)
               (RelMode.push_free first.rel (by simpa [s₁, Signal.free] using free₁)
-                (by simpa [s₂, Signal.free] using free₂) same arrB)
+                (by simpa [s₂, Signal.free] using free₂) same
+                (fun hm hty => letIn_arrB (run₁ hm) (run₂ hm) hx₁ hx₂ s₁ s₂ hty))
               (typed_letIn_body typed₁ (by cases x₁; simp only at s₁; subst s₁; exact hx₁))
               (typed_letIn_body typed₂ (by cases x₂; simp only at s₂; subst s₂; exact hx₂))
               (fun hm => run_letIn_body (run₁ (by cases mode <;> simp_all [pushMode]))
@@ -1937,8 +1950,8 @@ private theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bou
         lock_keeps first.rel
           (let c := conf be first.rel.rel.holds₁ free₁ s₁ k₁; ⟨c.1, c.2⟩)
           (let c := conf be first.rel.rel.holds₂ free₂ s₂ k₂; ⟨c.1, c.2⟩)
-          (fun hm => agg_body (run₁ hm) hx₁ s₁ k₁)
-          (fun hm => agg_body (run₂ hm) hx₂ s₂ k₂) (by simp [Out.at])
+          (fun hm => letIn_agg_body (run₁ hm) hx₁ s₁ k₁)
+          (fun hm => letIn_agg_body (run₂ hm) hx₂ s₂ k₂) (by simp [Out.at])
 
 /-! ## Terms that branch -/
 
