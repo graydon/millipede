@@ -32,9 +32,9 @@ forwarding).
     `gate: green` 28/28)
   - **Track Hygiene-CtSound (`033680dd` -> `c9fab97d`):** landed on `main` (`CtSound.lean` proofs
     factored to `<= 107` lines; `gate: green` 28/28)
-  - **Track 1C-Part2 (`36a43ea2`):** ready for next `merge-worktree` gate (`F5` — 7 pure-slice
-    syscalls promoted to `mp extern syscall`, `sys.c` hardened with `copy_cstr` + `mp_open_beneath`,
-    `SysShimSpec` + FD `e.call.args`; `850` jobs, `ssh/run.sh` 7/7 PASS, `test-examples: green`)
+  - **Track 1C-Part2 (`36a43ea2`):** in `merge-worktree` gate (`F5` — 7 pure-slice syscalls promoted
+    to `mp extern syscall`, `sys.c` hardened with `copy_cstr` + `mp_open_beneath`, `SysShimSpec`
+    + FD `e.call.args`; `850` jobs, `ssh/run.sh` 7/7 PASS, `test-examples: green`)
   - **Track 2W Pass W1 (`ff8e04ed` -> `e9e86fc3`):** landed on `main` (`WgCookie`, `WgRoute`, `Secret`
     keys + zeroization, cookie load-shedding, `WgProto`/`wg_conforms_send4_bound`; `gate: green`
     28/28)
@@ -61,9 +61,9 @@ forwarding).
   - **Track Perf-CheckSealedAndGrind (`14d1be0c` -> `c9fab97d`):** landed on `main`
     (`grind (abstractProof := true)` + `ShareCommon` + `checkSealed` local cache/fast path;
     `Line` `-41%`, `Ifs` `-37%`; `gate: green` 28/28)
-  - **Track Perf-KeepsFromSpec (`1ea0ea8c`):** ready for next `merge-worktree` gate (Wave 2 #3 —
-    derive `keeps` from `spec` when `Guarded.rel` is in `f.Post`; `SshServer.olean.private` `-29.2%`
-    / `-88.7 MiB`; `852` jobs, `test-multimodule: green`, `test-meta-audit: ok`)
+  - **Track Perf-KeepsFromSpec (`1ea0ea8c`):** in `merge-worktree` gate (Wave 2 #3 — derive
+    `keeps` from `spec` when `Guarded.rel` is in `f.Post`; `SshServer.olean.private` `-29.2%` /
+    `-88.7 MiB`; `852` jobs, `test-multimodule: green`, `test-meta-audit: ok`)
   - **Track Perf-AsyncMpDef (`taskset -c 12-17`):** Wave 3 (#6) — fork `mp def` proofs
     asynchronously via `Command.wrapAsyncAsSnapshot` (`Meta/{Command,Proofs,Registry}.lean`,
     built on `1ea0ea8c`) — running
@@ -113,15 +113,17 @@ forwarding).
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
     workstreams active when `< 90 GiB` is used.
-  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `5a2d1cc4` (2026-12-27T04:36Z,
-    covering `8be06935..5a2d1cc4` via `f3ba1cc9`, skipping `Examples/Crypto/AeadProof.lean`
-    scheduled for deletion): `Core/{Leakage,Noninterference}`, `Compile/Label{Check,Sound*}`,
-    `Link/{Program,Steps}`, `Translate/{Term,Sound}`, `Backend/Pipeline/Opt`, and `Ssh/Transport`
-    are **clean**. Actionable findings queued (70/72 cores currently allocated): (1)
-    `Compile/CtSound.lean` (`033680dd` -> `c9fab97d`, **landed**); (2) `Examples/Ssh/{AeadCipher,Sftp,Crypto,UserAuthCrypto}.lean`
-    (`CipherKeys.{init,zeroize}`, `sshNonceOf{,BE}`, `releaseArr{32,64}`, `widenSlice512`, raw
-    `"ssh-ed25519"` bytes, `decodeSftpBody_canonical` >120 lines, raw `19`/`0x7FFFFFF0`/`16`,
-    duplicate `mp.autoProve`) — fold into **Track 2S Pass S1** alongside `c225c73d` & `6b4aa975`.
+  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `5f708177` (2026-12-27T10:36Z,
+    covering `5a2d1cc4..5f708177` via `65a0a190`): `NEXT-GenericCostBounds` (`Driver.lean`,
+    `CostCalls.lean`), `Hygiene-CtSound` (`CtSound.lean`), `Perf-CheckSealedAndGrind` (`Proofs`/
+    `Keeps`/`Sealed`), `Perf-TranslateAndLoop` (`Derive`/`Translate`/`Loop`/`Term`), and all
+    refactoring commits (`13c0e8eb`, `56200de6`, `68483949`, `028a1804`, `a9d0e1f8`) are **clean**.
+    Actionable findings from `SSH Stage 4` (`d20e2cb9`): `sys.c` constants already resolved in
+    `36a43ea2`; `SshServer`/`SshClient`/`Session` (`serverFailReject`/`clientFailReject`,
+    shell-cleanup/drain dedup, `Session` channel-control helpers, `80`/`24`/`50ms`/`sshGlobalStep`
+    constants, `buildChannelData1024`) and `Lib/Sys.lean` Stage 4 constants (`ttyMakeRaw` termios
+    bitmasks, `VTIME`/`VMIN`, `stdinFd`/`stdoutFd`/`stderrFd`, `'0'`) are queued into **Track 2S
+    Pass S1** alongside `f3ba1cc9`, `c225c73d`, and `6b4aa975`.
   - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `4228ef8a` (2026-12-27T09:48Z,
     covering `66095001..4228ef8a`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
     `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (603 modules audited, 0 findings; 13+4
