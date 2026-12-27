@@ -79,6 +79,32 @@ public structure Rel (labels : Callee → Option FnLabels) (cells : List Cell) (
   /-- the worlds agree on public events -/
   world : publicTrace labels st₁.world = publicTrace labels st₂.world
 
+/-- A store relation extended with fixed-length tracking `lens` for local arrays and references
+to them: non-reference cells flagged in `lens` hold arrays of equal length, and reference cells
+flagged in `lens` hold the same root path into a target cell flagged in `lens`. -/
+public structure RelLens (labels : Callee → Option FnLabels) (cells : List Cell)
+    (lens : List Bool) (st₁ st₂ : State) : Prop where
+  /-- the underlying store relation -/
+  rel : Rel labels cells st₁ st₂
+  /-- every non-reference cell with a fixed length holds arrays of equal length -/
+  arrLen :
+    ∀ (idx : Nat) (c : Cell) (es₁ es₂ : List Val),
+      cells[idx]? = some c → lens[idx]? = some true → c.ref = false →
+        st₁.cells[idx]? = some (.agg es₁) → st₂.cells[idx]? = some (.agg es₂) →
+        es₁.length = es₂.length
+  /-- every reference cell with a fixed length holds the same reference path -/
+  refLen :
+    ∀ (idx : Nat) (c : Cell) (p₁ p₂ : Path),
+      cells[idx]? = some c → lens[idx]? = some true → c.ref = true →
+        st₁.cells[idx]? = some (.ref p₁) → st₂.cells[idx]? = some (.ref p₂) →
+        p₁ = p₂
+  /-- every reference cell with a fixed length points to the root of a fixed-length target cell -/
+  refTarget :
+    ∀ (idx : Nat) (c : Cell) (p : Path),
+      cells[idx]? = some c → lens[idx]? = some true → c.ref = true →
+        (st₁.cells[idx]? = some (.ref p) ∨ st₂.cells[idx]? = some (.ref p)) →
+        p.root < cells.length ∧ p.sel = [] ∧ lens[cells.length - 1 - p.root]? = some true
+
 /-- A run from `st` to `st'` changed no public part of a value cell, no cell holding a reference
 or slice, and no event. This is a `Prop`. -/
 public structure Keeps (cells : List Cell) (st st' : State) : Prop where
@@ -928,6 +954,94 @@ public theorem Rel.pop {labels : Callee → Option FnLabels} {cells : List Cell}
       ∀ {st : State} {v : Val}, st.pop.cells[idx]? = some v → st.cells[idx + 1]? = some v := by
       intro st v hv; simp only [pop_cells] at hv; rw [← hv]; cases st.cells <;> simp
     exact rel.sliceLen (idx + 1) a₁ a₂ s₁ s₂ n₁ n₂ (get g₁) (get g₂)
+
+public theorem RelLens.tick {labels : Callee → Option FnLabels} {cells : List Cell}
+    {lens : List Bool} {st₁ st₂ : State} (r : RelLens labels cells lens st₁ st₂) :
+    RelLens labels cells lens st₁.tick st₂.tick :=
+  ⟨r.rel.tick, r.arrLen, r.refLen, r.refTarget⟩
+
+public theorem RelLens.push {labels : Callee → Option FnLabels} {cells : List Cell}
+    {lens : List Bool} {st₁ st₂ : State} {c : Cell} {b : Bool} {v₁ v₂ : Val}
+    (r : RelLens labels cells lens st₁ st₂)
+    (top₁ : CellOk (c :: cells) 0 c v₁) (top₂ : CellOk (c :: cells) 0 c v₂)
+    (sameRef : c.ref = true → c.label.allSecret = false → v₁ = v₂)
+    (sameVal : c.ref = false → ValAgree c.label v₁ v₂)
+    (slice : ∀ a₁ a₂ s₁ s₂ n₁ n₂, v₁ = .slice a₁ s₁ n₁ → v₂ = .slice a₂ s₂ n₂ → n₁ = n₂)
+    (arr : b = true → c.ref = false → ∀ es₁ es₂, v₁ = .agg es₁ → v₂ = .agg es₂ → es₁.length = es₂.length)
+    (refSame : b = true → c.ref = true → ∀ p₁ p₂, v₁ = .ref p₁ → v₂ = .ref p₂ → p₁ = p₂)
+    (refTgt : b = true → c.ref = true → ∀ p, (v₁ = .ref p ∨ v₂ = .ref p) →
+      p.root < cells.length ∧ p.sel = [] ∧ lens[cells.length - 1 - p.root]? = some true) :
+    RelLens labels (c :: cells) (b :: lens) (st₁.push v₁) (st₂.push v₂) := by
+  refine ⟨r.rel.push top₁ top₂ sameRef sameVal slice, ?_, ?_, ?_⟩
+  · intro idx c' es₁ es₂ hc hl nr g₁ g₂
+    cases idx with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq, push_cells] at hc hl g₁ g₂
+      subst hc hl; exact arr rfl nr es₁ es₂ g₁ g₂
+    | succ idx =>
+      exact r.arrLen idx c' es₁ es₂ (by simpa using hc) (by simpa using hl) nr
+        (by simpa using g₁) (by simpa using g₂)
+  · intro idx c' p₁ p₂ hc hl hr g₁ g₂
+    cases idx with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq, push_cells] at hc hl g₁ g₂
+      subst hc hl; exact refSame rfl hr p₁ p₂ g₁ g₂
+    | succ idx =>
+      exact r.refLen idx c' p₁ p₂ (by simpa using hc) (by simpa using hl) hr
+        (by simpa using g₁) (by simpa using g₂)
+  · intro idx c' p hc hl hr gor
+    cases idx with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq, push_cells] at hc hl gor
+      subst hc hl
+      obtain ⟨hlt, hsel, htgt⟩ := refTgt rfl hr p gor
+      refine ⟨by simp; omega, hsel, ?_⟩
+      rw [show (c :: cells).length - 1 - p.root = (cells.length - 1 - p.root) + 1 by simp; omega]
+      exact htgt
+    | succ idx =>
+      obtain ⟨hlt, hsel, htgt⟩ :=
+        r.refTarget idx c' p (by simpa using hc) (by simpa using hl) hr (by simpa using gor)
+      refine ⟨by simp; omega, hsel, ?_⟩
+      rw [show (c :: cells).length - 1 - p.root = (cells.length - 1 - p.root) + 1 by simp; omega]
+      exact htgt
+
+public theorem RelLens.push_free {labels : Callee → Option FnLabels} {cells : List Cell}
+    {lens : List Bool} {st₁ st₂ : State} {tree : LabelTree} {b : Bool} {v₁ v₂ : Val}
+    (r : RelLens labels cells lens st₁ st₂) (f₁ : refFree v₁ = true) (f₂ : refFree v₂ = true)
+    (agree : ValAgree tree v₁ v₂)
+    (arr : b = true → ∀ es₁ es₂, v₁ = .agg es₁ → v₂ = .agg es₂ → es₁.length = es₂.length) :
+    RelLens labels (⟨tree, false⟩ :: cells) (b :: lens) (st₁.push v₁) (st₂.push v₂) :=
+  r.push ⟨fun _ => f₁, nofun⟩ ⟨fun _ => f₂, nofun⟩ nofun (fun _ => agree)
+    (fun a₁ _ _ _ _ _ h _ => by subst h; simp [pointsBelow] at f₁)
+    (fun hb _ => arr hb) nofun nofun
+
+public theorem RelLens.pop {labels : Callee → Option FnLabels} {cells : List Cell}
+    {lens : List Bool} {st₁ st₂ : State} {c : Cell} {b : Bool}
+    (r : RelLens labels (c :: cells) (b :: lens) st₁ st₂) :
+    RelLens labels cells lens st₁.pop st₂.pop := by
+  have get : ∀ {st : State} {idx : Nat} {v : Val},
+      st.pop.cells[idx]? = some v → st.cells[idx + 1]? = some v := by
+    intro st idx v hv; simp only [pop_cells] at hv; rw [← hv]; cases st.cells <;> simp
+  refine ⟨r.rel.pop, ?_, ?_, ?_⟩
+  · intro idx c' es₁ es₂ hc hl nr g₁ g₂
+    exact r.arrLen (idx + 1) c' es₁ es₂ (by simpa using hc) (by simpa using hl) nr (get g₁) (get g₂)
+  · intro idx c' p₁ p₂ hc hl hr g₁ g₂
+    exact r.refLen (idx + 1) c' p₁ p₂ (by simpa using hc) (by simpa using hl) hr (get g₁) (get g₂)
+  · intro idx c' p hc hl hr gor
+    have gor' : st₁.cells[idx + 1]? = some (.ref p) ∨ st₂.cells[idx + 1]? = some (.ref p) :=
+      gor.elim (fun h => .inl (get h)) (fun h => .inr (get h))
+    obtain ⟨hlt, hsel, htgt⟩ :=
+      r.refTarget (idx + 1) c' p (by simpa using hc) (by simpa using hl) hr gor'
+    have hlt' : p.root < cells.length := by
+      have hp := gor'.elim
+        (fun h => (r.rel.holds₁.cell (idx + 1) c' (.ref p) (by simpa using hc) h).2 hr)
+        (fun h => (r.rel.holds₂.cell (idx + 1) c' (.ref p) (by simpa using hc) h).2 hr)
+      obtain ⟨_, _, ht, lt, -⟩ := hp
+      simp only [Val.target, Option.some.injEq] at ht; subst ht
+      simp only [List.length_cons] at lt; omega
+    refine ⟨hlt', hsel, ?_⟩
+    rw [show (c :: cells).length - 1 - p.root = (cells.length - 1 - p.root) + 1 by simp; omega] at htgt
+    exact htgt
 
 public theorem Keeps.push {cells : List Cell} {st st' : State} {c : Cell} {v : Val}
     (k : Keeps (c :: cells) (st.push v) st') : Keeps cells st st'.pop := by

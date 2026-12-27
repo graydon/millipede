@@ -536,10 +536,13 @@ def elabMpDef : CommandElab := fun stx =>
     modifyEnv fun env => addLocalFn env info
     if stated then
       provePreOfSome info
-    -- `f.keeps` and the clause of atomicity are proved first, so the specification is left the
-    -- `ensures` clause
-    if let some msg← withRef id (proveKeeps info.toFnDecl body) then
-      logErrorAt id msg
+    -- `f.keeps` and the clause of atomicity are proved first, except for an effectful function
+    -- that publishes `keeps`, where `f.spec` already includes `keepsClause` in `f.Post` and
+    -- `f.keeps` is derived from `f.spec` afterwards (falling back to `keepsTactic` if needed)
+    let keepsFromSpec := info.effectful && (← liftTermElabM (publishesKeeps info.toFnDecl))
+    if !keepsFromSpec then
+      if let some msg ← withRef id (proveKeeps info.toFnDecl body) then
+        logErrorAt id msg
     let atomicMsg ←
       if view.atomic then
         Atomic.prove info hints
@@ -551,11 +554,16 @@ def elabMpDef : CommandElab := fun stx =>
           autoTactic info.toFnDecl (← loopWorlds (info.effectful && info.hasNormalForm) body)
               info.callees none (← collectAutoLoopMuts body)
     let tryAuto := info.hasNormalForm && mp.autoProve.get (← getOptions)
-    let specMsg ←
+    let mut specMsg ←
       if tryAuto then
         proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto)
       else
         pure none
+    if keepsFromSpec then
+      if let some msg ← withRef id (proveKeeps info.toFnDecl body) then
+        logErrorAt id msg
+      if tryAuto && specMsg.isSome && (← hasTheorem (info.name ++ `keeps)) then
+        specMsg ← proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto)
     -- what is left to `mp prove` is reported by it, so it gives no warning here
     let deferred := info.hasNormalForm && !tryAuto
     let coreMsgs ←
