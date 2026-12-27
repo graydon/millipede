@@ -9,7 +9,7 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `4a05e519` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,646` LOC
+At `c9fab97d` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,421` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,395` LOC, `examples` is `68,242` LOC, and
 `tests` is `16,987` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
@@ -30,8 +30,11 @@ forwarding).
     forwarding across `Lib/Sys.lean`, `Session.lean`, `SshServer.lean`, `SshClient.lean`, minimal
     `scripts/examples/sys.c`, `scripts/examples/ssh/run.sh`; `doc/plans/ssh.md` retired;
     `gate: green` 28/28)
-  - **Track Hygiene-CtSound (`taskset -c 0-5`):** factor overlong proofs & repeated constant-leakage
-    snippets in `Millipede/Compile/CtSound.lean` — running
+  - **Track Hygiene-CtSound (`033680dd` -> `c9fab97d`):** landed on `main` (`CtSound.lean` proofs
+    factored to `<= 107` lines; `gate: green` 28/28)
+  - **Track 1C-Part2 (`taskset -c 0-5`):** `F5` `sys.c` hardening (`openat2`/`RESOLVE_BENEATH`,
+    embedded-NUL guards, `copy_cstr`) + promote pure-slice Linux syscalls to `mp extern syscall`
+    + `SysShimSpec` (`Lib/Sys.lean`, `scripts/examples/sys.c`, `Target/*/Syscall.lean`) — running
   - **Track 2W Pass W1 (`ff8e04ed` -> `e9e86fc3`):** landed on `main` (`WgCookie`, `WgRoute`, `Secret`
     keys + zeroization, cookie load-shedding, `WgProto`/`wg_conforms_send4_bound`; `gate: green`
     28/28)
@@ -55,9 +58,12 @@ forwarding).
     `gate: green` 28/28)
   - **Track Refactor-ObjectProofs (`13c0e8eb` -> `e17813f4`):** landed on `main` (`-115` LOC
     in `Millipede/Object/`; `gate: green` 28/28)
-  - **Track Perf-CheckSealedAndGrind (`taskset -c 12-17`):** enable `grind (abstractProof := true)`
-    under `checkSealed` + cache checked local constants (`Meta/{Sealed,Proofs,Keeps}.lean`) —
-    running
+  - **Track Perf-CheckSealedAndGrind (`14d1be0c` -> `c9fab97d`):** landed on `main`
+    (`grind (abstractProof := true)` + `ShareCommon` + `checkSealed` local cache/fast path;
+    `Line` `-41%`, `Ifs` `-37%`; `gate: green` 28/28)
+  - **Track Perf-KeepsFromSpec (`taskset -c 12-17`):** Wave 2 (#3) — derive `keeps` from `spec`
+    when `Guarded.rel` is already in `f.Post` (`Meta/{Command,Keeps,Atomic}.lean`, built on
+    `14d1be0c`) — running
   - **Track Refactor-TargetProofs (`cb930022` -> `7d6bbeac`):** landed on `main` (`-239` LOC in
     `Target/{X64,A64}/`; `gate: green` 28/28)
   - **Track Refactor-RVProofs (`e0a26a12` -> `ffd1227f`):** landed on `main` (`-439` LOC in
@@ -73,20 +79,21 @@ forwarding).
     `Compile/LowerSim*`; `gate: green` 28/28)
   - **Track Refactor-LinkProofs (`68483949` -> `4a05e519`):** landed on `main` (`-249` LOC
     across 11 `Millipede/Link/` files; `gate: green` 28/28)
-  - **Track Perf-UnitAndEqLemmas (`taskset -c 6-11`):** fix O(N²) `UnitBridge` + trim unused
-    `.eq_1`/`.eq_def` (`Meta/{Unit,Statements}.lean`) — running
+  - **Track Perf-UnitAndEqLemmas (`7738aad8`):** in `merge-worktree` gate (O(N) `UnitBridge` +
+    trim unused `.eq_1`/`.eq_def`; `Wg.lean` `17m5s -> 13m8s`; `Meta/{Unit,Statements}`)
   - **Track NEXT-GenericCostBounds (`444ec9f8` -> `4a05e519`):** landed on `main` (`145x–384x`
     tighter generic bounds in `Compile/Driver.lean`, `Tests/Programs/CostCalls.lean`;
     `gate: green` 28/28)
-  - **Track Perf-TranslateAndLoop (`taskset -c 18-23`):** cache `fieldOf`/`ctorRecord` in
-    `deriving Data`, read-only `FieldGet`, fix `0...<256` loop WHNF (`Meta/{Derive,Translate,Loop}.lean`,
-    `Translate/Term.lean`) — running
+  - **Track Perf-TranslateAndLoop (`01a1c70b` -> `c9fab97d`):** landed on `main` (`ctorRecord`/
+    `fieldOf` caching, read-only `FieldGet`, `init256` WHNF halved; `gate: green` 28/28)
+  - **Track Perf-OpaqueSetters (`taskset -c 18-23`):** Wave 2 (#5a) — opaque field setters `T.set_f`
+    + `grind` projection lemmas (`Meta/{Derive,Translate}.lean`, built on `01a1c70b`) — running
   - **Track Refactor-FrontCompileProofs (`56200de6` -> `4a05e519`):** landed on `main` (`-324` LOC
     across 11 `Millipede/Compile/` files; `gate: green` 28/28)
-  - **Track Refactor-BackendCoreProofs (`028a1804`):** in `merge-worktree` gate (`-265` LOC across
-    12 `Millipede/Backend/` files)
-  - **Track Refactor-CoreProofs (`a9d0e1f8`):** in `merge-worktree` gate (`-203` LOC across 5
-    `Millipede/Core/` files)
+  - **Track Refactor-BackendCoreProofs (`028a1804` -> `c9fab97d`):** landed on `main` (`-265` LOC
+    across 12 `Millipede/Backend/` files; `gate: green` 28/28)
+  - **Track Refactor-CoreProofs (`a9d0e1f8` -> `c9fab97d`):** landed on `main` (`-203` LOC
+    across 5 `Millipede/Core/` files; `gate: green` 28/28)
   - **Track NEXT-CT-Core (`12b67acb` -> `58e629c2`):** landed on `main` (`Core/Leakage.lean`,
     `Compile/CtSound.lean`, `Tests/CtSound.lean`; `gate: green` 28/28)
   - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
@@ -95,9 +102,9 @@ forwarding).
   - **Track Lib-MlDsaVerifySpec (`taskset -c 30-35`):** pure FIPS 204 verification specs &
     refinement for `mlDsaVerify` / `mlDsaVerify{44,65,87}` (`Lib/Crypto/MlDsa.lean`; Section 4 #9)
     — running
-  - **Track NEXT-SecretArraySliceLen (`taskset -c 42-47`):** track public fixed array length for
-    slices of secret local arrays across whole writes & lending calls (`Compile/LabelCheck.lean`,
-    `Compile/LabelSound*.lean`; `NEXT.md`) — running
+  - **Track NEXT-SecretArraySliceLen (`0fc43414`):** in `merge-worktree` gate (fixed public
+    array length tracking across whole writes & lending calls in `Compile/Label{Check,Sound*}`,
+    `Tests/MetaLabels`; `877` jobs, `test-generated: ok`)
   - **Post-Land Hygiene Cleanup (`00822598` -> `084e17ac`):** landed on `main` (`gate: green` 28/28)
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
@@ -215,13 +222,13 @@ forwarding).
 
 ### Compiler & elaborator performance roadmap (owner-approved, #1–#6)
 
-- **Wave 1 (all 3 running in parallel now):**
-  - **#1 + #2 (`Track Perf-CheckSealedAndGrind`, `e923bc0f`, `taskset -c 12-17`):** `grind (abstractProof := true)` safely under `checkSealed` + local-constant cache / fast path (`Meta/{Sealed,Proofs,Keeps}.lean`).
-  - **#4a (`Track Perf-TranslateAndLoop`, `f97954fd`, `taskset -c 18-23`):** cache `fieldOf`/`ctorRecord` in `deriving Data`, read-only `FieldGet`, fix `0...<256` constant-loop WHNF (`Meta/{Derive,Translate,Loop}.lean`, `Translate/Term.lean`).
-  - **#4b (`Track Perf-UnitAndEqLemmas`, `e93afbb1`, `taskset -c 6-11`):** O(N) `UnitBridge` + trim unused `.eq_1`/`.eq_def` (`Meta/{Unit,Statements}.lean`).
-- **Wave 2 (launch automatically as Wave 1 lands):**
-  - **#3 (`Track Perf-KeepsFromSpec`):** derive `keeps` from `spec` when `Guarded.rel` is already in `f.Post` (`Meta/{Command,Keeps,Atomic}.lean`) — launch right after `#1 + #2` lands.
-  - **#5 elab half (`Track Perf-OpaqueSetters`):** opaque field setters `T.set_f` + `modifies` framing (`Meta/{Derive,Translate,Check,Command}.lean`) — launch right after `#4a` and `#3` land (example-side `ServerRoot` sub-structing folded into `Track 2S Pass S1` after `SSH Stage 4` lands).
+- **Wave 1 (2 landed in queue, 1 running):**
+  - **#1 + #2 (`Track Perf-CheckSealedAndGrind`, `14d1be0c`):** complete (`Line` `-41%`, `Ifs` `-37%`).
+  - **#4a (`Track Perf-TranslateAndLoop`, `01a1c70b`):** complete (`bench` `15.8s -> 11.2s`, `init256` WHNF halved).
+  - **#4b (`Track Perf-UnitAndEqLemmas`, `7738aad8`):** complete (`Wg.lean` `17m5s -> 13m8s`, `test-meta-audit: ok`).
+- **Wave 2 (running in parallel):**
+  - **#3 (`Track Perf-KeepsFromSpec`, `e5c2fe73`, `taskset -c 12-17`):** derive `keeps` from `spec` when `Guarded.rel` is already in `f.Post` (`Meta/{Command,Keeps,Atomic}.lean`, built on `14d1be0c`) — running.
+  - **#5a (`Track Perf-OpaqueSetters`, `388e6dad`, `taskset -c 18-23`):** opaque field setters `T.set_f` + `grind` projection lemmas (`Meta/{Derive,Translate}.lean`, built on `01a1c70b`) — running (example-side `ServerRoot` sub-structing folded into `Track 2S Pass S1`).
 - **Wave 3 (launch after Wave 2 settles on `Meta/Command.lean`):**
   - **#6 (`Track Perf-AsyncMpDef`):** fork `mp def` proofs asynchronously via `Command.wrapAsyncAsSnapshot` (`Meta/{Command,Proofs,Registry}.lean`).
 
