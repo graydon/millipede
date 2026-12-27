@@ -9,7 +9,7 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `70aedeea` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,390` LOC
+At `88084899` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,633` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,842` LOC, `examples` is `68,242` LOC, and
 `tests` is `17,082` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
@@ -64,9 +64,9 @@ forwarding).
   - **Track Perf-KeepsFromSpec (`1ea0ea8c` -> `70aedeea`):** landed on `main` (Wave 2 #3 — derive
     `keeps` from `spec` when `Guarded.rel` is in `f.Post`; `SshServer.olean.private` `-29.2%` /
     `-88.7 MiB`; `gate: green` 28/28, `test-elab-time` `26s`)
-  - **Track Perf-AsyncMpDef (`500bd9ec`):** in `merge-worktree` gate (Wave 3 #6 — fork `mp def`
-    proofs asynchronously via `Command.wrapAsyncAsSnapshot`; `SshServer.lean` `~5m`, `Line` `25.1s`,
-    `872` jobs, `test-multimodule: green`, `test-meta-audit: ok`)
+  - **Track Perf-AsyncMpDef (`500bd9ec` -> `88084899`):** landed on `main` (Wave 3 #6 — fork `mp def`
+    proofs asynchronously via `Command.wrapAsyncAsSnapshot`; `gate: green` 28/28, `test-elab-time`
+    `28s`)
   - **Track Refactor-TargetProofs (`cb930022` -> `7d6bbeac`):** landed on `main` (`-239` LOC in
     `Target/{X64,A64}/`; `gate: green` 28/28)
   - **Track Refactor-RVProofs (`e0a26a12` -> `ffd1227f`):** landed on `main` (`-439` LOC in
@@ -89,9 +89,9 @@ forwarding).
     `gate: green` 28/28)
   - **Track Perf-TranslateAndLoop (`01a1c70b` -> `c9fab97d`):** landed on `main` (`ctorRecord`/
     `fieldOf` caching, read-only `FieldGet`, `init256` WHNF halved; `gate: green` 28/28)
-  - **Track Perf-OpaqueSetters (`254f53e3`):** in `merge-worktree` gate with `Perf-AsyncMpDef`
-    (Wave 2 #5a — opaque `T.set_<f>` + `dsimproc setterProj`; `SshServer` `~24m -> ~12m`,
-    `.olean.private` `300M -> 97M` / `3.1×` smaller, `SshClient` `188M -> 76M` / `2.5×` smaller)
+  - **Track Perf-OpaqueSetters (`254f53e3` -> `88084899`):** landed on `main` (Wave 2 #5a — opaque
+    `T.set_<f>` + `dsimproc setterProj` + `paramsHaveSetters`; `SshServer` `~24m -> ~12m`,
+    `.olean.private` `300M -> 97M` / `3.1×` smaller, `SshClient` `188M -> 76M`; `gate: green` 28/28)
   - **Track Refactor-FrontCompileProofs (`56200de6` -> `4a05e519`):** landed on `main` (`-324` LOC
     across 11 `Millipede/Compile/` files; `gate: green` 28/28)
   - **Track Refactor-BackendCoreProofs (`028a1804` -> `c9fab97d`):** landed on `main` (`-265` LOC
@@ -232,11 +232,11 @@ forwarding).
   - **#1 + #2 (`Track Perf-CheckSealedAndGrind`, `14d1be0c` -> `c9fab97d`):** landed (`Line` `-41%`, `Ifs` `-37%`).
   - **#4a (`Track Perf-TranslateAndLoop`, `01a1c70b` -> `c9fab97d`):** landed (`bench` `15.8s -> 11.2s`, `init256` WHNF halved).
   - **#4b (`Track Perf-UnitAndEqLemmas`, `7738aad8` -> `70aedeea`):** landed (`Wg.lean` `17m5s -> 13m8s`).
-- **Wave 2:**
+- **Wave 2 (landed on main):**
   - **#3 (`Track Perf-KeepsFromSpec`, `1ea0ea8c` -> `70aedeea`):** landed (`SshServer.olean.private` `-29.2%` / `-88.7 MiB`).
-  - **#5a (`Track Perf-OpaqueSetters`, `254f53e3`):** complete (`SshServer` `~24m -> ~12m`, `.olean.private` `300M -> 97M`, `SshClient` `188M -> 76M`, `test-meta-audit: ok`, `test-multimodule: green`).
-- **Wave 3:**
-  - **#6 (`Track Perf-AsyncMpDef`, `500bd9ec`):** in `merge-worktree` gate (`SshServer.lean` `~5m`, `Line` `25.1s`, `test-multimodule: green`, `test-meta-audit: ok`).
+  - **#5a (`Track Perf-OpaqueSetters`, `254f53e3` -> `88084899`):** landed (`SshServer` `~24m -> ~12m`, `.olean.private` `300M -> 97M`, `SshClient` `188M -> 76M`; example-side `ServerRoot` sub-structing folded into `Track 2S Pass S1`).
+- **Wave 3 (landed on main):**
+  - **#6 (`Track Perf-AsyncMpDef`, `500bd9ec` -> `88084899`):** landed (`Command.wrapAsyncAsSnapshot`, `test-elab-time` `28s`, `gate: green` 28/28).
 
 ## Resource and memory cap
 
