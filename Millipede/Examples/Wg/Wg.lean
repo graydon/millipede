@@ -838,6 +838,7 @@ mp prove wgInit by
        first | done | exact True.intro | omega | grind)
 
 mp program wg units [Millipede.Lib.Sys, Millipede.Lib.Io, Millipede.Lib.Args, Millipede.Lib.Bytes,
+  Millipede.Lib.Writer, Millipede.Lib.Codec,
   Millipede.Examples.Crypto.CtA, Millipede.Examples.Crypto.Poly1305,
   Millipede.Examples.Crypto.Aead, Millipede.Examples.Crypto.Blake2s, Millipede.Examples.Crypto.Hkdf,
   Millipede.Examples.Crypto.Field25519, Millipede.Examples.Crypto.X25519, Millipede.Examples.Wg.WgNoise,
