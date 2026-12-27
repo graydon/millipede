@@ -240,7 +240,7 @@ its value only when `expose` holds, and otherwise only its type. It is compiled 
 `meta import`, so a definition that holds a body, which only proofs and the module itself read,
 is added to the kernel alone. -/
 def addMpDef (name : Name) (type value : Expr) (expose : Bool := false) (compile : Bool := true)
-    (unfoldLast := false) : TermElabM Unit := do
+    (unfoldLast := false) (eqnLemmas : Bool := false) : TermElabM Unit := do
   -- a definition with opaque hints is unfolded after any other, so that the kernel compares a
   -- call of a function by its arguments before it looks into the function's body
   let hints := if unfoldLast then .opaque else .abbrev
@@ -250,9 +250,10 @@ def addMpDef (name : Name) (type value : Expr) (expose : Bool := false) (compile
         addAndCompile decl
       else
         addDecl decl
-  enableRealizationsForConst name
-  unless expose do
-    addEqnLemmas name
+  if expose || eqnLemmas || (name matches .str _ "core") then
+    enableRealizationsForConst name
+    unless expose do
+      addEqnLemmas name
 
 /-- An identifier for the declaration with the full name `name`, which a generated command
 defines at that name whatever namespace is open. -/
@@ -477,7 +478,7 @@ importing module sees its value only when `expose` holds, and the equation lemma
 it does not see are added as private theorems. It has no declaration range, which would change
 with the text of the body. -/
 def addStatement (name : Name) (type value : Expr) (expose : Bool)
-    (noncomputable_ : Bool := false) : TermElabM Unit := do
+    (noncomputable_ : Bool := false) (eqnLemmas : Bool := false) : TermElabM Unit := do
   let hints := .regular (getMaxHeight (← getEnv) value + 1)
   withExporting (isExporting := expose) do
       let decl := .defnDecl { name, levelParams := [], type, value, hints, safety := .safe }
@@ -486,9 +487,10 @@ def addStatement (name : Name) (type value : Expr) (expose : Bool)
         modifyEnv (addNoncomputable · name)
       else
         addAndCompile decl
-  enableRealizationsForConst name
-  unless expose do
-    addEqnLemmas name
+  if expose || eqnLemmas || (name matches .str _ "core") then
+    enableRealizationsForConst name
+    unless expose do
+      addEqnLemmas name
 
 /-- A triple about an effectful function's normal form `fn` from its precondition to `post`, which
 reads the run's context, the world before the call, the arguments and the result: for every run
@@ -671,7 +673,7 @@ def defineAlias (info : FnDecl) (hidden : Name) : CommandElabM Unit :=
             let args := vars ++ world ++ xs
             return (← mkForallFVars args (← mkAppM ``Option #[← info.nfResultExpr]),
                 ← mkLambdaFVars args (← mkAppM hidden (world ++ xs)))
-    addStatement info.name type value (expose := false) (noncomputable_ := true)
+    addStatement info.name type value (expose := false) (noncomputable_ := true) (eqnLemmas := true)
 
 /-- Define the normal form `f` from `typed`, the type and value of the partially evaluated
 denotation of its body's typed term. The body is held by a private definition with a hidden name,
@@ -685,7 +687,7 @@ def defineNormalForm (info : FnDecl) (typed : Expr × Expr) : CommandElabM Unit 
       let value ←
         lambdaTelescope value fun xs b => do
             mkLambdaFVars xs (← withStandardAxioms b)
-      addMpDef hidden type value (compile := false) (unfoldLast := true)
+      addMpDef hidden type value (compile := false) (unfoldLast := true) (eqnLemmas := true)
   defineAlias info hidden
 
 /-- The Core contract `f.coreSpec` of an effectful function, `Effect.spec` over the tuple of its
@@ -822,6 +824,7 @@ def defineObligations (info : LocalFn) : TermElabM Unit := do
                             #[← mkEq sym (mkStrLit s), ← mkAppM ``Option.some #[spec], acc])
         return (← mkForallFVars gs (Lean.mkConst ``Millipede.Core.Specs), ← mkLambdaFVars gs specs)
   addStatement (name ++ `specs) specsTy specs (expose := false) (noncomputable_ := true)
+    (eqnLemmas := true)
   let core := Lean.mkConst (coreName env name)
   for (part, pred) in
     [(`SafeGoal, ``Millipede.Core.Fn.Safe), (`Contract, ``Millipede.Core.Fn.Satisfies)] do
