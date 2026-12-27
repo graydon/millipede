@@ -5,6 +5,7 @@ public import Millipede.Tests.CoreSem
 public import Millipede.Tests.FrontLower
 public import Millipede.Tests.X64Sem
 public import Millipede.Tests.Axioms
+public import Millipede.Tests.TranslateFits
 public import Millipede.Tests.FrontCheck
 public import Millipede.Tests.E2EPrograms
 public import Millipede.Tests.FrontInline
