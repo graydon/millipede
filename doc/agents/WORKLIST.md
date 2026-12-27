@@ -53,8 +53,8 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
     (`MachO*`, `Pe*`, `Dwarf`, `Link`) proofs (strictly negative LOC) — running
   - **Track Refactor-TargetProofs (`cb930022` -> `7d6bbeac`):** landed on `main` (`-239` LOC in
     `Target/{X64,A64}/`; `gate: green` 28/28)
-  - **Track Refactor-RVProofs (`taskset -c 18-23`):** deduplicate & shrink `Target/RV*`
-    (`RV/`, `RV32/`, `RV64/`) proofs (strictly negative LOC) — running
+  - **Track Refactor-RVProofs (`e0a26a12`):** completed on branch (`-439` LOC in `Target/RV*`); queued
+    for `merge-worktree` after `task-2075`
   - **Track NEXT-CT-Lower (`taskset -c 24-29`):** extend Core leakage-trace noninterference
     through `lower` to `Flat` (`Backend/FlatLeakage.lean`, `Compile/LowerCt.lean`,
     `Tests/LowerCt.lean`) — running
