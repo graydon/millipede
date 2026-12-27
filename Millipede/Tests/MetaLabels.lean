@@ -706,23 +706,12 @@ example :
   with_unfolding_all decide
 
 -- Returning a secret element from the local array as public is still refused.
-private def secretU8PublicU8Labels : FnLabels :=
-  { vars := 0
-    params := [{ secret := true }]
-    finals := []
-    result := { secret := false }
-    effectful := false
-    slices := [false]
-    paramTrees := [some (.leaf { secret := true })]
-    finalTrees := []
-    resultTree := some (.leaf { secret := false }) }
-
 private def secretLocalArrElemLeakFn : Fn :=
   { name := "secretLocalArrElemLeak"
     sig := { params := [.scalar .u8], result := .scalar .u8 }
     body := .letIn secretArr4Ty (mkSecretArr4 0) (.read (.index (.var 0) (.lit .usize 0))) }
 
-example : (fnOk (fun _ => none) secretLocalArrElemLeakFn secretU8PublicU8Labels).isOk = false := by
+example : (fnOk (fun _ => none) secretLocalArrElemLeakFn secretU8PublicUsizeLabels).isOk = false := by
   with_unfolding_all decide
 
 -- Slicing a secret local array at a secret bound makes the slice length secret.

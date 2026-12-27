@@ -637,6 +637,72 @@ private theorem paramCells_getElem? {tys : List Ty} {trees : List LabelTree} {k 
         exact ⟨ty, t, rfl, rfl, hc.symm⟩
       | succ k => exact ih (by simpa [paramCells] using hc)
 
+private theorem targetLens_length {tys : List Ty} {trees : List LabelTree}
+    (len : trees.length = tys.length) :
+    (targetLens tys).length = (targetCells tys trees).length := by
+  induction tys generalizing trees with
+  | nil => simp [targetLens, targetCells]
+  | cons ty tys ih =>
+    cases trees with
+    | nil => simp at len
+    | cons t ts =>
+      simp only [List.length_cons, Nat.succ.injEq] at len
+      by_cases hbr : ty.isByRef <;> simpa [targetLens, targetCells, hbr] using ih len
+
+private theorem entryLens_split {tys : List Ty} {trees : List LabelTree}
+    {args₁ args₂ : List Val} {e₁ e₂ : EntryCells} {idx : Nat} {c : Cell}
+    (len : trees.length = tys.length)
+    (ok₁ : EntryOk 0 tys trees args₁ e₁) (ok₂ : EntryOk 0 tys trees args₂ e₂)
+    (hc : (LabelCheck.entryCells tys trees)[idx]? = some c)
+    (hl : (LabelCheck.entryLens tys)[idx]? = some true) :
+    let lvl := (targetCells tys trees).length + (paramCells tys trees).length - 1 - idx
+    (lvl < (targetCells tys trees).length ∧ c.ref = false ∧
+      (targetLens tys)[lvl]? = some true ∧
+      (e₁.params.reverse ++ e₁.targets.reverse)[idx]? = e₁.targets[lvl]? ∧
+      (e₂.params.reverse ++ e₂.targets.reverse)[idx]? = e₂.targets[lvl]?) ∨
+    (∃ k : Nat, (paramLens tys)[k]? = some true ∧
+      tys[k]?.map Ty.isByRef = some c.ref ∧
+      (e₁.params.reverse ++ e₁.targets.reverse)[idx]? = e₁.params[k]? ∧
+      (e₂.params.reverse ++ e₂.targets.reverse)[idx]? = e₂.params[k]?) := by
+  have len_t := targetLens_length len
+  have len_p : (paramLens tys).length = (paramCells tys trees).length := by
+    simp [paramLens, paramCells, len]
+  rw [entryCells_eq] at hc; rw [entryLens_eq] at hl
+  have lt : idx < (targetCells tys trees ++ paramCells tys trees).length := by
+    have h := (List.getElem?_eq_some_iff.mp hc).1
+    simp only [List.length_reverse, List.length_append] at h ⊢; omega
+  rw [List.getElem?_reverse (by simpa using lt)] at hc
+  rw [List.getElem?_reverse (by simpa [len_t, len_p] using lt)] at hl
+  simp only [List.length_append, len_t, len_p] at hc hl
+  have rev₁ : (e₁.targets ++ e₁.params).reverse[idx]? =
+      (e₁.targets ++ e₁.params)[(targetCells tys trees).length + (paramCells tys trees).length - 1 - idx]? := by
+    rw [List.getElem?_reverse (by simpa [ok₁.targets, ok₁.params] using lt)]
+    simp only [List.length_append, ok₁.targets, ok₁.params]
+  have rev₂ : (e₂.targets ++ e₂.params).reverse[idx]? =
+      (e₂.targets ++ e₂.params)[(targetCells tys trees).length + (paramCells tys trees).length - 1 - idx]? := by
+    rw [List.getElem?_reverse (by simpa [ok₂.targets, ok₂.params] using lt)]
+    simp only [List.length_append, ok₂.targets, ok₂.params]
+  let lvl := (targetCells tys trees).length + (paramCells tys trees).length - 1 - idx
+  by_cases hlt : lvl < (targetCells tys trees).length
+  · left
+    rw [List.getElem?_append_left hlt] at hc
+    have cref : c.ref = false := by
+      obtain ⟨_, -, rfl⟩ := List.mem_map.mp (List.mem_of_getElem? hc); rfl
+    rw [List.getElem?_append_left (by rw [len_t]; exact hlt)] at hl
+    rw [List.getElem?_append_left (by rw [ok₁.targets]; exact hlt)] at rev₁
+    rw [List.getElem?_append_left (by rw [ok₂.targets]; exact hlt)] at rev₂
+    rw [List.reverse_append] at rev₁ rev₂
+    exact ⟨hlt, cref, hl, rev₁, rev₂⟩
+  · right
+    rw [List.getElem?_append_right (by omega)] at hc
+    rw [List.getElem?_append_right (by rw [len_t]; omega), len_t] at hl
+    rw [List.getElem?_append_right (by rw [ok₁.targets]; omega), ok₁.targets] at rev₁
+    rw [List.getElem?_append_right (by rw [ok₂.targets]; omega), ok₂.targets] at rev₂
+    rw [List.reverse_append] at rev₁ rev₂
+    obtain ⟨ty, _, hty, _, rfl⟩ := paramCells_getElem? hc
+    exact ⟨lvl - (targetCells tys trees).length, hl, Option.map_eq_some_iff.mpr ⟨ty, hty, rfl⟩,
+      rev₁, rev₂⟩
+
 /-- **Two runs' stores at entry are related with fixed-length tracking**. -/
 private theorem start_rel_lens {labels : Callee → Option FnLabels} {tys : List Ty}
     {trees : List LabelTree} {args₁ args₂ : List Val} {e₁ e₂ : EntryCells} {w₁ w₂ : World}
@@ -653,101 +719,24 @@ private theorem start_rel_lens {labels : Callee → Option FnLabels} {tys : List
   have rel := start_rel len agree shape free₁ free₂ h₁ h₂ world
   obtain ⟨ok₁, ok₂, -, -, -⟩ := entry_rel len agree shape free₁ free₂ h₁ h₂
   obtain ⟨tArr, pArr, pRef, pTgt⟩ := entryLens_rel fit₁ fit₂ h₁ h₂
-  have len_t : (targetLens tys).length = (targetCells tys trees).length := by
-    clear pTgt pRef pArr tArr h₁ h₂ fit₁ fit₂ shape agree rel ok₁ ok₂
-    induction tys generalizing trees with
-    | nil => simp [targetLens, targetCells]
-    | cons ty tys ih =>
-      cases trees with
-      | nil => simp at len
-      | cons t ts =>
-        simp only [List.length_cons, Nat.succ.injEq] at len
-        by_cases hbr : ty.isByRef
-        · simpa [targetLens, targetCells, hbr] using ih len
-        · simpa [targetLens, targetCells, hbr] using ih len
-  have len_p : (paramLens tys).length = (paramCells tys trees).length := by
-    simp [paramLens, paramCells, len]
   refine ⟨rel, ?_, ?_, ?_⟩
   · intro idx c es₁ es₂ hc hl nr g₁ g₂
-    rw [entryCells_eq] at hc; rw [entryLens_eq] at hl
-    rw [← List.reverse_append] at g₁ g₂
-    have lt : idx < (targetCells tys trees ++ paramCells tys trees).length := by
-      have h := (List.getElem?_eq_some_iff.mp hc).1
-      simp only [List.length_reverse, List.length_append] at h ⊢; omega
-    rw [List.getElem?_reverse (by simpa using lt)] at hc
-    rw [List.getElem?_reverse (by simpa [len_t, len_p] using lt)] at hl
-    simp only [List.length_append, len_t, len_p] at hc hl
-    simp only at g₁ g₂
-    rw [List.getElem?_reverse (by simpa [ok₁.targets, ok₁.params] using lt)] at g₁
-    simp only [List.length_append, ok₁.targets, ok₁.params] at g₁
-    rw [List.getElem?_reverse (by simpa [ok₂.targets, ok₂.params] using lt)] at g₂
-    simp only [List.length_append, ok₂.targets, ok₂.params] at g₂
-    let lvl := (targetCells tys trees).length + (paramCells tys trees).length - 1 - idx
-    by_cases hlt : lvl < (targetCells tys trees).length
-    · rw [List.getElem?_append_left (by rw [len_t]; exact hlt)] at hl
-      rw [List.getElem?_append_left (by rw [ok₁.targets]; exact hlt)] at g₁
-      rw [List.getElem?_append_left (by rw [ok₂.targets]; exact hlt)] at g₂
-      exact tArr lvl es₁ es₂ hl g₁ g₂
-    · rw [List.getElem?_append_right (by omega)] at hc
-      rw [List.getElem?_append_right (by rw [len_t]; omega), len_t] at hl
-      rw [List.getElem?_append_right (by rw [ok₁.targets]; omega), ok₁.targets] at g₁
-      rw [List.getElem?_append_right (by rw [ok₂.targets]; omega), ok₂.targets] at g₂
-      have hbr : tys[lvl - (targetCells tys trees).length]?.map (·.isByRef) = some false := by
-        obtain ⟨ty, _, hty, _, rfl⟩ := paramCells_getElem? hc
-        exact Option.map_eq_some_iff.mpr ⟨ty, hty, nr⟩
-      exact pArr _ es₁ es₂ hl hbr g₁ g₂
+    rcases entryLens_split len ok₁ ok₂ hc hl with ⟨-, -, hl', g₁', g₂'⟩ | ⟨k, hl', hbr, g₁', g₂'⟩
+    · exact tArr _ es₁ es₂ hl' (g₁'.symm.trans g₁) (g₂'.symm.trans g₂)
+    · exact pArr k es₁ es₂ hl' (by simpa [nr] using hbr) (g₁'.symm.trans g₁) (g₂'.symm.trans g₂)
   · intro idx c p₁ p₂ hc hl hr g₁ g₂
-    rw [entryCells_eq] at hc; rw [entryLens_eq] at hl
-    rw [← List.reverse_append] at g₁ g₂
-    have lt : idx < (targetCells tys trees ++ paramCells tys trees).length := by
-      have h := (List.getElem?_eq_some_iff.mp hc).1
-      simp only [List.length_reverse, List.length_append] at h ⊢; omega
-    rw [List.getElem?_reverse (by simpa using lt)] at hc
-    rw [List.getElem?_reverse (by simpa [len_t, len_p] using lt)] at hl
-    simp only [List.length_append, len_t, len_p] at hc hl
-    simp only at g₁ g₂
-    rw [List.getElem?_reverse (by simpa [ok₁.targets, ok₁.params] using lt)] at g₁
-    simp only [List.length_append, ok₁.targets, ok₁.params] at g₁
-    rw [List.getElem?_reverse (by simpa [ok₂.targets, ok₂.params] using lt)] at g₂
-    simp only [List.length_append, ok₂.targets, ok₂.params] at g₂
-    let lvl := (targetCells tys trees).length + (paramCells tys trees).length - 1 - idx
-    by_cases hlt : lvl < (targetCells tys trees).length
-    · rw [List.getElem?_append_left hlt] at hc
-      obtain ⟨_, -, rfl⟩ := List.mem_map.mp (List.mem_of_getElem? hc); cases hr
-    · rw [List.getElem?_append_right (by omega)] at hc
-      rw [List.getElem?_append_right (by rw [len_t]; omega), len_t] at hl
-      rw [List.getElem?_append_right (by rw [ok₁.targets]; omega), ok₁.targets] at g₁
-      rw [List.getElem?_append_right (by rw [ok₂.targets]; omega), ok₂.targets] at g₂
-      have hbr : tys[lvl - (targetCells tys trees).length]?.map (·.isByRef) = some true := by
-        obtain ⟨ty, _, hty, _, rfl⟩ := paramCells_getElem? hc
-        exact Option.map_eq_some_iff.mpr ⟨ty, hty, hr⟩
-      exact pRef _ p₁ p₂ hl hbr g₁ g₂
+    rcases entryLens_split len ok₁ ok₂ hc hl with ⟨-, cref, -⟩ | ⟨k, hl', hbr, g₁', g₂'⟩
+    · simp [hr] at cref
+    · exact pRef k p₁ p₂ hl' (by simpa [hr] using hbr) (g₁'.symm.trans g₁) (g₂'.symm.trans g₂)
   · intro idx c p hc hl hr gor
-    rw [entryCells_eq] at hc; rw [entryLens_eq] at hl
-    dsimp only at gor
-    rw [← List.reverse_append, ← List.reverse_append] at gor
-    have lt : idx < (targetCells tys trees ++ paramCells tys trees).length := by
-      have h := (List.getElem?_eq_some_iff.mp hc).1
-      simp only [List.length_reverse, List.length_append] at h ⊢; omega
-    rw [List.getElem?_reverse (by simpa using lt)] at hc
-    rw [List.getElem?_reverse (by simpa [len_t, len_p] using lt)] at hl
-    simp only [List.length_append, len_t, len_p] at hc hl
-    rw [List.getElem?_reverse (by simpa [ok₁.targets, ok₁.params] using lt)] at gor
-    simp only [List.length_append, ok₁.targets, ok₁.params] at gor
-    rw [List.getElem?_reverse (by simpa [ok₂.targets, ok₂.params] using lt)] at gor
-    simp only [List.length_append, ok₂.targets, ok₂.params] at gor
-    let lvl := (targetCells tys trees).length + (paramCells tys trees).length - 1 - idx
-    by_cases hlt : lvl < (targetCells tys trees).length
-    · rw [List.getElem?_append_left hlt] at hc
-      obtain ⟨_, -, rfl⟩ := List.mem_map.mp (List.mem_of_getElem? hc); cases hr
-    · rw [List.getElem?_append_right (by omega)] at hc
-      rw [List.getElem?_append_right (by rw [len_t]; omega), len_t] at hl
-      rw [List.getElem?_append_right (by rw [ok₁.targets]; omega), ok₁.targets] at gor
-      rw [List.getElem?_append_right (by rw [ok₂.targets]; omega), ok₂.targets] at gor
-      have hbr : tys[lvl - (targetCells tys trees).length]?.map (·.isByRef) = some true := by
-        obtain ⟨ty, _, hty, _, rfl⟩ := paramCells_getElem? hc
-        exact Option.map_eq_some_iff.mpr ⟨ty, hty, hr⟩
-      obtain ⟨j, rfl, hj⟩ := pTgt _ p hl hbr gor
+    rcases entryLens_split len ok₁ ok₂ hc hl with ⟨-, cref, -⟩ | ⟨k, hl', hbr, g₁', g₂'⟩
+    · simp [hr] at cref
+    · dsimp only at gor
+      rw [g₁', g₂'] at gor
+      obtain ⟨j, rfl, hj⟩ := pTgt k p hl' (by simpa [hr] using hbr) gor
+      have len_t := targetLens_length len
+      have len_p : (paramLens tys).length = (paramCells tys trees).length := by
+        simp [paramLens, paramCells, len]
       have jlt : j < (targetCells tys trees).length := by
         rw [← len_t]; exact (List.getElem?_eq_some_iff.mp hj).1
       refine ⟨by rw [entryCells_eq, List.length_reverse, List.length_append]; simp only; omega, rfl, ?_⟩
