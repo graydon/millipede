@@ -10,9 +10,9 @@ in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `58e629c2` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `137,805` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,204` LOC, `examples` is `65,630` LOC, and
-`tests` is `16,732` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+At `e9e86fc3` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,021` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,204` LOC, `examples` is `67,334` LOC, and
+`tests` is `16,749` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
 
@@ -28,8 +28,12 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
     `poll` multiplexing loop) (`taskset -c 0-5`) — running
-  - **Track 2W Pass W1 (`ff8e04ed`) + Track NEXT-CostSized (`50de197a`) + `Driver.costFactor` cleanup
-    (`3a1a4f4d`):** batched in `merge-worktree` gate (`task-1925`)
+  - **Track 2W Pass W1 (`ff8e04ed` -> `e9e86fc3`):** landed on `main` (`WgCookie`, `WgRoute`, `Secret`
+    keys + zeroization, cookie load-shedding, `WgProto`/`wg_conforms_send4_bound`; `gate: green`
+    28/28)
+  - **Track 2W Pass W2 (`taskset -c 64-69`):** `C1` `Noise_IKpsk2` pure-spec refinement, `C2`/`C3`
+    `Headline.Holds` trace lifts, `C5` two-peer UDP coupling, and `F1` invalid-datagram
+    non-mutation (`Millipede/Examples/Wg/`) — running
   - **Track 2S-Prep (`f818d0af` -> `58e629c2`):** landed on `main` (`E5.1`, `A3.4`, `A3.1`, `B3`,
     `B2`, `D2`, `A4`, `A2` across `AeadProof.lean` & `Examples/Ssh/*`; `gate: green` 28/28)
   - **Track 1B-Crc32 (`3b7ff7f4` -> `0d13db3a`):** landed on `main` (`Lib/Crc32.lean` extracted;
@@ -39,7 +43,8 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
     generalization (removing `info.perField` bypass in `Compile/LabelCheck.lean`) — running
   - **Track NEXT-CostBounds (`3554f312` -> `910e6c8c`):** landed on `main` (`SelKit.maxInstrLen`
     step bounds, `Link.steps_le_machineBound`, `crc32` cost `2^30 -> 2^27`; `gate: green` 28/28)
-  - **Track NEXT-CostSized (`50de197a`):** batched in `merge-worktree` gate (`task-1925`)
+  - **Track NEXT-CostSized (`50de197a` -> `e9e86fc3`):** landed on `main` (`Core/CostSized{,Proofs}`
+    + `Tests/Programs/CostSized`, `generated.txt` +44 lines; `gate: green` 28/28)
   - **Track NEXT-CrossModuleExternCheck (`taskset -c 12-17`):** refuse conflicting extern event
     classes / C bounds across sibling modules (`Meta/Program`, `Meta/Events`, `Link/`, `Tests/`) —
     running
