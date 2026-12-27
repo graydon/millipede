@@ -33,31 +33,15 @@ public theorem step_returned {L : Type} [DecidableEq L] {wordBits : Nat} {settin
   | running _ => cases hleave
   | returned _ =>
     cases hget : code[state.pc]? with
-    | none =>
-      rw [Backend.step_none _ hget] at hstep; cases hstep
+    | none => rw [Backend.step_none _ hget] at hstep; cases hstep
     | some instr =>
-      cases instr
-      case ret vals =>
-        rw [Backend.step_ret _ hget] at hstep
-        simp only [Lin.Config.leave, Option.some.injEq, Lin.Config.returned.injEq] at hstep hleave
-        subst hstep
-        exact ⟨vals, rfl, by rw [← hleave], by rw [← hleave], by rw [← hleave]⟩
-      case mov | bin | frameAddr | label | tick =>
-        simp only [Lin.step, hget, Lin.State.next] at hstep; cases hstep
-      case load | store | loadIdx | storeIdx |
-        jmp =>
-        simp only [Lin.step, hget, Lin.State.next, Lin.State.jump, Option.map_eq_some_iff] at hstep
-        cases hstep.choose_spec.2
-      case jnz | jcmp =>
-        simp only [Lin.step, hget, Lin.State.next, Lin.State.jump] at hstep
-        split at hstep
-        · obtain ⟨_, -, e⟩ := Option.map_eq_some_iff.mp hstep; cases e
-        · cases hstep
-      case call | syscall =>
-        simp only [Lin.step, hget] at hstep
-        split at hstep
-        · cases hstep
-        · simp only [Option.map_eq_some_iff] at hstep; cases hstep.choose_spec.2
+      cases instr <;> simp only [Lin.step, hget, Lin.State.next, Lin.State.jump] at hstep <;>
+        (repeat' split at hstep) <;>
+        simp only [Lin.Config.leave, Option.map_eq_some_iff, Option.some.injEq,
+          Lin.Config.returned.injEq, reduceCtorEq] at hstep hleave <;>
+        first
+        | (obtain ⟨_, _, hstep⟩ := hstep; cases hstep)
+        | (subst hstep; exact ⟨_, rfl, by rw [← hleave], by rw [← hleave], by rw [← hleave]⟩)
 
 /-- What the pattern of a return is: the results, as many as the result registers take, moved
 at once, then the epilogue and the return. -/
@@ -97,13 +81,8 @@ private theorem return_moves {t : SelTarget} (laws : t.Laws) (patterns : t.Patte
   have live := (liveAt laws ok hget).reads
   have useIn : ∀ v ∈ vals, ∀ l, v = .loc l → l ∈ usesOf (Lin.Instr.ret vals) := fun v hv l e =>
     List.mem_flatMap.mpr ⟨v, hv, by simp [e, operandLocs]⟩
-  have argsOk : ∀ arg ∈ vals, t.OperandOk (t.kit.ctxOf fn).frame arg := fun arg harg => by
-    cases arg with
-    | imm _ => trivial
-    | loc l =>
-      have hok := live_locOk laws ok (live l (useIn _ harg l rfl))
-      cases l <;>
-        simpa [OperandOk, LocOk, SelKit.locOk, ctxOf_frame, frameOf, Frame.layout] using hok
+  have argsOk : ∀ arg ∈ vals, t.OperandOk (t.kit.ctxOf fn).frame arg := fun arg harg =>
+    operandOk_of_live laws ok arg fun l e => live l (useIn _ harg l e)
   obtain ⟨moved, run, dsts, writes⟩ :=
     regMoves_run (laws.moveLaws patterns) (fun r hr => (laws.allocatable_ok r hr).2)
       (t.kit.ctxOf fn) laws.frameConv_wordBytes agrees.inBody laws.results_nodup
@@ -237,13 +216,10 @@ public theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patter
   obtain
     ⟨final, stepRet, pcFinal, spFinal, regsFinal, memFinal, undefFinal, worldFinal, exitFinal⟩ :=
     patterns.ret_step image.env image.placement image.instrs image.asm _ _ run.retAddr _
-      (by
-        rw [laws.mem_withPc, leftMem]; exact placed.placedIn at_.codeIn)
+      (by rw [laws.mem_withPc, leftMem]; exact placed.placedIn at_.codeIn)
       retAt (laws.pc_withPc _ _)
       (by rw [laws.exitStatus_withPc, exitLeft, writes.exitStatus, agrees.running])
-      ((laws.retAt_withPc _ _ _).mpr retLeft)
-      (by
-        rw [laws.regs_withPc]; exact spLeft)
+      ((laws.retAt_withPc _ _ _).mpr retLeft) (by rw [laws.regs_withPc]; exact spLeft)
   simp only [laws.regs_withPc, laws.mem_withPc, laws.undef_withPc,
     laws.world_withPc] at regsFinal memFinal undefFinal worldFinal
   have spTop :
@@ -311,21 +287,17 @@ public theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patter
                 simp only [FrameAt.hidden, inStack]; simpa [EntryRun.frameAt] using notCaller),
             outMem]
           rfl
-      regions := by
-        rw [memFinal, leftMem]; exact agrees.regions
-      defined := by
-        rw [undefFinal]; exact undefLeft
+      regions := by rw [memFinal, leftMem]; exact agrees.regions
+      defined := by rw [undefFinal]; exact undefLeft
       readable := fun a h => by
         rw [outMem] at h
         have outStack :=
-          agrees.leaveView a
-            (by simpa only [dataAddrAt, EntryRun.frameAt, ctxOf_frame, spNat] using h)
+          agrees.leaveView a (by simpa only [dataAddrAt, EntryRun.frameAt, ctxOf_frame, spNat] using h)
         obtain ⟨readable, notHidden⟩ := agrees.mem.readable a (leaveFrame_access.1 h)
-        rw [memFinal, leftMem]; simp only [FrameAt.hidden, outStack] at notHidden;
+        rw [memFinal, leftMem]; simp only [FrameAt.hidden, outStack] at notHidden
         exact ⟨readable, notHidden⟩
       writable := fun a h => by
-        rw [outMem] at h; rw [memFinal, leftMem];
-        exact agrees.mem.writable a (leaveFrame_access.2 h) }
+        rw [outMem] at h; rw [memFinal, leftMem]; exact agrees.mem.writable a (leaveFrame_access.2 h) }
 
 end SelTarget
 

@@ -650,57 +650,35 @@ private theorem alloc_step_kept (sim : CheckedSim M width) {instr : Instr Nat} {
   have keepStep {mem tmem cost tcost} (hm : tmem = mem) (hc : tcost = cost) (nd : defsOf instr = [])
     (hs : state.pc + 1 ∈ successors sim.fn.code state.pc instr) :
     ∃ c',
-      some
-            (Config.running
-              { tstate with
-                pc := tstate.pc + 1, mem := tmem, cost := tcost }) =
-          some c' ∧
-        ConfigMatches sim.alloc
-          (.running
-            { state with
-              pc := state.pc + 1, mem, cost })
-          c' :=
+      some (Config.running { tstate with pc := tstate.pc + 1, mem := tmem, cost := tcost }) = some c' ∧
+        ConfigMatches sim.alloc (.running { state with pc := state.pc + 1, mem, cost }) c' :=
     ⟨_, rfl,
       matches_next m he
         ⟨rfl, rfl, hm, m.world, hc, m.calls, fun x hx =>
           m.vals x ((nd ▸ chk.closed x (next hs x hx)).resolve_left List.not_mem_nil)⟩⟩
   cases instr with
   | mov d _ =>
-    rw [step_mov sim.src hi] at h; cases h; rw [step_mov sim.dst hat, usesOp fun _ h => h];
-    exact
-      define d _ rfl (List.mem_singleton_self _) fun _ h => by
-        cases h; rfl
-  | bin d _ _ _
-  | frameAddr d _
-  | load d _ _ _
-  | loadIdx d _ _ _ _
-    _ =>
+    rw [step_mov sim.src hi] at h; cases h; rw [step_mov sim.dst hat, usesOp fun _ h => h]
+    exact define d _ rfl (List.mem_singleton_self _) fun _ h => by cases h; rfl
+  | bin d _ _ _ | frameAddr d _ | load d _ _ _ | loadIdx d _ _ _ _ _ =>
     first
-    |
-      (rw [step_bin sim.src hi] at h; cases h;
+    | (rw [step_bin sim.src hi] at h; cases h
        rw [step_bin sim.dst hat, usesOp fun _ => List.mem_append_left _,
          usesOp fun _ => List.mem_append_right _])
-    |
-      (rw [step_frameAddr sim.src hi] at h; cases h;
+    | (rw [step_frameAddr sim.src hi] at h; cases h
        rw [step_frameAddr sim.dst hat, sim.agree.dataAddr])
-    |
-      (rw [step_load sim.src hi, Option.map_eq_some_iff] at h; obtain ⟨_, hl, rfl⟩ := h;
+    | (rw [step_load sim.src hi, Option.map_eq_some_iff] at h; obtain ⟨_, hl, rfl⟩ := h
        rw [step_load sim.dst hat, usesOp fun _ h => h, m.mem, hl])
-    |
-      (rw [step_loadIdx sim.src hi, Option.map_eq_some_iff] at h; obtain ⟨_, hl, rfl⟩ := h;
+    | (rw [step_loadIdx sim.src hi, Option.map_eq_some_iff] at h; obtain ⟨_, hl, rfl⟩ := h
        rw [step_loadIdx sim.dst hat, usesOp fun _ => List.mem_append_left _,
          usesOp fun _ => List.mem_append_right _, m.mem, hl])
     exact define d _ rfl (List.mem_singleton_self _) fun _ h => by cases h
-  | store _ _ _ _
-  | storeIdx _ _ _ _ _
-    _ =>
+  | store _ _ _ _ | storeIdx _ _ _ _ _ _ =>
     first
-    |
-      (rw [step_store sim.src hi, Option.map_eq_some_iff] at h; obtain ⟨_, hs, rfl⟩ := h;
+    | (rw [step_store sim.src hi, Option.map_eq_some_iff] at h; obtain ⟨_, hs, rfl⟩ := h
        rw [step_store sim.dst hat, usesOp fun _ => List.mem_append_left _,
          usesOp fun _ => List.mem_append_right _, m.mem, hs])
-    |
-      (rw [step_storeIdx sim.src hi, Option.map_eq_some_iff] at h; obtain ⟨_, hs, rfl⟩ := h;
+    | (rw [step_storeIdx sim.src hi, Option.map_eq_some_iff] at h; obtain ⟨_, hs, rfl⟩ := h
        rw [step_storeIdx sim.dst hat,
          usesOp fun _ h => List.mem_append_left _ (List.mem_append_left _ h),
          usesOp fun _ h => List.mem_append_left _ (List.mem_append_right _ h),
@@ -756,26 +734,17 @@ private theorem alloc_step_kept (sim : CheckedSim M width) {instr : Instr Nat} {
   | jmp l =>
     rw [step_jmp sim.src hi] at h; obtain ⟨q, hq, rfl⟩ := Option.map_eq_some_iff.mp h;
     rw [step_jmp sim.dst hat]; exact jump l q hq rfl (Option.mem_toList.mpr hq)
-  | jnz _ _
-  | jcmp _ _ _
-    _ =>
+  | jnz _ _ | jcmp _ _ _ _ =>
     first
     | (rw [step_jnz sim.src hi] at h; rw [step_jnz sim.dst hat, usesOp fun _ h => h])
-    |
-      (rw [step_jcmp sim.src hi] at h;
+    | (rw [step_jcmp sim.src hi] at h
        rw [step_jcmp sim.dst hat, usesOp fun _ => List.mem_append_left _,
          usesOp fun _ => List.mem_append_right _])
     split at h
     · obtain ⟨q, hq, rfl⟩ := Option.map_eq_some_iff.mp h
-      split <;>
-        first
-        | contradiction
-        | exact jump _ q hq rfl (List.mem_cons_of_mem _ (Option.mem_toList.mpr hq))
-    · cases h;
-      split <;>
-        first
-        | contradiction
-        | exact keepStep m.mem m.cost rfl List.mem_cons_self
+      split <;> first | contradiction | exact jump _ q hq rfl (List.mem_cons_of_mem _ (Option.mem_toList.mpr hq))
+    · cases h
+      split <;> first | contradiction | exact keepStep m.mem m.cost rfl List.mem_cons_self
   | ret vals =>
     rw [step_ret sim.src hi] at h; cases h; rw [step_ret sim.dst hat, usesOps fun _ h => h];
     exact ⟨_, rfl, by simp only [ConfigMatches, m.mem, m.world, m.cost]⟩

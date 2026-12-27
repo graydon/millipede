@@ -294,6 +294,21 @@ public theorem live_locOk {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Re
     ok.locs _
       (List.mem_append_right _ (List.mem_flatMap.mpr ⟨instr, hinstr, List.mem_append_left _ hloc'⟩))
 
+/-- An operand whose location is live is one selection accepts. -/
+public theorem operandOk_of_live {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
+    {instrs : List t.Instr} (ok : t.SelectOk fn instrs) {pc : Nat}
+    (op : Lin.Operand (Loc t.Reg))
+    (live :
+      ∀ loc,
+        op = .loc loc →
+          ((t.kit.ctxOf fn).live.liveBefore pc).contains (t.kit.locIndex loc) = true) :
+    t.OperandOk (t.frameOf fn) op := by
+  cases op with
+  | imm _ => trivial
+  | loc l =>
+    have hok := live_locOk laws ok (live l rfl)
+    cases l <;> simpa [OperandOk, LocOk, SelKit.locOk, frameOf, Frame.layout] using hok
+
 /-- The liveness facts at one instruction of a selected function: what it reads is live before
 it, and what is live after it is written by it or live before it. This is proof-only evidence. -/
 public structure LiveAt (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (pc : Nat)
@@ -658,6 +673,28 @@ public theorem pattern_labels {t : SelTarget} (laws : t.Laws) (patterns : t.Patt
       (fun p _ e => by
         have := label_lt_freshBase e (l := l) (by simp [SelKit.instrLabels]); omega)
       fun _ _ e => by omega
+
+/-- A spill slot offset is a multiple of `t.wordBytes`. -/
+public theorem spillOffset_mod (t : SelTarget) (frame : Frame t.Reg)
+    (hwb : frame.wordBytes = t.wordBytes) (n : Nat) :
+    frame.spillOffset n % t.wordBytes = 0 := by
+  simp only [Frame.spillOffset, hwb, ← Nat.mul_add, Nat.mul_mod_right]
+
+/-- A save slot offset is a multiple of `t.wordBytes`. -/
+public theorem saveOffset_mod (t : SelTarget) (frame : Frame t.Reg)
+    (hwb : frame.wordBytes = t.wordBytes) (i : Nat) :
+    frame.saveOffset i % t.wordBytes = 0 := by
+  simp only [Frame.saveOffset, hwb, ← Nat.mul_add, Nat.mul_mod_right]
+
+/-- An incoming stack offset is a multiple of `t.wordBytes` when the frame is 16-byte aligned. -/
+public theorem incomingOffset_mod {t : SelTarget} (hbits : t.wordBits = 32 ∨ t.wordBits = 64)
+    (frame : Frame t.Reg) (hwb : frame.wordBytes = t.wordBytes) (j : Nat) :
+    frame.incomingOffset j % t.wordBytes = 0 := by
+  have := frame.stackBytes_aligned
+  have hs : frame.stackBytes % t.wordBytes = 0 := by
+    rcases hbits with h | h <;> simp [wordBytes, h] at * <;> omega
+  simp only [Frame.stackBytes] at hs
+  rw [Frame.incomingOffset, hwb, Nat.add_mod, hs, Nat.mul_mod_right]; simp
 
 end SelTarget
 

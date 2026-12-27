@@ -520,53 +520,16 @@ private theorem spot_of_locOk {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc 
   | .stack n =>
     ⟨fun _ e => (by cases e), fun _ e => by
       cases e
-      have hlo := ((locOk_spot laws ok).2.2 n rfl).2
       have hwb : (t.frameOf fn).wordBytes = t.wordBytes := laws.frameConv_wordBytes
-      have hwbEq : t.wordBytes = 4 ∨ t.wordBytes = 8 := by
-        rcases laws.wordBits_eq with h | h <;> simp [wordBytes, h]
-      refine ⟨?_, ?_, hlo⟩
-      · simp only [ctxOf_frame, Frame.spillOffset, hwb]
-        rcases hwbEq with hwb' | hwb' <;> rw [hwb'] <;> omega
-      · simp only [ctxOf_frame, Frame.spillOffset, hwb]; omega⟩
+      exact
+        ⟨ctxOf_frame fn ▸ spillOffset_mod t (t.frameOf fn) hwb n,
+          by simp only [ctxOf_frame, Frame.spillOffset, hwb]; omega,
+          ((locOk_spot laws ok).2.2 n rfl).2⟩⟩
 
-/-- **Spots of moves around a call are apart**: the temporary, the spots of locations selection
-accepts, and further allocatable registers and frame words at multiples of `t.wordBytes` below the
-data block. -/
-private theorem SpotsApart.of_locs {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
-    {base : BitVec t.wordBits} {locs : List (Loc t.Reg)} {extra known : List (Spot t.Reg)}
-    (noWrap : base.toNat + (t.frameOf fn).stackBytes < 2 ^ t.wordBits)
-    (ok : ∀ l ∈ locs, t.kit.locOk fn l = true)
-    (regs : ∀ r, Spot.reg r ∈ extra → r ∈ t.kit.conv.allocatable)
-    (slots :
-      ∀ o,
-        Spot.slot o ∈ extra → o % t.wordBytes = 0 ∧ o + t.wordBytes ≤ (t.frameOf fn).dataOffset) :
-    t.SpotsApart
-      ⟨base, (t.frameOf fn).stackBytes,
-        .reg t.kit.temp :: (locs.map (t.kit.ctxOf fn).spot ++ extra), known⟩ :=
-  have := (frame_words (t.frameOf fn)).2.2.2
-  SpotsApart.of_words laws.wordBits_eq noWrap
-    (fun r hr =>
-      (List.mem_cons.mp hr).elim (fun e => .inr (Spot.reg.inj e)) fun hr =>
-        (List.mem_append.mp hr).elim
-          (fun h =>
-            let ⟨l, hl, e⟩ := List.mem_map.mp h
-            .inl ((spot_of_locOk laws (ok l hl)).1 r e))
-          fun h => .inl (laws.allocatable_ok r (regs r h)).2)
-    (fun o ho =>
-      (List.mem_cons.mp ho).elim (fun e => by cases e) fun ho =>
-        (List.mem_append.mp ho).elim
-          (fun h =>
-            let ⟨l, hl, e⟩ := List.mem_map.mp h
-            let ⟨h8, _, _⟩ := (spot_of_locOk laws (ok l hl)).2 o e;
-            ⟨h8,
-              .inl
-                (by
-                  dsimp only; omega)⟩)
-          fun h =>
-          ⟨(slots o h).1,
-            .inl
-              (by
-                have := (slots o h).2; dsimp only; omega)⟩)
+private theorem wordBytes_apart {t : SelTarget} (hbits : t.wordBits = 32 ∨ t.wordBits = 64)
+    {a b : Nat} (ha : a % t.wordBytes = 0) (hb : b % t.wordBytes = 0) (ne : a ≠ b) :
+    a + t.wordBytes ≤ b ∨ b + t.wordBytes ≤ a := by
+  rcases hbits with h | h <;> simp only [wordBytes, h] at * <;> omega
 
 /-! ## The arguments -/
 
@@ -615,14 +578,13 @@ public theorem stores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns
         cases s with
         | reg r => exact writes.regs r fun hw => ns' r e (scratch r hw)
         | slot o =>
-          obtain ⟨_, _, ne⟩ := apart o e; have := ne x List.mem_cons_self
+          obtain ⟨h8', _, ne⟩ := apart o e
           exact
             writes.slot_apart (run.sp.trans body.sp) body.sp body.defined fun w hw => by
-              simp only [spotWords, List.mem_singleton] at hw; subst hw;
+              simp only [spotWords, List.mem_singleton] at hw; subst hw
               rw [wordAt_addr _ (by omega)]
-              rcases laws.wordBits_eq with hbits | hbits <;>
-                simp only [SelTarget.wordBytes, hbits] at * <;>
-                omega
+              rcases wordBytes_apart laws.wordBits_eq h8' h8 (ne x List.mem_cons_self).symm with
+                h | h <;> omega
     simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and] at nodup
     obtain ⟨next, runRest, valuesRest, writtenRest, writesRest, whichRest⟩ :=
       stores_run laws patterns offset src rest mid (body.of_writes writes run.sp)
@@ -638,10 +600,10 @@ public theorem stores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns
     · rw [writesRest.slot_apart (runRest.sp.trans (run.sp.trans body.sp)) (run.sp.trans body.sp)
           (writes.defined body.defined)
           (fun w hw => by
-            obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hw; have := each z (List.mem_cons_of_mem _ hz);
-            have := nodup.1 z hz; rw [wordAt_addr _ (by omega)]
-            rcases laws.wordBits_eq with hbits | hbits <;>
-              simp only [SelTarget.wordBytes, hbits] at * <;>
+            obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hw
+            have hz' := each z (List.mem_cons_of_mem _ hz)
+            rw [wordAt_addr _ (by omega)]
+            rcases wordBytes_apart laws.wordBits_eq h8 hz'.1 (Ne.symm (nodup.1 z hz)) with h | h <;>
               omega),
         value, hv]
     · rw [valuesRest y hy, same y hy]
@@ -692,9 +654,9 @@ private theorem call_args_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patt
   have hwb : t.kit.frameConv.wordBytes = t.wordBytes := laws.frameConv_wordBytes
   have hwbPos : 0 < t.wordBytes := by rcases laws.wordBits_eq with h | h <;> simp [wordBytes, h]
   have bound n (hn : n < args.length - argRegs.length) :
-    t.wordBytes * n + t.wordBytes ≤ t.wordBytes * (t.frameOf fn).outArgWords := by
-    have := Nat.mul_le_mul_left t.wordBytes (show n + 1 ≤ (t.frameOf fn).outArgWords by omega)
-    rwa [Nat.mul_add_one] at this
+    t.wordBytes * n + t.wordBytes ≤ t.wordBytes * (t.frameOf fn).outArgWords :=
+    Nat.mul_add_one t.wordBytes n ▸
+      Nat.mul_le_mul_left t.wordBytes (by omega : n + 1 ≤ (t.frameOf fn).outArgWords)
   have used a (ha : a ∈ args) l (e : a = .loc l) : l ∈ usesOf (.call sym args dsts cCall) :=
     List.mem_flatMap.mpr ⟨a, ha, e ▸ List.mem_singleton_self _⟩
   have argAt :
@@ -734,40 +696,29 @@ private theorem call_args_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patt
                   hlo)⟩⟩)
       (by
         rw [show stack.map (t.wordBytes * ·.2) = (stack.map Prod.snd).map (t.wordBytes * ·) from
-            List.map_map.symm,
-          List.zipIdx_map_snd]
-        exact
-          List.Pairwise.map _ (fun _ _ h e => h (Nat.eq_of_mul_eq_mul_left hwbPos e))
-            (List.nodup_range' 1))
+            List.map_map.symm, List.zipIdx_map_snd]
+        exact List.Pairwise.map _ (fun _ _ h e => h (Nat.eq_of_mul_eq_mul_left hwbPos e))
+          (List.nodup_range' 1))
   have sp1 := run1.sp.trans agrees.sp
   have argKept a (ha : a ∈ args) : t.srcValue mid1 (ctx.src a) = some (a.eval lin.vals) := by
-    rw [← (argAt a ha).1];
+    rw [← (argAt a ha).1]
     cases a with
     | imm _ => rfl
     | loc l =>
-      have hl := used _ ha l rfl; simp only [SelCtx.src, srcValue, spotValue];
+      have hl := used _ ha l rfl; simp only [SelCtx.src, srcValue, spotValue]
       rcases e : ctx.spot l with r | o
       · exact writes1.regs r fun h => (spotAt l hl).1 r e (scratch1 r h)
-      · obtain ⟨_, hlo, hhi⟩ := (spotAt l hl).2 o e;
-        exact
-          writes1.slot_apart sp1 agrees.sp agrees.defined fun w hw => by
-            obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hw; have := bound y.2 (inStack y hy).2;
-            rw [wordAt_addr _ (by omega)]; omega
-  have argsOk arg (ha : arg ∈ args) : t.OperandOk ctx.frame arg := by
-    cases arg with
-    | imm _ => trivial
-    | loc l =>
-      have hok := live_locOk laws ok (reads l (used _ ha l rfl));
-      cases l <;>
-        simp only [OperandOk, LocOk, SelKit.locOk, ctx, ctxOf_frame, frameOf, Frame.layout,
-          List.contains_iff_mem, decide_eq_true_eq] at hok ⊢ <;>
-        exact hok
+      · obtain ⟨_, hlo, hhi⟩ := (spotAt l hl).2 o e
+        exact writes1.slot_apart sp1 agrees.sp agrees.defined fun w hw => by
+          obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hw; have := bound y.2 (inStack y hy).2
+          rw [wordAt_addr _ (by omega)]; omega
+  have argsOk arg (ha : arg ∈ args) : t.OperandOk ctx.frame arg :=
+    operandOk_of_live laws ok arg fun l e => reads l (used _ ha l e)
   obtain ⟨mid, run2, regsHeld, regs2, writes2, which2⟩ :=
     regMoves_run (laws.moveLaws patterns) (fun r hr => (laws.allocatable_ok r hr).2) ctx
       laws.frameConv_wordBytes (body.of_writes writes1 run1.sp) nodup (fun r hr => (argOk r hr).1)
       argsOk (vals := Lin.Operand.evalList lin.vals args) evLen.symm
-      (fun i hi _ => by
-        simp only [Lin.Operand.evalList, List.getElem_map]; exact argKept _ (List.getElem_mem hi))
+      (fun i hi _ => by simp only [Lin.Operand.evalList, List.getElem_map]; exact argKept _ (List.getElem_mem hi))
       hcode
   have spMid := run2.sp.trans sp1
   refine
@@ -1055,47 +1006,28 @@ public theorem call_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
           noWrap := by
             rw [top]; exact frameAt.sp.isLt,
           stackRoom :=
-            ⟨by
-              have h :=
-                Nat.le_sub_of_add_le
-                  (top ▸
-                    Nat.add_comm t.retBytes _ ▸
-                    Nat.le_trans (Nat.add_le_add_right at_.low _) below);
-              rwa [Nat.add_sub_cancel] at h, by
-              rw [top, (access_of_regions regionsN _ _).2];
-              exact
-                writable_sub agrees.stackWritable.2 belowSym
-                  (by
-                    rw [Nat.add_sub_of_le
-                        (Nat.le_trans agrees.stackWritable.1 (frameTop ▸ Nat.le_add_right _ _)),
-                      Nat.sub_add_cancel symLe, ← frameTop];
-                    exact Nat.le_add_right _ _)⟩,
+            ⟨by have := at_.low; omega, by
+              rw [top, (access_of_regions regionsN _ _).2]
+              exact writable_sub agrees.stackWritable.2 belowSym (by omega)⟩,
           args := by
-            rw [BitVec.sub_add_cancel];
+            rw [BitVec.sub_add_cancel]
             refine
               ⟨fun i h h' =>
                 (regsN _ _ (.inl (List.getElem_mem h))).trans (call.args.regArgs i h h'),
                 fun i h above => ?_⟩
+            have hmul :=
+              Nat.mul_le_mul_left t.wordBytes
+                (show i - (t.kit.conv.argRegs (image.fn.hiddenCalls.contains sym)).length ≤
+                    (t.frameOf image.fn).outArgWords by
+                  rw [Lin.Operand.evalList, List.length_map] at h; omega)
+            have := (frame_words (t.frameOf image.fn)).2.2.2
+            have := agrees.noWrap
             have fits :
               frameAt.sp.toNat +
                   t.wordBytes *
                     (i - (t.kit.conv.argRegs (image.fn.hiddenCalls.contains sym)).length) <
-                2 ^ t.wordBits :=
-              Nat.lt_of_le_of_lt
-                (Nat.add_le_add_left
-                  (Nat.le_trans
-                    (Nat.mul_le_mul_left t.wordBytes
-                      (Nat.le_trans (Nat.sub_le_sub_left long i)
-                        (Nat.le_trans
-                          (Nat.sub_le_sub_right
-                            (Nat.le_of_lt
-                              (by
-                                rw [Lin.Operand.evalList, List.length_map] at h; exact h))
-                            _)
-                          outLe)))
-                    (Nat.le_trans outBelow (frame_words (t.frameOf image.fn)).2.2.2))
-                  _)
-                (frameTop ▸ agrees.noWrap)
+                2 ^ t.wordBits := by
+              omega
             rw [← call.args.stackArgs i h above]; simp only [wordAt, wordAt_addr frameAt.sp fits];
             apply load8_congr regionsN
             · exact fun _ _ =>

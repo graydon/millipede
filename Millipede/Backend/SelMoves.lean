@@ -570,11 +570,7 @@ public theorem regMoves_run {t : SelTarget} (moveLaws : t.MoveLaws)
           | reg _ => cases e
           | stack n =>
             cases e; have := hwb ▸ ctx.frame.spill_below_data n (argsOk _ hl)
-            have hwbEq : t.wordBytes = 4 ∨ t.wordBytes = 8 := by
-              rcases moveLaws.wordBits_eq with h | h <;> simp [wordBytes, h]
-            refine ⟨?_, .inl (by omega)⟩
-            simp only [Frame.spillOffset, hwb]
-            rcases hwbEq with hwb' | hwb' <;> rw [hwb'] <;> omega)
+            exact ⟨spillOffset_mod t ctx.frame hwb n, .inl (by omega)⟩)
       (store := store)
       (fun s hs =>
         let ⟨l, hl, e⟩ := knownLoc s hs;
@@ -654,16 +650,9 @@ public theorem spotMoves_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patte
             | reg _ => cases e
             | stack n =>
               cases e; have := ((locOk_spot laws ok).2.2 n rfl).2
-              have hwb : (t.frameOf fn).wordBytes = t.wordBytes := laws.frameConv_wordBytes
-              have hwbEq : t.wordBytes = 4 ∨ t.wordBytes = 8 := by
-                rcases laws.wordBits_eq with h | h <;> simp [wordBytes, h]
-              refine
-                ⟨?_,
-                  .inl
-                    (by
-                      simp only [ctxOf_frame]; omega)⟩
-              simp only [ctxOf_frame, Frame.spillOffset, hwb]
-              rcases hwbEq with hwb' | hwb' <;> rw [hwb'] <;> omega)
+              exact
+                ⟨ctxOf_frame fn ▸ spillOffset_mod t (t.frameOf fn) laws.frameConv_wordBytes n,
+                  .inl (by simp only [ctxOf_frame]; omega)⟩)
           fun h =>
           let ⟨h8, h'⟩ := knownSlots o h;
           ⟨h8, h'.imp_left fun h'' => by omega⟩)
