@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Backend.LinStep
+import Millipede.Backend.Pipeline.Opt
 import Millipede.Compile.LinTicks
 
 /-!
@@ -233,77 +234,27 @@ private theorem Copies.hold_after {code : List (Instr Nat)} {state state' : Stat
     {copies : Copies} {instr : Instr Nat} (hold : copies.Hold state.vals)
     (hi : code[state.pc]? = some instr) (h : step setting code state = some (.running state')) :
     (copies.after instr).Hold state'.vals := by
-  -- an instruction that sets the location `dst` to `value`
-  have set :
-    ∀ dst (value : Word width),
-      state'.vals = setVal state.vals dst value → (copies.kill [dst]).Hold state'.vals :=
-    fun dst value eq =>
-    copies.hold_kill hold fun l nl => by
-      have ne : l ≠ dst := fun e => nl (e ▸ List.mem_singleton.mpr rfl)
-      rw [eq]; simp only [setVal, ne, ↓reduceIte]
-  -- an instruction that sets no location
-  have keep : state'.vals = state.vals → ∀ dsts, (copies.kill dsts).Hold state'.vals := fun eq _ =>
-    copies.hold_kill hold fun l _ => by rw [eq]
-  -- a conditional jump leaves all slots unchanged
-  have jumpOrFall :
-    ∀ {cond : Prop} [Decidable cond] {l : Nat},
-      (if cond then state.jump code l else some (state.next state.vals)) = some (.running state') →
-        ∀ dsts, (copies.kill dsts).Hold state'.vals := by
-    intro cond _ l hb dsts
-    split at hb
-    · obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp hb
-      cases eq; exact keep rfl dsts
-    · cases hb; exact keep rfl dsts
   cases instr with
   | mov dst src =>
     rw [step_mov setting hi] at h; cases h
+    have kill1 : (copies.kill [dst]).Hold (setVal state.vals dst (Operand.eval state.vals src)) :=
+      copies.hold_kill hold fun l nl => by
+        simp [setVal, show l ≠ dst from fun e => nl (e ▸ List.mem_singleton.mpr rfl)]
     cases src with
-    | imm _ => exact set dst _ rfl
+    | imm _ => exact kill1
     | loc src =>
       simp only [Copies.after]
       split
-      · exact set dst _ rfl
+      · exact kill1
       · rename_i ne
         intro d s mem
         rcases List.mem_cons.mp (List.mem_of_mem_take mem) with eq | mem
         · cases eq; simp only [setVal, ↓reduceIte, Operand.eval, Ne.symm ne]
-        · exact set dst _ rfl d s mem
-  | bin dst _ _ _ =>
-    rw [step_bin setting hi] at h; cases h; exact set dst _ rfl
-  | frameAddr dst _ =>
-    rw [step_frameAddr setting hi] at h; cases h; exact set dst _ rfl
-  | load dst _ _ _ =>
-    rw [step_load setting hi] at h; obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq;
-    exact set dst _ rfl
-  | loadIdx dst _ _ _ _ _ =>
-    rw [step_loadIdx setting hi] at h; obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq;
-    exact set dst _ rfl
-  | store _ _ _ _ =>
-    rw [step_store setting hi] at h; obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq;
-    exact keep rfl _
-  | storeIdx _ _ _ _ _ _ =>
-    rw [step_storeIdx setting hi] at h; obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq;
-    exact keep rfl _
-  | call _ _ _ _ =>
-    intro _ _ mem; cases mem
-  | syscall _ dst =>
-    rw [step_syscall setting hi] at h
-    obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨_, set', eq⟩ := Option.map_eq_some_iff.mp h; cases eq
-    exact copies.hold_kill hold fun l nl => setVals_other set' (by simpa [defsOf] using nl)
-  | label _ =>
-    rw [step_label setting hi] at h; cases h; exact keep rfl _
-  | tick _ =>
-    rw [step_tick setting hi] at h; cases h; exact keep rfl _
-  | jmp _ =>
-    rw [step_jmp setting hi] at h; obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq;
-    exact keep rfl _
-  | jnz _ _ =>
-    rw [step_jnz setting hi] at h; exact jumpOrFall h _
-  | jcmp _ _ _ _ =>
-    rw [step_jcmp setting hi] at h; exact jumpOrFall h _
-  | ret _ =>
-    rw [step_ret setting hi] at h; cases h
+        · exact kill1 d s mem
+  | call _ _ _ _ => intro _ _ mem; cases mem
+  | _ =>
+    exact copies.hold_kill hold fun l nl =>
+      Opt.step_noncall_vals setting hi (fun _ _ _ _ heq => by cases heq) h l nl
 
 /-- When the check accepts, the copies before each instruction a step reaches hold after it. -/
 private theorem hold_next {code : List (Instr Nat)} {facts : List Copies}
@@ -362,19 +313,11 @@ public theorem propagateCopies_keeps {width : Nat} (fn : Fn Nat) (setting : Sett
   simp only [propagateCopies]
   split
   · rename_i ok
-    obtain ⟨⟨steps, ran⟩, results⟩ := runs
-    refine ⟨⟨steps, ?_⟩, results⟩
-    simp only [Fn.run, Fn.entry] at ran ⊢
-    cases hentry : enterFrame call.mem setting.dataAddr fn.dataBytes <;>
-      simp only [hentry, Option.bind_none, Option.bind_some, reduceCtorEq] at ran ⊢
-    cases hvals : setVals (setting.junk 0) fn.params call.args <;>
-      simp only [hvals, Option.map_none, Option.map_some, Option.bind_none, Option.bind_some,
-        reduceCtorEq] at ran ⊢
-    rw [runSteps_copies setting ok steps _
-        (fun d s mem => by
-          simp only [checkCopies, Bool.and_eq_true, List.isEmpty_iff] at ok
-          simp [ok.1] at mem)]
-    exact ran
+    exact (Opt.keeps_of_runSteps_eq fun setting' state steps cfg hpc hrun => by
+      have h0 : (copiesAt (analyseCopies fn.code) state.pc).Hold state.vals := fun d s mem => by
+        simp only [checkCopies, Bool.and_eq_true, List.isEmpty_iff] at ok
+        simp [hpc, ok.1] at mem
+      exact (runSteps_copies setting' ok steps state h0).trans hrun) setting call out runs
   · exact runs
 
 end Millipede.Backend

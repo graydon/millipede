@@ -58,66 +58,8 @@ private theorem step_other (setting : Setting Nat width) {code : List (Instr Nat
     {state next : State Nat width} {instr : Instr Nat} (hc : code[state.pc]? = some instr)
     (notCall : ∀ sym args dsts cCall, instr ≠ .call sym args dsts cCall)
     (h : step setting code state = some (.running next)) :
-    ∀ x, x ∉ defsOf instr → next.vals x = state.vals x := by
-  intro x hx
-  have set1 :
-    ∀ {dst : Nat} {val : Word width},
-      some (state.next (setVal state.vals dst val)) = some (.running next) →
-        defsOf instr = [dst] → next.vals x = state.vals x := by
-    intro dst val h' defs
-    cases h'
-    have ne : x ≠ dst := fun e => hx (defs ▸ e ▸ List.mem_singleton.mpr rfl)
-    simp only [setVal, ne, ↓reduceIte]
-  have jump1 : ∀ l, state.jump code l = some (.running next) → next.vals = state.vals := by
-    intro l h
-    obtain ⟨p, -, h⟩ := Option.map_eq_some_iff.mp h
-    simp only [Config.running.injEq] at h; rw [← h]
-  cases instr with
-  | call => exact absurd rfl (notCall _ _ _ _)
-  | mov dst src => exact set1 ((step_mov setting hc).symm.trans h) rfl
-  | bin dst op lhs rhs => exact set1 ((step_bin setting hc).symm.trans h) rfl
-  | frameAddr dst offset => exact set1 ((step_frameAddr setting hc).symm.trans h) rfl
-  | load dst w addr offset =>
-    rw [step_load setting hc] at h
-    obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
-    exact set1 (congrArg some h) rfl
-  | store w addr offset src =>
-    rw [step_store setting hc] at h
-    obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
-    cases h; rfl
-  | loadIdx dst w base index scale
-    offset =>
-    rw [step_loadIdx setting hc] at h
-    obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
-    exact set1 (congrArg some h) rfl
-  | storeIdx w base index scale offset
-    src =>
-    rw [step_storeIdx setting hc] at h
-    obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
-    cases h; rfl
-  | syscall args dst =>
-    rw [step_syscall setting hc] at h
-    obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨_, hv, h⟩ := Option.map_eq_some_iff.mp h
-    cases h
-    exact setVals_other hv fun mem => hx (by simpa [defsOf] using mem)
-  | label l =>
-    rw [step_label setting hc] at h; cases h; rfl
-  | jmp l => rw [jump1 l ((step_jmp setting hc).symm.trans h)]
-  | jnz cond l =>
-    rw [step_jnz setting hc] at h
-    split at h
-    · rw [jump1 l h]
-    · cases h; rfl
-  | jcmp cmp lhs rhs l =>
-    rw [step_jcmp setting hc] at h
-    split at h
-    · rw [jump1 l h]
-    · cases h; rfl
-  | ret vals =>
-    rw [step_ret setting hc] at h; cases h
-  | tick n =>
-    rw [step_tick setting hc] at h; cases h; rfl
+    ∀ x, x ∉ defsOf instr → next.vals x = state.vals x :=
+  Opt.step_noncall_vals setting hc notCall h
 
 /-- A step of `bin` sets its destination. -/
 private theorem step_bin_vals (setting : Setting Nat width) {code : List (Instr Nat)}
