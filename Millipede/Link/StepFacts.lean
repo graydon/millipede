@@ -81,42 +81,28 @@ theorem declareFns_decls {toolchain : Toolchain} {scope : DeclScope toolchain} :
       obtain ⟨named, -, body⟩ := declare_name declOk
       obtain ⟨samePublished, coreName, -⟩ := compiledFn_core fnOk
       obtain ⟨laterNamed, laterBodies, laterGeneric⟩ := declareFns_decls laterOk
-      refine
-        ⟨by simp only [List.map_cons, named, coreName, laterNamed],
-          fun other member published' found => ?_, fun index other found plain => ?_⟩
+      refine ⟨by simp [named, coreName, laterNamed], fun other member published' found => ?_,
+        fun index other found plain => ?_⟩
       · rcases List.mem_cons.mp member with rfl | inLater
-        · rw [body] at found
-          split at found
-          · cases found
-            rw [samePublished]
-            exact ⟨List.mem_cons_self, concrete⟩
-          · cases found
+        · rw [body] at found; split at found <;> cases found
+          rw [samePublished]; exact ⟨List.mem_cons_self, concrete⟩
         · exact (laterBodies other inLater published' found).imp_left (List.mem_cons_of_mem _)
       · cases index with
         | zero => exact ⟨published, rfl, concrete⟩
-        | succ index =>
-          simpa only [List.getElem?_cons_succ] using
-            laterGeneric index other (by simpa only [List.getElem?_cons_succ] using found) plain
+        | succ index => simpa using laterGeneric index other (by simpa using found) plain
     · simp only [declareFns, concrete, Bool.false_eq_true, ↓reduceIte, bind_eq_ok, pure,
         Except.pure, Except.ok.injEq] at declared
       obtain ⟨decl, declOk, _, _, later, laterOk, rfl⟩ := declared
       obtain ⟨named, noBody, generic⟩ := declareGeneric_ok (stage_ok declOk)
       obtain ⟨laterNamed, laterBodies, laterGeneric⟩ := declareFns_decls laterOk
-      refine
-        ⟨by simp only [List.map_cons, named, laterNamed], fun other member published' found => ?_,
-          fun index other found plain => ?_⟩
+      refine ⟨by simp [named, laterNamed], fun other member published' found => ?_,
+        fun index other found plain => ?_⟩
       · rcases List.mem_cons.mp member with rfl | inLater
-        · rw [noBody] at found
-          cases found
+        · rw [noBody] at found; cases found
         · exact (laterBodies other inLater published' found).imp_left (List.mem_cons_of_mem _)
       · cases index with
-        | zero =>
-          simp only [List.getElem?_cons_zero, Option.some.injEq] at found
-          subst found
-          simp [plain] at generic
-        | succ index =>
-          simpa only [List.getElem?_cons_succ] using
-            laterGeneric index other (by simpa only [List.getElem?_cons_succ] using found) plain
+        | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at found; subst found; simp [plain] at generic
+        | succ index => simpa using laterGeneric index other (by simpa using found) plain
 
 /-- What `declareFns` gives the function at each position of a list none of which is generic:
 its compiled form and the declaration at that position, computed against the declarations before

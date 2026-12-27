@@ -411,6 +411,14 @@ private theorem ret_ok (ctx : Ctx) (a : Atom) : ExpOk ctx (.ret a) := by
 
 /-! ## Terms with parts -/
 
+private theorem below_pop {ctx : Ctx} {scope : Scope} {e : Exp} {st : State} {outBody : Outcome}
+    (run : Run ctx scope e st) (mem : ⟨e, st⟩ ∈ visits ctx e st) (w : Val)
+    (normal : outBody.signal = .normal w) (eval : e.eval ctx st = some outBody.pop) :
+    pointsBelow scope.tys.length w = true := by
+  have := run.below ⟨e, st⟩ mem w outBody.state.pop
+    (by rcases outBody with ⟨_, _⟩; cases normal; exact eval)
+  rwa [run.ok.store.length] at this
+
 public theorem letIn_body_run {ctx : Ctx} {scope : Scope} {ty : Ty} {bound body : Exp} {st : State}
     {t tb : Option Ty} {v : Val} {st' : State} (run : Run ctx scope (.letIn ty bound body) st)
     (typed : Check.typeOf scope.check (.letIn ty bound body) = .ok t)
@@ -451,13 +459,8 @@ private theorem letIn_ok {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : Exp
       simp only [evalB, Option.map_eq_some_iff] at eval
       obtain ⟨outBody, evalBody, rfl⟩ := eval
       obtain ⟨-, typedBody, runBody⟩ := letIn_body_run run typed someB evalB postB
-      refine (okBody _ _ t outBody runBody typedBody evalBody).pop rfl rfl fun w normal => ?_
-      have :=
-        run.below ⟨.letIn ty bound body, st⟩ (by simp [visits]) w outBody.state.pop
-          (by
-            rcases outBody with ⟨_, _⟩; simp only at normal; subst normal
-            simp [Exp.eval, evalB, evalBody, Outcome.pop])
-      rwa [run.ok.store.length] at this
+      refine (okBody _ _ t outBody runBody typedBody evalBody).pop rfl rfl fun w normal =>
+        below_pop run (by simp [visits]) w normal (by simp [Exp.eval, evalB, evalBody])
     | ret v
     | brk
     | cont =>
@@ -538,19 +541,15 @@ private theorem ite_ok {ctx : Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
   simp only [Exp.eval] at eval
   split at eval
   · rename_i chosen
-    exact
-      (okThen scope st.tick tt out
-            (run.tickSub (fun x member => by simp [visits, chosen, member])
-              (fun x member => by simp [callSites, member]))
-            typedT eval).mono
-        joined.1
+    exact (okThen scope st.tick tt out
+      (run.tickSub (fun x member => by simp [visits, chosen, member])
+        (fun x member => by simp [callSites, member]))
+      typedT eval).mono joined.1
   · rename_i chosen
-    exact
-      (okElse scope st.tick te out
-            (run.tickSub (fun x member => by simp [visits, chosen, member])
-              (fun x member => by simp [callSites, member]))
-            typedE eval).mono
-        joined.2
+    exact (okElse scope st.tick te out
+      (run.tickSub (fun x member => by simp [visits, chosen, member])
+        (fun x member => by simp [callSites, member]))
+      typedE eval).mono joined.2
   · cases eval
 
 public theorem matchEnum_arm_run {ctx : Ctx} {scope : Scope} {scrut : Place} {arms : ExpList} {st : State}
@@ -598,15 +597,10 @@ private theorem matchEnum_ok {ctx : Ctx} {scrut : Place} {arms : ExpList} (okArm
   obtain ⟨arm, found, evalA⟩ := evalArm_some evalArms
   obtain ⟨pty, tk, runArm, typedArm, joined⟩ := matchEnum_arm_run run typed resolved got found
   refine
-    ((okArms.at found _ _ tk armOut runArm typedArm evalA).pop rfl rfl fun v normal => ?_).mono
+    ((okArms.at found _ _ tk armOut runArm typedArm evalA).pop rfl rfl fun v normal =>
+        below_pop run (by simp [visits]) v normal
+          (by simp [Exp.eval, run.width, resolved, got, evalArms])).mono
       joined
-  -- the arm's value is the `match`'s, which points below its cells
-  have :=
-    run.below ⟨.matchEnum scrut arms, st⟩ (by simp [visits]) v armOut.state.pop
-      (by
-        rcases armOut with ⟨_, _⟩; simp only at normal; subst normal
-        simp [Exp.eval, run.width, resolved, got, evalArms, Outcome.pop])
-  rwa [run.ok.store.length] at this
 
 private theorem switch_ok {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp}
     (okArms : ArmsOk ctx arms) (okDflt : ExpOk ctx dflt) :
@@ -622,20 +616,15 @@ private theorem switch_ok {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : 
     obtain ⟨arm, found, evalA⟩ := evalArm_some eval
     have at_ := armAt_some found
     obtain ⟨tk, typedArm, sub⟩ := Lower.Sim.casesTy_at typedArms found
-    exact
-      ((okArms.at found scope st.tick tk out
-                (run.tickSub (fun x member => by simp [visits, gotN, first, at_.visit, member])
-                  (fun x member => by simp [callSites, at_.calls x member]))
-                typedArm evalA).mono
-            sub).mono
-        joined.1
+    exact ((okArms.at found scope st.tick tk out
+      (run.tickSub (fun x member => by simp [visits, gotN, first, at_.visit, member])
+        (fun x member => by simp [callSites, at_.calls x member]))
+      typedArm evalA).mono sub).mono joined.1
   · rename_i none
-    exact
-      (okDflt scope st.tick dfltT out
-            (run.tickSub (fun x member => by simp [visits, gotN, none, member])
-              (fun x member => by simp [callSites, member]))
-            typedDflt eval).mono
-        joined.2
+    exact (okDflt scope st.tick dfltT out
+      (run.tickSub (fun x member => by simp [visits, gotN, none, member])
+        (fun x member => by simp [callSites, member]))
+      typedDflt eval).mono joined.2
 
 /-- The iterations of a loop keep the types: each runs the body with the counter pushed, below
 the loop's bound, and drops it. -/
@@ -671,21 +660,17 @@ private theorem iterate_ok {ctx : Ctx} {scope : Scope} {s : Scalar} {body : Exp}
     simp only [Borrow.NoAlias.visitIterate, List.mem_append] at below
     cases evalBody : body.eval ctx (st.push (.scalar s counter)) with
     | none => simp [evalBody] at iterated
-    | some
-      outBody =>
+    | some outBody =>
       obtain ⟨store', post⟩ :=
         okBody _ _ tb outBody
-          (runBody counter st (by omega) store (fun x member => below x (.inl member))) typed
-          evalBody
+          (runBody counter st (by omega) store (fun x member => below x (.inl member))) typed evalBody
       rcases outBody with ⟨signal, st'⟩
       cases signal <;> simp only [evalBody, Option.map_some, Outcome.pop] at iterated below post
-      · exact
-          iterate_ok okBody hLt runBody ⟨tb, typed⟩ count (counter + 1) _ out (by omega) store'.pop
-            (fun x member => below x (.inr member)) iterated
+      · exact iterate_ok okBody hLt runBody ⟨tb, typed⟩ count (counter + 1) _ out (by omega)
+          store'.pop (fun x member => below x (.inr member)) iterated
       · cases iterated; exact ⟨store'.pop, _, rfl, fun _ => .of_fits rfl (fits_unit.mpr rfl)⟩
-      · exact
-          iterate_ok okBody hLt runBody ⟨tb, typed⟩ count (counter + 1) _ out (by omega) store'.pop
-            (fun x member => below x (.inr member)) iterated
+      · exact iterate_ok okBody hLt runBody ⟨tb, typed⟩ count (counter + 1) _ out (by omega)
+          store'.pop (fun x member => below x (.inr member)) iterated
       · cases iterated; exact ⟨store'.pop, post⟩
 
 public theorem loop_body_run {ctx : Ctx} {scope : Scope} {s : Scalar} {lo hi : Atom} {limit : Nat}

@@ -449,17 +449,64 @@ public def calleeBounds (width : Core.Width) (known : List Core.Decl) (requests 
     | _ => .error s!"{sym} is an instance of {request.generic}, which has no generic declaration"
   | none, none => .error s!"{sym} has no declaration"
 
+/-- Largest machine-instruction count any single `Lin` instruction of a generic body's lowered code
+may select to: `8` for scalar/memory instructions, `8 + 3 * (params + 2)` for calls, and `32`
+for system calls. -/
+@[expose] public def expMaxInstrLen : Core.Exp → Nat
+  | .call (.syscall _) _ _ => 32
+  | .call _ sig _ => max 8 (8 + 3 * (sig.params.length + 2))
+  | .letIn _ a b | .seq a b | .ite _ a b => max (expMaxInstrLen a) (expMaxInstrLen b)
+  | .assign _ rhs | .loop _ _ _ _ rhs => expMaxInstrLen rhs
+  | .matchEnum _ arms => armsMaxInstrLen arms
+  | .switch _ _ arms dflt => max (armsMaxInstrLen arms) (expMaxInstrLen dflt)
+  | _ => 8
+where
+  armsMaxInstrLen : Core.ExpList → Nat
+    | .nil => 8
+    | .cons arm rest => max (expMaxInstrLen arm) (armsMaxInstrLen rest)
+
+/-- Whether a Core type is a scalar or a reference, whose values are at most one or two words and
+never use a copy or zero word loop. -/
+@[expose] public def isWordOrRef : Core.Ty → Bool
+  | .scalar _ | .ref _ _ => true
+  | _ => false
+
+/-- Bound on `flatFn.work` for a generic body: `64` per `div`/`mod` on 32-bit targets, plus the
+words of each non-scalar, non-reference local or constructed type that is not a bare by-value
+parameter type (which `Check.fn` bounds to one word). -/
+@[expose] public def expWorkBound (width : Core.Width) (fn : Core.Fn) : Core.LinExpr :=
+  let divWork : Nat := match width with | .w32 => 64 * countDivs fn.body | .w64 => 0
+  let localTypes : List Core.Ty :=
+    (expTypes fn.body).filter fun ty =>
+      !isWordOrRef ty && !fn.sig.params.contains ty &&
+        !(ty.closed && ty.size width ≤ 64)
+  let scale : Nat := match width with | .w32 => 2 | .w64 => 1
+  let copyWork : Core.LinExpr :=
+    (localTypes.map (Core.Generic.wordsPoly width fn.params)).foldl (· + ·) (.ofNat 0)
+  .ofNat divWork + .ofNat scale * copyWork
+where
+  countDivs : Core.Exp → Nat
+    | .bin op _ _ _ => if op == .div || op == .mod then 1 else 0
+    | .letIn _ a b | .seq a b | .ite _ a b => countDivs a + countDivs b
+    | .assign _ rhs | .loop _ _ _ _ rhs => countDivs rhs
+    | .matchEnum _ arms => countDivsArms arms
+    | .switch _ _ arms dflt => countDivsArms arms + countDivs dflt
+    | _ => 0
+  countDivsArms : Core.ExpList → Nat
+    | .nil => 0
+    | .cons arm rest => countDivs arm + countDivsArms rest
+
 /-- The declaration of a generic function, from its body and the declarations of the functions
 before it, which it may call if they are not generic, and of the instances among `requests` it
 calls. Its bounds are functions of the parameters, meant to hold for every instance. Its cost is
 the bound `bounds` gives an instance, with each quantity of the instance's code estimated from the
 body: the length of the code by what the cost model allows for one pass over the body, which
-`checkCodeLength` checks of every function, its span by the instructions of one node and an entry,
-since the code of every node starts with a unit of cost, its units of cost by `Lower.tickBound`
-with no copy loop, and its callees by the declared cost of each call, and of each call in a loop
-once more for each unit; and the whole twice, since an instance's declaration rounds its bound up
-to a power of two. Nothing trusts these estimates: the compile of each instance checks its own
-declaration against this one. -/
+`checkCodeLength` checks of every function, its span by the `Lin` instructions one node may emit
+before the next tick, its `maxInstrLen` by `expMaxInstrLen`, its units of cost by
+`Lower.tickBound` with `expWorkBound`, and its callees by the declared cost of each call, and of
+each call in a loop once more for each unit; and the whole twice, since an instance's declaration
+rounds its bound up to a power of two. Nothing trusts these estimates: the compile of each instance
+checks its own declaration against this one. -/
 @[expose] public def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (requests : List Core.Instance)
     (fn : Core.Fn) : Except String Core.Decl := do
   let width : Core.Width := toolchain.width
@@ -487,20 +534,27 @@ declaration against this one. -/
   let widest : Core.LinExpr := typeWords.foldl Core.LinExpr.maxCw (.ofNat 0)
   let narrow : Core.CostModel := toolchain.costModel 0
   let perWord : Nat := (toolchain.costModel 1).node width fn.body - narrow.node width fn.body
-  let node : Core.LinExpr := .ofNat (narrow.node width fn.body) + .ofNat perWord * widest
+  let wordScale : Nat := match width with | .w32 => 2 | .w64 => 1
+  let node : Core.LinExpr :=
+    .ofNat (narrow.node width fn.body) + .ofNat (perWord * wordScale) * widest
   let nodes : Nat := Inline.expNodes fn.body
   let length : Core.LinExpr := node * .ofNat nodes + .ofNat narrow.entry
-  let span : Core.LinExpr := node + .ofNat narrow.entry
-  let ticks : Core.LinExpr :=
+  let hasLargeCopy : Bool :=
+    (expTypes fn.body).any fun ty =>
+      !isWordOrRef ty && !fn.sig.params.contains ty && !(ty.closed && ty.size width ≤ 8)
+  let maxLen : Nat := expMaxInstrLen fn.body
+  let span : Nat := max (if hasLargeCopy then 40 else 16) maxLen
+  let steps : Core.LinExpr :=
     .ofNat 2 +
       Core.Generic.expBound { params := fn.params, node := .ofNat 1, callee := fun _ => .ofNat 0 }
         fn.body
+  let ticks : Core.LinExpr := (expWorkBound width fn + .ofNat 1) * steps
   let sumCosts (syms : List String) : Core.LinExpr :=
     (syms.map fun sym => (calleeCost.lookup sym).getD (.ofNat 0)).foldl (· + ·) (.ofNat 0)
   let cost : Core.LinExpr :=
     .ofNat 2 *
-      (((ticks + .ofNat 1) * span + .ofNat 1) * (.ofNat 2 * length) + sumCosts fn.body.callees +
-        sumCosts (loopCallees fn.body) * ticks)
+      (.ofNat 2 * length + (ticks + .ofNat 1) * .ofNat (span * (2 * maxLen)) +
+        sumCosts fn.body.callees + sumCosts (loopCallees fn.body) * ticks)
   let stack : Core.LinExpr :=
     .ofNat (128 + 8 * nodes) + calleeStack + .ofNat 16 * typeWords.foldl (· + ·) (.ofNat 0)
   return { name := fn.name, sig := fn.sig, cost := roundLin cost, stack := 0, bounded,

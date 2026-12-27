@@ -341,24 +341,16 @@ private theorem GoodCall.pair_ok {g : Ghost} {st : State} {sig : Sig} {args : Li
     cases hex : var.ty.isExclusive; · simp
     have hsub2 := hsub.map Prod.snd; rw [List.map_snd_zip (by omega)] at hsub2
     have hcount := (hsub2.filterMap atomVar).count_le x
-    have :=
-      distinctExclusive_ok hc.distinct x (List.mem_filterMap.mpr ⟨_, hxa, rfl⟩)
-        (by simp [varTy, hvar, hex])
+    have := distinctExclusive_ok hc.distinct x (List.mem_filterMap.mpr ⟨_, hxa, rfl⟩)
+      (by simp [varTy, hvar, hex])
     simp [atomVar] at hcount; omega
   · have hinv := Ghost.inv_iff.mp hc.inv
-    have hx := (List.getElem?_eq_some_iff.mp hvar).1;
-    have hy := (List.getElem?_eq_some_iff.mp hvar').1
-    have hne : level g.ctx x ≠ level g.ctx y := by
-      unfold level; omega
-    let mk :=
-      fun {x : Nat} {v : Val} {s : Span} (hx : x < g.ctx.vars.length) (hv : st.cells[x]? = some v)
-        (hs : Span.ofVal v = some s) =>
-      mem_heldAt
-        (by
-          unfold level; omega)
-        (cellAt_var hinv.len hx ▸ hv)
-        (by
-          rw [held_of_ofVal hs]; exact .head _)
+    have hx := (List.getElem?_eq_some_iff.mp hvar).1; have hy := (List.getElem?_eq_some_iff.mp hvar').1
+    have hne : level g.ctx x ≠ level g.ctx y := by unfold level; omega
+    let mk := fun {x : Nat} {v : Val} {s : Span} (hx : x < g.ctx.vars.length)
+        (hv : st.cells[x]? = some v) (hs : Span.ofVal v = some s) =>
+      mem_heldAt (by unfold level; omega) (cellAt_var hinv.len hx ▸ hv)
+        (by rw [held_of_ofVal hs]; exact .head _)
     have hpair := hinv.pairs _ (mk hx hv hs) _ (mk hy hv' hs')
     simp only [Ghost.pairOk, hc.not_linked hxa hmem' hvar' hby' hne,
       hc.not_linked hya hmem hvar hby hne.symm, exclusiveAt_var hvar hby,

@@ -103,6 +103,29 @@ private theorem entry_ok {width : Width} :
           ⟨.of_fits (by simpa [paramTyOk] using tyOk) each.1, params' tys bound found le⟩⟩
   | [], _ :: _, _, _, each, _, _ | _ :: _, [], _, _, each, _, _ => each.elim
 
+private theorem finals_fit_byRef {width : Width} {st : State} {ty : Ty} {v : Val}
+    {params : List Ty} {passed : List Val} {next : Nat} {finals : List Val}
+    {targetTy : Ty} (ex : Bool) (eqEx : ty.isExclusive = ex) (eqRef : ty.isByRef = true)
+    (headTy : (targetTys (ty :: params) (v :: passed))[0]? = some targetTy)
+    (fit : ∀ k t w, (targetTys (ty :: params) (v :: passed))[k]? = some t →
+      st.cellAt (next + k) = some w → Fits t w width)
+    (later : ∀ fs, finalValues st params (next + 1) = some fs → FinalsFit params passed fs width)
+    (read : (if ty.isByRef then if ty.isExclusive then
+      match st.cellAt next, finalValues st params (next + 1) with
+      | some w, some fs => some (w :: fs) | _, _ => none
+      else finalValues st params (next + 1) else finalValues st params next) = some finals)
+    (mkHead : ∀ w, Fits targetTy w width → FinalFits ty v w width) :
+    FinalsFit (ty :: params) (v :: passed) finals width := by
+  simp only [eqEx, eqRef, ↓reduceIte] at read
+  cases ex
+  · simp only [Bool.false_eq_true, ↓reduceIte] at read
+    have := later finals read
+    simp only [FinalsFit, eqEx, Bool.false_eq_true, ↓reduceIte]; exact this
+  · simp only [↓reduceIte] at read
+    split at read <;> cases read
+    simp only [FinalsFit, eqEx, ↓reduceIte]
+    exact ⟨_, _, rfl, mkHead _ (fit 0 targetTy _ headTy ‹_›), later _ ‹_›⟩
+
 /-- The final values of the target cells, read back after the body, fit the exclusive parameters
 when the target cells from level `next` fit their types. -/
 private theorem finals_fit {width : Width} {st : State} :
@@ -115,7 +138,7 @@ private theorem finals_fit {width : Width} {st : State} :
   | [], [], _, finals, _, _, read => by
     simp only [finalValues, Option.some.injEq] at read; subst read; rfl
   | ty :: params, v :: passed, next, finals, each, fit, read => by
-    simp only [finalValues, FinalsFit] at read ⊢
+    simp only [finalValues] at read
     have later :
       ∀ shift fs,
         (∀ k t,
@@ -130,48 +153,16 @@ private theorem finals_fit {width : Width} {st : State} :
         read
     cases ty with
     | ref exclusive target =>
-      simp only [Ty.isByRef, ↓reduceIte] at read
-      cases exclusive <;> simp only [Ty.isExclusive, Bool.false_eq_true, ↓reduceIte] at read ⊢
-      · exact
-          later 1 _
-            (fun k t got => by
-              rw [targetTys_ref]; simpa using got)
-            read
-      · split at read <;> cases read
-        exact
-          ⟨_, _, rfl,
-            fit 0 target _
-              (by
-                rw [targetTys_ref]; rfl)
-              ‹_›,
-            later 1 _
-              (fun k t got => by
-                rw [targetTys_ref]; simpa using got)
-              ‹_›⟩
-    | slice exclusive
-      elem =>
+      exact finals_fit_byRef exclusive rfl rfl (by rw [targetTys_ref]; rfl) fit
+        (later 1 · fun k t got => by rw [targetTys_ref]; simpa using got) read
+        fun _ hw => hw
+    | slice exclusive elem =>
       obtain ⟨elems, rfl, -, -⟩ := by simpa [PassedFits] using each.1
-      simp only [Ty.isByRef, ↓reduceIte] at read
-      cases exclusive <;> simp only [Ty.isExclusive, Bool.false_eq_true, ↓reduceIte] at read ⊢
-      · exact
-          later 1 _
-            (fun k t got => by
-              rw [targetTys_slice]; simpa using got)
-            read
-      · split at read <;> cases read
-        exact
-          ⟨_, _, rfl,
-            ⟨elems, rfl,
-              fit 0 _ _
-                (by
-                  rw [targetTys_slice]; rfl)
-                ‹_›⟩,
-            later 1 _
-              (fun k t got => by
-                rw [targetTys_slice]; simpa using got)
-              ‹_›⟩
+      exact finals_fit_byRef exclusive rfl rfl (by rw [targetTys_slice]; rfl) fit
+        (later 1 · fun k t got => by rw [targetTys_slice]; simpa using got) read
+        fun _ hw => ⟨elems, rfl, hw⟩
     | _ =>
-      simp only [Ty.isByRef, Ty.isExclusive, Bool.false_eq_true, ↓reduceIte] at read ⊢
+      simp only [Ty.isByRef, Ty.isExclusive, Bool.false_eq_true, ↓reduceIte, FinalsFit] at read ⊢
       exact later 0 _ (fun _ _ got => got) read
   | [], _ :: _, _, _, each, _, _ | _ :: _, [], _, _, each, _, _ => each.elim
 

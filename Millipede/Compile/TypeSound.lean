@@ -306,19 +306,9 @@ public theorem RefOk.move {width : Width} {tys tys' : List Ty} {bound bound' : N
     first
     | (cases v <;> cases ok; done)
     | cases v <;> simp only [RefOk] at ok ⊢
-  · exact
-      ⟨ok.1,
-        ok.2.move
-          (by
-            have := ok.2.1; simp [pointsBelow] at below; omega)
-          same⟩
+  · exact ⟨ok.1, ok.2.move (by have := ok.2.1; simp [pointsBelow] at below; omega) same⟩
   · obtain ⟨noRef, short, n, fits, to⟩ := ok
-    exact
-      ⟨noRef, short, n, fits,
-        to.move
-          (by
-            have := to.1; simp [pointsBelow] at below; omega)
-          same⟩
+    exact ⟨noRef, short, n, fits, to.move (by have := to.1; simp [pointsBelow] at below; omega) same⟩
 
 /-- A value of its type stays of its type in types that agree below a level `bound'`, when it
 holds only references below that level. -/
@@ -399,10 +389,7 @@ public theorem StoreOk.get {width : Width} {tys : List Ty} {st : State} {bound :
     {ty : Ty} (store : StoreOk tys st width) (to : PathTo tys bound path ty)
     (le : bound ≤ tys.length) : ∃ w, st.get path = some w ∧ ValOk tys tys.length ty w width := by
   obtain ⟨lt, root, found, selected⟩ := to
-  obtain ⟨cell, cellIs⟩ :=
-    cellAt_some (st := st) (level := path.root)
-      (by
-        rw [store.length]; omega)
+  obtain ⟨cell, cellIs⟩ := cellAt_some (st := st) (level := path.root) (by rw [store.length]; omega)
   obtain ⟨w, got, ok⟩ := (store.cells _ _ _ found cellIs).get selected
   exact ⟨w, by simp [State.get, cellIs, got], ok.move (.inl (by omega)) (fun _ _ => rfl)⟩
 
@@ -461,12 +448,8 @@ public theorem StoreOk.pop {width : Width} {tys : List Ty} {st : State} {ty : Ty
     have short' : level < st.cells.length := by omega
     simp only [short, short', ↓reduceIte] at got ⊢
     rw [← got, List.getElem?_tail]; congr 1; omega
-  exact
-    (store.cells level t w
-          (by
-            rw [List.getElem?_append_left lt]; exact found)
-          below).move
-      (.inl (Nat.le_refl _)) (fun i lt' => by rw [List.getElem?_append_left (by omega)])
+  exact (store.cells level t w (by rw [List.getElem?_append_left lt]; exact found) below).move
+    (.inl (Nat.le_refl _)) (fun i lt' => by rw [List.getElem?_append_left (by omega)])
 
 /-- What a value of its type is, by the form of its type. -/
 public theorem ValOk.cases {width : Width} {tys : List Ty} {bound : Nat} {ty : Ty} {v : Val}
@@ -544,16 +527,9 @@ public theorem Scope.Ok.var {scope : Scope} {st : State} (ok : scope.Ok st) {idx
   rw [ok.store.length, tysIs]
   simp only [List.length_append, List.length_reverse, List.length_map]
   refine ⟨by omega, ?_⟩
-  rw [List.getElem?_append_right (by omega),
-    List.getElem?_reverse
-      (by
-        simp; omega)]
-  simp [found,
-    show
-        scope.check.vars.length - 1 -
-            (base.length + scope.check.vars.length - 1 - idx - base.length) =
-          idx
-        by omega]
+  rw [List.getElem?_append_right (by omega), List.getElem?_reverse (by simp; omega)]
+  simp [found, show scope.check.vars.length - 1 -
+      (base.length + scope.check.vars.length - 1 - idx - base.length) = idx by omega]
 
 /-- An atom of a type evaluates to a value of the type. -/
 public theorem Scope.Ok.atom {scope : Scope} {st : State} (ok : scope.Ok st) {a : Atom} {ty : Ty} {v : Val}

@@ -129,6 +129,25 @@ mp extern c "mp_renameat" renameAt (oldPath : &[UInt8]) (newPath : &[UInt8])
 /- `getdents64(fd, buf, buf.len)`: bytes read into `buf`, 0 at end, or a negated error number. -/
 mp extern c "mp_getdents64" getdents64 (fd : UInt64) (buf : &mut [UInt8])
   stack 16 cost 64 : Int64
+/- `fork()`: 0 in child, child PID in parent, or a negated error number. -/
+mp extern c "mp_fork" sysFork (unused : UInt64)
+  stack 16 cost 64 : Int64
+/- `setsid()`: new session ID, or a negated error number. -/
+mp extern c "mp_setsid" sysSetsid (unused : UInt64)
+  stack 16 cost 64 : Int64
+/- `dup2(oldfd, newfd)`: `newfd`, or a negated error number. -/
+mp extern c "mp_dup2" sysDup2 (oldfd : UInt64) (newfd : UInt64)
+  stack 16 cost 64 : Int64
+/- `ioctl(fd, request, arg)` with scalar `arg`. -/
+mp extern c "mp_ioctl_int" fdIoctlInt (fd : UInt64) (request : UInt64) (arg : UInt64)
+  stack 16 cost 64 : Int64
+/- `wait4(pid, &st, options, NULL)`: child pid, 0 on `WNOHANG`, or a negated error number. -/
+mp extern c "mp_wait4" wait4 (pid : UInt64) (statusOut : &mut [UInt8]) (options : UInt64)
+  stack 32 cost 64 : Int64
+/- `execve("/bin/sh", ...)` (`"/bin/sh"` when `cmd.len == 0`, or `"/bin/sh", "-c", cmd`),
+exiting with 127 on failure. -/
+mp extern c "mp_exec_sh" execSh (cmd : &[UInt8])
+  stack 608 cost 1536 : UInt64
 
 /- `socket(domain, kind, protocol)`: the new socket's descriptor. -/
 mp extern syscall 41 sysSocket (domain : UInt64) (kind : UInt64) (protocol : UInt64) : UInt64
@@ -189,6 +208,26 @@ public abbrev atRemovedir : UInt64 := 0x200
 public abbrev pollIn : UInt64 := 1
 /-- The `poll` event mask for writable space, `POLLOUT`. -/
 public abbrev pollOut : UInt64 := 4
+/-- The `poll` event mask for error condition, `POLLERR`. -/
+public abbrev pollErr : UInt64 := 8
+/-- The `poll` event mask for hangup, `POLLHUP`. -/
+public abbrev pollHup : UInt64 := 16
+/-- Open flag `O_NOCTTY` (do not assign controlling terminal). -/
+public abbrev oNoctty : UInt64 := 0x100
+/-- `ioctl` request `TIOCSPTLCK` (unlock PTY slave). -/
+public abbrev tiocsptlck : UInt64 := 0x40045431
+/-- `ioctl` request `TIOCGPTN` (query PTY slave number). -/
+public abbrev tiocgptn : UInt64 := 0x80045430
+/-- `ioctl` request `TIOCSCTTY` (set controlling terminal). -/
+public abbrev tiocsctty : UInt64 := 0x540E
+/-- `ioctl` request `TIOCSWINSZ` (set terminal window size). -/
+public abbrev tiocswinsz : UInt64 := 0x5414
+/-- `ioctl` request `TCGETS` (get `termios`). -/
+public abbrev tcgets : UInt64 := 0x5401
+/-- `ioctl` request `TCSETS` (set `termios`). -/
+public abbrev tcsets : UInt64 := 0x5402
+/-- `waitpid` option `WNOHANG`. -/
+public abbrev wNoHang : UInt64 := 1
 
 /-- The monotonic clock identifier `CLOCK_MONOTONIC`. -/
 public abbrev clockMonotonic : UInt64 := 1
@@ -466,6 +505,204 @@ public mp def tryGetdents64 (fd : UInt64) (buf : &mut Arr UInt8 512)
   if r > 512 then
     return err errIo
   return ok r.toUsize
+
+/- Poll two descriptors `fd0` and `fd1` up to `timeout` ms, writing `revents` to `rev0` and `rev1`
+and returning the ready count (`0`, `1`, or `2`). -/
+public mp def pollTwo (fd0 ev0 fd1 ev1 timeout : UInt64) (rev0 rev1 : &mut UInt64)
+    ensures rev0' < 65536 ∧ rev1' < 65536 ∧
+      ∃ e, events = [e] ∧ e.call.name = .cfn "mp_poll" : Result Int64 UInt64 := do
+  let mut fds : Arr UInt8 16 := .replicate _ 0
+  pollfdSet (&mut fds[0...<16]) 0 fd0 ev0
+  pollfdSet (&mut fds[0...<16]) 1 fd1 ev1
+  let r := fdPoll (&mut fds[0...<16]) timeout
+  if r < 0 then
+    rev0 := 0
+    rev1 := 0
+    return err r
+  if r == 0 then
+    rev0 := 0
+    rev1 := 0
+    return ok 0
+  if r > 2 then
+    rev0 := 0
+    rev1 := 0
+    return err errIo
+  rev0 := pollfdRevents (&fds[0...<16]) 0
+  rev1 := pollfdRevents (&fds[0...<16]) 1
+  return ok r.toUInt64
+
+/- Read a little-endian 32-bit word at `off` from `buf`. -/
+public mp def readU32LE (buf : &Arr UInt8 64) (off : usize) requires off + 4 ≤ 64 : UInt64 := do
+  buf[off].toUInt64 ||| (buf[off + 1].toUInt64 <<< 8) |||
+    (buf[off + 2].toUInt64 <<< 16) ||| (buf[off + 3].toUInt64 <<< 24)
+
+/- Write a little-endian 32-bit word `v` at `off` in `buf`. -/
+public mp def writeU32LE (buf : &mut Arr UInt8 64) (off : usize) (v : UInt64)
+    requires off + 4 ≤ 64 : Unit := do
+  buf[off] := (v % 256).toUInt8
+  buf[off + 1] := ((v >>> 8) % 256).toUInt8
+  buf[off + 2] := ((v >>> 16) % 256).toUInt8
+  buf[off + 3] := ((v >>> 24) % 256).toUInt8
+
+/- Extract decimal ASCII digits of `ptn` in reverse order into `digits`, returning digit count (`1..12`). -/
+public mp def extractDecDigits (ptn : UInt64) (digits : &mut Arr UInt8 12)
+    ensures 1 ≤ result ∧ result ≤ 12 : usize := do
+  if ptn == 0 then
+    digits[0] := 48
+    return 1
+  let mut n : usize := 0
+  let mut v := ptn
+  for _ in 0...<12 invariant _ _ => n' ≤ 12 do
+    if v > 0 && n < 12 then
+      digits[n] := (48 + (v % 10)).toUInt8
+      v := v / 10
+      n := n + 1
+  if n == 0 || n > 12 then
+    digits[0] := 48
+    return 1
+  return n
+
+/- Format `"/dev/pts/<ptn>"` into `ptsBuf`, returning its byte length (`≤ 21`). -/
+public mp def formatPtsPath (ptn : UInt64) (ptsBuf : &mut Arr UInt8 32)
+    ensures result ≤ 21 : usize := do
+  let pfx := &"/dev/pts/"
+  for i in 0...<9 do
+    ptsBuf[i] := pfx[i]
+  let mut digits : Arr UInt8 12 := .replicate _ 0
+  let n := extractDecDigits ptn (&mut digits)
+  let mut pos : usize := 9
+  for j in 0...<12 invariant _ _ => pos' ≤ 21 do
+    if j < n && pos < 21 then
+      ptsBuf[pos] := digits[n - 1 - j]
+      pos := pos + 1
+  return pos
+
+/- Open `/dev/ptmx`, unlock its slave (`TIOCSPTLCK`), query its PTY number (`TIOCGPTN`),
+format `/dev/pts/<N>` into `ptsBuf`, and return the master fd. -/
+public mp def tryOpenPtyMaster (ptsBuf : &mut Arr UInt8 32)
+    ensures True : Result Int64 UInt64 := do
+  match tryOpen (&"/dev/ptmx") (oRdwr ||| oNoctty) 0 with
+  | err e => return err e
+  | ok fd =>
+    let mut arg : Arr UInt8 64 := .replicate _ 0
+    let r1 := fdIoctl fd tiocsptlck (&mut arg[0...<64])
+    if r1 < 0 then
+      let _ := fdClose fd
+      return err r1
+    let r2 := fdIoctl fd tiocgptn (&mut arg[0...<64])
+    if r2 < 0 then
+      let _ := fdClose fd
+      return err r2
+    let ptn := readU32LE (&arg) 0
+    let _ := formatPtsPath ptn (&mut ptsBuf)
+    return ok fd
+
+/- Set terminal window size `rows` x `cols` on `fd` via `TIOCSWINSZ`. -/
+public mp def trySetWinsize (fd rows cols : UInt64) ensures True : Result Int64 Unit := do
+  let mut arg : Arr UInt8 64 := .replicate _ 0
+  let r16 := if rows > 65535 then 65535 else rows
+  let c16 := if cols > 65535 then 65535 else cols
+  arg[0] := (r16 % 256).toUInt8
+  arg[1] := ((r16 >>> 8) % 256).toUInt8
+  arg[2] := (c16 % 256).toUInt8
+  arg[3] := ((c16 >>> 8) % 256).toUInt8
+  let r := fdIoctl fd tiocswinsz (&mut arg[0...<64])
+  if r == 0 then
+    return ok ()
+  return err (if r < 0 then r else errInvalid)
+
+/- Fork a child on the slave PTY of `masterFd` and exec `/bin/sh` (`cmd.len == 0`) or
+`/bin/sh -c cmd`. -/
+public mp def tryForkExecPty (masterFd : UInt64) (cmd : &[UInt8]) (rows cols : UInt64)
+    ensures True : Result Int64 UInt64 := do
+  if cmd.len > 511 then
+    return err errInvalid
+  let pid := sysFork 0
+  if pid < 0 then
+    return err pid
+  if pid == 0 then
+    let _ := sysSetsid 0
+    let mut arg : Arr UInt8 64 := .replicate _ 0
+    let r := fdIoctl masterFd tiocgptn (&mut arg[0...<64])
+    if r < 0 then
+      let _ := exitGroup 126
+      return err errIo
+    let ptn := readU32LE (&arg) 0
+    let mut pts : Arr UInt8 32 := .replicate _ 0
+    let plen := formatPtsPath ptn (&mut pts)
+    match tryOpen (&pts[0...<plen]) oRdwr 0 with
+    | err _ =>
+      let _ := exitGroup 126
+      return err errIo
+    | ok sfd =>
+      let _ := fdIoctlInt sfd tiocsctty 0
+      match trySetWinsize sfd rows cols with
+      | ok _ => let _ := 0
+      | err _ => let _ := 0
+      let _ := sysDup2 sfd 0
+      let _ := sysDup2 sfd 1
+      let _ := sysDup2 sfd 2
+      if sfd > 2 then
+        let _ := fdClose sfd
+      if masterFd > 2 then
+        let _ := fdClose masterFd
+      let _ := execSh cmd
+      let _ := exitGroup 127
+      return err errIo
+  return ok pid.toUInt64
+
+/- Wait for child `pid` with `options`, writing 4-byte LE wait status to `statusOut`. -/
+public mp def tryWaitPid (pid : UInt64) (statusOut : &mut Arr UInt8 4) (options : UInt64)
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_wait4" : Result Int64 UInt64 := do
+  let r := wait4 pid (&mut statusOut[0...<4]) options
+  if r < 0 then
+    return err r
+  return ok r.toUInt64
+
+/- Apply raw-mode termios flags to a 64-byte `termios` buffer. -/
+public mp def ttyMakeRaw (raw : &mut Arr UInt8 64) : Unit := do
+  let iflag := readU32LE (&raw) 0 &&& 0xfffffa14
+  let oflag := readU32LE (&raw) 4 &&& 0xfffffffe
+  let cflag := (readU32LE (&raw) 8 &&& 0xfffffecf) ||| 0x0030
+  let lflag := readU32LE (&raw) 12 &&& 0xffff7fb4
+  writeU32LE (&mut raw) 0 iflag
+  writeU32LE (&mut raw) 4 oflag
+  writeU32LE (&mut raw) 8 cflag
+  writeU32LE (&mut raw) 12 lflag
+  raw[22] := 0
+  raw[23] := 1
+
+/- Save `termios` into `saved` via `TCGETS` and switch `fd` to raw mode via `TCSETS`. -/
+public mp def tryTtyRaw (fd : UInt64) (saved : &mut Arr UInt8 64)
+    ensures True : Result Int64 Unit := do
+  let r := fdIoctl fd tcgets (&mut saved[0...<64])
+  if r < 0 then
+    return err r
+  let mut raw : Arr UInt8 64 := .replicate _ 0
+  for i in 0...<64 do
+    raw[i] := saved[i]
+  ttyMakeRaw (&mut raw)
+  let r2 := fdIoctl fd tcsets (&mut raw[0...<64])
+  if r2 == 0 then
+    return ok ()
+  return err (if r2 < 0 then r2 else errInvalid)
+
+/- Restore `termios` from `saved` via `TCSETS`. -/
+public mp def tryTtyRestore (fd : UInt64) (saved : &Arr UInt8 64)
+    ensures True : Result Int64 Unit := do
+  let mut buf : Arr UInt8 64 := .replicate _ 0
+  for i in 0...<64 do
+    buf[i] := saved[i]
+  let r := fdIoctl fd tcsets (&mut buf[0...<64])
+  if r == 0 then
+    return ok ()
+  return err (if r < 0 then r else errInvalid)
+
+/- Return whether `fd` is a TTY (`TCGETS` succeeds). -/
+public mp def isTty (fd : UInt64) ensures True : Bool := do
+  let mut buf : Arr UInt8 64 := .replicate _ 0
+  let r := fdIoctl fd tcgets (&mut buf[0...<64])
+  return r == 0
 
 end Millipede.Lib.Sys
 

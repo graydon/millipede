@@ -134,10 +134,7 @@ public theorem letIn_keeps (ctx : Ctx) (ty : Ty) (bound body : Exp) (hkb : Keeps
   · rw [cvisits] at hcv
     simp only [hB, Except.toOption, Option.getD_some, List.mem_cons, List.mem_append] at hcv
     rcases hcv with (rfl | hcv) | hcv; exact good_iff.mpr hgood; exact hvisB cv hcv
-    split at hcv <;>
-      first
-      | cases hcv
-      | exact (hstart _ _ ‹_›).2.1 cv hcv
+    split at hcv <;> first | cases hcv | exact (hstart _ _ ‹_›).2.1 cv hcv
   · simp only [Exp.eval] at hout; split at hout
     · rename_i v st' hev; obtain ⟨o, hbev, rfl⟩ := Option.map_eq_some_iff.mp hout
       refine
@@ -264,16 +261,10 @@ public theorem matchEnum_keeps (ctx : Ctx) (scrut : Place) (arms : ExpList) (hka
     simp only [hpt, List.mem_cons, cvisitArm_eq] at hcv; rcases hcv with rfl | hcv
     · exact good_iff.mpr hgood
     · repeat' split at hcv
-      all_goals
-        first
-        | exact (harm _ _ _ ‹_› ‹_› _ ‹_›).1 cv hcv
-        | cases hcv
+      all_goals first | exact (harm _ _ _ ‹_› ‹_› _ ‹_›).1 cv hcv | cases hcv
   · simp only [Exp.eval, evalArm_eq] at hout
     repeat' split at hout
-    all_goals
-      first
-      | simp at hout; done
-      | skip
+    all_goals first | simp at hout; done | skip
     simp only [Option.map_eq_some_iff, Option.bind_eq_some_iff] at hout
     obtain ⟨o, ⟨arm, hat, hev⟩, rfl⟩ := hout; exact (harm _ _ _ ‹_› ‹_› arm hat).2 o hev
 

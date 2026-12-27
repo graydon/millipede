@@ -281,6 +281,54 @@ public theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core
 
 /-! ## What the link checks -/
 
+private theorem checkSymbols_ok {toolchain : Toolchain} {units : List CompiledUnit}
+    {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
+    (links : linkUnits toolchain units entry cSymbols = .ok built) :
+    (declaredSymbols units).Nodup ∧
+      ∀ unit ∈ units,
+        ∀ sym ∈ unit.cImports,
+          sym ∉ declaredSymbols units ∧
+            ((units.any fun other => other.object.definedGlobals.contains sym) = true ∨
+              cSymbols.any (·.1 == sym) = true) ∧
+            ∀ other ∈ units, sym ∈ other.cImports → cImportBounds other sym = cImportBounds unit sym := by
+  have checked : checkSymbols units cSymbols = .ok () := by
+    simp only [linkUnits, bind, Except.bind] at links
+    split at links; · cases links
+    split at links; · cases links
+    rename_i ok; exact ok
+  unfold checkSymbols at checked
+  by_cases distinct : (declaredSymbols units).Nodup
+  · dsimp only at checked
+    simp only [distinct, ↓reduceIte] at checked
+    split at checked
+    · rename_i none
+      refine ⟨distinct, fun unit member sym imported => ?_⟩
+      have problemNone :=
+        List.filterMap_eq_nil_iff.mp (List.flatMap_eq_nil_iff.mp none unit member) sym imported
+      by_cases declared : sym ∈ declaredSymbols units
+      · simp_all
+      · simp only [declared, ↓reduceIte] at problemNone
+        split at problemNone
+        · cases problemNone
+        · rename_i noProb
+          split at problemNone
+          · cases problemNone
+          · rename_i noConflict
+            refine ⟨declared, ?_, fun other otherMem symInOther => ?_⟩
+            · by_cases defined : (units.any fun other => other.object.definedGlobals.contains sym) = true
+              · exact Or.inl defined
+              · by_cases given : cSymbols.any (·.1 == sym) = true
+                · exact Or.inr given
+                · exact absurd (by simp [given]; exact fun x hx hmem => defined (List.any_eq_true.mpr ⟨x, hx, by simpa using hmem⟩)) noProb
+            · exact
+                if hEq : cImportBounds other sym = cImportBounds unit sym then hEq
+                else
+                  absurd
+                    (List.any_eq_true.mpr ⟨other, otherMem, by simp [symInOther, bne_iff_ne, hEq]⟩)
+                    noConflict
+    · cases checked
+  · dsimp only at checked; simp [distinct] at checked
+
 /-- What `linkUnits` checks of the units' symbols: each is declared by one unit, and each C
 function a unit calls is declared by no unit and defined by the object of some unit or given an
 address. -/
@@ -293,37 +341,15 @@ public theorem linkUnits_symbols {toolchain : Toolchain} {units : List CompiledU
           sym ∉ declaredSymbols units ∧
             ((∃ other ∈ units, sym ∈ other.object.definedGlobals) ∨
               ∃ addr, (sym, addr) ∈ cSymbols) := by
-  have checked : checkSymbols units cSymbols = .ok () := by
-    simp only [linkUnits, bind, Except.bind] at links
-    split at links; · cases links
-    split at links; · cases links
-    rename_i ok; exact ok
-  unfold checkSymbols at checked
-  by_cases distinct : (declaredSymbols units).Nodup
-  · simp only [distinct, ↓reduceIte] at checked
-    refine ⟨distinct, fun unit member sym imported => ?_⟩
-    split at checked
-    · rename_i none
-      have problemNone :=
-        List.filterMap_eq_nil_iff.mp (List.flatMap_eq_nil_iff.mp none unit member) sym imported
-      by_cases declared : sym ∈ declaredSymbols units
-      · simp_all
-      · refine ⟨declared, ?_⟩
-        by_cases defined : (units.any fun other => other.object.definedGlobals.contains sym) = true
-        · obtain ⟨other, inUnits, defSym⟩ := List.any_eq_true.mp defined
-          exact Or.inl ⟨other, inUnits, by simpa using defSym⟩
-        · by_cases given : cSymbols.any (·.1 == sym) = true
-          · obtain ⟨⟨name, addr⟩, inC, same⟩ := List.any_eq_true.mp given
-            simp only [beq_iff_eq] at same
-            exact Or.inr ⟨addr, same ▸ inC⟩
-          · simp only [declared, given, ↓reduceIte, Bool.not_false, Bool.and_true] at problemNone
-            split at problemNone
-            · cases problemNone
-            · rename_i hNotAll
-              simp at hNotAll
-              exact Or.inl hNotAll
-    · cases checked
-  · dsimp only at checked; simp [distinct] at checked
+  obtain ⟨distinct, h⟩ := checkSymbols_ok links
+  refine ⟨distinct, fun unit member sym imported => ?_⟩
+  obtain ⟨notDecl, definedOrGiven, -⟩ := h unit member sym imported
+  refine ⟨notDecl, ?_⟩
+  rcases definedOrGiven with defined | given
+  · obtain ⟨other, inUnits, defSym⟩ := List.any_eq_true.mp defined
+    exact Or.inl ⟨other, inUnits, by simpa using defSym⟩
+  · obtain ⟨⟨_, addr⟩, inC, same⟩ := List.any_eq_true.mp given
+    exact Or.inr ⟨addr, (beq_iff_eq.mp same) ▸ inC⟩
 
 /-- What `linkUnits` checks of the C functions' bounds: any two units that call a C function
 were compiled against the same declared bounds for it. -/
@@ -331,38 +357,9 @@ public theorem linkUnits_cBounds {toolchain : Toolchain} {units : List CompiledU
     {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) :
     ∀ unit ∈ units, ∀ other ∈ units, ∀ sym ∈ unit.cImports, sym ∈ other.cImports →
-      cImportBounds other sym = cImportBounds unit sym := by
-  have checked : checkSymbols units cSymbols = .ok () := by
-    simp only [linkUnits, bind, Except.bind] at links
-    split at links; · cases links
-    split at links; · cases links
-    rename_i ok; exact ok
-  unfold checkSymbols at checked
-  by_cases distinct : (declaredSymbols units).Nodup
-  · dsimp only at checked
-    simp only [distinct, ↓reduceIte] at checked
-    split at checked
-    · rename_i none
-      intro unit unitMem other otherMem sym symIn symInOther
-      have problemNone :=
-        List.filterMap_eq_nil_iff.mp (List.flatMap_eq_nil_iff.mp none unit unitMem) sym symIn
-      if hEq : cImportBounds other sym = cImportBounds unit sym then
-        exact hEq
-      else
-        have hAny :
-            (units.any fun o =>
-                decide (sym ∈ o.cImports) && (cImportBounds o sym != cImportBounds unit sym)) =
-              true :=
-          List.any_eq_true.mpr
-            ⟨other, otherMem, by simp [symInOther, bne_iff_ne, hEq]⟩
-        by_cases h1 : sym ∈ declaredSymbols units
-        · simp [h1] at problemNone
-        · simp only [h1, ↓reduceIte] at problemNone
-          split at problemNone
-          · cases problemNone
-          · simp at problemNone
-    · cases checked
-  · dsimp only at checked; simp [distinct] at checked
+      cImportBounds other sym = cImportBounds unit sym :=
+  fun unit unitMem other otherMem sym symIn symInOther =>
+    (checkSymbols_ok links).2 unit unitMem sym symIn |>.2.2 other otherMem symInOther
 
 private theorem apart_of_all {addrOf : String → Option Nat} {syms : List String}
     {units : List CompiledUnit} (ok : symbolsApart syms units addrOf = true) :
