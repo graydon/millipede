@@ -123,18 +123,16 @@ forwarding).
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
     workstreams active when `< 90 GiB` is used.
-  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `549d3ec9` (2026-12-27T16:36Z,
-    covering `5f708177..549d3ec9` via `771056ea`): `scripts/examples/sys.c`, `Meta/{Command,Keeps,Statements}`,
-    and `Compile/LabelSound{State,Run}` are **clean**. Actionable findings on free files
-    dispatched immediately in two disjoint cleanup tracks: (1) **`Track Hygiene-LabelAndSys` (`5ebea552` ->
-    `774edb28`, landed)** — split `letIn_lock`/`len_lock` (`LabelSoundLock.lean`), factored
-    `start_rel_lens` (`LabelSoundFn.lean`), deduplicated `secretU8PublicU8Labels`
-    (`Tests/MetaLabels.lean`), and named `SysShimSpec` constants + factored `pathGuardSpec`/
-    `*_args_triple` (`Lib/Sys.lean`; `LabelCheck.lean` `checkMode` unification deferred due to
-    out-of-scope `LabelSoundRun`/`CtSound` `simp only [check, checkLens]` unfolding);
-    (2) **`Track Hygiene-UnitBridge` (`1b04141f` -> `9382a9e8`, landed)** — split 411-line
-    `publishUnitBridge` in `Meta/Unit.lean` into 10 focused helpers. Earlier SSH Stage 4 findings
-    (`65a0a190`, `f3ba1cc9`, `c225c73d`, `6b4aa975`) remain queued into **Track 2S Pass S1**.
+  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `8d3e2301` (2026-12-27T22:36Z,
+    covering `549d3ec9..8d3e2301` via `2765e922`): `Meta/{Registry,Derive,Translate,Unit}`,
+    `Compile/LabelSoundFn.lean`, `Lib/Sys.lean`, and `Tests/MetaLabels.lean` are **clean** (no
+    unnamed literals/byte arrays or large copy-paste blocks). Three remaining items dispatched in
+    **`Track Hygiene-MetaAndLock` (`9dd3020b`, `taskset -c 0-5`)**: split 195-line `elabMpDef`
+    (`Meta/Command.lean`), split 149-line `letIn_lock` (`Compile/LabelSoundLock.lean`), and share
+    `structSetterName` across `Meta/{Registry,Derive,Translate,Proofs}`. Earlier Hygiene tracks
+    (`Track Hygiene-UnitBridge` `9382a9e8`, `Track Hygiene-LabelAndSys` `774edb28`) landed on
+    `main`; SSH Stage 4 findings (`65a0a190`, `f3ba1cc9`, `c225c73d`, `6b4aa975`) remain queued
+    into **Track 2S Pass S1**.
   - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `f21ae494` (2026-12-27T21:48Z,
     covering `4228ef8a..f21ae494`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
     `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (603 modules audited, 0 findings; 13+4
