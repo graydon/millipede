@@ -247,13 +247,30 @@ initialize declExt : SimplePersistentEnvExtension FnDecl (NameMap FnDecl) ←
           (info.extern?.isSome || info.sym == toString info.name))
       (isPrivateName ·.name)
 
+/-- Whether the current environment is inside an async proof snapshot, which reads `localExt`
+and `contractExt` without blocking on unrelated proof tasks. -/
+initialize inAsyncProofExt : EnvExtension Bool ←
+  registerEnvExtension (pure false) (asyncMode := .local)
+
+/-- The function whose async proof snapshot is currently running, or `.anonymous` when none or
+when `mp prove` may read theorems proved by the preceding `mp def`. -/
+initialize currentAsyncOwnerExt : EnvExtension Name ←
+  registerEnvExtension (pure .anonymous) (asyncMode := .local)
+
+/-- Pending async proof tasks keyed by function name, yielding the `ConstantInfo`s of `spec`,
+`safe`, and `contract` theorems that succeeded so later callers or `#check` can expose them on
+the main environment. -/
+initialize pendingProofsExt : EnvExtension (NameMap (Task (Array ConstantInfo))) ←
+  registerEnvExtension (pure {}) (asyncMode := .local)
+
 /-- The extension of local records, of the current module's functions only. It exports nothing,
 so no importer sees a body through it. -/
 initialize localExt : SimplePersistentEnvExtension LocalFn (NameMap LocalFn) ←
   registerSimplePersistentEnvExtension
       { addEntryFn := fun m info => m.insert info.name info
         addImportedFn := fun _ => {}
-        exportEntriesFnEx? := some fun _ _ _ => .uniform #[] }
+        exportEntriesFnEx? := some fun _ _ _ => .uniform #[]
+        asyncMode := .sync }
 
 /-- The extension of contract records: each theorem that `mp def` or `mp prove` made of a
 function, `f.spec`, `f.safe`, `f.contract`, `f.denote_eq` or `f.cost_le`, with the function. It is
@@ -263,7 +280,8 @@ it. -/
 initialize contractExt : SimplePersistentEnvExtension (Name × Name) (NameMap Name) ←
   registerOwnedExtension
       { addEntryFn := fun m (thm, fn) => m.insert thm fn
-        addImportedFn := fun _ => {} }
+        addImportedFn := fun _ => {}
+        asyncMode := .sync }
       (fun env m (thm, fn) => definedIn env m thm && definedIn env m (fn ++ `sig))
       (isPrivateName ·.1)
 
@@ -273,7 +291,18 @@ def recordContract (env : Environment) (thm fn : Name) : Environment :=
 
 /-- The function of which `mp def` or `mp prove` made the theorem `thm`, if it did. -/
 def contractFn? (env : Environment) (thm : Name) : Option Name :=
-  (contractExt.getState env).find? thm
+  match (contractExt.getState (asyncMode := .local) env).find? thm with
+  | some fn => some fn
+  | none =>
+    if !inAsyncProofExt.getState env then
+      (contractExt.getState (asyncMode := .sync) env).find? thm
+    else
+      let owner := currentAsyncOwnerExt.getState env
+      if (owner == .anonymous || thm.getPrefix != owner) &&
+          ((env.setExporting false).findAsync? thm).isSome then
+        (contractExt.getState (asyncMode := .sync) env).find? thm
+      else
+        none
 
 /-- The declaration record of the Millipede function `name`, if there is one. -/
 def findFn? (env : Environment) (name : Name) : Option FnDecl :=
@@ -308,15 +337,26 @@ def FnDecl.callee (info : FnDecl) : Callee :=
 def addLocalFn (env : Environment) (info : LocalFn) : Environment :=
   localExt.addEntry (declExt.addEntry env info.toFnDecl) info
 
+/-- Update only the local record of a function of the current module, which is safe in async proof
+snapshots where `declExt` stays main-thread-only. -/
+def updateLocalFn (env : Environment) (info : LocalFn) : Environment :=
+  localExt.addEntry env info
+
+/-- Whether `localExt` should be read locally (inside an async proof snapshot) or synced across
+all prior proof branches (on the main thread). -/
+def localAsyncMode (env : Environment) : EnvExtension.AsyncMode :=
+  if inAsyncProofExt.getState env then .local else .sync
+
 /-- The local record of the current module's function `name`, if there is one. -/
 def findLocal? (env : Environment) (name : Name) : Option LocalFn :=
-  (localExt.getState env).find? name
+  (localExt.getState (asyncMode := localAsyncMode env) env).find? name
 
 /-- The local records of the current module's functions, in order of definition. Only the last
 record of a function counts, because `mp prove` adds a new record when it proves a
 specification. -/
 def moduleFns (env : Environment) : List LocalFn :=
-  let names := ((localExt.getEntries env).reverse.map (·.name)).eraseDups
+  let mode := localAsyncMode env
+  let names := ((localExt.getEntries (asyncMode := mode) env).reverse.map (·.name)).eraseDups
   names.filterMap (findLocal? env)
 
 /-- The name of the Core term `f.core` of the function `f` defined in the module `m`, which is

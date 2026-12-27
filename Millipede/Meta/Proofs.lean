@@ -24,6 +24,32 @@ namespace Millipede.Meta
 open Lean Elab Command Term Meta
 open Millipede.Core
 
+/-- Reduce projections of opaque structure setters `T.set_<f>` in O(1) without unfolding `T.set_<f>`:
+`(T.set_f s v).f` reduces to `v`, and `(T.set_f s v).g` (`g ≠ f`) reduces to `s.g`. -/
+dsimproc setterProj (_) := fun e => do
+  let .const fn us := e.getAppFn | return .continue
+  let some info ← getProjectionFnInfo? fn | return .continue
+  let args := e.getAppArgs
+  if args.size != info.numParams + 1 then return .continue
+  let arg := args.back!
+  let .const setterName _ := arg.getAppFn | return .continue
+  let structName := info.ctorName.getPrefix
+  unless structName.isPrefixOf setterName do return .continue
+  let .str .anonymous s := setterName.replacePrefix structName .anonymous | return .continue
+  unless s.startsWith "set_" do return .continue
+  let setField := Name.mkSimple (s.drop 4).toString
+  let env ← getEnv
+  unless isStructure env structName && (getStructureFields env structName).contains setField do
+    return .continue
+  let argArgs := arg.getAppArgs
+  if argArgs.size != info.numParams + 2 then return .continue
+  let base := argArgs[info.numParams]!
+  let val := argArgs[info.numParams + 1]!
+  if fn == structName ++ setField then
+    return .visit val
+  else
+    return .visit (mkAppN (.const fn us) (args.set! info.numParams base))
+
 /-- The loops of a block without an `invariant` clause, in the order `vcgen` meets them, each with
 whether it carries the world, as a loop of an effectful function that calls the world does. A loop
 with a clause carries its invariant in the normal form, so `vcgen` asks for none. -/
@@ -898,6 +924,15 @@ def atomicStructParams (env : Environment) (params : List (Name × MTy)) :
       | _ => acc
   grindParams (names.map mkCIdent)
 
+/-- Whether any parameter type reaches a structure with generated opaque field setters (`≥ 20`
+fields), which needs `setterProj` reduction and higher `grind` generation depth. -/
+def paramsHaveSetters (env : Environment) (params : List (Name × MTy)) : Bool :=
+  let structs := params.foldl (init := #[]) fun acc (_, ty) => collectStructDecls env ty acc
+  structs.any fun s =>
+    match getStructureInfo? env s with
+    | some si => si.fieldNames.any fun f => env.contains (s ++ Name.mkSimple s!"set_{f}")
+    | none => false
+
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the
 body: `decide` for a function without parameters, else `vcgen` with the invariant `True` for each
 of the `loops` loops, or with `invariants?` when it is given, then `grind` with the contracts of the function and of its `callees`. `vcgen`
@@ -962,7 +997,17 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
   -- the terms that `grind` instantiates, so a run of a dozen needs more than the default eight;
   -- a failure reports the goal left without `grind`'s diagnostics, whose terms can run to
   -- megabytes that take a minute to print
-  let grind ← `(tactic| grind (abstractProof := true) (gen := 32) (verbose := false) [$lemmas,*])
+  let hasSetters := paramsHaveSetters env info.params
+  let grind ←
+    if hasSetters then
+      `(tactic| grind (abstractProof := true) (gen := 64) (verbose := false) [$lemmas,*])
+    else
+      `(tactic| grind (abstractProof := true) (gen := 32) (verbose := false) [$lemmas,*])
+  let finish ←
+    if hasSetters then
+      `(tactic| (try dsimp only [Millipede.Meta.setterProj] at *) <;> $grind:tactic)
+    else
+      pure grind
   let vc ← if invTerms.isEmpty then
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*])
     else
@@ -983,9 +1028,10 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
         (try mp_simp_facts [$post:ident, Millipede.Guard.Tracks.holds, Millipede.Guard.Admits.holds, $worldIds,*]) <;>
         (try subst_vars) <;> (try mp_simp_facts [$errIds,*]) <;>
         (try simp only [↓ List.append_assoc, $worldArgs,*]) <;> (try monitor_step) <;>
-        (try simp (disch := mp_admits_disch) only [$admitArgs,*]) <;> $grind:tactic))]
+        (try simp (disch := mp_admits_disch) only [$admitArgs,*]) <;>
+        $finish:tactic))]
     return ← `(tactic| mp_first_error ($tacs;*))
-  let tacs := haves ++ autoLoopTacs ++ #[← `(tactic| ($vc <;> $grind:tactic))]
+  let tacs := haves ++ autoLoopTacs ++ #[← `(tactic| ($vc <;> $finish:tactic))]
   `(tactic| (intros; first | (simp only [$f:ident, $pre:ident, $post:ident]; decide) | mp_first_error ($tacs;*)))
 
 /-- Run `x` with the scoped instances of `Std.WP` active, which make `Prop` the assertion lattice
@@ -998,13 +1044,58 @@ def withStdWP {α : Type} (x : CommandElabM α) : CommandElabM α := do
   finally
     popScope
 
+/-- Like `keepNewConstantsPrivate`, but qualifies each `_mp` copy with `owner` so parallel async
+proof snapshots never collide in `env.checked` on shared realized lemmas or match splitters. -/
+def keepNewConstantsPrivateFor (owner : Name) (before : Environment) (value : Expr) :
+    MetaM (Expr × NameSet) := do
+  let some (_, order) :=
+    newConstants (before.setExporting false) ((← getEnv).setExporting false) value
+    | return (value, {})
+  setEnv before
+  let rename (copies : NameMap Name) (e : Expr) : Expr :=
+    e.replace fun
+      | .const n us => (copies.find? n).map (mkConst · us)
+      | _ => none
+  let mut copies : NameMap Name := {}
+  let mut auxThms : NameSet := {}
+  for info in order do
+    let base := mkPrivateName before (privateToUserName info.name ++ `_mp ++ owner)
+    let type := ShareCommon.shareCommon (rename copies info.type)
+    let value := ShareCommon.shareCommon (rename copies (info.value? (allowOpaque := true)).get!)
+    let mut k := 1
+    repeat
+      let copy := if k == 1 then base else base.appendIndexAfter k
+      match (← getEnv).setExporting false |>.find? copy with
+      | some old =>
+        if old.type == type && old.value? (allowOpaque := true) == some value then
+          copies := copies.insert info.name copy
+          if info matches .thmInfo _ then
+            auxThms := auxThms.insert copy
+          break
+        k := k + 1
+      | none =>
+        addDecl <|
+            match info with
+            | .defnInfo d => .defnDecl { d with name := copy, type, value }
+            | _ => .thmDecl { name := copy, levelParams := info.levelParams, type, value }
+        copies := copies.insert info.name copy
+        if info matches .thmInfo _ then
+          auxThms := auxThms.insert copy
+        break
+  return (ShareCommon.shareCommon (rename copies value), auxThms)
+
 /-- Add the theorem `name` of type `ty` with the proof `value`, which `checkSealed` checks, and
 record it as a contract theorem of its function unless `record` is false. Constants that the
 proof made since `env` stay private. On refusal, return why and restore `env`. -/
 def addProof (name : Name) (ty value : Expr) (env : Environment) (record := true)
     (tactic := true) :
     TermElabM (Option MessageData) := do
-  let (value, auxThms) ← keepNewConstantsPrivate env value
+  let owner := currentAsyncOwnerExt.getState env
+  let (value, auxThms) ←
+    if inAsyncProofExt.getState env && owner != .anonymous then
+      keepNewConstantsPrivateFor owner env value
+    else
+      keepNewConstantsPrivate env value
   let value := ShareCommon.shareCommon value
   if let some why← checkSealed name.getPrefix ty value auxThms tactic then
     setEnv env
@@ -1029,6 +1120,32 @@ def checkReservedName (name : Name) : CoreM (Option MessageData) := do
       is reserved for a contract theorem of `{name.getPrefix}`"
   return none
 
+/-- Wait for any pending async proofs of `fns` and expose their proved `spec`, `safe`, and
+`contract` constants on the main environment. -/
+def commitPendingFor (fns : List Name) : CommandElabM Unit := do
+  for fn in fns do
+    let some task := (pendingProofsExt.getState (← getEnv)).find? fn | continue
+    let proved := task.get
+    for ci in proved do
+      if !((← getEnv).setExporting false).contains ci.name then
+        let isPub := !isPrivateName ci.name
+        let exportedKind? := if isPub then some ConstantKind.axiom else none
+        let exportedInfo? :=
+          if isPub then some (.axiomInfo { ci.toConstantVal with isUnsafe := false }) else none
+        let res ← (← getEnv).addConstAsync (reportExts := false) ci.name .thm exportedKind?
+        res.commitSignature ci.toConstantVal
+        res.commitConst (← getEnv) (info? := some ci) (exportedInfo? := exportedInfo?)
+        setEnv res.mainEnv
+        if ci.name == fn ++ `spec then
+          withStdWP <| elabGenerated (← `(attribute [spec] $(mkCIdent ci.name)))
+    modifyEnv (pendingProofsExt.modifyState · (·.erase fn))
+
+/-- Wait for all pending async proofs on the main environment. -/
+def commitPendingAll : CommandElabM Unit := do
+  let pending := (pendingProofsExt.getState (← getEnv)).toList.map (·.1)
+  unless pending.isEmpty do
+    commitPendingFor pending
+
 /-- Run a tactic on a statement and add the theorem `name` of the function `f` when it proves it,
 where `name` is `f.spec`, `f.safe` or another theorem of `f`. The tactic proves `goal?` when it is
 given, a statement that equals `stmt` by unfolding `f`. On failure, return the errors or the goals
@@ -1037,7 +1154,9 @@ either way, and the proof is refused when it relies on the body of another funct
 module. -/
 def tryProve (name : Name) (stmt : TermElabM Expr) (tac : TSyntax `tactic)
     (goal? : Option (TermElabM Expr) := none) (record := true) :
-    CommandElabM (Option MessageData) :=
+    CommandElabM (Option MessageData) := do
+  if !inAsyncProofExt.getState (← getEnv) then
+    commitPendingAll
   withStdWP <|
     liftTermElabM <|
     withCurrHeartbeats <|
@@ -1088,7 +1207,9 @@ def tryProve (name : Name) (stmt : TermElabM Expr) (tac : TSyntax `tactic)
 /-- Add the theorem `name` of a function with the proof term that `proof` builds of `stmt`, as
 `tryProve` adds one that a tactic proves, and return why it is refused, if it is. -/
 def proveByTerm (name : Name) (stmt : Expr) (proof : TermElabM Expr) :
-    CommandElabM (Option MessageData) :=
+    CommandElabM (Option MessageData) := do
+  if !inAsyncProofExt.getState (← getEnv) then
+    commitPendingAll
   liftTermElabM do
     if let some msg← checkReservedName name then
       return some msg
@@ -1141,11 +1262,22 @@ caller in the module cite it rather than prove it again at each call. It mention
 callee's precondition and signature, so `checkSealed` checks it with the bodies of every function
 of the module sealed. A generic callee, whose signature an instance's arguments fill in, has none,
 and neither has a callee whose theorem fails, whose callers prove the fit at the call. -/
-def calleeAdmits? (callee : FnDecl) : CommandElabM (Option Name) := do
+def calleeAdmits? (callee : FnDecl) (caller? : Option Name := none) :
+    CommandElabM (Option Name) := do
   unless callee.generic.isEmpty && !callee.effectful do
     return none
-  let name := mkPrivateName (← getEnv) (callee.name ++ `admits_mp)
-  if ((← getEnv).setExporting false).contains name then
+  let env ← getEnv
+  let baseName := mkPrivateName env (callee.name ++ `admits_mp)
+  if (env.setExporting false).contains baseName then
+    return some baseName
+  let name :=
+    match caller? with
+    | some caller =>
+      if inAsyncProofExt.getState env then
+        mkPrivateName env (callee.name ++ `admits_mp ++ caller)
+      else baseName
+    | none => baseName
+  if (env.setExporting false).contains name then
     return some name
   let ys := numberedIdents "__mp_y" callee.params.length
   let tac ← `(tactic| (intro __mp_width $ys* this; $(← admitsTactic callee ys #[]):tactic))
@@ -1184,7 +1316,7 @@ def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : 
   let held ← liftTermElabM <| foldTuple (ys.map (⟨·.raw⟩)) (← `(⟨rfl, $preOfSome __mp_some⟩))
   -- the fit of the arguments, from the module's theorem of the callee when it has one
   let admits ←
-    match ← (if call?.isSome then pure none else calleeAdmits? callee) with
+    match ← (if call?.isSome then pure none else calleeAdmits? callee (some info.name)) with
     | some lemma =>
       `(tactic| exact $(mkCIdent lemma) _ $ys* this)
     | none =>
@@ -1444,7 +1576,7 @@ def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax 
     if info.hasNormalForm then [`spec, `denote_eq, `safe, `contract] else [`safe, `contract]
   let openClaims ← claims.filterM fun c => return !(← hasTheorem (info.name ++ c))
   modifyEnv fun env =>
-      addLocalFn env
+      updateLocalFn env
         { info with
           proved, openClaims }
   return left
