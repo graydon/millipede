@@ -321,10 +321,16 @@ public theorem prologue_state_of {W : Type} {xlen : Nat} (spec : TargetSpec W xl
 
 /-! ## The reactor's code on the machine -/
 
+private abbrev pfx {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) : Nat → List (Instr W) :=
+  reactorPrefixWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth spec.wordBytes
+
+private abbrev rinstrs {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) :
+    ReactorStub → List (Instr W) :=
+  reactorInstrsWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth spec.wordBytes
+
 private abbrev initIndex {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) (rootBytes : Nat) :
     Nat :=
-  (reactorPrefixWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-    spec.wordBytes rootBytes).length
+  (pfx spec rootBytes).length
 
 private abbrev loopIndex {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) (rootBytes : Nat) :
     Nat :=
@@ -332,37 +338,29 @@ private abbrev loopIndex {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) (roo
 
 private theorem reactorInstrs_tail {W : Type} {xlen : Nat} (spec : TargetSpec W xlen)
     (stub : ReactorStub) (k : Nat) :
-    (reactorInstrsWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-        spec.wordBytes stub)[initIndex spec stub.rootBytes + k]? =
+    (rinstrs spec stub)[initIndex spec stub.rootBytes + k]? =
       ([.imm .addi .a0 .sp 0, .call stub.init, .label 0, .imm .addi .a0 .sp 0, .call stub.step,
             .j 0] :
           List (Instr W))[k]? := by
-  simp only [reactorInstrsWith, initIndex]
+  simp only [rinstrs, reactorInstrsWith, initIndex, pfx]
   rw [List.getElem?_append_right (Nat.le_add_right _ _)]
   simp
 
 private theorem reactorInstrs_pieceAt {W : Type} {xlen : Nat} (spec : TargetSpec W xlen)
     (stub : ReactorStub) :
-    PieceAt
-      (reactorInstrsWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-        spec.wordBytes stub)
-      (reactorPrefixWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-        spec.wordBytes stub.rootBytes)
-      0 := fun i lt => by
-  simp only [reactorInstrsWith, Nat.zero_add]
+    PieceAt (rinstrs spec stub) (pfx spec stub.rootBytes) 0 := fun i lt => by
+  simp only [rinstrs, reactorInstrsWith, pfx, Nat.zero_add]
   rw [List.getElem?_append_left lt]
   simp
 
 private theorem reactorPrefix_noLabel {W : Type} {xlen : Nat} (spec : TargetSpec W xlen)
     (rootBytes : Nat) :
-    NoLabel
-      (reactorPrefixWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-        spec.wordBytes rootBytes) := by
+    NoLabel (pfx spec rootBytes) := by
   have zero : NoLabel (W := W) (zeroedRegs.map fun r => Instr.imm .addi r .zero 0) := by
     intro instr member l
     obtain ⟨r, -, rfl⟩ := List.mem_map.mp member
     simp
-  unfold reactorPrefixWith zeroRootWith zeroStoresWith pushRecordWith
+  unfold pfx reactorPrefixWith zeroRootWith zeroStoresWith pushRecordWith
   simp [zero]
 
 private theorem labelIndex_eq {W : Type} {xlen : Nat} (spec : TargetSpec W xlen)
@@ -374,7 +372,7 @@ private theorem labelIndex_eq {W : Type} {xlen : Nat} (spec : TargetSpec W xlen)
   unfold Backend.SelTarget.labelIndex
   rw [List.findIdx?_eq_some_iff_getElem]
   obtain ⟨length, isLabel⟩ := List.getElem?_eq_some_iff.mp get
-  refine ⟨length, by rw [isLabel]; simp [TargetSpec.target], fun j lt => ?_⟩
+  refine ⟨length, by rw [isLabel]; simp, fun j lt => ?_⟩
   have := before j (by omega) lt _ rfl
   cases hctl : spec.target.ctl instrs[j] with
   | label l' => exact absurd hctl (this l')
@@ -382,54 +380,24 @@ private theorem labelIndex_eq {W : Type} {xlen : Nat} (spec : TargetSpec W xlen)
 
 private theorem reactorInstrs_labelIndex {W : Type} {xlen : Nat} (spec : TargetSpec W xlen)
     (stub : ReactorStub) :
-    spec.target.labelIndex
-        (reactorInstrsWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-          spec.wordBytes stub)
-        0 =
-      some (loopIndex spec stub.rootBytes) := by
-  refine labelIndex_eq spec (reactorInstrs_tail spec stub 2) fun j length lt (instr : Instr W) is l' => ?_
-  have found :
-      (reactorInstrsWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-        spec.wordBytes stub)[j]? = some instr := by
-    rw [← is]; exact List.getElem?_eq_getElem length
-  by_cases inPrefix :
-      j <
-        (reactorPrefixWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-          spec.wordBytes stub.rootBytes).length
-  · simp only [reactorInstrsWith, List.getElem?_append_left inPrefix] at found
+    spec.target.labelIndex (rinstrs spec stub) 0 = some (loopIndex spec stub.rootBytes) := by
+  refine labelIndex_eq spec (reactorInstrs_tail spec stub 2) fun j length lt instr is l' => ?_
+  have found : (rinstrs spec stub)[j]? = some instr := is ▸ List.getElem?_eq_getElem length
+  by_cases inPrefix : j < (pfx spec stub.rootBytes).length
+  · simp only [rinstrs, reactorInstrsWith, pfx, List.getElem?_append_left inPrefix] at found
     exact fun hctl => by
       have h := reactorPrefix_noLabel spec _ instr (List.mem_of_getElem? found) l'
-      cases instr <;> simp [TargetSpec.target] at hctl
+      cases instr <;> simp at hctl
       subst hctl
       exact h rfl
-  · have get :=
-      reactorInstrs_tail spec stub
-        (j -
-          (reactorPrefixWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-            spec.wordBytes stub.rootBytes).length)
-    rw [show
-        initIndex spec stub.rootBytes +
-            (j -
-              (reactorPrefixWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-                spec.wordBytes stub.rootBytes).length) =
-          j by simp only [initIndex]; omega,
+  · have get := reactorInstrs_tail spec stub (j - (pfx spec stub.rootBytes).length)
+    rw [show initIndex spec stub.rootBytes + (j - (pfx spec stub.rootBytes).length) = j by
+        simp only [initIndex]; omega,
       found] at get
     simp only [loopIndex, initIndex] at lt
-    rcases
-        (by omega :
-          j -
-              (reactorPrefixWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-                spec.wordBytes stub.rootBytes).length =
-            0 ∨
-            j -
-                (reactorPrefixWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-                  spec.wordBytes stub.rootBytes).length =
-              1) with
-        same | same <;>
-      rw [same] at get <;>
-      simp at get <;>
-      subst get <;>
-      exact fun h => by cases h
+    rcases (by omega : j - (pfx spec stub.rootBytes).length = 0 ∨
+        j - (pfx spec stub.rootBytes).length = 1) with same | same <;>
+      rw [same] at get <;> simp at get <;> subst get <;> exact fun h => by cases h
 
 /-! ## The reactor's code placed -/
 
@@ -456,8 +424,6 @@ public def reactorRun_of {W : Type} [Repr W] {xlen : Nat} {spec : TargetSpec W x
       reactorInstrs =
         reactorInstrsWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
           spec.wordBytes)
-    (rootFits : ReactorStub → Bool) (stubStack : Nat → Nat)
-    (hst : stubStack = reactorStack)
     (stubSteps : Nat → Nat × Nat)
     (hss :
       stubSteps =
@@ -468,65 +434,20 @@ public def reactorRun_of {W : Type} [Repr W] {xlen : Nat} {spec : TargetSpec W x
     (hstart : start = startState xlen)
     (facts :
       LinkTarget.Facts
-        { toSelTarget := t
-          inhabited := ht ▸ (inferInstance : Inhabited Reg)
-          name := name
-          textLayout := textLayout
-          reactorInstrs := ht ▸ reactorInstrs
-          rootFits := rootFits
-          stubStack := stubStack
-          stubSteps := stubSteps
-          codeLength := ht ▸ codeLength
-          entryCode := entryCode
-          loadEnv := ht ▸ machEnv
-          withC := ht ▸ Backend.MachEnv.withC
-          start := ht ▸ start
-          cMade := ht ▸ fun env addr sym sig =>
-            ∃ entry, env.cEntryAt addr (wordBits := xlen) = some entry ∧
-              CEntry.ofSig addr sym sig (if xlen = 32 then .w32 else .w64) = .ok entry }) :
+        (linkTargetOf xlen spec.wordWidth spec.wordBytes spec.wBytes spec.decodeBytes spec.assemble
+          spec.kit name textLayout reactorInstrs stubSteps codeLength entryCode start)) :
     ReactorRun
-      { toSelTarget := t
-        inhabited := ht ▸ (inferInstance : Inhabited Reg)
-        name := name
-        textLayout := textLayout
-        reactorInstrs := ht ▸ reactorInstrs
-        rootFits := rootFits
-        stubStack := stubStack
-        stubSteps := stubSteps
-        codeLength := ht ▸ codeLength
-        entryCode := entryCode
-        loadEnv := ht ▸ machEnv
-        withC := ht ▸ Backend.MachEnv.withC
-        start := ht ▸ start
-        cMade := ht ▸ fun env addr sym sig =>
-          ∃ entry, env.cEntryAt addr (wordBits := xlen) = some entry ∧
-            CEntry.ofSig addr sym sig (if xlen = 32 then .w32 else .w64) = .ok entry } := by
+      (linkTargetOf xlen spec.wordWidth spec.wordBytes spec.wBytes spec.decodeBytes spec.assemble
+        spec.kit name textLayout reactorInstrs stubSteps codeLength entryCode start) := by
   subst ht
   subst hri
-  subst hst
   subst hss
   subst hstart
   let link : LinkTarget :=
-    { toSelTarget := spec.target
-      inhabited := (inferInstance : Inhabited Reg)
-      name := name
-      textLayout := textLayout
-      reactorInstrs :=
-        reactorInstrsWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-          spec.wordBytes
-      rootFits := rootFits
-      stubStack := reactorStack
-      stubSteps :=
-        reactorStepsWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-          spec.wordBytes
-      codeLength := codeLength
-      entryCode := entryCode
-      loadEnv := machEnv
-      withC := Backend.MachEnv.withC
-      start := startState xlen
-      cMade := fun env addr sym sig =>
-        ∃ entry, env.cEntryAt addr (wordBits := xlen) = some entry ∧
-          CEntry.ofSig addr sym sig (if xlen = 32 then .w32 else .w64) = .ok entry }
+    linkTargetOf xlen spec.wordWidth spec.wordBytes spec.wBytes spec.decodeBytes spec.assemble
+      spec.kit name textLayout (rinstrs spec)
+      (reactorStepsWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth spec.wordBytes)
+      codeLength entryCode (startState xlen)
   have hlaws := laws ls
   have stackFits_of :
       ∀ {run : HeadlineRun}, run.Assumptions link.target → ReactorCode link run → StackFits link run :=
@@ -546,14 +467,8 @@ public def reactorRun_of {W : Type} [Repr W] {xlen : Nat} {spec : TargetSpec W x
         {callee : Callee} (_ : code.CallReaches callee) {state : MachState xlen}
         (_ : code.InFrame state) {pc : Nat}
         (_ : state.pc = codeAddr code.placement code.asm pc xlen)
-        (_ :
-          (reactorInstrsWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-              spec.wordBytes (run.stub link.width))[pc]? =
-            some (.imm .addi .a0 .sp 0))
-        (_ :
-          (reactorInstrsWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-              spec.wordBytes (run.stub link.width))[pc + 1]? =
-            some (.call callee.sym)),
+        (_ : (rinstrs spec (run.stub link.width))[pc]? = some (.imm .addi .a0 .sp 0))
+        (_ : (rinstrs spec (run.stub link.width))[pc + 1]? = some (.call callee.sym)),
         ∃ entry,
           link.stepN (run.env link) 2 state = some entry ∧
             code.Entered callee (codeAddr code.placement code.asm (pc + 2) xlen) entry ∧
@@ -647,10 +562,7 @@ public def reactorRun_of {W : Type} [Repr W] {xlen : Nat} {spec : TargetSpec W x
             (by simp [start, MachState.get, startState, pointer]) (by omega) hbelow writableStart
         obtain ⟨steps, fewer, ran, within⟩ :=
           Backend.SelTarget.RunsIn.machine_le hlaws (oneStep ls) (env := run.env link)
-            (placement := code.placement)
-            (instrs :=
-              reactorInstrsWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-                spec.wordBytes (run.stub link.width))
+            (placement := code.placement) (instrs := rinstrs spec (run.stub link.width))
             (asm := code.asm) runPrefix (start := 0)
             (reactorInstrs_pieceAt spec (run.stub link.width))
             ⟨code.assembled, code.aligned, ⟨code.bytes, code.patched, code.piece⟩, code.codeIn⟩ rfl
@@ -660,10 +572,7 @@ public def reactorRun_of {W : Type} [Repr W] {xlen : Nat} {spec : TargetSpec W x
         rw [Nat.zero_add] at ran
         let state :=
           spec.target.withPc final
-            (codeAddr code.placement code.asm
-              (reactorPrefixWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-                spec.wordBytes (run.rootBytes link.width)).length
-              xlen)
+            (codeAddr code.placement code.asm (pfx spec (run.rootBytes link.width)).length xlen)
         have frame : code.InFrame state :=
           ⟨writes.exitStatus, spFinal, kept,
             (by
@@ -676,12 +585,7 @@ public def reactorRun_of {W : Type} [Repr W] {xlen : Nat} {spec : TargetSpec W x
             (by rw [code.initSym]; exact reactorInstrs_tail spec (run.stub link.width) 1)
         refine
           ⟨steps + 2, entry, by omega, by
-            dsimp only at fewer
-            show
-              steps + 2 ≤
-                (reactorPrefixWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-                    spec.wordBytes (run.rootBytes link.width)).length + 2
-            omega,
+            exact Nat.add_le_add_right fewer 2,
             ?_, entered, world'.trans writes.world,
             (Memory.readBytes_congr (mem := state.mem) fun i _ => bytes' _ (Nat.le_add_right _ _)).trans
               root,
@@ -697,13 +601,8 @@ public def reactorRun_of {W : Type} [Repr W] {xlen : Nat} {spec : TargetSpec W x
               codeAddr code.placement code.asm
                 (loopIndex spec (run.rootBytes link.width) + 1) xlen := by
           have hasm :
-              (ls.fixedAsm
-                    (asmLong ls
-                      (reactorInstrsWith xlen spec.nDigits spec.wBytes spec.wordWidth
-                        spec.byteWidth spec.wordBytes (run.stub link.width)))).assemble
-                  (reactorInstrsWith xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth
-                    spec.wordBytes (run.stub link.width)) =
-                .ok code.asm := by
+              (ls.fixedAsm (asmLong ls (rinstrs spec (run.stub link.width)))).assemble
+                  (rinstrs spec (run.stub link.width)) = .ok code.asm := by
             simpa [link, TargetSpec.target, ls.asm_eq, assembleWith, LawsSpec.fixedAsm,
               asmLong] using code.assembled
           simp only [Backend.SelTarget.codeAddr, loopIndex,

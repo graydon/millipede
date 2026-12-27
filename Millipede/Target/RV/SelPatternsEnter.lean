@@ -151,77 +151,85 @@ private theorem frameFacts {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) :
         (by rintro rfl; revert ok; decide)
         held }
 
+/-- Shared signature of `enter_runs` for any RISC-V `TargetSpec`. -/
+public abbrev EnterRuns {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) : Prop :=
+  ∀ (frame : Frame) state (top : Nat) (retAddr : BitVec xlen),
+    frame.wordBytes = spec.target.wordBytes →
+      spec.target.regs state spec.target.sp = some (BitVec.ofNat xlen (top - spec.target.retBytes)) →
+      spec.target.retAt state retAddr →
+      top < 2 ^ xlen →
+      frame.stackBytes ≤ top →
+      top % 16 = 0 →
+      (spec.target.mem state).writable (top - frame.stackBytes) frame.stackBytes = true →
+      (∀ a, spec.target.undef state a = false) →
+      (∀ r ∈ spec.target.keptRegs, (spec.target.regs state r).isSome) →
+      (∀ r ∈ frame.savedRegs, r ∈ spec.target.kit.conv.calleeSaved) →
+      ∃ next,
+        spec.target.RunsIn (top - frame.stackBytes) top (spec.target.kit.enter frame) state next ∧
+          spec.target.regs next spec.target.sp = some (BitVec.ofNat xlen (top - frame.stackBytes)) ∧
+          (spec.target.regs next spec.target.fp).isSome ∧
+          (∀ r,
+            r ≠ spec.target.sp →
+              r ≠ spec.target.fp →
+              r ∉ spec.target.kit.conv.scratch →
+              spec.target.regs next r = spec.target.regs state r) ∧
+          (∀ r, (spec.target.regs state r).isSome → (spec.target.regs next r).isSome) ∧
+          (∀ a,
+            inRange (top - frame.stackBytes + frame.bodyBytes)
+                  (frame.stackBytes - frame.bodyBytes) a =
+                false →
+              (spec.target.mem next).bytes a = (spec.target.mem state).bytes a) ∧
+          (spec.target.mem next).regions = (spec.target.mem state).regions ∧
+          (∀ a, spec.target.undef next a = false) ∧
+          spec.target.world next = spec.target.world state ∧
+          spec.target.exitStatus next = spec.target.exitStatus state
+
 /-- **The head of the prologue runs**, as `Patterns.enter_runs` says for RISC-V. -/
 public theorem enter_runs {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) :
-    ∀ (frame : Frame) state (top : Nat) (retAddr : BitVec xlen),
-      frame.wordBytes = spec.target.wordBytes →
-        spec.target.regs state spec.target.sp = some (BitVec.ofNat xlen (top - spec.target.retBytes)) →
-        spec.target.retAt state retAddr →
-        top < 2 ^ xlen →
-        frame.stackBytes ≤ top →
-        top % 16 = 0 →
-        (spec.target.mem state).writable (top - frame.stackBytes) frame.stackBytes = true →
-        (∀ a, spec.target.undef state a = false) →
-        (∀ r ∈ spec.target.keptRegs, (spec.target.regs state r).isSome) →
-        (∀ r ∈ frame.savedRegs, r ∈ spec.target.kit.conv.calleeSaved) →
-        ∃ next,
-          spec.target.RunsIn (top - frame.stackBytes) top (spec.target.kit.enter frame) state next ∧
-            spec.target.regs next spec.target.sp = some (BitVec.ofNat xlen (top - frame.stackBytes)) ∧
-            (spec.target.regs next spec.target.fp).isSome ∧
-            (∀ r,
-              r ≠ spec.target.sp →
-                r ≠ spec.target.fp →
-                r ∉ spec.target.kit.conv.scratch →
-                spec.target.regs next r = spec.target.regs state r) ∧
-            (∀ r, (spec.target.regs state r).isSome → (spec.target.regs next r).isSome) ∧
-            (∀ a,
-              inRange (top - frame.stackBytes + frame.bodyBytes)
-                    (frame.stackBytes - frame.bodyBytes) a =
-                  false →
-                (spec.target.mem next).bytes a = (spec.target.mem state).bytes a) ∧
-            (spec.target.mem next).regions = (spec.target.mem state).regions ∧
-            (∀ a, spec.target.undef next a = false) ∧
-            spec.target.world next = spec.target.world state ∧
-            spec.target.exitStatus next = spec.target.exitStatus state :=
+    EnterRuns spec :=
   (frameFacts spec).enter_runs
+
+/-- Shared signature of `leave_runs` for any RISC-V `TargetSpec`. -/
+public abbrev LeaveRuns {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) : Prop :=
+  ∀ (frame : Frame) entry headed state (top : Nat) (retAddr : BitVec xlen),
+    frame.wordBytes = spec.target.wordBytes →
+      spec.target.regs entry spec.target.sp = some (BitVec.ofNat xlen (top - spec.target.retBytes)) →
+      top < 2 ^ xlen →
+      frame.stackBytes ≤ top →
+      top % 16 = 0 →
+      (spec.target.mem entry).writable (top - frame.stackBytes) frame.stackBytes = true →
+      (∀ a, spec.target.undef entry a = false) →
+      (∀ r ∈ spec.target.keptRegs, (spec.target.regs entry r).isSome) →
+      (∀ r ∈ frame.savedRegs, r ∈ spec.target.kit.conv.calleeSaved) →
+      spec.target.retAt entry retAddr →
+      spec.target.RunsIn (top - frame.stackBytes) top (spec.target.kit.enter frame) entry headed →
+      spec.target.regs state spec.target.sp = some (BitVec.ofNat xlen (top - frame.stackBytes)) →
+      (∀ a,
+        inRange (top - frame.stackBytes + frame.bodyBytes) (frame.stackBytes - frame.bodyBytes)
+              a =
+            true →
+          (spec.target.mem state).bytes a = (spec.target.mem headed).bytes a) →
+      (spec.target.mem state).regions = (spec.target.mem entry).regions →
+      (∀ a, spec.target.undef state a = false) →
+      ∃ next,
+        spec.target.RunsIn (top - frame.stackBytes) top (spec.target.kit.leave frame) state next ∧
+          spec.target.regs next spec.target.sp = some (BitVec.ofNat xlen (top - spec.target.retBytes)) ∧
+          spec.target.retAt next retAddr ∧
+          (∀ r ∈ spec.target.fp :: frame.savedRegs, spec.target.regs next r = spec.target.regs entry r) ∧
+          (∀ r,
+            r ≠ spec.target.sp →
+              r ∉ spec.target.fp :: frame.savedRegs →
+              r ∉ spec.target.kit.conv.scratch →
+              r ∉ spec.target.kit.conv.reserved →
+              spec.target.regs next r = spec.target.regs state r) ∧
+          spec.target.mem next = spec.target.mem state ∧
+          (∀ a, spec.target.undef next a = false) ∧
+          spec.target.world next = spec.target.world state ∧
+          spec.target.exitStatus next = spec.target.exitStatus state
 
 /-- **The epilogue but its return runs**, as `Patterns.leave_runs` says for RISC-V. -/
 public theorem leave_runs {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) :
-    ∀ (frame : Frame) entry headed state (top : Nat) (retAddr : BitVec xlen),
-      frame.wordBytes = spec.target.wordBytes →
-        spec.target.regs entry spec.target.sp = some (BitVec.ofNat xlen (top - spec.target.retBytes)) →
-        top < 2 ^ xlen →
-        frame.stackBytes ≤ top →
-        top % 16 = 0 →
-        (spec.target.mem entry).writable (top - frame.stackBytes) frame.stackBytes = true →
-        (∀ a, spec.target.undef entry a = false) →
-        (∀ r ∈ spec.target.keptRegs, (spec.target.regs entry r).isSome) →
-        (∀ r ∈ frame.savedRegs, r ∈ spec.target.kit.conv.calleeSaved) →
-        spec.target.retAt entry retAddr →
-        spec.target.RunsIn (top - frame.stackBytes) top (spec.target.kit.enter frame) entry headed →
-        spec.target.regs state spec.target.sp = some (BitVec.ofNat xlen (top - frame.stackBytes)) →
-        (∀ a,
-          inRange (top - frame.stackBytes + frame.bodyBytes) (frame.stackBytes - frame.bodyBytes)
-                a =
-              true →
-            (spec.target.mem state).bytes a = (spec.target.mem headed).bytes a) →
-        (spec.target.mem state).regions = (spec.target.mem entry).regions →
-        (∀ a, spec.target.undef state a = false) →
-        ∃ next,
-          spec.target.RunsIn (top - frame.stackBytes) top (spec.target.kit.leave frame) state next ∧
-            spec.target.regs next spec.target.sp = some (BitVec.ofNat xlen (top - spec.target.retBytes)) ∧
-            spec.target.retAt next retAddr ∧
-            (∀ r ∈ spec.target.fp :: frame.savedRegs, spec.target.regs next r = spec.target.regs entry r) ∧
-            (∀ r,
-              r ≠ spec.target.sp →
-                r ∉ spec.target.fp :: frame.savedRegs →
-                r ∉ spec.target.kit.conv.scratch →
-                r ∉ spec.target.kit.conv.reserved →
-                spec.target.regs next r = spec.target.regs state r) ∧
-            spec.target.mem next = spec.target.mem state ∧
-            (∀ a, spec.target.undef next a = false) ∧
-            spec.target.world next = spec.target.world state ∧
-            spec.target.exitStatus next = spec.target.exitStatus state :=
+    LeaveRuns spec :=
   (frameFacts spec).leave_runs
 
 end Millipede.RV

@@ -92,18 +92,29 @@ public theorem packI_reads (shamt6 : Bool) (pattern : BitVec 32) (rd rs1 : BitVe
       rdOf, rs1Of, iImmOf, BitVec.and_or_distrib_right, and_not free, BitVec.extractLsb'_or,
       place_not, ext_place, ext_disj, ext_pat free, BitVec.or_zero, BitVec.zero_or, and_self])
 
+/-- Shift shape keeps `pattern` under its mask and reads back `rd`, `rs1` and `shamt`. -/
+private theorem packShift_reads (shamt6 : Bool) (pattern : BitVec 32) (rd rs1 : BitVec 5)
+    (shamt : BitVec (if shamt6 then 6 else 5))
+    (free : pattern &&& Shape.shift.fieldsWith shamt6 = 0) :
+    packShift pattern rd rs1 shamt &&& Shape.shift.maskWith shamt6 = pattern ∧
+      rdOf (packShift pattern rd rs1 shamt) = rd ∧
+      rs1Of (packShift pattern rd rs1 shamt) = rs1 ∧
+      shamtOfK (if shamt6 then 6 else 5) (packShift pattern rd rs1 shamt) = shamt := by
+  cases shamt6 <;>
+    (simp only [Shape.fieldsWith, ite_true, ite_false, Bool.false_eq_true] at free
+     simp (disch := first | omega | decide) only [packShift, Shape.maskWith, Shape.fieldsWith,
+      ite_true, ite_false, Bool.false_eq_true, rdOf, rs1Of, shamtOfK,
+      BitVec.and_or_distrib_right, and_not free, BitVec.extractLsb'_or, place_not, ext_place,
+      ext_disj, ext_pat free, BitVec.or_zero, BitVec.zero_or, and_self])
+
 /-- 6-bit shift shape keeps `pattern` under its mask and reads back `rd`, `rs1` and `shamt`. -/
 public theorem packShift6_reads (pattern : BitVec 32) (rd rs1 : BitVec 5) (shamt : BitVec 6)
     (free : pattern &&& Shape.shift.fieldsWith true = 0) :
     packShift pattern rd rs1 shamt &&& Shape.shift.maskWith true = pattern ∧
       rdOf (packShift pattern rd rs1 shamt) = rd ∧
       rs1Of (packShift pattern rd rs1 shamt) = rs1 ∧
-      shamtOfK 6 (packShift pattern rd rs1 shamt) = shamt := by
-  simp only [Shape.fieldsWith, ite_true] at free
-  simp (disch := first | omega | decide) only [packShift, Shape.maskWith, Shape.fieldsWith,
-    ite_true, rdOf, rs1Of, shamtOfK, BitVec.and_or_distrib_right, and_not free,
-    BitVec.extractLsb'_or, place_not, ext_place, ext_disj, ext_pat free, BitVec.or_zero,
-    BitVec.zero_or, and_self]
+      shamtOfK 6 (packShift pattern rd rs1 shamt) = shamt :=
+  packShift_reads true pattern rd rs1 shamt free
 
 /-- 5-bit shift shape keeps `pattern` under its mask and reads back `rd`, `rs1` and `shamt`. -/
 public theorem packShift5_reads (pattern : BitVec 32) (rd rs1 : BitVec 5) (shamt : BitVec 5)
@@ -111,12 +122,8 @@ public theorem packShift5_reads (pattern : BitVec 32) (rd rs1 : BitVec 5) (shamt
     packShift pattern rd rs1 shamt &&& Shape.shift.maskWith false = pattern ∧
       rdOf (packShift pattern rd rs1 shamt) = rd ∧
       rs1Of (packShift pattern rd rs1 shamt) = rs1 ∧
-      shamtOfK 5 (packShift pattern rd rs1 shamt) = shamt := by
-  simp only [Shape.fieldsWith, Bool.false_eq_true, ite_false] at free
-  simp (disch := first | omega | decide) only [packShift, Shape.maskWith, Shape.fieldsWith,
-    Bool.false_eq_true, ite_false, rdOf, rs1Of, shamtOfK, BitVec.and_or_distrib_right, and_not free,
-    BitVec.extractLsb'_or, place_not, ext_place, ext_disj, ext_pat free, BitVec.or_zero,
-    BitVec.zero_or, and_self]
+      shamtOfK 5 (packShift pattern rd rs1 shamt) = shamt :=
+  packShift_reads false pattern rd rs1 shamt free
 
 /-- Shape S keeps `pattern` under its mask and reads back `rs1`, `rs2` and `imm`. -/
 public theorem packS_reads (shamt6 : Bool) (pattern : BitVec 32) (rs1 rs2 : BitVec 5)
@@ -226,19 +233,12 @@ public theorem decode_encode_with {W : Type} (shamt6 : Bool) (widths : List W)
       simp [decodeWordWith_of_matches apart (.imm op) (hread (.imm op)) rfl p.1,
         Form.readWith, Reg.ofBits_bits, p.2, simmField_toInt hi]
     case slli dst src _ =>
-      cases shamt6
-      · rcases h with ⟨i, hi, rfl⟩
-        have p := packShift5_reads ((Form.slli (W := W)).patternWith loadPat storePat)
-          dst.bits src.bits i (hfree .slli)
-        have hd := decodeWordWith_of_matches (shamtBits := 5) apart .slli (hread .slli) rfl p.1
-        change decodeWordWith 5 _ _ = _
-        simp [hd, Form.readWith, Reg.ofBits_bits, p.2, immField_toNat hi]
-      · rcases h with ⟨i, hi, rfl⟩
-        have p := packShift6_reads ((Form.slli (W := W)).patternWith loadPat storePat)
-          dst.bits src.bits i (hfree .slli)
-        have hd := decodeWordWith_of_matches (shamtBits := 6) apart .slli (hread .slli) rfl p.1
-        change decodeWordWith 6 _ _ = _
-        simp [hd, Form.readWith, Reg.ofBits_bits, p.2, immField_toNat hi]
+      rcases h with ⟨i, hi, rfl⟩
+      have p := packShift_reads shamt6 ((Form.slli (W := W)).patternWith loadPat storePat)
+        dst.bits src.bits i (hfree .slli)
+      have hd := decodeWordWith_of_matches (shamtBits := if shamt6 then 6 else 5)
+        apart .slli (hread .slli) rfl p.1
+      simp [hd, Form.readWith, Reg.ofBits_bits, p.2, immField_toNat hi]
     case lui dst _ =>
       rcases h with ⟨i, hi, rfl⟩
       have p := packU_reads shamt6 ((Form.lui (W := W)).patternWith loadPat storePat)

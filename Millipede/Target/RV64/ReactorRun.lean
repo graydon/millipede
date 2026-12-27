@@ -36,7 +36,7 @@ public theorem prologue_state {start : MachState} {T stackLow rb : Nat}
 /-- **RISC-V runs its own reactor.** -/
 public def reactorRun : Link.ReactorRun link :=
   RV.reactorRun_of lawsSpec target_eq' patterns "riscv64-linux" textLayout reactorInstrs rfl
-    (fun _ => true) reactorStack rfl reactorSteps rfl codeLength
+    reactorSteps rfl codeLength
     "RV64.reactorInstrs, run by Millipede.RV64.prologue_state, Millipede.RV64.reactor_enter and Millipede.RV64.reactorRun"
     startState rfl link_facts
 

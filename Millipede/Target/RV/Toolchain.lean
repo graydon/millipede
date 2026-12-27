@@ -81,4 +81,32 @@ entry, `sp` at the top of the stack, every other register undefined, and no even
   { regs := fun reg => if reg = .sp then some (BitVec.ofNat xlen loaded.stackPointer) else none,
     pc := BitVec.ofNat xlen loaded.entry, mem := loaded.memory, world := [] }
 
+/-- Build a `Link.LinkTarget` for RISC-V from target-specific parameters. -/
+public abbrev linkTargetOf {W : Type} (xlen : Nat) (wordWidth : W) (wordBytes : Nat)
+    (wBytes : W → Nat) (decodeBytes : List UInt8 → Option (MachInstr W))
+    (assemble : List (Instr W) → Except String Backend.AsmOut)
+    (kit : Backend.SelKit Reg (Instr W))
+    (name : String) (textLayout : Backend.TextLayout)
+    (reactorInstrs : ReactorStub → List (Instr W))
+    (stubSteps : Nat → Nat × Nat)
+    (codeLength : Lin.Fn (Lin.Loc Reg) → Except String Nat)
+    (entryCode : String)
+    (start : Loader.Loaded → MachState xlen) : Link.LinkTarget where
+  toSelTarget := targetWith xlen wordWidth wordBytes wBytes decodeBytes assemble kit
+  inhabited := (inferInstance : Inhabited Reg)
+  name := name
+  textLayout := textLayout
+  reactorInstrs := reactorInstrs
+  rootFits _ := true
+  stubStack := reactorStack
+  stubSteps := stubSteps
+  codeLength := codeLength
+  entryCode := entryCode
+  loadEnv := machEnv
+  withC := Backend.MachEnv.withC
+  start := start
+  cMade env addr sym sig :=
+    ∃ entry, env.cEntryAt addr (wordBits := xlen) = some entry ∧
+      CEntry.ofSig addr sym sig (if xlen = 32 then .w32 else .w64) = .ok entry
+
 end Millipede.RV

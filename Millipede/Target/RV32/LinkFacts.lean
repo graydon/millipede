@@ -28,9 +28,7 @@ public theorem step_events {env : MachEnv} {state next : MachState}
 /-- **RISC-V 32 gives the composition what it needs.** -/
 public theorem link_facts : link.Facts :=
   RV.link_facts_of lawsSpec target_eq' patterns "riscv32-linux" textLayout reactorInstrs
-    (fun _ => true) reactorStack reactorSteps codeLength
-    "RV32.reactorInstrs"
-    startState
+    reactorSteps codeLength "RV32.reactorInstrs" startState
     (fun fn count instrs counted selected => by
       simp only [RV32.codeLength, RV.codeLengthWith] at counted
       have hkit : spec.kit = kit := by

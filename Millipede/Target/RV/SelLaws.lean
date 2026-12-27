@@ -322,63 +322,47 @@ public theorem assembledRuns {W : Type} [Repr W] {xlen : Nat} {spec : TargetSpec
           Cond.eval xlen cond x y = taken := by
         simpa only [TargetSpec.target, Option.bind_eq_bind, Option.pure_def,
           Option.bind_eq_some_iff, Option.some.injEq] using hholds
+      have hmach :
+          (ls.fixedAsm (asmLong ls instrs)).machInstrsAt asm.labels
+              (.branch cond lhs rhs l) (asm.offsets.getD pc 0) =
+            .ok (if asmLong ls instrs then
+              [.branchRel cond.invert lhs rhs (2 * instrLength),
+                .jalRel .zero ((found : Int) - (asm.offsets.getD pc 0 + instrLength))]
+            else
+              [.branchRel cond lhs rhs ((found : Int) - asm.offsets.getD pc 0)]) := by
+        cases asmLong ls instrs <;>
+          (simp [LawsSpec.fixedAsm, fixedAsmWith, machInstrsAt, hf]; rfl)
+      have at_ : At ls env placement instrs asm state pc 0 (.branch cond lhs rhs l) :=
+        ⟨fixed, hrun, by simpa [SelTarget.codeAddr] using hpc, hget,
+          placed_lt_xlen ls placed hget hmach (by cases asmLong ls instrs <;> simp)⟩
       cases htaken : Cond.eval xlen cond lv rv <;> simp only [htaken] at hstep
       · cases hstep; refine SelTarget.runs_one ?_
         cases hlong : asmLong ls instrs <;>
-          ( dsimp [TargetSpec.target, SelTarget.withPc]
-            have hmach :
-                (ls.fixedAsm (asmLong ls instrs)).machInstrsAt asm.labels
-                    (.branch cond lhs rhs l) (asm.offsets.getD pc 0) =
-                  .ok (if asmLong ls instrs then
-                    [.branchRel cond.invert lhs rhs (2 * instrLength),
-                      .jalRel .zero ((found : Int) - (asm.offsets.getD pc 0 + instrLength))]
-                  else
-                    [.branchRel cond lhs rhs ((found : Int) - asm.offsets.getD pc 0)]) := by
-              simp [LawsSpec.fixedAsm, fixedAsmWith, machInstrsAt, hlong, hf]; rfl
-            have at_ : At ls env placement instrs asm state pc 0 (.branch cond lhs rhs l) :=
-              ⟨fixed, hrun, by simpa [SelTarget.codeAddr] using hpc, hget,
-                placed_lt_xlen ls placed hget hmach (by simp [hlong])⟩
-            rw [at_.step hmach rfl (by simp [hlong]),
-              codeAddr_succ_xlen fixed.assembled hget, ← hpc]
-            simp [exec, hl, hr, htaken, Cond.eval_invert, hlong, LawsSpec.fixedAsm, fixedAsmWith,
-              instrLength])
+          (dsimp [TargetSpec.target, SelTarget.withPc]
+           rw [at_.step hmach rfl (by simp [hlong]), codeAddr_succ_xlen fixed.assembled hget, ← hpc]
+           simp [exec, hl, hr, htaken, Cond.eval_invert, hlong, LawsSpec.fixedAsm, fixedAsmWith,
+             instrLength])
       · obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.mp hstep
         have hoffset := FixedAsm.label_offset fixed.assembled (labelIndex_label hk) rfl
         rw [hf] at hoffset; injection hoffset with hoffset; cases hlong : asmLong ls instrs
         · refine SelTarget.runs_one ?_; dsimp [TargetSpec.target, SelTarget.withPc]
-          have hmach :
-              (ls.fixedAsm (asmLong ls instrs)).machInstrsAt asm.labels
-                  (.branch cond lhs rhs l) (asm.offsets.getD pc 0) =
-                .ok [.branchRel cond lhs rhs ((found : Int) - asm.offsets.getD pc 0)] := by
-            simp [LawsSpec.fixedAsm, fixedAsmWith, machInstrsAt, hlong, hf]; rfl
-          have at_ : At ls env placement instrs asm state pc 0 (.branch cond lhs rhs l) :=
-            ⟨fixed, hrun, by simpa [SelTarget.codeAddr] using hpc, hget,
-              placed_lt_xlen ls placed hget hmach (by simp)⟩
-          rw [at_.step hmach rfl (by simp)]
+          rw [at_.step hmach rfl (by simp [hlong])]
           simp [exec, hl, hr, htaken, at_.pcAt, SelTarget.codeAddr, ofNat_add_ofInt_sub_xlen,
-            hoffset]
-        · have hmach :
-              (ls.fixedAsm (asmLong ls instrs)).machInstrsAt asm.labels
-                  (.branch cond lhs rhs l) (asm.offsets.getD pc 0) =
-                .ok [.branchRel cond.invert lhs rhs (2 * instrLength),
-                  .jalRel .zero ((found : Int) - (asm.offsets.getD pc 0 + instrLength))] := by
-            simp [LawsSpec.fixedAsm, fixedAsmWith, machInstrsAt, hlong, hf]; rfl
-          have at_ : At ls env placement instrs asm state pc 0 (.branch cond lhs rhs l) :=
-            ⟨fixed, hrun, by simpa [SelTarget.codeAddr] using hpc, hget,
-              placed_lt_xlen ls placed hget hmach (by simp)⟩
-          let mid := { state with pc := state.pc + BitVec.ofNat xlen instrLength }
+            hoffset, hlong]
+        · let mid := { state with pc := state.pc + BitVec.ofNat xlen instrLength }
           have at1 : At ls env placement instrs asm mid pc 1 _ :=
             ⟨fixed, hrun, by
               simp [mid, at_.pcAt, instrLength, BitVec.ofNat_add_ofNat, Nat.add_assoc], hget,
-              placed_lt_xlen ls placed hget hmach (by simp)⟩
+              placed_lt_xlen ls placed hget hmach (by simp [hlong])⟩
           refine SelTarget.runs_two (middle := mid) ?_ rfl ?_
           · change step xlen spec.wBytes spec.wordWidth spec.wordBytes spec.decodeBytes env state = _
-            rw [at_.step hmach rfl (by simp)]
-            simp [exec, hl, hr, htaken, Cond.eval_invert]; rfl
+            rw [at_.step hmach rfl (by simp [hlong])]
+            simp [exec, hl, hr, htaken, Cond.eval_invert, hlong]; rfl
           · change step xlen spec.wBytes spec.wordWidth spec.wordBytes spec.decodeBytes env mid =
               some { state with pc := SelTarget.codeAddr placement asm k (wordBits := xlen) }
-            rw [at1.step hmach rfl (by simp), List.getElem_cons_succ, List.getElem_cons_zero]
-            simp only [exec]; rw [at1.pcAt]
+            rw [at1.step hmach rfl (by simp [hlong])]
+            simp only [hlong, ite_true, List.getElem_cons_succ, List.getElem_cons_zero, exec]
+            rw [at1.pcAt]
             simp only [mid, SelTarget.codeAddr, instrLength, hoffset, MachState.setReg,
               Nat.mul_one, List.getD_eq_getElem?_getD]
             simpa [Int.natCast_add] using

@@ -36,8 +36,7 @@ public theorem prologue_state {start : MachState} {T stackLow rb : Nat}
 /-- **RISC-V 32 runs its own reactor.** -/
 public def reactorRun : Link.ReactorRun link :=
   RV.reactorRun_of lawsSpec target_eq' patterns "riscv32-linux" textLayout reactorInstrs rfl
-    (fun _ => true) reactorStack rfl reactorSteps rfl codeLength "RV32.reactorInstrs"
-    startState rfl link_facts
+    reactorSteps rfl codeLength "RV32.reactorInstrs" startState rfl link_facts
 
 /-- **RISC-V 32 simulates the source reactor**, given that the build and the loader place the
 reactor and the code of `init` and `step`. -/

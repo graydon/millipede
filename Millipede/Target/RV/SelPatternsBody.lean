@@ -184,6 +184,22 @@ private theorem divRem_runs {W : Type} {xlen : Nat} {spec : TargetSpec W xlen}
     by_cases zero : y = 0#xlen <;>
       simp [notZero, RegOp.eval, Flat.BinOp.eval, zero, Nat.pos_iff_ne_zero, toNat_zero]
 
+/-- Helper for `rol32`: masking by `31` gives `y.toNat % 32` and subtracting from `32` gives
+`32 - y.toNat % 32`. -/
+private theorem rol32_shift_counts {xlen : Nat} (hx : 6 ≤ xlen) (y : BitVec xlen) :
+    (y &&& BitVec.ofNat xlen 31).toNat = y.toNat % 32 ∧
+      (BitVec.ofNat xlen 32 - (y &&& BitVec.ofNat xlen 31)).toNat = 32 - y.toNat % 32 := by
+  have h32 : 32 < 2 ^ xlen :=
+    Nat.lt_of_lt_of_le (by decide : 32 < 2 ^ 6) (Nat.pow_le_pow_right (by decide) hx)
+  have hk : (y &&& BitVec.ofNat xlen 31).toNat = y.toNat % 32 := by
+    simp only [BitVec.toNat_and, BitVec.toNat_ofNat]
+    rw [Nat.mod_eq_of_lt (by omega), show (31 : Nat) = 2 ^ 5 - 1 from rfl,
+      Nat.and_two_pow_sub_one_eq_mod]
+  have hkl : (y &&& BitVec.ofNat xlen 31).toNat < 32 := by rw [hk]; exact Nat.mod_lt _ (by decide)
+  refine ⟨hk, ?_⟩
+  rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hk, BitVec.toNat_ofNat, Nat.mod_eq_of_lt h32]; omega),
+    BitVec.toNat_ofNat, Nat.mod_eq_of_lt h32, hk]
+
 /-- **32-bit `rol32` on RV32** rotates `x` left by `y % 32`. -/
 public theorem rol32_runs_32 {W : Type} (spec : TargetSpec W 32)
     (hrol : spec.rol32Code = fun target lhs rhs =>
@@ -198,17 +214,11 @@ public theorem rol32_runs_32 {W : Type} (spec : TargetSpec W 32)
         next.get dst = some (BinOp.eval .rol32 x y) := by
   let k : BitVec 32 := y &&& BitVec.ofNat 32 31
   let nk : BitVec 32 := BitVec.ofNat 32 32 - k
-  have hk : k.toNat = y.toNat % 32 := by
-    simp only [k, BitVec.toNat_and, BitVec.toNat_ofNat]
-    rw [Nat.mod_eq_of_lt (by decide), show (31 : Nat) = 2 ^ 5 - 1 from rfl,
-      Nat.and_two_pow_sub_one_eq_mod]
-  have hnk : nk.toNat = 32 - y.toNat % 32 := by
-    have hkl : k.toNat < 32 := by rw [hk]; exact Nat.mod_lt _ (by decide)
-    simp only [nk, BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
+  obtain ⟨hk, hnk⟩ := rol32_shift_counts (by decide) y
+  have hkl : k.toNat < 32 := by rw [hk]; exact Nat.mod_lt _ (by decide)
   have hval :
       ((x <<< (k.toNat % 32)) ||| (x >>> (nk.toNat % 32))) = Flat.BinOp.eval .rol32 x y := by
-    have hkl : k.toNat < 32 := by rw [hk]; exact Nat.mod_lt _ (by decide)
-    have hk32 : k.toNat % 32 = y.toNat % 32 := by omega
+    have hk32 : k.toNat % 32 = y.toNat % 32 := by rw [hk]; omega
     apply BitVec.eq_of_getLsbD_eq
     intro i hi
     simp only [BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft, BitVec.getLsbD_ushiftRight,
@@ -270,6 +280,8 @@ public theorem rol32_runs_64 {W : Type} (spec : TargetSpec W 64)
   let x32 : BitVec 64 := x &&& m32
   let k : BitVec 64 := y &&& BitVec.ofNat 64 31
   let nk : BitVec 64 := BitVec.ofNat 64 32 - k
+  obtain ⟨hk, hnk⟩ := rol32_shift_counts (by decide) y
+  have hkl : k.toNat < 32 := by rw [hk]; exact Nat.mod_lt _ (by decide)
   have hm32 : ∀ s : MachState 64,
       ∃ s', Runs spec [.imm .addi .t4 .zero 1, .slli .t4 .t4 32, .imm .addi .t4 .t4 (-1)]
           [.t4] [] s s' ∧ s'.get .t4 = some m32 ∧
@@ -284,13 +296,6 @@ public theorem rol32_runs_64 {W : Type} (spec : TargetSpec W 64)
     exact ⟨_, s3.mono (by simp) (by simp),
       by simp [m32, ImmOp.eval],
       fun r hr => s3.get (by simp [hr])⟩
-  have hk : k.toNat = y.toNat % 32 := by
-    simp only [k, BitVec.toNat_and, BitVec.toNat_ofNat]
-    rw [Nat.mod_eq_of_lt (by decide), show (31 : Nat) = 2 ^ 5 - 1 from rfl,
-      Nat.and_two_pow_sub_one_eq_mod]
-  have hnk : nk.toNat = 32 - y.toNat % 32 := by
-    have hkl : k.toNat < 32 := by rw [hk]; exact Nat.mod_lt _ (by decide)
-    simp only [nk, BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
   have hx32 : ∀ i, i < 64 → x32.toNat.testBit i = (decide (i < 32) && x.toNat.testBit i) :=
     fun i hi => by
     simpa only [BitVec.getLsbD] using show x32.getLsbD i = (decide (i < 32) && x.getLsbD i) by
@@ -301,8 +306,7 @@ public theorem rol32_runs_64 {W : Type} (spec : TargetSpec W 64)
   have hval :
       (((x32 <<< (k.toNat % 64)) ||| (x32 >>> (nk.toNat % 64))) &&& m32) =
         Flat.BinOp.eval .rol32 x y := by
-    have hkl : k.toNat < 32 := by rw [hk]; exact Nat.mod_lt _ (by decide)
-    have hk64 : k.toNat % 64 = y.toNat % 32 := by omega
+    have hk64 : k.toNat % 64 = y.toNat % 32 := by rw [hk]; omega
     apply BitVec.eq_of_getLsbD_eq
     intro i hi
     simp only [BitVec.getLsbD_and, BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft,
@@ -443,6 +447,27 @@ private theorem addImmOf_eval {W : Type} {xlen : Nat} (spec : TargetSpec W xlen)
              BitVec.toNat_ofInt, BitVec.toNat_ofNat]
            rcases spec.xlen_eq with rfl | rfl <;> omega))
 
+/-- Shared signature of `bin_runs` for any RISC-V `TargetSpec`. -/
+public abbrev BinRuns {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) : Prop :=
+  ∀ (ctx : SelCtx) pc base state dst op lhs rhs x y,
+    spec.target.InBody base ctx.frame.stackBytes state →
+      spec.target.LocOk ctx.frame dst →
+      spec.target.OperandOk ctx.frame lhs →
+      spec.target.OperandOk ctx.frame rhs →
+      spec.target.srcValue state (ctx.src lhs) = some x →
+      spec.target.srcValue state (ctx.src rhs) = some y →
+      spec.target.KeptHeld ctx pc (ctx.spot dst) state →
+      (spec.target.kit.frameConv.needsSaves (.bin dst op lhs rhs) = true →
+        ctx.frame.saveSlots = spec.target.kit.saveOrder.length) →
+      ∃ steps next,
+        steps ≤ (spec.target.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs)).length ∧
+          spec.target.CodeStepsIn (spec.target.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs))
+            base.toNat base.toNat steps 0 state
+            (spec.target.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs)).length next ∧
+          spec.target.regs next spec.target.sp = some base ∧
+          spec.target.spotValue next (ctx.spot dst) = some (op.eval x y) ∧
+          spec.target.PatDone ctx pc base (ctx.spot dst) state next
+
 /-- **A binary operation runs**, as `Patterns.bin_runs` says for RISC-V. -/
 public theorem bin_runs {W : Type} {xlen : Nat} (spec : TargetSpec W xlen)
     (hrol : ∀ {state : MachState xlen} {dst lhs rhs : Reg} {x y : BitVec xlen},
@@ -450,25 +475,7 @@ public theorem bin_runs {W : Type} {xlen : Nat} (spec : TargetSpec W xlen)
         rhs ≠ .t5 → lhs ≠ .t4 → rhs ≠ .t4 →
         ∃ next, Runs spec (spec.rol32Code dst lhs rhs) [.t4, .t5, .t6, dst] [] state next ∧
           next.get dst = some (BinOp.eval .rol32 x y)) :
-    ∀ (ctx : SelCtx) pc base state dst op lhs rhs x y,
-      spec.target.InBody base ctx.frame.stackBytes state →
-        spec.target.LocOk ctx.frame dst →
-        spec.target.OperandOk ctx.frame lhs →
-        spec.target.OperandOk ctx.frame rhs →
-        spec.target.srcValue state (ctx.src lhs) = some x →
-        spec.target.srcValue state (ctx.src rhs) = some y →
-        spec.target.KeptHeld ctx pc (ctx.spot dst) state →
-        (spec.target.kit.frameConv.needsSaves (.bin dst op lhs rhs) = true →
-          ctx.frame.saveSlots = spec.target.kit.saveOrder.length) →
-        ∃ steps next,
-          steps ≤ (spec.target.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs)).length ∧
-            spec.target.CodeStepsIn
-              (spec.target.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs))
-              base.toNat base.toNat steps 0 state
-              (spec.target.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs)).length next ∧
-            spec.target.regs next spec.target.sp = some base ∧
-            spec.target.spotValue next (ctx.spot dst) = some (op.eval x y) ∧
-            spec.target.PatDone ctx pc base (ctx.spot dst) state next := by
+    BinRuns spec := by
   intro ctx pc base (state : MachState xlen) dst op lhs rhs x y body dstOk lhsOk rhsOk hx hy _ _
   obtain ⟨-, notSp, notZero, -⟩ := locOk_spot dstOk
   obtain ⟨next, run, holds, done⟩ :
@@ -509,17 +516,21 @@ public theorem bin_runs {W : Type} {xlen : Nat} (spec : TargetSpec W xlen)
 
 /-! ## Frame addresses, loads, stores and conditional jumps -/
 
+/-- Shared signature of `frameAddr_runs` for any RISC-V `TargetSpec`. -/
+public abbrev FrameAddrRuns {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) : Prop :=
+  ∀ (ctx : SelCtx) pc base state dst total code,
+    spec.target.kit.frameAddr ctx (ctx.spot dst) total = .ok code →
+      spec.target.InBody base ctx.frame.stackBytes state →
+      spec.target.LocOk ctx.frame dst →
+      ∃ next,
+        spec.target.Straight code state next ∧
+          spec.target.spotValue next (ctx.spot dst) = some (BitVec.ofNat xlen (base.toNat + total)) ∧
+          spec.target.PatDone ctx pc base (ctx.spot dst) state next
+
 /-- **The address of a frame word goes to the destination**, through `t6` when the offset does not
 fit 12 bits. -/
 public theorem frameAddr_runs {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) :
-    ∀ (ctx : SelCtx) pc base state dst total code,
-      spec.target.kit.frameAddr ctx (ctx.spot dst) total = .ok code →
-        spec.target.InBody base ctx.frame.stackBytes state →
-        spec.target.LocOk ctx.frame dst →
-        ∃ next,
-          spec.target.Straight code state next ∧
-            spec.target.spotValue next (ctx.spot dst) = some (BitVec.ofNat xlen (base.toNat + total)) ∧
-            spec.target.PatDone ctx pc base (ctx.spot dst) state next := by
+    FrameAddrRuns spec := by
   intro ctx pc base (state : MachState xlen) dst total code hcode body dstOk; cases hcode
   obtain ⟨-, notSp, notZero, -⟩ := locOk_spot dstOk
   dsimp only [selectFrameAddrWith]; split
@@ -535,19 +546,23 @@ public theorem frameAddr_runs {W : Type} {xlen : Nat} (spec : TargetSpec W xlen)
         holds notSp)).mono (by simp) (by simp))
       (by simp [notZero, RegOp.eval, ← BitVec.toNat_inj])
 
+/-- Shared signature of `load_runs` for any RISC-V `TargetSpec`. -/
+public abbrev LoadRuns {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) : Prop :=
+  ∀ (ctx : SelCtx) pc base state dst width addr offset code a value,
+    spec.target.kit.load ctx (ctx.spot dst) width (ctx.src addr) offset = .ok code →
+      spec.target.InBody base ctx.frame.stackBytes state →
+      spec.target.LocOk ctx.frame dst →
+      spec.target.OperandOk ctx.frame addr →
+      spec.target.srcValue state (ctx.src addr) = some a →
+      loadWord xlen (spec.target.mem state) width.bytes (effectiveAddr a offset) = some value →
+      ∃ next,
+        spec.target.Straight code state next ∧
+          spec.target.spotValue next (ctx.spot dst) = some value ∧
+          spec.target.PatDone ctx pc base (ctx.spot dst) state next
+
 /-- **A load puts the word it reads in the destination**. -/
 public theorem load_runs {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) :
-    ∀ (ctx : SelCtx) pc base state dst width addr offset code a value,
-      spec.target.kit.load ctx (ctx.spot dst) width (ctx.src addr) offset = .ok code →
-        spec.target.InBody base ctx.frame.stackBytes state →
-        spec.target.LocOk ctx.frame dst →
-        spec.target.OperandOk ctx.frame addr →
-        spec.target.srcValue state (ctx.src addr) = some a →
-        loadWord xlen (spec.target.mem state) width.bytes (effectiveAddr a offset) = some value →
-        ∃ next,
-          spec.target.Straight code state next ∧
-            spec.target.spotValue next (ctx.spot dst) = some value ∧
-            spec.target.PatDone ctx pc base (ctx.spot dst) state next := by
+    LoadRuns spec := by
   intro ctx pc base (state : MachState xlen) dst width addr offset code a value hcode body dstOk addrOk
     ha loaded
   simp only [TargetSpec.target, TargetSpec.kit, kitWith, bind, Except.bind, pure, Except.pure]
@@ -568,22 +583,26 @@ public theorem load_runs {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) :
       finish_runs pc body dstOk ((runAddr.append load).mono (by simp) (by simp)) value
     exact ⟨next, by simpa only [selectLoadWith, scratch0, List.append_assoc] using run, holds, done⟩
 
+/-- Shared signature of `store_runs` for any RISC-V `TargetSpec`. -/
+public abbrev StoreRuns {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) : Prop :=
+  ∀ (ctx : SelCtx) base state width addr offset src code a value mem,
+    spec.target.kit.store ctx width (ctx.src addr) offset (ctx.src src) = .ok code →
+      spec.target.InBody base ctx.frame.stackBytes state →
+      spec.target.OperandOk ctx.frame addr →
+      spec.target.OperandOk ctx.frame src →
+      spec.target.srcValue state (ctx.src addr) = some a →
+      spec.target.srcValue state (ctx.src src) = some value →
+      storeWord (spec.target.mem state) width.bytes (effectiveAddr a offset) value = some mem →
+      ∃ next,
+        spec.target.Straight code state next ∧
+          spec.target.mem next = mem ∧
+          (∀ a, spec.target.undef next a = false) ∧
+          ∃ regs, spec.target.RegWrites regs state next ∧
+            ∀ r ∈ regs, r ∈ spec.target.kit.conv.scratch
+
 /-- **A store writes the memory as Lin's store does**. -/
 public theorem store_runs {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) :
-    ∀ (ctx : SelCtx) base state width addr offset src code a value mem,
-      spec.target.kit.store ctx width (ctx.src addr) offset (ctx.src src) = .ok code →
-        spec.target.InBody base ctx.frame.stackBytes state →
-        spec.target.OperandOk ctx.frame addr →
-        spec.target.OperandOk ctx.frame src →
-        spec.target.srcValue state (ctx.src addr) = some a →
-        spec.target.srcValue state (ctx.src src) = some value →
-        storeWord (spec.target.mem state) width.bytes (effectiveAddr a offset) value = some mem →
-        ∃ next,
-          spec.target.Straight code state next ∧
-            spec.target.mem next = mem ∧
-            (∀ a, spec.target.undef next a = false) ∧
-            ∃ regs, spec.target.RegWrites regs state next ∧
-              ∀ r ∈ regs, r ∈ spec.target.kit.conv.scratch := by
+    StoreRuns spec := by
   intro ctx base (state : MachState xlen) width addr offset src code a value mem hcode body addrOk
     srcOk ha hv stored
   simp only [TargetSpec.target, TargetSpec.kit, kitWith, bind, Except.bind, pure, Except.pure]
@@ -611,19 +630,23 @@ public theorem store_runs {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) :
         by rw [TargetSpec.target_mem, memNext, hmem, hw]; rfl,
         fun _ => rfl, _, run.writes.toRegWrites, fun _ hr => mem_scratch spec hr⟩
 
+/-- Shared signature of `jnz_runs` for any RISC-V `TargetSpec`. -/
+public abbrev JnzRuns {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) : Prop :=
+  ∀ (ctx : SelCtx) base state loc l value,
+    spec.target.InBody base ctx.frame.stackBytes state →
+      spec.target.LocOk ctx.frame loc →
+      spec.target.spotValue state (ctx.spot loc) = some value →
+      ∃ pre branch holds next,
+        spec.target.kit.jnz (.loc (ctx.spot loc)) l = pre ++ [branch] ∧
+          spec.target.ctl branch = .branch holds l ∧
+          spec.target.Straight pre state next ∧
+          holds next = some (value != 0) ∧
+          ∃ regs, spec.target.Writes regs [] state next ∧
+            ∀ r ∈ regs, r ∈ spec.target.kit.conv.scratch
+
 /-- **A conditional jump on a register or frame word** branches when it is nonzero. -/
 public theorem jnz_runs {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) :
-    ∀ (ctx : SelCtx) base state loc l value,
-      spec.target.InBody base ctx.frame.stackBytes state →
-        spec.target.LocOk ctx.frame loc →
-        spec.target.spotValue state (ctx.spot loc) = some value →
-        ∃ pre branch holds next,
-          spec.target.kit.jnz (.loc (ctx.spot loc)) l = pre ++ [branch] ∧
-            spec.target.ctl branch = .branch holds l ∧
-            spec.target.Straight pre state next ∧
-            holds next = some (value != 0) ∧
-            ∃ regs, spec.target.Writes regs [] state next ∧
-              ∀ r ∈ regs, r ∈ spec.target.kit.conv.scratch := by
+    JnzRuns spec := by
   intro ctx base (state : MachState xlen) loc l value body locOk holds
   obtain ⟨next, run, holdsReg⟩ :=
     toReg_runs (spec := spec) (src := .loc (ctx.spot loc)) (value := value) (.inl rfl) holds
@@ -634,21 +657,25 @@ public theorem jnz_runs {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) :
       (run.mono (regs' := [.t4, .t5, .t6]) (by simp) (fun _ h => h)).writes,
       fun _ hr => mem_scratch spec hr⟩
 
+/-- Shared signature of `jcmp_runs` for any RISC-V `TargetSpec`. -/
+public abbrev JcmpRuns {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) : Prop :=
+  ∀ (ctx : SelCtx) base state cmp lhs rhs l x y,
+    spec.target.InBody base ctx.frame.stackBytes state →
+      spec.target.OperandOk ctx.frame lhs →
+      spec.target.OperandOk ctx.frame rhs →
+      spec.target.srcValue state (ctx.src lhs) = some x →
+      spec.target.srcValue state (ctx.src rhs) = some y →
+      ∃ pre branch holds next,
+        spec.target.kit.jcmp cmp (ctx.src lhs) (ctx.src rhs) l = pre ++ [branch] ∧
+          spec.target.ctl branch = .branch holds l ∧
+          spec.target.Straight pre state next ∧
+          holds next = some (cmp.eval x y) ∧
+          ∃ regs, spec.target.Writes regs [] state next ∧
+            ∀ r ∈ regs, r ∈ spec.target.kit.conv.scratch
+
 /-- **A comparison and jump** branches when the comparison holds. -/
 public theorem jcmp_runs {W : Type} {xlen : Nat} (spec : TargetSpec W xlen) :
-    ∀ (ctx : SelCtx) base state cmp lhs rhs l x y,
-      spec.target.InBody base ctx.frame.stackBytes state →
-        spec.target.OperandOk ctx.frame lhs →
-        spec.target.OperandOk ctx.frame rhs →
-        spec.target.srcValue state (ctx.src lhs) = some x →
-        spec.target.srcValue state (ctx.src rhs) = some y →
-        ∃ pre branch holds next,
-          spec.target.kit.jcmp cmp (ctx.src lhs) (ctx.src rhs) l = pre ++ [branch] ∧
-            spec.target.ctl branch = .branch holds l ∧
-            spec.target.Straight pre state next ∧
-            holds next = some (cmp.eval x y) ∧
-            ∃ regs, spec.target.Writes regs [] state next ∧
-              ∀ r ∈ regs, r ∈ spec.target.kit.conv.scratch := by
+    JcmpRuns spec := by
   intro ctx base (state : MachState xlen) cmp lhs rhs l x y body lhsOk rhsOk hx hy
   obtain ⟨both, run, holdsLhs, holdsRhs⟩ :=
     toReg_two (spec := spec) (.inl ⟨rfl, rfl⟩) (operandOk_reg lhsOk) (operandOk_reg rhsOk)
