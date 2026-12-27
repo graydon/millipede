@@ -9,8 +9,8 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `5305de19` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,666` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `29,198` LOC, `examples` is `68,242` LOC, and
+At `8769a73b` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,666` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `29,198` LOC, `examples` is `72,026` LOC, and
 `tests` is `17,072` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
@@ -38,9 +38,13 @@ forwarding).
   - **Track 2W Pass W1 (`ff8e04ed` -> `e9e86fc3`):** landed on `main` (`WgCookie`, `WgRoute`, `Secret`
     keys + zeroization, cookie load-shedding, `WgProto`/`wg_conforms_send4_bound`; `gate: green`
     28/28)
-  - **Track 2W Pass W2 (`taskset -c 64-69`):** `C1` `Noise_IKpsk2` pure-spec refinement, `C2`/`C3`
-    `Headline.Holds` trace lifts, `C5` two-peer UDP coupling, and `F1` invalid-datagram
-    non-mutation (`Millipede/Examples/Wg/`) — running
+  - **Track 2W Pass W2 (`3e292f55` -> `8769a73b`):** landed on `main` (`C1` `Noise_IKpsk2`
+    pure-spec refinement `noise_ikpsk2_roundtrip`, `C2`/`C3` `Headline.Holds` trace lifts, `C5`
+    two-peer UDP coupling `wg_session_coupled`, `F1` invalid-datagram non-mutation & table
+    exhaustion fail-closed; `gate: green` 28/28)
+  - **Track 1B-Delete (`taskset -c 64-69`):** move `Examples/Crypto/*` to `Lib/Crypto/` with
+    `Field25519` dedup, delete `Examples/{Lru,Kv,Net,Servers,Sums,Small,Crypto}/`, update
+    `Examples.lean`, `Tests/`, and `scripts/` — running
   - **Track 2S Pass S1 (`taskset -c 12-17`):** `ServerRoot`/`ClientRoot` sub-structing (`< 18`
     fields each), Section 4 #1–#6 fixes, queued SSH hygiene (`6b4aa975`/`f3ba1cc9`/`65a0a190`/
     `c225c73d`), and `A1`/`A3`/`A4`/`B1`/`B2`/`B3`/`D1`/`D2`/`D3`/`F1` lifted to `Headline.Holds`
