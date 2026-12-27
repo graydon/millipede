@@ -721,6 +721,32 @@ private theorem lowerParams_frame_ok {width : Width} {body : Exp} {ty : Ty} {tys
     simpa only [M.bind_ok, M.pure_ok, freshSlot_ok] using h
   exact ⟨off, a₁, store, a₃, rest, alloc, write, restOk, rfl⟩
 
+private theorem paramView_wide {mem : Memory} {s : Scalar} {v : Val} {wLo wHi : Nat} {ws : List Nat}
+    (hs64 : s = .u64 ∨ s = .i64)
+    (h : (paramView .w32 mem .wide (.scalar s) v
+        ((wLo :: wHi :: ws).take ParamClass.wide.wordCount)).represents = true) :
+    ∃ n, v = .scalar s n ∧ n < s.size .w32 ∧
+      wLo % 2 ^ 32 = n % 2 ^ 32 ∧ wHi % 2 ^ 32 = n / 2 ^ 32 := by
+  simp only [ParamClass.wordCount, paramView, List.take_succ_cons, List.take_zero] at h
+  cases v <;> simp [Ty.encode] at h
+  rename_i s' n
+  by_cases ok : s = s' ∧ n < s.size .w32
+  · obtain ⟨rfl, lt⟩ := ok
+    have hcut :
+        Memory.natBytes (n % 2 ^ 32) 4 ++ Memory.natBytes (n / 2 ^ 32) 4 =
+          Memory.natBytes n 8 := by
+      rw [natBytes_mod 32 (.inl rfl) n 4 (Nat.le_refl 4),
+        show (2 : Nat) ^ 32 = 256 ^ 4 by decide, ← natBytes_add n 4 4]
+    rcases hs64 with rfl | rfl <;>
+      simp [Scalar.bytes, Width.bytes, Width.bits, Width.w32, Scalar.size] at lt h
+    all_goals
+      simp only [lt, Memory.natBytes_length] at h
+      rw [← hcut] at h
+      simp [List.take_left', List.drop_left', Memory.natBytes_length, Layout.bytesToNat_natBytes] at h
+      exact ⟨n, rfl, by simpa [Scalar.size] using lt, h.1,
+        by simpa [Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)] using h.2⟩
+  · simp [ok, Ty.encode, show s.bytes .w32 = 8 by rcases hs64 with rfl | rfl <;> rfl] at h
+
 /-- A wide scalar parameter passed in two 32-bit words and kept in the data block is bound by
 its code, which stores the low and high words there. -/
 private theorem ParamsAt.frameWide {width : Width} {e : Entry width} {s : Scalar} {tys : List Ty}
@@ -759,30 +785,7 @@ private theorem ParamsAt.frameWide {width : Width} {e : Entry width} {s : Scalar
   · simp [ParamClass.wordCount, paramView] at here
   have hs64 : s = .u64 ∨ s = .i64 := by
     cases s <;> simp [Scalar.bytes, Width.bytes, Width.bits, Width.w32] at wide ⊢
-  obtain ⟨n, rfl, nLt, repLo, repHi⟩ :
-      ∃ n,
-        v = .scalar s n ∧
-          n < s.size .w32 ∧
-            wLo % 2 ^ 32 = n % 2 ^ 32 ∧ wHi % 2 ^ 32 = n / 2 ^ 32 := by
-    simp only [ParamClass.wordCount, paramView, List.take_succ_cons, List.take_zero] at here
-    cases v <;> simp [Ty.encode] at here
-    rename_i s' n
-    by_cases ok : s = s' ∧ n < s.size .w32
-    · obtain ⟨rfl, lt⟩ := ok
-      have hcut :
-          Memory.natBytes (n % 2 ^ 32) 4 ++ Memory.natBytes (n / 2 ^ 32) 4 =
-            Memory.natBytes n 8 := by
-        rw [natBytes_mod 32 (.inl rfl) n 4 (Nat.le_refl 4),
-          show (2 : Nat) ^ 32 = 256 ^ 4 by decide, ← natBytes_add n 4 4]
-      rcases hs64 with rfl | rfl <;>
-        simp [Scalar.bytes, Width.bytes, Width.bits, Width.w32, Scalar.size] at lt here
-      all_goals
-        simp only [lt, Memory.natBytes_length] at here
-        rw [← hcut] at here
-        simp [List.take_left', List.drop_left', Memory.natBytes_length, Layout.bytesToNat_natBytes] at here
-        exact ⟨n, rfl, by simpa [Scalar.size, sBytes] using lt, here.1,
-          by simpa [Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)] using here.2⟩
-    · simp [ok, Ty.encode, sBytes] at here
+  obtain ⟨n, rfl, nLt, repLo, repHi⟩ := paramView_wide hs64 here
   have wordLo : fst.frame.slots slot = BitVec.ofNat Width.w32.bits wLo := at_.held 0 (by simp)
   have wordHi : fst.frame.slots (slot + 1) = BitVec.ofNat Width.w32.bits wHi := at_.held 1 (by simp)
   have wLoSmall := at_.small wLo (by simp)
@@ -1084,30 +1087,7 @@ public theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : 
           cases s <;> simp [Scalar.bytes, Width.bytes, Width.bits, Width.w32] at hle ⊢
         have hs64 : s = .u64 ∨ s = .i64 := by
           cases s <;> simp [Scalar.bytes, Width.bytes, Width.bits, Width.w32] at hle ⊢
-        obtain ⟨n, rfl, nLt, repLo, repHi⟩ :
-            ∃ n,
-              v = .scalar s n ∧
-                n < s.size .w32 ∧
-                  wLo % 2 ^ 32 = n % 2 ^ 32 ∧ wHi % 2 ^ 32 = n / 2 ^ 32 := by
-          simp only [ParamClass.wordCount, paramView, List.take_succ_cons, List.take_zero] at here
-          cases v <;> simp [Ty.encode] at here
-          rename_i s' n
-          by_cases ok : s = s' ∧ n < s.size .w32
-          · obtain ⟨rfl, lt⟩ := ok
-            have hcut :
-                Memory.natBytes (n % 2 ^ 32) 4 ++ Memory.natBytes (n / 2 ^ 32) 4 =
-                  Memory.natBytes n 8 := by
-              rw [natBytes_mod 32 (.inl rfl) n 4 (Nat.le_refl 4),
-                show (2 : Nat) ^ 32 = 256 ^ 4 by decide, ← natBytes_add n 4 4]
-            rcases hs64 with rfl | rfl <;>
-              simp [Scalar.bytes, Width.bytes, Width.bits, Width.w32, Scalar.size] at lt here
-            all_goals
-              simp only [lt, Memory.natBytes_length] at here
-              rw [← hcut] at here
-              simp [List.take_left', List.drop_left', Memory.natBytes_length, Layout.bytesToNat_natBytes] at here
-              exact ⟨n, rfl, by simpa [Scalar.size, sBytes] using lt, here.1,
-                by simpa [Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)] using here.2⟩
-          · simp [ok, Ty.encode, sBytes] at here
+        obtain ⟨n, rfl, nLt, repLo, repHi⟩ := paramView_wide hs64 here
         have wLo32 : wLo < 2 ^ 32 := by simpa [Width.bits, Width.w32] using wLoSmall
         have wHi32 : wHi < 2 ^ 32 := by simpa [Width.bits, Width.w32] using wHiSmall
         have hwLoEq : wLo = n % 2 ^ 32 := by
