@@ -183,8 +183,6 @@ public structure Opts where
 public structure PeerConf where
   /-- the interface's static public key, which the setup fills in, and the peer's -/
   statics : Statics
-  /-- the pre-shared key, zero when none is given -/
-  psk : Arr UInt8 32
   /-- the peer's address, a `sockaddr_in`, or zero bytes when none is given -/
   endpoint : Arr UInt8 16
   /-- the interval of persistent keepalives in milliseconds, or 0 for none -/
@@ -194,9 +192,11 @@ public structure PeerConf where
 /-- The configuration. This is data. -/
 public structure Conf where
   /-- the interface's static private key -/
-  priv : Arr UInt8 32
+  priv : Arr (Secret UInt8) 32
   /-- the peers, the first `opts.peers` of them in use -/
   peers : Arr PeerConf 16
+  /-- the pre-shared keys of the peers, zero when none is given -/
+  psks : Arr (Arr (Secret UInt8) 32) 16
   /-- the networks of every peer -/
   routes : Routes
   /-- the limits of a session -/
@@ -258,12 +258,30 @@ mp prove interfaceCode by
         | exact True.intro
         | omega)
 
+-- Parse a base64 key `s` into a secret key buffer `out`.
+private mp def parseSecretKey (s : &[UInt8]) (out : &mut Arr (Secret UInt8) 32) :
+    Result Unit Unit := do
+  let mut tmp : Arr UInt8 32 := .replicate _ 0
+  try? parseKey s (&mut tmp)
+  for i in 0...<32 do
+    out[i] := tmp[i]
+  return ok ()
+
+mp prove parseSecretKey by
+  mp_vcgen
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
+  all_goals try have := s.bounded
+  all_goals
+    (try simp only [parseSecretKey.Pre, parseKey.Pre, sizeMax, Scalar.toNat_usize] at *)
+    first | done | exact True.intro | omega
+
 -- Parse the value `s` of an `[Interface]` key `name` into `priv`, `limits` and `opts`.
-mp def setInterface (name : &[UInt8]) (s : &[UInt8]) (priv : &mut Arr UInt8 32)
+mp def setInterface (name : &[UInt8]) (s : &[UInt8]) (priv : &mut Arr (Secret UInt8) 32)
   (limits : &mut Limits) (opts : &mut Opts) : Result Unit Unit := do
   let code := interfaceCode name
   if code == 0 then
-    try? parseKey s (&mut priv)
+    try? parseSecretKey s (&mut priv)
     opts.seen := opts.seen ||| sawPrivateKey
     return ok ()
   if code == 1 then
@@ -442,7 +460,7 @@ mp def setSection (name : &[UInt8]) (c : &mut Conf) : Result Unit Unit := do
     return err ()
   notePeerEnd (&mut c.opts)
   let k := n.toUsize
-  c.peers[k].psk := .replicate _ 0
+  c.psks[k] := .replicate _ 0
   c.peers[k].endpoint := .replicate _ 0
   c.peers[k].keepalive := 0
   c.opts.peers := n + 1
@@ -467,13 +485,11 @@ mp prove setSection by
         | omega)
 
 -- Parse one non-`AllowedIPs` `[Peer]` key `name = s` into `pc` and `peerSeen`.
-mp def setPeer (name : &[UInt8]) (s : &[UInt8]) (pc : &mut PeerConf) (peerSeen : &mut UInt64) :
-  Result Unit Unit := do
+mp def setPeer (name : &[UInt8]) (s : &[UInt8]) (pc : &mut PeerConf)
+    (peerSeen : &mut UInt64) : Result Unit Unit := do
   if spanIs name (&"publickey") then
     peerSeen := 1
     return parseKey s (&mut pc.statics.peer)
-  if spanIs name (&"presharedkey") then
-    return parseKey s (&mut pc.psk)
   if spanIs name (&"endpoint") then
     return parseEndpoint s (&mut pc.endpoint)
   if spanIs name (&"persistentkeepalive") then
@@ -512,6 +528,8 @@ mp def setPeerKey (name : &[UInt8]) (value : &[UInt8]) (c : &mut Conf) : Result 
   if spanIs name (&"allowedips") then
     return parseNets value (&mut c.routes) (c.opts.peers - 1)
   let k := c.opts.peers.toUsize - 1
+  if spanIs name (&"presharedkey") then
+    return parseSecretKey value (&mut c.psks[k])
   let mut pc : PeerConf := c.peers[k]
   let mut seen := c.opts.peerSeen
   try? setPeer name value (&mut pc) (&mut seen)

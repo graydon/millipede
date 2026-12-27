@@ -6,10 +6,13 @@ each open claim and what blocks it, and `doc/PROOFS.md` describes what is proved
 
 ## Tighter cost bounds
 
-The headlines for x86-64, AArch64, RISC-V 64, and RISC-V 32 (as well as arm64 macOS and x86-64 Windows without C headlines on Windows) rest on no open claim of the passes, and the step bound they keep is generous. A function's declared cost is `Driver.costFactor` times twice its
-selected code, plus the charge of each callee called outside every cycle of its code once, plus
-the sum of the charges of the callees called on cycles for each unit of cost the function may
-charge, by `Lin.callBound`. A callee's charge is its declared cost, or its cost in the sizes of its
+The headlines for x86-64, AArch64, RISC-V 64, and RISC-V 32 (as well as arm64 macOS and x86-64 Windows without C headlines on Windows) rest on no open claim of the passes, and the step bound they keep is generous. A function's declared cost is
+`2 * length + (ticks + 1) * span * (2 * maxInstrLen) + calls.entry + calls.perTick * ticks`,
+counting twice the selected code's length for the prologue, `(ticks + 1) * span` steps of Lin at
+twice the longest selected pattern `maxInstrLen` each, plus the charge of each callee called outside
+every cycle of its code once, plus the sum of the charges of the callees called on cycles for each
+unit of cost the function may charge, by `Lin.callBound`. A callee's charge is its declared cost,
+or its cost in the sizes of its
 arguments at the static bounds of what the calls pass when that is less, `Driver.chargedCost`.
 
 - The `cost` clause of `mp def` and the elaborator's `f.cost` are checked against

@@ -20,9 +20,11 @@ charged. The standing rule on cost and stack bounds is in `doc/decisions.md`, un
 
 ## Callees charged by how often they can be called
 
-- A declared cost is `costFactor * 2 * length + entry + perTick * tickBound`, `Driver.declaredCost`,
-  with `costFactor` one more than the Lin steps `tickBound` units allow, and `Link.machineBound` is
-  the same expression. Costs add along a chain of calls rather than multiply.
+- A declared cost is `2 * length + (ticks + 1) * span * (2 * maxInstrLen) + calls.entry +
+  calls.perTick * ticks` (computed by `Driver.bounds` and bounded by `Link.machineBound`),
+  counting `2 * length` for the prologue and `(ticks + 1) * span` steps of Lin at `2 * maxInstrLen`
+  each, plus the callees' entry and per-tick charges. Costs add along a chain of calls rather than
+  multiply.
 - `Backend.SelectCorrectWithin` bounds the callees' steps by a potential of the Lin code,
   `Lin.CallsBounded`, which falls along each instruction by at least its callee's cost and rises by
   at most `perTick` per unit of cost charged and `perStep`. A potential needs no knowledge of loops,

@@ -333,13 +333,6 @@ public def cDecl (name : String) (sig : Core.Sig) (cost stack : Option Nat) : Co
   { name, sig, cost := { const := cost.getD 0, terms := [] }, stack := cStack + stack.getD 0,
     bounded := cost.isSome && stack.isSome }
 
-/-- The number a function's instructions are multiplied by in its declared cost: one more than
-the steps of Lin that a run charging `Lower.tickBound` units of cost may take, `span` for each unit
-and one span more, by `Lin.tickSpan`. Each step of Lin takes at most two machine steps for each
-instruction of the selected code. -/
-@[expose] public def costFactor (ticks span : Nat) : Nat :=
-  (ticks + 1) * span + 1
-
 /-- The machine steps of `Link.machineBound` as a linear function in the sizes of the arguments,
 for units of cost `ticks` linear in them: twice the selected code's `length` instructions for the
 prologue, plus `maxInstrLen` twice for one span, and for each unit of cost once more for each step

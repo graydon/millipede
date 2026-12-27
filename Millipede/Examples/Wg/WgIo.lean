@@ -42,17 +42,15 @@ public abbrev batch : Nat := 32
 /-- The two keys of a session. This is data. -/
 public structure KeyPair where
   /-- the key of the transport messages sent -/
-  send : Arr UInt8 32
+  send : Arr (Secret UInt8) 32
   /-- the key of the transport messages received -/
-  recv : Arr UInt8 32
+  recv : Arr (Secret UInt8) 32
   deriving Data
 
-/-- A session, the keys one handshake derived and their use. This is data. -/
+/-- A session, the public metadata of one handshake's keys and their use. This is data. -/
 public structure Session where
   /-- whether the session holds keys -/
   valid : Bool
-  /-- the keys -/
-  keys : KeyPair
   /-- this peer's index, which the transport messages it receives carry -/
   index : UInt64
   /-- the other peer's index, which the transport messages it sends carry -/
@@ -73,16 +71,34 @@ public structure Handshake where
   retry : Bool
   /-- the index of the initiation -/
   sender : UInt64
-  /-- the ephemeral private key -/
-  eph : Arr UInt8 32
-  /-- the chaining key after the initiation -/
-  ck : Arr UInt8 32
   /-- the transcript hash after the initiation -/
   h : Arr UInt8 32
   /-- when the initiation was sent -/
   sentAt : UInt64
   /-- when the first initiation of this attempt was sent -/
   startedAt : UInt64
+  deriving Data
+
+/-- The secret keys of one peer, kept separate from `Peer` so `Arr Peer 16` stays public. -/
+public structure PeerKeys where
+  /-- the pre-shared key, zero when none is given -/
+  psk : Arr (Secret UInt8) 32
+  /-- the ephemeral private key of the handshake in progress -/
+  eph : Arr (Secret UInt8) 32
+  /-- the chaining key after the initiation -/
+  ck : Arr (Secret UInt8) 32
+  /-- key of transport messages sent in the current session -/
+  curSend : Arr (Secret UInt8) 32
+  /-- key of transport messages received in the current session -/
+  curRecv : Arr (Secret UInt8) 32
+  /-- key of transport messages sent in the previous session -/
+  prevSend : Arr (Secret UInt8) 32
+  /-- key of transport messages received in the previous session -/
+  prevRecv : Arr (Secret UInt8) 32
+  /-- key of transport messages sent in the next session -/
+  nextSend : Arr (Secret UInt8) 32
+  /-- key of transport messages received in the next session -/
+  nextRecv : Arr (Secret UInt8) 32
   deriving Data
 
 /-- The timers of a peer and its count of sessions. This is data. -/
@@ -159,9 +175,17 @@ public structure Iface where
   /-- the descriptor of `/dev/urandom` -/
   rand : UInt64
   /-- the static private key -/
-  priv : Arr UInt8 32
+  priv : Arr (Secret UInt8) 32
   /-- the static public key -/
   pub : Arr UInt8 32
+  /-- the rotating secret for responder cookie sealing -/
+  cookieSecret : Arr (Secret UInt8) 32
+  /-- when `cookieSecret` was last rotated (ms) -/
+  cookieSecretAt : UInt64
+  /-- start of the current 1-second initiation rate window (ms) -/
+  loadWindowAt : UInt64
+  /-- initiations received in the current 1-second window -/
+  loadCount : UInt64
   /-- the number of peers of the configuration, the first slots of the table -/
   peers : UInt64
   /-- the limits of a session -/
@@ -223,6 +247,8 @@ public structure WgRoot where
   iface : Iface
   /-- the peers, by slot -/
   peers : Arr Peer 16
+  /-- the secret keys of each peer, by slot -/
+  peerKeys : Arr PeerKeys 16
   /-- the datagram received -/
   rx : Rx
   /-- the buffers -/
@@ -418,6 +444,74 @@ mp prove fail by
     (try simp only [fail.Pre, fail.Post, Slice.len, Scalar.toNat_usize] at *)
     first | done | exact True.intro | omega |
       grind [Quiet, startsSession, Trace.always_append, Trace.always_cons, Trace.always_nil]
+
+/-! ## Zeroization -/
+
+-- Zeroize a session key pair.
+set_option mp.autoProve false in
+public mp def zeroizeKeyPair (kp : &mut KeyPair)
+    ensures ∀ j (h : j < 32), kp'.send[j] = 0 ∧ kp'.recv[j] = 0 : Unit := do
+  zeroizeKey (&mut kp.send)
+  zeroizeKey (&mut kp.recv)
+
+mp prove zeroizeKeyPair by
+  mp_vcgen
+  all_goals first
+    | exact True.intro
+    | (simp only [zeroizeKeyPair.Post, zeroizeKey.Post] at *; simp_all)
+
+-- Zeroize a session and mark it invalid.
+set_option mp.autoProve false in
+public mp def zeroizeSession (s : &mut Session) (kp : &mut KeyPair)
+    ensures s'.valid = false ∧ ∀ j (h : j < 32), kp'.send[j] = 0 ∧ kp'.recv[j] = 0 :
+    Unit := do
+  s.valid := false
+  zeroizeKeyPair (&mut kp)
+
+mp prove zeroizeSession by
+  mp_vcgen
+  all_goals first
+    | exact True.intro
+    | (simp only [zeroizeSession.Post, zeroizeKeyPair.Post] at *; simp_all)
+
+-- Zeroize a handshake in progress and mark it inactive.
+set_option mp.autoProve false in
+public mp def zeroizeHandshake (hs : &mut Handshake) (eph ck : &mut Arr (Secret UInt8) 32)
+    ensures hs'.active = false ∧ ∀ j (h : j < 32), eph'[j] = 0 ∧ ck'[j] = 0 : Unit := do
+  hs.active := false
+  hs.retry := false
+  zeroizeKey (&mut eph)
+  zeroizeKey (&mut ck)
+
+mp prove zeroizeHandshake by
+  mp_vcgen
+  all_goals first
+    | exact True.intro
+    | (simp only [zeroizeHandshake.Post, zeroizeKey.Post] at *; simp_all)
+
+-- Zeroize all secret keys of one peer.
+set_option mp.autoProve false in
+public mp def zeroizePeerKeys (pkeys : &mut (Secret PeerKeys))
+    ensures ∀ j (h : j < 32),
+      pkeys'.psk[j] = 0 ∧ pkeys'.eph[j] = 0 ∧ pkeys'.ck[j] = 0 ∧
+      pkeys'.curSend[j] = 0 ∧ pkeys'.curRecv[j] = 0 ∧
+      pkeys'.prevSend[j] = 0 ∧ pkeys'.prevRecv[j] = 0 ∧
+      pkeys'.nextSend[j] = 0 ∧ pkeys'.nextRecv[j] = 0 : Unit := do
+  zeroizeKey (&mut pkeys.psk)
+  zeroizeKey (&mut pkeys.eph)
+  zeroizeKey (&mut pkeys.ck)
+  zeroizeKey (&mut pkeys.curSend)
+  zeroizeKey (&mut pkeys.curRecv)
+  zeroizeKey (&mut pkeys.prevSend)
+  zeroizeKey (&mut pkeys.prevRecv)
+  zeroizeKey (&mut pkeys.nextSend)
+  zeroizeKey (&mut pkeys.nextRecv)
+
+mp prove zeroizePeerKeys by
+  mp_vcgen
+  all_goals first
+    | exact True.intro
+    | (simp only [zeroizePeerKeys.Post, zeroizeKey.Post] at *; simp_all)
 
 end Millipede.Examples.Wg
 

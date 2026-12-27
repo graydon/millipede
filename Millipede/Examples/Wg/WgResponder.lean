@@ -38,8 +38,8 @@ public structure Init where
   peer : Arr UInt8 32
   /-- the initiator's TAI64N timestamp -/
   stamp : Arr UInt8 12
-  /-- the chaining key after the initiation, released -/
-  ck : Arr UInt8 32
+  /-- the chaining key after the initiation -/
+  ck : Arr (Secret UInt8) 32
   /-- the transcript hash after the initiation -/
   h : Arr UInt8 32
   /-- the initiator's ephemeral public key -/
@@ -134,7 +134,7 @@ mp prove initOpen by
 -- private and public keys are `priv` and `pub`, and keep what the response needs in `init`: false
 -- when its length is wrong, a shared secret is zero or a tag does not hold.
 set_option mp.autoProve false in
-public mp def consumeInit (priv : &Arr UInt8 32) (pub : &Arr UInt8 32) (msg : &[UInt8])
+public mp def consumeInit (priv : &Arr (Secret UInt8) 32) (pub : &Arr UInt8 32) (msg : &[UInt8])
     (init : &mut Init) : Bool := do
   if msg.len != initiationLen then
     return false
@@ -146,7 +146,7 @@ public mp def consumeInit (priv : &Arr UInt8 32) (pub : &Arr UInt8 32) (msg : &[
     return false
   for i in 0...<12 do
     init.stamp[i] := stamp[i]
-  storeKey (&ck) (&mut init.ck)
+  init.ck := ck
   init.sender := msg[4].toUInt64 ||| (msg[5].toUInt64 <<< 8) ||| (msg[6].toUInt64 <<< 16) |||
     (msg[7].toUInt64 <<< 24)
   return true
@@ -157,10 +157,34 @@ mp prove consumeInit by
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals
     try have := msg.bounded
-    (try simp only [consumeInit.Pre, consumeInit.Post, initStart.Pre, initOpen.Pre, storeKey.Pre,
+    (try simp only [consumeInit.Pre, consumeInit.Post, initStart.Pre, initOpen.Pre,
       bne_iff_ne, Nat.not_le, UInt64.reduceToNat, Scalar.toNat_u64,
       Scalar.toNat_usize, sizeMax] at *)
     first | done | exact True.intro | omega | grind
+
+/-- `a` is strictly later than `b` in 12-byte big-endian (TAI64N) order. -/
+@[expose] public def stampAfterSpec (a b : List UInt8) : Prop :=
+  ∃ i < 12, (∀ j < i, a[j]! = b[j]!) ∧ b[i]! < a[i]!
+
+/-- `stampAfterSpec` is irreflexive. -/
+public theorem stampAfterSpec_irrefl (a : List UInt8) : ¬ stampAfterSpec a a := by
+  rintro ⟨i, -, -, hlt⟩
+  exact Nat.lt_irrefl _ hlt
+
+/-- `stampAfterSpec` is transitive. -/
+public theorem stampAfterSpec_trans {a b c : List UInt8}
+    (hab : stampAfterSpec b a) (hbc : stampAfterSpec c b) : stampAfterSpec c a := by
+  rcases hab with ⟨i, hi, heq1, hlt1⟩
+  rcases hbc with ⟨k, hk, heq2, hlt2⟩
+  by_cases hik : i < k
+  · refine ⟨i, hi, fun j hj => (heq2 j (Nat.lt_trans hj hik)).trans (heq1 j hj), ?_⟩
+    rw [heq2 i hik]; exact hlt1
+  · by_cases hki : k < i
+    · refine ⟨k, hk, fun j hj => (heq2 j hj).trans (heq1 j (Nat.lt_trans hj hki)), ?_⟩
+      rw [← heq1 k hki]; exact hlt2
+    · have : i = k := Nat.le_antisymm (Nat.not_lt.mp hki) (Nat.not_lt.mp hik)
+      subst this
+      exact ⟨i, hi, fun j hj => (heq2 j hj).trans (heq1 j hj), Nat.lt_trans hlt1 hlt2⟩
 
 -- Whether the timestamp `a` is later than `b`: the first byte in which they differ is larger in
 -- `a`, both being big-endian.
@@ -273,8 +297,8 @@ mp prove respMix by
 -- `send` and `recv`, which are the initiator's receiving and sending keys: false when a shared
 -- secret is zero. The response's second MAC is zero.
 set_option mp.autoProve false in
-public mp def respond (psk eph : &Arr UInt8 32) (init : &Init) (index : UInt64)
-    (msg : &mut Arr UInt8 256) (send recv : &mut Arr UInt8 32) : Bool := do
+public mp def respond (psk eph : &Arr (Secret UInt8) 32) (init : &Init) (index : UInt64)
+    (msg : &mut Arr UInt8 256) (send recv : &mut Arr (Secret UInt8) 32) : Bool := do
   let mut h : Arr UInt8 32 := .replicate _ 0
   let mut ck : Arr (Secret UInt8) 32 := .replicate _ 0
   respHead (&eph) (&init) index (&mut msg) (&mut h) (&mut ck)
@@ -289,8 +313,8 @@ public mp def respond (psk eph : &Arr UInt8 32) (init : &Init) (index : UInt64)
   let mut t1 : Arr (Secret UInt8) 32 := .replicate _ 0
   let mut t2 : Arr (Secret UInt8) 32 := .replicate _ 0
   kdf2 (&ck) (&none[0...<0]) (&mut t1) (&mut t2)
-  storeKey (&t1) (&mut recv)
-  storeKey (&t2) (&mut send)
+  recv := t1
+  send := t2
   return true
 
 mp prove respond by
@@ -299,7 +323,7 @@ mp prove respond by
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals
     (try simp only [respond.Pre, respond.Post, respHead.Pre, respMix.Pre, mac1.Pre, kdf2.Pre,
-      storeKey.Pre, Nat.zero_add, Nat.sub_zero, Nat.not_le, Scalar.toNat_usize, sizeMax] at *)
+      Nat.zero_add, Nat.sub_zero, Nat.not_le, Scalar.toNat_usize, sizeMax] at *)
     first | done | exact True.intro | omega | grind
 
 end Millipede.Examples.Wg
