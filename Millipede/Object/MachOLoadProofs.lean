@@ -496,52 +496,6 @@ public theorem mappings_image {image : Image} {code : Segment} {rest : List Segm
 
 /-! ## The stubs and the words of the imports -/
 
-/-- The flags of the sections of an executable's segments. -/
-theorem executableSection_flags (kind : SectionKind) (name : List UInt8) (spot : SectionSpot)
-    (flags : Nat) : (executableSection kind name spot flags).flags = flags :=
-  rfl
-
-@[inherit_doc executableSection_flags]
-theorem restSection_flags (kind : SectionKind) (part : Nat) (placed : PlacedSegment) (flags : Nat) :
-    (restSection kind part placed flags).flags = flags :=
-  rfl
-
-@[inherit_doc executableSection_flags]
-theorem stubsHeader_flags (count : Nat) (placed : PlacedSegment) :
-    (stubsHeader count placed).flags = codeAttributes + sSymbolStubs :=
-  rfl
-
-@[inherit_doc executableSection_flags]
-theorem gotHeader_flags (count : Nat) (placed : PlacedSegment) :
-    (gotHeader count placed).flags = sNonLazyPointers :=
-  rfl
-
-/-- The types of the sections of an executable's segments, in the low byte of their flags. -/
-theorem stubsHeader_type (count : Nat) (placed : PlacedSegment) :
-    (stubsHeader count placed).flags % 256 = sSymbolStubs := by
-  rw [stubsHeader_flags]; decide
-
-@[inherit_doc stubsHeader_type]
-theorem gotHeader_type (count : Nat) (placed : PlacedSegment) :
-    (gotHeader count placed).flags % 256 = sNonLazyPointers := by
-  rw [gotHeader_flags]; decide
-
-@[inherit_doc stubsHeader_type]
-theorem restSection_type (kind : SectionKind) (part : Nat) (placed : PlacedSegment) (flags : Nat) :
-    (restSection kind part placed flags).flags % 256 = flags % 256 := by rw [restSection_flags]
-
-@[inherit_doc stubsHeader_type]
-theorem executableSection_type (kind : SectionKind) (name : List UInt8) (spot : SectionSpot)
-    (flags : Nat) : (executableSection kind name spot flags).flags % 256 = flags % 256 := by
-  rw [executableSection_flags]
-
-@[inherit_doc stubsHeader_type]
-theorem sectionFlags_type (kind : SectionKind) :
-    sectionFlags kind % 256 = if kind = .bss then sZerofill else 0 := by cases kind <;> decide
-
-@[inherit_doc stubsHeader_type]
-theorem codeAttributes_type : codeAttributes % 256 = 0 := by decide
-
 /-- A segment has a section of a type, stubs or words, only when it holds code or data
 respectively and the image imports something. -/
 theorem segmentSections_filter (count : Nat) (placed : PlacedSegment) :
@@ -549,14 +503,19 @@ theorem segmentSections_filter (count : Nat) (placed : PlacedSegment) :
         (if count ≠ 0 ∧ placed.segment.kind = .text then [stubsHeader count placed] else []) ∧
       (segmentSections count placed).filter (·.flags % 256 = sNonLazyPointers) =
         (if count ≠ 0 ∧ placed.segment.kind = .data then [gotHeader count placed] else []) := by
+  have hStub : ∀ c p, (stubsHeader c p).flags % 256 = sSymbolStubs := fun _ _ => by simp [stubsHeader, executableSection]; decide
+  have hGot : ∀ c p, (gotHeader c p).flags % 256 = sNonLazyPointers := fun _ _ => by simp [gotHeader, executableSection]; decide
+  have hRest : ∀ k part p f, (restSection k part p f).flags % 256 = f % 256 := fun _ _ _ _ => rfl
+  have hExec : ∀ k n s f, (executableSection k n s f).flags % 256 = f % 256 := fun _ _ _ _ => rfl
+  have hSec : ∀ k, sectionFlags k % 256 = if k = .bss then sZerofill else 0 := by intro k; cases k <;> decide
+  have hCode : codeAttributes % 256 = 0 := by decide
   unfold segmentSections
   split
   all_goals
     rename_i nonzero
     cases kind : placed.segment.kind <;>
-      simp only [kind, nonzero, List.filter_cons, List.filter_nil, stubsHeader_type,
-        restSection_type, gotHeader_type, executableSection_type, sectionFlags_type,
-        codeAttributes_type]
+      simp only [kind, nonzero, List.filter_cons, List.filter_nil, hStub, hGot, hRest, hExec, hSec,
+        hCode]
   all_goals simp [sSymbolStubs, sNonLazyPointers, sZerofill, nonzero]
 
 /-- The section headers of the image's segment commands are those of its placed segments. -/
@@ -921,15 +880,6 @@ theorem text_found {image : Image} {code : Segment} {rest : List Segment}
 
 /-! ## A successful load -/
 
-private theorem guard_ok {c : Prop} [Decidable c] {e : String} {α : Type} {k : Except String α}
-    {y : α} :
-    (if c then ((throw e : Except String PUnit) >>= fun _ => k) else k) = .ok y ↔
-      ¬c ∧ k = .ok y := by
-  by_cases h : c <;> simp [h, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
-
-private theorem eq_none_of {α : Type} {o : Option α} (h : ∀ a, o = some a → False) : o = none := by
-  cases o <;> simp_all
-
 private theorem load_parts {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
     (loads : load config file = .ok loaded) :
     config.loadBias % pageSize = 0 ∧
@@ -969,14 +919,14 @@ private theorem load_parts {config : LoadConfig} {file : List UInt8} {loaded : L
                                       base.memory.bytes },
                               imports := imports.flatten } := by
   unfold load at loads
-  simp only [guard_ok, ne_eq, Classical.not_not] at loads
+  simp only [guard_eq_ok, ne_eq, Classical.not_not] at loads
   obtain ⟨-, -, -, -, aligned, loads⟩ := loads
   iterate 5
     (split at loads <;>
         try
           (simp only [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at loads;
            cases loads; done))
-  simp only [bind_eq_ok, guard_ok, Bool.not_eq_true, pure, Except.pure] at loads
+  simp only [bind_eq_ok, guard_eq_ok, Bool.not_eq_true, pure, Except.pure] at loads
   obtain ⟨⟨⟩, checked, disjoint, imports, importsOk, hLoaded⟩ := loads
   refine
     ⟨aligned, eq_none_of ‹_›, _, _, _, _, ‹_›, ‹_›, ‹_›, ‹_›, checked, by simpa using disjoint,
