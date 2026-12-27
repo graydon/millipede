@@ -35,17 +35,18 @@ open Millipede.TypeSound (Each PassedFits MeaningFits Typed)
 /-- Check a function in constant-time mode at one instantiation `inst` of its label variables. -/
 @[expose] public def ctFnAt (labels : Callee → Option FnLabels) (f : Fn) (own : FnLabels)
     (inst : Nat → Bool) : Result Unit := do
-  let params := own.params.map (·.at inst)
-  let result := own.result.at inst
-  if own.params.length != f.sig.params.length then
+  let params := own.paramTreesList.map (·.at inst)
+  let result := own.resTree.at inst
+  if own.params.length != f.sig.params.length || own.paramTreesList.length != f.sig.params.length then
     refuse "the labels do not fit the parameters"
-  else if own.finals != exclusiveLabels f.sig.params own.params then
+  else if own.finals != exclusiveLabels f.sig.params own.params ||
+      own.finalTreesList != exclusiveLabels f.sig.params own.paramTreesList then
     refuse "the final values do not have their parameters' labels"
   else if !slicesFit own.slices f.sig.params then
     refuse "the labels do not say which parameters are slices"
   else
     let out ← ctCheck ⟨labels, result⟩ (LabelCheck.entryCells f.sig.params params) false f.body
-    if out.value && !result then
+    if !LabelTree.le out.tree result then
       refuse "a secret is returned as a public result"
     else
       .ok ()
@@ -119,44 +120,91 @@ private theorem bind_eq_ok' {α β : Type} {x : Result α} {f : α → Result β
     (h : (x >>= f) = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b :=
   bind_eq_ok h
 
-private theorem unbind_raise {α : Type} {r : Result α} {idx : Nat}
-    (h : unbind r = .error (.raise idx)) : r = .error (.raise (idx + 1)) := by
+private theorem unbind_raise {α : Type} {r : Result α} {idx : Nat} {sel : List Nat}
+    {need : LabelTree} (h : unbind r = .error (.raise idx sel need)) :
+    r = .error (.raise (idx + 1) sel need) := by
   unfold unbind at h
   cases r with
   | ok _ => cases h
-  | error e => cases e with | refuse _ => cases h | raise n => cases n <;> simp_all [refuse]
+  | error e => cases e with | refuse _ => cases h | raise n s nd => cases n <;> simp_all [refuse]
 
 private theorem bind_eq_raise {α β : Type} {x : Result α} {f : α → Result β} {idx : Nat}
-    (h : (x >>= f) = .error (.raise idx)) :
-    x = .error (.raise idx) ∨ ∃ a, x = .ok a ∧ f a = .error (.raise idx) := by
+    {sel : List Nat} {need : LabelTree}
+    (h : (x >>= f) = .error (.raise idx sel need)) :
+    x = .error (.raise idx sel need) ∨ ∃ a, x = .ok a ∧ f a = .error (.raise idx sel need) := by
   cases x with
   | error e => simp [bind, Except.bind] at h; cases h; exact .inl rfl
   | ok a => exact .inr ⟨a, rfl, h⟩
 
 private theorem Result.agree_bind {α β : Type} {x y : Result α} {f g : α → Result β}
-    (hxy : (∀ a, x = .ok a → y = .ok a) ∧ (∀ idx, x = .error (.raise idx) → y = .error (.raise idx)))
-    (hfg : ∀ a, (∀ b, f a = .ok b → g a = .ok b) ∧ (∀ idx, f a = .error (.raise idx) → g a = .error (.raise idx))) :
+    (hxy : (∀ a, x = .ok a → y = .ok a) ∧
+      (∀ idx sel need, x = .error (.raise idx sel need) → y = .error (.raise idx sel need)))
+    (hfg : ∀ a, (∀ b, f a = .ok b → g a = .ok b) ∧
+      (∀ idx sel need, f a = .error (.raise idx sel need) → g a = .error (.raise idx sel need))) :
     (∀ b, (x >>= f) = .ok b → (y >>= g) = .ok b) ∧
-      (∀ idx, (x >>= f) = .error (.raise idx) → (y >>= g) = .error (.raise idx)) := by
+      (∀ idx sel need, (x >>= f) = .error (.raise idx sel need) →
+        (y >>= g) = .error (.raise idx sel need)) := by
   constructor
   · intro b hb
     obtain ⟨a, ha, hfa⟩ := bind_eq_ok' hb
     rw [hxy.1 a ha]; exact (hfg a).1 b hfa
-  · intro idx hi
+  · intro idx sel need hi
     rcases bind_eq_raise hi with hx | ⟨a, ha, hfa⟩
-    · rw [hxy.2 idx hx]; rfl
-    · rw [hxy.1 a ha]; exact (hfg a).2 idx hfa
+    · rw [hxy.2 idx sel need hx]; rfl
+    · rw [hxy.1 a ha]; exact (hfg a).2 idx sel need hfa
 
 private theorem Result.agree_unbind {α : Type} {x y : Result α}
-    (hxy : (∀ a, x = .ok a → y = .ok a) ∧ (∀ idx, x = .error (.raise idx) → y = .error (.raise idx))) :
+    (hxy : (∀ a, x = .ok a → y = .ok a) ∧
+      (∀ idx sel need, x = .error (.raise idx sel need) → y = .error (.raise idx sel need))) :
     (∀ a, unbind x = .ok a → unbind y = .ok a) ∧
-      (∀ idx, unbind x = .error (.raise idx) → unbind y = .error (.raise idx)) := by
+      (∀ idx sel need, unbind x = .error (.raise idx sel need) →
+        unbind y = .error (.raise idx sel need)) := by
   constructor
   · intro a ha; simp only [unbind, hxy.1 a (unbind_ok ha)]
-  · intro idx hi; simp only [unbind, hxy.2 (idx + 1) (unbind_raise hi)]
+  · intro idx sel need hi; simp only [unbind, hxy.2 (idx + 1) sel need (unbind_raise hi)]
 
-private theorem atomLabel_ne_raise {cells : List Cell} {a : Atom} {idx : Nat} :
-    atomLabel cells a ≠ .error (.raise idx) := by
+private theorem retryBody_agree {f g : LabelTree → Result Out}
+    (hfg : ∀ t, (∀ o, f t = .ok o → g t = .ok o) ∧
+      (∀ idx sel need, f t = .error (.raise idx sel need) → g t = .error (.raise idx sel need))) :
+    ∀ n t,
+      (∀ o, retryBody f n t = .ok o → retryBody g n t = .ok o) ∧
+        (∀ idx sel need, retryBody f n t = .error (.raise idx sel need) →
+          retryBody g n t = .error (.raise idx sel need))
+  | 0, t => Result.agree_unbind (hfg t)
+  | n + 1, t => by
+    constructor
+    · intro o h; simp only [retryBody] at h ⊢
+      cases hf : f t with
+      | ok o' => rw [hf] at h; rw [(hfg t).1 o' hf]; exact h
+      | error e =>
+        cases e with
+        | refuse _ => rw [hf] at h; cases h
+        | raise idx sel need =>
+          cases idx with
+          | zero =>
+            rw [hf] at h; rw [(hfg t).2 0 sel need hf]; simp only at h ⊢
+            split at h
+            · simp [refuse] at h
+            · exact (retryBody_agree hfg n _).1 _ h
+          | succ m => rw [hf] at h; simp only at h; cases h
+    · intro idx sel need h; simp only [retryBody] at h ⊢
+      cases hf : f t with
+      | ok o => rw [hf] at h; simp [unbind] at h
+      | error e =>
+        cases e with
+        | refuse _ => rw [hf] at h; simp only at h; cases h
+        | raise ridx rsel rneed =>
+          cases ridx with
+          | zero =>
+            rw [hf] at h; rw [(hfg t).2 0 rsel rneed hf]; simp only at h ⊢
+            split at h
+            · simp [refuse] at h
+            · exact (retryBody_agree hfg n _).2 _ _ _ h
+          | succ m =>
+            rw [hf] at h; simp only at h; rw [(hfg t).2 (m + 1) rsel rneed hf]; exact h
+
+private theorem atomLabel_ne_raise {cells : List Cell} {a : Atom} {idx : Nat} {sel : List Nat}
+    {need : LabelTree} : atomLabel cells a ≠ .error (.raise idx sel need) := by
   cases a with
   | var i =>
     simp only [atomLabel]
@@ -166,319 +214,330 @@ private theorem atomLabel_ne_raise {cells : List Cell} {a : Atom} {idx : Nat} :
   | lit _ _ | unit => simp [atomLabel]
 
 private theorem placeLabel_ne_raise {cells : List Cell} :
-    ∀ {p : Place} {idx : Nat}, placeLabel cells p ≠ .error (.raise idx)
-  | .var i, idx => by
+    ∀ {p : Place} {idx : Nat} {sel : List Nat} {need : LabelTree},
+      placeLabel cells p ≠ .error (.raise idx sel need)
+  | .var i, idx, sel, need => by
     simp only [placeLabel]
     cases cells[i]? with
     | none => simp [refuse]
     | some c => cases hcr : c.ref <;> simp [hcr, refuse]
-  | .field b _, idx => placeLabel_ne_raise (p := b)
-  | .deref (.var i), idx => by
+  | .field b _, idx, sel, need => by
+    simp only [placeLabel, bind, Except.bind]
+    cases hb : placeLabel cells b with
+    | error e => intro h; cases h; exact placeLabel_ne_raise (p := b) hb
+    | ok _ => simp [pure, Except.pure]
+  | .deref (.var i), idx, sel, need => by
     simp only [placeLabel, refLabel]
     cases cells[i]? with
     | none => simp [refuse, bind, Except.bind]
     | some c => cases hcr : c.ref <;> simp [hcr, refuse, bind, Except.bind, pure, Except.pure]
-  | .deref (.field _ _), _ | .deref (.index _ _), _ | .deref (.deref _), _ => by
-    simp [placeLabel, refuse]
-  | .index b a, idx => by
+  | .deref (.field _ _), _, _, _ | .deref (.index _ _), _, _, _ |
+    .deref (.deref _), _, _, _ => by simp [placeLabel, refuse]
+  | .index b a, idx, sel, need => by
     simp only [placeLabel]
     cases ha : atomLabel cells a with
     | error e =>
-      intro h; simp [bind, Except.bind] at h; cases h
+      intro h; simp only [bind, Except.bind] at h; cases h
       exact atomLabel_ne_raise ha
     | ok li =>
       cases b with
       | var i =>
         simp only [bind, Except.bind]
-        cases hc : cells[i]? <;> simp [hc, viewLabel, refuse, pure, Except.pure]
+        cases hc : cells[i]? with
+        | none => simp [hc, viewLabel, refuse]
+        | some c => cases hcl : c.label <;> simp [hc, hcl, viewLabel, refuse, pure, Except.pure]
       | field b k =>
-        have ih := placeLabel_ne_raise (cells := cells) (p := .field b k) (idx := idx)
+        have ih := placeLabel_ne_raise (cells := cells) (p := .field b k) (idx := idx) (sel := sel) (need := need)
         simp only [bind, Except.bind]
         cases hb : placeLabel cells (.field b k) with
         | error e => intro h; cases h; exact ih hb
-        | ok _ => simp [pure, Except.pure]
+        | ok v => cases hvt : v.tree <;> simp [hvt, pure, Except.pure, refuse]
       | index b j =>
-        have ih := placeLabel_ne_raise (cells := cells) (p := .index b j) (idx := idx)
+        have ih := placeLabel_ne_raise (cells := cells) (p := .index b j) (idx := idx) (sel := sel) (need := need)
         simp only [bind, Except.bind]
         cases hb : placeLabel cells (.index b j) with
         | error e => intro h; cases h; exact ih hb
-        | ok _ => simp [pure, Except.pure]
+        | ok v => cases hvt : v.tree <;> simp [hvt, pure, Except.pure, refuse]
       | deref b =>
-        have ih := placeLabel_ne_raise (cells := cells) (p := .deref b) (idx := idx)
+        have ih := placeLabel_ne_raise (cells := cells) (p := .deref b) (idx := idx) (sel := sel) (need := need)
         simp only [bind, Except.bind]
         cases hb : placeLabel cells (.deref b) with
         | error e => intro h; cases h; exact ih hb
-        | ok _ => simp [pure, Except.pure]
+        | ok v => cases hvt : v.tree <;> simp [hvt, pure, Except.pure, refuse]
 
 mutual
 private theorem ctCheck_ok_and_raise (scope : Scope) :
     ∀ (cells : List Cell) (pc : Bool) (e : Exp),
       (∀ out, ctCheck scope cells pc e = .ok out → check scope cells pc e = .ok out) ∧
-        (∀ idx, ctCheck scope cells pc e = .error (.raise idx) → check scope cells pc e = .error (.raise idx))
-  | _, _, .atom _ => ⟨fun _ h => h, fun _ h => h⟩
+        (∀ idx sel need, ctCheck scope cells pc e = .error (.raise idx sel need) →
+          check scope cells pc e = .error (.raise idx sel need))
+  | _, _, .atom _ => ⟨fun _ h => h, fun _ _ _ h => h⟩
   | cells, pc, .bin _ _ a b => by
-    constructor <;> intro _ h
-    · simp only [ctCheck] at h
+    constructor
+    · intro _ h
+      simp only [ctCheck] at h
       obtain ⟨la, hla, h⟩ := bind_eq_ok' h; obtain ⟨lb, hlb, h⟩ := bind_eq_ok' h
       split at h <;> simp_all [check, refuse, bind, Except.bind]
-    · simp only [ctCheck] at h
+    · intro _ _ _ h
+      simp only [ctCheck] at h
       rcases bind_eq_raise h with ha | ⟨la, hla, h⟩
       · simp [check, ha, bind, Except.bind]
       · rcases bind_eq_raise h with hb | ⟨lb, hlb, h⟩
         · simp [check, hla, hb, bind, Except.bind]
         · split at h <;> simp_all [refuse, pure, Except.pure]
-  | _, _, .checked _ _ _ _ => ⟨fun _ h => h, fun _ h => h⟩
-  | _, _, .un _ _ _ => ⟨fun _ h => h, fun _ h => h⟩
+  | _, _, .checked _ _ _ _ => ⟨fun _ h => h, fun _ _ _ h => h⟩
+  | _, _, .un _ _ _ => ⟨fun _ h => h, fun _ _ _ h => h⟩
   | cells, pc, .read p => by
-    constructor <;> intro _ h
-    · simp only [ctCheck] at h; obtain ⟨l, hl, h⟩ := bind_eq_ok' h
+    constructor
+    · intro _ h
+      simp only [ctCheck] at h; obtain ⟨l, hl, h⟩ := bind_eq_ok' h
       split at h
       · simp [refuse] at h
       · rename_i hidx
         have hidx' : l.index = false := by simp_all
-        simpa [check, hl, hidx', bind, Except.bind, pure, Except.pure] using h
-    · simp only [ctCheck] at h
+        simpa [check, hl, hidx', LabelTree.raise_false, bind, Except.bind, pure, Except.pure] using h
+    · intro _ _ _ h
+      simp only [ctCheck] at h
       rcases bind_eq_raise h with hp | ⟨l, hl, h⟩
       · simp [check, hp, bind, Except.bind]
       · split at h <;> simp_all [refuse, pure, Except.pure]
   | _, _, .borrow .. | _, _, .borrow2 .. | _, _, .slice .. =>
-    ⟨fun _ h => by simp [ctCheck, refuse] at h, fun _ h => by simp [ctCheck, refuse] at h⟩
+    ⟨fun _ h => by simp [ctCheck, refuse] at h, fun _ _ _ h => by simp [ctCheck, refuse] at h⟩
   | cells, pc, .len p => by
-    constructor <;> intro _ h
-    · simp only [ctCheck] at h; obtain ⟨l, hl, h⟩ := bind_eq_ok' h
+    constructor
+    · intro _ h
+      simp only [ctCheck] at h; obtain ⟨l, hl, h⟩ := bind_eq_ok' h
       split at h
       · simp [refuse] at h
       · obtain ⟨ll, hll, h⟩ := bind_eq_ok' h
         simpa [check, hll, bind, Except.bind] using h
-    · simp only [ctCheck] at h
+    · intro _ _ _ h
+      simp only [ctCheck] at h
       rcases bind_eq_raise h with hp | ⟨l, hl, h⟩
-      · -- placeLabel failed, so viewPlace / lenLabel? Wait: lenLabel calls viewPlace.
-        -- placeLabel can only raise if refLabel/atomLabel raises, actually placeLabel never raises!
-        -- Wait: placeLabel calls viewLabel / atomLabel / refLabel, none of which raise!
-        -- Still, `lenLabel` is `viewPlace`: if `placeLabel` fails with `.raise`, `viewPlace`?
-        -- Let's check: `len` in `ctCheck` calls `placeLabel`, in `check` calls `lenLabel` (`viewPlace`).
-        -- Can `placeLabel` ever return `.error (.raise _)`? Let's check `refLabel`/`atomLabel`!
-        exact absurd hp placeLabel_ne_raise
+      · exact absurd hp placeLabel_ne_raise
       · split at h
         · simp [refuse] at h
         · rcases bind_eq_raise h with hll | ⟨ll, hll, h⟩
           · simp [check, hll, bind, Except.bind]
           · simp [pure, Except.pure] at h
-  | _, _, .mk _ _ => ⟨fun _ h => h, fun _ h => h⟩
-  | _, _, .ctor _ _ _ => ⟨fun _ h => h, fun _ h => h⟩
-  | _, _, .call .. => ⟨fun _ h => h, fun _ h => h⟩
-  | cells, pc, .letIn _ bound body => by
+  | _, _, .mk _ _ => ⟨fun _ h => h, fun _ _ _ h => h⟩
+  | _, _, .ctor _ _ _ => ⟨fun _ h => h, fun _ _ _ h => h⟩
+  | _, _, .call .. => ⟨fun _ h => h, fun _ _ _ h => h⟩
+  | cells, pc, .letIn ty bound body => by
     simp only [ctCheck, check]
     split
     · rename_i label _
-      apply Result.agree_bind ⟨fun _ h => h, fun _ h => h⟩
+      apply Result.agree_bind ⟨fun _ h => h, fun _ _ _ h => h⟩
       intro ⟨cell, direct⟩
       have ih := ctCheck_ok_and_raise scope (cell :: cells) pc body
       cases direct with
       | none =>
-        constructor <;> intro _ h <;> cases hc : ctCheck scope (cell :: cells) pc body with
-        | ok o =>
-          rw [hc] at h; rw [ih.1 o hc]; exact h
-        | error e =>
-          cases e with
-          | refuse _ => rw [hc] at h; cases h
-          | raise n =>
-            cases n with
-            | zero => rw [hc] at h; cases h
-            | succ m =>
-              rw [hc] at h; rw [ih.2 (m + 1) hc]; exact h
-      | some idx =>
+        constructor
+        · intro _ h; cases hc : ctCheck scope (cell :: cells) pc body with
+          | ok o => rw [hc] at h; rw [ih.1 o hc]; exact h
+          | error e =>
+            cases e with
+            | refuse _ => rw [hc] at h; cases h
+            | raise n sel need =>
+              cases n with
+              | zero => rw [hc] at h; cases h
+              | succ m => rw [hc] at h; simp [unbind] at h
+        · intro ridx rsel rneed h; cases hc : ctCheck scope (cell :: cells) pc body with
+          | ok o => rw [hc] at h; cases h
+          | error e =>
+            cases e with
+            | refuse _ => rw [hc] at h; cases h
+            | raise n sel need =>
+              cases n with
+              | zero => rw [hc] at h; cases h
+              | succ m =>
+                rw [hc] at h; simp [unbind] at h; obtain ⟨rfl, rfl, rfl⟩ := h
+                rw [ih.2 (m + 1) sel need hc]; simp [unbind]
+      | some _ =>
         constructor
         · intro out h
           cases hc : ctCheck scope (cell :: cells) pc body with
           | ok o => rw [hc] at h; rw [ih.1 o hc]; exact h
-          | error e => cases e with | refuse _ => rw [hc] at h; cases h | raise n => cases n <;> rw [hc] at h <;> simp [unbind] at h
-        · intro ridx h
+          | error e => cases e with | refuse _ => rw [hc] at h; cases h | raise n _ _ => cases n <;> rw [hc] at h <;> simp [unbind] at h
+        · intro ridx rsel rneed h
           cases hc : ctCheck scope (cell :: cells) pc body with
           | ok o => rw [hc] at h; cases h
           | error e =>
             cases e with
             | refuse _ => rw [hc] at h; cases h
-            | raise n =>
+            | raise n sel need =>
               cases n with
-              | zero => rw [hc] at h; cases h; rw [ih.2 0 hc]; rfl
-              | succ m => rw [hc] at h; simp [unbind] at h; cases h; rw [ih.2 (ridx + 1) hc]; simp [unbind]
+              | zero => rw [hc] at h; cases h; rw [ih.2 0 _ _ hc]; rfl
+              | succ m => rw [hc] at h; simp [unbind] at h; obtain ⟨rfl, rfl, rfl⟩ := h; rw [ih.2 (m + 1) sel need hc]; simp [unbind]
     · apply Result.agree_bind (ctCheck_ok_and_raise scope cells pc bound)
       intro b
-      have ih1 := ctCheck_ok_and_raise scope (⟨b.value, false⟩ :: cells) (pc || b.exit) body
-      have ih2 := ctCheck_ok_and_raise scope (⟨true, false⟩ :: cells) (pc || b.exit) body
-      constructor
-      · intro out h
-        cases hc : ctCheck scope (⟨b.value, false⟩ :: cells) (pc || b.exit) body with
-        | ok o =>
-          rw [hc] at h
-          have hc' := ih1.1 o hc
-          simp only [hc']
-          simpa [unbind] using h
-        | error e =>
-          cases e with
-          | refuse _ => rw [hc] at h; cases h
-          | raise n =>
-            cases n with
-            | zero =>
-              rw [hc] at h
-              have hc' := ih1.2 0 hc
-              simp only [hc']
-              exact (Result.agree_bind (Result.agree_unbind ih2) (fun _ => ⟨fun _ h => h, fun _ h => h⟩)).1 out h
-            | succ m => rw [hc] at h; cases h
-      · intro ridx h
-        cases hc : ctCheck scope (⟨b.value, false⟩ :: cells) (pc || b.exit) body with
-        | ok o => rw [hc] at h; simp [unbind, bind, Except.bind, pure, Except.pure] at h
-        | error e =>
-          cases e with
-          | refuse _ => rw [hc] at h; cases h
-          | raise n =>
-            cases n with
-            | zero =>
-              rw [hc] at h
-              have hc' := ih1.2 0 hc
-              simp only [hc']
-              exact (Result.agree_bind (Result.agree_unbind ih2) (fun _ => ⟨fun _ h => h, fun _ h => h⟩)).2 ridx h
-            | succ m =>
-              rw [hc] at h
-              have hc' := ih1.2 (m + 1) hc
-              simp only [hc']
-              simpa [unbind] using h
+      exact Result.agree_bind
+        (retryBody_agree
+          (fun t => ctCheck_ok_and_raise scope (⟨t, false⟩ :: cells) (pc || b.exit) body)
+          (tyLeafCount ty + 1) b.tree)
+        (fun _ => ⟨fun _ h => h, fun _ _ _ h => h⟩)
   | cells, pc, .assign p rhs => by
     simp only [ctCheck, check]
     apply Result.agree_bind (ctCheck_ok_and_raise scope cells pc rhs)
     intro r
-    apply Result.agree_bind ⟨fun _ h => h, fun _ h => h⟩
+    apply Result.agree_bind ⟨fun _ h => h, fun _ _ _ h => h⟩
     intro l
-    constructor <;> intro _ h <;> split at h <;> try simp [refuse] at h
-    · rename_i hidx; have hidx' : l.index = false := by simp_all
-      simpa [hidx', refuse] using h
-    · rename_i hidx; have hidx' : l.index = false := by simp_all
-      simpa [hidx', refuse] using h
+    constructor <;> intro _
+    · intro h; split at h <;> try simp [refuse] at h
+      rename_i hidx; have hidx' : l.index = false := by simp_all
+      simpa [hidx', LabelTree.raise_false, refuse] using h
+    · intro sel need h; split at h <;> try simp [refuse] at h
+      rename_i hidx; have hidx' : l.index = false := by simp_all
+      simpa [hidx', LabelTree.raise_false, refuse] using h
   | cells, pc, .seq first second => by
     simp only [ctCheck, check]
     apply Result.agree_bind (ctCheck_ok_and_raise scope cells pc first)
     intro a
     exact Result.agree_bind (ctCheck_ok_and_raise scope cells (pc || a.exit) second)
-      fun _ => ⟨fun _ h => h, fun _ h => h⟩
+      fun _ => ⟨fun _ h => h, fun _ _ _ h => h⟩
   | cells, pc, .ite c t e => by
     simp only [ctCheck, check]
-    apply Result.agree_bind ⟨fun _ h => h, fun _ h => h⟩
+    apply Result.agree_bind ⟨fun _ h => h, fun _ _ _ h => h⟩
     intro lc
-    constructor <;> intro _ h
-    · split at h
+    constructor <;> intro _
+    · intro h; split at h
       · simp [refuse] at h
-      · rename_i hcf; have hlc' : lc = false := by simp_all
-        subst hlc'; simp only [Bool.or_false]
+      · rename_i hcf; have hlc' : lc.isSecret = false := by simp_all
+        simp only [hlc', Bool.or_false, LabelTree.raise_false]
         exact (Result.agree_bind (ctCheck_ok_and_raise scope cells pc t)
           fun _ => Result.agree_bind (ctCheck_ok_and_raise scope cells pc e)
-            fun _ => ⟨fun _ h => h, fun _ h => h⟩).1 _ h
-    · split at h
+            fun _ => ⟨fun _ h => h, fun _ _ _ h => h⟩).1 _ h
+    · intro sel need h; split at h
       · simp [refuse] at h
-      · rename_i hcf; have hlc' : lc = false := by simp_all
-        subst hlc'; simp only [Bool.or_false]
+      · rename_i hcf; have hlc' : lc.isSecret = false := by simp_all
+        simp only [hlc', Bool.or_false, LabelTree.raise_false]
         exact (Result.agree_bind (ctCheck_ok_and_raise scope cells pc t)
           fun _ => Result.agree_bind (ctCheck_ok_and_raise scope cells pc e)
-            fun _ => ⟨fun _ h => h, fun _ h => h⟩).2 _ h
+            fun _ => ⟨fun _ h => h, fun _ _ _ h => h⟩).2 _ sel need h
   | cells, pc, .matchEnum p arms => by
     simp only [ctCheck, check]
-    apply Result.agree_bind ⟨fun _ h => h, fun _ h => h⟩
+    apply Result.agree_bind ⟨fun _ h => h, fun _ _ _ h => h⟩
     intro l
-    constructor <;> intro _ h <;> split at h <;> try simp [refuse] at h
-    · rename_i hri
-      have hl' : l.root = false ∧ l.index = false := by
-        cases a : l.root <;> cases b : l.index <;> simp_all
+    constructor <;> intro _
+    · intro h; split at h <;> try simp [refuse] at h
+      rename_i hri
+      have hl' : l.tree.isSecret = false ∧ l.index = false := by
+        cases a : l.tree.isSecret <;> cases b : l.index <;> simp_all
       simp only [hl'.1, hl'.2, Bool.or_false]
-      have ih := Result.agree_unbind (ctCheckArms_ok_and_raise scope (⟨pc, false⟩ :: cells) pc arms)
-      cases hu : unbind (ctCheckArms scope (⟨pc, false⟩ :: cells) pc arms) with
+      have ih := Result.agree_unbind (ctCheckArms_ok_and_raise scope (⟨.leaf pc, false⟩ :: cells) pc arms)
+      cases hu : unbind (ctCheckArms scope (⟨.leaf pc, false⟩ :: cells) pc arms) with
       | ok a =>
         rw [hu] at h; rw [ih.1 a hu]
         simp only [Functor.map, Except.map] at h ⊢
-        cases h; cases pc <;> simp [Out.at] <;> rfl
+        cases h; cases pc <;> cases ht : a.tree <;> simp [ht, Out.at, Functor.map, Except.map, LabelTree.raise]
       | error e =>
         cases e with
         | refuse _ => rw [hu] at h; cases h
-        | raise idx => rw [hu] at h; cases h
-    · rename_i hri
-      have hl' : l.root = false ∧ l.index = false := by
-        cases a : l.root <;> cases b : l.index <;> simp_all
+        | raise idx sel need => rw [hu] at h; cases h
+    · intro sel need h; split at h <;> try simp [refuse] at h
+      rename_i hri
+      have hl' : l.tree.isSecret = false ∧ l.index = false := by
+        cases a : l.tree.isSecret <;> cases b : l.index <;> simp_all
       simp only [hl'.1, hl'.2, Bool.or_false]
-      have ih := Result.agree_unbind (ctCheckArms_ok_and_raise scope (⟨pc, false⟩ :: cells) pc arms)
-      cases hu : unbind (ctCheckArms scope (⟨pc, false⟩ :: cells) pc arms) with
+      have ih := Result.agree_unbind (ctCheckArms_ok_and_raise scope (⟨.leaf pc, false⟩ :: cells) pc arms)
+      cases hu : unbind (ctCheckArms scope (⟨.leaf pc, false⟩ :: cells) pc arms) with
       | ok a => rw [hu] at h; cases h
       | error e =>
         cases e with
         | refuse _ => rw [hu] at h; cases h
-        | raise idx =>
-          rw [hu] at h; rw [ih.2 idx hu]
+        | raise idx' s' nd' =>
+          rw [hu] at h; rw [ih.2 idx' s' nd' hu]
           simpa [Functor.map, Except.map] using h
   | cells, pc, .switch a _ arms dflt => by
     simp only [ctCheck, check]
-    apply Result.agree_bind ⟨fun _ h => h, fun _ h => h⟩
+    apply Result.agree_bind ⟨fun _ h => h, fun _ _ _ h => h⟩
     intro la
-    constructor <;> intro _ h
-    · split at h
+    constructor <;> intro _
+    · intro h; split at h
       · simp [refuse] at h
-      · rename_i haf; have hla' : la = false := by simp_all
-        subst hla'; simp only [Bool.or_false]
+      · rename_i haf; have hla' : la.isSecret = false := by simp_all
+        simp only [hla', Bool.or_false, LabelTree.raise_false]
         exact (Result.agree_bind (ctCheckArms_ok_and_raise scope cells pc arms)
           fun _ => Result.agree_bind (ctCheck_ok_and_raise scope cells pc dflt)
-            fun _ => ⟨fun _ h => h, fun _ h => h⟩).1 _ h
-    · split at h
+            fun _ => ⟨fun _ h => h, fun _ _ _ h => h⟩).1 _ h
+    · intro sel need h; split at h
       · simp [refuse] at h
-      · rename_i haf; have hla' : la = false := by simp_all
-        subst hla'; simp only [Bool.or_false]
+      · rename_i haf; have hla' : la.isSecret = false := by simp_all
+        simp only [hla', Bool.or_false, LabelTree.raise_false]
         exact (Result.agree_bind (ctCheckArms_ok_and_raise scope cells pc arms)
           fun _ => Result.agree_bind (ctCheck_ok_and_raise scope cells pc dflt)
-            fun _ => ⟨fun _ h => h, fun _ h => h⟩).2 _ h
+            fun _ => ⟨fun _ h => h, fun _ _ _ h => h⟩).2 _ sel need h
   | cells, pc, .loop _ lo hi _ body => by
     simp only [ctCheck, check]
-    apply Result.agree_bind ⟨fun _ h => h, fun _ h => h⟩
+    apply Result.agree_bind ⟨fun _ h => h, fun _ _ _ h => h⟩
     intro llo
-    apply Result.agree_bind ⟨fun _ h => h, fun _ h => h⟩
+    apply Result.agree_bind ⟨fun _ h => h, fun _ _ _ h => h⟩
     intro lhi
-    constructor <;> intro _ h
-    · split at h
+    constructor <;> intro _
+    · intro h; split at h
       · simp [refuse] at h
       · rename_i hbounds
-        have hll' : llo = false ∧ lhi = false := by cases a : llo <;> cases b : lhi <;> simp_all
+        have hll' : llo.isSecret = false ∧ lhi.isSecret = false := by
+          cases a : llo.isSecret <;> cases b : lhi.isSecret <;> simp_all
         simp only [hll'.1, hll'.2, Bool.or_false]
-        apply (Result.agree_bind (Result.agree_unbind (ctCheck_ok_and_raise scope (⟨pc, false⟩ :: cells) pc body)) ?_).1 _ h
+        apply (Result.agree_bind (Result.agree_unbind (ctCheck_ok_and_raise scope (⟨.leaf pc, false⟩ :: cells) pc body)) ?_).1 _ h
         intro o
         split
-        · exact Result.agree_bind (Result.agree_unbind (ctCheck_ok_and_raise scope (⟨true, false⟩ :: cells) true body))
-            fun _ => ⟨fun _ h => h, fun _ h => h⟩
-        · exact ⟨fun _ h => h, fun _ h => h⟩
-    · split at h
+        · exact Result.agree_bind (Result.agree_unbind (ctCheck_ok_and_raise scope (⟨.leaf true, false⟩ :: cells) true body))
+            fun _ => ⟨fun _ h => h, fun _ _ _ h => h⟩
+        · exact ⟨fun _ h => h, fun _ _ _ h => h⟩
+    · intro sel need h; split at h
       · simp [refuse] at h
       · rename_i hbounds
-        have hll' : llo = false ∧ lhi = false := by cases a : llo <;> cases b : lhi <;> simp_all
+        have hll' : llo.isSecret = false ∧ lhi.isSecret = false := by
+          cases a : llo.isSecret <;> cases b : lhi.isSecret <;> simp_all
         simp only [hll'.1, hll'.2, Bool.or_false]
-        apply (Result.agree_bind (Result.agree_unbind (ctCheck_ok_and_raise scope (⟨pc, false⟩ :: cells) pc body)) ?_).2 _ h
+        apply (Result.agree_bind (Result.agree_unbind (ctCheck_ok_and_raise scope (⟨.leaf pc, false⟩ :: cells) pc body)) ?_).2 _ sel need h
         intro o
         split
-        · exact Result.agree_bind (Result.agree_unbind (ctCheck_ok_and_raise scope (⟨true, false⟩ :: cells) true body))
-            fun _ => ⟨fun _ h => h, fun _ h => h⟩
-        · exact ⟨fun _ h => h, fun _ h => h⟩
-  | _, _, .brk | _, _, .cont | _, _, .ret _ => ⟨fun _ h => h, fun _ h => h⟩
+        · exact Result.agree_bind (Result.agree_unbind (ctCheck_ok_and_raise scope (⟨.leaf true, false⟩ :: cells) true body))
+            fun _ => ⟨fun _ h => h, fun _ _ _ h => h⟩
+        · exact ⟨fun _ h => h, fun _ _ _ h => h⟩
+  | _, _, .brk | _, _, .cont | _, _, .ret _ => ⟨fun _ h => h, fun _ _ _ h => h⟩
 
 private theorem ctCheckArms_ok_and_raise (scope : Scope) :
     ∀ (cells : List Cell) (pc : Bool) (arms : ExpList),
       (∀ out, ctCheckArms scope cells pc arms = .ok out → checkArms scope cells pc arms = .ok out) ∧
-        (∀ idx, ctCheckArms scope cells pc arms = .error (.raise idx) → checkArms scope cells pc arms = .error (.raise idx))
-  | _, _, .nil => ⟨fun _ h => h, fun _ h => h⟩
+        (∀ idx sel need, ctCheckArms scope cells pc arms = .error (.raise idx sel need) →
+          checkArms scope cells pc arms = .error (.raise idx sel need))
+  | _, _, .nil => ⟨fun _ h => h, fun _ _ _ h => h⟩
   | cells, pc, .cons e es => by
     simp only [ctCheckArms, checkArms]
     apply Result.agree_bind (ctCheck_ok_and_raise scope cells pc e)
     intro _
     exact Result.agree_bind (ctCheckArms_ok_and_raise scope cells pc es)
-      fun _ => ⟨fun _ h => h, fun _ h => h⟩
+      fun _ => ⟨fun _ h => h, fun _ _ _ h => h⟩
 end
 
 /-- Any term accepted by `ctCheck` is also accepted by `LabelCheck.check` with the same outcome. -/
 public theorem ctCheck_implies_check (scope : Scope) (cells : List Cell) (pc : Bool) (e : Exp)
     (out : Out) (h : ctCheck scope cells pc e = .ok out) : check scope cells pc e = .ok out :=
   (ctCheck_ok_and_raise scope cells pc e).1 out h
+
+private theorem retryBody_exit_false {f : LabelTree → Result Out}
+    (hf : ∀ t o, f t = .ok o → o.exit = false) :
+    ∀ n t o, retryBody f n t = .ok o → o.exit = false
+  | 0, t, o, h => hf t o (unbind_ok h)
+  | n + 1, t, o, h => by
+    simp only [retryBody] at h
+    cases hf' : f t with
+    | ok o' => rw [hf'] at h; cases unbind_ok h; exact hf t o hf'
+    | error e =>
+      cases e with
+      | refuse _ => rw [hf'] at h; cases h
+      | raise idx sel need =>
+        cases idx with
+        | zero =>
+          simp only [hf'] at h
+          split at h
+          · simp [refuse] at h
+          · exact retryBody_exit_false hf n (t.raiseAt sel need) o h
+        | succ m => simp only [hf'] at h; cases h
 
 mutual
 /-- Under a public program counter (`pc = false`), `ctCheck` never allows an early exit
@@ -525,13 +584,10 @@ public theorem ctCheck_exit_false (scope : Scope) :
     · obtain ⟨b, hb, h⟩ := bind_eq_ok' h
       have hbe := ctCheck_exit_false scope cells bound b hb
       simp only [hbe, Bool.false_or] at h
-      split at h
-      · obtain ⟨o, ho, h⟩ := bind_eq_ok' h
-        have hoe := ctCheck_exit_false scope (⟨true, false⟩ :: cells) body o (unbind_ok ho)
-        cases h; simp [hoe, Out.at]
-      · obtain ⟨o, ho, h⟩ := bind_eq_ok' h
-        have hoe := ctCheck_exit_false scope (⟨b.value, false⟩ :: cells) body o (unbind_ok ho)
-        cases h; simp [hoe, Out.at]
+      obtain ⟨o, ho, h⟩ := bind_eq_ok' h
+      have hoe := retryBody_exit_false
+        (fun t o' => ctCheck_exit_false scope (⟨t, false⟩ :: cells) body o') _ _ _ ho
+      cases h; simp [hoe, Out.at]
   | cells, .assign _ rhs, out, h => by
     simp only [ctCheck] at h
     obtain ⟨r, hr, h⟩ := bind_eq_ok' h
@@ -540,7 +596,7 @@ public theorem ctCheck_exit_false (scope : Scope) :
     split at h
     · simp [refuse] at h
     · split at h
-      · split at h <;> cases h <;> simp [hre, Out.at]
+      · split at h <;> cases h
       · simp_all [pure, Except.pure]; subst h; rfl
   | cells, .seq first second, out, h => by
     simp only [ctCheck] at h
@@ -566,7 +622,7 @@ public theorem ctCheck_exit_false (scope : Scope) :
     split at h
     · simp [refuse] at h
     · obtain ⟨o, ho, h⟩ := bind_eq_ok' h
-      have hoe := ctCheckArms_exit_false scope (⟨false, false⟩ :: cells) arms o (unbind_ok ho)
+      have hoe := ctCheckArms_exit_false scope (⟨.leaf false, false⟩ :: cells) arms o (unbind_ok ho)
       cases h; simp [hoe, Out.at]
   | cells, .switch _ _ arms dflt, out, h => by
     simp only [ctCheck] at h
@@ -584,7 +640,7 @@ public theorem ctCheck_exit_false (scope : Scope) :
     split at h
     · simp [refuse] at h
     · obtain ⟨o, ho, h⟩ := bind_eq_ok' h
-      have hoe := ctCheck_exit_false scope (⟨false, false⟩ :: cells) body o (unbind_ok ho)
+      have hoe := ctCheck_exit_false scope (⟨.leaf false, false⟩ :: cells) body o (unbind_ok ho)
       simp only [hoe, Bool.false_and, Bool.false_eq_true, ite_false] at h
       cases h; rfl
   | _, .brk, _, h | _, .cont, _, h => by
@@ -617,170 +673,70 @@ private theorem Place.leak_eq {labels : Callee → Option FnLabels} {cells : Lis
     ∀ (p : Place) (l : PlaceLabel),
       placeLabel cells p = .ok l → l.index = false → p.leak width st₁ = p.leak width st₂
   | .var idx, _, _, _ => by simp [Place.leak, rel.length]
-  | .field base _, l, hl, hidx => Place.leak_eq rel base l hl hidx
+  | .field base k, l, hl, hidx => by
+    simp only [placeLabel] at hl
+    obtain ⟨lb, hlb, hl⟩ := bind_eq_ok' hl
+    simp only [pure, Except.pure, Except.ok.injEq] at hl
+    subst hl
+    exact Place.leak_eq rel base lb hlb hidx
   | .deref (.var idx), _, _, _ => by simp [Place.leak, rel.length]
   | .deref (.field _ _), _, hl, _ | .deref (.index _ _), _, hl, _ | .deref (.deref _), _, hl, _ => by
     simp [placeLabel, refuse] at hl
   | .index base a, l, hl, hidx => by
     simp only [placeLabel] at hl
     obtain ⟨li, hli, hl⟩ := bind_eq_ok' hl
-    have base_eq : base.leak width st₁ = base.leak width st₂ ∧ li = false := by
+    have base_eq : base.leak width st₁ = base.leak width st₂ ∧ li.isSecret = false := by
       cases base with
       | var idx =>
         simp only at hl
         cases hc : cells[idx]? with
-        | none => simp [hc, viewLabel, refuse, Functor.map, Except.map] at hl
+        | none => simp [hc, viewLabel, refuse, bind, Except.bind] at hl
         | some c =>
-          simp only [hc, viewLabel, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hl
-          subst hl; exact ⟨by simp [Place.leak, rel.length], hidx⟩
+          simp only [hc, viewLabel, bind, Except.bind] at hl
+          cases hcl : c.label with
+          | node _ _ => simp [hcl, refuse] at hl
+          | leaf secret =>
+            simp only [hcl, pure, Except.pure, Except.ok.injEq] at hl
+            subst hl; exact ⟨by simp [Place.leak, rel.length], hidx⟩
       | field b k =>
         simp only at hl
         obtain ⟨view, hv, hl⟩ := bind_eq_ok' hl
-        simp only [pure, Except.pure, Except.ok.injEq] at hl
-        subst hl; simp only at hidx
-        obtain ⟨hvi, hli'⟩ := Bool.or_eq_false_iff.mp hidx
-        exact ⟨Place.leak_eq rel (.field b k) view hv hvi, hli'⟩
+        cases hvt : view.tree <;> rw [hvt] at hl
+        · simp only [pure, Except.pure, Except.ok.injEq] at hl
+          subst hl; simp only at hidx
+          obtain ⟨hvi, hli'⟩ := Bool.or_eq_false_iff.mp hidx
+          exact ⟨Place.leak_eq rel (.field b k) view hv hvi, hli'⟩
+        · simp [refuse] at hl
       | index b j =>
         simp only at hl
         obtain ⟨view, hv, hl⟩ := bind_eq_ok' hl
-        simp only [pure, Except.pure, Except.ok.injEq] at hl
-        subst hl; simp only at hidx
-        obtain ⟨hvi, hli'⟩ := Bool.or_eq_false_iff.mp hidx
-        exact ⟨Place.leak_eq rel (.index b j) view hv hvi, hli'⟩
+        cases hvt : view.tree <;> rw [hvt] at hl
+        · simp only [pure, Except.pure, Except.ok.injEq] at hl
+          subst hl; simp only at hidx
+          obtain ⟨hvi, hli'⟩ := Bool.or_eq_false_iff.mp hidx
+          exact ⟨Place.leak_eq rel (.index b j) view hv hvi, hli'⟩
+        · simp [refuse] at hl
       | deref b =>
         simp only at hl
         obtain ⟨view, hv, hl⟩ := bind_eq_ok' hl
-        simp only [pure, Except.pure, Except.ok.injEq] at hl
-        subst hl; simp only at hidx
-        obtain ⟨hvi, hli'⟩ := Bool.or_eq_false_iff.mp hidx
-        exact ⟨Place.leak_eq rel (.deref b) view hv hvi, hli'⟩
-    obtain ⟨ih, rfl⟩ := base_eq
-    have ha := rel.atom_scalar (ty := .usize) (width := width) hli
+        cases hvt : view.tree <;> rw [hvt] at hl
+        · simp only [pure, Except.pure, Except.ok.injEq] at hl
+          subst hl; simp only at hidx
+          obtain ⟨hvi, hli'⟩ := Bool.or_eq_false_iff.mp hidx
+          exact ⟨Place.leak_eq rel (.deref b) view hv hvi, hli'⟩
+        · simp [refuse] at hl
+    obtain ⟨ih, hlis⟩ := base_eq
+    have ha := rel.atom_scalar (ty := .usize) (width := width) hli hlis
     simp only [Place.leak, ih, ha]
-termination_by p => sizeOf p
-
-/-- When `placeLabel` accepts a place `p` with `l.root = false` and `l.index = false`, two
-related stores resolve `p` to the same path and read the same value there. -/
-private theorem place_resolve_eq {labels : Callee → Option FnLabels} {cells : List Cell}
-    {st₁ st₂ : State} {width : Width} (rel : Rel labels cells st₁ st₂) :
-    ∀ (p : Place) (l : PlaceLabel),
-      placeLabel cells p = .ok l → l.root = false → l.index = false →
-      p.resolve width st₁ = p.resolve width st₂
-  | .var idx, _, _, _, _ => by simp [Place.resolve, rel.length]
-  | .field base _, l, hl, hroot, hidx => by
-    simp only [Place.resolve]; rw [place_resolve_eq rel base l hl hroot hidx]
-  | .deref (.var idx), l, hl, hroot, _ => by
-    simp only [placeLabel] at hl
-    cases hr : refLabel cells idx with
-    | error e => simp [hr, bind, Except.bind] at hl
-    | ok lr =>
-      simp [hr, bind, Except.bind, pure, Except.pure] at hl; subst hl
-      simp only [Place.resolve, rel.length]
-      by_cases hlt : idx < st₂.cells.length
-      · simp only [hlt, ite_true]
-        have hc : ∃ c, cells[idx]? = some c ∧ c.secret = false := by
-          simp only [refLabel] at hr
-          cases hc' : cells[idx]? with
-          | none => simp [hc', refuse] at hr
-          | some c =>
-            cases hcr : c.ref <;> simp [hc', hcr, refuse] at hr
-            subst hr; exact ⟨c, rfl, hroot⟩
-        obtain ⟨c, hc, pub⟩ := hc
-        have hget : st₁.get { root := st₁.cells.length - 1 - idx, sel := [] } =
-            st₂.get { root := st₁.cells.length - 1 - idx, sel := [] } := by
-          have hlen : st₁.cells.length = st₂.cells.length := rel.length
-          simp only [State.get, State.cellAt, show st₁.cells.length - 1 - idx < st₁.cells.length by omega,
-            show st₁.cells.length - 1 - idx < st₂.cells.length by omega, ite_true,
-            show st₁.cells.length - 1 - (st₁.cells.length - 1 - idx) = idx by omega,
-            show st₂.cells.length - 1 - (st₁.cells.length - 1 - idx) = idx by omega,
-            rel.same idx c hc pub]
-        rw [← rel.length]; simp only [hget]
-      · simp only [hlt, ite_false]
-  | .deref (.field _ _), _, hl, _, _ | .deref (.index _ _), _, hl, _, _ |
-    .deref (.deref _), _, hl, _, _ => by simp [placeLabel, refuse] at hl
-  | .index base a, l, hl, hroot, hidx => by
-    simp only [placeLabel] at hl
-    obtain ⟨li, hli, hl⟩ := bind_eq_ok' hl
-    have base_ok : (base.resolve width st₁ = base.resolve width st₂ ∧
-        ∀ path, base.resolve width st₁ = some path → st₁.get path = st₂.get path) ∧ li = false := by
-      cases base with
-      | var idx =>
-        simp only at hl
-        cases hc : cells[idx]? with
-        | none => simp [hc, viewLabel, refuse, Functor.map, Except.map] at hl
-        | some c =>
-          simp only [hc, viewLabel, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hl
-          subst hl
-          refine ⟨⟨by simp [Place.resolve, rel.length], fun path hp => ?_⟩, hidx⟩
-          by_cases hlt : idx < st₁.cells.length
-          · simp only [Place.resolve, hlt, ite_true, Option.some.injEq] at hp; subst hp
-            have l₁ := rel.holds₁.length; have l₂ := rel.holds₂.length
-            simp only [State.get, State.cellAt, show st₁.cells.length - 1 - idx < st₁.cells.length by omega,
-              show st₁.cells.length - 1 - idx < st₂.cells.length by omega, ite_true, Val.get]
-            rw [show st₁.cells.length - 1 - (st₁.cells.length - 1 - idx) = idx by omega,
-                show st₂.cells.length - 1 - (st₁.cells.length - 1 - idx) = idx by omega,
-                rel.same idx c hc hroot]
-          · simp [Place.resolve, hlt] at hp
-      | field b k =>
-        simp only at hl
-        obtain ⟨view, hv, hl⟩ := bind_eq_ok' hl
-        simp only [pure, Except.pure, Except.ok.injEq] at hl
-        subst hl; simp only at hroot hidx
-        obtain ⟨hvi, hli'⟩ := Bool.or_eq_false_iff.mp hidx
-        refine ⟨⟨place_resolve_eq rel (.field b k) view hv hroot hvi, fun path hp => ?_⟩, hli'⟩
-        obtain ⟨lt, hc⟩ := rel.holds₁.resolve hv hp
-        rw [hroot] at hc
-        have l₁ := rel.holds₁.length; have l₂ := rel.holds₂.length
-        rw [get_eq (by omega : path.root < st₁.cells.length),
-            get_eq (by omega : path.root < st₂.cells.length), l₁, l₂, rel.same _ _ hc rfl]
-      | index b j =>
-        simp only at hl
-        obtain ⟨view, hv, hl⟩ := bind_eq_ok' hl
-        simp only [pure, Except.pure, Except.ok.injEq] at hl
-        subst hl; simp only at hroot hidx
-        obtain ⟨hvi, hli'⟩ := Bool.or_eq_false_iff.mp hidx
-        refine ⟨⟨place_resolve_eq rel (.index b j) view hv hroot hvi, fun path hp => ?_⟩, hli'⟩
-        obtain ⟨lt, hc⟩ := rel.holds₁.resolve hv hp
-        rw [hroot] at hc
-        have l₁ := rel.holds₁.length; have l₂ := rel.holds₂.length
-        rw [get_eq (by omega : path.root < st₁.cells.length),
-            get_eq (by omega : path.root < st₂.cells.length), l₁, l₂, rel.same _ _ hc rfl]
-      | deref b =>
-        simp only at hl
-        obtain ⟨view, hv, hl⟩ := bind_eq_ok' hl
-        simp only [pure, Except.pure, Except.ok.injEq] at hl
-        subst hl; simp only at hroot hidx
-        obtain ⟨hvi, hli'⟩ := Bool.or_eq_false_iff.mp hidx
-        refine ⟨⟨place_resolve_eq rel (.deref b) view hv hroot hvi, fun path hp => ?_⟩, hli'⟩
-        obtain ⟨lt, hc⟩ := rel.holds₁.resolve hv hp
-        rw [hroot] at hc
-        have l₁ := rel.holds₁.length; have l₂ := rel.holds₂.length
-        rw [get_eq (by omega : path.root < st₁.cells.length),
-            get_eq (by omega : path.root < st₂.cells.length), l₁, l₂, rel.same _ _ hc rfl]
-    obtain ⟨⟨hres, hget⟩, rfl⟩ := base_ok
-    have ha := rel.atom_scalar (ty := .usize) (width := width) hli
-    simp only [Place.resolve, hres, ha]
-    cases hr : base.resolve width st₂ with
-    | none => rfl
-    | some path =>
-      cases ha' : a.evalScalar width st₂.cells .usize with
-      | none => rfl
-      | some i => simp only [hget path (by rw [hres, hr])]
 termination_by p => sizeOf p
 
 private theorem place_eq_ct {labels : Callee → Option FnLabels} {cells : List Cell}
     {st₁ st₂ : State} {width : Width} (rel : Rel labels cells st₁ st₂) {p : Place} {l : PlaceLabel}
-    (hl : placeLabel cells p = .ok l) (hroot : l.root = false) (hidx : l.index = false) :
+    (hl : placeLabel cells p = .ok l) (hroot : l.tree.isSecret = false) (hidx : l.index = false) :
     p.resolve width st₁ = p.resolve width st₂ ∧
-      ∀ path, p.resolve width st₁ = some path → st₁.get path = st₂.get path := by
-  refine ⟨place_resolve_eq rel p l hl hroot hidx, fun path hp => ?_⟩
-  have l₁ := rel.holds₁.resolve hl hp
-  rw [hroot] at l₁
-  obtain ⟨lt, hc⟩ := l₁
-  have len₁ := rel.holds₁.length; have len₂ := rel.holds₂.length
-  rw [get_eq (by omega : path.root < st₁.cells.length),
-      get_eq (by omega : path.root < st₂.cells.length),
-      len₁, len₂, rel.same _ _ hc rfl]
+      ∀ path, p.resolve width st₁ = some path → st₁.get path = st₂.get path :=
+  ⟨rel.resolve_eq hl (LabelTree.not_allSecret_of_not_isSecret hroot) hidx,
+    fun _ hp => rel.lies hl hroot hp⟩
 
 /-! ## Calls -/
 
@@ -835,7 +791,7 @@ private theorem passArgs_at {st : State} :
   | [], _ :: _, _, h | _ :: _, [], _, h => by simp [State.passArgs] at h
 
 private theorem argLabels_length {cells : List Cell} :
-    ∀ {tys : List Ty} {args : List Atom} {ls : List Bool},
+    ∀ {tys : List Ty} {args : List Atom} {ls : List LabelTree},
       argLabels cells tys args = .ok ls → ls.length = tys.length
   | [], [], _, h => by simp only [argLabels] at h; cases h; rfl
   | _ :: _, _ :: _, _, h => by
@@ -844,8 +800,8 @@ private theorem argLabels_length {cells : List Cell} :
   | [], _ :: _, _, h | _ :: _, [], _, h => by cases h
 
 private theorem flowsAll_getElem :
-    ∀ {ls ps : List Bool} {k : Nat} {p : Bool},
-      flowsAll ls ps = true → ps[k]? = some p → ∃ l, ls[k]? = some l ∧ (!l || p) = true
+    ∀ {ls ps : List LabelTree} {k : Nat} {p : LabelTree},
+      flowsAll ls ps = true → ps[k]? = some p → ∃ l, ls[k]? = some l ∧ LabelTree.le l p = true
   | [], [], _, _, _, hp => by simp at hp
   | l :: _, p :: _, k, _, h, hp => by
     simp only [flowsAll, Bool.and_eq_true] at h
@@ -854,128 +810,14 @@ private theorem flowsAll_getElem :
     | succ _ => simpa using flowsAll_getElem h.2 (by simpa using hp)
   | [], _ :: _, _, _, h, _ | _ :: _, [], _, _, h, _ => by simp [flowsAll] at h
 
-private theorem atomLabel_var {cells : List Cell} {idx : Nat} {l : Bool}
-    (h : atomLabel cells (.var idx) = .ok l) :
-    ∃ c, cells[idx]? = some c ∧ c.ref = false ∧ c.secret = l := by
-  simp only [atomLabel] at h
-  cases hc : cells[idx]? with
-  | none => simp [hc, refuse] at h
-  | some c =>
-    cases hcr : c.ref <;> simp [hc, hcr, refuse] at h
-    subst h; exact ⟨c, rfl, hcr, rfl⟩
-
-private theorem argLabel_var {cells : List Cell} {ty : Ty} {idx : Nat} {l : Bool}
-    (byRef : ty.isByRef = true) (h : argLabel cells ty (.var idx) = .ok l) :
-    ∃ c, cells[idx]? = some c ∧ c.ref = true ∧ c.secret = l := by
-  simp only [argLabel, byRef, ite_true, refLabel] at h
-  cases hc : cells[idx]? with
-  | none => simp [hc, refuse] at h
-  | some c =>
-    cases hcr : c.ref <;> simp [hc, hcr, refuse] at h
-    subst h; exact ⟨c, rfl, hcr, rfl⟩
-
-private theorem get_same_ct {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
-    {path : Path} (rel : Rel labels cells st₁ st₂) (lies : LiesIn cells path false) :
-    st₁.get path = st₂.get path := by
-  have l₁ := rel.holds₁.length; have l₂ := rel.holds₂.length; obtain ⟨lt, cell⟩ := lies
-  rw [get_eq (by omega : path.root < st₁.cells.length),
-      get_eq (by omega : path.root < st₂.cells.length), l₁, l₂, rel.same _ _ cell rfl]
-
-private theorem arg_eq_ct {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
-    {width : Width} {ty : Ty} {a : Atom} (rel : Rel labels cells st₁ st₂)
-    (h : argLabel cells ty a = .ok false) :
-    a.eval width st₁.cells = a.eval width st₂.cells := by
-  by_cases byRef : ty.isByRef = true
-  · cases a with
-    | var idx => obtain ⟨c, hc, -, pub⟩ := argLabel_var byRef h; exact rel.same idx c hc pub
-    | _ => simp [argLabel, byRef, refuse] at h
-  · simp only [argLabel, byRef, Bool.false_eq_true, ite_false] at h; exact rel.atom_eq h
-
-private theorem passArg_eq_ct {labels : Callee → Option FnLabels} {cells : List Cell}
-    {st₁ st₂ : State} {ty : Ty} {v : Val} {path : Path} (rel : Rel labels cells st₁ st₂)
-    (points : v.target = some path) (lies : LiesIn cells path false) :
-    st₁.passArg ty v = st₂.passArg ty v := by
-  cases v <;> simp only [Val.target, Option.some.injEq, reduceCtorEq] at points <;> subst points <;>
-    cases hb : ty.isByRef <;>
-    simp [State.passArg, hb, get_same_ct rel lies]
-
-private theorem passed_agree_ct {labels : Callee → Option FnLabels} {cells : List Cell}
-    {width : Width} {st₁ st₂ : State} {tys : List Ty} {args : List Atom} {vals₁ vals₂ passed₁ passed₂ : List Val}
-    {ls ps : List Bool} (rel : Rel labels cells st₁ st₂) (hls : argLabels cells tys args = .ok ls)
-    (flows : flowsAll ls ps = true) (hv₁ : args.mapM (Atom.eval width st₁.cells) = some vals₁)
-    (hv₂ : args.mapM (Atom.eval width st₂.cells) = some vals₂)
-    (hp₁ : st₁.passArgs tys vals₁ = some passed₁) (hp₂ : st₂.passArgs tys vals₂ = some passed₂) :
-    PublicAgree ps passed₁ passed₂ := by
-  obtain ⟨len₁, plen₁, at₁⟩ := passArgs_at hp₁; obtain ⟨len₂, plen₂, at₂⟩ := passArgs_at hp₂
-  refine ⟨by rw [plen₁, plen₂], fun k hk => ?_⟩
-  obtain ⟨l, hl, fl⟩ := flowsAll_getElem flows hk
-  have lt : k < tys.length := by
-    rw [← argLabels_length hls]; exact (List.getElem?_eq_some_iff.mp hl).1
-  have hty := List.getElem?_eq_getElem lt
-  have h₁ := List.getElem?_eq_getElem (show k < vals₁.length by omega)
-  have h₂ := List.getElem?_eq_getElem (show k < vals₂.length by omega)
-  obtain ⟨a, ha, e₁⟩ := rel.holds₁.args hv₁ hls k tys[k] vals₁[k] hty h₁
-  obtain ⟨a', _, ha', e₂, hl', hal, r₁, -⟩ := rel.holds₁.args hv₁ hls k tys[k] vals₁[k] hty h₁
-  obtain ⟨a₂, l₂, ha₂, ev₂, hl₂, _, r₂, -⟩ := rel.holds₂.args hv₂ hls k tys[k] vals₂[k] hty h₂
-  rw [ha₂, Option.some.injEq] at ha'; subst ha'
-  rw [hl, Option.some.injEq] at hl'; subst hl'
-  obtain rfl : l = false := by simpa using fl
-  have same : vals₁[k] = vals₂[k] := by
-    rw [arg_eq_ct rel hal, ev₂, Option.some.injEq] at e₂; exact e₂.symm
-  rw [at₁ k _ _ hty h₁, at₂ k _ _ hty h₂, same]
-  cases hb : tys[k].isByRef
-  · simp [State.passArg, hb]
-  · obtain ⟨p₁, t₁, lies₁⟩ := r₁ hb
-    rw [same] at t₁
-    exact passArg_eq_ct rel t₁ lies₁
-
-private theorem passed_shape_ct {labels : Callee → Option FnLabels} {cells : List Cell}
-    {width : Width} {st₁ st₂ : State} {callee : Callee} {sig : Sig} {args : List Atom}
-    {vals₁ vals₂ passed₁ passed₂ : List Val} {ls : List Bool} {ctx₁ ctx₂ : Ctx}
-    (typed₁ : Typed ctx₁ ⟨.call callee sig args, st₁⟩)
-    (typed₂ : Typed ctx₂ ⟨.call callee sig args, st₂⟩) (rel : Rel labels cells st₁ st₂)
-    (hls : argLabels cells sig.params args = .ok ls)
-    (hv₁ : args.mapM (Atom.eval width st₁.cells) = some vals₁)
-    (hv₂ : args.mapM (Atom.eval width st₂.cells) = some vals₂)
-    (hp₁ : st₁.passArgs sig.params vals₁ = some passed₁)
-    (hp₂ : st₂.passArgs sig.params vals₂ = some passed₂) :
-    ShapeAgree (sig.params.map Inline.isSlice) passed₁ passed₂ := by
-  obtain ⟨_, -, at₁⟩ := passArgs_at hp₁; obtain ⟨_, -, at₂⟩ := passArgs_at hp₂
-  intro k e₁ e₂ hk g₁ g₂
-  obtain ⟨ty, hty, sl⟩ : ∃ ty, sig.params[k]? = some ty ∧ Inline.isSlice ty = true := by
-    simp only [List.getElem?_map] at hk; cases h : sig.params[k]? <;> simp_all
-  have isRef : ty.isByRef = true := by cases ty <;> simp_all [Inline.isSlice, Ty.isByRef]
-  have lt : k < sig.params.length := (List.getElem?_eq_some_iff.mp hty).1
-  have h₁ : ∃ v, vals₁[k]? = some v := ⟨_, List.getElem?_eq_getElem (by omega)⟩
-  have h₂ : ∃ v, vals₂[k]? = some v := ⟨_, List.getElem?_eq_getElem (by omega)⟩
-  obtain ⟨v₁, hv₁k⟩ := h₁; obtain ⟨v₂, hv₂k⟩ := h₂
-  obtain ⟨a, l, ha, ev₁, hl, hal, -⟩ := rel.holds₁.args hv₁ hls k ty v₁ hty hv₁k
-  obtain ⟨a', _, ha', ev₂, -⟩ := rel.holds₂.args hv₂ hls k ty v₂ hty hv₂k
-  rw [ha', Option.some.injEq] at ha; subst ha
-  rw [at₁ k ty v₁ hty hv₁k] at g₁; rw [at₂ k ty v₂ hty hv₂k] at g₂
-  cases a' with
-  | var idx =>
-    simp only [Atom.eval] at ev₁ ev₂
-    obtain ⟨a₁, s₁, n₁, rfl⟩ := typed₁.call_slice hty sl ha' ev₁
-    obtain ⟨a₂, s₂, n₂, rfl⟩ := typed₂.call_slice hty sl ha' ev₂
-    have eqLen := rel.sliceLen idx a₁ a₂ s₁ s₂ n₁ n₂ ev₁ ev₂
-    obtain ⟨_, got₁, _⟩ := typed₁.within idx a₁ s₁ n₁ ev₁
-    obtain ⟨_, got₂, _⟩ := typed₂.within idx a₂ s₂ n₂ ev₂
-    simp only [State.passArg, isRef, got₁, Option.some.injEq, Val.agg.injEq] at g₁
-    simp only [State.passArg, isRef, got₂, Option.some.injEq, Val.agg.injEq] at g₂
-    subst g₁ g₂; simp only [List.length_take, List.length_drop]; omega
-  | _ => simp [argLabel, isRef, refuse] at hal
-
-/-! ## Leakage trace equivalence for expressions -/
-
 private theorem refBound_rel {labels : Callee → Option FnLabels} {cells : List Cell}
-    {bound : Exp} {cell : Cell} {direct : Option Nat} {st₁ st₂ : State}
+    {bound : Exp} {cell : Cell} {direct : Option (Nat × List Nat)} {st₁ st₂ : State}
     {v₁ v₂ : Val} {s₁ s₂ : State} {width : Width} {env₁ env₂ : Env} {o₁ o₂ : Oracle}
     (hl : refBound cells bound = some (.ok (cell, direct)))
     (rel : Rel labels cells st₁ st₂)
     (ev₁ : bound.eval ⟨width, env₁, o₁⟩ st₁.tick = some ⟨.normal v₁, s₁⟩)
     (ev₂ : bound.eval ⟨width, env₂, o₂⟩ st₂.tick = some ⟨.normal v₂, s₂⟩)
-    (eq_view : cell.secret = false → v₁ = v₂) :
+    (eq_view : cell.label.allSecret = false → v₁ = v₂) :
     Rel labels (cell :: cells) (s₁.push v₁) (s₂.push v₂) := by
   obtain ⟨w₁, hw₁, top₁⟩ := refBound_run hl rel.holds₁.tick ev₁
   obtain ⟨w₂, hw₂, top₂⟩ := refBound_run hl rel.holds₂.tick ev₂
@@ -992,11 +834,12 @@ private theorem refBound_rel {labels : Callee → Option FnLabels} {cells : List
       split at h1
       · simp [refuse] at h1
       · rename_i hb
-        have hlo' : blo = false := by cases blo <;> cases bhi <;> simp_all
-        have hhi' : bhi = false := by cases blo <;> cases bhi <;> simp_all
-        subst hlo' hhi'
-        have el := rel.tick.atom_scalar (ty := .usize) (width := width) hlo
-        have eh := rel.tick.atom_scalar (ty := .usize) (width := width) hhi
+        have hlo' : blo.isSecret = false := by
+          cases hblo : blo.isSecret <;> cases hbhi : bhi.isSecret <;> simp_all
+        have hhi' : bhi.isSecret = false := by
+          cases hblo : blo.isSecret <;> cases hbhi : bhi.isSecret <;> simp_all
+        have el := rel.tick.atom_scalar (ty := .usize) (width := width) hlo hlo'
+        have eh := rel.tick.atom_scalar (ty := .usize) (width := width) hhi hhi'
         simp only [Exp.eval] at ev₁ ev₂
         rw [el, eh] at ev₁
         cases hlo_v : lo.evalScalar width st₂.tick.cells .usize with
@@ -1066,11 +909,16 @@ private theorem refBound_rel {labels : Callee → Option FnLabels} {cells : List
       obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp ev₁
       cases h; cases hs₁
     | _ => simp [refBound] at hl
-  exact rel.tick.tick.push top₁ top₂ eq_view sliceLen
+  exact rel.tick.tick.push top₁ top₂ (fun _ nas => eq_view nas)
+    (fun _ => by
+      cases h : cell.label.allSecret
+      · rw [eq_view h]; exact ValAgree.refl _ _
+      · exact ValAgree.of_allSecret h)
+    sliceLen
 
 /-- Evaluation of `bound` when `refBound` succeeds emits an empty leakage trace. -/
 private theorem refBound_leak_nil {lctx : LeakCtx} {cells : List Cell} {bound : Exp}
-    {cell : Cell} {direct : Option Nat} {st : State} {tr : LeakTrace}
+    {cell : Cell} {direct : Option (Nat × List Nat)} {st : State} {tr : LeakTrace}
     (hl : refBound cells bound = some (.ok (cell, direct)))
     (lk : bound.leak lctx st = some tr) : tr = [] := by
   cases bound with
@@ -1127,7 +975,7 @@ private theorem iterateLeak_eq {scope : Scope} {env : Oracle → Env}
     (ihBody : LeakLock scope env fnLeak o₁ o₂ body) :
     ∀ (count counter : Nat) (cells : List Cell) (o : Out) (st₁ st₂ : State)
       (r₁ r₂ : Outcome) (tr₁ tr₂ : LeakTrace),
-      ctCheck scope (⟨false, false⟩ :: cells) false body = .ok o →
+      ctCheck scope (⟨.leaf false, false⟩ :: cells) false body = .ok o →
       Rel scope.labels cells st₁ st₂ →
       (∀ x ∈ visitIterate
           (fun i s => visits ⟨.w64, env o₁, o₁⟩ body (s.push (.scalar ty i)))
@@ -1169,17 +1017,17 @@ private theorem iterateLeak_eq {scope : Scope} {env : Oracle → Env}
       cases hb₂ : body.eval ⟨.w64, env o₂, o₂⟩ (st₂.push (.scalar ty counter)) with
       | none => simp [hb₂] at ev₂
       | some x₂ =>
-        have relPush : Rel scope.labels (⟨false, false⟩ :: cells)
+        have relPush : Rel scope.labels (⟨.leaf false, false⟩ :: cells)
             (st₁.push (.scalar ty counter)) (st₂.push (.scalar ty counter)) :=
-          rel.push ⟨fun _ => rfl, nofun⟩ ⟨fun _ => rfl, nofun⟩ (fun _ => rfl) (by nofun)
+          rel.push_free rfl rfl (ValAgree.refl _ _)
         have tb₁ : ∀ x ∈ visits ⟨.w64, env o₁, o₁⟩ body (st₁.push (.scalar ty counter)),
             Typed ⟨.w64, env o₁, o₁⟩ x := fun x hx => by
           apply tv₁ x; dsimp only [visitIterate]; rw [hb₁]; exact List.mem_append_left _ hx
         have tb₂ : ∀ x ∈ visits ⟨.w64, env o₂, o₂⟩ body (st₂.push (.scalar ty counter)),
             Typed ⟨.w64, env o₂, o₂⟩ x := fun x hx => by
           apply tv₂ x; dsimp only [visitIterate]; rw [hb₂]; exact List.mem_append_left _ hx
-        have hcheck := ctCheck_implies_check scope (⟨false, false⟩ :: cells) false body o hbody
-        have hexit := ctCheck_exit_false scope (⟨false, false⟩ :: cells) body o hbody
+        have hcheck := ctCheck_implies_check scope (⟨.leaf false, false⟩ :: cells) false body o hbody
+        have hexit := ctCheck_exit_false scope (⟨.leaf false, false⟩ :: cells) body o hbody
         have lk := lock envOk ext agree hcheck relPush tb₁ tb₂ calls hb₁ hb₂
         have hag := lk.agree hexit
         have hrel' := lk.rel.pop
@@ -1190,7 +1038,7 @@ private theorem iterateLeak_eq {scope : Scope} {env : Oracle → Env}
           | none => simp [hb₂, hlk₂] at lk₂
           | some l₂ =>
             have heq_head : l₁ = l₂ :=
-              ihBody (⟨false, false⟩ :: cells) o _ _ x₁ x₂ l₁ l₂ hbody relPush tb₁ tb₂ calls
+              ihBody (⟨.leaf false, false⟩ :: cells) o _ _ x₁ x₂ l₁ l₂ hbody relPush tb₁ tb₂ calls
                 callsLeak hb₁ hb₂ hlk₁ hlk₂
             subst heq_head
             simp only [hb₁, hb₂, hlk₁, hlk₂, Option.map_some] at ev₁ ev₂ lk₁ lk₂
@@ -1267,9 +1115,9 @@ private theorem exp_leak_eq {scope : Scope} {env : Oracle → Env}
       obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp lk₁
       obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp lk₂
       cases op <;> simp_all
-    · obtain ⟨hla, hlb⟩ := ctCheck_bin_sound scope cells false op ty lhs rhs out h hvar
-      have ha := rel.atom_scalar (ty := ty) (width := .w64) hla
-      have hb := rel.atom_scalar (ty := ty) (width := .w64) hlb
+    · obtain ⟨la, lb, hla, hlb, hla0, hlb0⟩ := ctCheck_bin_sound scope cells false op ty lhs rhs out h hvar
+      have ha := rel.atom_scalar (ty := ty) (width := .w64) hla hla0
+      have hb := rel.atom_scalar (ty := ty) (width := .w64) hlb hlb0
       simp only [Exp.leak] at lk₁ lk₂
       rw [ha, hb] at lk₁
       cases h1 : lhs.evalScalar .w64 st₂.cells ty <;> cases h2 : rhs.evalScalar .w64 st₂.cells ty <;>
@@ -1374,11 +1222,11 @@ private theorem exp_leak_eq {scope : Scope} {env : Oracle → Env}
                 have fit₂ := t₂.passed hv₂ hp₂
                 obtain ⟨l₁, hl₁, rfl⟩ := Option.map_eq_some_iff.mp lk₁
                 obtain ⟨l₂, hl₂, rfl⟩ := Option.map_eq_some_iff.mp lk₂
-                have hct := callsLeak sym sig (.head _) own (instOf own.params ls) hown
+                have hct := callsLeak sym sig (.head _) own (instOf own.paramTreesList ls) hown
                   o₁ o₂ passed₁ passed₂ st₁.world st₂.world res₁ res₂ l₁ l₂ agree rel.world
-                  (passed_agree_ct rel hls (by simpa [FnLabels.at] using hflows) hv₁ hv₂ hp₁ hp₂)
+                  (rel.passed_agree t₂ rfl hls (by simpa [FnLabels.at] using hflows) hv₁ hv₂ hp₁ hp₂)
                   (ShapeAgree.congr (fun k => by simp only [FnLabels.at]; exact (slicesFit_iff (by simpa using hslices) k).symm)
-                    (passed_shape_ct t₁ t₂ rel hls hv₁ hv₂ hp₁ hp₂))
+                    (rel.passed_shape t₁ t₂ hls hv₁ hv₂ hp₁ hp₂))
                   fit₁ fit₂ hc₁ hc₂ hl₁ hl₂
                 rw [hct]
       | externC sym =>
@@ -1432,7 +1280,7 @@ private theorem exp_leak_eq {scope : Scope} {env : Oracle → Env}
                 obtain ⟨y₂, hy₂, rfl⟩ := Option.map_eq_some_iff.mp lk₂
                 obtain ⟨z₁, hz₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
                 obtain ⟨z₂, hz₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
-                have eq_view : cell.secret = false → w₁ = w₂ := fun pub => by
+                have eq_view : cell.label.allSecret = false → w₁ = w₂ := fun pub => by
                   have h' := rel.tick.refBound_eq_view (width := .w64) (o₁ := o₁) (o₂ := o₂)
                     (e₁ := env o₁) (e₂ := env o₂) (by rw [hrb, hlab]) pub
                   rw [hb₁, hb₂, hw₁, hw₂] at h'; simpa [Outcome.value] using h'
@@ -1480,22 +1328,40 @@ private theorem exp_leak_eq {scope : Scope} {env : Oracle → Env}
                   have free₂ := (run envOk hbc rel.holds₂.tick hb₂).free
                   simp only [Signal.free] at free₁ free₂
                   -- Extract `body` check result
-                  have hbody_ok : ∃ (secret : Bool) (o : Out),
-                      ctCheck scope (⟨secret, false⟩ :: cells) false body = .ok o ∧
-                        (b.value = true → secret = true) := by
-                    split at hbody
-                    · obtain ⟨o, ho, _⟩ := bind_eq_ok' hbody
-                      exact ⟨true, o, unbind_ok ho, fun _ => rfl⟩
-                    · obtain ⟨o, ho, _⟩ := bind_eq_ok' hbody
-                      exact ⟨b.value, o, unbind_ok ho, id⟩
-                  obtain ⟨secret, o, ho, hsec⟩ := hbody_ok
-                  have relPush : Rel scope.labels (⟨secret, false⟩ :: cells)
+                  have hbody_ok : ∃ (t' : LabelTree) (o : Out),
+                      (∀ v₁ v₂, Noninterference.ValAgree b.tree v₁ v₂ → Noninterference.ValAgree t' v₁ v₂) ∧
+                        ctCheck scope (⟨t', false⟩ :: cells) false body = .ok o := by
+                    let rec go : ∀ {n : Nat} {t : LabelTree} {o : Out},
+                        retryBody (fun t => ctCheck scope (⟨t, false⟩ :: cells) false body) n t = .ok o →
+                          ∃ t', (∀ v₁ v₂, Noninterference.ValAgree t v₁ v₂ → Noninterference.ValAgree t' v₁ v₂) ∧
+                            ctCheck scope (⟨t', false⟩ :: cells) false body = .ok o
+                      | 0, t, o, h => ⟨t, fun _ _ h => h, unbind_ok h⟩
+                      | n + 1, t, o, h => by
+                        simp only [retryBody] at h
+                        rcases hc : ctCheck scope (⟨t, false⟩ :: cells) false body with err | o' <;>
+                          simp only [hc] at h
+                        · cases err with
+                          | refuse _ => cases h
+                          | raise idx sel need =>
+                            cases idx with
+                            | zero =>
+                              simp only at h
+                              split at h
+                              · simp [refuse] at h
+                              · obtain ⟨t', mono, h'⟩ := go h
+                                exact ⟨t', fun v₁ v₂ hv =>
+                                  mono v₁ v₂ (ValAgree.mono (LabelTree.le_raiseAt t sel need) hv), h'⟩
+                            | succ _ => cases h
+                        · cases unbind_ok h; exact ⟨t, fun _ _ h => h, hc⟩
+                    obtain ⟨o, ho, _⟩ := bind_eq_ok' hbody
+                    obtain ⟨t', mono, ht'⟩ := go ho
+                    exact ⟨t', o, mono, ht'⟩
+                  obtain ⟨t', o, mono, ho⟩ := hbody_ok
+                  have relPush : Rel scope.labels (⟨t', false⟩ :: cells)
                       (x₁st.push _) (x₂st.push _) :=
                     lk.rel.push ⟨fun _ => free₁, nofun⟩ ⟨fun _ => free₂, nofun⟩
-                      (fun pub => by
-                        have hbv : b.value = false := by
-                          cases hv : b.value <;> simp_all
-                        exact hag hbv)
+                      (fun h => by cases h)
+                      (fun _ => mono _ _ hag)
                       (fun _ _ _ _ _ _ h1 _ => by subst h1; simp [refFree, Borrow.NoAlias.pointsBelow] at free₁)
                   have tb₁ : ∀ x ∈ visits ⟨.w64, env o₁, o₁⟩ body (x₁st.push _),
                       Typed ⟨.w64, env o₁, o₁⟩ x := fun x hx => by
@@ -1505,7 +1371,7 @@ private theorem exp_leak_eq {scope : Scope} {env : Oracle → Env}
                       Typed ⟨.w64, env o₂, o₂⟩ x := fun x hx => by
                     apply typed₂ x; dsimp only [visits]; rw [hb₂]
                     exact .tail _ (List.mem_append_right _ hx)
-                  have heq := exp_leak_eq envOk ext agree body (⟨secret, false⟩ :: cells) o _ _ z₁ z₂ y₁ y₂
+                  have heq := exp_leak_eq envOk ext agree body (⟨t', false⟩ :: cells) o _ _ z₁ z₂ y₁ y₂
                     ho relPush tb₁ tb₂
                     (fun sym sig m => calls sym sig (List.mem_append_right _ m))
                     (fun sym sig m => callsLeak sym sig (List.mem_append_right _ m))
@@ -1634,11 +1500,10 @@ private theorem exp_leak_eq {scope : Scope} {env : Oracle → Env}
       split at h
       · simp [refuse] at h
       · rename_i hcf
-        have hlc' : lc = false := by simp_all
-        subst hlc'
+        have hlc' : lc.isSecret = false := by simp_all
         obtain ⟨ot, hot, h⟩ := bind_eq_ok' h
         obtain ⟨oe, hoe, _⟩ := bind_eq_ok' h
-        have hc_eq := rel.atom_scalar (ty := .bool) (width := .w64) hlc
+        have hc_eq := rel.atom_scalar (ty := .bool) (width := .w64) hlc hlc'
         simp only [Exp.eval] at ev₁ ev₂
         simp only [Exp.leak] at lk₁ lk₂
         rw [hc_eq] at ev₁ lk₁
@@ -1687,8 +1552,8 @@ private theorem exp_leak_eq {scope : Scope} {env : Oracle → Env}
       split at h
       · simp [refuse] at h
       · rename_i hri
-        have hl' : l.root = false ∧ l.index = false := by
-          cases a : l.root <;> cases b : l.index <;> simp_all
+        have hl' : l.tree.isSecret = false ∧ l.index = false := by
+          cases a : l.tree.isSecret <;> cases b : l.index <;> simp_all
         obtain ⟨o, ho, _⟩ := bind_eq_ok' h
         have ho' := unbind_ok ho
         have hpeq := Place.leak_eq (width := .w64) rel p l hl hl'.2
@@ -1720,18 +1585,15 @@ private theorem exp_leak_eq {scope : Scope} {env : Oracle → Env}
                 obtain ⟨y₁, hy₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
                 obtain ⟨y₂, hy₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
                 have free : refFree payload = true := by
-                  simpa [Borrow.NoAlias.pointsBelow] using rel.holds₂.get_free (hl'.1 ▸ rel.holds₂.resolve hl hp₂) hval
-                have relPush := rel.tick.push (c := ⟨false, false⟩)
-                  ⟨fun _ => free, fun h => by cases h⟩
-                  ⟨fun _ => free, fun h => by cases h⟩ (fun _ => rfl)
-                  (fun _ _ _ _ _ _ h1 _ => by subst h1; simp [refFree, Borrow.NoAlias.pointsBelow] at free)
+                  simpa [Borrow.NoAlias.pointsBelow] using rel.holds₂.get_free (rel.holds₂.resolve hl hp₂) hval
+                have relPush := rel.tick.push_free (tree := .leaf false) free free (ValAgree.refl _ _)
                 have ta₁ : ∀ x ∈ visitArm ⟨.w64, env o₁, o₁⟩ arms tag (st₁.tick.push payload),
                     Typed ⟨.w64, env o₁, o₁⟩ x := fun x hx => by
                   apply typed₁ x; dsimp only [visits]; simp only [hp₁, hg, hval]; exact .tail _ hx
                 have ta₂ : ∀ x ∈ visitArm ⟨.w64, env o₂, o₂⟩ arms tag (st₂.tick.push payload),
                     Typed ⟨.w64, env o₂, o₂⟩ x := fun x hx => by
                   apply typed₂ x; dsimp only [visits]; simp only [hp₂, hval]; exact .tail _ hx
-                have hla_eq := expList_leakArm_eq envOk ext agree arms tag (⟨false, false⟩ :: cells)
+                have hla_eq := expList_leakArm_eq envOk ext agree arms tag (⟨.leaf false, false⟩ :: cells)
                   o _ _ y₁ y₂ la₁ la₂ ho' relPush ta₁ ta₂ calls callsLeak hy₁ hy₂ hla₁ hla₂
                 rw [hla_eq]
               | _ => simp at ev₁
@@ -1742,11 +1604,10 @@ private theorem exp_leak_eq {scope : Scope} {env : Oracle → Env}
       split at h
       · simp [refuse] at h
       · rename_i haf
-        have hla' : la = false := by simp_all
-        subst hla'
+        have hla' : la.isSecret = false := by simp_all
         obtain ⟨oa, hoa, h⟩ := bind_eq_ok' h
         obtain ⟨od, hod, _⟩ := bind_eq_ok' h
-        have ha_eq := rel.atom_nat (width := .w64) hla
+        have ha_eq := rel.atom_nat (width := .w64) hla hla'
         simp only [Exp.eval] at ev₁ ev₂
         simp only [Exp.leak] at lk₁ lk₂
         rw [ha_eq] at ev₁ lk₁
@@ -1795,19 +1656,19 @@ private theorem exp_leak_eq {scope : Scope} {env : Oracle → Env}
       split at h2
       · simp [refuse] at h2
       · rename_i hbounds
-        have hll' : llo = false ∧ lhi = false := by
-          cases a : llo <;> cases b : lhi <;> simp_all
-        rcases hll' with ⟨rfl, rfl⟩
-        cases hbody : ctCheck scope (⟨false, false⟩ :: cells) false body with
+        have hll' : llo.isSecret = false ∧ lhi.isSecret = false := by
+          cases a : llo.isSecret <;> cases b : lhi.isSecret <;> simp_all
+        rcases hll' with ⟨hllo0, hlhi0⟩
+        cases hbody : ctCheck scope (⟨.leaf false, false⟩ :: cells) false body with
         | error e =>
           cases e with
           | refuse _ => simp [hbody, unbind, bind, Except.bind] at h2
-          | raise n =>
+          | raise n s nd =>
             cases n <;> simp [hbody, unbind, bind, Except.bind] at h2
             try (simp only [refuse] at h2; cases h2)
         | ok o =>
-          have hlo_eq := rel.atom_scalar (ty := ty) (width := .w64) hllo
-          have hhi_eq := rel.atom_scalar (ty := ty) (width := .w64) hlhi
+          have hlo_eq := rel.atom_scalar (ty := ty) (width := .w64) hllo hllo0
+          have hhi_eq := rel.atom_scalar (ty := ty) (width := .w64) hlhi hlhi0
           simp only [Exp.eval] at ev₁ ev₂
           simp only [Exp.leak] at lk₁ lk₂
           rw [hlo_eq, hhi_eq] at ev₁ lk₁
@@ -1909,30 +1770,13 @@ private theorem mem_instantiations : ∀ (l : List Bool), l ∈ instantiations l
     simp only [instantiations, List.length_cons, List.mem_flatMap]
     exact ⟨l, mem_instantiations l, by cases b <;> simp⟩
 
-private theorem any_congr {xs : List Nat} {i j : Nat → Bool} (h : ∀ v ∈ xs, i v = j v) :
-    xs.any i = xs.any j := by
-  induction xs with
-  | nil => rfl
-  | cons x _ ih => simp only [List.any_cons, h x (by simp), ih fun v hv => h v (by simp [hv])]
-
-private theorem FnLabels.at_congr {own : FnLabels} {i j : Nat → Bool} (closed : own.closed = true)
-    (h : ∀ v < own.vars, i v = j v) : own.at i = own.at j := by
-  have each : ∀ l ∈ own.result :: own.params ++ own.finals, l.at i = l.at j := fun l hl => by
-    have below := List.all_eq_true.mp closed l hl
-    simp only [SigLabel.at]
-    rw [any_congr fun v hv => h v (by simpa using List.all_eq_true.mp below v hv)]
-  simp only [FnLabels.at, CallLabels.mk.injEq]
-  exact
-    ⟨List.map_congr_left fun l hl => each l (by simp [hl]),
-      List.map_congr_left fun l hl => each l (by simp [hl]), each _ (by simp), trivial⟩
-
 private theorem ctFnAt_ok {labels : Callee → Option FnLabels} {f : Fn} {own : FnLabels}
     {inst : Nat → Bool} (h : ctFnAt labels f own inst = .ok ()) :
-    own.params.length = f.sig.params.length ∧
+    own.paramTreesList.length = f.sig.params.length ∧
       slicesFit own.slices f.sig.params = true ∧
       ∃ out,
-        ctCheck ⟨labels, own.result.at inst⟩
-          (LabelCheck.entryCells f.sig.params (own.params.map (·.at inst))) false f.body = .ok out := by
+        ctCheck ⟨labels, own.resTree.at inst⟩
+          (LabelCheck.entryCells f.sig.params (own.paramTreesList.map (·.at inst))) false f.body = .ok out := by
   dsimp only [ctFnAt] at h; repeat' split at h <;> try (cases h; done)
   obtain ⟨out, ho, h⟩ := bind_eq_ok h
   split at h <;> first | (cases h; done) | exact ⟨by simp_all, by simp_all, out, ho⟩
@@ -2002,12 +1846,12 @@ public theorem ctCheck_sound (labels : Callee → Option FnLabels) (env : Oracle
                     ⟨prem.checked, prem.borrowed, fun sym sig m => prem.fits sym sig m o,
                       fun sym _ => prem.envOk.refFree sym o⟩
                     (world := w) fit
-              have len : (own.params.map (·.at inst')).length = f.sig.params.length := by
+              have len : (own.paramTreesList.map (·.at inst')).length = f.sig.params.length := by
                 simpa using plen
               have srel := start_rel len pub (ShapeAgree.congr (slicesFit_iff hslices) shape)
                 free₁ free₂ he₁ he₂ trace
               exact exp_leak_eq prem.envOk (externs_noninterfere .w64 labels) agree f.body
-                (LabelCheck.entryCells f.sig.params (own.params.map (·.at inst'))) out _ _ x₁ x₂
+                (LabelCheck.entryCells f.sig.params (own.paramTreesList.map (·.at inst'))) out _ _ x₁ x₂
                 tr₁ tr₂ hbody srel (fnTyped o₁ fit₁ he₁) (fnTyped o₂ fit₂ he₂)
                 (fun sym sig member own' inst'' hown => prem.callees sym sig member own' hown inst'')
                 (fun sym sig member own' inst'' hown => prem.calleesLeak sym sig member own' hown inst'')

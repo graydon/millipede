@@ -358,6 +358,29 @@ public theorem Typed.passed {ctx : Ctx} {callee : Callee} {sig : Sig} {args : Li
     · exact (Borrow.NoAlias.ofSig_ok ‹_›).1
   exact run.width ▸ passArgs_fits run.ok.store (run.ok.args checked (run.width ▸ got)) params passedIs
 
+/-- At a typed visit of a call, an argument whose evaluated value is a slice cannot have a
+reference parameter type. -/
+public theorem Typed.call_not_ref_of_slice {ctx : Ctx} {callee : Callee} {sig : Sig}
+    {args : List Atom} {st : State} {vals : List Val}
+    (typed : Typed ctx ⟨.call callee sig args, st⟩)
+    (got : args.mapM (Atom.eval ctx.width st.cells) = some vals)
+    {k : Nat} {ex : Bool} {target : Ty} {a' : Path} {s' n' : Nat}
+    (hty : sig.params[k]? = some (.ref ex target))
+    (hs : vals[k]? = some (.slice a' s' n')) : False := by
+  obtain ⟨w, _, run, typedCall⟩ := typed
+  obtain ⟨-, checked⟩ := Lower.Sim.typed_call typedCall
+  let rec go : ∀ {tys : List Ty} {vs : List Val} {i : Nat},
+      Each (fun ty v => ValOk w.tys w.tys.length ty v w.check.width) tys vs →
+        tys[i]? = some (.ref ex target) → vs[i]? = some (.slice a' s' n') → False
+    | _ :: _, _ :: _, 0, ⟨h, _⟩, rfl, rfl => by
+      dsimp only at h
+      rw [valOk_ref (by simp [Lower.Ty.holdsRef])] at h
+      rcases h with h | ⟨_, _, _, _, eq, _⟩
+      · simp [RefOk] at h
+      · cases eq
+    | _ :: _, _ :: _, _ + 1, ⟨_, rest⟩, ht, hv => go rest ht hv
+  exact go (run.ok.args checked (run.width ▸ got)) hty hs
+
 private theorem checkArgs_at {ctx : Check.Ctx} :
     ∀ {tys : List Ty} {args : List Atom},
       Check.checkArgs ctx tys args = .ok () →

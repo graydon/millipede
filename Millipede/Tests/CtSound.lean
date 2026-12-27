@@ -102,17 +102,17 @@ example :
 
 -- Negative tests: `ctCheck` rejects secret branches, secret array indices, and secret `div`.
 example :
-    (ctCheck ⟨emptyLabels, true⟩ [⟨true, false⟩] false
+    (ctCheck ⟨emptyLabels, .leaf true⟩ [⟨.leaf true, false⟩] false
       (.ite (.var 0) (.atom (.lit .u64 1)) (.atom (.lit .u64 0)))).isOk = false := by
   with_unfolding_all decide
 
 example :
-    (ctCheck ⟨emptyLabels, true⟩ [⟨true, false⟩, ⟨true, false⟩] false
+    (ctCheck ⟨emptyLabels, .leaf true⟩ [⟨.leaf true, false⟩, ⟨.leaf true, false⟩] false
       (.read (.index (.var 1) (.var 0)))).isOk = false := by
   with_unfolding_all decide
 
 example :
-    (ctCheck ⟨emptyLabels, true⟩ [⟨false, false⟩, ⟨true, false⟩] false
+    (ctCheck ⟨emptyLabels, .leaf true⟩ [⟨.leaf false, false⟩, ⟨.leaf true, false⟩] false
       (.bin .div .u64 (.var 1) (.var 0))).isOk = false := by
   with_unfolding_all decide
 

@@ -1072,6 +1072,11 @@ def checkLabels (input : LabelInput) : SliceM Labelled := do
 
 /-! ## The labels Core's check reads -/
 
+/-- Convert a `LabelSigTree` to Core's `SigLabelTree`. -/
+partial def toCoreSigTree : LabelSigTree → Core.SigLabelTree
+  | .leaf c vars => .leaf { secret := c.isSome, vars }
+  | .node c vars fs => .node { secret := c.isSome, vars } (fs.map toCoreSigTree)
+
 /-- The labels of a function or extern as Core's label check reads them, from its declaration: a
 label is secret when its constant part is above the least label, and it keeps its label variables.
 The capability parameters, which Core does not have, are left out, and a `Unit` result is secret,
@@ -1080,12 +1085,18 @@ def coreLabels (decl : FnDecl) : FnLabels :=
   let sig := decl.labels
   let caps := decl.caps.params.map (·.1)
   let surface := List.range (decl.params.length + caps.length)
+  let coreIndices := surface.filter (!caps.contains ·)
   let params : List SigLabel :=
-    (surface.filter (!caps.contains ·)).map fun k =>
+    coreIndices.map fun k =>
       { secret := (sig.params[k]?.getD none).isSome, vars := sig.paramVars[k]?.getD [] }
+  let paramTrees : List (Option Core.SigLabelTree) :=
+    coreIndices.map fun k => (sig.paramTrees[k]?.join).map toCoreSigTree
+  let resultTree : Option Core.SigLabelTree :=
+    if decl.sig.result == .unit then none else sig.resultTree.map toCoreSigTree
   { vars := sig.vars.length, params, finals := LabelCheck.exclusiveLabels decl.sig.params params,
     result := { secret := sig.result.isSome || decl.sig.result == .unit, vars := sig.resultVars },
-    effectful := decl.effectful, slices := decl.sig.params.map Inline.isSlice }
+    effectful := decl.effectful, slices := decl.sig.params.map Inline.isSlice,
+    paramTrees, finalTrees := LabelCheck.exclusiveLabels decl.sig.params paramTrees, resultTree }
 
 /-- What Core's label check reads of the function `info`, or none when its label check did not
 walk it: its labels, and those of each function and extern its Core term calls, found among the
@@ -1164,18 +1175,18 @@ def auditConstantTime (env : Environment) (roots : List Name) : Except String (L
         throw s!"`{fn}` operates on secret data but was not checked with `mp.constantTime`"
       if let some lfn := findLocal? env fn then
         if let some info := lfn.body.labels then
-          if !info.releases && !info.perField then
+          if !info.releases then
             let labels : Core.Callee → Option Core.FnLabels := fun c => info.callees.lookup c
             for inst in LabelCheck.instantiations info.own.vars do
               let instFn := fun v => inst.getD v false
-              let params := info.own.params.map (·.at instFn)
-              let result := info.own.result.at instFn
+              let params := info.own.paramTreesList.map (·.at instFn)
+              let result := info.own.resTree.at instFn
               match LabelCheck.ctCheck ⟨labels, result⟩
                   (LabelCheck.entryCells lfn.body.sig.params params) false lfn.body.body with
               | .ok _ => pure ()
               | .error (.refuse reason) =>
                 throw s!"`{fn}` failed Core `ctCheck`: {reason}"
-              | .error (.raise _) =>
+              | .error (.raise _ _ _) =>
                 throw s!"`{fn}` failed Core `ctCheck`: a parameter would need a secret label"
       audited := audited.push fn
   return audited.toList

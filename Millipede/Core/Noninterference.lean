@@ -16,22 +16,42 @@ accepts noninterfere.
 
 namespace Millipede.Core.Noninterference
 
-/-- The labels of a call, with `true` for secret, at one instantiation of the callee's label
+mutual
+/-- Whether two values agree where `tree` says public: at a leaf, equal when not secret; at a
+node whose fields are not all secret, equal on every public field when both are aggregates, and
+equal otherwise. This is a `Prop`. -/
+@[expose] public def ValAgree : LabelTree → Val → Val → Prop
+  | .leaf s, v₁, v₂ => s = false → v₁ = v₂
+  | .node s fs, v₁, v₂ =>
+    LabelTree.allSecret (.node s fs) = false →
+      match v₁, v₂ with
+      | .agg es₁, .agg es₂ => ValAgreeList fs es₁ es₂
+      | _, _ => v₁ = v₂
+/-- Pointwise agreement of aggregate fields against a list of field label trees. -/
+@[expose] public def ValAgreeList : List LabelTree → List Val → List Val → Prop
+  | [], es₁, es₂ => es₁ = es₂
+  | f :: fs, e₁ :: es₁, e₂ :: es₂ => ValAgree f e₁ e₂ ∧ ValAgreeList fs es₁ es₂
+  | _ :: _, es₁, es₂ => es₁ = es₂
+end
+
+/-- The labels of a call, with per-field trees, at one instantiation of the callee's label
 variables. This is data. -/
 public structure CallLabels where
-  /-- whether each parameter is secret, in order -/
-  params : List Bool
-  /-- whether the final value of each exclusive reference or slice parameter is secret, in order -/
-  finals : List Bool
-  /-- whether the result is secret -/
-  result : Bool
+  /-- label tree of each parameter, in order -/
+  params : List LabelTree
+  /-- label tree of the final value of each exclusive reference or slice parameter, in order -/
+  finals : List LabelTree
+  /-- label tree of the result -/
+  result : LabelTree
   /-- whether each parameter is a slice, whose length is public -/
   slices : List Bool
 
 /-- The labels of a call of a function with labels `labels` at the instantiation `inst`. -/
 @[expose] public def _root_.Millipede.Core.FnLabels.at (labels : FnLabels) (inst : Nat → Bool) : CallLabels :=
-  { params := labels.params.map (·.at inst), finals := labels.finals.map (·.at inst),
-    result := labels.result.at inst, slices := labels.slices }
+  { params := labels.paramTreesList.map (·.at inst),
+    finals := labels.finalTreesList.map (·.at inst),
+    result := labels.resTree.at inst,
+    slices := labels.slices }
 
 /-- What Core calls for an extern name. -/
 @[expose] public def calleeOf : ExternName → Callee
@@ -76,9 +96,10 @@ same public part get the same answer when the answer is public. -/
       publicCall labels c₁ = publicCall labels c₂ →
       answerPublic labels c₁.name = true → o₁ w₁ c₁ = o₂ w₂ c₂
 
-/-- Two lists of values agree where the labels say public. -/
-@[expose] public def PublicAgree (secret : List Bool) (vs₁ vs₂ : List Val) : Prop :=
-  vs₁.length = vs₂.length ∧ ∀ k : Nat, secret[k]? = some false → vs₁[k]? = vs₂[k]?
+/-- Two lists of values agree where the label trees say public. -/
+@[expose] public def PublicAgree (trees : List LabelTree) (vs₁ vs₂ : List Val) : Prop :=
+  vs₁.length = vs₂.length ∧
+    ∀ k : Nat, ∀ t, trees[k]? = some t → ∀ v₁ v₂, vs₁[k]? = some v₁ → vs₂[k]? = some v₂ → ValAgree t v₁ v₂
 
 /-- Two lists of values agree in shape where `slices` marks a slice: two arrays there have the same
 length, which an observer sees even when the elements are secret. -/
