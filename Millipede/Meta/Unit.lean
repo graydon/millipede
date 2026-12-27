@@ -246,6 +246,48 @@ public theorem ite_str_neg {α : Type} {a b : String} {x y : α} (h : a ≠ b) :
     (if a = b then x else y) = y :=
   ite_eq_right h
 
+/-- Pointwise agreement of base spec maps is preserved by `unitExtendSpecs`. -/
+theorem extendSpecs_pointwise (contracts : String → Core.Contract) (fns : List Core.Fn)
+    (b₁ b₂ : Core.Specs) (sym : String) (h : b₁ sym = b₂ sym) :
+    unitExtendSpecs contracts b₁ fns sym = unitExtendSpecs contracts b₂ fns sym := by
+  induction fns generalizing b₁ b₂ with
+  | nil => exact h
+  | cons g gs ih =>
+    apply ih
+    change (if sym = g.name then some (unitFnSpec contracts g) else b₁ sym) =
+      (if sym = g.name then some (unitFnSpec contracts g) else b₂ sym)
+    by_cases hg : sym = g.name
+    · simp [hg]
+    · simp [hg, h]
+
+/-- Extending `before` by `f :: fns` skips `f` at `sym` when `sym ≠ f.name`. -/
+public theorem extendSpecs_cons_ne (contracts : String → Core.Contract) (before : Core.Specs)
+    (f : Core.Fn) (fns : List Core.Fn) (sym : String) (hne : sym ≠ f.name) :
+    unitExtendSpecs contracts before (f :: fns) sym =
+      unitExtendSpecs contracts before fns sym :=
+  extendSpecs_pointwise contracts fns _ before sym (ite_str_neg hne)
+
+/-- Extending `before` by `f :: g :: fns` skips `g` at `sym` when `sym ≠ g.name`. -/
+public theorem extendSpecs_cons_eq_step (contracts : String → Core.Contract)
+    (before : Core.Specs) (f g : Core.Fn) (fns : List Core.Fn) (sym : String)
+    (hne : sym ≠ g.name) :
+    unitExtendSpecs contracts before (f :: g :: fns) sym =
+      unitExtendSpecs contracts before (f :: fns) sym :=
+  extendSpecs_pointwise contracts fns _ _ sym (ite_str_neg hne)
+
+/-- Extending `before` by `[f]` leaves `sym` unchanged when `sym ≠ f.name`. -/
+public theorem extendSpecs_single_ne (contracts : String → Core.Contract) (before : Core.Specs)
+    (f : Core.Fn) (sym : String) (hne : sym ≠ f.name) :
+    unitExtendSpecs contracts before [f] sym = before sym :=
+  ite_str_neg hne
+
+/-- Extending `before` by `[f]` maps `sym` to `some (unitFnSpec contracts f)` when
+`sym = f.name`. -/
+public theorem extendSpecs_single_eq (contracts : String → Core.Contract) (before : Core.Specs)
+    (f : Core.Fn) (sym : String) (heq : sym = f.name) :
+    unitExtendSpecs contracts before [f] sym = some (unitFnSpec contracts f) :=
+  ite_str_pos heq
+
 /-- A string in `xs` differs from a string absent from `xs`. -/
 public theorem ne_of_contains_false {xs : List String} {sym target : String}
     (hmem : xs.contains target = true) (hnot : (!xs.contains sym) = true) : sym ≠ target := by
@@ -581,6 +623,16 @@ def conjIntro : List Expr → TermElabM Expr
   | e :: es => do
     mkAppM ``And.intro #[e, ← conjIntro es]
 
+/-- Project all `total` components out of a right-nested conjunction `e` in O(N). -/
+def conjProjs (e : Expr) (total : Nat) : TermElabM (Array Expr) := do
+  if total == 0 then return #[]
+  let mut out := Array.mkEmpty total
+  let mut cur := e
+  for _ in [0 : total - 1] do
+    out := out.push (← mkAppM ``And.left #[cur])
+    cur ← mkAppM ``And.right #[cur]
+  return out.push cur
+
 /-- Project the `idx`-th component out of a right-nested conjunction of `total` components. -/
 partial def conjProj (e : Expr) (idx total : Nat) : TermElabM Expr := do
   if idx == 0 then
@@ -792,110 +844,156 @@ def proveSymNeInfo (pubListExpr : Expr) (privPrefix : String) (_sym hNotPub hNot
           (← mkEq (← mkAppM ``hasCharPrefix #[mkStrLit privPrefix, target]) (mkConst ``Bool.true))
     mkAppM ``ne_of_hasCharPrefix_false #[hMem, hNotPriv]
 
+/-- Prove `a ≠ b` for concrete `String` literals via kernel decidable inequality. -/
+def proveStrNe (a b : Expr) : TermElabM Expr := do
+  kernelDecideTrue (mkNot (← mkEq a b))
+
 /-- Build the nested `if sym = sᵢ then cᵢ else … else base` expression. -/
 def iteChainExpr (sym base : Expr) : List (String × Expr) → TermElabM Expr
   | [] => pure base
   | (s, c) :: rest => do
     mkAppM ``ite #[← mkEq sym (mkStrLit s), c, ← iteChainExpr sym base rest]
 
-/-- Prove `(if sym = s₀ then c₀ else … else base) = base` given `sym ≠ sᵢ` for each `sᵢ`. -/
-def peelIteChain (sym base : Expr) : List (String × Expr × Expr) → TermElabM Expr
-  | [] => mkEqRefl base
+/-- Precompute the suffix expressions of `iteChainExpr sym base items` in O(N). -/
+def iteTailsOf (sym base : Expr) (items : List (String × Expr)) : TermElabM (Array Expr) := do
+  let arr := items.toArray
+  let mut tails := Array.replicate (arr.size + 1) base
+  let mut cur := base
+  for i in [0 : arr.size] do
+    let idx := arr.size - 1 - i
+    let (s, c) := arr[idx]!
+    cur ← mkAppM ``ite #[← mkEq sym (mkStrLit s), c, cur]
+    tails := tails.set! idx cur
+  return tails
+
+/-- Prove `(if sym = s₀ then c₀ else … else base) = base` given `sym ≠ sᵢ` for each `sᵢ`, in
+O(N). -/
+def peelIteChain (sym base : Expr) : List (String × Expr × Expr) → TermElabM (Expr × Expr)
+  | [] => return (base, ← mkEqRefl base)
   | (s, c, hne) :: rest => do
-    let restLhs ← iteChainExpr sym base (rest.map fun (s', c', _) => (s', c'))
-    let step ← mkAppOptM ``ite_str_neg #[none, sym, mkStrLit s, c, restLhs, hne]
-    let restEq ← peelIteChain sym base rest
-    mkEqTrans step restEq
+    let (restLhs, restEq) ← peelIteChain sym base rest
+    let sLit := mkStrLit s
+    let lhs ← mkAppM ``ite #[← mkEq sym sLit, c, restLhs]
+    let step ← mkAppOptM ``ite_str_neg #[none, sym, sLit, c, restLhs, hne]
+    return (lhs, ← mkEqTrans step restEq)
 
-/-- Prove `(if sym = s₀ then c₀ else … else base) = hitC` when stopping at index `hitIdx`. -/
-def hitIteChain (sym base : Expr) (items : List (String × Expr)) (hitIdx : Nat) : TermElabM Expr :=
-  do
-  match items, hitIdx with
-  | [], _ =>
-    throwError "hitIteChain: index out of range"
-  | (s, c) :: rest, 0 =>
-    let restExpr ← iteChainExpr sym base rest
-    mkAppOptM ``ite_str_pos #[none, sym, mkStrLit s, c, restExpr, ← mkEqRefl sym]
-  | (s, c) :: rest, idx + 1 =>
-    let hne ← kernelDecideTrue (mkNot (← mkEq sym (mkStrLit s)))
-    let restExpr ← iteChainExpr sym base rest
-    let step ← mkAppOptM ``ite_str_neg #[none, sym, mkStrLit s, c, restExpr, hne]
-    mkEqTrans step (← hitIteChain sym base rest idx)
+/-- Prove `(if sym = s₀ then c₀ else … else base) = hitC` when stopping at index `hitIdx`, using
+precomputed suffix expressions `iteTails`. -/
+def hitIteChain (sym : Expr) (items : Array (String × Expr)) (iteTails : Array Expr)
+    (hitIdx : Nat) : TermElabM Expr := do
+  let mut acc : Option (Expr × Expr) := none
+  for i in [0 : hitIdx + 1] do
+    let idx := hitIdx - i
+    let (s, c) := items[idx]!
+    let sLit := mkStrLit s
+    let restExpr := iteTails[idx + 1]!
+    match acc with
+    | none =>
+      let eq ← mkAppOptM ``ite_str_pos #[none, sym, sLit, c, restExpr, ← mkEqRefl sym]
+      acc := some (iteTails[idx]!, eq)
+    | some (_, tailEq) =>
+      let hne ← proveStrNe sym sLit
+      let step ← mkAppOptM ``ite_str_neg #[none, sym, sLit, c, restExpr, hne]
+      acc := some (iteTails[idx]!, ← mkEqTrans step tailEq)
+  match acc with
+  | some (_, eq) => return eq
+  | none => throwError "hitIteChain: index out of range"
 
-/-- Peel `unitExtendSpecs contracts before cores sym`: either stop at `target? = some s`
-returning `some (fnSpec contracts core)` (or `some coreSpec` when `hCovers? = some hCovers`), or
-peel all `cores` down to `before sym` using `hNeStrs?`. -/
-partial def peelExtendSpecs (contracts before sym : Expr) (cores : List (LocalFn × Expr))
-    (totalFns : Nat) (baseProof : Expr) (hCovers? : Option Expr) (target? : Option String)
-    (hNeStrs? : Option (List Expr)) : TermElabM Expr := do
-  match cores with
-  | [] =>
-    let lhs :=
-      mkApp4 (mkConst ``unitExtendSpecs) contracts before (← mkListLit (mkConst ``Core.Fn) []) sym
-    mkEqTrans (← kernelEqRefl lhs (mkApp before sym)) baseProof
-  | _ =>
-    let init := cores.dropLast
-    let (lastInfo, lastCore) := cores.getLast!
-    let initList ← mkListLit (mkConst ``Core.Fn) (init.map (·.2))
-    let fullList ← mkListLit (mkConst ``Core.Fn) (cores.map (·.2))
-    let snocEq := mkApp5 (mkConst ``extendSpecs_snoc) contracts before initList lastCore sym
-    let snocLhs := (← inferType snocEq).eq?.get!.2.1
-    let lhs := mkApp4 (mkConst ``unitExtendSpecs) contracts before fullList sym
-    let snocStep ← mkEqTrans (← kernelEqRefl lhs snocLhs) snocEq
-    let lastName := mkApp (mkConst ``Core.Fn.name) lastCore
-    let nameEqStr ← kernelEqRefl lastName (mkStrLit lastInfo.sym)
-    let someOptFn := mkApp (tc ``Option.some [.zero]) (tc ``Core.Spec)
-    let optSpecTy := mkApp (tc ``Option [.zero]) (tc ``Core.Spec)
-    let posVal := mkApp someOptFn (mkApp2 (tc ``unitFnSpec) contracts lastCore)
-    let negVal := mkApp4 (tc ``unitExtendSpecs) contracts before initList sym
-    if target? == some lastInfo.sym then
-      let symEqName ← kernelEqRefl sym lastName
-      let posStep ←
-        mkAppOptM ``ite_str_pos
-            #[some optSpecTy, some sym, some lastName, some posVal, some negVal, some symEqName]
-      let out ← mkEqTrans snocStep posStep
-      match hCovers? with
-      | none =>
-        let hcSym ← mkCongrArg contracts (← mkEqSymm symEqName)
-        let spEq ← mkAppM ``fnSpec_eq_of #[← mkEqRefl (mkApp (tc ``Core.Fn.sig) lastCore), hcSym]
-        let someEq ← mkAppM ``congrArg #[someOptFn, spEq]
-        mkEqTrans out (← mkEqTrans (← kernelEqRefl (← eqRhsOf out) (← eqLhsOf someEq)) someEq)
-      | some hCovers =>
-        let specExpr := tc (lastInfo.name ++ `coreSpec)
-        let sigEq ←
-          kernelEqRefl (mkApp (tc ``Core.Fn.sig) lastCore) (mkApp (tc ``Core.Spec.sig) specExpr)
-        let hc ← conjProj hCovers init.length totalFns
-        let hcName ← mkEqTrans (← mkCongrArg contracts nameEqStr) hc
-        let spEq ← mkAppM ``fnSpec_eq_of #[sigEq, hcName]
-        let someEq ← mkAppM ``congrArg #[someOptFn, spEq]
-        mkEqTrans out (← mkEqTrans (← kernelEqRefl (← eqRhsOf out) (← eqLhsOf someEq)) someEq)
-    else
-      let hNeStr ←
-        match hNeStrs? with
-        | some nes =>
-          pure nes[init.length]!
-        | none =>
-          kernelDecideTrue (mkNot (← mkEq sym (mkStrLit lastInfo.sym)))
-      let symNeName ← mkAppM ``ne_of_ne_eq #[hNeStr, ← mkEqSymm nameEqStr]
-      let negStep ←
-        mkAppOptM ``ite_str_neg
-            #[some optSpecTy, some sym, some lastName, some posVal, some negVal, some symNeName]
-      let tailEq ←
-        peelExtendSpecs contracts before sym init totalFns baseProof hCovers? target? hNeStrs?
-      mkEqTrans (← mkEqTrans snocStep negStep) tailEq
+/-- Per-function precomputed expressions and proofs used across `UnitBridge`. -/
+structure UnitFnData where
+  info : LocalFn
+  core : Expr
+  typedProof : Expr
+  symLit : Expr
+  nameEqStr : Expr
+  sigEq : Expr
+  singleton : Expr
+  deriving Inhabited
+
+/-- Peel `unitExtendSpecs contracts before tailLists[0] sym = before sym` in O(N) using
+`extendSpecs_cons_ne` from the front. -/
+def peelExtendSpecsPreserves (contracts before sym : Expr) (fnData : Array UnitFnData)
+    (tailLists : Array Expr) (nes : Array Expr) : TermElabM Expr := do
+  let n := fnData.size
+  let mut acc ← mkEqRefl (mkApp before sym)
+  -- build from back (`n - 1` down to `0`) so each step rewrites `unitExtendSpecs c before (f :: rest) sym`
+  for i in [0 : n] do
+    let idx := n - 1 - i
+    let d := fnData[idx]!
+    let symNeName ← mkAppM ``ne_of_ne_eq #[nes[idx]!, ← mkEqSymm d.nameEqStr]
+    let step :=
+      mkApp6 (tc ``extendSpecs_cons_ne) contracts before d.core tailLists[idx + 1]! sym symNeName
+    acc ← mkEqTrans step acc
+  return acc
+
+/-- Prove `unitExtendSpecs contracts before tailLists[0] sym = some { sig := sigExpr, contract :=
+contracts sym }` for `fnData[hitIdx]` in O(N) without rebuilding list literals. -/
+def peelExtendSpecsSelf (contracts before : Expr) (fnData : Array UnitFnData)
+    (tailLists : Array Expr) (hitIdx : Nat) (sigEqTarget : Expr) :
+    TermElabM Expr := do
+  let dHit := fnData[hitIdx]!
+  let sym := dHit.symLit
+  let n := fnData.size
+  -- 1. Close `[dHit.core]` with `extendSpecs_single_eq`
+  let symEqName ← mkEqSymm dHit.nameEqStr
+  let mut acc :=
+    mkApp5 (tc ``extendSpecs_single_eq) contracts before dHit.core sym symEqName
+  -- 2. Peel elements after `hitIdx` (`n - 1` down to `hitIdx + 1`) with `extendSpecs_cons_eq_step`
+  let mut curTail := tailLists[n]!
+  for i in [hitIdx + 1 : n] do
+    let idx := hitIdx + 1 + (n - 1 - i)
+    let d := fnData[idx]!
+    let hne ← proveStrNe sym d.symLit
+    let symNeName ← mkAppM ``ne_of_ne_eq #[hne, ← mkEqSymm d.nameEqStr]
+    let step :=
+      mkApp7 (tc ``extendSpecs_cons_eq_step) contracts before dHit.core d.core curTail sym symNeName
+    acc ← mkEqTrans step acc
+    curTail := tailLists[idx]!
+  -- 3. Peel elements before `hitIdx` (`hitIdx - 1` down to `0`) with `extendSpecs_cons_ne`
+  for i in [0 : hitIdx] do
+    let idx := hitIdx - 1 - i
+    let d := fnData[idx]!
+    let hne ← proveStrNe sym d.symLit
+    let symNeName ← mkAppM ``ne_of_ne_eq #[hne, ← mkEqSymm d.nameEqStr]
+    let step :=
+      mkApp6 (tc ``extendSpecs_cons_ne) contracts before d.core tailLists[idx + 1]! sym symNeName
+    acc ← mkEqTrans step acc
+  -- 4. Align `unitFnSpec contracts dHit.core` with `{ sig := sigExpr, contract := contracts sym }`
+  let someOptFn := mkApp (tc ``Option.some [.zero]) (tc ``Core.Spec)
+  let spEq ←
+    mkAppM ``fnSpec_eq_of #[sigEqTarget, ← mkEqRefl (mkApp contracts sym)]
+  let someEq ← mkAppM ``congrArg #[someOptFn, spEq]
+  let aligned ← mkEqTrans (← kernelEqRefl (← eqRhsOf acc) (← eqLhsOf someEq)) someEq
+  mkEqTrans acc aligned
+
+/-- Peel `specsChain[curIdx] cSym` down to `specsChain[stopIdx] cSym` using `extendSpecs_single_ne`.
+-/
+def peelSingleChainNe (contracts cSym : Expr) (fnData : Array UnitFnData)
+    (specsChain : Array Expr) (curIdx stopIdx : Nat) (baseProof : Expr) : TermElabM Expr := do
+  let mut acc := baseProof
+  for k in [stopIdx : curIdx] do
+    let d := fnData[k]!
+    let hne ← proveStrNe cSym d.symLit
+    let symNeName ← mkAppM ``ne_of_ne_eq #[hne, ← mkEqSymm d.nameEqStr]
+    let step :=
+      mkApp5 (tc ``extendSpecs_single_ne) contracts specsChain[k]! d.core cSym symNeName
+    acc ← mkEqTrans step acc
+  return acc
 
 /-- Prove `∀ sym sp, info.specs sym = some sp → unitCalleeSpecs core callees sym = some sp`
-for function `info` at index `idx` of `allCores`, returning `none` if any Millipede callee is
-missing from `core.body.callees` or from `prevCores ++ imports`. -/
-def proveSubSpecs (contracts impSpecsExpr importsExpr core : Expr) (info : LocalFn)
-    (prevCores : List (LocalFn × Expr)) (totalFns : Nat)
-    (imports : List (String × Core.Sig × FnDecl)) (hCovers hImpContracts : Expr) :
+for function `curIdx` of `fnData`, returning `none` if any Millipede callee is missing from
+`core.body.callees` or from `fnData[0..curIdx)` ++ `imports`. -/
+def proveSubSpecs (contracts importsExpr : Expr) (fnData : Array UnitFnData)
+    (specsChain : Array Expr) (fnIndex : Std.HashMap String Nat)
+    (impIndex : Std.HashMap String Nat) (curIdx : Nat)
+    (imports : List (String × Core.Sig × FnDecl)) (hCoversProjs hImpCProjs : Array Expr) :
     TermElabM (Option Expr) := do
   let env ← getEnv
+  let d := fnData[curIdx]!
+  let info := d.info
+  let core := d.core
   let fnCallees := info.callees.filter fun c => (findFn? env c).all (·.extern?.isNone)
-  let calleesMap :=
-    mkApp3 (tc ``unitExtendSpecs) contracts impSpecsExpr
-      (← mkListLit (tc ``Core.Fn) (prevCores.map (·.2)))
+  let calleesMap := specsChain[curIdx]!
   let targetSpecs := mkApp2 (tc ``unitCalleeSpecs) core calleesMap
   let entries ←
     fnCallees.mapM fun cName => do
@@ -903,7 +1001,7 @@ def proveSubSpecs (contracts impSpecsExpr importsExpr core : Expr) (info : Local
         unless info.body.body.callees.contains cDecl.sym do
           return none
         return some cDecl
-  let mut steps : List (FnDecl × Expr) := []
+  let mut steps : Array (FnDecl × Expr) := #[]
   for entry? in entries do
     let some cDecl := entry? | return none
     let cSym := mkStrLit cDecl.sym
@@ -913,10 +1011,22 @@ def proveSubSpecs (contracts impSpecsExpr importsExpr core : Expr) (info : Local
             mkAppM ``Membership.mem
                 #[mkApp (tc ``Core.Exp.callees) (mkApp (tc ``Core.Fn.body) core), cSym])
     let hCallee ←
-      if prevCores.any (·.1.sym == cDecl.sym) then
-        peelExtendSpecs contracts impSpecsExpr cSym prevCores totalFns
-            (← mkEqRefl (mkApp impSpecsExpr cSym)) (some hCovers) (some cDecl.sym) none
-      else if let some impIdx := imports.findIdx? (·.1 == cDecl.sym) then
+      if let some j := fnIndex.get? cDecl.sym then
+        if j < curIdx then
+          let dj := fnData[j]!
+          let symEqName ← mkEqSymm dj.nameEqStr
+          let hitEq :=
+            mkApp5 (tc ``extendSpecs_single_eq) contracts specsChain[j]! dj.core cSym symEqName
+          let hcName ← mkEqTrans (← mkCongrArg contracts dj.nameEqStr) hCoversProjs[j]!
+          let spEq ← mkAppM ``fnSpec_eq_of #[dj.sigEq, hcName]
+          let someOptFn := mkApp (tc ``Option.some [.zero]) (tc ``Core.Spec)
+          let someEq ← mkAppM ``congrArg #[someOptFn, spEq]
+          let baseProof ←
+            mkEqTrans hitEq (← mkEqTrans (← kernelEqRefl (← eqRhsOf hitEq) (← eqLhsOf someEq)) someEq)
+          peelSingleChainNe contracts cSym fnData specsChain curIdx (j + 1) baseProof
+        else
+          return none
+      else if let some impIdx := impIndex.get? cDecl.sym then
         let (_, impSig, impDecl) := imports[impIdx]!
         let hLookup ←
           kernelEqRefl (← mkAppM ``List.lookup #[cSym, importsExpr])
@@ -926,17 +1036,16 @@ def proveSubSpecs (contracts impSpecsExpr importsExpr core : Expr) (info : Local
               #[some contracts, some importsExpr, some cSym, some (toExpr impSig), some hLookup]
         let cSpecExpr := tc (impDecl.name ++ `coreSpec)
         let sigEq ← kernelEqRefl (toExpr impSig) (mkApp (tc ``Core.Spec.sig) cSpecExpr)
-        let hc ← conjProj hImpContracts impIdx imports.length
-        let spEq ← mkAppM ``fnSpec_eq_of #[sigEq, hc]
+        let spEq ← mkAppM ``fnSpec_eq_of #[sigEq, hImpCProjs[impIdx]!]
         let someEq ← mkAppM ``congrArg #[mkApp (tc ``Option.some [.zero]) (tc ``Core.Spec), spEq]
         let baseProof ←
           mkEqTrans hImpLookup
               (← mkEqTrans (← kernelEqRefl (← eqRhsOf hImpLookup) (← eqLhsOf someEq)) someEq)
-        peelExtendSpecs contracts impSpecsExpr cSym prevCores totalFns baseProof none none none
+        peelSingleChainNe contracts cSym fnData specsChain curIdx 0 baseProof
       else
         return none
     let here ← mkAppM ``calleeSpecs_of_mem #[hMem, hCallee]
-    steps := steps ++ [(cDecl, here)]
+    steps := steps.push (cDecl, here)
   let baseVal ←
     withLocalDeclD `__mp_sym (tc ``String) fun sym =>
         withLocalDeclD `__mp_sp (tc ``Core.Spec) fun sp => do
@@ -951,7 +1060,8 @@ def proveSubSpecs (contracts impSpecsExpr importsExpr core : Expr) (info : Local
   let mut accFun ←
     withLocalDeclD `__mp_sym (tc ``String) fun sym => do
         mkLambdaFVars #[sym] (← mkAppOptM ``Option.none #[tc ``Core.Spec])
-  for (cDecl, here) in steps.reverse do
+  for i in [0 : steps.size] do
+    let (cDecl, here) := steps[steps.size - 1 - i]!
     let cSym := mkStrLit cDecl.sym
     let cSpecExpr := tc (cDecl.name ++ `coreSpec)
     accProof ←
@@ -974,59 +1084,43 @@ def proveSubSpecs (contracts impSpecsExpr importsExpr core : Expr) (info : Local
     return none
   return some (← mkExpectedTypeHint accProof goalTy)
 
-/-- Prove `UnitFnsRealize width contracts (unitExtendSpecs contracts impSpecs prevCores)
-restCores` from the typed and realized functions of the module. -/
+/-- Prove `UnitFnsRealize width contracts specsChain[curIdx] tailLists[curIdx]` in O(N + E)
+without rebuilding list literals or re-checking `UnitFnsRealize` at `.all` transparency. -/
 partial def proveFnsRealize (width contracts impSpecsExpr importsExpr : Expr)
-    (prevCores restCores : List (LocalFn × Expr × Expr)) (totalFns : Nat)
-    (imports : List (String × Core.Sig × FnDecl)) (hCovers hImpContracts : Expr) :
+    (fnData : Array UnitFnData) (tailLists specsChain : Array Expr)
+    (fnIndex impIndex : Std.HashMap String Nat) (curIdx : Nat)
+    (imports : List (String × Core.Sig × FnDecl)) (hCoversProjs hImpCProjs : Array Expr) :
     TermElabM (Option Expr) := do
-  match restCores with
-  | [] =>
-    let callees :=
-      mkApp3 (tc ``unitExtendSpecs) contracts impSpecsExpr
-        (← mkListLit (tc ``Core.Fn) (prevCores.map (·.2.1)))
-    return some (mkApp3 (tc ``fnsRealize_nil) width contracts callees)
-  | (info, core, typedProof) :: tail =>
-    let prevPairs := prevCores.map fun (a, b, _) => (a, b)
-    let some sub ←
-      proveSubSpecs contracts impSpecsExpr importsExpr core info prevPairs totalFns imports hCovers
-          hImpContracts | return none
-    let coreSpecExpr := tc (info.name ++ `coreSpec)
-    let realOrig :=
-      mkAppN (tc ``Core.Fn.realizes_of)
-        #[core, width, tc (info.name ++ `specs), coreSpecExpr,
-          mkApp (tc (info.name ++ `safe)) width, mkApp (tc (info.name ++ `contract)) width,
-          mkApp typedProof width]
-    let callees :=
-      mkApp3 (tc ``unitExtendSpecs) contracts impSpecsExpr
-        (← mkListLit (tc ``Core.Fn) (prevCores.map (·.2.1)))
-    let targetSpecs := mkApp2 (tc ``unitCalleeSpecs) core callees
-    let sigEq ←
-      kernelEqRefl (mkApp (tc ``Core.Fn.sig) core) (mkApp (tc ``Core.Spec.sig) coreSpecExpr)
-    let coreNameEq ← kernelEqRefl (mkApp (tc ``Core.Fn.name) core) (mkStrLit info.sym)
-    let hc ← conjProj hCovers prevCores.length totalFns
-    let hcName ← mkEqTrans (← mkCongrArg contracts coreNameEq) hc
-    let targetSpec := mkApp2 (tc ``unitFnSpec) contracts core
-    let sameSpec ← mkAppM ``fnSpec_eq_of #[sigEq, hcName]
-    let sameAligned ← mkEqTrans (← kernelEqRefl targetSpec (← eqLhsOf sameSpec)) sameSpec
-    let headReal :=
-      mkAppN (tc ``fnRealizes_of_equiv)
-        #[core, width, tc (info.name ++ `specs), targetSpecs, coreSpecExpr, targetSpec, realOrig,
-          sub, sameAligned]
-    let tailList ← mkListLit (tc ``Core.Fn) (tail.map (·.2.1))
-    let some tailReal ←
-      proveFnsRealize width contracts impSpecsExpr importsExpr
-          (prevCores ++ [(info, core, typedProof)]) tail totalFns imports hCovers
-          hImpContracts | return none
-    let stepCallee :=
-      mkApp3 (tc ``unitExtendSpecs) contracts callees (← mkListLit (tc ``Core.Fn) [core])
-    let stepAligned ←
-      kernelEqRefl (mkApp4 (tc ``UnitFnsRealize) width contracts stepCallee tailList)
-          (← inferType tailReal)
-    let tailAligned ← mkAppM ``Eq.mp #[← mkEqSymm stepAligned, tailReal]
-    return some
-        (mkAppN (tc ``fnsRealize_cons)
-          #[width, contracts, callees, core, tailList, headReal, tailAligned])
+  if curIdx == fnData.size then
+    return some (mkApp3 (tc ``fnsRealize_nil) width contracts specsChain[curIdx]!)
+  let d := fnData[curIdx]!
+  let info := d.info
+  let core := d.core
+  let some sub ←
+    proveSubSpecs contracts importsExpr fnData specsChain fnIndex impIndex curIdx
+        imports hCoversProjs hImpCProjs | return none
+  let coreSpecExpr := tc (info.name ++ `coreSpec)
+  let realOrig :=
+    mkAppN (tc ``Core.Fn.realizes_of)
+      #[core, width, tc (info.name ++ `specs), coreSpecExpr,
+        mkApp (tc (info.name ++ `safe)) width, mkApp (tc (info.name ++ `contract)) width,
+        mkApp d.typedProof width]
+  let callees := specsChain[curIdx]!
+  let targetSpecs := mkApp2 (tc ``unitCalleeSpecs) core callees
+  let hcName ← mkEqTrans (← mkCongrArg contracts d.nameEqStr) hCoversProjs[curIdx]!
+  let targetSpec := mkApp2 (tc ``unitFnSpec) contracts core
+  let sameSpec ← mkAppM ``fnSpec_eq_of #[d.sigEq, hcName]
+  let sameAligned ← mkEqTrans (← kernelEqRefl targetSpec (← eqLhsOf sameSpec)) sameSpec
+  let headReal :=
+    mkAppN (tc ``fnRealizes_of_equiv)
+      #[core, width, tc (info.name ++ `specs), targetSpecs, coreSpecExpr, targetSpec, realOrig,
+        sub, sameAligned]
+  let some tailReal ←
+    proveFnsRealize width contracts impSpecsExpr importsExpr fnData tailLists specsChain fnIndex
+        impIndex (curIdx + 1) imports hCoversProjs hImpCProjs | return none
+  return some
+      (mkAppN (tc ``fnsRealize_cons)
+        #[width, contracts, callees, core, tailLists[curIdx + 1]!, headReal, tailReal])
 
 /-- Emit the unit-level `Sources` bridge declarations under `prefixName` for `coreModule` and
 `fns` (whose symbols are already proved and concrete). Returns `none` if any function or import
@@ -1036,19 +1130,32 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr) (coreModule 
   let env ← getEnv
   unless (unprovedFns env).isEmpty && fns.all (·.generic.isEmpty) && coreModule.instances.isEmpty do
     return none
-  let mut typedPairs : List (LocalFn × Expr × Expr) := []
-  for info in fns do
+  let mut fnDataArr : Array UnitFnData := #[]
+  let mut fnIndex : Std.HashMap String Nat := {}
+  for (info, idx) in fns.zipIdx do
     if isPrivateName info.name && !info.sym.startsWith privPrefix then
       return none
     let some typedProof ← proveFnTyped? info | return none
-    typedPairs := typedPairs ++ [(info, tc (coreName env info.name), typedProof)]
+    let core := tc (coreName env info.name)
+    let symLit := mkStrLit info.sym
+    let nameEqStr ← kernelEqRefl (mkApp (tc ``Core.Fn.name) core) symLit
+    let coreSpecExpr := tc (info.name ++ `coreSpec)
+    let sigEq ←
+      kernelEqRefl (mkApp (tc ``Core.Fn.sig) core) (mkApp (tc ``Core.Spec.sig) coreSpecExpr)
+    let singleton ← mkListLit (tc ``Core.Fn) [core]
+    fnIndex := fnIndex.insert info.sym idx
+    fnDataArr :=
+      fnDataArr.push
+        { info, core, typedProof, symLit, nameEqStr, sigEq, singleton }
   let mut imports : List (String × Core.Sig × FnDecl) := []
+  let mut impIndex : Std.HashMap String Nat := {}
   for (impSym, impSig) in coreModule.imports do
     let some impDecl := findSymDecl? env impSym | return none
     unless
       impDecl.generic.isEmpty && impDecl.sig == impSig &&
         env.contains (impDecl.name ++ `coreSpec) do
       return none
+    impIndex := impIndex.insert impSym imports.length
     imports := imports ++ [(impSym, impSig, impDecl)]
   let names : List Name :=
     [prefixName ++ `coreModule, prefixName ++ `extendMeaning, prefixName ++ `extendSpecs,
@@ -1057,8 +1164,16 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr) (coreModule 
       prefixName ++ `extendSpecs_preserves, prefixName ++ `unit_realizes]
   unless names.all (!env.contains ·) do
     return none
+  let n := fnDataArr.size
+  let nilCoreList ← mkListLit (tc ``Core.Fn) []
+  let mut tailLists := Array.replicate (n + 1) nilCoreList
+  for i in [0 : n] do
+    let idx := n - 1 - i
+    let cons :=
+      mkApp3 (tc ``List.cons [.zero]) (tc ``Core.Fn) fnDataArr[idx]!.core tailLists[idx + 1]!
+    tailLists := tailLists.set! idx cons
   let mModName := mkPrivateName env (prefixName ++ `coreModule)
-  let coresExpr ← mkListLit (tc ``Core.Fn) (typedPairs.map (·.2.1))
+  let coresExpr := tailLists[0]!
   let importsExpr := toExpr coreModule.imports
   let mModVal :=
     mkApp4 (tc ``Core.Module.mk) (mkStrLit coreModule.name) coresExpr importsExpr
@@ -1129,13 +1244,14 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr) (coreModule 
                       pure
                           (info.sym, mkApp (tc ``Core.Spec.contract) (tc (info.name ++ `coreSpec)),
                             hne)
-                let peel ← peelIteChain sym (mkApp rest sym) nes
+                let (_, peel) ← peelIteChain sym (mkApp rest sym) nes
                 let lhs := mkApp2 (tc contractsName) rest sym
                 let body ← mkEqTrans (← kernelEqRefl lhs (← eqLhsOf peel)) peel
                 mkLambdaFVars #[rest, sym, hNotPub, hNotPriv] body
   addPublicTheorem contractsPresName contractsPresTy contractsPresVal
   -- `covers_of`
   let coversOfName := prefixName ++ `covers_of
+  let contractsItemsArr := contractsItems.toArray
   let coversOfTy ←
     withLocalDeclD `__mp_c contractMapTy fun c =>
         withLocalDeclD `__mp_rest contractMapTy fun rest => do
@@ -1160,7 +1276,7 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr) (coreModule 
           withLocalDeclD `__mp_h agreeTy fun hAgree => do
               let eqs ←
                 (fns.zipIdx).mapM fun (info, idx) => do
-                    let sLit := mkStrLit info.sym
+                    let sLit := fnDataArr[idx]!.symLit
                     let lhsDisj ← mkEq (← containsExpr sLit) (tc ``Bool.true)
                     let rhsDisj ← mkEq (← hasPrefExpr sLit) (tc ``Bool.true)
                     let hIn ←
@@ -1169,7 +1285,8 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr) (coreModule 
                       else
                         pure <| mkApp3 (tc ``Or.inr) lhsDisj rhsDisj (← kernelDecideTrue rhsDisj)
                     let h1 := mkApp2 hAgree sLit hIn
-                    let hHit ← hitIteChain sLit (mkApp rest sLit) contractsItems idx
+                    let iteTails ← iteTailsOf sLit (mkApp rest sLit) contractsItems
+                    let hHit ← hitIteChain sLit contractsItemsArr iteTails idx
                     let h2 ←
                       mkEqTrans
                           (← kernelEqRefl (mkApp2 (tc contractsName) rest sLit) (← eqLhsOf hHit))
@@ -1195,10 +1312,15 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr) (coreModule 
   let coversSelfVal ←
     withLocalDeclD `__mp_c contractMapTy fun c =>
         withLocalDeclD `__mp_h (mkApp (tc coversName) c) fun hCov => do
-          let projs ← pubInfos.mapM fun (_, idx) => conjProj hCov idx fns.length
+          let hCovProjs ← conjProjs hCov fns.length
+          let projs := pubInfos.map fun (_, idx) => hCovProjs[idx]!
           mkLambdaFVars #[c, hCov] (← conjIntro projs)
   addPublicTheorem coversSelfName coversSelfTy coversSelfVal
   -- `extendSpecs_self`
+  let pubSigEqs ←
+    pubInfos.mapM fun (info, idx) => do
+      let d := fnDataArr[idx]!
+      kernelEqRefl (mkApp (tc ``Core.Fn.sig) d.core) (tc (info.name ++ `sig))
   let extSpecsSelfName := prefixName ++ `extendSpecs_self
   let extSpecsSelfTy ←
     withLocalDeclD `__mp_c contractMapTy fun c =>
@@ -1213,13 +1335,11 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr) (coreModule 
   let extSpecsSelfVal ←
     withLocalDeclD `__mp_c contractMapTy fun c =>
         withLocalDeclD `__mp_b (tc ``Core.Specs) fun b => do
-          let corePairs := typedPairs.map fun (a, k, _) => (a, k)
           let eqs ←
-            pubInfos.mapM fun (info, _) => do
-                let sLit := mkStrLit info.sym
+            (pubInfos.zip pubSigEqs).mapM fun ((_, idx), sigEqTarget) => do
+                let sLit := fnDataArr[idx]!.symLit
                 let peelTop ←
-                  peelExtendSpecs c b sLit corePairs fns.length (← mkEqRefl (mkApp b sLit)) none
-                      (some info.sym) none
+                  peelExtendSpecsSelf c b fnDataArr tailLists idx sigEqTarget
                 let lhs := mkApp3 (tc extSpecsName) c b sLit
                 let aligned ← kernelEqRefl lhs (← eqLhsOf peelTop)
                 mkEqTrans aligned peelTop
@@ -1245,10 +1365,8 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr) (coreModule 
                 withLocalDeclD `__mp_npriv h2Ty fun hNotPriv => do
                   let nes ←
                     fns.mapM (proveSymNeInfo ifaceExportsExpr privPrefix sym hNotPub hNotPriv)
-                  let corePairs := typedPairs.map fun (a, k, _) => (a, k)
                   let peel ←
-                    peelExtendSpecs c b sym corePairs fns.length (← mkEqRefl (mkApp b sym)) none
-                        none (some nes)
+                    peelExtendSpecsPreserves c b sym fnDataArr tailLists nes.toArray
                   let lhs := mkApp3 (tc extSpecsName) c b sym
                   mkLambdaFVars #[c, b, sym, hNotPub, hNotPriv]
                       (← mkEqTrans (← kernelEqRefl lhs (← eqLhsOf peel)) peel)
@@ -1318,10 +1436,19 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr) (coreModule 
                         mkApp2 (tc ``Prod [.zero, .zero]) (tc ``String) (tc ``Core.Sig)
                       let importsListExpr := mkApp (tc ``Core.Module.imports) mMod
                       let impSpecsApp := mkApp2 (tc ``unitImportSpecs) c importsExpr
+                      let mut specsChain := Array.mkEmpty (n + 1)
+                      specsChain := specsChain.push impSpecsApp
+                      for i in [0 : n] do
+                        let prev := specsChain[i]!
+                        specsChain :=
+                          specsChain.push
+                            (mkApp3 (tc ``unitExtendSpecs) c prev fnDataArr[i]!.singleton)
+                      let hCoversProjs ← conjProjs hCov fns.length
+                      let hImpCProjs ← conjProjs hImpC imports.length
+                      let hImpSpProjs ← conjProjs hImpSp imports.length
                       let some fnsReal ←
-                        proveFnsRealize w c impSpecsApp importsExpr [] typedPairs fns.length imports
-                            hCov hImpC | return none
-                      let mut restImports : List (String × Core.Sig) := []
+                        proveFnsRealize w c impSpecsApp importsExpr fnDataArr tailLists specsChain
+                            fnIndex impIndex 0 imports hCoversProjs hImpCProjs | return none
                       let mut restExpr ← mkListLit impPairTy []
                       let mut accImp ←
                         withLocalDeclD `__mp_sym (tc ``String) fun sym =>
@@ -1340,13 +1467,12 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr) (coreModule 
                                         #[some (tc ``Core.Spec), some g, some sp, some hCast]
                                   mkLambdaFVars #[sym, sp, h] noConf
                       for ((impSym, impSig, _), idx) in (imports.zipIdx).reverse do
-                        let here ← conjProj hImpSp idx imports.length
+                        let here := hImpSpProjs[idx]!
+                        let newList :=
+                          mkApp3 (tc ``List.cons [.zero]) impPairTy (toExpr (impSym, impSig)) restExpr
                         let stepProof ←
                           withLocalDeclD `__mp_sym (tc ``String) fun sym =>
                               withLocalDeclD `__mp_sp (tc ``Core.Spec) fun sp => do
-                                let newList ←
-                                  mkListLit impPairTy
-                                      ((impSym, impSig) :: restImports |>.map toExpr)
                                 let lhsExpr := mkApp3 (tc ``unitImportSpecs) c newList sym
                                 let hTy ← mkEq lhsExpr (← mkAppM ``Option.some #[sp])
                                 withLocalDeclD `__mp_h hTy fun h => do
@@ -1357,8 +1483,7 @@ def publishUnitBridge (prefixName : Name) (ifaceExportsExpr : Expr) (coreModule 
                                             some (mkApp2 accImp sym sp), some h]
                                     mkLambdaFVars #[sym, sp, h] body
                         accImp := stepProof
-                        restImports := (impSym, impSig) :: restImports
-                        restExpr ← mkListLit impPairTy (restImports.map toExpr)
+                        restExpr := newList
                       let impGoalTy ←
                         withLocalDeclD `__mp_sym (tc ``String) fun sym =>
                             withLocalDeclD `__mp_sp (tc ``Core.Spec) fun sp => do

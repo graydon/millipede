@@ -38,27 +38,64 @@ outcome built from them. -/
 private theorem unbind_ok {α : Type} {r : Result α} {a : α} (h : unbind r = .ok a) : r = .ok a := by
   unfold unbind at h; split at h <;> simp_all [refuse]
 
+@[expose] public def checkMode (scope : Scope) (cells : List Cell) :
+    Option (List Bool) → Bool → Exp → Result Out
+  | none, pc, e => check scope cells pc e
+  | some lens, pc, e => checkLens scope cells lens pc e
+
+@[expose] public def checkArmsMode (scope : Scope) (cells : List Cell) :
+    Option (List Bool) → Bool → ExpList → Result Out
+  | none, pc, arms => checkArms scope cells pc arms
+  | some lens, pc, arms => checkArmsLens scope cells lens pc arms
+
+@[expose] public def pushMode : Option (List Bool) → Bool → Option (List Bool)
+  | none, _ => none
+  | some lens, b => some (b :: lens)
+
+@[expose] public def refBoundMode (cells : List Cell) : Option (List Bool) → Exp → Bool
+  | none, _ => false
+  | some lens, bound => refBoundFixedLen cells lens bound
+
+public theorem checkMode_seq {scope : Scope} {cells : List Cell} {mode : Option (List Bool)}
+    {pc : Bool} {first second : Exp} {out : Out}
+    (h : checkMode scope cells mode pc (.seq first second) = .ok out) :
+    ∃ a b,
+      checkMode scope cells mode pc first = .ok a ∧
+        checkMode scope cells mode (pc || a.exit) second = .ok b ∧
+        out = .at pc b.tree (a.exit || b.exit) := by
+  cases mode <;> simp only [checkMode, check, checkLens] at h ⊢ <;>
+    (obtain ⟨a, ha, h⟩ := bind_eq_ok h; obtain ⟨b, hb, h⟩ := bind_eq_ok h;
+     exact ⟨a, b, ha, hb, (Except.ok.inj h).symm⟩)
+
 public theorem check_seq {scope : Scope} {cells : List Cell} {pc : Bool} {first second : Exp} {out : Out}
     (h : check scope cells pc (.seq first second) = .ok out) :
     ∃ a b,
       check scope cells pc first = .ok a ∧
         check scope cells (pc || a.exit) second = .ok b ∧
-        out = .at pc b.tree (a.exit || b.exit) := by
-  simp only [check] at h
-  obtain ⟨a, ha, h⟩ := bind_eq_ok h; obtain ⟨b, hb, h⟩ := bind_eq_ok h
-  exact ⟨a, b, ha, hb, (Except.ok.inj h).symm⟩
+        out = .at pc b.tree (a.exit || b.exit) :=
+  checkMode_seq (mode := none) h
 
-private theorem check_letIn_retry {scope : Scope} {cells : List Cell} {pc : Bool} {body : Exp} :
+public theorem checkLens_seq {scope : Scope} {cells : List Cell} {lens : List Bool} {pc : Bool}
+    {first second : Exp} {out : Out}
+    (h : checkLens scope cells lens pc (.seq first second) = .ok out) :
+    ∃ a b,
+      checkLens scope cells lens pc first = .ok a ∧
+        checkLens scope cells lens (pc || a.exit) second = .ok b ∧
+        out = .at pc b.tree (a.exit || b.exit) :=
+  checkMode_seq (mode := some lens) h
+
+private theorem checkMode_letIn_retry {scope : Scope} {cells : List Cell}
+    {mode : Option (List Bool)} {pc : Bool} {body : Exp} :
     ∀ {n : Nat} {t : LabelTree} {o : Out},
-      retryBody (fun t => check scope (⟨t, false⟩ :: cells) pc body) n t = .ok o →
+      retryBody (fun t => checkMode scope (⟨t, false⟩ :: cells) mode pc body) n t = .ok o →
         ∃ t', (∀ v₁ v₂, Noninterference.ValAgree t v₁ v₂ → Noninterference.ValAgree t' v₁ v₂) ∧
-          check scope (⟨t', false⟩ :: cells) pc body = .ok o
+          checkMode scope (⟨t', false⟩ :: cells) mode pc body = .ok o
   | 0, t, o, h => by
     simp only [retryBody] at h
     exact ⟨t, fun _ _ h => h, unbind_ok h⟩
   | n + 1, t, o, h => by
     simp only [retryBody] at h
-    rcases hbody : check scope (⟨t, false⟩ :: cells) pc body with err | out' <;>
+    rcases hbody : checkMode scope (⟨t, false⟩ :: cells) mode pc body with err | out' <;>
       simp only [hbody] at h
     · cases err with
       | raise idx sel need =>
@@ -67,12 +104,48 @@ private theorem check_letIn_retry {scope : Scope} {cells : List Cell} {pc : Bool
           simp only at h
           split at h
           · cases h
-          · obtain ⟨t', hmono, hres⟩ := check_letIn_retry h
+          · obtain ⟨t', hmono, hres⟩ := checkMode_letIn_retry h
             exact ⟨t', fun v₁ v₂ hv =>
               hmono v₁ v₂ (ValAgree.mono (LabelTree.le_raiseAt t sel need) hv), hres⟩
         | succ _ => simp [unbind] at h
       | refuse _ => simp [unbind] at h
     · cases h; exact ⟨t, fun _ _ h => h, hbody⟩
+
+public theorem checkMode_letIn {scope : Scope} {cells : List Cell} {mode : Option (List Bool)}
+    {pc : Bool} {ty : Ty} {bound body : Exp} {out : Out}
+    (h : checkMode scope cells mode pc (.letIn ty bound body) = .ok out) :
+    (∃ cell direct,
+        refBound cells bound = some (.ok (cell, direct)) ∧
+          checkMode scope (cell :: cells) (pushMode mode (refBoundMode cells mode bound)) pc body =
+            .ok out) ∨
+      (refBound cells bound = none ∧
+        ∃ b t o,
+          checkMode scope cells mode pc bound = .ok b ∧
+            (∀ v₁ v₂, Noninterference.ValAgree b.tree v₁ v₂ → Noninterference.ValAgree t v₁ v₂) ∧
+            checkMode scope (⟨t, false⟩ :: cells) (pushMode mode ty.isArr) (pc || b.exit) body =
+              .ok o ∧
+            out = .at pc o.tree (b.exit || o.exit)) := by
+  cases mode with
+  | none =>
+    simp only [checkMode, check] at h
+    split at h
+    · rename_i label hl; obtain ⟨⟨cell, direct⟩, hlabel, h⟩ := bind_eq_ok h
+      refine .inl ⟨cell, direct, by rw [hl, hlabel], ?_⟩
+      split at h <;> first | cases h | exact unbind_ok h
+    · rename_i hl; obtain ⟨b, hb, h⟩ := bind_eq_ok h
+      obtain ⟨o, ho, h⟩ := bind_eq_ok h
+      obtain ⟨t, hmono, hbody⟩ := checkMode_letIn_retry (mode := none) ho
+      exact .inr ⟨hl, b, t, o, hb, hmono, hbody, (Except.ok.inj h).symm⟩
+  | some lens =>
+    simp only [checkMode, checkLens] at h
+    split at h
+    · rename_i label hl; obtain ⟨⟨cell, direct⟩, hlabel, h⟩ := bind_eq_ok h
+      refine .inl ⟨cell, direct, by rw [hl, hlabel], ?_⟩
+      split at h <;> first | cases h | exact unbind_ok h
+    · rename_i hl; obtain ⟨b, hb, h⟩ := bind_eq_ok h
+      obtain ⟨o, ho, h⟩ := bind_eq_ok h
+      obtain ⟨t, hmono, hbody⟩ := checkMode_letIn_retry (mode := some (ty.isArr :: lens)) ho
+      exact .inr ⟨hl, b, t, o, hb, hmono, hbody, (Except.ok.inj h).symm⟩
 
 public theorem check_letIn {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Ty} {bound body : Exp}
     {out : Out} (h : check scope cells pc (.letIn ty bound body) = .ok out) :
@@ -84,31 +157,66 @@ public theorem check_letIn {scope : Scope} {cells : List Cell} {pc : Bool} {ty :
           check scope cells pc bound = .ok b ∧
             (∀ v₁ v₂, Noninterference.ValAgree b.tree v₁ v₂ → Noninterference.ValAgree t v₁ v₂) ∧
             check scope (⟨t, false⟩ :: cells) (pc || b.exit) body = .ok o ∧
-            out = .at pc o.tree (b.exit || o.exit)) := by
-  simp only [check] at h
-  split at h
-  · rename_i label hl; obtain ⟨⟨cell, direct⟩, hlabel, h⟩ := bind_eq_ok h
-    refine .inl ⟨cell, direct, by rw [hl, hlabel], ?_⟩
-    split at h <;>
-      first
-      | cases h
-      | exact unbind_ok h
-  · rename_i hl; obtain ⟨b, hb, h⟩ := bind_eq_ok h
-    obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    obtain ⟨t, hmono, hbody⟩ := check_letIn_retry ho
-    exact .inr ⟨hl, b, t, o, hb, hmono, hbody, (Except.ok.inj h).symm⟩
+            out = .at pc o.tree (b.exit || o.exit)) :=
+  checkMode_letIn (mode := none) h
+
+public theorem checkLens_letIn {scope : Scope} {cells : List Cell} {lens : List Bool} {pc : Bool}
+    {ty : Ty} {bound body : Exp} {out : Out}
+    (h : checkLens scope cells lens pc (.letIn ty bound body) = .ok out) :
+    (∃ cell direct,
+        refBound cells bound = some (.ok (cell, direct)) ∧
+          checkLens scope (cell :: cells) (refBoundFixedLen cells lens bound :: lens) pc body =
+            .ok out) ∨
+      (refBound cells bound = none ∧
+        ∃ b t o,
+          checkLens scope cells lens pc bound = .ok b ∧
+            (∀ v₁ v₂, Noninterference.ValAgree b.tree v₁ v₂ → Noninterference.ValAgree t v₁ v₂) ∧
+            checkLens scope (⟨t, false⟩ :: cells) (ty.isArr :: lens) (pc || b.exit) body = .ok o ∧
+            out = .at pc o.tree (b.exit || o.exit)) :=
+  checkMode_letIn (mode := some lens) h
+
+public theorem checkMode_assign {scope : Scope} {cells : List Cell} {mode : Option (List Bool)}
+    {pc : Bool} {p : Place} {rhs : Exp} {out : Out}
+    (h : checkMode scope cells mode pc (.assign p rhs) = .ok out) :
+    ∃ r l,
+      checkMode scope cells mode pc rhs = .ok r ∧
+        placeLabel cells p = .ok l ∧
+        LabelTree.le (r.tree.raise l.index) l.tree = true ∧ out = .at pc (.leaf false) r.exit := by
+  cases mode <;> simp only [checkMode, check, checkLens] at h ⊢ <;>
+    (obtain ⟨r, hr, h⟩ := bind_eq_ok h; obtain ⟨l, hl, h⟩ := bind_eq_ok h;
+     split at h
+     · split at h <;> cases h
+     · simp only [pure, Except.pure, Except.ok.injEq] at h
+       exact ⟨r, l, hr, hl, by simp_all, h.symm⟩)
 
 public theorem check_assign {scope : Scope} {cells : List Cell} {pc : Bool} {p : Place} {rhs : Exp}
     {out : Out} (h : check scope cells pc (.assign p rhs) = .ok out) :
     ∃ r l,
       check scope cells pc rhs = .ok r ∧
         placeLabel cells p = .ok l ∧
-        LabelTree.le (r.tree.raise l.index) l.tree = true ∧ out = .at pc (.leaf false) r.exit := by
-  simp only [check] at h
-  obtain ⟨r, hr, h⟩ := bind_eq_ok h; obtain ⟨l, hl, h⟩ := bind_eq_ok h
-  split at h
-  · split at h <;> cases h
-  · exact ⟨r, l, hr, hl, by simp_all, (Except.ok.inj h).symm⟩
+        LabelTree.le (r.tree.raise l.index) l.tree = true ∧ out = .at pc (.leaf false) r.exit :=
+  checkMode_assign (mode := none) h
+
+public theorem checkLens_assign {scope : Scope} {cells : List Cell} {lens : List Bool} {pc : Bool}
+    {p : Place} {rhs : Exp} {out : Out}
+    (h : checkLens scope cells lens pc (.assign p rhs) = .ok out) :
+    ∃ r l,
+      checkLens scope cells lens pc rhs = .ok r ∧
+        placeLabel cells p = .ok l ∧
+        LabelTree.le (r.tree.raise l.index) l.tree = true ∧ out = .at pc (.leaf false) r.exit :=
+  checkMode_assign (mode := some lens) h
+
+public theorem checkMode_ite {scope : Scope} {cells : List Cell} {mode : Option (List Bool)}
+    {pc : Bool} {c : Atom} {t e : Exp} {out : Out}
+    (h : checkMode scope cells mode pc (.ite c t e) = .ok out) :
+    ∃ lct ot oe,
+      atomLabel cells c = .ok lct ∧
+        checkMode scope cells mode (pc || lct.isSecret) t = .ok ot ∧
+        checkMode scope cells mode (pc || lct.isSecret) e = .ok oe ∧
+        out = .at pc ((ot.tree.join oe.tree).raise lct.isSecret) (ot.exit || oe.exit) := by
+  cases mode <;> simp only [checkMode, check, checkLens] at h ⊢ <;>
+    (obtain ⟨lct, hc, h⟩ := bind_eq_ok h; obtain ⟨ot, ht, h⟩ := bind_eq_ok h;
+     obtain ⟨oe, he, h⟩ := bind_eq_ok h; exact ⟨lct, ot, oe, hc, ht, he, (Except.ok.inj h).symm⟩)
 
 public theorem check_ite {scope : Scope} {cells : List Cell} {pc : Bool} {c : Atom} {t e : Exp} {out : Out}
     (h : check scope cells pc (.ite c t e) = .ok out) :
@@ -116,10 +224,30 @@ public theorem check_ite {scope : Scope} {cells : List Cell} {pc : Bool} {c : At
       atomLabel cells c = .ok lct ∧
         check scope cells (pc || lct.isSecret) t = .ok ot ∧
         check scope cells (pc || lct.isSecret) e = .ok oe ∧
-        out = .at pc ((ot.tree.join oe.tree).raise lct.isSecret) (ot.exit || oe.exit) := by
-  simp only [check] at h
-  obtain ⟨lct, hc, h⟩ := bind_eq_ok h; obtain ⟨ot, ht, h⟩ := bind_eq_ok h
-  obtain ⟨oe, he, h⟩ := bind_eq_ok h; exact ⟨lct, ot, oe, hc, ht, he, (Except.ok.inj h).symm⟩
+        out = .at pc ((ot.tree.join oe.tree).raise lct.isSecret) (ot.exit || oe.exit) :=
+  checkMode_ite (mode := none) h
+
+public theorem checkLens_ite {scope : Scope} {cells : List Cell} {lens : List Bool} {pc : Bool}
+    {c : Atom} {t e : Exp} {out : Out}
+    (h : checkLens scope cells lens pc (.ite c t e) = .ok out) :
+    ∃ lct ot oe,
+      atomLabel cells c = .ok lct ∧
+        checkLens scope cells lens (pc || lct.isSecret) t = .ok ot ∧
+        checkLens scope cells lens (pc || lct.isSecret) e = .ok oe ∧
+        out = .at pc ((ot.tree.join oe.tree).raise lct.isSecret) (ot.exit || oe.exit) :=
+  checkMode_ite (mode := some lens) h
+
+public theorem checkMode_matchEnum {scope : Scope} {cells : List Cell}
+    {mode : Option (List Bool)} {pc : Bool} {p : Place} {arms : ExpList} {out : Out}
+    (h : checkMode scope cells mode pc (.matchEnum p arms) = .ok out) :
+    ∃ l o,
+      placeLabel cells p = .ok l ∧
+        checkArmsMode scope (⟨.leaf (pc || l.tree.isSecret || l.index), false⟩ :: cells)
+          (pushMode mode false) (pc || l.tree.isSecret || l.index) arms = .ok o ∧
+        out = .at pc (o.tree.raise (pc || l.tree.isSecret || l.index)) o.exit := by
+  cases mode <;> simp only [checkMode, checkArmsMode, check, checkLens, pushMode] at h ⊢ <;>
+    (obtain ⟨l, hl, h⟩ := bind_eq_ok h; obtain ⟨o, ho, h⟩ := bind_eq_ok h;
+     exact ⟨l, o, hl, unbind_ok ho, (Except.ok.inj h).symm⟩)
 
 public theorem check_matchEnum {scope : Scope} {cells : List Cell} {pc : Bool} {p : Place} {arms : ExpList}
     {out : Out} (h : check scope cells pc (.matchEnum p arms) = .ok out) :
@@ -127,10 +255,30 @@ public theorem check_matchEnum {scope : Scope} {cells : List Cell} {pc : Bool} {
       placeLabel cells p = .ok l ∧
         checkArms scope (⟨.leaf (pc || l.tree.isSecret || l.index), false⟩ :: cells)
           (pc || l.tree.isSecret || l.index) arms = .ok o ∧
-        out = .at pc (o.tree.raise (pc || l.tree.isSecret || l.index)) o.exit := by
-  simp only [check] at h
-  obtain ⟨l, hl, h⟩ := bind_eq_ok h; obtain ⟨o, ho, h⟩ := bind_eq_ok h
-  exact ⟨l, o, hl, unbind_ok ho, (Except.ok.inj h).symm⟩
+        out = .at pc (o.tree.raise (pc || l.tree.isSecret || l.index)) o.exit :=
+  checkMode_matchEnum (mode := none) h
+
+public theorem checkLens_matchEnum {scope : Scope} {cells : List Cell} {lens : List Bool}
+    {pc : Bool} {p : Place} {arms : ExpList} {out : Out}
+    (h : checkLens scope cells lens pc (.matchEnum p arms) = .ok out) :
+    ∃ l o,
+      placeLabel cells p = .ok l ∧
+        checkArmsLens scope (⟨.leaf (pc || l.tree.isSecret || l.index), false⟩ :: cells)
+          (false :: lens) (pc || l.tree.isSecret || l.index) arms = .ok o ∧
+        out = .at pc (o.tree.raise (pc || l.tree.isSecret || l.index)) o.exit :=
+  checkMode_matchEnum (mode := some lens) h
+
+public theorem checkMode_switch {scope : Scope} {cells : List Cell} {mode : Option (List Bool)}
+    {pc : Bool} {a : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp} {out : Out}
+    (h : checkMode scope cells mode pc (.switch a cases arms dflt) = .ok out) :
+    ∃ lat oa od,
+      atomLabel cells a = .ok lat ∧
+        checkArmsMode scope cells mode (pc || lat.isSecret) arms = .ok oa ∧
+        checkMode scope cells mode (pc || lat.isSecret) dflt = .ok od ∧
+        out = .at pc ((oa.tree.join od.tree).raise lat.isSecret) (oa.exit || od.exit) := by
+  cases mode <;> simp only [checkMode, checkArmsMode, check, checkLens] at h ⊢ <;>
+    (obtain ⟨lat, ha, h⟩ := bind_eq_ok h; obtain ⟨oa, hoa, h⟩ := bind_eq_ok h;
+     obtain ⟨od, hod, h⟩ := bind_eq_ok h; exact ⟨lat, oa, od, ha, hoa, hod, (Except.ok.inj h).symm⟩)
 
 public theorem check_switch {scope : Scope} {cells : List Cell} {pc : Bool} {a : Atom} {cases : List Nat}
     {arms : ExpList} {dflt : Exp} {out : Out}
@@ -139,10 +287,41 @@ public theorem check_switch {scope : Scope} {cells : List Cell} {pc : Bool} {a :
       atomLabel cells a = .ok lat ∧
         checkArms scope cells (pc || lat.isSecret) arms = .ok oa ∧
         check scope cells (pc || lat.isSecret) dflt = .ok od ∧
-        out = .at pc ((oa.tree.join od.tree).raise lat.isSecret) (oa.exit || od.exit) := by
-  simp only [check] at h
-  obtain ⟨lat, ha, h⟩ := bind_eq_ok h; obtain ⟨oa, hoa, h⟩ := bind_eq_ok h
-  obtain ⟨od, hod, h⟩ := bind_eq_ok h; exact ⟨lat, oa, od, ha, hoa, hod, (Except.ok.inj h).symm⟩
+        out = .at pc ((oa.tree.join od.tree).raise lat.isSecret) (oa.exit || od.exit) :=
+  checkMode_switch (mode := none) (cases := cases) h
+
+public theorem checkLens_switch {scope : Scope} {cells : List Cell} {lens : List Bool} {pc : Bool}
+    {a : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp} {out : Out}
+    (h : checkLens scope cells lens pc (.switch a cases arms dflt) = .ok out) :
+    ∃ lat oa od,
+      atomLabel cells a = .ok lat ∧
+        checkArmsLens scope cells lens (pc || lat.isSecret) arms = .ok oa ∧
+        checkLens scope cells lens (pc || lat.isSecret) dflt = .ok od ∧
+        out = .at pc ((oa.tree.join od.tree).raise lat.isSecret) (oa.exit || od.exit) :=
+  checkMode_switch (mode := some lens) (cases := cases) h
+
+public theorem checkMode_loop {scope : Scope} {cells : List Cell} {mode : Option (List Bool)}
+    {pc : Bool} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp} {out : Out}
+    (h : checkMode scope cells mode pc (.loop ty lo hi limit body) = .ok out) :
+    ∃ llo lhi o,
+      atomLabel cells lo = .ok llo ∧
+        atomLabel cells hi = .ok lhi ∧
+        checkMode scope (⟨.leaf (pc || llo.isSecret || lhi.isSecret), false⟩ :: cells)
+          (pushMode mode false) (pc || llo.isSecret || lhi.isSecret) body = .ok o ∧
+        (out = .at pc (.leaf false) o.exit ∧ ((pc || llo.isSecret || lhi.isSecret) = false → o.exit = false) ∨
+          (pc || llo.isSecret || lhi.isSecret) = false ∧
+            ∃ o',
+              checkMode scope (⟨.leaf true, false⟩ :: cells) (pushMode mode false) true body = .ok o' ∧
+                out = .at pc (.leaf false) o'.exit) := by
+  cases mode <;> simp only [checkMode, check, checkLens, pushMode] at h ⊢ <;>
+    (obtain ⟨llo, hll, h⟩ := bind_eq_ok h; obtain ⟨lhi, hlh, h⟩ := bind_eq_ok h;
+     obtain ⟨o, ho, h⟩ := bind_eq_ok h;
+     split at h;
+     · obtain ⟨o', ho', h⟩ := bind_eq_ok h;
+       exact ⟨llo, lhi, o, hll, hlh, unbind_ok ho,
+         .inr ⟨by simp_all, o', unbind_ok ho', (Except.ok.inj h).symm⟩⟩;
+     · exact ⟨llo, lhi, o, hll, hlh, unbind_ok ho,
+         .inl ⟨(Except.ok.inj h).symm, fun hin => by cases hx : o.exit <;> simp_all⟩⟩)
 
 public theorem check_loop {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Scalar} {lo hi : Atom}
     {limit : Nat} {body : Exp} {out : Out}
@@ -156,56 +335,118 @@ public theorem check_loop {scope : Scope} {cells : List Cell} {pc : Bool} {ty : 
           (pc || llo.isSecret || lhi.isSecret) = false ∧
             ∃ o',
               check scope (⟨.leaf true, false⟩ :: cells) true body = .ok o' ∧
-                out = .at pc (.leaf false) o'.exit) := by
-  simp only [check] at h
-  obtain ⟨llo, hll, h⟩ := bind_eq_ok h; obtain ⟨lhi, hlh, h⟩ := bind_eq_ok h
-  obtain ⟨o, ho, h⟩ := bind_eq_ok h
-  split at h
-  · obtain ⟨o', ho', h⟩ := bind_eq_ok h
-    exact
-      ⟨llo, lhi, o, hll, hlh, unbind_ok ho,
-        .inr ⟨by simp_all, o', unbind_ok ho', (Except.ok.inj h).symm⟩⟩
-  · exact
-      ⟨llo, lhi, o, hll, hlh, unbind_ok ho,
-        .inl ⟨(Except.ok.inj h).symm, fun hin => by cases hx : o.exit <;> simp_all⟩⟩
+                out = .at pc (.leaf false) o'.exit) :=
+  checkMode_loop (mode := none) (ty := ty) (limit := limit) h
+
+public theorem checkLens_loop {scope : Scope} {cells : List Cell} {lens : List Bool} {pc : Bool}
+    {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp} {out : Out}
+    (h : checkLens scope cells lens pc (.loop ty lo hi limit body) = .ok out) :
+    ∃ llo lhi o,
+      atomLabel cells lo = .ok llo ∧
+        atomLabel cells hi = .ok lhi ∧
+        checkLens scope (⟨.leaf (pc || llo.isSecret || lhi.isSecret), false⟩ :: cells)
+          (false :: lens) (pc || llo.isSecret || lhi.isSecret) body = .ok o ∧
+        (out = .at pc (.leaf false) o.exit ∧ ((pc || llo.isSecret || lhi.isSecret) = false → o.exit = false) ∨
+          (pc || llo.isSecret || lhi.isSecret) = false ∧
+            ∃ o',
+              checkLens scope (⟨.leaf true, false⟩ :: cells) (false :: lens) true body = .ok o' ∧
+                out = .at pc (.leaf false) o'.exit) :=
+  checkMode_loop (mode := some lens) (ty := ty) (limit := limit) h
+
+public theorem checkMode_call {scope : Scope} {cells : List Cell} {mode : Option (List Bool)}
+    {pc : Bool} {callee : Callee} {sig : Sig} {args : List Atom} {out : Out}
+    (h : checkMode scope cells mode pc (.call callee sig args) = .ok out) :
+    ∃ value,
+      callLabel scope.labels cells pc callee sig args = .ok value ∧ out = .at pc value false := by
+  cases mode <;> simp only [checkMode, check, checkLens] at h ⊢ <;>
+    (obtain ⟨value, hv, h⟩ := bind_eq_ok h; exact ⟨value, hv, (Except.ok.inj h).symm⟩)
 
 public theorem check_call {scope : Scope} {cells : List Cell} {pc : Bool} {callee : Callee} {sig : Sig}
     {args : List Atom} {out : Out} (h : check scope cells pc (.call callee sig args) = .ok out) :
     ∃ value,
-      callLabel scope.labels cells pc callee sig args = .ok value ∧ out = .at pc value false := by
-  simp only [check] at h
-  obtain ⟨value, hv, h⟩ := bind_eq_ok h; exact ⟨value, hv, (Except.ok.inj h).symm⟩
+      callLabel scope.labels cells pc callee sig args = .ok value ∧ out = .at pc value false :=
+  checkMode_call (mode := none) h
+
+public theorem checkLens_call {scope : Scope} {cells : List Cell} {lens : List Bool} {pc : Bool}
+    {callee : Callee} {sig : Sig} {args : List Atom} {out : Out}
+    (h : checkLens scope cells lens pc (.call callee sig args) = .ok out) :
+    ∃ value,
+      callLabel scope.labels cells pc callee sig args = .ok value ∧ out = .at pc value false :=
+  checkMode_call (mode := some lens) h
+
+public theorem checkMode_ret {scope : Scope} {cells : List Cell} {mode : Option (List Bool)}
+    {pc : Bool} {a : Atom} {out : Out}
+    (h : checkMode scope cells mode pc (.ret a) = .ok out) :
+    ∃ la,
+      atomLabel cells a = .ok la ∧
+        LabelTree.le (la.raise pc) scope.result = true ∧ out = .at pc (.leaf false) pc := by
+  cases mode <;> simp only [checkMode, check, checkLens] at h ⊢ <;>
+    (obtain ⟨la, ha, h⟩ := bind_eq_ok h;
+     split at h <;> first | (cases h; done) | exact ⟨la, ha, by simp_all, (Except.ok.inj h).symm⟩)
 
 public theorem check_ret {scope : Scope} {cells : List Cell} {pc : Bool} {a : Atom} {out : Out}
     (h : check scope cells pc (.ret a) = .ok out) :
     ∃ la,
       atomLabel cells a = .ok la ∧
-        LabelTree.le (la.raise pc) scope.result = true ∧ out = .at pc (.leaf false) pc := by
-  simp only [check] at h; obtain ⟨la, ha, h⟩ := bind_eq_ok h
-  split at h <;>
-    first
-    | (cases h; done)
-    | exact ⟨la, ha, by simp_all, (Except.ok.inj h).symm⟩
+        LabelTree.le (la.raise pc) scope.result = true ∧ out = .at pc (.leaf false) pc :=
+  checkMode_ret (mode := none) h
+
+public theorem checkLens_ret {scope : Scope} {cells : List Cell} {lens : List Bool} {pc : Bool}
+    {a : Atom} {out : Out} (h : checkLens scope cells lens pc (.ret a) = .ok out) :
+    ∃ la,
+      atomLabel cells a = .ok la ∧
+        LabelTree.le (la.raise pc) scope.result = true ∧ out = .at pc (.leaf false) pc :=
+  checkMode_ret (mode := some lens) h
+
+public theorem checkMode_exit {scope : Scope} {cells : List Cell} {mode : Option (List Bool)}
+    {pc : Bool} {e : Exp} {out : Out} (leaves : e = .brk ∨ e = .cont)
+    (h : checkMode scope cells mode pc e = .ok out) :
+    (pc = true → scope.result.allSecret = true) ∧ out = .at pc (.leaf false) pc := by
+  cases mode <;> rcases leaves with rfl | rfl <;>
+    simp only [checkMode, check, checkLens] at h <;>
+    obtain ⟨u, hu, h⟩ := bind_eq_ok h <;>
+    simp only [exitOk] at hu <;>
+    split at hu <;>
+    first | cases hu; done | exact ⟨fun e => by simp_all, (Except.ok.inj h).symm⟩
 
 public theorem check_exit {scope : Scope} {cells : List Cell} {pc : Bool} {e : Exp} {out : Out}
     (leaves : e = .brk ∨ e = .cont) (h : check scope cells pc e = .ok out) :
-    (pc = true → scope.result.allSecret = true) ∧ out = .at pc (.leaf false) pc := by
-  rcases leaves with rfl | rfl <;> simp only [check] at h <;> obtain ⟨u, hu, h⟩ := bind_eq_ok h <;>
-    simp only [exitOk] at hu <;>
-    split at hu <;>
-    first
-    | cases hu; done
-    | exact ⟨fun e => by simp_all, (Except.ok.inj h).symm⟩
+    (pc = true → scope.result.allSecret = true) ∧ out = .at pc (.leaf false) pc :=
+  checkMode_exit leaves (mode := none) h
+
+public theorem checkLens_exit {scope : Scope} {cells : List Cell} {lens : List Bool} {pc : Bool}
+    {e : Exp} {out : Out} (leaves : e = .brk ∨ e = .cont)
+    (h : checkLens scope cells lens pc e = .ok out) :
+    (pc = true → scope.result.allSecret = true) ∧ out = .at pc (.leaf false) pc :=
+  checkMode_exit leaves (mode := some lens) h
+
+public theorem checkArmsMode_cons {scope : Scope} {cells : List Cell} {mode : Option (List Bool)}
+    {pc : Bool} {e : Exp} {es : ExpList} {out : Out}
+    (h : checkArmsMode scope cells mode pc (.cons e es) = .ok out) :
+    ∃ o os,
+      checkMode scope cells mode pc e = .ok o ∧
+        checkArmsMode scope cells mode pc es = .ok os ∧
+        out = ⟨o.tree.join os.tree, o.exit || os.exit⟩ := by
+  cases mode <;> simp only [checkMode, checkArmsMode, checkArms, checkArmsLens] at h ⊢ <;>
+    (obtain ⟨o, ho, h⟩ := bind_eq_ok h; obtain ⟨os, hos, h⟩ := bind_eq_ok h;
+     exact ⟨o, os, ho, hos, (Except.ok.inj h).symm⟩)
 
 public theorem checkArms_cons {scope : Scope} {cells : List Cell} {pc : Bool} {e : Exp} {es : ExpList}
     {out : Out} (h : checkArms scope cells pc (.cons e es) = .ok out) :
     ∃ o os,
       check scope cells pc e = .ok o ∧
         checkArms scope cells pc es = .ok os ∧
-        out = ⟨o.tree.join os.tree, o.exit || os.exit⟩ := by
-  simp only [checkArms] at h
-  obtain ⟨o, ho, h⟩ := bind_eq_ok h; obtain ⟨os, hos, h⟩ := bind_eq_ok h
-  exact ⟨o, os, ho, hos, (Except.ok.inj h).symm⟩
+        out = ⟨o.tree.join os.tree, o.exit || os.exit⟩ :=
+  checkArmsMode_cons (mode := none) h
+
+public theorem checkArmsLens_cons {scope : Scope} {cells : List Cell} {lens : List Bool} {pc : Bool}
+    {e : Exp} {es : ExpList} {out : Out}
+    (h : checkArmsLens scope cells lens pc (.cons e es) = .ok out) :
+    ∃ o os,
+      checkLens scope cells lens pc e = .ok o ∧
+        checkArmsLens scope cells lens pc es = .ok os ∧
+        out = ⟨o.tree.join os.tree, o.exit || os.exit⟩ :=
+  checkArmsMode_cons (mode := some lens) h
 
 /-! ## Labels the check gives -/
 
@@ -230,70 +471,69 @@ private theorem exit_or {a b result : Bool} (ha : a = true → result = true)
     (hb : b = true → result = true) : (a || b) = true → result = true := by cases a <;> simp_all
 
 mutual
-/-- **The check bounds the labels it gives**: a term's value label is at least the program
-counter, and a term may leave early under a secret program counter only when the function's result
-is secret, which `exitOk` and the check of `return` require. -/
-public theorem check_bounded (scope : Scope) :
-    ∀ (e : Exp) (cells : List Cell) (pc : Bool) (out : Out),
-      check scope cells pc e = .ok out → Bounded scope pc out
-  | .borrow .., _, _, _, h | .borrow2 .., _, _, _, h | .slice .., _, _, _, h => by
-    simp only [check] at h; cases h
-  | .atom _, _, _, _, h | .bin .., _, _, _, h | .checked .., _, _, _, h | .un .., _, _, _, h |
-    .read _, _, _, _, h | .len _, _, _, _, h | .mk .., _, _, _, h | .ctor .., _, _, _, h => by
-    simp only [check] at h
-    repeat obtain ⟨_, -, h⟩ := bind_eq_ok h
-    cases h; exact Bounded.at nofun
-  | .call .., _, _, _, h => by
-    obtain ⟨_, -, rfl⟩ := check_call h; exact Bounded.at nofun
-  | .letIn _ _ body, _, _, _, h => by
-    rcases check_letIn h with ⟨_, -, -, hb⟩ | ⟨-, _, _, _, hb, -, ho, rfl⟩
-    · exact check_bounded scope body _ _ _ hb
+public theorem checkMode_bounded (scope : Scope) :
+    ∀ (e : Exp) (cells : List Cell) (mode : Option (List Bool)) (pc : Bool) (out : Out),
+      checkMode scope cells mode pc e = .ok out → Bounded scope pc out
+  | .borrow .., _, mode, _, _, h | .borrow2 .., _, mode, _, _, h | .slice .., _, mode, _, _, h => by
+    cases mode <;> simp only [checkMode, check, checkLens] at h <;> cases h
+  | .atom _, _, mode, _, _, h | .bin .., _, mode, _, _, h | .checked .., _, mode, _, _, h |
+    .un .., _, mode, _, _, h | .read _, _, mode, _, _, h | .len _, _, mode, _, _, h |
+    .mk .., _, mode, _, _, h | .ctor .., _, mode, _, _, h => by
+    cases mode <;> simp only [checkMode, check, checkLens] at h <;>
+      (repeat obtain ⟨_, -, h⟩ := bind_eq_ok h) <;> cases h <;> exact Bounded.at nofun
+  | .call .., _, _, _, _, h => by
+    obtain ⟨_, -, rfl⟩ := checkMode_call h; exact Bounded.at nofun
+  | .letIn _ _ body, _, _, _, _, h => by
+    rcases checkMode_letIn h with ⟨_, -, -, hb⟩ | ⟨-, _, _, _, hb, -, ho, rfl⟩
+    · exact checkMode_bounded scope body _ _ _ _ hb
     · exact
         Bounded.at
-          (exit_or (check_bounded scope _ _ _ _ hb).exit (check_bounded scope body _ _ _ ho).exit)
-  | .assign _ rhs, _, _, _, h => by
-    obtain ⟨_, -, hr, -, -, rfl⟩ := check_assign h;
-    exact Bounded.at (check_bounded scope rhs _ _ _ hr).exit
-  | .seq first second, _, _, _, h => by
-    obtain ⟨_, _, ha, hb, rfl⟩ := check_seq h
+          (exit_or (checkMode_bounded scope _ _ _ _ _ hb).exit
+            (checkMode_bounded scope body _ _ _ _ ho).exit)
+  | .assign _ rhs, _, _, _, _, h => by
+    obtain ⟨_, -, hr, -, -, rfl⟩ := checkMode_assign h
+    exact Bounded.at (checkMode_bounded scope rhs _ _ _ _ hr).exit
+  | .seq first second, _, _, _, _, h => by
+    obtain ⟨_, _, ha, hb, rfl⟩ := checkMode_seq h
     exact
       Bounded.at
-        (exit_or (check_bounded scope first _ _ _ ha).exit
-          (check_bounded scope second _ _ _ hb).exit)
-  | .ite _ t f, _, _, _, h => by
-    obtain ⟨_, _, _, -, ht, hf, rfl⟩ := check_ite h
+        (exit_or (checkMode_bounded scope first _ _ _ _ ha).exit
+          (checkMode_bounded scope second _ _ _ _ hb).exit)
+  | .ite _ t f, _, _, _, _, h => by
+    obtain ⟨_, _, _, -, ht, hf, rfl⟩ := checkMode_ite h
     exact
       Bounded.at
-        (exit_or (check_bounded scope t _ _ _ ht).exit (check_bounded scope f _ _ _ hf).exit)
-  | .matchEnum _ arms, _, _, _, h => by
-    obtain ⟨_, _, -, ho, rfl⟩ := check_matchEnum h;
-    exact Bounded.at (checkArms_bounded scope arms _ _ _ ho).exit
-  | .switch _ _ arms dflt, _, _, _, h => by
-    obtain ⟨_, _, _, -, ha, hd, rfl⟩ := check_switch h
+        (exit_or (checkMode_bounded scope t _ _ _ _ ht).exit
+          (checkMode_bounded scope f _ _ _ _ hf).exit)
+  | .matchEnum _ arms, _, _, _, _, h => by
+    obtain ⟨_, _, -, ho, rfl⟩ := checkMode_matchEnum h
+    exact Bounded.at (checkArmsMode_bounded scope arms _ _ _ _ ho).exit
+  | .switch _ _ arms dflt, _, _, _, _, h => by
+    obtain ⟨_, _, _, -, ha, hd, rfl⟩ := checkMode_switch h
     exact
       Bounded.at
-        (exit_or (checkArms_bounded scope arms _ _ _ ha).exit
-          (check_bounded scope dflt _ _ _ hd).exit)
-  | .loop _ _ _ _ body, _, _, _, h => by
-    obtain ⟨_, _, _, -, -, ho, ⟨rfl, -⟩ | ⟨-, _, ho', rfl⟩⟩ := check_loop h
-    · exact Bounded.at (check_bounded scope body _ _ _ ho).exit
-    · exact Bounded.at (check_bounded scope body _ _ _ ho').exit
-  | .brk, _, _, _, h | .cont, _, _, _, h => by
-    obtain ⟨ok, rfl⟩ := check_exit (by simp) h; exact Bounded.at ok
-  | .ret _, _, _, _, h => by
-    obtain ⟨la, -, ok, rfl⟩ := check_ret h
+        (exit_or (checkArmsMode_bounded scope arms _ _ _ _ ha).exit
+          (checkMode_bounded scope dflt _ _ _ _ hd).exit)
+  | .loop _ _ _ _ body, _, _, _, _, h => by
+    obtain ⟨_, _, _, -, -, ho, ⟨rfl, -⟩ | ⟨-, _, ho', rfl⟩⟩ := checkMode_loop h
+    · exact Bounded.at (checkMode_bounded scope body _ _ _ _ ho).exit
+    · exact Bounded.at (checkMode_bounded scope body _ _ _ _ ho').exit
+  | .brk, _, _, _, _, h | .cont, _, _, _, _, h => by
+    obtain ⟨ok, rfl⟩ := checkMode_exit (by simp) h; exact Bounded.at ok
+  | .ret _, _, _, _, _, h => by
+    obtain ⟨la, -, ok, rfl⟩ := checkMode_ret h
     exact Bounded.at fun e => LabelTree.allSecret_of_le (LabelTree.allSecret_raise la e) ok
-/-- The check bounds the labels it gives the arms of a `match`, as `check_bounded` says of a
-term. -/
-private theorem checkArms_bounded (scope : Scope) :
-    ∀ (arms : ExpList) (cells : List Cell) (pc : Bool) (out : Out),
-      checkArms scope cells pc arms = .ok out → Bounded scope pc out
-  | .nil, _, _, _, h => by
-    simp only [checkArms] at h; cases h; exact Bounded.at nofun
-  | .cons e es, _, _, _, h => by
-    obtain ⟨o, os, ho, hos, rfl⟩ := checkArms_cons h
-    have one := check_bounded scope e _ _ _ ho
-    have rest := checkArms_bounded scope es _ _ _ hos
+
+private theorem checkArmsMode_bounded (scope : Scope) :
+    ∀ (arms : ExpList) (cells : List Cell) (mode : Option (List Bool)) (pc : Bool) (out : Out),
+      checkArmsMode scope cells mode pc arms = .ok out → Bounded scope pc out
+  | .nil, _, mode, _, _, h => by
+    cases mode <;> simp only [checkArmsMode, checkArms, checkArmsLens] at h <;> cases h <;>
+      exact Bounded.at nofun
+  | .cons e es, _, _, _, _, h => by
+    obtain ⟨o, os, ho, hos, rfl⟩ := checkArmsMode_cons h
+    have one := checkMode_bounded scope e _ _ _ _ ho
+    have rest := checkArmsMode_bounded scope es _ _ _ _ hos
     exact
       ⟨fun e => LabelTree.allSecret_join_left (one.value e), exit_or one.exit rest.exit,
         fun e => by
@@ -303,12 +543,25 @@ private theorem checkArms_bounded (scope : Scope) :
           · exact LabelTree.allSecret_join_right (rest.exitValue h2)⟩
 end
 
+public theorem check_bounded (scope : Scope) (e : Exp) (cells : List Cell) (pc : Bool)
+    (out : Out) (h : check scope cells pc e = .ok out) : Bounded scope pc out :=
+  checkMode_bounded scope e cells none pc out h
+
+public theorem checkLens_bounded (scope : Scope) (e : Exp) (cells : List Cell) (lens : List Bool)
+    (pc : Bool) (out : Out) (h : checkLens scope cells lens pc e = .ok out) : Bounded scope pc out :=
+  checkMode_bounded scope e cells (some lens) pc out h
+
 /-- **An early exit needs a secret result**: a term the check accepts leaves early under a secret
 program counter only when the function's result is secret. -/
 public theorem exit_result {scope : Scope} {cells : List Cell} {pc : Bool} {e : Exp} {out : Out}
     (h : check scope cells pc e = .ok out) (exit : out.exit = true) :
     scope.result.allSecret = true :=
   (check_bounded scope e cells pc out h).exit exit
+
+public theorem exit_result_lens {scope : Scope} {cells : List Cell} {lens : List Bool}
+    {pc : Bool} {e : Exp} {out : Out} (h : checkLens scope cells lens pc e = .ok out)
+    (exit : out.exit = true) : scope.result.allSecret = true :=
+  (checkLens_bounded scope e cells lens pc out h).exit exit
 
 /-! ## What a run keeps -/
 
@@ -367,25 +620,27 @@ public theorem Ran.pop {cells : List Cell} {c : Cell} {pc : Bool} {out : Out} {s
 
 /-- Every run of a term the check accepts keeps what the store's labels say. This is a `Prop`. -/
 private def RunOk (scope : Scope) (ctx : Ctx) (e : Exp) : Prop :=
-  ∀ (cells : List Cell) (pc : Bool) (out : Out) (st : State) (r : Outcome),
-    check scope cells pc e = .ok out →
+  ∀ (cells : List Cell) (mode : Option (List Bool)) (pc : Bool) (out : Out) (st : State)
+    (r : Outcome),
+    checkMode scope cells mode pc e = .ok out →
       Holds cells st → e.eval ctx st = some r → Ran cells pc out st r
 
 /-- Every run of an arm of a list the check accepts keeps what the store's labels say. This is a
 `Prop`. -/
 private def ArmsRunOk (scope : Scope) (ctx : Ctx) (arms : ExpList) : Prop :=
-  ∀ (cells : List Cell) (pc : Bool) (out : Out) (k : Nat) (st : State) (r : Outcome),
-    checkArms scope cells pc arms = .ok out →
+  ∀ (cells : List Cell) (mode : Option (List Bool)) (pc : Bool) (out : Out) (k : Nat) (st : State)
+    (r : Outcome),
+    checkArmsMode scope cells mode pc arms = .ok out →
       Holds cells st → arms.evalArm ctx k st = some r → Ran cells pc out st r
 
 /-! ## Terms that only compute a value -/
 
 private theorem atom_run (scope : Scope) (ctx : Ctx) (a : Atom) : RunOk scope ctx (.atom a) := by
-  intro cells pc out st r h holds ev
+  intro cells mode pc out st r h holds ev
   obtain ⟨_, hl, -⟩ :=
     bind_eq_ok
       (by
-        simp only [check] at h; exact h)
+        cases mode <;> simp only [checkMode, check, checkLens] at h <;> exact h)
   obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
   exact Ran.value holds (holds.atom_free hl hv)
 
@@ -395,7 +650,7 @@ private theorem arith_run (scope : Scope) (ctx : Ctx) (e : Exp)
       (∃ op ty a b, e = .bin op ty a b) ∨
         (∃ op ty a b, e = .checked op ty a b) ∨ ∃ op ty a, e = .un op ty a) :
     RunOk scope ctx e := by
-  intro cells pc out st r _ holds ev
+  intro cells _ pc out st r _ holds ev
   rcases arith with ⟨op, _, _, _, rfl⟩ | ⟨op, _, _, _, rfl⟩ | ⟨op, _, _, rfl⟩ <;>
     simp only [Exp.eval] at ev <;>
     split at ev <;>
@@ -413,17 +668,17 @@ private theorem arith_run (scope : Scope) (ctx : Ctx) (e : Exp)
   · cases op <;> simp only [UnOp.apply] at hv <;> (try split at hv) <;> cases hv <;> rfl
 
 private theorem read_run (scope : Scope) (ctx : Ctx) (p : Place) : RunOk scope ctx (.read p) := by
-  intro cells pc out st r h holds ev
+  intro cells mode pc out st r h holds ev
   obtain ⟨_, hl, -⟩ :=
     bind_eq_ok
       (by
-        simp only [check] at h; exact h)
+        cases mode <;> simp only [checkMode, check, checkLens] at h <;> exact h)
   dsimp only [Exp.eval] at ev; split at ev <;> try cases ev
   rename_i _ hpath; obtain ⟨_, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
   exact Ran.value holds (holds.get_free (holds.resolve hl hpath) hv)
 
 private theorem len_run (scope : Scope) (ctx : Ctx) (p : Place) : RunOk scope ctx (.len p) := by
-  intro cells pc out st r _ holds ev
+  intro cells _ pc out st r _ holds ev
   dsimp only [Exp.eval] at ev; repeat' split at ev
   all_goals
     first
@@ -440,11 +695,11 @@ private theorem mapM_ok {α β ε : Type} {f : α → Except ε β} :
 
 private theorem mk_run (scope : Scope) (ctx : Ctx) (ty : Ty) (args : List Atom) :
     RunOk scope ctx (.mk ty args) := by
-  intro cells pc out st r h holds ev
+  intro cells mode pc out st r h holds ev
   obtain ⟨_, hls, -⟩ :=
     bind_eq_ok
       (by
-        simp only [check] at h; exact h)
+        cases mode <;> simp only [checkMode, check, checkLens] at h <;> exact h)
   obtain ⟨_, hvs, rfl⟩ := Option.map_eq_some_iff.mp ev
   refine Ran.value holds (allPointBelow_iff.mpr fun v hv => ?_)
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hv
@@ -454,11 +709,11 @@ private theorem mk_run (scope : Scope) (ctx : Ctx) (ty : Ty) (args : List Atom) 
 
 private theorem ctor_run (scope : Scope) (ctx : Ctx) (ty : Ty) (tag : Nat) (a : Atom) :
     RunOk scope ctx (.ctor ty tag a) := by
-  intro cells pc out st r h holds ev
+  intro cells mode pc out st r h holds ev
   obtain ⟨_, hl, -⟩ :=
     bind_eq_ok
       (by
-        simp only [check] at h; exact h)
+        cases mode <;> simp only [checkMode, check, checkLens] at h <;> exact h)
   obtain ⟨_, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
   exact Ran.value holds (by simpa [pointsBelow] using holds.atom_free hl hv)
 
@@ -467,64 +722,66 @@ private theorem ref_run (scope : Scope) (ctx : Ctx) (e : Exp)
     (ref :
       (∃ x p, e = .borrow x p) ∨ (∃ p q, e = .borrow2 p q) ∨ ∃ x p lo hi, e = .slice x p lo hi) :
     RunOk scope ctx e := by
-  intro _ _ _ _ _ h
+  intro _ mode _ _ _ _ h
   rcases ref with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;>
-    (simp only [check] at h; cases h)
+    (cases mode <;> simp only [checkMode, check, checkLens] at h <;> cases h)
 
 private theorem exit_run (scope : Scope) (ctx : Ctx) (e : Exp) (leaves : e = .brk ∨ e = .cont) :
     RunOk scope ctx e := by
-  intro cells pc out st r h holds ev
-  obtain ⟨-, rfl⟩ := check_exit leaves h
+  intro cells _ pc out st r h holds ev
+  obtain ⟨-, rfl⟩ := checkMode_exit leaves h
   rcases leaves with rfl | rfl <;> cases ev <;>
     exact ⟨holds.tick, rfl, fun _ => Keeps.tick cells st, fun e _ => e⟩
 
 private theorem ret_run (scope : Scope) (ctx : Ctx) (a : Atom) : RunOk scope ctx (.ret a) := by
-  intro cells pc out st r h holds ev
-  obtain ⟨_, hl, -, rfl⟩ := check_ret h; obtain ⟨_, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
+  intro cells _ pc out st r h holds ev
+  obtain ⟨_, hl, -, rfl⟩ := checkMode_ret h; obtain ⟨_, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
   exact ⟨holds.tick, holds.atom_free hl hv, fun _ => Keeps.tick cells st, fun e _ => e⟩
 
 /-! ## Terms that run others -/
 
 private theorem seq_run {scope : Scope} {ctx : Ctx} {first second : Exp} (okFirst : RunOk scope ctx first)
     (okSecond : RunOk scope ctx second) : RunOk scope ctx (.seq first second) := by
-  intro cells pc out st r h holds ev
-  obtain ⟨a, b, ha, hb, rfl⟩ := check_seq h
+  intro cells mode pc out st r h holds ev
+  obtain ⟨a, b, ha, hb, rfl⟩ := checkMode_seq h
   simp only [Exp.eval] at ev; split at ev
-  · rename_i hf; have one := okFirst _ _ _ _ _ ha holds.tick hf
+  · rename_i hf; have one := okFirst _ mode _ _ _ _ ha holds.tick hf
     exact
-      (okSecond _ _ _ _ _ hb one.holds ev).sub (fun e => (Keeps.tick cells st).trans (one.keeps e))
+      (okSecond _ mode _ _ _ _ hb one.holds ev).sub
+        (fun e => (Keeps.tick cells st).trans (one.keeps e))
         (by simp_all) (by simp_all [Out.at])
   · rename_i hf; cases ev
-    exact (okFirst _ _ _ _ _ ha holds.tick hf).subTick id (by simp_all [Out.at])
+    exact (okFirst _ mode _ _ _ _ ha holds.tick hf).subTick id (by simp_all [Out.at])
   · cases ev
 
 private theorem ite_run {scope : Scope} {ctx : Ctx} {c : Atom} {t f : Exp} (okThen : RunOk scope ctx t)
     (okElse : RunOk scope ctx f) : RunOk scope ctx (.ite c t f) := by
-  intro cells pc out st r h holds ev
-  obtain ⟨lc, ot, of, -, ht, hf, rfl⟩ := check_ite h
+  intro cells mode pc out st r h holds ev
+  obtain ⟨lc, ot, of, -, ht, hf, rfl⟩ := checkMode_ite h
   simp only [Exp.eval] at ev; split at ev
-  · exact (okThen _ _ _ _ _ ht holds.tick ev).subTick (by simp_all) (by simp_all [Out.at])
-  · exact (okElse _ _ _ _ _ hf holds.tick ev).subTick (by simp_all) (by simp_all [Out.at])
+  · exact (okThen _ mode _ _ _ _ ht holds.tick ev).subTick (by simp_all) (by simp_all [Out.at])
+  · exact (okElse _ mode _ _ _ _ hf holds.tick ev).subTick (by simp_all) (by simp_all [Out.at])
   · cases ev
 
 private theorem switch_run {scope : Scope} {ctx : Ctx} {a : Atom} {cases : List Nat} {arms : ExpList}
     {dflt : Exp} (okArms : ArmsRunOk scope ctx arms) (okDflt : RunOk scope ctx dflt) :
     RunOk scope ctx (.switch a cases arms dflt) := by
-  intro cells pc out st r h holds ev
-  obtain ⟨la, oa, od, -, ha, hd, rfl⟩ := check_switch h
+  intro cells mode pc out st r h holds ev
+  obtain ⟨la, oa, od, -, ha, hd, rfl⟩ := checkMode_switch h
   simp only [Exp.eval] at ev; split at ev <;> try cases ev
   split at ev
-  · exact (okArms _ _ _ _ _ _ ha holds.tick ev).subTick (by simp_all) (by simp_all [Out.at])
-  · exact (okDflt _ _ _ _ _ hd holds.tick ev).subTick (by simp_all) (by simp_all [Out.at])
+  · exact (okArms _ mode _ _ _ _ _ ha holds.tick ev).subTick (by simp_all) (by simp_all [Out.at])
+  · exact (okDflt _ mode _ _ _ _ hd holds.tick ev).subTick (by simp_all) (by simp_all [Out.at])
 
 private theorem cons_run {scope : Scope} {ctx : Ctx} {e : Exp} {es : ExpList} (okArm : RunOk scope ctx e)
     (okRest : ArmsRunOk scope ctx es) : ArmsRunOk scope ctx (.cons e es) := by
-  intro cells pc out k st r h holds ev
-  obtain ⟨o, os, ho, hos, rfl⟩ := checkArms_cons h
+  intro cells mode pc out k st r h holds ev
+  obtain ⟨o, os, ho, hos, rfl⟩ := checkArmsMode_cons h
   cases k with
-  | zero => exact (okArm _ _ _ _ _ ho holds ev).sub (fun _ => Keeps.refl cells st) id (by simp_all)
+  | zero =>
+    exact (okArm _ mode _ _ _ _ ho holds ev).sub (fun _ => Keeps.refl cells st) id (by simp_all)
   | succ k =>
-    exact (okRest _ _ _ _ _ _ hos holds ev).sub (fun _ => Keeps.refl cells st) id (by simp_all)
+    exact (okRest _ mode _ _ _ _ _ hos holds ev).sub (fun _ => Keeps.refl cells st) id (by simp_all)
 
 /-! ## Writes -/
 
@@ -678,37 +935,37 @@ public theorem refBound_run {cells : List Cell} {bound : Exp} {cell : Cell}
 private theorem letIn_run {scope : Scope} {ctx : Ctx} {ty : Ty} {bound body : Exp}
     (okBound : RunOk scope ctx bound) (okBody : RunOk scope ctx body) :
     RunOk scope ctx (.letIn ty bound body) := by
-  intro cells pc out st r h holds ev
+  intro cells mode pc out st r h holds ev
   simp only [Exp.eval] at ev
-  rcases check_letIn h with ⟨cell, direct, hl, hb⟩ | ⟨-, b, secret, o, hb, -, ho, rfl⟩
+  rcases checkMode_letIn h with ⟨cell, direct, hl, hb⟩ | ⟨-, b, secret, o, hb, -, ho, rfl⟩
   · -- a reference or slice, which points into a cell of the label `cell` gives
     split at ev
     · rename_i v st' hv; obtain ⟨_, hw, top⟩ := refBound_run hl holds.tick hv; cases hw
       obtain ⟨_, ran, rfl⟩ := Option.map_eq_some_iff.mp ev
       exact
-        (okBody _ _ _ _ _ hb (holds.tick.tick.push top) ran).pop.sub
+        (okBody _ _ _ _ _ _ hb (holds.tick.tick.push top) ran).pop.sub
           (fun _ => (Keeps.tick cells st).trans (Keeps.tick cells _)) id (fun _ e => e)
     · rename_i hne hv; obtain ⟨_, hw, -⟩ := refBound_run hl holds.tick hv
       cases hw; exact (hne _ rfl).elim
     · cases ev
   · -- any other value, which holds no reference
     split at ev
-    · rename_i v st' hv; have one := okBound _ _ _ _ _ hb holds.tick hv
+    · rename_i v st' hv; have one := okBound _ mode _ _ _ _ hb holds.tick hv
       obtain ⟨_, ran, rfl⟩ := Option.map_eq_some_iff.mp ev
       exact
-        (okBody _ _ _ _ _ ho (one.holds.push ⟨fun _ => one.free, nofun⟩) ran).pop.sub
+        (okBody _ _ _ _ _ _ ho (one.holds.push ⟨fun _ => one.free, nofun⟩) ran).pop.sub
           (fun e => (Keeps.tick cells st).trans (one.keeps e)) (by simp_all) (by simp_all [Out.at])
     · rename_i hv; cases ev
-      exact (okBound _ _ _ _ _ hb holds.tick hv).subTick id (by simp_all [Out.at])
+      exact (okBound _ mode _ _ _ _ hb holds.tick hv).subTick id (by simp_all [Out.at])
     · cases ev
 
 private theorem assign_run {scope : Scope} {ctx : Ctx} {p : Place} {rhs : Exp}
     (okRhs : RunOk scope ctx rhs) : RunOk scope ctx (.assign p rhs) := by
-  intro cells pc out st r h holds ev
-  obtain ⟨o, l, ho, hl, fits, rfl⟩ := check_assign h
+  intro cells mode pc out st r h holds ev
+  obtain ⟨o, l, ho, hl, fits, rfl⟩ := checkMode_assign h
   simp only [Exp.eval] at ev; split at ev
   · -- the place lies in a cell that holds no reference, secret under a secret program counter
-    rename_i v st' hv; have one := okRhs _ _ _ _ _ ho holds.tick hv
+    rename_i v st' hv; have one := okRhs _ mode _ _ _ _ ho holds.tick hv
     split at ev <;> try cases ev
     rename_i path hpath; obtain ⟨st'', hset, rfl⟩ := Option.map_eq_some_iff.mp ev
     have written := one.holds.set (one.holds.resolve hl hpath) one.free hset
@@ -717,24 +974,24 @@ private theorem assign_run {scope : Scope} {ctx : Ctx} {p : Place} {rhs : Exp}
         (Keeps.tick cells st).trans
           ((one.keeps e).trans
             (written.2 (LabelTree.allSecret_of_le
-              (LabelTree.allSecret_raise_tree _ _ ((check_bounded scope rhs _ _ _ ho).value e))
+              (LabelTree.allSecret_raise_tree _ _ ((checkMode_bounded scope rhs _ mode _ _ ho).value e))
               fits))),
         nofun⟩
   · rename_i hv; cases ev
-    exact (okRhs _ _ _ _ _ ho holds.tick hv).subTick id (by simp_all [Out.at])
+    exact (okRhs _ mode _ _ _ _ ho holds.tick hv).subTick id (by simp_all [Out.at])
   · cases ev
 
 private theorem matchEnum_run {scope : Scope} {ctx : Ctx} {p : Place} {arms : ExpList}
     (okArms : ArmsRunOk scope ctx arms) : RunOk scope ctx (.matchEnum p arms) := by
-  intro cells pc out st r h holds ev
-  obtain ⟨l, o, hl, ho, rfl⟩ := check_matchEnum h
+  intro cells mode pc out st r h holds ev
+  obtain ⟨l, o, hl, ho, rfl⟩ := checkMode_matchEnum h
   simp only [Exp.eval] at ev; split at ev <;> try cases ev
   rename_i path hpath; split at ev <;> try cases ev
   rename_i tag payload got; obtain ⟨r', ran, rfl⟩ := Option.map_eq_some_iff.mp ev
   have free : refFree payload = true := by
     simpa [pointsBelow] using holds.get_free (holds.resolve hl hpath) got
   exact
-    (okArms _ _ _ _ _ _ ho (holds.tick.push ⟨fun _ => free, nofun⟩) ran).pop.subTick (by simp_all)
+    (okArms _ _ _ _ _ _ _ ho (holds.tick.push ⟨fun _ => free, nofun⟩) ran).pop.subTick (by simp_all)
       (by simp_all [Out.at])
 
 /-- Iterations of a loop body that each keep the store keep it. -/
@@ -757,8 +1014,8 @@ public theorem iterate_ran {cells : List Cell} {pc : Bool} {out : Out}
 
 private theorem loop_run {scope : Scope} {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
     (okBody : RunOk scope ctx body) : RunOk scope ctx (.loop ty lo hi limit body) := by
-  intro cells pc out st r h holds ev
-  obtain ⟨llo, lhi, o, -, -, ho, alt⟩ := check_loop h
+  intro cells mode pc out st r h holds ev
+  obtain ⟨llo, lhi, o, -, -, ho, alt⟩ := checkMode_loop h
   simp only [Exp.eval] at ev
   split at ev <;> try cases ev
   split at ev <;> try cases ev
@@ -766,7 +1023,7 @@ private theorem loop_run {scope : Scope} {ctx : Ctx} {ty : Scalar} {lo hi : Atom
     iterate_ran (cells := cells) (pc := pc || llo.isSecret || lhi.isSecret) (out := o)
       (fun i s r' held step => by
         obtain ⟨r'', ran, rfl⟩ := Option.map_eq_some_iff.mp step
-        exact (okBody _ _ _ _ _ ho (held.push ⟨fun _ => rfl, nofun⟩) ran).pop)
+        exact (okBody _ _ _ _ _ _ ho (held.push ⟨fun _ => rfl, nofun⟩) ran).pop)
       _ _ _ _ holds.tick ev
   refine ran.subTick (fun e => by simp [e]) fun e x => ?_
   rcases alt with ⟨rfl, -⟩ | ⟨off, -⟩ <;> simp_all [Out.at]
@@ -1011,8 +1268,8 @@ reach the world, so the callee is a function whose labels say that it keeps the 
 private theorem call_run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
     (width : Width) (o : Oracle) (callee : Callee) (sig : Sig) (args : List Atom) :
     RunOk scope ⟨width, env o, o⟩ (.call callee sig args) := by
-  intro cells pc out st r h holds ev
-  obtain ⟨value, hl, rfl⟩ := check_call h
+  intro cells _ pc out st r h holds ev
+  obtain ⟨value, hl, rfl⟩ := checkMode_call h
   obtain ⟨own, ls, hown, hls, -, -, -, reach, writes, -⟩ := callLabel_ok hl
   simp only [Exp.eval] at ev; split at ev <;> try cases ev
   rename_i _ hvals; split at ev <;> try cases ev
@@ -1081,7 +1338,7 @@ private theorem runs {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled
 /-- Every run of an arm of a list the check accepts keeps the store's labels. -/
 private theorem armsRuns {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
     (width : Width) (o : Oracle) : (arms : ExpList) → ArmsRunOk scope ⟨width, env o, o⟩ arms
-  | .nil => fun _ _ _ _ _ _ _ _ ev => by cases ev
+  | .nil => fun _ _ _ _ _ _ _ _ _ ev => by cases ev
   | .cons e es => cons_run (runs envOk width o e) (armsRuns envOk width o es)
 end
 
@@ -1090,10 +1347,23 @@ end
 labels `cells` say, ends in a store that holds what they say and with a value without references.
 Under a secret program counter it changes no public cell and no event, and it leaves its block
 early only when the check's outcome says that it may. -/
+public theorem runMode {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
+    {width : Width} {o : Oracle} {e : Exp} {cells : List Cell} {mode : Option (List Bool)}
+    {pc : Bool} {out : Out} {st : State} {r : Outcome}
+    (h : checkMode scope cells mode pc e = .ok out) (holds : Holds cells st)
+    (ev : e.eval ⟨width, env o, o⟩ st = some r) : Ran cells pc out st r :=
+  runs envOk width o e cells mode pc out st r h holds ev
+
 public theorem run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
     {width : Width} {o : Oracle} {e : Exp} {cells : List Cell} {pc : Bool} {out : Out} {st : State}
     {r : Outcome} (h : check scope cells pc e = .ok out) (holds : Holds cells st)
     (ev : e.eval ⟨width, env o, o⟩ st = some r) : Ran cells pc out st r :=
-  runs envOk width o e cells pc out st r h holds ev
+  runs envOk width o e cells none pc out st r h holds ev
+
+public theorem runLens {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
+    {width : Width} {o : Oracle} {e : Exp} {cells : List Cell} {lens : List Bool} {pc : Bool}
+    {out : Out} {st : State} {r : Outcome} (h : checkLens scope cells lens pc e = .ok out)
+    (holds : Holds cells st) (ev : e.eval ⟨width, env o, o⟩ st = some r) : Ran cells pc out st r :=
+  runs envOk width o e cells (some lens) pc out st r h holds ev
 
 end Millipede.LabelSound

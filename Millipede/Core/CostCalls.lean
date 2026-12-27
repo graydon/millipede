@@ -235,15 +235,11 @@ private theorem factOf_passOk {ctx : Ctx} {sizes : List Nat} {facts : Facts} {bo
       obtain ⟨sig2, st2⟩ := o2
       simp only [Outcome.pop, Outcome.mk.injEq] at popEq
       cases popEq.1
-      have after : FactsHold (PassOk sizes) (Facts.after facts b) st1.cells := by
-        unfold Facts.after; split
-        · exact Exp.eval_keeps_facts ctx passOk_set b facts st.tick _ ‹_› holds hb
-        · exact FactsHold.nil _ _
       have holds' :
         FactsHold (PassOk sizes)
           ((if inner.keeps [factOf facts b] then factOf facts b else none) :: Facts.after facts b)
           (st1.push _).cells :=
-        after.push fun b' hbFact => by
+        (FactsHold.after_eval passOk_set (st := st.tick) holds hb).push fun b' hbFact => by
           split at hbFact <;> try cases hbFact
           exact factOf_passOk (st := st.tick) holds ‹_› hb
       exact (factOf_passOk holds' known ranInner).1
@@ -256,11 +252,7 @@ private theorem factOf_passOk {ctx : Ctx} {sizes : List Nat} {facts : Facts} {bo
       obtain ⟨sig, st1⟩ := o1
       cases sig <;>
         simp only [hf, Option.some.injEq, Outcome.mk.injEq, false_and, reduceCtorEq] at ran
-      have after : FactsHold (PassOk sizes) (Facts.after facts first) st1.cells := by
-        unfold Facts.after; split
-        · exact Exp.eval_keeps_facts ctx passOk_set first facts st.tick _ ‹_› holds hf
-        · exact FactsHold.nil _ _
-      exact (factOf_passOk after known ran).1
+      exact (factOf_passOk (FactsHold.after_eval passOk_set (st := st.tick) holds hf) known ran).1
   | ite c th el =>
     simp only [factOf] at known
     cases hth : factOf facts th <;> cases hel : factOf facts el <;>
@@ -366,12 +358,9 @@ private theorem Exp.eval_restrict (ctx : Ctx) (env' : Env) (sizes : List Nat) :
       rw [Exp.eval_restrict ctx env' sizes bound facts st.tick _ holds
           (fun s b m => agree s b (List.mem_append_left _ m)) ran]
       obtain ⟨o, ranBody, rfl⟩ := Option.map_eq_some_iff.mp h
-      have after : FactsHold (PassOk sizes) (Facts.after facts bound) st'.cells := by
-        unfold Facts.after; split
-        · exact Exp.eval_keeps_facts ctx passOk_set bound facts st.tick _ ‹_› holds ran
-        · exact FactsHold.nil _ _
       simp only [Exp.eval_restrict ctx env' sizes body _ (st'.push v) o
-            (after.push fun k (known : letFact facts bound body = some k) =>
+            ((FactsHold.after_eval passOk_set (st := st.tick) holds ran).push
+              fun k (known : letFact facts bound body = some k) =>
               factOf_passOk (st := st.tick) holds
                 (by
                   unfold letFact at known;
@@ -409,12 +398,9 @@ private theorem Exp.eval_restrict (ctx : Ctx) (env' : Env) (sizes : List Nat) :
     · rename_i v st' ran
       rw [Exp.eval_restrict ctx env' sizes first facts st.tick _ holds
           (fun s b m => agree s b (List.mem_append_left _ m)) ran]
-      have after : FactsHold (PassOk sizes) (Facts.after facts first) st'.cells := by
-        unfold Facts.after; split
-        · exact Exp.eval_keeps_facts ctx passOk_set first facts st.tick _ ‹_› holds ran
-        · exact FactsHold.nil _ _
       exact
-        Exp.eval_restrict ctx env' sizes second _ st' out after
+        Exp.eval_restrict ctx env' sizes second _ st' out
+          (FactsHold.after_eval passOk_set (st := st.tick) holds ran)
           (fun s b m => agree s b (List.mem_append_right _ m)) h
     · rename_i signal st' notNormal ran
       rw [Exp.eval_restrict ctx env' sizes first facts st.tick _ holds
@@ -555,34 +541,29 @@ private theorem entryCells_passOk :
     _ => by simp [entryCells] at h
   | ty :: tys, v :: vals, next, en, h, free, k, ty', p, v', atTy, notRef, atP, atV => by
     simp only [entryCells] at h
-    have tail (n : Nat) (rest : EntryCells) (found : entryCells tys vals n = some rest) :=
-      entryCells_passOk tys vals n rest found (fun x m => free x (List.mem_cons_of_mem _ m))
+    have tail {n : Nat} {p0 : Val} {tg : List Val → List Val}
+        (hm : (entryCells tys vals n).map (fun l => { params := p0 :: l.params, targets := tg l.targets }) = some en)
+        (k0 : p0.isRef = false ∧ p0.size ≤ v.size) :
+        p.isRef = false ∧ p.size ≤ v'.size := by
+      obtain ⟨rest, found, rfl⟩ := Option.map_eq_some_iff.mp hm
+      cases k with
+      | zero =>
+        simp at atP atV; subst atP atV; exact k0
+      | succ k =>
+        exact entryCells_passOk tys vals n rest found
+          (fun x m => free x (List.mem_cons_of_mem _ m)) k ty' p v'
+          (by simpa using atTy) notRef (by simpa using atP) (by simpa using atV)
     split at h
     · obtain ⟨rest, found, rfl⟩ := Option.map_eq_some_iff.mp h
       cases k with
-      | zero =>
-        simp at atTy; subst atTy; exact absurd rfl (notRef _ _)
+      | zero => simp at atTy; subst atTy; exact absurd rfl (notRef _ _)
       | succ k =>
-        exact
-          tail _ rest found k ty' p v' (by simpa using atTy) notRef (by simpa using atP)
-            (by simpa using atV)
-    · obtain ⟨rest, found, rfl⟩ := Option.map_eq_some_iff.mp h
-      cases k with
-      | zero =>
-        simp at atP atV; subst atP atV; simp [Val.isRef, Val.size]
-      | succ k =>
-        exact
-          tail _ rest found k ty' p v' (by simpa using atTy) notRef (by simpa using atP)
-            (by simpa using atV)
+        exact entryCells_passOk tys vals (next + 1) rest found
+          (fun x m => free x (List.mem_cons_of_mem _ m)) k ty' p v'
+          (by simpa using atTy) notRef (by simpa using atP) (by simpa using atV)
+    · exact tail (n := next + 1) (tg := (.agg _ :: ·)) h (by simp [Val.isRef, Val.size])
     · cases h
-    · obtain ⟨rest, found, rfl⟩ := Option.map_eq_some_iff.mp h
-      cases k with
-      | zero =>
-        simp at atP atV; subst atP atV; exact ⟨free _ (List.mem_cons_self ..), Nat.le_refl _⟩
-      | succ k =>
-        exact
-          tail _ rest found k ty' p v' (by simpa using atTy) notRef (by simpa using atP)
-            (by simpa using atV)
+    · exact tail (n := next) (tg := id) h ⟨free _ (List.mem_cons_self ..), Nat.le_refl _⟩
 
 /-- The facts of `passFacts` hold of a call's entry cells, when no argument is a reference. -/
 private theorem passFacts_hold {tys : List Ty} {vals : List Val} {en : EntryCells}

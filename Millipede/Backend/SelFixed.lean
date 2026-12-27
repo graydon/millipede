@@ -60,12 +60,6 @@ private theorem loadWord_congr_w {wordBits count : Nat} {mem mem' : Memory} {add
     loadWord wordBits mem' count addr = loadWord wordBits mem count addr := by
   simp [loadWord, (SelTarget.access_of_regions regions _ _).1, SelTarget.readNat_congr bytes]
 
-/-- A word read depends only on the regions and its eight bytes. -/
-private theorem loadWord_congr {mem mem' : Memory} {addr : Nat} (regions : mem'.regions = mem.regions)
-    (bytes : ∀ i, i < 8 → mem'.bytes (addr + i) = mem.bytes (addr + i)) :
-    loadWord 64 mem' 8 addr = loadWord 64 mem 8 addr :=
-  loadWord_congr_w regions bytes
-
 /-- A `mapM` that succeeds gives each element's image. -/
 private theorem mapM_getElem {α β : Type} {f : α → Option β} :
     ∀ {xs : List α} {ys : List β},
@@ -86,16 +80,6 @@ private theorem mapM_getElem {α β : Type} {f : α → Option β} :
 namespace SelTarget
 
 open Millipede.Lin (Loc)
-
-/-- The spots of a set of moves are apart when their registers are not scratch registers but the
-temporary and their frame words are multiples of `t.wordBytes` within the frame. -/
-private theorem SpotsApart.of_frame {t : SelTarget} {place : t.MoveSpots}
-    (hbits : t.wordBits = 32 ∨ t.wordBits = 64)
-    (noWrap : place.base.toNat + place.size < 2 ^ t.wordBits)
-    (regs : ∀ r, Spot.reg r ∈ place.spots → r ∉ t.kit.conv.scratch ∨ r = t.kit.temp)
-    (slots : ∀ o, Spot.slot o ∈ place.spots → o % t.wordBytes = 0 ∧ o + t.wordBytes ≤ place.size) :
-    t.SpotsApart place :=
-  of_words hbits noWrap regs fun o ho => ⟨(slots o ho).1, .inl (slots o ho).2⟩
 
 variable {t : SelTarget}
 
@@ -382,10 +366,9 @@ public theorem saves (facts : code.Facts) {base : BitVec t.wordBits} {size offse
     simp only [List.length_cons] at fits
     obtain ⟨value, holds⟩ := Option.isSome_iff_exists.mp (ok r (List.mem_cons_self ..)).2
     have := body.noWrap
-    have hmul :
-      offset + t.wordBytes * k + t.wordBytes ≤ offset + t.wordBytes * (k + (rest.length + 1)) := by
-      have := Nat.mul_le_mul_left t.wordBytes (show k + 1 ≤ k + (rest.length + 1) by omega)
-      rw [Nat.mul_add_one] at this; omega
+    have hmul :=
+      Nat.mul_add_one t.wordBytes k ▸
+        Nat.mul_le_mul_left t.wordBytes (show k + 1 ≤ k + (rest.length + 1) by omega)
     obtain ⟨stored, store, at_⟩ :=
       facts.store _ _ _ _ (offset + t.wordBytes * k) value body (by omega)
         ((same r (List.mem_cons_self ..)).trans holds) (ok r (List.mem_cons_self ..)).1
@@ -405,16 +388,13 @@ public theorem saves (facts : code.Facts) {base : BitVec t.wordBits} {size offse
           simp only [List.length_cons] at *; rcases List.mem_append.mp hw with hw | hw
           · simp at hw; omega
           · have := within w hw
-            have hstep : t.wordBytes * k + t.wordBytes ≤ t.wordBytes * (k + 1) := by
-              simp [Nat.mul_add_one]
+            have hstep := Nat.mul_add_one t.wordBytes k
             omega⟩,
         fun j h => ?_⟩
     cases j with
     | zero =>
       rw [loadWord_kept writes fun w hw => by
-          have := within w hw
-          have hstep : t.wordBytes * k + t.wordBytes ≤ t.wordBytes * (k + 1) := by
-            simp [Nat.mul_add_one]
+          have := within w hw; have hstep := Nat.mul_add_one t.wordBytes k
           simp only [Nat.add_zero] at *; omega]
       rw [spotValue_slot_at bodyStored.sp bodyStored.defined (by omega)] at at_
       simpa [holds] using at_
@@ -542,11 +522,7 @@ private theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat
     facts.moveSp true (top - frame.stackBytes)
       (frame.bodyBytes + t.wordBytes * frame.savedRegs.length) set (by omega)
       (by
-        simp only [↓reduceIte,
-          show
-              top - frame.stackBytes + (frame.bodyBytes + t.wordBytes * frame.savedRegs.length) =
-                top - 16
-              by omega]
+        simp only [↓reduceIte, show top - frame.stackBytes + (frame.bodyBytes + t.wordBytes * frame.savedRegs.length) = top - 16 by omega]
         exact setFp.straight.sp.trans spRecorded)
   simp only [↓reduceIte] at spMoved
   have toMoved := ((pushWrites.trans recordWrites).trans setFp.writes).trans moveWrites
@@ -554,8 +530,7 @@ private theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat
     facts.saves (size := frame.stackBytes) (offset := frame.bodyBytes) entry frame.savedRegs 0 moved
       (inBody_sub spMoved noWrap (by omega) toMoved.regions start.writable (by omega)
         (toMoved.defined start.defined))
-      (by
-        simp only [Nat.zero_add]; omega)
+      (by simp only [Nat.zero_add]; omega)
       (fun r h => start.held r (by simp [h])) fun r h =>
       toMoved.regs r (by simp [keep r (by simp [h]), (facts.callee r (start.saved r h)).1])
   have h16 : top - frame.stackBytes ≤ top - 16 := by omega
@@ -588,9 +563,7 @@ private theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat
       loadWord_kept ((setFp.writes.trans moveWrites).trans savesWrites) fun w hw => by
         have := within w (by simpa using hw); rw [low] at this; rw [record]
         simp only [Nat.zero_add, List.length_cons, List.length_nil] at h this ⊢
-        have hle : t.wordBytes * j + t.wordBytes ≤ t.wordBytes * 2 := by
-          have := Nat.mul_le_mul_left t.wordBytes (show j + 1 ≤ 2 by omega)
-          rwa [Nat.mul_add_one] at this
+        have hle := Nat.mul_add_one t.wordBytes j ▸ Nat.mul_le_mul_left t.wordBytes (show j + 1 ≤ 2 by omega)
         omega
 
 /-- The frame pointer, `ra` and the registers to save, from the hypotheses of `enter_runs`, are
@@ -721,9 +694,9 @@ public theorem leave_runs (facts : code.Facts) :
   obtain ⟨restored, restores, restoredHeld⟩ :=
     facts.restores (offset := frame.bodyBytes) entry frame.savedRegs 0 state body
       (fun r h => held r (by simp [h])) fun j h => by
-      have hj : t.wordBytes * (0 + j) + t.wordBytes ≤ t.wordBytes * frame.savedRegs.length := by
-        have := Nat.mul_le_mul_left t.wordBytes (show 0 + j + 1 ≤ frame.savedRegs.length by omega)
-        rwa [Nat.mul_add_one] at this
+      have hj :=
+        Nat.mul_add_one t.wordBytes (0 + j) ▸
+          Nat.mul_le_mul_left t.wordBytes (show 0 + j + 1 ≤ frame.savedRegs.length by omega)
       rw [spotValue_slot_at spState stateDefined
           (by
             rw [low]; omega),
@@ -750,9 +723,10 @@ public theorem leave_runs (facts : code.Facts) :
     facts.restores (offset := 0) entry [t.fp, code.ra] 0 moved bodyMoved
       (fun r h => held r (List.subset_append_left _ _ h)) fun j h => by
       simp only [List.length_cons, List.length_nil] at h
-      have hj : t.wordBytes * (0 + j) + t.wordBytes ≤ 16 := by
-        have := Nat.mul_le_mul_left t.wordBytes (show 0 + j + 1 ≤ 2 by omega)
-        rw [Nat.mul_add_one] at this; exact Nat.le_trans this (by omega)
+      have hj :=
+        Nat.mul_add_one t.wordBytes (0 + j) ▸
+          Nat.mul_le_mul_left t.wordBytes (show 0 + j + 1 ≤ 2 by omega)
+      have h16 : t.wordBytes * (0 + j) + t.wordBytes ≤ 16 := Nat.le_trans hj (by omega)
       rw [spotValue_slot_at spMoved bodyMoved.defined
           (by
             rw [record]; omega),

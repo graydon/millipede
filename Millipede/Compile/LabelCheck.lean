@@ -151,11 +151,49 @@ reference variable, or indexes a slice variable. -/
     | none => false
   | _ => false
 
+/-- Whether a type is a fixed-size array. -/
+@[expose] public def _root_.Millipede.Core.Ty.isArr : Ty → Bool
+  | .arr _ _ => true
+  | _ => false
+
+/-- Whether a type has a fixed, public length: an array, a reference to an array, or a slice. -/
+@[expose] public def _root_.Millipede.Core.Ty.hasFixedLen : Ty → Bool
+  | .arr _ _ | .ref _ (.arr _ _) | .slice _ _ => true
+  | _ => false
+
+/-- Whether the target cell of a by-reference parameter has a fixed, public length. -/
+@[expose] public def _root_.Millipede.Core.Ty.targetHasFixedLen : Ty → Bool
+  | .ref _ (.arr _ _) => true
+  | _ => false
+
 /-- The label of the length of a place seen as an array or a slice: public for a slice variable,
 and otherwise its elements' label joined with the label of the indices that choose it. -/
 @[expose] public def lenLabel (cells : List Cell) (p : Place) : Result Bool := do
   let l ← viewPlace cells p
   return (l.tree.isSecret && !isRefVar cells p) || l.index
+
+/-- Whether `p` names a variable or dereference whose cell has a fixed, public length. -/
+@[expose] public def placeFixedLen (cells : List Cell) (lens : List Bool) : Place → Bool
+  | .var idx => lens.getD idx false
+  | .deref (.var idx) =>
+    match cells[idx]? with
+    | some cell => cell.ref && lens.getD idx false
+    | none => false
+  | _ => false
+
+/-- The label of the length of a place seen as an array or a slice, using `lens` to identify
+cells with a fixed, public length. -/
+@[expose] public def lenLabelLens (cells : List Cell) (lens : List Bool) (p : Place) :
+    Result Bool := do
+  let l ← viewPlace cells p
+  return (l.tree.isSecret && !(placeFixedLen cells lens p || isRefVar cells p)) || l.index
+
+/-- Whether a reference or slice bound by `let` has a fixed, public length. -/
+@[expose] public def refBoundFixedLen (cells : List Cell) (lens : List Bool) : Exp → Bool
+  | .borrow _ p => placeFixedLen cells lens p
+  | .slice _ _ _ _ => true
+  | .atom (.var idx) | .read (.var idx) => lens.getD idx false
+  | _ => false
 
 /-- The cell of a reference or slice that `bound` gives, when it is a borrow, a slice or a copy of
 a reference variable, or none for any other term: the label of the target it points into, to which
@@ -468,6 +506,111 @@ program counter `pc`. -/
     return ⟨o.tree.join os.tree, o.exit || os.exit⟩
 end
 
+mutual
+/-- Check a term run in a store whose cells have the labels `cells` and fixed-length flags
+`lens`, innermost first, under the program counter `pc`. -/
+@[expose] public def checkLens (scope : Scope) :
+    List Cell → List Bool → Bool → Exp → Result Out
+  | cells, _, pc, .atom a => do
+    return .at pc (← atomLabel cells a) false
+  | cells, _, pc, .bin _ _ a b => do
+    return .at pc (.leaf ((← atomLabel cells a).isSecret || (← atomLabel cells b).isSecret)) false
+  | cells, _, pc, .checked _ _ a b => do
+    return .at pc (.leaf ((← atomLabel cells a).isSecret || (← atomLabel cells b).isSecret)) false
+  | cells, _, pc, .un _ _ a => do
+    return .at pc (.leaf (← atomLabel cells a).isSecret) false
+  | cells, _, pc, .read p => do
+    let l ← placeLabel cells p
+    return .at pc (l.tree.raise l.index) false
+  | _, _, _, .borrow .. | _, _, _, .borrow2 .. | _, _, _, .slice .. =>
+    refuse "a reference is made only to be bound by a `let`"
+  | cells, lens, pc, .len p => do
+    return .at pc (.leaf (← lenLabelLens cells lens p)) false
+  | cells, _, pc, .mk ty args => do
+    let argTs ← args.mapM (atomLabel cells)
+    let tree := match ty with
+      | .struct _ _ => .node false argTs
+      | _ => .leaf (argTs.any LabelTree.isSecret)
+    return .at pc tree false
+  | cells, _, pc, .ctor _ _ a => do
+    return .at pc (.leaf (← atomLabel cells a).isSecret) false
+  | cells, _, pc, .call callee sig args => do
+    return .at pc (← callLabel scope.labels cells pc callee sig args) false
+  | cells, lens, pc, .letIn ty bound body =>
+    match refBound cells bound with
+    | some label => do
+      let (cell, direct) ← label
+      let lens' := refBoundFixedLen cells lens bound :: lens
+      match checkLens scope (cell :: cells) lens' pc body, direct with
+      | .error (.raise 0 innerSel need), some (idx, sel) =>
+        .error (.raise idx (sel ++ innerSel) need)
+      | r, _ =>
+        unbind r
+    | none => do
+      let b ← checkLens scope cells lens pc bound
+      let after := pc || b.exit
+      let o ← retryBody
+        (fun t => checkLens scope (⟨t, false⟩ :: cells) (ty.isArr :: lens) after body)
+        (tyLeafCount ty + 1) b.tree
+      return .at pc o.tree (b.exit || o.exit)
+  | cells, lens, pc, .assign p rhs => do
+    let r ← checkLens scope cells lens pc rhs
+    let l ← placeLabel cells p
+    let need := r.tree.raise l.index
+    if !LabelTree.le need l.tree then
+      match l.direct with
+      | some (idx, sel) =>
+        .error (.raise idx sel need)
+      | none =>
+        refuse "a secret is written through a reference into a public place"
+    else
+      return .at pc (.leaf false) r.exit
+  | cells, lens, pc, .seq first second => do
+    let a ← checkLens scope cells lens pc first
+    let b ← checkLens scope cells lens (pc || a.exit) second
+    return .at pc b.tree (a.exit || b.exit)
+  | cells, lens, pc, .ite c t e => do
+    let lc := (← atomLabel cells c).isSecret
+    let ot ← checkLens scope cells lens (pc || lc) t
+    let oe ← checkLens scope cells lens (pc || lc) e
+    return .at pc ((ot.tree.join oe.tree).raise lc) (ot.exit || oe.exit)
+  | cells, lens, pc, .matchEnum p arms => do
+    let l ← placeLabel cells p
+    let inner := pc || l.tree.isSecret || l.index
+    let o ← unbind (checkArmsLens scope (⟨.leaf inner, false⟩ :: cells) (false :: lens) inner arms)
+    return .at pc (o.tree.raise inner) o.exit
+  | cells, lens, pc, .switch a _ arms dflt => do
+    let la := (← atomLabel cells a).isSecret
+    let oa ← checkArmsLens scope cells lens (pc || la) arms
+    let od ← checkLens scope cells lens (pc || la) dflt
+    return .at pc ((oa.tree.join od.tree).raise la) (oa.exit || od.exit)
+  | cells, lens, pc, .loop _ lo hi _ body => do
+    let inner := pc || (← atomLabel cells lo).isSecret || (← atomLabel cells hi).isSecret
+    let o ← unbind (checkLens scope (⟨.leaf inner, false⟩ :: cells) (false :: lens) inner body)
+    if o.exit && !inner then
+      let o' ← unbind (checkLens scope (⟨.leaf true, false⟩ :: cells) (false :: lens) true body)
+      return .at pc (.leaf false) o'.exit
+    else
+      return .at pc (.leaf false) o.exit
+  | _, _, pc, .brk | _, _, pc, .cont => do
+    exitOk scope pc
+    return .at pc (.leaf false) pc
+  | cells, _, pc, .ret a => do
+    let la ← atomLabel cells a
+    if !LabelTree.le (la.raise pc) scope.result then
+      refuse "a secret is returned as a public result"
+    else
+      return .at pc (.leaf false) pc
+/-- Check each arm of a `match`, tracking fixed-length flags `lens`. -/
+@[expose] public def checkArmsLens (scope : Scope) :
+    List Cell → List Bool → Bool → ExpList → Result Out
+  | _, _, pc, .nil => .ok (.at pc (.leaf false) false)
+  | cells, lens, pc, .cons e es => do
+    let o ← checkLens scope cells lens pc e
+    let os ← checkArmsLens scope cells lens pc es
+    return ⟨o.tree.join os.tree, o.exit || os.exit⟩
+end
+
 /-! ## Functions -/
 
 /-- The labels of the cells a function's body starts with, innermost first: the parameters, the
@@ -477,6 +620,11 @@ parameters' labels and hold no reference. -/
   let pairs := params.zip trees
   (pairs.map fun pair => ⟨pair.2, pair.1.isByRef⟩).reverse ++
     ((pairs.filter (·.1.isByRef)).map fun pair => ⟨pair.2, false⟩).reverse
+
+/-- Whether each cell of `entryCells params trees` has a fixed, public length, innermost first. -/
+@[expose] public def entryLens (params : List Ty) : List Bool :=
+  (params.map Ty.hasFixedLen).reverse ++
+    ((params.filter Ty.isByRef).map Ty.targetHasFixedLen).reverse
 
 /-- Whether the labels of a function name only its own label variables. -/
 @[expose] public def _root_.Millipede.Core.FnLabels.closed (own : FnLabels) : Bool :=
@@ -497,7 +645,7 @@ parameters' labels and hold no reference. -/
       if !slicesFit own.slices f.sig.params then
         refuse "the labels do not say which parameters are slices"
       else
-        let out ← check ⟨labels, result⟩ (entryCells f.sig.params params) false f.body
+        let out ← checkLens ⟨labels, result⟩ (entryCells f.sig.params params) (entryLens f.sig.params) false f.body
         if !LabelTree.le out.tree result then
           refuse "a secret is returned as a public result"
         else

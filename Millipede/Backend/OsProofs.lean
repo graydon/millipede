@@ -65,19 +65,6 @@ private theorem mapM_length_ok {α β ε : Type} {f : α → Except ε β} :
     obtain ⟨_, _, _, restOk, rfl⟩ := ok
     simp [mapM_length_ok restOk]
 
-/-- Mapping `callServiceFn table` over a list of functions keeps its length. -/
-private theorem callServiceFn_mapM_length {table : List (Nat × String)} {fns fns' : List (Lin.Fn Nat)}
-    (ok : fns.mapM (callServiceFn table) = .ok fns') : fns'.length = fns.length :=
-  mapM_length_ok ok
-
-/-- Mapping `callServiceFn table` over a list of functions keeps each index and relates the
-functions at corresponding positions by `callServiceFn`. -/
-private theorem callServiceFn_mapM_getElem? {table : List (Nat × String)} {fns fns' : List (Lin.Fn Nat)}
-    (ok : fns.mapM (callServiceFn table) = .ok fns') {index : Nat} {fn : Lin.Fn Nat}
-    (found : fns[index]? = some fn) :
-    ∃ fn', fns'[index]? = some fn' ∧ callServiceFn table fn = .ok fn' :=
-  Linker.mapM_ok_getElem? ok found
-
 /-- When `callServices` succeeds with `os.serviceCalls` equal to `some table`, it keeps the
 module name, maps `callServiceFn table` over `mod.fns`, keeps the function count and relates each
 index by `callServiceFn`. -/
@@ -124,11 +111,6 @@ public theorem callServiceFn_results {table : List (Nat × String)} {fn fn' : Li
 /-- `callServiceFn` keeps the byte size of the function's data block. -/
 public theorem callServiceFn_dataBytes {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
     (ok : callServiceFn table fn = .ok fn') : fn'.dataBytes = fn.dataBytes := by
-  obtain ⟨_, _, rfl⟩ := callServiceFn_code ok; rfl
-
-/-- `callServiceFn` keeps the function's stack slot count. -/
-private theorem callServiceFn_stackSlots {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
-    (ok : callServiceFn table fn = .ok fn') : fn'.stackSlots = fn.stackSlots := by
   obtain ⟨_, _, rfl⟩ := callServiceFn_code ok; rfl
 
 /-- `callServiceFn` keeps whether the function's result goes through a hidden pointer. -/
@@ -280,24 +262,6 @@ private structure ServiceSettingsAgree {wordBits : Nat} (table : List (Nat × St
         ∀ world args mem out,
           src.syscalls.perform src.oracle world mem (BitVec.ofNat wordBits num :: args) = some out →
             Allowed num args out → dst.calls sym world args mem = some out
-
-/-- Two settings differing only in `calls` agree whenever the source destroys no frame slot,
-`calls'` agrees with `src.calls` on non-service symbols, and `calls'` implements every table entry
-under `Allowed`. -/
-private theorem ServiceSettingsAgree.withCalls {wordBits : Nat} {table : List (Nat × String)}
-    {Allowed : Nat → List (BitVec wordBits) → CallOutcome wordBits → Prop}
-    {src : Setting Nat wordBits} {calls' : CallEnv wordBits}
-    (srcKeeps : ∀ slot, src.clobbered slot = false)
-    (nonService : ∀ sym, sym ∉ table.map Prod.snd → calls' sym = src.calls sym)
-    (implements :
-      ∀ num sym,
-        (num, sym) ∈ table →
-          ∀ world args mem out,
-            src.syscalls.perform src.oracle world mem (BitVec.ofNat wordBits num :: args) =
-                some out →
-              Allowed num args out → calls' sym world args mem = some out) :
-    ServiceSettingsAgree table Allowed src { src with calls := calls' } :=
-  ⟨rfl, rfl, srcKeeps, srcKeeps, nonService, implements⟩
 
 /-- Every system call executed during the first `steps` steps of running `fn` on `call` under
 `setting` satisfies `Allowed`. This is proof-only evidence. -/

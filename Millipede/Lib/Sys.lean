@@ -47,6 +47,12 @@ error number. -/
 mp extern syscall 1 fdWrite (fd : UInt64) (data : &[UInt8]) : Int64
 /- `close(fd)`: 0, or a negated error number. -/
 mp extern syscall 3 fdClose (fd : UInt64) : Int64
+/- `lseek(fd, offset, whence)`: the new file offset, or a negated error number. -/
+mp extern syscall 8 fdLseek (fd : UInt64) (offset : UInt64) (whence : UInt64) : Int64
+/- `pread64(fd, buf, buf.len, offset)`: bytes read, or a negated error number. -/
+mp extern syscall 17 fdPread (fd : UInt64) (buf : &mut [UInt8]) (offset : UInt64) : Int64
+/- `pwrite64(fd, data, data.len, offset)`: bytes written, or a negated error number. -/
+mp extern syscall 18 fdPwrite (fd : UInt64) (data : &[UInt8]) (offset : UInt64) : Int64
 /- `socket(domain, kind, protocol)`: the new socket's descriptor, or a negated error number. -/
 mp extern syscall 41 socketOpen (domain : UInt64) (kind : UInt64) (protocol : UInt64) : Int64
 /- `connect(fd, addr, addr.len)`, where `addr` holds a socket address such as a `sockaddr_in`: 0,
@@ -58,14 +64,28 @@ mp extern syscall 44 socketSendTo (fd : UInt64) (data : &[UInt8]) (fl : UInt64) 
     : Int64
 /- `bind(fd, addr, addr.len)`: 0, or a negated error number. -/
 mp extern syscall 49 socketBind (fd : UInt64) (addr : &[UInt8]) : Int64
+/- `listen(fd, backlog)`: 0, or a negated error number. -/
+mp extern syscall 50 socketListen (fd : UInt64) (backlog : UInt64) : Int64
+/- `getdents64(fd, buf, buf.len)`: bytes read into `buf`, 0 at end, or a negated error number. -/
+mp extern syscall 217 getdents64 (fd : UInt64) (buf : &mut [UInt8]) : Int64
 /- `exit_group(status)`, which ends every thread of the process. -/
 mp extern syscall 231 exitGroup (status : UInt64) : UInt64
+/- `dup3(oldfd, newfd, flags)`: `newfd`, or a negated error number. -/
+mp extern syscall 292 sysDup3 (oldfd : UInt64) (newfd : UInt64) (fl : UInt64) : Int64
+/- `getrandom(buf, buf.len, flags)`: the number of random bytes written into `buf`, or a negated
+error number. -/
+mp extern syscall 318 getRandom (buf : &mut [UInt8]) (fl : UInt64) : Int64
 
 /- `openat(AT_FDCWD, path, fl, mode)` with the bytes of `path` followed by a zero byte: the new
 descriptor, or a negated error number. A path longer than 255 bytes is refused with
-`ENAMETOOLONG`. -/
+`ENAMETOOLONG`, and an embedded NUL byte is refused with `EINVAL`. -/
 mp extern c "mp_open" openAt (path : &[UInt8]) (fl : UInt64) (mode : UInt64)
   stack 320 cost 1536 : Int64
+/- `openat2(dirfd, path, &how, sizeof(how))` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`,
+refusing paths longer than 255 bytes (`ENAMETOOLONG`), embedded NUL bytes (`EINVAL`), and any
+traversal or symlink escape outside `dirfd`. -/
+mp extern c "mp_open_beneath" openBeneath (dirfd : UInt64) (path : &[UInt8]) (fl : UInt64)
+  (mode : UInt64) stack 352 cost 1536 : Int64
 /- `recvfrom(fd, buf, buf.len, 0, peer, &len)` with `len` at most `peer.len`: the number of bytes
 received into the front of `buf`, with the sender's address at the front of `peer`, or a negated
 error number. -/
@@ -86,28 +106,12 @@ mp extern c "mp_ioctl" fdIoctl (fd : UInt64) (request : UInt64) (arg : &mut [UIn
 /- Make `fd` non-blocking, so that reading it with nothing to read answers `-EAGAIN`: 0, or a
 negated error number. -/
 mp extern c "mp_nonblock" fdNonblock (fd : UInt64) stack 16 cost 64 : Int64
-/- `getrandom(buf, buf.len, flags)`: the number of random bytes written into `buf`, or a negated
-error number. -/
-mp extern c "mp_getrandom" getRandom (buf : &mut [UInt8]) (fl : UInt64)
-  stack 16 cost 64 : Int64
-/- `listen(fd, backlog)`: 0, or a negated error number. -/
-mp extern c "mp_listen" socketListen (fd : UInt64) (backlog : UInt64)
-  stack 16 cost 64 : Int64
 /- `accept(fd, peer, &len)` with `len` at most `peer.len`: the accepted descriptor, or a negated
 error number. -/
 mp extern c "mp_accept" socketAccept (fd : UInt64) (peer : &mut [UInt8])
   stack 32 cost 64 : Int64
 /- `setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &1, 4)`: 0, or a negated error number. -/
 mp extern c "mp_setsockopt_reuseaddr" socketReuseAddr (fd : UInt64)
-  stack 16 cost 64 : Int64
-/- `lseek(fd, offset, whence)`: the new file offset, or a negated error number. -/
-mp extern c "mp_lseek" fdLseek (fd : UInt64) (offset : UInt64) (whence : UInt64)
-  stack 16 cost 64 : Int64
-/- `pread64(fd, buf, buf.len, offset)`: bytes read, or a negated error number. -/
-mp extern c "mp_pread" fdPread (fd : UInt64) (buf : &mut [UInt8]) (offset : UInt64)
-  stack 16 cost 64 : Int64
-/- `pwrite64(fd, data, data.len, offset)`: bytes written, or a negated error number. -/
-mp extern c "mp_pwrite" fdPwrite (fd : UInt64) (data : &[UInt8]) (offset : UInt64)
   stack 16 cost 64 : Int64
 /- `fstat(fd, &st)` packing `(st_size:8, st_mode:4, st_mtime:4)` into `out16`: 0, or a negated
 error number. -/
@@ -126,17 +130,11 @@ mp extern c "mp_unlinkat" unlinkAt (path : &[UInt8]) (fl : UInt64)
 /- `renameat(AT_FDCWD, oldPath, AT_FDCWD, newPath)`: 0, or a negated error number. -/
 mp extern c "mp_renameat" renameAt (oldPath : &[UInt8]) (newPath : &[UInt8])
   stack 576 cost 2048 : Int64
-/- `getdents64(fd, buf, buf.len)`: bytes read into `buf`, 0 at end, or a negated error number. -/
-mp extern c "mp_getdents64" getdents64 (fd : UInt64) (buf : &mut [UInt8])
-  stack 16 cost 64 : Int64
 /- `fork()`: 0 in child, child PID in parent, or a negated error number. -/
 mp extern c "mp_fork" sysFork (unused : UInt64)
   stack 16 cost 64 : Int64
 /- `setsid()`: new session ID, or a negated error number. -/
 mp extern c "mp_setsid" sysSetsid (unused : UInt64)
-  stack 16 cost 64 : Int64
-/- `dup2(oldfd, newfd)`: `newfd`, or a negated error number. -/
-mp extern c "mp_dup2" sysDup2 (oldfd : UInt64) (newfd : UInt64)
   stack 16 cost 64 : Int64
 /- `ioctl(fd, request, arg)` with scalar `arg`. -/
 mp extern c "mp_ioctl_int" fdIoctlInt (fd : UInt64) (request : UInt64) (arg : UInt64)
@@ -195,6 +193,8 @@ public abbrev oTrunc : UInt64 := 0x200
 public abbrev oNonblock : UInt64 := 0x800
 /-- Open flag requiring a directory, `O_DIRECTORY`. -/
 public abbrev oDirectory : UInt64 := 0x10000
+/-- Open flag refusing a trailing symbolic link, `O_NOFOLLOW`. -/
+public abbrev oNofollow : UInt64 := 0x20000
 /-- `lseek` whence `SEEK_SET`. -/
 public abbrev seekSet : UInt64 := 0
 /-- `lseek` whence `SEEK_CUR`. -/
@@ -239,24 +239,292 @@ public abbrev errAgain : Int64 := -11
 /-- The negated Linux invalid-argument error number `-EINVAL`. -/
 public abbrev errInvalid : Int64 := -22
 
+/-! ## Formal `sys.c` shim specification (`SysShimSpec`) -/
+
+/-- The ABI, length-cap, NUL-guard, and buffer-size contract that every remaining `mp extern c`
+shim in `scripts/examples/sys.c` satisfies on x86-64 Linux. -/
+public def SysShimSpec (e : Event) : Prop :=
+  match e.call.name with
+  | .cfn "mp_open" =>
+    e.call.args.length = 3 ∧
+    e.call.bytesIn.length = e.call.args.headD 0 ∧
+    (e.call.args.headD 0 > 255 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 36) ∧
+    (e.call.args.headD 0 ≤ 255 → (0 : UInt8) ∈ e.call.bytesIn →
+      e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+  | .cfn "mp_open_beneath" =>
+    e.call.args.length = 4 ∧
+    e.call.bytesIn.length = e.call.args.getD 1 0 ∧
+    (e.call.args.getD 1 0 > 255 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 36) ∧
+    (e.call.args.getD 1 0 ≤ 255 → (0 : UInt8) ∈ e.call.bytesIn →
+      e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+  | .cfn "mp_recvfrom" =>
+    e.call.args.length = 3 ∧
+    e.answer.bytesOut.length ≤ e.call.args.getD 1 0 + min (e.call.args.getD 2 0) 128
+  | .cfn "mp_clock_gettime" =>
+    e.call.args.length = 2 ∧
+    (e.call.args.getD 1 0 < 16 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+  | .cfn "mp_poll" =>
+    e.call.args.length = 2 ∧
+    e.answer.bytesOut.length ≤ e.call.args.headD 0
+  | .cfn "mp_ioctl" =>
+    e.call.args.length = 3 ∧
+    (e.call.args.getD 2 0 < 40 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+  | .cfn "mp_nonblock" => e.call.args.length = 1
+  | .cfn "mp_accept" => e.call.args.length = 2
+  | .cfn "mp_setsockopt_reuseaddr" => e.call.args.length = 1
+  | .cfn "mp_fstat_size" =>
+    e.call.args.length = 2 ∧
+    (e.call.args.getD 1 0 < 16 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 22) ∧
+    (e.answer.result % 2 ^ 64 = 0 → e.answer.bytesOut.length = 16)
+  | .cfn "mp_lstat_path" =>
+    e.call.args.length = 2 ∧
+    e.call.bytesIn.length = e.call.args.headD 0 ∧
+    (e.call.args.getD 1 0 < 16 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 22) ∧
+    (e.call.args.getD 1 0 ≥ 16 → e.call.args.headD 0 > 255 →
+      e.answer.result % 2 ^ 64 = 2 ^ 64 - 36) ∧
+    (e.call.args.getD 1 0 ≥ 16 → e.call.args.headD 0 ≤ 255 → (0 : UInt8) ∈ e.call.bytesIn →
+      e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+  | .cfn "mp_mkdirat" =>
+    e.call.args.length = 2 ∧
+    e.call.bytesIn.length = e.call.args.headD 0 ∧
+    (e.call.args.headD 0 > 255 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 36) ∧
+    (e.call.args.headD 0 ≤ 255 → (0 : UInt8) ∈ e.call.bytesIn →
+      e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+  | .cfn "mp_unlinkat" =>
+    e.call.args.length = 2 ∧
+    e.call.bytesIn.length = e.call.args.headD 0 ∧
+    (e.call.args.headD 0 > 255 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 36) ∧
+    (e.call.args.headD 0 ≤ 255 → (0 : UInt8) ∈ e.call.bytesIn →
+      e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+  | .cfn "mp_renameat" =>
+    e.call.args.length = 2 ∧
+    e.call.bytesIn.length = e.call.args.headD 0 + e.call.args.getD 1 0 ∧
+    (e.call.args.headD 0 > 255 ∨ e.call.args.getD 1 0 > 255 →
+      e.answer.result % 2 ^ 64 = 2 ^ 64 - 36) ∧
+    (e.call.args.headD 0 ≤ 255 → e.call.args.getD 1 0 ≤ 255 → (0 : UInt8) ∈ e.call.bytesIn →
+      e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+  | .cfn "mp_fork" => e.call.args.length = 1
+  | .cfn "mp_setsid" => e.call.args.length = 1
+  | .cfn "mp_ioctl_int" => e.call.args.length = 3
+  | .cfn "mp_wait4" => e.call.args.length = 3
+  | .cfn "mp_exec_sh" =>
+    e.call.args.length = 1 ∧
+    e.call.bytesIn.length = e.call.args.headD 0 ∧
+    (e.call.args.headD 0 > 511 ∨ (0 : UInt8) ∈ e.call.bytesIn → e.answer.result % 2 ^ 64 = 127)
+  | _ => True
+
 /-! ## Verified system call wrappers -/
 
+private theorem natBytes_8_split (v : Nat) :
+    Memory.natBytes v 8 = Memory.natBytes v 4 ++ Memory.natBytes (v / 2 ^ 32) 4 := by
+  have hr8 : List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] := by decide
+  have hr4 : List.range 4 = [0, 1, 2, 3] := by decide
+  simp only [Memory.natBytes, hr8, hr4, List.map_cons, List.map_nil, List.cons_append,
+    List.nil_append]
+  have h4 : v / 256 ^ 4 = v / 2 ^ 32 := by omega
+  have h5 : v / 256 ^ 5 = v / 2 ^ 32 / 256 ^ 1 := by omega
+  have h6 : v / 256 ^ 6 = v / 2 ^ 32 / 256 ^ 2 := by omega
+  have h7 : v / 256 ^ 7 = v / 2 ^ 32 / 256 ^ 3 := by omega
+  simp [h4, h5, h6, h7]
+
+private theorem scalarWords_w64_u64 (x : UInt64) :
+    Core.scalarWords ⟨64, Or.inr rfl⟩ (Memory.natBytes x.toNat 8) = [x.toNat] := by
+  simp [Core.scalarWords, Core.Width.bytes, Core.Layout.bytesToNat_natBytes,
+    Nat.mod_eq_of_lt (Millipede.toNat_lt_u64 x)]
+
+private theorem scalarWords_w32_u64 (x : UInt64) :
+    Core.scalarWords ⟨32, Or.inl rfl⟩ (Memory.natBytes x.toNat 8) =
+      [x.toNat % 2 ^ 32, x.toNat / 2 ^ 32] := by
+  have h4 : (Memory.natBytes x.toNat 4).length = 4 := Memory.natBytes_length _ _
+  have hlt : x.toNat / 2 ^ 32 < 2 ^ 32 := by
+    have := Millipede.toNat_lt_u64 x
+    omega
+  simp only [Core.scalarWords, Core.Width.bytes, natBytes_8_split]
+  rw [List.take_append_of_le_length (by omega), List.take_of_length_le (by omega),
+    List.drop_append_of_le_length (by omega), List.drop_of_length_le (by omega)]
+  simp [Core.Layout.bytesToNat_natBytes, Nat.mod_eq_of_lt hlt]
+
 /- Open `path` relative to the working directory, returning its descriptor or a negated errno. -/
+set_option mp.autoProve false in
 public mp def tryOpen (path : &[UInt8]) (fl : UInt64) (mode : UInt64)
-    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_open" ∧ e.call.bytesIn = path.toList :
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_open" ∧
+      (e.call.args = [path.len, fl, mode] ∨
+        e.call.args = [path.len, fl % 2 ^ 32, fl / 2 ^ 32, mode % 2 ^ 32, mode / 2 ^ 32]) ∧
+      e.call.bytesIn = path.toList ∧
+      (∀ fd, result = ok fd → fd.toNat = e.answer.result % 2 ^ 64) :
     Result Int64 UInt64 := do
   let r := openAt path fl mode
   if r < 0 then
     return err r
   return ok r.toUInt64
 
+open Std.WP in
+private theorem openAt_args_triple (ctx : Core.Ctx) (path : Slice UInt8) (fl mode : UInt64)
+    (w : World) :
+    Std.WP.Triple
+      (Effect.call ctx (.externC "mp_open") openAt.sig
+        [Data.toVal path, Data.toVal fl, Data.toVal mode] w
+        fun x : Int64 => (Data.toVal x, ([] : List Core.Val)))
+      True
+      (fun v => ∃ e, v.2 = w ++ [e] ∧ e.call.name = .cfn "mp_open" ∧
+        (e.call.args = [path.len, fl.toNat, mode.toNat] ∨
+          e.call.args = [path.len, fl.toNat % 2 ^ 32, fl.toNat / 2 ^ 32,
+            mode.toNat % 2 ^ 32, mode.toNat / 2 ^ 32]) ∧
+        e.call.bytesIn = path.toList ∧
+        v.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
+      Lean.Order.bot := by
+  have hbase := @Effect.extern_triple Int64 ctx (.externC "mp_open") openAt.sig
+    [Data.toVal path, Data.toVal fl, Data.toVal mode] w
+    (fun x : Int64 => (Data.toVal x, [])) (.cfn "mp_open") (fun _ _ => rfl)
+  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
+  · have hpos : 0 < 2 ^ 64 := by decide
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
+      simp (disch := first | omega | decide)
+        [Core.Ctx.callExtern, openAt.sig, Core.externParams, Core.externParam_scalar,
+        Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
+        Core.externResult_scalar, Core.externFinals,
+        Core.Scalar.size, Core.Scalar.bytes, Effect.exists_toNat_i64,
+        Data.toVal_i64, Millipede.toNat_lt_u64, Nat.reducePow] <;>
+      exact Nat.mod_lt _ hpos
+  · obtain ⟨r, hr, henc, hw⟩ := hv
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
+      simp (disch := first | omega | decide)
+        [Core.Ctx.callExtern, openAt.sig, Core.externParams, Core.externParam_scalar,
+        Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8, Core.externResult_scalar,
+        Core.externFinals, Core.Scalar.size, Core.Scalar.bytes,
+        Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w32_u64, scalarWords_w64_u64,
+        Data.toVal_i64, World.callExtern] at hr henc hw
+    · cases hr
+      simp only [Core.Val.scalar.injEq, true_and] at henc
+      exact ⟨_, hw, rfl, Or.inr (by simp [Slice.len]), rfl, henc.1⟩
+    · cases hr
+      simp only [Core.Val.scalar.injEq, true_and] at henc
+      exact ⟨_, hw, rfl, Or.inl (by simp [Slice.len]), rfl, henc.1⟩
+
+mp prove tryOpen by
+  intro ctx _ world
+  have h_open := openAt_args_triple ctx
+  mp_vcgen [h_open]
+  all_goals (try simp only [tryOpen.Post, Millipede.sizeMax_eq] at *; first | (exfalso; simp_all; done) | (exfalso; omega) | grind)
+
+/- Open `path` strictly beneath directory descriptor `dirfd` (`openat2` with
+`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`), returning its descriptor or a negated errno. -/
+set_option mp.autoProve false in
+public mp def tryOpenBeneath (dirfd : UInt64) (path : &[UInt8]) (fl : UInt64) (mode : UInt64)
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_open_beneath" ∧
+      (e.call.args = [dirfd, path.len, fl, mode] ∨
+        e.call.args = [dirfd % 2 ^ 32, dirfd / 2 ^ 32, path.len,
+          fl % 2 ^ 32, fl / 2 ^ 32, mode % 2 ^ 32, mode / 2 ^ 32]) ∧
+      e.call.bytesIn = path.toList ∧
+      (∀ fd, result = ok fd → fd.toNat = e.answer.result % 2 ^ 64) :
+    Result Int64 UInt64 := do
+  let r := openBeneath dirfd path fl mode
+  if r < 0 then
+    return err r
+  return ok r.toUInt64
+
+open Std.WP in
+private theorem openBeneath_args_triple (ctx : Core.Ctx) (dirfd : UInt64) (path : Slice UInt8)
+    (fl mode : UInt64) (w : World) :
+    Std.WP.Triple
+      (Effect.call ctx (.externC "mp_open_beneath") openBeneath.sig
+        [Data.toVal dirfd, Data.toVal path, Data.toVal fl, Data.toVal mode] w
+        fun x : Int64 => (Data.toVal x, ([] : List Core.Val)))
+      True
+      (fun v => ∃ e, v.2 = w ++ [e] ∧ e.call.name = .cfn "mp_open_beneath" ∧
+        (e.call.args = [dirfd.toNat, path.len, fl.toNat, mode.toNat] ∨
+          e.call.args = [dirfd.toNat % 2 ^ 32, dirfd.toNat / 2 ^ 32, path.len,
+            fl.toNat % 2 ^ 32, fl.toNat / 2 ^ 32, mode.toNat % 2 ^ 32, mode.toNat / 2 ^ 32]) ∧
+        e.call.bytesIn = path.toList ∧
+        v.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
+      Lean.Order.bot := by
+  have hbase := @Effect.extern_triple Int64 ctx (.externC "mp_open_beneath") openBeneath.sig
+    [Data.toVal dirfd, Data.toVal path, Data.toVal fl, Data.toVal mode] w
+    (fun x : Int64 => (Data.toVal x, [])) (.cfn "mp_open_beneath") (fun _ _ => rfl)
+  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
+  · have hpos : 0 < 2 ^ 64 := by decide
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
+      simp (disch := first | omega | decide)
+        [Core.Ctx.callExtern, openBeneath.sig, Core.externParams, Core.externParam_scalar,
+        Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
+        Core.externResult_scalar, Core.externFinals,
+        Core.Scalar.size, Core.Scalar.bytes, Effect.exists_toNat_i64,
+        Data.toVal_i64, Millipede.toNat_lt_u64, Nat.reducePow] <;>
+      exact Nat.mod_lt _ hpos
+  · obtain ⟨r, hr, henc, hw⟩ := hv
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
+      simp (disch := first | omega | decide)
+        [Core.Ctx.callExtern, openBeneath.sig, Core.externParams, Core.externParam_scalar,
+        Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8, Core.externResult_scalar,
+        Core.externFinals, Core.Scalar.size, Core.Scalar.bytes,
+        Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w32_u64, scalarWords_w64_u64,
+        Data.toVal_i64, World.callExtern] at hr henc hw
+    · cases hr
+      simp only [Core.Val.scalar.injEq, true_and] at henc
+      exact ⟨_, hw, rfl, Or.inr (by simp [Slice.len]), rfl, henc.1⟩
+    · cases hr
+      simp only [Core.Val.scalar.injEq, true_and] at henc
+      exact ⟨_, hw, rfl, Or.inl (by simp [Slice.len]), rfl, henc.1⟩
+
+mp prove tryOpenBeneath by
+  intro ctx _ world
+  have h_open := openBeneath_args_triple ctx
+  mp_vcgen [h_open]
+  all_goals (try simp only [tryOpenBeneath.Post, Millipede.sizeMax_eq] at *; first | (exfalso; simp_all; done) | (exfalso; omega) | grind)
+
 /- Close `fd`, returning `ok ()` when `close` answers 0 or a negated errno. -/
+set_option mp.autoProve false in
 public mp def tryClose (fd : UInt64)
-    ensures ∃ e, events = [e] ∧ e.call.name = .syscall 3 : Result Int64 Unit := do
+    ensures ∃ e, events = [e] ∧ e.call.name = .syscall 3 ∧
+      (e.call.args = [fd] ∨ e.call.args = [fd % 2 ^ 32, fd / 2 ^ 32]) :
+    Result Int64 Unit := do
   let r := fdClose fd
   if r == 0 then
     return ok ()
   return err (if r < 0 then r else errInvalid)
+
+open Std.WP in
+private theorem fdClose_args_triple (ctx : Core.Ctx) (fd : UInt64) (w : World) :
+    Std.WP.Triple
+      (Effect.call ctx (.syscall 3) fdClose.sig [Data.toVal fd] w
+        fun x : Int64 => (Data.toVal x, ([] : List Core.Val)))
+      True
+      (fun v => ∃ e, v.2 = w ++ [e] ∧ e.call.name = .syscall 3 ∧
+        (e.call.args = [fd.toNat] ∨
+          e.call.args = [fd.toNat % 2 ^ 32, fd.toNat / 2 ^ 32]) ∧
+        v.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
+      Lean.Order.bot := by
+  have hbase := @Effect.extern_triple Int64 ctx (.syscall 3) fdClose.sig [Data.toVal fd] w
+    (fun x : Int64 => (Data.toVal x, [])) (.syscall 3) (fun _ _ => rfl)
+  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
+  · have hpos : 0 < 2 ^ 64 := by decide
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
+      simp (disch := first | omega | decide)
+        [Core.Ctx.callExtern, Core.Sig.syscallForm, fdClose.sig, Core.externParams,
+        Core.externParam_scalar, Data.toVal_u64, Core.externResult_scalar, Core.externFinals,
+        Core.Scalar.size, Core.Scalar.bytes,
+        Effect.exists_toNat_i64, Data.toVal_i64, Millipede.toNat_lt_u64, Nat.reducePow] <;>
+      exact Nat.mod_lt _ hpos
+  · obtain ⟨r, hr, henc, hw⟩ := hv
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
+      simp (disch := first | omega | decide)
+        [Core.Ctx.callExtern, Core.Sig.syscallForm, fdClose.sig, Core.externParams,
+        Core.externParam_scalar, Data.toVal_u64, Core.externResult_scalar, Core.externFinals,
+        Core.Scalar.size, Core.Scalar.bytes,
+        Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w32_u64, scalarWords_w64_u64,
+        Data.toVal_i64, World.callExtern] at hr henc hw
+    · cases hr
+      simp only [Core.Val.scalar.injEq, true_and] at henc
+      exact ⟨_, hw, rfl, Or.inr rfl, henc.1⟩
+    · cases hr
+      simp only [Core.Val.scalar.injEq, true_and] at henc
+      exact ⟨_, hw, rfl, Or.inl rfl, henc.1⟩
+
+mp prove tryClose by
+  intro ctx _ world
+  have h_close := fdClose_args_triple ctx
+  mp_vcgen [h_close]
+  all_goals (try simp only [tryClose.Post] at *; first | (exfalso; simp_all; done) | (exfalso; omega) | grind)
 
 /- Create a socket, returning its descriptor or a negated errno. -/
 public mp def trySocket (domain : UInt64) (kind : UInt64) (protocol : UInt64)
@@ -308,11 +576,11 @@ public mp def tryNonblock (fd : UInt64)
 negated errno. -/
 public mp def tryGetRandom (buf : &mut Arr UInt8 96) (len : usize) (fl : UInt64) requires
     len ≤ 96 ensures (∀ n, result = ok n → n = len.toInt64) ∧
-      Trace.Always (Trace.Calls (.cfn "mp_getrandom")) events : Result Int64 Int64 := do
+      Trace.Always (Trace.Calls (.syscall 318)) events : Result Int64 Int64 := do
   let mut off : usize := 0
   let mut errCode : Int64 := 0
   for _ in 0...<96
-      invariant _ _ => off' ≤ len ∧ Trace.Always (Trace.Calls (.cfn "mp_getrandom")) events do
+      invariant _ _ => off' ≤ len ∧ Trace.Always (Trace.Calls (.syscall 318)) events do
     if errCode == 0 && off < len then
       let r := getRandom (&mut buf[off...<len]) fl
       if r < 0 then
@@ -397,7 +665,7 @@ public mp def readClockMillis (clock : UInt64) (now : &mut UInt64)
 
 /- Listen on socket `fd` with `backlog`, returning `ok ()` on 0 or a negated errno. -/
 public mp def tryListen (fd : UInt64) (backlog : UInt64)
-    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_listen" : Result Int64 Unit := do
+    ensures ∃ e, events = [e] ∧ e.call.name = .syscall 50 : Result Int64 Unit := do
   let r := socketListen fd backlog
   if r == 0 then
     return ok ()
@@ -421,17 +689,21 @@ public mp def trySetsockoptReuseaddr (fd : UInt64)
 
 /- Reposition read/write file offset on `fd`. -/
 public mp def tryLseek (fd : UInt64) (offset : UInt64) (whence : UInt64)
-    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_lseek" : Result Int64 Int64 := do
+    ensures ∃ e, events = [e] ∧ e.call.name = .syscall 8 : Result Int64 Int64 := do
   let r := fdLseek fd offset whence
   if r < 0 then
     return err r
   return ok r
 
 /- Read up to `len` (`≤ 512`) bytes from `fd` at `offset` into `buf`, returning byte count or negated errno. -/
+set_option mp.autoProve false in
 public mp def tryPread (fd : UInt64) (buf : &mut Arr UInt8 512) (len : usize) (offset : UInt64)
     requires len ≤ 512
     ensures (∀ n, result = ok n → n ≤ len) ∧
-      ∃ e, events = [e] ∧ e.call.name = .cfn "mp_pread" : Result Int64 usize := do
+      ∃ e, events = [e] ∧ e.call.name = .syscall 17 ∧
+        (e.call.args = [fd, len, offset] ∨
+          e.call.args = [fd % 2 ^ 32, fd / 2 ^ 32, len, offset % 2 ^ 32, offset / 2 ^ 32]) :
+    Result Int64 usize := do
   let r := fdPread fd (&mut buf[0...<len]) offset
   if r < 0 then
     return err r
@@ -439,10 +711,63 @@ public mp def tryPread (fd : UInt64) (buf : &mut Arr UInt8 512) (len : usize) (o
     return err errIo
   return ok r.toUsize
 
+open Std.WP in
+private theorem fdPread_args_triple (ctx : Core.Ctx) (fd : UInt64) (buf : Slice UInt8)
+    (offset : UInt64) (w : World) :
+    Std.WP.Triple
+      (Effect.call ctx (.syscall 17) fdPread.sig
+        [Data.toVal fd, Data.toVal buf, Data.toVal offset] w
+        fun x : Int64 × Slice UInt8 => (Data.toVal x.1, [Data.toVal x.2]))
+      True
+      (fun v => ∃ e, v.2 = w ++ [e] ∧ e.call.name = .syscall 17 ∧
+        (e.call.args = [fd.toNat, buf.toList.length, offset.toNat] ∨
+          e.call.args = [fd.toNat % 2 ^ 32, fd.toNat / 2 ^ 32, buf.toList.length,
+            offset.toNat % 2 ^ 32, offset.toNat / 2 ^ 32]) ∧
+        v.1.2.toList = Core.layBytes buf.toList e.answer.bytesOut ∧
+        v.1.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
+      Lean.Order.bot := by
+  have hbase := @Effect.extern_triple (Int64 × Slice UInt8) ctx (.syscall 17) fdPread.sig
+    [Data.toVal fd, Data.toVal buf, Data.toVal offset] w
+    (fun x => (Data.toVal x.1, [Data.toVal x.2])) (.syscall 17) (fun _ _ => rfl)
+  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
+  · have hpos : 0 < 2 ^ 64 := by decide
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
+      simp (disch := first | omega | decide)
+        [Core.Ctx.callExtern, Core.Sig.syscallForm, fdPread.sig, Core.externParams,
+        Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
+        Slice.bounded, Core.externResult_scalar, Core.Scalar.size, Core.Scalar.bytes,
+        Effect.exists_toNat_i64, Data.toVal_i64, Millipede.toNat_lt_u64, Nat.reducePow,
+        Effect.exists_slice_toList] <;>
+      exact Nat.mod_lt _ hpos
+  · obtain ⟨r, hr, henc, hw⟩ := hv
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
+      simp (disch := first | omega | decide)
+        [Core.Ctx.callExtern, Core.Sig.syscallForm, fdPread.sig, Core.externParams,
+        Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
+        Core.externResult_scalar, Core.Scalar.size, Core.Scalar.bytes,
+        Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w32_u64,
+        scalarWords_w64_u64, Data.toVal_i64, World.callExtern] at hr henc hw
+    · obtain ⟨_, hmem, hworld⟩ := hr
+      simp_all
+    · obtain ⟨_, hmem, hworld⟩ := hr
+      simp_all
+
+mp prove tryPread by
+  intro ctx _ world
+  have h_pread := fdPread_args_triple ctx
+  mp_vcgen [h_pread]
+  all_goals (try simp only [tryPread.Pre, tryPread.Post, Millipede.sizeMax_eq] at *)
+  all_goals (try (change False; omega))
+  all_goals grind
+
 /- Write up to `data.len` bytes to `fd` at `offset`, returning byte count or negated errno. -/
+set_option mp.autoProve false in
 public mp def tryPwrite (fd : UInt64) (data : &[UInt8]) (offset : UInt64)
     ensures (∀ n, result = ok n → n ≤ data.len) ∧
-      ∃ e, events = [e] ∧ e.call.name = .cfn "mp_pwrite" ∧ e.call.bytesIn = data.toList :
+      ∃ e, events = [e] ∧ e.call.name = .syscall 18 ∧
+        (e.call.args = [fd, data.len, offset] ∨
+          e.call.args = [fd % 2 ^ 32, fd / 2 ^ 32, data.len, offset % 2 ^ 32, offset / 2 ^ 32]) ∧
+        e.call.bytesIn = data.toList :
     Result Int64 usize := do
   let r := fdPwrite fd data offset
   if r < 0 then
@@ -451,13 +776,113 @@ public mp def tryPwrite (fd : UInt64) (data : &[UInt8]) (offset : UInt64)
     return err errIo
   return ok r.toUsize
 
+open Std.WP in
+private theorem fdPwrite_args_triple (ctx : Core.Ctx) (fd : UInt64) (data : Slice UInt8)
+    (offset : UInt64) (w : World) :
+    Std.WP.Triple
+      (Effect.call ctx (.syscall 18) fdPwrite.sig
+        [Data.toVal fd, Data.toVal data, Data.toVal offset] w
+        fun x : Int64 => (Data.toVal x, ([] : List Core.Val)))
+      True
+      (fun v => ∃ e, v.2 = w ++ [e] ∧ e.call.name = .syscall 18 ∧
+        (e.call.args = [fd.toNat, data.len, offset.toNat] ∨
+          e.call.args = [fd.toNat % 2 ^ 32, fd.toNat / 2 ^ 32, data.len,
+            offset.toNat % 2 ^ 32, offset.toNat / 2 ^ 32]) ∧
+        e.call.bytesIn = data.toList ∧
+        v.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
+      Lean.Order.bot := by
+  have hbase := @Effect.extern_triple Int64 ctx (.syscall 18) fdPwrite.sig
+    [Data.toVal fd, Data.toVal data, Data.toVal offset] w
+    (fun x : Int64 => (Data.toVal x, [])) (.syscall 18) (fun _ _ => rfl)
+  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
+  · have hpos : 0 < 2 ^ 64 := by decide
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
+      simp (disch := first | omega | decide)
+        [Core.Ctx.callExtern, Core.Sig.syscallForm, fdPwrite.sig, Core.externParams,
+        Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
+        Core.externResult_scalar, Core.externFinals,
+        Core.Scalar.size, Core.Scalar.bytes, Effect.exists_toNat_i64,
+        Data.toVal_i64, Millipede.toNat_lt_u64, Nat.reducePow] <;>
+      exact Nat.mod_lt _ hpos
+  · obtain ⟨r, hr, henc, hw⟩ := hv
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
+      simp (disch := first | omega | decide)
+        [Core.Ctx.callExtern, Core.Sig.syscallForm, fdPwrite.sig, Core.externParams,
+        Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
+        Core.externResult_scalar, Core.externFinals, Core.Scalar.size, Core.Scalar.bytes,
+        Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w32_u64, scalarWords_w64_u64,
+        Data.toVal_i64, World.callExtern] at hr henc hw
+    · cases hr
+      simp only [Core.Val.scalar.injEq, true_and] at henc
+      exact ⟨_, hw, rfl, Or.inr (by simp [Slice.len]), rfl, henc.1⟩
+    · cases hr
+      simp only [Core.Val.scalar.injEq, true_and] at henc
+      exact ⟨_, hw, rfl, Or.inl (by simp [Slice.len]), rfl, henc.1⟩
+
+mp prove tryPwrite by
+  intro ctx _ world
+  have h_pwrite := fdPwrite_args_triple ctx
+  mp_vcgen [h_pwrite]
+  all_goals (try simp only [tryPwrite.Post, Millipede.sizeMax_eq] at *; first | (exfalso; simp_all; done) | (exfalso; omega) | grind)
+
 /- Stat open file descriptor `fd` into `out16` (`size:8, mode:4, mtime:4`). -/
+set_option mp.autoProve false in
 public mp def tryFstatSize (fd : UInt64) (out16 : &mut Arr UInt8 16)
-    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_fstat_size" : Result Int64 Unit := do
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_fstat_size" ∧
+      (e.call.args = [fd, 16] ∨ e.call.args = [fd % 2 ^ 32, fd / 2 ^ 32, 16]) :
+    Result Int64 Unit := do
   let r := fdFstatSize fd (&mut out16[0...<16])
   if r == 0 then
     return ok ()
   return err (if r < 0 then r else errInvalid)
+
+open Std.WP in
+private theorem fdFstatSize_args_triple (ctx : Core.Ctx) (fd : UInt64) (out16 : Slice UInt8)
+    (w : World) :
+    Std.WP.Triple
+      (Effect.call ctx (.externC "mp_fstat_size") fdFstatSize.sig
+        [Data.toVal fd, Data.toVal out16] w
+        fun x : Int64 × Slice UInt8 => (Data.toVal x.1, [Data.toVal x.2]))
+      True
+      (fun v => ∃ e, v.2 = w ++ [e] ∧ e.call.name = .cfn "mp_fstat_size" ∧
+        (e.call.args = [fd.toNat, out16.toList.length] ∨
+          e.call.args = [fd.toNat % 2 ^ 32, fd.toNat / 2 ^ 32, out16.toList.length]) ∧
+        v.1.2.toList = Core.layBytes out16.toList e.answer.bytesOut ∧
+        v.1.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
+      Lean.Order.bot := by
+  have hbase := @Effect.extern_triple (Int64 × Slice UInt8) ctx (.externC "mp_fstat_size")
+    fdFstatSize.sig [Data.toVal fd, Data.toVal out16] w
+    (fun x => (Data.toVal x.1, [Data.toVal x.2])) (.cfn "mp_fstat_size") (fun _ _ => rfl)
+  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
+  · have hpos : 0 < 2 ^ 64 := by decide
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
+      simp (disch := first | omega | decide)
+        [Core.Ctx.callExtern, fdFstatSize.sig, Core.externParams, Core.externParam_scalar,
+        Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8, Slice.bounded,
+        Core.externResult_scalar, Core.Scalar.size, Core.Scalar.bytes,
+        Effect.exists_toNat_i64, Data.toVal_i64, Millipede.toNat_lt_u64, Nat.reducePow,
+        Effect.exists_slice_toList] <;>
+      exact Nat.mod_lt _ hpos
+  · obtain ⟨r, hr, henc, hw⟩ := hv
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
+      simp (disch := first | omega | decide)
+        [Core.Ctx.callExtern, fdFstatSize.sig, Core.externParams, Core.externParam_scalar,
+        Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8, Core.externResult_scalar,
+        Core.Scalar.size, Core.Scalar.bytes,
+        Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w32_u64,
+        scalarWords_w64_u64, Data.toVal_i64, World.callExtern] at hr henc hw
+    · obtain ⟨_, hmem, hworld⟩ := hr
+      simp_all
+    · obtain ⟨_, hmem, hworld⟩ := hr
+      simp_all
+
+mp prove tryFstatSize by
+  intro ctx _ world
+  have h_fstat := fdFstatSize_args_triple ctx
+  mp_vcgen [h_fstat]
+  all_goals (try simp only [tryFstatSize.Pre, tryFstatSize.Post, Millipede.sizeMax_eq] at *)
+  all_goals (try (change False; omega))
+  all_goals grind
 
 /- Lstat `path` relative to CWD into `out16` (`size:8, mode:4, mtime:4`). -/
 public mp def tryLstatPath (path : &[UInt8]) (out16 : &mut Arr UInt8 16)
@@ -496,15 +921,66 @@ public mp def tryRenameAt (oldPath : &[UInt8]) (newPath : &[UInt8])
   return err (if r < 0 then r else errInvalid)
 
 /- Read `getdents64` records from directory `fd` into `buf`. -/
+set_option mp.autoProve false in
 public mp def tryGetdents64 (fd : UInt64) (buf : &mut Arr UInt8 512)
     ensures (∀ n, result = ok n → n ≤ 512) ∧
-      ∃ e, events = [e] ∧ e.call.name = .cfn "mp_getdents64" : Result Int64 usize := do
+      ∃ e, events = [e] ∧ e.call.name = .syscall 217 ∧
+        (e.call.args = [fd, 512] ∨ e.call.args = [fd % 2 ^ 32, fd / 2 ^ 32, 512]) :
+    Result Int64 usize := do
   let r := getdents64 fd (&mut buf[0...<512])
   if r < 0 then
     return err r
   if r > 512 then
     return err errIo
   return ok r.toUsize
+
+open Std.WP in
+private theorem getdents64_args_triple (ctx : Core.Ctx) (fd : UInt64) (buf : Slice UInt8)
+    (w : World) :
+    Std.WP.Triple
+      (Effect.call ctx (.syscall 217) getdents64.sig
+        [Data.toVal fd, Data.toVal buf] w
+        fun x : Int64 × Slice UInt8 => (Data.toVal x.1, [Data.toVal x.2]))
+      True
+      (fun v => ∃ e, v.2 = w ++ [e] ∧ e.call.name = .syscall 217 ∧
+        (e.call.args = [fd.toNat, buf.toList.length] ∨
+          e.call.args = [fd.toNat % 2 ^ 32, fd.toNat / 2 ^ 32, buf.toList.length]) ∧
+        v.1.2.toList = Core.layBytes buf.toList e.answer.bytesOut ∧
+        v.1.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
+      Lean.Order.bot := by
+  have hbase := @Effect.extern_triple (Int64 × Slice UInt8) ctx (.syscall 217)
+    getdents64.sig [Data.toVal fd, Data.toVal buf] w
+    (fun x => (Data.toVal x.1, [Data.toVal x.2])) (.syscall 217) (fun _ _ => rfl)
+  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
+  · have hpos : 0 < 2 ^ 64 := by decide
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
+      simp (disch := first | omega | decide)
+        [Core.Ctx.callExtern, Core.Sig.syscallForm, getdents64.sig, Core.externParams,
+        Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
+        Slice.bounded, Core.externResult_scalar, Core.Scalar.size, Core.Scalar.bytes,
+        Effect.exists_toNat_i64, Data.toVal_i64, Millipede.toNat_lt_u64, Nat.reducePow,
+        Effect.exists_slice_toList] <;>
+      exact Nat.mod_lt _ hpos
+  · obtain ⟨r, hr, henc, hw⟩ := hv
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
+      simp (disch := first | omega | decide)
+        [Core.Ctx.callExtern, Core.Sig.syscallForm, getdents64.sig, Core.externParams,
+        Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
+        Core.externResult_scalar, Core.Scalar.size, Core.Scalar.bytes,
+        Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w32_u64,
+        scalarWords_w64_u64, Data.toVal_i64, World.callExtern] at hr henc hw
+    · obtain ⟨_, hmem, hworld⟩ := hr
+      simp_all
+    · obtain ⟨_, hmem, hworld⟩ := hr
+      simp_all
+
+mp prove tryGetdents64 by
+  intro ctx _ world
+  have h_getdents := getdents64_args_triple ctx
+  mp_vcgen [h_getdents]
+  all_goals (try simp only [tryGetdents64.Pre, tryGetdents64.Post, Millipede.sizeMax_eq] at *)
+  all_goals (try (change False; omega))
+  all_goals grind
 
 /- Poll two descriptors `fd0` and `fd1` up to `timeout` ms, writing `revents` to `rev0` and `rev1`
 and returning the ready count (`0`, `1`, or `2`). -/
@@ -639,9 +1115,9 @@ public mp def tryForkExecPty (masterFd : UInt64) (cmd : &[UInt8]) (rows cols : U
       match trySetWinsize sfd rows cols with
       | ok _ => let _ := 0
       | err _ => let _ := 0
-      let _ := sysDup2 sfd 0
-      let _ := sysDup2 sfd 1
-      let _ := sysDup2 sfd 2
+      let _ := sysDup3 sfd 0 0
+      let _ := sysDup3 sfd 1 0
+      let _ := sysDup3 sfd 2 0
       if sfd > 2 then
         let _ := fdClose sfd
       if masterFd > 2 then
