@@ -1643,6 +1643,73 @@ to the continuation of `k` for the way it leaves. -/
 
 end Exp
 
+/-- The Core type of field `idx` of a structure type, or `none` for any other type or an out-of-range
+field. -/
+@[expose] public def _root_.Millipede.Core.Ty.fieldTy (ty : Core.Ty) (idx : Nat) : Option Core.Ty :=
+  match ty with
+  | .struct fields _ => fields.get? idx
+  | _ => none
+
+/-- Whether every field along a chain matches the Core type of its enclosing structure field and
+holds no reference or slice. -/
+@[expose] public def Fields.tyOk {c d : Code} : Fields c d → Bool
+  | .nil => true
+  | .cons (d := d) (e := e) base f =>
+    Fields.tyOk base && (d.ty.fieldTy f.idx == some e.ty) && !e.ty.isByRef
+
+/-- Whether every field of a place matches the Core type of its enclosing structure field and
+elements hold no reference or slice. -/
+@[expose] public def Place.tyOk {scope : List Code} {c : Code} : Place scope c → Bool
+  | .var _ _ => true
+  | .field (c := d) (d := e) base f =>
+    base.tyOk && (d.ty.fieldTy f.idx == some e.ty) && !e.ty.isByRef
+  | .elem (c := c) base _ => base.tyOk && !c.ty.isByRef
+  | .deref _ _ _ _ => true
+  | .span (c := c) _ _ _ fs _ _ => fs.tyOk && !c.ty.isByRef
+
+/-- Whether a shape's Core type matches a structure of its field types or an array of its element
+type, with no reference or slice fields or elements. -/
+@[expose] public def Shape.tyOk (cs : List Code) (c : Code) : Bool :=
+  (match c.ty with
+  | .struct fields _ => fields.toList == cs.map Code.ty
+  | .arr elem n => (cs.length == n) && cs.all (fun d => d.ty == elem)
+  | _ => false) && cs.all (fun d => !d.ty.isByRef)
+
+/-- Whether a constructor's enum type has `d.ty` at payload `tag` and `d` is no reference or
+slice. -/
+@[expose] public def Ctor.tyOk (c d : Code) (tag : Nat) : Bool :=
+  (match c.ty with
+  | .enum payloads _ => payloads.get? tag == some d.ty
+  | _ => false) && !d.ty.isByRef
+
+/-- Whether every place and field chain in a call's arguments matches its Core types. -/
+@[expose] public def Args.tyOk {scope : List Code} : {ps : List Param} → Args scope ps → Bool
+  | _, .nil => true
+  | _, .val _ rest => rest.tyOk
+  | _, .ref (c := c) _ p rest => p.tyOk && !c.ty.isByRef && rest.tyOk
+  | _, .span (c := c) _ _ _ fs _ rest => fs.tyOk && !c.ty.isByRef && rest.tyOk
+
+/-- Whether every field, shape, constructor and effectful call result in a typed term matches its
+Core types. -/
+@[expose] public def Exp.fitsOk {callees : List Callee} {result : Code} :
+    {scope : List Code} → {c : Code} → Exp callees result scope c → Bool
+  | _, _, .read p => p.tyOk
+  | _, _, .sliceOf _ base _ _ _ => base.tyOk
+  | _, _, .mk (cs := cs) (c := c) _ _ => Shape.tyOk cs c
+  | _, _, .call _ _ args => args.tyOk
+  | _, _, .callFx g args => (g.sig.result == g.result.ty) && !g.result.ty.isByRef && args.tyOk
+  | _, _, .letIn _ bound body => bound.fitsOk && body.fitsOk
+  | _, _, .assign p rhs => p.tyOk && rhs.fitsOk
+  | _, _, .seq first second => first.fitsOk && second.fitsOk
+  | _, _, .ite _ thenBranch elseBranch => thenBranch.fitsOk && elseBranch.fitsOk
+  | _, _, .armsCons (c := c) (d := d) _ con first rest =>
+    Ctor.tyOk c d con.tag && first.fitsOk && rest.fitsOk
+  | _, _, .ctor (c := c) (d := d) con _ => Ctor.tyOk c d con.tag
+  | _, _, .join _ _ _ _ body => body.fitsOk
+  | _, _, .guard _ _ body => body.fitsOk
+  | _, _, .loop _ _ body => body.fitsOk
+  | _, _, _ => true
+
 /-- The normal form of a function without effects whose parameters are `params` and whose body is
 `body`, at the arguments `xs`: the denotation on the store the arguments lay out, which gives back
 the value the body returns or finishes with and the final values of the exclusive reference and

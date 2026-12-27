@@ -179,6 +179,38 @@ private def promotedSyscallModule (wordTy : Core.Ty) : Core.Module :=
 #guard (Driver.compileUnit RV64.linuxToolchain [] (promotedSyscallModule .u64)).toOption.isSome
 #guard (Driver.compileUnit RV32.linuxToolchain [] (promotedSyscallModule .usize)).toOption.isSome
 
+private def cBoundsModule (modName fnName cSym : String) : Core.Module :=
+  { name := modName, imports := [],
+    fns := [{ name := fnName, sig := ⟨[.ref true .u64], .unit⟩,
+              body := .call (.externC cSym) ⟨[.u64], .unit⟩ [.lit .u64 1] }] }
+
+private def cBoundsUnit (modName fnName cSym : String) (cost stack : Option Nat) :
+    Except String CompiledUnit :=
+  let decls := [Driver.cDecl cSym ⟨[.u64], .unit⟩ cost stack]
+  Driver.compileUnit X64.linuxToolchain decls (cBoundsModule modName fnName cSym)
+
+private def cBoundsEntry : Link.ProgramEntry :=
+  { name := "cbounds", root := .u64, init := "cb_init", step := "cb_step" }
+
+private def cBoundsRefusal (costB stackB : Option Nat) : String :=
+  match cBoundsUnit "cbA" "cb_init" "c_ext" (some 64) (some 32),
+        cBoundsUnit "cbB" "cb_step" "c_ext" costB stackB with
+  | .ok uA, .ok uB =>
+    match Link.linkUnits X64.linuxToolchain [uA, uB] cBoundsEntry [("c_ext", 0x401000)] with
+    | .error msg => msg
+    | .ok _ => ""
+  | .error msg, _ | _, .error msg => s!"compile: {msg}"
+
+-- sibling units with conflicting C symbol bounds (different cost, different stack, or unbounded)
+-- are refused by `linkUnits`, while matching bounds are accepted
+#guard cBoundsRefusal (some 128) (some 32) =
+  "link: the C function c_ext is declared with conflicting bounds across units"
+#guard cBoundsRefusal (some 64) (some 64) =
+  "link: the C function c_ext is declared with conflicting bounds across units"
+#guard cBoundsRefusal none none =
+  "link: the C function c_ext is declared with conflicting bounds across units"
+#guard cBoundsRefusal (some 64) (some 32) = ""
+
 end Millipede.Tests.LinkChecks
 
 

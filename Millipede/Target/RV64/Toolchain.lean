@@ -44,23 +44,11 @@ public abbrev machEnv := RV.machEnv
   RV.startState 64
 
 /-- The RISC-V 64 Linux target. -/
-public abbrev link : Link.LinkTarget where
-  toSelTarget := target
-  inhabited := (inferInstance : Inhabited Reg)
-  name := "riscv64-linux"
-  textLayout := textLayout
-  reactorInstrs := reactorInstrs
-  rootFits _ := true
-  stubStack := reactorStack
-  stubSteps := reactorSteps
-  codeLength := codeLength
-  entryCode :=
+public abbrev link : Link.LinkTarget :=
+  RV.linkTargetOf 64 .w8 8 Flat.Width.bytes decode assemble kit
+    "riscv64-linux" textLayout reactorInstrs reactorSteps codeLength
     "RV64.reactorInstrs, run by Millipede.RV64.prologue_state, Millipede.RV64.reactor_enter and Millipede.RV64.reactorRun"
-  loadEnv := machEnv
-  withC := Backend.MachEnv.withC
-  start := startState
-  cMade env addr sym sig :=
-    ∃ entry, env.cEntryAt addr = some entry ∧ CEntry.ofSig addr sym sig = .ok entry
+    startState
 
 /-- The toolchain of RISC-V 64 Linux. -/
 public abbrev linuxToolchain : Toolchain :=

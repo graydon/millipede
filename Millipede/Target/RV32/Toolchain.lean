@@ -44,23 +44,10 @@ public abbrev machEnv := RV.machEnv
   RV.startState 32
 
 /-- The RISC-V 32 Linux target. -/
-public abbrev link : Link.LinkTarget where
-  toSelTarget := target
-  inhabited := (inferInstance : Inhabited Reg)
-  name := "riscv32-linux"
-  textLayout := textLayout
-  reactorInstrs := reactorInstrs
-  rootFits _ := true
-  stubStack := reactorStack
-  stubSteps := reactorSteps
-  codeLength := codeLength
-  entryCode := "RV32.reactorInstrs"
-  loadEnv := machEnv
-  withC := Backend.MachEnv.withC
-  start := startState
-  cMade env addr sym sig :=
-    ∃ entry,
-      env.cEntryAt addr (wordBits := 32) = some entry ∧ CEntry.ofSig addr sym sig .w32 = .ok entry
+public abbrev link : Link.LinkTarget :=
+  RV.linkTargetOf 32 .w4 4 MemWidth.bytes decode assemble kit
+    "riscv32-linux" textLayout reactorInstrs reactorSteps codeLength
+    "RV32.reactorInstrs" startState
 
 /-- The toolchain of RISC-V 32 Linux. -/
 public abbrev linuxToolchain : Toolchain :=

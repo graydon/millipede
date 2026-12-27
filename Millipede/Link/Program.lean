@@ -176,20 +176,28 @@ to `init` and `step`, or refuse with a message. -/
 @[expose] public def declaredSymbols (units : List CompiledUnit) : List String :=
   (CompiledUnit.exports units).map (·.name)
 
+/-- The declared cost and stack bounds of the C function `sym` in `unit`, when both are bounded. -/
+@[expose] public def cImportBounds (unit : CompiledUnit) (sym : String) : Option (Nat × Nat) :=
+  ((Core.Decl.find? unit.imports sym).filter (·.bounded)).map fun d => (d.cost.const, d.stack)
+
 /-- Why the C functions the units call cannot be linked: each must be defined by some object or
-given an address, and declared by no unit, because a symbol a unit declares is Millipede code,
-which a call of C would reach with the wrong meaning. -/
+given an address, declared by no unit, because a symbol a unit declares is Millipede code,
+which a call of C would reach with the wrong meaning, and compiled with the same declared bounds
+across every unit that calls it. -/
 @[expose] public def cImportProblems (units : List CompiledUnit) (cSymbols : List (String × Nat)) : List String :=
   units.flatMap fun unit =>
     unit.cImports.filterMap fun sym =>
       if sym ∈ declaredSymbols units then
         some s!"link: {sym} is called as a C function, but a Millipede unit defines it"
-      else
-        if
-            !(units.any fun other => other.object.definedGlobals.contains sym) &&
-              !(cSymbols.any (·.1 == sym)) then
-          some s!"link: no object defines the C function {sym} and no address is given for it"
-        else none
+      else if
+          !(units.any fun other => other.object.definedGlobals.contains sym) &&
+            !(cSymbols.any (·.1 == sym)) then
+        some s!"link: no object defines the C function {sym} and no address is given for it"
+      else if
+          units.any fun other =>
+            sym ∈ other.cImports && cImportBounds other sym != cImportBounds unit sym then
+        some s!"link: the C function {sym} is declared with conflicting bounds across units"
+      else none
 
 /-- Check that no symbol is declared by two units, as `ld` refuses a symbol defined twice, and
 that each C function a unit calls is defined by an object or given an address, and declared by no
