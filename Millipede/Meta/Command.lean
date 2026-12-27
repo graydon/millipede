@@ -219,6 +219,8 @@ def requireModule (ref : Syntax) (cmd : String) : CommandElabM Unit := do
     throwErrorAt ref "`{cmd}` is refused in a module that imports `{i.module}` with the `all` \
       modifier, which sees the bodies of its functions; {link}"
   refuseForeignSyntax ref cmd
+  if cmd != "mp def" then
+    commitPendingAll
 
 /-- Run the command `x` so that it records nothing when it fails: the environment is restored to
 what it was before `x`, so a failed `mp` command leaves no record of a function, a contract or a
@@ -402,6 +404,71 @@ def withSizeBounds (params : List (Name × MTy)) (requires? : Option Term) : Mac
       | some t => some <$> appendConjunct t b
       | none => pure (some b)
 
+/-- Register `anchors` theorem signatures asynchronously on the main environment, run `act` in an
+async proof snapshot when `Elab.async` is enabled and `anchors` is non-empty, and commit the
+proved theorems and extension updates back to the main environment. `deferredNames` (`spec`,
+`safe`, `contract`) are recorded in `pendingProofsExt` only when they succeed. -/
+def runProofsAsync (desc : String) (asyncOwner : Name) (isPublic : Bool)
+    (anchors : Array (Name × Expr)) (deferredNames : Array Name)
+    (act : CommandElabM Unit) : CommandElabM Unit := do
+  if !(Elab.async.get (← getOptions)) || anchors.isEmpty then
+    act
+    return
+  let envBefore ← getEnv
+  let mut anchorResults : Array (Name × Expr × Environment.AddConstAsyncResult) := #[]
+  let exportedKind? := if isPublic then some ConstantKind.axiom else none
+  for (thmName, stmtTy) in anchors do
+    let res ← (← getEnv).addConstAsync (reportExts := false) thmName .thm exportedKind?
+    res.commitSignature { name := thmName, levelParams := [], type := stmtTy }
+    setEnv res.mainEnv
+    anchorResults := anchorResults.push (thmName, stmtTy, res)
+  let provedPromise ← IO.Promise.new (α := Array ConstantInfo)
+  modifyEnv (pendingProofsExt.modifyState · (·.insert asyncOwner (provedPromise.resultD #[])))
+  let cancelTk ← IO.CancelToken.new
+  let snapAct ← Command.wrapAsyncAsSnapshot (cancelTk? := cancelTk) (desc := desc) fun () => do
+    setEnv (currentAsyncOwnerExt.setState (inAsyncProofExt.setState envBefore true) asyncOwner)
+    try
+      act
+    finally
+      let finalEnv ← getEnv
+      let mut proved : Array ConstantInfo := #[]
+      for d in deferredNames do
+        if let some ci := (finalEnv.setExporting false).find? d then
+          proved := proved.push ci
+      provedPromise.resolve proved
+      for (thmName, stmtTy, res) in anchorResults do
+        if ((finalEnv.setExporting false).find? thmName).isSome then
+          let exportedInfo? :=
+            if isPublic then
+              some (.axiomInfo
+                { name := thmName, levelParams := [], type := stmtTy, isUnsafe := false })
+            else none
+          res.commitConst finalEnv (exportedInfo? := exportedInfo?)
+          res.commitCheckEnv finalEnv
+  let task ← BaseIO.asTask (snapAct ())
+  Command.logSnapshotTask { stx? := none, task, cancelTk? := cancelTk }
+
+/-- Flush all pending async proofs before `#check` so checks of `f.spec` / `f.safe` see the exact
+proved or unproved state. -/
+@[command_elab Lean.Parser.Command.check]
+def elabMpCheck : CommandElab := fun stx => do
+  commitPendingAll
+  Lean.Elab.Command.elabCheck stx
+
+/-- Flush all pending async proofs before Lean declarations (`theorem`, `def`, `example`) that
+may cite `f.spec`, `f.safe`, or `f.contract`. -/
+@[command_elab Lean.Parser.Command.declaration]
+def elabMpDeclaration : CommandElab := fun stx => do
+  commitPendingAll
+  Lean.Elab.Command.elabDeclaration stx
+
+/-- Flush all pending async proofs at end of file so `attribute [spec]` and proved constants are
+committed on the main environment before `.olean` serialization. -/
+@[command_elab Lean.Parser.Command.eoi]
+def elabMpEoi : CommandElab := fun stx => do
+  commitPendingAll
+  Lean.Elab.Command.elabEoi stx
+
 @[command_elab mpDef]
 def elabMpDef : CommandElab := fun stx =>
   failClosed do
@@ -423,6 +490,7 @@ def elabMpDef : CommandElab := fun stx =>
           checkMpDef name view.binders view.result view.body view.ensures?.isSome view.inline
     let requires? ← liftMacroM (withSizeBounds info.params view.requires?)
     let instanceCalls ← liftCoreM takeInstances
+    commitPendingFor info.callees
     -- the writes to guarded places, and whether the function writes a frozen field
     let scan ← withRef id <| liftTermElabM (scanGuarded body)
     let info : LocalFn :=
@@ -531,58 +599,69 @@ def elabMpDef : CommandElab := fun stx =>
       withNamedQuotContext name "statements" (defineCoreStatements info)
     if info.hasNormalForm && stated then
       withNamedQuotContext name "denote" (liftTermElabM (defineDenoteStatement info))
-      if let some (b, _) := typed? then
-        proveTypedDenote info b
     modifyEnv fun env => addLocalFn env info
-    if stated then
-      provePreOfSome info
-    -- `f.keeps` and the clause of atomicity are proved first, except for an effectful function
-    -- that publishes `keeps`, where `f.spec` already includes `keepsClause` in `f.Post` and
-    -- `f.keeps` is derived from `f.spec` afterwards (falling back to `keepsTactic` if needed)
-    let keepsFromSpec := info.effectful && (← liftTermElabM (publishesKeeps info.toFnDecl))
-    if !keepsFromSpec then
-      if let some msg ← withRef id (proveKeeps info.toFnDecl body) then
-        logErrorAt id msg
-    let atomicMsg ←
-      if view.atomic then
-        Atomic.prove info hints
-      else
-        pure none
-    -- try to prove the specification of the normal form, then the Core statements
-    let auto ←
-      liftTermElabM do
-          autoTactic info.toFnDecl (← loopWorlds (info.effectful && info.hasNormalForm) body)
-              info.callees none (← collectAutoLoopMuts body)
     let tryAuto := info.hasNormalForm && mp.autoProve.get (← getOptions)
-    let mut specMsg ←
-      if tryAuto then
-        proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto)
-      else
-        pure none
-    if keepsFromSpec then
-      if let some msg ← withRef id (proveKeeps info.toFnDecl body) then
-        logErrorAt id msg
-      if tryAuto && specMsg.isSome && (← hasTheorem (info.name ++ `keeps)) then
-        specMsg ← proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto)
-    -- what is left to `mp prove` is reported by it, so it gives no warning here
-    let deferred := info.hasNormalForm && !tryAuto
-    let coreMsgs ←
+    let hasKeeps ← liftTermElabM (publishesKeeps info.toFnDecl)
+    let mut anchors : Array (Name × Expr) := #[]
+    if info.hasNormalForm && stated && typed?.isSome then
+      anchors := anchors.push (name ++ `denote_eq, mkConst (name ++ `DenoteEq))
+    if stated && !info.effectful then
+      anchors := anchors.push
+        (name ++ `pre_of_isSome, ← withStdWP <| liftTermElabM (preOfSomeStatement info.toFnDecl))
+    let deferredNames := #[name ++ `keeps, name ++ `atomic, name ++ `spec, name ++ `safe,
+      name ++ `contract]
+    runProofsAsync s!"elaborating proofs of {name}" name view.isPublic anchors deferredNames do
+      if info.hasNormalForm && stated then
+        if let some (b, _) := typed? then
+          proveTypedDenote info b
       if stated then
-        proveCore info info.callees (if tryAuto then some auto else none)
-      else
-        recordUnstated info
+        provePreOfSome info
+      -- `f.keeps` and the clause of atomicity are proved first, except for an effectful function
+      -- that publishes `keeps`, where `f.spec` already includes `keepsClause` in `f.Post` and
+      -- `f.keeps` is derived from `f.spec` afterwards (falling back to `keepsTactic` if needed)
+      let keepsFromSpec := info.effectful && hasKeeps
+      if !keepsFromSpec then
+        if let some msg ← withRef id (proveKeeps info.toFnDecl body) then
+          logErrorAt id msg
+      let atomicMsg ←
+        if view.atomic then
+          Atomic.prove info hints
+        else
+          pure none
+      -- try to prove the specification of the normal form, then the Core statements
+      let auto ←
+        liftTermElabM do
+            autoTactic info.toFnDecl (← loopWorlds (info.effectful && info.hasNormalForm) body)
+                info.callees none (← collectAutoLoopMuts body)
+      let mut specMsg ←
+        if tryAuto then
+          proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto)
+        else
+          pure none
+      if keepsFromSpec then
+        if let some msg ← withRef id (proveKeeps info.toFnDecl body) then
+          logErrorAt id msg
+        if tryAuto && specMsg.isSome && (← hasTheorem (info.name ++ `keeps)) then
+          specMsg ← proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto)
+      -- what is left to `mp prove` is reported by it, so it gives no warning here
+      let deferred := info.hasNormalForm && !tryAuto
+      let coreMsgs ←
+        if stated then
+          proveCore info info.callees (if tryAuto then some auto else none)
+        else
+          recordUnstated info
+      let msgs := atomicMsg.toList ++ specMsg.toList ++ coreMsgs
+      let hint :=
+        if specMsg.isSome then [m!"Prove the specification with `mp prove {id.getId} by …`."] else []
+      unless msgs.isEmpty do
+        -- with the specification proved, no later `mp prove` can prove `f.safe`, so it is an error
+        if ← safeLeftWithSpec info then
+          logErrorAt id m!"{MessageData.joinSep msgs "\n\n"}"
+        else
+          unless deferred do
+            logWarningAt id m!"{MessageData.joinSep (msgs ++ hint) "\n\n"}"
     sealBodies info.toFnDecl
     setGenericScope []
-    let msgs := atomicMsg.toList ++ specMsg.toList ++ coreMsgs
-    let hint :=
-      if specMsg.isSome then [m!"Prove the specification with `mp prove {id.getId} by …`."] else []
-    unless msgs.isEmpty do
-      -- with the specification proved, no later `mp prove` can prove `f.safe`, so it is an error
-      if ← safeLeftWithSpec info then
-        logErrorAt id m!"{MessageData.joinSep msgs "\n\n"}"
-      else
-        unless deferred do
-          logWarningAt id m!"{MessageData.joinSep (msgs ++ hint) "\n\n"}"
 
 /-- `tac` with each identifier that names the normal form `f` replaced by the definition that
 holds its body, which the goals of `f`'s own proofs name. -/
@@ -603,6 +682,7 @@ def withBodyIdent (info : FnDecl) (tac : Syntax) : CommandElabM Syntax := do
   let `(mp prove $id:ident by $proof:tacticSeq) := stx | throwUnsupportedSyntax
   let some decl ← liftCoreM (resolveFn? id)
     | throwErrorAt id "`{id.getId}` is not a Millipede function"
+  commitPendingFor [decl.name]
   let some info := findLocal? (← getEnv) decl.name
     | throwErrorAt id "`{decl.name}` is defined in another module, which proves its theorems"
   let name := info.name
