@@ -913,4 +913,29 @@ public theorem Place.resolve_var (width : Width) (st : State) (idx : Nat) (h : i
 private theorem Exp.eval_brk (ctx : Ctx) (st : State) : Exp.eval ctx .brk st = some ⟨.brk, st.tick⟩ :=
   rfl
 
+/-- Evaluating a leaf expression keeps the cells and world unchanged and advances steps by at most
+one. -/
+public theorem Exp.eval_leaf {ctx : Ctx} {e : Exp} {st : State} {out : Outcome}
+    (nonStep :
+      match e with
+      | .call .. | .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. |
+        .loop .. => False
+      | _ => True)
+    (ran : e.eval ctx st = some out) :
+    out.state.cells = st.cells ∧ out.state.world = st.world ∧ out.state.steps ≤ st.steps + 1 := by
+  cases e <;> try exact False.elim nonStep
+  all_goals simp only [Exp.eval] at ran
+  all_goals
+    try
+      (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp ran
+       exact ⟨rfl, rfl, Nat.le_refl _⟩)
+  all_goals try (cases ran; exact ⟨rfl, rfl, Nat.le_refl _⟩)
+  all_goals repeat' split at ran
+  all_goals
+    first
+    | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp ran
+       exact ⟨rfl, rfl, Nat.le_refl _⟩)
+    | (cases ran; exact ⟨rfl, rfl, Nat.le_refl _⟩)
+    | cases ran
+
 end Millipede.Core

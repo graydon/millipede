@@ -135,9 +135,7 @@ private theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patte
         selectReturn laws patterns image placed run (t.stackNeed image.placement image.fn) headed
           at_ (by rw [hstep, Option.map_some, hleave])
       obtain ⟨-, -, costIs⟩ := Lin.step_returned hstep
-      exact
-        ⟨steps, final, hsteps, .inl exit, within, fun _ _ _ _ _ _ => by
-          rw [costIs, Nat.succ_mul]; omega⟩
+      exact ⟨steps, final, hsteps, .inl exit, within, fun _ _ _ _ _ _ => by rw [costIs, Nat.succ_mul]; omega⟩
     | running lin' =>
       -- the machine answers Lin's step, reaching the next pattern or ending the process
       obtain ⟨first, mach', ran, within, next, firstLe⟩ :
@@ -147,9 +145,8 @@ private theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patte
             lin' mach steps mach' :=
         by
         have callAt : t.CallStepAt image _ lin lin' mach :=
-          ⟨placed, at_, by
-            simp only [EntryRun.frameAt]; omega, by
-            simp only [EntryRun.frameAt]; omega, run.junk, hstep⟩
+          ⟨placed, at_, by simp only [EntryRun.frameAt]; omega,
+            by simp only [EntryRun.frameAt]; omega, run.junk, hstep⟩
         rcases step_running_kind hstep with straight | ⟨_, _, _, _, hget⟩ | ⟨_, _, hget⟩
         · obtain ⟨mach', steps, stepsLe, codeRun, agrees'⟩ :=
             selectStep laws patterns image _ run.junk placed.selected at_.agrees straight hstep
@@ -175,9 +172,8 @@ private theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patte
       rcases next with at' | exit
       · obtain ⟨rest, final, hrest, hend, withinRest, restLe⟩ := ih lin' mach' at' hrun
         exact
-          ⟨first + rest, final, by
-            rw [stepN_add, ran, Option.bind_some]; exact hrest, hend, within.append ran withinRest,
-            fun callCost potential perTick perStep le bounded => by
+          ⟨first + rest, final, by rw [stepN_add, ran, Option.bind_some]; exact hrest, hend,
+            within.append ran withinRest, fun callCost potential perTick perStep le bounded => by
             have := firstLe callCost le
             have := restLe callCost potential perTick perStep le bounded
             have := falls callCost potential perTick perStep bounded

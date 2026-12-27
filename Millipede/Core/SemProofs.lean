@@ -290,15 +290,8 @@ private theorem Exp.eval_keeps {keep : World → World → Prop} (order : WorldO
     st, out, _, _, h | .read _, st, out, _, _, h | .borrow .., st, out, _, _, h | .borrow2 .., st,
     out, _, _, h | .slice .., st, out, _, _, h | .len _, st, out, _, _, h | .mk .., st, out, _, _,
     h | .ctor .., st, out, _, _, h | .brk, st, out, _, _, h | .cont, st, out, _, _, h | .ret _, st,
-    out, _, _, h => by
-    simp only [Exp.eval] at h
-    repeat' split at h
-    all_goals
-      first
-      | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; exact order.refl _)
-      | (cases h; exact order.refl _)
-      | cases h
-      | skip
+    out, _, _, h =>
+    (Exp.eval_leaf (by trivial) h).2.1 ▸ order.refl _
   | .call callee sig args, st, out, fns, externs, h => by
     simp only [Exp.eval] at h
     (repeat' split at h) <;> try contradiction

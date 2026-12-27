@@ -129,36 +129,32 @@ private theorem param_slots {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.
         o % t.wordBytes = 0 ∧ o + t.wordBytes ≤ (t.frameOf fn).dataOffset) ∧
       (Spot.slot o ∈ (List.range fn.params.length).map (t.srcSpot fn.hiddenResult (t.frameOf fn)) →
         o % t.wordBytes = 0 ∧ (t.frameOf fn).stackBytes ≤ o ∧ o < 2 ^ (t.wordBits - 1)) := by
-  have hfit := ok.paramsFit; have haligned := (t.frameOf fn).stackBytes_aligned
+  have hfit := ok.paramsFit
   have hwb : (t.frameOf fn).wordBytes = t.wordBytes := laws.frameConv_wordBytes
-  have hbits : t.kit.wordBits = t.wordBits := laws.wordBits_kit
-  rw [hbits] at hfit
-  have hwbEq : t.wordBytes = 4 ∨ t.wordBytes = 8 := by
-    rcases laws.wordBits_eq with h | h <;> simp [wordBytes, h]
+  rw [laws.wordBits_kit] at hfit
   refine ⟨fun h => ?_, fun h => ?_⟩
   · obtain ⟨loc, hloc, e⟩ := List.mem_map.mp h
     have locOk := ok.locs loc (List.mem_append_left _ hloc)
     cases loc with
     | reg _ => cases e
-    | stack
-      n =>
+    | stack n =>
       simp only [SelCtx.spot, Spot.slot.injEq, SelKit.locOk, decide_eq_true_eq] at e locOk; subst e
-      have := hwb ▸ (t.frameOf fn).spill_below_data n locOk
-      refine ⟨?_, this⟩
-      simp only [ctxOf_frame, Frame.spillOffset, hwb]
-      rcases hwbEq with hwb' | hwb' <;> rw [hwb'] <;> omega
+      exact
+        ⟨ctxOf_frame fn ▸ spillOffset_mod t (t.frameOf fn) hwb n,
+          hwb ▸ (t.frameOf fn).spill_below_data n locOk⟩
   · obtain ⟨i, hi, e⟩ := List.mem_map.mp h
     simp only [List.mem_range, srcSpot] at hi e
     split at e
     · cases e
-    · simp only [Spot.slot.injEq, incomingOffset_eq, hwb] at e; subst e
+    · simp only [Spot.slot.injEq] at e; subst e
       have hmul :
         t.wordBytes * (i - (t.kit.conv.argRegs fn.hiddenResult).length) ≤
           t.kit.frameConv.wordBytes * fn.params.length := by
         rw [laws.frameConv_wordBytes]
         exact Nat.mul_le_mul_left _ (by omega)
-      refine ⟨?_, by omega, by omega⟩
-      rcases hwbEq with hwb' | hwb' <;> rw [hwb'] <;> omega
+      have := incomingOffset_eq (t.frameOf fn) (i - (t.kit.conv.argRegs fn.hiddenResult).length)
+      rw [hwb] at this
+      exact ⟨incomingOffset_mod laws.wordBits_eq (t.frameOf fn) hwb _, by omega, by omega⟩
 
 /-- **The parameter moves run.** From a state in the body of the frame where each parameter word
 is in the spot it arrives in, the parallel move of the prologue leaves each in its parameter's
@@ -434,18 +430,13 @@ public theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Pattern
   have nodup : image.fn.params.Nodup :=
     List.Pairwise.of_map _ (fun _ _ h e => h (e ▸ rfl)) (allDistinct_nodup distinct)
   have len := (setVals_getElem linVals nodup).1
-  have spNat :
-    (BitVec.ofNat t.wordBits (run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes)).toNat =
-      run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes :=
-    ofNat_toNat_of_lt (by omega)
-  have body :
-    t.InBody (BitVec.ofNat t.wordBits (run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes))
-      (t.frameOf image.fn).stackBytes headed :=
-    ⟨hSp, by
-      rw [spNat]; omega, by
-      rw [spNat, (access_of_regions hRegions _ _).2];
-      exact writable_sub room.2 (by omega) (by omega), by
-      rw [spNat]; omega, hUndef⟩
+  let spVal := run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes
+  let frameAt := run.frameAt (t.frameOf image.fn) need headed
+  have spNat : (BitVec.ofNat t.wordBits spVal).toNat = spVal := ofNat_toNat_of_lt (by omega)
+  have body : t.InBody (BitVec.ofNat t.wordBits spVal) (t.frameOf image.fn).stackBytes headed :=
+    ⟨hSp, by rw [spNat]; omega,
+      by rw [spNat, (access_of_regions hRegions _ _).2]; exact writable_sub room.2 (by omega) (by omega),
+      by rw [spNat]; omega, hUndef⟩
   obtain ⟨mach, runMoves, values, ⟨regs, writes, whichRegs⟩⟩ :=
     params_run laws patterns ok hparams distinct body
       (head_args laws ok ready ⟨hSp, hRegs, hBytes, hRegions, hUndef⟩ needLe len.symm)
@@ -453,32 +444,23 @@ public theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Pattern
     t.patternStart image.fn 0 = (t.kit.enter (t.frameOf image.fn) ++ paramCode).length := by
     simp [patternStart, hpro, SelKit.selectCode, Except.toOption]; rfl
   refine
-    ⟨headed, mach, (t.kit.enter (t.frameOf image.fn) ++ paramCode).length, by
-      rw [hinstrs]; simp [ctxOf_frame], ?_, ?_⟩
+    ⟨headed, mach, (t.kit.enter (t.frameOf image.fn) ++ paramCode).length,
+      by rw [hinstrs]; simp [ctxOf_frame], ?_, ?_⟩
   · -- the run of the whole prologue in `stepCode`
     have whole :=
       (hRan.widen (low' := run.sp.toNat + t.retBytes - need) (by omega) (Nat.le_refl _)).append
-        (runMoves.runsIn
-          ⟨_, hSp, by
-            rw [spNat]; omega, by
-            rw [spNat]; omega⟩)
+        (runMoves.runsIn ⟨_, hSp, by rw [spNat]; omega, by rw [spNat]; omega⟩)
     rw [start]
     simpa using
       whole.codeSteps (code := image.instrs) (start := 0) fun i h => by
-        rw [hinstrs, Nat.zero_add];
+        rw [hinstrs, Nat.zero_add]
         exact (List.getElem?_append_left h).trans (List.getElem?_eq_getElem h)
   -- what the moves write: the parameters' spill slots, below the data block
   have wordsIn :
-    ∀
-      w ∈
+    ∀ w ∈
         (image.fn.params.map (t.kit.ctxOf image.fn).spot).flatMap
-          (t.spotWords
-            (BitVec.ofNat t.wordBits
-              (run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes))),
-      run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes ≤ w ∧
-        w + t.wordBytes ≤
-          run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes +
-            (t.frameOf image.fn).dataOffset :=
+          (t.spotWords (BitVec.ofNat t.wordBits spVal)),
+      spVal ≤ w ∧ w + t.wordBytes ≤ spVal + (t.frameOf image.fn).dataOffset :=
     fun w hw => by
     obtain ⟨s, hs, hw⟩ := List.mem_flatMap.mp hw
     cases s with
@@ -488,56 +470,35 @@ public theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Pattern
       have := (param_slots laws ok).1 hs; rw [spNat]; omega
   have machEntry :
     ∀ a,
-      a < run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes ∨
-          (run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes +
-                (t.frameOf image.fn).dataOffset ≤
-              a ∧
-            a <
-              run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes +
-                (t.frameOf image.fn).bodyBytes) ∨
+      a < spVal ∨ (spVal + (t.frameOf image.fn).dataOffset ≤ a ∧ a < spVal + (t.frameOf image.fn).bodyBytes) ∨
           run.sp.toNat + t.retBytes ≤ a →
         (t.mem mach).bytes a = (t.mem run.entry).bytes a :=
     fun a ha => by
-    rw [writes.bytes a fun w hw => by
-        have := wordsIn w hw; omega,
-      hBytes a
-        (by
-          simp [inRange]; omega)]
+    rw [writes.bytes a fun w hw => by have := wordsIn w hw; omega,
+      hBytes a (by simp [inRange]; omega)]
   have machRegions : (t.mem mach).regions = (t.mem run.entry).regions :=
     writes.regions.trans hRegions
-  have stackEq :
-    ∀ a,
-      (run.frameAt (t.frameOf image.fn) need headed).inStack a =
-        inRange (run.sp.toNat + t.retBytes - need) need a :=
-    fun a => by
-    simp only [FrameAt.inStack, EntryRun.frameAt]; congr 1; omega
-  have frameSp :
-    (run.frameAt (t.frameOf image.fn) need headed).sp.toNat =
-      run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes :=
-    spNat
+  have stackEq : ∀ a, frameAt.inStack a = inRange (run.sp.toNat + t.retBytes - need) need a :=
+    fun a => by simp only [FrameAt.inStack, frameAt, EntryRun.frameAt]; congr 1; omega
+  have frameSp : frameAt.sp.toNat = spVal := spNat
   obtain ⟨memView, leaveView⟩ :=
-    entry_view (frameAt := run.frameAt (t.frameOf image.fn) need headed) (frame :=
-      t.frameOf image.fn) (machMem := t.mem mach) (linEntry := lin.mem)
-      (by
-        have view := ready.view; simp only [← stackEq] at view; exact view)
-      (by
-        rw [frameSp]; exact linBytes)
-      (by
-        rw [frameSp]; exact linRegions)
+    entry_view (frameAt := frameAt) (frame := t.frameOf image.fn) (machMem := t.mem mach)
+      (linEntry := lin.mem)
+      (by have view := ready.view; simp only [← stackEq] at view; exact view)
+      (by rw [frameSp]; exact linBytes)
+      (by rw [frameSp]; exact linRegions)
       machRegions
       (fun a h =>
         machEntry a
           (by
             simp only [stackEq, FrameAt.inData, frameSp, inRange, Bool.and_eq_false_iff,
-              decide_eq_false_iff_not, Bool.and_eq_true, decide_eq_true_eq] at h;
+              decide_eq_false_iff_not, Bool.and_eq_true, decide_eq_true_eq] at h
             omega))
       (fun a h => by
         simp only [FrameAt.inData, frameSp, inRange, Bool.and_eq_true, decide_eq_true_eq] at h
         exact
-          ⟨by
-            rw [stackEq]; simp [inRange]; omega, by
-            rw [(access_of_regions machRegions _ _).2];
-            exact writable_sub room.2 (by omega) (by omega)⟩)
+          ⟨by rw [stackEq]; simp [inRange]; omega,
+            by rw [(access_of_regions machRegions _ _).2]; exact writable_sub room.2 (by omega) (by omega)⟩)
   exact
     { live := fun loc live => by
         have check := ok.live; simp only [LiveInfo.check] at check
@@ -556,22 +517,17 @@ public theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Pattern
       callerKept := fun a _ outside => by
         rw [stackEq] at outside; simp [inRange] at outside; exact machEntry a (by omega)
       savedKept := fun a inSaved => by
-        simp only [FrameAt.savedArea, frameSp, inRange, Bool.and_eq_true, decide_eq_true_eq,
-          ctxOf_frame] at inSaved
-        exact
-          writes.bytes a fun w hw => by
-            have := wordsIn w hw; omega
+        simp only [FrameAt.savedArea, frameAt, frameSp, inRange, Bool.and_eq_true,
+          decide_eq_true_eq, ctxOf_frame] at inSaved
+        exact writes.bytes a fun w hw => by have := wordsIn w hw; omega
       world := by rw [writes.world, hWorld, linWorld]
       running := by rw [writes.exitStatus, hExit, ready.ok.running]
-      frameTop := by
-        rw [ctxOf_frame, frameSp]; simp only [EntryRun.frameAt]; omega
+      frameTop := by rw [ctxOf_frame, frameSp]; simp only [EntryRun.frameAt]; omega
       stackWritable :=
-        ⟨by
-          rw [frameSp]; simp only [EntryRun.frameAt]; omega, by
+        ⟨by rw [frameSp]; simp only [EntryRun.frameAt]; omega, by
           rw [(access_of_regions machRegions _ _).2]
-          simpa [EntryRun.frameAt,
-            show run.sp.toNat + t.retBytes - (run.sp.toNat + t.retBytes - need) = need by
-                omega] using
+          simpa [frameAt, EntryRun.frameAt,
+            show run.sp.toNat + t.retBytes - (run.sp.toNat + t.retBytes - need) = need by omega] using
             room.2⟩
       noWrap := noWrap, defined := writes.defined hUndef, regions := machRegions, aligned := aligned
       keptDefined := fun r hr =>
