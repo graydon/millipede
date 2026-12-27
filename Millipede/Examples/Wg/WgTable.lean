@@ -60,6 +60,78 @@ public theorem allInv_set {peers : Vector Peer 16} {k : Nat} {p : Peer} (hk : k 
   · subst_vars; exact hp
   · exact all j hj
 
+/-- An event that writes to the TUN device (`fdWrite` with first byte `< 112`) has a source
+address matching a longest-prefix `AllowedIPs` route in `routes` whose peer is `< 16`. -/
+@[expose] public def TunEvent (routes : Routes) (e : Event) : Prop :=
+  e.call.name = .syscall 1 ∧ (e.call.bytesIn.headD 0).toNat < 112 →
+    ∃ k, ∃ i : Fin routes.toList.length,
+      addrKeySpec 12 8 e.call.bytesIn e.call.bytesIn.length = some k ∧
+      Longest routes.toList k i ∧ (routes.toList.get i).peer < 16
+
+public theorem tunEvent_of_noTunWrite {routes : Routes} {e : Event} (h : NoTunWrite e) :
+    TunEvent routes e := by
+  intro ⟨h1, h2⟩
+  exact absurd (h h1) (by omega)
+
+public theorem tunEvent_of_startsSession {routes : Routes} {e : Event}
+    (hs : startsSession e = true) : TunEvent routes e :=
+  tunEvent_of_noTunWrite (noTunWrite_of_startsSession hs)
+
+public theorem startsSession_false_of_lt {e : Event}
+    (h : (e.call.bytesIn.headD 0).toNat < 112) : startsSession e = false := by
+  simp only [startsSession, List.headD_eq_head?_getD, beq_eq_false_iff_ne]
+  intro heq
+  rw [List.headD_eq_head?_getD, heq] at h
+  simp at h
+
+/-- A peer's `marks.stamp` either stays equal or strictly increases under `stampAfterSpec`. -/
+@[expose] public def StampMono (p p' : Peer) : Prop :=
+  p'.marks.stamp = p.marks.stamp ∨ stampAfterSpec p'.marks.stamp.toList p.marks.stamp.toList
+
+/-- Every peer in the table has its `marks.stamp` stay equal or strictly increase. -/
+@[expose] public def AllStampMono (peers peers' : Vector Peer 16) : Prop :=
+  ∀ j (h : j < 16), StampMono peers[j] peers'[j]
+
+public theorem allStampMono_refl (peers : Vector Peer 16) : AllStampMono peers peers :=
+  fun _ _ => Or.inl rfl
+
+public theorem allStampMono_trans {a b c : Vector Peer 16}
+    (h1 : AllStampMono a b) (h2 : AllStampMono b c) : AllStampMono a c := by
+  intro j hj
+  rcases h1 j hj with heq1 | hlt1 <;> rcases h2 j hj with heq2 | hlt2
+  · exact Or.inl (heq2.trans heq1)
+  · exact Or.inr (heq1 ▸ hlt2)
+  · exact Or.inr (heq2 ▸ hlt1)
+  · exact Or.inr (stampAfterSpec_trans hlt1 hlt2)
+
+public theorem allStampMono_set {peers : Vector Peer 16} {k : Nat} {p : Peer} (hk : k < 16)
+    (hp : StampMono peers[k] p) : AllStampMono peers (peers.set k p hk) := by
+  intro j hj
+  rw [Vector.getElem_set]
+  split
+  · subst_vars; exact hp
+  · exact Or.inl rfl
+
+/-- All session, monitor, and replay-timestamp state of a peer is untouched. -/
+@[expose] public def PeerStateEq (p' p : Peer) : Prop :=
+  p'.cur = p.cur ∧ p'.prev = p.prev ∧ p'.next = p.next ∧ p'.mon = p.mon ∧
+    p'.marks.stamp = p.marks.stamp
+
+/-- All session, monitor, and replay-timestamp state of every peer in the table is untouched. -/
+@[expose] public def AllPeerStateEq (peers' peers : Vector Peer 16) : Prop :=
+  ∀ j (h : j < 16), PeerStateEq peers'[j] peers[j]
+
+public theorem allPeerStateEq_refl (peers : Vector Peer 16) : AllPeerStateEq peers peers :=
+  fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+public theorem allPeerStateEq_set {peers : Vector Peer 16} {k : Nat} {p : Peer} (hk : k < 16)
+    (hp : PeerStateEq p peers[k]) : AllPeerStateEq (peers.set k p hk) peers := by
+  intro j hj
+  rw [Vector.getElem_set]
+  split
+  · subst_vars; exact hp
+  · exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+
 /-- A slot below 16 survives its conversion to `UInt64`. -/
 public theorem slot_toNat {k : Nat} (h : k < 16) : (UInt64.ofNat k).toNat = k := by
   simp; omega
@@ -92,13 +164,19 @@ mp prove hasIndex by
 
 /-! ## One peer of the table -/
 
+-- Helper for `v.toList.headD 0 = v[0]` inlined inside `takeFor`/`takeInitiation` proofs to avoid `_proof_1` leakage.
+
 -- Take the datagram of `n` bytes in `rx` for the peer in slot `slot`, by its type; an initiation
 -- is already checked, and kept in `bufs.init`.
 set_option mp.autoProve false in
 mp def onDatagram (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer)
     (pkeys : &mut (Secret PeerKeys)) (bufs : &mut Bufs) (n : usize) requires n ≤ 2048 ∧ slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
-      some peer'.mon.phase : Unit := do
+      some peer'.mon.phase ∧ (∀ e ∈ events, TunEvent iface.routes e) ∧
+      StampMono peer peer' ∧
+      ((rx.datagram[0] ≠ 1 ∧ rx.datagram[0] ≠ 2 ∧ rx.datagram[0] ≠ 3 ∧ rx.datagram[0] ≠ 4) →
+        PeerStateEq peer' peer ∧ events = []) ∧
+      (rx.datagram[0] = 3 → PeerStateEq peer' peer ∧ events = []) : Unit := do
   if rx.datagram[0] == 1 then
     onInit (&iface) slot (&mut peer) (&mut pkeys) (&rx) (&mut bufs) n
   else if rx.datagram[0] == 3 then
@@ -142,11 +220,50 @@ mp prove onDatagram by
       Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Bool.and_eq_true,
       Millipede.Data.toVal_usize, onDatagram.sig, onInit.sig, onResponse.sig, onTransport.sig] at *)
     (try simp only [onDatagram.Pre, onDatagram.Post, onInit.Pre, onInit.Post, onCookie.Pre,
-      onResponse.Pre, onResponse.Post, onTransport.Pre, onTransport.Post, Peer.Inv] at *)
+      onCookie.Post, onResponse.Pre, onResponse.Post, onTransport.Pre, onTransport.Post,
+      Peer.Inv] at *)
+    (try have vec_headD_zero : ∀ v : Vector UInt8 2048, v.toList.headD 0 = v[0] :=
+      fun v => (getElem_zero_eq v (by omega)).symm)
+    (try simp only [vec_headD_zero] at *)
     (try mp_split_hyps)
-    first | done | exact True.intro | omega |
-      (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all) |
-      grind [Peer.Inv]
+    (try simp only [true_and, and_true])
+    first | done | exact True.intro | omega | (simp_all; done) |
+      (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all [StampMono, PeerStateEq]) |
+      (refine ⟨_, ‹_ = world ++ _›, ?_, ?_, ?_, ?_, ?_, ?_⟩
+       · simp_all
+       · simp_all
+       · intro e he
+         first
+         | exact tunEvent_of_noTunWrite (‹∀ (e : Event), e ∈ _ → NoTunWrite e› e he)
+         | (intro ⟨h1, h2⟩
+            have hsf : startsSession e = false := startsSession_false_of_lt h2
+            obtain ⟨k, i, hk, hlong, hpeer⟩ :=
+              ‹∀ (e : Event), e ∈ _ → e.call.name = ExternName.syscall 1 ∧
+                startsSession e = false → _› e he ⟨h1, hsf⟩
+            exact ⟨k, i, hk, hlong, by omega⟩)
+       · simp_all [StampMono]
+       · intro hbad; simp_all [PeerStateEq]
+       · intro h3; simp_all)
+
+private theorem takeFor_ok {iface : Iface} {rx : Rx} {peers : Vector Peer 16}
+    {k : Nat} (hk : k < 16) (hinv : AllInv peers)
+    {p' : Peer} {events : List Event}
+    (hp' : p'.Inv)
+    (hmon : (peerMon k (ctxOf iface rx)).run peers[k].mon.phase events = some p'.mon.phase)
+    (htun : ∀ e ∈ events, TunEvent iface.routes e)
+    (hstamp : StampMono peers[k] p')
+    (hbad1 : (rx.datagram[0] ≠ 1 ∧ rx.datagram[0] ≠ 2 ∧ rx.datagram[0] ≠ 3 ∧ rx.datagram[0] ≠ 4) →
+      PeerStateEq p' peers[k] ∧ events = [])
+    (hbad3 : rx.datagram[0] = 3 → PeerStateEq p' peers[k] ∧ events = []) :
+    AllInv (peers.set k p') ∧
+      protocol.run (view iface rx peers) events = some (view iface rx (peers.set k p')) ∧
+      (∀ e ∈ events, TunEvent iface.routes e) ∧ AllStampMono peers (peers.set k p') ∧
+      ((rx.datagram[0] ≠ 1 ∧ rx.datagram[0] ≠ 2 ∧ rx.datagram[0] ≠ 3 ∧ rx.datagram[0] ≠ 4) →
+        AllPeerStateEq (peers.set k p') peers ∧ events = []) ∧
+      (rx.datagram[0] = 3 → AllPeerStateEq (peers.set k p') peers ∧ events = []) :=
+  ⟨allInv_set hk hinv hp', view_lift hk hmon, htun, allStampMono_set hk hstamp,
+   fun h => ⟨allPeerStateEq_set hk (hbad1 h).1, (hbad1 h).2⟩,
+   fun h => ⟨allPeerStateEq_set hk (hbad3 h).1, (hbad3 h).2⟩⟩
 
 -- Take the datagram of `n` bytes in `rx` for the peer in slot `k` of the table.
 set_option mp.autoProve false in
@@ -154,7 +271,11 @@ mp def takeFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
     (peerKeys : &mut Arr PeerKeys 16) (k : usize) (bufs : &mut Bufs) (n : usize)
     requires k < 16 ∧ n ≤ 2048 ∧ AllInv peers
     ensures AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do
+      protocol.run (view iface rx peers) events = some (view iface rx peers') ∧
+      (∀ e ∈ events, TunEvent iface.routes e) ∧ AllStampMono peers peers' ∧
+      ((rx.datagram[0] ≠ 1 ∧ rx.datagram[0] ≠ 2 ∧ rx.datagram[0] ≠ 3 ∧ rx.datagram[0] ≠ 4) →
+        AllPeerStateEq peers' peers ∧ events = []) ∧
+      (rx.datagram[0] = 3 → AllPeerStateEq peers' peers ∧ events = []) : Unit := do
   let mut p := peers[k]
   let mut pk := peerKeys[k]
   onDatagram (&iface) (&rx) k.toUInt64 (&mut p) (&mut pk) (&mut bufs) n
@@ -181,9 +302,23 @@ mp prove takeFor by
       Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
       Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Bool.and_eq_true,
       Millipede.Data.toVal_usize, takeFor.sig, onDatagram.sig] at *)
-    (try simp only [takeFor.Pre, takeFor.Post, onDatagram.Pre, onDatagram.Post] at *)
+    (try simp only [takeFor.Pre, takeFor.Post, onDatagram.Pre, onDatagram.Post, sizeMax,
+      true_and, and_true] at *)
     (try mp_split_hyps)
-    first | done | exact True.intro | omega | grind [AllInv, slot_toNat, view_lift, allInv_set]
+    first | done | exact True.intro | omega |
+      (have h_m : (peerMon (UInt64.ofNat k).toNat (ctxOf iface rx)).run peers[k].mon.phase _ =
+         some _ := ‹_›
+       exact ⟨_, ‹_ = world ++ _›,
+         takeFor_ok (by omega) ‹AllInv _› ‹_› (by simpa [slot_toNat (by omega)] using h_m)
+           ‹_› ‹_› ‹_› ‹_›⟩) |
+      (refine ⟨by omega, ?_, ‹AllInv _› k (by omega)⟩
+       simp [UInt64.lt_iff_toNat_lt, slot_toNat (by omega)]; omega) |
+      grind [AllInv, slot_toNat, Peer.Inv]
+
+private theorem decide_eq_true_any {p : Prop} {d : Decidable p} (h : p) : @decide p d = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse hn => exact absurd h hn
 
 private theorem view_noop {iface iface' : Iface} {rx : Rx} {peers : Vector Peer 16}
     {t : List Event} (hrecvs : iface'.recvs = iface.recvs)
@@ -193,19 +328,39 @@ private theorem view_noop {iface iface' : Iface} {rx : Rx} {peers : Vector Peer 
   simp only [Vector.set_getElem_self] at hv
   rwa [show view iface' rx peers = view iface rx peers by simp [view, ctxOf, hrecvs]]
 
+private theorem table_step_ok {iface : Iface} {rx : Rx} {peers : Vector Peer 16}
+    {k : Nat} (hk : k < 16) (hinv : AllInv peers)
+    {p' : Peer} {events : List Event}
+    (hp' : p'.Inv)
+    (hmon : (peerMon k (ctxOf iface rx)).run peers[k].mon.phase events = some p'.mon.phase)
+    (hntw : ∀ e ∈ events, NoTunWrite e)
+    (hstamp : p'.marks.stamp = peers[k].marks.stamp) :
+    AllInv (peers.set k p') ∧
+      protocol.run (view iface rx peers) events = some (view iface rx (peers.set k p')) ∧
+      (∀ e ∈ events, NoTunWrite e) ∧ AllStampMono peers (peers.set k p') :=
+  ⟨allInv_set hk hinv hp', view_lift hk hmon, hntw, allStampMono_set hk (Or.inl hstamp)⟩
+
 -- Check `mac1`/cookie load-shedding, open an initiation, and dispatch to the matching peer.
+private theorem eq_append_trans {α : Type} {a b c x y : List α}
+    (h2 : c = b ++ y) (h1 : b = a ++ x) : c = a ++ (x ++ y) := by
+  rw [h2, h1, List.append_assoc]
+
 set_option mp.autoProve false in
 mp def takeInitiation (iface : &mut Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
     (peerKeys : &mut Arr PeerKeys 16) (bufs : &mut Bufs) (n : usize)
     requires n ≤ 2048 ∧ rx.datagram[0] = 1 ∧ AllInv peers
-    ensures iface'.recvs = iface.recvs ∧ AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface' rx peers') : Unit := do
+    ensures iface'.recvs = iface.recvs ∧ iface'.routes = iface.routes ∧
+      iface'.peers = iface.peers ∧ AllInv peers' ∧
+      protocol.run (view iface rx peers) events = some (view iface' rx peers') ∧
+      (∀ e ∈ events, TunEvent iface.routes e) ∧ AllStampMono peers peers' ∧
+      (¬initMacOkSpec iface.pub.toList rx.datagram.toList →
+        AllPeerStateEq peers' peers ∧ events = []) : Unit := do
   if !checkInitiationLoad (&mut iface) (&rx) (&mut bufs) then
     return
   if !takeInit (&iface.priv) (&iface.pub) (&rx.datagram) (&mut bufs.init) then
     return
   let mut found : usize := 16
-  for j in 0...<16 do
+  for j in 0...<16 invariant _ _ => True do
     let conf := peers[j].conf
     if j.toUInt64 < iface.peers && sameKey (&conf.statics.peer) (&bufs.init.peer) then
       found := j
@@ -247,21 +402,58 @@ mp prove takeInitiation by
     (try simp only [takeInitiation.Pre, takeInitiation.Post, checkInitiationLoad.Pre,
       checkInitiationLoad.Post, takeFor.Pre, takeFor.Post, Scalar.toNat_usize,
       decide_eq_true_eq, true_and] at *)
+    (try have vec_headD_zero : ∀ v : Vector UInt8 2048, v.toList.headD 0 = v[0] :=
+      fun v => (getElem_zero_eq v (by omega)).symm)
+    (try simp only [vec_headD_zero] at *)
     (try mp_split_hyps)
+    (try simp only [beq_self_eq_true, true_and, and_true])
     first
     | done
     | exact True.intro
+    | exact PUnit.unit
+    | (exact decide_eq_true_any (Nat.lt_of_lt_of_le (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›))
     | omega
-    | (refine ⟨_, ‹_ = world ++ _›, ‹_ = iface.recvs›, ‹AllInv _›, ?_⟩
+    | (exact ⟨rfl, Nat.lt_of_lt_of_le (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›⟩)
+    | (exact decide_eq_true (Nat.lt_of_lt_of_le (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›))
+    | (exact ⟨rfl, decide_eq_true (Nat.lt_of_lt_of_le (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›)⟩)
+    | (refine ⟨_, ‹_ = world ++ _›, ‹_ = iface.recvs›, ‹_ = iface.routes›, ‹_ = iface.peers›,
+         ‹AllInv _›,
+         view_noop ‹_ = iface.recvs›
+           ((‹∀ p : PeerPhase, (peerMon 0 (ctxOf iface rx)).run p _ = some p›) _),
+         fun e he => tunEvent_of_noTunWrite (‹∀ e ∈ _, NoTunWrite e› e he),
+         allStampMono_refl _,
+         fun hbad => ⟨allPeerStateEq_refl _, ?_⟩⟩
+       have h_r : (rx.datagram[0] ≠ 1 ∨ ¬initMacOkSpec iface.pub.toList rx.datagram.toList) →
+           _ = false ∧ _ = ([] : List Event) := ‹_›
+       exact (h_r (Or.inr hbad)).2)
+    | (exfalso; (try simp only [sizeMax] at *); omega)
+    | (refine ⟨⟨by omega, by omega, ‹AllInv _›, by omega, by omega⟩, ?_, ?_⟩ <;>
        first
-       | exact view_noop ‹_ = iface.recvs› (‹∀ p, _› _)
-       | (rw [Trace.Monitor.run_append, view_noop ‹_ = iface.recvs› (‹∀ p, _› _)]; exact ‹_›))
-    | (refine ⟨_, ‹_ = world ++ _›, ‹AllInv _›, ?_⟩
-       first
-       | exact view_noop ‹_ = iface.recvs› (‹∀ p, _› _)
-       | (rw [Trace.Monitor.run_append, view_noop ‹_ = iface.recvs› (‹∀ p, _› _)]; exact ‹_›))
-    | grind [Trace.Monitor.run_append, view_noop, view, ctxOf, List.append_nil,
-        List.append_assoc]
+       | assumption
+       | exact @decide_eq_true _ (Nat.decLt _ (Core.Scalar.size ctx.width Core.Scalar.usize))
+           (Nat.lt_of_lt_of_le (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›))
+    | (constructor
+       refine ⟨?_, ‹_ = iface.recvs›, ‹_ = iface.routes›, ‹_ = iface.peers›,
+         ‹AllInv _›, ?_, ?_, ‹AllStampMono _ _›, ?_⟩
+       · apply eq_append_trans
+         · assumption
+         · assumption
+       · rw [Trace.Monitor.run_append,
+           view_noop ‹_ = iface.recvs›
+             ((‹∀ p : PeerPhase, (peerMon 0 (ctxOf iface rx)).run p _ = some p›) _)]
+         exact ‹protocol.run _ _ = some _›
+       · intro e he
+         rcases List.mem_append.mp he with he1 | he2
+         · exact tunEvent_of_noTunWrite (‹∀ e ∈ _, NoTunWrite e› e he1)
+         · have h_routes : _ = iface.routes := ‹_ = iface.routes›
+           rw [← h_routes]
+           solve_by_elim
+       · intro hbad
+         exfalso
+         have h_r : (rx.datagram[0] ≠ 1 ∨ ¬initMacOkSpec iface.pub.toList rx.datagram.toList) →
+             _ = false ∧ _ = ([] : List Event) := ‹_›
+         have _h_f := (h_r (Or.inr hbad)).1
+         simp_all)
 
 -- Take the datagram of `n` bytes in `rx` for the peer it is for: by the receiver index it carries,
 -- that of a session or, for a response or a cookie reply, that of the initiation in progress, or,
@@ -270,8 +462,20 @@ set_option mp.autoProve false in
 public mp def takeDatagram (iface : &mut Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
     (peerKeys : &mut Arr PeerKeys 16) (bufs : &mut Bufs) (n : usize)
     requires n ≤ 2048 ∧ AllInv peers
-    ensures iface'.recvs = iface.recvs ∧ AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface' rx peers') : Unit := do
+    ensures iface'.recvs = iface.recvs ∧ iface'.routes = iface.routes ∧
+      iface'.peers = iface.peers ∧ AllInv peers' ∧
+      protocol.run (view iface rx peers) events = some (view iface' rx peers') ∧
+      (∀ e ∈ events, TunEvent iface.routes e) ∧ AllStampMono peers peers' ∧
+      (((rx.datagram[0]'(Nat.zero_lt_succ 2047) ≠ 1 ∧
+          rx.datagram[0]'(Nat.zero_lt_succ 2047) ≠ 2 ∧
+          rx.datagram[0]'(Nat.zero_lt_succ 2047) ≠ 3 ∧
+          rx.datagram[0]'(Nat.zero_lt_succ 2047) ≠ 4) ∨
+        (rx.datagram[0]'(Nat.zero_lt_succ 2047) = 1 ∧ (n ≠ initiationLen ∨
+          ¬initMacOkSpec iface.pub.toList rx.datagram.toList)) ∨
+        (rx.datagram[0]'(Nat.zero_lt_succ 2047) = 2 ∧ n ≠ responseLen) ∨
+        (rx.datagram[0]'(Nat.zero_lt_succ 2047) = 3 ∧ n ≠ cookieReplyLen) ∨
+        (rx.datagram[0]'(Nat.zero_lt_succ 2047) = 4 ∧ n < 32)) →
+        AllPeerStateEq peers' peers ∧ events = []) : Unit := do
   let kind := rx.datagram[0]
   if kind == 1 && n == initiationLen then
     takeInitiation (&mut iface) (&rx) (&mut peers) (&mut peerKeys) (&mut bufs) n
@@ -279,7 +483,7 @@ public mp def takeDatagram (iface : &mut Iface) (rx : &Rx) (peers : &mut Arr Pee
   let mut found : usize := 16
   if kind == 4 && n ≥ 32 then
     let idx := le32At (&rx.datagram) 4
-    for j in 0...<16 do
+    for j in 0...<16 invariant _ _ => True do
       if hasIndex (&peers[j].cur) idx || hasIndex (&peers[j].prev) idx ||
           hasIndex (&peers[j].next) idx then
         found := j
@@ -287,7 +491,7 @@ public mp def takeDatagram (iface : &mut Iface) (rx : &Rx) (peers : &mut Arr Pee
     let mut idx := le32At (&rx.datagram) 8
     if kind == 3 then
       idx := le32At (&rx.datagram) 4
-    for j in 0...<16 do
+    for j in 0...<16 invariant _ _ => True do
       let hs := peers[j].hs
       if hs.active && hs.sender == idx then
         found := j
@@ -317,29 +521,89 @@ mp prove takeDatagram by
   mp_vcgen [h_ti, h_tf]
   all_goals try clear h_ti h_tf meets
   all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
   all_goals
     first
     | done
     | exact True.intro
-    | omega
     | ((try simp only [takeFor.Pre, le32At.Pre, takeInitiation.Pre])
        first | done | exact True.intro | omega |
-         ((try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›)
-          (try mp_split_hyps)
+         ((try mp_split_hyps)
           (try simp only [takeDatagram.Pre, takeDatagram.Post, takeFor.Post,
             takeInitiation.Post, Scalar.toNat_usize, decide_eq_true_eq, true_and] at *)
           (try mp_split_hyps)
-          first | done | exact True.intro | omega |
-            (refine ⟨[], (List.append_nil world).symm, by assumption, rfl⟩) |
-            (mp_admitted_args
+          first
+          | exact absurd ‹false = true› Bool.false_ne_true
+          | (mp_admitted_args
              have := Millipede.Effect.pow_bits_ge ctx.width
-             simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+             (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
                Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
                Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits,
                Millipede.Core.Scalar.size, Bool.and_eq_true, Millipede.Data.toVal_usize,
-               takeFor.sig, takeInitiation.sig] at *
-             first | done | exact True.intro | omega |
-               grind [view, ctxOf])))
+               takeFor.sig, takeInitiation.sig])
+             (try simp only [beq_self_eq_true, true_and, and_true])
+             first
+             | done
+             | exact True.intro
+             | omega
+             | rfl
+             | (exact decide_eq_true_any
+                  (Nat.lt_of_lt_of_le (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›))
+             | (exact ⟨rfl, Nat.lt_of_lt_of_le (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›⟩)
+             | (apply And.intro
+                repeat' apply And.intro
+                all_goals
+                  first
+                  | assumption
+                  | omega
+                  | (exact decide_eq_true_any
+                       (Nat.lt_of_lt_of_le (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›))
+                  | (exact @decide_eq_true _ (Nat.decLt _ (Core.Scalar.size ctx.width Core.Scalar.usize))
+                       (Nat.lt_of_lt_of_le (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›))
+                  | (have h_c : (rx.datagram[0] == 1) = true := ‹_›; exact beq_iff_eq.mp h_c)))
+          | (refine ⟨[], (List.append_nil world).symm, ?_, Trace.Monitor.run_nil _ _,
+               ?_, allStampMono_refl _, fun _ => ⟨allPeerStateEq_refl _, rfl⟩⟩
+             · assumption
+             · intro _ h; cases h)
+          | (refine ⟨_, ‹_ = world ++ _›, ‹_ = iface.recvs›, ‹_ = iface.routes›, ‹_ = iface.peers›,
+               ?_, ‹protocol.run _ _ = some _›, ‹∀ e ∈ _, TunEvent _ e›,
+               ‹AllStampMono _ _›, fun hbad => ?_⟩
+             · assumption
+             · have h1 : rx.datagram[0] = 1 := beq_iff_eq.mp ‹(rx.datagram[0] == 1) = true›
+               have h2 : n = 148 := beq_iff_eq.mp ‹(n == 148) = true›
+               rcases hbad with ⟨ha, _⟩ | ⟨_, hb | hb⟩ | ⟨hc, _⟩ | ⟨hd, _⟩ | ⟨he, _⟩
+               · exact absurd h1 ha
+               · exact absurd h2 hb
+               · exact ‹¬initMacOkSpec _ _ → _› hb
+               · rw [h1] at hc; exact absurd hc (by decide)
+               · rw [h1] at hd; exact absurd hd (by decide)
+               · rw [h1] at he; exact absurd he (by decide))
+          | (refine ⟨_, ‹_ = world ++ _›, ?_, ‹protocol.run _ _ = some _›,
+               ‹∀ e ∈ _, TunEvent _ e›, ‹AllStampMono _ _›, fun hbad => ?_⟩
+             · assumption
+             · simp only [beq_iff_eq] at *
+               rcases hbad with h1 | ⟨h2, _⟩ | ⟨h3, h3n⟩ | ⟨h4, _⟩ | ⟨_h5, _h5n⟩
+               · refine (?_ : _ → _) h1; assumption
+               · first
+                 | (have h_k : rx.datagram[0] = 4 := ‹rx.datagram[0] = 4›
+                    rw [h2] at h_k; exact absurd h_k (by decide))
+                 | (have h_k : rx.datagram[0] = 2 := ‹rx.datagram[0] = 2›
+                    rw [h2] at h_k; exact absurd h_k (by decide))
+                 | (have h_k : rx.datagram[0] = 3 := ‹rx.datagram[0] = 3›
+                    rw [h2] at h_k; exact absurd h_k (by decide))
+               · first
+                 | (have h_k : rx.datagram[0] = 4 := ‹rx.datagram[0] = 4›
+                    rw [h3] at h_k; exact absurd h_k (by decide))
+                 | exact absurd ‹n = 92› h3n
+                 | (have h_k : rx.datagram[0] = 3 := ‹rx.datagram[0] = 3›
+                    rw [h3] at h_k; exact absurd h_k (by decide))
+               · refine (?_ : _ → _) h4; assumption
+               · first
+                 | omega
+                 | (have h_k : rx.datagram[0] = 2 := ‹rx.datagram[0] = 2›
+                    rw [_h5] at h_k; exact absurd h_k (by decide))
+                 | (have h_k : rx.datagram[0] = 3 := ‹rx.datagram[0] = 3›
+                    rw [_h5] at h_k; exact absurd h_k (by decide)))))
 
 -- Send the first `len` bytes of `bufs.pkt` to the peer in slot `slot`, or keep them in
 -- `bufs.held` until a session can carry them, when none can, for the handshake `sendData` asks
@@ -348,7 +612,8 @@ set_option mp.autoProve false in
 mp def sendOn (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer)
     (pkeys : &(Secret PeerKeys)) (bufs : &mut Bufs) (len : usize) requires slot < 16 ∧ len ≤ 2000 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
-      some peer'.mon.phase : Unit := do
+      some peer'.mon.phase ∧ (∀ e ∈ events, NoTunWrite e) ∧
+      peer'.marks.stamp = peer.marks.stamp : Unit := do
   if !sendData (&iface) slot (&mut peer) (&pkeys) (&mut bufs) len then
     holdPacket (&mut bufs) slot len
 
@@ -382,7 +647,8 @@ public mp def sendFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
     (peerKeys : &Arr PeerKeys 16) (k : usize) (bufs : &mut Bufs) (len : usize)
     requires k < 16 ∧ len ≤ 2000 ∧ AllInv peers
     ensures AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do
+      protocol.run (view iface rx peers) events = some (view iface rx peers') ∧
+      (∀ e ∈ events, NoTunWrite e) ∧ AllStampMono peers peers' : Unit := do
   let mut p := peers[k]
   let pk := peerKeys[k]
   sendOn (&iface) (&rx) k.toUInt64 (&mut p) (&pk) (&mut bufs) len
@@ -408,16 +674,26 @@ mp prove sendFor by
       Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
       Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Bool.and_eq_true,
       Millipede.Data.toVal_usize, sendFor.sig, sendOn.sig] at *)
-    (try simp only [sendFor.Pre, sendFor.Post, sendOn.Pre, sendOn.Post] at *)
+    (try simp only [sendFor.Pre, sendFor.Post, sendOn.Pre, sendOn.Post, sizeMax,
+      true_and, and_true] at *)
     (try mp_split_hyps)
-    first | done | exact True.intro | omega | grind [AllInv, slot_toNat, view_lift, allInv_set]
+    first | done | exact True.intro | omega |
+      (have h_m : (peerMon (UInt64.ofNat k).toNat (ctxOf iface rx)).run peers[k].mon.phase _ =
+         some _ := ‹_›
+       exact ⟨_, ‹_ = world ++ _›,
+         table_step_ok (by omega) ‹AllInv _› ‹_› (by simpa [slot_toNat (by omega)] using h_m)
+           ‹_› ‹_›⟩) |
+      (refine ⟨?_, by omega, ‹AllInv _› k (by omega)⟩
+       simp [UInt64.lt_iff_toNat_lt, slot_toNat (by omega)]; omega) |
+      grind [AllInv, slot_toNat, Peer.Inv]
 
 -- Run the timers of the handshake and of the keepalives of the peer in slot `slot`.
 set_option mp.autoProve false in
 mp def peerTimers (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer)
     (pkeys : &mut (Secret PeerKeys)) (bufs : &mut Bufs) requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
-      some peer'.mon.phase : Unit := do
+      some peer'.mon.phase ∧ (∀ e ∈ events, NoTunWrite e) ∧
+      peer'.marks.stamp = peer.marks.stamp : Unit := do
   resend (&iface) slot (&mut peer) (&mut pkeys) (&mut bufs)
   startWanted (&iface) slot (&mut peer) (&mut pkeys) (&mut bufs)
   sendHeld (&iface) slot (&mut peer) (&pkeys) (&mut bufs)
@@ -488,7 +764,8 @@ public mp def timersFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
     (peerKeys : &mut Arr PeerKeys 16) (k : usize)
     (bufs : &mut Bufs) requires k < 16 ∧ AllInv peers
     ensures AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do
+      protocol.run (view iface rx peers) events = some (view iface rx peers') ∧
+      (∀ e ∈ events, NoTunWrite e) ∧ AllStampMono peers peers' : Unit := do
   let mut p := peers[k]
   let mut pk := peerKeys[k]
   expireSessions iface.now (&mut p.cur) (&mut p.prev) (&mut p.next) (&mut pk)
@@ -516,17 +793,23 @@ mp prove timersFor by
       Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
       Bool.and_eq_true, timersFor.sig, peerTimers.sig] at *)
     (try simp only [timersFor.Pre, timersFor.Post, expireSessions.Pre, expireSessions.Post,
-      peerTimers.Pre, peerTimers.Post, Peer.Inv, Session.Covers] at *)
+      peerTimers.Pre, peerTimers.Post, Peer.Inv, Session.Covers, sizeMax, true_and, and_true] at *)
     (try mp_split_hyps)
     first | done | exact True.intro | omega |
-      grind [AllInv, slot_toNat, view_lift, allInv_set, Peer.Inv, Session.Covers]
+      (have h_m : (peerMon (UInt64.ofNat k).toNat (ctxOf iface rx)).run peers[k].mon.phase _ =
+         some _ := ‹_›
+       exact ⟨_, ‹_ = world ++ _›,
+         table_step_ok (by omega) ‹AllInv _› ‹_› (by simpa [slot_toNat (by omega)] using h_m)
+           ‹_› ‹_›⟩) |
+      grind [AllInv, slot_toNat, Peer.Inv, Session.Covers]
 
 -- Send the first initiation to the peer in slot `slot`, when it has an endpoint.
 set_option mp.autoProve false in
 mp def initiateOn (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer)
     (pkeys : &mut (Secret PeerKeys)) (bufs : &mut Bufs) requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
-      some peer'.mon.phase : Unit := do
+      some peer'.mon.phase ∧ (∀ e ∈ events, NoTunWrite e) ∧
+      peer'.marks.stamp = peer.marks.stamp : Unit := do
   peer.hs.startedAt := iface.now
   initiate (&iface) slot (&mut peer) (&mut pkeys) (&mut bufs)
 
@@ -559,7 +842,8 @@ public mp def initiateFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
     (peerKeys : &mut Arr PeerKeys 16) (k : usize)
     (bufs : &mut Bufs) requires k < 16 ∧ AllInv peers
     ensures AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do
+      protocol.run (view iface rx peers) events = some (view iface rx peers') ∧
+      (∀ e ∈ events, NoTunWrite e) ∧ AllStampMono peers peers' : Unit := do
   let mut p := peers[k]
   let mut pk := peerKeys[k]
   initiateOn (&iface) (&rx) k.toUInt64 (&mut p) (&mut pk) (&mut bufs)
@@ -585,9 +869,16 @@ mp prove initiateFor by
     (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
       Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
       Bool.and_eq_true, initiateFor.sig, initiateOn.sig] at *)
-    (try simp only [initiateFor.Pre, initiateFor.Post, initiateOn.Pre, initiateOn.Post] at *)
+    (try simp only [initiateFor.Pre, initiateFor.Post, initiateOn.Pre, initiateOn.Post, sizeMax,
+      true_and, and_true] at *)
     (try mp_split_hyps)
-    first | done | exact True.intro | omega | grind [AllInv, slot_toNat, view_lift, allInv_set]
+    first | done | exact True.intro | omega |
+      (have h_m : (peerMon (UInt64.ofNat k).toNat (ctxOf iface rx)).run peers[k].mon.phase _ =
+         some _ := ‹_›
+       exact ⟨_, ‹_ = world ++ _›,
+         table_step_ok (by omega) ‹AllInv _› ‹_› (by simpa [slot_toNat (by omega)] using h_m)
+           ‹_› ‹_›⟩) |
+      grind [AllInv, slot_toNat, Peer.Inv]
 
 end Millipede.Examples.Wg
 

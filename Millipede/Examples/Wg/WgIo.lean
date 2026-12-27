@@ -345,14 +345,17 @@ theorem quiet_cfn {e : Event} {name : String} (h : e.call.name = .cfn name)
 -- Read the clock `clock` into the `timespec` `tsp`: false when it cannot be read.
 attribute [local grind =] Quiet Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
+attribute [local grind =] NoTunWrite Trace.always_append Trace.always_cons in
+attribute [local grind .] Trace.always_nil in
 public mp def readTimespec (clock : UInt64) (tsp : &mut Arr UInt8 16)
-    ensures Trace.Always Quiet events : Bool := do
+    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Bool := do
   tsp := .replicate 16 0
   return clockGet clock (&mut tsp[0...<16]) == 0
 
 -- The time of the monotonic clock in milliseconds: false, with the time as it was, when it cannot
 -- be read.
-public mp def readClock (now : &mut UInt64) ensures Trace.Always Quiet events : Bool := do
+public mp def readClock (now : &mut UInt64)
+    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Bool := do
   let mut tsp : Arr UInt8 16 := .replicate _ 0
   if !readTimespec 1 (&mut tsp) then
     return false
@@ -360,10 +363,10 @@ public mp def readClock (now : &mut UInt64) ensures Trace.Always Quiet events : 
   return true
 
 -- Read `len` random bytes, at most 64, into the front of `out`: false when they cannot be read.
-attribute [local grind =] Quiet Trace.always_append Trace.always_cons in
+attribute [local grind =] Quiet NoTunWrite Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
 public mp def readRandom (rand : UInt64) (out : &mut Arr UInt8 64) (len : usize) requires len ≤ 64
-    ensures Trace.Always Quiet events : Bool := do
+    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Bool := do
   return fdRead rand (&mut out[0...<len]) == len.toInt64
 
 /-! ## Messages -/
@@ -422,7 +425,7 @@ mp prove report by
 -- Print `wg: ` followed by `what` on standard error and exit with `status`.
 set_option mp.autoProve false in
 public mp def fail (what : &[UInt8]) (status : UInt64) requires what.len ≤ 59
-    ensures Trace.Always Quiet events : Unit := do
+    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Unit := do
   let mut buf : Arr UInt8 64 := "wg: " ++ .replicate _ 0
   for i in 0...<min what.len 59 do
     buf[4 + i] := what[i]
@@ -443,7 +446,8 @@ mp prove fail by
     mp_split_hyps
     (try simp only [fail.Pre, fail.Post, Slice.len, Scalar.toNat_usize] at *)
     first | done | exact True.intro | omega |
-      grind [Quiet, startsSession, Trace.always_append, Trace.always_cons, Trace.always_nil]
+      grind [Quiet, NoTunWrite, startsSession, Trace.always_append, Trace.always_cons,
+        Trace.always_nil]
 
 /-! ## Zeroization -/
 

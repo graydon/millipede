@@ -290,7 +290,7 @@ mp prove pad by
     | done | exact True.intro | exact fun _ _ _ => True | omega
     | (try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
        (try simp only [pad.Pre, pad.Post, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
-       first | done | exact True.intro | omega)
+       first | done | exact True.intro | omega | simp_all)
 
 -- Whether the session `s` may still send: it holds keys that have sent fewer than
 -- `rejectAfterMessages` messages and are younger than 180 seconds.
@@ -311,8 +311,9 @@ mp prove canSend by
 public mp def sendData (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (pkeys : &(Secret PeerKeys))
     (bufs : &mut Bufs) (len : usize)
     requires len ≤ 2000 ∧ slot < 16 ∧ peer.Inv
-    ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events =
-      some peer'.mon.phase : Bool := do
+    ensures peer'.Inv ∧ (∀ c, (peerMon slot c).run peer.mon.phase events =
+      some peer'.mon.phase) ∧ (∀ e ∈ events, NoTunWrite e) ∧
+      peer'.marks.stamp = peer.marks.stamp : Bool := do
   if !canSend (&iface) (&peer.cur) then
     peer.timers.wantHandshake := true
     return false
@@ -350,7 +351,7 @@ mp prove sendData by
        first | done | exact True.intro | omega |
          (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all) |
          grind [Peer.Inv, Mon.phase, Session.Covers, kindOf, counterOf,
-           decodeLE_header_u64, sendStep])
+           decodeLE_header_u64, sendStep, NoTunWrite])
 
 /-! ## Initiations -/
 
@@ -365,7 +366,7 @@ mp prove takeEph by
     | done | exact True.intro | exact fun _ _ _ => True | omega
     | (try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
        (try simp only [takeEph.Pre, Scalar.toNat_usize] at *)
-       first | done | exact True.intro | omega)
+       first | done | exact True.intro | omega | simp_all)
 
 -- Make a new initiation to the peer of `pc` in `msg`, with a new ephemeral key and index in `hs`
 -- from the random bytes read into `rnd`: false, after the exit, when the random bytes or the clock
@@ -373,7 +374,8 @@ mp prove takeEph by
 mp def prepare (rand : UInt64) (priv : &Arr (Secret UInt8) 32) (statics : &Statics)
     (hs : &mut Handshake) (eph ck : &mut Arr (Secret UInt8) 32) (rnd : &mut Arr UInt8 64)
     (msg : &mut Arr UInt8 256)
-    ensures hs'.active = hs.active ∧ Trace.Always Quiet events : Bool := do
+    ensures hs'.active = hs.active ∧ Trace.Always Quiet events ∧
+      Trace.Always NoTunWrite events : Bool := do
   let gotRandom := readRandom rand (&mut rnd) 37
   let mut tsp : Arr UInt8 16 := .replicate _ 0
   let gotTime := readTimespec 0 (&mut tsp)
@@ -537,8 +539,9 @@ theorem run_init {i : Nat} {c : Ctx} {p : PeerPhase} {e : Event} (name : e.call.
 
 -- Keep the first MAC of the initiation in `msg` in `marks`, and give it the second MAC under the
 -- cookie in `marks` when one arrived less than 120 seconds before `now`.
-mp def stampMacs (now : UInt64) (marks : &mut Marks) (msg : &mut Arr UInt8 256) : Unit := do
-  for i in 0...<16 do
+mp def stampMacs (now : UInt64) (marks : &mut Marks) (msg : &mut Arr UInt8 256)
+    ensures marks'.stamp = marks.stamp : Unit := do
+  for i in 0...<16 invariant _ _ => marks'.stamp = marks.stamp do
     marks.mac1[i] := msg[116 + i]
   if marks.cookieAt == 0 || now -% marks.cookieAt ≥ 120000 then
     return
@@ -552,16 +555,17 @@ mp prove stampMacs by
   all_goals first
     | done | exact True.intro | exact fun _ _ _ => True | omega
     | (try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
-       (try simp only [stampMacs.Pre,
+       (try simp only [stampMacs.Pre, stampMacs.Post,
          Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
-       first | done | exact True.intro | omega)
+       first | done | exact True.intro | omega | simp_all)
 
 -- Send a new initiation to the peer in slot `slot`, when it has an endpoint to send it to.
 public mp def initiate (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
     (pkeys : &mut (Secret PeerKeys)) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
-    ensures peer'.Inv ∧ ∀ c, c.recvs = iface.recvs.toNat →
-      (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase : Unit := do
+    ensures peer'.Inv ∧ (∀ c, c.recvs = iface.recvs.toNat →
+      (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase) ∧
+      (∀ e ∈ events, NoTunWrite e) ∧ peer'.marks.stamp = peer.marks.stamp : Unit := do
   if peer.conf.endpoint[0] != 2 then
     return
   if !prepare iface.rand (&iface.priv) (&peer.conf.statics)
@@ -588,12 +592,13 @@ mp prove initiate by
   all_goals first
     | done | exact True.intro | omega
     | (mp_split_hyps
-       (try simp only [initiate.Pre, initiate.Post, prepare.Post,
+       (try simp only [initiate.Pre, initiate.Post, prepare.Post, stampMacs.Post,
          sendKind.Pre, sendKind.Post, Peer.Inv, Session.Covers] at *)
        (try mp_split_hyps)
        first | done | exact True.intro | omega |
          (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all) |
-         grind [Peer.Inv, Session.Covers, Mon.phase, run_init, List.append_nil, List.append_assoc])
+         grind [Peer.Inv, Session.Covers, Mon.phase, run_init, noTunWrite_of_ne, Trace.Always,
+           List.append_nil, List.append_assoc])
 
 end Millipede.Examples.Wg
 

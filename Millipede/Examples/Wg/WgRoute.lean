@@ -610,6 +610,36 @@ mp prove lookup by
     some ⟨true, UInt64.ofNat (be64Spec pkt v6off), UInt64.ofNat (be64Spec pkt (v6off + 8))⟩
   else none
 
+/-- Taking the first `len` bytes of a packet preserves `addrKeySpec` when offsets fit in `len`. -/
+public theorem addrKeySpec_take {v4off v6off len : Nat} {pkt : List UInt8}
+    (hv4 : v4off + 4 ≤ 20) (hv6 : v6off + 16 ≤ 40) :
+    addrKeySpec v4off v6off (pkt.take len) len = addrKeySpec v4off v6off pkt len := by
+  have hget : ∀ k, k < len → (pkt.take len).getD k 0 = pkt.getD k 0 := by
+    intro k hk
+    simp [List.getD_eq_getElem?_getD, hk]
+  have hbe32 : ∀ pos, pos + 4 ≤ len → be32Spec (pkt.take len) pos = be32Spec pkt pos := by
+    intro pos hp
+    simp only [be32Spec]
+    rw [hget pos (by omega), hget (pos + 1) (by omega),
+      hget (pos + 2) (by omega), hget (pos + 3) (by omega)]
+  have hbe64 : ∀ pos, pos + 8 ≤ len → be64Spec (pkt.take len) pos = be64Spec pkt pos := by
+    intro pos hp
+    simp only [be64Spec]
+    rw [hbe32 pos (by omega), hbe32 (pos + 4) (by omega)]
+  simp only [addrKeySpec]
+  by_cases h20 : 20 ≤ len
+  · rw [hget 0 (by omega)]
+    by_cases h4 : (pkt.getD 0 0).toNat / 16 = 4
+    · simp only [h20, h4, and_self, ↓reduceIte, hbe32 v4off (by omega)]
+    · by_cases h40 : 40 ≤ len
+      · simp only [h20, h4, and_false, ↓reduceIte, h40, true_and]
+        by_cases h6 : (pkt.getD 0 0).toNat / 16 = 6
+        · simp only [h6, ↓reduceIte, hbe64 v6off (by omega), hbe64 (v6off + 8) (by omega)]
+        · simp only [h6, ↓reduceIte]
+      · simp only [h20, h4, and_false, ↓reduceIte, h40, false_and]
+  · have h40 : ¬ (40 ≤ len) := by omega
+    simp only [h20, false_and, ↓reduceIte, h40]
+
 private theorem or_shift_mul (k s a b : Nat) (hb : b < 2 ^ k) :
     (a * 2 ^ (k + s)) ||| (b * 2 ^ s) = (a * 2 ^ k + b) * 2 ^ s := by
   apply Nat.eq_of_testBit_eq

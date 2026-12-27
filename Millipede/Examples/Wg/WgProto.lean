@@ -321,6 +321,22 @@ theorem quiet_of_name {e : Event} (hs : e.call.name ≠ sendName)
     (hrecv : e.call.name ≠ recvName) (h1 : e.call.name ≠ .syscall 1) : Quiet e :=
   ⟨hs, hrecv, fun h => absurd h h1⟩
 
+/-- An event is not a TUN device packet write (`fdWrite` with first byte `< 112`). -/
+def NoTunWrite (e : Event) : Prop :=
+  e.call.name = .syscall 1 → 112 ≤ (e.call.bytesIn.headD 0).toNat
+
+theorem noTunWrite_of_ne {e : Event} (h1 : e.call.name ≠ .syscall 1) : NoTunWrite e :=
+  fun h => absurd h h1
+
+theorem noTunWrite_of_startsSession {e : Event} (hs : startsSession e = true) : NoTunWrite e := by
+  intro _
+  simp only [startsSession, beq_iff_eq, List.headD_eq_head?_getD] at hs
+  simp [hs]
+
+theorem noTunWrite_of_head {e : Event} (h : 112 ≤ (e.call.bytesIn.headD 0).toNat) :
+    NoTunWrite e :=
+  fun _ => h
+
 /-- The monitor of one peer runs over quiet events to the state it started in. -/
 @[grind =] theorem run_quiet {i : Nat} {c : Ctx} {p : PeerPhase} {t : List Event}
     (quiet : Trace.Always Quiet t) : (peerMon i c).run p t = some p := by

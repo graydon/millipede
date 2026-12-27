@@ -46,6 +46,7 @@ public import Millipede.Examples.Features.CodecB
 public import Millipede.Examples.Small.Cat
 public import Millipede.Examples.Net.UdpEcho
 public import Millipede.Examples.Wg.Wg
+public import Millipede.Examples.Wg.WgCoupling
 public import Millipede.Examples.Sums.Sums
 public import Millipede.Examples.Gzip.GzipTool
 public import Millipede.Examples.Gzip.GzipSpec
