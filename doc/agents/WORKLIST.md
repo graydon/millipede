@@ -48,8 +48,10 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Track NEXT-CrossModuleExternCheck (`taskset -c 12-17`):** refuse conflicting extern event
     classes / C bounds across sibling modules (`Meta/Program`, `Meta/Events`, `Link/`, `Tests/`) —
     running
-  - **Track Refactor-TargetProofs (`taskset -c 18-23`):** deduplicate & shrink `Target/X64/`
-    and `Target/A64/` selection/encoding/round-trip proofs (strictly negative LOC) — running
+  - **Track Refactor-TargetProofs (`cb930022`):** in `merge-worktree` gate (`task-2031`, `-239`
+    LOC in `Target/{X64,A64}/`)
+  - **Track Refactor-RVProofs (`taskset -c 18-23`):** deduplicate & shrink `Target/RV*`
+    (`RV/`, `RV32/`, `RV64/`) proofs (strictly negative LOC) — running
   - **Track NEXT-CT-Lower (`taskset -c 24-29`):** extend Core leakage-trace noninterference
     through `lower` to `Flat` (`Backend/FlatLeakage.lean`, `Compile/LowerCt.lean`,
     `Tests/LowerCt.lean`) — running
