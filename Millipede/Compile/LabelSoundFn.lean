@@ -52,14 +52,37 @@ private theorem any_congr {xs : List Nat} {i j : Nat → Bool} (h : ∀ v ∈ xs
   | nil => rfl
   | cons x _ ih => simp only [List.any_cons, h x (by simp), ih fun v hv => h v (by simp [hv])]
 
+private theorem SigLabel.at_congr {vars : Nat} {i j : Nat → Bool} (h : ∀ v < vars, i v = j v) :
+    ∀ (l : SigLabel), l.vars.all (· < vars) = true → l.at i = l.at j := fun l cl => by
+  simp only [SigLabel.at]
+  rw [any_congr fun v hv => h v (by simpa using List.all_eq_true.mp cl v hv)]
+
+mutual
+private theorem SigLabelTree.at_congr {vars : Nat} {i j : Nat → Bool} (h : ∀ v < vars, i v = j v) :
+    ∀ (t : SigLabelTree), t.closed vars = true → t.at i = t.at j
+  | .leaf l, cl => congrArg LabelTree.leaf (SigLabel.at_congr h l cl)
+  | .node l fs, cl => by
+    simp only [SigLabelTree.closed, Bool.and_eq_true] at cl
+    simp only [SigLabelTree.at]
+    rw [SigLabel.at_congr h l cl.1, SigLabelTree.atList_congr h fs cl.2]
+
+private theorem SigLabelTree.atList_congr {vars : Nat} {i j : Nat → Bool}
+    (h : ∀ v < vars, i v = j v) :
+    ∀ (fs : List SigLabelTree), SigLabelTree.closedList vars fs = true →
+      SigLabelTree.atList i fs = SigLabelTree.atList j fs
+  | [], _ => rfl
+  | f :: fs, cl => by
+    simp only [SigLabelTree.closedList, Bool.and_eq_true] at cl
+    simp only [SigLabelTree.atList]
+    rw [SigLabelTree.at_congr h f cl.1, SigLabelTree.atList_congr h fs cl.2]
+end
+
 /-- A function's labels name only its own label variables, so they are the same at two
 instantiations that agree on those. -/
-private theorem FnLabels.at_congr {own : FnLabels} {i j : Nat → Bool} (closed : own.closed = true)
+public theorem FnLabels.at_congr {own : FnLabels} {i j : Nat → Bool} (closed : own.closed = true)
     (h : ∀ v < own.vars, i v = j v) : own.at i = own.at j := by
-  have each : ∀ l ∈ own.result :: own.params ++ own.finals, l.at i = l.at j := fun l hl => by
-    have below := List.all_eq_true.mp closed l hl
-    simp only [SigLabel.at]
-    rw [any_congr fun v hv => h v (by simpa using List.all_eq_true.mp below v hv)]
+  have each : ∀ l ∈ own.resTree :: own.paramTreesList ++ own.finalTreesList, l.at i = l.at j :=
+    fun l hl => SigLabelTree.at_congr h l (List.all_eq_true.mp closed l hl)
   simp only [FnLabels.at, CallLabels.mk.injEq]
   exact
     ⟨List.map_congr_left fun l hl => each l (by simp [hl]),
@@ -67,70 +90,70 @@ private theorem FnLabels.at_congr {own : FnLabels} {i j : Nat → Bool} (closed 
 
 private theorem fnAt_ok {labels : Callee → Option FnLabels} {f : Fn} {own : FnLabels} {inst : Nat → Bool}
     (h : fnAt labels f own inst = .ok ()) :
-    own.params.length = f.sig.params.length ∧
-      own.finals = exclusiveLabels f.sig.params own.params ∧
+    own.paramTreesList.length = f.sig.params.length ∧
+      own.finalTreesList = exclusiveLabels f.sig.params own.paramTreesList ∧
       slicesFit own.slices f.sig.params = true ∧
       ∃ out,
-        check ⟨labels, own.result.at inst⟩
-              (LabelCheck.entryCells f.sig.params (own.params.map (·.at inst))) false f.body =
+        check ⟨labels, own.resTree.at inst⟩
+              (LabelCheck.entryCells f.sig.params (own.paramTreesList.map (·.at inst))) false f.body =
             .ok out ∧
-          (out.value = true → own.result.at inst = true) := by
+          LabelTree.le out.tree (own.resTree.at inst) = true := by
   dsimp only [fnAt] at h; repeat' split at h <;> try (cases h; done)
   obtain ⟨out, ho, h⟩ := bind_eq_ok h
   split at h <;>
     first
     | (cases h; done)
-    | exact ⟨by simp_all, by simp_all, by simp_all, out, ho, fun e => by simp_all⟩
+    | exact ⟨by simp_all, by simp_all, by simp_all, out, ho, by simp_all⟩
 
 /-! ## The store at entry -/
 
 /-- The labels of a function's target cells, oldest first. -/
-private def targetCells (tys : List Ty) (secret : List Bool) : List Cell :=
-  ((tys.zip secret).filter (·.1.isByRef)).map fun pair => ⟨pair.2, false⟩
+private def targetCells (tys : List Ty) (trees : List LabelTree) : List Cell :=
+  ((tys.zip trees).filter (·.1.isByRef)).map fun pair => ⟨pair.2, false⟩
 
 /-- The labels of a function's parameter cells, oldest first. -/
-private def paramCells (tys : List Ty) (secret : List Bool) : List Cell :=
-  (tys.zip secret).map fun pair => ⟨pair.2, pair.1.isByRef⟩
+private def paramCells (tys : List Ty) (trees : List LabelTree) : List Cell :=
+  (tys.zip trees).map fun pair => ⟨pair.2, pair.1.isByRef⟩
 
-private theorem entryCells_eq (tys : List Ty) (secret : List Bool) :
-    LabelCheck.entryCells tys secret =
-      (targetCells tys secret ++ paramCells tys secret).reverse := by
+private theorem entryCells_eq (tys : List Ty) (trees : List LabelTree) :
+    LabelCheck.entryCells tys trees =
+      (targetCells tys trees ++ paramCells tys trees).reverse := by
   simp [LabelCheck.entryCells, targetCells, paramCells]
 
-private theorem targetCells_byRef {ty : Ty} {tys : List Ty} {s : Bool} {ss : List Bool}
+private theorem targetCells_byRef {ty : Ty} {tys : List Ty} {t : LabelTree} {ts : List LabelTree}
     (h : ty.isByRef = true) :
-    targetCells (ty :: tys) (s :: ss) = ⟨s, false⟩ :: targetCells tys ss := by simp [targetCells, h]
+    targetCells (ty :: tys) (t :: ts) = ⟨t, false⟩ :: targetCells tys ts := by simp [targetCells, h]
 
-private theorem targetCells_byVal {ty : Ty} {tys : List Ty} {s : Bool} {ss : List Bool}
-    (h : ty.isByRef = false) : targetCells (ty :: tys) (s :: ss) = targetCells tys ss := by
+private theorem targetCells_byVal {ty : Ty} {tys : List Ty} {t : LabelTree} {ts : List LabelTree}
+    (h : ty.isByRef = false) : targetCells (ty :: tys) (t :: ts) = targetCells tys ts := by
   simp [targetCells, h]
 
 /-- What the entry cells of one run hold, the target cells numbered from level `next`: a parameter
 that holds no reference holds an argument, and a reference or slice parameter points at its own
 target cell, which has its label. This is a `Prop`. -/
-private structure EntryOk (next : Nat) (tys : List Ty) (secret : List Bool) (vals : List Val)
+private structure EntryOk (next : Nat) (tys : List Ty) (trees : List LabelTree) (vals : List Val)
     (e : EntryCells) : Prop where
   /-- one target cell for each reference or slice parameter -/
-  targets : e.targets.length = (targetCells tys secret).length
+  targets : e.targets.length = (targetCells tys trees).length
   /-- each target cell holds an argument -/
   target : ∀ v ∈ e.targets, v ∈ vals
   /-- one cell for each parameter -/
-  params : e.params.length = (paramCells tys secret).length
+  params : e.params.length = (paramCells tys trees).length
   /-- what each parameter cell holds -/
   param :
     ∀ (k : Nat) (c : Cell) (v : Val),
-      (paramCells tys secret)[k]? = some c →
+      (paramCells tys trees)[k]? = some c →
         e.params[k]? = some v →
         (c.ref = false → v ∈ vals) ∧
           (c.ref = true →
             ∃ j,
               v.target = some ⟨next + j, []⟩ ∧
-                (targetCells tys secret)[j]? = some ⟨c.secret, false⟩)
+                (targetCells tys trees)[j]? = some ⟨c.label, false⟩)
 
-private theorem EntryOk.byRef {next : Nat} {tys : List Ty} {ss : List Bool} {vals : List Val}
-    {e : EntryCells} {ty : Ty} {s : Bool} {v p : Val} (ok : EntryOk (next + 1) tys ss vals e)
+private theorem EntryOk.byRef {next : Nat} {tys : List Ty} {ts : List LabelTree} {vals : List Val}
+    {e : EntryCells} {ty : Ty} {t : LabelTree} {v p : Val} (ok : EntryOk (next + 1) tys ts vals e)
     (byRef : ty.isByRef = true) (points : p.target = some ⟨next, []⟩) :
-    EntryOk next (ty :: tys) (s :: ss) (v :: vals) ⟨p :: e.params, v :: e.targets⟩ := by
+    EntryOk next (ty :: tys) (t :: ts) (v :: vals) ⟨p :: e.params, v :: e.targets⟩ := by
   refine
     ⟨by
       rw [targetCells_byRef byRef]; simp [ok.targets], fun _ hw =>
@@ -142,18 +165,17 @@ private theorem EntryOk.byRef {next : Nat} {tys : List Ty} {ss : List Bool} {val
     simp only [paramCells, List.zip_cons_cons, List.map_cons, List.getElem?_cons_zero,
       Option.some.injEq] at hc hw;
     subst hc hw; exact ⟨by simp [byRef], fun _ => ⟨0, points, rfl⟩⟩
-  | succ
-    k =>
+  | succ k =>
     obtain ⟨byVal, ref⟩ := ok.param k c w (by simpa [paramCells] using hc) (by simpa using hw)
     exact
       ⟨fun r => .tail _ (byVal r), fun r =>
-        let ⟨j, t, hj⟩ := ref r
-        ⟨j + 1, by rw [t, show next + 1 + j = next + (j + 1) by omega], by simpa using hj⟩⟩
+        let ⟨j, pt, hj⟩ := ref r
+        ⟨j + 1, by rw [pt, show next + 1 + j = next + (j + 1) by omega], by simpa using hj⟩⟩
 
-private theorem EntryOk.byVal {next : Nat} {tys : List Ty} {ss : List Bool} {vals : List Val}
-    {e : EntryCells} {ty : Ty} {s : Bool} {v : Val} (ok : EntryOk next tys ss vals e)
+private theorem EntryOk.byVal {next : Nat} {tys : List Ty} {ts : List LabelTree} {vals : List Val}
+    {e : EntryCells} {ty : Ty} {t : LabelTree} {v : Val} (ok : EntryOk next tys ts vals e)
     (byVal : ty.isByRef = false) :
-    EntryOk next (ty :: tys) (s :: ss) (v :: vals) ⟨v :: e.params, e.targets⟩ := by
+    EntryOk next (ty :: tys) (t :: ts) (v :: vals) ⟨v :: e.params, e.targets⟩ := by
   refine
     ⟨by
       rw [targetCells_byVal byVal]; exact ok.targets, fun _ hw => .tail _ (ok.target _ hw), by
@@ -168,22 +190,25 @@ private theorem EntryOk.byVal {next : Nat} {tys : List Ty} {ss : List Bool} {val
     obtain ⟨bv, ref⟩ := ok.param k c w (by simpa [paramCells] using hc) (by simpa using hw);
     exact ⟨fun r => .tail _ (bv r), ref⟩
 
-private theorem same_cons {cs : List Cell} {xs ys : List Val} {c₀ : Cell} {a b : Val}
-    (h₀ : c₀.secret = false → a = b)
-    (h : ∀ (j : Nat) (c : Cell), cs[j]? = some c → c.secret = false → xs[j]? = ys[j]?) :
-    ∀ (j : Nat) (c : Cell),
-      (c₀ :: cs)[j]? = some c → c.secret = false → (a :: xs)[j]? = (b :: ys)[j]?
-  | 0, c, hc, pub => by
-    simp at hc; subst hc; simp [h₀ pub]
-  | j + 1, c, hc, pub => by simpa using h j c (by simpa using hc) pub
+private theorem agree_cons {cs : List Cell} {xs ys : List Val} {c₀ : Cell} {a b : Val}
+    (h₀ : ValAgree c₀.label a b)
+    (h : ∀ (j : Nat) (c : Cell) (v₁ v₂ : Val),
+      cs[j]? = some c → xs[j]? = some v₁ → ys[j]? = some v₂ → ValAgree c.label v₁ v₂) :
+    ∀ (j : Nat) (c : Cell) (v₁ v₂ : Val),
+      (c₀ :: cs)[j]? = some c → (a :: xs)[j]? = some v₁ → (b :: ys)[j]? = some v₂ →
+        ValAgree c.label v₁ v₂
+  | 0, c, v₁, v₂, hc, h₁, h₂ => by
+    simp at hc h₁ h₂; subst hc h₁ h₂; exact h₀
+  | j + 1, c, v₁, v₂, hc, h₁, h₂ => by
+    simpa using h j c v₁ v₂ (by simpa using hc) (by simpa using h₁) (by simpa using h₂)
 
-private theorem PublicAgree.cons {l : Bool} {ls : List Bool} {v₁ v₂ : Val} {vs₁ vs₂ : List Val}
-    (head : l = false → v₁ = v₂) (tail : PublicAgree ls vs₁ vs₂) :
-    PublicAgree (l :: ls) (v₁ :: vs₁) (v₂ :: vs₂) :=
-  ⟨by simp [tail.1], fun k hk => by
+private theorem PublicAgree.cons {t : LabelTree} {ts : List LabelTree} {v₁ v₂ : Val}
+    {vs₁ vs₂ : List Val} (head : ValAgree t v₁ v₂) (tail : PublicAgree ts vs₁ vs₂) :
+    PublicAgree (t :: ts) (v₁ :: vs₁) (v₂ :: vs₂) :=
+  ⟨by simp [tail.1], fun k t' hk v₁' v₂' h₁ h₂ => by
     cases k with
-    | zero => simp_all
-    | succ k => simpa using tail.2 k (by simpa using hk)⟩
+    | zero => simp at hk h₁ h₂; subst hk h₁ h₂; exact head
+    | succ k => exact tail.2 k t' (by simpa using hk) v₁' v₂' (by simpa using h₁) (by simpa using h₂)⟩
 
 private theorem ShapeAgree.tail {b : Bool} {bs : List Bool} {v₁ v₂ : Val} {vs₁ vs₂ : List Val}
     (h : ShapeAgree (b :: bs) (v₁ :: vs₁) (v₂ :: vs₂)) : ShapeAgree bs vs₁ vs₂ :=
@@ -220,37 +245,37 @@ private theorem entryCells_cons {ty : Ty} {tys : List Ty} {v : Val} {vs : List V
 parameters and on the lengths of the slices hold what `EntryOk` says, agree on the public cells,
 and give every slice parameter a slice of the same length in both runs. -/
 private theorem entry_rel {tys : List Ty} :
-    ∀ {secret : List Bool} {vals₁ vals₂ : List Val} {next : Nat} {e₁ e₂ : EntryCells},
-      secret.length = tys.length →
-        PublicAgree secret vals₁ vals₂ →
+    ∀ {trees : List LabelTree} {vals₁ vals₂ : List Val} {next : Nat} {e₁ e₂ : EntryCells},
+      trees.length = tys.length →
+        PublicAgree trees vals₁ vals₂ →
         ShapeAgree (tys.map Inline.isSlice) vals₁ vals₂ →
         (∀ v ∈ vals₁, refFree v = true) →
         (∀ v ∈ vals₂, refFree v = true) →
         Core.entryCells tys vals₁ next = some e₁ →
         Core.entryCells tys vals₂ next = some e₂ →
-        EntryOk next tys secret vals₁ e₁ ∧
-          EntryOk next tys secret vals₂ e₂ ∧
-          (∀ (j : Nat) (c : Cell),
-            (targetCells tys secret)[j]? = some c →
-              c.secret = false → e₁.targets[j]? = e₂.targets[j]?) ∧
+        EntryOk next tys trees vals₁ e₁ ∧
+          EntryOk next tys trees vals₂ e₂ ∧
+          (∀ (j : Nat) (c : Cell) (v₁ v₂ : Val),
+            (targetCells tys trees)[j]? = some c →
+              e₁.targets[j]? = some v₁ → e₂.targets[j]? = some v₂ → ValAgree c.label v₁ v₂) ∧
           (∀ (k : Nat) (c : Cell),
-            (paramCells tys secret)[k]? = some c →
-              c.secret = false → e₁.params[k]? = e₂.params[k]?) ∧
+            (paramCells tys trees)[k]? = some c →
+              (c.ref = true → e₁.params[k]? = e₂.params[k]?) ∧
+                (c.ref = false → ∀ v₁ v₂, e₁.params[k]? = some v₁ → e₂.params[k]? = some v₂ → ValAgree c.label v₁ v₂)) ∧
           (∀ (k : Nat) (a₁ a₂ : Path) (s₁ s₂ n₁ n₂ : Nat),
             e₁.params[k]? = some (.slice a₁ s₁ n₁) →
               e₂.params[k]? = some (.slice a₂ s₂ n₂) → n₁ = n₂) := by
   induction tys with
   | nil =>
-    intro secret vals₁ vals₂ next e₁ e₂ len _ _ _ _ h₁ h₂
+    intro trees vals₁ vals₂ next e₁ e₂ len _ _ _ _ h₁ h₂
     cases vals₁ <;> cases vals₂ <;> simp [Core.entryCells] at h₁ h₂; subst h₁ h₂
-    obtain rfl : secret = [] := List.eq_nil_of_length_eq_zero len
+    obtain rfl : trees = [] := List.eq_nil_of_length_eq_zero len
     exact
       ⟨⟨rfl, by simp, rfl, by simp [paramCells]⟩, ⟨rfl, by simp, rfl, by simp [paramCells]⟩, by
         simp [targetCells], by simp [paramCells], by simp⟩
-  | cons ty tys
-    ih =>
-    intro secret vals₁ vals₂ next e₁ e₂ len agree shape free₁ free₂ h₁ h₂
-    rcases secret with _ | ⟨s, ss⟩; · simp at len
+  | cons ty tys ih =>
+    intro trees vals₁ vals₂ next e₁ e₂ len agree shape free₁ free₂ h₁ h₂
+    rcases trees with _ | ⟨t, ts⟩; · simp at len
     rcases vals₁ with _ | ⟨v₁, vs₁⟩; · cases h₁
     rcases vals₂ with _ | ⟨v₂, vs₂⟩; · cases h₂
     have same := PublicAgree.head agree
@@ -262,10 +287,30 @@ private theorem entry_rel {tys : List Ty} :
     · obtain ⟨-, agg₂, l₂, hl₂, rfl⟩ :=
         (entryCells_cons h₂).resolve_right fun ⟨b, _⟩ => by simp [br] at b
       obtain ⟨ok₁, ok₂, st, sp, sl⟩ := ih' hl₁ hl₂
+      have paramSame : entryParam ty next v₁ = entryParam ty next v₂ := by
+        cases ty <;> simp only [entryParam]
+        case slice =>
+          have ⟨elems₁, hv₁⟩ : ∃ elems₁, v₁ = .agg elems₁ := by
+            have := entryCells_cons h₁
+            rcases this with ⟨_, agg₁, _⟩ | ⟨b, _⟩
+            · exact agg₁ rfl
+            · simp [br] at b
+          obtain ⟨elems₂, hv₂⟩ := agg₂ rfl
+          subst hv₁ hv₂
+          have hlen := shape 0 elems₁ elems₂ (by simp [Inline.isSlice]) rfl rfl
+          simp [hlen]
+        all_goals rfl
       refine
         ⟨ok₁.byRef br (entryParam_target ..), ok₂.byRef br (entryParam_target ..), by
-          rw [targetCells_byRef br]; exact same_cons same st,
-          same_cons (fun pub => congrArg (entryParam ty next) (same pub)) sp,
+          rw [targetCells_byRef br]; exact agree_cons same st,
+          fun k c hc => by
+            cases k with
+            | zero =>
+              simp only [paramCells, List.zip_cons_cons, List.map_cons, List.getElem?_cons_zero,
+                Option.some.injEq] at hc
+              subst hc
+              exact ⟨fun _ => by simp [paramSame], fun h => by simp [br] at h⟩
+            | succ k => exact sp k c (by simpa [paramCells] using hc),
           fun k a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ => ?_⟩
       cases k with
       | zero =>
@@ -278,7 +323,17 @@ private theorem entry_rel {tys : List Ty} :
       obtain ⟨ok₁, ok₂, st, sp, sl⟩ := ih' hl₁ hl₂
       refine
         ⟨ok₁.byVal br, ok₂.byVal br, by
-          rw [targetCells_byVal br]; exact st, same_cons same sp, fun k a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ =>
+          rw [targetCells_byVal br]; exact st,
+          fun k c hc => by
+            cases k with
+            | zero =>
+              simp only [paramCells, List.zip_cons_cons, List.map_cons, List.getElem?_cons_zero,
+                Option.some.injEq] at hc
+              subst hc
+              exact ⟨fun h => by simp [br] at h, fun _ v₁' v₂' h₁' h₂' => by
+                simp at h₁' h₂'; subst h₁' h₂'; exact same⟩
+            | succ k => exact sp k c (by simpa [paramCells] using hc),
+          fun k a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ =>
           ?_⟩
       cases k with
       | zero =>
@@ -295,7 +350,7 @@ private def LevelsOk (cs : List Cell) (vs : List Val) : Prop :=
       vs[lvl]? = some v →
       (c.ref = false → refFree v = true) ∧
         (c.ref = true →
-          ∃ path, v.target = some path ∧ path.root < lvl ∧ cs[path.root]? = some ⟨c.secret, false⟩)
+          ∃ path, v.target = some path ∧ path.sel = [] ∧ path.root < lvl ∧ cs[path.root]? = some ⟨c.label, false⟩)
 
 private theorem holds_levels {cs : List Cell} {vs : List Val} {w : World} {n : Nat}
     (len : vs.length = cs.length) (ok : LevelsOk cs vs) : Holds cs.reverse ⟨vs.reverse, w, n⟩ := by
@@ -306,33 +361,38 @@ private theorem holds_levels {cs : List Cell} {vs : List Val} {w : World} {n : N
   obtain ⟨free, ref⟩ := ok _ c v hc hv
   refine
     ⟨free, fun r =>
-      let ⟨path, points, below, label⟩ := ref r;
-      ⟨path, points, by
+      let ⟨path, points, psel, below, label⟩ := ref r;
+      ⟨path, ⟨c.label, false⟩, points, by
         simp; omega, by
         rw [List.getElem?_reverse
             (by
               simp; omega),
           List.length_reverse,
           show cs.length - 1 - (cs.length - 1 - path.root) = path.root by omega];
-        exact label⟩⟩
+        exact label, rfl, by simp [psel, LabelTree.atPath]⟩⟩
 
 private theorem rel_levels {labels : Callee → Option FnLabels} {cs : List Cell} {vs₁ vs₂ : List Val}
     {w₁ w₂ : World} (len₁ : vs₁.length = cs.length) (len₂ : vs₂.length = cs.length)
     (ok₁ : LevelsOk cs vs₁) (ok₂ : LevelsOk cs vs₂)
-    (same : ∀ (lvl : Nat) (c : Cell), cs[lvl]? = some c → c.secret = false → vs₁[lvl]? = vs₂[lvl]?)
+    (same :
+      ∀ (lvl : Nat) (c : Cell),
+        cs[lvl]? = some c →
+          (c.ref = true → c.label.allSecret = false → vs₁[lvl]? = vs₂[lvl]?) ∧
+            (c.ref = false → ∀ v₁ v₂, vs₁[lvl]? = some v₁ → vs₂[lvl]? = some v₂ → ValAgree c.label v₁ v₂))
     (slice :
       ∀ (lvl : Nat) (a₁ a₂ : Path) (s₁ s₂ n₁ n₂ : Nat),
         vs₁[lvl]? = some (.slice a₁ s₁ n₁) → vs₂[lvl]? = some (.slice a₂ s₂ n₂) → n₁ = n₂)
     (world : publicTrace labels w₁ = publicTrace labels w₂) :
     Rel labels cs.reverse ⟨vs₁.reverse, w₁, 0⟩ ⟨vs₂.reverse, w₂, 0⟩ := by
   refine
-    ⟨holds_levels len₁ ok₁, holds_levels len₂ ok₂, fun idx c hc pub => ?_,
+    ⟨holds_levels len₁ ok₁, holds_levels len₂ ok₂, fun idx c hc => ?_,
       fun idx a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ => ?_, world⟩
   · have lt : idx < cs.length := by simpa using (List.getElem?_eq_some_iff.mp hc).1
-    rw [List.getElem?_reverse (by simpa using lt)] at hc; simp only
+    rw [List.getElem?_reverse (by simpa using lt)] at hc
+    simp only
     rw [List.getElem?_reverse (by simpa [len₁] using lt),
-      List.getElem?_reverse (by simpa [len₂] using lt), len₁, len₂];
-    exact same _ c hc pub
+      List.getElem?_reverse (by simpa [len₂] using lt), len₁, len₂]
+    exact same _ c hc
   · have lt : idx < cs.length := by
       have := (List.getElem?_eq_some_iff.mp g₁).1; simp [len₁] at this; exact this
     simp only at g₁ g₂
@@ -340,11 +400,11 @@ private theorem rel_levels {labels : Callee → Option FnLabels} {cs : List Cell
     rw [List.getElem?_reverse (by simpa [len₂] using lt), len₂] at g₂
     exact slice _ a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂
 
-private theorem EntryOk.levels {tys : List Ty} {secret : List Bool} {vals : List Val} {e : EntryCells}
-    (ok : EntryOk 0 tys secret vals e) (free : ∀ v ∈ vals, refFree v = true) :
-    LevelsOk (targetCells tys secret ++ paramCells tys secret) (e.targets ++ e.params) := by
+private theorem EntryOk.levels {tys : List Ty} {trees : List LabelTree} {vals : List Val}
+    {e : EntryCells} (ok : EntryOk 0 tys trees vals e) (free : ∀ v ∈ vals, refFree v = true) :
+    LevelsOk (targetCells tys trees ++ paramCells tys trees) (e.targets ++ e.params) := by
   intro lvl c v hc hv
-  by_cases lt : lvl < (targetCells tys secret).length
+  by_cases lt : lvl < (targetCells tys trees).length
   · rw [List.getElem?_append_left lt] at hc; rw [List.getElem?_append_left (ok.targets ▸ lt)] at hv
     have : c.ref = false := by
       obtain ⟨_, -, rfl⟩ := List.mem_map.mp (List.mem_of_getElem? hc); rfl
@@ -358,45 +418,43 @@ private theorem EntryOk.levels {tys : List Ty} {secret : List Bool} {vals : List
     cases r : c.ref
     · exact ⟨fun _ => free v (byVal r), nofun⟩
     obtain ⟨j, points, hj⟩ := ref r
-    have jlt : j < (targetCells tys secret).length := (List.getElem?_eq_some_iff.mp hj).1
+    have jlt : j < (targetCells tys trees).length := (List.getElem?_eq_some_iff.mp hj).1
     exact
       ⟨nofun, fun _ =>
-        ⟨_, points, by
+        ⟨_, points, rfl, by
           simp; omega, by simpa [List.getElem?_append_left jlt] using hj⟩⟩
 
 /-- **Two runs' stores at entry are related**: the stores a function's body starts from, for two
 calls whose arguments agree on the public parameters and on the lengths of the slices and hold no
 reference, are related at the labels the check gives the entry cells. -/
-public theorem start_rel {labels : Callee → Option FnLabels} {tys : List Ty} {secret : List Bool}
-    {args₁ args₂ : List Val} {e₁ e₂ : EntryCells} {w₁ w₂ : World} (len : secret.length = tys.length)
-    (agree : PublicAgree secret args₁ args₂)
+public theorem start_rel {labels : Callee → Option FnLabels} {tys : List Ty} {trees : List LabelTree}
+    {args₁ args₂ : List Val} {e₁ e₂ : EntryCells} {w₁ w₂ : World} (len : trees.length = tys.length)
+    (agree : PublicAgree trees args₁ args₂)
     (shape : ShapeAgree (tys.map Inline.isSlice) args₁ args₂)
     (free₁ : ∀ v ∈ args₁, refFree v = true) (free₂ : ∀ v ∈ args₂, refFree v = true)
     (h₁ : Core.entryCells tys args₁ 0 = some e₁) (h₂ : Core.entryCells tys args₂ 0 = some e₂)
     (world : publicTrace labels w₁ = publicTrace labels w₂) :
-    Rel labels (LabelCheck.entryCells tys secret) ⟨e₁.params.reverse ++ e₁.targets.reverse, w₁, 0⟩
+    Rel labels (LabelCheck.entryCells tys trees) ⟨e₁.params.reverse ++ e₁.targets.reverse, w₁, 0⟩
       ⟨e₂.params.reverse ++ e₂.targets.reverse, w₂, 0⟩ := by
   obtain ⟨ok₁, ok₂, st, sp, sl⟩ := entry_rel len agree shape free₁ free₂ h₁ h₂
   rw [entryCells_eq, ← List.reverse_append, ← List.reverse_append]
   refine
     rel_levels (by simp [ok₁.targets, ok₁.params]) (by simp [ok₂.targets, ok₂.params])
-      (ok₁.levels free₁) (ok₂.levels free₂) (fun lvl c hc pub => ?_)
+      (ok₁.levels free₁) (ok₂.levels free₂) (fun lvl c hc => ?_)
       (fun lvl a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ => ?_) world
-  · by_cases lt : lvl < (targetCells tys secret).length
+  · by_cases lt : lvl < (targetCells tys trees).length
     · rw [List.getElem?_append_left lt] at hc
+      have cref : c.ref = false := by
+        obtain ⟨_, -, rfl⟩ := List.mem_map.mp (List.mem_of_getElem? hc); rfl
       rw [List.getElem?_append_left (ok₁.targets ▸ lt),
         List.getElem?_append_left (ok₂.targets ▸ lt)]
-      exact st _ c hc pub
+      exact ⟨fun h => by simp [cref] at h, fun _ v₁ v₂ h₁ h₂ => st _ c v₁ v₂ hc h₁ h₂⟩
     · rw [List.getElem?_append_right (by omega)] at hc
-      rw [List.getElem?_append_right
-          (by
-            rw [ok₁.targets]; omega),
-        List.getElem?_append_right
-          (by
-            rw [ok₂.targets]; omega),
+      rw [List.getElem?_append_right (by rw [ok₁.targets]; omega),
+        List.getElem?_append_right (by rw [ok₂.targets]; omega),
         ok₁.targets, ok₂.targets]
-      exact sp _ c hc pub
-  · by_cases lt : lvl < (targetCells tys secret).length
+      exact ⟨fun hr _ => (sp _ c hc).1 hr, (sp _ c hc).2⟩
+  · by_cases lt : lvl < (targetCells tys trees).length
     · rw [List.getElem?_append_left (ok₁.targets ▸ lt)] at g₁
       have := free₁ _ (ok₁.target _ (List.mem_of_getElem? g₁));
       simp [Borrow.NoAlias.pointsBelow] at this
@@ -419,20 +477,21 @@ private theorem exclusiveLabels_map {α β : Type} (f : α → β) :
   | [], _ => rfl
   | _ :: _, [] => rfl
 
-/-- Two stores that agree on the public target cells give the same public final values. -/
+/-- Two stores that agree on the target cells give agreeing final values. -/
 private theorem finalValues_agree {st₁ st₂ : State} :
-    ∀ {tys : List Ty} {secret : List Bool} {next : Nat} {f₁ f₂ : List Val},
-      secret.length = tys.length →
-        (∀ (j : Nat) (c : Cell),
-          (targetCells tys secret)[j]? = some c →
-            c.secret = false → st₁.cellAt (next + j) = st₂.cellAt (next + j)) →
+    ∀ {tys : List Ty} {trees : List LabelTree} {next : Nat} {f₁ f₂ : List Val},
+      trees.length = tys.length →
+        (∀ (j : Nat) (c : Cell) (v₁ v₂ : Val),
+          (targetCells tys trees)[j]? = some c →
+            st₁.cellAt (next + j) = some v₁ → st₂.cellAt (next + j) = some v₂ →
+              ValAgree c.label v₁ v₂) →
         finalValues st₁ tys next = some f₁ →
-        finalValues st₂ tys next = some f₂ → PublicAgree (exclusiveLabels tys secret) f₁ f₂
+        finalValues st₂ tys next = some f₂ → PublicAgree (exclusiveLabels tys trees) f₁ f₂
   | [], _, _, _, _, _, _, h₁, h₂ => by
     simp only [finalValues, Option.some.injEq] at h₁ h₂; subst h₁ h₂;
     exact ⟨rfl, by simp [exclusiveLabels]⟩
-  | ty :: tys, s :: ss, next, _, _, len, same, h₁, h₂ => by
-    have len' : ss.length = tys.length := by simpa using len
+  | ty :: tys, t :: ts, next, _, _, len, same, h₁, h₂ => by
+    have len' : ts.length = tys.length := by simpa using len
     dsimp only [finalValues] at h₁ h₂
     cases br : ty.isByRef
     · have ex : ty.isExclusive = false := by cases ty <;> simp_all [Ty.isByRef, Ty.isExclusive]
@@ -440,49 +499,60 @@ private theorem finalValues_agree {st₁ st₂ : State} :
       simp only [exclusiveLabels, ex, Bool.false_eq_true, ite_false]
       exact
         finalValues_agree len'
-          (fun j c hc =>
-            same j c
+          (fun j c v₁ v₂ hc =>
+            same j c v₁ v₂
               (by
                 rw [targetCells_byVal br]; exact hc))
           h₁ h₂
     · have shift :
-        ∀ j c,
-          (targetCells tys ss)[j]? = some c →
-            c.secret = false → st₁.cellAt (next + 1 + j) = st₂.cellAt (next + 1 + j) :=
-        fun j c hc pub => by
+        ∀ j c v₁ v₂,
+          (targetCells tys ts)[j]? = some c →
+            st₁.cellAt (next + 1 + j) = some v₁ → st₂.cellAt (next + 1 + j) = some v₂ →
+              ValAgree c.label v₁ v₂ :=
+        fun j c v₁ v₂ hc h₁' h₂' => by
         have :=
-          same (j + 1) c
+          same (j + 1) c v₁ v₂
             (by
               rw [targetCells_byRef br]; simpa using hc)
-            pub
-        rwa [show next + (j + 1) = next + 1 + j by omega] at this
+            (by rwa [show next + (j + 1) = next + 1 + j by omega])
+            (by rwa [show next + (j + 1) = next + 1 + j by omega])
+        exact this
       simp only [br, ite_true] at h₁ h₂
       cases ex : ty.isExclusive
       · simp only [ex, Bool.false_eq_true, ite_false] at h₁ h₂;
         simp only [exclusiveLabels, ex, Bool.false_eq_true, ite_false]
         exact finalValues_agree len' shift h₁ h₂
       · simp only [ex, ite_true] at h₁ h₂; simp only [exclusiveLabels, ex, ite_true]
-        split at h₁ <;> try cases h₁
-        split at h₂ <;> try cases h₂
-        refine PublicAgree.cons (fun pub => ?_) (finalValues_agree len' shift ‹_› ‹_›)
-        have :=
-          same 0 ⟨s, false⟩
-            (by
-              rw [targetCells_byRef br]; rfl)
-            pub;
-        simp_all
+        rcases hc₁ : st₁.cellAt next with _ | v₁ <;> simp only [hc₁] at h₁
+        · cases h₁
+        rcases hc₂ : st₂.cellAt next with _ | v₂ <;> simp only [hc₂] at h₂
+        · cases h₂
+        rcases hr₁ : finalValues st₁ tys (next + 1) with _ | fs₁ <;> simp only [hr₁] at h₁
+        · cases h₁
+        rcases hr₂ : finalValues st₂ tys (next + 1) with _ | fs₂ <;> simp only [hr₂] at h₂
+        · cases h₂
+        cases h₁; cases h₂
+        refine PublicAgree.cons ?_ (finalValues_agree len' shift hr₁ hr₂)
+        exact same 0 ⟨t, false⟩ v₁ v₂ (by rw [targetCells_byRef br]; rfl) (by simpa using hc₁)
+          (by simpa using hc₂)
   | _ :: _, [], _, _, _, len, _, _, _ => by simp at len
 
-/-- Two related stores at entry agree on a public target cell. -/
-private theorem Rel.cellAt_same {labels : Callee → Option FnLabels} {tys : List Ty} {secret : List Bool}
-    {st₁ st₂ : State} (rel : Rel labels (LabelCheck.entryCells tys secret) st₁ st₂) {j : Nat}
-    {c : Cell} (hc : (targetCells tys secret)[j]? = some c) (pub : c.secret = false) :
-    st₁.cellAt j = st₂.cellAt j := by
+/-- Two related stores at entry agree on each target cell. -/
+private theorem Rel.cellAt_same {labels : Callee → Option FnLabels} {tys : List Ty}
+    {trees : List LabelTree} {st₁ st₂ : State}
+    (rel : Rel labels (LabelCheck.entryCells tys trees) st₁ st₂) {j : Nat} {c : Cell}
+    (hc : (targetCells tys trees)[j]? = some c) :
+    ∀ v₁ v₂, st₁.cellAt j = some v₁ → st₂.cellAt j = some v₂ → ValAgree c.label v₁ v₂ := by
+  intro v₁ v₂ hv₁ hv₂
   have jlt := (List.getElem?_eq_some_iff.mp hc).1
   have l₁ := rel.holds₁.length; have l₂ := rel.holds₂.length
   rw [entryCells_eq, List.length_reverse, List.length_append] at l₁ l₂
-  have label :=
-    rel.same ((targetCells tys secret).length + (paramCells tys secret).length - 1 - j) c
+  have jlt' : j < (targetCells tys trees).length + (paramCells tys trees).length := by omega
+  simp only [State.cellAt, l₁, l₂, jlt', ↓reduceIte] at hv₁ hv₂
+  have cref : c.ref = false := by
+    obtain ⟨_, -, rfl⟩ := List.mem_map.mp (List.mem_of_getElem? hc); rfl
+  exact
+    (rel.same ((targetCells tys trees).length + (paramCells tys trees).length - 1 - j) c
       (by
         rw [entryCells_eq,
           List.getElem?_reverse
@@ -490,15 +560,12 @@ private theorem Rel.cellAt_same {labels : Callee → Option FnLabels} {tys : Lis
               simp; omega),
           List.length_append,
           show
-            (targetCells tys secret).length + (paramCells tys secret).length - 1 -
-                ((targetCells tys secret).length + (paramCells tys secret).length - 1 - j) =
+            (targetCells tys trees).length + (paramCells tys trees).length - 1 -
+                ((targetCells tys trees).length + (paramCells tys trees).length - 1 - j) =
               j
             by omega,
           List.getElem?_append_left jlt];
-        exact hc)
-      pub
-  have jlt' : j < (targetCells tys secret).length + (paramCells tys secret).length := by omega
-  simpa [State.cellAt, l₁, l₂, jlt'] using label
+        exact hc)).2 cref v₁ v₂ hv₁ hv₂
 
 /-! ## Externs -/
 
@@ -524,11 +591,12 @@ private theorem externFinals_agree {width : Width} :
       ExclAgree tys secret ps qs →
         externFinals width ps out = some r₁ →
         externFinals width qs out = some r₂ →
-        r₁.rest = r₂.rest ∧ PublicAgree (exclusiveLabels tys secret) r₁.finals r₂.finals
+        r₁.rest = r₂.rest ∧
+          PublicAgree ((exclusiveLabels tys secret).map .leaf) r₁.finals r₂.finals
   | [], [], [], [], _, _, _, _, h₁, h₂ => by
     simp only [externFinals, Option.some.injEq] at h₁ h₂; subst h₁ h₂
     exact ⟨rfl, rfl, by simp [exclusiveLabels]⟩
-  | ty :: _, _ :: _, ⟨_, pp, _, _⟩ :: _, ⟨_, _, _, _⟩ :: _, _, _, _,
+  | ty :: _, s :: _, ⟨_, pp, _, _⟩ :: _, ⟨_, _, _, _⟩ :: _, _, _, _,
     ⟨e₁, e₂, isSome, passes, len, pub, rest⟩, h₁, h₂ => by
     simp only at e₁ e₂ isSome passes len pub; subst passes e₁ e₂
     cases ex : ty.isExclusive
@@ -542,9 +610,14 @@ private theorem externFinals_agree {width : Width} :
       split at h₂ <;> try cases h₂
       rename_i f₂ l₂ hf₂ hl₂
       rw [len] at hl₁; obtain ⟨r, agree⟩ := externFinals_agree rest hl₁ hl₂
-      simp only [exclusiveLabels, ex, ite_true]; refine ⟨r, PublicAgree.cons (fun e => ?_) agree⟩
-      simp only [ExternParam.mk.injEq] at pub; obtain ⟨-, -, rfl, -⟩ := pub e
-      rw [hf₂, Option.some.injEq] at hf₁; exact hf₁.symm
+      simp only [exclusiveLabels, ex, ite_true, List.map_cons]
+      refine ⟨r, PublicAgree.cons ?_ agree⟩
+      cases s
+      · simp only [ValAgree]
+        intro _
+        simp only [ExternParam.mk.injEq] at pub; obtain ⟨-, -, rfl, -⟩ := pub trivial
+        rw [hf₂, Option.some.injEq] at hf₁; exact hf₁.symm
+      · exact ValAgree.of_allSecret rfl
   | [], [], [], _ :: _, _, _, _, h, _, _ | [], [], _ :: _, _, _, _, _, h, _, _ | [], _ :: _, _, _,
     _, _, _, h, _, _ | _ :: _, [], _, _, _, _, _, h, _, _ | _ :: _, _ :: _, [], _, _, _, _, h, _,
     _ | _ :: _, _ :: _, _ :: _, [], _, _, _, h, _, _ => by cases h
@@ -630,13 +703,13 @@ call alike: in shape at each exclusive parameter, and wholly at each public one.
 private theorem externParams_agree {width : Width} :
     ∀ {tys : List Ty} {secret : List Bool} {vs₁ vs₂ : List Val} {ps₁ ps₂ : List ExternParam},
       secret.length = tys.length →
-        PublicAgree secret vs₁ vs₂ →
+        PublicAgree (secret.map .leaf) vs₁ vs₂ →
         ShapeAgree (tys.map Inline.isSlice) vs₁ vs₂ →
         externParams width tys vs₁ = some ps₁ →
         externParams width tys vs₂ = some ps₂ → ExclAgree tys secret ps₁ ps₂
   | [], [], [], [], _, _, _, _, _, h₁, h₂ => by
     simp only [externParams, Option.some.injEq] at h₁ h₂; subst h₁ h₂; trivial
-  | _ :: _, _ :: _, _ :: _, _ :: _, _, _, len, agree, shape, h₁, h₂ => by
+  | _ :: _, s :: _, _ :: _, _ :: _, _, _, len, agree, shape, h₁, h₂ => by
     simp only [externParams] at h₁ h₂
     split at h₁ <;> try cases h₁
     rename_i _ _ hh₁ hl₁
@@ -650,7 +723,9 @@ private theorem externParams_agree {width : Width} :
       ⟨ex₁, (externParam_shape hh₂).1, fun e => some₁ (ex₁.trans e), passes, bytes, fun pub => ?_,
         externParams_agree (by simpa using len) (PublicAgree.tail agree) (ShapeAgree.tail shape) hl₁
           hl₂⟩
-    rw [PublicAgree.head agree pub, hh₂, Option.some.injEq] at hh₁; exact hh₁.symm
+    have hhead : ValAgree (.leaf s) _ _ := PublicAgree.head agree
+    simp only [pub, ValAgree] at hhead
+    rw [hhead trivial, hh₂, Option.some.injEq] at hh₁; exact hh₁.symm
   | [], _, _ :: _, _, _, _, _, _, _, h₁, _ | _ :: _, _, [], _, _, _, _, _, _, h₁, _ | [], _, [],
     _ :: _, _, _, _, _, _, _, h₂ | _ :: _, _, _ :: _, [], _, _, _, _, _, _, h₂ => by
     simp [externParams] at *
@@ -658,13 +733,21 @@ private theorem externParams_agree {width : Width} :
     by simp at len
 
 /-- Lists that agree where the labels are public, with only public labels, are equal. -/
-private theorem eq_of_public {secret : List Bool} {vs₁ vs₂ : List Val} (agree : PublicAgree secret vs₁ vs₂)
-    (len : vs₁.length = secret.length) (pub : secret.any id = false) : vs₁ = vs₂ :=
+private theorem eq_of_public {secret : List Bool} {vs₁ vs₂ : List Val}
+    (agree : PublicAgree (secret.map .leaf) vs₁ vs₂) (len : vs₁.length = secret.length)
+    (pub : secret.any id = false) : vs₁ = vs₂ :=
   List.ext_getElem? fun k => by
     by_cases lt : k < secret.length
-    · refine agree.2 k ?_
-      rw [List.getElem?_eq_getElem lt, Option.some.injEq]
-      simpa using List.any_eq_false.mp pub _ (List.getElem_mem lt)
+    · have lt₁ : k < vs₁.length := by omega
+      have lt₂ : k < vs₂.length := by have := agree.1; omega
+      have hget : vs₁[k]? = some vs₁[k] := List.getElem?_eq_getElem lt₁
+      have hget₂ : vs₂[k]? = some vs₂[k] := List.getElem?_eq_getElem lt₂
+      have hk : (secret.map LabelTree.leaf)[k]? = some (LabelTree.leaf false) := by
+        rw [List.getElem?_map, List.getElem?_eq_getElem lt]
+        simp [show secret[k] = false by simpa using List.any_eq_false.mp pub _ (List.getElem_mem lt)]
+      have vag := agree.2 k (LabelTree.leaf false) hk _ _ hget hget₂
+      simp only [ValAgree] at vag
+      rw [hget, hget₂, vag trivial]
     · rw [List.getElem?_eq_none (by omega),
         List.getElem?_eq_none
           (by
@@ -719,14 +802,27 @@ public, and its answer, which the oracles agree on, only when its result is publ
 result is public both runs get the same answer, and lay it over exclusive parameters of the same
 sizes, since a slice's length is public, so they read the same result and the same final value of
 each public exclusive parameter. -/
+private theorem SigLabelTree.leaf_at (inst : Nat → Bool) (l : SigLabel) :
+    (SigLabelTree.leaf l).at inst = .leaf (l.at inst) := rfl
+
 public theorem externs_noninterfere (width : Width) (labels : Callee → Option FnLabels) :
     ExternsNoninterfere width labels := by
   intro name sig own inst hown fixed len slices o₁ o₂ _ _ w₁ w₂ r₁ r₂ agree trace pub shape _ _ m₁
     m₂
-  simp only [Bool.and_eq_true, List.all_eq_true] at fixed
-  have hp : own.params.map (·.at inst) = own.params.map (·.secret) :=
-    List.map_congr_left fun l hl => SigLabel.at_fixed inst (fixed.1 l hl)
-  have hr : own.result.at inst = own.result.secret := SigLabel.at_fixed inst fixed.2
+  simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at fixed
+  obtain ⟨⟨⟨hfp, hfr⟩, hpt⟩, hrt⟩ := fixed
+  have hp : own.paramTreesList.map (·.at inst) = (own.params.map (·.secret)).map .leaf := by
+    rw [hpt, List.map_map, List.map_map]
+    refine List.map_congr_left fun l hl => ?_
+    have hfl : (SigLabelTree.leaf l).fixed = true := hfp (.leaf l) (hpt ▸ List.mem_map_of_mem hl)
+    simp only [Function.comp_def, SigLabelTree.leaf_at, SigLabelTree.fixed, List.isEmpty_iff] at hfl ⊢
+    simp [SigLabel.at, hfl]
+  have hr : own.resTree.at inst = .leaf own.result.secret := by
+    have hfr' := hfr
+    rw [hrt] at hfr'
+    simp only [SigLabelTree.fixed, List.isEmpty_iff] at hfr'
+    rw [hrt, SigLabelTree.leaf_at, SigLabel.at, hfr']
+    simp
   obtain ⟨ps₁, wr₁, hps₁, hw₁, hres₁, hfin₁, hworld₁⟩ := callExtern_some m₁
   obtain ⟨ps₂, wr₂, hps₂, hw₂, hres₂, hfin₂, hworld₂⟩ := callExtern_some m₂
   simp only at hps₁ hw₁ hres₁ hworld₁ hps₂ hw₂ hres₂ hworld₂
@@ -734,7 +830,8 @@ public theorem externs_noninterfere (width : Width) (labels : Callee → Option 
   obtain ⟨-, ex₂, passes₂⟩ := externParams_shape hps₂
   simp only [callLabels] at pub shape ⊢; rw [hp] at pub
   replace shape := ShapeAgree.congr (slicesFit_iff slices) shape
-  have plen : (own.params.map (·.secret)).length = sig.params.length := by simpa using len
+  have plen : (own.params.map (·.secret)).length = sig.params.length := by
+    have := len; rw [hpt, List.length_map] at this; simpa using this
   have pcall :
     publicCall labels (externCall name ps₁) = publicCall labels (externCall name ps₂) := by
     simp only [publicCall, externCall, hown]; split
@@ -748,29 +845,45 @@ public theorem externs_noninterfere (width : Width) (labels : Callee → Option 
   have same :
     own.result.secret = false →
       wr₁.rest = wr₂.rest ∧
-        PublicAgree (exclusiveLabels sig.params (own.params.map (·.secret))) wr₁.finals wr₂.finals ∧
+        PublicAgree ((exclusiveLabels sig.params (own.params.map (·.secret))).map .leaf)
+          wr₁.finals wr₂.finals ∧
         o₁ w₁ (externCall name ps₁) = o₂ w₂ (externCall name ps₂) :=
     fun quiet => by
     have same := answer (by simp [answerPublic, hown, quiet]); rw [same] at hw₁
     have a := externFinals_agree (externParams_agree plen pub shape hps₁ hps₂) hw₁ hw₂
     exact ⟨a.1, a.2, same⟩
-  refine ⟨?_, fun quiet => ?_, ?_⟩
+  refine ⟨?_, ?_, ?_⟩
   · simp only [publicTrace, hworld₁, hworld₂, List.map_append] at trace ⊢; rw [trace]
     by_cases hc : answerPublic labels name = true <;>
       simp [publicEvent, pcall, externCall_name, hc, answer]
-  · rw [hr] at quiet; obtain ⟨rest, -, same⟩ := same quiet;
-    rw [same, rest, hres₂, Option.some.injEq] at hres₁; exact hres₁.symm
+  · rw [hr]
+    cases r : own.result.secret
+    · obtain ⟨rest, -, same⟩ := same r
+      rw [same, rest, hres₂, Option.some.injEq] at hres₁
+      simp [ValAgree, hres₁]
+    · exact ValAgree.of_allSecret rfl
   · rw [hfin₁, hfin₂]
     have finals :
       finalLabels (calleeOf name) own sig.params inst =
-        exclusiveLabels sig.params (own.params.map fun p => p.secret || own.result.secret) := by
-      cases name <;> simp only [finalLabels, calleeOf, hr] <;>
-        rw [← List.map_congr_left fun l hl => by rw [SigLabel.at_fixed inst (fixed.1 l hl)]]
+        (exclusiveLabels sig.params (own.params.map fun p => p.secret || own.result.secret)).map .leaf := by
+      have hjoin :
+          (own.paramTreesList.map (·.at inst)).map (·.join (own.resTree.at inst)) =
+            (own.params.map fun p => p.secret || own.result.secret).map .leaf := by
+        rw [hp, hr, List.map_map, List.map_map, List.map_map]
+        refine List.map_congr_left fun p _ => by
+          cases hp_sec : p.secret <;> cases hr_sec : own.result.secret <;>
+            simp [hp_sec, LabelTree.join]
+      cases name <;> simp only [finalLabels, calleeOf] <;> rw [hjoin, ← exclusiveLabels_map]
     rw [finals]; cases r : own.result.secret
     · simpa using (same r).2.1
     · exact
         ⟨by rw [externFinals_length passes₁ hw₁, externFinals_length passes₂ hw₂, ex₁, ex₂],
-          fun k hk => by simpa using mem_exclusiveLabels (List.mem_of_getElem? hk)⟩
+          fun k t hk v₁ v₂ _ _ => by
+          obtain ⟨t', ht', rfl⟩ := List.mem_map.mp (List.mem_of_getElem? hk)
+          have := mem_exclusiveLabels ht'
+          simp only [List.mem_map, Bool.or_true] at this
+          obtain ⟨_, _, rfl⟩ := this
+          exact ValAgree.of_allSecret rfl⟩
 
 /-! ## Functions -/
 
@@ -819,34 +932,37 @@ private theorem noninterferes_of_externs (labels : Callee → Option FnLabels) (
         ⟨prem.checked, prem.borrowed, fun sym sig m => prem.fits sym sig m o, fun sym _ =>
           prem.envOk.refFree sym o⟩
         (world := w) fit
-  have len : (own.params.map (·.at inst')).length = f.sig.params.length := by simpa using plen
+  have len : (own.paramTreesList.map (·.at inst')).length = f.sig.params.length := by simpa using plen
   have lk :=
-    lock (scope := ⟨labels, own.result.at inst'⟩) prem.envOk ext agree hbody
+    lock (scope := ⟨labels, own.resTree.at inst'⟩) prem.envOk ext agree hbody
       (start_rel len pub (ShapeAgree.congr (slicesFit_iff hslices) shape) free₁ free₂ he₁ he₂ trace)
       (fnTyped o₁ fit₁ he₁) (fnTyped o₂ fit₂ he₂)
       (fun sym sig member own' inst' hown => prem.callees sym sig member own' hown inst') hx₁ hx₂
   refine
     ⟨by
-      rw [← hw₁, ← hw₂]; exact lk.rel.world, fun pubResult => ?_, ?_⟩
-  · have result : own.result.at inst' = false := pubResult
-    have quiet : out.exit = false := by
-      cases e : out.exit <;>
+      rw [← hw₁, ← hw₂]; exact lk.rel.world, ?_, ?_⟩
+  · cases hsec : (own.resTree.at inst').allSecret
+    · have quiet : out.exit = false := by
+        cases e : out.exit
+        · rfl
+        · exfalso
+          have := exit_result hbody e
+          simp only [this] at hsec
+          cases hsec
+      have ag := lk.agree quiet
+      cases hs₁ : x₁.signal <;> cases hs₂ : x₂.signal <;>
+        simp only [Signal.result, Agree, hs₁, hs₂, Option.some.injEq] at hres₁ hres₂ ag <;>
         first
-        | rfl
-        | simpa [result] using exit_result hbody e
-    have value : out.value = false := by
-      cases e : out.value <;>
-        first
-        | rfl
-        | simpa [result] using hval e
-    have ag := lk.agree quiet; rw [value] at ag
-    revert hres₁ hres₂ ag; cases x₁.signal <;> cases x₂.signal <;> simp_all [Signal.result, Agree]
-  · show PublicAgree (own.finals.map (·.at inst')) r₁.finals r₂.finals
+        | contradiction
+        | (subst hres₁ hres₂; exact ValAgree.mono hval ag)
+        | (subst hres₁ hres₂; exact ag)
+    · exact ValAgree.of_allSecret hsec
+  · show PublicAgree (own.finalTreesList.map (·.at inst')) r₁.finals r₂.finals
     rw [hfinals, exclusiveLabels_map, ← hfe₁, ← hfe₂]
     exact
       finalValues_agree len
-        (fun j c hc pub => by
-          rw [Nat.zero_add]; exact lk.rel.cellAt_same hc pub)
+        (fun j c v₁ v₂ hc => by
+          rw [Nat.zero_add]; exact lk.rel.cellAt_same hc v₁ v₂)
         hfin₁ hfin₂
 
 /-- **Core's label check is sound**: a function the label, type and borrow checks accept

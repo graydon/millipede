@@ -54,6 +54,19 @@ deriving instance ToExpr for Core.Instance
 
 deriving instance ToExpr for Core.SigLabel
 
+public meta partial def sigLabelTreeToExpr : Core.SigLabelTree → Expr
+  | .leaf l => mkApp (mkConst ``Core.SigLabelTree.leaf) (toExpr l)
+  | .node l fs =>
+    let ty := mkConst ``Core.SigLabelTree
+    let listExpr := (fs.map sigLabelTreeToExpr).foldr
+      (fun e acc => mkApp3 (mkConst ``List.cons [0]) ty e acc)
+      (mkApp (mkConst ``List.nil [0]) ty)
+    mkApp2 (mkConst ``Core.SigLabelTree.node) (toExpr l) listExpr
+
+instance : ToExpr Core.SigLabelTree where
+  toExpr := sigLabelTreeToExpr
+  toTypeExpr := mkConst ``Core.SigLabelTree
+
 deriving instance ToExpr for Core.FnLabels
 
 deriving instance ToExpr for Core.LabelInfo
