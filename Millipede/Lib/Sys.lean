@@ -241,6 +241,21 @@ public abbrev errInvalid : Int64 := -22
 
 /-! ## Formal `sys.c` shim specification (`SysShimSpec`) -/
 
+private abbrev u64Mod : Nat := 2 ^ 64
+private abbrev u64NegEnameTooLong : Nat := u64Mod - 36
+private abbrev u64NegEinval : Nat := u64Mod - 22
+private abbrev maxPathLen : Nat := 255
+private abbrev statBufSize : Nat := 16
+private abbrev winsizeBufSize : Nat := 40
+private abbrev maxSockAddrLen : Nat := 128
+private abbrev maxShellCmdLen : Nat := 511
+private abbrev shellCmdErrorExit : Nat := 127
+
+private def pathGuardSpec (e : Event) (len : Nat) (pre : Prop := True) : Prop :=
+  (pre → len > maxPathLen → e.answer.result % u64Mod = u64NegEnameTooLong) ∧
+  (pre → len ≤ maxPathLen → (0 : UInt8) ∈ e.call.bytesIn →
+    e.answer.result % u64Mod = u64NegEinval)
+
 /-- The ABI, length-cap, NUL-guard, and buffer-size contract that every remaining `mp extern c`
 shim in `scripts/examples/sys.c` satisfies on x86-64 Linux. -/
 public def SysShimSpec (e : Event) : Prop :=
@@ -248,61 +263,50 @@ public def SysShimSpec (e : Event) : Prop :=
   | .cfn "mp_open" =>
     e.call.args.length = 3 ∧
     e.call.bytesIn.length = e.call.args.headD 0 ∧
-    (e.call.args.headD 0 > 255 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 36) ∧
-    (e.call.args.headD 0 ≤ 255 → (0 : UInt8) ∈ e.call.bytesIn →
-      e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+    pathGuardSpec e (e.call.args.headD 0)
   | .cfn "mp_open_beneath" =>
     e.call.args.length = 4 ∧
     e.call.bytesIn.length = e.call.args.getD 1 0 ∧
-    (e.call.args.getD 1 0 > 255 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 36) ∧
-    (e.call.args.getD 1 0 ≤ 255 → (0 : UInt8) ∈ e.call.bytesIn →
-      e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+    pathGuardSpec e (e.call.args.getD 1 0)
   | .cfn "mp_recvfrom" =>
     e.call.args.length = 3 ∧
-    e.answer.bytesOut.length ≤ e.call.args.getD 1 0 + min (e.call.args.getD 2 0) 128
+    e.answer.bytesOut.length ≤ e.call.args.getD 1 0 + min (e.call.args.getD 2 0) maxSockAddrLen
   | .cfn "mp_clock_gettime" =>
     e.call.args.length = 2 ∧
-    (e.call.args.getD 1 0 < 16 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+    (e.call.args.getD 1 0 < statBufSize → e.answer.result % u64Mod = u64NegEinval)
   | .cfn "mp_poll" =>
     e.call.args.length = 2 ∧
     e.answer.bytesOut.length ≤ e.call.args.headD 0
   | .cfn "mp_ioctl" =>
     e.call.args.length = 3 ∧
-    (e.call.args.getD 2 0 < 40 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+    (e.call.args.getD 2 0 < winsizeBufSize → e.answer.result % u64Mod = u64NegEinval)
   | .cfn "mp_nonblock" => e.call.args.length = 1
   | .cfn "mp_accept" => e.call.args.length = 2
   | .cfn "mp_setsockopt_reuseaddr" => e.call.args.length = 1
   | .cfn "mp_fstat_size" =>
     e.call.args.length = 2 ∧
-    (e.call.args.getD 1 0 < 16 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 22) ∧
-    (e.answer.result % 2 ^ 64 = 0 → e.answer.bytesOut.length = 16)
+    (e.call.args.getD 1 0 < statBufSize → e.answer.result % u64Mod = u64NegEinval) ∧
+    (e.answer.result % u64Mod = 0 → e.answer.bytesOut.length = statBufSize)
   | .cfn "mp_lstat_path" =>
     e.call.args.length = 2 ∧
     e.call.bytesIn.length = e.call.args.headD 0 ∧
-    (e.call.args.getD 1 0 < 16 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 22) ∧
-    (e.call.args.getD 1 0 ≥ 16 → e.call.args.headD 0 > 255 →
-      e.answer.result % 2 ^ 64 = 2 ^ 64 - 36) ∧
-    (e.call.args.getD 1 0 ≥ 16 → e.call.args.headD 0 ≤ 255 → (0 : UInt8) ∈ e.call.bytesIn →
-      e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+    (e.call.args.getD 1 0 < statBufSize → e.answer.result % u64Mod = u64NegEinval) ∧
+    pathGuardSpec e (e.call.args.headD 0) (e.call.args.getD 1 0 ≥ statBufSize)
   | .cfn "mp_mkdirat" =>
     e.call.args.length = 2 ∧
     e.call.bytesIn.length = e.call.args.headD 0 ∧
-    (e.call.args.headD 0 > 255 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 36) ∧
-    (e.call.args.headD 0 ≤ 255 → (0 : UInt8) ∈ e.call.bytesIn →
-      e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+    pathGuardSpec e (e.call.args.headD 0)
   | .cfn "mp_unlinkat" =>
     e.call.args.length = 2 ∧
     e.call.bytesIn.length = e.call.args.headD 0 ∧
-    (e.call.args.headD 0 > 255 → e.answer.result % 2 ^ 64 = 2 ^ 64 - 36) ∧
-    (e.call.args.headD 0 ≤ 255 → (0 : UInt8) ∈ e.call.bytesIn →
-      e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+    pathGuardSpec e (e.call.args.headD 0)
   | .cfn "mp_renameat" =>
     e.call.args.length = 2 ∧
     e.call.bytesIn.length = e.call.args.headD 0 + e.call.args.getD 1 0 ∧
-    (e.call.args.headD 0 > 255 ∨ e.call.args.getD 1 0 > 255 →
-      e.answer.result % 2 ^ 64 = 2 ^ 64 - 36) ∧
-    (e.call.args.headD 0 ≤ 255 → e.call.args.getD 1 0 ≤ 255 → (0 : UInt8) ∈ e.call.bytesIn →
-      e.answer.result % 2 ^ 64 = 2 ^ 64 - 22)
+    (e.call.args.headD 0 > maxPathLen ∨ e.call.args.getD 1 0 > maxPathLen →
+      e.answer.result % u64Mod = u64NegEnameTooLong) ∧
+    (e.call.args.headD 0 ≤ maxPathLen → e.call.args.getD 1 0 ≤ maxPathLen →
+      (0 : UInt8) ∈ e.call.bytesIn → e.answer.result % u64Mod = u64NegEinval)
   | .cfn "mp_fork" => e.call.args.length = 1
   | .cfn "mp_setsid" => e.call.args.length = 1
   | .cfn "mp_ioctl_int" => e.call.args.length = 3
@@ -310,7 +314,8 @@ public def SysShimSpec (e : Event) : Prop :=
   | .cfn "mp_exec_sh" =>
     e.call.args.length = 1 ∧
     e.call.bytesIn.length = e.call.args.headD 0 ∧
-    (e.call.args.headD 0 > 511 ∨ (0 : UInt8) ∈ e.call.bytesIn → e.answer.result % 2 ^ 64 = 127)
+    (e.call.args.headD 0 > maxShellCmdLen ∨ (0 : UInt8) ∈ e.call.bytesIn →
+      e.answer.result % u64Mod = shellCmdErrorExit)
   | _ => True
 
 /-! ## Verified system call wrappers -/
@@ -344,6 +349,87 @@ private theorem scalarWords_w32_u64 (x : UInt64) :
     List.drop_append_of_le_length (by omega), List.drop_of_length_le (by omega)]
   simp [Core.Layout.bytesToNat_natBytes, Nat.mod_eq_of_lt hlt]
 
+open Std.WP in
+private theorem extern_i64_triple (ctx : Core.Ctx) (callee : Core.Callee) (sig : Core.Sig)
+    (args : List Core.Val) (w : World) (name : ExternName)
+    (hname : ∀ args' world', ctx.call callee sig args' world' = ctx.callExtern name sig args' world')
+    (args64 args32 : List Nat) (bytesIn : List UInt8)
+    (h32 : ctx.width = ⟨32, Or.inl rfl⟩ →
+      ∀ w', ctx.callExtern name sig args w' =
+        let out := World.callExtern ctx.oracle w' ⟨name, args32, bytesIn⟩
+        some ⟨Core.Val.scalar .i64 (out.answer.result % 2 ^ 64), [], out.world⟩)
+    (h64 : ctx.width = ⟨64, Or.inr rfl⟩ →
+      ∀ w', ctx.callExtern name sig args w' =
+        let out := World.callExtern ctx.oracle w' ⟨name, args64, bytesIn⟩
+        some ⟨Core.Val.scalar .i64 (out.answer.result % 2 ^ 64), [], out.world⟩) :
+    Std.WP.Triple
+      (Effect.call ctx callee sig args w fun x : Int64 => (Data.toVal x, ([] : List Core.Val)))
+      True
+      (fun v => ∃ e, v.2 = w ++ [e] ∧ e.call.name = name ∧
+        (e.call.args = args64 ∨ e.call.args = args32) ∧
+        e.call.bytesIn = bytesIn ∧
+        v.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
+      Lean.Order.bot := by
+  have hbase := @Effect.extern_triple Int64 ctx callee sig args w
+    (fun x : Int64 => (Data.toVal x, [])) name hname
+  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
+  · have hpos : 0 < 2 ^ 64 := by decide
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
+    · simp [h32 rfl, Effect.exists_toNat_i64, Data.toVal_i64]; exact Nat.mod_lt _ hpos
+    · simp [h64 rfl, Effect.exists_toNat_i64, Data.toVal_i64]; exact Nat.mod_lt _ hpos
+  · obtain ⟨r, hr, henc, hw⟩ := hv
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
+    · simp only [h32 rfl, Data.toVal_i64, World.callExtern] at hr henc hw
+      cases hr; exact ⟨_, hw, rfl, Or.inr rfl, rfl, by simpa using henc⟩
+    · simp only [h64 rfl, Data.toVal_i64, World.callExtern] at hr henc hw
+      cases hr; exact ⟨_, hw, rfl, Or.inl rfl, rfl, by simpa using henc⟩
+
+open Std.WP in
+private theorem extern_i64_slice_triple (ctx : Core.Ctx) (callee : Core.Callee) (sig : Core.Sig)
+    (args : List Core.Val) (buf : Slice UInt8) (w : World) (name : ExternName)
+    (hname : ∀ args' world', ctx.call callee sig args' world' = ctx.callExtern name sig args' world')
+    (args64 args32 : List Nat) (bytesIn : List UInt8)
+    (h32 : ctx.width = ⟨32, Or.inl rfl⟩ →
+      ∀ w', ctx.callExtern name sig args w' =
+        let out := World.callExtern ctx.oracle w' ⟨name, args32, bytesIn⟩
+        some ⟨Core.Val.scalar .i64 (out.answer.result % 2 ^ 64),
+          [Core.Val.agg ((Core.layBytes buf.toList out.answer.bytesOut).map Core.byteVal)],
+          out.world⟩)
+    (h64 : ctx.width = ⟨64, Or.inr rfl⟩ →
+      ∀ w', ctx.callExtern name sig args w' =
+        let out := World.callExtern ctx.oracle w' ⟨name, args64, bytesIn⟩
+        some ⟨Core.Val.scalar .i64 (out.answer.result % 2 ^ 64),
+          [Core.Val.agg ((Core.layBytes buf.toList out.answer.bytesOut).map Core.byteVal)],
+          out.world⟩) :
+    Std.WP.Triple
+      (Effect.call ctx callee sig args w
+        fun x : Int64 × Slice UInt8 => (Data.toVal x.1, [Data.toVal x.2]))
+      True
+      (fun v => ∃ e, v.2 = w ++ [e] ∧ e.call.name = name ∧
+        (e.call.args = args64 ∨ e.call.args = args32) ∧
+        v.1.2.toList = Core.layBytes buf.toList e.answer.bytesOut ∧
+        v.1.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
+      Lean.Order.bot := by
+  have hbase := @Effect.extern_triple (Int64 × Slice UInt8) ctx callee sig args w
+    (fun x => (Data.toVal x.1, [Data.toVal x.2])) name hname
+  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
+  · have hpos : 0 < 2 ^ 64 := by decide
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
+    · simp [h32 rfl, Effect.exists_toNat_i64, Data.toVal_i64, Data.toVal_slice,
+        Effect.map_toVal_u8, Slice.bounded]
+      exact Nat.mod_lt _ hpos
+    · simp [h64 rfl, Effect.exists_toNat_i64, Data.toVal_i64, Data.toVal_slice,
+        Effect.map_toVal_u8, Slice.bounded]
+      exact Nat.mod_lt _ hpos
+  · obtain ⟨r, hr, henc, hw⟩ := hv
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
+    · simp only [h32 rfl, Data.toVal_i64, Data.toVal_slice, Effect.map_toVal_u8,
+        World.callExtern] at hr henc hw
+      obtain ⟨_, hmem, hworld⟩ := hr; simp_all
+    · simp only [h64 rfl, Data.toVal_i64, Data.toVal_slice, Effect.map_toVal_u8,
+        World.callExtern] at hr henc hw
+      obtain ⟨_, hmem, hworld⟩ := hr; simp_all
+
 /- Open `path` relative to the working directory, returning its descriptor or a negated errno. -/
 set_option mp.autoProve false in
 public mp def tryOpen (path : &[UInt8]) (fl : UInt64) (mode : UInt64)
@@ -373,33 +459,21 @@ private theorem openAt_args_triple (ctx : Core.Ctx) (path : Slice UInt8) (fl mod
         e.call.bytesIn = path.toList ∧
         v.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
       Lean.Order.bot := by
-  have hbase := @Effect.extern_triple Int64 ctx (.externC "mp_open") openAt.sig
-    [Data.toVal path, Data.toVal fl, Data.toVal mode] w
-    (fun x : Int64 => (Data.toVal x, [])) (.cfn "mp_open") (fun _ _ => rfl)
-  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
-  · have hpos : 0 < 2 ^ 64 := by decide
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
-      simp (disch := first | omega | decide)
-        [Core.Ctx.callExtern, openAt.sig, Core.externParams, Core.externParam_scalar,
-        Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
-        Core.externResult_scalar, Core.externFinals,
-        Core.Scalar.size, Core.Scalar.bytes, Effect.exists_toNat_i64,
-        Data.toVal_i64, Millipede.toNat_lt_u64, Nat.reducePow] <;>
-      exact Nat.mod_lt _ hpos
-  · obtain ⟨r, hr, henc, hw⟩ := hv
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
-      simp (disch := first | omega | decide)
-        [Core.Ctx.callExtern, openAt.sig, Core.externParams, Core.externParam_scalar,
-        Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8, Core.externResult_scalar,
-        Core.externFinals, Core.Scalar.size, Core.Scalar.bytes,
-        Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w32_u64, scalarWords_w64_u64,
-        Data.toVal_i64, World.callExtern] at hr henc hw
-    · cases hr
-      simp only [Core.Val.scalar.injEq, true_and] at henc
-      exact ⟨_, hw, rfl, Or.inr (by simp [Slice.len]), rfl, henc.1⟩
-    · cases hr
-      simp only [Core.Val.scalar.injEq, true_and] at henc
-      exact ⟨_, hw, rfl, Or.inl (by simp [Slice.len]), rfl, henc.1⟩
+  refine extern_i64_triple ctx (.externC "mp_open") openAt.sig
+    [Data.toVal path, Data.toVal fl, Data.toVal mode] w (.cfn "mp_open") (fun _ _ => rfl)
+    [path.len, fl.toNat, mode.toNat]
+    [path.len, fl.toNat % 2 ^ 32, fl.toNat / 2 ^ 32, mode.toNat % 2 ^ 32, mode.toNat / 2 ^ 32]
+    path.toList ?_ ?_
+  · intro hwt w'
+    simp [hwt, Core.Ctx.callExtern, openAt.sig, Core.externParams, Core.externParam_scalar,
+      Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8, Core.externResult_scalar,
+      Core.externFinals, Core.Scalar.size, Core.Scalar.bytes, Millipede.toNat_lt_u64, Nat.reducePow,
+      scalarWords_w32_u64, Slice.len]
+  · intro hwt w'
+    simp [hwt, Core.Ctx.callExtern, openAt.sig, Core.externParams, Core.externParam_scalar,
+      Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8, Core.externResult_scalar,
+      Core.externFinals, Core.Scalar.size, Core.Scalar.bytes, Millipede.toNat_lt_u64, Nat.reducePow,
+      scalarWords_w64_u64, Slice.len]
 
 mp prove tryOpen by
   intro ctx _ world
@@ -438,33 +512,23 @@ private theorem openBeneath_args_triple (ctx : Core.Ctx) (dirfd : UInt64) (path 
         e.call.bytesIn = path.toList ∧
         v.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
       Lean.Order.bot := by
-  have hbase := @Effect.extern_triple Int64 ctx (.externC "mp_open_beneath") openBeneath.sig
+  refine extern_i64_triple ctx (.externC "mp_open_beneath") openBeneath.sig
     [Data.toVal dirfd, Data.toVal path, Data.toVal fl, Data.toVal mode] w
-    (fun x : Int64 => (Data.toVal x, [])) (.cfn "mp_open_beneath") (fun _ _ => rfl)
-  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
-  · have hpos : 0 < 2 ^ 64 := by decide
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
-      simp (disch := first | omega | decide)
-        [Core.Ctx.callExtern, openBeneath.sig, Core.externParams, Core.externParam_scalar,
-        Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
-        Core.externResult_scalar, Core.externFinals,
-        Core.Scalar.size, Core.Scalar.bytes, Effect.exists_toNat_i64,
-        Data.toVal_i64, Millipede.toNat_lt_u64, Nat.reducePow] <;>
-      exact Nat.mod_lt _ hpos
-  · obtain ⟨r, hr, henc, hw⟩ := hv
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
-      simp (disch := first | omega | decide)
-        [Core.Ctx.callExtern, openBeneath.sig, Core.externParams, Core.externParam_scalar,
-        Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8, Core.externResult_scalar,
-        Core.externFinals, Core.Scalar.size, Core.Scalar.bytes,
-        Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w32_u64, scalarWords_w64_u64,
-        Data.toVal_i64, World.callExtern] at hr henc hw
-    · cases hr
-      simp only [Core.Val.scalar.injEq, true_and] at henc
-      exact ⟨_, hw, rfl, Or.inr (by simp [Slice.len]), rfl, henc.1⟩
-    · cases hr
-      simp only [Core.Val.scalar.injEq, true_and] at henc
-      exact ⟨_, hw, rfl, Or.inl (by simp [Slice.len]), rfl, henc.1⟩
+    (.cfn "mp_open_beneath") (fun _ _ => rfl)
+    [dirfd.toNat, path.len, fl.toNat, mode.toNat]
+    [dirfd.toNat % 2 ^ 32, dirfd.toNat / 2 ^ 32, path.len, fl.toNat % 2 ^ 32, fl.toNat / 2 ^ 32,
+      mode.toNat % 2 ^ 32, mode.toNat / 2 ^ 32]
+    path.toList ?_ ?_
+  · intro hwt w'
+    simp [hwt, Core.Ctx.callExtern, openBeneath.sig, Core.externParams, Core.externParam_scalar,
+      Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8, Core.externResult_scalar,
+      Core.externFinals, Core.Scalar.size, Core.Scalar.bytes, Millipede.toNat_lt_u64, Nat.reducePow,
+      scalarWords_w32_u64, Slice.len]
+  · intro hwt w'
+    simp [hwt, Core.Ctx.callExtern, openBeneath.sig, Core.externParams, Core.externParam_scalar,
+      Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8, Core.externResult_scalar,
+      Core.externFinals, Core.Scalar.size, Core.Scalar.bytes, Millipede.toNat_lt_u64, Nat.reducePow,
+      scalarWords_w64_u64, Slice.len]
 
 mp prove tryOpenBeneath by
   intro ctx _ world
@@ -494,31 +558,20 @@ private theorem fdClose_args_triple (ctx : Core.Ctx) (fd : UInt64) (w : World) :
           e.call.args = [fd.toNat % 2 ^ 32, fd.toNat / 2 ^ 32]) ∧
         v.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
       Lean.Order.bot := by
-  have hbase := @Effect.extern_triple Int64 ctx (.syscall 3) fdClose.sig [Data.toVal fd] w
-    (fun x : Int64 => (Data.toVal x, [])) (.syscall 3) (fun _ _ => rfl)
-  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
-  · have hpos : 0 < 2 ^ 64 := by decide
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
-      simp (disch := first | omega | decide)
-        [Core.Ctx.callExtern, Core.Sig.syscallForm, fdClose.sig, Core.externParams,
+  have h := extern_i64_triple ctx (.syscall 3) fdClose.sig [Data.toVal fd] w (.syscall 3)
+    (fun _ _ => rfl) [fd.toNat] [fd.toNat % 2 ^ 32, fd.toNat / 2 ^ 32] []
+    (fun hwt w' => by
+      simp [hwt, Core.Ctx.callExtern, Core.Sig.syscallForm, fdClose.sig, Core.externParams,
         Core.externParam_scalar, Data.toVal_u64, Core.externResult_scalar, Core.externFinals,
-        Core.Scalar.size, Core.Scalar.bytes,
-        Effect.exists_toNat_i64, Data.toVal_i64, Millipede.toNat_lt_u64, Nat.reducePow] <;>
-      exact Nat.mod_lt _ hpos
-  · obtain ⟨r, hr, henc, hw⟩ := hv
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
-      simp (disch := first | omega | decide)
-        [Core.Ctx.callExtern, Core.Sig.syscallForm, fdClose.sig, Core.externParams,
+        Core.Scalar.size, Core.Scalar.bytes, Millipede.toNat_lt_u64, Nat.reducePow,
+        scalarWords_w32_u64])
+    (fun hwt w' => by
+      simp [hwt, Core.Ctx.callExtern, Core.Sig.syscallForm, fdClose.sig, Core.externParams,
         Core.externParam_scalar, Data.toVal_u64, Core.externResult_scalar, Core.externFinals,
-        Core.Scalar.size, Core.Scalar.bytes,
-        Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w32_u64, scalarWords_w64_u64,
-        Data.toVal_i64, World.callExtern] at hr henc hw
-    · cases hr
-      simp only [Core.Val.scalar.injEq, true_and] at henc
-      exact ⟨_, hw, rfl, Or.inr rfl, henc.1⟩
-    · cases hr
-      simp only [Core.Val.scalar.injEq, true_and] at henc
-      exact ⟨_, hw, rfl, Or.inl rfl, henc.1⟩
+        Core.Scalar.size, Core.Scalar.bytes, Millipede.toNat_lt_u64, Nat.reducePow,
+        scalarWords_w64_u64])
+  exact Effect.triple_weaken h (fun _ => trivial) (fun v ⟨e, he1, he2, he3, _, he5⟩ =>
+    ⟨e, he1, he2, he3, he5⟩)
 
 mp prove tryClose by
   intro ctx _ world
@@ -726,31 +779,22 @@ private theorem fdPread_args_triple (ctx : Core.Ctx) (fd : UInt64) (buf : Slice 
         v.1.2.toList = Core.layBytes buf.toList e.answer.bytesOut ∧
         v.1.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
       Lean.Order.bot := by
-  have hbase := @Effect.extern_triple (Int64 × Slice UInt8) ctx (.syscall 17) fdPread.sig
-    [Data.toVal fd, Data.toVal buf, Data.toVal offset] w
-    (fun x => (Data.toVal x.1, [Data.toVal x.2])) (.syscall 17) (fun _ _ => rfl)
-  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
-  · have hpos : 0 < 2 ^ 64 := by decide
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
-      simp (disch := first | omega | decide)
-        [Core.Ctx.callExtern, Core.Sig.syscallForm, fdPread.sig, Core.externParams,
-        Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
-        Slice.bounded, Core.externResult_scalar, Core.Scalar.size, Core.Scalar.bytes,
-        Effect.exists_toNat_i64, Data.toVal_i64, Millipede.toNat_lt_u64, Nat.reducePow,
-        Effect.exists_slice_toList] <;>
-      exact Nat.mod_lt _ hpos
-  · obtain ⟨r, hr, henc, hw⟩ := hv
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
-      simp (disch := first | omega | decide)
-        [Core.Ctx.callExtern, Core.Sig.syscallForm, fdPread.sig, Core.externParams,
-        Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
-        Core.externResult_scalar, Core.Scalar.size, Core.Scalar.bytes,
-        Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w32_u64,
-        scalarWords_w64_u64, Data.toVal_i64, World.callExtern] at hr henc hw
-    · obtain ⟨_, hmem, hworld⟩ := hr
-      simp_all
-    · obtain ⟨_, hmem, hworld⟩ := hr
-      simp_all
+  refine extern_i64_slice_triple ctx (.syscall 17) fdPread.sig
+    [Data.toVal fd, Data.toVal buf, Data.toVal offset] buf w (.syscall 17) (fun _ _ => rfl)
+    [fd.toNat, buf.toList.length, offset.toNat]
+    [fd.toNat % 2 ^ 32, fd.toNat / 2 ^ 32, buf.toList.length, offset.toNat % 2 ^ 32,
+      offset.toNat / 2 ^ 32]
+    [] ?_ ?_
+  · intro hwt w'
+    simp [hwt, Core.Ctx.callExtern, Core.Sig.syscallForm, fdPread.sig, Core.externParams,
+      Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
+      Core.externResult_scalar, Core.Scalar.size, Core.Scalar.bytes, Millipede.toNat_lt_u64,
+      Nat.reducePow, scalarWords_w32_u64]
+  · intro hwt w'
+    simp [hwt, Core.Ctx.callExtern, Core.Sig.syscallForm, fdPread.sig, Core.externParams,
+      Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
+      Core.externResult_scalar, Core.Scalar.size, Core.Scalar.bytes, Millipede.toNat_lt_u64,
+      Nat.reducePow, scalarWords_w64_u64]
 
 mp prove tryPread by
   intro ctx _ world
@@ -791,33 +835,21 @@ private theorem fdPwrite_args_triple (ctx : Core.Ctx) (fd : UInt64) (data : Slic
         e.call.bytesIn = data.toList ∧
         v.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
       Lean.Order.bot := by
-  have hbase := @Effect.extern_triple Int64 ctx (.syscall 18) fdPwrite.sig
-    [Data.toVal fd, Data.toVal data, Data.toVal offset] w
-    (fun x : Int64 => (Data.toVal x, [])) (.syscall 18) (fun _ _ => rfl)
-  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
-  · have hpos : 0 < 2 ^ 64 := by decide
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
-      simp (disch := first | omega | decide)
-        [Core.Ctx.callExtern, Core.Sig.syscallForm, fdPwrite.sig, Core.externParams,
-        Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
-        Core.externResult_scalar, Core.externFinals,
-        Core.Scalar.size, Core.Scalar.bytes, Effect.exists_toNat_i64,
-        Data.toVal_i64, Millipede.toNat_lt_u64, Nat.reducePow] <;>
-      exact Nat.mod_lt _ hpos
-  · obtain ⟨r, hr, henc, hw⟩ := hv
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
-      simp (disch := first | omega | decide)
-        [Core.Ctx.callExtern, Core.Sig.syscallForm, fdPwrite.sig, Core.externParams,
-        Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
-        Core.externResult_scalar, Core.externFinals, Core.Scalar.size, Core.Scalar.bytes,
-        Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w32_u64, scalarWords_w64_u64,
-        Data.toVal_i64, World.callExtern] at hr henc hw
-    · cases hr
-      simp only [Core.Val.scalar.injEq, true_and] at henc
-      exact ⟨_, hw, rfl, Or.inr (by simp [Slice.len]), rfl, henc.1⟩
-    · cases hr
-      simp only [Core.Val.scalar.injEq, true_and] at henc
-      exact ⟨_, hw, rfl, Or.inl (by simp [Slice.len]), rfl, henc.1⟩
+  refine extern_i64_triple ctx (.syscall 18) fdPwrite.sig
+    [Data.toVal fd, Data.toVal data, Data.toVal offset] w (.syscall 18) (fun _ _ => rfl)
+    [fd.toNat, data.len, offset.toNat]
+    [fd.toNat % 2 ^ 32, fd.toNat / 2 ^ 32, data.len, offset.toNat % 2 ^ 32, offset.toNat / 2 ^ 32]
+    data.toList ?_ ?_
+  · intro hwt w'
+    simp [hwt, Core.Ctx.callExtern, Core.Sig.syscallForm, fdPwrite.sig, Core.externParams,
+      Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
+      Core.externResult_scalar, Core.externFinals, Core.Scalar.size, Core.Scalar.bytes,
+      Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w32_u64, Slice.len]
+  · intro hwt w'
+    simp [hwt, Core.Ctx.callExtern, Core.Sig.syscallForm, fdPwrite.sig, Core.externParams,
+      Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
+      Core.externResult_scalar, Core.externFinals, Core.Scalar.size, Core.Scalar.bytes,
+      Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w64_u64, Slice.len]
 
 mp prove tryPwrite by
   intro ctx _ world
@@ -850,31 +882,20 @@ private theorem fdFstatSize_args_triple (ctx : Core.Ctx) (fd : UInt64) (out16 : 
         v.1.2.toList = Core.layBytes out16.toList e.answer.bytesOut ∧
         v.1.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
       Lean.Order.bot := by
-  have hbase := @Effect.extern_triple (Int64 × Slice UInt8) ctx (.externC "mp_fstat_size")
-    fdFstatSize.sig [Data.toVal fd, Data.toVal out16] w
-    (fun x => (Data.toVal x.1, [Data.toVal x.2])) (.cfn "mp_fstat_size") (fun _ _ => rfl)
-  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
-  · have hpos : 0 < 2 ^ 64 := by decide
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
-      simp (disch := first | omega | decide)
-        [Core.Ctx.callExtern, fdFstatSize.sig, Core.externParams, Core.externParam_scalar,
-        Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8, Slice.bounded,
-        Core.externResult_scalar, Core.Scalar.size, Core.Scalar.bytes,
-        Effect.exists_toNat_i64, Data.toVal_i64, Millipede.toNat_lt_u64, Nat.reducePow,
-        Effect.exists_slice_toList] <;>
-      exact Nat.mod_lt _ hpos
-  · obtain ⟨r, hr, henc, hw⟩ := hv
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
-      simp (disch := first | omega | decide)
-        [Core.Ctx.callExtern, fdFstatSize.sig, Core.externParams, Core.externParam_scalar,
-        Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8, Core.externResult_scalar,
-        Core.Scalar.size, Core.Scalar.bytes,
-        Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w32_u64,
-        scalarWords_w64_u64, Data.toVal_i64, World.callExtern] at hr henc hw
-    · obtain ⟨_, hmem, hworld⟩ := hr
-      simp_all
-    · obtain ⟨_, hmem, hworld⟩ := hr
-      simp_all
+  refine extern_i64_slice_triple ctx (.externC "mp_fstat_size") fdFstatSize.sig
+    [Data.toVal fd, Data.toVal out16] out16 w (.cfn "mp_fstat_size") (fun _ _ => rfl)
+    [fd.toNat, out16.toList.length]
+    [fd.toNat % 2 ^ 32, fd.toNat / 2 ^ 32, out16.toList.length] out16.toList ?_ ?_
+  · intro hwt w'
+    simp [hwt, Core.Ctx.callExtern, fdFstatSize.sig, Core.externParams, Core.externParam_scalar,
+      Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8, Core.externResult_scalar,
+      Core.Scalar.size, Core.Scalar.bytes, Millipede.toNat_lt_u64, Nat.reducePow,
+      scalarWords_w32_u64]
+  · intro hwt w'
+    simp [hwt, Core.Ctx.callExtern, fdFstatSize.sig, Core.externParams, Core.externParam_scalar,
+      Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8, Core.externResult_scalar,
+      Core.Scalar.size, Core.Scalar.bytes, Millipede.toNat_lt_u64, Nat.reducePow,
+      scalarWords_w64_u64]
 
 mp prove tryFstatSize by
   intro ctx _ world
@@ -948,31 +969,20 @@ private theorem getdents64_args_triple (ctx : Core.Ctx) (fd : UInt64) (buf : Sli
         v.1.2.toList = Core.layBytes buf.toList e.answer.bytesOut ∧
         v.1.1.toBitVec.toNat = e.answer.result % 2 ^ 64)
       Lean.Order.bot := by
-  have hbase := @Effect.extern_triple (Int64 × Slice UInt8) ctx (.syscall 217)
-    getdents64.sig [Data.toVal fd, Data.toVal buf] w
-    (fun x => (Data.toVal x.1, [Data.toVal x.2])) (.syscall 217) (fun _ _ => rfl)
-  refine Effect.triple_weaken hbase (fun _ => ?_) (fun v hv => ?_)
-  · have hpos : 0 < 2 ^ 64 := by decide
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
-      simp (disch := first | omega | decide)
-        [Core.Ctx.callExtern, Core.Sig.syscallForm, getdents64.sig, Core.externParams,
-        Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
-        Slice.bounded, Core.externResult_scalar, Core.Scalar.size, Core.Scalar.bytes,
-        Effect.exists_toNat_i64, Data.toVal_i64, Millipede.toNat_lt_u64, Nat.reducePow,
-        Effect.exists_slice_toList] <;>
-      exact Nat.mod_lt _ hpos
-  · obtain ⟨r, hr, henc, hw⟩ := hv
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt <;>
-      simp (disch := first | omega | decide)
-        [Core.Ctx.callExtern, Core.Sig.syscallForm, getdents64.sig, Core.externParams,
-        Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
-        Core.externResult_scalar, Core.Scalar.size, Core.Scalar.bytes,
-        Millipede.toNat_lt_u64, Nat.reducePow, scalarWords_w32_u64,
-        scalarWords_w64_u64, Data.toVal_i64, World.callExtern] at hr henc hw
-    · obtain ⟨_, hmem, hworld⟩ := hr
-      simp_all
-    · obtain ⟨_, hmem, hworld⟩ := hr
-      simp_all
+  refine extern_i64_slice_triple ctx (.syscall 217) getdents64.sig
+    [Data.toVal fd, Data.toVal buf] buf w (.syscall 217) (fun _ _ => rfl)
+    [fd.toNat, buf.toList.length]
+    [fd.toNat % 2 ^ 32, fd.toNat / 2 ^ 32, buf.toList.length] [] ?_ ?_
+  · intro hwt w'
+    simp [hwt, Core.Ctx.callExtern, Core.Sig.syscallForm, getdents64.sig, Core.externParams,
+      Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
+      Core.externResult_scalar, Core.Scalar.size, Core.Scalar.bytes, Millipede.toNat_lt_u64,
+      Nat.reducePow, scalarWords_w32_u64]
+  · intro hwt w'
+    simp [hwt, Core.Ctx.callExtern, Core.Sig.syscallForm, getdents64.sig, Core.externParams,
+      Core.externParam_scalar, Data.toVal_slice, Data.toVal_u64, Effect.map_toVal_u8,
+      Core.externResult_scalar, Core.Scalar.size, Core.Scalar.bytes, Millipede.toNat_lt_u64,
+      Nat.reducePow, scalarWords_w64_u64]
 
 mp prove tryGetdents64 by
   intro ctx _ world
