@@ -1000,109 +1000,85 @@ private theorem LoopRunWide.Head.test {r : LoopRunWide} {i : Nat} {st : State}
         fstT.frame.slots r.code.cHi = BitVec.ofNat Width.w32.bits (i / 2 ^ 32) ∧
         fstT.frame.slots r.code.bLo = BitVec.ofNat Width.w32.bits (r.upper % 2 ^ 32) ∧
         fstT.frame.slots r.code.bHi = BitVec.ofNat Width.w32.bits (r.upper / 2 ^ 32) := by
-  have growsHi := ok.grows.1
-  have hb := growsHi.slots
-  let v₁ : Word Width.w32.bits := if i / 2 ^ 32 < r.upper / 2 ^ 32 then 1 else 0
-  let v₂ : Word Width.w32.bits := if i / 2 ^ 32 = r.upper / 2 ^ 32 then 1 else 0
-  let v₃ : Word Width.w32.bits := if i % 2 ^ 32 < r.upper % 2 ^ 32 then 1 else 0
-  let v₄ : Word Width.w32.bits := Flat.BinOp.eval .band v₂ v₃
-  let v₅ : Word Width.w32.bits := Flat.BinOp.eval .bor v₁ v₄
-  let f₁ : Flat.State Width.w32.bits := { fst with frame := fst.frame.set r.code.ltHi v₁ }
-  let f₂ : Flat.State Width.w32.bits := { f₁ with frame := f₁.frame.set r.code.eqHi v₂ }
-  let f₃ : Flat.State Width.w32.bits := { f₂ with frame := f₂.frame.set r.code.ltLo v₃ }
-  let f₄ : Flat.State Width.w32.bits := { f₃ with frame := f₃.frame.set r.code.test v₄ }
-  let f₅ : Flat.State Width.w32.bits := { f₄ with frame := f₄.frame.set r.code.test v₅ }
+  have hb := ok.grows.1.slots
+  let stmts : List Flat.Stmt :=
+    [.bin r.code.ltHi .ult (.slot r.code.cHi) (.slot r.code.bHi),
+     .bin r.code.eqHi .eq (.slot r.code.cHi) (.slot r.code.bHi),
+     .bin r.code.ltLo .ult (.slot r.code.cLo) (.slot r.code.bLo),
+     .bin r.code.test .band (.slot r.code.eqHi) (.slot r.code.ltLo),
+     .bin r.code.test .bor (.slot r.code.ltHi) (.slot r.code.test)]
+  let f₁ := fst.frame.set r.code.ltHi (Flat.BinOp.ult.eval (fst.frame.slots r.code.cHi) (fst.frame.slots r.code.bHi))
+  let f₂ := f₁.set r.code.eqHi (Flat.BinOp.eq.eval (f₁.slots r.code.cHi) (f₁.slots r.code.bHi))
+  let f₃ := f₂.set r.code.ltLo (Flat.BinOp.ult.eval (f₂.slots r.code.cLo) (f₂.slots r.code.bLo))
+  let f₄ := f₃.set r.code.test (Flat.BinOp.band.eval (f₃.slots r.code.eqHi) (f₃.slots r.code.ltLo))
+  let f₅ := f₄.set r.code.test (Flat.BinOp.bor.eval (f₄.slots r.code.ltHi) (f₄.slots r.code.test))
+  have hreach : Reaches r.run.flat (seqs stmts) fst { fst with frame := f₅ } :=
+    Reaches.of_execPure (by simp only [stmts, execPure, Option.bind_some]; rfl)
+  have hpres : ∀ k < r.code.afterHi.nextSlot + 4, f₅.slots k = fst.frame.slots k := by
+    intro k hk
+    simp [f₅, f₄, f₃, f₂, f₁, Frame.set_slots, LoopCodeWide.ltHi, LoopCodeWide.eqHi,
+      LoopCodeWide.ltLo, LoopCodeWide.test, show k ≠ r.code.afterHi.nextSlot + 4 by omega,
+      show k ≠ r.code.afterHi.nextSlot + 5 by omega, show k ≠ r.code.afterHi.nextSlot + 6 by omega,
+      show k ≠ r.code.afterHi.nextSlot + 7 by omega]
+  have fresh : OnlyFresh r.low.before fst { fst with frame := f₅ } :=
+    ⟨fun k hk => hpres k (by omega), rfl, rfl, rfl, rfl⟩
   have hiDiv : i / 2 ^ 32 < 2 ^ 32 := by have := head.small; omega
   have upDiv : r.upper / 2 ^ 32 < 2 ^ 32 := by have := ok.upper; omega
   have hiMod : i % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
   have upMod : r.upper % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
-  have r₁ : Reaches r.run.flat (.bin r.code.ltHi .ult (.slot r.code.cHi) (.slot r.code.bHi)) fst f₁ := by
-    simpa [f₁, v₁, Flat.BinOp.eval, Flat.Operand.eval, head.cHi, head.bHi, BitVec.toNat_ofNat,
-      Nat.mod_eq_of_lt hiDiv, Nat.mod_eq_of_lt upDiv, Width.bits, Width.w32] using
-      Reaches.bin (ctx := r.run.flat) fst r.code.ltHi .ult (.slot r.code.cHi) (.slot r.code.bHi)
-  have r₂ : Reaches r.run.flat (.bin r.code.eqHi .eq (.slot r.code.cHi) (.slot r.code.bHi)) f₁ f₂ := by
-    have hc : f₁.frame.slots r.code.cHi = BitVec.ofNat Width.w32.bits (i / 2 ^ 32) := by
-      dsimp only [f₁, LoopCodeWide.cHi, LoopCodeWide.ltHi]
-      rw [Frame.set_slots, if_neg (by omega)]; exact head.cHi
-    have hb' : f₁.frame.slots r.code.bHi = BitVec.ofNat Width.w32.bits (r.upper / 2 ^ 32) := by
-      dsimp only [f₁, LoopCodeWide.bHi, LoopCodeWide.ltHi]
-      rw [Frame.set_slots, if_neg (by omega)]; exact head.bHi
-    simpa [f₂, v₂, Flat.BinOp.eval, Flat.Operand.eval, hc, hb',
-      ofNat_eq_iff _ _ hiDiv upDiv, Width.bits, Width.w32] using
-      Reaches.bin (ctx := r.run.flat) f₁ r.code.eqHi .eq (.slot r.code.cHi) (.slot r.code.bHi)
-  have r₃ : Reaches r.run.flat (.bin r.code.ltLo .ult (.slot r.code.cLo) (.slot r.code.bLo)) f₂ f₃ := by
-    have hc : f₂.frame.slots r.code.cLo = BitVec.ofNat Width.w32.bits (i % 2 ^ 32) := by
-      dsimp only [f₂, f₁, LoopCodeWide.cLo, LoopCodeWide.eqHi, LoopCodeWide.ltHi]
-      rw [Frame.set_slots, if_neg (by omega), Frame.set_slots, if_neg (by omega)]; exact head.cLo
-    have hb' : f₂.frame.slots r.code.bLo = BitVec.ofNat Width.w32.bits (r.upper % 2 ^ 32) := by
-      dsimp only [f₂, f₁, LoopCodeWide.bLo, LoopCodeWide.eqHi, LoopCodeWide.ltHi]
-      rw [Frame.set_slots, if_neg (by omega), Frame.set_slots, if_neg (by omega)]; exact head.bLo
-    simpa [f₃, v₃, Flat.BinOp.eval, Flat.Operand.eval, hc, hb',
-      BitVec.toNat_ofNat, Nat.mod_eq_of_lt hiMod, Nat.mod_eq_of_lt upMod, Width.bits, Width.w32] using
-      Reaches.bin (ctx := r.run.flat) f₂ r.code.ltLo .ult (.slot r.code.cLo) (.slot r.code.bLo)
-  have r₄ : Reaches r.run.flat (.bin r.code.test .band (.slot r.code.eqHi) (.slot r.code.ltLo)) f₃ f₄ := by
-    simpa [f₄, f₃, f₂, Flat.Operand.eval, Frame.set_slots,
-      LoopCodeWide.eqHi, LoopCodeWide.ltLo,
-      show r.code.afterHi.nextSlot + 5 ≠ r.code.afterHi.nextSlot + 6 by omega, v₄] using
-      Reaches.bin (ctx := r.run.flat) f₃ r.code.test .band (.slot r.code.eqHi) (.slot r.code.ltLo)
-  have r₅ : Reaches r.run.flat (.bin r.code.test .bor (.slot r.code.ltHi) (.slot r.code.test)) f₄ f₅ := by
-    simpa [f₅, f₄, f₃, f₂, f₁, Flat.Operand.eval, Frame.set_slots,
-      LoopCodeWide.ltHi, LoopCodeWide.test,
-      show r.code.afterHi.nextSlot + 4 ≠ r.code.afterHi.nextSlot + 7 by omega,
-      show r.code.afterHi.nextSlot + 4 ≠ r.code.afterHi.nextSlot + 6 by omega,
-      show r.code.afterHi.nextSlot + 4 ≠ r.code.afterHi.nextSlot + 5 by omega, v₅] using
-      Reaches.bin (ctx := r.run.flat) f₄ r.code.test .bor (.slot r.code.ltHi) (.slot r.code.test)
-  have fresh : OnlyFresh r.low.before fst f₅ :=
-    ((((OnlyFresh.set (by dsimp [LoopCodeWide.ltHi]; omega) v₁).trans
-      (OnlyFresh.set (fst := f₁) (by dsimp [LoopCodeWide.eqHi]; omega) v₂)).trans
-      (OnlyFresh.set (fst := f₂) (by dsimp [LoopCodeWide.ltLo]; omega) v₃)).trans
-      (OnlyFresh.set (fst := f₃) (by dsimp [LoopCodeWide.test]; omega) v₄)).trans
-      (OnlyFresh.set (fst := f₄) (by dsimp [LoopCodeWide.test]; omega) v₅)
-  have hv₅ : v₅ = (if i < r.upper then 1 else 0) := by
-    dsimp [v₅, v₄, v₁, v₂, v₃, Flat.BinOp.eval]
-    simp only [Width.bits, Width.w32]
+  have hf1 : f₁.slots r.code.ltHi = (if i / 2 ^ 32 < r.upper / 2 ^ 32 then 1 else 0) := by
+    simp [f₁, Frame.set_slots, Flat.BinOp.eval, head.cHi, head.bHi,
+      BitVec.toNat_ofNat, Nat.mod_eq_of_lt hiDiv, Nat.mod_eq_of_lt upDiv, Width.bits, Width.w32]
+  have hf2 : f₂.slots r.code.eqHi = (if i / 2 ^ 32 = r.upper / 2 ^ 32 then 1 else 0) := by
+    simp [f₂, f₁, Frame.set_slots, Flat.BinOp.eval, LoopCodeWide.cHi, LoopCodeWide.bHi,
+      LoopCodeWide.ltHi, show r.code.afterHi.nextSlot + 1 ≠ r.code.afterHi.nextSlot + 4 by omega,
+      show r.code.afterHi.nextSlot + 3 ≠ r.code.afterHi.nextSlot + 4 by omega,
+      head.cHi, head.bHi, ofNat_eq_iff _ _ hiDiv upDiv, Width.bits, Width.w32]
+  have hf3 : f₃.slots r.code.ltLo = (if i % 2 ^ 32 < r.upper % 2 ^ 32 then 1 else 0) := by
+    simp [f₃, f₂, f₁, Frame.set_slots, Flat.BinOp.eval,
+      LoopCodeWide.cLo, LoopCodeWide.bLo, LoopCodeWide.eqHi, LoopCodeWide.ltHi,
+      show r.code.afterHi.nextSlot ≠ r.code.afterHi.nextSlot + 5 by omega,
+      show r.code.afterHi.nextSlot ≠ r.code.afterHi.nextSlot + 4 by omega,
+      show r.code.afterHi.nextSlot + 2 ≠ r.code.afterHi.nextSlot + 5 by omega,
+      show r.code.afterHi.nextSlot + 2 ≠ r.code.afterHi.nextSlot + 4 by omega,
+      head.cLo, head.bLo, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hiMod, Nat.mod_eq_of_lt upMod,
+      Width.bits, Width.w32]
+  have hf5 : f₅.slots r.code.test = (if i < r.upper then 1 else 0) := by
+    have hltHi : f₄.slots r.code.ltHi = (if i / 2 ^ 32 < r.upper / 2 ^ 32 then 1 else 0) := by
+      simp [f₄, f₃, f₂, Frame.set_slots, LoopCodeWide.test, LoopCodeWide.ltLo, LoopCodeWide.eqHi,
+        LoopCodeWide.ltHi, show r.code.afterHi.nextSlot + 4 ≠ r.code.afterHi.nextSlot + 7 by omega,
+        show r.code.afterHi.nextSlot + 4 ≠ r.code.afterHi.nextSlot + 6 by omega,
+        show r.code.afterHi.nextSlot + 4 ≠ r.code.afterHi.nextSlot + 5 by omega, hf1]
+    have htest4 : f₄.slots r.code.test =
+        Flat.BinOp.eval .band (if i / 2 ^ 32 = r.upper / 2 ^ 32 then 1 else 0)
+          (if i % 2 ^ 32 < r.upper % 2 ^ 32 then 1 else 0) := by
+      simp only [f₄, Frame.set_slots, ↓reduceIte,
+        show f₃.slots r.code.eqHi = (if i / 2 ^ 32 = r.upper / 2 ^ 32 then 1 else 0) by
+          simp only [f₃, Frame.set_slots, LoopCodeWide.eqHi, LoopCodeWide.ltLo,
+            show r.code.afterHi.nextSlot + 5 ≠ r.code.afterHi.nextSlot + 6 by omega,
+            ite_false]; exact hf2,
+        hf3]
+    dsimp only [f₅]; rw [Frame.set_slots, if_pos rfl]
+    simp only [hltHi, htest4, Flat.BinOp.eval, Width.bits, Width.w32]
     by_cases h1 : i / 2 ^ 32 < r.upper / 2 ^ 32
     · have hlt : i < r.upper := by omega
-      simp only [h1, ↓reduceIte, hlt]; split <;> split <;> decide
+      have hne : ¬(i / 2 ^ 32 = r.upper / 2 ^ 32) := by omega
+      by_cases h3 : i % 2 ^ 32 < r.upper % 2 ^ 32 <;>
+        (simp [Width.bits, Width.w32, h1, hne, h3, hlt]; try decide)
     · by_cases h2 : i / 2 ^ 32 = r.upper / 2 ^ 32
       · by_cases h3 : i % 2 ^ 32 < r.upper % 2 ^ 32
         · have hlt : i < r.upper := by omega
-          simp [h1, h2, h3, hlt]
+          simp [Width.bits, Width.w32, h1, h2, h3, hlt]; try decide
         · have hge : ¬ i < r.upper := by omega
-          simp [h1, h2, h3, hge]
+          simp [Width.bits, Width.w32, h1, h2, h3, hge]; try decide
       · have hge : ¬ i < r.upper := by omega
-        simp only [h1, h2, ↓reduceIte, hge]; split <;> decide
-  refine ⟨f₅, fun ends => Ends.seqs_cons r₁ (Ends.seqs_cons r₂ (Ends.seqs_cons r₃
-    (Ends.seqs_cons r₄ (Ends.seqs_cons r₅ ends)))), fresh, ?_, ?_, ?_, ?_, ?_⟩
-  · simp [f₅, Frame.set_slots, hv₅]
-  · simp [f₅, f₄, f₃, f₂, f₁, Frame.set_slots,
-      LoopCodeWide.cLo, LoopCodeWide.ltHi, LoopCodeWide.eqHi, LoopCodeWide.ltLo, LoopCodeWide.test,
-      show r.code.afterHi.nextSlot ≠ r.code.afterHi.nextSlot + 7 by omega,
-      show r.code.afterHi.nextSlot ≠ r.code.afterHi.nextSlot + 6 by omega,
-      show r.code.afterHi.nextSlot ≠ r.code.afterHi.nextSlot + 5 by omega,
-      show r.code.afterHi.nextSlot ≠ r.code.afterHi.nextSlot + 4 by omega,
-      by simpa [LoopCodeWide.cLo] using head.cLo]
-  · simp [f₅, f₄, f₃, f₂, f₁, Frame.set_slots,
-      LoopCodeWide.cHi, LoopCodeWide.ltHi, LoopCodeWide.eqHi, LoopCodeWide.ltLo, LoopCodeWide.test,
-      show r.code.afterHi.nextSlot + 1 ≠ r.code.afterHi.nextSlot + 7 by omega,
-      show r.code.afterHi.nextSlot + 1 ≠ r.code.afterHi.nextSlot + 6 by omega,
-      show r.code.afterHi.nextSlot + 1 ≠ r.code.afterHi.nextSlot + 5 by omega,
-      show r.code.afterHi.nextSlot + 1 ≠ r.code.afterHi.nextSlot + 4 by omega,
-      by simpa [LoopCodeWide.cHi] using head.cHi]
-  · simp [f₅, f₄, f₃, f₂, f₁, Frame.set_slots,
-      LoopCodeWide.bLo, LoopCodeWide.ltHi, LoopCodeWide.eqHi, LoopCodeWide.ltLo, LoopCodeWide.test,
-      show r.code.afterHi.nextSlot + 2 ≠ r.code.afterHi.nextSlot + 7 by omega,
-      show r.code.afterHi.nextSlot + 2 ≠ r.code.afterHi.nextSlot + 6 by omega,
-      show r.code.afterHi.nextSlot + 2 ≠ r.code.afterHi.nextSlot + 5 by omega,
-      show r.code.afterHi.nextSlot + 2 ≠ r.code.afterHi.nextSlot + 4 by omega,
-      by simpa [LoopCodeWide.bLo] using head.bLo]
-  · simp [f₅, f₄, f₃, f₂, f₁, Frame.set_slots,
-      LoopCodeWide.bHi, LoopCodeWide.ltHi, LoopCodeWide.eqHi, LoopCodeWide.ltLo, LoopCodeWide.test,
-      show r.code.afterHi.nextSlot + 3 ≠ r.code.afterHi.nextSlot + 7 by omega,
-      show r.code.afterHi.nextSlot + 3 ≠ r.code.afterHi.nextSlot + 6 by omega,
-      show r.code.afterHi.nextSlot + 3 ≠ r.code.afterHi.nextSlot + 5 by omega,
-      show r.code.afterHi.nextSlot + 3 ≠ r.code.afterHi.nextSlot + 4 by omega,
-      by simpa [LoopCodeWide.bHi] using head.bHi]
+        by_cases h3 : i % 2 ^ 32 < r.upper % 2 ^ 32 <;>
+          (simp [Width.bits, Width.w32, h1, h2, h3, hge]; try decide)
+  refine ⟨{ fst with frame := f₅ }, fun ends => Ends.seqs_append hreach ends (by simp), fresh, hf5,
+    by rw [hpres _ (by dsimp [LoopCodeWide.cLo]; omega)]; exact head.cLo,
+    by rw [hpres _ (by dsimp [LoopCodeWide.cHi]; omega)]; exact head.cHi,
+    by rw [hpres _ (by dsimp [LoopCodeWide.bLo]; omega)]; exact head.bLo,
+    by rw [hpres _ (by dsimp [LoopCodeWide.bHi]; omega)]; exact head.bHi⟩
 
 private theorem LoopRunWide.Head.exit {r : LoopRunWide} {i : Nat} {st : State}
     {fst : Flat.State Width.w32.bits} (ok : r.Ok) (head : r.Head i st fst) (reached : r.upper ≤ i) :

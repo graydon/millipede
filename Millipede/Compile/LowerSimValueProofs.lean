@@ -787,6 +787,34 @@ public theorem Reaches.bin_to {w : Nat} {ctx : Flat.Ctx w} {st : Flat.State w} {
     Reaches ctx (.bin t op lhs rhs) st { st with frame := st.frame.set t v } :=
   h ▸ Reaches.bin st t op lhs rhs
 
+private theorem un_narrow_to_wide_val {ty target : Scalar} {x : Nat} {v : Val}
+    (ht : target = .u64 ∨ target = .i64)
+    (hty : ty ≠ .u64 ∧ ty ≠ .i64) (hx : x < ty.size .w32)
+    (hv : v = .scalar target (Scalar.ofInt .w32 target (Scalar.toInt .w32 ty x))) :
+    ∃ n, v = .scalar target n ∧ n < target.size .w32 ∧
+      ((ty = .i32 ∧ (x < 2 ^ 31 ∧ n = x ∨ 2 ^ 31 ≤ x ∧ n = 2 ^ 64 - 2 ^ 32 + x)) ∨
+        (ty ≠ .i32 ∧ n = x ∧ x < 2 ^ 32)) := by
+  have hx32 : x < 2 ^ 32 := by
+    cases ty <;> simp_all [Scalar.size, Width.bits, Width.w32] <;> omega
+  rcases ht with rfl | rfl <;> cases ty with
+  | u64 | i64 => simp at hty
+  | i32 =>
+    by_cases hlt : x < 2 ^ 31
+    · refine ⟨x, ?_, by simp [Scalar.size]; omega, .inl ⟨rfl, .inl ⟨hlt, rfl⟩⟩⟩
+      rw [hv]; simp only [Scalar.ofInt, Scalar.toInt, Scalar.size, Scalar.signed,
+        show ¬(2 ^ 32 ≤ 2 * x) by omega, decide_false, Bool.false_eq_true, ↓reduceIte,
+        show ¬(2 ^ 64 ≤ 2 * x) by omega, Bool.true_and]
+      simp; omega
+    · refine ⟨2 ^ 64 - 2 ^ 32 + x, ?_, by simp [Scalar.size]; omega, .inl ⟨rfl, .inr ⟨by omega, rfl⟩⟩⟩
+      rw [hv]; simp only [Scalar.ofInt, Scalar.toInt, Scalar.size, Scalar.signed,
+        show 2 ^ 32 ≤ 2 * x by omega, decide_true, ↓reduceIte, Bool.true_and]
+      congr 2; omega
+  | u8 | u32 | usize | bool =>
+    refine ⟨x, ?_, by simp [Scalar.size]; omega, .inr ⟨by decide, rfl, hx32⟩⟩
+    rw [hv]; simp only [Scalar.ofInt, Scalar.toInt, Scalar.size, Scalar.signed,
+      show ¬(2 ^ 64 ≤ 2 * x) by omega, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+    first | (rw [Int.emod_eq_of_lt (by omega) (by omega)]; rfl) | (simp; omega)
+
 /-- Complementing an `Int32`'s word gives the word of its complement on 64-bit. -/
 private theorem not_i32 {x : Nat} (hx : x < 2 ^ 32) :
     BitVec.ofNat 64 (Scalar.word .w64 .i32 x) ^^^
@@ -1310,21 +1338,8 @@ public theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom
             simp only [Width.bits, Width.w32, Nat.mod_eq_of_lt (by omega : x < 2 ^ 32)] at halo
             dsimp only [makeNarrow]; rw [word32, ← halo]; exact Reaches.mov _ t alo
         | toU8W =>
-          rcases hty64 with rfl | rfl
-          · cases applied
-            refine ⟨x % 256, rfl, Nat.mod_lt _ (by decide), fun t => Reaches.bin_to ?_⟩
-            rw [word32]
-            simp only [Operand.eval_imm, halo, Flat.BinOp.eval, unResult]
-            simp only [Width.bits, Width.w32]
-            apply BitVec.eq_of_toNat_eq
-            erw [BitVec.toNat_and, BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
-            simp only [Nat.mod_eq_of_lt (by decide : 255 < 2 ^ 32),
-              Nat.mod_eq_of_lt (Nat.mod_lt x (by decide : 0 < 2 ^ 32)),
-              Nat.mod_eq_of_lt (Nat.lt_trans (Nat.mod_lt x (by decide : 0 < 256)) (by decide : 256 < 2 ^ 32))]
-            rw [show (255 : Nat) = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
-              Nat.mod_mod_of_dvd x (by decide : 256 ∣ 2 ^ 32)]
-          · cases applied
-            refine ⟨x % 256, rfl, Nat.mod_lt _ (by decide), fun t => Reaches.bin_to ?_⟩
+          rcases hty64 with rfl | rfl <;> cases applied <;>
+          · refine ⟨x % 256, rfl, Nat.mod_lt _ (by decide), fun t => Reaches.bin_to ?_⟩
             rw [word32]
             simp only [Operand.eval_imm, halo, Flat.BinOp.eval, unResult]
             simp only [Width.bits, Width.w32]
@@ -1600,95 +1615,21 @@ public theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom
             simp only [Core.UnOp.apply] at applied
             cases applied
             exact ⟨x, rfl, by simp [unResult, Scalar.size]; omega, hzero x lx32 rfl⟩
-        | conv target =>
-          rcases hout64 with h | h <;> (simp only [unResult] at h; subst h)
-          all_goals
-            cases ty with
-            | u64 | i64 => exfalso; simp [Scalar.bytes, Width.bytes] at htySmall
-            | i32 =>
-              simp only [Core.UnOp.apply] at applied
-              split at applied <;> cases applied
-              rename_i hfit
-              simp only [Scalar.fits, Scalar.toInt, Scalar.size, Scalar.minInt,
-                Scalar.maxInt, Scalar.signed, bne_iff_ne, Bool.and_eq_true,
-                decide_eq_true_eq] at hfit
-              by_cases hlt : x < 2 ^ 31
-              · refine ⟨x, by
-                    simp only [unResult, Scalar.ofInt, Scalar.toInt, Scalar.size, Scalar.signed,
-                      Width.bits, Width.w32, Bool.true_and, show ¬(2 ^ 32 ≤ 2 * x) by omega,
-                      decide_false, Bool.false_eq_true, ↓reduceIte,
-                      show ¬(2 ^ 64 ≤ 2 * x) by omega]
-                    simp; omega,
-                  by simp [unResult, Scalar.size]; omega,
-                  fun rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' hmc =>
-                    hsign x (Or.inl ⟨hlt, rfl⟩) rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5'
-                      (by simpa using hmc)⟩
-              · have hne : (((x : Int) - ↑(2 ^ 32 : Nat)) % ↑(2 ^ 64 : Nat)) =
-                    ((2 ^ 64 - 2 ^ 32 + x : Nat) : Int) := by omega
-                refine ⟨2 ^ 64 - 2 ^ 32 + x, by
-                    simp only [unResult, Scalar.ofInt, Scalar.toInt, Scalar.size, Scalar.signed,
-                      Width.bits, Width.w32, Bool.true_and, show 2 ^ 32 ≤ 2 * x by omega,
-                      decide_true, ↓reduceIte]
-                    rw [hne]; rfl,
-                  by simp [unResult, Scalar.size]; omega,
-                  fun rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' hmc =>
-                    hsign (2 ^ 64 - 2 ^ 32 + x) (Or.inr ⟨by omega, rfl⟩)
-                      rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' (by simpa using hmc)⟩
-            | u8 | u32 | usize | bool =>
-              simp only [Core.UnOp.apply] at applied
-              split at applied <;> cases applied
-              all_goals
-                exact ⟨x, by
-                    simp [unResult, Scalar.ofInt, Scalar.toInt, Scalar.size, Scalar.signed,
-                      Width.bits, Width.w32, show ¬(2 ^ 64 ≤ 2 * x) by omega]; omega,
-                  by simp [unResult, Scalar.size]; omega,
-                  fun rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' hmc =>
-                    hzero x lx32 rfl rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' (by simpa using hmc)⟩
-        | convW target =>
-          rcases hout64 with h | h <;> (simp only [unResult] at h; subst h)
-          all_goals
-            cases ty with
-            | u64 | i64 => exfalso; simp [Scalar.bytes, Width.bytes] at htySmall
-            | i32 =>
-              simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true, Scalar.toInt, Scalar.size,
-                Scalar.ofInt] at applied
-              cases applied
-              by_cases hlt : x < 2 ^ 31
-              · have hne : ((x : Int) % ↑(2 ^ 64 : Nat)) = (x : Int) :=
-                  Int.emod_eq_of_lt (by omega) (by omega)
-                refine ⟨x, by
-                    simp only [unResult, Scalar.ofInt, Scalar.size, Scalar.signed, Bool.true_and,
-                      show ¬(2 ^ 32 ≤ 2 * x) by omega, decide_false, Bool.false_eq_true, ↓reduceIte,
-                      show ¬(2 ^ 64 ≤ 2 * x) by omega]
-                    simp; omega,
-                  by simp [unResult, Scalar.size]; omega,
-                  fun rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' hmc =>
-                    hsign x (Or.inl ⟨hlt, rfl⟩) rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5'
-                      (by simpa using hmc)⟩
-              · have hne : (((x : Int) - ↑(2 ^ 32 : Nat)) % ↑(2 ^ 64 : Nat)) =
-                    ((2 ^ 64 - 2 ^ 32 + x : Nat) : Int) := by omega
-                refine ⟨2 ^ 64 - 2 ^ 32 + x, by
-                    simp only [unResult, Scalar.ofInt, Scalar.size, Scalar.signed, Bool.true_and,
-                      show 2 ^ 32 ≤ 2 * x by omega, decide_true, ↓reduceIte]
-                    rw [hne]; rfl,
-                  by simp [unResult, Scalar.size]; omega,
-                  fun rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' hmc =>
-                    hsign (2 ^ 64 - 2 ^ 32 + x) (Or.inr ⟨by omega, rfl⟩)
-                      rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' (by simpa using hmc)⟩
-            | u8 | u32 | usize | bool =>
-              simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true, Scalar.toInt, Scalar.size,
-                Scalar.ofInt, Scalar.signed] at applied
-              cases applied
-              all_goals
-                have hmod : (x : Int) % ↑(2 ^ 64 : Nat) = (x : Int) :=
-                  Int.emod_eq_of_lt (by omega) (by omega)
-                exact ⟨x, by
-                    simp only [unResult, Scalar.ofInt, Scalar.size, Bool.false_and,
-                      Bool.false_eq_true, ↓reduceIte]
-                    rw [Int.emod_eq_of_lt (by omega) (by omega)]; rfl,
-                  by simp [unResult, Scalar.size]; omega,
-                  fun rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' hmc =>
-                    hzero x lx32 rfl rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' (by simpa using hmc)⟩
+        | conv target | convW target =>
+          have hv : v = .scalar target (Scalar.ofInt .w32 target (Scalar.toInt .w32 ty x)) := by
+            first
+            | (simp only [Core.UnOp.apply] at applied; split at applied <;> cases applied; rfl)
+            | (simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true] at applied
+               split at applied <;> cases applied; rfl)
+            | (simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true] at applied
+               cases applied; rfl)
+          have hty_ne : ty ≠ .u64 ∧ ty ≠ .i64 := by
+            cases ty <;> simp [Scalar.bytes] at htySmall <;> simp
+          obtain ⟨n, hn, hnLt, hcase⟩ := un_narrow_to_wide_val hout64 hty_ne (by simpa using lx) hv
+          refine ⟨n, hn, hnLt, fun rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' hmc => ?_⟩
+          rcases hcase with ⟨rfl, hnx⟩ | ⟨hne, rfl, hx32⟩
+          · exact hsign n hnx rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' (by simpa using hmc)
+          · exact hzero n hx32 rfl rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' (by simpa [hne] using hmc)
         | not | toU8 | toU8W | toUsize =>
           exfalso; rcases hout64 with h | h <;> simp [unResult] at h
           all_goals (rw [h] at htySmall; simp [Scalar.bytes, Width.bytes] at htySmall)
