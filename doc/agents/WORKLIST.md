@@ -41,6 +41,16 @@ forwarding).
   - **Track 2W Pass W2 (`taskset -c 64-69`):** `C1` `Noise_IKpsk2` pure-spec refinement, `C2`/`C3`
     `Headline.Holds` trace lifts, `C5` two-peer UDP coupling, and `F1` invalid-datagram
     non-mutation (`Millipede/Examples/Wg/`) — running
+  - **Track 2S Pass S1 (`taskset -c 12-17`):** `ServerRoot`/`ClientRoot` sub-structing (`< 18`
+    fields each), Section 4 #1–#6 fixes, queued SSH hygiene (`6b4aa975`/`f3ba1cc9`/`65a0a190`/
+    `c225c73d`), and `A1`/`A3`/`A4`/`B1`/`B2`/`B3`/`D1`/`D2`/`D3`/`F1` lifted to `Headline.Holds`
+    (`Millipede/Examples/Ssh/*.lean`) — running
+  - **Track Perf-DirectNormalForm (`taskset -c 18-23`):** `#7a`/`#7b` — faster CPS normal-form
+    emission replacing/speeding up `dsimp` `partialEval`, plus cached `effectHyps` triples
+    (`Meta/{Translate,Proofs,Effect}.lean`) — running
+  - **Track Perf-SplitElabLib (`taskset -c 42-47`):** `#7c` — sever proof-only modules from
+    `MillipedeElab` (`lakefile.toml` + minimal import untangling in `Link`/`Target`/`Backend`/
+    `Compile`) — running
   - **Track 2S-Prep (`f818d0af` -> `58e629c2`):** landed on `main` (`E5.1`, `A3.4`, `A3.1`, `B3`,
     `B2`, `D2`, `A4`, `A2` across `AeadProof.lean` & `Examples/Ssh/*`; `gate: green` 28/28)
   - **Track 1B-Crc32 (`3b7ff7f4` -> `0d13db3a`):** landed on `main` (`Lib/Crc32.lean` extracted;
@@ -237,6 +247,9 @@ forwarding).
   - **#5a (`Track Perf-OpaqueSetters`, `254f53e3` -> `88084899`):** landed (`SshServer` `~24m -> ~12m`, `.olean.private` `300M -> 97M`, `SshClient` `188M -> 76M`; example-side `ServerRoot` sub-structing folded into `Track 2S Pass S1`).
 - **Wave 3 (landed on main):**
   - **#6 (`Track Perf-AsyncMpDef`, `500bd9ec` -> `88084899`):** landed (`Command.wrapAsyncAsSnapshot`, `test-elab-time` `28s`, `gate: green` 28/28).
+- **Follow-ups (#7a–c, running):**
+  - **#7a + #7b (`Track Perf-DirectNormalForm`, `taskset -c 18-23`):** direct CPS normal-form emission (`dsimp` `partialEval` replacement) + cached `effectHyps` triples (`Meta/{Translate,Proofs,Effect}.lean`).
+  - **#7c (`Track Perf-SplitElabLib`, `taskset -c 42-47`):** sever proof-only modules from `MillipedeElab` (`lakefile.toml` + minimal import untangling).
 
 ## Resource and memory cap
 
