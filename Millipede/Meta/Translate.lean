@@ -453,14 +453,26 @@ def applyGhostEvidence (decl : Name) (partialVal : Expr) : MetaM Expr := do
   let .forallE _ ty _ _ ← whnf (← inferType partialVal) | throwError "the evidence of a typed term"
   return mkApp partialVal (← ghostEvidence decl ty)
 
+/-- Cached `Typed.Field` evidence keyed by `(structCode, fieldIdx, readOnly)`. -/
+initialize fieldCacheRef : IO.Ref (Std.HashMap (Expr × Nat × Bool) Expr) ← IO.mkRef {}
+
+/-- Cached `Typed.Ctor` evidence keyed by `(enumCode, tag)`. -/
+initialize ctorCacheRef : IO.Ref (Std.HashMap (Expr × Nat) (Expr × Expr)) ← IO.mkRef {}
+
 /-- Field `k`, named `fname` and of type `fieldTy`, of the structure type `ty`, as a `Typed.Field`:
 its projection, its update and the evidence that they are Core's, which holds by evaluation. A
 field of the payload of a constructor of several fields is a value of the store of them. A field
 that a proposition of ghost data mentions is updated by the checked constructor, which fails where
-the proposition does; any other field keeps the proofs as they are. -/
-def fieldOf (ty : MTy) (k : Nat) (fname : Name) (fieldTy : MTy) : MetaM Expr := do
+the proposition does; any other field keeps the proofs as they are. When `readOnly` is set, the
+update is `Field.readOnlyK`, avoiding constructor and `Core.Val.set` synthesis. -/
+def fieldOf (ty : MTy) (k : Nat) (fname : Name) (fieldTy : MTy) (readOnly : Bool := false) :
+    MetaM Expr := do
   let .struct head fields := ty | throwError "a field of a value that is not a structure"
   let (c, d) := (← codeOf ty, ← codeOf fieldTy)
+  let cache ← fieldCacheRef.get
+  if let some hit := cache[(c, k, readOnly)]? then return hit
+  if readOnly then
+    if let some hit := cache[(c, k, false)]? then return hit
   let (t, dLean) := (← leanOf c, ← leanOf d)
   let payload := (← getEnv).isConstructor head.decl
   let (cs, idx) := (← fields.mapM (codeOf ·.2), mkNatLit k)
@@ -474,9 +486,14 @@ def fieldOf (ty : MTy) (k : Nat) (fname : Name) (fieldTy : MTy) : MetaM Expr := 
   let getVal ←
     withLocalDeclD `x t fun x => do
         mkLambdaFVars #[x] (← mkEqRefl (mkApp2 (tc ``Core.Val.get) (val c x) sel))
-  let field (setK setVal : Expr) :=
-    checkEvidence (mkAppN (tc ``Typed.Field.mk) #[c, d, idx, get, setK, getVal, setVal])
+  let field (setK setVal : Expr) := do
+    let res ← checkEvidence (mkAppN (tc ``Typed.Field.mk) #[c, d, idx, get, setK, getVal, setVal])
       m!"the encoding of `{head.decl}` is not its fields'"
+    fieldCacheRef.modify (·.insert (c, k, readOnly) res)
+    return res
+  if readOnly then
+    return ← field (mkApp2 (tc ``Typed.Field.readOnlyK) c d)
+      (mkApp3 (tc ``Typed.Field.readOnlyK_val) c d idx)
   let withXY {α : Type} (k : Expr → Expr → MetaM α) :=
     withLocalDeclD `x t fun x => withLocalDeclD `y dLean fun y => k x y
   let upd? ←
@@ -573,6 +590,18 @@ def ctorRecord (declName : Name) (ty : MTy) (tag : Nat) (names : List (Option Na
       pure (tc ``Typed.Code.unit)
     | some f =>
       codeOf f
+  if let .enum head _ := ty then
+    let cachedName := head.decl ++ Name.appendIndexAfter `typedCtor tag
+    if let some info := (← getEnv).find? cachedName then
+      let con ← mkConstWithLevelParams cachedName
+      let (mvars, _, conTy) ← forallMetaTelescopeReducing info.type
+      let conExpr := mkAppN con mvars
+      if ← isDefEq conTy (mkApp2 (tc ``Typed.Ctor) c d) then
+        let conExpr ← instantiateMVars conExpr
+        unless conExpr.hasExprMVar do
+          return (conExpr, d)
+  if let some hit := (← ctorCacheRef.get)[(c, tag)]? then
+    return hit
   -- the number of fields of a constructor of several, whose payload is the tuple of their values
   let several := (field?.bind (ctorFields? ctor)).map (·.length)
   let (cLean, dLean) := (← leanOf c, ← leanOf d)
@@ -633,9 +662,9 @@ def ctorRecord (declName : Name) (ty : MTy) (tag : Nat) (names : List (Option Na
                           | (refine Or.inl ⟨_, ?_, rfl⟩; rfl)
                           | exact Or.inr ⟨_, _, by decide, rfl, rfl⟩))
                   splitTy)
-  return (←
-        checkEvidence (mkApp partialRec split) m!"the encoding of `{ctor}` is not its payload's",
-      d)
+  let res ← checkEvidence (mkApp partialRec split) m!"the encoding of `{ctor}` is not its payload's"
+  ctorCacheRef.modify (·.insert (c, tag) (res, d))
+  return (res, d)
 
 /-- A callee as the list of a body's callees holds it: its `Typed.Callee`, the proof that it is in
 the list, which is a metavariable until the list is known, the number of the premise of `DenoteEq`
@@ -1085,7 +1114,7 @@ partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
     trAtom g a fun g a => do return (← exp ``Typed.Exp.un #[toExpr op, toExpr s, (← a g).1], c)
   | .and a b => trAtom g a fun g a => ite g tail a [] (trExp · tail b) (atomExp · (litAtom .bool 0))
   | .or a b => trAtom g a fun g a => ite g tail a [] (atomExp · (litAtom .bool 1)) (trExp · tail b)
-  | .read p => trPlace g p fun g p => do let (p, c) ← p g; return (← exp ``Typed.Exp.read #[p], c)
+  | .read p => trPlace g p (fun g p => do let (p, c) ← p g; return (← exp ``Typed.Exp.read #[p], c)) true
   | .mk (.window _) args =>
     let (lo, hi) := (← mkFreshExprMVar (tc ``Nat), ← mkFreshExprMVar (tc ``Nat))
     trAtoms g args fun _ as =>
@@ -1096,7 +1125,7 @@ partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
   | .proj (.var id name ty) k fname fty => trExp g tail (.read (.field (.var id name ty) k fname fty))
   | .proj e k fname fty => withTemp g e fun g' l => do
     let base : PlaceAt := fun h => return (← mkAppM ``Typed.Place.var #[mkStrLit "_", ← h.var l], g'.codes[l]!)
-    let (p, c) ← fieldPlace base (← fieldOf e.ty k fname fty) (← codeOf fty) g'
+    let (p, c) ← fieldPlace base (← fieldOf e.ty k fname fty true) (← codeOf fty) g'
     return (← exp ``Typed.Exp.read #[p], c)
   | .call fn callee _ args res =>
     let (c, windows) := (← codeOf res, ← windowsLent g args)
@@ -1152,8 +1181,8 @@ partial def trSlice (g : Env) (x : Bool) (p : Pl) (lo hi : Ex)
   | .arr elem _ =>
     -- a slice of an array place without elements
     let (st, c) := (← spanTargetOf g p, ← codeOf elem)
-    trPlace g p fun g b => wrap g st c fun g lo hi => do
-      expOpt ``Typed.Exp.sliceOf #[none, none, none, st.path, toExpr x, (← b g).1, ← reflTrue, lo, hi]
+    trPlace g p (fun g b => wrap g st c fun g lo hi => do
+      expOpt ``Typed.Exp.sliceOf #[none, none, none, st.path, toExpr x, (← b g).1, ← reflTrue, lo, hi]) true
   | .slice .. =>
     let .var id _ _ := p | throwError "a typed term slices only a slice variable"
     let l := g.level id
@@ -1182,7 +1211,8 @@ partial def trAtom (g : Env) (e : Ex) (k : Env → AtomAt → TM TExp) : TM TExp
   | _ => withTemp g e fun g l => k g (·.varAtom l)
 
 /-- Build the typed place of a place, binding its indices to atoms, as `genPlace` does. -/
-partial def trPlace (g : Env) (p : Pl) (k : Env → PlaceAt → TM TExp) : TM TExp := do
+partial def trPlace (g : Env) (p : Pl) (k : Env → PlaceAt → TM TExp) (readOnly : Bool := false) :
+    TM TExp := do
   match p with
   | .var id name ty =>
     let c ← if ty matches .window _ then windowCode g p else codeOf ty
@@ -1191,9 +1221,9 @@ partial def trPlace (g : Env) (p : Pl) (k : Env → PlaceAt → TM TExp) : TM TE
     let f ← if base.ty matches .window _ then
         let (lo, hi) ← windowBounds (← windowCode g base)
         pure (mkApp3 (tc ``Typed.Field.window) lo hi (toExpr (n == 1)))
-      else fieldOf base.ty n fname ty
+      else fieldOf base.ty n fname ty readOnly
     let d ← codeOf ty
-    trPlace g base fun g b => k g (fieldPlace b f d)
+    trPlace g base (fun g b => k g (fieldPlace b f d)) readOnly
   | .index base i ty =>
     unless i.ty == .usize do throwError "an index that is not a `usize`"
     match base with
@@ -1202,8 +1232,8 @@ partial def trPlace (g : Env) (p : Pl) (k : Env → PlaceAt → TM TExp) : TM TE
     | _ =>
       unless base.ty matches .arr .. do throwError "an element of a value that is not an array"
       let c ← codeOf ty
-      trPlace g base fun g b => trAtom g i fun g i => k g fun g => do
-        return (← mkAppM ``Typed.Place.elem #[(← b g).1, (← i g).1], c)
+      trPlace g base (fun g b => trAtom g i fun g i => k g fun g => do
+        return (← mkAppM ``Typed.Place.elem #[(← b g).1, (← i g).1], c)) readOnly
   | .deref (.var id name _) ty =>
     let some (target, _) := g.targets.get? id
       | throwError "a typed term dereferences only a reference parameter"
@@ -1220,7 +1250,7 @@ partial def peek (g : Env) : Pl → MetaM (Expr → MetaM Expr)
     let some (l, _) := g.targets.get? id | throwError "a typed term dereferences only a reference parameter"
     return fun s => do mkAppM ``Typed.Var.get #[← g.var l, s]
   | .field base n fname ty => do
-    let f ← fieldOf base.ty n fname ty
+    let f ← fieldOf base.ty n fname ty true
     let b ← peek g base
     return fun s => do mkAppM ``Typed.Field.get #[f, ← b s]
   | _ => throwError "a typed term does not cover a precondition of an expression"
@@ -1245,7 +1275,7 @@ where
       | .borrow exclusive p, .ref exclusive' _ => do
         unless exclusive == exclusive' do throwError "a borrow of another kind than the parameter"
         unless atomicPlace p do throwError "a typed term does not cover a borrow of a computed index"
-        trPlace g p fun g p => go g tys es (.ref exclusive p :: as)
+        trPlace g p (fun g p => go g tys es (.ref exclusive p :: as)) (!exclusive)
       | .borrow .., _ | _, .ref .. => throwError "a typed term does not cover this argument"
       | _, .slice exclusive _ => trSpanVar g e fun g l => do
         go g tys es (.span exclusive l (← spanAt g l).1 :: as)
@@ -1833,11 +1863,35 @@ def denoteProof (b : Body) (stmt : Expr) : MetaM Expr :=
               pure #[]
             else
               pure #[← mkEqRefl (toExpr false)]
-          let args :=
-            #[b.callees, b.result, setting, b.params, b.term, core, erases] ++ falseArg ++
-              #[store, ← entersProof b.params store, world, defined]
+          let nfApp ←
+            if b.fx then
+              mkAppM ``Typed.normalFormFx #[b.params, b.term, ctx, world, store]
+            else
+              mkAppM ``Typed.normalForm #[ctx, world, b.params, b.term, store]
+          let defTy ← whnf (← inferType defined)
           let head := if b.fx then `Millipede.Typed.Exp.agreesFx else `Millipede.Typed.Exp.agrees
-          mkLambdaFVars ys (mkAppN (tc head) args)
+          let baseArgs :=
+            #[b.callees, b.result, setting, b.params, b.term, core, erases] ++ falseArg ++
+              #[store, ← entersProof b.params store, world]
+          if let some (_, isSomeLhs, _) := defTy.eq? then
+            if isSomeLhs.isAppOfArity ``Option.isSome 2 then
+              let nfArg := isSomeLhs.appArg!
+              -- Equate `Typed.normalForm` and `f` directly before `Option.isSome` / `Option.map`
+              -- so kernel `whnf` compares `Loop.seq` / `Loop.run` arguments instead of unrolling.
+              let hNorm ← mkExpectedTypeHint (← mkEqRefl nfApp) (← mkEq nfApp nfArg)
+              let nfTy ← inferType nfApp
+              let defined' ← withLocalDeclD `x nfTy fun x => do
+                let motive ← mkLambdaFVars #[x] (← mkEq (← mkAppM ``Option.isSome #[x]) (toExpr true))
+                mkEqNDRec motive defined (← mkEqSymm hNorm)
+              let agreesProof := mkAppN (tc head) (baseArgs ++ #[defined'])
+              let agreesTy ← inferType agreesProof
+              if let some (_, meaningLhs, mapRhs) := agreesTy.eq? then
+                let callFn := mapRhs.appFn!.appArg!
+                let outProof ← withLocalDeclD `x nfTy fun x => do
+                  let motive ← mkLambdaFVars #[x] (← mkEq meaningLhs (← mkAppM ``Option.map #[callFn, x]))
+                  mkEqNDRec motive agreesProof hNorm
+                return ← mkLambdaFVars ys outProof
+          mkLambdaFVars ys (mkAppN (tc head) (baseArgs ++ #[defined]))
     mkLambdaFVars hs proof
 
 end Millipede.Meta.Translate

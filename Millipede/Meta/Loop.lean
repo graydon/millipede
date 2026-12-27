@@ -143,6 +143,13 @@ public theorem run_eq {α ρ β : Type} [Counter α] (range : Range α) (limit :
   simp only [run, Range.toList, forIn_forStep]
   rfl
 
+/-- Sequence a loop's result with its continuation. Being a regular `@[spec]` definition rather
+than the `Bind.bind` projection, `vcgen` unfolds it while kernel `whnf_core` stops here instead
+of forcing `Loop.run` to unroll constant-bound loops in `denote_eq`. -/
+@[spec, expose]
+public def seq {α β : Type} (x : Option α) (k : α → Option β) : Option β :=
+  bind x k
+
 /-! ## The simulation of a Core loop -/
 
 /-- How a Core state holds a loop's carried state: the cells it has for each carried state, and
