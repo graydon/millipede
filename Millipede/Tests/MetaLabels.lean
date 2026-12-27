@@ -630,6 +630,127 @@ example : (fnOk (fun _ => none) (perFieldSliceIndexFn 1) perFieldSliceLabels).is
 
 end CorePerFieldTests
 
+section CoreSecretArrayLenTests
+
+open Millipede.Core
+open Millipede.LabelCheck
+
+private def secretU8PublicUsizeLabels : FnLabels :=
+  { vars := 0
+    params := [{ secret := true }]
+    finals := []
+    result := { secret := false }
+    effectful := false
+    slices := [false]
+    paramTrees := [some (.leaf { secret := true })]
+    finalTrees := []
+    resultTree := some (.leaf { secret := false }) }
+
+private def secretArr4Ty : Core.Ty := .arr (.scalar .u8) 4
+
+private def mkSecretArr4 (varIdx : Nat) : Core.Exp :=
+  .mk secretArr4Ty [.var varIdx, .var varIdx, .var varIdx, .var varIdx]
+
+-- Reading `.len` of a secret local array returns a public `usize` without `release`.
+private def secretLocalArrLenFn : Fn :=
+  { name := "secretLocalArrLen"
+    sig := { params := [.scalar .u8], result := .scalar .usize }
+    body := .letIn secretArr4Ty (mkSecretArr4 0) (.len (.var 0)) }
+
+example : (fnOk (fun _ => none) secretLocalArrLenFn secretU8PublicUsizeLabels).isOk = true := by
+  with_unfolding_all decide
+
+-- Whole-writing and borrowing a secret local array preserves its fixed length.
+private def secretLocalArrAssignBorrowLenFn : Fn :=
+  { name := "secretLocalArrAssignBorrowLen"
+    sig := { params := [.scalar .u8], result := .scalar .usize }
+    body :=
+      .letIn secretArr4Ty (mkSecretArr4 0)
+        (.seq (.assign (.var 0) (mkSecretArr4 1))
+          (.letIn (.ref false secretArr4Ty) (.borrow false (.var 0))
+            (.len (.deref (.var 0))))) }
+
+example :
+    (fnOk (fun _ => none) secretLocalArrAssignBorrowLenFn secretU8PublicUsizeLabels).isOk = true := by
+  with_unfolding_all decide
+
+-- Lending a slice of a secret local array to a slice-taking callee passes without `release`.
+private def sliceLenLabels : FnLabels :=
+  { vars := 0
+    params := [{ secret := true }]
+    finals := []
+    result := { secret := false }
+    effectful := false
+    slices := [true]
+    paramTrees := [some (.leaf { secret := true })]
+    finalTrees := []
+    resultTree := some (.leaf { secret := false }) }
+
+private def sliceLenSig : Sig :=
+  { params := [.slice false (.scalar .u8)], result := .scalar .usize }
+
+private def lendSecretLocalSliceFn : Fn :=
+  { name := "lendSecretLocalSlice"
+    sig := { params := [.scalar .u8], result := .scalar .usize }
+    body :=
+      .letIn secretArr4Ty (mkSecretArr4 0)
+        (.letIn (.slice false (.scalar .u8)) (.slice false (.var 0) (.lit .usize 0) (.lit .usize 2))
+          (.call (.fn "sliceLen") sliceLenSig [.var 0])) }
+
+private def lendSecretCalleeMap : Callee → Option FnLabels
+  | .fn "sliceLen" => some sliceLenLabels
+  | _ => none
+
+example :
+    (fnOk lendSecretCalleeMap lendSecretLocalSliceFn secretU8PublicUsizeLabels).isOk = true := by
+  with_unfolding_all decide
+
+-- Returning a secret element from the local array as public is still refused.
+private def secretU8PublicU8Labels : FnLabels :=
+  { vars := 0
+    params := [{ secret := true }]
+    finals := []
+    result := { secret := false }
+    effectful := false
+    slices := [false]
+    paramTrees := [some (.leaf { secret := true })]
+    finalTrees := []
+    resultTree := some (.leaf { secret := false }) }
+
+private def secretLocalArrElemLeakFn : Fn :=
+  { name := "secretLocalArrElemLeak"
+    sig := { params := [.scalar .u8], result := .scalar .u8 }
+    body := .letIn secretArr4Ty (mkSecretArr4 0) (.read (.index (.var 0) (.lit .usize 0))) }
+
+example : (fnOk (fun _ => none) secretLocalArrElemLeakFn secretU8PublicU8Labels).isOk = false := by
+  with_unfolding_all decide
+
+-- Slicing a secret local array at a secret bound makes the slice length secret.
+private def secretBoundSliceLenFn : Fn :=
+  { name := "secretBoundSliceLen"
+    sig := { params := [.scalar .u8, .scalar .usize], result := .scalar .usize }
+    body :=
+      .letIn secretArr4Ty (mkSecretArr4 0)
+        (.letIn (.slice false (.scalar .u8)) (.slice false (.var 0) (.lit .usize 0) (.var 2))
+          (.len (.var 0))) }
+
+private def secretU8SecretUsizePublicUsizeLabels : FnLabels :=
+  { vars := 0
+    params := [{ secret := true }, { secret := true }]
+    finals := []
+    result := { secret := false }
+    effectful := false
+    slices := [false, false]
+    paramTrees := [some (.leaf { secret := true }), some (.leaf { secret := true })]
+    finalTrees := []
+    resultTree := some (.leaf { secret := false }) }
+
+example :
+    (fnOk (fun _ => none) secretBoundSliceLenFn secretU8SecretUsizePublicUsizeLabels).isOk = false := by
+  with_unfolding_all decide
+
+end CoreSecretArrayLenTests
+
 end MetaLabels
 
 mp unit
