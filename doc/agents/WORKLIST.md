@@ -60,8 +60,15 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
     through `Typed.Exp.sound`, `Exp.agrees_fits`, `Tests/TranslateFits`; `gate: green` 28/28)
   - **Track Refactor-BackendProofs (`829383f9` -> `78f51ae7`):** landed on `main` (`-382` LOC in
     `Backend/Pipeline/`; `gate: green` 28/28)
-  - **Track Refactor-CompileProofs (`taskset -c 42-47`):** deduplicate & shrink
-    `Compile/{LowerSim*,LowerCorrect,Inline*,Borrow*}` proofs (strictly negative LOC) — running
+  - **Track Refactor-CompileProofs (`6c0c9a3c`):** completed on branch (`-217` LOC in
+    `Compile/LowerSim*`); queued for `merge-worktree` after `task-2163`
+  - **Track Refactor-LinkProofs (`taskset -c 6-11`):** deduplicate & shrink `Millipede/Link/*.lean`
+    proofs (strictly negative LOC) — running
+  - **Track NEXT-GenericCostBounds (`taskset -c 18-23`):** tighten generic declaration
+    cost/length/span estimates in `Compile/Driver.lean` (`doc/agents/NEXT.md`) — running
+  - **Track Refactor-FrontCompileProofs (`taskset -c 30-35`):** deduplicate & shrink
+    `Compile/{Inline*,Borrow*,Check*,TypeSound,TypeSoundFn,TypeSoundExp}` proofs (strictly
+    negative LOC) — running
   - **Track NEXT-CT-Core (`12b67acb` -> `58e629c2`):** landed on `main` (`Core/Leakage.lean`,
     `Compile/CtSound.lean`, `Tests/CtSound.lean`; `gate: green` 28/28)
   - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
