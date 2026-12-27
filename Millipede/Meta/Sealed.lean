@@ -57,20 +57,21 @@ whatever its name, so the public part would depend on which lemmas the proofs of
 needed. A copy is named after its original with the suffix `_mp`, and is shared by later proofs
 when they need the same lemma. When a new constant is neither a definition nor a theorem, the
 environment stays as the tactic left it. -/
-def keepNewConstantsPrivate (before : Environment) (value : Expr) : MetaM Expr := do
+def keepNewConstantsPrivate (before : Environment) (value : Expr) : MetaM (Expr × NameSet) := do
   let some (_, order) :=
     newConstants (before.setExporting false) ((← getEnv).setExporting false) value
-    | return value
+    | return (value, {})
   setEnv before
   let rename (copies : NameMap Name) (e : Expr) : Expr :=
     e.replace fun
       | .const n us => (copies.find? n).map (mkConst · us)
       | _ => none
   let mut copies : NameMap Name := {}
+  let mut auxThms : NameSet := {}
   for info in order do
     let base := mkPrivateName before (privateToUserName info.name ++ `_mp)
-    let type := rename copies info.type
-    let value := rename copies (info.value? (allowOpaque := true)).get!
+    let type := ShareCommon.shareCommon (rename copies info.type)
+    let value := ShareCommon.shareCommon (rename copies (info.value? (allowOpaque := true)).get!)
     -- a copy made for an earlier proof is shared when it is the same, and otherwise numbered
     let mut k := 1
     repeat
@@ -79,6 +80,8 @@ def keepNewConstantsPrivate (before : Environment) (value : Expr) : MetaM Expr :
       | some old =>
         if old.type == type && old.value? (allowOpaque := true) == some value then
           copies := copies.insert info.name copy
+          if info matches .thmInfo _ then
+            auxThms := auxThms.insert copy
           break
         k := k + 1
       | none =>
@@ -90,8 +93,10 @@ def keepNewConstantsPrivate (before : Environment) (value : Expr) : MetaM Expr :
                   name := copy, type, value }
             | _ => .thmDecl { name := copy, levelParams := info.levelParams, type, value }
         copies := copies.insert info.name copy
+        if info matches .thmInfo _ then
+          auxThms := auxThms.insert copy
         break
-  return rename copies value
+  return (rename copies value, auxThms)
 
 /-- Whether the constant `c` is a contract theorem as `mp def` or `mp prove` made it: recorded as
 one, and stating what `mp` states of its function. -/
@@ -209,6 +214,13 @@ structure SealedCache where
   /-- the imported constants a successful check passed, with the constants they use: neither
   their statements nor their visible values mention a function -/
   passed : NameSet := {}
+  /-- the `(owner, moduleFns)` key for `ownerPassed` -/
+  ownerKey : Name × UInt64 := (.anonymous, 0)
+  /-- the file's constants that passed for `ownerKey` without using sealed bodies -/
+  ownerPassed : NameSet := {}
+  /-- the file's constants that passed with every `moduleFns` body sealed and no mention of any
+  function -/
+  universalPassed : NameSet := {}
   deriving Inhabited
 
 initialize sealedCacheExt : EnvExtension SealedCache ←
@@ -326,7 +338,8 @@ that it uses or projects from, is refused unless it is one of that function's co
 as `mp def` or `mp prove` made them, or a statement that holds by definition with the bodies
 sealed. A theorem proved any other way may rest on the function's body, which its own module
 and a module that imports it with `import all` see. Return why the proof is refused, if it is. -/
-def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageData) := do
+def checkSealed (owner : Name) (type value : Expr) (auxThms : NameSet := {})
+    (tactic : Bool := true) : TermElabM (Option MessageData) := do
   let env := (← getEnv).setExporting false
   let others := (moduleFns env).filter (·.name != owner) |>.map (·.toFnDecl)
   let sealedNames := others.flatMap (bodyConsts env)
@@ -335,26 +348,41 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
   let fns := fnConstants env owner
   -- a check that fails in the environment built without waiting is done again in the checked
   -- one, so a refusal never comes from a constant that the first lacks
-  let fast := (sealedKernelEnv? env sealedNames type value).map Environment.ofKernelEnv
+  let fast :=
+    Thunk.mk fun _ => (sealedKernelEnv? env sealedNames type value).map Environment.ofKernelEnv
   let sealedEnv := Thunk.mk fun _ => Environment.ofKernelEnv (sealedCheckedEnv env sealedNames)
   let checksIn (sealedEnv : Environment) (type value : Expr) : Bool :=
     match Kernel.check sealedEnv {} value with
     | .ok ty => Kernel.isDefEqGuarded sealedEnv {} ty type
     | .error _ => false
   let checks (type value : Expr) : Bool :=
-    fast.any (checksIn · type value) || checksIn sealedEnv.get type value
+    fast.get.any (checksIn · type value) || checksIn sealedEnv.get type value
   let refusal := "which a proof sees only through its declaration and contract"
-  unless checks type value do
-    return some m!"the proof unfolds the body of another function of this module, {refusal}"
+  if tactic then
+    unless checks type value do
+      return some m!"the proof unfolds the body of another function of this module, {refusal}"
   -- what earlier proofs of the file found of imported constants, which are neither of the file
   -- nor private; an exemption of an `Agrees` or a `coreSpec` is never kept
   let cacheable (c : Name) := (env.getModuleIdxFor? c).isSome && !isPrivateName c
   let key := hash (fns.toList.filter fun (c, _) => cacheable c)
   let cache := sealedCacheExt.getState env
   let cache := if cache.key == key then cache else { key }
+  let ownerKey := (owner, hash ((moduleFns env).map (·.name)))
+  let ownerPassed := if cache.ownerKey == ownerKey then cache.ownerPassed else {}
+  let ownerSet : NameSet := Id.run do
+    let mut s : NameSet := {}
+    for part in [Name.anonymous, `Agrees, `DenoteEq, `SafeGoal, `Contract, `CostLe] do
+      s := s.insert (owner ++ part)
+    if let some d := findFn? env owner then
+      for c in bodyConsts env d do
+        s := s.insert c
+    return s
   let mut known : Mentions :=
     { known := cache.mentionsNone.foldl (init := {}) fun m c => m.insert c none }
   let mut passed : Array Name := #[]
+  let mut localPassed : Array Name := #[]
+  let mut usesSealed := false
+  let mut usesOwner := false
   -- the constants to look at, in the order they are found, from `next` on
   let mut todo := usedConstants type ++ usedConstants value
   let mut next := 0
@@ -362,7 +390,10 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
   while h : next < todo.size do
     let c := todo[next]
     next := next + 1
-    if seen.contains c || isLeanConst env c || cache.passed.contains c then
+    if ownerSet.contains c then
+      usesOwner := true
+    if seen.contains c || isLeanConst env c || cache.passed.contains c ||
+        cache.universalPassed.contains c || ownerPassed.contains c then
       continue
     seen := seen.insert c
     if hidden.contains c then
@@ -372,16 +403,20 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
     if ← isMpContract c then
       continue
     let some info := env.find? c | continue
-    -- an inductive type or structure states what its constructors' fields state
-    let stmt := if info matches .inductInfo _ then Lean.mkConst c else info.type
-    let ((fn?, _), known') := (mentionedFn env fns stmt).run known
-    known := known'
-    if let some fn := fn? then
-      unless ← holdsByDefinition sealedEnv.get info.type do
-        return some
-            m!"the proof uses `{privateToUserName c}`, a statement about `{fn}` that is \
-          not one of its contract theorems as `mp def` and `mp prove` made them, {refusal}"
+    -- auxiliary theorems created by a tactic during the current proof are checked in `sealedEnv`
+    -- below, and every constant they use is checked here, so their statements need not be checked
+    if !auxThms.contains c then
+      -- an inductive type or structure states what its constructors' fields state
+      let stmt := if info matches .inductInfo _ then Lean.mkConst c else info.type
+      let ((fn?, _), known') := (mentionedFn env fns stmt).run known
+      known := known'
+      if let some fn := fn? then
+        unless ← holdsByDefinition sealedEnv.get info.type do
+          return some
+              m!"the proof uses `{privateToUserName c}`, a statement about `{fn}` that is \
+            not one of its contract theorems as `mp def` and `mp prove` made them, {refusal}"
     if sealedNames.contains c then
+      usesSealed := true
       continue
     if (env.getModuleIdxFor? c).isSome then
       -- `g.Agrees`, which `mp def g` makes in `g`'s own module, says what it means for a meaning
@@ -434,15 +469,31 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
       return some
           m!"the proof uses `{privateToUserName c}`, which unfolds the body of another \
         function of this module, {refusal}"
+    if !auxThms.contains c then
+      localPassed := localPassed.push c
     todo := todo ++ usedConstants t ++ usedConstants v
+  if !tactic && (usesSealed || !auxThms.isEmpty) then
+    unless checks type value do
+      return some m!"the proof unfolds the body of another function of this module, {refusal}"
   -- every constant the check went through passed, so the imported ones pass for later proofs
   let mentionsNone :=
     known.known.foldl (init := cache.mentionsNone) fun s c fn? =>
       if fn?.isNone && cacheable c then s.insert c else s
+  let ownerPassed' :=
+    if usesSealed then ownerPassed else localPassed.foldl (·.insert ·) ownerPassed
+  let universalPassed' :=
+    if !usesSealed && !usesOwner && auxThms.isEmpty then
+      localPassed.foldl (·.insert ·) cache.universalPassed
+    else
+      cache.universalPassed
   modifyEnv
       (sealedCacheExt.setState ·
         { cache with
-          mentionsNone, passed := passed.foldl (·.insert ·) cache.passed })
+          mentionsNone
+          passed := passed.foldl (·.insert ·) cache.passed
+          ownerKey
+          ownerPassed := ownerPassed'
+          universalPassed := universalPassed' })
   return none
 
 end Millipede.Meta
