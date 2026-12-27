@@ -277,13 +277,7 @@ public theorem Exp.eval_length (ctx : Ctx) :
     .read _, st, out, h | .borrow .., st, out, h | .borrow2 .., st, out, h | .slice .., st, out, h |
     .len _, st, out, h | .mk .., st, out, h | .ctor .., st, out, h | .brk, st, out, h | .cont, st,
     out, h | .ret _, st, out, h => by
-    simp only [Exp.eval] at h
-    repeat' split at h
-    all_goals
-      first
-      | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; rfl)
-      | (cases h; rfl)
-      | cases h
+    rw [(Exp.eval_leaf (by trivial) h).1]
   | .call callee sig args, st, out, h => by
     simp only [Exp.eval] at h
     (repeat' split at h) <;> try contradiction
