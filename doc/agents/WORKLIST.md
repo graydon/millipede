@@ -9,8 +9,8 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `774edb28` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,666` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,848` LOC, `examples` is `68,242` LOC, and
+At `5305de19` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,666` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `29,198` LOC, `examples` is `68,242` LOC, and
 `tests` is `17,072` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
@@ -107,9 +107,12 @@ forwarding).
   - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
     `Lib/Crypto/MlKem.lean` (`mlKem{KeyGen,Encaps,Decaps}Internal`, `ek` modulus check, FO
     implicit rejection; Section 4 #9) — running
-  - **Track Lib-MlDsaVerifySpec (`taskset -c 30-35`):** pure FIPS 204 verification specs &
-    refinement for `mlDsaVerify` / `mlDsaVerify{44,65,87}` (`Lib/Crypto/MlDsa.lean`; Section 4 #9)
-    — running
+  - **Track Lib-MlDsaVerifySpec (`e2f5b1ed` -> `5305de19`):** landed on `main` (pure FIPS 204
+    verification specs & refinement for `mlDsaVerify` / `mlDsaVerify{44,65,87}` in
+    `Lib/Crypto/MlDsa.lean`; Section 4 #9; `gate: green` 28/28)
+  - **Track Hygiene-MetaAndLock (`taskset -c 0-5`):** split 195-line `elabMpDef`
+    (`Meta/Command.lean`), split 149-line `letIn_lock` (`Compile/LabelSoundLock.lean`), and share
+    `structSetterName` across `Meta/{Registry,Derive,Translate,Proofs}` — running
   - **Track NEXT-SecretArraySliceLen (`0fc43414` -> `70aedeea`):** landed on `main` (fixed public
     array length tracking across whole writes & lending calls in `Compile/Label{Check,Sound*}`,
     `Tests/MetaLabels`; `gate: green` 28/28)
