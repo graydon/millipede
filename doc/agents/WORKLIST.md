@@ -10,7 +10,7 @@ in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `dd0b2bd8` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `140,291` LOC
+At `e17813f4` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `140,176` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,204` LOC, `examples` is `67,334` LOC, and
 `tests` is `16,937` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
@@ -25,9 +25,11 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
 
 ## In flight & next
 - **Active workstreams:**
-  - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
-    `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
-    `poll` multiplexing loop) (`taskset -c 0-5`) — running
+  - **SSH Stage 4 (`d20e2cb9`, `doc/plans/ssh.md`):** in `merge-worktree` gate (`task-2382`,
+    interactive PTY & shell forwarding across `Lib/Sys.lean`, `Session.lean`, `SshServer.lean`,
+    `SshClient.lean`, minimal `scripts/examples/sys.c` +51 lines, `scripts/examples/ssh/run.sh`)
+  - **Track Hygiene-CtSound (`taskset -c 0-5`):** factor overlong proofs & repeated constant-leakage
+    snippets in `Millipede/Compile/CtSound.lean` — running
   - **Track 2W Pass W1 (`ff8e04ed` -> `e9e86fc3`):** landed on `main` (`WgCookie`, `WgRoute`, `Secret`
     keys + zeroization, cookie load-shedding, `WgProto`/`wg_conforms_send4_bound`; `gate: green`
     28/28)
@@ -49,8 +51,8 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Track NEXT-CrossModuleExternCheck (`83cca854` -> `ffd1227f`):** landed on `main`
     (`Meta/{Events,Program}`, `Link/{Program,Steps}`, `Tests/{LinkChecks,Programs/CrossExtern*}`;
     `gate: green` 28/28)
-  - **Track Refactor-ObjectProofs (`13c0e8eb`):** in `merge-worktree` gate (`task-2269`, `-115` LOC
-    in `Millipede/Object/`)
+  - **Track Refactor-ObjectProofs (`13c0e8eb` -> `e17813f4`):** landed on `main` (`-115` LOC
+    in `Millipede/Object/`; `gate: green` 28/28)
   - **Track Perf-CheckSealedAndGrind (`taskset -c 12-17`):** enable `grind (abstractProof := true)`
     under `checkSealed` + cache checked local constants (`Meta/{Sealed,Proofs,Keeps}.lean`) —
     running
@@ -67,17 +69,17 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
     `Backend/Pipeline/`; `gate: green` 28/28)
   - **Track Refactor-CompileProofs (`6c0c9a3c` -> `dd0b2bd8`):** landed on `main` (`-217` LOC in
     `Compile/LowerSim*`; `gate: green` 28/28)
-  - **Track Refactor-LinkProofs (`68483949`):** ready for next `merge-worktree` gate (`-249` LOC
+  - **Track Refactor-LinkProofs (`68483949`):** in `merge-worktree` gate (`task-2382`, `-249` LOC
     across 11 `Millipede/Link/` files)
   - **Track Perf-UnitAndEqLemmas (`taskset -c 6-11`):** fix O(N²) `UnitBridge` + trim unused
     `.eq_1`/`.eq_def` (`Meta/{Unit,Statements}.lean`) — running
-  - **Track NEXT-GenericCostBounds (`444ec9f8`):** ready for next `merge-worktree` gate (`145x–384x`
-    tighter generic bounds in `Compile/Driver.lean`, `Tests/Programs/CostCalls.lean`)
+  - **Track NEXT-GenericCostBounds (`444ec9f8`):** in `merge-worktree` gate (`task-2382`,
+    `145x–384x` tighter generic bounds in `Compile/Driver.lean`, `Tests/Programs/CostCalls.lean`)
   - **Track Perf-TranslateAndLoop (`taskset -c 18-23`):** cache `fieldOf`/`ctorRecord` in
     `deriving Data`, read-only `FieldGet`, fix `0...<256` loop WHNF (`Meta/{Derive,Translate,Loop}.lean`,
     `Translate/Term.lean`) — running
-  - **Track Refactor-FrontCompileProofs (`56200de6`):** ready for next `merge-worktree` gate (`-324`
-    LOC across 11 `Millipede/Compile/` files; waiting on `task-2269`)
+  - **Track Refactor-FrontCompileProofs (`56200de6`):** in `merge-worktree` gate (`task-2382`,
+    `-324` LOC across 11 `Millipede/Compile/` files)
   - **Track Refactor-BackendCoreProofs (`taskset -c 30-35`):** deduplicate & shrink
     `Millipede/Backend/*.lean` proofs (excluding `Pipeline/*` and `FlatLeakage.lean`; strictly
     negative LOC) — running
