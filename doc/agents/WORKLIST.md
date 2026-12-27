@@ -49,8 +49,11 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Track NEXT-CrossModuleExternCheck (`83cca854` -> `ffd1227f`):** landed on `main`
     (`Meta/{Events,Program}`, `Link/{Program,Steps}`, `Tests/{LinkChecks,Programs/CrossExtern*}`;
     `gate: green` 28/28)
-  - **Track Refactor-ObjectProofs (`taskset -c 12-17`):** deduplicate & shrink `Millipede/Object/`
-    (`MachO*`, `Pe*`, `Dwarf`, `Link`) proofs (strictly negative LOC) — running
+  - **Track Refactor-ObjectProofs (`13c0e8eb`):** in `merge-worktree` gate (`task-2269`, `-115` LOC
+    in `Millipede/Object/`)
+  - **Track Perf-CheckSealedAndGrind (`taskset -c 12-17`):** enable `grind (abstractProof := true)`
+    under `checkSealed` + cache checked local constants (`Meta/{Sealed,Proofs,Keeps}.lean`) —
+    running
   - **Track Refactor-TargetProofs (`cb930022` -> `7d6bbeac`):** landed on `main` (`-239` LOC in
     `Target/{X64,A64}/`; `gate: green` 28/28)
   - **Track Refactor-RVProofs (`e0a26a12` -> `ffd1227f`):** landed on `main` (`-439` LOC in
