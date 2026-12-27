@@ -169,7 +169,7 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) (forget : Bo
       let worldsLit := Syntax.mkStrLit ""
       pure #[← `(tactic| mp_auto_loops $f:ident $mutsLit:str $worldsLit:str [$guardedNames,*])]
   let vc ← `(tactic| vcgen [$vcArgs,*])
-  let grind ← `(tactic| grind (abstractProof := false) [$grindArgs,*])
+  let grind ← `(tactic| grind (abstractProof := true) [$grindArgs,*])
   let tacs := #[intro, ← `(tactic| refine Millipede.Guard.post_of_triple ?_)] ++ setup ++ haves ++
     autoLoopTacs ++ #[vc,
       ← `(tactic| all_goals

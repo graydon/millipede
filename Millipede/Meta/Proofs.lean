@@ -962,7 +962,7 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
   -- the terms that `grind` instantiates, so a run of a dozen needs more than the default eight;
   -- a failure reports the goal left without `grind`'s diagnostics, whose terms can run to
   -- megabytes that take a minute to print
-  let grind ← `(tactic| grind (abstractProof := false) (gen := 32) (verbose := false) [$lemmas,*])
+  let grind ← `(tactic| grind (abstractProof := true) (gen := 32) (verbose := false) [$lemmas,*])
   let vc ← if invTerms.isEmpty then
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*])
     else
@@ -1001,10 +1001,12 @@ def withStdWP {α : Type} (x : CommandElabM α) : CommandElabM α := do
 /-- Add the theorem `name` of type `ty` with the proof `value`, which `checkSealed` checks, and
 record it as a contract theorem of its function unless `record` is false. Constants that the
 proof made since `env` stay private. On refusal, return why and restore `env`. -/
-def addProof (name : Name) (ty value : Expr) (env : Environment) (record := true) :
+def addProof (name : Name) (ty value : Expr) (env : Environment) (record := true)
+    (tactic := true) :
     TermElabM (Option MessageData) := do
-  let value ← keepNewConstantsPrivate env value
-  if let some why← checkSealed name.getPrefix ty value then
+  let (value, auxThms) ← keepNewConstantsPrivate env value
+  let value := ShareCommon.shareCommon value
+  if let some why← checkSealed name.getPrefix ty value auxThms tactic then
     setEnv env
     return some m!"`{name}` is refused: {why}"
   addDecl <| .thmDecl { name, levelParams := [], type := ty, value := ← withStandardAxioms value }
@@ -1090,7 +1092,7 @@ def proveByTerm (name : Name) (stmt : Expr) (proof : TermElabM Expr) :
   liftTermElabM do
     if let some msg← checkReservedName name then
       return some msg
-    addProof name stmt (← proof) (← getEnv)
+    addProof name stmt (← proof) (← getEnv) (tactic := false)
 
 /-- Whether `mp def` or `mp prove` has made the contract theorem `name`. A theorem of the same name
 made any other way does not count. -/
@@ -1476,7 +1478,7 @@ def proveTypedDenote (info : LocalFn) (b : Translate.Body) : CommandElabM Unit :
         let some (.defnInfo stmt) := (env.setExporting false).find? (info.name ++ `DenoteEq)
           | throwError "`{info.name ++ `DenoteEq}` is not defined"
         addProof (info.name ++ `denote_eq) (mkConst (info.name ++ `DenoteEq))
-            (← Translate.denoteProof b stmt.value) env
+            (← Translate.denoteProof b stmt.value) env (tactic := false)
   if let some msg := msg? then
     logError msg
 
