@@ -195,6 +195,32 @@ private theorem patchedBytes_congr {p1 p2 : Placement} {asm : AsmOut}
         simpa only [hbase, bind, Option.bind, hr2] using
           ih (Linker.patch b r.offset f) fun r' hr' => hrs r' (.tail _ hr')
 
+private theorem rtObj_unfold_and_asm {rtObj : Obj.Object} (hrtObj : runtimeObject = .ok rtObj) :
+    Backend.placeObject textLayout
+        [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
+          ("__mp_exit", exitAsm)]
+        (Pe.kernel32Imports.map (·.symbol)) = .ok rtObj ∧
+      ∀ p ∈
+          [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
+            ("__mp_exit", exitAsm)],
+        ∃ i, assemble i = .ok p.2 := by
+  refine ⟨?_, fun p hp => ?_⟩
+  · unfold runtimeObject runtimeFns at hrtObj
+    dsimp only [bind, Except.bind, pure, Except.pure] at hrtObj
+    rw [List.mapM_cons] at hrtObj; dsimp only at hrtObj
+    rw [assemble_transfer_eq "ReadFile" (.inl rfl)] at hrtObj; dsimp only at hrtObj
+    rw [List.mapM_cons] at hrtObj; dsimp only at hrtObj
+    rw [assemble_transfer_eq "WriteFile" (.inr rfl)] at hrtObj; dsimp only at hrtObj
+    rw [List.mapM_cons] at hrtObj; dsimp only at hrtObj
+    rw [assemble_exit_eq] at hrtObj; dsimp only at hrtObj
+    rw [List.mapM_nil] at hrtObj
+    exact hrtObj
+  · rcases List.mem_cons.mp hp with rfl | hp
+    · exact ⟨_, assemble_transfer_eq "ReadFile" (.inl rfl)⟩
+    · rcases List.mem_cons.mp hp with rfl | hp
+      · exact ⟨_, assemble_transfer_eq "WriteFile" (.inr rfl)⟩
+      · rcases List.mem_singleton.mp hp with rfl; exact ⟨_, assemble_exit_eq⟩
+
 public theorem windows_rtStub_placed {run : Link.HeadlineRun} (ctx : WindowsProgCtx run) {sym : String}
     {num : Nat} (hsvc : windowsService sym = some num) :
     ∃ addr,
@@ -221,22 +247,7 @@ public theorem windows_rtStub_placed {run : Link.HeadlineRun} (ctx : WindowsProg
     simp only [Os.windows, Option.getD_some, List.mem_cons, List.not_mem_nil, or_false,
       Prod.mk.injEq] at hm
     rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp_all
-  have hUnfold :
-    Backend.placeObject textLayout
-        [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
-          ("__mp_exit", exitAsm)]
-        (Pe.kernel32Imports.map (·.symbol)) =
-      .ok ctx.m.rtObj := by
-    unfold runtimeObject runtimeFns at hrtObj
-    dsimp only [bind, Except.bind, pure, Except.pure] at hrtObj
-    rw [List.mapM_cons] at hrtObj; dsimp only at hrtObj
-    rw [assemble_transfer_eq "ReadFile" (.inl rfl)] at hrtObj; dsimp only at hrtObj
-    rw [List.mapM_cons] at hrtObj; dsimp only at hrtObj
-    rw [assemble_transfer_eq "WriteFile" (.inr rfl)] at hrtObj; dsimp only at hrtObj
-    rw [List.mapM_cons] at hrtObj; dsimp only at hrtObj
-    rw [assemble_exit_eq] at hrtObj; dsimp only at hrtObj
-    rw [List.mapM_nil] at hrtObj
-    exact hrtObj
+  obtain ⟨hUnfold, hAllAsm⟩ := rtObj_unfold_and_asm hrtObj
   have hasmPair :
     ∃ instrs asm,
       runtimeFns.lookup sym = some instrs ∧
@@ -249,19 +260,6 @@ public theorem windows_rtStub_placed {run : Link.HeadlineRun} (ctx : WindowsProg
     · exact ⟨_, _, rfl, assemble_transfer_eq "WriteFile" (.inr rfl), .tail _ List.mem_cons_self⟩
     · exact ⟨_, _, rfl, assemble_exit_eq, .tail _ (.tail _ List.mem_cons_self)⟩
   obtain ⟨instrs, asm, hrtFn, hasm, hpair⟩ := hasmPair
-  have hAllAsm :
-    ∀
-      p ∈
-        [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
-          ("__mp_exit", exitAsm)],
-      ∃ i, assemble i = .ok p.2 := by
-    intro p hp
-    rcases List.mem_cons.mp hp with rfl | hp
-    · exact ⟨_, assemble_transfer_eq "ReadFile" (.inl rfl)⟩
-    · rcases List.mem_cons.mp hp with rfl | hp
-      · exact ⟨_, assemble_transfer_eq "WriteFile" (.inr rfl)⟩
-      · rcases List.mem_singleton.mp hp with rfl
-        exact ⟨_, assemble_exit_eq⟩
   obtain ⟨fn, hfnName, hfnAsm, hfnPlaced⟩ :=
     Link.placeObject_fn_of X64.link_facts hUnfold (fun p hp => hAllAsm p hp) hpair
   have hrelocs :
@@ -380,22 +378,7 @@ public theorem svc_not_plain {run : Link.HeadlineRun} (ctx : WindowsProgCtx run)
     Link.emitModule_fn X64.link_facts (stepFacts.object ▸ stepFacts.facts.emitted) allocMem
   obtain ⟨rtObj, hrtObj⟩ := runtimeObject_ok
   have hrtEq : rtObj = ctx.m.rtObj := Except.ok.inj (hrtObj.symm.trans ctx.m.rtObjOk)
-  have hUnfold :
-    Backend.placeObject textLayout
-        [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
-          ("__mp_exit", exitAsm)]
-        (Pe.kernel32Imports.map (·.symbol)) =
-      .ok rtObj := by
-    unfold runtimeObject runtimeFns at hrtObj
-    dsimp only [bind, Except.bind, pure, Except.pure] at hrtObj
-    rw [List.mapM_cons] at hrtObj; dsimp only at hrtObj
-    rw [assemble_transfer_eq "ReadFile" (.inl rfl)] at hrtObj; dsimp only at hrtObj
-    rw [List.mapM_cons] at hrtObj; dsimp only at hrtObj
-    rw [assemble_transfer_eq "WriteFile" (.inr rfl)] at hrtObj; dsimp only at hrtObj
-    rw [List.mapM_cons] at hrtObj; dsimp only at hrtObj
-    rw [assemble_exit_eq] at hrtObj; dsimp only at hrtObj
-    rw [List.mapM_nil] at hrtObj
-    exact hrtObj
+  obtain ⟨hUnfold, hAllAsm⟩ := rtObj_unfold_and_asm hrtObj
   have hrtSym :
     ∃ s ∈ ctx.m.rtObj.symbols, s.name = sym ∧ s.global = true ∧ s.def?.isSome = true := by
     have h1 : sym = "__mp_read" ∨ sym = "__mp_write" ∨ sym = "__mp_exit" := by
@@ -412,19 +395,6 @@ public theorem svc_not_plain {run : Link.HeadlineRun} (ctx : WindowsProgCtx run)
       · exact ⟨_, .tail _ List.mem_cons_self⟩
       · exact ⟨_, .tail _ (.tail _ List.mem_cons_self)⟩
     obtain ⟨asm, hp⟩ := hpair
-    have hAllAsm :
-      ∀
-        p ∈
-          [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
-            ("__mp_exit", exitAsm)],
-        ∃ i, assemble i = .ok p.2 := by
-      intro p hp'
-      rcases List.mem_cons.mp hp' with rfl | hp'
-      · exact ⟨_, assemble_transfer_eq "ReadFile" (.inl rfl)⟩
-      · rcases List.mem_cons.mp hp' with rfl | hp'
-        · exact ⟨_, assemble_transfer_eq "WriteFile" (.inr rfl)⟩
-        · rcases List.mem_singleton.mp hp' with rfl
-          exact ⟨_, assemble_exit_eq⟩
     obtain ⟨fnRt, hfnRtName, -, hfnRtPlaced⟩ :=
       Link.placeObject_fn_of X64.link_facts hUnfold hAllAsm hp
     rw [← hrtEq]

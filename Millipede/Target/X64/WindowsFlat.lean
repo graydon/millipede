@@ -93,58 +93,27 @@ private theorem windowsServiceCalls_implements {oracle : Oracle} {calls : CallEn
     rcases hmem with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> simp
   have hguard :
     num = 60 ∨ ∃ fd buf len, args = [fd, buf, len] ∧ fd.toNat < 3 ∧ len.toNat < 2 ^ 32 := by
-    rcases hnum with rfl | rfl | rfl
-    · right
-      simp only [linuxSyscallArity, linuxBufferSlots, Option.map_some, Option.some.injEq] at harity
-      obtain ⟨_, rfl, hlen⟩ := harity
-      rcases args with _ | ⟨fd, _ | ⟨buf, _ | ⟨len, _ | _⟩⟩⟩ <;> simp at hlen
-      obtain ⟨_, _, _, _, ev, hcons, -, hworld, hname⟩ := SelTarget.perform_shape hperf
-      simp only [List.cons.injEq] at hcons
-      obtain ⟨rfl, -⟩ := hcons
-      obtain ⟨fd', len', hargs', hfd', hlen'⟩ :=
-        hio ev
-          (by
-            rw [hworld]; simp)
-          (Or.inl (by simpa using hname))
-      have hperf'' := hperf
-      simp only [SyscallSpec.perform, List.map_cons, List.map_nil,
-        show (BitVec.ofNat 64 0).toNat = 0 from rfl] at hperf''
-      split at hperf'' <;> cases hperf''
-      simp only [World.callExtern, List.append_cancel_left_eq, List.cons.injEq, and_true] at hworld
-      rw [← hworld] at hargs'
-      dsimp only [SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.addrArgs,
-        SyscallBuffers.writes, keepWords, Buffer.ofSlot] at hargs'
-      simp at hargs'
-      exact
-        ⟨fd, buf, len, rfl, by
-          rw [hargs'.1]; exact hfd', by
-          rw [hargs'.2]; exact hlen'⟩
-    · right
-      simp only [linuxSyscallArity, linuxBufferSlots, Option.map_some, Option.some.injEq] at harity
-      obtain ⟨_, rfl, hlen⟩ := harity
-      rcases args with _ | ⟨fd, _ | ⟨buf, _ | ⟨len, _ | _⟩⟩⟩ <;> simp at hlen
-      obtain ⟨_, _, _, _, ev, hcons, -, hworld, hname⟩ := SelTarget.perform_shape hperf
-      simp only [List.cons.injEq] at hcons
-      obtain ⟨rfl, -⟩ := hcons
-      obtain ⟨fd', len', hargs', hfd', hlen'⟩ :=
-        hio ev
-          (by
-            rw [hworld]; simp)
-          (Or.inr (by simpa using hname))
-      have hperf' := hperf
-      simp only [SyscallSpec.perform, List.map_cons, List.map_nil,
-        show (BitVec.ofNat 64 1).toNat = 1 from rfl] at hperf'
-      split at hperf' <;> cases hperf'
-      simp only [World.callExtern, List.append_cancel_left_eq, List.cons.injEq, and_true] at hworld
-      rw [← hworld] at hargs'
-      dsimp only [SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.addrArgs,
-        SyscallBuffers.writes, keepWords, Buffer.ofSlot] at hargs'
-      simp at hargs'
-      exact
-        ⟨fd, buf, len, rfl, by
-          rw [hargs'.1]; exact hfd', by
-          rw [hargs'.2]; exact hlen'⟩
-    · exact Or.inl rfl
+    rcases hnum with h01 | h01 | rfl <;>
+      first
+      | exact Or.inl rfl
+      | exact .inr (by
+          subst h01
+          simp only [linuxSyscallArity, linuxBufferSlots, Option.map_some, Option.some.injEq] at harity
+          obtain ⟨_, rfl, hlen⟩ := harity
+          rcases args with _ | ⟨fd, _ | ⟨buf, _ | ⟨len, _ | _⟩⟩⟩ <;> simp at hlen
+          obtain ⟨_, _, _, _, ev, hcons, -, hworld, hname⟩ := SelTarget.perform_shape hperf
+          simp only [List.cons.injEq] at hcons; obtain ⟨rfl, -⟩ := hcons
+          obtain ⟨fd', len', hargs', hfd', hlen'⟩ :=
+            hio ev (by rw [hworld]; simp) (by simp [hname])
+          have hperf' := hperf
+          simp only [SyscallSpec.perform, List.map_cons, List.map_nil] at hperf'
+          split at hperf' <;> cases hperf'
+          simp only [World.callExtern, List.append_cancel_left_eq, List.cons.injEq, and_true] at hworld
+          rw [← hworld] at hargs'
+          simp only [SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.addrArgs,
+            SyscallBuffers.writes, keepWords, Buffer.ofSlot] at hargs'
+          simp at hargs'
+          exact ⟨fd, buf, len, rfl, by rw [hargs'.1]; exact hfd', by rw [hargs'.2]; exact hlen'⟩)
   simp only [windowsServiceCalls, hsvc, ite_eq_left harity, ite_eq_left hguard]
   exact hperf
 

@@ -369,11 +369,95 @@ public theorem zeroRoot_runs (rootAddr rootBytes : Nat) (state : MachState)
       ite_split _ _ rootAddr (rootAddr + 8 * words) (rootAddr + rootBytes) a (Nat.le_add_right _ _)
         (by omega)
 
-/-- **The reactor's prologue runs.** From the state Linux starts the program in, at the reactor's
-first instruction with `sp` at the top of the stack, the prologue takes at most as many steps as it
-has instructions. It leaves the process running at the call of `init`, with `sp` and `x0` at the
-root, the root's bytes zero, every register that a call keeps defined, and no event, keeping `sp`
-between the root and the top of the stack. -/
+/-- **The reactor's prologue runs straight within the frame**, zeroing registers and the root. -/
+public theorem prologue_runsIn {rootBytes top stackLow : Nat} {start : MachState}
+    (sp : start.regs .sp = some (BitVec.ofNat 64 top)) (aligned : top % 16 = 0)
+    (below : top < 2 ^ 63) (frame : stackLow + reactorStack rootBytes ≤ top)
+    (stack : start.mem.writable stackLow (top - stackLow) = true) :
+    ∃ final : MachState,
+      target.RunsIn (top - reactorStack rootBytes) top (prologue rootBytes) start final ∧
+        final.exitStatus = start.exitStatus ∧
+        final.regs .sp = some (BitVec.ofNat 64 (top - reactorStack rootBytes)) ∧
+        final.regs .x0 = some (BitVec.ofNat 64 (top - reactorStack rootBytes)) ∧
+        (∀ r ∈ target.keptRegs, (final.regs r).isSome) ∧
+        final.world = start.world ∧
+        final.mem.regions = start.mem.regions ∧
+        final.mem.readBytes (top - reactorStack rootBytes) rootBytes =
+          List.replicate rootBytes 0 := by
+  have stackBytes := reactorFrame_stackBytes rootBytes
+  have reserve : reactorStack rootBytes = 16 + roundUp16 rootBytes := rfl
+  have roundUp : rootBytes ≤ roundUp16 rootBytes := by simp [roundUp16]; omega
+  have rootNat :=
+    SelTarget.ofNat_toNat_of_lt (wordBits := 64) (n := top - reactorStack rootBytes) (by omega)
+  obtain ⟨zregs, zrun, zval⟩ := zeroRegs_runs zeroedRegs start (by decide)
+  have zeroed : ∀ r, r ≠ .sp → zregs r = some 0 := fun r notSp => by
+    rw [zval]; simp [mem_zeroedRegs r notSp]
+  have zsp : zregs .sp = some (BitVec.ofNat 64 top) := by
+    rw [zval]; simpa [show Reg.sp ∉ zeroedRegs by decide] using sp
+  obtain
+    ⟨entered, enterRun, enterSp, enterFp, enterRegs, -, -, enterRegions, -, enterWorld,
+      enterExit⟩ :=
+    enter_runs (reactorFrame rootBytes) { start with regs := zregs } top 0 rfl
+      (by simpa [SelTarget.retBytes] using zsp) (zeroed .x30 (by decide)) (by omega) (by omega)
+      aligned (by rw [stackBytes]; exact SelTarget.writable_sub stack (by omega) (by omega))
+      (fun _ => rfl)
+      (fun (r : Reg) member => by
+        have notSp : r ≠ .sp :=
+          (by decide : ∀ r ∈ (Reg.x29 :: target.kit.conv.calleeSaved), r ≠ .sp) r member
+        show (zregs r).isSome = true; rw [zeroed r notSp]; rfl)
+      (fun _ h => absurd h (by simp [reactorFrame]))
+  rw [enter_reactorFrame, stackBytes] at enterRun
+  replace enterSp : entered.regs .sp = some (BitVec.ofNat 64 (top - reactorStack rootBytes)) := by
+    rw [← stackBytes]; exact enterSp
+  have spIn :
+    ∀ state : MachState,
+      state.regs .sp = some (BitVec.ofNat 64 (top - reactorStack rootBytes)) →
+        target.SpIn (top - reactorStack rootBytes) top state := fun _ held =>
+    ⟨_, held, by rw [rootNat]; omega, by rw [rootNat]; omega⟩
+  obtain ⟨storedState, zeroRun, storedRegs, storedRegions, storedBytes, storedWorld, storedExit⟩ :=
+    zeroRoot_runs (top - reactorStack rootBytes) rootBytes entered enterSp
+      ((enterRegs .x0 (by decide) (by decide) (by decide)).trans (zeroed .x0 (by decide)))
+      (by omega)
+      (writable_of_regions enterRegions stack (by omega) (by simp only [reserve, roundUp16]; omega))
+  have storedSp : storedState.regs .sp = some (BitVec.ofNat 64 (top - reactorStack rootBytes)) :=
+    zeroRun.sp.trans enterSp
+  let final : MachState := storedState.setReg .x0 (BitVec.ofNat 64 (top - reactorStack rootBytes))
+  refine ⟨final, ?_, storedExit.trans enterExit, by simp [final, MachState.setReg, storedSp],
+    by simp [final, MachState.setReg], fun (r : Reg) member => ?_, storedWorld.trans enterWorld,
+    storedRegions.trans enterRegions, ?_⟩
+  · rw [show
+        prologue rootBytes =
+          zeroedRegs.map (fun r => .movz r 0 0) ++
+            ((pushRecord ++ moveSp true (roundUp16 rootBytes)) ++
+              (zeroRoot rootBytes ++ [.addImm .x0 .sp 0]))
+        from by simp [prologue]]
+    exact
+      (zrun.runsIn ⟨_, sp, by rw [SelTarget.ofNat_toNat_of_lt (wordBits := 64) (by omega)]; omega,
+          by rw [SelTarget.ofNat_toNat_of_lt (wordBits := 64) (by omega)]; omega⟩).append
+        (enterRun.append ((zeroRun.runsIn (spIn _ enterSp)).append
+          (.cons _ _ _ _ _ (spIn _ storedSp) rfl (by simp [execBasic, final, storedSp]; rfl)
+            (.nil _ (spIn _ (by simp [final, MachState.setReg, storedSp]))))))
+  · by_cases isX0 : r = .x0
+    · simp [final, MachState.setReg, isX0]
+    · obtain ⟨notX16, notX17⟩ :=
+        (by decide : ∀ r ∈ (Reg.x29 :: target.kit.conv.calleeSaved), r ≠ .x16 ∧ r ≠ .x17) r member
+      simp only [final, MachState.setReg, isX0, ↓reduceIte]
+      show (storedState.regs r).isSome = true
+      rw [storedRegs r notX16 notX17]
+      rcases List.mem_cons.mp member with rfl | member
+      · exact enterFp
+      · obtain ⟨notSp, notFp, notScratch⟩ :=
+          (by decide :
+              ∀ r ∈ target.kit.conv.calleeSaved, r ≠ .sp ∧ r ≠ .x29 ∧ r ∉ target.kit.conv.scratch)
+            r member
+        show (entered.regs r).isSome = true
+        rw [show entered.regs r = zregs r from enterRegs r notSp notFp notScratch, zeroed r notSp]; rfl
+  · refine readBytes_zero_of fun a lo hi => ?_
+    rw [show final.mem.bytes a = storedState.mem.bytes a from rfl, storedBytes]
+    have hmem : top - reactorStack rootBytes ≤ a ∧ a < top - reactorStack rootBytes + rootBytes :=
+      ⟨lo, hi⟩
+    simp [hmem]
+
 private theorem prologue_runs {env : MachEnv} {placement : Placement} {asm : AsmOut} {stub : ReactorStub}
     {top stackLow : Nat} {start : MachState}
     (placed : target.Placed env placement (reactorInstrs stub) asm start.mem)
@@ -394,112 +478,17 @@ private theorem prologue_runs {env : MachEnv} {placement : Placement} {asm : Asm
         final.mem.readBytes (top - reactorStack stub.rootBytes) stub.rootBytes =
           List.replicate stub.rootBytes 0 ∧
         target.SpWithin env start steps (top - reactorStack stub.rootBytes) top := by
-  have stackBytes := reactorFrame_stackBytes stub.rootBytes
-  have reserve : reactorStack stub.rootBytes = 16 + roundUp16 stub.rootBytes := rfl
-  have roundUp : stub.rootBytes ≤ roundUp16 stub.rootBytes := by
-    simp [roundUp16]; omega
-  have rootNat :=
-    SelTarget.ofNat_toNat_of_lt (wordBits := 64) (n := top - reactorStack stub.rootBytes) (by omega)
-  obtain ⟨zregs, zrun, zval⟩ := zeroRegs_runs zeroedRegs start (by decide)
-  have zeroed : ∀ r, r ≠ .sp → zregs r = some 0 := fun r notSp => by
-    rw [zval]; simp [mem_zeroedRegs r notSp]
-  have zsp : zregs .sp = some (BitVec.ofNat 64 top) := by
-    rw [zval]; simpa [show Reg.sp ∉ zeroedRegs by decide] using sp
-  obtain
-    ⟨entered, enterRun, enterSp, enterFp, enterRegs, -, -, enterRegions, -, enterWorld,
-      enterExit⟩ :=
-    enter_runs (reactorFrame stub.rootBytes) { start with regs := zregs } top 0 rfl
-      (by simpa [SelTarget.retBytes] using zsp) (zeroed .x30 (by decide)) (by omega) (by omega)
-      aligned
-      (by
-        rw [stackBytes]; exact SelTarget.writable_sub stack (by omega) (by omega))
-      (fun _ => rfl)
-      (fun (r : Reg) member => by
-        have notSp : r ≠ .sp :=
-          (by decide : ∀ r ∈ (Reg.x29 :: target.kit.conv.calleeSaved), r ≠ .sp) r member
-        show (zregs r).isSome = true; rw [zeroed r notSp]; rfl)
-      (fun _ h => absurd h (by simp [reactorFrame]))
-  rw [enter_reactorFrame, stackBytes] at enterRun
-  replace enterSp :
-    entered.regs .sp = some (BitVec.ofNat 64 (top - reactorStack stub.rootBytes)) := by
-    rw [← stackBytes]; exact enterSp
-  have spIn :
-    ∀ state : MachState,
-      state.regs .sp = some (BitVec.ofNat 64 (top - reactorStack stub.rootBytes)) →
-        target.SpIn (top - reactorStack stub.rootBytes) top state :=
-    fun _ held =>
-    ⟨_, held, by
-      rw [rootNat]; omega, by
-      rw [rootNat]; omega⟩
-  obtain ⟨storedState, zeroRun, storedRegs, storedRegions, storedBytes, storedWorld, storedExit⟩ :=
-    zeroRoot_runs (top - reactorStack stub.rootBytes) stub.rootBytes entered enterSp
-      ((enterRegs .x0 (by decide) (by decide) (by decide)).trans (zeroed .x0 (by decide)))
-      (by omega)
-      (writable_of_regions enterRegions stack (by omega)
-        (by
-          simp only [reserve, roundUp16]; omega))
-  have storedSp :
-    storedState.regs .sp = some (BitVec.ofNat 64 (top - reactorStack stub.rootBytes)) :=
-    zeroRun.sp.trans enterSp
-  let final : MachState :=
-    storedState.setReg .x0 (BitVec.ofNat 64 (top - reactorStack stub.rootBytes))
-  have whole :
-    target.RunsIn (top - reactorStack stub.rootBytes) top (prologue stub.rootBytes) start
-      final := by
-    rw [show
-        prologue stub.rootBytes =
-          zeroedRegs.map (fun r => .movz r 0 0) ++
-            ((pushRecord ++ moveSp true (roundUp16 stub.rootBytes)) ++
-              (zeroRoot stub.rootBytes ++ [.addImm .x0 .sp 0]))
-        from by simp [prologue]]
-    exact
-      (zrun.runsIn
-            ⟨_, sp, by
-              rw [SelTarget.ofNat_toNat_of_lt (wordBits := 64) (by omega)]; omega, by
-              rw [SelTarget.ofNat_toNat_of_lt (wordBits := 64) (by omega)]; omega⟩).append
-        (enterRun.append
-          ((zeroRun.runsIn (spIn _ enterSp)).append
-            (.cons _ _ _ _ _ (spIn _ storedSp) rfl
-              (by
-                simp [execBasic, final, storedSp]; rfl)
-              (.nil _ (spIn _ (by simp [final, MachState.setReg, storedSp]))))))
+  obtain ⟨final, whole, hexit, hsp, hx0, hkept, hworld, hreg, hbytes⟩ :=
+    prologue_runsIn sp aligned below frame stack
   obtain ⟨steps, fewer, ran, within⟩ :=
     SelTarget.RunsIn.machine_le laws oneStep whole
       (fun i h => by
-        rw [reactorInstrs_eq, Nat.zero_add, List.getElem?_append_left h,
-          List.getElem?_eq_getElem h])
+        rw [reactorInstrs_eq, Nat.zero_add, List.getElem?_append_left h, List.getElem?_eq_getElem h])
       placed running
-  rw [show target.withPc start (SelTarget.codeAddr placement asm 0) = start from by
-      rw [← pc]] at ran within
+  rw [show target.withPc start (SelTarget.codeAddr placement asm 0) = start from by rw [← pc]]
+    at ran within
   simp only [Nat.zero_add] at ran
-  refine
-    ⟨steps, _, fewer, ran, rfl, storedExit.trans (enterExit.trans running), by
-      simp [final, MachState.setReg, storedSp], by simp [final, MachState.setReg],
-      fun (r : Reg) member => ?_, storedWorld.trans enterWorld, storedRegions.trans enterRegions,
-      ?_, within⟩
-  · by_cases isX0 : r = .x0
-    · simp [final, MachState.setReg, isX0]
-    · obtain ⟨notX16, notX17⟩ :=
-        (by decide : ∀ r ∈ (Reg.x29 :: target.kit.conv.calleeSaved), r ≠ .x16 ∧ r ≠ .x17) r member
-      simp only [final, MachState.setReg, isX0, ↓reduceIte]
-      show (storedState.regs r).isSome = true
-      rw [storedRegs r notX16 notX17]
-      rcases List.mem_cons.mp member with rfl | member
-      · exact enterFp
-      · obtain ⟨notSp, notFp, notScratch⟩ :=
-          (by decide :
-              ∀ r ∈ target.kit.conv.calleeSaved, r ≠ .sp ∧ r ≠ .x29 ∧ r ∉ target.kit.conv.scratch)
-            r member
-        show (entered.regs r).isSome = true
-        rw [show entered.regs r = zregs r from enterRegs r notSp notFp notScratch, zeroed r notSp];
-        rfl
-  · refine readBytes_zero_of fun a lo hi => ?_
-    rw [show final.mem.bytes a = storedState.mem.bytes a from rfl, storedBytes]
-    have hmem :
-      top - reactorStack stub.rootBytes ≤ a ∧
-        a < top - reactorStack stub.rootBytes + stub.rootBytes :=
-      ⟨lo, hi⟩
-    simp [hmem]
+  exact ⟨steps, _, fewer, ran, rfl, hexit.trans running, hsp, hx0, hkept, hworld, hreg, hbytes, within⟩
 
 /-- No instruction of the prologue is a label. -/
 private theorem prologue_noLabel (rootBytes l : Nat) : Instr.label l ∉ prologue rootBytes := by

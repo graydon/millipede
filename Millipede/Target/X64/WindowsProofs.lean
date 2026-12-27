@@ -175,6 +175,16 @@ private theorem callS_regs_ne {s : MachState} {rx rs rp : BitVec 64} {sh : Nat} 
     (callS s rx rs rp sh).regs r = s.regs r := by
   simp [callS, setReg, MachState.forgetRegs, h1, h2, h3]
 
+private theorem callS_undef {s : MachState} {rx rs rp : BitVec 64} {sh lo hi : Nat}
+    (hlo : lo ≤ sh + 8) (hhi : sh + 40 ≤ hi)
+    (h : ∀ x, x < lo ∨ hi ≤ x → s.undef x = false) :
+    ∀ x, x < lo ∨ hi ≤ x → (callS s rx rs rp sh).undef x = false := by
+  intro x hx; simp only [callS, markBytes]; split <;> first | omega | exact h x hx
+
+private theorem stored_undef {s : MachState} {k a : Nat} {v : BitVec 64} {P : Nat → Prop}
+    (h : ∀ x, P x → s.undef x = false) : ∀ x, P x → (s.stored k a v).undef x = false := by
+  intro x hx; simp only [MachState.stored, markBytes]; split <;> first | rfl | exact h x hx
+
 private theorem Kept.of_callS (s : MachState) (rx rs rp : BitVec 64) (sh lo hi : Nat)
     (hlo : lo ≤ sh + 8) (hhi : sh + 40 ≤ hi) : Kept s (callS s rx rs rp sh) lo hi :=
   ⟨rfl, fun _ _ => rfl, fun _ _ => by
@@ -1245,45 +1255,23 @@ private theorem transfer_realises (call : RuntimeCall) (he : call.Entered) (tf :
       (fun a ha' => by
         rw [hrG] at ha'; exact (hfk18.undef a ha').trans (by simp [tTgt, hbuf, hlen])),
       (fun _ hdef a => by
-        have hm9def : ∀ x, m9.undef x = false := fun x => hm9u x (hu4 x (hu3 x (hu1 x (hdef x))))
-        have hs10def : ∀ x, s10.undef x = false := fun x => hu10 x (hm9def x)
-        have hs11def : ∀ x, x < rsp.toNat - 72 ∨ rsp.toNat - 40 ≤ x → s11.undef x = false := by
-          intro x hx; simp only [s11, callS, markBytes]
-          split <;>
-            first
-            | omega
-            | exact hs10def x
         have hm16def : ∀ x, x < rsp.toNat - 72 ∨ rsp.toNat - 40 ≤ x → mid16.undef x = false :=
-          fun x hx => hu16 x (hs11def x hx)
-        have hs17def : ∀ x, x < rsp.toNat - 72 ∨ rsp.toNat - 40 ≤ x → s17.undef x = false :=
-          fun x hx => hu17 x (hm16def x hx)
+          fun x hx => hu16 x (callS_undef (by rw [h80]; omega) (by rw [h80]; omega)
+            (fun x _ => hu10 x (hm9u x (hu4 x (hu3 x (hu1 x (hdef x)))))) x hx)
         have hcalledDef :
           ∀ x, x < rsp.toNat - 72 ∨ rsp.toNat - 40 ≤ x → called.undef x = false := by
           intro x hx
           by_cases hb : buf.toNat ≤ x ∧ x < buf.toNat + len.toNat
           · have hxOut : x < rsp.toNat - 128 ∨ rsp.toNat ≤ x := by
               rcases hap with hz | hlo | hhi <;> omega
-            rw [hkC0.undef x hxOut]
-            simp only [tTgt]
-            split
-            · simp
-            · exact hdef x
-          · exact (hcout x hb).2.trans (hs17def x hx)
-        have hcountedDef :
-          ∀ x, x < rsp.toNat - 72 ∨ rsp.toNat - 40 ≤ x → counted.undef x = false := by
-          intro x hx; simp only [counted, MachState.stored, markBytes]
-          split <;>
-            first
-            | rfl
-            | exact hcalledDef x hx
-        have hs18def : ∀ x, x < rsp.toNat - 72 ∨ rsp.toNat - 40 ≤ x → s18.undef x = false := by
-          intro x hx; simp only [s18, callS, markBytes]
-          split <;>
-            first
-            | omega
-            | exact hcountedDef x hx
+            rw [hkC0.undef x hxOut]; simp only [tTgt]; split <;> first | simp | exact hdef x
+          · exact (hcout x hb).2.trans (hu17 x (hm16def x hx))
+        have hs18def : ∀ x, x < rsp.toNat - 72 ∨ rsp.toNat - 40 ≤ x → s18.undef x = false :=
+          callS_undef (s := counted) (rx := 1) (rs := rsp - 72) (rp := ctx.pcAddr 17)
+            (sh := (rsp - 80).toNat) (by rw [h80]; omega) (by rw [h80]; omega)
+            (stored_undef hcalledDef)
         simp only [setRegOpt, setReg]
-        exact hundef25 hs18def a),
+        exact hundef25 (fun x hx => hs18def x (by omega)) a),
       ?_⟩
   simp only [hne60, ↓reduceIte]
   refine
