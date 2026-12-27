@@ -10,9 +10,9 @@ in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `ffd1227f` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,200` LOC
+At `08947d40` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `140,508` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,204` LOC, `examples` is `67,334` LOC, and
-`tests` is `16,876` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+`tests` is `16,937` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
 
@@ -39,7 +39,9 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Track 1B-Crc32 (`3b7ff7f4` -> `0d13db3a`):** landed on `main` (`Lib/Crc32.lean` extracted;
     `Gzip/`, `Lz4/`, `Tests/Programs/{CostSized,Network}.lean`, and `scripts/test-examples.sh`
     migrated; `gate: green` 28/28)
-  - **Track 1D-Followup (`92967f7a`):** in `merge-worktree` gate (`task-2163`)
+  - **Track 1D-Followup (`92967f7a` -> `08947d40`):** landed on `main` (`LabelTree` in `Core`/
+    `Meta`, Core `LabelCheck` + `LabelSound` + `CtSound` per-field `Secret` check, `info.perField`
+    bypass removed; `gate: green` 28/28)
   - **Track NEXT-CostBounds (`3554f312` -> `910e6c8c`):** landed on `main` (`SelKit.maxInstrLen`
     step bounds, `Link.steps_le_machineBound`, `crc32` cost `2^30 -> 2^27`; `gate: green` 28/28)
   - **Track NEXT-CostSized (`50de197a` -> `e9e86fc3`):** landed on `main` (`Core/CostSized{,Proofs}`
@@ -60,8 +62,8 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
     through `Typed.Exp.sound`, `Exp.agrees_fits`, `Tests/TranslateFits`; `gate: green` 28/28)
   - **Track Refactor-BackendProofs (`829383f9` -> `78f51ae7`):** landed on `main` (`-382` LOC in
     `Backend/Pipeline/`; `gate: green` 28/28)
-  - **Track Refactor-CompileProofs (`6c0c9a3c`):** completed on branch (`-217` LOC in
-    `Compile/LowerSim*`); queued for `merge-worktree` after `task-2163`
+  - **Track Refactor-CompileProofs (`6c0c9a3c`):** in `merge-worktree` gate (`task-2244`, `-217`
+    LOC in `Compile/LowerSim*`)
   - **Track Refactor-LinkProofs (`taskset -c 6-11`):** deduplicate & shrink `Millipede/Link/*.lean`
     proofs (strictly negative LOC) — running
   - **Track NEXT-GenericCostBounds (`taskset -c 18-23`):** tighten generic declaration
