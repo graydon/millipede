@@ -27,7 +27,7 @@ public theorem step_events {env : MachEnv} {state next : MachState}
 /-- **RISC-V gives the composition what it needs.** -/
 public theorem link_facts : link.Facts :=
   RV.link_facts_of lawsSpec target_eq' patterns "riscv64-linux" textLayout reactorInstrs
-    (fun _ => true) reactorStack reactorSteps codeLength
+    reactorSteps codeLength
     "RV64.reactorInstrs, run by Millipede.RV64.prologue_state, Millipede.RV64.reactor_enter and Millipede.RV64.reactorRun"
     startState
     (fun fn count instrs counted selected => by

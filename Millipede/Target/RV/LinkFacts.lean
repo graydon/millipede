@@ -98,7 +98,7 @@ public theorem link_facts_of {W : Type} [Repr W] {xlen : Nat} {spec : TargetSpec
     (ls : LawsSpec spec) {t : Backend.SelTarget} (ht : t = spec.target) (pat : t.Patterns)
     (name : String) (textLayout : Backend.TextLayout)
     (reactorInstrs : ReactorStub → List (Instr W))
-    (rootFits : ReactorStub → Bool) (stubStack : Nat → Nat) (stubSteps : Nat → Nat × Nat)
+    (stubSteps : Nat → Nat × Nat)
     (codeLength : Lin.Fn (Lin.Loc Reg) → Except String Nat) (entryCode : String)
     (start : Loader.Loaded → MachState xlen)
     (hcodeLen :
@@ -107,22 +107,8 @@ public theorem link_facts_of {W : Type} [Repr W] {xlen : Nat} {spec : TargetSpec
     (hmachineWidth : textLayout.machine.width.bits = xlen)
     (hfnAlign : textLayout.fnAlign = 16) :
     Link.LinkTarget.Facts
-      { toSelTarget := t
-        inhabited := ht ▸ (inferInstance : Inhabited Reg)
-        name := name
-        textLayout := textLayout
-        reactorInstrs := ht ▸ reactorInstrs
-        rootFits := rootFits
-        stubStack := stubStack
-        stubSteps := stubSteps
-        codeLength := ht ▸ codeLength
-        entryCode := entryCode
-        loadEnv := ht ▸ machEnv
-        withC := ht ▸ Backend.MachEnv.withC
-        start := ht ▸ start
-        cMade := ht ▸ fun env addr sym sig =>
-          ∃ entry, env.cEntryAt addr (wordBits := xlen) = some entry ∧
-            CEntry.ofSig addr sym sig (if xlen = 32 then .w32 else .w64) = .ok entry } := by
+      (linkTargetOf xlen spec.wordWidth spec.wordBytes spec.wBytes spec.decodeBytes spec.assemble
+        spec.kit name textLayout reactorInstrs stubSteps codeLength entryCode start) := by
   subst ht
   have hlaws := laws ls
   exact
@@ -132,7 +118,7 @@ public theorem link_facts_of {W : Type} [Repr W] {xlen : Nat} {spec : TargetSpec
       retBytes_le := by simp
       wordBits_eq := by simp [spec.xlen_eq]
       ended := fun _ state halted => by
-        simp [TargetSpec.target, step,
+        simp [step,
           show (state : MachState xlen).exitStatus.isSome = true from halted]
       stepEvents := fun _ _ _ _ stepped =>
         step_events_of spec.xlen_eq spec.wBytes spec.wordWidth spec.wordBytes
