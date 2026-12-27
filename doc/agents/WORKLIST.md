@@ -10,7 +10,7 @@ in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `08947d40` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `140,508` LOC
+At `dd0b2bd8` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `140,291` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,204` LOC, `examples` is `67,334` LOC, and
 `tests` is `16,937` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
@@ -62,8 +62,8 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
     through `Typed.Exp.sound`, `Exp.agrees_fits`, `Tests/TranslateFits`; `gate: green` 28/28)
   - **Track Refactor-BackendProofs (`829383f9` -> `78f51ae7`):** landed on `main` (`-382` LOC in
     `Backend/Pipeline/`; `gate: green` 28/28)
-  - **Track Refactor-CompileProofs (`6c0c9a3c`):** in `merge-worktree` gate (`task-2244`, `-217`
-    LOC in `Compile/LowerSim*`)
+  - **Track Refactor-CompileProofs (`6c0c9a3c` -> `dd0b2bd8`):** landed on `main` (`-217` LOC in
+    `Compile/LowerSim*`; `gate: green` 28/28)
   - **Track Refactor-LinkProofs (`taskset -c 6-11`):** deduplicate & shrink `Millipede/Link/*.lean`
     proofs (strictly negative LOC) — running
   - **Track NEXT-GenericCostBounds (`taskset -c 18-23`):** tighten generic declaration
