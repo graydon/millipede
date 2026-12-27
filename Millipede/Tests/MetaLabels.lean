@@ -513,6 +513,17 @@ public mp def takePubByte (x : &mut UInt8) : Unit := do
 public mp def reactorBorrowLeak (r : &mut ReactorRoot) : Unit := do
   takePubByte (&mut r.secByte)
 
+-- Indexing an array by a public field of a per-field Secret struct succeeds, while indexing by
+-- a secret field is refused in constant-time mode.
+public mp def reactorIndexPubField (r : &ReactorRoot) (tbl : &Arr UInt8 256)
+    (i : usize) requires i < 256 : UInt8 :=
+  if r.pubCounter == 0 then tbl[i] else 0
+
+/-- error: `MetaLabels.reactorIndexSecField` is checked in constant-time mode, but an array index has the label `Secrecy.secret`, so its time would depend on a secret -/
+#guard_msgs in
+public mp def reactorIndexSecField (r : &ReactorRoot) (tbl : &Arr UInt8 256) : Secret UInt8 :=
+  tbl[r.secByte.toUsize]
+
 end PerFieldStruct
 
 /-! ## Static Core CT & declassification audit (D3) -/
@@ -531,20 +542,93 @@ example : coreReleasesAllowed [ctEq4.core, reveal.core] [] = false := by
 
 -- `ctCheck` accepts `ctEq4.core` (constant-time) and rejects `earlyEq4.core` (secret branch).
 example :
-    (ctCheck ⟨fun _ => none, true⟩
-      (entryCells ctEq4.core.sig.params [true, true]) false ctEq4.core.body).isOk = true := by
+    (ctCheck ⟨fun _ => none, .leaf true⟩
+      (entryCells ctEq4.core.sig.params [.leaf true, .leaf true]) false ctEq4.core.body).isOk = true := by
   with_unfolding_all decide
 
 example :
-    (ctCheck ⟨fun _ => none, true⟩
-      (entryCells earlyEq4.core.sig.params [true, true]) false earlyEq4.core.body).isOk = false := by
+    (ctCheck ⟨fun _ => none, .leaf true⟩
+      (entryCells earlyEq4.core.sig.params [.leaf true, .leaf true]) false earlyEq4.core.body).isOk = false := by
   with_unfolding_all decide
 
 -- `ctPlaceOk` accepts public array indexing and rejects secret array indexing.
-example : ctPlaceOk [⟨false, false⟩, ⟨false, false⟩] (.index (.var 0) (.var 1)) = true := rfl
-example : ctPlaceOk [⟨false, false⟩, ⟨true, false⟩] (.index (.var 0) (.var 1)) = false := rfl
+example : ctPlaceOk [⟨.leaf false, false⟩, ⟨.leaf false, false⟩] (.index (.var 0) (.var 1)) = true := rfl
+example : ctPlaceOk [⟨.leaf false, false⟩, ⟨.leaf true, false⟩] (.index (.var 0) (.var 1)) = false := rfl
 
 end CtAuditTests
+
+section CorePerFieldTests
+
+open Millipede.Core
+open Millipede.LabelCheck
+
+private def perFieldStructTy : Core.Ty :=
+  .struct (.cons (.scalar .usize) (.cons (.scalar .u8) .nil)) false
+
+private def perFieldStructLabels (resSecret : Bool) : FnLabels :=
+  { vars := 0
+    params := [{ secret := true }]
+    finals := []
+    result := { secret := resSecret }
+    effectful := false
+    slices := [false]
+    paramTrees := [some (.node {} [.leaf {}, .leaf { secret := true }])]
+    finalTrees := []
+    resultTree := some (.leaf { secret := resSecret }) }
+
+private def perFieldReadFn (fieldIdx : Nat) : Fn :=
+  { name := "perFieldRead"
+    sig := { params := [perFieldStructTy], result := .scalar .u8 }
+    body := .read (.field (.var 0) fieldIdx) }
+
+-- Reading public field 0 to a public return passes Core `fnOk`.
+example : (fnOk (fun _ => none) (perFieldReadFn 0) (perFieldStructLabels false)).isOk = true := by
+  with_unfolding_all decide
+
+-- Reading secret field 1 to a public return is refused by Core `fnOk`.
+example : (fnOk (fun _ => none) (perFieldReadFn 1) (perFieldStructLabels false)).isOk = false := by
+  with_unfolding_all decide
+
+-- Branching on secret field 1 and returning a public result is refused by Core `fnOk`.
+private def perFieldBranchLeakFn : Fn :=
+  { name := "perFieldBranchLeak"
+    sig := { params := [perFieldStructTy], result := .scalar .u8 }
+    body :=
+      .letIn (.scalar .u8) (.read (.field (.var 0) 1))
+        (.letIn (.scalar .bool) (.bin .eq .u8 (.var 0) (.lit .u8 0))
+          (.ite (.var 0)
+            (.atom (.lit .u8 1))
+            (.atom (.lit .u8 2)))) }
+
+example : (fnOk (fun _ => none) perFieldBranchLeakFn (perFieldStructLabels false)).isOk = false := by
+  with_unfolding_all decide
+
+-- Indexing a slice by public field 0 passes Core `fnOk`, while indexing by secret field 1 is refused.
+private def perFieldSliceIndexFn (fieldIdx : Nat) : Fn :=
+  { name := "perFieldSliceIndex"
+    sig := { params := [perFieldStructTy, .slice false (.scalar .u8)], result := .scalar .u8 }
+    body :=
+      .letIn (.scalar .usize) (.read (.field (.var 1) fieldIdx))
+        (.read (.index (.var 1) (.var 0))) }
+
+private def perFieldSliceLabels : FnLabels :=
+  { vars := 0
+    params := [{ secret := true }, { secret := false }]
+    finals := []
+    result := { secret := false }
+    effectful := false
+    slices := [false, true]
+    paramTrees := [some (.node {} [.leaf {}, .leaf { secret := true }]), some (.leaf {})]
+    finalTrees := []
+    resultTree := some (.leaf { secret := false }) }
+
+example : (fnOk (fun _ => none) (perFieldSliceIndexFn 0) perFieldSliceLabels).isOk = true := by
+  with_unfolding_all decide
+
+example : (fnOk (fun _ => none) (perFieldSliceIndexFn 1) perFieldSliceLabels).isOk = false := by
+  with_unfolding_all decide
+
+end CorePerFieldTests
 
 end MetaLabels
 

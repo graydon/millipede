@@ -48,7 +48,7 @@ is public, and on each public final value. This is a `Prop`. -/
       meaning o₁ args₁ w₁ = some r₁ →
       meaning o₂ args₂ w₂ = some r₂ →
       publicTrace labels r₁.world = publicTrace labels r₂.world ∧
-        (own.result = false → r₁.result = r₂.result) ∧ PublicAgree own.finals r₁.finals r₂.finals
+        ValAgree own.result r₁.result r₂.result ∧ PublicAgree own.finals r₁.finals r₂.finals
 
 /-- What the environment's functions are assumed to meet beyond their call sites' signatures: pure
 callees keep the world, and every callee gives back values without references when passed none. This
