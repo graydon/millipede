@@ -24,6 +24,32 @@ namespace Millipede.Meta
 open Lean Elab Command Term Meta
 open Millipede.Core
 
+/-- Reduce projections of opaque structure setters `T.set_<f>` in O(1) without unfolding `T.set_<f>`:
+`(T.set_f s v).f` reduces to `v`, and `(T.set_f s v).g` (`g ≠ f`) reduces to `s.g`. -/
+dsimproc setterProj (_) := fun e => do
+  let .const fn us := e.getAppFn | return .continue
+  let some info ← getProjectionFnInfo? fn | return .continue
+  let args := e.getAppArgs
+  if args.size != info.numParams + 1 then return .continue
+  let arg := args.back!
+  let .const setterName _ := arg.getAppFn | return .continue
+  let structName := info.ctorName.getPrefix
+  unless structName.isPrefixOf setterName do return .continue
+  let .str .anonymous s := setterName.replacePrefix structName .anonymous | return .continue
+  unless s.startsWith "set_" do return .continue
+  let setField := Name.mkSimple (s.drop 4).toString
+  let env ← getEnv
+  unless isStructure env structName && (getStructureFields env structName).contains setField do
+    return .continue
+  let argArgs := arg.getAppArgs
+  if argArgs.size != info.numParams + 2 then return .continue
+  let base := argArgs[info.numParams]!
+  let val := argArgs[info.numParams + 1]!
+  if fn == structName ++ setField then
+    return .visit val
+  else
+    return .visit (mkAppN (.const fn us) (args.set! info.numParams base))
+
 /-- The loops of a block without an `invariant` clause, in the order `vcgen` meets them, each with
 whether it carries the world, as a loop of an effectful function that calls the world does. A loop
 with a clause carries its invariant in the normal form, so `vcgen` asks for none. -/
@@ -962,7 +988,7 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
   -- the terms that `grind` instantiates, so a run of a dozen needs more than the default eight;
   -- a failure reports the goal left without `grind`'s diagnostics, whose terms can run to
   -- megabytes that take a minute to print
-  let grind ← `(tactic| grind (abstractProof := true) (gen := 32) (verbose := false) [$lemmas,*])
+  let grind ← `(tactic| grind (abstractProof := true) (gen := 64) (verbose := false) [$lemmas,*])
   let vc ← if invTerms.isEmpty then
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*])
     else
@@ -983,9 +1009,10 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
         (try mp_simp_facts [$post:ident, Millipede.Guard.Tracks.holds, Millipede.Guard.Admits.holds, $worldIds,*]) <;>
         (try subst_vars) <;> (try mp_simp_facts [$errIds,*]) <;>
         (try simp only [↓ List.append_assoc, $worldArgs,*]) <;> (try monitor_step) <;>
-        (try simp (disch := mp_admits_disch) only [$admitArgs,*]) <;> $grind:tactic))]
+        (try simp (disch := mp_admits_disch) only [$admitArgs,*]) <;>
+        (try dsimp only [Millipede.Meta.setterProj] at *) <;> $grind:tactic))]
     return ← `(tactic| mp_first_error ($tacs;*))
-  let tacs := haves ++ autoLoopTacs ++ #[← `(tactic| ($vc <;> $grind:tactic))]
+  let tacs := haves ++ autoLoopTacs ++ #[← `(tactic| ($vc <;> (try dsimp only [Millipede.Meta.setterProj] at *) <;> $grind:tactic))]
   `(tactic| (intros; first | (simp only [$f:ident, $pre:ident, $post:ident]; decide) | mp_first_error ($tacs;*)))
 
 /-- Run `x` with the scoped instances of `Std.WP` active, which make `Prop` the assertion lattice

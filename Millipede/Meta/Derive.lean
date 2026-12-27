@@ -52,6 +52,41 @@ def withInstanceHead {α : Type} (decl : Name) (k : InstanceHead → Array Expr 
           return #[binder]
     k { binders, self := ← PrettyPrinter.delab self } params
 
+/-- Generate an opaque (`@[expose]`, not `@[reducible]`) field setter `T.set_<f>` and its
+`@[grind =]` projection rules for each data field `f` of `decl` that no ghost field mentions,
+when the structure has at least 20 data fields. Small structures keep inline constructor updates
+so manual `simp only` proofs continue to reduce projections directly. -/
+def structSetters (decl : Name) : CommandElabM Unit := do
+  let (paramBinders, self, fields, mentioned) ← liftTermElabM <| withTypeParams decl fun params self => do
+    let fields ← (← structFieldTypesAt decl params).toArray.mapM fun (f, t) =>
+      return (f, ← PrettyPrinter.delab t)
+    if fields.size < 20 then
+      return (#[], ← PrettyPrinter.delab self, #[], {})
+    let paramBinders ← params.mapM fun p => do
+      let x := mkIdent (← p.fvarId!.getUserName)
+      `(bracketedBinder| {$x : $(← PrettyPrinter.delab (← inferType p))})
+    let kinds := (← fieldKinds? decl).getD []
+    let mentioned : NameSet := kinds.foldl (init := {}) fun acc k =>
+      if k.ghost then k.mentions.foldl (·.insert ·) acc else acc
+    return (paramBinders, ← PrettyPrinter.delab self, fields, mentioned)
+  if fields.isEmpty then
+    return
+  let s := mkIdent `__mp_s
+  let v := mkIdent `__mp_v
+  for (f, fTy) in fields do
+    if mentioned.contains f then
+      continue
+    let setterName := decl ++ Name.mkSimple s!"set_{f}"
+    let setterId := rootIdent setterName
+    elabCommand (← `(@[expose] public def $setterId $paramBinders* ($s : $self) ($v : $fTy) : $self :=
+      { $s with $(mkIdent f):ident := $v }))
+    let setterApp ← `(($setterId $s $v))
+    for (g, _) in fields do
+      let thmId := rootIdent (setterName ++ g)
+      let rhs : Term ← if f == g then pure (v : Term) else `(($s).$(mkIdent g):ident)
+      elabCommand (← `(@[grind =] public theorem $thmId $paramBinders* ($s : $self) ($v : $fTy) :
+        ($setterApp).$(mkIdent g):ident = $rhs := rfl))
+
 /-- The `Data` instance of a structure: its fields in order. -/
 def structDataInstance (decl : Name) : CommandElabM Unit := do
   let x := mkIdent `x
@@ -67,6 +102,7 @@ def structDataInstance (decl : Name) : CommandElabM Unit := do
   -- the encoding as a rewrite rule, which the proofs of `f.denote_eq` use
   elabCommand (← `(@[simp] public theorem $(rootIdent (decl ++ `toVal_eq)) $binders*
       ($x : $self) : Millipede.Data.toVal $x = Millipede.Core.Val.agg [$vals,*] := (rfl)))
+  structSetters decl
 
 /-- The `Data` instance of an enum: its constructors' payloads in order, `Unit` for a constructor
 without a field and the structure of the fields for one with several, and each value as its
