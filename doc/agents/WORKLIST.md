@@ -64,9 +64,9 @@ forwarding).
   - **Track Perf-KeepsFromSpec (`1ea0ea8c` -> `70aedeea`):** landed on `main` (Wave 2 #3 — derive
     `keeps` from `spec` when `Guarded.rel` is in `f.Post`; `SshServer.olean.private` `-29.2%` /
     `-88.7 MiB`; `gate: green` 28/28, `test-elab-time` `26s`)
-  - **Track Perf-AsyncMpDef (`taskset -c 12-17`):** Wave 3 (#6) — fork `mp def` proofs
-    asynchronously via `Command.wrapAsyncAsSnapshot` (`Meta/{Command,Proofs,Registry}.lean`,
-    built on `1ea0ea8c`) — running
+  - **Track Perf-AsyncMpDef (`500bd9ec`):** in `merge-worktree` gate (Wave 3 #6 — fork `mp def`
+    proofs asynchronously via `Command.wrapAsyncAsSnapshot`; `SshServer.lean` `~5m`, `Line` `25.1s`,
+    `872` jobs, `test-multimodule: green`, `test-meta-audit: ok`)
   - **Track Refactor-TargetProofs (`cb930022` -> `7d6bbeac`):** landed on `main` (`-239` LOC in
     `Target/{X64,A64}/`; `gate: green` 28/28)
   - **Track Refactor-RVProofs (`e0a26a12` -> `ffd1227f`):** landed on `main` (`-439` LOC in
@@ -89,8 +89,9 @@ forwarding).
     `gate: green` 28/28)
   - **Track Perf-TranslateAndLoop (`01a1c70b` -> `c9fab97d`):** landed on `main` (`ctorRecord`/
     `fieldOf` caching, read-only `FieldGet`, `init256` WHNF halved; `gate: green` 28/28)
-  - **Track Perf-OpaqueSetters (`taskset -c 18-23`):** Wave 2 (#5a) — opaque field setters `T.set_f`
-    + `grind` projection lemmas (`Meta/{Derive,Translate}.lean`, built on `01a1c70b`) — running
+  - **Track Perf-OpaqueSetters (`254f53e3`):** in `merge-worktree` gate with `Perf-AsyncMpDef`
+    (Wave 2 #5a — opaque `T.set_<f>` + `dsimproc setterProj`; `SshServer` `~24m -> ~12m`,
+    `.olean.private` `300M -> 97M` / `3.1×` smaller, `SshClient` `188M -> 76M` / `2.5×` smaller)
   - **Track Refactor-FrontCompileProofs (`56200de6` -> `4a05e519`):** landed on `main` (`-324` LOC
     across 11 `Millipede/Compile/` files; `gate: green` 28/28)
   - **Track Refactor-BackendCoreProofs (`028a1804` -> `c9fab97d`):** landed on `main` (`-265` LOC
@@ -113,17 +114,17 @@ forwarding).
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
     workstreams active when `< 90 GiB` is used.
-  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `5f708177` (2026-12-27T10:36Z,
-    covering `5a2d1cc4..5f708177` via `65a0a190`): `NEXT-GenericCostBounds` (`Driver.lean`,
-    `CostCalls.lean`), `Hygiene-CtSound` (`CtSound.lean`), `Perf-CheckSealedAndGrind` (`Proofs`/
-    `Keeps`/`Sealed`), `Perf-TranslateAndLoop` (`Derive`/`Translate`/`Loop`/`Term`), and all
-    refactoring commits (`13c0e8eb`, `56200de6`, `68483949`, `028a1804`, `a9d0e1f8`) are **clean**.
-    Actionable findings from `SSH Stage 4` (`d20e2cb9`): `sys.c` constants already resolved in
-    `36a43ea2`; `SshServer`/`SshClient`/`Session` (`serverFailReject`/`clientFailReject`,
-    shell-cleanup/drain dedup, `Session` channel-control helpers, `80`/`24`/`50ms`/`sshGlobalStep`
-    constants, `buildChannelData1024`) and `Lib/Sys.lean` Stage 4 constants (`ttyMakeRaw` termios
-    bitmasks, `VTIME`/`VMIN`, `stdinFd`/`stdoutFd`/`stderrFd`, `'0'`) are queued into **Track 2S
-    Pass S1** alongside `f3ba1cc9`, `c225c73d`, and `6b4aa975`.
+  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `549d3ec9` (2026-12-27T16:36Z,
+    covering `5f708177..549d3ec9` via `771056ea`): `scripts/examples/sys.c`, `Meta/{Command,Keeps,Statements}`,
+    and `Compile/LabelSound{State,Run}` are **clean**. Actionable findings on free files
+    dispatched immediately in two disjoint cleanup tracks: (1) **`Track Hygiene-LabelAndSys` (`b6c9a41e`,
+    `taskset -c 0-5`)** — deduplicate `checkLens`/`checkArmsLens` (`LabelCheck.lean`), split
+    `letIn_lock`/`len_lock` (`LabelSoundLock.lean`), factor `start_rel_lens` (`LabelSoundFn.lean`),
+    deduplicate `secretU8PublicU8Labels` (`Tests/MetaLabels.lean`), and name `SysShimSpec` constants
+    + factor `pathGuardSpec`/`*_args_triple` (`Lib/Sys.lean`); (2) **`Track Hygiene-UnitBridge`
+    (`7c72b933`, `taskset -c 6-11`)** — split 411-line `publishUnitBridge` in `Meta/Unit.lean`.
+    Earlier SSH Stage 4 findings (`65a0a190`, `f3ba1cc9`, `c225c73d`, `6b4aa975`) remain queued
+    into **Track 2S Pass S1**.
   - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `4228ef8a` (2026-12-27T09:48Z,
     covering `66095001..4228ef8a`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
     `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (603 modules audited, 0 findings; 13+4
@@ -233,9 +234,9 @@ forwarding).
   - **#4b (`Track Perf-UnitAndEqLemmas`, `7738aad8` -> `70aedeea`):** landed (`Wg.lean` `17m5s -> 13m8s`).
 - **Wave 2:**
   - **#3 (`Track Perf-KeepsFromSpec`, `1ea0ea8c` -> `70aedeea`):** landed (`SshServer.olean.private` `-29.2%` / `-88.7 MiB`).
-  - **#5a (`Track Perf-OpaqueSetters`, `388e6dad`, `taskset -c 18-23`):** opaque field setters `T.set_f` + `grind` projection lemmas (`Meta/{Derive,Translate}.lean`, built on `01a1c70b`) — running (example-side `ServerRoot` sub-structing folded into `Track 2S Pass S1`).
-- **Wave 3 (just launched):**
-  - **#6 (`Track Perf-AsyncMpDef`, `taskset -c 12-17`):** fork `mp def` proofs asynchronously via `Command.wrapAsyncAsSnapshot` (`Meta/{Command,Proofs,Registry}.lean`, built on `1ea0ea8c`) — running.
+  - **#5a (`Track Perf-OpaqueSetters`, `254f53e3`):** complete (`SshServer` `~24m -> ~12m`, `.olean.private` `300M -> 97M`, `SshClient` `188M -> 76M`, `test-meta-audit: ok`, `test-multimodule: green`).
+- **Wave 3:**
+  - **#6 (`Track Perf-AsyncMpDef`, `500bd9ec`):** in `merge-worktree` gate (`SshServer.lean` `~5m`, `Line` `25.1s`, `test-multimodule: green`, `test-meta-audit: ok`).
 
 ## Resource and memory cap
 
