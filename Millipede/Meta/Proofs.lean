@@ -924,6 +924,15 @@ def atomicStructParams (env : Environment) (params : List (Name × MTy)) :
       | _ => acc
   grindParams (names.map mkCIdent)
 
+/-- Whether any parameter type reaches a structure with generated opaque field setters (`≥ 20`
+fields), which needs `setterProj` reduction and higher `grind` generation depth. -/
+def paramsHaveSetters (env : Environment) (params : List (Name × MTy)) : Bool :=
+  let structs := params.foldl (init := #[]) fun acc (_, ty) => collectStructDecls env ty acc
+  structs.any fun s =>
+    match getStructureInfo? env s with
+    | some si => si.fieldNames.any fun f => env.contains (s ++ Name.mkSimple s!"set_{f}")
+    | none => false
+
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the
 body: `decide` for a function without parameters, else `vcgen` with the invariant `True` for each
 of the `loops` loops, or with `invariants?` when it is given, then `grind` with the contracts of the function and of its `callees`. `vcgen`
@@ -988,7 +997,17 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
   -- the terms that `grind` instantiates, so a run of a dozen needs more than the default eight;
   -- a failure reports the goal left without `grind`'s diagnostics, whose terms can run to
   -- megabytes that take a minute to print
-  let grind ← `(tactic| grind (abstractProof := true) (gen := 64) (verbose := false) [$lemmas,*])
+  let hasSetters := paramsHaveSetters env info.params
+  let grind ←
+    if hasSetters then
+      `(tactic| grind (abstractProof := true) (gen := 64) (verbose := false) [$lemmas,*])
+    else
+      `(tactic| grind (abstractProof := true) (gen := 32) (verbose := false) [$lemmas,*])
+  let finish ←
+    if hasSetters then
+      `(tactic| (try dsimp only [Millipede.Meta.setterProj] at *) <;> $grind:tactic)
+    else
+      pure grind
   let vc ← if invTerms.isEmpty then
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*])
     else
@@ -1010,9 +1029,9 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
         (try subst_vars) <;> (try mp_simp_facts [$errIds,*]) <;>
         (try simp only [↓ List.append_assoc, $worldArgs,*]) <;> (try monitor_step) <;>
         (try simp (disch := mp_admits_disch) only [$admitArgs,*]) <;>
-        (try dsimp only [Millipede.Meta.setterProj] at *) <;> $grind:tactic))]
+        $finish:tactic))]
     return ← `(tactic| mp_first_error ($tacs;*))
-  let tacs := haves ++ autoLoopTacs ++ #[← `(tactic| ($vc <;> (try dsimp only [Millipede.Meta.setterProj] at *) <;> $grind:tactic))]
+  let tacs := haves ++ autoLoopTacs ++ #[← `(tactic| ($vc <;> $finish:tactic))]
   `(tactic| (intros; first | (simp only [$f:ident, $pre:ident, $post:ident]; decide) | mp_first_error ($tacs;*)))
 
 /-- Run `x` with the scoped instances of `Std.WP` active, which make `Prop` the assertion lattice
