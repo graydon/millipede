@@ -380,20 +380,8 @@ public theorem keeps_of_runSteps {fn : Fn Nat} {code' : List (Instr Nat)}
         state.pc = 0 →
           runSteps setting fn.code steps (.running state) = some (.returned out) →
           ∃ steps', runSteps setting code' steps' (.running state) = some (.returned out)) :
-    Opt.Keeps width fn (Opt.withCode fn code') := by
-  intro setting call out ⟨⟨steps, hrun⟩, len⟩
-  refine ⟨?_, len⟩
-  simp only [Fn.run] at hrun
-  obtain ⟨state, hstate, hrun⟩ := Option.bind_eq_some_iff.mp hrun
-  obtain ⟨config, hconfig, hleave⟩ := Option.map_eq_some_iff.mp hrun
-  cases config with
-  | running _ => simp [Config.leave] at hleave
-  | returned
-    returned =>
-    obtain ⟨steps', h'⟩ := sim setting state steps returned (Fn.entry_pc hstate) hconfig
-    have entry : (Opt.withCode fn code').entry setting call.args call.mem call.world = some state :=
-      hstate
-    exact ⟨steps', by simp only [Fn.run, entry, Option.bind_some, h', Option.map_some, hleave]⟩
+    Opt.Keeps width fn (Opt.withCode fn code') :=
+  Opt.keeps_of_runSteps sim
 
 /-- Running `n` instructions `tick 0` only moves on. -/
 private theorem runSteps_ticks (setting : Setting Nat width) {code : List (Instr Nat)} :

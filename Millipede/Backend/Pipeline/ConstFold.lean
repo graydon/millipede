@@ -540,45 +540,31 @@ private theorem holds_step (setting : Setting Nat width) (code : List (Instr Nat
         have hset := holds_set holds dst (foldBin width op a b)
         simpa only [foldBin, BitVec.ofNat_toNat, BitVec.setWidth_eq] using hset
       · exact holds_erase holds dst _
-    case frameAddr dst offset =>
+    case frameAddr dst _ =>
       rw [step_frameAddr setting hi] at h; cases h
       exact factsAt_succ ok hi rfl (holds_erase holds dst _)
-    case load dst _ _ _ =>
-      rw [step_load setting hi] at h
-      obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq;
+    case load dst _ _ _ | loadIdx dst _ _ _ _ _ =>
+      first | rw [step_load setting hi] at h | rw [step_loadIdx setting hi] at h
+      obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq
       exact factsAt_succ ok hi rfl (holds_erase holds dst _)
-    case store _ _ _ _ =>
-      rw [step_store setting hi] at h
+    case store _ _ _ _ | storeIdx _ _ _ _ _ _ =>
+      first | rw [step_store setting hi] at h | rw [step_storeIdx setting hi] at h
       obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq; exact factsAt_succ ok hi rfl holds
-    case loadIdx dst _ _ _ _ _ =>
-      rw [step_loadIdx setting hi] at h
-      obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq;
-      exact factsAt_succ ok hi rfl (holds_erase holds dst _)
-    case storeIdx _ _ _ _ _ _ =>
-      rw [step_storeIdx setting hi] at h
-      obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq; exact factsAt_succ ok hi rfl holds
-    case call _ _ _ _ =>
-      rw [step_call setting hi] at h
+    case call _ _ _ _ | syscall _ _ =>
+      first | rw [step_call setting hi] at h | rw [step_syscall setting hi] at h
       obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq;
+      obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq
       exact factsAt_succ ok hi rfl (holds_nil _)
-    case syscall _ _ =>
-      rw [step_syscall setting hi] at h
-      obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq;
-      exact factsAt_succ ok hi rfl (holds_nil _)
-    case label _ =>
-      rw [step_label setting hi] at h; cases h; exact factsAt_succ ok hi rfl holds
-    case tick _ =>
-      rw [step_tick setting hi] at h; cases h; exact factsAt_succ ok hi rfl holds
+    case label _ | tick _ =>
+      first | rw [step_label setting hi] at h | rw [step_tick setting hi] at h
+      cases h; exact factsAt_succ ok hi rfl holds
     case jmp _ =>
       rw [step_jmp setting hi] at h
-      obtain ⟨_, found, eq⟩ := Option.map_eq_some_iff.mp h; cases eq;
+      obtain ⟨_, found, eq⟩ := Option.map_eq_some_iff.mp h; cases eq
       exact holds_jump ok hi rfl found holds
-    case jnz _ _ =>
-      rw [step_jnz setting hi] at h; exact branch h rfl rfl rfl
-    case jcmp _ _ _ _ =>
-      rw [step_jcmp setting hi] at h; exact branch h rfl rfl rfl
+    case jnz _ _ | jcmp _ _ _ _ =>
+      first | rw [step_jnz setting hi] at h | rw [step_jcmp setting hi] at h
+      exact branch h rfl rfl rfl
     case ret _ =>
       rw [step_ret setting hi] at h; cases h
 
@@ -623,9 +609,19 @@ private theorem step_fold (setting : Setting Nat width) (code : List (Instr Nat)
       · simp only [hc, ↓reduceIte] at hget ⊢
         rw [step_tick setting hget]; simp only [State.next, Nat.add_zero]
     cases instr
-    case mov dst src =>
+    case mov _ _ | load _ _ _ _ | store _ _ _ _ | loadIdx _ _ _ _ _ _ | storeIdx _ _ _ _ _ _ |
+        call _ _ _ _ | syscall _ _ | ret _ =>
       simp only [rewrite] at get
-      rw [step_mov setting get, step_mov setting hi, subst_eval holds]
+      first
+      | rw [step_mov setting get, step_mov setting hi, subst_eval holds]
+      | rw [step_load setting get, step_load setting hi, subst_eval holds]
+      | rw [step_store setting get, step_store setting hi, subst_eval holds, subst_eval holds]
+      | rw [step_loadIdx setting get, step_loadIdx setting hi, subst_eval holds, subst_eval holds]
+      | rw [step_storeIdx setting get, step_storeIdx setting hi, subst_eval holds,
+          subst_eval holds, subst_eval holds]
+      | rw [step_call setting get, step_call setting hi, subst_evalList holds]
+      | rw [step_syscall setting get, step_syscall setting hi, subst_evalList holds]
+      | rw [step_ret setting get, step_ret setting hi, subst_evalList holds]
     case bin dst op lhs rhs =>
       simp only [rewrite] at get
       split at get
@@ -634,27 +630,6 @@ private theorem step_fold (setting : Setting Nat width) (code : List (Instr Nat)
           known_eval holds knownB]
         simp only [Operand.eval, foldBin, BitVec.ofNat_toNat, BitVec.setWidth_eq]
       · rw [step_bin setting get, step_bin setting hi, subst_eval holds, subst_eval holds]
-    case load dst w addr offset =>
-      simp only [rewrite] at get
-      rw [step_load setting get, step_load setting hi, subst_eval holds]
-    case store w addr offset src =>
-      simp only [rewrite] at get
-      rw [step_store setting get, step_store setting hi, subst_eval holds, subst_eval holds]
-    case loadIdx dst w base index scale
-      offset =>
-      simp only [rewrite] at get
-      rw [step_loadIdx setting get, step_loadIdx setting hi, subst_eval holds, subst_eval holds]
-    case storeIdx w base index scale offset
-      src =>
-      simp only [rewrite] at get
-      rw [step_storeIdx setting get, step_storeIdx setting hi, subst_eval holds, subst_eval holds,
-        subst_eval holds]
-    case call sym args dsts =>
-      simp only [rewrite] at get
-      rw [step_call setting get, step_call setting hi, subst_evalList holds]
-    case syscall args dst =>
-      simp only [rewrite] at get
-      rw [step_syscall setting get, step_syscall setting hi, subst_evalList holds]
     case jnz cond l =>
       simp only [rewrite] at get
       rw [step_jnz setting hi]
@@ -673,9 +648,6 @@ private theorem step_fold (setting : Setting Nat width) (code : List (Instr Nat)
         exact foldCond get
       · rw [step_jcmp setting get, subst_eval holds, subst_eval holds]
         simp only [State.jump, labels]
-    case ret vals =>
-      simp only [rewrite] at get
-      rw [step_ret setting get, step_ret setting hi, subst_evalList holds]
     all_goals exact same rfl
 
 /-- No facts hold at the entry, which `hintsOk` checks for a label there. -/
@@ -710,24 +682,6 @@ private theorem runSteps_fold (setting : Setting Nat width) (code : List (Instr 
       | running state' => exact ih state' (holds_step setting code ok holds h)
       | returned _ => simp
 
-/-- Folding at checked hints keeps every run from a function's entry. -/
-private theorem run_fold (fn : Fn Nat) (ok : hintsOk width hints fn.code = true)
-    (setting : Setting Nat width) (call : CallInputs width) (steps : Nat) :
-    (Opt.withCode fn (foldFrom width hints [] fn.code)).run setting call.args call.mem call.world
-        steps =
-      fn.run setting call.args call.mem call.world steps := by
-  simp only [Fn.run, Fn.entry]
-  cases enterFrame call.mem setting.dataAddr fn.dataBytes with
-  | none => rfl
-  | some entryMem =>
-    cases setVals (setting.junk 0) fn.params call.args with
-    | none => rfl
-    | some vals =>
-      simp only [Option.map_some, Option.bind_some]
-      have okFrom : hintsOkFrom width hints [] fn.code = true := by
-        simp only [hintsOk, Bool.and_eq_true] at ok; exact ok.2
-      rw [runSteps_fold setting fn.code okFrom steps _ (holds_zero ok _)]
-
 /-- No hints at labels always pass the check. -/
 private theorem hintsOk_none (code : List (Instr Nat)) : hintsOk width (fun _ => []) code = true := by
   have from_ : ∀ facts, hintsOkFrom width (fun _ => []) facts code = true := by
@@ -744,14 +698,16 @@ private theorem hintsOk_none (code : List (Instr Nat)) : hintsOk width (fun _ =>
 /-- **The folded function returns what the function returns**: at hints `hintsOk` accepts, or at
 none, every run of the folded code from the entry is the run of the old code. -/
 public theorem foldFn_keeps (fn : Fn Nat) : Opt.Keeps width fn (Opt.withCode fn (foldFn width fn)) := by
-  intro setting call out runs
-  obtain ⟨⟨steps, ran⟩, results⟩ := runs
-  refine ⟨⟨steps, ?_⟩, results⟩
-  rw [← ran]
+  have keepsHints : ∀ {hints : Nat → Facts}, hintsOk width hints fn.code = true →
+      Opt.Keeps width fn (Opt.withCode fn (foldFrom width hints [] fn.code)) := fun {hints} ok =>
+    Opt.keeps_of_runSteps_eq fun setting state steps cfg hpc hrun => by
+      have okFrom : hintsOkFrom width hints [] fn.code = true := by
+        simp only [hintsOk, Bool.and_eq_true] at ok; exact ok.2
+      exact (runSteps_fold setting fn.code okFrom steps state (hpc ▸ holds_zero ok _)).trans hrun
   simp only [foldFn, foldCode]
   split
-  · exact run_fold fn ‹_› setting call steps
-  · exact run_fold fn (hintsOk_none fn.code) setting call steps
+  · exact keepsHints ‹_›
+  · exact keepsHints (hintsOk_none fn.code)
 
 /-- Constant folding as a pass of the optimiser, on words of `width` bits. -/
 @[expose] public def pass (width : Nat) : Opt.Pass width where

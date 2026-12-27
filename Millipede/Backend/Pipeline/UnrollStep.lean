@@ -299,125 +299,87 @@ public theorem step_lockstep {width : Nat} {setting : Setting Nat width}
     rw [Backend.step_mov setting hold] at hstep; cases hstep
     exact finishSet d _ (by rw [Backend.step_mov setting hnew, ← ev src huses])
   | bin d op lhs rhs =>
-    rw [Backend.step_bin setting hold] at hstep; cases hstep;
+    rw [Backend.step_bin setting hold] at hstep; cases hstep
     simp only [Backend.usesOf, List.mem_append] at huses
-    exact
-      finishSet d _
-        (by
-          rw [Backend.step_bin setting hnew, ← ev lhs fun _ h => huses _ (.inl h), ←
-            ev rhs fun _ h => huses _ (.inr h)])
-  | frameAddr d off =>
-    rw [Backend.step_frameAddr setting hold] at hstep; cases hstep;
+    exact finishSet d _ (by
+      rw [Backend.step_bin setting hnew, ← ev lhs fun _ h => huses _ (.inl h),
+        ← ev rhs fun _ h => huses _ (.inr h)])
+  | frameAddr d _ =>
+    rw [Backend.step_frameAddr setting hold] at hstep; cases hstep
     exact finishSet d _ (Backend.step_frameAddr setting hnew)
-  | load d w addr off =>
-    rw [Backend.step_load setting hold] at hstep;
+  | load d _ addr _ =>
+    rw [Backend.step_load setting hold] at hstep
     obtain ⟨_, hload, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    exact
-      finishSet d _
-        (by
-          rw [Backend.step_load setting hnew, ← hmem, ← ev addr huses, hload]; rfl)
-  | store w addr off src =>
-    rw [Backend.step_store setting hold] at hstep;
+    exact finishSet d _ (by rw [Backend.step_load setting hnew, ← hmem, ← ev addr huses, hload]; rfl)
+  | store _ addr _ src =>
+    rw [Backend.step_store setting hold] at hstep
     obtain ⟨_, hst, rfl⟩ := Option.map_eq_some_iff.mp hstep
     simp only [Backend.usesOf, List.mem_append] at huses
-    exact
-      finish
-        (by
-          rw [Backend.step_store setting hnew, ← hmem, ← ev addr fun _ h => huses _ (.inl h), ←
-            ev src fun _ h => huses _ (.inr h), hst];
-          simp)
-        hvals rfl hworld hcost hcalls
-  | loadIdx d w base idx scale
-    off =>
-    rw [Backend.step_loadIdx setting hold] at hstep;
+    exact finish (by
+      rw [Backend.step_store setting hnew, ← hmem, ← ev addr fun _ h => huses _ (.inl h),
+        ← ev src fun _ h => huses _ (.inr h), hst]; simp) hvals rfl hworld hcost hcalls
+  | loadIdx d _ base idx _ _ =>
+    rw [Backend.step_loadIdx setting hold] at hstep
     obtain ⟨_, hload, rfl⟩ := Option.map_eq_some_iff.mp hstep
     simp only [Backend.usesOf, List.mem_append] at huses
-    exact
-      finishSet d _
-        (by
-          rw [Backend.step_loadIdx setting hnew, ← hmem, ← ev base fun _ h => huses _ (.inl h), ←
-            ev idx fun _ h => huses _ (.inr h), hload];
-          rfl)
-  | storeIdx w base idx scale off
-    src =>
-    rw [Backend.step_storeIdx setting hold] at hstep;
+    exact finishSet d _ (by
+      rw [Backend.step_loadIdx setting hnew, ← hmem, ← ev base fun _ h => huses _ (.inl h),
+        ← ev idx fun _ h => huses _ (.inr h), hload]; rfl)
+  | storeIdx _ base idx _ _ src =>
+    rw [Backend.step_storeIdx setting hold] at hstep
     obtain ⟨_, hst, rfl⟩ := Option.map_eq_some_iff.mp hstep
     simp only [Backend.usesOf, List.mem_append] at huses
-    exact
-      finish
-        (by
-          rw [Backend.step_storeIdx setting hnew, ← hmem, ←
-            ev base fun _ h => huses _ (.inl (.inl h)), ← ev idx fun _ h => huses _ (.inl (.inr h)),
-            ← ev src fun _ h => huses _ (.inr h), hst];
-          simp)
-        hvals rfl hworld hcost hcalls
-  | call sym args dsts =>
+    exact finish (by
+      rw [Backend.step_storeIdx setting hnew, ← hmem, ← ev base fun _ h => huses _ (.inl (.inl h)),
+        ← ev idx fun _ h => huses _ (.inl (.inr h)), ← ev src fun _ h => huses _ (.inr h), hst]
+      simp) hvals rfl hworld hcost hcalls
+  | call sym args dsts cCall =>
     rw [Backend.step_call setting hold] at hstep
-    simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hstep;
+    simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hstep
     obtain ⟨outcome, hcall, _, hset, rfl⟩ := hstep
-    have hsurv :
-      ∀ x,
-        x ∉ mask →
-          (if setting.clobbered x then setting.junk (oldSt.calls + 1) x else oldSt.vals x) =
-            (if setting.clobbered x then setting.junk (newSt.calls + 1) x else newSt.vals x) :=
-      fun x hx => by
-      rw [hcalls];
-      split <;>
-        first
-        | rfl
-        | exact hvals x hx
+    have hsurv : ∀ x, x ∉ mask →
+        (if setting.clobbered x then setting.junk (oldSt.calls + 1) x else oldSt.vals x) =
+          (if setting.clobbered x then setting.junk (newSt.calls + 1) x else newSt.vals x) :=
+      fun x hx => by rw [hcalls]; split <;> first | rfl | exact hvals x hx
     obtain ⟨vals₂', hset', hvals'⟩ := setVals_agree hset hsurv
-    have hns :
-      step setting newCode newSt =
-        some
-          (.running
-            ⟨newSt.pc + 1, vals₂', outcome.mem, outcome.world, newSt.cost, newSt.calls + 1⟩) := by
-      rw [Backend.step_call setting hnew, ← hworld, ← hmem, ← evs args huses, hcall]; simp [hset']
-    exact finish hns hvals' rfl rfl hcost (by simp [hcalls])
+    exact finish (vals₂ := vals₂') (mem₂ := outcome.mem) (world₂ := outcome.world)
+      (cost₂ := newSt.cost) (calls₂ := newSt.calls + 1)
+      (by rw [Backend.step_call setting hnew, ← hworld, ← hmem, ← evs args huses, hcall]; simp [hset'])
+      hvals' rfl rfl hcost (by simp [hcalls])
   | syscall args dst =>
     rw [Backend.step_syscall setting hold] at hstep
-    simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hstep;
+    simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hstep
     obtain ⟨outcome, hcall, _, hset, rfl⟩ := hstep
     obtain ⟨vals₂', hset', hvals'⟩ := setVals_agree hset hvals
-    have hns :
-      step setting newCode newSt =
-        some
-          (.running
-            ⟨newSt.pc + 1, vals₂', outcome.mem, outcome.world, newSt.cost, newSt.calls + 1⟩) := by
-      rw [Backend.step_syscall setting hnew, ← hworld, ← hmem, ← evs args huses, hcall];
-      simp [hset']
-    exact finish hns hvals' rfl rfl hcost (by simp [hcalls])
+    exact finish (vals₂ := vals₂') (mem₂ := outcome.mem) (world₂ := outcome.world)
+      (cost₂ := newSt.cost) (calls₂ := newSt.calls + 1)
+      (by rw [Backend.step_syscall setting hnew, ← hworld, ← hmem, ← evs args huses, hcall]; simp [hset'])
+      hvals' rfl rfl hcost (by simp [hcalls])
   | label _ =>
-    rw [Backend.step_label setting hold] at hstep; cases hstep;
+    rw [Backend.step_label setting hold] at hstep; cases hstep
     exact finish (Backend.step_label setting hnew) hvals hmem hworld hcost hcalls
   | tick _ =>
-    rw [Backend.step_tick setting hold] at hstep; cases hstep;
+    rw [Backend.step_tick setting hold] at hstep; cases hstep
     exact finish (Backend.step_tick setting hnew) hvals hmem hworld (by simp [hcost]) hcalls
   | jmp l =>
     rw [Backend.step_jmp setting hold] at hstep
-    exact
-      branch True (t := l) (by simp [jumpTargetsInstr]) (by simpa using hstep)
-        (by simp [Backend.step_jmp setting hnew])
+    exact branch True (t := l) (by simp [jumpTargetsInstr]) (by simpa using hstep)
+      (by simp [Backend.step_jmp setting hnew])
   | jnz c l =>
     rw [Backend.step_jnz setting hold] at hstep
-    exact
-      branch (Operand.eval oldSt.vals c ≠ 0) (by simp [jumpTargetsInstr]) hstep
-        (by rw [Backend.step_jnz setting hnew, ev c huses])
+    exact branch (Operand.eval oldSt.vals c ≠ 0) (by simp [jumpTargetsInstr]) hstep
+      (by rw [Backend.step_jnz setting hnew, ev c huses])
   | jcmp cmp lhs rhs l =>
-    rw [Backend.step_jcmp setting hold] at hstep;
+    rw [Backend.step_jcmp setting hold] at hstep
     simp only [Backend.usesOf, List.mem_append] at huses
-    exact
-      branch (cmp.eval (Operand.eval oldSt.vals lhs) (Operand.eval oldSt.vals rhs) = true)
-        (by simp [jumpTargetsInstr]) hstep
-        (by
-          rw [Backend.step_jcmp setting hnew, ev lhs fun _ h => huses _ (.inl h),
-            ev rhs fun _ h => huses _ (.inr h)])
+    exact branch (cmp.eval (Operand.eval oldSt.vals lhs) (Operand.eval oldSt.vals rhs) = true)
+      (by simp [jumpTargetsInstr]) hstep
+      (by rw [Backend.step_jcmp setting hnew, ev lhs fun _ h => huses _ (.inl h),
+        ev rhs fun _ h => huses _ (.inr h)])
   | ret vals =>
     rw [Backend.step_ret setting hold] at hstep; cases hstep
-    exact
-      ⟨fun _ h => by
-        cases h; rw [Backend.step_ret setting hnew, ← evs vals huses, ← hmem, ← hworld, ← hcost],
-        fun _ h => by cases h⟩
+    exact ⟨fun _ h => by cases h; rw [Backend.step_ret setting hnew, ← evs vals huses, ← hmem, ← hworld, ← hcost],
+      fun _ h => by cases h⟩
 
 /-! ## Loop execution lemmas -/
 
