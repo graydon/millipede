@@ -58,9 +58,9 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Track NEXT-CT-Lower (`taskset -c 24-29`):** extend Core leakage-trace noninterference
     through `lower` to `Flat` (`Backend/FlatLeakage.lean`, `Compile/LowerCt.lean`,
     `Tests/LowerCt.lean`) — running
-  - **Track NEXT-ExpSoundFits (`taskset -c 30-35`):** carry `ValFits`/`StoreFits` invariant
-    through `Typed.Exp.sound` & `Exp.agrees` (`Translate/Sound*.lean`,
-    `Tests/TranslateFits.lean`) — running
+  - **Track NEXT-ExpSoundFits (`15240022`):** completed on branch (`ValFits`/`StoreFits` carried
+    through `Typed.Exp.sound`, `Exp.agrees_fits`, `Exp.agreesFx_fits`, `Tests/TranslateFits.lean`);
+    queued for `merge-worktree` after `task-2075`
   - **Track Refactor-BackendProofs (`829383f9`):** in `merge-worktree` gate (`task-2075`, `-382`
     LOC in `Backend/Pipeline/`)
   - **Track Refactor-CompileProofs (`taskset -c 42-47`):** deduplicate & shrink
