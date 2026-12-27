@@ -158,7 +158,18 @@ private theorem readClock_triple {ctx : Core.Ctx}
 end
 
 -- Print `wg: config line N is malformed`, where `N` is `line`, on standard error and exit with 2.
-mp def failLine (line : UInt64) ensures Trace.Always Quiet events : Unit := do
+private theorem noTunWrite_of_reads {t : List Event} (reads : Trace.Always ReadsFile t) :
+    Trace.Always NoTunWrite t :=
+  fun e he => noTunWrite_of_ne (by
+    have h := reads e he; simp only [ReadsFile] at h
+    rcases h with h | h | h <;> simp [h])
+
+private theorem noTunWrite_of_ne_cons {e : Event} (h : e.call.name ≠ .syscall 1) :
+    Trace.Always NoTunWrite [e] :=
+  fun _ he => by simp at he; subst he; exact noTunWrite_of_ne h
+
+mp def failLine (line : UInt64)
+    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Unit := do
   let mut buf : Arr UInt8 64 := "wg: config line " ++ .replicate _ 0
   let mut digits : Arr UInt8 20 := .replicate _ 0
   let first := decimal line (&mut digits)
@@ -190,7 +201,7 @@ mp prove failLine by
          Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
        first | done | exact True.intro | omega | trivial |
          ((try simp only [failLine.Post] at *);
-          grind [Quiet, startsSession, Trace.always_append, Trace.always_cons, Trace.always_nil]))
+          grind [Quiet, NoTunWrite, startsSession, Trace.always_append, Trace.always_cons, Trace.always_nil]))
 
 section
 open scoped Std.WP
@@ -221,7 +232,7 @@ end
 -- Read the configuration file that argument 2 of the command line names into `text`, and parse it
 -- into `conf`: false, after the exit, when it cannot be read or is malformed.
 mp def readConf (line : &mut Arr UInt8 4096) (text : &mut Arr UInt8 textSize) (conf : &mut Conf)
-    ensures Trace.Always Quiet events : Bool := do
+    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Bool := do
   let fd := openArg (&mut line) 2 (-1)
   if fd < 0 then
     let what : Arr UInt8 31 := "cannot open the configuration  "
@@ -260,7 +271,7 @@ mp prove readConf by
   all_goals try clear h_arg h_read h_close h_fail h_fl meets
   all_goals try
     (first | done | exact True.intro | omega |
-      (refine ⟨_, ‹_ = world ++ _›, ‹Trace.Always Quiet _›⟩; done))
+      (refine ⟨_, ‹_ = world ++ _›, ‹Trace.Always Quiet _ ∧ Trace.Always NoTunWrite _›⟩; done))
   all_goals (
     (try mp_split_hyps);
     (try simp only [readConf.Pre, readConf.Post, openArg.Post,
@@ -268,14 +279,17 @@ mp prove readConf by
     (try mp_split_hyps))
   all_goals try (first | done | exact True.intro | omega)
   all_goals try (
-    refine ⟨_, by (simp_all only [List.append_assoc]; rfl), ?_⟩
-    try simp only [Trace.always_append, Trace.always_cons, Trace.always_nil, and_true]
-    repeat' first
+    refine ⟨_, by (simp_all only [List.append_assoc]; rfl), ?_, ?_⟩ <;>
+    (try simp only [Trace.always_append, Trace.always_cons, Trace.always_nil, and_true];
+     repeat' first
       | assumption
       | (apply quiet_of_reads; assumption; done)
+      | (apply noTunWrite_of_reads; assumption; done)
       | (apply quiet_read; assumption)
       | (apply quiet_close; assumption)
-      | apply And.intro)
+      | (apply noTunWrite_of_ne; (try simp_all); (first | done | decide))
+      | (apply noTunWrite_of_ne_cons; (try simp_all); (first | done | decide))
+      | apply And.intro))
   all_goals try (
     exfalso;
     (try simp only [decide_eq_true_eq, Signed.lt_i64, Signed.le_i64,
@@ -325,7 +339,8 @@ end
 
 -- A non-blocking UDP socket, bound to the port `port` of every address when it is not 0: its
 -- descriptor, or a negative number on an error.
-mp def openSocket (port : UInt64) ensures Trace.Always Quiet events : Int64 := do
+mp def openSocket (port : UInt64)
+    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Int64 := do
   if port > 65535 then
     return -1
   let fd := socketOpen 2 0x802 0
@@ -347,7 +362,8 @@ mp prove openSocket by
   all_goals first
     | done | exact True.intro | omega
     | (refine ⟨[], (List.append_nil world).symm, Trace.always_nil Quiet⟩)
-    | (refine ⟨_, ‹_ = world ++ _›, ‹Trace.Always Quiet _›⟩)
+    | (refine ⟨[], (List.append_nil world).symm, Trace.always_nil _, Trace.always_nil _⟩)
+    | (refine ⟨_, ‹_ = world ++ _›, ‹Trace.Always Quiet _ ∧ Trace.Always NoTunWrite _›⟩)
     | ((try mp_split_hyps)
        (try simp only [openSocket.Pre, openSocket.Post, Scalar.toNat_u64, UInt64.reduceToNat,
          sizeMax] at *)
@@ -356,13 +372,15 @@ mp prove openSocket by
           (try simp_all only [decide_eq_true_eq, Signed.lt_i64,
             Signed.toInt_ofNat_i64 (Nat.zero_le sizeMax)])
           first | done | omega) |
-         (refine ⟨_, by (simp_all only [List.append_assoc]; rfl), ?_⟩
-          try simp only [Trace.always_append, Trace.always_cons, Trace.always_nil, and_true]
-          repeat' first
-            | assumption
-            | (apply quiet_sockOpen; assumption)
-            | (apply quiet_sockBind; assumption)
-            | apply And.intro))
+         (refine ⟨_, by (try simp_all only [List.append_assoc]); rfl, ?_, ?_⟩ <;>
+          (try simp only [Trace.always_append, Trace.always_cons, Trace.always_nil, and_true];
+           repeat' first
+             | assumption
+             | (apply quiet_sockOpen; assumption)
+             | (apply quiet_sockBind; assumption)
+             | (apply noTunWrite_of_ne; (try simp_all); (first | done | decide))
+             | (apply noTunWrite_of_ne_cons; (try simp_all); (first | done | decide))
+             | apply And.intro)))
 
 section
 open scoped Std.WP
@@ -395,7 +413,7 @@ end
 -- The device: `devFd` when the configuration names `MillipedeDeviceFd`, or the TUN interface
 -- whose name is argument 1 of the command line in `line`, non-blocking and without packet info.
 mp def openTun (devFd : UInt64) (line : &mut Arr UInt8 4096)
-    ensures Trace.Always Quiet events : Int64 := do
+    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Int64 := do
   if devFd != 0xFFFFFFFFFFFFFFFF then
     return bitsToInt64 devFd
   let len := readCmdline (&mut line)
@@ -430,7 +448,8 @@ mp prove openTun by
     first
       | done | exact True.intro | omega
       | (refine ⟨[], (List.append_nil world).symm, Trace.always_nil Quiet⟩; done)
-      | (refine ⟨_, ‹_ = world ++ _›, ‹Trace.Always Quiet _›⟩; done))
+      | (refine ⟨[], (List.append_nil world).symm, Trace.always_nil _, Trace.always_nil _⟩)
+      | (refine ⟨_, ‹_ = world ++ _›, ‹Trace.Always Quiet _ ∧ Trace.Always NoTunWrite _›⟩; done))
   all_goals (
     (try simp only [openTun.Pre, openTun.Post, readCmdline.Post, argStart.Pre,
       argStart.Post, argEnd.Pre, argEnd.Post, Scalar.toNat_usize, Scalar.bound_usize,
@@ -438,14 +457,17 @@ mp prove openTun by
     (try mp_split_hyps))
   all_goals try (first | done | exact True.intro | omega)
   all_goals try (
-    refine ⟨_, by (simp_all only [List.append_assoc]; rfl), ?_⟩
-    try simp only [Trace.always_append, Trace.always_cons, Trace.always_nil, and_true]
-    repeat' first
+    refine ⟨_, by (simp_all only [List.append_assoc]; rfl), ?_, ?_⟩ <;>
+    (try simp only [Trace.always_append, Trace.always_cons, Trace.always_nil, and_true];
+     repeat' first
       | assumption
       | (apply quiet_of_reads; assumption; done)
+      | (apply noTunWrite_of_reads; assumption; done)
       | (apply quiet_open; assumption)
       | (apply quiet_ioctl; assumption)
-      | apply And.intro)
+      | (apply noTunWrite_of_ne; (try simp_all); (first | done | decide))
+      | (apply noTunWrite_of_ne_cons; (try simp_all); (first | done | decide))
+      | apply And.intro))
   all_goals try (
     exfalso;
     (try simp only [decide_eq_true_eq, Signed.lt_i64,
@@ -490,7 +512,7 @@ end
 
 -- Open `/dev/urandom`, the UDP socket and the device, make it non-blocking, and read the clock.
 mp def openDevs (iface : &mut Iface) (line : &mut Arr UInt8 4096) (port devFd : UInt64)
-    ensures Trace.Always Quiet events : Bool := do
+    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Bool := do
   let random : Arr UInt8 12 := "/dev/urandom"
   let rand := openAt (&random[0...<12]) 0 0
   let udp := openSocket port
@@ -523,20 +545,23 @@ mp prove openDevs by
   all_goals try (
     first
       | done | exact True.intro | contradiction | omega
-      | (refine ⟨_, ‹_ = world ++ _›, ‹Trace.Always Quiet _›⟩; done))
+      | (refine ⟨[], (List.append_nil world).symm, Trace.always_nil _, Trace.always_nil _⟩)
+      | (refine ⟨_, ‹_ = world ++ _›, ‹Trace.Always Quiet _ ∧ Trace.Always NoTunWrite _›⟩; done))
   all_goals (
     (try simp only [openDevs.Pre, openDevs.Post,
       openSocket.Post, openTun.Post, readClock.Post, sizeMax] at *);
     (try mp_split_hyps))
   all_goals try (first | done | exact True.intro | omega)
   all_goals try (
-    refine ⟨_, by (simp_all only [List.append_assoc]; rfl), ?_⟩
-    try simp only [Trace.always_append, Trace.always_cons, Trace.always_nil, and_true]
-    repeat' first
+    refine ⟨_, by (simp_all only [List.append_assoc]; rfl), ?_, ?_⟩ <;>
+    (try simp only [Trace.always_append, Trace.always_cons, Trace.always_nil, and_true];
+     repeat' first
       | assumption
       | (apply quiet_open; assumption)
       | (apply quiet_nonblock; assumption)
-      | apply And.intro)
+      | (apply noTunWrite_of_ne; (try simp_all); (first | done | decide))
+      | (apply noTunWrite_of_ne_cons; (try simp_all); (first | done | decide))
+      | apply And.intro))
   all_goals try (
     exfalso;
     (try simp only [decide_eq_true_eq, Signed.lt_i64,
@@ -581,7 +606,7 @@ end
 -- Read the configuration, open `/dev/urandom`, the socket and the device, and read the clock:
 -- false, after the exit, when one of them fails.
 public mp def setup (iface : &mut Iface) (input : &mut Input)
-    ensures Trace.Always Quiet events : Bool := do
+    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Bool := do
   if !readConf (&mut input.line) (&mut input.text) (&mut input.conf) then
     return false
   iface.priv := input.conf.priv
@@ -615,18 +640,19 @@ mp prove setup by
   all_goals try (
     first
       | done | exact True.intro | omega
-      | (refine ⟨_, ‹_ = world ++ _›, ‹Trace.Always Quiet _›⟩; done))
+      | (refine ⟨[], (List.append_nil world).symm, Trace.always_nil _, Trace.always_nil _⟩)
+      | (refine ⟨_, ‹_ = world ++ _›, ‹Trace.Always Quiet _ ∧ Trace.Always NoTunWrite _›⟩; done))
   all_goals (
     (try simp only [setup.Pre, setup.Post, readConf.Post, openDevs.Post,
       fail.Pre, fail.Post, Slice.len, sizeMax] at *);
     (try mp_split_hyps))
   all_goals try (first | done | exact True.intro | omega)
   all_goals try (
-    refine ⟨_, by (simp_all only [List.append_assoc]; rfl), ?_⟩
-    try simp only [Trace.always_append]
-    repeat' first
+    refine ⟨_, by (simp_all only [List.append_assoc]; rfl), ?_, ?_⟩ <;>
+    (try simp only [Trace.always_append];
+     repeat' first
       | assumption
-      | apply And.intro)
+      | apply And.intro))
   all_goals try (
     (try simp_all only [Vector.toList_mk, List.length_cons, List.length_nil,
       List.length_take, List.drop_zero, Nat.sub_zero,

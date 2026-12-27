@@ -96,8 +96,9 @@ set_option mp.autoProve false in
 public mp def resend (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
     (pkeys : &mut (Secret PeerKeys)) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
-    ensures peer'.Inv ∧ ∀ c, c.recvs = iface.recvs.toNat →
-      (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase : Unit := do
+    ensures peer'.Inv ∧ (∀ c, c.recvs = iface.recvs.toNat →
+      (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase) ∧
+      (∀ e ∈ events, NoTunWrite e) ∧ peer'.marks.stamp = peer.marks.stamp : Unit := do
   if !peer.hs.active ||
       iface.now -% peer.hs.sentAt < iface.limits.rekeyTimeout +% peer.timers.jitter then
     return
@@ -131,8 +132,9 @@ set_option mp.autoProve false in
 public mp def startWanted (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
     (pkeys : &mut (Secret PeerKeys)) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
-    ensures peer'.Inv ∧ ∀ c, c.recvs = iface.recvs.toNat →
-      (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase : Unit := do
+    ensures peer'.Inv ∧ (∀ c, c.recvs = iface.recvs.toNat →
+      (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase) ∧
+      (∀ e ∈ events, NoTunWrite e) ∧ peer'.marks.stamp = peer.marks.stamp : Unit := do
   if peer.hs.active || !peer.timers.wantHandshake then
     return
   peer.timers.wantHandshake := false
@@ -178,8 +180,8 @@ set_option mp.autoProve false in
 public mp def sendHeld (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
     (pkeys : &(Secret PeerKeys)) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
-    ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase :
-    Unit := do
+    ensures peer'.Inv ∧ (∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase) ∧
+      (∀ e ∈ events, NoTunWrite e) ∧ peer'.marks.stamp = peer.marks.stamp : Unit := do
   let len := bufs.heldLen
   if len == 0 || len > 2000 || bufs.heldFor != slot || !canSend (&iface) (&peer.cur) then
     return
@@ -213,8 +215,8 @@ set_option mp.autoProve false in
 public mp def passiveKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
     (pkeys : &(Secret PeerKeys)) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
-    ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase :
-    Unit := do
+    ensures peer'.Inv ∧ (∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase) ∧
+      (∀ e ∈ events, NoTunWrite e) ∧ peer'.marks.stamp = peer.marks.stamp : Unit := do
   if !peer.timers.keepaliveDue || peer.timers.keepaliveAt > iface.now then
     return
   peer.timers.keepaliveDue := false
@@ -246,8 +248,8 @@ set_option mp.autoProve false in
 public mp def persistentKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
     (pkeys : &(Secret PeerKeys)) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
-    ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase :
-    Unit := do
+    ensures peer'.Inv ∧ (∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase) ∧
+      (∀ e ∈ events, NoTunWrite e) ∧ peer'.marks.stamp = peer.marks.stamp : Unit := do
   if peer.conf.keepalive == 0 || !peer.cur.valid ||
       iface.now -% peer.timers.lastSent < peer.conf.keepalive then
     return

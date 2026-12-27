@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Examples.Crypto.Aead
+public import Millipede.Examples.Crypto.AeadProof
 public import Millipede.Examples.Crypto.Hkdf
 public import Millipede.Examples.Crypto.X25519
 
@@ -147,18 +147,48 @@ mp prove aeadKey by
     omega
   }
 
+/-- WireGuard's 12-byte ChaCha20-Poly1305 nonce for counter `c`: four zero bytes followed by
+the 8-byte little-endian encoding of `c`. -/
+@[expose] public def wgNonceSpec (c : Nat) : List Nat :=
+  [0, 0, 0, 0] ++ Rfc8439.leBytes 8 c
+
+private theorem vector_toList_3 {α : Type} (v : Vector α 3) :
+    v.toList = [v[0], v[1], v[2]] := by
+  apply List.ext_getElem (by simp)
+  intro j hj1 _
+  simp at hj1
+  match j with
+  | 0 | 1 | 2 => rfl
+  | _ + 3 => omega
+
 -- WireGuard's nonce for the counter `c`: four zero bytes and the counter's eight bytes,
 -- little-endian.
-mp def nonceOf (c : UInt64) (out : &mut Arr LE4 3) : Unit := do
+set_option mp.autoProve false in
+mp def nonceOf (c : UInt64) (out : &mut Arr LE4 3)
+    ensures Rfc8439.fieldBytes out' = wgNonceSpec c : Unit := do
   out[0] := ⟨#v[0, 0, 0, 0]⟩
   out[1] := ⟨#v[lowByte c, lowByte (c >>> 8), lowByte (c >>> 16), lowByte (c >>> 24)]⟩
   out[2] := ⟨#v[lowByte (c >>> 32), lowByte (c >>> 40), lowByte (c >>> 48), lowByte (c >>> 56)]⟩
 
+mp prove nonceOf by
+  mp_vcgen
+  mp_case post =>
+    simp [nonceOf.Post, wgNonceSpec, Rfc8439.fieldBytes, Rfc8439.leBytes, vector_toList_3]
+    simp [lowByte.Post, UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow] at *
+    refine ⟨h_lowByte, h_lowByte_2.trans (by omega), h_lowByte_3.trans (by omega),
+      h_lowByte_4.trans (by omega), h_lowByte_5.trans (by omega), h_lowByte_6.trans (by omega),
+      h_lowByte_7.trans (by omega), h_lowByte_8.trans (by omega)⟩
+  all_goals first | exact True.intro | simp_all
 
 -- Seal `pt` with the additional data `aad` under `key` and the counter `c` into the front of
 -- `out`, the plaintext's length and 16 bytes of tag: false when `out` has no room.
-public mp def sealMsg (key : &Arr (Secret UInt8) 32) (c : UInt64) (aad : &[UInt8]) (pt : &[Secret UInt8])
-    (out : &mut [UInt8]) : Bool := do
+set_option mp.autoProve false in
+public mp def sealMsg (key : &Arr (Secret UInt8) 32) (c : UInt64) (aad : &[UInt8])
+    (pt : &[Secret UInt8]) (out : &mut [UInt8])
+    requires aad.len ≤ Aead.maxLen ∧ pt.len ≤ Aead.maxLen ∧ pt.len + 16 ≤ out.len
+    ensures result = true → (out'.toList.take (pt.len + 16)).map UInt8.toNat =
+      Rfc8439.aeadSeal (key.toList.map UInt8.toNat) (wgNonceSpec c)
+        (aad.toList.map UInt8.toNat) (pt.toList.map UInt8.toNat) : Bool := do
   let mut kw : Arr (Secret LE4) 8 := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩,
     ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
   aeadKey (&key) (&mut kw)
@@ -168,11 +198,40 @@ public mp def sealMsg (key : &Arr (Secret UInt8) 32) (c : UInt64) (aad : &[UInt8
   | err _ => return false
   | ok _ => return true
 
+mp prove sealMsg by
+  mp_vcgen
+  all_goals
+    (try have := aad.bounded)
+    (try have := pt.bounded)
+    (try have := out.bounded)
+    (try simp only [sealMsg.Pre, sealMsg.Post, aeadKey.Post, nonceOf.Post,
+      aeadSeal.Post, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
+      Vector.length_toList, List.drop_zero, Nat.sub_zero, Nat.add_zero, Nat.zero_add,
+      and_self, ite_true, sizeMax] at *)
+    first | done | exact True.intro | omega | (simp_all; done) |
+      (intro h; simp at h) |
+      (intro _
+       obtain ⟨hn, hseal⟩ := h_aeadSeal _ ‹_ = ok _›
+       rw [h_aeadKey, h_nonceOf] at hseal
+       simp_all [List.map_take])
+
 -- Open `ct` with the tag `tag` and the additional data `aad` under `key` and the counter `c` into
 -- the front of `out`: false, with `out` as it was, when the tag does not hold or a length is
 -- wrong.
+set_option mp.autoProve false in
 public mp def openMsg (key : &Arr (Secret UInt8) 32) (c : UInt64) (aad : &[UInt8]) (ct : &[UInt8])
-    (tag : &[UInt8]) (out : &mut [Secret UInt8]) : Bool := do
+    (tag : &[UInt8]) (out : &mut [Secret UInt8])
+    requires aad.len ≤ Aead.maxLen ∧ ct.len ≤ Aead.maxLen ∧ tag.len = 16 ∧ ct.len ≤ out.len
+    ensures (result = true ↔
+        (Rfc8439.aeadOpen (key.toList.map UInt8.toNat) (wgNonceSpec c)
+          (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)
+          (tag.toList.map UInt8.toNat)).isSome) ∧
+      (result = true → ∃ pt,
+        Rfc8439.aeadOpen (key.toList.map UInt8.toNat) (wgNonceSpec c)
+          (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)
+          (tag.toList.map UInt8.toNat) = some pt ∧
+        (out'.toList.take ct.len).map UInt8.toNat = pt) ∧
+      (result = false → out'.toList = out.toList) : Bool := do
   let mut kw : Arr (Secret LE4) 8 := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩,
     ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
   aeadKey (&key) (&mut kw)
@@ -182,19 +241,79 @@ public mp def openMsg (key : &Arr (Secret UInt8) 32) (c : UInt64) (aad : &[UInt8
   | err _ => return false
   | ok _ => return true
 
+mp prove openMsg by
+  mp_vcgen
+  all_goals first
+    | exact True.intro
+    | (have := aad.bounded; have := ct.bounded; have := tag.bounded; have := out.bounded;
+       simp only [sizeMax] at *; omega)
+    | {
+        simp_all [openMsg.Pre, openMsg.Post, aeadKey.Post, nonceOf.Post, Aead.aeadOpen.Post,
+          Slice.len]
+        try omega
+        try {
+          refine ⟨_, rfl, ?_⟩
+          simp_all [List.map_take]
+        }
+        try { rcases h_aeadOpen.1 with h | h | h | h <;> first | (exfalso; omega) | exact h }
+      }
+
 /-! ## The handshake -/
+
+/-- Initial Noise chaining key for `Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s`. -/
+@[expose] public def chainStartCkSpec : List Nat :=
+  Rfc7693.hash ("Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s".toList.map Char.toNat)
+
+/-- Initial Noise transcript hash for responder static public key `peer`. -/
+@[expose] public def chainStartHSpec (peer : List Nat) : List Nat :=
+  let h0 := Rfc7693.hash
+    (chainStartCkSpec ++ "WireGuard v1 zx2c4 Jason@zx2c4.com".toList.map Char.toNat)
+  Rfc7693.hash (h0 ++ peer)
+
+/-- Whether a key is all zeros. -/
+@[expose] public def isZeroBytes (k : List Nat) : Bool :=
+  k.all (· == 0)
 
 -- The chaining key and the hash every handshake starts from: the hash of the construction's name,
 -- and the hash of that, the protocol's identifier and the responder's public key `peer`.
-public mp def chainStart (peer : &Arr UInt8 32) (ck : &mut Arr UInt8 32) (h : &mut Arr UInt8 32) :
-    Unit := do
+set_option mp.autoProve false in
+public mp def chainStart (peer : &Arr UInt8 32) (ck : &mut Arr UInt8 32) (h : &mut Arr UInt8 32)
+    ensures ck'.toList.map UInt8.toNat = chainStartCkSpec ∧
+      h'.toList.map UInt8.toNat = chainStartHSpec (peer.toList.map UInt8.toNat) : Unit := do
   let construction : Arr UInt8 37 := "Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s"
   Blake2s.hash (&construction[0...<37]) (&mut ck)
   let ident : Arr UInt8 34 := "WireGuard v1 zx2c4 Jason@zx2c4.com"
-  for i in 0...<32 do
+  for i in 0...<32 invariant pref _ =>
+      ∀ j (hj : j < 32), j < pref.length → h'[j] = ck[j] do
     h[i] := ck[i]
   Blake2s.mixHash (&mut h) (&ident[0...<34])
   Blake2s.mixHash (&mut h) (&peer[0...<32])
+
+mp prove chainStart by
+  mp_vcgen
+  mp_case loop_entry =>
+    exfalso; (try simp only [List.length_nil] at *); omega
+  mp_case loop_step =>
+    have := Range.split_usize hsplit
+    intro j hj hl
+    (try simp only [List.length_append, List.length_singleton] at hl)
+    rw [Vector.getElem_set]
+    split
+    · subst_vars; rfl
+    · exact hinv j hj (by omega)
+  mp_case loop_exit =>
+    first
+      | (simp only [sizeMax]; omega)
+      | ((try simp only [chainStart.Post, chainStartCkSpec, chainStartHSpec, length_range_usize] at *)
+         have hvec : _ = _ := Vector.ext fun j hj => hinv j hj hj
+         simp_all [Blake2s.hash.Post, Blake2s.mixHash.Post])
+  all_goals
+    (try have := Range.split_usize ‹_ = _ ++ _ :: _›)
+    (try simp only [chainStart.Pre, Blake2s.hash.Pre, Blake2s.mixHash.Pre,
+      Slice.len, Nat.zero_add, Nat.sub_zero, List.drop_zero, and_self, ite_true,
+      sizeMax] at *)
+    first | done | exact True.intro | decide | omega |
+      simp_all [Vector.length_toList]
 
 /-- The pure specification of `labelKey`: BLAKE2s of `label ++ pub`. -/
 @[expose] public def labelKeySpec (label : List Nat) (pub : List UInt8) : List Nat :=
@@ -320,10 +439,38 @@ mp prove mac1 by
     | (simp_all [mac1.Pre, mac1.Post, mac1Spec, mac1Key.Post, Blake2s.mac.Pre, Blake2s.mac.Post,
          Slice.len, sizeMax]; all_goals omega)
 
+public theorem isZero_bytes_true {v : Vector UInt8 32} (h : ∀ i (hi : i < 32), v[i] = 0) :
+    isZeroBytes (v.toList.map UInt8.toNat) = true := by
+  simp only [isZeroBytes, List.all_eq_true, List.mem_map, beq_iff_eq, forall_exists_index,
+    and_imp, forall_apply_eq_imp_iff₂]
+  intro x hx
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+  simp [Vector.getElem_toList, h i (by simpa using hi)]
+
+public theorem isZero_bytes_false {v : Vector UInt8 32} (h : ∃ i, ∃ (hi : i < 32), ¬ v[i] = 0) :
+    isZeroBytes (v.toList.map UInt8.toNat) = false := by
+  simp only [isZeroBytes, List.all_eq_true, List.mem_map, beq_iff_eq, forall_exists_index,
+    and_imp, forall_apply_eq_imp_iff₂, Bool.eq_false_iff, ne_eq]
+  intro h_all
+  obtain ⟨i, hi, hne⟩ := h
+  have hmem : v[i] ∈ v.toList := by
+    rw [← Vector.getElem_toList]
+    exact List.getElem_mem (by simp [hi])
+  exact hne (UInt8.toNat_inj.mp (by simpa using h_all v[i] hmem))
+
 -- Mix the shared secret of `priv` and `pub` into the chaining key `ck`, and give the key of the
 -- next AEAD in `k`: false, with `ck` and `k` as they were, when the shared secret is zero.
+set_option mp.autoProve false in
 public mp def mixDh (ck : &mut Arr (Secret UInt8) 32) (k : &mut Arr (Secret UInt8) 32)
-    (priv : &Arr (Secret UInt8) 32) (pub : &Arr UInt8 32) : Bool := do
+    (priv : &Arr (Secret UInt8) 32) (pub : &Arr UInt8 32)
+    ensures (result = true ↔
+        isZeroBytes (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (pub.toList.map UInt8.toNat)) =
+          false) ∧
+      (result = true →
+        [ck'.toList.map UInt8.toNat, k'.toList.map UInt8.toNat] =
+          Rfc7693.kdf (ck.toList.map UInt8.toNat)
+            (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (pub.toList.map UInt8.toNat)) 2) ∧
+      (result = false → ck' = ck ∧ k' = k) : Bool := do
   let mut dh : Arr (Secret UInt8) 32 := .replicate _ 0
   x25519 (&mut dh) (&priv) (&pub)
   if isZero (&dh) then
@@ -331,6 +478,51 @@ public mp def mixDh (ck : &mut Arr (Secret UInt8) 32) (k : &mut Arr (Secret UInt
   let prev : Arr (Secret UInt8) 32 := ck
   kdf2 (&prev) (&dh[0...<32]) (&mut ck) (&mut k)
   return true
+
+private theorem mixDh_then_helper {ck k priv pub dh : Vector UInt8 32}
+    (hx : dh.toList.map UInt8.toNat =
+      Rfc7748.x25519 (priv.toList.map UInt8.toNat) (pub.toList.map UInt8.toNat))
+    (hz : ∀ i (hi : i < 32), dh[i] = 0) :
+    mixDh.Post ck k priv pub false ck k := by
+  have htrue : isZeroBytes
+      (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (pub.toList.map UInt8.toNat)) = true := by
+    rw [← hx]; exact isZero_bytes_true hz
+  exact ⟨by simp [htrue], fun h => by simp at h, fun _ => ⟨rfl, rfl⟩⟩
+
+private theorem mixDh_else_helper {ck k priv pub dh ck' k' : Vector UInt8 32}
+    (hx : dh.toList.map UInt8.toNat =
+      Rfc7748.x25519 (priv.toList.map UInt8.toNat) (pub.toList.map UInt8.toNat))
+    (hnz : ∃ i, ∃ (hi : i < 32), ¬ dh[i] = 0)
+    (hkdf : [ck'.toList.map UInt8.toNat, k'.toList.map UInt8.toNat] =
+      Rfc7693.kdf (ck.toList.map UInt8.toNat) (dh.toList.map UInt8.toNat) 2) :
+    mixDh.Post ck k priv pub true ck' k' := by
+  have hfalse : isZeroBytes
+      (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (pub.toList.map UInt8.toNat)) = false := by
+    rw [← hx]; exact isZero_bytes_false hnz
+  exact ⟨by simp [hfalse], fun _ => by rw [← hx]; exact hkdf, fun h => by simp at h⟩
+
+mp prove mixDh by
+  mp_vcgen
+  mp_case post.then =>
+    simp only [x25519.Post, isZero.Post] at h_x25519 h_isZero
+    exact mixDh_then_helper h_x25519 fun i hi => by
+      have h2 := (decide_eq_true_eq.mp (h_isZero.symm.trans h_then)) i hi
+      rwa [getElem!_pos _ i hi] at h2
+  mp_case post.else =>
+    first
+      | (simp only [sizeMax]; omega)
+      | (simp only [x25519.Post, isZero.Post, kdf2.Post, Nat.sub_zero] at *
+         refine mixDh_else_helper h_x25519 ?_ ?_
+         · have h2 := decide_eq_false_iff_not.mp (h_isZero.symm.trans (Bool.eq_false_iff.mpr h_else))
+           exact Classical.byContradiction fun h_none => h2 fun i hi => by
+             rw [getElem!_pos _ i hi]
+             exact Classical.byContradiction fun hne => h_none ⟨i, hi, hne⟩
+         · rw [‹x.toList = _›] at h_kdf2
+           exact h_kdf2)
+  all_goals (
+    (try simp only [mixDh.Pre, x25519.Pre, isZero.Pre, kdf2.Pre, Slice.len] at *)
+    (try (rw [‹x.toList = _›]; simp))
+    first | done | exact True.intro | omega)
 
 /-! ## The lengths of the messages -/
 

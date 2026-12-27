@@ -131,7 +131,7 @@ theorem quiet_poll {e : Event} (h : e.call.name = .cfn "mp_poll") : Quiet e :=
 -- of `poll` in `fds`.
 set_option mp.autoProve false in
 mp def pollBoth (iface : &Iface) (fds : &mut Arr UInt8 16) (wait : UInt64)
-    ensures Trace.Always Quiet events : Unit := do
+    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Unit := do
   fds := #v[lowByte iface.udp, lowByte (iface.udp >>> 8), lowByte (iface.udp >>> 16),
     lowByte (iface.udp >>> 24), 1, 0, 0, 0, lowByte iface.dev, lowByte (iface.dev >>> 8),
     lowByte (iface.dev >>> 16), lowByte (iface.dev >>> 24), 1, 0, 0, 0]
@@ -150,13 +150,18 @@ mp prove pollBoth by
     | ((try simp only [pollBoth.Pre, pollBoth.Post, sizeMax] at *)
        (try mp_split_hyps)
        first | done | exact True.intro | omega |
-         grind [Trace.always_cons, Trace.always_nil, quiet_poll])
+         grind [NoTunWrite, noTunWrite_of_ne, Trace.always_cons, Trace.always_nil, quiet_poll])
+
+private theorem eq_append_trans {α : Type} {a b c x y : List α}
+    (h2 : c = b ++ y) (h1 : b = a ++ x) : c = a ++ (x ++ y) := by
+  rw [h2, h1, List.append_assoc]
 
 -- Receive the next datagram into `rx` and count it: its length, or a negative number when none
 -- was waiting or every count is used.
 set_option mp.autoProve false in
 mp def receiveNext (iface : &mut Iface) (rx : &mut Rx)
-    ensures ∀ peers, protocol.run (view iface rx peers) events = some (view iface' rx' peers) :
+    ensures iface'.routes = iface.routes ∧ (∀ e ∈ events, NoTunWrite e) ∧
+      ∀ peers, protocol.run (view iface rx peers) events = some (view iface' rx' peers) :
     Int64 := do
   if iface.recvs == 0xFFFFFFFFFFFFFFFF then
     return -1
@@ -182,28 +187,40 @@ mp prove receiveNext by
     | done
     | exact True.intro
     | omega
-    | (refine ⟨[], (List.append_nil world).symm, fun _ => rfl⟩)
+    | (refine ⟨[], (List.append_nil world).symm, rfl, ?_, fun _ => rfl⟩
+       intro _ h; cases h)
     | (mp_admitted_args
        (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
          Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
          Bool.and_eq_true, receiveNext.sig, receive.sig] at *)
        (try simp only [receiveNext.Pre, receiveNext.Post, receive.Pre, receive.Post] at *)
        (try mp_split_hyps)
-       first | done | exact True.intro | omega |
-         grind [protocol_run_recv, toNat_succ, view, ctxOf, lastOf])
+       (try simp only [and_true, true_and])
+       first | done | exact True.intro | exact PUnit.unit | omega |
+         (refine ⟨_, ‹_ = world ++ _›, ?_, ?_⟩
+          · intro _ h
+            simp only [‹_ = [_]›, List.mem_singleton] at h
+            subst h
+            exact noTunWrite_of_ne (by simp_all)
+          · intro peers
+            grind [protocol_run_recv, toNat_succ, view, ctxOf, lastOf]) |
+         (exfalso; grind))
 
 private theorem protocol_run_append {s₁ s₂ s₃ : Phase} {e₁ e₂ : List Event}
     (h₁ : protocol.run s₁ e₁ = some s₂) (h₂ : protocol.run s₂ e₂ = some s₃) :
     protocol.run s₁ (e₁ ++ e₂) = some s₃ := by
   simp [Trace.Monitor.run_append, h₁, h₂]
 
+private theorem cast_sizeMax : ((2 ^ 32 - 1 : Nat) : Int) = 4294967295 := rfl
+
 -- Receive one datagram and take it: false when none was waiting.
 set_option mp.autoProve false in
 mp def netOnce (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16)
     (peerKeys : &mut Arr PeerKeys 16) (bufs : &mut Bufs)
     requires AllInv peers
-    ensures AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface' rx' peers') : Bool := do
+    ensures iface'.routes = iface.routes ∧ AllInv peers' ∧
+      protocol.run (view iface rx peers) events = some (view iface' rx' peers') ∧
+      (∀ e ∈ events, TunEvent iface.routes e) ∧ AllStampMono peers peers' : Bool := do
   let n := receiveNext (&mut iface) (&mut rx)
   if n < 0 || n > 2048 then
     return false
@@ -247,8 +264,32 @@ mp prove netOnce by
             Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.Scalar.size,
             Bool.and_eq_true, Millipede.Data.toVal_usize, netOnce.sig, receiveNext.sig,
             takeDatagram.sig] at *)
-          first | done | exact True.intro | omega |
-            grind [view, ctxOf, protocol_run_append, List.append_nil, List.append_assoc]))
+          (try simp only [and_true, true_and])
+          (try repeat' apply And.intro)
+          all_goals
+            first | done | exact True.intro | exact PUnit.unit | omega | rfl |
+              (change _ ≤ _; grind) | (change _ < _; grind) |
+              (have _h_lt : _ < 2 ^ ctx.width.bits := Nat.lt_of_lt_of_le (by omega)
+                ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›; simp [_h_lt]) |
+              assumption |
+              (constructor
+               refine ⟨?_, ?_⟩
+               · first | exact ‹_ = world ++ _› | (apply eq_append_trans <;> assumption)
+               · repeat' apply And.intro
+                 all_goals
+                   first
+                   | assumption
+                   | exact allStampMono_refl _
+                   | (change _ = _; grind [Wg.Iface])
+                   | (exact ‹∀ p, protocol.run _ _ = some _› peers)
+                   | (exact protocol_run_append (‹∀ p, protocol.run _ _ = some _› peers)
+                        ‹protocol.run _ _ = some _›)
+                   | (intro e he; exact tunEvent_of_noTunWrite (‹∀ e ∈ _, NoTunWrite e› e he))
+                   | (intro e he; rcases List.mem_append.mp he with he1 | he2
+                      · exact tunEvent_of_noTunWrite (‹∀ e ∈ _, NoTunWrite e› e he1)
+                      · have h_r : _ = iface.routes := ‹_ = iface.routes›
+                        rw [← h_r]; exact ‹∀ e ∈ _, TunEvent _ e› e he2)) |
+              (grind)))
 
 -- Read one packet from the device and send it to the peer the routing table gives its destination
 -- to, or ask that peer for a handshake when no session can carry it: false when none was waiting.
@@ -257,7 +298,8 @@ mp def devOnce (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
     (peerKeys : &Arr PeerKeys 16) (bufs : &mut Bufs)
     requires AllInv peers
     ensures AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface rx peers') : Bool := do
+      protocol.run (view iface rx peers) events = some (view iface rx peers') ∧
+      (∀ e ∈ events, NoTunWrite e) ∧ AllStampMono peers peers' : Bool := do
   let r := readDev iface.dev (&mut bufs.pkt)
   if r < 0 || r > 2048 then
     return false
@@ -309,19 +351,43 @@ mp prove devOnce by
             Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.Scalar.size,
             Bool.and_eq_true, Millipede.Data.toVal_usize, devOnce.sig, readDev.sig,
             sendFor.sig] at *)
-          first | done | exact True.intro | omega |
-            grind [protocol_run_quiet, protocol_run_append, List.append_nil, List.append_assoc]))
+          (try simp only [and_true, true_and])
+          (try repeat' apply And.intro)
+          all_goals
+            first | done | exact True.intro | exact PUnit.unit | omega | rfl | (dsimp only; omega) |
+              (exact Nat.succ_le_of_lt (by omega)) |
+              (have _h_lt : _ < 2 ^ ctx.width.bits := Nat.lt_of_lt_of_le (by omega)
+                ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›; simp [_h_lt]) |
+              assumption |
+              (constructor
+               refine ⟨?_, ?_⟩
+               · first | exact ‹_ = world ++ _› | (apply eq_append_trans <;> assumption)
+               · repeat' apply And.intro
+                 all_goals
+                   first
+                   | assumption
+                   | exact allStampMono_refl _
+                   | (exact protocol_run_quiet ‹Trace.Always Quiet _›)
+                   | (rw [Trace.Monitor.run_append, protocol_run_quiet ‹Trace.Always Quiet _›]
+                      exact ‹protocol.run _ _ = some _›)
+                   | (intro e he; exact ‹Trace.Always NoTunWrite _› e he)
+                   | (intro e he; rcases List.mem_append.mp he with he1 | he2
+                      · exact ‹Trace.Always NoTunWrite _› e he1
+                      · exact ‹∀ e ∈ _, NoTunWrite e› e he2)) |
+              (grind)))
 
 -- Take up to 32 datagrams from the socket when `poll` found it readable.
 set_option mp.autoProve false in
 mp def drainNet (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16)
     (peerKeys : &mut Arr PeerKeys 16) (bufs : &mut Bufs)
     requires AllInv peers
-    ensures AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface' rx' peers') : Unit := do
+    ensures iface'.routes = iface.routes ∧ AllInv peers' ∧
+      protocol.run (view iface rx peers) events = some (view iface' rx' peers') ∧
+      (∀ e ∈ events, TunEvent iface.routes e) ∧ AllStampMono peers peers' : Unit := do
   let mut more := bufs.fds[6] != 0 || bufs.fds[7] != 0
-  for _ in 0...<32 invariant _ _ => AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface' rx' peers') do
+  for _ in 0...<32 invariant _ _ => iface'.routes = iface.routes ∧ AllInv peers' ∧
+      protocol.run (view iface rx peers) events = some (view iface' rx' peers') ∧
+      (∀ e ∈ events, TunEvent iface.routes e) ∧ AllStampMono peers peers' do
     if more then
       more := netOnce (&mut iface) (&mut rx) (&mut peers) (&mut peerKeys) (&mut bufs)
 
@@ -344,20 +410,52 @@ mp prove drainNet by
     | exact True.intro
     | omega
     | ((try mp_split_hyps)
-       (try simp only [drainNet.Pre, drainNet.Post, netOnce.Pre, netOnce.Post] at *)
+       (try simp only [drainNet.Pre, drainNet.Post, netOnce.Pre, netOnce.Post, true_and] at *)
        (try mp_split_hyps)
+       (try simp only [and_true])
        first | done | exact True.intro | omega |
-         (refine ⟨by assumption, [], (List.append_nil world).symm, rfl⟩) |
-         (refine ⟨[], (List.append_nil world).symm, by assumption, rfl⟩) |
-         (refine ⟨_, ‹_ = world ++ _›, ‹AllInv _›, ?_⟩
-          rw [List.append_nil]
-          exact ‹protocol.run _ _ = some _›) |
+         (refine ⟨⟨by assumption, allStampMono_refl _⟩, [], (List.append_nil world).symm,
+            Trace.Monitor.run_nil _ _, ?_⟩
+          intro _ h; cases h) |
+         (refine ⟨[], (List.append_nil world).symm, rfl, by assumption, Trace.Monitor.run_nil _ _,
+            ?_, allStampMono_refl _⟩
+          intro _ h; cases h) |
+         (refine ⟨_, ‹_ = world ++ _›, ‹_ = iface.routes›, ?_, ?_,
+            ‹∀ e ∈ _, TunEvent _ e›, ‹AllStampMono _ _›⟩
+          · assumption
+          · rw [List.append_nil]
+            exact ‹protocol.run _ _ = some _›) |
          (mp_admitted_args
           (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
             Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
             Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, drainNet.sig, netOnce.sig] at *)
-          first | done | exact True.intro | omega |
-            grind [Trace.Monitor.run_nil, protocol_run_append, List.append_nil, List.append_assoc]))
+          (try simp only [and_true])
+          (try repeat' apply And.intro)
+          all_goals
+            first | done | exact True.intro | omega | assumption |
+              exact allStampMono_refl _ |
+              (exact allStampMono_trans ‹AllStampMono peers _› ‹AllStampMono _ _›) |
+              (exfalso; simp only [sizeMax_eq] at *; omega; done) |
+              (change _ = _; grind) |
+              (constructor
+               refine ⟨?_, ?_⟩
+               · first | exact (List.append_nil world).symm | assumption |
+                   (apply eq_append_trans <;> assumption)
+               · repeat' apply And.intro
+                 all_goals
+                   first
+                   | assumption
+                   | exact allStampMono_refl _
+                   | exact allStampMono_trans ‹AllStampMono peers _› ‹AllStampMono _ _›
+                   | exact protocol_run_append ‹protocol.run _ _ = some _› ‹protocol.run _ _ = some _›
+                   | (rw [List.append_nil]; exact ‹protocol.run _ _ = some _›)
+                   | exact Trace.Monitor.run_nil _ _
+                   | (intro _ h; cases h)
+                   | (intro e he; rcases List.mem_append.mp he with he1 | he2
+                      · exact ‹∀ e ∈ _, TunEvent iface.routes e› e he1
+                      · have h_r : _ = iface.routes := ‹_ = iface.routes›
+                        rw [← h_r]; exact ‹∀ e ∈ _, TunEvent _ e› e he2)
+                   | (change _ = _; grind [Wg.Iface]))))
 
 -- Take up to 32 packets from the device when `poll` found it readable.
 set_option mp.autoProve false in
@@ -365,10 +463,12 @@ mp def drainDev (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
     (peerKeys : &Arr PeerKeys 16) (bufs : &mut Bufs)
     requires AllInv peers
     ensures AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do
+      protocol.run (view iface rx peers) events = some (view iface rx peers') ∧
+      (∀ e ∈ events, NoTunWrite e) ∧ AllStampMono peers peers' : Unit := do
   let mut more := bufs.fds[14] != 0 || bufs.fds[15] != 0
   for _ in 0...<32 invariant _ _ => AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface rx peers') do
+      protocol.run (view iface rx peers) events = some (view iface rx peers') ∧
+      (∀ e ∈ events, NoTunWrite e) ∧ AllStampMono peers peers' do
     if more then
       more := devOnce (&iface) (&rx) (&mut peers) (&peerKeys) (&mut bufs)
 
@@ -394,17 +494,46 @@ mp prove drainDev by
        (try simp only [drainDev.Pre, drainDev.Post, devOnce.Pre, devOnce.Post] at *)
        (try mp_split_hyps)
        first | done | exact True.intro | omega |
-         (refine ⟨by assumption, [], (List.append_nil world).symm, rfl⟩) |
-         (refine ⟨[], (List.append_nil world).symm, by assumption, rfl⟩) |
-         (refine ⟨_, ‹_ = world ++ _›, ‹AllInv _›, ?_⟩
-          rw [List.append_nil]
-          exact ‹protocol.run _ _ = some _›) |
+         (refine ⟨⟨by assumption, allStampMono_refl _⟩, [], (List.append_nil world).symm,
+            Trace.Monitor.run_nil _ _, ?_⟩
+          intro _ h; cases h) |
+         (refine ⟨[], (List.append_nil world).symm, by assumption, Trace.Monitor.run_nil _ _,
+            ?_, allStampMono_refl _⟩
+          intro _ h; cases h) |
+         (refine ⟨_, ‹_ = world ++ _›, ?_, ?_, ‹∀ e ∈ _, NoTunWrite e›,
+            ‹AllStampMono _ _›⟩
+          · assumption
+          · rw [List.append_nil]
+            exact ‹protocol.run _ _ = some _›) |
          (mp_admitted_args
           (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
             Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
             Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, drainDev.sig, devOnce.sig] at *)
-          first | done | exact True.intro | omega |
-            grind [Trace.Monitor.run_nil, protocol_run_append, List.append_nil, List.append_assoc]))
+          (try repeat' apply And.intro)
+          all_goals
+            first | done | exact True.intro | omega | assumption |
+              exact allStampMono_refl _ |
+              (exact allStampMono_trans ‹AllStampMono peers _› ‹AllStampMono _ _›) |
+              (exfalso; simp only [sizeMax_eq] at *; omega; done) |
+              (change _ = _; grind) |
+              (constructor
+               refine ⟨?_, ?_⟩
+               · first | exact (List.append_nil world).symm | assumption |
+                   (apply eq_append_trans <;> assumption)
+               · repeat' apply And.intro
+                 all_goals
+                   first
+                   | assumption
+                   | exact allStampMono_refl _
+                   | exact allStampMono_trans ‹AllStampMono peers _› ‹AllStampMono _ _›
+                   | exact protocol_run_append ‹protocol.run _ _ = some _› ‹protocol.run _ _ = some _›
+                   | (rw [List.append_nil]; exact ‹protocol.run _ _ = some _›)
+                   | exact Trace.Monitor.run_nil _ _
+                   | (intro _ h; cases h)
+                   | (intro e he; rcases List.mem_append.mp he with he1 | he2
+                      · exact ‹∀ e ∈ _, NoTunWrite e› e he1
+                      · exact ‹∀ e ∈ _, NoTunWrite e› e he2)
+                   | (change _ = _; grind [Wg.Iface]))))
 
 -- Run the timers of the peers of the configuration.
 set_option mp.autoProve false in
@@ -412,9 +541,11 @@ mp def runTimers (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
     (peerKeys : &mut Arr PeerKeys 16) (bufs : &mut Bufs)
     requires AllInv peers
     ensures AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do
+      protocol.run (view iface rx peers) events = some (view iface rx peers') ∧
+      (∀ e ∈ events, NoTunWrite e) ∧ AllStampMono peers peers' : Unit := do
   for k in 0...<16 invariant _ _ => AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface rx peers') do
+      protocol.run (view iface rx peers) events = some (view iface rx peers') ∧
+      (∀ e ∈ events, NoTunWrite e) ∧ AllStampMono peers peers' do
     if k.toUInt64 < iface.peers then
       timersFor (&iface) (&rx) (&mut peers) (&mut peerKeys) k (&mut bufs)
 
@@ -441,23 +572,53 @@ mp prove runTimers by
          Scalar.toNat_usize] at *)
        (try mp_split_hyps)
        first | done | exact True.intro | omega |
-         (refine ⟨by assumption, [], (List.append_nil world).symm, rfl⟩) |
-         (refine ⟨[], (List.append_nil world).symm, by assumption, rfl⟩) |
-         (refine ⟨_, ‹_ = world ++ _›, ‹AllInv _›, ?_⟩
-          rw [List.append_nil]
-          exact ‹protocol.run _ _ = some _›) |
+         (refine ⟨⟨by assumption, allStampMono_refl _⟩, [], (List.append_nil world).symm,
+            Trace.Monitor.run_nil _ _, ?_⟩
+          intro _ h; cases h) |
+         (refine ⟨[], (List.append_nil world).symm, by assumption, Trace.Monitor.run_nil _ _,
+            ?_, allStampMono_refl _⟩
+          intro _ h; cases h) |
+         (refine ⟨_, ‹_ = world ++ _›, ?_, ?_, ‹∀ e ∈ _, NoTunWrite e›,
+            ‹AllStampMono _ _›⟩
+          · assumption
+          · rw [List.append_nil]
+            exact ‹protocol.run _ _ = some _›) |
          (mp_admitted_args
           have := Millipede.Effect.pow_bits_ge ctx.width
           (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
             Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
             Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.Scalar.size,
             Bool.and_eq_true, Millipede.Data.toVal_usize, runTimers.sig, timersFor.sig] at *)
-          first | done | exact True.intro | omega |
-            grind [Trace.Monitor.run_nil, protocol_run_append, List.append_nil, List.append_assoc]))
+          (try repeat' apply And.intro)
+          all_goals
+            first | done | exact True.intro | omega | assumption |
+              exact allStampMono_refl _ |
+              (exact allStampMono_trans ‹AllStampMono peers _› ‹AllStampMono _ _›) |
+              (exfalso; simp only [sizeMax_eq] at *; omega; done) |
+              (change _ = _; grind) |
+              (constructor
+               refine ⟨?_, ?_⟩
+               · first | exact (List.append_nil world).symm | assumption |
+                   (apply eq_append_trans <;> assumption)
+               · repeat' apply And.intro
+                 all_goals
+                   first
+                   | assumption
+                   | exact allStampMono_refl _
+                   | exact allStampMono_trans ‹AllStampMono peers _› ‹AllStampMono _ _›
+                   | exact protocol_run_append ‹protocol.run _ _ = some _› ‹protocol.run _ _ = some _›
+                   | (rw [List.append_nil]; exact ‹protocol.run _ _ = some _›)
+                   | exact Trace.Monitor.run_nil _ _
+                   | (intro _ h; cases h)
+                   | (intro e he; rcases List.mem_append.mp he with he1 | he2
+                      · exact ‹∀ e ∈ _, NoTunWrite e› e he1
+                      · exact ‹∀ e ∈ _, NoTunWrite e› e he2)
+                   | (change _ = _; grind [Wg.Iface]))))
 
 -- Exit with 0 when `poll` reports in its record of the device that the device is closed.
 set_option mp.autoProve false in
-mp def exitIfClosed (fds : &Arr UInt8 16) ensures Trace.Always Quiet events : Unit := do
+mp def exitIfClosed (fds : &Arr UInt8 16)
+    ensures Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Unit := do
   if (fds[14] &&& 0x38) != 0 then
     let what : Arr UInt8 15 := "device closed  "
     fail (&what[0...<13]) 0
@@ -494,7 +655,8 @@ mp prove exitIfClosed by
 -- function given the table, for the reason `takeDatagram` gives.
 set_option mp.autoProve false in
 mp def wake (iface : &mut Iface) (peers : &Arr Peer 16) (fds : &mut Arr UInt8 16)
-    ensures iface'.recvs = iface.recvs ∧ Trace.Always Quiet events : Unit := do
+    ensures iface'.recvs = iface.recvs ∧ iface'.routes = iface.routes ∧
+      Trace.Always Quiet events ∧ Trace.Always NoTunWrite events : Unit := do
   let mut wait : UInt64 := 10000
   for k in 0...<16 do
     if k.toUInt64 < iface.peers then
@@ -552,15 +714,16 @@ mp prove wake by
             Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, wake.sig, pollBoth.sig,
             exitIfClosed.sig, readClock.sig] at *)
           first | done | exact True.intro | omega |
-            grind [Trace.always_append, List.append_assoc]))
+            grind [NoTunWrite, noTunWrite_of_ne, Trace.always_append, List.append_assoc]))
 
 -- Take what is waiting and run the timers.
 set_option mp.autoProve false in
 mp def serve (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16)
     (peerKeys : &mut Arr PeerKeys 16) (bufs : &mut Bufs)
     requires AllInv peers
-    ensures AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface' rx' peers') : Unit := do
+    ensures iface'.routes = iface.routes ∧ AllInv peers' ∧
+      protocol.run (view iface rx peers) events = some (view iface' rx' peers') ∧
+      (∀ e ∈ events, TunEvent iface.routes e) ∧ AllStampMono peers peers' : Unit := do
   drainNet (&mut iface) (&mut rx) (&mut peers) (&mut peerKeys) (&mut bufs)
   drainDev (&iface) (&rx) (&mut peers) (&peerKeys) (&mut bufs)
   runTimers (&iface) (&rx) (&mut peers) (&mut peerKeys) (&mut bufs)
@@ -609,14 +772,38 @@ mp prove serve by
             Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
             Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, serve.sig, drainNet.sig,
             drainDev.sig, runTimers.sig] at *)
+          (try simp only [and_true])
           first | done | exact True.intro | omega |
-            grind [protocol_run_append, List.append_assoc]))
+            (constructor
+             refine ⟨?_, ?_⟩
+             · apply eq_append_trans
+               · assumption
+               · apply eq_append_trans <;> assumption
+             · refine ⟨‹_ = iface.routes›, ?_, ?_, ?_, ?_⟩
+               · assumption
+               · apply protocol_run_append
+                 · apply protocol_run_append <;> assumption
+                 · assumption
+               · intro e he
+                 rcases List.mem_append.mp he with he12 | he3
+                 · rcases List.mem_append.mp he12 with he1 | he2
+                   · exact ‹∀ e ∈ _, TunEvent _ e› e he1
+                   · have h_r : _ = iface.routes := ‹_ = iface.routes›
+                     rw [← h_r]
+                     exact tunEvent_of_noTunWrite (‹∀ e ∈ _, NoTunWrite e› e he2)
+                 · have h_r : _ = iface.routes := ‹_ = iface.routes›
+                   rw [← h_r]
+                   exact tunEvent_of_noTunWrite (‹∀ e ∈ _, NoTunWrite e› e he3)
+               · exact allStampMono_trans ‹AllStampMono peers _›
+                   (allStampMono_trans ‹AllStampMono _ _› ‹AllStampMono _ _›))))
 
 -- Wait for the socket, the device or the next timer, read the clock, take what is waiting and run
 -- the timers.
 set_option mp.autoProve false in
 public mp def wgStep (r : &mut WgRoot) requires AllInv r.peers
-    ensures AllInv r'.peers ∧ protocol.run (phaseOf r) events = some (phaseOf r') : Unit := do
+    ensures r'.iface.routes = r.iface.routes ∧ AllInv r'.peers ∧
+      protocol.run (phaseOf r) events = some (phaseOf r') ∧
+      (∀ e ∈ events, TunEvent r.iface.routes e) ∧ AllStampMono r.peers r'.peers : Unit := do
   wake (&mut r.iface) (&r.peers) (&mut r.bufs.fds)
   serve (&mut r.iface) (&mut r.rx) (&mut r.peers) (&mut r.peerKeys) (&mut r.bufs)
 
@@ -655,8 +842,26 @@ mp prove wgStep by
             Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
             Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, wgStep.sig, wake.sig,
             serve.sig] at *)
+          (try simp only [and_true])
           first | done | exact True.intro | omega |
-            grind [phaseOf, view, ctxOf, protocol_run_quiet, protocol_run_append]))
+            (constructor
+             refine ⟨?_, ?_⟩
+             · apply eq_append_trans <;> assumption
+             · refine ⟨Eq.trans (by assumption) (by assumption), ?_, ?_, ?_, ‹AllStampMono _ _›⟩
+               · assumption
+               · rw [Trace.Monitor.run_append]
+                 have hq : ∀ i : Iface, i.recvs = r.iface.recvs →
+                     (protocol.run (phaseOf r) _) = some (view i r.rx r.peers) := fun i hi => by
+                   simp only [phaseOf, view, ctxOf, hi]
+                   exact protocol_run_quiet ‹Trace.Always Quiet _›
+                 rw [hq _ ‹_ = r.iface.recvs›]
+                 exact ‹protocol.run _ _ = some _›
+               · intro e he
+                 rcases List.mem_append.mp he with he1 | he2
+                 · exact tunEvent_of_noTunWrite (‹Trace.Always NoTunWrite _› e he1)
+                 · have h_r : _ = r.iface.routes := ‹_ = r.iface.routes›
+                   rw [← h_r]
+                   exact ‹∀ e ∈ _, TunEvent _ e› e he2)))
 
 -- Send the first initiation to every peer of the configuration with an endpoint.
 set_option mp.autoProve false in
@@ -664,9 +869,11 @@ mp def initiateAll (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16)
     (peerKeys : &mut Arr PeerKeys 16) (bufs : &mut Bufs)
     requires AllInv peers
     ensures AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do
+      protocol.run (view iface rx peers) events = some (view iface rx peers') ∧
+      (∀ e ∈ events, NoTunWrite e) : Unit := do
   for k in 0...<16 invariant _ _ => AllInv peers' ∧
-      protocol.run (view iface rx peers) events = some (view iface rx peers') do
+      protocol.run (view iface rx peers) events = some (view iface rx peers') ∧
+      (∀ e ∈ events, NoTunWrite e) do
     if k.toUInt64 < iface.peers then
       initiateFor (&iface) (&rx) (&mut peers) (&mut peerKeys) k (&mut bufs)
 
@@ -693,19 +900,45 @@ mp prove initiateAll by
          Scalar.toNat_usize] at *)
        (try mp_split_hyps)
        first | done | exact True.intro | omega |
-         (refine ⟨by assumption, [], (List.append_nil world).symm, rfl⟩) |
-         (refine ⟨[], (List.append_nil world).symm, by assumption, rfl⟩) |
-         (refine ⟨_, ‹_ = world ++ _›, ‹AllInv _›, ?_⟩
-          rw [List.append_nil]
-          exact ‹protocol.run _ _ = some _›) |
+         (refine ⟨by assumption, [], (List.append_nil world).symm, Trace.Monitor.run_nil _ _, ?_⟩
+          intro _ h; cases h) |
+         (refine ⟨[], (List.append_nil world).symm, by assumption, Trace.Monitor.run_nil _ _, ?_⟩
+          intro _ h; cases h) |
+         (refine ⟨_, ‹_ = world ++ _›, ?_, ?_, ‹∀ e ∈ _, NoTunWrite e›⟩
+          · assumption
+          · rw [List.append_nil]
+            exact ‹protocol.run _ _ = some _›) |
          (mp_admitted_args
           have := Millipede.Effect.pow_bits_ge ctx.width
           (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
             Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
             Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.Scalar.size,
-            Bool.and_eq_true, Millipede.Data.toVal_usize, initiateAll.sig, initiateFor.sig] at *)
-          first | done | exact True.intro | omega |
-            grind [Trace.Monitor.run_nil, protocol_run_append, List.append_nil, List.append_assoc]))
+            Bool.and_eq_true, Millipede.Data.toVal_usize,
+            initiateAll.sig, initiateFor.sig] at *)
+          (try repeat' apply And.intro)
+          all_goals
+            first | done | exact True.intro | omega | assumption | rfl |
+              (exact decide_eq_true (Nat.lt_of_lt_of_le
+                (Nat.lt_trans ‹_ < 16› (by decide : 16 < 2 ^ 32)) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›)) |
+              (exact ⟨by assumption, by omega⟩) |
+              (exfalso; simp only [sizeMax_eq] at *; omega; done) |
+              (change _ = _; grind) |
+              (constructor
+               refine ⟨?_, ?_⟩
+               · first | exact (List.append_nil world).symm | assumption |
+                   (apply eq_append_trans <;> assumption)
+               · repeat' apply And.intro
+                 all_goals
+                   first
+                   | assumption
+                   | exact protocol_run_append ‹protocol.run _ _ = some _› ‹protocol.run _ _ = some _›
+                   | (rw [List.append_nil]; exact ‹protocol.run _ _ = some _›)
+                   | exact Trace.Monitor.run_nil _ _
+                   | (intro _ h; cases h)
+                   | (intro e he; rcases List.mem_append.mp he with he1 | he2
+                      · exact ‹∀ e ∈ _, NoTunWrite e› e he1
+                      · exact ‹∀ e ∈ _, NoTunWrite e› e he2)
+                   | (change _ = _; grind [Wg.Iface]))))
 
 -- Set the interface and the peers up, with nothing received, and send the first initiation to
 -- each peer with an endpoint. Each peer is set up here, not by a function given the table, for the
@@ -715,7 +948,8 @@ mp def start (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16)
     (peerKeys : &mut Arr PeerKeys 16) (bufs : &mut Bufs)
     (input : &mut Input)
     ensures AllInv peers' ∧
-      protocol.run protocol.start events = some (view iface' rx' peers') : Unit := do
+      protocol.run protocol.start events = some (view iface' rx' peers') ∧
+      (∀ e ∈ events, NoTunWrite e) : Unit := do
   let ok := setup (&mut iface) (&mut input)
   for k in 0...<16 invariant pref _ =>
       ∀ j (h : j < 16), j < pref.length → peers'[j].Inv ∧ peers'[j].mon.phase = .idle do
@@ -779,10 +1013,37 @@ mp prove start by
             Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
             Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, start.sig, setup.sig,
             initiateAll.sig] at *)
+          (try simp only [and_true])
           first | done | exact True.intro | omega |
-            grind [protocol_run_quiet, protocol_run_append, view_start, Peer.Inv, Session.Covers,
-              Mon.phase, PeerPhase.idle, Vector.getElem_set, length_range_usize, AllInv,
-              List.append_nil]))
+            (grind [AllInv, length_range_usize, List.length_nil, Peer.Inv,
+              Session.Covers, Mon.phase, PeerPhase.idle, Vector.getElem_set]) |
+            (intro j hj; grind [AllInv, length_range_usize, List.length_nil, Peer.Inv,
+              Session.Covers, Mon.phase, PeerPhase.idle, Vector.getElem_set]) |
+            (refine ⟨_, ‹_ = world ++ _›, ?_, ?_, ?_⟩
+             · intro j hj
+               grind [AllInv, length_range_usize]
+             · grind [protocol_run_quiet, view_start, Peer.Inv, Session.Covers,
+                 Mon.phase, PeerPhase.idle, Vector.getElem_set, length_range_usize, AllInv]
+             · intro e he
+               exact ‹Trace.Always NoTunWrite _› e he) |
+            (constructor
+             refine ⟨?_, ?_⟩
+             · apply eq_append_trans <;> assumption
+             · repeat' apply And.intro
+               · assumption
+               · have hq : ∀ i r ev, i.recvs = 0 → r.datagram[0] = 0 → Trace.Always Quiet ev →
+                     protocol.run protocol.start ev = some (view i r peers') :=
+                   fun i r ev hi hr hqev => by
+                   rw [← view_start hi hr (fun j hj =>
+                     (hinv j hj (by grind [length_range_usize])).2)]
+                   exact protocol_run_quiet hqev
+                 exact protocol_run_append
+                   (hq _ _ _ rfl (Vector.getElem_set_self _) ‹Trace.Always Quiet _›)
+                   ‹protocol.run _ _ = some _›
+               · intro e he
+                 rcases List.mem_append.mp he with he1 | he2
+                 · exact ‹Trace.Always NoTunWrite _› e he1
+                 · exact ‹∀ e ∈ _, NoTunWrite e› e he2)))
 
 -- Zeroize all secret keys on the interface and in the peer key table on exit.
 set_option mp.autoProve false in
@@ -807,7 +1068,8 @@ mp prove wgZeroize by
 -- Set the peers up and send the first initiations.
 set_option mp.autoProve false in
 public mp def wgInit (r : &mut WgRoot)
-    ensures AllInv r'.peers ∧ protocol.run protocol.start events = some (phaseOf r') :
+    ensures AllInv r'.peers ∧ protocol.run protocol.start events = some (phaseOf r') ∧
+      (∀ e ∈ events, NoTunWrite e) :
     Unit := do
   start (&mut r.iface) (&mut r.rx) (&mut r.peers) (&mut r.peerKeys) (&mut r.bufs) (&mut r.input)
 
@@ -848,14 +1110,23 @@ mp program wg units [Millipede.Lib.Sys, Millipede.Lib.Io, Millipede.Lib.Args, Mi
   Millipede.Examples.Wg.WgSend, Millipede.Examples.Wg.WgRecv, Millipede.Examples.Wg.WgTimers,
   Millipede.Examples.Wg.WgTable, Millipede.Examples.Wg.WgSetup]
   (root : WgRoot) init wgInit step wgStep
-  trace (fun r t => protocol.Conforms phaseOf r t ∧ AllInv r.peers) invariant fun _ => True
+  trace (fun r t => protocol.Conforms phaseOf r t ∧ AllInv r.peers ∧
+    ∀ e ∈ t, TunEvent r.iface.routes e) invariant fun _ => True
 
 /-- The program's trace invariant holds: `wgInit` moves the monitor from its start and leaves the
 peer consistent with it, and each step moves it on and keeps the peer consistent. -/
 public theorem wg_traceObligations : wg.TraceObligations where
-  establishes _ _ _ _ _ _ post := ⟨Trace.Monitor.Conforms.init post.2, post.1⟩
-  preserves _ _ _ _ _ inv _ _ post := ⟨inv.1.step post.2, post.1⟩
-  enables _ _ inv := inv.2
+  establishes _ _ r' events _ _ post :=
+    ⟨Trace.Monitor.Conforms.init post.2.1, post.1,
+      fun e he => tunEvent_of_noTunWrite (post.2.2 e he)⟩
+  preserves _ r r' _ events inv _ _ post := by
+    refine ⟨inv.1.step post.2.2.1, post.2.1, fun e he => ?_⟩
+    rcases List.mem_append.mp he with he1 | he2
+    · rw [post.1]
+      exact inv.2.2 e he1
+    · rw [post.1]
+      exact post.2.2.2.1 e he2
+  enables _ _ inv := inv.2.1
 
 open Link Sim in
 /-- Where the headline theorem holds of the program, its sources meet their obligations and the
@@ -901,6 +1172,88 @@ public theorem wg_conforms_send4_bound {toolchain : Toolchain} {meaning : Oracle
   intro trace htrace
   exact protocol_accepts_send4_bound
     (wg_conforms holds obligations contracts meets starts trace htrace)
+
+open Link Sim in
+/-- **C2 (`AllowedIPs` longest-prefix routing):** Every TUN device packet write (`fdWrite` with
+first byte `< 112`) in any prefix trace of the compiled `wg` machine carries a source IP matching
+the longest-prefix `AllowedIPs` route in the endpoint's routing table. -/
+public theorem wg_routes_conforms {toolchain : Toolchain} {meaning : Oracle → Core.Env}
+    {specs : ProgramSpecs} {oracle : Oracle} {sourceStart : Reactor.State} {machine : Semantics}
+    {start : machine.State} {stackPointer : machine.State → Nat} {stackTop : Nat}
+    {stackBound stepBound : Option Nat}
+    (holds : Headline.Holds (Reactor.semantics toolchain.exits (meaning oracle) wg)
+      machine sourceStart start stackPointer stackTop stackBound stepBound)
+    (obligations : SourceObligations toolchain meaning wg specs)
+    (contracts : specs.contracts wg.init = wgInit.coreSpec.contract ∧
+      specs.contracts wg.step = wgStep.coreSpec.contract)
+    (meets : OracleMeets oracle wg.Assumed)
+    (starts : Reactor.start toolchain.width wg = some sourceStart) :
+    ∀ trace, machine.PrefixTraces start trace →
+      ∀ e ∈ trace, e.call.name = .syscall 1 → (e.call.bytesIn.headD 0).toNat < 112 →
+        ∃ routes : Routes, ∃ k, ∃ i : Fin routes.toList.length,
+          addrKeySpec 12 8 e.call.bytesIn e.call.bytesIn.length = some k ∧
+          Longest routes.toList k i ∧ (routes.toList.get i).peer < 16 :=
+  holds.prefixTraces_of_invariant obligations
+    (TraceObligations.ofReactor wg_traceObligations
+      { closed := fun _ _ hpre h e he hname hlt => h e (List.IsPrefix.subset hpre he) hname hlt
+        empty := fun _ h => by cases h
+        implies := fun r _ h e he hname hlt => ⟨r.iface.routes, h.2.2 e he ⟨hname, hlt⟩⟩ }
+      contracts)
+    meets starts
+
+/-- **C2 (`AllowedIPs` outbound lookup):** A `lookup` on `routes` and destination key `k` that
+selects a peer slot `slot.toNat ≠ noPeer` returns the peer of the unique longest-prefix
+`AllowedIPs` route matching `k`. -/
+public theorem wg_routes_outbound_longest {routes : Routes} {k : Key} {slot : UInt64}
+    (hpost : lookup.Post routes k slot) (hne : slot.toNat ≠ noPeer) :
+    ∃ i, ∃ hi : i < routes.toList.length,
+      Longest routes.toList k i ∧ slot.toNat = routes.toList[i].peer := by
+  rcases hpost with ⟨hno, _⟩ | hsome
+  · exact absurd hno hne
+  · exact hsome
+
+/-- **C3 (TAI64N strict monotonicity):** Every `wgStep` transition preserves `AllStampMono`
+(each peer's 12-byte big-endian TAI64N timestamp either stays equal or advances strictly in
+`stampAfterSpec`), and `stampAfterSpec` is irreflexive and transitive, so accepted type-1
+initiations for any peer have strictly increasing timestamps. -/
+public theorem wg_stamp_monotonic {r r' : WgRoot} {world : World} {events : List Event}
+    {width : Core.Width} (hpost : wgStep.Post r () r' world events width) :
+    AllStampMono r.peers r'.peers ∧
+      (∀ a, ¬stampAfterSpec a a) ∧
+      (∀ a b c, stampAfterSpec c b → stampAfterSpec b a → stampAfterSpec c a) :=
+  ⟨hpost.2.2.2.2, stampAfterSpec_irrefl, fun _ _ _ hcb hba => stampAfterSpec_trans hba hcb⟩
+
+/-- **F1 (Invalid-datagram non-mutation):** Any invalid, forged, or bad-`mac1` UDP datagram
+passed to `takeDatagram` (unknown message type `∉ {1,2,3,4}`, invalid length for type 1/2/3/4,
+or failing `initMacOkSpec`) leaves every peer's `cur`/`prev`/`next`/`mon`/`marks.stamp` state
+untouched (`AllPeerStateEq peers' peers`) and emits `[]` events. -/
+public theorem wg_invalid_datagram_nonmutation {iface iface' : Iface} {rx : Rx}
+    {peers peers' : Arr Peer 16} {peerKeys peerKeys' : Arr PeerKeys 16} {bufs bufs' : Bufs}
+    {n : Nat} {world : World} {events : List Event} {width : Core.Width}
+    (hpost : takeDatagram.Post iface rx peers peerKeys bufs n () iface' peers' peerKeys' bufs'
+      world events width)
+    (hbad : (rx.datagram[0] ≠ 1 ∧ rx.datagram[0] ≠ 2 ∧ rx.datagram[0] ≠ 3 ∧ rx.datagram[0] ≠ 4) ∨
+      (rx.datagram[0] = 1 ∧ (n ≠ initiationLen ∨
+        ¬initMacOkSpec iface.pub.toList rx.datagram.toList)) ∨
+      (rx.datagram[0] = 2 ∧ n ≠ responseLen) ∨
+      (rx.datagram[0] = 3 ∧ n ≠ cookieReplyLen) ∨
+      (rx.datagram[0] = 4 ∧ n < 32)) :
+    AllPeerStateEq peers' peers ∧ events = [] :=
+  hpost.2.2.2.2.2.2.2 hbad
+
+/-- **F1 (Table exhaustion fails closed):** Adding a route when `t.count.toNat ≥ 64` fails closed
+(`result = false ∧ t' = t`). -/
+public theorem wg_table_exhaustion_fails_closed {t t' : Routes} {v6 : Bool}
+    {hi lo bits peer : UInt64} {res : Bool}
+    (hadd : addRoute.Post t v6 hi lo bits peer res t') (hfull : 64 ≤ t.count.toNat) :
+    res = false ∧ t' = t := by
+  have hne : res ≠ true := fun ht => by
+    have hlt := UInt64.lt_iff_toNat_lt.mp (hadd.1.mp ht).1
+    have h64 : (64 : UInt64).toNat = 64 := rfl
+    rw [h64] at hlt
+    omega
+  have hfalse : res = false := Bool.eq_false_iff.mpr hne
+  exact ⟨hfalse, hadd.2.1 hfalse⟩
 
 end Millipede.Examples.Wg
 
