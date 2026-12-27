@@ -167,6 +167,23 @@ public theorem take_le_append (count value : Nat) (rest : List UInt8) :
     (le count value ++ rest).take count = le count value :=
   List.take_left' (length_le count value)
 
+/-- Skipping a prefix of length `k ≤ off` shifts the `readLe` offset. -/
+public theorem readLe_skip {pre rest : List UInt8} {k off n : Nat} (len : pre.length = k)
+    (past : k ≤ off) : readLe (pre ++ rest) off n = readLe rest (off - k) n := by
+  rw [readLe_eq, List.drop_append, List.drop_eq_nil_of_le (by omega), List.nil_append, len,
+    readLe_eq]
+
+/-- Skipping a little-endian `le c v` field past its end shifts the read offset. -/
+public theorem readLe_skip_le {c v : Nat} {rest : List UInt8} {off n : Nat} (past : c ≤ off) :
+    readLe (le c v ++ rest) off n = readLe rest (off - c) n :=
+  readLe_skip (length_le c v) past
+
+/-- Reading a little-endian `le c v` field at offset 0 reads back `v` when `v < 256 ^ c`. -/
+public theorem readLe_here_le {c v : Nat} {rest : List UInt8} (fits : v < 256 ^ c) :
+    readLe (le c v ++ rest) 0 c = v := by
+  rw [readLe_eq, List.drop_zero, take_le_append]
+  exact (leValue_le c v).trans (Nat.mod_eq_of_lt fits)
+
 /-! ## Tables of fixed-size records -/
 
 /-- A table of records of `size` bytes each takes `size` bytes per record. -/
@@ -360,6 +377,16 @@ public theorem ite_eq_ok {ε α : Type} {c : Prop} [Decidable c] {a b : Except �
 /-- A throw never succeeds. -/
 public theorem throw_eq_ok {ε α : Type} {e : ε} {y : α} : (throw e : Except ε α) = .ok y ↔ False := by
   simp [throw, throwThe, MonadExceptOf.throw]
+
+/-- A guarded continuation succeeds when the guard is false and the continuation succeeds. -/
+public theorem guard_eq_ok {ε β : Type} {c : Prop} [Decidable c] {e : ε} {k : Except ε β}
+    {y : β} :
+    (if c then ((throw e : Except ε PUnit) >>= fun _ => k) else k) = .ok y ↔ ¬c ∧ k = .ok y := by
+  by_cases h : c <;> simp [h, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+
+/-- An option that is never `some` is `none`. -/
+public theorem eq_none_of {α : Type} {o : Option α} (h : ∀ a, o = some a → False) : o = none := by
+  cases o <;> simp_all
 
 /-- Mapping a list without error gives the image of each element, when each succeeds. -/
 public theorem mapM_ok_of_mem {α β ε : Type} {f : α → Except ε β} {g : α → β} {items : List α}

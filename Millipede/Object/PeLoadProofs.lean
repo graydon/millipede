@@ -2,7 +2,6 @@ module
 
 public import Millipede.Object.PeLoad
 public import Millipede.Object.CoffReadProofs
-import Millipede.Object.MachOProofs
 
 /-!
 # Proofs about the PE loader model
@@ -110,10 +109,6 @@ public theorem Header.bytes_length (header : Header) : header.bytes.length = sec
   unfold Header.bytes
   simp only [List.length_append, length_le, sectionTable, peOffset, optionalSize]
 
-private theorem guard_ok {ε β : Type} (c : Prop) [Decidable c] (e : ε) (k : Except ε β) (y : β) :
-    (if c then ((throw e : Except ε PUnit) >>= fun _ => k) else k) = .ok y ↔ ¬c ∧ k = .ok y := by
-  by_cases h : c <;> simp [h, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
-
 /-- The fields of headers whose numbers fit read back, whatever bytes follow them. -/
 theorem header_reads {header : Header} (fits : header.fits = true) (rest : List UInt8) :
     HeaderReads (header.bytes ++ rest) header := by
@@ -122,9 +117,9 @@ theorem header_reads {header : Header} (fits : header.fits = true) (rest : List 
   obtain ⟨sections, entry, codeBase, importRva, iat⟩ := fits
   unfold Header.bytes; simp only [List.append_assoc]
   constructor <;>
-    · simp only [peOffset, optionalSize, Nat.reduceAdd, MachO.readLe_skip_le, Nat.reduceSub,
+    · simp only [peOffset, optionalSize, Nat.reduceAdd, readLe_skip_le, Nat.reduceSub,
         Nat.reduceLeDiff, Nat.le_refl, Nat.sub_self]
-      rw [MachO.readLe_here_le]; simp only [Nat.reducePow]; omega
+      rw [readLe_here_le]; simp only [Nat.reducePow]; omega
 
 /-- A section header whose numbers `sectionFits` accepts fits its fields. -/
 theorem sectionFits_fits {header : SectionHeader} (fits : sectionFits header = true) :
@@ -408,8 +403,8 @@ theorem descriptor_read {image : Image} {code data : Segment} (fits : ImageFits 
       readLe (importFile image) (20 * i + 16) 4 = image.imports[i].slot := by
     rw [readLe_at record];
     simp only [← readLe_drop, record, descriptorBytes, List.append_assoc, namesStart, lookupStart,
-      MachO.readLe_skip_le, Nat.reduceLeDiff, Nat.reduceSub]
-    refine ⟨?_, ?_, ?_⟩ <;> · rw [MachO.readLe_here_le]; omega
+      readLe_skip_le, Nat.reduceLeDiff, Nat.reduceSub]
+    refine ⟨?_, ?_, ?_⟩ <;> · rw [readLe_here_le]; omega
   have smallHint : hintName image i < 256 ^ 8 := by
     simp only [hintName, namesStart, lookupStart]; omega
   have count :
@@ -421,17 +416,17 @@ theorem descriptor_read {image : Image} {code data : Segment} (fits : ImageFits 
         cases List.mem_singleton.mp m;
         exact
           ⟨length_le 8 _, fun _ => by
-            simp only [lookupShape]; rw [MachO.readLe_here_le smallHint];
+            simp only [lookupShape]; rw [readLe_here_le smallHint];
             simp only [hintName, namesStart, lookupStart]; omega⟩)
       (by
-        simp only [lookupShape]; rw [MachO.readLe_here_le (by decide)])
+        simp only [lookupShape]; rw [readLe_here_le (by decide)])
       (by
         simp [importFile, importBytes, length_le]; omega)
       lookup
   simp only [ImportView.descriptor, importView, fields, Nat.add_assoc, Nat.add_sub_cancel_left,
     name_read image nameRange libraryAt libraryZero, count, List.range_one, List.mapM_cons,
     List.mapM_nil, Nat.mul_zero, Nat.add_zero,
-    (readLe_at lookup).trans (MachO.readLe_here_le smallHint),
+    (readLe_at lookup).trans (readLe_here_le smallHint),
     show
         hintName image i + 2 - importRva image =
           namesStart image + (importNames image).offset (3 * i)
@@ -471,9 +466,9 @@ theorem imports_read {image : Image} {code data : Segment} (fits : ImageFits ima
                   (by simpa using (List.mem_zipIdx entryMem).2.1)).2.2
           refine ⟨(descriptor_lengths image).1 entry, fun tail => ?_⟩
           simp only [namesStart, lookupStart] at below size length
-          simp only [descriptorShape, descriptorBytes, List.append_assoc, MachO.readLe_skip_le,
+          simp only [descriptorShape, descriptorBytes, List.append_assoc, readLe_skip_le,
             Nat.reduceLeDiff, Nat.reduceSub]
-          rw [MachO.readLe_here_le] <;> · simp only [namesStart, lookupStart]; omega)
+          rw [readLe_here_le] <;> · simp only [namesStart, lookupStart]; omega)
         (by
           simp only [descriptorShape]; rw [readLe_append_left (by simp [length_le])]; decide)
         (fuel := (importFile image).length)
@@ -544,10 +539,10 @@ public theorem load_executableBytes {config : LoadConfig} {image : Image} (fits 
   simp only [reads.pe, reads.sections, reads.optional, reads.entry, reads.codeBase, reads.importRva,
     reads.iat, header, firstSlot,
     show (image.segments.headD default).vaddr = code.vaddr by simp [segments], table, mapped, found,
-    mappings_image fit, importHeader, imports, guard_ok] at loads
+    mappings_image fit, importHeader, imports, guard_eq_ok] at loads
   obtain ⟨-, -, -, -, -, -, -, -, -, loads⟩ := loads
   split at loads <;> try (simp [bind_eq_ok, throw_eq_ok] at loads; done)
-  simp only [bind_eq_ok, guard_ok, pure, Except.pure, Except.ok.injEq] at loads
+  simp only [bind_eq_ok, guard_eq_ok, pure, Except.pure, Except.ok.injEq] at loads
   obtain ⟨⟨⟩, checked, -, imports, rfl, rfl⟩ := loads
   simp [Loaded.ofImage, fit.pie, List.isEmpty_eq_false_iff.mpr fit.some]
 
@@ -568,11 +563,11 @@ private theorem load_parts {config : LoadConfig} {file : List UInt8} {loaded : L
       disjointRegions (loaded.mappings.map Mapping.region) = true ∧
       loaded.mappings = mapped.map (sectionMapping file config.loadBias) ++ [stackMapping config] ∧
       loaded.stdHandles = config.stdHandles := by
-  unfold load at loads; simp only [guard_ok] at loads
+  unfold load at loads; simp only [guard_eq_ok] at loads
   obtain ⟨-, -, -, -, -, -, -, aligned, handles, loads⟩ := loads
   split at loads <;> try (simp [bind_eq_ok, throw_eq_ok] at loads; done)
   rename_i noProblem
-  simp only [bind_eq_ok, guard_ok] at loads
+  simp only [bind_eq_ok, guard_eq_ok] at loads
   obtain ⟨⟨⟩, checked, disjoint, loads⟩ := loads
   split at loads <;> try (simp [throw_eq_ok] at loads; done)
   simp only [bind_eq_ok, pure, Except.pure, Except.ok.injEq] at loads
