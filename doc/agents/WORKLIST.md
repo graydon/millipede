@@ -10,7 +10,7 @@ in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `e9e86fc3` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,021` LOC
+At `7d6bbeac` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `138,782` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,204` LOC, `examples` is `67,334` LOC, and
 `tests` is `16,749` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
@@ -48,8 +48,8 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Track NEXT-CrossModuleExternCheck (`taskset -c 12-17`):** refuse conflicting extern event
     classes / C bounds across sibling modules (`Meta/Program`, `Meta/Events`, `Link/`, `Tests/`) —
     running
-  - **Track Refactor-TargetProofs (`cb930022`):** in `merge-worktree` gate (`task-2031`, `-239`
-    LOC in `Target/{X64,A64}/`)
+  - **Track Refactor-TargetProofs (`cb930022` -> `7d6bbeac`):** landed on `main` (`-239` LOC in
+    `Target/{X64,A64}/`; `gate: green` 28/28)
   - **Track Refactor-RVProofs (`taskset -c 18-23`):** deduplicate & shrink `Target/RV*`
     (`RV/`, `RV32/`, `RV64/`) proofs (strictly negative LOC) — running
   - **Track NEXT-CT-Lower (`taskset -c 24-29`):** extend Core leakage-trace noninterference
