@@ -46,6 +46,46 @@ def externClasses (extern : FnDecl) : List String :=
   if extern.caps.gated then (extern.effects.flatMap fun c => Events.prefixes (toString c)).eraseDups
   else extern.effects.map toString
 
+def sameClassSet (a b : List String) : Bool :=
+  a.all (b.contains ·) && b.all (a.contains ·)
+
+def externModuleName (env : Environment) (decl : FnDecl) : Name :=
+  match env.getModuleIdxFor? (decl.name ++ `sig) with
+  | some idx => env.header.moduleNames[idx.toNat]!
+  | none => env.mainModule
+
+/-- Check that two extern declarations with the same `Callee` from different modules agree on
+their event-budget classes and, for C functions, their declared cost and stack bounds. -/
+def checkExternPair (env : Environment) (ref : Syntax) (d1 d2 : FnDecl) :
+    CommandElabM Unit := do
+  let some c1 := d1.extern? | return ()
+  let some c2 := d2.extern? | return ()
+  unless c1 == c2 do return ()
+  unless externModuleName env d1 != externModuleName env d2 do return ()
+  if let .externC csym := c1 then
+    if d1.declaredCost? != d2.declaredCost? || d1.declaredStack? != d2.declaredStack? then
+      throwErrorAt ref "the C function `{csym}` is declared with conflicting bounds across \
+        modules (`{d1.name}` and `{d2.name}`); a C symbol has one pair of bounds"
+  let cls1 := externClasses d1
+  let cls2 := externClasses d2
+  unless sameClassSet cls1 cls2 do
+    throwErrorAt ref "the extern `{d1.sym}` is declared with conflicting event-budget classes \
+      across modules (`{d1.name}` has {cls1} and `{d2.name}` has {cls2})"
+
+/-- Check that all extern declarations in `units` across different modules agree on event-budget
+classes and C symbol bounds. -/
+def checkExternAgreement (env : Environment) (ref : Syntax) (units : List Name) :
+    CommandElabM Unit := do
+  let externs := (declExt.getState env).toList.filterMap fun (_, d) =>
+    if d.extern?.isSome && units.contains (externModuleName env d) then some d else none
+  let rec go : List FnDecl → CommandElabM Unit
+    | [] => pure ()
+    | d :: rest => do
+      for other in rest do
+        checkExternPair env ref d other
+      go rest
+  go externs
+
 /-- The scope of a function's budgets: the classes of the externs it calls and the budgets of the
 Millipede functions and instances it calls. It is none when a callee has no budget, which is the
 case of a generic function that reaches the world, so the function has none either. -/
