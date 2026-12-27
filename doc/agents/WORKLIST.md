@@ -9,9 +9,9 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `88084899` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,633` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,842` LOC, `examples` is `68,242` LOC, and
-`tests` is `17,082` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+At `774edb28` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,666` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,848` LOC, `examples` is `68,242` LOC, and
+`tests` is `17,072` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
 
@@ -119,6 +119,11 @@ forwarding).
   - **Track NEXT-SecretArraySliceLen (`0fc43414` -> `70aedeea`):** landed on `main` (fixed public
     array length tracking across whole writes & lending calls in `Compile/Label{Check,Sound*}`,
     `Tests/MetaLabels`; `gate: green` 28/28)
+  - **Track Hygiene-UnitBridge (`1b04141f` -> `9382a9e8`):** landed on `main` (`Meta/Unit.lean`
+    `publishUnitBridge` split into 10 focused `<= 120`-line helpers; `gate: green` 28/28)
+  - **Track Hygiene-LabelAndSys (`5ebea552` -> `774edb28`):** landed on `main`
+    (`LabelSound{Lock,Fn}.lean`, `Tests/MetaLabels.lean`, `Lib/Sys.lean` factored & named;
+    `LabelCheck.lean` dedup deferred; `gate: green` 28/28)
   - **Post-Land Hygiene Cleanup (`00822598` -> `084e17ac`):** landed on `main` (`gate: green` 28/28)
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
@@ -127,14 +132,15 @@ forwarding).
   - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `549d3ec9` (2026-12-27T16:36Z,
     covering `5f708177..549d3ec9` via `771056ea`): `scripts/examples/sys.c`, `Meta/{Command,Keeps,Statements}`,
     and `Compile/LabelSound{State,Run}` are **clean**. Actionable findings on free files
-    dispatched immediately in two disjoint cleanup tracks: (1) **`Track Hygiene-LabelAndSys` (`b6c9a41e`,
-    `taskset -c 0-5`)** — deduplicate `checkLens`/`checkArmsLens` (`LabelCheck.lean`), split
-    `letIn_lock`/`len_lock` (`LabelSoundLock.lean`), factor `start_rel_lens` (`LabelSoundFn.lean`),
-    deduplicate `secretU8PublicU8Labels` (`Tests/MetaLabels.lean`), and name `SysShimSpec` constants
-    + factor `pathGuardSpec`/`*_args_triple` (`Lib/Sys.lean`); (2) **`Track Hygiene-UnitBridge`
-    (`7c72b933`, `taskset -c 6-11`)** — split 411-line `publishUnitBridge` in `Meta/Unit.lean`.
-    Earlier SSH Stage 4 findings (`65a0a190`, `f3ba1cc9`, `c225c73d`, `6b4aa975`) remain queued
-    into **Track 2S Pass S1**.
+    dispatched immediately in two disjoint cleanup tracks: (1) **`Track Hygiene-LabelAndSys` (`5ebea552` ->
+    `774edb28`, landed)** — split `letIn_lock`/`len_lock` (`LabelSoundLock.lean`), factored
+    `start_rel_lens` (`LabelSoundFn.lean`), deduplicated `secretU8PublicU8Labels`
+    (`Tests/MetaLabels.lean`), and named `SysShimSpec` constants + factored `pathGuardSpec`/
+    `*_args_triple` (`Lib/Sys.lean`; `LabelCheck.lean` `checkMode` unification deferred due to
+    out-of-scope `LabelSoundRun`/`CtSound` `simp only [check, checkLens]` unfolding);
+    (2) **`Track Hygiene-UnitBridge` (`1b04141f` -> `9382a9e8`, landed)** — split 411-line
+    `publishUnitBridge` in `Meta/Unit.lean` into 10 focused helpers. Earlier SSH Stage 4 findings
+    (`65a0a190`, `f3ba1cc9`, `c225c73d`, `6b4aa975`) remain queued into **Track 2S Pass S1**.
   - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `4228ef8a` (2026-12-27T09:48Z,
     covering `66095001..4228ef8a`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
     `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (603 modules audited, 0 findings; 13+4
