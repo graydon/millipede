@@ -59,8 +59,10 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Track NEXT-ExpSoundFits (`taskset -c 30-35`):** carry `ValFits`/`StoreFits` invariant
     through `Typed.Exp.sound` & `Exp.agrees` (`Translate/Sound*.lean`,
     `Tests/TranslateFits.lean`) — running
-  - **Track Refactor-BackendProofs (`taskset -c 42-47`):** deduplicate & shrink
-    `Backend/{Pipeline,Linearize,AllocCheck,RegAlloc}*` proofs (strictly negative LOC) — running
+  - **Track Refactor-BackendProofs (`829383f9`):** in `merge-worktree` gate (`task-2075`, `-382`
+    LOC in `Backend/Pipeline/`)
+  - **Track Refactor-CompileProofs (`taskset -c 42-47`):** deduplicate & shrink
+    `Compile/{LowerSim*,LowerCorrect,Inline*,Borrow*}` proofs (strictly negative LOC) — running
   - **Track NEXT-CT-Core (`12b67acb` -> `58e629c2`):** landed on `main` (`Core/Leakage.lean`,
     `Compile/CtSound.lean`, `Tests/CtSound.lean`; `gate: green` 28/28)
   - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
