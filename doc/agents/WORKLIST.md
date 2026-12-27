@@ -39,9 +39,9 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Track 1B-Crc32 (`3b7ff7f4` -> `0d13db3a`):** landed on `main` (`Lib/Crc32.lean` extracted;
     `Gzip/`, `Lz4/`, `Tests/Programs/{CostSized,Network}.lean`, and `scripts/test-examples.sh`
     migrated; `gate: green` 28/28)
-  - **Track 1D-Followup (`43f11d46`):** completed on branch (`LabelTree` in `Core`/`Meta`, Core
-    `LabelCheck` + `LabelSound` per-field `Secret` check, `info.perField` bypass removed); testing
-    in `merge-worktree` (`task-2054`)
+  - **Track 1D-Followup (`92967f7a`):** completed on branch (`LabelTree` in `Core`/`Meta`, Core
+    `LabelCheck` + `LabelSound` + `CtSound` per-field `Secret` check, `info.perField` bypass
+    removed); queued for `merge-worktree` after `task-2128`
   - **Track NEXT-CostBounds (`3554f312` -> `910e6c8c`):** landed on `main` (`SelKit.maxInstrLen`
     step bounds, `Link.steps_le_machineBound`, `crc32` cost `2^30 -> 2^27`; `gate: green` 28/28)
   - **Track NEXT-CostSized (`50de197a` -> `e9e86fc3`):** landed on `main` (`Core/CostSized{,Proofs}`
