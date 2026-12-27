@@ -80,13 +80,11 @@ theorem argsView_fits {width : Core.Width} {mem : Memory} :
         t.encode width x = some bytes → bytes.length = t.size width :=
       fun enc => (Core.Ty.encode_roundTrip width _ _ _ enc).1
     cases ty
-    case ref exclusive
-      target =>
+    case ref exclusive target =>
       obtain rfl : cls = .ref := by
         cases h : Ty.holdsRef target <;> simp [ParamClass.ofTy, h] at classOk
         exact classOk.symm
-      rcases words with _ | ⟨addr, words'⟩
-      · simp [paramView, ParamClass.wordCount] at here
+      rcases words with _ | ⟨addr, words'⟩; · simp [paramView, ParamClass.wordCount] at here
       simp only [paramView, ParamClass.wordCount, List.take_succ_cons, List.take_zero,
         List.drop_succ_cons, List.drop_zero] at here restWrites ⊢
       cases enc : target.encode width v with
@@ -96,25 +94,18 @@ theorem argsView_fits {width : Core.Width} {mem : Memory} :
         refine ⟨⟨by simp [PassedFits, Fits, enc], restFit⟩, fun finals extra fit => ?_⟩
         cases exclusive
         · simpa [finalWrites] using restWrites finals extra fit
-        · obtain ⟨final, finals', rfl, fits, fit⟩ :
-            ∃ final rest,
-              finals = final :: rest ∧ Fits target final width ∧ FinalsFit tys vals rest width :=
-            fit
+        · obtain ⟨final, finals', rfl, fits, fit⟩ := fit
           obtain ⟨bytes', enc'⟩ := Option.isSome_iff_exists.mp fits
           obtain ⟨writes, made, lengths⟩ := restWrites finals' extra fit
-          refine
-            ⟨⟨⟨addr, bytes.length, true⟩, bytes'⟩ :: writes, by
-              simp [finalWrites, enc', made, bind, Option.bind, pure], ?_⟩
-          simp only [List.mem_cons, forall_eq_or_imp]
-          exact ⟨by simp [lengthOf enc', lengthOf enc], lengths⟩
-    case slice exclusive
-      elem =>
+          exact ⟨⟨⟨addr, bytes.length, true⟩, bytes'⟩ :: writes,
+            by simp [finalWrites, enc', made, bind, Option.bind, pure],
+            List.forall_mem_cons.mpr ⟨by simp [lengthOf enc', lengthOf enc], lengths⟩⟩
+    case slice exclusive elem =>
       obtain rfl : cls = .slice := by
         cases h : Ty.holdsRef elem <;> simp [ParamClass.ofTy, h] at classOk
         exact classOk.symm
-      rcases words with _ | ⟨addr, _ | ⟨len, words'⟩⟩
-      · simp [paramView, ParamClass.wordCount] at here
-      · simp [paramView, ParamClass.wordCount] at here
+      rcases words with _ | ⟨addr, _ | ⟨len, words'⟩⟩ <;>
+        try (simp [paramView, ParamClass.wordCount] at here; done)
       simp only [paramView, ParamClass.wordCount, List.take_succ_cons, List.take_zero,
         List.drop_succ_cons, List.drop_zero] at here restWrites ⊢
       cases v with
@@ -126,25 +117,17 @@ theorem argsView_fits {width : Core.Width} {mem : Memory} :
           obtain ⟨⟨rfl, -⟩, -⟩ := here
           have lenSmall : elems.length < 2 ^ width.bits := small _ (by simp)
           simp only [enc, Option.toList_some, List.cons_append]
-          refine
-            ⟨⟨⟨elems, rfl, lenSmall, by simp [Fits, enc]⟩, restFit⟩, fun finals extra fit => ?_⟩
+          refine ⟨⟨⟨elems, rfl, lenSmall, by simp [Fits, enc]⟩, restFit⟩, fun finals extra fit => ?_⟩
           cases exclusive
           · simpa [finalWrites] using restWrites finals extra fit
-          · obtain ⟨final, finals', rfl, ⟨_, same, fits⟩, fit⟩ :
-              ∃ final rest,
-                finals = final :: rest ∧
-                  (∃ es, Core.Val.agg elems = .agg es ∧ Fits (.arr elem es.length) final width) ∧
-                  FinalsFit tys vals rest width :=
-              fit
+          · obtain ⟨final, finals', rfl, ⟨_, same, fits⟩, fit⟩ := fit
             cases same
             obtain ⟨bytes', enc'⟩ := Option.isSome_iff_exists.mp fits
             obtain ⟨elems', rfl, length, -⟩ := TypeSound.fits_arr.mp fits
             obtain ⟨writes, made, lengths⟩ := restWrites finals' extra fit
-            refine
-              ⟨⟨⟨addr, bytes.length, true⟩, bytes'⟩ :: writes, by
-                simp [finalWrites, length, enc', made, bind, Option.bind, pure], ?_⟩
-            simp only [List.mem_cons, forall_eq_or_imp]
-            exact ⟨by simp [lengthOf enc', lengthOf enc], lengths⟩
+            exact ⟨⟨⟨addr, bytes.length, true⟩, bytes'⟩ :: writes,
+              by simp [finalWrites, length, enc', made, bind, Option.bind, pure],
+              List.forall_mem_cons.mpr ⟨by simp [lengthOf enc', lengthOf enc], lengths⟩⟩
       | _ => simp at here
     all_goals
       obtain ⟨fits, noSpan⟩ :=
@@ -184,13 +167,10 @@ public theorem _root_.Millipede.TypeSound.MeaningFits.representable (width : Cor
   split at resultClass
   · cases resultClass; obtain rfl : bytes = [] := List.eq_nil_of_length_eq_zero len; exact enc
   · split at resultClass
-    · cases resultClass; obtain rfl : bytes = [] := List.eq_nil_of_length_eq_zero (by omega);
-      exact enc
+    · cases resultClass; obtain rfl : bytes = [] := List.eq_nil_of_length_eq_zero (by omega); exact enc
     · split at resultClass
       · cases resultClass; exact resultFits
-      · split at resultClass <;> cases resultClass
-        · exact resultFits
-        · exact ⟨bytes, enc, len⟩
+      · split at resultClass <;> cases resultClass <;> first | exact resultFits | exact ⟨bytes, enc, len⟩
 
 /-- A meaning that gives fewer results than one that gives back what fits its signature, from
 arguments without references, gives back what fits it too. -/

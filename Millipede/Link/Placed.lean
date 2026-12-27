@@ -224,27 +224,20 @@ public theorem segment_mapped {seg : Segment} (segMem : seg ∈ l.image.segments
           l.loaded.memory.readBytes (l.bias + seg.vaddr + low) count =
             (seg.bytes.drop low).take count := by
   have mapped : imageMapping l.bias seg ∈ l.loaded.mappings := by
-    rw [loaded_eq]
-    exact List.mem_append_left _ (List.mem_map_of_mem segMem)
+    rw [loaded_eq]; exact List.mem_append_left _ (List.mem_map_of_mem segMem)
   obtain ⟨covers, below⟩ := l.sized _ mapped
   simp only [imageMapping] at covers below
-  have below47 : l.bias + seg.vaddr + seg.memSize ≤ 2 ^ 47 := by
-    split at below <;> omega
+  have below47 : l.bias + seg.vaddr + seg.memSize ≤ 2 ^ 47 := by split at below <;> omega
   refine ⟨mapped, covers, below47, fun {low count} inside => ?_⟩
   have disjoint := l.disjoint
   rw [loaded_eq] at disjoint ⊢
-  apply
-    List.ext_getElem
-      (by
-        simp [Memory.readBytes]; omega)
+  apply List.ext_getElem (by simp [Memory.readBytes]; omega)
   intro index _ lt
   simp only [List.length_take, List.length_drop] at lt
   simp only [Memory.readBytes, Loaded.ofSegments, List.getElem_map, List.getElem_range,
     List.getElem_take, List.getElem_drop]
   rw [placeBytes_at disjoint (List.mem_map_of_mem segMem)
-      (by
-        simp only [imageMapping, Region.contains, Bool.and_eq_true]
-        exact ⟨decide_eq_true (by omega), decide_eq_true (by omega)⟩)]
+      (by simp only [imageMapping, Region.contains, Bool.and_eq_true]; exact ⟨decide_eq_true (by omega), decide_eq_true (by omega)⟩)]
   simp only [imageMapping, List.getD_eq_getElem?_getD]
   rw [show l.bias + seg.vaddr + low + index - (l.bias + seg.vaddr) = low + index by omega,
     List.getElem?_eq_getElem (by omega)]
@@ -271,22 +264,18 @@ public theorem textCode_in {L : LinkTarget} {env : L.Env}
         (match l.opts.machine.width with | .w32 => 2 ^ 32 - 1 | .w64 => 2 ^ 47) :=
     (l.sized _ mapped).2
   have inside : low + count ≤ seg.bytes.length := by omega
-  have length : ((seg.bytes.drop low).take count).length = count := by
-    simp; omega
-  -- every address of the piece is in the segment's mapping
+  have length : ((seg.bytes.drop low).take count).length = count := by simp; omega
   have contains :
     ∀ i < count,
-      (imageMapping l.bias seg).region.contains (l.bias + seg.vaddr + low + i) = true := by
-    intro i lt
-    simp only [imageMapping, Region.contains, Bool.and_eq_true]
-    exact ⟨decide_eq_true (by omega), decide_eq_true (by omega)⟩
+      (imageMapping l.bias seg).region.contains (l.bias + seg.vaddr + low + i) = true :=
+    fun i lt => by
+      simp only [imageMapping, Region.contains, Bool.and_eq_true]
+      exact ⟨decide_eq_true (by omega), decide_eq_true (by omega)⟩
   have belowBits := Nat.lt_of_le_of_lt below bound_lt
   have hpiece :
     l.bias + seg.vaddr + low + ((seg.bytes.drop low).take count).length < 2 ^ L.wordBits := by
     rw [length]; exact Nat.lt_of_le_of_lt (by omega) belowBits
-  refine
-    ⟨by
-      rw [length]; exact reads inside, ?_, ?_, hpiece⟩
+  refine ⟨by rw [length]; exact reads inside, ?_, ?_, hpiece⟩
   · rw [executable]
     simp only [Loaded.executableRegions, length, List.all_eq_true, List.mem_range, List.any_eq_true,
       List.mem_map, List.mem_filter]
@@ -300,10 +289,9 @@ public theorem textCode_in {L : LinkTarget} {env : L.Env}
     · simp only [Memory.writable, Loaded.ofSegments, List.all_eq_true, List.mem_range,
         List.any_eq_true, Bool.and_eq_true] at writes
       obtain ⟨region, regionMem, writable, inside⟩ := writes 0 (by omega)
-      have same :=
-        regions_eq disjoint regionMem
-          (List.mem_map_of_mem (List.mem_append_left _ (List.mem_map_of_mem segMem))) inside
-          (by simpa using contains i lt)
+      have same := regions_eq disjoint regionMem
+        (List.mem_map_of_mem (List.mem_append_left _ (List.mem_map_of_mem segMem))) inside
+        (by simpa using contains i lt)
       simp [same, imageMapping, text] at writable
 
 /-- Where the loaded image has a function: its symbol's address, a multiple of the functions'
@@ -382,13 +370,11 @@ public theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : O
   rw [relocsIs] at fixesOk
   obtain ⟨front, fixesAfter, frontOk, afterOk, rfl⟩ := mapM_append_ok fixesOk
   obtain ⟨fixesBefore, fixesOwn, beforeOk, ownFixesOk, rfl⟩ := mapM_append_ok frontOk
-  -- each fix is at its relocation's offset, as wide as its field
   have fixAt :
     ∀ reloc fix,
       relocFix (PatchContext.sectionPatch ⟨l.opts, l.objects, l.resolution⟩ sec) reloc = .ok fix →
         fix.offset = reloc.offset ∧ fix.field.length = fieldWidth reloc.kind :=
     fun _ _ ok => ⟨(relocFix_ok ok).1, relocField_length (relocFix_ok ok).2⟩
-  -- the function's own fixes lie inside it, and the others outside
   have ownInside :
     ∀ fix ∈ fixesOwn,
       fn.offset ≤ fix.offset ∧ fix.offset + fix.field.length ≤ fn.offset + fn.asm.bytes.length :=
@@ -396,9 +382,7 @@ public theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : O
     obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result ownFixesOk fix member
     obtain ⟨r, rMem, -, _, kind⟩ := Backend.fnRelocs_mem ownOk reloc relocMem
     obtain ⟨_, widthIs⟩ := fixAt reloc fix fixed
-    have := (relocsOk r rMem).2
-    rw [kind] at widthIs
-    omega
+    have := (relocsOk r rMem).2; rw [kind] at widthIs; omega
   have othersOutside :
     ∀ fix ∈ fixesBefore ++ fixesAfter,
       (fix.offset + fix.field.length ≤ fn.offset ∨ fn.offset + fn.asm.bytes.length ≤ fix.offset) ∧
@@ -407,30 +391,20 @@ public theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : O
     obtain ⟨reloc, relocMem, fixed⟩ :
       ∃ reloc ∈ before ++ after,
         relocFix (PatchContext.sectionPatch ⟨l.opts, l.objects, l.resolution⟩ sec) reloc =
-          .ok fix :=
-      by
+          .ok fix := by
       rcases List.mem_append.mp member with h | h
-      · obtain ⟨r, hm, hf⟩ := mapM_ok_result beforeOk fix h
-        exact ⟨r, List.mem_append_left _ hm, hf⟩
-      · obtain ⟨r, hm, hf⟩ := mapM_ok_result afterOk fix h
-        exact ⟨r, List.mem_append_right _ hm, hf⟩
+      · obtain ⟨r, hm, hf⟩ := mapM_ok_result beforeOk fix h; exact ⟨r, List.mem_append_left _ hm, hf⟩
+      · obtain ⟨r, hm, hf⟩ := mapM_ok_result afterOk fix h; exact ⟨r, List.mem_append_right _ hm, hf⟩
     obtain ⟨offsetIs, widthIs⟩ := fixAt reloc fix fixed
-    exact
-      ⟨by
-        rw [offsetIs, widthIs]; exact outside reloc relocMem, by
-        rw [widthIs]; cases reloc.kind <;> decide⟩
+    exact ⟨by rw [offsetIs, widthIs]; exact outside reloc relocMem,
+      by rw [widthIs]; cases reloc.kind <;> decide⟩
   have outsideNone :
     ∀ {list : List Fix},
       (∀ fix ∈ list, fix ∈ fixesBefore ++ fixesAfter) →
-        list.filterMap (Fix.shiftIn fn.offset fn.asm.bytes.length) = [] :=
-    fun sub =>
+        list.filterMap (Fix.shiftIn fn.offset fn.asm.bytes.length) = [] := fun sub =>
     List.filterMap_eq_nil_iff.mpr fun fix member => by
       obtain ⟨out, pos⟩ := othersOutside fix (sub fix member)
-      simp only [Fix.shiftIn]
-      split <;>
-        first
-        | rfl
-        | omega
+      simp only [Fix.shiftIn]; split <;> first | rfl | omega
   have window :
     (bytes.drop fn.offset).take fn.asm.bytes.length =
       patchAll fn.asm.bytes (fixesOwn.filterMap (Fix.shiftIn fn.offset fn.asm.bytes.length)) := by
@@ -444,8 +418,8 @@ public theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : O
           · exact Or.inl (ownInside fix h)
           · exact Or.inr (othersOutside fix (List.mem_append_right _ h)).1),
       ← secAt, fnBytes]
-    simp only [List.filterMap_append, outsideNone (fun _ => List.mem_append_left _),
-      outsideNone (fun _ => List.mem_append_right _), List.nil_append, List.append_nil]
+    simp [outsideNone (fun _ => List.mem_append_left _),
+      outsideNone (fun _ => List.mem_append_right _)]
   -- the fold of `patchedBytes` writes the fields the function's own fixes hold
   have patched :
     ∀ placement : Placement,
@@ -584,7 +558,6 @@ theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : Pr
   obtain ⟨-, built'⟩ := ended.resolve_right not_false
   simp only [pure, Except.pure, Except.ok.injEq] at built'
   subst built'
-  -- each entry function is declared with the reactor's signature
   have declOf :
     ∀ {sym : String} {decl : Core.Decl},
       (match Core.Decl.find? (CompiledUnit.exports units) sym with
@@ -599,13 +572,9 @@ theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : Pr
         Core.Decl.find? (CompiledUnit.exports units) sym = some decl ∧
           decl.sig = entry.reactorSig ∧ decl.generic = none := by
     intro sym decl ok
-    split at ok
+    split at ok; · cases ok
+    split at ok; · cases ok; exact ⟨‹_›, by assumption⟩
     · cases ok
-    · rename_i found
-      split at ok
-      · cases ok
-        exact ⟨found, by assumption⟩
-      · cases ok
   obtain ⟨initFound, initSig, initPlain⟩ := declOf initOk
   obtain ⟨stepFound, stepSig, stepPlain⟩ := declOf stepOk
   simp only [LinkTarget.toolchain, ObjectFormat.elf, Bytes.bind_eq_ok, Bytes.ite_eq_ok,

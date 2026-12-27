@@ -92,37 +92,25 @@ theorem writeFinals_of_finalWrites {width : Core.Width} :
   intro tys spans finals writes mem h
   induction tys generalizing spans finals writes mem with
   | nil =>
-    simp only [finalWrites] at h
-    split at h <;> cases h
-    rfl
+    simp only [finalWrites] at h; split at h <;> cases h; rfl
   | cons ty tys ih =>
     cases ty with
-    | ref exclusive
-      target =>
-      rcases spans with _ | ⟨span, spans⟩ <;> rcases finals with _ | ⟨final, finals⟩ <;>
-        cases exclusive <;> simp only [finalWrites, writeFinals, reduceCtorEq] at h ⊢
-      all_goals
-        first
+    | ref exclusive _ =>
+      rcases spans with _ | ⟨_, _⟩ <;> rcases finals with _ | ⟨_, _⟩ <;> cases exclusive <;>
+        simp only [finalWrites, writeFinals, reduceCtorEq] at h ⊢
+      all_goals first
         | exact ih mem h
-        | ( simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-            obtain ⟨bytes, encoded, rest, restOk, rfl⟩ := h
-            simp only [bind, encoded, Option.bind_some]
-            exact ih _ restOk)
-    | slice exclusive
-      elem =>
-      rcases spans with _ | ⟨span, spans⟩ <;> rcases finals with _ | ⟨final, finals⟩ <;>
-        cases exclusive <;> simp only [finalWrites, writeFinals, reduceCtorEq] at h ⊢
-      all_goals
-        first
+        | (obtain ⟨_, enc, _, restOk, rfl⟩ := by simpa [bind, Option.bind_eq_some_iff] using h
+           simp only [bind, enc, Option.bind_some]; exact ih _ restOk)
+    | slice exclusive _ =>
+      rcases spans with _ | ⟨_, _⟩ <;> rcases finals with _ | ⟨final, _⟩ <;> cases exclusive <;>
+        simp only [finalWrites, writeFinals, reduceCtorEq] at h ⊢
+      all_goals first
         | exact ih mem h
-        | ( cases final <;> simp only [reduceCtorEq] at h
-            simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-            obtain ⟨bytes, encoded, rest, restOk, rfl⟩ := h
-            simp only [bind, encoded, Option.bind_some]
-            exact ih _ restOk)
-    | _ =>
-      simp only [finalWrites, writeFinals] at h ⊢
-      exact ih mem h
+        | (cases final <;> simp only [reduceCtorEq] at h
+           obtain ⟨_, enc, _, restOk, rfl⟩ := by simpa [bind, Option.bind_eq_some_iff] using h
+           simp only [bind, enc, Option.bind_some]; exact ih _ restOk)
+    | _ => exact ih mem h
 
 /-- Whether memory holds the finals, as `Lower.finalsRepresent` says, is whether it holds the
 bytes of each of their writes. -/
@@ -134,41 +122,27 @@ theorem finalsRepresent_iff {width : Core.Width} {mem : Memory} :
   intro tys spans finals writes h
   induction tys generalizing spans finals writes with
   | nil =>
-    simp only [finalWrites] at h
-    split at h
-    · cases h
-      simp only [finalsRepresent, ‹_›, List.not_mem_nil, false_implies, implies_true]
-    · cases h
+    simp only [finalWrites] at h; split at h <;> cases h; simp [finalsRepresent, ‹_›]
   | cons ty tys ih =>
     cases ty with
-    | ref exclusive
-      target =>
-      rcases spans with _ | ⟨span, spans⟩ <;> rcases finals with _ | ⟨final, finals⟩ <;>
-        cases exclusive <;>
+    | ref exclusive _ =>
+      rcases spans with _ | ⟨_, _⟩ <;> rcases finals with _ | ⟨_, _⟩ <;> cases exclusive <;>
         simp only [finalWrites, finalsRepresent, Bool.false_eq_true, ite_false, reduceCtorEq] at h ⊢
-      all_goals
-        first
+      all_goals first
         | exact ih h
-        | ( simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-            obtain ⟨bytes, encoded, rest, restOk, rfl⟩ := h
-            simp only [encoded, ↓reduceIte, Bool.and_eq_true, beq_iff_eq, List.mem_cons,
-              forall_eq_or_imp, ih restOk])
-    | slice exclusive
-      elem =>
-      rcases spans with _ | ⟨span, spans⟩ <;> rcases finals with _ | ⟨final, finals⟩ <;>
-        cases exclusive <;>
+        | (obtain ⟨_, enc, _, restOk, rfl⟩ := by simpa [bind, Option.bind_eq_some_iff] using h
+           simp only [enc, ↓reduceIte, Bool.and_eq_true, beq_iff_eq, List.mem_cons,
+             forall_eq_or_imp, ih restOk])
+    | slice exclusive _ =>
+      rcases spans with _ | ⟨_, _⟩ <;> rcases finals with _ | ⟨final, _⟩ <;> cases exclusive <;>
         simp only [finalWrites, finalsRepresent, Bool.false_eq_true, ite_false, reduceCtorEq] at h ⊢
-      all_goals
-        first
+      all_goals first
         | exact ih h
-        | ( cases final <;> simp only [reduceCtorEq] at h
-            simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-            obtain ⟨bytes, encoded, rest, restOk, rfl⟩ := h
-            simp only [encoded, ↓reduceIte, Bool.and_eq_true, beq_iff_eq, List.mem_cons,
-              forall_eq_or_imp, ih restOk])
-    | _ =>
-      simp only [finalWrites, finalsRepresent] at h ⊢
-      exact ih h
+        | (cases final <;> simp only [reduceCtorEq] at h
+           obtain ⟨_, enc, _, restOk, rfl⟩ := by simpa [bind, Option.bind_eq_some_iff] using h
+           simp only [enc, ↓reduceIte, Bool.and_eq_true, beq_iff_eq, List.mem_cons,
+             forall_eq_or_imp, ih restOk])
+    | _ => exact ih h
 
 /-! ## The spans of the writes -/
 
@@ -199,24 +173,15 @@ theorem ParamClass.ofTy_cases {width : Core.Width} {index : Nat} {ty : Core.Ty} 
         cls = .none ∨ cls = .wide ∨ ∃ bytes, cls = .word bytes) := by
   unfold ParamClass.ofTy at h
   dsimp only at h
-  split at h
-  · cases h; simp
+  split at h <;> try (cases h; simp; done)
   · cases h; split <;> simp
-  · split at h
-    · cases h
-    · cases h; simp
-  · split at h
-    · cases h
-    · cases h; simp
+  · split at h <;> cases h; simp
+  · split at h <;> cases h; simp
   · rename_i other notUnit notScalar notRef notSlice
-    split at h
-    · cases h
-    · split at h
-      · cases h
-        exact
-          ⟨fun _ _ isRef => absurd isRef (notRef _ _), fun _ _ isSlice =>
-            absurd isSlice (notSlice _ _), fun _ _ => Or.inr (Or.inr ⟨_, rfl⟩)⟩
-      · cases h
+    split at h; · cases h
+    split at h <;> cases h
+    exact ⟨fun _ _ isRef => absurd isRef (notRef _ _), fun _ _ isSlice => absurd isSlice (notSlice _ _),
+      fun _ _ => .inr (.inr ⟨_, rfl⟩)⟩
 
 private theorem paramView_span_none {width : Core.Width} {mem : Memory} {cls : ParamClass}
     {ty : Core.Ty} {v : Core.Val} {words : List Nat} (notRef : ∀ e t, ty ≠ .ref e t)
@@ -242,19 +207,14 @@ theorem finalWrites_spans {width : Core.Width} {mem : Memory} :
   intro tys index classes vals words rest finals writes classesOk represents h
   induction tys generalizing index classes vals words rest finals writes with
   | nil =>
-    simp only [paramClasses, Except.ok.injEq] at classesOk
-    subst classesOk
+    simp only [paramClasses, Except.ok.injEq] at classesOk; subst classesOk
     rcases vals with _ | ⟨_, _⟩ <;> rcases words with _ | ⟨_, _⟩ <;>
       simp only [argsView, Bool.false_eq_true] at represents
-    simp only [argsView, finalWrites] at h ⊢
-    split at h <;> cases h
-    rfl
-  | cons ty tys
-    ih =>
+    simp only [argsView, finalWrites] at h ⊢; split at h <;> cases h; rfl
+  | cons ty tys ih =>
     obtain ⟨cls, classes', clsOk, restOk, rfl⟩ := paramClasses_cons classesOk
     obtain ⟨isRef, isSlice, other⟩ := ParamClass.ofTy_cases clsOk
-    rcases vals with _ | ⟨v, vals⟩
-    · simp only [argsView, Bool.false_eq_true] at represents
+    rcases vals with _ | ⟨v, vals⟩; · simp [argsView] at represents
     simp only [argsView, Bool.and_eq_true] at represents h ⊢
     obtain ⟨here, later⟩ := represents
     cases ty with
@@ -264,41 +224,30 @@ theorem finalWrites_spans {width : Core.Width} {mem : Memory} :
         simp only [ParamClass.wordCount, hw, paramView, Bool.false_eq_true] at here h ⊢
       cases encoded : target.encode width v <;> simp only [encoded, Bool.false_eq_true] at here h ⊢
       simp only [Option.toList, List.cons_append, List.nil_append] at h ⊢
-      cases exclusive with
-      | false =>
-        simp only [finalWrites] at h
-        simpa [ParamClass.wordCount] using ih restOk later h
-      | true =>
-        rcases finals with _ | ⟨final, finals⟩ <;> simp only [finalWrites, reduceCtorEq] at h
+      cases exclusive
+      · simpa [ParamClass.wordCount] using ih restOk later h
+      · rcases finals with _ | ⟨_, _⟩ <;> simp only [finalWrites, reduceCtorEq] at h
         simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-        obtain ⟨bytes', -, rest', restOk', rfl⟩ := h
+        obtain ⟨_, -, _, restOk', rfl⟩ := h
         simpa [ParamClass.wordCount] using ih restOk later restOk'
     | slice exclusive elem =>
       cases isSlice exclusive elem rfl
       rcases hw : words.take 2 with _ | ⟨addr, _ | ⟨len, _ | ⟨_, _⟩⟩⟩ <;>
         simp only [ParamClass.wordCount, hw, paramView, Bool.false_eq_true] at here h ⊢
       cases v with
-      | agg
-        elems =>
+      | agg elems =>
         cases encoded : (Core.Ty.arr elem elems.length).encode width (.agg elems) <;>
           simp only [encoded, Bool.false_eq_true] at here h ⊢
         simp only [Option.toList, List.cons_append, List.nil_append] at h ⊢
-        cases exclusive with
-        | false =>
-          simp only [finalWrites] at h
-          simpa [ParamClass.wordCount] using ih restOk later h
-        | true =>
-          rcases finals with _ | ⟨final, finals⟩ <;> simp only [finalWrites, reduceCtorEq] at h
-          cases final with
-          | agg elems' =>
-            simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-            obtain ⟨bytes', -, rest', restOk', rfl⟩ := h
-            simpa [ParamClass.wordCount] using ih restOk later restOk'
-          | _ => simp only [reduceCtorEq] at h
-      | _ => simp only [Bool.false_eq_true] at here
+        cases exclusive
+        · simpa [ParamClass.wordCount] using ih restOk later h
+        · rcases finals with _ | ⟨final, _⟩ <;> simp only [finalWrites, reduceCtorEq] at h
+          cases final <;> simp only [reduceCtorEq] at h
+          obtain ⟨_, -, _, restOk', rfl⟩ := by simpa [bind, Option.bind_eq_some_iff] using h
+          simpa [ParamClass.wordCount] using ih restOk later restOk'
+      | _ => simp at here
     | _ =>
       rw [paramView_span_none (by simp) (by simp) (other (by simp) (by simp))] at h ⊢
-      simp only [Option.toList, List.nil_append, finalWrites] at h ⊢
       exact ih restOk later h
 
 /-! ## Disjoint writes -/
@@ -508,23 +457,17 @@ theorem allWrites_spans {width : Core.Width} {call : CallSite} (ok : call.Ok wid
   have result := representable.result
   simp only [allWrites, CallSite.resultWrites, List.map_append, List.filter_append, argSpans,
     List.mem_append]
-  -- the hidden buffer is an exclusive span, written with the result's bytes
   cases conv : call.conv.result with
   | hidden size =>
     rw [conv] at result
     obtain ⟨bytes, encoded, length⟩ := result
     rcases words : call.words with _ | ⟨addr, rest⟩
-    · simp only [hiddenSpan, conv, Option.toList, List.filter_nil, List.map_nil, List.append_nil,
-        List.not_mem_nil, or_false]
-      exact ⟨trivial, lengths⟩
+    · simp [hiddenSpan, conv]; exact lengths
     · simp only [hiddenSpan, conv, encoded, Option.toList, List.map_cons, List.map_nil,
         List.filter_cons, ite_true, List.filter_nil, List.mem_cons, List.not_mem_nil, or_false,
         true_and]
-      exact fun write member => member.elim (lengths write) (· ▸ length)
-  | _ =>
-    simp only [hiddenSpan, conv, Option.toList, List.filter_nil, List.map_nil, List.append_nil,
-      List.not_mem_nil, or_false]
-    exact ⟨trivial, lengths⟩
+      exact fun _ m => m.elim (lengths _) (· ▸ length)
+  | _ => simp [hiddenSpan, conv]; exact lengths
 
 /-- The canonical outcome of a representable result: the result's words, or the hidden pointer,
 and the memory with every write applied. -/
@@ -543,33 +486,23 @@ public theorem canonicalOutcome_eq {width : Core.Width} {call : CallSite} (ok : 
   simp only [canonicalOutcome, writeFinals_of_finalWrites call.mem finalsOk, bind, Option.bind_some,
     allWrites, applyWrites_append]
   cases conv : call.conv.result with
-  | none =>
-    simp only [placeResult, CallSite.resultWrites, hiddenSpan, conv, Option.bind_some,
-      applyWrites_nil, pure]
-    exact ⟨_, rfl, rfl⟩
+  | none => simp [placeResult, CallSite.resultWrites, hiddenSpan, conv]
   | words count size =>
     rw [conv] at result
     obtain ⟨bytes, encoded⟩ := Option.isSome_iff_exists.mp result
-    simp only [placeResult, CallSite.resultWrites, hiddenSpan, conv, encoded, Option.bind_some,
-      applyWrites_nil, pure]
-    exact ⟨_, rfl, rfl⟩
+    simp [placeResult, CallSite.resultWrites, hiddenSpan, conv, encoded]
   | hidden size =>
     rw [conv] at result
     obtain ⟨bytes, encoded, -⟩ := result
     rcases words : call.words with _ | ⟨first, rest⟩
-    · simp only [words, Convention.argWords, conv, List.length_nil] at length
-      omega
-    simp only [placeResult, CallSite.resultWrites, hiddenSpan, conv, encoded, words,
-      List.head?_cons, Option.bind_some, applyWrites, List.foldl_cons, List.foldl_nil, pure]
-    exact ⟨_, rfl, rfl⟩
+    · simp [words, Convention.argWords, conv] at length; omega
+    · simp [placeResult, CallSite.resultWrites, hiddenSpan, conv, encoded, words, applyWrites]
 
 /-- Lists of machine words with the same numbers are equal. -/
 theorem map_toNat_inj {wordBits : Nat} :
     ∀ {mine theirs : List (BitVec wordBits)},
       mine.map BitVec.toNat = theirs.map BitVec.toNat → mine = theirs
   | [], [], _ => rfl
-  | [], _ :: _, h => by simp at h
-  | _ :: _, [], h => by simp at h
   | a :: mine, b :: theirs, h => by
     simp only [List.map_cons, List.cons.injEq] at h
     rw [BitVec.eq_of_toNat_eq h.1, map_toNat_inj h.2]
@@ -586,14 +519,11 @@ theorem results_agree {width : Core.Width} {cls : ResultClass} {ty : Core.Ty} {v
     simp only [resultRepresents, Bool.and_eq_true, List.isEmpty_iff,
       List.map_eq_nil_iff] at represents represents'
     rw [represents.1, represents'.1]
-  | words count
-    size =>
+  | words count size =>
     cases encoded : ty.encode width v <;>
-      simp only [resultRepresents, encoded, beq_iff_eq,
-        Bool.false_eq_true] at represents represents'
+      simp only [resultRepresents, encoded, beq_iff_eq, Bool.false_eq_true] at represents represents'
     rw [represents, represents']
-  | hidden
-    size =>
+  | hidden size =>
     cases encoded : ty.encode width v <;> rcases words with _ | ⟨addr, rest⟩ <;>
       simp only [resultRepresents, encoded, Bool.and_eq_true, beq_iff_eq,
         Bool.false_eq_true] at represents represents'
@@ -651,19 +581,16 @@ theorem resultWrites_held {width : Core.Width} {call : CallSite} {result : Core.
       mem.readBytes write.span.addr write.bytes.length = write.bytes := by
   intro write member
   unfold CallSite.resultWrites hiddenSpan at member
-  cases conv : call.conv.result with
-  | hidden
-    size =>
-    rcases words : call.words with _ | ⟨addr, rest⟩ <;> simp only [conv, words] at member
+  cases conv : call.conv.result <;> simp only [conv] at member
+  case hidden size =>
+    rcases words : call.words with _ | ⟨addr, rest⟩ <;> simp only [words] at member
     · cases member
     cases encoded : call.sig.result.encode width result <;> simp only [encoded] at member
     · cases member
-    rename_i bytes
-    simp only [List.mem_singleton] at member
-    subst member
+    simp only [List.mem_singleton] at member; subst member
     simp only [resultRepresents, conv, encoded, words, Bool.and_eq_true, beq_iff_eq] at represents
     exact represents.2
-  | _ => simp [conv] at member
+  all_goals cases member
 
 /-- The machine words of the canonical result are the result words Lower states. -/
 theorem toNat_resultWords (width : Core.Width) (ty : Core.Ty) (bytes : List UInt8) (count : Nat)
@@ -710,50 +637,29 @@ public theorem canonical_represents {width : Core.Width} {call : CallSite}
       out := by
   obtain ⟨writes⟩ := representable.writes ok
   obtain ⟨results, outIs, placed⟩ := canonicalOutcome_eq ok representable writes.finalsOk
-  rw [outIs, Option.some.injEq] at canonical
-  subst canonical
+  rw [outIs, Option.some.injEq] at canonical; subst canonical
   have readBack := applyWrites_readBytes (mem := call.mem) writes.pairwise writes.lengths
-  refine ⟨rfl, ?_, ?_, ⟨applyWrites_regions _ _, fun addr _ apart => ?_⟩⟩
-  · -- the result words, or the hidden pointer and the result's bytes
-    have result := representable.result
-    have length := (call.view_facts ok.represents).1
-    unfold placeResult at placed
-    cases conv : call.conv.result with
-    | none =>
-      rw [conv] at result placed
-      simp only [Option.some.injEq, Prod.mk.injEq] at placed
-      obtain ⟨rfl, -⟩ := placed
-      simp [resultRepresents, result]
-    | words count size =>
-      rw [conv] at result placed
-      obtain ⟨bytes, encoded⟩ := Option.isSome_iff_exists.mp result
-      simp only [encoded, Option.some.injEq, Prod.mk.injEq] at placed
-      simp only [resultRepresents, encoded, ← placed.1, beq_iff_eq]
-      exact
-        toNat_resultWords width call.sig.result bytes count
-          (Core.Layout.roundTrip width _ _ _ encoded).1
-    | hidden size =>
-      rw [conv] at result placed
-      obtain ⟨bytes, encoded, -⟩ := result
-      rcases words : call.words with _ | ⟨addr, rest⟩
-      · simp [words, Convention.argWords, conv] at length
-        omega
-      simp only [encoded, words, List.head?_cons, Option.some.injEq, Prod.mk.injEq] at placed
-      have addrSmall : addr < 2 ^ width.bits := ok.words addr (by simp [words])
-      have held :=
-        readBack ⟨⟨addr, size, true⟩, bytes⟩
-          (by simp [allWrites, CallSite.resultWrites, hiddenSpan, conv, words, encoded])
-      simp only [resultRepresents, encoded, ← placed.1, Bool.and_eq_true, beq_iff_eq]
-      exact
-        ⟨by
-          show [(BitVec.ofNat width.bits addr).toNat] = [addr]
-          simp [Nat.mod_eq_of_lt addrSmall], held⟩
-  · -- the finals are held at their spans
-    exact
-      (finalsRepresent_iff writes.finalsOk).mpr fun write member =>
-        readBack write (List.mem_append_left _ member)
-  · -- every other byte keeps its value
-    exact applyWrites_outside (writes.outside apart)
+  refine ⟨rfl, ?_, (finalsRepresent_iff writes.finalsOk).mpr fun w m => readBack w (List.mem_append_left _ m),
+    ⟨applyWrites_regions _ _, fun _ _ apart => applyWrites_outside (writes.outside apart)⟩⟩
+  have result := representable.result
+  have length := (call.view_facts ok.represents).1
+  unfold placeResult at placed
+  cases conv : call.conv.result <;> rw [conv] at result placed
+  · obtain ⟨rfl, -⟩ := by simpa using placed
+    simp [resultRepresents, result]
+  · obtain ⟨bytes, encoded⟩ := Option.isSome_iff_exists.mp result
+    simp only [encoded, Option.some.injEq, Prod.mk.injEq] at placed
+    simp only [resultRepresents, encoded, ← placed.1, beq_iff_eq]
+    exact toNat_resultWords width call.sig.result bytes _ (Core.Layout.roundTrip width _ _ _ encoded).1
+  · obtain ⟨bytes, encoded, rfl⟩ := result
+    rcases words : call.words with _ | ⟨addr, rest⟩
+    · simp [words, Convention.argWords, conv] at length; omega
+    simp only [encoded, words, List.head?_cons, Option.some.injEq, Prod.mk.injEq] at placed
+    have addrSmall : addr < 2 ^ width.bits := ok.words addr (by simp [words])
+    have held := readBack ⟨⟨addr, bytes.length, true⟩, bytes⟩
+      (by simp [allWrites, CallSite.resultWrites, hiddenSpan, conv, words, encoded])
+    simp only [resultRepresents, encoded, ← placed.1, Bool.and_eq_true, beq_iff_eq]
+    exact ⟨by show [(BitVec.ofNat width.bits addr).toNat] = [addr]; simp [Nat.mod_eq_of_lt addrSmall], held⟩
 
 /-- **A represented outcome agrees with the canonical one.** An outcome that represents a
 representable Core result of a well-formed call has the canonical outcome's world, regions and
@@ -775,24 +681,18 @@ public theorem represents_agree {width : Core.Width} {call : CallSite}
   have mine := canonical_represents ok representable free canonical
   obtain ⟨writes⟩ := representable.writes ok
   obtain ⟨results, outIs, -⟩ := canonicalOutcome_eq ok representable writes.finalsOk
-  rw [outIs, Option.some.injEq] at canonical
-  subst canonical
-  refine ⟨represents.world, ?_, by simp [represents.untouched.1], fun addr notFree => ?_⟩
-  · -- both outcomes' words are the words the result determines
-    exact results_agree represents.result mine.result
-  -- the bytes of every write are held by the represented outcome
-  have held :
-    ∀ write ∈ allWrites call writes.finals r width,
-      out'.mem.readBytes write.span.addr write.bytes.length = write.bytes := by
-    intro write member
-    rcases List.mem_append.mp member with final | hidden
-    · exact (finalsRepresent_iff writes.finalsOk).mp represents.finals write final
-    · exact resultWrites_held represents.result write hidden
+  rw [outIs, Option.some.injEq] at canonical; subst canonical
+  refine ⟨represents.world, results_agree represents.result mine.result,
+    by simp [represents.untouched.1], fun addr notFree => ?_⟩
+  have held : ∀ write ∈ allWrites call writes.finals r width,
+      out'.mem.readBytes write.span.addr write.bytes.length = write.bytes := fun write member =>
+    (List.mem_append.mp member).elim
+      ((finalsRepresent_iff writes.finalsOk).mp represents.finals write)
+      (resultWrites_held represents.result write)
   by_cases inside : ∃ write ∈ allWrites call writes.finals r width, write.span.contains addr = true
   · obtain ⟨write, member, contains⟩ := inside
     exact applyWrites_determined writes.pairwise writes.lengths held member contains
-  · -- outside every write, which covers every exclusive span, nothing changed
-    have apart : ∀ span ∈ (call.view width).spans, span.exclusive → span.contains addr = false := by
+  · have apart : ∀ span ∈ (call.view width).spans, span.exclusive → span.contains addr = false := by
       intro span member exclusive
       obtain ⟨write, writeMember, rfl⟩ :=
         List.mem_map.mp <| writes.spans ▸ List.mem_filter.mpr ⟨member, exclusive⟩

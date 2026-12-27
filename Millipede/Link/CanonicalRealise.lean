@@ -174,62 +174,30 @@ public theorem realisesCore_canonical {L : LinkTarget}
   obtain ⟨r, coreCalled, -, outcomeIs⟩ := canonical.result
   let call : CallSite := ⟨sig', conv, (hbits.symm ▸ args).map BitVec.toNat, linMem, vals⟩
   have repr := representable call rfl canonical.ok (L.world entry) r coreCalled
-  have hmap :
-    ∀ {w : Nat} (h : L.width.bits = w) (xs : List (BitVec w)),
-      (h.symm ▸ xs).map BitVec.toNat = xs.map BitVec.toNat := by
-    rintro _ rfl xs; rfl
   have reprs :
     (callView L.width sig' conv vals (args.map BitVec.toNat) linMem).represents = true := by
     have := canonical.ok.represents
-    simp only [CallSite.view, hmap hbits args] at this
-    exact this
+    simpa only [CallSite.view, cast_map_toNat hbits args] using this
   obtain ⟨outcome', steps, final, represents, ran, exit, within, stepsLe⟩ :=
     realises entry sp retAddr args linMem hidden conv vals r codeIn entryOk view defined
       canonical.ok.conv reprs coreCalled
   have represents' :
     Lower.Represents L.width (callStack L sp need) sig' conv ((hbits.symm ▸ args).map BitVec.toNat)
       linMem (call.view L.width).spans r (hbits.symm ▸ outcome') := by
-    have hrep :
-      ∀ {w : Nat} (h : L.width.bits = w) (xs : List (BitVec w)) (o : CallOutcome w),
-        Lower.Represents L.width (callStack L sp need) sig' conv (xs.map BitVec.toNat) linMem
-            (callView L.width sig' conv vals (xs.map BitVec.toNat) linMem).spans r (h.symm ▸ o) →
-          Lower.Represents L.width (callStack L sp need) sig' conv ((h.symm ▸ xs).map BitVec.toNat)
-            linMem (callView L.width sig' conv vals ((h.symm ▸ xs).map BitVec.toNat) linMem).spans r
-            (h.symm ▸ o) := by
-      rintro _ rfl xs o hr; exact hr
-    exact hrep hbits args outcome' represents
+    dsimp only [call, CallSite.view]
+    rwa [cast_map_toNat hbits args]
   obtain ⟨world, results, regions, bytes⟩ :=
     represents_agree canonical.ok repr outcomeIs represents'
   have world' : outcome'.world = outcome.world := by
-    have f :
-      ∀ {w : Nat} (h : L.width.bits = w) {o1 o2 : CallOutcome w},
-        (h.symm ▸ o1).world = (h.symm ▸ o2).world → o1.world = o2.world := by
-      rintro _ rfl _ _ e; exact e
-    exact f hbits world
-  have results' : outcome'.results = outcome.results := by
-    have f :
-      ∀ {w : Nat} (h : L.width.bits = w) {o1 o2 : CallOutcome w},
-        (h.symm ▸ o1).results = (h.symm ▸ o2).results →
-          (o1.results : List (BitVec w)) = o2.results := by
-      rintro _ rfl _ _ e; exact e
-    exact f hbits results
+    simpa only [cast_outcome_world] using world
+  have results' : outcome'.results = outcome.results :=
+    cast_outcome_results_inj hbits results
   have regions' : outcome'.mem.regions = outcome.mem.regions := by
-    have f :
-      ∀ {w : Nat} (h : L.width.bits = w) {o1 o2 : CallOutcome w},
-        (h.symm ▸ o1).mem.regions = (h.symm ▸ o2).mem.regions →
-          o1.mem.regions = o2.mem.regions := by
-      rintro _ rfl _ _ e; exact e
-    exact f hbits regions
+    simpa only [cast_outcome_mem] using regions
   have bytes' :
     ∀ addr,
-      callStack L sp need addr = false → outcome'.mem.bytes addr = outcome.mem.bytes addr := by
-    have f :
-      ∀ {w : Nat} (h : L.width.bits = w) {o1 o2 : CallOutcome w},
-        (∀ a,
-            callStack L sp need a = false → (h.symm ▸ o1).mem.bytes a = (h.symm ▸ o2).mem.bytes a) →
-          ∀ a, callStack L sp need a = false → o1.mem.bytes a = o2.mem.bytes a := by
-      rintro _ rfl _ _ e; exact e
-    exact f hbits bytes
+      callStack L sp need addr = false → outcome'.mem.bytes addr = outcome.mem.bytes addr :=
+    fun addr h => by simpa only [cast_outcome_mem] using bytes addr h
   refine ⟨steps, final, ran, ?_, within, stepsLe⟩
   rcases exit with returned | ended
   · refine

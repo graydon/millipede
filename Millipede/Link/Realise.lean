@@ -181,28 +181,11 @@ public theorem canonical_realisesCore {L : LinkTarget}
   have hcanon :
     canonicalCalls L.width core sigs sym (L.world entry) (hbits.symm ▸ args) linMem =
       some outcome := by
-    have f :
-      ∀ {w : Nat} (h : L.width.bits = w) (xs : List (BitVec w)),
-        (xs.map BitVec.toNat).map (BitVec.ofNat L.width.bits) = h.symm ▸ xs →
-          canonicalCalls L.width core sigs sym (L.world entry)
-              ((xs.map BitVec.toNat).map (BitVec.ofNat L.width.bits)) linMem =
-            some outcome →
-          canonicalCalls L.width core sigs sym (L.world entry) (h.symm ▸ xs) linMem =
-            some outcome := by
-      rintro _ rfl xs heq hc; rwa [← heq]
-    refine f hbits args ?_ canonical
-    have g :
-      ∀ {w : Nat} (h : L.width.bits = w) (xs : List (BitVec w)),
-        (xs.map BitVec.toNat).map (BitVec.ofNat L.width.bits) = h.symm ▸ xs := by
-      rintro _ rfl xs; exact map_ofNat_toNat xs
-    exact g hbits args
+    rw [← cast_map_toNat hbits args, map_ofNat_toNat] at canonical; exact canonical
   have hcanon' :
     canonicalCalls L.width core sigs sym (L.world entry) (hbits.symm ▸ args) linMem =
       some (hbits.symm ▸ (hbits ▸ outcome)) := by
-    have g :
-      ∀ {w : Nat} (h : L.width.bits = w) (o : CallOutcome L.width.bits), h.symm ▸ (h ▸ o) = o := by
-      rintro _ rfl o; rfl
-    rwa [g hbits outcome]
+    rwa [cast_cast_symm hbits outcome]
   let ⟨steps, final, ran, exit, within, fewer⟩ :=
     realises entry sp retAddr args linMem hidden (hbits ▸ outcome) codeIn (kind ▸ entryOk) view
       defined hcanon'
@@ -210,10 +193,7 @@ public theorem canonical_realisesCore {L : LinkTarget}
     Lower.Represents L.width (callStack L sp site.need) sig conv (args.map BitVec.toNat) linMem
       (callView L.width sig conv vals (args.map BitVec.toNat) linMem).spans result
       (hbits.symm ▸ (hbits ▸ outcome)) := by
-    have g :
-      ∀ {w : Nat} (h : L.width.bits = w) (o : CallOutcome L.width.bits), h.symm ▸ (h ▸ o) = o := by
-      rintro _ rfl o; rfl
-    rw [g hbits outcome]; exact outRepresents
+    rw [cast_cast_symm hbits outcome]; exact outRepresents
   exact ⟨hbits ▸ outcome, steps, final, hout, ran, exit, within, fewer⟩
 
 /-- A canonical call of a symbol whose Core meaning gives fewer results is a canonical call of it
@@ -414,16 +394,23 @@ private theorem cast_eq_iff {a b : Nat} (h : a = b)
     rintro _ rfl _ _; rfl
   exact this h args out
 
+private theorem cast_call_app {a b : Nat} (h : a = b)
+    (calls : String → World → List (BitVec b) → Memory → Option (CallOutcome b))
+    (sym : String) (world : World) (words : List Nat) (mem : Memory) (out : CallOutcome a) :
+    (h.symm ▸ calls) sym world (words.map (BitVec.ofNat a)) mem = some out ↔
+      calls sym world (words.map (BitVec.ofNat b)) mem = some (h ▸ out) := by
+  cases h; rfl
+
+private theorem cast_canon_app {width : Core.Width} {b : Nat} (h : width.bits = b)
+    (core : Core.Env) (sigs : String → Option Core.Sig) (sym : String)
+    (world : World) (words : List Nat) (mem : Memory) (out : CallOutcome width.bits) :
+    canonicalCalls width core sigs sym world (words.map (BitVec.ofNat width.bits)) mem = some out →
+      (h ▸ canonicalCalls width core sigs sym world (h.symm ▸ (words.map (BitVec.ofNat b))) mem) =
+        some (h ▸ out) := by
+  cases h; exact id
+
 private theorem eq_rec_app {α : Nat → Type} {a b : Nat} (h : a = b) (f : String → α a)
     (s : String) : (h ▸ f) s = h ▸ f s := by
-  cases h; rfl
-
-private theorem cast_outcome_world {a b : Nat} (h : a = b) (o : CallOutcome a) :
-    (h ▸ o).world = o.world := by
-  cases h; rfl
-
-private theorem cast_outcome_mem {a b : Nat} (h : a = b) (o : CallOutcome a) :
-    (h ▸ o).mem = o.mem := by
   cases h; rfl
 
 public theorem Realises.codeCanonical {program : ProgramCode L} {sym : String}
@@ -722,6 +709,29 @@ private theorem not_realises_of_c {program : ProgramCode L} {sym : String} {sig 
   by
   rw [realised.noC addr placed] at entry; cases entry
 
+private theorem callee_outcome_prop {L : LinkTarget} {program : ProgramCode L}
+    {core : Core.Env} {cost : String → Option Nat} {sym : String}
+    (callee : (program.narrow core cost).Callee sym)
+    {world : World} {args : List (BitVec L.wordBits)} {mem : Memory}
+    {outcome : CallOutcome L.wordBits}
+    (called : (program.narrow core cost).calls sym world args mem = some outcome)
+    {P : CallOutcome L.wordBits → Prop}
+    (ofCanon : ∀ {out : CallOutcome L.width.bits},
+      canonicalCalls L.width (program.narrow core cost).core program.sigs sym world
+        (program.hbits.symm ▸ args) mem = some out → P (program.hbits ▸ out))
+    (ofC : ∀ {addr meaning}, L.cCall program.env addr = some meaning →
+      meaning world args mem = some outcome → P outcome) : P outcome :=
+  callee.elim
+    (fun r => by
+      have h := (program.narrow core cost).calls_of_noC r.noC ▸ called
+      rw [ProgramCode.cast_eq_iff] at h
+      have hp := ofCanon h
+      rwa [cast_symm_cast] at hp)
+    fun ⟨_, c⟩ =>
+      let ⟨_, isC⟩ := c.entry
+      let ⟨_, _, e⟩ := program.cMeaning_some isC
+      ofC e ((program.narrow core cost).calls_of_cMeaning isC ▸ called)
+
 /-- The code of the symbols a function's code calls realises the environment of the program, as
 `SelectCorrect` asks, each within its symbol's cost, when each of those symbols realises its
 declaration or is a C function, the functions its body calls realise their declarations, and its C
@@ -773,29 +783,13 @@ theorem calleesWithin (proved : L.Facts) (fn : FnBuild program) (core : Core.Env
                 Option.bind_some, isC])) ▸
           called
   appends sym member _ _ _ _ called :=
-    (callees sym member).elim
-      (fun r => by
-        have h := (program.narrow core cost).calls_of_noC r.noC ▸ called
-        rw [ProgramCode.cast_eq_iff] at h
-        have h' := canonicalCalls_appends h
-        rwa [ProgramCode.cast_outcome_world] at h')
-      fun ⟨_, c⟩ =>
-      let ⟨_, isC⟩ := c.entry;
-      let ⟨_, _, e⟩ := program.cMeaning_some isC
-      proved.cCall_appends _ _ _ e _ _ _ _
-        ((program.narrow core cost).calls_of_cMeaning isC ▸ called)
+    callee_outcome_prop (P := fun o => _ <+: o.world) (callees sym member) called
+      (fun h => by rw [cast_outcome_world]; exact canonicalCalls_appends h)
+      (fun e hc => proved.cCall_appends _ _ _ e _ _ _ _ hc)
   keepsRegions sym member _ _ _ _ called :=
-    (callees sym member).elim
-      (fun r => by
-        have h := (program.narrow core cost).calls_of_noC r.noC ▸ called
-        rw [ProgramCode.cast_eq_iff] at h
-        have h' := canonicalCalls_keepsRegions h
-        rwa [ProgramCode.cast_outcome_mem] at h')
-      fun ⟨_, c⟩ =>
-      let ⟨_, isC⟩ := c.entry;
-      let ⟨_, _, e⟩ := program.cMeaning_some isC
-      proved.cCall_keepsRegions _ _ _ e _ _ _ _
-        ((program.narrow core cost).calls_of_cMeaning isC ▸ called)
+    callee_outcome_prop (P := fun o => o.mem.regions = _) (callees sym member) called
+      (fun h => by rw [cast_outcome_mem]; exact canonicalCalls_keepsRegions h)
+      (fun e hc => proved.cCall_keepsRegions _ _ _ e _ _ _ _ hc)
   stackRoom sym member addr _ _ _ _ found _ :=
     (callees sym member).elim (·.stackRoom addr found) fun ⟨_, cFn⟩ => cFn.stackRoom
 
@@ -840,23 +834,10 @@ theorem coreCompiled (fn : FnBuild program) (core : Core.Env) (cost : String →
         (canonical_realises (fn.callSigs sym sig member)
               ((callee.typed sig (fn.callSigs sym sig member)).representable L.width)
               callee.appends _).flat
-          fun world args mem out called =>
-          (show
-              ∀ {w} (h : L.width.bits = w)
-                (calls : String → World → List (BitVec w) → Memory → Option (CallOutcome w)),
-                calls sym =
-                    (fun world args mem =>
-                      h ▸
-                        canonicalCalls L.width (program.narrow core cost).core program.sigs sym
-                          world (h.symm ▸ args) mem) →
-                  canonicalCalls L.width (program.narrow core cost).core program.sigs sym world
-                      (args.map (BitVec.ofNat L.width.bits)) mem =
-                    some out →
-                  (h.symm ▸ calls) sym world (args.map (BitVec.ofNat L.width.bits)) mem = some out
-              from by
-              rintro _ rfl calls eq called; dsimp; rw [eq]; exact called)
-            program.hbits (program.narrow core cost).calls
-            ((program.narrow core cost).calls_of_noC callee.noC) called
+          fun world args mem out called => by
+          dsimp only
+          rw [ProgramCode.cast_call_app, (program.narrow core cost).calls_of_noC callee.noC]
+          exact ProgramCode.cast_canon_app program.hbits _ _ _ _ _ _ _ called
       externs := fun sym sig member =>
         let ⟨meaning, isC⟩ := (facts.externs sym sig member).entry
         fun conv convOk vals world r words mem fits repr free' called =>
@@ -864,21 +845,10 @@ theorem coreCompiled (fn : FnBuild program) (core : Core.Env) (cost : String →
           (facts.externs sym sig member).agrees meaning isC _ conv convOk vals world r words mem
             fits repr free' called
         ⟨out,
-          ⟨raw,
-            (show
-                ∀ {w} (h : L.width.bits = w)
-                  (calls : String → World → List (BitVec w) → Memory → Option (CallOutcome w))
-                  (meaning : World → List (BitVec w) → Memory → Option (CallOutcome w)),
-                  calls sym = meaning →
-                    ∀ raw,
-                      meaning world (words.map (.ofNat w)) mem = some (h ▸ raw) →
-                        (h.symm ▸ calls) sym world (words.map (BitVec.ofNat L.width.bits)) mem =
-                          some raw
-                from by
-                rintro _ rfl calls meaning heq raw ran; dsimp; rw [heq]; exact ran)
-              program.hbits (program.narrow core cost).calls meaning
-              ((program.narrow core cost).calls_of_cMeaning isC) raw ran,
-            eq⟩,
+          ⟨raw, by
+            dsimp only
+            rw [ProgramCode.cast_call_app, (program.narrow core cost).calls_of_cMeaning isC]
+            exact ran, eq⟩,
           rep⟩
       syscalls := facts.syscalls, checked := facts.checked
       calleesRefFree := fun sym member => (callees sym (List.mem_append_left _ member)).refFree }
