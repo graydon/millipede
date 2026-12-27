@@ -405,4 +405,15 @@ def isLeanConst (env : Environment) (c : Name) : Bool :=
   | some idx => [`Init, `Std, `Lean].contains (env.header.modules[idx.toNat]!).module.getRoot
   | none => false
 
+/-- The name of the generated opaque field setter for `field` on structure `decl`. -/
+def structSetterName (decl field : Name) : Name :=
+  decl ++ Name.mkSimple s!"set_{field}"
+
+/-- If `setterName` is a generated field setter on `structName` (`T.set_<f>`), return `f`. -/
+def parseSetterName? (structName setterName : Name) : Option Name := do
+  guard (structName.isPrefixOf setterName)
+  let .str .anonymous s := setterName.replacePrefix structName .anonymous | none
+  guard (s.startsWith "set_")
+  some (Name.mkSimple (s.drop 4).toString)
+
 end Millipede.Meta

@@ -76,7 +76,7 @@ def structSetters (decl : Name) : CommandElabM Unit := do
   for (f, fTy) in fields do
     if mentioned.contains f then
       continue
-    let setterName := decl ++ Name.mkSimple s!"set_{f}"
+    let setterName := structSetterName decl f
     let setterId := rootIdent setterName
     elabCommand (← `(@[expose] public def $setterId $paramBinders* ($s : $self) ($v : $fTy) : $self :=
       { $s with $(mkIdent f):ident := $v }))

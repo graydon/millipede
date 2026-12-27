@@ -34,10 +34,7 @@ dsimproc setterProj (_) := fun e => do
   let arg := args.back!
   let .const setterName _ := arg.getAppFn | return .continue
   let structName := info.ctorName.getPrefix
-  unless structName.isPrefixOf setterName do return .continue
-  let .str .anonymous s := setterName.replacePrefix structName .anonymous | return .continue
-  unless s.startsWith "set_" do return .continue
-  let setField := Name.mkSimple (s.drop 4).toString
+  let some setField := parseSetterName? structName setterName | return .continue
   let env ← getEnv
   unless isStructure env structName && (getStructureFields env structName).contains setField do
     return .continue
@@ -930,7 +927,7 @@ def paramsHaveSetters (env : Environment) (params : List (Name × MTy)) : Bool :
   let structs := params.foldl (init := #[]) fun acc (_, ty) => collectStructDecls env ty acc
   structs.any fun s =>
     match getStructureInfo? env s with
-    | some si => si.fieldNames.any fun f => env.contains (s ++ Name.mkSimple s!"set_{f}")
+    | some si => si.fieldNames.any fun f => env.contains (structSetterName s f)
     | none => false
 
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the

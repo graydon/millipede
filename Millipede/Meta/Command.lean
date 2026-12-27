@@ -469,6 +469,104 @@ def elabMpEoi : CommandElab := fun stx => do
   commitPendingAll
   Lean.Elab.Command.elabEoi stx
 
+/-- Elaborate and record the Core term, `sig`, `Pre`, and `Post` declarations of an `mp def`. -/
+def elabMpDefContracts (view : MpDefView) (info : LocalFn)
+    (requires? ensures? : Option Term) : CommandElabM Unit :=
+  runTerm (!info.generic.isEmpty) <|
+      withSealedBodies do
+        let name := info.name
+        let core := coreName (← getEnv) name
+        addMpDef (hiddenName (← getEnv) core) (mkConst ``Core.Fn) (toExpr info.body) (compile :=
+            false)
+        addMpDef core (mkConst ``Core.Fn) (mkConst (hiddenName (← getEnv) core)) (compile :=
+            false)
+        addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr info.sig) (expose := true)
+        -- a named constant of the contract is stated as its number, so that a proof that unfolds
+        -- the contract, by `vcgen` or by hand, reads the number with `omega` and `grind`
+        let pre ← VcNames.unfoldConsts (← generalizeVars (← elabContract info.params requires?))
+        if view.isPublic then
+          refusePrivateMention view.id "precondition" pre
+        addMpDef (name ++ `Pre) (← inferType pre) pre (expose := true)
+        let primed := info.finals.map fun (x, t) => (x.appendAfter "'", t)
+        -- an effectful function's postcondition may name `trace`, `events` and `width` too
+        let extra ←
+          if info.effectful && info.hasNormalForm then
+            traceNames
+          else
+            pure []
+        let post ←
+          VcNames.unfoldConsts
+              (←
+                generalizeVars
+                    (←
+                      Atomic.withClause info.toFnDecl
+                          (←
+                            elabContract (info.params ++ [(`result, info.result)] ++ primed)
+                                ensures? extra)))
+        if view.isPublic then
+          refusePrivateMention view.id "postcondition" post
+        addMpDef (name ++ `Post) (← inferType post) post (expose := true)
+
+/-- Launch the asynchronous proof-attempt task for an `mp def`, proving `denote_eq`,
+`pre_of_isSome`, `keeps`, `atomic`, `spec`, and the Core statements. -/
+def proveMpDefBody (view : MpDefView) (info : LocalFn) (body : List St)
+    (hints : Array Atomic.LoopHint) (typed? : Option (Translate.Body × Expr × Expr))
+    (stated hasKeeps tryAuto : Bool) (anchors : Array (Name × Expr)) : CommandElabM Unit := do
+  let id := view.id
+  let name := info.name
+  let deferredNames := #[name ++ `keeps, name ++ `atomic, name ++ `spec, name ++ `safe,
+    name ++ `contract]
+  runProofsAsync s!"elaborating proofs of {name}" name view.isPublic anchors deferredNames do
+    if info.hasNormalForm && stated then
+      if let some (b, _) := typed? then
+        proveTypedDenote info b
+    if stated then
+      provePreOfSome info
+    -- `f.keeps` and the clause of atomicity are proved first, except for an effectful function
+    -- that publishes `keeps`, where `f.spec` already includes `keepsClause` in `f.Post` and
+    -- `f.keeps` is derived from `f.spec` afterwards (falling back to `keepsTactic` if needed)
+    let keepsFromSpec := info.effectful && hasKeeps
+    if !keepsFromSpec then
+      if let some msg ← withRef id (proveKeeps info.toFnDecl body) then
+        logErrorAt id msg
+    let atomicMsg ←
+      if view.atomic then
+        Atomic.prove info hints
+      else
+        pure none
+    -- try to prove the specification of the normal form, then the Core statements
+    let auto ←
+      liftTermElabM do
+          autoTactic info.toFnDecl (← loopWorlds (info.effectful && info.hasNormalForm) body)
+              info.callees none (← collectAutoLoopMuts body)
+    let mut specMsg ←
+      if tryAuto then
+        proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto)
+      else
+        pure none
+    if keepsFromSpec then
+      if let some msg ← withRef id (proveKeeps info.toFnDecl body) then
+        logErrorAt id msg
+      if tryAuto && specMsg.isSome && (← hasTheorem (info.name ++ `keeps)) then
+        specMsg ← proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto)
+    -- what is left to `mp prove` is reported by it, so it gives no warning here
+    let deferred := info.hasNormalForm && !tryAuto
+    let coreMsgs ←
+      if stated then
+        proveCore info info.callees (if tryAuto then some auto else none)
+      else
+        recordUnstated info
+    let msgs := atomicMsg.toList ++ specMsg.toList ++ coreMsgs
+    let hint :=
+      if specMsg.isSome then [m!"Prove the specification with `mp prove {id.getId} by …`."] else []
+    unless msgs.isEmpty do
+      -- with the specification proved, no later `mp prove` can prove `f.safe`, so it is an error
+      if ← safeLeftWithSpec info then
+        logErrorAt id m!"{MessageData.joinSep msgs "\n\n"}"
+      else
+        unless deferred do
+          logWarningAt id m!"{MessageData.joinSep (msgs ++ hint) "\n\n"}"
+
 @[command_elab mpDef]
 def elabMpDef : CommandElab := fun stx =>
   failClosed do
@@ -543,39 +641,7 @@ def elabMpDef : CommandElab := fun stx =>
     -- the Core term, which importers do not see, and the signature and the contract over Lean
     -- values, which they do; a primed name in the contract is the final value of a `&mut`
     -- parameter
-    runTerm (!generic.isEmpty) <|
-        withSealedBodies do
-          let core := coreName (← getEnv) name
-          addMpDef (hiddenName (← getEnv) core) (mkConst ``Core.Fn) (toExpr info.body) (compile :=
-              false)
-          addMpDef core (mkConst ``Core.Fn) (mkConst (hiddenName (← getEnv) core)) (compile :=
-              false)
-          addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr info.sig) (expose := true)
-          -- a named constant of the contract is stated as its number, so that a proof that unfolds the
-          -- contract, by `vcgen` or by hand, reads the number with `omega` and `grind`
-          let pre ← VcNames.unfoldConsts (← generalizeVars (← elabContract info.params requires?))
-          if view.isPublic then
-            refusePrivateMention id "precondition" pre
-          addMpDef (name ++ `Pre) (← inferType pre) pre (expose := true)
-          let primed := info.finals.map fun (x, t) => (x.appendAfter "'", t)
-          -- an effectful function's postcondition may name `trace`, `events` and `width` too
-          let extra ←
-            if info.effectful && info.hasNormalForm then
-              traceNames
-            else
-              pure []
-          let post ←
-            VcNames.unfoldConsts
-                (←
-                  generalizeVars
-                      (←
-                        Atomic.withClause info.toFnDecl
-                            (←
-                              elabContract (info.params ++ [(`result, info.result)] ++ primed)
-                                  ensures? extra)))
-          if view.isPublic then
-            refusePrivateMention id "postcondition" post
-          addMpDef (name ++ `Post) (← inferType post) post (expose := true)
+    elabMpDefContracts view info requires? ensures?
     let typed? ←
       if info.hasNormalForm then
         some <$> liftTermElabM (typedBody info ids body)
@@ -608,58 +674,7 @@ def elabMpDef : CommandElab := fun stx =>
     if stated && !info.effectful then
       anchors := anchors.push
         (name ++ `pre_of_isSome, ← withStdWP <| liftTermElabM (preOfSomeStatement info.toFnDecl))
-    let deferredNames := #[name ++ `keeps, name ++ `atomic, name ++ `spec, name ++ `safe,
-      name ++ `contract]
-    runProofsAsync s!"elaborating proofs of {name}" name view.isPublic anchors deferredNames do
-      if info.hasNormalForm && stated then
-        if let some (b, _) := typed? then
-          proveTypedDenote info b
-      if stated then
-        provePreOfSome info
-      -- `f.keeps` and the clause of atomicity are proved first, except for an effectful function
-      -- that publishes `keeps`, where `f.spec` already includes `keepsClause` in `f.Post` and
-      -- `f.keeps` is derived from `f.spec` afterwards (falling back to `keepsTactic` if needed)
-      let keepsFromSpec := info.effectful && hasKeeps
-      if !keepsFromSpec then
-        if let some msg ← withRef id (proveKeeps info.toFnDecl body) then
-          logErrorAt id msg
-      let atomicMsg ←
-        if view.atomic then
-          Atomic.prove info hints
-        else
-          pure none
-      -- try to prove the specification of the normal form, then the Core statements
-      let auto ←
-        liftTermElabM do
-            autoTactic info.toFnDecl (← loopWorlds (info.effectful && info.hasNormalForm) body)
-                info.callees none (← collectAutoLoopMuts body)
-      let mut specMsg ←
-        if tryAuto then
-          proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto)
-        else
-          pure none
-      if keepsFromSpec then
-        if let some msg ← withRef id (proveKeeps info.toFnDecl body) then
-          logErrorAt id msg
-        if tryAuto && specMsg.isSome && (← hasTheorem (info.name ++ `keeps)) then
-          specMsg ← proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto)
-      -- what is left to `mp prove` is reported by it, so it gives no warning here
-      let deferred := info.hasNormalForm && !tryAuto
-      let coreMsgs ←
-        if stated then
-          proveCore info info.callees (if tryAuto then some auto else none)
-        else
-          recordUnstated info
-      let msgs := atomicMsg.toList ++ specMsg.toList ++ coreMsgs
-      let hint :=
-        if specMsg.isSome then [m!"Prove the specification with `mp prove {id.getId} by …`."] else []
-      unless msgs.isEmpty do
-        -- with the specification proved, no later `mp prove` can prove `f.safe`, so it is an error
-        if ← safeLeftWithSpec info then
-          logErrorAt id m!"{MessageData.joinSep msgs "\n\n"}"
-        else
-          unless deferred do
-            logWarningAt id m!"{MessageData.joinSep (msgs ++ hint) "\n\n"}"
+    proveMpDefBody view info body hints typed? stated hasKeeps tryAuto anchors
     sealBodies info.toFnDecl
     setGenericScope []
 

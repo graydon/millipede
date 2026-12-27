@@ -508,7 +508,7 @@ def fieldOf (ty : MTy) (k : Nat) (fname : Name) (fieldTy : MTy) (readOnly : Bool
     if payload then
       mkAppM ``Typed.Var.set #[← storeVar cs k]
     else
-      let setter := head.decl ++ Name.mkSimple s!"set_{fname}"
+      let setter := structSetterName head.decl fname
       if (← getEnv).contains setter then
         withXY fun x y => do mkLambdaFVars #[x, y] (← mkAppM setter #[x, y])
       else
