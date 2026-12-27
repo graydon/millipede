@@ -2179,6 +2179,7 @@ $stepId:ident$[$traceClause:mpTrace]? invariant $inv) :=
         throwErrorAt unitId "`{moduleName}` is not an imported module"
       linked := linked ++ [moduleName]
     let units := linked ++ [env.mainModule]
+    checkExternAgreement env stx units
     let entry : Link.ProgramEntry :=
       { name := toString name, root := root.core, init := init.sym, step := step.sym }
     -- the invariant, which `init` establishes and `step` preserves, over normal forms, made before
