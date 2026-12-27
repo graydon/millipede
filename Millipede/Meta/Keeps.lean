@@ -205,15 +205,36 @@ def unguardedParams (info : FnDecl) : MetaM (List (Name × MTy)) :=
     let .ref true target := ty | return false
     return (← guardKind target) == .holds
 
+/-- The tactic that proves `f.keeps` of an effectful function directly from `f.spec`, when
+`Atomic.withClause` conjoined `keepsClause` into `f.Post`. -/
+def keepsFromSpecTactic (info : FnDecl) : TermElabM (TSyntax `tactic) := do
+  let (ctx, meets, world) := (mkIdent `__mp_ctx, mkIdent `__mp_meets, mkIdent `__mp_world)
+  let (admits, pre, r, hr) :=
+    (mkIdent `__mp_admits, mkIdent `__mp_pre, mkIdent `__mp_r, mkIdent `__mp_hr)
+  let (post, postH) := (mkCIdent (info.name ++ `Post), mkIdent `__mp_post)
+  let xs := info.paramIdents
+  let spec ← appIdents (mkCIdent (info.name ++ `spec)) (#[ctx, meets, world] ++ xs ++ #[admits])
+  `(tactic| (
+    intro $ctx $meets $world $xs* $admits $pre $r $hr
+    obtain ⟨_, _, $postH⟩ := Millipede.Triple.post_of_eq_some $r $spec (fun _ => $pre) $hr
+    dsimp only [$post:ident] at $postH:ident
+    exact ($postH).2))
+
 /-- Prove `f.keeps` of a function that publishes it, after `mp def` has checked its body, or say
 why it is not proved. A function lent a place whose type holds guarded data but has no guard of its
-own is refused, since nothing could state what it keeps. -/
+own is refused, since nothing could state what it keeps. When `f` is effectful and `f.spec` is
+already proved, `f.keeps` is derived directly from `f.spec` via `keepsFromSpecTactic`, falling back
+to `keepsTactic` if `f.Post` does not already imply it. -/
 def proveKeeps (info : FnDecl) (body : List St) : CommandElabM (Option MessageData) := do
   if let (x, ty) :: _← liftTermElabM (unguardedParams info) then
     throwError "the type of `{x}`, {ty.display}, holds guarded data, so it needs a guard of its \
       own, `mp guard`, which says how its values are related"
   unless ← liftTermElabM (publishesKeeps info) do
     return none
+  if info.effectful && (← hasTheorem (info.name ++ `spec)) then
+    let specTac ← liftTermElabM (keepsFromSpecTactic info)
+    if (← tryProve (info.name ++ `keeps) (keepsStatementOf info) specTac).isNone then
+      return none
   let loops := (← liftTermElabM (loopWorlds false body)).length
   let autoMuts ← liftTermElabM (collectAutoLoopMuts body)
   let clauses ← liftTermElabM (clauseWorlds body)
