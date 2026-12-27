@@ -248,3 +248,47 @@ if command -v sftp >/dev/null 2>&1; then
     echo "INFO: OpenSSH sftp probe exited sftp_rc=$sftp_rc srv_rc=$srv3_rc"
   fi
 fi
+
+# (d) Interactive PTY --exec over TCP
+port4=$(pick_port)
+timeout 15s "$work/sshServer.run" --listen "$port4" --host-key "$work/host_key" \
+  --authorized-keys "$work/client_key.pub" --root "$work/jail" &
+srv4=$!
+sleep 0.2
+timeout 15s "$work/sshClient.run" --connect "$port4" --key "$work/client_key" \
+  --host-pub "$work/host_key.pub" --exec "echo hello_pty_ssh" </dev/null >"$work/pty_exec.out"
+cli4_rc=$?
+wait "$srv4"
+srv4_rc=$?
+if [ "$srv4_rc" -ne 0 ] || [ "$cli4_rc" -ne 0 ]; then
+  echo "FAIL: TCP PTY --exec exited server=$srv4_rc client=$cli4_rc"
+  exit 1
+fi
+if ! grep -q "hello_pty_ssh" "$work/pty_exec.out"; then
+  echo "FAIL: TCP PTY --exec output missing hello_pty_ssh:"
+  cat "$work/pty_exec.out"
+  exit 1
+fi
+echo "PASS: TCP PTY --exec \"echo hello_pty_ssh\""
+
+# (e) Interactive PTY --shell over TCP
+port5=$(pick_port)
+timeout 15s "$work/sshServer.run" --listen "$port5" --host-key "$work/host_key" \
+  --authorized-keys "$work/client_key.pub" --root "$work/jail" &
+srv5=$!
+sleep 0.2
+printf 'echo hello_shell_ssh\nexit\n' | timeout 15s "$work/sshClient.run" --connect "$port5" \
+  --key "$work/client_key" --host-pub "$work/host_key.pub" --shell >"$work/pty_shell.out"
+cli5_rc=$?
+wait "$srv5"
+srv5_rc=$?
+if [ "$srv5_rc" -ne 0 ] || [ "$cli5_rc" -ne 0 ]; then
+  echo "FAIL: TCP PTY --shell exited server=$srv5_rc client=$cli5_rc"
+  exit 1
+fi
+if ! grep -q "hello_shell_ssh" "$work/pty_shell.out"; then
+  echo "FAIL: TCP PTY --shell output missing hello_shell_ssh:"
+  cat "$work/pty_shell.out"
+  exit 1
+fi
+echo "PASS: TCP PTY --shell"

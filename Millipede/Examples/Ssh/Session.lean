@@ -50,6 +50,7 @@ public inductive SessionPhase where
   | sftpReady
   | sftpOpen
   | sftpHandleOpen
+  | shellActive
   | closed
   | rejected
   deriving @[expose]DecidableEq, Repr, Data
@@ -84,8 +85,18 @@ public inductive SessionPhase.Step : SessionPhase → SessionPhase → Prop wher
   | channelOpen : Step .authenticated .channelOpen
   /-- `"sftp"` subsystem ready -/
   | sftpReady : Step .channelOpen .sftpReady
+  /-- `"pty-req"` or `"env"` channel request in `channelOpen` -/
+  | ptyReq : Step .channelOpen .channelOpen
+  /-- `"shell"` or `"exec"` channel active -/
+  | shellActive : Step .channelOpen .shellActive
+  /-- interactive shell/exec data loop in `shellActive` -/
+  | shellLoop : Step .shellActive .shellActive
+  /-- channel closed from interactive shell/exec -/
+  | closeFromShell : Step .shellActive .closed
   /-- batched channel open + `"sftp"` subsystem stage transition -/
   | channelStage : Step .authenticated .sftpReady
+  /-- batched channel open + PTY + `"shell"`/`"exec"` stage transition -/
+  | shellStage : Step .authenticated .shellActive
   /-- SFTP `INIT` / `VERSION` completed -/
   | sftpOpen : Step .sftpReady .sftpOpen
   /-- SFTP request/response loop in `sftpOpen` -/
@@ -126,6 +137,7 @@ public abbrev SessionPhase.rank : SessionPhase → Nat
   | .sftpReady => 8
   | .sftpOpen => 9
   | .sftpHandleOpen => 9
+  | .shellActive => 9
   | .closed => 10
   | .rejected => 11
 
@@ -143,6 +155,7 @@ public def SessionPhase.toTransport : SessionPhase → TransportState
   | .sftpReady => .connected
   | .sftpOpen => .connected
   | .sftpHandleOpen => .connected
+  | .shellActive => .connected
   | .closed => .connected
   | .rejected => .userAuth
 
@@ -178,6 +191,10 @@ public def sessionStep (phase : SessionPhase) (msg : SessionMsg) : Option Sessio
   | .sftpOpen, .sftp f => if f = fxpOpen || f = fxpHandle then some .sftpHandleOpen else none
   | .sftpHandleOpen, .sftp f => if f = fxpClose || f = fxpStatus then some .sftpOpen else none
   | .sftpOpen, .packet m => if m = sshMsgChannelClose then some .closed else none
+  | .shellActive, .packet m =>
+    if m = sshMsgChannelClose then some .closed
+    else if m = sshMsgChannelData then some .shellActive
+    else none
   | .closed, .close => some .closed
   | .rejected, .close => some .rejected
   | _, _ => none
@@ -227,7 +244,7 @@ public theorem sessionStep_refines_transport {phase next : SessionPhase} {msg : 
              KexAuth.msgKexInit, msgKexMin, msgKexMax, msgNewKeys, msgServiceRequest,
              msgServiceAccept, msgUserAuthReq, msgUserAuthFailure, KexAuth.msgUserAuthSuccess,
              sshMsgChannelOpen, sshMsgChannelOpenConfirm, Sftp.sshMsgChannelRequest,
-             sshMsgChannelSuccess, sshMsgChannelClose, fxpInit, fxpVersion, fxpOpen, fxpHandle,
+             sshMsgChannelSuccess, sshMsgChannelClose, sshMsgChannelData, fxpInit, fxpVersion, fxpOpen, fxpHandle,
              fxpClose, fxpStatus];
            try omega)
         | split at h)
@@ -941,6 +958,34 @@ public mp def encodeChannelClose (cl : &mut Arr UInt8 sessionChannelCtrlLen) ens
   let mut clw := cl.writer
   Codec.writeU8 (&mut clw) sshMsgChannelClose
   Codec.writeBE4 (&mut clw) 0
+
+/- Encode `SSH_MSG_CHANNEL_EOF` into `eofBuf`. -/
+public mp def encodeChannelEof (eofBuf : &mut Arr UInt8 sessionChannelCtrlLen) ensures True :
+  Unit := do
+  let mut ew := eofBuf.writer
+  Codec.writeU8 (&mut ew) sshMsgChannelEof
+  Codec.writeBE4 (&mut ew) 0
+
+/- Wrap up to 1024 bytes of channel data into `SSH_MSG_CHANNEL_DATA` (94) inside `out`,
+returning the total packet payload length. -/
+public mp def buildChannelData1024 (data : &[UInt8]) (out : &mut Arr UInt8 sessionPayloadMax)
+  requires data.len ≤ 1024 ensures result ≤ sessionPayloadMax : usize := do
+  let mut w := out.writer
+  Codec.writeU8 (&mut w) sshMsgChannelData
+  Codec.writeBE4 (&mut w) 0
+  Codec.writeLengthPrefixed (&mut w) data
+  return w.pos
+
+/- Unwrap an `SSH_MSG_CHANNEL_DATA` (94) packet into `out` (up to 1024 bytes), returning the
+extracted byte count. -/
+public mp def parseChannelData1024 (pkt : &[UInt8]) (out : &mut Arr UInt8 1024) ensures
+  (∀ n, result = ok n → n ≤ 1024) : Result Unit usize := do
+  let mut r := pkt.reader
+  let msg := try? Codec.readU8 (&mut r)
+  if msg != sshMsgChannelData then
+    return err ()
+  let _ := try? Codec.readBE4 (&mut r)
+  return Codec.readLengthPrefixed (&mut r) 1024 (&mut out[0...<1024])
 
 /-! ## CLI argument parsing, OpenSSH key-file loading, and TCP socket helpers -/
 

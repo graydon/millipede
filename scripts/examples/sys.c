@@ -211,3 +211,54 @@ uint64_t mp_renameat(const unsigned char *oldp, uint64_t oldlen, const unsigned 
 uint64_t mp_getdents64(uint64_t fd, unsigned char *buf, uint64_t len) {
   return (uint64_t)syscall3(217, (long)fd, (long)buf, (long)len);
 }
+
+/* `fork()`: 0 in child, child PID in parent, or a negated error number. */
+uint64_t mp_fork(uint64_t unused) {
+  (void)unused;
+  return (uint64_t)syscall3(57, 0, 0, 0);
+}
+
+/* `setsid()`: new session ID, or a negated error number. */
+uint64_t mp_setsid(uint64_t unused) {
+  (void)unused;
+  return (uint64_t)syscall3(112, 0, 0, 0);
+}
+
+/* `dup2(oldfd, newfd)`: `newfd`, or a negated error number. */
+uint64_t mp_dup2(uint64_t oldfd, uint64_t newfd) {
+  return (uint64_t)syscall3(33, (long)oldfd, (long)newfd, 0);
+}
+
+/* `ioctl(fd, request, arg)` with scalar `arg`. */
+uint64_t mp_ioctl_int(uint64_t fd, uint64_t request, uint64_t arg) {
+  return (uint64_t)syscall3(16, (long)fd, (long)request, (long)arg);
+}
+
+/* `wait4(pid, &st, options, NULL)`: child pid, 0 on `WNOHANG`, or a negated error number. */
+uint64_t mp_wait4(uint64_t pid, unsigned char *status_out, uint64_t status_len,
+                  uint64_t options) {
+  int st = 0;
+  long r = syscall6(61, (long)pid, (long)&st, (long)options, 0, 0, 0);
+  if (r < 0) return (uint64_t)r;
+  if (status_len >= 4) write_le32(status_out, (uint32_t)st);
+  return (uint64_t)r;
+}
+
+/* `execve("/bin/sh", ...)` (`"/bin/sh"` when `cmd_len == 0`, or `"/bin/sh", "-c", cmd`),
+   exiting with 127 if `execve` fails. */
+uint64_t mp_exec_sh(const unsigned char *cmd, uint64_t cmd_len) {
+  char cbuf[512];
+  if (cmd_len > 511) syscall3(231, 127, 0, 0);
+  for (uint64_t i = 0; i < cmd_len; i++) cbuf[i] = (char)cmd[i];
+  cbuf[cmd_len] = 0;
+  const char *envp[3] = { "TERM=xterm-256color", "PATH=/usr/local/bin:/usr/bin:/bin", 0 };
+  if (cmd_len == 0) {
+    const char *argv[2] = { "/bin/sh", 0 };
+    syscall3(59, (long)"/bin/sh", (long)argv, (long)envp);
+  } else {
+    const char *argv[4] = { "/bin/sh", "-c", cbuf, 0 };
+    syscall3(59, (long)"/bin/sh", (long)argv, (long)envp);
+  }
+  syscall3(231, 127, 0, 0);
+  return 127;
+}
