@@ -28,16 +28,6 @@ open Millipede.Obj Millipede.Bytes Millipede.Loader
 private theorem ident_length (w : WordWidth) : (ident w).length = 16 := by
   cases w <;> decide
 
-private theorem readLe_skip {pre rest : List UInt8} {k off n : Nat} (len : pre.length = k)
-    (past : k ≤ off) : readLe (pre ++ rest) off n = readLe rest (off - k) n := by
-  rw [readLe_eq, List.drop_append, List.drop_eq_nil_of_le (by omega), List.nil_append, len,
-    readLe_eq]
-
-private theorem readLe_here_le {c v : Nat} {rest : List UInt8} (fits : v < 256 ^ c) :
-    readLe (le c v ++ rest) 0 c = v := by
-  rw [readLe_eq, List.drop_zero, take_le_append]
-  exact (leValue_le c v).trans (Nat.mod_eq_of_lt fits)
-
 /-- A file header for `w` takes `fileHeaderSize w` bytes. -/
 public theorem _root_.Millipede.Elf.FileHeader.bytes_length (header : FileHeader) (w : WordWidth) :
     (header.bytes w).length = fileHeaderSize w := by

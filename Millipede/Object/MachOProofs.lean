@@ -20,20 +20,18 @@ open Millipede.Obj Millipede.Bytes
 
 /-- Skipping a prefix of length `k ≤ off` shifts the `readLe` offset. -/
 public theorem readLe_skip {pre rest : List UInt8} {k off n : Nat} (len : pre.length = k)
-    (past : k ≤ off) : readLe (pre ++ rest) off n = readLe rest (off - k) n := by
-  rw [readLe_eq, List.drop_append, List.drop_eq_nil_of_le (by omega), List.nil_append, len,
-    readLe_eq]
+    (past : k ≤ off) : readLe (pre ++ rest) off n = readLe rest (off - k) n :=
+  Bytes.readLe_skip len past
 
 /-- Skipping a little-endian `le c v` field past its end shifts the read offset. -/
 public theorem readLe_skip_le {c v : Nat} {rest : List UInt8} {off n : Nat} (past : c ≤ off) :
     readLe (le c v ++ rest) off n = readLe rest (off - c) n :=
-  readLe_skip (length_le c v) past
+  Bytes.readLe_skip_le past
 
 /-- Reading a little-endian `le c v` field at offset 0 reads back `v` when `v < 256 ^ c`. -/
 public theorem readLe_here_le {c v : Nat} {rest : List UInt8} (fits : v < 256 ^ c) :
-    readLe (le c v ++ rest) 0 c = v := by
-  rw [readLe_eq, List.drop_zero, take_le_append]
-  exact (leValue_le c v).trans (Nat.mod_eq_of_lt fits)
+    readLe (le c v ++ rest) 0 c = v :=
+  Bytes.readLe_here_le fits
 
 /-- Each command of a list as the bytes from its start to the end of the file, `rest` after the
 last. -/
