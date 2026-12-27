@@ -10,9 +10,9 @@ in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `78f51ae7` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `138,400` LOC
+At `ffd1227f` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,200` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,204` LOC, `examples` is `67,334` LOC, and
-`tests` is `16,749` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+`tests` is `16,876` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
 
@@ -39,25 +39,25 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **Track 1B-Crc32 (`3b7ff7f4` -> `0d13db3a`):** landed on `main` (`Lib/Crc32.lean` extracted;
     `Gzip/`, `Lz4/`, `Tests/Programs/{CostSized,Network}.lean`, and `scripts/test-examples.sh`
     migrated; `gate: green` 28/28)
-  - **Track 1D-Followup (`92967f7a`):** completed on branch (`LabelTree` in `Core`/`Meta`, Core
-    `LabelCheck` + `LabelSound` + `CtSound` per-field `Secret` check, `info.perField` bypass
-    removed); queued for `merge-worktree` after `task-2128`
+  - **Track 1D-Followup (`92967f7a`):** in `merge-worktree` gate (`task-2163`)
   - **Track NEXT-CostBounds (`3554f312` -> `910e6c8c`):** landed on `main` (`SelKit.maxInstrLen`
     step bounds, `Link.steps_le_machineBound`, `crc32` cost `2^30 -> 2^27`; `gate: green` 28/28)
   - **Track NEXT-CostSized (`50de197a` -> `e9e86fc3`):** landed on `main` (`Core/CostSized{,Proofs}`
     + `Tests/Programs/CostSized`, `generated.txt` +44 lines; `gate: green` 28/28)
-  - **Track NEXT-CrossModuleExternCheck (`83cca854`) + Track NEXT-ExpSoundFits (`15240022`) +
-    Track Refactor-RVProofs (`e0a26a12`):** batched in `merge-worktree` gate (`task-2128`)
+  - **Track NEXT-CrossModuleExternCheck (`83cca854` -> `ffd1227f`):** landed on `main`
+    (`Meta/{Events,Program}`, `Link/{Program,Steps}`, `Tests/{LinkChecks,Programs/CrossExtern*}`;
+    `gate: green` 28/28)
   - **Track Refactor-ObjectProofs (`taskset -c 12-17`):** deduplicate & shrink `Millipede/Object/`
     (`MachO*`, `Pe*`, `Dwarf`, `Link`) proofs (strictly negative LOC) — running
   - **Track Refactor-TargetProofs (`cb930022` -> `7d6bbeac`):** landed on `main` (`-239` LOC in
     `Target/{X64,A64}/`; `gate: green` 28/28)
-  - **Track Refactor-RVProofs (`e0a26a12`):** batched in `merge-worktree` gate (`task-2128`, `-439` LOC
-    in `Target/RV*`)
+  - **Track Refactor-RVProofs (`e0a26a12` -> `ffd1227f`):** landed on `main` (`-439` LOC in
+    `Target/RV*`; `gate: green` 28/28)
   - **Track NEXT-CT-Lower (`taskset -c 24-29`):** extend Core leakage-trace noninterference
     through `lower` to `Flat` (`Backend/FlatLeakage.lean`, `Compile/LowerCt.lean`,
     `Tests/LowerCt.lean`) — running
-  - **Track NEXT-ExpSoundFits (`15240022`):** batched in `merge-worktree` gate (`task-2128`)
+  - **Track NEXT-ExpSoundFits (`15240022` -> `ffd1227f`):** landed on `main` (`ValFits`/`StoreFits`
+    through `Typed.Exp.sound`, `Exp.agrees_fits`, `Tests/TranslateFits`; `gate: green` 28/28)
   - **Track Refactor-BackendProofs (`829383f9` -> `78f51ae7`):** landed on `main` (`-382` LOC in
     `Backend/Pipeline/`; `gate: green` 28/28)
   - **Track Refactor-CompileProofs (`taskset -c 42-47`):** deduplicate & shrink
