@@ -437,6 +437,53 @@ public theorem copy_stored {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc}
           exact holds
       · simp [Holds, admits, wide, Frame.set_slots, hlo, hhi]
   | mem b p =>
+    have hstore2 : ∀ (lo hi : Flat.Operand) {s : Scalar} {val : Nat},
+        ty = .scalar s → v = .scalar s val → width.bytes < s.bytes width →
+        ty.admits width v = true →
+        lo.eval fst.frame = BitVec.ofNat width.bits (val % 2 ^ width.bits) →
+        hi.eval fst.frame = BitVec.ofNat width.bits (val / 2 ^ width.bits) →
+        (do let fw ← accessOf width.bytes
+            pure (seqs [.store fw (.slot b) p lo, .store fw (.slot b) (p + width.bytes) hi]) :
+          M Flat.Stmt) mid = .ok (code, after) →
+        (∃ fst', Reaches ctx code fst fst' ∧ Stored homeOf alloc ty v fst fst' (.mem b p)) ∨
+          ∃ fst' charged, mid.work + charged ≤ after.work ∧
+            Reaches ctx code fst { fst' with cost := fst'.cost + charged } ∧
+            Stored homeOf alloc ty v fst fst' (.mem b p) :=
+      fun lo hi {s val} hty hv wide admits hlo hhi hlow => by
+      subst hty hv
+      simp only [M.bind_ok, M.pure_ok] at hlow
+      obtain ⟨fw, a₁, accessOk, rfl, rfl⟩ := hlow
+      obtain ⟨wBytes, -⟩ := accessOf_ok accessOk
+      have hw32 : width.bits = 32 ∧ width.bytes = 4 ∧ s.bytes width = 8 := by
+        rcases width.valid with hw | hw <;> cases s <;> simp [Scalar.bytes, Width.bytes, hw] at wide ⊢
+      have pos : 0 < Ty.size width (.scalar s) := by simp [Ty.size, Ty.shape, hw32.2.2]
+      obtain ⟨fitsDst, writable⟩ := room b p rfl pos
+      have at0 := effectiveAddr_of_fits (word := fst.frame.slots b) pos fitsDst
+      have at4 : effectiveAddr (fst.frame.slots b) (p + width.bytes) =
+          (fst.frame.slots b).toNat + p + 4 := by
+        rw [hw32.2.1, Nat.add_assoc]; exact effectiveAddr_ofNat (by simp [Ty.size, Ty.shape, hw32.2.2] at fitsDst; omega) rfl
+      have hlt : val < 2 ^ 64 :=
+        Nat.lt_of_lt_of_le (by simpa [Ty.admits] using admits)
+          ((show 256 ^ s.bytes width = 2 ^ 64 by rw [hw32.2.2]) ▸ Layout.scalar_size_le width s)
+      have h64 : (2 : Nat) ^ 64 = 2 ^ 32 * 2 ^ 32 := by decide
+      have s1 := Reaches.store (ctx := ctx) (base := .slot b) (offset := p) (src := lo) at0
+        (by rw [wBytes, hw32.2.1]; exact writable_within (start := 0) (len := 4) writable (by simp [Ty.size, Ty.shape, hw32.2.2]))
+      have s2 := Reaches.store (ctx := ctx)
+        (st := { fst with frame := fst.frame, mem := fst.mem.writeNat ((fst.frame.slots b).toNat + p) width.bytes (lo.eval fst.frame).toNat })
+        (base := .slot b) (offset := p + width.bytes) (src := hi) at4
+        (by rw [wBytes, hw32.2.1, Memory.writeNat, writable_writeBytes]; exact writable_within (start := 4) (len := 4) writable (by simp [Ty.size, Ty.shape, hw32.2.2]))
+      refine .inl ⟨_, Reaches.seqs_cons (by simpa [wBytes] using s1) (by simpa [wBytes, seqs] using s2), _, by simp [Ty.encodeIn, Ty.encode, Ty.admits] at admits ⊢; exact ⟨admits, rfl⟩, ?_⟩
+      rw [at0, Memory.writeNat, Memory.writeNat, hw32.2.1, hlo, hhi]
+      have hmod1 : val % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt val (by decide)
+      have hmod2 : val / 2 ^ 32 < 2 ^ 32 := Nat.div_lt_of_lt_mul (h64 ▸ hlt)
+      simp only [BitVec.toNat_ofNat, hw32.1, Nat.mod_eq_of_lt hmod1, Nat.mod_eq_of_lt hmod2]
+      have hadd := writeBytes_append fst.mem ((fst.frame.slots b).toNat + p)
+        (Memory.natBytes (val % 2 ^ 32) 4) (Memory.natBytes (val / 2 ^ 32) 4)
+      rw [Memory.natBytes_length] at hadd
+      rw [hadd, natBytes_mod 32 (Or.inl rfl) val 4 (Nat.le_refl 4),
+        show (2 : Nat) ^ 32 = 256 ^ 4 by decide, ← natBytes_add_aux,
+        show (4 : Nat) + 4 = 8 from rfl, hw32.2.2]
+      exact OnlyFresh.refl _ _
     cases src with
     | none =>
       obtain ⟨⟨⟩, rfl⟩ := M.pure_ok.1 lowered; obtain ⟨rfl, rfl⟩ := holds
@@ -447,84 +494,10 @@ public theorem copy_stored {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc}
     | pair f =>
       rcases srcAt_pair holds with ⟨_, _, rfl⟩ | ⟨s, val, rfl, rfl, wide, admits, hlo, hhi⟩
       · cases fits
-      · simp only [copy, M.bind_ok, M.pure_ok] at lowered
-        obtain ⟨fw, a₁, accessOk, rfl, rfl⟩ := lowered
-        obtain ⟨wBytes, -⟩ := accessOf_ok accessOk
-        have hw32 : width.bits = 32 ∧ width.bytes = 4 ∧ s.bytes width = 8 := by
-          rcases width.valid with hw | hw <;> cases s <;>
-            simp [Scalar.bytes, Width.bytes, hw] at wide ⊢
-        have pos : 0 < Ty.size width (.scalar s) := by simp [Ty.size, Ty.shape, hw32.2.2]
-        obtain ⟨fitsDst, writable⟩ := room b p rfl pos
-        have at0 := effectiveAddr_of_fits (word := fst.frame.slots b) pos fitsDst
-        have at4 : effectiveAddr (fst.frame.slots b) (p + width.bytes) =
-            (fst.frame.slots b).toNat + p + 4 := by
-          rw [hw32.2.1, Nat.add_assoc]; exact effectiveAddr_ofNat (by simp [Ty.size, Ty.shape, hw32.2.2] at fitsDst; omega) rfl
-        have hlt : val < 2 ^ 64 :=
-          Nat.lt_of_lt_of_le (by simpa [Ty.admits] using admits)
-            ((show 256 ^ s.bytes width = 2 ^ 64 by rw [hw32.2.2]) ▸
-              Layout.scalar_size_le width s)
-        have h64 : (2 : Nat) ^ 64 = 2 ^ 32 * 2 ^ 32 := by decide
-        have s1 :=
-          Reaches.store (ctx := ctx) (base := .slot b) (offset := p) (src := .slot f) at0
-            (by rw [wBytes, hw32.2.1]; exact writable_within (start := 0) (len := 4) writable (by simp [Ty.size, Ty.shape, hw32.2.2]))
-        have s2 :=
-          Reaches.store (ctx := ctx)
-            (st := { fst with frame := fst.frame, mem := fst.mem.writeNat ((fst.frame.slots b).toNat + p) width.bytes (fst.frame.slots f).toNat })
-            (base := .slot b) (offset := p + width.bytes) (src := .slot (f + 1)) at4
-            (by rw [wBytes, hw32.2.1, Memory.writeNat, writable_writeBytes]; exact writable_within (start := 4) (len := 4) writable (by simp [Ty.size, Ty.shape, hw32.2.2]))
-        refine .inl ⟨_, Reaches.seqs_cons (by simpa [wBytes] using s1) (by simpa [wBytes, seqs] using s2), _, by simp [Ty.encodeIn, Ty.encode, Ty.admits] at admits ⊢; exact ⟨admits, rfl⟩, ?_⟩
-        rw [at0, Memory.writeNat, Memory.writeNat, hw32.2.1]
-        have hmod1 : val % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt val (by decide)
-        have hmod2 : val / 2 ^ 32 < 2 ^ 32 := Nat.div_lt_of_lt_mul (h64 ▸ hlt)
-        simp only [Flat.Operand.eval, hlo, hhi, BitVec.toNat_ofNat, hw32.1, Nat.mod_mod,
-          Nat.mod_eq_of_lt hmod1, Nat.mod_eq_of_lt hmod2]
-        have hadd := writeBytes_append fst.mem ((fst.frame.slots b).toNat + p)
-          (Memory.natBytes (val % 2 ^ 32) 4) (Memory.natBytes (val / 2 ^ 32) 4)
-        rw [Memory.natBytes_length] at hadd
-        rw [hadd, natBytes_mod 32 (Or.inl rfl) val 4 (Nat.le_refl 4),
-          show (2 : Nat) ^ 32 = 256 ^ 4 by decide, ← natBytes_add_aux,
-          show (4 : Nat) + 4 = 8 from rfl, hw32.2.2]
-        exact OnlyFresh.refl _ _
+      · exact hstore2 (.slot f) (.slot (f + 1)) rfl rfl wide admits hlo hhi lowered
     | wide lo hi =>
       obtain ⟨s, val, rfl, rfl, wide, admits, hlo, hhi⟩ := holds
-      simp only [copy, M.bind_ok, M.pure_ok] at lowered
-      obtain ⟨fw, a₁, accessOk, rfl, rfl⟩ := lowered
-      obtain ⟨wBytes, -⟩ := accessOf_ok accessOk
-      have hw32 : width.bits = 32 ∧ width.bytes = 4 ∧ s.bytes width = 8 := by
-        rcases width.valid with hw | hw <;> cases s <;>
-          simp [Scalar.bytes, Width.bytes, hw] at wide ⊢
-      have pos : 0 < Ty.size width (.scalar s) := by simp [Ty.size, Ty.shape, hw32.2.2]
-      obtain ⟨fitsDst, writable⟩ := room b p rfl pos
-      have at0 := effectiveAddr_of_fits (word := fst.frame.slots b) pos fitsDst
-      have at4 : effectiveAddr (fst.frame.slots b) (p + width.bytes) =
-          (fst.frame.slots b).toNat + p + 4 := by
-        rw [hw32.2.1, Nat.add_assoc]; exact effectiveAddr_ofNat (by simp [Ty.size, Ty.shape, hw32.2.2] at fitsDst; omega) rfl
-      have hlt : val < 2 ^ 64 :=
-        Nat.lt_of_lt_of_le (by simpa [Ty.admits] using admits)
-          ((show 256 ^ s.bytes width = 2 ^ 64 by rw [hw32.2.2]) ▸
-            Layout.scalar_size_le width s)
-      have h64 : (2 : Nat) ^ 64 = 2 ^ 32 * 2 ^ 32 := by decide
-      have s1 :=
-        Reaches.store (ctx := ctx) (base := .slot b) (offset := p) (src := lo) at0
-          (by rw [wBytes, hw32.2.1]; exact writable_within (start := 0) (len := 4) writable (by simp [Ty.size, Ty.shape, hw32.2.2]))
-      have s2 :=
-        Reaches.store (ctx := ctx)
-          (st := { fst with frame := fst.frame, mem := fst.mem.writeNat ((fst.frame.slots b).toNat + p) width.bytes (lo.eval fst.frame).toNat })
-          (base := .slot b) (offset := p + width.bytes) (src := hi) at4
-          (by rw [wBytes, hw32.2.1, Memory.writeNat, writable_writeBytes]; exact writable_within (start := 4) (len := 4) writable (by simp [Ty.size, Ty.shape, hw32.2.2]))
-      refine .inl ⟨_, Reaches.seqs_cons (by simpa [wBytes] using s1) (by simpa [wBytes, seqs] using s2), _, by simp [Ty.encodeIn, Ty.encode, Ty.admits] at admits ⊢; exact ⟨admits, rfl⟩, ?_⟩
-      rw [at0, Memory.writeNat, Memory.writeNat, hw32.2.1, hlo, hhi]
-      have hmod1 : val % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt val (by decide)
-      have hmod2 : val / 2 ^ 32 < 2 ^ 32 := Nat.div_lt_of_lt_mul (h64 ▸ hlt)
-      simp only [BitVec.toNat_ofNat, hw32.1,
-        Nat.mod_eq_of_lt hmod1, Nat.mod_eq_of_lt hmod2]
-      have hadd := writeBytes_append fst.mem ((fst.frame.slots b).toNat + p)
-        (Memory.natBytes (val % 2 ^ 32) 4) (Memory.natBytes (val / 2 ^ 32) 4)
-      rw [Memory.natBytes_length] at hadd
-      rw [hadd, natBytes_mod 32 (Or.inl rfl) val 4 (Nat.le_refl 4),
-        show (2 : Nat) ^ 32 = 256 ^ 4 by decide, ← natBytes_add_aux,
-        show (4 : Nat) + 4 = 8 from rfl, hw32.2.2]
-      exact OnlyFresh.refl _ _
+      exact hstore2 lo hi rfl rfl wide admits hlo hhi lowered
     | word op =>
       simp only [copy, M.bind_ok, M.pure_ok] at lowered
       obtain ⟨k, a₁, kOk, access, a₂, accessOk, rfl, rfl⟩ := lowered
