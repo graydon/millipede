@@ -2,17 +2,16 @@
 
 This file is the coordinator's live runbook and execution queue, kept so work can resume after an
 interruption. Compiler, cost, proof-automation, and language backlog items live in
-`doc/agents/NEXT.md`; detailed verification theorem specs, TCB boundaries, dependency layers, and
-Section 4 bug details for the active roadmap live in `doc/plans/theorem_shopping_list.md`; active
-SSH Stage 4 work lives in `doc/plans/ssh.md`; deferred designs live in `doc/plans/simd.md` and
-`doc/plans/nebula_evaluation.md`; standing rules, optimiser constraints, and feature notes live
-in `doc/decisions.md` and `doc/decisions/`.
+`doc/agents/NEXT.md`; detailed verification theorem specs, TCB boundaries, dependency layers, and Section 4 bug details for
+the active roadmap live in `doc/plans/theorem_shopping_list.md`; deferred designs live in
+`doc/plans/simd.md` and `doc/plans/nebula_evaluation.md`; standing rules, optimiser constraints,
+and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `e17813f4` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `140,176` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,204` LOC, `examples` is `67,334` LOC, and
-`tests` is `16,937` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+At `4a05e519` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,646` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,395` LOC, `examples` is `68,242` LOC, and
+`tests` is `16,987` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
 
@@ -20,14 +19,17 @@ Current baseline on `main`: 6-target compiler + `Backend/Pipeline/` optimiser (`
 `Rotate`, `Peephole`) + shared `Target/RV/` core; `Lib/Parser`, `{ℓ : Secrecy}` `Lib/Codec`,
 `mp codec`, `try?` sugar, `mp_auto_loops`, and struct-field slicing; ELF 32/64-bit `Obj.WordWidth`
 symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-malleability and
-`Map.toAssoc`; per-field `Secret` labels in `Meta` (`Track 1D`, Core per-field followup queued);
-8 promoted native Linux `mp extern syscall`s (`Track 1C-Part1`); and SSH Stages 1–3.
+`Map.toAssoc`; per-field `Secret` labels in `Meta` + Core `LabelCheck`/`LabelSound`/`CtSound`
+(`LabelTree`); 8 promoted native Linux `mp extern syscall`s (`Track 1C-Part1`); tighter generic
+cost bounds (`Driver.declareGeneric`); and SSH Stages 1–4 (TCP, jailed SFTP v3, PTY & shell
+forwarding).
 
 ## In flight & next
 - **Active workstreams:**
-  - **SSH Stage 4 (`d20e2cb9`, `doc/plans/ssh.md`):** in `merge-worktree` gate (`task-2382`,
-    interactive PTY & shell forwarding across `Lib/Sys.lean`, `Session.lean`, `SshServer.lean`,
-    `SshClient.lean`, minimal `scripts/examples/sys.c` +51 lines, `scripts/examples/ssh/run.sh`)
+  - **SSH Stage 4 (`d20e2cb9` -> `4a05e519`):** landed on `main` (interactive PTY & shell
+    forwarding across `Lib/Sys.lean`, `Session.lean`, `SshServer.lean`, `SshClient.lean`, minimal
+    `scripts/examples/sys.c`, `scripts/examples/ssh/run.sh`; `doc/plans/ssh.md` retired;
+    `gate: green` 28/28)
   - **Track Hygiene-CtSound (`taskset -c 0-5`):** factor overlong proofs & repeated constant-leakage
     snippets in `Millipede/Compile/CtSound.lean` — running
   - **Track 2W Pass W1 (`ff8e04ed` -> `e9e86fc3`):** landed on `main` (`WgCookie`, `WgRoute`, `Secret`
@@ -69,28 +71,33 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
     `Backend/Pipeline/`; `gate: green` 28/28)
   - **Track Refactor-CompileProofs (`6c0c9a3c` -> `dd0b2bd8`):** landed on `main` (`-217` LOC in
     `Compile/LowerSim*`; `gate: green` 28/28)
-  - **Track Refactor-LinkProofs (`68483949`):** in `merge-worktree` gate (`task-2382`, `-249` LOC
-    across 11 `Millipede/Link/` files)
+  - **Track Refactor-LinkProofs (`68483949` -> `4a05e519`):** landed on `main` (`-249` LOC
+    across 11 `Millipede/Link/` files; `gate: green` 28/28)
   - **Track Perf-UnitAndEqLemmas (`taskset -c 6-11`):** fix O(N²) `UnitBridge` + trim unused
     `.eq_1`/`.eq_def` (`Meta/{Unit,Statements}.lean`) — running
-  - **Track NEXT-GenericCostBounds (`444ec9f8`):** in `merge-worktree` gate (`task-2382`,
-    `145x–384x` tighter generic bounds in `Compile/Driver.lean`, `Tests/Programs/CostCalls.lean`)
+  - **Track NEXT-GenericCostBounds (`444ec9f8` -> `4a05e519`):** landed on `main` (`145x–384x`
+    tighter generic bounds in `Compile/Driver.lean`, `Tests/Programs/CostCalls.lean`;
+    `gate: green` 28/28)
   - **Track Perf-TranslateAndLoop (`taskset -c 18-23`):** cache `fieldOf`/`ctorRecord` in
     `deriving Data`, read-only `FieldGet`, fix `0...<256` loop WHNF (`Meta/{Derive,Translate,Loop}.lean`,
     `Translate/Term.lean`) — running
-  - **Track Refactor-FrontCompileProofs (`56200de6`):** in `merge-worktree` gate (`task-2382`,
-    `-324` LOC across 11 `Millipede/Compile/` files)
-  - **Track Refactor-BackendCoreProofs (`taskset -c 30-35`):** deduplicate & shrink
-    `Millipede/Backend/*.lean` proofs (excluding `Pipeline/*` and `FlatLeakage.lean`; strictly
-    negative LOC) — running
-  - **Track Refactor-CoreProofs (`taskset -c 42-47`):** deduplicate & shrink
-    `Millipede/Core/*.lean` proofs (excluding `Cost.lean`, `Leakage.lean`, `Noninterference.lean`;
-    strictly negative LOC) — running
+  - **Track Refactor-FrontCompileProofs (`56200de6` -> `4a05e519`):** landed on `main` (`-324` LOC
+    across 11 `Millipede/Compile/` files; `gate: green` 28/28)
+  - **Track Refactor-BackendCoreProofs (`028a1804`):** in `merge-worktree` gate (`-265` LOC across
+    12 `Millipede/Backend/` files)
+  - **Track Refactor-CoreProofs (`a9d0e1f8`):** in `merge-worktree` gate (`-203` LOC across 5
+    `Millipede/Core/` files)
   - **Track NEXT-CT-Core (`12b67acb` -> `58e629c2`):** landed on `main` (`Core/Leakage.lean`,
     `Compile/CtSound.lean`, `Tests/CtSound.lean`; `gate: green` 28/28)
   - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
     `Lib/Crypto/MlKem.lean` (`mlKem{KeyGen,Encaps,Decaps}Internal`, `ek` modulus check, FO
     implicit rejection; Section 4 #9) — running
+  - **Track Lib-MlDsaVerifySpec (`taskset -c 30-35`):** pure FIPS 204 verification specs &
+    refinement for `mlDsaVerify` / `mlDsaVerify{44,65,87}` (`Lib/Crypto/MlDsa.lean`; Section 4 #9)
+    — running
+  - **Track NEXT-SecretArraySliceLen (`taskset -c 42-47`):** track public fixed array length for
+    slices of secret local arrays across whole writes & lending calls (`Compile/LabelCheck.lean`,
+    `Compile/LabelSound*.lean`; `NEXT.md`) — running
   - **Post-Land Hygiene Cleanup (`00822598` -> `084e17ac`):** landed on `main` (`gate: green` 28/28)
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
