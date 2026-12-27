@@ -46,9 +46,11 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
     step bounds, `Link.steps_le_machineBound`, `crc32` cost `2^30 -> 2^27`; `gate: green` 28/28)
   - **Track NEXT-CostSized (`50de197a` -> `e9e86fc3`):** landed on `main` (`Core/CostSized{,Proofs}`
     + `Tests/Programs/CostSized`, `generated.txt` +44 lines; `gate: green` 28/28)
-  - **Track NEXT-CrossModuleExternCheck (`taskset -c 12-17`):** refuse conflicting extern event
-    classes / C bounds across sibling modules (`Meta/Program`, `Meta/Events`, `Link/`, `Tests/`) —
-    running
+  - **Track NEXT-CrossModuleExternCheck (`83cca854`):** completed on branch (`Meta/{Events,Program}`,
+    `Link/{Program,Steps}`, `Tests/{LinkChecks,Programs/CrossExtern*}`); queued for
+    `merge-worktree` after `task-2075`
+  - **Track Refactor-ObjectProofs (`taskset -c 12-17`):** deduplicate & shrink `Millipede/Object/`
+    (`MachO*`, `Pe*`, `Dwarf`, `Link`) proofs (strictly negative LOC) — running
   - **Track Refactor-TargetProofs (`cb930022` -> `7d6bbeac`):** landed on `main` (`-239` LOC in
     `Target/{X64,A64}/`; `gate: green` 28/28)
   - **Track Refactor-RVProofs (`taskset -c 18-23`):** deduplicate & shrink `Target/RV*`
