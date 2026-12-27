@@ -253,6 +253,17 @@ public theorem partialK_val {idx : Nat} {upd : c.lean → d.lean → Option c.le
     let ⟨z, hz, hk⟩ := Option.bind_eq_some_iff.mp hk
     ⟨z, h x y z hz, hk⟩
 
+/-- A read-only update, which always fails. -/
+@[expose] public def readOnlyK {A : Type} (_ : c.lean) (_ : d.lean) (_ : c.lean → Option A) :
+    Option A :=
+  none
+
+public theorem readOnlyK_val {idx : Nat} :
+    ∀ {A : Type} (x : c.lean) (y : d.lean) (k : c.lean → Option A) {a : A},
+      readOnlyK x y k = some a →
+        ∃ z, (c.val x).set [idx] (d.val y) = some (c.val z) ∧ k z = some a :=
+  fun _ _ _ _ h => by simp [readOnlyK] at h
+
 end Field
 
 /-- A function that builds a value of code `c` from values of the codes `cs`, curried. -/
@@ -1631,7 +1642,7 @@ to the continuation of `k` for the way it leaves. -/
   | .guard pre dec body, s, w, k => @_root_.ite _ (pre s) (dec s) (body.den ctx s w k) (throw ())
   | .cont, s, w, k => k.cont s w
   | .loop head vars body, s, w, k =>
-    bind
+    Loop.seq
       (@Loop.run _ _ _ head.ty.counter ⟨head.lo.den s, head.hi.den s⟩ head.limit
         (Carried.mk w (Tuple.ofStore (vars.pick s)))
         (named head.name fun i p =>
