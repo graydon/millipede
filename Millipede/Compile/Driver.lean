@@ -333,20 +333,14 @@ public def cDecl (name : String) (sig : Core.Sig) (cost stack : Option Nat) : Co
   { name, sig, cost := { const := cost.getD 0, terms := [] }, stack := cStack + stack.getD 0,
     bounded := cost.isSome && stack.isSome }
 
-/-- The number a function's instructions are multiplied by in its declared cost: one more than
-the steps of Lin that a run charging `Lower.tickBound` units of cost may take, `span` for each unit
-and one span more, by `Lin.tickSpan`. Each step of Lin takes at most two machine steps for each
-instruction of the selected code. -/
-@[expose] public def costFactor (ticks span : Nat) : Nat :=
-  (ticks + 1) * span + 1
-
 /-- The machine steps of `Link.machineBound` as a linear function in the sizes of the arguments,
-for units of cost `ticks` linear in them: the selected code's `length` instructions twice for one
-span and one step more, and for each unit of cost once more for each step of its span, with the
-callees' `calls.perTick`. -/
-@[expose] public def sizedCost (ticks : Core.SizeLin) (span length : Nat) (calls : Lin.CallBound) : Core.SizeLin :=
-  .plus ((span + 1) * (2 * length) + calls.entry)
-    (.scale (span * (2 * length) + calls.perTick) ticks)
+for units of cost `ticks` linear in them: twice the selected code's `length` instructions for the
+prologue, plus `maxInstrLen` twice for one span, and for each unit of cost once more for each step
+of its span, with the callees' `calls.perTick`. -/
+@[expose] public def sizedCost (ticks : Core.SizeLin) (span length maxInstrLen : Nat)
+    (calls : Lin.CallBound) : Core.SizeLin :=
+  .plus (2 * length + span * (2 * maxInstrLen) + calls.entry)
+    (.scale (span * (2 * maxInstrLen) + calls.perTick) ticks)
 
 /-- The Millipede functions that the term of a function calls with no declaration among
 `known`. -/
@@ -378,12 +372,13 @@ number, and the declared cost otherwise. -/
   (sizedCharge known core sym).getD (declaredCost known sym)
 
 /-- The bounds of one compiled function, from the declarations of the functions before it. The
-cost is `costFactor` times twice the length of the selected code, plus what `Lin.callBound` finds
-the callees may cost: the charge `chargedCost` of each callee called outside a loop once, and of
-each callee called in a loop once for each unit of cost. This bounds the machine steps of a call by
-`Link.machineBound`: a function charges at most `Lower.tickBound` units of cost, its code at most
-`Lin.tickSpan` steps of Lin per unit, and each step of Lin at most two machine steps per selected
-instruction. The stack is the frame and the callees' largest declared stack. A C function has a
+cost is twice the selected code's length for the prologue, plus `(ticks + 1) * span` times twice
+the longest selected pattern of any Lin instruction (`maxInstrLen`), plus what `Lin.callBound`
+finds the callees may cost: the charge `chargedCost` of each callee called outside a loop once,
+and of each callee called in a loop once for each unit of cost. This bounds the machine steps of a
+call by `Link.machineBound`: a function charges at most `Lower.tickBound` units of cost, its code
+at most `Lin.tickSpan` steps of Lin per unit, and each step of Lin at most twice `maxInstrLen`
+machine steps. The stack is the frame and the callees' largest declared stack. A C function has a
 declaration among them, which bounds a call only when it declares its cost and its stack. A call
 of a callee that does not bound a call, or of a C function without a declaration, makes the bounds
 unbounded, and charges `cStack` for the stack of a C function without one. The bound in the sizes
@@ -393,12 +388,12 @@ of the arguments is the same with `Lower.tickSized` for `Lower.tickBound`. -/
   if let sym :: _ := undeclaredCalls known fn then
     throw s!"{fn.core.name} calls {sym}, which has no declaration"
   let length ← toolchain.codeLength fn.allocated
+  let maxLen : Nat := toolchain.maxInstrLen fn.allocated
   let flatFn ← Lower.lowerFn toolchain.width fn.core
   let some calls := Lin.callBound fn.allocated.code (chargedCost known fn.core)
     | throw s!"the calls of {fn.core.name} have no bound"
   let ticks : Nat := Lower.tickBound toolchain.width fn.core flatFn
   let span := (Lin.tickSpan fn.allocated.code).getD 0
-  let factor : Nat := costFactor ticks span
   let callees : List (Option Core.Decl) :=
     (Backend.callSyms fn.allocated.code).map (Core.Decl.find? known)
   let calleeTerms : List Core.LinExpr :=
@@ -407,11 +402,12 @@ of the arguments is the same with `Lower.tickSized` for `Lower.tickBound`. -/
     (callees.map fun callee => (callee.map (·.stack)).getD cStack).foldr max 0
   return {
       cost :=
-        { const := factor * (2 * length) + calls.entry + calls.perTick * ticks,
+        { const :=
+            2 * length + (ticks + 1) * span * (2 * maxLen) + calls.entry + calls.perTick * ticks,
           terms := calleeTerms.flatMap fun c => c.terms.map fun t => (t.1, (ticks + 1) * t.2) },
       stack := toolchain.frameBytes fn.allocated + calleeStack,
       bounded := callees.all fun callee => callee.any (·.bounded),
-      sizeCost := sizedCost (Lower.tickSized fn.core flatFn) span length calls }
+      sizeCost := sizedCost (Lower.tickSized fn.core flatFn) span length maxLen calls }
 
 /-- The C functions the units call, each with the cost and stack its declaration states, which the
 ledger lists as trusted: a function the units were not compiled against a declaration of, or

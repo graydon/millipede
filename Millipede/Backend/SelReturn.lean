@@ -162,7 +162,7 @@ public structure AtPattern (t : SelTarget) (image : t.SelImage) (frameAt : t.Fra
 /-- **A return gives back what Lin returns.** From a machine state at the pattern of a `ret`
 that agrees with Lin, the machine moves the results, runs the epilogue and returns as `ExitOk`
 says, with the outcome Lin's return leaves, keeping the stack pointer within the call's stack, in
-at most two steps for each instruction of the selected code. -/
+at most twice the longest pattern of any Lin instruction of the function. -/
 public theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
     (placed : t.SelPlaced image) (run : t.EntryRun) (need : Nat) (headed : t.State)
     {lin : Lin.State (Loc t.Reg) t.wordBits} {mach : t.State} {out : Lin.Returned t.wordBits}
@@ -173,7 +173,7 @@ public theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patter
             (t.frameOf image.fn).dataBytes) =
         some (.returned out)) :
     ∃ steps final,
-      steps ≤ 2 * image.instrs.length ∧
+      steps ≤ 2 * t.kit.maxInstrLen image.fn ∧
         t.stepN image.env steps mach = some final ∧
         t.SpWithin image.env mach steps (run.sp.toNat + t.retBytes - need)
           (run.sp.toNat + t.retBytes) ∧
@@ -221,7 +221,7 @@ public theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patter
         parts'.2)
   obtain ⟨count, countLe, machine, within⟩ :=
     codeRun.machine laws (placed.placedIn at_.codeIn) agrees.running leftIn
-  have patLength := hat.length_le
+  have patLength := t.kit.maxInstrLen_ge image.fn hget hpat
   have self :
     t.withPc mach (codeAddr image.placement image.asm (t.patternStart image.fn lin.pc) t.wordBits) =
       mach := by

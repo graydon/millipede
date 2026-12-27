@@ -93,58 +93,27 @@ private theorem windowsServiceCalls_implements {oracle : Oracle} {calls : CallEn
     rcases hmem with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> simp
   have hguard :
     num = 60 ∨ ∃ fd buf len, args = [fd, buf, len] ∧ fd.toNat < 3 ∧ len.toNat < 2 ^ 32 := by
-    rcases hnum with rfl | rfl | rfl
-    · right
-      simp only [linuxSyscallArity, linuxBufferSlots, Option.map_some, Option.some.injEq] at harity
-      obtain ⟨_, rfl, hlen⟩ := harity
-      rcases args with _ | ⟨fd, _ | ⟨buf, _ | ⟨len, _ | _⟩⟩⟩ <;> simp at hlen
-      obtain ⟨_, _, _, _, ev, hcons, -, hworld, hname⟩ := SelTarget.perform_shape hperf
-      simp only [List.cons.injEq] at hcons
-      obtain ⟨rfl, -⟩ := hcons
-      obtain ⟨fd', len', hargs', hfd', hlen'⟩ :=
-        hio ev
-          (by
-            rw [hworld]; simp)
-          (Or.inl (by simpa using hname))
-      have hperf'' := hperf
-      simp only [SyscallSpec.perform, List.map_cons, List.map_nil,
-        show (BitVec.ofNat 64 0).toNat = 0 from rfl] at hperf''
-      split at hperf'' <;> cases hperf''
-      simp only [World.callExtern, List.append_cancel_left_eq, List.cons.injEq, and_true] at hworld
-      rw [← hworld] at hargs'
-      dsimp only [SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.addrArgs,
-        SyscallBuffers.writes, keepWords, Buffer.ofSlot] at hargs'
-      simp at hargs'
-      exact
-        ⟨fd, buf, len, rfl, by
-          rw [hargs'.1]; exact hfd', by
-          rw [hargs'.2]; exact hlen'⟩
-    · right
-      simp only [linuxSyscallArity, linuxBufferSlots, Option.map_some, Option.some.injEq] at harity
-      obtain ⟨_, rfl, hlen⟩ := harity
-      rcases args with _ | ⟨fd, _ | ⟨buf, _ | ⟨len, _ | _⟩⟩⟩ <;> simp at hlen
-      obtain ⟨_, _, _, _, ev, hcons, -, hworld, hname⟩ := SelTarget.perform_shape hperf
-      simp only [List.cons.injEq] at hcons
-      obtain ⟨rfl, -⟩ := hcons
-      obtain ⟨fd', len', hargs', hfd', hlen'⟩ :=
-        hio ev
-          (by
-            rw [hworld]; simp)
-          (Or.inr (by simpa using hname))
-      have hperf' := hperf
-      simp only [SyscallSpec.perform, List.map_cons, List.map_nil,
-        show (BitVec.ofNat 64 1).toNat = 1 from rfl] at hperf'
-      split at hperf' <;> cases hperf'
-      simp only [World.callExtern, List.append_cancel_left_eq, List.cons.injEq, and_true] at hworld
-      rw [← hworld] at hargs'
-      dsimp only [SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.addrArgs,
-        SyscallBuffers.writes, keepWords, Buffer.ofSlot] at hargs'
-      simp at hargs'
-      exact
-        ⟨fd, buf, len, rfl, by
-          rw [hargs'.1]; exact hfd', by
-          rw [hargs'.2]; exact hlen'⟩
-    · exact Or.inl rfl
+    rcases hnum with h01 | h01 | rfl <;>
+      first
+      | exact Or.inl rfl
+      | exact .inr (by
+          subst h01
+          simp only [linuxSyscallArity, linuxBufferSlots, Option.map_some, Option.some.injEq] at harity
+          obtain ⟨_, rfl, hlen⟩ := harity
+          rcases args with _ | ⟨fd, _ | ⟨buf, _ | ⟨len, _ | _⟩⟩⟩ <;> simp at hlen
+          obtain ⟨_, _, _, _, ev, hcons, -, hworld, hname⟩ := SelTarget.perform_shape hperf
+          simp only [List.cons.injEq] at hcons; obtain ⟨rfl, -⟩ := hcons
+          obtain ⟨fd', len', hargs', hfd', hlen'⟩ :=
+            hio ev (by rw [hworld]; simp) (by simp [hname])
+          have hperf' := hperf
+          simp only [SyscallSpec.perform, List.map_cons, List.map_nil] at hperf'
+          split at hperf' <;> cases hperf'
+          simp only [World.callExtern, List.append_cancel_left_eq, List.cons.injEq, and_true] at hworld
+          rw [← hworld] at hargs'
+          simp only [SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.addrArgs,
+            SyscallBuffers.writes, keepWords, Buffer.ofSlot] at hargs'
+          simp at hargs'
+          exact ⟨fd, buf, len, rfl, by rw [hargs'.1]; exact hfd', by rw [hargs'.2]; exact hlen'⟩)
   simp only [windowsServiceCalls, hsvc, ite_eq_left harity, ite_eq_left hguard]
   exact hperf
 
@@ -613,7 +582,9 @@ private theorem windows_flat_realises_within {flatFn : Flat.Fn} {servicedFn : Li
     (boundHolds :
       ∀ instrs : List Instr,
         windowsTarget.kit.select allocated = .ok instrs →
-          Link.machineBound ticks span instrs.length callBound ≤ bound)
+          Link.machineBound ticks span instrs.length (windowsTarget.kit.maxInstrLen allocated)
+              callBound ≤
+            bound)
     (entry : windowsTarget.State) (sp retAddr : BitVec 64) (args : List (BitVec 64))
     (linMem : Memory) (hidden : Nat → Bool) (outcome : CallOutcome 64)
     (hcodeIn : windowsTarget.CodeIn env (windowsTarget.mem entry) placement.code)
@@ -661,18 +632,12 @@ private theorem windows_flat_realises_within {flatFn : Flat.Fn} {servicedFn : Li
       hundef (hsys ▸ ⟨fun _ _ => 0, out, hrun, hruns.2, rfl, hcostLe⟩)
   refine ⟨steps, final, hstepN, hexit, hspWithin, fun b hb => ?_⟩
   cases hb
-  have hSelBound := hbound callCost potential callBound.perTick 0 costsLe hCallsBounded
-  have hMach := boundHolds instrs hsel
-  rw [Link.machineBound] at hMach
-  rw [hPot0, Nat.zero_mul, Nat.add_zero] at hSelBound
-  have hMul :
-    (linSteps + 1) * (2 * instrs.length) ≤ ((ticks + 1) * span + 1) * (2 * instrs.length) :=
-    Nat.mul_le_mul_right (2 * instrs.length)
-      (Nat.add_le_add_right
-        (Nat.le_trans hLinStepsLe (Nat.mul_le_mul_right span (Nat.add_le_add_right hcostLe 1))) 1)
   exact
-    Nat.le_trans hSelBound
-      (Nat.le_trans (Nat.add_le_add_right (Nat.add_le_add_right hMul _) _) hMach)
+    Nat.le_trans
+      (Link.steps_le_machineBound (hbound callCost potential callBound.perTick 0 costsLe hCallsBounded)
+        (Nat.le_trans hLinStepsLe (Nat.mul_le_mul_right _ (Nat.add_le_add_right hcostLe 1)))
+        (Nat.le_refl _) hPot0 rfl)
+      (boundHolds instrs hsel)
 
 /-- `Link.RealisesCore` for a compiled Core function on `windowsLink` without a step bound. -/
 public theorem windows_core_realises {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
@@ -727,7 +692,8 @@ public theorem windows_core_realises_within {core : Core.Ctx} {f : Core.Fn} {fla
     (boundHolds :
       ∀ vals (instrs : List Instr),
         windowsTarget.kit.select allocated = .ok instrs →
-          Link.machineBound (Lower.tickBoundAt .w64 f flatFn vals) span instrs.length callBound ≤
+          Link.machineBound (Lower.tickBoundAt .w64 f flatFn vals) span instrs.length
+              (windowsTarget.kit.maxInstrLen allocated) callBound ≤
             bound vals)
     {smaller : Core.FnMeaning}
     (hsub :

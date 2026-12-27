@@ -47,6 +47,7 @@ libSystem's functions before register allocation, the AArch64 reactor, which dyl
   stubSteps := reactorSteps
   costModel := Backend.costModel
   codeLength := codeLength
+  maxInstrLen := A64.kit.maxInstrLen
   exits := Backend.linuxExits
   entryCode := "A64.reactorInstrs, run on the macOS model by Millipede.A64.macosReactorRun"
 

@@ -79,7 +79,7 @@ end
 
 /-- A function's labels name only its own label variables, so they are the same at two
 instantiations that agree on those. -/
-private theorem FnLabels.at_congr {own : FnLabels} {i j : Nat → Bool} (closed : own.closed = true)
+public theorem FnLabels.at_congr {own : FnLabels} {i j : Nat → Bool} (closed : own.closed = true)
     (h : ∀ v < own.vars, i v = j v) : own.at i = own.at j := by
   have each : ∀ l ∈ own.resTree :: own.paramTreesList ++ own.finalTreesList, l.at i = l.at j :=
     fun l hl => SigLabelTree.at_congr h l (List.all_eq_true.mp closed l hl)
@@ -427,7 +427,7 @@ private theorem EntryOk.levels {tys : List Ty} {trees : List LabelTree} {vals : 
 /-- **Two runs' stores at entry are related**: the stores a function's body starts from, for two
 calls whose arguments agree on the public parameters and on the lengths of the slices and hold no
 reference, are related at the labels the check gives the entry cells. -/
-private theorem start_rel {labels : Callee → Option FnLabels} {tys : List Ty} {trees : List LabelTree}
+public theorem start_rel {labels : Callee → Option FnLabels} {tys : List Ty} {trees : List LabelTree}
     {args₁ args₂ : List Val} {e₁ e₂ : EntryCells} {w₁ w₂ : World} (len : trees.length = tys.length)
     (agree : PublicAgree trees args₁ args₂)
     (shape : ShapeAgree (tys.map Inline.isSlice) args₁ args₂)
@@ -805,7 +805,7 @@ each public exclusive parameter. -/
 private theorem SigLabelTree.leaf_at (inst : Nat → Bool) (l : SigLabel) :
     (SigLabelTree.leaf l).at inst = .leaf (l.at inst) := rfl
 
-private theorem externs_noninterfere (width : Width) (labels : Callee → Option FnLabels) :
+public theorem externs_noninterfere (width : Width) (labels : Callee → Option FnLabels) :
     ExternsNoninterfere width labels := by
   intro name sig own inst hown fixed len slices o₁ o₂ _ _ w₁ w₂ r₁ r₂ agree trace pub shape _ _ m₁
     m₂

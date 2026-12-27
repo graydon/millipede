@@ -4,6 +4,7 @@ public import Millipede.Lib.Bump
 public import Millipede.Lib.Pool
 public import Millipede.Lib.Writer
 public import Millipede.Lib.Bytes
+public import Millipede.Lib.Crc32
 public import Millipede.Lib.Parser
 public import Millipede.Lib.Codec
 public import Millipede.Lib.Mono

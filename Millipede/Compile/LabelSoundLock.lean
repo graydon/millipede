@@ -90,7 +90,7 @@ private theorem typed_letIn_body {ctx : Ctx} {ty : Ty} {bound body : Exp} {st st
     ∀ x ∈ visits ctx body (st'.push v), Typed ctx x := fun x m => by
   apply h x; dsimp only [visits]; rw [ev]; exact .tail _ (List.mem_append_right _ m)
 
-private theorem Rel.push_free {labels : Callee → Option FnLabels} {cells : List Cell}
+public theorem Rel.push_free {labels : Callee → Option FnLabels} {cells : List Cell}
     {st₁ st₂ : State} {tree : LabelTree} {v₁ v₂ : Val} (rel : Rel labels cells st₁ st₂)
     (f₁ : refFree v₁ = true) (f₂ : refFree v₂ = true) (same : ValAgree tree v₁ v₂) :
     Rel labels (⟨tree, false⟩ :: cells) (st₁.push v₁) (st₂.push v₂) :=
@@ -173,7 +173,7 @@ private theorem Rel.get_same {labels : Callee → Option FnLabels} {cells : List
   exact ValAgree.get_eq_of_not_isSecret ((rel.same _ _ cell).2 tref c₁ c₂ hc₁ hc₂) pub
 
 /-- Two related stores agree at a path that a place of public-tree root resolves to. -/
-private theorem Rel.lies {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+public theorem Rel.lies {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {width : Width} {p : Place} {l : PlaceLabel} {path : Path} (rel : Rel labels cells st₁ st₂)
     (hl : placeLabel cells p = .ok l) (pub : l.tree.isSecret = false)
     (hp : p.resolve width st₁ = some path) : st₁.get path = st₂.get path :=
@@ -270,7 +270,7 @@ private theorem Rel.view_eq {labels : Callee → Option FnLabels} {cells : List 
   | .deref (.field ..), _, hl, _, _ | .deref (.index ..), _, hl, _, _ | .deref (.deref ..), _, hl,
     _, _ => by cases hl
 
-private theorem Rel.resolve_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+public theorem Rel.resolve_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {width : Width} {p : Place} {l : PlaceLabel} (rel : Rel labels cells st₁ st₂)
     (hl : placeLabel cells p = .ok l) (nas : l.tree.allSecret = false) (index : l.index = false) :
     p.resolve width st₁ = p.resolve width st₂ :=
@@ -829,7 +829,7 @@ private theorem refBound_var_cell {cells : List Cell} {idx : Nat} {cell : Cell}
   split at h <;> cases h; exact ⟨‹_›, ‹_›⟩
 
 /-- Two related stores give a reference or slice whose label is not all-secret the same value. -/
-private theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List Cell}
+public theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List Cell}
     {st₁ st₂ : State} {bound : Exp} {cell : Cell} {direct : Option (Nat × List Nat)} {e₁ e₂ : Env}
     (rel : Rel labels cells st₁ st₂) (h : refBound cells bound = some (.ok (cell, direct)))
     (nas : cell.label.allSecret = false) :
@@ -1607,7 +1607,7 @@ private theorem Rel.passArg_agree {labels : Callee → Option FnLabels} {cells :
 
 /-- **Public arguments are passed alike**: two related runs pass values that agree at each
 parameter's label tree, since each argument's label tree flows to its parameter's. -/
-private theorem Rel.passed_agree {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+public theorem Rel.passed_agree {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {callee : Callee} {sig : Sig} {args : List Atom} {vals₁ vals₂ passed₁ passed₂ : List Val}
     {ls ps : List LabelTree} {ctx₂ : Ctx} (typed₂ : Typed ctx₂ ⟨.call callee sig args, st₂⟩)
     (hwidth₂ : ctx₂.width = width)
@@ -1648,7 +1648,7 @@ private theorem Rel.passed_agree {labels : Callee → Option FnLabels} {cells : 
 /-- **Slices are passed alike in length**: two related runs pass arrays of the same length for
 each slice parameter, because `Rel` gives every slice variable the same length in both runs and
 each run's typed visit keeps the slice within its array. -/
-private theorem Rel.passed_shape {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+public theorem Rel.passed_shape {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {callee : Callee} {sig : Sig} {args : List Atom} {vals₁ vals₂ passed₁ passed₂ : List Val}
     {ls : List LabelTree} {ctx₁ ctx₂ : Ctx} (typed₁ : Typed ctx₁ ⟨.call callee sig args, st₁⟩)
     (typed₂ : Typed ctx₂ ⟨.call callee sig args, st₂⟩) (rel : Rel labels cells st₁ st₂)

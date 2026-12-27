@@ -104,6 +104,7 @@ public abbrev toolchain : Toolchain where
   stubSteps := L.stubSteps
   costModel := costModel
   codeLength := L.codeLength
+  maxInstrLen := L.kit.maxInstrLen
   exits := linuxExits
   entryCode := L.entryCode
 

@@ -133,7 +133,7 @@ mp prove sealPart by
 -- chaining key in `ckOut` and the hash in `h` for the response. False when a shared secret is
 -- zero.
 public mp def initiation (keys : &Statics) (priv eph : &Arr (Secret UInt8) 32) (sender : UInt64)
-    (ts : &Arr UInt8 12) (ckOut : &mut Arr UInt8 32) (h : &mut Arr UInt8 32)
+    (ts : &Arr UInt8 12) (ckOut : &mut Arr (Secret UInt8) 32) (h : &mut Arr UInt8 32)
     (msg : &mut Arr UInt8 256) : Bool := do
   let mut ck0 : Arr UInt8 32 := .replicate _ 0
   initHead (&keys.peer) (&eph) sender (&mut msg) (&mut ck0) (&mut h)
@@ -147,7 +147,7 @@ public mp def initiation (keys : &Statics) (priv eph : &Arr (Secret UInt8) 32) (
   if !sealPart (&priv) (&keys.peer) (&ts[0...<12]) (&mut msg) 88 116
       (&mut ck) (&mut h) (&mut k) then
     return false
-  storeKey (&ck) (&mut ckOut)
+  ckOut := ck
   let mut m : Arr UInt8 16 := .replicate _ 0
   mac1 (&keys.peer) (&msg[0...<116]) (&mut m)
   for i in 0...<16 do
@@ -225,7 +225,7 @@ mp prove mixDh1 by
 -- the pre-shared key `psk`, and keep the keys of the transport in `send` and `recv`: false, with
 -- both as they were, when its MAC, a shared secret or its empty sealed message is wrong.
 public mp def consume (keys : &Statics) (priv psk eph ck0 : &Arr (Secret UInt8) 32)
-    (h0 : &Arr UInt8 32) (resp : &[UInt8]) (send recv : &mut Arr UInt8 32) : Bool := do
+    (h0 : &Arr UInt8 32) (resp : &[UInt8]) (send recv : &mut Arr (Secret UInt8) 32) : Bool := do
   if resp.len != responseLen then
     return false
   let mut mac : Arr UInt8 16 := .replicate _ 0
@@ -257,8 +257,8 @@ public mp def consume (keys : &Statics) (priv psk eph ck0 : &Arr (Secret UInt8) 
   let mut ks : Arr (Secret UInt8) 32 := .replicate _ 0
   let mut kr : Arr (Secret UInt8) 32 := .replicate _ 0
   kdf2 (&ck) (&none[0...<0]) (&mut ks) (&mut kr)
-  storeKey (&ks) (&mut send)
-  storeKey (&kr) (&mut recv)
+  send := ks
+  recv := kr
   return true
 
 mp prove consume by

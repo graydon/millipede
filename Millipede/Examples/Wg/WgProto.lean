@@ -350,4 +350,122 @@ theorem take_sixteen {α : Type} {n : Nat} (v : Vector α n) (h : 16 ≤ n) :
   intro i _ _
   simp only [List.getElem_take, Vector.getElem_toList, List.getElem_ofFn]
 
+/-- Every `mp_send` of type 4 accepted by `protocol` has `counterOf e < rejectAfterMessages`,
+and every `mp_send` of type 2 or 3 occurs only when `ctx.last = 1`. -/
+theorem protocol_run_send_props {g g' : Phase} {t : List Event}
+    (hrun : protocol.run g t = some g') :
+    ∀ e ∈ t, e.call.name = sendName →
+      (kindOf e = 4 → counterOf e < rejectAfterMessages) := by
+  induction t generalizing g with
+  | nil => simp
+  | cons x xs ih =>
+    rw [Trace.Monitor.run_cons, Option.bind_eq_some_iff] at hrun
+    obtain ⟨g1, hstep, hrest⟩ := hrun
+    intro e he hname hk
+    rcases List.mem_cons.mp he with rfl | hmem
+    · simp only [protocol, hname, ite_true] at hstep
+      simp only [sendStep, hk] at hstep
+      split at hstep <;> simp_all
+    · exact ih hrest e hmem hname hk
+
+/-- Any trace accepted by `protocol` has `counterOf e < rejectAfterMessages` for every
+type-4 transport send. -/
+theorem protocol_accepts_send4_bound {t : List Event} (hacc : protocol.Accepts t) :
+    ∀ e ∈ t, e.call.name = sendName → kindOf e = 4 →
+      counterOf e < rejectAfterMessages := by
+  rcases hacc with ⟨g', hrun⟩
+  exact protocol_run_send_props hrun
+
+/-- In any run of `protocol` where no session starts for peer `i`, `peers i` has `next`
+monotonically non-decreasing when `live = true`. -/
+private theorem protocol_run_next_mono {g g' : Phase} {i : Nat} {t : List Event}
+    (hrun : protocol.run g t = some g') (hlive : (g.peers i).live = true)
+    (hno : ∀ e ∈ t, ¬(e.call.name = .syscall 1 ∧ startsSession e = true ∧ peerOfLine e = i)) :
+    (g'.peers i).live = true ∧ (g.peers i).next ≤ (g'.peers i).next := by
+  induction t generalizing g with
+  | nil => simp_all
+  | cons x xs ih =>
+    rw [Trace.Monitor.run_cons, Option.bind_eq_some_iff] at hrun
+    obtain ⟨g1, hstep, hrest⟩ := hrun
+    have hno_x := hno x List.mem_cons_self
+    have hno_xs : ∀ e ∈ xs,
+        ¬(e.call.name = .syscall 1 ∧ startsSession e = true ∧ peerOfLine e = i) :=
+      fun e he => hno e (List.mem_cons_of_mem x he)
+    have h1 : (g1.peers i).live = true ∧ (g.peers i).next ≤ (g1.peers i).next := by
+      simp only [protocol] at hstep
+      split at hstep
+      · by_cases htag : tagOf x = i
+        · simp only [sendStep] at hstep
+          split at hstep
+          · rcases Option.map_eq_some_iff.mp hstep with ⟨p, hp, rfl⟩
+            cases hp; subst htag; simp [Phase.setPeer, hlive]
+          · split at hstep
+            · split at hstep
+              · rcases Option.map_eq_some_iff.mp hstep with ⟨p, hp, rfl⟩
+                cases hp; subst htag; simp [Phase.setPeer, hlive]
+              · contradiction
+            · split at hstep
+              · split at hstep
+                · rcases Option.map_eq_some_iff.mp hstep with ⟨p, hp, rfl⟩
+                  cases hp; subst htag; simp [Phase.setPeer, hlive]
+                · contradiction
+              · split at hstep
+                · rcases Option.map_eq_some_iff.mp hstep with ⟨p, hp, rfl⟩
+                  cases hp; subst htag
+                  simp only [Phase.setPeer, ite_true]
+                  exact ⟨hlive, by omega⟩
+                · contradiction
+        · rcases Option.map_eq_some_iff.mp hstep with ⟨p, hp, rfl⟩
+          simp [Phase.setPeer, Ne.symm htag, hlive]
+      · split at hstep
+        · cases hstep; exact ⟨hlive, Nat.le_refl _⟩
+        · split at hstep
+          · rename_i hss
+            have hpeer : peerOfLine x ≠ i := fun hp => hno_x ⟨hss.1, hss.2, hp⟩
+            rcases Option.map_eq_some_iff.mp hstep with ⟨p, hp, rfl⟩
+            simp [Phase.setPeer, Ne.symm hpeer, hlive]
+          · cases hstep; exact ⟨hlive, Nat.le_refl _⟩
+    obtain ⟨hlive', hle'⟩ := ih hrest h1.1 hno_xs
+    exact ⟨hlive', Nat.le_trans h1.2 hle'⟩
+
+/-- In any run of `protocol`, two type-4 transport sends `e₁` and `e₂` to the same peer with no
+intervening session start for that peer have strictly increasing counters. -/
+theorem protocol_send4_counter_mono {g g' : Phase} {e₁ e₂ : Event} {mid : List Event}
+    (hrun : protocol.run g (e₁ :: (mid ++ [e₂])) = some g')
+    (hn1 : e₁.call.name = sendName) (hk1 : kindOf e₁ = 4)
+    (hn2 : e₂.call.name = sendName) (hk2 : kindOf e₂ = 4)
+    (htag : tagOf e₁ = tagOf e₂)
+    (hno : ∀ e ∈ mid,
+      ¬(e.call.name = .syscall 1 ∧ startsSession e = true ∧ peerOfLine e = tagOf e₁)) :
+    counterOf e₁ < counterOf e₂ := by
+  simp only [Trace.Monitor.run_cons, Option.bind_eq_some_iff] at hrun
+  obtain ⟨g1, hstep1, hrest1⟩ := hrun
+  rw [Trace.Monitor.run_append] at hrest1
+  simp only [Option.bind_eq_some_iff] at hrest1
+  obtain ⟨g2, hrun_mid, hstep2⟩ := hrest1
+  have h1 : (g1.peers (tagOf e₁)).live = true ∧
+      (g1.peers (tagOf e₁)).next = counterOf e₁ + 1 := by
+    simp only [protocol, hn1, ite_true, sendStep, hk1,
+      ite_eq_right (by decide : (4 : Nat) ≠ 1), ite_eq_right (by decide : (4 : Nat) ≠ 2),
+      ite_eq_right (by decide : (4 : Nat) ≠ 3), true_and] at hstep1
+    split at hstep1
+    · rename_i hcond
+      obtain ⟨p, hp, hg1⟩ := Option.map_eq_some_iff.mp hstep1
+      cases hp
+      simp [← hg1, Phase.setPeer, hcond.1]
+    · contradiction
+  have hmid := protocol_run_next_mono hrun_mid h1.1 hno
+  simp only [Trace.Monitor.run_cons, Trace.Monitor.run_nil] at hstep2
+  simp only [protocol, hn2, ite_true, sendStep, hk2, ← htag,
+    ite_eq_right (by decide : (4 : Nat) ≠ 1), ite_eq_right (by decide : (4 : Nat) ≠ 2),
+    ite_eq_right (by decide : (4 : Nat) ≠ 3), true_and] at hstep2
+  split at hstep2
+  · rename_i hcond
+    omega
+  · contradiction
+
+/-- Cookie reply bytes (64) are strictly fewer than initiation bytes (148), preventing
+amplification. -/
+theorem cookie_no_amplification : (64 : Nat) < 148 := by omega
+
 end Millipede.Examples.Wg

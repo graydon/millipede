@@ -24,50 +24,77 @@ open scoped Std.WP
 
 private theorem initiate_triple {ctx : Core.Ctx}
     (holds : (initiate.coreSpec).Holds ctx.width (ctx.env "Millipede.Examples.Wg.initiate")) :
-    ∀ (iface : Iface) (slot : UInt64) (peer : Peer) (bufs : Bufs) (w : World),
+    ∀ (iface : Iface) (slot : UInt64) (peer : Peer) (pkeys : PeerKeys) (bufs : Bufs) (w : World),
       Std.WP.Triple (Millipede.Effect.call ctx (.fn "Millipede.Examples.Wg.initiate") initiate.sig
         [Millipede.Data.toVal iface, Millipede.Data.toVal slot, Millipede.Data.toVal peer,
-          Millipede.Data.toVal bufs]
-        w (fun b : Unit × Peer × Bufs =>
-          (Millipede.Data.toVal b.1, [Millipede.Data.toVal b.2.1, Millipede.Data.toVal b.2.2])))
-        (initiate.Pre iface slot peer bufs ∧ initiate.sig.admitsArgs ctx.width
+          Millipede.Data.toVal pkeys, Millipede.Data.toVal bufs]
+        w (fun b : Unit × Peer × PeerKeys × Bufs =>
+          (Millipede.Data.toVal b.1, [Millipede.Data.toVal b.2.1, Millipede.Data.toVal b.2.2.1,
+            Millipede.Data.toVal b.2.2.2])))
+        (initiate.Pre iface slot peer pkeys bufs ∧ initiate.sig.admitsArgs ctx.width
           [Millipede.Data.toVal iface, Millipede.Data.toVal slot, Millipede.Data.toVal peer,
-            Millipede.Data.toVal bufs] = true)
+            Millipede.Data.toVal pkeys, Millipede.Data.toVal bufs] = true)
         (fun v => ∃ e, v.2 = w ++ e ∧
-          initiate.Post iface slot peer bufs v.1.1 v.1.2.1 v.1.2.2 w e ctx.width)
-        Lean.Order.bot := fun iface slot peer bufs w =>
+          initiate.Post iface slot peer pkeys bufs v.1.1 v.1.2.1 v.1.2.2.1 v.1.2.2.2 w e ctx.width)
+        Lean.Order.bot := fun iface slot peer pkeys bufs w =>
   Millipede.Effect.call_triple holds
     (by intro _ _ h
         simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
         simp [Prod.ext_iff, h])
-    (iface, slot, peer, bufs) w
+    (iface, slot, peer, pkeys, bufs) w
 
 private theorem sendData_triple {ctx : Core.Ctx}
     (holds : (sendData.coreSpec).Holds ctx.width (ctx.env "Millipede.Examples.Wg.sendData")) :
-    ∀ (iface : Iface) (slot : UInt64) (peer : Peer) (bufs : Bufs) (len : usize) (w : World),
+    ∀ (iface : Iface) (slot : UInt64) (peer : Peer) (pkeys : PeerKeys) (bufs : Bufs) (len : usize)
+      (w : World),
       Std.WP.Triple (Millipede.Effect.call ctx (.fn "Millipede.Examples.Wg.sendData") sendData.sig
         [Millipede.Data.toVal iface, Millipede.Data.toVal slot, Millipede.Data.toVal peer,
-          Millipede.Data.toVal bufs, Millipede.Data.toVal len]
+          Millipede.Data.toVal pkeys, Millipede.Data.toVal bufs, Millipede.Data.toVal len]
         w (fun b : Bool × Peer × Bufs =>
           (Millipede.Data.toVal b.1, [Millipede.Data.toVal b.2.1, Millipede.Data.toVal b.2.2])))
-        (sendData.Pre iface slot peer bufs len ∧ sendData.sig.admitsArgs ctx.width
+        (sendData.Pre iface slot peer pkeys bufs len ∧ sendData.sig.admitsArgs ctx.width
           [Millipede.Data.toVal iface, Millipede.Data.toVal slot, Millipede.Data.toVal peer,
-            Millipede.Data.toVal bufs, Millipede.Data.toVal len] = true)
+            Millipede.Data.toVal pkeys, Millipede.Data.toVal bufs, Millipede.Data.toVal len] = true)
         (fun v => ∃ e, v.2 = w ++ e ∧
-          sendData.Post iface slot peer bufs len v.1.1 v.1.2.1 v.1.2.2 w e ctx.width)
-        Lean.Order.bot := fun iface slot peer bufs len w =>
+          sendData.Post iface slot peer pkeys bufs len v.1.1 v.1.2.1 v.1.2.2 w e ctx.width)
+        Lean.Order.bot := fun iface slot peer pkeys bufs len w =>
   Millipede.Effect.call_triple holds
     (by intro _ _ h
         simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
         simp [Prod.ext_iff, h])
-    (iface, slot, peer, bufs, len) w
+    (iface, slot, peer, pkeys, bufs, len) w
 
 end
+
+-- Zeroize any session of `peer` that has reached `180000` ms (`rejectAfterTime`).
+set_option mp.autoProve false in
+public mp def expireSessions (now : UInt64) (cur prev next : &mut Session)
+    (pkeys : &mut (Secret PeerKeys))
+    ensures cur'.valid = true → cur.valid = true ∧ cur'.sendNext = cur.sendNext : Unit := do
+  if cur.valid && now -% cur.born ≥ 180000 then
+    cur.valid := false
+    zeroizeKey (&mut pkeys.curSend)
+    zeroizeKey (&mut pkeys.curRecv)
+  if prev.valid && now -% prev.born ≥ 180000 then
+    prev.valid := false
+    zeroizeKey (&mut pkeys.prevSend)
+    zeroizeKey (&mut pkeys.prevRecv)
+  if next.valid && now -% next.born ≥ 180000 then
+    next.valid := false
+    zeroizeKey (&mut pkeys.nextSend)
+    zeroizeKey (&mut pkeys.nextRecv)
+
+mp prove expireSessions by
+  mp_vcgen
+  all_goals
+    (try simp only [expireSessions.Pre, expireSessions.Post, zeroizeKey.Pre] at *)
+    first | done | exact True.intro | (intro h; simp_all)
 
 -- Resend the initiation when its response is late, or give the handshake up when it has been
 -- tried for `rekeyAttemptTime` or crossed one of the peer's.
 set_option mp.autoProve false in
-public mp def resend (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
+public mp def resend (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
+    (pkeys : &mut (Secret PeerKeys)) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, c.recvs = iface.recvs.toNat →
       (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase : Unit := do
@@ -75,10 +102,10 @@ public mp def resend (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs :
       iface.now -% peer.hs.sentAt < iface.limits.rekeyTimeout +% peer.timers.jitter then
     return
   if !peer.hs.retry || iface.now -% peer.hs.startedAt ≥ iface.limits.rekeyAttemptTime then
-    peer.hs.active := false
+    zeroizeHandshake (&mut peer.hs) (&mut pkeys.eph) (&mut pkeys.ck)
     peer.timers.wantHandshake := false
     return
-  initiate (&iface) slot (&mut peer) (&mut bufs)
+  initiate (&iface) slot (&mut peer) (&mut pkeys) (&mut bufs)
 
 mp prove resend by
   intro ctx meets world
@@ -92,7 +119,8 @@ mp prove resend by
     (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
       Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
       Bool.and_eq_true, resend.sig, initiate.sig] at *)
-    (try simp only [resend.Pre, resend.Post, initiate.Pre, initiate.Post, Peer.Inv] at *)
+    (try simp only [resend.Pre, resend.Post, initiate.Pre, initiate.Post,
+      zeroizeHandshake.Pre, zeroizeHandshake.Post, Peer.Inv] at *)
     (try mp_split_hyps)
     first | done | exact True.intro | omega |
       (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all) |
@@ -100,7 +128,8 @@ mp prove resend by
 
 -- Start a handshake that is asked for, when none is in progress.
 set_option mp.autoProve false in
-public mp def startWanted (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
+public mp def startWanted (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
+    (pkeys : &mut (Secret PeerKeys)) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, c.recvs = iface.recvs.toNat →
       (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase : Unit := do
@@ -108,7 +137,7 @@ public mp def startWanted (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (b
     return
   peer.timers.wantHandshake := false
   peer.hs.startedAt := iface.now
-  initiate (&iface) slot (&mut peer) (&mut bufs)
+  initiate (&iface) slot (&mut peer) (&mut pkeys) (&mut bufs)
 
 mp prove startWanted by
   intro ctx meets world
@@ -146,7 +175,8 @@ mp prove holdPacket by
 -- Send the packet kept in `bufs.held` for the peer in slot `slot` once its current session can
 -- carry it.
 set_option mp.autoProve false in
-public mp def sendHeld (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
+public mp def sendHeld (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
+    (pkeys : &(Secret PeerKeys)) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase :
     Unit := do
@@ -155,7 +185,7 @@ public mp def sendHeld (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs
     return
   bufs.heldLen := 0
   bufs.pkt := bufs.held
-  let _ := sendData (&iface) slot (&mut peer) (&mut bufs) len.toUsize
+  let _ := sendData (&iface) slot (&mut peer) (&pkeys) (&mut bufs) len.toUsize
 
 mp prove sendHeld by
   intro ctx meets world
@@ -180,14 +210,15 @@ mp prove sendHeld by
 
 -- Send the keepalive owed for a packet received.
 set_option mp.autoProve false in
-public mp def passiveKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
+public mp def passiveKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
+    (pkeys : &(Secret PeerKeys)) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase :
     Unit := do
   if !peer.timers.keepaliveDue || peer.timers.keepaliveAt > iface.now then
     return
   peer.timers.keepaliveDue := false
-  let _ := sendData (&iface) slot (&mut peer) (&mut bufs) 0
+  let _ := sendData (&iface) slot (&mut peer) (&pkeys) (&mut bufs) 0
 
 mp prove passiveKeepalive by
   intro ctx meets world
@@ -212,14 +243,15 @@ mp prove passiveKeepalive by
 
 -- Send the persistent keepalive when nothing was sent for its interval.
 set_option mp.autoProve false in
-public mp def persistentKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
+public mp def persistentKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
+    (pkeys : &(Secret PeerKeys)) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase :
     Unit := do
   if peer.conf.keepalive == 0 || !peer.cur.valid ||
       iface.now -% peer.timers.lastSent < peer.conf.keepalive then
     return
-  let _ := sendData (&iface) slot (&mut peer) (&mut bufs) 0
+  let _ := sendData (&iface) slot (&mut peer) (&pkeys) (&mut bufs) 0
 
 mp prove persistentKeepalive by
   intro ctx meets world

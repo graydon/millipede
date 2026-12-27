@@ -1,13 +1,13 @@
 module
 
-public import Millipede.Examples.Net.Udp
+public import Millipede.Lib.Crc32
 
 /-!
 # Tests of the cost in the sizes of the arguments
 
 A function whose loop runs over a slice declares, besides its cost as a number, a bound linear in
 the sizes of its arguments, `Core.Decl.sizeCost`, which `Link.FnBuild.coreWithinSized` proves its
-code keeps. The CRC-32 of `Examples/Net/Udp.lean` loops to `min s.len 65536`, so its bound grows with
+code keeps. The CRC-32 of `Lib/Crc32.lean` loops to `min s.len 65536`, so its bound grows with
 the length of `s` alone and at a short slice is far below its declared cost.
 
 The last tests seed the mistake of trusting a variable bound to a parameter that its scope then
@@ -18,9 +18,9 @@ parameter's size.
 namespace Millipede.Tests.Programs.CostSized
 open Millipede Millipede.Core
 
-/-- The declaration of the CRC-32 the unit of `Examples/Net/Udp.lean` publishes. -/
+/-- The declaration of the CRC-32 the unit of `Lib/Crc32.lean` publishes. -/
 @[expose] public def crcDecl : Option Decl :=
-  Decl.find? Millipede.Examples.Net.Udp.interface.exports "Millipede.Examples.Udp.crc32"
+  Decl.find? Millipede.Lib.Crc32.interface.exports "Millipede.Lib.crc32"
 
 -- the bound grows with the length of the slice, the second argument, and with nothing else
 example : (crcDecl.bind (·.sizeCost)).map (fun b => b.perArg.length == 2 &&
@@ -114,6 +114,30 @@ mp def sumLocalArr (k : usize) requires k ≤ 8 : UInt64 := do
   t
 
 example : sumLocalArr.core.sized = { const := 59, perArg := [] } := by decide +kernel
+
+-- a loop `for i in 0...<min dst.len 8` passing `&mut dst` to a callee keeps its snapshot bound
+mp def bumpAt (dst : &mut [UInt8]) (i : usize) (v : UInt8) : Unit := do
+  if i < dst.len then
+    dst[i] := dst[i] +% v
+
+mp def bumpPrefix (dst : &mut [UInt8]) : Unit := do
+  for i in 0...<min dst.len 8 do
+    bumpAt dst i 1
+
+example : (bumpPrefix.core.sized.perArg.headD 0) > 0 := by decide +kernel
+
+-- a loop over a slice held in a struct field keeps its symbolic bound
+open Millipede.Core in
+def sumStructFieldSlice : Exp :=
+  let stTy : Ty := .struct (.cons (.scalar .u64) (.cons (.slice false (.scalar .u8)) .nil)) false
+  .letIn (.slice false (.scalar .u8)) (.atom (.var 0))
+    (.letIn stTy (.mk stTy [.lit .u64 0, .var 0])
+      (.letIn (.slice false (.scalar .u8)) (.read (.field (.var 0) 1))
+        (.letIn (.scalar .usize) (.len (.var 0))
+          (.loop .usize (.lit .usize 0) (.var 0) 0 (.atom (.lit .u64 1))))))
+
+example : (Exp.sizedField [true] [.leaf (some (SizeLin.single 0 1))] sumStructFieldSlice).perArg.headD 0 > 0 := by
+  decide +kernel
 
 end Millipede.Tests.Programs.CostSized
 

@@ -89,10 +89,9 @@ mp prove resetWindow by
 -- Start the session `s` with the keys `keys`, this peer's index `index`, the other peer's index
 -- `remote` and the time `now`.
 set_option mp.autoProve false in
-mp def startSession (s : &mut Session) (keys : &KeyPair) (index : UInt64) (remote : UInt64)
+mp def startSession (s : &mut Session) (index : UInt64) (remote : UInt64)
     (now : UInt64) ensures s'.valid = true ∧ s'.sendNext = 0 : Unit := do
   s.valid := true
-  s.keys := keys
   s.index := index
   s.remote := remote
   s.sendNext := 0
@@ -109,10 +108,11 @@ mp prove startSession by
 -- key `priv` to the peer of `conf`, and keep the keys it derives in `keys`: false when it does not
 -- hold.
 set_option mp.autoProve false in
-mp def consumeResp (priv : &Arr UInt8 32) (conf : &PeerConf) (hs : &Handshake)
-    (d : &Arr UInt8 2048) (keys : &mut KeyPair) : Bool := do
-  return consume (&conf.statics) (&priv) (&conf.psk) (&hs.eph) (&hs.ck) (&hs.h) (&d[0...<responseLen])
-    (&mut keys.send) (&mut keys.recv)
+mp def consumeResp (priv : &Arr (Secret UInt8) 32) (conf : &PeerConf)
+    (pkeys : &(Secret PeerKeys)) (hs : &Handshake) (d : &Arr UInt8 2048)
+    (keys : &mut KeyPair) : Bool := do
+  return consume (&conf.statics) (&priv) (&pkeys.psk) (&pkeys.eph) (&pkeys.ck) (&hs.h)
+    (&d[0...<responseLen]) (&mut keys.send) (&mut keys.recv)
 
 mp prove consumeResp by
   mp_vcgen
@@ -123,7 +123,8 @@ mp prove consumeResp by
 -- Start the session of the keys in `bufs.keys` from the response in `rx`, after writing
 -- `session PP i N` to standard output, and keep the session before it for receiving.
 set_option mp.autoProve false in
-mp def install (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx) (bufs : &Bufs)
+mp def install (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
+    (pkeys : &mut (Secret PeerKeys)) (rx : &Rx) (bufs : &Bufs)
     requires slot < 16 ∧ rx.datagram[0] = 2 ∧ peer.mon.pending = true ∧
       peer.mon.sentAt.toNat < iface.recvs.toNat
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
@@ -131,8 +132,12 @@ mp def install (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx) (b
   peer.timers.sessions := peer.timers.sessions +% 1
   logSession slot 105 peer.timers.sessions
   peer.prev := peer.cur
-  startSession (&mut peer.cur) (&bufs.keys) peer.hs.sender (le32At (&rx.datagram) 4) iface.now
-  peer.hs.active := false
+  pkeys.prevSend := pkeys.curSend
+  pkeys.prevRecv := pkeys.curRecv
+  pkeys.curSend := bufs.keys.send
+  pkeys.curRecv := bufs.keys.recv
+  startSession (&mut peer.cur) peer.hs.sender (le32At (&rx.datagram) 4) iface.now
+  zeroizeHandshake (&mut peer.hs) (&mut pkeys.eph) (&mut pkeys.ck)
   peer.mon.pending := false
   peer.mon.live := true
   peer.mon.next := 0
@@ -153,7 +158,8 @@ mp prove install by
       Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
       Bool.and_eq_true, install.sig, logSession.sig] at *)
     (try simp only [install.Pre, install.Post, logSession.Pre, logSession.Post,
-      startSession.Pre, startSession.Post, le32At.Pre] at *)
+      startSession.Pre, startSession.Post, zeroizeHandshake.Pre, zeroizeHandshake.Post,
+      le32At.Pre] at *)
     (try mp_split_hyps)
     first | done | exact True.intro | omega |
       grind [Mon.phase, Peer.Inv, Session.Covers, ctxOf, startStep]
@@ -161,8 +167,9 @@ mp prove install by
 -- Take the datagram of `n` bytes in `rx` as a response: when it answers the initiation in progress
 -- and holds, start its session and send the session's first message, empty.
 set_option mp.autoProve false in
-public mp def onResponse (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx)
-    (bufs : &mut Bufs) (n : usize) requires n ≤ 2048 ∧ slot < 16 ∧ peer.Inv
+public mp def onResponse (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
+    (pkeys : &mut (Secret PeerKeys)) (rx : &Rx) (bufs : &mut Bufs) (n : usize)
+    requires n ≤ 2048 ∧ slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
   if rx.datagram[0] != 2 || n != responseLen || !peer.hs.active || !peer.mon.pending ||
@@ -170,28 +177,29 @@ public mp def onResponse (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx
     return
   if le32At (&rx.datagram) 8 != peer.hs.sender then
     return
-  if !consumeResp (&iface.priv) (&peer.conf) (&peer.hs) (&rx.datagram) (&mut bufs.keys) then
+  if !consumeResp (&iface.priv) (&peer.conf) (&pkeys) (&peer.hs) (&rx.datagram)
+      (&mut bufs.keys) then
     return
-  install (&iface) slot (&mut peer) (&rx) (&bufs)
-  let _ := sendData (&iface) slot (&mut peer) (&mut bufs) 0
+  install (&iface) slot (&mut peer) (&mut pkeys) (&rx) (&bufs)
+  let _ := sendData (&iface) slot (&mut peer) (&pkeys) (&mut bufs) 0
 
 mp prove onResponse by
   intro ctx meets world
-  have h_install := fun iface slot peer rx bufs w =>
+  have h_install := fun iface slot peer pkeys rx bufs w =>
     Millipede.Effect.call_triple
       (meets "_private.Millipede.Examples.Wg.WgRecv.0.Millipede.Examples.Wg.install" install.coreSpec
         (by simp [onResponse.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, peer, rx, bufs) w
-  have h_send := fun iface slot peer bufs len w =>
+      (iface, slot, peer, pkeys, rx, bufs) w
+  have h_send := fun iface slot peer pkeys bufs len w =>
     Millipede.Effect.call_triple
       (meets "Millipede.Examples.Wg.sendData" sendData.coreSpec (by simp [onResponse.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, peer, bufs, len) w
+      (iface, slot, peer, pkeys, bufs, len) w
   dsimp only at h_install h_send
   mp_vcgen [h_install, h_send]
   all_goals try clear h_install h_send meets
@@ -242,10 +250,203 @@ mp prove initMacOk by
     (try simp only [initMacOk.Pre, initMacOk.Post, mac1Ok.Pre, sizeMax] at *)
     first | done | exact True.intro | omega
 
+private theorem run_cookie {c : Ctx} {p : PeerPhase} {e : Event} (name : e.call.name = sendName)
+    (kind : kindOf e = 3) (tag : tagOf e = 0) (last : c.last = 1) :
+    (peerMon 0 c).run p [e] = some p := by
+  simp [peerMon, name, kind, tag, sendStep, last]
+
+-- Send a 64-byte type-3 cookie reply for an initiation that failed `mac2` under load.
+set_option mp.autoProve false in
+mp def sendCookieReply (iface : &Iface) (rx : &Rx) (cookie : &Arr (Secret UInt8) 16)
+    (bufs : &mut Bufs)
+    requires rx.datagram[0] = 1
+    ensures ∀ p : PeerPhase, (peerMon 0 (ctxOf iface rx)).run p events = some p : Unit := do
+  if !readRandom iface.rand (&mut bufs.rnd) 24 then
+    return
+  let mut ckey : Arr UInt8 32 := .replicate _ 0
+  cookieKey (&iface.pub) (&mut ckey)
+  let mut nonce : Arr UInt8 24 := .replicate _ 0
+  for i in 0...<24 do
+    nonce[i] := bufs.rnd[i]
+  let mut mac1 : Arr UInt8 16 := .replicate _ 0
+  for i in 0...<16 do
+    mac1[i] := rx.datagram[116 + i]
+  let mut ct : Arr UInt8 32 := .replicate _ 0
+  if !sealCookie (&ckey) (&nonce) (&cookie) (&mac1) (&mut ct) then
+    return
+  bufs.hs[1] := 0
+  bufs.hs[2] := 0
+  bufs.hs[3] := 0
+  for i in 0...<4 do
+    bufs.hs[4 + i] := rx.datagram[4 + i]
+  for i in 0...<24 do
+    bufs.hs[8 + i] := nonce[i]
+  for i in 0...<32 do
+    bufs.hs[32 + i] := ct[i]
+  sendKind iface.udp (&mut bufs.hs) cookieReplyLen (&rx.src) 0 3
+
+mp prove sendCookieReply by
+  intro ctx meets world
+  have h_rand := fun rand out len w =>
+    Millipede.Effect.call_triple
+      (meets "Millipede.Examples.Wg.readRandom" readRandom.coreSpec
+        (by simp [sendCookieReply.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (rand, out, len) w
+  have h_sendKind := fun fd msg len addr slot kind w =>
+    Millipede.Effect.call_triple
+      (meets "Millipede.Examples.Wg.sendKind" sendKind.coreSpec
+        (by simp [sendCookieReply.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (fd, msg, len, addr, slot, kind) w
+  dsimp only at h_rand h_sendKind
+  mp_vcgen [h_rand, h_sendKind]
+  all_goals try clear h_rand h_sendKind meets
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
+  all_goals
+    mp_admitted_args
+    (try mp_split_hyps)
+    have := Millipede.Effect.pow_bits_ge ctx.width
+    (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+      Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+      Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Bool.and_eq_true,
+      Millipede.Data.toVal_usize, sendCookieReply.sig, readRandom.sig, sendKind.sig] at *)
+    (try simp only [sendCookieReply.Pre, sendCookieReply.Post, readRandom.Pre, readRandom.Post,
+      cookieKey.Pre, sealCookie.Pre, sendKind.Pre, sendKind.Post, Scalar.toNat_usize,
+      UInt64.reduceToNat] at *)
+    (try mp_split_hyps)
+    first
+    | done
+    | exact True.intro
+    | omega
+    | (refine ⟨[], (List.append_nil world).symm, fun p => rfl⟩)
+    | grind [Trace.Monitor.run_append, run_quiet, run_cookie, ctxOf,
+        List.append_nil, List.append_assoc]
+
+-- Rotate the responder cookie secret if 120s have elapsed.
+set_option mp.autoProve false in
+mp def rotateCookieSecret (iface : &mut Iface) (bufs : &mut Bufs)
+    ensures iface'.recvs = iface.recvs ∧ Trace.Always Quiet events : Unit := do
+  if iface.cookieSecretAt != 0 && iface.now -% iface.cookieSecretAt < 120000 then
+    return
+  if !readRandom iface.rand (&mut bufs.rnd) 32 then
+    return
+  for i in 0...<32 invariant _ _ => iface'.recvs = iface.recvs do
+    iface.cookieSecret[i] := bufs.rnd[i]
+  iface.cookieSecretAt := iface.now
+
+mp prove rotateCookieSecret by
+  intro ctx meets world
+  have h_rand := fun rand out len w =>
+    Millipede.Effect.call_triple
+      (meets "Millipede.Examples.Wg.readRandom" readRandom.coreSpec
+        (by simp [rotateCookieSecret.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (rand, out, len) w
+  dsimp only at h_rand
+  mp_vcgen [h_rand]
+  all_goals try clear h_rand meets
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
+  all_goals
+    mp_admitted_args
+    (try mp_split_hyps)
+    have := Millipede.Effect.pow_bits_ge ctx.width
+    (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+      Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+      Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Bool.and_eq_true,
+      Millipede.Data.toVal_usize, rotateCookieSecret.sig, readRandom.sig] at *)
+    (try simp only [rotateCookieSecret.Pre, rotateCookieSecret.Post, readRandom.Pre,
+      readRandom.Post, Scalar.toNat_usize, true_and] at *)
+    (try mp_split_hyps)
+    first
+    | done
+    | exact True.intro
+    | omega
+    | (refine ⟨[], (List.append_nil world).symm, by simp [Trace.always_nil]⟩)
+    | (refine ⟨_, ‹_ = world ++ _›, ‹Trace.Always Quiet _›⟩)
+    | grind [Trace.always_append, List.append_nil, List.append_assoc]
+
+-- Check `mac1` and responder cookie load-shedding for an initiation of `148` bytes:
+-- returns `false` (sending a 64-byte type-3 cookie reply if `mac1` holds and load requires `mac2`,
+-- or sending nothing if `mac1` fails) when the initiation must not proceed to DH.
+set_option mp.autoProve false in
+public mp def checkInitiationLoad (iface : &mut Iface) (rx : &Rx) (bufs : &mut Bufs)
+    ensures iface'.recvs = iface.recvs ∧
+      ∀ p : PeerPhase, (peerMon 0 (ctxOf iface rx)).run p events = some p : Bool := do
+  if rx.datagram[0] != 1 then
+    return false
+  if !initMacOk (&iface.pub) (&rx.datagram) then
+    return false
+  rotateCookieSecret (&mut iface) (&mut bufs)
+  if iface.loadWindowAt == 0 || iface.now -% iface.loadWindowAt ≥ 1000 then
+    iface.loadWindowAt := iface.now
+    iface.loadCount := 1
+  else if iface.loadCount < 0xFFFFFFFFFFFFFFFF then
+    iface.loadCount := iface.loadCount + 1
+  if iface.loadCount ≤ iface.limits.loadLimit then
+    return true
+  let mut cookie : Arr (Secret UInt8) 16 := .replicate _ 0
+  makeCookie (&iface.cookieSecret) (&rx.src) (&mut cookie)
+  if mac2OkSecret (&cookie) (&rx.datagram[0...<initiationLen]) then
+    return true
+  sendCookieReply (&iface) (&rx) (&cookie) (&mut bufs)
+  return false
+
+mp prove checkInitiationLoad by
+  intro ctx meets world
+  have h_rot := fun iface bufs w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.WgRecv.0.Millipede.Examples.Wg.rotateCookieSecret"
+        rotateCookieSecret.coreSpec (by simp [checkInitiationLoad.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, bufs) w
+  have h_rep := fun iface rx cookie bufs w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.WgRecv.0.Millipede.Examples.Wg.sendCookieReply"
+        sendCookieReply.coreSpec (by simp [checkInitiationLoad.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, cookie, bufs) w
+  dsimp only at h_rot h_rep
+  mp_vcgen [h_rot, h_rep]
+  all_goals try clear h_rot h_rep meets
+  all_goals
+    mp_admitted_args
+    (try mp_split_hyps)
+    have := Millipede.Effect.pow_bits_ge ctx.width
+    (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+      Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+      Bool.and_eq_true, checkInitiationLoad.sig, rotateCookieSecret.sig,
+      sendCookieReply.sig] at *)
+    (try simp only [checkInitiationLoad.Pre, checkInitiationLoad.Post, initMacOk.Pre,
+      rotateCookieSecret.Pre, rotateCookieSecret.Post, makeCookie.Pre, mac2OkSecret.Pre,
+      sendCookieReply.Pre, sendCookieReply.Post, sizeMax,
+      Scalar.toNat_u64, UInt64.reduceToNat, true_and] at *)
+    (try mp_split_hyps)
+    first
+    | done
+    | exact True.intro
+    | omega
+    | (refine ⟨[], (List.append_nil world).symm, fun p => rfl⟩)
+    | (refine ⟨_, ‹_ = world ++ _›, by simp_all [run_quiet]⟩)
+    | grind [Trace.Monitor.run_append, run_quiet, run_cookie, ctxOf,
+        List.append_nil, List.append_assoc]
+
 -- Check the initiation in the first 148 bytes of `d` to the interface of the keys `priv` and
 -- `pub`, and keep what it carries in `init`: false when it does not hold.
 set_option mp.autoProve false in
-public mp def takeInit (priv : &Arr UInt8 32) (pub : &Arr UInt8 32) (d : &Arr UInt8 2048)
+public mp def takeInit (priv : &Arr (Secret UInt8) 32) (pub : &Arr UInt8 32) (d : &Arr UInt8 2048)
     (init : &mut Init) : Bool :=
   consumeInit (&priv) (&pub) (&d[0...<initiationLen]) (&mut init)
 
@@ -259,8 +460,8 @@ mp prove takeInit by
 -- `index`, read from `bufs.rnd`, into `bufs.hs`, and its keys into `bufs.keys`: false when a
 -- shared secret is zero.
 set_option mp.autoProve false in
-mp def makeResponse (psk : &Arr UInt8 32) (bufs : &mut Bufs) (index : UInt64) : Bool := do
-  let mut eph : Arr UInt8 32 := .replicate _ 0
+mp def makeResponse (psk : &Arr (Secret UInt8) 32) (bufs : &mut Bufs) (index : UInt64) : Bool := do
+  let mut eph : Arr (Secret UInt8) 32 := .replicate _ 0
   takeEph (&mut eph) (&bufs.rnd)
   return respond (&psk) (&eph) (&bufs.init) index (&mut bufs.hs) (&mut bufs.keys.send)
     (&mut bufs.keys.recv)
@@ -282,13 +483,16 @@ theorem run_resp {i : Nat} {c : Ctx} {p : PeerPhase} {e : Event} (name : e.call.
 -- its session, with this peer's index `index`, in `next`.
 set_option mp.autoProve false in
 mp def sendResponse (iface : &Iface) (slot : UInt64) (rx : &Rx) (mon : &mut Mon)
-    (next : &mut Session) (bufs : &mut Bufs) (addr : &Arr UInt8 16) (index : UInt64)
+    (next : &mut Session) (nextSend nextRecv : &mut Arr (Secret UInt8) 32) (bufs : &mut Bufs)
+    (addr : &Arr UInt8 16) (index : UInt64)
     requires slot < 16 ∧ rx.datagram[0] = 1
     ensures mon'.live = mon.live ∧ mon'.next = mon.next ∧
       (peerMon slot (ctxOf iface rx)).run mon.phase events = some mon'.phase : Unit := do
   sendKind iface.udp (&mut bufs.hs) responseLen (&addr) slot 2
   mon.responded := true
-  startSession (&mut next) (&bufs.keys) index bufs.init.sender iface.now
+  nextSend := bufs.keys.send
+  nextRecv := bufs.keys.recv
+  startSession (&mut next) index bufs.init.sender iface.now
 
 mp prove sendResponse by
   intro ctx meets world
@@ -320,7 +524,8 @@ mp prove sendResponse by
 -- endpoint, and keep the session in `next`. A handshake of the peer's own in progress is no longer
 -- sent again, though its response is still taken, as boringtun does when two initiations cross.
 set_option mp.autoProve false in
-mp def answerInit (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx) (bufs : &mut Bufs)
+mp def answerInit (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
+    (pkeys : &mut (Secret PeerKeys)) (rx : &Rx) (bufs : &mut Bufs)
     requires slot < 16 ∧ rx.datagram[0] = 1 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
@@ -330,12 +535,12 @@ mp def answerInit (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx)
     return
   let index := bufs.rnd[32].toUInt64 ||| (bufs.rnd[33].toUInt64 <<< 8) |||
     (bufs.rnd[34].toUInt64 <<< 16) ||| (bufs.rnd[35].toUInt64 <<< 24)
-  if !makeResponse (&peer.conf.psk) (&mut bufs) index then
+  if !makeResponse (&pkeys.psk) (&mut bufs) index then
     return
   peer.marks.stamp := bufs.init.stamp
   peer.conf.endpoint := rx.src
-  sendResponse (&iface) slot (&rx) (&mut peer.mon) (&mut peer.next) (&mut bufs)
-    (&peer.conf.endpoint) index
+  sendResponse (&iface) slot (&rx) (&mut peer.mon) (&mut peer.next) (&mut pkeys.nextSend)
+    (&mut pkeys.nextRecv) (&mut bufs) (&peer.conf.endpoint) index
   peer.hs.retry := false
 
 mp prove answerInit by
@@ -347,14 +552,14 @@ mp prove answerInit by
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
       (rand, out, len) w
-  have h_resp := fun iface slot rx mon next bufs addr index w =>
+  have h_resp := fun iface slot rx mon next nextSend nextRecv bufs addr index w =>
     Millipede.Effect.call_triple
       (meets "_private.Millipede.Examples.Wg.WgRecv.0.Millipede.Examples.Wg.sendResponse"
         sendResponse.coreSpec (by simp [answerInit.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, rx, mon, next, bufs, addr, index) w
+      (iface, slot, rx, mon, next, nextSend, nextRecv, bufs, addr, index) w
   dsimp only at h_rand h_resp
   mp_vcgen [h_rand, h_resp]
   all_goals try clear h_rand h_resp meets
@@ -377,26 +582,26 @@ mp prove answerInit by
 -- Answer the initiation of `n` bytes in `rx`, checked and kept in `bufs.init`, when it is from the
 -- peer in slot `slot`.
 set_option mp.autoProve false in
-public mp def onInit (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx) (bufs : &mut Bufs)
-    (n : usize) requires slot < 16 ∧ peer.Inv
+public mp def onInit (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
+    (pkeys : &mut (Secret PeerKeys)) (rx : &Rx) (bufs : &mut Bufs) (n : usize) requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
   if rx.datagram[0] != 1 || n != initiationLen then
     return
   if !sameKey (&bufs.init.peer) (&peer.conf.statics.peer) then
     return
-  answerInit (&iface) slot (&mut peer) (&rx) (&mut bufs)
+  answerInit (&iface) slot (&mut peer) (&mut pkeys) (&rx) (&mut bufs)
 
 mp prove onInit by
   intro ctx meets world
-  have h_ans := fun iface slot peer rx bufs w =>
+  have h_ans := fun iface slot peer pkeys rx bufs w =>
     Millipede.Effect.call_triple
       (meets "_private.Millipede.Examples.Wg.WgRecv.0.Millipede.Examples.Wg.answerInit"
         answerInit.coreSpec (by simp [onInit.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, peer, rx, bufs) w
+      (iface, slot, peer, pkeys, rx, bufs) w
   dsimp only at h_ans
   mp_vcgen [h_ans]
   all_goals try clear h_ans meets
@@ -437,7 +642,7 @@ mp prove onCookie by
 
 -- Open the transport message of `n` bytes in `d` with the counter `c` under `key` into `pkt`.
 set_option mp.autoProve false in
-mp def openPacket (key : &Arr UInt8 32) (c : UInt64) (d : &Arr UInt8 2048) (n : usize)
+mp def openPacket (key : &Arr (Secret UInt8) 32) (c : UInt64) (d : &Arr UInt8 2048) (n : usize)
     (pkt : &mut Arr UInt8 2048) requires n ≤ 2048 ensures result ≤ 2016 ∨ result = 4096 :
     usize := do
   return openData (&key) c (&d[0...<n]) (&mut pkt)
@@ -452,8 +657,8 @@ mp prove openPacket by
 -- is fresh and the session young enough, and record the counter: the packet's length, or 4096
 -- when it is refused.
 set_option mp.autoProve false in
-mp def receiveOn (now : UInt64) (s : &mut Session) (d : &Arr UInt8 2048)
-    (pkt : &mut Arr UInt8 2048) (n : usize) requires n ≤ 2048
+mp def receiveOn (now : UInt64) (s : &mut Session) (recvKey : &Arr (Secret UInt8) 32)
+    (d : &Arr UInt8 2048) (pkt : &mut Arr UInt8 2048) (n : usize) requires n ≤ 2048
     ensures s'.valid = s.valid ∧ s'.sendNext = s.sendNext ∧ s'.born = s.born ∧
       (result ≤ 2016 ∨ result = 4096) : usize := do
   let c := le64At (&d) 8
@@ -461,7 +666,7 @@ mp def receiveOn (now : UInt64) (s : &mut Session) (d : &Arr UInt8 2048)
     return 4096
   if !fresh (&s.window) c then
     return 4096
-  let got := openPacket (&s.keys.recv) c (&d) n (&mut pkt)
+  let got := openPacket (&recvKey) c (&d) n (&mut pkt)
   if got == 4096 then
     return 4096
   mark (&mut s.window) c
@@ -480,7 +685,8 @@ mp prove receiveOn by
 -- Make the session in `next`, for which a response was sent, current, after writing
 -- `session PP r N`, and keep the current one for receiving.
 set_option mp.autoProve false in
-mp def confirm (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx)
+mp def confirm (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
+    (pkeys : &mut (Secret PeerKeys)) (rx : &Rx)
     requires slot < 16 ∧ rx.datagram[0] = 4 ∧ peer.mon.responded = true
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
@@ -488,7 +694,13 @@ mp def confirm (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx)
   logSession slot 114 peer.timers.sessions
   peer.prev := peer.cur
   peer.cur := peer.next
+  pkeys.prevSend := pkeys.curSend
+  pkeys.prevRecv := pkeys.curRecv
+  pkeys.curSend := pkeys.nextSend
+  pkeys.curRecv := pkeys.nextRecv
   peer.next.valid := false
+  zeroizeKey (&mut pkeys.nextSend)
+  zeroizeKey (&mut pkeys.nextRecv)
   peer.mon.responded := false
   peer.mon.live := true
   peer.mon.next := 0
@@ -535,11 +747,12 @@ mp prove noteReceived by
 -- Open the transport message of `n` bytes in `d` in the current session `s` into `pkt`, and note
 -- a packet received in `timers`: the packet's length, or 4096 when it is refused.
 set_option mp.autoProve false in
-mp def onCurrent (now : UInt64) (limits : &Limits) (s : &mut Session) (timers : &mut Timers)
+mp def onCurrent (now : UInt64) (limits : &Limits) (s : &mut Session)
+    (recvKey : &Arr (Secret UInt8) 32) (timers : &mut Timers)
     (d : &Arr UInt8 2048) (pkt : &mut Arr UInt8 2048) (n : usize) requires n ≤ 2048
     ensures s'.valid = s.valid ∧ s'.sendNext = s.sendNext ∧ (result ≤ 2016 ∨ result = 4096) :
     usize := do
-  let got := receiveOn now (&mut s) (&d) (&mut pkt) n
+  let got := receiveOn now (&mut s) (&recvKey) (&d) (&mut pkt) n
   if got != 4096 then
     noteReceived now (&limits) (&mut timers) s.born got
   return got
@@ -574,19 +787,20 @@ mp prove forNext by
 -- check of its caller's safety would split on.
 set_option mp.autoProve false in
 mp def takeTransport (now : UInt64) (limits : &Limits) (cur : &mut Session) (prev : &mut Session)
-    (next : &mut Session) (timers : &mut Timers) (rx : &Rx) (pkt : &mut Arr UInt8 2048)
-    (n : usize) requires n ≤ 2048
+    (next : &mut Session) (pkeys : &(Secret PeerKeys)) (timers : &mut Timers) (rx : &Rx)
+    (pkt : &mut Arr UInt8 2048) (n : usize) requires n ≤ 2048
     ensures cur'.valid = cur.valid ∧ cur'.sendNext = cur.sendNext ∧
       (result ≤ 2016 ∨ result = 4096) : usize := do
   if n < 32 || rx.datagram[0] != 4 then
     return 4096
   let idx := le32At (&rx.datagram) 4
   if cur.valid && idx == cur.index then
-    return onCurrent now (&limits) (&mut cur) (&mut timers) (&rx.datagram) (&mut pkt) n
+    return onCurrent now (&limits) (&mut cur) (&pkeys.curRecv) (&mut timers) (&rx.datagram)
+      (&mut pkt) n
   if prev.valid && idx == prev.index then
-    return receiveOn now (&mut prev) (&rx.datagram) (&mut pkt) n
+    return receiveOn now (&mut prev) (&pkeys.prevRecv) (&rx.datagram) (&mut pkt) n
   if next.valid && idx == next.index then
-    return receiveOn now (&mut next) (&rx.datagram) (&mut pkt) n
+    return receiveOn now (&mut next) (&pkeys.nextRecv) (&rx.datagram) (&mut pkt) n
   return 4096
 
 mp prove takeTransport by
@@ -601,29 +815,30 @@ mp prove takeTransport by
 -- Open the transport message of `n` bytes in `rx` as `takeTransport` does, and make the waiting
 -- session current when its first message holds: the packet's length, or 4096 when it is refused.
 set_option mp.autoProve false in
-mp def receiveTransport (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx)
-    (pkt : &mut Arr UInt8 2048) (n : usize) requires n ≤ 2048 ∧ slot < 16 ∧ peer.Inv
+mp def receiveTransport (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
+    (pkeys : &mut (Secret PeerKeys)) (rx : &Rx) (pkt : &mut Arr UInt8 2048) (n : usize)
+    requires n ≤ 2048 ∧ slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (result ≤ 2016 ∨ result = 4096) ∧
       (peerMon slot (ctxOf iface rx)).run peer.mon.phase events = some peer'.mon.phase :
     usize := do
   let waiting := forNext (&peer.cur) (&peer.prev) (&peer.next) (&rx.datagram)
   let got := takeTransport iface.now (&iface.limits) (&mut peer.cur) (&mut peer.prev)
-    (&mut peer.next) (&mut peer.timers) (&rx) (&mut pkt) n
+    (&mut peer.next) (&pkeys) (&mut peer.timers) (&rx) (&mut pkt) n
   if rx.datagram[0] != 4 || got == 4096 || !waiting || !peer.mon.responded then
     return got
-  confirm (&iface) slot (&mut peer) (&rx)
+  confirm (&iface) slot (&mut peer) (&mut pkeys) (&rx)
   return got
 
 mp prove receiveTransport by
   intro ctx meets world
-  have h_confirm := fun iface slot peer rx w =>
+  have h_confirm := fun iface slot peer pkeys rx w =>
     Millipede.Effect.call_triple
       (meets "_private.Millipede.Examples.Wg.WgRecv.0.Millipede.Examples.Wg.confirm" confirm.coreSpec
         (by simp [receiveTransport.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, peer, rx) w
+      (iface, slot, peer, pkeys, rx) w
   dsimp only at h_confirm
   mp_vcgen [h_confirm]
   all_goals try clear h_confirm meets
@@ -719,11 +934,12 @@ mp prove roam by
 -- the address it came from as the peer's endpoint when it holds, and deliver the packet it
 -- carries.
 set_option mp.autoProve false in
-public mp def onTransport (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx)
-    (bufs : &mut Bufs) (n : usize) requires n ≤ 2048 ∧ slot < 16 ∧ peer.Inv
+public mp def onTransport (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
+    (pkeys : &mut (Secret PeerKeys)) (rx : &Rx) (bufs : &mut Bufs) (n : usize)
+    requires n ≤ 2048 ∧ slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
-  let got := receiveTransport (&iface) slot (&mut peer) (&rx) (&mut bufs.pkt) n
+  let got := receiveTransport (&iface) slot (&mut peer) (&mut pkeys) (&rx) (&mut bufs.pkt) n
   if got == 4096 then
     return
   roam (&rx) (&mut peer.conf.endpoint)
@@ -733,14 +949,14 @@ public mp def onTransport (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (r
 
 mp prove onTransport by
   intro ctx meets world
-  have h_recv := fun iface slot peer rx pkt n w =>
+  have h_recv := fun iface slot peer pkeys rx pkt n w =>
     Millipede.Effect.call_triple
       (meets "_private.Millipede.Examples.Wg.WgRecv.0.Millipede.Examples.Wg.receiveTransport"
         receiveTransport.coreSpec (by simp [onTransport.specs]))
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (iface, slot, peer, rx, pkt, n) w
+      (iface, slot, peer, pkeys, rx, pkt, n) w
   have h_deliv := fun fd routes slot pkt got w =>
     Millipede.Effect.call_triple
       (meets "_private.Millipede.Examples.Wg.WgRecv.0.Millipede.Examples.Wg.deliver"

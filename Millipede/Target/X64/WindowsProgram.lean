@@ -926,7 +926,8 @@ private theorem windows_fn_coreWithinBy {run : Link.HeadlineRun} (ctx : WindowsP
     (le :
       ∀ vals,
         Link.machineBound (Lower.tickBoundAt .w64 fn.fn.core fn.flatFn vals)
-            ((Lin.tickSpan fn.fn.allocated.code).getD 0) length calls ≤
+            ((Lin.tickSpan fn.fn.allocated.code).getD 0) length
+            (windowsToolchain.maxInstrLen fn.fn.allocated) calls ≤
           bound vals) :
     Link.RealisesCoreAt windowsLink (hbits := rfl) (windowsProgram run ctx.m).env
       ((windowsProgram run ctx.m).placementAt fn.addr).code
@@ -1013,13 +1014,11 @@ private theorem windows_fn_coreWithinBy {run : Link.HeadlineRun} (ctx : WindowsP
         have hlenGe :=
           X64.link_facts.codeLength_ge fn.fn.allocated length instrs lengthOk selected
         change instrs.length ≤ length at hlenGe
-        refine Nat.le_trans ?_ (le vals)
-        unfold Link.machineBound
-        have :=
-          Nat.mul_le_mul_left
-            (((Lower.tickBoundAt .w64 fn.fn.core fn.flatFn vals) + 1) * span + 1)
-            (show 2 * instrs.length ≤ 2 * length by omega)
-        omega)
+        exact
+          Nat.le_trans
+            (Link.machineBound_mono_length _ span (windowsTarget.kit.maxInstrLen fn.fn.allocated)
+              calls hlenGe)
+            (le vals))
       (fun vals w r free called =>
         Core.Fn.meaning_restrict program.coreCtx fn.fn.core _
           (Core.Fn.sitesAgree program.coreCtx fn.fn.core narrowing fun _ _ isSome => by
@@ -1146,7 +1145,7 @@ private theorem windows_fn_realises {run : Link.HeadlineRun} (ctx : WindowsProgC
                 cases isSome; exact boundLe⟩)
             (windows_fn_coreWithinBy ctx hCallees inlined hCodeLength svcNoCost svcSizedNone lengthOk
               found' callsOk fun vals =>
-              Nat.le_trans (Link.machineBound_mono _ _ _ (Lower.tickBoundAt_le _ _ _ vals)) le)
+              Nat.le_trans (Link.machineBound_mono _ _ _ _ (Lower.tickBoundAt_le _ _ _ vals)) le)
     exact
       Backend.SelTarget.RealisesWithin.mono_need _ fn.stackLe
         (by

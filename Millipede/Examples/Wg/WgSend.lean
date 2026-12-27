@@ -308,7 +308,7 @@ mp prove canSend by
 -- Send the first `len` bytes of `bufs.pkt` as the next transport message of the current session of
 -- the peer in slot `slot`: false, after asking for a new handshake, when there is no session, or
 -- its keys are too old or have sent too many messages.
-public mp def sendData (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
+public mp def sendData (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (pkeys : &(Secret PeerKeys))
     (bufs : &mut Bufs) (len : usize)
     requires len ≤ 2000 ∧ slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events =
@@ -317,7 +317,7 @@ public mp def sendData (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
     peer.timers.wantHandshake := true
     return false
   let padded := pad (&mut bufs.pkt) len
-  let n := sealData (&peer.cur.keys.send) peer.cur.remote peer.cur.sendNext
+  let n := sealData (&pkeys.curSend) peer.cur.remote peer.cur.sendNext
     (&bufs.pkt[0...<padded])
     (&mut bufs.out)
   if n == 0 then
@@ -355,7 +355,7 @@ mp prove sendData by
 /-! ## Initiations -/
 
 -- Take the first 32 bytes of `rnd` as the ephemeral key `eph`.
-public mp def takeEph (eph : &mut Arr UInt8 32) (rnd : &Arr UInt8 64) : Unit := do
+public mp def takeEph (eph : &mut Arr (Secret UInt8) 32) (rnd : &Arr UInt8 64) : Unit := do
   for i in 0...<32 do
     eph[i] := rnd[i]
 
@@ -371,7 +371,8 @@ mp prove takeEph by
 -- from the random bytes read into `rnd`: false, after the exit, when the random bytes or the clock
 -- cannot be read or the peer's key is bad.
 mp def prepare (rand : UInt64) (priv : &Arr (Secret UInt8) 32) (statics : &Statics)
-    (hs : &mut Handshake) (rnd : &mut Arr UInt8 64) (msg : &mut Arr UInt8 256)
+    (hs : &mut Handshake) (eph ck : &mut Arr (Secret UInt8) 32) (rnd : &mut Arr UInt8 64)
+    (msg : &mut Arr UInt8 256)
     ensures hs'.active = hs.active ∧ Trace.Always Quiet events : Bool := do
   let gotRandom := readRandom rand (&mut rnd) 37
   let mut tsp : Arr UInt8 16 := .replicate _ 0
@@ -382,11 +383,11 @@ mp def prepare (rand : UInt64) (priv : &Arr (Secret UInt8) 32) (statics : &Stati
     return false
   let mut ts : Arr UInt8 12 := .replicate _ 0
   tai64n (&tsp) (&mut ts)
-  takeEph (&mut hs.eph) (&rnd)
+  takeEph (&mut eph) (&rnd)
   let sender := rnd[32].toUInt64 ||| (rnd[33].toUInt64 <<< 8) |||
     (rnd[34].toUInt64 <<< 16) |||
     (rnd[35].toUInt64 <<< 24)
-  if !initiation (&statics) (&priv) (&hs.eph) sender (&ts) (&mut hs.ck) (&mut hs.h) (&mut msg) then
+  if !initiation (&statics) (&priv) (&eph) sender (&ts) (&mut ck) (&mut hs.h) (&mut msg) then
     let what : Arr UInt8 12 := "bad peer key"
     fail (&what[0...<12]) 1
     return false
@@ -428,28 +429,32 @@ private theorem prepare_triple {ctx : Core.Ctx}
     (holds : (prepare.coreSpec).Holds ctx.width
       (ctx.env "_private.Millipede.Examples.Wg.WgSend.0.Millipede.Examples.Wg.prepare")) :
     ∀ (rand : UInt64) (priv : Arr (Secret UInt8) 32) (statics : Statics)
-      (hs : Handshake) (rnd : Arr UInt8 64) (msg : Arr UInt8 256) (w : World),
+      (hs : Handshake) (eph ck : Arr (Secret UInt8) 32) (rnd : Arr UInt8 64)
+      (msg : Arr UInt8 256) (w : World),
       Std.WP.Triple
         (Millipede.Effect.call ctx
           (.fn "_private.Millipede.Examples.Wg.WgSend.0.Millipede.Examples.Wg.prepare")
           prepare.sig
         [Millipede.Data.toVal rand, Millipede.Data.toVal priv, Millipede.Data.toVal statics,
-          Millipede.Data.toVal hs, Millipede.Data.toVal rnd, Millipede.Data.toVal msg]
-          w fun b : Bool × Handshake × Arr UInt8 64 × Arr UInt8 256 =>
+          Millipede.Data.toVal hs, Millipede.Data.toVal eph, Millipede.Data.toVal ck,
+          Millipede.Data.toVal rnd, Millipede.Data.toVal msg]
+          w fun b : Bool × Handshake × Arr (Secret UInt8) 32 × Arr (Secret UInt8) 32 ×
+              Arr UInt8 64 × Arr UInt8 256 =>
             (Millipede.Data.toVal b.1,
               [Millipede.Data.toVal b.2.1, Millipede.Data.toVal b.2.2.1,
-                Millipede.Data.toVal b.2.2.2]))
-        (prepare.Pre rand priv statics hs rnd msg)
+                Millipede.Data.toVal b.2.2.2.1, Millipede.Data.toVal b.2.2.2.2.1,
+                Millipede.Data.toVal b.2.2.2.2.2]))
+        (prepare.Pre rand priv statics hs eph ck rnd msg)
         (fun v => ∃ e, v.2 = w ++ e ∧
-          prepare.Post rand priv statics hs rnd msg v.1.1 v.1.2.1 v.1.2.2.1 v.1.2.2.2
-            w e ctx.width)
-        Lean.Order.bot := fun rand priv statics hs rnd msg w =>
+          prepare.Post rand priv statics hs eph ck rnd msg v.1.1 v.1.2.1 v.1.2.2.1 v.1.2.2.2.1
+            v.1.2.2.2.2.1 v.1.2.2.2.2.2 w e ctx.width)
+        Lean.Order.bot := fun rand priv statics hs eph ck rnd msg w =>
   Millipede.Effect.triple_weaken
     (Millipede.Effect.call_triple holds
       (by intro _ _ h
           simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
           simp [Prod.ext_iff, h])
-      (rand, priv, statics, hs, rnd, msg) w)
+      (rand, priv, statics, hs, eph, ck, rnd, msg) w)
     (fun hpre => ⟨hpre, by
       simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
         Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
@@ -552,14 +557,15 @@ mp prove stampMacs by
        first | done | exact True.intro | omega)
 
 -- Send a new initiation to the peer in slot `slot`, when it has an endpoint to send it to.
-public mp def initiate (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
+public mp def initiate (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
+    (pkeys : &mut (Secret PeerKeys)) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, c.recvs = iface.recvs.toNat →
       (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase : Unit := do
   if peer.conf.endpoint[0] != 2 then
     return
   if !prepare iface.rand (&iface.priv) (&peer.conf.statics)
-      (&mut peer.hs) (&mut bufs.rnd) (&mut bufs.hs) then
+      (&mut peer.hs) (&mut pkeys.eph) (&mut pkeys.ck) (&mut bufs.rnd) (&mut bufs.hs) then
     return
   stampMacs iface.now (&mut peer.marks) (&mut bufs.hs)
   sendKind iface.udp (&mut bufs.hs) initiationLen (&peer.conf.endpoint) slot 1

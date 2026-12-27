@@ -1037,6 +1037,192 @@ public theorem decodeOpenSshEnvelope_encode {env : OpenSshEnvelope} (hwf : env.W
   rw [show env.authTag = env.authTag ++ [] by simp,
     take_append env.cipher.authLen env.authTag [] hwf.tagLen]
 
+private theorem bindP_eq_some {α β : Type} {p : Parser α} {k : α → Parser β} {b r : List UInt8}
+    {v : β} : bindP p k b = some (v, r) ↔ ∃ a r1, p b = some (a, r1) ∧ k a r1 = some (v, r) := by
+  simp only [bindP]
+  cases p b with
+  | none => simp
+  | some val => rcases val with ⟨a, r1⟩; exact ⟨fun h => ⟨a, r1, rfl, h⟩, fun ⟨_, _, h1, h2⟩ => by cases h1; exact h2⟩
+
+private theorem guardP_eq_some {c : Bool} {b r : List UInt8} {u : Unit} :
+    guardP c b = some (u, r) ↔ c = true ∧ r = b := by
+  by_cases h : c = true <;> simp [guardP, h, eq_comm]
+
+private theorem pureP_eq_some {α : Type} {a v : α} {b r : List UInt8} :
+    pureP a b = some (v, r) ↔ a = v ∧ b = r := by simp [pureP]
+
+private theorem OpenSshCipher.ofBytes_eq_some {bs : List UInt8} {c : OpenSshCipher}
+    (h : OpenSshCipher.ofBytes bs = some c) : bs = c.nameBytes := by
+  unfold OpenSshCipher.ofBytes at h
+  repeat (split at h <;> try (simp only [Option.some.injEq] at h; subst h; assumption))
+  simp at h
+
+/-- `ed25519PubBlobP` is `Parser.Canonical` with respect to `encodeEd25519PubBlob`. -/
+public theorem canonical_ed25519PubBlobP :
+    Parser.Canonical ed25519PubBlobP encodeEd25519PubBlob := by
+  intro bs pk tail h
+  simp only [ed25519PubBlobP, parser_bind, parser_pure] at h
+  rcases bindP_eq_some.mp h with ⟨alg, r1, halg, h1⟩
+  rcases bindP_eq_some.mp h1 with ⟨_, r1', hguard1, h2⟩
+  rcases guardP_eq_some.mp hguard1 with ⟨halgEq, hr1'⟩
+  subst hr1'
+  rcases bindP_eq_some.mp h2 with ⟨pk', r2, hpk, h3⟩
+  rcases bindP_eq_some.mp h3 with ⟨_, r2', hguard2, h4⟩
+  rcases guardP_eq_some.mp hguard2 with ⟨_, hr2'⟩
+  subst hr2'
+  rcases pureP_eq_some.mp h4 with ⟨rfl, rfl⟩
+  rw [canonical_lengthPrefixed maxCipherNameLen bs alg r1' halg,
+      canonical_lengthPrefixed ed25519PubKeyLen r1' pk' r2' hpk, beq_iff_eq.mp halgEq]
+  simp [encodeEd25519PubBlob, List.append_assoc]
+
+/-- `ed25519PubBlobFieldP` is `Parser.Canonical` with respect to
+`fmtLengthPrefixed ∘ encodeEd25519PubBlob`. -/
+public theorem canonical_ed25519PubBlobFieldP :
+    Parser.Canonical ed25519PubBlobFieldP (fun pk => fmtLengthPrefixed (encodeEd25519PubBlob pk)) := by
+  intro bs pk tail h
+  simp only [ed25519PubBlobFieldP, parser_bind, parser_pure, parser_failure] at h
+  rcases bindP_eq_some.mp h with ⟨blob, r1, hblob, h1⟩
+  cases hdec : decodeEd25519PubBlob blob with
+  | none => simp [hdec, failP] at h1
+  | some pk' =>
+    simp only [hdec] at h1
+    rcases pureP_eq_some.mp h1 with ⟨rfl, rfl⟩
+    rw [canonical_lengthPrefixed maxPubBlobLen bs blob r1 hblob,
+        canonical_within canonical_ed25519PubBlobP hdec]
+
+/-- `kdfP` is `Parser.Canonical` with respect to `encodeKdf`. -/
+public theorem canonical_kdfP : Parser.Canonical kdfP encodeKdf := by
+  intro bs k tail h
+  simp only [kdfP, parser_bind, parser_pure, parser_failure] at h
+  rcases bindP_eq_some.mp h with ⟨kdfName, r1, hname, h1⟩
+  rcases bindP_eq_some.mp h1 with ⟨kdfOpts, r2, hopts, h2⟩
+  have hbs := canonical_lengthPrefixed maxKdfNameLen bs kdfName r1 hname
+  have hr1 := canonical_lengthPrefixed maxKdfOptsLen r1 kdfOpts r2 hopts
+  split at h2
+  · rename_i hnone
+    split at h2
+    · rename_i heq
+      rcases pureP_eq_some.mp h2 with ⟨rfl, rfl⟩
+      rw [hbs, hr1, hnone, heq]
+      simp [encodeKdf, List.append_assoc]
+    · simp [failP] at h2
+  · split at h2
+    · rename_i hbcrypt
+      cases hwin : within kdfOpts (do
+          let salt ← lengthPrefixed maxBcryptSaltLen
+          let rounds ← u32BE
+          guardP (decide (1 ≤ salt.length ∧ 0 < rounds.toNat))
+          pure (OpenSshKdf.bcrypt salt rounds)) with
+      | none =>
+        simp only [parser_bind, parser_pure] at hwin
+        rw [hwin] at h2
+        simp [failP] at h2
+      | some k' =>
+        simp only [parser_bind, parser_pure] at hwin
+        rw [hwin] at h2
+        dsimp only at h2
+        rcases pureP_eq_some.mp h2 with ⟨rfl, rfl⟩
+        have hcanInner : Parser.Canonical (do
+            let salt ← lengthPrefixed maxBcryptSaltLen
+            let rounds ← u32BE
+            guardP (decide (1 ≤ salt.length ∧ 0 < rounds.toNat))
+            pure (OpenSshKdf.bcrypt salt rounds))
+            (fun | .bcrypt salt rounds => fmtLengthPrefixed salt ++ fmtBE 4 rounds.toNat
+                 | .none => []) := by
+          intro b v t hb
+          simp only [parser_bind, parser_pure] at hb
+          rcases bindP_eq_some.mp hb with ⟨salt, rs, hs, hb1⟩
+          rcases bindP_eq_some.mp hb1 with ⟨rounds, rr, hr, hb2⟩
+          rcases bindP_eq_some.mp hb2 with ⟨_, rr', hg, hb3⟩
+          rcases guardP_eq_some.mp hg with ⟨_, hrr'⟩
+          subst hrr'
+          rcases pureP_eq_some.mp hb3 with ⟨rfl, rfl⟩
+          rw [canonical_lengthPrefixed maxBcryptSaltLen b salt rs hs,
+              canonical_u32BE rs rounds rr' hr]
+          simp [List.append_assoc]
+        have hoptsEq := canonical_within hcanInner hwin
+        rw [hbs, hr1, hbcrypt, hoptsEq]
+        cases k' with
+        | none =>
+          exfalso
+          simp only [within_some, parser_bind, parser_pure] at hwin
+          rcases bindP_eq_some.mp hwin with ⟨_, _, _, h_⟩
+          rcases bindP_eq_some.mp h_ with ⟨_, _, _, h__⟩
+          rcases bindP_eq_some.mp h__ with ⟨_, _, _, h___⟩
+          exact absurd (pureP_eq_some.mp h___).1 (by simp)
+        | bcrypt _ _ => simp [encodeKdf]
+    · simp [failP] at h2
+
+/-- `openSshEnvelopeP` is `Parser.Canonical` with respect to `encodeOpenSshEnvelope`. -/
+public theorem canonical_openSshEnvelopeP :
+    Parser.Canonical openSshEnvelopeP encodeOpenSshEnvelope := by
+  intro bs env tail h
+  simp only [openSshEnvelopeP, parser_bind, parser_pure, parser_failure] at h
+  rcases bindP_eq_some.mp h with ⟨_, r0, htag, h1⟩
+  rcases bindP_eq_some.mp h1 with ⟨cipherStr, r1, hcstr, h2⟩
+  cases hof' : OpenSshCipher.ofBytes cipherStr with
+  | none => simp [hof', failP, bindP] at h2
+  | some c =>
+    simp only [hof', pureP, bindP] at h2
+    rcases bindP_eq_some.mp h2 with ⟨kdf, r2, hkdf, h4⟩
+    rcases bindP_eq_some.mp h4 with ⟨_, r2', hg1, h5⟩
+    rcases guardP_eq_some.mp hg1 with ⟨_, hr2'⟩
+    subst hr2'
+    rcases bindP_eq_some.mp h5 with ⟨nkeys, r3, hnkeys, h6⟩
+    rcases bindP_eq_some.mp h6 with ⟨_, r3', hg2, h7⟩
+    rcases guardP_eq_some.mp hg2 with ⟨hn1, hr3'⟩
+    subst hr3'
+    rcases bindP_eq_some.mp h7 with ⟨pubKey, r4, hpub, h8⟩
+    rcases bindP_eq_some.mp h8 with ⟨privSection, r5, hpriv, h9⟩
+    rcases bindP_eq_some.mp h9 with ⟨_, r5', hg3, h10⟩
+    rcases guardP_eq_some.mp hg3 with ⟨_, hr5'⟩
+    subst hr5'
+    rcases bindP_eq_some.mp h10 with ⟨authTag, r6, hat, h11⟩
+    rcases pureP_eq_some.mp h11 with ⟨rfl, rfl⟩
+    have hn1' : nkeys = 1 := beq_iff_eq.mp hn1
+    rw [canonical_tag openSshMagicBytes bs () r0 htag,
+        canonical_lengthPrefixed maxCipherNameLen r0 cipherStr r1 hcstr,
+        OpenSshCipher.ofBytes_eq_some hof',
+        canonical_kdfP r1 kdf r2' hkdf,
+        canonical_be4 r2' nkeys r3' hnkeys, hn1',
+        canonical_ed25519PubBlobFieldP r3' pubKey r4 hpub,
+        canonical_lengthPrefixed maxPrivSectionLen r4 privSection r5' hpriv,
+        canonical_take c.authLen r5' authTag r6 hat]
+    simp [encodeOpenSshEnvelope, fmtTag, List.append_assoc]
+
+/-- Every wire input accepted by `decodeOpenSshEnvelope` equals `encodeOpenSshEnvelope env`. -/
+public theorem decodeOpenSshEnvelope_canonical {raw : List UInt8} {env : OpenSshEnvelope}
+    (h : decodeOpenSshEnvelope raw = some env) : raw = encodeOpenSshEnvelope env := by
+  unfold decodeOpenSshEnvelope at h
+  split at h
+  · exact canonical_within canonical_openSshEnvelopeP h
+  · simp at h
+
+/-- `decodeOpenSshEnvelope` lifted to a whole-input `Parser` is `Parser.Canonical` with respect
+to `encodeOpenSshEnvelope`. -/
+public theorem canonical_decodeOpenSshEnvelope :
+    Parser.Canonical (fun bs => (decodeOpenSshEnvelope bs).map (·, [])) encodeOpenSshEnvelope := by
+  intro bs env tail h
+  cases hdec : decodeOpenSshEnvelope bs with
+  | none => simp [hdec] at h
+  | some env' =>
+    simp only [hdec, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+    rcases h with ⟨rfl, rfl⟩
+    simpa using decodeOpenSshEnvelope_canonical hdec
+
+/-- Two byte lists that decode to the same `OpenSshEnvelope` are identical. -/
+public theorem decodeOpenSshEnvelope_unique {b₁ b₂ : List UInt8} {env : OpenSshEnvelope}
+    (h₁ : decodeOpenSshEnvelope b₁ = some env) (h₂ : decodeOpenSshEnvelope b₂ = some env) :
+    b₁ = b₂ :=
+  canonical_unique canonical_decodeOpenSshEnvelope (v := env) (by simp [h₁]) (by simp [h₂])
+
+/-- `decodeOpenSshEnvelope` rejects any non-empty trailing bytes appended to a valid envelope. -/
+public theorem decodeOpenSshEnvelope_no_trailing {b extra : List UInt8} {env : OpenSshEnvelope}
+    (h₁ : decodeOpenSshEnvelope b = some env)
+    (h₂ : decodeOpenSshEnvelope (b ++ extra) = some env) : extra = [] :=
+  canonical_no_trailing canonical_decodeOpenSshEnvelope (b := b) (v := env)
+    (by simp [h₁]) (by simp [h₂])
+
 /-- Unencrypted or decrypted `ssh-ed25519` private key block. This is data. -/
 public structure Ed25519PrivBlock where
   /-- 32-bit checkint repeated twice at the start of the private block -/

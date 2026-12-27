@@ -321,6 +321,7 @@ public theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Pat
   rw [shape] at hat hnext
   refine
     around_done laws at_ ⟨by simpa using hat, by simpa using hnext⟩
+      (t.kit.maxInstrLen_ge image.fn hget (by simpa [shape] using hpat))
       ⟨runSaves.append runSetup, _, _, preWrites, (runSaves.append runSetup).sp, notCallee,
         fun w hw => by
         simp only [List.append_nil, List.mem_map] at hw

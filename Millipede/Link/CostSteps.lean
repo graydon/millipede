@@ -45,11 +45,39 @@ public theorem tickBounded_of_span {R : Type} [DecidableEq R] {wordBits : Nat} {
   fun _ _ _ _ _ runs => Lin.Fn.runs_bounded ranked runs
 
 /-- The machine steps that a function whose Flat run charges at most `ticks` units of cost may
-take: each of the `(ticks + 1) * span + 1` steps of Lin takes at most two machine steps for each of
-the `length` instructions of the selected code, and its callees take at most `calls.entry` and
-`calls.perTick` for each unit of cost. This is data. -/
-@[expose] public def machineBound (ticks span length : Nat) (calls : Lin.CallBound) : Nat :=
-  ((ticks + 1) * span + 1) * (2 * length) + calls.entry + calls.perTick * ticks
+take: twice the `length` instructions of the selected code for the prologue, plus `(ticks + 1) *
+span` steps of Lin each taking at most twice `maxInstrLen` machine steps, and its callees take at
+most `calls.entry` and `calls.perTick` for each unit of cost. This is data. -/
+@[expose] public def machineBound (ticks span length maxInstrLen : Nat) (calls : Lin.CallBound) :
+    Nat :=
+  2 * length + (ticks + 1) * span * (2 * maxInstrLen) + calls.entry + calls.perTick * ticks
+
+/-- **Shared step-bound arithmetic**: from `SelectCorrectWithin`'s step bound, `Lin.tickSpan`'s
+step-per-tick bound, and `Lin.callBound`'s entry potential, `steps` is at most
+`machineBound ticks span instrLen maxInstrLen callBound`. -/
+public theorem steps_le_machineBound {steps linSteps outCost ticks span instrLen maxInstrLen
+    pot0 perTick : Nat} {callBound : Lin.CallBound}
+    (hSel :
+      steps ≤
+        2 * instrLen + linSteps * (2 * maxInstrLen) + pot0 + perTick * outCost + 0 * linSteps)
+    (hLin : linSteps ≤ (outCost + 1) * span) (hCost : outCost ≤ ticks)
+    (hPot : pot0 = callBound.entry) (hPerTick : perTick = callBound.perTick) :
+    steps ≤ machineBound ticks span instrLen maxInstrLen callBound := by
+  have hTicks : (outCost + 1) * span ≤ (ticks + 1) * span := Nat.mul_le_mul_right _ (by omega)
+  have hSteps : linSteps * (2 * maxInstrLen) ≤ (ticks + 1) * span * (2 * maxInstrLen) :=
+    Nat.mul_le_mul_right _ (Nat.le_trans hLin hTicks)
+  have hPer : callBound.perTick * outCost ≤ callBound.perTick * ticks :=
+    Nat.mul_le_mul_left _ hCost
+  subst hPot hPerTick
+  unfold machineBound
+  omega
+
+/-- `machineBound` grows with the selected code's length. -/
+public theorem machineBound_mono_length (ticks span : Nat) {length length' : Nat}
+    (maxInstrLen : Nat) (calls : Lin.CallBound) (le : length ≤ length') :
+    machineBound ticks span length maxInstrLen calls ≤
+      machineBound ticks span length' maxInstrLen calls := by
+  unfold machineBound; omega
 
 /-- The meaning a Flat function gives a call as `flatMeaning` says, with the cost the run charges at
 most `ticks`. -/
@@ -86,7 +114,7 @@ theorem flat_realises_within {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.
     (boundHolds :
       ∀ instrs,
         L.kit.select allocated = .ok instrs →
-          machineBound ticks span instrs.length callBound ≤ bound) :
+          machineBound ticks span instrs.length (L.kit.maxInstrLen allocated) callBound ≤ bound) :
     L.RealisesWithin env placement.code placement.codeBase (L.stackNeed placement allocated)
       allocated.hiddenResult (some bound)
       (flatMeaningWithin L { env := calls, oracle := L.oracle env, syscalls := L.syscalls env }
@@ -120,16 +148,11 @@ theorem flat_realises_within {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.
   obtain rfl : bound = b := Option.some.inj hb
   -- the callees cost at most the potential at the entry and `perTick` for each unit of cost
   obtain ⟨potential, bounded, entryIs⟩ := Lin.callBound_bounded callsChecked
-  have := stepsLe callCost potential callBound.perTick 0 costsLe bounded
-  have := boundHolds instrs selected
-  have ticksLe : (out.cost + 1) * span ≤ (ticks + 1) * span := Nat.mul_le_mul_right _ (by omega)
-  have linLe :
-    (linSteps + 1) * (2 * instrs.length) ≤ ((ticks + 1) * span + 1) * (2 * instrs.length) :=
-    Nat.mul_le_mul_right _ (by omega)
-  have perTickLe : callBound.perTick * out.cost ≤ callBound.perTick * ticks :=
-    Nat.mul_le_mul_left _ costLe
-  simp only [machineBound] at *
-  omega
+  exact
+    Nat.le_trans
+      (steps_le_machineBound (stepsLe callCost potential callBound.perTick 0 costsLe bounded) linLe
+        costLe entryIs rfl)
+      (boundHolds instrs selected)
 
 /-- **The machine code of a compiled Core function realises its Core meaning in few steps**, when
 the symbols it calls realise theirs each within a cost and Lin runs the allocated function in steps
@@ -153,7 +176,8 @@ public theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower :
     (boundHolds :
       ∀ vals instrs,
         L.kit.select allocated = .ok instrs →
-          machineBound (Lower.tickBoundAt L.width f flatFn vals) span instrs.length callBound ≤
+          machineBound (Lower.tickBoundAt L.width f flatFn vals) span instrs.length
+              (L.kit.maxInstrLen allocated) callBound ≤
             bound vals) :
     RealisesCoreAt L (L.width_bits proved.wordBits_eq) env placement.code placement.codeBase
       (L.stackNeed placement allocated) (fun vals => some (bound vals)) f.sig (f.meaning core) :=
@@ -165,13 +189,15 @@ public theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower :
       ⟨fuel, ⟨out, flatCost⟩, ran, costLe, rfl⟩
 
 /-- `machineBound` grows with the units of cost. -/
-public theorem machineBound_mono {ticks ticks' : Nat} (span length : Nat) (calls : Lin.CallBound)
-    (le : ticks ≤ ticks') :
-    machineBound ticks span length calls ≤ machineBound ticks' span length calls := by
+public theorem machineBound_mono {ticks ticks' : Nat} (span length maxInstrLen : Nat)
+    (calls : Lin.CallBound) (le : ticks ≤ ticks') :
+    machineBound ticks span length maxInstrLen calls ≤
+      machineBound ticks' span length maxInstrLen calls := by
   unfold machineBound
   have spans : (ticks + 1) * span ≤ (ticks' + 1) * span := Nat.mul_le_mul_right span (by omega)
-  have steps : ((ticks + 1) * span + 1) * (2 * length) ≤ ((ticks' + 1) * span + 1) * (2 * length) :=
-    Nat.mul_le_mul_right _ (by omega)
+  have steps :
+    (ticks + 1) * span * (2 * maxInstrLen) ≤ (ticks' + 1) * span * (2 * maxInstrLen) :=
+    Nat.mul_le_mul_right _ spans
   have perTick : calls.perTick * ticks ≤ calls.perTick * ticks' := Nat.mul_le_mul_left _ le
   omega
 
@@ -186,13 +212,15 @@ public theorem _root_.Millipede.Driver.bounds_ok {toolchain : Toolchain} {known 
         Lower.lowerFn toolchain.width fn.core = .ok flatFn ∧
           Lin.callBound fn.allocated.code (Driver.chargedCost known fn.core) = some calls ∧
             let ticks := Lower.tickBound toolchain.width fn.core flatFn
-            let factor := Driver.costFactor ticks ((Lin.tickSpan fn.allocated.code).getD 0)
+            let maxLen := toolchain.maxInstrLen fn.allocated
             let callees := (Backend.callSyms fn.allocated.code).map (Core.Decl.find? known)
             let calleeTerms := callees.map fun callee => (callee.map (·.cost)).getD ⟨0, []⟩
             bounds =
               {
                 cost :=
-                  { const := factor * (2 * length) + calls.entry + calls.perTick * ticks,
+                  { const :=
+                      2 * length + (ticks + 1) * ((Lin.tickSpan fn.allocated.code).getD 0) *
+                        (2 * maxLen) + calls.entry + calls.perTick * ticks,
                     terms :=
                       calleeTerms.flatMap fun c => c.terms.map fun t => (t.1, (ticks + 1) * t.2) },
                 stack :=
@@ -202,7 +230,7 @@ public theorem _root_.Millipede.Driver.bounds_ok {toolchain : Toolchain} {known 
                 bounded := callees.all fun callee => callee.any (·.bounded),
                 sizeCost :=
                   Driver.sizedCost (Lower.tickSized fn.core flatFn)
-                    ((Lin.tickSpan fn.allocated.code).getD 0) length calls } := by
+                    ((Lin.tickSpan fn.allocated.code).getD 0) length maxLen calls } := by
   unfold Driver.bounds at ok
   simp only [bind, Except.bind, pure, Except.pure] at ok
   split at ok
@@ -270,7 +298,8 @@ public theorem _root_.Millipede.Driver.declare_bound {toolchain : Toolchain} {kn
             Core.Decl.find? known sym = some callee ∧ callee.bound = some callee.cost.const) ∧
         Lin.callBound fn.allocated.code (Driver.chargedCost known fn.core) = some calls ∧
         machineBound (Lower.tickBound toolchain.width fn.core flatFn)
-            ((Lin.tickSpan fn.allocated.code).getD 0) length calls ≤
+            ((Lin.tickSpan fn.allocated.code).getD 0) length (toolchain.maxInstrLen fn.allocated)
+            calls ≤
           bound := by
   obtain ⟨bounds, boundsOk, rfl⟩ := declare_bounds_ok declared
   obtain ⟨length, flatFn, calls, lengthOk, lowered, callsOk, rfl⟩ := Driver.bounds_ok boundsOk
@@ -290,17 +319,19 @@ public theorem _root_.Millipede.Driver.declare_bound {toolchain : Toolchain} {kn
   · exact le_powerOfTwoAbove _
 
 /-- `Driver.sizedCost` bounds `machineBound` for units of cost within `ticks`. -/
-theorem machineBound_le_sized {n span length : Nat} {calls : Lin.CallBound} {ticks : Core.SizeLin}
-    {sizes : List Nat} (le : n ≤ ticks.eval sizes) :
-    machineBound n span length calls ≤ (Driver.sizedCost ticks span length calls).eval sizes := by
+theorem machineBound_le_sized {n span length maxInstrLen : Nat} {calls : Lin.CallBound}
+    {ticks : Core.SizeLin} {sizes : List Nat} (le : n ≤ ticks.eval sizes) :
+    machineBound n span length maxInstrLen calls ≤
+      (Driver.sizedCost ticks span length maxInstrLen calls).eval sizes := by
   simp only [machineBound, Driver.sizedCost, Core.SizeLin.eval_plus, Core.SizeLin.eval_scale]
-  have grows := Nat.mul_le_mul_left (span * (2 * length) + calls.perTick) le
+  have grows := Nat.mul_le_mul_left (span * (2 * maxInstrLen) + calls.perTick) le
   have expand :
-    ((n + 1) * span + 1) * (2 * length) =
-      n * (span * (2 * length)) + (span + 1) * (2 * length) := by
-    simp only [Nat.add_mul, Nat.one_mul, Nat.mul_assoc]; omega
+    (n + 1) * span * (2 * maxInstrLen) =
+      n * (span * (2 * maxInstrLen)) + span * (2 * maxInstrLen) := by
+    simp only [Nat.add_mul, Nat.one_mul, Nat.mul_assoc]
   have split :
-    (span * (2 * length) + calls.perTick) * n = n * (span * (2 * length)) + calls.perTick * n := by
+    (span * (2 * maxInstrLen) + calls.perTick) * n =
+      n * (span * (2 * maxInstrLen)) + calls.perTick * n := by
     rw [Nat.add_mul, Nat.mul_comm _ n]
   omega
 
@@ -344,7 +375,8 @@ public theorem _root_.Millipede.Driver.declare_sized {toolchain : Toolchain} {kn
         Lin.callBound fn.allocated.code (Driver.chargedCost known fn.core) = some calls ∧
         ∀ vals,
           machineBound (Lower.tickBoundAt toolchain.width fn.core flatFn vals)
-              ((Lin.tickSpan fn.allocated.code).getD 0) length calls ≤
+              ((Lin.tickSpan fn.allocated.code).getD 0) length (toolchain.maxInstrLen fn.allocated)
+              calls ≤
             sized.eval (vals.map Core.Val.size) := by
   obtain ⟨bounds, boundsOk, declIs⟩ := declare_bounds_ok declared
   have isSized' := declIs ▸ isSized

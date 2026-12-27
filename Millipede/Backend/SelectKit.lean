@@ -386,6 +386,49 @@ prologue and the pattern of each instruction. -/
   let bodyCode ← kit.selectCode ctx 0 fn.code
   return prologueCode ++ bodyCode
 
+/-- Helper for `SelKit.maxInstrLen`: the largest pattern length among `code`, starting at `pc`. -/
+@[expose] public def maxInstrLenGo [BEq R] (ctx : SelCtx R) (pc : Nat) :
+    List (Lin.Instr (Loc R)) → Nat
+  | [] => 0
+  | instr :: rest =>
+    let len :=
+      match kit.selectInstr ctx pc instr with
+      | .ok pat => pat.length
+      | .error _ => 0
+    max len (maxInstrLenGo ctx (pc + 1) rest)
+
+/-- The largest number of machine instructions `selectInstr` emits for any single Lin instruction
+of `fn`, or `0` if selection of an instruction fails. -/
+@[expose] public def maxInstrLen [BEq R] (fn : Lin.Fn (Loc R)) : Nat :=
+  kit.maxInstrLenGo (kit.ctxOf fn) 0 fn.code
+
+private theorem maxInstrLenGo_ge [BEq R] (ctx : SelCtx R) (base pc : Nat)
+    (code : List (Lin.Instr (Loc R))) (instr : Lin.Instr (Loc R)) (pat : List I)
+    (hget : code[pc]? = some instr) (hsel : kit.selectInstr ctx (base + pc) instr = .ok pat) :
+    pat.length ≤ kit.maxInstrLenGo ctx base code := by
+  induction code generalizing base pc with
+  | nil => cases hget
+  | cons head tail ih =>
+    cases pc with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hget
+      subst hget
+      simp only [Nat.add_zero] at hsel
+      simp only [maxInstrLenGo, hsel]
+      exact Nat.le_max_left _ _
+    | succ pc =>
+      simp only [List.getElem?_cons_succ] at hget
+      have := ih (base + 1) pc hget (by rw [Nat.add_right_comm]; exact hsel)
+      exact Nat.le_trans this (Nat.le_max_right _ _)
+
+/-- Every pattern selected for an instruction of `fn` is at most `kit.maxInstrLen fn`
+instructions long. -/
+public theorem maxInstrLen_ge [BEq R] (fn : Lin.Fn (Loc R)) {pc : Nat}
+    {instr : Lin.Instr (Loc R)} {pat : List I} (hget : fn.code[pc]? = some instr)
+    (hsel : kit.selectInstr (kit.ctxOf fn) pc instr = .ok pat) :
+    pat.length ≤ kit.maxInstrLen fn :=
+  kit.maxInstrLenGo_ge (kit.ctxOf fn) 0 pc fn.code instr pat hget (by simpa using hsel)
+
 end SelKit
 
 end Millipede.Backend

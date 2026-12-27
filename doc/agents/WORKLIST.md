@@ -10,9 +10,9 @@ in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `fbd549bf` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `135,655` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,150` LOC, `examples` is `63,229` LOC, and
-`tests` is `16,592` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+At `7d6bbeac` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `138,782` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `26,204` LOC, `examples` is `67,334` LOC, and
+`tests` is `16,749` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
 
@@ -28,44 +28,64 @@ symmetry and width-parameterized codecs; `F4.1`/`F4.2` canonical parser non-mall
   - **SSH Stage 4 (`doc/plans/ssh.md`):** interactive PTY & shell forwarding (`/dev/ptmx`,
     `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSWINSZ`, `TCGETS`/`TCSETS`, `fork`/`setsid`/`execve`/`waitpid`,
     `poll` multiplexing loop) (`taskset -c 0-5`) — running
-  - **Track 2W Pass W1 (`taskset -c 12-17`):** `WgCookie` proofs + responder cookie
-    load-shedding + `WgRoute` bit proofs + `Secret` peer keys + `WgProto`/`Headline.Holds`
-    trace theorems (`C2`, `C3`, `C4`, `C5` expiry/`D2`, `D1`/`D3`, `F1`) — running
-  - **Track 2S-Prep (`taskset -c 18-23`):** `E5.1` (`aeadOpen_some_iff`), `A3.4` canonical parser
-    non-malleability, `A3.1` `strict-kex` pure helpers, `B3` `parseDirents64`, `B2` handle/FD
-    model, `D2` key zeroizer posts, and `A2`/`A4` crypto specs (disjoint from `Session`/`SshServer`/`SshClient`) — running
-  - **Track 1B-Crc32 (`taskset -c 6-11`):** extract `Lib/Crc32.lean` from `Examples/Net/Udp.lean`
-    and migrate `Gzip/`, `Lz4/`, and `Tests/Programs/{CostSized,Network}.lean` — running
-  - **Track NEXT-CostBounds (`taskset -c 24-29`):** per-instruction Lin `maxInstrLen` bound in
-    `Backend/Sel{Step,Runs,Compose,Sim}.lean`, `Compile/Driver.lean`, `Link/`, and
-    `Tests/Programs/CostCalls.lean` (`doc/agents/NEXT.md`) — running
-  - **Track NEXT-CT-Core (`taskset -c 30-35`):** `Core/Leakage.lean` + `Compile/CtSound.lean`
-    proving `LabelCheck.ctCheck` preserves Core leakage traces (`D3` / `doc/agents/NEXT.md`) —
+  - **Track 2W Pass W1 (`ff8e04ed` -> `e9e86fc3`):** landed on `main` (`WgCookie`, `WgRoute`, `Secret`
+    keys + zeroization, cookie load-shedding, `WgProto`/`wg_conforms_send4_bound`; `gate: green`
+    28/28)
+  - **Track 2W Pass W2 (`taskset -c 64-69`):** `C1` `Noise_IKpsk2` pure-spec refinement, `C2`/`C3`
+    `Headline.Holds` trace lifts, `C5` two-peer UDP coupling, and `F1` invalid-datagram
+    non-mutation (`Millipede/Examples/Wg/`) — running
+  - **Track 2S-Prep (`f818d0af` -> `58e629c2`):** landed on `main` (`E5.1`, `A3.4`, `A3.1`, `B3`,
+    `B2`, `D2`, `A4`, `A2` across `AeadProof.lean` & `Examples/Ssh/*`; `gate: green` 28/28)
+  - **Track 1B-Crc32 (`3b7ff7f4` -> `0d13db3a`):** landed on `main` (`Lib/Crc32.lean` extracted;
+    `Gzip/`, `Lz4/`, `Tests/Programs/{CostSized,Network}.lean`, and `scripts/test-examples.sh`
+    migrated; `gate: green` 28/28)
+  - **Track 1D-Followup (`43f11d46`):** completed on branch (`LabelTree` in `Core`/`Meta`, Core
+    `LabelCheck` + `LabelSound` per-field `Secret` check, `info.perField` bypass removed); testing
+    in `merge-worktree` (`task-2054`)
+  - **Track NEXT-CostBounds (`3554f312` -> `910e6c8c`):** landed on `main` (`SelKit.maxInstrLen`
+    step bounds, `Link.steps_le_machineBound`, `crc32` cost `2^30 -> 2^27`; `gate: green` 28/28)
+  - **Track NEXT-CostSized (`50de197a` -> `e9e86fc3`):** landed on `main` (`Core/CostSized{,Proofs}`
+    + `Tests/Programs/CostSized`, `generated.txt` +44 lines; `gate: green` 28/28)
+  - **Track NEXT-CrossModuleExternCheck (`taskset -c 12-17`):** refuse conflicting extern event
+    classes / C bounds across sibling modules (`Meta/Program`, `Meta/Events`, `Link/`, `Tests/`) —
     running
+  - **Track Refactor-TargetProofs (`cb930022` -> `7d6bbeac`):** landed on `main` (`-239` LOC in
+    `Target/{X64,A64}/`; `gate: green` 28/28)
+  - **Track Refactor-RVProofs (`taskset -c 18-23`):** deduplicate & shrink `Target/RV*`
+    (`RV/`, `RV32/`, `RV64/`) proofs (strictly negative LOC) — running
+  - **Track NEXT-CT-Lower (`taskset -c 24-29`):** extend Core leakage-trace noninterference
+    through `lower` to `Flat` (`Backend/FlatLeakage.lean`, `Compile/LowerCt.lean`,
+    `Tests/LowerCt.lean`) — running
+  - **Track NEXT-ExpSoundFits (`taskset -c 30-35`):** carry `ValFits`/`StoreFits` invariant
+    through `Typed.Exp.sound` & `Exp.agrees` (`Translate/Sound*.lean`,
+    `Tests/TranslateFits.lean`) — running
+  - **Track Refactor-BackendProofs (`taskset -c 42-47`):** deduplicate & shrink
+    `Backend/{Pipeline,Linearize,AllocCheck,RegAlloc}*` proofs (strictly negative LOC) — running
+  - **Track NEXT-CT-Core (`12b67acb` -> `58e629c2`):** landed on `main` (`Core/Leakage.lean`,
+    `Compile/CtSound.lean`, `Tests/CtSound.lean`; `gate: green` 28/28)
   - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
     `Lib/Crypto/MlKem.lean` (`mlKem{KeyGen,Encaps,Decaps}Internal`, `ek` modulus check, FO
     implicit rejection; Section 4 #9) — running
-  - **Post-Land Hygiene Cleanup (`00822598`):** in `merge-worktree` gate (`task-1652`)
+  - **Post-Land Hygiene Cleanup (`00822598` -> `084e17ac`):** landed on `main` (`gate: green` 28/28)
 - **Standing crons:**
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
     workstreams active when `< 90 GiB` is used.
-  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `89b0cb25` (2026-12-26T12:30Z,
-    covering `00c7f612..89b0cb25` via `3605073d`): `Object/{Obj,Elf,ElfReadProofs,ElfLoadProofs}`,
-    `Meta/{Registry,Command}`, and `LowerScalar`/`LowerSimBytes` are clean; flagged raw reloc/ELF
-    offset/4294967296 literals in `ElfRead`/`Dwarf`/`LowerSim*`, duplicated `checkElfIdent`/
-    `ctPlaceOk_iff_index_false`/`exprLabelTree`/`linuxSyscallArity`/`genericNumber`, and
-    `Dwarf.load_executableBytes_eq` (172 lines). Disjoint cleanup subagent launched
-    (`taskset -c 6-11`); earlier SSH Stage 3 findings (`c225c73d`) remain folded into Track 1C
-    & Track 2S Pass S1 after SSH Stage 4 lands.
-  - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `373e1af0` (2026-12-26T13:40Z,
-    covering `824f573c..373e1af0`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
-    `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (593 modules audited, 0 findings; 13+4
-    seeded refusals ok), and independent `research` diff review (`6d17dd1c`) all pass.
+  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `8be06935` (2026-12-26T22:36Z,
+    covering `89b0cb25..8be06935` via `91411cfc`): magic numbers, missing helpers, and overlong
+    definitions are **clean**; flagged (1) dead `Driver.costFactor` in `Compile/Driver.lean:337-341`
+    (disjoint cleanup subagent launched on `taskset -c 30-35`) and (2) remaining CRC-32 copy in
+    `Examples/Net/Udp.lean:212-293` + `Sums`/`CrcRecords`/`CostCalls`/`bench.c` callers (already
+    covered by queued **Track 1B-Delete** after `SSH Stage 4` & `Track 2W Pass W1` land). Earlier
+    SSH Stage 3 findings (`c225c73d`) remain folded into Track 1C & Track 2S Pass S1.
+  - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `66095001` (2026-12-26T21:48Z,
+    covering `373e1af0..66095001`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
+    `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (594 modules audited, 0 findings; 13+4
+    seeded refusals ok), and independent `research` diff review (`8676688c`) all pass.
     `check-hooks.sh` reports only the pre-existing Dec 8 `/home/dev/.millipede-guard.pin` mismatch
     for the 6 guard files modified Dec 8–18 (`Statements.lean`, `lean-code.pl`, `meta-audit.sh`,
     `meta-files.txt`, `scan-seeds.sh`, `test-multimodule.sh`); `core.hooksPath` is
-    `scripts/githooks` and no guard files changed since `824f573c` or differ from `HEAD`.
+    `scripts/githooks` and no guard files changed since `373e1af0` or differ from `HEAD`.
 - **Queued consolidated roadmap (self-contained, bottom-up, batched to avoid throwaway work):**
   - *Reference:* Subagents executing Tracks 1A–1D, 2W, and 2S MUST consult
     `doc/plans/theorem_shopping_list.md` for full theorem sketches, TCB boundaries, required

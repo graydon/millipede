@@ -63,6 +63,9 @@ public structure Toolchain where
   costModel : Nat → Core.CostModel
   /-- the number of machine instructions selection gives for an allocated function -/
   codeLength : Lin.Fn (Lin.Loc Reg) → Except String Nat
+  /-- the largest number of machine instructions selection gives for any single Lin instruction of
+  an allocated function -/
+  maxInstrLen : Lin.Fn (Lin.Loc Reg) → Nat
   /-- whether an extern call ends the process -/
   exits : ExternCall → Bool
   /-- the reactor's entry code and the theorems that run it, as the ledger names them -/
