@@ -378,25 +378,12 @@ theorem call_answers (proved : L.Facts) {code : ReactorCode L run} (fits : Stack
   rw [argsNat, viewIs] at represents;
   rw [spNat, Nat.sub_add_cancel (by omega : L.retBytes ≤ run.rootAddr L)] at within
   have repWorld : outcome.world = r.world := by
-    have f :
-      ∀ {w : Nat} (h : L.width.bits = w) {o : CallOutcome w},
-        (h ▸ o).world = r.world → o.world = r.world := by
-      rintro _ rfl _ e; exact e
-    exact f ok.hbits represents.world
+    simpa only [cast_outcome_world] using represents.world
   have repFinals :
     Lower.finalsRepresent L.width outcome.mem [.ref true run.entry.root]
         [⟨run.rootAddr L, bytes.length, true⟩] r.finals =
       true := by
-    have f :
-      ∀ {w : Nat} (h : L.width.bits = w) {o : CallOutcome w},
-        Lower.finalsRepresent L.width (h ▸ o).mem [.ref true run.entry.root]
-              [⟨run.rootAddr L, bytes.length, true⟩] r.finals =
-            true →
-          Lower.finalsRepresent L.width o.mem [.ref true run.entry.root]
-              [⟨run.rootAddr L, bytes.length, true⟩] r.finals =
-            true := by
-      rintro _ rfl _ e; exact e
-    exact f ok.hbits represents.finals
+    simpa only [cast_outcome_mem, ProgramEntry.reactorSig] using represents.finals
   rcases exit with returned | ended
   · exact
       ⟨steps, final, ran, cost, within,

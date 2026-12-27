@@ -370,36 +370,38 @@ def symbolsApartFast (syms : List String) (units : List CompiledUnit) (objects :
           | none => true
           | some addr => !cAddrs.contains addr
 
+private theorem symbolsApart_noC {syms : List String} {units : List CompiledUnit}
+    {addrOf : String → Option Nat} (noC : units.all (·.cImports.isEmpty) = true) :
+    symbolsApart syms units addrOf = true := by
+  simp only [symbolsApart, List.all_eq_true]
+  intro _ _ unit unitMem
+  have emptyC : unit.cImports = [] := List.isEmpty_iff.mp (List.all_eq_true.mp noC unit unitMem)
+  simp [emptyC]
+
+private theorem symbolAddress_none_of_exports {objects : List Obj.Object}
+    {opts : Linker.LinkOptions} (hExp : symbolExports objects opts = none) (s : String) :
+    symbolAddress objects opts s = none := by
+  simp [symbolAddress, exportAddress, hExp]
+
+private theorem symbolAddress_eq_map {objects : List Obj.Object} {opts : Linker.LinkOptions}
+    {exports} (hExp : symbolExports objects opts = some exports)
+    (s : String) : symbolAddress objects opts s = (buildExportMap exports)[s]? := by
+  simp [symbolAddress, exportAddress, hExp, buildExportMap, foldl_insertFirstExport_getElem?]
+
 /-- `symbolsApartFast` agrees with `symbolsApart` on the linker's symbol addresses. -/
 theorem symbolsApartFast_eq (syms : List String) (units : List CompiledUnit)
     (objects : List Obj.Object) (opts : Linker.LinkOptions) :
     symbolsApartFast syms units objects opts =
       symbolsApart syms units (symbolAddress objects opts) := by
-  unfold symbolsApartFast symbolsApart
+  unfold symbolsApartFast
   split
-  · rename_i noC
-    symm
-    rw [List.all_eq_true]
-    intro sym _
-    rw [List.all_eq_true]
-    intro unit unitMem
-    have emptyC : unit.cImports = [] := List.isEmpty_iff.mp (List.all_eq_true.mp noC unit unitMem)
-    simp [emptyC]
+  · next noC => exact (symbolsApart_noC noC).symm
   · split
-    · rename_i emptySyms
-      simp [List.isEmpty_iff.mp emptySyms]
+    · next emptySyms => simp [symbolsApart, List.isEmpty_iff.mp emptySyms]
     · cases hExp : symbolExports objects opts with
-      | none =>
-        have hNone : ∀ s, symbolAddress objects opts s = none := fun s => by
-          simp [symbolAddress, exportAddress, hExp]
-        symm
-        simp [hNone]
-      | some
-        exports =>
-        have hAddr : ∀ s, symbolAddress objects opts s = (buildExportMap exports)[s]? := fun s => by
-          simp [symbolAddress, exportAddress, hExp, buildExportMap,
-            foldl_insertFirstExport_getElem?]
-        simp only [hAddr]
+      | none => simp [symbolAddress_none_of_exports hExp, symbolsApart]
+      | some exports =>
+        simp only [symbolsApart, symbolAddress_eq_map hExp]
         congr 1; funext sym
         exact
           symbolApart_hashMap_eq (buildExportMap exports) units
@@ -440,33 +442,16 @@ def cApartFast (units : List CompiledUnit) (objects : List Obj.Object) (opts : L
 theorem cApartFast_eq (units : List CompiledUnit) (objects : List Obj.Object)
     (opts : Linker.LinkOptions) :
     cApartFast units objects opts = cApart units (symbolAddress objects opts) := by
-  unfold cApartFast cApart symbolsApart declaredSymbols CompiledUnit.exports
-  rw [List.all_map, List.all_flatMap]
+  unfold cApartFast cApart
   split
-  · rename_i noC
-    symm
-    rw [List.all_eq_true]
-    intro u _
-    rw [List.all_eq_true]
-    intro decl _
-    simp only [Function.comp_apply]
-    rw [List.all_eq_true]
-    intro unit unitMem
-    have emptyC : unit.cImports = [] := List.isEmpty_iff.mp (List.all_eq_true.mp noC unit unitMem)
-    simp [emptyC]
-  · cases hExp : symbolExports objects opts with
-    | none =>
-      have hNone : ∀ s, symbolAddress objects opts s = none := fun s => by
-        simp [symbolAddress, exportAddress, hExp]
-      symm
-      simp [hNone]
-    | some
-      exports =>
-      have hAddr : ∀ s, symbolAddress objects opts s = (buildExportMap exports)[s]? := fun s => by
-        simp [symbolAddress, exportAddress, hExp, buildExportMap, foldl_insertFirstExport_getElem?]
-      simp only [hAddr]
-      congr 1; funext u
-      congr 1; funext decl
+  · next noC => exact (symbolsApart_noC noC).symm
+  · unfold symbolsApart declaredSymbols CompiledUnit.exports
+    rw [List.all_map, List.all_flatMap]
+    cases hExp : symbolExports objects opts with
+    | none => simp [symbolAddress_none_of_exports hExp]
+    | some exports =>
+      simp only [symbolAddress_eq_map hExp]
+      congr 1; funext u; congr 1; funext decl
       exact
         symbolApart_hashMap_eq (buildExportMap exports) units
           (units.foldl (collectUnitCAddrs (buildExportMap exports)) {})

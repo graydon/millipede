@@ -155,8 +155,7 @@ public theorem borrow_module_fn {width : Width} {m : Module} (checked : Borrow.m
     ∀ f ∈ m.fns, Borrow.fn width f = .ok () := by
   unfold Borrow.module at checked; generalize m.fns = fns at checked ⊢
   induction fns with
-  | nil =>
-    intro _ member; nomatch member
+  | nil => intro _ member; nomatch member
   | cons _ _ ih =>
     simp only [List.forM, Bytes.bind_eq_ok] at checked
     obtain ⟨_, h1, h2⟩ := checked
@@ -186,24 +185,22 @@ public theorem checkCodeCalls_os {toolchain : Toolchain} {core : Fn}
         sym ∈ (Lower.externSites core.body).map (·.1) ∨
         sym ∈ (toolchain.os.serviceCalls.getD []).map (·.2) :=
   fun sym member => by
-  simp only [checkCodeCalls] at checked
-  split at checked; · cases checked
+  simp only [checkCodeCalls] at checked; split at checked; · cases checked
   rename_i none
   have h := List.find?_eq_none.mp none sym member
   simp only [Bool.not_eq_true', Bool.eq_false_iff, Classical.not_not, Bool.or_eq_true,
     List.contains_iff_mem, List.any_eq_true, List.mem_map, beq_iff_eq, or_assoc] at h
   rcases h with h | ⟨_, m, rfl⟩ | ⟨_, m, rfl⟩
-  · exact Or.inl h
-  · exact Or.inr (Or.inl (List.mem_map_of_mem m))
-  · exact Or.inr (Or.inr (List.mem_map_of_mem m))
+  · exact .inl h
+  · exact .inr (.inl (List.mem_map_of_mem m))
+  · exact .inr (.inr (List.mem_map_of_mem m))
 
 /-- The code that passes `checkCodeCalls` for a target of Linux calls only the functions its term
 calls, of Millipede or of C. -/
 theorem checkCodeCalls_linux {L : LinkTarget} {core : Fn} {code : List (Lin.Instr (Lin.Loc L.Reg))}
     (checked : checkCodeCalls L.toolchain core code = .ok ()) :
     ∀ sym ∈ Backend.callSyms code,
-      sym ∈ core.body.callees ∨ sym ∈ (Lower.externSites core.body).map (·.1) := by
-  intro sym member
+      sym ∈ core.body.callees ∨ sym ∈ (Lower.externSites core.body).map (·.1) := fun sym member => by
   simpa [LinkTarget.toolchain, Os.linux] using checkCodeCalls_os checked sym member
 
 /-- Each function a body that an import publishes calls is declared by an import that is not
@@ -217,10 +214,8 @@ public theorem checkPublishedCalls_mem {imports : List Decl}
   fun decl member body published sym called => by
   unfold checkPublishedCalls at checked; split at checked; · cases checked
   rename_i none
-  have h :=
-    List.find?_eq_none.mp none sym
-      (List.mem_flatMap.mpr ⟨body, List.mem_filterMap.mpr ⟨decl, member, published⟩, called⟩)
-  simpa using h
+  simpa using List.find?_eq_none.mp none sym
+    (List.mem_flatMap.mpr ⟨body, List.mem_filterMap.mpr ⟨decl, member, published⟩, called⟩)
 
 /-- Each function of a Flat module that passes `checkDataAlign` needs an alignment of its data
 block that divides 16. -/
@@ -228,7 +223,7 @@ public theorem checkDataAlign_mem {flatModule : Flat.Module}
     (checked : checkDataAlign flatModule = .ok ()) : ∀ fn ∈ flatModule.fns, 16 % fn.dataAlign = 0 :=
   fun fn member => by
   unfold checkDataAlign at checked; split at checked; · cases checked
-  rename_i none; have h := List.find?_eq_none.mp none fn member; simpa using h
+  rename_i none; simpa using List.find?_eq_none.mp none fn member
 
 /-- `lower` lowers each function of a module on its own. -/
 public theorem lower_fns {width : Width} {module : Module} {flatModule : Flat.Module}
@@ -588,8 +583,7 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
        inlinable := Inline.visible step.imports (step.module.fns.take index), decl := fnAt.own,
        known := step.unit.interface.exports.take index ++ step.known,
        placed := allocatedName ▸ addrOk, noCEntry, inlined := fnAt.core,
-       sig := by
-         have := declFacts.1; rwa [fnAt.covers.sig, declSig, fnAt.core] at this,
+       sig := by have := declFacts.1; rwa [fnAt.covers.sig, declSig, fnAt.core] at this,
        envMeans := fun g h =>
          (visible_cases (List.mem_filter.mp h).1).elim
            (fun ⟨d, im, pub⟩ => setting.means.published d im g pub)

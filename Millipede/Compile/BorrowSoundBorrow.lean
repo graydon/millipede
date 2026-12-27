@@ -305,7 +305,7 @@ public structure NewRefOk (g : Ghost) (st : State) (n : NewRef) (targets : List 
   /-- the new reference points where the root variable's loans point -/
   inherits : ∀ l ∈ g.loans, l.holder = n.root → l.target ∈ targets
 
-private theorem State.mem_of_cellAt {st : State} {lvl : Nat} {c : Val} (h : st.cellAt lvl = some c) :
+public theorem State.mem_of_cellAt {st : State} {lvl : Nat} {c : Val} (h : st.cellAt lvl = some c) :
     c ∈ st.cells := by
   unfold State.cellAt at h; split at h <;> try contradiction
   exact List.mem_of_getElem? h
@@ -387,15 +387,10 @@ public theorem NewRefOk.pushed {g : Ghost} {st : State} {n : NewRef} {p : Pushed
       rcases hpair with (h0 | ⟨l, hl, ⟨⟨⟨⟨hh, hr⟩, hreach⟩, _⟩, he2⟩⟩) |
         ⟨l, hl, ⟨⟨⟨⟨hh, hr⟩, hreach⟩, _⟩, _⟩⟩
       · cases hne : n.exclusive <;> simp_all [Ne.symm hsame, Span.touches_comm x.span]
-      · refine
-          .inl
-            (.inr
-              ⟨⟨_, l.target⟩, by simp [Ghost.pushed, h.inherits l hl hh],
-                ⟨⟨⟨⟨rfl, hr⟩, hs ▸ reachesVia_extend hreach hexact.root hexact.below⟩, by
-                    rw [hex]; cases hne : n.exclusive <;> simp_all⟩,
-                  hexy ▸ he2⟩⟩)
-      · have ⟨_, _⟩ :=
-          h.access l hl (hh ▸ hm) (hh ▸ hsame) hr (overlap_via hreach hexact hcomp.symm)
+      · refine .inl (.inr ⟨⟨_, l.target⟩, by simp [Ghost.pushed, h.inherits l hl hh],
+          ⟨⟨⟨⟨rfl, hr⟩, hs ▸ reachesVia_extend hreach hexact.root hexact.below⟩,
+            by rw [hex]; cases hne : n.exclusive <;> simp_all⟩, hexy ▸ he2⟩⟩)
+      · have ⟨_, _⟩ := h.access l hl (hh ▸ hm) (hh ▸ hsame) hr (overlap_via hreach hexact hcomp.symm)
         simp_all
 
 /-! ## Pushing new references -/
@@ -510,22 +505,27 @@ private theorem BorrowFacts.newRefOk {g : Ghost} {L : List Nat} {st : State} {ex
     NewRefOk g st ⟨(rootPath g.ctx p).1, (rootPath g.ctx p).2, X, ex⟩ targets := by
   have hrp : rootPath g.borrowCtx p = rootPath g.ctx p := rootPath_borrowCtx g p
   refine
-    ⟨hinv.mono fun _ hx =>
-        List.mem_append.mpr
-          ((List.mem_append.mp hx).imp_right fun hx => by
-            rw [List.mem_singleton.mp hx]; exact h.live _ (rootPath_mem_placeLevels _ p)),
+    ⟨hinv.mono fun _ hx => List.mem_append.mpr ((List.mem_append.mp hx).imp_right fun hx => by
+        rw [List.mem_singleton.mp hx]; exact h.live _ (rootPath_mem_placeLevels _ p)),
       hm, fun l hl hm hne hr hov =>
       access_refuses h.access hl (List.mem_append_left _ hm) (hrp ▸ hne) (hrp ▸ hr) (hrp ▸ hov),
-      ht _ (by simp [borrowTargets, hrp]), fun l hl hh =>
-      ht _
-        (by
-          simp only [borrowTargets, hrp, List.mem_cons]
-          exact .inr ((show l.holder = (rootPath g.ctx p).1 from hh) ▸ mem_heldBy hl))⟩
+      ht _ (by simp [borrowTargets, hrp]), fun l hl hh => ht _ (by
+        simp only [borrowTargets, hrp, List.mem_cons]
+        exact .inr ((show l.holder = (rootPath g.ctx p).1 from hh) ▸ mem_heldBy hl))⟩
 
 public theorem expectWritable_ok {c : Check.Ctx} {p : Place} {what : String}
     (h : Check.expectWritable c p what = .ok ()) : Check.placeWritable c p = .ok true := by
   unfold Check.expectWritable at h; obtain ⟨b, hb, h⟩ := bind_eq_ok h
   cases b <;> simp_all [throw_ne_ok]
+
+private theorem expectWritableIf_ok {c : Check.Ctx} {ex : Bool} {p : Place} {what : String}
+    {α : Type} {k : Unit → Except String α} {r : α}
+    (h : (if ex then Check.expectWritable c p what >>= k else k ()) = .ok r) :
+    (ex = true → Check.placeWritable c p = .ok true) ∧ k () = .ok r := by
+  cases ex
+  · exact ⟨fun h => absurd h (by decide), by simpa using h⟩
+  · obtain ⟨⟨⟩, hw, hk⟩ := bind_eq_ok (by simpa using h)
+    exact ⟨fun _ => expectWritable_ok hw, hk⟩
 
 private theorem throw_bind_ne {α : Type} {m : String} {k : Unit → Except String α} {r : α} :
     (throw m >>= k) ≠ .ok r := fun h => by
@@ -560,20 +560,11 @@ public theorem borrow_keeps (ctx : Ctx) (ex : Bool) (p : Place) : Keeps ctx (.bo
   refine keeps_one (fun _ _ => by simp [cvisits]) fun g st out hgood hout => ?_
   obtain ⟨t, ht⟩ := hgood.typed; obtain ⟨targets, hb⟩ := hgood.borrowed
   have ht' := ht; simp only [Check.typeOf] at ht'; obtain ⟨tp, hpt, ht'⟩ := bind_eq_ok ht'
-  obtain ⟨hw, hfree, rfl⟩ :
-    (ex = true → Check.placeWritable g.ctx p = .ok true) ∧
-      Lower.Ty.holdsRef tp = false ∧ t = some (.ref ex tp) :=
-    by
+  obtain ⟨hw, ht'⟩ := expectWritableIf_ok ht'
+  obtain ⟨hfree, rfl⟩ : Lower.Ty.holdsRef tp = false ∧ t = some (.ref ex tp) := by
     split at ht'
-    · obtain ⟨⟨⟩, hwr, ht'⟩ := bind_eq_ok ht'
-      split at ht' <;> try exact absurd ht' throw_bind_ne
-      exact
-        ⟨fun _ => expectWritable_ok hwr, by simpa using ‹¬Lower.Ty.holdsRef tp = true›,
-          pure_eq_ok ht'⟩
-    · split at ht' <;> try exact absurd ht' throw_bind_ne
-      exact
-        ⟨fun h => absurd h ‹¬ex = true›, by simpa using ‹¬Lower.Ty.holdsRef tp = true›,
-          pure_eq_ok ht'⟩
+    · exact absurd ht' throw_bind_ne
+    · exact ⟨by simpa using ‹¬Lower.Ty.holdsRef tp = true›, pure_eq_ok ht'⟩
   have hb' := hb; simp only [borrowExp, Ghost.usedLevels_borrowCtx] at hb'
   obtain ⟨⟨⟩, hacc, hb'⟩ := bind_eq_ok hb'; cases pure_eq_ok hb'
   simp only [Exp.eval, Option.map_eq_some_iff] at hout; obtain ⟨R, hres, rfl⟩ := hout
@@ -598,12 +589,7 @@ public theorem slice_keeps (ctx : Ctx) (ex : Bool) (p : Place) (lo hi : Atom) :
   simp only [Exp.eval] at hout; split at hout <;> try contradiction
   rename_i path l h hres _ _; split at ht'
   · rename_i elem n; have hfree := (place_ref_cases hgood.inv hpt).1.arr
-    obtain ⟨hw, rfl⟩ :
-      (ex = true → Check.placeWritable g.ctx p = .ok true) ∧ t = some (.slice ex elem) := by
-      split at ht'
-      · obtain ⟨⟨⟩, hwr, ht'⟩ := bind_eq_ok ht';
-        exact ⟨fun _ => expectWritable_ok hwr, pure_eq_ok ht'⟩
-      · exact ⟨fun h => absurd h ‹_›, pure_eq_ok ht'⟩
+    obtain ⟨hw, ht'⟩ := expectWritableIf_ok ht'; obtain rfl := pure_eq_ok ht'
     split at hout <;> try contradiction
     · split at hout <;> cases hout
       exact
@@ -664,29 +650,20 @@ public theorem borrow2_keeps (ctx : Ctx) (p q : Place) : Keeps ctx (.borrow2 p q
     BorrowFacts.newRefOk ⟨hL, accessPlace_access hacc⟩ hsub hgood.inv
       (resolve_made (width := ctx.width) hgood.inv none ⟨⟨_, ha, hf⟩, hr⟩ fun _ =>
           expectWritable_ok hw).1
-  refine
-    post_normal.mpr
-      ⟨_, _, by rw [ht, htp], hb,
-        .ofCells
-          (NewValue.push (p := ⟨_, .local, _, .agg [.ref pp, .ref qq]⟩)
-            ⟨fun x hx => ?_, ?_, by simp [shapeOk, refPair, hrefs.1, hrefs.2], fun _ hx =>
-              (List.mem_append.mp hx).elim (borrowTargets_scope hgood.inv hpt _)
-                (borrowTargets_scope hgood.inv hqt _)⟩
-            hgood.inv)
-          rfl⟩
+  refine post_normal.mpr ⟨_, _, by rw [ht, htp], hb, .ofCells
+    (NewValue.push (p := ⟨_, .local, _, .agg [.ref pp, .ref qq]⟩)
+      ⟨fun x hx => ?_, ?_, by simp [shapeOk, refPair, hrefs.1, hrefs.2], fun _ hx =>
+        (List.mem_append.mp hx).elim (borrowTargets_scope hgood.inv hpt _)
+          (borrowTargets_scope hgood.inv hqt _)⟩
+      hgood.inv)
+    rfl⟩
   · simp only [held, heldElems] at hx; simp at hx; rcases hx with rfl | rfl
-    · exact
-        ⟨_,
-          mk hpt hrefs.1 hrp hwp haccp (fun _ => List.mem_append_left _) fun _ =>
-            List.mem_append_left _,
-          rfl, rootPath_lt hpt, by
-          simp [Ghost.exclusiveAt, Ghost.varTy_pushed_top, slotExclusive, fieldExclusive]⟩
-    · exact
-        ⟨_,
-          mk hqt hrefs.2 hrq hwq haccq (fun _ => List.mem_append_right _) fun _ =>
-            List.mem_append_right _,
-          rfl, rootPath_lt hqt, by
-          simp [Ghost.exclusiveAt, Ghost.varTy_pushed_top, slotExclusive, fieldExclusive]⟩
+    · exact ⟨_, mk hpt hrefs.1 hrp hwp haccp (fun _ => List.mem_append_left _)
+        (fun _ => List.mem_append_left _), rfl, rootPath_lt hpt, by
+        simp [Ghost.exclusiveAt, Ghost.varTy_pushed_top, slotExclusive, fieldExclusive]⟩
+    · exact ⟨_, mk hqt hrefs.2 hrq hwq haccq (fun _ => List.mem_append_right _)
+        (fun _ => List.mem_append_right _), rfl, rootPath_lt hqt, by
+        simp [Ghost.exclusiveAt, Ghost.varTy_pushed_top, slotExclusive, fieldExclusive]⟩
   · simp [Path.disjoint, held, heldElems, heldApart, Span.touches] at hdis ⊢
     rcases hdis with h | h <;> simp [h]
 

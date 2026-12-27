@@ -307,6 +307,36 @@ public theorem map_ofNat_toNat {wordBits : Nat} :
   | [] => rfl
   | _ :: rest => by simp [map_ofNat_toNat rest]
 
+/-- Transporting a `CallOutcome` across a width equality keeps its `world`. -/
+public theorem cast_outcome_world {a b : Nat} (h : a = b) (o : CallOutcome a) :
+    (h ▸ o).world = o.world := by
+  cases h; rfl
+
+/-- Transporting a `CallOutcome` across a width equality keeps its `mem`. -/
+public theorem cast_outcome_mem {a b : Nat} (h : a = b) (o : CallOutcome a) :
+    (h ▸ o).mem = o.mem := by
+  cases h; rfl
+
+/-- Transporting a value back and forth across an equality is the identity. -/
+public theorem cast_symm_cast {α : Nat → Type} {a b : Nat} (h : a = b) (x : α b) :
+    (h ▸ (h.symm ▸ x) : α b) = x := by
+  cases h; rfl
+
+/-- Transporting a value forth and back across an equality is the identity. -/
+public theorem cast_cast_symm {α : Nat → Type} {a b : Nat} (h : a = b) (x : α a) :
+    (h.symm ▸ (h ▸ x) : α a) = x := by
+  cases h; rfl
+
+/-- Transporting a list of bitvectors across a width equality keeps their `toNat` values. -/
+public theorem cast_map_toNat {a b : Nat} (h : a = b) (xs : List (BitVec b)) :
+    (h.symm ▸ xs).map BitVec.toNat = xs.map BitVec.toNat := by
+  cases h; rfl
+
+/-- Equal transported `CallOutcome.results` give equal `results`. -/
+public theorem cast_outcome_results_inj {a b : Nat} (h : a = b) {o₁ o₂ : CallOutcome b}
+    (eq : (h.symm ▸ o₁).results = (h.symm ▸ o₂).results) : o₁.results = o₂.results := by
+  cases h; exact eq
+
 /-- Numbers read from machine words are below `2 ^ wordBits`. -/
 public theorem map_toNat_lt {wordBits : Nat} (args : List (BitVec wordBits)) :
     ∀ word ∈ args.map BitVec.toNat, word < 2 ^ wordBits := by
@@ -421,11 +451,7 @@ public theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
   rw [sameView] at outRepresents
   refine ⟨hbits ▸ out, steps, final, ?_, stepped, exit, within, stepsLe⟩
   have hrep := Represents.of_agree (mem := linMem) (mem' := flatMem) rfl outside outRepresents
-  have hcast :
-    ∀ {w : Nat} (h : w = L.wordBits) (x : CallOutcome w),
-      (h.symm ▸ (h ▸ x) : CallOutcome w) = x := by
-    rintro _ rfl x; rfl
-  rwa [hcast hbits out]
+  rwa [cast_cast_symm hbits out]
 
 /-- The machine code of a compiled Core function realises the function's Core meaning, when the
 symbols it calls realise theirs. It is `core_realises_of_flat` with the machine run `flat_realises`
