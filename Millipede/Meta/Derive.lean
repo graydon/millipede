@@ -103,6 +103,56 @@ def enumDataInstance (decl : Name) : CommandElabM Unit := do
     let fieldBinders ← (xs.zip fieldTys).mapM fun (x, t) => `(bracketedBinder| ($x : $t))
     elabCommand (← `(@[simp] public theorem $thm $binders* $fieldBinders* :
         Millipede.Data.toVal $pat = $val := (rfl)))
+  -- precompute each constructor's `Typed.Ctor` evidence so `match` translation avoids re-proving it
+  let cExpr ← `(Millipede.Typed.Code.mk $self inferInstance)
+  let p := mkIdent `p
+  for ((ctor, fieldTys, _xs), tag) in ctors.zipIdx do
+    let env ← getEnv
+    let before := (← get).messages
+    let dExpr ← match fieldTys.size with
+      | 0 => `(Millipede.Typed.Code.unit)
+      | 1 => `(Millipede.Typed.Code.mk $(fieldTys[0]!) inferInstance)
+      | _ =>
+        let ds ← fieldTys.mapM fun t => `(Millipede.Typed.Code.mk $t inferInstance)
+        `(Millipede.Typed.Code.fields [$ds,*])
+    let dt ← `(Millipede.Typed.Code.lean $dExpr)
+    let k := mkCIdent ctor
+    let (pat, arm, build) ← match fieldTys.size with
+      | 0 => pure (← `($k), ← `(f ()), ← `(fun (_ : $dt) => ($k : $self)))
+      | 1 => pure (← `($k $p), ← `(f $p), ← `(fun ($p : $dt) => ($k $p : $self)))
+      | n =>
+        let ys := (List.range n).toArray.map fun i => mkIdent (.mkSimple s!"y{i}")
+        let tuple ← ys.foldrM (init := ← `(())) fun y acc => `(($y, $acc))
+        let parts ← (List.range n).toArray.mapM fun i => do
+          let tail ← (List.range i).foldlM (init := (p : Term)) fun acc _ => `(($acc).2)
+          `(($tail).1)
+        pure (← `($k $ys*), ← `(f $tuple), ← `(fun ($p : $dt) => ($k $parts* : $self)))
+    let others ← (ctors.zipIdx.eraseIdx tag).toArray.mapM fun ((other, otherTys, _), _) => do
+      let ko := mkCIdent other
+      if otherTys.isEmpty then
+        `(Lean.Parser.Term.matchAltExpr| | $ko => g $ko)
+      else
+        let ys := (List.range otherTys.size).toArray.map fun i => mkIdent (.mkSimple s!"y{i}")
+        `(Lean.Parser.Term.matchAltExpr| | $ko $ys* => g ($ko $ys*))
+    let ctorDef := rootIdent (decl ++ Name.appendIndexAfter `typedCtor tag)
+    elabCommand (← `(@[expose, reducible] public def $ctorDef $binders* :
+        Millipede.Typed.Ctor $cExpr $dExpr where
+      tag := $(quote tag)
+      case := fun {A : Type} (x : $self) (f : $dt → A) (g : $self → A) =>
+        match x with
+        | $pat => $arm
+        $others:matchAlt*
+      build := $build
+      build_val := fun _ => rfl
+      split := fun x {A} f g => by
+        cases x <;>
+          first
+          | exact Or.inl ⟨_, rfl, rfl⟩
+          | (refine Or.inl ⟨_, ?_, rfl⟩; rfl)
+          | exact Or.inr ⟨_, _, by decide, rfl, rfl⟩))
+    if errorCount (← get).messages > errorCount before then
+      setEnv env
+      modify ({ · with messages := before })
 
 /-- Add the instance `cls` of the structure or enum `decl`, named `decl ++ inst`, over the
 instances `cls` of its type parameters, proved by `tac` after taking the value apart by its

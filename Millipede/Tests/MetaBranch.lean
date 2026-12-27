@@ -501,9 +501,9 @@ trace: [mp.translate] Millipede.TestJoin.step: the normal form fun k x =>
             Branch.arm "paren"
               (have y := y + 1;
               pure (Sum.inr (), y))
-          | Kind.digit d =>
+          | Kind.digit y0 =>
             Branch.arm "digit"
-              (have y := y + d;
+              (have y := y + y0;
               pure (Sum.inr (), y))
           | Kind.other => Branch.arm "other" (pure (Sum.inl (err ()), y))
       have y : UInt64 := p.snd

@@ -308,10 +308,9 @@ private theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin m
             let alloc := laws.allocatable_ok r (laws.calleeSaved_ok r isCallee)
             match regOk r hr with
             | .inl h' =>
-              .inl
-                (ctxOf_frame fn ▸
-                  defs_saved laws h.get (mem_spotRegs_spot h' ▸ defs ▸ List.mem_singleton.mpr rfl)
-                    isCallee)
+              .inl (ctxOf_frame fn ▸
+                defs_saved laws h.get (mem_spotRegs_spot h' ▸ defs ▸ List.mem_singleton.mpr rfl)
+                  isCallee)
             | .inr (.inl h') => absurd h' alloc.2
             | .inr (.inr (.inl h')) => absurd h'.1 alloc.1
             | .inr (.inr (.inr (.inl h'))) => absurd isCallee h'.2
@@ -319,15 +318,11 @@ private theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin m
             fun w hw =>
             (wordIn w hw).elim
               (fun ⟨n, hdst, _⟩ =>
-                let _ := ((locOk_spot laws dstOk).2.2 n hdst).2;
-                ⟨by
-                  simp only [hwb] at *; omega, by
-                  rw [ctxOf_frame]; simp only [hwb] at *; omega⟩)
+                let _ := ((locOk_spot laws dstOk).2.2 n hdst).2
+                ⟨by simp only [hwb] at *; omega, by rw [ctxOf_frame]; simp only [hwb] at *; omega⟩)
               (fun ⟨i, lt, _⟩ =>
-                let _ := fw.2.2.1 i lt;
-                ⟨by
-                  simp only [hwb] at *; omega, by
-                  rw [ctxOf_frame]; simp only [hwb] at *; omega⟩)⟩,
+                let _ := fw.2.2.1 i lt
+                ⟨by simp only [hwb] at *; omega, by rw [ctxOf_frame]; simp only [hwb] at *; omega⟩)⟩,
           sp⟩
         ⟨rfl, rfl⟩ fun loc live => ?_⟩
   by_cases isDst : loc = dst
@@ -353,10 +348,7 @@ private theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin m
     have spill := (locOk_spot laws locOk).2.2 n rfl
     rcases wordIn w hw with ⟨n', rfl, rfl⟩ | ⟨i, lt, rfl⟩
     · have := fw.2.1 n n' fun e => isDst (e ▸ rfl); simp only [hwb] at *; omega
-    · have :=
-        (fw.1 i n).resolve_right
-          (by
-            simp only [hwb] at *; omega);
+    · have := (fw.1 i n).resolve_right (by simp only [hwb] at *; omega)
       simp only [hwb] at *; omega
 
 /-- A register live after the instruction holds a value, unless the instruction writes it. -/
@@ -545,23 +537,19 @@ private theorem step_storeAt (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin
     have := h.agrees.noWrap
     have priv :
       frameAt.Private (t.kit.ctxOf fn).frame (frameAt.sp.toNat + (t.frameOf fn).spillOffset n) :=
-      ⟨by omega, by
-        rw [ctxOf_frame]; omega⟩
+      ⟨by omega, by rw [ctxOf_frame]; omega⟩
     simp only [SelCtx.spot, ctxOf_frame, spotValue, run.sp.trans h.agrees.sp, h.agrees.sp,
       Option.bind_some, wordAt,
       wordAt_addr frameAt.sp
           (show frameAt.sp.toNat + (t.frameOf fn).spillOffset n < 2 ^ t.wordBits by
             rw [ctxOf_frame] at frameTop; omega)]
     exact
-      load8_congr
-        (by
-          rw [mem, storeWord_some.mp machStore |>.2]; rfl)
+      load8_congr (by rw [mem, storeWord_some.mp machStore |>.2]; rfl)
         (fun i lt => by
-          rw [mem];
-          exact
-            hiddenKept _
-              (FrameAt.private_byte priv (by omega) (by omega) frameTop
-                  h.agrees.stackWritable.1).2.1)
+          rw [mem]
+          exact hiddenKept _
+            (FrameAt.private_byte priv (by omega) (by omega) frameTop
+                h.agrees.stackWritable.1).2.1)
         (fun i _ => by simp [defined, h.agrees.defined])
 
 /-- **The pattern of a store simulates Lin's step.** -/
@@ -672,9 +660,7 @@ public theorem cond (laws : t.Laws) (patterns : t.Patterns)
     simpa using parts.2 0 (by simp)
   have hnext := h.next; simp only [List.length_append, List.length_singleton] at hnext
   refine
-    h.reachesFlow laws shape.2.1 ?_ ⟨rfl, rfl, rfl⟩ (steps := 0 + 1 + pre.length)
-      (by
-        simp; omega)
+    h.reachesFlow laws shape.2.1 ?_ ⟨rfl, rfl, rfl⟩ (steps := 0 + 1 + pre.length) (by simp; omega)
       ((run.codeSteps parts.1 h.agrees.spIn).trans
         (.step _ _ _ { pc := t.patternStart fn q, state := next } _ _ (h.agrees.spIn.of_sp run.sp)
           ?_ (.refl _ _)))
