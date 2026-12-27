@@ -508,11 +508,15 @@ def fieldOf (ty : MTy) (k : Nat) (fname : Name) (fieldTy : MTy) (readOnly : Bool
     if payload then
       mkAppM ``Typed.Var.set #[← storeVar cs k]
     else
-      withXY fun x y => do
-          let names := getStructureFields (← getEnv) head.decl
-          mkLambdaFVars #[x, y]
-              (mkAppN (← ctorOf t)
-                (← names.mapM fun f => if f == fname then pure y else mkProjection x f))
+      let setter := head.decl ++ Name.mkSimple s!"set_{fname}"
+      if (← getEnv).contains setter then
+        withXY fun x y => do mkLambdaFVars #[x, y] (← mkAppM setter #[x, y])
+      else
+        withXY fun x y => do
+            let names := getStructureFields (← getEnv) head.decl
+            mkLambdaFVars #[x, y]
+                (mkAppN (← ctorOf t)
+                  (← names.mapM fun f => if f == fname then pure y else mkProjection x f))
   let setVal ←
     withXY fun x y => do
         mkLambdaFVars #[x, y] (← mkEqRefl (mkApp3 (tc ``Core.Val.set) (val c x) sel (val d y)))
