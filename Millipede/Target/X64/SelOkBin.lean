@@ -87,6 +87,23 @@ private theorem kRun_binDone {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst :
   binDone_of body (dstOk_spot ok)
     ⟨k.keeps, ⟨mid, k.ran, patDone_mk k.writes notRsp which (by simp), held⟩, resOk⟩
 
+private theorem kRun_binResult {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Loc Reg}
+    {pre : List Instr} (instr : Instr) {state mid : MachState} (value : BitVec 64) (fl : Flags)
+    (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
+    (k : KRun pre [resultReg (ctx.spot dst)] [] state mid)
+    (keeps : keepsRsp instr = true)
+    (ran : execPlain mid mid.rip instr = some { mid.setReg (resultReg (ctx.spot dst)) value with flags := fl, rip := mid.rip }) :
+    BinDone ctx pc base (ctx.spot dst)
+      ((pre ++ [instr]) ++ moveTo (ctx.spot dst) (.loc (.reg (resultReg (ctx.spot dst))))) value state := by
+  obtain ⟨resNotRsp, resOk⟩ := resultReg_ok (dstOk_spot ok)
+  exact kRun_binDone (pc := pc) body ok
+    (k.append (KRun.setReg instr mid (resultReg (ctx.spot dst)) value fl keeps ran))
+    (by simp [resNotRsp.symm])
+    (fun r hr => by
+      simp only [List.mem_append, List.mem_singleton] at hr
+      rcases hr with rfl | rfl <;> exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr ∘ .inl))
+    (by simp [MachState.setReg]) resOk
+
 /-! ## Operations that run straight -/
 
 /-- Accepted operands holding their words. This is proof-only evidence. -/
@@ -172,20 +189,13 @@ public theorem bin_low32 {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : M
     (held : target.srcValue state (ctx.src src) = some x) :
     BinDone ctx pc base (ctx.spot dst) (selectLow32 (ctx.spot dst) (ctx.src src))
       (x &&& BitVec.ofNat 64 (2 ^ 32 - 1)) state := by
-  obtain ⟨resNotRsp, resOk⟩ := resultReg_ok (dstOk_spot ok)
+  obtain ⟨resNotRsp, -⟩ := resultReg_ok (dstOk_spot ok)
   let res := resultReg (ctx.spot dst)
   obtain ⟨m1, k1, held1⟩ := KRun.ofToReg res resNotRsp (ctx.src src) held
-  have k2 :=
-    KRun.setReg (.movRR32 res (toReg res (ctx.src src)).reg) m1 res
-      (x &&& BitVec.ofNat 64 (2 ^ 32 - 1)) m1.flags (by simp [keepsRsp, res, resNotRsp])
-      (by
-        simp [execPlain, held1, setWidth_low32]; rfl)
-  simpa [selectLow32, finish, List.append_assoc, res] using
-    kRun_binDone (pc := pc) body ok (k1.append k2) (by simp [res, resNotRsp.symm])
-      (fun r hr => by
-        obtain rfl : r = res := by simpa using hr
-        exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr ∘ .inl))
-      (by simp [MachState.setReg, res]) resOk
+  simpa [selectLow32, finish, res, List.append_assoc] using
+    kRun_binResult (pc := pc) (.movRR32 res (toReg res (ctx.src src)).reg)
+      (x &&& BitVec.ofNat 64 (2 ^ 32 - 1)) m1.flags body ok k1
+      (by simp [keepsRsp, res, resNotRsp]) (by simp [execPlain, held1, setWidth_low32, res]; rfl)
 
 /-- **The multiplication pattern** computes the product in `inPlace`'s register. -/
 public theorem bin_mul {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
@@ -383,23 +393,17 @@ public theorem bin_shift {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : M
       simp_all
   cases hrhs : ctx.src rhs with
   | imm count =>
-    obtain ⟨resNotRsp, resOk⟩ := resultReg_ok (dstOk_spot ok)
+    obtain ⟨resNotRsp, -⟩ := resultReg_ok (dstOk_spot ok)
     let res := resultReg (ctx.spot dst)
     obtain ⟨m1, k1, held1⟩ := KRun.ofMoveToReg res resNotRsp (ctx.src lhs) operands.lhsHeld
     obtain rfl : y = BitVec.ofNat 64 count := by
       have h := operands.rhsHeld; rw [hrhs] at h; erw [SelTarget.srcValue] at h; cases h; rfl
     have val := shiftVal x (BitVec.ofNat 64 count) m1.flags
     simp only [BitVec.toNat_ofNat, show count % 2 ^ 64 % 64 = count % 64 by omega] at val
-    have k2 :=
-      KRun.setReg (.shiftI sop res (count % 64)) m1 res (op.eval x (BitVec.ofNat 64 count))
-        (sop.eval x (count % 64) m1.flags).flags (by simp [keepsRsp, res, resNotRsp])
-        (by simp [execPlain, held1, Nat.mod_eq_of_lt (Nat.mod_lt count (by omega : 0 < 64)), val])
-    simpa [selectShift, finish, List.append_assoc, res] using
-      kRun_binDone (pc := pc) body ok (k1.append k2) (by simp [res, resNotRsp.symm])
-        (fun r hr => by
-          obtain rfl : r = res := by simpa using hr
-          exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr ∘ .inl))
-        (by simp [MachState.setReg, res]) resOk
+    simpa [selectShift, finish, res, List.append_assoc] using
+      kRun_binResult (pc := pc) (.shiftI sop res (count % 64)) (op.eval x (BitVec.ofNat 64 count))
+        (sop.eval x (count % 64) m1.flags).flags body ok k1 (by simp [keepsRsp, res, resNotRsp])
+        (by simp [execPlain, held1, Nat.mod_eq_of_lt (Nat.mod_lt count (by omega : 0 < 64)), val, res])
   | loc spot =>
     simpa [selectShift, hrhs] using
       kRun_binWithRcx body ok operands kept hrhs (code := [.shiftCL sop .r11]) (coreWrites := [.r11])
@@ -466,38 +470,25 @@ public theorem bin_rol32 {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : M
       (BinOp.eval .rol32 x y) state := by
   cases hrhs : ctx.src rhs with
   | imm count =>
-    obtain ⟨resNotRsp, resOk⟩ := resultReg_ok (dstOk_spot ok)
+    obtain ⟨resNotRsp, -⟩ := resultReg_ok (dstOk_spot ok)
     let res := resultReg (ctx.spot dst)
     obtain ⟨m1, k1, held1⟩ := KRun.ofMoveToReg res resNotRsp (ctx.src lhs) operands.lhsHeld
     obtain rfl : y = BitVec.ofNat 64 count := by
       have h := operands.rhsHeld; rw [hrhs] at h; erw [SelTarget.srcValue] at h; cases h; rfl
     have hlt32 : count % 32 < 32 := Nat.mod_lt count (by omega)
     by_cases hz : count % 32 = 0
-    · have k2 :=
-        KRun.setReg (.movRR32 res res) m1 res (BinOp.eval .rol32 x (BitVec.ofNat 64 count)) m1.flags
-          (by simp [keepsRsp, res, resNotRsp])
+    · simpa [selectRotl32, hz, finish, res, List.append_assoc] using
+        kRun_binResult (pc := pc) (.movRR32 res res) (BinOp.eval .rol32 x (BitVec.ofNat 64 count))
+          m1.flags body ok k1 (by simp [keepsRsp, res, resNotRsp])
           (by
-            simp [execPlain, held1,
-              rol32_zero_eq x (BitVec.ofNat 64 count)
-                  (by
-                    simp only [BitVec.toNat_ofNat]; omega)];
+            simp [execPlain, held1, res,
+              rol32_zero_eq x (BitVec.ofNat 64 count) (by simp only [BitVec.toNat_ofNat]; omega)]
             rfl)
-      simpa [selectRotl32, hz, finish, List.append_assoc, res] using
-        kRun_binDone (pc := pc) body ok (k1.append k2) (by simp [res, resNotRsp.symm])
-          (fun r hr => by
-            obtain rfl : r = res := by simpa using hr
-            exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr ∘ .inl))
-          (by simp [MachState.setReg, res]) resOk
-    · have k2 :=
-        KRun.setReg (.rotl32I res (count % 32)) m1 res (BinOp.eval .rol32 x (BitVec.ofNat 64 count))
-          Flags.undefined (by simp [keepsRsp, res, resNotRsp])
-          (by simp [execPlain, held1, hz, Nat.mod_eq_of_lt hlt32, BinOp.eval])
-      simpa [selectRotl32, hz, finish, List.append_assoc, res] using
-        kRun_binDone (pc := pc) body ok (k1.append k2) (by simp [res, resNotRsp.symm])
-          (fun r hr => by
-            obtain rfl : r = res := by simpa using hr
-            exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr ∘ .inl))
-          (by simp [MachState.setReg, res]) resOk
+    · simpa [selectRotl32, hz, finish, res, List.append_assoc] using
+        kRun_binResult (pc := pc) (.rotl32I res (count % 32))
+          (BinOp.eval .rol32 x (BitVec.ofNat 64 count)) Flags.undefined body ok k1
+          (by simp [keepsRsp, res, resNotRsp])
+          (by simp [execPlain, held1, hz, Nat.mod_eq_of_lt hlt32, BinOp.eval, res])
   | loc spot =>
     simpa [selectRotl32, hrhs] using
       kRun_binWithRcx body ok operands kept hrhs (code := [.rotl32CL .r11, .movRR32 .r11 .r11])
