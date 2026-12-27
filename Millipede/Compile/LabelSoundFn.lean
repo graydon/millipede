@@ -94,8 +94,9 @@ private theorem fnAt_ok {labels : Callee → Option FnLabels} {f : Fn} {own : Fn
       own.finalTreesList = exclusiveLabels f.sig.params own.paramTreesList ∧
       slicesFit own.slices f.sig.params = true ∧
       ∃ out,
-        check ⟨labels, own.resTree.at inst⟩
-              (LabelCheck.entryCells f.sig.params (own.paramTreesList.map (·.at inst))) false f.body =
+        checkLens ⟨labels, own.resTree.at inst⟩
+              (LabelCheck.entryCells f.sig.params (own.paramTreesList.map (·.at inst)))
+              (LabelCheck.entryLens f.sig.params) false f.body =
             .ok out ∧
           LabelTree.le out.tree (own.resTree.at inst) = true := by
   dsimp only [fnAt] at h; repeat' split at h <;> try (cases h; done)
@@ -467,6 +468,296 @@ public theorem start_rel {labels : Callee → Option FnLabels} {tys : List Ty} {
             rw [ok₂.targets]; omega),
         ok₂.targets] at g₂
       exact sl _ a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂
+
+/-- Fixed-length flags of a function's target cells, oldest first. -/
+private def targetLens (tys : List Ty) : List Bool :=
+  (tys.filter Ty.isByRef).map Ty.targetHasFixedLen
+
+/-- Fixed-length flags of a function's parameter cells, oldest first. -/
+private def paramLens (tys : List Ty) : List Bool :=
+  tys.map Ty.hasFixedLen
+
+private theorem entryLens_eq (tys : List Ty) :
+    LabelCheck.entryLens tys = (targetLens tys ++ paramLens tys).reverse := by
+  simp [LabelCheck.entryLens, targetLens, paramLens]
+
+private theorem targetLens_byRef {ty : Ty} {tys : List Ty} (h : ty.isByRef = true) :
+    targetLens (ty :: tys) = ty.targetHasFixedLen :: targetLens tys := by simp [targetLens, h]
+
+private theorem targetLens_byVal {ty : Ty} {tys : List Ty} (h : ty.isByRef = false) :
+    targetLens (ty :: tys) = targetLens tys := by simp [targetLens, h]
+
+private theorem entryLens_rel {width : Width} :
+    ∀ {next : Nat} {tys : List Ty} {args₁ args₂ : List Val} {e₁ e₂ : EntryCells},
+      TypeSound.Each (TypeSound.PassedFits · · width) tys args₁ →
+        TypeSound.Each (TypeSound.PassedFits · · width) tys args₂ →
+        Core.entryCells tys args₁ next = some e₁ →
+        Core.entryCells tys args₂ next = some e₂ →
+        (∀ (k : Nat) (es₁ es₂ : List Val),
+          (targetLens tys)[k]? = some true →
+            e₁.targets[k]? = some (.agg es₁) → e₂.targets[k]? = some (.agg es₂) →
+              es₁.length = es₂.length) ∧
+          (∀ (k : Nat) (es₁ es₂ : List Val),
+            (paramLens tys)[k]? = some true →
+              (tys[k]?.map (·.isByRef) = some false) →
+              e₁.params[k]? = some (.agg es₁) → e₂.params[k]? = some (.agg es₂) →
+                es₁.length = es₂.length) ∧
+          (∀ (k : Nat) (p₁ p₂ : Path),
+            (paramLens tys)[k]? = some true →
+              (tys[k]?.map (·.isByRef) = some true) →
+              e₁.params[k]? = some (.ref p₁) → e₂.params[k]? = some (.ref p₂) → p₁ = p₂) ∧
+          (∀ (k : Nat) (p : Path),
+            (paramLens tys)[k]? = some true →
+              (tys[k]?.map (·.isByRef) = some true) →
+              (e₁.params[k]? = some (.ref p) ∨ e₂.params[k]? = some (.ref p)) →
+                ∃ j, p = ⟨next + j, []⟩ ∧ (targetLens tys)[j]? = some true)
+  | _, [], [], [], e₁, e₂, _, _, h₁, h₂ => by
+    simp only [Core.entryCells, Option.some.injEq] at h₁ h₂
+    subst h₁ h₂
+    refine ⟨fun _ _ _ h => by simp [targetLens] at h,
+      fun _ _ _ h => by simp [paramLens] at h,
+      fun _ _ _ h => by simp [paramLens] at h,
+      fun _ _ h => by simp [paramLens] at h⟩
+  | next, ty :: tys, v₁ :: vs₁, v₂ :: vs₂, e₁, e₂, fit₁, fit₂, h₁, h₂ => by
+    by_cases br : ty.isByRef = true
+    · obtain ⟨_, ag₁, e₁', hl₁, rfl⟩ := (entryCells_cons h₁).resolve_right fun b => by simp [br] at b
+      obtain ⟨_, ag₂, e₂', hl₂, rfl⟩ := (entryCells_cons h₂).resolve_right fun b => by simp [br] at b
+      have ih := entryLens_rel fit₁.2 fit₂.2 hl₁ hl₂
+      refine ⟨fun k es₁ es₂ hk g₁ g₂ => ?_, fun k es₁ es₂ hk nb g₁ g₂ => ?_,
+        fun k p₁ p₂ hk hbr' g₁ g₂ => ?_, fun k p hk hbr' gor => ?_⟩
+      · rw [targetLens_byRef br] at hk
+        cases k with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hk g₁ g₂
+          cases g₁; cases g₂
+          cases ty with
+          | ref _ target =>
+            cases target with
+            | arr _ n =>
+              obtain ⟨_, he₁, hl₁', -⟩ := TypeSound.fits_arr.mp fit₁.1
+              obtain ⟨_, he₂, hl₂', -⟩ := TypeSound.fits_arr.mp fit₂.1
+              cases he₁; cases he₂; omega
+            | _ => simp [Ty.targetHasFixedLen] at hk
+          | _ => simp [Ty.targetHasFixedLen] at hk
+        | succ k => exact ih.1 k es₁ es₂ hk (by simpa using g₁) (by simpa using g₂)
+      · rw [paramLens] at hk
+        cases k with
+        | zero => simp [br] at nb
+        | succ k =>
+          exact ih.2.1 k es₁ es₂ (by simpa [paramLens] using hk) (by simpa using nb)
+            (by simpa using g₁) (by simpa using g₂)
+      · cases k with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hk g₁ g₂
+          cases ty with
+          | ref _ _ => simp only [entryParam, Val.ref.injEq] at g₁ g₂; rw [← g₁, ← g₂]
+          | slice _ _ =>
+            obtain ⟨_, hv₁⟩ := ag₁ rfl
+            subst hv₁
+            simp [entryParam] at g₁
+          | _ => simp [Ty.isByRef] at br
+        | succ k =>
+          exact ih.2.2.1 k p₁ p₂ (by simpa [paramLens] using hk) (by simpa using hbr')
+            (by simpa using g₁) (by simpa using g₂)
+      · rw [targetLens_byRef br]
+        cases k with
+        | zero =>
+          simp only [paramLens, List.map_cons, List.getElem?_cons_zero, Option.some.injEq] at hk
+          cases ty with
+          | ref _ target =>
+            cases target with
+            | arr _ _ =>
+              simp only [List.getElem?_cons_zero, entryParam, Option.some.injEq] at gor
+              cases gor with
+              | inl h => cases h; exact ⟨0, rfl, rfl⟩
+              | inr h => cases h; exact ⟨0, rfl, rfl⟩
+            | _ => simp [Ty.hasFixedLen] at hk
+          | slice _ _ =>
+            obtain ⟨_, hv₁⟩ := ag₁ rfl
+            obtain ⟨_, hv₂⟩ := ag₂ rfl
+            subst hv₁ hv₂
+            simp only [List.getElem?_cons_zero, entryParam, Option.some.injEq] at gor
+            cases gor with
+            | inl h => cases h
+            | inr h => cases h
+          | _ => simp [Ty.isByRef] at br
+        | succ k =>
+          obtain ⟨j, hp, hj⟩ := ih.2.2.2 k p (by simpa [paramLens] using hk)
+            (by simpa using hbr') (by simpa using gor)
+          exact ⟨j + 1, by rw [hp, show next + 1 + j = next + (j + 1) by omega], by simpa using hj⟩
+    · have nb : ty.isByRef = false := Bool.eq_false_iff.mpr br
+      obtain ⟨-, l₁, hl₁, rfl⟩ := (entryCells_cons h₁).resolve_left fun ⟨b, _⟩ => by simp [nb] at b
+      obtain ⟨-, l₂, hl₂, rfl⟩ := (entryCells_cons h₂).resolve_left fun ⟨b, _⟩ => by simp [nb] at b
+      have ih := entryLens_rel fit₁.2 fit₂.2 hl₁ hl₂
+      refine ⟨fun k es₁ es₂ hk g₁ g₂ => ?_, fun k es₁ es₂ hk nb' g₁ g₂ => ?_,
+        fun k p₁ p₂ hk br' g₁ g₂ => ?_, fun k p hk br' gor => ?_⟩
+      · rw [targetLens_byVal nb] at hk
+        exact ih.1 k es₁ es₂ hk g₁ g₂
+      · cases k with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hk g₁ g₂
+          cases ty with
+          | arr _ n =>
+            obtain ⟨_, he₁, hl₁', -⟩ := TypeSound.fits_arr.mp fit₁.1
+            obtain ⟨_, he₂, hl₂', -⟩ := TypeSound.fits_arr.mp fit₂.1
+            cases g₁; cases g₂; cases he₁; cases he₂; omega
+          | _ => simp [paramLens, Ty.hasFixedLen, Ty.isByRef] at hk nb
+        | succ k =>
+          exact ih.2.1 k es₁ es₂ (by simpa [paramLens] using hk) (by simpa using nb')
+            (by simpa using g₁) (by simpa using g₂)
+      · cases k with
+        | zero => simp [nb] at br'
+        | succ k =>
+          exact ih.2.2.1 k p₁ p₂ (by simpa [paramLens] using hk) (by simpa using br')
+            (by simpa using g₁) (by simpa using g₂)
+      · rw [targetLens_byVal nb]
+        cases k with
+        | zero => simp [nb] at br'
+        | succ k =>
+          exact ih.2.2.2 k p (by simpa [paramLens] using hk) (by simpa using br')
+            (by simpa using gor)
+  | _, _ :: _, [], _, _, _, _, _, h₁, _ => by simp [Core.entryCells] at h₁
+  | _, _ :: _, _, [], _, _, _, _, _, h₂ => by simp [Core.entryCells] at h₂
+  | _, [], _ :: _, _, _, _, _, _, h₁, _ => by simp [Core.entryCells] at h₁
+  | _, [], _, _ :: _, _, _, _, _, _, h₂ => by simp [Core.entryCells] at h₂
+
+private theorem paramCells_getElem? {tys : List Ty} {trees : List LabelTree} {k : Nat} {c : Cell}
+    (hc : (paramCells tys trees)[k]? = some c) :
+    ∃ ty t, tys[k]? = some ty ∧ trees[k]? = some t ∧ c = ⟨t, ty.isByRef⟩ := by
+  induction tys generalizing trees k with
+  | nil => simp [paramCells] at hc
+  | cons ty tys ih =>
+    cases trees with
+    | nil => simp [paramCells] at hc
+    | cons t ts =>
+      cases k with
+      | zero =>
+        simp only [paramCells, List.zip_cons_cons, List.map_cons, List.getElem?_cons_zero,
+          Option.some.injEq] at hc
+        exact ⟨ty, t, rfl, rfl, hc.symm⟩
+      | succ k => exact ih (by simpa [paramCells] using hc)
+
+/-- **Two runs' stores at entry are related with fixed-length tracking**. -/
+private theorem start_rel_lens {labels : Callee → Option FnLabels} {tys : List Ty}
+    {trees : List LabelTree} {args₁ args₂ : List Val} {e₁ e₂ : EntryCells} {w₁ w₂ : World}
+    {width : Width} (len : trees.length = tys.length) (agree : PublicAgree trees args₁ args₂)
+    (shape : ShapeAgree (tys.map Inline.isSlice) args₁ args₂)
+    (fit₁ : TypeSound.Each (TypeSound.PassedFits · · width) tys args₁)
+    (fit₂ : TypeSound.Each (TypeSound.PassedFits · · width) tys args₂)
+    (free₁ : ∀ v ∈ args₁, refFree v = true) (free₂ : ∀ v ∈ args₂, refFree v = true)
+    (h₁ : Core.entryCells tys args₁ 0 = some e₁) (h₂ : Core.entryCells tys args₂ 0 = some e₂)
+    (world : publicTrace labels w₁ = publicTrace labels w₂) :
+    RelLens labels (LabelCheck.entryCells tys trees) (LabelCheck.entryLens tys)
+      ⟨e₁.params.reverse ++ e₁.targets.reverse, w₁, 0⟩
+      ⟨e₂.params.reverse ++ e₂.targets.reverse, w₂, 0⟩ := by
+  have rel := start_rel len agree shape free₁ free₂ h₁ h₂ world
+  obtain ⟨ok₁, ok₂, -, -, -⟩ := entry_rel len agree shape free₁ free₂ h₁ h₂
+  obtain ⟨tArr, pArr, pRef, pTgt⟩ := entryLens_rel fit₁ fit₂ h₁ h₂
+  have len_t : (targetLens tys).length = (targetCells tys trees).length := by
+    clear pTgt pRef pArr tArr h₁ h₂ fit₁ fit₂ shape agree rel ok₁ ok₂
+    induction tys generalizing trees with
+    | nil => simp [targetLens, targetCells]
+    | cons ty tys ih =>
+      cases trees with
+      | nil => simp at len
+      | cons t ts =>
+        simp only [List.length_cons, Nat.succ.injEq] at len
+        by_cases hbr : ty.isByRef
+        · simpa [targetLens, targetCells, hbr] using ih len
+        · simpa [targetLens, targetCells, hbr] using ih len
+  have len_p : (paramLens tys).length = (paramCells tys trees).length := by
+    simp [paramLens, paramCells, len]
+  refine ⟨rel, ?_, ?_, ?_⟩
+  · intro idx c es₁ es₂ hc hl nr g₁ g₂
+    rw [entryCells_eq] at hc; rw [entryLens_eq] at hl
+    rw [← List.reverse_append] at g₁ g₂
+    have lt : idx < (targetCells tys trees ++ paramCells tys trees).length := by
+      have h := (List.getElem?_eq_some_iff.mp hc).1
+      simp only [List.length_reverse, List.length_append] at h ⊢; omega
+    rw [List.getElem?_reverse (by simpa using lt)] at hc
+    rw [List.getElem?_reverse (by simpa [len_t, len_p] using lt)] at hl
+    simp only [List.length_append, len_t, len_p] at hc hl
+    simp only at g₁ g₂
+    rw [List.getElem?_reverse (by simpa [ok₁.targets, ok₁.params] using lt)] at g₁
+    simp only [List.length_append, ok₁.targets, ok₁.params] at g₁
+    rw [List.getElem?_reverse (by simpa [ok₂.targets, ok₂.params] using lt)] at g₂
+    simp only [List.length_append, ok₂.targets, ok₂.params] at g₂
+    let lvl := (targetCells tys trees).length + (paramCells tys trees).length - 1 - idx
+    by_cases hlt : lvl < (targetCells tys trees).length
+    · rw [List.getElem?_append_left (by rw [len_t]; exact hlt)] at hl
+      rw [List.getElem?_append_left (by rw [ok₁.targets]; exact hlt)] at g₁
+      rw [List.getElem?_append_left (by rw [ok₂.targets]; exact hlt)] at g₂
+      exact tArr lvl es₁ es₂ hl g₁ g₂
+    · rw [List.getElem?_append_right (by omega)] at hc
+      rw [List.getElem?_append_right (by rw [len_t]; omega), len_t] at hl
+      rw [List.getElem?_append_right (by rw [ok₁.targets]; omega), ok₁.targets] at g₁
+      rw [List.getElem?_append_right (by rw [ok₂.targets]; omega), ok₂.targets] at g₂
+      have hbr : tys[lvl - (targetCells tys trees).length]?.map (·.isByRef) = some false := by
+        obtain ⟨ty, _, hty, _, rfl⟩ := paramCells_getElem? hc
+        exact Option.map_eq_some_iff.mpr ⟨ty, hty, nr⟩
+      exact pArr _ es₁ es₂ hl hbr g₁ g₂
+  · intro idx c p₁ p₂ hc hl hr g₁ g₂
+    rw [entryCells_eq] at hc; rw [entryLens_eq] at hl
+    rw [← List.reverse_append] at g₁ g₂
+    have lt : idx < (targetCells tys trees ++ paramCells tys trees).length := by
+      have h := (List.getElem?_eq_some_iff.mp hc).1
+      simp only [List.length_reverse, List.length_append] at h ⊢; omega
+    rw [List.getElem?_reverse (by simpa using lt)] at hc
+    rw [List.getElem?_reverse (by simpa [len_t, len_p] using lt)] at hl
+    simp only [List.length_append, len_t, len_p] at hc hl
+    simp only at g₁ g₂
+    rw [List.getElem?_reverse (by simpa [ok₁.targets, ok₁.params] using lt)] at g₁
+    simp only [List.length_append, ok₁.targets, ok₁.params] at g₁
+    rw [List.getElem?_reverse (by simpa [ok₂.targets, ok₂.params] using lt)] at g₂
+    simp only [List.length_append, ok₂.targets, ok₂.params] at g₂
+    let lvl := (targetCells tys trees).length + (paramCells tys trees).length - 1 - idx
+    by_cases hlt : lvl < (targetCells tys trees).length
+    · rw [List.getElem?_append_left hlt] at hc
+      obtain ⟨_, -, rfl⟩ := List.mem_map.mp (List.mem_of_getElem? hc); cases hr
+    · rw [List.getElem?_append_right (by omega)] at hc
+      rw [List.getElem?_append_right (by rw [len_t]; omega), len_t] at hl
+      rw [List.getElem?_append_right (by rw [ok₁.targets]; omega), ok₁.targets] at g₁
+      rw [List.getElem?_append_right (by rw [ok₂.targets]; omega), ok₂.targets] at g₂
+      have hbr : tys[lvl - (targetCells tys trees).length]?.map (·.isByRef) = some true := by
+        obtain ⟨ty, _, hty, _, rfl⟩ := paramCells_getElem? hc
+        exact Option.map_eq_some_iff.mpr ⟨ty, hty, hr⟩
+      exact pRef _ p₁ p₂ hl hbr g₁ g₂
+  · intro idx c p hc hl hr gor
+    rw [entryCells_eq] at hc; rw [entryLens_eq] at hl
+    dsimp only at gor
+    rw [← List.reverse_append, ← List.reverse_append] at gor
+    have lt : idx < (targetCells tys trees ++ paramCells tys trees).length := by
+      have h := (List.getElem?_eq_some_iff.mp hc).1
+      simp only [List.length_reverse, List.length_append] at h ⊢; omega
+    rw [List.getElem?_reverse (by simpa using lt)] at hc
+    rw [List.getElem?_reverse (by simpa [len_t, len_p] using lt)] at hl
+    simp only [List.length_append, len_t, len_p] at hc hl
+    rw [List.getElem?_reverse (by simpa [ok₁.targets, ok₁.params] using lt)] at gor
+    simp only [List.length_append, ok₁.targets, ok₁.params] at gor
+    rw [List.getElem?_reverse (by simpa [ok₂.targets, ok₂.params] using lt)] at gor
+    simp only [List.length_append, ok₂.targets, ok₂.params] at gor
+    let lvl := (targetCells tys trees).length + (paramCells tys trees).length - 1 - idx
+    by_cases hlt : lvl < (targetCells tys trees).length
+    · rw [List.getElem?_append_left hlt] at hc
+      obtain ⟨_, -, rfl⟩ := List.mem_map.mp (List.mem_of_getElem? hc); cases hr
+    · rw [List.getElem?_append_right (by omega)] at hc
+      rw [List.getElem?_append_right (by rw [len_t]; omega), len_t] at hl
+      rw [List.getElem?_append_right (by rw [ok₁.targets]; omega), ok₁.targets] at gor
+      rw [List.getElem?_append_right (by rw [ok₂.targets]; omega), ok₂.targets] at gor
+      have hbr : tys[lvl - (targetCells tys trees).length]?.map (·.isByRef) = some true := by
+        obtain ⟨ty, _, hty, _, rfl⟩ := paramCells_getElem? hc
+        exact Option.map_eq_some_iff.mpr ⟨ty, hty, hr⟩
+      obtain ⟨j, rfl, hj⟩ := pTgt _ p hl hbr gor
+      have jlt : j < (targetCells tys trees).length := by
+        rw [← len_t]; exact (List.getElem?_eq_some_iff.mp hj).1
+      refine ⟨by rw [entryCells_eq, List.length_reverse, List.length_append]; simp only; omega, rfl, ?_⟩
+      rw [entryCells_eq, List.length_reverse, entryLens_eq]
+      rw [List.getElem?_reverse (by simp [len_t, len_p]; omega)]
+      simp only [len_t, len_p, List.length_append]
+      rw [show (targetCells tys trees).length + (paramCells tys trees).length - 1 -
+          ((targetCells tys trees).length + (paramCells tys trees).length - 1 - (0 + j)) = j by omega]
+      rw [List.getElem?_append_left (by rw [len_t]; exact jlt)]
+      exact hj
 
 /-! ## Final values -/
 
@@ -932,24 +1223,39 @@ private theorem noninterferes_of_externs (labels : Callee → Option FnLabels) (
         ⟨prem.checked, prem.borrowed, fun sym sig m => prem.fits sym sig m o, fun sym _ =>
           prem.envOk.refFree sym o⟩
         (world := w) fit
+  have fnRun (o : Oracle) {args w e} (fit : Each PassedFits f.sig.params args)
+      (he : Core.entryCells f.sig.params args 0 = some e) :
+      ∀
+        x ∈
+          Borrow.NoAlias.visits ⟨.w64, env o, o⟩ f.body
+            ⟨e.params.reverse ++ e.targets.reverse, w, 0⟩,
+        VisitRun ⟨.w64, env o, o⟩ x := by
+    obtain ⟨_, tyB, typed, -, -, run⟩ :=
+      TypeSound.fn_entry_run (ctx := ⟨.w64, env o, o⟩)
+        ⟨prem.checked, prem.borrowed, fun sym sig m => prem.fits sym sig m o, fun sym _ =>
+          prem.envOk.refFree sym o⟩
+        (world := w) fit he
+    exact visits_run ⟨.w64, env o, o⟩ f.body _ _ tyB run typed
   have len : (own.paramTreesList.map (·.at inst')).length = f.sig.params.length := by simpa using plen
   have lk :=
-    lock (scope := ⟨labels, own.resTree.at inst'⟩) prem.envOk ext agree hbody
-      (start_rel len pub (ShapeAgree.congr (slicesFit_iff hslices) shape) free₁ free₂ he₁ he₂ trace)
+    lockLens (scope := ⟨labels, own.resTree.at inst'⟩) prem.envOk ext agree hbody
+      (start_rel_lens len pub (ShapeAgree.congr (slicesFit_iff hslices) shape) fit₁ fit₂
+        free₁ free₂ he₁ he₂ trace)
       (fnTyped o₁ fit₁ he₁) (fnTyped o₂ fit₂ he₂)
+      (fnRun o₁ fit₁ he₁) (fnRun o₂ fit₂ he₂)
       (fun sym sig member own' inst' hown => prem.callees sym sig member own' hown inst') hx₁ hx₂
   refine
     ⟨by
-      rw [← hw₁, ← hw₂]; exact lk.rel.world, ?_, ?_⟩
+      rw [← hw₁, ← hw₂]; exact lk.1.rel.world, ?_, ?_⟩
   · cases hsec : (own.resTree.at inst').allSecret
     · have quiet : out.exit = false := by
         cases e : out.exit
         · rfl
         · exfalso
-          have := exit_result hbody e
+          have := exit_result_lens hbody e
           simp only [this] at hsec
           cases hsec
-      have ag := lk.agree quiet
+      have ag := lk.2 quiet
       cases hs₁ : x₁.signal <;> cases hs₂ : x₂.signal <;>
         simp only [Signal.result, Agree, hs₁, hs₂, Option.some.injEq] at hres₁ hres₂ ag <;>
         first
@@ -962,7 +1268,7 @@ private theorem noninterferes_of_externs (labels : Callee → Option FnLabels) (
     exact
       finalValues_agree len
         (fun j c v₁ v₂ hc => by
-          rw [Nat.zero_add]; exact lk.rel.cellAt_same hc v₁ v₂)
+          rw [Nat.zero_add]; exact lk.1.rel.cellAt_same hc v₁ v₂)
         hfin₁ hfin₂
 
 /-- **Core's label check is sound**: a function the label, type and borrow checks accept
