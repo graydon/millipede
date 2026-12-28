@@ -170,21 +170,12 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) (forget : Bo
       pure #[← `(tactic| mp_auto_loops $f:ident $mutsLit:str $worldsLit:str [$guardedNames,*])]
   let vc ← `(tactic| vcgen [$vcArgs,*])
   let grind ← `(tactic| grind (abstractProof := true) [$grindArgs,*])
-  let finishGrind ←
-    if paramsHaveSetters env info.params then
-      let structs := info.params.foldl (init := #[]) fun acc (_, ty) => collectStructDecls env ty acc
-      let rels := structs.filterMap fun d =>
-        if env.contains (d ++ `guarded_rel) then some (d ++ `guarded_rel) else none
-      let dsimpIds ← simpArgs (rels.push ``Millipede.Meta.setterProj)
-      `(tactic| (try dsimp only [$dsimpIds,*] at *) <;> $grind:tactic)
-    else
-      pure grind
   let tacs := #[intro, ← `(tactic| refine Millipede.Guard.post_of_triple ?_)] ++ setup ++ haves ++
     autoLoopTacs ++ #[vc,
       ← `(tactic| all_goals
         (try simp only [Millipede.Guard.Tracks.holds, Millipede.Guard.Admits.holds, and_true,
           true_and] at *))] ++ finish ++
-    #[← `(tactic| all_goals $finishGrind:tactic)]
+    #[← `(tactic| all_goals $grind:tactic)]
   `(tactic| mp_first_error ($tacs;*))
 
 /-- The loops of a block with an `invariant` clause, each with whether its body calls an effectful

@@ -1003,10 +1003,7 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
       `(tactic| grind (abstractProof := true) (gen := 32) (verbose := false) [$lemmas,*])
   let finish ←
     if hasSetters then
-      let dsimpIds ← simpArgs ((#[info.name ++ `Pre, info.name ++ `Post] ++
-        (callees.eraseDups.flatMap fun c => [c ++ `Pre, c ++ `Post].filter env.contains).toArray).push
-        ``Millipede.Meta.setterProj)
-      `(tactic| (try dsimp only [$dsimpIds,*] at *) <;> $grind:tactic)
+      `(tactic| (try dsimp only [Millipede.Meta.setterProj] at *) <;> $grind:tactic)
     else
       pure grind
   let vc ← if invTerms.isEmpty then
