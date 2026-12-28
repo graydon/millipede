@@ -295,37 +295,22 @@ defaults to `usize` (`u64` for `Char`) without failing `scalarBound` yet so a tr
 conversion such as `.toUInt64` can widen it before bounds are checked. -/
 def constLiteral? (stx : Syntax) (expected : Option MTy) (forConv : Bool := false) :
     CheckM (Option Ex) := do
-  let some n ←
-    (try
-        some <$> realizeGlobalConstNoOverload stx
-      catch _ =>
-        pure none) | return none
+  let some n ← (try some <$> realizeGlobalConstNoOverload stx catch _ => pure none) | return none
   let ty := (← getConstInfo n).type
   let id := mkCIdent n
-  let eval (s : Core.Scalar) (tm : CheckM Term) := do
-    return some
-        (.lit s
-          (←
-            withRef stx do
-                evalStaticNat (← tm)))
+  let eval (s : Core.Scalar) (tm : CheckM Term) : CheckM (Option Ex) :=
+    return some (.lit s (← withRef stx do evalStaticNat (← tm)))
   for (c, s, conv) in
     [(``UInt64, Core.Scalar.u64, ``UInt64.toNat), (``UInt8, .u8, ``UInt8.toNat),
-      (``UInt32, .u32, ``UInt32.toNat), (``Bool, .bool, ``Bool.toNat)] do
-    if ty.isConstOf c then
-      return ← eval s `($(mkCIdent conv) $id)
+     (``UInt32, .u32, ``UInt32.toNat), (``Bool, .bool, ``Bool.toNat)] do
+    if ty.isConstOf c then return ← eval s `($(mkCIdent conv) $id)
   for (c, s) in [(``Int64, Core.Scalar.i64), (``Int32, .i32)] do
-    if ty.isConstOf c then
-      return ← eval s `(($id : $(mkCIdent c)).toBitVec.toNat)
+    if ty.isConstOf c then return ← eval s `(($id : $(mkCIdent c)).toBitVec.toNat)
   for (c, dflt, cast) in
     [(``Char, Core.Scalar.u64, fun x => `(Char.toNat $x)), (``Nat, .usize, fun x => pure x)] do
     if ty.isConstOf c then
-      let s :=
-        match expected with
-        | some (.scalar s) => s
-        | _ => dflt
-      let v ←
-        withRef stx do
-            evalStaticNat (← cast id)
+      let s := match expected with | some (.scalar s) => s | _ => dflt
+      let v ← withRef stx do evalStaticNat (← cast id)
       if !forConv && v ≥ scalarBound s then
         throwErrorAt stx "the numeral {v} does not fit in {(MTy.scalar s).display}"
       return some (.lit s v)
@@ -405,27 +390,14 @@ partial def pieces? (stx : Term) (inner : Bool := false) : CheckM (Option (List 
     let some k := n.raw.isNatLit? | throwErrorAt n "the count of `replicate` is a numeral or `_`"
     return some [.elems (Array.replicate k x) false]
   match stx with
-  | `(#v[$xs,*]) =>
-    return if inner then some [.elems xs.getElems false] else none
-  | `(.$f:ident $n $x) =>
-    if f.getId == `replicate then
-      fill n x
-    else
-      return none
-  | `($f:ident $n $x) =>
-    if f.getId == `Vector.replicate then
-      fill n x
-    else
-      return none
+  | `(#v[$xs,*]) => return if inner then some [.elems xs.getElems false] else none
+  | `(.$f:ident $n $x) => if f.getId == `replicate then fill n x else return none
+  | `($f:ident $n $x) => if f.getId == `Vector.replicate then fill n x else return none
   | `($a ++ $b) =>
-    let (some pa, some pb) :=
-      (← pieces? a true,
-        ←
-          pieces? b
-              true) | throwErrorAt stx "`++` joins string literals, `#v[…]` and `.replicate n x`"
+    let (some pa, some pb) := (← pieces? a true, ← pieces? b true)
+      | throwErrorAt stx "`++` joins string literals, `#v[…]` and `.replicate n x`"
     return some (pa ++ pb)
-  | _ =>
-    return none
+  | _ => return none
 
 /-- A numeral of scalar type `s`, checked to be below the type's bound. -/
 def scalarLit (stx : Syntax) (s : Core.Scalar) (v : Nat) : CheckM Ex := do
@@ -528,12 +500,8 @@ of target word width, leaving operations whose obligation fails unfolded. -/
 def foldBin? (op : BinOp) (s : Core.Scalar) (a b : Ex) : Option Ex := do
   let (va, vb) ← concretePair? s a b
   match Core.BinOp.apply .w32 op s va vb with
-  | some (.scalar .bool bv) =>
-    some (.lit .bool bv)
-  | some (.scalar rs rv) =>
-    some (.lit rs rv)
-  | _ =>
-    none
+  | some (.scalar rs rv) => some (.lit rs rv)
+  | _ => none
 
 /-- Fold a checked operation on two constant literals when the result does not depend on target
 word width (`usize` addition and multiplication are left unfolded when they would overflow `usize`
@@ -544,12 +512,9 @@ def foldChecked? (op : CheckedOp) (s : Core.Scalar) (a b : Ex) : Option Ex := do
   | some (.ok (.scalar _ v)) =>
     some (.ctor (.result .unit (.scalar s)) 0 ``Millipede.Result.ok (.lit s v))
   | some (.err .unit) =>
-    if s == .usize && op != .sub then
-      none
-    else
-      some (.ctor (.result .unit (.scalar s)) 1 ``Millipede.Result.err .unit)
-  | _ =>
-    none
+    if s == .usize && op != .sub then none
+    else some (.ctor (.result .unit (.scalar s)) 1 ``Millipede.Result.err .unit)
+  | _ => none
 
 /-- Build a scalar conversion unary expression, folding concrete constant operands when Core defines
 the conversion and its result fits the target scalar type. -/
@@ -580,31 +545,22 @@ partial def needsExpected (stx : Term) : Bool :=
     | `(&$p) => needsExpected p && anonCtor? p
     | _ => false
 
+/-- Scalar conversion member table: member name, target scalar, and narrowing `UnOp` when any. -/
+def scalarConvTable : List (Name × Core.Scalar × Option UnOp) :=
+  [(`toUsize, .usize, some .toUsize), (`toUInt64, .u64, some .toU64), (`toUInt8, .u8, some .toU8),
+   (`toInt64, .i64, none), (`toUInt32, .u32, none), (`toInt32, .i32, none)]
+
 /-- The scalar conversion for member `f` on scalar `s`: `some none` when `toUsize` is a no-op on
 `usize`, `some (some (op, target))` for a supported conversion, or `none` otherwise. -/
-def scalarConv? (f : Name) (s : Core.Scalar) : Option (Option (UnOp × Core.Scalar)) :=
-  if s == .bool then none
-  else
-    if f == `toUsize && s == .usize then some none
-    else
-      let target? : Option (Core.Scalar × Option UnOp) :=
-        match f with
-        | `toUsize => some (.usize, some .toUsize)
-        | `toUInt64 => some (.u64, some .toU64)
-        | `toUInt8 => some (.u8, some .toU8)
-        | `toInt64 => some (.i64, none)
-        | `toUInt32 => some (.u32, none)
-        | `toInt32 => some (.i32, none)
-        | _ => none
-      target?.bind fun (target, narrow?) =>
-        if s == target then none
-        else
-          some
-            (some
-              (match narrow?, s with
-                | some op, .usize | some op, .u64 | some op, .u8 => op
-                | _, _ => .conv target,
-                target))
+def scalarConv? (f : Name) (s : Core.Scalar) : Option (Option (UnOp × Core.Scalar)) := do
+  guard (s != .bool)
+  if f == `toUsize && s == .usize then return none
+  let (_, target, narrow?) ← scalarConvTable.find? (·.1 == f)
+  guard (s != target)
+  let op := match narrow?, s with
+    | some op, .usize | some op, .u64 | some op, .u8 => op
+    | _, _ => .conv target
+  return some (op, target)
 
 /-- Bind a temporary expression into the pending statement queue and return its variable id. -/
 def pushTempId (name : Name) (e : Ex) : CheckM Nat := do
@@ -632,6 +588,17 @@ def binOpMap : NameMap BinForm :=
         (``«term_≤_», .cmp .le), (``«term_>_», .cmp .lt true), (``«term_≥_», .cmp .le true),
         (``«term_&&_», .bool true), (``«term_||_», .bool false)].foldl
     (fun m (k, v) => m.insert k v) {}
+
+/-- Require a non-Bool scalar type, throwing `what` or an arithmetic-on-Bool error at `ref`. -/
+def expectNonBoolScalar (ref : Syntax) (ty : MTy) (what : String) : CheckM Core.Scalar := do
+  let s ← expectScalar ref ty what
+  if s == .bool then throwErrorAt ref "arithmetic does not apply to Bool"
+  return s
+
+/-- Bit-preserving scalar reinterpretation functions and their source/target scalar types. -/
+def bitsConvTable : List (Name × Core.Scalar × Core.Scalar) :=
+  [(``Millipede.bitsToInt64, .u64, .i64), (``Millipede.bitsToUInt64, .i64, .u64),
+   (``Millipede.bitsToInt32, .u32, .i32), (``Millipede.bitsToUInt32, .i32, .u32)]
 
 mutual
 
@@ -823,8 +790,7 @@ partial def arith (ctx : CheckCtx) (op : BinOp) (a b : Term) (expected : Option 
   let (a', b') ← operands ctx a b (if scaling && !isNumeral a then none else expected) scaling
   if let some e ← quantArith? a op a' b' then return e
   if scaling then discard <| expectTy b a'.ty b'
-  let s ← expectScalar a a'.ty "an operand of arithmetic"
-  if s == .bool then throwErrorAt a "arithmetic does not apply to Bool"
+  let s ← expectNonBoolScalar a a'.ty "an operand of arithmetic"
   if s == .usize && (op == .addW || op == .subW || op == .mulW) then
     throwErrorAt a "a size has no wrapping arithmetic, because its result would depend on the \
       width of a word"
@@ -839,12 +805,9 @@ partial def arith (ctx : CheckCtx) (op : BinOp) (a b : Term) (expected : Option 
 /-- Check a checked arithmetic operation `+?`, `-?` or `*?`, whose value is a `Result`. -/
 partial def checkedArith (ctx : CheckCtx) (op : CheckedOp) (a b : Term)
     (expected : Option MTy) : CheckM Ex := do
-  let operandTy := match expected with
-    | some (.result _ okTy) => some okTy
-    | _ => none
+  let operandTy := match expected with | some (.result _ okTy) => some okTy | _ => none
   let (a', b') ← operands ctx a b operandTy
-  let s ← expectScalar a a'.ty "an operand of checked arithmetic"
-  if s == .bool then throwErrorAt a "arithmetic does not apply to Bool"
+  let s ← expectNonBoolScalar a a'.ty "an operand of checked arithmetic"
   if s.signed then throwErrorAt a "checked arithmetic applies to unsigned types; a signed \
     type's arithmetic has the obligation that its result fits"
   unless s.hasChecked do
@@ -990,9 +953,7 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
     return ← quantConv stx target (← checkExpr ctx args[0]! none)
   | some fn, 1 =>
     if fn == narrowName then return ← capNarrow stx (← checkExpr ctx args[0]! none) expected
-    if let some (_, src, dst) := ([(``Millipede.bitsToInt64, .u64, .i64),
-        (``Millipede.bitsToUInt64, .i64, .u64), (``Millipede.bitsToInt32, .u32, .i32),
-        (``Millipede.bitsToUInt32, .i32, .u32)] : List (Name × Core.Scalar × Core.Scalar)).find? (·.1 == fn) then
+    if let some (_, src, dst) := bitsConvTable.find? (·.1 == fn) then
       return .un (.convW dst) src dst (← checkExpr ctx args[0]! (some (.scalar src)))
   | _, _ => pure ()
   if callee? == some ``Millipede.replace then
@@ -1126,6 +1087,18 @@ def tryParts? (stx : Syntax) : Option (Option (Option Name × Option Term × Boo
         (bareTryExpr? rhs.raw).map fun e => (some (none, none, false), e)
       else none
 
+/-- Bind each named field of `base` into `let` statements, updating `ctx`. -/
+def bindFieldReads (ctx : CheckCtx) (base : Pl) (fields : List (Name × MTy))
+    (binders : List (Option Name)) (keepUnused : Bool := false) : CheckM (List St × CheckCtx) := do
+  let mut ctx := ctx
+  let mut reads : Array St := #[]
+  for (((f, fty), k), x?) in fields.zipIdx.zip binders do
+    let some name := x?.orElse (fun _ => if keepUnused then some `_unused else none) | continue
+    let (v, ctx') ← bindVar ctx name fty false
+    if name != `_unused then ctx := ctx'
+    reads := reads.push (.letDecl v.id name fty false (.read (.field base k f fty)))
+  return (reads.toList, ctx)
+
 mutual
 
 /-- Check a block whose value has type `valueTy`. -/
@@ -1135,13 +1108,14 @@ partial def checkBlock (ctx : CheckCtx) (elems : List Syntax) (valueTy : MTy) :
   | [] => return []
   | stx :: rest =>
     let last := rest.isEmpty
-    let finish (ctx' : CheckCtx) (pre : List St) : CheckM (List St) := do
+    let checkEndValue : CheckM Unit := do
       if last && valueTy != .unit then
         throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
+    let finish (ctx' : CheckCtx) (pre : List St) : CheckM (List St) := do
+      checkEndValue
       return pre ++ (← checkBlock ctx' rest valueTy)
     if let some (binding?, e) := tryParts? stx then
-      if last && valueTy != .unit then
-        throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
+      checkEndValue
       let ((scrut, okTy, fnErrTy), reqs) ← withRequires do
         let .result fnErrTy _ := ctx.result
           | throwErrorAt stx "`try?` can only be used in a function returning `Result`, but \
@@ -1248,17 +1222,11 @@ partial def destructStmt (ctx : CheckCtx) (xs : Array Term) (e : Term) :
     | _ =>
       let (v, ctx') ← bindVar ctx `__mp_whole src.ty false
       pure ([St.letDecl v.id v.name src.ty false src], Pl.var v.id v.name src.ty, ctx')
-  let mut ctx := ctx
-  let mut reads : Array St := #[]
-  for (x, ((f, fty), k)) in xs.toList.zip fields.zipIdx do
-    -- a field written `_` is read too, so that the structure is taken apart whole
-    let name ← match x with
-      | `(_) => pure `_unused | `($x:ident) => pure x.getId
-      | _ => throwErrorAt x "a field is bound to a name or `_`"
-    let (v, ctx') ← bindVar ctx name fty false
-    if name != `_unused then ctx := ctx'
-    reads := reads.push (.letDecl v.id name fty false (.read (.field base k f fty)))
-  return (pre ++ reads.toList, ctx)
+  let binders ← xs.toList.mapM fun (x : Term) => match x with
+    | `(_) => pure none | `($x:ident) => pure (some x.getId)
+    | _ => throwErrorAt x "a field is bound to a name or `_`"
+  let (reads, ctx) ← bindFieldReads ctx base fields binders (keepUnused := true)
+  return (pre ++ reads, ctx)
 
 /-- Check `let x := replace p e`, which reads the place `p` into `x` and writes `e` there in the
 same statement, so a linear value is taken out of a part of a variable or a reference and the part
@@ -1417,9 +1385,8 @@ partial def matchStmt (ctx : CheckCtx) (stx : Syntax) (value? : Option MTy) (isD
   unless discrs.size == 1 do throwErrorAt stx "a `match` takes apart one value"
   unless discrs[0]![0].isNone do throwErrorAt discrs[0]! "`match h : e` is not part of Millipede"
   let scrut ← checkExpr ctx ⟨discrs[0]![1]⟩ none
-  -- each alternative pattern with the arm it selects
-  let alts : List (Syntax × Syntax) := stx[5 + shift][0].getArgs.toList.flatMap fun alt =>
-    alt[1].getSepArgs.toList.map fun pats => (pats, alt[3])
+  let rawArms := stx[5 + shift][0].getArgs.toList.map fun alt => (alt[1].getSepArgs.toList, alt[3])
+  let alts := rawArms.flatMap fun (ps, rhs) => ps.map (·, rhs)
   let armBlock (ctx : CheckCtx) (rhs : Syntax) : CheckM (List St) := do
     let elems ← if isDo then pure (doElems rhs).toList else pure [← `(doElem| $(⟨rhs⟩):term)]
     checkBlock ctx elems valueTy
@@ -1460,13 +1427,9 @@ partial def matchStmt (ctx : CheckCtx) (stx : Syntax) (value? : Option MTy) (isD
       let id ← freshId
       if let some fields := ctorFields? ctorName payloadTy then
         -- a payload of several fields is bound whole, and each named field is read out of it
-        let mut ctx' := ctx.push { id, name := `__mp_payload, ty := payloadTy, mutable := false }
-        let mut reads : Array St := #[]
-        for (((f, fty), k), x?) in fields.zipIdx.zip binders do
-          if let some x := x? then
-            let (v, c) ← bindVar ctx' x fty false; ctx' := c
-            reads := reads.push (.letDecl v.id x fty false (.read (.field (.var id `__mp_payload payloadTy) k f fty)))
-        return MatchArm.mk ctorName id (some `__mp_payload) payloadTy (reads.toList ++ (← armBlock ctx' rhs))
+        let ctx' := ctx.push { id, name := `__mp_payload, ty := payloadTy, mutable := false }
+        let (reads, ctx') ← bindFieldReads ctx' (.var id `__mp_payload payloadTy) fields binders
+        return MatchArm.mk ctorName id (some `__mp_payload) payloadTy (reads ++ (← armBlock ctx' rhs))
       let binder := binders.head?.bind (·)
       let ctx' := binder.elim ctx fun x => ctx.push { id, name := x, ty := payloadTy, mutable := false }
       return MatchArm.mk ctorName id binder payloadTy (← armBlock ctx' rhs)
@@ -1474,11 +1437,10 @@ partial def matchStmt (ctx : CheckCtx) (stx : Syntax) (value? : Option MTy) (isD
   | none =>
     -- a chain of `if`s, one for each arm, which tests the value against the arm's numerals
     let s ← expectScalar stx scrut.ty "the value a `match` takes apart"
-    let arms := stx[5 + shift][0].getArgs.toList.map fun alt => (alt[1].getSepArgs.toList, alt[3])
-    let some (lastPats, lastRhs) := arms.getLast? | throwErrorAt stx "a `match` needs an arm"
+    let some (lastPats, lastRhs) := rawArms.getLast? | throwErrorAt stx "a `match` needs an arm"
     unless lastPats.length == 1 && lastPats.all (isWild ∘ pattern) do
       throwErrorAt stx[5 + shift][0].getArgs.back! "a `match` on a scalar ends with an arm `_`"
-    if arms.length == 1 then throwErrorAt stx "a `match` on a scalar needs an arm besides `_`"
+    if rawArms.length == 1 then throwErrorAt stx "a `match` on a scalar needs an arm besides `_`"
     -- a value that is not a variable or a numeral is read once, into a temporary
     let scrut ← if scrut matches .var .. | .lit .. then pure scrut
       else pure (.var (← pushTempId `__mp_scrut scrut) `__mp_scrut scrut.ty)
@@ -1487,7 +1449,7 @@ partial def matchStmt (ctx : CheckCtx) (stx : Syntax) (value? : Option MTy) (isD
       match ← checkExpr ctx ⟨p⟩ (some (.scalar s)) with
         | .lit _ v => pure (.bin .eq s scrut (.lit s v))
         | _ => throwErrorAt p "an arm of a `match` on a scalar is a numeral or a character"
-    let tests ← arms.dropLast.mapM fun (pats, rhs) => do
+    let tests ← rawArms.dropLast.mapM fun (pats, rhs) => do
       let first :: rest := pats | throwErrorAt stx "an arm of a `match` needs a pattern"
       return (← rest.foldlM (fun c p => return .or c (← test p)) (← test first), ← armBlock ctx rhs)
     let some (cond, first) := tests.head? | throwErrorAt stx "a `match` needs an arm"
