@@ -9,8 +9,8 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `7fc69b13` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,612` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `34,262` LOC, `examples` is `60,845` LOC, and
+At `55fb7152` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,112` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `34,262` LOC, `examples` is `60,894` LOC, and
 `tests` is `17,287` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
@@ -57,9 +57,9 @@ forwarding).
     `Reactor.prefixInvariant`, `A2` `ssh_auth_session_bound_and_host_pinned`/
     `ssh_kex_session_id_and_keys_agree`, `A5` `ssh_session_coupled`/`ssh_sftp_encoders_refine`,
     all 7 `scripts/examples/ssh/run.sh` E2E checks pass; `gate: green` 28/28)
-  - **Track Hygiene-Ssh (`taskset -c 12-17`):** split `Examples/Ssh/Sftp.lean`
-    `decodeSftpBody_canonical` (`<= 120` lines) and name `Examples/Ssh/Theorems.lean:119`
-    channel message bounds (queued iter 11 hygiene) — running
+  - **Track Hygiene-Ssh (`d7661e54` -> `55fb7152`):** landed on `main` (split
+    `Examples/Ssh/Sftp.lean` `decodeSftpBody_canonical` into 8 `<= 120`-line helpers, replaced raw
+    channel bounds & key-derivation bytes in `Examples/Ssh/Theorems.lean`; `gate: green` 28/28)
   - **Track 2S-Prep (`f818d0af` -> `58e629c2`):** landed on `main` (`E5.1`, `A3.4`, `A3.1`, `B3`,
     `B2`, `D2`, `A4`, `A2` across `AeadProof.lean` & `Examples/Ssh/*`; `gate: green` 28/28)
   - **Track 1B-Crc32 (`3b7ff7f4` -> `0d13db3a`):** landed on `main` (`Lib/Crc32.lean` extracted;
@@ -187,12 +187,21 @@ forwarding).
     `NoExit`/`PureEvents`/`ExitEventsStatus`/stdio triples in `Lib/Io.lean`, factored `Lz4.lean`
     `readArr_*`/`decompressBlock` + magic constants in `Lz4`/`Gzip`, split `Meta/Program.lean`
     `proveValAdmitsSurj`, `-209` lines; `gate: green` 28/28)
-  - **Track 1.0-CompileBorrowTypeAbstractions (`taskset -c 0-5`):** cut `>= 500–1,000` compiler
-    LOC via borrow-invariant/ownership-frame/typing abstractions in `Compile/{BorrowSound*,TypeSound*}.lean`
-    — running
+  - **Track 1.0-CompileBorrowTypeAbstractions (`ac1534f9` -> `96efbda3`):** landed on `main`
+    (`ExpSound`/`ArmsSound`, `Ghost.covered_iff`/`linked_iff`/`post_exit_mono`, `loop_iterate_keeps`
+    across `Compile/{BorrowSound*,TypeSound*}.lean`, all decls `<= 97` lines, `-500` `Compile` &
+    `compiler` LOC, `Compile 46,957`; `gate: green` 28/28)
   - **Track 1.0-CompileInlineCCallAbstractions (`dada5397` -> `7fc69b13`):** landed on `main`
     (`CallSetup`, `CCallSetup`, `eval_embed_*`, `cAgree_*` across `Compile/{InlineCall,InlineFrame,InlineProofs,CCallProof}.lean`,
     0 decls `> 120` lines, `-438` `Compile` & `compiler` LOC, `Compile 47,457`; `gate: green` 28/28)
+  - **Track Hygiene-IoAndSsh (`taskset -c 30-35`):** name `.syscall 60` in `Lib/Io.lean`,
+    `.syscall 0/1` + raw SSH/SFTP constants in `Examples/Ssh/{Session,KexAuth,Transport,SshServer}.lean`,
+    dedup `ClientRoot.Inv`/`ServerRoot.Inv` via `r.model.Inv ∧ r.BufWf` (6h audit iter 12) — running
+  - **Track 1.0-WindowsCHeadline (`taskset -c 6-11`):** prove `X64.x64_windows_cheadline : X64.windowsCStatement`
+    in `Target/X64/Windows*.lean` (closing all 6 `CHeadline` targets) — running
+  - **Track 1.0-Borrow2Surface (`taskset -c 0-5`):** expose Core's verified `Exp.borrow2` in `mp def`
+    surface syntax + `Tests/MetaBorrow2.lean` and split `Translate/Sound.lean` `sound_loop`/`Exp.sound`
+    — running
   - **Track NEXT-SecretArraySliceLen (`0fc43414` -> `70aedeea`):** landed on `main` (fixed public
     array length tracking across whole writes & lending calls in `Compile/Label{Check,Sound*}`,
     `Tests/MetaLabels`; `gate: green` 28/28)
@@ -206,17 +215,18 @@ forwarding).
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
     workstreams active when `< 90 GiB` is used.
-  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `c4459395` (2026-12-28T10:36Z,
-    covering `53745d40..c4459395` via `5ba491a2`): `Lib/{Codec,Io,Proof}`, `Link/ProgramBridge`,
-    `Meta/{Check,Effect,Frame,Keeps,Label,Proof*}`, `Backend/*`, `Compile/*`, `Examples/Wg/*`,
-    and `Tests/*` are **clean**. Actionable findings dispatched: **`Track Hygiene-Lz4GzipAndProgram`
-    (`eba69945`, `taskset -c 30-35`)** — factor shared `NoExit`/`PureEvents`/`ExitEventsStatus`/
-    stdio triples into `Lib/Io.lean`, consolidate `Lz4`'s `readField`/`readPacked` + split
-    `decompressBlock` + name magic literals in `Lz4.lean`/`Gzip.lean`, and split `Meta/Program.lean`
-    `proveValAdmitsSurj`. Queued for after `2S Pass S2`: `Examples/Ssh/Sftp.lean`
-    `decodeSftpBody_canonical` (248 lines) and `Examples/Ssh/Theorems.lean:119` (`90..99` range).
-    Borderline pre-existing items noted (`WgResponder.lean` `openReleased` 130L / `initOpen` 124L,
-    `MlDsa.lean` `decompose_u64` 128L). Earlier iter 10 cleanups (`Hygiene-MlDsa`, `Wg` cleanups)
+  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `d8427dc0` (2026-12-28T16:36Z,
+    covering `c4459395..d8427dc0` via `99c4d71f`): `Compile/{CCallProof,Inline*}`, `Core/*`, `Link/*`,
+    `Target/*`, `Backend/*`, `Object/*`, `Translate/{SoundScalar,Term}`, `Examples/{Gzip,Lz4}/*`,
+    and `Meta/Program` are **clean**. Actionable findings dispatched:
+    (1) `Examples/Ssh/Theorems.lean` raw `[0,0,0,32]`/`[67]`/`[68]` added to **`Track Hygiene-Ssh`**
+    (`55fb7152`, landed);
+    (2) **`Track Hygiene-IoAndSsh` (`a4f804d4`, `taskset -c 30-35`)** — name `.syscall 60` in
+    `Lib/Io.lean`, `.syscall 0/1` + 30+ raw SSH/SFTP constants in `Session.lean`, `4096`/`31` in
+    `KexAuth.lean`, `0x0a`/`0x0d`/`0x20` in `Transport.lean`, `23`/`#[46]` in `SshServer.lean`,
+    and dedup `ClientRoot.Inv`/`ServerRoot.Inv`;
+    (3) `Translate/Sound.lean` `sound_loop` (133L) & `Exp.sound` (186L) folded into **`Track 1.0-Borrow2Surface`**
+    (`fda7dc91`, `taskset -c 0-5`). Earlier iter 11 cleanups (`Hygiene-Lz4GzipAndProgram`, `Hygiene-Ssh`)
     landed on `main`.
   - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `6ee86611` (2026-12-28T09:48Z,
     covering `f21ae494..6ee86611`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
