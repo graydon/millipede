@@ -9,8 +9,8 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `4c03fa39` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,283` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `34,262` LOC, `examples` is `60,894` LOC, and
+At `13227701` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,283` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `34,270` LOC, `examples` is `60,838` LOC, and
 `tests` is `17,288` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom headline and `CHeadline` theorems.
 
@@ -194,15 +194,14 @@ forwarding).
   - **Track 1.0-CompileInlineCCallAbstractions (`dada5397` -> `7fc69b13`):** landed on `main`
     (`CallSetup`, `CCallSetup`, `eval_embed_*`, `cAgree_*` across `Compile/{InlineCall,InlineFrame,InlineProofs,CCallProof}.lean`,
     0 decls `> 120` lines, `-438` `Compile` & `compiler` LOC, `Compile 47,457`; `gate: green` 28/28)
-  - **Track Hygiene-IoAndSsh (`cg-run --mem 32G --cpus 0-11`):** name `.syscall 60` in `Lib/Io.lean`,
-    `.syscall 0/1` + raw SSH/SFTP constants in `Examples/Ssh/{Session,KexAuth,Transport,SshServer}.lean`,
-    dedup `ClientRoot.Inv`/`ServerRoot.Inv` via `r.model.Inv ∧ r.BufWf` (6h audit iter 12; resumed
-    from checkpoint `80270d7d`) — running
+  - **Track Hygiene-IoAndSsh (`50b19353` -> `13227701`):** landed on `main` (named `sysReadNr`/
+    `sysWriteNr`/`sysExitNr` in `Lib/Io.lean`, named SSH/SFTP constants in `Examples/Ssh/`,
+    deduped `ClientRoot.Inv`/`ServerRoot.Inv` via `r.model.Inv ∧ r.BufWf`, `-28` LOC; `gate: green` 28/28)
   - **Track 1.0-WindowsCHeadline (`3cd240c8` -> `4c03fa39`):** landed on `main` (`X64.x64_windows_cheadline : X64.windowsCStatement`, closing all 6 `CHeadline` targets, 3 standard axioms `[propext, Classical.choice, Quot.sound]`, `+171` compiler LOC; `gate: green` 28/28)
   - **Track 1.0-BackendCodegenAndBench (`cg-run --mem 32G --cpus 24-35`):** repair `scripts/bench.sh` (migrate deleted example refs to `Lib.Crc32`/`Lib.Crypto.CtA`/`Sha256`/`Blake2s`), measure Millipede vs `gcc -O1`, and land verified `Backend/Pipeline/` peephole/mask/copyprop improvements — running
-  - **Track 1.0-Borrow2Surface (`cg-run --mem 32G --cpus 12-23`):** expose Core's verified `Exp.borrow2` in `mp def`
-    surface syntax + `Tests/MetaBorrow2.lean` and split `Translate/Sound.lean` `sound_loop`/`Exp.sound`
-    (resumed from checkpoint `179bd64f`) — running
+  - **Track 1.0-IsaDifferentialFuzz (`cg-run --mem 32G --cpus 0-11`):** add `scripts/test-rv32-exec.sh` vs `qemu-riscv32` and strengthen randomized ISA differential fuzzing across `x86_64`/`aarch64`/`riscv64`/`riscv32` — running
+  - **Track 1.0-CostSizedExcl (`cg-run --mem 32G --cpus 12-23`):** preserve `Core.Exp.sized` size facts across calls passing unrelated `&mut` references (`Core/CostSized{,Proofs}.lean`, `Tests/Programs/CostSized.lean`) — running
+  - **Track 1.0-Borrow2Surface (`ed20e493`):** complete (`+585` compiler LOC, `<= 120` lines per touched decl, `Exp.borrow2` surface syntax + `Tests/MetaBorrow2.lean` + `Translate/Sound.lean` iter 12 split) — entering merge gate (needs `test-generated.sh --update`)
   - **Track NEXT-SecretArraySliceLen (`0fc43414` -> `70aedeea`):** landed on `main` (fixed public
     array length tracking across whole writes & lending calls in `Compile/Label{Check,Sound*}`,
     `Tests/MetaLabels`; `gate: green` 28/28)
@@ -229,15 +228,17 @@ forwarding).
     (3) `Translate/Sound.lean` `sound_loop` (133L) & `Exp.sound` (186L) folded into **`Track 1.0-Borrow2Surface`**
     (`fda7dc91`, `taskset -c 0-5`). Earlier iter 11 cleanups (`Hygiene-Lz4GzipAndProgram`, `Hygiene-Ssh`)
     landed on `main`.
-  - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `6ee86611` (2026-12-28T09:48Z,
-    covering `f21ae494..6ee86611`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
+  - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `f68ec89e` (2026-12-28T22:17Z,
+    covering `6ee86611..f68ec89e`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
     `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (573 modules audited, 0 findings; 13+4
-    seeded refusals ok), and independent `research` diff review (`dc34bf72`, verifying
-    `Meta/{Program,Proofs,Frame,ProofTactics}`, `Link/ProgramBridge`, `Driver`, `lakefile.toml`,
-    and `scripts/`) all pass. `scan-seeds.sh` and `test-multimodule.sh` changes in `1B-Delete`
-    only updated deleted-example fixtures. `check-hooks.sh` reports only the pre-existing Dec 8
-    `/home/dev/.millipede-guard.pin` mismatch for the 6 guard files modified Dec 8–18; `core.hooksPath`
-    is `scripts/githooks`.
+    seeded refusals ok), `precommit-modularity.sh 6ee86611 f68ec89e`, and independent `research`
+    diff review (`9a2114f9`, verifying `Meta/`, `Link/`, `Core/`, `Target/`, `Compile/`,
+    `Backend/`, `Object/`, `Translate/`, `Lib/`, `Examples/`, `lakefile.toml`, and `scripts/`)
+    all pass. `scripts/test-multimodule.sh` edit in `91b00e4a` only pinned `LC_ALL=C sort` so
+    symbol order is independent of container locale (`C.UTF-8` vs `en_US.UTF-8`). `core.hooksPath`
+    is `scripts/githooks`; container has no external `/home/dev/.millipede-guard.pin`. Minor
+    visibility nit (`BorrowSoundBorrow.lean:288,306` `NewRefOk.{covered,pairs}` can be `private`)
+    noted for next hygiene pass.
 - **Queued consolidated roadmap (self-contained, bottom-up, batched to avoid throwaway work):**
   - *Reference:* Subagents executing Tracks 1A–1D, 2W, and 2S MUST consult
     `doc/plans/theorem_shopping_list.md` for full theorem sketches, TCB boundaries, required
