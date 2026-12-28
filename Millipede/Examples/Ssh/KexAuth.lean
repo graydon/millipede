@@ -703,6 +703,121 @@ public theorem parseKexInitSpec_encodeKexInitSpec {k : KexInitSpec} (hwf : k.Wel
       bindP_guard_true (by decide)]
     simp [Parser.pureP, ← hff]
 
+/-- `kexInitP` inverts `encodeKexInitSpec` on every well-formed `KexInitSpec` followed by `tail`. -/
+public theorem kexInitP_encodeKexInitSpec {k : KexInitSpec} (tail : List UInt8)
+    (hwf : k.WellFormed) :
+    kexInitP (encodeKexInitSpec k ++ tail) = some (k, tail) := by
+  simp only [encodeKexInitSpec, kexInitP, Parser.parser_bind, Parser.parser_pure, List.append_assoc]
+  rw [show [msgKexInit] = Parser.fmtTag [msgKexInit] () by rfl,
+      bindP_some (Parser.tag_append _ _),
+      bindP_some (Parser.take_append 16 k.cookie _ hwf.cookieLen),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.kexLen (by have := hwf.kexLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.hkLen (by have := hwf.hkLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.encC2sLen (by have := hwf.encC2sLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.encS2cLen (by have := hwf.encS2cLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.macC2sLen (by have := hwf.macC2sLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.macS2cLen (by have := hwf.macS2cLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.compC2sLen (by have := hwf.compC2sLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.compS2cLen (by have := hwf.compS2cLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.langC2sLen (by have := hwf.langC2sLen; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.langS2cLen (by have := hwf.langS2cLen; omega))]
+  cases hff : k.firstFollows
+  · simp only [Parser.fmtU8, List.singleton_append]
+    rw [bindP_some (Parser.u8_cons _ _)]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    rw [bindP_guard_true (by decide),
+      bindP_some (Parser.be4_encode 0 (by decide) tail),
+      bindP_guard_true (by decide)]
+    simp [Parser.pureP, ← hff]
+  · simp only [Parser.fmtU8, List.singleton_append]
+    rw [bindP_some (Parser.u8_cons _ _)]
+    simp only [↓reduceIte]
+    rw [bindP_guard_true (by decide),
+      bindP_some (Parser.be4_encode 0 (by decide) tail),
+      bindP_guard_true (by decide)]
+    simp [Parser.pureP, ← hff]
+
+/-- Bundled `WireCodec` for `SSH_MSG_KEXINIT` payloads. -/
+public def kexInitCodec : Codec.WireCodec KexInitSpec where
+  WellFormed := KexInitSpec.WellFormed
+  encode := encodeKexInitSpec
+  parse := kexInitP
+  canonical := canonical_kexInitP
+  roundTrip := fun _ tail hwf => kexInitP_encodeKexInitSpec tail hwf
+
+/-! ### Canonical `SSH_MSG_KEX_HYBRID_REPLY` (31) wire specification -/
+
+/-- Decoded `SSH_MSG_KEX_HYBRID_REPLY` (31) payload `(K_S, Q_S, sigBlob)`. This is proof-only data. -/
+public structure KexReplySpec where
+  /-- Host public-key blob `K_S`. -/
+  ks : List UInt8
+  /-- Server ephemeral hybrid key/ciphertext `Q_S`. -/
+  qs : List UInt8
+  /-- Server Ed25519 signature blob over exchange hash `H`. -/
+  sigBlob : List UInt8
+  deriving DecidableEq, Repr
+
+/-- Well-formedness of a `KexReplySpec` within packet bounds. -/
+@[expose]
+public def KexReplySpec.WellFormed (r : KexReplySpec) : Prop :=
+  r.ks.length ≤ 4096 ∧ r.qs.length ≤ 4096 ∧ r.sigBlob.length ≤ 4096
+
+/-- Encode a `KexReplySpec` in canonical SSH wire format (`byte 31 || string K_S || string Q_S ||
+string sigBlob`). -/
+@[expose]
+public def encodeKexReplySpec : Parser.Format KexReplySpec := fun r =>
+  [(31 : UInt8)] ++
+    Parser.fmtLengthPrefixed r.ks ++
+    Parser.fmtLengthPrefixed r.qs ++
+    Parser.fmtLengthPrefixed r.sigBlob
+
+/-- Canonical parser for `SSH_MSG_KEX_HYBRID_REPLY` (31). -/
+@[expose]
+public def kexReplyP : Parser.Parser KexReplySpec := do
+  let _ ← Parser.tag [(31 : UInt8)]
+  let ks ← Parser.lengthPrefixed 4096
+  let qs ← Parser.lengthPrefixed 4096
+  let sigBlob ← Parser.lengthPrefixed 4096
+  Parser.pureP ⟨ks, qs, sigBlob⟩
+
+/-- `kexReplyP` is `Parser.Canonical` with respect to `encodeKexReplySpec`. -/
+public theorem canonical_kexReplyP : Parser.Canonical kexReplyP encodeKexReplySpec := by
+  intro bs r tail h
+  unfold kexReplyP at h
+  simp only [Parser.parser_bind] at h
+  rcases bindP_eq_some.mp h with ⟨_, _, htag, h1⟩
+  rcases bindP_eq_some.mp h1 with ⟨ks, _, hks, h2⟩
+  rcases bindP_eq_some.mp h2 with ⟨qs, _, hqs, h3⟩
+  rcases bindP_eq_some.mp h3 with ⟨sigBlob, _, hsig, hpure⟩
+  simp only [Parser.pureP, Option.some.injEq, Prod.mk.injEq] at hpure
+  rcases hpure with ⟨rfl, rfl⟩
+  rw [Parser.canonical_tag [(31 : UInt8)] bs () _ htag,
+      Parser.canonical_lengthPrefixed 4096 _ ks _ hks,
+      Parser.canonical_lengthPrefixed 4096 _ qs _ hqs,
+      Parser.canonical_lengthPrefixed 4096 _ sigBlob _ hsig]
+  simp [encodeKexReplySpec, Parser.fmtTag, List.append_assoc]
+
+/-- `kexReplyP` inverts `encodeKexReplySpec` on every well-formed `KexReplySpec` followed by
+`tail`. -/
+public theorem kexReplyP_encodeKexReplySpec {r : KexReplySpec} (tail : List UInt8)
+    (hwf : r.WellFormed) :
+    kexReplyP (encodeKexReplySpec r ++ tail) = some (r, tail) := by
+  simp only [encodeKexReplySpec, kexReplyP, Parser.parser_bind, List.append_assoc]
+  rw [show [(31 : UInt8)] = Parser.fmtTag [(31 : UInt8)] () by rfl,
+      bindP_some (Parser.tag_append _ _),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.1 (by have := hwf.1; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.2.1 (by have := hwf.2.1; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.2.2 (by have := hwf.2.2; omega))]
+  simp [Parser.pureP]
+
+/-- Bundled `WireCodec` for `SSH_MSG_KEX_HYBRID_REPLY` (31). -/
+public def kexReplyCodec : Codec.WireCodec KexReplySpec where
+  WellFormed := KexReplySpec.WellFormed
+  encode := encodeKexReplySpec
+  parse := kexReplyP
+  canonical := canonical_kexReplyP
+  roundTrip := fun _ tail hwf => kexReplyP_encodeKexReplySpec tail hwf
+
 /-! ### `strict-kex` negotiation, misguess skip, and no-downgrade (`A3.1`) -/
 
 /-- OpenSSH `strict-kex` client capability token (`kex-strict-c-v00@openssh.com`). -/
