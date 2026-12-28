@@ -89,12 +89,37 @@ To keep proofs readable and resilient to code edits, separate implementation det
 1. **Split `MetaCore/` (small, auditable TCB-facing kernel interface) from `MetaSugar/` + library code:** Move high-level DSL/protocol/units machinery (`TwoParty`, `MonitorStep`, `Guard`, `Units`, `Quantity`, `Capability`, `Relation`, `Codec`) out of `Program.lean` and core `mp def` elaboration into library-level definitions or an optional sugar layer. That cuts `Program.lean` by >60% and isolates what an auditor must trust.
 2. **Eliminate duplicate Meta-level checking (`Check.lean` + `Label.lean` = `2,744` lines):** Right now `Meta/` re-implements type, borrow, and label checks before `Core` checks them again. Elaborating directly to span-annotated `Core` and mapping verified `Compile/{Check,Borrow,LabelCheck}` diagnostics back to source spans removes thousands of duplicated lines.
 3. **Unify pure and effectful WP/Hoare judgments and retire legacy `keeps` paths** (`Statements.lean` / `Proofs.lean` / `Keeps.lean` / `Effect.lean`), keeping one clean `Post` + footprint judgment.
-4. **Direct ANF/monadic emission in `Translate.lean`:** Emit flat CPS/ANF terms directly instead of building nested closures and normalizing them with `dsimp` `partialEval` (also retiring `Carry.lean` complexity).
+4. **Keep `Typed.Exp.denote` + `partialEval` + `Eq.refl` `denote_eq` intact:** As documented in `doc/decisions/elaborator.md`, `Typed.Exp.agrees` in `Millipede/Translate/Sound.lean` derives `f.denote_eq` from a single kernel-checked `Eq.refl` equating `f` to `dsimp`-normalized `Typed.Exp.denote`, reusing the typed interpreter semantics directly. Replacing `partialEval` with direct monadic emission would break definitional `Eq.refl` equality (monad laws hold only propositionally), so `Translate.lean`'s verified `partialEval` architecture stays.
 
 ---
 
 ## Phased roadmap to 1.0
 
-1. **Phase 1 — Edit-verify loop & proof ergonomics (highest ROI):** Sub-structing + frame-rule reasoning (`O(1)` frame lemmas), `ProofTactics` library, `MetaCore/` vs. `MetaSugar/` split, direct ANF translation, `Exp.borrow2` + scoped `with`/cleanup syntax, and actionable `mp def` error messages.
+1. **Phase 1 — Edit-verify loop & proof ergonomics (highest ROI):** Sub-structing + frame-rule reasoning (`O(1)` frame lemmas), `ProofTactics` library, `MetaCore/` vs. `MetaSugar/` split, `Exp.borrow2` + scoped `with`/cleanup syntax, and actionable `mp def` error messages.
 2. **Phase 2 — TCB & end-to-end security:** Extend `CtSound` from Flat through `Lin`/`Opt`/`RegAlloc`/`SelKit` to machine code; isolate `5–8k` LOC `Tcb/` directory; fuzz/cross-check `Target/*/Sem.lean` against QEMU/Sail; shrink `sys.c` and close Windows `CHeadline`.
 3. **Phase 3 — Codegen, stdlib & tooling:** Loop-aware `Backend/Pipeline/` copyprop/regalloc + unified `sizeCost` bounds; expand `Millipede/Lib/` (`Crypto`, `Fs`/`Path`, `Net`/`Poll`, `Utf8`/`Fmt`, `Cli`, `Ty.slots` `Handle`); ship a standalone `millipede` CLI and user manual.
+
+---
+
+## Scheduled 1.0 subagent plans
+
+1. **`Track 1.0-Tactics` (`taskset -c 0-5`, running):**
+   - *Scope:* Expand `Millipede/Meta/ProofTactics.lean` (keeping all syntax/macros strictly inside `Millipede/Meta/` per `doc/decisions.md`) + add `Millipede/Lib/Proof.lean` with curated lemma sets (`mp_slice`, `mp_scalar`, `mp_state`) and composable user tactics (`mp_step`/`mp_vc`, `mp_bytes`, `mp_arith`, `mp_frame`). Add `Millipede/Tests/ProofTactics.lean` and migrate `Millipede/Examples/Lz4/{Lz4DecodeProof,Lz4EncodeProof}.lean` as a dogfood benchmark measuring proof LOC reduction.
+   - *Gate:* `lake build Millipede Millipede.Tests.ProofTactics Millipede.Examples.Lz4`, `test-modularity.sh`, `test-meta-audit.sh`, `audit.sh`.
+
+2. **`Track 1.0-Boundaries` (`research`, running):**
+   - *Scope:* Survey `Millipede/Examples/{Ssh,Wg,Gzip,Lz4}` and `Millipede/Lib/` and produce a concrete module-by-module Abstraction Boundaries Design Proposal (`doc/plans/abstraction_boundaries.md`) specifying exact `model`, `WireCodec`, and `DomainEvent` types, before/after theorem signatures, and payoff estimates for user review.
+
+3. **`Track 1.0-MetaProgram` (Stage D1, `taskset -c 30-35`, running):**
+   - *Scope:* Simplify `Millipede/Meta/Program.lean` (`2,315` lines) by extracting non-meta Core/Link bridge lemmas out of `Meta/` into `Millipede/Link/ProgramBridge.lean` (or `Millipede/Meta/ProgramProofs.lean`), decomposing 696-line `buildProgramBridge` into `<= 120`-line helpers, and auditing `TwoParty`/`MonitorStep`/`GuardCommand`/`Units`/`Quantity` for clean separation from core `Meta/`.
+   - *Gate:* `lake build Millipede Millipede.Tests.Meta Millipede.Examples.Features.MultiUnit`, `test-modularity.sh`, `test-meta-audit.sh`, `test-elab-lib.sh`, `audit.sh`.
+
+4. **`Track 1.0-FrameRule` (`taskset -c 6-11`, queued immediately after `Hygiene-MetaAndLock` lands):**
+   - *Scope:* Replace $O(N^2)$ `@[grind =]` setter lemmas in `Millipede/Meta/Derive.lean` (`structSetters`) with $O(N)$ `T.set_<f>` + `simproc` / disjoint-lens algebra, add generic `Lens` + `Independent` + $O(1)$ frame theorem (`Millipede/Meta/Frame.lean`), wire footprint framing into `Keeps.lean`/`Proofs.lean`, and add `Millipede/Tests/MetaFrame.lean` benchmarking 40-field struct elaboration and proof scaling.
+   - *Gate:* `lake build Millipede Millipede.Tests.MetaFrame Millipede.Tests.Meta`, `test-elab-time.sh`, `test-modularity.sh`, `test-meta-audit.sh`, `audit.sh`.
+
+5. **`Track 1.0-MetaUnify` (Stage D2, queued after `1.0-FrameRule`):**
+   - *Scope:* Unify pure and effectful WP/Hoare plumbing across `Statements.lean`, `Proofs.lean`, `Keeps.lean`, and `Effect.lean`, retiring legacy `keeps` paths.
+
+6. **`Track 1.0-MetaCheckDedup` (Stage D3, queued after `1.0-MetaUnify`):**
+   - *Scope:* Reduce duplicate checking in `Meta/Check.lean` (`1,544` lines) + `Meta/Label.lean` (`1,200` lines) by delegating to span-annotated verified `Compile/{Check,Borrow,LabelCheck}`.

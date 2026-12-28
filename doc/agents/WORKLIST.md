@@ -116,7 +116,18 @@ forwarding).
     `Lib/Crypto/MlDsa.lean`; Section 4 #9; `gate: green` 28/28)
   - **Track Hygiene-MetaAndLock (`taskset -c 0-5`):** split 195-line `elabMpDef`
     (`Meta/Command.lean`), split 149-line `letIn_lock` (`Compile/LabelSoundLock.lean`), and share
-    `structSetterName` across `Meta/{Registry,Derive,Translate,Proofs}` — running
+    `structSetterName` across `Meta/{Registry,Derive,Translate,Proofs}` — gate running (`task-3053`)
+  - **Track 1.0-Tactics (`taskset -c 0-5`):** curated `@[mp_*]` lemma sets, composable user
+    tactics (`Meta/ProofTactics.lean`, `Lib/Proof.lean`), `Tests/ProofTactics.lean`, and `Lz4`
+    dogfood proof migration (`doc/plans/path_to_1_0.md`) — running
+  - **Track 1.0-Boundaries (`research`):** module-by-module Abstraction Boundaries Design Proposal
+    (`doc/plans/abstraction_boundaries.md`) for `Ssh`, `Wg`, `Gzip`/`Lz4`, and `Lib` — running
+  - **Track 1.0-MetaProgram (`taskset -c 30-35`):** Stage D1 — extract non-meta bridge lemmas out
+    of `Meta/Program.lean` (`2,315` lines) and decompose `buildProgramBridge` — running
+  - **Track 1.0-FrameRule (`taskset -c 6-11`, queued behind `task-3053`):** replace $O(N^2)$
+    `@[grind =]` setter lemmas in `Meta/Derive.lean` with $O(N)$ `simproc`/disjoint-lens algebra
+    + generic `Lens` / `Independent` $O(1)$ frame theorem (followed by Stages D2 `1.0-MetaUnify`
+    and D3 `1.0-MetaCheckDedup`)
   - **Track NEXT-SecretArraySliceLen (`0fc43414` -> `70aedeea`):** landed on `main` (fixed public
     array length tracking across whole writes & lending calls in `Compile/Label{Check,Sound*}`,
     `Tests/MetaLabels`; `gate: green` 28/28)
