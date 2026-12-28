@@ -285,7 +285,7 @@ private theorem Ghost.Inv.lt_of_cellAt {g : Ghost} {live : List Nat} {st : State
 
 /-- A new reference pushed as `xn` is covered by its own loan on the place, or by the loan
 that covers the reference it is made through. -/
-public theorem NewRefOk.covered {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
+private theorem NewRefOk.covered {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
     (h : NewRefOk g st n p.targets) {xn : Held} (hs : xn.span = n.span)
     (hex : (g.pushed p).exclusiveAt g.ctx.vars.length xn = n.exclusive) :
     (g.pushed p).covered g.ctx.vars.length xn = true := by
@@ -303,7 +303,7 @@ public theorem NewRefOk.covered {g : Ghost} {st : State} {n : NewRef} {p : Pushe
           by rw [hroot, hexact.root], ht ▸ stepsMatch_append t hsteps, by cases hne : n.exclusive <;> simp_all⟩
 
 /-- A new reference pushed as `xn` conflicts with no live reference without a link. -/
-public theorem NewRefOk.pairs {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
+private theorem NewRefOk.pairs {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
     (h : NewRefOk g st n p.targets) {xn : Held} (hs : xn.span = n.span)
     (hex : (g.pushed p).exclusiveAt g.ctx.vars.length xn = n.exclusive) :
     ∀ b ∈ g.heldAt st,
