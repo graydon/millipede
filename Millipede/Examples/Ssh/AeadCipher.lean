@@ -51,6 +51,8 @@ public abbrev msgKexHybridReply : UInt8 := 31
 monotonically without silent wraparound, and `active` is only set after KEX and cleared on close.
 This is data. -/
 public structure CipherState where
+  /-- KEX key epoch (strictly incremented on `install`) -/
+  epoch : UInt64
   /-- outgoing packet sequence number -/
   sendSeq : UInt64
   /-- incoming packet sequence number -/
@@ -60,37 +62,57 @@ public structure CipherState where
   deriving Data
 
 /-- Transport AEAD symmetric keys (`Secret UInt8`), separated from `CipherState` so sequence
-numbers and `active` remain public under `mp.constantTime true`. This is data. -/
+numbers and `active` remain public under `mp.constantTime true`. Stores both payload AEAD keys
+(`encKey`, `decKey`, `K_2`) and packet-length encryption keys (`encLenKey`, `decLenKey`, `K_1`).
+This is data. -/
 public structure CipherKeys where
-  /-- 32-byte encryption key for outgoing packets -/
+  /-- 32-byte payload encryption key `K_2` for outgoing packets -/
   encKey : Arr (Secret UInt8) 32
-  /-- 32-byte decryption key for incoming packets -/
+  /-- 32-byte payload decryption key `K_2` for incoming packets -/
   decKey : Arr (Secret UInt8) 32
+  /-- 32-byte length encryption key `K_1` for outgoing packets -/
+  encLenKey : Arr (Secret UInt8) 32
+  /-- 32-byte length decryption key `K_1` for incoming packets -/
+  decLenKey : Arr (Secret UInt8) 32
   deriving Data
 
-/-- Valid state transitions of `CipherState` and `CipherKeys` are enforced via `mp guard` ops. -/
-public abbrev CipherState.Step (_a _b : CipherState) : Prop := True
+/-- Valid state transitions of `CipherState`: `epoch` is non-decreasing, and within any active
+epoch, sequence numbers never decrease. -/
+public abbrev CipherState.Step (a b : CipherState) : Prop :=
+  a.epoch.toNat < b.epoch.toNat ∨
+    (a.epoch = b.epoch ∧
+      (b.active = false ∨
+        (a.active = true ∧ a.sendSeq.toNat ≤ b.sendSeq.toNat ∧ a.recvSeq.toNat ≤ b.recvSeq.toNat)))
+
 public abbrev CipherKeys.Step (_a _b : CipherKeys) : Prop := True
 
 /- Initialize `cs` to inactive with zero sequence numbers. -/
 public mp def CipherState.init (cs : &mut CipherState) ensures
-    cs'.active = false ∧ cs'.sendSeq = 0 ∧ cs'.recvSeq = 0 : Unit := do
+    cs'.active = false ∧ cs'.sendSeq = 0 ∧ cs'.recvSeq = 0 ∧ cs'.epoch = cs.epoch : Unit := do
   cs.sendSeq := 0
   cs.recvSeq := 0
   cs.active := false
 
-/- Activate `cs` after KEX; refuses if already active. -/
+/- Activate `cs` after KEX, advance `epoch`, and reset sequence numbers to `0`; refuses if already
+active or if `epoch` reached `sshSeqMax`. -/
 public mp def CipherState.install (cs : &mut CipherState) ensures
-    (result = ok () → cs'.active = true ∧ cs'.sendSeq = cs.sendSeq ∧ cs'.recvSeq = cs.recvSeq) ∧
+    (cs' = cs ∨ (cs.active = false ∧ cs'.active = true ∧ cs'.sendSeq = 0 ∧ cs'.recvSeq = 0 ∧
+      cs'.epoch.toNat = cs.epoch.toNat + 1)) ∧
+    (result = ok () → cs.active = false ∧ cs'.active = true ∧ cs'.sendSeq = 0 ∧ cs'.recvSeq = 0 ∧
+      cs'.epoch.toNat = cs.epoch.toNat + 1) ∧
     (result = err () → cs' = cs) : Result Unit Unit := do
-  if cs.active then
+  if cs.active || cs.epoch ≥ sshSeqMax then
     return err ()
+  cs.epoch := cs.epoch + 1
+  cs.sendSeq := 0
+  cs.recvSeq := 0
   cs.active := true
   return ok ()
 
 /- Advance `cs.sendSeq` without silent wraparound and return the sequence number to use. -/
 public mp def CipherState.nextSendSeq (cs : &mut CipherState) requires cs.active = true ensures
-    cs'.active = cs.active ∧ cs.sendSeq.toNat ≤ cs'.sendSeq.toNat ∧ cs'.recvSeq = cs.recvSeq ∧
+    cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
+    cs.sendSeq.toNat ≤ cs'.sendSeq.toNat ∧ cs'.recvSeq = cs.recvSeq ∧
     (∀ s, result = ok s → s = cs.sendSeq ∧ cs'.sendSeq.toNat = cs.sendSeq.toNat + 1) :
     Result Unit UInt64 := do
   if cs.sendSeq ≥ sshSeqMax then
@@ -101,7 +123,8 @@ public mp def CipherState.nextSendSeq (cs : &mut CipherState) requires cs.active
 
 /- Advance `cs.recvSeq` without silent wraparound and return the sequence number to use. -/
 public mp def CipherState.nextRecvSeq (cs : &mut CipherState) requires cs.active = true ensures
-    cs'.active = cs.active ∧ cs'.sendSeq = cs.sendSeq ∧ cs.recvSeq.toNat ≤ cs'.recvSeq.toNat ∧
+    cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
+    cs'.sendSeq = cs.sendSeq ∧ cs.recvSeq.toNat ≤ cs'.recvSeq.toNat ∧
     (∀ s, result = ok s → s = cs.recvSeq ∧ cs'.recvSeq.toNat = cs.recvSeq.toNat + 1) :
     Result Unit UInt64 := do
   if cs.recvSeq ≥ sshSeqMax then
@@ -112,7 +135,7 @@ public mp def CipherState.nextRecvSeq (cs : &mut CipherState) requires cs.active
 
 /- Deactivate `cs` on connection close or error. -/
 public mp def CipherState.zeroize (cs : &mut CipherState) ensures
-    cs'.active = false ∧ cs'.sendSeq = 0 ∧ cs'.recvSeq = 0 : Unit := do
+    cs'.active = false ∧ cs'.sendSeq = 0 ∧ cs'.recvSeq = 0 ∧ cs'.epoch = cs.epoch : Unit := do
   cs.sendSeq := 0
   cs.recvSeq := 0
   cs.active := false
@@ -120,11 +143,17 @@ public mp def CipherState.zeroize (cs : &mut CipherState) ensures
 /- Initialize `ck` to zeroized keys. -/
 set_option mp.autoProve false in
 public mp def CipherKeys.init (ck : &mut CipherKeys)
-    ensures ∀ i (h : i < 32), ck'.encKey[i] = 0 ∧ ck'.decKey[i] = 0 : Unit := do
+    ensures ∀ i (h : i < 32),
+      ck'.encKey[i] = 0 ∧ ck'.decKey[i] = 0 ∧
+      ck'.encLenKey[i] = 0 ∧ ck'.decLenKey[i] = 0 : Unit := do
   for i in 0...<32 invariant pref _ =>
-      ∀ j (h : j < 32), j < pref.length → ck'.encKey[j] = 0 ∧ ck'.decKey[j] = 0 do
+      ∀ j (h : j < 32), j < pref.length →
+        ck'.encKey[j] = 0 ∧ ck'.decKey[j] = 0 ∧
+        ck'.encLenKey[j] = 0 ∧ ck'.decLenKey[j] = 0 do
     ck.encKey[i] := 0
     ck.decKey[i] := 0
+    ck.encLenKey[i] := 0
+    ck.decLenKey[i] := 0
 
 mp prove CipherKeys.init by
   mp_vcgen
@@ -134,9 +163,9 @@ mp prove CipherKeys.init by
       | intro j hj hl
         obtain ⟨rfl, -⟩ := Range.split_usize hsplit
         simp only [List.length_append, List.length_singleton] at hl
-        rw [Vector.getElem_set, Vector.getElem_set]
+        rw [Vector.getElem_set, Vector.getElem_set, Vector.getElem_set, Vector.getElem_set]
         split
-        · exact ⟨rfl, rfl⟩
+        · exact ⟨rfl, rfl, rfl, rfl⟩
         · exact hinv j hj (by omega)
       | (exfalso; simp_all)
   mp_case loop_exit =>
@@ -145,40 +174,21 @@ mp prove CipherKeys.init by
   all_goals (try simp_all)
   all_goals (have := Range.split_usize ‹_ = _ ++ _ :: _›; omega)
 
-/- Install encryption and decryption keys into `ck`. -/
-public mp def CipherKeys.install (ck : &mut CipherKeys) (ek dk : &Arr (Secret UInt8) 32) :
-    Unit := do
+/- Install encryption and decryption keys (`K_2` and `K_1`) into `ck`. -/
+public mp def CipherKeys.install (ck : &mut CipherKeys)
+    (ek dk elk dlk : &Arr (Secret UInt8) 32) : Unit := do
   for i in 0...<32 do
     ck.encKey[i] := ek[i]
     ck.decKey[i] := dk[i]
+    ck.encLenKey[i] := elk[i]
+    ck.decLenKey[i] := dlk[i]
 
-/- Zeroize both AEAD keys in `ck` on connection close or error. -/
-set_option mp.autoProve false in
+/- Zeroize all AEAD keys in `ck` on connection close or error by calling `CipherKeys.init`. -/
 public mp def CipherKeys.zeroize (ck : &mut CipherKeys)
-    ensures ∀ i (h : i < 32), ck'.encKey[i] = 0 ∧ ck'.decKey[i] = 0 : Unit := do
-  for i in 0...<32 invariant pref _ =>
-      ∀ j (h : j < 32), j < pref.length → ck'.encKey[j] = 0 ∧ ck'.decKey[j] = 0 do
-    ck.encKey[i] := 0
-    ck.decKey[i] := 0
-
-mp prove CipherKeys.zeroize by
-  mp_vcgen
-  mp_case loop_entry => simp_all
-  mp_case loop_step =>
-    first
-      | intro j hj hl
-        obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-        simp only [List.length_append, List.length_singleton] at hl
-        rw [Vector.getElem_set, Vector.getElem_set]
-        split
-        · exact ⟨rfl, rfl⟩
-        · exact hinv j hj (by omega)
-      | (exfalso; simp_all)
-  mp_case loop_exit =>
-    simp only [CipherKeys.zeroize.Post, length_range_usize] at *
-    exact fun j hj => hinv j hj hj
-  all_goals (try simp_all)
-  all_goals (have := Range.split_usize ‹_ = _ ++ _ :: _›; omega)
+    ensures ∀ i (h : i < 32),
+      ck'.encKey[i] = 0 ∧ ck'.decKey[i] = 0 ∧
+      ck'.encLenKey[i] = 0 ∧ ck'.decLenKey[i] = 0 : Unit := do
+  CipherKeys.init (&mut ck)
 
 /- Construct `CipherKeys` by widening 32-byte encryption and decryption key buffers. -/
 public mp def CipherKeys.fromBytes (encBytes decBytes : &Arr UInt8 32) : CipherKeys := do
@@ -187,7 +197,7 @@ public mp def CipherKeys.fromBytes (encBytes decBytes : &Arr UInt8 32) : CipherK
   for i in 0...<32 do
     ek[i] := encBytes[i]
     dk[i] := decBytes[i]
-  return ⟨ek, dk⟩
+  return ⟨ek, dk, ek, dk⟩
 
 mp guard CipherState
   ops [CipherState.init, CipherState.install, CipherState.nextSendSeq, CipherState.nextRecvSeq,
@@ -318,85 +328,95 @@ mp prove sshAeadKey by
   all_goals (have := Range.split_usize ‹_ = _ ++ _ :: _›; omega)
 
 set_option mp.autoProve false in
+mp def sshNonceOfDir (isBE : Bool) (seq : UInt64) (out : &mut Arr LE4 3)
+    ensures Rfc8439.fieldBytes out' = (if isBE then sshNonceNatsBE seq else sshNonceNats seq) :
+    Unit := do
+  out[0] := ⟨#v[0, 0, 0, 0]⟩
+  if isBE then
+    out[1] := ⟨#v[((seq >>> 56) % 256).toUInt8, ((seq >>> 48) % 256).toUInt8,
+      ((seq >>> 40) % 256).toUInt8, ((seq >>> 32) % 256).toUInt8]⟩
+    out[2] := ⟨#v[((seq >>> 24) % 256).toUInt8, ((seq >>> 16) % 256).toUInt8,
+      ((seq >>> 8) % 256).toUInt8, (seq % 256).toUInt8]⟩
+  else
+    out[1] := ⟨#v[(seq % 256).toUInt8, ((seq >>> 8) % 256).toUInt8,
+      ((seq >>> 16) % 256).toUInt8, ((seq >>> 24) % 256).toUInt8]⟩
+    out[2] := ⟨#v[((seq >>> 32) % 256).toUInt8, ((seq >>> 40) % 256).toUInt8,
+      ((seq >>> 48) % 256).toUInt8, ((seq >>> 56) % 256).toUInt8]⟩
+
+mp prove sshNonceOfDir by
+  mp_vcgen
+  mp_case post.then =>
+    simp only [sshNonceOfDir.Post, Rfc8439.fieldBytes, sshNonceNatsBE, Vector.toList_set]
+    have hmod : ∀ x : UInt64, (x % 256).toUInt8.toNat = x.toNat % 256 := by
+      intro x
+      change (UInt8.ofNat (x % 256).toNat).toNat = x.toNat % 256
+      rw [UInt8.toNat_ofNat', UInt64.toNat_mod]
+      exact Nat.mod_eq_of_lt (Nat.mod_lt _ (by decide))
+    have hshr : ∀ (k : UInt64), k.toNat < 64 →
+        ((seq >>> k) % 256).toUInt8.toNat = (seq.toNat >>> k.toNat) % 256 := by
+      intro k hk
+      rw [hmod, UInt64.toNat_shiftRight, Nat.mod_eq_of_lt hk]
+    have hout : out.toList = [out[0], out[1], out[2]] := by
+      apply List.ext_getElem (by simp)
+      intro i hi _
+      simp only [Vector.length_toList] at hi
+      match i with
+      | 0 => simp | 1 => simp | 2 => simp
+      | n + 3 => exact absurd hi (Nat.not_lt_of_ge (Nat.le_add_left 3 n))
+    rw [hout]
+    simp only [List.set, List.map_cons, List.map_nil, Vector.toList_mk,
+      List.flatten_cons, List.flatten_nil, List.append_nil]
+    rw [hshr 8 (by decide), hshr 16 (by decide), hshr 24 (by decide),
+      hshr 32 (by decide), hshr 40 (by decide), hshr 48 (by decide), hshr 56 (by decide), hmod]
+    simp_all [UInt64.reduceToNat]
+  mp_case post.else =>
+    simp only [sshNonceOfDir.Post, Rfc8439.fieldBytes, sshNonceNats, Vector.toList_set]
+    have hmod : ∀ x : UInt64, (x % 256).toUInt8.toNat = x.toNat % 256 := by
+      intro x
+      change (UInt8.ofNat (x % 256).toNat).toNat = x.toNat % 256
+      rw [UInt8.toNat_ofNat', UInt64.toNat_mod]
+      exact Nat.mod_eq_of_lt (Nat.mod_lt _ (by decide))
+    have hshr : ∀ (k : UInt64), k.toNat < 64 →
+        ((seq >>> k) % 256).toUInt8.toNat = (seq.toNat >>> k.toNat) % 256 := by
+      intro k hk
+      rw [hmod, UInt64.toNat_shiftRight, Nat.mod_eq_of_lt hk]
+    have hout : out.toList = [out[0], out[1], out[2]] := by
+      apply List.ext_getElem (by simp)
+      intro i hi _
+      simp only [Vector.length_toList] at hi
+      match i with
+      | 0 => simp | 1 => simp | 2 => simp
+      | n + 3 => exact absurd hi (Nat.not_lt_of_ge (Nat.le_add_left 3 n))
+    rw [hout]
+    simp only [List.set, List.map_cons, List.map_nil, Vector.toList_mk,
+      List.flatten_cons, List.flatten_nil, List.append_nil]
+    rw [hshr 8 (by decide), hshr 16 (by decide), hshr 24 (by decide),
+      hshr 32 (by decide), hshr 40 (by decide), hshr 48 (by decide), hshr 56 (by decide), hmod]
+    simp_all [UInt64.reduceToNat]
+  all_goals try (exfalso; simp only [Scalar.toNat_u64, UInt64.toNat_mod, UInt64.reduceToNat] at *; decide)
+  all_goals try (
+    exfalso
+    simp only [Scalar.toNat_u64, UInt64.toNat_mod, UInt64.toNat_shiftRight, UInt64.reduceToNat] at *
+    have hlt := fun n : Nat => Nat.mod_lt n (by decide : 0 < 256)
+    have := hlt seq.toNat
+    have := hlt (seq.toNat >>> 8)
+    have := hlt (seq.toNat >>> 16)
+    have := hlt (seq.toNat >>> 24)
+    have := hlt (seq.toNat >>> 32)
+    have := hlt (seq.toNat >>> 40)
+    have := hlt (seq.toNat >>> 48)
+    have := hlt (seq.toNat >>> 56)
+    omega)
+  all_goals (exfalso; omega)
+
 mp def sshNonceOf (seq : UInt64) (out : &mut Arr LE4 3)
     ensures Rfc8439.fieldBytes out' = sshNonceNats seq : Unit := do
-  out[0] := ⟨#v[0, 0, 0, 0]⟩
-  out[1] := ⟨#v[(seq % 256).toUInt8, ((seq >>> 8) % 256).toUInt8,
-    ((seq >>> 16) % 256).toUInt8, ((seq >>> 24) % 256).toUInt8]⟩
-  out[2] := ⟨#v[((seq >>> 32) % 256).toUInt8, ((seq >>> 40) % 256).toUInt8,
-    ((seq >>> 48) % 256).toUInt8, ((seq >>> 56) % 256).toUInt8]⟩
-
-mp prove sshNonceOf by
-  mp_vcgen
-  mp_case post =>
-    simp only [sshNonceOf.Post, Rfc8439.fieldBytes, sshNonceNats, Vector.toList_set]
-    have hmod : ∀ x : UInt64, (x % 256).toUInt8.toNat = x.toNat % 256 := by
-      intro x
-      change (UInt8.ofNat (x % 256).toNat).toNat = x.toNat % 256
-      rw [UInt8.toNat_ofNat', UInt64.toNat_mod]
-      exact Nat.mod_eq_of_lt (Nat.mod_lt _ (by decide))
-    have hshr : ∀ (k : UInt64), k.toNat < 64 →
-        ((seq >>> k) % 256).toUInt8.toNat = (seq.toNat >>> k.toNat) % 256 := by
-      intro k hk
-      rw [hmod, UInt64.toNat_shiftRight, Nat.mod_eq_of_lt hk]
-    have hout : out.toList = [out[0], out[1], out[2]] := by
-      apply List.ext_getElem (by simp)
-      intro i hi _
-      simp only [Vector.length_toList] at hi
-      match i with
-      | 0 => simp | 1 => simp | 2 => simp | n + 3 => exact absurd hi (Nat.not_lt_of_ge (Nat.le_add_left 3 n))
-    rw [hout]
-    simp only [List.set, List.map_cons, List.map_nil, Vector.toList_mk,
-      List.flatten_cons, List.flatten_nil, List.append_nil]
-    rw [hshr 8 (by decide), hshr 16 (by decide), hshr 24 (by decide),
-      hshr 32 (by decide), hshr 40 (by decide), hshr 48 (by decide), hshr 56 (by decide), hmod]
-    simp [UInt64.reduceToNat]
-  all_goals try decide
-  all_goals try (simp only [Scalar.toNat_u64]; decide)
-  all_goals try (rw [UInt64.toNat_mod]; exact Nat.lt_of_lt_of_le (Nat.mod_lt _ (by decide)) (by decide))
-  all_goals try (exfalso; simp_all [Scalar.toNat_u64, UInt64.toNat_mod, UInt64.reduceToNat])
-  all_goals (exact absurd (Nat.mod_lt _ (by decide : 0 < 256)) (Nat.not_lt_of_ge ‹_›))
+  sshNonceOfDir false seq (&mut out)
 
 /- Construct OpenSSH big-endian sequence nonce (`0^4 || BE64(seq)`) in `out`. -/
-set_option mp.autoProve false in
 mp def sshNonceOfBE (seq : UInt64) (out : &mut Arr LE4 3)
     ensures Rfc8439.fieldBytes out' = sshNonceNatsBE seq : Unit := do
-  out[0] := ⟨#v[0, 0, 0, 0]⟩
-  out[1] := ⟨#v[((seq >>> 56) % 256).toUInt8, ((seq >>> 48) % 256).toUInt8,
-    ((seq >>> 40) % 256).toUInt8, ((seq >>> 32) % 256).toUInt8]⟩
-  out[2] := ⟨#v[((seq >>> 24) % 256).toUInt8, ((seq >>> 16) % 256).toUInt8,
-    ((seq >>> 8) % 256).toUInt8, (seq % 256).toUInt8]⟩
-
-mp prove sshNonceOfBE by
-  mp_vcgen
-  mp_case post =>
-    simp only [sshNonceOfBE.Post, Rfc8439.fieldBytes, sshNonceNatsBE, Vector.toList_set]
-    have hmod : ∀ x : UInt64, (x % 256).toUInt8.toNat = x.toNat % 256 := by
-      intro x
-      change (UInt8.ofNat (x % 256).toNat).toNat = x.toNat % 256
-      rw [UInt8.toNat_ofNat', UInt64.toNat_mod]
-      exact Nat.mod_eq_of_lt (Nat.mod_lt _ (by decide))
-    have hshr : ∀ (k : UInt64), k.toNat < 64 →
-        ((seq >>> k) % 256).toUInt8.toNat = (seq.toNat >>> k.toNat) % 256 := by
-      intro k hk
-      rw [hmod, UInt64.toNat_shiftRight, Nat.mod_eq_of_lt hk]
-    have hout : out.toList = [out[0], out[1], out[2]] := by
-      apply List.ext_getElem (by simp)
-      intro i hi _
-      simp only [Vector.length_toList] at hi
-      match i with
-      | 0 => simp | 1 => simp | 2 => simp | n + 3 => exact absurd hi (Nat.not_lt_of_ge (Nat.le_add_left 3 n))
-    rw [hout]
-    simp only [List.set, List.map_cons, List.map_nil, Vector.toList_mk,
-      List.flatten_cons, List.flatten_nil, List.append_nil]
-    rw [hshr 8 (by decide), hshr 16 (by decide), hshr 24 (by decide),
-      hshr 32 (by decide), hshr 40 (by decide), hshr 48 (by decide), hshr 56 (by decide), hmod]
-    simp [UInt64.reduceToNat]
-  all_goals try decide
-  all_goals try (simp only [Scalar.toNat_u64]; decide)
-  all_goals try (rw [UInt64.toNat_mod]; exact Nat.lt_of_lt_of_le (Nat.mod_lt _ (by decide)) (by decide))
-  all_goals try (exfalso; simp_all [Scalar.toNat_u64, UInt64.toNat_mod, UInt64.reduceToNat])
-  all_goals (exact absurd (Nat.mod_lt _ (by decide : 0 < 256)) (Nat.not_lt_of_ge ‹_›))
+  sshNonceOfDir true seq (&mut out)
 
 set_option mp.autoProve false in
 mp def widenSlice2048 (src : &[UInt8]) (dst : &mut Arr (Secret UInt8) 2048)
@@ -489,7 +509,7 @@ mp prove copyArr32 by
   all_goals (try simp_all)
   all_goals (have := Range.split_usize ‹_ = _ ++ _ :: _›; omega)
 
-mp def widenSlice512 (src : &[UInt8]) (dst : &mut Arr (Secret UInt8) 512)
+public mp def widenSlice512 (src : &[UInt8]) (dst : &mut Arr (Secret UInt8) 512)
     requires src.len ≤ 512 : Unit := do
   for i in 0...<min src.len 512 do
     let b : Secret UInt8 := src[i]
@@ -536,14 +556,15 @@ mp prove sshChaChaCryptLength by
   }
   all_goals first | trivial | omega
 
-/- Seal `pt` with `aad` under `key` and `seq` into `out` (`pt.len + 16` bytes), using `ptSec`
-as the secret plaintext staging buffer. Exposes `Rfc8439.aeadSeal` from `Aead.aeadSeal.Post`. -/
+/- Seal `pt` with `aad` under `key` and big-endian `seq` into `out` (`pt.len + 16` bytes),
+using `ptSec` as the secret plaintext staging buffer. Exposes `Rfc8439.aeadSeal` from
+`Aead.aeadSeal.Post`. -/
 set_option mp.autoProve false in
 public mp def sshAeadSeal (key : &Arr (Secret UInt8) 32) (seq : UInt64) (aad : &[UInt8])
     (pt : &[UInt8]) (ptSec : &mut Arr (Secret UInt8) 2048) (out : &mut [UInt8]) ensures
     (∀ n, result = ok n → n = pt.len + 16 ∧
       (out'.toList.map UInt8.toNat).take n =
-        Rfc8439.aeadSeal (sshKeyNats key) (sshNonceNats seq)
+        Rfc8439.aeadSeal (sshKeyNats key) (sshNonceNatsBE seq)
           (aad.toList.map UInt8.toNat) (pt.toList.map UInt8.toNat)) :
     Result Unit usize := do
   if pt.len > 2048 then
@@ -556,7 +577,7 @@ public mp def sshAeadSeal (key : &Arr (Secret UInt8) 32) (seq : UInt64) (aad : &
     ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
   sshAeadKey (&key) (&mut kw)
   let mut nonce : Arr LE4 3 := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
-  sshNonceOf seq (&mut nonce)
+  sshNonceOfBE seq (&mut nonce)
   widenSlice2048 pt (&mut ptSec)
   match aeadSeal (&kw) (&nonce) aad (&ptSec[0...<pt.len]) out with
   | err _ => return err ()
@@ -568,7 +589,7 @@ mp prove sshAeadSeal by
   all_goals try have := pt.bounded
   all_goals try have := aad.bounded
   all_goals
-    simp only [sshAeadSeal.Pre, sshAeadSeal.Post, sshAeadKey.Pre, sshNonceOf.Pre,
+    simp only [sshAeadSeal.Pre, sshAeadSeal.Post, sshAeadKey.Pre, sshNonceOfBE.Pre,
       widenSlice2048.Pre, aeadSeal.Pre, Slice.len, Slice.toList_ofVector,
       Vector.length_toList, Scalar.toNat_usize, Scalar.bound_usize, sizeMax, decide_eq_true_eq,
       true_and, and_self, ↓reduceIte, Nat.sub_zero] at *
@@ -589,14 +610,14 @@ mp prove sshAeadSeal by
     rename_i h_pt_eq h_aad_eq hif _ hx
     have h_aeadSeal := ‹aeadSeal.Post _ _ _ _ _ _ _›
     have h_sshAeadKey := ‹sshAeadKey.Post _ _ _ _›
-    have h_sshNonceOf := ‹sshNonceOf.Post _ _ _ _›
+    have h_sshNonceOfBE := ‹sshNonceOfBE.Post _ _ _ _›
     have h_widenSlice2048 := ‹widenSlice2048.Post _ _ _ _›
     obtain ⟨hnEq, hseal⟩ := h_aeadSeal _ ‹_ = ok _›
     refine ⟨?_, ?_⟩
     · split at hif <;> have hlen := congrArg List.length hif <;>
         simp only [Vector.length_toList, List.length_take, List.length_drop, Nat.sub_zero,
           Slice.len] at hlen hnEq ⊢ <;> omega
-    · rw [hx, hseal, h_sshAeadKey, h_sshNonceOf]
+    · rw [hx, hseal, h_sshAeadKey, h_sshNonceOfBE]
       congr 1
       · rw [h_aad_eq]; simp
       · have hx2len := congrArg List.length h_pt_eq
@@ -611,19 +632,19 @@ mp prove sshAeadSeal by
           have := h_widenSlice2048 i ⟨by simpa [Slice.len, hx2len] using hi2, by omega⟩
           split at hif <;> simp_all [declassify]
 
-/- Open `ct` and 16-byte `tag` with `aad` under `key` and `seq` into `out` (`ct.len` bytes),
-using `ptSec` as the secret plaintext staging buffer. Exposes `Rfc8439.aeadOpen` from
-`Aead.aeadOpen.Post`. -/
+/- Open `ct` and 16-byte `tag` with `aad` under `key` and big-endian `seq` into `out`
+(`ct.len` bytes), using `ptSec` as the secret plaintext staging buffer. Exposes
+`Rfc8439.aeadOpen` from `Aead.aeadOpen.Post`. -/
 set_option mp.autoProve false in
 public mp def sshAeadOpen (key : &Arr (Secret UInt8) 32) (seq : UInt64) (aad : &[UInt8])
     (ct : &[UInt8]) (tag : &[UInt8]) (ptSec : &mut Arr (Secret UInt8) 2048)
     (out : &mut [UInt8]) ensures
     (∀ n, result = ok n → n = ct.len ∧
-      Rfc8439.aeadOpen (sshKeyNats key) (sshNonceNats seq)
+      Rfc8439.aeadOpen (sshKeyNats key) (sshNonceNatsBE seq)
         (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)
         (tag.toList.map UInt8.toNat) = some ((out'.toList.map UInt8.toNat).take n)) ∧
     (result = err () → ct.len > 2048 ∨ aad.len > 256 ∨ tag.len ≠ 16 ∨ out.len < ct.len ∨
-      Rfc8439.aeadOpen (sshKeyNats key) (sshNonceNats seq)
+      Rfc8439.aeadOpen (sshKeyNats key) (sshNonceNatsBE seq)
         (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)
         (tag.toList.map UInt8.toNat) = none) :
     Result Unit usize := do
@@ -639,7 +660,7 @@ public mp def sshAeadOpen (key : &Arr (Secret UInt8) 32) (seq : UInt64) (aad : &
     ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
   sshAeadKey (&key) (&mut kw)
   let mut nonce : Arr LE4 3 := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
-  sshNonceOf seq (&mut nonce)
+  sshNonceOfBE seq (&mut nonce)
   match aeadOpen (&kw) (&nonce) aad ct tag (&mut ptSec[0...<ct.len]) with
   | err _ => return err ()
   | ok n =>
@@ -653,7 +674,7 @@ mp prove sshAeadOpen by
   all_goals try have := aad.bounded
   all_goals try have := tag.bounded
   all_goals
-    simp only [sshAeadOpen.Pre, sshAeadOpen.Post, sshAeadKey.Pre, sshNonceOf.Pre,
+    simp only [sshAeadOpen.Pre, sshAeadOpen.Post, sshAeadKey.Pre, sshNonceOfBE.Pre,
       declassifySlice2048.Pre, aeadOpen.Pre, Slice.len, Slice.toList_ofVector,
       Vector.length_toList, sizeMax, bne_iff_ne, ne_eq,
       decide_eq_true_eq, true_and, and_self, ↓reduceIte, Nat.sub_zero] at *
@@ -681,7 +702,7 @@ mp prove sshAeadOpen by
     rename_i h_aad_eq h_ct_eq h_tag_eq _ hif2 h_out_eq hx
     have h_aeadOpen := ‹aeadOpen.Post _ _ _ _ _ _ _ _›
     have h_sshAeadKey := ‹sshAeadKey.Post _ _ _ _›
-    have h_sshNonceOf := ‹sshNonceOf.Post _ _ _ _›
+    have h_sshNonceOfBE := ‹sshNonceOfBE.Post _ _ _ _›
     have h_declassifySlice2048 := ‹declassifySlice2048.Post _ _ _ _ _›
     refine ⟨fun n hn => ?_, fun h => by cases h⟩
     cases hn
@@ -691,7 +712,7 @@ mp prove sshAeadOpen by
     have hnout := hnEq.trans (by simpa [Slice.len] using hctlen)
     have houtlen := congrArg List.length h_out_eq
     simp only [Vector.length_toList] at houtlen
-    rw [h_sshAeadKey, h_sshNonceOf, h_aad_eq, h_ct_eq, h_tag_eq] at hopen
+    rw [h_sshAeadKey, h_sshNonceOfBE, h_aad_eq, h_ct_eq, h_tag_eq] at hopen
     try simp only [Slice.toList_toVector] at hopen
     refine ⟨hnout, ?_⟩
     rw [hopen]
@@ -732,9 +753,9 @@ mp prove sshAeadOpen by
     refine ⟨(fun _ hn => nomatch hn), fun _ => ?_⟩
     have h_aeadOpen := ‹aeadOpen.Post _ _ _ _ _ _ _ _›
     have h_sshAeadKey := ‹sshAeadKey.Post _ _ _ _›
-    have h_sshNonceOf := ‹sshNonceOf.Post _ _ _ _›
+    have h_sshNonceOfBE := ‹sshNonceOfBE.Post _ _ _ _›
     have herr := h_aeadOpen.1.2 ‹_ = err _›
-    rw [h_sshAeadKey, h_sshNonceOf, h_aad_eq, h_ct_eq, h_tag_eq] at herr
+    rw [h_sshAeadKey, h_sshNonceOfBE, h_aad_eq, h_ct_eq, h_tag_eq] at herr
     try simp only [Slice.toList_toVector] at herr
     have hctlen := congrArg List.length h_ct_eq
     simp only [Vector.length_toList] at hctlen
@@ -754,59 +775,75 @@ mp prove sshAeadOpen by
 
 /-! ## Secret array release / widen and signature blob codecs -/
 
+/- Release up to 64 public bytes from `Secret UInt8` slice `src` to `dst`. -/
+set_option mp.autoProve false in
+public mp def releaseSlice (src : &[Secret UInt8]) (dst : &mut [UInt8])
+    requires src.len = dst.len ∧ dst.len ≤ 64
+    ensures ∀ j, j < dst.len → dst'[j]! = declassify src[j]! : Unit := do
+  for i in 0...<min src.len 64 invariant pref _ =>
+      ∀ j, j < dst.len → j < pref.length → dst'[j]! = declassify src[j]! do
+    dst[i] := declassify src[i]
+
+mp prove releaseSlice by
+  mp_vcgen
+  all_goals try have := dst.bounded
+  all_goals try have := src.bounded
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals simp only [releaseSlice.Pre, releaseSlice.Post, Slice.len, sizeMax,
+    length_range_usize, decide_eq_true_eq] at *
+  all_goals try omega
+  mp_case loop_entry => simp_all
+  mp_case loop_step =>
+    first
+      | (intro j hj hl
+         simp only [List.length_append, List.length_singleton] at hl
+         rw [getElem!_pos _ _ (by omega), Vector.getElem_set]
+         split
+         · subst_vars; rw [getElem!_pos _ _ (by omega)]; rfl
+         · have hp := hinv j hj (by omega)
+           rw [getElem!_pos _ _ (by omega)] at hp
+           exact hp)
+      | (intro j hj _; exact hinv j hj (by omega))
+      | (exfalso; simp_all; omega)
+  mp_case loop_exit =>
+    intro j hj
+    exact hinv j hj (by omega)
+
 /- Release a 32-byte public digest or signature from `Secret UInt8` to `UInt8`. -/
 set_option mp.autoProve false in
 public mp def releaseArr32 (src : &Arr (Secret UInt8) 32) (dst : &mut Arr UInt8 32)
     ensures ∀ j (h : j < 32), dst'[j] = declassify src[j] : Unit := do
-  for i in 0...<32 invariant pref _ =>
-      ∀ j (h : j < 32), j < pref.length → dst'[j] = declassify src[j] do
-    dst[i] := declassify src[i]
+  releaseSlice (&src[0...<32]) (&mut dst[0...<32])
 
 mp prove releaseArr32 by
   mp_vcgen
-  mp_case loop_entry => simp_all
-  mp_case loop_step =>
-    first
-      | intro j hj hl
-        obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-        simp only [List.length_append, List.length_singleton] at hl
-        rw [Vector.getElem_set]
-        split
-        · subst_vars; rfl
-        · exact hinv j hj (by omega)
-      | (exfalso; simp_all)
-  mp_case loop_exit =>
-    simp only [releaseArr32.Post, length_range_usize] at *
-    exact fun j hj => hinv j hj hj
-  all_goals (try simp_all)
-  all_goals (have := Range.split_usize ‹_ = _ ++ _ :: _›; omega)
+  all_goals try have := sizeMax_eq
+  all_goals try simp_all [releaseArr32.Post, releaseSlice.Pre, releaseSlice.Post, Slice.len, getElem!_pos]
+  all_goals try omega
+  mp_case post =>
+    intro j hj
+    have ha := congrArg (fun l : List UInt8 => l[j]!) ‹a.toList = _›
+    rw [getElem!_pos _ _ (by simp; omega), getElem!_pos _ _ (by simp_all)] at ha
+    simp only [Vector.getElem_toList] at ha
+    exact ha.trans (h_releaseSlice j hj)
 
 /- Release a 64-byte Ed25519 signature from `Secret UInt8` to `UInt8`. -/
 set_option mp.autoProve false in
 public mp def releaseArr64 (src : &Arr (Secret UInt8) 64) (dst : &mut Arr UInt8 64)
     ensures ∀ j (h : j < 64), dst'[j] = declassify src[j] : Unit := do
-  for i in 0...<64 invariant pref _ =>
-      ∀ j (h : j < 64), j < pref.length → dst'[j] = declassify src[j] do
-    dst[i] := declassify src[i]
+  releaseSlice (&src[0...<64]) (&mut dst[0...<64])
 
 mp prove releaseArr64 by
   mp_vcgen
-  mp_case loop_entry => simp_all
-  mp_case loop_step =>
-    first
-      | intro j hj hl
-        obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-        simp only [List.length_append, List.length_singleton] at hl
-        rw [Vector.getElem_set]
-        split
-        · subst_vars; rfl
-        · exact hinv j hj (by omega)
-      | (exfalso; simp_all)
-  mp_case loop_exit =>
-    simp only [releaseArr64.Post, length_range_usize] at *
-    exact fun j hj => hinv j hj hj
-  all_goals (try simp_all)
-  all_goals (have := Range.split_usize ‹_ = _ ++ _ :: _›; omega)
+  all_goals try have := sizeMax_eq
+  all_goals try simp_all [releaseArr64.Post, releaseSlice.Pre, releaseSlice.Post, Slice.len, getElem!_pos]
+  all_goals try omega
+  mp_case post =>
+    intro j hj
+    have ha := congrArg (fun l : List UInt8 => l[j]!) ‹a.toList = _›
+    rw [getElem!_pos _ _ (by simp; omega), getElem!_pos _ _ (by simp_all)] at ha
+    simp only [Vector.getElem_toList] at ha
+    exact ha.trans (h_releaseSlice j hj)
 
 /- Encode an `ssh-ed25519` signature blob (`string "ssh-ed25519" || string sig`). -/
 set_option mp.autoProve false in
@@ -856,7 +893,7 @@ public mp def decodeEd25519SigBlob (blob : &[UInt8]) (sigOut : &mut Arr UInt8 64
   if blob[1] != 0 then return err ()
   if blob[2] != 0 then return err ()
   if blob[3] != 11 then return err ()
-  let tag : Arr UInt8 11 := #v[115, 115, 104, 45, 101, 100, 50, 53, 53, 49, 57]
+  let tag := &"ssh-ed25519"
   let mut tagOk := true
   for i in 0...<11 invariant _ _ => True do
     if blob[4 + i] != tag[i] then

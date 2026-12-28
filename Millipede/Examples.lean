@@ -26,3 +26,4 @@ public import Millipede.Examples.Ssh.Keys
 public import Millipede.Examples.Ssh.Session
 public import Millipede.Examples.Ssh.SshServer
 public import Millipede.Examples.Ssh.SshClient
+public import Millipede.Examples.Ssh.Theorems

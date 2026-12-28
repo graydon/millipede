@@ -2588,17 +2588,23 @@ and `uint64` offsets. -/
 public structure HandleTable where
   active : Arr Bool 16
   isDir : Arr Bool 16
+  canRead : Arr Bool 16
+  canWrite : Arr Bool 16
   offsets : Arr UInt64 16
   deriving Data
 
 public mp def HandleTable.reset (t : &mut HandleTable) ensures
-  (∀ i < maxHandles, t'.active[i]! = false ∧ t'.isDir[i]! = false ∧ t'.offsets[i]! = 0) : Unit := do
+  (∀ i < maxHandles, t'.active[i]! = false ∧ t'.isDir[i]! = false ∧
+    t'.canRead[i]! = false ∧ t'.canWrite[i]! = false ∧ t'.offsets[i]! = 0) : Unit := do
   for i in 0...<16
       invariant pref _ =>
       (∀ j : Nat,
-        j < pref.length → t'.active[j]! = false ∧ t'.isDir[j]! = false ∧ t'.offsets[j]! = 0) do
+        j < pref.length → t'.active[j]! = false ∧ t'.isDir[j]! = false ∧
+          t'.canRead[j]! = false ∧ t'.canWrite[j]! = false ∧ t'.offsets[j]! = 0) do
     t.active[i] := false
     t.isDir[i] := false
+    t.canRead[i] := false
+    t.canWrite[i] := false
     t.offsets[i] := 0
 
 mp prove HandleTable.reset by
@@ -2610,20 +2616,30 @@ mp prove HandleTable.reset by
     try (
         intro j hj
         rw [getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega),
-          Vector.getElem_set, Vector.getElem_set, Vector.getElem_set]
+          getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega),
+          Vector.getElem_set, Vector.getElem_set, Vector.getElem_set, Vector.getElem_set,
+          Vector.getElem_set]
         by_cases heq : pref.length = j
         · simp [heq]
         · have hpre := hinv j (by omega)
           rw [getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega),
+            getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega),
             getElem!_pos _ _ (by omega)] at hpre
           simpa [heq] using hpre)
 
-public mp def HandleTable.alloc (t : &mut HandleTable) (dir : Bool) (ok : &mut Bool) ensures
+public mp def HandleTable.allocMode (t : &mut HandleTable) (dir : Bool) (rwMode : UInt8)
+  (ok : &mut Bool) ensures
   (ok' = true →
     result < maxHandles ∧
       t.active[result]! = false ∧
-      t'.active[result]! = true ∧ t'.isDir[result]! = dir ∧ t'.offsets[result]! = 0) :
+      t'.active[result]! = true ∧ t'.isDir[result]! = dir ∧
+      (rwMode = 1 → t'.canRead[result]! = true ∧ t'.canWrite[result]! = false) ∧
+      (rwMode = 2 → t'.canRead[result]! = false ∧ t'.canWrite[result]! = true) ∧
+      (rwMode = 3 → t'.canRead[result]! = true ∧ t'.canWrite[result]! = true) ∧
+      t'.offsets[result]! = 0) :
   UInt32 := do
+  let rd := rwMode != 2
+  let wr := rwMode != 1
   let mut found := false
   let mut slot : UInt32 := 0
   for i in 0...<16
@@ -2633,27 +2649,31 @@ public mp def HandleTable.alloc (t : &mut HandleTable) (dir : Bool) (ok : &mut B
           slot'.toNat < 16 ∧
             t.active[slot'.toNat]! = false ∧
             t'.active[slot'.toNat]! = true ∧
-            t'.isDir[slot'.toNat]! = dir ∧ t'.offsets[slot'.toNat]! = 0) do
+            t'.isDir[slot'.toNat]! = dir ∧
+            t'.canRead[slot'.toNat]! = rd ∧ t'.canWrite[slot'.toNat]! = wr ∧
+            t'.offsets[slot'.toNat]! = 0) do
     if !found && !t.active[i] then
       found := true
       slot := i.toUInt32
       t.active[i] := true
       t.isDir[i] := dir
+      t.canRead[i] := rd
+      t.canWrite[i] := wr
       t.offsets[i] := 0
   ok := found
   return slot
 
-mp prove HandleTable.alloc by
+mp prove HandleTable.allocMode by
   mp_vcgen
   all_goals (try have := Range.split_usize hsplit)
-  all_goals simp_all [HandleTable.alloc.Pre, HandleTable.alloc.Post, Range.toList]
+  all_goals simp_all [HandleTable.allocMode.Pre, HandleTable.allocMode.Post, Range.toList]
   all_goals try omega
   all_goals
     try (
         have hlt : pref.length < 4294967296 := by omega
         simp only [Nat.mod_eq_of_lt hlt]
         rw [getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega),
-          getElem!_pos _ _ (by omega)]
+          getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega)]
         simp_all
         omega)
   all_goals
@@ -2662,19 +2682,38 @@ mp prove HandleTable.alloc by
         have hh := hinv.2 hok
         have _ := hh.1
         rw [getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega),
-          getElem!_pos _ _ (by omega)] at hh
-        simp_all)
+          getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega)] at hh
+        simp_all
+        refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩ <;>
+          (have h' : rwMode = _ := UInt8.ofNat_toNat ▸ congrArg UInt8.ofNat h; rw [h']; decide))
   all_goals
     try (
         have _ := hinv.1
         rw [getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega),
-          getElem!_pos _ _ (by omega)] at hinv
+          getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega)] at hinv
         simp_all)
+
+public mp def HandleTable.alloc (t : &mut HandleTable) (dir : Bool) (ok : &mut Bool) ensures
+  (ok' = true →
+    result < maxHandles ∧
+      t.active[result]! = false ∧
+      t'.active[result]! = true ∧ t'.isDir[result]! = dir ∧ t'.offsets[result]! = 0) :
+  UInt32 := do
+  return HandleTable.allocMode (&mut t) dir 3 (&mut ok)
+
+mp prove HandleTable.alloc by
+  mp_vcgen
+  all_goals simp_all [HandleTable.alloc.Pre, HandleTable.alloc.Post, HandleTable.allocMode.Pre]
+  all_goals try (
+    intro hok
+    have ha := h_allocMode hok
+    simp_all [HandleTable.allocMode.Post])
 
 public mp def HandleTable.close (t : &mut HandleTable) (slot : UInt32) (ok : &mut Bool) ensures
   (ok' = true →
       slot < maxHandles ∧
-        t.active[slot]! = true ∧ t'.active[slot]! = false ∧ t'.offsets[slot]! = 0) ∧
+        t.active[slot]! = true ∧ t'.active[slot]! = false ∧
+        t'.canRead[slot]! = false ∧ t'.canWrite[slot]! = false ∧ t'.offsets[slot]! = 0) ∧
     (slot ≥ maxHandles ∨ t.active[slot]! = false → ok' = false ∧ t' = t) :
   Unit := do
   if slot ≥ maxHandles then
@@ -2685,6 +2724,8 @@ public mp def HandleTable.close (t : &mut HandleTable) (slot : UInt32) (ok : &mu
     ok := false
     return
   t.active[idx] := false
+  t.canRead[idx] := false
+  t.canWrite[idx] := false
   t.offsets[idx] := 0
   ok := true
 
@@ -2702,7 +2743,8 @@ mp prove HandleTable.close by
         have hlt : slot < 16 := ‹_›
         have _hltNat : slot.toNat < 16 := hlt
         refine ⟨fun _ => ?_, fun hbad => ?_⟩
-        · rw [getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega)]
+        · rw [getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega),
+            getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega)]
           simp_all [Vector.getElem_set]
         · rw [getElem!_pos _ _ (by omega)] at hbad
           simp_all
@@ -2714,6 +2756,7 @@ mp prove HandleTable.close by
 
 public mp def HandleTable.checkIo (t : &mut HandleTable) (slot : UInt32) (offset : UInt64)
   (len : UInt32) (advanceOffset : Bool) (ok : &mut Bool) ensures
+  (advanceOffset = false → t' = t) ∧
   (ok' = true →
     slot < maxHandles ∧
       t.active[slot]! = true ∧
@@ -2746,7 +2789,8 @@ mp prove HandleTable.checkIo by
         have _ := UInt64.toNat_lt offset
         omega)
   all_goals
-    ( intro _hok
+    ( try (refine ⟨fun _ => rfl, fun _hok => ?_⟩)
+      try (intro _hok)
       have _ := UInt32.toNat_lt slot
       have _ := UInt32.toNat_lt len
       have _ := UInt64.toNat_lt offset
@@ -2754,6 +2798,56 @@ mp prove HandleTable.checkIo by
       rw [getElem!_pos _ _ (by omega), getElem!_pos _ _ (by omega)]
       simp_all
       omega)
+
+public mp def HandleTable.checkIoMode (t : &mut HandleTable) (slot : UInt32) (offset : UInt64)
+  (len : UInt32) (rwMode : UInt8) (advanceOffset : Bool) (ok : &mut Bool) ensures
+  (ok' = true →
+    slot < maxHandles ∧
+      t.active[slot]! = true ∧
+      t.isDir[slot]! = false ∧
+      (rwMode = 1 → t.canRead[slot]! = true) ∧
+      (rwMode = 2 → t.canWrite[slot]! = true) ∧
+      (rwMode = 3 → t.canRead[slot]! = true ∧ t.canWrite[slot]! = true) ∧
+      len ≤ maxIoLen ∧ offset + len ≤ maxU64.toNat) :
+  Unit := do
+  HandleTable.checkIo (&mut t) slot offset len false (&mut ok)
+  if !ok then
+    return
+  let idx := slot.toUsize
+  let needRead := rwMode != 2
+  let needWrite := rwMode != 1
+  if needRead && !t.canRead[idx] then
+    ok := false
+    return
+  if needWrite && !t.canWrite[idx] then
+    ok := false
+    return
+  if advanceOffset then
+    t.offsets[idx] := offset + len.toUInt64
+
+mp prove HandleTable.checkIoMode by
+  mp_vcgen
+  all_goals simp_all [HandleTable.checkIoMode.Pre, HandleTable.checkIoMode.Post, HandleTable.checkIo.Pre]
+  all_goals try (intro hok; contradiction)
+  all_goals try (
+    simp only [HandleTable.checkIo.Post, Bool.not_eq_true', Bool.not_false] at *
+    have _ := UInt32.toNat_lt slot
+    have hci := h_checkIo.2 (by simp_all)
+    have hmu : maxU64.toNat = 2 ^ 64 - 1 := by decide
+    simp_all [Scalar.toNat_u64, UInt32.toNat_toUInt64, Scalar.bound_u64]
+    omega)
+  all_goals (
+    try intro _hok
+    simp only [HandleTable.checkIo.Post] at *
+    have _ := UInt32.toNat_lt slot
+    have h_eq := h_checkIo.1 trivial
+    have hci := h_checkIo.2 (by simp_all)
+    have hlt : slot.toNat < 16 := hci.1
+    have hmu : maxU64.toNat = 2 ^ 64 - 1 := by decide
+    try rw [h_eq] at *
+    repeat rw [getElem!_pos _ _ (by omega)] at *
+    simp_all
+    try omega)
 
 /-- RFC 4254 SSH channel state machine with checked flow-control window accounting. -/
 public structure Channel where
@@ -3340,7 +3434,11 @@ mp prove validateAndJoinJailedPath by
 
 /-! ## Linux `getdents64` record codec and safety (`B3`) -/
 
-/-- Minimum byte length of a `linux_dirent64` record (`8 + 8 + 2 + 1 + 1` including NUL). -/
+/-- Fixed header length of a `linux_dirent64` record (`d_ino` + `d_off` + `d_reclen` + `d_type`). -/
+public abbrev dirent64HeaderLen : Nat :=
+  19
+
+/-- Minimum byte length of a `linux_dirent64` record (`dirent64HeaderLen + 1` including NUL). -/
 public abbrev dirent64MinRecLen : Nat :=
   20
 
@@ -3364,12 +3462,12 @@ public structure Dirent64.WellFormed (d : Dirent64) : Prop where
   /-- name contains no embedded NUL bytes -/
   nameNoNul : (0 : UInt8) ∉ d.name
   /-- total record length fits in `uint16` -/
-  recLenFits : 19 + d.name.length + 1 < 2 ^ 16
+  recLenFits : dirent64HeaderLen + d.name.length + 1 < 2 ^ 16
 
 /-- Encode a single `Dirent64` record with minimal NUL-terminated `d_reclen`. -/
 @[expose]
 public def encodeDirent64 (d : Dirent64) : List UInt8 :=
-  let reclen := 19 + d.name.length + 1
+  let reclen := dirent64HeaderLen + d.name.length + 1
   Parser.fmtLE 8 d.ino.toNat ++
     Parser.fmtLE 8 d.off.toNat ++
     Parser.fmtLE 2 reclen ++
@@ -3391,7 +3489,7 @@ public def parseOneDirent64 (bs : List UInt8) : Option (Dirent64 × List UInt8) 
   let (reclen, r3) ← Parser.le2 r2
   let (dType, r4) ← Parser.u8 r3
   if dirent64MinRecLen ≤ reclen ∧ reclen ≤ bs.length then
-    let (nameField, rest) ← Parser.take (reclen - 19) r4
+    let (nameField, rest) ← Parser.take (reclen - dirent64HeaderLen) r4
     let (name, _) ← Parser.splitByte 0 nameField
     if name.isEmpty then none
     else some (⟨UInt64.ofNat ino, UInt64.ofNat off, dType, name⟩, rest)
@@ -3430,11 +3528,12 @@ private theorem parseOneDirent64_len_lt {bs rest : List UInt8} {d : Dirent64}
       have hb3 := canonical_le2 r2 reclen r3 h3
       have hb4 := canonical_u8 r3 dType r4 h4
       have ⟨hle, _, hdrop⟩ := (take_eq_some _ r4 nameField rest').mp htake
-      have hlen1 : bs.length = 19 + r4.length := by
+      have hlen1 : bs.length = dirent64HeaderLen + r4.length := by
         rw [hb1, hb2, hb3, hb4]
         simp only [fmtLE, fmtU8, encodeLE, List.length_append, List.length_reverse,
           show ∀ w v, (encodeBE w v).length = w from length_fmtBE,
           List.length_cons, List.length_nil]
+        unfold dirent64HeaderLen
         omega
       rw [hdrop, List.length_drop]
       unfold dirent64MinRecLen at hbounds
@@ -3513,10 +3612,11 @@ public theorem parseDirents64_wf {bs : List UInt8} {ds : List Dirent64}
 
 private theorem parseOneDirent64_encode (d : Dirent64) (hw : d.WellFormed) (tail : List UInt8) :
     parseOneDirent64 (encodeDirent64 d ++ tail) = some (d, tail) := by
-  have h19 : (encodeDirent64 d ++ tail).length ≥ 19 + d.name.length + 1 := by
+  have h19 : (encodeDirent64 d ++ tail).length ≥ dirent64HeaderLen + d.name.length + 1 := by
     simp only [encodeDirent64, fmtLE, encodeLE, List.length_append, List.length_reverse,
       show ∀ w v, (encodeBE w v).length = w from length_fmtBE,
       List.length_cons, List.length_nil]
+    unfold dirent64HeaderLen
     omega
   unfold parseOneDirent64
   simp only [encodeDirent64, List.append_assoc, Option.bind_eq_bind]
@@ -3524,17 +3624,20 @@ private theorem parseOneDirent64_encode (d : Dirent64) (hw : d.WellFormed) (tail
   simp only [Option.bind_some]
   rw [le8_encode d.off.toNat d.off.toNat_lt]
   simp only [Option.bind_some]
-  rw [le2_encode (19 + d.name.length + 1) hw.recLenFits]
+  rw [le2_encode (dirent64HeaderLen + d.name.length + 1) hw.recLenFits]
   simp only [Option.bind_some]
   rw [show [d.dType] ++ (d.name ++ ([0] ++ tail)) = d.dType :: (d.name ++ [0] ++ tail) by simp,
       u8_cons]
   simp only [Option.bind_some]
-  have hcond : dirent64MinRecLen ≤ 19 + d.name.length + 1 ∧
-      19 + d.name.length + 1 ≤ (d.name ++ [0] ++ tail).length + 19 :=
-    ⟨by unfold dirent64MinRecLen; omega, by simp; omega⟩
+  have hcond : dirent64MinRecLen ≤ dirent64HeaderLen + d.name.length + 1 ∧
+      dirent64HeaderLen + d.name.length + 1 ≤ (d.name ++ [0] ++ tail).length + dirent64HeaderLen := by
+    simp only [dirent64MinRecLen, dirent64HeaderLen, List.length_append, List.length_cons,
+      List.length_nil]
+    omega
   simp only [hcond]
   have ht := take_append (d.name ++ [0]).length (d.name ++ [0]) tail rfl
-  rw [show 19 + d.name.length + 1 - 19 = (d.name ++ [0]).length by simp; omega,
+  rw [show dirent64HeaderLen + d.name.length + 1 - dirent64HeaderLen = (d.name ++ [0]).length by
+        simp [dirent64HeaderLen]; omega,
       show d.name ++ [0] ++ tail = (d.name ++ [0]) ++ tail by simp, ht]
   simp only [Option.bind_some]
   have hnot : (d.name.all (· != (0 : UInt8))) = true := by
@@ -3547,7 +3650,9 @@ private theorem parseOneDirent64_encode (d : Dirent64) (hw : d.WellFormed) (tail
     | nil => exact absurd hnm hw.nameNonEmpty
     | cons _ _ => rfl
   simp [UInt64.ofNat_toNat]
-  exact ⟨by omega, hw.nameNonEmpty⟩
+  exact ⟨by simp only [dirent64HeaderLen, encodeDirent64, fmtLE, encodeLE, List.length_append,
+    List.length_reverse, show ∀ w v, (encodeBE w v).length = w from length_fmtBE,
+    List.length_cons, List.length_nil] at *; omega, hw.nameNonEmpty⟩
 
 /-- `parseDirents64` inverts `encodeDirents64` on every list of well-formed `Dirent64` records. -/
 public theorem parseDirents64_encodeDirents64 (ds : List Dirent64)
