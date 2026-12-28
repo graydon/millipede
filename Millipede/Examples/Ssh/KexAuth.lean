@@ -28,6 +28,10 @@ public abbrev msgKexInit : UInt8 :=
 public abbrev msgKexDhInit : UInt8 :=
   30
 
+/-- `SSH_MSG_KEX_HYBRID_REPLY` (31) — server key exchange hybrid reply. -/
+public abbrev msgKexHybridReply : UInt8 :=
+  31
+
 public abbrev msgKexMin : UInt8 :=
   30
 
@@ -708,34 +712,26 @@ public theorem kexInitP_encodeKexInitSpec {k : KexInitSpec} (tail : List UInt8)
     (hwf : k.WellFormed) :
     kexInitP (encodeKexInitSpec k ++ tail) = some (k, tail) := by
   simp only [encodeKexInitSpec, kexInitP, Parser.parser_bind, Parser.parser_pure, List.append_assoc]
+  have hlp : ∀ (xs rest : List UInt8), xs.length ≤ maxListBytes →
+      Parser.lengthPrefixed maxListBytes (Parser.fmtLengthPrefixed xs ++ rest) =
+        some (xs, rest) :=
+    fun xs rest h => Parser.lengthPrefixed_fmt maxListBytes xs rest h (by unfold maxListBytes at h; omega)
   rw [show [msgKexInit] = Parser.fmtTag [msgKexInit] () by rfl,
       bindP_some (Parser.tag_append _ _),
       bindP_some (Parser.take_append 16 k.cookie _ hwf.cookieLen),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.kexLen (by have := hwf.kexLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.hkLen (by have := hwf.hkLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.encC2sLen (by have := hwf.encC2sLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.encS2cLen (by have := hwf.encS2cLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.macC2sLen (by have := hwf.macC2sLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.macS2cLen (by have := hwf.macS2cLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.compC2sLen (by have := hwf.compC2sLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.compS2cLen (by have := hwf.compS2cLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.langC2sLen (by have := hwf.langC2sLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.langS2cLen (by have := hwf.langS2cLen; omega))]
-  cases hff : k.firstFollows
-  · simp only [Parser.fmtU8, List.singleton_append]
-    rw [bindP_some (Parser.u8_cons _ _)]
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    rw [bindP_guard_true (by decide),
-      bindP_some (Parser.be4_encode 0 (by decide) tail),
-      bindP_guard_true (by decide)]
-    simp [Parser.pureP, ← hff]
-  · simp only [Parser.fmtU8, List.singleton_append]
-    rw [bindP_some (Parser.u8_cons _ _)]
-    simp only [↓reduceIte]
-    rw [bindP_guard_true (by decide),
-      bindP_some (Parser.be4_encode 0 (by decide) tail),
-      bindP_guard_true (by decide)]
-    simp [Parser.pureP, ← hff]
+      bindP_some (hlp _ _ hwf.kexLen), bindP_some (hlp _ _ hwf.hkLen),
+      bindP_some (hlp _ _ hwf.encC2sLen), bindP_some (hlp _ _ hwf.encS2cLen),
+      bindP_some (hlp _ _ hwf.macC2sLen), bindP_some (hlp _ _ hwf.macS2cLen),
+      bindP_some (hlp _ _ hwf.compC2sLen), bindP_some (hlp _ _ hwf.compS2cLen),
+      bindP_some (hlp _ _ hwf.langC2sLen), bindP_some (hlp _ _ hwf.langS2cLen)]
+  cases hff : k.firstFollows <;>
+    (simp only [Parser.fmtU8, List.singleton_append]
+     rw [bindP_some (Parser.u8_cons _ _)]
+     simp only [Bool.false_eq_true, ↓reduceIte]
+     rw [bindP_guard_true (by decide),
+       bindP_some (Parser.be4_encode 0 (by decide) tail),
+       bindP_guard_true (by decide)]
+     simp [Parser.pureP, ← hff])
 
 /-- Bundled `WireCodec` for `SSH_MSG_KEXINIT` payloads. -/
 public def kexInitCodec : Codec.WireCodec KexInitSpec where
@@ -760,13 +756,13 @@ public structure KexReplySpec where
 /-- Well-formedness of a `KexReplySpec` within packet bounds. -/
 @[expose]
 public def KexReplySpec.WellFormed (r : KexReplySpec) : Prop :=
-  r.ks.length ≤ 4096 ∧ r.qs.length ≤ 4096 ∧ r.sigBlob.length ≤ 4096
+  r.ks.length ≤ maxListBytes ∧ r.qs.length ≤ maxListBytes ∧ r.sigBlob.length ≤ maxListBytes
 
 /-- Encode a `KexReplySpec` in canonical SSH wire format (`byte 31 || string K_S || string Q_S ||
 string sigBlob`). -/
 @[expose]
 public def encodeKexReplySpec : Parser.Format KexReplySpec := fun r =>
-  [(31 : UInt8)] ++
+  [msgKexHybridReply] ++
     Parser.fmtLengthPrefixed r.ks ++
     Parser.fmtLengthPrefixed r.qs ++
     Parser.fmtLengthPrefixed r.sigBlob
@@ -774,10 +770,10 @@ public def encodeKexReplySpec : Parser.Format KexReplySpec := fun r =>
 /-- Canonical parser for `SSH_MSG_KEX_HYBRID_REPLY` (31). -/
 @[expose]
 public def kexReplyP : Parser.Parser KexReplySpec := do
-  let _ ← Parser.tag [(31 : UInt8)]
-  let ks ← Parser.lengthPrefixed 4096
-  let qs ← Parser.lengthPrefixed 4096
-  let sigBlob ← Parser.lengthPrefixed 4096
+  let _ ← Parser.tag [msgKexHybridReply]
+  let ks ← Parser.lengthPrefixed maxListBytes
+  let qs ← Parser.lengthPrefixed maxListBytes
+  let sigBlob ← Parser.lengthPrefixed maxListBytes
   Parser.pureP ⟨ks, qs, sigBlob⟩
 
 /-- `kexReplyP` is `Parser.Canonical` with respect to `encodeKexReplySpec`. -/
@@ -791,10 +787,10 @@ public theorem canonical_kexReplyP : Parser.Canonical kexReplyP encodeKexReplySp
   rcases bindP_eq_some.mp h3 with ⟨sigBlob, _, hsig, hpure⟩
   simp only [Parser.pureP, Option.some.injEq, Prod.mk.injEq] at hpure
   rcases hpure with ⟨rfl, rfl⟩
-  rw [Parser.canonical_tag [(31 : UInt8)] bs () _ htag,
-      Parser.canonical_lengthPrefixed 4096 _ ks _ hks,
-      Parser.canonical_lengthPrefixed 4096 _ qs _ hqs,
-      Parser.canonical_lengthPrefixed 4096 _ sigBlob _ hsig]
+  rw [Parser.canonical_tag [msgKexHybridReply] bs () _ htag,
+      Parser.canonical_lengthPrefixed maxListBytes _ ks _ hks,
+      Parser.canonical_lengthPrefixed maxListBytes _ qs _ hqs,
+      Parser.canonical_lengthPrefixed maxListBytes _ sigBlob _ hsig]
   simp [encodeKexReplySpec, Parser.fmtTag, List.append_assoc]
 
 /-- `kexReplyP` inverts `encodeKexReplySpec` on every well-formed `KexReplySpec` followed by
@@ -803,11 +799,14 @@ public theorem kexReplyP_encodeKexReplySpec {r : KexReplySpec} (tail : List UInt
     (hwf : r.WellFormed) :
     kexReplyP (encodeKexReplySpec r ++ tail) = some (r, tail) := by
   simp only [encodeKexReplySpec, kexReplyP, Parser.parser_bind, List.append_assoc]
-  rw [show [(31 : UInt8)] = Parser.fmtTag [(31 : UInt8)] () by rfl,
+  rw [show [msgKexHybridReply] = Parser.fmtTag [msgKexHybridReply] () by rfl,
       bindP_some (Parser.tag_append _ _),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.1 (by have := hwf.1; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.2.1 (by have := hwf.2.1; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.2.2 (by have := hwf.2.2; omega))]
+      bindP_some (Parser.lengthPrefixed_fmt maxListBytes _ _ hwf.1
+        (by have := hwf.1; unfold maxListBytes at this; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt maxListBytes _ _ hwf.2.1
+        (by have := hwf.2.1; unfold maxListBytes at this; omega)),
+      bindP_some (Parser.lengthPrefixed_fmt maxListBytes _ _ hwf.2.2
+        (by have := hwf.2.2; unfold maxListBytes at this; omega))]
   simp [Parser.pureP]
 
 /-- Bundled `WireCodec` for `SSH_MSG_KEX_HYBRID_REPLY` (31). -/

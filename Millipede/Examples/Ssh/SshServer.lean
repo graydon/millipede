@@ -316,7 +316,7 @@ public structure SshServerModel where
 
 /-- Project concrete `ServerRoot` onto its abstract `SshServerModel`. -/
 @[expose]
-public def ServerRoot.model (r : ServerRoot) : SshServerModel :=
+public abbrev ServerRoot.model (r : ServerRoot) : SshServerModel :=
   { phase := r.phase
     closed := r.closed
     failed := r.failed
@@ -371,46 +371,13 @@ public abbrev SshServerModel.Inv (m : SshServerModel) : Prop :=
 /-- Coupled invariant relating `ServerRoot.phase` to `transport.state`, `auth.phase`, `chan`,
 transcript lengths, PTY confinement, AEAD cipher activation, and `A2` Ed25519 user-auth binding. -/
 public abbrev ServerRoot.Inv (r : ServerRoot) : Prop :=
-  Spec.UserAuthWf r.auth ∧
-  0 < r.auth.maxAttempts ∧
-  Sftp.Channel.Wf r.chan ∧
-  r.cfg.rootLen ≤ 255 ∧
-  r.tr.vcLen ≤ 64 ∧
-  r.tr.vsLen ≤ 64 ∧
-  r.tr.icLen ≤ 300 ∧
-  r.tr.isLen ≤ 300 ∧
-  r.pty.ptyCmdLen ≤ 256 ∧
-  (r.pty.ptyOpen = true → r.phase = .shellActive) ∧
-  (r.phase = .init → r.transport.state = .init ∧ r.cipher.active = false) ∧
-  (r.phase = .bannerExchanged → r.transport.state = .bannerSent ∧ r.cipher.active = false) ∧
-  (r.phase = .userAuth → r.transport.state = .userAuth ∧ r.cipher.active = true) ∧
-  (r.phase.rank ≥ SessionPhase.authenticated.rank ∧ r.phase ≠ .rejected ∧ r.phase ≠ .closed →
-    r.auth.phase = .succeeded ∧ r.transport.state = .connected ∧ r.cipher.active = true) ∧
-  (r.phase = .channelOpen → r.chan.phase.toNat = 1) ∧
-  (r.phase.rank ≥ SessionPhase.sftpReady.rank ∧ r.phase ≠ .rejected ∧ r.phase ≠ .closed →
-    r.chan.phase.toNat ≥ 2) ∧
-  (r.phase.rank < SessionPhase.authenticated.rank → r.auth.phase ≠ .succeeded) ∧
-  (r.phase.rank ≥ SessionPhase.authenticated.rank ∧ r.phase ≠ .rejected ∧ r.phase ≠ .closed →
-    ∃ (user service pkBlob sig64 : List UInt8),
-      user.length ≤ 64 ∧ service.length ≤ 64 ∧ pkBlob.length ≤ 128 ∧ sig64.length = 64 ∧
-      Ed25519.edVerifySpec r.cfg.expectedUserPk.toList
-        (userAuthSignDataSpec r.tr.sessionId.toList user service pkBlob) sig64 = true)
+  r.model.Inv ∧ r.BufWf
 
 /-- `ServerRoot.Inv` factors cleanly into the abstract `SshServerModel.Inv` and concrete
 `ServerRoot.BufWf`. -/
 public theorem ServerRoot.Inv_iff_model (r : ServerRoot) :
-    ServerRoot.Inv r ↔ r.model.Inv ∧ r.BufWf := by
-  constructor
-  · intro h
-    rcases h with ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18⟩
-    refine ⟨⟨h1, h2, h3, h10, h11, h12, h13, h17, fun hp => ?_, h15, h16⟩,
-      ⟨h4, h5, h6, h7, h8, h9⟩⟩
-    obtain ⟨ha, hb, hc⟩ := h14 hp
-    exact ⟨ha, hb, hc, h18 hp⟩
-  · rintro ⟨⟨h1, h2, h3, h10, h11, h12, h13, h17, h14, h15, h16⟩, ⟨h4, h5, h6, h7, h8, h9⟩⟩
-    exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13,
-      fun hp => ⟨(h14 hp).1, (h14 hp).2.1, (h14 hp).2.2.1⟩,
-      h15, h16, h17, fun hp => (h14 hp).2.2.2⟩
+    ServerRoot.Inv r ↔ r.model.Inv ∧ r.BufWf :=
+  Iff.rfl
 
 /- Zeroize a 32-byte `Secret UInt8` buffer. -/
 public mp def zeroizeSec32 (buf : &mut Arr (Secret UInt8) 32) : Unit := do
@@ -1341,14 +1308,22 @@ public mp def encodeSftpReaddirName (sftpOutBuf : &mut Arr UInt8 1024) (reqId : 
     sftpOutBuf[3] := (bodyLen % 256).toUInt8
   return total
 
+/-- Byte length of an `FXP_NAME` reply body for `FXP_REALPATH` `"."`. -/
+public abbrev sftpRealpathNameBodyLen : UInt64 :=
+  23
+
+/-- Single-dot path (`"."`) used in `FXP_REALPATH` replies. -/
+public abbrev sftpRealpathDot : List UInt8 :=
+  [('.').toNat.toUInt8]
+
 /- Encode SFTP `FXP_NAME` reply for `FXP_REALPATH` `"."`. -/
 set_option mp.autoProve false in
 public mp def encodeSftpRealpathName (sftpOutBuf : &mut Arr UInt8 1024) (reqId : UInt32)
   ensures result ≤ 1024 ∧
     sftpOutBuf'.toList.take result =
-      Sftp.encodeSftp (.name (UInt32.ofNat reqId) [⟨[46], [46], {}⟩]) : usize := do
+      Sftp.encodeSftp (.name (UInt32.ofNat reqId) [⟨sftpRealpathDot, sftpRealpathDot, {}⟩]) : usize := do
   let mut w := sftpOutBuf.writer
-  Codec.writeBE4 (&mut w) 23
+  Codec.writeBE4 (&mut w) sftpRealpathNameBodyLen
   Codec.writeU8 (&mut w) fxpName
   Codec.writeBE4 (&mut w) reqId.toUInt64
   Codec.writeBE4 (&mut w) 1
