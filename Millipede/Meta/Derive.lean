@@ -52,10 +52,11 @@ def withInstanceHead {α : Type} (decl : Name) (k : InstanceHead → Array Expr 
           return #[binder]
     k { binders, self := ← PrettyPrinter.delab self } params
 
-/-- Generate an opaque (`@[expose]`, not `@[reducible]`) field setter `T.set_<f>` and its
-`@[grind =]` projection rules for each data field `f` of `decl` that no ghost field mentions,
-when the structure has at least 20 data fields. Small structures keep inline constructor updates
-so manual `simp only` proofs continue to reduce projections directly. -/
+/-- Generate an opaque (`@[expose]`, not `@[reducible]`) field setter `T.set_<f>` for each data
+field `f` of `decl` that no ghost field mentions, when the structure has at least 20 data fields.
+Projections `(T.set_f s v).g` are reduced in $O(1)$ by the `setterProj` simproc instead of
+emitting $O(N^2)$ `@[grind =]` theorems. Small structures keep inline constructor updates so
+manual `simp only` proofs continue to reduce projections directly. -/
 def structSetters (decl : Name) : CommandElabM Unit := do
   let (paramBinders, self, fields, mentioned) ← liftTermElabM <| withTypeParams decl fun params self => do
     let fields ← (← structFieldTypesAt decl params).toArray.mapM fun (f, t) =>
@@ -80,12 +81,6 @@ def structSetters (decl : Name) : CommandElabM Unit := do
     let setterId := rootIdent setterName
     elabCommand (← `(@[expose] public def $setterId $paramBinders* ($s : $self) ($v : $fTy) : $self :=
       { $s with $(mkIdent f):ident := $v }))
-    let setterApp ← `(($setterId $s $v))
-    for (g, _) in fields do
-      let thmId := rootIdent (setterName ++ g)
-      let rhs : Term ← if f == g then pure (v : Term) else `(($s).$(mkIdent g):ident)
-      elabCommand (← `(@[grind =] public theorem $thmId $paramBinders* ($s : $self) ($v : $fTy) :
-        ($setterApp).$(mkIdent g):ident = $rhs := rfl))
 
 /-- The `Data` instance of a structure: its fields in order. -/
 def structDataInstance (decl : Name) : CommandElabM Unit := do

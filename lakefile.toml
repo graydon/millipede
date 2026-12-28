@@ -59,7 +59,7 @@ roots = [
   "Millipede.Core.Syntax", "Millipede.Core.Ty", "Millipede.Core.Value", "Millipede.Core.World",
   "Millipede.Link.Headline", "Millipede.Link.Program", "Millipede.Link.Simulation",
   "Millipede.Link.Target", "Millipede.Link.Traces",
-  "Millipede.Meta", "Millipede.Meta.ProofTactics",
+  "Millipede.Meta", "Millipede.Meta.Frame", "Millipede.Meta.ProofTactics",
   "Millipede.Object.Bytes", "Millipede.Object.Coff", "Millipede.Object.CoffRead",
   "Millipede.Object.Elf", "Millipede.Object.ElfLoad", "Millipede.Object.ElfRead",
   "Millipede.Object.Emit", "Millipede.Object.Format", "Millipede.Object.Image",
