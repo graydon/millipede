@@ -334,25 +334,11 @@ public structure LebDecoded (α : Type) where
 @[expose] public def decodeSleb128 (bytes : List UInt8) : Except String (LebDecoded Int) :=
   decodeSleb128Aux lebFuel bytes
 
-/-- Unsigned LEB128 with positive fuel always produces at least one byte. -/
-theorem encodeUleb128Aux_ne_nil {fuel value : Nat} (pos : 0 < fuel) :
-    encodeUleb128Aux fuel value ≠ [] := by
-  cases fuel with
-  | zero => contradiction
-  | succ k =>
-    unfold encodeUleb128Aux
-    split <;> simp
-
-/-- Unsigned LEB128 always produces at least one byte. -/
-theorem encodeUleb128_ne_nil (value : Nat) : encodeUleb128 value ≠ [] :=
-  encodeUleb128Aux_ne_nil (by decide)
-
 private theorem uleb_step_fits {fuel value : Nat} (fits : value < 2 ^ (7 * (fuel + 1)))
     (notSmall : ¬value < 128) : 0 < fuel ∧ value / 128 < 2 ^ (7 * fuel) := by
   have pos : 0 < fuel := by
     cases fuel with
-    | zero =>
-      simp at fits; omega
+    | zero => simp at fits; omega
     | succ _ => exact Nat.succ_pos _
   rw [Nat.mul_add, Nat.mul_one, Nat.pow_add, show 2 ^ 7 = 128 by decide, Nat.mul_comm] at fits
   exact ⟨pos, Nat.div_lt_of_lt_mul fits⟩
@@ -362,30 +348,6 @@ private theorem uint8_cont_byte {b : Nat} (hlt : b < 128) :
   have h : (UInt8.ofNat (b + 128)).toNat = b + 128 := by
     rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt (show b + 128 < 2 ^ 8 by omega)]
   omega
-
-/-- Every non-final byte of an unsigned LEB128 encoding has its continuation bit set, and the final
-byte has its continuation bit clear. -/
-theorem encodeUleb128Aux_cont_bits :
-    ∀ {fuel value : Nat},
-      0 < fuel →
-        value < 2 ^ (7 * fuel) →
-        ∃ front last,
-          encodeUleb128Aux fuel value = front ++ [last] ∧
-            (∀ b ∈ front, 128 ≤ b.toNat) ∧ last.toNat < 128
-  | 0, _, pos, _ => by omega
-  | fuel + 1, value, _, fits => by
-    unfold encodeUleb128Aux
-    by_cases small : value < 128
-    · refine ⟨[], UInt8.ofNat value, by simp [small], by simp, ?_⟩
-      simp [Nat.mod_eq_of_lt (show value < 256 by omega), small]
-    · have ⟨pos, subFits⟩ := uleb_step_fits fits small
-      obtain ⟨front, last, eq, hFront, hLast⟩ := encodeUleb128Aux_cont_bits pos subFits
-      have ⟨headGe, _⟩ := uint8_cont_byte (show value % 128 < 128 by omega)
-      refine ⟨UInt8.ofNat (value % 128 + 128) :: front, last, by simp [small, eq], ?_, hLast⟩
-      rintro byte mem
-      rcases List.mem_cons.mp mem with rfl | inFront
-      · exact headGe
-      · exact hFront byte inFront
 
 /-- Decoding an unsigned LEB128 encoding recovers the original natural number and leaves the
 trailing bytes intact, whenever the value fits in `7 * fuel` bits. -/
@@ -415,18 +377,6 @@ public theorem decodeUleb128_encodeUleb128 {value : Nat} (fits : value < 2 ^ 64)
     decodeUleb128 (encodeUleb128 value ++ rest) = .ok { value, rest } :=
   decodeUleb128Aux_encodeUleb128Aux rest (by decide)
     (Nat.lt_of_lt_of_le fits (by decide : 2 ^ 64 ≤ 2 ^ (7 * lebFuel)))
-
-/-- Signed LEB128 with positive fuel always produces at least one byte. -/
-theorem encodeSleb128Aux_ne_nil {fuel : Nat} (value : Int) (pos : 0 < fuel) :
-    encodeSleb128Aux fuel value ≠ [] := by
-  cases fuel with
-  | zero => contradiction
-  | succ _ =>
-    unfold encodeSleb128Aux; dsimp only; split <;> simp
-
-/-- Signed LEB128 always produces at least one byte. -/
-theorem encodeSleb128_ne_nil (value : Int) : encodeSleb128 value ≠ [] :=
-  encodeSleb128Aux_ne_nil value (by decide)
 
 /-- Decoding a signed LEB128 encoding recovers the original integer and leaves the trailing bytes
 intact, whenever `-2 ^ (7 * fuel - 1) ≤ value < 2 ^ (7 * fuel - 1)`. -/
@@ -799,43 +749,24 @@ public theorem specialOpcode_decodes {deltaAddr : Nat} {deltaLine : Int} {byte :
       (((byte.toNat - defaultOpcodeBase) % defaultLineRange : Nat) : Int) + defaultLineBase =
         deltaLine := by
   unfold specialOpcode? at someOp
-  split at someOp
-  · rename_i inRange
-    dsimp only at someOp
-    split at someOp
-    · rename_i fits
-      cases someOp
-      have valEq :
-        (UInt8.ofNat
-              (defaultOpcodeBase +
-                ((deltaLine - defaultLineBase).toNat + defaultLineRange * deltaAddr))).toNat =
-          defaultOpcodeBase +
-            ((deltaLine - defaultLineBase).toNat + defaultLineRange * deltaAddr) := by
-        rw [UInt8.toNat_ofNat',
-          Nat.mod_eq_of_lt
-            (show
-              defaultOpcodeBase +
-                  ((deltaLine - defaultLineBase).toNat + defaultLineRange * deltaAddr) <
-                2 ^ 8
-              by omega)]
-      rw [valEq]
-      have lineOffLt : (deltaLine - defaultLineBase).toNat < defaultLineRange := by
-        simp only [defaultLineBase, defaultLineRange] at inRange ⊢; omega
-      have divEq :
-        ((deltaLine - defaultLineBase).toNat + defaultLineRange * deltaAddr) / defaultLineRange =
-          deltaAddr := by
-        rw [Nat.mul_comm, Nat.add_mul_div_right _ _ (by decide : 0 < defaultLineRange),
-          Nat.div_eq_of_lt lineOffLt, Nat.zero_add]
-      have modEq :
-        ((deltaLine - defaultLineBase).toNat + defaultLineRange * deltaAddr) % defaultLineRange =
-          (deltaLine - defaultLineBase).toNat := by
-        rw [Nat.mul_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt lineOffLt]
-      refine ⟨by omega, ?_, ?_⟩
-      · simpa [Nat.add_sub_cancel_left] using divEq
-      · simp only [Nat.add_sub_cancel_left, modEq]
-        simp only [defaultLineBase] at inRange ⊢; omega
-    · cases someOp
-  · cases someOp
+  split at someOp <;> try (cases someOp; done)
+  rename_i inRange
+  dsimp only at someOp
+  split at someOp <;> try (cases someOp; done)
+  rename_i fits
+  cases someOp
+  have valEq :
+      (UInt8.ofNat (defaultOpcodeBase + ((deltaLine - defaultLineBase).toNat + defaultLineRange * deltaAddr))).toNat =
+        defaultOpcodeBase + ((deltaLine - defaultLineBase).toNat + defaultLineRange * deltaAddr) := by
+    rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+  have lineOffLt : (deltaLine - defaultLineBase).toNat < defaultLineRange := by
+    simp only [defaultLineBase, defaultLineRange] at inRange ⊢; omega
+  rw [valEq, Nat.add_sub_cancel_left]
+  refine ⟨by omega, ?_, ?_⟩
+  · rw [Nat.mul_comm, Nat.add_mul_div_right _ _ (by decide : 0 < defaultLineRange),
+      Nat.div_eq_of_lt lineOffLt, Nat.zero_add]
+  · rw [Nat.mul_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt lineOffLt]
+    simp only [defaultLineBase] at inRange ⊢; omega
 
 /-- Encode one file entry of the `.debug_line` header file-names table. -/
 @[expose] public def encodeDebugFile (file : DebugFile) : List UInt8 :=
@@ -954,104 +885,6 @@ public structure LineEmitState where
     (startLine : Nat := 1) : List LineRow :=
   offsets.zipIdx.map fun (offset, index) =>
     { addr := baseAddr + offset, file, line := startLine + index }
-
-/-- Every `AddrSlot` recorded by `encodeSetAddress` fits inside the bytes it emits. -/
-theorem encodeSetAddress_slots_fit (sectionOffset : Nat) (relocate : Bool) (addr : Nat) :
-    ∀ slot ∈ (encodeSetAddress sectionOffset relocate addr).addrSlots,
-      sectionOffset ≤ slot.offset ∧
-        slot.offset + 8 ≤
-          sectionOffset + (encodeSetAddress sectionOffset relocate addr).bytes.length := by
-  intro slot mem
-  simp only [encodeSetAddress, List.mem_singleton] at mem
-  subst mem
-  simp [encodeSetAddress, length_le] <;> omega
-
-/-- Every `AddrSlot` recorded by `encodeNextLineRow` fits inside the bytes it emits. -/
-theorem encodeNextLineRow_slots_fit (sectionOffset : Nat) (relocate : Bool) (cur next : LineRow) :
-    ∀ slot ∈ (encodeNextLineRow sectionOffset relocate cur next).addrSlots,
-      sectionOffset ≤ slot.offset ∧
-        slot.offset + 8 ≤
-          sectionOffset + (encodeNextLineRow sectionOffset relocate cur next).bytes.length := by
-  unfold encodeNextLineRow
-  split
-  · simp
-  · intro slot mem
-    have hSlot :=
-      encodeSetAddress_slots_fit (sectionOffset + ([0, 1, dwLneEndSequence] : List UInt8).length)
-        relocate next.addr slot mem
-    simp only [List.length_append, List.length_cons, List.length_nil] at hSlot ⊢; omega
-
-/-- Helper showing `encodeLineRowsLoop` preserves the bound `offset + bytes` and keeps every
-recorded `AddrSlot` inside the section. -/
-theorem encodeLineRowsLoop_slots_fit (relocate : Bool) :
-    ∀ (rows : List LineRow) (st : LineEmitState) (base : Nat),
-      st.offset = base + st.bytes.length →
-        (∀ slot ∈ st.addrSlots, base ≤ slot.offset ∧ slot.offset + 8 ≤ st.offset) →
-        ∀ slot ∈ (encodeLineRowsLoop relocate st rows).addrSlots,
-          base ≤ slot.offset ∧
-            slot.offset + 8 ≤ base + (encodeLineRowsLoop relocate st rows).bytes.length
-  | [], st, base, eqLen, inv, slot, mem => by simpa [encodeLineRowsLoop, ← eqLen] using inv slot mem
-  | next :: rest, st, base, eqLen, inv, slot, mem => by
-    unfold encodeLineRowsLoop at mem ⊢
-    have hNext := encodeNextLineRow_slots_fit st.offset relocate st.row next
-    apply
-      encodeLineRowsLoop_slots_fit relocate rest _ base
-        (by
-          dsimp only; rw [eqLen]; simp only [List.length_append]; omega)
-        _ slot mem
-    rintro s hs
-    dsimp only
-    rcases List.mem_append.mp hs with hOld | hNew
-    · have := inv s hOld; omega
-    · have := hNext s hNew; omega
-
-/-- Every `AddrSlot` in `encodeLineStatements` fits inside the encoded statement bytes. -/
-theorem encodeLineStatements_slots_fit (progStartOffset : Nat) (relocate : Bool)
-    (prog : LineProgram) :
-    ∀ slot ∈ (encodeLineStatements progStartOffset relocate prog).addrSlots,
-      progStartOffset ≤ slot.offset ∧
-        slot.offset + 8 ≤
-          progStartOffset + (encodeLineStatements progStartOffset relocate prog).bytes.length := by
-  intro slot mem
-  unfold encodeLineStatements at mem ⊢
-  cases hRows : prog.rows with
-  | nil =>
-    rw [hRows] at mem
-    have h := encodeSetAddress_slots_fit progStartOffset relocate prog.endPc slot mem
-    simp only [List.length_append, List.length_cons, List.length_nil] at h ⊢; omega
-  | cons first rest =>
-    rw [hRows] at mem
-    dsimp only at mem ⊢
-    let firstBytes : List UInt8 :=
-      (encodeSetAddress progStartOffset relocate first.addr).bytes ++
-        encodeLineMetaDelta
-          { addr := first.addr, file := 1, line := 1, column := 0, isStmt := true } first ++
-        (if first.line = 1 then []
-        else [dwLnsAdvanceLine] ++ encodeSleb128 ((first.line : Int) - 1)) ++
-        [dwLnsCopy]
-    have hLoop :=
-      encodeLineRowsLoop_slots_fit relocate rest
-        { offset := progStartOffset + firstBytes.length, row := first, bytes := firstBytes,
-          addrSlots := (encodeSetAddress progStartOffset relocate first.addr).addrSlots }
-        progStartOffset rfl
-        (fun s hs => by
-          have h0 := encodeSetAddress_slots_fit progStartOffset relocate first.addr s hs
-          simp only [firstBytes, List.length_append] at *; omega)
-        slot mem
-    simp only [firstBytes, List.length_append] at hLoop ⊢; omega
-
-/-- Every `AddrSlot` in `encodeDebugLine` lies strictly inside the `.debug_line` bytes. -/
-theorem encodeDebugLine_slots_fit (prog : LineProgram) (relocate : Bool) :
-    ∀ slot ∈ (encodeDebugLine prog relocate).addrSlots,
-      slot.offset + 8 ≤ (encodeDebugLine prog relocate).bytes.length := by
-  intro slot mem
-  have hStmts :=
-    encodeLineStatements_slots_fit
-      (4 +
-        (le 2 dwarfVersion ++ le 4 (debugLinePrologue prog).length ++
-            debugLinePrologue prog).length)
-      relocate prog slot mem
-  simp only [encodeDebugLine, List.length_append, length_le] at hStmts ⊢; omega
 
 /-- The `.debug_line` section header reads back its exact `unit_length`, `version = 4`, and
 `header_length` when `unit_length` fits in 32 bits. -/
@@ -1283,53 +1116,6 @@ theorem typeDieOffsetsAux_bounds :
   let cuHeaderTail : List UInt8 := le 2 dwarfVersion ++ le 4 0 ++ le 1 dwarfAddrSize
   let cuBody : List UInt8 := cuHeaderTail ++ cuDie.bytes ++ typesBytes ++ subs.bytes ++ [0]
   { bytes := le 4 cuBody.length ++ cuBody, addrSlots := cuDie.addrSlots ++ subs.addrSlots }
-
-/-- Every `AddrSlot` recorded by `encodeCuDie` lies inside the CU DIE. -/
-theorem encodeCuDie_slots_fit (unit : DebugUnit) (relocate : Bool) :
-    ∀ slot ∈ (encodeCuDie unit relocate).addrSlots,
-      debugInfoHeaderSize ≤ slot.offset ∧
-        slot.offset + 8 ≤ debugInfoHeaderSize + (encodeCuDie unit relocate).bytes.length := by
-  intro slot mem
-  simp only [encodeCuDie, List.mem_singleton] at mem; subst mem
-  simp [encodeCuDie, length_le]; omega
-
-/-- Every `AddrSlot` recorded by `encodeSubprogramDie` lies inside that subprogram DIE. -/
-theorem encodeSubprogramDie_slots_fit (resolve : Nat → Nat) (cuOffset : Nat) (relocate : Bool)
-    (fn : DebugSubprogram) :
-    ∀ slot ∈ (encodeSubprogramDie resolve cuOffset relocate fn).addrSlots,
-      cuOffset ≤ slot.offset ∧
-        slot.offset + 8 ≤
-          cuOffset + (encodeSubprogramDie resolve cuOffset relocate fn).bytes.length := by
-  intro slot mem
-  simp only [encodeSubprogramDie, List.mem_singleton] at mem; subst mem
-  cases hRet : fn.returnType? <;> simp [encodeSubprogramDie, hRet, length_le] <;> omega
-
-/-- Every `AddrSlot` recorded by `encodeSubprograms` lies inside the encoded subprogram bytes. -/
-theorem encodeSubprograms_slots_fit (resolve : Nat → Nat) (relocate : Bool) :
-    ∀ (fns : List DebugSubprogram) (cuOffset : Nat) (slot : AddrSlot),
-      slot ∈ (encodeSubprograms resolve relocate cuOffset fns).addrSlots →
-        cuOffset ≤ slot.offset ∧
-          slot.offset + 8 ≤
-            cuOffset + (encodeSubprograms resolve relocate cuOffset fns).bytes.length
-  | [], _, _, mem => by simp [encodeSubprograms] at mem
-  | fn :: rest, cuOffset, slot, mem => by
-    simp only [encodeSubprograms, List.mem_append, List.length_append] at mem ⊢
-    rcases mem with hFirst | hRest
-    · have := encodeSubprogramDie_slots_fit resolve cuOffset relocate fn slot hFirst; omega
-    · have := encodeSubprograms_slots_fit resolve relocate rest _ slot hRest; omega
-
-/-- Every `AddrSlot` in `encodeDebugInfo` lies strictly inside the `.debug_info` bytes. -/
-theorem encodeDebugInfo_slots_fit (unit : DebugUnit) (relocate : Bool) :
-    ∀ slot ∈ (encodeDebugInfo unit relocate).addrSlots,
-      slot.offset + 8 ≤ (encodeDebugInfo unit relocate).bytes.length := by
-  intro slot mem
-  unfold encodeDebugInfo at mem ⊢
-  simp only [List.mem_append, List.length_append, length_le, List.length_cons,
-    List.length_nil] at mem ⊢
-  have hHdr : debugInfoHeaderSize = 11 := rfl
-  rcases mem with hCu | hSubs
-  · have := encodeCuDie_slots_fit unit relocate slot hCu; omega
-  · have := encodeSubprograms_slots_fit _ relocate unit.subprograms _ slot hSubs; omega
 
 /-- The `.debug_info` 32-bit compilation unit header reads back `unit_length`, `version = 4`,
 `debug_abbrev_offset = 0`, and `address_size = 8` when `unit_length` fits in 32 bits. -/
@@ -1950,103 +1736,6 @@ private theorem elfLoad_eq_of_parts (machine : Machine) (h64 : machine.width = .
             show ¬f2.length < header.offset + header.fileSize by omega]))
       (funext fun _ => by simp only [hMaps])
 
-private theorem dwarf_executable_phdrs_eq (image : Image)
-    (fits : Elf.ImageFits image) (shoff shnum shstrndx : Nat) (trailer : List UInt8)
-    (hBaseEq :
-      (Elf.executableHeader .w64 image).bytes .w64 ++
-          (((Elf.placedSegments .w64 image).map (Elf.loadHeaderBytes .w64)).flatten ++
-            (Elf.stackHeaderBytes .w64) ++
-            segmentBodies (Elf.segmentsStart .w64 image) (Elf.placedSegments .w64 image)) =
-        Elf.executableBytes image) :
-    let headerD : Elf.FileHeader := { (Elf.executableHeader .w64) image with shoff, shnum, shstrndx }
-    let body : List UInt8 :=
-      ((Elf.placedSegments .w64 image).map (Elf.loadHeaderBytes .w64)).flatten ++
-        (Elf.stackHeaderBytes .w64) ++
-        segmentBodies (Elf.segmentsStart .w64 image) (Elf.placedSegments .w64 image)
-    readLe (headerD.bytes .w64 ++ body ++ trailer) (Elf.phnumOffset .w64) 2 =
-        readLe ((Elf.executableHeader .w64 image).bytes .w64 ++ body) (Elf.phnumOffset .w64) 2 ∧
-      readLe (headerD.bytes .w64 ++ body ++ trailer) (Elf.phoffOffset .w64) 8 =
-        readLe ((Elf.executableHeader .w64 image).bytes .w64 ++ body) (Elf.phoffOffset .w64) 8 ∧
-      readLe (Elf.executableBytes image) (Elf.phnumOffset .w64) 2 = image.segments.length + 1 ∧
-      readLe (Elf.executableBytes image) (Elf.phoffOffset .w64) 8 = Elf.fileHeaderSize .w64 ∧
-      (List.range (readLe (headerD.bytes .w64 ++ body ++ trailer) (Elf.phnumOffset .w64) 2)).map
-          (fun i =>
-            Elf.readProgramHeader .w64 (headerD.bytes .w64 ++ body ++ trailer)
-              (readLe (headerD.bytes .w64 ++ body ++ trailer) (Elf.phoffOffset .w64) 8 +
-                i * (Elf.programHeaderSize .w64))) =
-        (List.range
-            (readLe ((Elf.executableHeader .w64 image).bytes .w64 ++ body)
-              (Elf.phnumOffset .w64) 2)).map
-          (fun i =>
-            Elf.readProgramHeader .w64 ((Elf.executableHeader .w64 image).bytes .w64 ++ body)
-              (readLe ((Elf.executableHeader .w64 image).bytes .w64 ++ body) (Elf.phoffOffset .w64) 8 +
-                i * (Elf.programHeaderSize .w64))) := by
-  intro headerD body
-  have hDwarfDrop :
-    (headerD.bytes .w64 ++ body ++ trailer).drop (Elf.fileHeaderSize .w64) = body ++ trailer := by
-    rw [List.append_assoc, ← Elf.FileHeader.bytes_length headerD .w64, List.drop_left]
-  have hBaseDrop :
-    ((Elf.executableHeader .w64 image).bytes .w64 ++ body).drop (Elf.fileHeaderSize .w64) = body := by
-    rw [← Elf.FileHeader.bytes_length (Elf.executableHeader .w64 image) .w64, List.drop_left]
-  have pFits : (Elf.executableHeader .w64 image).phoff < 2 ^ 64 := by
-    simp [Elf.executableHeader, Elf.fileHeaderSize]
-  have hPhnum :
-    readLe (headerD.bytes .w64 ++ body ++ trailer) (Elf.phnumOffset .w64) 2 =
-      readLe ((Elf.executableHeader .w64 image).bytes .w64 ++ body) (Elf.phnumOffset .w64) 2 := by
-    rw [List.append_assoc]
-    have h1 := Elf.FileHeader.read_phnum headerD .w64 (body ++ trailer) fits.count
-    have h2 := Elf.FileHeader.read_phnum (Elf.executableHeader .w64 image) .w64 body fits.count
-    rw [h1, h2]
-  have hPhoff :
-    readLe (headerD.bytes .w64 ++ body ++ trailer) (Elf.phoffOffset .w64) 8 =
-      readLe ((Elf.executableHeader .w64 image).bytes .w64 ++ body) (Elf.phoffOffset .w64) 8 := by
-    rw [List.append_assoc]
-    have h1 := Elf.FileHeader.read_phoff headerD .w64 (body ++ trailer) pFits
-    have h2 := Elf.FileHeader.read_phoff (Elf.executableHeader .w64 image) .w64 body pFits
-    simp only [Elf.wordBytes] at h1 h2
-    rw [h1, h2]
-  have hBasePhnum :
-      readLe (Elf.executableBytes image) (Elf.phnumOffset .w64) 2 = image.segments.length + 1 := by
-    have h1 := Elf.FileHeader.read_phnum (Elf.executableHeader .w64 image) .w64 body fits.count
-    rw [← hBaseEq, h1]; rfl
-  have hBasePhoff :
-      readLe (Elf.executableBytes image) (Elf.phoffOffset .w64) 8 = Elf.fileHeaderSize .w64 := by
-    have h1 := Elf.FileHeader.read_phoff (Elf.executableHeader .w64 image) .w64 body pFits
-    simp only [Elf.wordBytes] at h1
-    rw [← hBaseEq, h1]; rfl
-  refine ⟨hPhnum, hPhoff, hBasePhnum, hBasePhoff, ?_⟩
-  rw [hPhnum, hPhoff, hBaseEq, hBasePhnum, hBasePhoff]
-  apply List.ext_getElem (by simp)
-  intro i inRange _
-  simp only [List.getElem_map, List.getElem_range, List.length_map,
-    List.length_range] at inRange ⊢
-  conv =>
-    rhs; rw [← hBaseEq]
-  rw [Elf.readProgramHeader_drop .w64 _ (Elf.fileHeaderSize .w64 + i * (Elf.programHeaderSize .w64)),
-    Elf.readProgramHeader_drop .w64 _ (Elf.fileHeaderSize .w64 + i * (Elf.programHeaderSize .w64)), ←
-    List.drop_drop, ← List.drop_drop, hDwarfDrop, hBaseDrop]
-  have hMul :=
-    Nat.mul_le_mul_right (Elf.programHeaderSize .w64) (by omega : i + 1 ≤ image.segments.length + 1)
-  have pfxLen :
-    (((Elf.placedSegments .w64 image).map (Elf.loadHeaderBytes .w64)).flatten ++
-          (Elf.stackHeaderBytes .w64)).length =
-      (image.segments.length + 1) * (Elf.programHeaderSize .w64) := by
-    simp only [List.length_append, length_flatten_records _ (Elf.loadHeaderBytes_length .w64),
-      Elf.placedSegments, placeSegments_length, Elf.stackHeaderBytes, length_le, zeros,
-      List.length_replicate, Elf.programHeaderSize]
-    omega
-  have hPreLe :
-    (((Elf.placedSegments .w64 image).map (Elf.loadHeaderBytes .w64)).flatten ++
-          (Elf.stackHeaderBytes .w64)).length ≤
-      body.length := by
-    simp only [body, List.append_assoc, List.length_append]; omega
-  simp only [Nat.succ_mul, Elf.programHeaderSize] at hMul pfxLen hPreLe ⊢
-  rw [List.drop_append_of_le_length (by omega)]
-  exact
-    readProgramHeader64_zero_append_left
-      (by
-        simp only [List.length_drop]; omega)
-
 private theorem executableBytes_load_bounds {image : Image} (h64 : image.machine.width = .w64) :
     ∀ header ∈ (Elf.placedSegments .w64 image).map PlacedSegment.header,
       header.offset + header.fileSize ≤ (Elf.executableBytes image).length ∧
@@ -2057,7 +1746,7 @@ private theorem executableBytes_load_bounds {image : Image} (h64 : image.machine
   have hAux :
     ∀ (pos : Nat) (segs : List Segment) p,
       p ∈ placeSegments Elf.pageSize pos segs → pos ≤ p.offset := by
-    intro pos segs;
+    intro pos segs
     induction segs generalizing pos with
     | nil => simp [placeSegments]
     | cons hd tl ih =>
@@ -2086,18 +1775,66 @@ theorem load_executableBytes_eq {config : Loader.LoadConfig} {image : Image}
     ((Elf.placedSegments .w64 image).map (Elf.loadHeaderBytes .w64)).flatten ++ (Elf.stackHeaderBytes .w64) ++
       segmentBodies (Elf.segmentsStart .w64 image) (Elf.placedSegments .w64 image)
   rw [eqDwarf]
-  have hBaseEq : (Elf.executableHeader .w64 image).bytes .w64 ++ body = Elf.executableBytes image :=
-    eqBase.symm
-  have hDwarfDrop :
-    (headerD.bytes .w64 ++ body ++ trailer).drop (Elf.fileHeaderSize .w64) = body ++ trailer := by
+  have hBaseEq : (Elf.executableHeader .w64 image).bytes .w64 ++ body = Elf.executableBytes image := eqBase.symm
+  have hDwarfDrop : (headerD.bytes .w64 ++ body ++ trailer).drop (Elf.fileHeaderSize .w64) = body ++ trailer := by
     rw [List.append_assoc, ← Elf.FileHeader.bytes_length headerD .w64, List.drop_left]
-  have hBaseDrop :
-    ((Elf.executableHeader .w64 image).bytes .w64 ++ body).drop (Elf.fileHeaderSize .w64) = body := by
+  have hBaseDrop : ((Elf.executableHeader .w64 image).bytes .w64 ++ body).drop (Elf.fileHeaderSize .w64) = body := by
     rw [← Elf.FileHeader.bytes_length (Elf.executableHeader .w64 image) .w64, List.drop_left]
   have ftFits : (Elf.executableHeader .w64 image).fileType < 2 ^ 16 := by
     simp [Elf.executableHeader]; split <;> decide
-  obtain ⟨hPhnum, hPhoff, hBasePhnum, hBasePhoff, hPhdr⟩ :=
-    dwarf_executable_phdrs_eq image fits shoff shnum shstrndx trailer hBaseEq
+  have pFits : (Elf.executableHeader .w64 image).phoff < 2 ^ 64 := by
+    simp [Elf.executableHeader, Elf.fileHeaderSize]
+  have hPhnum :
+      readLe (headerD.bytes .w64 ++ body ++ trailer) (Elf.phnumOffset .w64) 2 =
+        readLe ((Elf.executableHeader .w64 image).bytes .w64 ++ body) (Elf.phnumOffset .w64) 2 := by
+    rw [List.append_assoc, Elf.FileHeader.read_phnum headerD .w64 (body ++ trailer) fits.count,
+      Elf.FileHeader.read_phnum (Elf.executableHeader .w64 image) .w64 body fits.count]
+  have hPhoff :
+      readLe (headerD.bytes .w64 ++ body ++ trailer) (Elf.phoffOffset .w64) 8 =
+        readLe ((Elf.executableHeader .w64 image).bytes .w64 ++ body) (Elf.phoffOffset .w64) 8 := by
+    rw [List.append_assoc]
+    have h1 := Elf.FileHeader.read_phoff headerD .w64 (body ++ trailer) pFits
+    have h2 := Elf.FileHeader.read_phoff (Elf.executableHeader .w64 image) .w64 body pFits
+    simp only [Elf.wordBytes] at h1 h2; rw [h1, h2]
+  have hBasePhnum : readLe (Elf.executableBytes image) (Elf.phnumOffset .w64) 2 = image.segments.length + 1 := by
+    rw [← hBaseEq, Elf.FileHeader.read_phnum (Elf.executableHeader .w64 image) .w64 body fits.count]; rfl
+  have hBasePhoff : readLe (Elf.executableBytes image) (Elf.phoffOffset .w64) 8 = Elf.fileHeaderSize .w64 := by
+    have h1 := Elf.FileHeader.read_phoff (Elf.executableHeader .w64 image) .w64 body pFits
+    simp only [Elf.wordBytes] at h1; rw [← hBaseEq, h1]; rfl
+  have hPhdr :
+      (List.range (readLe (headerD.bytes .w64 ++ body ++ trailer) (Elf.phnumOffset .w64) 2)).map
+          (fun i => Elf.readProgramHeader .w64 (headerD.bytes .w64 ++ body ++ trailer)
+            (readLe (headerD.bytes .w64 ++ body ++ trailer) (Elf.phoffOffset .w64) 8 +
+              i * (Elf.programHeaderSize .w64))) =
+        (List.range (readLe ((Elf.executableHeader .w64 image).bytes .w64 ++ body)
+            (Elf.phnumOffset .w64) 2)).map
+          (fun i => Elf.readProgramHeader .w64 ((Elf.executableHeader .w64 image).bytes .w64 ++ body)
+            (readLe ((Elf.executableHeader .w64 image).bytes .w64 ++ body) (Elf.phoffOffset .w64) 8 +
+              i * (Elf.programHeaderSize .w64))) := by
+    rw [hPhnum, hPhoff, hBaseEq, hBasePhnum, hBasePhoff]
+    apply List.ext_getElem (by simp)
+    intro i inRange _
+    simp only [List.getElem_map, List.getElem_range, List.length_map, List.length_range] at inRange ⊢
+    conv => rhs; rw [← hBaseEq]
+    rw [Elf.readProgramHeader_drop .w64 _ (Elf.fileHeaderSize .w64 + i * (Elf.programHeaderSize .w64)),
+      Elf.readProgramHeader_drop .w64 _ (Elf.fileHeaderSize .w64 + i * (Elf.programHeaderSize .w64)), ←
+      List.drop_drop, ← List.drop_drop, hDwarfDrop, hBaseDrop]
+    have hMul := Nat.mul_le_mul_right (Elf.programHeaderSize .w64) (by omega : i + 1 ≤ image.segments.length + 1)
+    have pfxLen :
+        (((Elf.placedSegments .w64 image).map (Elf.loadHeaderBytes .w64)).flatten ++
+          (Elf.stackHeaderBytes .w64)).length =
+          (image.segments.length + 1) * (Elf.programHeaderSize .w64) := by
+      simp only [List.length_append, length_flatten_records _ (Elf.loadHeaderBytes_length .w64),
+        Elf.placedSegments, placeSegments_length, Elf.stackHeaderBytes, length_le, zeros,
+        List.length_replicate, Elf.programHeaderSize]
+      omega
+    have hPreLe :
+        (((Elf.placedSegments .w64 image).map (Elf.loadHeaderBytes .w64)).flatten ++
+          (Elf.stackHeaderBytes .w64)).length ≤ body.length := by
+      simp only [body, List.append_assoc, List.length_append]; omega
+    simp only [Nat.succ_mul, Elf.programHeaderSize] at hMul pfxLen hPreLe ⊢
+    rw [List.drop_append_of_le_length (by omega)]
+    exact readProgramHeader64_zero_append_left (by simp only [List.length_drop]; omega)
   have hLoadsEq :
     (((List.range (readLe ((Elf.executableHeader .w64 image).bytes .w64 ++ body)
             (Elf.phnumOffset .w64) 2)).map
@@ -2121,8 +1858,7 @@ theorem load_executableBytes_eq {config : Loader.LoadConfig} {image : Image}
     elfLoad_eq_of_parts image.machine h64 config (headerD.bytes .w64 ++ body ++ trailer)
       ((Elf.executableHeader .w64 image).bytes .w64 ++ body)
       (by rw [List.append_assoc, Elf.FileHeader.read_magic, Elf.FileHeader.read_magic])
-      (by
-        rw [List.append_assoc, Elf.FileHeader.read_fileType headerD .w64 _ ftFits,
+      (by rw [List.append_assoc, Elf.FileHeader.read_fileType headerD .w64 _ ftFits,
           Elf.FileHeader.read_fileType _ .w64 _ ftFits])
       (by rw [List.append_assoc, Elf.FileHeader.read_machine, Elf.FileHeader.read_machine])
       (by
@@ -2131,14 +1867,12 @@ theorem load_executableBytes_eq {config : Loader.LoadConfig} {image : Image}
           (by simpa [Elf.wordBytes, headerD, Elf.executableHeader] using hEntryFits)
         have h2 := Elf.FileHeader.read_entry (Elf.executableHeader .w64 image) .w64 body
           (by simpa [Elf.wordBytes, Elf.executableHeader] using hEntryFits)
-        simp only [Elf.wordBytes] at h1 h2
-        rw [h1, h2])
+        simp only [Elf.wordBytes] at h1 h2; rw [h1, h2])
       hPhnum (by rw [List.append_assoc, fileHeader_read_phentsize, fileHeader_read_phentsize]) hPhdr
       ?_ ?_
   · intro header mem; rw [hLoadsEq] at mem
     have hBound := (hEach header mem).1; rw [← hBaseEq] at hBound
-    have hLenLe :
-      ((Elf.executableHeader .w64 image).bytes .w64 ++ body).length ≤
+    have hLenLe : ((Elf.executableHeader .w64 image).bytes .w64 ++ body).length ≤
         (headerD.bytes .w64 ++ body ++ trailer).length := by
       simp only [List.length_append, Elf.FileHeader.bytes_length]; omega
     exact ⟨by omega, hBound⟩
@@ -2149,12 +1883,8 @@ theorem load_executableBytes_eq {config : Loader.LoadConfig} {image : Image}
     rw [Elf.segmentMapping, Elf.segmentMapping,
       show header.offset = (Elf.fileHeaderSize .w64) + (header.offset - (Elf.fileHeaderSize .w64)) by omega, ←
       List.drop_drop, hDwarfDrop, ← List.drop_drop, hBaseDrop,
-      List.drop_append_of_le_length
-        (by
-          simp only [List.length_append, hHdrLen] at hFit; omega),
-      List.take_append_of_le_length
-        (by
-          simp only [List.length_drop, List.length_append, hHdrLen] at hFit ⊢; omega)]
+      List.drop_append_of_le_length (by simp only [List.length_append, hHdrLen] at hFit; omega),
+      List.take_append_of_le_length (by simp only [List.length_drop, List.length_append, hHdrLen] at hFit ⊢; omega)]
 
 /-- Loading an ELF64 executable with DWARF debug info produces `Loader.Loaded.ofImage config image`
 whenever the image fits `Elf.ImageFits`. -/
@@ -2181,70 +1911,6 @@ public structure RelocatableFits (obj : Object) (debug : DebugUnit) : Prop where
   /-- total ELF file length fits in 32 bits -/
   fileSize : (relocatableBytes obj debug).length < 2 ^ 32
 
-private def relocatableMid (obj : Object) : List Elf.SectionEntry :=
-  [{ name := ".note.GNU-stack", type := Elf.shtProgbits, flags := 0, align := 1, body := [],
-     size := 0 },
-    { name := ".symtab", type := Elf.shtSymtab, flags := 0,
-      link := obj.sections.length + (Elf.withRelocs obj).length + 3, info := 1 + Elf.localCount obj,
-      align := 8, entsize := (Elf.symEntrySize .w64), body := (Elf.symbolTable .w64) obj,
-      size := (Elf.symbolTable .w64 obj).length },
-    { name := ".strtab", type := Elf.shtStrtab, flags := 0, align := 1,
-      body := (Elf.symbolNames obj).bytes, size := (Elf.symbolNames obj).bytes.length }]
-
-private theorem relocatableSections_length (obj : Object) (debug : DebugUnit) :
-    (relocatableSections obj debug).length = (placedRelocatable obj debug).length := by
-  unfold placedRelocatable
-  rw [← List.length_map (f := Elf.PlacedSection.entry), Elf.placeSections_entries]
-
-private theorem placedRelocatable_length (obj : Object) (debug : DebugUnit) :
-    (placedRelocatable obj debug).length = (relocatablePrefixSections obj debug).length + 1 := by
-  rw [← relocatableSections_length]; simp [relocatableSections]
-
-private theorem placedRelocatable_entry {obj : Object} {debug : DebugUnit} {k : Nat}
-    (inRange : k < (placedRelocatable obj debug).length) :
-    (placedRelocatable obj debug)[k].entry = (relocatableSections obj debug).getD k default := by
-  have :=
-    congrArg (·[k]?) (Elf.placeSections_entries (Elf.fileHeaderSize .w64) (relocatableSections obj debug))
-  simp only [placedRelocatable] at inRange ⊢
-  rw [List.getElem?_map, List.getElem?_eq_getElem inRange] at this
-  rw [List.getD_eq_getElem?_getD, ← this]; rfl
-
-private theorem relocatableBytes_section {obj : Object} {debug : DebugUnit}
-    {placed : Elf.PlacedSection} (mem : placed ∈ placedRelocatable obj debug) :
-    ∃ before tail : List UInt8,
-      relocatableBytes obj debug = before ++ placed.entry.body ++ tail ∧
-        before.length = placed.offset := by
-  obtain ⟨before, tail, split, length⟩ := Elf.placedBodies_split mem
-  refine
-    ⟨(relocatableHeader obj debug).bytes .w64 ++ before,
-      tail ++
-        (zeros
-            (relocatableHeadersOffset obj debug -
-              Elf.placedEnd (Elf.fileHeaderSize .w64) (placedRelocatable obj debug)) ++
-          relocatableHeaderTable obj debug),
-      ?_, ?_⟩
-  · rw [relocatableBytes, placedRelocatable, split]; simp
-  · simp [Elf.FileHeader.bytes_length]; omega
-
-private theorem relocatableBytes_drop_headers (obj : Object) (debug : DebugUnit) :
-    (relocatableBytes obj debug).drop (relocatableHeadersOffset obj debug) =
-      relocatableHeaderTable obj debug := by
-  have ends := Elf.placedBodies_length (Elf.fileHeaderSize .w64) (relocatableSections obj debug)
-  have aligned := le_alignUp (Elf.placedEnd (Elf.fileHeaderSize .w64) (placedRelocatable obj debug)) 8
-  rw [relocatableBytes, ← List.append_assoc, ← List.append_assoc]
-  apply List.drop_left'
-  simp [Elf.FileHeader.bytes_length, zeros, placedRelocatable,
-    relocatableHeadersOffset] at ends aligned ⊢
-  omega
-
-private theorem relocatableSections_body_le {obj : Object} {debug : DebugUnit} {k : Nat}
-    (inRange : k < (placedRelocatable obj debug).length) :
-    (placedRelocatable obj debug)[k].offset +
-        ((relocatableSections obj debug).getD k default).body.length ≤
-      (relocatableBytes obj debug).length := by
-  obtain ⟨before, tail, split, _⟩ := relocatableBytes_section (List.getElem_mem inRange)
-  rw [← placedRelocatable_entry inRange, split]; simp; omega
-
 private def relocatableDebugTail (obj : Object) (debug : DebugUnit) : List Elf.SectionEntry :=
   let symtabElfIdx := obj.sections.length + (Elf.withRelocs obj).length + 2
   let relocate := (textAnchor? obj).isSome
@@ -2253,42 +1919,21 @@ private def relocatableDebugTail (obj : Object) (debug : DebugUnit) : List Elf.S
   debugSections debug relocate ++
     debugRelaSections obj symtabElfIdx infoElfIdx lineElfIdx (buildDebugBundle debug relocate)
 
-private theorem relocatablePrefixSections_eq (obj : Object) (debug : DebugUnit) :
-    relocatablePrefixSections obj debug =
-      obj.sections.map Elf.objectSection ++ (Elf.withRelocs obj).map (Elf.relaEntry .w64 obj) ++
-        relocatableMid obj ++
-        relocatableDebugTail obj debug := by
-  unfold relocatablePrefixSections relocatableDebugTail debugSections
-  dsimp only
-  have hBase :
-    (obj.sections.map Elf.objectSection ++ (Elf.withRelocs obj).map (Elf.relaEntry .w64 obj) ++
-          relocatableMid obj).length =
-      obj.sections.length + (Elf.withRelocs obj).length + 3 := by
-    simp [relocatableMid, List.length_append, List.length_map]; omega
-  unfold relocatableMid at hBase ⊢
-  rw [hBase]
-  simp only [List.append_assoc]
-
-private theorem relocatablePrefixSections_length (obj : Object) (debug : DebugUnit) :
-    (relocatablePrefixSections obj debug).length =
-      obj.sections.length + (Elf.withRelocs obj).length + 3 +
-        (relocatableDebugTail obj debug).length := by
-  rw [relocatablePrefixSections_eq]; simp [relocatableMid]; omega
-
-private theorem relocatableDebugTail_not_loaded (obj : Object) (debug : DebugUnit) :
+private theorem relocatableDebugTail_not_loaded (obj : Object) (debug : DebugUnit)
+    (hLen : obj.sections.length + (Elf.withRelocs obj).length + 6 < 2 ^ 32) :
     ∀ entry ∈ relocatableDebugTail obj debug,
       Elf.isLoaded
             { name := 0, type := entry.type, flags := entry.flags, offset := 0, size := entry.size,
               link := entry.link, info := entry.info, align := max entry.align 1 } =
           false ∧
-        entry.type ≠ Elf.shtSymtab ∧
         ¬(entry.type = Elf.shtRela ∧
             ((List.range obj.sections.length).map (· + 1)).contains entry.info) ∧
         entry.type < 2 ^ 32 ∧
-        entry.flags < 2 ^ 64 ∧
-        entry.link ≤ obj.sections.length + (Elf.withRelocs obj).length + 6 ∧
-        entry.info ≤ obj.sections.length + (Elf.withRelocs obj).length + 6 ∧
-        entry.align < 2 ^ 64 ∧ entry.size = entry.body.length := by
+        entry.flags < 256 ^ Elf.wordBytes .w64 ∧
+        entry.link < 2 ^ 32 ∧
+        entry.info < 2 ^ 32 ∧
+        max entry.align 1 < 256 ^ Elf.wordBytes .w64 ∧
+        entry.size = entry.body.length := by
   intro entry mem
   unfold relocatableDebugTail at mem
   simp only [List.mem_append] at mem
@@ -2296,7 +1941,7 @@ private theorem relocatableDebugTail_not_loaded (obj : Object) (debug : DebugUni
   · unfold debugSections buildDebugBundle at dDbg
     simp only [List.mem_cons, List.not_mem_nil, or_false] at dDbg
     rcases dDbg with rfl | rfl | rfl <;>
-      simp [Elf.isLoaded, Elf.shtProgbits, Elf.shtSymtab, Elf.shtRela]
+      simp [Elf.isLoaded, Elf.shtProgbits, Elf.shtRela, Elf.wordBytes]
   · simp only [debugRelaSections] at dRela
     split at dRela
     · simp at dRela
@@ -2306,531 +1951,47 @@ private theorem relocatableDebugTail_not_loaded (obj : Object) (debug : DebugUni
         · split at hSome <;> cases hSome
           dsimp only
           refine
-            ⟨by simp [Elf.isLoaded, Elf.shtRela, Elf.shtProgbits, Elf.shtNobits], by decide, ?_, by
-              decide, by decide, by omega, by omega, by decide, rfl⟩
+            ⟨by simp [Elf.isLoaded, Elf.shtRela, Elf.shtProgbits, Elf.shtNobits], ?_, by decide,
+              by simp [Elf.wordBytes], by omega, by omega, by simp [Elf.wordBytes], rfl⟩
           intro ⟨_, hCont⟩
           simp only [List.contains_iff_mem, List.mem_map, List.mem_range] at hCont
           omega
-
-private theorem relocatableSections_getD_own {obj : Object} {debug : DebugUnit} {k : Nat}
-    (own : k < obj.sections.length) :
-    (relocatableSections obj debug).getD k default =
-      Elf.objectSection (obj.sections.getD k default) := by
-  unfold relocatableSections relocatablePrefixSections
-  simp [List.getD_eq_getElem?_getD, List.getElem?_append_left, own]
-
-private theorem relocatableSections_getD_rela {obj : Object} {debug : DebugUnit} {j : Nat}
-    (below : j < (Elf.withRelocs obj).length) :
-    (relocatableSections obj debug).getD (obj.sections.length + j) default =
-      (Elf.relaEntry .w64) obj ((Elf.withRelocs obj).getD j default) := by
-  unfold relocatableSections relocatablePrefixSections
-  simp [List.getD_eq_getElem?_getD, List.getElem?_append_left, List.getElem?_append_right, below]
-
-private theorem relocatableSections_getD_tail (obj : Object) (debug : DebugUnit) (t : Nat) :
-    (relocatableSections obj debug).getD (obj.sections.length + (Elf.withRelocs obj).length + t)
-        default =
-      (relocatableMid obj ++ relocatableDebugTail obj debug ++
-            ([{ name := ".shstrtab", type := Elf.shtStrtab, flags := 0, align := 1,
-                body := (relocatableSectionNames obj debug).bytes,
-                size := (relocatableSectionNames obj debug).bytes.length }] :
-              List Elf.SectionEntry)).getD
-        t default := by
-  have hSec :
-    relocatableSections obj debug =
-      relocatablePrefixSections obj debug ++
-        ([{ name := ".shstrtab", type := Elf.shtStrtab, flags := 0, align := 1,
-            body := (relocatableSectionNames obj debug).bytes,
-            size := (relocatableSectionNames obj debug).bytes.length }] :
-          List Elf.SectionEntry) :=
-    rfl
-  rw [hSec, relocatablePrefixSections_eq]
-  simp only [List.getD_eq_getElem?_getD, List.append_assoc]
-  rw [List.getElem?_append_right
-      (by
-        simp; omega),
-    List.getElem?_append_right
-      (by
-        simp; omega)]
-  simp only [List.length_map]
-  rw [show
-      obj.sections.length + (Elf.withRelocs obj).length + t - obj.sections.length -
-          (Elf.withRelocs obj).length =
-        t
-      by omega]
-
-private theorem relocatableSections_getD_symtab (obj : Object) (debug : DebugUnit) :
-    (relocatableSections obj debug).getD (obj.sections.length + (Elf.withRelocs obj).length + 1)
-        default =
-      { name := ".symtab", type := Elf.shtSymtab, flags := 0,
-        link := obj.sections.length + (Elf.withRelocs obj).length + 3,
-        info := 1 + Elf.localCount obj, align := 8, entsize := (Elf.symEntrySize .w64),
-        body := (Elf.symbolTable .w64) obj, size := (Elf.symbolTable .w64 obj).length } := by
-  rw [relocatableSections_getD_tail]; simp [relocatableMid]
-
-private theorem relocatableSections_getD_strtab (obj : Object) (debug : DebugUnit) :
-    (relocatableSections obj debug).getD (obj.sections.length + (Elf.withRelocs obj).length + 2)
-        default =
-      { name := ".strtab", type := Elf.shtStrtab, flags := 0, align := 1,
-        body := (Elf.symbolNames obj).bytes, size := (Elf.symbolNames obj).bytes.length } := by
-  rw [relocatableSections_getD_tail]; simp [relocatableMid]
-
-private theorem relocatableSections_getD_debug {obj : Object} {debug : DebugUnit} {d : Nat}
-    (hd : d < (relocatableDebugTail obj debug).length) :
-    (relocatableSections obj debug).getD
-        (obj.sections.length + (Elf.withRelocs obj).length + (d + 3)) default =
-      (relocatableDebugTail obj debug).getD d default := by
-  rw [relocatableSections_getD_tail]
-  simp only [List.getD_eq_getElem?_getD, List.append_assoc]
-  rw [List.getElem?_append_right (by simp [relocatableMid]),
-    List.getElem?_append_left (by simp [relocatableMid, hd])]
-  simp [relocatableMid]
-
-private theorem relocatableSections_getD_shstrtab (obj : Object) (debug : DebugUnit) :
-    (relocatableSections obj debug).getD (relocatablePrefixSections obj debug).length default =
-      { name := ".shstrtab", type := Elf.shtStrtab, flags := 0, align := 1,
-        body := (relocatableSectionNames obj debug).bytes,
-        size := (relocatableSectionNames obj debug).bytes.length } := by
-  unfold relocatableSections relocatableSectionNames
-  simp [List.getD_eq_getElem?_getD]
-
-private theorem relocatableSectionNames_holds (obj : Object) (debug : DebugUnit) :
-    (relocatableSectionNames obj debug).Holds
-      ((relocatableSections obj debug).map Elf.SectionEntry.name) := by
-  unfold relocatableSectionNames relocatableSections
-  rw [List.map_append]; exact StringTable.build_holds _
-
-private theorem relocatable_symbolsLt {obj : Object} {debug : DebugUnit}
-    (fits : RelocatableFits obj debug) : obj.symbols.length < 2 ^ 32 := by
-  have lenPref := relocatablePrefixSections_length obj debug
-  have lenPlaced := placedRelocatable_length obj debug
-  have symtabLe :=
-    relocatableSections_body_le (obj := obj) (debug := debug) (k :=
-      obj.sections.length + (Elf.withRelocs obj).length + 1) (by omega)
-  rw [relocatableSections_getD_symtab] at symtabLe
-  simp only [Elf.symbolTable_length, Elf.symEntrySize] at symtabLe
-  have := fits.fileSize
-  omega
-
-private theorem relocatableSections_getD_rela_at {obj : Object} {debug : DebugUnit} {k : Nat}
-    (ge : obj.sections.length ≤ k) (lt : k < obj.sections.length + (Elf.withRelocs obj).length) :
-    (relocatableSections obj debug).getD k default =
-      (Elf.relaEntry .w64) obj ((Elf.withRelocs obj).getD (k - obj.sections.length) default) := by
-  have hSec := relocatableSections_getD_rela (obj := obj) (debug := debug) (j := k - obj.sections.length) (by omega)
-  rwa [Nat.add_sub_cancel' ge] at hSec
-
-private theorem relocatableTail_spec {obj : Object} {debug : DebugUnit} {k : Nat}
-    (ge : obj.sections.length + (Elf.withRelocs obj).length ≤ k)
-    (lt : k < (placedRelocatable obj debug).length) :
-    let sec := (relocatableSections obj debug).getD k default
-    Elf.isLoaded
-          { name := (relocatableSectionNames obj debug).offset k, type := sec.type,
-            flags := sec.flags, offset := (placedRelocatable obj debug)[k].offset, size := sec.size,
-            link := sec.link, info := sec.info, align := max sec.align 1 } =
-        false ∧
-      ¬(sec.type = Elf.shtRela ∧ ((List.range obj.sections.length).map (· + 1)).contains sec.info) ∧
-      sec.type < 2 ^ 32 ∧
-      sec.flags < 2 ^ 64 ∧
-      sec.link ≤ obj.sections.length + (Elf.withRelocs obj).length + 6 ∧
-      sec.align < 2 ^ 64 ∧
-      sec.size = sec.body.length ∧
-      (k ≠ obj.sections.length + (Elf.withRelocs obj).length + 1 →
-        sec.info ≤ obj.sections.length + (Elf.withRelocs obj).length + 6) := by
-  have lenPrefix := relocatablePrefixSections_length obj debug
-  have lenPlaced := placedRelocatable_length obj debug
-  dsimp only
-  by_cases hGnu : k = obj.sections.length + (Elf.withRelocs obj).length
-  · subst hGnu
-    have hSec := relocatableSections_getD_tail obj debug 0
-    rw [Nat.add_zero] at hSec; rw [hSec]
-    simp [relocatableMid, Elf.isLoaded, Elf.shtProgbits, Elf.shtRela] <;> omega
-  · by_cases hSym : k = obj.sections.length + (Elf.withRelocs obj).length + 1
-    · subst hSym; rw [relocatableSections_getD_symtab]
-      simp [Elf.isLoaded, Elf.shtSymtab, Elf.shtProgbits, Elf.shtNobits, Elf.shtRela,
-          Elf.symbolTable_length, Elf.symEntrySize] <;> omega
-    · by_cases hStr : k = obj.sections.length + (Elf.withRelocs obj).length + 2
-      · subst hStr; rw [relocatableSections_getD_strtab]
-        simp [Elf.isLoaded, Elf.shtStrtab, Elf.shtProgbits, Elf.shtNobits, Elf.shtRela] <;> omega
-      · by_cases hDbg : k < (relocatablePrefixSections obj debug).length
-        · let d := k - (obj.sections.length + (Elf.withRelocs obj).length + 3)
-          have dLt : d < (relocatableDebugTail obj debug).length := by omega
-          have hSec := relocatableSections_getD_debug (obj := obj) (debug := debug) dLt
-          rw [show obj.sections.length + (Elf.withRelocs obj).length + (d + 3) = k by omega] at hSec
-          rw [hSec]
-          have dMem : (relocatableDebugTail obj debug).getD d default ∈ relocatableDebugTail obj debug := by
-            rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem dLt]; exact List.getElem_mem dLt
-          obtain ⟨h1, _, h3, h4, h5, h6, h7, h8, h9⟩ := relocatableDebugTail_not_loaded obj debug _ dMem
-          exact ⟨h1, h3, h4, h5, h6, h8, h9, fun _ => h7⟩
-        · have hSh : k = (relocatablePrefixSections obj debug).length := by omega
-          subst hSh; rw [relocatableSections_getD_shstrtab]
-          simp [Elf.isLoaded, Elf.shtStrtab, Elf.shtProgbits, Elf.shtNobits, Elf.shtRela] <;> omega
-
-private theorem relocatable_headersFit {obj : Object} {debug : DebugUnit}
-    (fits : RelocatableFits obj debug) {k : Nat}
-    (inRange : k < (placedRelocatable obj debug).length) :
-    ((placedRelocatable obj debug)[k].header
-        ((relocatableSectionNames obj debug).offset k)).Fits .w64 := by
-  have wellFormed := fits.wellFormed
-  have relocsLe := Elf.withRelocs_length_le obj
-  have lenPrefix := relocatablePrefixSections_length obj debug
-  have lenPlaced := placedRelocatable_length obj debug
-  have count := fits.sectionCount
-  have fileLt := fits.fileSize
-  have symbolsLt := relocatable_symbolsLt fits
-  have shstrLe :=
-    relocatableSections_body_le (obj := obj) (debug := debug) (k := (relocatablePrefixSections obj debug).length) (by omega)
-  rw [relocatableSections_getD_shstrtab] at shstrLe
-  dsimp only at shstrLe
-  have inFile := relocatableSections_body_le inRange
-  have nameIn :=
-    StringTable.offset_lt (relocatableSectionNames_holds obj debug) k
-      (by rw [List.length_map, relocatableSections_length]; exact inRange)
-  simp only [Elf.SectionHeader.Fits, Elf.wordBytes, Nat.reducePow, Elf.PlacedSection.header,
-    placedRelocatable_entry inRange]
-  refine ⟨by omega, ?_⟩
-  by_cases hOwn : k < obj.sections.length
-  · rw [relocatableSections_getD_own hOwn] at inFile ⊢
-    have eq : obj.sections.getD k default = obj.sections[k] := by
-      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hOwn]; rfl
-    obtain ⟨-, align, size, -⟩ := wellFormed.sections _ (List.getElem_mem hOwn)
-    simp only [Elf.wordBound, fits.h64] at align
-    simp only [Elf.objectSection, eq] at inFile ⊢
-    split <;> cases obj.sections[k].kind <;>
-      simp [Elf.sectionFlags, Elf.shtNobits, Elf.shtProgbits] at inFile ⊢ <;> omega
-  · by_cases hRela : k < obj.sections.length + (Elf.withRelocs obj).length
-    · rw [relocatableSections_getD_rela_at (by omega) hRela] at inFile ⊢
-      have := Elf.withRelocs_getD_lt (obj := obj) (j := k - obj.sections.length) (by omega)
-      simp [Elf.relaEntry, Elf.shtRela, Elf.wordAlign] at inFile this ⊢; omega
-    · obtain ⟨_, _, ht, hf, hl, ha, hs, hi⟩ := relocatableTail_spec (by omega) inRange
-      rw [hs]
-      by_cases hSym : k = obj.sections.length + (Elf.withRelocs obj).length + 1
-      · subst hSym; rw [relocatableSections_getD_symtab] at inFile ⊢
-        have := List.length_filter_le (fun sym => !Elf.elfGlobal sym) obj.symbols
-        simp [Elf.shtSymtab, Elf.localCount, Elf.symbolTable_length, Elf.symEntrySize] at inFile this ⊢; omega
-      · have := hi hSym
-        exact ⟨ht, hf, by omega, by omega, by omega, by omega, by omega⟩
-
-private def relocatableHeaders (obj : Object) (debug : DebugUnit) : List Elf.SectionHeader :=
-  (List.range (placedRelocatable obj debug).length).map fun k =>
-    ((placedRelocatable obj debug).getD k default).header
-      ((relocatableSectionNames obj debug).offset k)
-
-private theorem relocatableHeader_eq {obj : Object} {debug : DebugUnit} {k : Nat}
-    (inRange : k < (placedRelocatable obj debug).length) :
-    (relocatableHeaders obj debug).getD k default =
-      let sec := (relocatableSections obj debug).getD k default
-      { name := (relocatableSectionNames obj debug).offset k, type := sec.type, flags := sec.flags,
-        offset := (placedRelocatable obj debug)[k].offset, size := sec.size, link := sec.link,
-        info := sec.info, align := max sec.align 1 } := by
-  rw [← placedRelocatable_entry inRange]
-  simp [relocatableHeaders, List.getD_eq_getElem?_getD, inRange, Elf.PlacedSection.header]
-
-private theorem relocatable_isLoaded {obj : Object} {debug : DebugUnit} {k : Nat}
-    (inRange : k < (placedRelocatable obj debug).length) :
-    Elf.isLoaded ((relocatableHeaders obj debug).getD k default) =
-      decide (k < obj.sections.length) := by
-  rw [relocatableHeader_eq inRange]
-  by_cases hOwn : k < obj.sections.length
-  · rw [relocatableSections_getD_own hOwn]
-    simp only [Elf.isLoaded, Elf.objectSection, hOwn, decide_true]
-    split <;> cases (obj.sections.getD k default).kind <;>
-      simp [Elf.sectionFlags, Elf.shtNobits, Elf.shtProgbits]
-  · simp only [hOwn, decide_false]
-    by_cases hRela : k < obj.sections.length + (Elf.withRelocs obj).length
-    · rw [relocatableSections_getD_rela_at (by omega) hRela]
-      simp [Elf.isLoaded, Elf.relaEntry, Elf.shtRela, Elf.shtProgbits, Elf.shtNobits]
-    · exact (relocatableTail_spec (by omega) inRange).1
-
-private theorem relocatable_findSymtab (obj : Object) (debug : DebugUnit) :
-    (default :: relocatableHeaders obj debug).find? (fun header => header.type = Elf.shtSymtab) =
-      some
-        ((relocatableHeaders obj debug).getD (obj.sections.length + (Elf.withRelocs obj).length + 1)
-          default) := by
-  have lenPrefix := relocatablePrefixSections_length obj debug
-  have lenPlaced := placedRelocatable_length obj debug
-  have symtabInRange :
-    obj.sections.length + (Elf.withRelocs obj).length + 1 < (placedRelocatable obj debug).length := by omega
-  rw [List.find?_cons]
-  conv => lhs; rw [← map_range_getD (relocatableHeaders obj debug)]
-  rw [show (relocatableHeaders obj debug).length = (placedRelocatable obj debug).length by simp [relocatableHeaders],
-    List.find?_map, Elf.find?_range symtabInRange]
-  · simp [show decide ((default : Elf.SectionHeader).type = Elf.shtSymtab) = false by decide]
-  · simp only [Function.comp, relocatableHeader_eq symtabInRange, relocatableSections_getD_symtab]; decide
-  · intro k hk
-    simp only [Function.comp, relocatableHeader_eq (by omega : k < (placedRelocatable obj debug).length)]
-    by_cases hOwn : k < obj.sections.length
-    · rw [relocatableSections_getD_own hOwn]
-      simp only [Elf.objectSection]; split <;> simp [Elf.shtNobits, Elf.shtProgbits, Elf.shtSymtab]
-    · by_cases hRela : k < obj.sections.length + (Elf.withRelocs obj).length
-      · rw [relocatableSections_getD_rela_at (by omega) hRela]
-        simp [Elf.relaEntry, Elf.shtRela, Elf.shtSymtab]
-      · have hGnu : k = obj.sections.length + (Elf.withRelocs obj).length := by omega
-        subst hGnu
-        have hSec := relocatableSections_getD_tail obj debug 0
-        rw [Nat.add_zero] at hSec; rw [hSec]; simp [relocatableMid, Elf.shtProgbits, Elf.shtSymtab]
-
-private theorem relocatable_filterRela (obj : Object) (debug : DebugUnit) :
-    (default :: relocatableHeaders obj debug).filter
-        (fun header =>
-          decide (header.type = Elf.shtRela) &&
-            ((List.range obj.sections.length).map (· + 1)).contains header.info) =
-      (List.range (Elf.withRelocs obj).length).map fun j =>
-        (relocatableHeaders obj debug).getD (obj.sections.length + j) default := by
-  have lenPrefix := relocatablePrefixSections_length obj debug
-  have lenPlaced := placedRelocatable_length obj debug
-  rw [List.filter_cons]
-  conv => lhs; rw [← map_range_getD (relocatableHeaders obj debug)]
-  rw [show (relocatableHeaders obj debug).length = (placedRelocatable obj debug).length by simp [relocatableHeaders],
-    List.filter_map,
-    Elf.filter_range_interval (m := obj.sections.length) (r := (Elf.withRelocs obj).length) (by omega)]
-  · simp [show decide ((default : Elf.SectionHeader).type = Elf.shtRela) = false by decide, Function.comp_def]
-  · intro k inRange
-    simp only [Function.comp, relocatableHeader_eq inRange]
-    by_cases hOwn : k < obj.sections.length
-    · rw [relocatableSections_getD_own hOwn]
-      simp only [Elf.objectSection]; split <;> simp [Elf.shtNobits, Elf.shtProgbits, Elf.shtRela] <;> omega
-    · by_cases hRela : k < obj.sections.length + (Elf.withRelocs obj).length
-      · rw [relocatableSections_getD_rela_at (by omega) hRela]
-        have := Elf.withRelocs_getD_lt (obj := obj) (j := k - obj.sections.length) (by omega)
-        simp only [List.getD_eq_getElem?_getD] at this
-        simp [Elf.relaEntry, this]; omega
-      · have hNoRela := (relocatableTail_spec (obj := obj) (debug := debug) (by omega) inRange).2.1
-        simp only [show ¬(obj.sections.length ≤ k ∧ k < obj.sections.length + (Elf.withRelocs obj).length) by omega,
-          decide_false, Bool.and_eq_false_iff, decide_eq_false_iff_not]
-        by_cases ht : ((relocatableSections obj debug).getD k default).type = Elf.shtRela
-        · exact .inr (Bool.eq_false_of_ne_true fun hCont => hNoRela ⟨ht, hCont⟩)
-        · exact .inl ht
-
-private theorem relocatable_dropSection {obj : Object} {debug : DebugUnit} {k : Nat}
-    (inRange : k < (placedRelocatable obj debug).length) :
-    ∃ rest,
-      (relocatableBytes obj debug).drop ((relocatableHeaders obj debug).getD k default).offset =
-        ((relocatableSections obj debug).getD k default).body ++ rest := by
-  obtain ⟨before, tail, split, length⟩ := relocatableBytes_section (List.getElem_mem inRange)
-  refine ⟨tail, ?_⟩
-  rw [relocatableHeader_eq inRange]
-  simp only [← placedRelocatable_entry inRange]
-  rw [split, ← length, List.append_assoc, List.drop_left]
-
-private theorem relocatable_contents {obj : Object} {debug : DebugUnit} {k : Nat}
-    (inRange : k < (placedRelocatable obj debug).length)
-    (sized :
-      ((relocatableSections obj debug).getD k default).size =
-        ((relocatableSections obj debug).getD k default).body.length) :
-    Elf.contents (relocatableBytes obj debug) ((relocatableHeaders obj debug).getD k default) =
-      ((relocatableSections obj debug).getD k default).body := by
-  obtain ⟨rest, dropped⟩ := relocatable_dropSection inRange
-  rw [Elf.contents, dropped, relocatableHeader_eq inRange]
-  simp only [sized, List.take_left]
-
-private theorem relocatable_headersRead {obj : Object} {debug : DebugUnit}
-    (fits : RelocatableFits obj debug) :
-    (List.range ((placedRelocatable obj debug).length + 1)).map
-        (fun i =>
-          Elf.readSectionHeader .w64 (relocatableBytes obj debug)
-            (relocatableHeadersOffset obj debug + i * (Elf.sectionHeaderSize .w64))) =
-      default :: relocatableHeaders obj debug :=
-  Elf.readSectionHeaders_of_table (relocatableBytes_drop_headers obj debug)
-    (fun _ inRange => relocatable_headersFit fits inRange)
-
-private theorem relocatable_secRead {obj : Object} {debug : DebugUnit}
-    (fits : RelocatableFits obj debug) {k : Nat} (own : k < obj.sections.length) :
-    (do
-        let header := (relocatableHeaders obj debug).getD k default
-        let name ← readName (relocatableSectionNames obj debug).bytes header.name
-        pure
-            { name := name, kind := Elf.sectionKind header, align := header.align,
-              bytes :=
-                if header.type = Elf.shtNobits then zeros header.size
-                else Elf.contents (relocatableBytes obj debug) header } :
-        Except String Section) =
-      .ok { obj.sections[k] with align := max obj.sections[k].align 1 } := by
-  have lenPrefix := relocatablePrefixSections_length obj debug
-  have lenPlaced := placedRelocatable_length obj debug
-  have inRange : k < (placedRelocatable obj debug).length := by omega
-  have secEq := relocatableSections_getD_own (debug := debug) own
-  obtain ⟨tail, named⟩ :=
-    (relocatableSectionNames_holds obj debug).2 k
-      (by rw [List.length_map, relocatableSections_length]; exact inRange)
-  have objK : obj.sections.getD k default = obj.sections[k] := by
-    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem own]; rfl
-  have objSecName : (Elf.objectSection obj.sections[k]).name = obj.sections[k].name := by
-    unfold Elf.objectSection; split <;> rfl
-  rw [List.getElem_map, List.getElem_eq_getD default, secEq, objK, objSecName] at named
-  rw [objK] at secEq
-  refine Elf.readRelocatableSection_eq fits.wellFormed own
-    (offset := (placedRelocatable obj debug)[k].offset) ?_ ?_ ?_
-  · rw [relocatableHeader_eq inRange]
-    exact ⟨tail, by simpa [cString, List.append_assoc] using named⟩
-  · rw [relocatableHeader_eq inRange, secEq]; simp [Elf.objectSection]; split <;> simp
-  · intro hNotBss
-    have hCont :=
-      relocatable_contents inRange
-        (by rw [secEq]; cases hk : obj.sections[k].kind <;> simp [Elf.objectSection, hk]; contradiction)
-    rw [relocatableHeader_eq inRange, secEq] at hCont ⊢
-    cases hk : obj.sections[k].kind <;> simp [Elf.objectSection, hk] at hCont ⊢
-    all_goals first | exact absurd hk hNotBss | exact hCont
-
-private theorem relocatable_symsRead {obj : Object} {debug : DebugUnit}
-    (fits : RelocatableFits obj debug) :
-    let symtab :=
-      (relocatableHeaders obj debug).getD (obj.sections.length + (Elf.withRelocs obj).length + 1)
-        default
-    List.filterMapM
-        (fun i => do
-          let sym ←
-            Elf.readSymbol .w64 (relocatableBytes obj debug)
-                (Elf.contents (relocatableBytes obj debug)
-                  ((default :: relocatableHeaders obj debug).getD symtab.link default))
-                ((List.range obj.sections.length).map (· + 1))
-                (symtab.offset + i * (Elf.symEntrySize .w64))
-          pure (sym.map ((i, ·))))
-        ((List.range (symtab.size / (Elf.symEntrySize .w64))).drop 1) =
-      .ok
-        (((List.range obj.symbols.length).map (· + 1)).map fun i =>
-          (i,
-            { (Elf.orderedSymbols obj).getD (i - 1) default with
-              global := Elf.elfGlobal ((Elf.orderedSymbols obj).getD (i - 1) default) })) := by
-  intro symtab
-  have lenPrefix := relocatablePrefixSections_length obj debug
-  have lenPlaced := placedRelocatable_length obj debug
-  have symtabInRange :
-    obj.sections.length + (Elf.withRelocs obj).length + 1 <
-      (placedRelocatable obj debug).length := by omega
-  have strtabInRange :
-    obj.sections.length + (Elf.withRelocs obj).length + 2 <
-      (placedRelocatable obj debug).length := by omega
-  have hSymHdr :
-    symtab =
-      { name := (relocatableSectionNames obj debug).offset
-          (obj.sections.length + (Elf.withRelocs obj).length + 1),
-        type := Elf.shtSymtab, flags := 0,
-        offset := (placedRelocatable obj debug)[obj.sections.length + (Elf.withRelocs obj).length + 1].offset,
-        size := (Elf.symbolTable .w64 obj).length,
-        link := obj.sections.length + (Elf.withRelocs obj).length + 3,
-        info := 1 + Elf.localCount obj, align := 8 } := by
-    simp only [symtab, relocatableHeader_eq symtabInRange, relocatableSections_getD_symtab,
-      show max 8 1 = 8 by decide]
-  have hStrContents :
-    Elf.contents (relocatableBytes obj debug)
-        ((default :: relocatableHeaders obj debug).getD symtab.link default) =
-      (Elf.symbolNames obj).bytes := by
-    rw [hSymHdr, List.getD_cons_succ]
-    have hStr := relocatable_contents strtabInRange (by rw [relocatableSections_getD_strtab])
-    rw [relocatableSections_getD_strtab] at hStr; exact hStr
-  obtain ⟨restSym, tableDrop⟩ := relocatable_dropSection symtabInRange
-  rw [relocatableSections_getD_symtab] at tableDrop
-  have strtabLe := relocatableSections_body_le strtabInRange
-  rw [relocatableSections_getD_strtab] at strtabLe
-  dsimp only at strtabLe
-  have hFile := fits.fileSize
-  have hRead := Elf.readSymbolTable_eq fits.wellFormed
-    (headers := relocatableHeaders obj debug) (symtab := symtab) (rest := restSym)
-    hStrContents (fits.h64.symm ▸ tableDrop)
-    (by simp [hSymHdr, fits.h64]) (by omega)
-  simpa only [fits.h64] using hRead
-
-private theorem relocatable_relocsRead {obj : Object} {debug : DebugUnit}
-    (fits : RelocatableFits obj debug) :
-    List.mapM
-        (fun rela => do
-          let sectionIdx ← Elf.objectIndex ((List.range obj.sections.length).map (· + 1)) rela.info
-          (List.range (rela.size / (Elf.relaEntrySize .w64))).mapM fun i =>
-              Elf.readReloc .w64 obj.machine (relocatableBytes obj debug)
-                ((List.range obj.symbols.length).map (· + 1)) sectionIdx
-                (rela.offset + i * (Elf.relaEntrySize .w64)))
-        ((List.range (Elf.withRelocs obj).length).map fun j =>
-          (relocatableHeaders obj debug).getD (obj.sections.length + j) default) =
-      .ok
-        ((List.range (Elf.withRelocs obj).length).map fun j =>
-          Elf.relocsOf obj ((Elf.withRelocs obj).getD j default).1) := by
-  have lenPrefix := relocatablePrefixSections_length obj debug
-  have lenPlaced := placedRelocatable_length obj debug
-  have hRead := Elf.readRelocs_eq fits.wellFormed
-    (file := relocatableBytes obj debug) (headers := relocatableHeaders obj debug)
-    fun j below => by
-      have inRange : obj.sections.length + j < (placedRelocatable obj debug).length := by omega
-      have entryEq := relocatableSections_getD_rela (debug := debug) below
-      have hHdr := relocatableHeader_eq inRange
-      obtain ⟨restRela, tableRela⟩ := relocatable_dropSection inRange
-      rw [entryEq] at hHdr tableRela
-      simp only [Elf.relaEntry, fits.h64] at hHdr tableRela ⊢
-      exact ⟨by rw [hHdr], by rw [hHdr], restRela, by simpa [hHdr] using tableRela⟩
-  simpa only [fits.h64] using hRead
 
 /-- Reading back a relocatable ELF64 file with minimal DWARF sections ignores all non-`SHF_ALLOC`
 debug sections and `.rela.debug_*` sections, returning `Elf.normalize obj`. -/
 public theorem readRelocatable_relocatableBytes {obj : Object} {debug : DebugUnit}
     (fits : RelocatableFits obj debug) :
     Elf.readRelocatable (relocatableBytes obj debug) = .ok (Elf.normalize obj) := by
-  have lenPrefix := relocatablePrefixSections_length obj debug
-  have lenPlaced := placedRelocatable_length obj debug
-  have count := fits.sectionCount
-  have fileLt := fits.fileSize
-  have shstrInRange :
-    (relocatablePrefixSections obj debug).length < (placedRelocatable obj debug).length := by omega
-  have hDrop := congrArg List.length (relocatableBytes_drop_headers obj debug)
-  have hTblPos : 0 < (relocatableHeaderTable obj debug).length := by
-    simp [relocatableHeaderTable, zeros, Elf.sectionHeaderSize]
-  simp only [List.length_drop] at hDrop
-  have hHeadersLen : (relocatableHeaders obj debug).length = (placedRelocatable obj debug).length := by
-    simp [relocatableHeaders]
-  have hMagic : (relocatableBytes obj debug).take 8 = (Elf.ident .w64).take 8 := by
-    rw [relocatableBytes, Elf.FileHeader.read_magic]
-  have hShoff :
-      readLe (relocatableBytes obj debug) (Elf.shoffOffset .w64) 8 =
-        relocatableHeadersOffset obj debug := by
-    rw [relocatableBytes]
-    simpa [Elf.shoffOffset, Elf.wordBytes, relocatableHeader] using
-      Elf.FileHeader.read_shoff (relocatableHeader obj debug) .w64 _
-        (by simp only [relocatableHeader, Elf.wordBytes]; omega)
-  have hShnum :
-      readLe (relocatableBytes obj debug) (Elf.shnumOffset .w64) 2 =
-        (relocatableHeaders obj debug).length + 1 := by
-    rw [relocatableBytes, hHeadersLen]
-    simpa [Elf.shnumOffset, relocatableHeader] using
-      Elf.FileHeader.read_shnum (relocatableHeader obj debug) .w64 _
-        (by simp only [relocatableHeader]; exact count)
-  have hShstrndx :
-      readLe (relocatableBytes obj debug) (Elf.shstrndxOffset .w64) 2 =
-        (relocatableHeaders obj debug).length := by
-    rw [relocatableBytes, hHeadersLen]
-    simpa [Elf.shstrndxOffset, relocatableHeader] using
-      Elf.FileHeader.read_shstrndx (relocatableHeader obj debug) .w64 _
-        (by simp only [relocatableHeader]; omega)
-  have hNames :
-      Elf.contents (relocatableBytes obj debug)
-          ((default :: relocatableHeaders obj debug).getD (relocatableHeaders obj debug).length
-            default) =
-        (relocatableSectionNames obj debug).bytes := by
-    rw [hHeadersLen, lenPlaced, List.getD_cons_succ]
-    have h := relocatable_contents shstrInRange (by rw [relocatableSections_getD_shstrtab])
-    rw [relocatableSections_getD_shstrtab] at h; exact h
-  have hLoaded :
-      (List.range ((relocatableHeaders obj debug).length + 1)).filter
-          (fun i => Elf.isLoaded ((default :: relocatableHeaders obj debug).getD i default)) =
-        (List.range obj.sections.length).map (· + 1) := by
-    rw [hHeadersLen, List.range_succ_eq_map, List.filter_cons, List.filter_map]
-    simp only [List.getD_cons_zero, show Elf.isLoaded default = false by decide, Bool.false_eq_true,
-      ite_false, List.getD_cons_succ, Function.comp_def]
-    rw [Elf.filter_range_interval (m := 0) (r := obj.sections.length) (by omega)
-        (fun k hk => by rw [relocatable_isLoaded hk]; simp)]
-    simp [Nat.add_comm]
-  simp only [Elf.readRelocatable, hMagic,
-    show ((Elf.ident .w64).take 8 = (Elf.ident .w32).take 8) ↔ False by decide, ite_false]
-  have hW := fits.h64
-  rw [← hW]
-  exact Elf.readRelocatableOf_eq_normalize
-    (headersOffset := relocatableHeadersOffset obj debug)
-    (hW.symm ▸ hMagic)
-    (by rw [relocatableBytes, Elf.FileHeader.read_fileType _ .w64 _ (by simp [relocatableHeader])]; rfl)
-    (by rw [relocatableBytes, Elf.FileHeader.read_machine]; rfl)
-    (by simpa [Elf.wordBytes, fits.h64] using hShoff)
-    (by simpa only [← hW] using hShnum)
-    (by simpa only [← hW] using hShstrndx)
-    (by simpa only [← hW, hHeadersLen] using relocatable_headersRead fits)
-    hNames hLoaded (relocatable_secRead fits)
-    (relocatable_findSymtab obj debug) (relocatable_filterRela obj debug)
-    (by simpa only [← hW] using relocatable_symsRead fits)
-    (by simpa only [← hW] using relocatable_relocsRead fits)
+  have hCount := fits.wellFormed.count; have hRelocs := Elf.withRelocs_length_le obj
+  have hBase :
+      (obj.sections.map Elf.objectSection ++ (Elf.withRelocs obj).map (Elf.relaEntry .w64 obj) ++
+          (Elf.tailSections .w64 obj).take 3).length =
+        obj.sections.length + (Elf.withRelocs obj).length + 3 := by
+    simp [Elf.tailSections, List.length_append, List.length_map]; omega
+  have hPref :
+      relocatablePrefixSections obj debug =
+        obj.sections.map Elf.objectSection ++ (Elf.withRelocs obj).map (Elf.relaEntry .w64 obj) ++
+          (Elf.tailSections .w64 obj).take 3 ++ relocatableDebugTail obj debug := by
+    unfold relocatablePrefixSections relocatableDebugTail debugSections Elf.tailSections
+    dsimp only; simp only [Elf.wordAlign] at hBase ⊢
+    rw [show (Elf.tailSections .w64 obj).take 3 = _ from rfl] at hBase
+    unfold Elf.tailSections at hBase
+    simp only [List.take_succ_cons, List.take_zero, Elf.wordAlign] at hBase ⊢
+    rw [hBase]; simp only [List.append_assoc]
+  exact Elf.RelocatableLayout.readRelocatable_eq
+    { extra := relocatableDebugTail obj debug, sections := relocatableSections obj debug
+      names := relocatableSectionNames obj debug, placed := placedRelocatable obj debug
+      headersOffset := relocatableHeadersOffset obj debug, headerTable := relocatableHeaderTable obj debug
+      header := relocatableHeader obj debug, bytes := relocatableBytes obj debug
+      sections_eq := by
+        rw [show relocatableSections obj debug = relocatablePrefixSections obj debug ++
+            [{ name := ".shstrtab", type := Elf.shtStrtab, flags := 0, align := 1,
+               body := (relocatableSectionNames obj debug).bytes,
+               size := (relocatableSectionNames obj debug).bytes.length }] from rfl, hPref]
+      names_eq := by unfold relocatableSectionNames relocatableSections; simp [List.map_append]
+      placed_eq := rfl, headersOffset_eq := rfl, headerTable_eq := rfl, header_eq := rfl, bytes_eq := rfl }
+    { width := fits.h64, wellFormed := fits.wellFormed, sectionCount := fits.sectionCount
+      fileSize := fits.fileSize
+      extraOk := fun entry mem => relocatableDebugTail_not_loaded obj debug (by omega) entry mem }
 
 end Millipede.Dwarf

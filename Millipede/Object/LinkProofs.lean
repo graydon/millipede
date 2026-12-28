@@ -148,30 +148,17 @@ public theorem patch_getElem? {bytes : List UInt8} {fix : Fix}
       else bytes[index]? := by
   simp only [patch]
   by_cases h1 : index < fix.offset
-  · rw [List.getElem?_append_left
-        (by
-          simp; omega),
-      List.getElem?_append_left
-        (by
-          simp; omega),
-      List.getElem?_take];
+  · rw [List.getElem?_append_left (by simp; omega), List.getElem?_append_left (by simp; omega),
+      List.getElem?_take]
     simp [h1, show ¬(fix.offset ≤ index ∧ index < fix.offset + fix.field.length) by omega]
   · by_cases h2 : index < fix.offset + fix.field.length
-    · rw [List.getElem?_append_left
-          (by
-            simp; omega),
-        List.getElem?_append_right
-          (by
-            simp; omega),
+    · rw [List.getElem?_append_left (by simp; omega), List.getElem?_append_right (by simp; omega),
         List.length_take_of_le (by omega)]
       simp [show fix.offset ≤ index ∧ index < fix.offset + fix.field.length by omega]
-    · rw [List.getElem?_append_right
-          (by
-            simp; omega),
-        List.getElem?_drop, List.length_append, List.length_take_of_le (by omega)]
+    · rw [List.getElem?_append_right (by simp; omega), List.getElem?_drop, List.length_append,
+        List.length_take_of_le (by omega)]
       simp [show ¬(fix.offset ≤ index ∧ index < fix.offset + fix.field.length) by omega,
-        show fix.offset + fix.field.length + (index - (fix.offset + fix.field.length)) = index by
-            omega]
+        show fix.offset + fix.field.length + (index - (fix.offset + fix.field.length)) = index by omega]
 
 /-- Fixes that lie inside bytes of length `length` keep it. -/
 public theorem patchAll_length {fixes : List Fix} {bytes : List UInt8}
@@ -207,22 +194,20 @@ theorem window_patch {bytes : List UInt8} {fix : Fix} {low count : Nat}
   apply List.ext_getElem?; intro index
   by_cases inside : low ≤ fix.offset ∧ fix.offset + fix.field.length ≤ low + count
   · simp only [Fix.shiftIn, inside, and_self, ite_true]
-    rw [patch_getElem? (fix := { offset := fix.offset - low, field := fix.field })
-        (by
-          simp; omega)]
+    rw [patch_getElem? (fix := { offset := fix.offset - low, field := fix.field }) (by simp; omega)]
     simp only [List.getElem?_take, List.getElem?_drop, patch_getElem? fits]
-    by_cases hc : index < count
-    · by_cases hi : fix.offset ≤ low + index ∧ low + index < fix.offset + fix.field.length
-      · simp only [hc, hi, and_self, ite_true,
-          show fix.offset - low ≤ index ∧ index < fix.offset - low + fix.field.length by omega,
-          show low + index - fix.offset = index - (fix.offset - low) by omega]
-      · simp only [hc, hi, ite_true, ite_false,
-          show ¬(fix.offset - low ≤ index ∧ index < fix.offset - low + fix.field.length) by omega]
+    by_cases hc : index < count <;> by_cases hi : fix.offset ≤ low + index ∧ low + index < fix.offset + fix.field.length
+    · simp only [hc, hi, and_self, ite_true,
+        show fix.offset - low ≤ index ∧ index < fix.offset - low + fix.field.length by omega,
+        show low + index - fix.offset = index - (fix.offset - low) by omega]
+    · simp only [hc, hi, ite_true, ite_false,
+        show ¬(fix.offset - low ≤ index ∧ index < fix.offset - low + fix.field.length) by omega]
+    · simp only [hc, ite_false,
+        show ¬(fix.offset - low ≤ index ∧ index < fix.offset - low + fix.field.length) by omega]
     · simp only [hc, ite_false,
         show ¬(fix.offset - low ≤ index ∧ index < fix.offset - low + fix.field.length) by omega]
   · simp only [Fix.Separate, inside, false_or] at separate
-    simp only [Fix.shiftIn, inside, ite_false, List.getElem?_take, List.getElem?_drop,
-      patch_getElem? fits]
+    simp only [Fix.shiftIn, inside, ite_false, List.getElem?_take, List.getElem?_drop, patch_getElem? fits]
     by_cases hc : index < count
     · simp only [hc, ite_true, ite_false,
         show ¬(fix.offset ≤ low + index ∧ low + index < fix.offset + fix.field.length) by omega]
@@ -1013,45 +998,32 @@ private theorem thunks_text_section_above {rest : List Object} {opts : LinkOptio
           some addr →
         code + imports.length * thunk.bytes.length ≤ addr := by
   let textSec : Section := ⟨".text", .text, 8, (List.replicate imports.length thunk.bytes).flatten⟩
-  let tailRefs :=
-    ((sectionRefs rest).filter fun ref => ref.sec.kind = .text).map fun ref =>
+  let tailRefs := ((sectionRefs rest).filter fun ref => ref.sec.kind = .text).map fun ref =>
       { ref with object := ref.object + 1 }
   let textCode := alignUp (alignUp opts.base opts.pageSize) 8
   let textPlaced : List Placed :=
-    ⟨⟨0, 0, textSec⟩, textCode⟩ ::
-      placeRun (textCode + imports.length * thunk.bytes.length) tailRefs
+    ⟨⟨0, 0, textSec⟩, textCode⟩ :: placeRun (textCode + imports.length * thunk.bytes.length) tailRefs
   let textRun : KindRun :=
-    ⟨.text, alignUp opts.base opts.pageSize, textPlaced,
-      runEnd (alignUp opts.base opts.pageSize) textPlaced⟩
+    ⟨.text, alignUp opts.base opts.pageSize, textPlaced, runEnd (alignUp opts.base opts.pageSize) textPlaced⟩
   have runsEq :
-    imageLayout (importObject opts.machine thunk imports :: rest) opts =
-      textRun ::
-        layoutRuns (sectionRefs (importObject opts.machine thunk imports :: rest)) opts.pageSize
-          textRun.stop [.rodata, .data, .bss] := by
+      imageLayout (importObject opts.machine thunk imports :: rest) opts =
+        textRun :: layoutRuns (sectionRefs (importObject opts.machine thunk imports :: rest))
+          opts.pageSize textRun.stop [.rodata, .data, .bss] := by
     have textRefs :
-      (sectionRefs (importObject opts.machine thunk imports :: rest)).filter
-          (fun ref => ref.sec.kind = .text) =
-        { object := 0, index := 0, sec := textSec } :: tailRefs := by
+        (sectionRefs (importObject opts.machine thunk imports :: rest)).filter
+          (fun ref => ref.sec.kind = .text) = { object := 0, index := 0, sec := textSec } :: tailRefs := by
       simp only [sectionRefs_cons, importObject, List.zipIdx_cons, List.zipIdx_nil, List.map_cons,
-        List.map_nil, List.cons_append, List.nil_append, List.filter_cons, List.filter_map,
-        textSec];
-      rfl
-    simp only [imageLayout, kindOrder, layoutRuns, textRefs, placeRun, textRun, textPlaced,
-      textCode]
+        List.map_nil, List.cons_append, List.nil_append, List.filter_cons, List.filter_map, textSec]; rfl
+    simp only [imageLayout, kindOrder, layoutRuns, textRefs, placeRun, textRun, textPlaced, textCode]
     rw [length_flatten_replicate imports.length thunk.bytes]
-  have codeEq : code = textCode :=
-    (Option.some.inj
-        ((by simp [sectionAddress, runsEq, textRun, textPlaced] :
-            sectionAddress (imageLayout (importObject opts.machine thunk imports :: rest) opts) 0
-                0 =
-              some textCode) ▸
-          codeAt)).symm
+  have codeEq : code = textCode := (Option.some.inj ((by simp [sectionAddress, runsEq, textRun,
+      textPlaced] : sectionAddress (imageLayout (importObject opts.machine thunk imports :: rest) opts) 0 0 =
+      some textCode) ▸ codeAt)).symm
   intro position obj secIdx sec addr objAt secAt isText addrAt
   simp only [sectionAddress, Option.map_eq_some_iff] at addrAt
   obtain ⟨placed, placedFound, rfl⟩ := addrAt
   have placedMem := List.mem_of_find?_eq_some placedFound
-  have placedProps := by
-    simpa only [Bool.and_eq_true, decide_eq_true_eq] using List.find?_some placedFound
+  have placedProps := by simpa only [Bool.and_eq_true, decide_eq_true_eq] using List.find?_some placedFound
   rw [runsEq, List.flatMap_cons, List.mem_append] at placedMem
   rcases placedMem with isHead | inOther
   · rcases List.mem_cons.mp isHead with rfl | inTail
@@ -1061,10 +1033,8 @@ private theorem thunks_text_section_above {rest : List Object} {opts : LinkOptio
     have refIn := mem_placeRun ((layoutRuns_placed run runMem) ▸ inRun)
     simp only [List.mem_filter, decide_eq_true_eq] at refIn
     obtain ⟨obj', obj'At, sec'At⟩ := mem_sectionRefs refIn.1
-    rw [placedProps.1,
-      show (importObject opts.machine thunk imports :: rest)[position + 1]? = rest[position]? from
-        rfl,
-      objAt] at obj'At
+    rw [placedProps.1, show (importObject opts.machine thunk imports :: rest)[position + 1]? =
+        rest[position]? from rfl, objAt] at obj'At
     cases obj'At; rw [placedProps.2, secAt] at sec'At; cases sec'At
     simp only [layoutRuns, List.mem_cons, List.not_mem_nil, or_false] at runMem
     rcases runMem with h | h | h <;> simp [h] at refIn <;> simp [refIn] at isText
