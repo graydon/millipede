@@ -2,6 +2,7 @@ module
 
 public import Millipede.Lib.Parser
 public import Millipede.Lib.Codec
+public import Millipede.Lib.Io
 
 /-!
 # Tests of `Parser` and `Codec`
@@ -984,6 +985,141 @@ info: '_private.Millipede.Tests.LibCodec.0.Millipede.Tests.LibCodec.canonical_ta
 #print axioms Millipede.Tests.LibCodec.canonical_taggedFrameParser
 
 end CanonicalTests
+
+/-! ## `WireCodec` and `StdioEvent` abstraction boundary tests -/
+
+section WireCodecTests
+
+private structure DemoWireMsg where
+  version : UInt8
+  payload : List UInt8
+  deriving DecidableEq
+
+private def DemoWireMsg.encode (m : DemoWireMsg) : List UInt8 :=
+  [0x4d, 0x50] ++ fmtU8 m.version ++ fmtLengthPrefixed m.payload
+
+private def DemoWireMsg.parse : Parser DemoWireMsg :=
+  seqRightP (tag [0x4d, 0x50])
+    (bindP u8 fun ver => mapP (fun payload => { version := ver, payload := payload })
+      (lengthPrefixed 64))
+
+private theorem demoWireMsg_canonical : Canonical DemoWireMsg.parse DemoWireMsg.encode := by
+  intro bs m tail h
+  unfold DemoWireMsg.parse seqRightP bindP mapP at h
+  cases htag : tag [0x4d, 0x50] bs with
+  | none => simp [htag] at h
+  | some p1 =>
+    rcases p1 with ⟨_, r₁⟩
+    cases hu8 : u8 r₁ with
+    | none => simp [htag, hu8] at h
+    | some p2 =>
+      rcases p2 with ⟨ver, r₂⟩
+      cases hlp : lengthPrefixed 64 r₂ with
+      | none => simp [htag, hu8, hlp] at h
+      | some p3 =>
+        rcases p3 with ⟨payload, r₃⟩
+        simp only [htag, hu8, hlp, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        have h1 := canonical_tag [0x4d, 0x50] bs () r₁ htag
+        have h2 := canonical_u8 r₁ ver r₂ hu8
+        have h3 := canonical_lengthPrefixed 64 r₂ payload r₃ hlp
+        simp [DemoWireMsg.encode, fmtTag, h1, h2, h3, List.append_assoc]
+
+private theorem demoWireMsg_roundTrip (m : DemoWireMsg) (tail : List UInt8)
+    (h : m.payload.length ≤ 64) :
+    DemoWireMsg.parse (DemoWireMsg.encode m ++ tail) = some (m, tail) := by
+  unfold DemoWireMsg.parse DemoWireMsg.encode seqRightP bindP mapP
+  have hlen : m.payload.length < 2 ^ 32 := by omega
+  rw [List.append_assoc, List.append_assoc, tag_append]
+  simp only [fmtU8, List.cons_append, List.nil_append, u8_cons]
+  rw [lengthPrefixed_fmt 64 m.payload tail h hlen]
+
+private def demoWireCodec : WireCodec DemoWireMsg where
+  WellFormed m := m.payload.length ≤ 64
+  encode := DemoWireMsg.encode
+  parse := DemoWireMsg.parse
+  canonical := demoWireMsg_canonical
+  roundTrip := demoWireMsg_roundTrip
+
+example {b₁ b₂ : List UInt8} {m : DemoWireMsg}
+    (h₁ : demoWireCodec.parse b₁ = some (m, []))
+    (h₂ : demoWireCodec.parse b₂ = some (m, [])) : b₁ = b₂ :=
+  demoWireCodec.unique h₁ h₂
+
+example {b extra : List UInt8} {m : DemoWireMsg}
+    (h₁ : demoWireCodec.parse b = some (m, []))
+    (h₂ : demoWireCodec.parse (b ++ extra) = some (m, [])) : extra = [] :=
+  demoWireCodec.no_trailing h₁ h₂
+
+example :
+    demoWireCodec.parse (demoWireCodec.encode { version := 2, payload := [0x61, 0x62] }) =
+      some ({ version := 2, payload := [0x61, 0x62] }, []) :=
+  demoWireCodec.roundTrip_nil (by simp [demoWireCodec])
+
+example {frame : List UInt8} {m : DemoWireMsg}
+    (h : within frame demoWireCodec.parse = some m) : frame = demoWireCodec.encode m :=
+  demoWireCodec.within_eq h
+
+example :
+    within (demoWireCodec.encode { version := 1, payload := [0x01] }) demoWireCodec.parse =
+      some { version := 1, payload := [0x01] } :=
+  demoWireCodec.within_roundTrip (by simp [demoWireCodec])
+
+end WireCodecTests
+
+section StdioEventTests
+
+open Millipede.Lib.Io
+
+private def evGetByte64 : Event :=
+  ⟨⟨.cfn "mp_getbyte", [0], []⟩, ⟨0x41, []⟩⟩
+
+private def evGetByteEof32 : Event :=
+  ⟨⟨.cfn "mp_getbyte", [0, 0], []⟩, ⟨256, []⟩⟩
+
+private def evPutByte64 : Event :=
+  ⟨⟨.cfn "mp_putbyte", [1, 0x42], []⟩, ⟨0, []⟩⟩
+
+private def evPutByte32 : Event :=
+  ⟨⟨.cfn "mp_putbyte", [1, 0, 0x43, 0], []⟩, ⟨0, []⟩⟩
+
+private def evFlush : Event :=
+  ⟨⟨.cfn "mp_flush", [1], []⟩, ⟨0, []⟩⟩
+
+private def evExit : Event :=
+  ⟨⟨.syscall 60, [0], []⟩, ⟨0, []⟩⟩
+
+private def evOther : Event :=
+  ⟨⟨.syscall 3, [5], []⟩, ⟨0, []⟩⟩
+
+example : StdioEvent.ofEvent evGetByte64 = some (.readByte 0 (some 0x41)) := by decide
+example : StdioEvent.ofEvent evGetByteEof32 = some (.readByte 0 none) := by decide
+example : StdioEvent.ofEvent evPutByte64 = some (.writeByte 1 0x42) := by decide
+example : StdioEvent.ofEvent evPutByte32 = some (.writeByte 1 0x43) := by decide
+example : StdioEvent.ofEvent evFlush = some (.flush 1) := by decide
+example : StdioEvent.ofEvent evExit = some (.exit 0) := by decide
+example : StdioEvent.ofEvent evOther = none := by decide
+
+example :
+    StdioEvent.inputBytes [evGetByte64, evPutByte64, evGetByteEof32, evExit] = [0x41] := by
+  decide
+
+example :
+    StdioEvent.outputBytes [evGetByte64, evPutByte64, evPutByte32, evFlush, evExit] =
+      [0x42, 0x43] := by
+  decide
+
+example (a b : List Event) :
+    StdioEvent.inputBytes (a ++ b) = StdioEvent.inputBytes a ++ StdioEvent.inputBytes b :=
+  StdioEvent.inputBytes_append a b
+
+example (a b : List Event) :
+    StdioEvent.outputBytes (a ++ b) = StdioEvent.outputBytes a ++ StdioEvent.outputBytes b :=
+  StdioEvent.outputBytes_append a b
+
+#check @Millipede.Lib.Io.Reactor.prefixInvariant
+
+end StdioEventTests
 
 end Millipede.Tests.LibCodec
 

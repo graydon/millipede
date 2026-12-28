@@ -3507,6 +3507,47 @@ public theorem readLengthPrefixed_canonical {maxLen : Nat} {bytes payload tail :
     bytes = Parser.fmtLengthPrefixed payload ++ tail :=
   Parser.canonical_lengthPrefixed maxLen bytes payload tail h
 
+/-! ## Bundled wire-format codecs -/
+
+/-- A bundled wire-format codec for a domain type `T`, pairing a well-formedness predicate,
+a pure formatter, a pure parser, canonical parsing, and round-trip correctness. -/
+public structure WireCodec (T : Type) where
+  /-- Domain-level well-formedness predicate for values that can be encoded. -/
+  WellFormed : T → Prop
+  /-- Pure byte-list encoder for values of `T`. -/
+  encode : Parser.Format T
+  /-- Pure byte-list parser for values of `T`. -/
+  parse : Parser.Parser T
+  /-- Every successful parse consumes exactly `encode v` from the front of the input. -/
+  canonical : Parser.Canonical parse encode
+  /-- Encoding any well-formed value followed by `tail` parses back to `(v, tail)`. -/
+  roundTrip : ∀ v tail, WellFormed v → parse (encode v ++ tail) = some (v, tail)
+
+/-- Two inputs that parse to the same value with no unread tail under `c` are equal. -/
+public theorem WireCodec.unique {T : Type} (c : WireCodec T) {b₁ b₂ : List UInt8} {v : T}
+    (h₁ : c.parse b₁ = some (v, [])) (h₂ : c.parse b₂ = some (v, [])) : b₁ = b₂ :=
+  Parser.canonical_unique c.canonical h₁ h₂
+
+/-- A `WireCodec` rejects trailing bytes whenever it succeeds with an empty tail. -/
+public theorem WireCodec.no_trailing {T : Type} (c : WireCodec T) {b extra : List UInt8} {v : T}
+    (h₁ : c.parse b = some (v, [])) (h₂ : c.parse (b ++ extra) = some (v, [])) : extra = [] :=
+  Parser.canonical_no_trailing c.canonical h₁ h₂
+
+/-- Encoding any well-formed value parses back with an empty tail. -/
+public theorem WireCodec.roundTrip_nil {T : Type} (c : WireCodec T) {v : T}
+    (hv : c.WellFormed v) : c.parse (c.encode v) = some (v, []) := by
+  simpa using c.roundTrip v [] hv
+
+/-- `Parser.within frame c.parse = some v` uniquely determines `frame = c.encode v`. -/
+public theorem WireCodec.within_eq {T : Type} (c : WireCodec T) {frame : List UInt8} {v : T}
+    (h : Parser.within frame c.parse = some v) : frame = c.encode v :=
+  Parser.canonical_within c.canonical h
+
+/-- Parsing an encoded well-formed value with `Parser.within` yields that value. -/
+public theorem WireCodec.within_roundTrip {T : Type} (c : WireCodec T) {v : T}
+    (hv : c.WellFormed v) : Parser.within (c.encode v) c.parse = some v :=
+  (Parser.within_some (c.encode v) c.parse v).mpr (c.roundTrip_nil hv)
+
 end Millipede.Lib.Codec
 
 mp unit
