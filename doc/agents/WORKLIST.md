@@ -9,8 +9,8 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `4f12edb2` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `140,050` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `34,262` LOC, `examples` is `59,709` LOC, and
+At `855d21a6` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `140,050` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `34,262` LOC, `examples` is `60,845` LOC, and
 `tests` is `17,287` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
@@ -52,9 +52,14 @@ forwarding).
     sub-structing `< 18` fields each, Section 4 #1–#6 fixes, queued SSH hygiene,
     `A1`/`A3`/`A4`/`B1`/`B2`/`B3`/`D1`/`D2`/`D3`/`F1` lifted to `Headline.Holds` in
     `Examples/Ssh/Theorems.lean`, `--test-keys` in `test-examples.sh`; `gate: green` 28/28)
-  - **Track 2S Pass S2 (`taskset -c 12-17`):** SSH Level-1/Level-2 abstraction boundaries
-    (`ServerRoot.model`/`ClientRoot.model`, 5 `WireCodec`s, `SshEvent`, `Reactor.prefixInvariant`),
-    `A2` session-bound auth refinement, and `A5` `sshGlobalFull` coupling — running
+  - **Track 2S Pass S2 (`e98243f5` -> `855d21a6`):** landed on `main` (SSH Level-1/Level-2
+    abstraction boundaries `SshServerModel`/`SshClientModel`, 5 `WireCodec`s, `SshEvent` +
+    `Reactor.prefixInvariant`, `A2` `ssh_auth_session_bound_and_host_pinned`/
+    `ssh_kex_session_id_and_keys_agree`, `A5` `ssh_session_coupled`/`ssh_sftp_encoders_refine`,
+    all 7 `scripts/examples/ssh/run.sh` E2E checks pass; `gate: green` 28/28)
+  - **Track Hygiene-Ssh (`taskset -c 12-17`):** split `Examples/Ssh/Sftp.lean`
+    `decodeSftpBody_canonical` (`<= 120` lines) and name `Examples/Ssh/Theorems.lean:119`
+    channel message bounds (queued iter 11 hygiene) — running
   - **Track 2S-Prep (`f818d0af` -> `58e629c2`):** landed on `main` (`E5.1`, `A3.4`, `A3.1`, `B3`,
     `B2`, `D2`, `A4`, `A2` across `AeadProof.lean` & `Examples/Ssh/*`; `gate: green` 28/28)
   - **Track 1B-Crc32 (`3b7ff7f4` -> `0d13db3a`):** landed on `main` (`Lib/Crc32.lean` extracted;
