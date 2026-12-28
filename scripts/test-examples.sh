@@ -748,15 +748,15 @@ else emit_ok=1; fi
 if wait "$p_ssh_emit"; then
   (
     mkfifo "$clean/ssh/c2s" "$clean/ssh/s2c"
-    timeout 15s "$clean/ssh/sshServer.run" >"$clean/ssh/s2c" <"$clean/ssh/c2s" &
+    timeout 15s "$clean/ssh/sshServer.run" --test-keys >"$clean/ssh/s2c" <"$clean/ssh/c2s" &
     sp=$!
-    timeout 15s "$clean/ssh/sshClient.run" <"$clean/ssh/s2c" >"$clean/ssh/c2s" &
+    timeout 15s "$clean/ssh/sshClient.run" --test-keys <"$clean/ssh/s2c" >"$clean/ssh/c2s" &
     cp=$!
     wait "$sp"; src=$?
     wait "$cp"; crc=$?
     if [ "$src" -ne 0 ] || [ "$crc" -ne 0 ]; then
       echo "test-examples: sshClient against sshServer gave server=$src client=$crc" >"$jobs/ssh.msg"
-    elif printf 'NOT-AN-SSH-BANNER\r\n' | "$clean/ssh/sshServer.run" >"$clean/ssh/bad_out" 2>/dev/null; then
+    elif printf 'NOT-AN-SSH-BANNER\r\n' | "$clean/ssh/sshServer.run" --test-keys >"$clean/ssh/bad_out" 2>/dev/null; then
       echo "test-examples: sshServer accepted malformed banner" >"$jobs/ssh.msg"
     elif ! python3 - "$clean/ssh/sshServer.run" "$clean/ssh/sshClient.run" <<'PY'
 import os, subprocess, sys, threading
@@ -767,8 +767,8 @@ def run_mitm(tamper_dir, skip_pkts, tamper_offset):
     s2c_r, s2c_w = os.pipe()
     srv_in_r, srv_in_w = os.pipe()
     cli_in_r, cli_in_w = os.pipe()
-    srv = subprocess.Popen([server], stdin=srv_in_r, stdout=s2c_w)
-    cli = subprocess.Popen([client], stdin=cli_in_r, stdout=c2s_w)
+    srv = subprocess.Popen([server, "--test-keys"], stdin=srv_in_r, stdout=s2c_w)
+    cli = subprocess.Popen([client, "--test-keys"], stdin=cli_in_r, stdout=c2s_w)
     for fd in (srv_in_r, s2c_w, cli_in_r, c2s_w):
         os.close(fd)
     did_tamper = [False]
