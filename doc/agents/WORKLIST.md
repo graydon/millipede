@@ -82,9 +82,14 @@ forwarding).
     `Target/{X64,A64}/`; `gate: green` 28/28)
   - **Track Refactor-RVProofs (`e0a26a12` -> `ffd1227f`):** landed on `main` (`-439` LOC in
     `Target/RV*`; `gate: green` 28/28)
-  - **Track NEXT-CT-Lower (`taskset -c 24-29`):** extend Core leakage-trace noninterference
-    through `lower` to `Flat` (`Backend/FlatLeakage.lean`, `Compile/LowerCt.lean`,
-    `Tests/LowerCt.lean`) — running
+  - **Track NEXT-CT-Lower-V2 (`taskset -c 24-29`):** extend Core leakage-trace noninterference
+    through `lower` to `Flat` (`Backend/FlatLeakage.lean`, `Compile/LowerCt*.lean`,
+    `Tests/LowerCt.lean`) with hard **`<= 3,000` LOC** budget, `LabelTree`-aligned, reusing
+    `LowerSim*` + relational `PairStep` abstractions (original `ec30a898` held out at `15,895`
+    LOC to protect the `150k` compiler ceiling) — running
+  - **Track 1.0-BackendAbstractions (`taskset -c 18-23`):** raise algebraic `RegState`/`MemView`/
+    `LinStep` abstraction barriers in `Millipede/Backend/{RegAlloc,Sel*,Pipeline/*}.lean` to cut
+    compiler LOC and shorten proofs (`doc/plans/abstraction_boundaries.md` §5.2) — running
   - **Track NEXT-ExpSoundFits (`15240022` -> `ffd1227f`):** landed on `main` (`ValFits`/`StoreFits`
     through `Typed.Exp.sound`, `Exp.agrees_fits`, `Tests/TranslateFits`; `gate: green` 28/28)
   - **Track Refactor-BackendProofs (`829383f9` -> `78f51ae7`):** landed on `main` (`-382` LOC in
