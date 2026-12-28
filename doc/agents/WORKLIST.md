@@ -7,30 +7,6 @@ the active roadmap live in `doc/plans/theorem_shopping_list.md`; deferred design
 `doc/plans/simd.md` and `doc/plans/nebula_evaluation.md`; standing rules, optimiser constraints,
 and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
-## Post-rebuild resume (run first, then remove this section)
-
-The devcontainer was rebuilt into the nested `agents-work.slice` cgroup under `agents.slice`
-(`120 GiB`, `0` swap). Before launching work:
-
-1. **Verify cgroup bounds and toolchain:**
-   - Run `cat /proc/self/cgroup` (expect `/agents.slice/agents-work.slice/docker-*.scope`),
-     `scripts/agent/cg-run --status` (expect `agents.slice (outer)` `120.0G`, `agents-work.slice`
-     `120.0G`, `agents (pool)` `108.0G`), and `scripts/agent/cg-run --selftest` (must pass 4/4).
-   - Verify `git config --get core.hooksPath` is `scripts/githooks`, `which lake lean uv` resolve
-     to `~/.local/bin/{lake,lean,uv}`, and `lake --version` reports Lean `v4.35.0`.
-   - Run `git worktree prune` to clear dangling `/home/dev/.gemini/antigravity/worktrees/...`
-     entries (all branches and commits are preserved).
-2. **Resume the 5 checkpointed in-flight tracks** (all have `WIP checkpoint` commits from
-   `2026-12-28 19:10 UTC`; run 4–5 in parallel on disjoint 10–12 core slices wrapped in
-   `scripts/agent/cg-run --name <track> --mem 32G --cpus <slice> -- ...`):
-   - `Track Hygiene-IoAndSsh`: branch `subagent-Io-and-SSH-Code-Hygiene-Engineer-self-6fa05690` (`80270d7d`)
-   - `Track 1.0-Borrow2Surface`: branch `subagent-1-0-Borrow2-Surface-Syntax-and-Translate-Hygiene-Engineer-self-10f0d6e7` (`179bd64f`)
-   - `Track 1.0-WindowsCHeadline`: branch `subagent-1-0-Windows-CHeadline-Proof-Engineer-self-1d6597b6` (`8ce69dea`)
-   - `Track Lib-MlKemSpec`: branch `subagent-ML-KEM-768-FIPS-203-Spec-Engineer-self-808e7228` (`3acad742`)
-   - `Track NEXT-CT-Lower-V2`: branch `subagent-Flat-CT-Leakage-V2-Abstraction-Engineer-self-3ec621b3` (`717599fb`, compiles cleanly; needs compaction to `<= 3,000` LOC)
-3. **Re-create the 3 standing crons** (`0 * * * *` hourly watchdog using `cg-run --status`,
-   `0 */6 * * *` code-hygiene audit, `0 */12 * * *` modularity audit).
-
 ## State of main
 
 At `55fb7152` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,112` LOC
@@ -114,11 +90,12 @@ forwarding).
     `Target/{X64,A64}/`; `gate: green` 28/28)
   - **Track Refactor-RVProofs (`e0a26a12` -> `ffd1227f`):** landed on `main` (`-439` LOC in
     `Target/RV*`; `gate: green` 28/28)
-  - **Track NEXT-CT-Lower-V2 (`taskset -c 24-29`):** extend Core leakage-trace noninterference
+  - **Track NEXT-CT-Lower-V2 (`cg-run --mem 32G --cpus 48-59`):** extend Core leakage-trace noninterference
     through `lower` to `Flat` (`Backend/FlatLeakage.lean`, `Compile/LowerCt*.lean`,
     `Tests/LowerCt.lean`) with hard **`<= 3,000` LOC** budget, `LabelTree`-aligned, reusing
     `LowerSim*` + relational `PairStep` abstractions (original `ec30a898` held out at `15,895`
-    LOC to protect the `150k` compiler ceiling) — running
+    LOC to protect the `150k` compiler ceiling; checkpoint `717599fb` compiles cleanly and needs
+    compaction to `<= 3,000` LOC) — running
   - **Track 1.0-BackendAbstractions (`881654ca` -> `600e1d18`):** landed on `main` (shared
     `mapInstrLabels` + `Memory` view algebra in `Backend/LinStep.lean`, `step_renamed` in
     `Pipeline/Pad.lean`, deduplicated `DeadStore`/`FrameMem`/`SelMem`/`SelFixed`/`SelMoves`/
@@ -153,9 +130,9 @@ forwarding).
     across 5 `Millipede/Core/` files; `gate: green` 28/28)
   - **Track NEXT-CT-Core (`12b67acb` -> `58e629c2`):** landed on `main` (`Core/Leakage.lean`,
     `Compile/CtSound.lean`, `Tests/CtSound.lean`; `gate: green` 28/28)
-  - **Track Lib-MlKemSpec (`taskset -c 36-41`):** FIPS 203 pure spec & refinement for
+  - **Track Lib-MlKemSpec (`cg-run --mem 32G --cpus 36-47`):** FIPS 203 pure spec & refinement for
     `Lib/Crypto/MlKem.lean` (`mlKem{KeyGen,Encaps,Decaps}Internal`, `ek` modulus check, FO
-    implicit rejection; Section 4 #9) — running
+    implicit rejection; Section 4 #9; resumed from checkpoint `3acad742`) — running
   - **Track Lib-MlDsaVerifySpec (`e2f5b1ed` -> `5305de19`):** landed on `main` (pure FIPS 204
     verification specs & refinement for `mlDsaVerify` / `mlDsaVerify{44,65,87}` in
     `Lib/Crypto/MlDsa.lean`; Section 4 #9; `gate: green` 28/28)
@@ -218,14 +195,15 @@ forwarding).
   - **Track 1.0-CompileInlineCCallAbstractions (`dada5397` -> `7fc69b13`):** landed on `main`
     (`CallSetup`, `CCallSetup`, `eval_embed_*`, `cAgree_*` across `Compile/{InlineCall,InlineFrame,InlineProofs,CCallProof}.lean`,
     0 decls `> 120` lines, `-438` `Compile` & `compiler` LOC, `Compile 47,457`; `gate: green` 28/28)
-  - **Track Hygiene-IoAndSsh (`taskset -c 30-35`):** name `.syscall 60` in `Lib/Io.lean`,
+  - **Track Hygiene-IoAndSsh (`cg-run --mem 32G --cpus 0-11`):** name `.syscall 60` in `Lib/Io.lean`,
     `.syscall 0/1` + raw SSH/SFTP constants in `Examples/Ssh/{Session,KexAuth,Transport,SshServer}.lean`,
-    dedup `ClientRoot.Inv`/`ServerRoot.Inv` via `r.model.Inv ∧ r.BufWf` (6h audit iter 12) — running
-  - **Track 1.0-WindowsCHeadline (`taskset -c 6-11`):** prove `X64.x64_windows_cheadline : X64.windowsCStatement`
-    in `Target/X64/Windows*.lean` (closing all 6 `CHeadline` targets) — running
-  - **Track 1.0-Borrow2Surface (`taskset -c 0-5`):** expose Core's verified `Exp.borrow2` in `mp def`
+    dedup `ClientRoot.Inv`/`ServerRoot.Inv` via `r.model.Inv ∧ r.BufWf` (6h audit iter 12; resumed
+    from checkpoint `80270d7d`) — running
+  - **Track 1.0-WindowsCHeadline (`cg-run --mem 32G --cpus 24-35`):** prove `X64.x64_windows_cheadline : X64.windowsCStatement`
+    in `Target/X64/Windows*.lean` (closing all 6 `CHeadline` targets; resumed from checkpoint `8ce69dea`) — running
+  - **Track 1.0-Borrow2Surface (`cg-run --mem 32G --cpus 12-23`):** expose Core's verified `Exp.borrow2` in `mp def`
     surface syntax + `Tests/MetaBorrow2.lean` and split `Translate/Sound.lean` `sound_loop`/`Exp.sound`
-    — running
+    (resumed from checkpoint `179bd64f`) — running
   - **Track NEXT-SecretArraySliceLen (`0fc43414` -> `70aedeea`):** landed on `main` (fixed public
     array length tracking across whole writes & lending calls in `Compile/Label{Check,Sound*}`,
     `Tests/MetaLabels`; `gate: green` 28/28)
