@@ -342,9 +342,10 @@ forwarding).
 
 ## Resource and memory cap
 
-The devcontainer runs under `agents.slice` (`120 GiB` hard cap, `0` swap) on a 72-core / `188 GiB`
-host, leaving `68 GiB` untouched so the host never pages. Heavy builds, tests, and language servers
-run inside leaf cgroups under `/run/agent-cgroup/agents` via `scripts/agent/cg-run`:
+The devcontainer runs under `agents-work.slice`, nested inside the unmounted outer `agents.slice`
+(`120 GiB` hard cap, `0` swap) on a 72-core / `188 GiB` host, leaving `68 GiB` untouched so the
+host never pages. Heavy builds, tests, and language servers run inside leaf cgroups under
+`/run/agent-cgroup/agents` via `scripts/agent/cg-run`:
 
 - Pool `/run/agent-cgroup/agents` enforces `memory.max = 108 GiB`, `memory.swap.max = 0`, and
   `memory.oom.group = 0`, keeping `12 GiB` inside `agents.slice` for container shells and editor

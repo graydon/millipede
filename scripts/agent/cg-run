@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Run a command inside a memory- and pid-bounded cgroup v2 leaf under /run/agent-cgroup/agents.
 #
-# The container sits under /sys/fs/cgroup/agents.slice (bind-mounted at /run/agent-cgroup) with a
-# hard container/slice memory cap and zero swap. Placing heavy tasks (lake, lean, gate, leanq,
-# tests) in sibling leaf cgroups under /run/agent-cgroup/agents enforces per-subtree memory limits
-# with memory.oom.group=1 and reaps every descendant atomically via cgroup.kill on exit or signal.
+# The container sits under /sys/fs/cgroup/agents.slice/agents-work.slice (bind-mounted at
+# /run/agent-cgroup), nested inside the unmounted outer agents.slice hard memory/swap cap. Placing
+# heavy tasks (lake, lean, gate, leanq, tests) in sibling leaf cgroups under
+# /run/agent-cgroup/agents enforces per-subtree memory limits with memory.oom.group=1 and reaps
+# every descendant atomically via cgroup.kill on exit or signal.
 #
 # Usage:
 #   scripts/agent/cg-run [OPTIONS] -- CMD [ARGS...]
@@ -17,7 +18,7 @@
 #   --high SIZE   Leaf memory.high (default: ~88% of memory.max)
 #   --cpus LIST   Pin with taskset -c LIST (default: $MILLIPEDE_CG_CPUS if set)
 #   --pids N      Leaf pids.max (default: $MILLIPEDE_CG_PIDS or 4096)
-#   --new         Force a new sibling leaf even if already inside /agents.slice/agents/*
+#   --new         Force a new sibling leaf even if already inside a bounded agents/* leaf
 #                 (its memory.max is clamped to the enclosing leaf's memory.max)
 #   --status      Print live memory and pid usage across agents.slice and active leaf cgroups
 #   --selftest    Verify OOM kill, subtree reaping, and nested cap non-escape
@@ -69,9 +70,11 @@ current_leaf_dir() {
   local rel
   rel=$(current_cgroup_rel)
   case "$rel" in
+    /agents.slice/*/agents/*)
+      echo "$CG_POOL/${rel##*/agents/}"
+      ;;
     /agents.slice/agents/*)
-      local sub="${rel#/agents.slice/agents/}"
-      echo "$CG_POOL/$sub"
+      echo "$CG_POOL/${rel#/agents.slice/agents/}"
       ;;
     *)
       echo ""
@@ -134,7 +137,17 @@ show_status() {
     ooms=$(awk '$1 == "oom_kill" { print $2 }' "$dir/memory.events" 2>/dev/null || echo 0)
     printf '%-34s %8s %8s %8s %8s %6s %5s\n' "$label" "$cur" "$peak" "$high" "$max" "$pids" "$ooms"
   }
-  print_row "agents.slice" "$CG_ROOT"
+  local rel
+  rel=$(current_cgroup_rel)
+  case "$rel" in
+    /agents.slice/agents-work.slice/*)
+      [ -d /sys/fs/cgroup/agents.slice ] && print_row "agents.slice (outer)" "/sys/fs/cgroup/agents.slice"
+      print_row "agents-work.slice" "$CG_ROOT"
+      ;;
+    *)
+      print_row "agents.slice" "$CG_ROOT"
+      ;;
+  esac
   local d
   for d in "$CG_ROOT"/docker-*.scope; do
     [ -d "$d" ] && print_row "container (docker.scope)" "$d"
@@ -151,7 +164,8 @@ run_selftest() {
   echo "cg-run selftest: 1/4 normal execution and cleanup"
   local out
   out=$("$self" --name selftest-ok --mem 64M -- sh -c 'cat /proc/self/cgroup') || die "selftest 1 failed"
-  printf '%s\n' "$out" | grep -q '/agents.slice/agents/selftest-ok-' || die "selftest 1: not in leaf cgroup: $out"
+  printf '%s\n' "$out" | grep -qE '^0::/agents\.slice/([^/]+/)?agents/selftest-ok-' \
+    || die "selftest 1: not in leaf cgroup: $out"
 
   echo "cg-run selftest: 2/4 single-process OOM kill (64M in 32M cap)"
   local rc=0

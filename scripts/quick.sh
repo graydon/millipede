@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 if [ -x scripts/agent/cg-run ] && [ -w /run/agent-cgroup/agents ] \
-   && ! grep -q '^0::/agents\.slice/agents/' /proc/self/cgroup 2>/dev/null; then
+   && ! grep -qE '^0::/agents\.slice/([^/]+/)?agents/' /proc/self/cgroup 2>/dev/null; then
   exec scripts/agent/cg-run --name quick --mem "${MILLIPEDE_QUICK_MEM:-32G}" -- bash "$0" "$@"
 fi
 status=0

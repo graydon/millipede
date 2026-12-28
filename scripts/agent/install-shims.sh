@@ -39,7 +39,7 @@ real_bin=\$(find_real) || {
 }
 
 # Already inside a bounded leaf cgroup: pass straight through.
-if grep -q '^0::/agents\.slice/agents/' /proc/self/cgroup 2>/dev/null; then
+if grep -qE '^0::/agents\.slice/([^/]+/)?agents/' /proc/self/cgroup 2>/dev/null; then
   exec "\$real_bin" "\$@"
 fi
 

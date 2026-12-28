@@ -10,9 +10,9 @@
 		"--memory=120g",
 		// NB: --memory-swap is "memory including swap" i.e. this is saying 0 swap, it's crazy.
 		"--memory-swap=120g",
-		"--cgroup-parent=agents.slice",
+		"--cgroup-parent=agents-work.slice",
 		"--cgroupns=host",
-		"--mount", "type=bind,source=/sys/fs/cgroup/agents.slice,target=/run/agent-cgroup,readonly=false"
+		"--mount", "type=bind,source=/sys/fs/cgroup/agents.slice/agents-work.slice,target=/run/agent-cgroup,readonly=false"
 	],
 
 	"remoteEnv": {
