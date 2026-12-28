@@ -607,6 +607,12 @@ public theorem userCode_in {env : MachEnv}
   rw [Bool.and_eq_true, hfree]
   exact ⟨by simpa [X64.link, X64.target] using hf, rfl⟩
 
+/-- Every piece of `m.userCode` has `base < 2 ^ 64`. -/
+public theorem userCode_lt_2p64 {piece : CodePiece} (hmem : piece ∈ m.userCode) :
+    piece.base < 2 ^ 64 :=
+  Nat.lt_of_le_of_lt (Nat.le_add_right _ _)
+    (m.userCode_in (X64.link_facts.loadEnv_executable default loaded) piece hmem).noWrap
+
 /-- Every piece of `m.userCode` lies strictly below `2 ^ 64`. -/
 public theorem fn_placed_user {position : Nat} {obj : Obj.Object} {fn : PlacedFn}
     (hobj : objects[position]? = some obj) (hfn : FnPlaced X64.link.textLayout obj fn)
@@ -703,6 +709,42 @@ public theorem entry_symbolAddr : m.link.symbolAddr opts.entry = some loaded.ent
   rw [hresEq, hresOk] at hres1; cases hres1; dsimp only at hexFind hexEntry
   rw [show (Pe.linkOptions [m.rtObj] opts).entry = opts.entry from rfl] at hexFind; rw [m.entryEq]
   simp [Link.LoadedLink.symbolAddr, hexFind, hexEntry]
+
+/-- Under a PE link, `Build.cAddress` equals `m.link.symbolAddr`. -/
+public theorem symbolAddr_eq_cAddress {built : Link.Build} (hobjs : built.objects = objects)
+    (hopts : opts = { entry := "_start", cSymbols := built.cSymbols }) (himg : built.image = image)
+    (sym : String) :
+    Link.Build.cAddress windowsToolchain built config sym = m.link.symbolAddr sym := by
+  unfold Link.Build.cAddress
+  have hopts' : { entry := windowsToolchain.entrySymbol, cSymbols := built.cSymbols } = opts := by
+    rw [hopts]; rfl
+  have hpre : runtimePrelude = [m.rtObj] := by
+    unfold runtimePrelude; rw [m.rtObjOk]
+  have hresIn :
+    (windowsToolchain.objectFormat.resolveInputs built.objects
+        { entry := windowsToolchain.entrySymbol, cSymbols := built.cSymbols }) =
+      (m.link.objects, m.link.opts) := by
+    rw [hobjs, hopts']
+    simp only [windowsToolchain, ObjectFormat.pe, Linker.linkImportInputs, hpre]
+    have hth : Linker.thunkOf (Pe.linkOptions [m.rtObj] opts).machine = some m.thunk := by
+      have := m.linkedImports.thunkIs; simpa [Pe.linkOptions] using this
+    rw [show (Pe.linkOptions [m.rtObj] opts).imports.isEmpty = false from rfl, hth]
+    simp only [Bool.false_eq_true, ↓reduceIte, Option.map_some, Option.getD_some]
+    rw [m.objectsEq, m.optsEq]; simp only [Pe.linkOptions]; rfl
+  have hsym :
+    Link.symbolAddress m.link.objects m.link.opts sym =
+      Option.map (·.addr) (m.link.resolution.exports.find? fun ex => decide (ex.name = sym)) := by
+    unfold Link.symbolAddress Link.symbolExports Link.exportAddress; rw [m.link.resolved]
+    simp only [Except.toOption, bind, Option.map_some, Option.bind_some,
+      show (fun (ex : Linker.Export) => ex.name == sym) = (fun ex => decide (ex.name = sym)) from
+          funext fun ex => by
+            rw [Bool.eq_iff_iff]; simp]
+  have hbias :
+    (if built.image.positionIndependent = true then config.loadBias else 0) = m.link.bias := by
+    unfold Link.LoadedLink.bias
+    rw [himg, m.imageEq, m.linkedImports.positionIndependent, m.configEq]
+  rw [hresIn]; dsimp only; rw [hsym, hbias]; unfold Link.LoadedLink.symbolAddr
+  cases m.link.resolution.exports.find? fun ex => decide (ex.name = sym) <;> simp [Nat.add_comm]
 
 end PeLoadedLink
 

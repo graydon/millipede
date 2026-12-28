@@ -995,9 +995,84 @@ private theorem windows_match_spIn {run : Link.HeadlineRun}
       (Nat.sub_le _ _) hi
   | .ended _ => matched.2.2
 
+/-- The x86-64 Windows machine semantics with C function entries: runs
+`windowsStep ((machEnv oracle loaded).withC entries) loaded` with events from `SyscallSpec.linux`
+and `cCallMeaning`, matching `windowsLink.semanticsOn`. -/
+@[expose]
+public def windowsSemanticsC (oracle : Oracle) (loaded : Loader.Loaded) (entries : List CEntry) :
+    Sim.Semantics :=
+  windowsLink.semanticsOn (X64.withC (X64.machEnv oracle loaded) entries, loaded)
+
+/-- **The headline theorem statement for `x86_64-windows` programs that call C**: an exact
+mirror of `Headline.CStatement` for `X64.windows`, `X64.windowsToolchain`, and
+`X64.windowsSemanticsC`, under `X64.WindowsIO` and disjointness of C entries from kernel32 import
+thunks. -/
+@[expose]
+public def windowsCStatement : Prop :=
+  ∀ (meaning : Oracle → Core.Env) (cUnits units : List CompiledUnit)
+    (cSymbols : List (String × Nat)) (entry : Link.ProgramEntry) (built : Link.Build)
+    (oracle : Oracle) (config : Loader.LoadConfig) (loaded : Loader.Loaded)
+    (sourceStart : Link.Reactor.State) (calls : List (String × Core.Sig)) (entries : List CEntry),
+    Link.Headline.CAssumptions X64.windows meaning cUnits units cSymbols entry built oracle config
+        loaded sourceStart →
+      X64.WindowsIO (meaning oracle) oracle units built config →
+      (∀ steps,
+        Link.Steps X64.windowsToolchain units steps →
+          Link.CallSites X64.windowsToolchain steps calls) →
+      Link.cEntries (built.cAddress X64.windowsToolchain config) calls = .ok entries →
+      (∀ imp ∈ loaded.imports, ∀ entry ∈ entries, entry.addr ≠ imp.entry) →
+      Link.Headline.Holds (Link.sourceReactor X64.windows meaning entry oracle)
+        (windowsSemanticsC oracle loaded entries) sourceStart
+        (X64.windows.machine.start oracle loaded)
+        (X64.windows.machine.stackPointer oracle loaded) config.stackTop built.stackBound
+        built.stepBound
+
 end Millipede.X64
 
 namespace Millipede.Link.Compose
+
+private theorem x64_windows_holds (run : HeadlineRun)
+    (assumptions : HeadlineRun.Assumptions X64.windows run)
+    (code : ReactorCode X64.windowsLink run) :
+    Headline.Holds (sourceReactor X64.windows run.meaning run.entry run.oracle)
+      (run.machine X64.windowsLink) run.sourceStart (X64.windowsLink.start run.loaded)
+      (fun state => ((X64.windowsLink.regs state X64.windowsLink.sp).map BitVec.toNat).getD 0)
+      run.config.stackTop run.built.stackBound run.built.stepBound := by
+  have adds : X64.windowsLink.StepsAddEvent (run.env X64.windowsLink) := fun _ _ h =>
+    X64.windowsStep_events rfl h
+  let sim :
+    Sim.ForwardSim (sourceReactor X64.windows run.meaning run.entry run.oracle)
+      (run.machine X64.windowsLink) :=
+    { Index := Unit, order := fun _ _ => False,
+      wf := ⟨fun index => ⟨index, fun _ smaller => smaller.elim⟩⟩,
+      Match := fun _ => code.Match (X64.windowsReactorRun.loopAddr code),
+      halted := by
+        intro _ _ _ matched halted; obtain ⟨_, rfl⟩ := halted; exact matched.1,
+      step := by
+        intro _ _ _ _ _ matched stepped
+        obtain ⟨steps, state', pos, ran, matched', -, -⟩ :=
+          X64.windows_answers assumptions adds code matched stepped
+        exact ⟨(), steps, state', ran, matched', Or.inl pos⟩ }
+  refine
+    Compose.holds (⟨sim, (), ?_, fun bound hasBound => ?_, fun bound hasBound => ⟨?_, ?_⟩⟩)
+      (X64.windows_deterministic (run.env X64.windowsLink)) assumptions.safe
+  · obtain ⟨_, found, zero, -⟩ := linkUnits_root assumptions.links
+    have starts := assumptions.starts
+    simp only [Reactor.start, found, Option.map_some, Option.some.injEq] at starts
+    rw [← starts]
+    exact ⟨rfl, rfl, zero⟩
+  · intro _ _ _ _ _ matched stepped
+    obtain ⟨steps, state', pos, ran, matched', fewer, -⟩ :=
+      X64.windows_answers assumptions adds code matched stepped
+    exact ⟨(), steps, state', ran, matched', Or.inl pos, fewer bound hasBound⟩
+  · intro _ _ _ matched
+    exact code.stackWithin_of_spIn hasBound (X64.windows_match_spIn assumptions code matched)
+  · intro _ _ _ _ _ matched stepped
+    obtain ⟨steps, state', pos, ran, matched', -, within⟩ :=
+      X64.windows_answers assumptions adds code matched stepped
+    exact
+      ⟨(), steps, state', ran, matched', Or.inl pos, fun k _ reached le star =>
+        code.stackWithin_of_spIn hasBound (within k reached le (stepN_of_starN star))⟩
 
 /-- **The headline theorem for `x86_64-windows` (`X64.windows`)**: every program compiled one
 module at a time and linked into a PE executable, loaded by `ObjectFormat.pe.load`, safely
@@ -1018,40 +1093,19 @@ public theorem x64_windows_headline :
     ⟨meaning, units, entry, built, oracle, config, loaded, sourceStart, [], [], []⟩
   have hAssump : HeadlineRun.Assumptions X64.windows run := assumptions
   obtain ⟨code⟩ := X64.windows_reactorCode_of hAssump wio rfl rfl rfl
-  have adds : X64.windowsLink.StepsAddEvent (run.env X64.windowsLink) := fun _ _ h =>
-    X64.windowsStep_events rfl h
-  let sim :
-    Sim.ForwardSim (sourceReactor X64.windows run.meaning run.entry run.oracle)
-      (run.machine X64.windowsLink) :=
-    { Index := Unit, order := fun _ _ => False,
-      wf := ⟨fun index => ⟨index, fun _ smaller => smaller.elim⟩⟩,
-      Match := fun _ => code.Match (X64.windowsReactorRun.loopAddr code),
-      halted := by
-        intro _ _ _ matched halted; obtain ⟨_, rfl⟩ := halted; exact matched.1,
-      step := by
-        intro _ _ _ _ _ matched stepped
-        obtain ⟨steps, state', pos, ran, matched', -, -⟩ :=
-          X64.windows_answers hAssump adds code matched stepped
-        exact ⟨(), steps, state', ran, matched', Or.inl pos⟩ }
-  refine
-    Compose.holds (⟨sim, (), ?_, fun bound hasBound => ?_, fun bound hasBound => ⟨?_, ?_⟩⟩)
-      (X64.windows_deterministic (X64.machEnv oracle loaded, loaded)) assumptions.safe
-  · obtain ⟨_, found, zero, -⟩ := linkUnits_root assumptions.links
-    have starts := assumptions.starts
-    simp only [Reactor.start, found, Option.map_some, Option.some.injEq] at starts
-    rw [← starts]
-    exact ⟨rfl, rfl, zero⟩
-  · intro _ _ _ _ _ matched stepped
-    obtain ⟨steps, state', pos, ran, matched', fewer, -⟩ :=
-      X64.windows_answers hAssump adds code matched stepped
-    exact ⟨(), steps, state', ran, matched', Or.inl pos, fewer bound hasBound⟩
-  · intro _ _ _ matched
-    exact code.stackWithin_of_spIn hasBound (X64.windows_match_spIn hAssump code matched)
-  · intro _ _ _ _ _ matched stepped
-    obtain ⟨steps, state', pos, ran, matched', -, within⟩ :=
-      X64.windows_answers hAssump adds code matched stepped
-    exact
-      ⟨(), steps, state', ran, matched', Or.inl pos, fun k _ reached le star =>
-        code.stackWithin_of_spIn hasBound (within k reached le (stepN_of_starN star))⟩
+  exact x64_windows_holds run hAssump code
+
+/-- **The headline theorem for `x86_64-windows` (`X64.windows`) programs that call C**: every
+program compiled one module at a time and linked with C units or C symbols into a PE executable,
+loaded by `ObjectFormat.pe.load`, safely simulates the source reactor on `X64.windowsSemanticsC`,
+under `X64.WindowsIO` and disjointness of C entries from kernel32 import thunks. -/
+public theorem x64_windows_cheadline : X64.windowsCStatement := by
+  intro meaning cUnits units cSymbols entry built oracle config loaded sourceStart calls entries
+    assumptions wio sites table hImpNoC
+  let run : HeadlineRun :=
+    ⟨meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits, cSymbols, entries⟩
+  have hAssump : HeadlineRun.Assumptions X64.windows run := assumptions
+  obtain ⟨code⟩ := X64.windows_reactorCode_of_table hAssump wio sites table hImpNoC
+  exact x64_windows_holds run hAssump code
 
 end Millipede.Link.Compose
