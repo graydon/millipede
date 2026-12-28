@@ -188,7 +188,7 @@ example (t t' : HandleTable) (slot : UInt32) (offset : UInt64) (len : UInt32) (a
     (hpost : HandleTable.checkIo.Post t slot offset len adv ok PUnit.unit t' true) :
     slot.toNat < maxHandles ∧ t.active[slot.toNat]! = true ∧ t.isDir[slot.toNat]! = false ∧
       len.toNat ≤ maxIoLen ∧ offset.toNat + len.toNat ≤ maxU64.toNat :=
-  hpost rfl
+  hpost.2 rfl
 
 -- Channel consume and adjust preserve Wf and forbid window underflow or overflow beyond sshMaxWindow
 example (ch ch' : Channel) (bytes : UInt32) (ok : Bool)
