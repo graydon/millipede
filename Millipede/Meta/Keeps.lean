@@ -39,6 +39,44 @@ namespace Millipede.Meta
 
 open Lean Elab Command Term Meta
 
+/-- Build `have` triples and `grind` parameters for pure callees in `keepsTactic`. -/
+def pureCalleeKeepsSpecs (info : FnDecl) (callees : List Name) :
+    TermElabM (Array (TSyntax `tactic) × Array Ident × Array (TSyntax ``Lean.Parser.Tactic.grindParam)) := do
+  let env ← getEnv
+  let mut (haves, specs, grindArgs) := (#[], #[], #[])
+  for c in callees.eraseDups do
+    let some d := findFn? env c | continue
+    if d.effectful then continue
+    let ys := numberedIdents "__mp_y" d.params.length
+    let gs := d.genericIdents
+    let gBinders ← d.generic.toArray.mapM fun (g, param) => do
+      let ty ← if param matches .size _ then `(Nat) else `(Type)
+      `(Lean.Parser.Term.funBinder| ($(mkIdent g) : $ty))
+    let binders ← (ys.zip d.params.toArray).mapM fun (y, (_, ty)) => do
+      if d.generic.isEmpty then `(Lean.Parser.Term.funBinder| ($y : $(← ty.lean)))
+      else `(Lean.Parser.Term.funBinder| $y:ident)
+    let binders := gBinders ++ binders
+    let app ← `(@$(mkCIdent c) $gs* $ys*)
+    let keeps? ← if env.contains (c ++ `keeps) then
+        let keeps := mkCIdent (c ++ `keeps)
+        grindArgs := grindArgs.push (← `(Lean.Parser.Tactic.grindParam| → $keeps:ident))
+        pure (some (← `(@$keeps $gs* $ys*)))
+      else pure none
+    let contract := info.effectful && d.generic.isEmpty && env.contains (c ++ `spec) &&
+      env.contains (c ++ `pre_of_isSome)
+    let proof ← match contract, keeps? with
+      | true, _ =>
+        let holds ← keeps?.getDM `(fun _ _ => trivial)
+        `(Millipede.Guard.triple_of_spec ($(mkCIdent (c ++ `spec)) $ys*)
+          ($(mkCIdent (c ++ `pre_of_isSome)) $ys*) $holds)
+      | false, some keeps => `(Millipede.Guard.triple_of_post $keeps)
+      | false, none => `(Millipede.Guard.triple_true (x := $app))
+    let h := mkIdent (.mkSimple s!"__mp_call{specs.size}")
+    let value ← if ys.isEmpty then pure proof else `(fun $binders* => $proof)
+    haves := haves.push (← `(tactic| have $h := $value))
+    specs := specs.push h
+  return (haves, specs, grindArgs)
+
 /-- The tactic that proves `f.keeps`, stated of the definition that holds `f`'s body: a
 partial-correctness triple by `vcgen`, whose invariant for each of the `loops` loops without a
 clause relates each carried value of a guarded parameter's type to that parameter, then `grind`.
@@ -56,77 +94,27 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) (forget : Bo
     TermElabM (TSyntax `tactic) := do
   let env ← getEnv
   let f := mkCIdent (hiddenName env info.name)
-  let xs := info.params.toArray.map fun (x, _) => mkIdent x
+  let xs := info.paramIdents
+  let gs := info.genericIdents
   let width ← `($(mkIdent `__mp_ctx).width)
   let guardedNames := (← guardedFinals info.params).toArray.map fun (_, x) => mkIdent x
-  -- each pure callee as a triple that `vcgen` reads at a call, and its `keeps` for `grind`
-  let mut haves : Array (TSyntax `tactic) := #[]
-  let mut specs : Array Ident := #[]
-  let mut grindArgs : Array (TSyntax ``Lean.Parser.Tactic.grindParam) := #[]
-  for c in callees.eraseDups do
-    let some d := findFn? env c | continue
-    if d.effectful then continue
-    let ys := (Array.range d.params.length).map fun i => mkIdent (.mkSimple s!"__mp_y{i}")
-    -- a generic callee's parameters are bound first, as its statements bind them
-    let gs := d.genericIdents
-    let gBinders ← d.generic.toArray.mapM fun (g, param) => do
-      let ty ← if param matches .size _ then `(Nat) else `(Type)
-      `(Lean.Parser.Term.funBinder| ($(mkIdent g) : $ty))
-    -- the type of a generic callee's parameter names its parameters, which its use infers
-    let binders ← (ys.zip d.params.toArray).mapM fun (y, (_, ty)) => do
-      if d.generic.isEmpty then `(Lean.Parser.Term.funBinder| ($y : $(← ty.lean)))
-      else `(Lean.Parser.Term.funBinder| $y:ident)
-    let binders := gBinders ++ binders
-    let app ← `(@$(mkCIdent c) $gs* $ys*)
-    let keeps? ← if env.contains (c ++ `keeps) then
-        let keeps := mkCIdent (c ++ `keeps)
-        grindArgs := grindArgs.push (← `(Lean.Parser.Tactic.grindParam| → $keeps:ident))
-        pure (some (← `(@$keeps $gs* $ys*)))
-      else pure none
-    -- an effectful function reads a pure callee's postcondition too, which a later call's
-    -- precondition may need
-    let contract := info.effectful && d.generic.isEmpty && env.contains (c ++ `spec) &&
-      env.contains (c ++ `pre_of_isSome)
-    let proof ← match contract, keeps? with
-      | true, _ =>
-        let holds ← keeps?.getDM `(fun _ _ => trivial)
-        `(Millipede.Guard.triple_of_spec ($(mkCIdent (c ++ `spec)) $ys*)
-          ($(mkCIdent (c ++ `pre_of_isSome)) $ys*) $holds)
-      | false, some keeps => `(Millipede.Guard.triple_of_post $keeps)
-      | false, none => `(Millipede.Guard.triple_true (x := $app))
-    let h := mkIdent (.mkSimple s!"__mp_call{specs.size}")
-    let value ← if ys.isEmpty then pure proof else `(fun $binders* => $proof)
-    haves := haves.push (← `(tactic| have $h := $value))
-    specs := specs.push h
-  -- the partial operations of the body, which `grind` unfolds in the facts about joins
-  let used := ((env.find? (hiddenName env info.name)).bind (·.value?)).map (·.getUsedConstants)
-  let ops ← (used.getD #[]).filterM fun n =>
-    return (`Millipede.Op).isPrefixOf n && (← getReducibilityStatus n) != .reducible
-  for n in ops ++ #[``Option.bind_eq_some_iff, ``Option.pure_def] do
-    grindArgs := grindArgs.push (← `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident))
-  -- each join is read with `Guard.bind_ite_tracks`, or `Guard.bindJoin_tracks` when it calls the
-  -- world, which track the places lent together
+  let (haves0, specs, grindArgs0) ← pureCalleeKeepsSpecs info callees
+  let mut haves := haves0
+  let mut grindArgs := grindArgs0 ++ (← pureOpsGrindParams env info.name
+    #[``Option.bind_eq_some_iff, ``Option.pure_def])
   let lent := (← guardedFinals info.params).toArray.map fun (_, x) => mkIdent x
   let places ← lent.pop.foldrM (init := lent.back!) fun x acc => `(Millipede.Guard.Both.mk $x $acc)
   let join := mkIdent `__mp_join
   haves := haves.push (← `(tactic| have $join := @Millipede.Guard.bind_ite_tracks _ $places))
-  -- a join or a loop that calls the world tracks the width too, so what it carries is admitted
   let tracked ← if info.effectful then `(Millipede.Guard.Both.mk $width $places) else pure places
-  -- a loop with an `invariant` clause carries the clause too in an effectful function, whose
-  -- proof has the precondition the clause may need, and the places alone in a pure one
-  let loopRule := mkIdent `__mp_loop
-  -- the clause of a loop that calls the world loses its conjuncts that name the events, which no
-  -- precondition needs, when `forget` says every such loop calls the world
+  let (loopRule, loopAutoRule) := (mkIdent `__mp_loop, mkIdent `__mp_loopAuto)
   let rule := if forget then ``Millipede.Guard.runWith_forget
     else if info.effectful then ``Millipede.Guard.runWith_tracks
     else ``Millipede.Guard.runWith_only
   haves := haves.push (← `(tactic| have $loopRule := @$(mkCIdent rule) _ $tracked))
-  let loopAutoRule := mkIdent `__mp_loopAuto
-  haves := haves.push (← `(tactic| have $loopAutoRule := @Millipede.Guard.runAuto_tracks _ $tracked))
+    |>.push (← `(tactic| have $loopAutoRule := @Millipede.Guard.runAuto_tracks _ $tracked))
   let mut joins := #[f, join, loopRule, loopAutoRule]
-  -- an effectful function reads its calls of the world as its specification's proof does
   let mut setup : Array (TSyntax `tactic) := #[]
-  let gs := info.genericIdents
   let mut intro ← if xs.isEmpty && gs.isEmpty then `(tactic| skip) else `(tactic| intro $gs* $xs*)
   let mut finish : Array (TSyntax `tactic) := #[]
   if info.effectful then
@@ -134,40 +122,25 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) (forget : Bo
     haves := haves.push (← `(tactic| have $joinFx := @Millipede.Guard.bindJoin_tracks _ $tracked))
     joins := joins.push joinFx
     let (fxSetup, _, fxIds, fxFacts) ← effectHyps info callees
-    -- what the calls inside a join ensure, read from the hypothesis that names the join's result
     let (postHaves, postParams) ← joinFacts info callees
     haves := haves ++ postHaves
-    -- the last parameters are the callees' facts, and the others, the operations, are given above
     grindArgs := grindArgs ++ fxFacts ++ postParams.extract (postParams.size - postHaves.size)
-    let admitArgs ← admitLemmas info callees
-    let (ctx, meets, world) := (mkIdent `__mp_ctx, mkIdent `__mp_meets, mkIdent `__mp_world)
-    let (admits, pre) := (mkIdent `__mp_admits, mkIdent `__mp_pre)
-    setup := #[← `(tactic| mp_admitted_args),
-      ← `(tactic| try simp (disch := mp_admits_disch) only [$admitArgs,*] at $admits:ident)] ++
-      fxSetup
+    let (admitArgs, admitSetup) ← effectAdmitSetup info callees (atAll := false)
+    setup := admitSetup ++ fxSetup
     joins := joins ++ fxIds
-    intro ← `(tactic| intro $ctx $meets $world $xs* $admits $pre)
-    -- what the calls gave back is admitted by hypotheses that the conjunctions hold
-    -- the world after a loop is the world before it followed by events, as the clause says
+    intro ← `(tactic| intro $(mkIdent `__mp_ctx) $(mkIdent `__mp_meets) $(mkIdent `__mp_world) $xs* $(mkIdent `__mp_admits) $(mkIdent `__mp_pre))
     let worldArgs ← simpArgs worldLemmas
     finish := #[← `(tactic| all_goals mp_split_hyps),
       ← `(tactic| all_goals (try simp only [↓ List.append_assoc, $worldArgs,*])),
       ← `(tactic| all_goals (try simp (disch := mp_admits_disch) only [$admitArgs,*]))]
-    -- the precondition and the contracts of the callees, whose postconditions hold their relations
-    let contracts := (info.name ++ `Pre) :: callees.eraseDups.flatMap fun c =>
-      [c ++ `Pre, c ++ `Post].filter env.contains
-    for n in contracts do
-      grindArgs := grindArgs.push (← `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident))
+    grindArgs := grindArgs ++ (← grindParams (((info.name ++ `Pre) :: calleeContracts env callees).toArray.map mkCIdent))
   let eraseWith ← `(Lean.Parser.Tactic.simpErase| -$(mkCIdent ``Millipede.Loop.runWith_spec):ident)
   let eraseAuto ← `(Lean.Parser.Tactic.simpErase| -$(mkCIdent ``Millipede.Loop.runAuto_spec):ident)
   let vcArgs := (← (joins ++ specs).mapM fun i => `(Lean.Parser.Tactic.simpLemma| $i:ident))
     |>.push ⟨eraseWith.raw⟩ |>.push ⟨eraseAuto.raw⟩
   let autoLoopTacs ←
     if loops == 0 then pure #[]
-    else
-      let mutsLit := Syntax.mkStrLit (encodeAutoLoopMuts autoMuts)
-      let worldsLit := Syntax.mkStrLit ""
-      pure #[← `(tactic| mp_auto_loops $f:ident $mutsLit:str $worldsLit:str [$guardedNames,*])]
+    else pure #[← autoLoopRewriteTac f autoMuts "" none (some guardedNames)]
   let vc ← `(tactic| vcgen [$vcArgs,*])
   let grind ← `(tactic| grind (abstractProof := true) [$grindArgs,*])
   let tacs := #[intro, ← `(tactic| refine Millipede.Guard.post_of_triple ?_)] ++ setup ++ haves ++
@@ -180,24 +153,9 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) (forget : Bo
 
 /-- The loops of a block with an `invariant` clause, each with whether its body calls an effectful
 function, as a loop that carries the world does. -/
-partial def clauseWorlds (b : List St) : MetaM (List Bool) :=
-  b.foldlM (init := []) fun acc st => do
-    let loops ←
-      match st with
-      | .ite _ t e =>
-        pure ((← clauseWorlds t) ++ (← clauseWorlds e))
-      | .loop _ name _ _ _ _ body =>
-        let inner ← clauseWorlds body
-        if LoopClause.hasClause name then
-          pure ((← (blockCallees body).anyM isEffectful) :: inner)
-        else
-          pure inner
-      | .matchEnum _ arms =>
-        arms.foldlM (init := []) fun acc (.mk _ _ _ _ body) => do
-            return acc ++ (← clauseWorlds body)
-      | _ =>
-        pure []
-    return acc ++ loops
+def clauseWorlds (b : List St) : MetaM (List Bool) :=
+  collectLoops (b := b) fun name body =>
+    if LoopClause.hasClause name then some <$> (blockCallees body).anyM isEffectful else pure none
 
 /-- The parameters lent by `&mut` whose types hold guarded data without a guard of their own. -/
 def unguardedParams (info : FnDecl) : MetaM (List (Name × MTy)) :=

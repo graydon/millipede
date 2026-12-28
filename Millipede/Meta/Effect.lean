@@ -165,25 +165,9 @@ public theorem exists_toNat_u8 {n : Nat} : (∃ x : UInt8, x.toNat = n) ↔ n < 
   ⟨fun ⟨x, h⟩ => h ▸ x.toNat_lt, fun h => ⟨UInt8.ofNat n, by simp [Nat.mod_eq_of_lt h]⟩⟩
 
 open Std.WP in
-/-- `call_spec` as a triple, which `vcgen` uses at each call of the function in a caller's normal
-form. -/
-public theorem call_triple {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals : α → List Val}
-    {pre : α → Prop} {enc : β → Val × List Val} {post : Width → α → β → World → List Event → Prop}
-    (holds : (spec sig vals pre enc post).Holds ctx.width (ctx.env sym)) (exact : Exact enc)
-    (xs : α) (world : World) :
-    Std.WP.Triple (call ctx (.fn sym) sig (vals xs) world enc)
-      (pre xs ∧ sig.admitsArgs ctx.width (vals xs) = true)
-      (fun v => ∃ events, v.2 = world ++ events ∧ post ctx.width xs v.1 world events)
-      Lean.Order.bot := by
-  apply Std.WP.Triple.intro
-  intro ⟨hpre, admits⟩
-  obtain ⟨b, events, h, hpost, -⟩ := call_spec holds exact xs world admits hpre
-  rw [h]
-  exact ⟨events, rfl, hpost⟩
-
-open Std.WP in
-/-- `call_triple` with the fit of what the call gives back, which a caller reads when it passes a
-value the call gave back to another call, as `Data.Admitted` of each such value. -/
+/-- `call_spec` as a triple with the fit of what the call gives back, which `vcgen` uses at each
+call of the function in a caller's normal form when it passes a value the call gave back to
+another call, as `Data.Admitted` of each such value. -/
 public theorem call_triple_admits {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals : α → List Val}
     {pre : α → Prop} {enc : β → Val × List Val} {post : Width → α → β → World → List Event → Prop}
     (holds : (spec sig vals pre enc post).Holds ctx.width (ctx.env sym)) (exact : Exact enc)
@@ -199,6 +183,30 @@ public theorem call_triple_admits {α β : Type} {ctx : Ctx} {sym : String} {sig
   obtain ⟨b, events, h, hpost, fits⟩ := call_spec holds exact xs world admits hpre
   rw [h]
   exact ⟨⟨events, rfl, hpost⟩, fits⟩
+
+open Std.WP in
+/-- A triple with a stronger precondition and a weaker postcondition. -/
+public theorem triple_weaken {β : Type} {x : Option β} {pre pre' : Prop} {post post' : β → Prop}
+    (h : Std.WP.Triple x pre post Lean.Order.bot) (stronger : pre' → pre)
+    (weaker : ∀ v, post v → post' v) : Std.WP.Triple x pre' post' Lean.Order.bot := by
+  apply Std.WP.Triple.intro
+  intro hpre
+  obtain ⟨v, hv, hpost⟩ := Triple.option_some h (stronger hpre)
+  rw [hv]
+  exact weaker v hpost
+
+open Std.WP in
+/-- `call_spec` as a triple, which `vcgen` uses at each call of the function in a caller's normal
+form. -/
+public theorem call_triple {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals : α → List Val}
+    {pre : α → Prop} {enc : β → Val × List Val} {post : Width → α → β → World → List Event → Prop}
+    (holds : (spec sig vals pre enc post).Holds ctx.width (ctx.env sym)) (exact : Exact enc)
+    (xs : α) (world : World) :
+    Std.WP.Triple (call ctx (.fn sym) sig (vals xs) world enc)
+      (pre xs ∧ sig.admitsArgs ctx.width (vals xs) = true)
+      (fun v => ∃ events, v.2 = world ++ events ∧ post ctx.width xs v.1 world events)
+      Lean.Order.bot :=
+  triple_weaken (call_triple_admits holds exact xs world) id fun _ h => h.1
 
 open Std.WP in
 /-- A call of an extern, which the callee `callee` names as `name`, in a normal form: when Core's
@@ -222,17 +230,6 @@ public theorem extern_triple {β : Type} {ctx : Ctx} {callee : Callee} {sig : Si
     simp only [call, hcall, found, dite_true]
   rw [this]
   exact ⟨r, hr, Classical.choose_spec found, rfl⟩
-
-open Std.WP in
-/-- A triple with a stronger precondition and a weaker postcondition. -/
-public theorem triple_weaken {β : Type} {x : Option β} {pre pre' : Prop} {post post' : β → Prop}
-    (h : Std.WP.Triple x pre post Lean.Order.bot) (stronger : pre' → pre)
-    (weaker : ∀ v, post v → post' v) : Std.WP.Triple x pre' post' Lean.Order.bot := by
-  apply Std.WP.Triple.intro
-  intro hpre
-  obtain ⟨v, hv, hpost⟩ := Triple.option_some h (stronger hpre)
-  rw [hv]
-  exact weaker v hpost
 
 /-- What follows a join from the world `w` whose branches `x` give back the world first: `k` of
 the world and the rest of the result. -/
@@ -315,6 +312,25 @@ differ in number, so the assumption is about the width the event was made at. -/
         (∃ rest, externResult width sig.result e.answer rest = some (enc b)) → post passed b
 
 /-- A call of an extern gives back a result that meets the extern's contract when its event
+answers as the contract says. -/
+private theorem answers_of_called_aux {β : Type} {ctx : Ctx} {name : ExternName} {sig : Sig}
+    {passed : List Val} {world : World} {enc : β → Val} {finals : List Val}
+    {post : List Val → β → Prop} {res : β} {w' : World}
+    (called :
+      ∃ r,
+        ctx.callExtern name sig passed world = some r ∧
+          (enc res, finals) = (r.result, r.finals) ∧ w' = r.world) :
+    ∀ e, w' = world ++ [e] → Answers name sig enc post e → post passed res := by
+  obtain ⟨r, hr, henc, hw⟩ := called
+  obtain ⟨params, bytesIn, rest, hparams, hworld, hresult⟩ := callExtern_answered hr
+  intro e he answers
+  have same := List.append_inj_right' (he.symm.trans (hw.trans hworld)) rfl
+  simp only [List.cons.injEq, and_true] at same
+  subst same
+  simp only [Prod.mk.injEq] at henc
+  exact answers rfl ctx.width passed params res hparams rfl ⟨rest, by rw [hresult, henc.1]⟩
+
+/-- A call of an extern gives back a result that meets the extern's contract when its event
 answers as the contract says. The triple of an extern with a contract states this, so a caller's
 proof uses the contract wherever it assumes it of the call's event. -/
 public theorem answers_of_called {β : Type} {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
@@ -323,15 +339,8 @@ public theorem answers_of_called {β : Type} {ctx : Ctx} {name : ExternName} {si
       ∃ r,
         ctx.callExtern name sig passed world = some r ∧
           (enc v.1, ([] : List Val)) = (r.result, r.finals) ∧ v.2 = r.world) :
-    ∀ e, v.2 = world ++ [e] → Answers name sig enc post e → post passed v.1 := by
-  obtain ⟨r, hr, henc, hw⟩ := called
-  obtain ⟨params, bytesIn, rest, hparams, hworld, hresult⟩ := callExtern_answered hr
-  intro e he answers
-  have same := List.append_inj_right' (he.symm.trans (hw.trans hworld)) rfl
-  simp only [List.cons.injEq, and_true] at same
-  subst same
-  simp only [Prod.mk.injEq] at henc
-  exact answers rfl ctx.width passed params v.1 hparams rfl ⟨rest, by rw [hresult, henc.1]⟩
+    ∀ e, v.2 = world ++ [e] → Answers name sig enc post e → post passed v.1 :=
+  answers_of_called_aux called
 
 /-- `answers_of_called` for an extern that gives back final values of exclusive slices after its
 result, which the contract does not read. -/
@@ -342,15 +351,8 @@ public theorem answers_of_called_finals {β γ : Type} {ctx : Ctx} {name : Exter
       ∃ r,
         ctx.callExtern name sig passed world = some r ∧
           (enc v.1.1, fin v.1.2) = (r.result, r.finals) ∧ v.2 = r.world) :
-    ∀ e, v.2 = world ++ [e] → Answers name sig enc post e → post passed v.1.1 := by
-  obtain ⟨r, hr, henc, hw⟩ := called
-  obtain ⟨params, bytesIn, rest, hparams, hworld, hresult⟩ := callExtern_answered hr
-  intro e he answers
-  have same := List.append_inj_right' (he.symm.trans (hw.trans hworld)) rfl
-  simp only [List.cons.injEq, and_true] at same
-  subst same
-  simp only [Prod.mk.injEq] at henc
-  exact answers rfl ctx.width passed params v.1.1 hparams rfl ⟨rest, by rw [hresult, henc.1]⟩
+    ∀ e, v.2 = world ++ [e] → Answers name sig enc post e → post passed v.1.1 :=
+  answers_of_called_aux called
 
 /-! ## Reactors -/
 

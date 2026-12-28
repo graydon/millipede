@@ -234,26 +234,34 @@ def elabContract (vars : List (Name × MTy)) (prop? : Option Term)
                 (← writerFacts vars real).foldlM (fun acc fact => mkAppM ``And #[acc, fact]) body
               mkLambdaFVars real body
 
+/-- Shared helper to add a generated definition and its private equation lemmas. -/
+def addDefWithEqns (name : Name) (type value : Expr) (hints : ReducibilityHints)
+    (expose compile noncomputable_ eqnLemmas : Bool) : TermElabM Unit := do
+  withExporting (isExporting := expose) do
+    let decl := .defnDecl { name, levelParams := [], type, value, hints, safety := .safe }
+    if noncomputable_ then
+      addDecl decl
+      modifyEnv (addNoncomputable · name)
+    else if compile then
+      addAndCompile decl
+    else
+      addDecl decl
+  if expose || eqnLemmas || (name matches .str _ "core") then
+    enableRealizationsForConst name
+    unless expose do
+      addEqnLemmas name
+
 /-- Add a definition made by `mp def`, with its realizations enabled. An importing module sees
 its value only when `expose` holds, and otherwise only its type. It is compiled only when
 `compile` holds: the compiled code of a module is loaded by every module that imports it with
 `meta import`, so a definition that holds a body, which only proofs and the module itself read,
 is added to the kernel alone. -/
 def addMpDef (name : Name) (type value : Expr) (expose : Bool := false) (compile : Bool := true)
-    (unfoldLast := false) (eqnLemmas : Bool := false) : TermElabM Unit := do
+    (unfoldLast := false) (eqnLemmas : Bool := false) : TermElabM Unit :=
   -- a definition with opaque hints is unfolded after any other, so that the kernel compares a
   -- call of a function by its arguments before it looks into the function's body
-  let hints := if unfoldLast then .opaque else .abbrev
-  withExporting (isExporting := expose) do
-      let decl := .defnDecl { name, levelParams := [], type, value, hints, safety := .safe }
-      if compile then
-        addAndCompile decl
-      else
-        addDecl decl
-  if expose || eqnLemmas || (name matches .str _ "core") then
-    enableRealizationsForConst name
-    unless expose do
-      addEqnLemmas name
+  addDefWithEqns name type value (if unfoldLast then .opaque else .abbrev)
+    expose compile false eqnLemmas
 
 /-- An identifier for the declaration with the full name `name`, which a generated command
 defines at that name whatever namespace is open. -/
@@ -479,18 +487,8 @@ it does not see are added as private theorems. It has no declaration range, whic
 with the text of the body. -/
 def addStatement (name : Name) (type value : Expr) (expose : Bool)
     (noncomputable_ : Bool := false) (eqnLemmas : Bool := false) : TermElabM Unit := do
-  let hints := .regular (getMaxHeight (← getEnv) value + 1)
-  withExporting (isExporting := expose) do
-      let decl := .defnDecl { name, levelParams := [], type, value, hints, safety := .safe }
-      if noncomputable_ then
-        addDecl decl
-        modifyEnv (addNoncomputable · name)
-      else
-        addAndCompile decl
-  if expose || eqnLemmas || (name matches .str _ "core") then
-    enableRealizationsForConst name
-    unless expose do
-      addEqnLemmas name
+  let hints : ReducibilityHints := .regular (getMaxHeight (← getEnv) value + 1)
+  addDefWithEqns name type value hints expose (!noncomputable_) noncomputable_ eqnLemmas
 
 /-- A triple about an effectful function's normal form `fn` from its precondition to `post`, which
 reads the run's context, the world before the call, the arguments and the result: for every run
@@ -517,6 +515,21 @@ def effectStatement (info : FnDecl) (fn : Name)
           mkForallFVars #[ctx]
               (← mkImp meets (← mkForallFVars (#[world] ++ xs) (← mkImp admits triple)))
 
+/-- Shared builder for pure and effectful Hoare triple statements (`f.spec`, `f.atomic`). -/
+def contractTripleStatement (info : FnDecl) (fn : Name)
+    (purePost : Array Expr → Expr → TermElabM Expr)
+    (fxPost : Expr → Expr → Array Expr → Expr → TermElabM Expr)
+    (pureValueType? : TermElabM (Option Expr) := pure none) : TermElabM Expr :=
+  withParamsOf info do
+    if info.effectful then
+      return ← effectStatement info fn fxPost
+    withGenericVars info false fun gs =>
+      withParamVars info.params fun xs => do
+        let triple ←
+          tripleExpr (← appExpr (Lean.mkConst fn) xs)
+            (← appExpr (Lean.mkConst (info.name ++ `Pre)) xs) (purePost xs) (← pureValueType?)
+        mkForallFVars (gs ++ xs) triple
+
 /-- The statement `f.spec` of a function: for all arguments, and for every value of the
 parameters of a generic function, the normal form meets the postcondition when the precondition
 holds. The proofs of the function's own theorems state it of the definition `fn` that holds the
@@ -524,33 +537,19 @@ body. An effectful function's holds for every run whose callees meet their contr
 world before the call, and says that the world after the call extends it by the events the
 postcondition names. -/
 def specStatement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr :=
-  withParamsOf info do
-    let pre := Lean.mkConst (info.name ++ `Pre)
-    let post := Lean.mkConst (info.name ++ `Post)
-    if info.effectful then
-      return ←
-          effectStatement info fn fun ctx world xs r => do
-              let width ← mkAppM ``Millipede.Core.Ctx.width #[ctx]
-              let parts ← tuplePartExprs r (info.finals.length + 1)
-              let events ←
-                withLocalDeclD `__mp_events (Lean.mkConst ``Millipede.World) fun events => do
-                    let extends_ ← mkEq parts.back! (← mkAppM ``HAppend.hAppend #[world, events])
-                    let holds ← appExpr post (xs ++ parts.pop ++ #[world, events, width])
-                    mkLambdaFVars #[events] (← mkAppM ``And #[extends_, holds])
-              mkAppM ``Exists #[events]
-    -- a generic function's specification holds for every value of its parameters
-    withGenericVars info false fun gs =>
-        withParamVars info.params fun xs => do
-          let postFn (r : Expr) : TermElabM Expr := do
-            appExpr post (xs ++ (← tuplePartExprs r info.finals.length))
-          let valueType? ←
-            if info.finals.isEmpty then
-              some <$> info.nfResultExpr
-            else
-              pure none
-          let triple ←
-            tripleExpr (← appExpr (Lean.mkConst fn) xs) (← appExpr pre xs) postFn valueType?
-          mkForallFVars (gs ++ xs) triple
+  let post := Lean.mkConst (info.name ++ `Post)
+  contractTripleStatement info fn
+    (purePost := fun xs r => do appExpr post (xs ++ (← tuplePartExprs r info.finals.length)))
+    (fxPost := fun ctx world xs r => do
+      let width ← mkAppM ``Millipede.Core.Ctx.width #[ctx]
+      let parts ← tuplePartExprs r (info.finals.length + 1)
+      let events ←
+        withLocalDeclD `__mp_events (Lean.mkConst ``Millipede.World) fun events => do
+          let extends_ ← mkEq parts.back! (← mkAppM ``HAppend.hAppend #[world, events])
+          let holds ← appExpr post (xs ++ parts.pop ++ #[world, events, width])
+          mkLambdaFVars #[events] (← mkAppM ``And #[extends_, holds])
+      mkAppM ``Exists #[events])
+    (pureValueType? := if info.finals.isEmpty then some <$> info.nfResultExpr else pure none)
 
 /-- The statement `f.pre_of_isSome`: where the normal form `f` gives a result, the precondition
 `f.Pre` held of the arguments. A caller reads a callee's contract at a call with it. -/
@@ -586,24 +585,15 @@ normal form `fn` gives a result that meets the clause of atomicity. An effectful
 stated as its specification is, and says nothing of the world, which an `err` may have
 advanced. -/
 def atomicStatement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr :=
-  withParamsOf info do
-    -- an effectful function's holds as its specification does, and the world may have advanced
-    if info.effectful then
+  let mkPost (xs parts : Array Expr) (atomic : Expr) : Expr :=
+    (mkAppN atomic (xs ++ parts)).headBeta
+  contractTripleStatement info fn
+    (purePost := fun xs r => do
       let atomic ← atomicClause info
-      return ←
-          effectStatement info fn fun _ _ xs r => do
-              let parts ← tuplePartExprs r (info.finals.length + 1)
-              return (mkAppN atomic (xs ++ parts.pop)).headBeta
-    -- a generic function's holds for every value of its parameters
-    withGenericVars info false fun gs => do
-        let atomic ← atomicClause info
-        withParamVars info.params fun xs => do
-            let post (r : Expr) : TermElabM Expr := do
-              return (mkAppN atomic (xs ++ (← tuplePartExprs r info.finals.length))).headBeta
-            let triple ←
-              tripleExpr (← appExpr (mkConst fn) xs) (← appExpr (mkConst (info.name ++ `Pre)) xs)
-                  post
-            mkForallFVars (gs ++ xs) triple
+      return mkPost xs (← tuplePartExprs r info.finals.length) atomic)
+    (fxPost := fun _ _ xs r => do
+      let atomic ← atomicClause info
+      return mkPost xs (← tuplePartExprs r (info.finals.length + 1)).pop atomic)
 
 /-- The statement `f.keeps` that `keepsStatement` gives, which a generic function's states for
 every value of its parameters. -/
