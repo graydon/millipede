@@ -1153,8 +1153,8 @@ public theorem wg_conforms {toolchain : Toolchain} {meaning : Oracle → Core.En
     meets starts
 
 open Link Sim in
-/-- Every type-4 transport send in any prefix trace of the compiled `wg` machine carries a
-counter strictly below `rejectAfterMessages`. -/
+/-- Every type-4 `WgEvent.netSend` carrying a `transportData` header in any prefix trace of the
+compiled `wg` machine has a counter strictly below `rejectAfterMessages`. -/
 public theorem wg_conforms_send4_bound {toolchain : Toolchain} {meaning : Oracle → Core.Env}
     {specs : ProgramSpecs} {oracle : Oracle} {sourceStart : Reactor.State} {machine : Semantics}
     {start : machine.State} {stackPointer : machine.State → Nat} {stackTop : Nat}
@@ -1167,16 +1167,22 @@ public theorem wg_conforms_send4_bound {toolchain : Toolchain} {meaning : Oracle
     (meets : OracleMeets oracle wg.Assumed)
     (starts : Reactor.start toolchain.width wg = some sourceStart) :
     ∀ trace, machine.PrefixTraces start trace →
-      ∀ e ∈ trace, e.call.name = sendName → kindOf e = 4 →
-        counterOf e < rejectAfterMessages := by
-  intro trace htrace
+      ∀ slot receiver counter,
+        WgEvent.netSend slot (.transportData receiver counter) ∈ trace.filterMap WgEvent.ofEvent →
+          counter < rejectAfterMessages := by
+  intro trace htrace slot receiver counter hev
+  rw [List.mem_filterMap] at hev
+  obtain ⟨e, he, hof⟩ := hev
+  obtain ⟨hname, hkind, hcnt, _⟩ := WgEvent.ofEvent_netSend_transportData hof
+  rw [← hcnt]
   exact protocol_accepts_send4_bound
     (wg_conforms holds obligations contracts meets starts trace htrace)
+    e he hname hkind
 
 open Link Sim in
-/-- **C2 (`AllowedIPs` longest-prefix routing):** Every TUN device packet write (`fdWrite` with
-first byte `< 112`) in any prefix trace of the compiled `wg` machine carries a source IP matching
-the longest-prefix `AllowedIPs` route in the endpoint's routing table. -/
+/-- **C2 (`AllowedIPs` longest-prefix routing):** Every `WgEvent.tunWrite` in any prefix trace of
+the compiled `wg` machine carries a source IP matching the longest-prefix `AllowedIPs` route in
+the endpoint's routing table. -/
 public theorem wg_routes_conforms {toolchain : Toolchain} {meaning : Oracle → Core.Env}
     {specs : ProgramSpecs} {oracle : Oracle} {sourceStart : Reactor.State} {machine : Semantics}
     {start : machine.State} {stackPointer : machine.State → Nat} {stackTop : Nat}
@@ -1189,15 +1195,25 @@ public theorem wg_routes_conforms {toolchain : Toolchain} {meaning : Oracle → 
     (meets : OracleMeets oracle wg.Assumed)
     (starts : Reactor.start toolchain.width wg = some sourceStart) :
     ∀ trace, machine.PrefixTraces start trace →
-      ∀ e ∈ trace, e.call.name = .syscall 1 → (e.call.bytesIn.headD 0).toNat < 112 →
-        ∃ routes : Routes, ∃ k, ∃ i : Fin routes.toList.length,
-          addrKeySpec 12 8 e.call.bytesIn e.call.bytesIn.length = some k ∧
-          Longest routes.toList k i ∧ (routes.toList.get i).peer < 16 :=
+      ∀ src dst payload,
+        WgEvent.tunWrite src dst payload ∈ trace.filterMap WgEvent.ofEvent →
+          ∃ routes : Routes, ∃ i : Fin routes.toList.length,
+            Longest routes.toList src.toKey i ∧ (routes.toList.get i).peer < 16 :=
   holds.prefixTraces_of_invariant obligations
     (TraceObligations.ofReactor wg_traceObligations
-      { closed := fun _ _ hpre h e he hname hlt => h e (List.IsPrefix.subset hpre he) hname hlt
-        empty := fun _ h => by cases h
-        implies := fun r _ h e he hname hlt => ⟨r.iface.routes, h.2.2 e he ⟨hname, hlt⟩⟩ }
+      { closed := fun _ _ hpre h src dst payload hev =>
+          h src dst payload (by
+            rw [List.mem_filterMap] at hev ⊢
+            obtain ⟨e, he, hof⟩ := hev
+            exact ⟨e, List.IsPrefix.subset hpre he, hof⟩)
+        empty := fun _ _ _ hev => by simp at hev
+        implies := fun r _ h src dst payload hev => by
+          rw [List.mem_filterMap] at hev
+          obtain ⟨e, he, hof⟩ := hev
+          obtain ⟨hname, hlt, haddr⟩ := WgEvent.ofEvent_tunWrite hof
+          obtain ⟨k, i, hk, hlong, hpeer⟩ := h.2.2 e he ⟨hname, hlt⟩
+          rw [haddr, Option.some.injEq] at hk
+          exact ⟨r.model.routes, i, hk ▸ hlong, hpeer⟩ }
       contracts)
     meets starts
 

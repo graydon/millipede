@@ -23,58 +23,6 @@ namespace Millipede.Examples.Wg
 open Millipede.Lib.Crypto Millipede.Lib.Crypto.Rfc8439
 open Millipede.Link Millipede.Sim
 
-private theorem length_leBytes_c5 (n x : Nat) : (Rfc8439.leBytes n x).length = n := by
-  induction n generalizing x with
-  | zero => rfl
-  | succ k ih => simp [Rfc8439.leBytes, ih]
-
-private theorem length_serialize_c5 (ws : List Nat) :
-    (Rfc8439.serialize ws).length = 4 * ws.length := by
-  induction ws with
-  | nil => rfl
-  | cons w ws ih =>
-    simp only [Rfc8439.serialize, List.flatMap_cons, List.length_append, length_leBytes_c5,
-      List.length_cons] at ih ⊢
-    omega
-
-private theorem length_compress_c5 (h m : List Nat) (t : Nat) (last : Bool) :
-    (Rfc7693.compress h m t last).length = 8 := by
-  simp [Rfc7693.compress]
-
-private theorem length_blocks_c5 (total n t : Nat) (d h : List Nat) (hh : h.length = 8) :
-    (Rfc7693.blocks total n t d h).length = 8 := by
-  induction n generalizing t d h with
-  | zero => exact hh
-  | succ k ih => exact ih _ _ _ (length_compress_c5 _ _ _ _)
-
-private theorem length_initState_c5 (kk nn : Nat) :
-    (Rfc7693.initState kk nn).length = 8 := by
-  simp [Rfc7693.initState, Rfc7693.iv]
-
-private theorem length_hmac_32 (key data : List Nat) : (Rfc7693.hmac key data).length = 32 := by
-  simp only [Rfc7693.hmac, Rfc7693.hash, Rfc7693.blake2s]
-  rw [List.length_take, length_serialize_c5,
-    length_blocks_c5 _ _ _ _ _ (length_initState_c5 _ _)]
-  omega
-
-private theorem length_kdf_get_32 (ck input : List Nat) (n j : Nat) (hj : j < n) :
-    ((Rfc7693.kdf ck input n)[j]!).length = 32 := by
-  simp only [Rfc7693.kdf]
-  suffices h : ∀ (prk : List Nat) (m i : Nat) (prev : List Nat) (idx : Nat), idx < m →
-      ((Rfc7693.kdf.go prk m i prev)[idx]!).length = 32 from
-    h _ n 1 [] j hj
-  intro prk m i prev idx hidx
-  induction m generalizing i prev idx with
-  | zero => omega
-  | succ k ih =>
-    simp only [Rfc7693.kdf.go]
-    cases idx with
-    | zero => exact length_hmac_32 _ _
-    | succ idx' => exact ih (i + 1) _ idx' (by omega)
-
-private theorem length_wgNonceSpec_12 (n : Nat) : (wgNonceSpec n).length = 12 := by
-  simp [wgNonceSpec]
-
 /-- A reordering/dropping UDP medium between two peers: every `recvName` event on peer `B`
 whose received datagram `d` is delivered from peer `A` matches some `sendName` event in `A`'s
 trace (with no ordering constraint on type-4 transport datagrams). -/
@@ -134,17 +82,21 @@ public theorem wg_session_coupled
     (h_nz4 : isZeroBytes (dh e_r (pkOf dh s_i)) = false) :
     -- 1. Monitor acceptance & counter bounds on both compiled instances
     protocol.Accepts tI ∧ protocol.Accepts tR ∧
-    (∀ e ∈ tI, e.call.name = sendName → kindOf e = 4 → counterOf e < rejectAfterMessages) ∧
-    (∀ e ∈ tR, e.call.name = sendName → kindOf e = 4 → counterOf e < rejectAfterMessages) ∧
+    (∀ slot receiver counter,
+      WgEvent.netSend slot (.transportData receiver counter) ∈ tI.filterMap WgEvent.ofEvent →
+        counter < rejectAfterMessages) ∧
+    (∀ slot receiver counter,
+      WgEvent.netSend slot (.transportData receiver counter) ∈ tR.filterMap WgEvent.ofEvent →
+        counter < rejectAfterMessages) ∧
     -- 2. AllowedIPs longest-prefix routing on both compiled instances
-    (∀ e ∈ tI, e.call.name = .syscall 1 → (e.call.bytesIn.headD 0).toNat < 112 →
-      ∃ routes : Routes, ∃ k, ∃ i : Fin routes.toList.length,
-        addrKeySpec 12 8 e.call.bytesIn e.call.bytesIn.length = some k ∧
-        Longest routes.toList k i ∧ (routes.toList.get i).peer < 16) ∧
-    (∀ e ∈ tR, e.call.name = .syscall 1 → (e.call.bytesIn.headD 0).toNat < 112 →
-      ∃ routes : Routes, ∃ k, ∃ i : Fin routes.toList.length,
-        addrKeySpec 12 8 e.call.bytesIn e.call.bytesIn.length = some k ∧
-        Longest routes.toList k i ∧ (routes.toList.get i).peer < 16) ∧
+    (∀ src dst payload,
+      WgEvent.tunWrite src dst payload ∈ tI.filterMap WgEvent.ofEvent →
+        ∃ routes : Routes, ∃ i : Fin routes.toList.length,
+          Longest routes.toList src.toKey i ∧ (routes.toList.get i).peer < 16) ∧
+    (∀ src dst payload,
+      WgEvent.tunWrite src dst payload ∈ tR.filterMap WgEvent.ofEvent →
+        ∃ routes : Routes, ∃ i : Fin routes.toList.length,
+          Longest routes.toList src.toKey i ∧ (routes.toList.get i).peer < 16) ∧
     -- 3. C1 shared transport keys & AEAD round-trip / tag-authentication under reordering
     (∃ k_send k_recv : List Nat,
       k_send.length = 32 ∧ k_recv.length = 32 ∧
@@ -189,14 +141,14 @@ public theorem wg_session_coupled
               rw [h_open] at h_cr
               simp only [Option.some.injEq, Prod.mk.injEq] at h_cr
               rcases h_cr with ⟨rfl, rfl⟩
-              exact ⟨length_kdf_get_32 _ _ 2 0 (by omega),
-                length_kdf_get_32 _ _ 2 1 (by omega)⟩
+              exact ⟨length_kdf_get _ _ 2 0 (by omega),
+                length_kdf_get _ _ 2 1 (by omega)⟩
   refine ⟨k_sendI, k_recvI, hk_len.1, hk_len.2,
     ⟨msg1, ck_i, h_i, init, msg2, h_init, h_cinit, ?_, h_cresp⟩,
     fun c pt cnt hc => ?_, fun c ct recvTag pt cnt hc hopen => ?_⟩
   · rw [hk_sr, hk_rs]; exact h_resp
   · exact Rfc8439.aeadOpen_aeadSeal c (wgNonceSpec cnt) [] pt (hc ▸ hk_len.1)
-      (length_wgNonceSpec_12 cnt)
+      (length_wgNonceSpec cnt)
   · exact (Rfc8439.aeadOpen_some_iff c (wgNonceSpec cnt) [] ct recvTag pt).mp hopen
 
 end Millipede.Examples.Wg

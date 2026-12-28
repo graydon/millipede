@@ -1032,6 +1032,128 @@ private theorem consume_true_helper
   have h8 : (Rfc7693.kdf ck4 [] 2)[1]! = kr := by rw [← hkdf2]; rfl
   rw [h7, h8]
 
+private theorem consume_mac_eq_of_inv {resp : List UInt8} {pub : Vector UInt8 32}
+    {mac : Vector UInt8 16} {x : Slice UInt8} {same : Bool}
+    (hlen : resp.length = 92) (hx : x.toList = List.take 60 (List.drop 0 resp))
+    (hmac : mac.toList.map UInt8.toNat =
+      Rfc7693.mac (labelKeySpec ("mac1----".toList.map Char.toNat) pub.toList)
+        (x.toList.map UInt8.toNat))
+    (hsame : same = true ↔ ∀ j (hj : j < 16), j < 16 → mac[j] = resp[60 + j]!)
+    (hsame_true : (!same) ≠ true) :
+    ((resp.map UInt8.toNat).drop 60).take 16 =
+      mac1NatSpec (pub.toList.map UInt8.toNat) ((resp.map UInt8.toNat).take 60) := by
+  have h1 := consume_mac_helper hlen fun j hj => hsame.mp (bool_not_bang hsame_true) j hj hj
+  rw [hmac, hx, List.drop_zero] at h1
+  simpa [mac1NatSpec, labelKeySpec, List.map_take, List.map_drop] using h1
+
+private theorem consume_open_none_of_false {a : Bool} {k aad ct : List Nat}
+    (hiff : a = true ↔ (Rfc8439.aeadOpen k (wgNonceSpec 0) aad [] ct).isSome = true)
+    (hnot : (!a) = true) : Rfc8439.aeadOpen k (wgNonceSpec 0) aad [] ct = none := by
+  cases h_eq : Rfc8439.aeadOpen k (wgNonceSpec 0) aad [] ct with
+  | none => rfl
+  | some _ => have ht := hiff.mpr (by simp [h_eq]); simp [ht] at hnot
+
+private theorem consume_false_open_post
+    {keys : Statics} {priv psk eph ck0 : Vector (Secret UInt8) 32} {h0 : Vector UInt8 32}
+    {resp : Slice UInt8} {send recv : Vector (Secret UInt8) 32}
+    {epr' h1_vec : Vector UInt8 32} {ck1 ck2 ck3 ck4 tau k : Vector (Secret UInt8) 32}
+    {x_mix x_kdf1 : Slice UInt8} {res_open : Bool}
+    (h_len92 : resp.toList.length = 92)
+    (hmac_eq : ((resp.toList.map UInt8.toNat).drop 60).take 16 =
+      mac1NatSpec (keys.pub.toList.map UInt8.toNat) ((resp.toList.map UInt8.toNat).take 60))
+    (hepr_inv : ∀ j (hj : j < 32), j < 32 → epr'[j] = resp.toList[12 + j]!)
+    (hx_mix : x_mix.toList = epr'.toList)
+    (h_mixHash : h1_vec.toList.map UInt8.toNat = Rfc7693.hash ((h0.toList ++ x_mix.toList).map UInt8.toNat))
+    (hx_kdf1 : x_kdf1.toList = epr'.toList)
+    (h_kdf1 : [ck1.toList.map UInt8.toNat] = Rfc7693.kdf (ck0.toList.map UInt8.toNat) (x_kdf1.toList.map UInt8.toNat) 1)
+    (h_nz1 : isZeroBytes (Rfc7748.x25519 (eph.toList.map UInt8.toNat) (epr'.toList.map UInt8.toNat)) = false)
+    (h_ck2 : [ck2.toList.map UInt8.toNat] = Rfc7693.kdf (ck1.toList.map UInt8.toNat) (Rfc7748.x25519 (eph.toList.map UInt8.toNat) (epr'.toList.map UInt8.toNat)) 1)
+    (h_nz2 : isZeroBytes (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epr'.toList.map UInt8.toNat)) = false)
+    (h_ck3 : [ck3.toList.map UInt8.toNat] = Rfc7693.kdf (ck2.toList.map UInt8.toNat) (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epr'.toList.map UInt8.toNat)) 1)
+    (h_kdf3 : [ck4.toList.map UInt8.toNat, tau.toList.map UInt8.toNat, k.toList.map UInt8.toNat] =
+      Rfc7693.kdf (ck3.toList.map UInt8.toNat) (psk.toList.map UInt8.toNat) 3)
+    (h_openEmpty : res_open = true ↔ (Rfc8439.aeadOpen (k.toList.map UInt8.toNat) (wgNonceSpec 0)
+      (mixHashSpec (h1_vec.toList.map UInt8.toNat) (tau.toList.map UInt8.toNat)) []
+      (((resp.toList.drop 44).take 16).map UInt8.toNat)).isSome = true)
+    (h_then : (!res_open) = true) :
+    (false = true ↔ (consumeRespSpec Rfc7748.x25519 (keys.pub.toList.map UInt8.toNat)
+      (priv.toList.map UInt8.toNat) (psk.toList.map UInt8.toNat) (eph.toList.map UInt8.toNat)
+      (ck0.toList.map UInt8.toNat) (h0.toList.map UInt8.toNat) (resp.toList.map UInt8.toNat)).isSome) ∧
+    (false = true → consumeRespSpec Rfc7748.x25519 (keys.pub.toList.map UInt8.toNat)
+      (priv.toList.map UInt8.toNat) (psk.toList.map UInt8.toNat) (eph.toList.map UInt8.toNat)
+      (ck0.toList.map UInt8.toNat) (h0.toList.map UInt8.toNat) (resp.toList.map UInt8.toNat) =
+      some (send.toList.map UInt8.toNat, recv.toList.map UInt8.toNat)) ∧
+    (false = false → send = send ∧ recv = recv) := by
+  have hepr_vec := consume_epr_helper h_len92 fun i hi => hepr_inv i hi hi
+  rw [hx_mix] at h_mixHash; rw [hx_kdf1] at h_kdf1
+  have h_open_none := consume_open_none_of_false h_openEmpty h_then
+  rw [consume_false_open_helper (by simp [h_len92, responseLen]) hmac_eq
+    hepr_vec (by simpa [mixHashSpec, List.map_append] using h_mixHash)
+    (by rw [← h_kdf1]; rfl) h_nz1 (congrArg List.head! h_ck2) h_nz2
+    (congrArg List.head! h_ck3) h_kdf3 rfl
+    (by simpa [mixHashSpec, ← List.map_take, ← List.map_drop] using h_open_none)]
+  exact ⟨by simp, fun h => by simp at h, fun _ => ⟨rfl, rfl⟩⟩
+
+private theorem consume_true_post
+    {keys : Statics} {priv psk eph ck0 : Vector (Secret UInt8) 32} {h0 : Vector UInt8 32}
+    {resp : Slice UInt8} {send recv : Vector (Secret UInt8) 32}
+    {epr' h1_vec : Vector UInt8 32} {ck1 ck2 ck3 ck4 tau k : Vector (Secret UInt8) 32}
+    {x_mix x_kdf1 : Slice UInt8} {res_open : Bool}
+    (h_len92 : resp.toList.length = 92)
+    (hmac_eq : ((resp.toList.map UInt8.toNat).drop 60).take 16 =
+      mac1NatSpec (keys.pub.toList.map UInt8.toNat) ((resp.toList.map UInt8.toNat).take 60))
+    (hepr_inv : ∀ j (hj : j < 32), j < 32 → epr'[j] = resp.toList[12 + j]!)
+    (hx_mix : x_mix.toList = epr'.toList)
+    (h_mixHash : h1_vec.toList.map UInt8.toNat = Rfc7693.hash ((h0.toList ++ x_mix.toList).map UInt8.toNat))
+    (hx_kdf1 : x_kdf1.toList = epr'.toList)
+    (h_kdf1 : [ck1.toList.map UInt8.toNat] = Rfc7693.kdf (ck0.toList.map UInt8.toNat) (x_kdf1.toList.map UInt8.toNat) 1)
+    (h_nz1 : isZeroBytes (Rfc7748.x25519 (eph.toList.map UInt8.toNat) (epr'.toList.map UInt8.toNat)) = false)
+    (h_ck2 : [ck2.toList.map UInt8.toNat] = Rfc7693.kdf (ck1.toList.map UInt8.toNat) (Rfc7748.x25519 (eph.toList.map UInt8.toNat) (epr'.toList.map UInt8.toNat)) 1)
+    (h_nz2 : isZeroBytes (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epr'.toList.map UInt8.toNat)) = false)
+    (h_ck3 : [ck3.toList.map UInt8.toNat] = Rfc7693.kdf (ck2.toList.map UInt8.toNat) (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epr'.toList.map UInt8.toNat)) 1)
+    (h_kdf3 : [ck4.toList.map UInt8.toNat, tau.toList.map UInt8.toNat, k.toList.map UInt8.toNat] =
+      Rfc7693.kdf (ck3.toList.map UInt8.toNat) (psk.toList.map UInt8.toNat) 3)
+    (h_openEmpty : res_open = true ↔ (Rfc8439.aeadOpen (k.toList.map UInt8.toNat) (wgNonceSpec 0)
+      (mixHashSpec (h1_vec.toList.map UInt8.toNat) (tau.toList.map UInt8.toNat)) []
+      (((resp.toList.drop 44).take 16).map UInt8.toNat)).isSome = true)
+    (h_else_5 : (!res_open) ≠ true)
+    (h_kdf2 : [send.toList.map UInt8.toNat, recv.toList.map UInt8.toNat] = Rfc7693.kdf (ck4.toList.map UInt8.toNat) [] 2) :
+    (true = true ↔ (consumeRespSpec Rfc7748.x25519 (keys.pub.toList.map UInt8.toNat)
+      (priv.toList.map UInt8.toNat) (psk.toList.map UInt8.toNat) (eph.toList.map UInt8.toNat)
+      (ck0.toList.map UInt8.toNat) (h0.toList.map UInt8.toNat) (resp.toList.map UInt8.toNat)).isSome) ∧
+    (true = true → consumeRespSpec Rfc7748.x25519 (keys.pub.toList.map UInt8.toNat)
+      (priv.toList.map UInt8.toNat) (psk.toList.map UInt8.toNat) (eph.toList.map UInt8.toNat)
+      (ck0.toList.map UInt8.toNat) (h0.toList.map UInt8.toNat) (resp.toList.map UInt8.toNat) =
+      some (send.toList.map UInt8.toNat, recv.toList.map UInt8.toNat)) ∧
+    (true = false → send = send ∧ recv = recv) := by
+  have hepr_vec := consume_epr_helper h_len92 fun i hi => hepr_inv i hi hi
+  rw [hx_mix] at h_mixHash; rw [hx_kdf1] at h_kdf1
+  rcases Option.isSome_iff_exists.mp (h_openEmpty.mp (bool_not_bang h_else_5)) with ⟨pt, hpt⟩
+  rw [consume_true_helper (by simp [h_len92, responseLen]) hmac_eq
+    hepr_vec (by simpa [mixHashSpec, List.map_append] using h_mixHash)
+    (by rw [← h_kdf1]; rfl) h_nz1 (congrArg List.head! h_ck2) h_nz2
+    (congrArg List.head! h_ck3) h_kdf3 rfl
+    (by simpa [mixHashSpec, ← List.map_take, ← List.map_drop] using hpt) h_kdf2]
+  exact ⟨by simp, fun _ => rfl, fun h => by simp at h⟩
+
+private theorem consume_same_step_helper {resp : Slice UInt8} {mac : Vector UInt8 16}
+    {pref : List Nat} {i : Nat} {same : Bool} (hi_eq : i = pref.length) (hi : i < 16)
+    (h_len92 : resp.len = 92) (h_eq : mac[i] = resp.toVector[0 + (60 + i)])
+    (hinv : same = true ↔ ∀ j (hj : j < 16), j < pref.length → mac[j] = resp.toList[60 + j]!) :
+    same = true ↔ ∀ j (hj : j < 16), j < (pref ++ [i]).length → mac[j] = resp.toList[60 + j]! := by
+  simp only [List.length_append, List.length_singleton]
+  simp only [Nat.zero_add] at h_eq
+  constructor
+  · intro hs j hj hlt
+    rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hlt) with hlt' | rfl
+    · exact hinv.mp hs j hj hlt'
+    · subst hi_eq
+      have h_lt : 60 + pref.length < resp.toList.length := by simp [Slice.len] at h_len92; omega
+      rw [getElem!_pos resp.toList (60 + pref.length) h_lt]
+      simp only [← Slice.toList_toVector, Vector.getElem_toList]
+      exact h_eq
+  · intro hall; exact hinv.mpr fun j hj hlt => hall j hj (by omega)
+
 -- Check the response `resp` of 92 bytes to the initiation that left the chaining key `ck0` and the
 -- hash `h0`, made with the static private key `priv` and the ephemeral private key `eph`, with
 -- the pre-shared key `psk`, and keep the keys of the transport in `send` and `recv`: false, with
@@ -1104,264 +1226,134 @@ private theorem consume_epr_step_helper {resp : Slice UInt8} {epr' : Vector UInt
     simp only [Nat.zero_add, ← Slice.toList_toVector, Vector.getElem_toList]
   · exact hinv j hj (by omega)
 
+private theorem consume_mac_eq_of_slice {resp : Slice UInt8} {pub : Vector UInt8 32}
+    {x_mac : Slice UInt8} {mac : Vector UInt8 16} {ok : Bool} (h_len92 : resp.toList.length = 92)
+    (hx_mac : if True ∧ 60 = resp.toList.length then x_mac.toList = resp.toList
+      else x_mac.toList = List.take 60 (List.drop (0 + 0) resp.toList))
+    (h_mac1 : mac.toList.map UInt8.toNat =
+      Rfc7693.mac (labelKeySpec ("mac1----".toList.map Char.toNat) pub.toList) (x_mac.toList.map UInt8.toNat))
+    (hinv_same : ok = true ↔ ∀ j (hj : j < 16), j < 16 → mac[j] = resp.toList[60 + j]!)
+    (h_else : ¬(!ok) = true) :
+    ((resp.toList.map UInt8.toNat).drop 60).take 16 =
+      mac1NatSpec (pub.toList.map UInt8.toNat) ((resp.toList.map UInt8.toNat).take 60) := by
+  rw [h_len92] at hx_mac
+  simp only [Nat.reduceEqDiff, and_false, ite_false, Nat.add_zero, List.drop_zero] at hx_mac
+  exact consume_mac_eq_of_inv h_len92 (by simpa using hx_mac) h_mac1 hinv_same h_else
+
+set_option maxHeartbeats 800000 in
 mp prove consume by
   mp_vcgen
   mp_case loop_entry =>
-    first
-      | (simp only [List.length_nil] at *
-         constructor
-         · intro _ j _ hj; simp at hj
-         · intro _; exact True.intro)
-      | (exfalso; simp only [List.length_nil] at *; omega)
+    first | (simp only [List.length_nil] at *; exact ⟨fun _ j _ hj => by simp at hj, fun _ => trivial⟩)
+          | (exfalso; simp only [List.length_nil] at *; omega)
   mp_case loop_step.i.else.then =>
-    obtain ⟨hi_eq, -⟩ := Range.split_usize hsplit
-    simp only [List.length_append, List.length_singleton] at *
-    constructor
-    · intro h; simp at h
-    · intro hall; exfalso
-      have h1 := hall i (by omega) (by omega)
-      (try simp only [bne_iff_ne, ne_eq, Nat.zero_add] at h_then)
-      exact h_then (by
-        rw [getElem!_pos _ _ (by omega)] at h1
-        (try simp only [← Slice.toList_toVector, Vector.getElem_toList] at h1)
-        exact h1)
+    obtain ⟨hi_eq, -⟩ := Range.split_usize hsplit; simp only [List.length_append, List.length_singleton] at *
+    refine ⟨fun h => by simp at h, fun hall => False.elim ?_⟩
+    have h1 := hall i (by omega) (by omega)
+    (try simp only [bne_iff_ne, ne_eq, Nat.zero_add] at h_then)
+    exact h_then (by rw [getElem!_pos _ _ (by omega)] at h1; (try simp only [← Slice.toList_toVector, Vector.getElem_toList] at h1); exact h1)
   mp_case loop_step.i.else.else =>
-    obtain ⟨hi_eq, h_len⟩ := Range.split_usize hsplit
+    obtain ⟨hi_eq, _⟩ := Range.split_usize hsplit
     first
       | (exfalso; simp only [Scalar.toNat, Scalar.bound, id, sizeMax] at *; omega)
       | exact consume_epr_step_helper hi_eq ‹_› (by omega) (by simp [Slice.len]; omega) hinv
-      | (simp only [List.length_append, List.length_singleton] at *
-         (try simp only [bne_iff_ne, ne_eq, Decidable.not_not, Nat.zero_add] at h_else_2)
-         constructor
-         · intro hs j hj hlt
-           rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hlt) with hlt' | rfl
-           · exact hinv.mp hs j hj hlt'
-           · subst hi_eq
-             have h_lt : 60 + pref.length < resp.toList.length := by omega
-             rw [getElem!_pos resp.toList (60 + pref.length) h_lt]
-             simp only [← Slice.toList_toVector, Vector.getElem_toList]
-             exact h_else_2
-         · intro hall; exact hinv.mpr fun j hj hlt => hall j hj (by omega))
+      | exact consume_same_step_helper hi_eq ‹_› (by simpa [bne_iff_ne, ne_eq, Decidable.not_not] using h_else) (by simp_all [bne_iff_ne, ne_eq, Nat.zero_add]) hinv
   mp_case post.then =>
     simp only [consume.Post, consumeRespSpec, bne_iff_ne, ne_eq] at *
     refine ⟨by simp [h_then], fun h => by simp at h, fun _ => ⟨trivial, trivial⟩⟩
   mp_case loop_exit.i.else.then =>
-    simp only [consume.Post, mac1.Post, mac1Spec, mac1KeySpec,
-      length_range_usize, and_self, Nat.sub_zero, Slice.toList_toVector] at *
+    simp only [consume.Post, mac1.Post, mac1Spec, mac1KeySpec, length_range_usize, and_self,
+      Nat.sub_zero, Slice.toList_toVector] at *
     rename_i _ _ mac hx_mac
-    have h_len92 : resp.toList.length = 92 := by
-      simpa [bne_iff_ne, ne_eq, Decidable.not_not, Slice.len] using h_else
-    rw [ite_eq_right_iff.mpr (fun h => by omega), Nat.zero_add, List.drop_zero] at hx_mac
-    rw [hx_mac] at h_mac1
-    have hne : ∃ j, ∃ (hj : j < 16), mac[j] ≠ resp.toList[60 + j]! :=
-      Classical.byContradiction fun hnone =>
-        have hall : ∀ j (hj : j < 16), j < 16 → mac[j] = resp.toList[60 + j]! := fun j hj _ =>
-          Classical.byContradiction fun hne' => hnone ⟨j, hj, hne'⟩
-        by simp [hinv.mpr hall] at h_then
-    have hmac_ne := consume_mac_ne_helper h_len92 hne
-    rw [h_mac1] at hmac_ne
-    rw [consume_false_mac_helper
-      (by simp [h_len92, responseLen])
-      (by
-        simp only [mac1NatSpec, ← List.map_take, ← List.map_drop]
-        simpa [labelKeySpec] using hmac_ne)]
+    have h_len92 : resp.toList.length = 92 := by simpa [bne_iff_ne, ne_eq, Decidable.not_not, Slice.len] using h_else
+    rw [ite_eq_right_iff.mpr (fun h => by omega), Nat.zero_add, List.drop_zero] at hx_mac; rw [hx_mac] at h_mac1
+    have hne : ∃ j, ∃ (hj : j < 16), mac[j] ≠ resp.toList[60 + j]! := Classical.byContradiction fun hnone =>
+      by simp [hinv.mpr (fun j hj _ => Classical.byContradiction fun hne' => hnone ⟨j, hj, hne'⟩)] at h_then
+    have hmac_ne := consume_mac_ne_helper h_len92 hne; rw [h_mac1] at hmac_ne
+    rw [consume_false_mac_helper (by simp [h_len92, responseLen])
+      (by simp only [mac1NatSpec, ← List.map_take, ← List.map_drop]; simpa [labelKeySpec] using hmac_ne)]
     exact ⟨by simp, fun h => by simp at h, fun _ => trivial⟩
   mp_case loop_exit.i.else.else.then =>
     simp only [consume.Post, mac1.Post, mac1Spec, mac1KeySpec,
-      kdf1.Post, mixDh1.Post, length_range_usize,
-      ite_true, and_self, Nat.sub_zero, List.drop_zero, Slice.toList_toVector] at *
-    rename_i hx_mac hinv_same hx_mix hx_kdf1
-    have h_len92 : resp.toList.length = 92 := by
-      simpa [bne_iff_ne, ne_eq, Decidable.not_not, Slice.len] using h_else
-    rw [h_len92] at hx_mac
-    simp only [Nat.reduceEqDiff, true_and, ite_false, Nat.zero_add,
-      List.drop_zero] at hx_mac
-    have ⟨mac, h_mac1', hmac_eq⟩ : ∃ mac : Vector UInt8 16,
-        List.map UInt8.toNat mac.toList =
-          Rfc7693.mac (labelKeySpec (List.map Char.toNat "mac1----".toList) (Vector.toList keys.pub))
-            (List.map UInt8.toNat (List.take 60 resp.toList)) ∧
-        List.take 16 (List.drop 60 (List.map UInt8.toNat resp.toList)) =
-          List.map UInt8.toNat mac.toList := by
-      refine ⟨_, ?_, consume_mac_helper h_len92 fun j hj =>
-        hinv_same.mp (bool_not_bang h_else_2) j hj hj⟩
-      rw [← hx_mac]; exact h_mac1
-    rw [h_mac1'] at hmac_eq
-    have hepr_vec := consume_epr_helper h_len92 fun i hi => hinv i hi hi
+      kdf1.Post, mixDh1.Post, length_range_usize, ite_true, and_self, Nat.sub_zero, List.drop_zero,
+      Slice.toList_toVector] at *
+    rename_i hx_mac hinv_same _ hx_kdf1
+    have h_len92 : resp.toList.length = 92 := by simpa [bne_iff_ne, ne_eq, Decidable.not_not, Slice.len] using h_else
+    have hmac_eq := consume_mac_eq_of_slice h_len92 hx_mac h_mac1 hinv_same h_else_2
     rw [hx_kdf1] at h_kdf1
-    have h_nz : isZeroBytes (Rfc7748.x25519 (List.map UInt8.toNat eph.toList)
-        (List.map UInt8.toNat epr'.toList)) = true :=
-      Classical.byContradiction fun hne => by
-        have ht := h_mixDh1.1.mpr (by simpa using hne)
-        simp [ht] at h_then
-    rw [consume_false_nz1_helper (by simp [h_len92, responseLen])
-      (by
-        simp only [mac1NatSpec, ← List.map_take, ← List.map_drop]
-        simpa [labelKeySpec] using hmac_eq)
-      hepr_vec (by rw [← h_kdf1]) h_nz]
+    have h_nz : isZeroBytes (Rfc7748.x25519 (eph.toList.map UInt8.toNat) (epr'.toList.map UInt8.toNat)) = true :=
+      Classical.byContradiction fun hne => by have ht := h_mixDh1.1.mpr (by simpa using hne); simp [ht] at h_then
+    rw [consume_false_nz1_helper (by simp [h_len92, responseLen]) hmac_eq
+      (consume_epr_helper h_len92 fun i hi => hinv i hi hi) (by rw [← h_kdf1]) h_nz]
     exact ⟨by simp, fun h => by simp at h, fun _ => trivial⟩
   mp_case loop_exit.i.else.else.else.then =>
     simp only [consume.Post, mac1.Post, mac1Spec, mac1KeySpec,
-      kdf1.Post, mixDh1.Post, length_range_usize,
-      ite_true, and_self, Nat.sub_zero, List.drop_zero, Slice.toList_toVector] at *
-    have h_len92 : resp.toList.length = 92 := by
-      simpa [bne_iff_ne, ne_eq, Decidable.not_not, Slice.len] using h_else
+      kdf1.Post, mixDh1.Post, length_range_usize, ite_true, and_self, Nat.sub_zero, List.drop_zero,
+      Slice.toList_toVector] at *
+    have h_len92 : resp.toList.length = 92 := by simpa [bne_iff_ne, ne_eq, Decidable.not_not, Slice.len] using h_else
     rename_i hx_mac hinv_same _ hx_kdf1
-    rw [h_len92] at hx_mac
-    simp only [Nat.reduceEqDiff, true_and, ite_false, Nat.zero_add,
-      List.drop_zero] at hx_mac
-    have ⟨mac, h_mac1', hmac_eq⟩ : ∃ mac : Vector UInt8 16,
-        List.map UInt8.toNat mac.toList =
-          Rfc7693.mac (labelKeySpec (List.map Char.toNat "mac1----".toList) (Vector.toList keys.pub))
-            (List.map UInt8.toNat (List.take 60 resp.toList)) ∧
-        List.take 16 (List.drop 60 (List.map UInt8.toNat resp.toList)) =
-          List.map UInt8.toNat mac.toList := by
-      refine ⟨_, ?_, consume_mac_helper h_len92 fun j hj =>
-        hinv_same.mp (bool_not_bang h_else_2) j hj hj⟩
-      rw [← hx_mac]; exact h_mac1
-    rw [h_mac1'] at hmac_eq
-    have hepr_vec := consume_epr_helper h_len92 fun i hi => hinv i hi hi
+    have hmac_eq := consume_mac_eq_of_slice h_len92 hx_mac h_mac1 hinv_same h_else_2
     rw [hx_kdf1] at h_kdf1
-    have h_nz1 := h_mixDh1.1.mp (bool_not_bang h_else_3)
-    have h_ck2 := h_mixDh1.2.1 (bool_not_bang h_else_3)
-    have h_nz2 : isZeroBytes (Rfc7748.x25519 (List.map UInt8.toNat priv.toList)
-        (List.map UInt8.toNat epr'.toList)) = true :=
-      Classical.byContradiction fun hne => by
-        have ht := h_mixDh1_2.1.mpr (by simpa using hne)
-        simp [ht] at h_then
-    rw [consume_false_nz2_helper (by simp [h_len92, responseLen])
-      (by
-        simp only [mac1NatSpec, ← List.map_take, ← List.map_drop]
-        simpa [labelKeySpec] using hmac_eq)
-      hepr_vec (by rw [← h_kdf1]; rfl) h_nz1 h_ck2 h_nz2]
+    have h_nz2 : isZeroBytes (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epr'.toList.map UInt8.toNat)) = true :=
+      Classical.byContradiction fun hne => by have ht := h_mixDh1_2.1.mpr (by simpa using hne); simp [ht] at h_then
+    rw [consume_false_nz2_helper (by simp [h_len92, responseLen]) hmac_eq
+      (consume_epr_helper h_len92 fun i hi => hinv i hi hi) (by rw [← h_kdf1]; rfl)
+      (h_mixDh1.1.mp (bool_not_bang h_else_3)) (h_mixDh1.2.1 (bool_not_bang h_else_3)) h_nz2]
     exact ⟨by simp, fun h => by simp at h, fun _ => trivial⟩
   mp_case loop_exit.i.else.else.else.else.then =>
     simp only [consume.Post, mac1.Post, mac1Spec, mac1KeySpec,
       mixHashSpec, Blake2s.mixHash.Post, kdf1.Post, mixDh1.Post, kdf3.Post, openEmpty.Post,
-      length_range_usize, ite_true, and_self, Nat.sub_zero, List.drop_zero,
-      Slice.toList_toVector] at *
-    have h_len92 : resp.toList.length = 92 := by
-      simpa [bne_iff_ne, ne_eq, Decidable.not_not, Slice.len] using h_else
+      length_range_usize, ite_true, and_self, Nat.sub_zero, List.drop_zero, Slice.toList_toVector] at *
+    have h_len92 : resp.toList.length = 92 := by simpa [bne_iff_ne, ne_eq, Decidable.not_not, Slice.len] using h_else
     rename_i hx_mac hinv_same hx_mix hx_kdf1 hx_kdf3 hx_open
-    rw [h_len92] at hx_mac
-    simp only [Nat.reduceEqDiff, true_and, false_and, ite_false, Nat.zero_add,
-      List.drop_zero] at hx_mac hx_open
-    have ⟨mac, h_mac1', hmac_eq⟩ : ∃ mac : Vector UInt8 16,
-        List.map UInt8.toNat mac.toList =
-          Rfc7693.mac (labelKeySpec (List.map Char.toNat "mac1----".toList) (Vector.toList keys.pub))
-            (List.map UInt8.toNat (List.take 60 resp.toList)) ∧
-        List.take 16 (List.drop 60 (List.map UInt8.toNat resp.toList)) =
-          List.map UInt8.toNat mac.toList := by
-      refine ⟨_, ?_, consume_mac_helper h_len92 fun j hj =>
-        hinv_same.mp (bool_not_bang h_else_2) j hj hj⟩
-      rw [← hx_mac]; exact h_mac1
-    rw [h_mac1'] at hmac_eq
-    have hepr_vec := consume_epr_helper h_len92 fun i hi => hinv i hi hi
-    rw [hx_mix] at h_mixHash
-    rw [hx_kdf1] at h_kdf1
-    rw [hx_kdf3] at h_kdf3
-    rw [hx_open] at h_openEmpty
-    have h_nz1 := h_mixDh1.1.mp (bool_not_bang h_else_3)
-    have h_ck2 := h_mixDh1.2.1 (bool_not_bang h_else_3)
-    have h_nz2 := h_mixDh1_2.1.mp (bool_not_bang h_else_4)
-    have h_ck3 := h_mixDh1_2.2.1 (bool_not_bang h_else_4)
-    have h_open_none := by
-      have aux : ∀ {a : Bool} {k aad ct},
-          (a = true ↔ (Rfc8439.aeadOpen k (wgNonceSpec 0) aad [] ct).isSome = true) →
-          (!a) = true → Rfc8439.aeadOpen k (wgNonceSpec 0) aad [] ct = none := by
-        intro a k aad ct hiff hnot
-        cases h_eq : Rfc8439.aeadOpen k (wgNonceSpec 0) aad [] ct with
-        | none => rfl
-        | some _ => have ht := hiff.mpr (by simp [h_eq]); simp [ht] at hnot
-      exact aux h_openEmpty h_then
+    rw [h_len92] at hx_open; simp only [Nat.reduceEqDiff, false_and, ite_false] at hx_open
+    rw [hx_mix] at h_mixHash; rw [hx_kdf1] at h_kdf1; rw [hx_kdf3] at h_kdf3; rw [hx_open] at h_openEmpty
     rw [consume_false_open_helper (by simp [h_len92, responseLen])
-      (by
-        simp only [mac1NatSpec, ← List.map_take, ← List.map_drop]
-        simpa [labelKeySpec] using hmac_eq)
-      hepr_vec (by simpa [mixHashSpec, List.map_append] using h_mixHash)
-      (by rw [← h_kdf1]; rfl) h_nz1 h_ck2 h_nz2 h_ck3 h_kdf3 rfl
-      (by simpa [mixHashSpec, ← List.map_take, ← List.map_drop] using h_open_none)]
+      (consume_mac_eq_of_slice h_len92 hx_mac h_mac1 hinv_same h_else_2)
+      (consume_epr_helper h_len92 fun i hi => hinv i hi hi)
+      (by simpa [mixHashSpec, List.map_append] using h_mixHash)
+      (by rw [← h_kdf1]; rfl) (h_mixDh1.1.mp (bool_not_bang h_else_3)) (h_mixDh1.2.1 (bool_not_bang h_else_3))
+      (h_mixDh1_2.1.mp (bool_not_bang h_else_4)) (h_mixDh1_2.2.1 (bool_not_bang h_else_4)) h_kdf3 rfl
+      (by simpa [mixHashSpec, ← List.map_take, ← List.map_drop] using consume_open_none_of_false h_openEmpty h_then)]
     exact ⟨by simp, fun h => by simp at h, fun _ => trivial⟩
   mp_case loop_exit.i.else.else.else.else.else =>
     first
-      | (exfalso; omega)
-      | (simp only [sizeMax]; omega)
+      | (exfalso; omega) | (simp only [sizeMax]; omega)
       | (exact False.elim (‹¬(0 ≤ 0 ∧ 0 ≤ 1)› ⟨Nat.le_refl 0, Nat.zero_le 1⟩))
-      | (simp only [consume.Post, mac1.Post, mac1Spec, mac1KeySpec,
-           mixHashSpec, Blake2s.mixHash.Post, kdf1.Post, mixDh1.Post, kdf3.Post, openEmpty.Post,
-           kdf2.Post, length_range_usize, ite_true, and_self, Nat.sub_zero, List.drop_zero,
-           Slice.toList_toVector] at *
-         have h_len92 : resp.toList.length = 92 := by
-           simpa [bne_iff_ne, ne_eq, Decidable.not_not, Slice.len] using h_else
+      | (simp only [consume.Post, mac1.Post, mac1Spec, mac1KeySpec, mixHashSpec, Blake2s.mixHash.Post,
+           kdf1.Post, mixDh1.Post, kdf3.Post, openEmpty.Post, kdf2.Post, length_range_usize, ite_true,
+           and_self, Nat.sub_zero, List.drop_zero, Slice.toList_toVector] at *
+         have h_len92 : resp.toList.length = 92 := by simpa [bne_iff_ne, ne_eq, Decidable.not_not, Slice.len] using h_else
          rename_i hx_mac hinv_same hx_mix hx_kdf1 hx_kdf3 hx_open hx_kdf2
-         rw [h_len92] at hx_mac
-         simp only [Nat.reduceEqDiff, true_and, false_and, ite_false, Nat.zero_add,
-           List.drop_zero] at hx_mac hx_open hx_kdf2
-         have ⟨mac, h_mac1', hmac_eq⟩ : ∃ mac : Vector UInt8 16,
-             List.map UInt8.toNat mac.toList =
-               Rfc7693.mac (labelKeySpec (List.map Char.toNat "mac1----".toList) (Vector.toList keys.pub))
-                 (List.map UInt8.toNat (List.take 60 resp.toList)) ∧
-             List.take 16 (List.drop 60 (List.map UInt8.toNat resp.toList)) =
-               List.map UInt8.toNat mac.toList := by
-           refine ⟨_, ?_, consume_mac_helper h_len92 fun j hj =>
-             hinv_same.mp (bool_not_bang h_else_2) j hj hj⟩
-           rw [← hx_mac]; exact h_mac1
-         rw [h_mac1'] at hmac_eq
-         have hepr_vec := consume_epr_helper h_len92 fun i hi => hinv i hi hi
-         rw [hx_mix] at h_mixHash
-         rw [hx_kdf1] at h_kdf1
-         rw [hx_kdf3] at h_kdf3
-         rw [hx_open] at h_openEmpty
-         rw [hx_kdf2] at h_kdf2
-         have h_nz1 := h_mixDh1.1.mp (bool_not_bang h_else_3)
-         have h_ck2 := h_mixDh1.2.1 (bool_not_bang h_else_3)
-         have h_nz2 := h_mixDh1_2.1.mp (bool_not_bang h_else_4)
-         have h_ck3 := h_mixDh1_2.2.1 (bool_not_bang h_else_4)
-         have h_open_some := h_openEmpty.mp (bool_not_bang h_else_5)
-         rcases Option.isSome_iff_exists.mp h_open_some with ⟨pt, hpt⟩
+         rw [h_len92] at hx_open; simp only [Nat.reduceEqDiff, and_false, false_and, ite_false] at hx_open hx_kdf2
+         rw [hx_mix] at h_mixHash; rw [hx_kdf1] at h_kdf1; rw [hx_kdf3] at h_kdf3; rw [hx_open] at h_openEmpty; rw [hx_kdf2] at h_kdf2
+         rcases Option.isSome_iff_exists.mp (h_openEmpty.mp (bool_not_bang h_else_5)) with ⟨pt, hpt⟩
          rw [consume_true_helper (by simp [h_len92, responseLen])
-           (by
-             simp only [mac1NatSpec, ← List.map_take, ← List.map_drop]
-             simpa [labelKeySpec] using hmac_eq)
-           hepr_vec (by simpa [mixHashSpec, List.map_append] using h_mixHash)
-           (by rw [← h_kdf1]; rfl) h_nz1 h_ck2 h_nz2 h_ck3 h_kdf3 rfl
+           (consume_mac_eq_of_slice h_len92 hx_mac h_mac1 hinv_same h_else_2)
+           (consume_epr_helper h_len92 fun i hi => hinv i hi hi)
+           (by simpa [mixHashSpec, List.map_append] using h_mixHash)
+           (by rw [← h_kdf1]; rfl) (h_mixDh1.1.mp (bool_not_bang h_else_3)) (h_mixDh1.2.1 (bool_not_bang h_else_3))
+           (h_mixDh1_2.1.mp (bool_not_bang h_else_4)) (h_mixDh1_2.2.1 (bool_not_bang h_else_4)) h_kdf3 rfl
            (by simpa [mixHashSpec, ← List.map_take, ← List.map_drop] using hpt) h_kdf2]
          exact ⟨by simp, fun _ => rfl, fun h => by simp at h⟩)
   mp_case pre.Millipede.Examples.Wg.mac1.else =>
-    simp only [mac1.Pre, Slice.len]
-    rename_i _ hx
-    have h_len92 : resp.toList.length = 92 := by
-      simpa [bne_iff_ne, ne_eq, Decidable.not_not, Slice.len] using h_else
-    simp only [Slice.toList_toVector, h_len92, true_and,
-      Nat.zero_add, List.drop_zero] at hx
-    rw [hx]
-    simp only [List.length_take]
-    omega
+    simp only [mac1.Pre, Slice.len]; rename_i _ hx
+    have h_len92 : resp.toList.length = 92 := by simpa [bne_iff_ne, ne_eq, Decidable.not_not, Slice.len] using h_else
+    simp only [Slice.toList_toVector, h_len92, true_and, Nat.zero_add, List.drop_zero] at hx
+    rw [hx]; simp only [List.length_take]; omega
   all_goals try exact fun _ _ _ => True
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals first
     | done | exact True.intro
-    | ((try clear h_mac1)
-       (try clear h_mixHash)
-       (try clear h_kdf1)
-       (try clear h_mixDh1)
-       (try clear h_mixDh1_1)
-       (try clear h_kdf3)
-       (try clear h_openEmpty)
-       (try clear h_kdf2)
+    | ((try clear h_mac1); (try clear h_mixHash); (try clear h_kdf1); (try clear h_mixDh1)
+       (try clear h_mixDh1_1); (try clear h_kdf3); (try clear h_openEmpty); (try clear h_kdf2)
        (try have := resp.bounded)
-       (try simp only [Blake2s.mixHash.Pre, kdf1.Pre,
-         kdf3.Pre, kdf2.Pre, openEmpty.Pre, Slice.len,
-         Nat.add_zero, Nat.zero_add, Nat.sub_zero,
-         Scalar.toNat, Scalar.bound, id, sizeMax] at *)
+       (try simp only [Blake2s.mixHash.Pre, kdf1.Pre, kdf3.Pre, kdf2.Pre, openEmpty.Pre, Slice.len,
+         Nat.add_zero, Nat.zero_add, Nat.sub_zero, Scalar.toNat, Scalar.bound, id, sizeMax,
+         Nat.reduceEqDiff, true_and, false_and, ite_true, ite_false, List.drop_zero, Slice.toList_toVector] at *)
        (try simp only [bne_iff_ne, ne_eq, Decidable.not_not] at h_else)
-       (try simp only [Nat.reduceEqDiff, true_and, false_and, ite_true, ite_false,
-         List.drop_zero, Slice.toList_toVector] at *)
-       (try rw [‹x.toList = _›])
-       (try rw [‹x_1.toList = _›])
-       (try rw [‹x_2.toList = _›])
-       (try rw [‹x_3.toList = _›])
-       (try rw [‹x_4.toList = _›])
-       (try rw [‹x_5.toList = _›])
+       (try rw [‹x.toList = _›]); (try rw [‹x_1.toList = _›]); (try rw [‹x_2.toList = _›])
+       (try rw [‹x_3.toList = _›]); (try rw [‹x_4.toList = _›]); (try rw [‹x_5.toList = _›])
        (try simp only [List.length_take, List.length_drop, Vector.length_toList] at *)
        first | done | exact True.intro | omega | (try clear hinv; grind only))
 

@@ -1,7 +1,9 @@
 module
 
 public import Millipede.Lib.Parser
+public import Millipede.Lib.Codec
 public import Millipede.Meta.Trace
+public import Millipede.Examples.Wg.WgRoute
 
 /-!
 # WireGuard's sessions as a monitor
@@ -483,5 +485,496 @@ theorem protocol_send4_counter_mono {g g' : Phase} {e₁ e₂ : Event} {mid : Li
 /-- Cookie reply bytes (64) are strictly fewer than initiation bytes (148), preventing
 amplification. -/
 theorem cookie_no_amplification : (64 : Nat) < 148 := by omega
+
+/-! ## Level-2 WireCodec, IP Packet View, and Typed Events -/
+
+/-- The 4 WireGuard message types. -/
+public inductive WgMsgKind where
+  | initiation
+  | response
+  | cookieReply
+  | transportData
+  deriving DecidableEq, Repr
+
+/-- Lift a leading wire byte to a `WgMsgKind` if it is one of `{1, 2, 3, 4}`. -/
+def WgMsgKind.ofByte : Nat → Option WgMsgKind
+  | 1 => some .initiation
+  | 2 => some .response
+  | 3 => some .cookieReply
+  | 4 => some .transportData
+  | _ => none
+
+/-- A WireGuard wire-format message (or 16-byte transport header) lifted from raw bytes. -/
+public inductive WgWireMsg where
+  | initiation (sender : Nat) (ephemeral static timestamp mac1 mac2 : List UInt8)
+  | response (sender receiver : Nat) (ephemeral empty mac1 mac2 : List UInt8)
+  | cookieReply (receiver : Nat) (nonce cookie : List UInt8)
+  | transportData (receiver counter : Nat)
+  deriving DecidableEq, Repr
+
+/-- The message type of a `WgWireMsg`. -/
+def WgWireMsg.kind : WgWireMsg → WgMsgKind
+  | .initiation .. => .initiation
+  | .response .. => .response
+  | .cookieReply .. => .cookieReply
+  | .transportData .. => .transportData
+
+/-- Domain well-formedness for `WgWireMsg` values that can be canonically encoded and parsed. -/
+def WgWireMsg.WellFormed : WgWireMsg → Prop
+  | .initiation sender ephem stat ts m1 m2 =>
+    sender < 2 ^ 32 ∧ ephem.length = 32 ∧ stat.length = 48 ∧ ts.length = 28 ∧
+    m1.length = 16 ∧ m2.length = 16
+  | .response sender receiver ephem empty m1 m2 =>
+    sender < 2 ^ 32 ∧ receiver < 2 ^ 32 ∧ ephem.length = 32 ∧ empty.length = 16 ∧
+    m1.length = 16 ∧ m2.length = 16
+  | .cookieReply receiver nonce cookie =>
+    receiver < 2 ^ 32 ∧ nonce.length = 24 ∧ cookie.length = 32
+  | .transportData receiver counter =>
+    receiver < 2 ^ 32 ∧ counter < 2 ^ 64
+
+/-- Pure wire-format encoder for `WgWireMsg`. -/
+def WgWireMsg.encode : Parser.Format WgWireMsg
+  | .initiation sender ephem stat ts m1 m2 =>
+    [1, 0, 0, 0] ++ Parser.fmtLE 4 sender ++ ephem ++ stat ++ ts ++ m1 ++ m2
+  | .response sender receiver ephem empty m1 m2 =>
+    [2, 0, 0, 0] ++ Parser.fmtLE 4 sender ++ Parser.fmtLE 4 receiver ++ ephem ++ empty ++ m1 ++ m2
+  | .cookieReply receiver nonce cookie =>
+    [3, 0, 0, 0] ++ Parser.fmtLE 4 receiver ++ nonce ++ cookie
+  | .transportData receiver counter =>
+    [4, 0, 0, 0] ++ Parser.fmtLE 4 receiver ++ Parser.fmtLE 8 counter
+
+def parseInitiation : Parser.Parser WgWireMsg :=
+  Parser.bindP (Parser.tag [1, 0, 0, 0]) fun _ =>
+  Parser.bindP Parser.le4 fun sender =>
+  Parser.bindP (Parser.take 32) fun ephem =>
+  Parser.bindP (Parser.take 48) fun stat =>
+  Parser.bindP (Parser.take 28) fun ts =>
+  Parser.bindP (Parser.take 16) fun m1 =>
+  Parser.bindP (Parser.take 16) fun m2 =>
+  Parser.pureP (.initiation sender ephem stat ts m1 m2)
+
+def parseResponse : Parser.Parser WgWireMsg :=
+  Parser.bindP (Parser.tag [2, 0, 0, 0]) fun _ =>
+  Parser.bindP Parser.le4 fun sender =>
+  Parser.bindP Parser.le4 fun receiver =>
+  Parser.bindP (Parser.take 32) fun ephem =>
+  Parser.bindP (Parser.take 16) fun empty =>
+  Parser.bindP (Parser.take 16) fun m1 =>
+  Parser.bindP (Parser.take 16) fun m2 =>
+  Parser.pureP (.response sender receiver ephem empty m1 m2)
+
+def parseCookieReply : Parser.Parser WgWireMsg :=
+  Parser.bindP (Parser.tag [3, 0, 0, 0]) fun _ =>
+  Parser.bindP Parser.le4 fun receiver =>
+  Parser.bindP (Parser.take 24) fun nonce =>
+  Parser.bindP (Parser.take 32) fun cookie =>
+  Parser.pureP (.cookieReply receiver nonce cookie)
+
+def parseTransportData : Parser.Parser WgWireMsg :=
+  Parser.bindP (Parser.tag [4, 0, 0, 0]) fun _ =>
+  Parser.bindP Parser.le4 fun receiver =>
+  Parser.bindP Parser.le8 fun counter =>
+  Parser.pureP (.transportData receiver counter)
+
+/-- Pure wire-format parser for `WgWireMsg`. -/
+def WgWireMsg.parse : Parser.Parser WgWireMsg :=
+  Parser.orElseP parseInitiation
+    (Parser.orElseP parseResponse
+      (Parser.orElseP parseCookieReply parseTransportData))
+
+theorem canonical_parseInitiation :
+    Parser.Canonical parseInitiation WgWireMsg.encode := by
+  intro bs v tail h
+  simp only [parseInitiation, Parser.bindP, Parser.pureP] at h
+  cases h0 : Parser.tag [1, 0, 0, 0] bs with
+  | none => simp [h0] at h
+  | some p0 =>
+    rw [h0] at h; dsimp only at h
+    cases h1 : Parser.le4 p0.2 with
+    | none => simp [h1] at h
+    | some p1 =>
+      rw [h1] at h; dsimp only at h
+      cases h2 : Parser.take 32 p1.2 with
+      | none => simp [h2] at h
+      | some p2 =>
+        rw [h2] at h; dsimp only at h
+        cases h3 : Parser.take 48 p2.2 with
+        | none => simp [h3] at h
+        | some p3 =>
+          rw [h3] at h; dsimp only at h
+          cases h4 : Parser.take 28 p3.2 with
+          | none => simp [h4] at h
+          | some p4 =>
+            rw [h4] at h; dsimp only at h
+            cases h5 : Parser.take 16 p4.2 with
+            | none => simp [h5] at h
+            | some p5 =>
+              rw [h5] at h; dsimp only at h
+              cases h6 : Parser.take 16 p5.2 with
+              | none => simp [h6] at h
+              | some p6 =>
+                rw [h6] at h
+                simp only [Option.some.injEq, Prod.mk.injEq] at h
+                rcases h with ⟨rfl, rfl⟩
+                have c0 := Parser.canonical_tag [1, 0, 0, 0] _ _ _ h0
+                have c1 := Parser.canonical_le4 _ _ _ h1
+                have c2 := Parser.canonical_take 32 _ _ _ h2
+                have c3 := Parser.canonical_take 48 _ _ _ h3
+                have c4 := Parser.canonical_take 28 _ _ _ h4
+                have c5 := Parser.canonical_take 16 _ _ _ h5
+                have c6 := Parser.canonical_take 16 _ _ _ h6
+                simp only [WgWireMsg.encode, Parser.fmtTag, List.append_assoc, id] at c0 c1 c2 c3 c4 c5 c6 ⊢
+                rw [c0, c1, c2, c3, c4, c5, c6]
+
+theorem canonical_parseResponse :
+    Parser.Canonical parseResponse WgWireMsg.encode := by
+  intro bs v tail h
+  simp only [parseResponse, Parser.bindP, Parser.pureP] at h
+  cases h0 : Parser.tag [2, 0, 0, 0] bs with
+  | none => simp [h0] at h
+  | some p0 =>
+    rw [h0] at h; dsimp only at h
+    cases h1 : Parser.le4 p0.2 with
+    | none => simp [h1] at h
+    | some p1 =>
+      rw [h1] at h; dsimp only at h
+      cases h2 : Parser.le4 p1.2 with
+      | none => simp [h2] at h
+      | some p2 =>
+        rw [h2] at h; dsimp only at h
+        cases h3 : Parser.take 32 p2.2 with
+        | none => simp [h3] at h
+        | some p3 =>
+          rw [h3] at h; dsimp only at h
+          cases h4 : Parser.take 16 p3.2 with
+          | none => simp [h4] at h
+          | some p4 =>
+            rw [h4] at h; dsimp only at h
+            cases h5 : Parser.take 16 p4.2 with
+            | none => simp [h5] at h
+            | some p5 =>
+              rw [h5] at h; dsimp only at h
+              cases h6 : Parser.take 16 p5.2 with
+              | none => simp [h6] at h
+              | some p6 =>
+                rw [h6] at h
+                simp only [Option.some.injEq, Prod.mk.injEq] at h
+                rcases h with ⟨rfl, rfl⟩
+                have c0 := Parser.canonical_tag [2, 0, 0, 0] _ _ _ h0
+                have c1 := Parser.canonical_le4 _ _ _ h1
+                have c2 := Parser.canonical_le4 _ _ _ h2
+                have c3 := Parser.canonical_take 32 _ _ _ h3
+                have c4 := Parser.canonical_take 16 _ _ _ h4
+                have c5 := Parser.canonical_take 16 _ _ _ h5
+                have c6 := Parser.canonical_take 16 _ _ _ h6
+                simp only [WgWireMsg.encode, Parser.fmtTag, List.append_assoc, id] at c0 c1 c2 c3 c4 c5 c6 ⊢
+                rw [c0, c1, c2, c3, c4, c5, c6]
+
+theorem canonical_parseCookieReply :
+    Parser.Canonical parseCookieReply WgWireMsg.encode := by
+  intro bs v tail h
+  simp only [parseCookieReply, Parser.bindP, Parser.pureP] at h
+  cases h0 : Parser.tag [3, 0, 0, 0] bs with
+  | none => simp [h0] at h
+  | some p0 =>
+    rw [h0] at h; dsimp only at h
+    cases h1 : Parser.le4 p0.2 with
+    | none => simp [h1] at h
+    | some p1 =>
+      rw [h1] at h; dsimp only at h
+      cases h2 : Parser.take 24 p1.2 with
+      | none => simp [h2] at h
+      | some p2 =>
+        rw [h2] at h; dsimp only at h
+        cases h3 : Parser.take 32 p2.2 with
+        | none => simp [h3] at h
+        | some p3 =>
+          rw [h3] at h
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          rcases h with ⟨rfl, rfl⟩
+          have c0 := Parser.canonical_tag [3, 0, 0, 0] _ _ _ h0
+          have c1 := Parser.canonical_le4 _ _ _ h1
+          have c2 := Parser.canonical_take 24 _ _ _ h2
+          have c3 := Parser.canonical_take 32 _ _ _ h3
+          simp only [WgWireMsg.encode, Parser.fmtTag, List.append_assoc, id] at c0 c1 c2 c3 ⊢
+          rw [c0, c1, c2, c3]
+
+theorem canonical_parseTransportData :
+    Parser.Canonical parseTransportData WgWireMsg.encode := by
+  intro bs v tail h
+  simp only [parseTransportData, Parser.bindP, Parser.pureP] at h
+  cases h0 : Parser.tag [4, 0, 0, 0] bs with
+  | none => simp [h0] at h
+  | some p0 =>
+    rw [h0] at h; dsimp only at h
+    cases h1 : Parser.le4 p0.2 with
+    | none => simp [h1] at h
+    | some p1 =>
+      rw [h1] at h; dsimp only at h
+      cases h2 : Parser.le8 p1.2 with
+      | none => simp [h2] at h
+      | some p2 =>
+        rw [h2] at h
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl⟩
+        have c0 := Parser.canonical_tag [4, 0, 0, 0] _ _ _ h0
+        have c1 := Parser.canonical_le4 _ _ _ h1
+        have c2 := Parser.canonical_le8 _ _ _ h2
+        simp only [WgWireMsg.encode, Parser.fmtTag, List.append_assoc] at c0 c1 c2 ⊢
+        rw [c0, c1, c2]
+
+/-- Bundled `WireCodec` for WireGuard wire messages (`initiation`, `response`, `cookieReply`,
+and 16-byte `transportData` headers). -/
+public def Wg.msgCodec : Millipede.Lib.Codec.WireCodec WgWireMsg where
+  WellFormed := WgWireMsg.WellFormed
+  encode := WgWireMsg.encode
+  parse := WgWireMsg.parse
+  canonical :=
+    Parser.canonical_orElseP canonical_parseInitiation
+      (Parser.canonical_orElseP canonical_parseResponse
+        (Parser.canonical_orElseP canonical_parseCookieReply canonical_parseTransportData))
+  roundTrip v tail hv := by
+    cases v with
+    | initiation sender ephem stat ts m1 m2 =>
+      rcases hv with ⟨hs, he, hst, hts, hm1, hm2⟩
+      simp only [WgWireMsg.parse, Parser.orElseP, parseInitiation, WgWireMsg.encode,
+        Parser.bindP, Parser.pureP]
+      rw [show [1, 0, 0, 0] ++ Parser.fmtLE 4 sender ++ ephem ++ stat ++ ts ++ m1 ++ m2 ++ tail =
+        [1, 0, 0, 0] ++ (Parser.fmtLE 4 sender ++ (ephem ++ (stat ++ (ts ++ (m1 ++ (m2 ++ tail))))))
+        by simp [List.append_assoc]]
+      rw [Parser.tag_append]; dsimp only
+      rw [Parser.le4_encode sender hs]; dsimp only
+      rw [Parser.take_append 32 ephem _ he]; dsimp only
+      rw [Parser.take_append 48 stat _ hst]; dsimp only
+      rw [Parser.take_append 28 ts _ hts]; dsimp only
+      rw [Parser.take_append 16 m1 _ hm1]; dsimp only
+      rw [Parser.take_append 16 m2 _ hm2]
+    | response sender receiver ephem empty m1 m2 =>
+      rcases hv with ⟨hs, hr, he, hem, hm1, hm2⟩
+      simp only [WgWireMsg.parse, Parser.orElseP, parseInitiation, parseResponse,
+        WgWireMsg.encode, Parser.bindP, Parser.pureP]
+      rw [show [2, 0, 0, 0] ++ Parser.fmtLE 4 sender ++ Parser.fmtLE 4 receiver ++ ephem ++
+          empty ++ m1 ++ m2 ++ tail =
+        [2, 0, 0, 0] ++ (Parser.fmtLE 4 sender ++ (Parser.fmtLE 4 receiver ++
+          (ephem ++ (empty ++ (m1 ++ (m2 ++ tail))))))
+        by simp [List.append_assoc]]
+      have hne : Parser.tag [1, 0, 0, 0] ([2, 0, 0, 0] ++ (Parser.fmtLE 4 sender ++
+          (Parser.fmtLE 4 receiver ++ (ephem ++ (empty ++ (m1 ++ (m2 ++ tail))))))) = none := by
+        simp [Parser.tag]
+      rw [hne]; dsimp only
+      rw [Parser.tag_append]; dsimp only
+      rw [Parser.le4_encode sender hs]; dsimp only
+      rw [Parser.le4_encode receiver hr]; dsimp only
+      rw [Parser.take_append 32 ephem _ he]; dsimp only
+      rw [Parser.take_append 16 empty _ hem]; dsimp only
+      rw [Parser.take_append 16 m1 _ hm1]; dsimp only
+      rw [Parser.take_append 16 m2 _ hm2]
+    | cookieReply receiver nonce cookie =>
+      rcases hv with ⟨hr, hn, hc⟩
+      simp only [WgWireMsg.parse, Parser.orElseP, parseInitiation, parseResponse,
+        parseCookieReply, WgWireMsg.encode, Parser.bindP, Parser.pureP]
+      rw [show [3, 0, 0, 0] ++ Parser.fmtLE 4 receiver ++ nonce ++ cookie ++ tail =
+        [3, 0, 0, 0] ++ (Parser.fmtLE 4 receiver ++ (nonce ++ (cookie ++ tail)))
+        by simp [List.append_assoc]]
+      have h1 : Parser.tag [1, 0, 0, 0] ([3, 0, 0, 0] ++ (Parser.fmtLE 4 receiver ++
+          (nonce ++ (cookie ++ tail)))) = none := by
+        simp [Parser.tag]
+      have h2 : Parser.tag [2, 0, 0, 0] ([3, 0, 0, 0] ++ (Parser.fmtLE 4 receiver ++
+          (nonce ++ (cookie ++ tail)))) = none := by
+        simp [Parser.tag]
+      rw [h1, h2]; dsimp only
+      rw [Parser.tag_append]; dsimp only
+      rw [Parser.le4_encode receiver hr]; dsimp only
+      rw [Parser.take_append 24 nonce _ hn]; dsimp only
+      rw [Parser.take_append 32 cookie _ hc]
+    | transportData receiver counter =>
+      rcases hv with ⟨hr, hc⟩
+      simp only [WgWireMsg.parse, Parser.orElseP, parseInitiation, parseResponse,
+        parseCookieReply, parseTransportData, WgWireMsg.encode, Parser.bindP, Parser.pureP]
+      rw [show [4, 0, 0, 0] ++ Parser.fmtLE 4 receiver ++ Parser.fmtLE 8 counter ++ tail =
+        [4, 0, 0, 0] ++ (Parser.fmtLE 4 receiver ++ (Parser.fmtLE 8 counter ++ tail))
+        by simp [List.append_assoc]]
+      have h1 : Parser.tag [1, 0, 0, 0] ([4, 0, 0, 0] ++ (Parser.fmtLE 4 receiver ++
+          (Parser.fmtLE 8 counter ++ tail))) = none := by
+        simp [Parser.tag]
+      have h2 : Parser.tag [2, 0, 0, 0] ([4, 0, 0, 0] ++ (Parser.fmtLE 4 receiver ++
+          (Parser.fmtLE 8 counter ++ tail))) = none := by
+        simp [Parser.tag]
+      have h3 : Parser.tag [3, 0, 0, 0] ([4, 0, 0, 0] ++ (Parser.fmtLE 4 receiver ++
+          (Parser.fmtLE 8 counter ++ tail))) = none := by
+        simp [Parser.tag]
+      rw [h1, h2, h3]; dsimp only
+      rw [Parser.tag_append]; dsimp only
+      rw [Parser.le4_encode receiver hr]; dsimp only
+      rw [Parser.le8_encode counter hc]
+
+/-- Parsing a `transportData` header with `Wg.msgCodec` determines the event's `kindOf` and
+`counterOf`. -/
+theorem Wg.msgCodec_parse_transportData {bytes tail : List UInt8} {receiver counter : Nat}
+    (h : Wg.msgCodec.parse bytes = some (WgWireMsg.transportData receiver counter, tail)) :
+    ((bytes.take 16).headD 0).toNat = 4 ∧
+      decodeLE ((bytes.take 16).drop 8) = counter := by
+  have hcan := Wg.msgCodec.canonical bytes (WgWireMsg.transportData receiver counter) tail h
+  simp only [Wg.msgCodec, WgWireMsg.encode, List.append_assoc] at hcan
+  have h4 : (Parser.fmtLE 4 receiver).length = 4 := Parser.length_fmtLE 4 receiver
+  have h8 : (Parser.fmtLE 8 counter).length = 8 := Parser.length_fmtLE 8 counter
+  have h16 : ([4, 0, 0, 0] ++ Parser.fmtLE 4 receiver ++ Parser.fmtLE 8 counter).length = 16 := by
+    simp [h4, h8]
+  rw [hcan]
+  constructor
+  · simp
+  · rw [← List.append_assoc, ← List.append_assoc, List.take_left' h16]
+    simp only [List.cons_append, List.drop_succ_cons, List.nil_append, List.drop_left' h4]
+    have hlt : counter < 2 ^ 64 := by
+      simp only [Wg.msgCodec, WgWireMsg.parse, Parser.orElseP, parseInitiation, parseResponse,
+        parseCookieReply, parseTransportData, Parser.bindP, Parser.pureP] at h
+      have htag1 : Parser.tag [1, 0, 0, 0] bytes = none := by
+        rw [hcan]; simp [Parser.tag]
+      have htag2 : Parser.tag [2, 0, 0, 0] bytes = none := by
+        rw [hcan]; simp [Parser.tag]
+      have htag3 : Parser.tag [3, 0, 0, 0] bytes = none := by
+        rw [hcan]; simp [Parser.tag]
+      rw [htag1, htag2, htag3] at h
+      dsimp only at h
+      cases h0 : Parser.tag [4, 0, 0, 0] bytes with
+      | none => simp [h0] at h
+      | some p0 =>
+        rw [h0] at h; dsimp only at h
+        cases h1 : Parser.le4 p0.2 with
+        | none => simp [h1] at h
+        | some p1 =>
+          rw [h1] at h; dsimp only at h
+          cases h2 : Parser.le8 p1.2 with
+          | none => simp [h2] at h
+          | some p2 =>
+            rw [h2] at h
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            rcases h with ⟨h_eq, _⟩
+            cases h_eq
+            exact Parser.le8_lt h2
+    change decodeLE (encodeLE 8 counter) = counter
+    rw [decodeLE_encodeLE, Nat.mod_eq_of_lt hlt]
+
+/-- An IPv4 or IPv6 address parsed from a TUN packet. -/
+public inductive IpAddr where
+  | v4 (addr : UInt64)
+  | v6 (hi lo : UInt64)
+  deriving DecidableEq, Repr
+
+/-- Convert an `IpAddr` to a routing-table `Key`. -/
+def IpAddr.toKey : IpAddr → Key
+  | .v4 addr => ⟨false, 0, addr⟩
+  | .v6 hi lo => ⟨true, hi, lo⟩
+
+/-- Parse `(src, dst, payload)` from a raw IPv4 or IPv6 packet. -/
+def IpPacket.parse (pkt : List UInt8) : Option (IpAddr × IpAddr × List UInt8) :=
+  if 20 ≤ pkt.length ∧ (pkt.getD 0 0).toNat / 16 = 4 then
+    some (.v4 (UInt64.ofNat (be32Spec pkt 12)),
+          .v4 (UInt64.ofNat (be32Spec pkt 16)),
+          pkt.drop 20)
+  else if 40 ≤ pkt.length ∧ (pkt.getD 0 0).toNat / 16 = 6 then
+    some (.v6 (UInt64.ofNat (be64Spec pkt 8)) (UInt64.ofNat (be64Spec pkt 16)),
+          .v6 (UInt64.ofNat (be64Spec pkt 24)) (UInt64.ofNat (be64Spec pkt 32)),
+          pkt.drop 40)
+  else none
+
+/-- Parsing an IP packet agrees with `addrKeySpec 12 8` on the source address. -/
+theorem IpPacket.parse_addrKeySpec {pkt : List UInt8} {src dst : IpAddr} {payload : List UInt8}
+    (h : IpPacket.parse pkt = some (src, dst, payload)) :
+    addrKeySpec 12 8 pkt pkt.length = some src.toKey := by
+  simp only [IpPacket.parse] at h
+  simp only [addrKeySpec]
+  split at h
+  · rename_i h4
+    simp only [h4, Option.some.injEq, Prod.mk.injEq] at h ⊢
+    rcases h with ⟨rfl, -⟩
+    rfl
+  · rename_i h4
+    split at h
+    · rename_i h6
+      have hn4 : ¬(20 ≤ pkt.length ∧ (pkt.getD 0 0).toNat / 16 = 4) := fun ⟨_, h4'⟩ => by
+        rw [h6.2] at h4'; exact absurd h4' (by decide)
+      rw [ite_eq_right hn4, ite_eq_left h6]
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      rcases h with ⟨rfl, -⟩
+      rfl
+    · cases h
+
+/-- Level-2 typed events for WireGuard traces, lifting raw syscalls and C externs into domain
+values. -/
+public inductive WgEvent where
+  | netSend (peerSlot : Nat) (msg : WgWireMsg)
+  | netRecv (kind : Option WgMsgKind)
+  | tunWrite (src dst : IpAddr) (payload : List UInt8)
+  | sessionLog (peer : Nat) (role : Nat)
+  | poll
+  deriving DecidableEq, Repr
+
+/-- Project a low-level `Event` onto a Level-2 `WgEvent` when it represents a WireGuard network,
+TUN, session-log, or poll operation. -/
+def WgEvent.ofEvent (e : Event) : Option WgEvent :=
+  if e.call.name = sendName then
+    match Wg.msgCodec.parse e.call.bytesIn with
+    | some (msg, _) => some (.netSend (tagOf e) msg)
+    | none => none
+  else if e.call.name = recvName then
+    some (.netRecv (WgMsgKind.ofByte (lastOf e)))
+  else if e.call.name = .syscall 1 then
+    if startsSession e then
+      some (.sessionLog (peerOfLine e) (roleOf e))
+    else if (e.call.bytesIn.headD 0).toNat < 112 then
+      (IpPacket.parse e.call.bytesIn).map fun (src, dst, payload) =>
+        .tunWrite src dst payload
+    else none
+  else if e.call.name = .syscall 7 then
+    some .poll
+  else none
+
+/-- A `WgEvent.netSend` carrying a `transportData` message lifts from a `sendName` event with
+`kindOf e = 4` and `counterOf e = counter`. -/
+theorem WgEvent.ofEvent_netSend_transportData {e : Event} {slot receiver counter : Nat}
+    (h : WgEvent.ofEvent e = some (.netSend slot (.transportData receiver counter))) :
+    e.call.name = sendName ∧ kindOf e = 4 ∧ counterOf e = counter ∧ tagOf e = slot := by
+  simp only [WgEvent.ofEvent] at h
+  split at h
+  · rename_i hs
+    cases hp : Wg.msgCodec.parse e.call.bytesIn with
+    | none => simp [hp] at h
+    | some p =>
+      rw [hp] at h
+      simp only [Option.some.injEq, WgEvent.netSend.injEq] at h
+      rcases p with ⟨msg, tail⟩
+      rcases h with ⟨hslot, hmsg⟩
+      simp only at hmsg
+      rw [hmsg] at hp
+      obtain ⟨hk, hc⟩ := Wg.msgCodec_parse_transportData hp
+      exact ⟨hs, hk, hc, hslot⟩
+  · by_cases hr : e.call.name = recvName <;> simp [hr] at h
+    by_cases hsys : e.call.name = .syscall 1 <;> simp [hsys] at h
+    by_cases hss : startsSession e = true <;> simp [hss] at h
+
+/-- A `WgEvent.tunWrite` event lifts from a TUN-device `syscall 1` write whose source IP key is
+`src.toKey`. -/
+theorem WgEvent.ofEvent_tunWrite {e : Event} {src dst : IpAddr} {payload : List UInt8}
+    (h : WgEvent.ofEvent e = some (.tunWrite src dst payload)) :
+    e.call.name = .syscall 1 ∧ (e.call.bytesIn.headD 0).toNat < 112 ∧
+      addrKeySpec 12 8 e.call.bytesIn e.call.bytesIn.length = some src.toKey := by
+  simp only [WgEvent.ofEvent] at h
+  split at h
+  · cases hp : Wg.msgCodec.parse e.call.bytesIn <;> simp [hp] at h
+  · split at h
+    · cases h
+    · split at h
+      · rename_i hsys
+        split at h
+        · cases h
+        · split at h
+          · rename_i hlt
+            simp only [Option.map_eq_some_iff] at h
+            rcases h with ⟨⟨s, d, p⟩, hp, heq⟩
+            cases heq
+            exact ⟨hsys, hlt, IpPacket.parse_addrKeySpec hp⟩
+          · cases h
+      · split at h <;> cases h
 
 end Millipede.Examples.Wg

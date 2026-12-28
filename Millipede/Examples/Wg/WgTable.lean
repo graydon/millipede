@@ -112,17 +112,81 @@ public theorem allStampMono_set {peers : Vector Peer 16} {k : Nat} {p : Peer} (h
   · subst_vars; exact hp
   · exact Or.inl rfl
 
+/-- Abstract peer session, monitor, and replay-timestamp state projected for non-mutation (`F1`)
+reasoning. -/
+public structure PeerModel where
+  cur : Session
+  prev : Session
+  next : Session
+  mon : Mon
+  stamp : Arr UInt8 12
+
+/-- Project a concrete `Peer` onto its `PeerModel`. -/
+@[expose] public def Peer.model (p : Peer) : PeerModel :=
+  ⟨p.cur, p.prev, p.next, p.mon, p.marks.stamp⟩
+
 /-- All session, monitor, and replay-timestamp state of a peer is untouched. -/
 @[expose] public def PeerStateEq (p' p : Peer) : Prop :=
-  p'.cur = p.cur ∧ p'.prev = p.prev ∧ p'.next = p.next ∧ p'.mon = p.mon ∧
-    p'.marks.stamp = p.marks.stamp
+  p'.model = p.model
 
 /-- All session, monitor, and replay-timestamp state of every peer in the table is untouched. -/
 @[expose] public def AllPeerStateEq (peers' peers : Vector Peer 16) : Prop :=
   ∀ j (h : j < 16), PeerStateEq peers'[j] peers[j]
 
 public theorem allPeerStateEq_refl (peers : Vector Peer 16) : AllPeerStateEq peers peers :=
-  fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl⟩
+  fun _ _ => rfl
+
+/-- Abstract session summary for one peer slot in `WgModel`. -/
+public structure SessionModel where
+  valid : Bool
+  index : UInt64
+  sendNext : UInt64
+  stamp : List UInt8
+
+/-- Level-1/2 abstract model of `WgRoot`, projecting protocol phase, routing table, and
+per-peer session summaries while hiding concrete scratch buffers. -/
+public structure WgModel where
+  phase : Phase
+  routes : Routes
+  peerSessions : Fin 16 → Option SessionModel
+
+/-- Project a concrete `Peer` onto its `Option SessionModel`. -/
+@[expose] public def Peer.sessionModel (p : Peer) : Option SessionModel :=
+  if p.cur.valid then some ⟨true, p.cur.index, p.cur.sendNext, p.marks.stamp.toList⟩ else none
+
+/-- Project a concrete `WgRoot` onto its abstract `WgModel`. -/
+@[expose] public def WgRoot.model (r : WgRoot) : WgModel :=
+  ⟨view r.iface r.rx r.peers, r.iface.routes, fun j => r.peers[j].sessionModel⟩
+
+/-- Model-level invariant: every active peer session is live in the monitor with `next ≤ sendNext`. -/
+@[expose] public def WgModel.Inv (m : WgModel) : Prop :=
+  ∀ j : Fin 16, ∀ s, m.peerSessions j = some s →
+    (m.phase.peers j.val).live = true ∧ (m.phase.peers j.val).next ≤ s.sendNext.toNat
+
+/-- Concrete `AllInv r.peers` is equivalent to the model-level invariant `r.model.Inv`. -/
+public theorem allInv_iff_model_inv {r : WgRoot} : AllInv r.peers ↔ r.model.Inv := by
+  constructor
+  · intro hall j s hs
+    simp only [WgRoot.model, Peer.sessionModel] at hs
+    split at hs
+    · rename_i hval
+      cases hs
+      have hcov := hall j.val j.isLt hval
+      simpa [WgRoot.model, view, j.isLt, Mon.phase] using hcov
+    · cases hs
+  · intro hmod j hj hval
+    have hcov := hmod ⟨j, hj⟩ ⟨true, r.peers[j].cur.index, r.peers[j].cur.sendNext,
+      r.peers[j].marks.stamp.toList⟩ (by simp [WgRoot.model, Peer.sessionModel, hval])
+    simpa [WgRoot.model, view, hj, Mon.phase] using hcov
+
+/-- `AllPeerStateEq` preserves `peerSessions` in `WgModel`. -/
+public theorem wgModel_peerSessions_eq_of_allPeerStateEq {r r' : WgRoot}
+    (h : AllPeerStateEq r'.peers r.peers) : r'.model.peerSessions = r.model.peerSessions := by
+  funext j
+  have hp := h j.val j.isLt
+  simp only [PeerStateEq, Peer.model, PeerModel.mk.injEq] at hp
+  show r'.peers[j.val].sessionModel = r.peers[j.val].sessionModel
+  simp only [Peer.sessionModel, hp.1, hp.2.2.2.2]
 
 public theorem allPeerStateEq_set {peers : Vector Peer 16} {k : Nat} {p : Peer} (hk : k < 16)
     (hp : PeerStateEq p peers[k]) : AllPeerStateEq (peers.set k p hk) peers := by
@@ -130,7 +194,7 @@ public theorem allPeerStateEq_set {peers : Vector Peer 16} {k : Nat} {p : Peer} 
   rw [Vector.getElem_set]
   split
   · subst_vars; exact hp
-  · exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  · rfl
 
 /-- A slot below 16 survives its conversion to `UInt64`. -/
 public theorem slot_toNat {k : Nat} (h : k < 16) : (UInt64.ofNat k).toNat = k := by
@@ -221,7 +285,7 @@ mp prove onDatagram by
       Millipede.Data.toVal_usize, onDatagram.sig, onInit.sig, onResponse.sig, onTransport.sig] at *)
     (try simp only [onDatagram.Pre, onDatagram.Post, onInit.Pre, onInit.Post, onCookie.Pre,
       onCookie.Post, onResponse.Pre, onResponse.Post, onTransport.Pre, onTransport.Post,
-      Peer.Inv] at *)
+      Peer.Inv, PeerStateEq, Peer.model] at *)
     (try have vec_headD_zero : ∀ v : Vector UInt8 2048, v.toList.headD 0 = v[0] :=
       fun v => (getElem_zero_eq v (by omega)).symm)
     (try simp only [vec_headD_zero] at *)
