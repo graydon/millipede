@@ -1266,8 +1266,10 @@ the call. Several places are covered when none has an element. -/
 partial def trArgs (g : Env) (tys : List MTy) (es : List Ex) (k : Env → Expr → TM TExp) :
     TM TExp := do
   unless tys.length == es.length do throwError "a call with another number of arguments"
-  let borrows := es.filterMap fun | .borrow _ p => some p | _ => none
-  unless borrows.length ≤ 1 || borrows.all staticPlace do
+  let borrows := es.filterMap fun | .borrow x p => some (x, p) | _ => none
+  let spanMut := es.any fun | .slice true .. => true | _ => false
+  let borrow2Ok := !spanMut && (borrows matches [(true, _), (true, _)])
+  unless borrows.length ≤ 1 || borrows.all (fun (_, p) => staticPlace p) || borrow2Ok do
     throwError "a typed term covers several arguments passed by reference only without elements"
   go g tys es []
 where
@@ -1517,7 +1519,10 @@ def unfoldNames : Array Name :=
     ``Typed.Fun.via, ``Typed.Field.totalK, ``Typed.Field.partialK, ``Typed.Shape.totalK,
     ``Typed.Shape.partialK, ``Typed.Code.slice, ``Typed.Code.span, ``Typed.Param.bySlice,
     ``Typed.Param.byRef, ``Typed.Code.window, ``Typed.Field.window, ``Typed.Shape.window,
-    ``Millipede.Window.recastK]
+    ``Millipede.Window.recastK,
+    ``Typed.Args.disjointOk, ``Typed.Args.isBorrow2, ``Typed.Args.borrow2Paths, ``Typed.Place.path,
+    ``Typed.Place.static, ``Typed.Args.static, ``Typed.Args.countExcl2, ``Typed.Args.withDisjoint,
+    ``Core.Path.disjoint, ``List.isPrefixOf, ``List.length, ``Typed.Var.idx]
 
 /-- First constant in `Millipede.Typed` appearing in `e`, if any. -/
 def typedConst? (e : Expr) : Option Expr :=

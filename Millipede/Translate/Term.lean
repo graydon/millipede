@@ -443,6 +443,30 @@ every state that holds a store of the scope. -/
   | .deref _ _ target _ => ⟨scope.length - 1 - target.idx, []⟩
   | .span (path := path) .. => path
 
+/-- The path of a place in a store `s`: for a static place this is `p.staticPath`, and for an
+element it includes the index value in `s`. -/
+@[expose] public def path {c : Code} : Place scope c → Store scope → Core.Path
+  | .var _ v, _ => ⟨scope.length - 1 - v.idx, []⟩
+  | .field base f, s =>
+    { root := (base.path s).root, sel := (base.path s).sel ++ [f.idx] }
+  | .elem base i, s =>
+    { root := (base.path s).root, sel := (base.path s).sel ++ [i.den s] }
+  | .deref _ _ target _, _ => ⟨scope.length - 1 - target.idx, []⟩
+  | .span (path := path) _ sv _ _ _ i, s =>
+    { path with sel := path.sel ++ [(sv.get s).start + i.den s] }
+
+/-- The de Bruijn index of an atom when it is a variable. -/
+@[expose] public def atomVarIdx? {scope : List Code} {c : Code} : Atom scope c → Option Nat
+  | .var x => some x.idx
+  | _ => none
+
+/-- The de Bruijn indices of variables that appear as array or slice indices in `p`. -/
+@[expose] public def indexVars {c : Code} : Place scope c → List Nat
+  | .var .. | .deref .. => []
+  | .field base _ => base.indexVars
+  | .elem base i => (atomVarIdx? i).toList ++ base.indexVars
+  | .span _ sv _ _ _ i => sv.idx :: (atomVarIdx? i).toList
+
 /-- The de Bruijn index of the variable that holds the place's value. -/
 @[expose] public def root {c : Code} : Place scope c → Nat
   | .var _ v => v.idx
@@ -697,6 +721,17 @@ are `n` in all before the first. -/
   | n, (exclusive, ty, p) :: rest, body =>
     .letIn ty (.borrow exclusive (shiftPlace n p)) (borrowLets (n + 1) rest body)
 
+/-- Wrap `body` in a `borrow2` pair and two projections for two exclusive reference arguments. -/
+@[expose] public def borrow2Lets (bs : List (Bool × Core.Ty × Core.Place)) (body : Core.Exp) :
+    Core.Exp :=
+  match bs with
+  | [(true, ty1, p1), (true, ty2, p2)] =>
+    .letIn (.pair ty1 ty2) (.borrow2 p1 p2)
+      (.letIn ty1 (.read (.field (.var 0) 0))
+        (.letIn ty2 (.read (.field (.var 1) 1))
+          body))
+  | _ => borrowLets 0 bs body
+
 namespace Args
 
 variable {scope : List Code}
@@ -724,16 +759,12 @@ Core place. -/
   | .ref (c := c) exclusive p rest => (exclusive, .ref exclusive c.ty, p.erase) :: rest.borrows
   | .span _ _ _ _ _ rest => rest.borrows
 
-/-- The Core term of a call `call atoms`, with the arguments passed by reference borrowed by
-`let`s around it. -/
-@[expose] public def erase {ps : List Param} (args : Args scope ps) (call : List Core.Atom → Core.Exp) : Core.Exp :=
-  borrowLets 0 args.borrows (call (args.atoms args.refs))
-
-/-- Whether each argument passed by reference is a place without an element. -/
+/-- Whether each argument passed by reference is a place without an element. Uses `Bool.casesOn`
+so `partialEval` reduces it by `iota`. -/
 @[expose] public def static {ps : List Param} : Args scope ps → Bool
   | .nil => true
   | .val _ rest => rest.static
-  | .ref _ p rest => p.static && rest.static
+  | .ref _ p rest => Bool.casesOn p.static false rest.static
   | .span _ _ _ _ _ rest => rest.static
 
 /-- The number of arguments that a call borrows or writes back: the places passed by reference
@@ -743,11 +774,64 @@ and the exclusive slices. -/
   | .val _ rest | .span false _ _ _ _ rest => rest.lent
   | .ref _ _ rest | .span true _ _ _ _ rest => rest.lent + 1
 
+/-- Whether `args` has two exclusive reference arguments and no shared reference or mutable slice
+arguments, tracked with two booleans so `partialEval` reduces it by `iota`. -/
+@[expose] public def countExcl2 {ps : List Param} : Args scope ps → Bool → Bool → Bool
+  | .nil, _, c2 => c2
+  | .val _ rest, c1, c2 => rest.countExcl2 c1 c2
+  | .ref b _ rest, c1, c2 =>
+    Bool.casesOn b false
+      (Bool.casesOn c2 (Bool.casesOn c1 (rest.countExcl2 true false) (rest.countExcl2 true true))
+        false)
+  | .span b _ _ _ _ rest, c1, c2 =>
+    Bool.casesOn b (rest.countExcl2 c1 c2) false
+
+/-- Whether `args` is a double exclusive borrow of two places with at least one element, which
+Core encodes with `Exp.borrow2`. -/
+@[expose] public def isBorrow2 {ps : List Param} (args : Args scope ps) : Bool :=
+  Bool.casesOn args.static (args.countExcl2 false false) false
+
+/-- The paths of the exclusive reference arguments in `args` at store `s`. -/
+@[expose] public def borrow2Paths {ps : List Param} : Args scope ps → Store scope → List Core.Path
+  | .nil, _ => []
+  | .val _ rest, s | .ref false _ rest, s | .span _ _ _ _ _ rest, s => rest.borrow2Paths s
+  | .ref true p rest, s => p.path s :: rest.borrow2Paths s
+
+/-- Whether a `borrow2` call's two places resolve to disjoint paths in `s`. -/
+@[expose] public def disjointOk {ps : List Param} (args : Args scope ps) (s : Store scope) : Bool :=
+  match args.borrow2Paths s with
+  | [p1, p2] => p1.disjoint p2
+  | _ => false
+
+/-- Guard `k` by `args.disjointOk s`, reducing directly to `k` in `partialEval` when `args` is not
+a `borrow2` call. -/
+@[expose] public def withDisjoint {A : Type} {ps : List Param} (args : Args scope ps)
+    (s : Store scope) (k : Option A) : Option A :=
+  Bool.casesOn args.isBorrow2 k (if args.disjointOk s then k else throw ())
+
+/-- Whether the first exclusive reference argument's root does not appear as an index of the
+second, so writing the first leaves the second resolving to the same path. -/
+@[expose] public def borrow2Check {ps : List Param} : Args scope ps → Option Nat → Bool
+  | .nil, _ => true
+  | .val _ rest, st | .ref false _ rest, st | .span _ _ _ _ _ rest, st =>
+    rest.borrow2Check st
+  | .ref true p rest, none => rest.borrow2Check (some p.root)
+  | .ref true q rest, some pRoot =>
+    !(q.indexVars.contains pRoot) && rest.borrow2Check (some pRoot)
+
+/-- The Core term of a call `call atoms`, with the arguments passed by reference borrowed by
+`let`s around it. -/
+@[expose] public def erase {ps : List Param} (args : Args scope ps) (call : List Core.Atom → Core.Exp) : Core.Exp :=
+  if args.isBorrow2 then
+    borrow2Lets args.borrows (call (args.atoms (args.refs + 1)))
+  else
+    borrowLets 0 args.borrows (call (args.atoms args.refs))
+
 /-- Whether Core's write-back of the final values and the denotation's agree: there is at most
-one argument that is borrowed or written back, or each place passed by reference is without an
-element, so that writing one leaves the others resolving to the paths Core borrowed. -/
+one argument that is borrowed or written back, each place passed by reference is without an
+element, or the call is a valid `borrow2`. -/
 @[expose] public def ok {ps : List Param} (args : Args scope ps) : Bool :=
-  args.lent ≤ 1 || args.static
+  args.lent ≤ 1 || args.static || (args.isBorrow2 && args.borrow2Check none)
 
 /-- Pass the values the arguments pass, the values of the atoms and of the places, to `k`; a
 place out of range has none. -/
@@ -1522,14 +1606,16 @@ to the continuation of `k` for the way it leaves. -/
   | .lenOf sv, s, w, k => k.next s w (sv.get s).len
   | .mk shape args, s, w, k => shape.buildK (args.store s) (k.next s w)
   | .call g _ args, s, w, k =>
-    args.storeK s fun xs =>
-      bind (Fun.apply g.fn xs) fun r => args.writeK s s r.finals fun s' => k.next s' w r.result
+    args.withDisjoint s <|
+      args.storeK s fun xs =>
+        bind (Fun.apply g.fn xs) fun r => args.writeK s s r.finals fun s' => k.next s' w r.result
   | .callFx g args, s, w, k =>
-    args.storeK s fun xs =>
-      bind
-        (Effect.call ctx g.callee g.sig xs.cells w fun (b : Out g.result g.params) =>
-          (g.result.val b.result, b.finals.cells))
-        fun r => args.writeK s s r.1.finals fun s' => k.next s' r.2 r.1.result
+    args.withDisjoint s <|
+      args.storeK s fun xs =>
+        bind
+          (Effect.call ctx g.callee g.sig xs.cells w fun (b : Out g.result g.params) =>
+            (g.result.val b.result, b.finals.cells))
+          fun r => args.writeK s s r.1.finals fun s' => k.next s' r.2 r.1.result
   | .letIn name bound body, s, w, k =>
     bound.den ctx s w
       (k.withNext fun s' w' x => bindName name x fun y => body.den ctx (y, s') w' k.under)
