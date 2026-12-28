@@ -9,8 +9,8 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `f5065c3b` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,884` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `33,972` LOC, `examples` is `56,316` LOC, and
+At `e01bee6c` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,826` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `33,972` LOC, `examples` is `57,037` LOC, and
 `tests` is `17,287` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
@@ -48,10 +48,13 @@ forwarding).
   - **Track 1.0-LibBoundaries (`69794326` -> `f5065c3b`):** landed on `main` (`WireCodec T` in
     `Lib/Codec.lean`, `StdioEvent` + `Reactor.prefixInvariant` in `Lib/Io.lean`, tests in
     `Tests/LibCodec.lean`; `gate: green` 28/28)
-  - **Track 2S Pass S1 (`taskset -c 12-17`):** `ServerRoot`/`ClientRoot` sub-structing (`< 18`
-    fields each), Section 4 #1–#6 fixes, queued SSH hygiene (`6b4aa975`/`f3ba1cc9`/`65a0a190`/
-    `c225c73d`), and `A1`/`A3`/`A4`/`B1`/`B2`/`B3`/`D1`/`D2`/`D3`/`F1` lifted to `Headline.Holds`
-    (`Millipede/Examples/Ssh/*.lean`) — running
+  - **Track 2S Pass S1 (`c147343f` -> `e01bee6c`):** landed on `main` (`ServerRoot`/`ClientRoot`
+    sub-structing `< 18` fields each, Section 4 #1–#6 fixes, queued SSH hygiene,
+    `A1`/`A3`/`A4`/`B1`/`B2`/`B3`/`D1`/`D2`/`D3`/`F1` lifted to `Headline.Holds` in
+    `Examples/Ssh/Theorems.lean`, `--test-keys` in `test-examples.sh`; `gate: green` 28/28)
+  - **Track 2S Pass S2 (`taskset -c 12-17`):** SSH Level-1/Level-2 abstraction boundaries
+    (`ServerRoot.model`/`ClientRoot.model`, 5 `WireCodec`s, `SshEvent`, `Reactor.prefixInvariant`),
+    `A2` session-bound auth refinement, and `A5` `sshGlobalFull` coupling — running
   - **Track 2S-Prep (`f818d0af` -> `58e629c2`):** landed on `main` (`E5.1`, `A3.4`, `A3.1`, `B3`,
     `B2`, `D2`, `A4`, `A2` across `AeadProof.lean` & `Examples/Ssh/*`; `gate: green` 28/28)
   - **Track 1B-Crc32 (`3b7ff7f4` -> `0d13db3a`):** landed on `main` (`Lib/Crc32.lean` extracted;
@@ -87,9 +90,13 @@ forwarding).
     `Tests/LowerCt.lean`) with hard **`<= 3,000` LOC** budget, `LabelTree`-aligned, reusing
     `LowerSim*` + relational `PairStep` abstractions (original `ec30a898` held out at `15,895`
     LOC to protect the `150k` compiler ceiling) — running
-  - **Track 1.0-BackendAbstractions (`taskset -c 18-23`):** raise algebraic `RegState`/`MemView`/
-    `LinStep` abstraction barriers in `Millipede/Backend/{RegAlloc,Sel*,Pipeline/*}.lean` to cut
-    compiler LOC and shorten proofs (`doc/plans/abstraction_boundaries.md` §5.2) — running
+  - **Track 1.0-BackendAbstractions (`881654ca` -> `600e1d18`):** landed on `main` (shared
+    `mapInstrLabels` + `Memory` view algebra in `Backend/LinStep.lean`, `step_renamed` in
+    `Pipeline/Pad.lean`, deduplicated `DeadStore`/`FrameMem`/`SelMem`/`SelFixed`/`SelMoves`/
+    `Unroll*`/`LicmSound`/`SelCall`; `gate: green` 28/28)
+  - **Track 1.0-CompileAbstractions (`taskset -c 18-23`):** raise abstraction barriers and cut
+    compiler LOC across `Millipede/Compile/{LowerSim*,BorrowSound*,Inline*,TypeSound*,LabelSound*}.lean`
+    — running
   - **Track NEXT-ExpSoundFits (`15240022` -> `ffd1227f`):** landed on `main` (`ValFits`/`StoreFits`
     through `Typed.Exp.sound`, `Exp.agrees_fits`, `Tests/TranslateFits`; `gate: green` 28/28)
   - **Track Refactor-BackendProofs (`829383f9` -> `78f51ae7`):** landed on `main` (`-382` LOC in
@@ -143,9 +150,12 @@ forwarding).
   - **Track 1.0-Lz4GzipBoundaries (`taskset -c 6-11`):** `Lz4.frameChunkCodec`, `Lz4Root.model`,
     `lz4c_encodes`/`lz4d_decodes` via `Reactor.prefixInvariant`, plus `GunzipRoot.model`/
     `GzipRoot.model` + `StdioEvent` (`Millipede/Examples/{Lz4,Gzip}/*.lean`) — running
-  - **Track 1.0-MetaUnify (`taskset -c 30-35`):** Stage D2 — unify pure/effectful WP/Hoare
-    plumbing across `Meta/{Statements,Proofs,Keeps,Effect}.lean` and cut `Meta/` LOC — running
-    (followed by Stage D3 `1.0-MetaCheckDedup`)
+  - **Track 1.0-MetaUnify (`928c30eb` -> `e7d60969`):** landed on `main` (Stage D2 — unified
+    pure/effectful WP/Hoare contract and proof plumbing across `Meta/{Statements,Proofs,Keeps,Effect}.lean`,
+    `-56` net LOC; `gate: green` 28/28)
+  - **Track 1.0-MetaCheckDedup (`taskset -c 30-35`):** Stage D3 — delegate duplicate checks in
+    `Meta/{Check,Label}.lean` to verified `Compile.{Check,Borrow,LabelCheck}` with span wrappers
+    — running
   - **Track Hygiene-MlDsa (`taskset -c 64-69`):** factor `mlDsaVerify{44,65,87}` param literals
     & proofs, dedup `mlDsaVerifyHash`/`hintBitCheck`, and split 6 overlong `mp prove` blocks
     (`<= 120` lines) in `Lib/Crypto/MlDsa.lean` (6h audit iter 10) — running
