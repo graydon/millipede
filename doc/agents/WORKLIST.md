@@ -9,7 +9,7 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `e09232b8` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,247` LOC
+At `3fe2d169` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `140,630` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `33,928` LOC, `examples` is `60,245` LOC, and
 `tests` is `17,287` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
@@ -164,9 +164,9 @@ forwarding).
   - **Track 1.0-TargetOsAbstractions (`taskset -c 0-5`):** cut `>= 800–1,500` compiler LOC via
     higher-level OS/register/loader abstractions in `Target/A64/MacosProofs.lean` and
     `Target/X64/Windows*.lean` — running
-  - **Track 1.0-ObjectAbstractions (`taskset -c 18-23`):** cut `>= 600–1,200` compiler LOC via
-    byte-cursor/DWARF/relocation abstractions in `Object/{Dwarf,ElfReadProofs,MachOLoadProofs,LinkProofs}.lean`
-    — running
+  - **Track 1.0-ObjectAbstractions (`ad94881a` -> `3fe2d169`):** landed on `main` (`RelocatableLayout`/
+    `elfLayout` in `ElfReadProofs.lean`, instantiated in `Dwarf.lean`, tightened `MachOLoadProofs`
+    & `LinkProofs`, `-617` `Object` & `compiler` LOC, `Object 9,587`; `gate: green` 28/28)
   - **Track 1.0-TranslateAbstractions (`taskset -c 42-47`):** cut `>= 400–800` compiler LOC via
     store-agreement/value-fitting/op abstractions in `Translate/{Sound,Term}.lean` (preserving
     `Typed.Exp.denote`/`partialEval`/`Eq.refl` `denote_eq`) — running
