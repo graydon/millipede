@@ -48,28 +48,34 @@ dsimproc [simp] setterProj (_) := fun e => do
   else
     return .visit (mkAppN (.const fn us) (args.set! info.numParams base))
 
-/-- The loops of a block without an `invariant` clause, in the order `vcgen` meets them, each with
-whether it carries the world, as a loop of an effectful function that calls the world does. A loop
-with a clause carries its invariant in the normal form, so `vcgen` asks for none. -/
-partial def loopWorlds (effectful : Bool) (b : List St) : MetaM (List Bool) :=
+/-- Collect data from loops in `b` in pre-order according to `onLoop`. -/
+partial def collectLoops {α : Type} (onLoop : Name → List St → MetaM (Option α))
+    (b : List St) : MetaM (List α) :=
   b.foldlM (init := []) fun acc st => do
     -- each arm gives its value with `pure`, since a `return` in an arm would leave the fold's step
     let loops ←
       match st with
       | .ite _ t e =>
-        pure ((← loopWorlds effectful t) ++ (← loopWorlds effectful e))
+        pure ((← collectLoops onLoop t) ++ (← collectLoops onLoop e))
       | .matchEnum _ arms =>
         arms.foldlM (init := []) fun a (.mk _ _ _ _ armBody) =>
-          return a ++ (← loopWorlds effectful armBody)
+          return a ++ (← collectLoops onLoop armBody)
       | .loop _ name _ _ _ _ body =>
-        let inner ← loopWorlds effectful body
-        if LoopClause.hasClause name then
-          pure inner
-        else
-          pure ((effectful && (← (blockCallees body).anyM isEffectful)) :: inner)
+        let inner ← collectLoops onLoop body
+        match ← onLoop name body with
+        | some x => pure (x :: inner)
+        | none => pure inner
       | _ =>
         pure []
     return acc ++ loops
+
+/-- The loops of a block without an `invariant` clause, in the order `vcgen` meets them, each with
+whether it carries the world, as a loop of an effectful function that calls the world does. A loop
+with a clause carries its invariant in the normal form, so `vcgen` asks for none. -/
+def loopWorlds (effectful : Bool) (b : List St) : MetaM (List Bool) :=
+  collectLoops (b := b) fun name body =>
+    if LoopClause.hasClause name then pure none
+    else some <$> (if effectful then (blockCallees body).anyM isEffectful else pure false)
 
 /-- The field path from the root of `p`, stopping at any array index. -/
 def fieldPath : Pl → List Name
@@ -91,24 +97,9 @@ def mutatedPaths (b : List St) : Array (Name × List Name) :=
 
 /-- For each loop in `b` without an `invariant` clause, in pre-order, the variable names and
 field paths mutated in its body. -/
-partial def collectAutoLoopMuts (b : List St) : MetaM (List (Array (Name × List Name))) :=
-  b.foldlM (init := []) fun acc st => do
-    let loops ←
-      match st with
-      | .ite _ t e =>
-        pure ((← collectAutoLoopMuts t) ++ (← collectAutoLoopMuts e))
-      | .matchEnum _ arms =>
-        arms.foldlM (init := []) fun a (.mk _ _ _ _ armBody) =>
-          return a ++ (← collectAutoLoopMuts armBody)
-      | .loop _ name _ _ _ _ body =>
-        let inner ← collectAutoLoopMuts body
-        if LoopClause.hasClause name then
-          pure inner
-        else
-          pure (mutatedPaths body :: inner)
-      | _ =>
-        pure []
-    return acc ++ loops
+def collectAutoLoopMuts (b : List St) : MetaM (List (Array (Name × List Name))) :=
+  collectLoops (b := b) fun name body =>
+    pure (if LoopClause.hasClause name then none else some (mutatedPaths body))
 
 /-- Encode `collectAutoLoopMuts` output into a compact string for `mp_auto_loops`. -/
 def encodeAutoLoopMuts (loops : List (Array (Name × List Name))) : String :=
@@ -773,6 +764,16 @@ def effectHyps (info : FnDecl) (callees : List Name) :
     externs := externs.push hyp
   return (setup ++ facts.map (·.1), hyps, externs, facts.map (·.2))
 
+/-- `grind` parameters for non-reducible `Millipede.Op` constants in `fnName`'s body. -/
+def pureOpsGrindParams (env : Environment) (fnName : Name)
+    (extra : Array Name := #[``Option.bind_eq_some_iff]) :
+    MetaM (Array (TSyntax ``Lean.Parser.Tactic.grindParam)) := do
+  let used := ((env.find? (hiddenName env fnName)).bind (·.value?)).map (·.getUsedConstants)
+  -- `grind` unfolds a reducible operation by itself and refuses it as a parameter
+  let ops ← (used.getD #[]).filterM fun n =>
+    return (`Millipede.Op).isPrefixOf n && (← getReducibilityStatus n) != .reducible
+  grindParams ((ops ++ extra).map mkCIdent)
+
 /-- What `grind` needs to read the hypothesis `x = some r` that `Spec.bind_ite` gives about the
 result `r` of an `if` `x`: the checked operations of `f`'s body, unfolded, and for each callee `g`
 of `callees` with a specification, a local fact that `g`'s result meets `g.Post`, which `grind`
@@ -780,11 +781,7 @@ uses forward from an equation `g … = some _`. The facts cite only `g.spec` and
 def joinFacts (info : FnDecl) (callees : List Name) :
     TermElabM (Array (TSyntax `tactic) × Array (TSyntax ``Lean.Parser.Tactic.grindParam)) := do
   let env ← getEnv
-  let used := ((env.find? (hiddenName env info.name)).bind (·.value?)).map (·.getUsedConstants)
-  -- `grind` unfolds a reducible operation by itself and refuses it as a parameter
-  let ops ← (used.getD #[]).filterM fun n =>
-    return (`Millipede.Op).isPrefixOf n && (← getReducibilityStatus n) != .reducible
-  let mut params ← grindParams ((ops.push ``Option.bind_eq_some_iff).map mkCIdent)
+  let mut params ← pureOpsGrindParams env info.name
   let mut haves := #[]
   for c in callees.eraseDups do
     unless env.contains (c ++ `spec) && env.contains (c ++ `pre_of_isSome) &&
@@ -931,6 +928,34 @@ def paramsHaveSetters (env : Environment) (params : List (Name × MTy)) : Bool :
     | some si => si.fieldNames.any fun f => env.contains (structSetterName s f)
     | none => false
 
+/-- `Pre` and `Post` contract names among `callees` present in `env`. -/
+def calleeContracts (env : Environment) (callees : List Name) : List Name :=
+  callees.eraseDups.flatMap fun c => [c ++ `Pre, c ++ `Post].filter env.contains
+
+/-- Build `mp_auto_loops` tactic syntax shared by `autoTactic` and `keepsTactic`. -/
+def autoLoopRewriteTac (f : Ident) (autoMuts : List (Array (Name × List Name)))
+    (worldsStr : String) (worldCtx? : Option (Ident × Ident) := none)
+    (guardedNames : Option (Array Ident) := none) : TermElabM (TSyntax `tactic) := do
+  let mutsLit := Syntax.mkStrLit (encodeAutoLoopMuts autoMuts)
+  let worldsLit := Syntax.mkStrLit worldsStr
+  match worldCtx?, guardedNames with
+  | some (w, ctx), some gs => `(tactic| mp_auto_loops $f:ident $mutsLit:str $worldsLit:str ($w $ctx) [$gs,*])
+  | some (w, ctx), none => `(tactic| mp_auto_loops $f:ident $mutsLit:str $worldsLit:str ($w $ctx))
+  | none, some gs => `(tactic| mp_auto_loops $f:ident $mutsLit:str $worldsLit:str [$gs,*])
+  | none, none => `(tactic| mp_auto_loops $f:ident $mutsLit:str $worldsLit:str)
+
+/-- Build `admitLemmas` and the initial `mp_admitted_args` + `simp` setup shared by effectful
+proofs in `autoTactic` and `keepsTactic`. -/
+def effectAdmitSetup (info : FnDecl) (callees : List Name) (atAll : Bool) :
+    TermElabM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma) × Array (TSyntax `tactic)) := do
+  let admitArgs ← admitLemmas info callees
+  let simpTac ←
+    if atAll then
+      `(tactic| (try simp (disch := mp_admits_disch) only [$admitArgs,*] at *))
+    else
+      `(tactic| try simp (disch := mp_admits_disch) only [$admitArgs,*] at $(mkIdent `__mp_admits):ident)
+  return (admitArgs, #[← `(tactic| mp_admitted_args), simpTac])
+
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the
 body: `decide` for a function without parameters, else `vcgen` with the invariant `True` for each
 of the `loops` loops, or with `invariants?` when it is given, then `grind` with the contracts of the function and of its `callees`. `vcgen`
@@ -944,7 +969,7 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
     (autoMuts : List (Array (Name × List Name)) := []) : TermElabM (TSyntax `tactic) := do
   let env ← getEnv
   let (f, pre, post) := (mkCIdent (hiddenName env info.name), mkCIdent (info.name ++ `Pre), mkCIdent (info.name ++ `Post))
-  let contracts := callees.eraseDups.flatMap fun c => ([c ++ `Pre, c ++ `Post].filter env.contains).map mkCIdent
+  let contracts := (calleeContracts env callees).map mkCIdent
   let lemmas ← grindParams (#[pre, post] ++ contracts.toArray ++
       #[``Millipede.Range.bounds_of_split, ``Millipede.length_range_usize,
         ``Millipede.sizeMax, ``Millipede.Effect.pow_bits_ge, ``Millipede.toNat_le_u64,
@@ -962,14 +987,9 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
   let invs ← invTerms.mapM fun t => `(Lean.Parser.Tactic.invariantDotAlt| · $t:term)
   let autoLoopTacs ←
     if useAutoLoops then
-      let mutsLit := Syntax.mkStrLit (encodeAutoLoopMuts autoMuts)
-      let worldsLit := Syntax.mkStrLit (String.intercalate "," (loops.map fun b => if b then "1" else "0"))
-      let rewrite ←
-        if info.effectful then
-          `(tactic| mp_auto_loops $f:ident $mutsLit:str $worldsLit:str ($(mkIdent `__mp_world) $(mkIdent `__mp_ctx)))
-        else
-          `(tactic| mp_auto_loops $f:ident $mutsLit:str $worldsLit:str)
-      pure #[rewrite]
+      let worldsStr := String.intercalate "," (loops.map fun b => if b then "1" else "0")
+      let worldCtx? := if info.effectful then some (mkIdent `__mp_world, mkIdent `__mp_ctx) else none
+      pure #[← autoLoopRewriteTac f autoMuts worldsStr worldCtx?]
     else pure #[]
   -- an effectful function's calls of the world are read with their triples
   let (fxSetup, fxHyps, fxIds, fxFacts) ← if info.effectful then effectHyps info callees
@@ -1016,11 +1036,10 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
       (findFn? env c).any (·.effectful) && env.contains (c ++ `Post)).map fun c => mkCIdent (c ++ `Post)
     let errIds := #[``forall_const, ``Millipede.Result.err.injEq, ``forall_eq', ``forall_eq].map mkCIdent
     let worldIds := worldLemmas.map mkCIdent ++ calleePosts.toArray ++ errIds
-    let admitArgs ← admitLemmas info callees
+    let (admitArgs, admitSetup) ← effectAdmitSetup info callees (atAll := true)
     let invChecks ← invTerms.toList.reverse.mapM fun t => `(tactic| all_goals (try exact $t:term))
     let tacs := #[← `(tactic| intro $(mkIdent `__mp_ctx) $(mkIdent `__mp_meets) $(mkIdent `__mp_world)),
-        ← `(tactic| intros), ← `(tactic| mp_admitted_args),
-        ← `(tactic| (try simp (disch := mp_admits_disch) only [$admitArgs,*] at *))] ++
+        ← `(tactic| intros)] ++ admitSetup ++
       fxSetup ++ haves ++ carry ++ autoLoopTacs ++ #[vc] ++ invChecks.toArray ++ #[← `(tactic| all_goals (
         (try clear $fxIds* $joinW $loopW $(mkIdent `__mp_meets)) <;> mp_split_hyps <;>
         (try mp_simp_facts [$post:ident, Millipede.Guard.Tracks.holds, Millipede.Guard.Admits.holds, $worldIds,*]) <;>
@@ -1353,130 +1372,105 @@ inductive BridgeGoal where
   /-- `f.contract` -/
   | contract
 
+/-- Intro and precondition-peeling steps for `bridgeTactic`. -/
+def bridgeIntroTacs (info : FnDecl) (stmt coreSpec : Ident) (generic xs : Array Ident)
+    (contract : Bool) : CommandElabM (Array (TSyntax `tactic)) := do
+  let mut tacs : Array (TSyntax `tactic) := #[← `(tactic| unfold $stmt:ident)]
+  if info.effectful && contract then
+    let introArgs ← if xs.isEmpty then `(tactic| intro _ hargs hpre) else `(tactic| intro $xs* hargs hpre)
+    return tacs ++ #[
+      ← `(tactic| intro width setting res hres),
+      ← `(tactic| simp only [$coreSpec:ident, Millipede.Effect.spec, Prod.forall]),
+      introArgs]
+  tacs := tacs.push (← if contract then
+    `(tactic| (intro $generic* width setting res hres; have hreq := setting.«requires»))
+    else `(tactic| (intro $generic* width setting; have hreq := setting.«requires»)))
+  if info.effectful then
+    tacs := tacs.push (← `(tactic| simp only [$coreSpec:ident, Millipede.Effect.spec, Prod.exists] at hreq))
+  let ids := if info.effectful && xs.isEmpty then #[mkIdent `__mp_unit] else xs
+  return tacs ++ (← ids.mapM fun x => `(tactic| obtain ⟨$x:ident, hreq⟩ := hreq)).push
+    (← `(tactic| obtain ⟨hargs, hpre⟩ := hreq))
+
+/-- Body tactics for `bridgeTactic` on effectful functions. -/
+def bridgeEffectTacs (info : FnDecl) (xs : Array Ident) (coreSpec spec : Ident)
+    (simpHres : Array Ident → Term → Term → CommandElabM (TSyntax `tactic))
+    (safeEnd : TSyntax `tactic → CommandElabM (TSyntax `tactic))
+    (contract : Bool) : CommandElabM (Array (TSyntax `tactic)) := do
+  let r := mkIdent `__mp_nf
+  let adm ← `(tactic| (have hadm := setting.admits; simp only [$coreSpec:ident, Millipede.Effect.spec, hargs] at hadm))
+  if contract then
+    let outs := (← liftTermElabM (tupleParts r (info.finals.length + 1))).pop
+    let b ← liftTermElabM <| mkTuple outs
+    let simpTac ← simpHres xs (← `(hr)) (← `(hargs))
+    return #[adm, ← `(tactic|
+      (obtain ⟨$r:ident, hr, events, hev, hpost⟩ :=
+          Millipede.Triple.option_some ($spec setting.ctx setting.meets setting.world $xs* hadm) hpre
+       simp only [Millipede.Core.Fn.Setting.ctx] at hr hpost
+       $simpTac:tactic
+       subst hres
+       exact ⟨$b, events, rfl, hev, hpost⟩))]
+  return #[← safeEnd (← `(tactic| (
+    $adm:tactic
+    obtain ⟨$r:ident, hr, -⟩ :=
+      Millipede.Triple.option_some ($spec setting.ctx setting.meets setting.world $xs* hadm) hpre
+    simp only [Millipede.Core.Fn.Setting.ctx] at hr)))]
+
+/-- Body tactics for `bridgeTactic` on pure functions. -/
+def bridgePureTacs (info : FnDecl) (xs : Array Ident) (f spec : Ident)
+    (simpHres : Array Ident → Term → Term → CommandElabM (TSyntax `tactic))
+    (safeEnd : TSyntax `tactic → CommandElabM (TSyntax `tactic))
+    (goal : BridgeGoal) : CommandElabM (Array (TSyntax `tactic)) := do
+  match goal with
+  | .contract =>
+    let ys := numberedIdents "__mp_x" xs.size
+    let simpAgree ← simpHres ys (← `(hres')) (← `(hy))
+    let agree ← `(tactic| (intro $ys* hy res' hres'; $simpAgree:tactic; exact hres.symm))
+    if !info.hasEnsures then return #[agree]
+    let sp ← appIdents spec xs
+    let witnesses ← liftTermElabM <| foldTuple (xs.map (⟨·.raw⟩) ++ #[← `(hargs)]) (← `(⟨r, hres.symm, hpost⟩))
+    let simpPost ← simpHres xs (← `(hr)) (← `(hargs))
+    let meetsPost ← `(tactic| (
+      obtain ⟨r, hr, hpost⟩ := Millipede.Triple.option_some $sp hpre
+      $simpPost:tactic
+      exact $witnesses))
+    return #[← `(tactic| refine ⟨?_, ?_⟩), agree, meetsPost]
+  | .safeBySpec | .safeByTriple _ =>
+    let triple ← match goal with
+      | .safeByTriple tac =>
+        let pre ← appIdents (mkCIdent (info.name ++ `Pre)) xs
+        `((show Std.WP.Triple $(← appIdents f xs) $pre (fun _ => True) Lean.Order.bot by
+            simp only [$f:ident]; $tac:tactic))
+      | _ => appIdents spec xs
+    return #[← safeEnd (← `(tactic| obtain ⟨r, hr, -⟩ := Millipede.Triple.option_some $triple hpre))]
+
 /-- The tactic that proves `f.safe` or `f.contract` of a function (pure or effectful) from the
 normal form's specification and `f.denote_eq`. -/
 def bridgeTactic (info : FnDecl) (callees : List (FnDecl × Option InstanceCall))
     (goal : BridgeGoal) : CommandElabM (TSyntax `tactic) := do
   let (denote, spec, coreSpec) :=
-    (mkCIdent (info.name ++ `denote_eq), mkCIdent (info.name ++ `spec),
-      mkCIdent (info.name ++ `coreSpec))
+    (mkCIdent (info.name ++ `denote_eq), mkCIdent (info.name ++ `spec), mkCIdent (info.name ++ `coreSpec))
   let (xs, f, hyps, contract) :=
-    (info.paramIdents, mkCIdent info.name, numberedIdents "__mp_callee" callees.length,
-      goal matches .contract)
+    (info.paramIdents, mkCIdent info.name, numberedIdents "__mp_callee" callees.length, goal matches .contract)
   let stmt := mkCIdent (info.name ++ if contract then `Contract else `SafeGoal)
   let generic := if info.effectful then #[] else genericBinderNames info ++ genericHypNames info
-  let peelReq (ids : Array Ident) : CommandElabM (Array (TSyntax `tactic)) := do
-    return (← ids.mapM fun x => `(tactic| obtain ⟨$x:ident, hreq⟩ := hreq)).push
-        (← `(tactic| obtain ⟨hargs, hpre⟩ := hreq))
-  let mut tacs : Array (TSyntax `tactic) := #[← `(tactic| unfold $stmt:ident)]
-  if info.effectful && contract then
-    let introArgs ←
-      if xs.isEmpty then
-        `(tactic| intro _ hargs hpre)
-      else
-        `(tactic| intro $xs* hargs hpre)
-    tacs :=
-      tacs.push
-        (←
-          `(tactic|
-              (intro width setting res hres;
-                simp only [$coreSpec:ident, Millipede.Effect.spec, Prod.forall];
-                $introArgs:tactic)))
-  else
-    tacs :=
-      tacs.push
-        (←
-          if contract then
-            `(tactic| (intro $generic* width setting res hres; have hreq := setting.«requires»))
-          else
-            `(tactic| (intro $generic* width setting; have hreq := setting.«requires»)))
-    if info.effectful then
-      tacs :=
-        tacs.push
-          (← `(tactic| simp only [$coreSpec:ident, Millipede.Effect.spec, Prod.exists] at hreq))
-    tacs := tacs ++ (← peelReq (if info.effectful && xs.isEmpty then #[mkIdent `__mp_unit] else xs))
+  let evalMeaning (ys : Array Ident) (r : Term) : CommandElabM (TSyntax `tactic) := `(tactic|
+    (have hm := @$denote $generic* width setting.env setting.oracle $hyps* $ys* setting.world
+        (by simp only [$r:term, Option.isSome_some])
+     rw [$r:term, Option.map_some] at hm))
+  let simpHres (ys : Array Ident) (r harg : Term) : CommandElabM (TSyntax `tactic) := do
+    let ev ← evalMeaning ys r
+    `(tactic| ($ev:tactic; simp only [Millipede.Core.Fn.Setting.ctx, $harg:term, hm, Option.some.injEq] at hres))
+  let safeEnd (rTac : TSyntax `tactic) : CommandElabM (TSyntax `tactic) := do
+    let ev ← evalMeaning xs (← `(hr))
+    `(tactic| ($rTac:tactic; $ev:tactic; simp only [Millipede.Core.Fn.Setting.ctx, hargs]; rw [hm]; simp))
+  let mut tacs ← bridgeIntroTacs info stmt coreSpec generic xs contract
   for ((callee, call?), hyp) in callees.zip hyps.toList do
     tacs := tacs.push (← calleeAgreement info callee call? hyp)
-  let evalMeaning (ys : Array Ident) (r : Term) : CommandElabM (TSyntax `tactic) := do
-    `(tactic|
-        ( have hm :=
-            @$denote $generic* width setting.env setting.oracle $hyps* $ys* setting.world
-              (by simp only [$r:term, Option.isSome_some])
-          rw [$r:term, Option.map_some] at hm))
-  let simpHres (ys : Array Ident) (r harg : Term) : CommandElabM (TSyntax `tactic) := do
-    `(tactic|
-        ( $(← evalMeaning ys r):tactic
-          simp only [Millipede.Core.Fn.Setting.ctx, $harg:term, hm, Option.some.injEq] at hres))
-  let safeEnd (rTac : TSyntax `tactic) : CommandElabM (TSyntax `tactic) := do
-    `(tactic|
-        ( $rTac:tactic
-          $(← evalMeaning xs (← `(hr))):tactic
-          simp only [Millipede.Core.Fn.Setting.ctx, hargs]; rw [hm]; simp))
-  if info.effectful then
-    let r := mkIdent `__mp_nf
-    let adm ←
-      `(tactic|
-          (have hadm := setting.admits;
-            simp only [$coreSpec:ident, Millipede.Effect.spec, hargs] at hadm))
-    if contract then
-      let outs := (← liftTermElabM (tupleParts r (info.finals.length + 1))).pop
-      let b ← liftTermElabM <| mkTuple outs
-      tacs :=
-        tacs ++
-          #[adm,
-            ←
-              `(tactic|
-                  ( obtain ⟨$r:ident, hr, events, hev, hpost⟩ :=
-                      Millipede.Triple.option_some
-                        ($spec setting.ctx setting.meets setting.world $xs* hadm) hpre
-                    simp only [Millipede.Core.Fn.Setting.ctx] at hr hpost
-                    $(← simpHres xs (← `(hr)) (← `(hargs))):tactic
-                    subst hres; exact ⟨$b, events, rfl, hev, hpost⟩))]
+  let body ← if info.effectful then
+      bridgeEffectTacs info xs coreSpec spec simpHres safeEnd contract
     else
-      tacs :=
-        tacs.push
-          (←
-            safeEnd
-                (←
-                  `(tactic|
-                      ( $adm:tactic
-                        obtain ⟨$r:ident, hr, -⟩ :=
-                          Millipede.Triple.option_some
-                            ($spec setting.ctx setting.meets setting.world $xs* hadm) hpre
-                        simp only [Millipede.Core.Fn.Setting.ctx] at hr))))
-  else
-    match goal with
-    | .contract =>
-      let ys := numberedIdents "__mp_x" xs.size
-      let agree ←
-        `(tactic|
-            ( intro $ys* hy res' hres'
-              $(← simpHres ys (← `(hres')) (← `(hy))):tactic; exact hres.symm))
-      if info.hasEnsures then
-        let sp ← appIdents spec xs
-        let witnesses ←
-          liftTermElabM <|
-              foldTuple (xs.map (⟨·.raw⟩) ++ #[← `(hargs)]) (← `(⟨r, hres.symm, hpost⟩))
-        let meetsPost ←
-          `(tactic|
-              ( obtain ⟨r, hr, hpost⟩ := Millipede.Triple.option_some $sp hpre
-                $(← simpHres xs (← `(hr)) (← `(hargs))):tactic; exact $witnesses))
-        tacs := tacs ++ #[← `(tactic| refine ⟨?_, ?_⟩), agree, meetsPost]
-      else
-        tacs := tacs.push agree
-    | .safeBySpec | .safeByTriple _ =>
-      let triple ←
-        match goal with
-        | .safeByTriple tac =>
-          let pre ← appIdents (mkCIdent (info.name ++ `Pre)) xs
-          `((show Std.WP.Triple $(← appIdents f xs) $pre (fun _ => True) Lean.Order.bot by
-                simp only [$f:ident]; $tac:tactic))
-        | _ =>
-          appIdents spec xs
-      tacs :=
-        tacs.push
-          (← safeEnd (← `(tactic| obtain ⟨r, hr, -⟩ := Millipede.Triple.option_some $triple hpre)))
-  `(tactic| ($tacs;*))
+      bridgePureTacs info xs f spec simpHres safeEnd goal
+  `(tactic| ($(tacs ++ body);*))
 
 /-- Prove `f.pre_of_isSome` of a function with a normal form: by the test the normal form starts
 with when the function has a `requires` clause, and trivially otherwise. -/
