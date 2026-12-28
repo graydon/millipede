@@ -9,8 +9,8 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `9588b938` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,407` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `33,972` LOC, `examples` is `57,412` LOC, and
+At `e09232b8` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,247` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `33,928` LOC, `examples` is `60,245` LOC, and
 `tests` is `17,287` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
@@ -149,18 +149,27 @@ forwarding).
     `Wg.msgCodec`, Level-2 `WgEvent` (`IpAddr`/`CidrPrefix`), `Reactor.prefixInvariant`, plus
     queued iter 10 `Wg` hygiene cleanups across `Millipede/Examples/Wg/*.lean`; `gate: green`
     28/28)
-  - **Track 1.0-Lz4GzipBoundaries (`taskset -c 6-11`):** `Lz4.frameChunkCodec`, `Lz4Root.model`,
-    `lz4c_encodes`/`lz4d_decodes` via `Reactor.prefixInvariant`, plus `GunzipRoot.model`/
-    `GzipRoot.model` + `StdioEvent` (`Millipede/Examples/{Lz4,Gzip}/*.lean`) — running
+  - **Track 1.0-Lz4GzipBoundaries (`c9cd40c4` -> `e09232b8`):** landed on `main`
+    (`Lz4.frameChunkCodec`, `Lz4Root.model`, `lz4c_encodes`/`lz4d_decodes`, `GunzipRoot.model`/
+    `GzipRoot.model`, `Gzip.{header,trailer}Codec`, `StdioEvent` + `Reactor.prefixInvariant`;
+    `gate: green` 28/28)
   - **Track 1.0-MetaUnify (`928c30eb` -> `e7d60969`):** landed on `main` (Stage D2 — unified
     pure/effectful WP/Hoare contract and proof plumbing across `Meta/{Statements,Proofs,Keeps,Effect}.lean`,
     `-56` net LOC; `gate: green` 28/28)
-  - **Track 1.0-MetaCheckDedup (`taskset -c 30-35`):** Stage D3 — delegate duplicate checks in
-    `Meta/{Check,Label}.lean` to verified `Compile.{Check,Borrow,LabelCheck}` with span wrappers
+  - **Track 1.0-MetaCheckDedup (`46f07cca` -> `5afc553c`):** landed on `main` (Stage D3 —
+    deduplicated `Meta/{Check,Label}.lean`, `-159` `Meta/` LOC, `Meta 17,320`; `gate: green` 28/28)
+  - **Track Hygiene-MlDsa (`6a393d63` -> `6ee86611`):** landed on `main` (`mlDsaVerify{44,65,87}`
+    param constants/proofs factored, `mlDsaVerifyHash`/`hintBitCheck` deduped, 6 `mp prove` blocks
+    split `<= 120` lines in `Lib/Crypto/MlDsa.lean`; `gate: green` 28/28)
+  - **Track 1.0-TargetOsAbstractions (`taskset -c 0-5`):** cut `>= 800–1,500` compiler LOC via
+    higher-level OS/register/loader abstractions in `Target/A64/MacosProofs.lean` and
+    `Target/X64/Windows*.lean` — running
+  - **Track 1.0-ObjectAbstractions (`taskset -c 18-23`):** cut `>= 600–1,200` compiler LOC via
+    byte-cursor/DWARF/relocation abstractions in `Object/{Dwarf,ElfReadProofs,MachOLoadProofs,LinkProofs}.lean`
     — running
-  - **Track Hygiene-MlDsa (`taskset -c 64-69`):** factor `mlDsaVerify{44,65,87}` param literals
-    & proofs, dedup `mlDsaVerifyHash`/`hintBitCheck`, and split 6 overlong `mp prove` blocks
-    (`<= 120` lines) in `Lib/Crypto/MlDsa.lean` (6h audit iter 10) — running
+  - **Track 1.0-TranslateAbstractions (`taskset -c 42-47`):** cut `>= 400–800` compiler LOC via
+    store-agreement/value-fitting/op abstractions in `Translate/{Sound,Term}.lean` (preserving
+    `Typed.Exp.denote`/`partialEval`/`Eq.refl` `denote_eq`) — running
   - **Track NEXT-SecretArraySliceLen (`0fc43414` -> `70aedeea`):** landed on `main` (fixed public
     array length tracking across whole writes & lending calls in `Compile/Label{Check,Sound*}`,
     `Tests/MetaLabels`; `gate: green` 28/28)
