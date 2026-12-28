@@ -65,8 +65,7 @@ private theorem windowsServiceCalls_appends {oracle : Oracle} {calls : CallEnv 6
   | none =>
     rw [hs] at h; exact hCalls sym w args mem out h
   | some num =>
-    rw [hs] at h
-    dsimp only at h
+    rw [hs] at h; dsimp only at h
     split at h
     · split at h
       · exact (perform_appends_regions h).1
@@ -96,26 +95,36 @@ private theorem windowsServiceCalls_implements {oracle : Oracle} {calls : CallEn
     rcases hnum with h01 | h01 | rfl <;>
       first
       | exact Or.inl rfl
-      | exact .inr (by
-          subst h01
-          simp only [linuxSyscallArity, linuxBufferSlots, Option.map_some, Option.some.injEq] at harity
-          obtain ⟨_, rfl, hlen⟩ := harity
-          rcases args with _ | ⟨fd, _ | ⟨buf, _ | ⟨len, _ | _⟩⟩⟩ <;> simp at hlen
-          obtain ⟨_, _, _, _, ev, hcons, -, hworld, hname⟩ := SelTarget.perform_shape hperf
-          simp only [List.cons.injEq] at hcons; obtain ⟨rfl, -⟩ := hcons
-          obtain ⟨fd', len', hargs', hfd', hlen'⟩ :=
-            hio ev (by rw [hworld]; simp) (by simp [hname])
-          have hperf' := hperf
-          simp only [SyscallSpec.perform, List.map_cons, List.map_nil] at hperf'
-          split at hperf' <;> cases hperf'
-          simp only [World.callExtern, List.append_cancel_left_eq, List.cons.injEq, and_true] at hworld
-          rw [← hworld] at hargs'
-          simp only [SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.addrArgs,
-            SyscallBuffers.writes, keepWords, Buffer.ofSlot] at hargs'
-          simp at hargs'
-          exact ⟨fd, buf, len, rfl, by rw [hargs'.1]; exact hfd', by rw [hargs'.2]; exact hlen'⟩)
-  simp only [windowsServiceCalls, hsvc, ite_eq_left harity, ite_eq_left hguard]
-  exact hperf
+      |
+        exact
+          .inr
+            (by
+              subst h01
+              simp only [linuxSyscallArity, linuxBufferSlots, Option.map_some,
+                Option.some.injEq] at harity
+              obtain ⟨_, rfl, hlen⟩ := harity
+              rcases args with _ | ⟨fd, _ | ⟨buf, _ | ⟨len, _ | _⟩⟩⟩ <;> simp at hlen
+              obtain ⟨_, _, _, _, ev, hcons, -, hworld, hname⟩ := SelTarget.perform_shape hperf
+              simp only [List.cons.injEq] at hcons; obtain ⟨rfl, -⟩ := hcons
+              obtain ⟨fd', len', hargs', hfd', hlen'⟩ :=
+                hio ev
+                  (by
+                    rw [hworld]; simp)
+                  (by simp [hname])
+              have hperf' := hperf
+              simp only [SyscallSpec.perform, List.map_cons, List.map_nil] at hperf'
+              split at hperf' <;> cases hperf'
+              simp only [World.callExtern, List.append_cancel_left_eq, List.cons.injEq,
+                and_true] at hworld
+              rw [← hworld] at hargs'
+              simp only [SyscallSpec.linux, linuxBufferSlots, SyscallBuffers.addrArgs,
+                SyscallBuffers.writes, keepWords, Buffer.ofSlot] at hargs'
+              simp at hargs'
+              exact
+                ⟨fd, buf, len, rfl, by
+                  rw [hargs'.1]; exact hfd', by
+                  rw [hargs'.2]; exact hlen'⟩)
+  simp only [windowsServiceCalls, hsvc, ite_eq_left harity, ite_eq_left hguard]; exact hperf
 
 private def cfgWorld : Lin.Config Nat 64 → World
   | .running s => s.world
@@ -146,20 +155,14 @@ private theorem lin_step_appends {setting : Lin.Setting Nat 64}
     | jmp _ =>
       simp only [Lin.step, hf, Lin.State.jump, Option.map_eq_some_iff] at h
       obtain ⟨_, _, rfl⟩ := h; exact List.prefix_refl _
-    | jnz _ _ =>
-      simp only [Lin.step, hf, Lin.State.jump] at h
-      split at h
-      · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; exact List.prefix_refl _
-      · cases h; exact List.prefix_refl _
+    | jnz _ _
     | jcmp _ _ _ _ =>
       simp only [Lin.step, hf, Lin.State.jump] at h
       split at h
       · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; exact List.prefix_refl _
       · cases h; exact List.prefix_refl _
     | load _ _ _ _
-    | loadIdx _ _ _ _ =>
-      simp only [Lin.step, hf, Option.map_eq_some_iff] at h
-      obtain ⟨_, _, rfl⟩ := h; exact List.prefix_refl _
+    | loadIdx _ _ _ _
     | store _ _ _ _
     | storeIdx _ _ _ _ =>
       simp only [Lin.step, hf, Option.map_eq_some_iff] at h
@@ -177,9 +180,7 @@ private theorem lin_runSteps_appends {setting : Lin.Setting Nat 64}
     ∀ steps s cfg,
       Lin.runSteps setting code steps (.running s) = some cfg → s.world <+: cfgWorld cfg
   | 0, _, _, h => by
-    simp only [Lin.runSteps, Option.some.injEq] at h
-    subst h
-    exact List.prefix_refl _
+    simp only [Lin.runSteps, Option.some.injEq] at h; subst h; exact List.prefix_refl _
   | n + 1, s, cfg, h => by
     simp only [Lin.runSteps] at h
     cases hs : Lin.step setting code s with
@@ -244,25 +245,20 @@ private theorem callServiceFn_sameSetting_runs {table : List (Nat × String)} {f
               cases hsv : Lin.setVals s.vals [dstLoc] outcome.results <;> simp [hsv] at hrest
               have htail : outcome.world <+: out.outcome.world := by
                 have hs' := lin_runSteps_appends hCalls hSys n _ inner (by simpa [← hrest] using h)
-                rw [hretW] at hs'
-                exact hs'
+                rw [hretW] at hs'; exact hs'
               have hio' :
                 ∀ ev ∈ outcome.world.drop s.world.length,
                   ev.call.name = .syscall 0 ∨ ev.call.name = .syscall 1 →
                     ∃ fd len, ev.call.args = [fd, len] ∧ fd < 3 ∧ len < 2 ^ 32 := by
-                intro ev hev hname
-                obtain ⟨tail, htailEq⟩ := htail
+                intro ev hev hname; obtain ⟨tail, htailEq⟩ := htail
                 have hlt : call.world.length ≤ s.world.length := List.IsPrefix.length_le hpref
                 obtain ⟨k, hk, rfl⟩ := List.mem_drop_iff_getElem.mp hev
-                have hevOut :
-                  outcome.world[s.world.length + k] ∈ out.outcome.world.drop call.world.length := by
-                  rw [← htailEq, List.mem_drop_iff_getElem]
-                  refine
-                    ⟨s.world.length + k - call.world.length, by
-                      simp only [List.length_append]; omega, ?_⟩
-                  rw [List.getElem_append_left (by omega)]
-                  congr 1; omega
-                exact hio _ hevOut hname
+                refine hio _ ?_ hname
+                rw [← htailEq, List.mem_drop_iff_getElem]
+                exact
+                  ⟨s.world.length + k - call.world.length, by
+                    simp only [List.length_append]; omega, by
+                    rw [List.getElem_append_left (by omega)]; congr 1; omega⟩
               rw [Backend.step_call setting hfound',
                 implements (htab ▸ List.mem_append_right _ List.mem_cons_self)
                   ⟨args.length, harity, by simp [Lin.Operand.evalList]⟩
@@ -277,10 +273,9 @@ private theorem callServiceFn_sameSetting_runs {table : List (Nat × String)} {f
             · cases instr' with
               | syscall _ _ => exact absurd rfl (notSys _ _)
               | call _ _ _ _ =>
-                rw [Backend.step_call setting hfound] at hs
-                rwa [Backend.step_call setting hfound']
+                rw [Backend.step_call setting hfound] at hs; rwa [Backend.step_call setting hfound']
               | frameAddr _ _ =>
-                rw [Backend.step_frameAddr setting hfound] at hs
+                rw [Backend.step_frameAddr setting hfound] at hs;
                 rwa [Backend.step_frameAddr setting hfound']
               | _ =>
                 simpa [Lin.step, hfound, hfound', Lin.State.jump,
@@ -295,14 +290,12 @@ private theorem callServiceFn_sameSetting_runs {table : List (Nat × String)} {f
   obtain ⟨es, he, inner, hs, hl⟩ := hran
   have heW : es.world = call.world := by
     simp only [Lin.Fn.entry, Option.bind_eq_some_iff, Option.map_eq_some_iff] at he
-    obtain ⟨_, -, _, -, rfl⟩ := he
-    rfl
+    obtain ⟨_, -, _, -, rfl⟩ := he; rfl
   have hlW : cfgWorld inner = out.outcome.world := by
     cases inner with
     | running _ => simp [Lin.Config.leave] at hl
     | returned r =>
-      simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hl
-      rw [← hl]; rfl
+      simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hl; rw [← hl]; rfl
   exact
     ⟨⟨steps, by
         simp only [Lin.Fn.run, Option.bind_eq_some_iff, Option.map_eq_some_iff]
@@ -449,7 +442,7 @@ private theorem windows_core_realises_of_flat {core : Core.Ctx} {f : Core.Fn} {f
   have hdataBytesEq : flatFn.dataBytes = frame.dataBytes := by
     change flatFn.dataBytes = allocated.dataBytes
     rw [(Link.runFn_keeps compiled.compiled.backend).2,
-      Backend.callServiceFn_dataBytes compiled.compiled.serviced]
+      Backend.callServiceFn_dataBytes compiled.compiled.serviced];
     rfl
   have notStack :
     ∀ addr, linMem.readable addr 1 = true → Link.callStack windowsLink sp need addr = false :=
@@ -462,8 +455,7 @@ private theorem windows_core_realises_of_flat {core : Core.Ctx} {f : Core.Fn} {f
       have hT :=
         Link.dataBlock_in_callStack (Link.stackBytes_le_stackNeed windowsLink _ allocated)
           entryOk.stackRoom.1 a (hdataBytesEq ▸ b)
-      rw [hT] at notFree
-      cases notFree
+      rw [hT] at notFree; cases notFree
     simp [flatMem, withMachineBlock, notBlock]
   have agree : Link.AgreeAccessible linMem flatMem :=
     { regions := rfl, bytes := fun a r => outside a (notStack a r) }
@@ -480,8 +472,7 @@ private theorem windows_core_realises_of_flat {core : Core.Ctx} {f : Core.Fn} {f
         notStack addr
           (by
             rw [Link.Memory.readable_one]; exact hcov)
-      rw [free] at hF
-      cases hF
+      rw [free] at hF; cases hF
   obtain ⟨out, ⟨fuel, flatCost, ran, flatCostLe⟩, outRepresents⟩ :=
     Lower.statement windowsLink.width core
       (Link.flatCtx windowsLink env (windowsServiceCalls (windowsTarget.oracle env) calls)) f flatFn
@@ -497,8 +488,7 @@ private theorem windows_core_realises_of_flat {core : Core.Ctx} {f : Core.Fn} {f
     ∀ ev ∈ out.world.drop (windowsLink.world entry).length,
       ev.call.name = .syscall 0 ∨ ev.call.name = .syscall 1 →
         ∃ fd len, ev.call.args = [fd, len] ∧ fd < 3 ∧ len < 2 ^ 32 := by
-    rw [outRepresents.world]
-    exact hio vals (windowsLink.world entry) result coreReturns
+    rw [outRepresents.world]; exact hio vals (windowsLink.world entry) result coreReturns
   obtain ⟨steps, final, hstepN, hexit, hspWithin, hcost⟩ :=
     machine vals entry sp retAddr args linMem hidden out fuel flatCost codeIn
       (windows_hiddenResult_eq compiled.lowered compiled.compiled ▸ entryOk) view defined hioOut ran
@@ -634,7 +624,8 @@ private theorem windows_flat_realises_within {flatFn : Flat.Fn} {servicedFn : Li
   cases hb
   exact
     Nat.le_trans
-      (Link.steps_le_machineBound (hbound callCost potential callBound.perTick 0 costsLe hCallsBounded)
+      (Link.steps_le_machineBound
+        (hbound callCost potential callBound.perTick 0 costsLe hCallsBounded)
         (Nat.le_trans hLinStepsLe (Nat.mul_le_mul_right _ (Nat.add_le_add_right hcostLe 1)))
         (Nat.le_refl _) hPot0 rfl)
       (boundHolds instrs hsel)

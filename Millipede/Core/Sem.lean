@@ -346,14 +346,9 @@ public theorem Scalar.word_emod (width : Width) (s : Scalar) (x : Nat) :
 /-- A scalar's 64-bit word stands for the integer its number stands for, modulo `2^64`. -/
 public theorem Scalar.word_emod64 (width : Width) (s : Scalar) (x : Nat) :
     (s.word .w64 x : Int) % (2 ^ 64 : Nat) = s.toInt width x % (2 ^ 64 : Nat) := by
-  have h64 : Width.w64.bits = 64 := rfl
-  cases s <;>
-    simp only [Scalar.word, h64, Scalar.toInt, Scalar.signed, Scalar.size, Bool.false_and,
-      Bool.true_and, Bool.false_eq_true, ↓reduceIte, Nat.reducePow]
-  · by_cases h : 2 ^ 64 ≤ 2 * x <;> simp [h] <;> omega
-  · by_cases h : x < 2 ^ 31 <;>
-      simp [h, show (2 ^ 32 ≤ 2 * x) ↔ ¬x < 2 ^ 31 by omega] <;>
-      omega
+  have h := Scalar.word_emod .w64 s x
+  rw [show Width.w64.bits = 64 from rfl] at h
+  cases s <;> simp [Scalar.toInt, Scalar.signed, Scalar.size] at h ⊢ <;> exact h
 
 /-- The 64-bit word of a number below its type's size is below `2^64`. -/
 public theorem Scalar.word_lt {width : Width} {s : Scalar} {x : Nat} (hx : x < s.size width) :
@@ -908,10 +903,6 @@ result and the final values of the exclusive reference and slice parameters. -/
 public theorem Place.resolve_var (width : Width) (st : State) (idx : Nat) (h : idx < st.cells.length) :
     Place.resolve width st (.var idx) = some ⟨st.cells.length - 1 - idx, []⟩ := by
   unfold Place.resolve; rw [ite_eq_left h]
-
-/-- Evaluating `break` advances the step count and yields a `break` signal. -/
-private theorem Exp.eval_brk (ctx : Ctx) (st : State) : Exp.eval ctx .brk st = some ⟨.brk, st.tick⟩ :=
-  rfl
 
 /-- Evaluating a leaf expression keeps the cells and world unchanged and advances steps by at most
 one. -/
