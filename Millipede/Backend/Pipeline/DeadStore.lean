@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Compile.LinSem
-import Millipede.Backend.LinStep
+public import Millipede.Backend.LinStep
 
 /-!
 # Dropping dead stores
@@ -134,23 +134,6 @@ public theorem Agree.eq {code : List (Instr L)} {old new : State L width} (agree
       subst hpc hvals hworld hcost hcalls hreg bytes
       rfl
 
-/-- Bytes outside a write keep their value. -/
-private theorem writeNat_outside (mem : Memory) {addr count value a : Nat}
-    (outside : ¬(addr ≤ a ∧ a < addr + count)) :
-    (mem.writeNat addr count value).bytes a = mem.bytes a := by
-  simp [Memory.writeNat, Memory.writeBytes, Memory.natBytes, outside]
-
-/-- Two memories written with the same value agree on the bytes written. -/
-private theorem writeNat_inside (mem mem' : Memory) {addr count value a : Nat}
-    (inside : addr ≤ a ∧ a < addr + count) :
-    (mem.writeNat addr count value).bytes a = (mem'.writeNat addr count value).bytes a := by
-  simp [Memory.writeNat, Memory.writeBytes, Memory.natBytes, inside]
-
-/-- Whether bytes may be written depends only on the regions. -/
-private theorem writable_regions {mem mem' : Memory} (regions : mem'.regions = mem.regions)
-    (addr count : Nat) : mem'.writable addr count = mem.writable addr count := by
-  simp [Memory.writable, regions]
-
 /-- What a step of the new code reaches agrees with what the old code reaches. -/
 private def ConfigAgree (code : List (Instr L)) : Config L width → Config L width → Prop
   | .running old, .running new => Agree code old new
@@ -224,6 +207,66 @@ private theorem keeps_setVal {code : List (Instr L)} {pc : Nat} {instr : Instr L
     simp only [Operand.eval, setVal, ite_eq_right_iff]
     exact fun e => absurd (congrArg Operand.loc e) over.1
 
+/-- Helper for `step_agree` at a `store` instruction. -/
+private theorem step_agree_store (setting : Setting L width) (code : List (Instr L))
+    {old new : State L width} (agree : Agree code old new) {w : Width} {addr src : Operand L}
+    {offset : Nat} (hi : code[old.pc]? = some (.store w addr offset src))
+    (hj : (dropDeadStores code)[new.pc]? =
+      some (dropStore (code.drop (old.pc + 1)) (.store w addr offset src)))
+    {config : Config L width} (h : step setting code old = some config) :
+    ∃ config',
+      step setting (dropDeadStores code) new = some config' ∧ ConfigAgree code config config' := by
+  rw [step_store setting hi] at h
+  simp only [storeWord] at h
+  split at h
+  · rename_i writable
+    simp only [Option.map_some, Option.some.injEq] at h
+    subst h
+    have differs :
+      ∀ (newMem : Memory) a,
+        (∀ a,
+            ¬(effectiveAddr (Operand.eval old.vals addr) offset ≤ a ∧
+                  a < effectiveAddr (Operand.eval old.vals addr) offset + w.bytes) →
+              newMem.bytes a = new.mem.bytes a) →
+          (∀ a,
+            (effectiveAddr (Operand.eval old.vals addr) offset ≤ a ∧
+                a < effectiveAddr (Operand.eval old.vals addr) offset + w.bytes) →
+              newMem.bytes a ≠
+                (old.mem.writeNat (effectiveAddr (Operand.eval old.vals addr) offset) w.bytes
+                      (Operand.eval old.vals src).toNat).bytes
+                  a →
+              Pending code (old.pc + 1) old.vals a) →
+          newMem.bytes a ≠
+            (old.mem.writeNat (effectiveAddr (Operand.eval old.vals addr) offset) w.bytes
+                  (Operand.eval old.vals src).toNat).bytes
+              a →
+          Pending code (old.pc + 1) old.vals a := by
+      intro newMem a outside inside ne
+      by_cases range :
+        effectiveAddr (Operand.eval old.vals addr) offset ≤ a ∧
+          a < effectiveAddr (Operand.eval old.vals addr) offset + w.bytes
+      · exact inside a range ne
+      · rw [outside a range, Memory.writeNat_bytes_apart _ _ (by omega)] at ne
+        exact pending_store hi (agree.bytes a ne) range
+    simp only [dropStore] at hj
+    split at hj
+    · rename_i dead
+      refine ⟨_, step_tick setting hj, ?_⟩
+      exact
+        ⟨by simp only [agree.pc], agree.vals, agree.world, by
+          simp only [agree.cost, Nat.add_zero], agree.calls, by
+          simp only [agree.regions, Memory.writeNat, Memory.writeBytes], fun a ne =>
+          differs new.mem a (fun _ _ => rfl) (fun a range _ => ⟨w, addr, offset, dead, range⟩) ne⟩
+    · rw [step_store setting hj, storeWord, agree.vals,
+        (Memory.access_of_regions agree.regions _ _).2]
+      simp only [writable, ↓reduceIte, Option.map_some]
+      refine
+        ⟨_, rfl, by simp only [agree.pc], rfl, agree.world, agree.cost, agree.calls, by
+          simp only [agree.regions, Memory.writeNat, Memory.writeBytes], fun a ne =>
+          differs _ a (fun a range => Memory.writeNat_bytes_apart _ _ (by omega))
+            (fun a range ne' => absurd (Memory.writeNat_bytes_inside _ _ range) ne') ne⟩
+  · cases h
+
 /-- **One step of the new code follows one step of the old code** from agreeing states. -/
 private theorem step_agree (setting : Setting L width) (code : List (Instr L)) {old new : State L width}
     (agree : Agree code old new) {config : Config L width}
@@ -233,11 +276,9 @@ private theorem step_agree (setting : Setting L width) (code : List (Instr L)) {
   cases hi : code[old.pc]? with
   | none =>
     rw [step_none setting hi] at h; cases h
-  | some
-    instr =>
+  | some instr =>
     have hj : (dropDeadStores code)[new.pc]? = some (dropStore (code.drop (old.pc + 1)) instr) := by
       rw [agree.pc, dropDeadStores_get, hi]; rfl
-    -- an instruction ahead of which no store is pending runs alike from equal states
     have alike :
       (∀ w addr offset rest, overwritten w addr offset (instr :: rest) = false) →
         (∀ rest, dropStore rest instr = instr) →
@@ -254,7 +295,6 @@ private theorem step_agree (setting : Setting L width) (code : List (Instr L)) {
       · cases config with
         | running => exact Agree.refl _ _
         | returned => rfl
-    -- an instruction that sets a single destination and leaves memory unchanged
     have stepSet :
       ∀ {dst} {val : Word width},
         step setting code old = some (old.next (setVal old.vals dst val)) →
@@ -271,85 +311,22 @@ private theorem step_agree (setting : Setting L width) (code : List (Instr L)) {
       simp only [State.next, ConfigAgree, agree.vals]
       exact agree.next (keeps_setVal hi old.vals _ shape)
     cases instr
-    case store w addr offset src =>
-      rw [step_store setting hi] at h
-      simp only [storeWord] at h
-      split at h
-      · rename_i writable
-        simp only [Option.map_some, Option.some.injEq] at h
-        subst h
-        -- a byte that now differs is one the store wrote, or one pending before it
-        have differs :
-          ∀ (newMem : Memory) a,
-            (∀ a,
-                ¬(effectiveAddr (Operand.eval old.vals addr) offset ≤ a ∧
-                      a < effectiveAddr (Operand.eval old.vals addr) offset + w.bytes) →
-                  newMem.bytes a = new.mem.bytes a) →
-              (∀ a,
-                (effectiveAddr (Operand.eval old.vals addr) offset ≤ a ∧
-                    a < effectiveAddr (Operand.eval old.vals addr) offset + w.bytes) →
-                  newMem.bytes a ≠
-                    (old.mem.writeNat (effectiveAddr (Operand.eval old.vals addr) offset) w.bytes
-                          (Operand.eval old.vals src).toNat).bytes
-                      a →
-                  Pending code (old.pc + 1) old.vals a) →
-              newMem.bytes a ≠
-                (old.mem.writeNat (effectiveAddr (Operand.eval old.vals addr) offset) w.bytes
-                      (Operand.eval old.vals src).toNat).bytes
-                  a →
-              Pending code (old.pc + 1) old.vals a := by
-          intro newMem a outside inside ne
-          by_cases range :
-            effectiveAddr (Operand.eval old.vals addr) offset ≤ a ∧
-              a < effectiveAddr (Operand.eval old.vals addr) offset + w.bytes
-          · exact inside a range ne
-          · rw [outside a range, writeNat_outside _ range] at ne
-            exact pending_store hi (agree.bytes a ne) range
-        simp only [dropStore] at hj
-        split at hj
-        · -- the store is dead: the new code ticks, and the bytes it skips are pending
-          rename_i dead
-          refine ⟨_, step_tick setting hj, ?_⟩
-          exact
-            ⟨by simp only [agree.pc], agree.vals, agree.world, by
-              simp only [agree.cost, Nat.add_zero], agree.calls, by
-              simp only [agree.regions, Memory.writeNat, Memory.writeBytes], fun a ne =>
-              differs new.mem a (fun _ _ => rfl) (fun a range _ => ⟨w, addr, offset, dead, range⟩)
-                ne⟩
-        · -- the store is live: both codes write the same bytes
-          rw [step_store setting hj, storeWord, agree.vals, writable_regions agree.regions]
-          simp only [writable, ↓reduceIte, Option.map_some]
-          refine
-            ⟨_, rfl, by simp only [agree.pc], rfl, agree.world, agree.cost, agree.calls, by
-              simp only [agree.regions, Memory.writeNat, Memory.writeBytes], fun a ne =>
-              differs _ a (fun a range => writeNat_outside _ range)
-                (fun a range ne' => absurd (writeNat_inside _ _ range) ne') ne⟩
-      · cases h
+    case store w addr offset src => exact step_agree_store setting code agree hi hj h
     case mov dst src =>
-      exact
-        stepSet (step_mov setting hi)
-          (by
-            rw [← agree.vals]; exact step_mov setting hj)
-          fun _ _ _ _ => rfl
+      exact stepSet (step_mov setting hi) (by rw [← agree.vals]; exact step_mov setting hj)
+        fun _ _ _ _ => rfl
     case bin dst op lhs rhs =>
-      exact
-        stepSet (step_bin setting hi)
-          (by
-            rw [← agree.vals]; exact step_bin setting hj)
-          fun _ _ _ _ => rfl
+      exact stepSet (step_bin setting hi) (by rw [← agree.vals]; exact step_bin setting hj)
+        fun _ _ _ _ => rfl
     case frameAddr dst offset =>
       exact stepSet (step_frameAddr setting hi) (step_frameAddr setting hj) fun _ _ _ _ => rfl
     case tick n =>
-      rw [step_tick setting hi] at h
-      cases h
-      refine ⟨_, step_tick setting hj, ?_⟩
-      exact
-        ⟨by simp only [agree.pc], agree.vals, agree.world, by simp only [agree.cost], agree.calls,
-          agree.regions, fun a ne =>
-          pending_next
-            (fun w addr offset over => by
-              rw [drop_of_get hi] at over; exact ⟨over, rfl⟩)
-            (agree.bytes a ne)⟩
+      rw [step_tick setting hi] at h; cases h
+      refine ⟨_, step_tick setting hj,
+        ⟨by simp only [agree.pc], agree.vals, agree.world, by simp only [agree.cost],
+          agree.calls, agree.regions, fun a ne =>
+          pending_next (fun w addr offset over => by rw [drop_of_get hi] at over; exact ⟨over, rfl⟩)
+            (agree.bytes a ne)⟩⟩
     all_goals exact alike (fun _ _ _ _ => rfl) (fun _ => rfl)
 
 /-- **Every run of the old code that returns is followed by the new code**, from agreeing states,
