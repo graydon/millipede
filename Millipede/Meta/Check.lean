@@ -497,6 +497,18 @@ where
   | .lit s1 v1, .lit s2 v2 => s1 == s2 && v1 == v2
   | _, _ => false
 
+/-- Refuse a call that borrows the same place exclusively twice, or borrows a variable
+exclusively while a later exclusive borrow in the same call uses that variable as an index. -/
+def checkCallMutPlaces (stx : Syntax) (args : List Ex) : CheckM Unit := do
+  let mut mutPlaces : List Pl := []
+  for a in args do
+    if let .borrow true p := a then
+      if mutPlaces.any (samePl p) then
+        throwErrorAt stx "a double borrow of one place twice"
+      if mutPlaces.any fun prev => p.indexIds.contains prev.root.2 then
+        throwErrorAt stx "a mutable borrow cannot also index another mutable borrow in the same call"
+      mutPlaces := p :: mutPlaces
+
 /-- The constructors of an enum type with their payload types, in order, and the type's Lean
 name. `Result` is the enum whose constructor 0 is `ok` and constructor 1 is `err`. -/
 def enumCtors? : MTy → Option (List (Name × MTy))
@@ -995,16 +1007,15 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
   let args ← readerArgs (sliceChecker ctx) params args
   if args.size != params.length then
     throwErrorAt stx "`{fnName}` takes {params.length} arguments, but {args.size} are given"
-  if !info.generic.isEmpty then
-    return ← genericCall stx info args needsExpected fun a ty => checkExpr ctx a ty
-  let args ← (args.toList.zip params).mapM fun (a, (_, ty)) => checkExpr ctx a (some ty)
-  let mut mutPlaces : List Pl := []
-  for a in args do
-    if let .borrow true p := a then
-      if mutPlaces.any (samePl p) then
-        throwErrorAt stx "a double borrow of one place twice"
-      mutPlaces := p :: mutPlaces
-  return .call info.name info.callee info.sig args info.surfaceResult
+  let call ←
+    if !info.generic.isEmpty then
+      genericCall stx info args needsExpected fun a ty => checkExpr ctx a ty
+    else
+      let args ← (args.toList.zip params).mapM fun (a, (_, ty)) => checkExpr ctx a (some ty)
+      pure (.call info.name info.callee info.sig args info.surfaceResult)
+  if let .call _ _ _ exs _ := call then
+    checkCallMutPlaces stx exs
+  return call
 
 end
 
@@ -1294,24 +1305,24 @@ partial def refAlias? (ctx : CheckCtx) (x : Name) (t? : Option Term) (e : Term) 
                            alias? := some place, letAlias := true }
   return some (ctx.push alias)
 
+/-- Check one place in `let (x, y) := &mut (p, q)`: writable, not read-only, with fixed indices. -/
+partial def checkMutAliasPlace (ctx : CheckCtx) (p : Term) : CheckM Pl := do
+  refuseReadOnly ctx p
+  let place ← checkPlace ctx p
+  requireMutable ctx p place
+  unless place.fixedIndices fun id => (ctx.vars.find? (·.id == id)).any (!·.mutable) do
+    throwErrorAt p "an index of the place a reference names is a numeral or a variable bound by \
+      `let`"
+  return place
+
 /-- Check `let (x, y) := &mut (p, q)` or `let (x, y) := (&mut p, &mut q)`, which makes `x` and
 `y` mutable aliases of the places `p` and `q`, refusing identical places and mutable index
 variables. -/
 partial def refPairAlias? (ctx : CheckCtx) (stx : Syntax) (x y : Name) (p q : Term) :
     CheckM CheckCtx := do
   if x == y then throwErrorAt stx "a double borrow binds two distinct names"
-  refuseReadOnly ctx p
-  refuseReadOnly ctx q
-  let placeP ← checkPlace ctx p
-  let placeQ ← checkPlace ctx q
-  requireMutable ctx p placeP
-  requireMutable ctx q placeQ
-  unless placeP.fixedIndices fun id => (ctx.vars.find? (·.id == id)).any (!·.mutable) do
-    throwErrorAt p "an index of the place a reference names is a numeral or a variable bound by \
-      `let`"
-  unless placeQ.fixedIndices fun id => (ctx.vars.find? (·.id == id)).any (!·.mutable) do
-    throwErrorAt q "an index of the place a reference names is a numeral or a variable bound by \
-      `let`"
+  let placeP ← checkMutAliasPlace ctx p
+  let placeQ ← checkMutAliasPlace ctx q
   if samePl placeP placeQ then
     throwErrorAt stx "a double borrow of one place twice"
   let aliasX : VarInfo := { id := ← freshId, name := x, ty := placeP.ty, mutable := true,

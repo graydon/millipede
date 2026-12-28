@@ -732,14 +732,6 @@ are `n` in all before the first. -/
           body))
   | _ => borrowLets 0 bs body
 
-/-- Whether two Core places are syntactically identical. -/
-@[expose] public def sameCorePlace : Core.Place → Core.Place → Bool
-  | .var i, .var j => i == j
-  | .field p k, .field q l => k == l && sameCorePlace p q
-  | .index p i, .index q j => decide (i = j) && sameCorePlace p q
-  | .deref p, .deref q => sameCorePlace p q
-  | _, _ => false
-
 namespace Args
 
 variable {scope : List Code}
@@ -750,12 +742,6 @@ variable {scope : List Code}
   | .val _ rest => rest.refs
   | .ref _ _ rest => rest.refs + 1
   | .span _ _ _ _ _ rest => rest.refs
-
-/-- The number of exclusive reference arguments. -/
-@[expose] public def exclRefs {ps : List Param} : Args scope ps → Nat
-  | .nil => 0
-  | .val _ rest | .ref false _ rest | .span _ _ _ _ _ rest => rest.exclRefs
-  | .ref true _ rest => rest.exclRefs + 1
 
 /-- The Core atoms of a call whose arguments passed by reference Core binds by `let`s next to the
 call, the last innermost, so that the atoms passed by value are `shift` binders further out. -/
@@ -773,31 +759,13 @@ Core place. -/
   | .ref (c := c) exclusive p rest => (exclusive, .ref exclusive c.ty, p.erase) :: rest.borrows
   | .span _ _ _ _ _ rest => rest.borrows
 
-/-- Pattern-matching `Bool` conditional for `partialEval` (reduces by `iota` without `= true`). -/
-@[expose] public def condBool {A : Type} (b : Bool) (t f : A) : A :=
-  Bool.casesOn b f t
-
-/-- Pattern-matching `Bool` conjunction for `partialEval`. -/
-@[expose] public def andBool (a b : Bool) : Bool :=
-  Bool.casesOn a false b
-
-/-- Pattern-matching `Bool` negation for `partialEval`. -/
-@[expose] public def notBool (a : Bool) : Bool :=
-  Bool.casesOn a true false
-
-/-- Whether each argument passed by reference is a place without an element. -/
+/-- Whether each argument passed by reference is a place without an element. Uses `Bool.casesOn`
+so `partialEval` reduces it by `iota`. -/
 @[expose] public def static {ps : List Param} : Args scope ps → Bool
   | .nil => true
   | .val _ rest => rest.static
-  | .ref _ p rest => p.static && rest.static
+  | .ref _ p rest => Bool.casesOn p.static false rest.static
   | .span _ _ _ _ _ rest => rest.static
-
-/-- Structural version of `static` that `partialEval` reduces by `iota`. -/
-@[expose] public def staticEval {ps : List Param} : Args scope ps → Bool
-  | .nil => true
-  | .val _ rest => rest.staticEval
-  | .ref _ p rest => andBool p.static rest.staticEval
-  | .span _ _ _ _ _ rest => rest.staticEval
 
 /-- The number of arguments that a call borrows or writes back: the places passed by reference
 and the exclusive slices. -/
@@ -807,7 +775,7 @@ and the exclusive slices. -/
   | .ref _ _ rest | .span true _ _ _ _ rest => rest.lent + 1
 
 /-- Whether `args` has two exclusive reference arguments and no shared reference or mutable slice
-arguments, tracked with two booleans so `partialEval` reduces it without `Nat` literals. -/
+arguments, tracked with two booleans so `partialEval` reduces it by `iota`. -/
 @[expose] public def countExcl2 {ps : List Param} : Args scope ps → Bool → Bool → Bool
   | .nil, _, c2 => c2
   | .val _ rest, c1, c2 => rest.countExcl2 c1 c2
@@ -821,11 +789,7 @@ arguments, tracked with two booleans so `partialEval` reduces it without `Nat` l
 /-- Whether `args` is a double exclusive borrow of two places with at least one element, which
 Core encodes with `Exp.borrow2`. -/
 @[expose] public def isBorrow2 {ps : List Param} (args : Args scope ps) : Bool :=
-  !args.static && args.lent == 2 && args.refs == 2 && args.exclRefs == 2
-
-/-- Structural version of `isBorrow2` that `partialEval` reduces by `iota`. -/
-@[expose] public def isBorrow2Eval {ps : List Param} (args : Args scope ps) : Bool :=
-  andBool (notBool args.staticEval) (args.countExcl2 false false)
+  Bool.casesOn args.static (args.countExcl2 false false) false
 
 /-- The paths of the exclusive reference arguments in `args` at store `s`. -/
 @[expose] public def borrow2Paths {ps : List Param} : Args scope ps → Store scope → List Core.Path
@@ -835,30 +799,25 @@ Core encodes with `Exp.borrow2`. -/
 
 /-- Whether a `borrow2` call's two places resolve to disjoint paths in `s`. -/
 @[expose] public def disjointOk {ps : List Param} (args : Args scope ps) (s : Store scope) : Bool :=
-  if args.isBorrow2 then
-    match args.borrow2Paths s with
-    | [p1, p2] => p1.disjoint p2
-    | _ => false
-  else true
+  match args.borrow2Paths s with
+  | [p1, p2] => p1.disjoint p2
+  | _ => false
 
 /-- Guard `k` by `args.disjointOk s`, reducing directly to `k` in `partialEval` when `args` is not
 a `borrow2` call. -/
 @[expose] public def withDisjoint {A : Type} {ps : List Param} (args : Args scope ps)
     (s : Store scope) (k : Option A) : Option A :=
-  condBool args.isBorrow2Eval (if args.disjointOk s then k else throw ()) k
+  Bool.casesOn args.isBorrow2 k (if args.disjointOk s then k else throw ())
 
-/-- Whether the two exclusive reference arguments in a `borrow2` call are syntactically
-distinct and the first's root does not appear as an index of the second, so writing the first
-leaves the second resolving to the same path. -/
-@[expose] public def borrow2Check {ps : List Param} :
-    Args scope ps → Option (Core.Place × Nat) → Bool
+/-- Whether the first exclusive reference argument's root does not appear as an index of the
+second, so writing the first leaves the second resolving to the same path. -/
+@[expose] public def borrow2Check {ps : List Param} : Args scope ps → Option Nat → Bool
   | .nil, _ => true
   | .val _ rest, st | .ref false _ rest, st | .span _ _ _ _ _ rest, st =>
     rest.borrow2Check st
-  | .ref true p rest, none => rest.borrow2Check (some (p.erase, p.root))
-  | .ref true q rest, some (pErase, pRoot) =>
-    !sameCorePlace pErase q.erase && !(q.indexVars.contains pRoot) &&
-      rest.borrow2Check (some (pErase, pRoot))
+  | .ref true p rest, none => rest.borrow2Check (some p.root)
+  | .ref true q rest, some pRoot =>
+    !(q.indexVars.contains pRoot) && rest.borrow2Check (some pRoot)
 
 /-- The Core term of a call `call atoms`, with the arguments passed by reference borrowed by
 `let`s around it. -/

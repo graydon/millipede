@@ -1521,10 +1521,8 @@ def unfoldNames : Array Name :=
     ``Typed.Param.byRef, ``Typed.Code.window, ``Typed.Field.window, ``Typed.Shape.window,
     ``Millipede.Window.recastK,
     ``Typed.Args.disjointOk, ``Typed.Args.isBorrow2, ``Typed.Args.borrow2Paths, ``Typed.Place.path,
-    ``Typed.Place.static, ``Typed.Args.lent, ``Typed.Args.refs, ``Typed.Args.exclRefs,
-    ``Typed.Args.static, ``Core.Path.disjoint, ``List.isPrefixOf, ``List.length, ``Typed.Var.idx,
-    ``Typed.Args.condBool, ``Typed.Args.andBool, ``Typed.Args.notBool, ``Typed.Args.staticEval,
-    ``Typed.Args.countExcl2, ``Typed.Args.isBorrow2Eval, ``Typed.Args.withDisjoint]
+    ``Typed.Place.static, ``Typed.Args.static, ``Typed.Args.countExcl2, ``Typed.Args.withDisjoint,
+    ``Core.Path.disjoint, ``List.isPrefixOf, ``List.length, ``Typed.Var.idx]
 
 /-- First constant in `Millipede.Typed` appearing in `e`, if any. -/
 def typedConst? (e : Expr) : Option Expr :=

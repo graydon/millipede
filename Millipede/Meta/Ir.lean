@@ -408,6 +408,13 @@ def Pl.root : Pl → Name × Nat
   | .var id name _ => (name, id)
   | .field base .. | .index base .. | .deref base _ => base.root
 
+/-- The unique ids of variables used as array or slice indices in a place. -/
+partial def Pl.indexIds : Pl → List Nat
+  | .var .. => []
+  | .field base .. | .deref base .. => base.indexIds
+  | .index base (.var id _ _) _ => id :: base.indexIds
+  | .index base _ _ => base.indexIds
+
 /-! ## Building the Core term -/
 
 /-- The state of the Core translation at one point of a body: the depth of the Core context and
@@ -522,11 +529,11 @@ where
     | .field base .. | .deref base .. => staticPl base
     | .index .. => false
   /-- The two places when `args` is a double exclusive borrow with at least one non-static place
-  and no other borrows or slices. -/
+  and no other borrows or exclusive slices. -/
   borrow2Places (es : List Ex) : Option (Pl × Pl) :=
-    let hasSlice := es.any fun | .slice .. => true | _ => false
+    let hasMutSlice := es.any fun | .slice true .. => true | _ => false
     let hasShared := es.any fun | .borrow false _ => true | _ => false
-    if hasSlice || hasShared then none
+    if hasMutSlice || hasShared then none
     else
       match es.filterMap fun | .borrow true p => some p | _ => none with
       | [p1, p2] => if !(staticPl p1 && staticPl p2) then some (p1, p2) else none
