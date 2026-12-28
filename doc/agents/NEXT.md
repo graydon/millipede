@@ -73,8 +73,7 @@ or force a proof by hand in the examples.
 
 ## Open language and library ideas
 
-- **Core constructs without surface syntax:** `Exp.borrow2` (double borrow / disjoint `&mut` slice
-  splits and `chunks`) and `Ty.slots` (needed for generational handles `Handle b`).
+- **Core constructs without surface syntax:** `Ty.slots` (needed for generational handles `Handle b`). (`Exp.borrow2` is now exposed in surface syntax via `let (x, y) := &mut (a[i], a[j])` and disjoint call-site borrows.)
 - **Proof-shaped library/type candidates:** folding cursors (`FoldCursor`), branded slice indices
   (`Ix s`), arena-branded keys (`Key .brand`), wrapping sequence numbers (`Seq w`), affine clock
   points and differences (`At c u`), permutation-only slices (`&perm [T]`), enum-indexed `Table E T`,

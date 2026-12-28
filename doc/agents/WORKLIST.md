@@ -9,9 +9,9 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `13227701` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,283` LOC
+At `f788b77f` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,872` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `34,270` LOC, `examples` is `60,838` LOC, and
-`tests` is `17,288` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+`tests` is `17,437` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom headline and `CHeadline` theorems.
 
 Current baseline on `main`: 6-target compiler + `Backend/Pipeline/` optimiser (`FrameMem`,
@@ -129,9 +129,7 @@ forwarding).
     across 5 `Millipede/Core/` files; `gate: green` 28/28)
   - **Track NEXT-CT-Core (`12b67acb` -> `58e629c2`):** landed on `main` (`Core/Leakage.lean`,
     `Compile/CtSound.lean`, `Tests/CtSound.lean`; `gate: green` 28/28)
-  - **Track Lib-MlKemSpec (`cg-run --mem 32G --cpus 36-47`):** FIPS 203 pure spec & refinement for
-    `Lib/Crypto/MlKem.lean` (`mlKem{KeyGen,Encaps,Decaps}Internal`, `ek` modulus check, FO
-    implicit rejection; Section 4 #9; resumed from checkpoint `3acad742`) — running
+  - **Track Lib-MlKemSpec (`ccd21365`):** complete (`0` compiler LOC, `MlKemSpec.lean` + `MlKem.lean` FIPS 203 pure specs & refinement proofs for `mlKem{KeyGen,Encaps,Decaps}Internal`, `ek` modulus check, FO implicit rejection, 0 warnings) — queued for batch merge gate
   - **Track Lib-MlDsaVerifySpec (`e2f5b1ed` -> `5305de19`):** landed on `main` (pure FIPS 204
     verification specs & refinement for `mlDsaVerify` / `mlDsaVerify{44,65,87}` in
     `Lib/Crypto/MlDsa.lean`; Section 4 #9; `gate: green` 28/28)
@@ -199,9 +197,12 @@ forwarding).
     deduped `ClientRoot.Inv`/`ServerRoot.Inv` via `r.model.Inv ∧ r.BufWf`, `-28` LOC; `gate: green` 28/28)
   - **Track 1.0-WindowsCHeadline (`3cd240c8` -> `4c03fa39`):** landed on `main` (`X64.x64_windows_cheadline : X64.windowsCStatement`, closing all 6 `CHeadline` targets, 3 standard axioms `[propext, Classical.choice, Quot.sound]`, `+171` compiler LOC; `gate: green` 28/28)
   - **Track 1.0-BackendCodegenAndBench (`cg-run --mem 32G --cpus 24-35`):** repair `scripts/bench.sh` (migrate deleted example refs to `Lib.Crc32`/`Lib.Crypto.CtA`/`Sha256`/`Blake2s`), measure Millipede vs `gcc -O1`, and land verified `Backend/Pipeline/` peephole/mask/copyprop improvements — running
-  - **Track 1.0-IsaDifferentialFuzz (`cg-run --mem 32G --cpus 0-11`):** add `scripts/test-rv32-exec.sh` vs `qemu-riscv32` and strengthen randomized ISA differential fuzzing across `x86_64`/`aarch64`/`riscv64`/`riscv32` — running
+  - **Track 1.0-IsaDifferentialFuzz (`a40f7f3c`):** complete (`+3` compiler LOC; fixed real x86-64 `rotl32CL`/`rotl32I` `k = 0` upper-32-bit zero-extension bug in `Target/X64/Sem.lean`, fixed `test-rv64-exec.sh --seed-bug`, added `test-rv32-exec.sh`, 1,950 fuzz cases across 4 Linux ISAs) — queued for batch merge gate
+  - **Track 1.0-WarningsAndVisCleanup (`ebc9e562`):** complete (`-19` LOC, 38 warnings -> 0 across `MillipedeLib`, `NewRefOk.{covered,pairs}` demoted to `private` in `BorrowSoundBorrow.lean`) — queued for batch merge gate
   - **Track 1.0-CostSizedExcl (`cg-run --mem 32G --cpus 12-23`):** preserve `Core.Exp.sized` size facts across calls passing unrelated `&mut` references (`Core/CostSized{,Proofs}.lean`, `Tests/Programs/CostSized.lean`) — running
-  - **Track 1.0-Borrow2Surface (`ed20e493`):** complete (`+585` compiler LOC, `<= 120` lines per touched decl, `Exp.borrow2` surface syntax + `Tests/MetaBorrow2.lean` + `Translate/Sound.lean` iter 12 split) — entering merge gate (needs `test-generated.sh --update`)
+  - **Track 1.0-CompileLabelAbstractions (`cg-run --mem 32G --cpus 36-47`):** `LabelCheck.lean` dedup + `LabelSoundLock.lean` factoring (budget `<= -400` compiler LOC) — running
+  - **Track 1.0-MacosProofsAbstractions (`cg-run --mem 32G --cpus 0-11`):** `Target/A64/MacosProofs.lean` (`4,638` lines) proof abstraction & compaction (budget `<= -600` compiler LOC) — running
+  - **Track 1.0-Borrow2Surface (`ed20e493` -> `f788b77f`):** landed on `main` (`+589` compiler LOC, `Exp.borrow2` surface syntax + `Tests/MetaBorrow2.lean` + `Translate/Sound.lean` iter 12 split, `generated.txt` updated; `gate: green` 28/28)
   - **Track NEXT-SecretArraySliceLen (`0fc43414` -> `70aedeea`):** landed on `main` (fixed public
     array length tracking across whole writes & lending calls in `Compile/Label{Check,Sound*}`,
     `Tests/MetaLabels`; `gate: green` 28/28)
