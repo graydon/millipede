@@ -5,6 +5,7 @@ public import Millipede.Examples.Gzip.Deflate
 public import Millipede.Examples.Gzip.GzipSpec
 public import Millipede.Examples.Gzip.GzipEncodeProof
 public import Millipede.Link.Traces
+public import Millipede.Lib.Io
 
 /-!
 # gunzip and gzip
@@ -50,6 +51,27 @@ public structure GunzipRoot where
   /-- the number of the current member's bytes written so far -/
   size : UInt64
   deriving Data
+
+/-- Pure semantic model of `GunzipRoot`, hiding the 64–96 KiB scratch buffers (`inbuf`,
+`win`, `outbuf`). -/
+public structure GunzipModel where
+  /-- the reader -/
+  g : Gunzip
+  /-- the CRC of the current member's bytes written so far, before its final complement -/
+  crc : UInt64
+  /-- the number of the current member's bytes written so far -/
+  size : UInt64
+
+/-- Project `GunzipRoot` onto its pure semantic model `GunzipModel`, hiding the 64–96 KiB
+scratch arrays (`inbuf`, `win`, `outbuf`). -/
+@[expose] public def GunzipRoot.model (r : GunzipRoot) : GunzipModel :=
+  ⟨r.g, r.crc, r.size⟩
+
+/-- Model-level trace invariant for `gunzip`, parameterized by the buffer contents. -/
+@[expose] public abbrev GunzipModel.StateOk (m : GunzipModel) (inbuf : Arr UInt8 65536)
+    (win : Arr UInt8 98304) (trace : List Event) : Prop :=
+  if m.g.phase.toNat ≤ 2 then GunzipRunning m.g.snap inbuf win m.crc m.size trace
+  else GunzipTraceOk trace
 
 mp extern c "mp_getbyte" getByte (fd : UInt64) stack 64 cost 64 : UInt64
 mp extern c "mp_putbyte" putByte (fd : UInt64) (b : UInt64) stack 64 cost 256 : UInt64
@@ -567,6 +589,11 @@ mp prove peekMore by
 @[expose] public def GunzipStateOk (r : GunzipRoot) (trace : List Event) : Prop :=
   if r.g.phase.toNat ≤ 2 then GunzipRunning r.g.snap r.inbuf r.win r.crc r.size trace
   else GunzipTraceOk trace
+
+/-- `GunzipStateOk` factors through `GunzipRoot.model` (`GunzipModel.StateOk`). -/
+public theorem gunzipStateOk_eq_model (r : GunzipRoot) (trace : List Event) :
+    GunzipStateOk r trace = r.model.StateOk r.inbuf r.win trace :=
+  rfl
 
 open Std.WP in
 private theorem emitOut_core_triple (ctx : Core.Ctx)
@@ -1786,16 +1813,17 @@ public theorem gunzip_decodes {toolchain : Toolchain} {meaning : Oracle → Core
     (meets : OracleMeets oracle gunzip.Assumed)
     (starts : Reactor.start toolchain.width gunzip = some sourceStart) :
     ∀ trace, machine.PrefixTraces start trace → GunzipTraceOk trace :=
-  holds.prefixTraces_of_invariant obligations
-    (TraceObligations.ofReactor gunzip_traceObligations
-      ⟨gunzipTraceOk_prefixClosed, gunzipTraceOk_nil, fun r t h => by
-        dsimp only [gunzip.TraceInvariant] at h
-        unfold GunzipStateOk at h
-        split at h
-        · exact gunzipTraceOk_of_running h
-        · exact h⟩
-      contracts)
-    meets starts
+  Io.Reactor.prefixInvariant
+    (init := ⟨gunzipInit.Pre, gunzipInit.Post⟩)
+    (step := ⟨gunzipStep.Pre, gunzipStep.Post⟩)
+    holds obligations contracts meets starts
+    gunzip_traceObligations
+    ⟨gunzipTraceOk_prefixClosed, gunzipTraceOk_nil, fun r t h => by
+      dsimp only [gunzip.TraceInvariant] at h
+      unfold GunzipStateOk at h
+      split at h
+      · exact gunzipTraceOk_of_running h
+      · exact h⟩
 
 /-! ## The compressor -/
 
@@ -1818,6 +1846,29 @@ public structure GzipRoot where
   /-- whether end of input has already reached `finish` -/
   done : Bool
   deriving Data
+
+/-- Pure semantic model of `GzipRoot`, hiding the 64–80 KiB scratch arrays (`raw`, `packed`,
+`hashes`). -/
+public structure GzipModel where
+  /-- the compressor's tables -/
+  tabs : Tables
+  /-- the bits of the last byte the blocks so far leave unfinished -/
+  bits : BitOut
+  /-- the CRC of the bytes read so far, before its final complement -/
+  crc : UInt64
+  /-- the number of bytes read so far -/
+  size : UInt64
+  /-- whether end of input has already reached `finish` -/
+  done : Bool
+
+/-- Project `GzipRoot` onto its pure semantic model `GzipModel`, hiding the 64–80 KiB scratch
+arrays (`raw`, `packed`, `hashes`). -/
+@[expose] public def GzipRoot.model (r : GzipRoot) : GzipModel :=
+  ⟨r.tabs, r.bits, r.crc, r.size, r.done⟩
+
+/-- Model-level trace invariant for `gzip`. -/
+@[expose] public abbrev GzipModel.StateOk (m : GzipModel) (trace : List Event) : Prop :=
+  GzipStateOk m.done (TablesOk m.tabs) m.bits m.crc m.size trace
 
 set_option mp.autoProve false in
 -- The CRC `crc` after the first `len` bytes of `raw`.
@@ -2172,7 +2223,7 @@ mp program gzip units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.
   Millipede.Examples.Gzip.Inflate, Millipede.Examples.Gzip.Gzip,
   Millipede.Examples.Gzip.Deflate]
   (root : GzipRoot) init gzipInit step gzipStep
-  trace (fun r t => GzipStateOk r.done (TablesOk r.tabs) r.bits r.crc r.size t)
+  trace (fun r t => r.model.StateOk t)
   invariant fun _ => True
 
 /-- The trace invariant of `gzip` holds: `gzipInit` writes the header into the running state, and
@@ -2187,7 +2238,7 @@ public theorem gzip_traceObligations : gzip.TraceObligations where
       have hbi : b = 0 := UInt64.toNat_inj.mp hb0
       have hci : c = 0 := UInt64.toNat_inj.mp hc0
       subst hbi hci
-      dsimp only [gzip.TraceInvariant]
+      dsimp only [gzip.TraceInvariant, GzipModel.StateOk, GzipRoot.model]
       unfold GzipStateOk
       rw [ite_eq_right_iff.mpr (by simp [hd]), hbt, hcrc, hsz]
       exact gzipRunning_init ht hp
@@ -2212,15 +2263,44 @@ public theorem gzip_encodes {toolchain : Toolchain} {meaning : Oracle → Core.E
     (meets : OracleMeets oracle gzip.Assumed)
     (starts : Reactor.start toolchain.width gzip = some sourceStart) :
     ∀ trace, machine.PrefixTraces start trace → GzipTraceOk trace :=
-  holds.prefixTraces_of_invariant obligations
-    (TraceObligations.ofReactor gzip_traceObligations
-      ⟨gzipTraceOk_prefixClosed, gzipTraceOk_nil, fun r t h => by
-        dsimp only [gzip.TraceInvariant] at h
-        cases hd : r.done <;> unfold GzipStateOk at h <;> rw [hd] at h
-        · exact gzipTraceOk_of_running h
-        · exact h⟩
-      contracts)
-    meets starts
+  Io.Reactor.prefixInvariant
+    (init := ⟨gzipInit.Pre, gzipInit.Post⟩)
+    (step := ⟨gzipStep.Pre, gzipStep.Post⟩)
+    holds obligations contracts meets starts
+    gzip_traceObligations
+    ⟨gzipTraceOk_prefixClosed, gzipTraceOk_nil, fun r t h => by
+      dsimp only [gzip.TraceInvariant, GzipModel.StateOk, GzipRoot.model] at h
+      cases hd : r.done <;> unfold GzipStateOk at h <;> rw [hd] at h
+      · exact gzipTraceOk_of_running h
+      · exact h⟩
+
+/-! ## `Io.StdioEvent` projection bridges -/
+
+/-- A `mp_putbyte` event on fd `1` projects to the same output byte under `Io.StdioEvent.writeByteOf`
+and `wroteOf`. -/
+public theorem stdio_writeByteOf_eq_wroteOf {e : Event} {b : UInt8}
+    (hname : e.call.name = .cfn "mp_putbyte")
+    (hargs : e.call.args = [1, b.toNat] ∨ e.call.args = [1, 0, b.toNat, 0]) :
+    Io.StdioEvent.writeByteOf e = wroteOf e := by
+  have hev : Io.StdioEvent.ofEvent e = some (.writeByte 1 b) :=
+    Io.StdioEvent.ofEvent_putByte hname hargs
+  have hb : b.toNat.toUInt8 = b := UInt8.ofNat_toNat
+  rcases hargs with h | h <;>
+    simp [Io.StdioEvent.writeByteOf, hev, wroteOf, hname, h, hb]
+
+/-- A `mp_getbyte` event with a 1-word or 2-word `fd` projects to the same input byte under
+`Io.StdioEvent.readByteOf` and `readOf`. -/
+public theorem stdio_readByteOf_eq_readOf {e : Event} {fd : UInt64}
+    (hname : e.call.name = .cfn "mp_getbyte")
+    (hargs : e.call.args = [fd.toNat] ∨ e.call.args = [fd.toNat, 0]) :
+    Io.StdioEvent.readByteOf e = readOf e := by
+  have hev : Io.StdioEvent.ofEvent e =
+      some (.readByte fd
+        (if e.answer.result % 2 ^ 64 < 256 then some (e.answer.result % 2 ^ 64).toUInt8
+        else none)) :=
+    Io.StdioEvent.ofEvent_getByte hname hargs
+  by_cases hlt : e.answer.result % 2 ^ 64 < 256 <;>
+    simp [Io.StdioEvent.readByteOf, hev, readOf, hname, hlt]
 
 end Millipede.Examples.Deflate
 

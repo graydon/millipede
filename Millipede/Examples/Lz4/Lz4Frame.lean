@@ -692,6 +692,268 @@ mp prove checkTrailer by
     have := ‹Window _ _›.inside
     omega
 
+/-! ## Bundled wire-format codec -/
+
+/-- A wire-format chunk of an LZ4 frame: the 8-byte header, a length-prefixed compressed
+block, or the 8-byte end-of-frame trailer. -/
+public inductive Lz4FrameChunk where
+  /-- The 8-byte frame header (`MLZ4` magic + `blockMax`). -/
+  | header
+  /-- A length-prefixed compressed block (`le32 comp.length ++ comp`). -/
+  | block (comp : List UInt8)
+  /-- The 8-byte end-of-frame trailer (`le32 0 ++ le32 crc`). -/
+  | trailer (crc : Nat)
+  deriving DecidableEq, Repr
+
+namespace Lz4FrameChunk
+
+/-- Domain well-formedness for LZ4 frame chunks. -/
+@[expose]
+public def WellFormed : Lz4FrameChunk → Prop
+  | .header => True
+  | .block comp => 0 < comp.length ∧ comp.length ≤ packedMax - fieldSize
+  | .trailer crc => crc < fieldRange
+
+/-- Encode a chunk into its wire byte representation. -/
+@[expose]
+public def encode : Parser.Format Lz4FrameChunk
+  | .header => Spec.headerBytes
+  | .block comp => Spec.frameBlock comp
+  | .trailer crc => Spec.trailerBytes crc
+
+/-- Parse a single LZ4 frame chunk from the front of a byte stream. -/
+@[expose]
+public def parse (bs : List UInt8) : Option (Lz4FrameChunk × List UInt8) :=
+  if bs.length < fieldSize then none
+  else
+    let tag := decodeLE (bs.take fieldSize)
+    let rest := bs.drop fieldSize
+    if tag == frameMagic.toNat then
+      if rest.length < fieldSize then none
+      else
+        let bm := decodeLE (rest.take fieldSize)
+        if bm == blockMax then some (.header, rest.drop fieldSize) else none
+    else if tag == 0 then
+      if rest.length < fieldSize then none
+      else
+        let crc := decodeLE (rest.take fieldSize)
+        some (.trailer crc, rest.drop fieldSize)
+    else if 0 < tag ∧ tag ≤ packedMax - fieldSize then
+      if rest.length < tag then none
+      else some (.block (rest.take tag), rest.drop tag)
+    else none
+
+private theorem parse_canonical : Parser.Canonical parse encode := by
+  intro bs v tail hp
+  simp only [parse] at hp
+  by_cases hlen : bs.length < fieldSize
+  · simp [hlen] at hp
+  simp only [hlen, ↓reduceIte] at hp
+  have hlen' : fieldSize ≤ bs.length := Nat.le_of_not_lt hlen
+  by_cases hmagic : decodeLE (bs.take fieldSize) = frameMagic.toNat
+  · simp only [hmagic, beq_self_eq_true, ↓reduceIte] at hp
+    by_cases hrest : bs.length - fieldSize < fieldSize
+    · simp only [List.length_drop, hrest, ↓reduceIte] at hp; cases hp
+    simp only [List.length_drop, hrest, ↓reduceIte] at hp
+    have hrest' : fieldSize ≤ bs.length - fieldSize := Nat.le_of_not_lt hrest
+    by_cases hbm : decodeLE ((bs.drop fieldSize).take fieldSize) = blockMax
+    · have htag : bs.take fieldSize = Spec.le32 frameMagic.toNat := by
+        rw [← hmagic]
+        exact (Spec.encodeLE_decodeLE_four (by rw [List.length_take]; omega)).symm
+      have hbm_eq : (bs.drop fieldSize).take fieldSize = Spec.le32 blockMax := by
+        rw [← hbm]
+        exact (Spec.encodeLE_decodeLE_four (by rw [List.length_take, List.length_drop]; omega)).symm
+      have hsplit : bs = bs.take fieldSize ++
+          ((bs.drop fieldSize).take fieldSize ++ (bs.drop fieldSize).drop fieldSize) := by
+        rw [List.take_append_drop, List.take_append_drop]
+      generalize (bs.drop fieldSize).drop fieldSize = t at hp hsplit
+      simp only [hbm, beq_self_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hp
+      obtain ⟨rfl, rfl⟩ := hp
+      rw [hsplit, htag, hbm_eq]
+      simp [encode, Spec.headerBytes, List.append_assoc]
+    · simp [hbm] at hp
+  · have hmagic_b : (decodeLE (bs.take fieldSize) == frameMagic.toNat) = false :=
+      beq_false_of_ne hmagic
+    simp only [hmagic_b, Bool.false_eq_true, ↓reduceIte] at hp
+    by_cases hzero : decodeLE (bs.take fieldSize) = 0
+    · simp only [hzero, beq_self_eq_true, ↓reduceIte] at hp
+      by_cases hrest0 : bs.length - fieldSize < fieldSize
+      · simp only [List.length_drop, hrest0, ↓reduceIte] at hp; cases hp
+      simp only [List.length_drop, hrest0, ↓reduceIte] at hp
+      have hrest0' : fieldSize ≤ bs.length - fieldSize := Nat.le_of_not_lt hrest0
+      have htag : bs.take fieldSize = Spec.le32 0 := by
+        rw [← hzero]
+        exact (Spec.encodeLE_decodeLE_four (by rw [List.length_take]; omega)).symm
+      have hcrc_eq :
+          (bs.drop fieldSize).take fieldSize =
+            Spec.le32 (decodeLE ((bs.drop fieldSize).take fieldSize)) :=
+        (Spec.encodeLE_decodeLE_four (by rw [List.length_take, List.length_drop]; omega)).symm
+      have hsplit : bs = bs.take fieldSize ++
+          ((bs.drop fieldSize).take fieldSize ++ (bs.drop fieldSize).drop fieldSize) := by
+        rw [List.take_append_drop, List.take_append_drop]
+      generalize hcrc : decodeLE ((bs.drop fieldSize).take fieldSize) = crc at hp hcrc_eq
+      generalize (bs.drop fieldSize).drop fieldSize = t at hp hsplit
+      simp only [Option.some.injEq, Prod.mk.injEq] at hp
+      obtain ⟨rfl, rfl⟩ := hp
+      rw [hsplit, htag, hcrc_eq]
+      simp [encode, Spec.trailerBytes, List.append_assoc]
+    · have hzero_b : (decodeLE (bs.take fieldSize) == 0) = false := beq_false_of_ne hzero
+      simp only [hzero_b, Bool.false_eq_true, ↓reduceIte] at hp
+      by_cases hblk : 0 < decodeLE (bs.take fieldSize) ∧
+          decodeLE (bs.take fieldSize) ≤ packedMax - fieldSize
+      · simp only [hblk, and_self, ↓reduceIte] at hp
+        by_cases hrestb : bs.length - fieldSize < decodeLE (bs.take fieldSize)
+        · simp only [List.length_drop, hrestb, ↓reduceIte] at hp; cases hp
+        simp only [List.length_drop, hrestb, ↓reduceIte] at hp
+        have hrestb' : decodeLE (bs.take fieldSize) ≤ bs.length - fieldSize :=
+          Nat.le_of_not_lt hrestb
+        have hcomp_len : ((bs.drop fieldSize).take (decodeLE (bs.take fieldSize))).length =
+            decodeLE (bs.take fieldSize) := by
+          rw [List.length_take, List.length_drop]
+          omega
+        have htag : bs.take fieldSize =
+            Spec.le32 ((bs.drop fieldSize).take (decodeLE (bs.take fieldSize))).length := by
+          rw [hcomp_len]
+          exact (Spec.encodeLE_decodeLE_four (by rw [List.length_take]; omega)).symm
+        have hsplit : bs = bs.take fieldSize ++
+            ((bs.drop fieldSize).take (decodeLE (bs.take fieldSize)) ++
+              (bs.drop fieldSize).drop (decodeLE (bs.take fieldSize))) := by
+          rw [List.take_append_drop, List.take_append_drop]
+        generalize hcomp : (bs.drop fieldSize).take (decodeLE (bs.take fieldSize)) = comp
+          at hp htag hsplit
+        generalize (bs.drop fieldSize).drop (decodeLE (bs.take fieldSize)) = t at hp hsplit
+        simp only [Option.some.injEq, Prod.mk.injEq] at hp
+        obtain ⟨rfl, rfl⟩ := hp
+        rw [hsplit, htag]
+        simp [encode, Spec.frameBlock, List.append_assoc]
+      · simp [hblk] at hp
+
+private theorem parse_roundTrip :
+    ∀ v tail, WellFormed v → parse (encode v ++ tail) = some (v, tail) := by
+  intro v tail hw
+  cases v with
+  | header =>
+    have hmagic : frameMagic.toNat < fieldRange := by decide
+    have hbm : blockMax < fieldRange := by decide
+    have hlen1 : (Spec.le32 frameMagic.toNat).length = fieldSize := Spec.le32_length _
+    have hlen2 : (Spec.le32 blockMax).length = fieldSize := Spec.le32_length _
+    simp only [parse, encode, Spec.headerBytes, List.append_assoc]
+    have htake1 : (Spec.le32 frameMagic.toNat ++ (Spec.le32 blockMax ++ tail)).take fieldSize =
+        Spec.le32 frameMagic.toNat := List.take_left' hlen1
+    have hdrop1 : (Spec.le32 frameMagic.toNat ++ (Spec.le32 blockMax ++ tail)).drop fieldSize =
+        Spec.le32 blockMax ++ tail := List.drop_left' hlen1
+    have htake2 : (Spec.le32 blockMax ++ tail).take fieldSize = Spec.le32 blockMax :=
+      List.take_left' hlen2
+    have hdrop2 : (Spec.le32 blockMax ++ tail).drop fieldSize = tail := List.drop_left' hlen2
+    simp [htake1, hdrop1, Spec.decodeLE_le32 hmagic, htake2, hdrop2, Spec.decodeLE_le32 hbm,
+      hlen1, hlen2]
+  | trailer crc =>
+    have hzero : (0 : Nat) < fieldRange := by decide
+    have hne : (0 : Nat) ≠ frameMagic.toNat := by decide
+    have hcrc : crc < fieldRange := hw
+    have hlen1 : (Spec.le32 0).length = fieldSize := Spec.le32_length 0
+    have hlen2 : (Spec.le32 crc).length = fieldSize := Spec.le32_length crc
+    simp only [parse, encode, Spec.trailerBytes, List.append_assoc]
+    have htake1 : (Spec.le32 0 ++ (Spec.le32 crc ++ tail)).take fieldSize = Spec.le32 0 :=
+      List.take_left' hlen1
+    have hdrop1 : (Spec.le32 0 ++ (Spec.le32 crc ++ tail)).drop fieldSize =
+        Spec.le32 crc ++ tail := List.drop_left' hlen1
+    have htake2 : (Spec.le32 crc ++ tail).take fieldSize = Spec.le32 crc := List.take_left' hlen2
+    have hdrop2 : (Spec.le32 crc ++ tail).drop fieldSize = tail := List.drop_left' hlen2
+    simp [htake1, hdrop1, Spec.decodeLE_le32 hzero, hne, htake2, hdrop2, Spec.decodeLE_le32 hcrc,
+      hlen1, hlen2]
+  | block comp =>
+    obtain ⟨hpos, hle⟩ := hw
+    have hlt : comp.length < fieldRange := by
+      have hpm : packedMax - fieldSize < fieldRange := by decide
+      omega
+    have hne1 : comp.length ≠ frameMagic.toNat := by
+      have hpm : packedMax - fieldSize < frameMagic.toNat := by decide
+      omega
+    have hne0 : comp.length ≠ 0 := by omega
+    have hlen1 : (Spec.le32 comp.length).length = fieldSize := Spec.le32_length _
+    simp only [parse, encode, Spec.frameBlock, List.append_assoc]
+    have htake1 : (Spec.le32 comp.length ++ (comp ++ tail)).take fieldSize =
+        Spec.le32 comp.length := List.take_left' hlen1
+    have hdrop1 : (Spec.le32 comp.length ++ (comp ++ tail)).drop fieldSize = comp ++ tail :=
+      List.drop_left' hlen1
+    simp [htake1, hdrop1, Spec.decodeLE_le32 hlt, hne1, hne0, hpos, hle, hlen1]
+
+end Lz4FrameChunk
+
+/-- Bundled `WireCodec` for `Lz4FrameChunk` wrapping `Spec.headerBytes`, `Spec.frameBlock`,
+and `Spec.trailerBytes`. -/
+public def frameChunkCodec : Codec.WireCodec Lz4FrameChunk where
+  WellFormed := Lz4FrameChunk.WellFormed
+  encode := Lz4FrameChunk.encode
+  parse := Lz4FrameChunk.parse
+  canonical := Lz4FrameChunk.parse_canonical
+  roundTrip := Lz4FrameChunk.parse_roundTrip
+
+set_option mp.autoProve false in
+public mp def tryPackBlock (raw : &(Arr UInt8 blockMax)) (len : usize)
+    (hashes : &mut (Arr UInt64 hashCount)) (packed : &mut (Arr UInt8 packedMax))
+    (crc : &mut UInt64)
+    requires len ≤ blockMax
+    ensures crc' = (crcFold crc.toUInt64 (raw.toList.take len)).toNat ∧
+      fieldSize < result ∧ result ≤ packedMax ∧
+      packed'.toList.take result =
+        Spec.frameBlock ((packed'.toList.drop fieldSize).take (result - fieldSize)) ∧
+      Spec.Encodes (raw.toList.take len)
+        ((packed'.toList.drop fieldSize).take (result - fieldSize)) : usize := do
+  match packBlock (&raw) len (&mut hashes) (&mut packed) (&mut crc) with
+  | Result.err _ => return 0
+  | Result.ok n => return n
+
+mp prove tryPackBlock by
+  mp_vcgen
+  · exact h_pre
+  all_goals first
+    | (obtain ⟨hcrc, _, hok⟩ := h_packBlock
+       exact ⟨hcrc, hok _ h_packBlock_ok⟩)
+    | (obtain ⟨_, ⟨_, hn⟩, _⟩ := h_packBlock
+       rw [h_packBlock_err] at hn
+       cases hn)
+
+set_option mp.autoProve false in
+public mp def tryBlockLength (field : &(Arr UInt8 headerSize))
+    ensures result = decodeLE (field.toList.take fieldSize) ∧ result < fieldRange : UInt64 := do
+  match blockLength (&field) with
+  | Result.err _ => return 0
+  | Result.ok v => return v
+
+mp prove tryBlockLength by
+  mp_vcgen
+  all_goals try exact trivial
+  · obtain ⟨_, hok, hdec, hlt⟩ := h_blockLength
+    rw [h_blockLength_ok] at hok
+    cases hok
+    exact ⟨hdec, hlt⟩
+  · obtain ⟨_, hok, _⟩ := h_blockLength
+    rw [h_blockLength_err] at hok
+    cases hok
+
+set_option mp.autoProve false in
+public mp def tryUnpackBlock (packed : &(Arr UInt8 packedMax)) (size : UInt64)
+    (raw : &mut (Arr UInt8 blockMax)) (crc : &mut UInt64)
+    ensures (result ≤ blockMax →
+        size ≤ packedMax ∧
+        Spec.decompress (packed.toList.take size) blockMax = some (raw'.toList.take result) ∧
+        crc' = (crcFold crc.toUInt64 (raw'.toList.take result)).toNat) ∧
+      (result > blockMax → crc' = crc) : usize := do
+  match unpackBlock (&packed) size (&mut raw) (&mut crc) with
+  | Result.err _ => return blockMax + 1
+  | Result.ok k => return k
+
+mp prove tryUnpackBlock by
+  mp_vcgen
+  all_goals try exact trivial
+  · obtain ⟨_, hok, _⟩ := h_unpackBlock
+    obtain ⟨hsz, hk_le, hdec, hcrc⟩ := hok _ h_unpackBlock_ok
+    exact ⟨fun _ => ⟨hsz, hdec, hcrc⟩, fun hgt => absurd hk_le (Nat.not_le_of_gt hgt)⟩
+  · obtain ⟨_, _, herr⟩ := h_unpackBlock
+    exact ⟨fun hle => absurd hle (by decide), fun _ => herr _ h_unpackBlock_err⟩
+
 end Millipede.Examples.Lz4
 
 mp unit

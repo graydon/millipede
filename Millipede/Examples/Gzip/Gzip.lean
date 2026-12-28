@@ -3,6 +3,7 @@ module
 public import Millipede.Examples.Gzip.Inflate
 public import Millipede.Lib.Crc32
 public import Millipede.Examples.Gzip.GzipDecodeProof
+public import Millipede.Lib.Codec
 
 /-!
 # The gzip container
@@ -1159,5 +1160,494 @@ mp prove readMember by
                 omega))
 
 end Millipede.Examples.Deflate
+
+namespace Millipede.Examples.Deflate.Gzip
+
+open Millipede.Lib.Codec
+
+/-! ## Wire codecs for the gzip container -/
+
+private theorem u64_le4_canonical (c0 c1 c2 c3 : UInt8) :
+    let v := c0.toUInt64 + c1.toUInt64 * 256 + c2.toUInt64 * 65536 + c3.toUInt64 * 16777216
+    v.toNat < 2 ^ 32 ∧
+      v.toUInt8 = c0 ∧ (v >>> 8).toUInt8 = c1 ∧
+        (v >>> 16).toUInt8 = c2 ∧ (v >>> 24).toUInt8 = c3 := by
+  have h0 : c0.toNat < 256 := c0.toNat_lt
+  have h1 : c1.toNat < 256 := c1.toNat_lt
+  have h2 : c2.toNat < 256 := c2.toNat_lt
+  have h3 : c3.toNat < 256 := c3.toNat_lt
+  have hv :
+      (c0.toUInt64 + c1.toUInt64 * 256 + c2.toUInt64 * 65536 + c3.toUInt64 * 16777216).toNat =
+        c0.toNat + 256 * c1.toNat + 65536 * c2.toNat + 16777216 * c3.toNat := by
+    simp [UInt64.toNat_add, UInt64.toNat_mul, UInt8.toNat_toUInt64]
+    omega
+  refine ⟨by omega, ?_, ?_, ?_, ?_⟩
+  · apply UInt8.toNat_inj.mp
+    simp [UInt64.toNat_toUInt8, hv]
+  · apply UInt8.toNat_inj.mp
+    simp [UInt64.toNat_toUInt8, UInt64.toNat_shiftRight, hv, Nat.shiftRight_eq_div_pow]
+    omega
+  · apply UInt8.toNat_inj.mp
+    simp [UInt64.toNat_toUInt8, UInt64.toNat_shiftRight, hv, Nat.shiftRight_eq_div_pow]
+    omega
+  · apply UInt8.toNat_inj.mp
+    simp [UInt64.toNat_toUInt8, UInt64.toNat_shiftRight, hv, Nat.shiftRight_eq_div_pow]
+    omega
+
+private theorem u64_le4_roundTrip (x : UInt64) (hx : x.toNat < 2 ^ 32) :
+    (x.toUInt8.toUInt64 + ((x >>> (8 : UInt64)).toUInt8.toUInt64 * (256 : UInt64)) +
+      ((x >>> (16 : UInt64)).toUInt8.toUInt64 * (65536 : UInt64)) +
+      ((x >>> (24 : UInt64)).toUInt8.toUInt64 * (16777216 : UInt64))) = x := by
+  apply UInt64.toNat_inj.mp
+  simp [UInt64.toNat_add, UInt64.toNat_mul, UInt8.toNat_toUInt64,
+    UInt64.toNat_toUInt8, UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
+  omega
+
+/-- Well-formedness of a gzip `Trailer`: both `crc` and `size` fit in 32 bits. -/
+@[expose] public def Trailer.WellFormed (t : Trailer) : Prop :=
+  t.crc.toNat < 2 ^ 32 ∧ t.size.toNat < 2 ^ 32
+
+/-- Encode a 32-bit `UInt64` as 4 little-endian bytes. -/
+@[expose] public def encodeLE32 (x : UInt64) : List UInt8 :=
+  [x.toUInt8, (x >>> 8).toUInt8, (x >>> 16).toUInt8, (x >>> 24).toUInt8]
+
+/-- Encode a gzip `Trailer` as 8 little-endian bytes (`CRC32` then `ISIZE`). -/
+@[expose] public def Trailer.encode (t : Trailer) : List UInt8 :=
+  encodeLE32 t.crc ++ encodeLE32 t.size
+
+/-- Parse an 8-byte gzip `Trailer` from the front of `bs`. -/
+@[expose] public def Trailer.parse (bs : List UInt8) : Option (Trailer × List UInt8) :=
+  match bs with
+  | c0 :: c1 :: c2 :: c3 :: s0 :: s1 :: s2 :: s3 :: tail =>
+    let crc := c0.toUInt64 + c1.toUInt64 * 256 + c2.toUInt64 * 65536 + c3.toUInt64 * 16777216
+    let size := s0.toUInt64 + s1.toUInt64 * 256 + s2.toUInt64 * 65536 + s3.toUInt64 * 16777216
+    some (⟨crc, size⟩, tail)
+  | _ => none
+
+public theorem trailer_parse_canonical {bs : List UInt8} {t : Trailer} {tail : List UInt8}
+    (hp : Trailer.parse bs = some (t, tail)) :
+    bs = Trailer.encode t ++ tail := by
+  rcases bs with _ | ⟨c0, _ | ⟨c1, _ | ⟨c2, _ | ⟨c3, _ | ⟨s0, _ | ⟨s1, _ | ⟨s2, _ | ⟨s3, rest⟩⟩⟩⟩⟩⟩⟩⟩ <;>
+    simp [Trailer.parse] at hp
+  obtain ⟨ht, rfl⟩ := hp
+  rw [← ht]
+  rcases u64_le4_canonical c0 c1 c2 c3 with ⟨_, hc0, hc1, hc2, hc3⟩
+  rcases u64_le4_canonical s0 s1 s2 s3 with ⟨_, hs0, hs1, hs2, hs3⟩
+  simp [Trailer.encode, encodeLE32, hc0, hc1, hc2, hc3, hs0, hs1, hs2, hs3]
+
+public theorem trailer_parse_roundTrip (t : Trailer) (tail : List UInt8) (hw : Trailer.WellFormed t) :
+    Trailer.parse (Trailer.encode t ++ tail) = some (t, tail) := by
+  simp only [Trailer.encode, encodeLE32, List.cons_append, List.nil_append, Trailer.parse]
+  rw [u64_le4_roundTrip t.crc hw.1, u64_le4_roundTrip t.size hw.2]
+
+/-- `WireCodec` instance for 8-byte gzip member trailers (`CRC32` + `ISIZE`). -/
+@[expose] public def trailerCodec : WireCodec Trailer where
+  WellFormed := Trailer.WellFormed
+  encode := Trailer.encode
+  parse := Trailer.parse
+  canonical := fun _ _ _ hp => trailer_parse_canonical hp
+  roundTrip := trailer_parse_roundTrip
+
+/-- Pure specification model of an RFC 1952 gzip member header. -/
+public structure GzHeaderSpec where
+  /-- Flag byte (`FLG`). -/
+  flg : UInt8
+  /-- Modification time bytes (`MTIME[0..3]`). -/
+  mtime0 : UInt8
+  mtime1 : UInt8
+  mtime2 : UInt8
+  mtime3 : UInt8
+  /-- Extra flags byte (`XFL`). -/
+  xfl : UInt8
+  /-- Operating system byte (`OS`). -/
+  os : UInt8
+  /-- Optional `FEXTRA` payload (excluding the 2-byte `XLEN` prefix). -/
+  extra : Option (List UInt8)
+  /-- Optional `FNAME` payload (excluding the trailing NUL byte). -/
+  name : Option (List UInt8)
+  /-- Optional `FCOMMENT` payload (excluding the trailing NUL byte). -/
+  comment : Option (List UInt8)
+  /-- Optional `FHCRC` 2-byte header CRC. -/
+  hcrc : Option (UInt8 × UInt8)
+  deriving DecidableEq
+
+/-- Well-formedness of a `GzHeaderSpec`: reserved flags are zero, optional fields match `flg`,
+`extra` fits in 16-bit `XLEN`, and `name`/`comment` contain no NUL bytes. -/
+@[expose] public def GzHeaderSpec.WellFormed (h : GzHeaderSpec) : Prop :=
+  (h.flg &&& 0xE0) = 0 ∧
+  ((h.flg &&& 4) ≠ 0 ↔ h.extra.isSome) ∧
+  (∀ e, h.extra = some e → e.length < 65536) ∧
+  ((h.flg &&& 8) ≠ 0 ↔ h.name.isSome) ∧
+  (∀ n, h.name = some n → ∀ b ∈ n, b ≠ 0) ∧
+  ((h.flg &&& 16) ≠ 0 ↔ h.comment.isSome) ∧
+  (∀ c, h.comment = some c → ∀ b ∈ c, b ≠ 0) ∧
+  ((h.flg &&& 2) ≠ 0 ↔ h.hcrc.isSome)
+
+/-- Encode a `GzHeaderSpec` into its RFC 1952 wire bytes. -/
+@[expose] public def GzHeaderSpec.encode (h : GzHeaderSpec) : List UInt8 :=
+  [31, 139, 8, h.flg, h.mtime0, h.mtime1, h.mtime2, h.mtime3, h.xfl, h.os] ++
+  (match h.extra with
+   | some e => [e.length.toUInt8, (e.length >>> 8).toUInt8] ++ e
+   | none => []) ++
+  (match h.name with
+   | some n => n ++ [0]
+   | none => []) ++
+  (match h.comment with
+   | some c => c ++ [0]
+   | none => []) ++
+  (match h.hcrc with
+   | some (a, b) => [a, b]
+   | none => [])
+
+@[expose] public def parseZeroEndedBytes : List UInt8 → Option (List UInt8 × List UInt8)
+  | [] => none
+  | b :: rest =>
+    if b == 0 then some ([], rest)
+    else do
+      let (more, tail) ← parseZeroEndedBytes rest
+      some (b :: more, tail)
+
+private theorem parseZeroEndedBytes_canonical :
+    ∀ bs xs tail, parseZeroEndedBytes bs = some (xs, tail) →
+      (∀ b ∈ xs, b ≠ 0) ∧ bs = xs ++ 0 :: tail
+  | [], xs, tail, h => by simp [parseZeroEndedBytes] at h
+  | b :: rest, xs, tail, h => by
+    simp only [parseZeroEndedBytes] at h
+    by_cases hb : b == 0
+    · simp only [hb, ↓reduceIte] at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+      have hb0 : b = 0 := beq_iff_eq.mp hb
+      exact ⟨(by intro x hx; cases hx), (by simp [hb0])⟩
+    · simp only [hb, ↓reduceIte] at h
+      cases hp : parseZeroEndedBytes rest with
+      | none => simp [hp] at h
+      | some p =>
+        simp only [hp, Option.bind_some] at h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+        have ih := parseZeroEndedBytes_canonical rest p.1 p.2 hp
+        have hne : b ≠ 0 := fun h0 => hb (beq_iff_eq.mpr h0)
+        refine ⟨?_, ?_⟩
+        · intro x hx
+          rcases List.mem_cons.mp hx with rfl | hx
+          · exact hne
+          · exact ih.1 x hx
+        · simp [ih.2]
+
+private theorem parseZeroEndedBytes_roundTrip :
+    ∀ xs tail, (∀ b ∈ xs, b ≠ 0) → parseZeroEndedBytes (xs ++ 0 :: tail) = some (xs, tail)
+  | [], tail, _ => by simp [parseZeroEndedBytes]
+  | b :: xs, tail, hne => by
+    have hb0 : b ≠ 0 := hne b List.mem_cons_self
+    have hb : (b == 0) = false := beq_false_of_ne hb0
+    have ih := parseZeroEndedBytes_roundTrip xs tail (fun x hx => hne x (List.mem_cons_of_mem b hx))
+    simp [parseZeroEndedBytes, hb, ih]
+
+private theorem u8_le2_len_canonical (l0 l1 : UInt8) :
+    let n := l0.toNat + 256 * l1.toNat
+    n < 65536 ∧ n.toUInt8 = l0 ∧ (n >>> 8).toUInt8 = l1 := by
+  have hl0 : l0.toNat < 256 := l0.toNat_lt
+  have hl1 : l1.toNat < 256 := l1.toNat_lt
+  refine ⟨by omega, ?_, ?_⟩
+  · apply UInt8.toNat_inj.mp
+    simp [UInt8.toNat_ofNat]
+  · apply UInt8.toNat_inj.mp
+    simp [UInt8.toNat_ofNat, Nat.shiftRight_eq_div_pow]
+    omega
+
+private theorem u8_le2_len_roundTrip (n : Nat) (hn : n < 65536) :
+    n.toUInt8.toNat + 256 * (n >>> 8).toUInt8.toNat = n := by
+  simp [UInt8.toNat_ofNat, Nat.shiftRight_eq_div_pow]
+  omega
+
+@[expose] public def encodeOptExtra (extra : Option (List UInt8)) : List UInt8 :=
+  match extra with
+  | some e => [e.length.toUInt8, (e.length >>> 8).toUInt8] ++ e
+  | none => []
+
+@[expose] public def encodeOptZero (val : Option (List UInt8)) : List UInt8 :=
+  match val with
+  | some v => v ++ [0]
+  | none => []
+
+@[expose] public def encodeOptHcrc (hcrc : Option (UInt8 × UInt8)) : List UInt8 :=
+  match hcrc with
+  | some (a, b) => [a, b]
+  | none => []
+
+@[expose] public def parseOptExtra (flg : UInt8) (bs : List UInt8) :
+    Option (Option (List UInt8) × List UInt8) :=
+  if (flg &&& 4) != 0 then
+    match bs with
+    | l0 :: l1 :: r1 =>
+      let len := l0.toNat + 256 * l1.toNat
+      if len ≤ r1.length then some (some (r1.take len), r1.drop len) else none
+    | _ => none
+  else some (none, bs)
+
+@[expose] public def parseOptZero (flg mask : UInt8) (bs : List UInt8) :
+    Option (Option (List UInt8) × List UInt8) :=
+  if (flg &&& mask) != 0 then
+    match parseZeroEndedBytes bs with
+    | none => none
+    | some (v, r) => some (some v, r)
+  else some (none, bs)
+
+@[expose] public def parseOptHcrc (flg : UInt8) (bs : List UInt8) :
+    Option (Option (UInt8 × UInt8) × List UInt8) :=
+  if (flg &&& 2) != 0 then
+    match bs with
+    | h0 :: h1 :: r => some (some (h0, h1), r)
+    | _ => none
+  else some (none, bs)
+
+private theorem parseOptExtra_canonical (flg : UInt8) (bs : List UInt8)
+    (extra : Option (List UInt8)) (rest : List UInt8)
+    (hp : parseOptExtra flg bs = some (extra, rest)) :
+    bs = encodeOptExtra extra ++ rest := by
+  unfold parseOptExtra at hp
+  by_cases hf : (flg &&& 4) ≠ 0
+  · have hfb : ((flg &&& 4) != 0) = true := bne_iff_ne.mpr hf
+    simp only [hfb, ↓reduceIte] at hp
+    rcases bs with _ | ⟨l0, _ | ⟨l1, r1⟩⟩
+    · simp at hp
+    · simp at hp
+    · simp only at hp
+      split at hp
+      · rename_i hlen
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hp)
+        rcases u8_le2_len_canonical l0 l1 with ⟨_, hn0, hn1⟩
+        have htake_len : (r1.take (l0.toNat + 256 * l1.toNat)).length =
+            l0.toNat + 256 * l1.toNat := List.length_take_of_le hlen
+        simp [encodeOptExtra, htake_len, hn0, hn1, List.take_append_drop]
+      · simp at hp
+  · have hfb : ((flg &&& 4) != 0) = false := by
+      cases hb : (flg &&& 4) != 0
+      · rfl
+      · exact absurd (bne_iff_ne.mp hb) hf
+    simp only [hfb, Bool.false_eq_true, ↓reduceIte] at hp
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hp)
+    rfl
+
+private theorem parseOptExtra_roundTrip (flg : UInt8) (extra : Option (List UInt8))
+    (tail : List UInt8)
+    (hiff : (flg &&& 4) ≠ 0 ↔ extra.isSome)
+    (hlen : ∀ e, extra = some e → e.length < 65536) :
+    parseOptExtra flg (encodeOptExtra extra ++ tail) = some (extra, tail) := by
+  unfold parseOptExtra encodeOptExtra
+  cases he : extra with
+  | none =>
+    have hnb : ((flg &&& 4) != 0) = false := by
+      cases hb : (flg &&& 4) != 0
+      · rfl
+      · have := hiff.mp (bne_iff_ne.mp hb)
+        simp [he] at this
+    simp [hnb]
+  | some e =>
+    have hne : ((flg &&& 4) != 0) = true := bne_iff_ne.mpr (hiff.mpr (by simp [he]))
+    have hlen_lt := hlen e he
+    have hlen_eq := u8_le2_len_roundTrip e.length hlen_lt
+    simp only [hne, ↓reduceIte, List.cons_append, List.nil_append, List.append_assoc, hlen_eq]
+    simp
+
+private theorem parseOptZero_canonical (flg mask : UInt8) (bs : List UInt8)
+    (val : Option (List UInt8)) (rest : List UInt8)
+    (hp : parseOptZero flg mask bs = some (val, rest)) :
+    bs = encodeOptZero val ++ rest := by
+  unfold parseOptZero at hp
+  by_cases hf : (flg &&& mask) ≠ 0
+  · have hfb : ((flg &&& mask) != 0) = true := bne_iff_ne.mpr hf
+    simp only [hfb, ↓reduceIte] at hp
+    cases hpz : parseZeroEndedBytes bs with
+    | none => simp [hpz] at hp
+    | some q =>
+      simp only [hpz] at hp
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hp)
+      have hcan := parseZeroEndedBytes_canonical bs q.1 q.2 hpz
+      simpa [encodeOptZero, List.append_assoc] using hcan.2
+  · have hfb : ((flg &&& mask) != 0) = false := by
+      cases hb : (flg &&& mask) != 0
+      · rfl
+      · exact absurd (bne_iff_ne.mp hb) hf
+    simp only [hfb, Bool.false_eq_true, ↓reduceIte] at hp
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hp)
+    rfl
+
+private theorem parseOptZero_roundTrip (flg mask : UInt8) (val : Option (List UInt8))
+    (tail : List UInt8)
+    (hiff : (flg &&& mask) ≠ 0 ↔ val.isSome)
+    (hnz : ∀ v, val = some v → ∀ b ∈ v, b ≠ 0) :
+    parseOptZero flg mask (encodeOptZero val ++ tail) = some (val, tail) := by
+  unfold parseOptZero encodeOptZero
+  cases hv : val with
+  | none =>
+    have hnb : ((flg &&& mask) != 0) = false := by
+      cases hb : (flg &&& mask) != 0
+      · rfl
+      · have := hiff.mp (bne_iff_ne.mp hb)
+        simp [hv] at this
+    simp [hnb]
+  | some v =>
+    have hne : ((flg &&& mask) != 0) = true := bne_iff_ne.mpr (hiff.mpr (by simp [hv]))
+    have hpz := parseZeroEndedBytes_roundTrip v tail (hnz v hv)
+    simp [hne, List.append_assoc, hpz]
+
+private theorem parseOptHcrc_canonical (flg : UInt8) (bs : List UInt8)
+    (hcrc : Option (UInt8 × UInt8)) (rest : List UInt8)
+    (hp : parseOptHcrc flg bs = some (hcrc, rest)) :
+    bs = encodeOptHcrc hcrc ++ rest := by
+  unfold parseOptHcrc at hp
+  by_cases hf : (flg &&& 2) ≠ 0
+  · have hfb : ((flg &&& 2) != 0) = true := bne_iff_ne.mpr hf
+    simp only [hfb, ↓reduceIte] at hp
+    rcases bs with _ | ⟨h0, _ | ⟨h1, r⟩⟩
+    · simp at hp
+    · simp at hp
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hp)
+      rfl
+  · have hfb : ((flg &&& 2) != 0) = false := by
+      cases hb : (flg &&& 2) != 0
+      · rfl
+      · exact absurd (bne_iff_ne.mp hb) hf
+    simp only [hfb, Bool.false_eq_true, ↓reduceIte] at hp
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hp)
+    rfl
+
+private theorem parseOptHcrc_roundTrip (flg : UInt8) (hcrc : Option (UInt8 × UInt8))
+    (tail : List UInt8)
+    (hiff : (flg &&& 2) ≠ 0 ↔ hcrc.isSome) :
+    parseOptHcrc flg (encodeOptHcrc hcrc ++ tail) = some (hcrc, tail) := by
+  unfold parseOptHcrc encodeOptHcrc
+  cases hh : hcrc with
+  | none =>
+    have hnb : ((flg &&& 2) != 0) = false := by
+      cases hb : (flg &&& 2) != 0
+      · rfl
+      · have := hiff.mp (bne_iff_ne.mp hb)
+        simp [hh] at this
+    simp [hnb]
+  | some ab =>
+    have hne : ((flg &&& 2) != 0) = true := bne_iff_ne.mpr (hiff.mpr (by simp [hh]))
+    simp [hne]
+
+/-- Parse an RFC 1952 gzip member header from the front of `bs`. -/
+@[expose] public def GzHeaderSpec.parse (bs : List UInt8) : Option (GzHeaderSpec × List UInt8) :=
+  match bs with
+  | id1 :: id2 :: cm :: flg :: m0 :: m1 :: m2 :: m3 :: xfl :: os :: rest0 =>
+    if id1 == 31 && id2 == 139 && cm == 8 && (flg &&& 0xE0) == 0 then
+      match parseOptExtra flg rest0 with
+      | none => none
+      | some (extra, rest1) =>
+        match parseOptZero flg 8 rest1 with
+        | none => none
+        | some (name, rest2) =>
+          match parseOptZero flg 16 rest2 with
+          | none => none
+          | some (comment, rest3) =>
+            match parseOptHcrc flg rest3 with
+            | none => none
+            | some (hcrc, rest4) =>
+              some (⟨flg, m0, m1, m2, m3, xfl, os, extra, name, comment, hcrc⟩, rest4)
+    else none
+  | _ => none
+
+public theorem GzHeaderSpec.parse_canonical {bs : List UInt8} {h : GzHeaderSpec} {tail : List UInt8}
+    (hp : GzHeaderSpec.parse bs = some (h, tail)) :
+    bs = GzHeaderSpec.encode h ++ tail := by
+  rcases bs with _ | ⟨id1, _ | ⟨id2, _ | ⟨cm, _ | ⟨flg, _ | ⟨m0, _ | ⟨m1, _ | ⟨m2, _ | ⟨m3, _ | ⟨xfl, _ | ⟨os, rest0⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
+  · simp [GzHeaderSpec.parse] at hp
+  · simp [GzHeaderSpec.parse] at hp
+  · simp [GzHeaderSpec.parse] at hp
+  · simp [GzHeaderSpec.parse] at hp
+  · simp [GzHeaderSpec.parse] at hp
+  · simp [GzHeaderSpec.parse] at hp
+  · simp [GzHeaderSpec.parse] at hp
+  · simp [GzHeaderSpec.parse] at hp
+  · simp [GzHeaderSpec.parse] at hp
+  · simp [GzHeaderSpec.parse] at hp
+  simp only [GzHeaderSpec.parse] at hp
+  by_cases hfix : (id1 == 31 && id2 == 139 && cm == 8 && (flg &&& 0xE0) == 0) = true
+  · simp only [hfix, ↓reduceIte] at hp
+    have hid1 : id1 = 31 := by
+      have := Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp hfix).1).1
+      exact beq_iff_eq.mp this.1
+    have hid2 : id2 = 139 := by
+      have := Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp hfix).1).1
+      exact beq_iff_eq.mp this.2
+    have hcm : cm = 8 := by
+      have := Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp hfix).1
+      exact beq_iff_eq.mp this.2
+    subst hid1; subst hid2; subst hcm
+    cases he_res : parseOptExtra flg rest0 with
+    | none => simp [he_res] at hp
+    | some p1 =>
+      rcases p1 with ⟨extra, rest1⟩
+      simp only [he_res] at hp
+      cases hn_res : parseOptZero flg 8 rest1 with
+      | none => simp [hn_res] at hp
+      | some p2 =>
+        rcases p2 with ⟨name, rest2⟩
+        simp only [hn_res] at hp
+        cases hc_res : parseOptZero flg 16 rest2 with
+        | none => simp [hc_res] at hp
+        | some p3 =>
+          rcases p3 with ⟨comment, rest3⟩
+          simp only [hc_res] at hp
+          cases hh_res : parseOptHcrc flg rest3 with
+          | none => simp [hh_res] at hp
+          | some p4 =>
+            rcases p4 with ⟨hcrc, rest4⟩
+            simp only [hh_res] at hp
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hp)
+            have hextra := parseOptExtra_canonical flg rest0 extra rest1 he_res
+            have hname := parseOptZero_canonical flg 8 rest1 name rest2 hn_res
+            have hcomment := parseOptZero_canonical flg 16 rest2 comment rest3 hc_res
+            have hhcrc := parseOptHcrc_canonical flg rest3 hcrc rest4 hh_res
+            simp only [GzHeaderSpec.encode, List.cons_append, List.nil_append, List.append_assoc]
+            rw [hextra, hname, hcomment, hhcrc]
+            simp [encodeOptExtra, encodeOptZero, encodeOptHcrc, List.append_assoc]
+  · simp [hfix] at hp
+
+public theorem GzHeaderSpec.parse_roundTrip (h : GzHeaderSpec) (tail : List UInt8)
+    (hw : GzHeaderSpec.WellFormed h) :
+    GzHeaderSpec.parse (GzHeaderSpec.encode h ++ tail) = some (h, tail) := by
+  rcases hw with ⟨hres, hf4, he_len, hf8, hn_nz, hf16, hc_nz, hf2⟩
+  simp only [GzHeaderSpec.encode, List.cons_append, List.nil_append, List.append_assoc,
+    GzHeaderSpec.parse]
+  have hfix : ((31 : UInt8) == 31 && (139 : UInt8) == 139 && (8 : UInt8) == 8 &&
+      (h.flg &&& 0xE0) == 0) = true := by
+    simp [hres]
+  simp only [hfix, ↓reduceIte]
+  change (match parseOptExtra h.flg (encodeOptExtra h.extra ++ (encodeOptZero h.name ++
+      (encodeOptZero h.comment ++ (encodeOptHcrc h.hcrc ++ tail)))) with
+    | none => none
+    | some (extra, rest1) =>
+      match parseOptZero h.flg 8 rest1 with
+      | none => none
+      | some (name, rest2) =>
+        match parseOptZero h.flg 16 rest2 with
+        | none => none
+        | some (comment, rest3) =>
+          match parseOptHcrc h.flg rest3 with
+          | none => none
+          | some (hcrc, rest4) =>
+            some (⟨h.flg, h.mtime0, h.mtime1, h.mtime2, h.mtime3, h.xfl, h.os,
+              extra, name, comment, hcrc⟩, rest4)) = some (h, tail)
+  rw [parseOptExtra_roundTrip h.flg h.extra _ hf4 he_len]
+  dsimp only
+  rw [parseOptZero_roundTrip h.flg 8 h.name _ hf8 hn_nz]
+  dsimp only
+  rw [parseOptZero_roundTrip h.flg 16 h.comment _ hf16 hc_nz]
+  dsimp only
+  rw [parseOptHcrc_roundTrip h.flg h.hcrc _ hf2]
+
+/-- `WireCodec` instance for RFC 1952 gzip member headers (`GzHeaderSpec`). -/
+@[expose] public def headerCodec : WireCodec GzHeaderSpec where
+  WellFormed := GzHeaderSpec.WellFormed
+  encode := GzHeaderSpec.encode
+  parse := GzHeaderSpec.parse
+  canonical := fun _ _ _ hp => GzHeaderSpec.parse_canonical hp
+  roundTrip := GzHeaderSpec.parse_roundTrip
+
+end Millipede.Examples.Deflate.Gzip
 
 mp unit
