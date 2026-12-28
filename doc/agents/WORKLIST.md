@@ -9,8 +9,8 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `3fe2d169` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `140,630` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `33,928` LOC, `examples` is `60,245` LOC, and
+At `4f12edb2` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `140,050` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `34,262` LOC, `examples` is `59,709` LOC, and
 `tests` is `17,287` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
@@ -161,25 +161,33 @@ forwarding).
   - **Track Hygiene-MlDsa (`6a393d63` -> `6ee86611`):** landed on `main` (`mlDsaVerify{44,65,87}`
     param constants/proofs factored, `mlDsaVerifyHash`/`hintBitCheck` deduped, 6 `mp prove` blocks
     split `<= 120` lines in `Lib/Crypto/MlDsa.lean`; `gate: green` 28/28)
-  - **Track 1.0-TargetOsAbstractions (`taskset -c 0-5`):** cut `>= 800–1,500` compiler LOC via
-    higher-level OS/register/loader abstractions in `Target/A64/MacosProofs.lean` and
-    `Target/X64/Windows*.lean` — running
+  - **Track 1.0-TargetOsAbstractions (`57ef42c3` -> `bb328a33`):** landed on `main` (shared
+    `macos_fn_*`/`callServiceStub_*`/`windows_stepN_add`/`transfer_epilogue` helpers, all decls
+    `<= 120` lines across `Target/A64/MacosProofs` & `Target/X64/Windows*`; `gate: green` 28/28)
   - **Track 1.0-ObjectAbstractions (`ad94881a` -> `3fe2d169`):** landed on `main` (`RelocatableLayout`/
     `elfLayout` in `ElfReadProofs.lean`, instantiated in `Dwarf.lean`, tightened `MachOLoadProofs`
     & `LinkProofs`, `-617` `Object` & `compiler` LOC, `Object 9,587`; `gate: green` 28/28)
-  - **Track 1.0-TranslateAbstractions (`taskset -c 42-47`):** cut `>= 400–800` compiler LOC via
-    store-agreement/value-fitting/op abstractions in `Translate/{Sound,Term}.lean` (preserving
-    `Typed.Exp.denote`/`partialEval`/`Eq.refl` `denote_eq`) — running
-  - **Track 1.0-CoreLinkAbstractions (`taskset -c 18-23`):** cut `>= 500–1,000` compiler LOC via
-    interval/cost/placement/realization abstractions in `Core/{CostSizedProofs,Interval,Sem}.lean`
-    and `Link/{Realise,Placed}.lean` — running
-  - **Track 1.0-BackendSelAbstractions (`taskset -c 6-11`):** cut `>= 600–1,200` compiler LOC via
-    selection/allocation/fixed-run abstractions in `Backend/{SelCall,SelTarget,SelStep,AllocCheck,SelFixed,FixedAsmRuns}.lean`
+  - **Track 1.0-TranslateAbstractions (`3164f0b3` -> `fc96856e`):** landed on `main` (unified
+    `binK_some_signed`, `*_fits` over `fits : Bool`, `SoundAt` + `CalleesAgreeFits`/`CtxFits` in
+    `Translate/{Sound,SoundScalar,Term}.lean`, `-397` `Translate` LOC, `Translate 3,990`;
+    `gate: green` 28/28)
+  - **Track 1.0-CoreLinkAbstractions (`ba6ad773` -> `bb328a33`):** landed on `main`
+    (`StatePreserved`, `Exp.CheckedRun.earlyExit`, `ProgramCode.canonical_eq_of_noC`,
+    `FnBuild.realisesWithin_of_core` in `Core/{CostSizedProofs,Interval,Sem}` & `Link/{Realise,Placed}`,
+    `-254` `Core`+`Link` LOC, `Core 6,791`, `Link 8,110`; `gate: green` 28/28)
+  - **Track 1.0-BackendSelAbstractions (`d2dec793` -> `07206aba`):** landed on `main` (factored
+    `SelCall`, `AllocCheck`, `SelStep`, `SelFixed`, `FixedAsmRuns`, `SelTarget`, `-458` `Backend`
+    LOC, `Backend 18,050`; `gate: green` 28/28)
+  - **Track Hygiene-Lz4GzipAndProgram (`46a8ffd8` -> `4f12edb2`):** landed on `main` (shared
+    `NoExit`/`PureEvents`/`ExitEventsStatus`/stdio triples in `Lib/Io.lean`, factored `Lz4.lean`
+    `readArr_*`/`decompressBlock` + magic constants in `Lz4`/`Gzip`, split `Meta/Program.lean`
+    `proveValAdmitsSurj`, `-209` lines; `gate: green` 28/28)
+  - **Track 1.0-CompileBorrowTypeAbstractions (`taskset -c 0-5`):** cut `>= 500–1,000` compiler
+    LOC via borrow-invariant/ownership-frame/typing abstractions in `Compile/{BorrowSound*,TypeSound*}.lean`
     — running
-  - **Track Hygiene-Lz4GzipAndProgram (`taskset -c 30-35`):** factor shared stdio/exit trace
-    plumbing into `Lib/Io.lean`, consolidate `Lz4`'s `readField`/`readPacked` + split `decompressBlock`
-    + name magic literals in `Lz4.lean`/`Gzip.lean`, and split `Meta/Program.lean` `proveValAdmitsSurj`
-    (6h audit iter 11) — running
+  - **Track 1.0-CompileInlineCCallAbstractions (`taskset -c 18-23`):** cut `>= 400–800` compiler
+    LOC via frame-substitution/inlining/C-ABI abstractions in `Compile/{Inline*,CCallProof}.lean`
+    — running
   - **Track NEXT-SecretArraySliceLen (`0fc43414` -> `70aedeea`):** landed on `main` (fixed public
     array length tracking across whole writes & lending calls in `Compile/Label{Check,Sound*}`,
     `Tests/MetaLabels`; `gate: green` 28/28)
