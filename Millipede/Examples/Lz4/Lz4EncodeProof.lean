@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Examples.Lz4.Lz4SpecFacts
+public import Millipede.Lib.Proof
 
 /-!
 # The facts behind the proof of the LZ4 encoder
@@ -320,10 +321,6 @@ theorem map_extBytes (rest : Nat) :
     (extBytes rest).map UInt8.toNat = List.replicate (rest / 255) 255 ++ [rest % 255] := by
   simp [extBytes, List.map_replicate, toNat_toUInt8 (by omega : rest % 255 < 256)]
 
-theorem replicate_min_succ {a q : Nat} {x : Nat} (h : a < q) :
-    List.replicate (min (a + 1) q) x = List.replicate (min a q) x ++ [x] := by
-  rw [show min (a + 1) q = min a q + 1 by omega, List.replicate_succ']
-
 theorem take_min_succ {l : List UInt8} {a : Nat} (h : a < l.length) :
     (l.take (min (a + 1) l.length)).map UInt8.toNat =
       (l.take (min a l.length)).map UInt8.toNat ++ [l[a].toNat] := by
@@ -341,13 +338,6 @@ theorem map_literalBytes (lits : List UInt8) (matchNibble : Nat) :
           lits.map UInt8.toNat) := by
   simp only [literalBytes, lengthExt, List.map_cons, List.map_append]
   split <;> simp [Nat.toUInt8, UInt8.toNat_ofNat]
-
-/-- The bytes of the slice `lo...<lo + len` of `l`, as a call that takes the slice reads them. -/
-theorem ite_slice (x l : List UInt8) (a b : Nat) :
-    (if a = 0 ∧ b = l.length then x = l else x = (l.drop a).take b) = (x = (l.drop a).take b) := by
-  split
-  · rename_i h; obtain ⟨rfl, rfl⟩ := h; simp
-  · rfl
 
 /-! ## The compressor's writes -/
 
