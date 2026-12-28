@@ -3,6 +3,10 @@
 # tactics. The gate, scripts/gate.sh, runs everything.
 set -u
 cd "$(dirname "$0")/.."
+if [ -x scripts/agent/cg-run ] && [ -w /run/agent-cgroup/agents ] \
+   && ! grep -q '^0::/agents\.slice/agents/' /proc/self/cgroup 2>/dev/null; then
+  exec scripts/agent/cg-run --name quick --mem "${MILLIPEDE_QUICK_MEM:-32G}" -- bash "$0" "$@"
+fi
 status=0
 lake build Millipede Millipede.Tests.Axioms 2>&1 | grep -E '^(error|✖)|error:|Build completed' || true
 lake build Millipede Millipede.Tests.Axioms >/dev/null 2>&1 || status=1

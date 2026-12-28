@@ -5,6 +5,10 @@
 # ends with `gate: green` or `gate: red`.
 set -u
 cd "$(dirname "$0")/.."
+if [ -x scripts/agent/cg-run ] && [ -w /run/agent-cgroup/agents ] \
+   && ! grep -q '^0::/agents\.slice/agents/' /proc/self/cgroup 2>/dev/null; then
+  exec scripts/agent/cg-run --name gate --mem "${MILLIPEDE_GATE_MEM:-72G}" -- bash "$0" "$@"
+fi
 mkdir -p build
 failed=()
 log=build/gate.log

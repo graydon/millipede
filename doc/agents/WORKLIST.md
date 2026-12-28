@@ -342,11 +342,21 @@ forwarding).
 
 ## Resource and memory cap
 
-No competing users on this machine; safe up to ~85% of the 72-core / `188 GiB` machine (~60–64 active cores, RAM strictly `< 155 GiB`, leaving headroom for VS Code and the OS):
+The devcontainer runs under `agents.slice` (`120 GiB` hard cap, `0` swap) on a 72-core / `188 GiB`
+host, leaving `68 GiB` untouched so the host never pages. Heavy builds, tests, and language servers
+run inside leaf cgroups under `/run/agent-cgroup/agents` via `scripts/agent/cg-run`:
 
-- Pin every subagent's `lake build` to a disjoint 6-core `taskset -c` slice, pass `-M 4096` to
-  standalone `lake env lean` calls, and stop `leanq_host.py` / `lean --worker` daemons after checks.
-- Run merge gates on `taskset -c 48-63` (`MILLIPEDE_GENERATED_JOBS=8`, or up to `12` when RAM `< 120 GiB`), and check `free -h` (`< 155 GiB` used) before launching another heavy build.
+- Pool `/run/agent-cgroup/agents` enforces `memory.max = 108 GiB`, `memory.swap.max = 0`, and
+  `memory.oom.group = 0`, keeping `12 GiB` inside `agents.slice` for container shells and editor
+  services while letting an aggregate OOM kill only the largest leaf task.
+- Each leaf cgroup sets `memory.swap.max = 0`, `memory.oom.group = 1`, and `pids.max = 4096`, and
+  reaps all descendants atomically with `cgroup.kill` on exit or signal.
+- Run worker tracks with `scripts/agent/cg-run --name <track> --mem 32G --cpus <slice> -- ...`,
+  using disjoint 10–12 core `taskset` slices so 4–5 tracks keep the machine busy while sharing the
+  `108 GiB` pool.
+- `scripts/gate.sh` (`72G`), `scripts/quick.sh` (`32G`), and `scripts/agent/leanq` (`12G`) wrap
+  themselves automatically, and `scripts/agent/install-shims.sh` installs `~/.local/bin/{lake,lean}`
+  shims so direct invocations stay bounded too. Inspect live usage with `scripts/agent/cg-run --status`.
 
 ## How a merge is done
 

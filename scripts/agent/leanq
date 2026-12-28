@@ -1,3 +1,4 @@
 #!/bin/sh
 # Query the Lean language server: see scripts/agent/leanq.py for usage.
-cd "$(dirname "$0")/../.." && exec "$HOME/tools/bin/uv" run -q --with leanclient python scripts/agent/leanq.py "$@"
+UV=$(command -v uv 2>/dev/null || echo "$HOME/tools/bin/uv")
+cd "$(dirname "$0")/../.." && exec "$UV" run -q --with leanclient python scripts/agent/leanq.py "$@"

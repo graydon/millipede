@@ -105,8 +105,13 @@ def _start_host():
     uv = shutil.which("uv") or os.path.expanduser("~/tools/bin/uv")
     os.makedirs(SOCK_DIR, exist_ok=True)
     log = open(f"{SOCK_DIR}/leanq-host.log", "ab")
-    subprocess.Popen([uv, "run", "-q", "--with", "lean-lsp-mcp", "python",
-                      f"{os.path.dirname(os.path.abspath(__file__))}/leanq_host.py", ROOT],
+    here = os.path.dirname(os.path.abspath(__file__))
+    cmd = [uv, "run", "-q", "--with", "lean-lsp-mcp", "python", f"{here}/leanq_host.py", ROOT]
+    cg_run = f"{here}/cg-run"
+    if os.access(cg_run, os.X_OK) and os.access("/run/agent-cgroup/agents", os.W_OK):
+        mem = os.environ.get("MILLIPEDE_LEANQ_MEM", "12G")
+        cmd = [cg_run, "--name", "leanq", "--mem", mem, "--new", "--", *cmd]
+    subprocess.Popen(cmd,
                      stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
                      cwd=ROOT)
 

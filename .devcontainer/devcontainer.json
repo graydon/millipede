@@ -2,18 +2,22 @@
 // README at: https://github.com/devcontainers/templates/tree/main/src/debian
 {
 	"name": "Debian",
-	// Or use a Dockerfile or Docker Compose file. More info: https://containers.dev/guide/dockerfile
-	"image": "mcr.microsoft.com/devcontainers/base:trixie"
+	"build": {
+		"dockerfile": "Dockerfile"
+	},
 
-	// Features to add to the dev container. More info: https://containers.dev/features.
-	// "features": {},
+	"runArgs": [
+		"--memory=120g",
+		// NB: --memory-swap is "memory including swap" i.e. this is saying 0 swap, it's crazy.
+		"--memory-swap=120g",
+		"--cgroup-parent=agents.slice",
+		"--cgroupns=host",
+		"--mount", "type=bind,source=/sys/fs/cgroup/agents.slice,target=/run/agent-cgroup,readonly=false"
+	],
 
-	// Use 'forwardPorts' to make a list of ports inside the container available locally.
-	// "forwardPorts": [],
+	"remoteEnv": {
+		"PATH": "/home/vscode/.local/bin:/home/vscode/.elan/bin:${containerEnv:PATH}"
+	},
 
-	// Configure tool-specific properties.
-	// "customizations": {},
-
-	// Uncomment to connect as root instead. More info: https://aka.ms/dev-containers-non-root.
-	// "remoteUser": "root"
+	"postCreateCommand": "git config core.hooksPath scripts/githooks && scripts/agent/install-shims.sh && elan toolchain install \"$(cat lean-toolchain)\""
 }

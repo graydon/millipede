@@ -1,0 +1,313 @@
+#!/usr/bin/env bash
+# Run a command inside a memory- and pid-bounded cgroup v2 leaf under /run/agent-cgroup/agents.
+#
+# The container sits under /sys/fs/cgroup/agents.slice (bind-mounted at /run/agent-cgroup) with a
+# hard container/slice memory cap and zero swap. Placing heavy tasks (lake, lean, gate, leanq,
+# tests) in sibling leaf cgroups under /run/agent-cgroup/agents enforces per-subtree memory limits
+# with memory.oom.group=1 and reaps every descendant atomically via cgroup.kill on exit or signal.
+#
+# Usage:
+#   scripts/agent/cg-run [OPTIONS] -- CMD [ARGS...]
+#   scripts/agent/cg-run --status
+#   scripts/agent/cg-run --selftest
+#
+# Options:
+#   --name TAG    Prefix for the leaf cgroup directory (default: task)
+#   --mem SIZE    Leaf memory.max, e.g. 32G, 512M, or bytes (default: $MILLIPEDE_CG_MEM or 32G)
+#   --high SIZE   Leaf memory.high (default: ~88% of memory.max)
+#   --cpus LIST   Pin with taskset -c LIST (default: $MILLIPEDE_CG_CPUS if set)
+#   --pids N      Leaf pids.max (default: $MILLIPEDE_CG_PIDS or 4096)
+#   --new         Force a new sibling leaf even if already inside /agents.slice/agents/*
+#                 (its memory.max is clamped to the enclosing leaf's memory.max)
+#   --status      Print live memory and pid usage across agents.slice and active leaf cgroups
+#   --selftest    Verify OOM kill, subtree reaping, and nested cap non-escape
+set -u
+
+CG_ROOT="${MILLIPEDE_CG_ROOT:-/run/agent-cgroup}"
+CG_POOL="$CG_ROOT/agents"
+
+die() {
+  printf 'cg-run: %s\n' "$*" >&2
+  exit 1
+}
+
+parse_bytes() {
+  local raw="$1"
+  case "$raw" in
+    max) echo "max"; return 0 ;;
+    *[Kk]) echo $(( ${raw%?} * 1024 )) ;;
+    *[Mm]) echo $(( ${raw%?} * 1024 * 1024 )) ;;
+    *[Gg]) echo $(( ${raw%?} * 1024 * 1024 * 1024 )) ;;
+    *[Tt]) echo $(( ${raw%?} * 1024 * 1024 * 1024 * 1024 )) ;;
+    *[!0-9]*|"") die "invalid byte size: $raw" ;;
+    *) echo "$raw" ;;
+  esac
+}
+
+fmt_bytes() {
+  local b="$1"
+  if [ "$b" = "max" ] || [ -z "$b" ]; then
+    echo "max"
+    return 0
+  fi
+  if [ "$b" -ge $((1024 * 1024 * 1024)) ]; then
+    awk -v b="$b" 'BEGIN { printf "%.1fG", b / (1024*1024*1024) }'
+  elif [ "$b" -ge $((1024 * 1024)) ]; then
+    awk -v b="$b" 'BEGIN { printf "%.1fM", b / (1024*1024) }'
+  elif [ "$b" -ge 1024 ]; then
+    awk -v b="$b" 'BEGIN { printf "%.1fK", b / 1024 }'
+  else
+    printf '%sB' "$b"
+  fi
+}
+
+current_cgroup_rel() {
+  awk -F: '$1 == "0" { print $3; exit }' /proc/self/cgroup 2>/dev/null || true
+}
+
+current_leaf_dir() {
+  local rel
+  rel=$(current_cgroup_rel)
+  case "$rel" in
+    /agents.slice/agents/*)
+      local sub="${rel#/agents.slice/agents/}"
+      echo "$CG_POOL/$sub"
+      ;;
+    *)
+      echo ""
+      ;;
+  esac
+}
+
+init_pool() {
+  [ -d "$CG_POOL" ] && [ -w "$CG_POOL" ] || return 1
+
+  # Reserve 12 GiB inside agents.slice for VS Code, Antigravity, and shells in docker-*.scope.
+  local slice_max pool_max pool_high
+  slice_max=$(cat "$CG_ROOT/memory.max" 2>/dev/null || echo "max")
+  if [ -n "${MILLIPEDE_CG_POOL_MAX:-}" ]; then
+    pool_max=$(parse_bytes "$MILLIPEDE_CG_POOL_MAX")
+  elif [ "$slice_max" != "max" ] && [ "$slice_max" -gt $((24 * 1024 * 1024 * 1024)) ]; then
+    pool_max=$(( slice_max - 12 * 1024 * 1024 * 1024 ))
+  else
+    pool_max=$(( 108 * 1024 * 1024 * 1024 ))
+  fi
+
+  if [ -n "${MILLIPEDE_CG_POOL_HIGH:-}" ]; then
+    pool_high=$(parse_bytes "$MILLIPEDE_CG_POOL_HIGH")
+  else
+    # Keep memory.high=max with swap=0 so hitting the cap reclaims page cache and fails fast at
+    # memory.max instead of entering kernel memory.high penalty-sleep throttling.
+    pool_high="max"
+  fi
+
+  echo "$pool_max" > "$CG_POOL/memory.max" 2>/dev/null || true
+  echo "$pool_high" > "$CG_POOL/memory.high" 2>/dev/null || true
+  echo 0 > "$CG_POOL/memory.swap.max" 2>/dev/null || true
+  # Keep oom.group=0 on the pool so an aggregate OOM kills only the worst leaf task.
+  echo 0 > "$CG_POOL/memory.oom.group" 2>/dev/null || true
+
+  # Reap any empty stale leaf directories left by SIGKILLed supervisors.
+  local d
+  for d in "$CG_POOL"/*; do
+    [ -d "$d" ] || continue
+    rmdir "$d" 2>/dev/null || true
+  done
+  return 0
+}
+
+show_status() {
+  if [ ! -d "$CG_POOL" ]; then
+    echo "cg-run: $CG_POOL not available"
+    exit 0
+  fi
+  init_pool || true
+  printf '%-34s %8s %8s %8s %8s %6s %5s\n' "CGROUP" "CURRENT" "PEAK" "HIGH" "MAX" "PIDS" "OOMS"
+  print_row() {
+    local label="$1" dir="$2"
+    local cur peak high max pids ooms
+    cur=$(fmt_bytes "$(cat "$dir/memory.current" 2>/dev/null || echo 0)")
+    peak=$(fmt_bytes "$(cat "$dir/memory.peak" 2>/dev/null || echo 0)")
+    high=$(fmt_bytes "$(cat "$dir/memory.high" 2>/dev/null || echo max)")
+    max=$(fmt_bytes "$(cat "$dir/memory.max" 2>/dev/null || echo max)")
+    pids=$(cat "$dir/pids.current" 2>/dev/null || echo "-")
+    ooms=$(awk '$1 == "oom_kill" { print $2 }' "$dir/memory.events" 2>/dev/null || echo 0)
+    printf '%-34s %8s %8s %8s %8s %6s %5s\n' "$label" "$cur" "$peak" "$high" "$max" "$pids" "$ooms"
+  }
+  print_row "agents.slice" "$CG_ROOT"
+  local d
+  for d in "$CG_ROOT"/docker-*.scope; do
+    [ -d "$d" ] && print_row "container (docker.scope)" "$d"
+  done
+  print_row "agents (pool)" "$CG_POOL"
+  for d in "$CG_POOL"/*; do
+    [ -d "$d" ] && print_row "  $(basename "$d")" "$d"
+  done
+}
+
+run_selftest() {
+  local self
+  self=$(readlink -f "$0")
+  echo "cg-run selftest: 1/4 normal execution and cleanup"
+  local out
+  out=$("$self" --name selftest-ok --mem 64M -- sh -c 'cat /proc/self/cgroup') || die "selftest 1 failed"
+  printf '%s\n' "$out" | grep -q '/agents.slice/agents/selftest-ok-' || die "selftest 1: not in leaf cgroup: $out"
+
+  echo "cg-run selftest: 2/4 single-process OOM kill (64M in 32M cap)"
+  local rc=0
+  "$self" --name selftest-oom1 --mem 32M -- \
+    perl -e 'my $s = "x" x (64 * 1024 * 1024); print "UNEXPECTED\n";' 2>/dev/null || rc=$?
+  [ "$rc" -eq 137 ] || die "selftest 2 expected exit 137, got $rc"
+
+  echo "cg-run selftest: 3/4 multi-process subtree OOM kill (2x20M in 32M cap)"
+  rc=0
+  "$self" --name selftest-oom2 --mem 32M -- bash -c '
+    perl -e "my \$s = \"a\" x (20 * 1024 * 1024); sleep 10;" &
+    sleep 0.2
+    perl -e "my \$s = \"b\" x (20 * 1024 * 1024); sleep 10;" &
+    wait
+  ' 2>/dev/null || rc=$?
+  [ "$rc" -eq 137 ] || die "selftest 3 expected exit 137, got $rc"
+
+  echo "cg-run selftest: 4/4 nested non-escape (128M request inside 32M leaf stays 32M)"
+  rc=0
+  "$self" --name selftest-nest --mem 32M -- \
+    "$self" --name selftest-inner --mem 128M -- \
+    perl -e 'my $s = "x" x (64 * 1024 * 1024); print "UNEXPECTED\n";' 2>/dev/null || rc=$?
+  [ "$rc" -eq 137 ] || die "selftest 4 expected exit 137, got $rc"
+
+  local leftover
+  leftover=$(find "$CG_POOL" -maxdepth 1 -type d -name 'selftest-*' 2>/dev/null | wc -l)
+  [ "$leftover" -eq 0 ] || die "selftest left $leftover cgroup dirs behind"
+  echo "cg-run selftest: ok"
+}
+
+name="task"
+mem="${MILLIPEDE_CG_MEM:-32G}"
+high=""
+cpus="${MILLIPEDE_CG_CPUS:-}"
+pids="${MILLIPEDE_CG_PIDS:-4096}"
+force_new=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --status) show_status; exit 0 ;;
+    --selftest) run_selftest; exit 0 ;;
+    --name) name="$2"; shift 2 ;;
+    --mem) mem="$2"; shift 2 ;;
+    --high) high="$2"; shift 2 ;;
+    --cpus) cpus="$2"; shift 2 ;;
+    --pids) pids="$2"; shift 2 ;;
+    --new) force_new=1; shift ;;
+    --) shift; break ;;
+    -h|--help)
+      sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *) break ;;
+  esac
+done
+
+[ $# -gt 0 ] || die "missing command (use --help for usage)"
+
+run_direct() {
+  if [ -n "$cpus" ] && command -v taskset >/dev/null 2>&1; then
+    exec taskset -c "$cpus" "$@"
+  fi
+  exec "$@"
+}
+
+# Portable fallback when the cgroup bind mount is absent (host/CI).
+if ! init_pool; then
+  run_direct "$@"
+fi
+
+# Never escape an enclosing bounded leaf cgroup to a wider cap.
+existing_leaf=$(current_leaf_dir)
+if [ -n "$existing_leaf" ] && [ "$force_new" -eq 0 ]; then
+  run_direct "$@"
+fi
+
+mem_bytes=$(parse_bytes "$mem")
+if [ -n "$existing_leaf" ] && [ -r "$existing_leaf/memory.max" ]; then
+  parent_leaf_max=$(cat "$existing_leaf/memory.max" 2>/dev/null || echo "max")
+  if [ "$parent_leaf_max" != "max" ]; then
+    if [ "$mem_bytes" = "max" ] || [ "$mem_bytes" -gt "$parent_leaf_max" ]; then
+      mem_bytes="$parent_leaf_max"
+    fi
+  fi
+fi
+
+if [ -n "$high" ]; then
+  high_bytes=$(parse_bytes "$high")
+else
+  high_bytes="max"
+fi
+
+if [ "$mem_bytes" != "max" ] && [ "$high_bytes" != "max" ] && [ "$high_bytes" -gt "$mem_bytes" ]; then
+  high_bytes="$mem_bytes"
+fi
+
+safe_name=$(printf '%s' "$name" | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//;s/-$//')
+[ -n "$safe_name" ] || safe_name="task"
+cg_dir="$CG_POOL/${safe_name}-$$"
+mkdir -p "$cg_dir" || die "failed to create $cg_dir"
+
+echo "$mem_bytes" > "$cg_dir/memory.max" || die "failed to set memory.max=$mem_bytes"
+echo "$high_bytes" > "$cg_dir/memory.high" || true
+echo 0 > "$cg_dir/memory.swap.max" || true
+echo 1 > "$cg_dir/memory.oom.group" || true
+echo "$pids" > "$cg_dir/pids.max" || true
+
+cleaned=0
+cleanup() {
+  [ "$cleaned" -eq 1 ] && return 0
+  cleaned=1
+  if [ -w "$cg_dir/cgroup.kill" ]; then
+    echo 1 > "$cg_dir/cgroup.kill" 2>/dev/null || true
+  fi
+  local i=0
+  while [ "$i" -lt 40 ]; do
+    if rmdir "$cg_dir" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.05
+    i=$((i + 1))
+  done
+  rmdir "$cg_dir" 2>/dev/null || true
+}
+
+on_signal() {
+  local sig="$1"
+  cleanup
+  trap - "$sig"
+  kill -s "$sig" $$
+}
+
+trap 'cleanup' EXIT
+trap 'on_signal INT' INT
+trap 'on_signal TERM' TERM
+trap 'on_signal HUP' HUP
+
+(
+  echo "$BASHPID" > "$cg_dir/cgroup.procs" || exit 125
+  if [ -n "$cpus" ] && command -v taskset >/dev/null 2>&1; then
+    exec taskset -c "$cpus" "$@"
+  fi
+  exec "$@"
+) &
+child_pid=$!
+
+rc=0
+wait "$child_pid" || rc=$?
+
+oom_kills=$(awk '$1 == "oom_kill" { print $2 }' "$cg_dir/memory.events" 2>/dev/null || echo 0)
+if [ "${oom_kills:-0}" -gt 0 ]; then
+  peak=$(fmt_bytes "$(cat "$cg_dir/memory.peak" 2>/dev/null || echo 0)")
+  lim=$(fmt_bytes "$mem_bytes")
+  printf 'cg-run: OOM killed %s (limit=%s peak=%s oom_kill=%s)\n' \
+    "$safe_name" "$lim" "$peak" "$oom_kills" >&2
+fi
+
+cleanup
+exit "$rc"
