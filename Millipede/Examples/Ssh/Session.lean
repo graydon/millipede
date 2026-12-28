@@ -552,11 +552,12 @@ public mp def recvPacket (inp : &mut Input) (ibuf : &mut Arr UInt8 sessionIoBufM
   try? readExact (&mut inp) (&mut ibuf) (&mut wire) 4 pktLen
   return decodePacket (&wire[0...<4 + pktLen]) (&mut payloadOut[0...<sessionPayloadMax])
 
-/- Build a valid `SSH_MSG_KEXINIT` payload advertising `mlkem768x25519-sha256`, `ssh-ed25519`,
-and `chacha20-poly1305@openssh.com` with random 16-byte cookie `rand16` into `out`, returning the
-written length. -/
-public mp def buildKexInitPayload (c0 c1 c2 c3 : UInt64) (out : &mut Arr UInt8 sessionBannerMax)
-  requires c0 < 4294967296 ∧ c1 < 4294967296 ∧ c2 < 4294967296 ∧ c3 < 4294967296
+/- Build a valid `SSH_MSG_KEXINIT` payload with `kexAlgs` and random 16-byte cookie `c0..c3` into
+`out`, returning the written length. -/
+public mp def buildKexInitPayloadWith (kexAlgs : &[UInt8]) (c0 c1 c2 c3 : UInt64)
+  (out : &mut Arr UInt8 sessionBannerMax)
+  requires kexAlgs.len ≤ 64 ∧ c0 < 4294967296 ∧ c1 < 4294967296 ∧ c2 < 4294967296 ∧
+    c3 < 4294967296
   ensures result ≤ sessionBannerMax : usize := do
   let mut w := out.writer
   Codec.writeU8 (&mut w) KexAuth.msgKexInit
@@ -564,7 +565,7 @@ public mp def buildKexInitPayload (c0 c1 c2 c3 : UInt64) (out : &mut Arr UInt8 s
   Codec.writeBE4 (&mut w) c1
   Codec.writeBE4 (&mut w) c2
   Codec.writeBE4 (&mut w) c3
-  Codec.writeLengthPrefixed (&mut w) (&"mlkem768x25519-sha256")
+  Codec.writeLengthPrefixed (&mut w) kexAlgs
   Codec.writeLengthPrefixed (&mut w) (&"ssh-ed25519")
   Codec.writeLengthPrefixed (&mut w) (&"chacha20-poly1305@openssh.com")
   Codec.writeLengthPrefixed (&mut w) (&"chacha20-poly1305@openssh.com")
@@ -577,6 +578,26 @@ public mp def buildKexInitPayload (c0 c1 c2 c3 : UInt64) (out : &mut Arr UInt8 s
   Codec.writeU8 (&mut w) 0
   Codec.writeBE4 (&mut w) 0
   return w.pos
+
+/- Build a valid `SSH_MSG_KEXINIT` payload advertising `mlkem768x25519-sha256` (plus OpenSSH
+`strict-kex` pseudo-algorithm), `ssh-ed25519`, and `chacha20-poly1305@openssh.com` with random
+16-byte cookie `c0..c3` into `out`, returning the written length. -/
+public mp def buildKexInitPayloadParty (isServer : Bool) (c0 c1 c2 c3 : UInt64)
+  (out : &mut Arr UInt8 sessionBannerMax)
+  requires c0 < 4294967296 ∧ c1 < 4294967296 ∧ c2 < 4294967296 ∧ c3 < 4294967296
+  ensures result ≤ sessionBannerMax : usize := do
+  if isServer then
+    return buildKexInitPayloadWith (&"mlkem768x25519-sha256,kex-strict-s-v00@openssh.com")
+      c0 c1 c2 c3 (&mut out)
+  else
+    return buildKexInitPayloadWith (&"mlkem768x25519-sha256,kex-strict-c-v00@openssh.com")
+      c0 c1 c2 c3 (&mut out)
+
+/- Build a valid client `SSH_MSG_KEXINIT` payload into `out`, returning the written length. -/
+public mp def buildKexInitPayload (c0 c1 c2 c3 : UInt64) (out : &mut Arr UInt8 sessionBannerMax)
+  requires c0 < 4294967296 ∧ c1 < 4294967296 ∧ c2 < 4294967296 ∧ c3 < 4294967296
+  ensures result ≤ sessionBannerMax : usize := do
+  return buildKexInitPayloadParty false c0 c1 c2 c3 (&mut out)
 
 /- Build an `SSH_MSG_USERAUTH_REQUEST` payload for `"publickey"` using `Keys.encodeEd25519PubBlobExec`
 into `out`, returning the written length. -/
@@ -637,27 +658,39 @@ public mp def verifyPubkeyAuth (pkt : &[UInt8]) (expectedPk : &[UInt8])
       | _ =>
         return false
 
+/- Wrap `data` into an `SSH_MSG_CHANNEL_DATA` (94) packet inside `out`, returning the written
+length. -/
+public mp def buildChannelDataSlice (data : &[UInt8]) (out : &mut [UInt8]) requires
+  data.len + 9 ≤ out.len ∧ out.len ≤ sessionPayloadMax ensures result ≤ out.len : usize := do
+  let mut w := out.writer
+  Codec.writeU8 (&mut w) sshMsgChannelData
+  Codec.writeBE4 (&mut w) 0
+  Codec.writeLengthPrefixed (&mut w) data
+  return w.pos
+
 /- Build an `SSH_MSG_CHANNEL_DATA` (94) packet wrapping `sftpPkt` into `out`, returning the
 written length. -/
 public mp def buildChannelDataPayload (sftpPkt : &[UInt8])
   (out : &mut Arr UInt8 sessionBannerMax) requires
   sftpPkt.len ≤ sessionSftpDataMax ensures result ≤ sessionBannerMax : usize := do
-  let mut w := out.writer
-  Codec.writeU8 (&mut w) sshMsgChannelData
-  Codec.writeBE4 (&mut w) 0
-  Codec.writeLengthPrefixed (&mut w) sftpPkt
-  return w.pos
+  return buildChannelDataSlice sftpPkt (&mut out[0...<sessionBannerMax])
 
-/- Unwrap an `SSH_MSG_CHANNEL_DATA` (94) packet into `sftpOut`, returning the SFTP packet length. -/
-public mp def parseChannelDataPayload (pkt : &[UInt8])
-  (sftpOut : &mut Arr UInt8 sessionBannerMax) ensures
-  (∀ n, result = ok n → n ≤ sessionBannerMax) : Result Unit usize := do
+/- Unwrap an `SSH_MSG_CHANNEL_DATA` (94) packet into `out` (up to `maxOut` bytes), returning the
+extracted byte count. -/
+public mp def parseChannelDataSlice (pkt : &[UInt8]) (maxOut : usize) (out : &mut [UInt8]) requires
+  maxOut ≤ out.len ensures (∀ n, result = ok n → n ≤ maxOut) : Result Unit usize := do
   let mut r := pkt.reader
   let msg := try? Codec.readU8 (&mut r)
   if msg != sshMsgChannelData then
     return err ()
   let _ := try? Codec.readBE4 (&mut r)
-  return Codec.readLengthPrefixed (&mut r) sessionBannerMax (&mut sftpOut[0...<sessionBannerMax])
+  return Codec.readLengthPrefixed (&mut r) maxOut (&mut out[0...<maxOut])
+
+/- Unwrap an `SSH_MSG_CHANNEL_DATA` (94) packet into `sftpOut`, returning the SFTP packet length. -/
+public mp def parseChannelDataPayload (pkt : &[UInt8])
+  (sftpOut : &mut Arr UInt8 sessionBannerMax) ensures
+  (∀ n, result = ok n → n ≤ sessionBannerMax) : Result Unit usize := do
+  return parseChannelDataSlice pkt sessionBannerMax (&mut sftpOut[0...<sessionBannerMax])
 
 /-- Buffered I/O and packet framing buffers for an SSH session party. This is data. -/
 public structure IoStream where
@@ -673,12 +706,38 @@ public structure IoStream where
   aeadBuf : Arr UInt8 sessionWireMax
   deriving Data
 
-/- Read and validate a 4-byte RFC 4253 packet length header from `io`, returning `pktLen64`. -/
-public mp def recvStreamHeader (io : &mut IoStream) ensures
+set_option mp.constantTime true
+
+/- Read 4 AEAD header bytes into `io.aeadBuf`, decrypt length into `io.wire[0...<4]`. -/
+public mp def readStreamHdr4Aead (io : &mut IoStream)
+  (decLenKey : &Arr (Secret UInt8) 32) (recvSeq : UInt64) ensures
+  Trace.Always (Trace.Calls (.syscall 0)) events : Result Unit Unit := do
+  try? readExact (&mut io.inp) (&mut io.ibuf) (&mut io.aeadBuf) 0 4
+  let mut lenOut : Arr UInt8 4 := .replicate _ 0
+  sshChaChaCryptLength (&decLenKey) recvSeq (&io.aeadBuf[0...<4]) (&mut lenOut)
+  io.wire[0] := lenOut[0]
+  io.wire[1] := lenOut[1]
+  io.wire[2] := lenOut[2]
+  io.wire[3] := lenOut[3]
+  return ok ()
+
+/- Read 4 header bytes into `io.wire[0...<4]`, decrypting under `decLenKey` and `recvSeq` when `useAead`. -/
+public mp def readStreamHdr4 (io : &mut IoStream) (useAead : Bool)
+  (decLenKey : &Arr (Secret UInt8) 32) (recvSeq : UInt64) ensures
+  Trace.Always (Trace.Calls (.syscall 0)) events : Result Unit Unit := do
+  if useAead then
+    return readStreamHdr4Aead (&mut io) (&decLenKey) recvSeq
+  else
+    return readExact (&mut io.inp) (&mut io.ibuf) (&mut io.wire) 0 4
+
+/- Read and validate a 4-byte SSH packet length header from `io` (decrypting under `decLenKey`
+and `recvSeq` when `useAead`), returning `pktLen64`. -/
+public mp def recvStreamHeader (io : &mut IoStream) (useAead : Bool)
+  (decLenKey : &Arr (Secret UInt8) 32) (recvSeq : UInt64) ensures
   (∀ n, result = ok n → minPacketBodyLen ≤ n.toNat ∧ n.toNat ≤ 2028) ∧
     Trace.Always (Trace.Calls (.syscall 0)) events :
   Result Unit UInt64 := do
-  try? readExact (&mut io.inp) (&mut io.ibuf) (&mut io.wire) 0 4
+  try? readStreamHdr4 (&mut io) useAead (&decLenKey) recvSeq
   let hdrSlice := &io.wire[0...<4]
   let mut hr := hdrSlice.reader
   let pktLen64 := try? Codec.readBE4 (&mut hr)
@@ -707,18 +766,17 @@ public mp def recvStreamBody (io : &mut IoStream) (useAead : Bool) (off64 n64 : 
     return readExact (&mut io.inp) (&mut io.ibuf) (&mut io.wire) off n
 
 /- Open an AEAD-protected packet already staged in `io.aeadBuf[4...<4 + pktLen + 16]`
-(with 4-byte length header in `io.wire[0...<4]`) and decode its payload into `io.pkt`. -/
+(with encrypted 4-byte length in `io.aeadBuf[0...<4]` and decrypted length in `io.wire[0...<4]`)
+and decode its payload into `io.pkt`. -/
 set_option mp.autoProve false in
 public mp def openStreamAead (io : &mut IoStream) (pktLen : usize) (cs : &mut CipherState)
   (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax) requires
   cs.active = true ∧ minPacketBodyLen ≤ pktLen ∧ pktLen ≤ 2028 ensures
-  cs'.active = cs.active ∧ (∀ n, result = ok n → n ≤ sessionPayloadMax) :
+  cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
+  cs.recvSeq.toNat ≤ cs'.recvSeq.toNat ∧
+  (∀ n, result = ok n → n ≤ sessionPayloadMax) :
   Result Unit usize := do
   let seq := try? CipherState.nextRecvSeq (&mut cs)
-  io.aeadBuf[0] := io.wire[0]
-  io.aeadBuf[1] := io.wire[1]
-  io.aeadBuf[2] := io.wire[2]
-  io.aeadBuf[3] := io.wire[3]
   let _ := try? sshAeadOpen (&ck.decKey) seq (&io.aeadBuf[0...<4])
     (&io.aeadBuf[4...<4 + pktLen]) (&io.aeadBuf[4 + pktLen...<4 + pktLen + 16])
     (&mut ptSec) (&mut io.wire[4...<4 + pktLen])
@@ -761,11 +819,12 @@ mp prove openStreamAead by
 and decode its payload into `io.pkt`. -/
 public mp def recvStreamPacket (io : &mut IoStream) (cs : &mut CipherState) (ck : &CipherKeys)
   (ptSec : &mut Arr (Secret UInt8) sessionWireMax) ensures
-  cs'.active = cs.active ∧
+  cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
+  (cs.active = true → cs.recvSeq.toNat ≤ cs'.recvSeq.toNat) ∧
   (∀ n, result = ok n → n ≤ sessionPayloadMax) ∧
     Trace.Always (Trace.Calls (.syscall 0)) events :
   Result Unit usize := do
-  let pktLen64 := try? recvStreamHeader (&mut io)
+  let pktLen64 := try? recvStreamHeader (&mut io) cs.active (&ck.decLenKey) cs.recvSeq
   if pktLen64 < minPacketBodyLen.toUInt64 then
     return err ()
   if pktLen64 > sessionWireBodyMax then
@@ -782,18 +841,21 @@ public mp def readStreamBanner (io : &mut IoStream) (out : &mut Arr UInt8 sessio
   result ≤ sessionBannerMax ∧ Trace.Always (Trace.Calls (.syscall 0)) events : usize :=
   readBannerLine (&mut io.inp) (&mut io.ibuf) (&mut out)
 
-/- Frame `payload` into `io.wire` (when `!cs.active`) or seal it with AEAD into `io.aeadBuf`
-(when `cs.active`), returning the total byte count to write. -/
+/- Frame `payload` into `io.wire` (when `!cs.active`) or seal it with OpenSSH
+`chacha20-poly1305@openssh.com` (dual-key length encryption + BE `seq` + non-zero padding)
+into `io.aeadBuf` (when `cs.active`), returning the total byte count to write. -/
 set_option mp.autoProve false in
 public mp def sealStreamPacket (payload : &[UInt8]) (io : &mut IoStream)
   (cs : &mut CipherState) (ck : &CipherKeys)
   (ptSec : &mut Arr (Secret UInt8) sessionWireMax) requires
   1 ≤ payload.len ∧ payload.len ≤ sessionPayloadMax ensures
-  cs'.active = cs.active ∧ (∀ n, result = ok n → n ≤ sessionWireMax) : Result Unit usize := do
+  cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
+  (cs.active = true → cs.sendSeq.toNat ≤ cs'.sendSeq.toNat) ∧
+  (∀ n, result = ok n → n ≤ sessionWireMax) : Result Unit usize := do
   let padLen := minPadForLen payload.len
   if padLen > 16 then
     return err ()
-  let mut padBuf : Arr UInt8 16 := .replicate _ 0
+  let padBuf : Arr UInt8 16 := .replicate _ 0x5a
   let wireLen := try? encodePacket payload (&padBuf[0...<padLen])
     (&mut io.wire[0...<sessionWireMax])
   if wireLen < 8 || wireLen > sessionWireMax - 16 then
@@ -801,12 +863,14 @@ public mp def sealStreamPacket (payload : &[UInt8]) (io : &mut IoStream)
   if !cs.active then
     return ok wireLen
   let seq := try? CipherState.nextSendSeq (&mut cs)
-  let _ := try? sshAeadSeal (&ck.encKey) seq (&io.wire[0...<4]) (&io.wire[4...<wireLen])
+  let mut lenOut : Arr UInt8 4 := .replicate _ 0
+  sshChaChaCryptLength (&ck.encLenKey) seq (&io.wire[0...<4]) (&mut lenOut)
+  io.aeadBuf[0] := lenOut[0]
+  io.aeadBuf[1] := lenOut[1]
+  io.aeadBuf[2] := lenOut[2]
+  io.aeadBuf[3] := lenOut[3]
+  let _ := try? sshAeadSeal (&ck.encKey) seq (&lenOut[0...<4]) (&io.wire[4...<wireLen])
     (&mut ptSec) (&mut io.aeadBuf[4...<wireLen + 16])
-  io.aeadBuf[0] := io.wire[0]
-  io.aeadBuf[1] := io.wire[1]
-  io.aeadBuf[2] := io.wire[2]
-  io.aeadBuf[3] := io.wire[3]
   return ok (wireLen + 16)
 
 mp prove sealStreamPacket by
@@ -816,7 +880,8 @@ mp prove sealStreamPacket by
   all_goals try have := sizeMax_eq
   all_goals try simp only [sealStreamPacket.Pre, sealStreamPacket.Post,
     minPadForLen.Pre, minPadForLen.Post, encodePacket.Pre,
-    CipherState.nextSendSeq.Pre, CipherState.nextSendSeq.Post, sshAeadSeal.Pre,
+    CipherState.nextSendSeq.Pre, CipherState.nextSendSeq.Post,
+    sshChaChaCryptLength.Pre, sshAeadSeal.Pre,
     sessionWireMax, sessionPayloadMax,
     Slice.len, Slice.toList_ofVector, Vector.length_toList,
     Scalar.toNat_usize, Scalar.bound_usize, decide_eq_true_eq,
@@ -856,7 +921,9 @@ public mp def sendStreamPacket (fd : UInt64) (payload : &[UInt8]) (io : &mut IoS
   (cs : &mut CipherState) (ck : &CipherKeys)
   (ptSec : &mut Arr (Secret UInt8) sessionWireMax) requires
   1 ≤ payload.len ∧ payload.len ≤ sessionPayloadMax ensures
-  cs'.active = cs.active ∧ Trace.Always (Trace.Calls (.syscall 1)) events : Result Unit Unit := do
+  cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
+  (cs.active = true → cs.sendSeq.toNat ≤ cs'.sendSeq.toNat) ∧
+  Trace.Always (Trace.Calls (.syscall 1)) events : Result Unit Unit := do
   let outLen := try? sealStreamPacket payload (&mut io) (&mut cs) (&ck) (&mut ptSec)
   let okWrite := writeStreamWire fd (&io) cs.active outLen.toUInt64
   if !okWrite then
@@ -887,6 +954,8 @@ mp prove sessionFormatBanner by
   · intro n hn
     have := (h_formatBanner.1.1 n hn).1
     omega
+
+set_option mp.constantTime false
 
 /- Format and write the server or client SSH-2.0 banner to `fd`. -/
 public mp def sessionSendBanner (fd : UInt64) (isServer : Bool)
@@ -932,16 +1001,31 @@ private theorem _root_.Millipede.Examples.Ssh.KexAuth.negotiateKex.admits_mp (wi
           | (cases cv.firstFollows <;> decide)
           | (cases sv.firstFollows <;> decide))
 
-/- Negotiate `KEXINIT` payloads `cPkt` and `sPkt`. -/
+/- Negotiate `KEXINIT` payloads `cPkt` and `sPkt`, enforcing strong suite selection
+(`mlkem768x25519-sha256`, `ssh-ed25519`, `chacha20-poly1305@openssh.com`). -/
 set_option mp.autoProve false in
 public mp def sessionNegotiateKex (cPkt sPkt : &[UInt8]) requires
   sessionKexInitMin ≤ cPkt.len ∧ cPkt.len ≤ sessionPayloadMax ∧
     sessionKexInitMin ≤ sPkt.len ∧ sPkt.len ≤ sessionPayloadMax ensures
-  True : Result Unit Unit := do
+  ∀ nk, result = ok nk →
+    nk.kex = .mlkem768x25519 ∧ nk.hostKey = .sshEd25519 ∧
+    nk.c2s.cipher = .chacha20Poly1305 ∧ nk.s2c.cipher = .chacha20Poly1305 :
+  Result Unit NegotiatedKex := do
   let cv := try? parseKexInit cPkt
   let sv := try? parseKexInit sPkt
-  let _ := try? negotiateKex cPkt sPkt (&cv) (&sv)
-  return ok ()
+  let nk := try? negotiateKex cPkt sPkt (&cv) (&sv)
+  match nk.kex with
+  | .mlkem768x25519 =>
+    match nk.hostKey with
+    | .sshEd25519 =>
+      match nk.c2s.cipher with
+      | .chacha20Poly1305 =>
+        match nk.s2c.cipher with
+        | .chacha20Poly1305 => return ok nk
+        | _ => return err ()
+      | _ => return err ()
+    | _ => return err ()
+  | _ => return err ()
 
 mp prove sessionNegotiateKex by
   all_goals try (intro cPkt sPkt; have := Slice.bounded cPkt; have := Slice.bounded sPkt)
@@ -950,42 +1034,37 @@ mp prove sessionNegotiateKex by
   all_goals
     simp_all [sessionNegotiateKex.Pre, sessionNegotiateKex.Post, parseKexInit.Pre,
       parseKexInit.Post, negotiateKex.Pre, Spec.KexInitOk, Spec.OkSpan, Slice.len, sizeMax]
+  all_goals try (intro _ hn; cases hn; done)
   all_goals try omega
+
+/- Encode a 5-byte channel control message (`SSH_MSG_CHANNEL_CLOSE` or `SSH_MSG_CHANNEL_EOF`). -/
+public mp def encodeChannelCtrl (msgType : UInt8) (buf : &mut Arr UInt8 sessionChannelCtrlLen)
+  ensures True : Unit := do
+  let mut w := buf.writer
+  Codec.writeU8 (&mut w) msgType
+  Codec.writeBE4 (&mut w) 0
 
 /- Encode `SSH_MSG_CHANNEL_CLOSE` into `cl`. -/
 public mp def encodeChannelClose (cl : &mut Arr UInt8 sessionChannelCtrlLen) ensures True :
   Unit := do
-  let mut clw := cl.writer
-  Codec.writeU8 (&mut clw) sshMsgChannelClose
-  Codec.writeBE4 (&mut clw) 0
+  encodeChannelCtrl sshMsgChannelClose (&mut cl)
 
 /- Encode `SSH_MSG_CHANNEL_EOF` into `eofBuf`. -/
 public mp def encodeChannelEof (eofBuf : &mut Arr UInt8 sessionChannelCtrlLen) ensures True :
   Unit := do
-  let mut ew := eofBuf.writer
-  Codec.writeU8 (&mut ew) sshMsgChannelEof
-  Codec.writeBE4 (&mut ew) 0
+  encodeChannelCtrl sshMsgChannelEof (&mut eofBuf)
 
 /- Wrap up to 1024 bytes of channel data into `SSH_MSG_CHANNEL_DATA` (94) inside `out`,
 returning the total packet payload length. -/
 public mp def buildChannelData1024 (data : &[UInt8]) (out : &mut Arr UInt8 sessionPayloadMax)
   requires data.len ≤ 1024 ensures result ≤ sessionPayloadMax : usize := do
-  let mut w := out.writer
-  Codec.writeU8 (&mut w) sshMsgChannelData
-  Codec.writeBE4 (&mut w) 0
-  Codec.writeLengthPrefixed (&mut w) data
-  return w.pos
+  return buildChannelDataSlice data (&mut out[0...<sessionPayloadMax])
 
 /- Unwrap an `SSH_MSG_CHANNEL_DATA` (94) packet into `out` (up to 1024 bytes), returning the
 extracted byte count. -/
 public mp def parseChannelData1024 (pkt : &[UInt8]) (out : &mut Arr UInt8 1024) ensures
   (∀ n, result = ok n → n ≤ 1024) : Result Unit usize := do
-  let mut r := pkt.reader
-  let msg := try? Codec.readU8 (&mut r)
-  if msg != sshMsgChannelData then
-    return err ()
-  let _ := try? Codec.readBE4 (&mut r)
-  return Codec.readLengthPrefixed (&mut r) 1024 (&mut out[0...<1024])
+  return parseChannelDataSlice pkt 1024 (&mut out[0...<1024])
 
 /-! ## CLI argument parsing, OpenSSH key-file loading, and TCP socket helpers -/
 
@@ -1203,8 +1282,44 @@ public mp def loadOpenSshEd25519Key (path : &[UInt8]) (raw b64Buf : &mut Arr UIn
   | _ => return err ()
 
 /- Open, bind, and listen on `127.0.0.1:<port>` with `SO_REUSEADDR`. -/
+/-- Trace predicate holding when an event is a raw OS syscall or socket helper (`mp_setsockopt_reuseaddr`,
+`mp_accept`). -/
+@[expose]
+public def IsSyscallEvent (e : Event) : Prop :=
+  (∃ n, e.call.name = .syscall n) ∨
+  e.call.name = .cfn "mp_setsockopt_reuseaddr" ∨
+  e.call.name = .cfn "mp_accept"
+
+@[grind =]
+private theorem trace_always_singleton_eq (P : Event → Prop) (e : Event) :
+    Trace.Always P [e] = P e :=
+  propext ⟨fun h => h e (by simp), fun h x hx => by simp at hx; subst hx; exact h⟩
+
+@[grind ->]
+private theorem isSyscallEvent_of_calls (n : Nat) (w : List Event)
+    (h : Trace.Always (Trace.Calls (.syscall n)) w) :
+    Trace.Always IsSyscallEvent w :=
+  Trace.Always.mono h fun _ he => Or.inl ⟨n, he⟩
+
+@[grind →]
+private theorem isSyscallEvent_of_syscall (n : Nat) (e : Event) (h : e.call.name = .syscall n) :
+    IsSyscallEvent e :=
+  Or.inl ⟨n, h⟩
+
+@[grind →]
+private theorem isSyscallEvent_of_reuseaddr (e : Event)
+    (h : e.call.name = .cfn "mp_setsockopt_reuseaddr") :
+    IsSyscallEvent e :=
+  Or.inr (Or.inl h)
+
+@[grind →]
+private theorem isSyscallEvent_of_accept (e : Event)
+    (h : e.call.name = .cfn "mp_accept") :
+    IsSyscallEvent e :=
+  Or.inr (Or.inr h)
+
 public mp def tcpListen (port : UInt64) requires 1 ≤ port ∧ port < 65536
-  ensures True : Result Unit UInt64 := do
+  ensures Trace.Always IsSyscallEvent events : Result Unit UInt64 := do
   match Sys.trySocket Sys.afInet Sys.sockStream 0 with
   | err _ => return err ()
   | ok fd =>
@@ -1230,7 +1345,8 @@ public mp def tcpListen (port : UInt64) requires 1 ≤ port ∧ port < 65536
         | ok _ => return ok fd
 
 /- Accept one TCP connection on listening socket `lfd`. -/
-public mp def tcpAccept (lfd : UInt64) ensures True : Result Unit UInt64 := do
+public mp def tcpAccept (lfd : UInt64) ensures Trace.Always IsSyscallEvent events :
+  Result Unit UInt64 := do
   let mut peer : Arr UInt8 16 := .replicate _ 0
   match Sys.tryAccept lfd (&mut peer) with
   | err _ => return err ()

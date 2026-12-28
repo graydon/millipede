@@ -5,15 +5,18 @@ public import Millipede.Examples.Ssh.Crypto
 public import Millipede.Examples.Ssh.UserAuthCrypto
 
 /-!
-# End-to-end SSH-2.0 / SFTP v3 server reactor
+# End-to-end SSH-2.0 / SFTP v3 / PTY server reactor
 
-`sshServer` serves the five-stage SSH-2.0 and SFTP v3 session over standard input and output:
-version banner exchange, `KEXINIT` algorithm negotiation, Ed25519 public-key user authentication,
-session channel open and `"sftp"` subsystem request, and SFTP v3 `INIT` / `OPEN` / `CLOSE`.
+`sshServer` serves SSH-2.0 and SFTP v3 / PTY shell & exec sessions over stdio or `--listen` TCP:
+version banner exchange, `KEXINIT` algorithm negotiation (`mlkem768x25519-sha256` with OpenSSH
+`strict-kex`), Ed25519 public-key user authentication, session channel open (`"sftp"` subsystem
+with `--root` `openat2` confinement, or PTY `"shell"`/`"exec"`), and `chacha20-poly1305@openssh.com`
+AEAD framing with dual-key length encryption.
 -/
 
 set_option experimental.vcgen true
 set_option mp.targets "x86_64-linux"
+set_option mp.constantTime true
 
 namespace Millipede.Examples.Ssh.Server
 
@@ -23,6 +26,29 @@ open Millipede.Examples.Ssh.Base64 Millipede.Examples.Ssh.KexAuth
 open Millipede.Examples.Ssh.Channel Millipede.Examples.Ssh.Keys Millipede.Examples.Ssh.Sftp
 open Millipede.Examples.Ssh.Crypto
 open Millipede.Examples.Ssh.Session
+
+/-- Default PTY width in columns when `pty-req` or `window-change` specifies `0`. -/
+public abbrev ptyDefaultCols : UInt64 := 80
+
+/-- Default PTY height in rows when `pty-req` or `window-change` specifies `0`. -/
+public abbrev ptyDefaultRows : UInt64 := 24
+
+/-- Poll timeout in milliseconds for PTY/socket multiplexing. -/
+public abbrev pollTimeoutMs : UInt64 := 50
+
+/-- Trace predicate excluding all filesystem externs (`mp_open`, `mp_open_beneath`, `mp_lstat_path`,
+`mp_mkdirat`, `mp_unlinkat`, `mp_renameat`, `mp_pread`, `mp_pwrite`, `mp_getdents64`). -/
+@[expose]
+public def PreAuthFsSafe (e : Event) : Prop :=
+  e.call.name ≠ .cfn "mp_open" ∧
+  e.call.name ≠ .cfn "mp_open_beneath" ∧
+  e.call.name ≠ .cfn "mp_lstat_path" ∧
+  e.call.name ≠ .cfn "mp_mkdirat" ∧
+  e.call.name ≠ .cfn "mp_unlinkat" ∧
+  e.call.name ≠ .cfn "mp_renameat" ∧
+  e.call.name ≠ .cfn "mp_pread" ∧
+  e.call.name ≠ .cfn "mp_pwrite" ∧
+  e.call.name ≠ .cfn "mp_getdents64"
 
 /-- Immutable server configuration loaded at `serverInit` and frozen thereafter. This is data. -/
 public structure ServerConfig where
@@ -36,20 +62,34 @@ public structure ServerConfig where
   rootPath : Arr UInt8 256
   /-- length of `rootPath` (at most 255) -/
   rootLen : UInt64
+  /-- whether host and authorized user keys were loaded or explicitly enabled via `--test-keys` -/
+  keysLoaded : Bool
+  /-- whether `--test-keys` was passed on the command line -/
+  testKeys : Bool
+  /-- 32-byte Ed25519 host public key (frozen after `serverInit`) -/
+  hostPk : Arr UInt8 32
+  /-- 32-byte authorized client Ed25519 public key (frozen after `serverInit`) -/
+  expectedUserPk : Arr UInt8 32
   deriving Data
 
 public abbrev ServerConfig.Step (_a _b : ServerConfig) : Prop := True
 
 /- Initialize `ServerConfig` (sole mutating operation for frozen config fields). -/
-public mp def ServerConfig.init (cfg : &mut ServerConfig) (tcpMode : Bool) (listenPort : UInt64)
-  (hasRoot : Bool) (rootPath : &Arr UInt8 256) (rootLen : UInt64) requires rootLen ≤ 255
-  ensures cfg'.rootLen ≤ 255 : Unit := do
-  cfg.tcpMode := tcpMode
+public mp def ServerConfig.init (cfg : &mut ServerConfig) (tcpModeByte : UInt8) (listenPort : UInt64)
+  (hasRootByte : UInt8) (rootPath : &Arr UInt8 256) (rootLen : UInt64)
+  (keysMode : UInt8) (hostPk expectedUserPk : &Arr UInt8 32)
+  requires rootLen ≤ 255 ensures cfg'.rootLen ≤ 255 : Unit := do
+  cfg.tcpMode := tcpModeByte != 0
   cfg.listenPort := listenPort
-  cfg.hasRoot := hasRoot
+  cfg.hasRoot := hasRootByte != 0
   for i in 0...<256 do
     cfg.rootPath[i] := rootPath[i]
   cfg.rootLen := rootLen
+  cfg.keysLoaded := keysMode != 0
+  cfg.testKeys := keysMode == 2
+  for i in 0...<32 do
+    cfg.hostPk[i] := hostPk[i]
+    cfg.expectedUserPk[i] := expectedUserPk[i]
 
 mp guard ServerConfig ops [ServerConfig.init] rel ServerConfig.Step
 
@@ -63,74 +103,45 @@ private theorem user_auth_wf_init :
     Spec.UserAuthWf { phase := AuthPhase.ready, attempts := 0, maxAttempts := sessionAuthMaxAttempts, allowNone := false } = True := by
   simp [Spec.UserAuthWf, sessionAuthMaxAttempts]
 
-@[grind ->]
-private theorem trace_always_no_open_of_syscall (n : Nat) (w : List Event)
-    (h : Trace.Always (Trace.Calls (.syscall n)) w) :
-    Trace.Always (fun e => e.call.name ≠ .cfn "mp_open") w :=
-  Trace.Always.mono h fun _ he => by rw [he]; intro hbad; cases hbad
+@[grind =]
+private theorem trace_always_singleton_eq (P : Event → Prop) (e : Event) :
+    Trace.Always P [e] = P e :=
+  propext ⟨fun h => h e (by simp), fun h x hx => by simp at hx; subst hx; exact h⟩
 
-/-- Mutable state of the SSH/SFTP server reactor. This is data. -/
-public structure ServerRoot where
-  /-- frozen server configuration -/
-  cfg : ServerConfig
-  /-- whether the reactor has finished and is ready to exit -/
-  closed : Bool
-  /-- whether the session ended with an error or auth rejection -/
-  failed : Bool
-  /-- current session phase -/
-  phase : SessionPhase
-  /-- transport state and sequence numbers -/
-  transport : TransportSession
-  /-- user authentication state -/
-  auth : UserAuthState
-  /-- SFTP channel state -/
-  chan : Sftp.Channel
-  /-- SFTP open handle table -/
-  handles : Sftp.HandleTable
-  /-- OS file descriptors corresponding to `handles` slots -/
-  handleFds : Arr UInt64 16
-  /-- active SFTP handle slot -/
-  handleSlot : UInt32
-  /-- output file descriptor (`stdoutFd` in stdio mode, accepted socket in TCP mode) -/
-  outFd : UInt64
-  /-- listening socket file descriptor in TCP mode -/
-  listenFd : UInt64
-  /-- buffered input and packet framing buffers -/
-  io : IoStream
-  /-- 256-byte scratch buffer A -/
-  bufA : Arr UInt8 256
-  /-- 256-byte scratch buffer B -/
-  bufB : Arr UInt8 256
-  /-- 256-byte scratch buffer C -/
-  bufC : Arr UInt8 sessionBannerMax
-  /-- 1024-byte SFTP incoming payload buffer -/
-  sftpBuf : Arr UInt8 1024
-  /-- 1024-byte SFTP outgoing payload buffer -/
-  sftpOutBuf : Arr UInt8 1024
-  /-- 4096-byte `/proc/self/cmdline` buffer -/
-  cmdBuf : Arr UInt8 4096
-  /-- 1024-byte key-file scratch buffer A -/
-  keyScratchA : Arr UInt8 1024
-  /-- 1024-byte key-file scratch buffer B -/
-  keyScratchB : Arr UInt8 1024
-  /-- 768-byte Base64-decoded key scratch buffer -/
-  keyScratchBin : Arr UInt8 768
-  /-- 512-byte private key section scratch buffer -/
-  keyScratchPriv : Arr UInt8 512
-  /-- AEAD cipher state (active after `NEWKEYS`) -/
-  cipher : CipherState
-  /-- 32-byte AEAD encryption key bytes (zeroized on close/error) -/
-  encKeyBytes : Arr UInt8 32
-  /-- 32-byte AEAD decryption key bytes (zeroized on close/error) -/
-  decKeyBytes : Arr UInt8 32
+@[grind →]
+private theorem preAuthFsSafe_of_syscall (n : Nat) (e : Event) (h : e.call.name = .syscall n) :
+    PreAuthFsSafe e := by
+  simp [PreAuthFsSafe, h]
+
+@[grind ->]
+private theorem trace_always_preAuthFsSafe_of_syscall (n : Nat) (w : List Event)
+    (h : Trace.Always (Trace.Calls (.syscall n)) w) :
+    Trace.Always PreAuthFsSafe w :=
+  Trace.Always.mono h fun _ he => by simp [Trace.Calls] at he; simp [PreAuthFsSafe, he]
+
+@[grind ->]
+private theorem trace_always_preAuthFsSafe_of_isSyscall (w : List Event)
+    (h : Trace.Always IsSyscallEvent w) :
+    Trace.Always PreAuthFsSafe w :=
+  Trace.Always.mono h fun _ he => by
+    rcases he with ⟨n, hn⟩ | hn | hn <;> simp [PreAuthFsSafe, hn]
+
+/-- Secret server key material and plaintext packet staging buffer (zeroized on close/error). -/
+public structure ServerSecret where
+  /-- 32-byte Ed25519 host secret seed (zeroized on close/error) -/
+  hostSk : Arr (Secret UInt8) 32
+  /-- 4 x 32-byte AEAD + length-encryption keys (zeroized on close/error) -/
+  cipherKeys : CipherKeys
+  /-- plaintext packet staging buffer for AEAD seal/open (zeroized on close/error) -/
+  ptSec : Arr (Secret UInt8) sessionWireMax
+  deriving Data
+
+mp guard ServerSecret
+
+/-- SSH handshake transcript, session identifier, and `strict-kex` negotiation flags. -/
+public structure ServerTranscript where
   /-- 32-byte session identifier `H` -/
   sessionId : Arr UInt8 32
-  /-- 32-byte Ed25519 host secret seed (frozen after `serverInit`) -/
-  hostSk : Arr UInt8 32
-  /-- 32-byte Ed25519 host public key (frozen after `serverInit`) -/
-  hostPk : Arr UInt8 32
-  /-- 32-byte authorized client Ed25519 public key (frozen after `serverInit`) -/
-  expectedUserPk : Arr UInt8 32
   /-- client banner `V_C` (without CR/LF) -/
   vcBuf : Arr UInt8 64
   /-- length of `vcBuf` -/
@@ -147,6 +158,14 @@ public structure ServerRoot where
   isBuf : Arr UInt8 300
   /-- length of `isBuf` -/
   isLen : usize
+  /-- whether OpenSSH `strict-kex` was negotiated -/
+  strictKex : Bool
+  /-- whether client's `first_kex_packet_follows` guess matched -/
+  kexGuessOk : Bool
+  deriving Data
+
+/-- Key-exchange scratch buffers (public wire/transcript staging). -/
+public structure ServerKexBufs where
   /-- ML-KEM-768 encapsulation key scratch -/
   ekBuf : Arr UInt8 1184
   /-- ML-KEM-768 ciphertext scratch -/
@@ -159,10 +178,50 @@ public structure ServerRoot where
   kexOutBuf : Arr UInt8 1920
   /-- 3360-byte scratch backing exchange hash transcript -/
   trPub : Arr UInt8 3360
-  /-- user-auth signature input scratch -/
-  signDataBuf : Arr UInt8 512
   /-- CSPRNG scratch buffer -/
   randBuf : Arr UInt8 96
+  deriving Data
+
+/-- General-purpose command-line, key-parsing, and framing scratch buffers. -/
+public structure ServerScratchBufs where
+  /-- 256-byte scratch buffer A -/
+  bufA : Arr UInt8 256
+  /-- 256-byte scratch buffer B -/
+  bufB : Arr UInt8 256
+  /-- 256-byte scratch buffer C -/
+  bufC : Arr UInt8 sessionBannerMax
+  /-- 4096-byte `/proc/self/cmdline` buffer -/
+  cmdBuf : Arr UInt8 4096
+  /-- 1024-byte key-file scratch buffer A -/
+  keyScratchA : Arr UInt8 1024
+  /-- 1024-byte key-file scratch buffer B -/
+  keyScratchB : Arr UInt8 1024
+  /-- 768-byte Base64-decoded key scratch buffer -/
+  keyScratchBin : Arr UInt8 768
+  /-- 512-byte private key section scratch buffer -/
+  keyScratchPriv : Arr UInt8 512
+  /-- user-auth signature input scratch -/
+  signDataBuf : Arr UInt8 512
+  deriving Data
+
+/-- Jailed SFTP handle table, OS file descriptors, root directory fd, and SFTP packet buffers. -/
+public structure ServerSftpState where
+  /-- SFTP open handle table -/
+  handles : Sftp.HandleTable
+  /-- OS file descriptors corresponding to `handles` slots -/
+  handleFds : Arr UInt64 16
+  /-- active SFTP handle slot -/
+  handleSlot : UInt32
+  /-- opened `--root` directory fd for `tryOpenBeneath` confinement -/
+  rootFd : UInt64
+  /-- 1024-byte SFTP incoming payload buffer -/
+  sftpBuf : Arr UInt8 1024
+  /-- 1024-byte SFTP outgoing payload buffer -/
+  sftpOutBuf : Arr UInt8 1024
+  deriving Data
+
+/-- PTY/shell/exec channel state and multiplexing buffers. -/
+public structure ServerPtyState where
   /-- whether a PTY master descriptor is currently open -/
   ptyOpen : Bool
   /-- PTY master file descriptor -/
@@ -191,6 +250,44 @@ public structure ServerRoot where
   localEof : Bool
   deriving Data
 
+/-- Mutable state of the SSH/SFTP server reactor. This is data. -/
+public structure ServerRoot where
+  /-- frozen server configuration -/
+  cfg : ServerConfig
+  /-- whether the reactor has finished and is ready to exit -/
+  closed : Bool
+  /-- whether the session ended with an error or auth rejection -/
+  failed : Bool
+  /-- current session phase -/
+  phase : SessionPhase
+  /-- transport state and sequence numbers -/
+  transport : TransportSession
+  /-- user authentication state -/
+  auth : UserAuthState
+  /-- SFTP channel state -/
+  chan : Sftp.Channel
+  /-- AEAD cipher state (active after `NEWKEYS`) -/
+  cipher : CipherState
+  /-- output file descriptor (`stdoutFd` in stdio mode, accepted socket in TCP mode) -/
+  outFd : UInt64
+  /-- listening socket file descriptor in TCP mode -/
+  listenFd : UInt64
+  /-- buffered input and packet framing buffers -/
+  io : IoStream
+  /-- secret key material and plaintext staging buffer -/
+  sec : ServerSecret
+  /-- handshake transcript and strict-kex flags -/
+  tr : ServerTranscript
+  /-- key-exchange scratch buffers -/
+  kex : ServerKexBufs
+  /-- command-line and framing scratch buffers -/
+  scratch : ServerScratchBufs
+  /-- jailed SFTP handle and directory-fd state -/
+  sftp : ServerSftpState
+  /-- PTY shell/exec state -/
+  pty : ServerPtyState
+  deriving Data
+
 mp guard ServerRoot
 
 /-- Coupled invariant relating `ServerRoot.phase` to `transport.state`, `auth.phase`, `chan`,
@@ -200,12 +297,12 @@ public abbrev ServerRoot.Inv (r : ServerRoot) : Prop :=
   0 < r.auth.maxAttempts ∧
   Sftp.Channel.Wf r.chan ∧
   r.cfg.rootLen ≤ 255 ∧
-  r.vcLen ≤ 64 ∧
-  r.vsLen ≤ 64 ∧
-  r.icLen ≤ 300 ∧
-  r.isLen ≤ 300 ∧
-  r.ptyCmdLen ≤ 256 ∧
-  (r.ptyOpen = true → r.phase = .shellActive) ∧
+  r.tr.vcLen ≤ 64 ∧
+  r.tr.vsLen ≤ 64 ∧
+  r.tr.icLen ≤ 300 ∧
+  r.tr.isLen ≤ 300 ∧
+  r.pty.ptyCmdLen ≤ 256 ∧
+  (r.pty.ptyOpen = true → r.phase = .shellActive) ∧
   (r.phase = .init → r.transport.state = .init ∧ r.cipher.active = false) ∧
   (r.phase = .bannerExchanged → r.transport.state = .bannerSent ∧ r.cipher.active = false) ∧
   (r.phase = .userAuth → r.transport.state = .userAuth ∧ r.cipher.active = true) ∧
@@ -215,28 +312,55 @@ public abbrev ServerRoot.Inv (r : ServerRoot) : Prop :=
   (r.phase.rank ≥ SessionPhase.sftpReady.rank ∧ r.phase ≠ .rejected ∧ r.phase ≠ .closed →
     r.chan.phase.toNat ≥ 2)
 
-/- Zeroize a 32-byte key buffer on close or error. -/
-public mp def zeroizeBytes32 (buf : &mut Arr UInt8 32) : Unit := do
+/- Zeroize a 32-byte `Secret UInt8` buffer. -/
+public mp def zeroizeSec32 (buf : &mut Arr (Secret UInt8) 32) : Unit := do
   for i in 0...<32 do
     buf[i] := 0
 
-/- Send a packet through `Session.sendStreamPacket` using widened `CipherKeys`. -/
+/- Zeroize 32 bytes at `off` in a `sessionWireMax` `Secret UInt8` buffer. -/
+set_option mp.autoProve false in
+mp def zeroizeSecretWire32At (buf : &mut Arr (Secret UInt8) sessionWireMax) (off : usize)
+  requires off + 32 ≤ sessionWireMax : Unit := do
+  for j in 0...<32 invariant _ _ => True do
+    buf[off + j] := 0
+
+mp prove zeroizeSecretWire32At by
+  mp_vcgen
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals simp_all [zeroizeSecretWire32At.Pre, sizeMax_eq]
+  all_goals first | trivial | omega
+
+/- Zeroize a `Secret UInt8` wire buffer on close or error. -/
+set_option mp.autoProve false in
+public mp def zeroizeSecretWire (buf : &mut Arr (Secret UInt8) sessionWireMax)
+  ensures True : Unit := do
+  for c in 0...<64 invariant _ _ => True do
+    let base := c * 32
+    zeroizeSecretWire32At (&mut buf) base
+
+mp prove zeroizeSecretWire by
+  mp_vcgen
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals simp_all [zeroizeSecretWire.Pre, zeroizeSecretWire.Post, zeroizeSecretWire32At.Pre, sizeMax_eq]
+  all_goals first | trivial | omega
+
+/- Send a packet through `Session.sendStreamPacket` using `CipherKeys` and `ptSec`. -/
 public mp def serverSendPkt (outFd : UInt64) (payload : &[UInt8]) (io : &mut IoStream)
-  (cs : &mut CipherState) (encBytes decBytes : &Arr UInt8 32) requires
+  (cs : &mut CipherState) (ck : &CipherKeys)
+  (ptSec : &mut Arr (Secret UInt8) sessionWireMax) requires
   1 ≤ payload.len ∧ payload.len ≤ sessionPayloadMax ensures
-  cs'.active = cs.active ∧ Trace.Always (Trace.Calls (.syscall 1)) events : Result Unit Unit := do
-  let ck := CipherKeys.fromBytes (&encBytes) (&decBytes)
-  let mut ptSec : Arr (Secret UInt8) sessionWireMax := io.wire
+  cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
+  (cs.active = true → cs.sendSeq.toNat ≤ cs'.sendSeq.toNat) ∧
+  Trace.Always (Trace.Calls (.syscall 1)) events : Result Unit Unit := do
   return sendStreamPacket outFd payload (&mut io) (&mut cs) (&ck) (&mut ptSec)
 
-/- Receive a packet through `Session.recvStreamPacket` using widened `CipherKeys`. -/
+/- Receive a packet through `Session.recvStreamPacket` using `CipherKeys` and `ptSec`. -/
 public mp def serverRecvPkt (io : &mut IoStream) (cs : &mut CipherState)
-  (encBytes decBytes : &Arr UInt8 32) ensures
-  cs'.active = cs.active ∧ (∀ n, result = ok n → n ≤ sessionPayloadMax) ∧
-    Trace.Always (Trace.Calls (.syscall 0)) events :
-  Result Unit usize := do
-  let ck := CipherKeys.fromBytes (&encBytes) (&decBytes)
-  let mut ptSec : Arr (Secret UInt8) sessionWireMax := io.wire
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax) ensures
+  cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
+  (cs.active = true → cs.recvSeq.toNat ≤ cs'.recvSeq.toNat) ∧
+  (∀ n, result = ok n → n ≤ sessionPayloadMax) ∧
+  Trace.Always (Trace.Calls (.syscall 0)) events : Result Unit usize := do
   return recvStreamPacket (&mut io) (&mut cs) (&ck) (&mut ptSec)
 
 /- Copy banner bytes up to CR/LF/NUL (max 64 bytes) into `dst`. -/
@@ -271,17 +395,52 @@ public mp def copyU8Arr300 (src : &[UInt8]) (dst : &mut Arr UInt8 300) requires
       i := idx + 1
   return i
 
+/- Check whether `hay` contains `needle` as a contiguous subslice. -/
+public mp def sliceContains (hay needle : &[UInt8]) requires
+  hay.len ≤ 2048 ∧ needle.len ≤ 64 ensures True : Bool := do
+  if needle.len == 0 then
+    return true
+  if hay.len < needle.len then
+    return false
+  let mut found := false
+  let limit := hay.len - needle.len + 1
+  for i in 0...<2048 invariant _ _ => True do
+    if !found && i < limit then
+      if sliceEq (&hay[i...<i + needle.len]) needle then
+        found := true
+  return found
+
+/- Check whether a `KEXINIT` payload advertises `tok` in its `kex_algorithms` namelist. -/
+public mp def kexInitHasToken (pkt tok : &[UInt8]) requires
+  tok.len ≤ 64 ∧ pkt.len ≤ sessionPayloadMax ensures True : Bool := do
+  if pkt.len < sessionKexInitMin then
+    return false
+  let mut r := pkt.reader
+  match Codec.readU8 (&mut r) with
+  | err _ => return false
+  | ok _ =>
+    for _ in 0...<16 invariant _ _ => True do
+      match Codec.readU8 (&mut r) with
+      | ok _ => let _ := 0
+      | err _ => return false
+    match Codec.readBE4 (&mut r) with
+    | err _ => return false
+    | ok klen =>
+      let rem := r.restSlice
+      if klen > 1024 || klen.toUsize > rem.len then
+        return false
+      return sliceContains (&rem[0...<klen.toUsize]) tok
+
 /- Read `len` random bytes into `randBuf[0...<len]` via `getRandom`. -/
 public mp def readRandomBytes (randBuf : &mut Arr UInt8 96) (len : usize) requires len ≤ 96
-  ensures Trace.Always (fun e => e.call.name ≠ .cfn "mp_open") events :
-  Bool := do
+  ensures Trace.Always PreAuthFsSafe events : Bool := do
   return getRandom (&mut randBuf[0...<len]) 0 == len.toInt64
 
 /- Read 16 random bytes via `readRandomBytes` and unpack four 32-bit cookie words. -/
 public mp def getRandomCookie (randBuf : &mut Arr UInt8 96) (c0 c1 c2 c3 : &mut UInt64)
   requires c0 < 4294967296 ∧ c1 < 4294967296 ∧ c2 < 4294967296 ∧ c3 < 4294967296
   ensures c0' < 4294967296 ∧ c1' < 4294967296 ∧ c2' < 4294967296 ∧ c3' < 4294967296 ∧
-    Trace.Always (fun e => e.call.name ≠ .cfn "mp_open") events :
+    Trace.Always PreAuthFsSafe events :
   Result Unit Unit := do
   if !readRandomBytes (&mut randBuf) 16 then
     return err ()
@@ -303,50 +462,52 @@ public mp def getRandomCookie (randBuf : &mut Arr UInt8 96) (c0 c1 c2 c3 : &mut 
 
 /- Stage 1: exchange SSH-2.0 banners, record `V_S` and `V_C`, and step transport. -/
 public mp def serverStageBanner (r : &mut ServerRoot)
-  requires r.transport.state = .init ∧ r.vcLen ≤ 64 ∧ r.vsLen ≤ 64 ∧
-    r.icLen ≤ 300 ∧ r.isLen ≤ 300 ensures
-  r'.vcLen ≤ 64 ∧ r'.vsLen ≤ 64 ∧ r'.icLen = r.icLen ∧ r'.isLen = r.isLen ∧
+  requires r.transport.state = .init ∧ r.tr.vcLen ≤ 64 ∧ r.tr.vsLen ≤ 64 ∧
+    r.tr.icLen ≤ 300 ∧ r.tr.isLen ≤ 300 ensures
+  r'.tr.vcLen ≤ 64 ∧ r'.tr.vsLen ≤ 64 ∧ r'.tr.icLen = r.tr.icLen ∧ r'.tr.isLen = r.tr.isLen ∧
   r'.phase = r.phase ∧ r'.auth = r.auth ∧ r'.chan = r.chan ∧ r'.cfg = r.cfg ∧
-  r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen ∧
-  r'.cipher.active = r.cipher.active ∧ r'.cfg = r.cfg ∧
-  Trace.Always (fun e => e.call.name ≠ .cfn "mp_open") events ∧
+  r'.pty.ptyCmdLen = r.pty.ptyCmdLen ∧ r'.pty.ptyOpen = r.pty.ptyOpen ∧
+  r'.cipher.active = r.cipher.active ∧
+  Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.transport.state = .bannerSent) : Result Unit Unit := do
-  try? sessionSendBanner r.outFd true (&mut r.bufB)
-  r.vsLen := extractBannerId (&r.bufB) (&mut r.vsBuf)
-  try? sessionReadBanner (&mut r.io) (&mut r.bufA)
-  r.vcLen := extractBannerId (&r.bufA) (&mut r.vcBuf)
+  try? sessionSendBanner r.outFd true (&mut r.scratch.bufB)
+  r.tr.vsLen := extractBannerId (&r.scratch.bufB) (&mut r.tr.vsBuf)
+  try? sessionReadBanner (&mut r.io) (&mut r.scratch.bufA)
+  r.tr.vcLen := extractBannerId (&r.scratch.bufA) (&mut r.tr.vcBuf)
   let _ := try? stepSession (&mut r.transport) true 0
   match r.transport.state with
   | .bannerSent => return ok ()
   | _ => return err ()
 
 /- Send server `KEXINIT` with random cookie, receive client `KEXINIT`, record `I_S`/`I_C`,
-and negotiate algorithms. -/
+and negotiate algorithms (including OpenSSH `strict-kex` and `first_kex_packet_follows`). -/
 public mp def serverExchangeKexInit (r : &mut ServerRoot) requires
   r.transport.state = .bannerSent ∧ r.cipher.active = false ∧
-  r.vcLen ≤ 64 ∧ r.vsLen ≤ 64 ∧ r.icLen ≤ 300 ∧ r.isLen ≤ 300 ensures
-  r'.vcLen = r.vcLen ∧ r'.vsLen = r.vsLen ∧ r'.icLen ≤ 300 ∧ r'.isLen ≤ 300 ∧
+  r.tr.vcLen ≤ 64 ∧ r.tr.vsLen ≤ 64 ∧ r.tr.icLen ≤ 300 ∧ r.tr.isLen ≤ 300 ensures
+  r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧ r'.tr.icLen ≤ 300 ∧ r'.tr.isLen ≤ 300 ∧
   r'.phase = r.phase ∧ r'.cipher.active = r.cipher.active ∧ r'.auth = r.auth ∧ r'.chan = r.chan ∧
-  r'.encKeyBytes = r.encKeyBytes ∧ r'.decKeyBytes = r.decKeyBytes ∧ r'.hostPk = r.hostPk ∧ r'.cfg = r.cfg ∧
-  r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen ∧
-  Trace.Always (fun e => e.call.name ≠ .cfn "mp_open") events ∧
+  r'.sec.hostSk = r.sec.hostSk ∧ r'.cfg = r.cfg ∧
+  r'.pty.ptyCmdLen = r.pty.ptyCmdLen ∧ r'.pty.ptyOpen = r.pty.ptyOpen ∧
+  Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.transport.state = .kexInit) : Result Unit Unit := do
   let mut c0 : UInt64 := 0
   let mut c1 : UInt64 := 0
   let mut c2 : UInt64 := 0
   let mut c3 : UInt64 := 0
-  try? getRandomCookie (&mut r.randBuf) (&mut c0) (&mut c1) (&mut c2) (&mut c3)
-  let sLen := buildKexInitPayload c0 c1 c2 c3 (&mut r.bufA)
+  try? getRandomCookie (&mut r.kex.randBuf) (&mut c0) (&mut c1) (&mut c2) (&mut c3)
+  let sLen := buildKexInitPayloadParty true c0 c1 c2 c3 (&mut r.scratch.bufA)
   if sLen < sessionKexInitMin then return err ()
   if sLen > sessionBannerMax then return err ()
-  r.isLen := copyU8Arr300 (&r.bufA[0...<sLen]) (&mut r.isBuf)
-  try? serverSendPkt r.outFd (&r.bufA[0...<sLen]) (&mut r.io) (&mut r.cipher)
-    (&r.encKeyBytes) (&r.decKeyBytes)
-  let cLen := try? serverRecvPkt (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
+  r.tr.isLen := copyU8Arr300 (&r.scratch.bufA[0...<sLen]) (&mut r.tr.isBuf)
+  try? serverSendPkt r.outFd (&r.scratch.bufA[0...<sLen]) (&mut r.io) (&mut r.cipher)
+    (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+  let cLen := try? serverRecvPkt (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
   if cLen < sessionKexInitMin then return err ()
   if cLen > 300 then return err ()
-  r.icLen := copyU8Arr300 (&r.io.pkt[0...<cLen]) (&mut r.icBuf)
-  try? sessionNegotiateKex (&r.io.pkt[0...<cLen]) (&r.bufA[0...<sLen])
+  r.tr.icLen := copyU8Arr300 (&r.io.pkt[0...<cLen]) (&mut r.tr.icBuf)
+  let nk := try? sessionNegotiateKex (&r.io.pkt[0...<cLen]) (&r.scratch.bufA[0...<sLen])
+  r.tr.kexGuessOk := nk.guessOk
+  r.tr.strictKex := kexInitHasToken (&r.io.pkt[0...<cLen]) (&"kex-strict-c-v00@openssh.com")
   let _ := try? stepSession (&mut r.transport) false KexAuth.msgKexInit
   match r.transport.state with
   | .kexInit => return ok ()
@@ -357,77 +518,160 @@ public mp def copyRand64 (randBuf : &Arr UInt8 96) (rand64 : &mut Arr UInt8 64) 
   for i in 0...<64 do
     rand64[i] := randBuf[i]
 
-/- Run `mlkem768x25519-sha256` KEX exchange and derive directional AEAD key bytes. -/
+/- Receive `KEXDH_INIT` (skipping one misguessed packet first if `!r.tr.kexGuessOk`). -/
+public mp def serverRecvKexDhInit (r : &mut ServerRoot) requires
+  r.cipher.active = false ensures
+  r'.tr = r.tr ∧ r'.phase = r.phase ∧ r'.cipher.active = false ∧
+  r'.auth = r.auth ∧ r'.chan = r.chan ∧ r'.cfg = r.cfg ∧
+  r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty ∧
+  (∀ n, result = ok n → n ≤ sessionPayloadMax) ∧
+  Trace.Always PreAuthFsSafe events : Result Unit usize := do
+  if !r.tr.kexGuessOk then
+    let _ := try? serverRecvPkt (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+    return serverRecvPkt (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+  else
+    return serverRecvPkt (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+
+/- Run `mlkem768x25519-sha256` KEX exchange and derive directional AEAD + length-encryption keys. -/
 public mp def serverKexExchange (r : &mut ServerRoot) requires
   r.transport.state = .kexInit ∧ r.cipher.active = false ∧
-  r.vcLen ≤ 64 ∧ r.vsLen ≤ 64 ∧ r.icLen ≤ 300 ∧ r.isLen ≤ 300 ensures
-  r'.vcLen = r.vcLen ∧ r'.vsLen = r.vsLen ∧ r'.icLen = r.icLen ∧ r'.isLen = r.isLen ∧ r'.phase = r.phase ∧
-  r'.phase = r.phase ∧ r'.cipher.active = false ∧ r'.auth = r.auth ∧ r'.chan = r.chan ∧ r'.cfg = r.cfg ∧
-  r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen ∧
-  Trace.Always (fun e => e.call.name ≠ .cfn "mp_open") events ∧
+  r.tr.vcLen ≤ 64 ∧ r.tr.vsLen ≤ 64 ∧ r.tr.icLen ≤ 300 ∧ r.tr.isLen ≤ 300 ensures
+  r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧ r'.tr.icLen = r.tr.icLen ∧
+  r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧ r'.cipher.active = false ∧
+  r'.auth = r.auth ∧ r'.chan = r.chan ∧ r'.cfg = r.cfg ∧
+  r'.sec.hostSk = r.sec.hostSk ∧
+  r'.pty.ptyCmdLen = r.pty.ptyCmdLen ∧ r'.pty.ptyOpen = r.pty.ptyOpen ∧
+  Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.transport.state = .kexExchange) : Result Unit Unit := do
-  let klen := try? serverRecvPkt (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
+  let klen := try? serverRecvKexDhInit (&mut r)
   if klen < 1 then return err ()
   if klen > sessionPayloadMax then return err ()
   if r.io.pkt[0] != msgKexDhInit then return err ()
   let _ := try? stepSession (&mut r.transport) false msgKexDhInit
-  if !readRandomBytes (&mut r.randBuf) 64 then
+  if !readRandomBytes (&mut r.kex.randBuf) 64 then
     return err ()
   let mut rand64 : Arr UInt8 64 := .replicate _ 0
-  copyRand64 (&r.randBuf) (&mut rand64)
-  let mut hostSkSec : Arr (Secret UInt8) 32 := r.hostSk
-  let mut trBuf : Arr (Secret UInt8) 3360 := r.trPub
+  copyRand64 (&r.kex.randBuf) (&mut rand64)
+  let mut trBuf : Arr (Secret UInt8) 3360 := r.kex.trPub
   let mut encSec : Arr (Secret UInt8) 32 := .replicate _ 0
   let mut decSec : Arr (Secret UInt8) 32 := .replicate _ 0
-  let rlen := try? serverKexRespond (&r.vcBuf[0...<r.vcLen]) (&r.vsBuf[0...<r.vsLen])
-    (&r.icBuf[0...<r.icLen]) (&r.isBuf[0...<r.isLen]) (&hostSkSec) (&r.hostPk)
-    (&r.io.pkt[0...<klen]) (&rand64) (&mut r.ekBuf) (&mut r.ctBuf) (&mut r.qcBuf) (&mut r.qsBuf)
-    (&mut trBuf) (&mut r.kexOutBuf) (&mut encSec) (&mut decSec) (&mut r.sessionId)
-  if rlen < 1 then return err ()
-  if rlen > sessionPayloadMax then return err ()
-  try? serverSendPkt r.outFd (&r.kexOutBuf[0...<rlen]) (&mut r.io) (&mut r.cipher)
-    (&r.encKeyBytes) (&r.decKeyBytes)
-  releaseArr32 (&encSec) (&mut r.encKeyBytes)
-  releaseArr32 (&decSec) (&mut r.decKeyBytes)
+  let mut encLenSec : Arr (Secret UInt8) 32 := .replicate _ 0
+  let mut decLenSec : Arr (Secret UInt8) 32 := .replicate _ 0
+  let rlen := try? serverKexRespond (&r.tr.vcBuf[0...<r.tr.vcLen]) (&r.tr.vsBuf[0...<r.tr.vsLen])
+    (&r.tr.icBuf[0...<r.tr.icLen]) (&r.tr.isBuf[0...<r.tr.isLen]) (&r.sec.hostSk) (&r.cfg.hostPk)
+    (&r.io.pkt[0...<klen]) (&rand64) (&mut r.kex.ekBuf) (&mut r.kex.ctBuf) (&mut r.kex.qcBuf)
+    (&mut r.kex.qsBuf) (&mut trBuf) (&mut r.kex.kexOutBuf)
+    (&mut encSec) (&mut decSec) (&mut encLenSec) (&mut decLenSec) (&mut r.tr.sessionId)
+  if rlen < 1 || rlen > sessionPayloadMax then
+    zeroizeSec32 (&mut encSec)
+    zeroizeSec32 (&mut decSec)
+    zeroizeSec32 (&mut encLenSec)
+    zeroizeSec32 (&mut decLenSec)
+    return err ()
+  match serverSendPkt r.outFd (&r.kex.kexOutBuf[0...<rlen]) (&mut r.io) (&mut r.cipher)
+      (&r.sec.cipherKeys) (&mut r.sec.ptSec) with
+  | err _ =>
+    zeroizeSec32 (&mut encSec)
+    zeroizeSec32 (&mut decSec)
+    zeroizeSec32 (&mut encLenSec)
+    zeroizeSec32 (&mut decLenSec)
+    return err ()
+  | ok _ =>
+    CipherKeys.install (&mut r.sec.cipherKeys) (&encSec) (&decSec) (&encLenSec) (&decLenSec)
+    zeroizeSec32 (&mut encSec)
+    zeroizeSec32 (&mut decSec)
+    zeroizeSec32 (&mut encLenSec)
+    zeroizeSec32 (&mut decLenSec)
+    match r.transport.state with
+    | .kexExchange => return ok ()
+    | _ => return err ()
+
+/- Exchange `SSH_MSG_NEWKEYS` and install AEAD keys. -/
+public mp def serverExchangeNewKeys (r : &mut ServerRoot) requires
+  r.transport.state = .kexExchange ∧ r.cipher.active = false ∧
+  r.tr.vcLen ≤ 64 ∧ r.tr.vsLen ≤ 64 ∧ r.tr.icLen ≤ 300 ∧ r.tr.isLen ≤ 300 ensures
+  r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧ r'.tr.icLen = r.tr.icLen ∧
+  r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧ r'.auth = r.auth ∧ r'.chan = r.chan ∧
+  r'.cfg = r.cfg ∧ r'.sec.hostSk = r.sec.hostSk ∧
+  r'.pty.ptyCmdLen = r.pty.ptyCmdLen ∧ r'.pty.ptyOpen = r.pty.ptyOpen ∧
+  Trace.Always PreAuthFsSafe events ∧
+  (result = ok () → r'.transport.state = .newKeys ∧ r'.cipher.active = true) :
+  Result Unit Unit := do
+  let nlen := try? serverRecvPkt (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+  if nlen < 1 then return err ()
+  if nlen > sessionPayloadMax then return err ()
+  if r.io.pkt[0] != msgNewKeys then return err ()
+  r.scratch.bufB[0] := msgNewKeys
+  try? serverSendPkt r.outFd (&r.scratch.bufB[0...<1]) (&mut r.io) (&mut r.cipher)
+    (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+  let _ := try? stepSession (&mut r.transport) false msgNewKeys
+  try? CipherState.install (&mut r.cipher)
   match r.transport.state with
-  | .kexExchange => return ok ()
+  | .newKeys => return ok ()
+  | _ => return err ()
+
+/- Encode `SSH_MSG_SERVICE_ACCEPT` for `"ssh-userauth"` into `bufB`. -/
+public mp def encodeServiceAcceptBuf (bufB : &mut Arr UInt8 sessionBannerMax) ensures
+  result ≤ sessionBannerMax : usize := do
+  let mut aw := bufB.writer
+  Codec.writeU8 (&mut aw) 6
+  Codec.writeLengthPrefixed (&mut aw) (&"ssh-userauth")
+  return aw.pos
+
+/- Check that `pkt[1...<slen]` is the length-prefixed string `"ssh-userauth"`. -/
+public mp def isServiceReqUserauth (pkt : &[UInt8]) (slen : usize)
+  (bufA : &mut Arr UInt8 256) requires 1 ≤ slen ∧ slen ≤ pkt.len ensures True : Bool := do
+  let srSlice := &pkt[1...<slen]
+  let mut sr := srSlice.reader
+  match Codec.readLengthPrefixed (&mut sr) 64 (&mut bufA[0...<64]) with
+  | err _ => return false
+  | ok svcLen =>
+    if svcLen != 12 then return false
+    let svcSlice := &bufA[0...<12]
+    let mut svcr := svcSlice.reader
+    return Codec.readerEq (&mut svcr) (&"ssh-userauth")
+
+/- Exchange `SSH_MSG_SERVICE_REQUEST` / `SSH_MSG_SERVICE_ACCEPT` (`"ssh-userauth"`) under AEAD. -/
+public mp def serverExchangeServiceReq (r : &mut ServerRoot) requires
+  r.transport.state = .newKeys ∧ r.cipher.active = true ∧
+  r.tr.vcLen ≤ 64 ∧ r.tr.vsLen ≤ 64 ∧ r.tr.icLen ≤ 300 ∧ r.tr.isLen ≤ 300 ensures
+  r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧ r'.tr.icLen = r.tr.icLen ∧
+  r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧ r'.auth = r.auth ∧ r'.chan = r.chan ∧
+  r'.cfg = r.cfg ∧ r'.sec.hostSk = r.sec.hostSk ∧
+  r'.pty.ptyCmdLen = r.pty.ptyCmdLen ∧ r'.pty.ptyOpen = r.pty.ptyOpen ∧
+  Trace.Always PreAuthFsSafe events ∧
+  (result = ok () → r'.transport.state = .userAuth ∧ r'.cipher.active = true) :
+  Result Unit Unit := do
+  let slen := try? serverRecvPkt (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+  if slen < 1 then return err ()
+  if slen > sessionPayloadMax then return err ()
+  if r.io.pkt[0] != msgServiceRequest then return err ()
+  if !isServiceReqUserauth (&r.io.pkt) slen (&mut r.scratch.bufA) then return err ()
+  let _ := try? stepSession (&mut r.transport) false msgServiceRequest
+  let alen := encodeServiceAcceptBuf (&mut r.scratch.bufB)
+  if alen < 1 || alen > sessionBannerMax then return err ()
+  try? serverSendPkt r.outFd (&r.scratch.bufB[0...<alen]) (&mut r.io) (&mut r.cipher)
+    (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+  match r.transport.state with
+  | .userAuth => return ok ()
   | _ => return err ()
 
 /- Stage 2: exchange `KEXINIT`, run `mlkem768x25519-sha256` KEX, install AEAD keys on `NEWKEYS`,
-and exchange `SSH_MSG_SERVICE_REQUEST` / `SSH_MSG_SERVICE_ACCEPT` under AEAD. -/
+and exchange `SSH_MSG_SERVICE_REQUEST` / `SSH_MSG_SERVICE_ACCEPT` (`"ssh-userauth"`) under AEAD. -/
 public mp def serverStageKex (r : &mut ServerRoot) requires
   r.transport.state = .bannerSent ∧ r.cipher.active = false ∧
-  r.vcLen ≤ 64 ∧ r.vsLen ≤ 64 ∧ r.icLen ≤ 300 ∧ r.isLen ≤ 300 ensures
-  r'.vcLen ≤ 64 ∧ r'.vsLen ≤ 64 ∧ r'.icLen ≤ 300 ∧ r'.isLen ≤ 300 ∧
+  r.tr.vcLen ≤ 64 ∧ r.tr.vsLen ≤ 64 ∧ r.tr.icLen ≤ 300 ∧ r.tr.isLen ≤ 300 ensures
+  r'.tr.vcLen ≤ 64 ∧ r'.tr.vsLen ≤ 64 ∧ r'.tr.icLen ≤ 300 ∧ r'.tr.isLen ≤ 300 ∧
   r'.phase = r.phase ∧ r'.auth = r.auth ∧ r'.chan = r.chan ∧ r'.cfg = r.cfg ∧
-  r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen ∧
-  Trace.Always (fun e => e.call.name ≠ .cfn "mp_open") events ∧
+  r'.sec.hostSk = r.sec.hostSk ∧
+  r'.pty.ptyCmdLen = r.pty.ptyCmdLen ∧ r'.pty.ptyOpen = r.pty.ptyOpen ∧
+  Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.transport.state = .userAuth ∧ r'.cipher.active = true) :
   Result Unit Unit := do
   try? serverExchangeKexInit (&mut r)
   try? serverKexExchange (&mut r)
-  let nlen := try? serverRecvPkt (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-  if nlen < 1 then return err ()
-  if nlen > sessionPayloadMax then return err ()
-  if r.io.pkt[0] != msgNewKeys then return err ()
-  r.bufB[0] := msgNewKeys
-  r.bufB[1] := 0
-  try? serverSendPkt r.outFd (&r.bufB[0...<2]) (&mut r.io) (&mut r.cipher)
-    (&r.encKeyBytes) (&r.decKeyBytes)
-  let _ := try? stepSession (&mut r.transport) false msgNewKeys
-  try? CipherState.install (&mut r.cipher)
-  let slen := try? serverRecvPkt (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-  if slen < 1 then return err ()
-  if slen > sessionPayloadMax then return err ()
-  if r.io.pkt[0] != msgServiceRequest then return err ()
-  let _ := try? stepSession (&mut r.transport) false msgServiceRequest
-  r.bufB[0] := 6
-  r.bufB[1] := 0
-  try? serverSendPkt r.outFd (&r.bufB[0...<2]) (&mut r.io) (&mut r.cipher)
-    (&r.encKeyBytes) (&r.decKeyBytes)
-  match r.transport.state with
-  | .userAuth => return ok ()
-  | _ => return err ()
+  try? serverExchangeNewKeys (&mut r)
+  return serverExchangeServiceReq (&mut r)
 
 /- Encode `SSH_MSG_USERAUTH_FAILURE` into `bufB`. -/
 public mp def encodeAuthFailureBuf (bufB : &mut Arr UInt8 sessionBannerMax) ensures
@@ -438,24 +682,25 @@ public mp def encodeAuthFailureBuf (bufB : &mut Arr UInt8 sessionBannerMax) ensu
 
 /- Send `SSH_MSG_USERAUTH_FAILURE` on rejected authentication. -/
 public mp def serverSendAuthFailure (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
-  (encBytes decBytes : &Arr UInt8 32) (bufB : &mut Arr UInt8 sessionBannerMax) ensures
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
+  (bufB : &mut Arr UInt8 sessionBannerMax) ensures
   cs'.active = cs.active ∧ Trace.Always (Trace.Calls (.syscall 1)) events : Result Unit Unit := do
   let flen := encodeAuthFailureBuf (&mut bufB)
   if flen < 1 then
     return ok ()
   if flen > sessionBannerMax then
     return ok ()
-  try? serverSendPkt outFd (&bufB[0...<flen]) (&mut io) (&mut cs) (&encBytes) (&decBytes)
+  try? serverSendPkt outFd (&bufB[0...<flen]) (&mut io) (&mut cs) (&ck) (&mut ptSec)
   return ok ()
 
 /- Send `SSH_MSG_USERAUTH_SUCCESS` and advance `tr`. -/
 public mp def serverSendAuthSuccess (outFd : UInt64) (io : &mut IoStream) (tr : &mut TransportSession)
-  (cs : &mut CipherState) (encBytes decBytes : &Arr UInt8 32)
+  (cs : &mut CipherState) (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
   (bufB : &mut Arr UInt8 sessionBannerMax) requires tr.state = .userAuth ensures
   cs'.active = cs.active ∧ Trace.Always (Trace.Calls (.syscall 1)) events ∧
   (result = ok () → tr'.state = .connected) : Result Unit Unit := do
   bufB[0] := msgUserauthSuccess
-  try? serverSendPkt outFd (&bufB[0...<1]) (&mut io) (&mut cs) (&encBytes) (&decBytes)
+  try? serverSendPkt outFd (&bufB[0...<1]) (&mut io) (&mut cs) (&ck) (&mut ptSec)
   let _ := try? stepSession (&mut tr) false msgUserauthSuccess
   match tr.state with
   | .connected => return ok ()
@@ -464,22 +709,23 @@ public mp def serverSendAuthSuccess (outFd : UInt64) (io : &mut IoStream) (tr : 
 /- Stage 3: verify Ed25519 public-key `SSH_MSG_USERAUTH_REQUEST` (with session-bound signature)
 against `expectedUserPk` and send `SSH_MSG_USERAUTH_SUCCESS` or `SSH_MSG_USERAUTH_FAILURE`. -/
 public mp def serverStageAuth (outFd : UInt64) (io : &mut IoStream) (tr : &mut TransportSession)
-  (auth : &mut UserAuthState) (cs : &mut CipherState) (encBytes decBytes : &Arr UInt8 32)
+  (auth : &mut UserAuthState) (cs : &mut CipherState) (ck : &CipherKeys)
+  (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
   (sessionId expectedUserPk : &Arr UInt8 32)
   (signDataBuf : &mut Arr UInt8 512) (bufB : &mut Arr UInt8 sessionBannerMax) requires
   tr.state = .userAuth ∧ Spec.UserAuthWf auth ∧ 0 < auth.maxAttempts ensures
   Spec.UserAuthWf auth' ∧ auth'.maxAttempts = auth.maxAttempts ∧ cs'.active = cs.active ∧
-    Trace.Always (fun e => e.call.name ≠ .cfn "mp_open") events ∧
+    Trace.Always PreAuthFsSafe events ∧
     (result = ok () → auth'.phase = .succeeded ∧ tr'.state = .connected) : Result Unit Unit := do
-  let n := try? serverRecvPkt (&mut io) (&mut cs) (&encBytes) (&decBytes)
+  let n := try? serverRecvPkt (&mut io) (&mut cs) (&ck) (&mut ptSec)
   if n < 1 || n > sessionPayloadMax then
     return err ()
   let authed := verifyPubkeyAuthCrypto (&sessionId) (&io.pkt[0...<n]) (&expectedUserPk)
     (&mut signDataBuf) (&mut auth)
   if !authed then
-    try? serverSendAuthFailure outFd (&mut io) (&mut cs) (&encBytes) (&decBytes) (&mut bufB)
+    try? serverSendAuthFailure outFd (&mut io) (&mut cs) (&ck) (&mut ptSec) (&mut bufB)
     return err ()
-  return serverSendAuthSuccess outFd (&mut io) (&mut tr) (&mut cs) (&encBytes) (&decBytes) (&mut bufB)
+  return serverSendAuthSuccess outFd (&mut io) (&mut tr) (&mut cs) (&ck) (&mut ptSec) (&mut bufB)
 
 /- Encode `SSH_MSG_CHANNEL_OPEN_CONFIRMATION` into `conf`. -/
 public mp def encodeChannelOpenConfirm (conf : &mut Arr UInt8 sessionChannelOpenConfLen) ensures
@@ -493,11 +739,11 @@ public mp def encodeChannelOpenConfirm (conf : &mut Arr UInt8 sessionChannelOpen
 
 /- Stage 4a: receive `SSH_MSG_CHANNEL_OPEN` and send `SSH_MSG_CHANNEL_OPEN_CONFIRMATION`. -/
 public mp def serverOpenChannel (outFd : UInt64) (io : &mut IoStream) (ch : &mut Sftp.Channel)
-  (cs : &mut CipherState) (encBytes decBytes : &Arr UInt8 32)
+  (cs : &mut CipherState) (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
   requires Sftp.Channel.Wf ch ensures
   Sftp.Channel.Wf ch' ∧ cs'.active = cs.active ∧ (result = ok () → ch'.phase.toNat = 1) :
   Result Unit Unit := do
-  let n := try? serverRecvPkt (&mut io) (&mut cs) (&encBytes) (&decBytes)
+  let n := try? serverRecvPkt (&mut io) (&mut cs) (&ck) (&mut ptSec)
   if n < 1 || n > sessionPayloadMax || io.pkt[0] != sshMsgChannelOpen then
     return err ()
   let mut okFlag := false
@@ -511,18 +757,16 @@ public mp def serverOpenChannel (outFd : UInt64) (io : &mut IoStream) (ch : &mut
   let mut conf : Arr UInt8 sessionChannelOpenConfLen := .replicate _ 0
   encodeChannelOpenConfirm (&mut conf)
   return serverSendPkt outFd (&conf[0...<sessionChannelOpenConfLen]) (&mut io)
-    (&mut cs) (&encBytes) (&decBytes)
+    (&mut cs) (&ck) (&mut ptSec)
 
 /- Encode `SSH_MSG_CHANNEL_SUCCESS` into `succ`. -/
 public mp def encodeChannelSuccessBuf (succ : &mut Arr UInt8 sessionChannelCtrlLen) ensures
   True : Unit := do
-  let mut sw := succ.writer
-  Codec.writeU8 (&mut sw) sshMsgChannelSuccess
-  Codec.writeBE4 (&mut sw) 0
+  encodeChannelCtrl sshMsgChannelSuccess (&mut succ)
 
 /- Transition `ch` to SFTP-ready and send `SSH_MSG_CHANNEL_SUCCESS`. -/
 public mp def serverSendChannelSuccess (outFd : UInt64) (io : &mut IoStream) (ch : &mut Sftp.Channel)
-  (cs : &mut CipherState) (encBytes decBytes : &Arr UInt8 32)
+  (cs : &mut CipherState) (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
   requires Sftp.Channel.Wf ch ensures
   Sftp.Channel.Wf ch' ∧ cs'.active = cs.active ∧ (result = ok () → ch'.phase.toNat = 2) :
   Result Unit Unit := do
@@ -533,7 +777,7 @@ public mp def serverSendChannelSuccess (outFd : UInt64) (io : &mut IoStream) (ch
   let mut succ : Arr UInt8 sessionChannelCtrlLen := .replicate _ 0
   encodeChannelSuccessBuf (&mut succ)
   return serverSendPkt outFd (&succ[0...<sessionChannelCtrlLen]) (&mut io)
-    (&mut cs) (&encBytes) (&decBytes)
+    (&mut cs) (&ck) (&mut ptSec)
 
 /- Parse `SSH_MSG_CHANNEL_REQUEST` for `"sftp"` subsystem. -/
 public mp def parseSftpSubsysReq (pkt : &[UInt8])
@@ -552,15 +796,15 @@ public mp def parseSftpSubsysReq (pkt : &[UInt8])
 
 /- Stage 4b: receive `SSH_MSG_CHANNEL_REQUEST` for `"sftp"` and send `SSH_MSG_CHANNEL_SUCCESS`. -/
 public mp def serverAcceptSftp (outFd : UInt64) (io : &mut IoStream) (ch : &mut Sftp.Channel)
-  (cs : &mut CipherState) (encBytes decBytes : &Arr UInt8 32)
+  (cs : &mut CipherState) (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
   (bufA bufB : &mut Arr UInt8 sessionBannerMax) requires Sftp.Channel.Wf ch ensures
   Sftp.Channel.Wf ch' ∧ cs'.active = cs.active ∧ (result = ok () → ch'.phase.toNat = 2) :
   Result Unit Unit := do
-  let n := try? serverRecvPkt (&mut io) (&mut cs) (&encBytes) (&decBytes)
+  let n := try? serverRecvPkt (&mut io) (&mut cs) (&ck) (&mut ptSec)
   if n < 1 then return err ()
   if n > sessionPayloadMax then return err ()
   try? parseSftpSubsysReq (&io.pkt[0...<n]) (&mut bufA) (&mut bufB)
-  return serverSendChannelSuccess outFd (&mut io) (&mut ch) (&mut cs) (&encBytes) (&decBytes)
+  return serverSendChannelSuccess outFd (&mut io) (&mut ch) (&mut cs) (&ck) (&mut ptSec)
 
 /- Parse `SftpHdr` from an `SSH_MSG_CHANNEL_DATA` packet payload. -/
 public mp def parseSftpHdrFromPkt (pkt : &[UInt8]) (bufC : &mut Arr UInt8 sessionBannerMax)
@@ -575,23 +819,24 @@ public mp def parseSftpHdrFromPkt (pkt : &[UInt8]) (bufC : &mut Arr UInt8 sessio
 
 /- Receive an SFTP packet inside `SSH_MSG_CHANNEL_DATA` and parse its `SftpHdr`. -/
 public mp def serverRecvSftpHdr (io : &mut IoStream) (cs : &mut CipherState)
-  (encBytes decBytes : &Arr UInt8 32) (bufC : &mut Arr UInt8 sessionBannerMax)
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
+  (bufC : &mut Arr UInt8 sessionBannerMax)
   (minLen : usize) requires sftpHdrLen ≤ minLen ∧ minLen ≤ sessionBannerMax ensures
   cs'.active = cs.active : Result Unit SftpHdr := do
-  let n := try? serverRecvPkt (&mut io) (&mut cs) (&encBytes) (&decBytes)
+  let n := try? serverRecvPkt (&mut io) (&mut cs) (&ck) (&mut ptSec)
   if n < 1 || n > sessionPayloadMax then
     return err ()
   return parseSftpHdrFromPkt (&io.pkt[0...<n]) (&mut bufC) minLen
 
 /- Wrap an SFTP reply of length `sLen` from `bufA` in `SSH_MSG_CHANNEL_DATA` and send it. -/
 public mp def serverSendSftpPkt (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
-  (encBytes decBytes : &Arr UInt8 32)
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
   (bufA bufB : &mut Arr UInt8 sessionBannerMax) (sLen : usize) requires
   sLen ≤ sessionSftpDataMax ensures cs'.active = cs.active : Result Unit Unit := do
   let dl := buildChannelDataPayload (&bufA[0...<sLen]) (&mut bufB)
   if dl == 0 || dl > sessionBannerMax then
     return err ()
-  return serverSendPkt outFd (&bufB[0...<dl]) (&mut io) (&mut cs) (&encBytes) (&decBytes)
+  return serverSendPkt outFd (&bufB[0...<dl]) (&mut io) (&mut cs) (&ck) (&mut ptSec)
 
 /- Encode SFTP v3 `VERSION` reply into `bufA`. -/
 public mp def encodeSftpVersionBuf (bufA : &mut Arr UInt8 sessionBannerMax) ensures True :
@@ -601,14 +846,14 @@ public mp def encodeSftpVersionBuf (bufA : &mut Arr UInt8 sessionBannerMax) ensu
 
 /- Stage 5a: process SFTP v3 `INIT` and reply with `VERSION`. -/
 public mp def serverSftpInit (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
-  (encBytes decBytes : &Arr UInt8 32)
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
   (bufA bufB bufC : &mut Arr UInt8 sessionBannerMax) ensures cs'.active = cs.active :
   Result Unit Unit := do
-  let h := try? serverRecvSftpHdr (&mut io) (&mut cs) (&encBytes) (&decBytes) (&mut bufC) sftpHdrLen
+  let h := try? serverRecvSftpHdr (&mut io) (&mut cs) (&ck) (&mut ptSec) (&mut bufC) sftpHdrLen
   if h.pktType != fxpInit then
     return err ()
   try? encodeSftpVersionBuf (&mut bufA)
-  return serverSendSftpPkt outFd (&mut io) (&mut cs) (&encBytes) (&decBytes) (&mut bufA) (&mut bufB)
+  return serverSendSftpPkt outFd (&mut io) (&mut cs) (&ck) (&mut ptSec) (&mut bufA) (&mut bufB)
     sftpHdrLen
 
 /- Encode SFTP v3 `HANDLE` reply into `bufA`. -/
@@ -622,10 +867,10 @@ public mp def encodeSftpHandleBuf (reqId slot : UInt32) (bufA : &mut Arr UInt8 s
 
 /- Stage 5b (stdio mode): process SFTP v3 `OPEN`, allocate handle, and reply with `HANDLE`. -/
 public mp def serverSftpOpen (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
-  (encBytes decBytes : &Arr UInt8 32) (handles : &mut HandleTable)
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax) (handles : &mut HandleTable)
   (bufA bufB bufC : &mut Arr UInt8 sessionBannerMax) (handleSlot : &mut UInt32) ensures
   cs'.active = cs.active : Result Unit Unit := do
-  let h := try? serverRecvSftpHdr (&mut io) (&mut cs) (&encBytes) (&decBytes) (&mut bufC) sftpHdrLen
+  let h := try? serverRecvSftpHdr (&mut io) (&mut cs) (&ck) (&mut ptSec) (&mut bufC) sftpHdrLen
   if h.pktType != fxpOpen then
     return err ()
   let mut okAlloc := false
@@ -634,23 +879,23 @@ public mp def serverSftpOpen (outFd : UInt64) (io : &mut IoStream) (cs : &mut Ci
     return err ()
   handleSlot := slot
   try? encodeSftpHandleBuf h.reqId slot (&mut bufA)
-  return serverSendSftpPkt outFd (&mut io) (&mut cs) (&encBytes) (&decBytes) (&mut bufA) (&mut bufB)
+  return serverSendSftpPkt outFd (&mut io) (&mut cs) (&ck) (&mut ptSec) (&mut bufA) (&mut bufB)
     sftpHandleFrameLen
 
 /- Receive `SSH_MSG_CHANNEL_CLOSE` and send `SSH_MSG_CHANNEL_CLOSE` reply. -/
 public mp def serverCloseChannel (outFd : UInt64) (io : &mut IoStream) (ch : &mut Sftp.Channel)
-  (cs : &mut CipherState) (encBytes decBytes : &Arr UInt8 32)
+  (cs : &mut CipherState) (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
   requires Sftp.Channel.Wf ch ensures
   Sftp.Channel.Wf ch' ∧ cs'.active = cs.active ∧ (result = ok () → ch'.phase.toNat = 3) :
   Result Unit Unit := do
-  let n := try? serverRecvPkt (&mut io) (&mut cs) (&encBytes) (&decBytes)
+  let n := try? serverRecvPkt (&mut io) (&mut cs) (&ck) (&mut ptSec)
   if n < 1 || n > sessionPayloadMax || io.pkt[0] != sshMsgChannelClose then
     return err ()
   Sftp.Channel.closeChan (&mut ch)
   let mut cl : Arr UInt8 sessionChannelCtrlLen := .replicate _ 0
   encodeChannelClose (&mut cl)
   return serverSendPkt outFd (&cl[0...<sessionChannelCtrlLen]) (&mut io)
-    (&mut cs) (&encBytes) (&decBytes)
+    (&mut cs) (&ck) (&mut ptSec)
 
 /- Encode SFTP v3 `STATUS` OK reply into `bufA`. -/
 public mp def encodeSftpStatusBuf (reqId : UInt32) (bufA : &mut Arr UInt8 sessionBannerMax)
@@ -663,12 +908,12 @@ public mp def encodeSftpStatusBuf (reqId : UInt32) (bufA : &mut Arr UInt8 sessio
 /- Stage 5c (stdio mode): process SFTP v3 `CLOSE`, release handle, reply `STATUS`, and close
 channel. -/
 public mp def serverSftpClose (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
-  (encBytes decBytes : &Arr UInt8 32) (handles : &mut HandleTable)
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax) (handles : &mut HandleTable)
   (ch : &mut Sftp.Channel) (bufA bufB bufC : &mut Arr UInt8 sessionBannerMax) (slot : UInt32)
   requires Sftp.Channel.Wf ch ensures
   Sftp.Channel.Wf ch' ∧ cs'.active = cs.active ∧ (result = ok () → ch'.phase.toNat = 3) :
   Result Unit Unit := do
-  let h := try? serverRecvSftpHdr (&mut io) (&mut cs) (&encBytes) (&decBytes) (&mut bufC)
+  let h := try? serverRecvSftpHdr (&mut io) (&mut cs) (&ck) (&mut ptSec) (&mut bufC)
     sftpHandleFrameLen
   if h.pktType != fxpClose then
     return err ()
@@ -677,9 +922,9 @@ public mp def serverSftpClose (outFd : UInt64) (io : &mut IoStream) (cs : &mut C
   if !okClose then
     return err ()
   try? encodeSftpStatusBuf h.reqId (&mut bufA)
-  try? serverSendSftpPkt outFd (&mut io) (&mut cs) (&encBytes) (&decBytes) (&mut bufA) (&mut bufB)
+  try? serverSendSftpPkt outFd (&mut io) (&mut cs) (&ck) (&mut ptSec) (&mut bufA) (&mut bufB)
     sftpStatusLen
-  return serverCloseChannel outFd (&mut io) (&mut ch) (&mut cs) (&encBytes) (&decBytes)
+  return serverCloseChannel outFd (&mut io) (&mut ch) (&mut cs) (&ck) (&mut ptSec)
 
 /-! ## Jailed filesystem SFTP v3 dispatcher -/
 
@@ -688,7 +933,6 @@ public abbrev sftpFxEof : UInt64 := 1
 public abbrev sftpFxNoSuchFile : UInt64 := 2
 public abbrev sftpFxPermDenied : UInt64 := 3
 public abbrev sftpFxFailure : UInt64 := 4
-public abbrev sftpFxBadMessage : UInt64 := 5
 public abbrev sftpFxOpUnsupported : UInt64 := 8
 
 /-- SFTP v3 `FXP_OPEN` pflags (`SSH_FXF_*`). -/
@@ -701,21 +945,17 @@ public abbrev sftpFxfTrunc : UInt64 := 16
 public mp def serverBuildLargeChannelDataPayload (sftpPayload : &[UInt8])
   (kexOutBuf : &mut Arr UInt8 1920) requires sftpPayload.len ≤ 1024 ensures
   result ≤ 1920 : usize := do
-  let mut w := kexOutBuf.writer
-  Codec.writeU8 (&mut w) sshMsgChannelData
-  Codec.writeBE4 (&mut w) 0
-  Codec.writeLengthPrefixed (&mut w) sftpPayload
-  return w.pos
+  return buildChannelDataSlice sftpPayload (&mut kexOutBuf[0...<1920])
 
 /- Wrap `sftpPayload` in `SSH_MSG_CHANNEL_DATA` and send it over `outFd`. -/
 public mp def sftpSendLarge (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
-  (encBytes decBytes : &Arr UInt8 32) (sftpPayload : &[UInt8])
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax) (sftpPayload : &[UInt8])
   (kexOutBuf : &mut Arr UInt8 1920) requires sftpPayload.len ≤ 1024 ensures
   cs'.active = cs.active : Result Unit Unit := do
   let dl := serverBuildLargeChannelDataPayload sftpPayload (&mut kexOutBuf)
   if dl == 0 || dl > sessionPayloadMax then
     return err ()
-  return serverSendPkt outFd (&kexOutBuf[0...<dl]) (&mut io) (&mut cs) (&encBytes) (&decBytes)
+  return serverSendPkt outFd (&kexOutBuf[0...<dl]) (&mut io) (&mut cs) (&ck) (&mut ptSec)
 
 /- Encode an SFTP `FXP_STATUS` reply into `sftpOutBuf`. -/
 public mp def encodeSftpStatusBuf2 (sftpOutBuf : &mut Arr UInt8 1024) (reqId : UInt32) (code : UInt64)
@@ -729,13 +969,14 @@ public mp def encodeSftpStatusBuf2 (sftpOutBuf : &mut Arr UInt8 1024) (reqId : U
 
 /- Send an SFTP `FXP_STATUS` reply with status `code`. -/
 public mp def sftpReplyStatus (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
-  (encBytes decBytes : &Arr UInt8 32) (sftpOutBuf : &mut Arr UInt8 1024)
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
+  (sftpOutBuf : &mut Arr UInt8 1024)
   (kexOutBuf : &mut Arr UInt8 1920) (reqId : UInt32) (code : UInt64) ensures
   cs'.active = cs.active : Result Unit Unit := do
   let sLen := encodeSftpStatusBuf2 (&mut sftpOutBuf) reqId code
   if sLen > 1024 then
     return err ()
-  return sftpSendLarge outFd (&mut io) (&mut cs) (&encBytes) (&decBytes)
+  return sftpSendLarge outFd (&mut io) (&mut cs) (&ck) (&mut ptSec)
     (&sftpOutBuf[0...<sLen]) (&mut kexOutBuf)
 
 /- Decode little-endian 64-bit integer from `b[off...<off+8]`. -/
@@ -766,7 +1007,8 @@ public mp def encodeSftpAttrsBuf (sftpOutBuf : &mut Arr UInt8 1024) (reqId : UIn
 
 /- Send an SFTP `FXP_ATTRS` reply from a 16-byte `pack_stat16` buffer. -/
 public mp def sftpReplyAttrs (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
-  (encBytes decBytes : &Arr UInt8 32) (sftpOutBuf : &mut Arr UInt8 1024)
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
+  (sftpOutBuf : &mut Arr UInt8 1024)
   (kexOutBuf : &mut Arr UInt8 1920) (reqId : UInt32) (st16 : &Arr UInt8 16) ensures
   cs'.active = cs.active : Result Unit Unit := do
   let sz := readLE8 (&st16[0...<16]) 0
@@ -775,7 +1017,7 @@ public mp def sftpReplyAttrs (outFd : UInt64) (io : &mut IoStream) (cs : &mut Ci
   let sLen := encodeSftpAttrsBuf (&mut sftpOutBuf) reqId sz mode mtime
   if sLen > 1024 then
     return err ()
-  return sftpSendLarge outFd (&mut io) (&mut cs) (&encBytes) (&decBytes)
+  return sftpSendLarge outFd (&mut io) (&mut cs) (&ck) (&mut ptSec)
     (&sftpOutBuf[0...<sLen]) (&mut kexOutBuf)
 
 /- Encode an SFTP `FXP_HANDLE` reply into `sftpOutBuf`. -/
@@ -791,13 +1033,14 @@ public mp def encodeSftpHandleBuf2 (sftpOutBuf : &mut Arr UInt8 1024) (reqId slo
 
 /- Send an SFTP `FXP_HANDLE` reply for 4-byte handle `slot`. -/
 public mp def sftpReplyHandle (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
-  (encBytes decBytes : &Arr UInt8 32) (sftpOutBuf : &mut Arr UInt8 1024)
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
+  (sftpOutBuf : &mut Arr UInt8 1024)
   (kexOutBuf : &mut Arr UInt8 1920) (reqId slot : UInt32) ensures
   cs'.active = cs.active : Result Unit Unit := do
   let sLen := encodeSftpHandleBuf2 (&mut sftpOutBuf) reqId slot
   if sLen > 1024 then
     return err ()
-  return sftpSendLarge outFd (&mut io) (&mut cs) (&encBytes) (&decBytes)
+  return sftpSendLarge outFd (&mut io) (&mut cs) (&ck) (&mut ptSec)
     (&sftpOutBuf[0...<sLen]) (&mut kexOutBuf)
 
 /- Encode an SFTP `FXP_DATA` reply into `sftpOutBuf`. -/
@@ -812,25 +1055,20 @@ public mp def encodeSftpDataBuf (sftpOutBuf : &mut Arr UInt8 1024) (reqId : UInt
 
 /- Send an SFTP `FXP_DATA` reply with `n` bytes from `dataBuf`. -/
 public mp def sftpReplyData (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
-  (encBytes decBytes : &Arr UInt8 32) (sftpOutBuf : &mut Arr UInt8 1024)
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
+  (sftpOutBuf : &mut Arr UInt8 1024)
   (kexOutBuf : &mut Arr UInt8 1920) (reqId : UInt32) (dataBuf : &[UInt8]) requires
   dataBuf.len ≤ 512 ensures cs'.active = cs.active : Result Unit Unit := do
   let sLen := encodeSftpDataBuf (&mut sftpOutBuf) reqId dataBuf
   if sLen > 1024 then
     return err ()
-  return sftpSendLarge outFd (&mut io) (&mut cs) (&encBytes) (&decBytes)
+  return sftpSendLarge outFd (&mut io) (&mut cs) (&ck) (&mut ptSec)
     (&sftpOutBuf[0...<sLen]) (&mut kexOutBuf)
 
-/- Handle one SFTP packet or `SSH_MSG_CHANNEL_CLOSE` in jailed filesystem mode.
-Returns `ok true` when the channel is closed, `ok false` to continue serving. -/
 /- Unwrap `SSH_MSG_CHANNEL_DATA` SFTP payload into `sftpBuf`, returning its length `sl`. -/
 public mp def serverUnwrapSftpReq (pkt : &[UInt8]) (sftpBuf : &mut Arr UInt8 1024)
   ensures (∀ sl, result = ok sl → sftpHdrLen ≤ sl ∧ sl ≤ 1024) : Result Unit usize := do
-  let crSlice := pkt
-  let mut cr := crSlice.reader
-  let _ := try? Codec.readU8 (&mut cr)
-  let _ := try? Codec.readBE4 (&mut cr)
-  let sl := try? Codec.readLengthPrefixed (&mut cr) 1024 (&mut sftpBuf[0...<1024])
+  let sl := try? parseChannelDataSlice pkt 1024 (&mut sftpBuf[0...<1024])
   if sl < sftpHdrLen || sl > 1024 then
     return err ()
   return ok sl
@@ -889,16 +1127,16 @@ public mp def encodeSftpReaddirName (sftpOutBuf : &mut Arr UInt8 1024) (reqId : 
   Codec.writeU8 (&mut w) fxpName
   Codec.writeBE4 (&mut w) reqId.toUInt64
   Codec.writeBE4 (&mut w) 1
-  let mut nameEnd : usize := 19
-  if 19 < nb && nb ≤ 512 then
+  let mut nameEnd : usize := dirent64HeaderLen
+  if dirent64HeaderLen < nb && nb ≤ 512 then
     let mut foundNul := false
-    for idx in 19...<512 invariant _ _ => nameEnd' ≤ 512 do
+    for idx in dirent64HeaderLen...<512 invariant _ _ => nameEnd' ≤ 512 do
       if idx < nb && !foundNul && dentBuf[idx] == 0 then
         nameEnd := idx
         foundNul := true
-  let nameLen := if nameEnd > 19 && nameEnd ≤ 512 then nameEnd - 19 else 0
-  Codec.writeLengthPrefixed (&mut w) (&dentBuf[19...<19 + nameLen])
-  Codec.writeLengthPrefixed (&mut w) (&dentBuf[19...<19 + nameLen])
+  let nameLen := if nameEnd > dirent64HeaderLen && nameEnd ≤ 512 then nameEnd - dirent64HeaderLen else 0
+  Codec.writeLengthPrefixed (&mut w) (&dentBuf[dirent64HeaderLen...<dirent64HeaderLen + nameLen])
+  Codec.writeLengthPrefixed (&mut w) (&dentBuf[dirent64HeaderLen...<dirent64HeaderLen + nameLen])
   Codec.writeBE4 (&mut w) 0
   let total := w.pos
   if total ≥ 4 then
@@ -922,58 +1160,90 @@ public mp def encodeSftpRealpathName (sftpOutBuf : &mut Arr UInt8 1024) (reqId :
   Codec.writeBE4 (&mut w) 0
   return w.pos
 
+/- Open a jailed SFTP path using `tryOpenBeneath` when `hasRoot`, or `tryOpen` otherwise. -/
+public mp def serverOpenJailedPath (hasRoot : Bool) (rootFd : UInt64) (rootLen : UInt64)
+  (joined : &Arr UInt8 256) (jLen : usize) (openFlags mode : UInt64)
+  requires rootLen ≤ 255 ∧ jLen ≤ 256 ensures True : Result Unit UInt64 := do
+  if hasRoot then
+    let rLen := rootLen.toUsize
+    if jLen > rLen + 1 then
+      match tryOpenBeneath rootFd (&joined[rLen + 1...<jLen]) openFlags mode with
+      | ok fd => return ok fd
+      | err _ => return err ()
+    else
+      match tryOpenBeneath rootFd (&".") openFlags mode with
+      | ok fd => return ok fd
+      | err _ => return err ()
+  else
+    match tryOpen (&joined[0...<jLen]) openFlags mode with
+    | ok fd => return ok fd
+    | err _ => return err ()
+
 /- Handle SFTP `FXP_OPEN` and `FXP_OPENDIR` in jailed filesystem mode. -/
 set_option maxRecDepth 2048 in
 public mp def serverSftpHandleOpen (r : &mut ServerRoot) (pktType : UInt8) (reqId : UInt32)
   (sl64 : UInt64) requires r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ∧ 9 ≤ sl64 ∧
   sl64 ≤ 1024 ensures Sftp.Channel.Wf r'.chan ∧ r'.cipher.active = r.cipher.active ∧
-  r'.cfg = r.cfg ∧ r'.auth = r.auth ∧ r'.vcLen = r.vcLen ∧ r'.vsLen = r.vsLen ∧ r'.icLen = r.icLen ∧ r'.isLen = r.isLen ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.hostSk = r.hostSk ∧ r'.hostPk = r.hostPk ∧
-  r'.expectedUserPk = r.expectedUserPk ∧ r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen : Result Unit Bool := do
+  r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
+  r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
+  r'.pty = r.pty : Result Unit Bool := do
   let sl := sl64.toUsize
   let mut relBuf : Arr UInt8 256 := .replicate _ 0
   let mut pflags : UInt64 := 0
-  let relLen := try? decodeSftpPathReq (&r.sftpBuf[sftpHdrLen...<sl]) (&mut relBuf) (&mut pflags)
+  let relLen := try? decodeSftpPathReq (&r.sftp.sftpBuf[sftpHdrLen...<sl]) (&mut relBuf) (&mut pflags)
     (pktType == fxpOpen)
   let mut joined : Arr UInt8 256 := .replicate _ 0
   match validateAndJoinJailedPath (&r.cfg.rootPath[0...<r.cfg.rootLen.toUsize])
       (&relBuf[0...<relLen]) (&mut joined) with
   | err _ =>
-    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-      (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxPermDenied
+    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+      (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxPermDenied
     return ok false
   | ok jLen =>
+    if jLen > 256 then
+      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+        (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxPermDenied
+      return ok false
     let isDir := pktType == fxpOpendir
     let mut openFlags : UInt64 := oRdonly ||| oDirectory
+    let mut rwMode : UInt8 := 1
     if !isDir then
+      let wantRead := (pflags &&& sftpFxfRead) != 0
+      let wantWrite := (pflags &&& sftpFxfWrite) != 0 ||
+        (pflags &&& sftpFxfCreat) != 0 || (pflags &&& sftpFxfTrunc) != 0
       let mut rwFlag : UInt64 := oRdonly
-      if (pflags &&& sftpFxfRead) != 0 && (pflags &&& sftpFxfWrite) != 0 then
+      if wantRead && wantWrite then
         rwFlag := oRdwr
-      else if (pflags &&& sftpFxfWrite) != 0 then
+        rwMode := 3
+      else if wantWrite then
         rwFlag := oWronly
+        rwMode := 2
       let cFlag : UInt64 := if (pflags &&& sftpFxfCreat) != 0 then oCreat else 0
       let tFlag : UInt64 := if (pflags &&& sftpFxfTrunc) != 0 then oTrunc else 0
       openFlags := rwFlag ||| cFlag ||| tFlag
-    match tryOpen (&joined[0...<jLen]) openFlags (if isDir then 0 else 0o644) with
+    let createMode : UInt64 := if !isDir && (openFlags &&& oCreat) != 0 then 0o644 else 0
+    match serverOpenJailedPath r.cfg.hasRoot r.sftp.rootFd r.cfg.rootLen (&joined) jLen
+        openFlags createMode with
     | err _ =>
-      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxNoSuchFile
+      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+        (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxNoSuchFile
       return ok false
     | ok fd =>
       let mut okAlloc := false
-      let slot := HandleTable.alloc (&mut r.handles) isDir (&mut okAlloc)
-      if !okAlloc || slot ≥ 16 then
+      let slot := HandleTable.allocMode (&mut r.sftp.handles) isDir rwMode (&mut okAlloc)
+      if !okAlloc || slot ≥ maxHandles then
         match tryClose fd with
         | ok _ =>
-          try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-            (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxFailure
+          try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys)
+            (&mut r.sec.ptSec) (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
           return ok false
         | err _ =>
-          try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-            (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxFailure
+          try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys)
+            (&mut r.sec.ptSec) (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
           return ok false
-      r.handleFds[slot.toUsize] := fd
-      try? sftpReplyHandle r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId slot
+      r.sftp.handleFds[slot.toUsize] := fd
+      try? sftpReplyHandle r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+        (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId slot
       return ok false
 
 /- Handle SFTP `FXP_WRITE` in jailed filesystem mode. -/
@@ -981,34 +1251,34 @@ set_option maxRecDepth 2048 in
 public mp def serverSftpHandleWrite (r : &mut ServerRoot) (reqId : UInt32) (sl64 : UInt64)
   requires Sftp.Channel.Wf r.chan ∧ 9 ≤ sl64 ∧ sl64 ≤ 1024 ensures
   Sftp.Channel.Wf r'.chan ∧ r'.cipher.active = r.cipher.active ∧ r'.cfg = r.cfg ∧
-  r'.auth = r.auth ∧ r'.vcLen = r.vcLen ∧ r'.vsLen = r.vsLen ∧ r'.icLen = r.icLen ∧ r'.isLen = r.isLen ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧ r'.chan = r.chan ∧
-  r'.hostSk = r.hostSk ∧ r'.hostPk = r.hostPk ∧
-  r'.expectedUserPk = r.expectedUserPk ∧ r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen : Result Unit Bool := do
+  r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧
+  r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty : Result Unit Bool := do
   let sl := sl64.toUsize
   let mut offset : UInt64 := 0
   let mut dataBuf : Arr UInt8 512 := .replicate _ 0
   let mut dLen64 : UInt64 := 0
-  let slot64 := try? decodeSftpWriteReq (&r.sftpBuf[sftpHdrLen...<sl]) (&mut offset) (&mut dataBuf) (&mut dLen64)
+  let slot64 := try? decodeSftpWriteReq (&r.sftp.sftpBuf[sftpHdrLen...<sl]) (&mut offset)
+    (&mut dataBuf) (&mut dLen64)
   let dLen := dLen64.toUsize
-  if slot64 ≥ 16 || dLen > 512 then
-    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-      (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxFailure
+  if slot64 ≥ maxHandles || dLen > 512 then
+    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+      (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
   let slot := slot64.toUInt32
   let mut okIo := false
-  HandleTable.checkIo (&mut r.handles) slot offset dLen.toUInt32 false (&mut okIo)
+  HandleTable.checkIoMode (&mut r.sftp.handles) slot offset dLen.toUInt32 2 false (&mut okIo)
   if !okIo then
-    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-      (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxFailure
+    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+      (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
-  match tryPwrite r.handleFds[slot.toUsize] (&dataBuf[0...<dLen]) offset with
+  match tryPwrite r.sftp.handleFds[slot.toUsize] (&dataBuf[0...<dLen]) offset with
   | err _ =>
-    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-      (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxFailure
+    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+      (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
   | ok _ =>
-    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-      (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpStatusCodeOk
+    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+      (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpStatusCodeOk
     return ok false
 
 /- Handle SFTP `FXP_READ` in jailed filesystem mode. -/
@@ -1016,70 +1286,68 @@ set_option maxRecDepth 2048 in
 public mp def serverSftpHandleRead (r : &mut ServerRoot) (reqId : UInt32) (sl64 : UInt64)
   requires Sftp.Channel.Wf r.chan ∧ 9 ≤ sl64 ∧ sl64 ≤ 1024 ensures
   Sftp.Channel.Wf r'.chan ∧ r'.cipher.active = r.cipher.active ∧ r'.cfg = r.cfg ∧
-  r'.auth = r.auth ∧ r'.vcLen = r.vcLen ∧ r'.vsLen = r.vsLen ∧ r'.icLen = r.icLen ∧ r'.isLen = r.isLen ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧ r'.chan = r.chan ∧
-  r'.hostSk = r.hostSk ∧ r'.hostPk = r.hostPk ∧
-  r'.expectedUserPk = r.expectedUserPk ∧ r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen : Result Unit Bool := do
+  r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧
+  r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty : Result Unit Bool := do
   let sl := sl64.toUsize
   let mut offset : UInt64 := 0
   let mut reqLen64 : UInt64 := 0
-  let slot64 := try? decodeSftpReadReq (&r.sftpBuf[sftpHdrLen...<sl]) (&mut offset) (&mut reqLen64)
-  if slot64 ≥ 16 then
-    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-      (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxFailure
+  let slot64 := try? decodeSftpReadReq (&r.sftp.sftpBuf[sftpHdrLen...<sl]) (&mut offset) (&mut reqLen64)
+  if slot64 ≥ maxHandles then
+    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+      (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
   let slot := slot64.toUInt32
   let wantLen : usize := if reqLen64 > 512 then 512 else reqLen64.toUsize
   let mut okIo := false
-  HandleTable.checkIo (&mut r.handles) slot offset wantLen.toUInt32 false (&mut okIo)
+  HandleTable.checkIoMode (&mut r.sftp.handles) slot offset wantLen.toUInt32 1 false (&mut okIo)
   if !okIo then
-    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-      (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxFailure
+    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+      (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
   let mut dataBuf : Arr UInt8 512 := .replicate _ 0
-  match tryPread r.handleFds[slot.toUsize] (&mut dataBuf) wantLen offset with
+  match tryPread r.sftp.handleFds[slot.toUsize] (&mut dataBuf) wantLen offset with
   | err _ =>
-    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-      (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxFailure
+    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+      (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
   | ok nr =>
     if nr == 0 || nr > 512 then
-      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxEof
+      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+        (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxEof
       return ok false
-    try? sftpReplyData r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-      (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId (&dataBuf[0...<nr])
+    try? sftpReplyData r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+      (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId (&dataBuf[0...<nr])
     return ok false
 
 /- Handle SFTP `FXP_CLOSE`, `FXP_READ`, and `FXP_WRITE`. -/
 public mp def serverSftpHandleIo (r : &mut ServerRoot) (pktType : UInt8) (reqId : UInt32)
   (sl64 : UInt64) requires Sftp.Channel.Wf r.chan ∧ 9 ≤ sl64 ∧ sl64 ≤ 1024 ensures
   Sftp.Channel.Wf r'.chan ∧ r'.cipher.active = r.cipher.active ∧ r'.cfg = r.cfg ∧
-  r'.auth = r.auth ∧ r'.vcLen = r.vcLen ∧ r'.vsLen = r.vsLen ∧ r'.icLen = r.icLen ∧ r'.isLen = r.isLen ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧ r'.chan = r.chan ∧
-  r'.hostSk = r.hostSk ∧ r'.hostPk = r.hostPk ∧
-  r'.expectedUserPk = r.expectedUserPk ∧ r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen : Result Unit Bool := do
+  r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧
+  r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty : Result Unit Bool := do
   if pktType == fxpClose then
     let sl := sl64.toUsize
-    let slot64 := try? decodeSftpSlotReq (&r.sftpBuf[sftpHdrLen...<sl])
-    if slot64 ≥ 16 then
-      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxFailure
+    let slot64 := try? decodeSftpSlotReq (&r.sftp.sftpBuf[sftpHdrLen...<sl])
+    if slot64 ≥ maxHandles then
+      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+        (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
       return ok false
     let slot := slot64.toUInt32
-    let fd := r.handleFds[slot.toUsize]
+    let fd := r.sftp.handleFds[slot.toUsize]
     let mut okClose := false
-    HandleTable.close (&mut r.handles) slot (&mut okClose)
+    HandleTable.close (&mut r.sftp.handles) slot (&mut okClose)
     if !okClose then
-      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxFailure
+      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+        (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
       return ok false
     match tryClose fd with
     | ok _ =>
-      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpStatusCodeOk
+      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+        (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpStatusCodeOk
       return ok false
     | err _ =>
-      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpStatusCodeOk
+      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+        (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpStatusCodeOk
       return ok false
   if pktType == fxpRead then
     return serverSftpHandleRead (&mut r) reqId sl64
@@ -1087,7 +1355,8 @@ public mp def serverSftpHandleIo (r : &mut ServerRoot) (pktType : UInt8) (reqId 
 
 /- Send an SFTP `FXP_NAME` reply for a `getdents64` record in `dentBuf[0...<nb]`. -/
 public mp def sftpReplyReaddir (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
-  (encBytes decBytes : &Arr UInt8 32) (sftpOutBuf : &mut Arr UInt8 1024)
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
+  (sftpOutBuf : &mut Arr UInt8 1024)
   (kexOutBuf : &mut Arr UInt8 1920) (reqId : UInt32) (dentBuf : &Arr UInt8 512) (nb64 : UInt64)
   ensures cs'.active = cs.active : Result Unit Unit := do
   if nb64 > 512 then
@@ -1095,57 +1364,57 @@ public mp def sftpReplyReaddir (outFd : UInt64) (io : &mut IoStream) (cs : &mut 
   let total := encodeSftpReaddirName (&mut sftpOutBuf) reqId (&dentBuf) nb64.toUsize
   if total > 1024 then
     return err ()
-  return sftpSendLarge outFd (&mut io) (&mut cs) (&encBytes) (&decBytes)
+  return sftpSendLarge outFd (&mut io) (&mut cs) (&ck) (&mut ptSec)
     (&sftpOutBuf[0...<total]) (&mut kexOutBuf)
 
 /- Send an SFTP `FXP_NAME` reply for `FXP_REALPATH` (`"."`). -/
 public mp def sftpReplyRealpath (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
-  (encBytes decBytes : &Arr UInt8 32) (sftpOutBuf : &mut Arr UInt8 1024)
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
+  (sftpOutBuf : &mut Arr UInt8 1024)
   (kexOutBuf : &mut Arr UInt8 1920) (reqId : UInt32)
   ensures cs'.active = cs.active : Result Unit Unit := do
   let total := encodeSftpRealpathName (&mut sftpOutBuf) reqId
   if total > 1024 then
     return err ()
-  return sftpSendLarge outFd (&mut io) (&mut cs) (&encBytes) (&decBytes)
+  return sftpSendLarge outFd (&mut io) (&mut cs) (&ck) (&mut ptSec)
     (&sftpOutBuf[0...<total]) (&mut kexOutBuf)
 
-/- Read directory entries from `r.handleFds[slot]` and send `FXP_NAME` or `FXP_EOF`. -/
+/- Read directory entries from `r.sftp.handleFds[slot]` and send `FXP_NAME` or `FXP_EOF`. -/
 set_option maxRecDepth 2048 in
 public mp def serverSftpDoReaddirSend (r : &mut ServerRoot) (reqId : UInt32) (slot64 : UInt64)
-  requires r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ∧ slot64 < 16 ensures
+  requires r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ∧ slot64 < maxHandles ensures
   Sftp.Channel.Wf r'.chan ∧ r'.cipher.active = r.cipher.active ∧
-  r'.cfg = r.cfg ∧ r'.auth = r.auth ∧ r'.vcLen = r.vcLen ∧ r'.vsLen = r.vsLen ∧ r'.icLen = r.icLen ∧ r'.isLen = r.isLen ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.hostSk = r.hostSk ∧ r'.hostPk = r.hostPk ∧
-  r'.expectedUserPk = r.expectedUserPk ∧ r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen : Result Unit Bool := do
+  r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
+  r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
+  r'.pty = r.pty : Result Unit Bool := do
   let mut dentBuf : Arr UInt8 512 := .replicate _ 0
-  match tryGetdents64 r.handleFds[slot64.toUsize] (&mut dentBuf) with
+  match tryGetdents64 r.sftp.handleFds[slot64.toUsize] (&mut dentBuf) with
   | err _ =>
-    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-      (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxFailure
+    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+      (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
   | ok nb =>
-    if nb == 0 then
-      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxEof
+    if nb == 0 || nb > 512 then
+      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+        (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxEof
       return ok false
-    if nb > 512 then
-      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxEof
-      return ok false
-    try? sftpReplyReaddir r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-      (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId (&dentBuf) nb.toUInt64
+    try? sftpReplyReaddir r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+      (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId (&dentBuf) nb.toUInt64
     return ok false
 
 /- Handle SFTP `FXP_READDIR` in jailed filesystem mode. -/
 public mp def serverSftpDoReaddir (r : &mut ServerRoot) (reqId : UInt32) (sl64 : UInt64)
   requires r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ∧ 9 ≤ sl64 ∧ sl64 ≤ 1024
   ensures Sftp.Channel.Wf r'.chan ∧ r'.cipher.active = r.cipher.active ∧
-  r'.cfg = r.cfg ∧ r'.auth = r.auth ∧ r'.vcLen = r.vcLen ∧ r'.vsLen = r.vsLen ∧ r'.icLen = r.icLen ∧ r'.isLen = r.isLen ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.hostSk = r.hostSk ∧ r'.hostPk = r.hostPk ∧
-  r'.expectedUserPk = r.expectedUserPk ∧ r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen : Result Unit Bool := do
+  r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
+  r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
+  r'.pty = r.pty : Result Unit Bool := do
   let sl := sl64.toUsize
-  let slot64 := try? decodeSftpSlotReq (&r.sftpBuf[sftpHdrLen...<sl])
-  if slot64 ≥ 16 || !r.handles.active[slot64.toUsize] || !r.handles.isDir[slot64.toUsize] then
-    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-      (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxFailure
+  let slot64 := try? decodeSftpSlotReq (&r.sftp.sftpBuf[sftpHdrLen...<sl])
+  if slot64 ≥ maxHandles || !r.sftp.handles.active[slot64.toUsize] ||
+      !r.sftp.handles.isDir[slot64.toUsize] then
+    try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+      (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
     return ok false
   return serverSftpDoReaddirSend (&mut r) reqId slot64
 
@@ -1153,16 +1422,17 @@ public mp def serverSftpDoReaddir (r : &mut ServerRoot) (reqId : UInt32) (sl64 :
 public mp def serverSftpHandleReaddir (r : &mut ServerRoot) (pktType : UInt8) (reqId : UInt32)
   (sl64 : UInt64) requires r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ∧ 9 ≤ sl64 ∧
   sl64 ≤ 1024 ensures Sftp.Channel.Wf r'.chan ∧ r'.cipher.active = r.cipher.active ∧
-  r'.cfg = r.cfg ∧ r'.auth = r.auth ∧ r'.vcLen = r.vcLen ∧ r'.vsLen = r.vsLen ∧ r'.icLen = r.icLen ∧ r'.isLen = r.isLen ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.hostSk = r.hostSk ∧ r'.hostPk = r.hostPk ∧
-  r'.expectedUserPk = r.expectedUserPk ∧ r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen : Result Unit Bool := do
+  r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
+  r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
+  r'.pty = r.pty : Result Unit Bool := do
   if pktType == fxpReaddir then
     return serverSftpDoReaddir (&mut r) reqId sl64
   if pktType == fxpRealpath then
-    try? sftpReplyRealpath r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-      (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId
+    try? sftpReplyRealpath r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+      (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId
     return ok false
-  try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-    (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxOpUnsupported
+  try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+    (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxOpUnsupported
   return ok false
 
 /- Handle SFTP `FXP_LSTAT`/`FXP_STAT`, `FXP_FSTAT`, `FXP_READDIR`, and `FXP_REALPATH`. -/
@@ -1170,63 +1440,55 @@ set_option maxRecDepth 2048 in
 public mp def serverSftpHandleStatDir (r : &mut ServerRoot) (pktType : UInt8) (reqId : UInt32)
   (sl64 : UInt64) requires r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ∧ 9 ≤ sl64 ∧
   sl64 ≤ 1024 ensures Sftp.Channel.Wf r'.chan ∧ r'.cipher.active = r.cipher.active ∧
-  r'.cfg = r.cfg ∧ r'.auth = r.auth ∧ r'.vcLen = r.vcLen ∧ r'.vsLen = r.vsLen ∧ r'.icLen = r.icLen ∧ r'.isLen = r.isLen ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.hostSk = r.hostSk ∧ r'.hostPk = r.hostPk ∧
-  r'.expectedUserPk = r.expectedUserPk ∧ r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen : Result Unit Bool := do
+  r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
+  r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
+  r'.pty = r.pty : Result Unit Bool := do
   let sl := sl64.toUsize
   if pktType == 7 || pktType == 17 then
     let mut relBuf : Arr UInt8 256 := .replicate _ 0
     let mut unusedFlags : UInt64 := 0
-    let relLen := try? decodeSftpPathReq (&r.sftpBuf[sftpHdrLen...<sl]) (&mut relBuf) (&mut unusedFlags) false
+    let relLen := try? decodeSftpPathReq (&r.sftp.sftpBuf[sftpHdrLen...<sl]) (&mut relBuf)
+      (&mut unusedFlags) false
     let mut joined : Arr UInt8 256 := .replicate _ 0
     match validateAndJoinJailedPath (&r.cfg.rootPath[0...<r.cfg.rootLen.toUsize])
         (&relBuf[0...<relLen]) (&mut joined) with
     | err _ =>
-      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxPermDenied
+      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+        (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxPermDenied
       return ok false
     | ok jLen =>
       let mut st16 : Arr UInt8 16 := .replicate _ 0
       match tryLstatPath (&joined[0...<jLen]) (&mut st16) with
       | err _ =>
-        try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-          (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxNoSuchFile
+        try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys)
+          (&mut r.sec.ptSec) (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxNoSuchFile
         return ok false
       | ok _ =>
-        try? sftpReplyAttrs r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-          (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId (&st16)
+        try? sftpReplyAttrs r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys)
+          (&mut r.sec.ptSec) (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId (&st16)
         return ok false
   if pktType == fxpFstat then
-    let slot64 := try? decodeSftpSlotReq (&r.sftpBuf[sftpHdrLen...<sl])
-    if slot64 ≥ 16 || !r.handles.active[slot64.toUsize] then
-      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxFailure
+    let slot64 := try? decodeSftpSlotReq (&r.sftp.sftpBuf[sftpHdrLen...<sl])
+    if slot64 ≥ maxHandles || !r.sftp.handles.active[slot64.toUsize] then
+      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+        (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
       return ok false
     let mut st16 : Arr UInt8 16 := .replicate _ 0
-    match tryFstatSize r.handleFds[slot64.toUsize] (&mut st16) with
+    match tryFstatSize r.sftp.handleFds[slot64.toUsize] (&mut st16) with
     | err _ =>
-      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId sftpFxFailure
+      try? sftpReplyStatus r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+        (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId sftpFxFailure
       return ok false
     | ok _ =>
-      try? sftpReplyAttrs r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.sftpOutBuf) (&mut r.kexOutBuf) reqId (&st16)
+      try? sftpReplyAttrs r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+        (&mut r.sftp.sftpOutBuf) (&mut r.kex.kexOutBuf) reqId (&st16)
       return ok false
   return serverSftpHandleReaddir (&mut r) pktType reqId sl64
 
-/- Unwrap `SSH_MSG_CHANNEL_DATA` SFTP payload into `sftpBuf` and parse its `SftpHdr`. -/
-public mp def serverParseSftpReq (pkt : &[UInt8]) (sftpBuf : &mut Arr UInt8 1024)
-  (slOut : &mut UInt64) ensures
-  (∀ h, result = ok h → sftpHdrLen ≤ slOut' ∧ slOut' ≤ 1024) : Result Unit SftpHdr := do
-  let sl := try? serverUnwrapSftpReq pkt (&mut sftpBuf)
-  slOut := sl.toUInt64
-  let srSlice := &sftpBuf[0...<sl]
-  let mut sr := srSlice.reader
-  return parseSftpHdr (&mut sr)
-
-/- Close all active SFTP file/directory handles on channel close. -/
+/- Close all active SFTP file/directory handles on channel close or error. -/
 public mp def serverSftpCloseAllHandles (handles : &mut Sftp.HandleTable)
-  (handleFds : &Arr UInt64 16) ensures True : Unit := do
-  for i in 0...<16 invariant _ _ => True do
+  (handleFds : &Arr UInt64 16) ensures Trace.Always PreAuthFsSafe events : Unit := do
+  for i in 0...<16 invariant _ _ => Trace.Always PreAuthFsSafe events do
     if handles.active[i] then
       match tryClose handleFds[i] with
       | ok _ => handles.active[i] := false
@@ -1235,27 +1497,26 @@ public mp def serverSftpCloseAllHandles (handles : &mut Sftp.HandleTable)
 /- Close all handles and send `SSH_MSG_CHANNEL_CLOSE` reply. -/
 public mp def serverSftpHandleClose (r : &mut ServerRoot) requires
   r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ensures
-  Sftp.Channel.Wf r'.chan ∧
-  r'.cipher.active = r.cipher.active ∧ r'.cfg = r.cfg ∧ r'.auth = r.auth ∧
-  r'.vcLen = r.vcLen ∧ r'.vsLen = r.vsLen ∧ r'.icLen = r.icLen ∧ r'.isLen = r.isLen ∧ r'.phase = r.phase ∧
-  r'.transport = r.transport ∧ (result = ok false → r'.chan = r.chan) ∧
-  r'.hostSk = r.hostSk ∧ r'.hostPk = r.hostPk ∧ r'.expectedUserPk = r.expectedUserPk ∧
-  r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen ∧
+  Sftp.Channel.Wf r'.chan ∧ r'.cipher.active = r.cipher.active ∧ r'.cfg = r.cfg ∧
+  r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧
+  (result = ok false → r'.chan = r.chan) ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty ∧
+  (r.chan.phase.toNat ≥ 2 → r'.chan.phase.toNat ≥ 2) ∧
   (result = ok true → r'.chan.phase.toNat = 3) : Result Unit Bool := do
-  serverSftpCloseAllHandles (&mut r.handles) (&r.handleFds)
+  serverSftpCloseAllHandles (&mut r.sftp.handles) (&r.sftp.handleFds)
   Sftp.Channel.closeChan (&mut r.chan)
   let mut cl : Arr UInt8 sessionChannelCtrlLen := .replicate _ 0
   encodeChannelClose (&mut cl)
   try? serverSendPkt r.outFd (&cl[0...<sessionChannelCtrlLen]) (&mut r.io) (&mut r.cipher)
-    (&r.encKeyBytes) (&r.decKeyBytes)
+    (&r.sec.cipherKeys) (&mut r.sec.ptSec)
   return ok true
 
 /- Dispatch a parsed SFTP request `(pktType, reqId, sl64)` in jailed SFTP mode. -/
 public mp def serverSftpDispatchPkt (r : &mut ServerRoot) (pktType : UInt8) (reqId : UInt32)
   (sl64 : UInt64) requires r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ∧ 9 ≤ sl64 ∧
   sl64 ≤ 1024 ensures Sftp.Channel.Wf r'.chan ∧ r'.cipher.active = r.cipher.active ∧
-  r'.cfg = r.cfg ∧ r'.auth = r.auth ∧ r'.vcLen = r.vcLen ∧ r'.vsLen = r.vsLen ∧ r'.icLen = r.icLen ∧ r'.isLen = r.isLen ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.hostSk = r.hostSk ∧ r'.hostPk = r.hostPk ∧
-  r'.expectedUserPk = r.expectedUserPk ∧ r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen : Result Unit Bool := do
+  r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
+  r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
+  r'.pty = r.pty : Result Unit Bool := do
   if pktType == fxpOpen || pktType == fxpOpendir then
     return serverSftpHandleOpen (&mut r) pktType reqId sl64
   if pktType == fxpClose || pktType == fxpRead || pktType == fxpWrite then
@@ -1263,35 +1524,32 @@ public mp def serverSftpDispatchPkt (r : &mut ServerRoot) (pktType : UInt8) (req
   return serverSftpHandleStatDir (&mut r) pktType reqId sl64
 
 /- Receive an SSH channel packet and, if it is `SSH_MSG_CHANNEL_DATA`, unwrap its
-SFTP payload into `r.sftpBuf` and return its length. -/
+SFTP payload into `r.sftp.sftpBuf` and return its length. -/
 public mp def serverRecvSftpPkt (r : &mut ServerRoot) (msgTypeOut : &mut UInt8) requires
   r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ensures
   Sftp.Channel.Wf r'.chan ∧ r'.cipher.active = r.cipher.active ∧ r'.cfg = r.cfg ∧
-  r'.auth = r.auth ∧ r'.vcLen = r.vcLen ∧ r'.vsLen = r.vsLen ∧ r'.icLen = r.icLen ∧ r'.isLen = r.isLen ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧ r'.chan = r.chan ∧
-  r'.hostSk = r.hostSk ∧ r'.hostPk = r.hostPk ∧ r'.expectedUserPk = r.expectedUserPk ∧
-  r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen ∧
+  r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧
+  r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty ∧
   (∀ sl, result = ok sl → (msgTypeOut' = sshMsgChannelData.toNat → 9 ≤ sl) ∧ sl ≤ 1024) :
   Result Unit UInt64 := do
-  let n := try? serverRecvPkt (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
+  let n := try? serverRecvPkt (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
   if n < 1 || n > sessionPayloadMax then
     return err ()
   let msgType := r.io.pkt[0]
   msgTypeOut := msgType
   if msgType != sshMsgChannelData then
     return ok 0
-  let sl := try? serverUnwrapSftpReq (&r.io.pkt[0...<n]) (&mut r.sftpBuf)
+  let sl := try? serverUnwrapSftpReq (&r.io.pkt[0...<n]) (&mut r.sftp.sftpBuf)
   return ok sl.toUInt64
 
 /- Dispatch a received SSH channel message `(msgType, pktType, reqId, sl64)` in jailed SFTP mode. -/
 public mp def serverSftpDispatchBody (r : &mut ServerRoot) (msgType : UInt8)
   (pktType : UInt8) (reqId : UInt32) (sl64 : UInt64) requires
   r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ∧ sl64 ≤ 1024 ensures
-  Sftp.Channel.Wf r'.chan ∧
-  r'.cipher.active = r.cipher.active ∧ r'.cfg = r.cfg ∧ r'.auth = r.auth ∧
-  r'.vcLen = r.vcLen ∧ r'.vsLen = r.vsLen ∧ r'.icLen = r.icLen ∧ r'.isLen = r.isLen ∧ r'.phase = r.phase ∧
-  r'.transport = r.transport ∧ (result = ok false → r'.chan = r.chan) ∧
-  r'.hostSk = r.hostSk ∧ r'.hostPk = r.hostPk ∧ r'.expectedUserPk = r.expectedUserPk ∧
-  r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen ∧
+  Sftp.Channel.Wf r'.chan ∧ r'.cipher.active = r.cipher.active ∧ r'.cfg = r.cfg ∧
+  r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧
+  (result = ok false → r'.chan = r.chan) ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty ∧
+  (r.chan.phase.toNat ≥ 2 → r'.chan.phase.toNat ≥ 2) ∧
   (result = ok true → r'.chan.phase.toNat = 3) : Result Unit Bool := do
   if msgType == sshMsgChannelClose then
     return serverSftpHandleClose (&mut r)
@@ -1315,19 +1573,17 @@ public mp def serverParseSftpHdrFromBuf (sftpBuf : &Arr UInt8 1024) (sl64 : UInt
 Returns `ok true` when the channel is closed, `ok false` to continue serving. -/
 public mp def serverSftpDispatch (r : &mut ServerRoot) requires
   r.cfg.rootLen ≤ 255 ∧ Sftp.Channel.Wf r.chan ensures
-  Sftp.Channel.Wf r'.chan ∧
-  r'.cipher.active = r.cipher.active ∧ r'.cfg = r.cfg ∧ r'.auth = r.auth ∧
-  r'.vcLen = r.vcLen ∧ r'.vsLen = r.vsLen ∧ r'.icLen = r.icLen ∧ r'.isLen = r.isLen ∧ r'.phase = r.phase ∧
-  r'.transport = r.transport ∧ (result = ok false → r'.chan = r.chan) ∧
-  r'.hostSk = r.hostSk ∧ r'.hostPk = r.hostPk ∧ r'.expectedUserPk = r.expectedUserPk ∧
-  r'.ptyCmdLen = r.ptyCmdLen ∧ r'.ptyOpen = r.ptyOpen ∧
+  Sftp.Channel.Wf r'.chan ∧ r'.cipher.active = r.cipher.active ∧ r'.cfg = r.cfg ∧
+  r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧
+  (result = ok false → r'.chan = r.chan) ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty ∧
+  (r.chan.phase.toNat ≥ 2 → r'.chan.phase.toNat ≥ 2) ∧
   (result = ok true → r'.chan.phase.toNat = 3) : Result Unit Bool := do
   let mut msgType : UInt8 := 0
   let sl64 := try? serverRecvSftpPkt (&mut r) (&mut msgType)
   if msgType == sshMsgChannelData then
     if sl64 < 9 || sl64 > 1024 then
       return err ()
-    let hdr := try? serverParseSftpHdrFromBuf (&r.sftpBuf) sl64
+    let hdr := try? serverParseSftpHdrFromBuf (&r.sftp.sftpBuf) sl64
     return serverSftpDispatchBody (&mut r) msgType hdr.pktType hdr.reqId sl64
   return serverSftpDispatchBody (&mut r) msgType 0 0 sl64
 
@@ -1336,46 +1592,67 @@ public mp def fillSecretKey32 (val : UInt8) (out : &mut Arr (Secret UInt8) 32) :
   for i in 0...<32 do
     out[i] := val
 
-/- Load server host key from `--host-key` CLI flag. -/
+/- Check whether `flag` is present in `cmdBuf[0...<cmdLen]`. -/
+public mp def serverHasFlag (cmdBuf : &Arr UInt8 4096) (cmdLen : usize) (flag : &[UInt8])
+  requires cmdLen ≤ 4096 ∧ flag.len ≤ 256 ensures True : Bool := do
+  let mut found := false
+  for idx in 1...<32 invariant _ _ => True do
+    if !found then
+      let s := Args.argStart (&cmdBuf) cmdLen idx.toUInt64
+      if s < cmdLen then
+        let e := Args.argEnd (&cmdBuf) cmdLen s
+        if sliceEq (&cmdBuf[s...<e]) flag then
+          found := true
+  return found
+
+/- Load server host key from `--host-key` CLI flag; returns `ok true` if loaded, `ok false` if absent. -/
 set_option maxRecDepth 2048 in
 public mp def serverInitHostKey (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
   (keyScratchA keyScratchB : &mut Arr UInt8 1024) (keyScratchBin : &mut Arr UInt8 768)
-  (keyScratchPriv : &mut Arr UInt8 512) (hostSk hostPk : &mut Arr UInt8 32)
-  requires cmdLen ≤ 4096 ensures True : Result Unit Unit := do
+  (keyScratchPriv : &mut Arr UInt8 512) (hostSk : &mut Arr (Secret UInt8) 32)
+  (hostPk : &mut Arr UInt8 32) requires cmdLen ≤ 4096 ensures True : Result Unit Bool := do
   let mut valBuf : Arr UInt8 256 := .replicate _ 0
   match findFlagValue (&cmdBuf) cmdLen (&"--host-key") (&mut valBuf) with
   | ok klen =>
     if klen ≤ 255 then
-      return loadOpenSshEd25519Key (&valBuf[0...<klen]) (&mut keyScratchA) (&mut keyScratchB)
-        (&mut keyScratchBin) (&mut keyScratchPriv) (&mut hostSk) (&mut hostPk)
+      let mut skTmp : Arr UInt8 32 := .replicate _ 0
+      try? loadOpenSshEd25519Key (&valBuf[0...<klen]) (&mut keyScratchA) (&mut keyScratchB)
+        (&mut keyScratchBin) (&mut keyScratchPriv) (&mut skTmp) (&mut hostPk)
+      for i in 0...<32 do
+        hostSk[i] := skTmp[i]
+        skTmp[i] := 0
+      return ok true
     else
       return err ()
   | err _ =>
-    return ok ()
+    return ok false
 
-/- Load `authorized_keys` from `--authorized-keys` CLI flag. -/
+/- Load `authorized_keys` from `--authorized-keys` CLI flag; returns `ok true` if loaded, `ok false` if absent. -/
 set_option maxRecDepth 2048 in
 public mp def serverInitAuthKeys (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
   (keyScratchA : &mut Arr UInt8 1024) (expectedUserPk : &mut Arr UInt8 32)
-  requires cmdLen ≤ 4096 ensures True : Result Unit Unit := do
+  requires cmdLen ≤ 4096 ensures True : Result Unit Bool := do
   let mut valBuf : Arr UInt8 256 := .replicate _ 0
   match findFlagValue (&cmdBuf) cmdLen (&"--authorized-keys") (&mut valBuf) with
   | ok alen =>
     if alen ≤ 255 then
-      return loadAuthorizedEd25519Key (&valBuf[0...<alen]) (&mut keyScratchA) (&mut expectedUserPk)
+      try? loadAuthorizedEd25519Key (&valBuf[0...<alen]) (&mut keyScratchA) (&mut expectedUserPk)
+      return ok true
     else
       return err ()
   | err _ =>
-    return ok ()
+    return ok false
 
-/- Load server host key and authorized_keys from CLI flags. -/
+/- Load server host key and authorized_keys from CLI flags (or `--test-keys` fallback). -/
 public mp def serverInitLoadKeys (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
   (keyScratchA keyScratchB : &mut Arr UInt8 1024) (keyScratchBin : &mut Arr UInt8 768)
-  (keyScratchPriv : &mut Arr UInt8 512) (hostSk hostPk expectedUserPk : &mut Arr UInt8 32)
-  requires cmdLen ≤ 4096 ensures True : Result Unit Unit := do
-  try? serverInitHostKey (&cmdBuf) cmdLen (&mut keyScratchA) (&mut keyScratchB)
+  (keyScratchPriv : &mut Arr UInt8 512) (hostSk : &mut Arr (Secret UInt8) 32)
+  (hostPk expectedUserPk : &mut Arr UInt8 32) (testKeys : Bool)
+  requires cmdLen ≤ 4096 ensures True : Result Unit Bool := do
+  let gotHost := try? serverInitHostKey (&cmdBuf) cmdLen (&mut keyScratchA) (&mut keyScratchB)
     (&mut keyScratchBin) (&mut keyScratchPriv) (&mut hostSk) (&mut hostPk)
-  return serverInitAuthKeys (&cmdBuf) cmdLen (&mut keyScratchA) (&mut expectedUserPk)
+  let gotAuth := try? serverInitAuthKeys (&cmdBuf) cmdLen (&mut keyScratchA) (&mut expectedUserPk)
+  return ok ((gotHost && gotAuth) || testKeys)
 
 /- Parse `--listen` port from `cmdBuf`. -/
 set_option maxRecDepth 2048 in
@@ -1415,7 +1692,8 @@ public mp def serverInitRootPath (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
 /- Bind, listen, and accept one TCP connection on `127.0.0.1:<r.cfg.listenPort>` when TCP mode is active. -/
 public mp def serverInitTcpAccept (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .init ensures
-  ServerRoot.Inv r' ∧ r'.phase = r.phase ∧ r'.ptyOpen = r.ptyOpen ∧
+  ServerRoot.Inv r' ∧ r'.phase = r.phase ∧ r'.pty.ptyOpen = r.pty.ptyOpen ∧
+  Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.phase = .init) : Result Unit Unit := do
   if !r.cfg.tcpMode || r.outFd != stdoutFd then
     return ok ()
@@ -1435,39 +1713,138 @@ public mp def serverInitTcpAccept (r : &mut ServerRoot) requires
       r.outFd := cfd
       return ok ()
 
-/- Parse CLI flags `--listen`, `--root`, `--host-key`, `--authorized-keys`, returning `rootLen`. -/
-public mp def serverInitFromArgs (cmdBuf : &mut Arr UInt8 4096)
-  (keyScratchA keyScratchB : &mut Arr UInt8 1024) (keyScratchBin : &mut Arr UInt8 768)
-  (keyScratchPriv : &mut Arr UInt8 512) (hostSk hostPk expectedUserPk : &mut Arr UInt8 32)
-  (tcpMode : &mut Bool) (listenPort : &mut UInt64) (hasRoot : &mut Bool)
-  (rootPath : &mut Arr UInt8 256)
-  ensures ∀ l, result = ok l → l ≤ 255 : Result Unit usize := do
-  let cmdLen := Args.readCmdline (&mut cmdBuf)
-  try? serverInitListenPort (&cmdBuf) cmdLen (&mut tcpMode) (&mut listenPort)
-  let rlen := try? serverInitRootPath (&cmdBuf) cmdLen (&mut hasRoot) (&mut rootPath)
-  try? serverInitLoadKeys (&cmdBuf) cmdLen (&mut keyScratchA) (&mut keyScratchB)
-    (&mut keyScratchBin) (&mut keyScratchPriv) (&mut hostSk) (&mut hostPk) (&mut expectedUserPk)
-  return ok rlen
-
-/- Derive default host and expected user Ed25519 keypairs. -/
-public mp def serverInitDefaultKeys (hostSk hostPk expectedUserPk : &mut Arr UInt8 32)
-  ensures True : Unit := do
-  let mut hostSkSec : Arr (Secret UInt8) 32 := .replicate _ 0
-  fillSecretKey32 0x31 (&mut hostSkSec)
-  releaseArr32 (&hostSkSec) (&mut hostSk)
+/- Derive deterministic test host and expected user Ed25519 keypairs (only when `--test-keys`). -/
+public mp def serverInitDefaultKeys (hostSk : &mut Arr (Secret UInt8) 32)
+  (hostPk expectedUserPk : &mut Arr UInt8 32) ensures True : Unit := do
+  fillSecretKey32 0x31 (&mut hostSk)
   let mut hostPkSec : Arr (Secret UInt8) 32 := .replicate _ 0
-  Ed25519.edDerivePk (&mut hostPkSec) (&hostSkSec)
+  Ed25519.edDerivePk (&mut hostPkSec) (&hostSk)
   releaseArr32 (&hostPkSec) (&mut hostPk)
   let mut userSkSec : Arr (Secret UInt8) 32 := .replicate _ 0
   fillSecretKey32 0x42 (&mut userSkSec)
   let mut userPkSec : Arr (Secret UInt8) 32 := .replicate _ 0
   Ed25519.edDerivePk (&mut userPkSec) (&userSkSec)
   releaseArr32 (&userPkSec) (&mut expectedUserPk)
+  zeroizeSec32 (&mut userSkSec)
+
+/- Parse CLI flags `--listen`, `--root`, `--host-key`, `--authorized-keys`, `--test-keys`. -/
+public mp def serverInitFromArgs (cmdBuf : &mut Arr UInt8 4096)
+  (keyScratchA keyScratchB : &mut Arr UInt8 1024) (keyScratchBin : &mut Arr UInt8 768)
+  (keyScratchPriv : &mut Arr UInt8 512) (hostSk : &mut Arr (Secret UInt8) 32)
+  (hostPk expectedUserPk : &mut Arr UInt8 32)
+  (tcpMode : &mut Bool) (listenPort : &mut UInt64) (hasRoot : &mut Bool)
+  (rootPath : &mut Arr UInt8 256) (keysLoaded testKeys : &mut Bool)
+  ensures ∀ l, result = ok l → l ≤ 255 : Result Unit usize := do
+  let cmdLen := Args.readCmdline (&mut cmdBuf)
+  let useTestKeys := serverHasFlag (&cmdBuf) cmdLen (&"--test-keys")
+  testKeys := useTestKeys
+  if useTestKeys then
+    serverInitDefaultKeys (&mut hostSk) (&mut hostPk) (&mut expectedUserPk)
+  try? serverInitListenPort (&cmdBuf) cmdLen (&mut tcpMode) (&mut listenPort)
+  let rlen := try? serverInitRootPath (&cmdBuf) cmdLen (&mut hasRoot) (&mut rootPath)
+  let kl := try? serverInitLoadKeys (&cmdBuf) cmdLen (&mut keyScratchA) (&mut keyScratchB)
+    (&mut keyScratchBin) (&mut keyScratchPriv) (&mut hostSk) (&mut hostPk) (&mut expectedUserPk)
+    useTestKeys
+  keysLoaded := kl
+  if !kl then
+    return err ()
+  return ok rlen
+
+/- Close `--root` directory fd if open. -/
+public mp def serverCloseRootFd (hasRoot : Bool) (rootFd : &mut UInt64)
+  requires True ensures Trace.Always PreAuthFsSafe events : Unit := do
+  if hasRoot && rootFd != 0 then
+    match tryClose rootFd with
+    | ok _ => rootFd := 0
+    | err _ => rootFd := 0
+
+/- Scrub all secret key material and close open SFTP handles and root directory fd. -/
+public mp def serverZeroizeSecrets (r : &mut ServerRoot) ensures
+  r'.cfg = r.cfg ∧ r'.phase = r.phase ∧ r'.closed = r.closed ∧ r'.failed = r.failed ∧
+  r'.transport = r.transport ∧ r'.auth = r.auth ∧ r'.chan = r.chan ∧ r'.tr = r.tr ∧
+  r'.pty = r.pty ∧ r'.cipher.active = false ∧
+  Trace.Always PreAuthFsSafe events : Unit := do
+  serverSftpCloseAllHandles (&mut r.sftp.handles) (&r.sftp.handleFds)
+  serverCloseRootFd r.cfg.hasRoot (&mut r.sftp.rootFd)
+  CipherKeys.zeroize (&mut r.sec.cipherKeys)
+  zeroizeSec32 (&mut r.sec.hostSk)
+  zeroizeSecretWire (&mut r.sec.ptSec)
+  CipherState.zeroize (&mut r.cipher)
+
+/- Close PTY master fd if open. -/
+public mp def serverClosePtyIfOpen (ptyOpen : Bool) (ptyMasterFd : UInt64)
+  requires True ensures Trace.Always PreAuthFsSafe events : Unit := do
+  if ptyOpen then
+    match tryClose ptyMasterFd with
+    | ok _ => return ()
+    | err _ => return ()
+
+/- Close handles, PTY if open, zeroize all secret material, and transition `r` to `.rejected` / `closed`. -/
+public mp def serverFailReject (r : &mut ServerRoot) requires
+  Spec.UserAuthWf r.auth ∧ r.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r.chan ∧
+  r.cfg.rootLen ≤ 255 ∧ r.tr.vcLen ≤ 64 ∧ r.tr.vsLen ≤ 64 ∧ r.tr.icLen ≤ 300 ∧
+  r.tr.isLen ≤ 300 ∧ r.pty.ptyCmdLen ≤ 256 ensures
+  ServerRoot.Inv r' ∧ r'.closed = true ∧ r'.failed = true ∧ r'.phase = .rejected ∧
+  Trace.Always PreAuthFsSafe events : Unit := do
+  serverZeroizeSecrets (&mut r)
+  serverClosePtyIfOpen r.pty.ptyOpen r.pty.ptyMasterFd
+  r.pty.ptyOpen := false
+  r.pty.childPid := 0
+  r.phase := .rejected
+  r.failed := true
+  r.closed := true
+
+/- Close handles, PTY if open, zeroize all secret material, and transition `r` to `.closed`. -/
+public mp def serverCloseClean (r : &mut ServerRoot) requires
+  ServerRoot.Inv r ∧
+  (r.phase = .sftpOpen ∨ r.phase = .sftpHandleOpen ∨ r.phase = .shellActive ∨ r.phase = .closed)
+  ensures ServerRoot.Inv r' ∧ r'.closed = true ∧ r'.phase = .closed : Unit := do
+  serverZeroizeSecrets (&mut r)
+  serverClosePtyIfOpen r.pty.ptyOpen r.pty.ptyMasterFd
+  r.pty.ptyOpen := false
+  r.pty.childPid := 0
+  r.phase := .closed
+  r.closed := true
 
 /- Initialise `ServerRoot` from CLI arguments and OpenSSH key files. -/
 set_option maxRecDepth 2048 in
 public mp def serverInit (r : &mut ServerRoot) ensures
   ServerRoot.Inv r' : Unit := do
+  HandleTable.reset (&mut r.sftp.handles)
+  Input.start (&mut r.io.inp) stdinFd
+  CipherState.init (&mut r.cipher)
+  CipherKeys.init (&mut r.sec.cipherKeys)
+  zeroizeSec32 (&mut r.sec.hostSk)
+  zeroizeSecretWire (&mut r.sec.ptSec)
+  let mut tcpMode := false
+  let mut listenPort : UInt64 := 0
+  let mut hasRoot := false
+  let mut rootPath : Arr UInt8 256 := .replicate _ 0
+  let mut rootLen : usize := 0
+  let mut keysLoaded := false
+  let mut testKeys := false
+  let mut hostPk : Arr UInt8 32 := .replicate _ 0
+  let mut expectedUserPk : Arr UInt8 32 := .replicate _ 0
+  let mut initOk := true
+  let mut rootFd : UInt64 := 0
+  match serverInitFromArgs (&mut r.scratch.cmdBuf) (&mut r.scratch.keyScratchA)
+      (&mut r.scratch.keyScratchB) (&mut r.scratch.keyScratchBin) (&mut r.scratch.keyScratchPriv)
+      (&mut r.sec.hostSk) (&mut hostPk) (&mut expectedUserPk)
+      (&mut tcpMode) (&mut listenPort) (&mut hasRoot) (&mut rootPath)
+      (&mut keysLoaded) (&mut testKeys) with
+  | ok rl =>
+    rootLen := rl
+    initOk := true
+  | err _ => initOk := false
+  if initOk && hasRoot then
+    match tryOpen (&rootPath[0...<rootLen]) (oRdonly ||| oDirectory) 0 with
+    | ok rfd => rootFd := rfd
+    | err _ => initOk := false
+  let tcpModeByte : UInt8 := if tcpMode then 1 else 0
+  let hasRootByte : UInt8 := if hasRoot then 1 else 0
+  let keysMode : UInt8 := if !initOk || !keysLoaded then 0 else if testKeys then 2 else 1
+  ServerConfig.init (&mut r.cfg) tcpModeByte listenPort hasRootByte (&rootPath) rootLen.toUInt64
+    keysMode (&hostPk) (&expectedUserPk)
   r.closed := false
   r.failed := false
   r.phase := .init
@@ -1476,108 +1853,83 @@ public mp def serverInit (r : &mut ServerRoot) ensures
   r.transport := ⟨.init, 0, 0⟩
   r.auth := ⟨.ready, 0, sessionAuthMaxAttempts, false⟩
   r.chan := Sftp.Channel.mk 0 0 0 sessionChannelInitWin 0 sessionChannelMaxPkt false false
-  r.handleSlot := 0
-  r.vcLen := 0
-  r.vsLen := 0
-  r.icLen := 0
-  r.isLen := 0
-  r.ptyOpen := false
-  r.ptyMasterFd := 0
-  r.childPid := 0
-  r.hasPty := false
-  r.ptyRows := 24
-  r.ptyCols := 80
-  r.ptyCmdLen := 0
-  r.remoteEof := false
-  r.localEof := false
-  HandleTable.reset (&mut r.handles)
-  Input.start (&mut r.io.inp) stdinFd
-  CipherState.init (&mut r.cipher)
-  zeroizeBytes32 (&mut r.encKeyBytes)
-  zeroizeBytes32 (&mut r.decKeyBytes)
-  serverInitDefaultKeys (&mut r.hostSk) (&mut r.hostPk) (&mut r.expectedUserPk)
-  let mut tcpMode := false
-  let mut listenPort : UInt64 := 0
-  let mut hasRoot := false
-  let mut rootPath : Arr UInt8 256 := .replicate _ 0
-  let mut rootLen : usize := 0
-  let mut initOk := true
-  match serverInitFromArgs (&mut r.cmdBuf) (&mut r.keyScratchA) (&mut r.keyScratchB)
-      (&mut r.keyScratchBin) (&mut r.keyScratchPriv) (&mut r.hostSk) (&mut r.hostPk)
-      (&mut r.expectedUserPk) (&mut tcpMode) (&mut listenPort) (&mut hasRoot)
-      (&mut rootPath) with
-  | ok rl =>
-    rootLen := rl
-    initOk := true
-  | err _ => initOk := false
+  r.sftp.handleSlot := 0
+  r.sftp.rootFd := rootFd
+  r.tr.vcLen := 0
+  r.tr.vsLen := 0
+  r.tr.icLen := 0
+  r.tr.isLen := 0
+  r.tr.strictKex := false
+  r.tr.kexGuessOk := true
+  r.pty.ptyOpen := false
+  r.pty.ptyMasterFd := 0
+  r.pty.childPid := 0
+  r.pty.hasPty := false
+  r.pty.ptyRows := ptyDefaultRows
+  r.pty.ptyCols := ptyDefaultCols
+  r.pty.ptyCmdLen := 0
+  r.pty.remoteEof := false
+  r.pty.localEof := false
   if !initOk then
-    tcpMode := true
-    listenPort := 0
-  ServerConfig.init (&mut r.cfg) tcpMode listenPort hasRoot (&rootPath) rootLen.toUInt64
+    r.phase := .rejected
+    r.failed := true
+    r.closed := true
+
+/- Inner helper for stdio `serverSftpOpen`. -/
+public mp def serverSftpOpenInner (r : &mut ServerRoot)
+  requires ServerRoot.Inv r ∧ r.phase = .sftpOpen ensures
+  ServerRoot.Inv r' ∧ r'.phase = .sftpOpen : Result Unit Unit := do
+  return serverSftpOpen r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+    (&mut r.sftp.handles) (&mut r.scratch.bufA) (&mut r.scratch.bufB) (&mut r.scratch.bufC)
+    (&mut r.sftp.handleSlot)
 
 /- Run `.sftpOpen` step of the SSH/SFTP server reactor. -/
 public mp def serverStepSftpOpen (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .sftpOpen ensures ServerRoot.Inv r' : Unit := do
   if r.cfg.hasRoot then
     match serverSftpDispatch (&mut r) with
-    | err _ =>
-      zeroizeBytes32 (&mut r.encKeyBytes);
-      zeroizeBytes32 (&mut r.decKeyBytes);
-      CipherState.zeroize (&mut r.cipher);
-      r.phase := .rejected;
-      r.failed := true;
-      r.closed := true
+    | err _ => serverFailReject (&mut r)
     | ok done =>
       if done then
-        zeroizeBytes32 (&mut r.encKeyBytes);
-        zeroizeBytes32 (&mut r.decKeyBytes);
-        CipherState.zeroize (&mut r.cipher);
-        r.phase := .closed;
-        r.closed := true
+        serverCloseClean (&mut r)
       else
         r.phase := .sftpOpen
   else
-    match
-      serverSftpOpen r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.handles) (&mut r.bufA) (&mut r.bufB) (&mut r.bufC) (&mut r.handleSlot) with
-    | err _ =>
-      zeroizeBytes32 (&mut r.encKeyBytes);
-      zeroizeBytes32 (&mut r.decKeyBytes);
-      CipherState.zeroize (&mut r.cipher);
-      r.phase := .rejected;
-      r.failed := true;
-      r.closed := true
+    match serverSftpOpenInner (&mut r) with
+    | err _ => serverFailReject (&mut r)
     | ok _ =>
       r.phase := .sftpHandleOpen
 
 /- Send `SSH_MSG_CHANNEL_EOF` on channel 0. -/
 public mp def serverSendChannelEof (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
-  (encBytes decBytes : &Arr UInt8 32) ensures cs'.active = cs.active : Result Unit Unit := do
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
+  ensures cs'.active = cs.active : Result Unit Unit := do
   let mut eofBuf : Arr UInt8 sessionChannelCtrlLen := .replicate _ 0
   encodeChannelEof (&mut eofBuf)
   return serverSendPkt outFd (&eofBuf[0...<sessionChannelCtrlLen]) (&mut io)
-    (&mut cs) (&encBytes) (&decBytes)
+    (&mut cs) (&ck) (&mut ptSec)
 
 /- Send `SSH_MSG_CHANNEL_CLOSE` on channel 0 without mutating `Sftp.Channel`. -/
 public mp def serverSendChannelCloseOnly (outFd : UInt64) (io : &mut IoStream)
-  (cs : &mut CipherState) (encBytes decBytes : &Arr UInt8 32) ensures
-  cs'.active = cs.active : Result Unit Unit := do
+  (cs : &mut CipherState) (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
+  ensures cs'.active = cs.active : Result Unit Unit := do
   let mut cl : Arr UInt8 sessionChannelCtrlLen := .replicate _ 0
   encodeChannelClose (&mut cl)
   return serverSendPkt outFd (&cl[0...<sessionChannelCtrlLen]) (&mut io)
-    (&mut cs) (&encBytes) (&decBytes)
+    (&mut cs) (&ck) (&mut ptSec)
 
 /- Close PTY master, reap child process, and zeroize keys without mutating `ServerRoot`. -/
 public mp def serverFinishShellCleanup (outFd : UInt64) (io : &mut IoStream)
-  (cs : &mut CipherState) (encKeyBytes decKeyBytes : &mut Arr UInt8 32)
+  (cs : &mut CipherState) (ck : &mut CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
+  (hostSk : &mut Arr (Secret UInt8) 32)
   (ptyOpen : Bool) (ptyMasterFd childPid : UInt64) (isFailure localEof : Bool)
   ensures cs'.active = false : Unit := do
   if !isFailure then
     if !localEof then
-      match serverSendChannelEof outFd (&mut io) (&mut cs) (&encKeyBytes) (&decKeyBytes) with
+      match serverSendChannelEof outFd (&mut io) (&mut cs) (&ck) (&mut ptSec) with
       | ok _ => let _ := 0
       | err _ => let _ := 0
-    match serverSendChannelCloseOnly outFd (&mut io) (&mut cs) (&encKeyBytes) (&decKeyBytes) with
+    match serverSendChannelCloseOnly outFd (&mut io) (&mut cs) (&ck) (&mut ptSec) with
     | ok _ => let _ := 0
     | err _ => let _ := 0
   if ptyOpen then
@@ -1589,20 +1941,22 @@ public mp def serverFinishShellCleanup (outFd : UInt64) (io : &mut IoStream)
     match tryWaitPid childPid (&mut waitSt) 0 with
     | ok _ => let _ := 0
     | err _ => let _ := 0
-  zeroizeBytes32 (&mut encKeyBytes)
-  zeroizeBytes32 (&mut decKeyBytes)
+  CipherKeys.zeroize (&mut ck)
+  zeroizeSec32 (&mut hostSk)
+  zeroizeSecretWire (&mut ptSec)
   CipherState.zeroize (&mut cs)
 
 /- Close PTY master, reap child process, zeroize keys, and transition to `.closed` or `.rejected`. -/
 public mp def serverFinishShell (r : &mut ServerRoot) (isFailure : Bool)
   requires ServerRoot.Inv r ∧ (isFailure = false → r.phase = .shellActive)
   ensures ServerRoot.Inv r' : Unit := do
-  serverFinishShellCleanup r.outFd (&mut r.io) (&mut r.cipher) (&mut r.encKeyBytes)
-    (&mut r.decKeyBytes) r.ptyOpen r.ptyMasterFd r.childPid isFailure r.localEof
-  r.ptyOpen := false
-  r.childPid := 0
+  serverFinishShellCleanup r.outFd (&mut r.io) (&mut r.cipher) (&mut r.sec.cipherKeys)
+    (&mut r.sec.ptSec) (&mut r.sec.hostSk)
+    r.pty.ptyOpen r.pty.ptyMasterFd r.pty.childPid isFailure r.pty.localEof
+  r.pty.ptyOpen := false
+  r.pty.childPid := 0
   if !isFailure then
-    r.localEof := true
+    r.pty.localEof := true
   if isFailure then
     r.phase := .rejected
     r.failed := true
@@ -1634,7 +1988,7 @@ public mp def serverSpawnPtyIo (ptsNameBuf : &mut Arr UInt8 32) (cmd : &[UInt8])
 
 /- Send `SSH_MSG_CHANNEL_SUCCESS` if `wantReply`, then open PTY master and fork/exec `/bin/sh`. -/
 public mp def serverSpawnPtyReplyAndExec (outFd : UInt64) (io : &mut IoStream)
-  (cs : &mut CipherState) (encKeyBytes decKeyBytes : &Arr UInt8 32)
+  (cs : &mut CipherState) (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
   (ptsNameBuf : &mut Arr UInt8 32) (cmd : &[UInt8])
   (ptyRows ptyCols : UInt64) (wantReply : Bool) (mfdOut pidOut : &mut UInt64)
   ensures cs'.active = cs.active : Result Unit Unit := do
@@ -1642,7 +1996,7 @@ public mp def serverSpawnPtyReplyAndExec (outFd : UInt64) (io : &mut IoStream)
     let mut succ : Arr UInt8 sessionChannelCtrlLen := .replicate _ 0
     encodeChannelSuccessBuf (&mut succ)
     match serverSendPkt outFd (&succ[0...<sessionChannelCtrlLen]) (&mut io)
-        (&mut cs) (&encKeyBytes) (&decKeyBytes) with
+        (&mut cs) (&ck) (&mut ptSec) with
     | err _ => return err ()
     | ok _ =>
       return serverSpawnPtyIo (&mut ptsNameBuf) cmd ptyRows ptyCols (&mut mfdOut) (&mut pidOut)
@@ -1652,7 +2006,8 @@ public mp def serverSpawnPtyReplyAndExec (outFd : UInt64) (io : &mut IoStream)
 mutating `ServerRoot`. -/
 public mp def serverTrySpawnPtyShell (outFd : UInt64) (io : &mut IoStream)
   (chan : &mut Sftp.Channel) (cipher : &mut CipherState)
-  (encKeyBytes decKeyBytes : &Arr UInt8 32) (ptsNameBuf : &mut Arr UInt8 32)
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
+  (ptsNameBuf : &mut Arr UInt8 32)
   (ptyCmd : &Arr UInt8 256) (ptyCmdLen : UInt64) (ptyRows ptyCols : UInt64)
   (wantReply : Bool) (mfdOut pidOut : &mut UInt64)
   requires Sftp.Channel.Wf chan ∧ chan.phase.toNat = 1 ∧ ptyCmdLen ≤ 255
@@ -1664,8 +2019,8 @@ public mp def serverTrySpawnPtyShell (outFd : UInt64) (io : &mut IoStream)
     return err ()
   else
     let clen := ptyCmdLen.toUsize
-    return serverSpawnPtyReplyAndExec outFd (&mut io) (&mut cipher) (&encKeyBytes)
-      (&decKeyBytes) (&mut ptsNameBuf) (&ptyCmd[0...<clen]) ptyRows ptyCols
+    return serverSpawnPtyReplyAndExec outFd (&mut io) (&mut cipher) (&ck) (&mut ptSec)
+      (&mut ptsNameBuf) (&ptyCmd[0...<clen]) ptyRows ptyCols
       wantReply (&mut mfdOut) (&mut pidOut)
 
 /- Decode one `SSH_MSG_CHANNEL_REQUEST` packet without mutating `ServerRoot` or `CipherState`,
@@ -1693,13 +2048,13 @@ public mp def serverDecodeChannelReq (pkt : &[UInt8])
 
 /- Send an `SSH_MSG_CHANNEL_SUCCESS` packet without mutating `ServerRoot`. -/
 public mp def serverReplyChannelSuccess (outFd : UInt64) (io : &mut IoStream)
-  (cipher : &mut CipherState) (encKeyBytes decKeyBytes : &Arr UInt8 32)
+  (cipher : &mut CipherState) (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
   requires True
   ensures cipher'.active = cipher.active : Result Unit Unit := do
   let mut succ : Arr UInt8 sessionChannelCtrlLen := .replicate _ 0
   encodeChannelSuccessBuf (&mut succ)
   serverSendPkt outFd (&succ[0...<sessionChannelCtrlLen]) (&mut io) (&mut cipher)
-    (&encKeyBytes) (&decKeyBytes)
+    (&ck) (&mut ptSec)
 
 /- Check whether `ptyCmd[0..<4]` equals `"sftp"`. -/
 public mp def serverIsSftpSubsystem (ptyCmd : &Arr UInt8 256)
@@ -1712,7 +2067,8 @@ public mp def serverIsSftpSubsystem (ptyCmd : &Arr UInt8 256)
 Returns `0` (stay `.channelOpen`), `1` (`.sftpReady`), `2` (`.shellActive`), or `3` (reject). -/
 public mp def serverHandleChannelReqIo (outFd : UInt64) (io : &mut IoStream)
   (chan : &mut Sftp.Channel) (cipher : &mut CipherState)
-  (encKeyBytes decKeyBytes : &Arr UInt8 32) (ptsNameBuf : &mut Arr UInt8 32)
+  (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
+  (ptsNameBuf : &mut Arr UInt8 32)
   (ptyCmd : &Arr UInt8 256) (kind : UInt8) (wantReply : Bool)
   (cols rows : UInt32) (str1Len : UInt64)
   (hasPty : &mut Bool) (ptyRows ptyCols : &mut UInt64)
@@ -1725,11 +2081,10 @@ public mp def serverHandleChannelReqIo (outFd : UInt64) (io : &mut IoStream)
     (result ≠ 2 → ptyOpen' = false) : UInt8 := do
   if kind == reqKindPtyReq then
     hasPty := true
-    ptyCols := if cols == 0 then 80 else cols.toUInt64
-    ptyRows := if rows == 0 then 24 else rows.toUInt64
+    ptyCols := if cols == 0 then ptyDefaultCols else cols.toUInt64
+    ptyRows := if rows == 0 then ptyDefaultRows else rows.toUInt64
     if wantReply then
-      match serverReplyChannelSuccess outFd (&mut io) (&mut cipher)
-          (&encKeyBytes) (&decKeyBytes) with
+      match serverReplyChannelSuccess outFd (&mut io) (&mut cipher) (&ck) (&mut ptSec) with
       | err _ => return 3
       | ok _ => return 0
     else
@@ -1741,14 +2096,14 @@ public mp def serverHandleChannelReqIo (outFd : UInt64) (io : &mut IoStream)
       return 3
     else
       match serverSendChannelSuccess outFd (&mut io) (&mut chan) (&mut cipher)
-          (&encKeyBytes) (&decKeyBytes) with
+          (&ck) (&mut ptSec) with
       | err _ => return 3
       | ok _ => return 1
   else if kind == reqKindShell then
     let mut mfd : UInt64 := 0
     let mut pid : UInt64 := 0
     match serverTrySpawnPtyShell outFd (&mut io) (&mut chan) (&mut cipher)
-        (&encKeyBytes) (&decKeyBytes) (&mut ptsNameBuf) (&ptyCmd) 0
+        (&ck) (&mut ptSec) (&mut ptsNameBuf) (&ptyCmd) 0
         ptyRows ptyCols wantReply (&mut mfd) (&mut pid) with
     | err _ => return 3
     | ok _ =>
@@ -1757,15 +2112,13 @@ public mp def serverHandleChannelReqIo (outFd : UInt64) (io : &mut IoStream)
       childPid := pid
       return 2
   else if kind == reqKindExec then
-    if str1Len == 0 then
-      return 3
-    else if str1Len > 255 then
+    if str1Len == 0 || str1Len > 255 then
       return 3
     else
       let mut mfd : UInt64 := 0
       let mut pid : UInt64 := 0
       match serverTrySpawnPtyShell outFd (&mut io) (&mut chan) (&mut cipher)
-          (&encKeyBytes) (&decKeyBytes) (&mut ptsNameBuf) (&ptyCmd) str1Len
+          (&ck) (&mut ptSec) (&mut ptsNameBuf) (&ptyCmd) str1Len
           ptyRows ptyCols wantReply (&mut mfd) (&mut pid) with
       | err _ => return 3
       | ok _ =>
@@ -1775,8 +2128,7 @@ public mp def serverHandleChannelReqIo (outFd : UInt64) (io : &mut IoStream)
         return 2
   else if kind == reqKindEnv then
     if wantReply then
-      match serverReplyChannelSuccess outFd (&mut io) (&mut cipher)
-          (&encKeyBytes) (&decKeyBytes) with
+      match serverReplyChannelSuccess outFd (&mut io) (&mut cipher) (&ck) (&mut ptSec) with
       | err _ => return 3
       | ok _ => return 0
     else
@@ -1784,77 +2136,65 @@ public mp def serverHandleChannelReqIo (outFd : UInt64) (io : &mut IoStream)
   else
     return 3
 
-/- Handle an `SSH_MSG_CHANNEL_REQUEST` in `.channelOpen` (`"pty-req"`, `"sftp"`, `"shell"`,
-`"exec"`, `"env"`). -/
-public mp def serverStepChannelOpen (r : &mut ServerRoot)
-  requires ServerRoot.Inv r ∧ r.phase = .channelOpen ensures ServerRoot.Inv r' : Unit := do
+/- Receive and decode one `SSH_MSG_CHANNEL_REQUEST` in `.channelOpen` without touching `r.chan`. -/
+public mp def serverRecvAndDecodeChannelReq (r : &mut ServerRoot)
+  (kind : &mut UInt8) (wantReply : &mut Bool) (cols rows : &mut UInt32)
+  requires ServerRoot.Inv r ∧ r.phase = .channelOpen ensures
+  r'.tr = r.tr ∧ r'.cfg = r.cfg ∧ r'.auth = r.auth ∧ r'.transport = r.transport ∧
+  r'.phase = r.phase ∧ r'.cipher.active = r.cipher.active ∧ r'.chan = r.chan ∧
+  r'.pty.ptyOpen = r.pty.ptyOpen ∧ r'.pty.ptyCmdLen = r.pty.ptyCmdLen ∧
+  (∀ str1Len, result = ok str1Len → str1Len ≤ 256) : Result Unit UInt64 := do
+  let n := try? serverRecvPkt (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+  if n < 1 || n > sessionPayloadMax then
+    return err ()
+  let str1Len := try? serverDecodeChannelReq (&r.io.pkt[0...<n]) (&mut r.pty.ptyCmd)
+    (&mut r.scratch.bufB) (&mut kind) (&mut wantReply) (&mut cols) (&mut rows)
+  if str1Len > 256 then
+    return err ()
+  return ok str1Len
+
+/- Receive and dispatch one `SSH_MSG_CHANNEL_REQUEST` in `.channelOpen`. -/
+public mp def serverChannelOpenInner (r : &mut ServerRoot)
+  requires ServerRoot.Inv r ∧ r.phase = .channelOpen ensures
+  r'.tr = r.tr ∧ r'.cfg = r.cfg ∧ r'.auth = r.auth ∧ r'.transport = r.transport ∧
+  r'.phase = r.phase ∧ r'.cipher.active = r.cipher.active ∧ r'.pty.ptyCmdLen ≤ 256 ∧
+  Sftp.Channel.Wf r'.chan ∧
+  (result = ok 0 → r'.chan.phase.toNat = 1 ∧ r'.pty.ptyOpen = false) ∧
+  (result = ok 1 → r'.chan.phase.toNat ≥ 2 ∧ r'.pty.ptyOpen = false) ∧
+  (result = ok 2 → r'.chan.phase.toNat ≥ 2) ∧
+  (result ≠ ok 2 → r'.pty.ptyOpen = false) : Result Unit UInt8 := do
   let mut kind : UInt8 := 0
   let mut wantReply := false
   let mut cols : UInt32 := 0
   let mut rows : UInt32 := 0
-  match serverRecvPkt (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes) with
-  | err _ =>
-    zeroizeBytes32 (&mut r.encKeyBytes)
-    zeroizeBytes32 (&mut r.decKeyBytes)
-    CipherState.zeroize (&mut r.cipher)
-    r.phase := .rejected
-    r.failed := true
-    r.closed := true
-  | ok n =>
-    if n < 1 then
-      zeroizeBytes32 (&mut r.encKeyBytes)
-      zeroizeBytes32 (&mut r.decKeyBytes)
-      CipherState.zeroize (&mut r.cipher)
-      r.phase := .rejected
-      r.failed := true
-      r.closed := true
-    else if n > sessionPayloadMax then
-      zeroizeBytes32 (&mut r.encKeyBytes)
-      zeroizeBytes32 (&mut r.decKeyBytes)
-      CipherState.zeroize (&mut r.cipher)
-      r.phase := .rejected
-      r.failed := true
-      r.closed := true
+  let str1Len := try? serverRecvAndDecodeChannelReq (&mut r) (&mut kind) (&mut wantReply)
+    (&mut cols) (&mut rows)
+  let next := serverHandleChannelReqIo r.outFd (&mut r.io) (&mut r.chan) (&mut r.cipher)
+    (&r.sec.cipherKeys) (&mut r.sec.ptSec) (&mut r.pty.ptsNameBuf) (&r.pty.ptyCmd)
+    kind wantReply cols rows str1Len (&mut r.pty.hasPty) (&mut r.pty.ptyRows)
+    (&mut r.pty.ptyCols) (&mut r.pty.ptyOpen) (&mut r.pty.ptyMasterFd) (&mut r.pty.childPid)
+  if next == 2 then
+    if kind == reqKindExec then
+      r.pty.ptyCmdLen := str1Len.toUsize
     else
-      match serverDecodeChannelReq (&r.io.pkt[0...<n]) (&mut r.ptyCmd) (&mut r.bufB)
-          (&mut kind) (&mut wantReply) (&mut cols) (&mut rows) with
-      | err _ =>
-        zeroizeBytes32 (&mut r.encKeyBytes)
-        zeroizeBytes32 (&mut r.decKeyBytes)
-        CipherState.zeroize (&mut r.cipher)
-        r.phase := .rejected
-        r.failed := true
-        r.closed := true
-      | ok str1Len =>
-        if str1Len > 256 then
-          zeroizeBytes32 (&mut r.encKeyBytes)
-          zeroizeBytes32 (&mut r.decKeyBytes)
-          CipherState.zeroize (&mut r.cipher)
-          r.phase := .rejected
-          r.failed := true
-          r.closed := true
-        else
-          let next := serverHandleChannelReqIo r.outFd (&mut r.io) (&mut r.chan) (&mut r.cipher)
-            (&r.encKeyBytes) (&r.decKeyBytes) (&mut r.ptsNameBuf) (&r.ptyCmd) kind wantReply
-            cols rows str1Len (&mut r.hasPty) (&mut r.ptyRows) (&mut r.ptyCols)
-            (&mut r.ptyOpen) (&mut r.ptyMasterFd) (&mut r.childPid)
-          if next == 0 then
-            r.phase := .channelOpen
-          else if next == 1 then
-            r.phase := .sftpReady
-          else if next == 2 then
-            if kind == reqKindExec then
-              r.ptyCmdLen := str1Len.toUsize
-            else
-              r.ptyCmdLen := 0
-            r.phase := .shellActive
-          else
-            zeroizeBytes32 (&mut r.encKeyBytes)
-            zeroizeBytes32 (&mut r.decKeyBytes)
-            CipherState.zeroize (&mut r.cipher)
-            r.phase := .rejected
-            r.failed := true
-            r.closed := true
+      r.pty.ptyCmdLen := 0
+  return ok next
+
+/- Handle an `SSH_MSG_CHANNEL_REQUEST` in `.channelOpen` (`"pty-req"`, `"sftp"`, `"shell"`,
+`"exec"`, `"env"`). -/
+public mp def serverStepChannelOpen (r : &mut ServerRoot)
+  requires ServerRoot.Inv r ∧ r.phase = .channelOpen ensures ServerRoot.Inv r' : Unit := do
+  match serverChannelOpenInner (&mut r) with
+  | err _ => serverFailReject (&mut r)
+  | ok next =>
+    if next == 0 then
+      r.phase := .channelOpen
+    else if next == 1 then
+      r.phase := .sftpReady
+    else if next == 2 then
+      r.phase := .shellActive
+    else
+      serverFailReject (&mut r)
 
 /- Process one decrypted SSH packet received during `.shellActive`.
 Returns `ok 0` to continue, `ok 1` on `EOF`, `ok 2` on close, or `err ()` on protocol error. -/
@@ -1877,8 +2217,8 @@ public mp def serverHandleShellPacket (pkt : &[UInt8]) (ptyOpen : Bool) (ptyMast
         (&mut bufB[0...<sessionBannerMax]) with
     | ok d =>
       if d.kind == reqKindWindowChange && ptyOpen then
-        let rows := if d.rows == 0 then 24 else d.rows.toUInt64
-        let cols := if d.cols == 0 then 80 else d.cols.toUInt64
+        let rows := if d.rows == 0 then ptyDefaultRows else d.rows.toUInt64
+        let cols := if d.cols == 0 then ptyDefaultCols else d.cols.toUInt64
         match trySetWinsize ptyMasterFd rows cols with
         | ok _ => return ok 0
         | err _ => return ok 0
@@ -1892,19 +2232,17 @@ public mp def serverHandleShellPacket (pkt : &[UInt8]) (ptyOpen : Bool) (ptyMast
   return ok 0
 
 /- Handle `revPty` readiness during `serverStepShellPoll`. -/
-public mp def serverPollReadPty (outFd : UInt64) (io : &mut IoStream)
-  (cs : &mut CipherState) (encKeyBytes decKeyBytes : &Arr UInt8 32)
-  (shellInBuf : &mut Arr UInt8 1024) (shellOutBuf : &mut Arr UInt8 sessionPayloadMax)
-  (ptyMasterFd revPty : UInt64) (doneOut : &mut Bool)
-  ensures cs'.active = cs.active : Unit := do
+public mp def serverPollReadPty (r : &mut ServerRoot) (revPty : UInt64) (doneOut : &mut Bool)
+  requires ServerRoot.Inv r ∧ r.phase = .shellActive
+  ensures ServerRoot.Inv r' ∧ r'.phase = r.phase : Unit := do
   if !doneOut && (revPty &&& pollIn) != 0 then
-    let n := fdRead ptyMasterFd (&mut shellInBuf[0...<1024])
+    let n := fdRead r.pty.ptyMasterFd (&mut r.pty.shellInBuf[0...<1024])
     if n > 0 && n ≤ 1024 then
       let dlen := n.toUsize
-      let plen := buildChannelData1024 (&shellInBuf[0...<dlen]) (&mut shellOutBuf)
+      let plen := buildChannelData1024 (&r.pty.shellInBuf[0...<dlen]) (&mut r.pty.shellOutBuf)
       if plen ≥ 1 && plen ≤ sessionPayloadMax then
-        match serverSendPkt outFd (&shellOutBuf[0...<plen]) (&mut io)
-            (&mut cs) (&encKeyBytes) (&decKeyBytes) with
+        match serverSendPkt r.outFd (&r.pty.shellOutBuf[0...<plen]) (&mut r.io)
+            (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec) with
         | err _ => doneOut := true
         | ok _ => let _ := 0
     else if n == 0 || (n < 0 && n != errAgain) then
@@ -1912,32 +2250,37 @@ public mp def serverPollReadPty (outFd : UInt64) (io : &mut IoStream)
   else if !doneOut && (revPty &&& (pollHup ||| pollErr)) != 0 then
     doneOut := true
 
-/- Handle `revSock` readiness during `serverStepShellPoll`. -/
-public mp def serverPollReadSock (io : &mut IoStream)
-  (cs : &mut CipherState) (encKeyBytes decKeyBytes : &Arr UInt8 32)
-  (shellInBuf : &mut Arr UInt8 1024) (bufA bufB : &mut Arr UInt8 sessionBannerMax)
-  (ptyOpen : Bool) (ptyMasterFd revSock : UInt64)
-  (remoteEof doneOut failOut : &mut Bool)
-  ensures cs'.active = cs.active : Unit := do
-  if !doneOut && (revSock &&& pollIn) != 0 then
-    match serverRecvPkt (&mut io) (&mut cs) (&encKeyBytes) (&decKeyBytes) with
-    | err _ =>
+/- Receive and process one SSH packet during `.shellActive` (shared by poll & drain). -/
+public mp def serverStepShellDrain (r : &mut ServerRoot)
+  (doneOut failOut : &mut Bool)
+  requires ServerRoot.Inv r ∧ r.phase = .shellActive
+  ensures ServerRoot.Inv r' ∧ r'.phase = r.phase : Unit := do
+  match serverRecvPkt (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec) with
+  | err _ =>
+    doneOut := true
+  | ok n =>
+    if n < 1 || n > sessionPayloadMax then
       doneOut := true
-    | ok n =>
-      if n < 1 || n > sessionPayloadMax then
+      failOut := true
+    else
+      match serverHandleShellPacket (&r.io.pkt[0...<n]) r.pty.ptyOpen r.pty.ptyMasterFd
+          (&mut r.pty.shellInBuf) (&mut r.scratch.bufA) (&mut r.scratch.bufB) with
+      | err _ =>
         doneOut := true
         failOut := true
-      else
-        match serverHandleShellPacket (&io.pkt[0...<n]) ptyOpen ptyMasterFd
-            (&mut shellInBuf) (&mut bufA) (&mut bufB) with
-        | err _ =>
+      | ok code =>
+        if code == 1 then
+          r.pty.remoteEof := true
+        else if code == 2 then
           doneOut := true
-          failOut := true
-        | ok code =>
-          if code == 1 then
-            remoteEof := true
-          else if code == 2 then
-            doneOut := true
+
+/- Handle `revSock` readiness during `serverStepShellPoll`. -/
+public mp def serverPollReadSock (r : &mut ServerRoot)
+  (revSock : UInt64) (doneOut failOut : &mut Bool)
+  requires ServerRoot.Inv r ∧ r.phase = .shellActive
+  ensures ServerRoot.Inv r' ∧ r'.phase = r.phase : Unit := do
+  if !doneOut && (revSock &&& pollIn) != 0 then
+    serverStepShellDrain (&mut r) (&mut doneOut) (&mut failOut)
   else if !doneOut && (revSock &&& (pollHup ||| pollErr)) != 0 then
     doneOut := true
 
@@ -1949,241 +2292,192 @@ public mp def serverPollTwoOk (fd0 ev0 fd1 ev1 timeout : UInt64) (rev0 rev1 : &m
   | err _ => return false
 
 /- One `pollTwo` iteration between encrypted SSH TCP socket and PTY master fd. -/
-public mp def serverStepShellPoll (outFd : UInt64) (io : &mut IoStream)
-  (cs : &mut CipherState) (encKeyBytes decKeyBytes : &Arr UInt8 32)
-  (shellInBuf : &mut Arr UInt8 1024) (shellOutBuf : &mut Arr UInt8 sessionPayloadMax)
-  (bufA bufB : &mut Arr UInt8 sessionBannerMax)
-  (ptyOpen : Bool) (ptyMasterFd : UInt64)
-  (remoteEof doneOut failOut : &mut Bool)
-  ensures cs'.active = cs.active : Unit := do
+public mp def serverStepShellPoll (r : &mut ServerRoot)
+  (doneOut failOut : &mut Bool)
+  requires ServerRoot.Inv r ∧ r.phase = .shellActive
+  ensures ServerRoot.Inv r' ∧ r'.phase = r.phase : Unit := do
   let mut done := false
   let mut fail := false
   let mut revSock : UInt64 := 0
   let mut revPty : UInt64 := 0
-  if !serverPollTwoOk io.inp.fd pollIn ptyMasterFd pollIn 50 (&mut revSock) (&mut revPty) then
+  if !serverPollTwoOk r.io.inp.fd pollIn r.pty.ptyMasterFd pollIn pollTimeoutMs (&mut revSock) (&mut revPty) then
     done := true
-  serverPollReadPty outFd (&mut io) (&mut cs) (&encKeyBytes) (&decKeyBytes)
-    (&mut shellInBuf) (&mut shellOutBuf) ptyMasterFd revPty (&mut done)
-  serverPollReadSock (&mut io) (&mut cs) (&encKeyBytes) (&decKeyBytes)
-    (&mut shellInBuf) (&mut bufA) (&mut bufB) ptyOpen ptyMasterFd revSock
-    (&mut remoteEof) (&mut done) (&mut fail)
+  serverPollReadPty (&mut r) revPty (&mut done)
+  serverPollReadSock (&mut r) revSock (&mut done) (&mut fail)
   doneOut := done
   failOut := fail
 
-/- Drain one buffered SSH packet from `io` during `.shellActive`. -/
-public mp def serverStepShellDrain (io : &mut IoStream)
-  (cs : &mut CipherState) (encKeyBytes decKeyBytes : &Arr UInt8 32)
-  (shellInBuf : &mut Arr UInt8 1024) (bufA bufB : &mut Arr UInt8 sessionBannerMax)
-  (ptyOpen : Bool) (ptyMasterFd : UInt64)
-  (remoteEof doneOut failOut : &mut Bool)
-  ensures cs'.active = cs.active : Unit := do
-  match serverRecvPkt (&mut io) (&mut cs) (&encKeyBytes) (&decKeyBytes) with
-  | err _ =>
-    doneOut := true
-  | ok n =>
-    if n < 1 || n > sessionPayloadMax then
-      doneOut := true
-      failOut := true
-    else
-      match serverHandleShellPacket (&io.pkt[0...<n]) ptyOpen ptyMasterFd
-          (&mut shellInBuf) (&mut bufA) (&mut bufB) with
-      | err _ =>
-        doneOut := true
-        failOut := true
-      | ok code =>
-        if code == 1 then
-          remoteEof := true
-        else if code == 2 then
-          doneOut := true
+/- Drain one buffered SSH packet during `.shellActive` and finish if `done`. -/
+public mp def serverStepShellDrainAndFinish (r : &mut ServerRoot)
+  requires ServerRoot.Inv r ∧ r.phase = .shellActive ensures ServerRoot.Inv r' : Unit := do
+  let mut done := false
+  let mut fail := false
+  serverStepShellDrain (&mut r) (&mut done) (&mut fail)
+  if done then
+    serverFinishShell (&mut r) fail
+
+/- Poll socket and PTY during `.shellActive` and finish if `done`. -/
+public mp def serverStepShellPollAndFinish (r : &mut ServerRoot)
+  requires ServerRoot.Inv r ∧ r.phase = .shellActive ensures ServerRoot.Inv r' : Unit := do
+  let mut done := false
+  let mut fail := false
+  serverStepShellPoll (&mut r) (&mut done) (&mut fail)
+  if done then
+    serverFinishShell (&mut r) fail
 
 /- Poll-based multiplexing step between encrypted SSH TCP socket and PTY master fd. -/
 public mp def serverStepShell (r : &mut ServerRoot)
   requires ServerRoot.Inv r ∧ r.phase = .shellActive ensures ServerRoot.Inv r' : Unit := do
-  if !r.ptyOpen then
+  if !r.pty.ptyOpen then
     serverFinishShell (&mut r) true
   else if r.io.inp.pos < r.io.inp.len then
-    let mut done := false
-    let mut fail := false
-    serverStepShellDrain (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-      (&mut r.shellInBuf) (&mut r.bufA) (&mut r.bufB) r.ptyOpen r.ptyMasterFd
-      (&mut r.remoteEof) (&mut done) (&mut fail)
-    if done then
-      serverFinishShellCleanup r.outFd (&mut r.io) (&mut r.cipher) (&mut r.encKeyBytes)
-        (&mut r.decKeyBytes) r.ptyOpen r.ptyMasterFd r.childPid fail r.localEof
-      r.ptyOpen := false
-      r.childPid := 0
-      if !fail then r.localEof := true
-      r.phase := if fail then .rejected else .closed
-      r.failed := fail
-      r.closed := true
+    serverStepShellDrainAndFinish (&mut r)
   else
-    let mut done := false
-    let mut fail := false
-    serverStepShellPoll r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-      (&mut r.shellInBuf) (&mut r.shellOutBuf) (&mut r.bufA) (&mut r.bufB)
-      r.ptyOpen r.ptyMasterFd (&mut r.remoteEof) (&mut done) (&mut fail)
-    if done then
-      serverFinishShellCleanup r.outFd (&mut r.io) (&mut r.cipher) (&mut r.encKeyBytes)
-        (&mut r.decKeyBytes) r.ptyOpen r.ptyMasterFd r.childPid fail r.localEof
-      r.ptyOpen := false
-      r.childPid := 0
-      if !fail then r.localEof := true
-      r.phase := if fail then .rejected else .closed
-      r.failed := fail
-      r.closed := true
+    serverStepShellPollAndFinish (&mut r)
+
+/- Inner helper for `serverSftpInit` in `.sftpReady`. -/
+public mp def serverSftpInitInner (r : &mut ServerRoot)
+  requires ServerRoot.Inv r ∧ r.phase = .sftpReady ensures
+  ServerRoot.Inv r' ∧ r'.phase = .sftpReady : Result Unit Unit := do
+  return serverSftpInit r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+    (&mut r.scratch.bufA) (&mut r.scratch.bufB) (&mut r.scratch.bufC)
+
+/- Inner helper for stdio `serverSftpClose` in `.sftpHandleOpen`. -/
+public mp def serverSftpCloseInner (r : &mut ServerRoot)
+  requires ServerRoot.Inv r ∧ r.phase = .sftpHandleOpen ensures
+  Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
+  r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 64 ∧ r'.tr.vsLen ≤ 64 ∧ r'.tr.icLen ≤ 300 ∧
+  r'.tr.isLen ≤ 300 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.phase = .sftpHandleOpen ∧
+  (result = ok () → ServerRoot.Inv r') : Result Unit Unit := do
+  return serverSftpClose r.outFd (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+    (&mut r.sftp.handles) (&mut r.chan) (&mut r.scratch.bufA) (&mut r.scratch.bufB)
+    (&mut r.scratch.bufC) r.sftp.handleSlot
 
 /- Run one SFTP-phase step of the SSH/SFTP server reactor. -/
 public mp def serverStepSftp (r : &mut ServerRoot) requires ServerRoot.Inv r ensures
-  ServerRoot.Inv r' : Unit := do
+  ServerRoot.Inv r' ∧
+  (r.phase.rank < SessionPhase.authenticated.rank → Trace.Always PreAuthFsSafe events) :
+  Unit := do
   match r.phase with
   | .channelOpen =>
     serverStepChannelOpen (&mut r)
   | .shellActive =>
     serverStepShell (&mut r)
   | .sftpReady =>
-    match
-      serverSftpInit r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.bufA) (&mut r.bufB) (&mut r.bufC) with
-    | err _ =>
-      zeroizeBytes32 (&mut r.encKeyBytes);
-      zeroizeBytes32 (&mut r.decKeyBytes);
-      CipherState.zeroize (&mut r.cipher);
-      r.phase := .rejected;
-      r.failed := true;
-      r.closed := true
+    match serverSftpInitInner (&mut r) with
+    | err _ => serverFailReject (&mut r)
     | ok _ =>
       r.phase := .sftpOpen
   | .sftpOpen =>
     serverStepSftpOpen (&mut r)
   | .sftpHandleOpen =>
-    match
-      serverSftpClose r.outFd (&mut r.io) (&mut r.cipher) (&r.encKeyBytes) (&r.decKeyBytes)
-        (&mut r.handles) (&mut r.chan) (&mut r.bufA) (&mut r.bufB) (&mut r.bufC)
-        r.handleSlot with
-    | err _ =>
-      zeroizeBytes32 (&mut r.encKeyBytes);
-      zeroizeBytes32 (&mut r.decKeyBytes);
-      CipherState.zeroize (&mut r.cipher);
-      r.phase := .rejected;
-      r.failed := true;
-      r.closed := true
-    | ok _ =>
-      zeroizeBytes32 (&mut r.encKeyBytes);
-      zeroizeBytes32 (&mut r.decKeyBytes);
-      CipherState.zeroize (&mut r.cipher);
-      r.phase := .closed;
-      r.closed := true
-  | .closed =>
-    zeroizeBytes32 (&mut r.encKeyBytes);
-    zeroizeBytes32 (&mut r.decKeyBytes);
-    CipherState.zeroize (&mut r.cipher);
-    r.closed := true
-  | _ =>
-    zeroizeBytes32 (&mut r.encKeyBytes);
-    zeroizeBytes32 (&mut r.decKeyBytes);
-    CipherState.zeroize (&mut r.cipher);
-    r.phase := .rejected;
-    r.closed := true
+    match serverSftpCloseInner (&mut r) with
+    | err _ => serverFailReject (&mut r)
+    | ok _ => serverCloseClean (&mut r)
+  | .closed => serverCloseClean (&mut r)
+  | _ => serverFailReject (&mut r)
 
-/- Close PTY master fd if open. -/
-public mp def serverClosePtyIfOpen (ptyOpen : Bool) (ptyMasterFd : UInt64)
-  requires True ensures True : Unit := do
-  if ptyOpen then
-    match tryClose ptyMasterFd with
-    | ok _ => return ()
-    | err _ => return ()
+/- Close a file descriptor when `cond` is true, ignoring errors. -/
+public mp def serverCloseFdIf (cond : Bool) (fd : UInt64) requires True ensures
+  Trace.Always PreAuthFsSafe events : Unit := do
+  if cond then
+    match tryClose fd with
+    | ok _ => return
+    | err _ => return
+
+/- Close TCP sockets (if `tcpMode`) and call `sysExit`. -/
+public mp def serverCloseSocketsAndExit (tcpMode : Bool) (outFd listenFd : UInt64)
+  (failed : Bool) requires True ensures Trace.Always PreAuthFsSafe events : Unit := do
+  serverCloseFdIf tcpMode outFd
+  serverCloseFdIf (tcpMode && listenFd != 0) listenFd
+  let _ := sysExit (if failed then 1 else 0)
+  return
+
+/- Inner helper for TCP accept + banner exchange. -/
+public mp def serverBannerInner (r : &mut ServerRoot) requires
+  ServerRoot.Inv r ∧ r.phase = .init ensures
+  Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
+  r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 64 ∧ r'.tr.vsLen ≤ 64 ∧ r'.tr.icLen ≤ 300 ∧
+  r'.tr.isLen ≤ 300 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.pty.ptyOpen = false ∧ r'.phase = .init ∧
+  r'.cipher.active = false ∧ Trace.Always PreAuthFsSafe events ∧
+  (result = ok () → r'.transport.state = .bannerSent) : Result Unit Unit := do
+  try? serverInitTcpAccept (&mut r)
+  return serverStageBanner (&mut r)
+
+/- Run `.init` banner exchange step of the SSH/SFTP server reactor. -/
+public mp def serverStepBanner (r : &mut ServerRoot) requires
+  ServerRoot.Inv r ∧ r.phase = .init ensures
+  ServerRoot.Inv r' ∧ Trace.Always PreAuthFsSafe events : Unit := do
+  match serverBannerInner (&mut r) with
+  | err _ => serverFailReject (&mut r)
+  | ok _ => r.phase := .bannerExchanged
+
+/- Run `.bannerExchanged` KEX step of the SSH/SFTP server reactor. -/
+public mp def serverStepKex (r : &mut ServerRoot) requires
+  ServerRoot.Inv r ∧ r.phase = .bannerExchanged ensures
+  ServerRoot.Inv r' ∧ Trace.Always PreAuthFsSafe events : Unit := do
+  match serverStageKex (&mut r) with
+  | err _ => serverFailReject (&mut r)
+  | ok _ => r.phase := .userAuth
+
+/- Inner helper for `.userAuth` stage. -/
+public mp def serverStageAuthInner (r : &mut ServerRoot) requires
+  ServerRoot.Inv r ∧ r.phase = .userAuth ensures
+  Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
+  r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 64 ∧ r'.tr.vsLen ≤ 64 ∧ r'.tr.icLen ≤ 300 ∧
+  r'.tr.isLen ≤ 300 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.pty.ptyOpen = false ∧ r'.phase = .userAuth ∧
+  r'.cipher.active = true ∧ Trace.Always PreAuthFsSafe events ∧
+  (result = ok () → r'.transport.state = .connected ∧ r'.auth.phase = .succeeded) :
+  Result Unit Unit := do
+  return serverStageAuth r.outFd (&mut r.io) (&mut r.transport) (&mut r.auth) (&mut r.cipher)
+    (&r.sec.cipherKeys) (&mut r.sec.ptSec) (&r.tr.sessionId) (&r.cfg.expectedUserPk)
+    (&mut r.scratch.signDataBuf) (&mut r.scratch.bufB)
+
+/- Run `.userAuth` step of the SSH/SFTP server reactor. -/
+public mp def serverStepUserAuth (r : &mut ServerRoot) requires
+  ServerRoot.Inv r ∧ r.phase = .userAuth ensures
+  ServerRoot.Inv r' ∧ Trace.Always PreAuthFsSafe events : Unit := do
+  match serverStageAuthInner (&mut r) with
+  | err _ => serverFailReject (&mut r)
+  | ok _ => r.phase := .authenticated
+
+/- Inner helper for `.authenticated` channel open. -/
+public mp def serverOpenChannelInner (r : &mut ServerRoot) requires
+  ServerRoot.Inv r ∧ r.phase = .authenticated ensures
+  Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
+  r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 64 ∧ r'.tr.vsLen ≤ 64 ∧ r'.tr.icLen ≤ 300 ∧
+  r'.tr.isLen ≤ 300 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.phase = .authenticated ∧
+  r'.transport = r.transport ∧ r'.cipher.active = true ∧ r'.auth = r.auth ∧
+  (result = ok () → r'.chan.phase.toNat = 1 ∧ r'.pty.ptyOpen = false) : Result Unit Unit := do
+  return serverOpenChannel r.outFd (&mut r.io) (&mut r.chan) (&mut r.cipher)
+    (&r.sec.cipherKeys) (&mut r.sec.ptSec)
+
+/- Run `.authenticated` channel open step of the SSH/SFTP server reactor. -/
+public mp def serverStepAuthenticated (r : &mut ServerRoot) requires
+  ServerRoot.Inv r ∧ r.phase = .authenticated ensures ServerRoot.Inv r' : Unit := do
+  match serverOpenChannelInner (&mut r) with
+  | err _ => serverFailReject (&mut r)
+  | ok _ => r.phase := .channelOpen
 
 /- Run one step of the SSH/SFTP server reactor. -/
 public mp def serverStep (r : &mut ServerRoot) requires ServerRoot.Inv r ensures
-  ServerRoot.Inv r' : Unit := do
+  ServerRoot.Inv r' ∧
+  (r.phase.rank < SessionPhase.authenticated.rank → Trace.Always PreAuthFsSafe events) :
+  Unit := do
   if r.closed then
-    serverClosePtyIfOpen r.ptyOpen r.ptyMasterFd
-    r.ptyOpen := false
-    if r.cfg.tcpMode then
-      match tryClose r.outFd with
-      | ok _ =>
-        if r.listenFd != 0 then
-          match tryClose r.listenFd with
-          | ok _ =>
-            let _ := sysExit (if r.failed then 1 else 0)
-            return
-          | err _ =>
-            let _ := sysExit (if r.failed then 1 else 0)
-            return
-        let _ := sysExit (if r.failed then 1 else 0)
-        return
-      | err _ =>
-        if r.listenFd != 0 then
-          match tryClose r.listenFd with
-          | ok _ =>
-            let _ := sysExit (if r.failed then 1 else 0)
-            return
-          | err _ =>
-            let _ := sysExit (if r.failed then 1 else 0)
-            return
-        let _ := sysExit (if r.failed then 1 else 0)
-        return
-    let _ := sysExit (if r.failed then 1 else 0)
+    serverClosePtyIfOpen r.pty.ptyOpen r.pty.ptyMasterFd
+    r.pty.ptyOpen := false
+    serverCloseSocketsAndExit r.cfg.tcpMode r.outFd r.listenFd r.failed
     return
   match r.phase with
   | .init =>
-    match serverInitTcpAccept (&mut r) with
-    | err _ =>
-      zeroizeBytes32 (&mut r.encKeyBytes);
-      zeroizeBytes32 (&mut r.decKeyBytes);
-      CipherState.zeroize (&mut r.cipher);
-      r.phase := .rejected;
-      r.failed := true;
-      r.closed := true
-    | ok _ =>
-      match serverStageBanner (&mut r) with
-      | err _ =>
-        zeroizeBytes32 (&mut r.encKeyBytes);
-        zeroizeBytes32 (&mut r.decKeyBytes);
-        CipherState.zeroize (&mut r.cipher);
-        r.phase := .rejected;
-        r.failed := true;
-        r.closed := true
-      | ok _ =>
-        r.phase := .bannerExchanged
+    serverStepBanner (&mut r)
   | .bannerExchanged =>
-    match serverStageKex (&mut r) with
-    | err _ =>
-      zeroizeBytes32 (&mut r.encKeyBytes);
-      zeroizeBytes32 (&mut r.decKeyBytes);
-      CipherState.zeroize (&mut r.cipher);
-      r.phase := .rejected;
-      r.failed := true;
-      r.closed := true
-    | ok _ =>
-      r.phase := .userAuth
+    serverStepKex (&mut r)
   | .userAuth =>
-    match
-      serverStageAuth r.outFd (&mut r.io) (&mut r.transport) (&mut r.auth) (&mut r.cipher)
-        (&r.encKeyBytes) (&r.decKeyBytes) (&r.sessionId) (&r.expectedUserPk)
-        (&mut r.signDataBuf) (&mut r.bufB) with
-    | err _ =>
-      zeroizeBytes32 (&mut r.encKeyBytes);
-      zeroizeBytes32 (&mut r.decKeyBytes);
-      CipherState.zeroize (&mut r.cipher);
-      r.phase := .rejected;
-      r.failed := true;
-      r.closed := true
-    | ok _ =>
-      r.phase := .authenticated
+    serverStepUserAuth (&mut r)
   | .authenticated =>
-    match
-      serverOpenChannel r.outFd (&mut r.io) (&mut r.chan) (&mut r.cipher)
-        (&r.encKeyBytes) (&r.decKeyBytes) with
-    | err _ =>
-      zeroizeBytes32 (&mut r.encKeyBytes);
-      zeroizeBytes32 (&mut r.decKeyBytes);
-      CipherState.zeroize (&mut r.cipher);
-      r.phase := .rejected;
-      r.failed := true;
-      r.closed := true
-    | ok _ =>
-      r.phase := .channelOpen
+    serverStepAuthenticated (&mut r)
   | _ =>
     serverStepSftp (&mut r)
 

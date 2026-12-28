@@ -77,12 +77,6 @@ mp prove buildUserAuthSignData by
     simp only [written, userAuthSignDataSpec, msgUserAuthReq] at *
     simp_all [List.append_assoc]
 
-mp def widenSlice512 (src : &[UInt8]) (dst : &mut Arr (Secret UInt8) 512)
-    requires src.len ≤ 512 : Unit := do
-  for i in 0...<min src.len 512 do
-    let b : Secret UInt8 := src[i]
-    dst[i] := b
-
 /- Build and sign an RFC 4252 §7 `SSH_MSG_USERAUTH_REQUEST` for `"publickey"` using `userSk`. -/
 set_option mp.autoProve false in
 mp def encodeUserAuthRequest (pkBlob : &Arr UInt8 51) (sigBlob : &Arr UInt8 83)

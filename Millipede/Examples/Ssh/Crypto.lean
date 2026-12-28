@@ -202,6 +202,52 @@ mp prove computeExchangeHash by
           simp only [List.getElem_map]
           exact congrArg UInt8.toNat (‹releaseArr32.Post _ _ _ _› i (by simp at hi1; omega))
 
+/- Zeroize a 32-byte `Secret UInt8` buffer. -/
+mp def zeroizeSecret32 (buf : &mut Arr (Secret UInt8) 32) : Unit := do
+  for i in 0...<32 do
+    buf[i] := 0
+
+/- Zeroize 32 bytes at `off` in a 3360-byte `Secret UInt8` buffer. -/
+set_option mp.autoProve false in
+mp def zeroizeSecret32At (buf : &mut Arr (Secret UInt8) 3360) (off : usize)
+    requires off + 32 ≤ 3360 : Unit := do
+  for j in 0...<32 invariant _ _ => True do
+    buf[off + j] := 0
+
+mp prove zeroizeSecret32At by
+  mp_vcgen
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals simp_all [zeroizeSecret32At.Pre, sizeMax_eq]
+  all_goals first | trivial | omega
+
+/- Zeroize a 3360-byte `Secret UInt8` exchange transcript buffer (`105 * 32 = 3360`). -/
+set_option mp.autoProve false in
+mp def zeroizeSecret3360 (buf : &mut Arr (Secret UInt8) 3360) : Unit := do
+  for i in 0...<105 invariant _ _ => True do
+    zeroizeSecret32At (&mut buf) (32 * i)
+
+mp prove zeroizeSecret3360 by
+  mp_vcgen
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals simp_all [zeroizeSecret32At.Pre, sizeMax_eq]
+  all_goals first | trivial | omega
+
+/- Derive the 32-byte RFC 4253 §7.2 key-extension block `K_1 = HASH(K || H || K_2)` for
+`chacha20-poly1305@openssh.com` packet-length encryption. -/
+mp def deriveKeyExt (rawK k2 : &Arr (Secret UInt8) 32) (h : &Arr UInt8 32)
+    (out : &mut Arr (Secret UInt8) 32) : Unit := do
+  let mut inp : Arr (Secret UInt8) 100 := .replicate _ 0
+  inp[0] := 0
+  inp[1] := 0
+  inp[2] := 0
+  inp[3] := 32
+  for i in 0...<32 do
+    inp[4 + i] := rawK[i]
+    let hi : Secret UInt8 := h[i]
+    inp[36 + i] := hi
+    inp[68 + i] := k2[i]
+  Sha256.sha256 (&inp[0...<100]) (&mut out)
+
 set_option mp.autoProve false in
 mp def deriveKeyChar (rawK : &Arr (Secret UInt8) 32) (h : &Arr UInt8 32) (ch : UInt8)
     (out : &mut Arr (Secret UInt8) 32)
@@ -330,14 +376,23 @@ mp def serverKexEncaps (qc : &Arr UInt8 1216) (rand64 : &Arr UInt8 64)
     xSkS[i] := xi
   let mut kPq : Arr (Secret UInt8) 32 := .replicate _ 0
   if !MlKem.mlKemEncapsInternal (&ekBuf) (&m) (&mut kPq) (&mut ctBuf) then
+    zeroizeSecret32 (&mut m)
+    zeroizeSecret32 (&mut xSkS)
+    zeroizeSecret32 (&mut kPq)
     return err ()
   let mut xPkS : Arr UInt8 32 := .replicate _ 0
   X25519.publicKey (&xSkS) (&mut xPkS)
   let mut kCl : Arr (Secret UInt8) 32 := .replicate _ 0
   X25519.x25519 (&mut kCl) (&xSkS) (&xPkC)
+  zeroizeSecret32 (&mut m)
+  zeroizeSecret32 (&mut xSkS)
   if X25519.isZero (&kCl) then
+    zeroizeSecret32 (&mut kPq)
+    zeroizeSecret32 (&mut kCl)
     return err ()
   computeHybridSharedSecret (&kPq) (&kCl) (&mut rawKOut)
+  zeroizeSecret32 (&mut kPq)
+  zeroizeSecret32 (&mut kCl)
   copySlice (&ctBuf[0...<1088]) 0 (&mut qsOut[0...<1120]) 0 1088
   copySlice (&xPkS[0...<32]) 0 (&mut qsOut[0...<1120]) 1088 32
   return ok ()
@@ -426,7 +481,8 @@ public mp def serverKexRespond (vc vs ic is : &[UInt8]) (hostSk : &Arr (Secret U
     (ekBuf : &mut Arr UInt8 1184) (ctBuf : &mut Arr UInt8 1088)
     (qcBuf : &mut Arr UInt8 1216) (qsBuf : &mut Arr UInt8 1120)
     (trBuf : &mut Arr (Secret UInt8) 3360) (replyOut : &mut Arr UInt8 1920)
-    (encOut decOut : &mut Arr (Secret UInt8) 32) (sessionIdOut : &mut Arr UInt8 32) requires
+    (encOut decOut encLenOut decLenOut : &mut Arr (Secret UInt8) 32)
+    (sessionIdOut : &mut Arr UInt8 32) requires
     vc.len ≤ 64 ∧ vs.len ≤ 64 ∧ ic.len ≤ 300 ∧ is.len ≤ 300 ensures
     ∀ n, result = ok n → 1 ≤ n ∧ n ≤ 1920 ∧
       (∃ rawK : List Nat, rawK.length = 32 ∧
@@ -458,11 +514,16 @@ public mp def serverKexRespond (vc vs ic is : &[UInt8]) (hostSk : &Arr (Secret U
   let mut hPub : Arr UInt8 32 := .replicate _ 0
   try? computeExchangeHash vc vs ic is (&ks[0...<51]) (&qcBuf[0...<1216]) (&qsBuf[0...<1120])
     (&rawK) (&mut trBuf) (&mut hSec) (&mut hPub)
+  zeroizeSecret3360 (&mut trBuf)
   let mut sigBlob : Arr UInt8 83 := .replicate _ 0
   serverKexSign (&hostSk) (&hSec) (&mut sigBlob)
+  zeroizeSecret32 (&mut hSec)
   let rlen := try? serverKexEncodeReply (&ks) (&qsBuf) (&sigBlob) (&mut replyOut)
   deriveKeyChar (&rawK) (&hPub) 68 (&mut encOut)
   deriveKeyChar (&rawK) (&hPub) 67 (&mut decOut)
+  deriveKeyExt (&rawK) (&encOut) (&hPub) (&mut encLenOut)
+  deriveKeyExt (&rawK) (&decOut) (&hPub) (&mut decLenOut)
+  zeroizeSecret32 (&mut rawK)
   copyArr32 (&hPub) (&mut sessionIdOut)
   return ok rlen
 
@@ -552,6 +613,8 @@ public mp def clientKexInit (rand96 : &Arr UInt8 96) (ekBuf : &mut Arr UInt8 118
     z[i] := zi
     xSkOut[i] := xi
   MlKem.mlKemKeyGenInternal (&d) (&z) (&mut ekBuf) (&mut dkOut)
+  zeroizeSecret32 (&mut d)
+  zeroizeSecret32 (&mut z)
   let mut xPkC : Arr UInt8 32 := .replicate _ 0
   X25519.publicKey (&xSkOut) (&mut xPkC)
   copySlice (&ekBuf[0...<1184]) 0 (&mut qcOut[0...<1216]) 0 1184
@@ -688,12 +751,17 @@ mp def clientKexDecaps (dk : &Arr (Secret UInt8) 2400) (xSkC : &Arr (Secret UInt
   copySlice (&qs[0...<1120]) 1088 (&mut xPkS[0...<32]) 0 32
   let mut kPq : Arr (Secret UInt8) 32 := .replicate _ 0
   if !MlKem.mlKemDecapsInternal (&dk) (&ctBuf) (&mut kPq) then
+    zeroizeSecret32 (&mut kPq)
     return err ()
   let mut kCl : Arr (Secret UInt8) 32 := .replicate _ 0
   X25519.x25519 (&mut kCl) (&xSkC) (&xPkS)
   if X25519.isZero (&kCl) then
+    zeroizeSecret32 (&mut kPq)
+    zeroizeSecret32 (&mut kCl)
     return err ()
   computeHybridSharedSecret (&kPq) (&kCl) (&mut rawKOut)
+  zeroizeSecret32 (&mut kPq)
+  zeroizeSecret32 (&mut kCl)
   return ok ()
 
 mp prove clientKexDecaps by
@@ -712,7 +780,8 @@ set_option mp.autoProve false in
 public mp def clientKexFinish (vc vs ic is : &[UInt8]) (expectedHostPk : &Arr UInt8 32)
     (dk : &Arr (Secret UInt8) 2400) (xSkC : &Arr (Secret UInt8) 32) (qc : &Arr UInt8 1216)
     (replyPkt : &[UInt8]) (ctBuf : &mut Arr UInt8 1088) (qsBuf : &mut Arr UInt8 1120)
-    (trBuf : &mut Arr (Secret UInt8) 3360) (encOut decOut : &mut Arr (Secret UInt8) 32)
+    (trBuf : &mut Arr (Secret UInt8) 3360)
+    (encOut decOut encLenOut decLenOut : &mut Arr (Secret UInt8) 32)
     (sessionIdOut : &mut Arr UInt8 32) requires
     vc.len ≤ 64 ∧ vs.len ≤ 64 ∧ ic.len ≤ 300 ∧ is.len ≤ 300 ensures
     result = ok () →
@@ -740,10 +809,16 @@ public mp def clientKexFinish (vc vs ic is : &[UInt8]) (expectedHostPk : &Arr UI
   let mut hPub : Arr UInt8 32 := .replicate _ 0
   try? computeExchangeHash vc vs ic is (&ks[0...<51]) (&qc[0...<1216]) (&qsBuf[0...<1120])
     (&rawK) (&mut trBuf) (&mut hSec) (&mut hPub)
+  zeroizeSecret3360 (&mut trBuf)
+  zeroizeSecret32 (&mut hSec)
   if Ed25519.edVerify (&expectedHostPk) (&hPub[0...<32]) (&sig64) != 1 then
+    zeroizeSecret32 (&mut rawK)
     return err ()
   deriveKeyChar (&rawK) (&hPub) 67 (&mut encOut)
   deriveKeyChar (&rawK) (&hPub) 68 (&mut decOut)
+  deriveKeyExt (&rawK) (&encOut) (&hPub) (&mut encLenOut)
+  deriveKeyExt (&rawK) (&decOut) (&hPub) (&mut decLenOut)
+  zeroizeSecret32 (&mut rawK)
   copyArr32 (&hPub) (&mut sessionIdOut)
   return ok ()
 

@@ -56,9 +56,9 @@ timeout 180s taskset -c 0-5 lake env lean -M 4096 "$work/emit_link.lean"
 
 # 1. Positive end-to-end test over mkfifo named pipes
 mkfifo "$work/c2s" "$work/s2c"
-timeout 15s "$work/sshServer.run" >"$work/s2c" <"$work/c2s" &
+timeout 15s "$work/sshServer.run" --test-keys >"$work/s2c" <"$work/c2s" &
 srv_pid=$!
-timeout 15s "$work/sshClient.run" <"$work/s2c" >"$work/c2s" &
+timeout 15s "$work/sshClient.run" --test-keys <"$work/s2c" >"$work/c2s" &
 cli_pid=$!
 wait "$srv_pid"
 srv_rc=$?
@@ -71,7 +71,7 @@ fi
 
 # 2. Negative test 1: malformed banner / packet rejected by server
 set +e
-printf 'NOT-AN-SSH-BANNER\r\n' | "$work/sshServer.run" >"$work/bad_out" 2>/dev/null
+printf 'NOT-AN-SSH-BANNER\r\n' | "$work/sshServer.run" --test-keys >"$work/bad_out" 2>/dev/null
 bad_rc=$?
 set -e
 if [ "$bad_rc" -eq 0 ]; then
@@ -93,8 +93,8 @@ def run_mitm(tamper_dir, skip_pkts, tamper_offset_from_pkt_start, label):
     srv_in_r, srv_in_w = os.pipe()
     cli_in_r, cli_in_w = os.pipe()
 
-    srv = subprocess.Popen([server], stdin=srv_in_r, stdout=s2c_w)
-    cli = subprocess.Popen([client], stdin=cli_in_r, stdout=c2s_w)
+    srv = subprocess.Popen([server, "--test-keys"], stdin=srv_in_r, stdout=s2c_w)
+    cli = subprocess.Popen([client, "--test-keys"], stdin=cli_in_r, stdout=c2s_w)
     for fd in (srv_in_r, s2c_w, cli_in_r, c2s_w):
         os.close(fd)
 
