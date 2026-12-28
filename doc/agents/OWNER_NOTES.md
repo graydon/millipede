@@ -36,7 +36,9 @@ decisions about the design. This file holds how the work is done.
 - The compiler (excluding `Millipede/Lib/` stdlib), proofs included, stays under 150,000 lines of
   code as `scripts/loc.sh` counts them (formatted honestly with `lean-fmt` rather than cramming
   lines), and a clean build under about five minutes. Proofs are factored, lean on automation, and
-  state only the facts a theorem needs.
+  state only the facts a theorem needs. Whenever compiler LOC is approaching the 150,000-line
+  ceiling, focus effort on line-count reduction anywhere in the compiler — in current work or
+  elsewhere — that has room for higher-level abstractions and shorter theorems and proofs.
 - Code quality within two times `gcc -O1` is the goal.
 
 ## How work is done
