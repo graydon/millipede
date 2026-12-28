@@ -90,6 +90,63 @@ public theorem execPure_eval {w : Nat} {fr fr' : Flat.Frame w} {code : Flat.Stmt
   | imm _ => rfl
   | slot m => exact execPure_slots h (hne m (by simp [operandSlots]))
 
+/-- An operand evaluates identically in two frames that agree on `operandSlots op`. -/
+public theorem operand_eval_congr {w : Nat} {f₁ f₂ : Flat.Frame w} (op : Flat.Operand)
+    (h : ∀ m ∈ operandSlots op, f₁.slots m = f₂.slots m) :
+    op.eval f₁ = op.eval f₂ := by
+  cases op with
+  | imm _ => rfl
+  | slot m => exact h m (by simp [operandSlots])
+
+/-- Common postcondition for 2-slot wide 64-bit operations on 32-bit targets. -/
+@[expose] public def WidePairPost (ctx : Flat.Ctx 32) (alloc after : Alloc) (code : Flat.Stmt)
+    (rlo rhi : Nat) (st : Flat.State 32) (v : Val) : Prop :=
+  ∃ st', alloc.nextSlot ≤ after.nextSlot ∧ alloc.work ≤ after.work ∧
+    Reaches ctx code st st' ∧
+    (∀ k < alloc.nextSlot, k ≠ rlo → k ≠ rhi → st'.frame.slots k = st.frame.slots k) ∧
+    st'.frame.dataAddr = st.frame.dataAddr ∧ st'.mem = st.mem ∧ st'.world = st.world ∧
+    st'.cost = st.cost + (after.work - alloc.work) ∧
+    st'.frame.slots rlo = BitVec.ofNat 32 (valNumber v % 2 ^ 32) ∧
+    st'.frame.slots rhi = BitVec.ofNat 32 (valNumber v / 2 ^ 32)
+
+/-- Lift a straight-line `execPure` execution on `st2` (reached from `st`) into `WidePairPost`. -/
+public theorem WidePairPost.of_execPure {ctx : Flat.Ctx 32} {alloc after : Alloc}
+    {code branch : Flat.Stmt} {rlo rhi : Nat} {st s2 : Flat.State 32} {fr : Flat.Frame 32} {v : Val}
+    (hnext : alloc.nextSlot ≤ after.nextSlot) (hwork : alloc.work ≤ after.work)
+    (hw_eq : after.work = alloc.work)
+    (hreach : Reaches ctx code st { s2 with frame := fr })
+    (hexec : execPure s2.frame branch = some fr)
+    (hs2_slots : ∀ k < alloc.nextSlot, k ≠ rlo → k ≠ rhi → s2.frame.slots k = st.frame.slots k)
+    (hs2_da : s2.frame.dataAddr = st.frame.dataAddr)
+    (hs2_mem : s2.mem = st.mem) (hs2_world : s2.world = st.world) (hs2_cost : s2.cost = st.cost)
+    (hwrites : ∀ k < alloc.nextSlot, k ≠ rlo → k ≠ rhi → k ∉ pureWrites branch)
+    (hrlo : fr.slots rlo = BitVec.ofNat 32 (valNumber v % 2 ^ 32))
+    (hrhi : fr.slots rhi = BitVec.ofNat 32 (valNumber v / 2 ^ 32)) :
+    WidePairPost ctx alloc after code rlo rhi st v :=
+  ⟨{ s2 with frame := fr }, hnext, hwork, hreach,
+    fun k hk h1 h2 => (execPure_slots hexec (hwrites k hk h1 h2)).trans (hs2_slots k hk h1 h2),
+    (execPure_dataAddr hexec).trans hs2_da, hs2_mem, hs2_world, by simp [hw_eq, hs2_cost],
+    hrlo, hrhi⟩
+
+/-- Bundled operand, slot-disjointness, and input-value hypotheses for 2-slot wide 64-bit binops. -/
+public structure WideBinArgs (alloc : Alloc) (rlo rhi : Nat) (alo ahi blo bhi : Flat.Operand)
+    (fr : Flat.Frame 32) (a b : Nat) : Prop where
+  hrlo_lt : rlo < alloc.nextSlot
+  hrhi_lt : rhi < alloc.nextSlot
+  hrNe : rlo ≠ rhi
+  aloBelow : ∀ m ∈ operandSlots alo, m < alloc.nextSlot
+  ahiBelow : ∀ m ∈ operandSlots ahi, m < alloc.nextSlot
+  bloBelow : ∀ m ∈ operandSlots blo, m < alloc.nextSlot
+  bhiBelow : ∀ m ∈ operandSlots bhi, m < alloc.nextSlot
+  rloNot : rlo ∉ operandSlots alo ∧ rlo ∉ operandSlots ahi ∧ rlo ∉ operandSlots blo ∧ rlo ∉ operandSlots bhi
+  rhiNot : rhi ∉ operandSlots alo ∧ rhi ∉ operandSlots ahi ∧ rhi ∉ operandSlots blo ∧ rhi ∉ operandSlots bhi
+  ha : a < 2 ^ 64
+  hb : b < 2 ^ 64
+  halo : alo.eval fr = BitVec.ofNat 32 (a % 2 ^ 32)
+  hahi : ahi.eval fr = BitVec.ofNat 32 (a / 2 ^ 32)
+  hblo : blo.eval fr = BitVec.ofNat 32 (b % 2 ^ 32)
+  hbhi : bhi.eval fr = BitVec.ofNat 32 (b / 2 ^ 32)
+
 private theorem add_carry_32 (a b c : Nat) (ha : a < 2 ^ 32) (hb : b < 2 ^ 32) (hc : c ≤ 1) :
     ((a + b + c) % 2 ^ 32 = ((a + b) % 2 ^ 32 + c) % 2 ^ 32) ∧
       ((a + b + c) / 2 ^ 32 = (a + b) / 2 ^ 32 + ((a + b) % 2 ^ 32 + c) / 2 ^ 32) := by
@@ -915,23 +972,23 @@ public theorem udiv64Code_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {cod
         let s_ge1 : Flat.State 32 := { s_topX with frame := f_ge1 }
         let s_eqHi : Flat.State 32 := { s_topX with frame := f_eqHi }
         let s_ge2 : Flat.State 32 := { s_topX with frame := f_ge2 }
-        have hr_a : Reaches ctx (seqs [.bin rhi .shl (.slot rhi) (.imm 1),
+        let c_a := seqs [.bin rhi .shl (.slot rhi) (.imm 1),
             .bin t1 .shr (.slot rlo) (.imm 31), .bin rhi .bor (.slot rhi) (.slot t1),
-            .bin rlo .shl (.slot rlo) (.imm 1), .bin rlo .bor (.slot rlo) (.slot topX)])
-            s_topX s_rlo2 :=
-          Reaches.of_execPure (by simp only [execPure, seqs, Option.bind_some]; rfl)
-        have hr_b : Reaches ctx (seqs [.bin t1 .shr (.slot xlo) (.imm 31),
+            .bin rlo .shl (.slot rlo) (.imm 1), .bin rlo .bor (.slot rlo) (.slot topX)]
+        let c_b := seqs [.bin t1 .shr (.slot xlo) (.imm 31),
             .bin xhi .shl (.slot xhi) (.imm 1), .bin xhi .bor (.slot xhi) (.slot t1),
             .bin xlo .shl (.slot xlo) (.imm 1), .bin t1 .shr (.slot qlo) (.imm 31),
             .bin qhi .shl (.slot qhi) (.imm 1), .bin qhi .bor (.slot qhi) (.slot t1),
-            .bin qlo .shl (.slot qlo) (.imm 1)])
-            s_rlo2 s_qlo1 :=
-          Reaches.of_execPure (by simp only [execPure, seqs, Option.bind_some]; rfl)
-        have hr_c : Reaches ctx (seqs [.bin ge .ult bhi (.slot rhi), .bin eqHi .eq bhi (.slot rhi),
+            .bin qlo .shl (.slot qlo) (.imm 1)]
+        let c_c := seqs [.bin ge .ult bhi (.slot rhi), .bin eqHi .eq bhi (.slot rhi),
             .bin leLo .ule blo (.slot rlo), .bin t2 .band (.slot eqHi) (.slot leLo),
-            .bin ge .bor (.slot ge) (.slot t2)])
-            s_qlo1 s_ge2 :=
-          Reaches.of_execPure (by simp only [execPure, seqs, Option.bind_some]; rfl)
+            .bin ge .bor (.slot ge) (.slot t2)]
+        have hex_a : execPure s_topX.frame c_a = some f_rlo2 := by simp only [c_a, execPure, seqs, Option.bind_some]; rfl
+        have hex_b : execPure f_rlo2 c_b = some f_qlo1 := by simp only [c_b, execPure, seqs, Option.bind_some]; rfl
+        have hex_c : execPure f_qlo1 c_c = some f_ge2 := by simp only [c_c, execPure, seqs, Option.bind_some]; rfl
+        have hr_a : Reaches ctx c_a s_topX s_rlo2 := Reaches.of_execPure hex_a
+        have hr_b : Reaches ctx c_b s_rlo2 s_qlo1 := Reaches.of_execPure hex_b
+        have hr_c : Reaches ctx c_c s_qlo1 s_ge2 := Reaches.of_execPure hex_c
         have hr_bins : Reaches ctx (seqs [.bin rhi .shl (.slot rhi) (.imm 1),
             .bin t1 .shr (.slot rlo) (.imm 31), .bin rhi .bor (.slot rhi) (.slot t1),
             .bin rlo .shl (.slot rlo) (.imm 1), .bin rlo .bor (.slot rlo) (.slot topX),
@@ -952,46 +1009,45 @@ public theorem udiv64Code_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {cod
           simpa [s_topX, s_tk, s0, Frame.set_slots, show rlo ≠ topX by omega, show rlo ≠ test by omega] using hrlo
         have hrhi_topX : s_topX.frame.slots rhi = BitVec.ofNat 32 (((x / 2 ^ (64 - i)) % y) / 2 ^ 32) := by
           simpa [s_topX, s_tk, s0, Frame.set_slots, show rhi ≠ topX by omega, show rhi ≠ test by omega] using hrhi
-        have hrlo_ge2 : s_ge2.frame.slots rlo = BitVec.ofNat 32 (r' % 2 ^ 32) := by
-          simp only [s_ge2, f_ge2, f_t2, f_leLo, f_eqHi, f_ge1, f_qlo1, f_qhi2, f_qhi1, f_t1_3, f_xlo1,
-            f_xhi2, f_xhi1, f_t1_2, f_rlo2, f_rlo1, f_rhi2, f_t1_1, f_rhi1,
-            Frame.set_slots, ↓reduceIte, rNe, rNe.symm, qr1.symm, qr2.symm, qr3.symm, qr4.symm,
-            show rlo ≠ ge by omega, show rlo ≠ t2 by omega, show rlo ≠ leLo by omega,
-            show rlo ≠ eqHi by omega, show rlo ≠ t1 by omega, show rlo ≠ xlo by omega,
-            show rlo ≠ xhi by omega, show rlo ≠ topX by omega, show rlo ≠ test by omega,
-            show topX ≠ rhi by omega, show topX ≠ t1 by omega, show topX ≠ rlo by omega,
+        have hrlo_rlo2 : f_rlo2.slots rlo = BitVec.ofNat 32 (r' % 2 ^ 32) := by
+          simp only [f_rlo2, f_rlo1, f_rhi2, f_t1_1, f_rhi1, Frame.set_slots, ↓reduceIte, rNe, rNe.symm,
+            show rlo ≠ t1 by omega, show topX ≠ rhi by omega, show topX ≠ t1 by omega, show topX ≠ rlo by omega,
             htopX_val, hrlo_topX]
           exact shl1_lo (a := (x / 2 ^ (64 - i)) % y) htop_lt
-        have hrhi_ge2 : s_ge2.frame.slots rhi = BitVec.ofNat 32 (r' / 2 ^ 32) := by
-          simp only [s_ge2, f_ge2, f_t2, f_leLo, f_eqHi, f_ge1, f_qlo1, f_qhi2, f_qhi1, f_t1_3, f_xlo1,
-            f_xhi2, f_xhi1, f_t1_2, f_rlo2, f_rlo1, f_rhi2, f_t1_1, f_rhi1,
-            Frame.set_slots, ↓reduceIte, rNe, rNe.symm, qr1.symm, qr2.symm, qr3.symm, qr4.symm,
-            show rhi ≠ ge by omega, show rhi ≠ t2 by omega, show rhi ≠ leLo by omega,
-            show rhi ≠ eqHi by omega, show rhi ≠ t1 by omega, show rhi ≠ xlo by omega,
-            show rhi ≠ xhi by omega, show rhi ≠ topX by omega, show rhi ≠ test by omega,
-            show rlo ≠ t1 by omega, show rlo ≠ rhi by omega,
-            hrlo_topX, hrhi_topX]
+        have hrhi_rlo2 : f_rlo2.slots rhi = BitVec.ofNat 32 (r' / 2 ^ 32) := by
+          simp only [f_rlo2, f_rlo1, f_rhi2, f_t1_1, f_rhi1, Frame.set_slots, ↓reduceIte, rNe, rNe.symm,
+            show rhi ≠ t1 by omega, show rlo ≠ t1 by omega, show rlo ≠ rhi by omega, hrlo_topX, hrhi_topX]
           exact shl1_hi (a := (x / 2 ^ (64 - i)) % y) hrlt htop_lt
+        have hrlo_q1 : f_qlo1.slots rlo = BitVec.ofNat 32 (r' % 2 ^ 32) :=
+          (execPure_slots hex_b (by simp [c_b, pureWrites, seqs, qr1.symm, qr2.symm, qr3.symm, qr4.symm,
+            show rlo ≠ t1 by omega, show rlo ≠ xlo by omega, show rlo ≠ xhi by omega])).trans hrlo_rlo2
+        have hrhi_q1 : s_qlo1.frame.slots rhi = BitVec.ofNat 32 (r' / 2 ^ 32) :=
+          (execPure_slots hex_b (by simp [c_b, pureWrites, seqs, qr1.symm, qr2.symm, qr3.symm, qr4.symm,
+            show rhi ≠ t1 by omega, show rhi ≠ xlo by omega, show rhi ≠ xhi by omega])).trans hrhi_rlo2
+        have hrlo_ge2 : s_ge2.frame.slots rlo = BitVec.ofNat 32 (r' % 2 ^ 32) :=
+          (execPure_slots hex_c (by simp [c_c, pureWrites, seqs, show rlo ≠ ge by omega, show rlo ≠ t2 by omega,
+            show rlo ≠ leLo by omega, show rlo ≠ eqHi by omega])).trans hrlo_q1
+        have hrhi_ge2 : s_ge2.frame.slots rhi = BitVec.ofNat 32 (r' / 2 ^ 32) :=
+          (execPure_slots hex_c (by simp [c_c, pureWrites, seqs, show rhi ≠ ge by omega, show rhi ≠ t2 by omega,
+            show rhi ≠ leLo by omega, show rhi ≠ eqHi by omega])).trans hrhi_q1
         have hxlo_ge2 : s_ge2.frame.slots xlo = BitVec.ofNat 32 (((x * 2 ^ (i + 1)) % 2 ^ 64) % 2 ^ 32) := by
-          simp only [s_ge2, f_ge2, f_t2, f_leLo, f_eqHi, f_ge1, f_qlo1, f_qhi2, f_qhi1, f_t1_3, f_xlo1,
-            f_xhi2, f_xhi1, f_t1_2, f_rlo2, f_rlo1, f_rhi2, f_t1_1, f_rhi1, s_topX, s_tk, s0,
-            Frame.set_slots, ↓reduceIte, show xlo ≠ ge by omega, show xlo ≠ t2 by omega,
-            show xlo ≠ leLo by omega, show xlo ≠ eqHi by omega, show xlo ≠ qlo by omega,
-            show xlo ≠ qhi by omega, show xlo ≠ t1 by omega, show xlo ≠ xhi by omega,
-            show xlo ≠ rlo by omega, show xlo ≠ rhi by omega, show xlo ≠ topX by omega,
-            show xlo ≠ test by omega, hxlo]
-          rw [← hx_next, show (((x * 2 ^ i) % 2 ^ 64 * 2) % 2 ^ 64) % 2 ^ 32 =
-              (2 * ((x * 2 ^ i) % 2 ^ 64)) % 2 ^ 32 by omega]
+          rw [execPure_slots hex_c (by simp [c_c, pureWrites, seqs, show xlo ≠ ge by omega, show xlo ≠ t2 by omega,
+            show xlo ≠ leLo by omega, show xlo ≠ eqHi by omega])]
+          simp only [f_qlo1, f_qhi2, f_qhi1, f_t1_3, f_xlo1, f_xhi2, f_xhi1, f_t1_2, Frame.set_slots, ↓reduceIte,
+            show xlo ≠ qlo by omega, show xlo ≠ qhi by omega, show xlo ≠ t1 by omega, show xlo ≠ xhi by omega]
+          rw [execPure_slots hex_a (by simp [c_a, pureWrites, seqs, show xlo ≠ rlo by omega, show xlo ≠ rhi by omega, show xlo ≠ t1 by omega])]
+          simp only [s_topX, s_tk, s0, Frame.set_slots, show xlo ≠ topX by omega, show xlo ≠ test by omega, hxlo]
+          rw [← hx_next, show (((x * 2 ^ i) % 2 ^ 64 * 2) % 2 ^ 64) % 2 ^ 32 = (2 * ((x * 2 ^ i) % 2 ^ 64)) % 2 ^ 32 by omega]
           exact shl1_only ((x * 2 ^ i) % 2 ^ 64)
         have hxhi_ge2 : s_ge2.frame.slots xhi = BitVec.ofNat 32 (((x * 2 ^ (i + 1)) % 2 ^ 64) / 2 ^ 32) := by
-          simp only [s_ge2, f_ge2, f_t2, f_leLo, f_eqHi, f_ge1, f_qlo1, f_qhi2, f_qhi1, f_t1_3, f_xlo1,
-            f_xhi2, f_xhi1, f_t1_2, f_rlo2, f_rlo1, f_rhi2, f_t1_1, f_rhi1, s_topX, s_tk, s0,
-            Frame.set_slots, ↓reduceIte, show xhi ≠ ge by omega, show xhi ≠ t2 by omega,
-            show xhi ≠ leLo by omega, show xhi ≠ eqHi by omega, show xhi ≠ qlo by omega,
-            show xhi ≠ qhi by omega, show xhi ≠ t1 by omega, show xhi ≠ xlo by omega,
-            show xhi ≠ rlo by omega, show xhi ≠ rhi by omega, show xhi ≠ topX by omega,
-            show xhi ≠ test by omega, show t1 ≠ xhi by omega, show xlo ≠ t1 by omega,
-            show xlo ≠ rlo by omega, show xlo ≠ rhi by omega,
+          rw [execPure_slots hex_c (by simp [c_c, pureWrites, seqs, show xhi ≠ ge by omega, show xhi ≠ t2 by omega,
+            show xhi ≠ leLo by omega, show xhi ≠ eqHi by omega])]
+          simp only [f_qlo1, f_qhi2, f_qhi1, f_t1_3, f_xlo1, f_xhi2, f_xhi1, f_t1_2, Frame.set_slots, ↓reduceIte,
+            show xhi ≠ qlo by omega, show xhi ≠ qhi by omega, show xhi ≠ t1 by omega, show xhi ≠ xlo by omega,
+            show t1 ≠ xhi by omega, show xlo ≠ t1 by omega]
+          rw [execPure_slots hex_a (by simp [c_a, pureWrites, seqs, show xhi ≠ rlo by omega, show xhi ≠ rhi by omega, show xhi ≠ t1 by omega]),
+            execPure_slots hex_a (by simp [c_a, pureWrites, seqs, show xlo ≠ rlo by omega, show xlo ≠ rhi by omega, show xlo ≠ t1 by omega])]
+          simp only [s_topX, s_tk, s0, Frame.set_slots, ↓reduceIte, show xhi ≠ topX by omega, show xhi ≠ test by omega,
             show xlo ≠ topX by omega, show xlo ≠ test by omega, hxlo, hxhi, Flat.BinOp.eval]
           apply BitVec.eq_of_toNat_eq
           have hm1 : (x * 2 ^ i) % 2 ^ 64 % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
@@ -1010,65 +1066,48 @@ public theorem udiv64Code_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {cod
           · have hb1 : (x * 2 ^ i) % 2 ^ 64 % 2 ^ 32 / 2 ^ 31 = 1 := by omega
             rw [hb1, two_mul_or_one]; omega
         have hqlo_ge2 : s_ge2.frame.slots qlo = BitVec.ofNat 32 (q' % 2 ^ 32) := by
-          simp only [s_ge2, f_ge2, f_t2, f_leLo, f_eqHi, f_ge1, f_qlo1, f_qhi2, f_qhi1, f_t1_3, f_xlo1,
-            f_xhi2, f_xhi1, f_t1_2, f_rlo2, f_rlo1, f_rhi2, f_t1_1, f_rhi1, s_topX, s_tk, s0,
-            Frame.set_slots, ↓reduceIte, qNe, qNe.symm, qr1, qr2, qr3, qr4,
-            show qlo ≠ ge by omega, show qlo ≠ t2 by omega, show qlo ≠ leLo by omega,
-            show qlo ≠ eqHi by omega, show qlo ≠ t1 by omega, show qlo ≠ xlo by omega,
-            show qlo ≠ xhi by omega, show qlo ≠ topX by omega, show qlo ≠ test by omega, hqlo]
+          rw [execPure_slots hex_c (by simp [c_c, pureWrites, seqs, show qlo ≠ ge by omega, show qlo ≠ t2 by omega,
+            show qlo ≠ leLo by omega, show qlo ≠ eqHi by omega])]
+          simp only [f_qlo1, f_qhi2, f_qhi1, f_t1_3, f_xlo1, f_xhi2, f_xhi1, f_t1_2, Frame.set_slots, ↓reduceIte,
+            qNe, show qlo ≠ t1 by omega, show qlo ≠ xlo by omega, show qlo ≠ xhi by omega]
+          rw [execPure_slots hex_a (by simp [c_a, pureWrites, seqs, qr1, qr2, qr3, qr4, show qlo ≠ t1 by omega])]
+          simp only [s_topX, s_tk, s0, Frame.set_slots, ↓reduceIte, show qlo ≠ topX by omega, show qlo ≠ test by omega, hqlo]
           exact shl1_only ((x / 2 ^ (64 - i)) / y)
         have hqhi_ge2 : s_ge2.frame.slots qhi = BitVec.ofNat 32 (q' / 2 ^ 32) := by
-          simp only [s_ge2, f_ge2, f_t2, f_leLo, f_eqHi, f_ge1, f_qlo1, f_qhi2, f_qhi1, f_t1_3, f_xlo1,
-            f_xhi2, f_xhi1, f_t1_2, f_rlo2, f_rlo1, f_rhi2, f_t1_1, f_rhi1, s_topX, s_tk, s0,
-            Frame.set_slots, ↓reduceIte, qNe, qNe.symm, qr1, qr2, qr3, qr4,
-            show qhi ≠ ge by omega, show qhi ≠ t2 by omega, show qhi ≠ leLo by omega,
-            show qhi ≠ eqHi by omega, show qhi ≠ t1 by omega, show qhi ≠ xlo by omega,
-            show qhi ≠ xhi by omega, show qhi ≠ topX by omega, show qhi ≠ test by omega,
-            show qlo ≠ xlo by omega, show qlo ≠ xhi by omega, show qlo ≠ rlo by omega,
-            show qlo ≠ rhi by omega, show qlo ≠ topX by omega, show qlo ≠ test by omega,
-            show qlo ≠ t1 by omega, show t1 ≠ qhi by omega, hqlo, hqhi]
+          rw [execPure_slots hex_c (by simp [c_c, pureWrites, seqs, show qhi ≠ ge by omega, show qhi ≠ t2 by omega,
+            show qhi ≠ leLo by omega, show qhi ≠ eqHi by omega])]
+          simp only [f_qlo1, f_qhi2, f_qhi1, f_t1_3, f_xlo1, f_xhi2, f_xhi1, f_t1_2, Frame.set_slots, ↓reduceIte,
+            qNe, qNe.symm, show qhi ≠ t1 by omega, show qhi ≠ xlo by omega, show qhi ≠ xhi by omega,
+            show t1 ≠ qhi by omega, show qlo ≠ xlo by omega, show qlo ≠ xhi by omega, show qlo ≠ t1 by omega]
+          rw [execPure_slots hex_a (by simp [c_a, pureWrites, seqs, qr1, qr2, qr3, qr4, show qhi ≠ t1 by omega]),
+            execPure_slots hex_a (by simp [c_a, pureWrites, seqs, qr1, qr2, qr3, qr4, show qlo ≠ t1 by omega])]
+          simp only [s_topX, s_tk, s0, Frame.set_slots, ↓reduceIte, show qhi ≠ topX by omega, show qhi ≠ test by omega,
+            show qlo ≠ topX by omega, show qlo ≠ test by omega, hqlo, hqhi]
           simpa [q'] using shl1_hi (a := (x / 2 ^ (64 - i)) / y) (b := 0) hqlt (by omega)
-        -- Preservation at s_ge2
+        -- Preservation at s_qlo1 and s_ge2
+        have hs_qlo1_pres : ∀ k < alloc.nextSlot, k ≠ qlo → k ≠ qhi → k ≠ rlo → k ≠ rhi →
+            s_qlo1.frame.slots k = st.frame.slots k := fun k hk h1 h2 h3 h4 => by
+          rw [execPure_slots hex_b (by simp [c_b, pureWrites, seqs, h1, h2, show k ≠ t1 by omega,
+              show k ≠ xlo by omega, show k ≠ xhi by omega]),
+            execPure_slots hex_a (by simp [c_a, pureWrites, seqs, h3, h4, show k ≠ t1 by omega])]
+          simpa [s_topX, Frame.set_slots, show k ≠ topX by omega] using hs_tk_pres k hk h1 h2 h3 h4
         have hs_ge2_pres : ∀ k < alloc.nextSlot, k ≠ qlo → k ≠ qhi → k ≠ rlo → k ≠ rhi →
-            s_ge2.frame.slots k = st.frame.slots k := fun k hk h1 h2 h3 h4 => by
-          simpa [s_ge2, f_ge2, f_t2, f_leLo, f_eqHi, f_ge1, f_qlo1, f_qhi2, f_qhi1, f_t1_3, f_xlo1,
-            f_xhi2, f_xhi1, f_t1_2, f_rlo2, f_rlo1, f_rhi2, f_t1_1, f_rhi1, s_topX,
-            Frame.set_slots, h1, h2, h3, h4, show k ≠ ge by omega, show k ≠ t2 by omega,
-            show k ≠ leLo by omega, show k ≠ eqHi by omega, show k ≠ t1 by omega,
-            show k ≠ xlo by omega, show k ≠ xhi by omega, show k ≠ topX by omega] using
-            hs_tk_pres k hk h1 h2 h3 h4
+            s_ge2.frame.slots k = st.frame.slots k := fun k hk h1 h2 h3 h4 =>
+          (execPure_slots hex_c (by simp [c_c, pureWrites, seqs, show k ≠ ge by omega, show k ≠ t2 by omega,
+            show k ≠ leLo by omega, show k ≠ eqHi by omega])).trans (hs_qlo1_pres k hk h1 h2 h3 h4)
         have hge_val : s_ge2.frame.slots ge = BitVec.ofNat 32 (if y ≤ r' then 1 else 0) := by
           have hbhi_q1 : bhi.eval s_qlo1.frame = BitVec.ofNat 32 (y / 2 ^ 32) := by
-            rw [hblo_ne bhi s_qlo1 bhiBelow ⟨qloNot.2.2.2, qhiNot.2.2.2, rloNot.2.2.2, rhiNot.2.2.2⟩, hbhi]
-            intro k hk h1 h2 h3 h4
-            simpa [s_qlo1, f_qlo1, f_qhi2, f_qhi1, f_t1_3, f_xlo1, f_xhi2, f_xhi1, f_t1_2, f_rlo2, f_rlo1,
-              f_rhi2, f_t1_1, f_rhi1, s_topX, Frame.set_slots, h1, h2, h3, h4, show k ≠ t1 by omega,
-              show k ≠ xlo by omega, show k ≠ xhi by omega, show k ≠ topX by omega] using
-              hs_tk_pres k hk h1 h2 h3 h4
+            rw [hblo_ne bhi s_qlo1 bhiBelow ⟨qloNot.2.2.2, qhiNot.2.2.2, rloNot.2.2.2, rhiNot.2.2.2⟩ hs_qlo1_pres, hbhi]
           have hbhi_ge1 : bhi.eval s_ge1.frame = BitVec.ofNat 32 (y / 2 ^ 32) := by
-            rw [hblo_ne bhi s_ge1 bhiBelow ⟨qloNot.2.2.2, qhiNot.2.2.2, rloNot.2.2.2, rhiNot.2.2.2⟩, hbhi]
-            intro k hk h1 h2 h3 h4
-            simpa [s_ge1, f_ge1, f_qlo1, f_qhi2, f_qhi1, f_t1_3, f_xlo1, f_xhi2, f_xhi1, f_t1_2, f_rlo2, f_rlo1,
-              f_rhi2, f_t1_1, f_rhi1, s_topX, Frame.set_slots, h1, h2, h3, h4, show k ≠ ge by omega,
-              show k ≠ t1 by omega, show k ≠ xlo by omega, show k ≠ xhi by omega, show k ≠ topX by omega] using
-              hs_tk_pres k hk h1 h2 h3 h4
+            rw [hblo_ne bhi s_ge1 bhiBelow ⟨qloNot.2.2.2, qhiNot.2.2.2, rloNot.2.2.2, rhiNot.2.2.2⟩
+              (fun k hk h1 h2 h3 h4 => by simpa [s_ge1, f_ge1, Frame.set_slots, show k ≠ ge by omega] using hs_qlo1_pres k hk h1 h2 h3 h4), hbhi]
           have hblo_eq : blo.eval s_eqHi.frame = BitVec.ofNat 32 (y % 2 ^ 32) := by
-            rw [hblo_ne blo s_eqHi bloBelow ⟨qloNot.2.2.1, qhiNot.2.2.1, rloNot.2.2.1, rhiNot.2.2.1⟩, hblo]
-            intro k hk h1 h2 h3 h4
-            simpa [s_eqHi, f_eqHi, f_ge1, f_qlo1, f_qhi2, f_qhi1, f_t1_3, f_xlo1, f_xhi2, f_xhi1, f_t1_2,
-              f_rlo2, f_rlo1, f_rhi2, f_t1_1, f_rhi1, s_topX, Frame.set_slots, h1, h2, h3, h4,
-              show k ≠ eqHi by omega, show k ≠ ge by omega, show k ≠ t1 by omega,
-              show k ≠ xlo by omega, show k ≠ xhi by omega, show k ≠ topX by omega] using
-              hs_tk_pres k hk h1 h2 h3 h4
-          have hrhi_q1 : s_qlo1.frame.slots rhi = BitVec.ofNat 32 (r' / 2 ^ 32) := by
-            simpa [s_ge2, f_ge2, f_t2, f_leLo, f_eqHi, f_ge1, s_qlo1, Frame.set_slots, show rhi ≠ ge by omega,
-              show rhi ≠ t2 by omega, show rhi ≠ leLo by omega, show rhi ≠ eqHi by omega] using hrhi_ge2
+            rw [hblo_ne blo s_eqHi bloBelow ⟨qloNot.2.2.1, qhiNot.2.2.1, rloNot.2.2.1, rhiNot.2.2.1⟩
+              (fun k hk h1 h2 h3 h4 => by simpa [s_eqHi, f_eqHi, f_ge1, Frame.set_slots, show k ≠ eqHi by omega, show k ≠ ge by omega] using hs_qlo1_pres k hk h1 h2 h3 h4), hblo]
           have hrhi_ge1 : s_ge1.frame.slots rhi = BitVec.ofNat 32 (r' / 2 ^ 32) := by
-            simpa [s_ge2, f_ge2, f_t2, f_leLo, f_eqHi, s_ge1, Frame.set_slots, show rhi ≠ ge by omega,
-              show rhi ≠ t2 by omega, show rhi ≠ leLo by omega, show rhi ≠ eqHi by omega] using hrhi_ge2
+            simpa [s_ge1, f_ge1, Frame.set_slots, show rhi ≠ ge by omega] using hrhi_q1
           have hrlo_eq : s_eqHi.frame.slots rlo = BitVec.ofNat 32 (r' % 2 ^ 32) := by
-            simpa [s_ge2, f_ge2, f_t2, f_leLo, s_eqHi, Frame.set_slots, show rlo ≠ ge by omega,
-              show rlo ≠ t2 by omega, show rlo ≠ leLo by omega] using hrlo_ge2
+            simpa [s_eqHi, f_eqHi, f_ge1, Frame.set_slots, show rlo ≠ eqHi by omega, show rlo ≠ ge by omega] using hrlo_q1
           dsimp only [s_ge2, f_ge2, f_t2, f_leLo]
           simp only [Frame.set_slots, ↓reduceIte, show ge ≠ t2 by omega, show ge ≠ leLo by omega,
             show eqHi ≠ leLo by omega]
@@ -1094,13 +1133,12 @@ public theorem udiv64Code_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {cod
             s_after.frame.slots rhi = BitVec.ofNat 32 (((x / 2 ^ (64 - (i + 1))) % y) / 2 ^ 32) ∧
             s_after.frame.slots cnt = BitVec.ofNat 32 i := by
           have hcnt_ge2 : s_ge2.frame.slots cnt = BitVec.ofNat 32 i := by
-            simpa [s_ge2, f_ge2, f_t2, f_leLo, f_eqHi, f_ge1, f_qlo1, f_qhi2, f_qhi1, f_t1_3, f_xlo1,
-              f_xhi2, f_xhi1, f_t1_2, f_rlo2, f_rlo1, f_rhi2, f_t1_1, f_rhi1, s_topX, s_tk, s0,
-              Frame.set_slots, show cnt ≠ ge by omega, show cnt ≠ t2 by omega,
-              show cnt ≠ leLo by omega, show cnt ≠ eqHi by omega, show cnt ≠ qlo by omega,
-              show cnt ≠ qhi by omega, show cnt ≠ t1 by omega, show cnt ≠ xlo by omega,
-              show cnt ≠ xhi by omega, show cnt ≠ rlo by omega, show cnt ≠ rhi by omega,
-              show cnt ≠ topX by omega, show cnt ≠ test by omega] using hcnt
+            rw [execPure_slots hex_c (by simp [c_c, pureWrites, seqs, show cnt ≠ ge by omega, show cnt ≠ t2 by omega,
+                show cnt ≠ leLo by omega, show cnt ≠ eqHi by omega]),
+              execPure_slots hex_b (by simp [c_b, pureWrites, seqs, show cnt ≠ qlo by omega, show cnt ≠ qhi by omega,
+                show cnt ≠ t1 by omega, show cnt ≠ xlo by omega, show cnt ≠ xhi by omega]),
+              execPure_slots hex_a (by simp [c_a, pureWrites, seqs, show cnt ≠ rlo by omega, show cnt ≠ rhi by omega, show cnt ≠ t1 by omega])]
+            simpa [s_topX, s_tk, s0, Frame.set_slots, show cnt ≠ topX by omega, show cnt ≠ test by omega] using hcnt
           by_cases hle : y ≤ r'
           · have hge1 : s_ge2.frame.slots ge = 1#32 := by simp [hge_val, hle]
             let f_brw := s_ge2.frame.set brw (Flat.BinOp.ult.eval (s_ge2.frame.slots rlo) (blo.eval s_ge2.frame))
@@ -1113,8 +1151,9 @@ public theorem udiv64Code_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {cod
             let s_rhi1' : Flat.State 32 := { s_ge2 with frame := f_rhi1' }
             let s_rhi2' : Flat.State 32 := { s_ge2 with frame := f_rhi2' }
             let s_qlo' : Flat.State 32 := { s_ge2 with frame := f_qlo' }
-            have hsub_reach : Reaches ctx subStep s_ge2 s_qlo' :=
-              Reaches.of_execPure (by simp only [subStep, execPure, seqs, Option.bind_some]; rfl)
+            have hex_sub : execPure s_ge2.frame subStep = some f_qlo' := by
+              simp only [subStep, execPure, seqs, Option.bind_some]; rfl
+            have hsub_reach : Reaches ctx subStep s_ge2 s_qlo' := Reaches.of_execPure hex_sub
             have hblo_ge2 : blo.eval s_ge2.frame = BitVec.ofNat 32 (y % 2 ^ 32) := by
               rw [hblo_ne blo s_ge2 bloBelow ⟨qloNot.2.2.1, qhiNot.2.2.1, rloNot.2.2.1, rhiNot.2.2.1⟩ hs_ge2_pres, hblo]
             have hblo_brw : blo.eval s_brw.frame = BitVec.ofNat 32 (y % 2 ^ 32) := by
@@ -1125,16 +1164,11 @@ public theorem udiv64Code_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {cod
               intro k hk h1 h2 h3 h4; simpa [s_rlo, f_rlo, f_brw, Frame.set_slots, h3, show k ≠ brw by omega] using hs_ge2_pres k hk h1 h2 h3 h4
             refine ⟨s_qlo', Reaches.ite_true (by simp [Flat.Operand.eval, hge1]) hsub_reach,
               hda, hmem, hworld, by simp [s_qlo', s_ge2, s_topX, s_tk, s0, hcost]; omega,
-              fun k hk h1 h2 h3 h4 => by
-                simpa [s_qlo', f_qlo', f_rhi2', f_rhi1', f_rlo, f_brw, Frame.set_slots, h1, h3, h4,
-                  show k ≠ brw by omega] using hs_ge2_pres k hk h1 h2 h3 h4,
-              by simpa [s_qlo', f_qlo', f_rhi2', f_rhi1', f_rlo, f_brw, Frame.set_slots, show xlo ≠ qlo by omega,
-                show xlo ≠ rhi by omega, show xlo ≠ rlo by omega, show xlo ≠ brw by omega] using hxlo_ge2,
-              by simpa [s_qlo', f_qlo', f_rhi2', f_rhi1', f_rlo, f_brw, Frame.set_slots, show xhi ≠ qlo by omega,
-                show xhi ≠ rhi by omega, show xhi ≠ rlo by omega, show xhi ≠ brw by omega] using hxhi_ge2,
+              fun k hk h1 h2 h3 h4 => (execPure_slots hex_sub (by simp [subStep, pureWrites, seqs, h1, h3, h4, show k ≠ brw by omega])).trans (hs_ge2_pres k hk h1 h2 h3 h4),
+              (execPure_slots hex_sub (by simp [subStep, pureWrites, seqs]; omega)).trans hxlo_ge2,
+              (execPure_slots hex_sub (by simp [subStep, pureWrites, seqs]; omega)).trans hxhi_ge2,
               ?_, ?_, ?_, ?_,
-              by simpa [s_qlo', f_qlo', f_rhi2', f_rhi1', f_rlo, f_brw, Frame.set_slots, show cnt ≠ qlo by omega,
-                show cnt ≠ rhi by omega, show cnt ≠ rlo by omega, show cnt ≠ brw by omega] using hcnt_ge2⟩
+              (execPure_slots hex_sub (by simp [subStep, pureWrites, seqs]; omega)).trans hcnt_ge2⟩
             · -- qlo
               simp only [s_qlo', f_qlo', f_rhi2', f_rhi1', f_rlo, f_brw, Frame.set_slots, ↓reduceIte,
                 show qlo ≠ rhi by omega, show qlo ≠ rlo by omega, show qlo ≠ brw by omega,
