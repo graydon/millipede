@@ -352,21 +352,19 @@ the processor faults. -/
   | .rotl32CL dst => do
     let v ← state.regs dst
     let k := (← state.regs .rcx).toNat % 256 % 32
+    let x := v.toNat % 2 ^ 32
     let res :=
-      if k = 0 then v
-      else
-        let x := v.toNat % 2 ^ 32
-        BitVec.ofNat 64 (((x <<< k) % 2 ^ 32) ||| (x >>> (32 - k)))
+      if k = 0 then BitVec.ofNat 64 x
+      else BitVec.ofNat 64 (((x <<< k) % 2 ^ 32) ||| (x >>> (32 - k)))
     return { (state.setReg dst res) with
         flags := Flags.undefined, rip := next }
   | .rotl32I dst amount => do
     let v ← state.regs dst
     let k := amount % 32
+    let x := v.toNat % 2 ^ 32
     let res :=
-      if k = 0 then v
-      else
-        let x := v.toNat % 2 ^ 32
-        BitVec.ofNat 64 (((x <<< k) % 2 ^ 32) ||| (x >>> (32 - k)))
+      if k = 0 then BitVec.ofNat 64 x
+      else BitVec.ofNat 64 (((x <<< k) % 2 ^ 32) ||| (x >>> (32 - k)))
     return { (state.setReg dst res) with
         flags := Flags.undefined, rip := next }
   | .notR dst => do

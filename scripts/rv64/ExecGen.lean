@@ -1,25 +1,66 @@
 import Millipede.Target.RV64.Sem
 import Millipede.Target.RV64.Asm
+import Millipede.Target.RV32.Sem
+import Millipede.Target.RV32.Asm
 
 /-!
-# RISC-V 64 execution test generator and comparator
+# Shared RISC-V 64 / RISC-V 32 execution test generator and comparator
 
-Generates seeded straight-line RV64IM instruction sequences, executes each on `Millipede.RV64`,
-writes `DIR/model.txt` and `DIR/cases.s` for `scripts/rv64/exec_harness.c`, and compares the
-model's final registers and scratch memory against QEMU's output.
+Generates seeded RV64IM or RV32IM instruction sequences (targeted edge cases, multi-instruction
+dependency chains, and randomized control-flow sequences), executes each on `Millipede.RV64` or
+`Millipede.RV32`, writes `DIR/model.txt` and `DIR/cases.s` for `scripts/rv64/exec_harness.c`,
+and compares the model's final registers and scratch memory against QEMU's output.
 
 Usage:
-  lean --run scripts/rv64/ExecGen.lean gen SEED COUNT DIR
+  lean --run scripts/rv64/ExecGen.lean gen [--xlen 64|32] SEED COUNT DIR
   lean --run scripts/rv64/ExecGen.lean compare MODEL_TXT QEMU_TXT
 -/
 
-open Millipede Millipede.RV64
+open Millipede
+open Millipede.RV
 
 def scratchBase : Nat := 0x10000000
 def scratchSize : Nat := 4096
 def frameBase : Nat := scratchBase + 0x800
 def outAddr : Nat := 0x10002000
 def codeBase : Nat := 0x20000000
+
+/-! ## Target parameterization -/
+
+structure RVTarget (xlen : Nat) (W : Type) where
+  wordBytes : Nat
+  maxShamt : Nat
+  asmWord : String
+  allWidths : Array W
+  wordWidth : W
+  wBytes : W → Nat
+  assemble : List (RV.Instr W) → Except String Backend.AsmOut
+  encodeBytes : RV.MachInstr W → Option (List UInt8)
+  step : RV.MachEnv → RV.MachState xlen → Option (RV.MachState xlen)
+
+def rv64Target : RVTarget 64 Flat.Width := {
+  wordBytes := 8
+  maxShamt := 63
+  asmWord := ".quad"
+  allWidths := #[.w1, .w2, .w4, .w8]
+  wordWidth := .w8
+  wBytes := Flat.Width.bytes
+  assemble := RV64.assemble
+  encodeBytes := RV64.encodeBytes
+  step := RV64.step
+}
+
+def rv32Target : RVTarget 32 RV32.MemWidth := {
+  wordBytes := 4
+  maxShamt := 31
+  asmWord := ".word"
+  allWidths := #[.w1, .w2, .w4]
+  wordWidth := .w4
+  wBytes := RV32.MemWidth.bytes
+  assemble := RV32.assemble
+  encodeBytes := RV32.encodeBytes
+  step := RV32.step
+}
 
 /-! ## Deterministic PRNG -/
 
@@ -54,17 +95,32 @@ def Rng.pick {α : Type} [Inhabited α] (rng : Rng) (xs : Array α) : α × Rng 
   let (i, rng') := rng.nat xs.size
   (xs[i]!, rng')
 
-def interestingValues : Array UInt64 := #[
-  0, 1, 2, 3, 7, 31, 32, 63, 64, 65, 127, 128, 255,
-  2047, 2048, 0x7fffffff, 0x80000000, 0xffffffff, 0x100000000,
-  0x7fffffffffffffff, 0x8000000000000000, 0xffffffffffffffff,
-  0xfffffffffffffffe, 0xffffffff80000000, 0xaaaaaaaaaaaaaaaa, 0x5555555555555555
-]
+def interestingValues (xlen : Nat) : Array (BitVec xlen) :=
+  let base : Array Nat := #[
+    0, 1, 2, 3, 7, 15, 16, 31, 32, 33, 63, 64, 65, 127, 128, 255,
+    2047, 2048, 0x7fff, 0x8000, 0xffff, 0x10000,
+    0x7fffffff, 0x80000000, 0x80000001, 0xffffffff, 0xfffffffe, 0xfffffff9
+  ]
+  let extras : Array (BitVec xlen) := #[
+    BitVec.intMax xlen,
+    BitVec.intMin xlen,
+    BitVec.intMin xlen + 1,
+    BitVec.allOnes xlen,
+    BitVec.ofInt xlen (-2),
+    BitVec.ofInt xlen (-7),
+    BitVec.ofNat xlen 0xaaaaaaaaaaaaaaaa,
+    BitVec.ofNat xlen 0x5555555555555555,
+    BitVec.ofNat xlen 0x100000000,
+    BitVec.ofNat xlen 0xffffffff80000000
+  ]
+  base.map (BitVec.ofNat xlen) ++ extras
 
-def Rng.word64 (rng : Rng) : UInt64 × Rng :=
+def Rng.word (xlen : Nat) (rng : Rng) : BitVec xlen × Rng :=
   let (p, rng1) := rng.nat 100
-  if p < 45 then rng1.pick interestingValues
-  else rng1.next
+  if p < 45 then rng1.pick (interestingValues xlen)
+  else
+    let (v, rng2) := rng1.next
+    (BitVec.ofNat xlen v.toNat, rng2)
 
 def Rng.imm12 (rng : Rng) : Int × Rng :=
   let edges : Array Int := #[-2048, -2047, -256, -2, -1, 0, 1, 2, 255, 2046, 2047]
@@ -78,11 +134,13 @@ def Rng.imm20 (rng : Rng) : Int × Rng :=
   if p < 35 then rng1.pick edges
   else rng1.intRange (-524288) 524287
 
-def Rng.shamt (rng : Rng) : Nat × Rng :=
-  let edges : Array Nat := #[0, 1, 2, 7, 11, 15, 31, 32, 33, 62, 63]
+def Rng.shamt (maxShamt : Nat) (rng : Rng) : Nat × Rng :=
+  let edges : Array Nat :=
+    if maxShamt ≥ 63 then #[0, 1, 2, 7, 15, 16, 31, 32, 33, 62, 63]
+    else #[0, 1, 2, 7, 15, 16, 30, 31]
   let (p, rng1) := rng.nat 100
-  if p < 40 then rng1.pick edges
-  else rng1.nat 64
+  if p < 45 then rng1.pick edges
+  else rng1.nat (maxShamt + 1)
 
 /-! ## Case definitions and assembly -/
 
@@ -92,19 +150,18 @@ def allRegOps : Array RegOp := #[
 ]
 
 def allImmOps : Array ImmOp := #[.addi, .xori, .sltiu]
-def allWidths : Array Flat.Width := #[.w1, .w2, .w4, .w8]
 def allConds : Array Cond := #[.eq, .ne, .ltu, .geu]
 
 def gpRegs : Array Reg := ((List.range 31).map fun i => Reg.ofNum (i + 1)).toArray
 
-inductive CaseBody where
-  | asm (instrs : List Instr) (setRaToEnd : Bool := false) (oddRa : Bool := false)
-  | mach (instrs : List MachInstr)
+inductive CaseBody (W : Type) where
+  | asm (instrs : List (RV.Instr W)) (setRaToEnd : Bool := false) (oddRa : Bool := false)
+  | mach (instrs : List (RV.MachInstr W))
 
-structure CaseSpec where
+structure CaseSpec (xlen : Nat) (W : Type) where
   anchor : Reg
-  initRegs : Array (Option (BitVec 64))
-  body : CaseBody
+  initRegs : Array (Option (BitVec xlen))
+  body : CaseBody W
 
 def pickAnchorAndMemBase (idx : Nat) (reserveRa : Bool) : Reg × Reg :=
   let anchor0 := Reg.ofNum (1 + idx % 31)
@@ -122,29 +179,32 @@ def regDests (anchor memBase : Reg) (includeZero : Bool) : Array Reg :=
   let base := gpRegs.filter fun r => r != anchor && r != memBase
   if includeZero then base.push .zero else base
 
-def pickSrc (rng : Rng) : Reg × Rng :=
+def pickSrc (rng : Rng) (recent : Array Reg) : Reg × Rng :=
   let (p, rng1) := rng.nat 20
-  if p == 0 then (.zero, rng1) else rng1.pick gpRegs
+  if p == 0 then (.zero, rng1)
+  else if p < 10 && !recent.isEmpty then rng1.pick recent
+  else rng1.pick gpRegs
 
-def initRegArray (rng : Rng) (anchor memBase : Reg) : Array (Option (BitVec 64)) × Rng := Id.run do
-  let mut regs : Array (Option (BitVec 64)) := Array.replicate 32 (some 0)
+def initRegArray (xlen : Nat) (rng : Rng) (anchor memBase : Reg) :
+    Array (Option (BitVec xlen)) × Rng := Id.run do
+  let mut regs : Array (Option (BitVec xlen)) := Array.replicate 32 (some 0)
   let mut r := rng
   for i in [1:32] do
     let reg := Reg.ofNum i
     if reg == anchor then
-      regs := regs.set! i (some (BitVec.ofNat 64 outAddr))
+      regs := regs.set! i (some (BitVec.ofNat xlen outAddr))
     else if reg == memBase then
-      regs := regs.set! i (some (BitVec.ofNat 64 frameBase))
+      regs := regs.set! i (some (BitVec.ofNat xlen frameBase))
     else
-      let (w, r') := r.word64
+      let (w, r') := r.word xlen
       r := r'
-      regs := regs.set! i (some (BitVec.ofNat 64 w.toNat))
+      regs := regs.set! i (some w)
   return (regs, r)
 
-def makeBaseSpec (rng : Rng) (idx : Nat) (reserveRa : Bool := false) :
-    Reg × Reg × Array (Option (BitVec 64)) × Rng :=
+def makeBaseSpec (xlen : Nat) (rng : Rng) (idx : Nat) (reserveRa : Bool := false) :
+    Reg × Reg × Array (Option (BitVec xlen)) × Rng :=
   let (anchor, memBase) := pickAnchorAndMemBase idx reserveRa
-  let (regs, rng1) := initRegArray rng anchor memBase
+  let (regs, rng1) := initRegArray xlen rng anchor memBase
   (anchor, memBase, regs, rng1)
 
 def pickDistinctRegs (rng : Rng) (anchor memBase : Reg) : Reg × Reg × Reg × Rng :=
@@ -154,76 +214,113 @@ def pickDistinctRegs (rng : Rng) (anchor memBase : Reg) : Reg × Reg × Reg × R
   let (r, r3) := r2.pick (dsts.filter fun x => x != d && x != l)
   (d, l, r, r3)
 
-def genLoadOffset (rng : Rng) (w : Flat.Width) : Int × Rng :=
-  let maxOff : Int := 2048 - (w.bytes : Int)
+def genLoadOffset {xlen : Nat} {W : Type} (cfg : RVTarget xlen W) (rng : Rng) (w : W) :
+    Int × Rng :=
+  let maxOff : Int := 2048 - (cfg.wBytes w : Int)
   let edges : Array Int := #[-2048, -2047, -7, -1, 0, 1, 3, 5, 8, maxOff - 1, maxOff]
   let (p, r1) := rng.nat 100
   if p < 40 then r1.pick edges
   else r1.intRange (-2048) maxOff
 
-def genBodyInstr (rng : Rng) (dsts srcPool : Array Reg) (memBase : Reg) : Instr × Rng :=
+def pushRecent (recent : Array Reg) (reg : Reg) : Array Reg :=
+  if reg == .zero then recent
+  else
+    let next := recent.push reg
+    if next.size > 6 then next.extract (next.size - 6) next.size else next
+
+def genBodyInstr {xlen : Nat} {W : Type} [Inhabited W] (cfg : RVTarget xlen W) (rng : Rng)
+    (dsts : Array Reg) (recent : Array Reg) (memBase : Reg) : RV.Instr W × Array Reg × Rng :=
   let (kind, r1) := rng.nat 10
   if kind < 4 then
     let (op, r2) := r1.pick allRegOps
     let (d, r3) := r2.pick dsts
-    let (l, r4) := pickSrc r3
-    let (s, r5) := pickSrc r4
-    (.reg op d l s, r5)
+    let (l, r4) := pickSrc r3 recent
+    let (s, r5) := pickSrc r4 recent
+    (.reg op d l s, pushRecent recent d, r5)
   else if kind == 4 then
     let (op, r2) := r1.pick allImmOps
     let (d, r3) := r2.pick dsts
-    let (s, r4) := r3.pick srcPool
+    let (s, r4) := pickSrc r3 recent
     let (imm, r5) := r4.imm12
-    (.imm op d s imm, r5)
+    (.imm op d s imm, pushRecent recent d, r5)
   else if kind == 5 then
     let (d, r2) := r1.pick dsts
-    let (s, r3) := r2.pick srcPool
-    let (sh, r4) := r3.shamt
-    (.slli d s sh, r4)
+    let (s, r3) := pickSrc r2 recent
+    let (sh, r4) := r3.shamt cfg.maxShamt
+    (.slli d s sh, pushRecent recent d, r4)
   else if kind == 6 then
     let (d, r2) := r1.pick dsts
     let (imm, r3) := r2.imm20
-    (.lui d imm, r3)
+    (.lui d imm, pushRecent recent d, r3)
   else if kind < 9 then
-    let (w, r2) := r1.pick allWidths
+    let (w, r2) := r1.pick cfg.allWidths
     let (d, r3) := r2.pick dsts
-    let (off, r4) := genLoadOffset r3 w
-    (.load w d memBase off, r4)
+    let (off, r4) := genLoadOffset cfg r3 w
+    (.load w d memBase off, pushRecent recent d, r4)
   else
-    let (w, r2) := r1.pick allWidths
-    let (s, r3) := pickSrc r2
-    let (off, r4) := genLoadOffset r3 w
-    (.store w s memBase off, r4)
+    let (w, r2) := r1.pick cfg.allWidths
+    let (s, r3) := pickSrc r2 recent
+    let (off, r4) := genLoadOffset cfg r3 w
+    (.store w s memBase off, recent, r4)
 
-def regOpEdgePairs : RegOp → Array (UInt64 × UInt64)
-  | .add => #[(0x7fffffffffffffff, 1), (0xffffffffffffffff, 1), (0x8000000000000000, 0x8000000000000000)]
-  | .sub => #[(0, 1), (0x8000000000000000, 1), (0x123456789abcdef0, 0x123456789abcdef0)]
-  | .and | .or | .xor => #[(0xaaaaaaaaaaaaaaaa, 0x5555555555555555), (0xffffffffffffffff, 0), (0x8000000000000001, 0xffffffffffffffff)]
-  | .sll => #[(1, 0), (1, 63), (0x8000000000000001, 64), (0x123456789abcdef0, 0xffffffffffffffff)]
-  | .srl => #[(0x8000000000000000, 1), (0xffffffffffffffff, 63), (0x8000000000000001, 65), (0xffffffffffffffff, 0)]
-  | .sra => #[(0x8000000000000000, 1), (0x8000000000000000, 63), (0x8000000000000001, 65), (0x7fffffffffffffff, 31), (0xffffffffffffffff, 0)]
-  | .slt => #[(0xffffffffffffffff, 1), (1, 0xffffffffffffffff), (0x8000000000000000, 0x7fffffffffffffff), (5, 5)]
-  | .sltu => #[(0xffffffffffffffff, 1), (1, 0xffffffffffffffff), (0, 1), (5, 5)]
-  | .mul => #[(0xffffffffffffffff, 0xffffffffffffffff), (0x8000000000000000, 2), (0x123456789abcdef0, 0xfedcba9876543210)]
-  | .mulhu => #[(0xffffffffffffffff, 0xffffffffffffffff), (0x8000000000000000, 0x8000000000000000), (0x8000000000000000, 2)]
-  | .divu => #[(0x123456789abcdef0, 0), (0xffffffffffffffff, 2), (0x8000000000000000, 0xffffffffffffffff)]
-  | .remu => #[(0x123456789abcdef0, 0), (0xffffffffffffffff, 0x8000000000000000), (100, 7)]
-  | .div => #[(0x8000000000000000, 0xffffffffffffffff), (0x123456789abcdef0, 0), (0xfffffffffffffff9, 3), (7, 0xfffffffffffffffd), (0xfffffffffffffff9, 0xfffffffffffffffd)]
-  | .rem => #[(0x8000000000000000, 0xffffffffffffffff), (0x123456789abcdef0, 0), (0xfffffffffffffff9, 3), (7, 0xfffffffffffffffd), (0xfffffffffffffff9, 0xfffffffffffffffd)]
+def regOpEdgePairs (xlen : Nat) (op : RegOp) : Array (BitVec xlen × BitVec xlen) :=
+  let iMin := BitVec.intMin xlen
+  let iMax := BitVec.intMax xlen
+  let ones := BitVec.allOnes xlen
+  let neg2 := BitVec.ofInt xlen (-2)
+  let neg3 := BitVec.ofInt xlen (-3)
+  let neg7 := BitVec.ofInt xlen (-7)
+  let patA := BitVec.ofNat xlen 0xaaaaaaaaaaaaaaaa
+  let pat5 := BitVec.ofNat xlen 0x5555555555555555
+  let sampleA := BitVec.ofNat xlen 0x123456789abcdef0
+  let sampleB := BitVec.ofNat xlen 0xfedcba9876543210
+  match op with
+  | .add => #[(iMax, 1), (ones, 1), (iMin, iMin), (iMax, iMin)]
+  | .sub => #[(0, 1), (iMin, 1), (iMax, ones), (sampleA, sampleA)]
+  | .and | .or | .xor => #[(patA, pat5), (ones, 0), (iMin + 1, ones), (iMax, iMin)]
+  | .sll =>
+    #[(1, 0), (1, 1), (1, BitVec.ofNat xlen 31), (1, BitVec.ofNat xlen (xlen - 1)),
+      (iMin + 1, BitVec.ofNat xlen xlen), (sampleA, BitVec.ofNat xlen (xlen + 1)),
+      (sampleA, ones)]
+  | .srl =>
+    #[(iMin, 0), (iMin, 1), (ones, BitVec.ofNat xlen 31), (ones, BitVec.ofNat xlen (xlen - 1)),
+      (iMin + 1, BitVec.ofNat xlen xlen), (iMin + 1, BitVec.ofNat xlen (xlen + 1)),
+      (ones, ones)]
+  | .sra =>
+    #[(iMin, 0), (iMin, 1), (iMin, BitVec.ofNat xlen 31), (iMin, BitVec.ofNat xlen (xlen - 1)),
+      (iMin + 1, BitVec.ofNat xlen xlen), (iMin + 1, BitVec.ofNat xlen (xlen + 1)),
+      (iMax, BitVec.ofNat xlen 15), (ones, ones)]
+  | .slt => #[(ones, 1), (1, ones), (iMin, iMax), (iMax, iMin), (iMin, 0), (5, 5)]
+  | .sltu => #[(ones, 1), (1, ones), (0, 1), (iMin, iMax), (5, 5)]
+  | .mul => #[(ones, ones), (iMin, 2), (iMax, iMax), (sampleA, sampleB), (0, ones)]
+  | .mulhu => #[(ones, ones), (iMin, iMin), (iMin, 2), (iMax, iMax), (sampleA, sampleB)]
+  | .divu => #[(sampleA, 0), (0, 0), (ones, 2), (iMin, ones), (ones, iMin), (ones, ones)]
+  | .remu => #[(sampleA, 0), (0, 0), (ones, iMin), (iMin, ones), (100, 7), (ones, ones)]
+  | .div =>
+    #[(iMin, ones), (sampleA, 0), (0, 0), (neg7, 3), (7, neg3), (neg7, neg3),
+      (iMin, 2), (iMin, neg2), (iMin, 1), (iMax, ones)]
+  | .rem =>
+    #[(iMin, ones), (sampleA, 0), (0, 0), (neg7, 3), (7, neg3), (neg7, neg3),
+      (iMin, 2), (iMin, neg2), (iMin, 1), (iMax, ones)]
 
-/-- Edge-case specs covering every RV64 instruction family and corner case. -/
-def genEdgeCase (rng : Rng) (idx : Nat) : CaseSpec × Rng := Id.run do
-  let (anchor, memBase, initRegs0, r0) := makeBaseSpec rng idx false
+/-- Edge-case specs covering every RV instruction family, narrow/wide memory overlaps,
+branch edges, `jalRel`/`ret`, undefined registers, and multi-instruction dependency chains. -/
+def genEdgeCase {xlen : Nat} {W : Type} [Inhabited W] (cfg : RVTarget xlen W) (rng : Rng)
+    (idx : Nat) : CaseSpec xlen W × Rng := Id.run do
+  let (anchor, memBase, initRegs0, r0) := makeBaseSpec xlen rng idx false
   let (d, a, b, r1) := pickDistinctRegs r0 anchor memBase
   let mut regs := initRegs0
-  let setV := fun (arr : Array (Option (BitVec 64))) (reg : Reg) (v : UInt64) =>
-    arr.set! reg.num (some (BitVec.ofNat 64 v.toNat))
+  let setV := fun (arr : Array (Option (BitVec xlen))) (reg : Reg) (v : BitVec xlen) =>
+    arr.set! reg.num (some v)
   let mut r := r1
+  let iMin := BitVec.intMin xlen
+  let iMax := BitVec.intMax xlen
+  let ones := BitVec.allOnes xlen
   if idx < 16 then
     let op := allRegOps[idx]!
-    let pairs := regOpEdgePairs op
+    let pairs := regOpEdgePairs xlen op
     let dsts := regDests anchor memBase false
-    let mut instrs : List Instr := []
+    let mut instrs : List (RV.Instr W) := []
     for k in [:pairs.size] do
       let (lhsVal, rhsVal) := pairs[k]!
       let lhsReg := dsts[(3 * k) % dsts.size]!
@@ -237,33 +334,46 @@ def genEdgeCase (rng : Rng) (idx : Nat) : CaseSpec × Rng := Id.run do
     let sub := idx - 16
     if sub < 3 then
       let op := allImmOps[sub]!
-      regs := setV (setV regs a 0x8000000000000000) b 0xffffffffffffffff
-      let instrs : List Instr := [
-        .imm op d a (-2048), .imm op a b (-1), .imm op b a 0, .imm op d b 2047
+      regs := setV (setV regs a iMin) b ones
+      let instrs : List (RV.Instr W) := [
+        .imm op d a (-2048), .imm op a b (-1), .imm op b a 0, .imm op d b 1, .imm op a d 2047
       ]
       return ({ anchor, initRegs := regs, body := .asm instrs }, r)
     else if sub == 3 then
-      regs := setV regs a 0x8000000000000001
-      let instrs : List Instr := [
-        .slli d a 0, .slli d d 1, .slli b a 31, .slli a a 32, .slli d a 63
+      regs := setV regs a (iMin + 1)
+      let mid := cfg.maxShamt / 2
+      let instrs : List (RV.Instr W) := [
+        .slli d a 0, .slli d d 1, .slli b a mid, .slli a a (cfg.maxShamt - 1),
+        .slli d a cfg.maxShamt
       ]
       return ({ anchor, initRegs := regs, body := .asm instrs }, r)
     else
-      let instrs : List Instr := [
+      let instrs : List (RV.Instr W) := [
         .lui d (-524288), .lui a (-1), .lui b 0, .lui d 1, .lui a 524287
       ]
       return ({ anchor, initRegs := regs, body := .asm instrs }, r)
   else if idx < 29 then
+    -- Loads & stores across every width, including wide-store -> narrow-load and partial overwrites
     let sub := idx - 21
-    let w := allWidths[sub % 4]!
-    regs := setV (setV regs a 0x1122334455667788) b 0xfedcba9876543210
-    let maxOff : Int := 2048 - (w.bytes : Int)
-    let instrs : List Instr := [
+    let w := cfg.allWidths[sub % cfg.allWidths.size]!
+    let wNarrow := cfg.allWidths[0]!
+    regs := setV (setV regs a (BitVec.ofNat xlen 0x1122334455667788))
+      b (BitVec.ofNat xlen 0xfedcba9876543210)
+    let maxOff : Int := 2048 - (cfg.wBytes w : Int)
+    let instrs : List (RV.Instr W) := [
       .store w a memBase (-2048),
       .load w d memBase (-2048),
       .store w b memBase maxOff,
       .load w a memBase maxOff,
-      .store .w8 b memBase (-5),
+      -- Wide store followed by narrow loads (verifying little-endian byte order & zero-extension)
+      .store cfg.wordWidth b memBase (-16),
+      .load w d memBase (-16),
+      .load wNarrow a memBase (-15),
+      -- Narrow store overlapping inside a word followed by word load
+      .store wNarrow b memBase (-14),
+      .load cfg.wordWidth d memBase (-16),
+      -- Unaligned access & x0 load/store
+      .store cfg.wordWidth b memBase (-5),
       .load w d memBase (-3),
       .store w .zero memBase 13,
       .load w .zero memBase 13
@@ -273,17 +383,17 @@ def genEdgeCase (rng : Rng) (idx : Nat) : CaseSpec × Rng := Id.run do
     let sub := idx - 29
     let cond := allConds[sub % 4]!
     let taken : Bool := decide (sub < 4)
-    let (lhsVal, rhsVal) : UInt64 × UInt64 := match cond, taken with
-      | .eq, true => (0x8000000000000001, 0x8000000000000001)
-      | .eq, false => (0x8000000000000001, 0x8000000000000002)
-      | .ne, true => (1, 0xffffffffffffffff)
+    let (lhsVal, rhsVal) : BitVec xlen × BitVec xlen := match cond, taken with
+      | .eq, true => (iMin + 1, iMin + 1)
+      | .eq, false => (iMin + 1, iMin + 2)
+      | .ne, true => (1, ones)
       | .ne, false => (42, 42)
-      | .ltu, true => (1, 0xffffffffffffffff)
-      | .ltu, false => (0xffffffffffffffff, 1)
-      | .geu, true => (0xffffffffffffffff, 1)
-      | .geu, false => (1, 0xffffffffffffffff)
+      | .ltu, true => (1, ones)
+      | .ltu, false => (ones, 1)
+      | .geu, true => (ones, 1)
+      | .geu, false => (1, ones)
     regs := setV (setV regs a lhsVal) b rhsVal
-    let instrs : List Instr := [
+    let instrs : List (RV.Instr W) := [
       .j 10,
       .label 11,
       .imm .addi d a 123,
@@ -299,7 +409,7 @@ def genEdgeCase (rng : Rng) (idx : Nat) : CaseSpec × Rng := Id.run do
     return ({ anchor, initRegs := regs, body := .asm instrs }, r)
   else if idx < 41 then
     if idx < 39 then
-      let machs : List MachInstr := [
+      let machs : List (RV.MachInstr W) := [
         .jalRel d 12,
         .plain (.imm .addi a a 111),
         .jalRel b 12,
@@ -310,42 +420,83 @@ def genEdgeCase (rng : Rng) (idx : Nat) : CaseSpec × Rng := Id.run do
       ]
       return ({ anchor, initRegs := regs, body := .mach machs }, r)
     else
-      let (anchorSafe, memSafe, regsSafe, r') := makeBaseSpec r idx true
+      let (anchorSafe, memSafe, regsSafe, r') := makeBaseSpec xlen r idx true
       r := r'
       let dsts := regDests anchorSafe memSafe false
       let (d', r2) := r.pick dsts
       r := r2
-      let instrs : List Instr := [
+      let instrs : List (RV.Instr W) := [
         .imm .addi d' .zero 77,
         .ret
       ]
       return ({ anchor := anchorSafe, initRegs := regsSafe,
                 body := .asm instrs true (idx == 40) }, r)
-  else
+  else if idx < 44 then
     let dsts := regDests anchor memBase false
     let (unusedReg, r2) := r.pick dsts
     let (writtenReg, r3) := r2.pick (dsts.filter (· != unusedReg))
     let (srcReg, r4) := r3.pick (dsts.filter fun x => x != unusedReg && x != writtenReg)
     regs := regs.set! unusedReg.num none
     regs := regs.set! writtenReg.num none
-    let instrs : List Instr := [
+    let instrs : List (RV.Instr W) := [
       .imm .addi writtenReg srcReg 55,
       .reg .add .zero writtenReg srcReg
     ]
     return ({ anchor, initRegs := regs, body := .asm instrs }, r4)
+  else
+    -- idx in 44..53: deep multi-instruction dependency chains (ALU -> shift -> mul/div -> mem -> branch)
+    let dsts := regDests anchor memBase false
+    let r0reg := dsts[0]!
+    let r1reg := dsts[1]!
+    let r2reg := dsts[2]!
+    let r3reg := dsts[3]!
+    let r4reg := dsts[4]!
+    let wNarrow := cfg.allWidths[idx % cfg.allWidths.size]!
+    let cond := allConds[idx % allConds.size]!
+    regs := setV (setV (setV regs r0reg (if idx % 2 == 0 then iMin else iMax))
+      r1reg (if idx % 3 == 0 then ones else BitVec.ofInt xlen (-7)))
+      r2reg (BitVec.ofNat xlen (idx * 17 + 3))
+    let instrs : List (RV.Instr W) := [
+      .reg .xor r3reg r0reg r1reg,
+      .reg .sra r3reg r3reg r2reg,
+      .reg .mul r4reg r3reg r1reg,
+      .reg .mulhu r2reg r4reg r0reg,
+      .reg .div r0reg r4reg r1reg,
+      .reg .rem r1reg r4reg r1reg,
+      .reg .add r3reg r0reg r1reg,
+      .store cfg.wordWidth r3reg memBase 64,
+      .store wNarrow r2reg memBase 65,
+      .load cfg.wordWidth r4reg memBase 64,
+      .load wNarrow r0reg memBase 66,
+      .imm .sltiu r1reg r0reg 128,
+      .branch cond r4reg r3reg 0,
+      .reg .divu r4reg r4reg r2reg,
+      .reg .remu r3reg r3reg r0reg,
+      .j 1,
+      .label 0,
+      .reg .slt r4reg r3reg r4reg,
+      .reg .sll r3reg r3reg r4reg,
+      .label 1,
+      .lui r0reg (if idx % 2 == 0 then -1 else 0x12345),
+      .reg .sub r4reg r4reg r0reg,
+      .imm .xori r3reg r4reg (-1)
+    ]
+    return ({ anchor, initRegs := regs, body := .asm instrs }, r)
 
-/-- Seeded random straight-line case with forward branches, jumps, and optional ret/back-branch. -/
-def genRandomCase (rng : Rng) (idx : Nat) : CaseSpec × Rng := Id.run do
+/-- Seeded random case with data-dependency chains, forward/backward branches, jumps, and ret. -/
+def genRandomCase {xlen : Nat} {W : Type} [Inhabited W] (cfg : RVTarget xlen W) (rng : Rng)
+    (idx : Nat) : CaseSpec xlen W × Rng := Id.run do
   let (useRet, r0) := rng.nat 10
   let reserveRa := useRet == 0
-  let (anchor, memBase, initRegs, r1) := makeBaseSpec r0 idx reserveRa
+  let (anchor, memBase, initRegs, r1) := makeBaseSpec xlen r0 idx reserveRa
   let dsts0 := regDests anchor memBase true
   let nonZeroDsts0 := regDests anchor memBase false
   let dsts := if reserveRa then dsts0.filter (· != .ra) else dsts0
   let nonZeroDsts := if reserveRa then nonZeroDsts0.filter (· != .ra) else nonZeroDsts0
-  let (count, r2) := r1.range 4 14
+  let (count, r2) := r1.range 6 18
   let mut r := r2
-  let mut instrs : List Instr := []
+  let mut instrs : List (RV.Instr W) := []
+  let mut recent : Array Reg := #[]
   let mut nextLbl : Nat := 0
   let mut i : Nat := 0
   while i < count do
@@ -353,15 +504,16 @@ def genRandomCase (rng : Rng) (idx : Nat) : CaseSpec × Rng := Id.run do
     r := r'
     if shape < 2 && i + 2 ≤ count then
       let (cond, rA) := r.pick allConds
-      let (l, rB) := pickSrc rA
-      let (s, rC) := pickSrc rB
+      let (l, rB) := pickSrc rA recent
+      let (s, rC) := pickSrc rB recent
       let lbl := nextLbl
       nextLbl := nextLbl + 1
       let (skipN, rD) := rC.range 1 2
       r := rD
       instrs := instrs ++ [.branch cond l s lbl]
       for _ in [:skipN] do
-        let (ins, rE) := genBodyInstr r dsts gpRegs memBase
+        let (ins, rec', rE) := genBodyInstr cfg r dsts recent memBase
+        recent := rec'
         r := rE
         instrs := instrs ++ [ins]
       instrs := instrs ++ [.label lbl]
@@ -369,7 +521,8 @@ def genRandomCase (rng : Rng) (idx : Nat) : CaseSpec × Rng := Id.run do
     else if shape == 2 && i + 2 ≤ count then
       let lbl := nextLbl
       nextLbl := nextLbl + 1
-      let (ins, rA) := genBodyInstr r dsts gpRegs memBase
+      let (ins, rec', rA) := genBodyInstr cfg r dsts recent memBase
+      recent := rec'
       r := rA
       instrs := instrs ++ [.j lbl, ins, .label lbl]
       i := i + 2
@@ -379,10 +532,11 @@ def genRandomCase (rng : Rng) (idx : Nat) : CaseSpec × Rng := Id.run do
       let lDone := nextLbl + 2
       nextLbl := nextLbl + 3
       let (cond, rA) := r.pick allConds
-      let (l, rB) := pickSrc rA
-      let (s, rC) := pickSrc rB
-      let (ins1, rD) := genBodyInstr rC nonZeroDsts gpRegs memBase
-      let (ins2, rE) := genBodyInstr rD nonZeroDsts gpRegs memBase
+      let (l, rB) := pickSrc rA recent
+      let (s, rC) := pickSrc rB recent
+      let (ins1, rec1, rD) := genBodyInstr cfg rC nonZeroDsts recent memBase
+      let (ins2, rec2, rE) := genBodyInstr cfg rD nonZeroDsts rec1 memBase
+      recent := rec2
       r := rE
       instrs := instrs ++ [
         .j lEntry, .label lBack, ins1, .j lDone,
@@ -390,7 +544,8 @@ def genRandomCase (rng : Rng) (idx : Nat) : CaseSpec × Rng := Id.run do
       ]
       i := i + 3
     else
-      let (ins, rA) := genBodyInstr r dsts gpRegs memBase
+      let (ins, rec', rA) := genBodyInstr cfg r dsts recent memBase
+      recent := rec'
       r := rA
       instrs := instrs ++ [ins]
       i := i + 1
@@ -404,13 +559,14 @@ def genRandomCase (rng : Rng) (idx : Nat) : CaseSpec × Rng := Id.run do
 
 /-! ## Machine simulation and formatting -/
 
-def encodeBody : CaseBody → Except String (List UInt8)
+def encodeBody {xlen : Nat} {W : Type} (cfg : RVTarget xlen W) :
+    CaseBody W → Except String (List UInt8)
   | .asm instrs _ _ => do
-    let out ← assemble instrs
+    let out ← cfg.assemble instrs
     return out.bytes
   | .mach machs =>
     machs.foldlM (init := []) fun acc m =>
-      match encodeBytes m with
+      match cfg.encodeBytes m with
       | some bs => .ok (acc ++ bs)
       | none => .error "encodeBytes failed"
 
@@ -422,28 +578,31 @@ def pushHexByte (s : String) (b : UInt8) : String :=
   let n := b.toNat
   (s.push (hexDigit (n / 16))).push (hexDigit (n % 16))
 
-def hex64 (v : Nat) : String := Id.run do
+def hexWord (xlen : Nat) (v : Nat) : String := Id.run do
+  let digits := xlen / 4
   let mut s := ""
-  for k in [:16] do
-    let shift := (15 - k) * 4
+  for k in [:digits] do
+    let shift := (digits - 1 - k) * 4
     s := s.push (hexDigit ((v >>> shift) % 16))
   return s
 
-def runSteps (env : MachEnv) (endPc : Nat) : Nat → MachState → Option MachState
+def runSteps {xlen : Nat} {W : Type} (cfg : RVTarget xlen W) (env : RV.MachEnv) (endPc : Nat) :
+    Nat → RV.MachState xlen → Option (RV.MachState xlen)
   | 0, _ => none
   | fuel + 1, state =>
-    match RV64.step env state with
-    | some next => runSteps env endPc fuel next
+    match cfg.step env state with
+    | some next => runSteps cfg env endPc fuel next
     | none => if state.pc.toNat == endPc then some state else none
 
-def runCase (spec : CaseSpec) : Array (Option (BitVec 64)) × List UInt8 × Option MachState :=
-  match encodeBody spec.body with
+def runCase {xlen : Nat} {W : Type} (cfg : RVTarget xlen W) (spec : CaseSpec xlen W) :
+    Array (Option (BitVec xlen)) × List UInt8 × Option (RV.MachState xlen) :=
+  match encodeBody cfg spec.body with
   | .error _ => (spec.initRegs, [], none)
   | .ok code =>
     let initRegs := match spec.body with
       | .asm _ true oddRa =>
         let target := codeBase + code.length + (if oddRa then 1 else 0)
-        spec.initRegs.set! (RV.Reg.ra).num (some (BitVec.ofNat 64 target))
+        spec.initRegs.set! (RV.Reg.ra).num (some (BitVec.ofNat xlen target))
       | _ => spec.initRegs
     let codeArr := code.toArray
     let mem : Memory :=
@@ -455,19 +614,19 @@ def runCase (spec : CaseSpec) : Array (Option (BitVec 64)) × List UInt8 × Opti
           else 0,
         regions := [{ base := codeBase, size := codeArr.size, writable := false },
                     { base := scratchBase, size := scratchSize, writable := true }] }
-    let env : MachEnv :=
+    let env : RV.MachEnv :=
       { code := [{ base := codeBase, size := codeArr.size, writable := false }],
         cEntries := [],
         syscalls := SyscallSpec.linux,
         oracle := fun _ _ => { result := 0, bytesOut := [] } }
-    let start : MachState :=
+    let start : RV.MachState xlen :=
       { regs := fun reg => initRegs.getD reg.num none,
-        pc := BitVec.ofNat 64 codeBase,
+        pc := BitVec.ofNat xlen codeBase,
         mem, world := [] }
     let fuel := codeArr.size + 16
-    (initRegs, code, runSteps env (codeBase + codeArr.size) fuel start)
+    (initRegs, code, runSteps cfg env (codeBase + codeArr.size) fuel start)
 
-def formatModelLine (idx : Nat) (res : Option MachState) : String :=
+def formatModelLine {xlen : Nat} (idx : Nat) (res : Option (RV.MachState xlen)) : String :=
   match res with
   | none => s!"case {idx} stuck"
   | some state => Id.run do
@@ -475,50 +634,53 @@ def formatModelLine (idx : Nat) (res : Option MachState) : String :=
     for i in [1:32] do
       let reg := Reg.ofNum i
       s := s ++ " " ++ match state.regs reg with
-        | some v => hex64 v.toNat
+        | some v => hexWord xlen v.toNat
         | none => "?"
     s := s ++ " "
     for j in [:scratchSize] do
       s := pushHexByte s (state.mem.bytes (scratchBase + j))
     return s
 
-def formatAsmCase (idx : Nat) (anchor : Reg) (initRegs : Array (Option (BitVec 64)))
-    (code : List UInt8) (runnable : Bool) : String := Id.run do
-  let mut out := s!".balign 8\nrv64_case_{idx}:\n"
-  out := out ++ s!"  .quad {anchor.num}\n"
-  out := out ++ s!"  .quad {if runnable then 1 else 0}\n"
-  out := out ++ s!"  .quad {code.length}\n"
+def formatAsmCase {xlen : Nat} {W : Type} (cfg : RVTarget xlen W) (idx : Nat) (anchor : Reg)
+    (initRegs : Array (Option (BitVec xlen))) (code : List UInt8) (runnable : Bool) :
+    String := Id.run do
+  let w := cfg.asmWord
+  let mut out := s!".balign {cfg.wordBytes}\nrv_case_{idx}:\n"
+  out := out ++ s!"  {w} {anchor.num}\n"
+  out := out ++ s!"  {w} {if runnable then 1 else 0}\n"
+  out := out ++ s!"  {w} {code.length}\n"
   let regStrs := (List.range 31).map fun i =>
     match initRegs.getD (i + 1) none with
     | some v => toString v.toNat
     | none => "0"
-  out := out ++ "  .quad " ++ ", ".intercalate regStrs ++ "\n"
+  out := out ++ s!"  {w} " ++ ", ".intercalate regStrs ++ "\n"
   if !code.isEmpty then
     let byteStrs := code.map fun b => toString b.toNat
     out := out ++ "  .byte " ++ ", ".intercalate byteStrs ++ "\n"
   return out
 
-def cmdGen (seed count : Nat) (outDir : String) : IO UInt32 := do
+def cmdGenWith {xlen : Nat} {W : Type} [Inhabited W] (cfg : RVTarget xlen W)
+    (seed count : Nat) (outDir : String) : IO UInt32 := do
   IO.FS.createDirAll outDir
   let hModel ← IO.FS.Handle.mk (System.FilePath.mk outDir / "model.txt") .write
   let hAsm ← IO.FS.Handle.mk (System.FilePath.mk outDir / "cases.s") .write
   hAsm.putStrLn "  .section .rodata"
   let mut rng : Rng := { state := UInt64.ofNat (seed + 1) }
-  let edgeCount := Nat.min count 45
+  let edgeCount := Nat.min count 54
   for idx in [:count] do
-    let (spec, rng') := if idx < edgeCount then genEdgeCase rng idx else genRandomCase rng idx
+    let (spec, rng') := if idx < edgeCount then genEdgeCase cfg rng idx else genRandomCase cfg rng idx
     rng := rng'
-    let (initRegs, code, res) := runCase spec
+    let (initRegs, code, res) := runCase cfg spec
     hModel.putStrLn (formatModelLine idx res)
-    hAsm.putStr (formatAsmCase idx spec.anchor initRegs code res.isSome)
-  hAsm.putStrLn ".balign 8"
-  hAsm.putStrLn ".globl rv64_case_count"
-  hAsm.putStrLn "rv64_case_count:"
-  hAsm.putStrLn s!"  .quad {count}"
-  hAsm.putStrLn ".globl rv64_cases"
-  hAsm.putStrLn "rv64_cases:"
+    hAsm.putStr (formatAsmCase cfg idx spec.anchor initRegs code res.isSome)
+  hAsm.putStrLn s!".balign {cfg.wordBytes}"
+  hAsm.putStrLn ".globl rv_case_count"
+  hAsm.putStrLn "rv_case_count:"
+  hAsm.putStrLn s!"  {cfg.asmWord} {count}"
+  hAsm.putStrLn ".globl rv_cases"
+  hAsm.putStrLn "rv_cases:"
   for idx in [:count] do
-    hAsm.putStrLn s!"  .quad rv64_case_{idx}"
+    hAsm.putStrLn s!"  {cfg.asmWord} rv_case_{idx}"
   return 0
 
 /-! ## Comparison -/
@@ -541,7 +703,7 @@ def findFirstDiffByte (a b : String) : Option Nat := Id.run do
     return some (n / 2)
   return none
 
-def cmdCompare (modelPath qemuPath : String) : IO UInt32 := do
+def cmdCompare (modelPath qemuPath label : String) : IO UInt32 := do
   let modelLines := (← IO.FS.readFile modelPath).splitOn "\n" |>.filter (· != "")
   let qemuLines := (← IO.FS.readFile qemuPath).splitOn "\n" |>.filter (· != "")
   let mut qemuMap : Array (Array String) := Array.replicate modelLines.length #[]
@@ -564,13 +726,13 @@ def cmdCompare (modelPath qemuPath : String) : IO UInt32 := do
     let got := qemuMap.getD idx #[]
     let mut problems : List String := []
     if got.size < 34 || got[2]! == "stuck" then
-      problems := problems ++ ["missing or stuck in qemu output"]
+      problems := problems ++ [s!"missing or stuck in {label} output"]
     else
       for r in [1:32] do
         let want := parts[1 + r]!
         let actual := got[1 + r]!
         if want != "?" && want != actual then
-          problems := problems ++ [s!"x{r} ({regAbiNames[r]!}): model {want}, qemu {actual}"]
+          problems := problems ++ [s!"x{r} ({regAbiNames[r]!}): model {want}, {label} {actual}"]
       let wantMem := parts[33]!
       let gotMem := got[33]!
       if wantMem != gotMem then
@@ -581,8 +743,8 @@ def cmdCompare (modelPath qemuPath : String) : IO UInt32 := do
     if !problems.isEmpty then
       failures := failures + 1
       if failures ≤ 10 then
-        IO.println s!"case {idx} (qemu): {"; ".intercalate problems}"
-  IO.println s!"qemu: {checked} cases compared, {stuck} stuck in the model, {failures} differ"
+        IO.println s!"case {idx} ({label}): {"; ".intercalate problems}"
+  IO.println s!"{label}: {checked} cases compared, {stuck} stuck in the model, {failures} differ"
   if stuck > 0 then
     IO.println "unexpected stuck cases in the model"
     return 1
@@ -590,11 +752,17 @@ def cmdCompare (modelPath qemuPath : String) : IO UInt32 := do
 
 def main (args : List String) : IO UInt32 :=
   match args with
+  | ["gen", "--xlen", "32", seedStr, countStr, outDir] =>
+    match seedStr.toNat?, countStr.toNat? with
+    | some seed, some count => cmdGenWith rv32Target seed count outDir
+    | _, _ => do IO.eprintln "invalid seed or count"; return 2
+  | ["gen", "--xlen", "64", seedStr, countStr, outDir]
   | ["gen", seedStr, countStr, outDir] =>
     match seedStr.toNat?, countStr.toNat? with
-    | some seed, some count => cmdGen seed count outDir
+    | some seed, some count => cmdGenWith rv64Target seed count outDir
     | _, _ => do IO.eprintln "invalid seed or count"; return 2
-  | ["compare", modelPath, qemuPath] => cmdCompare modelPath qemuPath
+  | ["compare", modelPath, qemuPath] => cmdCompare modelPath qemuPath "qemu"
+  | ["compare", modelPath, qemuPath, label] => cmdCompare modelPath qemuPath label
   | _ => do
-    IO.eprintln "usage: ExecGen.lean gen SEED COUNT DIR | compare MODEL_TXT QEMU_TXT"
+    IO.eprintln "usage: ExecGen.lean gen [--xlen 64|32] SEED COUNT DIR | compare MODEL_TXT QEMU_TXT [LABEL]"
     return 2

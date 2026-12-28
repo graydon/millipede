@@ -14,7 +14,7 @@ qemu=/usr/bin/qemu-riscv32
 failures=0
 fail() { echo "test-rv32: $*"; failures=$((failures + 1)); }
 
-taskset -c 6-11 lake build millipede-e2e Millipede.Tests.RV32 >"$work/build.log" 2>&1 \
+lake build millipede-e2e Millipede.Tests.RV32 >"$work/build.log" 2>&1 \
   || { grep -E 'error' "$work/build.log" | head; exit 1; }
 
 [ -x "$qemu" ] || { echo "test-rv32: $qemu is missing"; exit 1; }
