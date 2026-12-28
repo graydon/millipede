@@ -1,11 +1,11 @@
 module
 
-public import Millipede.Examples.Crypto.Rfc8439
+public import Millipede.Lib.Crypto.Rfc8439
 
 /-!
 # BLAKE2s as RFC 7693 specifies it
 
-This module is the specification that `Millipede/Examples/Crypto/Blake2s.lean` is proved and tested
+This module is the specification that `Millipede/Lib/Crypto/Blake2s.lean` is proved and tested
 against, written as plain Lean functions that follow section 3 of RFC 7693 for BLAKE2s, the variant
 with 32-bit words. A word is a number below `2^32` and a byte one below 256, so the specification
 works in `Nat` and reduces each sum modulo `2^32`, as `Rfc8439.lean` does for ChaCha20, whose
@@ -17,9 +17,9 @@ RFC 7693 and of the BLAKE2 reference implementation.
 
 @[expose] public section
 
-namespace Millipede.Examples.Rfc7693
+namespace Millipede.Lib.Crypto.Rfc7693
 
-open Millipede.Examples.Rfc8439
+open Millipede.Lib.Crypto.Rfc8439
 
 /-- The word `x` rotated right by `n` bits, for `n` from 1 to 31: the bits shifted out at the
 bottom come back at the top. -/
@@ -142,4 +142,4 @@ def kdf (key d : List Nat) (n : Nat) : List (List Nat) :=
       t :: go k (i + 1) t
   go n 1 []
 
-end Millipede.Examples.Rfc7693
+end Millipede.Lib.Crypto.Rfc7693

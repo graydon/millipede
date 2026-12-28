@@ -24,8 +24,8 @@ set_option mp.autoProve false
 
 namespace Millipede.Examples.Wg
 
-open Millipede Millipede.Lib Millipede.Examples.Aead Millipede.Examples.Blake2s
-  Millipede.Examples.X25519 Millipede.Examples.Ct
+open Millipede Millipede.Lib Millipede.Lib.Crypto Millipede.Lib.Crypto.Aead Millipede.Lib.Crypto.Blake2s
+  Millipede.Lib.Crypto.X25519 Millipede.Lib.Crypto.Ct
 
 -- Slice-borrowing length identities for arrays and slices.
 private theorem slice_vec_eq {α : Type} {m lo n : Nat} {x : List α} {v : Vector α m} :
@@ -761,7 +761,7 @@ mp prove openEmpty by
     split
     · subst_vars; rfl
     · exact hinv j hj (by omega)
-  mp_case pre.Millipede.Examples.Blake2s.mixHash =>
+  mp_case pre.Millipede.Lib.Crypto.Blake2s.mixHash =>
     simp only [Blake2s.mixHash.Pre, Slice.len] at *
     rw [‹x.toList = _›]
     simp

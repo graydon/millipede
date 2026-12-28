@@ -1,12 +1,14 @@
 module
 
-public import Millipede.Examples.Crypto.Field25519
+public import Millipede.Lib.Crypto.Field25519
+public import Millipede.Lib.Crypto.CtA
+public import Millipede.Lib.Crypto.Rfc7748
 
 /-!
 # X25519
 
 This module computes X25519 of RFC 7748 in constant-time mode, the Montgomery ladder on
-Curve25519 over the field of `Examples/Crypto/Field25519.lean`, with each scalar bit chosen by masks
+Curve25519 over the field of `Lib/Crypto/Field25519.lean`, with each scalar bit chosen by masks
 rather than branches. `x25519` is the function of section 5, `publicKey` its product with the
 base point, released, and `isZero` the check of a shared secret that section 6.1 allows a protocol
 to make.
@@ -15,10 +17,9 @@ to make.
 set_option experimental.vcgen true
 set_option mp.constantTime true
 
-namespace Millipede.Examples.X25519
+namespace Millipede.Lib.Crypto.X25519
 
-open Millipede Millipede.Examples.Ct
-open Millipede.Examples.Rfc7748 (prime)
+open Millipede Millipede.Lib.Crypto.Ct Millipede.Lib.Crypto.Field25519
 
 /-- The bits of a scalar that the ladder runs over, from bit 254 down. -/
 public abbrev scalarBits : Nat := 255
@@ -36,55 +37,68 @@ public abbrev clampHigh : UInt8 := 127
 /-- The bit set in a scalar's last byte, bit 254 of the scalar. -/
 public abbrev clampTop : UInt8 := 64
 
-/-- Any reduced field element represents a number strictly below `2 * prime`. -/
-private theorem reduced_lt_two_prime {v : Vector UInt64 5} (hv : Reduced v) :
-    feVal v < 2 * prime := by
-  obtain ⟨h0, h1, h2, h3, h4⟩ := hv
-  simp only [feVal, val, prime]
-  omega
+/-- `Field25519.prime` equals `Rfc7748.prime`. -/
+private theorem prime_eq : Field25519.prime = Rfc7748.prime := rfl
 
-/-- Addition modulo `prime` matches `Rfc7748.fadd`. -/
-private theorem add_mod_eq_fadd (x y : Nat) :
-    (x + y) % prime = Rfc7748.fadd (x % prime) (y % prime) := by
-  rw [Rfc7748.fadd, Nat.add_mod]
+/-- `Field25519.fadd` matches `Rfc7748.fadd` modulo `prime`. -/
+private theorem fadd_eq (a b : Nat) :
+    Field25519.fadd a b = Rfc7748.fadd (a % prime) (b % prime) := by
+  simp only [Field25519.fadd, Rfc7748.fadd, prime_eq]
+  rw [Nat.add_mod]
 
-/-- Difference with `2 * prime` offset modulo `prime` matches `Rfc7748.fsub` when `y < 2 * prime`. -/
-private theorem sub_mod_eq_fsub {x y : Nat} (hy : y < 2 * prime) :
-    (x + 2 * prime - y) % prime = Rfc7748.fsub (x % prime) (y % prime) := by
-  have hp : 0 < prime := by unfold prime; omega
-  have hyq : y / prime < 2 := Nat.div_lt_of_lt_mul hy
-  have hxp := Nat.div_add_mod x prime
-  have hyp := Nat.div_add_mod y prime
-  have hym : y % prime < prime := Nat.mod_lt y hp
-  let q := prime * (x / prime)
-  have hxq : q + x % prime = x := hxp
-  have heq : x + 2 * prime - y =
-      (x % prime + prime - y % prime) + (q + prime * (1 - y / prime)) := by
-    match hq : y / prime with
-    | 0 =>
-      rw [hq] at hyp
-      simp only [Nat.mul_zero, Nat.zero_add, Nat.sub_zero, Nat.mul_one] at hyp ⊢
-      omega
-    | 1 =>
-      rw [hq] at hyp
-      simp only [Nat.mul_one, Nat.sub_self, Nat.mul_zero, Nat.add_zero] at hyp ⊢
-      omega
-    | _ + 2 => omega
-  rw [heq, show q + prime * (1 - y / prime) = prime * (x / prime + (1 - y / prime)) from
-    (Nat.mul_add prime _ _).symm, Nat.add_mul_mod_self_left, Rfc7748.fsub]
+/-- `Field25519.fsub` matches `Rfc7748.fsub` on reduced residues. -/
+private theorem fsub_eq (a b : Nat) :
+    Field25519.fsub a b = Rfc7748.fsub (a % prime) (b % prime) := by
+  simp only [Field25519.fsub, Rfc7748.fsub, prime_eq]
 
-/-- Multiplication modulo `prime` matches `Rfc7748.fmul`. -/
-private theorem mul_mod_eq_fmul (x y : Nat) :
-    (x * y) % prime = Rfc7748.fmul (x % prime) (y % prime) := by
-  rw [Rfc7748.fmul, Nat.mul_mod]
+/-- `Field25519.fmul` matches `Rfc7748.fmul` modulo `prime`. -/
+private theorem fmul_eq (a b : Nat) :
+    Field25519.fmul a b = Rfc7748.fmul (a % prime) (b % prime) := by
+  simp only [Field25519.fmul, Rfc7748.fmul, prime_eq]
+  rw [Nat.mul_mod]
 
-/-- Multiplication by `121665` modulo `prime` matches `Rfc7748.fmul Rfc7748.a24`. -/
-private theorem mulA24_mod_eq_fmul (x : Nat) :
-    (x * 121665) % prime = Rfc7748.fmul Rfc7748.a24 (x % prime) := by
+/-- `Field25519.fmul _ 121665` matches `Rfc7748.fmul Rfc7748.a24`. -/
+private theorem fmulA24_eq (a : Nat) :
+    Field25519.fmul a 121665 = Rfc7748.fmul Rfc7748.a24 (a % prime) := by
   have ha24 : Rfc7748.a24 % prime = Rfc7748.a24 := by unfold Rfc7748.a24 prime; omega
-  rw [Rfc7748.fmul, Nat.mul_comm]
-  change (Rfc7748.a24 * x) % prime = _
+  simp only [Field25519.fmul, Rfc7748.fmul, prime_eq]
+  rw [Nat.mul_comm a 121665]
+  change (Rfc7748.a24 * a) % prime = (Rfc7748.a24 * (a % prime)) % prime
   rw [Nat.mul_mod, ha24]
+
+/-- `Field25519.powBits` matches `Rfc7748.powBits`. -/
+private theorem powBits_eq (b e n a : Nat) :
+    Field25519.powBits b e n a = Rfc7748.powBits b e n a := by
+  induction n generalizing a with
+  | zero => rfl
+  | succ n ih =>
+    simp [Field25519.powBits, Rfc7748.powBits, Field25519.fmul, Rfc7748.fmul, prime_eq, ih]
+
+/-- `Field25519.finv` matches `Rfc7748.inv`. -/
+private theorem finv_eq (z : Nat) : Field25519.finv z = Rfc7748.inv (z % prime) := by
+  simp only [Field25519.finv, Rfc7748.inv, prime_eq, Nat.mod_mod]
+  exact powBits_eq _ _ _ _
+
+/-- `Field25519.leNum bs` equals `Rfc8439.leNum (bs.map UInt8.toNat)`. -/
+private theorem leNum_eq (bs : List UInt8) :
+    Field25519.leNum bs = Rfc8439.leNum (bs.map UInt8.toNat) := by
+  induction bs with
+  | nil => rfl
+  | cons b bs ih =>
+    change b.toNat + 256 * Field25519.leNum bs =
+      b.toNat + 256 * Rfc8439.leNum (bs.map UInt8.toNat)
+    rw [ih]
+
+/-- `(Field25519.leBytes n v).map UInt8.toNat` equals `Rfc8439.leBytes n v`. -/
+private theorem leBytes_map_eq (n v : Nat) :
+    (Field25519.leBytes n v).map UInt8.toNat = Rfc8439.leBytes n v := by
+  induction n generalizing v with
+  | zero => rfl
+  | succ n ih =>
+    simp only [Field25519.leBytes, Rfc8439.leBytes, List.map_cons, ih]
+    congr 1
+    rw [UInt8.toNat_ofNat']
+    omega
 
 /-- One step of `Rfc7748.step` swaps by `st.swap ^^^ kt` and then runs the swap-free step. -/
 private theorem step_eq_cswap_step0 (x1 kt : Nat) (st : Rfc7748.Ladder) :
@@ -99,19 +113,15 @@ private theorem steps_zero (x1 k : Nat) (st : Rfc7748.Ladder) :
     Rfc7748.steps x1 k 0 st = st :=
   rfl
 
-/-- `Rfc7748.inv` depends only on the residue modulo `prime`. -/
-private theorem inv_mod_prime (z : Nat) : Rfc7748.inv z = Rfc7748.inv (z % prime) := by
-  simp only [Rfc7748.inv, Nat.mod_mod]
-
 /-- Unrolling one step of `Rfc7748.steps`. -/
 private theorem steps_succ (x1 k n : Nat) (st : Rfc7748.Ladder) :
     Rfc7748.steps x1 k (n + 1) st =
       Rfc7748.steps x1 k n (Rfc7748.step x1 (k / 2 ^ n % 2) st) := by
   conv => lhs; unfold Rfc7748.steps
 
-/-- Swapping reduced field elements by `s : UInt64` preserves `Reduced` and matches `Ladder.cswap`. -/
-private theorem cswap_ladder {x2 z2 x3 z3 : Vector UInt64 5} (hx2 : Reduced x2) (hz2 : Reduced z2)
-    (hx3 : Reduced x3) (hz3 : Reduced z3) {s : UInt64} (hs : s.toNat = 0 ∨ s.toNat = 1)
+/-- Swapping weakly reduced field elements by `s : UInt64` preserves `FeWeak` and matches `Ladder.cswap`. -/
+private theorem cswap_ladder {x2 z2 x3 z3 : Field25519.Fe} (hx2 : FeWeak x2) (hz2 : FeWeak z2)
+    (hx3 : FeWeak x3) (hz3 : FeWeak z3) {s : UInt64} (hs : s.toNat = 0 ∨ s.toNat = 1)
     (sw : Nat) :
     let x2c := if s.toNat = 1 then x3 else x2
     let x3c := if s.toNat = 1 then x2 else x3
@@ -120,7 +130,7 @@ private theorem cswap_ladder {x2 z2 x3 z3 : Vector UInt64 5} (hx2 : Reduced x2) 
     let st : Rfc7748.Ladder :=
       ⟨feVal x2 % prime, feVal z2 % prime, feVal x3 % prime, feVal z3 % prime, sw⟩
     let stc := st.cswap s.toNat
-    Reduced x2c ∧ Reduced z2c ∧ Reduced x3c ∧ Reduced z3c ∧
+    FeWeak x2c ∧ FeWeak z2c ∧ FeWeak x3c ∧ FeWeak z3c ∧
     feVal x2c % prime = stc.x2 ∧ feVal z2c % prime = stc.z2 ∧
     feVal x3c % prime = stc.x3 ∧ feVal z3c % prime = stc.z3 := by
   rcases hs with h0 | h1
@@ -132,11 +142,6 @@ private theorem u64_bit_xor {a b : UInt64} (ha : a.toNat = 0 ∨ a.toNat = 1)
     (hb : b.toNat = 0 ∨ b.toNat = 1) : (a ^^^ b).toNat = 0 ∨ (a ^^^ b).toNat = 1 := by
   rw [UInt64.toNat_xor]
   rcases ha with h0 | h1 <;> rcases hb with h2 | h3 <;> simp [*]
-
-/-- Two 64-bit words bitwise-ored equal zero iff both equal zero. -/
-private theorem u64_or_eq_zero (a b : UInt64) : (a ||| b = 0) ↔ a = 0 ∧ b = 0 := by
-  rw [← UInt64.toBitVec_inj, ← UInt64.toBitVec_inj, ← UInt64.toBitVec_inj,
-    UInt64.toBitVec_or, UInt64.toBitVec_zero, BitVec.or_eq_zero_iff]
 
 /-- Any number below `2^k` has bit `k` equal to `false`. -/
 private theorem testBit_false_of_lt {x k : Nat} (hx : x < 2 ^ k) : x.testBit k = false := by
@@ -196,6 +201,54 @@ private theorem u8_and_127_or_64 (b : UInt8) : ((b &&& 127) ||| 64).toNat = b.to
   · have hpow : 2 ^ 8 ≤ 2 ^ (i + 8) := Nat.pow_le_pow_right (by omega) (by omega)
     exact (testBit_false_of_lt (Nat.lt_of_lt_of_le hlt1 hpow)).trans
       (testBit_false_of_lt (Nat.lt_of_lt_of_le hlt2 hpow)).symm
+
+/-- Splitting `Rfc8439.leNum` at byte `k`. -/
+private theorem leNum_take_drop_eq (l : List Nat) (hl : ∀ x ∈ l, x < 256) (k : Nat) :
+    Rfc8439.leNum (l.take k) = Rfc8439.leNum l % 2 ^ (8 * k) ∧
+    Rfc8439.leNum (l.drop k) = Rfc8439.leNum l / 2 ^ (8 * k) := by
+  induction k generalizing l with
+  | zero => simp [Rfc8439.leNum, Nat.mod_one]
+  | succ k ih =>
+    cases l with
+    | nil => simp [Rfc8439.leNum]
+    | cons b l =>
+      have hb : b < 256 := hl b (by simp)
+      have hl' : ∀ x ∈ l, x < 256 := fun x hx => hl x (by simp [hx])
+      have hpow : 2 ^ (8 * (k + 1)) = 256 * 2 ^ (8 * k) := by
+        rw [Nat.mul_add, Nat.mul_one, Nat.pow_add, Nat.mul_comm]
+      obtain ⟨ht, hd⟩ := ih l hl'
+      change Rfc8439.leNum (b :: l.take k) = Rfc8439.leNum (b :: l) % 2 ^ (8 * (k + 1)) ∧
+        Rfc8439.leNum (l.drop k) = Rfc8439.leNum (b :: l) / 2 ^ (8 * (k + 1))
+      have hcons : ∀ x xs, Rfc8439.leNum (x :: xs) = x + 256 * Rfc8439.leNum xs :=
+        fun _ _ => rfl
+      have hdiv := Nat.div_add_mod (Rfc8439.leNum l) (2 ^ (8 * k))
+      have hlt := Nat.mod_lt (Rfc8439.leNum l) (Nat.two_pow_pos (8 * k))
+      rw [hcons, hcons, ht, hd, hpow]
+      have hpos : 0 < 256 * 2 ^ (8 * k) := Nat.mul_pos (by decide) (Nat.two_pow_pos _)
+      have hmod : (b + 256 * Rfc8439.leNum l) % (256 * 2 ^ (8 * k)) =
+          b + 256 * (Rfc8439.leNum l % 2 ^ (8 * k)) := by
+        conv =>
+          lhs
+          rw [← hdiv]
+          rw [show b + 256 * (2 ^ (8 * k) * (Rfc8439.leNum l / 2 ^ (8 * k)) +
+              Rfc8439.leNum l % 2 ^ (8 * k)) =
+            (b + 256 * (Rfc8439.leNum l % 2 ^ (8 * k))) +
+              (256 * 2 ^ (8 * k)) * (Rfc8439.leNum l / 2 ^ (8 * k)) from by
+            rw [Nat.mul_add, ← Nat.mul_assoc]; omega]
+          rw [Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt (by omega)]
+      have hdiv' : (b + 256 * Rfc8439.leNum l) / (256 * 2 ^ (8 * k)) =
+          Rfc8439.leNum l / 2 ^ (8 * k) := by
+        conv =>
+          lhs
+          rw [← hdiv]
+          rw [show b + 256 * (2 ^ (8 * k) * (Rfc8439.leNum l / 2 ^ (8 * k)) +
+              Rfc8439.leNum l % 2 ^ (8 * k)) =
+            (b + 256 * (Rfc8439.leNum l % 2 ^ (8 * k))) +
+              (256 * 2 ^ (8 * k)) * (Rfc8439.leNum l / 2 ^ (8 * k)) from by
+            rw [Nat.mul_add, ← Nat.mul_assoc]; omega]
+          rw [Nat.add_mul_div_left _ _ hpos, Nat.div_eq_of_lt (by omega), Nat.zero_add]
+      rw [hmod, hdiv']
+      exact ⟨rfl, rfl⟩
 
 /-- Bit `t` of the 32-byte little-endian scalar `k` matches division and parity on its
 little-endian number. -/
@@ -309,24 +362,24 @@ private theorem leNum_clamp (s : Vector UInt8 32) :
 -- One step of the ladder: from the points `(x2, z2)` and `(x3, z3)`, whose difference has the
 -- u-coordinate `x1`, the double of the first and the sum of the two.
 set_option mp.autoProve false in
-mp def ladderStep (x1 : &Fe) (x2 z2 x3 z3 : &mut Fe)
-    ensures Reduced x1 → Reduced x2 → Reduced z2 → Reduced x3 → Reduced z3 →
-      Reduced x2' ∧ Reduced z2' ∧ Reduced x3' ∧ Reduced z3' ∧
+mp def ladderStep (x1 : &Labeled Secrecy.secret Fe) (x2 z2 x3 z3 : &mut Labeled Secrecy.secret Fe)
+    requires FeWeak x1 ∧ FeWeak x2 ∧ FeWeak z2 ∧ FeWeak x3 ∧ FeWeak z3
+    ensures FeWeak x2' ∧ FeWeak z2' ∧ FeWeak x3' ∧ FeWeak z3' ∧
       let st' := Rfc7748.step (feVal x1 % prime) 0
         ⟨feVal x2 % prime, feVal z2 % prime, feVal x3 % prime, feVal z3 % prime, 0⟩
       feVal x2' % prime = st'.x2 ∧ feVal z2' % prime = st'.z2 ∧
       feVal x3' % prime = st'.x3 ∧ feVal z3' % prime = st'.z3 : Unit := do
-  let mut a : Fe := .replicate _ 0
-  let mut aa : Fe := .replicate _ 0
-  let mut b : Fe := .replicate _ 0
-  let mut bb : Fe := .replicate _ 0
-  let mut e : Fe := .replicate _ 0
-  let mut c : Fe := .replicate _ 0
-  let mut d : Fe := .replicate _ 0
-  let mut da : Fe := .replicate _ 0
-  let mut cb : Fe := .replicate _ 0
-  let mut t : Fe := .replicate _ 0
-  let mut u : Fe := .replicate _ 0
+  let mut a : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
+  let mut aa : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
+  let mut b : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
+  let mut bb : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
+  let mut e : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
+  let mut c : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
+  let mut d : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
+  let mut da : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
+  let mut cb : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
+  let mut t : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
+  let mut u : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
   feAdd (&mut a) (&x2) (&z2)
   feMul (&mut aa) (&a) (&a)
   feSub (&mut b) (&x2) (&z2)
@@ -348,81 +401,71 @@ mp def ladderStep (x1 : &Fe) (x2 z2 x3 z3 : &mut Fe)
 
 mp prove ladderStep by
   mp_vcgen
-  all_goals try exact True.intro
   mp_case post =>
-    simp only [ladderStep.Post, feAdd.Post, feSub.Post, feMul.Post, feMulA24.Post] at *
-    intro hx1 hx2 hz2 hx3 hz3
-    obtain ⟨haL, haV⟩ := h_feAdd hx2 hz2
-    obtain ⟨haaR, haaV⟩ := h_feMul haL haL
-    obtain ⟨hbL, hbV⟩ := h_feSub hx2 hz2
-    obtain ⟨hbbR, hbbV⟩ := h_feMul_2 hbL hbL
-    obtain ⟨heL, heV⟩ := h_feSub_2 haaR hbbR
-    obtain ⟨hcL, hcV⟩ := h_feAdd_2 hx3 hz3
-    obtain ⟨hdL, hdV⟩ := h_feSub_3 hx3 hz3
-    obtain ⟨hdaR, hdaV⟩ := h_feMul_3 hdL haL
-    obtain ⟨hcbR, hcbV⟩ := h_feMul_4 hcL hbL
-    obtain ⟨ht1L, ht1V⟩ := h_feAdd_3 hdaR hcbR
-    obtain ⟨hx3R, hx3V⟩ := h_feMul_5 ht1L ht1L
-    obtain ⟨ht2L, ht2V⟩ := h_feSub_4 hdaR hcbR
-    obtain ⟨hu1R, hu1V⟩ := h_feMul_6 ht2L ht2L
-    obtain ⟨hz3R, hz3V⟩ := h_feMul_7 hx1.loose hu1R.loose
-    obtain ⟨hx2R, hx2V⟩ := h_feMul_8 haaR.loose hbbR.loose
-    obtain ⟨ht3R, ht3V⟩ := h_feMulA24 heL
-    obtain ⟨hu2L, hu2V⟩ := h_feAdd_4 haaR ht3R
-    obtain ⟨hz2R, hz2V⟩ := h_feMul_9 heL hu2L
-    have haM := congrArg (· % prime) haV
-    rw [add_mod_eq_fadd] at haM
-    have hbM := congrArg (· % prime) hbV
-    rw [sub_mod_eq_fsub (reduced_lt_two_prime hz2)] at hbM
-    rw [mul_mod_eq_fmul, haM] at haaV
-    rw [mul_mod_eq_fmul, hbM] at hbbV
-    have heM := congrArg (· % prime) heV
-    rw [sub_mod_eq_fsub (reduced_lt_two_prime hbbR), haaV, hbbV] at heM
-    have hcM := congrArg (· % prime) hcV
-    rw [add_mod_eq_fadd] at hcM
-    have hdM := congrArg (· % prime) hdV
-    rw [sub_mod_eq_fsub (reduced_lt_two_prime hz3)] at hdM
-    rw [mul_mod_eq_fmul, hdM, haM] at hdaV
-    rw [mul_mod_eq_fmul, hcM, hbM] at hcbV
-    have ht1M := congrArg (· % prime) ht1V
-    rw [add_mod_eq_fadd, hdaV, hcbV] at ht1M
-    have ht2M := congrArg (· % prime) ht2V
-    rw [sub_mod_eq_fsub (reduced_lt_two_prime hcbR), hdaV, hcbV] at ht2M
-    rw [mul_mod_eq_fmul, ht2M] at hu1V
-    rw [mulA24_mod_eq_fmul, heM] at ht3V
-    have hu2M := congrArg (· % prime) hu2V
-    rw [add_mod_eq_fadd, haaV, ht3V] at hu2M
-    refine ⟨hx2R, hz2R, hx3R, hz3R, ?_⟩
+    simp only [ladderStep.Post, ladderStep.Pre, feAdd.Post, feSub.Post, feMul.Post,
+      feMulA24.Post] at *
+    obtain ⟨_hx1, _hx2, _hz2, _hx3, _hz3⟩ := h_pre
+    obtain ⟨_haW, haV⟩ := h_feAdd
+    obtain ⟨haaW, haaV⟩ := h_feMul
+    obtain ⟨hbW, hbV⟩ := h_feSub
+    obtain ⟨hbbW, hbbV⟩ := h_feMul_2
+    obtain ⟨heW, heV⟩ := h_feSub_2
+    obtain ⟨hcW, hcV⟩ := h_feAdd_2
+    obtain ⟨hdW, hdV⟩ := h_feSub_3
+    obtain ⟨hdaW, hdaV⟩ := h_feMul_3
+    obtain ⟨hcbW, hcbV⟩ := h_feMul_4
+    obtain ⟨ht1W, ht1V⟩ := h_feAdd_3
+    obtain ⟨hx3W, hx3V⟩ := h_feMul_5
+    obtain ⟨ht2W, ht2V⟩ := h_feSub_4
+    obtain ⟨hu1W, hu1V⟩ := h_feMul_6
+    obtain ⟨hz3W, hz3V⟩ := h_feMul_7
+    obtain ⟨hx2W, hx2V⟩ := h_feMul_8
+    obtain ⟨ht3W, ht3V⟩ := h_feMulA24
+    obtain ⟨hu2W, hu2V⟩ := h_feAdd_4
+    obtain ⟨hz2W, hz2V⟩ := h_feMul_9
+    rw [fadd_eq] at haV hcV
+    rw [fsub_eq] at hbV
+    rw [fmul_eq, haV] at haaV
+    rw [fmul_eq, hbV] at hbbV
+    rw [fsub_eq, haaV, hbbV] at heV
+    rw [fsub_eq] at hdV
+    rw [fmul_eq, hdV, haV] at hdaV
+    rw [fmul_eq, hcV, hbV] at hcbV
+    rw [fadd_eq, hdaV, hcbV] at ht1V
+    rw [fsub_eq, hdaV, hcbV] at ht2V
+    rw [fmul_eq, ht1V] at hx3V
+    rw [fmul_eq, ht2V] at hu1V
+    rw [fmul_eq, hu1V] at hz3V
+    rw [fmul_eq, haaV, hbbV] at hx2V
+    rw [fmulA24_eq, heV] at ht3V
+    rw [fadd_eq, haaV, ht3V] at hu2V
+    rw [fmul_eq, heV, hu2V] at hz2V
+    refine ⟨hx2W, hz2W, hx3W, hz3W, ?_⟩
     dsimp only [Rfc7748.step, Rfc7748.Ladder.cswap]
     simp only [Nat.xor_self, Nat.zero_ne_add_one, ↓reduceIte]
-    refine ⟨?_, ?_, ?_, ?_⟩
-    · rw [hx2V, mul_mod_eq_fmul, haaV, hbbV]
-    · rw [hz2V, mul_mod_eq_fmul, heM, hu2M]
-    · rw [hx3V, mul_mod_eq_fmul, ht1M]
-    · rw [hz3V, mul_mod_eq_fmul, hu1V]
+    exact ⟨hx2V, hz2V, hx3V, hz3V⟩
+  all_goals (dsimp only [ladderStep.Pre, feAdd.Pre, feSub.Pre, feMul.Pre, feMulA24.Pre,
+    feAdd.Post, feSub.Post, feMul.Post, feMulA24.Post] at *; simp_all [feLoose_of_weak])
 
 -- The ladder of section 5 of RFC 7748 over the low `bits` bits of the scalar `k`, from the top
 -- one down, on the point whose u-coordinate is `x1`: `(x2, z2)` ends as the projective
--- u-coordinate of the product. The number of bits is a parameter rather than the constant 255,
--- since the proof that a body agrees with its Core term grows with a constant number of
--- iterations, and past the kernel's depth for a body as long as `ladderStep`'s.
+-- u-coordinate of the product.
 set_option mp.autoProve false in
-mp def ladder (x2 z2 : &mut Fe) (k : &Arr (Secret UInt8) 32) (x1 : &Fe) (bits : usize)
-    requires bits ≤ scalarBits
-    ensures Reduced x1 →
-      Reduced x2' ∧ Reduced z2' ∧
+mp def ladder (x2 z2 : &mut Labeled Secrecy.secret Fe) (k : &Arr (Secret UInt8) 32)
+    (x1 : &Labeled Secrecy.secret Fe) (bits : usize)
+    requires bits ≤ scalarBits ∧ FeWeak x1
+    ensures FeWeak x2' ∧ FeWeak z2' ∧
       let st0 : Rfc7748.Ladder := ⟨1, 0, feVal x1 % prime, 1, 0⟩
       let st := Rfc7748.steps (feVal x1 % prime) (Rfc8439.leNum (k.toList.map UInt8.toNat)) bits st0
       let st' := st.cswap st.swap
       feVal x2' % prime = st'.x2 ∧ feVal z2' % prime = st'.z2 : Unit := do
-  x2 := #v[1, 0, 0, 0, 0]
-  z2 := .replicate _ 0
-  let mut x3 : Fe := x1
-  let mut z3 : Fe := #v[1, 0, 0, 0, 0]
+  x2 := ⟨1, 0, 0, 0, 0⟩
+  z2 := ⟨0, 0, 0, 0, 0⟩
+  let mut x3 : Labeled Secrecy.secret Fe := x1
+  let mut z3 : Labeled Secrecy.secret Fe := ⟨1, 0, 0, 0, 0⟩
   let mut swap : Secret UInt64 := 0
   for i in 0...<min bits scalarBits invariant pref _ =>
-      Reduced x1 →
-      Reduced x2' ∧ Reduced z2' ∧ Reduced x3' ∧ Reduced z3' ∧
+      FeWeak x2' ∧ FeWeak z2' ∧ FeWeak x3' ∧ FeWeak z3' ∧
       (swap'.toNat = 0 ∨ swap'.toNat = 1) ∧
       Rfc7748.steps (feVal x1 % prime) (Rfc8439.leNum (k.toList.map UInt8.toNat))
         (bits - min pref.length bits)
@@ -445,13 +488,14 @@ mp prove ladder by
   all_goals try exact True.intro
   all_goals try (
     (try have := Range.split_usize (n := 255) ‹_ = _ ++ _ :: _›)
-    simp_all [ladder.Pre, decide_eq_true_eq, Scalar.toNat_usize, sizeMax] <;> omega)
+    simp_all [ladder.Pre, feCswap.Pre, ladderStep.Pre, decide_eq_true_eq,
+      Scalar.toNat_usize, sizeMax] <;> omega)
   mp_case loop_entry.i =>
-    have hr1 : Reduced #v[1, 0, 0, 0, 0] := by simp [Reduced]
-    have hr0 : Reduced #v[0, 0, 0, 0, 0] := by simp [Reduced]
-    have hv1 : feVal #v[1, 0, 0, 0, 0] % prime = 1 := by simp [feVal, val, prime]
-    have hv0 : feVal #v[0, 0, 0, 0, 0] % prime = 0 := by simp [feVal, val]
-    refine ⟨hr1, hr0, ‹Reduced x1›, hr1, Or.inl rfl, ?_⟩
+    have hr1 : FeWeak ⟨1, 0, 0, 0, 0⟩ := by simp [FeWeak, FeBound]
+    have hr0 : FeWeak ⟨0, 0, 0, 0, 0⟩ := by simp [FeWeak, FeBound]
+    have hv1 : feVal ⟨1, 0, 0, 0, 0⟩ % prime = 1 := by simp [feVal, val, prime]
+    have hv0 : feVal ⟨0, 0, 0, 0, 0⟩ % prime = 0 := by simp [feVal, val]
+    refine ⟨hr1, hr0, h_pre.2.1, hr1, Or.inl rfl, ?_⟩
     simp only [List.length_nil, Nat.zero_min, Nat.sub_zero, UInt64.reduceToNat, hv1, hv0]
   mp_case loop_step.i.then =>
     obtain ⟨rfl, _⟩ := Range.split_usize (n := 255) hsplit
@@ -459,13 +503,12 @@ mp prove ladder by
       Scalar.toNat_usize] at *
     rw [Nat.min_eq_right h_then, Nat.min_eq_right (by omega : bits ≤ 255 - 0)] at *
     exact hinv
-  mp_case loop_step.i.else =>
+  mp_case pre.Millipede.Lib.Crypto.X25519.ladderStep =>
     obtain ⟨rfl, _⟩ := Range.split_usize (n := 255) hsplit
-    simp only [ladder.Pre, feCswap.Post, ladderStep.Post, decide_eq_true_eq,
-      List.length_append, List.length_singleton, Scalar.toNat_usize] at *
-    intro hx1
-    obtain ⟨hx2R, hz2R, hx3R, hz3R, hsw, hsteps⟩ := hinv hx1
-    have hlt : pref.length < bits := by omega
+    obtain ⟨hx2R, hz2R, hx3R, hz3R, hsw, _⟩ := hinv
+    have hlt : pref.length < bits := by
+      simp only [ladder.Pre, decide_eq_true_eq, Scalar.toNat_usize] at *
+      omega
     have htl : bits - 1 - pref.length < 256 := by omega
     let t := bits - 1 - pref.length
     let kt := (k[t / 8].toUInt64 >>> UInt64.ofNat (t % 8)) &&& 1
@@ -475,19 +518,42 @@ mp prove ladder by
       have : kt.toNat < 2 := by rw [hkt_bit]; exact Nat.mod_lt _ (by omega)
       omega
     have hxor01 := u64_bit_xor hsw hkt01
-    have hxor01' := hxor01
-    dsimp only [kt, t] at hxor01'
-    have hc1 := h_feCswap hxor01'
-    have hc2 := h_feCswap_2 hxor01'
-    have hcw := cswap_ladder hx2R hz2R hx3R hz3R hxor01' (swap'.toNat)
+    have hc1 := h_feCswap
+    have hc2 := h_feCswap_2
+    try dsimp only [feCswap.Post] at hc1 hc2
+    have hcw := cswap_ladder hx2R hz2R hx3R hz3R hxor01 (swap'.toNat)
+    obtain ⟨hx2cR, hz2cR, hx3cR, hz3cR, _⟩ := hcw
+    rw [← hc1.1] at hx2cR
+    rw [← hc1.2] at hx3cR
+    rw [← hc2.1] at hz2cR
+    rw [← hc2.2] at hz3cR
+    exact ⟨h_pre.2.1, hx2cR, hz2cR, hx3cR, hz3cR⟩
+  mp_case loop_step.i.else =>
+    obtain ⟨rfl, _⟩ := Range.split_usize (n := 255) hsplit
+    simp only [ladder.Pre, feCswap.Post, ladderStep.Post, decide_eq_true_eq,
+      List.length_append, List.length_singleton, Scalar.toNat_usize] at *
+    obtain ⟨hx2R, hz2R, hx3R, hz3R, hsw, hsteps⟩ := hinv
+    have _hlt : pref.length < bits := by omega
+    have htl : bits - 1 - pref.length < 256 := by omega
+    let t := bits - 1 - pref.length
+    let kt := (k[t / 8].toUInt64 >>> UInt64.ofNat (t % 8)) &&& 1
+    have hkt_bit : kt.toNat = Rfc8439.leNum (k.toList.map UInt8.toNat) / 2 ^ t % 2 :=
+      kt_eq_scalar_bit k htl
+    have hkt01 : kt.toNat = 0 ∨ kt.toNat = 1 := by
+      have : kt.toNat < 2 := by rw [hkt_bit]; exact Nat.mod_lt _ (by omega)
+      omega
+    have hxor01 := u64_bit_xor hsw hkt01
+    have hc1 := h_feCswap
+    have hc2 := h_feCswap_2
+    try dsimp only [feCswap.Post] at hc1 hc2
+    have hcw := cswap_ladder hx2R hz2R hx3R hz3R hxor01 (swap'.toNat)
     dsimp only [kt, t] at hcw
     obtain ⟨hx2cR, hz2cR, hx3cR, hz3cR, hx2cV, hz2cV, hx3cV, hz3cV⟩ := hcw
     rw [← hc1.1] at hx2cR hx2cV
     rw [← hc1.2] at hx3cR hx3cV
     rw [← hc2.1] at hz2cR hz2cV
     rw [← hc2.2] at hz3cR hz3cV
-    obtain ⟨hx2nR, hz2nR, hx3nR, hz3nR, hx2nV, hz2nV, hx3nV, hz3nV⟩ :=
-      h_ladderStep hx1 hx2cR hz2cR hx3cR hz3cR
+    obtain ⟨hx2nR, hz2nR, hx3nR, hz3nR, hx2nV, hz2nV, hx3nV, hz3nV⟩ := h_ladderStep
     dsimp only [kt, t] at hkt_bit hkt01
     refine ⟨hx2nR, hz2nR, hx3nR, hz3nR, hkt01, ?_⟩
     rw [Nat.min_eq_left (by omega : pref.length + 1 ≤ bits)]
@@ -500,11 +566,11 @@ mp prove ladder by
   mp_case loop_exit.i =>
     simp only [ladder.Pre, ladder.Post, feCswap.Post, Range.toList, List.length_map,
       List.length_range', Scalar.toNat_usize] at *
-    intro hx1
-    obtain ⟨hx2R, hz2R, hx3R, hz3R, hsw, hsteps⟩ := hinv hx1
+    obtain ⟨hx2R, hz2R, hx3R, hz3R, hsw, hsteps⟩ := hinv
     rw [Nat.min_eq_right (by omega : bits ≤ 255 - 0), Nat.sub_self, steps_zero] at hsteps
-    have hc1 := h_feCswap hsw
-    have hc2 := h_feCswap_2 hsw
+    have hc1 := h_feCswap
+    have hc2 := h_feCswap_2
+    try dsimp only [feCswap.Post] at hc1 hc2
     have hcw := cswap_ladder hx2R hz2R hx3R hz3R hsw (swap'.toNat)
     obtain ⟨hx2cR, hz2cR, _, _, hx2cV, hz2cV, _, _⟩ := hcw
     rw [← hc1.1] at hx2cR hx2cV
@@ -514,6 +580,15 @@ mp prove ladder by
     dsimp only at hsw_eq
     rw [hx2cV, hz2cV, hsteps, ← hsw_eq]
     exact ⟨rfl, rfl⟩
+  all_goals (
+    obtain ⟨rfl, _⟩ := Range.split_usize (n := 255) hsplit
+    dsimp only [feCswap.Pre]
+    have hkt : ((k[(bits - 1 - pref.length) / 8].toUInt64 >>>
+        UInt64.ofNat ((bits - 1 - pref.length) % 8)) &&& 1).toNat = 0 ∨
+        ((k[(bits - 1 - pref.length) / 8].toUInt64 >>>
+        UInt64.ofNat ((bits - 1 - pref.length) % 8)) &&& 1).toNat = 1 := by
+      simp only [UInt64.toNat_and, UInt64.reduceToNat, Nat.and_one_is_mod]; omega
+    exact u64_bit_xor hinv.2.2.2.2.1 hkt)
 
 -- X25519 of RFC 7748: the 32 bytes of the u-coordinate of `scalar`, clamped, times the point
 -- whose u-coordinate is `point`, into `out`.
@@ -525,31 +600,37 @@ public mp def x25519 (out : &mut Arr (Secret UInt8) keyLen) (scalar : &Arr (Secr
   let mut k : Arr (Secret UInt8) keyLen := scalar
   k[0] := k[0] &&& clampLow
   k[keyLen - 1] := (k[keyLen - 1] &&& clampHigh) ||| clampTop
-  let mut x1 : Fe := .replicate _ 0
-  feDecode (&mut x1) (&point)
-  let mut x2 : Fe := .replicate _ 0
-  let mut z2 : Fe := .replicate _ 0
+  let mut x1 : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
+  let mut sign : Secret UInt64 := 0
+  let _ := feDecode255 (&mut x1) (&mut sign) (&point)
+  let mut x2 : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
+  let mut z2 : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
   ladder (&mut x2) (&mut z2) (&k) (&x1) scalarBits
-  let mut zi : Fe := .replicate _ 0
+  let mut zi : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
   feInvert (&mut zi) (&z2)
-  let mut r : Fe := .replicate _ 0
+  let mut r : Labeled Secrecy.secret Fe := ⟨0, 0, 0, 0, 0⟩
   feMul (&mut r) (&x2) (&zi)
   feEncode (&mut out) (&r)
 
 mp prove x25519 by
   mp_vcgen
   all_goals try exact True.intro
-  all_goals try simp only [ladder.Pre]
-  all_goals try omega
+  all_goals try simp only [ladder.Pre, feInvert.Pre, feMul.Pre, feEncode.Pre] at *
+  all_goals try (simp_all [feDecode255.Post, ladder.Post, feInvert.Post, feMul.Post,
+    feWeak_of_reduced, feLoose_of_weak] <;> omega)
   mp_case post =>
-    simp only [x25519.Post, feDecode.Post, ladder.Post, feInvert.Post, feMul.Post, feEncode.Post] at *
-    obtain ⟨hx1R, hx1V⟩ := h_feDecode
-    obtain ⟨hx2R, hz2R, hx2V, hz2V⟩ := h_ladder hx1R
-    obtain ⟨hziR, hziV⟩ := h_feInvert hz2R
-    obtain ⟨hrR, hrV⟩ := h_feMul hx2R.loose hziR.loose
-    rw [h_feEncode hrR, hrV, mul_mod_eq_fmul, hx2V, hziV, inv_mod_prime, hz2V,
-      leNum_clamp scalar, hx1V]
-    dsimp only [Rfc7748.x25519, Rfc7748.ladder]
+    simp only [x25519.Post, feDecode255.Post, ladder.Post, feInvert.Post, feMul.Post,
+      feEncode.Post] at *
+    obtain ⟨hx1R, _, _, hx1V, _, _⟩ := h_feDecode255
+    obtain ⟨hx2W, hz2W, hx2V, hz2V⟩ := h_ladder
+    obtain ⟨hziW, hziV⟩ := h_feInvert
+    obtain ⟨hrW, hrV⟩ := h_feMul
+    have hclamp := leNum_clamp scalar
+    dsimp only at hclamp
+    have hout := congrArg (List.map UInt8.toNat) h_feEncode
+    rw [leBytes_map_eq, hrV, fmul_eq, hx2V, hziV, finv_eq, hz2V, hclamp,
+      hx1V, leNum_eq] at hout
+    exact hout
 
 -- The bytes of a public key, released, since a public key is what a peer is sent.
 set_option mp.autoProve false in
@@ -655,6 +736,6 @@ mp prove isZero by
       rw [UInt64.toNat_inj.mp (h_ctIsZero.trans UInt64.toNat_zero.symm)]
       simp [hna]
 
-end Millipede.Examples.X25519
+end Millipede.Lib.Crypto.X25519
 
 mp unit

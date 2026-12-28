@@ -4,7 +4,7 @@ public import Millipede.Examples.Wg.Wg
 public import Millipede.Examples.Wg.WgHandshake
 public import Millipede.Examples.Wg.WgResponder
 public import Millipede.Examples.Wg.WgNoise
-public import Millipede.Examples.Crypto.Rfc8439
+public import Millipede.Lib.Crypto.Rfc8439
 
 /-!
 ## Two-Peer WireGuard UDP Coupling (`C5`)
@@ -20,7 +20,7 @@ reordering/dropping UDP medium (no `InOrder` assumption on type-4 transport data
 
 namespace Millipede.Examples.Wg
 
-open Millipede.Examples.Rfc8439
+open Millipede.Lib.Crypto Millipede.Lib.Crypto.Rfc8439
 open Millipede.Link Millipede.Sim
 
 private theorem length_leBytes_c5 (n x : Nat) : (Rfc8439.leBytes n x).length = n := by

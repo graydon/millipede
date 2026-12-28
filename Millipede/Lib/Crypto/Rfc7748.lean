@@ -1,11 +1,11 @@
 module
 
-public import Millipede.Examples.Crypto.Rfc8439
+public import Millipede.Lib.Crypto.Rfc8439
 
 /-!
 # X25519 as RFC 7748 specifies it
 
-This module is the specification that `Millipede/Examples/Crypto/X25519.lean` is proved and tested
+This module is the specification that `Millipede/Lib/Crypto/X25519.lean` is proved and tested
 against, written as plain Lean functions that follow section 5 of RFC 7748. A field element is a
 natural number below the prime `2^255 - 19`, and every operation reduces modulo the prime, so the
 specification is arithmetic on `Nat` and states each reduction explicitly. A scalar and a
@@ -17,9 +17,9 @@ sections 5.2 and 6.1 of the RFC.
 
 @[expose] public section
 
-namespace Millipede.Examples.Rfc7748
+namespace Millipede.Lib.Crypto.Rfc7748
 
-open Millipede.Examples.Rfc8439
+open Millipede.Lib.Crypto.Rfc8439
 
 /-- The prime `2^255 - 19` of Curve25519. -/
 def prime : Nat := 2 ^ 255 - 19
@@ -112,4 +112,4 @@ def x25519 (k u : List Nat) : List Nat := leBytes 32 (ladder (clamp k) (decodeU 
 /-- The u-coordinate 9 of the base point, as 32 bytes. -/
 def basePoint : List Nat := 9 :: List.replicate 31 0
 
-end Millipede.Examples.Rfc7748
+end Millipede.Lib.Crypto.Rfc7748

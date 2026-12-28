@@ -1,15 +1,15 @@
 module
 
 public import Millipede.Meta
-public import Millipede.Examples.Crypto.CtA
-public import Millipede.Examples.Crypto.Rfc7693
-import Millipede.Examples.Crypto.AeadFacts
+public import Millipede.Lib.Crypto.CtA
+public import Millipede.Lib.Crypto.Rfc7693
+import Millipede.Lib.Crypto.AeadFacts
 
 /-!
 # BLAKE2s
 
 This module computes BLAKE2s, the hash of RFC 7693 with 32-bit words, in constant-time mode. A
-word is held in a `UInt64` below `2^32`, as in ChaCha20 of `Examples/Crypto/CtA.lean`, whose rotation
+word is held in a `UInt64` below `2^32`, as in ChaCha20 of `Lib/Crypto/CtA.lean`, whose rotation
 `rotl32` it calls. The functions are generic over a label of secrecy, so one hash serves public
 data, such as a transcript, and secret data, such as a key.
 -/
@@ -17,9 +17,9 @@ data, such as a transcript, and secret data, such as a key.
 set_option experimental.vcgen true
 set_option mp.constantTime true
 
-namespace Millipede.Examples.Blake2s
+namespace Millipede.Lib.Crypto.Blake2s
 
-open Millipede Millipede.Examples.Ct
+open Millipede Millipede.Lib.Crypto.Ct
 
 variable {ℓ : Secrecy}
 
@@ -984,6 +984,6 @@ mp prove mac by
   all_goals (have := data.bounded; simp_all [mac.Pre, hashInto.Pre, putHash.Pre, Slice.len,
     sizeMax] <;> omega)
 
-end Millipede.Examples.Blake2s
+end Millipede.Lib.Crypto.Blake2s
 
 mp unit

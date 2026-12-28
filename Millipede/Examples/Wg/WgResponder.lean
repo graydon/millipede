@@ -29,8 +29,8 @@ set_option mp.constantTime true
 
 namespace Millipede.Examples.Wg
 
-open Millipede Millipede.Lib Millipede.Examples.Aead Millipede.Examples.Blake2s
-  Millipede.Examples.X25519 Millipede.Examples.Ct
+open Millipede Millipede.Lib Millipede.Lib.Crypto Millipede.Lib.Crypto.Aead Millipede.Lib.Crypto.Blake2s
+  Millipede.Lib.Crypto.X25519 Millipede.Lib.Crypto.Ct
 
 /-- What a responder keeps of an initiation it has opened, for its response. This is data. -/
 public structure Init where

@@ -58,7 +58,7 @@ report_logged() {
 # independent targets (`Millipede.Tests`, `Millipede.Tests.Programs`) overlap with the
 # example library's critical path instead of waiting sequentially behind it.
 run "build" lake build Millipede Millipede.Lib Millipede.Examples \
-  Millipede.Examples.Small.Seeded MillipedeMulti millipede-e2e millipede-link \
+  MillipedeMulti millipede-e2e millipede-link \
   Millipede.Tests Millipede.Tests.AbiCases \
   Millipede.Tests.A64Samples Millipede.Tests.RV64Samples Millipede.Tests.ObjectSamples \
   Millipede.Tests.MachOSamples Millipede.Tests.PeSamples Millipede.Tests.SelectSamples \

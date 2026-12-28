@@ -9,13 +9,6 @@
 #include <stdio.h>
 #include <string.h>
 
-extern uint64_t kind_of(uint64_t c) __asm__("Millipede.Examples.kindOf");
-extern uint64_t capped(uint64_t n) __asm__("Millipede.Examples.capped");
-extern uint64_t checksum(const uint64_t *a) __asm__("Millipede.Examples.checksum");
-extern uint64_t isqrt(uint64_t x) __asm__("Millipede.Examples.isqrt");
-extern uint64_t count_above(const uint8_t *buf, uint8_t t)
-    __asm__("Millipede.Examples.countAbove");
-
 /* The reader parsers of Millipede/Examples/Features/ReaderA.lean and ReaderB.lean. A reader parameter
    is a slice, a pointer and a length, and a pointer to its window, the positions `lo` and `hi` of
    the bytes it has left. */
@@ -74,12 +67,12 @@ static void print_result(const char *sep, struct result r) {
 extern struct result aead_seal(const uint8_t *key, const uint8_t *nonce, const uint8_t *aad,
                                uint64_t aad_len, const uint8_t *pt, uint64_t pt_len,
                                uint8_t *out, uint64_t out_len)
-    __asm__("Millipede.Examples.Aead.aeadSeal");
+    __asm__("Millipede.Lib.Crypto.Aead.aeadSeal");
 extern struct result aead_open(const uint8_t *key, const uint8_t *nonce, const uint8_t *aad,
                                uint64_t aad_len, const uint8_t *ct, uint64_t ct_len,
                                const uint8_t *tag, uint64_t tag_len, uint8_t *out,
                                uint64_t out_len)
-    __asm__("Millipede.Examples.Aead.aeadOpen");
+    __asm__("Millipede.Lib.Crypto.Aead.aeadOpen");
 
 /* The byte `j` of the input `stream` of the case `seed`, which reference.py computes alike: 0 is
    the key, 1 the nonce, 2 the additional data and 3 the plaintext. */
@@ -142,63 +135,27 @@ static void run_aead(const uint64_t *nums) {
   printf("\n");
 }
 
-/* The record layer of Millipede/Examples/Crypto/Record.lean. `openRecord` takes the key, the nonce, a
-   record and a receive buffer as slices, and the count of bytes the buffer holds. */
-extern struct result open_record(const uint8_t *key, const uint8_t *nonce, const uint8_t *rec,
-                                 uint64_t rec_len, uint8_t *buf, uint64_t buf_len,
-                                 uint64_t *used)
-    __asm__("Millipede.Examples.Record.openRecord");
-
-/* Run a line that holds a seed, the plaintext lengths of two records, and which record to forge
-   by flipping the last byte of its tag, 1 or 2, or 0. Seal each record with `aeadSeal` and its
-   header as the additional data, open both in turn into one buffer, and print the result of each
-   open, the count of bytes held, those bytes, and whether the rest of the buffer kept its bytes. */
-static uint8_t rec_buf[4096], rec_wire[4100], rec_pt[4000];
-static void run_record(const uint64_t *nums) {
-  uint64_t seed = nums[0], tamper = nums[3], used = 0;
-  uint8_t key[32], nonce[12];
-  for (uint64_t j = 0; j < 32; j++) key[j] = gen(seed, 0, j);
-  for (uint64_t j = 0; j < 12; j++) nonce[j] = gen(seed, 1, j);
-  memset(rec_buf, 0xaa, sizeof rec_buf);
-  for (uint64_t k = 0; k < 2; k++) {
-    uint64_t len = nums[1 + k] > 4000 ? 4000 : nums[1 + k];
-    for (uint64_t j = 0; j < len; j++) rec_pt[j] = gen(seed, 3 + k, j);
-    rec_wire[0] = 23;
-    rec_wire[1] = (uint8_t)(len >> 8);
-    rec_wire[2] = (uint8_t)len;
-    aead_seal(key, nonce, rec_wire, 3, rec_pt, len, rec_wire + 3, len + 16);
-    if (tamper == k + 1) rec_wire[len + 18] ^= 1;
-    struct result r = open_record(key, nonce, rec_wire, len + 19, rec_buf, sizeof rec_buf, &used);
-    print_result(k ? " " : "", r);
-  }
-  printf(" %" PRIu64, used);
-  for (uint64_t i = 0; i < used; i++) printf(" %u", rec_buf[i]);
-  int kept = 1;
-  for (uint64_t i = used; i < sizeof rec_buf; i++) kept &= rec_buf[i] == 0xaa;
-  printf(kept ? " kept\n" : " changed\n");
-}
-
 /* BLAKE2s of Millipede/Examples/Crypto/Blake2s.lean and HMAC-BLAKE2s and the key derivation of
    Millipede/Examples/Crypto/Hkdf.lean. `blake2s` takes the key, the data and the output as slices and
    gives `err` for a key or an output it cannot take, whose layout is one word, the tag. The
    others take keys and outputs of fixed size as pointers. */
 extern uint64_t b2_blake2s(const uint8_t *key, uint64_t key_len, const uint8_t *data,
                            uint64_t data_len, uint8_t *out, uint64_t out_len)
-    __asm__("Millipede.Examples.Blake2s.blake2s");
+    __asm__("Millipede.Lib.Crypto.Blake2s.blake2s");
 extern void b2_hash(const uint8_t *data, uint64_t data_len, uint8_t *out)
-    __asm__("Millipede.Examples.Blake2s.hash");
+    __asm__("Millipede.Lib.Crypto.Blake2s.hash");
 extern void b2_mix_hash(uint8_t *h, const uint8_t *data, uint64_t data_len)
-    __asm__("Millipede.Examples.Blake2s.mixHash");
+    __asm__("Millipede.Lib.Crypto.Blake2s.mixHash");
 extern void b2_mac(const uint8_t *key, const uint8_t *data, uint64_t data_len, uint8_t *out)
-    __asm__("Millipede.Examples.Blake2s.mac");
+    __asm__("Millipede.Lib.Crypto.Blake2s.mac");
 extern void b2_hmac(const uint8_t *key, const uint8_t *data, uint64_t data_len, uint8_t *out)
-    __asm__("Millipede.Examples.Blake2s.hmac");
+    __asm__("Millipede.Lib.Crypto.Blake2s.hmac");
 extern void b2_kdf1(const uint8_t *key, const uint8_t *in, uint64_t in_len, uint8_t *t1)
-    __asm__("Millipede.Examples.Blake2s.kdf1");
+    __asm__("Millipede.Lib.Crypto.Blake2s.kdf1");
 extern void b2_kdf2(const uint8_t *key, const uint8_t *in, uint64_t in_len, uint8_t *t1,
-                    uint8_t *t2) __asm__("Millipede.Examples.Blake2s.kdf2");
+                    uint8_t *t2) __asm__("Millipede.Lib.Crypto.Blake2s.kdf2");
 extern void b2_kdf3(const uint8_t *key, const uint8_t *in, uint64_t in_len, uint8_t *t1,
-                    uint8_t *t2, uint8_t *t3) __asm__("Millipede.Examples.Blake2s.kdf3");
+                    uint8_t *t2, uint8_t *t3) __asm__("Millipede.Lib.Crypto.Blake2s.kdf3");
 
 static void print_bytes(const uint8_t *p, uint64_t n) {
   for (uint64_t i = 0; i < n; i++) printf(" %u", p[i]);
@@ -250,10 +207,10 @@ static void run_hkdf(const uint64_t *nums) {
 /* X25519 of Millipede/Examples/Crypto/X25519.lean. `x25519` takes the output, the scalar and the point,
    `publicKey` the private key and the output, and `isZero` a shared secret. */
 extern void x_x25519(uint8_t *out, const uint8_t *scalar, const uint8_t *point)
-    __asm__("Millipede.Examples.X25519.x25519");
+    __asm__("Millipede.Lib.Crypto.X25519.x25519");
 extern void x_public_key(const uint8_t *scalar, uint8_t *pub)
-    __asm__("Millipede.Examples.X25519.publicKey");
-extern uint8_t x_is_zero(const uint8_t *k) __asm__("Millipede.Examples.X25519.isZero");
+    __asm__("Millipede.Lib.Crypto.X25519.publicKey");
+extern uint8_t x_is_zero(const uint8_t *k) __asm__("Millipede.Lib.Crypto.X25519.isZero");
 
 /* Run a line that holds a scalar and a point of 32 bytes each, and print the shared secret, or Z
    when it is zero. For the base point 9, the public key must equal it. A line of one number `n`
@@ -532,10 +489,6 @@ int main(int argc, char **argv) {
       run_aead(nums);
       continue;
     }
-    if (!strcmp(name, "record")) {
-      run_record(nums);
-      continue;
-    }
     if (!strcmp(name, "blake2s")) {
       run_blake2s(nums);
       continue;
@@ -560,21 +513,8 @@ int main(int argc, char **argv) {
       run_arena(!strcmp(name, "pool"), nums, count);
       continue;
     }
-    uint64_t words[16];
-    uint8_t bytes[64];
-    for (int i = 0; i < 16; i++) words[i] = nums[i];
-    for (int i = 0; i < 64; i++) bytes[i] = (uint8_t)nums[i + 1];
-    uint64_t r;
-    if (!strcmp(name, "kindOf")) r = kind_of(nums[0]);
-    else if (!strcmp(name, "capped")) r = capped(nums[0]);
-    else if (!strcmp(name, "checksum")) r = checksum(words);
-    else if (!strcmp(name, "isqrt")) r = isqrt(nums[0]);
-    else if (!strcmp(name, "countAbove")) r = count_above(bytes, (uint8_t)nums[0]);
-    else {
-      fprintf(stderr, "harness: unknown function %s\n", name);
-      return 2;
-    }
-    printf("%llu\n", (unsigned long long)r);
+    fprintf(stderr, "harness: unknown function %s\n", name);
+    return 2;
   }
   return 0;
 }

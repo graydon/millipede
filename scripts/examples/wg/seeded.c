@@ -20,7 +20,7 @@ void seeded_mac1(const unsigned char *pub, const unsigned char *msg, uint64_t le
 #endif
 
 #ifdef SEED_TAG
-uint64_t seeded_tag_holds(uint64_t diff) __asm__("Millipede.Examples.Aead.tagHolds");
+uint64_t seeded_tag_holds(uint64_t diff) __asm__("Millipede.Lib.Crypto.Aead.tagHolds");
 uint64_t seeded_tag_holds(uint64_t diff) {
   (void)diff;
   return ~(uint64_t)0;

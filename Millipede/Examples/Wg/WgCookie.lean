@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Examples.Wg.WgNoise
-public import Millipede.Examples.Crypto.AeadProof
+public import Millipede.Lib.Crypto.AeadProof
 public import Millipede.Lib.Codec
 
 /-!
@@ -35,8 +35,8 @@ set_option mp.constantTime true
 
 namespace Millipede.Examples.Wg
 
-open Millipede Millipede.Lib Millipede.Examples.Aead Millipede.Examples.Blake2s
-  Millipede.Examples.Ct
+open Millipede Millipede.Lib Millipede.Lib.Crypto Millipede.Lib.Crypto.Aead Millipede.Lib.Crypto.Blake2s
+  Millipede.Lib.Crypto.Ct
 
 /-! ## XChaCha20-Poly1305 -/
 

@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Examples.Crypto.Aead
+public import Millipede.Lib.Crypto.Aead
 public import Millipede.Examples.Ssh.Keys
 
 /-!
@@ -17,7 +17,7 @@ set_option mp.constantTime true
 namespace Millipede.Examples.Ssh.Crypto
 
 open Millipede Millipede.Lib
-open Millipede.Examples.Aead Millipede.Examples.Ct
+open Millipede.Lib.Crypto Millipede.Lib.Crypto.Aead Millipede.Lib.Crypto.Ct
 open Millipede.Examples.Ssh.Keys
 
 /-- Length of an Ed25519 signature in bytes. -/

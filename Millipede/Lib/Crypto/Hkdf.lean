@@ -1,8 +1,8 @@
 module
 
-public import Millipede.Examples.Crypto.Blake2s
-public import Millipede.Examples.Crypto.Rfc7693
-import Millipede.Examples.Crypto.AeadFacts
+public import Millipede.Lib.Crypto.Blake2s
+public import Millipede.Lib.Crypto.Rfc7693
+import Millipede.Lib.Crypto.AeadFacts
 
 /-!
 # HMAC-BLAKE2s and the key derivation of WireGuard
@@ -10,7 +10,7 @@ import Millipede.Examples.Crypto.AeadFacts
 This module computes HMAC of RFC 2104 over BLAKE2s and the key derivation that WireGuard's
 handshake builds on it, in constant-time mode. A key of HMAC is 32 bytes, the size of every
 chaining key and hash of WireGuard, and it is padded with zeros to a block of 64 bytes. The
-functions are generic over a label of secrecy like those of `Examples/Crypto/Blake2s.lean`, so a chaining
+functions are generic over a label of secrecy like those of `Lib/Crypto/Blake2s.lean`, so a chaining
 key derived from a secret stays secret and a public input flows in where a secret one may.
 
 Every variable-length input is passed as a slice `&[Labeled ℓ UInt8]`, whose length is public
@@ -20,9 +20,9 @@ even when the slice views an array of secret bytes.
 set_option experimental.vcgen true
 set_option mp.constantTime true
 
-namespace Millipede.Examples.Blake2s
+namespace Millipede.Lib.Crypto.Blake2s
 
-open Millipede Millipede.Examples.Ct Millipede.Examples.Rfc8439
+open Millipede Millipede.Lib.Crypto.Ct Millipede.Lib.Crypto.Rfc8439
 
 variable {ℓ : Secrecy}
 
@@ -479,6 +479,6 @@ mp prove kdf3 by
     simp_all only [List.map_nil, List.nil_append, UInt8.reduceToNat]
     simp [Rfc7693.kdf, Rfc7693.kdf.go]
 
-end Millipede.Examples.Blake2s
+end Millipede.Lib.Crypto.Blake2s
 
 mp unit
