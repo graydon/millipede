@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Lib.Sys
+public import Millipede.Link.Traces
 
 /-!
 # Buffered reading and writing
@@ -190,6 +191,160 @@ public mp def putByte (out : &mut Output) (buf : &mut Arr UInt8 4096) (b : UInt8
     let _ := flush (&mut out) (&mut buf)
     buf[0] := b
     out.len := 1
+
+/-! ## Typed stdio trace events and reactor trace bridge -/
+
+/-- A typed standard I/O or exit event projected from a raw extern `Event`. -/
+public inductive StdioEvent where
+  /-- A byte read from `fd`, or `none` on end of input or error. -/
+  | readByte (fd : UInt64) (res : Option UInt8)
+  /-- A single byte written to `fd`. -/
+  | writeByte (fd : UInt64) (b : UInt8)
+  /-- A buffer flush on `fd`. -/
+  | flush (fd : UInt64)
+  /-- Process termination via `exit` with `status`. -/
+  | exit (status : UInt64)
+  deriving @[expose] DecidableEq, Repr
+
+/-- Project a raw extern `Event` into `StdioEvent` when it is `mp_getbyte`, `mp_putbyte`,
+`mp_flush`, or `syscall 60` (`exit`). -/
+@[expose]
+public def StdioEvent.ofEvent (e : Event) : Option StdioEvent :=
+  let decodeU64 : List Nat → Option UInt64
+    | [w] => some (UInt64.ofNat w)
+    | [lo, hi] => some (UInt64.ofNat (lo + hi * 2 ^ 32))
+    | _ => none
+  let decodeU64Pair : List Nat → Option (UInt64 × UInt64)
+    | [a, b] => some (UInt64.ofNat a, UInt64.ofNat b)
+    | [aLo, aHi, bLo, bHi] =>
+      some (UInt64.ofNat (aLo + aHi * 2 ^ 32), UInt64.ofNat (bLo + bHi * 2 ^ 32))
+    | _ => none
+  match e.call.name with
+  | .cfn "mp_getbyte" =>
+    (decodeU64 e.call.args).map fun fd =>
+      let res :=
+        if e.answer.result % 2 ^ 64 < 256 then some (e.answer.result % 2 ^ 64).toUInt8
+        else none
+      .readByte fd res
+  | .cfn "mp_putbyte" =>
+    (decodeU64Pair e.call.args).map fun (fd, b) => .writeByte fd b.toUInt8
+  | .cfn "mp_flush" => (decodeU64 e.call.args).map .flush
+  | .syscall 60 => (decodeU64 e.call.args).map .exit
+  | _ => none
+
+/-- The byte read by a single `Event`, if `StdioEvent.ofEvent` projects it to `readByte _ (some b)`. -/
+@[expose]
+public def StdioEvent.readByteOf (e : Event) : List UInt8 :=
+  match StdioEvent.ofEvent e with
+  | some (.readByte _ (some b)) => [b]
+  | _ => []
+
+/-- The byte written by a single `Event`, if `StdioEvent.ofEvent` projects it to `writeByte _ b`. -/
+@[expose]
+public def StdioEvent.writeByteOf (e : Event) : List UInt8 :=
+  match StdioEvent.ofEvent e with
+  | some (.writeByte _ b) => [b]
+  | _ => []
+
+/-- All bytes read via `StdioEvent.readByte` along `trace` before end of input. -/
+@[expose]
+public def StdioEvent.inputBytes (trace : List Event) : List UInt8 :=
+  trace.flatMap StdioEvent.readByteOf
+
+/-- All bytes written via `StdioEvent.writeByte` along `trace`. -/
+@[expose]
+public def StdioEvent.outputBytes (trace : List Event) : List UInt8 :=
+  trace.flatMap StdioEvent.writeByteOf
+
+@[simp]
+public theorem StdioEvent.inputBytes_nil : StdioEvent.inputBytes [] = [] :=
+  rfl
+
+@[simp]
+public theorem StdioEvent.inputBytes_cons (e : Event) (t : List Event) :
+    StdioEvent.inputBytes (e :: t) = StdioEvent.readByteOf e ++ StdioEvent.inputBytes t :=
+  rfl
+
+@[simp]
+public theorem StdioEvent.inputBytes_append (a b : List Event) :
+    StdioEvent.inputBytes (a ++ b) = StdioEvent.inputBytes a ++ StdioEvent.inputBytes b := by
+  simp [StdioEvent.inputBytes]
+
+@[simp]
+public theorem StdioEvent.outputBytes_nil : StdioEvent.outputBytes [] = [] :=
+  rfl
+
+@[simp]
+public theorem StdioEvent.outputBytes_cons (e : Event) (t : List Event) :
+    StdioEvent.outputBytes (e :: t) = StdioEvent.writeByteOf e ++ StdioEvent.outputBytes t :=
+  rfl
+
+@[simp]
+public theorem StdioEvent.outputBytes_append (a b : List Event) :
+    StdioEvent.outputBytes (a ++ b) = StdioEvent.outputBytes a ++ StdioEvent.outputBytes b := by
+  simp [StdioEvent.outputBytes]
+
+/-- A `mp_getbyte` event with a 1-word or 2-word `fd` projects to `StdioEvent.readByte`. -/
+public theorem StdioEvent.ofEvent_getByte {e : Event} {fd : UInt64}
+    (hname : e.call.name = .cfn "mp_getbyte")
+    (hargs : e.call.args = [fd.toNat] ∨ e.call.args = [fd.toNat, 0]) :
+    StdioEvent.ofEvent e =
+      some (.readByte fd
+        (if e.answer.result % 2 ^ 64 < 256 then some (e.answer.result % 2 ^ 64).toUInt8
+        else none)) := by
+  rcases hargs with h | h <;>
+    simp [StdioEvent.ofEvent, hname, h, UInt64.ofNat_toNat]
+
+/-- A `mp_putbyte` event with 64-bit or 32-bit `(fd, b)` arguments projects to
+`StdioEvent.writeByte`. -/
+public theorem StdioEvent.ofEvent_putByte {e : Event} {fd : UInt64} {b : UInt8}
+    (hname : e.call.name = .cfn "mp_putbyte")
+    (hargs : e.call.args = [fd.toNat, b.toNat] ∨ e.call.args = [fd.toNat, 0, b.toNat, 0]) :
+    StdioEvent.ofEvent e = some (.writeByte fd b) := by
+  have hb : (UInt64.ofNat b.toNat).toUInt8 = b := by simp
+  rcases hargs with h | h <;>
+    simp [StdioEvent.ofEvent, hname, h, UInt64.ofNat_toNat, hb]
+
+/-- A `mp_flush` event with a 1-word or 2-word `fd` projects to `StdioEvent.flush`. -/
+public theorem StdioEvent.ofEvent_flush {e : Event} {fd : UInt64}
+    (hname : e.call.name = .cfn "mp_flush")
+    (hargs : e.call.args = [fd.toNat] ∨ e.call.args = [fd.toNat, 0]) :
+    StdioEvent.ofEvent e = some (.flush fd) := by
+  rcases hargs with h | h <;>
+    simp [StdioEvent.ofEvent, hname, h, UInt64.ofNat_toNat]
+
+/-- An `exit` (`syscall 60`) event with a 1-word or 2-word `status` projects to
+`StdioEvent.exit`. -/
+public theorem StdioEvent.ofEvent_exit {e : Event} {status : UInt64}
+    (hname : e.call.name = .syscall 60)
+    (hargs : e.call.args = [status.toNat] ∨ e.call.args = [status.toNat, 0]) :
+    StdioEvent.ofEvent e = some (.exit status) := by
+  rcases hargs with h | h <;>
+    simp [StdioEvent.ofEvent, hname, h, UInt64.ofNat_toNat]
+
+open Link Sim in
+/-- Bridge a `ReactorTraces` invariant and a `Trace.Gives` refinement to every prefix trace of
+a compiled machine via `Link.Headline.Holds.prefixTraces_of_invariant`. -/
+public theorem Reactor.prefixInvariant {toolchain : Toolchain} {meaning : Oracle → Core.Env}
+    {entry : ProgramEntry} {specs : ProgramSpecs} {oracle : Oracle}
+    {sourceStart : Link.Reactor.State} {machine : Semantics} {start : machine.State}
+    {stackPointer : machine.State → Nat} {stackTop : Nat} {stackBound stepBound : Option Nat}
+    {R : Type} [Data R] {init step : Effect.ReactorContract R} {assumed : Event → Prop}
+    {inv : R → World → Prop} {P : List Event → Prop}
+    (holds :
+      Headline.Holds (Link.Reactor.semantics toolchain.exits (meaning oracle) entry)
+        machine sourceStart start stackPointer stackTop stackBound stepBound)
+    (obligations : SourceObligations toolchain meaning entry specs)
+    (contracts :
+      specs.contracts entry.init = (init.spec entry.reactorSig).contract ∧
+        specs.contracts entry.step = (step.spec entry.reactorSig).contract)
+    (meets : OracleMeets oracle assumed)
+    (starts : Link.Reactor.start toolchain.width entry = some sourceStart)
+    (traces : Effect.ReactorTraces init step assumed inv)
+    (gives : Trace.Gives inv P) :
+    ∀ trace, machine.PrefixTraces start trace → P trace :=
+  holds.prefixTraces_of_invariant obligations
+    (TraceObligations.ofReactor traces gives contracts) meets starts
 
 end Millipede.Lib.Io
 
