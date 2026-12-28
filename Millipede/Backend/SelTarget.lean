@@ -488,7 +488,7 @@ public theorem RealisesWithin.mono_need {env : t.Env} {code : List CodePiece} {a
     (realises : t.RealisesWithin env code addr need hiddenResult cost meaning) :
     t.RealisesWithin env code addr need' hiddenResult cost meaning := by
   intro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
-  let hidden' a := hidden a || inRange (sp.toNat + t.retBytes - need') need' a;
+  let hidden' a := hidden a || inRange (sp.toNat + t.retBytes - need') need' a
   have hneed := entryOk.stackRoom.1
   have inside a (w : inRange (sp.toNat + t.retBytes - need) need a = true) :
     inRange (sp.toNat + t.retBytes - need') need' a = true := by
@@ -496,38 +496,23 @@ public theorem RealisesWithin.mono_need {env : t.Env} {code : List CodePiece} {a
   obtain ⟨steps, final, ran, exit, within, bounded⟩ :=
     realises entry sp retAddr args linMem hidden' outcome codeIn
       { entryOk with
-        stackRoom :=
-          ⟨Nat.le_trans more hneed, by
-            have room := entryOk.stackRoom.2;
-            simp only [Memory.writable, List.all_eq_true, List.mem_range] at room ⊢
-            exact fun i lt => by
-              rw [show
-                  sp.toNat + t.retBytes - need + i =
-                    sp.toNat + t.retBytes - need' + (i + (need' - need))
-                  by omega];
-              exact room _ (by omega)⟩ }
-      (by
-        rw [show (fun a => hidden' a || inRange (sp.toNat + t.retBytes - need) need a) = hidden'
-            from
-            funext fun a => by
-              cases e : inRange (sp.toNat + t.retBytes - need) need a; exact Bool.or_false _;
-              simp only [hidden', inside a e, Bool.or_true]]
-        exact view)
+        stackRoom := ⟨Nat.le_trans more hneed, by
+          have room := entryOk.stackRoom.2
+          simp only [Memory.writable, List.all_eq_true, List.mem_range] at room ⊢
+          exact fun i lt => by
+            rw [show sp.toNat + t.retBytes - need + i = sp.toNat + t.retBytes - need' + (i + (need' - need)) by omega]
+            exact room _ (by omega)⟩ }
+      (by rw [show (fun a => hidden' a || inRange (sp.toNat + t.retBytes - need) need a) = hidden' from
+          funext fun a => by cases e : inRange (sp.toNat + t.retBytes - need) need a; exact Bool.or_false _; simp only [hidden', inside a e, Bool.or_true]]; exact view)
       defined holds
-  refine
-    ⟨steps, final, ran,
-      exit.imp_left fun exit =>
-        { exit with
-          mem := fun a out => by
-            rw [exit.mem a (Bool.eq_false_iff.mpr fun h => Bool.false_ne_true (out ▸ inside a h))];
-            simp only [hidden', out, Bool.or_false]
-          readable := fun a r =>
-            let ⟨rd, nh⟩ := exit.readable a r;
-            ⟨rd, (Bool.or_eq_false_iff.mp nh).1⟩ },
-      fun k s le hr =>
-      let ⟨sp', hsp, lo, hi⟩ := within k s le hr;
-      ⟨sp', hsp, Nat.le_trans (Nat.sub_le_sub_left more _) lo, hi⟩,
-      bounded⟩
+  refine ⟨steps, final, ran, exit.imp_left fun exit =>
+    { exit with
+      mem := fun a out => by
+        rw [exit.mem a (Bool.eq_false_iff.mpr fun h => Bool.false_ne_true (out ▸ inside a h))]
+        simp only [hidden', out, Bool.or_false]
+      readable := fun a r => let ⟨rd, nh⟩ := exit.readable a r; ⟨rd, (Bool.or_eq_false_iff.mp nh).1⟩ },
+    fun k s le hr => let ⟨sp', hsp, lo, hi⟩ := within k s le hr; ⟨sp', hsp, Nat.le_trans (Nat.sub_le_sub_left more _) lo, hi⟩,
+    bounded⟩
 
 /-- The address of the data block of a selected function whose stack pointer at entry is `sp`. -/
 @[expose] public def dataAddrAt (frame : Frame t.Reg) (sp : BitVec t.wordBits) : Nat :=
