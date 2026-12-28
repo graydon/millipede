@@ -24,3 +24,4 @@ public import Millipede.Backend.SelEntry
 public import Millipede.Backend.SelStep
 public import Millipede.Backend.SelReturn
 public import Millipede.Backend.SelCompose
+public import Millipede.Backend.FlatLeakage
