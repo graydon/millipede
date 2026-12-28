@@ -1,14 +1,14 @@
 module
 
-public import Millipede.Lib.Io
-public import Millipede.Lib.Args
+public import Millipede.Examples.Ssh.AeadCipher
 public import Millipede.Examples.Ssh.Base64
-public import Millipede.Examples.Ssh.Transport
-public import Millipede.Examples.Ssh.KexAuth
 public import Millipede.Examples.Ssh.Channel
+public import Millipede.Examples.Ssh.KexAuth
 public import Millipede.Examples.Ssh.Keys
 public import Millipede.Examples.Ssh.Sftp
-public import Millipede.Examples.Ssh.AeadCipher
+public import Millipede.Examples.Ssh.Transport
+public import Millipede.Lib.Args
+public import Millipede.Lib.Io
 
 /-!
 # End-to-end SSH-2.0 and SFTP v3 session model and shared wire helpers
@@ -382,6 +382,263 @@ public theorem sshGlobal_oneSpeaker_kex_sftp {phase next1 next2 : SessionPhase}
       · rcases hphase with rfl | rfl | rfl | rfl | rfl | rfl <;> cases pa <;> cases pb <;>
           simp_all [SessionMsg.isData, sshGlobalStep]
       · rfl
+
+/-! ## Level-2 SSH domain events (`SshEvent`) and full two-party coupling (`A5`) -/
+
+/-- Validated relative path for jailed SFTP filesystem operations. This is proof-only data. -/
+public structure RelPath where
+  /-- Raw relative path bytes (NUL-free and `..`-free when validated). -/
+  bytes : List UInt8
+  deriving @[expose] DecidableEq, Repr
+
+/-- Filesystem access mode for SFTP open events. This is proof-only data. -/
+public inductive AccessMode where
+  | readOnly
+  | writeOnly
+  | readWrite
+  | dir
+  deriving @[expose] DecidableEq, Repr
+
+/-- Typed SSH/SFTP wire message decoded through `WireCodec`s. This is proof-only data. -/
+public inductive SshWireMsg where
+  | banner (b : BannerSpec)
+  | kexInit (k : Spec.KexInitSpec)
+  | kexReply (r : Spec.KexReplySpec)
+  | sftp (p : SftpPacket)
+  deriving @[expose] DecidableEq
+
+/-- Decode a wire byte buffer into a typed `SshWireMsg` using the SSH `WireCodec`s. -/
+@[expose]
+public def SshWireMsg.decode (bs : List UInt8) : Option SshWireMsg :=
+  match bannerCodec.parse bs with
+  | some (b, []) => some (.banner b)
+  | _ =>
+    match Spec.kexInitCodec.parse bs with
+    | some (k, []) => some (.kexInit k)
+    | _ =>
+      match Spec.kexReplyCodec.parse bs with
+      | some (r, []) => some (.kexReply r)
+      | _ =>
+        match sftpCodec.parse bs with
+        | some (p, []) => some (.sftp p)
+        | _ => none
+
+/-- Level-2 domain event projected from a raw extern `Event`. This is proof-only data. -/
+public inductive SshEvent where
+  | netSend (msg : Option SshWireMsg)
+  | netRecv (msg : Option SshWireMsg)
+  | fsOpenBeneath (dirFd : UInt64) (path : RelPath) (mode : AccessMode)
+  | fsOpen (path : List UInt8) (mode : AccessMode)
+  | fsRead (fd : UInt64) (bytes : List UInt8)
+  | fsWrite (fd : UInt64) (bytes : List UInt8)
+  | fsStat (path : RelPath)
+  | fsMutate (op : String) (path : RelPath)
+  | ptySpawn (cmd : List UInt8)
+  | other (e : Event)
+  deriving @[expose] DecidableEq
+
+/-- Project a raw extern `Event` into a domain-level `SshEvent`. -/
+@[expose]
+public def SshEvent.ofEvent (e : Event) : SshEvent :=
+  let decodeFirstU64 : List Nat → UInt64
+    | w :: _ => UInt64.ofNat w
+    | [] => 0
+  let accessModeOfFlags (modeFlags : Nat) : AccessMode :=
+    if modeFlags % 4 = 0 then .readOnly
+    else if modeFlags % 4 = 1 then .writeOnly
+    else .readWrite
+  match e.call.name with
+  | .syscall 1 => .netSend (SshWireMsg.decode e.call.bytesIn)
+  | .syscall 0 => .netRecv (SshWireMsg.decode e.answer.bytesOut)
+  | .cfn "mp_send" => .netSend (SshWireMsg.decode e.call.bytesIn)
+  | .cfn "mp_recvfrom" => .netRecv (SshWireMsg.decode e.answer.bytesOut)
+  | .cfn "mp_open_beneath" =>
+    .fsOpenBeneath (decodeFirstU64 e.call.args) ⟨e.call.bytesIn⟩
+      (accessModeOfFlags (e.call.args.getD 1 0))
+  | .cfn "mp_open" =>
+    .fsOpen e.call.bytesIn (accessModeOfFlags (e.call.args.getD 1 0))
+  | .cfn "mp_pread" => .fsRead (decodeFirstU64 e.call.args) e.answer.bytesOut
+  | .cfn "mp_getdents64" => .fsRead (decodeFirstU64 e.call.args) e.answer.bytesOut
+  | .cfn "mp_pwrite" => .fsWrite (decodeFirstU64 e.call.args) e.call.bytesIn
+  | .cfn "mp_lstat_path" => .fsStat ⟨e.call.bytesIn⟩
+  | .cfn "mp_mkdirat" => .fsMutate "mkdirat" ⟨e.call.bytesIn⟩
+  | .cfn "mp_unlinkat" => .fsMutate "unlinkat" ⟨e.call.bytesIn⟩
+  | .cfn "mp_renameat" => .fsMutate "renameat" ⟨e.call.bytesIn⟩
+  | .cfn "mp_exec_pty" => .ptySpawn e.call.bytesIn
+  | _ => .other e
+
+/-- Whether a Level-2 `SshEvent` is free of filesystem and PTY-spawn side effects. -/
+@[expose]
+public def SshEvent.isPreAuthFsSafe : SshEvent → Bool
+  | .fsOpenBeneath _ _ _ | .fsOpen _ _ | .fsRead _ _ | .fsWrite _ _
+  | .fsStat _ | .fsMutate _ _ => false
+  | _ => true
+
+/-- Turn-separated phases of the full SSH-2.0 + SFTP v3 global protocol (`sshGlobalFull`). -/
+public inductive SshFullPhase where
+  | init
+  | bannerExchanged
+  | kexInit
+  | kexWaitReply
+  | kexDone
+  | newKeys
+  | serviceWaitAccept
+  | userAuth
+  | userAuthWaitReply
+  | authenticated
+  | channelWaitConfirm
+  | channelOpen
+  | channelWaitSuccess
+  | sftpReady
+  | sftpWaitVersion
+  | sftpOpen
+  | sftpWaitHandle
+  | sftpWaitData
+  | sftpWaitAttrs
+  | sftpWaitName
+  | sftpWaitStatus
+  | closed
+  deriving @[expose] DecidableEq, Repr
+
+/-- The unique speaker direction for data messages in each `SshFullPhase`. -/
+@[expose]
+public def SshFullPhase.speakerDir : SshFullPhase → Dir
+  | .init | .kexWaitReply | .serviceWaitAccept | .userAuthWaitReply
+  | .channelWaitConfirm | .channelWaitSuccess | .sftpWaitVersion
+  | .sftpWaitHandle | .sftpWaitData | .sftpWaitAttrs | .sftpWaitName
+  | .sftpWaitStatus => .toClient
+  | _ => .toServer
+
+/-- Turn-based global transition function for `sshGlobalFull` covering banner, KEX, service,
+user-auth (with retries), channel setup, and full SFTP v3 request/response pairs. -/
+@[expose]
+public def sshGlobalFullStep (phase : SshFullPhase) (m : Msg SessionMsg) : Option SshFullPhase :=
+  if m.payload = .close then some .closed
+  else match phase with
+  | .init =>
+    if m.dir = .toClient ∧ m.payload = .banner then some .bannerExchanged else none
+  | .bannerExchanged =>
+    if m.dir = .toServer ∧ m.payload = .packet 20 then some .kexInit else none
+  | .kexInit =>
+    match m.dir, m.payload with
+    | .toServer, .packet k => if 30 ≤ k.toNat ∧ k.toNat ≤ 49 then some .kexWaitReply else none
+    | _, _ => none
+  | .kexWaitReply =>
+    if m.dir = .toClient ∧ m.payload = .packet 31 then some .kexDone else none
+  | .kexDone =>
+    if m.dir = .toServer ∧ m.payload = .packet 21 then some .newKeys else none
+  | .newKeys =>
+    if m.dir = .toServer ∧ m.payload = .packet 5 then some .serviceWaitAccept else none
+  | .serviceWaitAccept =>
+    if m.dir = .toClient ∧ m.payload = .packet 6 then some .userAuth else none
+  | .userAuth =>
+    if m.dir = .toServer ∧ m.payload = .packet 50 then some .userAuthWaitReply else none
+  | .userAuthWaitReply =>
+    if m.dir = .toClient ∧ m.payload = .packet 51 then some .userAuth
+    else if m.dir = .toClient ∧ m.payload = .packet 52 then some .authenticated
+    else none
+  | .authenticated =>
+    if m.dir = .toServer ∧ m.payload = .packet 90 then some .channelWaitConfirm else none
+  | .channelWaitConfirm =>
+    if m.dir = .toClient ∧ m.payload = .packet 91 then some .channelOpen else none
+  | .channelOpen =>
+    if m.dir = .toServer ∧ m.payload = .packet 98 then some .channelWaitSuccess else none
+  | .channelWaitSuccess =>
+    if m.dir = .toClient ∧ m.payload = .packet 99 then some .sftpReady else none
+  | .sftpReady =>
+    if m.dir = .toServer ∧ m.payload = .sftp 1 then some .sftpWaitVersion else none
+  | .sftpWaitVersion =>
+    if m.dir = .toClient ∧ m.payload = .sftp 2 then some .sftpOpen else none
+  | .sftpOpen =>
+    if m.dir = .toServer ∧ (m.payload = .sftp 3 ∨ m.payload = .sftp 11) then some .sftpWaitHandle
+    else if m.dir = .toServer ∧ m.payload = .sftp 5 then some .sftpWaitData
+    else if m.dir = .toServer ∧ m.payload = .sftp 8 then some .sftpWaitAttrs
+    else if m.dir = .toServer ∧ (m.payload = .sftp 12 ∨ m.payload = .sftp 16) then some .sftpWaitName
+    else if m.dir = .toServer ∧ (m.payload = .sftp 4 ∨ m.payload = .sftp 6) then some .sftpWaitStatus
+    else if m.dir = .toServer ∧ m.payload = .packet 97 then some .closed
+    else none
+  | .sftpWaitHandle =>
+    if m.dir = .toClient ∧ (m.payload = .sftp 102 ∨ m.payload = .sftp 101) then some .sftpOpen
+    else none
+  | .sftpWaitData =>
+    if m.dir = .toClient ∧ (m.payload = .sftp 103 ∨ m.payload = .sftp 101) then some .sftpOpen
+    else none
+  | .sftpWaitAttrs =>
+    if m.dir = .toClient ∧ (m.payload = .sftp 105 ∨ m.payload = .sftp 101) then some .sftpOpen
+    else none
+  | .sftpWaitName =>
+    if m.dir = .toClient ∧ (m.payload = .sftp 104 ∨ m.payload = .sftp 101) then some .sftpOpen
+    else none
+  | .sftpWaitStatus =>
+    if m.dir = .toClient ∧ m.payload = .sftp 101 then some .sftpOpen
+    else none
+  | .closed => none
+
+/-- Full two-party global monitor for the SSH-2.0 + SFTP v3 session. -/
+@[expose]
+public def sshGlobalFull : Trace.Monitor SshFullPhase (Msg SessionMsg) :=
+  ⟨.init, sshGlobalFullStep⟩
+
+private theorem sshGlobalFullStep_dir {phase next : SshFullPhase} {m : Msg SessionMsg}
+    (hd : m.payload.isData = true) (h : sshGlobalFullStep phase m = some next) :
+    m.dir = phase.speakerDir := by
+  have hnc : m.payload ≠ .close := fun hc => by simp [hc, SessionMsg.isData] at hd
+  unfold sshGlobalFullStep at h
+  simp only [hnc, ↓reduceIte] at h
+  cases phase <;> simp only [SshFullPhase.speakerDir] <;>
+    try (split at h <;> simp_all)
+  · rcases m with ⟨d, p⟩; cases d <;> cases p <;> simp_all
+  · split at h
+    · simp_all
+    · split at h <;> simp_all
+  · split at h
+    · simp_all
+    · split at h
+      · simp_all
+      · split at h
+        · simp_all
+        · split at h
+          · simp_all
+          · split at h
+            · simp_all
+            · split at h <;> simp_all
+
+/-- In every state of `sshGlobalFull`, at most one party may send wire data. -/
+public theorem sshGlobalFull_oneSpeaker : sshGlobalFull.OneSpeaker SessionMsg.isData := by
+  intro phase a b _ _ ha hb h1 h2
+  rw [sshGlobalFullStep_dir ha h1, sshGlobalFullStep_dir hb h2]
+
+/-- After `.close`, `sshGlobalFull` stays `.closed` and accepts no wire data. -/
+public theorem sshGlobalFull_endsFinal :
+    sshGlobalFull.EndsFinal SessionMsg.isData (· = .closed) where
+  enters _ m _ hnd hstep := by
+    have hc : m.payload = .close := by
+      cases hp : m.payload <;> simp_all [SessionMsg.isData]
+    simp [sshGlobalFull, sshGlobalFullStep, hc] at hstep
+    exact hstep.symm
+  stays state m next hended hstep := by
+    subst hended
+    by_cases hc : m.payload = .close
+    · simp [sshGlobalFull, sshGlobalFullStep, hc] at hstep
+      exact ⟨hstep.symm, by simp [hc, SessionMsg.isData]⟩
+    · simp [sshGlobalFull, sshGlobalFullStep, hc] at hstep
+
+/-- Full two-party coupling theorem for `sshGlobalFull`: any server and client traces conforming
+to their `Monitor.project` views over an in-order channel merge into a global transcript accepted
+by `sshGlobalFull`. -/
+public theorem sshGlobalFull_coupled (port : Event → Option (List (Port SessionMsg)))
+    {server client : List Event}
+    (conforms :
+      (sshGlobalFull.project port .server).Accepts server ∧
+        (sshGlobalFull.project port .client).Accepts client)
+    (inOrder :
+      InOrder (Monitor.dataOf SessionMsg.isData (Monitor.view port .server server))
+        (Monitor.dataOf SessionMsg.isData (Monitor.view port .client client))) :
+    ∃ merged,
+      Merges merged (Monitor.dataOf SessionMsg.isData (Monitor.view port .server server))
+          (Monitor.dataOf SessionMsg.isData (Monitor.view port .client client)) ∧
+        sshGlobalFull.Accepts merged :=
+  Monitor.project_coupled sshGlobalFull_oneSpeaker sshGlobalFull_endsFinal conforms inOrder
 
 /-! ## Shared executable wire and protocol helpers -/
 

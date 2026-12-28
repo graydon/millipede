@@ -1,7 +1,7 @@
 module
 
-public import Millipede.Examples.Ssh.Session
 public import Millipede.Examples.Ssh.Crypto
+public import Millipede.Examples.Ssh.Session
 public import Millipede.Examples.Ssh.UserAuthCrypto
 
 /-!
@@ -290,8 +290,86 @@ public structure ServerRoot where
 
 mp guard ServerRoot
 
+/-- Level-1 abstract protocol model of `ServerRoot`, isolating protocol state from
+concrete scratch-buffer layouts. This is proof-only data. -/
+public structure SshServerModel where
+  phase : SessionPhase
+  closed : Bool
+  failed : Bool
+  transportState : TransportState
+  cipherActive : Bool
+  cipherEpoch : UInt64
+  seqSend : UInt64
+  seqRecv : UInt64
+  auth : UserAuthState
+  chan : Sftp.Channel
+  ptyOpen : Bool
+  rootLen : Nat
+  keysLoaded : Bool
+  vc : List UInt8
+  vs : List UInt8
+  ic : List UInt8
+  is : List UInt8
+  sessionId : List UInt8
+  hostPk : List UInt8
+  expectedUserPk : List UInt8
+
+/-- Project concrete `ServerRoot` onto its abstract `SshServerModel`. -/
+@[expose]
+public def ServerRoot.model (r : ServerRoot) : SshServerModel :=
+  { phase := r.phase
+    closed := r.closed
+    failed := r.failed
+    transportState := r.transport.state
+    cipherActive := r.cipher.active
+    cipherEpoch := r.cipher.epoch
+    seqSend := r.cipher.sendSeq
+    seqRecv := r.cipher.recvSeq
+    auth := r.auth
+    chan := r.chan
+    ptyOpen := r.pty.ptyOpen
+    rootLen := r.cfg.rootLen.toNat
+    keysLoaded := r.cfg.keysLoaded
+    vc := r.tr.vcBuf.toList.take r.tr.vcLen
+    vs := r.tr.vsBuf.toList.take r.tr.vsLen
+    ic := r.tr.icBuf.toList.take r.tr.icLen
+    is := r.tr.isBuf.toList.take r.tr.isLen
+    sessionId := r.tr.sessionId.toList
+    hostPk := r.cfg.hostPk.toList
+    expectedUserPk := r.cfg.expectedUserPk.toList }
+
+/-- Concrete buffer-length well-formedness on `ServerRoot`. -/
+public abbrev ServerRoot.BufWf (r : ServerRoot) : Prop :=
+  r.cfg.rootLen ≤ 255 ∧
+  r.tr.vcLen ≤ 64 ∧
+  r.tr.vsLen ≤ 64 ∧
+  r.tr.icLen ≤ 300 ∧
+  r.tr.isLen ≤ 300 ∧
+  r.pty.ptyCmdLen ≤ 256
+
+/-- Protocol-level invariant on the abstract `SshServerModel` (independent of concrete buffer
+layouts), including `A2` session-bound Ed25519 user-authentication binding. -/
+public abbrev SshServerModel.Inv (m : SshServerModel) : Prop :=
+  Spec.UserAuthWf m.auth ∧
+  0 < m.auth.maxAttempts ∧
+  Sftp.Channel.Wf m.chan ∧
+  (m.ptyOpen = true → m.phase = .shellActive) ∧
+  (m.phase = .init → m.transportState = .init ∧ m.cipherActive = false) ∧
+  (m.phase = .bannerExchanged → m.transportState = .bannerSent ∧ m.cipherActive = false) ∧
+  (m.phase = .userAuth → m.transportState = .userAuth ∧ m.cipherActive = true) ∧
+  (m.phase.rank < SessionPhase.authenticated.rank → m.auth.phase ≠ .succeeded) ∧
+  (m.phase.rank ≥ SessionPhase.authenticated.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+    m.auth.phase = .succeeded ∧ m.transportState = .connected ∧ m.cipherActive = true ∧
+    ∃ (user service pkBlob sig64 : List UInt8),
+      user.length ≤ 64 ∧ service.length ≤ 64 ∧ pkBlob.length ≤ 128 ∧ sig64.length = 64 ∧
+      Ed25519.edVerifySpec m.expectedUserPk
+        (userAuthSignDataSpec m.sessionId user service pkBlob) sig64 = true) ∧
+  (m.phase = .channelOpen → m.chan.phase.toNat = 1) ∧
+  (m.phase.rank ≥ SessionPhase.sftpReady.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+    m.chan.phase.toNat ≥ 2)
+
 /-- Coupled invariant relating `ServerRoot.phase` to `transport.state`, `auth.phase`, `chan`,
-transcript lengths, PTY confinement, and AEAD cipher activation. -/
+transcript lengths, PTY confinement, AEAD cipher activation, and `A2` Ed25519 user-auth binding. -/
 public abbrev ServerRoot.Inv (r : ServerRoot) : Prop :=
   Spec.UserAuthWf r.auth ∧
   0 < r.auth.maxAttempts ∧
@@ -310,7 +388,29 @@ public abbrev ServerRoot.Inv (r : ServerRoot) : Prop :=
     r.auth.phase = .succeeded ∧ r.transport.state = .connected ∧ r.cipher.active = true) ∧
   (r.phase = .channelOpen → r.chan.phase.toNat = 1) ∧
   (r.phase.rank ≥ SessionPhase.sftpReady.rank ∧ r.phase ≠ .rejected ∧ r.phase ≠ .closed →
-    r.chan.phase.toNat ≥ 2)
+    r.chan.phase.toNat ≥ 2) ∧
+  (r.phase.rank < SessionPhase.authenticated.rank → r.auth.phase ≠ .succeeded) ∧
+  (r.phase.rank ≥ SessionPhase.authenticated.rank ∧ r.phase ≠ .rejected ∧ r.phase ≠ .closed →
+    ∃ (user service pkBlob sig64 : List UInt8),
+      user.length ≤ 64 ∧ service.length ≤ 64 ∧ pkBlob.length ≤ 128 ∧ sig64.length = 64 ∧
+      Ed25519.edVerifySpec r.cfg.expectedUserPk.toList
+        (userAuthSignDataSpec r.tr.sessionId.toList user service pkBlob) sig64 = true)
+
+/-- `ServerRoot.Inv` factors cleanly into the abstract `SshServerModel.Inv` and concrete
+`ServerRoot.BufWf`. -/
+public theorem ServerRoot.Inv_iff_model (r : ServerRoot) :
+    ServerRoot.Inv r ↔ r.model.Inv ∧ r.BufWf := by
+  constructor
+  · intro h
+    rcases h with ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18⟩
+    refine ⟨⟨h1, h2, h3, h10, h11, h12, h13, h17, fun hp => ?_, h15, h16⟩,
+      ⟨h4, h5, h6, h7, h8, h9⟩⟩
+    obtain ⟨ha, hb, hc⟩ := h14 hp
+    exact ⟨ha, hb, hc, h18 hp⟩
+  · rintro ⟨⟨h1, h2, h3, h10, h11, h12, h13, h17, h14, h15, h16⟩, ⟨h4, h5, h6, h7, h8, h9⟩⟩
+    exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13,
+      fun hp => ⟨(h14 hp).1, (h14 hp).2.1, (h14 hp).2.2.1⟩,
+      h15, h16, h17, fun hp => (h14 hp).2.2.2⟩
 
 /- Zeroize a 32-byte `Secret UInt8` buffer. -/
 public mp def zeroizeSec32 (buf : &mut Arr (Secret UInt8) 32) : Unit := do
@@ -716,7 +816,13 @@ public mp def serverStageAuth (outFd : UInt64) (io : &mut IoStream) (tr : &mut T
   tr.state = .userAuth ∧ Spec.UserAuthWf auth ∧ 0 < auth.maxAttempts ensures
   Spec.UserAuthWf auth' ∧ auth'.maxAttempts = auth.maxAttempts ∧ cs'.active = cs.active ∧
     Trace.Always PreAuthFsSafe events ∧
-    (result = ok () → auth'.phase = .succeeded ∧ tr'.state = .connected) : Result Unit Unit := do
+    (result = ok () → auth'.phase = .succeeded ∧ tr'.state = .connected ∧
+      (auth.phase ≠ .succeeded →
+        ∃ (user service pkBlob sig64 : List UInt8),
+          user.length ≤ 64 ∧ service.length ≤ 64 ∧ pkBlob.length ≤ 128 ∧ sig64.length = 64 ∧
+          Ed25519.edVerifySpec expectedUserPk.toList
+            (userAuthSignDataSpec sessionId.toList user service pkBlob) sig64 = true)) :
+  Result Unit Unit := do
   let n := try? serverRecvPkt (&mut io) (&mut cs) (&ck) (&mut ptSec)
   if n < 1 || n > sessionPayloadMax then
     return err ()
@@ -957,15 +1063,53 @@ public mp def sftpSendLarge (outFd : UInt64) (io : &mut IoStream) (cs : &mut Cip
     return err ()
   return serverSendPkt outFd (&kexOutBuf[0...<dl]) (&mut io) (&mut cs) (&ck) (&mut ptSec)
 
+private theorem u64_land_ffff_lt (x : UInt64) : (x &&& 0xFFFFFFFF).toNat < 2 ^ 32 := by
+  have h : (x &&& 0xFFFFFFFF).toNat = x.toNat &&& (2 ^ 32 - 1) := by rfl
+  rw [h, Nat.and_two_pow_sub_one_eq_mod]
+  exact Nat.mod_lt _ (by decide)
+
+private theorem land_ffff_mod (n : Nat) : n &&& 4294967295 = n % 4294967296 &&& 4294967295 := by
+  rw [show (4294967295 : Nat) = 2 ^ 32 - 1 from rfl,
+    Nat.and_two_pow_sub_one_eq_mod, Nat.and_two_pow_sub_one_eq_mod,
+    show (4294967296 : Nat) = 2 ^ 32 from rfl, Nat.mod_mod]
+
 /- Encode an SFTP `FXP_STATUS` reply into `sftpOutBuf`. -/
+set_option mp.autoProve false in
 public mp def encodeSftpStatusBuf2 (sftpOutBuf : &mut Arr UInt8 1024) (reqId : UInt32) (code : UInt64)
-  ensures result ≤ 1024 : usize := do
+  ensures result ≤ 1024 ∧
+    sftpOutBuf'.toList.take result =
+      Sftp.encodeSftp (.status (UInt32.ofNat reqId) (UInt32.ofNat (code &&& 0xFFFFFFFF)) [] []) :
+  usize := do
   let mut w := sftpOutBuf.writer
-  Codec.writeBE4 (&mut w) 9
+  Codec.writeBE4 (&mut w) 17
   Codec.writeU8 (&mut w) fxpStatus
   Codec.writeBE4 (&mut w) reqId.toUInt64
   Codec.writeBE4 (&mut w) (code &&& 0xFFFFFFFF)
+  Codec.writeBE4 (&mut w) 0
+  Codec.writeBE4 (&mut w) 0
   return w.pos
+
+mp prove encodeSftpStatusBuf2 by
+  mp_vcgen
+  all_goals try have := u64_land_ffff_lt code
+  all_goals try simp only [encodeSftpStatusBuf2.Pre, encodeSftpStatusBuf2.Post,
+    Codec.writeBE4.Pre, Codec.writeBE4.Post, Codec.writeU8.Pre, Codec.writeU8.Post,
+    Window.pos, Window.end, Slice.len, Slice.toList_ofVector, Vector.length_toList,
+    Nat.sub_zero, Nat.zero_add, sizeMax, and_self, ↓reduceIte] at *
+  all_goals try omega
+  all_goals try grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
+  · have hpos := Window.inside ‹Window 0 1024›
+    refine ⟨by omega, ?_⟩
+    rcases h_writeBE4 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeU8 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeBE4_2 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeBE4_3 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeBE4_4 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeBE4_5 with ⟨⟨_, _, _⟩, _⟩
+    simp only [written, Sftp.encodeSftp, Sftp.encodeSftpBody, Sftp.encodeSshBytes,
+      Sftp.fxpStatus, Parser.fmtLengthPrefixed, Parser.fmtU8] at *
+    have hlt : (code &&& 0xFFFFFFFF).toNat < 2 ^ 32 := by omega
+    simp_all [UInt32.toNat_toUInt64, land_ffff_mod, List.append_assoc]
 
 /- Send an SFTP `FXP_STATUS` reply with status `code`. -/
 public mp def sftpReplyStatus (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
@@ -1021,8 +1165,11 @@ public mp def sftpReplyAttrs (outFd : UInt64) (io : &mut IoStream) (cs : &mut Ci
     (&sftpOutBuf[0...<sLen]) (&mut kexOutBuf)
 
 /- Encode an SFTP `FXP_HANDLE` reply into `sftpOutBuf`. -/
+set_option mp.autoProve false in
 public mp def encodeSftpHandleBuf2 (sftpOutBuf : &mut Arr UInt8 1024) (reqId slot : UInt32)
-  ensures result ≤ 1024 : usize := do
+  ensures result ≤ 1024 ∧
+    sftpOutBuf'.toList.take result =
+      Sftp.encodeSftp (.handle (UInt32.ofNat reqId) (Parser.fmtBE 4 slot)) : usize := do
   let mut w := sftpOutBuf.writer
   Codec.writeBE4 (&mut w) 13
   Codec.writeU8 (&mut w) fxpHandle
@@ -1030,6 +1177,26 @@ public mp def encodeSftpHandleBuf2 (sftpOutBuf : &mut Arr UInt8 1024) (reqId slo
   Codec.writeBE4 (&mut w) 4
   Codec.writeBE4 (&mut w) slot.toUInt64
   return w.pos
+
+mp prove encodeSftpHandleBuf2 by
+  mp_vcgen
+  all_goals try simp only [encodeSftpHandleBuf2.Pre, encodeSftpHandleBuf2.Post,
+    Codec.writeBE4.Pre, Codec.writeBE4.Post, Codec.writeU8.Pre, Codec.writeU8.Post,
+    Window.pos, Window.end, Slice.len, Slice.toList_ofVector, Vector.length_toList,
+    Scalar.toNat_usize, Scalar.bound_usize, Nat.sub_zero, Nat.zero_add, sizeMax,
+    and_self, ↓reduceIte] at *
+  all_goals try omega
+  all_goals try grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
+  · have hpos := Window.inside ‹Window 0 1024›
+    refine ⟨by omega, ?_⟩
+    rcases h_writeBE4 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeU8 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeBE4_2 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeBE4_3 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeBE4_4 with ⟨⟨_, _, _⟩, _⟩
+    simp only [written, Sftp.encodeSftp, Sftp.encodeSftpBody, Sftp.encodeSshBytes,
+      Sftp.fxpHandle, Parser.fmtLengthPrefixed, Parser.fmtU8] at *
+    simp_all [UInt32.toNat_toUInt64, List.append_assoc]
 
 /- Send an SFTP `FXP_HANDLE` reply for 4-byte handle `slot`. -/
 public mp def sftpReplyHandle (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
@@ -1044,14 +1211,41 @@ public mp def sftpReplyHandle (outFd : UInt64) (io : &mut IoStream) (cs : &mut C
     (&sftpOutBuf[0...<sLen]) (&mut kexOutBuf)
 
 /- Encode an SFTP `FXP_DATA` reply into `sftpOutBuf`. -/
+set_option mp.autoProve false in
 public mp def encodeSftpDataBuf (sftpOutBuf : &mut Arr UInt8 1024) (reqId : UInt32)
-  (dataBuf : &[UInt8]) requires dataBuf.len ≤ 512 ensures result ≤ 1024 : usize := do
+  (dataBuf : &[UInt8]) requires dataBuf.len ≤ 512 ensures result ≤ 1024 ∧
+    sftpOutBuf'.toList.take result =
+      Sftp.encodeSftp (.data (UInt32.ofNat reqId) dataBuf.toList) : usize := do
   let mut w := sftpOutBuf.writer
   Codec.writeBE4 (&mut w) (9 + dataBuf.len).toUInt64
   Codec.writeU8 (&mut w) fxpData
   Codec.writeBE4 (&mut w) reqId.toUInt64
   Codec.writeLengthPrefixed (&mut w) dataBuf
   return w.pos
+
+mp prove encodeSftpDataBuf by
+  mp_vcgen
+  all_goals try have := dataBuf.bounded
+  all_goals try simp only [encodeSftpDataBuf.Pre, encodeSftpDataBuf.Post,
+    Codec.writeBE4.Pre, Codec.writeBE4.Post, Codec.writeU8.Pre, Codec.writeU8.Post,
+    Codec.writeLengthPrefixed.Pre, Codec.writeLengthPrefixed.Post,
+    Window.pos, Window.end, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
+    Vector.length_toList, Scalar.toNat_usize, Scalar.bound_usize,
+    Nat.sub_zero, Nat.zero_add, sizeMax, and_self, ↓reduceIte] at *
+  all_goals try omega
+  all_goals try grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
+  · have hpos := Window.inside ‹Window 0 1024›
+    refine ⟨by omega, ?_⟩
+    rcases h_writeBE4 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeU8 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeBE4_2 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeLengthPrefixed with ⟨⟨_, _, _⟩, _⟩
+    simp only [written, Sftp.encodeSftp, Sftp.encodeSftpBody, Sftp.encodeSshBytes,
+      Sftp.fxpData, Parser.fmtLengthPrefixed, Parser.fmtU8] at *
+    have hmod : (9 + dataBuf.toList.length) % 18446744073709551616 = 9 + dataBuf.toList.length :=
+      Nat.mod_eq_of_lt (by omega)
+    simp_all [UInt32.toNat_toUInt64, List.append_assoc]
+    exact congrArg (Parser.fmtBE 4) (by omega)
 
 /- Send an SFTP `FXP_DATA` reply with `n` bytes from `dataBuf`. -/
 public mp def sftpReplyData (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
@@ -1148,8 +1342,11 @@ public mp def encodeSftpReaddirName (sftpOutBuf : &mut Arr UInt8 1024) (reqId : 
   return total
 
 /- Encode SFTP `FXP_NAME` reply for `FXP_REALPATH` `"."`. -/
+set_option mp.autoProve false in
 public mp def encodeSftpRealpathName (sftpOutBuf : &mut Arr UInt8 1024) (reqId : UInt32)
-  ensures result ≤ 1024 : usize := do
+  ensures result ≤ 1024 ∧
+    sftpOutBuf'.toList.take result =
+      Sftp.encodeSftp (.name (UInt32.ofNat reqId) [⟨[46], [46], {}⟩]) : usize := do
   let mut w := sftpOutBuf.writer
   Codec.writeBE4 (&mut w) 23
   Codec.writeU8 (&mut w) fxpName
@@ -1159,6 +1356,29 @@ public mp def encodeSftpRealpathName (sftpOutBuf : &mut Arr UInt8 1024) (reqId :
   Codec.writeLengthPrefixed (&mut w) (&".")
   Codec.writeBE4 (&mut w) 0
   return w.pos
+
+mp prove encodeSftpRealpathName by
+  mp_vcgen
+  all_goals try simp only [encodeSftpRealpathName.Pre, encodeSftpRealpathName.Post,
+    Codec.writeBE4.Pre, Codec.writeBE4.Post, Codec.writeU8.Pre, Codec.writeU8.Post,
+    Codec.writeLengthPrefixed.Pre, Codec.writeLengthPrefixed.Post,
+    Window.pos, Window.end, Slice.len, Slice.toList_ofVector, Vector.length_toList,
+    Nat.sub_zero, Nat.zero_add, sizeMax, and_self, ↓reduceIte] at *
+  all_goals try omega
+  all_goals try grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]
+  · have hpos := Window.inside ‹Window 0 1024›
+    refine ⟨by omega, ?_⟩
+    rcases h_writeBE4 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeU8 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeBE4_2 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeBE4_3 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeLengthPrefixed with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeLengthPrefixed_2 with ⟨⟨_, _, _⟩, _⟩
+    rcases h_writeBE4_4 with ⟨⟨_, _, _⟩, _⟩
+    simp only [written, Sftp.encodeSftp, Sftp.encodeSftpBody, Sftp.encodeEntries,
+      Sftp.encodeSshBytes, Sftp.encodeAttrs, Sftp.FileAttrs.flags, Sftp.flagsOf, Sftp.encOpt,
+      Sftp.fxpName, Parser.fmtLengthPrefixed] at *
+    simp_all [UInt32.toNat_toUInt64, List.append_assoc]
 
 /- Open a jailed SFTP path using `tryOpenBeneath` when `hasRoot`, or `tryOpen` otherwise. -/
 public mp def serverOpenJailedPath (hasRoot : Bool) (rootFd : UInt64) (rootLen : UInt64)
@@ -1693,6 +1913,7 @@ public mp def serverInitRootPath (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
 public mp def serverInitTcpAccept (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .init ensures
   ServerRoot.Inv r' ∧ r'.phase = r.phase ∧ r'.pty.ptyOpen = r.pty.ptyOpen ∧
+  r'.auth = r.auth ∧
   Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.phase = .init) : Result Unit Unit := do
   if !r.cfg.tcpMode || r.outFd != stdoutFd then
@@ -2399,6 +2620,7 @@ public mp def serverBannerInner (r : &mut ServerRoot) requires
   Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
   r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 64 ∧ r'.tr.vsLen ≤ 64 ∧ r'.tr.icLen ≤ 300 ∧
   r'.tr.isLen ≤ 300 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.pty.ptyOpen = false ∧ r'.phase = .init ∧
+  r'.auth = r.auth ∧
   r'.cipher.active = false ∧ Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.transport.state = .bannerSent) : Result Unit Unit := do
   try? serverInitTcpAccept (&mut r)
@@ -2426,8 +2648,13 @@ public mp def serverStageAuthInner (r : &mut ServerRoot) requires
   Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
   r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 64 ∧ r'.tr.vsLen ≤ 64 ∧ r'.tr.icLen ≤ 300 ∧
   r'.tr.isLen ≤ 300 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.pty.ptyOpen = false ∧ r'.phase = .userAuth ∧
-  r'.cipher.active = true ∧ Trace.Always PreAuthFsSafe events ∧
-  (result = ok () → r'.transport.state = .connected ∧ r'.auth.phase = .succeeded) :
+  r'.cipher.active = true ∧ r'.tr.sessionId = r.tr.sessionId ∧
+  r'.cfg.expectedUserPk = r.cfg.expectedUserPk ∧ Trace.Always PreAuthFsSafe events ∧
+  (result = ok () → r'.transport.state = .connected ∧ r'.auth.phase = .succeeded ∧
+    ∃ (user service pkBlob sig64 : List UInt8),
+      user.length ≤ 64 ∧ service.length ≤ 64 ∧ pkBlob.length ≤ 128 ∧ sig64.length = 64 ∧
+      Ed25519.edVerifySpec r.cfg.expectedUserPk.toList
+        (userAuthSignDataSpec r.tr.sessionId.toList user service pkBlob) sig64 = true) :
   Result Unit Unit := do
   return serverStageAuth r.outFd (&mut r.io) (&mut r.transport) (&mut r.auth) (&mut r.cipher)
     (&r.sec.cipherKeys) (&mut r.sec.ptSec) (&r.tr.sessionId) (&r.cfg.expectedUserPk)
@@ -2448,6 +2675,7 @@ public mp def serverOpenChannelInner (r : &mut ServerRoot) requires
   r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 64 ∧ r'.tr.vsLen ≤ 64 ∧ r'.tr.icLen ≤ 300 ∧
   r'.tr.isLen ≤ 300 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.phase = .authenticated ∧
   r'.transport = r.transport ∧ r'.cipher.active = true ∧ r'.auth = r.auth ∧
+  r'.tr.sessionId = r.tr.sessionId ∧ r'.cfg.expectedUserPk = r.cfg.expectedUserPk ∧
   (result = ok () → r'.chan.phase.toNat = 1 ∧ r'.pty.ptyOpen = false) : Result Unit Unit := do
   return serverOpenChannel r.outFd (&mut r.io) (&mut r.chan) (&mut r.cipher)
     (&r.sec.cipherKeys) (&mut r.sec.ptSec)

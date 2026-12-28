@@ -1,7 +1,7 @@
 module
 
-public import Millipede.Examples.Ssh.SshServer
 public import Millipede.Examples.Ssh.SshClient
+public import Millipede.Examples.Ssh.SshServer
 public import Millipede.Link.Traces
 
 /-!
@@ -56,7 +56,7 @@ private theorem sshClient_reactor_traces :
     simpa [sshClientInv] using hpost.1
 
 /-- `A1` / `Headline.Holds` invariant lift for `sshServer`: every reachable machine trace
-preserves `ServerRoot.Inv`. -/
+preserves `ServerRoot.Inv` (via `Reactor.prefixInvariant`). -/
 public theorem sshServer_headline_invariant {toolchain : Toolchain}
     {meaning : Oracle → Core.Env} {specs : ProgramSpecs} {oracle : Oracle}
     {sourceStart : Reactor.State} {machine : Semantics} {start : machine.State}
@@ -73,8 +73,9 @@ public theorem sshServer_headline_invariant {toolchain : Toolchain}
     (meets : OracleMeets oracle (fun _ => True))
     (starts : Reactor.start toolchain.width sshServer = some sourceStart) :
     ∀ trace, machine.PrefixTraces start trace → P trace :=
-  holds.prefixTraces_of_invariant obligations
-    (TraceObligations.ofReactor sshServer_reactor_traces gives contracts) meets starts
+  Io.Reactor.prefixInvariant (init := ⟨serverInit.Pre, serverInit.Post⟩)
+    (step := ⟨serverStep.Pre, serverStep.Post⟩) holds obligations contracts meets starts
+    sshServer_reactor_traces gives
 
 /-- `A1`: Pre-auth `serverStep` trace confinement (`PreAuthFsSafe` excludes all 9 FS externs
 `mp_open`, `mp_open_beneath`, `mp_lstat_path`, `mp_mkdirat`, `mp_unlinkat`, `mp_renameat`,
@@ -86,8 +87,31 @@ public theorem sshServer_preAuth_step_no_fs {r : ServerRoot} {w : World}
     Trace.Always PreAuthFsSafe events :=
   hpost.1.2 hrank
 
+/-- Level-2 `SshEvent` lift of `PreAuthFsSafe`: every `PreAuthFsSafe` event projects to a
+pre-auth filesystem-safe `SshEvent`. -/
+public theorem sshEvent_isPreAuthFsSafe_of_preAuthFsSafe {e : Event} (h : PreAuthFsSafe e) :
+    (SshEvent.ofEvent e).isPreAuthFsSafe = true := by
+  unfold PreAuthFsSafe at h
+  unfold SshEvent.ofEvent SshEvent.isPreAuthFsSafe
+  cases hn : e.call.name with
+  | syscall n =>
+    simp only [hn]
+    rcases (by omega : n = 0 ∨ n = 1 ∨ (n ≠ 0 ∧ n ≠ 1)) with rfl | rfl | ⟨h0, h1⟩
+    · rfl
+    · rfl
+    · simp [h0, h1]
+  | cfn s =>
+    simp only [hn] at h ⊢
+    by_cases h1 : s = "mp_send"
+    · simp [h1]
+    · by_cases h2 : s = "mp_recvfrom"
+      · simp [h2]
+      · by_cases h3 : s = "mp_exec_pty"
+        · simp [h3]
+        · simp [h1, h2, h3, h]
+
 /-- `Headline.Holds` invariant lift for `sshClient`: every reachable machine trace preserves
-`ClientRoot.Inv`. -/
+`ClientRoot.Inv` (via `Reactor.prefixInvariant`). -/
 public theorem sshClient_headline_invariant {toolchain : Toolchain}
     {meaning : Oracle → Core.Env} {specs : ProgramSpecs} {oracle : Oracle}
     {sourceStart : Reactor.State} {machine : Semantics} {start : machine.State}
@@ -104,8 +128,9 @@ public theorem sshClient_headline_invariant {toolchain : Toolchain}
     (meets : OracleMeets oracle (fun _ => True))
     (starts : Reactor.start toolchain.width sshClient = some sourceStart) :
     ∀ trace, machine.PrefixTraces start trace → P trace :=
-  holds.prefixTraces_of_invariant obligations
-    (TraceObligations.ofReactor sshClient_reactor_traces gives contracts) meets starts
+  Io.Reactor.prefixInvariant (init := ⟨clientInit.Pre, clientInit.Post⟩)
+    (step := ⟨clientStep.Pre, clientStep.Post⟩) holds obligations contracts meets starts
+    sshClient_reactor_traces gives
 
 /-- `A3`: Determinism of KEX negotiation, canonical `KEXINIT` parsing, and pre-auth / pre-subsystem
 state-machine rejection. -/
@@ -148,10 +173,10 @@ public theorem ssh_aead_nonce_monotone_and_active :
       · exact False.elim (by simp [hfalse] at hb)
       · exact ⟨hs, hr⟩
   · intro r hinv hr hnr hnc
-    rcases hinv with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hauth, _, _⟩
+    rcases hinv with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hauth, _, _, _, _⟩
     exact (hauth ⟨hr, hnr, hnc⟩).2.2
   · intro r hinv hr hnr hnc
-    rcases hinv with ⟨_, _, _, _, _, _, _, _, _, _, hauth, _⟩
+    rcases hinv with ⟨_, _, _, _, _, _, _, _, _, _, hauth, _, _⟩
     exact (hauth ⟨hr, hnr, hnc⟩).2
 
 /-- `B1`: SFTP path-jail confinement: `JailedPathOk` guarantees resolved paths remain prefixed by
@@ -196,10 +221,10 @@ public theorem ssh_zeroization_preserves_inv :
       r.phase = .init → r.cipher.active = false) := by
   refine ⟨?_, ?_⟩
   · intro r hinv hinit
-    rcases hinv with ⟨_, _, _, _, _, _, _, _, _, _, hinitInv, _, _, _, _, _⟩
+    rcases hinv with ⟨_, _, _, _, _, _, _, _, _, _, hinitInv, _, _, _, _, _, _, _⟩
     exact (hinitInv hinit).2
   · intro r hinv hinit
-    rcases hinv with ⟨_, _, _, _, _, _, _, hinitInv, _, _, _, _⟩
+    rcases hinv with ⟨_, _, _, _, _, _, _, hinitInv, _, _, _, _, _⟩
     exact (hinitInv hinit).2
 
 /-- `F1`: Adversarial resource bounds lifted from `Headline.Holds`: `sshServer` and `sshClient`
@@ -219,5 +244,117 @@ public theorem ssh_headline_bounded_resources {toolchain : Toolchain}
           stackTop - bound ≤ stackPointer state ∧ stackPointer state ≤ stackTop) :=
   ⟨rfl, rfl, rfl, fun bound hbound steps trace state hstar =>
     holds.stack bound hbound steps trace state hstar⟩
+
+/-- `A2`: Server-side session-bound Ed25519 user authentication and client-side Ed25519
+host-key pinning lifted from `ServerRoot.Inv` / `ClientRoot.Inv`. -/
+public theorem ssh_auth_session_bound_and_host_pinned :
+    (∀ r : ServerRoot, ServerRoot.Inv r →
+      r.phase.rank ≥ SessionPhase.authenticated.rank →
+      r.phase ≠ .rejected → r.phase ≠ .closed →
+      ∃ (user service pkBlob sig64 : List UInt8),
+        user.length ≤ 64 ∧ service.length ≤ 64 ∧ pkBlob.length ≤ 128 ∧ sig64.length = 64 ∧
+        Millipede.Lib.Crypto.Ed25519.edVerifySpec r.cfg.expectedUserPk.toList
+          (userAuthSignDataSpec r.tr.sessionId.toList user service pkBlob) sig64 = true) ∧
+    (∀ r : ClientRoot, ClientRoot.Inv r →
+      r.phase.rank ≥ SessionPhase.userAuth.rank →
+      r.phase ≠ .rejected → r.phase ≠ .closed →
+      ∃ (sig64 : List UInt8), sig64.length = 64 ∧
+        Millipede.Lib.Crypto.Ed25519.edVerifySpec r.tr.expectedHostPk.toList
+          r.tr.sessionId.toList sig64 = true) := by
+  refine ⟨?_, ?_⟩
+  · intro r hinv hr hnr hnc
+    exact (ServerRoot.Inv_iff_model r).mp hinv |>.1.2.2.2.2.2.2.2.2.1 ⟨hr, hnr, hnc⟩ |>.2.2.2
+  · intro r hinv hr hnr hnc
+    exact (ClientRoot.Inv_iff_model r).mp hinv |>.1.2.2.2.2.2.2 ⟨hr, hnr, hnc⟩
+
+/-- `A2`: Pure KEX agreement parameterized on X25519 Diffie-Hellman commutativity: when client
+and server share the same ML-KEM shared secret `kPq` and X25519 shared secret `kCl` (via DH
+commutativity `x25519Spec skC (publicKeySpec skS) = x25519Spec skS (publicKeySpec skC)`),
+both sides compute the identical `Sha256` session identifier `H` and identical directional
+RFC 4253 §7.2 keys (`'C'` = 67, `'D'` = 68). -/
+public theorem ssh_kex_session_id_and_keys_agree
+    (vc vs ic is ks qc qs : List Nat) (kPq : List Nat)
+    (skC skS : List Nat)
+    (h_dh_comm :
+      Millipede.Lib.Crypto.Rfc7748.x25519 skC
+          (Millipede.Lib.Crypto.Rfc7748.x25519 skS Millipede.Lib.Crypto.Rfc7748.basePoint) =
+        Millipede.Lib.Crypto.Rfc7748.x25519 skS
+          (Millipede.Lib.Crypto.Rfc7748.x25519 skC Millipede.Lib.Crypto.Rfc7748.basePoint)) :
+    let rawKC :=
+      Millipede.Lib.Crypto.Sha256.sha256Spec
+        (kPq ++ Millipede.Lib.Crypto.Rfc7748.x25519 skC
+          (Millipede.Lib.Crypto.Rfc7748.x25519 skS Millipede.Lib.Crypto.Rfc7748.basePoint))
+    let rawKS :=
+      Millipede.Lib.Crypto.Sha256.sha256Spec
+        (kPq ++ Millipede.Lib.Crypto.Rfc7748.x25519 skS
+          (Millipede.Lib.Crypto.Rfc7748.x25519 skC Millipede.Lib.Crypto.Rfc7748.basePoint))
+    let trC := KexAuth.Spec.exchangeTranscript .mlkem768x25519 vc vs ic is ks qc qs rawKC
+    let trS := KexAuth.Spec.exchangeTranscript .mlkem768x25519 vc vs ic is ks qc qs rawKS
+    let hC := Millipede.Lib.Crypto.Sha256.sha256Spec trC
+    let hS := Millipede.Lib.Crypto.Sha256.sha256Spec trS
+    hC = hS ∧
+      Millipede.Lib.Crypto.Sha256.sha256Spec ([0, 0, 0, 32] ++ rawKC ++ hC ++ [67] ++ hC) =
+        Millipede.Lib.Crypto.Sha256.sha256Spec ([0, 0, 0, 32] ++ rawKS ++ hS ++ [67] ++ hS) ∧
+      Millipede.Lib.Crypto.Sha256.sha256Spec ([0, 0, 0, 32] ++ rawKC ++ hC ++ [68] ++ hC) =
+        Millipede.Lib.Crypto.Sha256.sha256Spec ([0, 0, 0, 32] ++ rawKS ++ hS ++ [68] ++ hS) := by
+  simp only [h_dh_comm, and_self]
+
+/-- `A5`: Full two-party `sshGlobalFull` coupling (`sshServer ↔ sshClient`): any conforming
+server and client traces over an in-order channel merge into a global transcript accepted by
+`sshGlobalFull`. -/
+public theorem ssh_session_coupled (port : Event → Option (List (Trace.Port SessionMsg)))
+    {server client : List Event}
+    (conforms :
+      (sshGlobalFull.project port .server).Accepts server ∧
+        (sshGlobalFull.project port .client).Accepts client)
+    (inOrder :
+      Trace.InOrder (Trace.Monitor.dataOf SessionMsg.isData (Trace.Monitor.view port .server server))
+        (Trace.Monitor.dataOf SessionMsg.isData (Trace.Monitor.view port .client client))) :
+    ∃ merged,
+      Trace.Merges merged
+          (Trace.Monitor.dataOf SessionMsg.isData (Trace.Monitor.view port .server server))
+          (Trace.Monitor.dataOf SessionMsg.isData (Trace.Monitor.view port .client client)) ∧
+        sshGlobalFull.Accepts merged :=
+  sshGlobalFull_coupled port conforms inOrder
+
+/-- `A5`: Bundled `Sftp.encodeSftp` refinement for `SshServer` and `SshClient` SFTP packet
+encoders. -/
+public theorem ssh_sftp_encoders_refine :
+    (∀ (buf : Vector UInt8 1024) (reqId : UInt32) (code : UInt64)
+      (res : usize) (out : Vector UInt8 1024),
+      encodeSftpStatusBuf2.Post buf reqId code res out →
+      res ≤ 1024 ∧
+        out.toList.take res =
+          Sftp.encodeSftp
+            (.status (UInt32.ofNat reqId.toNat) (UInt32.ofNat (code &&& 0xFFFFFFFF).toNat) [] [])) ∧
+    (∀ (buf : Vector UInt8 1024) (reqId slot : UInt32)
+      (res : usize) (out : Vector UInt8 1024),
+      encodeSftpHandleBuf2.Post buf reqId slot res out →
+      res ≤ 1024 ∧
+        out.toList.take res =
+          Sftp.encodeSftp (.handle (UInt32.ofNat reqId.toNat) (Parser.fmtBE 4 slot.toNat))) ∧
+    (∀ (buf : Vector UInt8 1024) (reqId : UInt32) (dataBuf : Slice UInt8)
+      (res : usize) (out : Vector UInt8 1024),
+      encodeSftpDataBuf.Post buf reqId dataBuf res out →
+      res ≤ 1024 ∧
+        out.toList.take res =
+          Sftp.encodeSftp (.data (UInt32.ofNat reqId.toNat) dataBuf.toList)) ∧
+    (∀ (buf : Vector UInt8 1024) (reqId : UInt32)
+      (res : usize) (out : Vector UInt8 1024),
+      encodeSftpRealpathName.Post buf reqId res out →
+      res ≤ 1024 ∧
+        out.toList.take res =
+          Sftp.encodeSftp (.name (UInt32.ofNat reqId.toNat) [⟨[46], [46], {}⟩])) ∧
+    (∀ (buf : Vector UInt8 1024) (reqId slot offset maxLen : UInt64)
+      (res : usize) (out : Vector UInt8 1024),
+      encodeSftpReadPkt.Post buf reqId slot offset maxLen res out →
+      res ≤ 1024 ∧
+        out.toList.take res =
+          Sftp.encodeSftp
+            (.read (UInt32.ofNat (reqId &&& 0xFFFFFFFF).toNat)
+              (Parser.fmtBE 4 (slot &&& 0xFFFFFFFF).toNat) (UInt64.ofNat offset.toNat)
+              (UInt32.ofNat (maxLen &&& 0xFFFFFFFF).toNat))) :=
+  ⟨fun _ _ _ _ _ h => h, fun _ _ _ _ _ h => h, fun _ _ _ _ _ h => h,
+   fun _ _ _ _ h => h, fun _ _ _ _ _ _ _ h => h⟩
 
 end Millipede.Examples.Ssh.Theorems

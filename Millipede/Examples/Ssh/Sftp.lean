@@ -1,7 +1,7 @@
 module
 
-public import Millipede.Meta
 public import Millipede.Lib.Codec
+public import Millipede.Meta
 
 /-!
 # Verified SSH channel and SFTP v3 protocol layer
@@ -1647,6 +1647,101 @@ public theorem decodeSftp_unique {b₁ b₂ : List UInt8} {pkt : SftpPacket}
 public theorem decodeSftp_no_trailing {b extra : List UInt8} {pkt : SftpPacket}
     (h₁ : decodeSftp b = some pkt) (h₂ : decodeSftp (b ++ extra) = some pkt) : extra = [] :=
   canonical_no_trailing canonical_decodeSftp (b := b) (v := pkt) (by simp [h₁]) (by simp [h₂])
+
+/-- Whether an `SftpPacket` is a client-to-server request. -/
+@[expose]
+public def SftpPacket.isRequest : SftpPacket → Bool
+  | .init _ _ | .openFile _ _ _ _ | .close _ _ | .read _ _ _ _ | .write _ _ _ _
+  | .fstat _ _ | .opendir _ _ | .readdir _ _ | .realpath _ _ => true
+  | _ => false
+
+/-- Whether an `SftpPacket` is a server-to-client response. -/
+@[expose]
+public def SftpPacket.isResponse : SftpPacket → Bool
+  | .version _ _ | .status _ _ _ _ | .handle _ _ | .data _ _ | .name _ _ | .attrs _ _ => true
+  | _ => false
+
+/-- Streaming `Parser` for framed SFTP v3 packets leaving any unread `tail` intact. -/
+@[expose]
+public def sftpPacketP : Parser SftpPacket := fun bs =>
+  match lengthPrefixed maxSftpPacketLen bs with
+  | none => none
+  | some (body, tail) =>
+    if 5 ≤ body.length then
+      match decodeSftpBody body with
+      | some pkt => some (pkt, tail)
+      | none => none
+    else none
+
+/-- `sftpPacketP` is `Parser.Canonical` with respect to `encodeSftp`. -/
+public theorem canonical_sftpPacketP : Parser.Canonical sftpPacketP encodeSftp := by
+  intro bs pkt tail h
+  unfold sftpPacketP at h
+  cases hlp : lengthPrefixed maxSftpPacketLen bs with
+  | none => simp [hlp] at h
+  | some p =>
+    rcases p with ⟨body, tail'⟩
+    simp only [hlp] at h
+    split at h
+    · cases hd : decodeSftpBody body with
+      | none => simp [hd] at h
+      | some pkt' =>
+        simp only [hd, Option.some.injEq, Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl⟩
+        rw [canonical_lengthPrefixed maxSftpPacketLen bs body tail' hlp,
+          decodeSftpBody_canonical hd]
+        rfl
+    · simp at h
+
+/-- `sftpPacketP` inverts `encodeSftp` on every well-formed packet within `maxSftpPacketLen`. -/
+public theorem sftpPacketP_encodeSftp {pkt : SftpPacket} (tail : List UInt8)
+    (hw : pkt.WellFormed) (hlen : (encodeSftpBody pkt).length ≤ maxSftpPacketLen) :
+    sftpPacketP (encodeSftp pkt ++ tail) = some (pkt, tail) := by
+  have hge := length_encodeSftpBody_ge_5 pkt
+  unfold sftpPacketP encodeSftp
+  rw [lengthPrefixed_fmt maxSftpPacketLen (encodeSftpBody pkt) tail hlen (by
+    unfold maxSftpPacketLen at hlen; omega)]
+  dsimp only
+  rw [ite_eq_left hge, decodeSftpBody_encode pkt hw]
+
+/-- Bundled `WireCodec` for all SFTP v3 packets. -/
+public def sftpCodec : Codec.WireCodec SftpPacket where
+  WellFormed := fun pkt => pkt.WellFormed ∧ (encodeSftpBody pkt).length ≤ maxSftpPacketLen
+  encode := encodeSftp
+  parse := sftpPacketP
+  canonical := canonical_sftpPacketP
+  roundTrip := fun pkt tail hw => sftpPacketP_encodeSftp tail hw.1 hw.2
+
+private def sftpSubCodec (pred : SftpPacket → Bool) : Codec.WireCodec SftpPacket where
+  WellFormed := fun pkt =>
+    pred pkt = true ∧ pkt.WellFormed ∧ (encodeSftpBody pkt).length ≤ maxSftpPacketLen
+  encode := encodeSftp
+  parse := fun bs =>
+    match sftpPacketP bs with
+    | some (pkt, tail) => if pred pkt then some (pkt, tail) else none
+    | none => none
+  canonical := by
+    intro bs pkt tail h
+    cases hp : sftpPacketP bs with
+    | none => simp [hp] at h
+    | some p =>
+      rcases p with ⟨pkt', tail'⟩
+      simp only [hp] at h
+      split at h
+      · simp only [Option.some.injEq, Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl⟩
+        exact canonical_sftpPacketP bs pkt' tail' hp
+      · simp at h
+  roundTrip := fun pkt tail hw => by
+    simp [sftpPacketP_encodeSftp tail hw.2.1 hw.2.2, hw.1]
+
+/-- Bundled `WireCodec` for SFTP v3 client request packets. -/
+public def sftpReqCodec : Codec.WireCodec SftpPacket :=
+  sftpSubCodec SftpPacket.isRequest
+
+/-- Bundled `WireCodec` for SFTP v3 server response packets. -/
+public def sftpRespCodec : Codec.WireCodec SftpPacket :=
+  sftpSubCodec SftpPacket.isResponse
 
 /-! ## RFC 4254 SSH Connection Protocol channel messages -/
 
