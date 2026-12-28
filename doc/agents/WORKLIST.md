@@ -170,6 +170,16 @@ forwarding).
   - **Track 1.0-TranslateAbstractions (`taskset -c 42-47`):** cut `>= 400–800` compiler LOC via
     store-agreement/value-fitting/op abstractions in `Translate/{Sound,Term}.lean` (preserving
     `Typed.Exp.denote`/`partialEval`/`Eq.refl` `denote_eq`) — running
+  - **Track 1.0-CoreLinkAbstractions (`taskset -c 18-23`):** cut `>= 500–1,000` compiler LOC via
+    interval/cost/placement/realization abstractions in `Core/{CostSizedProofs,Interval,Sem}.lean`
+    and `Link/{Realise,Placed}.lean` — running
+  - **Track 1.0-BackendSelAbstractions (`taskset -c 6-11`):** cut `>= 600–1,200` compiler LOC via
+    selection/allocation/fixed-run abstractions in `Backend/{SelCall,SelTarget,SelStep,AllocCheck,SelFixed,FixedAsmRuns}.lean`
+    — running
+  - **Track Hygiene-Lz4GzipAndProgram (`taskset -c 30-35`):** factor shared stdio/exit trace
+    plumbing into `Lib/Io.lean`, consolidate `Lz4`'s `readField`/`readPacked` + split `decompressBlock`
+    + name magic literals in `Lz4.lean`/`Gzip.lean`, and split `Meta/Program.lean` `proveValAdmitsSurj`
+    (6h audit iter 11) — running
   - **Track NEXT-SecretArraySliceLen (`0fc43414` -> `70aedeea`):** landed on `main` (fixed public
     array length tracking across whole writes & lending calls in `Compile/Label{Check,Sound*}`,
     `Tests/MetaLabels`; `gate: green` 28/28)
@@ -183,16 +193,18 @@ forwarding).
   - **Hourly watchdog & parallelism (`0 * * * *`):** checks for stuck/spinning `lean` processes
     (`> 45m`), duplicate `lake` trees, RAM headroom (`< 110 GiB`), and keeps 3–4 disjoint
     workstreams active when `< 90 GiB` is used.
-  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `53745d40` (2026-12-28T04:36Z,
-    covering `8d3e2301..53745d40` via `506857a1`): `Lib/Crypto/{Field25519,X25519}.lean` are
-    **clean**. Actionable findings dispatched/queued: (1) **`Track Hygiene-MlDsa` (`f14232fd`,
-    `taskset -c 64-69`)** — factor `mlDsaVerify{44,65,87}` literals/proofs, dedup `mlDsaVerifyHash`/
-    `hintBitCheck`, and split 6 overlong `mp prove` blocks (`<= 120` lines) in `Lib/Crypto/MlDsa.lean`;
-    (2) **`Examples/Wg/` findings** (dedup 8 `length_*` lemmas between `WgCoupling.lean` &
-    `WgResponder.lean`, split `consume`/`initOpen`/`noise_ikpsk2_roundtrip`/`openReleased`/
-    `respond_loop_exit_helper`/`stampAfter`) queued into **`Track 1.0-WgBoundaries`**.
-    Earlier iter 9 cleanup (`Track Hygiene-MetaAndLock` `b65e35f4`) landed on `main`; SSH Stage 4
-    findings (`65a0a190`, `f3ba1cc9`, `c225c73d`, `6b4aa975`) are in **`Track 2S Pass S1`**.
+  - **6-hour code-hygiene audit (`0 */6 * * *`):** Last audit at `c4459395` (2026-12-28T10:36Z,
+    covering `53745d40..c4459395` via `5ba491a2`): `Lib/{Codec,Io,Proof}`, `Link/ProgramBridge`,
+    `Meta/{Check,Effect,Frame,Keeps,Label,Proof*}`, `Backend/*`, `Compile/*`, `Examples/Wg/*`,
+    and `Tests/*` are **clean**. Actionable findings dispatched: **`Track Hygiene-Lz4GzipAndProgram`
+    (`eba69945`, `taskset -c 30-35`)** — factor shared `NoExit`/`PureEvents`/`ExitEventsStatus`/
+    stdio triples into `Lib/Io.lean`, consolidate `Lz4`'s `readField`/`readPacked` + split
+    `decompressBlock` + name magic literals in `Lz4.lean`/`Gzip.lean`, and split `Meta/Program.lean`
+    `proveValAdmitsSurj`. Queued for after `2S Pass S2`: `Examples/Ssh/Sftp.lean`
+    `decodeSftpBody_canonical` (248 lines) and `Examples/Ssh/Theorems.lean:119` (`90..99` range).
+    Borderline pre-existing items noted (`WgResponder.lean` `openReleased` 130L / `initOpen` 124L,
+    `MlDsa.lean` `decompose_u64` 128L). Earlier iter 10 cleanups (`Hygiene-MlDsa`, `Wg` cleanups)
+    landed on `main`.
   - **12-hour modularity audit (`0 */12 * * *`):** Last scheduled audit at `6ee86611` (2026-12-28T09:48Z,
     covering `f21ae494..6ee86611`): **CLEAN**. `test-modularity.sh`, `test-ref-guard.sh`,
     `test-scan-seeds.sh` (10 seeds), `test-meta-audit.sh` (573 modules audited, 0 findings; 13+4
