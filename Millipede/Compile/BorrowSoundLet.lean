@@ -117,19 +117,11 @@ public theorem letIn_keeps (ctx : Ctx) (ty : Ty) (bound body : Exp) (hkb : Keeps
               (g.pushed ⟨ty, .local, tB, v⟩).post body out = true := by
     intro v st' hev; obtain ⟨tyb, tB', htyb, hB', hinv⟩ := post_normal.mp (hpostB _ hev)
     cases hB'.symm.trans hB; rw [htb] at htyb
-    obtain ⟨rfl, hbody'⟩ :=
-      hbody tyb
-        (by
-          cases htyb; rfl)
-    refine
-      ⟨hbody',
-        hkd _ _ (fun s hs => hcalls s (by simp [Exp.callees, hs]))
-          (good_iff.mpr
-            ⟨Ghost.Inv.congr
-                (hinv.mono fun _ hx => by
-                  simp only [gb, List.mem_append, List.mem_singleton] at hx ⊢; exact .inl hx)
-                rfl rfl rfl,
-              ⟨t, hbody'⟩, ⟨tV, hV⟩⟩)⟩
+    obtain ⟨rfl, hbody'⟩ := hbody tyb (by cases htyb; rfl)
+    refine ⟨hbody', hkd _ _ (fun s hs => hcalls s (by simp [Exp.callees, hs]))
+      (good_iff.mpr ⟨Ghost.Inv.congr (hinv.mono fun _ hx => by
+        simp only [gb, List.mem_append, List.mem_singleton] at hx ⊢; exact .inl hx) rfl rfl rfl,
+        ⟨t, hbody'⟩, ⟨tV, hV⟩⟩)⟩
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · rw [cvisits] at hcv
     simp only [hB, Except.toOption, Option.getD_some, List.mem_cons, List.mem_append] at hcv
@@ -137,18 +129,12 @@ public theorem letIn_keeps (ctx : Ctx) (ty : Ty) (bound body : Exp) (hkb : Keeps
     split at hcv <;> first | cases hcv | exact (hstart _ _ ‹_›).2.1 cv hcv
   · simp only [Exp.eval] at hout; split at hout
     · rename_i v st' hev; obtain ⟨o, hbev, rfl⟩ := Option.map_eq_some_iff.mp hout
-      refine
-        Scoped.post (p := ⟨ty, .local, tB, v⟩)
-          ⟨hgood.inv.scope, hb, fun tW hW => ?_, fun tyw htyw =>
-            ht.trans ((hstart v st' hev).1.symm.trans htyw)⟩
-          ((hstart v st' hev).2.2 o hbev)
+      refine Scoped.post (p := ⟨ty, .local, tB, v⟩)
+        ⟨hgood.inv.scope, hb, fun tW hW => ?_, fun tyw htyw =>
+          ht.trans ((hstart v st' hev).1.symm.trans htyw)⟩ ((hstart v st' hev).2.2 o hbev)
       cases hW.symm.trans hV; exact ⟨_, _, hesc, fun _ => id⟩
-    · rename_i sig st' hne hev; cases hout; have := hpostB _ hev
-      rw [post_exit fun v h =>
-          hne v
-            (by
-              subst h; rfl)] at this ⊢
-      exact Ghost.inv_iff.mpr ((Ghost.inv_iff.mp this).mono fun _ hx => by simp [gb, hx]).ofWithLive
+    · rename_i sig st' hne hev; cases hout
+      exact Ghost.post_exit_mono (fun v h => hne v (by subst h; rfl)) (hpostB _ hev)
     · cases hout
 
 /-! ## Enum `match` -/

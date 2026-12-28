@@ -47,8 +47,7 @@ public theorem Ghost.inv_pop {g : Ghost} {ty : Ty} {binder : Check.Binder} {extr
   have hex : ∀ h' < g.ctx.vars.length, ∀ x,
       ({ g.pushVar ty binder with loans := extra ++ g.loans } : Ghost).exclusiveAt h' x =
         g.exclusiveAt h' x := fun _ hh => Ghost.exclusiveAt_pushVar g ty binder hh
-  refine
-    ⟨hlen, ?_, fun lvl hl => hold lvl (by omega) ▸ h.targets lvl hl, fun w hw => ?_,
+  refine ⟨hlen, ?_, fun lvl hl => hold lvl (by omega) ▸ h.targets lvl hl, fun w hw => ?_,
       fun h' t w ht hw => ?_, fun l hl => ⟨hscope l hl, (h.scope l (by simp [hl])).2⟩, fun a ha =>
       Ghost.covered_restrict (h.covered a (hheld a ha)) rfl
         (fun l hl hh => hloan l hl (hh ▸ mem_heldAt_lt ha)) (hex _ (mem_heldAt_lt ha) _),
@@ -60,15 +59,13 @@ public theorem Ghost.inv_pop {g : Ghost} {ty : Ty} {binder : Check.Binder} {extr
       if hr : x.span.path.root = st.cells.length then by simp [State.cellAt, hr]
       else hold _ hr ▸ hp x hx⟩
   · exact h.shapes h' t w ((Ghost.varTy_pushVar g ty binder (Ghost.varTy_lt ht)).trans ht)
-      (by
-        show (st.push v).cellAt (g.base + h') = some w
-        rw [hold _ (by have := Ghost.varTy_lt ht; omega)]; exact hw)
+      (by show (st.push v).cellAt (g.base + h') = some w
+          rw [hold _ (by have := Ghost.varTy_lt ht; omega)]; exact hw)
   · have hla := mem_heldAt_lt ha; have hlb := mem_heldAt_lt hb
     have hp := h.pairs _ (hheld _ ha) _ (hheld _ hb)
-    simp only [Ghost.pairOk, Ghost.linked, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true,
-      beq_iff_eq, hex _ hla, hex _ hlb] at hp ⊢
-    exact hp.imp (fun h => h.imp_right fun ⟨l, hl, hln⟩ => ⟨l, hloan l hl (hln.1.1.1.1 ▸ hla), hln⟩)
-      fun ⟨l, hl, hln⟩ => ⟨l, hloan l hl (hln.1.1.1.1 ▸ hlb), hln⟩
+    simp only [Ghost.pairOk, Ghost.linked_iff, Bool.or_eq_true, hex _ hla, hex _ hlb] at hp ⊢
+    exact hp.imp (fun h => h.imp_right fun ⟨l, hl, hh, hln⟩ => ⟨l, hloan l hl (hh ▸ hla), hh, hln⟩)
+      fun ⟨l, hl, hh, hln⟩ => ⟨l, hloan l hl (hh ▸ hlb), hh, hln⟩
 
 /-! ## What the checker computes depends only on the number of variables -/
 
@@ -200,6 +197,15 @@ public theorem typeOf_seq {c : Check.Ctx} {a b : Exp} {t : Option Ty}
   simp only [Check.typeOf, bind, Except.bind] at h ⊢; split at h <;> simp_all
   rintro ta rfl hlin; simp [hlin, throw, throwThe, MonadExceptOf.throw] at h
 
+/-- An early-exit outcome in a context with extra live variables keeps the invariant with fewer
+live variables. -/
+public theorem Ghost.post_exit_mono {g : Ghost} {e e' : Exp} {extra : List Nat} {sig : Signal}
+    {st : State} (hsig : ∀ v, sig ≠ .normal v)
+    (h : ({ g with liveAfter := g.liveAfter ++ extra } : Ghost).post e' ⟨sig, st⟩ = true) :
+    g.post e ⟨sig, st⟩ = true := by
+  rw [post_exit hsig] at h ⊢
+  exact Ghost.inv_mono (fun _ => List.mem_append_left _) h
+
 /-- A sequence keeps the invariant when its two parts do: the first runs with the variables of
 the second live after it, and its value is popped before the second runs. -/
 public theorem seq_keeps (ctx : Ctx) (a b : Exp) (hka : Keeps ctx a) (hkb : Keeps ctx b) :
@@ -210,8 +216,7 @@ public theorem seq_keeps (ctx : Ctx) (a b : Exp) (hka : Keeps ctx a) (hkb : Keep
   have hseqB :
     borrowExp g.borrowCtx g.loans g.liveAfter (.seq a b) =
       borrowExp g.borrowCtx g.loans g.liveAfter b :=
-    let ⟨_, htb, _⟩ := bind_eq_ok hb;
-    by simp [borrowExp, htb, bind, Except.bind]
+    let ⟨_, htb, _⟩ := bind_eq_ok hb; by simp [borrowExp, htb, bind, Except.bind]
   let ga : Ghost := { g with liveAfter := g.liveAfter ++ usedLevels g.ctx b }
   obtain ⟨hvisA, hpostA⟩ :=
     hka ga st.tick (callsRefFree_of_sub (fun s hs => by simp [Exp.callees, hs]) hcalls)
@@ -240,9 +245,8 @@ public theorem seq_keeps (ctx : Ctx) (a b : Exp) (hka : Keeps ctx a) (hkb : Keep
     · split at hcv <;> first | exact (hsecond _ _ ‹_›).1 cv hcv | cases hcv
   · simp only [Exp.eval] at hout; split at hout
     · exact (hsecond _ _ ‹_›).2 out hout
-    · rename_i _ _ hne hev; cases hout; have hp := hpostA _ hev
-      rw [post_exit fun v h => hne v (by subst h; rfl)] at hp ⊢
-      exact Ghost.inv_mono (fun _ => List.mem_append_left _) hp
+    · rename_i _ _ hne hev; cases hout
+      exact Ghost.post_exit_mono (fun v h => hne v (by subst h; rfl)) (hpostA _ hev)
     · cases hout
 
 /-! ## The places a value points at are rooted at variables in scope -/
@@ -316,25 +320,15 @@ public theorem borrowExp_le :
   | .letIn ty bound body, c, loans, live, t, hl, h => by
     obtain ⟨tb, hb, h⟩ := bind_eq_ok h; obtain ⟨tv, hv, h⟩ := bind_eq_ok h
     have hbl := borrowExp_le bound hl hb
-    simpa [Check.Ctx.push] using
-      escape_le h <| by
-        simpa [Check.Ctx.push] using
-          borrowExp_le body (c := c.push ty .local)
-            (fun l hl' => by
-              rcases List.mem_append.mp hl' with hm | hlm
-              · obtain ⟨_, hx, rfl⟩ := List.mem_map.mp hm;
-                exact Nat.le_trans (hbl _ hx) (Nat.sub_le _ 1)
-              · exact hl _ hlm)
-            hv
-  | .seq _ b, _, _, _, _, hl, h =>
-    let ⟨_, _, h⟩ := bind_eq_ok h;
-    borrowExp_le b hl h
+    simpa [Check.Ctx.push] using escape_le h <| by
+      simpa [Check.Ctx.push] using borrowExp_le body (c := c.push ty .local) (fun l hl' => by
+        rcases List.mem_append.mp hl' with hm | hlm
+        · obtain ⟨_, hx, rfl⟩ := List.mem_map.mp hm; exact Nat.le_trans (hbl _ hx) (Nat.sub_le _ 1)
+        · exact hl _ hlm) hv
+  | .seq _ b, _, _, _, _, hl, h => let ⟨_, _, h⟩ := bind_eq_ok h; borrowExp_le b hl h
   | .matchEnum _ arms, _, _, _, _, hl, h => by
     obtain ⟨_, _, h⟩ := bind_eq_ok (bind_unit_ok h)
-    split at h <;>
-      first
-      | exact borrowArms_le arms hl h
-      | cases h
+    split at h <;> first | exact borrowArms_le arms hl h | cases h
   | .ite _ a b, _, _, _, _, hl, h =>
     let ⟨_, _, ha, hb, ht⟩ := bind_append_ok h
     ht ▸ List.forall_mem_append.mpr ⟨borrowExp_le a hl ha, borrowExp_le b hl hb⟩
@@ -343,17 +337,14 @@ public theorem borrowExp_le :
     ht ▸ List.forall_mem_append.mpr ⟨borrowCases_le arms hl ha, borrowExp_le b hl hb⟩
   | .atom (.var _), _, _, _, _, hl, h | .read _, _, _, _, _, hl, h => readChecked_le hl h
   | .atom (.lit ..), _, _, _, _, _, h | .atom .unit, _, _, _, _, _, h | .brk, _, _, _, _, _, h |
-    .cont, _, _, _, _, _, h => by
-    cases h; simp
-  | .un .., _, _, _, _, _, h | .ctor .., _, _, _, _, _, h | .ret _, _, _, _, _, _, h | .len _, _, _,
-    _, _, _, h | .mk .., _, _, _, _, _, h => by
-    cases bind_pure_eq h; simp
+    .cont, _, _, _, _, _, h => by cases h; simp
+  | .un .., _, _, _, _, _, h | .ctor .., _, _, _, _, _, h | .ret _, _, _, _, _, _, h |
+    .len _, _, _, _, _, _, h | .mk .., _, _, _, _, _, h => by cases bind_pure_eq h; simp
   | .bin .., _, _, _, _, _, h | .checked .., _, _, _, _, _, h | .call .., _, _, _, _, _, h => by
     obtain ⟨_, _, h⟩ := bind_eq_ok h; cases bind_pure_eq h; simp
   | .assign .., _, _, _, _, _, h | .loop .., _, _, _, _, _, h => by
     obtain ⟨_, _, h⟩ := bind_eq_ok h; obtain ⟨_, _, h⟩ := bind_eq_ok h; cases bind_pure_eq h; simp
-  | .borrow .., _, _, _, _, hl, h => by
-    cases bind_pure_eq h; exact borrowTargets_le hl
+  | .borrow .., _, _, _, _, hl, h => by cases bind_pure_eq h; exact borrowTargets_le hl
   | .slice .., _, _, _, _, hl, h => by
     obtain ⟨_, _, h⟩ := bind_eq_ok h; obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases bind_pure_eq h; exact borrowTargets_le hl
@@ -423,11 +414,9 @@ public theorem Branch.keeps {ctx : Ctx} {g : Ghost} {e branch : Exp} {st : State
     have hloans : ∀ l ∈ (g.value ty xB).loans, l ∈ (g.value ty t').loans := fun l hl => by
       simp only [Ghost.value, Ghost.pushed, List.mem_append, List.mem_map] at hl ⊢
       exact hl.imp_left fun ⟨x, hx, e⟩ => ⟨x, hsub x hx, e⟩
-    refine post_normal.mpr
-      ⟨ty, t', hsame ty rfl, ht', hinv.len, hinv.down, hinv.targets, hinv.cells, hinv.shapes,
-        fun l hl => ?_, fun a ha =>
-          Ghost.covered_restrict (hinv.covered a ha) rfl (fun l hl _ => hloans l hl) rfl,
-        fun a ha b hb => Ghost.pairOk_transfer (hinv.pairs a ha b hb) hloans rfl rfl (⟨·, ·⟩)⟩
+    refine post_normal.mpr ⟨ty, t', hsame ty rfl, ht', hinv.len, hinv.down, hinv.targets, hinv.cells, hinv.shapes,
+      fun l hl => ?_, fun a ha => Ghost.covered_restrict (hinv.covered a ha) rfl (fun l hl _ => hloans l hl) rfl,
+      fun a ha b hb => Ghost.pairOk_transfer (hinv.pairs a ha b hb) hloans rfl rfl (⟨·, ·⟩)⟩
     rcases List.mem_append.mp hl with hm | hl
     · obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hm
       exact ⟨Nat.lt_succ_self _, Nat.le_trans (hroots t ht) (Nat.sub_le _ 1)⟩
@@ -454,16 +443,14 @@ public theorem ite_keeps (ctx : Ctx) (cond : Atom) (a b : Exp) (hka : Keeps ctx 
   obtain ⟨ta, hta, ht'⟩ := bind_eq_ok (expectAtom_bind ht)
   obtain ⟨tb, htb, hj⟩ := bind_eq_ok ht'; have hj := join_ok hj
   obtain ⟨xa, xb, hxa, hxb, rfl⟩ := bind_append_ok hb
-  have ka :=
-    Branch.keeps (e := .ite cond a b)
-      ⟨⟨ta, hta, fun ty h => by rw [ht, hj.1 ty h]⟩,
-        ⟨xa, _, hxa, hb, fun _ => List.mem_append_left _⟩, fun x hx => by simp [usedLevels, hx]⟩
-      hka (fun s hs => hcalls s (by simp [Exp.callees, hs])) hgood
-  have kb :=
-    Branch.keeps (e := .ite cond a b)
-      ⟨⟨tb, htb, fun ty h => by rw [ht, hj.2 ty h]⟩,
-        ⟨xb, _, hxb, hb, fun _ => List.mem_append_right _⟩, fun x hx => by simp [usedLevels, hx]⟩
-      hkb (fun s hs => hcalls s (by simp [Exp.callees, hs])) hgood
+  have ka := Branch.keeps (e := .ite cond a b)
+    ⟨⟨ta, hta, fun ty h => by rw [ht, hj.1 ty h]⟩, ⟨xa, _, hxa, hb, fun _ => List.mem_append_left _⟩,
+      fun x hx => by simp [usedLevels, hx]⟩
+    hka (fun s hs => hcalls s (by simp [Exp.callees, hs])) hgood
+  have kb := Branch.keeps (e := .ite cond a b)
+    ⟨⟨tb, htb, fun ty h => by rw [ht, hj.2 ty h]⟩, ⟨xb, _, hxb, hb, fun _ => List.mem_append_right _⟩,
+      fun x hx => by simp [usedLevels, hx]⟩
+    hkb (fun s hs => hcalls s (by simp [Exp.callees, hs])) hgood
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · simp only [cvisits, List.mem_cons] at hcv
     rcases hcv with rfl | hcv; exact good_iff.mpr hgood
@@ -568,14 +555,12 @@ public theorem switch_keeps (ctx : Ctx) (scrut : Atom) (cases : List Nat) (arms 
   obtain ⟨armsT, harmsT, ht'⟩ := bind_eq_ok ht'
   obtain ⟨dT, hd, hj⟩ := bind_eq_ok ht'; have hj := join_ok hj
   obtain ⟨xa, xd, hxa, hxd, rfl⟩ := bind_append_ok hb
-  have kd :=
-    Branch.keeps (e := .switch scrut cases arms dflt)
-      ⟨⟨dT, hd, fun ty h => by rw [ht, hj.2 ty h]⟩,
-        ⟨xd, _, hxd, hb, fun _ => List.mem_append_right _⟩, fun x hx => by simp [usedLevels, hx]⟩
-      hkd (callsRefFree_of_sub (fun s hs => by simp [Exp.callees, hs]) hcalls) hgood
+  have kd := Branch.keeps (e := .switch scrut cases arms dflt)
+    ⟨⟨dT, hd, fun ty h => by rw [ht, hj.2 ty h]⟩, ⟨xd, _, hxd, hb, fun _ => List.mem_append_right _⟩,
+      fun x hx => by simp [usedLevels, hx]⟩
+    hkd (callsRefFree_of_sub (fun s hs => by simp [Exp.callees, hs]) hcalls) hgood
   have karm := fun k arm (hat : armAt arms k = some arm) =>
-    let ⟨tk, htk, hs⟩ := casesTy_at harmsT hat;
-    let ⟨xk, hxk, hsub⟩ := borrowCases_at hxa hat
+    let ⟨tk, htk, hs⟩ := casesTy_at harmsT hat; let ⟨xk, hxk, hsub⟩ := borrowCases_at hxa hat
     Branch.keeps (e := .switch scrut cases arms dflt)
       ⟨⟨tk, htk, fun ty h => by rw [ht, hj.1 ty (hs ty h)]⟩,
         ⟨xk, _, hxk, hb, fun x hx => List.mem_append_left _ (hsub x hx)⟩, fun x hx => by
@@ -610,6 +595,35 @@ public theorem Ghost.Inv.pop {g : Ghost} {ty : Ty} {binder : Check.Binder} {live
       Ghost.inv_pop (extra := []) (st := ⟨cells, world, steps⟩) (v := v) (by simp) hscope
         (Ghost.Inv.congr h rfl (by simp [Ghost.pushVar]) rfl)
 
+/-- A loop's iterations keep the invariant when each iteration from a good state does. -/
+private theorem loop_iterate_keeps {ctx : Ctx} {g bg : Ghost} {e body : Exp} {ty : Scalar}
+    {live : List Nat} {run : Nat → State → Option Outcome}
+    (hlive : ∀ x ∈ g.liveAfter, x ∈ live)
+    (hstart : ∀ (s : State) (i : Nat), g.Inv live s → CVisit.good ⟨⟨body, s.push (.scalar ty i)⟩, bg⟩ = true)
+    (hdone : ∀ s : State, g.Inv live s → g.post e ⟨.normal .unit, s⟩ = true)
+    (hnext : ∀ (s : State) (i : Nat) (out : Outcome), g.Inv live s → run i s = some out → g.Inv live out.state)
+    (hkb : ∀ (s : State) (i : Nat), CVisit.good ⟨⟨body, s.push (.scalar ty i)⟩, bg⟩ = true →
+      ∀ cv ∈ cvisits ctx bg body (s.push (.scalar ty i)), cv.good = true) :
+    ∀ count i s, g.Inv live s →
+      (∀ cv ∈ visitIterate (fun i s => cvisits ctx bg body (s.push (.scalar ty i))) run count i s,
+          cv.good = true) ∧
+        ∀ out, Exp.iterate run count i s = some out → g.post e out = true
+  | 0, i, s, hs => ⟨by simp [visitIterate], fun _ h => by cases h; exact hdone s hs⟩
+  | count + 1, i, s, hs => by
+    refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
+    · simp only [visitIterate, List.mem_append] at hcv
+      rcases hcv with hcv | hcv
+      · exact hkb s i (hstart s i hs) cv hcv
+      · split at hcv <;> first
+        | exact (loop_iterate_keeps hlive hstart hdone hnext hkb count _ _ (hnext s i _ hs ‹_›)).1 cv hcv
+        | cases hcv
+    · simp only [Exp.iterate] at hout; split at hout <;> (try cases hout) <;>
+        first
+        | exact (loop_iterate_keeps hlive hstart hdone hnext hkb count _ _ (hnext s i _ hs ‹_›)).2 out hout
+        | exact hdone _ (hnext s i _ hs ‹_›)
+        | (rw [post_exit (by simp)]
+           exact Ghost.inv_iff.mpr ((hnext s i _ hs ‹_›).mono hlive))
+
 /-- A loop keeps the invariant when its body does, by induction over the iterations: each pushes
 the counter, which holds no reference, and pops it and the body's value afterwards. -/
 public theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body : Exp)
@@ -622,9 +636,7 @@ public theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat)
   obtain ⟨tb, htb, ht'⟩ := bind_eq_ok ht'
   obtain rfl : t = some .unit := by
     split at ht' <;> (try split at ht') <;>
-      first
-      | exact pure_eq_ok ht'
-      | exact absurd (bind_eq_ok ht').choose_spec.1 throw_ne_ok
+      first | exact pure_eq_ok ht' | exact absurd (bind_eq_ok ht').choose_spec.1 throw_ne_ok
   obtain ⟨xb, hxb, hb'⟩ := bind_eq_ok (bind_unit_ok (bind_unit_ok hb)); cases pure_eq_ok hb'
   let e : Exp := .loop ty lo hi limit body; let live := g.liveAfter ++ usedLevels g.ctx e
   let bg : Ghost :=
@@ -642,8 +654,6 @@ public theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat)
         ⟨xb, by
           show borrowExp (g.borrowCtx.push (.scalar ty) .counter) g.loans live body = _
           simpa only [live, ← Ghost.usedLevels_borrowCtx] using hxb⟩⟩
-  have hdone : ∀ s, g.Inv live s → g.post e ⟨.normal .unit, s⟩ = true := fun s hs =>
-    hs.postRefFree ht hb rfl rfl fun _ => List.mem_append_left _
   let run := fun i (s : State) => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop
   have hnext : ∀ s i out, g.Inv live s → run i s = some out → g.Inv live out.state :=
     fun s i out hs hev => by
@@ -657,26 +667,9 @@ public theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat)
       exact (hinv.popValue (g := bg) (fun l hl => Nat.lt_succ_of_lt (hs.scope l hl).1)).mono
         (live' := live) fun _ => List.mem_append_left _
     | _ => rw [post_exit (by simp)] at hp; exact Ghost.inv_iff.mp hp
-  have hiter :
-    ∀ count i s,
-      g.Inv live s →
-        (∀ cv ∈ visitIterate (fun i s => cvisits ctx bg body (s.push (.scalar ty i))) run count i s,
-            cv.good = true) ∧
-          ∀ out, Exp.iterate run count i s = some out → g.post e out = true := by
-    intro count; induction count with
-    | zero => exact fun i s hs => ⟨by simp [visitIterate], fun _ h => by cases h; exact hdone s hs⟩
-    | succ count ih =>
-      intro i s hs; refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
-      · simp only [visitIterate, List.mem_append] at hcv
-        rcases hcv with hcv | hcv
-        · exact ((hkb bg _ hcb (hstart s i hs)).1) cv hcv
-        · split at hcv <;> first | exact (ih _ _ (hnext s i _ hs ‹_›)).1 cv hcv | cases hcv
-      · simp only [Exp.iterate] at hout; split at hout <;> (try cases hout) <;>
-          first
-          | exact (ih _ _ (hnext s i _ hs ‹_›)).2 out hout
-          | exact hdone _ (hnext s i _ hs ‹_›)
-          | (rw [post_exit (by simp)]
-             exact Ghost.inv_iff.mpr ((hnext s i _ hs ‹_›).mono fun _ => List.mem_append_left _))
+  have hiter := loop_iterate_keeps (fun _ => List.mem_append_left _) hstart
+    (fun s hs => hs.postRefFree ht hb rfl rfl fun _ => List.mem_append_left _)
+    hnext (fun s i hg => (hkb bg _ hcb hg).1)
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · simp only [cvisits, List.mem_cons] at hcv; rcases hcv with rfl | hcv
     · exact good_iff.mpr hgood

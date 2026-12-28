@@ -73,9 +73,8 @@ public theorem fits_scalar {width : Width} {s : Scalar} {v : Val} :
   | scalar s' n =>
     by_cases h : s = s' ∧ n < s.size width
     · rcases h with ⟨rfl, lt⟩; simp [Fits, Ty.encode, lt]
-    · simp only [Fits, Ty.encode, h, ↓reduceIte, Option.isSome_none, Bool.false_eq_true, false_iff,
-        not_exists, not_and]
-      rintro m h'; cases h'; exact fun lt => h ⟨rfl, lt⟩
+    · simp only [Fits, Ty.encode, h, ↓reduceIte, Option.isSome_none, Bool.false_eq_true, false_iff]
+      rintro ⟨m, h', lt⟩; cases h'; exact h ⟨rfl, lt⟩
   | _ => simp [Fits, Ty.encode]
 
 public theorem fits_arr {width : Width} {elem : Ty} {len : Nat} {v : Val} :
@@ -96,12 +95,9 @@ public theorem fits_enum {width : Width} {payloads : TyList} {linear : Bool} {v 
   | enum tag p =>
     by_cases ht : tag < 2 ^ width.bits
     · simp only [Fits, Ty.encode, ht, ↓reduceIte, Option.isSome_map, encodeAt_isSome]
-      exact
-        ⟨fun ⟨t, h⟩ => ⟨tag, p, t, rfl, ht, h⟩, fun ⟨_, _, t, h, _, h'⟩ => by
-          cases h; exact ⟨t, h'⟩⟩
-    · simp only [Fits, Ty.encode, ht, ↓reduceIte, Option.isSome_none, Bool.false_eq_true,
-        false_iff, not_exists, not_and]
-      rintro _ _ _ h'; cases h'; exact fun h => absurd h ht
+      exact ⟨fun ⟨t, h⟩ => ⟨tag, p, t, rfl, ht, h⟩, fun ⟨_, _, t, h, _, h'⟩ => by cases h; exact ⟨t, h'⟩⟩
+    · simp only [Fits, Ty.encode, ht, ↓reduceIte, Option.isSome_none, Bool.false_eq_true, false_iff]
+      rintro ⟨_, _, _, h', lt, -⟩; cases h'; exact ht lt
   | _ => simp [Fits, Ty.encode]
 
 public theorem Fits.refFree {width : Width} {ty : Ty} {v : Val} (fits : Fits ty v width) :
@@ -579,13 +575,10 @@ public theorem Scope.Ok.place {scope : Scope} {st : State} (ok : scope.Ok st) :
         p.resolve scope.check.width st = some path → PathTo scope.tys scope.tys.length path ty
   | .var idx, ty, path, typed, resolved => by
     simp only [Check.placeTy, Check.placeWritable.placeTy] at typed
-    obtain ⟨var, found, typed⟩ := Borrow.NoAlias.bind_eq_ok typed
-    cases Borrow.NoAlias.pure_eq_ok typed
+    obtain ⟨var, found, typed⟩ := Borrow.NoAlias.bind_eq_ok typed; cases Borrow.NoAlias.pure_eq_ok typed
     obtain ⟨lt, tyIs⟩ := ok.var found
     simp only [Place.resolve, lt, ↓reduceIte, Option.some.injEq] at resolved; subst resolved
-    exact
-      ⟨by
-        simp only; rw [← ok.store.length]; omega, var.ty, tyIs, by simp [Ty.select]⟩
+    exact ⟨by simp only; rw [← ok.store.length]; omega, var.ty, tyIs, by simp [Ty.select]⟩
   | .field base k, ty, path, typed, resolved => by
     simp only [Check.placeTy, Check.placeWritable.placeTy] at typed
     obtain ⟨baseTy, baseTyped, typed⟩ := Borrow.NoAlias.bind_eq_ok typed
@@ -607,23 +600,19 @@ public theorem Scope.Ok.place {scope : Scope} {st : State} (ok : scope.Ok st) :
     obtain ⟨w, got, okW⟩ := ok.store.get to (Nat.le_refl _)
     obtain ⟨lt, root, found, selected⟩ := to
     split at typed <;> try exact absurd typed Borrow.NoAlias.throw_ne_ok
-    all_goals cases Borrow.NoAlias.pure_eq_ok typed
-    all_goals rw [got] at resolved
+    all_goals cases Borrow.NoAlias.pure_eq_ok typed; rw [got] at resolved
     · rcases okW.cases with ⟨-, fits⟩ | ref | ⟨_, _, _, _, isPair, -⟩
       · obtain ⟨es, rfl, length, -⟩ := fits_arr.mp fits; simp only at resolved
         split at resolved <;> cases resolved
-        exact
-          ⟨lt, root, found, by simp [select_append, selected, Ty.select, length ▸ ‹i < es.length›]⟩
+        exact ⟨lt, root, found, by simp [select_append, selected, Ty.select, length ▸ ‹i < es.length›]⟩
       · simp [RefOk] at ref
       · cases isPair
     · have ref := okW.asSlice; cases w <;> simp only [RefOk] at ref; simp only at resolved
       rename_i array start len
       obtain ⟨-, -, n, fits, arrLt, arrRoot, arrFound, arrSelected⟩ := ref
       split at resolved <;> cases resolved
-      exact
-        ⟨arrLt, arrRoot, arrFound, by
-          simp only [select_append, arrSelected, Option.bind_some, Ty.select,
-            show start + i < n by omega, ↓reduceIte]⟩
+      exact ⟨arrLt, arrRoot, arrFound, by
+        simp only [select_append, arrSelected, Option.bind_some, Ty.select, show start + i < n by omega, ↓reduceIte]⟩
   | .deref base, ty, path, typed, resolved => by
     simp only [Check.placeTy, Check.placeWritable.placeTy] at typed
     obtain ⟨baseTy, baseTyped, typed⟩ := Borrow.NoAlias.bind_eq_ok typed
@@ -632,8 +621,7 @@ public theorem Scope.Ok.place {scope : Scope} {st : State} (ok : scope.Ok st) :
     obtain ⟨w, got, okW⟩ := ok.store.get (ok.place base baseTyped baseResolved) (Nat.le_refl _)
     split at typed <;> try exact absurd typed Borrow.NoAlias.throw_ne_ok
     cases Borrow.NoAlias.pure_eq_ok typed; rw [got] at resolved
-    have ref := okW.asRef; cases w <;> simp only [RefOk] at ref; simp only at resolved;
-    cases resolved
+    have ref := okW.asRef; cases w <;> simp only [RefOk] at ref; simp only at resolved; cases resolved
     exact ref.2
 
 end Millipede.TypeSound

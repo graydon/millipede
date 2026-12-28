@@ -113,10 +113,8 @@ public theorem Ghost.Inv.drop {g : Ghost} {d : Drop} {live : List Nat} (h : Drop
     · simp at hh
     · have := h.scope _ hl; omega
   have hnoRef : ∀ x ∈ held d.value.v, x.span.path.root ≠ d.st.cells.length := by
-    intro x hx heq; have hc := hold.covered _ (hmem x hx)
-    simp only [Ghost.covered, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, beq_iff_eq,
-      decide_eq_true_eq] at hc
-    rcases hc with h1 | ⟨l, hl, ⟨⟨⟨hh, hroot⟩, _⟩, _⟩⟩
+    intro x hx heq
+    rcases Ghost.covered_iff.mp (hold.covered _ (hmem x hx)) with h1 | ⟨l, hl, hh, hroot, -⟩
     · change x.span.path.root < g.base at h1; omega
     have ht := hloanMem hl hh; unfold escape at hesc; split at hesc
     · have := List.all_eq_true.mp ‹_› l.target ht; simp at this hroot
@@ -126,9 +124,7 @@ public theorem Ghost.Inv.drop {g : Ghost} {d : Drop} {live : List Nat} (h : Drop
       have hs := hold.shapes _ _ _
         ((Ghost.varTy_pushVar (g.pushed d.dropped) _ _ (Nat.lt_succ_self _)).trans
           (Ghost.varTy_pushed_top g d.dropped))
-        (by
-          change st2.cellAt (g.base + g.ctx.vars.length) = _
-          rw [← hlen, hdtop])
+        (by change st2.cellAt (g.base + g.ctx.vars.length) = _; rw [← hlen, hdtop])
       have := holdsRef_of_shapeOk hs (by simpa using hc); simp_all
     · cases hesc
   have hroot : ∀ x ∈ held d.value.v, x.span.path.root < d.st.cells.length := fun x hx => by
@@ -154,29 +150,23 @@ public theorem Ghost.Inv.drop {g : Ghost} {d : Drop} {live : List Nat} (h : Drop
         simpa [st2, State.push, show x.span.path.root ≠ d.st.cells.length + 1 by omega,
           show x.span.path.root ≠ d.st.cells.length by omega] using hc,
       shape := hold.shapes _ _ _ hvarTop
-        (by
-          change st2.cellAt (g.base + (g.ctx.vars.length + 1)) = _
-          rw [show g.base + (g.ctx.vars.length + 1) = d.st.cells.length + 1 by omega]; exact hvtop),
+        (by change st2.cellAt (g.base + (g.ctx.vars.length + 1)) = _
+            rw [show g.base + (g.ctx.vars.length + 1) = d.st.cells.length + 1 by omega]; exact hvtop),
       scope := h.rooted,
       covered := fun x hx => by
-        have hc := hold.covered _ (hmem x hx)
-        simp only [Ghost.covered, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, beq_iff_eq,
-          decide_eq_true_eq] at hc ⊢
-        rw [hexTop]
-        refine hc.imp_right fun ⟨l, hl, ⟨⟨⟨hh, hr⟩, hsteps⟩, hex⟩⟩ =>
+        rw [Ghost.covered_iff, hexTop]
+        refine (Ghost.covered_iff.mp (hold.covered _ (hmem x hx))).imp_right fun ⟨l, hl, hh, hr, hsteps, hex⟩ =>
           ⟨_, hloanTop hl hh fun he => by
-            have := hnoRef x hx; change g.base + _ = _ at hr; rw [he] at hr; omega,
-            ⟨⟨⟨rfl, hr⟩, hsteps⟩, hex⟩⟩,
+            have := hnoRef x hx; dsimp only at hr; change g.base + _ = _ at hr; rw [he] at hr; omega,
+            rfl, hr, hsteps, hex⟩,
       pairs := fun x hx b hb => by
         have hlt := mem_heldAt_lt hb
         refine Ghost.pairOk_move (hold.pairs _ (hmem x hx) b (by rw [hheld]; simp [hb]))
           (fun _ => by omega) (fun _ h2 => ⟨by simp, hliveSub _ h2 hlt⟩) (hexTop x)
           (hexOld b hb _) (fun hl => ?_) (fun hl => ?_)
-        · simp only [Ghost.linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hl ⊢
-          rw [← hexTop, ← hexOld b hb] at hl
-          obtain ⟨l, hl, ⟨⟨⟨⟨hh, hr⟩, hreach⟩, he1⟩, he2⟩⟩ := hl
-          exact ⟨_, hloanTop hl hh (by omega), ⟨⟨⟨⟨rfl, hr⟩, hreach⟩, he1⟩, he2⟩⟩
-        · simp only [Ghost.linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hl
-          obtain ⟨_, hl, _⟩ := hl; have := hold.scope _ hl; omega }
+        · rw [Ghost.linked_iff] at hl ⊢; rw [← hexTop, ← hexOld b hb] at hl
+          obtain ⟨l, hl, hh, hr, hreach, he1, he2⟩ := hl
+          exact ⟨_, hloanTop hl hh (hr ▸ Nat.ne_of_lt hlt), rfl, hr, hreach, he1, he2⟩
+        · obtain ⟨_, hl, _⟩ := Ghost.linked_iff.mp hl; have := hold.scope _ hl; omega }
 
 end Millipede.Borrow.NoAlias

@@ -135,28 +135,16 @@ private theorem passArg_fits {width : Width} {tys : List Ty} {st : State} {ty : 
       | exact fits
       | simp [Lower.Ty.holdsRef] at noRef
   · cases ty <;> cases v <;> simp only [RefOk] at ref
-    · -- a reference passes the value at its path
-      obtain ⟨noRef, to⟩ := ref
-      obtain ⟨w', got, okW⟩ :=
-        store.get to
-          (by
-            have := to.1; omega)
+    · obtain ⟨noRef, to⟩ := ref
+      obtain ⟨w', got, okW⟩ := store.get to (by have := to.1; omega)
       simp only [State.passArg, Ty.isByRef, got, Option.some.injEq] at passed
-      subst passed
-      exact okW.fits noRef
-    · -- a slice passes the run of its array's elements
-      rename_i exclusive elem array start len
+      subst passed; exact okW.fits noRef
+    · rename_i exclusive elem array start len
       obtain ⟨noRef, short, n, within, to⟩ := ref
-      obtain ⟨w', got, okW⟩ :=
-        store.get to
-          (by
-            have := to.1; omega)
-      obtain ⟨elems, rfl, length, fit⟩ :=
-        fits_arr.mp (okW.fits (by simpa [Lower.Ty.holdsRef] using noRef))
-      simp only [State.passArg, Ty.isByRef, got, Option.some.injEq] at passed
-      subst passed
-      have runLength : ((elems.drop start).take len).length = len := by
-        simp; omega
+      obtain ⟨w', got, okW⟩ := store.get to (by have := to.1; omega)
+      obtain ⟨elems, rfl, length, fit⟩ := fits_arr.mp (okW.fits (by simpa [Lower.Ty.holdsRef] using noRef))
+      simp only [State.passArg, Ty.isByRef, got, Option.some.injEq] at passed; subst passed
+      have runLength : ((elems.drop start).take len).length = len := by simp; omega
       refine ⟨_, rfl, by omega, fits_arr.mpr ⟨_, rfl, rfl, fun x member => ?_⟩⟩
       exact fit x (List.mem_of_mem_drop (List.mem_of_mem_take member))
   · simp [Borrow.NoAlias.paramTyOk, Lower.Ty.holdsRef, Lower.Ty.holdsRef.TyList.holdsRef,
@@ -169,14 +157,11 @@ public theorem passArgs_fits {width : Width} {tys : List Ty} {st : State}
       Each (ValOk tys tys.length · · width) params vals →
         (∀ ty ∈ params, Borrow.NoAlias.paramTyOk ty = true) →
         st.passArgs params vals = some passed → Each (PassedFits · · width) params passed
-  | [], [], passed, _, _, got => by
-    simp [State.passArgs] at got; subst got; trivial
+  | [], [], passed, _, _, got => by simp [State.passArgs] at got; subst got; trivial
   | ty :: params, v :: vals, passed, each, ok, got => by
-    simp only [State.passArgs] at got
-    split at got <;> cases got
-    exact
-      ⟨passArg_fits store each.1 (ok ty (by simp)) ‹_›,
-        passArgs_fits store each.2 (fun t member => ok t (by simp [member])) ‹_›⟩
+    simp only [State.passArgs] at got; split at got <;> cases got
+    exact ⟨passArg_fits store each.1 (ok ty (by simp)) ‹_›,
+      passArgs_fits store each.2 (fun t member => ok t (by simp [member])) ‹_›⟩
   | [], _ :: _, _, each, _, _ | _ :: _, [], _, each, _, _ => each.elim
 
 /-- Writing back final values that fit the exclusive parameters keeps the store's types. -/
@@ -189,40 +174,23 @@ public theorem writeBack_ok {width : Width} {tys : List Ty} :
   | [], [], [], finals, st, st', store, _, fit, written => by
     cases fit; simp only [State.writeBack, Option.some.injEq] at written; subst written; exact store
   | ty :: params, v :: vals, p :: passed, finals, st, st', store, each, fit, written => by
-    simp only [FinalsFit] at fit
-    simp only [State.writeBack] at written
+    simp only [FinalsFit] at fit; simp only [State.writeBack] at written
     split at fit
-    · rename_i exclusive
-      obtain ⟨final, rest, rfl, finalFits, fit⟩ := fit
-      simp only [exclusive, ↓reduceIte] at written
-      split at written <;> try cases written
-      rename_i st'' argWritten
-      refine writeBack_ok ?_ each.2 fit written
+    · rename_i exclusive; obtain ⟨final, rest, rfl, finalFits, fit⟩ := fit
+      simp only [exclusive, ↓reduceIte] at written; split at written <;> try cases written
+      rename_i st'' argWritten; refine writeBack_ok ?_ each.2 fit written
       rcases each.1.cases with ⟨noRef, -⟩ | ref | ⟨_, _, _, _, rfl, -⟩
-      · cases ty <;>
-          simp only [Ty.isExclusive, Lower.Ty.holdsRef, Bool.false_eq_true,
-            reduceCtorEq] at exclusive noRef
-      · cases ty <;> cases v <;> simp only [RefOk] at ref <;>
-          simp only [Ty.isExclusive] at exclusive
+      · cases ty <;> simp only [Ty.isExclusive, Lower.Ty.holdsRef, Bool.false_eq_true, reduceCtorEq] at exclusive noRef
+      · cases ty <;> cases v <;> simp only [RefOk] at ref <;> simp only [Ty.isExclusive] at exclusive
         · exact store.set ref.2 ref.1 finalFits argWritten
         · rename_i elem array start len
-          obtain ⟨noRef, -, n, within, to⟩ := ref
-          obtain ⟨elems, -, finalFit⟩ := finalFits
+          obtain ⟨noRef, -, n, within, to⟩ := ref; obtain ⟨elems, -, finalFit⟩ := finalFits
           obtain ⟨new, rfl, -, newFit⟩ := fits_arr.mp finalFit
-          obtain ⟨w, got, okW⟩ :=
-            store.get to
-              (by
-                have := to.1; omega)
-          obtain ⟨old, rfl, length, oldFit⟩ :=
-            fits_arr.mp (okW.fits (by simpa [Lower.Ty.holdsRef] using noRef))
-          simp only [State.writeArg, got] at argWritten
-          split at argWritten <;> try cases argWritten
-          refine
-            store.set to (by simpa [Lower.Ty.holdsRef] using noRef)
-              (fits_arr.mpr
-                ⟨_, rfl, by
-                  simp; omega, fun x m => ?_⟩)
-              argWritten
+          obtain ⟨w, got, okW⟩ := store.get to (by have := to.1; omega)
+          obtain ⟨old, rfl, length, oldFit⟩ := fits_arr.mp (okW.fits (by simpa [Lower.Ty.holdsRef] using noRef))
+          simp only [State.writeArg, got] at argWritten; split at argWritten <;> try cases argWritten
+          refine store.set to (by simpa [Lower.Ty.holdsRef] using noRef)
+            (fits_arr.mpr ⟨_, rfl, by simp; omega, fun x m => ?_⟩) argWritten
           simp only [List.mem_append] at m
           rcases m with (m | m) | m
           · exact oldFit x (List.mem_of_mem_take m)
@@ -342,58 +310,27 @@ public theorem binOp_ok {width : Width} {tys : List Ty} {bound : Nat} {op : BinO
         h
     simp only [BinOp.apply, signed, ↓reduceIte] at applied
     cases op with
-    | add
-    | sub
-    | mul
-    | div
-    | mod
-    | shr =>
-      cases binTy_arith typed; exact ofIntOk _ _ applied
-    | lt
-    | le =>
-      cases binTy_arith typed; cases applied; exact boolOk _
-    | _ =>
-      simp only [BinOp.applySigned] at applied; cases applied
+    | add | sub | mul | div | mod | shr => cases binTy_arith typed; exact ofIntOk _ _ applied
+    | lt | le => cases binTy_arith typed; cases applied; exact boolOk _
+    | _ => simp only [BinOp.applySigned] at applied; cases applied
   rw [BinOp.apply_of_nat (by simpa using signed)] at applied
   cases op with
-  | eq
-  | ne
-  | lt
-  | le =>
-    cases binTy_arith typed; cases applied; exact boolOk _
-  | add
-  | sub
-  | mul =>
-    cases binTy_arith typed
-    simp only [BinOp.applyNat, Scalar.result, Bool.and_eq_true, decide_eq_true_eq] at applied
+  | eq | ne | lt | le => cases binTy_arith typed; cases applied; exact boolOk _
+  | add | sub | mul =>
+    cases binTy_arith typed; simp only [BinOp.applyNat, Scalar.result, Bool.and_eq_true, decide_eq_true_eq] at applied
     split at applied <;> cases applied; exact valOk_scalar (by omega)
-  | div
-  | mod
-  | shr =>
+  | div | mod | shr =>
     cases binTy_arith typed; simp only [BinOp.applyNat] at applied
-    refine resultOk _ _ (Nat.lt_of_le_of_lt ?_ fitsA) applied
-    first
-    | exact Nat.div_le_self _ _
-    | exact Nat.mod_le _ _
-    | exact Nat.shiftRight_le _ _
-  | addW
-  | subW
-  | mulW
-  | shl =>
+    exact resultOk _ _ (Nat.lt_of_le_of_lt (by first | exact Nat.div_le_self _ _ | exact Nat.mod_le _ _ | exact Nat.shiftRight_le _ _) fitsA) applied
+  | addW | subW | mulW | shl =>
     cases binTy_arith typed; simp only [BinOp.applyNat] at applied
     exact resultOk _ _ (Nat.mod_lt _ (size_pos width s)) applied
   | mulHi =>
     cases binTy_arith typed; simp only [BinOp.applyNat] at applied
     exact resultOk _ _ (Nat.div_lt_of_lt_mul (Nat.mul_lt_mul'' fitsA fitsB)) applied
-  | band
-  | bor
-  | bxor =>
+  | band | bor | bxor =>
     cases binTy_arith typed; simp only [BinOp.applyNat] at applied
-    refine resultOk _ _ ?_ applied; rw [pow] at fitsA fitsB ⊢
-    first
-    | exact Nat.lt_of_le_of_lt Nat.and_le_left fitsA
-    | exact Nat.or_lt_two_pow fitsA fitsB
-    | exact Nat.xor_lt_two_pow fitsA fitsB
+    refine resultOk _ _ (by rw [pow] at fitsA fitsB ⊢; first | exact Nat.lt_of_le_of_lt Nat.and_le_left fitsA | exact Nat.or_lt_two_pow fitsA fitsB | exact Nat.xor_lt_two_pow fitsA fitsB) applied
 
 /-- A checked operation gives a `Result` of its type. -/
 public theorem checkedOp_ok {width : Width} {tys : List Ty} {bound : Nat} {op : CheckedOp}
@@ -429,34 +366,17 @@ public theorem unOp_ok {width : Width} {tys : List Ty} {bound : Nat} {op : UnOp}
     obtain rfl := UnOp.convW_number applied; exact valOk_scalar (Nat.mod_lt _ (size_pos width t))
   case not =>
     cases s <;> cases typed <;> cases applied <;>
-      exact
-        valOk_scalar
-          (by
-            simp only [Scalar.size] at fitsA ⊢; omega)
+      exact valOk_scalar (by simp only [Scalar.size] at fitsA ⊢; omega)
   case toU64 =>
     cases typed; cases applied; have := Nat.le_of_dvd (by decide) (Scalar.size_dvd width s)
-    exact
-      valOk_scalar
-        (by
-          simp only [Scalar.size]; omega)
+    exact valOk_scalar (by simp only [Scalar.size]; omega)
   case toU8 =>
     cases typed; simp only [UnOp.apply] at applied; split at applied <;> cases applied
-    exact
-      valOk_scalar
-        (by
-          simp only [Scalar.size]; omega)
+    exact valOk_scalar (by simp only [Scalar.size]; omega)
   case toU8W =>
-    cases typed; cases applied;
-    exact
-      valOk_scalar
-        (by
-          simp only [Scalar.size]; omega)
+    cases typed; cases applied; exact valOk_scalar (by simp only [Scalar.size]; omega)
   case toUsize =>
     cases typed; simp only [UnOp.apply] at applied; split at applied <;> cases applied
-    exact
-      valOk_scalar
-        (by
-          have := Nat.two_pow_pos width.bits
-          simp only [Scalar.size, Width.max] at *; omega)
+    exact valOk_scalar (by have := Nat.two_pow_pos width.bits; simp only [Scalar.size, Width.max] at *; omega)
 
 end Millipede.TypeSound

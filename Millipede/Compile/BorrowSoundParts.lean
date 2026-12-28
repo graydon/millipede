@@ -94,10 +94,7 @@ private theorem visits_callees (ctx : Ctx) :
     rcases h with (rfl | h) | h
     · exact fun _ => id
     · exact fun _ hs => List.mem_append_left _ (visits_callees ctx a _ v h _ hs)
-    · split at h <;>
-        first
-        | exact fun _ hs => List.mem_append_right _ (visits_callees ctx b _ v h _ hs)
-        | cases h
+    · split at h <;> first | exact fun _ hs => List.mem_append_right _ (visits_callees ctx b _ v h _ hs) | cases h
   | .ite _ a b, st, v, h => by
     simp only [visits, List.mem_cons] at h; rcases h with rfl | h
     · exact fun _ => id
@@ -106,8 +103,7 @@ private theorem visits_callees (ctx : Ctx) :
       · exact fun _ hs => List.mem_append_right _ (visits_callees ctx b _ v h _ hs)
       · cases h
   | .assign _ a, st, v, h => by
-    simp only [visits, List.mem_cons] at h
-    exact h.elim (fun he _ => he ▸ id) (visits_callees ctx a _ v)
+    simp only [visits, List.mem_cons] at h; exact h.elim (fun he _ => he ▸ id) (visits_callees ctx a _ v)
   | .loop _ _ _ _ a, st, v, h => by
     simp only [visits, List.mem_cons] at h; rcases h with rfl | h
     · exact fun _ => id
@@ -118,10 +114,7 @@ private theorem visits_callees (ctx : Ctx) :
     simp only [visits, List.mem_cons] at h; rcases h with rfl | h
     · exact fun _ => id
     · split at h <;> try cases h
-      split at h <;>
-        first
-        | cases h
-        | exact visitArm_callees ctx arms _ _ v h
+      split at h <;> first | cases h | exact visitArm_callees ctx arms _ _ v h
   | .switch _ _ arms b, st, v, h => by
     simp only [visits, List.mem_cons] at h; rcases h with rfl | h
     · exact fun _ => id
@@ -129,10 +122,9 @@ private theorem visits_callees (ctx : Ctx) :
       split at h
       · exact fun _ hs => List.mem_append_left _ (visitArm_callees ctx arms _ _ v h _ hs)
       · exact fun _ hs => List.mem_append_right _ (visits_callees ctx b _ v h _ hs)
-  | .atom _, _, v, h | .bin .., _, v, h | .checked .., _, v, h | .un .., _, v, h | .read _, _, v,
-    h | .borrow .., _, v, h | .borrow2 .., _, v, h | .slice .., _, v, h | .len _, _, v, h | .mk ..,
-    _, v, h | .ctor .., _, v, h | .call .., _, v, h | .brk, _, v, h | .cont, _, v, h | .ret _, _, v,
-    h => by
+  | .atom _, _, v, h | .bin .., _, v, h | .checked .., _, v, h | .un .., _, v, h | .read _, _, v, h
+  | .borrow .., _, v, h | .borrow2 .., _, v, h | .slice .., _, v, h | .len _, _, v, h | .mk .., _, v, h
+  | .ctor .., _, v, h | .call .., _, v, h | .brk, _, v, h | .cont, _, v, h | .ret _, _, v, h => by
     simp only [visits, List.mem_singleton] at h; subst h; exact fun _ h => h
 private theorem visitArm_callees (ctx : Ctx) :
     ∀ (arms : ExpList) (k : Nat) (st : State),
