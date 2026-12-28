@@ -810,7 +810,7 @@ private theorem callServiceStub_args {env : MachEnv} {number : Nat} {args : List
 
 private theorem callServiceStub_entered {env : MachEnv} {loaded : Loader.Loaded}
     {code : List CodePiece} {rtPlacement : Placement} {number arity : Nat} {args : List (BitVec 64)}
-    (hs : env.syscalls = SyscallSpec.linux) (hnoC : env.cEntries = [])
+    (hs : env.syscalls = SyscallSpec.linux)
     (hhandles :
       loaded.stdHandles.length = 3 ∧ loaded.stdHandles.Nodup ∧ ∀ h ∈ loaded.stdHandles, h < 2 ^ 64)
     (himp64 : ∀ imp ∈ loaded.imports, imp.entry < 2 ^ 64)
@@ -831,7 +831,7 @@ private theorem callServiceStub_entered {env : MachEnv} {loaded : Loader.Loaded}
     (hcall :
       SyscallSpec.linux.perform env.oracle entry.world linMem (BitVec.ofNat 64 number :: args) =
         some outcome) :
-    RuntimeCall.Entered ⟨number, env, loaded, rtPlacement, entry⟩ ∧
+    RuntimeCall.Entered ⟨number, { env with cEntries := [] }, loaded, rtPlacement, entry⟩ ∧
       (if number = 60 then [(entry.regs .rdi).getD 0]
         else [(entry.regs .rdi).getD 0, (entry.regs .rsi).getD 0, (entry.regs .rdx).getD 0]) =
         args ∧
@@ -879,7 +879,7 @@ private theorem callServiceStub_entered {env : MachEnv} {loaded : Loader.Loaded}
                 simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt h2,
                   Nat.mod_eq_of_lt (by omega : rtPlacement.codeBase + off < 2 ^ 64)] at hb
                 simp [Backend.inRange, Nat.mod_eq_of_lt h2] at h1; omega⟩,
-        thunks := hplaced.thunks, machine := ⟨hentry.running, hnoC, hs⟩,
+        thunks := hplaced.thunks, machine := ⟨hentry.running, rfl, hs⟩,
         stack :=
           ⟨sp, hentry.spAt, hsp8, hspMin, hentry.noWrap,
             SelTarget.writable_sub hroom.2 (by omega) (by omega), retAddr, hretAt⟩,
@@ -1034,13 +1034,18 @@ private theorem callServiceStub_retView {env : MachEnv} {number : Nat}
 steps on `windowsStep`, provided `oracle` returns 32-bit counts for `read`/`write`, `need ≥ 136`,
 and `loaded.stdHandles` are 64-bit. -/
 public theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
-    (hs : env.syscalls = SyscallSpec.linux) (hnoC : env.cEntries = [])
+    (hs : env.syscalls = SyscallSpec.linux)
     (hhandles :
       loaded.stdHandles.length = 3 ∧ loaded.stdHandles.Nodup ∧ ∀ h ∈ loaded.stdHandles, h < 2 ^ 64)
     (himp64 : ∀ imp ∈ loaded.imports, imp.entry < 2 ^ 64)
     (horacle :
       ∀ w c, (c.name = .syscall 0 ∨ c.name = .syscall 1) → (env.oracle w c).result < 2 ^ 32)
-    {code : List CodePiece} {rtPlacement : Placement} {number : Nat}
+    {code : List CodePiece} {rtPlacement : Placement}
+    (hnoC :
+      ∀ sym addr,
+        rtPlacement.symbolAddr sym = some addr →
+          env.cEntries.find? (·.addr == (BitVec.ofNat 64 addr).toNat) = none)
+    {number : Nat}
     (hplaced : RuntimeStubPlaced loaded code rtPlacement number) {calls : CallEnv 64} {need : Nat}
     (hneed : 136 ≤ need) :
     windowsTarget.RealisesWithin (env, loaded) code rtPlacement.codeBase need false (some 30)
@@ -1081,12 +1086,12 @@ public theorem callServiceStub_realises {env : MachEnv} {loaded : Loader.Loaded}
         · exact Or.inl ⟨rfl, trivial⟩
         · exact Or.inr ⟨fd, buf, len, rfl, hfd3, hlen32⟩
       obtain ⟨hcallEntered, hargsMatch, hretAt⟩ :=
-        callServiceStub_entered hs hnoC hhandles himp64 hplaced hnumSet hbounds' har hlen hneed
+        callServiceStub_entered hs hhandles himp64 hplaced hnumSet hbounds' har hlen hneed
           hcodeIn hentry hview hundef hcall
       obtain
         ⟨steps, final, outR, evR, hrunR, hsteps30, hspWithin, hsysR, hworldR, hregR, hmemOut, _,
           hundefAll, hfinR⟩ :=
-        X64.runtimeCall_realises ⟨number, env, loaded, rtPlacement, entry⟩ hcallEntered
+        X64.runtimeCall_realises_c ⟨number, env, loaded, rtPlacement, entry⟩ hcallEntered hnoC
       have hOutEq : outR = out' :=
         Option.some.inj
           (hsysR.symm.trans

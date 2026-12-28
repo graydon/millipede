@@ -237,3 +237,6 @@ list changes, so a `sorry` or a new axiom anywhere beneath one of these theorems
 
 /-- info: 'Millipede.Link.Compose.x64_windows_headline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.Compose.x64_windows_headline
+
+/-- info: 'Millipede.Link.Compose.x64_windows_cheadline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.Compose.x64_windows_cheadline
