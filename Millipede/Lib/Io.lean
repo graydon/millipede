@@ -27,6 +27,18 @@ namespace Millipede.Lib.Io
 
 open Millipede.Lib.Sys
 
+/-- Linux `read` system call number (`0`). -/
+public abbrev sysReadNr : Nat :=
+  0
+
+/-- Linux `write` system call number (`1`). -/
+public abbrev sysWriteNr : Nat :=
+  1
+
+/-- Linux `exit` system call number (`60`). -/
+public abbrev sysExitNr : Nat :=
+  60
+
 /- Validate a raw read or receive count `r` against buffer capacity `cap`. -/
 public mp def readCount (r : Int64) (cap : usize)
     ensures (∀ n, result = ok n → n ≤ cap) ∧ (result = ok 0 → r = 0) :
@@ -40,8 +52,8 @@ public mp def readCount (r : Int64) (cap : usize)
 /- Write at most `data.len` bytes from `data` once, returning the count written or a negated errno. -/
 public mp def writeOnce (fd : UInt64) (data : &[UInt8])
     ensures (∀ n, result = ok n → n ≤ data.len) ∧
-      Trace.Always (Trace.Calls (.syscall 1)) events ∧
-      ∃ e, events = [e] ∧ e.call.name = .syscall 1 ∧ e.call.bytesIn = data.toList :
+      Trace.Always (Trace.Calls (.syscall sysWriteNr)) events ∧
+      ∃ e, events = [e] ∧ e.call.name = .syscall sysWriteNr ∧ e.call.bytesIn = data.toList :
     Result Int64 usize := do
   let r := fdWrite fd data
   if r < 0 then
@@ -53,7 +65,7 @@ public mp def writeOnce (fd : UInt64) (data : &[UInt8])
 /- One write of the bytes of `data` from `off`: the offset past the bytes written, which is `off`
 when nothing was written. -/
 public mp def writeSome (fd : UInt64) (data : &[UInt8]) (off : usize)
-    ensures result ≤ data.len ∧ Trace.Always (Trace.Calls (.syscall 1)) events : usize := do
+    ensures result ≤ data.len ∧ Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : usize := do
   if off ≥ data.len then
     return data.len
   let r := fdWrite fd (&data[off...<data.len])
@@ -64,10 +76,10 @@ public mp def writeSome (fd : UInt64) (data : &[UInt8]) (off : usize)
 /- Write every byte of `data` to `fd`, calling `write` again for short writes and returning `ok ()`
 or a negated errno. -/
 public mp def tryWriteAll (fd : UInt64) (data : &[UInt8])
-    ensures Trace.Always (Trace.Calls (.syscall 1)) events : Result Int64 Unit := do
+    ensures Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Result Int64 Unit := do
   let mut off : usize := 0
   let mut errCode : Int64 := 0
-  for _ in data invariant _ _ => off' ≤ data.len ∧ Trace.Always (Trace.Calls (.syscall 1)) events do
+  for _ in data invariant _ _ => off' ≤ data.len ∧ Trace.Always (Trace.Calls (.syscall sysWriteNr)) events do
     if errCode == 0 && off < data.len then
       let r := writeOnce fd (&data[off...<data.len])
       match r with
@@ -86,10 +98,10 @@ public mp def tryWriteAll (fd : UInt64) (data : &[UInt8])
 
 /- Whether every byte of `data` is written to `fd`. A write that writes nothing ends the loop. -/
 public mp def writeAll (fd : UInt64) (data : &[UInt8])
-    ensures Trace.Always (Trace.Calls (.syscall 1)) events : Bool := do
+    ensures Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Bool := do
   let mut off : usize := 0
   let mut ok := true
-  for _ in data invariant _ _ => off' ≤ data.len ∧ Trace.Always (Trace.Calls (.syscall 1)) events do
+  for _ in data invariant _ _ => off' ≤ data.len ∧ Trace.Always (Trace.Calls (.syscall sysWriteNr)) events do
     if ok && off < data.len then
       let next := writeSome fd data off
       if next == off then
@@ -100,7 +112,7 @@ public mp def writeAll (fd : UInt64) (data : &[UInt8])
 /- One read of at most 4096 bytes from `fd` into the front of `buf`: the number of bytes read, 0 at
 the end of the input or on an error. -/
 public mp def readBlock (fd : UInt64) (buf : &mut Arr UInt8 4096)
-    ensures result ≤ 4096 ∧ Trace.Always (Trace.Calls (.syscall 0)) events : usize := do
+    ensures result ≤ 4096 ∧ Trace.Always (Trace.Calls (.syscall sysReadNr)) events : usize := do
   let r := fdRead fd (&mut buf[0...<4096])
   if r < 0 || r > 4096 then
     return 0
@@ -144,7 +156,7 @@ public mp def Input.start (inp : &mut Input) (fd : UInt64)
 
 /- The next byte of `inp`, whose buffer is `buf`, or 256 at the end of the input. -/
 public mp def getByte (inp : &mut Input) (buf : &mut Arr UInt8 4096)
-    ensures result ≤ 256 ∧ Trace.Always (Trace.Calls (.syscall 0)) events : UInt64 := do
+    ensures result ≤ 256 ∧ Trace.Always (Trace.Calls (.syscall sysReadNr)) events : UInt64 := do
   if inp.pos < inp.len && inp.len ≤ 4096 then
     let b := buf[inp.pos.toUsize]
     inp.pos := inp.pos + 1
@@ -172,7 +184,7 @@ public mp def Output.start (out : &mut Output) (fd : UInt64)
 /- Write out the bytes waiting in `out`, whose buffer is `buf`: whether every write so far
 succeeded. -/
 public mp def flush (out : &mut Output) (buf : &mut Arr UInt8 4096)
-    ensures out'.len.toNat = 0 ∧ Trace.Always (Trace.Calls (.syscall 1)) events : Bool := do
+    ensures out'.len.toNat = 0 ∧ Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Bool := do
   let n : usize := if out.len > 4096 then 4096 else out.len.toUsize
   out.len := 0
   if out.failed || n == 0 then
@@ -183,7 +195,7 @@ public mp def flush (out : &mut Output) (buf : &mut Arr UInt8 4096)
 
 /- Append `b` to `out`, whose buffer is `buf`, writing the buffer out first when it is full. -/
 public mp def putByte (out : &mut Output) (buf : &mut Arr UInt8 4096) (b : UInt8)
-    ensures Trace.Always (Trace.Calls (.syscall 1)) events : Unit := do
+    ensures Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Unit := do
   if out.len < 4096 then
     buf[out.len.toUsize] := b
     out.len := out.len + 1
@@ -205,10 +217,6 @@ public inductive StdioEvent where
   /-- Process termination via `exit` with `status`. -/
   | exit (status : UInt64)
   deriving @[expose] DecidableEq, Repr
-
-/-- Linux `exit` system call number (`60`). -/
-public abbrev sysExitNr : Nat :=
-  60
 
 /-- Project a raw extern `Event` into `StdioEvent` when it is `mp_getbyte`, `mp_putbyte`,
 `mp_flush`, or `syscall 60` (`exit`). -/

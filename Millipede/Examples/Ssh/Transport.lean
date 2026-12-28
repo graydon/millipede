@@ -188,7 +188,7 @@ public def isSoftwareByte (b : UInt8) : Bool :=
 /-- Printable US-ASCII including `' '` for optional banner comments. -/
 @[expose]
 public def isCommentByte (b : UInt8) : Bool :=
-  0x20 ≤ b.toNat && b.toNat ≤ 0x7e
+  spaceByte.toNat ≤ b.toNat && b.toNat ≤ 0x7e
 
 /-- Body byte sequence encoded after `"SSH-2.0-"` for a `BannerSpec`. -/
 @[expose]
@@ -248,14 +248,14 @@ private theorem allSat_isSome_iff (p : Parser.CharClass) (bs : List UInt8) :
   by_cases h : bs.all p = true <;> simp [h]
 
 private theorem all_no_space_of_software {l : List UInt8} (h : l.all isSoftwareByte = true) :
-    l.all (· != 0x20) = true := by
+    l.all (· != spaceByte) = true := by
   rw [List.all_eq_true] at h ⊢
   intro b hb
   have hs := h b hb
   simp only [isSoftwareByte, Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne] at hs
   exact
     bne_iff_ne.mpr fun heq => by
-      subst heq; simp at hs
+      subst heq; simp [spaceByte] at hs
 
 private theorem takeWhile_len_le {α : Type} (p : α → Bool) (bs : List α) :
     (bs.takeWhile p).length ≤ bs.length := by
@@ -312,10 +312,10 @@ public theorem bannerSpec_encodeBannerSpec {b : BannerSpec} (hw : b.Wf) :
   rw [bannerBodySpec, ite_eq_left hlenb]
   have hno := all_no_space_of_software hsoft
   rcases b with ⟨soft, _ | cs⟩
-  · have htw := (takeWhile_ne_eq_len_iff 0x20 soft).mpr hno
-    simp only [bannerBodyBytes, List.append_nil, Parser.splitByte_none_of_takeWhile 0x20 soft htw,
+  · have htw := (takeWhile_ne_eq_len_iff spaceByte soft).mpr hno
+    simp only [bannerBodyBytes, List.append_nil, Parser.splitByte_none_of_takeWhile spaceByte soft htw,
       allSat_isSome_iff, hne, hsoft, ne_eq, not_false_eq_true, and_self, ↓reduceIte]
-  · simp only [bannerBodyBytes, List.singleton_append, Parser.splitByte_append 0x20 soft cs hno,
+  · simp only [bannerBodyBytes, List.singleton_append, Parser.splitByte_append spaceByte soft cs hno,
       allSat_isSome_iff, hsoft]
     simp only [ne_eq, true_and]
     simp_all
@@ -359,12 +359,12 @@ private theorem bannerBodySpec_canonical {body : List UInt8} {b : BannerSpec}
 
 private theorem bannerBodyBytes_no_lf {b : BannerSpec} (hw : b.Wf) :
     (bannerBodyBytes b).all (· != lfByte) = true := by
-  have hcheck : ∀ {l : List UInt8}, (∀ x ∈ l, 0x20 ≤ x.toNat) → l.all (· != lfByte) = true := by
+  have hcheck : ∀ {l : List UInt8}, (∀ x ∈ l, spaceByte.toNat ≤ x.toNat) → l.all (· != lfByte) = true := by
     intro l hl
     rw [List.all_eq_true]
     intro x hx
     have hx20 := hl x hx
-    exact bne_iff_ne.mpr fun heq => by subst heq; simp [lfByte] at hx20
+    exact bne_iff_ne.mpr fun heq => by subst heq; simp [lfByte, spaceByte] at hx20
   rcases hw with ⟨_, hsoft, hcomm, _⟩
   rw [List.all_eq_true] at hsoft
   apply hcheck
@@ -373,6 +373,7 @@ private theorem bannerBodyBytes_no_lf {b : BannerSpec} (hw : b.Wf) :
   rcases hx with hx | hx
   · have := hsoft x hx
     simp only [isSoftwareByte, Bool.and_eq_true, decide_eq_true_eq] at this
+    simp only [spaceByte, UInt8.reduceToNat]
     omega
   · cases hc : b.comments with
     | none => simp [hc] at hx
@@ -1289,14 +1290,14 @@ private theorem all_software_iff (l : List UInt8) :
     exact ⟨hr b hb, fun h45 => hn b hb (UInt8.toNat_inj.mp h45)⟩
 
 private theorem all_comment_iff (l : List UInt8) :
-    l.all isCommentByte = true ↔ l.all (fun b => decide (0x20 ≤ b ∧ b ≤ 0x7e)) = true := by
+    l.all isCommentByte = true ↔ l.all (fun b => decide (spaceByte ≤ b ∧ b ≤ 0x7e)) = true := by
   rw [all_range_iff]
-  simp only [List.all_eq_true, isCommentByte, Bool.and_eq_true, decide_eq_true_eq,
+  simp only [List.all_eq_true, isCommentByte, spaceByte, Bool.and_eq_true, decide_eq_true_eq,
     UInt8.reduceToNat]
 
 private theorem bannerBodySpec_of_parts {body : List UInt8} {sp : Nat}
     (hlen : body.length ≤ bannerLineBodyMax) (hpos : 0 < sp)
-    (hsp : sp = (body.takeWhile (· != 0x20)).length)
+    (hsp : sp = (body.takeWhile (· != spaceByte)).length)
     (hsoft : (body.take sp).all isSoftwareByte = true)
     (hcomm : sp < body.length → (body.drop (sp + 1)).all isCommentByte = true) :
     bannerBodySpec body =
@@ -1308,16 +1309,16 @@ private theorem bannerBodySpec_of_parts {body : List UInt8} {sp : Nat}
     omega
   rw [bannerBodySpec, ite_eq_left hlen]
   by_cases hlt : sp < body.length
-  · have hsplit := Parser.splitByte_eq_takeWhile 0x20 body (hsp ▸ hlt)
+  · have hsplit := Parser.splitByte_eq_takeWhile spaceByte body (hsp ▸ hlt)
     rw [← hsp] at hsplit
     simp [hsplit, hlt, allSat_isSome_iff, hne, hsoft, hcomm hlt]
   · have heq : sp = body.length := by omega
-    have hsplit := Parser.splitByte_none_of_takeWhile 0x20 body (hsp ▸ heq)
+    have hsplit := Parser.splitByte_none_of_takeWhile spaceByte body (hsp ▸ heq)
     rw [heq, List.take_length] at hsoft hne
     simp [hsplit, allSat_isSome_iff, heq, hne, hsoft]
 
 private theorem bannerBodySpec_none_of_bad {body : List UInt8} {sp : Nat}
-    (hsp : sp = (body.takeWhile (· != 0x20)).length)
+    (hsp : sp = (body.takeWhile (· != spaceByte)).length)
     (hbad :
       sp = 0 ∨
         (body.take sp).all isSoftwareByte = false ∨
@@ -1326,7 +1327,7 @@ private theorem bannerBodySpec_none_of_bad {body : List UInt8} {sp : Nat}
   unfold bannerBodySpec
   split
   · by_cases hlt : sp < body.length
-    · have hsplit := Parser.splitByte_eq_takeWhile 0x20 body (hsp ▸ hlt)
+    · have hsplit := Parser.splitByte_eq_takeWhile spaceByte body (hsp ▸ hlt)
       rw [← hsp] at hsplit
       rcases hbad with h0 | hsoft | ⟨_, hcomm⟩
       · have hnil : body.take sp = [] := by simp [h0]
@@ -1336,7 +1337,7 @@ private theorem bannerBodySpec_none_of_bad {body : List UInt8} {sp : Nat}
       · simp only [hsplit, allSat_isSome_iff, hcomm, Bool.false_eq_true, and_false, ↓reduceIte]
     · have hle : sp ≤ body.length := hsp ▸ takeWhile_len_le _ _
       have heq : sp = body.length := by omega
-      have hsplit := Parser.splitByte_none_of_takeWhile 0x20 body (hsp ▸ heq)
+      have hsplit := Parser.splitByte_none_of_takeWhile spaceByte body (hsp ▸ heq)
       rcases hbad with h0 | hsoft | ⟨h, _⟩
       · have hnil : body = [] := List.eq_nil_of_length_eq_zero (by omega)
         simp [hnil, Parser.splitByte]
@@ -1391,7 +1392,7 @@ private theorem bannerSpec_strip_some {wire : List UInt8} {x1 x2 tag : Slice UIn
 
 private theorem bannerBodySpec_none_of_rest {d : List UInt8} {x y : Slice UInt8}
     {l0 h0 l1 h1 sp : Nat} {w0 : Window l0 h0} {w1 : Window l1 h1}
-    (hsp : sp = ((Window.rest x w0).takeWhile (· != 0x20)).length) (hx : x.toList = d)
+    (hsp : sp = ((Window.rest x w0).takeWhile (· != spaceByte)).length) (hx : x.toList = d)
     (hy : y.toList = d) (hlo : w0.lo = w1.lo) (hhi : w0.hi = w1.hi)
     (hbad :
       sp = 0 ∨
@@ -1405,7 +1406,7 @@ private theorem bannerBodySpec_none_of_rest {d : List UInt8} {x y : Slice UInt8}
 private theorem bannerBodySpec_of_rest {d : List UInt8} {x y : Slice UInt8} {l0 h0 l1 h1 sp : Nat}
     {w0 : Window l0 h0} {w1 : Window l1 h1}
     (hbodyMax : (Window.rest y w1).length ≤ bannerLineBodyMax) (hpos : 0 < sp)
-    (hsp : sp = ((Window.rest x w0).takeWhile (· != 0x20)).length) (hx : x.toList = d)
+    (hsp : sp = ((Window.rest x w0).takeWhile (· != spaceByte)).length) (hx : x.toList = d)
     (hy : y.toList = d) (hlo : w0.lo = w1.lo) (hhi : w0.hi = w1.hi)
     (hsoft : ((Window.rest y w1).take sp).all isSoftwareByte = true)
     (hcomm :
@@ -1442,7 +1443,7 @@ public mp def atomic parseBanner (wire : &[UInt8]) (out : &mut BannerSpan) ensur
   let hasComments := sp < bodyLen
   if hasComments then
     r.advance 1
-    if !Codec.allInRange (&mut r) 0x20 0x7e then
+    if !Codec.allInRange (&mut r) spaceByte 0x7e then
       return err ()
   out := ⟨sp, bodyLen, hasComments⟩
   return ok ()

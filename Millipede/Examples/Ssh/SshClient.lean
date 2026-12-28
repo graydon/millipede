@@ -248,7 +248,6 @@ public structure SshClientModel where
   userPk : List UInt8
 
 /-- Project concrete `ClientRoot` onto its abstract `SshClientModel`. -/
-@[expose]
 public abbrev ClientRoot.model (r : ClientRoot) : SshClientModel :=
   { phase := r.phase
     closed := r.closed
@@ -537,7 +536,7 @@ public mp def clientKexExchange (r : &mut ClientRoot) requires
   let rlen := try? clientRecvPkt (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
   if rlen < 1 then return err ()
   if rlen > sessionPayloadMax then return err ()
-  if r.io.pkt[0] != 31 then return err ()
+  if r.io.pkt[0] != KexAuth.msgKexHybridReply then return err ()
   let mut trBuf : Arr (Secret UInt8) 3360 := r.kex.trPub
   let mut encSec : Arr (Secret UInt8) 32 := .replicate _ 0
   let mut decSec : Arr (Secret UInt8) 32 := .replicate _ 0

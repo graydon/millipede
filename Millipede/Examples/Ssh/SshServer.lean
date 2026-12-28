@@ -418,7 +418,7 @@ public mp def serverSendPkt (outFd : UInt64) (payload : &[UInt8]) (io : &mut IoS
   1 ≤ payload.len ∧ payload.len ≤ sessionPayloadMax ensures
   cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
   (cs.active = true → cs.sendSeq.toNat ≤ cs'.sendSeq.toNat) ∧
-  Trace.Always (Trace.Calls (.syscall 1)) events : Result Unit Unit := do
+  Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Result Unit Unit := do
   return sendStreamPacket outFd payload (&mut io) (&mut cs) (&ck) (&mut ptSec)
 
 /- Receive a packet through `Session.recvStreamPacket` using `CipherKeys` and `ptSec`. -/
@@ -427,7 +427,7 @@ public mp def serverRecvPkt (io : &mut IoStream) (cs : &mut CipherState)
   cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
   (cs.active = true → cs.recvSeq.toNat ≤ cs'.recvSeq.toNat) ∧
   (∀ n, result = ok n → n ≤ sessionPayloadMax) ∧
-  Trace.Always (Trace.Calls (.syscall 0)) events : Result Unit usize := do
+  Trace.Always (Trace.Calls (.syscall sysReadNr)) events : Result Unit usize := do
   return recvStreamPacket (&mut io) (&mut cs) (&ck) (&mut ptSec)
 
 /- Copy banner bytes up to CR/LF/NUL (max 64 bytes) into `dst`. -/
@@ -439,9 +439,9 @@ public mp def extractBannerId (src : &Arr UInt8 sessionBannerMax) (dst : &mut Ar
       invariant _ _ => len' ≤ 64 do
     if !done then
       let b := src[i]
-      if b == 13 then
+      if b == crByte then
         done := true
-      else if b == 10 then
+      else if b == lfByte then
         done := true
       else if b == 0 then
         done := true
@@ -751,7 +751,7 @@ public mp def encodeAuthFailureBuf (bufB : &mut Arr UInt8 sessionBannerMax) ensu
 public mp def serverSendAuthFailure (outFd : UInt64) (io : &mut IoStream) (cs : &mut CipherState)
   (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
   (bufB : &mut Arr UInt8 sessionBannerMax) ensures
-  cs'.active = cs.active ∧ Trace.Always (Trace.Calls (.syscall 1)) events : Result Unit Unit := do
+  cs'.active = cs.active ∧ Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Result Unit Unit := do
   let flen := encodeAuthFailureBuf (&mut bufB)
   if flen < 1 then
     return ok ()
@@ -764,7 +764,7 @@ public mp def serverSendAuthFailure (outFd : UInt64) (io : &mut IoStream) (cs : 
 public mp def serverSendAuthSuccess (outFd : UInt64) (io : &mut IoStream) (tr : &mut TransportSession)
   (cs : &mut CipherState) (ck : &CipherKeys) (ptSec : &mut Arr (Secret UInt8) sessionWireMax)
   (bufB : &mut Arr UInt8 sessionBannerMax) requires tr.state = .userAuth ensures
-  cs'.active = cs.active ∧ Trace.Always (Trace.Calls (.syscall 1)) events ∧
+  cs'.active = cs.active ∧ Trace.Always (Trace.Calls (.syscall sysWriteNr)) events ∧
   (result = ok () → tr'.state = .connected) : Result Unit Unit := do
   bufB[0] := msgUserauthSuccess
   try? serverSendPkt outFd (&bufB[0...<1]) (&mut io) (&mut cs) (&ck) (&mut ptSec)

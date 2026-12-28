@@ -334,24 +334,31 @@ channel open (90), channel request (98), channel close (97), and SFTP requests (
 public def sshGlobalStep (phase : SessionPhase) (m : Msg SessionMsg) : Option SessionPhase :=
   match m.dir, phase, m.payload with
   | .toClient, .init, .banner => some .bannerExchanged
-  | .toServer, .bannerExchanged, .packet 20 => some .kexInit
-  | .toServer, .kexInit, .packet k => if 30 ≤ k.toNat ∧ k.toNat ≤ 49 then some .kexDone else none
-  | .toServer, .kexDone, .packet 21 => some .newKeys
-  | .toServer, .newKeys, .packet 5 => some .userAuth
-  | .toServer, .userAuth, .packet 50 => some .userAuth
-  | .toClient, .userAuth, .packet 51 => some .rejected
-  | .toClient, .userAuth, .packet 52 => some .authenticated
-  | .toServer, .authenticated, .packet 90 => some .channelOpen
-  | .toClient, .channelOpen, .packet 91 => some .channelOpen
-  | .toServer, .channelOpen, .packet 98 => some .sftpReady
-  | .toClient, .sftpReady, .packet 99 => some .sftpReady
-  | .toServer, .sftpReady, .sftp 1 => some .sftpOpen
-  | .toClient, .sftpOpen, .sftp 2 => some .sftpOpen
-  | .toServer, .sftpOpen, .sftp 3 => some .sftpHandleOpen
-  | .toClient, .sftpHandleOpen, .sftp 102 => some .sftpHandleOpen
-  | .toServer, .sftpHandleOpen, .sftp 4 => some .sftpOpen
-  | .toClient, .sftpOpen, .sftp 101 => some .sftpOpen
-  | .toServer, .sftpOpen, .packet 97 => some .closed
+  | .toServer, .bannerExchanged, .packet k =>
+    if k = KexAuth.msgKexInit then some .kexInit else none
+  | .toServer, .kexInit, .packet k =>
+    if msgKexMin.toNat ≤ k.toNat ∧ k.toNat ≤ msgKexMax.toNat then some .kexDone else none
+  | .toServer, .kexDone, .packet k => if k = msgNewKeys then some .newKeys else none
+  | .toServer, .newKeys, .packet k => if k = msgServiceRequest then some .userAuth else none
+  | .toServer, .userAuth, .packet k => if k = msgUserAuthReq then some .userAuth else none
+  | .toClient, .userAuth, .packet k =>
+    if k = msgUserAuthFailure then some .rejected
+    else if k = KexAuth.msgUserAuthSuccess then some .authenticated
+    else none
+  | .toServer, .authenticated, .packet k =>
+    if k = sshMsgChannelOpen then some .channelOpen else none
+  | .toClient, .channelOpen, .packet k =>
+    if k = sshMsgChannelOpenConfirm then some .channelOpen else none
+  | .toServer, .channelOpen, .packet k =>
+    if k = Sftp.sshMsgChannelRequest then some .sftpReady else none
+  | .toClient, .sftpReady, .packet k => if k = sshMsgChannelSuccess then some .sftpReady else none
+  | .toServer, .sftpReady, .sftp f => if f = fxpInit then some .sftpOpen else none
+  | .toClient, .sftpOpen, .sftp f =>
+    if f = fxpVersion || f = fxpStatus then some .sftpOpen else none
+  | .toServer, .sftpOpen, .sftp f => if f = fxpOpen then some .sftpHandleOpen else none
+  | .toClient, .sftpHandleOpen, .sftp f => if f = fxpHandle then some .sftpHandleOpen else none
+  | .toServer, .sftpHandleOpen, .sftp f => if f = fxpClose then some .sftpOpen else none
+  | .toServer, .sftpOpen, .packet k => if k = sshMsgChannelClose then some .closed else none
   | _, _, .close => some .closed
   | _, _, _ => none
 
@@ -437,14 +444,6 @@ public inductive SshEvent where
   | other (e : Event)
   deriving @[expose] DecidableEq
 
-/-- Linux `read` system call number (`0`). -/
-public abbrev sysRead : Nat :=
-  0
-
-/-- Linux `write` system call number (`1`). -/
-public abbrev sysWrite : Nat :=
-  1
-
 /-- Project a raw extern `Event` into a domain-level `SshEvent`. -/
 @[expose]
 public def SshEvent.ofEvent (e : Event) : SshEvent :=
@@ -457,8 +456,8 @@ public def SshEvent.ofEvent (e : Event) : SshEvent :=
     else .readWrite
   match e.call.name with
   | .syscall n =>
-    if n == sysWrite then .netSend (SshWireMsg.decode e.call.bytesIn)
-    else if n == sysRead then .netRecv (SshWireMsg.decode e.answer.bytesOut)
+    if n == sysWriteNr then .netSend (SshWireMsg.decode e.call.bytesIn)
+    else if n == sysReadNr then .netRecv (SshWireMsg.decode e.answer.bytesOut)
     else .other e
   | .cfn "mp_send" => .netSend (SshWireMsg.decode e.call.bytesIn)
   | .cfn "mp_recvfrom" => .netRecv (SshWireMsg.decode e.answer.bytesOut)
@@ -758,11 +757,11 @@ public theorem clientBanner_wf :
 /- Read a `\n`-terminated SSH-2.0 banner line into `out` via buffered `Io.getByte`. -/
 public mp def readBannerLine (inp : &mut Input) (ibuf : &mut Arr UInt8 sessionIoBufMax)
   (out : &mut Arr UInt8 sessionBannerMax) ensures
-  result ≤ sessionBannerMax ∧ Trace.Always (Trace.Calls (.syscall 0)) events : usize := do
+  result ≤ sessionBannerMax ∧ Trace.Always (Trace.Calls (.syscall sysReadNr)) events : usize := do
   let mut pos : usize := 0
   let mut done := false
   for _ in 0...<255
-      invariant _ _ => pos' ≤ 255 ∧ Trace.Always (Trace.Calls (.syscall 0)) events do
+      invariant _ _ => pos' ≤ 255 ∧ Trace.Always (Trace.Calls (.syscall sysReadNr)) events do
     if !done && pos < 255 then
       let b := getByte (&mut inp) (&mut ibuf)
       if b ≥ sessionBannerMax.toUInt64 then
@@ -771,7 +770,7 @@ public mp def readBannerLine (inp : &mut Input) (ibuf : &mut Arr UInt8 sessionIo
       else
         out[pos] := b.toUInt8
         pos := pos + 1
-        if b == 10 then
+        if b == lfByte.toUInt64 then
           done := true
   return pos
 
@@ -779,10 +778,10 @@ public mp def readBannerLine (inp : &mut Input) (ibuf : &mut Arr UInt8 sessionIo
 public mp def readExact (inp : &mut Input) (ibuf : &mut Arr UInt8 sessionIoBufMax)
   (out : &mut Arr UInt8 sessionWireMax) (off n : usize) requires
   off ≤ sessionWireMax ∧ n ≤ sessionWireMax - off ensures
-  Trace.Always (Trace.Calls (.syscall 0)) events : Result Unit Unit := do
+  Trace.Always (Trace.Calls (.syscall sysReadNr)) events : Result Unit Unit := do
   let mut failed := false
   for i in 0...<sessionWireMax
-      invariant _ _ => Trace.Always (Trace.Calls (.syscall 0)) events do
+      invariant _ _ => Trace.Always (Trace.Calls (.syscall sysReadNr)) events do
     if !failed && i < n && i < sessionWireMax - off then
       let b := getByte (&mut inp) (&mut ibuf)
       if b ≥ sessionBannerMax.toUInt64 then
@@ -798,7 +797,7 @@ public mp def readExact (inp : &mut Input) (ibuf : &mut Arr UInt8 sessionIoBufMa
 public mp def sendPacket (fd : UInt64) (payload : &[UInt8])
   (wireBuf : &mut Arr UInt8 sessionWireMax) requires
   1 ≤ payload.len ∧ payload.len ≤ sessionPayloadMax ensures
-  Trace.Always (Trace.Calls (.syscall 1)) events : Result Unit Unit := do
+  Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Result Unit Unit := do
   let padLen := minPadForLen payload.len
   if padLen > 16 then
     return err ()
@@ -817,7 +816,7 @@ public mp def sendPacket (fd : UInt64) (payload : &[UInt8])
 public mp def recvPacket (inp : &mut Input) (ibuf : &mut Arr UInt8 sessionIoBufMax)
   (wire : &mut Arr UInt8 sessionWireMax) (payloadOut : &mut Arr UInt8 sessionPayloadMax) ensures
   (∀ n, result = ok n → n ≤ sessionPayloadMax) ∧
-    Trace.Always (Trace.Calls (.syscall 0)) events :
+    Trace.Always (Trace.Calls (.syscall sysReadNr)) events :
   Result Unit usize := do
   try? readExact (&mut inp) (&mut ibuf) (&mut wire) 0 4
   let hdrSlice := &wire[0...<4]
@@ -990,7 +989,7 @@ set_option mp.constantTime true
 /- Read 4 AEAD header bytes into `io.aeadBuf`, decrypt length into `io.wire[0...<4]`. -/
 public mp def readStreamHdr4Aead (io : &mut IoStream)
   (decLenKey : &Arr (Secret UInt8) 32) (recvSeq : UInt64) ensures
-  Trace.Always (Trace.Calls (.syscall 0)) events : Result Unit Unit := do
+  Trace.Always (Trace.Calls (.syscall sysReadNr)) events : Result Unit Unit := do
   try? readExact (&mut io.inp) (&mut io.ibuf) (&mut io.aeadBuf) 0 4
   let mut lenOut : Arr UInt8 4 := .replicate _ 0
   sshChaChaCryptLength (&decLenKey) recvSeq (&io.aeadBuf[0...<4]) (&mut lenOut)
@@ -1003,7 +1002,7 @@ public mp def readStreamHdr4Aead (io : &mut IoStream)
 /- Read 4 header bytes into `io.wire[0...<4]`, decrypting under `decLenKey` and `recvSeq` when `useAead`. -/
 public mp def readStreamHdr4 (io : &mut IoStream) (useAead : Bool)
   (decLenKey : &Arr (Secret UInt8) 32) (recvSeq : UInt64) ensures
-  Trace.Always (Trace.Calls (.syscall 0)) events : Result Unit Unit := do
+  Trace.Always (Trace.Calls (.syscall sysReadNr)) events : Result Unit Unit := do
   if useAead then
     return readStreamHdr4Aead (&mut io) (&decLenKey) recvSeq
   else
@@ -1014,7 +1013,7 @@ and `recvSeq` when `useAead`), returning `pktLen64`. -/
 public mp def recvStreamHeader (io : &mut IoStream) (useAead : Bool)
   (decLenKey : &Arr (Secret UInt8) 32) (recvSeq : UInt64) ensures
   (∀ n, result = ok n → minPacketBodyLen ≤ n.toNat ∧ n.toNat ≤ 2028) ∧
-    Trace.Always (Trace.Calls (.syscall 0)) events :
+    Trace.Always (Trace.Calls (.syscall sysReadNr)) events :
   Result Unit UInt64 := do
   try? readStreamHdr4 (&mut io) useAead (&decLenKey) recvSeq
   let hdrSlice := &io.wire[0...<4]
@@ -1030,7 +1029,7 @@ public mp def recvStreamHeader (io : &mut IoStream) (useAead : Bool)
 /- Read `n` bytes at `off` into `io.aeadBuf` (when `useAead`) or `io.wire` (when `!useAead`),
 checking bounds dynamically so `recvStreamBody.Pre` is `True`. -/
 public mp def recvStreamBody (io : &mut IoStream) (useAead : Bool) (off64 n64 : UInt64) ensures
-  Trace.Always (Trace.Calls (.syscall 0)) events : Result Unit Unit := do
+  Trace.Always (Trace.Calls (.syscall sysReadNr)) events : Result Unit Unit := do
   if off64 > 2048 then
     return err ()
   if n64 > 2048 then
@@ -1101,7 +1100,7 @@ public mp def recvStreamPacket (io : &mut IoStream) (cs : &mut CipherState) (ck 
   cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
   (cs.active = true → cs.recvSeq.toNat ≤ cs'.recvSeq.toNat) ∧
   (∀ n, result = ok n → n ≤ sessionPayloadMax) ∧
-    Trace.Always (Trace.Calls (.syscall 0)) events :
+    Trace.Always (Trace.Calls (.syscall sysReadNr)) events :
   Result Unit usize := do
   let pktLen64 := try? recvStreamHeader (&mut io) cs.active (&ck.decLenKey) cs.recvSeq
   if pktLen64 < minPacketBodyLen.toUInt64 then
@@ -1117,7 +1116,7 @@ public mp def recvStreamPacket (io : &mut IoStream) (cs : &mut CipherState) (ck 
 
 /- Read an `\n`-terminated SSH-2.0 banner line from `io` into `out`. -/
 public mp def readStreamBanner (io : &mut IoStream) (out : &mut Arr UInt8 sessionBannerMax) ensures
-  result ≤ sessionBannerMax ∧ Trace.Always (Trace.Calls (.syscall 0)) events : usize :=
+  result ≤ sessionBannerMax ∧ Trace.Always (Trace.Calls (.syscall sysReadNr)) events : usize :=
   readBannerLine (&mut io.inp) (&mut io.ibuf) (&mut out)
 
 /- Frame `payload` into `io.wire` (when `!cs.active`) or seal it with OpenSSH
@@ -1187,7 +1186,7 @@ mp prove sealStreamPacket by
 /- Write `outLen64` bytes from `io.wire` (plaintext) or `io.aeadBuf` (AEAD) to `fd`. -/
 public mp def writeStreamWire (fd : UInt64) (io : &IoStream) (useAead : Bool)
   (outLen64 : UInt64) ensures
-  Trace.Always (Trace.Calls (.syscall 1)) events : Bool := do
+  Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Bool := do
   if outLen64 > sessionWireMax.toUInt64 then
     return false
   let outLen := outLen64.toUsize
@@ -1202,7 +1201,7 @@ public mp def sendStreamPacket (fd : UInt64) (payload : &[UInt8]) (io : &mut IoS
   1 ≤ payload.len ∧ payload.len ≤ sessionPayloadMax ensures
   cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
   (cs.active = true → cs.sendSeq.toNat ≤ cs'.sendSeq.toNat) ∧
-  Trace.Always (Trace.Calls (.syscall 1)) events : Result Unit Unit := do
+  Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Result Unit Unit := do
   let outLen := try? sealStreamPacket payload (&mut io) (&mut cs) (&ck) (&mut ptSec)
   let okWrite := writeStreamWire fd (&io) cs.active outLen.toUInt64
   if !okWrite then
@@ -1239,7 +1238,7 @@ set_option mp.constantTime false
 /- Format and write the server or client SSH-2.0 banner to `fd`. -/
 public mp def sessionSendBanner (fd : UInt64) (isServer : Bool)
   (bufB : &mut Arr UInt8 sessionBannerMax) ensures
-  Trace.Always (Trace.Calls (.syscall 1)) events : Result Unit Unit := do
+  Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Result Unit Unit := do
   let n := try? sessionFormatBanner isServer (&mut bufB)
   if n > sessionBannerMax then
     return err ()
@@ -1249,7 +1248,7 @@ public mp def sessionSendBanner (fd : UInt64) (isServer : Bool)
 
 /- Read and parse the peer's SSH-2.0 banner from `io` into `bufA`. -/
 public mp def sessionReadBanner (io : &mut IoStream) (bufA : &mut Arr UInt8 sessionBannerMax)
-  ensures Trace.Always (Trace.Calls (.syscall 0)) events : Result Unit Unit := do
+  ensures Trace.Always (Trace.Calls (.syscall sysReadNr)) events : Result Unit Unit := do
   let rlen := readStreamBanner (&mut io) (&mut bufA)
   if rlen == 0 || rlen > sessionBannerMax then
     return err ()

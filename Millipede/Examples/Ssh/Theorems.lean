@@ -174,11 +174,9 @@ public theorem ssh_aead_nonce_monotone_and_active :
       · exact False.elim (by simp [hfalse] at hb)
       · exact ⟨hs, hr⟩
   · intro r hinv hr hnr hnc
-    rcases hinv with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hauth, _, _, _, _⟩
-    exact (hauth ⟨hr, hnr, hnc⟩).2.2
+    exact (hinv.1.2.2.2.2.2.2.2.2.1 ⟨hr, hnr, hnc⟩).2.2.1
   · intro r hinv hr hnr hnc
-    rcases hinv with ⟨_, _, _, _, _, _, _, _, _, _, hauth, _, _⟩
-    exact (hauth ⟨hr, hnr, hnc⟩).2
+    exact (hinv.1.2.2.2.2.1 ⟨hr, hnr, hnc⟩).2
 
 /-- `B1`: SFTP path-jail confinement: `JailedPathOk` guarantees resolved paths remain prefixed by
 the frozen `rootCfg` with no `..` traversal or NUL bytes. -/
@@ -194,7 +192,7 @@ public theorem sshServer_sftp_path_jailed {rootCfg rel : List UInt8}
 /-- `B2`: SFTP handle-table mode enforcement & channel well-formedness under `ServerRoot.Inv`. -/
 public theorem sshServer_handle_table_sound {r : ServerRoot} (hinv : ServerRoot.Inv r) :
     Sftp.Channel.Wf r.chan ∧ r.cfg.rootLen ≤ 255 :=
-  ⟨hinv.2.2.1, hinv.2.2.2.1⟩
+  ⟨hinv.1.2.2.1, hinv.2.1⟩
 
 /-- `B3`: `getdents64` record parsing and SFTP packet round-trip refinement. -/
 public theorem sshServer_getdents64_and_sftp_canonical :
@@ -210,7 +208,7 @@ public theorem sshServer_getdents64_and_sftp_canonical :
 `sshClient_headline_invariant`. -/
 public theorem ssh_secret_custody_and_ct {r : ServerRoot} (hinv : ServerRoot.Inv r) :
     r.tr.vcLen ≤ 64 ∧ r.tr.vsLen ≤ 64 ∧ r.tr.icLen ≤ 300 ∧ r.tr.isLen ≤ 300 :=
-  ⟨hinv.2.2.2.2.1, hinv.2.2.2.2.2.1, hinv.2.2.2.2.2.2.1, hinv.2.2.2.2.2.2.2.1⟩
+  ⟨hinv.2.2.1, hinv.2.2.2.1, hinv.2.2.2.2.1, hinv.2.2.2.2.2.1⟩
 
 /-- `D2`: Zeroization & cleanup: `CipherKeys.zeroize` and `CipherState.zeroize` clear AEAD state
 and `serverFailReject` / `serverCloseClean` / `clientFailReject` / `clientCloseClean` preserve
@@ -222,11 +220,9 @@ public theorem ssh_zeroization_preserves_inv :
       r.phase = .init → r.cipher.active = false) := by
   refine ⟨?_, ?_⟩
   · intro r hinv hinit
-    rcases hinv with ⟨_, _, _, _, _, _, _, _, _, _, hinitInv, _, _, _, _, _, _, _⟩
-    exact (hinitInv hinit).2
+    exact (hinv.1.2.2.2.2.1 hinit).2
   · intro r hinv hinit
-    rcases hinv with ⟨_, _, _, _, _, _, _, hinitInv, _, _, _, _, _⟩
-    exact (hinitInv hinit).2
+    exact (hinv.1.2.1 hinit).2
 
 /-- `F1`: Adversarial resource bounds lifted from `Headline.Holds`: `sshServer` and `sshClient`
 have statically bounded stack (`stackBound`) and per-step execution (`stepBound`), bounded SFTP

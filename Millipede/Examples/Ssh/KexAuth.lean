@@ -25,6 +25,10 @@ public abbrev msgServiceAccept : UInt8 :=
 public abbrev msgKexInit : UInt8 :=
   20
 
+/-- `SSH_MSG_NEWKEYS` (21) — local copy for `strict-kex` specification. -/
+public abbrev msgKexNewKeys : UInt8 :=
+  21
+
 public abbrev msgKexDhInit : UInt8 :=
   30
 
@@ -506,26 +510,26 @@ public structure KexInitSpec where
 public structure KexInitSpec.WellFormed (k : KexInitSpec) : Prop where
   /-- cookie has 16 bytes -/
   cookieLen : k.cookie.length = 16
-  /-- `kex_algorithms` fits in 4096 bytes -/
-  kexLen : k.kexAlgs.length ≤ 4096
-  /-- `server_host_key_algorithms` fits in 4096 bytes -/
-  hkLen : k.hostKeyAlgs.length ≤ 4096
-  /-- `encryption_algorithms_client_to_server` fits in 4096 bytes -/
-  encC2sLen : k.encC2s.length ≤ 4096
-  /-- `encryption_algorithms_server_to_client` fits in 4096 bytes -/
-  encS2cLen : k.encS2c.length ≤ 4096
-  /-- `mac_algorithms_client_to_server` fits in 4096 bytes -/
-  macC2sLen : k.macC2s.length ≤ 4096
-  /-- `mac_algorithms_server_to_client` fits in 4096 bytes -/
-  macS2cLen : k.macS2c.length ≤ 4096
-  /-- `compression_algorithms_client_to_server` fits in 4096 bytes -/
-  compC2sLen : k.compC2s.length ≤ 4096
-  /-- `compression_algorithms_server_to_client` fits in 4096 bytes -/
-  compS2cLen : k.compS2c.length ≤ 4096
-  /-- `languages_client_to_server` fits in 4096 bytes -/
-  langC2sLen : k.langC2s.length ≤ 4096
-  /-- `languages_server_to_client` fits in 4096 bytes -/
-  langS2cLen : k.langS2c.length ≤ 4096
+  /-- `kex_algorithms` fits in `maxListBytes` bytes -/
+  kexLen : k.kexAlgs.length ≤ maxListBytes
+  /-- `server_host_key_algorithms` fits in `maxListBytes` bytes -/
+  hkLen : k.hostKeyAlgs.length ≤ maxListBytes
+  /-- `encryption_algorithms_client_to_server` fits in `maxListBytes` bytes -/
+  encC2sLen : k.encC2s.length ≤ maxListBytes
+  /-- `encryption_algorithms_server_to_client` fits in `maxListBytes` bytes -/
+  encS2cLen : k.encS2c.length ≤ maxListBytes
+  /-- `mac_algorithms_client_to_server` fits in `maxListBytes` bytes -/
+  macC2sLen : k.macC2s.length ≤ maxListBytes
+  /-- `mac_algorithms_server_to_client` fits in `maxListBytes` bytes -/
+  macS2cLen : k.macS2c.length ≤ maxListBytes
+  /-- `compression_algorithms_client_to_server` fits in `maxListBytes` bytes -/
+  compC2sLen : k.compC2s.length ≤ maxListBytes
+  /-- `compression_algorithms_server_to_client` fits in `maxListBytes` bytes -/
+  compS2cLen : k.compS2c.length ≤ maxListBytes
+  /-- `languages_client_to_server` fits in `maxListBytes` bytes -/
+  langC2sLen : k.langC2s.length ≤ maxListBytes
+  /-- `languages_server_to_client` fits in `maxListBytes` bytes -/
+  langS2cLen : k.langS2c.length ≤ maxListBytes
 
 /-- Encode a `KexInitSpec` in canonical RFC 4253 §7.1 wire format. -/
 @[expose]
@@ -550,16 +554,16 @@ public def encodeKexInitSpec : Parser.Format KexInitSpec := fun k =>
 public def kexInitP : Parser.Parser KexInitSpec := do
   let _ ← Parser.tag [msgKexInit]
   let cookie ← Parser.take 16
-  let kexAlgs ← Parser.lengthPrefixed 4096
-  let hostKeyAlgs ← Parser.lengthPrefixed 4096
-  let encC2s ← Parser.lengthPrefixed 4096
-  let encS2c ← Parser.lengthPrefixed 4096
-  let macC2s ← Parser.lengthPrefixed 4096
-  let macS2c ← Parser.lengthPrefixed 4096
-  let compC2s ← Parser.lengthPrefixed 4096
-  let compS2c ← Parser.lengthPrefixed 4096
-  let langC2s ← Parser.lengthPrefixed 4096
-  let langS2c ← Parser.lengthPrefixed 4096
+  let kexAlgs ← Parser.lengthPrefixed maxListBytes
+  let hostKeyAlgs ← Parser.lengthPrefixed maxListBytes
+  let encC2s ← Parser.lengthPrefixed maxListBytes
+  let encS2c ← Parser.lengthPrefixed maxListBytes
+  let macC2s ← Parser.lengthPrefixed maxListBytes
+  let macS2c ← Parser.lengthPrefixed maxListBytes
+  let compC2s ← Parser.lengthPrefixed maxListBytes
+  let compS2c ← Parser.lengthPrefixed maxListBytes
+  let langC2s ← Parser.lengthPrefixed maxListBytes
+  let langS2c ← Parser.lengthPrefixed maxListBytes
   let ffByte ← Parser.u8
   Parser.guardP (ffByte == 0 || ffByte == 1)
   let reserved ← Parser.be4
@@ -629,16 +633,16 @@ public theorem canonical_kexInitP : Parser.Canonical kexInitP encodeKexInitSpec 
     · have hb1 : ffByte = 1 := beq_iff_eq.mp h1b; subst hb1; rfl
   rw [Parser.canonical_tag [msgKexInit] bs () r0 ht,
       Parser.canonical_take 16 r0 cookie r1 hc,
-      Parser.canonical_lengthPrefixed 4096 r1 kexAlgs r2 h1,
-      Parser.canonical_lengthPrefixed 4096 r2 hostKeyAlgs r3 h2,
-      Parser.canonical_lengthPrefixed 4096 r3 encC2s r4 h3,
-      Parser.canonical_lengthPrefixed 4096 r4 encS2c r5 h4,
-      Parser.canonical_lengthPrefixed 4096 r5 macC2s r6 h5,
-      Parser.canonical_lengthPrefixed 4096 r6 macS2c r7 h6,
-      Parser.canonical_lengthPrefixed 4096 r7 compC2s r8 h7,
-      Parser.canonical_lengthPrefixed 4096 r8 compS2c r9 h8,
-      Parser.canonical_lengthPrefixed 4096 r9 langC2s r10 h9,
-      Parser.canonical_lengthPrefixed 4096 r10 langS2c r11 h10,
+      Parser.canonical_lengthPrefixed maxListBytes r1 kexAlgs r2 h1,
+      Parser.canonical_lengthPrefixed maxListBytes r2 hostKeyAlgs r3 h2,
+      Parser.canonical_lengthPrefixed maxListBytes r3 encC2s r4 h3,
+      Parser.canonical_lengthPrefixed maxListBytes r4 encS2c r5 h4,
+      Parser.canonical_lengthPrefixed maxListBytes r5 macC2s r6 h5,
+      Parser.canonical_lengthPrefixed maxListBytes r6 macS2c r7 h6,
+      Parser.canonical_lengthPrefixed maxListBytes r7 compC2s r8 h7,
+      Parser.canonical_lengthPrefixed maxListBytes r8 compS2c r9 h8,
+      Parser.canonical_lengthPrefixed maxListBytes r9 langC2s r10 h9,
+      Parser.canonical_lengthPrefixed maxListBytes r10 langS2c r11 h10,
       Parser.canonical_u8 r11 ffByte r12' hff,
       Parser.canonical_be4 r12' reserved r13' hres, hresEq, hffEq]
   simp [encodeKexInitSpec, Parser.fmtTag, List.append_assoc]
@@ -671,42 +675,6 @@ public theorem parseKexInitSpec_no_trailing {b extra : List UInt8} {k : KexInitS
   Parser.canonical_no_trailing canonical_parseKexInitSpec (b := b) (v := k)
     (by simp [h₁]) (by simp [h₂])
 
-/-- `parseKexInitSpec` inverts `encodeKexInitSpec` on every well-formed `KexInitSpec`. -/
-public theorem parseKexInitSpec_encodeKexInitSpec {k : KexInitSpec} (hwf : k.WellFormed) :
-    parseKexInitSpec (encodeKexInitSpec k) = some k := by
-  rw [parseKexInitSpec, Parser.within_some]
-  simp only [encodeKexInitSpec, kexInitP, Parser.parser_bind, Parser.parser_pure, List.append_assoc]
-  rw [show [msgKexInit] = Parser.fmtTag [msgKexInit] () by rfl,
-      bindP_some (Parser.tag_append _ _),
-      bindP_some (Parser.take_append 16 k.cookie _ hwf.cookieLen),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.kexLen (by have := hwf.kexLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.hkLen (by have := hwf.hkLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.encC2sLen (by have := hwf.encC2sLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.encS2cLen (by have := hwf.encS2cLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.macC2sLen (by have := hwf.macC2sLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.macS2cLen (by have := hwf.macS2cLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.compC2sLen (by have := hwf.compC2sLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.compS2cLen (by have := hwf.compS2cLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.langC2sLen (by have := hwf.langC2sLen; omega)),
-      bindP_some (Parser.lengthPrefixed_fmt 4096 _ _ hwf.langS2cLen (by have := hwf.langS2cLen; omega))]
-  cases hff : k.firstFollows
-  · simp only [Parser.fmtU8, List.singleton_append]
-    rw [bindP_some (Parser.u8_cons _ _)]
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    rw [bindP_guard_true (by decide),
-      ← List.append_nil (Parser.fmtBE 4 0),
-      bindP_some (Parser.be4_encode 0 (by decide) []),
-      bindP_guard_true (by decide)]
-    simp [Parser.pureP, ← hff]
-  · simp only [Parser.fmtU8, List.singleton_append]
-    rw [bindP_some (Parser.u8_cons _ _)]
-    simp only [↓reduceIte]
-    rw [bindP_guard_true (by decide),
-      ← List.append_nil (Parser.fmtBE 4 0),
-      bindP_some (Parser.be4_encode 0 (by decide) []),
-      bindP_guard_true (by decide)]
-    simp [Parser.pureP, ← hff]
-
 /-- `kexInitP` inverts `encodeKexInitSpec` on every well-formed `KexInitSpec` followed by `tail`. -/
 public theorem kexInitP_encodeKexInitSpec {k : KexInitSpec} (tail : List UInt8)
     (hwf : k.WellFormed) :
@@ -732,6 +700,12 @@ public theorem kexInitP_encodeKexInitSpec {k : KexInitSpec} (tail : List UInt8)
        bindP_some (Parser.be4_encode 0 (by decide) tail),
        bindP_guard_true (by decide)]
      simp [Parser.pureP, ← hff])
+
+/-- `parseKexInitSpec` inverts `encodeKexInitSpec` on every well-formed `KexInitSpec`. -/
+public theorem parseKexInitSpec_encodeKexInitSpec {k : KexInitSpec} (hwf : k.WellFormed) :
+    parseKexInitSpec (encodeKexInitSpec k) = some k := by
+  rw [parseKexInitSpec, Parser.within_some]
+  simpa using kexInitP_encodeKexInitSpec [] hwf
 
 /-- Bundled `WireCodec` for `SSH_MSG_KEXINIT` payloads. -/
 public def kexInitCodec : Codec.WireCodec KexInitSpec where
@@ -854,7 +828,8 @@ public def strictKexResetSeq (strict : Bool) (seq : Nat) : Nat :=
 @[expose]
 public def strictKexAllowsPreNewKeys (strict : Bool) (msgType : UInt8) : Bool :=
   if strict then
-    msgType == msgKexInit || msgType == msgKexDhInit || msgType == 31 || msgType == 21
+    msgType == msgKexInit || msgType == msgKexDhInit ||
+      msgType == msgKexHybridReply || msgType == msgKexNewKeys
   else true
 
 /-- Under `strict-kex`, `SSH_MSG_IGNORE` (2), `SSH_MSG_UNIMPLEMENTED` (3), and
@@ -1760,8 +1735,8 @@ private mp def parseTwoSpans (r : &mut Reader UInt8) (off : &mut usize) (okFlag 
   off' + r'.len = r'.end ∧
     r'.end = r.end ∧ (okFlag' → okFlag ∧ Spec.OkSpan r.end s1' ∧ Spec.OkSpan r.end s2') :
   Unit := do
-  s1 := nextSpan (&mut r) (&mut off) 4096 (&mut okFlag)
-  s2 := nextSpan (&mut r) (&mut off) 4096 (&mut okFlag)
+  s1 := nextSpan (&mut r) (&mut off) maxListBytes (&mut okFlag)
+  s2 := nextSpan (&mut r) (&mut off) maxListBytes (&mut okFlag)
 
 mp prove parseTwoSpans by
   mp_vcgen
@@ -2193,11 +2168,11 @@ private mp def parsePubkeyTail (r : &mut Reader UInt8) (off : &mut usize)
         Spec.OkSpan r.end v.blob ∧ Spec.OkSpan r.end v.extra ∧ v.flag = hasSig :
   Result Unit UserAuthView := do
   let mut okFlag := true
-  let alg := nextSpan (&mut r) (&mut off) 4096 (&mut okFlag)
-  let blob := nextSpan (&mut r) (&mut off) 4096 (&mut okFlag)
+  let alg := nextSpan (&mut r) (&mut off) maxListBytes (&mut okFlag)
+  let blob := nextSpan (&mut r) (&mut off) maxListBytes (&mut okFlag)
   let mut sig : SpanRange := ⟨0, 0⟩
   if hasSig then
-    sig := nextSpan (&mut r) (&mut off) 4096 (&mut okFlag)
+    sig := nextSpan (&mut r) (&mut off) maxListBytes (&mut okFlag)
   if !okFlag || r.len != 0 then
     return err ()
   return ok ⟨.publickey, user, service, alg, blob, sig, hasSig⟩
@@ -2238,7 +2213,7 @@ private mp def parsePasswordTail (r : &mut Reader UInt8) (off : &mut usize)
   if changePw then
     return err ()
   let mut okFlag := true
-  let pw := nextSpan (&mut r) (&mut off) 256 (&mut okFlag)
+  let pw := nextSpan (&mut r) (&mut off) maxSecretBytes (&mut okFlag)
   if !okFlag || r.len != 0 then
     return err ()
   return ok ⟨.password, user, service, ⟨0, 0⟩, pw, ⟨0, 0⟩, false⟩
@@ -2276,9 +2251,9 @@ public mp def parseUserAuthReq (pkt : &[UInt8]) ensures
     return err ()
   let mut off : usize := 1
   let mut okFlag := true
-  let user := nextSpan (&mut r) (&mut off) 4096 (&mut okFlag)
-  let service := nextSpan (&mut r) (&mut off) 4096 (&mut okFlag)
-  let meth := nextSpan (&mut r) (&mut off) 4096 (&mut okFlag)
+  let user := nextSpan (&mut r) (&mut off) maxListBytes (&mut okFlag)
+  let service := nextSpan (&mut r) (&mut off) maxListBytes (&mut okFlag)
+  let meth := nextSpan (&mut r) (&mut off) maxListBytes (&mut okFlag)
   if !okFlag then
     return err ()
   if eqSpan pkt meth.off meth.len (&"none") then
