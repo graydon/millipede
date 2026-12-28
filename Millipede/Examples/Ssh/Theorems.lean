@@ -141,13 +141,14 @@ public theorem ssh_kex_no_downgrade_and_canonical :
     Millipede.Lib.Parser.Canonical kexInitP encodeKexInitSpec ∧
     (∀ {phase : SessionPhase} {m : UInt8},
       phase.rank < SessionPhase.authenticated.rank →
-      90 ≤ m.toNat ∧ m.toNat ≤ 99 →
+      sshMsgChannelOpen.toNat ≤ m.toNat ∧ m.toNat ≤ sshMsgChannelSuccess.toNat →
       sessionStep phase (.packet m) = none) ∧
     (∀ {phase : SessionPhase} {f : UInt8},
       phase.rank < SessionPhase.sftpReady.rank →
       sessionStep phase (.sftp f) = none) :=
   ⟨fun h1 h2 => kex_det h1 h2, canonical_kexInitP,
-   fun hr hm => sessionStep_rejects_channel_before_auth hr hm,
+   fun hr hm => sessionStep_rejects_channel_before_auth hr
+     (by simpa [sshMsgChannelOpen, sshMsgChannelSuccess] using hm),
    fun hr => sessionStep_rejects_sftp_before_subsystem hr⟩
 
 /-- `A4`: `CipherState.Step` enforces monotone `sendSeq`/`recvSeq`/`epoch` (no nonce reuse) and
@@ -267,11 +268,24 @@ public theorem ssh_auth_session_bound_and_host_pinned :
   · intro r hinv hr hnr hnc
     exact (ClientRoot.Inv_iff_model r).mp hinv |>.1.2.2.2.2.2.2 ⟨hr, hnr, hnc⟩
 
+/-- Big-endian 4-byte length prefix (`32`) of the shared secret `K` in RFC 4253 §7.2 key
+derivation. -/
+public abbrev sshKeyDeriveLen32 : List Nat :=
+  [0, 0, 0, 32]
+
+/-- RFC 4253 §7.2 key-derivation label `'C'` (client-to-server encryption key). -/
+public abbrev sshKeyLabelC : List Nat :=
+  ['C'.toNat]
+
+/-- RFC 4253 §7.2 key-derivation label `'D'` (server-to-client encryption key). -/
+public abbrev sshKeyLabelD : List Nat :=
+  ['D'.toNat]
+
 /-- `A2`: Pure KEX agreement parameterized on X25519 Diffie-Hellman commutativity: when client
 and server share the same ML-KEM shared secret `kPq` and X25519 shared secret `kCl` (via DH
 commutativity `x25519Spec skC (publicKeySpec skS) = x25519Spec skS (publicKeySpec skC)`),
 both sides compute the identical `Sha256` session identifier `H` and identical directional
-RFC 4253 §7.2 keys (`'C'` = 67, `'D'` = 68). -/
+RFC 4253 §7.2 keys (`sshKeyLabelC`, `sshKeyLabelD`). -/
 public theorem ssh_kex_session_id_and_keys_agree
     (vc vs ic is ks qc qs : List Nat) (kPq : List Nat)
     (skC skS : List Nat)
@@ -293,10 +307,14 @@ public theorem ssh_kex_session_id_and_keys_agree
     let hC := Millipede.Lib.Crypto.Sha256.sha256Spec trC
     let hS := Millipede.Lib.Crypto.Sha256.sha256Spec trS
     hC = hS ∧
-      Millipede.Lib.Crypto.Sha256.sha256Spec ([0, 0, 0, 32] ++ rawKC ++ hC ++ [67] ++ hC) =
-        Millipede.Lib.Crypto.Sha256.sha256Spec ([0, 0, 0, 32] ++ rawKS ++ hS ++ [67] ++ hS) ∧
-      Millipede.Lib.Crypto.Sha256.sha256Spec ([0, 0, 0, 32] ++ rawKC ++ hC ++ [68] ++ hC) =
-        Millipede.Lib.Crypto.Sha256.sha256Spec ([0, 0, 0, 32] ++ rawKS ++ hS ++ [68] ++ hS) := by
+      Millipede.Lib.Crypto.Sha256.sha256Spec
+          (sshKeyDeriveLen32 ++ rawKC ++ hC ++ sshKeyLabelC ++ hC) =
+        Millipede.Lib.Crypto.Sha256.sha256Spec
+          (sshKeyDeriveLen32 ++ rawKS ++ hS ++ sshKeyLabelC ++ hS) ∧
+      Millipede.Lib.Crypto.Sha256.sha256Spec
+          (sshKeyDeriveLen32 ++ rawKC ++ hC ++ sshKeyLabelD ++ hC) =
+        Millipede.Lib.Crypto.Sha256.sha256Spec
+          (sshKeyDeriveLen32 ++ rawKS ++ hS ++ sshKeyLabelD ++ hS) := by
   simp only [h_dh_comm, and_self]
 
 /-- `A5`: Full two-party `sshGlobalFull` coupling (`sshServer ↔ sshClient`): any conforming
