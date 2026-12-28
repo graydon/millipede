@@ -43,21 +43,19 @@ public theorem Agrees.withPc {t : SelTarget} (laws : t.Laws) {ctx : SelCtx t.Reg
     (agrees : t.Agrees ctx frameAt lin mach) (addr : BitVec t.wordBits) :
     t.Agrees ctx frameAt lin (t.withPc mach addr) := by
   have spot : ∀ s, t.spotValue (t.withPc mach addr) s = t.spotValue mach s := fun s => by
-    cases s <;>
-      (simp only [spotValue, wordAt, load8, anyUndef, laws.regs_withPc, laws.mem_withPc,
-         laws.undef_withPc];
-       try rfl)
+    cases s <;> simp only [spotValue, wordAt, load8, anyUndef, laws.regs_withPc, laws.mem_withPc,
+      laws.undef_withPc] <;> try rfl
   exact
     { agrees with
       live := fun loc h => (spot (ctx.spot loc)).trans (agrees.live loc h)
-      sp := (laws.regs_withPc mach addr).symm ▸ agrees.sp
-      world := (laws.world_withPc mach addr).symm ▸ agrees.world
-      running := (laws.exitStatus_withPc mach addr).symm ▸ agrees.running
-      mem := (laws.mem_withPc mach addr).symm ▸ agrees.mem
-      callerKept := (laws.mem_withPc mach addr).symm ▸ agrees.callerKept
-      savedKept := (laws.mem_withPc mach addr).symm ▸ agrees.savedKept
-      stackWritable := (laws.mem_withPc mach addr).symm ▸ agrees.stackWritable
-      regions := (laws.mem_withPc mach addr).symm ▸ agrees.regions
+      sp := laws.regs_withPc mach addr ▸ agrees.sp
+      world := laws.world_withPc mach addr ▸ agrees.world
+      running := laws.exitStatus_withPc mach addr ▸ agrees.running
+      mem := laws.mem_withPc mach addr ▸ agrees.mem
+      callerKept := laws.mem_withPc mach addr ▸ agrees.callerKept
+      savedKept := laws.mem_withPc mach addr ▸ agrees.savedKept
+      stackWritable := laws.mem_withPc mach addr ▸ agrees.stackWritable
+      regions := laws.mem_withPc mach addr ▸ agrees.regions
       defined := fun a => laws.undef_withPc mach addr ▸ agrees.defined a
       keptDefined := fun r hr => laws.regs_withPc mach addr ▸ agrees.keptDefined r hr
       unsavedKept := fun r hr hn => laws.regs_withPc mach addr ▸ agrees.unsavedKept r hr hn }
@@ -250,22 +248,15 @@ private theorem reachesFlow (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin 
     (writes : ∃ regs, t.Writes regs [] mach next ∧ ∀ r ∈ regs, r ∈ t.kit.conv.scratch)
     (sp : t.regs next t.sp = t.regs mach t.sp) : t.Reaches fn instrs frameAt lin lin' mach := by
   obtain ⟨regs, writes, scratch⟩ := writes
-  refine
-    ⟨next, steps, Nat.le_trans le h.pat_le, run,
-      h.agrees.of_writes
-        ⟨⟨regs, [], writes, fun r hr callee =>
-            absurd (scratch r hr) (laws.allocatable_ok r (laws.calleeSaved_ok r callee)).2, by
-            simp⟩,
-          sp⟩
-        ⟨same.2.1, same.2.2⟩ fun loc live => ?_⟩
-  -- a live location was live before, and the pattern wrote none
-  have before :=
-    ((liveAt laws (select_ok h.sel) h.get).after _ succ loc live).resolve_left (by simp [noDefs])
+  refine ⟨next, steps, Nat.le_trans le h.pat_le, run,
+    h.agrees.of_writes
+      ⟨⟨regs, [], writes, fun r hr callee =>
+          absurd (scratch r hr) (laws.allocatable_ok r (laws.calleeSaved_ok r callee)).2, by simp⟩, sp⟩
+      ⟨same.2.1, same.2.2⟩ fun loc live => ?_⟩
+  have before := ((liveAt laws (select_ok h.sel) h.get).after _ succ loc live).resolve_left (by simp [noDefs])
   have ok := live_locOk laws (select_ok h.sel) before
-  rw [same.1,
-    h.spotKept laws writes sp ok
-      (fun r e => writes.regs r fun hr => ((locOk_spot laws ok).2.1 r e).1 (scratch r hr))
-      (by simp),
+  rw [same.1, h.spotKept laws writes sp ok
+    (fun r e => writes.regs r fun hr => ((locOk_spot laws ok).2.1 r e).1 (scratch r hr)) (by simp),
     h.agrees.live loc before]
 
 /-- **A pattern that writes one destination simulates Lin's step.** When the pattern runs from
@@ -281,59 +272,38 @@ private theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin m
     (holds : t.spotValue next ((t.kit.ctxOf fn).spot dst) = some value) :
     t.Reaches fn instrs frameAt lin (setNext lin dst value) mach := by
   obtain ⟨regs, words, writes, sp, regOk, wordOk⟩ := done
-  have ok := select_ok h.sel
-  have dstOk := h.locOk (loc := dst) (.inr (by simp [defs]))
+  have ok := select_ok h.sel; have dstOk := h.locOk (loc := dst) (.inr (by simp [defs]))
   have hwb : (t.frameOf fn).wordBytes = t.wordBytes := laws.frameConv_wordBytes
-  have fw := frame_words (t.frameOf fn)
-  simp only [hwb] at fw
+  have fw := frame_words (t.frameOf fn); simp only [hwb] at fw
   have frameTop := h.agrees.frameTop
-  have succ :
-    lin.pc + 1 ∈
-      successors (t.kit.ctxOf fn).live.code lin.pc (instrIndex t.kit.locIndex instr) := by
+  have succ : lin.pc + 1 ∈ successors (t.kit.ctxOf fn).live.code lin.pc (instrIndex t.kit.locIndex instr) := by
     rw [successors_of_defs _ _ _ defs]; simp
-  have wordIn :
-    ∀ w ∈ words,
+  have wordIn : ∀ w ∈ words,
       (∃ n, dst = .stack n ∧ w = frameAt.sp.toNat + (t.frameOf fn).spillOffset n) ∨
         ∃ i, i < (t.frameOf fn).saveSlots ∧ w = frameAt.sp.toNat + (t.frameOf fn).saveOffset i :=
-    fun w hw =>
-    (wordOk w hw).imp_left fun hw => by
-      cases dst with
-      | reg _ => simp [SelCtx.spot, spotWords] at hw
-      | stack n =>
-        simp only [SelCtx.spot, spotWords, List.mem_singleton] at hw; exact ⟨n, rfl, hw⟩
-  refine
-    ⟨next, steps, Nat.le_trans le h.pat_le, run,
-      h.agrees.of_writes
-        ⟨⟨regs, words, writes, fun r hr isCallee =>
-            let alloc := laws.allocatable_ok r (laws.calleeSaved_ok r isCallee)
-            match regOk r hr with
-            | .inl h' =>
-              .inl (ctxOf_frame fn ▸
-                defs_saved laws h.get (mem_spotRegs_spot h' ▸ defs ▸ List.mem_singleton.mpr rfl)
-                  isCallee)
-            | .inr (.inl h') => absurd h' alloc.2
-            | .inr (.inr (.inl h')) => absurd h'.1 alloc.1
-            | .inr (.inr (.inr (.inl h'))) => absurd isCallee h'.2
-            | .inr (.inr (.inr (.inr h'))) => .inr h',
-            fun w hw =>
-            (wordIn w hw).elim
-              (fun ⟨n, hdst, _⟩ =>
-                let _ := ((locOk_spot laws dstOk).2.2 n hdst).2
-                ⟨by simp only [hwb] at *; omega, by rw [ctxOf_frame]; simp only [hwb] at *; omega⟩)
-              (fun ⟨i, lt, _⟩ =>
-                let _ := fw.2.2.1 i lt
-                ⟨by simp only [hwb] at *; omega, by rw [ctxOf_frame]; simp only [hwb] at *; omega⟩)⟩,
-          sp⟩
-        ⟨rfl, rfl⟩ fun loc live => ?_⟩
+    fun w hw => (wordOk w hw).imp_left fun hw => by
+      cases dst with | reg _ => simp [SelCtx.spot, spotWords] at hw | stack n => simp only [SelCtx.spot, spotWords, List.mem_singleton] at hw; exact ⟨n, rfl, hw⟩
+  refine ⟨next, steps, Nat.le_trans le h.pat_le, run,
+    h.agrees.of_writes
+      ⟨⟨regs, words, writes, fun r hr isCallee =>
+          let alloc := laws.allocatable_ok r (laws.calleeSaved_ok r isCallee)
+          match regOk r hr with
+          | .inl h' => .inl (ctxOf_frame fn ▸ defs_saved laws h.get (mem_spotRegs_spot h' ▸ defs ▸ List.mem_singleton.mpr rfl) isCallee)
+          | .inr (.inl h') => absurd h' alloc.2
+          | .inr (.inr (.inl h')) => absurd h'.1 alloc.1
+          | .inr (.inr (.inr (.inl h'))) => absurd isCallee h'.2
+          | .inr (.inr (.inr (.inr h'))) => .inr h',
+          fun w hw => (wordIn w hw).elim
+            (fun ⟨n, hdst, _⟩ => let _ := ((locOk_spot laws dstOk).2.2 n hdst).2; ⟨by simp only [hwb] at *; omega, by rw [ctxOf_frame]; simp only [hwb] at *; omega⟩)
+            (fun ⟨i, lt, _⟩ => let _ := fw.2.2.1 i lt; ⟨by simp only [hwb] at *; omega, by rw [ctxOf_frame]; simp only [hwb] at *; omega⟩)⟩, sp⟩
+      ⟨rfl, rfl⟩ fun loc live => ?_⟩
   by_cases isDst : loc = dst
   · subst isDst; simpa [setNext, Lin.setVal] using holds
   have before := ((liveAt laws ok h.get).after _ succ loc live).resolve_left (by simp [defs, isDst])
   have locOk := live_locOk laws ok before
-  simp only [setNext, Lin.setVal, isDst, ite_false]
-  rw [← h.agrees.live loc before]
+  simp only [setNext, Lin.setVal, isDst, ite_false]; rw [← h.agrees.live loc before]
   refine h.spotKept laws writes sp locOk (fun r e => ?_) (fun n e w hw => ?_)
-  · subst e
-    refine Classical.byContradiction fun changed => ?_
+  · subst e; refine Classical.byContradiction fun changed => ?_
     have hr : r ∈ regs := Classical.byContradiction fun hr => changed (writes.regs r hr)
     have notIn := (locOk_spot laws locOk).2.1 r rfl
     rcases regOk r hr with h' | h' | h' | h' | h'
@@ -341,15 +311,12 @@ private theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin m
     · exact notIn.1 h'
     · exact notIn.2 h'.1
     · have := liveAfterAt_of_succ h.get succ live
-      rw [show t.kit.locIndex (.reg r) = (t.kit.ctxOf fn).regNum r from rfl, h'.1] at this;
-      cases this
+      rw [show t.kit.locIndex (.reg r) = (t.kit.ctxOf fn).regNum r from rfl, h'.1] at this; cases this
     · exact changed h'
-  · subst e
-    have spill := (locOk_spot laws locOk).2.2 n rfl
+  · subst e; have spill := (locOk_spot laws locOk).2.2 n rfl
     rcases wordIn w hw with ⟨n', rfl, rfl⟩ | ⟨i, lt, rfl⟩
     · have := fw.2.1 n n' fun e => isDst (e ▸ rfl); simp only [hwb] at *; omega
-    · have := (fw.1 i n).resolve_right (by simp only [hwb] at *; omega)
-      simp only [hwb] at *; omega
+    · have := (fw.1 i n).resolve_right (by simp only [hwb] at *; omega); simp only [hwb] at *; omega
 
 /-- A register live after the instruction holds a value, unless the instruction writes it. -/
 public theorem keptHeld (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
@@ -509,48 +476,29 @@ private theorem step_storeAt (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin
               t.mem next = machMem ∧
               (∀ a, t.undef next a = false) ∧
               ∃ regs, t.RegWrites regs mach next ∧ ∀ r ∈ regs, r ∈ t.kit.conv.scratch) :
-    t.Reaches fn instrs frameAt lin
-      { lin with
-        pc := lin.pc + 1, mem := linMem }
-      mach := by
+    t.Reaches fn instrs frameAt lin { lin with pc := lin.pc + 1, mem := linMem } mach := by
   obtain ⟨machMem, machStore, hiddenKept, cont⟩ :=
-    h.agrees.of_linStore (lin' :=
-      { lin with
-        pc := lin.pc + 1, mem := linMem })
-      store
+    h.agrees.of_linStore (lin' := { lin with pc := lin.pc + 1, mem := linMem }) store
   obtain ⟨next, run, mem, defined, regs, writes, scratch⟩ := runs machMem machStore
-  refine
-    ⟨next, pat.length, h.pat_le, h.straightRun run,
-      cont next regs mem writes run.sp
-        (fun r hr callee => (laws.allocatable_ok r (laws.calleeSaved_ok r callee)).2 (scratch r hr))
-        defined rfl fun loc live => ?_⟩
-  have before :=
-    ((liveAt laws (select_ok h.sel) h.get).after _ (by simp [falls]) loc live).resolve_left
-      (by simp [defs])
+  refine ⟨next, pat.length, h.pat_le, h.straightRun run,
+    cont next regs mem writes run.sp
+      (fun r hr callee => (laws.allocatable_ok r (laws.calleeSaved_ok r callee)).2 (scratch r hr))
+      defined rfl fun loc live => ?_⟩
+  have before := ((liveAt laws (select_ok h.sel) h.get).after _ (by simp [falls]) loc live).resolve_left (by simp [defs])
   have ok := live_locOk laws (select_ok h.sel) before
   rw [← h.agrees.live loc before]
   cases loc with
   | reg r => exact writes.regs r fun hr => ((locOk_spot laws ok).2.1 r rfl).1 (scratch r hr)
   | stack n =>
     have spill := ((locOk_spot laws ok).2.2 n rfl).2
-    have := (frame_words (t.frameOf fn)).2.2.2; have frameTop := h.agrees.frameTop;
-    have := h.agrees.noWrap
-    have priv :
-      frameAt.Private (t.kit.ctxOf fn).frame (frameAt.sp.toNat + (t.frameOf fn).spillOffset n) :=
+    have := (frame_words (t.frameOf fn)).2.2.2; have frameTop := h.agrees.frameTop; have := h.agrees.noWrap
+    have priv : frameAt.Private (t.kit.ctxOf fn).frame (frameAt.sp.toNat + (t.frameOf fn).spillOffset n) :=
       ⟨by omega, by rw [ctxOf_frame]; omega⟩
     simp only [SelCtx.spot, ctxOf_frame, spotValue, run.sp.trans h.agrees.sp, h.agrees.sp,
-      Option.bind_some, wordAt,
-      wordAt_addr frameAt.sp
-          (show frameAt.sp.toNat + (t.frameOf fn).spillOffset n < 2 ^ t.wordBits by
-            rw [ctxOf_frame] at frameTop; omega)]
-    exact
-      load8_congr (by rw [mem, storeWord_some.mp machStore |>.2]; rfl)
-        (fun i lt => by
-          rw [mem]
-          exact hiddenKept _
-            (FrameAt.private_byte priv (by omega) (by omega) frameTop
-                h.agrees.stackWritable.1).2.1)
-        (fun i _ => by simp [defined, h.agrees.defined])
+      Option.bind_some, wordAt, wordAt_addr frameAt.sp (show frameAt.sp.toNat + (t.frameOf fn).spillOffset n < 2 ^ t.wordBits by rw [ctxOf_frame] at frameTop; omega)]
+    exact load8_congr (by rw [mem, storeWord_some.mp machStore |>.2]; rfl)
+      (fun i lt => mem ▸ hiddenKept _ (FrameAt.private_byte priv (by omega) (by omega) frameTop h.agrees.stackWritable.1).2.1)
+      (fun i _ => by simp [defined, h.agrees.defined])
 
 /-- **The pattern of a store simulates Lin's step.** -/
 public theorem step_store (laws : t.Laws) (patterns : t.Patterns) {width : Width}
@@ -645,26 +593,20 @@ public theorem cond (laws : t.Laws) (patterns : t.Patterns)
     t.Reaches fn instrs frameAt lin { lin with pc := q } mach := by
   obtain ⟨pre, branch, next, rfl, run, ctl, writes⟩ := ran
   have shape :
-    l ∈ SelKit.instrLabels instr ∧
-      defsOf instr = [] ∧
+    l ∈ SelKit.instrLabels instr ∧ defsOf instr = [] ∧
       (Lin.findLabel (t.kit.ctxOf fn).live.code l).toList ⊆
         successors (t.kit.ctxOf fn).live.code lin.pc (instrIndex t.kit.locIndex instr) ∧
-      (¬taken →
-        lin.pc + 1 ∈
-          successors (t.kit.ctxOf fn).live.code lin.pc (instrIndex t.kit.locIndex instr)) := by
+      (¬taken → lin.pc + 1 ∈ successors (t.kit.ctxOf fn).live.code lin.pc (instrIndex t.kit.locIndex instr)) := by
     rcases jumps with ⟨rfl, htaken⟩ | ⟨c, rfl⟩ | ⟨cmp, lhs, rhs, rfl⟩ <;>
       simp [SelKit.instrLabels, defsOf, successors, instrIndex]
     exact fun h => by cases htaken.symm.trans h
   have parts := PieceAt.append h.at_
-  have atBranch : instrs[t.patternStart fn lin.pc + pre.length]? = some branch := by
-    simpa using parts.2 0 (by simp)
+  have atBranch : instrs[t.patternStart fn lin.pc + pre.length]? = some branch := by simpa using parts.2 0 (by simp)
   have hnext := h.next; simp only [List.length_append, List.length_singleton] at hnext
-  refine
-    h.reachesFlow laws shape.2.1 ?_ ⟨rfl, rfl, rfl⟩ (steps := 0 + 1 + pre.length) (by simp; omega)
-      ((run.codeSteps parts.1 h.agrees.spIn).trans
-        (.step _ _ _ { pc := t.patternStart fn q, state := next } _ _ (h.agrees.spIn.of_sp run.sp)
-          ?_ (.refl _ _)))
-      writes run.sp
+  refine h.reachesFlow laws shape.2.1 ?_ ⟨rfl, rfl, rfl⟩ (steps := 0 + 1 + pre.length) (by simp; omega)
+    ((run.codeSteps parts.1 h.agrees.spIn).trans
+      (.step _ _ _ { pc := t.patternStart fn q, state := next } _ _ (h.agrees.spIn.of_sp run.sp) ?_ (.refl _ _)))
+    writes run.sp
   · cases taken <;> simp only [ite_true, Bool.false_eq_true, ite_false] at target
     · exact target ▸ shape.2.2.2 (by simp)
     · exact shape.2.2.1 (by simp [ctxOf_live_code, findLabel_instrIndex, target])
@@ -694,44 +636,28 @@ public theorem step_jnz (laws : t.Laws) (patterns : t.Patterns) {cond : Lin.Oper
   cases cond with
   | imm value =>
     simp only [SelKit.selectInstr, SelCtx.src, Except.ok.injEq] at selected
-    have word : (BitVec.ofNat t.wordBits value = 0) ↔ wordOf value t.wordBits = 0 := by
-      simp [BitVec.toNat_eq, wordOf]
+    have word : (BitVec.ofNat t.wordBits value = 0) ↔ wordOf value t.wordBits = 0 := by simp [BitVec.toNat_eq, wordOf]
     split at selected
-    · -- the condition is zero: no code, and Lin falls through
-      rename_i zero
-      have pcNext : next = lin.pc + 1 := by
-        simpa [Lin.Operand.eval, word.mpr (laws.wordBits_kit ▸ zero)] using target
+    · rename_i zero
+      have pcNext : next = lin.pc + 1 := by simpa [Lin.Operand.eval, word.mpr (laws.wordBits_kit ▸ zero)] using target
       subst pcNext
-      exact
-        h.reachesFlow laws rfl (by simp [successors, instrIndex]) ⟨rfl, rfl, rfl⟩ (Nat.zero_le _)
-          (by
-            rw [h.next, ← selected]; exact .refl _ _)
-          ⟨[], .refl _, by simp⟩ rfl
+      exact h.reachesFlow laws rfl (by simp [successors, instrIndex]) ⟨rfl, rfl, rfl⟩ (Nat.zero_le _)
+        (by rw [h.next, ← selected]; exact .refl _ _) ⟨[], .refl _, by simp⟩ rfl
     · rename_i nonzero
-      have nz : ¬BitVec.ofNat t.wordBits value = 0 := fun e =>
-        nonzero (laws.wordBits_kit.symm ▸ word.mp e)
-      exact
-        h.cond laws patterns (taken := true) (.inr (.inl ⟨_, rfl⟩))
-          ⟨[], t.kit.jmp l, mach, selected.symm, .nil _, .inr ⟨laws.ctl_jmp _, rfl⟩, [], .refl _, by
-            simp⟩
-          (by
-            simp only [Lin.Operand.eval, ne_eq, nz, not_false_eq_true, ite_true] at target
-            simpa using target)
+      have nz : ¬BitVec.ofNat t.wordBits value = 0 := fun e => nonzero (laws.wordBits_kit.symm ▸ word.mp e)
+      exact h.cond laws patterns (taken := true) (.inr (.inl ⟨_, rfl⟩))
+        ⟨[], t.kit.jmp l, mach, selected.symm, .nil _, .inr ⟨laws.ctl_jmp _, rfl⟩, [], .refl _, by simp⟩
+        (by simp only [Lin.Operand.eval, ne_eq, nz, not_false_eq_true, ite_true] at target; simpa using target)
   | loc loc =>
     simp only [SelKit.selectInstr, SelCtx.src, Except.ok.injEq] at selected
     have used : loc ∈ usesOf (Lin.Instr.jnz (.loc loc) l) := by simp [usesOf, operandLocs]
     obtain ⟨pre, branch, holds, mid, shape, ctl, run, holdsEq, writes⟩ :=
-      patterns.jnz_runs (t.kit.ctxOf fn) frameAt.sp mach loc l _ h.agrees.inBody
-        (h.dstOk (.inl used))
+      patterns.jnz_runs (t.kit.ctxOf fn) frameAt.sp mach loc l _ h.agrees.inBody (h.dstOk (.inl used))
         (h.agrees.live loc ((liveAt laws (select_ok h.sel) h.get).reads loc used))
-    exact
-      h.cond laws patterns (.inr (.inl ⟨_, rfl⟩))
-        ⟨pre, branch, mid, selected.symm.trans shape, run, .inl ⟨holds, ctl, holdsEq⟩, writes⟩
-        (by
-          by_cases z : lin.vals loc = 0 <;>
-            simp only [Lin.Operand.eval, ne_eq, bne_iff_ne, z, not_true_eq_false, not_false_eq_true,
-              ite_false, ite_true] at target ⊢ <;>
-            exact target)
+    exact h.cond laws patterns (.inr (.inl ⟨_, rfl⟩))
+      ⟨pre, branch, mid, selected.symm.trans shape, run, .inl ⟨holds, ctl, holdsEq⟩, writes⟩
+      (by by_cases z : lin.vals loc = 0 <;> simp only [Lin.Operand.eval, ne_eq, bne_iff_ne, z,
+        not_true_eq_false, not_false_eq_true, ite_false, ite_true] at target ⊢ <;> exact target)
 
 /-- **The pattern of `jcmp` simulates Lin's step.** -/
 public theorem step_jcmp (laws : t.Laws) (patterns : t.Patterns) {cmp : Lin.Cmp}
@@ -808,39 +734,26 @@ public theorem selectStep {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns
       · exact ⟨lin.pc + 1, rfl, ofNext e⟩
     cases instr
     case call | syscall | ret => simp [instrStraight] at straight
-    case mov =>
-      rw [Backend.step_mov _ hget] at step; rw [ofNext step]; exact h.step_mov laws patterns
-    case bin =>
-      rw [Backend.step_bin _ hget] at step; rw [ofNext step]; exact h.step_bin laws patterns
-    case frameAddr =>
-      rw [Backend.step_frameAddr _ hget] at step; rw [ofNext step];
-      exact h.step_frameAddr laws patterns
-    case label =>
-      rw [Backend.step_label _ hget] at step; rw [ofNext step]; exact h.step_label laws
     case tick =>
-      rw [Backend.step_tick _ hget, Option.some.injEq, Lin.Config.running.injEq] at step;
+      rw [Backend.step_tick _ hget, Option.some.injEq, Lin.Config.running.injEq] at step
       subst step; exact h.step_tick laws
-    case load =>
-      rw [Backend.step_load _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step;
-      exact h.step_load laws patterns f
-    case store =>
-      rw [Backend.step_store _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step;
-      exact h.step_store laws patterns f
-    case loadIdx =>
-      rw [Backend.step_loadIdx _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step;
-      exact h.step_loadIdx laws patterns f
-    case storeIdx =>
-      rw [Backend.step_storeIdx _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step;
-      exact h.step_storeIdx laws patterns f
-    case jmp =>
-      rw [Backend.step_jmp _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step;
-      exact h.step_jmp laws patterns f
-    case jnz =>
-      rw [Backend.step_jnz _ hget] at step; obtain ⟨_, f, rfl⟩ := ofBranch step;
-      exact h.step_jnz laws patterns f
-    case jcmp =>
-      rw [Backend.step_jcmp _ hget] at step; obtain ⟨_, f, rfl⟩ := ofBranch step;
-      exact h.step_jcmp laws patterns f
+    case mov | bin | frameAddr | label =>
+      first
+      | (rw [Backend.step_mov _ hget] at step; rw [ofNext step]; exact h.step_mov laws patterns)
+      | (rw [Backend.step_bin _ hget] at step; rw [ofNext step]; exact h.step_bin laws patterns)
+      | (rw [Backend.step_frameAddr _ hget] at step; rw [ofNext step]; exact h.step_frameAddr laws patterns)
+      | (rw [Backend.step_label _ hget] at step; rw [ofNext step]; exact h.step_label laws)
+    case load | store | loadIdx | storeIdx | jmp =>
+      first
+      | (rw [Backend.step_load _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step; exact h.step_load laws patterns f)
+      | (rw [Backend.step_store _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step; exact h.step_store laws patterns f)
+      | (rw [Backend.step_loadIdx _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step; exact h.step_loadIdx laws patterns f)
+      | (rw [Backend.step_storeIdx _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step; exact h.step_storeIdx laws patterns f)
+      | (rw [Backend.step_jmp _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step; exact h.step_jmp laws patterns f)
+    case jnz | jcmp =>
+      first
+      | (rw [Backend.step_jnz _ hget] at step; obtain ⟨_, f, rfl⟩ := ofBranch step; exact h.step_jnz laws patterns f)
+      | (rw [Backend.step_jcmp _ hget] at step; obtain ⟨_, f, rfl⟩ := ofBranch step; exact h.step_jcmp laws patterns f)
 
 end SelTarget
 

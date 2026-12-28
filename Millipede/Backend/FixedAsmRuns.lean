@@ -69,18 +69,14 @@ private theorem encodeLoop {asm : FixedAsm I M} (sound : asm.Sound)
             (∀ j (h : j < machInstrs.length),
               ∃ word, asm.encode machInstrs[j] = some word ∧ word <+: chunk.drop (4 * j)) ∧
             step = .yield (bytes ++ chunk.toArray)
-  | [], bytes, step, h => by
-    cases h; exact ⟨[], rfl, by simp, by simp⟩
+  | [], bytes, step, h => by cases h; exact ⟨[], rfl, by simp, by simp⟩
   | machInstr :: rest, bytes, step, h => by
     simp only [List.foldlM_cons, bind, Except.bind] at h
     split at h; · cases h
-    rename_i first hfirst
-    obtain ⟨word, hword, rfl⟩ := hbody _ _ _ hfirst
+    obtain ⟨word, hword, rfl⟩ := hbody _ _ _ ‹_›
     obtain ⟨chunk, hlen, hwords, rfl⟩ := encodeLoop sound hbody rest _ _ h
     have hfour := sound.encode_length _ _ hword
-    refine
-      ⟨word ++ chunk, by
-        simp [hlen, hfour]; omega, fun j hj => ?_, by simp⟩
+    refine ⟨word ++ chunk, by simp [hlen, hfour]; omega, fun j hj => ?_, by simp⟩
     cases j with
     | zero => exact ⟨word, hword, by simp⟩
     | succ j =>
@@ -117,13 +113,11 @@ private theorem emitLoop {asm : FixedAsm I M} {labels : List LabelOffset}
                     List.toArray
                       ((instrs.zip (asm.offsets instrs bytes.size)).filterMap fun p =>
                         asm.relocAt p.1 p.2))
-  | [], bytes, relocs, step, h => by
-    cases h; exact ⟨[], rfl, by simp, by simp⟩
+  | [], bytes, relocs, step, h => by cases h; exact ⟨[], rfl, by simp, by simp⟩
   | instr :: instrs, bytes, relocs, step, h => by
     simp only [offsets, List.zip_cons_cons, List.foldlM_cons, bind, Except.bind] at h
     split at h; · cases h
-    rename_i first hfirst
-    obtain ⟨chunk, hlen, hemits, rfl⟩ := hbody _ _ _ _ hfirst
+    obtain ⟨chunk, hlen, hemits, rfl⟩ := hbody _ _ _ _ ‹_›
     have hsize : (bytes ++ chunk.toArray).size = bytes.size + asm.size instr := by simp [hlen]
     rw [← hsize] at h
     obtain ⟨rest, hrest, hemitsRest, rfl⟩ := emitLoop hbody instrs _ _ _ h
@@ -158,10 +152,8 @@ public theorem assembled_of_ok [Repr I] {asm : FixedAsm I M} {instrs : List I} {
               asm.relocAt pair.1 pair.2) := by
   unfold FixedAsm.assemble at h
   simp only [List.forIn_eq_foldlM, bind, Except.bind, Functor.map, Except.map] at h
-  split at h; · cases h
-  rename_i hdistinct
-  split at h; · cases h
-  rename_i step hloop
+  (split at h; · cases h); rename_i hdistinct
+  (split at h; · cases h); rename_i hloop
   split at hloop; · cases hloop
   rename_i forStep hfold
   cases hloop; cases h
@@ -171,25 +163,17 @@ public theorem assembled_of_ok [Repr I] {asm : FixedAsm I M} {instrs : List I} {
       (by
         intro bytes relocs pair step hstep
         simp only at hstep
-        split at hstep; · cases hstep
-        rename_i machInstrs hmach
-        split at hstep; · cases hstep
-        rename_i words hwords
+        (split at hstep; · cases hstep); rename_i machInstrs hmach
+        (split at hstep; · cases hstep); rename_i words hwords
         split at hwords; · cases hwords
         rename_i wordStep hwordFold
         cases hwords
         obtain ⟨chunk, hlen, henc, rfl⟩ :=
           encodeLoop sound
-            (fun _ _ _ hone => by
-              simp only at hone; split at hone <;> cases hone; exact ⟨_, ‹_›, rfl⟩)
+            (fun _ _ _ hone => by simp only at hone; split at hone <;> cases hone; exact ⟨_, ‹_›, rfl⟩)
             _ _ _ hwordFold
-        refine
-          ⟨chunk, by rw [hlen, sound.machInstrs_size _ _ _ _ hmach], ⟨machInstrs, hmach, henc⟩, ?_⟩
-        split at hstep <;> cases hstep
-        · rename_i hrel; simp [hrel]
-        · rename_i hnone; cases hr : asm.relocAt pair.1 pair.2
-          · simp
-          · exact absurd hr (hnone _))
+        refine ⟨chunk, by rw [hlen, sound.machInstrs_size _ _ _ _ hmach], ⟨machInstrs, hmach, henc⟩, ?_⟩
+        split at hstep <;> cases hstep <;> simp_all [Option.eq_none_iff_forall_ne_some])
       instrs #[] #[] _ hfold
   cases hstep
   exact ⟨by simpa using hlen, fun k hk => by simpa using hemits k hk, by simp⟩
@@ -208,11 +192,11 @@ private theorem relocs_fit_aux {asm : FixedAsm I M} (sound : asm.Sound) :
     simp only [offsets, List.zip_cons_cons, List.filterMap_cons, List.map_cons,
       List.sum_cons] at member ⊢
     cases hreloc : asm.relocAt instr start <;> rw [hreloc] at member
-    · have := relocs_fit_aux sound rest (start + asm.size instr) reloc member;
+    · have := relocs_fit_aux sound rest (start + asm.size instr) reloc member
       exact ⟨this.1, by omega, this.2.2⟩
     · rcases List.mem_cons.mp member with rfl | member
-      · obtain ⟨_, width, size, rel⟩ := sound.reloc _ _ _ hreloc; exact ⟨width, by omega, rel⟩
-      · have := relocs_fit_aux sound rest (start + asm.size instr) reloc member;
+      · obtain ⟨_, width, _, rel⟩ := sound.reloc _ _ _ hreloc; exact ⟨width, by omega, rel⟩
+      · have := relocs_fit_aux sound rest (start + asm.size instr) reloc member
         exact ⟨this.1, by omega, this.2.2⟩
 
 /-- **The relocations of assembled code are fields of four bytes inside it.** -/
@@ -308,16 +292,10 @@ public theorem label_offset [Repr I] {asm : FixedAsm I M} {instrs : List I} {out
     findLabelOffset out.labels label = .ok (out.offsets.getD k 0) := by
   obtain ⟨hoffsets, hlabels, hd, -⟩ := assembled_of_ok h
   obtain ⟨hlt, rfl⟩ := List.getElem?_eq_some_iff.mp hget
-  have hlen : k < (asm.offsets instrs 0).length := by
-    simp [length_offsets]; omega
+  have hlen : k < (asm.offsets instrs 0).length := by simp [length_offsets]; omega
   have hmem : ({ label, offset := out.offsets.getD k 0 } : LabelOffset) ∈ out.labels := by
     rw [hlabels, labelOffsets, List.mem_filterMap]
-    refine
-      ⟨_,
-        List.getElem_mem (l := instrs.zip (asm.offsets instrs 0)) (n := k)
-          (by
-            simp [length_offsets]; omega),
-        ?_⟩
+    refine ⟨_, List.getElem_mem (l := instrs.zip (asm.offsets instrs 0)) (n := k) (by simp [length_offsets]; omega), ?_⟩
     simp [hoffsets, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlen, hlabel]
   have hnodup := (eraseDups_nodup (out.labels.map (·.label))).2 (by simpa [labelsDistinct] using hd)
   have hfind : out.labels.find? (·.label == label) = some ⟨label, out.offsets.getD k 0⟩ := by
@@ -362,19 +340,15 @@ private theorem patchStep_some {placement : Placement} {bytes out : List UInt8} 
             else bytes[p]? := by
   simp only [patchStep, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
   obtain ⟨target, htarget, field, hfield, rfl⟩ := h
-  have hok :=
-    (show ∀ {e : Except String (List UInt8)}, e.toOption = some field → e = .ok field by
-        intro e; cases e <;> simp [Except.toOption])
-      hfield
+  have hok : Linker.relocField ⟨reloc.kind, target, placement.codeBase + reloc.offset, reloc.addend⟩ true = .ok field := by
+    cases e : Linker.relocField ⟨reloc.kind, target, placement.codeBase + reloc.offset, reloc.addend⟩ true <;>
+      simp_all [Except.toOption]
   have hlen := (Linker.relocField_length hok).trans hwidth
   have fits :
-    (⟨reloc.offset, field⟩ : Linker.Fix).offset +
-        (⟨reloc.offset, field⟩ : Linker.Fix).field.length ≤
-      bytes.length := by
+    (⟨reloc.offset, field⟩ : Linker.Fix).offset + (⟨reloc.offset, field⟩ : Linker.Fix).field.length ≤ bytes.length := by
     simp; omega
   refine ⟨field, ⟨target, htarget, hok⟩, hlen, Linker.patch_length fits, fun p => ?_⟩
-  rw [Linker.patch_getElem? fits]
-  simp [hlen]
+  rw [Linker.patch_getElem? fits]; simp [hlen]
 
 /-- What patching `bytes` into `patched` leaves of an instruction at an offset: its bytes when it
 asks for no relocation, and the field the linker writes when it asks for one. -/
@@ -415,18 +389,12 @@ private theorem patchFold {asm : FixedAsm I M} (sound : asm.Sound) (placement : 
       rw [hr] at h
       simp only [List.foldlM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
       obtain ⟨middle, hfirst, hrest⟩ := h
-      obtain ⟨hoffset, hwidth, hsize⟩ := sound.reloc _ _ _ hr
-      obtain ⟨field, hpatched, hflen, hmidLen, hmid⟩ := patchStep_some hfirst hwidth (by omega)
+      obtain ⟨hoffset, hwidth, _⟩ := sound.reloc _ _ _ hr
+      obtain ⟨field, hpatched, _, hmidLen, hmid⟩ := patchStep_some hfirst hwidth (by omega)
       obtain ⟨hlen, hkeep, hat⟩ := patchFold sound placement instrs _ _ _ hrest (by omega)
       have hout : ∀ p, p < start ∨ start + 4 ≤ p → middle[p]? = bytes[p]? := fun p hp => by
-        rw [hmid];
-        split <;>
-          first
-          | rfl
-          | omega
-      refine
-        ⟨hlen.trans hmidLen, fun p hp => by rw [hkeep p (by omega), hout p (.inl hp)], fun k hk =>
-          ?_⟩
+        rw [hmid]; split <;> first | rfl | omega
+      refine ⟨hlen.trans hmidLen, fun p hp => by rw [hkeep p (by omega), hout p (.inl hp)], fun k hk => ?_⟩
       cases k with
       | zero =>
         simp only [PatchedAt, offsets, List.getD_cons_zero, List.getElem_cons_zero, hr]
@@ -434,12 +402,12 @@ private theorem patchFold {asm : FixedAsm I M} (sound : asm.Sound) (placement : 
         rw [List.getElem?_drop, hkeep _ (by omega), hmid]
         simp [hoffset, List.getElem?_eq_getElem hq, show q < 4 by omega]
       | succ k =>
-        have hk' : k < instrs.length := by simpa using hk
-        have hat' := hat k hk'
+        have hat' := hat k (by simpa using hk)
         simp only [PatchedAt, offsets, List.getD_cons_succ, List.getElem_cons_succ] at hat' ⊢
         split at hat' <;> rename_i hr' <;> simp only [hr']
-        · intro p h1 h2; rw [hat' p h1 h2, hout p (.inr ?_)]
-          rw [offsets_getD asm _ _ _ (by omega)] at h1; omega
+        · intro p h1 h2; rw [hat' p h1 h2, hout p (.inr (by
+            have hk' : k < instrs.length := by simpa using hk
+            rw [offsets_getD asm _ _ _ (by omega)] at h1; omega))]
         · exact hat'
 
 /-- Patching an accepted function's relocations keeps the length and leaves of each instruction
@@ -522,22 +490,16 @@ public theorem Placed.fetch_plain [Repr I] {asm : FixedAsm I M} (sound : asm.Sou
                 some word := by
   obtain ⟨bytes, hpatch, hplaced⟩ := placed.placed
   obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hget
-  obtain ⟨⟨machInstrs, hmach, hwords⟩, hkeep⟩ :=
-    (patched_of_ok sound placed.assembled hpatch).2 i hi
+  obtain ⟨⟨machInstrs, hmach, hwords⟩, hkeep⟩ := (patched_of_ok sound placed.assembled hpatch).2 i hi
   simp only [PatchedAt, noReloc] at hkeep
   have hsize := sound.machInstrs_size _ _ _ _ hmach
   refine ⟨machInstrs, hmach, fun j hj => ?_⟩
   obtain ⟨word, henc, hword⟩ := hwords j hj
   have hfour := sound.encode_length _ _ henc
-  refine
-    ⟨word, henc,
-      hplaced.fetch
-        (by
-          have := offset_mod sound placed.assembled i; omega)
-        (List.prefix_iff_getElem?.mpr fun q hq => by
-          rw [List.getElem?_drop, hkeep _ (by omega) (by omega)]
-          simpa [Nat.add_assoc] using List.prefix_iff_getElem?.mp hword q hq)
-        hfour⟩
+  exact ⟨word, henc, hplaced.fetch (by have := offset_mod sound placed.assembled i; omega)
+    (List.prefix_iff_getElem?.mpr fun q hq => by
+      rw [List.getElem?_drop, hkeep _ (by omega) (by omega)]
+      simpa [Nat.add_assoc] using List.prefix_iff_getElem?.mp hword q hq) hfour⟩
 
 /-- A symbol an accepted function's instruction relocates against has an address in every
 placement whose patch succeeds, since patching looks every relocation's symbol up. -/
@@ -570,10 +532,8 @@ public theorem Placed.fetch_reloc [Repr I] {asm : FixedAsm I M} (sound : asm.Sou
   simp only [PatchedAt, hreloc] at hat
   obtain ⟨field, ⟨target, htarget, hok⟩, hfield⟩ := hat
   obtain ⟨hoffset, hwidth, -⟩ := sound.reloc _ _ _ hreloc
-  exact
-    ⟨field, ⟨target, htarget, hok⟩, hoffset,
-      hplaced.fetch (offset_mod sound placed.assembled i) hfield
-        ((Linker.relocField_length hok).trans hwidth)⟩
+  exact ⟨field, ⟨target, htarget, hok⟩, hoffset,
+    hplaced.fetch (offset_mod sound placed.assembled i) hfield ((Linker.relocField_length hok).trans hwidth)⟩
 
 end FixedAsm
 
@@ -730,10 +690,7 @@ public theorem SyscallAbi.perform_ready {R : Type} {wordBits : Nat} {abi : Sysca
   obtain ⟨native, hlt, hcanon, hreg⟩ := ready.numberReg
   have hargs : (abi.argRegs.take rest.length).mapM machine.regs = some rest :=
     mapM_regs _ _ _ (by simp [ready.fits]) fun i hi hi' => by
-      simpa using
-        ready.args i hi'
-          (by
-            simp at hi; omega)
+      simpa using ready.args i hi' (by simp at hi; omega)
   simp only [SyscallAbi.perform, performService, hreg, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt,
     hcanon, ready.arity, hargs, BitVec.ofNat_toNat, BitVec.setWidth_eq, h, Option.bind_eq_bind,
     Option.bind_some, Option.pure_def]
