@@ -9,9 +9,9 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `021b2a66` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,691` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `33,768` LOC, `examples` is `56,391` LOC, and
-`tests` is `17,010` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+At `f5065c3b` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,884` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `33,972` LOC, `examples` is `56,316` LOC, and
+`tests` is `17,287` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
 
@@ -45,9 +45,9 @@ forwarding).
   - **Track 1B-Delete (`c7ba3637` -> `021b2a66`):** landed on `main` (`Examples/Crypto/*` moved
     to `Lib/Crypto/` with `Field25519` dedup, `Examples/{Lru,Kv,Net,Servers,Sums,Small,Crypto}/`
     deleted, `Examples.lean`/`Tests/`/`scripts/` updated; `-14,672` lines; `gate: green` 28/28)
-  - **Track 1.0-LibBoundaries (`taskset -c 64-69`):** implement `WireCodec T` (`Lib/Codec.lean`)
-    and `StdioEvent` + `Reactor.prefixInvariant` (`Lib/Io.lean`) per
-    `doc/plans/abstraction_boundaries.md` — running
+  - **Track 1.0-LibBoundaries (`69794326` -> `f5065c3b`):** landed on `main` (`WireCodec T` in
+    `Lib/Codec.lean`, `StdioEvent` + `Reactor.prefixInvariant` in `Lib/Io.lean`, tests in
+    `Tests/LibCodec.lean`; `gate: green` 28/28)
   - **Track 2S Pass S1 (`taskset -c 12-17`):** `ServerRoot`/`ClientRoot` sub-structing (`< 18`
     fields each), Section 4 #1–#6 fixes, queued SSH hygiene (`6b4aa975`/`f3ba1cc9`/`65a0a190`/
     `c225c73d`), and `A1`/`A3`/`A4`/`B1`/`B2`/`B3`/`D1`/`D2`/`D3`/`F1` lifted to `Headline.Holds`
@@ -125,17 +125,27 @@ forwarding).
   - **Track Hygiene-MetaAndLock (`ca8a9321` -> `b65e35f4`):** landed on `main` (`elabMpDef` and
     `letIn_lock` split into `<= 120`-line helpers, shared `structSetterName`/`parseSetterName?`;
     `gate: green` 28/28)
-  - **Track 1.0-Tactics (`taskset -c 0-5`):** curated `@[mp_*]` lemma sets, composable user
-    tactics (`Meta/ProofTactics.lean`, `Lib/Proof.lean`), `Tests/ProofTactics.lean`, and `Lz4`
-    dogfood proof migration (`doc/plans/path_to_1_0.md`) — running
+  - **Track 1.0-Tactics (`a7d55696` -> `f5065c3b`):** landed on `main` (`Meta/ProofLemmas.lean`
+    `@[mp_*]`, `Meta/ProofTactics.lean`, `Lib/Proof.lean`, `Tests/ProofTactics.lean`, LZ4 `-84`
+    LOC; `gate: green` 28/28)
   - **Track 1.0-Boundaries (`fb5cc495`):** completed design proposal (`doc/plans/abstraction_boundaries.md`
     at `673df0db`, updated with Level-2 semantic abstraction + compiler proof barriers at `cd4f7c57`)
-  - **Track 1.0-MetaProgram (`taskset -c 30-35`):** Stage D1 — extract non-meta bridge lemmas out
-    of `Meta/Program.lean` (`2,315` lines) and decompose `buildProgramBridge` — running
-  - **Track 1.0-FrameRule (`taskset -c 6-11`):** replace $O(N^2)$ `@[grind =]` setter lemmas in
-    `Meta/Derive.lean` with $O(N)$ `simproc`/disjoint-lens algebra + generic `Lens` / `Independent`
-    $O(1)$ frame theorem (`Meta/Frame.lean`, `Tests/MetaFrame.lean`) — running (followed by
-    Stages D2 `1.0-MetaUnify` and D3 `1.0-MetaCheckDedup`)
+  - **Track 1.0-MetaProgram (`8e8f5f09` -> `f5065c3b`):** landed on `main` (Stage D1 —
+    `Link/ProgramBridge.lean` extracted, `Meta/Program.lean` `-473` LOC, `buildProgramBridge`
+    decomposed; `gate: green` 28/28)
+  - **Track 1.0-FrameRule (`1810e4f5` + `65e4c248` -> `f5065c3b`):** landed on `main`
+    (`Meta/Frame.lean` `Lens`/`Independent` $O(1)$ frame theorems + `dsimproc [simp] setterProj` +
+    `Tests/MetaFrame.lean`; `@[grind =]` setter lemmas retained in `Derive.lean` for post-`if`-split
+    equalities inside `grind`; `gate: green` 28/28)
+  - **Track 1.0-WgBoundaries (`taskset -c 0-5`):** `WgRoot.model`, `Wg.msgCodec`, Level-2 `WgEvent`
+    (`IpAddr`/`CidrPrefix`), `Reactor.prefixInvariant`, plus queued iter 10 `Wg` hygiene cleanups
+    (`Millipede/Examples/Wg/*.lean`) — running
+  - **Track 1.0-Lz4GzipBoundaries (`taskset -c 6-11`):** `Lz4.frameChunkCodec`, `Lz4Root.model`,
+    `lz4c_encodes`/`lz4d_decodes` via `Reactor.prefixInvariant`, plus `GunzipRoot.model`/
+    `GzipRoot.model` + `StdioEvent` (`Millipede/Examples/{Lz4,Gzip}/*.lean`) — running
+  - **Track 1.0-MetaUnify (`taskset -c 30-35`):** Stage D2 — unify pure/effectful WP/Hoare
+    plumbing across `Meta/{Statements,Proofs,Keeps,Effect}.lean` and cut `Meta/` LOC — running
+    (followed by Stage D3 `1.0-MetaCheckDedup`)
   - **Track Hygiene-MlDsa (`taskset -c 64-69`):** factor `mlDsaVerify{44,65,87}` param literals
     & proofs, dedup `mlDsaVerifyHash`/`hintBitCheck`, and split 6 overlong `mp prove` blocks
     (`<= 120` lines) in `Lib/Crypto/MlDsa.lean` (6h audit iter 10) — running

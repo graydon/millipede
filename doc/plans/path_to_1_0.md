@@ -118,9 +118,8 @@ Four concrete boundaries carry this through the stack:
    - *Scope:* Simplify `Millipede/Meta/Program.lean` (`2,315` lines) by extracting non-meta Core/Link bridge lemmas out of `Meta/` into `Millipede/Link/ProgramBridge.lean` (or `Millipede/Meta/ProgramProofs.lean`), decomposing 696-line `buildProgramBridge` into `<= 120`-line helpers, and auditing `TwoParty`/`MonitorStep`/`GuardCommand`/`Units`/`Quantity` for clean separation from core `Meta/`.
    - *Gate:* `lake build Millipede Millipede.Tests.Meta Millipede.Examples.Features.MultiUnit`, `test-modularity.sh`, `test-meta-audit.sh`, `test-elab-lib.sh`, `audit.sh`.
 
-4. **`Track 1.0-FrameRule` (`taskset -c 6-11`, queued immediately after `Hygiene-MetaAndLock` lands):**
-   - *Scope:* Replace $O(N^2)$ `@[grind =]` setter lemmas in `Millipede/Meta/Derive.lean` (`structSetters`) with $O(N)$ `T.set_<f>` + `simproc` / disjoint-lens algebra, add generic `Lens` + `Independent` + $O(1)$ frame theorem (`Millipede/Meta/Frame.lean`), wire footprint framing into `Keeps.lean`/`Proofs.lean`, and add `Millipede/Tests/MetaFrame.lean` benchmarking 40-field struct elaboration and proof scaling.
-   - *Gate:* `lake build Millipede Millipede.Tests.MetaFrame Millipede.Tests.Meta`, `test-elab-time.sh`, `test-modularity.sh`, `test-meta-audit.sh`, `audit.sh`.
+4. **`Track 1.0-FrameRule` (`f5065c3b`, landed):**
+   - *Scope:* Added `Lens` + `DisjointLens` + `Independent` + $O(1)$ frame theorems (`Millipede/Meta/Frame.lean`), registered `setterProj` as `dsimproc [simp]`, and added `Millipede/Tests/MetaFrame.lean`. Note: `@[grind =]` setter lemmas in `Millipede/Meta/Derive.lean` were retained because `SshServer`/`SshClient` rely on them for post-`if`-split equalities inside `grind` (`dsimproc setterProj` runs before `grind` splits `if`); removing `@[grind =]` completely remains a follow-up requiring pre-`grind` `if`-join splitting or a custom `grind` solver.
 
 5. **`Track 1.0-MetaUnify` (Stage D2, queued after `1.0-FrameRule`):**
    - *Scope:* Unify pure and effectful WP/Hoare plumbing across `Statements.lean`, `Proofs.lean`, `Keeps.lean`, and `Effect.lean`, retiring legacy `keeps` paths.
