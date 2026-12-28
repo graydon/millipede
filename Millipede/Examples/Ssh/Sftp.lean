@@ -1364,6 +1364,266 @@ private theorem takeIdBytes_canonical {maxLen : Nat} {pred : List UInt8 → Bool
   subst hr2
   rw [canonical_u32BE r id r1 h1, canonical_takeChecked r1 x [] h2, List.append_nil]
 
+private theorem decodeSftpBody_initOrVer_canonical {tag : UInt8}
+    {ctor : UInt32 → List (List UInt8 × List UInt8) → SftpPacket}
+    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
+    (htag : pktType.toNat = tag.toNat)
+    (henc : ∀ ver exts,
+      encodeSftpBody (ctor ver exts) = [tag] ++ fmtBE 4 ver.toNat ++ encodePairs exts)
+    (h : (takeInitOrVer rest).map (fun p => ctor p.1 p.2) = some pkt) :
+    pktType :: rest = encodeSftpBody pkt := by
+  rw [Option.map_eq_some_iff] at h
+  rcases h with ⟨⟨ver, exts⟩, ht, rfl⟩
+  have htp : pktType = tag := UInt8.toNat_inj.mp htag
+  rw [htp, takeInitOrVer_canonical ht, henc]
+  simp
+
+private theorem decodeSftpBody_idBytes_canonical {tag : UInt8} {maxLen : Nat}
+    {pred : List UInt8 → Bool} {ctor : UInt32 → List UInt8 → SftpPacket}
+    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
+    (htag : pktType.toNat = tag.toNat)
+    (henc : ∀ id x,
+      encodeSftpBody (ctor id x) = [tag] ++ fmtBE 4 id.toNat ++ encodeSshBytes x)
+    (h : (takeIdBytes maxLen pred rest).map (fun p => ctor p.1 p.2) = some pkt) :
+    pktType :: rest = encodeSftpBody pkt := by
+  rw [Option.map_eq_some_iff] at h
+  rcases h with ⟨⟨id, x⟩, ht, rfl⟩
+  have htp : pktType = tag := UInt8.toNat_inj.mp htag
+  rw [htp, takeIdBytes_canonical ht, henc]
+  simp
+
+private theorem decodeSftpBody_openFile_canonical
+    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
+    (htag : pktType.toNat = fxpOpen.toNat)
+    (h : within rest (do
+        let id ← u32BE
+        let fn ← takeChecked maxPathLen validPathB
+        let fl ← u32BE
+        mapP (SftpPacket.openFile id fn fl) takeAttrs) = some pkt) :
+    pktType :: rest = encodeSftpBody pkt := by
+  have hcan : Parser.Canonical (do
+      let id ← u32BE
+      let fn ← takeChecked maxPathLen validPathB
+      let fl ← u32BE
+      mapP (SftpPacket.openFile id fn fl) takeAttrs)
+      (fun | .openFile id fn fl a =>
+            fmtBE 4 id.toNat ++ encodeSshBytes fn ++ fmtBE 4 fl.toNat ++ encodeAttrs a
+           | _ => []) := by
+    intro bs v t hb
+    simp only [parser_bind] at hb
+    rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
+    rcases bindP_eq_some.mp hb with ⟨fn, r2, h2, hb⟩
+    rcases bindP_eq_some.mp hb with ⟨fl, r3, h3, hb⟩
+    rcases mapP_eq_some.mp hb with ⟨a, h4, rfl⟩
+    rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 fn r2 h2,
+        canonical_u32BE r2 fl r3 h3, canonical_takeAttrs r3 a t h4]
+    simp [List.append_assoc]
+  have htp : pktType = fxpOpen := UInt8.toNat_inj.mp htag
+  rw [htp, canonical_within hcan h]
+  cases pkt with
+  | openFile id fn fl a => simp [encodeSftpBody, List.append_assoc]
+  | _ =>
+    simp only [within_some, parser_bind] at h
+    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
+    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
+    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
+    rcases mapP_eq_some.mp h with ⟨_, _, hc⟩
+    cases hc
+
+private theorem decodeSftpBody_read_canonical
+    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
+    (htag : pktType.toNat = fxpRead.toNat)
+    (h : within rest (do
+        let id ← u32BE
+        let hd ← takeChecked maxHandleLen nonEmptyB
+        let off ← u64BE
+        let len ← u32BE
+        guardP (decide (len.toNat ≤ maxIoLen))
+        pure (SftpPacket.read id hd off len)) = some pkt) :
+    pktType :: rest = encodeSftpBody pkt := by
+  have hcan : Parser.Canonical (do
+      let id ← u32BE
+      let hd ← takeChecked maxHandleLen nonEmptyB
+      let off ← u64BE
+      let len ← u32BE
+      guardP (decide (len.toNat ≤ maxIoLen))
+      pure (SftpPacket.read id hd off len))
+      (fun | .read id hd off len =>
+            fmtBE 4 id.toNat ++ encodeSshBytes hd ++ fmtBE 8 off.toNat ++ fmtBE 4 len.toNat
+           | _ => []) := by
+    intro bs v t hb
+    simp only [parser_bind, parser_pure] at hb
+    rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb1⟩
+    rcases bindP_eq_some.mp hb1 with ⟨hd, r2, h2, hb2⟩
+    rcases bindP_eq_some.mp hb2 with ⟨off, r3, h3, hb3⟩
+    rcases bindP_eq_some.mp hb3 with ⟨len, r4, h4, hb4⟩
+    rcases bindP_eq_some.mp hb4 with ⟨_, r4', hg, hb5⟩
+    rcases guardP_eq_some.mp hg with ⟨_, _, hr4'⟩
+    subst hr4'
+    rcases pureP_eq_some.mp hb5 with ⟨rfl, rfl⟩
+    rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 hd r2 h2,
+        canonical_u64BE r2 off r3 h3, canonical_u32BE r3 len r4' h4]
+    simp [List.append_assoc]
+  have htp : pktType = fxpRead := UInt8.toNat_inj.mp htag
+  rw [htp, canonical_within hcan h]
+  cases pkt with
+  | read id hd off len => simp [encodeSftpBody, List.append_assoc]
+  | _ =>
+    simp only [within_some, parser_bind, parser_pure] at h
+    rcases bindP_eq_some.mp h with ⟨_, _, _, s1⟩
+    rcases bindP_eq_some.mp s1 with ⟨_, _, _, s2⟩
+    rcases bindP_eq_some.mp s2 with ⟨_, _, _, s3⟩
+    rcases bindP_eq_some.mp s3 with ⟨_, _, _, s4⟩
+    rcases bindP_eq_some.mp s4 with ⟨_, _, _, s5⟩
+    rcases pureP_eq_some.mp s5 with ⟨hc, _⟩
+    cases hc
+
+private theorem decodeSftpBody_write_canonical
+    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
+    (htag : pktType.toNat = fxpWrite.toNat)
+    (h : within rest (do
+        let id ← u32BE
+        let hd ← takeChecked maxHandleLen nonEmptyB
+        let off ← u64BE
+        mapP (SftpPacket.write id hd off) (lengthPrefixed maxIoLen)) = some pkt) :
+    pktType :: rest = encodeSftpBody pkt := by
+  have hcan : Parser.Canonical (do
+      let id ← u32BE
+      let hd ← takeChecked maxHandleLen nonEmptyB
+      let off ← u64BE
+      mapP (SftpPacket.write id hd off) (lengthPrefixed maxIoLen))
+      (fun | .write id hd off data =>
+            fmtBE 4 id.toNat ++ encodeSshBytes hd ++ fmtBE 8 off.toNat ++ encodeSshBytes data
+           | _ => []) := by
+    intro bs v t hb
+    simp only [parser_bind] at hb
+    rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
+    rcases bindP_eq_some.mp hb with ⟨hd, r2, h2, hb⟩
+    rcases bindP_eq_some.mp hb with ⟨off, r3, h3, hb⟩
+    rcases mapP_eq_some.mp hb with ⟨data, h4, rfl⟩
+    rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 hd r2 h2,
+        canonical_u64BE r2 off r3 h3, canonical_lengthPrefixed maxIoLen r3 data t h4]
+    simp [encodeSshBytes, List.append_assoc]
+  have htp : pktType = fxpWrite := UInt8.toNat_inj.mp htag
+  rw [htp, canonical_within hcan h]
+  cases pkt with
+  | write id hd off data => simp [encodeSftpBody, List.append_assoc]
+  | _ =>
+    simp only [within_some, parser_bind] at h
+    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
+    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
+    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
+    rcases mapP_eq_some.mp h with ⟨_, _, hc⟩
+    cases hc
+
+private theorem decodeSftpBody_status_canonical
+    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
+    (htag : pktType.toNat = fxpStatus.toNat)
+    (h : within rest (do
+        let id ← u32BE
+        let code ← u32BE
+        let msg ← lengthPrefixed maxChanTextLen
+        mapP (SftpPacket.status id code msg) (lengthPrefixed maxChanTextLen)) = some pkt) :
+    pktType :: rest = encodeSftpBody pkt := by
+  have hcan : Parser.Canonical (do
+      let id ← u32BE
+      let code ← u32BE
+      let msg ← lengthPrefixed maxChanTextLen
+      mapP (SftpPacket.status id code msg) (lengthPrefixed maxChanTextLen))
+      (fun | .status id code msg lang =>
+            fmtBE 4 id.toNat ++ fmtBE 4 code.toNat ++ encodeSshBytes msg ++ encodeSshBytes lang
+           | _ => []) := by
+    intro bs v t hb
+    simp only [parser_bind] at hb
+    rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
+    rcases bindP_eq_some.mp hb with ⟨code, r2, h2, hb⟩
+    rcases bindP_eq_some.mp hb with ⟨msg, r3, h3, hb⟩
+    rcases mapP_eq_some.mp hb with ⟨lang, h4, rfl⟩
+    rw [canonical_u32BE bs id r1 h1, canonical_u32BE r1 code r2 h2,
+        canonical_lengthPrefixed maxChanTextLen r2 msg r3 h3,
+        canonical_lengthPrefixed maxChanTextLen r3 lang t h4]
+    simp [encodeSshBytes, List.append_assoc]
+  have htp : pktType = fxpStatus := UInt8.toNat_inj.mp htag
+  rw [htp, canonical_within hcan h]
+  cases pkt with
+  | status id code msg lang => simp [encodeSftpBody, List.append_assoc]
+  | _ =>
+    simp only [within_some, parser_bind] at h
+    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
+    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
+    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
+    rcases mapP_eq_some.mp h with ⟨_, _, hc⟩
+    cases hc
+
+private theorem decodeSftpBody_name_canonical
+    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
+    (htag : pktType.toNat = fxpName.toNat)
+    (h : within rest (do
+        let id ← u32BE
+        let cnt ← be4
+        guardP (decide (cnt ≤ maxNameCount))
+        mapP (SftpPacket.name id) (takeEntries cnt)) = some pkt) :
+    pktType :: rest = encodeSftpBody pkt := by
+  have hcan : Parser.Canonical (do
+      let id ← u32BE
+      let cnt ← be4
+      guardP (decide (cnt ≤ maxNameCount))
+      mapP (SftpPacket.name id) (takeEntries cnt))
+      (fun | .name id es =>
+            fmtBE 4 id.toNat ++ fmtBE 4 es.length ++ encodeEntries es
+           | _ => []) := by
+    intro bs v t hb
+    simp only [parser_bind] at hb
+    rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb1⟩
+    rcases bindP_eq_some.mp hb1 with ⟨cnt, r2, h2, hb2⟩
+    rcases bindP_eq_some.mp hb2 with ⟨_, r2', hg, hb3⟩
+    rcases guardP_eq_some.mp hg with ⟨_, _, hr2'⟩
+    subst hr2'
+    rcases mapP_eq_some.mp hb3 with ⟨es, h3, rfl⟩
+    have hlen : es.length = cnt := (takeEntries_wf h3).1
+    rw [canonical_u32BE bs id r1 h1, canonical_be4 r1 cnt r2' h2, ← hlen,
+        canonical_takeEntries cnt r2' es t h3]
+    simp [List.append_assoc]
+  have htp : pktType = fxpName := UInt8.toNat_inj.mp htag
+  rw [htp, canonical_within hcan h]
+  cases pkt with
+  | name id es => simp [encodeSftpBody, List.append_assoc]
+  | _ =>
+    simp only [within_some, parser_bind] at h
+    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
+    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
+    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
+    rcases mapP_eq_some.mp h with ⟨_, _, hc⟩
+    cases hc
+
+private theorem decodeSftpBody_attrs_canonical
+    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
+    (htag : pktType.toNat = fxpAttrs.toNat)
+    (h : within rest (do
+        let id ← u32BE
+        mapP (SftpPacket.attrs id) takeAttrs) = some pkt) :
+    pktType :: rest = encodeSftpBody pkt := by
+  have hcan : Parser.Canonical (do
+      let id ← u32BE
+      mapP (SftpPacket.attrs id) takeAttrs)
+      (fun | .attrs id a => fmtBE 4 id.toNat ++ encodeAttrs a
+           | _ => []) := by
+    intro bs v t hb
+    simp only [parser_bind] at hb
+    rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
+    rcases mapP_eq_some.mp hb with ⟨a, h2, rfl⟩
+    rw [canonical_u32BE bs id r1 h1, canonical_takeAttrs r1 a t h2]
+    simp
+  have htp : pktType = fxpAttrs := UInt8.toNat_inj.mp htag
+  rw [htp, canonical_within hcan h]
+  cases pkt with
+  | attrs id a => simp [encodeSftpBody]
+  | _ =>
+    simp only [within_some, parser_bind] at h
+    rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
+    rcases mapP_eq_some.mp h with ⟨_, _, hc⟩
+    cases hc
+
 /-- Every unframed SFTP v3 body accepted by `decodeSftpBody` equals `encodeSftpBody pkt`. -/
 public theorem decodeSftpBody_canonical {b : List UInt8} {pkt : SftpPacket}
     (h : decodeSftpBody b = some pkt) : b = encodeSftpBody pkt := by
@@ -1372,244 +1632,30 @@ public theorem decodeSftpBody_canonical {b : List UInt8} {pkt : SftpPacket}
   | cons pktType rest =>
     simp only [decodeSftpBody] at h
     split at h
-    · -- 1: init
-      rw [Option.map_eq_some_iff] at h
-      rcases h with ⟨⟨ver, exts⟩, ht, rfl⟩
-      have htp : pktType = fxpInit := by
-        apply UInt8.toNat_inj.mp; simpa [fxpInit] using ‹pktType.toNat = 1›
-      rw [htp, takeInitOrVer_canonical ht]; simp [encodeSftpBody]
-    · -- 2: version
-      rw [Option.map_eq_some_iff] at h
-      rcases h with ⟨⟨ver, exts⟩, ht, rfl⟩
-      have htp : pktType = fxpVersion := by
-        apply UInt8.toNat_inj.mp; simpa [fxpVersion] using ‹pktType.toNat = 2›
-      rw [htp, takeInitOrVer_canonical ht]; simp [encodeSftpBody]
-    · -- 3: openFile
-      have hcan : Parser.Canonical (do
-          let id ← u32BE
-          let fn ← takeChecked maxPathLen validPathB
-          let fl ← u32BE
-          mapP (SftpPacket.openFile id fn fl) takeAttrs)
-          (fun | .openFile id fn fl a =>
-                fmtBE 4 id.toNat ++ encodeSshBytes fn ++ fmtBE 4 fl.toNat ++ encodeAttrs a
-               | _ => []) := by
-        intro bs v t hb
-        simp only [parser_bind] at hb
-        rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
-        rcases bindP_eq_some.mp hb with ⟨fn, r2, h2, hb⟩
-        rcases bindP_eq_some.mp hb with ⟨fl, r3, h3, hb⟩
-        rcases mapP_eq_some.mp hb with ⟨a, h4, rfl⟩
-        rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 fn r2 h2,
-            canonical_u32BE r2 fl r3 h3, canonical_takeAttrs r3 a t h4]
-        simp [List.append_assoc]
-      have htp : pktType = fxpOpen := by
-        apply UInt8.toNat_inj.mp; simpa [fxpOpen] using ‹pktType.toNat = 3›
-      rw [htp, canonical_within hcan h]
-      cases pkt with
-      | openFile id fn fl a => simp [encodeSftpBody, List.append_assoc]
-      | _ =>
-        simp only [within_some, parser_bind] at h
-        rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-        rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-        rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-        rcases mapP_eq_some.mp h with ⟨_, _, hc⟩
-        cases hc
-    · -- 4: close
-      rw [Option.map_eq_some_iff] at h
-      rcases h with ⟨⟨id, hd⟩, ht, rfl⟩
-      have htp : pktType = fxpClose := by
-        apply UInt8.toNat_inj.mp; simpa [fxpClose] using ‹pktType.toNat = 4›
-      rw [htp, takeIdBytes_canonical ht]; simp [encodeSftpBody]
-    · -- 5: read
-      have hcan : Parser.Canonical (do
-          let id ← u32BE
-          let hd ← takeChecked maxHandleLen nonEmptyB
-          let off ← u64BE
-          let len ← u32BE
-          guardP (decide (len.toNat ≤ maxIoLen))
-          pure (SftpPacket.read id hd off len))
-          (fun | .read id hd off len =>
-                fmtBE 4 id.toNat ++ encodeSshBytes hd ++ fmtBE 8 off.toNat ++ fmtBE 4 len.toNat
-               | _ => []) := by
-        intro bs v t hb
-        simp only [parser_bind, parser_pure] at hb
-        rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb1⟩
-        rcases bindP_eq_some.mp hb1 with ⟨hd, r2, h2, hb2⟩
-        rcases bindP_eq_some.mp hb2 with ⟨off, r3, h3, hb3⟩
-        rcases bindP_eq_some.mp hb3 with ⟨len, r4, h4, hb4⟩
-        rcases bindP_eq_some.mp hb4 with ⟨_, r4', hg, hb5⟩
-        rcases guardP_eq_some.mp hg with ⟨_, _, hr4'⟩
-        subst hr4'
-        rcases pureP_eq_some.mp hb5 with ⟨rfl, rfl⟩
-        rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 hd r2 h2,
-            canonical_u64BE r2 off r3 h3, canonical_u32BE r3 len r4' h4]
-        simp [List.append_assoc]
-      have htp : pktType = fxpRead := by
-        apply UInt8.toNat_inj.mp; simpa [fxpRead] using ‹pktType.toNat = 5›
-      rw [htp, canonical_within hcan h]
-      cases pkt with
-      | read id hd off len => simp [encodeSftpBody, List.append_assoc]
-      | _ =>
-        simp only [within_some, parser_bind, parser_pure] at h
-        rcases bindP_eq_some.mp h with ⟨_, _, _, s1⟩
-        rcases bindP_eq_some.mp s1 with ⟨_, _, _, s2⟩
-        rcases bindP_eq_some.mp s2 with ⟨_, _, _, s3⟩
-        rcases bindP_eq_some.mp s3 with ⟨_, _, _, s4⟩
-        rcases bindP_eq_some.mp s4 with ⟨_, _, _, s5⟩
-        rcases pureP_eq_some.mp s5 with ⟨hc, _⟩
-        cases hc
-    · -- 6: write
-      have hcan : Parser.Canonical (do
-          let id ← u32BE
-          let hd ← takeChecked maxHandleLen nonEmptyB
-          let off ← u64BE
-          mapP (SftpPacket.write id hd off) (lengthPrefixed maxIoLen))
-          (fun | .write id hd off data =>
-                fmtBE 4 id.toNat ++ encodeSshBytes hd ++ fmtBE 8 off.toNat ++ encodeSshBytes data
-               | _ => []) := by
-        intro bs v t hb
-        simp only [parser_bind] at hb
-        rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
-        rcases bindP_eq_some.mp hb with ⟨hd, r2, h2, hb⟩
-        rcases bindP_eq_some.mp hb with ⟨off, r3, h3, hb⟩
-        rcases mapP_eq_some.mp hb with ⟨data, h4, rfl⟩
-        rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 hd r2 h2,
-            canonical_u64BE r2 off r3 h3, canonical_lengthPrefixed maxIoLen r3 data t h4]
-        simp [encodeSshBytes, List.append_assoc]
-      have htp : pktType = fxpWrite := by
-        apply UInt8.toNat_inj.mp; simpa [fxpWrite] using ‹pktType.toNat = 6›
-      rw [htp, canonical_within hcan h]
-      cases pkt with
-      | write id hd off data => simp [encodeSftpBody, List.append_assoc]
-      | _ =>
-        simp only [within_some, parser_bind] at h
-        rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-        rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-        rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-        rcases mapP_eq_some.mp h with ⟨_, _, hc⟩
-        cases hc
-    · -- 8: fstat
-      rw [Option.map_eq_some_iff] at h
-      rcases h with ⟨⟨id, hd⟩, ht, rfl⟩
-      have htp : pktType = fxpFstat := by
-        apply UInt8.toNat_inj.mp; simpa [fxpFstat] using ‹pktType.toNat = 8›
-      rw [htp, takeIdBytes_canonical ht]; simp [encodeSftpBody]
-    · -- 11: opendir
-      rw [Option.map_eq_some_iff] at h
-      rcases h with ⟨⟨id, path⟩, ht, rfl⟩
-      have htp : pktType = fxpOpendir := by
-        apply UInt8.toNat_inj.mp; simpa [fxpOpendir] using ‹pktType.toNat = 11›
-      rw [htp, takeIdBytes_canonical ht]; simp [encodeSftpBody]
-    · -- 12: readdir
-      rw [Option.map_eq_some_iff] at h
-      rcases h with ⟨⟨id, hd⟩, ht, rfl⟩
-      have htp : pktType = fxpReaddir := by
-        apply UInt8.toNat_inj.mp; simpa [fxpReaddir] using ‹pktType.toNat = 12›
-      rw [htp, takeIdBytes_canonical ht]; simp [encodeSftpBody]
-    · -- 16: realpath
-      rw [Option.map_eq_some_iff] at h
-      rcases h with ⟨⟨id, path⟩, ht, rfl⟩
-      have htp : pktType = fxpRealpath := by
-        apply UInt8.toNat_inj.mp; simpa [fxpRealpath] using ‹pktType.toNat = 16›
-      rw [htp, takeIdBytes_canonical ht]; simp [encodeSftpBody]
-    · -- 101: status
-      have hcan : Parser.Canonical (do
-          let id ← u32BE
-          let code ← u32BE
-          let msg ← lengthPrefixed maxChanTextLen
-          mapP (SftpPacket.status id code msg) (lengthPrefixed maxChanTextLen))
-          (fun | .status id code msg lang =>
-                fmtBE 4 id.toNat ++ fmtBE 4 code.toNat ++ encodeSshBytes msg ++ encodeSshBytes lang
-               | _ => []) := by
-        intro bs v t hb
-        simp only [parser_bind] at hb
-        rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
-        rcases bindP_eq_some.mp hb with ⟨code, r2, h2, hb⟩
-        rcases bindP_eq_some.mp hb with ⟨msg, r3, h3, hb⟩
-        rcases mapP_eq_some.mp hb with ⟨lang, h4, rfl⟩
-        rw [canonical_u32BE bs id r1 h1, canonical_u32BE r1 code r2 h2,
-            canonical_lengthPrefixed maxChanTextLen r2 msg r3 h3,
-            canonical_lengthPrefixed maxChanTextLen r3 lang t h4]
-        simp [encodeSshBytes, List.append_assoc]
-      have htp : pktType = fxpStatus := by
-        apply UInt8.toNat_inj.mp; simpa [fxpStatus] using ‹pktType.toNat = 101›
-      rw [htp, canonical_within hcan h]
-      cases pkt with
-      | status id code msg lang => simp [encodeSftpBody, List.append_assoc]
-      | _ =>
-        simp only [within_some, parser_bind] at h
-        rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-        rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-        rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-        rcases mapP_eq_some.mp h with ⟨_, _, hc⟩
-        cases hc
-    · -- 102: handle
-      rw [Option.map_eq_some_iff] at h
-      rcases h with ⟨⟨id, hd⟩, ht, rfl⟩
-      have htp : pktType = fxpHandle := by
-        apply UInt8.toNat_inj.mp; simpa [fxpHandle] using ‹pktType.toNat = 102›
-      rw [htp, takeIdBytes_canonical ht]; simp [encodeSftpBody]
-    · -- 103: data
-      rw [Option.map_eq_some_iff] at h
-      rcases h with ⟨⟨id, pay⟩, ht, rfl⟩
-      have htp : pktType = fxpData := by
-        apply UInt8.toNat_inj.mp; simpa [fxpData] using ‹pktType.toNat = 103›
-      rw [htp, takeIdBytes_canonical ht]; simp [encodeSftpBody]
-    · -- 104: name
-      have hcan : Parser.Canonical (do
-          let id ← u32BE
-          let cnt ← be4
-          guardP (decide (cnt ≤ maxNameCount))
-          mapP (SftpPacket.name id) (takeEntries cnt))
-          (fun | .name id es =>
-                fmtBE 4 id.toNat ++ fmtBE 4 es.length ++ encodeEntries es
-               | _ => []) := by
-        intro bs v t hb
-        simp only [parser_bind] at hb
-        rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb1⟩
-        rcases bindP_eq_some.mp hb1 with ⟨cnt, r2, h2, hb2⟩
-        rcases bindP_eq_some.mp hb2 with ⟨_, r2', hg, hb3⟩
-        rcases guardP_eq_some.mp hg with ⟨_, _, hr2'⟩
-        subst hr2'
-        rcases mapP_eq_some.mp hb3 with ⟨es, h3, rfl⟩
-        have hlen : es.length = cnt := (takeEntries_wf h3).1
-        rw [canonical_u32BE bs id r1 h1, canonical_be4 r1 cnt r2' h2, ← hlen,
-            canonical_takeEntries cnt r2' es t h3]
-        simp [List.append_assoc]
-      have htp : pktType = fxpName := by
-        apply UInt8.toNat_inj.mp; simpa [fxpName] using ‹pktType.toNat = 104›
-      rw [htp, canonical_within hcan h]
-      cases pkt with
-      | name id es => simp [encodeSftpBody, List.append_assoc]
-      | _ =>
-        simp only [within_some, parser_bind] at h
-        rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-        rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-        rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-        rcases mapP_eq_some.mp h with ⟨_, _, hc⟩
-        cases hc
-    · -- 105: attrs
-      have hcan : Parser.Canonical (do
-          let id ← u32BE
-          mapP (SftpPacket.attrs id) takeAttrs)
-          (fun | .attrs id a => fmtBE 4 id.toNat ++ encodeAttrs a
-               | _ => []) := by
-        intro bs v t hb
-        simp only [parser_bind] at hb
-        rcases bindP_eq_some.mp hb with ⟨id, r1, h1, hb⟩
-        rcases mapP_eq_some.mp hb with ⟨a, h2, rfl⟩
-        rw [canonical_u32BE bs id r1 h1, canonical_takeAttrs r1 a t h2]
-        simp
-      have htp : pktType = fxpAttrs := by
-        apply UInt8.toNat_inj.mp; simpa [fxpAttrs] using ‹pktType.toNat = 105›
-      rw [htp, canonical_within hcan h]
-      cases pkt with
-      | attrs id a => simp [encodeSftpBody]
-      | _ =>
-        simp only [within_some, parser_bind] at h
-        rcases bindP_eq_some.mp h with ⟨_, _, _, h⟩
-        rcases mapP_eq_some.mp h with ⟨_, _, hc⟩
-        cases hc
+    · exact decodeSftpBody_initOrVer_canonical (by simpa [fxpInit] using ‹pktType.toNat = 1›)
+        (fun _ _ => rfl) h
+    · exact decodeSftpBody_initOrVer_canonical (by simpa [fxpVersion] using ‹pktType.toNat = 2›)
+        (fun _ _ => rfl) h
+    · exact decodeSftpBody_openFile_canonical (by simpa [fxpOpen] using ‹pktType.toNat = 3›) h
+    · exact decodeSftpBody_idBytes_canonical (by simpa [fxpClose] using ‹pktType.toNat = 4›)
+        (fun _ _ => rfl) h
+    · exact decodeSftpBody_read_canonical (by simpa [fxpRead] using ‹pktType.toNat = 5›) h
+    · exact decodeSftpBody_write_canonical (by simpa [fxpWrite] using ‹pktType.toNat = 6›) h
+    · exact decodeSftpBody_idBytes_canonical (by simpa [fxpFstat] using ‹pktType.toNat = 8›)
+        (fun _ _ => rfl) h
+    · exact decodeSftpBody_idBytes_canonical (by simpa [fxpOpendir] using ‹pktType.toNat = 11›)
+        (fun _ _ => rfl) h
+    · exact decodeSftpBody_idBytes_canonical (by simpa [fxpReaddir] using ‹pktType.toNat = 12›)
+        (fun _ _ => rfl) h
+    · exact decodeSftpBody_idBytes_canonical (by simpa [fxpRealpath] using ‹pktType.toNat = 16›)
+        (fun _ _ => rfl) h
+    · exact decodeSftpBody_status_canonical (by simpa [fxpStatus] using ‹pktType.toNat = 101›) h
+    · exact decodeSftpBody_idBytes_canonical (by simpa [fxpHandle] using ‹pktType.toNat = 102›)
+        (fun _ _ => rfl) h
+    · exact decodeSftpBody_idBytes_canonical (by simpa [fxpData] using ‹pktType.toNat = 103›)
+        (fun _ _ => rfl) h
+    · exact decodeSftpBody_name_canonical (by simpa [fxpName] using ‹pktType.toNat = 104›) h
+    · exact decodeSftpBody_attrs_canonical (by simpa [fxpAttrs] using ‹pktType.toNat = 105›) h
     · simp at h
 
 /-- Every framed SFTP v3 packet accepted by `decodeSftp` equals `encodeSftp pkt`. -/
