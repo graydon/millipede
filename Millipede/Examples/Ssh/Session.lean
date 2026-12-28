@@ -437,6 +437,14 @@ public inductive SshEvent where
   | other (e : Event)
   deriving @[expose] DecidableEq
 
+/-- Linux `read` system call number (`0`). -/
+public abbrev sysRead : Nat :=
+  0
+
+/-- Linux `write` system call number (`1`). -/
+public abbrev sysWrite : Nat :=
+  1
+
 /-- Project a raw extern `Event` into a domain-level `SshEvent`. -/
 @[expose]
 public def SshEvent.ofEvent (e : Event) : SshEvent :=
@@ -448,8 +456,10 @@ public def SshEvent.ofEvent (e : Event) : SshEvent :=
     else if modeFlags % 4 = 1 then .writeOnly
     else .readWrite
   match e.call.name with
-  | .syscall 1 => .netSend (SshWireMsg.decode e.call.bytesIn)
-  | .syscall 0 => .netRecv (SshWireMsg.decode e.answer.bytesOut)
+  | .syscall n =>
+    if n == sysWrite then .netSend (SshWireMsg.decode e.call.bytesIn)
+    else if n == sysRead then .netRecv (SshWireMsg.decode e.answer.bytesOut)
+    else .other e
   | .cfn "mp_send" => .netSend (SshWireMsg.decode e.call.bytesIn)
   | .cfn "mp_recvfrom" => .netRecv (SshWireMsg.decode e.answer.bytesOut)
   | .cfn "mp_open_beneath" =>
@@ -518,59 +528,71 @@ public def sshGlobalFullStep (phase : SshFullPhase) (m : Msg SessionMsg) : Optio
   | .init =>
     if m.dir = .toClient ∧ m.payload = .banner then some .bannerExchanged else none
   | .bannerExchanged =>
-    if m.dir = .toServer ∧ m.payload = .packet 20 then some .kexInit else none
+    if m.dir = .toServer ∧ m.payload = .packet KexAuth.msgKexInit then some .kexInit else none
   | .kexInit =>
     match m.dir, m.payload with
-    | .toServer, .packet k => if 30 ≤ k.toNat ∧ k.toNat ≤ 49 then some .kexWaitReply else none
+    | .toServer, .packet k =>
+      if msgKexMin.toNat ≤ k.toNat ∧ k.toNat ≤ msgKexMax.toNat then some .kexWaitReply else none
     | _, _ => none
   | .kexWaitReply =>
-    if m.dir = .toClient ∧ m.payload = .packet 31 then some .kexDone else none
+    if m.dir = .toClient ∧ m.payload = .packet KexAuth.msgKexHybridReply then some .kexDone else none
   | .kexDone =>
-    if m.dir = .toServer ∧ m.payload = .packet 21 then some .newKeys else none
+    if m.dir = .toServer ∧ m.payload = .packet Ssh.msgNewKeys then some .newKeys else none
   | .newKeys =>
-    if m.dir = .toServer ∧ m.payload = .packet 5 then some .serviceWaitAccept else none
+    if m.dir = .toServer ∧ m.payload = .packet msgServiceRequest then some .serviceWaitAccept
+    else none
   | .serviceWaitAccept =>
-    if m.dir = .toClient ∧ m.payload = .packet 6 then some .userAuth else none
+    if m.dir = .toClient ∧ m.payload = .packet msgServiceAccept then some .userAuth else none
   | .userAuth =>
-    if m.dir = .toServer ∧ m.payload = .packet 50 then some .userAuthWaitReply else none
+    if m.dir = .toServer ∧ m.payload = .packet msgUserAuthReq then some .userAuthWaitReply else none
   | .userAuthWaitReply =>
-    if m.dir = .toClient ∧ m.payload = .packet 51 then some .userAuth
-    else if m.dir = .toClient ∧ m.payload = .packet 52 then some .authenticated
+    if m.dir = .toClient ∧ m.payload = .packet msgUserAuthFailure then some .userAuth
+    else if m.dir = .toClient ∧ m.payload = .packet msgUserAuthSuccess then some .authenticated
     else none
   | .authenticated =>
-    if m.dir = .toServer ∧ m.payload = .packet 90 then some .channelWaitConfirm else none
+    if m.dir = .toServer ∧ m.payload = .packet sshMsgChannelOpen then some .channelWaitConfirm
+    else none
   | .channelWaitConfirm =>
-    if m.dir = .toClient ∧ m.payload = .packet 91 then some .channelOpen else none
+    if m.dir = .toClient ∧ m.payload = .packet sshMsgChannelOpenConfirm then some .channelOpen
+    else none
   | .channelOpen =>
-    if m.dir = .toServer ∧ m.payload = .packet 98 then some .channelWaitSuccess else none
+    if m.dir = .toServer ∧ m.payload = .packet Sftp.sshMsgChannelRequest then some .channelWaitSuccess
+    else none
   | .channelWaitSuccess =>
-    if m.dir = .toClient ∧ m.payload = .packet 99 then some .sftpReady else none
+    if m.dir = .toClient ∧ m.payload = .packet sshMsgChannelSuccess then some .sftpReady else none
   | .sftpReady =>
-    if m.dir = .toServer ∧ m.payload = .sftp 1 then some .sftpWaitVersion else none
+    if m.dir = .toServer ∧ m.payload = .sftp fxpInit then some .sftpWaitVersion else none
   | .sftpWaitVersion =>
-    if m.dir = .toClient ∧ m.payload = .sftp 2 then some .sftpOpen else none
+    if m.dir = .toClient ∧ m.payload = .sftp fxpVersion then some .sftpOpen else none
   | .sftpOpen =>
-    if m.dir = .toServer ∧ (m.payload = .sftp 3 ∨ m.payload = .sftp 11) then some .sftpWaitHandle
-    else if m.dir = .toServer ∧ m.payload = .sftp 5 then some .sftpWaitData
-    else if m.dir = .toServer ∧ m.payload = .sftp 8 then some .sftpWaitAttrs
-    else if m.dir = .toServer ∧ (m.payload = .sftp 12 ∨ m.payload = .sftp 16) then some .sftpWaitName
-    else if m.dir = .toServer ∧ (m.payload = .sftp 4 ∨ m.payload = .sftp 6) then some .sftpWaitStatus
-    else if m.dir = .toServer ∧ m.payload = .packet 97 then some .closed
+    if m.dir = .toServer ∧ (m.payload = .sftp fxpOpen ∨ m.payload = .sftp fxpOpendir) then
+      some .sftpWaitHandle
+    else if m.dir = .toServer ∧ m.payload = .sftp fxpRead then some .sftpWaitData
+    else if m.dir = .toServer ∧ m.payload = .sftp fxpFstat then some .sftpWaitAttrs
+    else if m.dir = .toServer ∧ (m.payload = .sftp fxpReaddir ∨ m.payload = .sftp fxpRealpath) then
+      some .sftpWaitName
+    else if m.dir = .toServer ∧ (m.payload = .sftp fxpClose ∨ m.payload = .sftp fxpWrite) then
+      some .sftpWaitStatus
+    else if m.dir = .toServer ∧ m.payload = .packet sshMsgChannelClose then some .closed
     else none
   | .sftpWaitHandle =>
-    if m.dir = .toClient ∧ (m.payload = .sftp 102 ∨ m.payload = .sftp 101) then some .sftpOpen
+    if m.dir = .toClient ∧ (m.payload = .sftp fxpHandle ∨ m.payload = .sftp fxpStatus) then
+      some .sftpOpen
     else none
   | .sftpWaitData =>
-    if m.dir = .toClient ∧ (m.payload = .sftp 103 ∨ m.payload = .sftp 101) then some .sftpOpen
+    if m.dir = .toClient ∧ (m.payload = .sftp fxpData ∨ m.payload = .sftp fxpStatus) then
+      some .sftpOpen
     else none
   | .sftpWaitAttrs =>
-    if m.dir = .toClient ∧ (m.payload = .sftp 105 ∨ m.payload = .sftp 101) then some .sftpOpen
+    if m.dir = .toClient ∧ (m.payload = .sftp fxpAttrs ∨ m.payload = .sftp fxpStatus) then
+      some .sftpOpen
     else none
   | .sftpWaitName =>
-    if m.dir = .toClient ∧ (m.payload = .sftp 104 ∨ m.payload = .sftp 101) then some .sftpOpen
+    if m.dir = .toClient ∧ (m.payload = .sftp fxpName ∨ m.payload = .sftp fxpStatus) then
+      some .sftpOpen
     else none
   | .sftpWaitStatus =>
-    if m.dir = .toClient ∧ m.payload = .sftp 101 then some .sftpOpen
+    if m.dir = .toClient ∧ m.payload = .sftp fxpStatus then some .sftpOpen
     else none
   | .closed => none
 

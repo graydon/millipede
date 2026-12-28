@@ -206,6 +206,10 @@ public inductive StdioEvent where
   | exit (status : UInt64)
   deriving @[expose] DecidableEq, Repr
 
+/-- Linux `exit` system call number (`60`). -/
+public abbrev sysExitNr : Nat :=
+  60
+
 /-- Project a raw extern `Event` into `StdioEvent` when it is `mp_getbyte`, `mp_putbyte`,
 `mp_flush`, or `syscall 60` (`exit`). -/
 @[expose]
@@ -229,7 +233,7 @@ public def StdioEvent.ofEvent (e : Event) : Option StdioEvent :=
   | .cfn "mp_putbyte" =>
     (decodeU64Pair e.call.args).map fun (fd, b) => .writeByte fd b.toUInt8
   | .cfn "mp_flush" => (decodeU64 e.call.args).map .flush
-  | .syscall 60 => (decodeU64 e.call.args).map .exit
+  | .syscall n => if n == sysExitNr then (decodeU64 e.call.args).map .exit else none
   | _ => none
 
 /-- The byte read by a single `Event`, if `StdioEvent.ofEvent` projects it to `readByte _ (some b)`. -/
@@ -315,7 +319,7 @@ public theorem StdioEvent.ofEvent_flush {e : Event} {fd : UInt64}
 /-- An `exit` (`syscall 60`) event with a 1-word or 2-word `status` projects to
 `StdioEvent.exit`. -/
 public theorem StdioEvent.ofEvent_exit {e : Event} {status : UInt64}
-    (hname : e.call.name = .syscall 60)
+    (hname : e.call.name = .syscall sysExitNr)
     (hargs : e.call.args = [status.toNat] ∨ e.call.args = [status.toNat, 0]) :
     StdioEvent.ofEvent e = some (.exit status) := by
   rcases hargs with h | h <;>
@@ -324,14 +328,14 @@ public theorem StdioEvent.ofEvent_exit {e : Event} {status : UInt64}
 /-- No event of `trace` calls the exit syscall. -/
 @[expose]
 public def NoExit (trace : List Event) : Prop :=
-  Trace.Always (fun e => e.call.name ≠ .syscall 60) trace
+  Trace.Always (fun e => e.call.name ≠ .syscall sysExitNr) trace
 
 @[simp]
 public theorem noExit_nil : NoExit [] := by simp [NoExit]
 
 @[simp]
 public theorem noExit_cons {e : Event} {t : List Event} :
-    NoExit (e :: t) ↔ e.call.name ≠ .syscall 60 ∧ NoExit t := by simp [NoExit]
+    NoExit (e :: t) ↔ e.call.name ≠ .syscall sysExitNr ∧ NoExit t := by simp [NoExit]
 
 @[simp]
 public theorem noExit_append {a b : List Event} : NoExit (a ++ b) ↔ NoExit a ∧ NoExit b := by
@@ -395,12 +399,13 @@ public theorem pureEvents_flush {e : Event} (hname : e.call.name = .cfn "mp_flus
 `StdioEvent.inputBytes`. -/
 @[expose]
 public def ExitEvents (events : List Event) (w r : List UInt8) : Prop :=
-  (∀ before e after, events = before ++ e :: after → e.call.name = .syscall 60 → after = []) ∧
-  Trace.Eventually (Trace.Calls (.syscall 60)) events ∧
+  (∀ before e after, events = before ++ e :: after → e.call.name = .syscall sysExitNr →
+    after = []) ∧
+  Trace.Eventually (Trace.Calls (.syscall sysExitNr)) events ∧
   StdioEvent.outputBytes events = w ∧ StdioEvent.inputBytes events = r
 
 public theorem exitEvents_finish {e₁ e₂ : Event}
-    (h₁ : e₁.call.name = .cfn "mp_flush") (h₂ : e₂.call.name = .syscall 60) :
+    (h₁ : e₁.call.name = .cfn "mp_flush") (h₂ : e₂.call.name = .syscall sysExitNr) :
     ExitEvents [e₁, e₂] [] [] := by
   refine ⟨?_, ⟨e₂, by simp, h₂⟩, ?_, ?_⟩
   · intro before e after h heq
@@ -434,8 +439,9 @@ public theorem exitEvents_append_left {a b : List Event} {w₁ w₂ r₁ r₂ : 
 /-- `events` ends with an `exit status` syscall, writes `w`, and reads `r`. -/
 @[expose]
 public def ExitEventsStatus (status : UInt64) (events : List Event) (w r : List UInt8) : Prop :=
-  (∀ before e after, events = before ++ e :: after → e.call.name = .syscall 60 → after = []) ∧
-  (∃ e ∈ events, e.call.name = .syscall 60 ∧ StdioEvent.ofEvent e = some (.exit status)) ∧
+  (∀ before e after, events = before ++ e :: after → e.call.name = .syscall sysExitNr →
+    after = []) ∧
+  (∃ e ∈ events, e.call.name = .syscall sysExitNr ∧ StdioEvent.ofEvent e = some (.exit status)) ∧
   StdioEvent.outputBytes events = w ∧ StdioEvent.inputBytes events = r
 
 public theorem exitEvents_of_status {status : UInt64} {events : List Event} {w r : List UInt8}
@@ -444,7 +450,7 @@ public theorem exitEvents_of_status {status : UInt64} {events : List Event} {w r
 
 public theorem exitEventsStatus_finish {status : UInt64} {e₁ e₂ : Event}
     (h₁ : e₁.call.name = .cfn "mp_flush")
-    (h₂ : e₂.call.name = .syscall 60)
+    (h₂ : e₂.call.name = .syscall sysExitNr)
     (ha₂ : e₂.call.args = [status.toNat] ∨ e₂.call.args = [status.toNat, 0]) :
     ExitEventsStatus status [e₁, e₂] [] [] := by
   have he₂ := StdioEvent.ofEvent_exit h₂ ha₂
@@ -640,18 +646,18 @@ public theorem exit_triple_status {sig : Core.Sig} (ctx : Core.Ctx)
     (hpar : sig.params = [.scalar .u64])
     (hres : sig.result = .scalar .u64) (status : UInt64) (w : World) :
     Std.WP.Triple
-      (Effect.call ctx (Core.Callee.syscall 60) sig [Data.toVal status] w
+      (Effect.call ctx (Core.Callee.syscall sysExitNr) sig [Data.toVal status] w
         fun x : UInt64 => (Data.toVal x, ([] : List Core.Val)))
       (status.toNat < 256)
-      (fun v => ∃ e, v.2 = w ++ [e] ∧ e.call.name = .syscall 60 ∧
+      (fun v => ∃ e, v.2 = w ++ [e] ∧ e.call.name = .syscall sysExitNr ∧
         (e.call.args = [status.toNat] ∨ e.call.args = [status.toNat, 0]))
       Lean.Order.bot := by
   apply Triple.intro
   intro hb
-  have hbase := @Effect.extern_triple UInt64 ctx (.syscall 60) sig
+  have hbase := @Effect.extern_triple UInt64 ctx (.syscall sysExitNr) sig
     [Data.toVal status] w (fun x : UInt64 => (Data.toVal x, []))
-    (.syscall 60) (fun _ _ => rfl)
-  have hpre : ∃ r, ctx.callExtern (.syscall 60) sig [Data.toVal status] w = some r ∧
+    (.syscall sysExitNr) (fun _ _ => rfl)
+  have hpre : ∃ r, ctx.callExtern (.syscall sysExitNr) sig [Data.toVal status] w = some r ∧
       ∃ x : UInt64, (Data.toVal x, ([] : List Core.Val)) = (r.result, r.finals) := by
     rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
     · simp (disch := first | omega | decide) [Core.Ctx.callExtern, Core.Sig.syscallForm,

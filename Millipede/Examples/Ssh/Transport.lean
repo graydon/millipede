@@ -163,6 +163,18 @@ public theorem decodeString_encodeString {s more : List UInt8} (hs : s.length �
 
 /-! ## Version banner specification (`bannerSpec`) -/
 
+/-- ASCII line feed (`'\n'`, `0x0a`). -/
+public abbrev lfByte : UInt8 :=
+  0x0a
+
+/-- ASCII carriage return (`'\r'`, `0x0d`). -/
+public abbrev crByte : UInt8 :=
+  0x0d
+
+/-- ASCII space (`' '`, `0x20`). -/
+public abbrev spaceByte : UInt8 :=
+  0x20
+
 /-- The 8-byte `"SSH-2.0-"` prefix. -/
 @[expose]
 public def ssh20Prefix : List UInt8 :=
@@ -184,7 +196,7 @@ public def bannerBodyBytes (b : BannerSpec) : List UInt8 :=
   b.software ++
     match b.comments with
     | none => []
-    | some cs => [0x20] ++ cs
+    | some cs => [spaceByte] ++ cs
 
 /-- Well-formedness of an SSH-2.0 banner formatted with `\r\n` within 255 bytes. -/
 @[expose]
@@ -200,13 +212,13 @@ public def BannerSpec.Wf (b : BannerSpec) : Prop :=
 /-- Encode an SSH-2.0 banner with `"SSH-2.0-"` prefix and `\r\n` terminator. -/
 @[expose]
 public def encodeBannerSpec (b : BannerSpec) : List UInt8 :=
-  ssh20Prefix ++ bannerBodyBytes b ++ [0x0d, 0x0a]
+  ssh20Prefix ++ bannerBodyBytes b ++ [crByte, lfByte]
 
 /-- Specification of RFC 4253 §4.2 banner body validation after `"SSH-2.0-"`. -/
 @[expose]
 public def bannerBodySpec (body : List UInt8) : Option BannerSpec :=
   if body.length ≤ bannerLineBodyMax then
-    match Parser.splitByte 0x20 body with
+    match Parser.splitByte spaceByte body with
     | some (soft, comm) =>
       if
           soft ≠ [] ∧
@@ -314,10 +326,10 @@ public def bannerP : Parser.Parser BannerSpec := fun bs =>
   match Parser.tag ssh20Prefix bs with
   | none => none
   | some ((), afterPrefix) =>
-    match Parser.splitByte 0x0a afterPrefix with
+    match Parser.splitByte lfByte afterPrefix with
     | none => none
     | some (beforeLf, tail) =>
-      if 1 ≤ beforeLf.length ∧ beforeLf[beforeLf.length - 1]? = some 0x0d then
+      if 1 ≤ beforeLf.length ∧ beforeLf[beforeLf.length - 1]? = some crByte then
         let body := beforeLf.take (beforeLf.length - 1)
         match bannerBodySpec body with
         | some b => some (b, tail)
@@ -328,13 +340,13 @@ private theorem bannerBodySpec_canonical {body : List UInt8} {b : BannerSpec}
     (h : bannerBodySpec body = some b) : body = bannerBodyBytes b := by
   unfold bannerBodySpec at h
   split at h
-  · cases hs : Parser.splitByte 0x20 body with
+  · cases hs : Parser.splitByte spaceByte body with
     | some sc =>
       rcases sc with ⟨soft, comm⟩
       simp only [hs] at h
       split at h
       · cases h
-        have hcan := Parser.canonical_splitByte 0x20 body soft comm hs
+        have hcan := Parser.canonical_splitByte spaceByte body soft comm hs
         simpa [bannerBodyBytes, List.append_assoc] using hcan
       · contradiction
     | none =>
@@ -346,13 +358,13 @@ private theorem bannerBodySpec_canonical {body : List UInt8} {b : BannerSpec}
   · contradiction
 
 private theorem bannerBodyBytes_no_lf {b : BannerSpec} (hw : b.Wf) :
-    (bannerBodyBytes b).all (· != 0x0a) = true := by
-  have hcheck : ∀ {l : List UInt8}, (∀ x ∈ l, 0x20 ≤ x.toNat) → l.all (· != 0x0a) = true := by
+    (bannerBodyBytes b).all (· != lfByte) = true := by
+  have hcheck : ∀ {l : List UInt8}, (∀ x ∈ l, 0x20 ≤ x.toNat) → l.all (· != lfByte) = true := by
     intro l hl
     rw [List.all_eq_true]
     intro x hx
     have hx20 := hl x hx
-    exact bne_iff_ne.mpr fun heq => by subst heq; simp at hx20
+    exact bne_iff_ne.mpr fun heq => by subst heq; simp [lfByte] at hx20
   rcases hw with ⟨_, hsoft, hcomm, _⟩
   rw [List.all_eq_true] at hsoft
   apply hcheck
@@ -382,7 +394,7 @@ public theorem canonical_bannerP : Parser.Canonical bannerP encodeBannerSpec := 
   | some p1 =>
     rcases p1 with ⟨⟨⟩, afterPrefix⟩
     simp only [htag] at h
-    cases hsp : Parser.splitByte 0x0a afterPrefix with
+    cases hsp : Parser.splitByte lfByte afterPrefix with
     | none => simp [hsp] at h
     | some p2 =>
       rcases p2 with ⟨beforeLf, tail'⟩
@@ -395,8 +407,8 @@ public theorem canonical_bannerP : Parser.Canonical bannerP encodeBannerSpec := 
           simp only [hbd, Option.some.injEq, Prod.mk.injEq] at h
           rcases h with ⟨rfl, rfl⟩
           have h1 := Parser.canonical_tag ssh20Prefix bs () afterPrefix htag
-          have h2 := Parser.canonical_splitByte 0x0a afterPrefix beforeLf tail' hsp
-          have hlast : beforeLf.take (beforeLf.length - 1) ++ [0x0d] = beforeLf := by
+          have h2 := Parser.canonical_splitByte lfByte afterPrefix beforeLf tail' hsp
+          have hlast : beforeLf.take (beforeLf.length - 1) ++ [crByte] = beforeLf := by
             apply List.ext_getElem
             · simp; omega
             · intro i hi1 _
@@ -422,21 +434,22 @@ public theorem bannerP_encodeBannerSpec {b : BannerSpec} (tail : List UInt8) (hw
     have := hw.2.2.2
     unfold bannerBodyMax bannerLineBodyMax at *
     omega
-  have hnolf : (bannerBodyBytes b ++ [0x0d]).all (· != 0x0a) = true := by
-    simp [List.all_append, bannerBodyBytes_no_lf hw]
+  have hnolf : (bannerBodyBytes b ++ [crByte]).all (· != lfByte) = true := by
+    simp [List.all_append, bannerBodyBytes_no_lf hw, lfByte, crByte]
   unfold bannerP
   simp only [encodeBannerSpec, List.append_assoc]
   rw [Parser.tag_append]
   dsimp only
-  rw [show [0x0d, 0x0a] ++ tail = [0x0d] ++ (0x0a :: tail) by rfl, ← List.append_assoc,
-    Parser.splitByte_append 0x0a (bannerBodyBytes b ++ [0x0d]) tail hnolf]
+  rw [show [crByte, lfByte] ++ tail = [crByte] ++ (lfByte :: tail) by rfl, ← List.append_assoc,
+    Parser.splitByte_append lfByte (bannerBodyBytes b ++ [crByte]) tail hnolf]
   dsimp only
-  have hlen : (bannerBodyBytes b ++ [0x0d]).length = (bannerBodyBytes b).length + 1 := by simp
-  have hcr : 1 ≤ (bannerBodyBytes b ++ [0x0d]).length ∧
-      (bannerBodyBytes b ++ [0x0d])[(bannerBodyBytes b ++ [0x0d]).length - 1]? = some 0x0d := by
+  have hlen : (bannerBodyBytes b ++ [crByte]).length = (bannerBodyBytes b).length + 1 := by simp
+  have hcr : 1 ≤ (bannerBodyBytes b ++ [crByte]).length ∧
+      (bannerBodyBytes b ++ [crByte])[(bannerBodyBytes b ++ [crByte]).length - 1]? =
+        some crByte := by
     simp [hlen]
   rw [ite_eq_left hcr]
-  have htake : (bannerBodyBytes b ++ [0x0d]).take ((bannerBodyBytes b ++ [0x0d]).length - 1) =
+  have htake : (bannerBodyBytes b ++ [crByte]).take ((bannerBodyBytes b ++ [crByte]).length - 1) =
       bannerBodyBytes b := by
     simp [hlen]
   rw [htake]
@@ -444,10 +457,10 @@ public theorem bannerP_encodeBannerSpec {b : BannerSpec} (tail : List UInt8) (hw
   rcases hw with ⟨hne, hsoft, hcomm, _⟩
   rw [bannerBodySpec, ite_eq_left hlenb]
   rcases b with ⟨soft, _ | cs⟩
-  · have htw := (takeWhile_ne_eq_len_iff 0x20 soft).mpr hno
-    simp only [bannerBodyBytes, List.append_nil, Parser.splitByte_none_of_takeWhile 0x20 soft htw,
+  · have htw := (takeWhile_ne_eq_len_iff spaceByte soft).mpr hno
+    simp only [bannerBodyBytes, List.append_nil, Parser.splitByte_none_of_takeWhile spaceByte soft htw,
       allSat_isSome_iff, hne, hsoft, ne_eq, not_false_eq_true, and_self, ↓reduceIte]
-  · simp only [bannerBodyBytes, List.singleton_append, Parser.splitByte_append 0x20 soft cs hno,
+  · simp only [bannerBodyBytes, List.singleton_append, Parser.splitByte_append spaceByte soft cs hno,
       allSat_isSome_iff, hsoft, ne_eq, true_and]
     simp_all
 
