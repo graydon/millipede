@@ -242,125 +242,37 @@ public theorem step_lockstep {width : Nat} {setting : Setting Nat width}
       (∀ r ∈ Backend.operandLocs op, r ∉ mask) →
         Operand.eval oldSt.vals op = Operand.eval newSt.vals op :=
     fun _ hsub => Backend.Operand.eval_agree fun x hx => hvals x (hsub x hx)
-  have evs :
-    ∀ ops,
-      (∀ r ∈ ops.flatMap Backend.operandLocs, r ∉ mask) →
-        Operand.evalList oldSt.vals ops = Operand.evalList newSt.vals ops :=
-    fun _ hsub => Backend.Operand.evalList_agree fun x hx => hvals x (hsub x hx)
-  let StepGoal (cfg' : Config Nat width) : Prop :=
-    (∀ out, cfg' = .returned out → step setting newCode newSt = some (.returned out)) ∧
-      (∀ s',
-        cfg' = .running s' →
-          (s'.pc = oldSt.pc + 1 ∧
-              ∃ n',
-                step setting newCode newSt = some (.running n') ∧
-                  n'.pc = newSt.pc + 1 ∧ Agree width mask s' n') ∨
-            (∃ t ∈ jumpTargetsInstr oi,
-              findLabel oldCode t = some s'.pc ∧
-                Agree width mask s' newSt ∧
-                ∀ npc,
-                  findLabel newCode (f t) = some npc →
-                    step setting newCode newSt = some (.running { newSt with pc := npc })))
-  have finish :
-    ∀ {vals₁ vals₂ : Nat → Word width} {mem₁ mem₂ world₁ world₂ cost₁ cost₂ calls₁ calls₂},
-      step setting newCode newSt =
-          some (.running ⟨newSt.pc + 1, vals₂, mem₂, world₂, cost₂, calls₂⟩) →
-        (∀ x, x ∉ mask → vals₁ x = vals₂ x) →
-        mem₁ = mem₂ →
-        world₁ = world₂ →
-        cost₁ = cost₂ →
-        calls₁ = calls₂ → StepGoal (.running ⟨oldSt.pc + 1, vals₁, mem₁, world₁, cost₁, calls₁⟩) :=
-    fun hns hv hm hw hc hcl =>
-    ⟨fun _ h => (by cases h), fun _ h => by
-      cases h; exact .inl ⟨rfl, _, hns, rfl, ⟨hv, hm, hw, hc, hcl⟩⟩⟩
-  have finishSet :
-    ∀ d (v : Word width),
-      step setting newCode newSt = some (newSt.next (setVal newSt.vals d v)) →
-        StepGoal (oldSt.next (setVal oldSt.vals d v)) :=
-    fun d v hns => finish hns (setVal_agree d v hvals) hmem hworld hcost hcalls
   have branch :
     ∀ (P : Prop) [Decidable P] {t : Nat},
       t ∈ jumpTargetsInstr oi →
         (if P then oldSt.jump oldCode t else some (oldSt.next oldSt.vals)) = some cfg →
         step setting newCode newSt =
           (if P then newSt.jump newCode (f t) else some (newSt.next newSt.vals)) →
-        StepGoal cfg := by
+        (∀ out, cfg = .returned out → step setting newCode newSt = some (.returned out)) ∧
+          (∀ s',
+            cfg = .running s' →
+              (s'.pc = oldSt.pc + 1 ∧
+                  ∃ n',
+                    step setting newCode newSt = some (.running n') ∧
+                      n'.pc = newSt.pc + 1 ∧ Agree width mask s' n') ∨
+                (∃ t ∈ jumpTargetsInstr oi,
+                  findLabel oldCode t = some s'.pc ∧
+                    Agree width mask s' newSt ∧
+                    ∀ npc,
+                      findLabel newCode (f t) = some npc →
+                        step setting newCode newSt = some (.running { newSt with pc := npc }))) := by
     intro P _ t ht ho hn; by_cases hP : P
     · simp only [hP, ↓reduceIte] at ho hn; obtain ⟨_, hfind, rfl⟩ := Option.map_eq_some_iff.mp ho
       refine ⟨fun _ h => (by cases h), fun _ h => ?_⟩
-      cases h;
+      cases h
       exact
         .inr
           ⟨_, ht, hfind, ⟨hvals, hmem, hworld, hcost, hcalls⟩, fun _ hfn => by
             rw [hn]; simp [State.jump, hfn]⟩
-    · simp only [hP, ↓reduceIte] at ho hn; cases ho; exact finish hn hvals hmem hworld hcost hcalls
+    · simp only [hP, ↓reduceIte] at ho hn; cases ho
+      exact ⟨fun _ h => (by cases h), fun _ h => by
+        cases h; exact .inl ⟨rfl, _, hn, rfl, ⟨hvals, hmem, hworld, hcost, hcalls⟩⟩⟩
   cases oi with
-  | mov d src =>
-    rw [Backend.step_mov setting hold] at hstep; cases hstep
-    exact finishSet d _ (by rw [Backend.step_mov setting hnew, ← ev src huses])
-  | bin d op lhs rhs =>
-    rw [Backend.step_bin setting hold] at hstep; cases hstep
-    simp only [Backend.usesOf, List.mem_append] at huses
-    exact finishSet d _ (by
-      rw [Backend.step_bin setting hnew, ← ev lhs fun _ h => huses _ (.inl h),
-        ← ev rhs fun _ h => huses _ (.inr h)])
-  | frameAddr d _ =>
-    rw [Backend.step_frameAddr setting hold] at hstep; cases hstep
-    exact finishSet d _ (Backend.step_frameAddr setting hnew)
-  | load d _ addr _ =>
-    rw [Backend.step_load setting hold] at hstep
-    obtain ⟨_, hload, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    exact finishSet d _ (by rw [Backend.step_load setting hnew, ← hmem, ← ev addr huses, hload]; rfl)
-  | store _ addr _ src =>
-    rw [Backend.step_store setting hold] at hstep
-    obtain ⟨_, hst, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    simp only [Backend.usesOf, List.mem_append] at huses
-    exact finish (by
-      rw [Backend.step_store setting hnew, ← hmem, ← ev addr fun _ h => huses _ (.inl h),
-        ← ev src fun _ h => huses _ (.inr h), hst]; simp) hvals rfl hworld hcost hcalls
-  | loadIdx d _ base idx _ _ =>
-    rw [Backend.step_loadIdx setting hold] at hstep
-    obtain ⟨_, hload, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    simp only [Backend.usesOf, List.mem_append] at huses
-    exact finishSet d _ (by
-      rw [Backend.step_loadIdx setting hnew, ← hmem, ← ev base fun _ h => huses _ (.inl h),
-        ← ev idx fun _ h => huses _ (.inr h), hload]; rfl)
-  | storeIdx _ base idx _ _ src =>
-    rw [Backend.step_storeIdx setting hold] at hstep
-    obtain ⟨_, hst, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    simp only [Backend.usesOf, List.mem_append] at huses
-    exact finish (by
-      rw [Backend.step_storeIdx setting hnew, ← hmem, ← ev base fun _ h => huses _ (.inl (.inl h)),
-        ← ev idx fun _ h => huses _ (.inl (.inr h)), ← ev src fun _ h => huses _ (.inr h), hst]
-      simp) hvals rfl hworld hcost hcalls
-  | call sym args dsts cCall =>
-    rw [Backend.step_call setting hold] at hstep
-    simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hstep
-    obtain ⟨outcome, hcall, _, hset, rfl⟩ := hstep
-    have hsurv : ∀ x, x ∉ mask →
-        (if setting.clobbered x then setting.junk (oldSt.calls + 1) x else oldSt.vals x) =
-          (if setting.clobbered x then setting.junk (newSt.calls + 1) x else newSt.vals x) :=
-      fun x hx => by rw [hcalls]; split <;> first | rfl | exact hvals x hx
-    obtain ⟨vals₂', hset', hvals'⟩ := setVals_agree hset hsurv
-    exact finish (vals₂ := vals₂') (mem₂ := outcome.mem) (world₂ := outcome.world)
-      (cost₂ := newSt.cost) (calls₂ := newSt.calls + 1)
-      (by rw [Backend.step_call setting hnew, ← hworld, ← hmem, ← evs args huses, hcall]; simp [hset'])
-      hvals' rfl rfl hcost (by simp [hcalls])
-  | syscall args dst =>
-    rw [Backend.step_syscall setting hold] at hstep
-    simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hstep
-    obtain ⟨outcome, hcall, _, hset, rfl⟩ := hstep
-    obtain ⟨vals₂', hset', hvals'⟩ := setVals_agree hset hvals
-    exact finish (vals₂ := vals₂') (mem₂ := outcome.mem) (world₂ := outcome.world)
-      (cost₂ := newSt.cost) (calls₂ := newSt.calls + 1)
-      (by rw [Backend.step_syscall setting hnew, ← hworld, ← hmem, ← evs args huses, hcall]; simp [hset'])
-      hvals' rfl rfl hcost (by simp [hcalls])
-  | label _ =>
-    rw [Backend.step_label setting hold] at hstep; cases hstep
-    exact finish (Backend.step_label setting hnew) hvals hmem hworld hcost hcalls
-  | tick _ =>
-    rw [Backend.step_tick setting hold] at hstep; cases hstep
-    exact finish (Backend.step_tick setting hnew) hvals hmem hworld (by simp [hcost]) hcalls
   | jmp l =>
     rw [Backend.step_jmp setting hold] at hstep
     exact branch True (t := l) (by simp [jumpTargetsInstr]) (by simpa using hstep)
@@ -376,10 +288,33 @@ public theorem step_lockstep {width : Nat} {setting : Setting Nat width}
       (by simp [jumpTargetsInstr]) hstep
       (by rw [Backend.step_jcmp setting hnew, ev lhs fun _ h => huses _ (.inl h),
         ev rhs fun _ h => huses _ (.inr h)])
-  | ret vals =>
-    rw [Backend.step_ret setting hold] at hstep; cases hstep
-    exact ⟨fun _ h => by cases h; rw [Backend.step_ret setting hnew, ← evs vals huses, ← hmem, ← hworld, ← hcost],
-      fun _ h => by cases h⟩
+  | _ =>
+    let newSt' : State Nat width := ⟨newSt.pc, newSt.vals, oldSt.mem, oldSt.world, oldSt.cost, oldSt.calls⟩
+    have hnewSt' : newSt' = newSt := by
+      cases newSt; simp only [newSt', State.mk.injEq, true_and]
+      exact ⟨hmem, hworld, hcost, hcalls⟩
+    have hrenamed : Backend.RenamedInstr f oldCode newCode oldSt newSt' _ :=
+      ⟨hold, by simpa [hnewSt', renameInstrLabels] using hnew, rfl,
+        fun x hx => (hvals x (huses x hx)).symm, fun _ _ h => nomatch h⟩
+    obtain ⟨cfg', hstep', alike⟩ := Backend.step_renamed f setting hrenamed hstep
+    rw [hnewSt'] at hstep'
+    cases cfg with
+    | returned out =>
+      cases cfg' <;> cases alike <;> exact ⟨fun _ h => by cases h; exact hstep', fun _ h => by cases h⟩
+    | running s' =>
+      cases cfg' with
+      | returned _ => cases alike
+      | running n' =>
+        obtain ⟨hrest, hagree', _⟩ := alike
+        have hs : s'.pc = oldSt.pc + 1 :=
+          Backend.step_nonJump_pc setting hold trivial hstep
+        have hn : n'.pc = newSt.pc + 1 :=
+          Backend.step_nonJump_pc setting hnew (by simp [renameInstrLabels, Backend.mapInstrLabels])
+            hstep'
+        refine ⟨fun _ h => (by cases h), fun _ h => ?_⟩
+        cases h
+        refine .inl ⟨hs, n', hstep', hn, fun x hx => (hagree' x (.inl (hvals x hx).symm)).symm,
+          by rw [hrest], by rw [hrest], by rw [hrest], by rw [hrest]⟩
 
 /-! ## Loop execution lemmas -/
 
@@ -551,6 +486,68 @@ public theorem runStepToHead (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).N
         Nat.add_assoc],
       fun b hb => by simp [stMid, setVal, (hSafe.boundNe b hb).1]⟩
 
+private theorem runGuard_test (hSafe : LoopSafe width pre lp post)
+    {n fuel : Nat} {st : State Nat width} {out : Returned width}
+    (hpc : st.pc = pre.length + lp.initInstrs.length) (hn : n < 2 ^ width)
+    (hc : st.vals lp.counter = BitVec.ofNat width n)
+    (hb : ∀ b, lp.bound = some b → st.vals b = BitVec.ofNat width lp.hi)
+    (hrun :
+      runSteps setting (pre ++ lp.toInstrs ++ post) fuel (.running st) = some (.returned out)) :
+    ∃ f2 st2,
+      f2 < fuel ∧
+        runSteps setting (pre ++ lp.toInstrs ++ post) f2 (.running st2) = some (.returned out) ∧
+        st2.pc = pre.length + lp.initInstrs.length + 2 ∧
+        Agree width (guardRegs lp) st st2 ∧
+        st2.vals lp.counter = BitVec.ofNat width n ∧
+        (∀ b, lp.bound = some b → st2.vals b = BitVec.ofNat width lp.hi) ∧
+        Cmp.eval .ult (Operand.eval st2.vals (.loc lp.counter)) (Operand.eval st2.vals lp.boundOp) =
+          decide (n < lp.hi) := by
+  let pfx := pre ++ lp.initInstrs
+  have hpfx : pfx.length = pre.length + lp.initInstrs.length := by simp [pfx, List.length_append]
+  have hat :
+    ∀ k (s : State Nat width) (instr : Instr Nat),
+      k < lp.guardInstrs.length → s.pc = pfx.length + k → lp.guardInstrs[k]? = some instr →
+        (pre ++ lp.toInstrs ++ post)[s.pc]? = some instr :=
+    fun k s instr hk hpc' hi => by
+    rw [hpc',
+      show pre ++ lp.toInstrs ++ post = pfx ++ lp.guardInstrs ++ (lp.body ++ lp.stepInstrs ++ post)
+        by simp [pfx, Loop.toInstrs, List.append_assoc]]
+    exact (getElem?_mid pfx lp.guardInstrs _ hk).trans hi
+  obtain ⟨f1, hlt1, hr1⟩ :=
+    runSteps_step
+      (Backend.step_label setting
+        (hat 0 st (.label lp.lHead) (by simp [Loop.guardInstrs]) (by simp [hpc, hpfx])
+          (by simp [Loop.guardInstrs])))
+      hrun
+  let st1 : State Nat width := { st with pc := st.pc + 1 }
+  obtain ⟨f2, hlt2, hr2⟩ :=
+    runSteps_step
+      (Backend.step_bin setting
+        (hat 1 st1 (.bin lp.test .ult (.loc lp.counter) lp.boundOp) (by simp [Loop.guardInstrs])
+          (by simp [st1, hpc, hpfx]) (by simp [Loop.guardInstrs])))
+      (by simpa [st1, State.next] using hr1)
+  let testVal :=
+    Flat.BinOp.ult.eval (Operand.eval st1.vals (.loc lp.counter)) (Operand.eval st1.vals lp.boundOp)
+  let st2 : State Nat width :=
+    { st1 with
+      pc := st1.pc + 1, vals := setVal st1.vals lp.test testVal }
+  have hc2 : st2.vals lp.counter = BitVec.ofNat width n := by
+    simp [st2, st1, setVal, hSafe.counterNeTest, hc]
+  have hb2 : ∀ b, lp.bound = some b → st2.vals b = BitVec.ofNat width lp.hi := fun b hbeq => by
+    simp [st2, st1, setVal, (hSafe.boundNe b hbeq).2, hb b hbeq]
+  have hbo : Operand.eval st2.vals lp.boundOp = BitVec.ofNat width lp.hi := by
+    cases hlp : lp.bound <;> simp [Loop.boundOp, hlp, Operand.eval, hb2]
+  exact
+    ⟨f2, st2, Nat.lt_trans hlt2 hlt1, by simpa [st2, State.next] using hr2,
+      by simp [st2, st1, hpc],
+      ⟨fun x hx => by
+        simp [st2, st1, setVal, show x ≠ lp.test from fun e => hx (by simp [guardRegs, e])],
+        rfl, rfl, rfl, rfl⟩,
+      hc2, hb2, by
+      rw [hbo]
+      simp [Operand.eval, hc2, Cmp.eval, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hn,
+        Nat.mod_eq_of_lt hSafe.hiLt]⟩
+
 public theorem runGuard_exec (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).Nodup)
     (hSafe : LoopSafe width pre lp post) (hPost : ∃ tail, post = .label lp.lExit :: tail)
     {n fuel : Nat} {st : State Nat width} {out : Returned width}
@@ -578,57 +575,20 @@ public theorem runGuard_exec (hNodup : (labelsOf (pre ++ lp.toInstrs ++ post)).N
   have hpfx : pfx.length = pre.length + lp.initInstrs.length := by simp [pfx, List.length_append]
   have hat :
     ∀ k (s : State Nat width) (instr : Instr Nat),
-      k < lp.guardInstrs.length →
-        s.pc = pfx.length + k →
-        lp.guardInstrs[k]? = some instr → (pre ++ lp.toInstrs ++ post)[s.pc]? = some instr :=
+      k < lp.guardInstrs.length → s.pc = pfx.length + k → lp.guardInstrs[k]? = some instr →
+        (pre ++ lp.toInstrs ++ post)[s.pc]? = some instr :=
     fun k s instr hk hpc' hi => by
     rw [hpc',
       show pre ++ lp.toInstrs ++ post = pfx ++ lp.guardInstrs ++ (lp.body ++ lp.stepInstrs ++ post)
-        by simp [pfx, Loop.toInstrs, List.append_assoc]];
+        by simp [pfx, Loop.toInstrs, List.append_assoc]]
     exact (getElem?_mid pfx lp.guardInstrs _ hk).trans hi
-  obtain ⟨f1, hlt1, hr1⟩ :=
-    runSteps_step
-      (Backend.step_label setting
-        (hat 0 st (.label lp.lHead) (by simp [Loop.guardInstrs]) (by simp [hpc, hpfx])
-          (by simp [Loop.guardInstrs])))
-      hrun
-  let st1 : State Nat width := { st with pc := st.pc + 1 }
-  obtain ⟨f2, hlt2, hr2⟩ :=
-    runSteps_step
-      (Backend.step_bin setting
-        (hat 1 st1 (.bin lp.test .ult (.loc lp.counter) lp.boundOp) (by simp [Loop.guardInstrs])
-          (by simp [st1, hpc, hpfx]) (by simp [Loop.guardInstrs])))
-      (by simpa [st1, State.next] using hr1)
-  let testVal :=
-    Flat.BinOp.ult.eval (Operand.eval st1.vals (.loc lp.counter)) (Operand.eval st1.vals lp.boundOp)
-  let st2 : State Nat width :=
-    { st1 with
-      pc := st1.pc + 1, vals := setVal st1.vals lp.test testVal }
-  have hpc2 : st2.pc = pre.length + lp.initInstrs.length + 2 := by simp [st2, st1, hpc]
-  have hc2 : st2.vals lp.counter = BitVec.ofNat width n := by
-    simp [st2, st1, setVal, hSafe.counterNeTest, hc]
-  have hb2 : ∀ b, lp.bound = some b → st2.vals b = BitVec.ofNat width lp.hi := fun b hbeq => by
-    simp [st2, st1, setVal, (hSafe.boundNe b hbeq).2, hb b hbeq]
-  have hbo : Operand.eval st2.vals lp.boundOp = BitVec.ofNat width lp.hi := by
-    cases hlp : lp.bound <;> simp [Loop.boundOp, hlp, Operand.eval, hb2]
-  have heval :
-    Cmp.eval .ult (Operand.eval st2.vals (.loc lp.counter)) (Operand.eval st2.vals lp.boundOp) =
-      decide (n < lp.hi) := by
-    rw [hbo];
-    simp [Operand.eval, hc2, Cmp.eval, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hn,
-      Nat.mod_eq_of_lt hSafe.hiLt]
+  obtain ⟨f2, st2, hlt2, hr2', hpc2, hgr, hc2, hb2, heval⟩ :=
+    runGuard_test width setting pre lp post hSafe hpc hn hc hb hrun
   have hjcmp :=
     Backend.step_jcmp setting
       (hat 2 st2 (.jcmp .ult (.loc lp.counter) lp.boundOp lp.lThen) (by simp [Loop.guardInstrs])
         (by simp [hpc2, hpfx]) (by simp [Loop.guardInstrs]))
   rw [heval] at hjcmp
-  have hgr : Agree width (guardRegs lp) st st2 :=
-    ⟨fun x hx => by
-      simp [st2, st1, setVal, show x ≠ lp.test from fun e => hx (by simp [guardRegs, e])], rfl, rfl,
-      rfl, rfl⟩
-  have hr2' :
-    runSteps setting (pre ++ lp.toInstrs ++ post) f2 (.running st2) = some (.returned out) := by
-    simpa [st2, State.next] using hr2
   constructor
   · intro hlt
     simp only [decide_eq_true hlt, ↓reduceIte, State.jump,

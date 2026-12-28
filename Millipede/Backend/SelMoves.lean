@@ -75,21 +75,14 @@ public theorem SpotsApart.of_words {t : SelTarget} {place : t.MoveSpots}
     have h1 := slots o ho; have h2 := slots o' ho'
     have baseLt := place.base.isLt
     rw [BitVec.toNat_add, BitVec.toNat_ofNat]
-    rcases hbits with hbits | hbits
-    · simp only [hbits, wordBytes, Nat.reduceDiv, Nat.reduceSub,
-        Nat.reducePow] at baseLt noWrap h1 h2 fit ⊢
-      by_cases hwrap : place.base.toNat + o % 2 ^ 32 < 2 ^ 32
-      · rw [Nat.mod_eq_of_lt hwrap]
-        rcases h1.2 with _ | _ <;> omega
-      · rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
-        omega
-    · simp only [hbits, wordBytes, Nat.reduceDiv, Nat.reduceSub,
-        Nat.reducePow] at baseLt noWrap h1 h2 fit ⊢
-      by_cases hwrap : place.base.toNat + o % 2 ^ 64 < 2 ^ 64
-      · rw [Nat.mod_eq_of_lt hwrap]
-        rcases h1.2 with _ | _ <;> omega
-      · rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
-        omega⟩
+    rcases hbits with hbits | hbits <;>
+      · simp only [hbits, wordBytes, Nat.reduceDiv, Nat.reduceSub, Nat.reducePow] at baseLt noWrap h1 h2 fit ⊢
+        by_cases hwrap : place.base.toNat + o % 2 ^ t.wordBits < 2 ^ t.wordBits <;>
+          simp only [hbits, Nat.reducePow] at hwrap
+        · rw [Nat.mod_eq_of_lt hwrap]
+          rcases h1.2 with _ | _ <;> omega
+        · rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
+          omega⟩
 
 /-- What a run of moves writes: the destinations' words, and registers that are destinations or
 scratch registers. -/

@@ -47,12 +47,8 @@ public abbrev maxTotalGrowth : Nat :=
   code.flatMap jumpTargetsInstr
 
 /-- Apply `f` to every label defined or targeted by an instruction. -/
-@[expose] public def renameInstrLabels (f : Nat → Nat) : Instr Nat → Instr Nat
-  | .label l => .label (f l)
-  | .jmp l => .jmp (f l)
-  | .jnz c l => .jnz c (f l)
-  | .jcmp cmp lhs rhs l => .jcmp cmp lhs rhs (f l)
-  | i => i
+public abbrev renameInstrLabels (f : Nat → Nat) : Instr Nat → Instr Nat :=
+  Backend.mapInstrLabels f
 
 /-- A constant-bound loop slice in Lin after the branch pass: initialization, guard, body and
 exit label. All fields are data. -/

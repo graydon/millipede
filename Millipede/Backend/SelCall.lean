@@ -914,6 +914,130 @@ private theorem ccall_done {t : SelTarget} {image : t.SelImage} {frameAt lin} {s
         agrees.frameTop ▸ Nat.le_add_right _ _⟩,
     .inl ⟨e, hmem ▸ e.frameKept agrees room below⟩⟩
 
+/-- Helper for `call_runs` when the callee is a Millipede function (`t.cCall image.env addr = none`). -/
+private theorem call_runs_lin {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
+    {image : t.SelImage} {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) t.wordBits}
+    {mach : t.State} (at_ : t.CallStepAt image frameAt lin lin' mach) {sym : String}
+    {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)} {cCall : Bool}
+    (hget : image.fn.code[lin.pc]? = some (.call sym args dsts cCall)) {index : Nat}
+    {state : t.State}
+    (call : t.CallAt image frameAt lin index sym (Lin.Operand.evalList lin.vals args) state)
+    {outcome : CallOutcome t.wordBits}
+    (meaning :
+      image.calls sym lin.world (Lin.Operand.evalList lin.vals args) lin.mem = some outcome)
+    {addr : Nat} (haddr : image.placement.symbolAddr sym = some addr)
+    (hc : t.cCall image.env addr = none)
+    (room : t.retBytes ≤ image.placement.symbolStack sym)
+    (below : frameAt.low + image.placement.symbolStack sym ≤ frameAt.sp.toNat)
+    (callerWritable : (t.mem state).writable (frameAt.sp.toNat - t.retBytes) t.retBytes = true)
+    (stackIn :
+      ∀ n ≤ image.placement.symbolStack sym,
+        ∀ a, inRange (frameAt.sp.toNat - n) n a = true → frameAt.hidden (t.frameOf image.fn) a = true) :
+    ∃ steps final,
+      (∀ callCost, image.CostsLe callCost → steps ≤ 1 + callCost sym) ∧
+        t.stepN image.env steps state = some final ∧
+        t.SpWithin image.env state steps frameAt.low frameAt.top ∧
+        ((t.ExitOk state (frameAt.sp - BitVec.ofNat t.wordBits t.retBytes)
+              (codeAddr image.placement image.asm (index + 1) t.wordBits)
+              (image.placement.symbolStack sym) (frameAt.hidden (t.frameOf image.fn)) outcome
+              final ∧
+            t.FrameKept frameAt (t.frameOf image.fn) state final outcome.mem) ∨
+          t.ExitedEarly outcome final) := by
+  have placed := at_.placed; have agrees := call.agrees; have called := mem_callSyms hget
+  have frameTop : frameAt.sp.toNat + (t.frameOf image.fn).stackBytes = frameAt.top := agrees.frameTop
+  have symLe : image.placement.symbolStack sym ≤ frameAt.sp.toNat :=
+    Nat.le_trans (Nat.le_add_left _ _) below
+  have spGeRet : t.retBytes ≤ frameAt.sp.toNat := Nat.le_trans room symLe
+  have aligned := agrees.inBody.aligned; have placedIn := placed.placedIn call.codeIn
+  obtain ⟨next, hstep, pcN, spN, retN, regsN, bytesN, regionsN, undefN, worldN, exitN⟩ :=
+    patterns.call_step image.env image.placement image.instrs image.asm state index sym addr
+      frameAt.sp placedIn call.instr call.pc agrees.running haddr hc agrees.sp aligned spGeRet
+      callerWritable agrees.defined
+  have top :
+    (frameAt.sp - BitVec.ofNat t.wordBits t.retBytes).toNat + t.retBytes = frameAt.sp.toNat :=
+    sub_ofNat_toNat_add frameAt.sp spGeRet
+  have belowSym : frameAt.low ≤ frameAt.sp.toNat - image.placement.symbolStack sym :=
+    Nat.le_sub_of_add_le below
+  have outside a
+    (h :
+      inRange (frameAt.sp.toNat - image.placement.symbolStack sym)
+          (image.placement.symbolStack sym) a =
+        false) :=
+    bytesN a
+      (inRange_false_iff.mpr <|
+        (inRange_false_iff.mp h).imp (Nat.lt_of_lt_of_le · (Nat.sub_le_sub_left room _)) fun le => by
+          rw [Nat.sub_add_cancel spGeRet]; rw [Nat.sub_add_cancel symLe] at le; exact le)
+  have ⟨outLe, outBelow⟩ := outArgWords_le laws hget
+  have long := laws.argRegs_long (image.fn.hiddenCalls.contains sym)
+  obtain ⟨steps, final, hrun, hexit, within, stepsLe⟩ :=
+    placed.callees.realise sym called addr haddr hc next
+      (frameAt.sp - BitVec.ofNat t.wordBits t.retBytes)
+      (codeAddr image.placement image.asm (index + 1) t.wordBits)
+      (Lin.Operand.evalList lin.vals args) lin.mem (frameAt.hidden (t.frameOf image.fn)) outcome
+      (placedIn.of_kept (laws.step_kept _ _ _ hstep)).codeIn
+      { pc := pcN, running := exitN, spAt := spN,
+        aligned := by rw [top]; exact aligned,
+        retAt := retN,
+        keptDefined := fun r hr => regsN false r (.inr hr) ▸ agrees.keptDefined r hr,
+        noWrap := by rw [top]; exact frameAt.sp.isLt,
+        stackRoom :=
+          ⟨by have := at_.low; omega, by
+            rw [top, (access_of_regions regionsN _ _).2]
+            exact writable_sub agrees.stackWritable.2 belowSym (by omega)⟩,
+        args := by
+          rw [BitVec.sub_add_cancel]
+          refine
+            ⟨fun i h h' =>
+              (regsN _ _ (.inl (List.getElem_mem h))).trans (call.args.regArgs i h h'),
+              fun i h above => ?_⟩
+          have hmul :=
+            Nat.mul_le_mul_left t.wordBytes
+              (show i - (t.kit.conv.argRegs (image.fn.hiddenCalls.contains sym)).length ≤
+                  (t.frameOf image.fn).outArgWords by
+                rw [Lin.Operand.evalList, List.length_map] at h; omega)
+          have := (frame_words (t.frameOf image.fn)).2.2.2
+          have := agrees.noWrap
+          have fits :
+            frameAt.sp.toNat +
+                t.wordBytes *
+                  (i - (t.kit.conv.argRegs (image.fn.hiddenCalls.contains sym)).length) <
+              2 ^ t.wordBits := by
+            omega
+          rw [← call.args.stackArgs i h above]; simp only [wordAt, wordAt_addr frameAt.sp fits]
+          apply load8_congr regionsN
+          · exact fun _ _ =>
+              bytesN _
+                (by
+                  rw [inRange_false_iff, Nat.sub_add_cancel spGeRet]
+                  exact .inr (Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_right _ _)))
+          · exact fun _ _ => by rw [undefN, agrees.defined] }
+      (by
+        rw [top, hide_hidden (stackIn _ (Nat.le_refl _))]
+        exact
+          viewOfHidden agrees.mem regionsN fun a h =>
+            outside a
+              (Bool.eq_false_iff.mpr fun e => by
+                rw [stackIn _ (Nat.le_refl _) a e] at h; cases h))
+      undefN
+      (by rw [worldN, agrees.world]; exact meaning)
+  rw [top] at within
+  have one : t.stepN image.env 1 state = some next := by simp only [stepN, hstep, Option.bind_some]
+  refine
+    ⟨1 + steps, final, fun _ le =>
+      let ⟨b, hb, hbc⟩ := le sym called
+      Nat.add_le_add_left (Nat.le_trans (stepsLe b hb) hbc) 1,
+      by rw [stepN_add, one, Option.bind_some]; exact hrun,
+      (SpWithin.one agrees.spIn hstep
+            ⟨_, spN,
+              Nat.le_of_add_le_add_right (top ▸ Nat.le_trans (Nat.add_le_add_left room _) below),
+              Nat.le_trans (Nat.le_add_right _ _) (by rw [top, ← frameTop]; exact Nat.le_add_right _ _)⟩).append
+        one fun k s hk hs => (within k s hk hs).widen belowSym (frameTop ▸ Nat.le_add_right _ _),
+      hexit.imp_left fun exit =>
+        let e :=
+          exit.reenter (Nat.le_refl _) (fun r hr => regsN false r (.inr hr)) regionsN
+            (fun a h => outside a (by rwa [top] at h))
+        ⟨e, e.frameKept agrees room below⟩⟩
+
 /-- **A call returns as `ExitOk` says**, keeping the frame, or ends the process on the way, within
 the call's stack. A C function's call is one step (`ccall_step`), when the symbol is not one the
 target calls its own way at a C entry; otherwise `call_step` enters the callee, whose code realises
@@ -942,131 +1066,32 @@ public theorem call_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
               final ∧
             t.FrameKept frameAt (t.frameOf image.fn) state final outcome.mem) ∨
           t.ExitedEarly outcome final) := by
-  have placed := at_.placed; have agrees := call.agrees; have called := mem_callSyms hget;
-  have frameTop : frameAt.sp.toNat + (t.frameOf image.fn).stackBytes = frameAt.top :=
-    agrees.frameTop
+  have placed := at_.placed; have agrees := call.agrees; have called := mem_callSyms hget
   obtain ⟨addr, haddr, room, below, callerWritable, stackIn⟩ :=
     call_sym_room laws at_ hget call meaning
   have symLe : image.placement.symbolStack sym ≤ frameAt.sp.toNat :=
     Nat.le_trans (Nat.le_add_left _ _) below
-  have spGeRet : t.retBytes ≤ frameAt.sp.toNat := Nat.le_trans room symLe;
-  have aligned := agrees.inBody.aligned; have placedIn := placed.placedIn call.codeIn
+  have spGeRet : t.retBytes ≤ frameAt.sp.toNat := Nat.le_trans room symLe
   cases hc : t.cCall image.env addr with
-  | some
-    cMeaning =>
+  | some cMeaning =>
     have notListed h :=
       Bool.eq_false_iff.mpr fun l => by
         rw [notHidden h l addr haddr] at hc; cases hc
     obtain ⟨next, hstep, exit⟩ :=
       patterns.ccall_step image.env image.placement image.instrs image.asm state index sym addr
-        frameAt.sp cMeaning _ lin.mem _ outcome placedIn call.instr call.pc agrees.running haddr hc
+        frameAt.sp cMeaning _ lin.mem _ outcome (placed.placedIn call.codeIn) call.instr call.pc
+        agrees.running haddr hc
         (fun h => by
-          cases e : t.cHiddenAt image.env addr; rfl;
-          have h' := (placed.callees.hiddenAt h sym called addr haddr (hc ▸ rfl)).mpr e;
+          cases e : t.cHiddenAt image.env addr; rfl
+          have h' := (placed.callees.hiddenAt h sym called addr haddr (hc ▸ rfl)).mpr e
           rw [notListed h] at h'; cases h')
-        agrees.sp aligned spGeRet callerWritable agrees.defined agrees.keptDefined
+        agrees.sp agrees.inBody.aligned spGeRet callerWritable agrees.defined agrees.keptDefined
         (call.args.congr (t.kit.conv.argRegs_ordinary notListed))
-        (by
-          rw [hide_hidden (stackIn _ room)]; exact agrees.mem)
+        (by rw [hide_hidden (stackIn _ room)]; exact agrees.mem)
         (placed.callees.realiseC sym called addr cMeaning haddr hc _ _ _ _ (agrees.world ▸ meaning))
     exact ccall_done rfl agrees room below hstep exit
   | none =>
-    obtain ⟨next, hstep, pcN, spN, retN, regsN, bytesN, regionsN, undefN, worldN, exitN⟩ :=
-      patterns.call_step image.env image.placement image.instrs image.asm state index sym addr
-        frameAt.sp placedIn call.instr call.pc agrees.running haddr hc agrees.sp aligned spGeRet
-        callerWritable agrees.defined
-    have top :
-      (frameAt.sp - BitVec.ofNat t.wordBits t.retBytes).toNat + t.retBytes = frameAt.sp.toNat :=
-      sub_ofNat_toNat_add frameAt.sp spGeRet
-    have belowSym : frameAt.low ≤ frameAt.sp.toNat - image.placement.symbolStack sym :=
-      Nat.le_sub_of_add_le below
-    have outside a
-      (h :
-        inRange (frameAt.sp.toNat - image.placement.symbolStack sym)
-            (image.placement.symbolStack sym) a =
-          false) :=
-      bytesN a
-        (inRange_false_iff.mpr <|
-          (inRange_false_iff.mp h).imp (Nat.lt_of_lt_of_le · (Nat.sub_le_sub_left room _)) fun le =>
-            by
-            rw [Nat.sub_add_cancel spGeRet]; rw [Nat.sub_add_cancel symLe] at le; exact le)
-    have ⟨outLe, outBelow⟩ := outArgWords_le laws hget;
-    have long := laws.argRegs_long (image.fn.hiddenCalls.contains sym)
-    obtain ⟨steps, final, hrun, hexit, within, stepsLe⟩ :=
-      placed.callees.realise sym called addr haddr hc next
-        (frameAt.sp - BitVec.ofNat t.wordBits t.retBytes)
-        (codeAddr image.placement image.asm (index + 1) t.wordBits)
-        (Lin.Operand.evalList lin.vals args) lin.mem (frameAt.hidden (t.frameOf image.fn)) outcome
-        (placedIn.of_kept (laws.step_kept _ _ _ hstep)).codeIn
-        { pc := pcN, running := exitN, spAt := spN,
-          aligned := by
-            rw [top]; exact aligned,
-          retAt := retN,
-          keptDefined := fun r hr => regsN false r (.inr hr) ▸ agrees.keptDefined r hr,
-          noWrap := by
-            rw [top]; exact frameAt.sp.isLt,
-          stackRoom :=
-            ⟨by have := at_.low; omega, by
-              rw [top, (access_of_regions regionsN _ _).2]
-              exact writable_sub agrees.stackWritable.2 belowSym (by omega)⟩,
-          args := by
-            rw [BitVec.sub_add_cancel]
-            refine
-              ⟨fun i h h' =>
-                (regsN _ _ (.inl (List.getElem_mem h))).trans (call.args.regArgs i h h'),
-                fun i h above => ?_⟩
-            have hmul :=
-              Nat.mul_le_mul_left t.wordBytes
-                (show i - (t.kit.conv.argRegs (image.fn.hiddenCalls.contains sym)).length ≤
-                    (t.frameOf image.fn).outArgWords by
-                  rw [Lin.Operand.evalList, List.length_map] at h; omega)
-            have := (frame_words (t.frameOf image.fn)).2.2.2
-            have := agrees.noWrap
-            have fits :
-              frameAt.sp.toNat +
-                  t.wordBytes *
-                    (i - (t.kit.conv.argRegs (image.fn.hiddenCalls.contains sym)).length) <
-                2 ^ t.wordBits := by
-              omega
-            rw [← call.args.stackArgs i h above]; simp only [wordAt, wordAt_addr frameAt.sp fits];
-            apply load8_congr regionsN
-            · exact fun _ _ =>
-                bytesN _
-                  (by
-                    rw [inRange_false_iff, Nat.sub_add_cancel spGeRet];
-                    exact .inr (Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_right _ _)))
-            · exact fun _ _ => by rw [undefN, agrees.defined] }
-        (by
-          rw [top, hide_hidden (stackIn _ (Nat.le_refl _))];
-          exact
-            viewOfHidden agrees.mem regionsN fun a h =>
-              outside a
-                (Bool.eq_false_iff.mpr fun e => by
-                  rw [stackIn _ (Nat.le_refl _) a e] at h; cases h))
-        undefN
-        (by
-          rw [worldN, agrees.world]; exact meaning)
-    rw [top] at within;
-    have one : t.stepN image.env 1 state = some next := by
-      simp only [stepN, hstep, Option.bind_some]
-    refine
-      ⟨1 + steps, final, fun _ le =>
-        let ⟨b, hb, hbc⟩ := le sym called;
-        Nat.add_le_add_left (Nat.le_trans (stepsLe b hb) hbc) 1,
-        by
-        rw [stepN_add, one, Option.bind_some]; exact hrun,
-        (SpWithin.one agrees.spIn hstep
-              ⟨_, spN,
-                Nat.le_of_add_le_add_right (top ▸ Nat.le_trans (Nat.add_le_add_left room _) below),
-                Nat.le_trans (Nat.le_add_right _ _)
-                  (by
-                    rw [top, ← frameTop]; exact Nat.le_add_right _ _)⟩).append
-          one fun k s hk hs => (within k s hk hs).widen belowSym (frameTop ▸ Nat.le_add_right _ _),
-        hexit.imp_left fun exit =>
-          let e :=
-            exit.reenter (Nat.le_refl _) (fun r hr => regsN false r (.inr hr)) regionsN
-              (fun a h => outside a (by rwa [top] at h));
-          ⟨e, e.frameKept agrees room below⟩⟩
+    exact call_runs_lin laws patterns at_ hget call meaning haddr hc room below callerWritable stackIn
 
 /-- **A call of a function whose result goes through a hidden pointer returns as `ExitOk` says**
 but for the result words, keeping the frame, or ends the process on the way, on a target that calls
