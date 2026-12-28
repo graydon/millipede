@@ -24,34 +24,14 @@ namespace Millipede.Backend
 them. -/
 public theorem readNat_of_bytes (mem : Memory) (addr count value : Nat)
     (holds : ∀ i, i < count → mem.bytes (addr + i) = UInt8.ofNat (value / 256 ^ i)) :
-    mem.readNat addr count = value % 256 ^ count := by
-  induction count generalizing addr value with
-  | zero => simp [Memory.readNat, Nat.mod_one]
-  | succ count
-    ih =>
-    rw [SelTarget.readNat_succ,
-      ih (addr + 1) (value / 256)
-        (fun i lt => by
-          have := holds (i + 1) (by omega)
-          rw [Nat.add_assoc, Nat.add_comm 1 i, this, Nat.pow_succ', Nat.div_div_eq_div_mul]),
-      show mem.bytes addr = _ from holds 0 (by omega), Nat.pow_succ', Nat.mod_mul]
-    simp
-    omega
+    mem.readNat addr count = value % 256 ^ count :=
+  Memory.readNat_of_bytes mem addr count value holds
 
 /-- A word written to memory that may be written reads back. -/
 public theorem loadWord_writeNat {mem : Memory} {addr : Nat} (writable : mem.writable addr 8 = true)
     (value : BitVec 64) : loadWord 64 (mem.writeNat addr 8 value.toNat) 8 addr = some value := by
-  have read : (mem.writeNat addr 8 value.toNat).readNat addr 8 = value.toNat := by
-    rw [readNat_of_bytes _ addr 8 value.toNat fun i lt => by
-        rw [SelTarget.writeNat_bytes]; simp [lt]]
-    exact
-      Nat.mod_eq_of_lt
-        (by
-          have := value.isLt; simpa using this)
-  have readable :=
-    (SelTarget.access_of_regions (mem := mem) (mem' := mem.writeNat addr 8 value.toNat) rfl addr
-        8).1
-  simp [loadWord, readable, Memory.readable_of_writable writable, read]
+  rw [Memory.loadWord_writeNat writable]
+  simp [Nat.mod_eq_of_lt value.isLt]
 
 /-- A word read depends only on the regions and its bytes. -/
 private theorem loadWord_congr_w {wordBits count : Nat} {mem mem' : Memory} {addr : Nat}

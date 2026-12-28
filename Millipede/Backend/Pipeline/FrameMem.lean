@@ -323,74 +323,6 @@ private theorem disjoint_bytes_ne {width dataAddr off1 : Nat} {wA : Width} {off2
     Nat.mod_eq_of_lt (by omega : off2 + j < 2 ^ width)] at ht
   omega
 
-private theorem mem_writeNat_bytes (mem : Memory) (addr count value a : Nat) :
-    (mem.writeNat addr count value).bytes a =
-      if addr ≤ a ∧ a < addr + count then UInt8.ofNat (value / 256 ^ (a - addr))
-      else mem.bytes a := by
-  simp only [Memory.writeNat, Memory.writeBytes,
-    show (Memory.natBytes value count).length = count by simp [Memory.natBytes]]
-  split
-  · simp [Memory.natBytes, List.getD_eq_getElem?_getD, show a - addr < count by omega]
-  · rfl
-
-private theorem mem_writeNat_bytes_apart (mem : Memory) {addr count : Nat} (value : Nat) {a : Nat}
-    (apart : a < addr ∨ addr + count ≤ a) : (mem.writeNat addr count value).bytes a = mem.bytes a :=
-  (mem_writeNat_bytes mem addr count value a).trans (ite_eq_right_iff.mpr (by omega))
-
-private theorem mem_readNat_succ (mem : Memory) (addr count : Nat) :
-    mem.readNat addr (count + 1) = mem.readNat (addr + 1) count * 256 + (mem.bytes addr).toNat := by
-  simp only [Memory.readNat, List.range_succ_eq_map, List.foldr_cons, List.foldr_map, Nat.add_zero]
-  congr 2
-  simp only [Nat.succ_eq_add_one, Nat.add_comm _ 1, Nat.add_assoc, Nat.add_left_comm addr 1]
-
-private theorem mem_readNat_congr {mem mem' : Memory} {addr count : Nat}
-    (same : ∀ i, i < count → mem'.bytes (addr + i) = mem.bytes (addr + i)) :
-    mem'.readNat addr count = mem.readNat addr count := by
-  induction count generalizing addr with
-  | zero => rfl
-  | succ _ ih =>
-    rw [mem_readNat_succ, mem_readNat_succ,
-      ih
-        (fun i lt => by
-          have := same (i + 1) (by omega); rwa [Nat.add_assoc, Nat.add_comm 1 i]),
-      show mem'.bytes addr = mem.bytes addr from same 0 (by omega)]
-
-private theorem mem_access_of_regions {mem mem' : Memory} (regions : mem'.regions = mem.regions)
-    (addr count : Nat) :
-    mem'.readable addr count = mem.readable addr count ∧
-      mem'.writable addr count = mem.writable addr count := by
-  simp [Memory.readable, Memory.writable, regions]
-
-private theorem mem_readNat_of_bytes (mem : Memory) (addr count value : Nat)
-    (holds : ∀ i, i < count → mem.bytes (addr + i) = UInt8.ofNat (value / 256 ^ i)) :
-    mem.readNat addr count = value % 256 ^ count := by
-  induction count generalizing addr value with
-  | zero => simp [Memory.readNat, Nat.mod_one]
-  | succ count
-    ih =>
-    rw [mem_readNat_succ,
-      ih (addr + 1) (value / 256)
-        (fun i lt => by
-          have := holds (i + 1) (by omega)
-          rw [Nat.add_assoc, Nat.add_comm 1 i, this, Nat.pow_succ', Nat.div_div_eq_div_mul]),
-      show mem.bytes addr = _ from holds 0 (by omega), Nat.pow_succ', Nat.mod_mul]
-    simp; omega
-
-/-- Generic width read-back after `writeNat`. -/
-private theorem loadWord_writeNat_gen {width : Nat} {mem : Memory} {addr count value : Nat}
-    (writable : mem.writable addr count = true) :
-    loadWord width (mem.writeNat addr count value) count addr =
-      some (BitVec.ofNat width (value % 2 ^ (8 * count))) := by
-  have hpow : 256 ^ count = 2 ^ (8 * count) := by
-    rw [show (256 : Nat) = 2 ^ 8 by rfl, ← Nat.pow_mul]
-  have read : (mem.writeNat addr count value).readNat addr count = value % 2 ^ (8 * count) := by
-    rw [mem_readNat_of_bytes _ addr count value fun i lt => by
-        rw [mem_writeNat_bytes]; simp [lt],
-      hpow]
-  have readable :=
-    (mem_access_of_regions (mem := mem) (mem' := mem.writeNat addr count value) rfl addr count).1
-  simp [loadWord, readable, Memory.readable_of_writable writable, read]
-
 private theorem lookupAssoc_mem {α β : Type} [BEq α] [LawfulBEq α] {m : List (α × β)} {k : α}
     {v : β} (h : (m.find? (·.1 == k)).map (·.2) = some v) : (k, v) ∈ m := by
   simp only [Option.map_eq_some_iff] at h
@@ -414,7 +346,7 @@ private theorem loadWord_storable {width : Nat} {mem : Memory} {addr : Nat} {w :
     (hst : storableOperand width fs w src = some valOp) :
     loadWord width (mem.writeNat addr w.bytes (Operand.eval vals src).toNat) w.bytes addr =
       some (Operand.eval vals valOp) := by
-  rw [loadWord_writeNat_gen writable]
+  rw [Memory.loadWord_writeNat writable]
   congr 1
   cases src with
   | imm v =>
@@ -725,34 +657,10 @@ private theorem stepMov_hold {width : Nat} {setting : Setting Nat width} {state 
         ?_ hb
     apply opt_cons_hold; intro _ h; exact ⟨rfl, hold.addrs _ (lookupSlot_mem h)⟩
 
-/-- Reading `count` bytes yields a number below `2 ^ (8 * count)`. -/
-private theorem readNat_lt_two_pow (mem : Memory) (addr count : Nat) :
-    mem.readNat addr count < 2 ^ (8 * count) := by
-  have hpow : 256 ^ count = 2 ^ (8 * count) := by
-    rw [show (256 : Nat) = 2 ^ 8 by rfl, ← Nat.pow_mul]
-  rw [← hpow]
-  clear hpow
-  induction count generalizing addr with
-  | zero => simp [Memory.readNat]
-  | succ n ih =>
-    rw [mem_readNat_succ, Nat.pow_succ']
-    have ih1 : mem.readNat (addr + 1) n + 1 ≤ 256 ^ n := ih (addr + 1)
-    have hb : (mem.bytes addr).toNat < 256 := UInt8.toNat_lt (mem.bytes addr)
-    calc
-      mem.readNat (addr + 1) n * 256 + (mem.bytes addr).toNat
-      _ < (mem.readNat (addr + 1) n + 1) * 256 := by omega
-      _ ≤ 256 ^ n * 256 := Nat.mul_le_mul_right 256 ih1
-      _ = 256 * 256 ^ n := Nat.mul_comm _ _
-
 /-- A loaded word fits in `w.bytes` bytes. -/
 public theorem loadWord_toNat_lt {width : Nat} {mem : Memory} {w : Width} {addr : Nat} {value : Word width}
-    (hload : loadWord width mem w.bytes addr = some value) : value.toNat < 2 ^ (8 * w.bytes) := by
-  simp only [loadWord] at hload
-  split at hload
-  · cases hload
-    rw [BitVec.toNat_ofNat]
-    exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (readNat_lt_two_pow mem addr w.bytes)
-  · cases hload
+    (hload : loadWord width mem w.bytes addr = some value) : value.toNat < 2 ^ (8 * w.bytes) :=
+  loadWord_toNat_lt_bytes hload
 
 private theorem rebase_effectiveAddr {width : Nat} {setting : Setting Nat width}
     {state : State Nat width} {fs : FrameState} (hold : FrameHold width setting state fs)
@@ -799,7 +707,7 @@ private theorem cells_after_store {width : Nat} {setting : Setting Nat width}
                 ((BitVec.ofNat width (setting.dataAddr + c.1.1)).toNat + i) =
               state.mem.bytes ((BitVec.ofNat width (setting.dataAddr + c.1.1)).toNat + i) :=
         fun i hi => by
-        apply mem_writeNat_bytes_apart
+        apply Memory.writeNat_bytes_apart
         have hne := fun (j : Nat) (hj : j < w.bytes) =>
           disjoint_bytes_ne (dataAddr := setting.dataAddr) hdisj hi hj
         rcases
@@ -821,8 +729,86 @@ private theorem cells_after_store {width : Nat} {setting : Setting Nat width}
               _ _ =
             state.mem.readable _ _
           from rfl,
-        mem_readNat_congr hbytes]
+        Memory.readNat_congr hbytes]
     · cases hc1
+
+private theorem stepLoad_hold {width : Nat} (setting : Setting Nat width) (code : List (Instr Nat))
+    (state : State Nat width) (fs : FrameState) (hold : FrameHold width setting state fs)
+    {dst : Nat} {w : Width} {addr : Operand Nat} {offset : Nat}
+    (hget : code[state.pc]? = some (.load dst w addr offset))
+    (hget' : (rewriteCode width code)[state.pc]? = some (stepInstr width fs (.load dst w addr offset)).1) :
+    step setting (rewriteCode width code) state = step setting code state ∧
+      ∀ next,
+        step setting code state = some (.running next) →
+          (∃ l, code[next.pc]? = some (.label l)) ∨
+            (next.pc = state.pc + 1 ∧
+              FrameHold width setting next (stepInstr width fs (.load dst w addr offset)).2) := by
+  simp only [stepInstr] at hget' ⊢
+  cases hres : resolveAddr fs addr offset with
+  | none =>
+    simp only [hres] at hget' ⊢; rw [step_load setting hget, step_load setting hget']
+    refine ⟨rfl, fun next h => ?_⟩
+    obtain ⟨value, hload, hnext'⟩ := Option.map_eq_some_iff.mp h; cases hnext'
+    exact .inr ⟨rfl,
+      hold.updateRegs dst value (state.pc + 1) state.cost _ _
+        ((dst, w.bytes) :: (fs.kill dst).bound) (fun _ => .inl) (fun _ => .inl)
+        (cons_hold ⟨rfl, loadWord_toNat_lt hload⟩)⟩
+  | some totalOff =>
+    simp only [hres] at hget' ⊢
+    cases hcell : lookupCell fs.cells (totalOff, w) with
+    | some valOp =>
+      simp only [hcell] at hget' ⊢
+      rw [step_load setting hget, step_mov setting hget', resolveAddr_eq hold hres,
+        hold.cells _ (lookupCell_mem hcell)]
+      exact ⟨rfl, fun _ h => by cases h; exact .inr ⟨rfl, stepMov_hold hold dst valOp (state.pc + 1)⟩⟩
+    | none =>
+      simp only [hcell] at hget' ⊢
+      have hstep : step setting (rewriteCode width code) state = step setting code state := by
+        cases hroot : fs.root? <;> simp only [hroot] at hget'
+        · rw [step_load setting hget, step_load setting hget']
+        · rw [step_load setting hget, step_load setting hget',
+            rebase_effectiveAddr hold hres hroot]
+      refine ⟨hstep, fun next hnext => ?_⟩; rw [step_load setting hget] at hnext
+      obtain ⟨value, hload, hnext'⟩ := Option.map_eq_some_iff.mp hnext; cases hnext'
+      have hk :=
+        hold.updateRegs dst value (state.pc + 1) state.cost _ _
+          ((dst, w.bytes) :: (fs.kill dst).bound) (fun _ => .inl) (fun _ => .inl)
+          (cons_hold ⟨rfl, loadWord_toNat_lt hload⟩)
+      refine .inr ⟨rfl, hk.root, hk.addrs, hk.bound, fun c hc => ?_⟩
+      rcases List.mem_cons.mp hc with rfl | hc'
+      · rw [← resolveAddr_eq hold hres]; simpa [Operand.eval, setVal] using hload
+      · exact hk.cells c hc'
+
+private theorem stepStore_hold {width : Nat} (setting : Setting Nat width) (code : List (Instr Nat))
+    (state : State Nat width) (fs : FrameState) (hold : FrameHold width setting state fs)
+    {w : Width} {addr : Operand Nat} {offset : Nat} {src : Operand Nat}
+    (hget : code[state.pc]? = some (.store w addr offset src))
+    (hget' : (rewriteCode width code)[state.pc]? = some (stepInstr width fs (.store w addr offset src)).1) :
+    step setting (rewriteCode width code) state = step setting code state ∧
+      ∀ next,
+        step setting code state = some (.running next) →
+          (∃ l, code[next.pc]? = some (.label l)) ∨
+            (next.pc = state.pc + 1 ∧
+              FrameHold width setting next (stepInstr width fs (.store w addr offset src)).2) := by
+  simp only [stepInstr] at hget' ⊢
+  cases hres : resolveAddr fs addr offset with
+  | none =>
+    simp only [hres] at hget' ⊢; rw [step_store setting hget, step_store setting hget']
+    refine ⟨rfl, fun next h => ?_⟩
+    obtain ⟨_, _, hnext'⟩ := Option.map_eq_some_iff.mp h; cases hnext'
+    exact .inr ⟨rfl, hold.root, hold.addrs, hold.bound, fun _ hm => nomatch hm⟩
+  | some totalOff =>
+    simp only [hres] at hget' ⊢
+    have hstep : step setting (rewriteCode width code) state = step setting code state := by
+      cases hroot : fs.root? <;> simp only [hroot] at hget'
+      · rw [step_store setting hget, step_store setting hget']
+      · rw [step_store setting hget, step_store setting hget',
+          rebase_effectiveAddr hold hres hroot]
+    refine ⟨hstep, fun next hnext => ?_⟩; rw [step_store setting hget] at hnext
+    obtain ⟨mem', hstore, hnext'⟩ := Option.map_eq_some_iff.mp hnext; cases hnext'
+    rw [resolveAddr_eq hold hres] at hstore; simp only [storeWord] at hstore
+    split at hstore <;> cases hstore
+    exact .inr ⟨rfl, hold.root, hold.addrs, hold.bound, cells_after_store hold ‹_›⟩
 
 /-- One instruction rewritten at `fs` takes the exact same `step` when `FrameHold` holds, and
 either jumps to a label or leaves `FrameHold` for the updated `FrameState`. -/
@@ -838,31 +824,6 @@ public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code 
               FrameHold width setting next (stepInstr width fs instr).2)) := by
   have hlabels : ∀ l, findLabel (rewriteCode width code) l = findLabel code l :=
     findLabel_rewrite width code
-  have hload_step :
-    ∀ {dst} {w : Width} {addr} {next},
-      (loadWord width state.mem w.bytes addr).map (fun v => state.next (setVal state.vals dst v)) =
-          some (Config.running next) →
-        (∃ l, code[next.pc]? = some (.label l)) ∨
-          (next.pc = state.pc + 1 ∧
-            FrameHold width setting next
-              { (fs.kill dst) with bound := (dst, w.bytes) :: (fs.kill dst).bound }) := by
-    intro dst w addr next hnext
-    obtain ⟨value, hload, hnext'⟩ := Option.map_eq_some_iff.mp hnext; cases hnext'
-    exact
-      .inr
-        ⟨rfl,
-          hold.updateRegs dst value (state.pc + 1) state.cost _ _
-            ((dst, w.bytes) :: (fs.kill dst).bound) (fun _ => .inl) (fun _ => .inl)
-            (cons_hold ⟨rfl, loadWord_toNat_lt hload⟩)⟩
-  have hclear_step :
-    ∀ {m : Option Memory} {next},
-      m.map (fun m' => Config.running { state with pc := state.pc + 1, mem := m' }) =
-          some (Config.running next) →
-        (∃ l, code[next.pc]? = some (.label l)) ∨
-          (next.pc = state.pc + 1 ∧ FrameHold width setting next { fs with cells := [] }) := by
-    intro m next hnext
-    obtain ⟨_, _, hnext'⟩ := Option.map_eq_some_iff.mp hnext; cases hnext'
-    exact .inr ⟨rfl, hold.root, hold.addrs, hold.bound, fun _ h => nomatch h⟩
   cases instr with
   | tick n =>
     exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
@@ -910,55 +871,8 @@ public theorem step_stepInstr {width : Nat} (setting : Setting Nat width) (code 
             hold.updateRegs dst _ (state.pc + 1) state.cost _ _ _ (root_update_hold (haddr 0))
               (opt_cons_hold fun off h => ⟨rfl, haddr off h⟩)
               (opt_cons_hold fun _ h => ⟨rfl, binBound_lt hold h⟩)⟩
-  | load dst w addr offset =>
-    simp only [stepInstr] at hget' ⊢
-    cases hres : resolveAddr fs addr offset with
-    | none =>
-      simp only [hres] at hget' ⊢; rw [step_load setting hget, step_load setting hget']
-      exact ⟨rfl, fun _ h => hload_step h⟩
-    | some totalOff =>
-      simp only [hres] at hget' ⊢
-      cases hcell : lookupCell fs.cells (totalOff, w) with
-      | some valOp =>
-        simp only [hcell] at hget' ⊢
-        rw [step_load setting hget, step_mov setting hget', resolveAddr_eq hold hres,
-          hold.cells _ (lookupCell_mem hcell)]
-        exact ⟨rfl, fun _ h => by cases h; exact .inr ⟨rfl, stepMov_hold hold dst valOp (state.pc + 1)⟩⟩
-      | none =>
-        simp only [hcell] at hget' ⊢
-        have hstep : step setting (rewriteCode width code) state = step setting code state := by
-          cases hroot : fs.root? <;> simp only [hroot] at hget'
-          · rw [step_load setting hget, step_load setting hget']
-          · rw [step_load setting hget, step_load setting hget',
-              rebase_effectiveAddr hold hres hroot]
-        refine ⟨hstep, fun next hnext => ?_⟩; rw [step_load setting hget] at hnext
-        obtain ⟨value, hload, hnext'⟩ := Option.map_eq_some_iff.mp hnext; cases hnext'
-        have hk :=
-          hold.updateRegs dst value (state.pc + 1) state.cost _ _
-            ((dst, w.bytes) :: (fs.kill dst).bound) (fun _ => .inl) (fun _ => .inl)
-            (cons_hold ⟨rfl, loadWord_toNat_lt hload⟩)
-        refine .inr ⟨rfl, hk.root, hk.addrs, hk.bound, fun c hc => ?_⟩
-        rcases List.mem_cons.mp hc with rfl | hc'
-        · rw [← resolveAddr_eq hold hres]; simpa [Operand.eval, setVal] using hload
-        · exact hk.cells c hc'
-  | store w addr offset src =>
-    simp only [stepInstr] at hget' ⊢
-    cases hres : resolveAddr fs addr offset with
-    | none =>
-      simp only [hres] at hget' ⊢; rw [step_store setting hget, step_store setting hget']
-      exact ⟨rfl, fun _ h => hclear_step h⟩
-    | some totalOff =>
-      simp only [hres] at hget' ⊢
-      have hstep : step setting (rewriteCode width code) state = step setting code state := by
-        cases hroot : fs.root? <;> simp only [hroot] at hget'
-        · rw [step_store setting hget, step_store setting hget']
-        · rw [step_store setting hget, step_store setting hget',
-            rebase_effectiveAddr hold hres hroot]
-      refine ⟨hstep, fun next hnext => ?_⟩; rw [step_store setting hget] at hnext
-      obtain ⟨mem', hstore, hnext'⟩ := Option.map_eq_some_iff.mp hnext; cases hnext'
-      rw [resolveAddr_eq hold hres] at hstore; simp only [storeWord] at hstore
-      split at hstore <;> cases hstore
-      exact .inr ⟨rfl, hold.root, hold.addrs, hold.bound, cells_after_store hold ‹_›⟩
+  | load dst w addr offset => exact stepLoad_hold setting code state fs hold hget hget'
+  | store w addr offset src => exact stepStore_hold setting code state fs hold hget hget'
   | loadIdx dst w _ _ _ _ =>
     exact Opt.step_unchanged_keep hlabels hget hget' fun next _ h => by
       rw [step_loadIdx setting hget] at h

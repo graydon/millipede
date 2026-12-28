@@ -24,44 +24,31 @@ written range, and the old byte outside it. -/
 public theorem writeNat_bytes (mem : Memory) (addr count value a : Nat) :
     (mem.writeNat addr count value).bytes a =
       if addr ≤ a ∧ a < addr + count then UInt8.ofNat (value / 256 ^ (a - addr))
-      else mem.bytes a := by
-  simp only [Memory.writeNat, Memory.writeBytes,
-    show (Memory.natBytes value count).length = count by simp [Memory.natBytes]]
-  split
-  · simp [Memory.natBytes, List.getD_eq_getElem?_getD, show a - addr < count by omega]
-  · rfl
+      else mem.bytes a :=
+  Memory.writeNat_bytes mem addr count value a
 
 /-- A write of a number leaves every byte outside its range as it was. -/
 public theorem writeNat_bytes_apart (mem : Memory) {addr count : Nat} (value : Nat) {a : Nat}
     (apart : a < addr ∨ addr + count ≤ a) : (mem.writeNat addr count value).bytes a = mem.bytes a :=
-  (writeNat_bytes mem addr count value a).trans (ite_eq_right_iff.mpr (by omega))
+  Memory.writeNat_bytes_apart mem value apart
 
 /-- Reading `count + 1` bytes reads the byte at `addr` as the low byte and the rest after it. -/
 public theorem readNat_succ (mem : Memory) (addr count : Nat) :
-    mem.readNat addr (count + 1) = mem.readNat (addr + 1) count * 256 + (mem.bytes addr).toNat := by
-  simp only [Memory.readNat, List.range_succ_eq_map, List.foldr_cons, List.foldr_map, Nat.add_zero]
-  congr 2
-  simp only [Nat.succ_eq_add_one, Nat.add_comm _ 1, Nat.add_assoc, Nat.add_left_comm addr 1]
+    mem.readNat addr (count + 1) = mem.readNat (addr + 1) count * 256 + (mem.bytes addr).toNat :=
+  Memory.readNat_succ mem addr count
 
 /-- A read depends only on the bytes it reads. -/
 public theorem readNat_congr {mem mem' : Memory} {addr count : Nat}
     (same : ∀ i, i < count → mem'.bytes (addr + i) = mem.bytes (addr + i)) :
-    mem'.readNat addr count = mem.readNat addr count := by
-  induction count generalizing addr with
-  | zero => rfl
-  | succ _ ih =>
-    rw [readNat_succ, readNat_succ,
-      ih
-        (fun i lt => by
-          have := same (i + 1) (by omega); rwa [Nat.add_assoc, Nat.add_comm 1 i]),
-      show mem'.bytes addr = mem.bytes addr from same 0 (by omega)]
+    mem'.readNat addr count = mem.readNat addr count :=
+  Memory.readNat_congr same
 
 /-- Whether bytes may be read or written depends only on the regions. -/
 public theorem access_of_regions {mem mem' : Memory} (regions : mem'.regions = mem.regions)
     (addr count : Nat) :
     mem'.readable addr count = mem.readable addr count ∧
-      mem'.writable addr count = mem.writable addr count := by
-  simp [Memory.readable, Memory.writable, regions]
+      mem'.writable addr count = mem.writable addr count :=
+  Memory.access_of_regions regions addr count
 
 /-- A run of bytes is writable exactly when each byte is. -/
 public theorem writable_iff {mem : Memory} {addr count : Nat} :

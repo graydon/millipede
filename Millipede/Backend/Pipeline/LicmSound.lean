@@ -580,14 +580,6 @@ private theorem step_match {setting : Setting Nat width} {code code' : List (Ins
       | none => exact .inl ⟨step_nonJump_pc hi hjt hstep, step_nonJump_pc hj hjt hstep'⟩
       | some
         l =>
-        have jmpMode :
-          ∀ {l0},
-            state.jump code l0 = some (.running state1) →
-              state'.jump code' l0 = some (.running state1') →
-              findLabel code l0 = some state1.pc ∧ findLabel code' l0 = some state1'.pc := by
-          intro l0 hjq hjq'; obtain ⟨q1, hq1, hEq1⟩ := Option.map_eq_some_iff.mp hjq
-          obtain ⟨q2, hq2, hEq2⟩ := Option.map_eq_some_iff.mp hjq'
-          simp only [Config.running.injEq] at hEq1 hEq2; rw [← hEq1, ← hEq2]; exact ⟨hq1, hq2⟩
         have jBranch :
           ∀ (P : Prop) [Decidable P],
             jumpTarget instr = some l →
@@ -600,19 +592,71 @@ private theorem step_match {setting : Setting Nat width} {code code' : List (Ins
                   jumpTarget instr = some l0 ∧
                     findLabel code l0 = some state1.pc ∧ findLabel code' l0 = some state1'.pc) := by
           intro P _ htl h1 h2; by_cases hP : P
-          · simp only [hP, ↓reduceIte] at h1 h2; exact .inr ⟨l, htl, jmpMode h1 h2⟩
+          · simp only [hP, ↓reduceIte] at h1 h2
+            obtain ⟨_, hq1, e1⟩ := Option.map_eq_some_iff.mp h1
+            obtain ⟨_, hq2, e2⟩ := Option.map_eq_some_iff.mp h2
+            simp only [Config.running.injEq] at e1 e2
+            exact .inr ⟨l, htl, e1 ▸ hq1, e2 ▸ hq2⟩
           · simp only [hP, ↓reduceIte] at h1 h2; cases h1; cases h2; exact .inl ⟨rfl, rfl⟩
         cases instr <;> cases hjt
-        · rw [step_jmp setting hi] at hstep; rw [step_jmp setting hj] at hstep';
-          exact .inr ⟨_, rfl, jmpMode hstep hstep'⟩
+        · rw [step_jmp setting hi] at hstep; rw [step_jmp setting hj] at hstep'
+          exact jBranch True rfl (by simpa using hstep) (by simpa using hstep')
         · rw [step_jnz setting hi] at hstep; rw [step_jnz setting hj] at hstep'
-          rw [Operand.eval_agree fun x hx => hagree x (huses x hx)] at hstep';
+          rw [Operand.eval_agree fun x hx => hagree x (huses x hx)] at hstep'
           exact jBranch _ rfl hstep hstep'
         · rw [step_jcmp setting hi] at hstep; rw [step_jcmp setting hj] at hstep'
           rw [Operand.eval_agree fun x hx => hagree x (huses x (List.mem_append_left _ hx)),
             Operand.eval_agree fun x hx =>
               hagree x (huses x (List.mem_append_right _ hx))] at hstep'
           exact jBranch _ rfl hstep hstep'
+
+private theorem step_sim_hoisted {setting : Setting Nat width} {code : List (Instr Nat)}
+    {plan : LoopPlan} {code' : List (Instr Nat)} (chk : Checked code plan code')
+    {state state' : State Nat width} (sim : SimState code plan code' setting state state')
+    {instr : Instr Nat} (hi : code[state.pc]? = some instr)
+    (huses : ∀ x ∈ usesOf instr, x ∈ liveAt plan.live state.pc)
+    (hsuccLive : ∀ q ∈ successors code state.pc instr, ∀ x ∈ liveAt plan.live q,
+      x ∈ defsOf instr ∨ x ∈ liveAt plan.live state.pc)
+    {config : Config Nat width} (hstep : step setting code state = some config)
+    (hIn : (preOf code plan).length ≤ state.pc ∧
+      state.pc < (preOf code plan).length + (loopOf code plan).length)
+    (hpc' : state'.pc = (preOf code plan).length + (hoistedOf code plan).length +
+      keptBefore plan.mask (state.pc - (preOf code plan).length))
+    (hHoist : ∀ h ∈ hoistedOf code plan, HoistedHolds setting state'.vals h)
+    (hb : plan.mask[state.pc - (preOf code plan).length]? = some false) :
+    ∃ (steps0 : Nat) (config' : Config Nat width),
+      runSteps setting code' steps0 (.running state') = some config' ∧
+        match config, config' with
+        | .returned out, .returned out' => out' = out
+        | .running state1, .running state1' => SimState code plan code' setting state1 state1'
+        | _, _ => False := by
+  let i := state.pc - (preOf code plan).length
+  have hiLen : i < (loopOf code plan).length := by omega
+  have hiLoop : (loopOf code plan)[i]? = some instr := by
+    rw [← code_get_loop chk hiLen, show (preOf code plan).length + i = state.pc by omega, hi]
+  have hmemHoist : instr ∈ hoistedOf code plan := filterMask_get_false chk.maskLen hiLoop hb
+  obtain ⟨dst, hdst⟩ :=
+    Option.isSome_iff_exists.mp (checkHoistedSeq_dsts chk.hoistedOk instr hmemHoist)
+  obtain ⟨d', hd', hHoldVal⟩ := hHoist instr hmemHoist; rw [hdst] at hd'; cases hd'
+  have hLastNe : i + 1 < (loopOf code plan).length := by
+    have hlast := chk.lastKept; rw [List.getLast?_eq_getElem?, chk.maskLen] at hlast
+    have : i ≠ (loopOf code plan).length - 1 := fun e => by rw [← e, hb] at hlast; cases hlast
+    omega
+  rw [step_pureVal (setting := setting) hi hdst] at hstep; cases hstep
+  have hvalEq : state'.vals dst = pureVal setting state.vals instr :=
+    hHoldVal.trans (pureVal_congr fun x hx => sim.live x (huses x hx))
+  have hsuccMem : state.pc + 1 ∈ successors code state.pc instr := by
+    cases instr <;> cases hdst <;> simp [successors]
+  refine ⟨0, .running state', rfl, sim.mem, sim.world, sim.cost, sim.calls, fun x hx => ?_, ?_⟩
+  · rcases hsuccLive _ hsuccMem x hx with hd | hp
+    · rw [dstOf_defs hdst, List.mem_singleton] at hd; subst hd; simp [setVal, hvalEq]
+    · by_cases hxd : x = dst <;> simp [setVal, hxd, hvalEq, sim.live x hp]
+  · have hNextIn : (preOf code plan).length ≤ state.pc + 1 ∧
+        state.pc + 1 < (preOf code plan).length + (loopOf code plan).length := by omega
+    dsimp only [State.next]; simp only [hNextIn]
+    rw [hpc', show state.pc + 1 - (preOf code plan).length = i + 1 by omega,
+      keptBefore_succ_false hb]
+    exact ⟨rfl, hHoist⟩
 
 private theorem step_sim {setting : Setting Nat width} {code : List (Instr Nat)} {plan : LoopPlan}
     {code' : List (Instr Nat)} (chk : Checked code plan code') {state state' : State Nat width}
@@ -626,50 +670,21 @@ private theorem step_sim {setting : Setting Nat width} {code : List (Instr Nat)}
         | _, _ => False := by
   obtain ⟨instr, hi⟩ : ∃ instr, code[state.pc]? = some instr := by
     cases hget : code[state.pc]? with
-    | none =>
-      rw [step_none setting hget] at hstep; cases hstep
+    | none => rw [step_none setting hget] at hstep; cases hstep
     | some instr => exact ⟨instr, rfl⟩
   obtain ⟨huses, hsuccLive⟩ := checkLiveValid_at chk.liveValid hi
   by_cases hIn :
     (preOf code plan).length ≤ state.pc ∧
       state.pc < (preOf code plan).length + (loopOf code plan).length
   · have hpos := sim.pos; simp only [hIn] at hpos; obtain ⟨hpc', hHoist⟩ := hpos
-    let i := state.pc - (preOf code plan).length;
+    let i := state.pc - (preOf code plan).length
     have hiLen : i < (loopOf code plan).length := by omega
     have hiLoop : (loopOf code plan)[i]? = some instr := by
       rw [← code_get_loop chk hiLen, show (preOf code plan).length + i = state.pc by omega, hi]
     obtain ⟨b, hb⟩ :=
-      Option.isSome_iff_exists.mp
-        (isSome_getElem?_iff.mpr
-          (by
-            rw [chk.maskLen]; exact hiLen))
+      Option.isSome_iff_exists.mp (isSome_getElem?_iff.mpr (by rw [chk.maskLen]; exact hiLen))
     cases b
-    · have hmemHoist : instr ∈ hoistedOf code plan := filterMask_get_false chk.maskLen hiLoop hb
-      obtain ⟨dst, hdst⟩ :=
-        Option.isSome_iff_exists.mp (checkHoistedSeq_dsts chk.hoistedOk instr hmemHoist)
-      obtain ⟨d', hd', hHoldVal⟩ := hHoist instr hmemHoist; rw [hdst] at hd'; cases hd'
-      have hLastNe : i + 1 < (loopOf code plan).length := by
-        have hlast := chk.lastKept; rw [List.getLast?_eq_getElem?, chk.maskLen] at hlast
-        have : i ≠ (loopOf code plan).length - 1 := fun e => by
-          rw [← e, hb] at hlast; cases hlast
-        omega
-      rw [step_pureVal (setting := setting) hi hdst] at hstep; cases hstep
-      have hvalEq : state'.vals dst = pureVal setting state.vals instr :=
-        hHoldVal.trans (pureVal_congr fun x hx => sim.live x (huses x hx))
-      have hsuccMem : state.pc + 1 ∈ successors code state.pc instr := by
-        cases instr <;> cases hdst <;> simp [successors]
-      refine ⟨0, .running state', rfl, sim.mem, sim.world, sim.cost, sim.calls, fun x hx => ?_, ?_⟩
-      · rcases hsuccLive _ hsuccMem x hx with hd | hp
-        · rw [dstOf_defs hdst, List.mem_singleton] at hd; subst hd; simp [setVal, hvalEq]
-        · by_cases hxd : x = dst <;> simp [setVal, hxd, hvalEq, sim.live x hp]
-      · have hNextIn :
-          (preOf code plan).length ≤ state.pc + 1 ∧
-            state.pc + 1 < (preOf code plan).length + (loopOf code plan).length := by
-          omega
-        dsimp only [State.next]; simp only [hNextIn]
-        rw [hpc', show state.pc + 1 - (preOf code plan).length = i + 1 by omega,
-          keptBefore_succ_false hb];
-        exact ⟨rfl, hHoist⟩
+    · exact step_sim_hoisted chk sim hi huses hsuccLive hstep hIn hpc' hHoist hb
     · have hjLoop' : (loop'Of code plan)[keptBefore plan.mask i]? = some instr :=
         filterMask_get_keptBefore chk.maskLen hiLoop hb
       have hj : code'[state'.pc]? = some instr := by
@@ -679,31 +694,24 @@ private theorem step_sim {setting : Setting Nat width} {code : List (Instr Nat)}
           fun _ _ => findLabel_exists chk
       cases config with
       | returned out => exact ⟨1, .returned out, by simp [runSteps, hm], rfl⟩
-      | running
-        state1 =>
+      | running state1 =>
         obtain ⟨state1', hstep', hmem1, hworld1, hcost1, hcalls1, hlive1, hpcMode⟩ := hm
-        refine
-          ⟨1, .running state1', by simp [runSteps, hstep'],
-            ⟨hmem1, hworld1, hcost1, hcalls1, hlive1, ?_⟩⟩
+        refine ⟨1, .running state1', by simp [runSteps, hstep'], ⟨hmem1, hworld1, hcost1, hcalls1, hlive1, ?_⟩⟩
         split
         · rename_i hIn1
-          refine
-            ⟨?_,
-              hoisted_preserves_of_remDefs chk hHoist fun x hnx =>
-                step_preserves_nondef hj (chk.noCallInLoop instr (List.mem_of_getElem? hjLoop'))
-                  hstep' fun hxd =>
-                  hnx (List.mem_flatMap.mpr ⟨instr, List.mem_of_getElem? hjLoop', hxd⟩)⟩
+          refine ⟨?_, hoisted_preserves_of_remDefs chk hHoist fun x hnx =>
+            step_preserves_nondef hj (chk.noCallInLoop instr (List.mem_of_getElem? hjLoop'))
+              hstep' fun hxd => hnx (List.mem_flatMap.mpr ⟨instr, List.mem_of_getElem? hjLoop', hxd⟩)⟩
           rcases hpcMode with ⟨hpc1, hpc1'⟩ | ⟨l, _, hq, hq'⟩
           · rw [hpc1', hpc', hpc1, show state.pc + 1 - (preOf code plan).length = i + 1 by omega,
-              keptBefore_succ_true hb];
-            dsimp only [i]; omega
+              keptBefore_succ_true hb]; dsimp only [i]; omega
           · obtain ⟨j, hjEq, _, hcode'L⟩ := findLabel_in_loop chk hq hIn1
             rw [hq'] at hcode'L; rw [Option.some.inj hcode'L, hjEq, Nat.add_sub_cancel_left]
         · rename_i hOut1
           rcases hpcMode with ⟨hpc1, hpc1'⟩ | ⟨l, _, hq, hq'⟩
           · have hiEnd : i + 1 = (loopOf code plan).length := by omega
             have hkb := keptBefore_succ_true hb; rw [hiEnd, keptBefore_len chk.maskLen] at hkb
-            have hsum := code_len_parts chk; change (loop'Of code plan).length = _ at hkb;
+            have hsum := code_len_parts chk; change (loop'Of code plan).length = _ at hkb
             rw [hpc1', hpc', hpc1]; dsimp only [i] at hkb; omega
           · rw [findLabel_out_loop chk hq hOut1] at hq'; exact (Option.some.inj hq').symm
   · have hpos := sim.pos; simp only [hIn, ↓reduceIte] at hpos
@@ -716,14 +724,12 @@ private theorem step_sim {setting : Setting Nat width} {code : List (Instr Nat)}
         findLabel_exists chk
     cases config with
     | returned out => exact ⟨1, .returned out, by simp [runSteps, hm], rfl⟩
-    | running
-      state1 =>
+    | running state1 =>
       obtain ⟨state1', hstep', hmem1, hworld1, hcost1, hcalls1, hlive1, hpcMode⟩ := hm
       have hpcEq : state1'.pc = state1.pc := by
         rcases hpcMode with ⟨h1, h2⟩ | ⟨l, hl, hq, hq'⟩
         · rw [h2, hpos, h1]
-        · rw [(outside_noEntryJump_target chk hIn hi hl hq).2] at hq';
-          exact (Option.some.inj hq').symm
+        · rw [(outside_noEntryJump_target chk hIn hi hl hq).2] at hq'; exact (Option.some.inj hq').symm
       by_cases hIn1 :
         (preOf code plan).length ≤ state1.pc ∧
           state1.pc < (preOf code plan).length + (loopOf code plan).length
@@ -736,11 +742,9 @@ private theorem step_sim {setting : Setting Nat width} {code : List (Instr Nat)}
             rw [runSteps_add]; simp [runSteps, hstep', hrunH],
             ⟨hmem''.trans hmem1, hworld''.trans hworld1, hcost''.trans hcost1,
               hcalls''.trans hcalls1, fun x hx => (hliveH x (hpre ▸ hx)).trans (hlive1 x hx), ?_⟩⟩
-        simp only [hIn1]; rw [hpre, Nat.sub_self, keptBefore_zero, Nat.add_zero];
+        simp only [hIn1]; rw [hpre, Nat.sub_self, keptBefore_zero, Nat.add_zero]
         exact ⟨hpc'', hHoist1''⟩
-      · refine
-          ⟨1, .running state1', by simp [runSteps, hstep'],
-            ⟨hmem1, hworld1, hcost1, hcalls1, hlive1, ?_⟩⟩
+      · refine ⟨1, .running state1', by simp [runSteps, hstep'], ⟨hmem1, hworld1, hcost1, hcalls1, hlive1, ?_⟩⟩
         simp only [hIn1, ↓reduceIte]; exact hpcEq
 
 private theorem runSteps_sim {setting : Setting Nat width} {code : List (Instr Nat)}

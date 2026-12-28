@@ -154,6 +154,21 @@ public theorem setVals_agree {vals vals' after after' : Nat → Word width} {dst
 
 /-- Two configurations that one instruction leaves from two states: the same return, or running
 states that differ from each other only in index and valuation, agree on `agree`, and are both
+after the instruction or both at a label mapped by `f`. This is a `Prop`. -/
+@[expose] public def StepsAlikeWith (f : Nat → Nat) (code code' : List (Instr Nat)) (pc pc' : Nat)
+    (agree : Nat → Prop) : Config Nat width → Config Nat width → Prop
+  | .returned out, .returned out' => out' = out
+  | .running state, .running state' =>
+    state' =
+        { state with
+          pc := state'.pc, vals := state'.vals } ∧
+      (∀ x, agree x → state'.vals x = state.vals x) ∧
+      ((state.pc = pc + 1 ∧ state'.pc = pc' + 1) ∨
+        ∃ l, Lin.findLabel code l = some state.pc ∧ Lin.findLabel code' (f l) = some state'.pc)
+  | _, _ => False
+
+/-- Two configurations that one instruction leaves from two states: the same return, or running
+states that differ from each other only in index and valuation, agree on `agree`, and are both
 after the instruction or both at a label. This is a `Prop`. -/
 @[expose] public def StepsAlike (code code' : List (Instr Nat)) (pc pc' : Nat) (agree : Nat → Prop) :
     Config Nat width → Config Nat width → Prop
@@ -166,6 +181,29 @@ after the instruction or both at a label. This is a `Prop`. -/
       ((state.pc = pc + 1 ∧ state'.pc = pc' + 1) ∨
         ∃ l, Lin.findLabel code l = some state.pc ∧ Lin.findLabel code' l = some state'.pc)
   | _, _ => False
+
+/-- The same instruction (up to label renaming `f`) at the index of each of two states, which
+differ only in index and valuation and agree on what the instruction reads. -/
+public structure RenamedInstr (f : Nat → Nat) (code code' : List (Instr Nat))
+    (state state' : State Nat width) (instr : Instr Nat) : Prop where
+  /-- the instruction of the first code -/
+  old : code[state.pc]? = some instr
+  /-- the renamed instruction of the second code -/
+  new : code'[state'.pc]? = some (mapInstrLabels f instr)
+  /-- the states differ only in index and valuation -/
+  rest :
+    state' =
+      { state with
+        pc := state'.pc, vals := state'.vals }
+  /-- the states agree on what the instruction reads -/
+  reads : ∀ x ∈ usesOf instr, state'.vals x = state.vals x
+  /-- the second code has every label the instruction may jump to -/
+  labels :
+    ∀ l p,
+      (match instr with
+      | .jmp t | .jnz _ t | .jcmp _ _ _ t => l = t
+      | _ => False) →
+        Lin.findLabel code l = some p → ∃ p', Lin.findLabel code' (f l) = some p'
 
 /-- The same instruction at the index of each of two states, which differ only in index and
 valuation and agree on what the instruction reads. This is proof-only evidence. -/
@@ -185,16 +223,15 @@ public structure SameInstr (code code' : List (Instr Nat)) (state state' : State
   /-- the second code has every label the first has -/
   labels : ∀ l p, Lin.findLabel code l = some p → ∃ p', Lin.findLabel code' l = some p'
 
-/-- **One instruction run from two states that agree on what it reads leaves states alike**: the
-same return, or states that agree where the old ones agreed and on what the instruction writes,
-both after it or both at the same label. The proof takes the instruction case by case. -/
-public theorem step_same (setting : Setting Nat width) {code code' : List (Instr Nat)}
-    {state state' : State Nat width} {instr : Instr Nat}
-    (same : SameInstr code code' state state' instr) {config : Config Nat width}
+/-- **One instruction (up to label renaming `f`) run from two states that agree on what it reads
+leaves states alike**. -/
+public theorem step_renamed (f : Nat → Nat) (setting : Setting Nat width)
+    {code code' : List (Instr Nat)} {state state' : State Nat width} {instr : Instr Nat}
+    (same : RenamedInstr f code code' state state' instr) {config : Config Nat width}
     (h : step setting code state = some config) :
     ∃ config',
       step setting code' state' = some config' ∧
-        StepsAlike code code' state.pc state'.pc
+        StepsAlikeWith f code code' state.pc state'.pc
           (fun x => state'.vals x = state.vals x ∨ x ∈ defsOf instr) config config' := by
   obtain ⟨old, new, rest, reads, labels⟩ := same
   -- every operand the instruction reads has the same word in both states
@@ -208,18 +245,21 @@ public theorem step_same (setting : Setting Nat width) {code code' : List (Instr
       (∀ x ∈ ops.flatMap operandLocs, x ∈ usesOf instr) →
         Operand.evalList state'.vals ops = Operand.evalList state.vals ops :=
     fun ops sub => Operand.evalList_agree fun x hx => reads x (sub x hx)
-  -- a jump of the old code to a label is one of the new code to the same label
+  -- a jump of the old code to a label is one of the new code to the renamed label
   have jump :
     ∀ l config,
       defsOf instr = [] →
+        (match instr with
+        | .jmp t | .jnz _ t | .jcmp _ _ _ t => l = t
+        | _ => False) →
         state.jump code l = some config →
         ∃ config',
-          state'.jump code' l = some config' ∧
-            StepsAlike code code' state.pc state'.pc
+          state'.jump code' (f l) = some config' ∧
+            StepsAlikeWith f code code' state.pc state'.pc
               (fun x => state'.vals x = state.vals x ∨ x ∈ defsOf instr) config config' := by
-    intro l config nodefs hj
+    intro l config nodefs hl hj
     obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.mp hj
-    obtain ⟨p', hp'⟩ := labels l p hp
+    obtain ⟨p', hp'⟩ := labels l p hl hp
     refine ⟨.running { state' with pc := p' }, by simp only [State.jump, hp', Option.map_some], ?_⟩
     refine ⟨by rw [rest], fun x hx => ?_, Or.inr ⟨l, hp, hp'⟩⟩
     rcases hx with hx | hx
@@ -229,7 +269,7 @@ public theorem step_same (setting : Setting Nat width) {code code' : List (Instr
   have next :
     ∀ (vals : Nat → Word width) (vals' : Nat → Word width),
       (∀ x, (state'.vals x = state.vals x ∨ x ∈ defsOf instr) → vals' x = vals x) →
-        StepsAlike code code' state.pc state'.pc
+        StepsAlikeWith f code code' state.pc state'.pc
           (fun x => state'.vals x = state.vals x ∨ x ∈ defsOf instr) (state.next vals)
           (state'.next vals') :=
     fun _ _ agree => ⟨by rw [rest], agree, Or.inl ⟨rfl, rfl⟩⟩
@@ -286,15 +326,13 @@ public theorem step_same (setting : Setting Nat width) {code code' : List (Instr
     rw [step_store setting new, ev addr (fun _ => List.mem_append_left _),
       ev src (fun _ => List.mem_append_right _), mem', hm, Option.map_some]
     exact ⟨_, rfl, by rw [world', cost', calls'], nodef rfl, Or.inl ⟨rfl, rfl⟩⟩
-  | loadIdx dst w base index scale
-    offset =>
+  | loadIdx dst w base index scale offset =>
     rw [step_loadIdx setting old] at h
     obtain ⟨value, hv, rfl⟩ := Option.map_eq_some_iff.mp h
     rw [step_loadIdx setting new, ev base (fun _ => List.mem_append_left _),
       ev index (fun _ => List.mem_append_right _), mem', hv, Option.map_some]
     exact ⟨_, rfl, next _ _ (set1 dst _ rfl)⟩
-  | storeIdx w base index scale offset
-    src =>
+  | storeIdx w base index scale offset src =>
     rw [step_storeIdx setting old] at h
     obtain ⟨mem, hm, rfl⟩ := Option.map_eq_some_iff.mp h
     rw [step_storeIdx setting new,
@@ -329,20 +367,20 @@ public theorem step_same (setting : Setting Nat width) {code code' : List (Instr
   | jmp l =>
     rw [step_jmp setting old] at h
     rw [step_jmp setting new]
-    exact jump l _ rfl h
+    exact jump l _ rfl rfl h
   | jnz cond l =>
     rw [step_jnz setting old] at h
     rw [step_jnz setting new, ev cond fun _ hx => hx]
     by_cases c : Operand.eval state.vals cond = 0
     · simp only [c, ne_eq, not_true_eq_false, ↓reduceIte] at h ⊢
       cases h; exact ⟨_, rfl, next _ _ (nodef rfl)⟩
-    · simp only [c, ne_eq, not_false_eq_true, ↓reduceIte] at h ⊢; exact jump l _ rfl h
+    · simp only [c, ne_eq, not_false_eq_true, ↓reduceIte] at h ⊢; exact jump l _ rfl rfl h
   | jcmp cmp lhs rhs l =>
     rw [step_jcmp setting old] at h
     rw [step_jcmp setting new, ev lhs (fun _ => List.mem_append_left _),
       ev rhs (fun _ => List.mem_append_right _)]
     by_cases c : cmp.eval (Operand.eval state.vals lhs) (Operand.eval state.vals rhs)
-    · simp only [c, ↓reduceIte] at h ⊢; exact jump l _ rfl h
+    · simp only [c, ↓reduceIte] at h ⊢; exact jump l _ rfl rfl h
     · simp only [c] at h ⊢; cases h; exact ⟨_, rfl, next _ _ (nodef rfl)⟩
   | ret vals =>
     rw [step_ret setting old] at h; cases h
@@ -352,6 +390,22 @@ public theorem step_same (setting : Setting Nat width) {code code' : List (Instr
   | tick n =>
     rw [step_tick setting old] at h; cases h
     exact ⟨_, step_tick setting new, by rw [rest], nodef rfl, Or.inl ⟨rfl, rfl⟩⟩
+
+/-- **One instruction run from two states that agree on what it reads leaves states alike**: the
+same return, or states that agree where the old ones agreed and on what the instruction writes,
+both after it or both at the same label. -/
+public theorem step_same (setting : Setting Nat width) {code code' : List (Instr Nat)}
+    {state state' : State Nat width} {instr : Instr Nat}
+    (same : SameInstr code code' state state' instr) {config : Config Nat width}
+    (h : step setting code state = some config) :
+    ∃ config',
+      step setting code' state' = some config' ∧
+        StepsAlike code code' state.pc state'.pc
+          (fun x => state'.vals x = state.vals x ∨ x ∈ defsOf instr) config config' := by
+  simpa [StepsAlike, StepsAlikeWith] using
+    step_renamed id setting
+      ⟨same.old, by simpa using same.new, same.rest, same.reads, fun l p _ hp => same.labels l p hp⟩
+      h
 
 end Step
 

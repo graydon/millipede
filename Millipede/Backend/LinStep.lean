@@ -304,6 +304,155 @@ public theorem step_pc {state' : State L width} (h : step setting code state = s
       simp only [State.next, Option.some.injEq, Config.running.injEq] at h; subst h; exact .inl rfl
     case ret => cases h
 
+/-- A step of an instruction that is not a jump goes to `state.pc + 1`. -/
+public theorem step_nonJump_pc {state' : State L width} {instr : Instr L}
+    (hi : code[state.pc]? = some instr)
+    (hnj :
+      match instr with
+      | .jmp _ | .jnz _ _ | .jcmp _ _ _ _ => False
+      | _ => True)
+    (h : step setting code state = some (.running state')) : state'.pc = state.pc + 1 := by
+  cases instr <;> simp only [step, hi] at h
+  case jmp | jnz | jcmp => exact False.elim hnj
+  case ret => cases h
+  case mov | bin | frameAddr | label | tick =>
+    simp only [State.next, Option.some.injEq, Config.running.injEq] at h; subst h; rfl
+  case load | store | loadIdx | storeIdx =>
+    obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
+    simp only [State.next, Config.running.injEq] at h; rw [← h]
+  case call | syscall =>
+    split at h; · cases h
+    obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
+    simp only [Config.running.injEq] at h; rw [← h]
+
 end Step
+
+/-! ## Label mapping -/
+
+/-- Apply `f` to every label defined or targeted by an instruction. -/
+@[expose] public def mapInstrLabels {L : Type} (f : Nat → Nat) : Instr L → Instr L
+  | .label l => .label (f l)
+  | .jmp l => .jmp (f l)
+  | .jnz c l => .jnz c (f l)
+  | .jcmp cmp lhs rhs l => .jcmp cmp lhs rhs (f l)
+  | i => i
+
+/-- Mapping labels with `id` leaves every instruction unchanged. -/
+@[simp] public theorem mapInstrLabels_id {L : Type} (instr : Instr L) :
+    mapInstrLabels id instr = instr := by
+  cases instr <;> rfl
+
+/-! ## Memory view algebra -/
+
+section Memory
+
+/-- The byte `Memory.writeNat` leaves at address `a`. -/
+public theorem Memory.writeNat_bytes (mem : Memory) (addr count value a : Nat) :
+    (mem.writeNat addr count value).bytes a =
+      if addr ≤ a ∧ a < addr + count then UInt8.ofNat (value / 256 ^ (a - addr))
+      else mem.bytes a := by
+  simp only [Memory.writeNat, Memory.writeBytes,
+    show (Memory.natBytes value count).length = count by simp [Memory.natBytes]]
+  split
+  · simp [Memory.natBytes, List.getD_eq_getElem?_getD, show a - addr < count by omega]
+  · rfl
+
+/-- `Memory.writeNat` leaves every byte outside `[addr, addr + count)` unchanged. -/
+public theorem Memory.writeNat_bytes_apart (mem : Memory) {addr count : Nat} (value : Nat) {a : Nat}
+    (apart : a < addr ∨ addr + count ≤ a) : (mem.writeNat addr count value).bytes a = mem.bytes a :=
+  (Memory.writeNat_bytes mem addr count value a).trans (ite_eq_right_iff.mpr (by omega))
+
+/-- Two `Memory.writeNat`s of the same value at `[addr, addr + count)` agree on that range. -/
+public theorem Memory.writeNat_bytes_inside (mem mem' : Memory) {addr count value a : Nat}
+    (inside : addr ≤ a ∧ a < addr + count) :
+    (mem.writeNat addr count value).bytes a = (mem'.writeNat addr count value).bytes a := by
+  simp [Memory.writeNat_bytes, inside]
+
+/-- Reading `count + 1` bytes reads `addr` as the low byte and `count` bytes from `addr + 1`. -/
+public theorem Memory.readNat_succ (mem : Memory) (addr count : Nat) :
+    mem.readNat addr (count + 1) = mem.readNat (addr + 1) count * 256 + (mem.bytes addr).toNat := by
+  simp only [Memory.readNat, List.range_succ_eq_map, List.foldr_cons, List.foldr_map, Nat.add_zero]
+  congr 2
+  simp only [Nat.succ_eq_add_one, Nat.add_comm _ 1, Nat.add_assoc, Nat.add_left_comm addr 1]
+
+/-- `Memory.readNat` depends only on the bytes in `[addr, addr + count)`. -/
+public theorem Memory.readNat_congr {mem mem' : Memory} {addr count : Nat}
+    (same : ∀ i, i < count → mem'.bytes (addr + i) = mem.bytes (addr + i)) :
+    mem'.readNat addr count = mem.readNat addr count := by
+  induction count generalizing addr with
+  | zero => rfl
+  | succ _ ih =>
+    rw [Memory.readNat_succ, Memory.readNat_succ,
+      ih (fun i lt => by
+        have := same (i + 1) (by omega); rwa [Nat.add_assoc, Nat.add_comm 1 i]),
+      show mem'.bytes addr = mem.bytes addr from same 0 (by omega)]
+
+/-- `Memory.readNat` over bytes matching `value / 256 ^ i` equals `value % 256 ^ count`. -/
+public theorem Memory.readNat_of_bytes (mem : Memory) (addr count value : Nat)
+    (holds : ∀ i, i < count → mem.bytes (addr + i) = UInt8.ofNat (value / 256 ^ i)) :
+    mem.readNat addr count = value % 256 ^ count := by
+  induction count generalizing addr value with
+  | zero => simp [Memory.readNat, Nat.mod_one]
+  | succ count ih =>
+    rw [Memory.readNat_succ,
+      ih (addr + 1) (value / 256) (fun i lt => by
+        have := holds (i + 1) (by omega)
+        rw [Nat.add_assoc, Nat.add_comm 1 i, this, Nat.pow_succ', Nat.div_div_eq_div_mul]),
+      show mem.bytes addr = _ from holds 0 (by omega), Nat.pow_succ', Nat.mod_mul]
+    simp; omega
+
+/-- Reading `count` bytes yields a number below `2 ^ (8 * count)`. -/
+public theorem Memory.readNat_lt_two_pow (mem : Memory) (addr count : Nat) :
+    mem.readNat addr count < 2 ^ (8 * count) := by
+  have hpow : 256 ^ count = 2 ^ (8 * count) := by
+    rw [show (256 : Nat) = 2 ^ 8 by rfl, ← Nat.pow_mul]
+  rw [← hpow]
+  clear hpow
+  induction count generalizing addr with
+  | zero => simp [Memory.readNat]
+  | succ n ih =>
+    rw [Memory.readNat_succ, Nat.pow_succ']
+    have ih1 : mem.readNat (addr + 1) n + 1 ≤ 256 ^ n := ih (addr + 1)
+    have hb : (mem.bytes addr).toNat < 256 := UInt8.toNat_lt (mem.bytes addr)
+    calc
+      mem.readNat (addr + 1) n * 256 + (mem.bytes addr).toNat
+      _ < (mem.readNat (addr + 1) n + 1) * 256 := by omega
+      _ ≤ 256 ^ n * 256 := Nat.mul_le_mul_right 256 ih1
+      _ = 256 * 256 ^ n := Nat.mul_comm _ _
+
+/-- Whether bytes may be read or written depends only on `regions`. -/
+public theorem Memory.access_of_regions {mem mem' : Memory} (regions : mem'.regions = mem.regions)
+    (addr count : Nat) :
+    mem'.readable addr count = mem.readable addr count ∧
+      mem'.writable addr count = mem.writable addr count := by
+  simp [Memory.readable, Memory.writable, regions]
+
+/-- Reading back `count` bytes immediately after `Memory.writeNat` returns `value % 2 ^ (8 * count)`. -/
+public theorem Memory.loadWord_writeNat {width : Nat} {mem : Memory} {addr count value : Nat}
+    (writable : mem.writable addr count = true) :
+    loadWord width (mem.writeNat addr count value) count addr =
+      some (BitVec.ofNat width (value % 2 ^ (8 * count))) := by
+  have hpow : 256 ^ count = 2 ^ (8 * count) := by
+    rw [show (256 : Nat) = 2 ^ 8 by rfl, ← Nat.pow_mul]
+  have read : (mem.writeNat addr count value).readNat addr count = value % 2 ^ (8 * count) := by
+    rw [Memory.readNat_of_bytes _ addr count value fun i lt => by
+        rw [Memory.writeNat_bytes]; simp [lt],
+      hpow]
+  have readable :=
+    (Memory.access_of_regions (mem := mem) (mem' := mem.writeNat addr count value) rfl addr count).1
+  simp [loadWord, readable, Memory.readable_of_writable writable, read]
+
+/-- A loaded word of `count` bytes fits below `2 ^ (8 * count)`. -/
+public theorem loadWord_toNat_lt_bytes {width : Nat} {mem : Memory} {count addr : Nat}
+    {value : Word width} (hload : loadWord width mem count addr = some value) :
+    value.toNat < 2 ^ (8 * count) := by
+  simp only [loadWord] at hload
+  split at hload
+  · cases hload
+    rw [BitVec.toNat_ofNat]
+    exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (Memory.readNat_lt_two_pow mem addr count)
+  · cases hload
+
+end Memory
 
 end Millipede.Backend
