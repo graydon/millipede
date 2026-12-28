@@ -9,8 +9,8 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `e01bee6c` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,826` LOC
-(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `33,972` LOC, `examples` is `57,037` LOC, and
+At `9588b938` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `141,407` LOC
+(`<= 150,000`, `lean-fmt` formatted), `stdlib` is `33,972` LOC, `examples` is `57,412` LOC, and
 `tests` is `17,287` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
 theorems (`CHeadline` on Linux and arm64 macOS).
@@ -94,9 +94,10 @@ forwarding).
     `mapInstrLabels` + `Memory` view algebra in `Backend/LinStep.lean`, `step_renamed` in
     `Pipeline/Pad.lean`, deduplicated `DeadStore`/`FrameMem`/`SelMem`/`SelFixed`/`SelMoves`/
     `Unroll*`/`LicmSound`/`SelCall`; `gate: green` 28/28)
-  - **Track 1.0-CompileAbstractions (`taskset -c 18-23`):** raise abstraction barriers and cut
-    compiler LOC across `Millipede/Compile/{LowerSim*,BorrowSound*,Inline*,TypeSound*,LabelSound*}.lean`
-    — running
+  - **Track 1.0-CompileAbstractions (`c0dec1a9` -> `1adc7340`):** landed on `main`
+    (`WidePairPost`/`WideBinArgs`/`operand_eval_congr`/`execPure` across `LowerSimWide*`/
+    `LowerSimValueProofs`/`LowerSimChecked`, `LockMode.join_*` in `LabelSoundLock`, `-419`
+    compiler LOC; `gate: green` 28/28)
   - **Track NEXT-ExpSoundFits (`15240022` -> `ffd1227f`):** landed on `main` (`ValFits`/`StoreFits`
     through `Typed.Exp.sound`, `Exp.agrees_fits`, `Tests/TranslateFits`; `gate: green` 28/28)
   - **Track Refactor-BackendProofs (`829383f9` -> `78f51ae7`):** landed on `main` (`-382` LOC in
@@ -144,9 +145,10 @@ forwarding).
     (`Meta/Frame.lean` `Lens`/`Independent` $O(1)$ frame theorems + `dsimproc [simp] setterProj` +
     `Tests/MetaFrame.lean`; `@[grind =]` setter lemmas retained in `Derive.lean` for post-`if`-split
     equalities inside `grind`; `gate: green` 28/28)
-  - **Track 1.0-WgBoundaries (`taskset -c 0-5`):** `WgRoot.model`, `Wg.msgCodec`, Level-2 `WgEvent`
-    (`IpAddr`/`CidrPrefix`), `Reactor.prefixInvariant`, plus queued iter 10 `Wg` hygiene cleanups
-    (`Millipede/Examples/Wg/*.lean`) — running
+  - **Track 1.0-WgBoundaries (`cac7cb4d` -> `9588b938`):** landed on `main` (`WgRoot.model`,
+    `Wg.msgCodec`, Level-2 `WgEvent` (`IpAddr`/`CidrPrefix`), `Reactor.prefixInvariant`, plus
+    queued iter 10 `Wg` hygiene cleanups across `Millipede/Examples/Wg/*.lean`; `gate: green`
+    28/28)
   - **Track 1.0-Lz4GzipBoundaries (`taskset -c 6-11`):** `Lz4.frameChunkCodec`, `Lz4Root.model`,
     `lz4c_encodes`/`lz4d_decodes` via `Reactor.prefixInvariant`, plus `GunzipRoot.model`/
     `GzipRoot.model` + `StdioEvent` (`Millipede/Examples/{Lz4,Gzip}/*.lean`) — running
