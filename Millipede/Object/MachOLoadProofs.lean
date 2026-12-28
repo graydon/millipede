@@ -804,42 +804,32 @@ theorem executable_found {image : Image} {code : Segment} {rest : List Segment}
     rfl
   refine ⟨?_, ?_, ?_⟩
   · constructor; constructor
-    · rw [skip2 (by decide) (by decide), linkEditCommands, List.drop_succ_cons, List.drop_succ_cons,
-        List.drop_zero];
+    · rw [skip2 (by decide) (by decide), linkEditCommands, List.drop_succ_cons,
+        List.drop_succ_cons, List.drop_zero]
       dsimp only [symtabCommand, Dysymtab.bytes, buildVersionCommand]
       iterate 5 rw [find?_cmd_ne (by decide)]
       exact find?_cmd_eq (by decide)
     · exact read_cmd_here (pre := []) rfl rfl (by omega)
   · constructor; constructor
-    · rw [skip2 (by decide) (by decide), linkEditCommands, List.drop_succ_cons, List.drop_succ_cons,
-        List.drop_zero, symtabCommand, find?_cmd_eq (by decide)]
+    · rw [skip2 (by decide) (by decide), linkEditCommands, List.drop_succ_cons,
+        List.drop_succ_cons, List.drop_zero, symtabCommand, find?_cmd_eq (by decide)]
     · exact
-        ⟨read_cmd_here (pre := []) rfl rfl
-            (by
-              simp only [importTables, Nat.reducePow]; omega),
+        ⟨read_cmd_here (pre := []) rfl rfl (by simp only [importTables, Nat.reducePow]; omega),
           read_cmd_here (pre := le 4 (importTables image).symoff ++ le 4 image.imports.length)
             (tail := le 4 (linkEdit image).strings.length) (by simp [length_le])
-            (by simp [importTables, List.append_assoc])
-            (by
-              simp only [importTables, Nat.reducePow]; omega),
-          read_cmd_here (pre :=
-            le 4 (importTables image).symoff ++ le 4 image.imports.length ++
+            (by simp [importTables, List.append_assoc]) (by simp only [importTables, Nat.reducePow]; omega),
+          read_cmd_here (pre := le 4 (importTables image).symoff ++ le 4 image.imports.length ++
               le 4 ((importTables image).symoff + (linkEdit image).symbols.length))
             (tail := []) (by simp [length_le]) (by simp [importTables, List.append_assoc])
-            (by
-              simp only [Nat.reducePow]; omega)⟩
+            (by simp only [Nat.reducePow]; omega)⟩
   · constructor; constructor
-    · rw [skip2 (by decide) (by decide), linkEditCommands, List.drop_succ_cons, List.drop_succ_cons,
-        List.drop_zero];
-      dsimp only [symtabCommand, Dysymtab.bytes]
-      rw [find?_cmd_ne (by decide), find?_cmd_eq (by decide)]
-    · exact
-        read_cmd_here (pre :=
-          le 4 0 ++ le 4 0 ++ le 4 0 ++ le 4 0 ++ le 4 0 ++ le 4 image.imports.length ++ zeros 24)
-          (tail := le 4 (2 * image.imports.length) ++ zeros 16) (by simp [length_le, zeros])
-          (by simp [importTables, List.append_assoc])
-          (by
-            simp only [importTables, Nat.reducePow]; omega)
+    · rw [skip2 (by decide) (by decide), linkEditCommands, List.drop_succ_cons,
+        List.drop_succ_cons, List.drop_zero]
+      dsimp only [symtabCommand, Dysymtab.bytes]; rw [find?_cmd_ne (by decide), find?_cmd_eq (by decide)]
+    · exact read_cmd_here (pre := le 4 0 ++ le 4 0 ++ le 4 0 ++ le 4 0 ++ le 4 0 ++
+          le 4 image.imports.length ++ zeros 24)
+        (tail := le 4 (2 * image.imports.length) ++ zeros 16) (by simp [length_le, zeros])
+        (by simp [importTables, List.append_assoc]) (by simp only [importTables, Nat.reducePow]; omega)
 
 /-- The first of an executable's segment commands named `__TEXT` is the code's, whose address is
 that of the header. -/
