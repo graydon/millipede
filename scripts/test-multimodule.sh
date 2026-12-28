@@ -178,7 +178,7 @@ edit_body() {
   for file in MultiB.olean MultiB.ilean MultiB.trace MultiMain.olean MultiMain.ilean MultiMain.trace; do
     if changed "$file"; then echo "test-multimodule: the edit at $mark changed $file"; status=1; fi
   done
-  rebuilt=$(grep -oE 'Built Millipede\.Examples\.Features\.(MultiB|MultiMain)\b' "$work/build.log" | sort -u)
+  rebuilt=$(grep -oE 'Built Millipede\.Examples\.Features\.(MultiB|MultiMain)\b' "$work/build.log" | LC_ALL=C sort -u)
   if [ -n "$rebuilt" ]; then
     echo "test-multimodule: the edit at $mark rebuilt importers: $(echo $rebuilt)"; status=1
   fi
@@ -251,7 +251,7 @@ if [ "$ran" != "31 31" ]; then
   echo "test-multimodule: the program of generic instances exited with $ran, not 31 31"; status=1
 fi
 instances=$(for o in "$work"/gen/generic.run.inst*.o; do nm "$o" | sed -n 's/^[0-9a-f]* T //p'; done \
-  | sort | tr '\n' ' ')
+  | LC_ALL=C sort | tr '\n' ' ')
 expected_instances='Millipede.Examples.Generic.fill$b$16 Millipede.Examples.Generic.fill$w$4 Millipede.Examples.Generic.total$4 '
 if [ "$instances" != "$expected_instances" ]; then
   echo "test-multimodule: the instances compiled are '$instances', not '$expected_instances'"
@@ -279,7 +279,7 @@ for file in GenericB.olean GenericB.trace GenericC.olean GenericC.trace; do
     echo "test-multimodule: the edit of a generic body changed $file"; status=1
   fi
 done
-rebuilt=$(grep -oE 'Built Millipede\.Examples\.Features\.(GenericB|GenericC)\b' "$work/build.log" | sort -u)
+rebuilt=$(grep -oE 'Built Millipede\.Examples\.Features\.(GenericB|GenericC)\b' "$work/build.log" | LC_ALL=C sort -u)
 if [ -n "$rebuilt" ]; then
   echo "test-multimodule: the edit of a generic body rebuilt importers: $(echo $rebuilt)"; status=1
 fi
@@ -1119,7 +1119,7 @@ EOF
       echo "test-multimodule: the stack program exited with $ran, not 37 37"; return 1
     fi
     instances=$(for o in "$work"/stack/stack.run.inst*.o; do nm "$o" | sed -n 's/^[0-9a-f]* T //p'; done \
-      | sort | tr '\n' ' ')
+      | LC_ALL=C sort | tr '\n' ' ')
     expected_instances='Millipede.Examples.Stack.peek$w$32 Millipede.Examples.Stack.pop$w$32 Millipede.Examples.Stack.push$w$32 Millipede.Examples.Stack.put$w$32 Millipede.Examples.Stack.size$w$32 Millipede.Examples.Stack.tryPush$w$32 '
     if [ "$instances" != "$expected_instances" ]; then
       echo "test-multimodule: the stack instances compiled are '$instances', not '$expected_instances'"
@@ -1148,8 +1148,8 @@ EOF
       echo "test-multimodule: the codec program exited with $ran, not 88 88"; return 1
     fi
     instances=$(for o in "$work"/codec/codec.run.inst*.o; do nm "$o" | sed -n 's/^[0-9a-f]* T //p'; done \
-      | sort | tr '\n' ' ')
-    expected_instances='Millipede.Examples.Codec.getArr$S02_ww$4 Millipede.Examples.Codec.putAll$b Millipede.Examples.Codec.putAll$S02_ww Millipede.Examples.Codec.putArr$S02_ww$4 _private.Millipede.Examples.Features.CodecA.0.Millipede.Examples.Codec.getAll$S02_ww '
+      | LC_ALL=C sort | tr '\n' ' ')
+    expected_instances='Millipede.Examples.Codec.getArr$S02_ww$4 Millipede.Examples.Codec.putAll$S02_ww Millipede.Examples.Codec.putAll$b Millipede.Examples.Codec.putArr$S02_ww$4 _private.Millipede.Examples.Features.CodecA.0.Millipede.Examples.Codec.getAll$S02_ww '
     if [ "$instances" != "$expected_instances" ]; then
       echo "test-multimodule: the codec instances compiled are '$instances', not '$expected_instances'"
       return 1
