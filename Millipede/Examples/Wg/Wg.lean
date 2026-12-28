@@ -1101,9 +1101,9 @@ mp prove wgInit by
 
 mp program wg units [Millipede.Lib.Sys, Millipede.Lib.Io, Millipede.Lib.Args, Millipede.Lib.Bytes,
   Millipede.Lib.Writer, Millipede.Lib.Codec,
-  Millipede.Examples.Crypto.CtA, Millipede.Examples.Crypto.Poly1305,
-  Millipede.Examples.Crypto.Aead, Millipede.Examples.Crypto.Blake2s, Millipede.Examples.Crypto.Hkdf,
-  Millipede.Examples.Crypto.Field25519, Millipede.Examples.Crypto.X25519, Millipede.Examples.Wg.WgNoise,
+  Millipede.Lib.Crypto.CtA, Millipede.Lib.Crypto.Poly1305,
+  Millipede.Lib.Crypto.Aead, Millipede.Lib.Crypto.Blake2s, Millipede.Lib.Crypto.Hkdf,
+  Millipede.Lib.Crypto.Field25519, Millipede.Lib.Crypto.X25519, Millipede.Examples.Wg.WgNoise,
   Millipede.Examples.Wg.WgRoute, Millipede.Examples.Wg.WgText, Millipede.Examples.Wg.WgConfig,
   Millipede.Examples.Wg.WgCookie, Millipede.Examples.Wg.WgReplay, Millipede.Examples.Wg.WgHandshake,
   Millipede.Examples.Wg.WgResponder, Millipede.Examples.Wg.WgTransport, Millipede.Examples.Wg.WgIo,

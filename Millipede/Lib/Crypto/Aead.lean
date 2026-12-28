@@ -1,13 +1,13 @@
 module
 
-public import Millipede.Examples.Crypto.Poly1305
-public import Millipede.Examples.Crypto.AeadFacts
+public import Millipede.Lib.Crypto.Poly1305
+public import Millipede.Lib.Crypto.AeadFacts
 
 /-!
 # The ChaCha20-Poly1305 AEAD
 
-This module joins the ChaCha20 block function of `Millipede/Examples/Crypto/CtA.lean` and the Poly1305 of
-`Millipede/Examples/Crypto/Poly1305.lean` into the AEAD construction of RFC 8439, section 2.8. `aeadSeal`
+This module joins the ChaCha20 block function of `Millipede/Lib/Crypto/CtA.lean` and the Poly1305 of
+`Millipede/Lib/Crypto/Poly1305.lean` into the AEAD construction of RFC 8439, section 2.8. `aeadSeal`
 encrypts a secret plaintext into the front of a caller's buffer and appends the tag, and
 `aeadOpen` checks a tag in constant time and decrypts into a caller's slice only when it holds,
 so a failed check leaves the slice as it was.
@@ -17,20 +17,20 @@ and each word is combined with four bytes of the input, written at their index o
 bytes after the last whole block are combined one at a time. `release` makes a byte of the
 ciphertext public, and it is the only per-byte release of the construction.
 
-The contracts state the functions of `Millipede/Examples/Crypto/Rfc8439.lean`. `aeadSeal` writes
+The contracts state the functions of `Millipede/Lib/Crypto/Rfc8439.lean`. `aeadSeal` writes
 `Rfc8439.aeadSeal` of the bytes of the key and the nonce, the additional data and the plaintext.
 `aeadOpen` gives `ok` with the plaintext of `Rfc8439.aeadOpen`, and gives `err` only for an input
 too long, an output too short, a tag not of 16 bytes, or a tag that `Rfc8439.aeadOpen` rejects.
-`Millipede/Examples/Crypto/AeadProof.lean` proves that a sealed message opens to its plaintext.
+`Millipede/Lib/Crypto/AeadProof.lean` proves that a sealed message opens to its plaintext.
 -/
 
 set_option experimental.vcgen true
 set_option mp.constantTime true
 
-namespace Millipede.Examples.Aead
+namespace Millipede.Lib.Crypto.Aead
 
-open Millipede Millipede.Lib Millipede.Examples.Ct
-open Millipede.Examples.Rfc8439 (serialize blockOf stateOf encryptWords keyStream XorAt)
+open Millipede Millipede.Lib Millipede.Lib.Crypto.Ct
+open Millipede.Lib.Crypto.Rfc8439 (serialize blockOf stateOf encryptWords keyStream XorAt)
 
 /-- The longest message and the longest additional data, the payload of a TLS record. -/
 public abbrev maxLen : Nat := 16384
@@ -804,6 +804,6 @@ mp prove aeadOpen by
     | grind [keyWords.Pre, nonceWords.Pre, macTag.Pre, wordAt.Pre, tagHolds.Pre, decryptInto.Pre]
 
 
-end Millipede.Examples.Aead
+end Millipede.Lib.Crypto.Aead
 
 mp unit

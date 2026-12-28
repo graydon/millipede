@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Examples.Net.CrcRecords
+public import Millipede.Lib.Crc32
 import Millipede.Target.Target
 
 /-!
@@ -9,7 +9,7 @@ import Millipede.Target.Target
 A caller charges a callee that declares a cost in the sizes of its arguments,
 `Core.Decl.sizeCost`, that cost at the static bounds of what its calls pass, `Core.Fn.allowed`,
 when it is less than the callee's declared cost, as `Driver.sizedCharge` finds. The CRC-32 of
-`Examples/Net/Udp.lean` declares 2^27 instructions for a slice of up to 65536 bytes, and 4096 more
+`Lib/Crc32.lean` declares 2^27 instructions for a slice of up to 65536 bytes, and 4096 more
 than 2048 for each byte of its slice; a call on a slice that ends at the literal 64 is charged
 2048 · 66.
 
@@ -21,33 +21,33 @@ may write the slice's variable back; each of them is charged the declared cost.
 namespace Millipede.Tests.Programs.CostCalls
 open Millipede Millipede.Core
 
-/-- The symbol of the CRC-32 of `Examples/Net/Udp.lean`. -/
-@[expose] public def crcSym : String := "Millipede.Examples.Udp.crc32"
+/-- The symbol of the CRC-32 of `Lib/Crc32.lean`. -/
+@[expose] public def crcSym : String := "Millipede.Lib.crc32"
 
-/-- The declarations `Examples/Net/Udp.lean` publishes. -/
-@[expose] public def udp : List Decl := Millipede.Examples.Net.Udp.interface.exports
+/-- The declarations `Lib/Crc32.lean` publishes. -/
+@[expose] public def crc32Decls : List Decl := Millipede.Lib.Crc32.interface.exports
 
--- the CRC-32 of a record of 64 bytes, as `Examples/Net/CrcRecords.lean` computes it
+-- the CRC-32 of a record of 64 bytes
 mp def crcOf (buf : &(Arr UInt8 65536)) : UInt64 := do
-  let tab := Examples.Udp.crcTab.make ()
-  Examples.Udp.crc32 (&tab) (&buf[0...<64]) 0xFFFFFFFF
+  let tab := Lib.crcTab.make ()
+  Lib.crc32 (&tab) (&buf[0...<64]) 0xFFFFFFFF
 
 -- the CRC-32 of a prefix whose length the caller does not bound by a literal
 mp def crcPrefix (buf : &(Arr UInt8 65536)) (n : usize) requires n ≤ 64 : UInt64 := do
-  let tab := Examples.Udp.crcTab.make ()
-  Examples.Udp.crc32 (&tab) (&buf[0...<n]) 0xFFFFFFFF
+  let tab := Lib.crcTab.make ()
+  Lib.crc32 (&tab) (&buf[0...<n]) 0xFFFFFFFF
 
 -- the call passes the table by reference, which has no bound, a slice of at most 64 bytes and a
 -- literal
 example : crcOf.core.allowed crcSym = [[none, some 64, some 0xFFFFFFFF]] := by decide +kernel
 
 -- it is charged the CRC-32's cost at 64 bytes, far below its declared cost
-example : Driver.sizedCharge udp crcOf.core crcSym = some (2048 * 66) := by decide +kernel
-example : (Decl.find? udp crcSym).map (·.cost.const) = some (2 ^ 27) := by decide +kernel
+example : Driver.sizedCharge crc32Decls crcOf.core crcSym = some (2048 * 66) := by decide +kernel
+example : (Decl.find? crc32Decls crcSym).map (·.cost.const) = some (2 ^ 27) := by decide +kernel
 
 -- a slice to a parameter passes no static bound, and is charged the declared cost
 example : crcPrefix.core.allowed crcSym = [[none, none, some 0xFFFFFFFF]] := by decide +kernel
-example : Driver.sizedCharge udp crcPrefix.core crcSym = none := by decide +kernel
+example : Driver.sizedCharge crc32Decls crcPrefix.core crcSym = none := by decide +kernel
 
 /-- A slice of 64 bytes, then a call of `touch` passed a reference of the kind `exclusive`, then
 the CRC-32 of the slice. -/
@@ -65,11 +65,8 @@ example : ((touchThenCrc false).sites [none, none]).getLast? =
 example : ((touchThenCrc true).sites [none, none]).getLast? =
     some (crcSym, [none, none, some 0]) := by decide +kernel
 
--- the reactor's CRC of a record declares no more than the CRC-32's declared cost alone, to
--- which its own cost rounds up
-example : ((Decl.find? Examples.Net.CrcRecords.interface.exports
-    "Millipede.Examples.CrcRecords.recordCrc").map fun d => decide (d.cost.const ≤ 2 ^ 27)) =
-    some true := by decide +kernel
+-- a caller of `crc32` on a 64-byte slice has its own cost bounded below 2^27
+example : decide (crcOf.cost ≤ 2 ^ 27) = true := by decide +kernel
 
 private def tyT : Ty := .slots .unit (2 * Generic.holeBase)
 private def sizeN (k : Nat) : Nat := Generic.holeBase + k

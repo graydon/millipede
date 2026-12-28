@@ -1,8 +1,8 @@
 module
 
-public import Millipede.Examples.Crypto.AeadProof
-public import Millipede.Examples.Crypto.Hkdf
-public import Millipede.Examples.Crypto.X25519
+public import Millipede.Lib.Crypto.AeadProof
+public import Millipede.Lib.Crypto.Hkdf
+public import Millipede.Lib.Crypto.X25519
 
 /-!
 # WireGuard's handshake as its initiator
@@ -26,8 +26,8 @@ set_option mp.constantTime true
 
 namespace Millipede.Examples.Wg
 
-open Millipede Millipede.Lib Millipede.Examples.Aead Millipede.Examples.Blake2s
-  Millipede.Examples.X25519 Millipede.Examples.Ct
+open Millipede Millipede.Lib Millipede.Lib.Crypto Millipede.Lib.Crypto.Aead Millipede.Lib.Crypto.Blake2s
+  Millipede.Lib.Crypto.X25519 Millipede.Lib.Crypto.Ct
 
 /-- The public keys of the two peers. This is data. -/
 public structure Statics where

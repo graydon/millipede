@@ -1,20 +1,20 @@
 module
 
-public import Millipede.Examples.Crypto.Aead
+public import Millipede.Lib.Crypto.Aead
 
 /-!
 # Sealing and opening, end to end
 
-The contracts of `Millipede/Examples/Crypto/Aead.lean` state that `aeadSeal` writes RFC 8439's sealed
+The contracts of `Millipede/Lib/Crypto/Aead.lean` state that `aeadSeal` writes RFC 8439's sealed
 message and that `aeadOpen` gives RFC 8439's opening. This module proves, against the functions of
-`Millipede/Examples/Crypto/Rfc8439.lean`, that opening a sealed message under the same key, nonce and
+`Millipede/Lib/Crypto/Rfc8439.lean`, that opening a sealed message under the same key, nonce and
 additional data gives the plaintext back, and joins that to `aeadSeal`'s contract: the bytes
 `aeadSeal` writes open to the plaintext it was given.
 -/
 
 @[expose] public section
 
-namespace Millipede.Examples.Rfc8439
+namespace Millipede.Lib.Crypto.Rfc8439
 
 /-- Opening a sealed message, cut into its ciphertext and its tag, under the same key, nonce and
 additional data gives the plaintext: the tag over the ciphertext is the tag sent, and encrypting
@@ -39,9 +39,9 @@ theorem aeadOpen_some_iff (key nonce aad ct received pt : List Nat) :
   unfold aeadOpen
   split <;> simp_all [eq_comm]
 
-end Millipede.Examples.Rfc8439
+end Millipede.Lib.Crypto.Rfc8439
 
-namespace Millipede.Examples.Aead
+namespace Millipede.Lib.Crypto.Aead
 
 open Millipede Millipede.Lib
 
@@ -124,4 +124,4 @@ theorem aeadOpen_tag_mismatch_unmodified (key : Vector LE4 8) (nonce : Vector LE
     rw [Rfc8439.aeadOpen_some_iff] at hopen
     exact hmismatch hopen.1
 
-end Millipede.Examples.Aead
+end Millipede.Lib.Crypto.Aead

@@ -1,9 +1,9 @@
 module
 
-public import Millipede.Examples.Crypto.CtA
+public import Millipede.Lib.Crypto.CtA
 public import Millipede.Lib.Bytes
-public import Millipede.Examples.Crypto.Rfc8439
-public import Millipede.Examples.Crypto.AeadFacts
+public import Millipede.Lib.Crypto.Rfc8439
+public import Millipede.Lib.Crypto.AeadFacts
 
 /-!
 # Poly1305 in limbs of 26 bits
@@ -23,9 +23,9 @@ it on words, by showing that every product and column sum fits in 64 bits.
 set_option experimental.vcgen true
 set_option mp.constantTime true
 
-namespace Millipede.Examples.Aead
+namespace Millipede.Lib.Crypto.Aead
 
-open Millipede Millipede.Lib Millipede.Examples.Ct Millipede.Examples.Rfc8439
+open Millipede Millipede.Lib Millipede.Lib.Crypto.Ct Millipede.Lib.Crypto.Rfc8439
 
 /-- A word masked to its low byte is below 256, the obligation of a byte cut from a word. -/
 @[grind .] public theorem toNat_and_255_lt (x : UInt64) : (x &&& 255).toNat < 256 :=
@@ -926,6 +926,6 @@ mp prove polyFinish by
     | (simp [ctIsZero.Pre, ctSelect.Pre]; done)
     | (exfalso; simp_all)
 
-end Millipede.Examples.Aead
+end Millipede.Lib.Crypto.Aead
 
 mp unit

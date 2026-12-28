@@ -3,7 +3,7 @@ module
 /-!
 # ChaCha20 and Poly1305 as RFC 8439 specifies them
 
-This module is the specification that the AEAD of `Millipede/Examples/Crypto/CtA.lean`,
+This module is the specification that the AEAD of `Millipede/Lib/Crypto/CtA.lean`,
 `Poly1305.lean` and `Aead.lean` is proved against, written as plain Lean functions that follow
 the sections of RFC 8439. A word of ChaCha20 is a number below `2^32` and a byte one below 256,
 because the contracts of Millipede read words and bytes as natural numbers, so the specification
@@ -17,7 +17,7 @@ the key generation of section 2.6, and the AEAD construction of section 2.8 join
 
 @[expose] public section
 
-namespace Millipede.Examples.Rfc8439
+namespace Millipede.Lib.Crypto.Rfc8439
 
 /-! ## Numbers and bytes -/
 
@@ -174,4 +174,4 @@ nothing otherwise. -/
 def aeadOpen (key nonce aad ct received : List Nat) : Option (List Nat) :=
   if tag key nonce aad ct = received then some (encrypt key 1 nonce ct) else none
 
-end Millipede.Examples.Rfc8439
+end Millipede.Lib.Crypto.Rfc8439

@@ -19,7 +19,7 @@ set_option mp.constantTime true
 
 namespace Millipede.Examples.Wg
 
-open Millipede Millipede.Lib Millipede.Examples.Aead Millipede.Examples.Ct
+open Millipede Millipede.Lib Millipede.Lib.Crypto Millipede.Lib.Crypto.Aead Millipede.Lib.Crypto.Ct
 
 /-- A byte whose number is `x` modulo 256 is the byte of `x`. -/
 theorem byte_of_mod {r : UInt8} {x : Nat} (h : r.toNat = x % 256) : r = UInt8.ofNat x :=

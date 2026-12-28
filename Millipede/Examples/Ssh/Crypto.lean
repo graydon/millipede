@@ -4,7 +4,7 @@ public import Millipede.Lib.Sys
 public import Millipede.Lib.Crypto.Sha256
 public import Millipede.Lib.Crypto.Ed25519
 public import Millipede.Lib.Crypto.MlKem
-public import Millipede.Examples.Crypto.X25519
+public import Millipede.Lib.Crypto.X25519
 public import Millipede.Examples.Ssh.AeadCipher
 public import Millipede.Examples.Ssh.KexAuth
 public import Millipede.Examples.Ssh.Keys
@@ -26,7 +26,7 @@ set_option mp.constantTime true
 namespace Millipede.Examples.Ssh.Crypto
 
 open Millipede Millipede.Lib Millipede.Lib.Crypto
-open Millipede.Examples.X25519
+open Millipede.Lib.Crypto.X25519
 open Millipede.Examples.Ssh.KexAuth Millipede.Examples.Ssh.Keys
 
 /-! ## Hybrid KEX (`mlkem768x25519-sha256`), exchange hash `H`, and RFC 4253 key derivation -/

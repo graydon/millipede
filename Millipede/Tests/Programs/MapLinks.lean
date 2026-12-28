@@ -2,7 +2,6 @@ module
 
 public import Millipede.Lib.Map
 public import Millipede.Lib.Links
-public import Millipede.Examples.Lru.LruServer
 
 /-!
 # Tests of the map, the linked list and the LRU cache
@@ -57,9 +56,5 @@ example {n : Nat} {l l₁ l₂ : Links n} {x : Nat} (_hinv : l.Inv) (_hx : x ∈
   have p₂ := Triple.post_of_eq_some ((), l₂) (Links.pushBack.spec l₁ x)
     (Links.pushBack.pre_of_isSome l₁ x) h₂
   exact ⟨p₂.1, by rw [p₂.2, p₁.2]⟩
-
-/-- The LRU server keeps its cache's invariant at every step after `init`. -/
-example : Examples.Lru.lru.InitEstablishes ∧ Examples.Lru.lru.StepPreserves :=
-  ⟨Examples.Lru.lru_establishes, Examples.Lru.lru_preserves⟩
 
 end Millipede.Tests.Programs.MapLinks

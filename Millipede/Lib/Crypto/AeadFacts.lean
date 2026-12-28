@@ -1,12 +1,12 @@
 module
 
-public import Millipede.Examples.Crypto.CtA
+public import Millipede.Lib.Crypto.CtA
 
 /-!
 # Facts about RFC 8439 that the AEAD's contracts use
 
-This module proves facts about the specification of `Millipede/Examples/Crypto/Rfc8439.lean` in the shape
-the loops of `Millipede/Examples/Crypto/Poly1305.lean` and `Aead.lean` meet them: the key stream a block
+This module proves facts about the specification of `Millipede/Lib/Crypto/Rfc8439.lean` in the shape
+the loops of `Millipede/Lib/Crypto/Poly1305.lean` and `Aead.lean` meet them: the key stream a block
 at a time, the bytes of an encryption a word and a byte at a time, the Poly1305 accumulator one
 block at a time and over a message in parts, and the bytes of a list of words.
 
@@ -25,9 +25,9 @@ decryption undoes encryption.
 
 @[expose] public section
 
-namespace Millipede.Examples.Rfc8439
+namespace Millipede.Lib.Crypto.Rfc8439
 
-open Millipede Millipede.Examples.Ct
+open Millipede Millipede.Lib.Crypto.Ct
 
 /-! ## Lengths -/
 
@@ -736,4 +736,4 @@ theorem tags_match (tg : Vector UInt64 4) (R : List Nat) (hw : Words (nats tg))
   · intro h
     exact ⟨h 0 (by decide), h 1 (by decide), h 2 (by decide), h 3 (by decide)⟩
 
-end Millipede.Examples.Rfc8439
+end Millipede.Lib.Crypto.Rfc8439

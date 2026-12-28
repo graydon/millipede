@@ -14,7 +14,7 @@ stored=scripts/meta/elab-time.txt
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 lean=$(lake env which lean) || exit 1
-lake build Millipede.Examples.Small.Basic >"$work/build.log" 2>&1 || { grep -E 'error' "$work/build.log" | head; exit 1; }
+lake build Millipede.Lib.Bytes >"$work/build.log" 2>&1 || { grep -E 'error' "$work/build.log" | head; exit 1; }
 python3 scripts/bench/gen.py Line 170 160 line >"$work/Line.lean"
 python3 scripts/bench/gen.py Ifs 170 160 ifs >"$work/Ifs.lean"
 # both modules at once, each with its own setup, its time in seconds in its own file

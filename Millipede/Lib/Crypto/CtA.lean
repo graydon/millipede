@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Meta
-public import Millipede.Examples.Crypto.Rfc8439
+public import Millipede.Lib.Crypto.Rfc8439
 public import Millipede.Lib.Bytes
 
 /-!
@@ -17,14 +17,14 @@ through their declarations, which publish the labels of their parameters and res
 The helpers are generic over a label of secrecy `ℓ`, checked once, so a caller gets a public
 answer from public arguments and a secret one from a secret argument.
 
-The contract of `chachaBlock` states that it computes `blockOf` of `Examples/Crypto/Rfc8439.lean`, the
+The contract of `chachaBlock` states that it computes `blockOf` of `Lib/Crypto/Rfc8439.lean`, the
 block function of the RFC over lists of numbers, for an input whose words are below `2^32`.
 -/
 
 set_option experimental.vcgen true
 set_option mp.constantTime true
 
-namespace Millipede.Examples.Ct
+namespace Millipede.Lib.Crypto.Ct
 
 open Millipede
 
@@ -504,6 +504,6 @@ mp prove chachaBlock by
   all_goals simp_all [chachaBlock.Post, doubleRounds.Pre, doubleRounds.Post, addWords.Pre,
     addWords.Post, blockOf]
 
-end Millipede.Examples.Ct
+end Millipede.Lib.Crypto.Ct
 
 mp unit

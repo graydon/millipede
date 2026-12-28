@@ -108,13 +108,11 @@ corpus=scripts/examples
 clean=$work/clean
 jobs=$work/jobs
 lean_dir=$work/lean
-mkdir -p "$jobs" "$lean_dir" "$clean/examples" "$clean/upper" "$clean/http" "$clean/capupper" \
-  "$clean/targets" "$clean/line" "$clean/lz4" "$clean/kv" "$clean/kvclient" "$clean/ssh" "$clean/crc" \
-  "$clean/gzip/c" "$clean/cat" "$clean/sums" "$clean/echo" "$clean/wg"
+mkdir -p "$jobs" "$lean_dir" "$clean/examples" "$clean/targets" "$clean/lz4" "$clean/ssh" \
+  "$clean/gzip/c" "$clean/wg"
 
 # Build the Lean modules, linker, C support objects, and the Rust wg harness concurrently.
-lake build Millipede.Examples Millipede.Lib Millipede.Examples.Net.CrcRecords \
-  Millipede.Examples.Small.Seeded MillipedeMulti Millipede.Examples.Wg.WgCookie \
+lake build Millipede.Examples Millipede.Lib MillipedeMulti Millipede.Examples.Wg.WgCookie \
   Millipede.Examples.Wg.WgResponder millipede-link >"$work/build.log" 2>&1 &
 build_pid=$!
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
@@ -156,29 +154,25 @@ wait "$build_pid" || { grep -E 'error' "$work/build.log" | head; exit 1; }
 
 # Write one Lean file per independent emit/build group so each runs in its own Lean process.
 cat >"$lean_dir/examples.lean" <<EOF
-import Millipede.Examples.Small.Basic
 import Millipede.Examples.Features.ReaderB
 import Millipede.Examples.Features.WireB
-import Millipede.Examples.Crypto.Aead
-import Millipede.Examples.Crypto.Record
-import Millipede.Examples.Crypto.Hkdf
-import Millipede.Examples.Crypto.X25519
+import Millipede.Lib.Crypto.Aead
+import Millipede.Lib.Crypto.Hkdf
+import Millipede.Lib.Crypto.X25519
 import Millipede.Examples.Wg.WgCookie
 import Millipede.Examples.Wg.WgResponder
 import Millipede.Lib
-mp emit Millipede.Examples.Small.Basic "$clean/examples/basic.o"
 mp emit Millipede.Examples.Features.ReaderA "$clean/examples/readera.o"
 mp emit Millipede.Examples.Features.ReaderB "$clean/examples/readerb.o"
 mp emit Millipede.Examples.Features.WireA "$clean/examples/wirea.o"
 mp emit Millipede.Examples.Features.WireB "$clean/examples/wireb.o"
-mp emit Millipede.Examples.Crypto.CtA "$clean/examples/cta.o"
-mp emit Millipede.Examples.Crypto.Poly1305 "$clean/examples/poly1305.o"
-mp emit Millipede.Examples.Crypto.Aead "$clean/examples/aead.o"
-mp emit Millipede.Examples.Crypto.Record "$clean/examples/record.o"
-mp emit Millipede.Examples.Crypto.Blake2s "$clean/examples/blake2s.o"
-mp emit Millipede.Examples.Crypto.Hkdf "$clean/examples/hkdf.o"
-mp emit Millipede.Examples.Crypto.Field25519 "$clean/examples/field25519.o"
-mp emit Millipede.Examples.Crypto.X25519 "$clean/examples/x25519.o"
+mp emit Millipede.Lib.Crypto.CtA "$clean/examples/cta.o"
+mp emit Millipede.Lib.Crypto.Poly1305 "$clean/examples/poly1305.o"
+mp emit Millipede.Lib.Crypto.Aead "$clean/examples/aead.o"
+mp emit Millipede.Lib.Crypto.Blake2s "$clean/examples/blake2s.o"
+mp emit Millipede.Lib.Crypto.Hkdf "$clean/examples/hkdf.o"
+mp emit Millipede.Lib.Crypto.Field25519 "$clean/examples/field25519.o"
+mp emit Millipede.Lib.Crypto.X25519 "$clean/examples/x25519.o"
 mp emit Millipede.Examples.Wg.WgNoise "$clean/examples/wgnoise.o"
 mp emit Millipede.Examples.Wg.WgHandshake "$clean/examples/wghandshake.o"
 mp emit Millipede.Lib.Writer "$clean/examples/writer.o"
@@ -187,46 +181,6 @@ mp emit Millipede.Examples.Wg.WgCookie "$clean/examples/wgcookie.o"
 mp emit Millipede.Examples.Wg.WgResponder "$clean/examples/wgresponder.o"
 mp emit Millipede.Lib.Bump "$clean/examples/bump.o"
 mp emit Millipede.Lib.Pool "$clean/examples/pool.o"
-EOF
-cat >"$lean_dir/upper.lean" <<EOF
-import Millipede.Examples.Small.Upper
-mp emit Millipede.Examples.Small.Upper "$clean/upper/upper.o"
-mp build Millipede.Examples.upper "$clean/upper/upper.run" c ["$work/sys.o"]
-EOF
-cat >"$lean_dir/http.lean" <<EOF
-import Millipede.Examples.Small.Http
-mp emit Millipede.Examples.Small.Http "$clean/http/http.o"
-mp build Millipede.Examples.http "$clean/http/http.run" c ["$work/sys.o"]
-EOF
-cat >"$lean_dir/capupper.lean" <<EOF
-import Millipede.Examples.Small.CapUpper
-mp emit Millipede.Examples.Small.CapUpper "$clean/capupper/capupper.o"
-mp build Millipede.Examples.capUpper "$clean/capupper/upper.run" c ["$work/sys.o"]
-EOF
-cat >"$lean_dir/line.lean" <<EOF
-import Millipede.Examples.Servers.LineServer
-mp emit Millipede.Examples.Servers.LineProto "$clean/line/lineproto.o"
-mp emit Millipede.Examples.Servers.LineServer "$clean/line/lineserver.o"
-mp build Millipede.Examples.Line.lineServer "$clean/line/lineServer.run" c ["$work/sys.o"]
-EOF
-cat >"$lean_dir/kv.lean" <<EOF
-import Millipede.Examples.Kv.KvServer
-mp emit Millipede.Lib.Bytes "$clean/kv/bytes.o"
-mp emit Millipede.Lib.Writer "$clean/kv/writer.o"
-mp emit Millipede.Lib.Codec "$clean/kv/codec.o"
-mp emit Millipede.Lib.Mono "$clean/kv/mono.o"
-mp emit Millipede.Lib.Map "$clean/kv/map.o"
-mp emit Millipede.Lib.Links "$clean/kv/links.o"
-mp emit Millipede.Examples.Lru.LruCache "$clean/kv/lrucache.o"
-mp emit Millipede.Examples.Kv.KvProto "$clean/kv/kvproto.o"
-mp emit Millipede.Examples.Kv.KvStore "$clean/kv/kvstore.o"
-mp emit Millipede.Examples.Kv.KvServer "$clean/kv/kvserver.o"
-mp build Millipede.Examples.Kv.kv "$clean/kv/kv.run" c ["$work/sys.o"]
-EOF
-cat >"$lean_dir/kvclient.lean" <<EOF
-import Millipede.Examples.Kv.KvClient
-mp emit Millipede.Examples.Kv.KvClient "$clean/kvclient/kvclient.o"
-mp build Millipede.Examples.Kv.Client.kvClient "$clean/kvclient/kvClient.run" c ["$work/sys.o"]
 EOF
 cat >"$lean_dir/ssh.lean" <<EOF
 import Millipede.Examples.Ssh.SshServer
@@ -249,34 +203,6 @@ mp emit Millipede.Examples.Ssh.SshClient "$clean/ssh/sshclient.o"
 mp build Millipede.Examples.Ssh.Server.sshServer "$clean/ssh/sshServer.run" c ["$work/sys.o"]
 mp build Millipede.Examples.Ssh.Client.sshClient "$clean/ssh/sshClient.run" c ["$work/sys.o"]
 EOF
-cat >"$lean_dir/crc.lean" <<EOF
-import Millipede.Examples.Net.CrcRecords
-mp emit Millipede.Examples.Net.Ipv4 "$clean/crc/ipv4.o"
-mp emit Millipede.Examples.Net.Udp "$clean/crc/udp.o"
-mp emit Millipede.Examples.Net.CrcRecords "$clean/crc/crcrecords.o"
-mp build Millipede.Examples.CrcRecords.crcRecords "$clean/crc/crcRecords.run" c ["$work/sys.o"]
-EOF
-cat >"$lean_dir/cat.lean" <<EOF
-import Millipede.Examples.Small.Cat
-mp emit Millipede.Lib.Io "$clean/cat/io.o"
-mp emit Millipede.Lib.Args "$clean/cat/args.o"
-mp emit Millipede.Examples.Small.Cat "$clean/cat/cat.o"
-mp build Millipede.Examples.Cat.cat "$clean/cat/cat.run" c ["$work/sys.o"]
-EOF
-cat >"$lean_dir/sums.lean" <<EOF
-import Millipede.Examples.Sums.Sums
-mp emit Millipede.Lib.Bytes "$clean/sums/bytes.o"
-mp emit Millipede.Examples.Net.Ipv4 "$clean/sums/ipv4.o"
-mp emit Millipede.Examples.Net.Udp "$clean/sums/udp.o"
-mp emit Millipede.Lib.Io "$clean/sums/io.o"
-mp emit Millipede.Lib.Args "$clean/sums/args.o"
-mp emit Millipede.Examples.Sums.Sums "$clean/sums/sums.o"
-mp build Millipede.Examples.Sums.sums "$clean/sums/sums.run" c ["$work/sys.o"]
-EOF
-cat >"$lean_dir/echo.lean" <<EOF
-import Millipede.Examples.Net.UdpEcho
-mp build Millipede.Examples.UdpEcho.udpEcho "$clean/echo/udpEcho.run" c ["$work/sys.o"]
-EOF
 cat >"$lean_dir/wg.lean" <<EOF
 import Millipede.Examples.Wg.Wg
 mp emit Millipede.Lib.Io "$clean/wg/io.o"
@@ -284,13 +210,13 @@ mp emit Millipede.Lib.Args "$clean/wg/args.o"
 mp emit Millipede.Lib.Bytes "$clean/wg/bytes.o"
 mp emit Millipede.Lib.Writer "$clean/wg/writer.o"
 mp emit Millipede.Lib.Codec "$clean/wg/codec.o"
-mp emit Millipede.Examples.Crypto.CtA "$clean/wg/cta.o"
-mp emit Millipede.Examples.Crypto.Poly1305 "$clean/wg/poly1305.o"
-mp emit Millipede.Examples.Crypto.Aead "$clean/wg/aead.o"
-mp emit Millipede.Examples.Crypto.Blake2s "$clean/wg/blake2s.o"
-mp emit Millipede.Examples.Crypto.Hkdf "$clean/wg/hkdf.o"
-mp emit Millipede.Examples.Crypto.Field25519 "$clean/wg/field25519.o"
-mp emit Millipede.Examples.Crypto.X25519 "$clean/wg/x25519.o"
+mp emit Millipede.Lib.Crypto.CtA "$clean/wg/cta.o"
+mp emit Millipede.Lib.Crypto.Poly1305 "$clean/wg/poly1305.o"
+mp emit Millipede.Lib.Crypto.Aead "$clean/wg/aead.o"
+mp emit Millipede.Lib.Crypto.Blake2s "$clean/wg/blake2s.o"
+mp emit Millipede.Lib.Crypto.Hkdf "$clean/wg/hkdf.o"
+mp emit Millipede.Lib.Crypto.Field25519 "$clean/wg/field25519.o"
+mp emit Millipede.Lib.Crypto.X25519 "$clean/wg/x25519.o"
 mp emit Millipede.Examples.Wg.WgNoise "$clean/wg/wgnoise.o"
 mp emit Millipede.Examples.Wg.WgRoute "$clean/wg/wgroute.o"
 mp emit Millipede.Examples.Wg.WgText "$clean/wg/wgtext.o"
@@ -366,9 +292,17 @@ run_cmd do
     for (obj, idx) in objects.zipIdx do
       Emit.writeObjectFile s!"$clean/targets/objs/{targetName}/{idx}.o" obj toolchain.objectFormat
 EOF
-printf 'import Millipede.Examples.Small.Seeded\nmp emit Millipede.Examples.Small.Seeded "%s"\n' \
-  "$work/seeded.o" >"$lean_dir/seeded.lean"
-printf 'import Millipede.Examples.Small.Upper\nmp build Millipede.Examples.upper "%s" target "aarch64-linux"\n' \
+cat >"$work/seeded_verdict.c" <<'EOF'
+#include <stdint.h>
+uint64_t verdict(const uint64_t *want, uint64_t crc, uint64_t size)
+    __asm__("Millipede.Examples.Deflate.verdict");
+uint64_t verdict(const uint64_t *want, uint64_t crc, uint64_t size) {
+  (void)want; (void)crc; (void)size; return 0;
+}
+EOF
+gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
+  -c -o "$work/seeded.o" "$work/seeded_verdict.c" || exit 1
+printf 'import Millipede.Examples.Features.MultiMain\nmp build Millipede.Examples.Multi.multi "%s" target "aarch64-linux"\n' \
   "$work/refused" >"$lean_dir/refused.lean"
 
 # Run one Lean file from $lean_dir, capturing errors on failure.
@@ -589,7 +523,7 @@ run_wg() {
     fi
   ) &
   wpids+=($!)
-  local pairs=(MAC:Millipede.Examples.Wg.mac1:wgnoise.o TAG:Millipede.Examples.Aead.tagHolds:aead.o WINDOW:Millipede.Examples.Wg.fresh:wgreplay.o)
+  local pairs=(MAC:Millipede.Examples.Wg.mac1:wgnoise.o TAG:Millipede.Lib.Crypto.Aead.tagHolds:aead.o WINDOW:Millipede.Examples.Wg.fresh:wgreplay.o)
   local pair
   for pair in "${pairs[@]}"; do
     (
@@ -644,34 +578,12 @@ run_emit lz4c >"$jobs/lz4c.emit.err" 2>&1 &
 p_lz4c_emit=$!
 run_emit lz4d >"$jobs/lz4d.emit.err" 2>&1 &
 p_lz4d_emit=$!
-run_emit crc >"$jobs/crc.emit.err" 2>&1 &
-p_crc_emit=$!
-run_emit kv >"$jobs/kv.emit.err" 2>&1 &
-p_kv_emit=$!
-run_emit sums >"$jobs/sums.emit.err" 2>&1 &
-p_sums_emit=$!
 run_emit examples >"$jobs/examples.emit.err" 2>&1 &
 p_examples_emit=$!
-run_emit cat >"$jobs/cat.emit.err" 2>&1 &
-p_cat_emit=$!
 run_emit targets >"$jobs/targets.emit.err" 2>&1 &
 p_targets_emit=$!
-run_emit echo >"$jobs/echo.emit.err" 2>&1 &
-p_echo_emit=$!
-run_emit kvclient >"$jobs/kvclient.emit.err" 2>&1 &
-p_kvclient_emit=$!
 run_emit ssh >"$jobs/ssh.emit.err" 2>&1 &
 p_ssh_emit=$!
-run_emit line >"$jobs/line.emit.err" 2>&1 &
-p_line_emit=$!
-run_emit capupper >"$jobs/capupper.emit.err" 2>&1 &
-p_capupper_emit=$!
-run_emit http >"$jobs/http.emit.err" 2>&1 &
-p_http_emit=$!
-run_emit upper >"$jobs/upper.emit.err" 2>&1 &
-p_upper_emit=$!
-run_emit seeded >"$jobs/seeded.emit.err" 2>&1 &
-p_seeded_emit=$!
 
 (
   if ! lake env lean "$lean_dir/refused.lean" 2>&1 | grep -q 'not compiled for aarch64-linux'; then
@@ -682,50 +594,6 @@ p_refused=$!
 
 emit_ok=0
 run_pids=()
-
-wait "$p_seeded_emit" || emit_ok=1
-wait "$p_upper_emit" || emit_ok=1
-if [ "$emit_ok" = 0 ]; then
-  run_reactor "$clean/upper" upper >"$jobs/upper.names" &
-  run_pids+=($!)
-  (
-    mkdir -p "$work/seeded/upper"
-    cp "$clean/upper"/*.o "$work/seeded/upper/"
-    objcopy --weaken-symbol=Millipede.Examples.upperOf "$work/seeded/upper/upper.o"
-    cp "$work/seeded.o" "$work/seeded/upper/"
-    run_reactor "$work/seeded/upper" upper >"$jobs/seeded-upper.names"
-  ) &
-  run_pids+=($!)
-fi
-
-if wait "$p_http_emit"; then
-  run_reactor "$clean/http" http >"$jobs/http.names" &
-  run_pids+=($!)
-else emit_ok=1; fi
-
-if wait "$p_capupper_emit"; then
-  run_reactor "$clean/capupper" upper >"$jobs/capupper.names" &
-  run_pids+=($!)
-else emit_ok=1; fi
-
-if wait "$p_line_emit"; then
-  (
-    run_reactor "$clean/line" lineServer >"$jobs/line.names"
-    if ! grep -q '^extern contract: mp_readbyte' "$clean/line/lineServer.run.ledger"; then
-      echo "test-examples: the ledger of lineServer does not list the contract of mp_readbyte" >"$jobs/line.msg"
-    fi
-  ) &
-  run_pids+=($!)
-else emit_ok=1; fi
-
-if wait "$p_echo_emit"; then
-  (
-    if ! python3 -I "$corpus/udpecho.py" "$clean/echo/udpEcho.run"; then
-      echo udpEcho >"$jobs/echo.names"
-    fi
-  ) &
-  run_pids+=($!)
-else emit_ok=1; fi
 
 if wait "$p_targets_emit"; then
   (
@@ -868,38 +736,13 @@ if wait "$p_examples_emit"; then
     (
       mkdir -p "$work/seeded/examples"
       cp "$clean/examples"/*.o "$work/seeded/examples/"
-      objcopy --weaken-symbol=Millipede.Examples.kindOf "$work/seeded/examples/basic.o"
       objcopy --weaken-symbol=Millipede.Examples.Wg.hchacha20 "$work/seeded/examples/wgcookie.o"
       objcopy --weaken-symbol=Millipede.Examples.Wg.stampAfter "$work/seeded/examples/wgresponder.o"
       gcc -O1 -c -o "$work/seeded/examples/seededwg.o" "$corpus/seeded-wg.c" || exit 1
-      cp "$work/seeded.o" "$work/seeded/examples/"
       run_examples "$work/seeded/examples" >"$jobs/seeded-examples.names"
     ) &
     run_pids+=($!)
   fi
-else emit_ok=1; fi
-
-kv_ok=0
-if wait "$p_kv_emit"; then
-  run_reactor "$clean/kv" kv >"$jobs/kv.names" &
-  run_pids+=($!)
-else kv_ok=1; emit_ok=1; fi
-if wait "$p_kvclient_emit" && [ "$kv_ok" = 0 ]; then
-  pair="python3 -I $corpus/kvpair.py $clean/kv/kv.run $clean/kvclient/kvClient.run"
-  (
-    got=$($pair)
-    if [ "$got" != "server 0 client 0 reference agrees" ]; then
-      echo "test-examples: kvClient against kv gave: $got" >"$jobs/kvpair0.msg"
-    fi
-  ) &
-  run_pids+=($!)
-  (
-    got=$($pair 32)
-    if [ "$got" != "server 0 client 1 reference agrees" ]; then
-      echo "test-examples: kvClient did not report a flipped byte: $got" >"$jobs/kvpair1.msg"
-    fi
-  ) &
-  run_pids+=($!)
 else emit_ok=1; fi
 
 if wait "$p_ssh_emit"; then
@@ -1007,27 +850,6 @@ PY
   run_pids+=($!)
 else emit_ok=1; fi
 
-sums_ok=0
-if wait "$p_sums_emit"; then
-  run_reactor "$clean/sums" sums >"$jobs/sums.names" &
-  run_pids+=($!)
-else sums_ok=1; emit_ok=1; fi
-if wait "$p_cat_emit" && [ "$sums_ok" = 0 ]; then
-  run_cat >"$jobs/cat.names" &
-  run_pids+=($!)
-else emit_ok=1; fi
-
-if wait "$p_crc_emit"; then
-  (
-    run_reactor "$clean/crc" crcRecords >"$jobs/crc.names"
-    bound=$(sed -n 's/^instruction bound per step: //p' "$clean/crc/crcRecords.run.ledger")
-    if ! [ "${bound:-17179869184}" -lt 17179869184 ] 2>/dev/null; then
-      echo "test-examples: the step bound of crcRecords is ${bound:-missing}" >"$jobs/crc.msg"
-    fi
-  ) &
-  run_pids+=($!)
-else emit_ok=1; fi
-
 lz4_ok=0
 wait "$p_lz4c_emit" || lz4_ok=1
 wait "$p_lz4d_emit" || lz4_ok=1
@@ -1082,27 +904,23 @@ if [ -s "$jobs/ir.msg" ]; then
   cat "$jobs/ir.msg"
   status=1
 fi
-for name in $(for f in "$jobs/examples.names" "$jobs/upper.names" "$jobs/http.names" \
-    "$jobs/capupper.names" "$jobs/line.names" "$jobs/kv.names" "$jobs/crc.names" \
-    "$jobs/lz4.names" "$jobs/gzip.names" "$jobs/sums.names" "$jobs/cat.names" \
-    "$jobs/echo.names" "$jobs/wg.names"; do
+for name in $(for f in "$jobs/examples.names" "$jobs/lz4.names" "$jobs/gzip.names" "$jobs/wg.names"; do
       [ -f "$f" ] && cat "$f"
     done); do
   echo "test-examples: $name differs from the reference"
   status=1
 done
-for msg in sticky.msg kvpair0.msg kvpair1.msg ssh.msg line.msg crc.msg tgt-x64.msg tgt-emu.msg \
+for msg in sticky.msg ssh.msg tgt-x64.msg tgt-emu.msg \
     tgt-file.msg tgt-link.msg tgt-ledger.msg refused.msg seeded-gzip-link.msg; do
   if [ -s "$jobs/$msg" ]; then
     cat "$jobs/$msg"
     status=1
   fi
 done
-seeded=$(for f in "$jobs/seeded-examples.names" "$jobs/seeded-upper.names" "$jobs/seeded-gzip.names"; do
+seeded=$(for f in "$jobs/seeded-examples.names" "$jobs/seeded-gzip.names"; do
   [ -f "$f" ] && cat "$f"
 done)
-if ! echo "$seeded" | grep -qx kindOf || ! echo "$seeded" | grep -qx upper/mixed \
-    || ! echo "$seeded" | grep -qx cookie || ! echo "$seeded" | grep -qx noise \
+if ! echo "$seeded" | grep -qx cookie || ! echo "$seeded" | grep -qx noise \
     || ! echo "$seeded" | grep -q gzip/mutated/; then
   echo "test-examples: a seeded bug was not caught (failures: $(echo $seeded))"
   status=1

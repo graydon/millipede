@@ -340,21 +340,8 @@ if grep -qE 'are not stated|are not all proved' "$work/codec.log"; then
   echo "test-multimodule: a theorem of the codec program is not proved:"
   grep -E 'are not stated|are not all proved' "$work/codec.log" | head -3; status=1
 fi
-lake build Millipede.Examples.Lru.LruCache Millipede.Examples.Lru.LruDemo Millipede.Examples.Lru.LruServer \
-  >>"$work/lru.log" 2>&1 \
-  || { echo "test-multimodule: the LRU modules do not build"; grep -E 'error' "$work/lru.log" | head; exit 1; }
-if grep -qE 'is not proved|are not stated|are not all proved' "$work/lru.log"; then
-  echo "test-multimodule: a theorem of the LRU modules is not proved:"
-  grep -E 'is not proved|are not stated|are not all proved' "$work/lru.log" | head -3; status=1
-fi
 lake build Millipede.Tests.Programs.GenericHeadline >>"$work/headline.log" 2>&1 \
   || { echo "test-multimodule: the headline test of the generic programs does not build"; status=1; }
-lake build Millipede.Examples.Servers.TimerB >"$work/timer.log" 2>&1 \
-  || { echo "test-multimodule: the timer modules do not build"; grep -E 'error' "$work/timer.log" | head; exit 1; }
-if grep -E 'is not proved|are not stated|are not all proved' "$work/timer.log" | grep -qE 'Timer|Lib/(Vec|Ring|SortedVec)'; then
-  echo "test-multimodule: a theorem of the timer program is not proved:"
-  grep -E 'is not proved|are not stated|are not all proved' "$work/timer.log" | head -3; status=1
-fi
 lake build Millipede.Examples.Features.MultiIdxC >>"$work/build.log" 2>&1 \
   || { echo "test-multimodule: the modules of indices, units and linearity do not build"; grep -E 'error' "$work/build.log" | head; exit 1; }
 
@@ -1172,28 +1159,6 @@ EOF
   fi
 }
 
-# The containers of Millipede/Lib in LruDemo.
-job_lru() {
-  mkdir -p "$work/lru"
-  cat >"$work/lru/emit.lean" <<EOF
-import Millipede.Examples.Lru.LruDemo
-mp emit Millipede.Lib.Map "$work/lru/map.o"
-mp emit Millipede.Lib.Links "$work/lru/links.o"
-mp emit Millipede.Examples.Lru.LruCache "$work/lru/cache.o"
-mp emit Millipede.Examples.Lru.LruDemo "$work/lru/demo.o"
-mp build Millipede.Examples.Lru.lruDemo "$work/lru/demo.run"
-EOF
-  if lake env lean "$work/lru/emit.lean" >"$work/lru/emit.log" 2>&1; then
-    local ran
-    ran="$(timeout 10 "$work/lru/demo.run"; echo "$?")"
-    if [ "$ran" != "120" ]; then
-      echo "test-multimodule: the LRU program exited with $ran, not 120"; return 1
-    fi
-  else
-    echo "test-multimodule: the LRU program does not link:"; head "$work/lru/emit.log"; return 1
-  fi
-}
-
 # The premises of the headline for `generic`, `stack` and `codec`.
 job_headline() {
   mkdir -p "$work/headline"
@@ -1212,24 +1177,6 @@ EOF
   if ! lake env lean "$work/headline/check.lean" >"$work/headline/check.log" 2>&1; then
     echo "test-multimodule: the premises of the headline for the generic programs do not hold:"
     head "$work/headline/check.log"; return 1
-  fi
-}
-
-# The containers of Millipede/Lib across modules (Timer).
-job_timer() {
-  mkdir -p "$work/timer"
-  cat >"$work/timer/emit.lean" <<EOF
-import Millipede.Examples.Servers.TimerB
-mp build Millipede.Examples.Timer.timerRun "$work/timer/timer.run"
-EOF
-  if lake env lean "$work/timer/emit.lean" >"$work/timer/emit.log" 2>&1; then
-    local ran
-    ran=$(timeout 10 "$work/timer/timer.run"; echo "$?")
-    if [ "$ran" != "224" ]; then
-      echo "test-multimodule: the timer program exited with $ran, not 224"; return 1
-    fi
-  else
-    echo "test-multimodule: the timer program does not link:"; head "$work/timer/emit.log"; return 1
   fi
 }
 
@@ -1543,9 +1490,7 @@ run_job static job_static
 run_job genprobe job_genprobe
 run_job stack job_stack
 run_job codec job_codec
-run_job lru job_lru
 run_job headline job_headline
-run_job timer job_timer
 run_job decltac job_decltac
 run_job lina job_lina
 run_job una job_una

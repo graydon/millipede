@@ -1471,6 +1471,25 @@ mp prove feCmov by
       ct_xor_select 1 (Or.inr rfl), ct_xor_select 1 (Or.inr rfl), ct_xor_select 1 (Or.inr rfl)]
     simp
 
+-- Constant-time conditional swap of two field elements (`if swap = 1` then swap else leave).
+public mp def feCswap (a b : &mut Labeled ℓ Fe) (swap : Labeled ℓ UInt64)
+    requires swap = 0 ∨ swap = 1
+    ensures a' = (if swap = 1 then b else a) ∧ b' = (if swap = 1 then a else b) : Unit := do
+  let origA := a
+  feCmov (&mut a) (&b) swap
+  feCmov (&mut b) (&origA) swap
+
+mp prove feCswap by
+  mp_vcgen
+  all_goals dsimp only [feCswap.Pre, feCswap.Post, feCmov.Pre, feCmov.Post] at *
+  · exact h_pre
+  · exact h_pre
+  · rcases h_pre with hc | hc
+    · have h0 : swap = 0 := UInt64.toNat_inj.mp hc
+      subst h0; simp [h_feCmov, h_feCmov_2]
+    · have h1 : swap = 1 := UInt64.toNat_inj.mp hc
+      subst h1; simp [h_feCmov, h_feCmov_2]
+
 -- Compute one 5-term schoolbook column sum in split 53-bit accumulators.
 public mp def mulCol (lo hi : &mut Labeled ℓ UInt64)
     (x0 x1 x2 x3 x4 y0 y1 y2 y3 y4 : Labeled ℓ UInt64)
@@ -1572,6 +1591,24 @@ mp prove feSq by
   mp_vcgen
   mp_case pre => dsimp only [feSq.Pre, feMul.Pre] at *; exact ⟨h_pre, h_pre⟩
   mp_case post => dsimp only [feSq.Post, feMul.Post] at *; exact h_feMul
+
+-- Multiply a weakly reduced field element by `121665` (`a24` of Curve25519).
+public mp def feMulA24 (h : &mut Labeled ℓ Fe) (f : &Labeled ℓ Fe)
+    requires FeWeak f
+    ensures FeWeak h' ∧ feVal h' % prime = fmul (feVal f) 121665 : Unit := do
+  let a24 : Labeled ℓ Fe := ⟨121665, 0, 0, 0, 0⟩
+  feMul (&mut h) (&f) (&a24)
+
+mp prove feMulA24 by
+  mp_vcgen
+  mp_case pre =>
+    dsimp only [feMulA24.Pre, feMul.Pre, FeLoose, FeBound] at *
+    exact ⟨feLoose_of_weak h_pre, by decide, by decide, by decide, by decide, by decide⟩
+  mp_case post =>
+    dsimp only [feMulA24.Post, feMul.Post] at *
+    rcases h_feMul with ⟨hw, hm⟩
+    refine ⟨hw, hm.trans ?_⟩
+    rfl
 
 -- Fully normalize a weakly reduced field element in place into canonical `[0, prime)`.
 public mp def feCanon (h : &mut Labeled ℓ Fe)

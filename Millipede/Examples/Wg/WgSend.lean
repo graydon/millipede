@@ -27,7 +27,7 @@ set_option mp.autoProve false
 
 namespace Millipede.Examples.Wg
 
-open Millipede Millipede.Lib Millipede.Lib.Sys Millipede.Lib.Args Millipede.Examples.X25519
+open Millipede Millipede.Lib Millipede.Lib.Sys Millipede.Lib.Args Millipede.Lib.Crypto.X25519
 
 /- `sendto(fd, msg, msg.len, 0, dest, 16)`: the number of bytes sent. `dest` is a `sockaddr_in`
 followed by one byte, the slot of the peer the datagram goes to, which only the monitor reads. -/
