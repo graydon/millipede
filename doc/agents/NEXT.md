@@ -6,7 +6,7 @@ each open claim and what blocks it, and `doc/PROOFS.md` describes what is proved
 
 ## Tighter cost bounds
 
-The headlines for x86-64, AArch64, RISC-V 64, and RISC-V 32 (as well as arm64 macOS and x86-64 Windows without C headlines on Windows) rest on no open claim of the passes, and the step bound they keep is generous. A function's declared cost is
+The headlines and C headlines for all 6 targets (x86-64, AArch64, RISC-V 64, and RISC-V 32 on Linux, arm64 macOS, and x86-64 Windows) rest on no open claim of the passes, and the step bound they keep is generous. A function's declared cost is
 `2 * length + (ticks + 1) * span * (2 * maxInstrLen) + calls.entry + calls.perTick * ticks`,
 counting twice the selected code's length for the prologue, `(ticks + 1) * span` steps of Lin at
 twice the longest selected pattern `maxInstrLen` each, plus the charge of each callee called outside
@@ -45,7 +45,7 @@ arguments at the static bounds of what the calls pass when that is less, `Driver
 
 ## Programs that call C
 
-The C headline, `Link.Headline.CStatement`, is proved for x86-64, AArch64, RISC-V 64, RISC-V 32, and arm64 macOS. `linkUnits`
+The C headline (`Link.Headline.CStatement` on Linux and arm64 macOS, and `X64.windowsCStatement` on x86-64 Windows) is proved for all 6 verified targets. `linkUnits`
 takes C functions at given addresses, `cSymbols`, but `mp build` has no syntax to give them, since
 nothing places C code at a fixed address of an executable that Millipede's linker writes. Such
 syntax waits for a use that a test can run, such as routines in a boot ROM.

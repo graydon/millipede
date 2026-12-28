@@ -9,11 +9,10 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `55fb7152` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,112` LOC
+At `4c03fa39` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,283` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `34,262` LOC, `examples` is `60,894` LOC, and
-`tests` is `17,287` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
-`riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
-theorems (`CHeadline` on Linux and arm64 macOS).
+`tests` is `17,288` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
+`riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom headline and `CHeadline` theorems.
 
 Current baseline on `main`: 6-target compiler + `Backend/Pipeline/` optimiser (`FrameMem`,
 `Rotate`, `Peephole`) + shared `Target/RV/` core; `Lib/Parser`, `{ℓ : Secrecy}` `Lib/Codec`,
@@ -199,8 +198,8 @@ forwarding).
     `.syscall 0/1` + raw SSH/SFTP constants in `Examples/Ssh/{Session,KexAuth,Transport,SshServer}.lean`,
     dedup `ClientRoot.Inv`/`ServerRoot.Inv` via `r.model.Inv ∧ r.BufWf` (6h audit iter 12; resumed
     from checkpoint `80270d7d`) — running
-  - **Track 1.0-WindowsCHeadline (`cg-run --mem 32G --cpus 24-35`):** prove `X64.x64_windows_cheadline : X64.windowsCStatement`
-    in `Target/X64/Windows*.lean` (closing all 6 `CHeadline` targets; resumed from checkpoint `8ce69dea`) — running
+  - **Track 1.0-WindowsCHeadline (`3cd240c8` -> `4c03fa39`):** landed on `main` (`X64.x64_windows_cheadline : X64.windowsCStatement`, closing all 6 `CHeadline` targets, 3 standard axioms `[propext, Classical.choice, Quot.sound]`, `+171` compiler LOC; `gate: green` 28/28)
+  - **Track 1.0-BackendCodegenAndBench (`cg-run --mem 32G --cpus 24-35`):** repair `scripts/bench.sh` (migrate deleted example refs to `Lib.Crc32`/`Lib.Crypto.CtA`/`Sha256`/`Blake2s`), measure Millipede vs `gcc -O1`, and land verified `Backend/Pipeline/` peephole/mask/copyprop improvements — running
   - **Track 1.0-Borrow2Surface (`cg-run --mem 32G --cpus 12-23`):** expose Core's verified `Exp.borrow2` in `mp def`
     surface syntax + `Tests/MetaBorrow2.lean` and split `Translate/Sound.lean` `sound_loop`/`Exp.sound`
     (resumed from checkpoint `179bd64f`) — running
