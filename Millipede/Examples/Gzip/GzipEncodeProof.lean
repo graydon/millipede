@@ -3,6 +3,7 @@ module
 public import Millipede.Examples.Gzip.GzipSpec
 public import Millipede.Examples.Gzip.DeflateWriteProof
 public import Millipede.Lib.Crc32
+public import Millipede.Lib.Io
 
 /-!
 # The facts behind the proof of the gzip encoder
@@ -26,7 +27,7 @@ the input read so far; once `exit` occurs at the end, the emitted bytes decode t
 
 namespace Millipede.Examples.Deflate
 
-open Millipede.Examples.Deflate.Spec Millipede.Lib
+open Millipede.Examples.Deflate.Spec Millipede.Lib Millipede.Lib.Io
 
 /-! ## Equivalence of table-driven CRC-32 and RFC 1952 -/
 
@@ -336,35 +337,19 @@ theorem member_of_gzipStream {body : List Written} {input deflateBytes finishByt
 
 /-! ## Event streams -/
 
-/-- The byte written to standard output by an event, read from its two words on 64-bit targets or
-four words on 32-bit targets. -/
-def wroteOf (e : Event) : List UInt8 :=
-  if e.call.name = .cfn "mp_putbyte" then
-    match e.call.args with
-    | [1, b] => [b.toUInt8]
-    | [1, 0, b, 0] => [b.toUInt8]
-    | _ => []
-  else []
-
-/-- The byte read from standard input by an event, when the call did not reach end of input. -/
-def readOf (e : Event) : List UInt8 :=
-  if e.call.name = .cfn "mp_getbyte" ∧ e.answer.result % 2 ^ 64 < 256 then
-    [(e.answer.result % 2 ^ 64).toUInt8]
-  else []
-
 /-- The bytes written to standard output along a trace. -/
-def writes (t : List Event) : List UInt8 := t.flatMap wroteOf
+abbrev writes (t : List Event) : List UInt8 := Io.StdioEvent.outputBytes t
 
 /-- The bytes read from standard input along a trace before end of input. -/
-def reads (t : List Event) : List UInt8 := t.flatMap readOf
+abbrev reads (t : List Event) : List UInt8 := Io.StdioEvent.inputBytes t
 
 @[simp] theorem writes_nil : writes [] = [] := rfl
-@[simp] theorem writes_append (a b : List Event) : writes (a ++ b) = writes a ++ writes b := by
-  simp [writes]
+@[simp] theorem writes_append (a b : List Event) : writes (a ++ b) = writes a ++ writes b :=
+  Io.StdioEvent.outputBytes_append a b
 
 @[simp] theorem reads_nil : reads [] = [] := rfl
-@[simp] theorem reads_append (a b : List Event) : reads (a ++ b) = reads a ++ reads b := by
-  simp [reads]
+@[simp] theorem reads_append (a b : List Event) : reads (a ++ b) = reads a ++ reads b :=
+  Io.StdioEvent.inputBytes_append a b
 
 /-- **The prefix-closed property of the gzip reactor's traces.** No event follows `exit`; once
 `exit` has occurred, the bytes written to standard output form a well-formed RFC 1952 member that
@@ -430,94 +415,6 @@ theorem running_can_complete {body : List Written} {input deflateBytes : List UI
 theorem crcFold_append (c : UInt64) (a b : List UInt8) :
     crcFold c (a ++ b) = crcFold (crcFold c a) b := by
   simp [crcFold, List.foldl_append]
-
-/-- No event of `trace` calls the exit syscall. -/
-def NoExit (trace : List Event) : Prop :=
-  Trace.Always (fun e => e.call.name ≠ .syscall 60) trace
-
-@[simp] theorem noExit_nil : NoExit [] := by simp [NoExit]
-
-@[simp] theorem noExit_cons {e : Event} {t : List Event} :
-    NoExit (e :: t) ↔ e.call.name ≠ .syscall 60 ∧ NoExit t := by simp [NoExit]
-
-@[simp] theorem noExit_append {a b : List Event} : NoExit (a ++ b) ↔ NoExit a ∧ NoExit b := by
-  simp [NoExit]
-
-/-- `events` makes no exit call, writes `w` to standard output, and reads `r` from standard
-input. -/
-def PureEvents (events : List Event) (w r : List UInt8) : Prop :=
-  NoExit events ∧ writes events = w ∧ reads events = r
-
-theorem pureEvents_nil : PureEvents [] [] [] := ⟨noExit_nil, rfl, rfl⟩
-
-theorem pureEvents_append {a b : List Event} {wa wb ra rb : List UInt8}
-    (ha : PureEvents a wa ra) (hb : PureEvents b wb rb) :
-    PureEvents (a ++ b) (wa ++ wb) (ra ++ rb) :=
-  ⟨noExit_append.mpr ⟨ha.1, hb.1⟩, by simp [ha.2.1, hb.2.1], by simp [ha.2.2, hb.2.2]⟩
-
-theorem pureEvents_putByte {e : Event} {b : UInt8}
-    (hname : e.call.name = .cfn "mp_putbyte")
-    (hargs : e.call.args = [1, b.toNat] ∨ e.call.args = [1, 0, b.toNat, 0]) :
-    PureEvents [e] [b] [] := by
-  refine ⟨by simp [NoExit, hname], ?_, ?_⟩
-  · have hb : b.toNat.toUInt8 = b := UInt8.ofNat_toNat
-    rcases hargs with h | h <;> simp [writes, wroteOf, hname, h, hb]
-  · simp [reads, readOf, hname]
-
-theorem pureEvents_getByte_byte {e : Event}
-    (hname : e.call.name = .cfn "mp_getbyte")
-    (hlt : e.answer.result % 2 ^ 64 < 256) :
-    PureEvents [e] [] [(e.answer.result % 2 ^ 64).toUInt8] := by
-  refine ⟨by simp [NoExit, hname], ?_, ?_⟩
-  · simp [writes, wroteOf, hname]
-  · simp [reads, readOf, hname, hlt]
-
-theorem pureEvents_getByte_eof {e : Event}
-    (hname : e.call.name = .cfn "mp_getbyte")
-    (hnlt : ¬ e.answer.result % 2 ^ 64 < 256) :
-    PureEvents [e] [] [] := by
-  refine ⟨by simp [NoExit, hname], ?_, ?_⟩
-  · simp [writes, wroteOf, hname]
-  · simp [reads, readOf, hname, hnlt]
-
-/-- `events` ends with an exit call, writes `w` to standard output, and reads `r` from standard
-input. -/
-def ExitEvents (events : List Event) (w r : List UInt8) : Prop :=
-  (∀ before e after, events = before ++ e :: after → e.call.name = .syscall 60 → after = []) ∧
-  Trace.Eventually (Trace.Calls (.syscall 60)) events ∧
-  writes events = w ∧ reads events = r
-
-theorem exitEvents_finish {e₁ e₂ : Event}
-    (h₁ : e₁.call.name = .cfn "mp_flush") (h₂ : e₂.call.name = .syscall 60) :
-    ExitEvents [e₁, e₂] [] [] := by
-  refine ⟨?_, ⟨e₂, by simp, h₂⟩, ?_, ?_⟩
-  · intro before e after h heq
-    cases before with
-    | nil => cases h; simp [h₁] at heq
-    | cons x before' =>
-      cases before' with
-      | nil => cases h; rfl
-      | cons y before'' => simp at h
-  · simp [writes, wroteOf, h₁, h₂]
-  · simp [reads, readOf, h₁, h₂]
-
-theorem exitEvents_append_left {a b : List Event} {w₁ w₂ r₁ r₂ : List UInt8}
-    (ha : PureEvents a w₁ r₁) (hb : ExitEvents b w₂ r₂) :
-    ExitEvents (a ++ b) (w₁ ++ w₂) (r₁ ++ r₂) := by
-  refine ⟨?_, ?_, by simp [ha.2.1, hb.2.2.1], by simp [ha.2.2, hb.2.2.2]⟩
-  · intro before e after heq hex
-    rcases List.append_eq_append_iff.mp heq with ⟨s, -, hbeq⟩ | ⟨s, haeq, hbeq⟩
-    · exact hb.1 s e after hbeq hex
-    · cases s with
-      | nil =>
-        simp only [List.nil_append] at hbeq
-        exact hb.1 [] e after hbeq.symm hex
-      | cons y s' =>
-        simp only [List.cons_append, List.cons.injEq] at hbeq
-        have hmem : e ∈ a := by rw [haeq, hbeq.1]; simp
-        exact absurd hex (ha.1 e hmem)
-  · obtain ⟨e, he, hex⟩ := hb.2.1
-    exact ⟨e, List.mem_append_right a he, hex⟩
 
 /-- Taking one more element after updating index `i` of a vector. -/
 theorem take_set_succ_vec {α : Type} {n : Nat} (v : Vector α n) {i : Nat} (hi : i < n) (b : α) :
@@ -603,7 +500,7 @@ theorem gzipRunning_step {tabsOk : Prop} {bits bits' : BitOut}
   have hcrcEq : crc = crcFold 0xFFFFFFFF (reads trace) := UInt64.toNat_inj.mp hfold
   refine ⟨ht, noExit_append.mpr ⟨hno, hp.1⟩, body ++ [b], deflateBytes ++ deflateChunk,
     ?_, ?_, ?_, hb', ?_, ?_⟩
-  · simp [writes_append, hw, hp.2.1, List.append_assoc]
+  · simp [hw, hp.2.1, List.append_assoc]
   · simpa [reads_append, hp.2.2] using hbody'
   · exact hdef'
   · simp only [reads_append, hp.2.2, crcFold_append, ← hcrcEq]
@@ -617,7 +514,7 @@ theorem gzipRunning_step_empty {tabsOk : Prop} {bits : BitOut}
     GzipRunning tabsOk bits crc size (trace ++ events) := by
   obtain ⟨ht, hno, body, deflateBytes, hw, hbody, hdef, hb, hfold, hsz⟩ := hr
   refine ⟨ht, noExit_append.mpr ⟨hno, hp.1⟩, body, deflateBytes, ?_, ?_, hdef, hb, ?_, ?_⟩
-  · simp [writes_append, hw, hp.2.1]
+  · simp [hw, hp.2.1]
   · simpa [reads_append, hp.2.2] using hbody
   · simpa [reads_append, hp.2.2] using hfold
   · simpa [reads_append, hp.2.2] using hsz
@@ -650,9 +547,9 @@ theorem gzipRunning_finish {tabsOk : Prop} {bits : BitOut}
   have hm := member_of_gzipStream (pad := (8 - (bits.count.toNat + 10) % 8) % 8)
     (by omega) hbody hdef hfinBits
   have hw' : writes (trace ++ events) = gzipHeaderBytes ++ deflateBytes ++ finBytes := by
-    simp [writes_append, hw, hex.2.2.1, List.append_assoc]
+    simp [hw, hex.2.2.1, List.append_assoc]
   have hr' : reads (trace ++ events) = reads trace := by
-    simp [reads_append, hex.2.2.2]
+    simp [hex.2.2.2]
   have hnoAfter : ∀ before e after,
       trace ++ events = before ++ e :: after → e.call.name = .syscall 60 → after = [] := by
     intro before e after heq hcall
