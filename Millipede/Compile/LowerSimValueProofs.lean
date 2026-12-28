@@ -830,6 +830,16 @@ private theorem not_i32 {x : Nat} (hx : x < 2 ^ 32) :
 
 /-- A unary operation of its type gives a scalar of its result type, whose word its code computes
 from the operand's word. -/
+private theorem word_w64_mod32 (ty : Scalar) (x : Nat) :
+    ty.word .w64 x % 2 ^ 32 = x % 2 ^ 32 := by
+  cases ty <;> dsimp only [Width.w64, Scalar.word, Width.bits]
+  all_goals first
+    | rfl
+    | (split
+       · rfl
+       · rw [Nat.add_mod, show (2 ^ 64 - 2 ^ 32 : Nat) % 2 ^ 32 = 0 by decide,
+           Nat.add_zero, Nat.mod_mod])
+
 private theorem un_reaches {ctx : Flat.Ctx width.bits} {st : Flat.State width.bits}
     {op : Core.UnOp} {ty : Scalar} {x : Nat} {a : Flat.Operand}
     (inSmall : ty.bytes width ≤ width.bytes)
@@ -889,13 +899,7 @@ private theorem un_reaches {ctx : Flat.Ctx width.bits} {st : Flat.State width.bi
       obtain rfl := Core.UnOp.convW_number h
       have htarget_ne : target ≠ .u64 ∧ target ≠ .i64 := hout_ne
       have hmod32 : Scalar.word .w64 ty x % 2 ^ 32 = x := by
-        cases ty <;> dsimp only [Width.w64, Scalar.word, Width.bits] <;>
-          first
-          | exact Nat.mod_eq_of_lt wl
-          | (split
-             · exact Nat.mod_eq_of_lt wl
-             · rw [Nat.add_mod, show (2 ^ 64 - 2 ^ 32 : Nat) % 2 ^ 32 = 0 by decide,
-                  Nat.add_zero, Nat.mod_mod, Nat.mod_eq_of_lt wl])
+        rw [word_w64_mod32, Nat.mod_eq_of_lt wl]
       cases target <;> simp only [Scalar.hasWrap, Bool.false_eq_true] at ht <;>
         try (exfalso; first | exact htarget_ne.1 rfl | exact htarget_ne.2 rfl)
       all_goals
@@ -981,14 +985,7 @@ private theorem un_reaches {ctx : Flat.Ctx width.bits} {st : Flat.State width.bi
             (by
               simp only [Operand.eval_imm, ha, Flat.BinOp.eval]; exact mask_ofNat _ 32 (by omega))
       · refine (Reaches.mov (ctx := ctx) st t a).seq ⟨2, ?_⟩
-        have mod32 : ty.word .w64 x % 2 ^ 32 = x % 2 ^ 32 := by
-          cases ty <;> dsimp only [Width.w64, Scalar.word, Width.bits] <;>
-            first
-            | rfl
-            | (split
-               · rfl
-               · simp only [Nat.add_mod, show (2 ^ 64 - 2 ^ 32 : Nat) % 2 ^ 32 = 0 by decide,
-                    Nat.add_zero, Nat.mod_mod])
+        have mod32 : ty.word .w64 x % 2 ^ 32 = x % 2 ^ 32 := word_w64_mod32 ty x
         rw [exec_canonOf_word ctx 0 .i32 t (x % 2 ^ 32) _
             (by simp [ha, Scalar.bytes, Width.bytes, Width.bits,
               Nat.mod_mod_of_dvd _ (by decide : 2 ^ 32 ∣ 2 ^ 64),
@@ -1047,616 +1044,530 @@ private theorem un_reaches {ctx : Flat.Ctx width.bits} {st : Flat.State width.bi
                   | exact e₃ hx
                   | exact mask_ofNat x 8 (by omega))⟩
 
+private theorem width_w32_of_wide {width : Width} {s : Scalar}
+    (h : width.bytes < s.bytes width) :
+    width = .w32 ∧ (s = .u64 ∨ s = .i64) := by
+  have hw32 : width = .w32 := by
+    rcases width.valid with hw | hw
+    · cases width; simp only at hw; subst hw; rfl
+    · exfalso; cases s <;> simp [Scalar.bytes, Width.bytes, Width.bits, Width.w64, hw] at h
+  subst hw32
+  have hs : s = .u64 ∨ s = .i64 := by
+    cases s <;> simp [Scalar.bytes, Width.bytes, Width.bits, Width.w32] at h ⊢
+  exact ⟨rfl, hs⟩
+
+private abbrev WideUnOut (ctx : Flat.Ctx 32) (a₀ a₁ : Alloc) (mc : Flat.Stmt)
+    (rlo rhi n : Nat) (fst₁ : Flat.State 32) : Prop :=
+  ∃ (fst' : Flat.State 32) (charged : Nat),
+    a₀.nextSlot ≤ a₁.nextSlot ∧ a₀.work + charged ≤ a₁.work ∧
+    Reaches ctx mc fst₁ { fst' with cost := fst'.cost + charged } ∧
+    (∀ k < a₀.nextSlot, k ≠ rlo → k ≠ rhi → fst'.frame.slots k = fst₁.frame.slots k) ∧
+    fst'.frame.dataAddr = fst₁.frame.dataAddr ∧ fst'.mem = fst₁.mem ∧
+    fst'.world = fst₁.world ∧ fst'.cost = fst₁.cost ∧
+    fst'.frame.slots rlo = BitVec.ofNat 32 (n % 2 ^ 32) ∧
+    fst'.frame.slots rhi = BitVec.ofNat 32 (n / 2 ^ 32)
+
+private theorem widePair_pure_exec {ctx : Flat.Ctx 32} {a₀ a₁ : Alloc} {mc branch : Flat.Stmt}
+    {rlo rhi n : Nat} {fst₁ : Flat.State 32} {fr' : Flat.Frame 32}
+    (hmc : (pure branch : M Flat.Stmt) a₀ = .ok (mc, a₁))
+    (hexec : execPure fst₁.frame branch = some fr')
+    (hwrites : ∀ k, k ≠ rlo → k ≠ rhi → k ∉ pureWrites branch)
+    (hrlo : fr'.slots rlo = BitVec.ofNat 32 (n % 2 ^ 32))
+    (hrhi : fr'.slots rhi = BitVec.ofNat 32 (n / 2 ^ 32)) :
+    WideUnOut ctx a₀ a₁ mc rlo rhi n fst₁ := by
+  obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hmc
+  exact ⟨{ fst₁ with frame := fr' }, 0, Nat.le_refl _, by omega, Reaches.of_execPure hexec,
+    fun k _ h1 h2 => execPure_slots hexec (hwrites k h1 h2), execPure_dataAddr hexec,
+    rfl, rfl, rfl, hrlo, hrhi⟩
+
+private theorem un_sim_chkTy {width : Width} {run : Run width} {low : Lowered} {chk : Checked}
+    {st : State} {fst : Flat.State width.bits} {op : Core.UnOp} {ty : Scalar} {arg : Atom}
+    (before : Before run low chk (.un op ty arg) st fst) :
+    chk.ty = some (.scalar (unResult op ty)) := by
+  obtain ⟨-, -, t, typed, eq⟩ := by
+    simpa only [Check.typeOf, except_bind_ok, pure, Except.pure, Except.ok.injEq] using before.typed
+  have ht : t = .scalar (unResult op ty) := by
+    cases op with
+    | not => cases ty <;> cases typed <;> rfl
+    | conv _ | convW _ => simp only [Check.unTy] at typed; split at typed <;> cases typed; rfl
+    | _ => cases typed; rfl
+  rw [← eq, ht]
+
+private theorem un_sim_ww {run : Run .w32} {low : Lowered} {chk : Checked}
+    {st : State} {fst : Flat.State 32} {out : Outcome}
+    (op : Core.UnOp) (ty : Scalar) (arg : Atom) {x : Nat} {v : Val}
+    (before : Before run low chk (.un op ty arg) st fst)
+    (chkTy : chk.ty = some (.scalar (unResult op ty)))
+    (vx : arg.eval .w32 st.cells = some (.scalar ty x))
+    (lx : x < ty.size .w32)
+    (applied : op.apply .w32 ty x = some v)
+    (hout_eq : out = .value v st.tick)
+    (hIn : Width.w32.bytes < ty.bytes .w32)
+    (hOut : Width.w32.bytes < (unResult op ty).bytes .w32) :
+    ∃ fuel, Finish run low.scope low.before chk.ty low.dest fst out
+      (Flat.exec run.flat fuel low.code fst) := by
+  subst hout_eq
+  have hty64 := (width_w32_of_wide hIn).2
+  have hout64 := (width_w32_of_wide hOut).2
+  have hlow := before.lowered; rw [lowerExp_un] at hlow; delta Millipede.Lower.lowerUn at hlow
+  have hInS : low.scope.width.bytes < ty.bytes low.scope.width := by
+    rw [before.inv.scopeWidth]; exact hIn
+  have hOutS : low.scope.width.bytes < (unResult op ty).bytes low.scope.width := by
+    rw [before.inv.scopeWidth]; exact hOut
+  dsimp only at hlow; simp only [hInS, ↓reduceIte] at hlow
+  obtain ⟨⟨c, alo, ahi⟩, mid, h₁, rest⟩ := by simpa only [M.bind_ok] using hlow
+  obtain ⟨c₂, m₂, h₂, lowCode, hafter⟩ : ∃ c₂ m₂,
+      toDestWide low.scope.width (Ty.scalar (unResult op ty)) low.dest (fun rlo rhi =>
+        match op with
+        | .not => pure (seqs [.bin rlo .bxor alo (.imm u32Mask), .bin rhi .bxor ahi (.imm u32Mask)])
+        | _ => pure (seqs [.mov rlo alo, .mov rhi ahi])) mid = .ok (c₂, m₂) ∧
+      seqs [.tick 1, c, c₂] = low.code ∧ m₂ = low.after := by
+    cases op <;>
+      (simp only [unResult] at hOutS;
+       simp only [hOutS, ↓reduceIte, M.bind_ok, M.pure_ok, Prod.mk.injEq] at rest;
+       obtain ⟨c₂, m₂, h₂, lc, ha⟩ := rest; exact ⟨c₂, m₂, h₂, lc, ha⟩)
+  obtain ⟨fst₁, r₁, f₁, halo, hahi⟩ := atomWide_word before.inv.tick h₁ vx hIn
+  rw [← lowCode]
+  refine before.storesCharged chkTy f₁
+    ⟨grows_atomWide _ _ _ _ _ h₁,
+      hafter ▸ grows_toDestWide _ _ _ _ (fun _ _ => by cases op <;> exact grows_pure _) _ _ _ h₂⟩
+    (by simp) fun ready => ?_
+  rw [before.inv.scopeWidth] at h₂
+  have lx64 : x < 2 ^ 64 := by rcases hty64 with rfl | rfl <;> simpa [Scalar.size] using lx
+  have hahiB : ∀ m ∈ operandSlots ahi, m < mid.nextSlot :=
+    fun m hm => atomWide_below before.inv.tick vx h₁ m (by simp [hm])
+  have hmov : ∀ n, n = x →
+      ∀ rlo rhi (a₀ a₁ : Alloc) mc, mid.nextSlot ≤ rlo → mid.nextSlot ≤ rhi →
+        rlo < a₀.nextSlot → rhi < a₀.nextSlot → rlo ≠ rhi →
+        (pure (seqs [.mov rlo alo, .mov rhi ahi]) : M Flat.Stmt) a₀ = .ok (mc, a₁) →
+        WideUnOut run.flat a₀ a₁ mc rlo rhi n fst₁ := by
+    intro n hn rlo rhi a₀ a₁ mc hrlo_ge _ _ _ hrNe hmc
+    subst hn
+    let branch := seqs [.mov rlo alo, .mov rhi ahi]
+    let f1 := fst₁.frame.set rlo (alo.eval fst₁.frame)
+    let f2 := f1.set rhi (ahi.eval f1)
+    have hahi1 : ahi.eval f1 = BitVec.ofNat 32 (n / 2 ^ 32) := by
+      rw [operand_eval_congr ahi (f₂ := fst₁.frame) (fun m hm => by have := hahiB m hm; simp [f1, Frame.set_slots, show m ≠ rlo by omega])]
+      simpa [Width.bits, Width.w32] using hahi
+    exact widePair_pure_exec hmc (fr' := f2) (by simp only [execPure, seqs, Option.bind_some, branch, f2, f1]; rfl)
+      (fun k h1 h2 => by simp [branch, pureWrites, seqs, h1, h2])
+      (by dsimp only [f2, f1]; simp only [Frame.set_slots, hrNe, ↓reduceIte]; simpa [Width.bits, Width.w32] using halo)
+      (by dsimp only [f2]; rw [Frame.set_slots, if_pos rfl, hahi1])
+  have opCase : ∃ n, v = .scalar (unResult op ty) n ∧ n < (unResult op ty).size .w32 ∧
+      (∀ rlo rhi (a₀ a₁ : Alloc) mc, mid.nextSlot ≤ rlo → mid.nextSlot ≤ rhi →
+        rlo < a₀.nextSlot → rhi < a₀.nextSlot → rlo ≠ rhi →
+        ((match op with
+        | .not => pure (seqs [.bin rlo .bxor alo (.imm u32Mask), .bin rhi .bxor ahi (.imm u32Mask)])
+        | _ => pure (seqs [.mov rlo alo, .mov rhi ahi])) : M Flat.Stmt) a₀ = .ok (mc, a₁) →
+        WideUnOut run.flat a₀ a₁ mc rlo rhi n fst₁) := by
+    cases op with
+    | not =>
+      rcases hty64 with rfl | rfl <;> (simp only [Core.UnOp.apply] at applied; cases applied)
+      all_goals
+        refine ⟨2 ^ 64 - 1 - x, rfl, by simp [unResult, Scalar.size]; omega,
+          fun rlo rhi a₀ a₁ mc hrlo_ge _ _ _ hrNe hmc => ?_⟩
+        let branch := seqs [.bin rlo .bxor alo (.imm u32Mask), .bin rhi .bxor ahi (.imm u32Mask)]
+        let f1 := fst₁.frame.set rlo (Flat.BinOp.bxor.eval (alo.eval fst₁.frame) (BitVec.ofNat 32 u32Mask))
+        let f2 := f1.set rhi (Flat.BinOp.bxor.eval (ahi.eval f1) (BitVec.ofNat 32 u32Mask))
+        have h1 : (BitVec.ofNat 32 (x % 2 ^ 32) ^^^ BitVec.ofNat 32 u32Mask) =
+            BitVec.ofNat 32 ((2 ^ 64 - 1 - x) % 2 ^ 32) := by
+          rw [show (u32Mask : Nat) = 2 ^ 32 - 1 from rfl,
+            xor_mask (w := 32) (k := 32) (by omega) (Nat.mod_lt _ (by decide))]
+          congr 1; omega
+        have h2 : (BitVec.ofNat 32 (x / 2 ^ 32) ^^^ BitVec.ofNat 32 u32Mask) =
+            BitVec.ofNat 32 ((2 ^ 64 - 1 - x) / 2 ^ 32) := by
+          rw [show (u32Mask : Nat) = 2 ^ 32 - 1 from rfl,
+            xor_mask (w := 32) (k := 32) (by omega) (by omega)]
+          congr 1; omega
+        have hahi1 : ahi.eval f1 = BitVec.ofNat 32 (x / 2 ^ 32) := by
+          rw [operand_eval_congr ahi (f₂ := fst₁.frame) (fun m hm => by have := hahiB m hm; simp [f1, Frame.set_slots, show m ≠ rlo by omega])]
+          simpa [Width.bits, Width.w32] using hahi
+        exact widePair_pure_exec hmc (fr' := f2) (by simp only [execPure, seqs, Option.bind_some, branch, f2, f1]; rfl)
+          (fun k h1' h2' => by simp [branch, pureWrites, seqs, h1', h2'])
+          (by dsimp only [f2, f1]; simp only [Frame.set_slots, hrNe, ↓reduceIte, Flat.BinOp.eval, show alo.eval fst₁.frame = BitVec.ofNat 32 (x % 2 ^ 32) from halo]; exact h1)
+          (by dsimp only [f2]; simp only [Frame.set_slots, ↓reduceIte, Flat.BinOp.eval, hahi1]; exact h2)
+    | toU64 =>
+      rcases hty64 with rfl | rfl
+      · cases applied; exact ⟨x, rfl, lx64, hmov x rfl⟩
+      · simp only [Core.UnOp.apply, Scalar.toInt, Scalar.size, decide_eq_true_eq] at applied
+        cases applied; exact ⟨x, rfl, by simp [unResult, Scalar.size]; omega, hmov x rfl⟩
+    | conv target =>
+      obtain ⟨y, rfl, lt, wy⟩ := Core.UnOp.conv_word applied lx
+      have hyx : y = x := by
+        rcases hty64 with rfl | rfl <;> rcases hout64 with h | h <;>
+          (simp only [unResult] at h; subst h) <;> simpa [Scalar.word] using wy
+      subst hyx
+      exact ⟨y, rfl, lt, fun rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' hmc =>
+        hmov y rfl rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' (by cases target <;> exact hmc)⟩
+    | convW target =>
+      have h_eq : v = .scalar target x ∧ x < target.size .w32 := by
+        rcases hty64 with rfl | rfl <;> rcases hout64 with h | h <;>
+          (simp only [unResult] at h; subst h) <;>
+          simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true, Scalar.toInt, Scalar.size,
+            Scalar.ofInt, Scalar.signed] at applied <;> cases applied
+        all_goals first | exact ⟨rfl, lx64⟩ | (refine ⟨?_, lx64⟩; congr 1; (try split) <;> omega)
+      exact ⟨x, h_eq.1, h_eq.2, fun rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' hmc =>
+        hmov x rfl rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' (by cases target <;> exact hmc)⟩
+    | toU8 | toU8W | toUsize =>
+      exfalso; rcases hout64 with h | h <;> simp [unResult] at h
+  obtain ⟨n, rfl, hnLt, hmakes⟩ := opCase
+  obtain ⟨fst₂, charged, wle, reach₂, stored⟩ :=
+    toDestWide_stored ready hOut (by simp [Ty.admits, hnLt]) hmakes (hafter ▸ h₂)
+  exact ⟨fst₂, charged, Nat.le_trans (Nat.le_add_left _ _) wle, r₁.seq reach₂, stored⟩
+
+private theorem un_sim_wn {run : Run .w32} {low : Lowered} {chk : Checked}
+    {st : State} {fst : Flat.State 32} {out : Outcome}
+    (op : Core.UnOp) (ty : Scalar) (arg : Atom) {x : Nat} {v : Val}
+    (before : Before run low chk (.un op ty arg) st fst)
+    (chkTy : chk.ty = some (.scalar (unResult op ty)))
+    (vx : arg.eval .w32 st.cells = some (.scalar ty x))
+    (lx : x < ty.size .w32)
+    (applied : op.apply .w32 ty x = some v)
+    (hout_eq : out = .value v st.tick)
+    (hIn : Width.w32.bytes < ty.bytes .w32)
+    (hOut : ¬(Width.w32.bytes < (unResult op ty).bytes .w32)) :
+    ∃ fuel, Finish run low.scope low.before chk.ty low.dest fst out
+      (Flat.exec run.flat fuel low.code fst) := by
+  subst hout_eq
+  have hty64 := (width_w32_of_wide hIn).2
+  have houtSmall : (unResult op ty).bytes .w32 ≤ 4 := Nat.le_of_not_lt hOut
+  have hout_ne : unResult op ty ≠ .u64 ∧ unResult op ty ≠ .i64 :=
+    ⟨fun eq => by rw [eq] at houtSmall; revert houtSmall; decide,
+     fun eq => by rw [eq] at houtSmall; revert houtSmall; decide⟩
+  have hlow := before.lowered; rw [lowerExp_un] at hlow; delta Millipede.Lower.lowerUn at hlow
+  have hInS : low.scope.width.bytes < ty.bytes low.scope.width := by
+    rw [before.inv.scopeWidth]; exact hIn
+  have hOutS : ¬(low.scope.width.bytes < (unResult op ty).bytes low.scope.width) := by
+    rw [before.inv.scopeWidth]; exact hOut
+  dsimp only at hlow; simp only [hInS, ↓reduceIte] at hlow
+  obtain ⟨⟨c, alo, ahi⟩, mid, h₁, rest⟩ := by simpa only [M.bind_ok] using hlow
+  obtain ⟨c₂, m₂, h₂, lowCode, hafter⟩ : ∃ c₂ m₂,
+      toDest low.scope.width (Ty.scalar (unResult op ty)) low.dest (fun t =>
+        match op with
+        | .toU8W => .bin t .band alo (.imm 255)
+        | .convW target =>
+          if target.bytes low.scope.width < low.scope.width.bytes then
+            if target.signed then .seq (.mov t alo) (canonOf low.scope.width target t)
+            else .bin t .band alo (.imm (target.size low.scope.width - 1))
+          else .mov t alo
+        | _ => .mov t alo) mid = .ok (c₂, m₂) ∧
+      seqs [.tick 1, c, c₂] = low.code ∧ m₂ = low.after := by
+    cases op <;>
+      (simp only [unResult] at hOutS;
+       simp only [hOutS, ↓reduceIte, M.bind_ok, M.pure_ok, Prod.mk.injEq] at rest;
+       obtain ⟨c₂, m₂, h₂, lc, ha⟩ := rest; exact ⟨c₂, m₂, h₂, lc, ha⟩)
+  obtain ⟨fst₁, r₁, f₁, halo, _⟩ := atomWide_word before.inv.tick h₁ vx hIn
+  rw [← lowCode]
+  refine before.stores chkTy f₁
+    ⟨grows_atomWide _ _ _ _ _ h₁, hafter ▸ grows_toDest _ _ _ _ _ _ _ h₂⟩
+    (by simp) fun ready => ?_
+  rw [before.inv.scopeWidth] at h₂
+  have lx64 : x < 2 ^ 64 := by rcases hty64 with rfl | rfl <;> simpa [Scalar.size] using lx
+  have word32 : ∀ (s : Scalar) (n : Nat), s.word .w32 n = n := fun s n => by
+    cases s <;> simp [Scalar.word, Width.bits, Width.w32]
+  let makeNarrow : UnOp → Flat.Operand → Nat → Flat.Stmt := fun op alo t =>
+    match op with
+    | .toU8W => .bin t .band alo (.imm 255)
+    | .convW target =>
+      if target.bytes .w32 < 4 then
+        if target.signed then .seq (.mov t alo) (canonOf .w32 target t)
+        else .bin t .band alo (.imm (target.size .w32 - 1))
+      else .mov t alo
+    | _ => .mov t alo
+  have opCase : ∃ n, v = .scalar (unResult op ty) n ∧ n < (unResult op ty).size .w32 ∧
+      ∀ t, Reaches run.flat (makeNarrow op alo t) fst₁
+        { fst₁ with frame := fst₁.frame.set t (BitVec.ofNat 32 ((unResult op ty).word .w32 n)) } := by
+    cases op with
+    | toU8 =>
+      rcases hty64 with rfl | rfl
+      · simp only [Core.UnOp.apply, decide_eq_true_eq] at applied
+        split at applied <;> cases applied; rename_i hlt
+        refine ⟨x, rfl, hlt, fun t => ?_⟩
+        simp only [Width.bits, Width.w32, Nat.mod_eq_of_lt (by omega : x < 2 ^ 32)] at halo
+        dsimp only [makeNarrow]; rw [word32, ← halo]; exact Reaches.mov _ t alo
+      · simp only [Core.UnOp.apply, Scalar.fits, Scalar.toInt, Scalar.size, Scalar.minInt,
+          Scalar.maxInt, Scalar.ofInt, Scalar.signed, decide_eq_true_eq] at applied
+        split at applied <;> cases applied; rename_i hfit
+        have hlt : x < 256 := by omega
+        refine ⟨x, by congr 1, hlt, fun t => ?_⟩
+        simp only [Width.bits, Width.w32, Nat.mod_eq_of_lt (by omega : x < 2 ^ 32)] at halo
+        dsimp only [makeNarrow]; rw [word32, ← halo]; exact Reaches.mov _ t alo
+    | toU8W =>
+      rcases hty64 with rfl | rfl <;> cases applied <;>
+      · refine ⟨x % 256, rfl, Nat.mod_lt _ (by decide), fun t => Reaches.bin_to ?_⟩
+        rw [word32]
+        simp only [Operand.eval_imm, Flat.BinOp.eval, unResult, Width.bits, Width.w32]
+        apply BitVec.eq_of_toNat_eq
+        erw [BitVec.toNat_and, halo, BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
+        simp only [Nat.mod_eq_of_lt (by decide : 255 < 2 ^ 32),
+          Nat.mod_eq_of_lt (Nat.mod_lt x (by decide : 0 < 2 ^ 32)),
+          Nat.mod_eq_of_lt (Nat.lt_trans (Nat.mod_lt x (by decide : 0 < 256)) (by decide : 256 < 2 ^ 32))]
+        rw [show (255 : Nat) = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+        simp only [Width.bits, Width.w32]
+        rw [Nat.mod_mod_of_dvd _ (by decide : 256 ∣ 2 ^ 32), Nat.mod_mod_of_dvd x (by decide : 256 ∣ 2 ^ 32)]
+    | toUsize =>
+      rcases hty64 with rfl | rfl
+      · simp only [Core.UnOp.apply, Scalar.size, decide_eq_true_eq] at applied
+        split at applied <;> cases applied; rename_i hlt
+        have hlt' : x < 2 ^ 32 := by simp [Width.max, Width.w32] at hlt; omega
+        refine ⟨x, rfl, by simpa [unResult, Scalar.size, Width.bits, Width.w32] using hlt', fun t => ?_⟩
+        try simp only [Width.bits, Width.w32] at halo
+        rw [Nat.mod_eq_of_lt hlt'] at halo
+        dsimp only [makeNarrow]; rw [word32, ← halo]; exact Reaches.mov _ t alo
+      · simp only [Core.UnOp.apply] at applied
+        split at applied <;> cases applied; rename_i hfit
+        simp [Scalar.fits, Scalar.toInt, Scalar.size, Scalar.minInt,
+          Scalar.maxInt, Scalar.signed, Width.bits, Width.w32, Width.max] at hfit
+        have hlt' : x < 2 ^ 32 := by
+          by_cases hneg : 2 ^ 64 ≤ 2 * x <;> (try simp [hneg] at hfit) <;> omega
+        refine ⟨x, by simp [unResult, Scalar.ofInt, Scalar.toInt, Scalar.size, Scalar.signed, Nat.mod_eq_of_lt hlt'],
+          by simpa [unResult, Scalar.size, Width.bits, Width.w32] using hlt', fun t => ?_⟩
+        try simp only [Width.bits, Width.w32] at halo
+        rw [Nat.mod_eq_of_lt hlt'] at halo
+        dsimp only [makeNarrow]; rw [word32, ← halo]; exact Reaches.mov _ t alo
+    | conv target =>
+      have htarget_ne : target ≠ .u64 ∧ target ≠ .i64 := hout_ne
+      cases target with
+      | u64 | i64 => exfalso; first | exact htarget_ne.1 rfl | exact htarget_ne.2 rfl
+      | u8 | u32 | usize | i32 | bool =>
+        rcases hty64 with rfl | rfl <;>
+          simp only [Core.UnOp.apply, Scalar.fits, Scalar.toInt, Scalar.size, Scalar.minInt,
+            Scalar.maxInt, Scalar.ofInt, Scalar.signed, bne_iff_ne, Bool.and_eq_true,
+            Bool.false_eq_true, ↓reduceIte, decide_eq_true_eq] at applied <;>
+          (try split at applied) <;> (try split at applied) <;> cases applied
+        all_goals
+          refine ⟨_, rfl, by simp [unResult, Scalar.size, Width.bits, Width.w32]; omega, fun t => ?_⟩
+          dsimp only [makeNarrow]; rw [word32]
+          have hr := Reaches.mov (ctx := run.flat) fst₁ t alo
+          rw [halo] at hr; simp only [Width.bits, Width.w32] at hr ⊢
+          refine (fun {a b : Word 32} (h : a = b)
+              (r : Reaches run.flat (.mov t alo) fst₁ { fst₁ with frame := fst₁.frame.set t a }) =>
+            @Eq.subst (Word 32)
+              (fun v => Reaches run.flat (.mov t alo) fst₁ { fst₁ with frame := fst₁.frame.set t v })
+              a b h r) ?_ hr
+          congr 1; (try simp only [← Int.ofNat_emod, Int.toNat_natCast]); try ((try split) <;> omega)
+    | convW target =>
+      have htarget_ne : target ≠ .u64 ∧ target ≠ .i64 := hout_ne
+      cases target with
+      | u64 | i64 => exfalso; first | exact htarget_ne.1 rfl | exact htarget_ne.2 rfl
+      | bool => simp [Core.UnOp.apply, Scalar.hasWrap] at applied
+      | u8 =>
+        rcases hty64 with rfl | rfl <;>
+          simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true, Scalar.toInt, Scalar.size,
+            Scalar.ofInt, Scalar.signed] at applied <;> cases applied
+        · refine ⟨x % 256, rfl, Nat.mod_lt _ (by decide), fun t => Reaches.bin_to ?_⟩
+          rw [word32]
+          simp only [Operand.eval_imm, Flat.BinOp.eval, Scalar.size, unResult, Width.bits, Width.w32]
+          apply BitVec.eq_of_toNat_eq
+          erw [BitVec.toNat_and, halo, BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
+          simp only [Nat.mod_eq_of_lt (by decide : 255 < 2 ^ 32),
+            Nat.mod_eq_of_lt (Nat.mod_lt x (by decide : 0 < 2 ^ 32)),
+            Nat.mod_eq_of_lt (Nat.lt_trans (Nat.mod_lt x (by decide : 0 < 256)) (by decide : 256 < 2 ^ 32))]
+          rw [show (255 : Nat) = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+          simp only [Width.bits, Width.w32]
+          rw [Nat.mod_mod_of_dvd _ (by decide : 256 ∣ 2 ^ 32), Nat.mod_mod_of_dvd x (by decide : 256 ∣ 2 ^ 32)]
+        · refine ⟨_, rfl, by simp [unResult, Scalar.size]; omega, fun t => Reaches.bin_to ?_⟩
+          rw [word32]
+          simp only [Operand.eval_imm, Flat.BinOp.eval, Scalar.size, unResult, Width.bits, Width.w32]
+          apply BitVec.eq_of_toNat_eq
+          erw [BitVec.toNat_and, halo, BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
+          simp only [Nat.mod_eq_of_lt (by decide : 255 < 2 ^ 32),
+            Nat.mod_eq_of_lt (Nat.mod_lt x (by decide : 0 < 2 ^ 32))]
+          have hdvd : ∀ k, (k % 2 ^ 32) % 256 = k % 256 := fun k => Nat.mod_mod_of_dvd k (by decide)
+          rw [show (255 : Nat) = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+          simp only [Width.bits, Width.w32]
+          rw [hdvd, hdvd]
+          simp only [Bool.true_and, decide_eq_true_eq]
+          split <;> omega
+      | u32 | usize | i32 =>
+        rcases hty64 with rfl | rfl <;>
+          simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true, Scalar.toInt, Scalar.size,
+            Scalar.ofInt, Scalar.signed] at applied <;> cases applied <;>
+          refine ⟨_, rfl, by simp [unResult, Scalar.size]; first | apply Nat.mod_lt; decide | exact Int.toNat_lt (by omega) | omega, fun t => ?_⟩ <;>
+          (simp only [Scalar.bytes, Width.bytes, show ¬(4 < 4) by decide, ↓reduceIte, word32, makeNarrow];
+           have hmov := Reaches.mov (ctx := run.flat) fst₁ t alo
+           rw [halo] at hmov; simp only [Width.bits, Width.w32] at hmov ⊢
+           refine (fun {a b : Word 32} (h : a = b)
+               (r : Reaches run.flat (.mov t alo) fst₁ { fst₁ with frame := fst₁.frame.set t a }) =>
+             @Eq.subst (Word 32)
+               (fun v => Reaches run.flat (.mov t alo) fst₁ { fst₁ with frame := fst₁.frame.set t v })
+               a b h r) ?_ hmov
+           congr 1; (try simp only [← Int.ofNat_emod, Int.toNat_natCast]); try ((try split) <;> omega))
+    | not =>
+      exfalso; rcases hout_ne with ⟨h1, h2⟩
+      rcases hty64 with rfl | rfl <;> simp [unResult] at h1 h2
+    | toU64 => exfalso; exact hout_ne.1 rfl
+  obtain ⟨n, rfl, hnLt, hmakes⟩ := opCase
+  have h₂' : toDest .w32 (.scalar (unResult op ty)) low.dest (makeNarrow op alo) mid = .ok (c₂, low.after) := by
+    cases op <;> (simp only [Width.bytes, Width.w32] at h₂; rw [hafter] at h₂; exact h₂)
+  obtain ⟨fst₂, reach₂, stored⟩ :=
+    toDest_stored ready (word := (unResult op ty).word .w32 n)
+      (v := .scalar (unResult op ty) n) (by simp [Ty.admits, hnLt])
+      (by simp [wordOf, Nat.le_of_not_lt hOut]) hmakes h₂'
+  exact ⟨fst₂, r₁.seq reach₂, stored⟩
+
+private theorem un_sim_nw {run : Run .w32} {low : Lowered} {chk : Checked}
+    {st : State} {fst : Flat.State 32} {out : Outcome}
+    (op : Core.UnOp) (ty : Scalar) (arg : Atom) {x : Nat} {v : Val}
+    (before : Before run low chk (.un op ty arg) st fst)
+    (chkTy : chk.ty = some (.scalar (unResult op ty)))
+    (vx : arg.eval .w32 st.cells = some (.scalar ty x))
+    (lx : x < ty.size .w32)
+    (applied : op.apply .w32 ty x = some v)
+    (hout_eq : out = .value v st.tick)
+    (hIn : ¬(Width.w32.bytes < ty.bytes .w32))
+    (hOut : Width.w32.bytes < (unResult op ty).bytes .w32) :
+    ∃ fuel, Finish run low.scope low.before chk.ty low.dest fst out
+      (Flat.exec run.flat fuel low.code fst) := by
+  subst hout_eq
+  have htySmall : ty.bytes .w32 ≤ 4 := Nat.le_of_not_lt hIn
+  have hout64 := (width_w32_of_wide hOut).2
+  have hlow := before.lowered; rw [lowerExp_un] at hlow; delta Millipede.Lower.lowerUn at hlow
+  have hInS : ¬(low.scope.width.bytes < ty.bytes low.scope.width) := by
+    rw [before.inv.scopeWidth]; exact hIn
+  have hOutS : low.scope.width.bytes < (unResult op ty).bytes low.scope.width := by
+    rw [before.inv.scopeWidth]; exact hOut
+  dsimp only at hlow; simp only [hInS, ↓reduceIte] at hlow
+  obtain ⟨⟨c, a⟩, mid, h₁, rest⟩ := by simpa only [M.bind_ok] using hlow
+  obtain ⟨c₂, m₂, h₂, lowCode, hafter⟩ : ∃ c₂ m₂,
+      toDestWide low.scope.width (Ty.scalar (unResult op ty)) low.dest (fun rlo rhi =>
+        match op with
+        | .toU64 => pure (seqs [.mov rlo a, .mov rhi (.imm 0)])
+        | _ =>
+          if ty == .i32 then pure (seqs [.mov rlo a, .bin rhi .sar a (.imm 31)])
+          else pure (seqs [.mov rlo a, .mov rhi (.imm 0)])) mid = .ok (c₂, m₂) ∧
+      seqs [.tick 1, c, c₂] = low.code ∧ m₂ = low.after := by
+    cases op <;>
+      (simp only [unResult] at hOutS;
+       simp only [hOutS, ↓reduceIte, M.bind_ok, M.pure_ok, Prod.mk.injEq] at rest;
+       obtain ⟨c₂, m₂, h₂, lc, ha⟩ := rest; exact ⟨c₂, m₂, h₂, lc, ha⟩)
+  obtain ⟨fuel, fst₁, exec₁, fresh, aw⟩ := atomOperand_word before.inv.tick h₁ vx
+  rw [← lowCode]
+  refine before.storesCharged chkTy fresh
+    ⟨grows_atomOperand _ _ _ _ _ h₁,
+      hafter ▸ grows_toDestWide _ _ _ _ (fun _ _ => by cases op <;> first | exact grows_pure _ | (by_cases h : ty == .i32 <;> simp [h, grows_pure])) _ _ _ h₂⟩
+    (by simp) fun ready => ?_
+  rw [before.inv.scopeWidth] at h₂
+  have word32 : ∀ (s : Scalar) (n : Nat), s.word .w32 n = n := fun s n => by
+    cases s <;> simp [Scalar.word, Width.bits, Width.w32]
+  rw [word32] at aw
+  have lx32 : x < 2 ^ 32 := by
+    cases ty <;> simp [Scalar.bytes, Width.bytes] at htySmall <;> simp [Scalar.size, Width.bits, Width.w32] at lx <;> omega
+  have hzero : ∀ n, n < 2 ^ 32 → n = x →
+      ∀ rlo rhi (a₀ a₁ : Alloc) mc, mid.nextSlot ≤ rlo → mid.nextSlot ≤ rhi →
+        rlo < a₀.nextSlot → rhi < a₀.nextSlot → rlo ≠ rhi →
+        (pure (seqs [.mov rlo a, .mov rhi (.imm 0)]) : M Flat.Stmt) a₀ = .ok (mc, a₁) →
+        WideUnOut run.flat a₀ a₁ mc rlo rhi n fst₁ := by
+    intro n hn hnx rlo rhi a₀ a₁ mc _ _ _ _ hrNe hmc
+    subst hnx
+    let branch := seqs [.mov rlo a, .mov rhi (.imm 0)]
+    let f1 := fst₁.frame.set rlo (a.eval fst₁.frame)
+    let f2 := f1.set rhi 0#32
+    exact widePair_pure_exec hmc (fr' := f2) (by simp only [execPure, seqs, Option.bind_some, f2, f1]; rfl)
+      (fun k h1' h2' => by simp [pureWrites, seqs, h1', h2'])
+      (by simp [f2, f1, Width.bits, Width.w32, Nat.mod_eq_of_lt hn]; rw [ite_eq_right_iff.mpr (fun h => absurd h hrNe)]; simpa [Width.bits, Width.w32] using aw)
+      (by dsimp only [f2, Flat.Frame.set]; simp only [↓reduceIte, Nat.div_eq_of_lt hn])
+  have hsign : ∀ n, (x < 2 ^ 31 ∧ n = x ∨ 2 ^ 31 ≤ x ∧ n = 2 ^ 64 - 2 ^ 32 + x) →
+      ∀ rlo rhi (a₀ a₁ : Alloc) mc, mid.nextSlot ≤ rlo → mid.nextSlot ≤ rhi →
+        rlo < a₀.nextSlot → rhi < a₀.nextSlot → rlo ≠ rhi →
+        (pure (seqs [.mov rlo a, .bin rhi .sar a (.imm 31)]) : M Flat.Stmt) a₀ = .ok (mc, a₁) →
+        WideUnOut run.flat a₀ a₁ mc rlo rhi n fst₁ := by
+    intro n hnx rlo rhi a₀ a₁ mc hrlo_ge _ _ _ hrNe hmc
+    let branch := seqs [.mov rlo a, .bin rhi .sar a (.imm 31)]
+    let f1 := fst₁.frame.set rlo (a.eval fst₁.frame)
+    let f2 := f1.set rhi (Flat.BinOp.sar.eval (a.eval f1) 31#32)
+    have ha1 : a.eval f1 = BitVec.ofNat 32 x := by
+      rw [operand_eval_congr a (f₂ := fst₁.frame) (fun m hm => by
+        have hk : m < mid.nextSlot := by
+          cases a with | imm _ => simp [operandSlots] at hm | slot k => simp [operandSlots] at hm; subst hm; exact atomOperand_below before.inv.tick h₁
+        simp [f1, Frame.set_slots, show m ≠ rlo by omega])]
+      simpa [Width.bits, Width.w32] using aw
+    have hsar : BitVec.sshiftRight (BitVec.ofNat 32 x) 31 = BitVec.ofNat 32 (n / 2 ^ 32) := by
+      apply BitVec.eq_of_toNat_eq
+      rcases hnx with ⟨hlt, hn⟩ | ⟨hge, hn⟩ <;> rw [hn]
+      · have hmsb : (BitVec.ofNat 32 x).msb = false := by
+          simp [BitVec.msb_eq_toNat, Nat.mod_eq_of_lt lx32]; omega
+        simp [BitVec.toNat_sshiftRight, BitVec.toNat_ofNat, hmsb,
+          Nat.mod_eq_of_lt lx32, Nat.div_eq_of_lt lx32, Nat.shiftRight_eq_div_pow]; omega
+      · have hmsb : (BitVec.ofNat 32 x).msb = true := by
+          simp [BitVec.msb_eq_toNat, Nat.mod_eq_of_lt lx32]; omega
+        have hdiv : (2 ^ 64 - 2 ^ 32 + x) / 2 ^ 32 = 2 ^ 32 - 1 := by omega
+        rw [hdiv]
+        simp [BitVec.toNat_sshiftRight, BitVec.toNat_ofNat, hmsb, Nat.mod_eq_of_lt lx32]; omega
+    have hnmod : n % 2 ^ 32 = x := by rcases hnx with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> omega
+    exact widePair_pure_exec hmc (fr' := f2) (by simp only [execPure, seqs, Option.bind_some, f2, f1]; rfl)
+      (fun k h1' h2' => by simp [pureWrites, seqs, h1', h2'])
+      (by simp [f2, f1, eq_false hrNe, hnmod]; simpa [Width.bits, Width.w32] using aw)
+      (by dsimp only [f2, Flat.Frame.set]; rw [ha1]; simpa [↓reduceIte, Flat.BinOp.eval, Width.bits, Width.w32] using hsar)
+  have opCase : ∃ n, v = .scalar (unResult op ty) n ∧ n < (unResult op ty).size .w32 ∧
+      (∀ rlo rhi (a₀ a₁ : Alloc) mc, mid.nextSlot ≤ rlo → mid.nextSlot ≤ rhi →
+        rlo < a₀.nextSlot → rhi < a₀.nextSlot → rlo ≠ rhi →
+        ((match op with
+        | .toU64 => pure (seqs [.mov rlo a, .mov rhi (.imm 0)])
+        | _ =>
+          if ty == .i32 then pure (seqs [.mov rlo a, .bin rhi .sar a (.imm 31)])
+          else pure (seqs [.mov rlo a, .mov rhi (.imm 0)])) : M Flat.Stmt) a₀ = .ok (mc, a₁) →
+        WideUnOut run.flat a₀ a₁ mc rlo rhi n fst₁) := by
+    cases op with
+    | toU64 =>
+      cases ty with
+      | u64 | i64 => exfalso; simp [Scalar.bytes, Width.bytes] at htySmall
+      | i32 =>
+        simp only [Core.UnOp.apply, Scalar.toInt, Scalar.size, decide_eq_true_eq] at applied
+        cases applied; exact ⟨x, rfl, by simp [unResult, Scalar.size]; omega, hzero x (by omega) rfl⟩
+      | u8 | u32 | usize | bool =>
+        simp only [Core.UnOp.apply] at applied
+        cases applied; exact ⟨x, rfl, by simp [unResult, Scalar.size]; omega, hzero x lx32 rfl⟩
+    | conv target | convW target =>
+      have hv : v = .scalar target (Scalar.ofInt .w32 target (Scalar.toInt .w32 ty x)) := by
+        first
+        | (simp only [Core.UnOp.apply] at applied; split at applied <;> cases applied; rfl)
+        | (simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true] at applied; split at applied <;> cases applied; rfl)
+        | (simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true] at applied; cases applied; rfl)
+      have hty_ne : ty ≠ .u64 ∧ ty ≠ .i64 := by
+        cases ty <;> simp [Scalar.bytes] at htySmall <;> simp
+      obtain ⟨n, hn, hnLt, hcase⟩ := un_narrow_to_wide_val hout64 hty_ne (by simpa using lx) hv
+      refine ⟨n, hn, hnLt, fun rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' hmc => ?_⟩
+      rcases hcase with ⟨rfl, hnx⟩ | ⟨hne, rfl, hx32⟩
+      · exact hsign n hnx rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' (by simpa using hmc)
+      · exact hzero n hx32 rfl rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' (by simpa [hne] using hmc)
+    | not | toU8 | toU8W | toUsize =>
+      exfalso; rcases hout64 with h | h <;> simp [unResult] at h
+      all_goals (rw [h] at htySmall; simp [Scalar.bytes, Width.bytes] at htySmall)
+  obtain ⟨n, rfl, hnLt, hmakes⟩ := opCase
+  obtain ⟨fst₂, charged, wle, reach₂, stored⟩ :=
+    toDestWide_stored ready hOut (by simp [Ty.admits, hnLt]) hmakes (hafter ▸ h₂)
+  exact ⟨fst₂, charged, Nat.le_trans (Nat.le_add_left _ _) wle, Reaches.seq ⟨fuel, exec₁⟩ reach₂, stored⟩
+
 /-- A unary operation simulates: its code computes the Core result, and `toDest` stores it. -/
 public theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom) :
     ExpSim width (.un op ty arg) := by
   intro run low chk st fst out before eval
-  have hlow := before.lowered; rw [lowerExp_un] at hlow; delta Millipede.Lower.lowerUn at hlow
-  have chkTy : chk.ty = some (.scalar (unResult op ty)) := by
-    obtain ⟨-, -, t, typed, eq⟩ := by
-      simpa only [Check.typeOf, except_bind_ok, pure, Except.pure, Except.ok.injEq] using
-        before.typed
-    have ht : t = .scalar (unResult op ty) := by
-      cases op with
-      | not => cases ty <;> cases typed <;> rfl
-      | conv _
-      | convW _ =>
-        simp only [Check.unTy] at typed; split at typed <;> cases typed; rfl
-      | _ =>
-        cases typed; rfl
-    rw [← eq, ht]
+  have chkTy := un_sim_chkTy before
   simp only [Exp.eval, before.inv.runOk.coreWidth] at eval
   cases hx : arg.evalScalar width st.cells ty with
   | none => simp [hx] at eval
   | some x =>
-    obtain ⟨v, applied, rfl⟩ := Option.map_eq_some_iff.1 (by simpa [hx] using eval)
+    obtain ⟨v, applied, hout_eq⟩ := Option.map_eq_some_iff.1 (by simpa [hx] using eval)
     have vx := Atom.evalScalar_eval hx
     have lx := before.inv.tick.atom_lt vx
     by_cases hIn : width.bytes < ty.bytes width <;>
       by_cases hOut : width.bytes < (unResult op ty).bytes width
-    · have hw32 : width = .w32 := by
-        rcases width.valid with hw | hw
-        · cases width; simp only at hw; subst hw; rfl
-        · exfalso; cases ty <;>
-            simp [Scalar.bytes, Width.bytes, Width.bits, Width.w64, hw] at hIn
-      have hty64 : ty = .u64 ∨ ty = .i64 := by
-        cases ty <;> simp [Scalar.bytes, Width.bytes, Width.bits, Width.w32, hw32] at hIn ⊢
-      have hout64 : unResult op ty = .u64 ∨ unResult op ty = .i64 := by
-        cases op with
-        | conv target => cases target <;> simp [unResult, Scalar.bytes, Width.bytes, Width.bits, Width.w32, hw32] at hOut ⊢
-        | convW target => cases target <;> simp [unResult, Scalar.bytes, Width.bytes, Width.bits, Width.w32, hw32] at hOut ⊢
-        | _ => cases ty <;> simp [unResult, Scalar.bytes, Width.bytes, Width.bits, Width.w32, hw32] at hOut ⊢
-      subst hw32
-      have hInS : low.scope.width.bytes < ty.bytes low.scope.width := by
-        rw [before.inv.scopeWidth]; exact hIn
-      have hOutS : low.scope.width.bytes < (unResult op ty).bytes low.scope.width := by
-        rw [before.inv.scopeWidth]; exact hOut
-      have hOutS' : low.scope.width.bytes < Scalar.bytes low.scope.width (match op with
-          | .not => ty | .toU64 => .u64 | .toU8 => .u8 | .toU8W => .u8
-          | .toUsize => .usize | .conv target => target | .convW target => target) :=
-        match op with
-        | .not => hOutS | .toU64 => hOutS | .toU8 => hOutS | .toU8W => hOutS
-        | .toUsize => hOutS | .conv _ => hOutS | .convW _ => hOutS
-      dsimp only at hlow
-      simp only [hInS, ↓reduceIte] at hlow
-      obtain ⟨⟨c, alo, ahi⟩, mid, h₁, rest⟩ := by
-        simpa only [M.bind_ok] using hlow
-      obtain ⟨c₂, m₂, h₂, lowCode, hafter⟩ : ∃ c₂ m₂,
-          toDestWide low.scope.width (Ty.scalar (unResult op ty)) low.dest (fun rlo rhi =>
-            match op with
-            | .not => pure (seqs [.bin rlo .bxor alo (.imm u32Mask), .bin rhi .bxor ahi (.imm u32Mask)])
-            | _ => pure (seqs [.mov rlo alo, .mov rhi ahi])) mid = .ok (c₂, m₂) ∧
-          seqs [.tick 1, c, c₂] = low.code ∧ m₂ = low.after := by
-        cases op <;>
-          (simp only [unResult] at hOutS;
-           simp only [hOutS, ↓reduceIte, M.bind_ok, M.pure_ok, Prod.mk.injEq] at rest;
-           obtain ⟨c₂, m₂, h₂, lc, ha⟩ := rest; exact ⟨c₂, m₂, h₂, lc, ha⟩)
-      obtain ⟨fst₁, r₁, f₁, halo, hahi⟩ := atomWide_word before.inv.tick h₁ vx hIn
-      rw [← lowCode]
-      refine before.storesCharged chkTy f₁
-        ⟨grows_atomWide _ _ _ _ _ h₁,
-          hafter ▸ grows_toDestWide _ _ _ _ (fun _ _ => by cases op <;> exact grows_pure _) _ _ _ h₂⟩
-        (by simp) fun ready => ?_
-      rw [before.inv.scopeWidth] at h₂
-      have lx64 : x < 2 ^ 64 := by rcases hty64 with rfl | rfl <;> simpa [Scalar.size] using lx
-      have haloB : ∀ m ∈ operandSlots alo, m < mid.nextSlot :=
-        fun m hm => atomWide_below before.inv.tick vx h₁ m (by simp [hm])
-      have hahiB : ∀ m ∈ operandSlots ahi, m < mid.nextSlot :=
-        fun m hm => atomWide_below before.inv.tick vx h₁ m (by simp [hm])
-      have opCase : ∃ n, v = .scalar (unResult op ty) n ∧ n < (unResult op ty).size .w32 ∧
-          (∀ rlo rhi (a₀ a₁ : Alloc) mc, mid.nextSlot ≤ rlo → mid.nextSlot ≤ rhi →
-            rlo < a₀.nextSlot → rhi < a₀.nextSlot → rlo ≠ rhi →
-            ((match op with
-            | .not => pure (seqs [.bin rlo .bxor alo (.imm u32Mask), .bin rhi .bxor ahi (.imm u32Mask)])
-            | _ => pure (seqs [.mov rlo alo, .mov rhi ahi])) : M Flat.Stmt) a₀ = .ok (mc, a₁) →
-            ∃ (fst' : Flat.State _) (charged : Nat), a₀.nextSlot ≤ a₁.nextSlot ∧ a₀.work + charged ≤ a₁.work ∧
-              Reaches run.flat mc fst₁ { fst' with cost := fst'.cost + charged } ∧
-              (∀ k < a₀.nextSlot, k ≠ rlo → k ≠ rhi → fst'.frame.slots k = fst₁.frame.slots k) ∧
-              fst'.frame.dataAddr = fst₁.frame.dataAddr ∧ fst'.mem = fst₁.mem ∧
-              fst'.world = fst₁.world ∧ fst'.cost = fst₁.cost ∧
-              fst'.frame.slots rlo = BitVec.ofNat 32 (n % 2 ^ 32) ∧
-              fst'.frame.slots rhi = BitVec.ofNat 32 (n / 2 ^ 32)) := by
-        have hmov : ∀ n, n = x →
-            ∀ rlo rhi (a₀ a₁ : Alloc) mc, mid.nextSlot ≤ rlo → mid.nextSlot ≤ rhi →
-              rlo < a₀.nextSlot → rhi < a₀.nextSlot → rlo ≠ rhi →
-              (pure (seqs [.mov rlo alo, .mov rhi ahi]) : M Flat.Stmt) a₀ = .ok (mc, a₁) →
-              ∃ (fst' : Flat.State _) (charged : Nat), a₀.nextSlot ≤ a₁.nextSlot ∧ a₀.work + charged ≤ a₁.work ∧
-                Reaches run.flat mc fst₁ { fst' with cost := fst'.cost + charged } ∧
-                (∀ k < a₀.nextSlot, k ≠ rlo → k ≠ rhi → fst'.frame.slots k = fst₁.frame.slots k) ∧
-                fst'.frame.dataAddr = fst₁.frame.dataAddr ∧ fst'.mem = fst₁.mem ∧
-                fst'.world = fst₁.world ∧ fst'.cost = fst₁.cost ∧
-                fst'.frame.slots rlo = BitVec.ofNat 32 (n % 2 ^ 32) ∧
-                fst'.frame.slots rhi = BitVec.ofNat 32 (n / 2 ^ 32) := by
-          intro n hn rlo rhi a₀ a₁ mc hrlo_ge hrhi_ge _ _ hrNe hmc
-          subst hn
-          obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hmc
-          have hahi1 : ahi.eval (fst₁.frame.set rlo (alo.eval fst₁.frame)) = BitVec.ofNat Width.w32.bits (n / 2 ^ Width.w32.bits) := by
-            cases ahi with
-            | imm _ => rw [← hahi]; rfl
-            | slot k =>
-              have hk := hahiB k (by simp [operandSlots])
-              dsimp only [Flat.Operand.eval]
-              rw [Frame.set_slots, ite_eq_right_iff.mpr fun h => absurd h (by omega)]
-              exact hahi
-          have hr1 := Reaches.mov (ctx := run.flat) fst₁ rlo alo
-          have hr2 := Reaches.mov (ctx := run.flat) { fst₁ with frame := fst₁.frame.set rlo (alo.eval fst₁.frame) } rhi ahi
-          rw [halo] at hr1 hr2 hahi1
-          rw [hahi1] at hr2
-          let f' := (fst₁.frame.set rlo (BitVec.ofNat Width.w32.bits (n % 2 ^ Width.w32.bits))).set
-            rhi (BitVec.ofNat Width.w32.bits (n / 2 ^ Width.w32.bits))
-          refine ⟨{ fst₁ with frame := f' }, 0, Nat.le_refl _, by omega,
-            by simpa [seqs, f', Width.bits, Width.w32] using hr1.seq hr2,
-            fun k _ h1 h2 => by simp [f', Frame.set_slots, h1, h2], rfl, rfl, rfl, rfl,
-            by simp [f', Frame.set_slots, hrNe, Width.bits, Width.w32],
-            by simp [f', Frame.set_slots, Width.bits, Width.w32]⟩
-        cases op with
-        | not =>
-          rcases hty64 with rfl | rfl <;>
-            (simp only [Core.UnOp.apply] at applied; cases applied)
-          all_goals
-            refine ⟨2 ^ 64 - 1 - x, rfl, by simp [unResult, Scalar.size]; omega,
-              fun rlo rhi a₀ a₁ mc hrlo_ge _ _ _ hrNe hmc => ?_⟩
-            obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hmc
-            have h1 : (BitVec.ofNat 32 (x % 2 ^ 32) ^^^ BitVec.ofNat 32 u32Mask) =
-                BitVec.ofNat 32 ((2 ^ 64 - 1 - x) % 2 ^ 32) := by
-              rw [show (u32Mask : Nat) = 2 ^ 32 - 1 from rfl,
-                xor_mask (w := 32) (k := 32) (by omega) (Nat.mod_lt _ (by decide))]
-              congr 1; omega
-            have h2 : (BitVec.ofNat 32 (x / 2 ^ 32) ^^^ BitVec.ofNat 32 u32Mask) =
-                BitVec.ofNat 32 ((2 ^ 64 - 1 - x) / 2 ^ 32) := by
-              rw [show (u32Mask : Nat) = 2 ^ 32 - 1 from rfl,
-                xor_mask (w := 32) (k := 32) (by omega) (by omega)]
-              congr 1; omega
-            have hahi1 : ahi.eval (fst₁.frame.set rlo (BitVec.ofNat 32 ((2 ^ 64 - 1 - x) % 2 ^ 32))) =
-                BitVec.ofNat 32 (x / 2 ^ 32) := by
-              have hahi' : ahi.eval fst₁.frame = BitVec.ofNat 32 (x / 2 ^ 32) := hahi
-              rw [← hahi']; cases ahi with | imm _ => rfl | slot k =>
-                have hk := hahiB k (by simp [operandSlots])
-                dsimp only [Flat.Operand.eval]
-                erw [Frame.set_slots]
-                simp [show k ≠ rlo by omega, show rlo ≠ k by omega]
-            have hr1 := Reaches.bin_to (ctx := run.flat) (st := fst₁) (t := rlo) (op := .bxor)
-              (lhs := alo) (rhs := .imm u32Mask)
-              (v := BitVec.ofNat Width.w32.bits ((2 ^ 64 - 1 - x) % 2 ^ Width.w32.bits))
-              (by
-                dsimp only [Flat.BinOp.eval, Operand.eval_imm]
-                simp only [Width.bits, Width.w32] at halo ⊢
-                rw [halo]; exact h1)
-            have hr2 := Reaches.bin_to (ctx := run.flat)
-              (st := { fst₁ with frame := fst₁.frame.set rlo (BitVec.ofNat 32 ((2 ^ 64 - 1 - x) % 2 ^ 32)) })
-              (t := rhi) (op := .bxor) (lhs := ahi) (rhs := .imm u32Mask)
-              (v := BitVec.ofNat Width.w32.bits ((2 ^ 64 - 1 - x) / 2 ^ Width.w32.bits))
-              (by
-                dsimp only [Flat.BinOp.eval, Operand.eval_imm]
-                simp only [Width.bits, Width.w32] at hahi1 ⊢
-                rw [hahi1]; exact h2)
-            let f' := (fst₁.frame.set rlo (BitVec.ofNat Width.w32.bits ((2 ^ 64 - 1 - x) % 2 ^ Width.w32.bits))).set
-              rhi (BitVec.ofNat Width.w32.bits ((2 ^ 64 - 1 - x) / 2 ^ Width.w32.bits))
-            refine ⟨{ fst₁ with frame := f' }, 0, Nat.le_refl _, by omega,
-              by simpa [seqs, f', Width.bits, Width.w32] using hr1.seq hr2,
-              fun k _ h1' h2' => by simp [f', Frame.set_slots, h1', h2'], rfl, rfl, rfl, rfl,
-              by simp [f', Frame.set_slots, hrNe, Width.bits, Width.w32],
-              by simp [f', Frame.set_slots, Width.bits, Width.w32]⟩
-        | toU64 =>
-          rcases hty64 with rfl | rfl
-          · cases applied
-            exact ⟨x, rfl, lx64, hmov x rfl⟩
-          · simp only [Core.UnOp.apply, Scalar.toInt, Scalar.size, decide_eq_true_eq] at applied
-            cases applied
-            exact ⟨x, rfl, by simp [unResult, Scalar.size]; omega, hmov x rfl⟩
-        | conv target =>
-          obtain ⟨y, rfl, lt, wy⟩ := Core.UnOp.conv_word applied lx
-          have hyx : y = x := by
-            rcases hty64 with rfl | rfl <;> rcases hout64 with h | h <;>
-              (simp only [unResult] at h; subst h) <;>
-              simpa [Scalar.word] using wy
-          subst hyx
-          exact ⟨y, rfl, lt, fun rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' hmc =>
-            hmov y rfl rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' (by cases target <;> exact hmc)⟩
-        | convW target =>
-          have h_eq : v = .scalar target x ∧ x < target.size .w32 := by
-            rcases hty64 with rfl | rfl <;> rcases hout64 with h | h <;>
-              (simp only [unResult] at h; subst h) <;>
-              simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true, Scalar.toInt, Scalar.size,
-                Scalar.ofInt, Scalar.signed] at applied <;>
-              cases applied
-            all_goals
-              first
-              | exact ⟨rfl, lx64⟩
-              | (refine ⟨?_, lx64⟩; congr 1; (try split) <;> omega)
-          exact ⟨x, h_eq.1, h_eq.2, fun rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' hmc =>
-            hmov x rfl rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' (by cases target <;> exact hmc)⟩
-        | toU8 | toU8W | toUsize =>
-          exfalso; rcases hout64 with h | h <;> simp [unResult] at h
-      obtain ⟨n, rfl, hnLt, hmakes⟩ := opCase
-      have hadmits : Ty.admits .w32 (.scalar (unResult op ty)) (.scalar (unResult op ty) n) = true := by
-        simp [Ty.admits, hnLt]
-      obtain ⟨fst₂, charged, wle, reach₂, stored⟩ :=
-        toDestWide_stored ready hOut hadmits hmakes (hafter ▸ h₂)
-      have hw : charged ≤ low.after.work :=
-        Nat.le_trans (Nat.le_add_left _ _) wle
-      exact ⟨fst₂, charged, hw, r₁.seq reach₂, stored⟩
-    · have hw32 : width = .w32 := by
-        rcases width.valid with hw | hw
-        · cases width; simp only at hw; subst hw; rfl
-        · exfalso; cases ty <;>
-            simp [Scalar.bytes, Width.bytes, Width.bits, Width.w64, hw] at hIn
-      have hty64 : ty = .u64 ∨ ty = .i64 := by
-        cases ty <;> simp [Scalar.bytes, Width.bytes, Width.bits, Width.w32, hw32] at hIn ⊢
-      have houtSmall : (unResult op ty).bytes .w32 ≤ 4 := by
-        have h4 : width.bytes = 4 := by rw [hw32]; rfl
-        rw [← hw32, ← h4]; exact Nat.le_of_not_lt hOut
-      have hout_ne : unResult op ty ≠ .u64 ∧ unResult op ty ≠ .i64 :=
-        ⟨fun eq => by rw [eq] at houtSmall; revert houtSmall; decide,
-         fun eq => by rw [eq] at houtSmall; revert houtSmall; decide⟩
-      subst hw32
-      have hInS : low.scope.width.bytes < ty.bytes low.scope.width := by
-        rw [before.inv.scopeWidth]; exact hIn
-      have hOutS : ¬(low.scope.width.bytes < (unResult op ty).bytes low.scope.width) := by
-        rw [before.inv.scopeWidth]; exact hOut
-      have hOutS' : ¬(low.scope.width.bytes < Scalar.bytes low.scope.width (match op with
-          | .not => ty | .toU64 => .u64 | .toU8 => .u8 | .toU8W => .u8
-          | .toUsize => .usize | .conv target => target | .convW target => target)) :=
-        match op with
-        | .not => hOutS | .toU64 => hOutS | .toU8 => hOutS | .toU8W => hOutS
-        | .toUsize => hOutS | .conv _ => hOutS | .convW _ => hOutS
-      dsimp only at hlow
-      simp only [hInS, ↓reduceIte] at hlow
-      obtain ⟨⟨c, alo, ahi⟩, mid, h₁, rest⟩ := by
-        simpa only [M.bind_ok] using hlow
-      obtain ⟨c₂, m₂, h₂, lowCode, hafter⟩ : ∃ c₂ m₂,
-          toDest low.scope.width (Ty.scalar (unResult op ty)) low.dest (fun t =>
-            match op with
-            | .toU8W => .bin t .band alo (.imm 255)
-            | .convW target =>
-              if target.bytes low.scope.width < low.scope.width.bytes then
-                if target.signed then .seq (.mov t alo) (canonOf low.scope.width target t)
-                else .bin t .band alo (.imm (target.size low.scope.width - 1))
-              else .mov t alo
-            | _ => .mov t alo) mid = .ok (c₂, m₂) ∧
-          seqs [.tick 1, c, c₂] = low.code ∧ m₂ = low.after := by
-        cases op <;>
-          (simp only [unResult] at hOutS;
-           simp only [hOutS, ↓reduceIte, M.bind_ok, M.pure_ok, Prod.mk.injEq] at rest;
-           obtain ⟨c₂, m₂, h₂, lc, ha⟩ := rest; exact ⟨c₂, m₂, h₂, lc, ha⟩)
-      obtain ⟨fst₁, r₁, f₁, halo, _⟩ := atomWide_word before.inv.tick h₁ vx hIn
-      rw [← lowCode]
-      refine before.stores chkTy f₁
-        ⟨grows_atomWide _ _ _ _ _ h₁, hafter ▸ grows_toDest _ _ _ _ _ _ _ h₂⟩
-        (by simp) fun ready => ?_
-      rw [before.inv.scopeWidth] at h₂
-      have lx64 : x < 2 ^ 64 := by rcases hty64 with rfl | rfl <;> simpa [Scalar.size] using lx
-      have word32 : ∀ (s : Scalar) (n : Nat), s.word .w32 n = n := fun s n => by
-        cases s <;> simp [Scalar.word, Width.bits, Width.w32]
-      let makeNarrow : UnOp → Flat.Operand → Nat → Flat.Stmt := fun op alo t =>
-        match op with
-        | .toU8W => .bin t .band alo (.imm 255)
-        | .convW target =>
-          if target.bytes .w32 < 4 then
-            if target.signed then .seq (.mov t alo) (canonOf .w32 target t)
-            else .bin t .band alo (.imm (target.size .w32 - 1))
-          else .mov t alo
-        | _ => .mov t alo
-      have opCase : ∃ n, v = .scalar (unResult op ty) n ∧ n < (unResult op ty).size .w32 ∧
-          ∀ t, Reaches run.flat (makeNarrow op alo t) fst₁
-            { fst₁ with frame := fst₁.frame.set t (BitVec.ofNat 32 ((unResult op ty).word .w32 n)) } := by
-        cases op with
-        | toU8 =>
-          rcases hty64 with rfl | rfl
-          · simp only [Core.UnOp.apply, decide_eq_true_eq] at applied
-            split at applied <;> cases applied
-            rename_i hlt
-            refine ⟨x, rfl, hlt, fun t => ?_⟩
-            simp only [Width.bits, Width.w32, Nat.mod_eq_of_lt (by omega : x < 2 ^ 32)] at halo
-            dsimp only [makeNarrow]; rw [word32, ← halo]; exact Reaches.mov _ t alo
-          · simp only [Core.UnOp.apply, Scalar.fits, Scalar.toInt, Scalar.size, Scalar.minInt,
-              Scalar.maxInt, Scalar.ofInt, Scalar.signed, decide_eq_true_eq] at applied
-            split at applied <;> cases applied
-            rename_i hfit
-            have hlt : x < 256 := by omega
-            refine ⟨x, by congr 1, hlt, fun t => ?_⟩
-            simp only [Width.bits, Width.w32, Nat.mod_eq_of_lt (by omega : x < 2 ^ 32)] at halo
-            dsimp only [makeNarrow]; rw [word32, ← halo]; exact Reaches.mov _ t alo
-        | toU8W =>
-          rcases hty64 with rfl | rfl <;> cases applied <;>
-          · refine ⟨x % 256, rfl, Nat.mod_lt _ (by decide), fun t => Reaches.bin_to ?_⟩
-            rw [word32]
-            simp only [Operand.eval_imm, halo, Flat.BinOp.eval, unResult]
-            simp only [Width.bits, Width.w32]
-            apply BitVec.eq_of_toNat_eq
-            erw [BitVec.toNat_and, BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
-            simp only [Nat.mod_eq_of_lt (by decide : 255 < 2 ^ 32),
-              Nat.mod_eq_of_lt (Nat.mod_lt x (by decide : 0 < 2 ^ 32)),
-              Nat.mod_eq_of_lt (Nat.lt_trans (Nat.mod_lt x (by decide : 0 < 256)) (by decide : 256 < 2 ^ 32))]
-            rw [show (255 : Nat) = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
-              Nat.mod_mod_of_dvd x (by decide : 256 ∣ 2 ^ 32)]
-        | toUsize =>
-          rcases hty64 with rfl | rfl
-          · simp only [Core.UnOp.apply, Scalar.size, decide_eq_true_eq] at applied
-            split at applied <;> cases applied
-            rename_i hlt
-            have hlt' : x < 2 ^ 32 := by simp [Width.max, Width.w32] at hlt; omega
-            refine ⟨x, rfl, by simpa [unResult, Scalar.size, Width.bits, Width.w32] using hlt', fun t => ?_⟩
-            try simp only [Width.bits, Width.w32] at halo
-            rw [Nat.mod_eq_of_lt hlt'] at halo
-            dsimp only [makeNarrow]; rw [word32, ← halo]; exact Reaches.mov _ t alo
-          · simp only [Core.UnOp.apply] at applied
-            split at applied <;> cases applied
-            rename_i hfit
-            simp [Scalar.fits, Scalar.toInt, Scalar.size, Scalar.minInt,
-              Scalar.maxInt, Scalar.signed, Width.bits, Width.w32, Width.max] at hfit
-            have hlt' : x < 2 ^ 32 := by
-              by_cases hneg : 2 ^ 64 ≤ 2 * x <;> (try simp [hneg] at hfit) <;> omega
-            refine ⟨x, by simp [unResult, Scalar.ofInt, Scalar.toInt, Scalar.size, Scalar.signed, Nat.mod_eq_of_lt hlt'],
-              by simpa [unResult, Scalar.size, Width.bits, Width.w32] using hlt', fun t => ?_⟩
-            try simp only [Width.bits, Width.w32] at halo
-            rw [Nat.mod_eq_of_lt hlt'] at halo
-            dsimp only [makeNarrow]; rw [word32, ← halo]; exact Reaches.mov _ t alo
-        | conv target =>
-          have htarget_ne : target ≠ .u64 ∧ target ≠ .i64 := hout_ne
-          cases target with
-          | u64 | i64 => exfalso; first | exact htarget_ne.1 rfl | exact htarget_ne.2 rfl
-          | u8 | u32 | usize | i32 | bool =>
-            rcases hty64 with rfl | rfl <;>
-              simp only [Core.UnOp.apply, Scalar.fits, Scalar.toInt, Scalar.size, Scalar.minInt,
-                Scalar.maxInt, Scalar.ofInt, Scalar.signed, bne_iff_ne, Bool.and_eq_true,
-                Bool.false_eq_true, ↓reduceIte, decide_eq_true_eq] at applied <;>
-              (try split at applied) <;> (try split at applied) <;> cases applied
-            all_goals
-              refine ⟨_, rfl, by simp [unResult, Scalar.size, Width.bits, Width.w32]; omega, fun t => ?_⟩
-              dsimp only [makeNarrow]; rw [word32]
-              have hr := Reaches.mov (ctx := run.flat) fst₁ t alo
-              rw [halo] at hr
-              simp only [Width.bits, Width.w32] at hr ⊢
-              refine (fun {a b : Word 32} (h : a = b)
-                  (r : Reaches run.flat (.mov t alo) fst₁ { fst₁ with frame := fst₁.frame.set t a }) =>
-                @Eq.subst (Word 32)
-                  (fun v => Reaches run.flat (.mov t alo) fst₁ { fst₁ with frame := fst₁.frame.set t v })
-                  a b h r) ?_ hr
-              congr 1; (try simp only [← Int.ofNat_emod, Int.toNat_natCast]); try ((try split) <;> omega)
-        | convW target =>
-          have htarget_ne : target ≠ .u64 ∧ target ≠ .i64 := hout_ne
-          cases target with
-          | u64 | i64 => exfalso; first | exact htarget_ne.1 rfl | exact htarget_ne.2 rfl
-          | bool => simp [Core.UnOp.apply, Scalar.hasWrap] at applied
-          | u8 =>
-            rcases hty64 with rfl | rfl <;>
-              simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true, Scalar.toInt, Scalar.size,
-                Scalar.ofInt, Scalar.signed] at applied <;> cases applied
-            · refine ⟨x % 256, rfl, Nat.mod_lt _ (by decide), fun t => Reaches.bin_to ?_⟩
-              rw [word32]
-              simp only [Operand.eval_imm, halo, Flat.BinOp.eval, Scalar.size, unResult]
-              simp only [Width.bits, Width.w32]
-              apply BitVec.eq_of_toNat_eq
-              erw [BitVec.toNat_and, BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
-              simp only [Nat.mod_eq_of_lt (by decide : 256 - 1 < 2 ^ 32),
-                Nat.mod_eq_of_lt (Nat.mod_lt x (by decide : 0 < 2 ^ 32)),
-                Nat.mod_eq_of_lt (Nat.lt_trans (Nat.mod_lt x (by decide : 0 < 256)) (by decide : 256 < 2 ^ 32))]
-              rw [show (256 - 1 : Nat) = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
-                Nat.mod_mod_of_dvd x (by decide : 256 ∣ 2 ^ 32)]
-            · refine ⟨_, rfl, by simp [unResult, Scalar.size]; omega, fun t => Reaches.bin_to ?_⟩
-              rw [word32]
-              simp only [Operand.eval_imm, halo, Flat.BinOp.eval, Scalar.size, unResult]
-              simp only [Width.bits, Width.w32]
-              apply BitVec.eq_of_toNat_eq
-              erw [BitVec.toNat_and, BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
-              simp only [Nat.mod_eq_of_lt (by decide : 256 - 1 < 2 ^ 32),
-                Nat.mod_eq_of_lt (Nat.mod_lt x (by decide : 0 < 2 ^ 32))]
-              have hdvd : ∀ k, (k % 2 ^ 32) % 256 = k % 256 := fun k => Nat.mod_mod_of_dvd k (by decide)
-              rw [show (256 - 1 : Nat) = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod, hdvd]
-              simp only [Bool.true_and, decide_eq_true_eq]
-              split <;> omega
-          | u32 | usize | i32 =>
-            rcases hty64 with rfl | rfl <;>
-              simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true, Scalar.toInt, Scalar.size,
-                Scalar.ofInt, Scalar.signed] at applied <;> cases applied <;>
-              refine ⟨_, rfl, by simp [unResult, Scalar.size]; first | apply Nat.mod_lt; decide | exact Int.toNat_lt (by omega) | omega, fun t => ?_⟩ <;>
-              (simp only [Scalar.bytes, Width.bytes, show ¬(4 < 4) by decide, ↓reduceIte, word32, makeNarrow];
-               have hmov := Reaches.mov (ctx := run.flat) fst₁ t alo
-               rw [halo] at hmov
-               simp only [Width.bits, Width.w32] at hmov ⊢
-               refine (fun {a b : Word 32} (h : a = b)
-                   (r : Reaches run.flat (.mov t alo) fst₁ { fst₁ with frame := fst₁.frame.set t a }) =>
-                 @Eq.subst (Word 32)
-                   (fun v => Reaches run.flat (.mov t alo) fst₁ { fst₁ with frame := fst₁.frame.set t v })
-                   a b h r) ?_ hmov
-               congr 1; (try simp only [← Int.ofNat_emod, Int.toNat_natCast]); try ((try split) <;> omega))
-        | not =>
-          exfalso; rcases hout_ne with ⟨h1, h2⟩
-          rcases hty64 with rfl | rfl <;> simp [unResult] at h1 h2
-        | toU64 =>
-          exfalso; exact hout_ne.1 rfl
-      obtain ⟨n, rfl, hnLt, hmakes⟩ := opCase
-      have h₂' : toDest .w32 (.scalar (unResult op ty)) low.dest (makeNarrow op alo) mid = .ok (c₂, low.after) := by
-        cases op <;> (simp only [Width.bytes, Width.w32] at h₂; rw [hafter] at h₂; exact h₂)
-      obtain ⟨fst₂, reach₂, stored⟩ :=
-        toDest_stored ready (word := (unResult op ty).word .w32 n)
-          (v := .scalar (unResult op ty) n) (by simp [Ty.admits, hnLt])
-          (by simp [wordOf, Nat.le_of_not_lt hOut])
-          hmakes h₂'
-      exact ⟨fst₂, r₁.seq reach₂, stored⟩
-    · have hw32 : width = .w32 := by
-        rcases width.valid with hw | hw
-        · cases width; simp only at hw; subst hw; rfl
-        · exfalso; cases op with
-          | conv target => cases target <;> simp [unResult, Scalar.bytes, Width.bytes, Width.bits, Width.w64, hw] at hOut
-          | convW target => cases target <;> simp [unResult, Scalar.bytes, Width.bytes, Width.bits, Width.w64, hw] at hOut
-          | _ => cases ty <;> simp [unResult, Scalar.bytes, Width.bytes, Width.bits, Width.w64, hw] at hOut
-      have htySmall : ty.bytes .w32 ≤ 4 := by
-        have h4 : width.bytes = 4 := by rw [hw32]; rfl
-        rw [← hw32, ← h4]; exact Nat.le_of_not_lt hIn
-      have hout64 : unResult op ty = .u64 ∨ unResult op ty = .i64 := by
-        cases op with
-        | conv target => cases target <;> simp [unResult, Scalar.bytes, Width.bytes, Width.bits, Width.w32, hw32] at hOut ⊢
-        | convW target => cases target <;> simp [unResult, Scalar.bytes, Width.bytes, Width.bits, Width.w32, hw32] at hOut ⊢
-        | _ => cases ty <;> simp [unResult, Scalar.bytes, Width.bytes, Width.bits, Width.w32, hw32] at hOut ⊢
-      subst hw32
-      have hInS : ¬(low.scope.width.bytes < ty.bytes low.scope.width) := by
-        rw [before.inv.scopeWidth]; exact hIn
-      have hOutS : low.scope.width.bytes < (unResult op ty).bytes low.scope.width := by
-        rw [before.inv.scopeWidth]; exact hOut
-      have hOutS' : low.scope.width.bytes < Scalar.bytes low.scope.width (match op with
-          | .not => ty | .toU64 => .u64 | .toU8 => .u8 | .toU8W => .u8
-          | .toUsize => .usize | .conv target => target | .convW target => target) :=
-        match op with
-        | .not => hOutS | .toU64 => hOutS | .toU8 => hOutS | .toU8W => hOutS
-        | .toUsize => hOutS | .conv _ => hOutS | .convW _ => hOutS
-      dsimp only at hlow
-      simp only [hInS, ↓reduceIte] at hlow
-      obtain ⟨⟨c, a⟩, mid, h₁, rest⟩ := by
-        simpa only [M.bind_ok] using hlow
-      obtain ⟨c₂, m₂, h₂, lowCode, hafter⟩ : ∃ c₂ m₂,
-          toDestWide low.scope.width (Ty.scalar (unResult op ty)) low.dest (fun rlo rhi =>
-            match op with
-            | .toU64 => pure (seqs [.mov rlo a, .mov rhi (.imm 0)])
-            | _ =>
-              if ty == .i32 then pure (seqs [.mov rlo a, .bin rhi .sar a (.imm 31)])
-              else pure (seqs [.mov rlo a, .mov rhi (.imm 0)])) mid = .ok (c₂, m₂) ∧
-          seqs [.tick 1, c, c₂] = low.code ∧ m₂ = low.after := by
-        cases op <;>
-          (simp only [unResult] at hOutS;
-           simp only [hOutS, ↓reduceIte, M.bind_ok, M.pure_ok, Prod.mk.injEq] at rest;
-           obtain ⟨c₂, m₂, h₂, lc, ha⟩ := rest; exact ⟨c₂, m₂, h₂, lc, ha⟩)
-      obtain ⟨fuel, fst₁, exec₁, fresh, aw⟩ := atomOperand_word before.inv.tick h₁ vx
-      rw [← lowCode]
-      refine before.storesCharged chkTy fresh
-        ⟨grows_atomOperand _ _ _ _ _ h₁,
-          hafter ▸ grows_toDestWide _ _ _ _ (fun _ _ => by cases op <;> first | exact grows_pure _ | (by_cases h : ty == .i32 <;> simp [h, grows_pure])) _ _ _ h₂⟩
-        (by simp) fun ready => ?_
-      rw [before.inv.scopeWidth] at h₂
-      have word32 : ∀ (s : Scalar) (n : Nat), s.word .w32 n = n := fun s n => by
-        cases s <;> simp [Scalar.word, Width.bits, Width.w32]
-      rw [word32] at aw
-      have lx32 : x < 2 ^ 32 := by
-        cases ty <;> simp [Scalar.bytes, Width.bytes] at htySmall <;> simp [Scalar.size, Width.bits, Width.w32] at lx <;> omega
-      have opCase : ∃ n, v = .scalar (unResult op ty) n ∧ n < (unResult op ty).size .w32 ∧
-          (∀ rlo rhi (a₀ a₁ : Alloc) mc, mid.nextSlot ≤ rlo → mid.nextSlot ≤ rhi →
-            rlo < a₀.nextSlot → rhi < a₀.nextSlot → rlo ≠ rhi →
-            ((match op with
-            | .toU64 => pure (seqs [.mov rlo a, .mov rhi (.imm 0)])
-            | _ =>
-              if ty == .i32 then pure (seqs [.mov rlo a, .bin rhi .sar a (.imm 31)])
-              else pure (seqs [.mov rlo a, .mov rhi (.imm 0)])) : M Flat.Stmt) a₀ = .ok (mc, a₁) →
-            ∃ (fst' : Flat.State _) (charged : Nat), a₀.nextSlot ≤ a₁.nextSlot ∧ a₀.work + charged ≤ a₁.work ∧
-              Reaches run.flat mc fst₁ { fst' with cost := fst'.cost + charged } ∧
-              (∀ k < a₀.nextSlot, k ≠ rlo → k ≠ rhi → fst'.frame.slots k = fst₁.frame.slots k) ∧
-              fst'.frame.dataAddr = fst₁.frame.dataAddr ∧ fst'.mem = fst₁.mem ∧
-              fst'.world = fst₁.world ∧ fst'.cost = fst₁.cost ∧
-              fst'.frame.slots rlo = BitVec.ofNat 32 (n % 2 ^ 32) ∧
-              fst'.frame.slots rhi = BitVec.ofNat 32 (n / 2 ^ 32)) := by
-        have hzero : ∀ n, n < 2 ^ 32 → n = x →
-            ∀ rlo rhi (a₀ a₁ : Alloc) mc, mid.nextSlot ≤ rlo → mid.nextSlot ≤ rhi →
-              rlo < a₀.nextSlot → rhi < a₀.nextSlot → rlo ≠ rhi →
-              (pure (seqs [.mov rlo a, .mov rhi (.imm 0)]) : M Flat.Stmt) a₀ = .ok (mc, a₁) →
-              ∃ (fst' : Flat.State _) (charged : Nat), a₀.nextSlot ≤ a₁.nextSlot ∧ a₀.work + charged ≤ a₁.work ∧
-                Reaches run.flat mc fst₁ { fst' with cost := fst'.cost + charged } ∧
-                (∀ k < a₀.nextSlot, k ≠ rlo → k ≠ rhi → fst'.frame.slots k = fst₁.frame.slots k) ∧
-                fst'.frame.dataAddr = fst₁.frame.dataAddr ∧ fst'.mem = fst₁.mem ∧
-                fst'.world = fst₁.world ∧ fst'.cost = fst₁.cost ∧
-                fst'.frame.slots rlo = BitVec.ofNat 32 (n % 2 ^ 32) ∧
-                fst'.frame.slots rhi = BitVec.ofNat 32 (n / 2 ^ 32) := by
-          intro n hn hnx rlo rhi a₀ a₁ mc _ _ _ _ hrNe hmc
-          subst hnx
-          obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hmc
-          have hr1 := Reaches.mov (ctx := run.flat) fst₁ rlo a
-          have hr2 := Reaches.mov (ctx := run.flat) { fst₁ with frame := fst₁.frame.set rlo (a.eval fst₁.frame) } rhi (.imm 0)
-          rw [aw] at hr1 hr2
-          let f' := (fst₁.frame.set rlo (BitVec.ofNat Width.w32.bits (n % 2 ^ Width.w32.bits))).set
-            rhi (BitVec.ofNat Width.w32.bits (n / 2 ^ Width.w32.bits))
-          refine ⟨{ fst₁ with frame := f' }, 0, Nat.le_refl _, by omega,
-            by simpa [seqs, f', Width.bits, Width.w32, Nat.mod_eq_of_lt hn, Nat.div_eq_of_lt hn] using hr1.seq hr2,
-            fun k _ h1 h2 => by simp [f', Frame.set_slots, h1, h2], rfl, rfl, rfl, rfl,
-            by simp [f', Frame.set_slots, hrNe, Width.bits, Width.w32, Nat.mod_eq_of_lt hn],
-            by simp [f', Frame.set_slots, Width.bits, Width.w32, Nat.div_eq_of_lt hn]⟩
-        have hsign : ∀ n, (x < 2 ^ 31 ∧ n = x ∨ 2 ^ 31 ≤ x ∧ n = 2 ^ 64 - 2 ^ 32 + x) →
-            ∀ rlo rhi (a₀ a₁ : Alloc) mc, mid.nextSlot ≤ rlo → mid.nextSlot ≤ rhi →
-              rlo < a₀.nextSlot → rhi < a₀.nextSlot → rlo ≠ rhi →
-              (pure (seqs [.mov rlo a, .bin rhi .sar a (.imm 31)]) : M Flat.Stmt) a₀ = .ok (mc, a₁) →
-              ∃ (fst' : Flat.State _) (charged : Nat), a₀.nextSlot ≤ a₁.nextSlot ∧ a₀.work + charged ≤ a₁.work ∧
-                Reaches run.flat mc fst₁ { fst' with cost := fst'.cost + charged } ∧
-                (∀ k < a₀.nextSlot, k ≠ rlo → k ≠ rhi → fst'.frame.slots k = fst₁.frame.slots k) ∧
-                fst'.frame.dataAddr = fst₁.frame.dataAddr ∧ fst'.mem = fst₁.mem ∧
-                fst'.world = fst₁.world ∧ fst'.cost = fst₁.cost ∧
-                fst'.frame.slots rlo = BitVec.ofNat 32 (n % 2 ^ 32) ∧
-                fst'.frame.slots rhi = BitVec.ofNat 32 (n / 2 ^ 32) := by
-          intro n hnx rlo rhi a₀ a₁ mc hrlo_ge _ _ _ hrNe hmc
-          obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hmc
-          have ha1 : a.eval (fst₁.frame.set rlo (a.eval fst₁.frame)) = BitVec.ofNat 32 x := by
-            simp only [Width.bits, Width.w32] at aw
-            rw [← aw]; cases a with | imm _ => rfl | slot k =>
-              have hk : k < mid.nextSlot := atomOperand_below before.inv.tick h₁
-              simp only [Flat.Operand.eval, Frame.set_slots, show k ≠ rlo by omega, ↓reduceIte]
-          have hsar : BitVec.sshiftRight (BitVec.ofNat 32 x) 31 = BitVec.ofNat 32 (n / 2 ^ 32) := by
-            apply BitVec.eq_of_toNat_eq
-            rcases hnx with ⟨hlt, hn⟩ | ⟨hge, hn⟩
-            · rw [hn]
-              have hmsb : (BitVec.ofNat 32 x).msb = false := by
-                simp [BitVec.msb_eq_toNat, Nat.mod_eq_of_lt lx32]; omega
-              simp [BitVec.toNat_sshiftRight, BitVec.toNat_ofNat, hmsb,
-                Nat.mod_eq_of_lt lx32, Nat.div_eq_of_lt lx32, Nat.shiftRight_eq_div_pow]
-              omega
-            · rw [hn]
-              have hmsb : (BitVec.ofNat 32 x).msb = true := by
-                simp [BitVec.msb_eq_toNat, Nat.mod_eq_of_lt lx32]; omega
-              have hdiv : (2 ^ 64 - 2 ^ 32 + x) / 2 ^ 32 = 2 ^ 32 - 1 := by omega
-              rw [hdiv]
-              simp [BitVec.toNat_sshiftRight, BitVec.toNat_ofNat, hmsb, Nat.mod_eq_of_lt lx32]
-              omega
-          have hr1 := Reaches.mov (ctx := run.flat) fst₁ rlo a
-          have hr2 := Reaches.bin_to (ctx := run.flat)
-            (st := { fst₁ with frame := fst₁.frame.set rlo (a.eval fst₁.frame) })
-            (t := rhi) (op := .sar) (lhs := a) (rhs := .imm 31)
-            (v := BitVec.ofNat Width.w32.bits (n / 2 ^ Width.w32.bits))
-            (by
-              dsimp only [Flat.BinOp.eval, Operand.eval_imm]
-              simp only [Width.bits, Width.w32] at ha1 ⊢
-              rw [ha1, BitVec.toNat_ofNat]
-              simpa using hsar)
-          rw [aw] at hr1 hr2
-          have hnmod : n % 2 ^ 32 = x := by rcases hnx with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> omega
-          let f' := (fst₁.frame.set rlo (BitVec.ofNat Width.w32.bits (n % 2 ^ Width.w32.bits))).set
-            rhi (BitVec.ofNat Width.w32.bits (n / 2 ^ Width.w32.bits))
-          have hexec : Reaches run.flat (seqs [.mov rlo a, .bin rhi .sar a (.imm 31)]) fst₁
-              { fst₁ with frame := f', cost := fst₁.cost + 0 } := by
-            simpa [seqs, f', Width.bits, Width.w32, hnmod] using hr1.seq hr2
-          refine ⟨{ fst₁ with frame := f' }, 0, Nat.le_refl _, by omega, hexec,
-            fun k _ h1' h2' => by simp [f', Frame.set_slots, h1', h2'], rfl, rfl, rfl, rfl,
-            by simp [f', Frame.set_slots, hrNe, Width.bits, Width.w32, hnmod],
-            by simp [f', Frame.set_slots, Width.bits, Width.w32]⟩
-        cases op with
-        | toU64 =>
-          cases ty with
-          | u64 | i64 => exfalso; simp [Scalar.bytes, Width.bytes] at htySmall
-          | i32 =>
-            simp only [Core.UnOp.apply, Scalar.toInt, Scalar.size, decide_eq_true_eq] at applied
-            cases applied
-            exact ⟨x, rfl, by simp [unResult, Scalar.size]; omega, hzero x (by omega) rfl⟩
-          | u8 | u32 | usize | bool =>
-            simp only [Core.UnOp.apply] at applied
-            cases applied
-            exact ⟨x, rfl, by simp [unResult, Scalar.size]; omega, hzero x lx32 rfl⟩
-        | conv target | convW target =>
-          have hv : v = .scalar target (Scalar.ofInt .w32 target (Scalar.toInt .w32 ty x)) := by
-            first
-            | (simp only [Core.UnOp.apply] at applied; split at applied <;> cases applied; rfl)
-            | (simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true] at applied
-               split at applied <;> cases applied; rfl)
-            | (simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true] at applied
-               cases applied; rfl)
-          have hty_ne : ty ≠ .u64 ∧ ty ≠ .i64 := by
-            cases ty <;> simp [Scalar.bytes] at htySmall <;> simp
-          obtain ⟨n, hn, hnLt, hcase⟩ := un_narrow_to_wide_val hout64 hty_ne (by simpa using lx) hv
-          refine ⟨n, hn, hnLt, fun rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' hmc => ?_⟩
-          rcases hcase with ⟨rfl, hnx⟩ | ⟨hne, rfl, hx32⟩
-          · exact hsign n hnx rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' (by simpa using hmc)
-          · exact hzero n hx32 rfl rlo rhi a₀ a₁ mc h1' h2' h3' h4' h5' (by simpa [hne] using hmc)
-        | not | toU8 | toU8W | toUsize =>
-          exfalso; rcases hout64 with h | h <;> simp [unResult] at h
-          all_goals (rw [h] at htySmall; simp [Scalar.bytes, Width.bytes] at htySmall)
-      obtain ⟨n, rfl, hnLt, hmakes⟩ := opCase
-      have hadmits : Ty.admits .w32 (.scalar (unResult op ty)) (.scalar (unResult op ty) n) = true := by
-        simp [Ty.admits, hnLt]
-      obtain ⟨fst₂, charged, wle, reach₂, stored⟩ :=
-        toDestWide_stored ready hOut hadmits hmakes (hafter ▸ h₂)
-      have hw : charged ≤ low.after.work :=
-        Nat.le_trans (Nat.le_add_left _ _) wle
-      exact ⟨fst₂, charged, hw, Reaches.seq ⟨fuel, exec₁⟩ reach₂, stored⟩
+    · obtain ⟨rfl, -⟩ := width_w32_of_wide hIn
+      exact un_sim_ww op ty arg before chkTy vx lx applied hout_eq.symm hIn hOut
+    · obtain ⟨rfl, -⟩ := width_w32_of_wide hIn
+      exact un_sim_wn op ty arg before chkTy vx lx applied hout_eq.symm hIn hOut
+    · obtain ⟨rfl, -⟩ := width_w32_of_wide hOut
+      exact un_sim_nw op ty arg before chkTy vx lx applied hout_eq.symm hIn hOut
     · have hInSmall : ty.bytes width ≤ width.bytes := Nat.le_of_not_lt hIn
       have hOutSmall : (unResult op ty).bytes width ≤ width.bytes := Nat.le_of_not_lt hOut
       have hInS : ¬(low.scope.width.bytes < ty.bytes low.scope.width) := by
         rw [before.inv.scopeWidth]; exact hIn
       have hOutS : ¬(low.scope.width.bytes < (unResult op ty).bytes low.scope.width) := by
         rw [before.inv.scopeWidth]; exact hOut
-      have hOutS' : ¬(low.scope.width.bytes < Scalar.bytes low.scope.width (match op with
-          | .not => ty | .toU64 => .u64 | .toU8 => .u8 | .toU8W => .u8
-          | .toUsize => .usize | .conv target => target | .convW target => target)) :=
-        match op with
-        | .not => hOutS | .toU64 => hOutS | .toU8 => hOutS | .toU8W => hOutS
-        | .toUsize => hOutS | .conv _ => hOutS | .convW _ => hOutS
-      dsimp only at hlow
-      simp only [hInS, ↓reduceIte] at hlow
-      obtain ⟨⟨c, a⟩, mid, h₁, rest⟩ := by
-        simpa only [M.bind_ok] using hlow
+      have hlow := before.lowered; rw [lowerExp_un] at hlow; delta Millipede.Lower.lowerUn at hlow
+      dsimp only at hlow; simp only [hInS, ↓reduceIte] at hlow
+      obtain ⟨⟨c, a⟩, mid, h₁, rest⟩ := by simpa only [M.bind_ok] using hlow
       obtain ⟨c₂, m₂, h₂, lowCode, rfl⟩ : ∃ c₂ m₂,
           toDest low.scope.width (Ty.scalar (unResult op ty)) low.dest (fun t =>
             unMake low.scope.width op ty a t) mid = .ok (c₂, m₂) ∧
@@ -1666,17 +1577,13 @@ public theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom
            simp only [hOutS, ↓reduceIte, M.bind_ok, M.pure_ok, Prod.mk.injEq] at rest;
            obtain ⟨c₂, m₂, h₂, lc, ha⟩ := rest; exact ⟨c₂, m₂, h₂, lc, ha⟩)
       replace h₂ :
-        toDest low.scope.width (.scalar (unResult op ty)) low.dest (unMake low.scope.width op ty a)
-            mid =
-          .ok (c₂, low.after) := by
-        cases op <;> exact h₂
+        toDest low.scope.width (.scalar (unResult op ty)) low.dest (unMake low.scope.width op ty a) mid =
+          .ok (c₂, low.after) := by cases op <;> exact h₂
       obtain ⟨fuel, fst₁, exec₁, fresh, aw⟩ := atomOperand_word before.inv.tick h₁ vx
-      obtain ⟨vEq, vLt, makes⟩ :=
-        un_reaches (ctx := run.flat) hInSmall hOutSmall aw lx applied
-      generalize valNumber v = n at vEq vLt makes; subst vEq; rw [← lowCode]
-      refine
-        before.stores chkTy fresh ⟨grows_atomOperand _ _ _ _ _ h₁, grows_toDest _ _ _ _ _ _ _ h₂⟩
-          (by simp) fun ready => ?_
+      obtain ⟨vEq, vLt, makes⟩ := un_reaches (ctx := run.flat) hInSmall hOutSmall aw lx applied
+      generalize valNumber v = n at vEq vLt makes; subst vEq hout_eq; rw [← lowCode]
+      refine before.stores chkTy fresh ⟨grows_atomOperand _ _ _ _ _ h₁, grows_toDest _ _ _ _ _ _ _ h₂⟩
+        (by simp) fun ready => ?_
       rw [before.inv.scopeWidth] at h₂
       obtain ⟨fst₂, reach₂, stored⟩ :=
         toDest_stored ready (word := (unResult op ty).word width n) (v := .scalar (unResult op ty) n)
