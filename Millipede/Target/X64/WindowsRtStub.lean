@@ -46,109 +46,6 @@ private theorem windowsService_mem_of_some {sym : String} {num : Nat}
   simp only [beq_iff_eq] at hs
   exact hs ▸ List.mem_map.mpr ⟨(n, s), List.mem_of_find?_eq_some hfind, rfl⟩
 
-private theorem forIn_throw_ok {α : Type} {p : α → Bool} {msg : α → String} :
-    ∀ {xs : List α},
-      (forIn xs () fun x _ => if p x then Except.error (msg x) else Except.ok (ForInStep.yield ()) :
-            Except String Unit) =
-          .ok () →
-        ∀ x ∈ xs, p x = false
-  | [], _, _, h => by cases h
-  | y :: ys, h, x, hx => by
-    simp only [List.forIn_cons, bind, Except.bind, pure, Except.pure] at h
-    cases hp : p y <;> simp [hp] at h
-    rcases List.mem_cons.mp hx with rfl | hmem
-    · exact hp
-    · exact forIn_throw_ok h x hmem
-
-private theorem mem_exportsOf_of {obj : Obj.Object} {addrs : List Nat}
-    (hlen : addrs.length = obj.symbols.length) {sym : Obj.Symbol} (hsym : sym ∈ obj.symbols)
-    (hglob : sym.global = true) (hdef : sym.def?.isSome = true) :
-    ∃ ex ∈ Linker.exportsOf obj addrs, ex.name = sym.name := by
-  obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hsym
-  cases hd : obj.symbols[i].def? with
-  | none => simp [hd] at hdef
-  | some _ =>
-    refine ⟨{ name := obj.symbols[i].name, addr := addrs[i]'(by omega) }, ?_, rfl⟩
-    simp only [Linker.exportsOf, List.mem_map, List.mem_filter, Bool.and_eq_true,
-      Option.isSome_iff_exists]
-    refine ⟨(obj.symbols[i], addrs[i]'(by omega)), ⟨?_, hglob, _, hd⟩, rfl⟩
-    rw [List.mem_iff_getElem]
-    exact ⟨i, by simp [hlen, hi], by simp⟩
-
-private theorem mapM_length_eq {α β : Type} {f : α → Except String β} :
-    ∀ {xs : List α} {ys : List β}, xs.mapM f = .ok ys → ys.length = xs.length
-  | [], [], _ => rfl
-  | [], _ :: _, h => by simp [List.mapM_nil, pure, Except.pure] at h
-  | _ :: xs, ys, h => by
-    simp only [List.mapM_cons, bind, Except.bind, pure, Except.pure] at h
-    cases hx : f _ with
-    | error _ =>
-      rw [hx] at h; cases h
-    | ok y =>
-      rw [hx] at h
-      dsimp only at h
-      cases hxs : xs.mapM f with
-      | error _ =>
-        rw [hxs] at h; cases h
-      | ok ys' =>
-        rw [hxs] at h
-        cases h
-        simp [mapM_length_eq hxs]
-
-private theorem resolve_cons_step {runs : List Linker.KindRun} {object : Nat}
-    {exports : List Linker.Export} {o : Obj.Object} {os : List Obj.Object} {res : Linker.Resolution}
-    (h : Linker.resolve runs object exports (o :: os) = .ok res) :
-    ∃ addrs later,
-      o.symbols.mapM (Linker.symbolAddress { runs, object, exports }) = .ok addrs ∧
-        Linker.resolve runs (object + 1) (exports ++ Linker.exportsOf o addrs) os = .ok later := by
-  simp only [Linker.resolve, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at h
-  obtain ⟨addrs, ha, ⟨⟩, -, later, hl, rfl⟩ := h
-  exact ⟨addrs, later, ha, hl⟩
-
-private theorem resolve_no_dup_global :
-    ∀ {runs : List Linker.KindRun} {object : Nat} {exports : List Linker.Export}
-      {objs : List Obj.Object} {res : Linker.Resolution},
-      Linker.resolve runs object exports objs = .ok res →
-        ∀ {obj : Obj.Object} (_hmem : obj ∈ objs) {sym : Obj.Symbol} (_hsym : sym ∈ obj.symbols),
-          sym.global = true → sym.def?.isSome = true → ∀ ex ∈ exports, ex.name ≠ sym.name
-  | _, _, _, [], _, _, _, hmem, _, _, _, _, _, _ => by cases hmem
-  | runs, object, exports, o :: os, res, hok, obj, hmem, sym, hsym, hglob, hdef, ex, hex => by
-    simp only [Linker.resolve, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at hok
-    obtain ⟨addrs, ha, ⟨⟩, checked, later, hl, rfl⟩ := hok
-    have hlen : addrs.length = o.symbols.length := mapM_length_eq ha
-    rcases List.mem_cons.mp hmem with rfl | htail
-    · obtain ⟨ex', hex', hname'⟩ := mem_exportsOf_of hlen hsym hglob hdef
-      have hfalse := forIn_throw_ok checked ex' hex'
-      simp only [Bool.or_eq_false_iff, List.any_eq_false, decide_eq_true_eq] at hfalse
-      intro heq
-      exact hfalse.1 ex hex (by rw [heq, hname'])
-    · exact resolve_no_dup_global hl htail hsym hglob hdef ex (List.mem_append.mpr (.inl hex))
-
-public structure WindowsProgCtx (run : Link.HeadlineRun) where
-  objects : List Obj.Object
-  opts : Linker.LinkOptions
-  image : Obj.Image
-  m : PeLoadedLink objects opts image run.config run.loaded
-  steps : List Link.CompileStep
-  compiles : Link.Steps windowsToolchain run.units steps
-  stepsMean : Link.StepsMean .w64 run.meaning steps
-  nodup : (Link.declaredSymbols run.units).Nodup
-  objAt :
-    ∀ (stepIdx : Nat) (step : Link.CompileStep),
-      steps[stepIdx]? = some step → objects[stepIdx]? = some step.unit.object
-  userSym :
-    ∀ u ∈ run.units,
-      ∀ decl ∈ u.interface.exports,
-        decl.generic = none →
-          ∃ addr, m.link.symbolAddr decl.name = some addr ∧ m.link.bias + m.code + 32 ≤ addr
-  genMeta :
-    ∀ (d : Core.Decl),
-      d ∈ CompiledUnit.exports run.units →
-        d.generic ≠ none → d.stack = 0 ∧ d.sizeCost = none ∧ 1 ≤ d.cost.const
-  noExtern : ∀ step ∈ steps, step.unit.cImports = []
-  noCEntries : (run.env windowsLink).1.cEntries = []
-  wio : WindowsIO (run.meaning run.oracle) run.oracle run.units run.built run.config
-
 private theorem patchedBytes_congr {p1 p2 : Placement} {asm : AsmOut}
     (hbase : p1.codeBase = p2.codeBase)
     (hsym : ∀ r ∈ asm.relocs, p1.symbolAddr r.symbol = p2.symbolAddr r.symbol) :
@@ -221,26 +118,52 @@ private theorem rtObj_unfold_and_asm {rtObj : Obj.Object} (hrtObj : runtimeObjec
       · exact ⟨_, assemble_transfer_eq "WriteFile" (.inr rfl)⟩
       · rcases List.mem_singleton.mp hp with rfl; exact ⟨_, assemble_exit_eq⟩
 
-public theorem windows_rtStub_placed {run : Link.HeadlineRun} (ctx : WindowsProgCtx run) {sym : String}
-    {num : Nat} (hsvc : windowsService sym = some num) :
+private theorem rtStub_thunks {objects : List Obj.Object} {opts : Linker.LinkOptions}
+    {image : Obj.Image} {config : Loader.LoadConfig} {loaded : Loader.Loaded}
+    (m : PeLoadedLink objects opts image config loaded) :
+    ∀ impSym impAddr,
+      (if Pe.kernel32Imports.any (·.symbol == impSym) then m.link.symbolAddr impSym else none) =
+          some impAddr →
+        loaded.imports.find? (fun imp => BitVec.ofNat 64 imp.entry == BitVec.ofNat 64 impAddr) =
+          some { symbol := impSym, entry := impAddr } := by
+  intro impSym impAddr hImp
+  split at hImp
+  · rename_i hk32
+    simp only [List.any_eq_true, beq_iff_eq] at hk32
+    obtain ⟨kimp, hkmem, hkeq⟩ := hk32
+    obtain ⟨_, hbounds, _⟩ := m.imports_bounds
+    obtain ⟨i, hi, hik⟩ := List.mem_iff_getElem.mp hkmem
+    have hiLoaded : i < loaded.imports.length := by rw [m.imports_bounds.1]; exact hi
+    have hsymI : loaded.imports[i].symbol = impSym := by
+      rw [(hbounds i hi hiLoaded).1, hik, hkeq]
+    have hentryI := m.import_symbolAddr (List.getElem_mem hiLoaded)
+    rw [hsymI, hImp, Option.some.injEq] at hentryI
+    have hImpMem : { symbol := impSym, entry := impAddr } ∈ loaded.imports := by
+      rw [← hsymI, hentryI]; exact List.getElem_mem hiLoaded
+    exact m.find_import hImpMem
+  · cases hImp
+
+public theorem windows_rtStub_placed {objects : List Obj.Object} {opts : Linker.LinkOptions}
+    {image : Obj.Image} {config : Loader.LoadConfig} {loaded : Loader.Loaded}
+    (m : PeLoadedLink objects opts image config loaded) {sym : String} {num : Nat}
+    (hsvc : windowsService sym = some num) :
     ∃ addr,
-      (windowsProgram run ctx.m).symbolAddr sym = some addr ∧
+      m.link.symbolAddr sym = some addr ∧
         Nonempty
-          (RuntimeStubPlaced run.loaded ctx.m.userCode
-            { code := ctx.m.userCode, codeBase := addr,
+          (RuntimeStubPlaced loaded m.userCode
+            { code := m.userCode, codeBase := addr,
               symbolAddr := fun s =>
-                if Pe.kernel32Imports.any (·.symbol == s) then ctx.m.link.symbolAddr s else none,
+                if Pe.kernel32Imports.any (·.symbol == s) then m.link.symbolAddr s else none,
               symbolStack := fun _ => 0 }
             num) := by
-  have hmemSvc := windowsService_mem_of_some hsvc
   obtain ⟨rtObj, hrtObj⟩ := runtimeObject_ok
-  have hrtEq : rtObj = ctx.m.rtObj := Except.ok.inj (hrtObj.symm.trans ctx.m.rtObjOk)
+  have hrtEq : rtObj = m.rtObj := Except.ok.inj (hrtObj.symm.trans m.rtObjOk)
   subst hrtEq
   have hnum :
     (num = 0 ∧ sym = "__mp_read") ∨
       (num = 1 ∧ sym = "__mp_write") ∨ (num = 60 ∧ sym = "__mp_exit") := by
     simp only [windowsService, Option.map_eq_some_iff] at hsvc
-    obtain ⟨⟨n, s⟩, hfind, hns⟩ := hsvc
+    obtain ⟨⟨_, s⟩, hfind, _⟩ := hsvc
     have hs := List.find?_some hfind
     have hm := List.mem_of_find?_eq_some hfind
     simp only [beq_iff_eq] at hs
@@ -262,163 +185,62 @@ public theorem windows_rtStub_placed {run : Link.HeadlineRun} (ctx : WindowsProg
   obtain ⟨instrs, asm, hrtFn, hasm, hpair⟩ := hasmPair
   obtain ⟨fn, hfnName, hfnAsm, hfnPlaced⟩ :=
     Link.placeObject_fn_of X64.link_facts hUnfold (fun p hp => hAllAsm p hp) hpair
-  have hrelocs :
-    ∀ r : AsmReloc,
-      r ∈ fn.asm.relocs →
-        r.kind.isAbsolute = false ∧ r.offset + Linker.fieldWidth r.kind ≤ fn.asm.bytes.length :=
-    fun r hr => hfnAsm ▸ X64.link_facts.relocs instrs asm hasm r (hfnAsm ▸ hr)
   obtain ⟨addr, bytes, hfat⟩ :=
-    ctx.m.link.fn_placed (layout := X64.link.textLayout)
-      (by
-        rw [ctx.m.objectsEq]; rfl : ctx.m.link.objects[1]? = some ctx.m.rtObj)
-      hfnPlaced hrelocs (by decide) (by decide)
+    m.link.fn_placed (layout := X64.link.textLayout)
+      (by rw [m.objectsEq]; rfl : m.link.objects[1]? = some m.rtObj) hfnPlaced
+      (fun r hr => hfnAsm ▸ X64.link_facts.relocs instrs asm hasm r (hfnAsm ▸ hr))
+      (by decide) (by decide)
   obtain ⟨secBytes, hsecs, -, -⟩ := hfnPlaced.text
   obtain ⟨symIdx, hsymIdx, hsymEq⟩ := List.mem_iff_getElem.mp hfnPlaced.symbol
   have hsymAbove :=
-    ctx.m.linkedImports.textSymbolAbove
-      (by rfl : ([ctx.m.rtObj] ++ ctx.objects)[0]? = some ctx.m.rtObj)
+    m.linkedImports.textSymbolAbove
+      (by rfl : ([m.rtObj] ++ objects)[0]? = some m.rtObj)
       (List.getElem?_eq_some_iff.mpr ⟨hsymIdx, hsymEq⟩) rfl
       (by
         rw [hsecs]; rfl :
-        ctx.m.rtObj.sections[0]? = some ⟨".text", .text, X64.link.textLayout.fnAlign, secBytes⟩)
+        m.rtObj.sections[0]? = some ⟨".text", .text, X64.link.textLayout.fnAlign, secBytes⟩)
       rfl
-  rw [← ctx.m.resolutionEq] at hsymAbove
+  rw [← m.resolutionEq] at hsymAbove
   obtain ⟨ex, hexFind, hexAddr⟩ := hsymAbove.2 rfl
-  have hsymAddr : ctx.m.link.symbolAddr fn.name = some (ctx.m.link.bias + ex.addr) := by
+  have hsymAddr : m.link.symbolAddr fn.name = some (m.link.bias + ex.addr) := by
     simp [Link.LoadedLink.symbolAddr, hexFind]
-  have hfatSym := hfat.symbol
-  rw [hsymAddr] at hfatSym
-  cases hfatSym
-  have habove : ctx.m.link.bias + ctx.m.code + 32 ≤ ctx.m.link.bias + ex.addr := by
+  have hfatSym := hfat.symbol; rw [hsymAddr] at hfatSym; cases hfatSym
+  have habove : m.link.bias + m.code + 32 ≤ m.link.bias + ex.addr := by
     have h1 := hsymAbove.1
-    rw [← hexAddr, ctx.m.thunkLen,
-      show (Pe.linkOptions [ctx.m.rtObj] ctx.opts).imports.length = 4 from rfl] at h1
+    rw [← hexAddr, m.thunkLen,
+      show (Pe.linkOptions [m.rtObj] opts).imports.length = 4 from rfl] at h1
     omega
-  have hpiece : { base := ctx.m.link.bias + ex.addr, bytes := bytes } ∈ ctx.m.userCode := by
+  have hpiece : { base := m.link.bias + ex.addr, bytes := bytes } ∈ m.userCode := by
     simp only [PeLoadedLink.userCode, List.mem_filter, decide_eq_true_eq]
     exact ⟨hfat.piece, habove⟩
+  have hrelocK32 : ∀ r ∈ asm.relocs, Pe.kernel32Imports.any (·.symbol == r.symbol) = true := by
+    rcases List.mem_cons.mp hpair with h1 | hpair
+    · cases (Prod.mk.inj h1).2; decide
+    · rcases List.mem_cons.mp hpair with h2 | h3
+      · cases (Prod.mk.inj h2).2; decide
+      · cases (Prod.mk.inj (List.mem_singleton.mp h3)).2; decide
   have hpat :
     Backend.patchedBytes
-        { code := ctx.m.userCode, codeBase := ctx.m.link.bias + ex.addr,
+        { code := m.userCode, codeBase := m.link.bias + ex.addr,
           symbolAddr := fun s =>
-            if Pe.kernel32Imports.any (·.symbol == s) then ctx.m.link.symbolAddr s else none,
+            if Pe.kernel32Imports.any (·.symbol == s) then m.link.symbolAddr s else none,
           symbolStack := fun _ => 0 }
         asm =
       some bytes := by
-    have h0 :=
-      hfat.patched
-        (Placement.mk (ctx.m.link.bias + ex.addr) ctx.m.link.symbolAddr (fun _ => 0) ctx.m.userCode)
-        rfl rfl
-    have hrelocK32 : ∀ r ∈ asm.relocs, Pe.kernel32Imports.any (·.symbol == r.symbol) = true := by
-      rcases List.mem_cons.mp hpair with h1 | hpair
-      · cases (Prod.mk.inj h1).2; decide
-      · rcases List.mem_cons.mp hpair with h2 | h3
-        · cases (Prod.mk.inj h2).2; decide
-        · cases (Prod.mk.inj (List.mem_singleton.mp h3)).2; decide
     have hcongr :=
-      patchedBytes_congr (p1 :=
-        Placement.mk (ctx.m.link.bias + ex.addr)
-          (fun s =>
-            if Pe.kernel32Imports.any (·.symbol == s) then ctx.m.link.symbolAddr s else none)
-          (fun _ => 0) ctx.m.userCode)
-        (p2 :=
-        Placement.mk (ctx.m.link.bias + ex.addr) ctx.m.link.symbolAddr (fun _ => 0) ctx.m.userCode)
+      patchedBytes_congr
+        (p1 := Placement.mk (m.link.bias + ex.addr)
+          (fun s => if Pe.kernel32Imports.any (·.symbol == s) then m.link.symbolAddr s else none)
+          (fun _ => 0) m.userCode)
+        (p2 := Placement.mk (m.link.bias + ex.addr) m.link.symbolAddr (fun _ => 0) m.userCode)
         (asm := asm) rfl (fun r hr => by simp [hrelocK32 r hr])
     rw [hcongr, ← hfnAsm]
-    exact h0
+    exact hfat.patched
+      (Placement.mk (m.link.bias + ex.addr) m.link.symbolAddr (fun _ => 0) m.userCode) rfl rfl
   refine
-    ⟨ctx.m.link.bias + ex.addr, hfnName ▸ hsymAddr,
-      ⟨⟨sym, instrs, asm, bytes, ?_, hrtFn, hasm, hpat, hpiece, ?_⟩⟩⟩
-  · rcases hnum with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
-  · intro impSym impAddr hImp
-    dsimp only at hImp
-    split at hImp
-    · rename_i hk32
-      simp only [List.any_eq_true, beq_iff_eq] at hk32
-      obtain ⟨kimp, hkmem, hkeq⟩ := hk32
-      have hImpMem : { symbol := impSym, entry := impAddr } ∈ run.loaded.imports := by
-        obtain ⟨_, hbounds, _⟩ := ctx.m.imports_bounds
-        obtain ⟨i, hi, hik⟩ := List.mem_iff_getElem.mp hkmem
-        have hiLoaded : i < run.loaded.imports.length := by
-          rw [ctx.m.imports_bounds.1]; exact hi
-        have hb := hbounds i hi hiLoaded
-        have hsymI : run.loaded.imports[i].symbol = impSym := by rw [hb.1, hik, hkeq]
-        have hentryI := ctx.m.import_symbolAddr (List.getElem_mem hiLoaded)
-        rw [hsymI, hImp, Option.some.injEq] at hentryI
-        rw [← hsymI, hentryI]
-        exact List.getElem_mem hiLoaded
-      exact ctx.m.find_import hImpMem
-    · cases hImp
-
-public theorem svc_not_plain {run : Link.HeadlineRun} (ctx : WindowsProgCtx run) {d : Core.Decl}
-    {sym : String} (hmem : d ∈ CompiledUnit.exports run.units) (hn : d.name = sym)
-    (hsvc : sym ∈ (Os.windows.serviceCalls.getD []).map Prod.snd) : d.generic ≠ none := by
-  intro hg
-  have hsteps := ctx.compiles.units
-  rw [hsteps] at hmem
-  simp only [CompiledUnit.exports, List.mem_flatMap, List.mem_map] at hmem
-  obtain ⟨_, ⟨step, hstepMem, rfl⟩, hdu⟩ := hmem
-  obtain ⟨stepIdx, hstepLt, rfl⟩ := List.mem_iff_getElem.mp hstepMem
-  have hstepAt : ctx.steps[stepIdx]? = some ctx.steps[stepIdx] := List.getElem?_eq_getElem hstepLt
-  have hafter := ctx.compiles.compile stepIdx _ hstepAt
-  obtain ⟨parts, stepFacts⟩ := hafter.compiles.facts
-  obtain ⟨posDecl, hdeclAt⟩ := List.getElem?_of_mem hdu
-  obtain ⟨srcFn, hsrcAt, hsrcPlain⟩ := stepFacts.generic posDecl d hdeclAt hg
-  have hobjAt := ctx.objAt stepIdx _ hstepAt
-  have hfnName : srcFn.name = d.name := by
-    have h := congrArg (·[posDecl]?) stepFacts.names
-    simp only [List.getElem?_map, hdeclAt, hsrcAt, Option.map_some, Option.some.injEq] at h
-    exact h.symm
-  obtain ⟨fn, own, decl, compiled, exported, declared, covers⟩ :=
-    stepFacts.declared posDecl srcFn hsrcAt hsrcPlain
-  have facts := Driver.compiledFn_facts compiled
-  have allocMem := List.mem_of_find?_eq_some facts.allocated
-  have allocName : fn.allocated.name = srcFn.name := by simpa using List.find?_some facts.allocated
-  obtain ⟨_, _, _, _, pfn, hpfnName, -, hpfnPlaced⟩ :=
-    Link.emitModule_fn X64.link_facts (stepFacts.object ▸ stepFacts.facts.emitted) allocMem
-  obtain ⟨rtObj, hrtObj⟩ := runtimeObject_ok
-  have hrtEq : rtObj = ctx.m.rtObj := Except.ok.inj (hrtObj.symm.trans ctx.m.rtObjOk)
-  obtain ⟨hUnfold, hAllAsm⟩ := rtObj_unfold_and_asm hrtObj
-  have hrtSym :
-    ∃ s ∈ ctx.m.rtObj.symbols, s.name = sym ∧ s.global = true ∧ s.def?.isSome = true := by
-    have h1 : sym = "__mp_read" ∨ sym = "__mp_write" ∨ sym = "__mp_exit" := by
-      simp only [Os.windows, Option.getD_some, List.map_cons, List.map_nil, List.mem_cons,
-        List.not_mem_nil, or_false] at hsvc
-      exact hsvc
-    have hpair :
-      ∃ asm,
-        (sym, asm) ∈
-          [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
-            ("__mp_exit", exitAsm)] := by
-      rcases h1 with rfl | rfl | rfl
-      · exact ⟨_, List.mem_cons_self⟩
-      · exact ⟨_, .tail _ List.mem_cons_self⟩
-      · exact ⟨_, .tail _ (.tail _ List.mem_cons_self)⟩
-    obtain ⟨asm, hp⟩ := hpair
-    obtain ⟨fnRt, hfnRtName, -, hfnRtPlaced⟩ :=
-      Link.placeObject_fn_of X64.link_facts hUnfold hAllAsm hp
-    rw [← hrtEq]
-    exact ⟨_, hfnRtPlaced.symbol, hfnRtName, rfl, rfl⟩
-  obtain ⟨sRt, hsRt, hRtName, hRtGlob, hRtDef⟩ := hrtSym
-  have hres :
-    Linker.resolve ctx.m.runs 0 (Pe.linkOptions [ctx.m.rtObj] ctx.opts).cExports
-        (Linker.importObject .x86_64 ctx.m.thunk Pe.kernel32Imports :: ctx.m.rtObj :: ctx.objects) =
-      .ok ctx.m.resolution := by
-    simpa [Pe.linkOptions] using ctx.m.linkedImports.resolved
-  obtain ⟨addrs0, res1, -, hres1⟩ := resolve_cons_step hres
-  obtain ⟨addrs1, res2, ha1, hres2⟩ := resolve_cons_step hres1
-  obtain ⟨exRt, hexRt, hnameRt⟩ := mem_exportsOf_of (mapM_length_eq ha1) hsRt hRtGlob hRtDef
-  obtain ⟨symIdx, hsymIdx, hsymEq⟩ := List.mem_iff_getElem.mp hpfnPlaced.symbol
-  have hobjMem : ctx.steps[stepIdx].unit.object ∈ ctx.objects := List.mem_of_getElem? hobjAt
-  have hnoDup :=
-    resolve_no_dup_global hres2 hobjMem (List.getElem_mem hsymIdx) (by rw [hsymEq])
-      (by
-        rw [hsymEq]; rfl)
-      exRt (List.mem_append.mpr (.inr hexRt))
-  exact
-    hnoDup
-      (by
-        rw [hnameRt, hRtName, hsymEq]; dsimp only; rw [hpfnName, allocName, hfnName, hn])
+    ⟨m.link.bias + ex.addr, hfnName ▸ hsymAddr,
+      ⟨⟨sym, instrs, asm, bytes, ?_, hrtFn, hasm, hpat, hpiece, rtStub_thunks m⟩⟩⟩
+  rcases hnum with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
 public theorem windowsServiceCalls_eq_self {oracle : Oracle} {calls : CallEnv 64} {sym : String}
     (notSvc : windowsService sym = none) : windowsServiceCalls oracle calls sym = calls sym := by
@@ -472,30 +294,6 @@ public theorem decl_find?_of_nodup {decls : List Core.Decl} (nodup : (decls.map 
       congrArg some
         (Link.eq_of_key nodup (List.mem_of_find?_eq_some hf) hmem
           (by simpa [Core.Decl.find?] using List.find?_some hf))
-
-public theorem canonicalCalls_keepsRegions {core : Core.Env} {sigs : String → Option Core.Sig}
-    {sym : String} {world : World} {args : List (BitVec 64)} {mem : Memory}
-    {outcome : CallOutcome 64}
-    (hcall : Link.canonicalCalls .w64 core sigs sym world args mem = some outcome) :
-    outcome.mem.regions = mem.regions := by
-  dsimp only [Link.canonicalCalls] at hcall
-  cases hs : sigs sym <;> simp [hs] at hcall
-  cases hc : (Lower.Convention.ofSig .w64 _).toOption <;> rw [hc] at hcall <;> simp at hcall
-  cases hv : Link.decodeArgs .w64 mem _ _ _ <;> rw [hv] at hcall <;> simp at hcall
-  obtain ⟨_, hcall⟩ := hcall
-  cases hres : core sym _ world with
-  | none =>
-    rw [hres] at hcall; simp at hcall
-  | some res =>
-    rw [hres] at hcall; simp at hcall
-    by_cases hp : List.isPrefixOf world res.world = false
-    · simp [hp, Option.bind] at hcall
-    · simp [hp] at hcall
-      dsimp only [Link.canonicalOutcome] at hcall
-      cases hw : Link.writeFinals _ _ _ _ _ <;> rw [hw] at hcall <;> simp at hcall
-      cases hp' : Link.placeResult _ _ _ _ _ _ <;> rw [hp'] at hcall <;> simp at hcall
-      cases hcall
-      exact (Link.placeResult_regions hp').trans (Link.writeFinals_regions hw)
 
 private theorem declareFns_generic_meta (toolchain : Toolchain)
     (scope : Driver.DeclScope toolchain) :

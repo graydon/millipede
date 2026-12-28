@@ -3,10 +3,10 @@ module
 public import Millipede.Target.X64.WindowsProgram
 
 /-!
-# Headline theorem for `x86_64-windows`
+# Headline theorems for `x86_64-windows`
 
-Proves `X64.windowsReactorRun` and `Millipede.Link.Compose.x64_windows_headline` under the honest
-`X64.WindowsIO` platform assumptions.
+Proves `X64.windowsReactorRun`, `Millipede.Link.Compose.x64_windows_headline`, and
+`Millipede.Link.Compose.x64_windows_cheadline` under `X64.WindowsIO`.
 -/
 
 namespace Millipede.X64
