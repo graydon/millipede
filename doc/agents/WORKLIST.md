@@ -9,7 +9,7 @@ and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
 ## State of main
 
-At `855d21a6` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `140,050` LOC
+At `7fc69b13` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,612` LOC
 (`<= 150,000`, `lean-fmt` formatted), `stdlib` is `34,262` LOC, `examples` is `60,845` LOC, and
 `tests` is `17,287` LOC. All 6 verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`,
 `riscv32-linux`, `arm64-macos`, `x86_64-windows`) have 3-axiom / `bv_decide`-axiom headline
@@ -190,9 +190,9 @@ forwarding).
   - **Track 1.0-CompileBorrowTypeAbstractions (`taskset -c 0-5`):** cut `>= 500–1,000` compiler
     LOC via borrow-invariant/ownership-frame/typing abstractions in `Compile/{BorrowSound*,TypeSound*}.lean`
     — running
-  - **Track 1.0-CompileInlineCCallAbstractions (`taskset -c 18-23`):** cut `>= 400–800` compiler
-    LOC via frame-substitution/inlining/C-ABI abstractions in `Compile/{Inline*,CCallProof}.lean`
-    — running
+  - **Track 1.0-CompileInlineCCallAbstractions (`dada5397` -> `7fc69b13`):** landed on `main`
+    (`CallSetup`, `CCallSetup`, `eval_embed_*`, `cAgree_*` across `Compile/{InlineCall,InlineFrame,InlineProofs,CCallProof}.lean`,
+    0 decls `> 120` lines, `-438` `Compile` & `compiler` LOC, `Compile 47,457`; `gate: green` 28/28)
   - **Track NEXT-SecretArraySliceLen (`0fc43414` -> `70aedeea`):** landed on `main` (fixed public
     array length tracking across whole writes & lending calls in `Compile/Label{Check,Sound*}`,
     `Tests/MetaLabels`; `gate: green` 28/28)
