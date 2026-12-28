@@ -3,6 +3,7 @@ module
 public import Millipede.Meta.Sealed
 public import Millipede.Meta.MonitorStep
 public import Millipede.Meta.Carry
+public import Millipede.Meta.Frame
 public meta import Millipede.Meta.Sealed
 public meta import Millipede.Meta.MonitorStep
 
@@ -26,7 +27,7 @@ open Millipede.Core
 
 /-- Reduce projections of opaque structure setters `T.set_<f>` in O(1) without unfolding `T.set_<f>`:
 `(T.set_f s v).f` reduces to `v`, and `(T.set_f s v).g` (`g ≠ f`) reduces to `s.g`. -/
-dsimproc setterProj (_) := fun e => do
+dsimproc [simp] setterProj (_) := fun e => do
   let .const fn us := e.getAppFn | return .continue
   let some info ← getProjectionFnInfo? fn | return .continue
   let args := e.getAppArgs

@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Examples.Lz4.Lz4SpecFacts
-public import Millipede.Meta
+public import Millipede.Lib.Proof
 
 /-!
 # The LZ4 decoder as a machine
@@ -689,14 +689,6 @@ theorem post_end_err {cap : Nat} {input out : List UInt8} {s : DState}
 
 /-! ## Writes to the output -/
 
-/-- A write at a position appends to the bytes before it. -/
-theorem take_set_succ {n pos : Nat} (d : Vector UInt8 n) (b : UInt8) (h : pos < n) :
-    (d.set pos b h).toList.take (pos + 1) = d.toList.take pos ++ [b] := by
-  simp only [Vector.toList_set]
-  rw [List.take_add_one, List.getElem?_set_self (by simpa using h), List.take_set,
-    List.set_eq_of_length_le (by simp; omega)]
-  rfl
-
 /-- One more byte of a match, copied from `off` bytes before the position it is written at, is one
 more byte of `copyMatch`. -/
 theorem take_copy_succ {n pos off count : Nat} {base : List UInt8} {d : Vector UInt8 n}
@@ -704,7 +696,7 @@ theorem take_copy_succ {n pos off count : Nat} {base : List UInt8} {d : Vector U
     (reach : 0 < off ∧ off ≤ pos + count) (hbase : base.length = pos) :
     (d.set (pos + count) (d[pos + count - off]'(by omega)) room).toList.take (pos + count + 1) =
       copyMatch off base (count + 1) := by
-  rw [take_set_succ, prev, copyMatch_add, copyMatch_one]
+  rw [Millipede.Lib.Proof.take_set_succ, prev, copyMatch_add, copyMatch_one]
   have hlen : (copyMatch off base count).length = pos + count := by
     rw [length_copyMatch]; omega
   congr 2

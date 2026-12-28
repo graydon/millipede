@@ -56,7 +56,7 @@ mp def takeToken (v : &mut Vars) (b : UInt8) requires v.pos ≤ sizeMax ∧ v.of
 mp prove takeToken by
   mp_vcgen
   mp_case post => simp_all [takeToken.Post, Decoder.token]
-  mp_case obligation => simp_all
+  mp_case obligation => mp_arith [takeToken.Pre]
 
 -- An extension byte of the literal length, with `rest` bytes after it.
 set_option mp.autoProve false in
@@ -74,7 +74,7 @@ mp prove takeLitLength by
   mp_case post => simp_all [takeLitLength.Post, Decoder.litLength]
   mp_case obligation =>
     have := b.toNat_lt
-    simp_all [takeLitLength.Pre, UInt64.le_iff_toNat_le, sizeMax] <;> omega
+    simp_all [takeLitLength.Pre, mp_scalar] <;> omega
 
 -- A literal.
 set_option mp.autoProve false in
@@ -91,8 +91,8 @@ mp def takeLiteral (v : &mut Vars) (dst : &mut (Arr UInt8 m)) (b : UInt8)
 
 mp prove takeLiteral by
   mp_vcgen
-  mp_case post => simp_all [takeLiteral.Post, takeLiteral.Pre, Decoder.literal, Vars.view, take_set_succ] <;> omega
-  mp_case obligation => simp_all [takeLiteral.Pre, sizeMax] <;> omega
+  mp_case post => simp_all [takeLiteral.Post, takeLiteral.Pre, Decoder.literal, Vars.view, Millipede.Lib.Proof.take_set_succ] <;> omega
+  mp_case obligation => mp_arith [takeLiteral.Pre]
 
 -- The offset's low byte.
 set_option mp.autoProve false in
@@ -137,7 +137,7 @@ mp prove copyBack by
     exact take_copy_succ prev _ ⟨by omega, by omega⟩ (by simp; omega)
   mp_case obligation =>
     have := (Range.split_usize hsplit).1
-    simp_all [copyBack.Pre, sizeMax] <;> omega
+    mp_arith [copyBack.Pre]
   mp_case loop_exit =>
     simp only [copyBack.Pre, copyBack.Post, length_range_usize] at *
     rwa [show min 259 count = count by omega] at hinv
@@ -166,7 +166,7 @@ mp prove takeOffsetHigh by
     have := b.toNat_lt
     have := v.offLo.toNat_lt
     have := v.nibble.toNat_lt
-    simp_all [takeOffsetHigh.Pre, copyBack.Pre, sizeMax] <;> omega
+    simp_all [takeOffsetHigh.Pre, copyBack.Pre, mp_scalar] <;> omega
 
 -- An extension byte of the match length, which copies that many more bytes of the match.
 set_option mp.autoProve false in
@@ -188,7 +188,7 @@ mp prove takeMatchExt by
   mp_case obligation pre =>
     have := b.toNat_lt
     have := v.nibble.toNat_lt
-    simp_all [takeMatchExt.Pre, copyBack.Pre, sizeMax] <;> omega
+    simp_all [takeMatchExt.Pre, copyBack.Pre, mp_scalar] <;> omega
 
 /-! ## The decoder -/
 
@@ -276,7 +276,7 @@ mp prove decodeBlock by
     simp only [stepByte.Post, UInt8.ofNat_toNat, Nat.toUInt8_eq] at h_stepByte
     rw [List.length_append, List.length_singleton, show min (pref.length + 1) srcLen = i + 1 by omega]
     exact ⟨fun _ => rfl, hinv.2.next byte h_stepByte h_else_2⟩
-  mp_case obligation => simp_all [decodeBlock.Pre] <;> omega
+  mp_case obligation => mp_arith [decodeBlock.Pre]
   -- the loop has returned an error
   case loop_exit.i =>
     subst_vars
