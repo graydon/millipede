@@ -297,10 +297,6 @@ mp def immut (x : UInt64) : UInt64 := do
   y := 3
   y
 
-/--
-error: the body of `swapElems` is not covered by a typed term, so it has no normal form: a typed term covers several arguments passed by reference only without elements
--/
-#guard_msgs in
 public mp def swapElems (xs : Arr UInt64 4) (ys : Arr UInt64 4) : UInt64 := do
   let mut xs := xs
   let mut ys := ys

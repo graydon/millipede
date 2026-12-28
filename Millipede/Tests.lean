@@ -19,6 +19,7 @@ public import Millipede.Tests.CLink
 public import Millipede.Tests.NonVacuous
 public import Millipede.Tests.BorrowHoles
 public import Millipede.Tests.Meta
+public import Millipede.Tests.MetaBorrow2
 public import Millipede.Tests.LowerSimCheck
 public import Millipede.Tests.LinkChecks
 public import Millipede.Tests.LinkScope

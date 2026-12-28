@@ -474,6 +474,29 @@ def refLet? (stx : Syntax) : Option (Name × Option Term × Term) := do
   guard (e matches `(&mut $_) | `(&$_))
   return (x, t?, e)
 
+/-- The parts of a `let` that binds a double borrow, `let (x, y) := &mut (p, q)` or
+`let (x, y) := (&mut p, &mut q)`. -/
+def refPairLet? (stx : Syntax) : Option (Name × Name × Term × Term) :=
+  match stx with
+  | `(doElem| let ($x:ident, $y:ident) := &mut ($p:term, $q:term)) =>
+    some (x.getId, y.getId, p, q)
+  | `(doElem| let ($x:ident, $y:ident) := (&mut $p:term, &mut $q:term)) =>
+    some (x.getId, y.getId, p, q)
+  | _ => none
+
+/-- Whether two checked places are syntactically identical. -/
+partial def samePl : Pl → Pl → Bool
+  | .var id1 _ _, .var id2 _ _ => id1 == id2
+  | .field b1 k1 _ _, .field b2 k2 _ _ => k1 == k2 && samePl b1 b2
+  | .index b1 i1 _, .index b2 i2 _ => samePl b1 b2 && sameIdx i1 i2
+  | .deref b1 _, .deref b2 _ => samePl b1 b2
+  | _, _ => false
+where
+  sameIdx : Ex → Ex → Bool
+  | .var id1 _ _, .var id2 _ _ => id1 == id2
+  | .lit s1 v1, .lit s2 v2 => s1 == s2 && v1 == v2
+  | _, _ => false
+
 /-- The constructors of an enum type with their payload types, in order, and the type's Lean
 name. `Result` is the enum whose constructor 0 is `ok` and constructor 1 is `err`. -/
 def enumCtors? : MTy → Option (List (Name × MTy))
@@ -975,6 +998,12 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
   if !info.generic.isEmpty then
     return ← genericCall stx info args needsExpected fun a ty => checkExpr ctx a ty
   let args ← (args.toList.zip params).mapM fun (a, (_, ty)) => checkExpr ctx a (some ty)
+  let mut mutPlaces : List Pl := []
+  for a in args do
+    if let .borrow true p := a then
+      if mutPlaces.any (samePl p) then
+        throwErrorAt stx "a double borrow of one place twice"
+      mutPlaces := p :: mutPlaces
   return .call info.name info.callee info.sig args info.surfaceResult
 
 end
@@ -1150,6 +1179,9 @@ partial def checkBlock (ctx : CheckCtx) (elems : List Syntax) (valueTy : MTy) :
     if let `(doElem| let ⟨$xs,*⟩ := $e) := stx then
       let ((sts, ctx'), reqs) ← withRequires (destructStmt ctx xs.getElems e)
       return ← finish ctx' (reqs ++ sts)
+    if let some (x, y, p, q) := refPairLet? stx then
+      let (ctx', reqs) ← withRequires (refPairAlias? ctx stx x y p q)
+      return ← finish ctx' reqs
     if let some (x, t?, e) := refLet? stx then
       let (alias?, reqs) ← withRequires (refAlias? ctx x t? e)
       if let some ctx' := alias? then return ← finish ctx' reqs
@@ -1261,6 +1293,32 @@ partial def refAlias? (ctx : CheckCtx) (x : Name) (t? : Option Term) (e : Term) 
   let alias : VarInfo := { id := ← freshId, name := x, ty := place.ty, mutable := exclusive,
                            alias? := some place, letAlias := true }
   return some (ctx.push alias)
+
+/-- Check `let (x, y) := &mut (p, q)` or `let (x, y) := (&mut p, &mut q)`, which makes `x` and
+`y` mutable aliases of the places `p` and `q`, refusing identical places and mutable index
+variables. -/
+partial def refPairAlias? (ctx : CheckCtx) (stx : Syntax) (x y : Name) (p q : Term) :
+    CheckM CheckCtx := do
+  if x == y then throwErrorAt stx "a double borrow binds two distinct names"
+  refuseReadOnly ctx p
+  refuseReadOnly ctx q
+  let placeP ← checkPlace ctx p
+  let placeQ ← checkPlace ctx q
+  requireMutable ctx p placeP
+  requireMutable ctx q placeQ
+  unless placeP.fixedIndices fun id => (ctx.vars.find? (·.id == id)).any (!·.mutable) do
+    throwErrorAt p "an index of the place a reference names is a numeral or a variable bound by \
+      `let`"
+  unless placeQ.fixedIndices fun id => (ctx.vars.find? (·.id == id)).any (!·.mutable) do
+    throwErrorAt q "an index of the place a reference names is a numeral or a variable bound by \
+      `let`"
+  if samePl placeP placeQ then
+    throwErrorAt stx "a double borrow of one place twice"
+  let aliasX : VarInfo := { id := ← freshId, name := x, ty := placeP.ty, mutable := true,
+                            alias? := some placeP, letAlias := true }
+  let aliasY : VarInfo := { id := ← freshId, name := y, ty := placeQ.ty, mutable := true,
+                            alias? := some placeQ, letAlias := true }
+  return (ctx.push aliasX).push aliasY
 
 /-- Check `let x := e` or `let mut x := e`. -/
 partial def letStmt (ctx : CheckCtx) (x : Name) (t? : Option Term) (e : Term) (mutable : Bool) :

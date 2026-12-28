@@ -961,6 +961,156 @@ private theorem Place.getK_sound (width : Width) {scope : List Code} {c : Code} 
     obtain ⟨hfs, hnot⟩ := by simpa [Place.tyOk, Bool.and_eq_true] using (hfit hf).1
     exact arr_get_fits hnot (fs.get_fits hfs (base.get_fits (hfit hf).2)) hin
 
+private theorem Place.getK_path (width : Width) {scope : List Code} {c : Code} (p : Place scope c)
+    {s : Store scope} {st : State} (hst : st.cells = s.cells)
+    {A : Type} {k : c.lean → Option A} {a : A} (h : p.getK s k = some a) :
+    p.erase.resolve width st = some (p.path s) := by
+  induction p generalizing A with
+  | var _ v =>
+    have hv := resolve_var width st (var_at_cells v hst).1
+    simpa [Place.erase, Place.path, hst, Store.length_cells] using hv
+  | field base f ih =>
+    simp only [Place.getK] at h
+    simp only [Place.erase, Place.path, Core.Place.resolve, ih h]
+  | @elem c' n base i ih =>
+    simp only [Place.getK] at h
+    obtain ⟨_, arr, hr, hg, _, hk⟩ :=
+      base.getK_sound width hst false (fun h => Bool.noConfusion h) h
+    have hbase : base.erase.resolve width st = some (base.path s) := ih h
+    cases hr.symm.trans hbase
+    simp only [Op.idx] at hk; obtain ⟨hlt, _⟩ := bind_dite_throw hk
+    have hi := hst ▸ i.evalScalar_erase width s
+    have hlen : (Vector.toList (arr : Vector c'.lean n)).length = n := Vector.length_toList
+    rw [arr_val] at hg
+    simp [Place.erase, Place.path, Core.Place.resolve, hbase, hi, hg, Core.Scalar.nat, hlen, hlt]
+  | deref _ ref target located =>
+    have hd := resolve_deref width ref target located hst
+    simpa [Place.erase, Place.path, hst, Store.length_cells] using hd
+  | @span c' _ _ path n _ sv base fs located i =>
+    obtain ⟨hr, hg⟩ := span_cells width sv hst
+    obtain ⟨hi, _, _⟩ := bind_guard_dite (by simpa only [Place.getK, Op.spanIdx, Op.idx] using h)
+    have hie := hst ▸ i.evalScalar_erase width s
+    rw [Place.erase, Place.path, Core.Place.resolve, hr, hie]
+    simp [hg, Core.Scalar.nat, hi]
+
+private theorem atom_eq_of_frame {scope : List Code} {c : Code} (i : Atom scope c)
+    (hval : ∀ x y : c.lean, c.val x = c.val y → x = y)
+    (r : Nat) {s s1 : Store scope}
+    (hidx : ∀ v, Place.atomVarIdx? i = some v → v ≠ r)
+    (hframe : ∀ j ≠ r, s1.cells[j]? = s.cells[j]?) :
+    i.den s1 = i.den s := by
+  cases i with
+  | var v =>
+    have h1 := Var.getElem_cells v s1
+    have h0 := Var.getElem_cells v s
+    rw [hframe v.idx (hidx v.idx rfl)] at h1
+    exact hval _ _ (Option.some.inj (h1.symm.trans h0))
+  | lit _ _ => rfl
+  | unit => rfl
+
+private theorem usize_val_inj (x y : (Core.Scalar.code .usize).lean)
+    (h : (Core.Scalar.code .usize).val x = (Core.Scalar.code .usize).val y) : x = y := by
+  simp only [Code.val] at h
+  exact Core.Val.scalar.inj h |>.2
+
+private theorem atom_usize_eq_of_frame {scope : List Code}
+    (i : Atom scope (Core.Scalar.code .usize)) (r : Nat) {s s1 : Store scope}
+    (hidx : ∀ v, Place.atomVarIdx? i = some v → v ≠ r)
+    (hframe : ∀ j ≠ r, s1.cells[j]? = s.cells[j]?) :
+    i.den s1 = i.den s :=
+  atom_eq_of_frame i usize_val_inj r hidx hframe
+
+private theorem span_var_eq_of_frame {scope : List Code} {e : Bool} {path : Core.Path} {c : Code}
+    (sv : Var scope (Code.span e path c)) (r : Nat) {s s1 : Store scope}
+    (hne : sv.idx ≠ r) (hframe : ∀ j ≠ r, s1.cells[j]? = s.cells[j]?) :
+    sv.get s1 = sv.get s := by
+  have h1 : s1.cells[sv.idx]? = some ((Code.span e path c).val (sv.get s1)) :=
+    Var.getElem_cells sv s1
+  have h0 : s.cells[sv.idx]? = some ((Code.span e path c).val (sv.get s)) :=
+    Var.getElem_cells sv s
+  rw [hframe sv.idx hne] at h1
+  have heq := Option.some.inj (h1.symm.trans h0)
+  simp only [span_val] at heq
+  cases h1' : sv.get s1; cases h0' : sv.get s
+  rw [h1', h0'] at heq
+  simp only [Core.Val.slice.injEq] at heq
+  simp [heq.2.1, heq.2.2]
+  rfl
+
+private theorem placeGetKMono {scope : List Code} {c : Code} (p : Place scope c)
+    {s : Store scope} {A B : Type} {f : c.lean → Option A} {g : c.lean → Option B}
+    {a : A} {b : B} (h : p.getK s f = some a)
+    (hfg : ∀ x, f x = some a → g x = some b) :
+    p.getK s g = some b := by
+  induction p generalizing A B with
+  | var _ _ => exact hfg _ h
+  | field base _ ih => exact ih h (fun _ hx => hfg _ hx)
+  | elem base _ ih =>
+    exact ih h (fun arr harr => by
+      simp only [Op.idx] at harr ⊢
+      obtain ⟨hlt, hk⟩ := bind_dite_throw harr
+      simp [hlt, hfg _ hk])
+  | deref _ _ _ _ => exact hfg _ h
+  | span _ _ _ _ _ _ =>
+    simp only [Place.getK, Op.spanIdx, Op.idx] at h ⊢
+    obtain ⟨h1, h2, hk⟩ := bind_guard_dite h
+    simp [h1, h2, hfg _ hk]
+
+private theorem Place.path_eq_of_frame {scope : List Code} {c : Code} (p : Place scope c)
+    (r : Nat) {s s1 : Store scope}
+    (hidx : ∀ j ∈ p.indexVars, j ≠ r) (hframe : ∀ j ≠ r, s1.cells[j]? = s.cells[j]?) :
+    p.path s1 = p.path s := by
+  induction p with
+  | var _ _ => rfl
+  | deref _ _ _ _ => rfl
+  | field base f ih =>
+    simp only [Place.path, ih hidx]
+  | elem base i ih =>
+    simp only [Place.indexVars, List.mem_append, Option.mem_toList] at hidx
+    have hi : ∀ v, Place.atomVarIdx? i = some v → v ≠ r := fun v hv => hidx v (.inl hv)
+    have hbase : ∀ j ∈ base.indexVars, j ≠ r := fun j hj => hidx j (.inr hj)
+    simp only [Place.path, ih hbase, atom_usize_eq_of_frame i r hi hframe]
+  | span _ sv _ _ _ i =>
+    simp only [Place.indexVars, List.mem_cons, Option.mem_toList] at hidx
+    have hsv : sv.idx ≠ r := hidx sv.idx (.inl rfl)
+    have hi : ∀ v, Place.atomVarIdx? i = some v → v ≠ r := fun v hv => hidx v (.inr hv)
+    simp only [Place.path, span_var_eq_of_frame sv r hsv hframe,
+      atom_usize_eq_of_frame i r hi hframe]
+
+private theorem Place.getK_of_frame {scope : List Code} {c : Code} (p : Place scope c)
+    (r : Nat) {s s1 : Store scope}
+    (hidx : ∀ j ∈ p.indexVars, j ≠ r) (hframe : ∀ j ≠ r, s1.cells[j]? = s.cells[j]?)
+    {A : Type} {k : c.lean → Option A} {a : A} (h : p.getK s k = some a) :
+    ∃ x, p.getK s1 (fun y => some y) = some x := by
+  induction p generalizing A with
+  | var _ v => exact ⟨v.get s1, rfl⟩
+  | field base f ih =>
+    simp only [Place.getK] at h ⊢
+    obtain ⟨x, hx⟩ := ih hidx h
+    exact ⟨f.get x, placeGetKMono base hx (fun _ hy => by cases hy; rfl)⟩
+  | @elem c' n base i ih =>
+    simp only [Place.indexVars, List.mem_append, Option.mem_toList] at hidx
+    have hi : ∀ v, Place.atomVarIdx? i = some v → v ≠ r := fun v hv => hidx v (.inl hv)
+    have hbase : ∀ j ∈ base.indexVars, j ≠ r := fun j hj => hidx j (.inr hj)
+    simp only [Place.getK] at h ⊢
+    obtain ⟨arr, harr⟩ := ih hbase h
+    obtain ⟨_, arr0, _, _, _, hk⟩ :=
+      base.getK_sound .w64 (st := ⟨s.cells, [], 0⟩) rfl false (fun h => Bool.noConfusion h) h
+    simp only [Op.idx] at hk; obtain ⟨hlt, _⟩ := bind_dite_throw hk
+    have hid : i.den s1 = i.den s := atom_usize_eq_of_frame i r hi hframe
+    let v : Vector c'.lean n := arr
+    exact ⟨v[i.den s]'hlt, placeGetKMono base harr (fun _ hy => by
+      cases hy; simp [v, hid, Op.idx, hlt])⟩
+  | deref _ _ target _ => exact ⟨target.get s1, rfl⟩
+  | span _ sv base fs _ i =>
+    simp only [Place.indexVars, List.mem_cons, Option.mem_toList] at hidx
+    have hsv : sv.idx ≠ r := hidx sv.idx (.inl rfl)
+    have hi : ∀ v, Place.atomVarIdx? i = some v → v ≠ r := fun v hv => hidx v (.inr hv)
+    obtain ⟨h1, h2, _⟩ := bind_guard_dite (by simpa only [Place.getK, Op.spanIdx, Op.idx] using h)
+    have hid : i.den s1 = i.den s := atom_usize_eq_of_frame i r hi hframe
+    simp only [Place.getK, Op.spanIdx, Op.idx, span_var_eq_of_frame sv r hsv hframe, hid]
+    simp [h1, h2]
+
 /-- Where replacing a place's value by `y` in a store, and passing the store to `k`, gives an
 answer, Core resolves the place to a path, and replacing the value there by the encoding of `y`
 gives the cells of that store, which differs from the first only at the place's variable. -/
@@ -1160,33 +1310,40 @@ private theorem refs_le_lent (args : Args scope ps) : args.refs ≤ args.lent :=
   | span e _ _ _ _ _ _ => cases e <;> simp [refs, lent] <;> omega
   | _ => simp [refs, lent] <;> omega
 
-/-- After a place passed by reference, the arguments of a call that is `ok` are `ok` and pass
-places without elements, and the place has none either or is the only one. -/
+private def argsBasicOk {ps : List Param} (args : Args scope ps) : Bool :=
+  args.lent ≤ 1 || args.static
+
+private theorem basicOk_of_ok_not_borrow2 {ps : List Param} (args : Args scope ps)
+    (hok : args.ok = true) (hnb : args.isBorrow2 = false) : argsBasicOk args = true := by
+  simpa [Args.ok, argsBasicOk, hnb] using hok
+
+/-- After a place passed by reference, the arguments of a call that is `argsBasicOk` are
+`argsBasicOk` and pass places without elements, and the place has none either or is the only one. -/
 private theorem ok_ref {exclusive : Bool} {c : Code} {p : Place scope c} {rest : Args scope ps}
-    (h : (Args.ref exclusive p rest).ok = true) :
-    rest.ok = true ∧ rest.static = true ∧ (p.static = true ∨ rest.refs = 0) := by
-  simp only [ok, lent, static, Bool.or_eq_true, Bool.and_eq_true] at h
+    (h : argsBasicOk (Args.ref exclusive p rest) = true) :
+    argsBasicOk rest = true ∧ rest.static = true ∧ (p.static = true ∨ rest.refs = 0) := by
+  simp only [argsBasicOk, lent, static, Bool.or_eq_true, Bool.and_eq_true] at h
   rcases h with h | ⟨hp, h⟩
   · have h0 : rest.lent = 0 := by
       have := of_decide_eq_true h; omega
-    have := refs_le_lent rest; exact ⟨by simp [ok, h0], static_of_lent h0, .inr (by omega)⟩
-  · exact ⟨by simp [ok, h], h, .inl hp⟩
+    have := refs_le_lent rest; exact ⟨by simp [argsBasicOk, h0], static_of_lent h0, .inr (by omega)⟩
+  · exact ⟨by simp [argsBasicOk, h], h, .inl hp⟩
 
-/-- After a slice, the arguments of a call that is `ok` are `ok`, and after an exclusive slice
-they pass places without elements. -/
+/-- After a slice, the arguments of a call that is `argsBasicOk` are `argsBasicOk`, and after an
+exclusive slice they pass places without elements. -/
 private theorem ok_span {c root : Code} {e exclusive : Bool} {path : Core.Path} {n : Nat}
     {sv : Var scope (Code.span e path c)} {base : Var scope root} {fs : Fields root (Code.arr c n)}
     {located : ((base.idx + path.root + 1 == scope.length) && (fs.sel == path.sel)) = true}
-    {rest : Args scope ps} (h : (Args.span exclusive sv base fs located rest).ok = true) :
-    rest.ok = true ∧ (exclusive = true → rest.static = true) := by
+    {rest : Args scope ps} (h : argsBasicOk (Args.span exclusive sv base fs located rest) = true) :
+    argsBasicOk rest = true ∧ (exclusive = true → rest.static = true) := by
   cases exclusive
   · exact ⟨h, by simp⟩
-  · simp only [ok, lent, static, Bool.or_eq_true] at h
+  · simp only [argsBasicOk, lent, static, Bool.or_eq_true] at h
     rcases h with h | h
     · have h0 : rest.lent = 0 := by
         have := of_decide_eq_true h; omega
-      exact ⟨by simp [ok, h0], fun _ => static_of_lent h0⟩
-    · exact ⟨by simp [ok, h], fun _ => h⟩
+      exact ⟨by simp [argsBasicOk, h0], fun _ => static_of_lent h0⟩
+    · exact ⟨by simp [argsBasicOk, h], fun _ => h⟩
 
 /-- Places without elements resolve to the same paths in any state that holds a store of the
 scope. -/
@@ -1342,7 +1499,7 @@ place or it has no element. -/
 private theorem writeK_sound (width : Width) {s0 : Store scope} :
     ∀ {ps : List Param} (args : Args scope ps),
       Param.wf ps = true →
-        args.ok = true →
+        argsBasicOk args = true →
         ∀ {s : Store scope} {st : State} {paths : List Core.Path},
           st.cells = s.cells →
             args.Resolve width st paths →
@@ -1474,7 +1631,7 @@ inductive BorrowsResolve (width : Width) (cells : List Val) :
 it, and each place without an element whatever cells the borrows before it push. -/
 private theorem Resolve.borrows {width : Width} {st : State} {s : Store scope} (hst : st.cells = s.cells) :
     ∀ {ps : List Param} {args : Args scope ps} {paths : List Core.Path} (n : Nat),
-      (n = 0 ∧ args.ok = true) ∨ args.static = true →
+      (n = 0 ∧ argsBasicOk args = true) ∨ args.static = true →
         args.Resolve width st paths → BorrowsResolve width s.cells n args.borrows paths
   | _, .nil, _, _, _, .nil => .nil
   | _, .val _ rest, _, n, hok, .val h => Resolve.borrows hst (args := rest) n hok h
@@ -1525,12 +1682,297 @@ private theorem eval_borrowLets (ctx : Ctx) {body : Core.Exp} {cells cells' : Li
     rw [show pre.length + 1 = (Val.ref path :: pre).length from rfl]
     simp only [Outcome.value, he, Option.map_some]; rfl
 
+private theorem storeK_unit {scope : List Code} {s : Store scope} :
+    ∀ {ps : List Param} {a : Args scope ps} {A : Type} {k : Store (Param.codes ps) → Option A}
+      {res : A}, a.storeK s k = some res → a.storeK s (fun _ => some ()) = some ()
+  | _, .nil, _, _, _, _ => rfl
+  | _, .val _ rest, _, _, _, h => storeK_unit (a := rest) h
+  | _, .ref _ p rest, _, _, _, h => placeGetKMono p h (fun _ hx => storeK_unit (a := rest) hx)
+  | _, .span _ _ _ _ _ rest, _, _, _, h => by
+    simp only [Args.storeK] at h ⊢
+    obtain ⟨x, hx, hk⟩ := Option.bind_eq_some_iff.mp h
+    rw [hx]; exact storeK_unit (a := rest) hk
+
+private theorem exclRefs_le_refs : ∀ {ps : List Param} (args : Args scope ps), args.exclRefs ≤ args.refs
+  | _, .nil => Nat.le_refl 0
+  | _, .val _ rest | _, .span _ _ _ _ _ rest => exclRefs_le_refs rest
+  | _, .ref false _ rest => Nat.le_succ_of_le (exclRefs_le_refs rest)
+  | _, .ref true _ rest => Nat.succ_le_succ (exclRefs_le_refs rest)
+
+private theorem Resolve.move_after_setK {width : Width} {s s1 : Store scope} {st st1 : State}
+    (hst : st.cells = s.cells) (hst1 : st1.cells = s1.cells) (r : Nat)
+    (hframe : ∀ j ≠ r, s1.cells[j]? = s.cells[j]?) :
+    ∀ {ps : List Param} {args : Args scope ps} {paths : List Core.Path},
+      args.lent = 1 → args.refs = 1 → args.exclRefs = 1 →
+        ∀ (pErase : Core.Place), args.borrow2Check (some (pErase, r)) = true →
+        args.storeK s (fun _ => some ()) = some () →
+        args.Resolve width st paths →
+        args.Resolve width st1 paths
+  | _, .nil, _, hl, _, _, _, _, _, _ => by simp [lent] at hl
+  | _, .val _ rest, _, hl, hr, he, pE, hc, hsk, .val hres =>
+    .val (Resolve.move_after_setK hst hst1 r hframe hl hr he pE hc hsk hres)
+  | _, .span false _ _ _ _ rest, _, hl, hr, he, pE, hc, hsk, .span hres =>
+    let ⟨_, _, hsk'⟩ := Option.bind_eq_some_iff.mp hsk
+    .span (Resolve.move_after_setK hst hst1 r hframe hl hr he pE hc (storeK_unit hsk') hres)
+  | _, .span true _ _ _ _ rest, _, hl, hr, _, _, _, _, _ => by
+    have := refs_le_lent rest; simp [lent, refs] at hl hr; omega
+  | _, .ref false _ rest, _, _, hr, he, _, _, _, _ => by
+    have := exclRefs_le_refs rest
+    simp [refs, exclRefs] at hr he; omega
+  | _, .ref true q rest, _, hl, hr, _, pE, hc, hsk, .ref hrq hres => by
+    have hl0 : rest.lent = 0 := by simp [lent] at hl; omega
+    simp only [borrow2Check, Bool.and_eq_true, Bool.not_eq_eq_eq_not] at hc
+    have hidx : ∀ j ∈ q.indexVars, j ≠ r := fun j hj => by
+      intro heq; subst heq; simp_all
+    obtain ⟨x, hx⟩ := q.getK_of_frame r hidx hframe hsk
+    have hres_q : q.erase.resolve width st1 = some (q.path s1) := q.getK_path width hst1 hx
+    rw [q.path_eq_of_frame r hidx hframe] at hres_q
+    have hq_old : q.erase.resolve width st = some (q.path s) := q.getK_path width hst hsk
+    cases Option.some.inj (hq_old.symm.trans hrq)
+    exact .ref hres_q (Resolve.move hst hst1 (static_of_lent hl0) hres)
+
+private theorem writeK_sound_borrow2 (width : Width) {s0 : Store scope} :
+    ∀ {ps : List Param} (args : Args scope ps),
+      Param.wf ps = true →
+        args.lent = 2 → args.refs = 2 → args.exclRefs = 2 →
+        args.borrow2Check none = true →
+        ∀ {s : Store scope} {st : State} {paths : List Core.Path},
+          st.cells = s.cells →
+            args.Resolve width st paths →
+            args.storeK s (fun _ => some ()) = some () →
+            ∀ {fs : Store (Param.finals ps)} {B : Type} {k : Store scope → Option B} {b : B}
+              (fits : Bool),
+              (fits = true →
+                args.tyOk = true ∧ StoreFits width s0 ∧ StoreFits width s ∧ StoreFits width fs) →
+              args.writeK s0 s fs k = some b →
+                ∃ s',
+                  k s' = some b ∧
+                    (∀ i, args.keeps i = true → s'.cells[i]? = s.cells[i]?) ∧
+                    (fits = true → StoreFits width s') ∧
+                    ∀ (st' : State) (pre : List Val),
+                      st'.cells = pre ++ st.cells →
+                        st'.writeBack (ps.map Param.ty) (args.coreVals s0 paths) fs.cells =
+                          some { st' with cells := pre ++ s'.cells }
+  | _, .nil, _, hl, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ => by simp [lent] at hl
+  | _, .val (c := c) a rest, wf, hl, hr, he, hc, _, _, _, hst, .val hres, hsk, _, _, _, _, fits,
+    hfit, h => by
+    simp only [Param.wf, List.all_cons, Bool.and_eq_true] at wf
+    exact writeK_skip (Param.val c) (c.val (a.den s0)) (fun ps => rest.coreVals s0 ps)
+      (isExclusive_false_of_byValueOk wf.1) fits
+      (writeK_sound_borrow2 width rest wf.2 hl hr he hc hst hres hsk fits hfit h)
+  | _, .span (path := path) false sv base fs located rest, wf, hl, hr, he, hc, _, _, _, hst,
+    .span hres, hsk, _, _, _, _, fits, hfit, h => by
+    simp only [Param.wf, List.all_cons, Bool.and_eq_true] at wf
+    obtain ⟨_, _, hsk'⟩ := Option.bind_eq_some_iff.mp hsk
+    exact writeK_skip (Param.slice false _ _ _) (Val.slice path (sv.get s0).start (sv.get s0).len)
+      (fun ps => rest.coreVals s0 ps) rfl fits
+      (writeK_sound_borrow2 width rest wf.2 hl hr he hc hst hres (storeK_unit hsk') fits
+        (fun hf => ⟨(and_true_pair (hfit hf).1).2, (hfit hf).2⟩) h)
+  | _, .span true _ _ _ _ rest, _, hl, hr, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ => by
+    have := refs_le_lent rest; simp [lent, refs] at hl hr; omega
+  | _, .ref false _ rest, _, _, hr, he, _, _, _, _, _, _, _, _, _, _, _, _, _, _ => by
+    have := exclRefs_le_refs rest
+    simp [refs, exclRefs] at hr he; omega
+  | _, .ref (c := c) (ps := ps) true p rest, wf, hl, hr, he, hc, s, st, _, hst, .ref hrp hres',
+    hsk, fs, _, _, _, fits, hfit, h => by
+    simp only [Param.wf, List.all_cons, Bool.and_eq_true] at wf
+    simp only [lent, refs, exclRefs] at hl hr he
+    have hl1 : rest.lent = 1 := by omega
+    have hr1' : rest.refs = 1 := by omega
+    have he1 : rest.exclRefs = 1 := by omega
+    have hrest_basic : argsBasicOk rest = true := by simp [argsBasicOk, hl1]
+    have hfit1 : fits = true → p.tyOk = true ∧ StoreFits width s ∧ ValFits width c fs.1 := fun hf =>
+      ⟨(and_true_pair (and_true_pair (hfit hf).1).1).1, (hfit hf).2.2.1, (hfit hf).2.2.2.1⟩
+    obtain ⟨_, s1, hr1, hset, hframe, hs1fit, hk1⟩ := p.setK_sound width hst fits fs.1 hfit1 h
+    cases Option.some.inj (hr1.symm.trans hrp)
+    have hfit2 : fits = true →
+        rest.tyOk = true ∧ StoreFits width s0 ∧ StoreFits width s1 ∧ StoreFits width fs.2 := fun hf =>
+      ⟨(and_true_pair (hfit hf).1).2, (hfit hf).2.1, hs1fit hf, (hfit hf).2.2.2.2⟩
+    obtain ⟨_, _, _, _, _, hsk_rest⟩ :=
+      p.getK_sound width hst false (fun h => Bool.noConfusion h) hsk
+    have hres'' :=
+      Resolve.move_after_setK hst (st1 := { st with cells := s1.cells }) rfl p.root hframe hl1 hr1'
+        he1 p.erase hc hsk_rest hres'
+    obtain ⟨s', hk, frame, hs'fit, hwb⟩ :=
+      writeK_sound width (s0 := s0) rest wf.2 hrest_basic (st := { st with cells := s1.cells }) rfl
+        hres'' fits hfit2 hk1
+    refine ⟨s', hk, fun i hi => ?_, hs'fit, fun st' pre hst' => ?_⟩
+    · simp only [keeps, Bool.and_eq_true, bne_iff_ne, ne_eq] at hi
+      rw [frame i hi.2, hframe i (Ne.symm hi.1)]
+    · rw [show fs.cells = c.val fs.1 :: Store.cells (codes := Param.finals ps) fs.2 from rfl]
+      simp only [List.map_cons, Param.ty, coreVals, State.writeBack, Core.Ty.isExclusive, ite_true,
+        State.writeArg, State.set_pre hst' (State.root_lt_of_set hset), hset, Option.map_some,
+        List.headD_cons, List.tail_cons]
+      exact hwb { st' with cells := pre ++ s1.cells } pre rfl
+
+private theorem borrow2Paths_eq_of_Resolve {width : Width} {s : Store scope} {st : State}
+    (hst : st.cells = s.cells) :
+    ∀ {ps : List Param} (args : Args scope ps) {paths : List Core.Path},
+      args.refs = args.exclRefs →
+      args.Resolve width st paths →
+      args.storeK s (fun _ => some ()) = some () →
+      args.borrow2Paths s = paths
+  | _, .nil, _, _, .nil, _ => rfl
+  | _, .val _ rest, _, hre, .val hres, hsk =>
+    borrow2Paths_eq_of_Resolve hst rest hre hres hsk
+  | _, .span _ _ _ _ _ rest, _, hre, .span hres, hsk =>
+    let ⟨_, _, hsk'⟩ := Option.bind_eq_some_iff.mp hsk
+    borrow2Paths_eq_of_Resolve hst rest hre hres (storeK_unit hsk')
+  | _, .ref false _ rest, _, hre, .ref _ _, _ => by
+    have := exclRefs_le_refs rest
+    simp [refs, exclRefs] at hre; omega
+  | _, .ref true p rest, _, hre, .ref hrp hres, hsk => by
+    simp only [refs, exclRefs, Nat.add_right_cancel_iff] at hre
+    have hp := p.getK_path width hst hsk
+    cases Option.some.inj (hp.symm.trans hrp)
+    obtain ⟨_, _, _, _, _, hsk'⟩ :=
+      p.getK_sound width hst false (fun h => Bool.noConfusion h) hsk
+    simp [borrow2Paths, borrow2Paths_eq_of_Resolve hst rest hre hres hsk']
+where
+  exclRefs_le_refs : ∀ {ps : List Param} (args : Args scope ps), args.exclRefs ≤ args.refs
+    | _, .nil => Nat.le_refl 0
+    | _, .val _ rest | _, .span _ _ _ _ _ rest => exclRefs_le_refs rest
+    | _, .ref false _ rest => Nat.le_succ_of_le (exclRefs_le_refs rest)
+    | _, .ref true _ rest => Nat.succ_le_succ (exclRefs_le_refs rest)
+
+private theorem borrows_of_borrow1 :
+    ∀ {ps : List Param} (args : Args scope ps),
+      args.lent = 1 → args.refs = 1 → args.exclRefs = 1 →
+      ∃ ty p, args.borrows = [(true, ty, p)]
+  | _, .nil, hl, _, _ => by simp [lent] at hl
+  | _, .val _ rest, hl, hr, he => borrows_of_borrow1 rest hl hr he
+  | _, .span false _ _ _ _ rest, hl, hr, he => borrows_of_borrow1 rest hl hr he
+  | _, .span true _ _ _ _ rest, hl, hr, _ => by
+    have := refs_le_lent rest; simp [lent, refs] at hl hr; omega
+  | _, .ref false _ rest, _, hr, he => by
+    have := borrow2Paths_eq_of_Resolve.exclRefs_le_refs rest
+    simp [refs, exclRefs] at hr he; omega
+  | _, .ref (c := c) true q r, hl, hr, _ => by
+    simp only [lent, refs] at hl hr
+    have hr0 : r.refs = 0 := by omega
+    have hnil : ∀ {ps : List Param} (a : Args scope ps), a.refs = 0 → a.borrows = [] := by
+      intro _ a ha; induction a with
+      | nil => rfl
+      | val _ r ih => exact ih ha
+      | span _ _ _ _ _ r ih => exact ih ha
+      | ref _ _ _ => simp [refs] at ha
+    refine ⟨.ref true c.ty, q.erase, ?_⟩
+    simp [Args.borrows, hnil r hr0]
+
+private theorem borrows_of_borrow2 :
+    ∀ {ps : List Param} (args : Args scope ps),
+      args.lent = 2 → args.refs = 2 → args.exclRefs = 2 →
+      ∃ ty1 p1 ty2 p2, args.borrows = [(true, ty1, p1), (true, ty2, p2)]
+  | _, .nil, hl, _, _ => by simp [lent] at hl
+  | _, .val _ rest, hl, hr, he => borrows_of_borrow2 rest hl hr he
+  | _, .span false _ _ _ _ rest, hl, hr, he => borrows_of_borrow2 rest hl hr he
+  | _, .span true _ _ _ _ rest, hl, hr, _ => by
+    have := refs_le_lent rest; simp [lent, refs] at hl hr; omega
+  | _, .ref false _ rest, _, hr, he => by
+    have := borrow2Paths_eq_of_Resolve.exclRefs_le_refs rest
+    simp [refs, exclRefs] at hr he; omega
+  | _, .ref (c := c) true p rest, hl, hr, he => by
+    simp only [lent, refs, exclRefs] at hl hr he
+    obtain ⟨ty2, p2, hrest⟩ := borrows_of_borrow1 rest (by omega) (by omega) (by omega)
+    refine ⟨.ref true c.ty, p.erase, ty2, p2, ?_⟩
+    simp [Args.borrows, hrest]
+
+private theorem eval_borrow2Lets (ctx : Ctx) {body : Core.Exp} {cells cells' : List Val} {v : Val}
+    {w : World} (ty1 ty2 : Core.Ty) (p1 p2 : Core.Place) (path1 path2 : Core.Path) (st : State)
+    (hst : st.cells = cells)
+    (hr1 : p1.resolve ctx.width st = some path1)
+    (hr2 : p2.resolve ctx.width st = some path2)
+    (hdisj : path1.disjoint path2 = true)
+    (hbody :
+      ∀ st' : State,
+        st'.cells = [.ref path2, .ref path1, .agg [.ref path1, .ref path2]] ++ cells →
+          st'.world = st.world →
+          body.eval ctx st' =
+            some ⟨.normal v, ⟨[.ref path2, .ref path1, .agg [.ref path1, .ref path2]] ++ cells',
+              w, st'.steps + 1⟩⟩) :
+    ∃ steps,
+      (borrow2Lets [(true, ty1, p1), (true, ty2, p2)] body).eval ctx st =
+        some ⟨.normal v, ⟨cells', w, steps⟩⟩ := by
+  let pairVal : Val := .agg [.ref path1, .ref path2]
+  let st1 := st.tick.tick.push pairVal
+  let st2 := st1.tick.tick.push (.ref path1)
+  let st3 := st2.tick.tick.push (.ref path2)
+  have hb := hbody st3 (by simp [st3, st2, st1, pairVal, State.push, State.tick, hst]) rfl
+  refine ⟨st3.steps + 1, ?_⟩
+  have hr1' : p1.resolve ctx.width st.tick = some path1 := by
+    rw [resolve_cells ctx.width (st := st.tick) (st' := st) rfl, hr1]
+  have hr2' : p2.resolve ctx.width st.tick = some path2 := by
+    rw [resolve_cells ctx.width (st := st.tick) (st' := st) rfl, hr2]
+  have hlt1 : 0 < st1.tick.cells.length := by simp [st1, State.push, State.tick]
+  have hget0 :
+      Core.Place.resolve ctx.width st1.tick (.field (.var 0) 0) =
+        some ⟨st.cells.length, [0]⟩ := by
+    simp [Core.Place.resolve, st1, State.push, State.tick, hst]
+  have hg0 : st1.tick.get ⟨st.cells.length, [0]⟩ = some (.ref path1) := by
+    simp [State.get, State.cellAt, State.tick, st1, State.push, hst, pairVal, Core.Val.get]
+  have hlt2 : 1 < st2.tick.cells.length := by simp [st2, st1, State.push, State.tick]
+  have hget1 :
+      Core.Place.resolve ctx.width st2.tick (.field (.var 1) 1) =
+        some ⟨st.cells.length, [1]⟩ := by
+    simp [Core.Place.resolve, st2, st1, State.push, State.tick, hst]
+  have hg1 : st2.tick.get ⟨st.cells.length, [1]⟩ = some (.ref path2) := by
+    simp [State.get, State.cellAt, State.tick, st2, st1, State.push, hst, pairVal,
+      show cells.length < cells.length + 1 + 1 by omega, Core.Val.get]
+  dsimp only [borrow2Lets]
+  simp only [Core.Exp.eval, hr1', hr2', hdisj, ite_true, Outcome.value]
+  rw [show st.tick.tick.push (Val.agg [Val.ref path1, Val.ref path2]) = st1 from rfl, hget0]
+  dsimp only
+  rw [hg0]
+  dsimp only [Option.map_some]
+  rw [show st1.tick.tick.push (Val.ref path1) = st2 from rfl, hget1]
+  dsimp only
+  rw [hg1]
+  dsimp only [Option.map_some]
+  rw [show st2.tick.tick.push (Val.ref path2) = st3 from rfl, hb]
+  rfl
+
+private theorem Resolve.borrows_resolve_2 {width : Width} {st : State} {s : Store scope}
+    (_hst : st.cells = s.cells) {ps : List Param} {args : Args scope ps} {path1 path2 : Core.Path}
+    {ty1 ty2 : Core.Ty} {p1 p2 : Core.Place}
+    (hres : args.Resolve width st [path1, path2])
+    (hb : args.borrows = [(true, ty1, p1), (true, ty2, p2)]) :
+    p1.resolve width st = some path1 ∧ p2.resolve width st = some path2 := by
+  induction args generalizing ty1 ty2 p1 p2 path1 path2 with
+  | nil => simp [Args.borrows] at hb
+  | val _ rest ih =>
+    cases hres with
+    | val h => exact ih h hb
+  | span _ _ _ _ _ rest ih =>
+    cases hres with
+    | span h => exact ih h hb
+  | ref exclusive q rest ih =>
+    cases hres with
+    | ref hrq h =>
+      simp only [Args.borrows, List.cons.injEq, Prod.mk.injEq] at hb
+      obtain ⟨⟨_, _, rfl⟩, hrest⟩ := hb
+      have h2 : ∀ {ps : List Param} {a : Args scope ps} {paths : List Core.Path}
+          {ty2 : Core.Ty} {p2 : Core.Place},
+          a.Resolve width st paths → a.borrows = [(true, ty2, p2)] →
+            paths = [path2] → p2.resolve width st = some path2 := by
+        intro _ a paths ty2 p2 ha hba hp
+        induction a generalizing paths with
+        | nil => simp [Args.borrows] at hba
+        | val _ r ih' => cases ha with | val h' => exact ih' h' hba hp
+        | span _ _ _ _ _ r ih' => cases ha with | span h' => exact ih' h' hba hp
+        | ref _ q2 r _ =>
+          cases ha with
+          | ref hrq2 _ =>
+            simp only [Args.borrows, List.cons.injEq, Prod.mk.injEq] at hba
+            cases hp; rwa [← hba.1.2.2]
+      exact ⟨hrq, h2 h hrest rfl⟩
+
 /-- Where the arguments pass their values to `k`, the Core term of a call of them gives back what
 a Core call of those values gives back, with its final values written back as `writeK` writes
 them. -/
 private theorem eval_erase (ctx : Ctx) (callee : Core.Callee) (sig : Core.Sig) (args : Args scope ps)
     (hsig : sig.params = ps.map Param.ty) (wf : Param.wf ps = true) (hok : args.ok = true)
-    {s : Store scope} {st : State} (hst : st.cells = s.cells) (fits : Bool)
+    {s : Store scope} (hdisj : args.disjointOk s = true) {st : State} (hst : st.cells = s.cells)
+    (fits : Bool)
     (hfit : fits = true → args.tyOk = true ∧ StoreFits ctx.width s)
     {A : Type} {k : Store (Param.codes ps) → Option A} {a : A} (h : args.storeK s k = some a) :
     ∃ xs,
@@ -1552,31 +1994,75 @@ private theorem eval_erase (ctx : Ctx) (callee : Core.Callee) (sig : Core.Sig) (
   refine ⟨xs, hk, hxsfit, fun r fs hr hfs _ _ _ hfsfit hw => ?_⟩
   have hwfit : fits = true → args.tyOk = true ∧ StoreFits ctx.width s ∧ StoreFits ctx.width s ∧
       StoreFits ctx.width fs := fun hf => ⟨(hfit hf).1, (hfit hf).2, (hfit hf).2, hfsfit hf⟩
-  obtain ⟨s', hk', frame, hs'fit, hwb⟩ :=
-    writeK_sound ctx.width (s0 := s) args wf hok hst hres fits hwfit hw
-  refine ⟨s', hk', frame, hs'fit, ?_⟩
-  have hlen := hres.length
-  have hat :=
-    atoms_eval ctx.width s ((paths.map Val.ref).reverse) args paths hlen fun i h => by
-      rw [List.getElem?_reverse
-          (by
-            simp; omega)];
-      simp only [List.length_map, List.getElem?_map]
-      rw [show paths.length - 1 - (paths.length - 1 - i) = i by omega, List.getElem?_eq_getElem h];
-      rfl
-  simp only [List.length_reverse, List.length_map, hlen] at hat
-  obtain ⟨steps, he⟩ :=
-    eval_borrowLets ctx (body := .call callee sig (args.atoms args.refs)) (cells := s.cells)
-      (cells' := s'.cells) (v := r.result) (w := r.world) args.borrows paths [] st
-      (Resolve.borrows hst 0 (.inl ⟨rfl, hok⟩) hres) (by simp [hst]) fun st' hc hw' => by
-      simp only [List.append_nil] at hc ⊢
-      have hc' : st'.cells = (paths.map Val.ref).reverse ++ st.cells := by rw [hc, hst]
-      have hpass :=
-        passArgs args wf pass (st' := st') fun _ _ hv =>
-          (State.get_pre hc' (State.root_lt_of_get hv)).trans hv
-      simp only [Core.Exp.eval, hc, hat, hsig, hpass, hw', hr, hfs, hwb st' _ hc', Option.map_some,
-        Core.Outcome.value]
-  exact ⟨steps, by simpa [erase] using he⟩
+  by_cases hb : args.isBorrow2 = true
+  · have hok2 : args.lent = 2 ∧ args.refs = 2 ∧ args.exclRefs = 2 ∧ args.borrow2Check none = true := by
+      simp only [Args.isBorrow2, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
+        beq_iff_eq] at hb
+      have hnb : argsBasicOk args = false := by simp [argsBasicOk, hb.1.1.1, hb.1.1.2]
+      simp only [Args.ok] at hok
+      change (argsBasicOk args || (args.isBorrow2 && args.borrow2Check none)) = true at hok
+      simp_all
+    obtain ⟨s', hk', frame, hs'fit, hwb⟩ :=
+      writeK_sound_borrow2 ctx.width (s0 := s) args wf hok2.1 hok2.2.1 hok2.2.2.1 hok2.2.2.2
+        hst hres (storeK_unit h) fits hwfit hw
+    refine ⟨s', hk', frame, hs'fit, ?_⟩
+    have hlen := hres.length
+    have hlen2 : paths.length = 2 := by rw [hlen, hok2.2.1]
+    rcases paths with _ | ⟨path1, _ | ⟨path2, _ | _⟩⟩
+    · simp at hlen2
+    · simp at hlen2
+    · have hbp : args.borrow2Paths s = [path1, path2] :=
+        borrow2Paths_eq_of_Resolve hst args (by rw [hok2.2.1, hok2.2.2.1]) hres (storeK_unit h)
+      simp only [Args.disjointOk, hb, ite_true, hbp] at hdisj
+      obtain ⟨ty1, p1, ty2, p2, hbor⟩ := borrows_of_borrow2 args hok2.1 hok2.2.1 hok2.2.2.1
+      obtain ⟨hr1, hr2⟩ := Resolve.borrows_resolve_2 hst hres hbor
+      have hat :=
+        atoms_eval ctx.width s [.ref path2, .ref path1, .agg [.ref path1, .ref path2]] args
+          [path1, path2] hlen fun i hi => by
+          rcases i with _ | _ | _
+          · rfl
+          · rfl
+          · exfalso; omega
+      simp only [List.length_cons, List.length_nil] at hat
+      rw [show (0 + 1 + 1 + 1 : Nat) = args.refs + 1 from by rw [hok2.2.1]] at hat
+      obtain ⟨steps, he⟩ :=
+        eval_borrow2Lets ctx (body := .call callee sig (args.atoms (args.refs + 1)))
+          (cells := s.cells) (cells' := s'.cells) (v := r.result) (w := r.world)
+          ty1 ty2 p1 p2 path1 path2 st hst hr1 hr2 hdisj fun st' hc hw' => by
+          have hc' : st'.cells = [.ref path2, .ref path1, .agg [.ref path1, .ref path2]] ++ st.cells := by
+            rw [hc, hst]
+          have hpass :=
+            passArgs args wf pass (st' := st') fun _ _ hv =>
+              (State.get_pre hc' (State.root_lt_of_get hv)).trans hv
+          simp only [Core.Exp.eval, hc, hat, hsig, hpass, hw', hr, hfs, hwb st' _ hc',
+            Option.map_some, Core.Outcome.value]
+      exact ⟨steps, by simp only [erase, hb, ite_true, hbor]; exact he⟩
+    · simp at hlen2
+  · have hnb : args.isBorrow2 = false := Bool.eq_false_iff.mpr hb
+    have hbasic := basicOk_of_ok_not_borrow2 args hok hnb
+    obtain ⟨s', hk', frame, hs'fit, hwb⟩ :=
+      writeK_sound ctx.width (s0 := s) args wf hbasic hst hres fits hwfit hw
+    refine ⟨s', hk', frame, hs'fit, ?_⟩
+    have hlen := hres.length
+    have hat :=
+      atoms_eval ctx.width s ((paths.map Val.ref).reverse) args paths hlen fun i h => by
+        rw [List.getElem?_reverse (by simp; omega)]
+        simp only [List.length_map, List.getElem?_map]
+        rw [show paths.length - 1 - (paths.length - 1 - i) = i by omega, List.getElem?_eq_getElem h]
+        rfl
+    simp only [List.length_reverse, List.length_map, hlen] at hat
+    obtain ⟨steps, he⟩ :=
+      eval_borrowLets ctx (body := .call callee sig (args.atoms args.refs)) (cells := s.cells)
+        (cells' := s'.cells) (v := r.result) (w := r.world) args.borrows paths [] st
+        (Resolve.borrows hst 0 (.inl ⟨rfl, hbasic⟩) hres) (by simp [hst]) fun st' hc hw' => by
+        simp only [List.append_nil] at hc ⊢
+        have hc' : st'.cells = (paths.map Val.ref).reverse ++ st.cells := by rw [hc, hst]
+        have hpass :=
+          passArgs args wf pass (st' := st') fun _ _ hv =>
+            (State.get_pre hc' (State.root_lt_of_get hv)).trans hv
+        simp only [Core.Exp.eval, hc, hat, hsig, hpass, hw', hr, hfs, hwb st' _ hc',
+          Option.map_some, Core.Outcome.value]
+    exact ⟨steps, by simpa [erase, hnb] using he⟩
 
 private theorem admitsArgList_of_storeFits (width : Width) :
     ∀ {ps : List Param} (args : Args scope ps) (xs : Store (Param.codes ps)),
@@ -2261,6 +2747,62 @@ private theorem loop_body_step {fits : Bool} {callees : List Callee} {result : C
     obtain ⟨hret, y, rfl, hval, hcast⟩ := retStep_some_eq hk
     exact ⟨_, rfl, hval.trans hx.symm, rfl, fun hf _ => by rw [hcast]; exact hxfit hf⟩
 
+private theorem sound_loop_fits {fits : Bool} {callees : List Callee} {result : Code}
+    (setting : Setting callees) {scope cs : List Code} {d : Code} (head : LoopHead scope)
+    (vars : Vars scope cs) (body : Exp callees result (head.ty.code :: scope) d)
+    (ih1 : SoundAt fits setting body) (hokb : body.ok = true)
+    (hcov : vars.covers (fun i => body.keeps (i + 1)) = true)
+    (hfits : fits = true → CalleesAgreeFits setting.ctx.width setting.ctx.env callees ∧
+      CtxFits setting.ctx ∧ body.fitsOk = true)
+    {s : Store scope} (hstore : fits = true → StoreFits setting.ctx.width s) (w0 : World)
+    {ret? : Option (retCode head.returns result).lean} {p : Carried head.world (Tuple cs)}
+    (hrun : @Loop.run _ _ _ head.ty.counter ⟨head.lo.den s, head.hi.den s⟩ head.limit
+      (Carried.mk w0 (Tuple.ofStore (vars.pick s)))
+      (named head.name fun i q =>
+        vars.unpick (Tuple.toStore q.val) s fun s' =>
+          body.den setting.ctx (i, s') (q.world w0) (Kont.loop vars head.returns head.world)) =
+      some (ret?, p))
+    (hf : fits = true) :
+    StoreFits setting.ctx.width (Tuple.toStore p.val) ∧
+      (∀ v, ret? = some v → ∀ (hret : head.returns = true),
+        ValFits setting.ctx.width result (cast (by simp [retCode, hret]) v)) := by
+  simp only [Loop.run] at hrun
+  split at hrun
+  case isFalse => cases hrun
+  case isTrue =>
+    letI := head.ty.counter
+    have hhi := head.hi.den_fits setting.ctx.width (hstore hf)
+    exact iterate_fits
+      (Inv := fun (q : Carried head.world (Tuple cs)) =>
+        StoreFits setting.ctx.width (Tuple.toStore q.val))
+      (RetFits := fun (v : (retCode head.returns result).lean) =>
+        ∀ (hret : head.returns = true),
+          ValFits setting.ctx.width result (cast (by simp [retCode, hret]) v))
+      (named head.name fun i p =>
+        vars.unpick (Tuple.toStore p.val) s fun s' =>
+          body.den setting.ctx (i, s') (p.world w0) (Kont.loop vars head.returns head.world))
+      (Scalar.toNat (head.hi.den s) - Scalar.toNat (head.lo.den s))
+      (Scalar.toNat (head.lo.den s))
+      (Carried.mk w0 (Tuple.ofStore (vars.pick s)))
+      (fun i q _ hhi_lt hq step hstep => by
+        simp only [named, Vars.unpick_eq] at hstep
+        have hhi_lt' : i < head.ty.nat (head.hi.den s) :=
+          lt_of_lt_of_eq (Nat.lt_of_lt_of_le hhi_lt (by omega))
+            (counter_toNat head.ty (head.hi.den s))
+        have hcnt : ValFits setting.ctx.width head.ty.code (@Counter.ofNat _ head.ty.counter i) :=
+          counter_ofNat_fits setting.ctx.width head.ty hhi i hhi_lt'
+        obtain ⟨out, s2, _, _, _, hpick, hsig⟩ :=
+          loop_body_step setting head vars body ih1 hokb hcov hfits hstore
+            (@Counter.ofNat _ head.ty.counter i) (fun _ => hcnt) q (fun _ => hq)
+            ⟨(vars.restore (Tuple.toStore q.val) s).cells, q.world w0, 0⟩ rfl hstep
+        cases step with
+        | next _ | brk _ => simpa [hsig.2, Carried.val_mk] using hpick hf
+        | ret _ _ =>
+          obtain ⟨_, _, _, hb, hv⟩ := hsig
+          exact ⟨hv hf, by simpa [hb, Carried.val_mk] using hpick hf⟩)
+      (by simpa [Carried.val_mk, Tuple.toStore_ofStore] using vars.pick_fits (hstore hf))
+      hrun
+
 private theorem sound_loop {fits : Bool} {callees : List Callee} {result : Code}
     (setting : Setting callees) {scope cs : List Code} {d : Code} (head : LoopHead scope)
     (vars : Vars scope cs) (body : Exp callees result (head.ty.code :: scope) d)
@@ -2328,45 +2870,8 @@ private theorem sound_loop {fits : Bool} {callees : List Callee} {result : Code}
       fits = true →
         StoreFits setting.ctx.width (Tuple.toStore p.val) ∧
           (∀ v, ret? = some v → ∀ (hret : head.returns = true),
-            ValFits setting.ctx.width result (cast (by simp [retCode, hret]) v)) := by
-    intro hf
-    simp only [Loop.run] at hrun
-    split at hrun
-    case isFalse => cases hrun
-    case isTrue =>
-      letI := head.ty.counter
-      have hhi := head.hi.den_fits setting.ctx.width (hstore hf)
-      exact iterate_fits
-        (Inv := fun (q : Carried head.world (Tuple cs)) =>
-          StoreFits setting.ctx.width (Tuple.toStore q.val))
-        (RetFits := fun (v : (retCode head.returns result).lean) =>
-          ∀ (hret : head.returns = true),
-            ValFits setting.ctx.width result (cast (by simp [retCode, hret]) v))
-        (named head.name fun i p =>
-          vars.unpick (Tuple.toStore p.val) run.store fun s' =>
-            body.den setting.ctx (i, s') (p.world st.world) (Kont.loop vars head.returns head.world))
-        (Scalar.toNat (head.hi.den run.store) - Scalar.toNat (head.lo.den run.store))
-        (Scalar.toNat (head.lo.den run.store))
-        (Carried.mk st.world (Tuple.ofStore (vars.pick run.store)))
-        (fun i q _ hhi_lt hq step hstep => by
-          simp only [named, Vars.unpick_eq] at hstep
-          have hhi_lt' : i < head.ty.nat (head.hi.den run.store) :=
-            lt_of_lt_of_eq (Nat.lt_of_lt_of_le hhi_lt (by omega))
-              (counter_toNat head.ty (head.hi.den run.store))
-          have hcnt : ValFits setting.ctx.width head.ty.code (@Counter.ofNat _ head.ty.counter i) :=
-            counter_ofNat_fits setting.ctx.width head.ty hhi i hhi_lt'
-          obtain ⟨out, s2, _, _, _, hpick, hsig⟩ :=
-            loop_body_step setting head vars body ih1 hokb hcov hfits hstore
-              (@Counter.ofNat _ head.ty.counter i) (fun _ => hcnt) q (fun _ => hq)
-              ⟨(vars.restore (Tuple.toStore q.val) run.store).cells, q.world st.world, 0⟩
-              rfl hstep
-          cases step with
-          | next _ | brk _ => simpa [hsig.2, Carried.val_mk] using hpick hf
-          | ret _ _ =>
-            obtain ⟨_, _, _, hb, hv⟩ := hsig
-            exact ⟨hv hf, by simpa [hb, Carried.val_mk] using hpick hf⟩)
-        (by simpa [Carried.val_mk, Tuple.toStore_ofStore] using vars.pick_fits (hstore hf))
-        hrun
+            ValFits setting.ctx.width result (cast (by simp [retCode, hret]) v)) :=
+    sound_loop_fits setting head vars body ih1 hokb hcov hfits hstore st.world hrun
   have frameAfter :
     ∀ i,
       (body.keeps (i + 1) && !vars.idxs.contains i) = true →
@@ -2496,6 +3001,172 @@ private theorem valFits_span_sub {width : Width} {scope : List Code} {c : Code} 
   simp only [Core.Scalar.nat, Core.Scalar.size] at hhi_fit
   exact Nat.lt_of_le_of_lt (Nat.sub_le _ _) hhi_fit
 
+private theorem sound_sliceOf {fits : Bool} {callees : List Callee} {result : Code}
+    (setting : Setting callees) {scope : List Code} {c : Code} {n : Nat} {path : Core.Path}
+    (exclusive : Bool) (base : Place scope (Code.arr c n))
+    (located : (base.static && base.staticPath == path) = true)
+    (lo hi : Atom scope (Core.Scalar.code .usize)) :
+    SoundAt fits setting (result := result) (.sliceOf exclusive base located lo hi) := by
+  intro _ _ _ run st hst hstore h
+  obtain ⟨_, x, hr, hg, _, hk⟩ :=
+    base.getK_sound setting.ctx.width hst false (fun h => Bool.noConfusion h) h
+  simp only [Op.span] at hk; obtain ⟨hle, hk⟩ := bind_ite_throw hk
+  obtain ⟨hs1, hs2⟩ := and_true_pair located
+  have hs := base.resolve_static setting.ctx.width hs1 (pre := []) (by simpa using hst)
+  simp only [List.length_nil, shiftPlace_zero, beq_iff_eq.mp hs2] at hs; cases hr.symm.trans hs
+  have hlo := hst ▸ lo.evalScalar_erase setting.ctx.width run.store
+  have hhi := hst ▸ hi.evalScalar_erase setting.ctx.width run.store
+  have hlen : (Vector.toList (x : Vector c.lean n)).length = n := Vector.length_toList
+  rw [arr_val] at hg
+  exact
+    sound_val hst
+      ({ start := lo.den run.store, len := hi.den run.store - lo.den run.store : Span })
+      (by
+        simp only [Exp.erase, Core.Exp.eval, hr, hlo, hhi, hg, Core.Scalar.nat, List.length_map,
+          hlen, hle, and_self, ite_true]
+        rfl)
+      hstore (fun hf => valFits_span_sub (hstore hf) (lo.den run.store) hi) hk
+
+private theorem sound_subspan {fits : Bool} {callees : List Callee} {result : Code}
+    (setting : Setting callees) {scope : List Code} {c : Code} {e : Bool} {path : Core.Path}
+    (exclusive : Bool) (sv : Var scope (Code.span e path c))
+    (lo hi : Atom scope (Core.Scalar.code .usize)) :
+    SoundAt fits setting (result := result) (.subspan exclusive sv lo hi) := by
+  intro _ _ _ run st hst hstore h; simp only [Exp.den, Op.subspan] at h
+  obtain ⟨hle, hk⟩ := bind_ite_throw h
+  obtain ⟨hlt, hg⟩ := var_at_cells sv hst; rw [span_val] at hg
+  have hlo := hst ▸ lo.evalScalar_erase setting.ctx.width run.store
+  have hhi := hst ▸ hi.evalScalar_erase setting.ctx.width run.store
+  exact
+    sound_val hst
+      ({ start := (sv.get run.store).start + lo.den run.store,
+         len := hi.den run.store - lo.den run.store : Span })
+      (by
+        simp only [Exp.erase, Core.Exp.eval, resolve_var _ st hlt, hlo, hhi, hg, Core.Scalar.nat,
+          hle]
+        rfl)
+      hstore (fun hf => valFits_span_sub (c := c) (exclusive := exclusive) (path := path)
+        (hstore hf) _ hi) hk
+
+private theorem staticEval_eq {ps : List Param} (args : Args scope ps) :
+    args.staticEval = args.static := by
+  induction args with
+  | nil => rfl
+  | val _ _ ih => exact ih
+  | ref _ p _ ih => simp [Args.staticEval, Args.static, ih]; cases p.static <;> rfl
+  | span _ _ _ _ _ _ ih => exact ih
+
+private theorem exclRefs_le_lent {ps : List Param} (args : Args scope ps) :
+    args.exclRefs ≤ args.lent := by
+  induction args with
+  | nil => simp [Args.exclRefs, Args.lent]
+  | val _ _ ih => exact ih
+  | ref b _ _ ih => cases b <;> simp [Args.exclRefs, Args.lent] <;> omega
+  | span b _ _ _ _ _ ih => cases b <;> simp [Args.exclRefs, Args.lent] <;> omega
+
+private theorem countExcl2_eq {ps : List Param} (args : Args scope ps) (c1 c2 : Bool) :
+    args.countExcl2 c1 c2 =
+      (let n := if c2 then 2 else if c1 then 1 else 0
+       args.lent + n == 2 && args.refs + n == 2 && args.exclRefs + n == 2) := by
+  induction args generalizing c1 c2 with
+  | nil =>
+    cases c1 <;> cases c2 <;> simp [Args.countExcl2, Args.lent, Args.refs, Args.exclRefs]
+  | val _ rest ih => simp [Args.countExcl2, Args.lent, Args.refs, Args.exclRefs, ih]
+  | ref b _ rest ih =>
+    cases b
+    · have hle := Args.exclRefs_le_refs rest
+      cases c1 <;> cases c2 <;> simp [Args.countExcl2, Args.lent, Args.refs, Args.exclRefs] <;> omega
+    · cases c2
+      · cases c1
+        · simpa [Args.countExcl2, Args.lent, Args.refs, Args.exclRefs, Nat.add_assoc] using
+            ih true false
+        · simpa [Args.countExcl2, Args.lent, Args.refs, Args.exclRefs, Nat.add_assoc] using
+            ih true true
+      · have hle := Args.exclRefs_le_refs rest
+        cases c1 <;> simp [Args.countExcl2, Args.lent, Args.refs, Args.exclRefs] <;> omega
+  | span b _ _ _ _ rest ih =>
+    cases b
+    · simpa [Args.countExcl2, Args.lent, Args.refs, Args.exclRefs] using ih c1 c2
+    · have hle := exclRefs_le_lent rest
+      cases c1 <;> cases c2 <;>
+        · simp only [Args.countExcl2, Args.lent, Args.refs, Args.exclRefs]
+          symm
+          refine Bool.eq_false_iff.mpr fun h => ?_
+          simp only [Bool.and_eq_true, beq_iff_eq] at h
+          omega
+
+private theorem withDisjoint_eq {A : Type} {ps : List Param} (args : Args scope ps)
+    (s : Store scope) (k : Option A) :
+    args.withDisjoint s k = if args.disjointOk s then k else none := by
+  simp only [Args.withDisjoint, Args.isBorrow2Eval, Args.disjointOk, Args.isBorrow2]
+  have hcb : ∀ b (x y : Option A), Args.condBool b x y = if b then x else y := by
+    intro b x y; cases b <;> rfl
+  have hand : ∀ a b, Args.andBool a b = (a && b) := by intro a b; cases a <;> rfl
+  have hnot : ∀ a, Args.notBool a = !a := by intro a; cases a <;> rfl
+  rw [hcb, hand, hnot, staticEval_eq, countExcl2_eq]
+  simp only [Bool.false_eq_true, ↓reduceIte, Nat.add_zero]
+  have hthrow : (throw () : Option A) = none := rfl
+  rw [hthrow]
+  simp only [Bool.and_assoc]
+  cases (!args.static && (args.lent == 2 && (args.refs == 2 && args.exclRefs == 2))) <;> rfl
+
+private theorem sound_call {fits : Bool} {callees : List Callee} {result : Code}
+    (setting : Setting callees) {scope : List Code} (g : Callee) (mem : g ∈ callees)
+    (args : Args scope g.params) :
+    SoundAt fits setting (result := result) (.call g mem args) := by
+  intro hok hfits _ run st hst hstore h
+  simp only [Exp.den, withDisjoint_eq] at h
+  split at h
+  case isFalse => cases h
+  case isTrue hdisj =>
+    obtain ⟨xs, hk, hxsfit, after⟩ :=
+      args.eval_erase setting.ctx (.fn g.sym) g.sig rfl g.paramsWf hok hdisj hst fits
+        (fun hf => ⟨(hfits hf).2.2, hstore hf⟩) h
+    obtain ⟨out, hout, hw⟩ := Option.bind_eq_some_iff.mp hk
+    have hm := Fun.apply_agree xs (setting.agree.of_mem mem) hout st.world
+    rw [List.nil_append] at hm
+    have houtfit : fits = true → ValFits setting.ctx.width g.result out.result ∧
+        StoreFits setting.ctx.width out.finals := fun hf =>
+      (Fun.apply_agreeFits xs (hxsfit hf) ((hfits hf).1.of_mem mem) hout st.world).2
+    obtain ⟨s', hk', frame, hs'fit, _, heval⟩ :=
+      after _ out.finals hm rfl (fun hf => (houtfit hf).2) hw
+    exact ⟨_, heval, fun _ => rfl, s', rfl, hs'fit, frame, out.result, rfl,
+      fun hf => (houtfit hf).1, hk'⟩
+
+private theorem sound_callFx {fits : Bool} {callees : List Callee} {result : Code}
+    (setting : Setting callees) {scope : List Code} (g : FxCallee) (args : Args scope g.params) :
+    SoundAt fits setting (result := result) (.callFx g args) := by
+  intro hok hfits _ run st hst hstore h
+  simp only [Exp.den, withDisjoint_eq] at h
+  split at h
+  case isFalse => cases h
+  case isTrue hdisj =>
+    have hargfit : fits = true → args.tyOk = true ∧ StoreFits setting.ctx.width run.store :=
+      fun hf => by
+        have hty := (hfits hf).2.2
+        simp only [Exp.fitsOk, Bool.and_eq_true] at hty
+        exact ⟨hty.2, hstore hf⟩
+    obtain ⟨xs, hk, hxsfit, after⟩ :=
+      args.eval_erase setting.ctx g.callee g.sig g.sigParams g.paramsWf hok hdisj hst fits hargfit h
+    obtain ⟨r, hr, hw⟩ := Option.bind_eq_some_iff.mp hk
+    have hcore := Effect.call_some hr
+    have hrfit : fits = true → ValFits setting.ctx.width g.result r.1.result ∧
+        StoreFits setting.ctx.width r.1.finals := fun hf => by
+      obtain ⟨_, hctx, hty⟩ := hfits hf
+      simp only [Exp.fitsOk, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_eq_eq_not,
+        Bool.not_true] at hty
+      have hres_adm := hctx g.callee g.sig xs.cells st.world _
+        (by simpa [Core.Sig.admitsArgs, g.sigParams] using
+          args.admitsArgList_of_storeFits setting.ctx.width xs g.paramsWf hty.2 (hxsfit hf))
+        hcore
+      simp only [Core.Sig.admitsResult, Bool.and_eq_true, g.sigParams, hty.1.1] at hres_adm
+      exact ⟨(valFits_of_not_byRef hty.1.2).mpr hres_adm.1,
+        args.finals_fits_of_admitsFinalList setting.ctx.width xs r.1.finals g.paramsWf hty.2 hres_adm.2⟩
+    obtain ⟨s', hk', frame, hs'fit, _, heval⟩ :=
+      after _ r.1.finals hcore rfl (fun hf => (hrfit hf).2) hw
+    exact ⟨_, heval, nofun, s', rfl, hs'fit, frame, r.1.result, rfl,
+      fun hf => (hrfit hf).1, hk'⟩
+
 /-- Where the denotation of a typed term gives an answer, run on a store and the world of a Core
 state that holds its cells, the Core meaning of its erasure gives an outcome that reaches the
 answer, and that leaves the world as it was when the term does not call it. The proof is by
@@ -2538,42 +3209,10 @@ private theorem Exp.sound {callees : List Callee} (setting : Setting callees) {s
       sound_val hst x
         (by simp only [Exp.erase, Core.Exp.eval, hr, hg, Option.map_some, Core.Outcome.value])
         hstore hx hk
-  | @sliceOf _ c n path exclusive base located lo hi =>
-    intro fits _ _ _ run st hst hstore h
-    obtain ⟨_, x, hr, hg, _, hk⟩ :=
-      base.getK_sound setting.ctx.width hst false (fun h => Bool.noConfusion h) h
-    simp only [Op.span] at hk; obtain ⟨hle, hk⟩ := bind_ite_throw hk
-    obtain ⟨hs1, hs2⟩ := and_true_pair located
-    have hs := base.resolve_static setting.ctx.width hs1 (pre := []) (by simpa using hst)
-    simp only [List.length_nil, shiftPlace_zero, beq_iff_eq.mp hs2] at hs; cases hr.symm.trans hs
-    have hlo := hst ▸ lo.evalScalar_erase setting.ctx.width run.store
-    have hhi := hst ▸ hi.evalScalar_erase setting.ctx.width run.store
-    have hlen : (Vector.toList (x : Vector c.lean n)).length = n := Vector.length_toList
-    rw [arr_val] at hg
-    exact
-      sound_val hst
-        ({ start := lo.den run.store, len := hi.den run.store - lo.den run.store : Span })
-        (by
-          simp only [Exp.erase, Core.Exp.eval, hr, hlo, hhi, hg, Core.Scalar.nat, List.length_map,
-            hlen, hle, and_self, ite_true];
-          rfl)
-        hstore (fun hf => valFits_span_sub (hstore hf) (lo.den run.store) hi) hk
-  | @subspan _ c' _ path exclusive sv lo hi =>
-    intro fits _ _ _ run st hst hstore h; simp only [Exp.den, Op.subspan] at h;
-    obtain ⟨hle, hk⟩ := bind_ite_throw h
-    obtain ⟨hlt, hg⟩ := var_at_cells sv hst; rw [span_val] at hg
-    have hlo := hst ▸ lo.evalScalar_erase setting.ctx.width run.store
-    have hhi := hst ▸ hi.evalScalar_erase setting.ctx.width run.store
-    exact
-      sound_val hst
-        ({ start := (sv.get run.store).start + lo.den run.store,
-           len := hi.den run.store - lo.den run.store : Span })
-        (by
-          simp only [Exp.erase, Core.Exp.eval, resolve_var _ st hlt, hlo, hhi, hg, Core.Scalar.nat,
-            hle]
-          rfl)
-        hstore (fun hf => valFits_span_sub (c := c') (exclusive := exclusive) (path := path)
-          (hstore hf) _ hi) hk
+  | sliceOf exclusive base located lo hi =>
+    intro fits; exact sound_sliceOf setting exclusive base located lo hi
+  | subspan exclusive sv lo hi =>
+    intro fits; exact sound_subspan setting exclusive sv lo hi
   | lenOf sv =>
     intro fits _ _ _ run st hst hstore h
     obtain ⟨hlt, hg⟩ := var_at_cells sv hst; rw [span_val] at hg
@@ -2600,47 +3239,9 @@ private theorem Exp.sound {callees : List Callee} (setting : Setting callees) {s
             Core.Outcome.value])
         hstore hzfit hk
   | call g mem args =>
-    intro fits hok hfits _ run st hst hstore h
-    obtain ⟨xs, hk, hxsfit, after⟩ :=
-      args.eval_erase setting.ctx (.fn g.sym) g.sig rfl g.paramsWf hok hst fits
-        (fun hf => ⟨(hfits hf).2.2, hstore hf⟩) h
-    obtain ⟨out, hout, hw⟩ := Option.bind_eq_some_iff.mp hk
-    have hm := Fun.apply_agree xs (setting.agree.of_mem mem) hout st.world
-    rw [List.nil_append] at hm
-    have houtfit : fits = true → ValFits setting.ctx.width g.result out.result ∧
-        StoreFits setting.ctx.width out.finals := fun hf =>
-      (Fun.apply_agreeFits xs (hxsfit hf) ((hfits hf).1.of_mem mem) hout st.world).2
-    obtain ⟨s', hk', frame, hs'fit, _, heval⟩ :=
-      after _ out.finals hm rfl (fun hf => (houtfit hf).2) hw
-    exact ⟨_, heval, fun _ => rfl, s', rfl, hs'fit, frame, out.result, rfl,
-      fun hf => (houtfit hf).1, hk'⟩
+    intro fits; exact sound_call setting g mem args
   | callFx g args =>
-    intro fits hok hfits _ run st hst hstore h
-    have hargfit : fits = true → args.tyOk = true ∧ StoreFits setting.ctx.width run.store :=
-      fun hf => by
-        have hty := (hfits hf).2.2
-        simp only [Exp.fitsOk, Bool.and_eq_true] at hty
-        exact ⟨hty.2, hstore hf⟩
-    obtain ⟨xs, hk, hxsfit, after⟩ :=
-      args.eval_erase setting.ctx g.callee g.sig g.sigParams g.paramsWf hok hst fits hargfit h
-    obtain ⟨r, hr, hw⟩ := Option.bind_eq_some_iff.mp hk
-    have hcore := Effect.call_some hr
-    have hrfit : fits = true → ValFits setting.ctx.width g.result r.1.result ∧
-        StoreFits setting.ctx.width r.1.finals := fun hf => by
-      obtain ⟨_, hctx, hty⟩ := hfits hf
-      simp only [Exp.fitsOk, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_eq_eq_not,
-        Bool.not_true] at hty
-      have hres_adm := hctx g.callee g.sig xs.cells st.world _
-        (by simpa [Core.Sig.admitsArgs, g.sigParams] using
-          args.admitsArgList_of_storeFits setting.ctx.width xs g.paramsWf hty.2 (hxsfit hf))
-        hcore
-      simp only [Core.Sig.admitsResult, Bool.and_eq_true, g.sigParams, hty.1.1] at hres_adm
-      exact ⟨(valFits_of_not_byRef hty.1.2).mpr hres_adm.1,
-        args.finals_fits_of_admitsFinalList setting.ctx.width xs r.1.finals g.paramsWf hty.2 hres_adm.2⟩
-    obtain ⟨s', hk', frame, hs'fit, _, heval⟩ :=
-      after _ r.1.finals hcore rfl (fun hf => (hrfit hf).2) hw
-    exact ⟨_, heval, nofun, s', rfl, hs'fit, frame, r.1.result, rfl,
-      fun hf => (hrfit hf).1, hk'⟩
+    intro fits; exact sound_callFx setting g args
   | letIn name bound body ihb ihbody =>
     intro fits; exact sound_letIn setting name bound body (ihb fits) (ihbody fits)
   | assign p rhs ih =>
