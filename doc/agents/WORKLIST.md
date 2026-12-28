@@ -7,6 +7,30 @@ the active roadmap live in `doc/plans/theorem_shopping_list.md`; deferred design
 `doc/plans/simd.md` and `doc/plans/nebula_evaluation.md`; standing rules, optimiser constraints,
 and feature notes live in `doc/decisions.md` and `doc/decisions/`.
 
+## Post-rebuild resume (run first, then remove this section)
+
+The devcontainer was rebuilt into the nested `agents-work.slice` cgroup under `agents.slice`
+(`120 GiB`, `0` swap). Before launching work:
+
+1. **Verify cgroup bounds and toolchain:**
+   - Run `cat /proc/self/cgroup` (expect `/agents.slice/agents-work.slice/docker-*.scope`),
+     `scripts/agent/cg-run --status` (expect `agents.slice (outer)` `120.0G`, `agents-work.slice`
+     `120.0G`, `agents (pool)` `108.0G`), and `scripts/agent/cg-run --selftest` (must pass 4/4).
+   - Verify `git config --get core.hooksPath` is `scripts/githooks`, `which lake lean uv` resolve
+     to `~/.local/bin/{lake,lean,uv}`, and `lake --version` reports Lean `v4.35.0`.
+   - Run `git worktree prune` to clear dangling `/home/dev/.gemini/antigravity/worktrees/...`
+     entries (all branches and commits are preserved).
+2. **Resume the 5 checkpointed in-flight tracks** (all have `WIP checkpoint` commits from
+   `2026-12-28 19:10 UTC`; run 4–5 in parallel on disjoint 10–12 core slices wrapped in
+   `scripts/agent/cg-run --name <track> --mem 32G --cpus <slice> -- ...`):
+   - `Track Hygiene-IoAndSsh`: branch `subagent-Io-and-SSH-Code-Hygiene-Engineer-self-6fa05690` (`80270d7d`)
+   - `Track 1.0-Borrow2Surface`: branch `subagent-1-0-Borrow2-Surface-Syntax-and-Translate-Hygiene-Engineer-self-10f0d6e7` (`179bd64f`)
+   - `Track 1.0-WindowsCHeadline`: branch `subagent-1-0-Windows-CHeadline-Proof-Engineer-self-1d6597b6` (`8ce69dea`)
+   - `Track Lib-MlKemSpec`: branch `subagent-ML-KEM-768-FIPS-203-Spec-Engineer-self-808e7228` (`3acad742`)
+   - `Track NEXT-CT-Lower-V2`: branch `subagent-Flat-CT-Leakage-V2-Abstraction-Engineer-self-3ec621b3` (`717599fb`, compiles cleanly; needs compaction to `<= 3,000` LOC)
+3. **Re-create the 3 standing crons** (`0 * * * *` hourly watchdog using `cg-run --status`,
+   `0 */6 * * *` code-hygiene audit, `0 */12 * * *` modularity audit).
+
 ## State of main
 
 At `55fb7152` (`main`, `gate: green` 28/28, `test-rv32: green`), `compiler` is `139,112` LOC
