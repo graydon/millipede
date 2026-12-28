@@ -222,7 +222,10 @@ private structure RunCtx where
       loaded.imports.find?
           (fun i => BitVec.ofNat 64 i.entry == BitVec.ofNat 64 (placement.codeBase + off)) =
         none
-  noC : env.cEntries = []
+  noC :
+    ∀ sym addr,
+      placement.symbolAddr sym = some addr →
+        env.cEntries.find? (·.addr == (BitVec.ofNat 64 addr).toNat) = none
   syscalls : env.syscalls = SyscallSpec.linux
 
 private abbrev RunCtx.run (c : RunCtx) :=
@@ -549,8 +552,8 @@ private theorem Trace.callThunkSub (tr : Trace ctx rsp0 pc steps s) {sym : Strin
   obtain ⟨addr, haddr⟩ :=
     Sel.call_symbol ctx.placement ctx.instrs ctx.asm ctx.bytes pc sym ctx.assembled ctx.patched hg
   have hstep := call_step ctx.assembled ctx.patched tr.placed hg haddr tr.running tr.ripEq
-  simp only [exec, ctx.noC, List.find?_nil, tr.ripEq, callRel_target, Option.pure_def,
-    push_eq (ctx.pcAddr (pc + 1)) hr hw', bind, Option.bind_some] at hstep
+  simp only [exec, tr.ripEq, callRel_target, ctx.noC sym addr haddr,
+    push_eq (ctx.pcAddr (pc + 1)) hr hw', Option.pure_def, bind, Option.bind_some] at hstep
   let entry := calleeEntry s (rsp0 - BitVec.ofNat 64 off) (ctx.pcAddr (pc + 1)) addr
   have hrspE : entry.regs .rsp = some r := by simp [entry, calleeEntry, setReg, r]
   exact
@@ -772,18 +775,25 @@ private theorem runtimeFns_spec {n : Nat} {sym : String} {instrs : List Instr}
   repeat' (split at hsvc; · (cases hsvc; simp [runtimeFns] at hfn; cases hfn; simp_all))
   cases hsvc
 
-private theorem exit_realises (call : RuntimeCall) (he : call.Entered) (hnum : call.number = 60) :
+private theorem exit_realises (call : RuntimeCall) (cEntries : List CEntry) (he : call.Entered)
+    (hnoC :
+      ∀ sym addr,
+        call.placement.symbolAddr sym = some addr →
+          cEntries.find? (·.addr == (BitVec.ofNat 64 addr).toNat) = none)
+    (hnum : call.number = 60) :
     ∃ steps final outcome event,
-      windowsRun call.env call.loaded steps call.state = some final ∧
-        RuntimeCall.Realised call steps final outcome event := by
+      windowsRun (withC call.env cEntries) call.loaded steps call.state = some final ∧
+        RuntimeCall.Realised
+          ⟨call.number, withC call.env cEntries, call.loaded, call.placement, call.state⟩ steps
+          final outcome event := by
   obtain ⟨_, _, asm, bs, hsvc, hfn, hasm, hp, hbs, hex, hrip, hwr, hro, hno⟩ := he.code
   rcases runtimeFns_spec hsvc hfn with ⟨_, _⟩ | ⟨_, _⟩ | ⟨_, _, rfl⟩ <;> try omega
   obtain ⟨rsp, hr, _, hmin, hmax, hw, _, _⟩ := he.stack
-  obtain ⟨hrun0, hnoC, hsy⟩ := he.machine;
+  obtain ⟨hrun0, _, hsy⟩ := he.machine;
   obtain ⟨rdi, hrdi⟩ := Option.isSome_iff_exists.mp he.args.1;
   obtain ⟨rbp0, hrbp0⟩ := Option.isSome_iff_exists.mp (he.saved .rbp (by simp))
   let ctx : RunCtx :=
-    ⟨call.env, call.loaded, call.placement, call.state, exitInstrs, asm, bs, hasm,
+    ⟨withC call.env cEntries, call.loaded, call.placement, call.state, exitInstrs, asm, bs, hasm,
       asm.layout_of_holds exitInstrs (assemble_holds exitInstrs asm hasm),
       (patchedBytes_eq call.placement hasm).trans hp, hwr, hno, hnoC, hsy⟩
   have h40 : (rsp - 40).toNat = rsp.toNat - 40 := sub_toNat rsp 40 (by omega)
@@ -1469,11 +1479,18 @@ private theorem transfer_epilogue {call : RuntimeCall} {ctx : RunCtx} {m16 s18 :
         simp only [setReg]; rw [hd.otherRegs _ (by decide) (by decide) (by decide)]
         exact h16Regs _ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
 
-private theorem transfer_realises (call : RuntimeCall) (he : call.Entered) (tf : String)
+private theorem transfer_realises (call : RuntimeCall) (cEntries : List CEntry) (he : call.Entered)
+    (hnoC :
+      ∀ sym addr,
+        call.placement.symbolAddr sym = some addr →
+          cEntries.find? (·.addr == (BitVec.ofNat 64 addr).toNat) = none)
+    (tf : String)
     (htf : (call.number = 0 ∧ tf = "ReadFile") ∨ (call.number = 1 ∧ tf = "WriteFile")) :
     ∃ steps final outcome event,
-      windowsRun call.env call.loaded steps call.state = some final ∧
-        RuntimeCall.Realised call steps final outcome event := by
+      windowsRun (withC call.env cEntries) call.loaded steps call.state = some final ∧
+        RuntimeCall.Realised
+          ⟨call.number, withC call.env cEntries, call.loaded, call.placement, call.state⟩ steps
+          final outcome event := by
   have hne60 : call.number ≠ 60 := by rcases htf with ⟨h0, _⟩ | ⟨h1, _⟩ <;> omega
   obtain ⟨_, instrs, asm, bs, hsvc, hfn, hasm, hp, hbs, hex, hrip, hwr, hro, hno⟩ := he.code
   have hinstrs : instrs = transferInstrs tf := by
@@ -1483,7 +1500,7 @@ private theorem transfer_realises (call : RuntimeCall) (he : call.Entered) (tf :
       | exact h
       | omega
   obtain ⟨rsp, hr, ha, hmin, hmax, hw, _, hlRet⟩ := he.stack
-  obtain ⟨hrun0, hnoC, hsy⟩ := he.machine
+  obtain ⟨hrun0, _, hsy⟩ := he.machine
   obtain ⟨⟨fd, hfd, hfdLt⟩, buf, len, hbuf, hlen, hlenLt, hw0, hr1, hdisj⟩ := he.args.2 hne60
   have hap : len.toNat = 0 ∨ buf.toNat + len.toNat ≤ rsp.toNat - 128 ∨ rsp.toNat + 8 ≤ buf.toNat :=
     if hz : len.toNat = 0 then Or.inl hz else Or.inr (hdisj rsp hr (Nat.pos_of_ne_zero hz))
@@ -1492,7 +1509,7 @@ private theorem transfer_realises (call : RuntimeCall) (he : call.Entered) (tf :
   obtain ⟨r120, hr120⟩ := Option.isSome_iff_exists.mp (he.saved .r12 (by simp [calleeSaved]))
   obtain ⟨hlen3, hnodup, hlt64⟩ := he.handles
   let ctx : RunCtx :=
-    ⟨call.env, call.loaded, call.placement, call.state, instrs, asm, bs, hasm,
+    ⟨withC call.env cEntries, call.loaded, call.placement, call.state, instrs, asm, bs, hasm,
       asm.layout_of_holds instrs (assemble_holds _ asm hasm),
       (patchedBytes_eq call.placement hasm).trans hp, hwr, hno, hnoC, hsy⟩
   let h := BitVec.ofNat 64 call.loaded.stdHandles[fd.toNat]
@@ -1517,8 +1534,32 @@ private theorem transfer_realises (call : RuntimeCall) (he : call.Entered) (tf :
     transfer_ioCall hinstrs htf ha hmin hw (fun a h' => he.thunks tf a h') hfd hlenLt hidx hw0 hr1
       hap ha16
   exact
-    transfer_epilogue hinstrs hne60 rfl rfl rfl hr hbuf hlen hmin hmax hw hlRet hrbp0 hrbx0 hr120
+    transfer_epilogue (call :=
+      ⟨call.number, withC call.env cEntries, call.loaded, call.placement, call.state⟩)
+      hinstrs hne60 rfl rfl rfl hr hbuf hlen hmin hmax hw hlRet hrbp0 hrbx0 hr120
       ha16.otherRegs ha16.kept ha16.savedRbp ha16.savedRbx ha16.savedR12 hd18
+
+/-- Every runtime call realises its system call within 30 steps even when `env.cEntries` is
+non-empty, provided no C entry sits at any kernel32 thunk address the runtime stub calls. -/
+public theorem runtimeCall_realises_c (call : RuntimeCall)
+    (entered : RuntimeCall.Entered { call with env := { call.env with cEntries := [] } })
+    (hnoC :
+      ∀ sym addr,
+        call.placement.symbolAddr sym = some addr →
+          call.env.cEntries.find? (·.addr == (BitVec.ofNat 64 addr).toNat) = none) :
+    ∃ steps final outcome event,
+      windowsRun call.env call.loaded steps call.state = some final ∧
+        RuntimeCall.Realised call steps final outcome event := by
+  cases call with
+  | mk number env loaded placement state =>
+    cases env with
+    | mk code cEntries syscalls oracle =>
+      dsimp only at entered hnoC
+      obtain ⟨_, instrs, _, _, hsvc, hfn, _⟩ := entered.code
+      rcases runtimeFns_spec hsvc hfn with ⟨h0, _, _⟩ | ⟨h1, _, _⟩ | ⟨h60, _, _⟩
+      · exact transfer_realises _ cEntries entered hnoC "ReadFile" (Or.inl ⟨h0, rfl⟩)
+      · exact transfer_realises _ cEntries entered hnoC "WriteFile" (Or.inr ⟨h1, rfl⟩)
+      · exact exit_realises _ cEntries entered hnoC h60
 
 /-- Every runtime call realises its system call within 30 steps, keeping `rsp` within the frame
 and preserving memory outside `[rsp₀ - 128, rsp₀)`. -/
@@ -1526,11 +1567,13 @@ public theorem runtimeCall_realises (call : RuntimeCall) (entered : call.Entered
     ∃ steps final outcome event,
       windowsRun call.env call.loaded steps call.state = some final ∧
         RuntimeCall.Realised call steps final outcome event := by
-  obtain ⟨_, instrs, _, _, hsvc, hfn, _⟩ := entered.code
-  rcases runtimeFns_spec hsvc hfn with ⟨h0, _, _⟩ | ⟨h1, _, _⟩ | ⟨h60, _, _⟩
-  · exact transfer_realises call entered "ReadFile" (Or.inl ⟨h0, rfl⟩)
-  · exact transfer_realises call entered "WriteFile" (Or.inr ⟨h1, rfl⟩)
-  · exact exit_realises call entered h60
+  cases call with
+  | mk number env loaded placement state =>
+    cases env
+    have hno : _ := entered.machine.2.1
+    dsimp only at hno
+    subst hno
+    exact runtimeCall_realises_c _ entered (fun _ _ _ => by simp)
 
 /-- Every entry into `__mp_read`, `__mp_write` or `__mp_exit` satisfies `RuntimeCall.Statement`. -/
 public theorem runtimeCall_holds : RuntimeCall.Statement := by
