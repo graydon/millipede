@@ -886,264 +886,175 @@ fits or `err ()` when it does not, or `none` for a type without checked arithmet
 addition or multiplication that exceeds `sizeMax` and would depend on the width of a word. -/
 @[expose] public def checkedK {A : Type} (op : CheckedOp) (s : Core.Scalar) (a b : s.code.lean)
     (k : (checkedResult s).lean → Option A) : Option A :=
-  match op with
-  | .add =>
-    match s, a, b, k with
-    | .u64, a, b, k => k (if a.toNat + b.toNat < 2 ^ 64 then .ok (a + b) else .err ())
-    | .u8, a, b, k => k (if a.toNat + b.toNat < 2 ^ 8 then .ok (a + b) else .err ())
-    | .usize, a, b, k => bind (Op.add (α := usize) a b) fun x => k (.ok x)
-    | _, _, _, _ => none
-  | .sub =>
-    match s, a, b, k with
-    | .u64, a, b, k => k (if b.toNat ≤ a.toNat then .ok (a - b) else .err ())
-    | .u8, a, b, k => k (if b.toNat ≤ a.toNat then .ok (a - b) else .err ())
-    | .usize, a, b, k => k (if b ≤ a then .ok (a - b) else .err ())
-    | _, _, _, _ => none
-  | .mul =>
-    match s, a, b, k with
-    | .u64, a, b, k => k (if a.toNat * b.toNat < 2 ^ 64 then .ok (a * b) else .err ())
-    | .u8, a, b, k => k (if a.toNat * b.toNat < 2 ^ 8 then .ok (a * b) else .err ())
-    | .usize, a, b, k => bind (Op.mul (α := usize) a b) fun x => k (.ok x)
-    | _, _, _, _ => none
+  match op, s, a, b, k with
+  | .add, .u64, a, b, k => k (if a.toNat + b.toNat < 2 ^ 64 then .ok (a + b) else .err ())
+  | .add, .u8, a, b, k => k (if a.toNat + b.toNat < 2 ^ 8 then .ok (a + b) else .err ())
+  | .add, .usize, a, b, k => bind (Op.add (α := usize) a b) fun x => k (.ok x)
+  | .sub, .u64, a, b, k => k (if b.toNat ≤ a.toNat then .ok (a - b) else .err ())
+  | .sub, .u8, a, b, k => k (if b.toNat ≤ a.toNat then .ok (a - b) else .err ())
+  | .sub, .usize, a, b, k => k (if b ≤ a then .ok (a - b) else .err ())
+  | .mul, .u64, a, b, k => k (if a.toNat * b.toNat < 2 ^ 64 then .ok (a * b) else .err ())
+  | .mul, .u8, a, b, k => k (if a.toNat * b.toNat < 2 ^ 8 then .ok (a * b) else .err ())
+  | .mul, .usize, a, b, k => bind (Op.mul (α := usize) a b) fun x => k (.ok x)
+  | _, _, _, _, _ => none
 
 /-- A binary operation on Lean values, passed to `k`: a partial one through `bind`, and `none`
 for an operation a type does not have. -/
 @[expose] public def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     (k : (binResult op s).code.lean → Option A) : Option A :=
-  match op with
-  | .add =>
-    match s, a, b, k with
-    | .u64, a, b, k => bind (Op.add (α := UInt64) a b) k
-    | .u8, a, b, k => bind (Op.add (α := UInt8) a b) k
-    | .bool, _, _, _ => none
-    | .usize, a, b, k => bind (Op.add (α := usize) a b) k
-    | .i64, a, b, k => bind (Op.sadd (α := Int64) a b) k
-    | .i32, a, b, k => bind (Op.sadd (α := Int32) a b) k
-    | .u32, a, b, k => bind (Op.add (α := UInt32) a b) k
-  | .sub =>
-    match s, a, b, k with
-    | .u64, a, b, k => bind (Op.sub (α := UInt64) a b) k
-    | .u8, a, b, k => bind (Op.sub (α := UInt8) a b) k
-    | .bool, _, _, _ => none
-    | .usize, a, b, k => bind (Op.sub (α := usize) a b) k
-    | .i64, a, b, k => bind (Op.ssub (α := Int64) a b) k
-    | .i32, a, b, k => bind (Op.ssub (α := Int32) a b) k
-    | .u32, a, b, k => bind (Op.sub (α := UInt32) a b) k
-  | .mul =>
-    match s, a, b, k with
-    | .u64, a, b, k => bind (Op.mul (α := UInt64) a b) k
-    | .u8, a, b, k => bind (Op.mul (α := UInt8) a b) k
-    | .bool, _, _, _ => none
-    | .usize, a, b, k => bind (Op.mul (α := usize) a b) k
-    | .i64, a, b, k => bind (Op.smul (α := Int64) a b) k
-    | .i32, a, b, k => bind (Op.smul (α := Int32) a b) k
-    | .u32, a, b, k => bind (Op.mul (α := UInt32) a b) k
-  | .div =>
-    match s, a, b, k with
-    | .u64, a, b, k => bind (Op.div (α := UInt64) a b) k
-    | .u8, a, b, k => bind (Op.div (α := UInt8) a b) k
-    | .bool, _, _, _ => none
-    | .usize, a, b, k => bind (Op.div (α := usize) a b) k
-    | .i64, a, b, k => bind (Op.sdiv (α := Int64) a b) k
-    | .i32, a, b, k => bind (Op.sdiv (α := Int32) a b) k
-    | .u32, a, b, k => bind (Op.div (α := UInt32) a b) k
-  | .mod =>
-    match s, a, b, k with
-    | .u64, a, b, k => bind (Op.mod (α := UInt64) a b) k
-    | .u8, a, b, k => bind (Op.mod (α := UInt8) a b) k
-    | .bool, _, _, _ => none
-    | .usize, a, b, k => bind (Op.mod (α := usize) a b) k
-    | .i64, a, b, k => bind (Op.smod (α := Int64) a b) k
-    | .i32, a, b, k => bind (Op.smod (α := Int32) a b) k
-    | .u32, a, b, k => bind (Op.mod (α := UInt32) a b) k
-  | .addW =>
-    match s, a, b, k with
-    | .u64, a, b, k => k ((a : UInt64) + b)
-    | .u8, a, b, k => k ((a : UInt8) + b)
-    | .bool, _, _, _ => none
-    | .usize, _, _, _ => none
-    | .i64, a, b, k => k ((a : Int64) + b)
-    | .i32, a, b, k => k ((a : Int32) + b)
-    | .u32, a, b, k => k ((a : UInt32) + b)
-  | .subW =>
-    match s, a, b, k with
-    | .u64, a, b, k => k ((a : UInt64) - b)
-    | .u8, a, b, k => k ((a : UInt8) - b)
-    | .bool, _, _, _ => none
-    | .usize, _, _, _ => none
-    | .i64, a, b, k => k ((a : Int64) - b)
-    | .i32, a, b, k => k ((a : Int32) - b)
-    | .u32, a, b, k => k ((a : UInt32) - b)
-  | .mulW =>
-    match s, a, b, k with
-    | .u64, a, b, k => k ((a : UInt64) * b)
-    | .u8, a, b, k => k ((a : UInt8) * b)
-    | .bool, _, _, _ => none
-    | .usize, _, _, _ => none
-    | .i64, a, b, k => k ((a : Int64) * b)
-    | .i32, a, b, k => k ((a : Int32) * b)
-    | .u32, a, b, k => k ((a : UInt32) * b)
-  | .mulHi =>
-    match s, a, b, k with
-    | .u64, a, b, k => k (mulHi (a : UInt64) b)
-    | .u8, _, _, _ => none
-    | .bool, _, _, _ => none
-    | .usize, _, _, _ => none
-    | .i64, _, _, _ => none
-    | .i32, _, _, _ => none
-    | .u32, _, _, _ => none
-  | .band =>
-    match s, a, b, k with
-    | .u64, a, b, k => k ((a : UInt64) &&& b)
-    | .u8, a, b, k => k ((a : UInt8) &&& b)
-    | .bool, a, b, k => k ((a : Bool) && b)
-    | .usize, _, _, _ => none
-    | .i64, a, b, k => k ((a : Int64) &&& b)
-    | .i32, a, b, k => k ((a : Int32) &&& b)
-    | .u32, a, b, k => k ((a : UInt32) &&& b)
-  | .bor =>
-    match s, a, b, k with
-    | .u64, a, b, k => k ((a : UInt64) ||| b)
-    | .u8, a, b, k => k ((a : UInt8) ||| b)
-    | .bool, a, b, k => k ((a : Bool) || b)
-    | .usize, _, _, _ => none
-    | .i64, a, b, k => k ((a : Int64) ||| b)
-    | .i32, a, b, k => k ((a : Int32) ||| b)
-    | .u32, a, b, k => k ((a : UInt32) ||| b)
-  | .bxor =>
-    match s, a, b, k with
-    | .u64, a, b, k => k ((a : UInt64) ^^^ b)
-    | .u8, a, b, k => k ((a : UInt8) ^^^ b)
-    | .bool, a, b, k => k ((a : Bool) ^^ b)
-    | .usize, _, _, _ => none
-    | .i64, a, b, k => k ((a : Int64) ^^^ b)
-    | .i32, a, b, k => k ((a : Int32) ^^^ b)
-    | .u32, a, b, k => k ((a : UInt32) ^^^ b)
-  | .shl =>
-    match s, a, b, k with
-    | .u64, a, b, k => bind (Op.shl (α := UInt64) 64 a b) k
-    | .u8, a, b, k => bind (Op.shl (α := UInt8) 8 a b) k
-    | .bool, _, _, _ => none
-    | .usize, _, _, _ => none
-    | .i64, a, b, k => bind (Op.sshl (α := Int64) 64 a b) k
-    | .i32, a, b, k => bind (Op.sshl (α := Int32) 32 a b) k
-    | .u32, a, b, k => bind (Op.shl (α := UInt32) 32 a b) k
-  | .shr =>
-    match s, a, b, k with
-    | .u64, a, b, k => bind (Op.shr (α := UInt64) 64 a b) k
-    | .u8, a, b, k => bind (Op.shr (α := UInt8) 8 a b) k
-    | .bool, _, _, _ => none
-    | .usize, _, _, _ => none
-    | .i64, a, b, k => bind (Op.sshr (α := Int64) 64 a b) k
-    | .i32, a, b, k => bind (Op.sshr (α := Int32) 32 a b) k
-    | .u32, a, b, k => bind (Op.shr (α := UInt32) 32 a b) k
-  | .eq =>
-    match s, a, b, k with
-    | .u64, a, b, k => k ((a : UInt64) == b)
-    | .u8, a, b, k => k ((a : UInt8) == b)
-    | .bool, a, b, k => k ((a : Bool) == b)
-    | .usize, a, b, k => k ((a : usize) == b)
-    | .i64, a, b, k => k ((a : Int64) == b)
-    | .i32, a, b, k => k ((a : Int32) == b)
-    | .u32, a, b, k => k ((a : UInt32) == b)
-  | .ne =>
-    match s, a, b, k with
-    | .u64, a, b, k => k ((a : UInt64) != b)
-    | .u8, a, b, k => k ((a : UInt8) != b)
-    | .bool, a, b, k => k ((a : Bool) != b)
-    | .usize, a, b, k => k ((a : usize) != b)
-    | .i64, a, b, k => k ((a : Int64) != b)
-    | .i32, a, b, k => k ((a : Int32) != b)
-    | .u32, a, b, k => k ((a : UInt32) != b)
-  | .lt =>
-    match s, a, b, k with
-    | .u64, a, b, k => k (decide ((a : UInt64) < b))
-    | .u8, a, b, k => k (decide ((a : UInt8) < b))
-    | .bool, _, _, _ => none
-    | .usize, a, b, k => k (decide ((a : usize) < b))
-    | .i64, a, b, k => k (decide ((a : Int64) < b))
-    | .i32, a, b, k => k (decide ((a : Int32) < b))
-    | .u32, a, b, k => k (decide ((a : UInt32) < b))
-  | .le =>
-    match s, a, b, k with
-    | .u64, a, b, k => k (decide ((a : UInt64) ≤ b))
-    | .u8, a, b, k => k (decide ((a : UInt8) ≤ b))
-    | .bool, _, _, _ => none
-    | .usize, a, b, k => k (decide ((a : usize) ≤ b))
-    | .i64, a, b, k => k (decide ((a : Int64) ≤ b))
-    | .i32, a, b, k => k (decide ((a : Int32) ≤ b))
-    | .u32, a, b, k => k (decide ((a : UInt32) ≤ b))
+  match op, s, a, b, k with
+  | .add, .u64, a, b, k => bind (Op.add (α := UInt64) a b) k
+  | .add, .u8, a, b, k => bind (Op.add (α := UInt8) a b) k
+  | .add, .usize, a, b, k => bind (Op.add (α := usize) a b) k
+  | .add, .i64, a, b, k => bind (Op.sadd (α := Int64) a b) k
+  | .add, .i32, a, b, k => bind (Op.sadd (α := Int32) a b) k
+  | .add, .u32, a, b, k => bind (Op.add (α := UInt32) a b) k
+  | .sub, .u64, a, b, k => bind (Op.sub (α := UInt64) a b) k
+  | .sub, .u8, a, b, k => bind (Op.sub (α := UInt8) a b) k
+  | .sub, .usize, a, b, k => bind (Op.sub (α := usize) a b) k
+  | .sub, .i64, a, b, k => bind (Op.ssub (α := Int64) a b) k
+  | .sub, .i32, a, b, k => bind (Op.ssub (α := Int32) a b) k
+  | .sub, .u32, a, b, k => bind (Op.sub (α := UInt32) a b) k
+  | .mul, .u64, a, b, k => bind (Op.mul (α := UInt64) a b) k
+  | .mul, .u8, a, b, k => bind (Op.mul (α := UInt8) a b) k
+  | .mul, .usize, a, b, k => bind (Op.mul (α := usize) a b) k
+  | .mul, .i64, a, b, k => bind (Op.smul (α := Int64) a b) k
+  | .mul, .i32, a, b, k => bind (Op.smul (α := Int32) a b) k
+  | .mul, .u32, a, b, k => bind (Op.mul (α := UInt32) a b) k
+  | .div, .u64, a, b, k => bind (Op.div (α := UInt64) a b) k
+  | .div, .u8, a, b, k => bind (Op.div (α := UInt8) a b) k
+  | .div, .usize, a, b, k => bind (Op.div (α := usize) a b) k
+  | .div, .i64, a, b, k => bind (Op.sdiv (α := Int64) a b) k
+  | .div, .i32, a, b, k => bind (Op.sdiv (α := Int32) a b) k
+  | .div, .u32, a, b, k => bind (Op.div (α := UInt32) a b) k
+  | .mod, .u64, a, b, k => bind (Op.mod (α := UInt64) a b) k
+  | .mod, .u8, a, b, k => bind (Op.mod (α := UInt8) a b) k
+  | .mod, .usize, a, b, k => bind (Op.mod (α := usize) a b) k
+  | .mod, .i64, a, b, k => bind (Op.smod (α := Int64) a b) k
+  | .mod, .i32, a, b, k => bind (Op.smod (α := Int32) a b) k
+  | .mod, .u32, a, b, k => bind (Op.mod (α := UInt32) a b) k
+  | .addW, .u64, a, b, k => k ((a : UInt64) + b)
+  | .addW, .u8, a, b, k => k ((a : UInt8) + b)
+  | .addW, .i64, a, b, k => k ((a : Int64) + b)
+  | .addW, .i32, a, b, k => k ((a : Int32) + b)
+  | .addW, .u32, a, b, k => k ((a : UInt32) + b)
+  | .subW, .u64, a, b, k => k ((a : UInt64) - b)
+  | .subW, .u8, a, b, k => k ((a : UInt8) - b)
+  | .subW, .i64, a, b, k => k ((a : Int64) - b)
+  | .subW, .i32, a, b, k => k ((a : Int32) - b)
+  | .subW, .u32, a, b, k => k ((a : UInt32) - b)
+  | .mulW, .u64, a, b, k => k ((a : UInt64) * b)
+  | .mulW, .u8, a, b, k => k ((a : UInt8) * b)
+  | .mulW, .i64, a, b, k => k ((a : Int64) * b)
+  | .mulW, .i32, a, b, k => k ((a : Int32) * b)
+  | .mulW, .u32, a, b, k => k ((a : UInt32) * b)
+  | .mulHi, .u64, a, b, k => k (mulHi (a : UInt64) b)
+  | .band, .u64, a, b, k => k ((a : UInt64) &&& b)
+  | .band, .u8, a, b, k => k ((a : UInt8) &&& b)
+  | .band, .bool, a, b, k => k ((a : Bool) && b)
+  | .band, .i64, a, b, k => k ((a : Int64) &&& b)
+  | .band, .i32, a, b, k => k ((a : Int32) &&& b)
+  | .band, .u32, a, b, k => k ((a : UInt32) &&& b)
+  | .bor, .u64, a, b, k => k ((a : UInt64) ||| b)
+  | .bor, .u8, a, b, k => k ((a : UInt8) ||| b)
+  | .bor, .bool, a, b, k => k ((a : Bool) || b)
+  | .bor, .i64, a, b, k => k ((a : Int64) ||| b)
+  | .bor, .i32, a, b, k => k ((a : Int32) ||| b)
+  | .bor, .u32, a, b, k => k ((a : UInt32) ||| b)
+  | .bxor, .u64, a, b, k => k ((a : UInt64) ^^^ b)
+  | .bxor, .u8, a, b, k => k ((a : UInt8) ^^^ b)
+  | .bxor, .bool, a, b, k => k ((a : Bool) ^^ b)
+  | .bxor, .i64, a, b, k => k ((a : Int64) ^^^ b)
+  | .bxor, .i32, a, b, k => k ((a : Int32) ^^^ b)
+  | .bxor, .u32, a, b, k => k ((a : UInt32) ^^^ b)
+  | .shl, .u64, a, b, k => bind (Op.shl (α := UInt64) 64 a b) k
+  | .shl, .u8, a, b, k => bind (Op.shl (α := UInt8) 8 a b) k
+  | .shl, .i64, a, b, k => bind (Op.sshl (α := Int64) 64 a b) k
+  | .shl, .i32, a, b, k => bind (Op.sshl (α := Int32) 32 a b) k
+  | .shl, .u32, a, b, k => bind (Op.shl (α := UInt32) 32 a b) k
+  | .shr, .u64, a, b, k => bind (Op.shr (α := UInt64) 64 a b) k
+  | .shr, .u8, a, b, k => bind (Op.shr (α := UInt8) 8 a b) k
+  | .shr, .i64, a, b, k => bind (Op.sshr (α := Int64) 64 a b) k
+  | .shr, .i32, a, b, k => bind (Op.sshr (α := Int32) 32 a b) k
+  | .shr, .u32, a, b, k => bind (Op.shr (α := UInt32) 32 a b) k
+  | .eq, .u64, a, b, k => k ((a : UInt64) == b)
+  | .eq, .u8, a, b, k => k ((a : UInt8) == b)
+  | .eq, .bool, a, b, k => k ((a : Bool) == b)
+  | .eq, .usize, a, b, k => k ((a : usize) == b)
+  | .eq, .i64, a, b, k => k ((a : Int64) == b)
+  | .eq, .i32, a, b, k => k ((a : Int32) == b)
+  | .eq, .u32, a, b, k => k ((a : UInt32) == b)
+  | .ne, .u64, a, b, k => k ((a : UInt64) != b)
+  | .ne, .u8, a, b, k => k ((a : UInt8) != b)
+  | .ne, .bool, a, b, k => k ((a : Bool) != b)
+  | .ne, .usize, a, b, k => k ((a : usize) != b)
+  | .ne, .i64, a, b, k => k ((a : Int64) != b)
+  | .ne, .i32, a, b, k => k ((a : Int32) != b)
+  | .ne, .u32, a, b, k => k ((a : UInt32) != b)
+  | .lt, .u64, a, b, k => k (decide ((a : UInt64) < b))
+  | .lt, .u8, a, b, k => k (decide ((a : UInt8) < b))
+  | .lt, .usize, a, b, k => k (decide ((a : usize) < b))
+  | .lt, .i64, a, b, k => k (decide ((a : Int64) < b))
+  | .lt, .i32, a, b, k => k (decide ((a : Int32) < b))
+  | .lt, .u32, a, b, k => k (decide ((a : UInt32) < b))
+  | .le, .u64, a, b, k => k (decide ((a : UInt64) ≤ b))
+  | .le, .u8, a, b, k => k (decide ((a : UInt8) ≤ b))
+  | .le, .usize, a, b, k => k (decide ((a : usize) ≤ b))
+  | .le, .i64, a, b, k => k (decide ((a : Int64) ≤ b))
+  | .le, .i32, a, b, k => k (decide ((a : Int32) ≤ b))
+  | .le, .u32, a, b, k => k (decide ((a : UInt32) ≤ b))
+  | _, _, _, _, _ => none
 
 /-- A unary operation on a Lean value, passed to `k`: a partial one through `bind`, and `none` for
 an operation a type does not have. -/
 @[expose] public def unK {A : Type} (op : UnOp) (s : Core.Scalar) (a : s.code.lean)
     (k : (unResult op s).code.lean → Option A) : Option A :=
-  match op with
-  | .not =>
-    match s, a, k with
-    | .u64, a, k => k (~~~(a : UInt64))
-    | .u8, a, k => k (~~~(a : UInt8))
-    | .bool, a, k => k (!(a : Bool))
-    | .usize, _, _ => none
-    | .i64, a, k => k (~~~(a : Int64))
-    | .i32, a, k => k (~~~(a : Int32))
-    | .u32, a, k => k (~~~(a : UInt32))
-  | .toU64 =>
-    match s, a, k with
-    | .u64, a, k => k (a : UInt64)
-    | .u8, a, k => k (UInt8.toUInt64 a)
-    | .usize, a, k => bind (Op.usizeToWord a) k
-    | .bool, _, _ | .i64, _, _ | .u32, _, _ | .i32, _, _ => none
-  | .toU8 =>
-    match s, a, k with
-    | .u64, a, k => bind (Op.wordToU8 a) k
-    | .usize, a, k => bind (Op.usizeToU8 a) k
-    | .u8, _, _ | .bool, _, _ | .i64, _, _ | .u32, _, _ | .i32, _, _ => none
-  | .toU8W =>
-    match s, a, k with
-    | .u64, a, k => k (UInt64.toUInt8 a)
-    | .u8, _, _ | .bool, _, _ | .usize, _, _ | .i64, _, _ | .u32, _, _ | .i32, _, _ => none
-  | .toUsize =>
-    match s, a, k with
-    | .u64, a, k => bind (Op.wordToUsize a) k
-    | .u8, a, k => k (UInt8.toNat a)
-    | .bool, _, _ | .usize, _, _ | .i64, _, _ | .u32, _, _ | .i32, _, _ => none
-  | .conv t =>
-    match s, t, a, k with
-    | .u64, .i64, a, k => bind (Op.wordToI64 a) k
-    | .i64, .u64, a, k => bind (Op.i64ToWord a) k
-    | .i64, .usize, a, k => bind (Op.i64ToUsize a) k
-    | .usize, .i64, a, k => bind (Op.usizeToI64 a) k
-    | .u32, .u64, a, k => k (UInt32.toUInt64 a)
-    | .u64, .u32, a, k => bind (Op.wordToU32 a) k
-    | .i32, .i64, a, k => k (Int32.toInt64 a)
-    | .i64, .i32, a, k => bind (Op.i64ToI32 a) k
-    | .u8, .u32, a, k => k (UInt8.toUInt32 a)
-    | .usize, .u32, a, k => bind (Op.usizeToU32 a) k
-    | .i64, .u32, a, k => bind (Op.i64ToU32 a) k
-    | .i32, .u32, a, k => bind (Op.i32ToU32 a) k
-    | .u8, .i32, a, k => k (UInt8.toUInt32 a).toInt32
-    | .u32, .i32, a, k => bind (Op.u32ToI32 a) k
-    | .u64, .i32, a, k => bind (Op.wordToI32 a) k
-    | .usize, .i32, a, k => bind (Op.usizeToI32 a) k
-    | .u8, .i64, a, k => k (UInt8.toUInt64 a).toInt64
-    | .u32, .i64, a, k => k (UInt32.toUInt64 a).toInt64
-    | .i32, .u64, a, k => bind (Op.i32ToWord a) k
-    | .u32, .usize, a, k => k (UInt32.toNat a)
-    | .i32, .usize, a, k => bind (Op.i32ToUsize a) k
-    | .u32, .u8, a, k => bind (Op.u32ToU8 a) k
-    | .i32, .u8, a, k => bind (Op.i32ToU8 a) k
-    | .i64, .u8, a, k => bind (Op.i64ToU8 a) k
-    | _, _, _, _ => none
-  | .convW t =>
-    match s, t, a, k with
-    | .u64, .i64, a, k => k (UInt64.toInt64 a)
-    | .i64, .u64, a, k => k (Int64.toUInt64 a)
-    | .u64, .u32, a, k => k (UInt64.toUInt32 a)
-    | .i64, .i32, a, k => k (Int64.toInt32 a)
-    | .u32, .i32, a, k => k (UInt32.toInt32 a)
-    | .i32, .u32, a, k => k (Int32.toUInt32 a)
-    | _, _, _, _ => none
+  match op, s, a, k with
+  | .not, .u64, a, k => k (~~~(a : UInt64))
+  | .not, .u8, a, k => k (~~~(a : UInt8))
+  | .not, .bool, a, k => k (!(a : Bool))
+  | .not, .i64, a, k => k (~~~(a : Int64))
+  | .not, .i32, a, k => k (~~~(a : Int32))
+  | .not, .u32, a, k => k (~~~(a : UInt32))
+  | .toU64, .u64, a, k => k (a : UInt64)
+  | .toU64, .u8, a, k => k (UInt8.toUInt64 a)
+  | .toU64, .usize, a, k => bind (Op.usizeToWord a) k
+  | .toU8, .u64, a, k => bind (Op.wordToU8 a) k
+  | .toU8, .usize, a, k => bind (Op.usizeToU8 a) k
+  | .toU8W, .u64, a, k => k (UInt64.toUInt8 a)
+  | .toUsize, .u64, a, k => bind (Op.wordToUsize a) k
+  | .toUsize, .u8, a, k => k (UInt8.toNat a)
+  | .conv .i64, .u64, a, k => bind (Op.wordToI64 a) k
+  | .conv .u64, .i64, a, k => bind (Op.i64ToWord a) k
+  | .conv .usize, .i64, a, k => bind (Op.i64ToUsize a) k
+  | .conv .i64, .usize, a, k => bind (Op.usizeToI64 a) k
+  | .conv .u64, .u32, a, k => k (UInt32.toUInt64 a)
+  | .conv .u32, .u64, a, k => bind (Op.wordToU32 a) k
+  | .conv .i64, .i32, a, k => k (Int32.toInt64 a)
+  | .conv .i32, .i64, a, k => bind (Op.i64ToI32 a) k
+  | .conv .u32, .u8, a, k => k (UInt8.toUInt32 a)
+  | .conv .u32, .usize, a, k => bind (Op.usizeToU32 a) k
+  | .conv .u32, .i64, a, k => bind (Op.i64ToU32 a) k
+  | .conv .u32, .i32, a, k => bind (Op.i32ToU32 a) k
+  | .conv .i32, .u8, a, k => k (UInt8.toUInt32 a).toInt32
+  | .conv .i32, .u32, a, k => bind (Op.u32ToI32 a) k
+  | .conv .i32, .u64, a, k => bind (Op.wordToI32 a) k
+  | .conv .i32, .usize, a, k => bind (Op.usizeToI32 a) k
+  | .conv .i64, .u8, a, k => k (UInt8.toUInt64 a).toInt64
+  | .conv .i64, .u32, a, k => k (UInt32.toUInt64 a).toInt64
+  | .conv .u64, .i32, a, k => bind (Op.i32ToWord a) k
+  | .conv .usize, .i32, a, k => bind (Op.i32ToUsize a) k
+  | .conv .usize, .u32, a, k => k (UInt32.toNat a)
+  | .conv .u8, .u32, a, k => bind (Op.u32ToU8 a) k
+  | .conv .u8, .i32, a, k => bind (Op.i32ToU8 a) k
+  | .conv .u8, .i64, a, k => bind (Op.i64ToU8 a) k
+  | .convW .i64, .u64, a, k => k (UInt64.toInt64 a)
+  | .convW .u64, .i64, a, k => k (Int64.toUInt64 a)
+  | .convW .u32, .u64, a, k => k (UInt64.toUInt32 a)
+  | .convW .i32, .i64, a, k => k (Int64.toInt32 a)
+  | .convW .i32, .u32, a, k => k (UInt32.toInt32 a)
+  | .convW .u32, .i32, a, k => k (Int32.toUInt32 a)
+  | _, _, _, _ => none
 
 /-- The variables an `if` or a loop assigns, each with the name the program gives it, which a join
 gives back and a loop carries from one iteration to the next. -/
