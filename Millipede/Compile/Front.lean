@@ -23,3 +23,4 @@ public import Millipede.Compile.LabelSoundLock
 public import Millipede.Compile.LabelSoundFn
 public import Millipede.Compile.CtSound
 public import Millipede.Compile.TypeSoundVisits
+public import Millipede.Compile.LowerCt
