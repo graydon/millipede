@@ -108,12 +108,9 @@ public theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targe
         apart := (hinv.cells v hvmem).1, pointsAt := (hinv.cells v hvmem).2,
         shape := hinv.shapes lvl ty v h.varTy hcell, scope := h.rooted, covered := fun x hx => ?_,
         pairs := fun x hx ⟨h', y⟩ hb => ?_ }
-  · have hcov := hinv.covered _ (mem_heldAt hlvl hcell hx)
-    simp only [Ghost.covered, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, beq_iff_eq,
-      hexv] at hcov ⊢
-    exact
-      hcov.imp_right fun ⟨l, hl, ⟨⟨⟨hh, hroot⟩, hsteps⟩, hex⟩⟩ =>
-        ⟨_, hown l hl hh, ⟨⟨⟨rfl, hroot⟩, hsteps⟩, hex⟩⟩
+  · rw [Ghost.covered_iff, hexv]
+    exact (Ghost.covered_iff.mp (hinv.covered _ (mem_heldAt hlvl hcell hx))).imp_right
+      fun ⟨l, hl, hh, hroot, hsteps, hex⟩ => ⟨_, hown l hl hh, rfl, hroot, hsteps, hex⟩
   · have hlt' : h' < g.ctx.vars.length := mem_heldAt_lt hb
     have hexy := Ghost.exclusiveAt_pushed g ⟨ty, .local, targets, v⟩ hlt' y
     by_cases hm : h' ∈ g.liveAfter; rotate_left
@@ -126,23 +123,17 @@ public theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targe
           Bool.eq_false_iff.mpr fun hs => by simp [slotExclusive_holds _ _ hs] at hexc
         simp only [Ghost.pairOk, hexv, hexy]; simp [Ghost.exclusiveAt, h.varTy, hx']
       · have hslot : afterSlot x.sel [] = some [] := by cases x.sel <;> rfl
-        simp only [Ghost.pairOk, Ghost.linked, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true,
-          beq_iff_eq]
-        exact
-          .inl
-            (.inr
-              ⟨⟨g.ctx.vars.length, ⟨h', [], true⟩⟩, by simp [Ghost.pushed, h.own hexc], by
-                simp [reachesVia, hslot, List.isPrefixOf_iff_prefix]⟩)
+        simp only [Ghost.pairOk, Bool.or_eq_true, Ghost.linked_iff]
+        exact .inl (.inr ⟨⟨g.ctx.vars.length, ⟨h', [], true⟩⟩, by simp [Ghost.pushed, h.own hexc],
+          by simp [reachesVia, hslot, List.isPrefixOf_iff_prefix]⟩)
     · have hold := hinv.pairs _ (mem_heldAt hlvl hcell hx) _ hb
-      simp only [Ghost.pairOk, Ghost.linked, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true,
-        beq_iff_eq, hexv, hexy] at hold ⊢
-      rcases hold with (h0 | ⟨l, hl, ⟨⟨⟨hh, hroot⟩, hreach⟩, hex1⟩, hex2⟩) |
-        ⟨l, hl, ⟨⟨⟨hh, hroot⟩, -⟩, -⟩, hex2⟩
-      · exact
-          .inl (.inl (by simpa [hm, show g.ctx.vars.length ≠ h' by omega, Ne.symm hsame] using h0))
-      · exact .inl (.inr ⟨_, hown l hl hh, ⟨⟨⟨rfl, hroot⟩, hreach⟩, hex1⟩, hex2⟩)
+      simp only [Ghost.pairOk, Ghost.linked_iff, Bool.or_eq_true, hexv, hexy] at hold ⊢
+      rcases hold with (h0 | ⟨l, hl, hh, hroot, hreach, hex1, hex2⟩) |
+        ⟨l, hl, hh, hroot, -, -, hex2⟩
+      · exact .inl (.inl (by simpa [hm, show g.ctx.vars.length ≠ h' by omega, Ne.symm hsame] using h0))
+      · exact .inl (.inr ⟨_, hown l hl hh, rfl, hroot, hreach, hex1, hex2⟩)
       · have := h.access l hl (hh ▸ hm) (hh ▸ hsame) hroot; simp only [Bool.or_eq_false_iff] at this
-        simp [Ghost.exclusiveAt, h.varTy, this.1] at hex2;
+        simp [Ghost.exclusiveAt, h.varTy, this.1] at hex2
         simp [slotExclusive_holds _ _ hex2] at this
 
 /-! ## Atoms -/

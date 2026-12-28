@@ -274,16 +274,14 @@ public theorem overlap_via {x : Held} {L S : List Step} {y p : Path} (hy : reach
     | deref _ hexact => simpa [overlap_cons, stepMeet] using overlap_exact hm hexact hcd
     | index hrun' => simp [hrun] at hrun'
   · rename_i a _ _ _ _ _ heq hrun hsel; refine overlap_afterSlot heq hS ?_
-    simp only [Bool.and_eq_true] at hm;
+    simp only [Bool.and_eq_true] at hm
     cases hte with
     | copy => exact overlap_nil_right _
     | deref hrun' => simp [hrun] at hrun'
-    | @index b _ _ _ _ _ hrun' _ hdrop hmay
-      hexact =>
+    | @index b _ _ _ _ _ hrun' _ hdrop hmay hexact =>
       simp only [hrun, Option.some.injEq, Prod.mk.injEq] at hrun'; obtain ⟨rfl, rfl⟩ := hrun'
       rw [hsel, hdrop] at hcd; obtain ⟨rfl, hcd'⟩ := hcd.cons
       rw [overlap_cons, overlap_exact hm.2 hexact hcd', Bool.and_true]
-      rcases a with _ | ⟨_, _⟩ | _ <;> rcases b with _ | ⟨_, _⟩ | _ <;>
-        simp_all [indexMay, stepMeet]
+      rcases a with _ | ⟨_, _⟩ | _ <;> rcases b with _ | ⟨_, _⟩ | _ <;> simp_all [indexMay, stepMeet]
 
 end Millipede.Borrow.NoAlias

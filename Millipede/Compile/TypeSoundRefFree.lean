@@ -75,8 +75,7 @@ private theorem letIn_retFrom {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound 
     · obtain ⟨⟨_, _⟩, evalBody, same⟩ := returned
       simp only [Outcome.pop, Outcome.mk.injEq] at same; obtain ⟨rfl, -⟩ := same
       apply okBody.part evalBody
-      · intro _ m; simp only [cvisits, evalB];
-        exact List.mem_cons_of_mem _ (List.mem_append_right _ m)
+      · intro _ m; simp only [cvisits, evalB]; exact List.mem_cons_of_mem _ (List.mem_append_right _ m)
       · rfl
     · obtain ⟨rfl, rfl⟩ := returned
       apply okBound.part evalB
@@ -156,10 +155,8 @@ private theorem switch_retFrom {ctx : Ctx} {scrut : Atom} {cases : List Nat} {ar
     | none => simp [found] at returned
     | some arm =>
       simp only [found, Option.bind_some] at returned
-      apply (okArms.at found).part returned
-      · intro _ m; simp only [cvisits, gotN, first, Borrow.NoAlias.cvisitArm_eq, found]
-        exact List.mem_cons_of_mem _ m
-      · rfl
+      exact (okArms.at found).part returned _
+        (fun _ m => by simp [cvisits, gotN, first, Borrow.NoAlias.cvisitArm_eq, found, m]) rfl
   · rename_i none
     exact okDflt.part returned _ (fun _ m => by simp [cvisits, gotN, none, m]) rfl
 
@@ -274,15 +271,8 @@ private theorem finalValues_refFree {st : State} :
     · simp only [byRef, Bool.false_eq_true, ↓reduceIte] at read
       exact finalValues_refFree (fun k lt => free k (by simpa [byRef] using lt)) read
     · have rest : ∀ fs, finalValues st tys (next + 1) = some fs → ∀ v ∈ fs, refFree v = true :=
-        fun fs read' =>
-        finalValues_refFree
-          (fun k lt => by
-            have :=
-              free (k + 1)
-                (by
-                  simp [byRef]; omega)
-            rwa [show next + (k + 1) = next + 1 + k by omega] at this)
-          read'
+        fun fs read' => finalValues_refFree (fun k lt => by
+          simpa [Nat.add_assoc, Nat.add_comm 1] using free (k + 1) (by simp [byRef]; omega)) read'
       simp only [byRef, ↓reduceIte] at read
       split at read
       · split at read <;> cases read
@@ -308,39 +298,26 @@ public theorem fn_refFree {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) :
   have prem : Borrow.NoAlias.Premises ctx (callSites f.body) f passed :=
     ⟨premises.checked, premises.borrowed, free, premises.calleesRefFree⟩
   let g := Ghost.entry ctx.width (callSites f.body) f entry.targets.length
-  have keeps :=
-    Borrow.NoAlias.keeps_all ctx f.body g _ prem.calleesRefFree
-      (Borrow.NoAlias.entry_good ctx _ f passed world prem entryIs)
+  have keeps := Borrow.NoAlias.keeps_all ctx f.body g _ prem.calleesRefFree
+    (Borrow.NoAlias.entry_good ctx _ f passed world prem entryIs)
   have sameCtx : g.ctx = entryCheck f ctx.width := by simp [g, Ghost.entry, entryCheck]
-  -- the target cells hold no reference at the end, nor what the body finishes with
   obtain ⟨targetsFree, resultFree⟩ :
     (∀ lvl < entry.targets.length, (out.state.cellAt lvl).all refFree = true) ∧
-      refFree result = true :=
-    by
+      refFree result = true := by
     have post := keeps.2 out evalBody
     rcases out with ⟨signal, st⟩
     cases signal <;> simp only [Signal.result, reduceCtorEq, Option.some.injEq] at resultIs
     case normal v =>
       subst resultIs
       obtain ⟨ty, targets, typedB, -, inv⟩ := Borrow.NoAlias.post_normal.mp post
-      rw [sameCtx, typed] at typedB
-      cases typedB; cases tyIs ty rfl
+      rw [sameCtx, typed] at typedB; cases typedB; cases tyIs ty rfl
       have len := inv.len
-      simp [Ghost.value, Ghost.pushed, Ghost.pushVar, State.push, Check.Ctx.push, g,
-        Ghost.entry] at len
-      refine
-        ⟨fun lvl lt => ?_,
-          Borrow.NoAlias.refFree_of_shapeOk noRef
-            (inv.shapes _ _ v (Ghost.varTy_pushed_top g _) ?_)⟩
+      simp [Ghost.value, Ghost.pushed, Ghost.pushVar, State.push, Check.Ctx.push, g, Ghost.entry] at len
+      refine ⟨fun lvl lt => ?_,
+        Borrow.NoAlias.refFree_of_shapeOk noRef (inv.shapes _ _ v (Ghost.varTy_pushed_top g _) ?_)⟩
       · have := inv.targets lvl lt
-        rwa [Borrow.NoAlias.cellAt_push,
-          ite_eq_right
-            (by
-              intro; omega)] at
-          this
-      · simp [Borrow.NoAlias.cellAt_push, Ghost.value, Ghost.pushed, Ghost.pushVar, Check.Ctx.push,
-          g, Ghost.entry]
-        omega
+        rwa [Borrow.NoAlias.cellAt_push, ite_eq_right (by intro; omega)] at this
+      · simp [Borrow.NoAlias.cellAt_push, Ghost.value, Ghost.pushed, Ghost.pushVar, Check.Ctx.push, g, Ghost.entry]; omega
     case ret v =>
       subst resultIs
       have inv := Ghost.inv_iff.mp (by rwa [Borrow.NoAlias.post_exit (by simp)] at post)
@@ -350,15 +327,9 @@ public theorem fn_refFree {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) :
       simp only at isRet value sameResult; subst isRet
       have good := Borrow.NoAlias.good_iff.mp (keeps.1 _ member)
       obtain ⟨_, typedRet⟩ := good.typed
-      have atomTy := Lower.Sim.typed_ret typedRet
-      rw [sameResult] at atomTy
-      exact
-        Borrow.NoAlias.refFree_of_shapeOk noRef (Borrow.NoAlias.shapeOk_atom good.inv atomTy value)
+      have atomTy := Lower.Sim.typed_ret typedRet; rw [sameResult] at atomTy
+      exact Borrow.NoAlias.refFree_of_shapeOk noRef (Borrow.NoAlias.shapeOk_atom good.inv atomTy value)
   refine ⟨resultFree, finalValues_refFree (fun k lt => ?_) finalsIs⟩
-  rw [Nat.zero_add];
-  exact
-    targetsFree k
-      (by
-        rw [entryCells_targets entryIs]; exact lt)
+  rw [Nat.zero_add]; exact targetsFree k (by rw [entryCells_targets entryIs]; exact lt)
 
 end Millipede.TypeSound

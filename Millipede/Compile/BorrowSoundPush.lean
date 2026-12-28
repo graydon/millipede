@@ -210,38 +210,28 @@ public theorem Ghost.Inv.push {g : Ghost} {live : List Nat} {st : State} {p : Pu
     Ghost.heldAt_push p.ty p.binder hlen
   have hcell : ∀ lvl < st.cells.length, (st.push p.v).cellAt lvl = st.cellAt lvl := fun _ hl => by
     simp [cellAt_push, Nat.ne_of_lt hl]
-  refine
-    ⟨by
-      simp [State.push, Ghost.pushed, Ghost.pushVar, Check.Ctx.push, hlen]; omega, ?_,
-      fun lvl (hl : lvl < g.base) => hcell lvl (by omega) ▸ hold.targets lvl hl, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨by simp [State.push, Ghost.pushed, Ghost.pushVar, Check.Ctx.push, hlen]; omega, ?_,
+    fun lvl (hl : lvl < g.base) => hcell lvl (by omega) ▸ hold.targets lvl hl, ?_, ?_, ?_, ?_, ?_⟩
   · have hd := hold.down; simp only [pointsDown, List.all_eq_true, List.mem_range] at hd ⊢
     intro lvl hl; by_cases heq : lvl = st.cells.length
     · simpa [cellAt_push, heq] using h.down
-    · simpa [cellAt_push, heq] using
-        hd lvl
-          (by
-            simp [State.push] at hl; omega)
+    · simpa [cellAt_push, heq] using hd lvl (by simp [State.push] at hl; omega)
   · intro w hw; rcases List.mem_cons.mp hw with rfl | hw
     · exact ⟨h.apart, fun x hx => hcell _ (held_root_lt _ h.down x hx) ▸ h.pointsAt x hx⟩
-    · exact
-        ⟨(hold.cells _ hw).1, fun x hx =>
-          hcell _ (root_lt_of_down hold.down hw hx) ▸ (hold.cells _ hw).2 x hx⟩
+    · exact ⟨(hold.cells _ hw).1, fun x hx =>
+        hcell _ (root_lt_of_down hold.down hw hx) ▸ (hold.cells _ hw).2 x hx⟩
   · intro hv t w ht hw; by_cases hlt : hv < g.ctx.vars.length
-    · exact
-        hold.shapes hv t w ((Ghost.varTy_pushVar g p.ty p.binder hlt).symm.trans ht)
-          ((hcell _ (by omega)).symm.trans hw)
+    · exact hold.shapes hv t w ((Ghost.varTy_pushVar g p.ty p.binder hlt).symm.trans ht)
+        ((hcell _ (by omega)).symm.trans hw)
     · have hlt' := Ghost.varTy_lt ht
       obtain rfl : hv = g.ctx.vars.length := by
         simp [Ghost.pushed, Ghost.pushVar, Check.Ctx.push] at hlt'; omega
       rw [Ghost.varTy_pushed_top, Option.some.injEq] at ht
       simp [cellAt_push, hlen, Ghost.pushed, Ghost.pushVar] at hw; subst ht hw; exact h.shape
   · intro l hl
-    exact
-      (List.mem_append.mp hl).elim
-        (fun hm =>
-          let ⟨_, ht, e⟩ := List.mem_map.mp hm;
-          e ▸ ⟨Nat.lt_succ_self _, h.scope _ ht⟩)
-        fun hl => ⟨Nat.lt_succ_of_lt (hold.scope l hl).1, (hold.scope l hl).2⟩
+    exact (List.mem_append.mp hl).elim
+      (fun hm => let ⟨_, ht, e⟩ := List.mem_map.mp hm; e ▸ ⟨Nat.lt_succ_self _, h.scope _ ht⟩)
+      fun hl => ⟨Nat.lt_succ_of_lt (hold.scope l hl).1, (hold.scope l hl).2⟩
   · intro a ha; rcases List.mem_append.mp (hheld ▸ ha) with ha | hxm
     · have hc := hold.covered a ha
       simp only [Ghost.covered, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true,
@@ -267,12 +257,11 @@ public theorem Ghost.Inv.pushRefFree {g : Ghost} {live : List Nat} {st : State} 
     (hlive : ∀ x ∈ live', x < g.ctx.vars.length → x ∈ live) :
     (g.pushVar ty binder).Inv live' (st.push v) := by
   have hh := held_of_refFree v hv
-  exact
-    Ghost.Inv.congr
-      (Ghost.Inv.push (p := ⟨ty, binder, [], v⟩) (live' := live')
-        ⟨h, hlive, pointsBelow_mono (Nat.zero_le _) v hv, by simp [hh, heldApart], by simp [hh],
-          shapeOk_of_refFree hty hv, by simp, by simp [hh], by simp [hh]⟩)
-      rfl (by simp [Ghost.pushed, Ghost.pushVar]) rfl
+  exact Ghost.Inv.congr
+    (Ghost.Inv.push (p := ⟨ty, binder, [], v⟩) (live' := live')
+      ⟨h, hlive, pointsBelow_mono (Nat.zero_le _) v hv, by simp [hh, heldApart], by simp [hh],
+        shapeOk_of_refFree hty hv, by simp, by simp [hh], by simp [hh]⟩)
+    rfl (by simp [Ghost.pushed, Ghost.pushVar]) rfl
 
 /-! ## Operations on scalars -/
 

@@ -116,19 +116,8 @@ private theorem MadeAbove.snoc {g : Ghost} {st : State} {n : NewRef} (h : MadeAb
         cases hte with
         | copy => exact absurd rfl (afterSlot_long ht hnc).1
         | deref hrun h => exact .deref hrun (hdrop ▸ h.snoc hs)
-        | index hrun hlt hd hmay h =>
-          exact
-            .index hrun hlt
-              (by
-                rw [hdrop, hd]; rfl)
-              hmay (h.snoc hs)⟩
-    exact
-      .via cell x hc hx hsnoc
-        (within_of_exactVia hsnoc
-          (by
-            simp; omega)
-          run)
-        hex
+        | index hrun hlt hd hmay h => exact .index hrun hlt (by rw [hdrop, hd]; rfl) hmay (h.snoc hs)⟩
+    exact .via cell x hc hx hsnoc (within_of_exactVia hsnoc (by simp; omega) run) hex
 
 /-- A place the checks accept, of a type without references, and the path it resolves to. This
 is proof-only evidence. -/
@@ -225,63 +214,43 @@ private theorem resolve_made {g : Ghost} {live : List Nat} {st : State} {width :
     obtain ⟨var, hvar, rfl⟩ := placeTy_var.mp ht; obtain ⟨cell, hcell, hshape⟩ := hinv.varCell hvar
     rw [hinv.resolve_var (List.getElem?_eq_some_iff.mp hvar).1 hres]
     have hc := refFree_of_shapeOk hfree hshape
-    exact
-      ⟨.own rfl ⟨rfl, rfl⟩ (by simp [rootPath, hcell, hc]), fun _ _ h hx => by
-        simp [rootPath, hcell] at h; cases h; simp [held_of_refFree _ hc] at hx⟩
+    exact ⟨.own rfl ⟨rfl, rfl⟩ (by simp [rootPath, hcell, hc]), fun _ _ h hx => by
+      simp [rootPath, hcell] at h; cases h; simp [held_of_refFree _ hc] at hx⟩
   | .field base k, R, ⟨⟨t, ht, hfree⟩, hres⟩, hw => by
     obtain ⟨fs, l, htb, hk⟩ := placeTy_field ht; obtain ⟨bp, hbp, rfl⟩ := resolve_field hres
     have hbfree : Lower.Ty.holdsRef (.struct fs l) = false :=
       (place_ref_cases hinv htb).1.struct.resolve_left fun ⟨a, b, hpair, _, _⟩ => by
         obtain ⟨rfl, rfl⟩ := refPair_eq hpair
         rcases pair_get hk with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp [Lower.Ty.holdsRef] at hfree
-    exact
-      (resolve_made hinv run ⟨⟨_, htb, hbfree⟩, hbp⟩ hw).snoc (s := .field k) (by simp [stepMay])
-        run
+    exact (resolve_made hinv run ⟨⟨_, htb, hbfree⟩, hbp⟩ hw).snoc (s := .field k) (by simp [stepMay]) run
   | .index base a, R, ⟨⟨t, ht, hfree⟩, hres⟩, hw => by
-    simp only [Place.resolve] at hres;
-    split at hres <;>
-      first
-      | cases hres
-      | rename_i bp i hbp hi
+    simp only [Place.resolve] at hres; split at hres <;> first | cases hres | rename_i bp i hbp hi
     have hmay : ∀ s, indexMay a s (s + i) = true ∧ stepMay (.index a) i = true := fun s => by
       cases a <;> simp only [Atom.evalScalar, Atom.eval] at hi <;> (try split at hi) <;>
         simp_all [indexMay, stepMay]
     rcases placeTy_index ht with ⟨n, htb⟩ | ⟨exb, htb⟩
     · have hbfree := (place_ref_cases hinv htb).1.arr; split at hres <;> try contradiction
       · split at hres <;> cases hres
-        exact
-          (resolve_made hinv run ⟨⟨_, htb, hbfree⟩, hbp⟩ fun he => by
-                simpa [Check.placeWritable, htb, bind, Except.bind] using hw he).snoc
-            (hmay 0).2 run
-      · exact
-          absurd (refFree_of_shapeOk hbfree ((resolve_placeAt hinv htb hbp).shape _ ‹_›))
-            (by simp [pointsBelow])
+        exact (resolve_made hinv run ⟨⟨_, htb, hbfree⟩, hbp⟩ fun he => by
+          simpa [Check.placeWritable, htb, bind, Except.bind] using hw he).snoc (hmay 0).2 run
+      · exact absurd (refFree_of_shapeOk hbfree ((resolve_placeAt hinv htb hbp).shape _ ‹_›))
+          (by simp [pointsBelow])
     · split at hres <;> try contradiction
-      · obtain ⟨_, _, _, _, h⟩ := shapeOk_slice ((resolve_placeAt hinv htb hbp).shape _ ‹_›);
-        cases h
+      · obtain ⟨_, _, _, _, h⟩ := shapeOk_slice ((resolve_placeAt hinv htb hbp).shape _ ‹_›); cases h
       · rename_i array start len hsl; split at hres <;> cases hres
         obtain ⟨cell, sel, hs, hex⟩ := ref_slot hinv htb hbp ⟨_, hsl, rfl⟩
-        exact
-          hs.made (path := ⟨array.root, array.sel ++ [start + i]⟩)
-            (.index (sel := []) rfl ‹_› (by simp) (hmay start).1 ⟨rfl, rfl⟩)
-            ⟨rfl, List.prefix_append _ _⟩
-            (fun he => by
-              simpa [hex, slotExclusive, Check.placeWritable, htb, bind, Except.bind, pure,
-                Except.pure] using hw he)
-            run
+        exact hs.made (path := ⟨array.root, array.sel ++ [start + i]⟩)
+          (.index (sel := []) rfl ‹_› (by simp) (hmay start).1 ⟨rfl, rfl⟩)
+          ⟨rfl, List.prefix_append _ _⟩
+          (fun he => by simpa [hex, slotExclusive, Check.placeWritable, htb, bind, Except.bind, pure,
+            Except.pure] using hw he) run
   | .deref base, R, ⟨⟨t, ht, hfree⟩, hres⟩, hw => by
     obtain ⟨exb, htb⟩ := placeTy_deref ht; simp only [Place.resolve] at hres
-    split at hres <;>
-      first
-      | cases hres
-      | rename_i bp hbp; split at hres <;> cases hres
+    split at hres <;> first | cases hres | rename_i bp hbp; split at hres <;> cases hres
     obtain ⟨cell, sel, hs, hex⟩ := ref_slot hinv htb hbp ⟨_, ‹_›, rfl⟩
-    exact
-      hs.made (.deref rfl ⟨by simp [stepsMatch], by simp⟩) ⟨rfl, List.prefix_refl _⟩
-        (fun he => by
-          simpa [hex, slotExclusive, Check.placeWritable, htb, bind, Except.bind, pure,
-            Except.pure] using hw he)
-        run
+    exact hs.made (.deref rfl ⟨by simp [stepsMatch], by simp⟩) ⟨rfl, List.prefix_refl _⟩
+      (fun he => by simpa [hex, slotExclusive, Check.placeWritable, htb, bind, Except.bind, pure,
+        Except.pure] using hw he) run
 
 /-! ## A new reference is covered and linked -/
 
@@ -314,38 +283,31 @@ private theorem Ghost.Inv.lt_of_cellAt {g : Ghost} {live : List Nat} {st : State
     {r : Nat} {c : Val} (hc : st.cellAt (g.base + r) = some c) : r < g.ctx.vars.length := by
   have := h.len; unfold State.cellAt at hc; split at hc <;> simp_all <;> omega
 
-/-- A new reference pushed as `xn` is covered and conflicts with no live reference without a
-link. It is covered by its own loan on the place, or by the loan that covers the reference it is
-made through. A reference into the root variable's cell is covered by a loan the checker's access
-refuses, and a reference that touches one made through the root variable's reference touches
-that reference, so the invariant links it to the root variable, whose links the new reference
-inherits, or links the root variable to it by a loan the checker's access refuses. -/
-public theorem NewRefOk.pushed {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
+/-- A new reference pushed as `xn` is covered by its own loan on the place, or by the loan
+that covers the reference it is made through. -/
+public theorem NewRefOk.covered {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
     (h : NewRefOk g st n p.targets) {xn : Held} (hs : xn.span = n.span)
     (hex : (g.pushed p).exclusiveAt g.ctx.vars.length xn = n.exclusive) :
-    (g.pushed p).covered g.ctx.vars.length xn = true ∧
-      ∀ b ∈ g.heldAt st,
-        (g.pushed p).pairOk (g.liveAfter ++ [g.ctx.vars.length]) (g.ctx.vars.length, xn) b := by
-  refine ⟨?_, ?_⟩
+    (g.pushed p).covered g.ctx.vars.length xn = true := by
   have hb : (g.pushed p).base = g.base := rfl
-  simp only [Ghost.covered, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, beq_iff_eq,
-    decide_eq_true_eq, hb, hex, hs]
+  rw [Ghost.covered_iff, hb, hex, hs]
   cases h.made with
   | own hroot hexact _ =>
-    exact
-      .inr
-        ⟨⟨_, ⟨n.root, n.steps, n.exclusive⟩⟩, by simp [Ghost.pushed, h.own],
-          ⟨⟨⟨rfl, hroot.symm⟩, hexact.1⟩, by cases n.exclusive <;> simp⟩⟩
+    exact .inr ⟨⟨_, ⟨n.root, n.steps, n.exclusive⟩⟩, by simp [Ghost.pushed, h.own],
+      rfl, hroot.symm, hexact.1, by cases n.exclusive <;> simp⟩
   | via cell x hc hx hexact _ _ =>
     obtain ⟨t, ht⟩ := hexact.below
-    have hcov := h.inv.covered _ (mem_heldAt (h.inv.lt_of_cellAt hc) hc hx)
-    simp only [Ghost.covered, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, beq_iff_eq,
-      decide_eq_true_eq] at hcov
-    exact
-      hcov.imp (fun h1 => hexact.root ▸ h1) fun ⟨l, hl, ⟨⟨⟨hh, hroot⟩, hsteps⟩, _⟩⟩ =>
-        ⟨⟨_, l.target⟩, by simp [Ghost.pushed, h.inherits l hl hh],
-          ⟨⟨⟨rfl, by rw [hroot, hexact.root]⟩, ht ▸ stepsMatch_append t hsteps⟩, by
-            cases hne : n.exclusive <;> simp_all⟩⟩
+    exact (Ghost.covered_iff.mp (h.inv.covered _ (mem_heldAt (h.inv.lt_of_cellAt hc) hc hx))).imp
+      (fun h1 => hexact.root ▸ h1) fun ⟨l, hl, hh, hroot, hsteps, _⟩ =>
+        ⟨⟨_, l.target⟩, by simp [Ghost.pushed, h.inherits l hl hh], rfl,
+          by rw [hroot, hexact.root], ht ▸ stepsMatch_append t hsteps, by cases hne : n.exclusive <;> simp_all⟩
+
+/-- A new reference pushed as `xn` conflicts with no live reference without a link. -/
+public theorem NewRefOk.pairs {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
+    (h : NewRefOk g st n p.targets) {xn : Held} (hs : xn.span = n.span)
+    (hex : (g.pushed p).exclusiveAt g.ctx.vars.length xn = n.exclusive) :
+    ∀ b ∈ g.heldAt st,
+      (g.pushed p).pairOk (g.liveAfter ++ [g.ctx.vars.length]) (g.ctx.vars.length, xn) b := by
   rintro ⟨h', y⟩ hb; have hlt' : h' < g.ctx.vars.length := mem_heldAt_lt hb
   have hexy := Ghost.exclusiveAt_pushed g p hlt' y
   by_cases hm : h' ∈ g.liveAfter; rotate_left
@@ -354,44 +316,45 @@ public theorem NewRefOk.pushed {g : Ghost} {st : State} {n : NewRef} {p : Pushed
   rotate_left
   · simp only [Ghost.pairOk, hex, hexy, hs]; cases ht : n.span.touches y.span <;> simp_all
   obtain ⟨htouch, hexc⟩ := hconf; obtain ⟨hroot, hcomp⟩ := touches_comparable htouch
-  simp only [Ghost.pairOk, Ghost.linked, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true,
-    beq_iff_eq]
+  simp only [Ghost.pairOk, Ghost.linked_iff, Bool.or_eq_true]
   cases h.made with
   | own hroot' hexact _ =>
-    have hcov := h.inv.covered _ hb
-    simp only [Ghost.covered, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, beq_iff_eq,
-      decide_eq_true_eq] at hcov
-    obtain ⟨l, hl, ⟨⟨⟨hh, _⟩, hsteps⟩, _⟩⟩ := hcov.resolve_left (by omega)
+    obtain ⟨l, hl, hh, hlr, hsteps, _⟩ :=
+      (Ghost.covered_iff.mp (h.inv.covered _ hb)).resolve_left (by simp only; omega)
     have hne : h' ≠ n.root := fun e => by
       subst e; simp only [Ghost.heldAt, List.mem_flatMap, List.mem_range] at hb
       obtain ⟨_, -, hb⟩ := hb; split at hb <;> simp_all [held_of_refFree]
-    have ⟨_, _⟩ :=
-      h.access l hl (hh ▸ hm) (hh ▸ hne) (by omega) (overlap_exact hsteps hexact hcomp.symm)
+    have ⟨_, _⟩ := h.access l hl (hh ▸ hm) (hh ▸ hne)
+      (by simp only at hlr; omega) (overlap_exact hsteps hexact hcomp.symm)
     simp_all
-  | via cell x hc hx hexact hw
-    hexx =>
+  | via cell x hc hx hexact hw hexx =>
     have hyx : y.span.touches x.span = true := hw _ (Span.touches_comm .. ▸ htouch)
     by_cases hsame : h' = n.root
     · subst hsame
       obtain rfl :=
         heldApart_eq (h.inv.cells cell (State.mem_of_cellAt hc)).1 (held_of_mem_heldAt hb hc) hx hyx
-      refine
-          .inl
-            (.inr
-              ⟨⟨_, ⟨n.root, n.steps, n.exclusive⟩⟩, by simp [Ghost.pushed, h.own],
-                ⟨⟨⟨⟨rfl, rfl⟩, hs ▸ reachesVia_of_exactVia hexact⟩, ?_⟩, ?_⟩⟩) <;>
+      refine .inl (.inr ⟨⟨_, ⟨n.root, n.steps, n.exclusive⟩⟩, by simp [Ghost.pushed, h.own],
+        rfl, rfl, hs ▸ reachesVia_of_exactVia hexact, ?_, ?_⟩) <;>
         (cases hne : n.exclusive <;> simp_all)
     · have hpair := h.inv.pairs _ (mem_heldAt (h.inv.lt_of_cellAt hc) hc hx) _ hb
-      simp only [Ghost.pairOk, Ghost.linked, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true,
-        beq_iff_eq] at hpair
-      rcases hpair with (h0 | ⟨l, hl, ⟨⟨⟨⟨hh, hr⟩, hreach⟩, _⟩, he2⟩⟩) |
-        ⟨l, hl, ⟨⟨⟨⟨hh, hr⟩, hreach⟩, _⟩, _⟩⟩
+      simp only [Ghost.pairOk, Ghost.linked_iff, Bool.or_eq_true] at hpair
+      rcases hpair with (h0 | ⟨l, hl, hh, hr, hreach, _, he2⟩) | ⟨l, hl, hh, hr, hreach, _, _⟩
       · cases hne : n.exclusive <;> simp_all [Ne.symm hsame, Span.touches_comm x.span]
-      · refine .inl (.inr ⟨⟨_, l.target⟩, by simp [Ghost.pushed, h.inherits l hl hh],
-          ⟨⟨⟨⟨rfl, hr⟩, hs ▸ reachesVia_extend hreach hexact.root hexact.below⟩,
-            by rw [hex]; cases hne : n.exclusive <;> simp_all⟩, hexy ▸ he2⟩⟩)
+      · refine .inl (.inr ⟨⟨_, l.target⟩, by simp [Ghost.pushed, h.inherits l hl hh], rfl, hr,
+          hs ▸ reachesVia_extend hreach hexact.root hexact.below,
+          by rw [hex]; cases hne : n.exclusive <;> simp_all, hexy ▸ he2⟩)
       · have ⟨_, _⟩ := h.access l hl (hh ▸ hm) (hh ▸ hsame) hr (overlap_via hreach hexact hcomp.symm)
         simp_all
+
+/-- A new reference pushed as `xn` is covered and conflicts with no live reference without a
+link. -/
+public theorem NewRefOk.pushed {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
+    (h : NewRefOk g st n p.targets) {xn : Held} (hs : xn.span = n.span)
+    (hex : (g.pushed p).exclusiveAt g.ctx.vars.length xn = n.exclusive) :
+    (g.pushed p).covered g.ctx.vars.length xn = true ∧
+      ∀ b ∈ g.heldAt st,
+        (g.pushed p).pairOk (g.liveAfter ++ [g.ctx.vars.length]) (g.ctx.vars.length, xn) b :=
+  ⟨h.covered hs hex, h.pairs hs hex⟩
 
 /-! ## Pushing new references -/
 
@@ -426,26 +389,17 @@ public theorem NewValue.push {g : Ghost} {st : State} {p : Pushed} (h : NewValue
     fun x hx => by
     obtain ⟨n, hn, hs, _⟩ := h.news x hx; rw [hs]
     cases hn.made with
-    | own hroot _ hcell =>
-      exact
-        ⟨by
-          rw [hroot, hinv.len]; omega, hroot ▸ hcell⟩
+    | own hroot _ hcell => exact ⟨by rw [hroot, hinv.len]; omega, hroot ▸ hcell⟩
     | via _ _ hc hx hexact _ _ =>
       rw [hexact.root]
-      exact
-        ⟨root_lt_of_down hinv.down (State.mem_of_cellAt hc) hx,
-          (hinv.cells _ (State.mem_of_cellAt hc)).2 _ hx⟩
-  exact
-    Ghost.Inv.push
-      { old := hinv, apart := h.apart, shape := h.shape, scope := h.scope,
-        liveSub := fun _ hx _ => by
-          simp at hx; exact List.mem_append_left _ (hx.resolve_right (by omega)),
-        down := pointsBelow_of_held fun x hx => (lies x hx).1,
-        pointsAt := fun x hx => (lies x hx).2,
-        covered := fun x hx => by
-          obtain ⟨_, hn, hs, _, he⟩ := h.news x hx; exact (hn.pushed hs he).1,
-        pairs := fun x hx => by
-          obtain ⟨_, hn, hs, _, he⟩ := h.news x hx; exact (hn.pushed hs he).2 }
+      exact ⟨root_lt_of_down hinv.down (State.mem_of_cellAt hc) hx,
+        (hinv.cells _ (State.mem_of_cellAt hc)).2 _ hx⟩
+  exact Ghost.Inv.push
+    { old := hinv, apart := h.apart, shape := h.shape, scope := h.scope,
+      liveSub := fun _ hx _ => by simp at hx; exact List.mem_append_left _ (hx.resolve_right (by omega)),
+      down := pointsBelow_of_held fun x hx => (lies x hx).1, pointsAt := fun x hx => (lies x hx).2,
+      covered := fun x hx => by obtain ⟨_, hn, hs, _, he⟩ := h.news x hx; exact (hn.pushed hs he).1,
+      pairs := fun x hx => by obtain ⟨_, hn, hs, _, he⟩ := h.news x hx; exact (hn.pushed hs he).2 }
 
 /-- A new reference or slice value that `NewRefOk` holds of, of a type exclusive as it is,
 holds only new references. -/
@@ -568,10 +522,9 @@ public theorem borrow_keeps (ctx : Ctx) (ex : Bool) (p : Place) : Keeps ctx (.bo
   have hb' := hb; simp only [borrowExp, Ghost.usedLevels_borrowCtx] at hb'
   obtain ⟨⟨⟩, hacc, hb'⟩ := bind_eq_ok hb'; cases pure_eq_ok hb'
   simp only [Exp.eval, Option.map_eq_some_iff] at hout; obtain ⟨R, hres, rfl⟩ := hout
-  exact
-    single_post hgood ht hb hpt (fun _ h => h) (accessPlace_access hacc)
-      (resolve_made (width := ctx.width) hgood.inv none ⟨⟨tp, hpt, hfree⟩, hres⟩ hw).1 rfl
-      (by simp [shapeOk, hfree]) rfl
+  exact single_post hgood ht hb hpt (fun _ h => h) (accessPlace_access hacc)
+    (resolve_made (width := ctx.width) hgood.inv none ⟨⟨tp, hpt, hfree⟩, hres⟩ hw).1 rfl
+    (by simp [shapeOk, hfree]) rfl
 
 /-- A slice keeps the invariant: a slice of an array is a new reference to the array's place,
 and a slice of a slice lies inside the slice it is taken from. -/
@@ -592,11 +545,10 @@ public theorem slice_keeps (ctx : Ctx) (ex : Bool) (p : Place) (lo hi : Atom) :
     obtain ⟨hw, ht'⟩ := expectWritableIf_ok ht'; obtain rfl := pure_eq_ok ht'
     split at hout <;> try contradiction
     · split at hout <;> cases hout
-      exact
-        single_post hgood ht hb hpt (fun x hx => by simp [usedLevels, hx]) (accessPlace_access hacc)
-          (resolve_made (width := ctx.width) hgood.inv (some (l, h - l)) ⟨⟨_, hpt, hfree⟩, hres⟩
-              hw).1
-          rfl (by simpa [shapeOk, Lower.Ty.holdsRef] using hfree) rfl
+      exact single_post hgood ht hb hpt (fun x hx => by simp [usedLevels, hx])
+        (accessPlace_access hacc)
+        (resolve_made (width := ctx.width) hgood.inv (some (l, h - l)) ⟨⟨_, hpt, hfree⟩, hres⟩ hw).1
+        rfl (by simpa [shapeOk, Lower.Ty.holdsRef] using hfree) rfl
     · have := refFree_of_shapeOk hfree (hshape hres _ ‹_›); simp [refFree, pointsBelow] at this
   · rename_i ex' elem
     obtain ⟨hex', rfl⟩ : (ex = true → ex' = true) ∧ t = some (.slice ex elem) := by
@@ -607,14 +559,12 @@ public theorem slice_keeps (ctx : Ctx) (ex : Bool) (p : Place) (lo hi : Atom) :
     · obtain ⟨_, _, _, _, h⟩ := shapeOk_slice (hshape hres _ ‹_›); cases h
     · rename_i array start len hsl; split at hout <;> cases hout
       obtain ⟨cell, sel, hs, hex⟩ := ref_slot hgood.inv hpt hres ⟨_, hsl, rfl⟩
-      exact
-        single_post hgood ht hb hpt (fun x hx => by simp [usedLevels, hx]) (accessPlace_access hacc)
-          (hs.copy (X := ⟨array, some (start + l, h - l)⟩) rfl
-            (fun _ =>
-              touches_within
-                (.whole rfl rfl (.inr ⟨start, len, _, _, rfl, rfl, by omega, by omega⟩)))
-            fun hexx => by simp [hex, slotExclusive, hex' hexx])
-          rfl (by simp [shapeOk, (place_ref_cases hgood.inv hpt).1.slice]) rfl
+      exact single_post hgood ht hb hpt (fun x hx => by simp [usedLevels, hx])
+        (accessPlace_access hacc)
+        (hs.copy (X := ⟨array, some (start + l, h - l)⟩) rfl
+          (fun _ => touches_within (.whole rfl rfl (.inr ⟨start, len, _, _, rfl, rfl, by omega, by omega⟩)))
+          fun hexx => by simp [hex, slotExclusive, hex' hexx])
+        rfl (by simp [shapeOk, (place_ref_cases hgood.inv hpt).1.slice]) rfl
   · exact absurd ht' throw_ne_ok
 
 /-- A double borrow keeps the invariant: each of its two references is a new reference, and the
@@ -675,20 +625,17 @@ pair's reference there. -/
 public theorem read_keeps (ctx : Ctx) (p : Place) : Keeps ctx (.read p) := by
   refine keeps_one (fun _ _ => by simp [cvisits]) fun g st out hgood hout => ?_
   obtain ⟨targets, hb⟩ := hgood.borrowed; obtain ⟨ty, hpt, hacc, htargets⟩ := readChecked_ok hb
-  rw [placeTy_congr (c := g.borrowCtx) (c' := g.ctx) rfl rfl] at hpt;
-  rw [Ghost.usedLevels_borrowCtx] at hacc
+  rw [placeTy_congr (c := g.borrowCtx) (c' := g.ctx) rfl rfl] at hpt; rw [Ghost.usedLevels_borrowCtx] at hacc
   have htyR : Check.typeOf g.ctx (.read p) = .ok (some ty) := by
     simp [Check.typeOf, hpt, bind, Except.bind, pure, Except.pure]
   simp only [Exp.eval] at hout; split at hout <;> try contradiction
   rename_i path hres; obtain ⟨v, hget, rfl⟩ := Option.map_eq_some_iff.mp hout
   have hplace := resolve_placeAt hgood.inv hpt hres; cases hr : Lower.Ty.holdsRef ty
   · simp only [hr, Bool.false_eq_true, ↓reduceIte] at htargets; subst htargets
-    exact
-      hgood.inv.tick.postRefFree htyR hb (refFree_of_shapeOk hr (hplace.shape v hget)) hr fun _ =>
-        List.mem_append_left _
+    exact hgood.inv.tick.postRefFree htyR hb (refFree_of_shapeOk hr (hplace.shape v hget)) hr fun _ =>
+      List.mem_append_left _
   rcases (place_ref_cases hgood.inv hpt).2 hr with ⟨idx, rfl⟩ | ⟨idx, k, var, a, b, rfl, -, -, hk⟩
-  · obtain ⟨var, hvar, rfl⟩ := placeTy_var.mp hpt;
-    have hidx := (List.getElem?_eq_some_iff.mp hvar).1
+  · obtain ⟨var, hvar, rfl⟩ := placeTy_var.mp hpt; have hidx := (List.getElem?_eq_some_iff.mp hvar).1
     have htyA : Check.typeOf g.ctx (.atom (.var idx)) = Check.typeOf g.ctx (.read (.var idx)) := by
       simp [Check.typeOf, Check.atomTy, Check.placeTy, Check.placeWritable.placeTy]
     have hbA :
@@ -696,23 +643,18 @@ public theorem read_keeps (ctx : Ctx) (p : Place) : Keeps ctx (.read p) := by
         borrowExp g.borrowCtx g.loans g.liveAfter (.read (.var idx)) := by
       simp [borrowExp, usedLevels, placeLevels, atomLevels]
     rw [← post_congr _ htyA hbA]
-    refine
-      (var_keeps ctx idx g st (fun _ hs => by simp [Exp.callees] at hs)
-            (good_iff.mpr
-              ⟨by simpa [usedLevels, placeLevels, atomLevels] using hgood.inv, htyA ▸ hgood.typed,
-                hbA ▸ hgood.borrowed⟩)).2
-        _ ?_
+    refine (var_keeps ctx idx g st (fun _ hs => by simp [Exp.callees] at hs)
+      (good_iff.mpr ⟨by simpa [usedLevels, placeLevels, atomLevels] using hgood.inv, htyA ▸ hgood.typed,
+        hbA ▸ hgood.borrowed⟩)).2 _ ?_
     rw [hgood.inv.resolve_var hidx hres, State.get_eq, cellAt_var hgood.inv.len hidx] at hget
     cases hc : st.cells[idx]? <;> simp_all [Exp.eval, Atom.eval, Val.get]
-  · obtain ⟨tyT, rfl⟩ : ∃ tyT, ty = .ref true tyT := by
-      rcases hk with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact ⟨_, rfl⟩
+  · obtain ⟨tyT, rfl⟩ : ∃ tyT, ty = .ref true tyT := by rcases hk with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact ⟨_, rfl⟩
     obtain ⟨hyFree, target, rfl⟩ := shapeOk_ref (hplace.shape _ hget)
     obtain ⟨cell, sel, hs, hex⟩ := ref_slot hgood.inv hpt hres ⟨_, hget, rfl⟩
     obtain rfl : targets = borrowTargets g.borrowCtx g.loans true (.field (.var idx) k) := by
       rw [htargets]; simp [Lower.Ty.holdsRef, holdsExclusive, borrowTargets]
-    exact
-      single_post hgood htyR hb hpt (fun x hx => by simpa [usedLevels] using hx) hacc
-        (hs.copy (X := ⟨target, none⟩) rfl (fun _ h => h) (by simp [hex, slotExclusive])) rfl
-        (by simp [shapeOk, hyFree]) rfl
+    exact single_post hgood htyR hb hpt (fun x hx => by simpa [usedLevels] using hx) hacc
+      (hs.copy (X := ⟨target, none⟩) rfl (fun _ h => h) (by simp [hex, slotExclusive])) rfl
+      (by simp [shapeOk, hyFree]) rfl
 
 end Millipede.Borrow.NoAlias

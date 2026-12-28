@@ -93,32 +93,17 @@ public theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn)
   split at hchecked <;> try cases hchecked
   have hparamOk := (ofSig_ok ‹_›).1
   have htyped : ∃ t, Check.typeOf g.ctx f.body = .ok t := by
-    dsimp only at hchecked;
-    split at hchecked <;>
-      first
-      | exact ⟨_, ‹_›⟩
-      | cases hchecked
+    dsimp only at hchecked; split at hchecked <;> first | exact ⟨_, ‹_›⟩ | cases hchecked
   have hborrowed : ∃ t, borrowExp g.borrowCtx g.loans g.liveAfter f.body = .ok t := by
     have h := hprem.borrowed; unfold Borrow.fn at h; dsimp only at h; repeat' split at h
-    all_goals
-      first
-      | exact ⟨_, ‹_›⟩
-      | cases h
-      | simp [bind, Except.bind] at h
-  have htarget : ∀ lvl < entry.targets.length, (st.cellAt lvl).all refFree = true := fun lvl hl =>
-    by
+    all_goals first | exact ⟨_, ‹_›⟩ | cases h | simp [bind, Except.bind] at h
+  have htarget : ∀ lvl < entry.targets.length, (st.cellAt lvl).all refFree = true := fun lvl hl => by
     rw [start_cellAt, List.getElem?_append_left hl]
-    rcases hv : entry.targets[lvl]? with _ | v <;>
-      first
-      | rfl
-      | simpa using spec.targets v (List.mem_of_getElem? hv)
+    rcases hv : entry.targets[lvl]? with _ | v <;> first | rfl | simpa using spec.targets v (List.mem_of_getElem? hv)
   have hparam : ∀ h, st.cellAt (g.base + h) = entry.params[h]? := fun h => by
     rw [start_cellAt, List.getElem?_append_right (by simp [g, Ghost.entry])]; simp [g, Ghost.entry]
-  have hheld :
-    ∀ a ∈ g.heldAt st,
-      ∃ hlt : a.1 < entry.params.length,
-        a.2 ∈ held entry.params[a.1] ∧ a.2.span.path.root < entry.targets.length :=
-    fun ⟨h, x⟩ ha => by
+  have hheld : ∀ a ∈ g.heldAt st, ∃ hlt : a.1 < entry.params.length,
+      a.2 ∈ held entry.params[a.1] ∧ a.2.span.path.root < entry.targets.length := fun ⟨h, x⟩ ha => by
     have hlt : h < entry.params.length := hvars ▸ mem_heldAt_lt ha
     have hx := held_of_mem_heldAt ha ((hparam h).trans (List.getElem?_eq_getElem hlt))
     exact ⟨hlt, hx, by simpa using (spec.below _ (List.getElem_mem hlt) x hx).2⟩
@@ -139,11 +124,9 @@ public theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn)
     have hty' : f.sig.params[h]? = some ty := by
       have hlen : f.sig.params.length = entry.params.length := spec.len.symm
       simp [Ghost.varTy, Ghost.entry, hlen, hlt] at hty; grind
-    exact
-      spec.shapes (ty, w)
-        (List.mem_iff_getElem?.mpr
-          ⟨h, List.getElem?_zip_eq_some.mpr ⟨hty', (hparam h).symm.trans hw⟩⟩)
-        (hparamOk ty (List.mem_of_getElem? hty'))
+    exact spec.shapes (ty, w)
+      (List.mem_iff_getElem?.mpr ⟨h, List.getElem?_zip_eq_some.mpr ⟨hty', (hparam h).symm.trans hw⟩⟩)
+      (hparamOk ty (List.mem_of_getElem? hty'))
   · exact fun l hl => by simp [Ghost.entry] at hl
   · intro a ha; obtain ⟨_, _, hroot⟩ := hheld a ha; simp [Ghost.covered, Ghost.entry, hroot]
   · intro ⟨h1, x⟩ ha ⟨h2, y⟩ hb

@@ -33,16 +33,13 @@ private theorem visitIterate_map {α β : Type} (φ : α → β) (visitBody : Na
 mutual
 private theorem cvisits_map (ctx : Ctx) :
     ∀ (g : Ghost) (e : Exp) (st : State), (cvisits ctx g e st).map (·.visit) = visits ctx e st
-  | _, .atom _, _ | _, .bin .., _ | _, .checked .., _ | _, .un .., _ | _, .read _, _ | _,
-    .borrow .., _ | _, .borrow2 .., _ | _, .slice .., _ | _, .len _, _ | _, .mk .., _ | _, .ctor ..,
-    _ | _, .call .., _ | _, .brk, _ | _, .cont, _ | _, .ret _, _ => rfl
+  | _, .atom _, _ | _, .bin .., _ | _, .checked .., _ | _, .un .., _ | _, .read _, _ | _, .borrow .., _
+  | _, .borrow2 .., _ | _, .slice .., _ | _, .len _, _ | _, .mk .., _ | _, .ctor .., _ | _, .call .., _
+  | _, .brk, _ | _, .cont, _ | _, .ret _, _ => rfl
   | g, .letIn _ b body, st | g, .seq b body, st => by
-    simp only [cvisits, visits];
-    split <;> simp_all only [List.map_cons, List.map_append, List.append_nil, cvisits_map ctx]
+    simp only [cvisits, visits]; split <;> simp_all only [List.map_cons, List.map_append, List.append_nil, cvisits_map ctx]
   | g, .assign _ rhs, st => by simp only [cvisits, visits, List.map_cons, cvisits_map ctx _ rhs]
-  | g, .ite _ a b, st => by
-    simp only [cvisits, visits];
-    split <;> simp_all only [List.map_cons, List.map_nil, cvisits_map ctx]
+  | g, .ite _ a b, st => by simp only [cvisits, visits]; split <;> simp_all only [List.map_cons, List.map_nil, cvisits_map ctx]
   | g, .matchEnum _ arms, st | g, .switch _ _ arms _, st => by
     simp only [cvisits, visits]; split <;> simp_all only [List.map_cons, List.map_nil]
     split <;> simp_all only [List.map_nil, cvisitArm_map ctx, cvisits_map ctx]
@@ -314,8 +311,7 @@ private theorem GoodCall.not_linked {g : Ghost} {st : State} {sig : Sig} {args :
     g.linked (level g.ctx x) (level g.ctx y) ⟨sel, span⟩ ⟨[], span'⟩ = false := by
   have hacc := hc.access (Atom.var y, var'.ty) (mem_zip_swap hmem')
   cases hl : g.linked (level g.ctx x) (level g.ctx y) ⟨sel, span⟩ ⟨[], span'⟩; · rfl
-  simp only [Ghost.linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hl
-  obtain ⟨loan, hloan, ⟨⟨⟨⟨hholder, hroot⟩, _⟩, _⟩, hk⟩⟩ := hl
+  obtain ⟨loan, hloan, hholder, hroot, _, _, hk⟩ := Ghost.linked_iff.mp hl
   have := access_var_ok hacc loan hloan (by simp [hholder, mem_atomLevels hx]) (hholder ▸ hne) hroot
   simp_all [exclusiveAt_var hvar' hby']
 
@@ -349,12 +345,10 @@ private theorem GoodCall.pair_ok {g : Ghost} {st : State} {sig : Sig} {args : Li
     have hne : level g.ctx x ≠ level g.ctx y := by unfold level; omega
     let mk := fun {x : Nat} {v : Val} {s : Span} (hx : x < g.ctx.vars.length)
         (hv : st.cells[x]? = some v) (hs : Span.ofVal v = some s) =>
-      mem_heldAt (by unfold level; omega) (cellAt_var hinv.len hx ▸ hv)
-        (by rw [held_of_ofVal hs]; exact .head _)
+      mem_heldAt (by unfold level; omega) (cellAt_var hinv.len hx ▸ hv) (by rw [held_of_ofVal hs]; exact .head _)
     have hpair := hinv.pairs _ (mk hx hv hs) _ (mk hy hv' hs')
-    simp only [Ghost.pairOk, hc.not_linked hxa hmem' hvar' hby' hne,
-      hc.not_linked hya hmem hvar hby hne.symm, exclusiveAt_var hvar hby,
-      exclusiveAt_var hvar' hby', Bool.or_false, Bool.not_and] at hpair
+    simp only [Ghost.pairOk, hc.not_linked hxa hmem' hvar' hby' hne, hc.not_linked hya hmem hvar hby hne.symm,
+      exclusiveAt_var hvar hby, exclusiveAt_var hvar' hby', Bool.or_false, Bool.not_and] at hpair
     by_cases hov : b.1.overlaps b'.1 = true
     · have := Span.touches_of_overlaps hov; simp_all [mem_atomLevels hxa, mem_atomLevels hya]
     · simp [hov]

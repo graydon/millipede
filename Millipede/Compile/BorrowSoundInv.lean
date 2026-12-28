@@ -226,6 +226,23 @@ is shared. -/
       (loan.target.exclusive || !g.exclusiveAt h x) &&
       (loan.target.exclusive || g.exclusiveAt h' x')
 
+public theorem covered_iff {g : Ghost} {h : Nat} {x : Held} :
+    g.covered h x = true ↔
+      x.span.path.root < g.base ∨
+        ∃ l ∈ g.loans,
+          l.holder = h ∧ g.base + l.target.root = x.span.path.root ∧
+            stepsMatch l.target.path x.span.path.sel ∧
+            (l.target.exclusive = true ∨ g.exclusiveAt h x = false) := by
+  simp [covered, and_assoc]
+
+public theorem linked_iff {g : Ghost} {h h' : Nat} {x x' : Held} :
+    g.linked h h' x x' = true ↔
+      ∃ l ∈ g.loans,
+        l.holder = h ∧ l.target.root = h' ∧ reachesVia x' l.target.path x.span.path = true ∧
+          (l.target.exclusive = true ∨ g.exclusiveAt h x = false) ∧
+          (l.target.exclusive = true ∨ g.exclusiveAt h' x' = true) := by
+  simp [linked, and_assoc]
+
 /-- Whether two references held by different live variables either do not conflict, because
 they do not overlap or both are shared, or one variable has a loan on the other. -/
 @[expose] public def pairOk (g : Ghost) (live : List Nat) (a b : Nat × Held) : Bool :=
@@ -322,27 +339,23 @@ public structure CVisit where
 mutual
 /-- The visits of a run of a term from a state, each with the checker's state at it. -/
 @[expose] public def cvisits (ctx : Ctx) (g : Ghost) : Exp → State → List CVisit
-  | e@(.atom _), st | e@(.bin ..), st | e@(.checked ..), st | e@(.un ..), st | e@(.read _), st |
-    e@(.borrow ..), st | e@(.borrow2 ..), st | e@(.slice ..), st | e@(.len _), st | e@(.mk ..), st |
-    e@(.ctor ..), st | e@(.call ..), st | e@.brk, st | e@.cont, st | e@(.ret _), st =>
-    [⟨⟨e, st⟩, g⟩]
+  | e@(.atom _), st | e@(.bin ..), st | e@(.checked ..), st | e@(.un ..), st | e@(.read _), st
+  | e@(.borrow ..), st | e@(.borrow2 ..), st | e@(.slice ..), st | e@(.len _), st | e@(.mk ..), st
+  | e@(.ctor ..), st | e@(.call ..), st | e@.brk, st | e@.cont, st | e@(.ret _), st => [⟨⟨e, st⟩, g⟩]
   | e@(.letIn ty bound body), st =>
     let inner := g.ctx.push ty .local
     let boundLive := g.liveAfter ++ usedLevels inner body
     let targets := (borrowExp g.borrowCtx g.loans boundLive bound).toOption.getD []
     let bodyGhost : Ghost :=
-      { g with
-        ctx := inner, loans := targets.map (⟨inner.vars.length - 1, ·⟩) ++ g.loans }
+      { g with ctx := inner, loans := targets.map (⟨inner.vars.length - 1, ·⟩) ++ g.loans }
     ⟨⟨e, st⟩, g⟩ :: cvisits ctx { g with liveAfter := boundLive } bound st.tick ++
       match bound.eval ctx st.tick with
       | some ⟨.normal v, st'⟩ => cvisits ctx bodyGhost body (st'.push v)
       | _ => []
   | e@(.assign p rhs), st =>
-    ⟨⟨e, st⟩, g⟩ ::
-      cvisits ctx { g with liveAfter := g.liveAfter ++ placeLevels g.ctx p } rhs st.tick
+    ⟨⟨e, st⟩, g⟩ :: cvisits ctx { g with liveAfter := g.liveAfter ++ placeLevels g.ctx p } rhs st.tick
   | e@(.seq first second), st =>
-    ⟨⟨e, st⟩, g⟩ ::
-        cvisits ctx { g with liveAfter := g.liveAfter ++ usedLevels g.ctx second } first st.tick ++
+    ⟨⟨e, st⟩, g⟩ :: cvisits ctx { g with liveAfter := g.liveAfter ++ usedLevels g.ctx second } first st.tick ++
       match first.eval ctx st.tick with
       | some ⟨.normal _, st'⟩ => cvisits ctx g second st'
       | _ => []
@@ -354,9 +367,7 @@ mutual
       | _ => []
   | e@(.matchEnum scrut arms), st =>
     let payloads : TyList :=
-      match Check.placeTy g.ctx scrut with
-      | .ok (.enum payloads _) => payloads
-      | _ => .nil
+      match Check.placeTy g.ctx scrut with | .ok (.enum payloads _) => payloads | _ => .nil
     ⟨⟨e, st⟩, g⟩ ::
       match scrut.resolve ctx.width st with
       | some path =>

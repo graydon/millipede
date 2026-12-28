@@ -218,27 +218,18 @@ public theorem resolve_placeAt {g : Ghost} {live : List Nat} {st : State} {width
       Check.placeTy g.ctx p = .ok t → p.resolve width st = some path → PlaceAt st t path
   | .var idx, _, _, ht, hp => by
     simp only [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var] at ht
-    rcases hvar : g.ctx.vars[idx]? with _ | _ <;>
-      simp [hvar, bind, Except.bind, pure, Except.pure] at ht
+    rcases hvar : g.ctx.vars[idx]? with _ | _ <;> simp [hvar, bind, Except.bind, pure, Except.pure] at ht
     subst ht; have hidx := (List.getElem?_eq_some_iff.mp hvar).1
     simp only [Place.resolve] at hp; split at hp <;> cases hp
-    rw [show st.cells.length - 1 - idx = g.base + level g.ctx idx by
-        rw [hinv.len]; unfold level; omega]
+    rw [show st.cells.length - 1 - idx = g.base + level g.ctx idx by rw [hinv.len]; unfold level; omega]
     have hv : st.cellAt (g.base + level g.ctx idx) = some st.cells[idx] := by
-      rw [cellAt_var hinv.len hidx];
-      exact
-        List.getElem?_eq_getElem
-          (by
-            rw [hinv.len]; omega)
+      rw [cellAt_var hinv.len hidx]; exact List.getElem?_eq_getElem (by rw [hinv.len]; omega)
     have hs := hinv.shapes _ _ _ (Ghost.varTy_level hvar) hv
-    exact
-      ⟨.of_shapeOk hs, fun _ hw => by simp_all [State.get_eq, Val.get], fun hr => by
-        simp [hv, refFree_of_shapeOk hr hs]⟩
+    exact ⟨.of_shapeOk hs, fun _ hw => by simp_all [State.get_eq, Val.get],
+      fun hr => by simp [hv, refFree_of_shapeOk hr hs]⟩
   | .field base _, _, _, ht, hp => by
-    simp only [Check.placeTy, Check.placeWritable.placeTy] at ht;
-    obtain ⟨tb, htb, ht⟩ := bind_eq_ok ht
-    cases hbp : base.resolve width st <;>
-      simp only [Place.resolve, hbp, reduceCtorEq, Option.some.injEq] at hp
+    simp only [Check.placeTy, Check.placeWritable.placeTy] at ht; obtain ⟨tb, htb, ht⟩ := bind_eq_ok ht
+    cases hbp : base.resolve width st <;> simp only [Place.resolve, hbp, reduceCtorEq, Option.some.injEq] at hp
     subst hp; have ih := resolve_placeAt hinv htb hbp
     split at ht <;> try exact absurd ht throw_ne_ok
     split at ht <;> try exact absurd ht throw_ne_ok
@@ -247,17 +238,12 @@ public theorem resolve_placeAt {g : Ghost} {live : List Nat} {st : State} {width
       · obtain ⟨rfl, rfl⟩ := refPair_eq hpair
         rcases pair_get hk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
           refine ⟨⟨.ref ⟨0, []⟩, by simp [shapeOk, *]⟩, fun _ hw => ?_, fun hr => by cases hr⟩ <;>
-          obtain ⟨_, hwb, hw⟩ := State.get_snoc hw <;>
-          obtain ⟨_, _, _, _, rfl⟩ := shapeOk_pair (ih.shape _ hwb) <;>
-          simp only [Val.get, List.getElem?_cons_zero, List.getElem?_cons_succ,
-            Option.some.injEq] at hw <;>
-          subst hw <;>
-          simp [shapeOk, *]
+          obtain ⟨_, hwb, hw⟩ := State.get_snoc hw <;> obtain ⟨_, _, _, _, rfl⟩ := shapeOk_pair (ih.shape _ hwb) <;>
+          simp only [Val.get, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at hw <;>
+          subst hw <;> simp [shapeOk, *]
       · exact .of_cell (holdsRef_fieldTy hfree hk) (ih.cell hfree)
   | .index base _, _, _, ht, hp => by
-    obtain ⟨tb, htb, ht⟩ :=
-      bind_eq_ok
-        (expectAtom_bind (by simpa only [Check.placeTy, Check.placeWritable.placeTy] using ht))
+    obtain ⟨tb, htb, ht⟩ := bind_eq_ok (expectAtom_bind (by simpa only [Check.placeTy, Check.placeWritable.placeTy] using ht))
     simp only [Place.resolve] at hp; split at hp <;> try cases hp
     next _ _ hbp _ =>
       have ih := resolve_placeAt hinv htb hbp; split at ht <;> try exact absurd ht throw_ne_ok
@@ -267,17 +253,13 @@ public theorem resolve_placeAt {g : Ghost} {live : List Nat} {st : State} {width
       · exact absurd (refFree_of_shapeOk ih.ty.arr (ih.shape _ ‹_›)) (by simp [pointsBelow])
       · obtain ⟨_, _, _, _, h⟩ := shapeOk_slice (ih.shape _ ‹_›); cases h
       · split at hp <;> cases hp; rename_i array start len hsl _
-        exact
-          .of_cell (shapeOk_slice (ih.shape _ hsl)).1
-            (hinv.get_pointsAt hsl ⟨[], ⟨array, some (start, len)⟩⟩ (by simp [held]))
+        exact .of_cell (shapeOk_slice (ih.shape _ hsl)).1
+          (hinv.get_pointsAt hsl ⟨[], ⟨array, some (start, len)⟩⟩ (by simp [held]))
   | .deref base, _, _, ht, hp => by
-    obtain ⟨tb, htb, ht⟩ :=
-      bind_eq_ok (by simpa only [Check.placeTy, Check.placeWritable.placeTy] using ht)
+    obtain ⟨tb, htb, ht⟩ := bind_eq_ok (by simpa only [Check.placeTy, Check.placeWritable.placeTy] using ht)
     simp only [Place.resolve] at hp; split at hp <;> try cases hp
     have ih := resolve_placeAt hinv htb ‹_›; split at ht <;> try exact absurd ht throw_ne_ok
     rw [pure_eq_ok ht]; split at hp <;> cases hp
-    exact
-      .of_cell (shapeOk_ref (ih.shape _ ‹_›)).1
-        (hinv.get_pointsAt ‹_› ⟨[], ⟨_, none⟩⟩ (by simp [held]))
+    exact .of_cell (shapeOk_ref (ih.shape _ ‹_›)).1 (hinv.get_pointsAt ‹_› ⟨[], ⟨_, none⟩⟩ (by simp [held]))
 
 end Millipede.Borrow.NoAlias

@@ -64,43 +64,26 @@ private theorem entry_ok {width : Width} :
     have restOk := fun t member => ok t (List.mem_cons_of_mem ty member)
     cases ty with
     | ref exclusive target =>
-      simp only [entryCells, Option.map_eq_some_iff] at made
-      obtain ⟨later, laterIs, rfl⟩ := made
+      simp only [entryCells, Option.map_eq_some_iff] at made; obtain ⟨later, laterIs, rfl⟩ := made
       have noRef : Lower.Ty.holdsRef target = false := by simpa [paramTyOk] using tyOk
       obtain ⟨targets, params'⟩ := entry_ok each.2 restOk laterIs
       refine ⟨⟨⟨noRef, each.1⟩, targets⟩, fun tys bound found le => ?_⟩
       rw [targetTys_ref] at found le
-      exact
-        ⟨.of_refOk
-            ⟨noRef, by
-              simp only [List.length_cons] at le ⊢; omega, target, found 0 target rfl, by
-              simp [Ty.select]⟩,
-          params' tys bound (targetTys_cons_shift found)
-            (by
-              simp only [List.length_cons] at le; omega)⟩
+      exact ⟨.of_refOk ⟨noRef, by simp only [List.length_cons] at le ⊢; omega, target, found 0 target rfl, by simp [Ty.select]⟩,
+        params' tys bound (targetTys_cons_shift found) (by simp only [List.length_cons] at le; omega)⟩
     | slice exclusive elem =>
       obtain ⟨elems, rfl, short, fits⟩ := each.1
-      simp only [entryCells, Option.map_eq_some_iff] at made
-      obtain ⟨later, laterIs, rfl⟩ := made
+      simp only [entryCells, Option.map_eq_some_iff] at made; obtain ⟨later, laterIs, rfl⟩ := made
       have noRef : Lower.Ty.holdsRef elem = false := by simpa [paramTyOk] using tyOk
       obtain ⟨targets, params'⟩ := entry_ok each.2 restOk laterIs
-      refine
-        ⟨⟨⟨by simpa [Lower.Ty.holdsRef] using noRef, fits⟩, targets⟩, fun tys bound found le => ?_⟩
+      refine ⟨⟨⟨by simpa [Lower.Ty.holdsRef] using noRef, fits⟩, targets⟩, fun tys bound found le => ?_⟩
       rw [targetTys_slice] at found le
-      exact
-        ⟨.of_refOk
-            ⟨noRef, short, elems.length, by simp, by
-              simp only [List.length_cons] at le ⊢; omega, _, found 0 _ rfl, by simp [Ty.select]⟩,
-          params' tys bound (targetTys_cons_shift found)
-            (by
-              simp only [List.length_cons] at le; omega)⟩
+      exact ⟨.of_refOk ⟨noRef, short, elems.length, by simp, by simp only [List.length_cons] at le ⊢; omega, _, found 0 _ rfl, by simp [Ty.select]⟩,
+        params' tys bound (targetTys_cons_shift found) (by simp only [List.length_cons] at le; omega)⟩
     | _ =>
-      simp only [entryCells, Option.map_eq_some_iff] at made
-      obtain ⟨later, laterIs, rfl⟩ := made
+      simp only [entryCells, Option.map_eq_some_iff] at made; obtain ⟨later, laterIs, rfl⟩ := made
       obtain ⟨targets, params'⟩ := entry_ok each.2 restOk laterIs
-      exact
-        ⟨targets, fun tys bound found le =>
-          ⟨.of_fits (by simpa [paramTyOk] using tyOk) each.1, params' tys bound found le⟩⟩
+      exact ⟨targets, fun tys bound found le => ⟨.of_fits (by simpa [paramTyOk] using tyOk) each.1, params' tys bound found le⟩⟩
   | [], _ :: _, _, _, each, _, _ | _ :: _, [], _, _, each, _, _ => each.elim
 
 private theorem finals_fit_byRef {width : Width} {st : State} {ty : Ty} {v : Val}
@@ -257,26 +240,15 @@ public theorem fn_entry_run {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) {
     rw [Borrow.NoAlias.start_cellAt] at got
     by_cases below : level < entry.targets.length
     · rw [List.getElem?_append_left below] at got
-      rw [List.getElem?_append_left
-          (by
-            rw [← targets.length]; exact below)] at found
-      obtain ⟨_, got', noRef, fits⟩ := targets.get found
-      rw [got] at got'; cases got'
+      rw [List.getElem?_append_left (by rw [← targets.length]; exact below)] at found
+      obtain ⟨_, got', noRef, fits⟩ := targets.get found; rw [got] at got'; cases got'
       exact .of_fits noRef fits
     · rw [List.getElem?_append_right (by omega)] at got
-      rw [List.getElem?_append_right
-          (by
-            rw [← targets.length]; omega)] at found
-      obtain ⟨_, got', ok⟩ :=
-        (paramsOk tys level
-              (fun k t got => by
-                rw [Nat.zero_add, List.getElem?_append_left (List.getElem?_eq_some_iff.mp got).1]
-                exact got)
-              (by
-                rw [← targets.length]; omega)).get
-          found
-      rw [← targets.length, got] at got'; cases got'
-      exact ok
+      rw [List.getElem?_append_right (by rw [← targets.length]; omega)] at found
+      obtain ⟨_, got', ok⟩ := (paramsOk tys level
+        (fun k t got => by rw [Nat.zero_add, List.getElem?_append_left (List.getElem?_eq_some_iff.mp got).1]; exact got)
+        (by rw [← targets.length]; omega)).get found
+      rw [← targets.length, got] at got'; cases got'; exact ok
   have ok : Scope.Ok ⟨entryCheck f ctx.width, tys⟩ _ :=
     ⟨⟨targetTys f.sig.params passed, by simp [tys, entryCheck, Function.comp_def]⟩, store⟩
   refine
