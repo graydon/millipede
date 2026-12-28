@@ -500,8 +500,37 @@ partial def genAtoms (g : GenEnv) : List Ex → (GenEnv → List Atom → Exp) �
 than a borrow, left to right, then the borrows, left to right, next to the call. An argument is
 then never computed while a borrow before it is live. -/
 partial def genArgs (g : GenEnv) (args : List Ex) (k : GenEnv → List Atom → Exp) : Exp :=
-  genAtoms g (args.filter computed) fun g cs => go g args cs []
+  genAtoms g (args.filter computed) fun g cs =>
+    match borrow2Places args with
+    | some (p1, p2) =>
+      genPlace g p1 fun g cp1 =>
+        genPlace g p2 fun g cp2 =>
+          let pairTy := Ty.pair (.ref true p1.ty.core) (.ref true p2.ty.core)
+          let pairLvl := g.depth
+          let r1Lvl := g.depth + 1
+          let r2Lvl := g.depth + 2
+          let g' := g.push.push.push
+          .letIn pairTy (.borrow2 cp1 cp2)
+            (.letIn (.ref true p1.ty.core) (.read (.field (.var pairLvl) 0))
+              (.letIn (.ref true p2.ty.core) (.read (.field (.var pairLvl) 1))
+                (go2 g' args cs [r1Lvl, r2Lvl] [])))
+    | none => go g args cs []
 where
+  /-- Whether a place has no array/slice index. -/
+  staticPl : Pl → Bool
+    | .var .. => true
+    | .field base .. | .deref base .. => staticPl base
+    | .index .. => false
+  /-- The two places when `args` is a double exclusive borrow with at least one non-static place
+  and no other borrows or slices. -/
+  borrow2Places (es : List Ex) : Option (Pl × Pl) :=
+    let hasSlice := es.any fun | .slice .. => true | _ => false
+    let hasShared := es.any fun | .borrow false _ => true | _ => false
+    if hasSlice || hasShared then none
+    else
+      match es.filterMap fun | .borrow true p => some p | _ => none with
+      | [p1, p2] => if !(staticPl p1 && staticPl p2) then some (p1, p2) else none
+      | _ => none
   /-- Whether an argument is computed by an expression other than a borrow. -/
   computed (e : Ex) : Bool := !(e matches .borrow .. | .var .. | .lit .. | .unit)
   /-- Bind the rest of the arguments, whose computed ones are the atoms `cs`. -/
@@ -512,6 +541,15 @@ where
       | true, c :: cs => go g es cs (c :: acc)
       | true, [] => .atom .unit
       | false, cs => genAtom g e fun g a => go g es cs (a :: acc)
+  /-- Bind the rest of the arguments when the two exclusive borrows are already in `lvls`. -/
+  go2 (g : GenEnv) : List Ex → List Atom → List Nat → List Atom → Exp
+    | [], _, _, acc => k g acc.reverse
+    | .borrow true _ :: es, cs, l :: ls, acc => go2 g es cs ls (.var l :: acc)
+    | e :: es, cs, ls, acc =>
+      match computed e, cs with
+      | true, c :: cs => go2 g es cs ls (c :: acc)
+      | true, [] => .atom .unit
+      | false, cs => genAtom g e fun g a => go2 g es cs ls (a :: acc)
 /-- Build the Core place of a typed place, binding its indices to atoms. -/
 partial def genPlace (g : GenEnv) (p : Pl) (k : GenEnv → Place → Exp) : Exp :=
   match p with
