@@ -506,10 +506,9 @@ mp prove ladder by
   mp_case pre.Millipede.Lib.Crypto.X25519.ladderStep =>
     obtain ⟨rfl, _⟩ := Range.split_usize (n := 255) hsplit
     obtain ⟨hx2R, hz2R, hx3R, hz3R, hsw, _⟩ := hinv
-    have hlt : pref.length < bits := by
-      simp only [ladder.Pre, decide_eq_true_eq, Scalar.toNat_usize] at *
+    have htl : bits - 1 - pref.length < 256 := by
+      simp only [ladder.Pre, Scalar.toNat_usize] at *
       omega
-    have htl : bits - 1 - pref.length < 256 := by omega
     let t := bits - 1 - pref.length
     let kt := (k[t / 8].toUInt64 >>> UInt64.ofNat (t % 8)) &&& 1
     have hkt_bit : kt.toNat = Rfc8439.leNum (k.toList.map UInt8.toNat) / 2 ^ t % 2 :=
@@ -621,10 +620,10 @@ mp prove x25519 by
   mp_case post =>
     simp only [x25519.Post, feDecode255.Post, ladder.Post, feInvert.Post, feMul.Post,
       feEncode.Post] at *
-    obtain ⟨hx1R, _, _, hx1V, _, _⟩ := h_feDecode255
-    obtain ⟨hx2W, hz2W, hx2V, hz2V⟩ := h_ladder
-    obtain ⟨hziW, hziV⟩ := h_feInvert
-    obtain ⟨hrW, hrV⟩ := h_feMul
+    obtain ⟨_, _, _, hx1V, _, _⟩ := h_feDecode255
+    obtain ⟨_, _, hx2V, hz2V⟩ := h_ladder
+    obtain ⟨_, hziV⟩ := h_feInvert
+    obtain ⟨_, hrV⟩ := h_feMul
     have hclamp := leNum_clamp scalar
     dsimp only at hclamp
     have hout := congrArg (List.map UInt8.toNat) h_feEncode

@@ -15,7 +15,7 @@ cd "$root"
 seed_bug=0
 if [[ "${1:-}" == "--seed-bug" ]]; then seed_bug=1; shift; fi
 seed="${1:-1}"
-count="${2:-300}"
+count="${2:-450}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 

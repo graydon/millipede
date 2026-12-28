@@ -4,10 +4,11 @@ import Millipede.Target.A64.Asm
 /-!
 Differential execution generator and comparator for AArch64 (`Millipede.A64.Sem`).
 
-`gen SEED COUNT OUT_DIR` generates `COUNT` seeded straight-line and forward-branch AArch64 test
-cases, runs each on `Millipede.A64.step`, writes `OUT_DIR/model.txt` with the final registers,
-`NZCV` flags, and scratch memory, and writes `OUT_DIR/cases.s` holding the exact encoded bytes
-and starting state for `scripts/a64/exec_harness.c`.
+`gen SEED COUNT OUT_DIR` generates `COUNT` seeded AArch64 test cases (targeted edge cases,
+`bl`/`ret` call-return checks, multi-instruction dependency chains, and randomized straight-line
+plus forward/backward branch cases), runs each on `Millipede.A64.step`, writes `OUT_DIR/model.txt`
+with the final registers, `NZCV` flags, and scratch memory, and writes `OUT_DIR/cases.s` holding
+the exact encoded bytes and starting state for `scripts/a64/exec_harness.c`.
 
 `compare MODEL_DUMP RUN_DUMP [LABEL]` compares a harness run against `model.txt`, skipping any
 register or flag that the model leaves undefined, and exits non-zero on any mismatch.
@@ -93,18 +94,35 @@ def Rng.imm16 (rng : Rng) : Nat × Rng :=
 structure GenCtx where
   baseReg : Reg
   safeDsts : Array Reg
+  recent : Array Reg
   spOff : Nat
   hasFlags : Bool
   nextLabel : Nat
 
+inductive CaseBody where
+  | asm (instrs : List Instr)
+  | mach (instrs : List MachInstr)
+
 structure CaseSpec where
   regs : Array UInt64
-  instrs : List Instr
+  body : CaseBody
   initNzcv : Nat
 
 def CaseSpec.withBaseAndSp (regs : Array UInt64) (baseReg : Reg) (baseVal : Nat) (spVal : Nat) :
     Array UInt64 :=
   (regs.set! baseReg.num (UInt64.ofNat baseVal)).set! Reg.sp.num (UInt64.ofNat spVal)
+
+def GenCtx.pushRecent (ctx : GenCtx) (r : Reg) : GenCtx :=
+  if r == .sp then ctx
+  else
+    let next := ctx.recent.push r
+    let trimmed := if next.size > 6 then next.extract (next.size - 6) next.size else next
+    { ctx with recent := trimmed }
+
+def pickGpSrc (rng : Rng) (ctx : GenCtx) : Reg × Rng :=
+  let (p, r1) := rng.natBelow 10
+  if p < 5 && !ctx.recent.isEmpty then r1.pick ctx.recent
+  else r1.pick gpRegs
 
 /-- Pick an aligned byte offset in `[lo, hi]` for `width`. -/
 def pickAlignedOffset (rng : Rng) (width : Flat.Width) (lo hi : Nat) : Nat × Rng :=
@@ -123,54 +141,54 @@ def genBodyInstr (rng : Rng) (ctx : GenCtx) (allowMem : Bool := true) :
     List Instr × GenCtx × Rng := Id.run do
   let (d, r1) := rng.pick ctx.safeDsts
   let (s1, r2) := r1.pick allRegs
-  let (s2, r3) := r2.pick gpRegs
-  let (s1Gp, r4) := r3.pick gpRegs
+  let (s2, r3) := pickGpSrc r2 ctx
+  let (s1Gp, r4) := pickGpSrc r3 ctx
   let maxKind := if allowMem then 13 else 9
   let (kind, r5) := r4.natBelow maxKind
   if kind < 3 then
     let (op, r6) := r5.pick allRegOps
-    return ([.reg op d s1Gp s2], ctx, r6)
+    return ([.reg op d s1Gp s2], ctx.pushRecent d, r6)
   else if kind == 3 then
-    return ([.mvn d s1Gp], ctx, r5)
+    return ([.mvn d s1Gp], ctx.pushRecent d, r5)
   else if kind == 4 then
-    let (acc, r6) := r5.pick gpRegs
-    return ([.msub d s1Gp s2 acc], ctx, r6)
+    let (acc, r6) := pickGpSrc r5 ctx
+    return ([.msub d s1Gp s2 acc], ctx.pushRecent d, r6)
   else if kind == 5 then
     let (imm, r6) := r5.imm12
     let (sub?, r7) := r6.bool
     let instr := if sub? then Instr.subImm d s1 imm else Instr.addImm d s1 imm
-    return ([instr], ctx, r7)
+    return ([instr], ctx.pushRecent d, r7)
   else if kind == 6 then
     let (imm, r6) := r5.imm16
     let (shift, r7) := r6.natBelow 4
     let (keep?, r8) := r7.bool
     let instr := if keep? then Instr.movk d imm shift else Instr.movz d imm shift
-    return ([instr], ctx, r8)
+    return ([instr], ctx.pushRecent d, r8)
   else if kind == 7 then
     let (useImm, r6) := r5.bool
     if useImm then
       let (imm, r7) := r6.imm12
       return ([.cmpImm s1 imm], { ctx with hasFlags := true }, r7)
     else
-      let (lhs, r7) := r6.pick gpRegs
+      let (lhs, r7) := pickGpSrc r6 ctx
       return ([.cmp lhs s2], { ctx with hasFlags := true }, r7)
   else if kind == 8 then
     if ctx.hasFlags then
       let (cond, r6) := r5.pick allConds
-      return ([.cset d cond], ctx, r6)
+      return ([.cset d cond], ctx.pushRecent d, r6)
     else
       let (op, r6) := r5.pick allRegOps
-      return ([.reg op d s1Gp s2], ctx, r6)
+      return ([.reg op d s1Gp s2], ctx.pushRecent d, r6)
   else if kind == 9 then
     -- Base + offset load
     let (w, r6) := r5.pick allWidths
     let (useSp, r7) := r6.bool
     if useSp then
       let (off, r8) := pickAlignedOffset r7 w 0 (scratchSize - ctx.spOff)
-      return ([.ldr w d .sp off], ctx, r8)
+      return ([.ldr w d .sp off], ctx.pushRecent d, r8)
     else
       let (off, r8) := pickAlignedOffset r7 w 0 scratchSize
-      return ([.ldr w d ctx.baseReg off], ctx, r8)
+      return ([.ldr w d ctx.baseReg off], ctx.pushRecent d, r8)
   else if kind == 10 then
     -- Base + offset store
     let (w, r6) := r5.pick allWidths
@@ -192,11 +210,11 @@ def genBodyInstr (rng : Rng) (ctx : GenCtx) (allowMem : Bool := true) :
     if useSp then
       let maxIdx := (scratchSize - ctx.spOff - w.bytes) / scale
       let (idxVal, r11) := r10.range 0 maxIdx
-      return ([.movz idxReg idxVal 0, .ldrIdx w dstReg .sp idxReg scaled], ctx, r11)
+      return ([.movz idxReg idxVal 0, .ldrIdx w dstReg .sp idxReg scaled], ctx.pushRecent dstReg, r11)
     else
       let maxIdx := (scratchSize - w.bytes) / scale
       let (idxVal, r11) := r10.range 0 maxIdx
-      return ([.movz idxReg idxVal 0, .ldrIdx w dstReg ctx.baseReg idxReg scaled], ctx, r11)
+      return ([.movz idxReg idxVal 0, .ldrIdx w dstReg ctx.baseReg idxReg scaled], ctx.pushRecent dstReg, r11)
   else
     -- Indexed store
     let (w, r6) := r5.pick allWidths
@@ -215,9 +233,9 @@ def genBodyInstr (rng : Rng) (ctx : GenCtx) (allowMem : Bool := true) :
       let (idxVal, r11) := r10.range 0 maxIdx
       return ([.movz idxReg idxVal 0, .strIdx w srcReg ctx.baseReg idxReg scaled], ctx, r11)
 
-/-- Emit one top-level step, which may adjust `sp` (16-byte aligned) or emit a forward branch. -/
+/-- Emit one top-level step, which may adjust `sp` (16-byte aligned) or emit a forward/backward branch. -/
 def genTopStep (rng : Rng) (ctx : GenCtx) : List Instr × GenCtx × Rng := Id.run do
-  let (kind, r1) := rng.natBelow 12
+  let (kind, r1) := rng.natBelow 14
   if kind == 0 then
     -- Adjust sp by a 16-byte multiple staying inside [0x200, 0xE00]
     let (deltaSlots, r2) := r1.range 0 8
@@ -235,19 +253,31 @@ def genTopStep (rng : Rng) (ctx : GenCtx) : List Instr × GenCtx × Rng := Id.ru
     let (diamond?, r3) := r2.bool
     let lblA := ctx.nextLabel
     let lblB := ctx.nextLabel + 1
-    let (b1, _, r4) := genBodyInstr r3 ctx true
-    let (b2, _, r5) := genBodyInstr r4 ctx true
+    let (b1, ctx1, r4) := genBodyInstr r3 ctx true
+    let (b2, ctx2, r5) := genBodyInstr r4 ctx1 true
     if diamond? then
       let instrs := [.bcond cond lblA] ++ b1 ++ [.b lblB, .label lblA] ++ b2 ++ [.label lblB]
-      return (instrs, { ctx with nextLabel := lblB + 1 }, r5)
+      return (instrs, { ctx2 with nextLabel := lblB + 1 }, r5)
     else
       let instrs := [.bcond cond lblA] ++ b1 ++ [.label lblA]
-      return (instrs, { ctx with nextLabel := lblA + 1 }, r4)
+      return (instrs, { ctx1 with nextLabel := lblA + 1 }, r4)
   else if kind == 2 then
     -- Unconditional forward branch skipping dead instruction(s)
     let lbl := ctx.nextLabel
     let (b1, _, r2) := genBodyInstr r1 ctx false
     return ([.b lbl] ++ b1 ++ [.label lbl], { ctx with nextLabel := lbl + 1 }, r2)
+  else if kind == 3 && ctx.hasFlags then
+    -- Guarded backward conditional branch (loop-free negative offset)
+    let (cond, r2) := r1.pick allConds
+    let lBack := ctx.nextLabel
+    let lEntry := ctx.nextLabel + 1
+    let lDone := ctx.nextLabel + 2
+    let (b1, ctx1, r3) := genBodyInstr r2 ctx true
+    let (b2, ctx2, r4) := genBodyInstr r3 ctx1 true
+    let instrs :=
+      [.b lEntry, .label lBack] ++ b1 ++ [.b lDone, .label lEntry, .bcond cond lBack] ++ b2 ++
+        [.label lDone]
+    return (instrs, { ctx2 with nextLabel := lDone + 1 }, r4)
   else
     genBodyInstr r1 ctx true
 
@@ -278,7 +308,7 @@ def genTargetedCase (idx : Nat) (rng : Rng) : CaseSpec × Rng := Id.run do
       .reg .lslv rB rA rC, .reg .lsrv rC rB rD, .reg .asrv rD rC rE,
       .mvn rE rD, .msub rA rB rC rE, .cmp rA rD
     ]
-    return ({ regs, instrs, initNzcv }, r)
+    return ({ regs, body := .asm instrs, initNzcv }, r)
   else if idx == 1 then
     -- udiv and sdiv corner cases: zero divisor, INT64_MIN / -1, all sign combinations
     let regs := ((((regs.set! rA.num 0x8000000000000000).set! rB.num 0xffffffffffffffff).set!
@@ -296,7 +326,7 @@ def genTargetedCase (idx : Nat) (rng : Rng) : CaseSpec × Rng := Id.run do
       .reg .udiv rD rE rB,  -- small / allOnes
       .cmp rH rA
     ]
-    return ({ regs, instrs, initNzcv }, r)
+    return ({ regs, body := .asm instrs, initNzcv }, r)
   else if idx == 2 then
     -- umulh, mul, and msub aliasing corner cases
     let regs := ((regs.set! rA.num 0xffffffffffffffff).set! rB.num 0x8000000000000000).set!
@@ -310,7 +340,7 @@ def genTargetedCase (idx : Nat) (rng : Rng) : CaseSpec × Rng := Id.run do
       .msub rC rC rC rA,
       .cmp rD rE
     ]
-    return ({ regs, instrs, initNzcv }, r)
+    return ({ regs, body := .asm instrs, initNzcv }, r)
   else if idx == 3 then
     -- Shifts with boundary counts (0, 1, 31, 32, 63, 64, 65, -1) and negative LHS
     let regs := (regs.set! rA.num 0x8000000000000001).set! rB.num 0xffffffffffffffff
@@ -324,7 +354,7 @@ def genTargetedCase (idx : Nat) (rng : Rng) : CaseSpec × Rng := Id.run do
       .reg .asrv rD rA rB,
       .cmp rD rG
     ]
-    return ({ regs, instrs, initNzcv }, r)
+    return ({ regs, body := .asm instrs, initNzcv }, r)
   else if idx == 4 then
     -- movz and movk across all 4 shifts + mvn
     let instrs : List Instr := [
@@ -333,7 +363,7 @@ def genTargetedCase (idx : Nat) (rng : Rng) : CaseSpec × Rng := Id.run do
       .mvn rC rA, .movk rC 0x0000 1,
       .cmp rA rC
     ]
-    return ({ regs, instrs, initNzcv }, r)
+    return ({ regs, body := .asm instrs, initNzcv }, r)
   else if idx == 5 then
     -- addImm, subImm, cmpImm with sp and GP registers at boundary immediates
     let instrs : List Instr := [
@@ -342,7 +372,7 @@ def genTargetedCase (idx : Nat) (rng : Rng) : CaseSpec × Rng := Id.run do
       .cmpImm .sp 0, .cset rE .hi,
       .cmpImm .sp 4095, .addImm .sp baseReg 2048
     ]
-    return ({ regs, instrs, initNzcv }, r)
+    return ({ regs, body := .asm instrs, initNzcv }, r)
   else if idx ≥ 6 && idx < 16 then
     -- All 10 Conds on cset and bcond, testing equal, unsigned lt/gt, signed overflow
     let cond := allConds[idx - 6]!
@@ -366,7 +396,7 @@ def genTargetedCase (idx : Nat) (rng : Rng) : CaseSpec × Rng := Id.run do
       .cmp rB rA,
       .cset rE cond
     ]
-    return ({ regs, instrs, initNzcv }, r)
+    return ({ regs, body := .asm instrs, initNzcv }, r)
   else if idx ≥ 16 && idx < 20 then
     -- Base+offset loads and stores across w1, w2, w4, w8, sp, and unaligned GP base
     let w := allWidths[idx - 16]!
@@ -385,7 +415,7 @@ def genTargetedCase (idx : Nat) (rng : Rng) : CaseSpec × Rng := Id.run do
       .ldr w rE rE 0, -- dst == base
       .cmp rC rD
     ]
-    return ({ regs, instrs, initNzcv }, r)
+    return ({ regs, body := .asm instrs, initNzcv }, r)
   else if idx ≥ 20 && idx < 24 then
     -- Indexed loads and stores (scaled and unscaled, positive and negative wrap-around index)
     let w := allWidths[idx - 20]!
@@ -403,7 +433,7 @@ def genTargetedCase (idx : Nat) (rng : Rng) : CaseSpec × Rng := Id.run do
       .ldrIdx w rB .sp rE true,
       .cmp rC rD
     ]
-    return ({ regs, instrs, initNzcv }, r)
+    return ({ regs, body := .asm instrs, initNzcv }, r)
   else if idx ≥ 24 && idx < 28 then
     -- Multi-branch forward control flow with taken and not-taken paths and scratch writes
     let cond1 := allConds[(idx * 3) % allConds.size]!
@@ -424,9 +454,9 @@ def genTargetedCase (idx : Nat) (rng : Rng) : CaseSpec × Rng := Id.run do
       .label 2,
       .cset rD cond2
     ]
-    return ({ regs, instrs, initNzcv }, r)
-  else
-    -- idx in 28..31: no cmp/cmpImm at all, so NZCV remains undefined (`????`)
+    return ({ regs, body := .asm instrs, initNzcv }, r)
+  else if idx ≥ 28 && idx < 32 then
+    -- No cmp/cmpImm at all, so NZCV remains undefined (`????`)
     let instrs : List Instr := [
       .reg .add rA rB rC,
       .reg .asrv rD rA rE,
@@ -441,10 +471,135 @@ def genTargetedCase (idx : Nat) (rng : Rng) : CaseSpec × Rng := Id.run do
       .reg .eor rA rA rA,
       .label 0
     ]
-    return ({ regs, instrs, initNzcv }, r)
+    return ({ regs, body := .asm instrs, initNzcv }, r)
+  else if idx ≥ 32 && idx < 36 then
+    -- Extended sdiv/udiv edge cases + aliasing (INT64_MIN / {1, 2, -2}, INT64_MAX / -1, -7 / 3, 7 / -3, -7 / -3)
+    let rF := safe[5]!
+    let rG := safe[6]!
+    let rH := safe[7]!
+    let regs := ((((((regs.set! rA.num 0x8000000000000000).set! rB.num 2).set!
+      rC.num 0xfffffffffffffffe).set! rD.num 0x7fffffffffffffff).set!
+      rE.num 0xffffffffffffffff).set! rF.num 0xfffffffffffffff9).set!
+      rG.num 0xfffffffffffffffd
+    let instrs : List Instr := [
+      .reg .sdiv rH rA rB,   -- INT64_MIN / 2
+      .reg .sdiv rA rA rC,   -- INT64_MIN / -2 (dst == lhs)
+      .reg .sdiv rD rD rE,   -- INT64_MAX / -1
+      .movz rB 3 0,
+      .reg .sdiv rC rF rB,   -- -7 / 3
+      .movz rB 7 0,
+      .reg .sdiv rE rB rG,   -- 7 / -3
+      .reg .sdiv rF rF rG,   -- -7 / -3 (dst == lhs)
+      .reg .udiv rG rG rG,   -- x / x = 1
+      .movz rB 0 0,
+      .reg .udiv rB rB rB,   -- 0 / 0 = 0
+      .cmp rH rA
+    ]
+    return ({ regs, body := .asm instrs, initNzcv }, r)
+  else if idx ≥ 36 && idx < 40 then
+    -- Overlapping wide-store -> narrow-load & narrow-store -> wide-load (base+off and indexed)
+    let w := allWidths[idx - 36]!
+    let regs := (regs.set! rA.num 0x1122334455667788).set! rB.num 0xfedcba9876543210
+    let rF := safe[5]!
+    let instrs : List Instr := [
+      .str .w8 rA baseReg 256,
+      .ldr .w1 rC baseReg 256,
+      .ldr .w1 rD baseReg 263,
+      .ldr .w2 rE baseReg 258,
+      .ldr .w4 rF baseReg 260,
+      .str w rB baseReg 256,
+      .ldr .w8 rA baseReg 256,
+      .movz rC 256 0,
+      .strIdx w rB baseReg rC false,
+      .ldrIdx .w8 rD baseReg rC false,
+      .cmp rA rD
+    ]
+    return ({ regs, body := .asm instrs, initNzcv }, r)
+  else if idx ≥ 40 && idx < 44 then
+    -- Signed overflow and carry flag edges on cmp & cmpImm across all 10 Conds
+    let pairs : Array (UInt64 × UInt64) := #[
+      (0x8000000000000000, 1),                 -- V=1, N=0, C=1, Z=0
+      (0x7fffffffffffffff, 0xffffffffffffffff), -- V=1, N=1, C=0, Z=0
+      (0, 1),                                  -- V=0, N=1, C=0, Z=0
+      (0x8000000000000000, 0x8000000000000000)  -- V=0, N=0, C=1, Z=1
+    ]
+    let (lhsV, rhsV) := pairs[idx - 40]!
+    let regs := (regs.set! rA.num lhsV).set! rB.num rhsV
+    let rF := safe[5]!
+    let rG := safe[6]!
+    let instrs : List Instr := [
+      .cmp rA rB,
+      .cset rC .lt, .cset rD .le, .cset rE .gt, .cset rF .ge, .cset rG .hi,
+      .reg .add rC rC rD, .reg .add rC rC rE, .reg .add rC rC rF, .reg .add rC rC rG,
+      .cset rD .lo, .cset rE .hs, .cset rF .ls, .cset rG .eq,
+      .reg .add rC rC rD, .reg .add rC rC rE, .reg .add rC rC rF, .reg .add rC rC rG,
+      .cmpImm rA (if idx % 2 == 0 then 0 else 4095),
+      .cset rD .ne
+    ]
+    return ({ regs, body := .asm instrs, initNzcv }, r)
+  else if idx == 44 || idx == 45 then
+    -- blRel + ret subroutine call/return checking exact PC-independent x30 delta
+    let safeNoLr := safe.filter (· != .x30)
+    let tA := safeNoLr[0]!
+    let tB := safeNoLr[1]!
+    let tC := safeNoLr[2]!
+    let tD := safeNoLr[3]!
+    let machs : List MachInstr := [
+      .blRel 8,                   -- +0: x30 := pc+4, jump to +8
+      .bRel 32,                   -- +4: jump to +36
+      .plain (.addImm tA .x30 0), -- +8: tA := pc+4
+      .blRel 12,                  -- +12: x30 := pc+16, jump to +24
+      .plain (.reg .sub tB .x30 tA), -- +16: tB := (pc+16) - (pc+4) = 12
+      .bRel 16,                   -- +20: jump to +36
+      .plain (.reg (if idx == 44 then .add else .eor) tC tC tD), -- +24: callee body
+      .plain .ret,                -- +28: return to x30 (+16)
+      .plain (.movz tC 0xbad 0),  -- +32: dead
+      .plain (.movz tA 0 0),      -- +36: scrub raw PC from tA
+      .plain (.movz .x30 0 0)     -- +40: scrub raw PC from x30
+    ]
+    return ({ regs, body := .mach machs, initNzcv }, r)
+  else
+    -- idx in 46..55: deep multi-instruction dependency chains
+    let cond1 := allConds[idx % allConds.size]!
+    let cond2 := allConds[(idx * 3 + 2) % allConds.size]!
+    let w := allWidths[idx % allWidths.size]!
+    let rF := safe[5]!
+    let regs := ((regs.set! rA.num (if idx % 2 == 0 then 0x8000000000000001 else 0x7ffffffffffffffe)).set!
+      rB.num (if idx % 3 == 0 then 0xffffffffffffff9c else 0x123456789abcdef1)).set!
+      rC.num (UInt64.ofNat (idx * 7 + 5))
+    let instrs : List Instr := [
+      .reg .eor rD rA rB,
+      .reg .asrv rD rD rC,
+      .reg .mul rE rD rB,
+      .reg .umulh rF rE rA,
+      .msub rA rE rF rD,
+      .reg .sdiv rB rA rC,
+      .reg .udiv rC rF rB,
+      .reg .add rD rB rC,
+      .str .w8 rD baseReg 512,
+      .str w rE baseReg 512,
+      .ldr .w8 rF baseReg 512,
+      .ldr w rA baseReg 512,
+      .cmp rF rD,
+      .bcond cond1 0,
+      .reg .lslv rD rF rA,
+      .movk rD 0x5a5a 2,
+      .b 1,
+      .label 0,
+      .mvn rD rF,
+      .reg .lsrv rD rD rA,
+      .label 1,
+      .cmpImm rD 1024,
+      .cset rE cond2,
+      .bcond cond2 2,
+      .reg .sub rF rD rE,
+      .label 2,
+      .addImm rA rF 77
+    ]
+    return ({ regs, body := .asm instrs, initNzcv }, r)
 
 def genCase (idx : Nat) (rng : Rng) : CaseSpec × Rng := Id.run do
-  if idx < 32 then
+  if idx < 56 then
     return genTargetedCase idx rng
   let mut r := rng
   let mut initRegs := Array.mkEmpty 32
@@ -460,7 +615,8 @@ def genCase (idx : Nat) (rng : Rng) : CaseSpec × Rng := Id.run do
   let (noFlagsRoll, r2) := r.natBelow 8
   let allowFlags := noFlagsRoll != 0
   r := r2
-  let mut ctx : GenCtx := { baseReg, safeDsts, spOff := initSpOffset, hasFlags := false, nextLabel := 0 }
+  let mut ctx : GenCtx :=
+    { baseReg, safeDsts, recent := #[], spOff := initSpOffset, hasFlags := false, nextLabel := 0 }
   let mut instrs : List Instr := []
   if allowFlags then
     let (useImm, r3) := r.bool
@@ -470,7 +626,7 @@ def genCase (idx : Nat) (rng : Rng) : CaseSpec × Rng := Id.run do
     r := r6
     instrs := if useImm then [.cmpImm lhs imm] else [.cmp lhs rhs]
     ctx := { ctx with hasFlags := true }
-  let (len, r7) := r.range 4 15
+  let (len, r7) := r.range 6 18
   r := r7
   for _ in [:len] do
     let (stepInstrs, ctx', r') := genTopStep r ctx
@@ -482,7 +638,7 @@ def genCase (idx : Nat) (rng : Rng) : CaseSpec × Rng := Id.run do
     ctx := if allowFlags then ctx' else { ctx' with hasFlags := false }
     r := r'
   let initNzcv := (idx * 5 + 3) % 16
-  return ({ regs, instrs, initNzcv }, r)
+  return ({ regs, body := .asm instrs, initNzcv }, r)
 
 def hexDigit (n : Nat) : UInt8 :=
   if n < 10 then UInt8.ofNat ('0'.toNat + n)
@@ -520,9 +676,20 @@ def dumpScratch (mem : Memory) : String := Id.run do
     buf := buf.push (hexDigit (b &&& 0xf))
   return String.fromUTF8! buf
 
+def encodeBody : CaseBody → Except String (List UInt8 × Nat)
+  | .asm instrs => do
+    let out ← A64.assemble instrs
+    return (out.bytes, instrs.length)
+  | .mach machs => do
+    let bytes ← machs.foldlM (init := []) fun acc m =>
+      match A64.encodeBytes m with
+      | some bs => .ok (acc ++ bs)
+      | none => .error "A64.encodeBytes failed"
+    return (bytes, machs.length)
+
 def runModelCase (spec : CaseSpec) : Except String (List UInt8 × String) := do
-  let out ← A64.assemble spec.instrs
-  let codeArr := ByteArray.mk out.bytes.toArray
+  let (bytes, instrCount) ← encodeBody spec.body
+  let codeArr := ByteArray.mk bytes.toArray
   let codeLen := codeArr.size
   let mem : Memory :=
     { bytes := fun addr =>
@@ -544,8 +711,8 @@ def runModelCase (spec : CaseSpec) : Except String (List UInt8 × String) := do
       flags := Flags.undefined,
       mem,
       world := [] }
-  match runA64 env codeLen (spec.instrs.length + 5) start with
-  | none => return (out.bytes, "stuck")
+  match runA64 env codeLen (instrCount * 2 + 16) start with
+  | none => return (bytes, "stuck")
   | some final =>
     let regParts := allRegs.toList.map fun reg =>
       match final.regs reg with
@@ -554,7 +721,7 @@ def runModelCase (spec : CaseSpec) : Except String (List UInt8 × String) := do
     let flags := final.flags
     let flagStr := s!"{flagText flags.n}{flagText flags.z}{flagText flags.c}{flagText flags.v}"
     let memStr := dumpScratch final.mem
-    return (out.bytes, s!"{" ".intercalate regParts} {flagStr} {memStr}")
+    return (bytes, s!"{" ".intercalate regParts} {flagStr} {memStr}")
 
 def asmPreamble : String :=
   ".text\n" ++

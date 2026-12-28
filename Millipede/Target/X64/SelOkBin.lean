@@ -507,15 +507,20 @@ public theorem bin_rol32 {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : M
           simp only [MachState.setReg, MachState.mk.injEq, and_true]
           funext r; by_cases hr : r = .r11 <;> simp [hr]
         by_cases hz : y.toNat % 32 = 0
-        · have s1 :=
-            KRun.setReg (.rotl32CL .r11) m .r11 x Flags.undefined (by simp [keepsRsp])
-              (by simp [execPlain, hx, hy, hz])
+        · let low := BitVec.ofNat 64 (x.toNat % 2 ^ 32)
+          have s1 :=
+            KRun.setReg (.rotl32CL .r11) m .r11 low Flags.undefined (by simp [keepsRsp])
+              (by simp [execPlain, hx, hy, hz, low])
           have s2 :=
             KRun.setReg (.movRR32 .r11 .r11)
-              { m.setReg .r11 x with
+              { m.setReg .r11 low with
                 flags := Flags.undefined, rip := m.rip }
               .r11 (BinOp.eval .rol32 x y) Flags.undefined (by simp [keepsRsp])
-              (by simp [execPlain, MachState.setReg, rol32_zero_eq x y hz])
+              (by
+                have hlow : (low.setWidth 32).setWidth 64 = BinOp.eval .rol32 x y := by
+                  rw [← rol32_zero_eq x y hz]; apply BitVec.eq_of_toNat_eq
+                  simp [low]
+                simp [execPlain, MachState.setReg, hlow])
           simpa [setReg_r11] using s1.append s2
         · let rotv :=
             BitVec.ofNat 64
