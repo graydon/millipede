@@ -248,8 +248,7 @@ public structure SshClientModel where
   userPk : List UInt8
 
 /-- Project concrete `ClientRoot` onto its abstract `SshClientModel`. -/
-@[expose]
-public def ClientRoot.model (r : ClientRoot) : SshClientModel :=
+public abbrev ClientRoot.model (r : ClientRoot) : SshClientModel :=
   { phase := r.phase
     closed := r.closed
     failed := r.failed
@@ -296,34 +295,13 @@ public abbrev SshClientModel.Inv (m : SshClientModel) : Prop :=
 /-- Coupled invariant relating `ClientRoot.phase` to `transport.state`, `chan`,
 transcript lengths, AEAD cipher activation, and `A2` Ed25519 host-key pinning. -/
 public abbrev ClientRoot.Inv (r : ClientRoot) : Prop :=
-  Sftp.Channel.Wf r.chan ∧
-  r.cfg.testPathLen ≤ 255 ∧
-  r.cfg.execCmdLen ≤ 255 ∧
-  r.tr.vcLen ≤ 64 ∧
-  r.tr.vsLen ≤ 64 ∧
-  r.tr.icLen ≤ 300 ∧
-  r.tr.isLen ≤ 300 ∧
-  (r.phase = .init → r.transport.state = .init ∧ r.cipher.active = false) ∧
-  (r.phase = .bannerExchanged → r.transport.state = .bannerSent ∧ r.cipher.active = false) ∧
-  (r.phase = .userAuth → r.transport.state = .userAuth ∧ r.cipher.active = true) ∧
-  (r.phase.rank ≥ SessionPhase.authenticated.rank ∧ r.phase ≠ .rejected ∧ r.phase ≠ .closed →
-    r.transport.state = .connected ∧ r.cipher.active = true) ∧
-  (r.phase.rank ≥ SessionPhase.sftpReady.rank ∧ r.phase ≠ .rejected ∧ r.phase ≠ .closed →
-    r.chan.phase.toNat ≥ 2) ∧
-  (r.phase.rank ≥ SessionPhase.userAuth.rank ∧ r.phase ≠ .rejected ∧ r.phase ≠ .closed →
-    ∃ (sig64 : List UInt8), sig64.length = 64 ∧
-      Ed25519.edVerifySpec r.tr.expectedHostPk.toList r.tr.sessionId.toList sig64 = true)
+  r.model.Inv ∧ r.BufWf
 
 /-- `ClientRoot.Inv` factors cleanly into the abstract `SshClientModel.Inv` and concrete
 `ClientRoot.BufWf`. -/
 public theorem ClientRoot.Inv_iff_model (r : ClientRoot) :
-    ClientRoot.Inv r ↔ r.model.Inv ∧ r.BufWf := by
-  constructor
-  · intro h
-    rcases h with ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13⟩
-    exact ⟨⟨h1, h8, h9, h10, h11, h12, h13⟩, ⟨h2, h3, h4, h5, h6, h7⟩⟩
-  · rintro ⟨⟨h1, h8, h9, h10, h11, h12, h13⟩, ⟨h2, h3, h4, h5, h6, h7⟩⟩
-    exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13⟩
+    ClientRoot.Inv r ↔ r.model.Inv ∧ r.BufWf :=
+  Iff.rfl
 
 /- Zeroize a 32-byte `Secret UInt8` buffer. -/
 public mp def clientZeroizeSec32 (buf : &mut Arr (Secret UInt8) 32) : Unit := do
@@ -558,7 +536,7 @@ public mp def clientKexExchange (r : &mut ClientRoot) requires
   let rlen := try? clientRecvPkt (&mut r.io) (&mut r.cipher) (&r.sec.cipherKeys) (&mut r.sec.ptSec)
   if rlen < 1 then return err ()
   if rlen > sessionPayloadMax then return err ()
-  if r.io.pkt[0] != 31 then return err ()
+  if r.io.pkt[0] != KexAuth.msgKexHybridReply then return err ()
   let mut trBuf : Arr (Secret UInt8) 3360 := r.kex.trPub
   let mut encSec : Arr (Secret UInt8) 32 := .replicate _ 0
   let mut decSec : Arr (Secret UInt8) 32 := .replicate _ 0

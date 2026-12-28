@@ -27,6 +27,18 @@ namespace Millipede.Lib.Io
 
 open Millipede.Lib.Sys
 
+/-- Linux `read` system call number (`0`). -/
+public abbrev sysReadNr : Nat :=
+  0
+
+/-- Linux `write` system call number (`1`). -/
+public abbrev sysWriteNr : Nat :=
+  1
+
+/-- Linux `exit` system call number (`60`). -/
+public abbrev sysExitNr : Nat :=
+  60
+
 /- Validate a raw read or receive count `r` against buffer capacity `cap`. -/
 public mp def readCount (r : Int64) (cap : usize)
     ensures (∀ n, result = ok n → n ≤ cap) ∧ (result = ok 0 → r = 0) :
@@ -40,8 +52,8 @@ public mp def readCount (r : Int64) (cap : usize)
 /- Write at most `data.len` bytes from `data` once, returning the count written or a negated errno. -/
 public mp def writeOnce (fd : UInt64) (data : &[UInt8])
     ensures (∀ n, result = ok n → n ≤ data.len) ∧
-      Trace.Always (Trace.Calls (.syscall 1)) events ∧
-      ∃ e, events = [e] ∧ e.call.name = .syscall 1 ∧ e.call.bytesIn = data.toList :
+      Trace.Always (Trace.Calls (.syscall sysWriteNr)) events ∧
+      ∃ e, events = [e] ∧ e.call.name = .syscall sysWriteNr ∧ e.call.bytesIn = data.toList :
     Result Int64 usize := do
   let r := fdWrite fd data
   if r < 0 then
@@ -53,7 +65,7 @@ public mp def writeOnce (fd : UInt64) (data : &[UInt8])
 /- One write of the bytes of `data` from `off`: the offset past the bytes written, which is `off`
 when nothing was written. -/
 public mp def writeSome (fd : UInt64) (data : &[UInt8]) (off : usize)
-    ensures result ≤ data.len ∧ Trace.Always (Trace.Calls (.syscall 1)) events : usize := do
+    ensures result ≤ data.len ∧ Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : usize := do
   if off ≥ data.len then
     return data.len
   let r := fdWrite fd (&data[off...<data.len])
@@ -64,10 +76,10 @@ public mp def writeSome (fd : UInt64) (data : &[UInt8]) (off : usize)
 /- Write every byte of `data` to `fd`, calling `write` again for short writes and returning `ok ()`
 or a negated errno. -/
 public mp def tryWriteAll (fd : UInt64) (data : &[UInt8])
-    ensures Trace.Always (Trace.Calls (.syscall 1)) events : Result Int64 Unit := do
+    ensures Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Result Int64 Unit := do
   let mut off : usize := 0
   let mut errCode : Int64 := 0
-  for _ in data invariant _ _ => off' ≤ data.len ∧ Trace.Always (Trace.Calls (.syscall 1)) events do
+  for _ in data invariant _ _ => off' ≤ data.len ∧ Trace.Always (Trace.Calls (.syscall sysWriteNr)) events do
     if errCode == 0 && off < data.len then
       let r := writeOnce fd (&data[off...<data.len])
       match r with
@@ -86,10 +98,10 @@ public mp def tryWriteAll (fd : UInt64) (data : &[UInt8])
 
 /- Whether every byte of `data` is written to `fd`. A write that writes nothing ends the loop. -/
 public mp def writeAll (fd : UInt64) (data : &[UInt8])
-    ensures Trace.Always (Trace.Calls (.syscall 1)) events : Bool := do
+    ensures Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Bool := do
   let mut off : usize := 0
   let mut ok := true
-  for _ in data invariant _ _ => off' ≤ data.len ∧ Trace.Always (Trace.Calls (.syscall 1)) events do
+  for _ in data invariant _ _ => off' ≤ data.len ∧ Trace.Always (Trace.Calls (.syscall sysWriteNr)) events do
     if ok && off < data.len then
       let next := writeSome fd data off
       if next == off then
@@ -100,7 +112,7 @@ public mp def writeAll (fd : UInt64) (data : &[UInt8])
 /- One read of at most 4096 bytes from `fd` into the front of `buf`: the number of bytes read, 0 at
 the end of the input or on an error. -/
 public mp def readBlock (fd : UInt64) (buf : &mut Arr UInt8 4096)
-    ensures result ≤ 4096 ∧ Trace.Always (Trace.Calls (.syscall 0)) events : usize := do
+    ensures result ≤ 4096 ∧ Trace.Always (Trace.Calls (.syscall sysReadNr)) events : usize := do
   let r := fdRead fd (&mut buf[0...<4096])
   if r < 0 || r > 4096 then
     return 0
@@ -144,7 +156,7 @@ public mp def Input.start (inp : &mut Input) (fd : UInt64)
 
 /- The next byte of `inp`, whose buffer is `buf`, or 256 at the end of the input. -/
 public mp def getByte (inp : &mut Input) (buf : &mut Arr UInt8 4096)
-    ensures result ≤ 256 ∧ Trace.Always (Trace.Calls (.syscall 0)) events : UInt64 := do
+    ensures result ≤ 256 ∧ Trace.Always (Trace.Calls (.syscall sysReadNr)) events : UInt64 := do
   if inp.pos < inp.len && inp.len ≤ 4096 then
     let b := buf[inp.pos.toUsize]
     inp.pos := inp.pos + 1
@@ -172,7 +184,7 @@ public mp def Output.start (out : &mut Output) (fd : UInt64)
 /- Write out the bytes waiting in `out`, whose buffer is `buf`: whether every write so far
 succeeded. -/
 public mp def flush (out : &mut Output) (buf : &mut Arr UInt8 4096)
-    ensures out'.len.toNat = 0 ∧ Trace.Always (Trace.Calls (.syscall 1)) events : Bool := do
+    ensures out'.len.toNat = 0 ∧ Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Bool := do
   let n : usize := if out.len > 4096 then 4096 else out.len.toUsize
   out.len := 0
   if out.failed || n == 0 then
@@ -183,7 +195,7 @@ public mp def flush (out : &mut Output) (buf : &mut Arr UInt8 4096)
 
 /- Append `b` to `out`, whose buffer is `buf`, writing the buffer out first when it is full. -/
 public mp def putByte (out : &mut Output) (buf : &mut Arr UInt8 4096) (b : UInt8)
-    ensures Trace.Always (Trace.Calls (.syscall 1)) events : Unit := do
+    ensures Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Unit := do
   if out.len < 4096 then
     buf[out.len.toUsize] := b
     out.len := out.len + 1
@@ -229,7 +241,7 @@ public def StdioEvent.ofEvent (e : Event) : Option StdioEvent :=
   | .cfn "mp_putbyte" =>
     (decodeU64Pair e.call.args).map fun (fd, b) => .writeByte fd b.toUInt8
   | .cfn "mp_flush" => (decodeU64 e.call.args).map .flush
-  | .syscall 60 => (decodeU64 e.call.args).map .exit
+  | .syscall n => if n == sysExitNr then (decodeU64 e.call.args).map .exit else none
   | _ => none
 
 /-- The byte read by a single `Event`, if `StdioEvent.ofEvent` projects it to `readByte _ (some b)`. -/
@@ -315,7 +327,7 @@ public theorem StdioEvent.ofEvent_flush {e : Event} {fd : UInt64}
 /-- An `exit` (`syscall 60`) event with a 1-word or 2-word `status` projects to
 `StdioEvent.exit`. -/
 public theorem StdioEvent.ofEvent_exit {e : Event} {status : UInt64}
-    (hname : e.call.name = .syscall 60)
+    (hname : e.call.name = .syscall sysExitNr)
     (hargs : e.call.args = [status.toNat] ∨ e.call.args = [status.toNat, 0]) :
     StdioEvent.ofEvent e = some (.exit status) := by
   rcases hargs with h | h <;>
@@ -324,14 +336,14 @@ public theorem StdioEvent.ofEvent_exit {e : Event} {status : UInt64}
 /-- No event of `trace` calls the exit syscall. -/
 @[expose]
 public def NoExit (trace : List Event) : Prop :=
-  Trace.Always (fun e => e.call.name ≠ .syscall 60) trace
+  Trace.Always (fun e => e.call.name ≠ .syscall sysExitNr) trace
 
 @[simp]
 public theorem noExit_nil : NoExit [] := by simp [NoExit]
 
 @[simp]
 public theorem noExit_cons {e : Event} {t : List Event} :
-    NoExit (e :: t) ↔ e.call.name ≠ .syscall 60 ∧ NoExit t := by simp [NoExit]
+    NoExit (e :: t) ↔ e.call.name ≠ .syscall sysExitNr ∧ NoExit t := by simp [NoExit]
 
 @[simp]
 public theorem noExit_append {a b : List Event} : NoExit (a ++ b) ↔ NoExit a ∧ NoExit b := by
@@ -395,12 +407,13 @@ public theorem pureEvents_flush {e : Event} (hname : e.call.name = .cfn "mp_flus
 `StdioEvent.inputBytes`. -/
 @[expose]
 public def ExitEvents (events : List Event) (w r : List UInt8) : Prop :=
-  (∀ before e after, events = before ++ e :: after → e.call.name = .syscall 60 → after = []) ∧
-  Trace.Eventually (Trace.Calls (.syscall 60)) events ∧
+  (∀ before e after, events = before ++ e :: after → e.call.name = .syscall sysExitNr →
+    after = []) ∧
+  Trace.Eventually (Trace.Calls (.syscall sysExitNr)) events ∧
   StdioEvent.outputBytes events = w ∧ StdioEvent.inputBytes events = r
 
 public theorem exitEvents_finish {e₁ e₂ : Event}
-    (h₁ : e₁.call.name = .cfn "mp_flush") (h₂ : e₂.call.name = .syscall 60) :
+    (h₁ : e₁.call.name = .cfn "mp_flush") (h₂ : e₂.call.name = .syscall sysExitNr) :
     ExitEvents [e₁, e₂] [] [] := by
   refine ⟨?_, ⟨e₂, by simp, h₂⟩, ?_, ?_⟩
   · intro before e after h heq
@@ -434,8 +447,9 @@ public theorem exitEvents_append_left {a b : List Event} {w₁ w₂ r₁ r₂ : 
 /-- `events` ends with an `exit status` syscall, writes `w`, and reads `r`. -/
 @[expose]
 public def ExitEventsStatus (status : UInt64) (events : List Event) (w r : List UInt8) : Prop :=
-  (∀ before e after, events = before ++ e :: after → e.call.name = .syscall 60 → after = []) ∧
-  (∃ e ∈ events, e.call.name = .syscall 60 ∧ StdioEvent.ofEvent e = some (.exit status)) ∧
+  (∀ before e after, events = before ++ e :: after → e.call.name = .syscall sysExitNr →
+    after = []) ∧
+  (∃ e ∈ events, e.call.name = .syscall sysExitNr ∧ StdioEvent.ofEvent e = some (.exit status)) ∧
   StdioEvent.outputBytes events = w ∧ StdioEvent.inputBytes events = r
 
 public theorem exitEvents_of_status {status : UInt64} {events : List Event} {w r : List UInt8}
@@ -444,7 +458,7 @@ public theorem exitEvents_of_status {status : UInt64} {events : List Event} {w r
 
 public theorem exitEventsStatus_finish {status : UInt64} {e₁ e₂ : Event}
     (h₁ : e₁.call.name = .cfn "mp_flush")
-    (h₂ : e₂.call.name = .syscall 60)
+    (h₂ : e₂.call.name = .syscall sysExitNr)
     (ha₂ : e₂.call.args = [status.toNat] ∨ e₂.call.args = [status.toNat, 0]) :
     ExitEventsStatus status [e₁, e₂] [] [] := by
   have he₂ := StdioEvent.ofEvent_exit h₂ ha₂
@@ -640,18 +654,18 @@ public theorem exit_triple_status {sig : Core.Sig} (ctx : Core.Ctx)
     (hpar : sig.params = [.scalar .u64])
     (hres : sig.result = .scalar .u64) (status : UInt64) (w : World) :
     Std.WP.Triple
-      (Effect.call ctx (Core.Callee.syscall 60) sig [Data.toVal status] w
+      (Effect.call ctx (Core.Callee.syscall sysExitNr) sig [Data.toVal status] w
         fun x : UInt64 => (Data.toVal x, ([] : List Core.Val)))
       (status.toNat < 256)
-      (fun v => ∃ e, v.2 = w ++ [e] ∧ e.call.name = .syscall 60 ∧
+      (fun v => ∃ e, v.2 = w ++ [e] ∧ e.call.name = .syscall sysExitNr ∧
         (e.call.args = [status.toNat] ∨ e.call.args = [status.toNat, 0]))
       Lean.Order.bot := by
   apply Triple.intro
   intro hb
-  have hbase := @Effect.extern_triple UInt64 ctx (.syscall 60) sig
+  have hbase := @Effect.extern_triple UInt64 ctx (.syscall sysExitNr) sig
     [Data.toVal status] w (fun x : UInt64 => (Data.toVal x, []))
-    (.syscall 60) (fun _ _ => rfl)
-  have hpre : ∃ r, ctx.callExtern (.syscall 60) sig [Data.toVal status] w = some r ∧
+    (.syscall sysExitNr) (fun _ _ => rfl)
+  have hpre : ∃ r, ctx.callExtern (.syscall sysExitNr) sig [Data.toVal status] w = some r ∧
       ∃ x : UInt64, (Data.toVal x, ([] : List Core.Val)) = (r.result, r.finals) := by
     rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
     · simp (disch := first | omega | decide) [Core.Ctx.callExtern, Core.Sig.syscallForm,
