@@ -70,12 +70,16 @@ Under `doc/decisions.md`, syntax and macros belong strictly in `Millipede/Meta/`
 
 ## Deep dive 3: Abstraction boundaries between functional specs and implementations
 
-To keep proofs readable and resilient to code edits, separate implementation details from security/protocol properties with four explicit boundaries:
+To keep proofs readable and resilient to edits across **libraries, examples, and compiler proofs**, raise abstraction barriers to two explicit levels:
+- **Level 1 — Layout abstraction (`Arr UInt8 N` + `len` -> `List UInt8` / `Nat` / `Option`):** hides scratch arrays, fixed capacities, and struct splits behind `LowState.model`.
+- **Level 2 — Semantic / domain abstraction (`List UInt8` -> typed domain objects):** where bytes or indices represent structured entities, lift further into domain types (`SshMsg`, `KexInit`, `RelPath`, `AccessMode`, `IpAddr`, `CidrPrefix`, `WgWireMsg`, or internal `List Token` in `Gzip`/`Lz4`) so top-level theorems read like the RFC/security spec without mentioning raw bytes.
+
+Four concrete boundaries carry this through the stack:
 
 1. **State View / Representation Abstraction (`LowState.model : LowState -> AbstractModel`):** Every low-level root/sub-struct exposes a pure mathematical projection (partially done in `WgProto`, e.g., peer tables -> `Option SessionKeys`, byte arrays -> `List UInt8`). Protocol invariants are stated over `AbstractModel`; changing low-level array packing or struct layout only breaks the local `model` refinement lemma, not downstream trace proofs.
 2. **Codec / Wire-Format Round-Trip Boundary (`WireCodec T`):** Bundle `parse`, `serialize`, `serialize_parse` round-trip, and `parse_canonical` (non-malleability) behind one structure per packet/message family. State-machine proofs operate purely on typed messages (`KexInit`, `SftpOpen`, `WgInit`), never raw byte offsets.
 3. **Effect / Trace Refinement Boundary:** Low-level I/O wrappers refine raw syscalls (`mp_open_beneath`, `fdPwrite`, `mp_send`) to typed domain events (`FsEvent`, `NetEvent`, `AuthEvent`) once at the I/O boundary. Security theorems (`A1`–`A4`, `C2`–`C5`) are proved over typed event traces and lifted to `Headline.Holds` via one reusable bridge theorem.
-4. **Pure Algorithm Spec vs. Optimized Implementation:** Already proven in `Lib/Crypto/` (`Sha256`, `Rfc8439`, `MlKem`, `MlDsa`); extend the same pattern to `Gzip`/`Lz4` and container modules.
+4. **Pure Algorithm & Compiler-Proof Algebraic Boundaries:** Already proven in `Lib/Crypto/` (`Sha256`, `Rfc8439`, `MlKem`, `MlDsa`); extend to `Gzip`/`Lz4` (`List Token` between LZ77 and Huffman/bitstream) and **inside the compiler itself** (`Compile/`, `Backend/`, `Object/`, `Target/`, `Link/`), isolating concrete list/index/byte/cell-offset encodings behind algebraic store, frame, register-map, and relocation-view lemmas.
 
 ---
 

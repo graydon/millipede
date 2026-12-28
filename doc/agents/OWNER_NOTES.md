@@ -27,6 +27,12 @@ decisions about the design. This file holds how the work is done.
   sequence/codec algorithms: extract the varying constants, field offsets, types, or lemmas into
   parameters, enums, or shared helpers *before* writing a second copy, and deduplicate and factor
   while working rather than sprawling parallel copies for a later cleanup pass.
+- Raise abstraction barriers to higher semantic levels whenever plausible across libraries,
+  examples, and compiler proofs: state invariants and theorems over clean domain or algebraic
+  models (typed protocol messages, validated paths, IP/CIDR routes, token streams, abstract
+  store/frame/register-map/relocation views) rather than concrete byte lists, raw buffer offsets,
+  monolithic structs, or low-level list/index encodings, and isolate representation details behind
+  small local refinement lemmas.
 - The compiler (excluding `Millipede/Lib/` stdlib), proofs included, stays under 150,000 lines of
   code as `scripts/loc.sh` counts them (formatted honestly with `lean-fmt` rather than cramming
   lines), and a clean build under about five minutes. Proofs are factored, lean on automation, and

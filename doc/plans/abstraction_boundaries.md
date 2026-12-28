@@ -1,7 +1,11 @@
 # Abstraction Boundaries Proposal (`Track 1.0-Boundaries`)
 
-**Scope:** `Millipede/Examples/{Ssh,Wg,Gzip,Lz4}/` and `Millipede/Lib/`  
+**Scope:** `Millipede/Examples/{Ssh,Wg,Gzip,Lz4}/`, `Millipede/Lib/`, and compiler proof barriers  
 **Status:** Design proposal for owner review (pre-implementation).
+
+> **Design principle (Level 1 + Level 2 abstraction):**
+> 1. **Level 1 (layout abstraction):** project fixed arrays, `(buf, len)` pairs, and split sub-structs into `List UInt8` / `Nat` / `Option` via `FooRoot.model`.
+> 2. **Level 2 (semantic / domain abstraction):** wherever bytes represent structured objects, lift further via `WireCodec` / path / IP parsers into typed domain values (`SshMsg`, `RelPath`, `AccessMode`, `IpAddr`, `CidrPrefix`, `WgWireMsg`, internal `List Token` in `Gzip`/`Lz4`) — and apply the same algebraic barrier principle inside compiler proofs (`Section 5`) — so top-level theorems avoid raw byte lists and index arithmetic whenever plausible.
 
 ---
 
@@ -91,15 +95,15 @@
 3. **Effect / Trace Refinement (`SshEvent`):**
    ```lean
    public inductive SshEvent where
-     | netSend (fd : UInt64) (bytes : List UInt8)
-     | netRecv (fd : UInt64) (bytes : List UInt8)
-     | fsOpenBeneath (dirFd : UInt64) (path : List UInt8)
+     | netSend (msg : SshWireMsg)        -- lifted via Ssh WireCodec (Level 2)
+     | netRecv (msg : Option SshWireMsg) -- none = malformed/unparsed wire frame
+     | fsOpenBeneath (dirFd : UInt64) (path : RelPath) (mode : AccessMode)
      | fsRead (fd : UInt64) (bytes : List UInt8)
      | fsWrite (fd : UInt64) (bytes : List UInt8)
      | ptySpawn (cmd : List UInt8)
      | other (e : Event)
    ```
-   `SshEvent.ofEvent : Event → SshEvent` replaces raw `.syscall 1` / `.cfn "mp_open"` checks in `SshServer.lean:67,232,240`, enabling a clean `sshServer_conforms` theorem via `Headline.Holds` (e.g., no `fsOpenBeneath` or `ptySpawn` before `SessionPhase.authenticated`, and no `mp_open` outside `rootPath`).
+   `SshEvent.ofEvent : Event → SshEvent` replaces raw `.syscall 1` / `.cfn "mp_open"` checks in `SshServer.lean:67,232,240`, enabling a clean `sshServer_conforms` theorem via `Headline.Holds` (e.g., no `fsOpenBeneath` or `ptySpawn` before `SessionPhase.authenticated`, and every `fsOpenBeneath` targets a validated `RelPath` under `rootPath`).
 
 ---
 
@@ -123,9 +127,9 @@
    ```lean
    public inductive WgEvent where
      | netSend (peerSlot : Nat) (msg : WgWireMsg)
-     | netRecv (firstByte : Nat)
-     | tunWrite (pkt : List UInt8)      -- fdWrite with headByte < 112
-     | sessionLog (peer : Nat) (role : Nat) -- fdWrite starting with "session" (115)
+     | netRecv (kind : Option WgMsgKind)
+     | tunWrite (src dst : IpAddr) (payload : List UInt8) -- Level-2 parsed IPv4/IPv6 packet
+     | sessionLog (peer : Nat) (role : Nat)                -- fdWrite starting with "session" (115)
      | poll
    ```
    `WgEvent.ofEvent : Event → Option WgEvent` eliminates `byteAt`, `kindOf`, `counterOf`, `startsSession`, and `(e.call.bytesIn.headD 0).toNat < 112` from `WgProto.lean:87-109` and `WgTable.lean:62`.
@@ -222,5 +226,16 @@
 | `Millipede/Lib/Io.lean` | `StdioEvent` + `Reactor.prefixInvariant` (`Headline.Holds` helper) | **Low** (~100 LOC) | **High** — deduplicates `GzipTool`/`Lz4` and enables `Lz4` & `Ssh` trace theorems | **2** |
 | `Millipede/Examples/Lz4/` | `Lz4.frameChunkCodec` + `Lz4Root.model` + `lz4c_encodes`/`lz4d_decodes` | **Low–Med** (~180 LOC) | **High** — closes missing `Headline.Holds` trace gap in `Lz4` | **3** |
 | `Millipede/Examples/Wg/` | `WgRoot.model` + `Wg.msgCodec` + `WgEvent` | **Medium** (~250 LOC) | **High** — eliminates magic byte `< 112` & raw `Event` offsets | **4** |
-| `Millipede/Examples/Gzip/` | `GunzipRoot.model` / `GzipRoot.model` + `StdioEvent` migration | **Medium** (~250 LOC) | **Medium** — removes buffer frame-condition boilerplate in `GzipTool.lean` | **5** |
+| `Millipede/Examples/Gzip/` | `GunzipRoot.model` / `GzipRoot.model` + `List Token` stage + `StdioEvent` migration | **Medium** (~250 LOC) | **Medium** — removes buffer frame-condition boilerplate in `GzipTool.lean` | **5** |
 | `Millipede/Examples/Ssh/` | `ServerRoot.model`/`ClientRoot.model` + 5 `WireCodec`s + `SshEvent` + `Headline.Holds` | **High** (~500 LOC) | **Very High** — decouples 56-field `ServerRoot` and adds end-to-end `Headline.Holds` security theorems | **6 (Phased)** |
+
+---
+
+## 5. Compiler Proof Abstraction Barriers (`Compile/`, `Backend/`, `Object/`, `Target/`, `Link/`)
+
+The same lack of abstraction shows up inside compiler proofs, where simulation and encoding proofs often manipulate raw list slices, flat byte arrays, and index arithmetic directly instead of going through algebraic views:
+
+1. **`Core` & `Compile/LowerSim*` (Store & Frame Views):** Isolate cell-index arithmetic, slice-window offsets, and stack-slot frame layout behind algebraic store/frame separation lemmas (`Store.sliceView`, `Frame.disjointSlot`) so `LowerSim*` proofs reason about logical bindings and disjoint regions rather than raw `List Val` / stack-offset arithmetic.
+2. **`Backend/` (`RegAlloc`, `Pipeline/*`, `SelStep`):** Factor liveness, register-file state, and frame-memory updates behind an abstract `RegState` / `MemView` algebra (read-after-write, disjoint-slot commutation) instead of unfolding concrete list/map updates in every optimization and selection proof.
+3. **`Object/` & `Link/` (`ELF`/`MachO`/`PE`, `Loader`):** Lift relocatable sections, symbol tables, and relocation patching behind abstract `ImageLayout` / `RelocView` lemmas (already started with `Obj.WordWidth` symmetry) rather than repeating little-endian byte-slicing proofs per format.
+4. **`Meta/` (`Frame.lean` + `Proofs.lean`):** Replace concrete field-by-field `N^2` preservation reasoning with abstract `Lens` + `Independent` footprint laws (`Track 1.0-FrameRule`).
