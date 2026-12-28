@@ -533,6 +533,66 @@ public abbrev responseLen : Nat := 92
 /-- The length of a cookie reply, which a responder under load sends instead, in bytes. -/
 public abbrev cookieReplyLen : Nat := 64
 
+/-! ## Shared byte-length lemmas -/
+
+public theorem length_leBytes (n x : Nat) : (Rfc8439.leBytes n x).length = n := by
+  induction n generalizing x with
+  | zero => rfl
+  | succ k ih => simp [Rfc8439.leBytes, ih]
+
+public theorem length_serialize (ws : List Nat) :
+    (Rfc8439.serialize ws).length = 4 * ws.length := by
+  induction ws with
+  | nil => rfl
+  | cons w ws ih =>
+    simp only [Rfc8439.serialize, List.flatMap_cons, List.length_append, length_leBytes,
+      List.length_cons] at ih ⊢
+    omega
+
+public theorem length_compress (h m : List Nat) (t : Nat) (last : Bool) :
+    (Rfc7693.compress h m t last).length = 8 := by
+  simp [Rfc7693.compress]
+
+public theorem length_blocks (total n t : Nat) (d h : List Nat) (hh : h.length = 8) :
+    (Rfc7693.blocks total n t d h).length = 8 := by
+  induction n generalizing t d h with
+  | zero => exact hh
+  | succ k ih => exact ih _ _ _ (length_compress _ _ _ _)
+
+public theorem length_initState (kk nn : Nat) :
+    (Rfc7693.initState kk nn).length = 8 := by
+  simp [Rfc7693.initState, Rfc7693.iv]
+
+public theorem length_blake2s (key input : List Nat) (outLen : Nat)
+    (hout : outLen ≤ 32) : (Rfc7693.blake2s key input outLen).length = outLen := by
+  simp only [Rfc7693.blake2s]
+  rw [List.length_take, length_serialize, length_blocks _ _ _ _ _ (length_initState _ _)]
+  omega
+
+public theorem length_mac (key input : List Nat) : (Rfc7693.mac key input).length = 16 :=
+  length_blake2s key input 16 (by omega)
+
+public theorem length_hmac (key data : List Nat) : (Rfc7693.hmac key data).length = 32 :=
+  length_blake2s _ _ 32 (by omega)
+
+public theorem length_kdf_get (ck input : List Nat) (n j : Nat) (hj : j < n) :
+    ((Rfc7693.kdf ck input n)[j]!).length = 32 := by
+  simp only [Rfc7693.kdf]
+  suffices h : ∀ (prk : List Nat) (m i : Nat) (prev : List Nat) (idx : Nat), idx < m →
+      ((Rfc7693.kdf.go prk m i prev)[idx]!).length = 32 by
+    exact h _ n 1 [] j hj
+  intro prk m i prev idx hidx
+  induction m generalizing i prev idx with
+  | zero => omega
+  | succ k ih =>
+    simp only [Rfc7693.kdf.go]
+    cases idx with
+    | zero => exact length_hmac _ _
+    | succ idx' => exact ih (i + 1) _ idx' (by omega)
+
+public theorem length_wgNonceSpec (n : Nat) : (wgNonceSpec n).length = 12 := by
+  simp [wgNonceSpec]
+
 end Millipede.Examples.Wg
 
 mp unit
