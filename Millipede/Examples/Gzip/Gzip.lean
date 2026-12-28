@@ -1271,10 +1271,22 @@ public structure GzHeaderSpec where
   hcrc : Option (UInt8 × UInt8)
   deriving DecidableEq
 
+/-- RFC 1952 header first magic byte (`ID1`). -/
+@[expose] public abbrev GzHeaderSpec.magicId1 : UInt8 := 31
+
+/-- RFC 1952 header second magic byte (`ID2`). -/
+@[expose] public abbrev GzHeaderSpec.magicId2 : UInt8 := 139
+
+/-- RFC 1952 compression method byte (`CM`) for deflate. -/
+@[expose] public abbrev GzHeaderSpec.methodDeflate : UInt8 := 8
+
+/-- RFC 1952 reserved header flag bits mask (`FLG`). -/
+@[expose] public abbrev GzHeaderSpec.flagsReserved : UInt8 := 0xE0
+
 /-- Well-formedness of a `GzHeaderSpec`: reserved flags are zero, optional fields match `flg`,
 `extra` fits in 16-bit `XLEN`, and `name`/`comment` contain no NUL bytes. -/
 @[expose] public def GzHeaderSpec.WellFormed (h : GzHeaderSpec) : Prop :=
-  (h.flg &&& 0xE0) = 0 ∧
+  (h.flg &&& GzHeaderSpec.flagsReserved) = 0 ∧
   ((h.flg &&& 4) ≠ 0 ↔ h.extra.isSome) ∧
   (∀ e, h.extra = some e → e.length < 65536) ∧
   ((h.flg &&& 8) ≠ 0 ↔ h.name.isSome) ∧
@@ -1285,7 +1297,8 @@ public structure GzHeaderSpec where
 
 /-- Encode a `GzHeaderSpec` into its RFC 1952 wire bytes. -/
 @[expose] public def GzHeaderSpec.encode (h : GzHeaderSpec) : List UInt8 :=
-  [31, 139, 8, h.flg, h.mtime0, h.mtime1, h.mtime2, h.mtime3, h.xfl, h.os] ++
+  [GzHeaderSpec.magicId1, GzHeaderSpec.magicId2, GzHeaderSpec.methodDeflate, h.flg,
+   h.mtime0, h.mtime1, h.mtime2, h.mtime3, h.xfl, h.os] ++
   (match h.extra with
    | some e => [e.length.toUInt8, (e.length >>> 8).toUInt8] ++ e
    | none => []) ++
@@ -1533,7 +1546,8 @@ private theorem parseOptHcrc_roundTrip (flg : UInt8) (hcrc : Option (UInt8 × UI
 @[expose] public def GzHeaderSpec.parse (bs : List UInt8) : Option (GzHeaderSpec × List UInt8) :=
   match bs with
   | id1 :: id2 :: cm :: flg :: m0 :: m1 :: m2 :: m3 :: xfl :: os :: rest0 =>
-    if id1 == 31 && id2 == 139 && cm == 8 && (flg &&& 0xE0) == 0 then
+    if id1 == GzHeaderSpec.magicId1 && id2 == GzHeaderSpec.magicId2 &&
+        cm == GzHeaderSpec.methodDeflate && (flg &&& GzHeaderSpec.flagsReserved) == 0 then
       match parseOptExtra flg rest0 with
       | none => none
       | some (extra, rest1) =>
@@ -1565,15 +1579,17 @@ public theorem GzHeaderSpec.parse_canonical {bs : List UInt8} {h : GzHeaderSpec}
   · simp [GzHeaderSpec.parse] at hp
   · simp [GzHeaderSpec.parse] at hp
   simp only [GzHeaderSpec.parse] at hp
-  by_cases hfix : (id1 == 31 && id2 == 139 && cm == 8 && (flg &&& 0xE0) == 0) = true
+  by_cases hfix :
+      (id1 == GzHeaderSpec.magicId1 && id2 == GzHeaderSpec.magicId2 &&
+        cm == GzHeaderSpec.methodDeflate && (flg &&& GzHeaderSpec.flagsReserved) == 0) = true
   · simp only [hfix, ↓reduceIte] at hp
-    have hid1 : id1 = 31 := by
+    have hid1 : id1 = GzHeaderSpec.magicId1 := by
       have := Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp hfix).1).1
       exact beq_iff_eq.mp this.1
-    have hid2 : id2 = 139 := by
+    have hid2 : id2 = GzHeaderSpec.magicId2 := by
       have := Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp hfix).1).1
       exact beq_iff_eq.mp this.2
-    have hcm : cm = 8 := by
+    have hcm : cm = GzHeaderSpec.methodDeflate := by
       have := Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp hfix).1
       exact beq_iff_eq.mp this.2
     subst hid1; subst hid2; subst hcm
@@ -1613,8 +1629,10 @@ public theorem GzHeaderSpec.parse_roundTrip (h : GzHeaderSpec) (tail : List UInt
   rcases hw with ⟨hres, hf4, he_len, hf8, hn_nz, hf16, hc_nz, hf2⟩
   simp only [GzHeaderSpec.encode, List.cons_append, List.nil_append, List.append_assoc,
     GzHeaderSpec.parse]
-  have hfix : ((31 : UInt8) == 31 && (139 : UInt8) == 139 && (8 : UInt8) == 8 &&
-      (h.flg &&& 0xE0) == 0) = true := by
+  have hfix : (GzHeaderSpec.magicId1 == GzHeaderSpec.magicId1 &&
+      GzHeaderSpec.magicId2 == GzHeaderSpec.magicId2 &&
+      GzHeaderSpec.methodDeflate == GzHeaderSpec.methodDeflate &&
+      (h.flg &&& GzHeaderSpec.flagsReserved) == 0) = true := by
     simp [hres]
   simp only [hfix, ↓reduceIte]
   change (match parseOptExtra h.flg (encodeOptExtra h.extra ++ (encodeOptZero h.name ++

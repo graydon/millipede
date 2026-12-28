@@ -301,9 +301,8 @@ public theorem StdioEvent.ofEvent_putByte {e : Event} {fd : UInt64} {b : UInt8}
     (hname : e.call.name = .cfn "mp_putbyte")
     (hargs : e.call.args = [fd.toNat, b.toNat] ∨ e.call.args = [fd.toNat, 0, b.toNat, 0]) :
     StdioEvent.ofEvent e = some (.writeByte fd b) := by
-  have hb : (UInt64.ofNat b.toNat).toUInt8 = b := by simp
   rcases hargs with h | h <;>
-    simp [StdioEvent.ofEvent, hname, h, UInt64.ofNat_toNat, hb]
+    simp [StdioEvent.ofEvent, hname, h, UInt64.ofNat_toNat]
 
 /-- A `mp_flush` event with a 1-word or 2-word `fd` projects to `StdioEvent.flush`. -/
 public theorem StdioEvent.ofEvent_flush {e : Event} {fd : UInt64}
@@ -321,6 +320,369 @@ public theorem StdioEvent.ofEvent_exit {e : Event} {status : UInt64}
     StdioEvent.ofEvent e = some (.exit status) := by
   rcases hargs with h | h <;>
     simp [StdioEvent.ofEvent, hname, h, UInt64.ofNat_toNat]
+
+/-- No event of `trace` calls the exit syscall. -/
+@[expose]
+public def NoExit (trace : List Event) : Prop :=
+  Trace.Always (fun e => e.call.name ≠ .syscall 60) trace
+
+@[simp]
+public theorem noExit_nil : NoExit [] := by simp [NoExit]
+
+@[simp]
+public theorem noExit_cons {e : Event} {t : List Event} :
+    NoExit (e :: t) ↔ e.call.name ≠ .syscall 60 ∧ NoExit t := by simp [NoExit]
+
+@[simp]
+public theorem noExit_append {a b : List Event} : NoExit (a ++ b) ↔ NoExit a ∧ NoExit b := by
+  simp [NoExit]
+
+/-- `events` makes no exit call, writes `w` via `StdioEvent.outputBytes`, and reads `r` via
+`StdioEvent.inputBytes`. -/
+@[expose]
+public def PureEvents (events : List Event) (w r : List UInt8) : Prop :=
+  NoExit events ∧ StdioEvent.outputBytes events = w ∧ StdioEvent.inputBytes events = r
+
+public theorem pureEvents_nil : PureEvents [] [] [] := ⟨noExit_nil, rfl, rfl⟩
+
+public theorem pureEvents_append {a b : List Event} {wa wb ra rb : List UInt8}
+    (ha : PureEvents a wa ra) (hb : PureEvents b wb rb) :
+    PureEvents (a ++ b) (wa ++ wb) (ra ++ rb) :=
+  ⟨noExit_append.mpr ⟨ha.1, hb.1⟩, by simp [ha.2.1, hb.2.1], by simp [ha.2.2, hb.2.2]⟩
+
+public theorem pureEvents_putByte {e : Event} {b : UInt8}
+    (hname : e.call.name = .cfn "mp_putbyte")
+    (hargs : e.call.args = [1, b.toNat] ∨ e.call.args = [1, 0, b.toNat, 0]) :
+    PureEvents [e] [b] [] := by
+  have he : StdioEvent.ofEvent e = some (.writeByte 1 b) :=
+    StdioEvent.ofEvent_putByte hname (by simpa using hargs)
+  refine ⟨by simp [NoExit, hname], ?_, ?_⟩
+  · simp [StdioEvent.outputBytes, StdioEvent.writeByteOf, he]
+  · simp [StdioEvent.inputBytes, StdioEvent.readByteOf, he]
+
+public theorem pureEvents_getByte_byte {e : Event}
+    (hname : e.call.name = .cfn "mp_getbyte")
+    (hargs : e.call.args = [0] ∨ e.call.args = [0, 0])
+    (hlt : e.answer.result % 2 ^ 64 < 256) :
+    PureEvents [e] [] [(e.answer.result % 2 ^ 64).toUInt8] := by
+  have he : StdioEvent.ofEvent e =
+      some (.readByte 0 (some (e.answer.result % 2 ^ 64).toUInt8)) := by
+    have h := StdioEvent.ofEvent_getByte (fd := 0) hname hargs
+    simpa [hlt] using h
+  refine ⟨by simp [NoExit, hname], ?_, ?_⟩
+  · simp [StdioEvent.outputBytes, StdioEvent.writeByteOf, he]
+  · simp [StdioEvent.inputBytes, StdioEvent.readByteOf, he]
+
+public theorem pureEvents_getByte_eof {e : Event}
+    (hname : e.call.name = .cfn "mp_getbyte")
+    (hargs : e.call.args = [0] ∨ e.call.args = [0, 0])
+    (hnlt : ¬ e.answer.result % 2 ^ 64 < 256) :
+    PureEvents [e] [] [] := by
+  have he : StdioEvent.ofEvent e = some (.readByte 0 none) := by
+    have h := StdioEvent.ofEvent_getByte (fd := 0) hname hargs
+    simpa [hnlt] using h
+  refine ⟨by simp [NoExit, hname], ?_, ?_⟩
+  · simp [StdioEvent.outputBytes, StdioEvent.writeByteOf, he]
+  · simp [StdioEvent.inputBytes, StdioEvent.readByteOf, he]
+
+public theorem pureEvents_flush {e : Event} (hname : e.call.name = .cfn "mp_flush") :
+    PureEvents [e] [] [] := by
+  refine ⟨by simp [NoExit, hname], ?_, ?_⟩
+  · simp [StdioEvent.outputBytes, StdioEvent.writeByteOf, StdioEvent.ofEvent, hname]
+  · simp [StdioEvent.inputBytes, StdioEvent.readByteOf, StdioEvent.ofEvent, hname]
+
+/-- `events` ends with an exit call, writes `w` via `StdioEvent.outputBytes`, and reads `r` via
+`StdioEvent.inputBytes`. -/
+@[expose]
+public def ExitEvents (events : List Event) (w r : List UInt8) : Prop :=
+  (∀ before e after, events = before ++ e :: after → e.call.name = .syscall 60 → after = []) ∧
+  Trace.Eventually (Trace.Calls (.syscall 60)) events ∧
+  StdioEvent.outputBytes events = w ∧ StdioEvent.inputBytes events = r
+
+public theorem exitEvents_finish {e₁ e₂ : Event}
+    (h₁ : e₁.call.name = .cfn "mp_flush") (h₂ : e₂.call.name = .syscall 60) :
+    ExitEvents [e₁, e₂] [] [] := by
+  refine ⟨?_, ⟨e₂, by simp, h₂⟩, ?_, ?_⟩
+  · intro before e after h heq
+    cases before with
+    | nil => cases h; simp [h₁] at heq
+    | cons x before' =>
+      cases before' with
+      | nil => cases h; rfl
+      | cons y before'' => simp at h
+  · simp [StdioEvent.outputBytes, StdioEvent.writeByteOf, StdioEvent.ofEvent, h₁, h₂]
+  · simp [StdioEvent.inputBytes, StdioEvent.readByteOf, StdioEvent.ofEvent, h₁, h₂]
+
+public theorem exitEvents_append_left {a b : List Event} {w₁ w₂ r₁ r₂ : List UInt8}
+    (ha : PureEvents a w₁ r₁) (hb : ExitEvents b w₂ r₂) :
+    ExitEvents (a ++ b) (w₁ ++ w₂) (r₁ ++ r₂) := by
+  refine ⟨?_, ?_, by simp [ha.2.1, hb.2.2.1], by simp [ha.2.2, hb.2.2.2]⟩
+  · intro before e after heq hex
+    rcases List.append_eq_append_iff.mp heq with ⟨s, -, hbeq⟩ | ⟨s, haeq, hbeq⟩
+    · exact hb.1 s e after hbeq hex
+    · cases s with
+      | nil =>
+        simp only [List.nil_append] at hbeq
+        exact hb.1 [] e after hbeq.symm hex
+      | cons y s' =>
+        simp only [List.cons_append, List.cons.injEq] at hbeq
+        have hmem : e ∈ a := by rw [haeq, hbeq.1]; simp
+        exact absurd hex (ha.1 e hmem)
+  · obtain ⟨e, he, hex⟩ := hb.2.1
+    exact ⟨e, List.mem_append_right a he, hex⟩
+
+/-- `events` ends with an `exit status` syscall, writes `w`, and reads `r`. -/
+@[expose]
+public def ExitEventsStatus (status : UInt64) (events : List Event) (w r : List UInt8) : Prop :=
+  (∀ before e after, events = before ++ e :: after → e.call.name = .syscall 60 → after = []) ∧
+  (∃ e ∈ events, e.call.name = .syscall 60 ∧ StdioEvent.ofEvent e = some (.exit status)) ∧
+  StdioEvent.outputBytes events = w ∧ StdioEvent.inputBytes events = r
+
+public theorem exitEvents_of_status {status : UInt64} {events : List Event} {w r : List UInt8}
+    (h : ExitEventsStatus status events w r) : ExitEvents events w r :=
+  ⟨h.1, let ⟨e, he, hname, _⟩ := h.2.1; ⟨e, he, hname⟩, h.2.2⟩
+
+public theorem exitEventsStatus_finish {status : UInt64} {e₁ e₂ : Event}
+    (h₁ : e₁.call.name = .cfn "mp_flush")
+    (h₂ : e₂.call.name = .syscall 60)
+    (ha₂ : e₂.call.args = [status.toNat] ∨ e₂.call.args = [status.toNat, 0]) :
+    ExitEventsStatus status [e₁, e₂] [] [] := by
+  have he₂ := StdioEvent.ofEvent_exit h₂ ha₂
+  have h1w : StdioEvent.writeByteOf e₁ = [] := by
+    simp [StdioEvent.writeByteOf, StdioEvent.ofEvent, h₁]
+  have h1r : StdioEvent.readByteOf e₁ = [] := by
+    simp [StdioEvent.readByteOf, StdioEvent.ofEvent, h₁]
+  refine ⟨?_, ⟨e₂, by simp, h₂, he₂⟩, ?_, ?_⟩
+  · intro before e after h heq
+    cases before with
+    | nil => cases h; simp [h₁] at heq
+    | cons x before' =>
+      cases before' with
+      | nil => cases h; rfl
+      | cons y before'' => simp at h
+  · simp only [StdioEvent.outputBytes, List.flatMap_cons, List.flatMap_nil, h1w,
+      List.nil_append, List.append_nil]
+    simp [StdioEvent.writeByteOf, he₂]
+  · simp only [StdioEvent.inputBytes, List.flatMap_cons, List.flatMap_nil, h1r,
+      List.nil_append, List.append_nil]
+    simp [StdioEvent.readByteOf, he₂]
+
+public theorem exitEventsStatus_append_left {status : UInt64} {a b : List Event}
+    {w₁ w₂ r₁ r₂ : List UInt8}
+    (ha : PureEvents a w₁ r₁) (hb : ExitEventsStatus status b w₂ r₂) :
+    ExitEventsStatus status (a ++ b) (w₁ ++ w₂) (r₁ ++ r₂) := by
+  refine ⟨?_, ?_, by simp [ha.2.1, hb.2.2.1], by simp [ha.2.2, hb.2.2.2]⟩
+  · intro before e after heq hex
+    rcases List.append_eq_append_iff.mp heq with ⟨s, -, hbeq⟩ | ⟨s, haeq, hbeq⟩
+    · exact hb.1 s e after hbeq hex
+    · cases s with
+      | nil =>
+        simp only [List.nil_append] at hbeq
+        exact hb.1 [] e after hbeq.symm hex
+      | cons y s' =>
+        simp only [List.cons_append, List.cons.injEq] at hbeq
+        have hmem : e ∈ a := by rw [haeq, hbeq.1]; simp
+        exact absurd hex (ha.1 e hmem)
+  · obtain ⟨e, he, hname, hof⟩ := hb.2.1
+    exact ⟨e, List.mem_append_right a he, hname, hof⟩
+
+public theorem natBytes_8_small {n : Nat} (hn : n < 256) :
+    Memory.natBytes n 8 = [UInt8.ofNat n, 0, 0, 0, 0, 0, 0, 0] := by
+  have h0 : Memory.natBytes 0 7 = [0, 0, 0, 0, 0, 0, 0] := by decide
+  rw [show (8 : Nat) = 7 + 1 from rfl, Memory.natBytes_succ, Nat.div_eq_of_lt hn, h0]
+
+open Std.WP in
+public theorem putByte_triple {sig : Core.Sig} (ctx : Core.Ctx)
+    (hpar : sig.params = [.scalar .u64, .scalar .u64])
+    (hres : sig.result = .scalar .u64) (fd b : UInt64) (w : World) :
+    Std.WP.Triple
+      (Effect.call ctx (Core.Callee.externC "mp_putbyte") sig
+        [Data.toVal fd, Data.toVal b] w fun x : UInt64 => (Data.toVal x, ([] : List Core.Val)))
+      (fd = 1 ∧ b.toNat < 256)
+      (fun v => ∃ e, v.2 = w ++ [e] ∧ PureEvents [e] [b.toUInt8] [])
+      Lean.Order.bot := by
+  apply Triple.intro
+  rintro ⟨rfl, hb⟩
+  have h1 : Memory.natBytes 1 8 = [1, 0, 0, 0, 0, 0, 0, 0] := by decide
+  have hbase := @Effect.extern_triple UInt64 ctx (.externC "mp_putbyte") sig
+    [Data.toVal (1 : UInt64), Data.toVal b] w (fun x : UInt64 => (Data.toVal x, []))
+    (.cfn "mp_putbyte") (fun _ _ => rfl)
+  have hpre : ∃ r, ctx.callExtern (.cfn "mp_putbyte") sig
+      [Data.toVal (1 : UInt64), Data.toVal b] w = some r ∧
+      ∃ x : UInt64, (Data.toVal x, ([] : List Core.Val)) = (r.result, r.finals) := by
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
+    · simp (disch := first | omega | decide) [Core.Ctx.callExtern, Core.Sig.syscallForm,
+        hpar, hres, Core.externParams, Core.externParam_scalar, Core.externResult_scalar,
+        Core.externFinals, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
+        Core.Width.bytes, Data.toVal_u64, UInt64.toNat_one, h1, natBytes_8_small hb,
+        Core.Layout.bytesToNat, Nat.mod_eq_of_lt hb,
+        Millipede.toNat_lt_u64, Millipede.Effect.exists_toNat_u64]
+      exact Nat.mod_lt _ (by decide)
+    · simp (disch := first | omega | decide) [Core.Ctx.callExtern, Core.Sig.syscallForm,
+        hpar, hres, Core.externParams, Core.externParam_scalar, Core.externResult_scalar,
+        Core.externFinals, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
+        Core.Width.bytes, Data.toVal_u64, Core.Layout.bytesToNat_natBytes,
+        Millipede.toNat_lt_u64, Millipede.Effect.exists_toNat_u64]
+      exact Nat.mod_lt _ (by decide)
+  obtain ⟨v, hv, r, hr, -, hw⟩ := Triple.option_some hbase hpre
+  rw [hv]
+  obtain ⟨params, _, _, hparams, hworld, -⟩ := Effect.callExtern_answered hr
+  refine ⟨_, hw.trans hworld, pureEvents_putByte rfl ?_⟩
+  rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
+  · simp (disch := first | omega | decide) [hpar, Core.externParams,
+      Core.externParam_scalar, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
+      Core.Width.bytes, Data.toVal_u64, UInt64.toNat_one, h1, natBytes_8_small hb,
+      Core.Layout.bytesToNat, Nat.mod_eq_of_lt hb, Millipede.toNat_lt_u64] at hparams
+    subst hparams
+    simp [UInt64.toNat_toUInt8, Nat.mod_eq_of_lt hb]
+  · simp (disch := first | omega | decide) [hpar, Core.externParams,
+      Core.externParam_scalar, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
+      Core.Width.bytes, Data.toVal_u64, Core.Layout.bytesToNat_natBytes,
+      Millipede.toNat_lt_u64] at hparams
+    subst hparams
+    simp [UInt64.toNat_toUInt8, Nat.mod_eq_of_lt hb]
+
+open Std.WP in
+public theorem getByte_triple {sig : Core.Sig} (ctx : Core.Ctx)
+    (hpar : sig.params = [.scalar .u64])
+    (hres : sig.result = .scalar .u64) (fd : UInt64) (w : World) :
+    Std.WP.Triple
+      (Effect.call ctx (Core.Callee.externC "mp_getbyte") sig [Data.toVal fd] w
+        fun x : UInt64 => (Data.toVal x, ([] : List Core.Val)))
+      (fd = 0)
+      (fun v => ∃ e, v.2 = w ++ [e] ∧
+        ((v.1 < 256 ∧ PureEvents [e] [] [v.1.toUInt8]) ∨
+         (v.1 ≥ 256 ∧ PureEvents [e] [] [])))
+      Lean.Order.bot := by
+  apply Triple.intro
+  rintro rfl
+  have h0 : Memory.natBytes 0 8 = [0, 0, 0, 0, 0, 0, 0, 0] := by decide
+  have hbase := @Effect.extern_triple UInt64 ctx (.externC "mp_getbyte") sig
+    [Data.toVal (0 : UInt64)] w (fun x : UInt64 => (Data.toVal x, []))
+    (.cfn "mp_getbyte") (fun _ _ => rfl)
+  have hpre : ∃ r, ctx.callExtern (.cfn "mp_getbyte") sig [Data.toVal (0 : UInt64)] w = some r ∧
+      ∃ x : UInt64, (Data.toVal x, ([] : List Core.Val)) = (r.result, r.finals) := by
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
+    · simp (disch := first | omega | decide) [Core.Ctx.callExtern, Core.Sig.syscallForm,
+        hpar, hres, Core.externParams, Core.externParam_scalar, Core.externResult_scalar,
+        Core.externFinals, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
+        Core.Width.bytes, Data.toVal_u64, h0, Core.Layout.bytesToNat,
+        Millipede.Effect.exists_toNat_u64]
+      exact Nat.mod_lt _ (by decide)
+    · simp (disch := first | omega | decide) [Core.Ctx.callExtern, Core.Sig.syscallForm,
+        hpar, hres, Core.externParams, Core.externParam_scalar, Core.externResult_scalar,
+        Core.externFinals, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
+        Core.Width.bytes, Data.toVal_u64, Core.Layout.bytesToNat_natBytes,
+        Millipede.Effect.exists_toNat_u64]
+      exact Nat.mod_lt _ (by decide)
+  obtain ⟨v, hv, r, hr, hvr, hw⟩ := Triple.option_some hbase hpre
+  rw [hv]
+  obtain ⟨params, bytesIn, _, hparams, hworld, hres_eq⟩ := Effect.callExtern_answered hr
+  let e : Event := {
+    call := {
+      name := .cfn "mp_getbyte"
+      args := params.flatMap (fun x => x.words)
+      bytesIn := bytesIn
+    }
+    answer := ctx.oracle w {
+      name := .cfn "mp_getbyte"
+      args := params.flatMap (fun x => x.words)
+      bytesIn := bytesIn
+    }
+  }
+  refine ⟨e, hw.trans hworld, ?_⟩
+  have hargs :
+      (params.flatMap fun x => x.words) = [0] ∨
+      (params.flatMap fun x => x.words) = [0, 0] := by
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
+    · simp (disch := first | omega | decide) [hpar, Core.externParams,
+        Core.externParam_scalar, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
+        Core.Width.bytes, Data.toVal_u64, h0, Core.Layout.bytesToNat] at hparams
+      subst hparams
+      exact Or.inr rfl
+    · simp (disch := first | omega | decide) [hpar, Core.externParams,
+        Core.externParam_scalar, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
+        Core.Width.bytes, Data.toVal_u64, Core.Layout.bytesToNat_natBytes] at hparams
+      subst hparams
+      exact Or.inl rfl
+  have hr_eq : r.result = Data.toVal v.1 := (congrArg Prod.fst hvr).symm
+  rw [hr_eq] at hres_eq
+  have hxres_aux : ∀ (ans : ExternAnswer) (b : List UInt8),
+      Core.externResult ctx.width sig.result ans b = some (Data.toVal v.1) →
+      v.1.toNat = ans.result % 2 ^ 64 := by
+    intro ans b hans
+    rw [hres, Core.externResult_scalar (by decide)] at hans
+    have h1 := Option.some.inj hans
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
+    · simp only [Core.Scalar.size] at h1
+      simpa [Data.toVal_u64, Core.Val.u64] using h1.symm
+    · simp only [Core.Scalar.size] at h1
+      simpa [Data.toVal_u64, Core.Val.u64] using h1.symm
+  have hxres := hxres_aux _ _ hres_eq
+  by_cases hlt : v.1 < 256
+  · exact Or.inl ⟨hlt, by
+      have hlt_nat : v.1.toNat < 256 := hlt
+      have hpe := @pureEvents_getByte_byte e rfl hargs (by rw [← hxres]; exact hlt_nat)
+      have hbyte : UInt8.ofNat (e.answer.result % 2 ^ 64) = v.1.toUInt8 := by
+        apply UInt8.toNat_inj.mp
+        dsimp [e]
+        simp [hxres]
+      simpa [hbyte] using hpe⟩
+  · exact Or.inr ⟨Nat.le_of_not_lt hlt, by
+      have hge : v.1 ≥ 256 := Nat.le_of_not_lt hlt
+      have hnlt_nat : ¬ v.1.toNat < 256 := by
+        have : 256 ≤ v.1.toNat := hge
+        omega
+      exact @pureEvents_getByte_eof e rfl hargs (by rw [← hxres]; exact hnlt_nat)⟩
+
+open Std.WP in
+public theorem exit_triple_status {sig : Core.Sig} (ctx : Core.Ctx)
+    (hpar : sig.params = [.scalar .u64])
+    (hres : sig.result = .scalar .u64) (status : UInt64) (w : World) :
+    Std.WP.Triple
+      (Effect.call ctx (Core.Callee.syscall 60) sig [Data.toVal status] w
+        fun x : UInt64 => (Data.toVal x, ([] : List Core.Val)))
+      (status.toNat < 256)
+      (fun v => ∃ e, v.2 = w ++ [e] ∧ e.call.name = .syscall 60 ∧
+        (e.call.args = [status.toNat] ∨ e.call.args = [status.toNat, 0]))
+      Lean.Order.bot := by
+  apply Triple.intro
+  intro hb
+  have hbase := @Effect.extern_triple UInt64 ctx (.syscall 60) sig
+    [Data.toVal status] w (fun x : UInt64 => (Data.toVal x, []))
+    (.syscall 60) (fun _ _ => rfl)
+  have hpre : ∃ r, ctx.callExtern (.syscall 60) sig [Data.toVal status] w = some r ∧
+      ∃ x : UInt64, (Data.toVal x, ([] : List Core.Val)) = (r.result, r.finals) := by
+    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
+    · simp (disch := first | omega | decide) [Core.Ctx.callExtern, Core.Sig.syscallForm,
+        hpar, hres, Core.externParams, Core.externParam_scalar, Core.externResult_scalar,
+        Core.externFinals, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
+        Core.Width.bytes, Data.toVal_u64, natBytes_8_small hb, Core.Layout.bytesToNat,
+        Nat.mod_eq_of_lt hb, Millipede.toNat_lt_u64, Millipede.Effect.exists_toNat_u64]
+      exact Nat.mod_lt _ (by decide)
+    · simp (disch := first | omega | decide) [Core.Ctx.callExtern, Core.Sig.syscallForm,
+        hpar, hres, Core.externParams, Core.externParam_scalar, Core.externResult_scalar,
+        Core.externFinals, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
+        Core.Width.bytes, Data.toVal_u64, Core.Layout.bytesToNat_natBytes,
+        Millipede.toNat_lt_u64, Millipede.Effect.exists_toNat_u64]
+      exact Nat.mod_lt _ (by decide)
+  obtain ⟨v, hv, r, hr, -, hw⟩ := Triple.option_some hbase hpre
+  rw [hv]
+  obtain ⟨params, _, _, hparams, hworld, -⟩ := Effect.callExtern_answered hr
+  refine ⟨_, hw.trans hworld, rfl, ?_⟩
+  rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
+  · simp (disch := first | omega | decide) [hpar, Core.externParams,
+      Core.externParam_scalar, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
+      Core.Width.bytes, Data.toVal_u64, natBytes_8_small hb, Core.Layout.bytesToNat,
+      Nat.mod_eq_of_lt hb, Millipede.toNat_lt_u64] at hparams
+    subst hparams
+    exact Or.inr rfl
+  · simp (disch := first | omega | decide) [hpar, Core.externParams,
+      Core.externParam_scalar, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
+      Core.Width.bytes, Data.toVal_u64, Core.Layout.bytesToNat_natBytes,
+      Millipede.toNat_lt_u64] at hparams
+    subst hparams
+    exact Or.inl rfl
 
 open Link Sim in
 /-- Bridge a `ReactorTraces` invariant and a `Trace.Gives` refinement to every prefix trace of

@@ -31,6 +31,7 @@ set_option experimental.vcgen true
 namespace Millipede.Examples.Lz4
 
 open Millipede Millipede.Lib
+open Millipede.Lib.Io hiding flush putByte getByte
 
 /-- The descriptor the programs read. -/
 public abbrev stdin : UInt64 := 0
@@ -88,326 +89,7 @@ mp extern c "mp_putbyte" putByte (fd : UInt64) (b : UInt64) stack 64 cost 256 : 
 mp extern c "mp_flush" flush (fd : UInt64) stack 64 cost 1024 : UInt64
 mp extern syscall 60 exit (status : UInt64) : UInt64
 
-/-! ## Trace predicates over `StdioEvent` -/
-
-/-- No event of `trace` calls the exit syscall. -/
-@[expose]
-public def NoExit (trace : List Event) : Prop :=
-  Trace.Always (fun e => e.call.name ≠ .syscall 60) trace
-
-@[simp]
-private theorem noExit_nil : NoExit [] := by simp [NoExit]
-
-@[simp]
-private theorem noExit_cons {e : Event} {t : List Event} :
-    NoExit (e :: t) ↔ e.call.name ≠ .syscall 60 ∧ NoExit t := by simp [NoExit]
-
-@[simp]
-private theorem noExit_append {a b : List Event} : NoExit (a ++ b) ↔ NoExit a ∧ NoExit b := by
-  simp [NoExit]
-
-/-- `events` makes no exit call, writes `w` via `StdioEvent.outputBytes`, and reads `r` via
-`StdioEvent.inputBytes`. -/
-@[expose]
-public def PureEvents (events : List Event) (w r : List UInt8) : Prop :=
-  NoExit events ∧ Io.StdioEvent.outputBytes events = w ∧ Io.StdioEvent.inputBytes events = r
-
-private theorem pureEvents_nil : PureEvents [] [] [] := ⟨noExit_nil, rfl, rfl⟩
-
-private theorem pureEvents_append {a b : List Event} {wa wb ra rb : List UInt8}
-    (ha : PureEvents a wa ra) (hb : PureEvents b wb rb) :
-    PureEvents (a ++ b) (wa ++ wb) (ra ++ rb) :=
-  ⟨noExit_append.mpr ⟨ha.1, hb.1⟩, by simp [ha.2.1, hb.2.1], by simp [ha.2.2, hb.2.2]⟩
-
-private theorem pureEvents_putByte {e : Event} {b : UInt8}
-    (hname : e.call.name = .cfn "mp_putbyte")
-    (hargs : e.call.args = [1, b.toNat] ∨ e.call.args = [1, 0, b.toNat, 0]) :
-    PureEvents [e] [b] [] := by
-  have he : Io.StdioEvent.ofEvent e = some (.writeByte 1 b) :=
-    Io.StdioEvent.ofEvent_putByte hname (by simpa using hargs)
-  refine ⟨by simp [NoExit, hname], ?_, ?_⟩
-  · simp [Io.StdioEvent.outputBytes, Io.StdioEvent.writeByteOf, he]
-  · simp [Io.StdioEvent.inputBytes, Io.StdioEvent.readByteOf, he]
-
-private theorem pureEvents_getByte_byte {e : Event}
-    (hname : e.call.name = .cfn "mp_getbyte")
-    (hargs : e.call.args = [0] ∨ e.call.args = [0, 0])
-    (hlt : e.answer.result % 2 ^ 64 < 256) :
-    PureEvents [e] [] [(e.answer.result % 2 ^ 64).toUInt8] := by
-  have he : Io.StdioEvent.ofEvent e =
-      some (.readByte 0 (some (e.answer.result % 2 ^ 64).toUInt8)) := by
-    have h := Io.StdioEvent.ofEvent_getByte (fd := 0) hname hargs
-    simpa [hlt] using h
-  refine ⟨by simp [NoExit, hname], ?_, ?_⟩
-  · simp [Io.StdioEvent.outputBytes, Io.StdioEvent.writeByteOf, he]
-  · simp [Io.StdioEvent.inputBytes, Io.StdioEvent.readByteOf, he]
-
-private theorem pureEvents_getByte_eof {e : Event}
-    (hname : e.call.name = .cfn "mp_getbyte")
-    (hargs : e.call.args = [0] ∨ e.call.args = [0, 0])
-    (hnlt : ¬ e.answer.result % 2 ^ 64 < 256) :
-    PureEvents [e] [] [] := by
-  have he : Io.StdioEvent.ofEvent e = some (.readByte 0 none) := by
-    have h := Io.StdioEvent.ofEvent_getByte (fd := 0) hname hargs
-    simpa [hnlt] using h
-  refine ⟨by simp [NoExit, hname], ?_, ?_⟩
-  · simp [Io.StdioEvent.outputBytes, Io.StdioEvent.writeByteOf, he]
-  · simp [Io.StdioEvent.inputBytes, Io.StdioEvent.readByteOf, he]
-
-private theorem pureEvents_flush {e : Event} (hname : e.call.name = .cfn "mp_flush")
-    (hargs : e.call.args = [1] ∨ e.call.args = [1, 0]) :
-    PureEvents [e] [] [] := by
-  have he : Io.StdioEvent.ofEvent e = some (.flush 1) :=
-    Io.StdioEvent.ofEvent_flush hname (by simpa using hargs)
-  refine ⟨by simp [NoExit, hname], ?_, ?_⟩
-  · simp [Io.StdioEvent.outputBytes, Io.StdioEvent.writeByteOf, he]
-  · simp [Io.StdioEvent.inputBytes, Io.StdioEvent.readByteOf, he]
-
-/-- `events` ends with an `exit status` syscall, writes `w`, and reads `r`. -/
-@[expose]
-public def ExitEventsStatus (status : UInt64) (events : List Event) (w r : List UInt8) : Prop :=
-  (∀ before e after, events = before ++ e :: after → e.call.name = .syscall 60 → after = []) ∧
-  (∃ e ∈ events, e.call.name = .syscall 60 ∧ Io.StdioEvent.ofEvent e = some (.exit status)) ∧
-  Io.StdioEvent.outputBytes events = w ∧ Io.StdioEvent.inputBytes events = r
-
-private theorem exitEventsStatus_finish {status : UInt64} {e₁ e₂ : Event}
-    (h₁ : e₁.call.name = .cfn "mp_flush")
-    (h₂ : e₂.call.name = .syscall 60)
-    (ha₂ : e₂.call.args = [status.toNat] ∨ e₂.call.args = [status.toNat, 0]) :
-    ExitEventsStatus status [e₁, e₂] [] [] := by
-  have he₂ := Io.StdioEvent.ofEvent_exit h₂ ha₂
-  have h1w : Io.StdioEvent.writeByteOf e₁ = [] := by
-    simp [Io.StdioEvent.writeByteOf, Io.StdioEvent.ofEvent, h₁]
-  have h1r : Io.StdioEvent.readByteOf e₁ = [] := by
-    simp [Io.StdioEvent.readByteOf, Io.StdioEvent.ofEvent, h₁]
-  refine ⟨?_, ⟨e₂, by simp, h₂, he₂⟩, ?_, ?_⟩
-  · intro before e after h heq
-    cases before with
-    | nil => cases h; simp [h₁] at heq
-    | cons x before' =>
-      cases before' with
-      | nil => cases h; rfl
-      | cons y before'' => simp at h
-  · simp only [Io.StdioEvent.outputBytes, List.flatMap_cons, List.flatMap_nil, h1w,
-      List.nil_append, List.append_nil]
-    simp [Io.StdioEvent.writeByteOf, he₂]
-  · simp only [Io.StdioEvent.inputBytes, List.flatMap_cons, List.flatMap_nil, h1r,
-      List.nil_append, List.append_nil]
-    simp [Io.StdioEvent.readByteOf, he₂]
-
-private theorem exitEventsStatus_append_left {status : UInt64} {a b : List Event}
-    {w₁ w₂ r₁ r₂ : List UInt8}
-    (ha : PureEvents a w₁ r₁) (hb : ExitEventsStatus status b w₂ r₂) :
-    ExitEventsStatus status (a ++ b) (w₁ ++ w₂) (r₁ ++ r₂) := by
-  refine ⟨?_, ?_, by simp [ha.2.1, hb.2.2.1], by simp [ha.2.2, hb.2.2.2]⟩
-  · intro before e after heq hex
-    rcases List.append_eq_append_iff.mp heq with ⟨s, -, hbeq⟩ | ⟨s, haeq, hbeq⟩
-    · exact hb.1 s e after hbeq hex
-    · cases s with
-      | nil =>
-        simp only [List.nil_append] at hbeq
-        exact hb.1 [] e after hbeq.symm hex
-      | cons y s' =>
-        simp only [List.cons_append, List.cons.injEq] at hbeq
-        have hmem : e ∈ a := by rw [haeq, hbeq.1]; simp
-        exact absurd hex (ha.1 e hmem)
-  · obtain ⟨e, he, hname, hof⟩ := hb.2.1
-    exact ⟨e, List.mem_append_right a he, hname, hof⟩
-
-/-! ## Extern call triples and I/O helpers -/
-
-private theorem natBytes_8_small {n : Nat} (hn : n < 256) :
-    Memory.natBytes n 8 = [UInt8.ofNat n, 0, 0, 0, 0, 0, 0, 0] := by
-  have h0 : Memory.natBytes 0 7 = [0, 0, 0, 0, 0, 0, 0] := by decide
-  rw [show (8 : Nat) = 7 + 1 from rfl, Memory.natBytes_succ, Nat.div_eq_of_lt hn, h0]
-
-open Std.WP in
-private theorem putByte_triple (ctx : Core.Ctx) (fd b : UInt64) (w : World) :
-    Std.WP.Triple
-      (Effect.call ctx (Core.Callee.externC "mp_putbyte") putByte.sig
-        [Data.toVal fd, Data.toVal b] w fun x : UInt64 => (Data.toVal x, ([] : List Core.Val)))
-      (fd = 1 ∧ b.toNat < 256)
-      (fun v => ∃ e, v.2 = w ++ [e] ∧ PureEvents [e] [b.toUInt8] [])
-      Lean.Order.bot := by
-  apply Triple.intro
-  rintro ⟨rfl, hb⟩
-  have h1 : Memory.natBytes 1 8 = [1, 0, 0, 0, 0, 0, 0, 0] := by decide
-  have hbase := @Effect.extern_triple UInt64 ctx (.externC "mp_putbyte") putByte.sig
-    [Data.toVal (1 : UInt64), Data.toVal b] w (fun x : UInt64 => (Data.toVal x, []))
-    (.cfn "mp_putbyte") (fun _ _ => rfl)
-  have hpre : ∃ r, ctx.callExtern (.cfn "mp_putbyte") putByte.sig
-      [Data.toVal (1 : UInt64), Data.toVal b] w = some r ∧
-      ∃ x : UInt64, (Data.toVal x, ([] : List Core.Val)) = (r.result, r.finals) := by
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
-    · simp (disch := first | omega | decide) [Core.Ctx.callExtern, Core.Sig.syscallForm,
-        putByte.sig, Core.externParams, Core.externParam_scalar, Core.externResult_scalar,
-        Core.externFinals, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
-        Core.Width.bytes, Data.toVal_u64, UInt64.toNat_one, h1, natBytes_8_small hb,
-        Core.Layout.bytesToNat, Nat.mod_eq_of_lt hb,
-        Millipede.toNat_lt_u64, Millipede.Effect.exists_toNat_u64]
-      exact Nat.mod_lt _ (by decide)
-    · simp (disch := first | omega | decide) [Core.Ctx.callExtern, Core.Sig.syscallForm,
-        putByte.sig, Core.externParams, Core.externParam_scalar, Core.externResult_scalar,
-        Core.externFinals, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
-        Core.Width.bytes, Data.toVal_u64, Core.Layout.bytesToNat_natBytes,
-        Millipede.toNat_lt_u64, Millipede.Effect.exists_toNat_u64]
-      exact Nat.mod_lt _ (by decide)
-  obtain ⟨v, hv, r, hr, -, hw⟩ := Triple.option_some hbase hpre
-  rw [hv]
-  obtain ⟨params, _, _, hparams, hworld, -⟩ := Effect.callExtern_answered hr
-  refine ⟨_, hw.trans hworld, pureEvents_putByte rfl ?_⟩
-  rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
-  · simp (disch := first | omega | decide) [putByte.sig, Core.externParams,
-      Core.externParam_scalar, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
-      Core.Width.bytes, Data.toVal_u64, UInt64.toNat_one, h1, natBytes_8_small hb,
-      Core.Layout.bytesToNat, Nat.mod_eq_of_lt hb, Millipede.toNat_lt_u64] at hparams
-    subst hparams
-    simp [UInt64.toNat_toUInt8, Nat.mod_eq_of_lt hb]
-  · simp (disch := first | omega | decide) [putByte.sig, Core.externParams,
-      Core.externParam_scalar, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
-      Core.Width.bytes, Data.toVal_u64, Core.Layout.bytesToNat_natBytes,
-      Millipede.toNat_lt_u64] at hparams
-    subst hparams
-    simp [UInt64.toNat_toUInt8, Nat.mod_eq_of_lt hb]
-
-open Std.WP in
-private theorem getByte_triple (ctx : Core.Ctx) (fd : UInt64) (w : World) :
-    Std.WP.Triple
-      (Effect.call ctx (Core.Callee.externC "mp_getbyte") getByte.sig [Data.toVal fd] w
-        fun x : UInt64 => (Data.toVal x, ([] : List Core.Val)))
-      (fd = 0)
-      (fun v => ∃ e, v.2 = w ++ [e] ∧
-        ((v.1 < endOfInput ∧ PureEvents [e] [] [v.1.toUInt8]) ∨
-         (v.1 ≥ endOfInput ∧ PureEvents [e] [] [])))
-      Lean.Order.bot := by
-  apply Triple.intro
-  rintro rfl
-  have h0 : Memory.natBytes 0 8 = [0, 0, 0, 0, 0, 0, 0, 0] := by decide
-  have hbase := @Effect.extern_triple UInt64 ctx (.externC "mp_getbyte") getByte.sig
-    [Data.toVal (0 : UInt64)] w (fun x : UInt64 => (Data.toVal x, []))
-    (.cfn "mp_getbyte") (fun _ _ => rfl)
-  have hpre : ∃ r, ctx.callExtern (.cfn "mp_getbyte") getByte.sig [Data.toVal (0 : UInt64)] w = some r ∧
-      ∃ x : UInt64, (Data.toVal x, ([] : List Core.Val)) = (r.result, r.finals) := by
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
-    · simp (disch := first | omega | decide) [Core.Ctx.callExtern, Core.Sig.syscallForm,
-        getByte.sig, Core.externParams, Core.externParam_scalar, Core.externResult_scalar,
-        Core.externFinals, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
-        Core.Width.bytes, Data.toVal_u64, UInt64.toNat_ofNat', h0, Core.Layout.bytesToNat,
-        Millipede.toNat_lt_u64, Millipede.Effect.exists_toNat_u64]
-      exact Nat.mod_lt _ (by decide)
-    · simp (disch := first | omega | decide) [Core.Ctx.callExtern, Core.Sig.syscallForm,
-        getByte.sig, Core.externParams, Core.externParam_scalar, Core.externResult_scalar,
-        Core.externFinals, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
-        Core.Width.bytes, Data.toVal_u64, Core.Layout.bytesToNat_natBytes,
-        Millipede.toNat_lt_u64, Millipede.Effect.exists_toNat_u64]
-      exact Nat.mod_lt _ (by decide)
-  obtain ⟨v, hv, r, hr, hvr, hw⟩ := Triple.option_some hbase hpre
-  rw [hv]
-  obtain ⟨params, bytesIn, _, hparams, hworld, hres⟩ := Effect.callExtern_answered hr
-  let e : Event := {
-    call := {
-      name := .cfn "mp_getbyte"
-      args := params.flatMap (fun x => x.words)
-      bytesIn := bytesIn
-    }
-    answer := ctx.oracle w {
-      name := .cfn "mp_getbyte"
-      args := params.flatMap (fun x => x.words)
-      bytesIn := bytesIn
-    }
-  }
-  refine ⟨e, hw.trans hworld, ?_⟩
-  have hargs :
-      (params.flatMap fun x => x.words) = [0] ∨
-      (params.flatMap fun x => x.words) = [0, 0] := by
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
-    · simp (disch := first | omega | decide) [getByte.sig, Core.externParams,
-        Core.externParam_scalar, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
-        Core.Width.bytes, Data.toVal_u64, h0, Core.Layout.bytesToNat] at hparams
-      subst hparams
-      exact Or.inr rfl
-    · simp (disch := first | omega | decide) [getByte.sig, Core.externParams,
-        Core.externParam_scalar, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
-        Core.Width.bytes, Data.toVal_u64, Core.Layout.bytesToNat_natBytes] at hparams
-      subst hparams
-      exact Or.inl rfl
-  have hr_eq : r.result = Data.toVal v.1 := (congrArg Prod.fst hvr).symm
-  rw [hr_eq] at hres
-  have hxres_aux : ∀ (ans : ExternAnswer) (b : List UInt8),
-      Core.externResult ctx.width getByte.sig.result ans b = some (Data.toVal v.1) →
-      v.1.toNat = ans.result % 2 ^ 64 := by
-    intro ans b hans
-    have hres_ty : getByte.sig.result = .scalar .u64 := rfl
-    rw [hres_ty, Core.externResult_scalar (by decide)] at hans
-    have h1 := Option.some.inj hans
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
-    · simp only [Core.Scalar.size] at h1
-      simpa [Data.toVal_u64, Core.Val.u64] using h1.symm
-    · simp only [Core.Scalar.size] at h1
-      simpa [Data.toVal_u64, Core.Val.u64] using h1.symm
-  have hxres := hxres_aux _ _ hres
-  by_cases hlt : v.1 < endOfInput
-  · exact Or.inl ⟨hlt, by
-      have hlt_nat : v.1.toNat < 256 := hlt
-      have hpe := @pureEvents_getByte_byte e rfl hargs (by rw [← hxres]; exact hlt_nat)
-      have hbyte : UInt8.ofNat (e.answer.result % 2 ^ 64) = v.1.toUInt8 := by
-        apply UInt8.toNat_inj.mp
-        dsimp [e]
-        simp [hxres]
-      simpa [hbyte] using hpe⟩
-  · exact Or.inr ⟨Nat.le_of_not_lt hlt, by
-      have hge : v.1 ≥ endOfInput := Nat.le_of_not_lt hlt
-      have hnlt_nat : ¬ v.1.toNat < 256 := by
-        have : 256 ≤ v.1.toNat := hge
-        omega
-      exact @pureEvents_getByte_eof e rfl hargs (by rw [← hxres]; exact hnlt_nat)⟩
-
-open Std.WP in
-private theorem exit_triple_status (ctx : Core.Ctx) (status : UInt64) (w : World) :
-    Std.WP.Triple
-      (Effect.call ctx (Core.Callee.syscall 60) exit.sig [Data.toVal status] w
-        fun x : UInt64 => (Data.toVal x, ([] : List Core.Val)))
-      (status.toNat < 256)
-      (fun v => ∃ e, v.2 = w ++ [e] ∧ e.call.name = .syscall 60 ∧
-        (e.call.args = [status.toNat] ∨ e.call.args = [status.toNat, 0]))
-      Lean.Order.bot := by
-  apply Triple.intro
-  intro hb
-  have hbase := @Effect.extern_triple UInt64 ctx (.syscall 60) exit.sig
-    [Data.toVal status] w (fun x : UInt64 => (Data.toVal x, []))
-    (.syscall 60) (fun _ _ => rfl)
-  have hpre : ∃ r, ctx.callExtern (.syscall 60) exit.sig [Data.toVal status] w = some r ∧
-      ∃ x : UInt64, (Data.toVal x, ([] : List Core.Val)) = (r.result, r.finals) := by
-    rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
-    · simp (disch := first | omega | decide) [Core.Ctx.callExtern, Core.Sig.syscallForm,
-        exit.sig, Core.externParams, Core.externParam_scalar, Core.externResult_scalar,
-        Core.externFinals, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
-        Core.Width.bytes, Data.toVal_u64, natBytes_8_small hb, Core.Layout.bytesToNat,
-        Nat.mod_eq_of_lt hb, Millipede.toNat_lt_u64, Millipede.Effect.exists_toNat_u64]
-      exact Nat.mod_lt _ (by decide)
-    · simp (disch := first | omega | decide) [Core.Ctx.callExtern, Core.Sig.syscallForm,
-        exit.sig, Core.externParams, Core.externParam_scalar, Core.externResult_scalar,
-        Core.externFinals, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
-        Core.Width.bytes, Data.toVal_u64, Core.Layout.bytesToNat_natBytes,
-        Millipede.toNat_lt_u64, Millipede.Effect.exists_toNat_u64]
-      exact Nat.mod_lt _ (by decide)
-  obtain ⟨v, hv, r, hr, -, hw⟩ := Triple.option_some hbase hpre
-  rw [hv]
-  obtain ⟨params, _, _, hparams, hworld, -⟩ := Effect.callExtern_answered hr
-  refine ⟨_, hw.trans hworld, rfl, ?_⟩
-  rcases ctx with ⟨⟨_, hwt | hwt⟩, _, _⟩ <;> subst hwt
-  · simp (disch := first | omega | decide) [exit.sig, Core.externParams,
-      Core.externParam_scalar, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
-      Core.Width.bytes, Data.toVal_u64, natBytes_8_small hb, Core.Layout.bytesToNat,
-      Nat.mod_eq_of_lt hb, Millipede.toNat_lt_u64] at hparams
-    subst hparams
-    exact Or.inr rfl
-  · simp (disch := first | omega | decide) [exit.sig, Core.externParams,
-      Core.externParam_scalar, Core.scalarWords, Core.Scalar.size, Core.Scalar.bytes,
-      Core.Width.bytes, Data.toVal_u64, Core.Layout.bytesToNat_natBytes,
-      Millipede.toNat_lt_u64] at hparams
-    subst hparams
-    exact Or.inl rfl
+/-! ## I/O helpers -/
 
 set_option mp.autoProve false in
 private mp def finish (status : UInt64) requires status < 256
@@ -418,7 +100,7 @@ private mp def finish (status : UInt64) requires status < 256
 mp prove finish by
   intro ctx _ w status
   have hf := flush.triple ctx
-  have he := exit_triple_status ctx
+  have he := Io.exit_triple_status (sig := exit.sig) ctx rfl rfl
   have hjoin := @Millipede.Guard.bindJoin_world_tracks _ ctx.width
   vcgen [finish, finish.Pre, finish.Post, Millipede.Branch.arm_spec,
     -Millipede.Branch.arm, hf, he, Spec.bind_ite, hjoin]
@@ -443,7 +125,7 @@ private mp def emitPacked (packed : &(Arr UInt8 packedMax)) (k : usize) requires
 
 mp prove emitPacked by
   intro ctx _ w packed k
-  have hp := putByte_triple ctx
+  have hp := Io.putByte_triple (sig := putByte.sig) ctx rfl rfl
   have hp_post : ∀ (fd b : UInt64) (w : World) (v : UInt64 × World),
       Effect.call ctx (.externC "mp_putbyte") putByte.sig [Data.toVal fd, Data.toVal b] w
         (fun x : UInt64 => (Data.toVal x, ([] : List Core.Val))) = some v →
@@ -538,7 +220,7 @@ private mp def emitRaw (raw : &(Arr UInt8 blockMax)) (k : usize) requires k ≤ 
 
 mp prove emitRaw by
   intro ctx _ w raw k
-  have hp := putByte_triple ctx
+  have hp := Io.putByte_triple (sig := putByte.sig) ctx rfl rfl
   have hp_post : ∀ (fd b : UInt64) (w : World) (v : UInt64 × World),
       Effect.call ctx (.externC "mp_putbyte") putByte.sig [Data.toVal fd, Data.toVal b] w
         (fun x : UInt64 => (Data.toVal x, ([] : List Core.Val))) = some v →
@@ -852,7 +534,7 @@ private mp def readRawBlock (raw : &mut (Arr UInt8 blockMax)) (ended : &mut Bool
 
 mp prove readRawBlock by
   intro ctx _ w raw ended
-  have hget := getByte_triple ctx
+  have hget := Io.getByte_triple (sig := getByte.sig) ctx rfl rfl
   have hjoin := @Millipede.Guard.bindJoin_world_tracks _ ctx.width
   have hloop := @Millipede.Guard.runWith_tracks _ ctx.width
   vcgen [readRawBlock, readRawBlock.Pre, readRawBlock.Post, Millipede.Branch.arm_spec,
@@ -1465,6 +1147,181 @@ private theorem lz4dTraceOk_of_exit {pre evFin : List Event} {status : UInt64}
     subst hs
     exact hstat
 
+private theorem readArr_take_set {cap : Nat} (v : Arr UInt8 cap) {i : Nat} (hi : i < cap)
+    (b : UInt8) :
+    (v.set i b hi).toList.take (i + 1) = v.toList.take i ++ [b] := by
+  have hlen1 : ((v.set i b hi).toList.take (i + 1)).length = i + 1 := by simp; omega
+  have hlen2 : (v.toList.take i ++ [b]).length = i + 1 := by simp; omega
+  apply List.ext_getElem (hlen1.trans hlen2.symm)
+  intro j hj1 hj2
+  rw [List.getElem_take]
+  simp only [Vector.toList_set]
+  by_cases hji : j = i
+  · subst hji
+    rw [List.getElem_set_self, List.getElem_append_right (by simp; omega)]
+    simp
+  · have hj_lt : j < i := by
+      have : j < i + 1 := by simpa [hlen1] using hj1
+      omega
+    rw [List.getElem_set_ne (Ne.symm hji), List.getElem_append_left (by simp; omega),
+      List.getElem_take]
+
+open Std.WP in
+private theorem readArr_step_next {cap : Nat} {ρ : Type} {ctx : Core.Ctx} {w : World}
+    {n : usize} {i : Nat} {pref suff : List Nat}
+    {w0 : World} {arr0 : Arr UInt8 cap} {a0 : usize} {b0 : Bool}
+    {step : World} {arr_v : Arr UInt8 cap} {a : usize} {b : Bool}
+    {ev : List Event}
+    (hcap_lt : cap < 2 ^ 32) (hn_le : n ≤ cap)
+    (hpref : pref.length = i) (hc_lt : ¬ n ≤ i)
+    (hw : w0 = w ++ ev)
+    (hlen : b0 = false → a0 = min pref.length n)
+    (hsuff0 : i :: suff ≠ [] → b0 = false)
+    (hpe : PureEvents ev [] (arr0.toList.take a0))
+    (hget : ∀ (fd : UInt64) (w' : World), Std.WP.Triple
+      (Effect.call ctx (.externC "mp_getbyte") getByte.sig [Data.toVal fd] w'
+        fun x : UInt64 => (Data.toVal x, ([] : List Core.Val)))
+      (fd = 0)
+      (fun v => ∃ e, v.2 = w' ++ [e] ∧
+        ((v.1 < 256 ∧ PureEvents [e] [] [v.1.toUInt8]) ∨
+         (v.1 ≥ 256 ∧ PureEvents [e] [] [])))
+      Lean.Order.bot)
+    (hite : (do
+        let r_get ← Effect.call ctx (.externC "mp_getbyte") getByte.sig [Data.toVal (0 : UInt64)] w0
+          fun x : UInt64 => (Data.toVal x, ([] : List Core.Val))
+        if decide (endOfInput ≤ r_get.1) = true then
+          pure (@Loop.Step.brk ρ (World × Arr UInt8 cap × usize × Bool) (r_get.2, arr0, a0, true))
+        else do
+          let u8 ← Op.wordToU8 r_get.1
+          let arr2 ← Op.set arr0 i u8
+          let a2 ← Op.add (i : usize) 1
+          pure (@Loop.Step.next ρ (World × Arr UInt8 cap × usize × Bool) (r_get.2, arr2, a2, b0))) =
+      some (@Loop.Step.next ρ (World × Arr UInt8 cap × usize × Bool) (step, arr_v, a, b))) :
+    Guard.Tracks.holds ctx.width (step, arr_v, a, b) ∧
+    ((b = false → a = min (pref ++ [i]).length n) ∧ (suff ≠ [] → b = false) ∧
+      a ≤ n) ∧
+    ∃ ev', step = w ++ ev' ∧ PureEvents ev' [] (arr_v.toList.take a) := by
+  rcases Option.bind_eq_some_iff.mp hite with ⟨r_get, hget_call, hrest⟩
+  obtain ⟨e, hew, hres⟩ :=
+    Triple.post_of_eq_some r_get (hget 0 _) (fun _ => rfl) hget_call
+  by_cases h256 : 256 ≤ r_get.1.toNat
+  · rw [if_pos (by simpa [decide_eq_true_eq, UInt64.le_iff_toNat_le, endOfInput, UInt64.reduceToNat] using h256)] at hrest
+    cases hrest
+  · rw [if_neg (by simpa [decide_eq_true_eq, UInt64.le_iff_toNat_le, endOfInput, UInt64.reduceToNat] using h256)] at hrest
+    rcases Option.bind_eq_some_iff.mp hrest with ⟨u8_val, hu8, hrest2⟩
+    rcases Option.bind_eq_some_iff.mp hrest2 with ⟨arr_val, harr, hrest3⟩
+    rcases Option.bind_eq_some_iff.mp hrest3 with ⟨add_val, hadd, hstep_next⟩
+    have h256_lt : r_get.1.toNat < 256 := by omega
+    simp only [Op.wordToU8, if_pos h256_lt, pure, Option.some.injEq] at hu8
+    subst hu8
+    simp only [Op.set, dif_pos (by omega : i < cap), pure, Option.some.injEq] at harr
+    subst harr
+    simp only [Op.add, Scalar.toNat_usize, Scalar.bound, sizeMax_eq] at hadd
+    rw [if_pos (by omega : i + 1 < 2 ^ 32)] at hadd
+    simp only [pure, Option.some.injEq] at hadd
+    subst hadd
+    simp only [pure, Option.some.injEq, Loop.Step.next.injEq, Prod.mk.injEq] at hstep_next
+    have hend : b0 = false := hsuff0 (by simp)
+    have hlenEq : a0 = min pref.length n := hlen hend
+    rcases hres with ⟨_, hpe'⟩ | ⟨hge, _⟩
+    · have htr : Millipede.Guard.Tracks.holds ctx.width (step, arr_v, a, b) := by
+        simp [Millipede.Guard.Tracks.holds, Millipede.Guard.Admits.holds]
+      have h1 : b = false → a = min (pref ++ [i]).length n := fun _ => by
+        simp [hpref, ← hstep_next.2.2.1]; omega
+      have h2 : suff ≠ [] → b = false := fun _ => hstep_next.2.2.2 ▸ hend
+      have h3 : a ≤ n := by simp [← hstep_next.2.2.1]; omega
+      have h4 : step = w ++ (ev ++ [e]) := by simp [← hstep_next.1, hew, hw]
+      have h5 : PureEvents (ev ++ [e]) [] (arr_v.toList.take a) := by
+        rw [← hstep_next.2.1, ← hstep_next.2.2.1]
+        have hlt_cap : i < cap := by omega
+        simpa [readArr_take_set arr0 hlt_cap r_get.1.toUInt8] using
+          pureEvents_append (by
+            have hmin : min pref.length n = i := by
+              rw [hpref]; exact Nat.min_eq_left (by omega)
+            simpa [hlenEq, hmin] using hpe) hpe'
+      exact ⟨htr, ⟨h1, h2, h3⟩, ev ++ [e], h4, h5⟩
+    · exact absurd (UInt64.le_iff_toNat_le.mp hge) h256
+
+open Std.WP in
+private theorem readArr_step_brk {cap : Nat} {ρ : Type} {ctx : Core.Ctx} {w : World}
+    {n : usize} {i : Nat} {pref : List Nat}
+    {w0 : World} {arr0 : Arr UInt8 cap} {a0 : usize} {b0 : Bool}
+    {step : World} {arr_v : Arr UInt8 cap} {a : usize} {b : Bool}
+    {ev : List Event}
+    (hn_le : n ≤ cap) (hpref : pref.length = i)
+    (htracks : Guard.Tracks.holds ctx.width (w0, arr0, a0, b0))
+    (hw : w0 = w ++ ev)
+    (hlen : b0 = false → a0 = min pref.length n)
+    (hle : a0 ≤ n)
+    (hpe : PureEvents ev [] (arr0.toList.take a0))
+    (hget : ∀ (fd : UInt64) (w' : World), Std.WP.Triple
+      (Effect.call ctx (.externC "mp_getbyte") getByte.sig [Data.toVal fd] w'
+        fun x : UInt64 => (Data.toVal x, ([] : List Core.Val)))
+      (fd = 0)
+      (fun v => ∃ e, v.2 = w' ++ [e] ∧
+        ((v.1 < 256 ∧ PureEvents [e] [] [v.1.toUInt8]) ∨
+         (v.1 ≥ 256 ∧ PureEvents [e] [] [])))
+      Lean.Order.bot)
+    (hite : (if decide (n ≤ i) = true then
+        pure (@Loop.Step.brk ρ (World × Arr UInt8 cap × usize × Bool) (w0, arr0, a0, b0))
+      else do
+        let r_get ← Effect.call ctx (.externC "mp_getbyte") getByte.sig [Data.toVal (0 : UInt64)] w0
+          fun x : UInt64 => (Data.toVal x, ([] : List Core.Val))
+        if decide (endOfInput ≤ r_get.1) = true then
+          pure (@Loop.Step.brk ρ (World × Arr UInt8 cap × usize × Bool) (r_get.2, arr0, a0, true))
+        else do
+          let u8 ← Op.wordToU8 r_get.1
+          let arr2 ← Op.set arr0 i u8
+          let a2 ← Op.add (i : usize) 1
+          pure (@Loop.Step.next ρ (World × Arr UInt8 cap × usize × Bool) (r_get.2, arr2, a2, b0))) =
+      some (@Loop.Step.brk ρ (World × Arr UInt8 cap × usize × Bool) (step, arr_v, a, b))) :
+    Guard.Tracks.holds ctx.width (step, arr_v, a, b) ∧
+    ((b = false → a = n) ∧
+      (([] : List Nat) ≠ [] → b = false) ∧ a ≤ n) ∧
+    ∃ ev', step = w ++ ev' ∧ PureEvents ev' [] (arr_v.toList.take a) := by
+  by_cases hc : n ≤ i
+  · rw [if_pos (by simp [hc])] at hite
+    simp only [pure, Option.some.injEq, Loop.Step.brk.injEq, Prod.mk.injEq] at hite
+    have htr : Guard.Tracks.holds ctx.width (step, arr_v, a, b) := by
+      simpa [Guard.Tracks.holds, Guard.Admits.holds] using htracks
+    have h1 : b = false → a = n := fun hd => by
+      rw [← hite.2.2.2] at hd
+      have h1' := hlen hd
+      rw [hpref, Nat.min_eq_right hc] at h1'
+      rw [← hite.2.2.1]
+      exact h1'
+    have h2 : ¬([] : List Nat) = [] → b = false := fun hne => False.elim (hne rfl)
+    have h3 : a ≤ n := by rw [← hite.2.2.1]; exact hle
+    have h4 : step = w ++ ev := hite.1 ▸ hw
+    have h5 : PureEvents ev [] (arr_v.toList.take a) := by
+      rw [← hite.2.2.1, ← hite.2.1]
+      exact hpe
+    refine ⟨htr, ⟨h1, h2, h3⟩, ev, h4, h5⟩
+  · rw [if_neg (by simp [hc])] at hite
+    rcases Option.bind_eq_some_iff.mp hite with ⟨r_get, hget_call, hrest⟩
+    obtain ⟨e, hew, hres⟩ :=
+      Triple.post_of_eq_some r_get (hget 0 _) (fun _ => rfl) hget_call
+    by_cases h256 : 256 ≤ r_get.1.toNat
+    · rw [if_pos (by simpa [decide_eq_true_eq, UInt64.le_iff_toNat_le, endOfInput, UInt64.reduceToNat] using h256)] at hrest
+      simp only [pure, Option.some.injEq, Loop.Step.brk.injEq, Prod.mk.injEq] at hrest
+      rcases hres with ⟨hlt, _⟩ | ⟨_, hpe'⟩
+      · exact False.elim (by
+          have hlt' := UInt64.lt_iff_toNat_lt.mp hlt
+          simp [UInt64.reduceToNat] at hlt'
+          omega)
+      · refine ⟨by simpa [Guard.Tracks.holds, Guard.Admits.holds] using htracks,
+          ⟨fun h => Bool.noConfusion (hrest.2.2.2.symm ▸ h), fun hne => False.elim (hne rfl),
+            by rw [← hrest.2.2.1]; exact hle⟩,
+          ev ++ [e], by simp [← hrest.1, hew, hw], ?_⟩
+        rw [← hrest.2.2.1, ← hrest.2.1]
+        simpa using pureEvents_append hpe hpe'
+    · rw [if_neg (by simpa [decide_eq_true_eq, UInt64.le_iff_toNat_le, endOfInput, UInt64.reduceToNat] using h256)] at hrest
+      rcases Option.bind_eq_some_iff.mp hrest with ⟨_, -, hrest2⟩
+      rcases Option.bind_eq_some_iff.mp hrest2 with ⟨_, -, hrest3⟩
+      rcases Option.bind_eq_some_iff.mp hrest3 with ⟨_, -, hstep_next⟩
+      simp only [pure, Option.some.injEq] at hstep_next
+      cases hstep_next
+
 set_option mp.autoProve false in
 private mp def readField (field : &mut (Arr UInt8 headerSize)) (n : usize)
     requires n ≤ headerSize
@@ -1485,7 +1342,7 @@ private mp def readField (field : &mut (Arr UInt8 headerSize)) (n : usize)
 
 mp prove readField by
   intro ctx _ w field n
-  have hget := getByte_triple ctx
+  have hget := Io.getByte_triple (sig := getByte.sig) ctx rfl rfl
   have hjoin := @Millipede.Guard.bindJoin_world_tracks _ ctx.width
   have hloop := @Millipede.Guard.runWith_tracks _ ctx.width
   vcgen [readField, readField.Pre, readField.Post, Millipede.Branch.arm_spec,
@@ -1496,15 +1353,8 @@ mp prove readField by
     simp only [Scalar.toNat_usize, readField.Pre, headerSize] at *
     omega
   case loop_entry.i =>
-    constructor
-    · simp only [Millipede.Guard.Tracks.holds, Millipede.Guard.Admits.holds, true_and]
-    · constructor
-      · refine ⟨fun _ => ?_, fun _ => rfl, ?_⟩
-        · simp
-        · omega
-      · refine ⟨[], ?_, ?_⟩
-        · simp
-        · simpa using pureEvents_nil
+    exact ⟨by simp [Guard.Tracks.holds, Guard.Admits.holds],
+      ⟨fun _ => by simp, fun _ => rfl, by omega⟩, [], by simp, by simpa using pureEvents_nil⟩
   case loop_step.i =>
     have hsp := Range.split_usize hsplit
     rename_i step arr_v a b hstep
@@ -1516,131 +1366,23 @@ mp prove readField by
       cases hite
     · rw [if_neg (by simp [hc])] at hite
       dsimp only [Millipede.Branch.arm] at hite
-      rcases Option.bind_eq_some_iff.mp hite with ⟨r_get, hget_call, hrest⟩
-      obtain ⟨e, hew, hres⟩ :=
-        Triple.post_of_eq_some r_get (hget 0 _) (fun _ => rfl) hget_call
-      by_cases h256 : 256 ≤ r_get.1.toNat
-      · rw [if_pos (by simpa [decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.reduceToNat] using h256)] at hrest
-        dsimp only [Millipede.Branch.arm, Pure.pure] at hrest
-        cases hrest
-      · rw [if_neg (by simpa [decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.reduceToNat] using h256)] at hrest
-        try dsimp only [Millipede.Branch.arm] at hrest
-        rcases Option.bind_eq_some_iff.mp hrest with ⟨u8_val, hu8, hrest2⟩
-        rcases Option.bind_eq_some_iff.mp hrest2 with ⟨arr_val, harr, hrest3⟩
-        rcases Option.bind_eq_some_iff.mp hrest3 with ⟨add_val, hadd, hstep_next⟩
-        have hhs : headerSize = 8 := rfl
-        have hn_le : n ≤ 8 := by simpa [readField.Pre] using ‹readField.Pre field n›.1
-        have h256_lt : r_get.1.toNat < 256 := by omega
-        simp only [Op.wordToU8, if_pos h256_lt, pure, Option.some.injEq] at hu8
-        subst hu8
-        simp only [Op.set, dif_pos (by omega : i < 8), pure, Option.some.injEq] at harr
-        subst harr
-        simp only [Op.add, Scalar.toNat_usize, Scalar.bound, sizeMax_eq,
-          if_pos (by omega : i + 1 < 4294967296), pure, Option.some.injEq] at hadd
-        subst hadd
-        simp only [pure, Option.some.injEq, Loop.Step.next.injEq, Prod.mk.injEq] at hstep_next
-        obtain ⟨-, ⟨hlen, hsuff, -⟩, ev, hw, hpe⟩ := hinv
-        have hend : _ := hsuff (by simp)
-        have hlenEq : _ := hlen hend
-        rcases hres with ⟨_, hpe'⟩ | ⟨hge, _⟩
-        · have htake (v : Arr UInt8 headerSize) :
-              (v.set i r_get.1.toUInt8).toList.take (i + 1) =
-                v.toList.take i ++ [r_get.1.toUInt8] := by
-            have hlen1 : ((v.set i r_get.1.toUInt8).toList.take (i + 1)).length = i + 1 := by
-              simp; omega
-            have hlen2 : (v.toList.take i ++ [r_get.1.toUInt8]).length = i + 1 := by
-              simp; omega
-            apply List.ext_getElem (hlen1.trans hlen2.symm)
-            intro j hj1 hj2
-            rw [List.getElem_take]
-            simp only [Vector.toList_set]
-            by_cases hji : j = i
-            · subst hji
-              rw [List.getElem_set_self, List.getElem_append_right (by simp; omega)]
-              simp
-            · have hj_lt : j < i := by
-                have : j < i + 1 := by simpa [hlen1] using hj1
-                omega
-              rw [List.getElem_set_ne (Ne.symm hji), List.getElem_append_left (by simp; omega),
-                List.getElem_take]
-          have htr : Millipede.Guard.Tracks.holds ctx.width (step, arr_v, a, b) := by
-            simp [Millipede.Guard.Tracks.holds, Millipede.Guard.Admits.holds]
-          have h1 : b = false → a = min (pref ++ [i]).length n := fun _ => by
-            simp [hsp.1]; omega
-          have h2 : ¬suff = [] → b = false := fun _ => hstep_next.2.2.2 ▸ hend
-          have h3 : a ≤ n := by omega
-          have h4 : step = w ++ (ev ++ [e]) := by simp [← hstep_next.1, hew, hw]
-          have h5 : PureEvents (ev ++ [e]) [] (arr_v.toList.take a) := by
-            rw [← hstep_next.2.1, ← hstep_next.2.2.1, htake]
-            have hmin : min pref.length n = i := by
-              rw [← hsp.1]
-              exact Nat.min_eq_left (by omega)
-            rw [hlenEq, hmin] at hpe
-            exact pureEvents_append hpe hpe'
-          exact ⟨htr, ⟨h1, h2, h3⟩, ev ++ [e], h4, h5⟩
-        · exact absurd (UInt64.le_iff_toNat_le.mp hge) h256
+      obtain ⟨-, ⟨hlen, hsuff, -⟩, ev, hw, hpe⟩ := hinv
+      have hn_le : n ≤ headerSize := by simpa [readField.Pre] using ‹readField.Pre field n›.1
+      have hres := readArr_step_next (by decide : headerSize < 2 ^ 32) hn_le
+        hsp.1.symm hc hw hlen hsuff hpe hget hite
+      exact ⟨hres.1, hres.2.1, hres.2.2⟩
   case loop_step.i =>
     have hsp := Range.split_usize hsplit
     rename_i step arr_v a b hstep
     have hite := ‹(if decide (n ≤ i) = true then _ else _) = some _›
     rw [hstep] at hite
-    by_cases hc : n ≤ i
-    · rw [if_pos (by simp [hc])] at hite
-      simp only [Millipede.Branch.arm, pure, Option.some.injEq, Loop.Step.brk.injEq,
-        Prod.mk.injEq] at hite
-      obtain ⟨htracks, ⟨hlen, hsuff, hle⟩, ev, hw, hpe⟩ := hinv
-      have hn_le : n ≤ 8 := by simpa [readField.Pre] using ‹readField.Pre field n›.1
-      have htr : Guard.Tracks.holds ctx.width (step, arr_v, a, b) := by
-        simpa [Guard.Tracks.holds, Guard.Admits.holds] using htracks
-      have h1 : b = false → a = n := fun hd => by
-        rw [← hite.2.2.2] at hd
-        have h1' := hlen hd
-        rw [← hsp.1, Nat.min_eq_right hc] at h1'
-        rw [← hite.2.2.1]
-        exact h1'
-      have h2 : ¬([] : List Nat) = [] → b = false := fun hne => False.elim (hne rfl)
-      have h3 : a ≤ n := by rw [← hite.2.2.1]; exact hle
-      have h4 : step = w ++ ev := hite.1 ▸ hw
-      have h5 : PureEvents ev [] (arr_v.toList.take a) := by
-        rw [← hite.2.2.1, ← hite.2.1]
-        exact hpe
-      refine ⟨htr, ?_, ev, h4, h5⟩
-      refine ⟨?_, h2, h3⟩
-      intro hd
-      simpa [Millipede.length_range_usize, Nat.min_eq_right hn_le] using h1 hd
-    · rw [if_neg (by simp [hc])] at hite
-      dsimp only [Millipede.Branch.arm] at hite
-      rcases Option.bind_eq_some_iff.mp hite with ⟨r_get, hget_call, hrest⟩
-      obtain ⟨e, hew, hres⟩ :=
-        Triple.post_of_eq_some r_get (hget 0 _) (fun _ => rfl) hget_call
-      by_cases h256 : 256 ≤ r_get.1.toNat
-      · rw [if_pos (by simpa [decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.reduceToNat] using h256)] at hrest
-        simp only [pure, Option.some.injEq, Loop.Step.brk.injEq,
-          Prod.mk.injEq] at hrest
-        obtain ⟨htracks, ⟨-, -, hle⟩, ev, hw, hpe⟩ := hinv
-        rcases hres with ⟨hlt, _⟩ | ⟨_, hpe'⟩
-        · exact False.elim (by
-            have hlt' := UInt64.lt_iff_toNat_lt.mp hlt
-            simp [UInt64.reduceToNat] at hlt'
-            omega)
-        · constructor
-          · simpa [Guard.Tracks.holds, Guard.Admits.holds] using htracks
-          · constructor
-            · refine ⟨fun h => Bool.noConfusion (hrest.2.2.2.symm ▸ h),
-                fun hne => False.elim (hne rfl), ?_⟩
-              rw [← hrest.2.2.1]
-              exact hle
-            · refine ⟨ev ++ [e], ?_, ?_⟩
-              · simp [← hrest.1, hew, hw]
-              · rw [← hrest.2.2.1, ← hrest.2.1]
-                simpa using pureEvents_append hpe hpe'
-      · rw [if_neg (by simpa [decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.reduceToNat] using h256)] at hrest
-        try dsimp only [Millipede.Branch.arm] at hrest
-        rcases Option.bind_eq_some_iff.mp hrest with ⟨_, -, hrest2⟩
-        rcases Option.bind_eq_some_iff.mp hrest2 with ⟨_, -, hrest3⟩
-        rcases Option.bind_eq_some_iff.mp hrest3 with ⟨_, -, hstep_next⟩
-        simp only [pure, Option.some.injEq] at hstep_next
-        cases hstep_next
+    dsimp only [Millipede.Branch.arm] at hite
+    obtain ⟨htracks, ⟨hlen, hsuff, hle⟩, ev, hw, hpe⟩ := hinv
+    have hn_le : n ≤ headerSize := by simpa [readField.Pre] using ‹readField.Pre field n›.1
+    have hres := readArr_step_brk hn_le hsp.1.symm htracks hw hlen hle hpe hget hite
+    exact ⟨hres.1, ⟨fun hd => by
+      simpa [Millipede.length_range_usize, Nat.min_eq_right hn_le] using hres.2.1.1 hd,
+      hres.2.1.2.1, hres.2.1.2.2⟩, hres.2.2⟩
   case loop_step.i =>
     exact Empty.elim ‹Empty›
   case loop_exit.i =>
@@ -1680,7 +1422,7 @@ private mp def readPacked (packed : &mut (Arr UInt8 packedMax)) (n : usize)
 
 mp prove readPacked by
   intro ctx _ w packed n
-  have hget := getByte_triple ctx
+  have hget := Io.getByte_triple (sig := getByte.sig) ctx rfl rfl
   have hjoin := @Millipede.Guard.bindJoin_world_tracks _ ctx.width
   have hloop := @Millipede.Guard.runWith_tracks _ ctx.width
   vcgen [readPacked, readPacked.Pre, readPacked.Post, Millipede.Branch.arm_spec,
@@ -1691,15 +1433,8 @@ mp prove readPacked by
     simp only [Scalar.toNat_usize, readPacked.Pre, packedMax] at *
     omega
   case loop_entry.i =>
-    constructor
-    · simp only [Millipede.Guard.Tracks.holds, Millipede.Guard.Admits.holds, true_and]
-    · constructor
-      · refine ⟨fun _ => ?_, fun _ => rfl, ?_⟩
-        · simp
-        · omega
-      · refine ⟨[], ?_, ?_⟩
-        · simp
-        · simpa using pureEvents_nil
+    exact ⟨by simp [Guard.Tracks.holds, Guard.Admits.holds],
+      ⟨fun _ => by simp, fun _ => rfl, by omega⟩, [], by simp, by simpa using pureEvents_nil⟩
   case loop_step.i =>
     have hsp := Range.split_usize hsplit
     rename_i step arr_v a b hstep
@@ -1711,131 +1446,23 @@ mp prove readPacked by
       cases hite
     · rw [if_neg (by simp [hc])] at hite
       dsimp only [Millipede.Branch.arm] at hite
-      rcases Option.bind_eq_some_iff.mp hite with ⟨r_get, hget_call, hrest⟩
-      obtain ⟨e, hew, hres⟩ :=
-        Triple.post_of_eq_some r_get (hget 0 _) (fun _ => rfl) hget_call
-      by_cases h256 : 256 ≤ r_get.1.toNat
-      · rw [if_pos (by simpa [decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.reduceToNat] using h256)] at hrest
-        dsimp only [Millipede.Branch.arm, Pure.pure] at hrest
-        cases hrest
-      · rw [if_neg (by simpa [decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.reduceToNat] using h256)] at hrest
-        try dsimp only [Millipede.Branch.arm] at hrest
-        rcases Option.bind_eq_some_iff.mp hrest with ⟨u8_val, hu8, hrest2⟩
-        rcases Option.bind_eq_some_iff.mp hrest2 with ⟨arr_val, harr, hrest3⟩
-        rcases Option.bind_eq_some_iff.mp hrest3 with ⟨add_val, hadd, hstep_next⟩
-        have hpm : packedMax = 66064 := rfl
-        have hn_le : n ≤ 66064 := by simpa [readPacked.Pre] using ‹readPacked.Pre packed n›.1
-        have h256_lt : r_get.1.toNat < 256 := by omega
-        simp only [Op.wordToU8, if_pos h256_lt, pure, Option.some.injEq] at hu8
-        subst hu8
-        simp only [Op.set, dif_pos (by omega : i < 66064), pure, Option.some.injEq] at harr
-        subst harr
-        simp only [Op.add, Scalar.toNat_usize, Scalar.bound, sizeMax_eq,
-          if_pos (by omega : i + 1 < 4294967296), pure, Option.some.injEq] at hadd
-        subst hadd
-        simp only [pure, Option.some.injEq, Loop.Step.next.injEq, Prod.mk.injEq] at hstep_next
-        obtain ⟨-, ⟨hlen, hsuff, -⟩, ev, hw, hpe⟩ := hinv
-        have hend : _ := hsuff (by simp)
-        have hlenEq : _ := hlen hend
-        rcases hres with ⟨_, hpe'⟩ | ⟨hge, _⟩
-        · have htake (v : Arr UInt8 packedMax) :
-              (v.set i r_get.1.toUInt8).toList.take (i + 1) =
-                v.toList.take i ++ [r_get.1.toUInt8] := by
-            have hlen1 : ((v.set i r_get.1.toUInt8).toList.take (i + 1)).length = i + 1 := by
-              simp; omega
-            have hlen2 : (v.toList.take i ++ [r_get.1.toUInt8]).length = i + 1 := by
-              simp; omega
-            apply List.ext_getElem (hlen1.trans hlen2.symm)
-            intro j hj1 hj2
-            rw [List.getElem_take]
-            simp only [Vector.toList_set]
-            by_cases hji : j = i
-            · subst hji
-              rw [List.getElem_set_self, List.getElem_append_right (by simp; omega)]
-              simp
-            · have hj_lt : j < i := by
-                have : j < i + 1 := by simpa [hlen1] using hj1
-                omega
-              rw [List.getElem_set_ne (Ne.symm hji), List.getElem_append_left (by simp; omega),
-                List.getElem_take]
-          have htr : Millipede.Guard.Tracks.holds ctx.width (step, arr_v, a, b) := by
-            simp [Millipede.Guard.Tracks.holds, Millipede.Guard.Admits.holds]
-          have h1 : b = false → a = min (pref ++ [i]).length n := fun _ => by
-            simp [hsp.1]; omega
-          have h2 : ¬suff = [] → b = false := fun _ => hstep_next.2.2.2 ▸ hend
-          have h3 : a ≤ n := by omega
-          have h4 : step = w ++ (ev ++ [e]) := by simp [← hstep_next.1, hew, hw]
-          have h5 : PureEvents (ev ++ [e]) [] (arr_v.toList.take a) := by
-            rw [← hstep_next.2.1, ← hstep_next.2.2.1, htake]
-            have hmin : min pref.length n = i := by
-              rw [← hsp.1]
-              exact Nat.min_eq_left (by omega)
-            rw [hlenEq, hmin] at hpe
-            exact pureEvents_append hpe hpe'
-          exact ⟨htr, ⟨h1, h2, h3⟩, ev ++ [e], h4, h5⟩
-        · exact absurd (UInt64.le_iff_toNat_le.mp hge) h256
+      obtain ⟨-, ⟨hlen, hsuff, -⟩, ev, hw, hpe⟩ := hinv
+      have hn_le : n ≤ packedMax := by simpa [readPacked.Pre] using ‹readPacked.Pre packed n›.1
+      have hres := readArr_step_next (by unfold packedMax; omega : packedMax < 2 ^ 32) hn_le
+        hsp.1.symm hc hw hlen hsuff hpe hget hite
+      exact ⟨hres.1, hres.2.1, hres.2.2⟩
   case loop_step.i =>
     have hsp := Range.split_usize hsplit
     rename_i step arr_v a b hstep
     have hite := ‹(if decide (n ≤ i) = true then _ else _) = some _›
     rw [hstep] at hite
-    by_cases hc : n ≤ i
-    · rw [if_pos (by simp [hc])] at hite
-      simp only [Millipede.Branch.arm, pure, Option.some.injEq, Loop.Step.brk.injEq,
-        Prod.mk.injEq] at hite
-      obtain ⟨htracks, ⟨hlen, hsuff, hle⟩, ev, hw, hpe⟩ := hinv
-      have hn_le : n ≤ 66064 := by simpa [readPacked.Pre] using ‹readPacked.Pre packed n›.1
-      have htr : Guard.Tracks.holds ctx.width (step, arr_v, a, b) := by
-        simpa [Guard.Tracks.holds, Guard.Admits.holds] using htracks
-      have h1 : b = false → a = n := fun hd => by
-        rw [← hite.2.2.2] at hd
-        have h1' := hlen hd
-        rw [← hsp.1, Nat.min_eq_right hc] at h1'
-        rw [← hite.2.2.1]
-        exact h1'
-      have h2 : ¬([] : List Nat) = [] → b = false := fun hne => False.elim (hne rfl)
-      have h3 : a ≤ n := by rw [← hite.2.2.1]; exact hle
-      have h4 : step = w ++ ev := hite.1 ▸ hw
-      have h5 : PureEvents ev [] (arr_v.toList.take a) := by
-        rw [← hite.2.2.1, ← hite.2.1]
-        exact hpe
-      refine ⟨htr, ?_, ev, h4, h5⟩
-      refine ⟨?_, h2, h3⟩
-      intro hd
-      simpa [Millipede.length_range_usize, Nat.min_eq_right hn_le] using h1 hd
-    · rw [if_neg (by simp [hc])] at hite
-      dsimp only [Millipede.Branch.arm] at hite
-      rcases Option.bind_eq_some_iff.mp hite with ⟨r_get, hget_call, hrest⟩
-      obtain ⟨e, hew, hres⟩ :=
-        Triple.post_of_eq_some r_get (hget 0 _) (fun _ => rfl) hget_call
-      by_cases h256 : 256 ≤ r_get.1.toNat
-      · rw [if_pos (by simpa [decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.reduceToNat] using h256)] at hrest
-        simp only [pure, Option.some.injEq, Loop.Step.brk.injEq,
-          Prod.mk.injEq] at hrest
-        obtain ⟨htracks, ⟨-, -, hle⟩, ev, hw, hpe⟩ := hinv
-        rcases hres with ⟨hlt, _⟩ | ⟨_, hpe'⟩
-        · exact False.elim (by
-            have hlt' := UInt64.lt_iff_toNat_lt.mp hlt
-            simp [UInt64.reduceToNat] at hlt'
-            omega)
-        · constructor
-          · simpa [Guard.Tracks.holds, Guard.Admits.holds] using htracks
-          · constructor
-            · refine ⟨fun h => Bool.noConfusion (hrest.2.2.2.symm ▸ h),
-                fun hne => False.elim (hne rfl), ?_⟩
-              rw [← hrest.2.2.1]
-              exact hle
-            · refine ⟨ev ++ [e], ?_, ?_⟩
-              · simp [← hrest.1, hew, hw]
-              · rw [← hrest.2.2.1, ← hrest.2.1]
-                simpa using pureEvents_append hpe hpe'
-      · rw [if_neg (by simpa [decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.reduceToNat] using h256)] at hrest
-        try dsimp only [Millipede.Branch.arm] at hrest
-        rcases Option.bind_eq_some_iff.mp hrest with ⟨_, -, hrest2⟩
-        rcases Option.bind_eq_some_iff.mp hrest2 with ⟨_, -, hrest3⟩
-        rcases Option.bind_eq_some_iff.mp hrest3 with ⟨_, -, hstep_next⟩
-        simp only [pure, Option.some.injEq] at hstep_next
-        cases hstep_next
+    dsimp only [Millipede.Branch.arm] at hite
+    obtain ⟨htracks, ⟨hlen, hsuff, hle⟩, ev, hw, hpe⟩ := hinv
+    have hn_le : n ≤ packedMax := by simpa [readPacked.Pre] using ‹readPacked.Pre packed n›.1
+    have hres := readArr_step_brk hn_le hsp.1.symm htracks hw hlen hle hpe hget hite
+    exact ⟨hres.1, ⟨fun hd => by
+      simpa [Millipede.length_range_usize, Nat.min_eq_right hn_le] using hres.2.1.1 hd,
+      hres.2.1.2.1, hres.2.1.2.2⟩, hres.2.2⟩
   case loop_step.i =>
     exact Empty.elim ‹Empty›
   case loop_exit.i =>
@@ -1856,6 +1483,37 @@ mp prove readPacked by
        omega)
 
 open Std.WP in
+private theorem readArr_core_triple {cap : Nat} (ctx : Core.Ctx) (fnName : String) (sig : Core.Sig)
+    (pre : Arr UInt8 cap → usize → Prop)
+    (post : Arr UInt8 cap → usize → usize → Arr UInt8 cap → World → List Event → Core.Width → Prop)
+    (arr : Arr UInt8 cap) (n : usize) (w : World)
+    (hspec : (Millipede.Effect.spec sig
+      (fun x : Arr UInt8 cap × usize => [Data.toVal x.1, Data.toVal x.2])
+      (fun x : Arr UInt8 cap × usize => pre x.1 x.2)
+      (fun b : usize × Arr UInt8 cap => (Data.toVal b.1, [Data.toVal b.2]))
+      (fun width (x : Arr UInt8 cap × usize) (res : usize × Arr UInt8 cap) w ev =>
+        post x.1 x.2 res.1 res.2 w ev width)).Holds ctx.width (ctx.env fnName))
+    (hpre_eq : ∀ a m, pre a m ↔ m ≤ cap ∧ m < 2 ^ 32)
+    (hadmits : ∀ w (a : Arr UInt8 cap) (m : usize), m < 2 ^ 32 →
+      sig.admitsArgs w [Data.toVal a, Data.toVal m] = true) :
+    Std.WP.Triple
+      (Effect.call ctx (.fn fnName) sig [Data.toVal arr, Data.toVal n] w
+        fun b : usize × Arr UInt8 cap => (Data.toVal b.1, [Data.toVal b.2]))
+      (n ≤ cap ∧ n < 2 ^ 32)
+      (fun v => ∃ ev, v.2 = w ++ ev ∧ post arr n v.1.1 v.1.2 w ev ctx.width)
+      Lean.Order.bot :=
+  Millipede.Effect.triple_weaken
+    (Millipede.Effect.call_triple (vals := fun x : Arr UInt8 cap × usize =>
+      [Data.toVal x.1, Data.toVal x.2])
+      hspec
+      (fun _ _ h => by
+        simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+        exact Prod.ext h.1 h.2)
+      (arr, n) w)
+    (fun ⟨hn1, hn2⟩ => ⟨(hpre_eq arr n).mpr ⟨hn1, hn2⟩, hadmits ctx.width arr n hn2⟩)
+    (fun _ h => h)
+
+open Std.WP in
 private theorem readField_core_triple (ctx : Core.Ctx) (field : Arr UInt8 headerSize)
     (n : usize) (w : World)
     (hspec : readField.coreSpec.Holds ctx.width
@@ -1868,21 +1526,15 @@ private theorem readField_core_triple (ctx : Core.Ctx) (field : Arr UInt8 header
       (n ≤ headerSize ∧ n < 2 ^ 32)
       (fun v => ∃ ev, v.2 = w ++ ev ∧ readField.Post field n v.1.1 v.1.2 w ev ctx.width)
       Lean.Order.bot :=
-  Millipede.Effect.triple_weaken
-    (Millipede.Effect.call_triple (vals := fun x : Arr UInt8 headerSize × usize =>
-      [Data.toVal x.1, Data.toVal x.2])
-      hspec
-      (fun _ _ h => by
-        simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
-        exact Prod.ext h.1 h.2)
-      (field, n) w)
-    (fun ⟨hn1, hn2⟩ => ⟨by simpa [readField.Pre] using ⟨hn1, hn2⟩, by
+  readArr_core_triple ctx "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readField"
+    readField.sig readField.Pre readField.Post field n w hspec
+    (fun _ _ => by simp [readField.Pre])
+    (fun width a m hm => by
       simp (disch := mp_admits_disch) only
         [↓ Millipede.Data.admits_of_fits, readField.sig, Core.Sig.admitsArgs,
          Core.admitsArgList, Core.Ty.admitsPassed, Bool.and_true, Bool.true_and,
          Core.Ty.admits_scalar_iff, Core.Scalar.size, Millipede.Data.toVal_usize]
-      exact ⟨n, rfl, Millipede.Effect.lt_pow_bits _ hn2⟩⟩)
-    (fun _ h => h)
+      exact ⟨m, rfl, Millipede.Effect.lt_pow_bits _ hm⟩)
 
 open Std.WP in
 private theorem readPacked_core_triple (ctx : Core.Ctx) (packed : Arr UInt8 packedMax)
@@ -1897,21 +1549,15 @@ private theorem readPacked_core_triple (ctx : Core.Ctx) (packed : Arr UInt8 pack
       (n ≤ packedMax ∧ n < 2 ^ 32)
       (fun v => ∃ ev, v.2 = w ++ ev ∧ readPacked.Post packed n v.1.1 v.1.2 w ev ctx.width)
       Lean.Order.bot :=
-  Millipede.Effect.triple_weaken
-    (Millipede.Effect.call_triple (vals := fun x : Arr UInt8 packedMax × usize =>
-      [Data.toVal x.1, Data.toVal x.2])
-      hspec
-      (fun _ _ h => by
-        simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
-        exact Prod.ext h.1 h.2)
-      (packed, n) w)
-    (fun ⟨hn1, hn2⟩ => ⟨by simpa [readPacked.Pre] using ⟨hn1, hn2⟩, by
+  readArr_core_triple ctx "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readPacked"
+    readPacked.sig readPacked.Pre readPacked.Post packed n w hspec
+    (fun _ _ => by simp [readPacked.Pre])
+    (fun width a m hm => by
       simp (disch := mp_admits_disch) only
         [↓ Millipede.Data.admits_of_fits, readPacked.sig, Core.Sig.admitsArgs,
          Core.admitsArgList, Core.Ty.admitsPassed, Bool.and_true, Bool.true_and,
          Core.Ty.admits_scalar_iff, Core.Scalar.size, Millipede.Data.toVal_usize]
-      exact ⟨n, rfl, Millipede.Effect.lt_pow_bits _ hn2⟩⟩)
-    (fun _ h => h)
+      exact ⟨m, rfl, Millipede.Effect.lt_pow_bits _ hm⟩)
 
 
 set_option mp.autoProve false in
@@ -2127,6 +1773,51 @@ private theorem decompressTrailer_core_triple (ctx : Core.Ctx) (r : Lz4Root) (w 
          Core.admitsArgList, Core.Ty.admitsPassed, Bool.and_true]⟩)
     (fun _ h => h)
 
+private theorem lz4dTraceOk_malformed {pre ev evFin : List Event}
+    (hno_pre : NoExit pre) (hno_ev : NoExit ev)
+    (hfin : ExitEventsStatus exitMalformed evFin [] []) :
+    Lz4dTraceOk ((pre ++ ev) ++ evFin) := by
+  have hno : NoExit (pre ++ ev) := fun e he => by
+    rcases List.mem_append.mp he with he | he
+    · exact hno_pre e he
+    · exact hno_ev e he
+  exact lz4dTraceOk_of_exit hno hfin (Or.inr (Or.inl rfl)) (fun h => absurd h (by decide))
+
+private theorem lz4dRunning_block_step {crc : UInt64} {pre evF evP evE : List Event}
+    {packed : Arr UInt8 packedMax} {raw : Arr UInt8 blockMax} {size : UInt64} {outLen : usize}
+    {crc' : UInt64}
+    (hrun : Lz4dRunning crc pre)
+    (hpeF : PureEvents evF [] (Spec.le32 size.toNat))
+    (hpeP : PureEvents evP [] (packed.toList.take size.toNat))
+    (hpeE : PureEvents evE (raw.toList.take outLen) [])
+    (hsz_pos : 0 < size.toNat) (hsz_le : size.toNat ≤ packedMax)
+    (hdec : Spec.decompress (packed.toList.take size.toNat) blockMax = some (raw.toList.take outLen))
+    (hcrc' : crc'.toNat = (crcFold crc (raw.toList.take outLen)).toNat) :
+    Lz4dRunning crc' (pre ++ evF ++ evP ++ evE) := by
+  obtain ⟨hno_pre, compBlocks, hin_pre, hdb_pre, hcrc_pre⟩ := hrun
+  have hdb' := decodeBlocks_append_block hdb_pre
+    (by simp [packedMax]; omega) (by simp [packedMax]; omega) hdec
+  rw [List.length_take, Vector.length_toList,
+    Nat.min_eq_left (by simpa [packedMax] using hsz_le)] at hdb'
+  exact ⟨fun e he => by
+    simp only [List.mem_append] at he
+    rcases he with ((he | he) | he) | he
+    · exact hno_pre e he
+    · exact hpeF.1 e he
+    · exact hpeP.1 e he
+    · exact hpeE.1 e he,
+    _,
+    by simp only [Io.StdioEvent.inputBytes_append, hin_pre, hpeF.2.2, hpeP.2.2,
+         hpeE.2.2, List.append_nil, List.append_assoc]; rfl,
+    fun tail => by
+      simpa [Io.StdioEvent.outputBytes_append, hpeF.2.1, hpeP.2.1, hpeE.2.1,
+        List.append_assoc] using hdb' tail,
+    by
+      simp only [Io.StdioEvent.outputBytes_append, hpeF.2.1, hpeP.2.1, hpeE.2.1, List.append_nil]
+      rw [Spec.crcFold_append, ← hcrc_pre]
+      exact UInt64.toNat_inj.mp (by
+        simpa [UInt64.toNat_ofNat, Nat.mod_eq_of_lt (UInt64.toNat_lt _)] using hcrc')⟩
+
 set_option mp.autoProve false in
 private mp def decompressBlock (r : &mut Lz4Root)
     requires ¬r.done = true
@@ -2193,9 +1884,8 @@ mp prove decompressBlock by
   all_goals try exact Bool.eq_false_iff.mpr h_pre
   -- readPacked / emitRaw preconditions and trivial arithmetic goals
   all_goals try (
-    have h66064 : (66064 : UInt64).toNat = 66064 := by decide
-    simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, h66064,
-      Scalar.toNat_usize, UInt64.toNat_toUInt32, packedMax, blockMax, sizeMax_eq] at *
+    simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat,
+      sizeMax_eq] at *
     first | (constructor <;> omega) | omega)
   -- exitMalformed branches (4 cases: gotHdr < 4, size > packedMax, gotBlk < size, outLen > blockMax)
   all_goals try (
@@ -2206,25 +1896,12 @@ mp prove decompressBlock by
     first
     | (have hread_p := ‹readField.Post _ _ _ _ _ _ _›
        have hreadp_p := ‹readPacked.Post _ _ _ _ _ _ _›
-       have hno : NoExit ((pre ++ _) ++ _) := fun e he => by
-         simp only [List.mem_append] at he
-         rcases he with (he | he) | he
-         · exact hrun.1 e he
-         · exact hread_p.2.1 e he
-         · exact hreadp_p.2.1 e he
-       have hres := lz4dTraceOk_of_exit hno
-         (by simpa [List.append_assoc, finish.Post, exitMalformed] using hfin_p)
-         (Or.inr (Or.inl rfl)) (fun h => absurd h (by decide))
-       simpa [List.append_assoc] using hres)
+       simpa [List.append_assoc] using lz4dTraceOk_malformed hrun.1
+         (fun e he => (List.mem_append.mp he).elim (hread_p.2.1 e) (hreadp_p.2.1 e))
+         (by simpa [List.append_assoc, finish.Post, exitMalformed] using hfin_p))
     | (have hread_p := ‹readField.Post _ _ _ _ _ _ _›
-       have hno : NoExit (pre ++ _) := fun e he => by
-         rcases List.mem_append.mp he with he | he
-         · exact hrun.1 e he
-         · exact hread_p.2.1 e he
-       have hres := lz4dTraceOk_of_exit hno
-         (by simpa [List.append_assoc, finish.Post, exitMalformed] using hfin_p)
-         (Or.inr (Or.inl rfl)) (fun h => absurd h (by decide))
-       simpa [List.append_assoc] using hres))
+       simpa [List.append_assoc] using lz4dTraceOk_malformed hrun.1 hread_p.2.1
+         (by simpa [List.append_assoc, finish.Post, exitMalformed] using hfin_p)))
   -- Remaining 2 cases: (1) size == 0 -> decompressTrailer, (2) outLen ≤ blockMax -> running step
   case post.else.then =>
         subst_vars
@@ -2242,7 +1919,7 @@ mp prove decompressBlock by
         have hdec := hlen_p.1.symm
         rw [congrArg UInt64.toNat hr0] at hdec
         simp only [UInt64.toNat_zero] at hdec
-        have hsz := (Spec.eq_le32_of_decodeLE (by simp [fieldSize, headerSize]) (by decide)).mp hdec
+        have hsz := (Spec.eq_le32_of_decodeLE (by simp [fieldSize]) (by decide)).mp hdec
         rw [hsz] at hpe
         simpa [List.append_assoc] using hok_t pre _ hrun hpe
   case post.else.else.else.else.else =>
@@ -2253,55 +1930,27 @@ mp prove decompressBlock by
         have hemit_p := ‹emitRaw.Post _ _ _ _ _ _›
         have hdone_f : ‹Lz4Root›.done = false := Bool.eq_false_iff.mpr h_pre
         simp only [Lz4dStateOk, Lz4Root.model, hdone_f, Bool.false_eq_true, ↓reduceIte]
-        obtain ⟨hno_pre, compBlocks, hin_pre, hdb_pre, hcrc_pre⟩ := hrun
         have hgotF := Nat.le_antisymm hread_p.1
           (Nat.not_lt.mp (by simpa [fieldSize] using ‹¬ decide (_ < 4) = true›))
         have hnot_sz := ‹¬ decide ((66064 : UInt64) < _) = true›
-        have h66064 : (66064 : UInt64).toNat = 66064 := by decide
-        simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, h66064] at hnot_sz
+        simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat] at hnot_sz
         have hle_sz := Nat.not_lt.mp hnot_sz
         have hne0_sz := ‹¬ (_ == (0 : UInt64)) = true›
         simp only [beq_iff_eq] at hne0_sz
         have hpos_sz := Nat.pos_of_ne_zero (fun h => hne0_sz (UInt64.toNat_inj.mp h))
-        have hle_b := hreadp_p.1
-        have hgotB := Nat.le_antisymm hle_b
+        have hgotB := Nat.le_antisymm hreadp_p.1
           (Nat.not_lt.mp (by simpa using ‹¬ decide (_ < UInt64.toNat _) = true›))
         have hnot_out := ‹¬ decide (65536 < _) = true›
         simp only [decide_eq_true_eq] at hnot_out
-        have hle_out := Nat.not_lt.mp hnot_out
-        have hunp_p := (‹tryUnpackBlock.Post _ _ _ _ _ _ _›).1 hle_out
-        obtain ⟨_, hdec, hcrc'⟩ := hunp_p
-        have hlen_p := ‹tryBlockLength.Post _ _›
+        obtain ⟨_, hdec, hcrc'⟩ := (‹tryUnpackBlock.Post _ _ _ _ _ _ _›).1 (Nat.not_lt.mp hnot_out)
         have hhdr_eq := (Spec.eq_le32_of_decodeLE (by simp [fieldSize])
-          (Nat.lt_of_le_of_lt hle_sz (by decide))).mp hlen_p.1.symm
-        have hpeF := hread_p.2
-        rw [hgotF, hhdr_eq] at hpeF
-        have hpeP := hreadp_p.2
-        rw [hgotB] at hpeP
-        have hdb' := decodeBlocks_append_block hdb_pre
-          (by simp [packedMax]; omega)
-          (by simp [packedMax]; omega) hdec
-        rw [List.length_take, Vector.length_toList, Nat.min_eq_left (by simpa [packedMax] using hle_sz)] at hdb'
-        exact ⟨fun e he => by
-          simp only [List.mem_append] at he
-          rcases he with he | (he | (he | he))
-          · exact hno_pre e he
-          · exact hpeF.1 e he
-          · exact hpeP.1 e he
-          · exact hemit_p.1 e he,
-          _,
-          by
-            simp only [Io.StdioEvent.inputBytes_append, hin_pre, hpeF.2.2, hpeP.2.2,
-              hemit_p.2.2, List.append_nil, List.append_assoc]
-            rfl,
-          fun tail => by
-            simpa [Io.StdioEvent.outputBytes_append, hpeF.2.1, hpeP.2.1, hemit_p.2.1,
-              List.append_assoc] using hdb' tail,
-          by simp only [Io.StdioEvent.outputBytes_append, hpeF.2.1, hpeP.2.1, hemit_p.2.1,
-              List.append_nil]
-             rw [Spec.crcFold_append, ← hcrc_pre]
-             exact UInt64.toNat_inj.mp (by
-               simpa [UInt64.toNat_ofNat, Nat.mod_eq_of_lt (UInt64.toNat_lt _)] using hcrc')⟩
+          (Nat.lt_of_le_of_lt hle_sz (by decide))).mp (‹tryBlockLength.Post _ _›).1.symm
+        have hpeF := hread_p.2; rw [hgotF, hhdr_eq] at hpeF
+        have hpeP := hreadp_p.2; rw [hgotB] at hpeP
+        have hpeE := hemit_p
+        simp only [emitRaw.Post] at hpeE
+        simpa [List.append_assoc] using lz4dRunning_block_step hrun hpeF hpeP hpeE
+          hpos_sz hle_sz hdec (by simpa [UInt64.ofNat_toNat] using hcrc')
 
 open Std.WP in
 private theorem decompressBlock_core_triple (ctx : Core.Ctx) (r : Lz4Root) (w : World)

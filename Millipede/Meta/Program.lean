@@ -516,6 +516,8 @@ structure UnitStep where
 def mtyLeanExpr (ty : MTy) : TermElabM Expr := do
   Term.elabType (← ty.lean)
 
+mutual
+
 /-- Prove surjectivity `∀ w v, Core.Ty.admits w (Data.ty ty) v = true → ∃ a : ty, Data.toVal a = v`
 for a Millipede data type `ty`, using `DataSurj` when available or unpacking derived structs and
 enums recursively. -/
@@ -542,147 +544,159 @@ partial def proveValAdmitsSurj (ty : MTy) : TermElabM (Option Expr) := do
   let layouts ← layoutNames.toArray.mapM fun n =>
     `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
   match ty with
-  | .struct head fields =>
-    unless env.contains (head.decl ++ `layout_ty) && env.contains (head.decl ++ `toVal_eq) do
-      return none
-    let some (.inductInfo indInfo) := env.find? head.decl | return none
-    let some ctorName := indInfo.ctors.head? | return none
-    let mut fSurjs : List Expr := []
-    for (_, fty) in fields do
-      let some fsurj ← proveValAdmitsSurj fty | return none
-      fSurjs := fSurjs ++ [fsurj]
-    let rec goStruct (idx : Nat) (vars : Array Expr) : TermElabM (Option Expr) := do
-      if hlt : idx < fSurjs.length then
-        let fs := fSurjs[idx]
-        withLocalDeclD (Name.mkSimple s!"__mp_fs{idx}") (← inferType fs) fun fsVar =>
-          goStruct (idx + 1) (vars.push fsVar)
-      else
-        let layoutId := mkCIdent (head.decl ++ `layout_ty)
-        let toValId := mkCIdent (head.decl ++ `toVal_eq)
-        let wId := mkIdent `__mp_w
-        let vId := mkIdent `__mp_v
-        let hId := mkIdent `__mp_h
-        let vsId := mkIdent `__mp_vs
-        let ctorId := mkCIdent ctorName
-        let mut leafTacs : Array (TSyntax `tactic) := #[]
+  | .struct head fields => proveStructAdmitsSurj head fields goalTy layouts
+  | .enum head ctors => proveEnumAdmitsSurj head ctors goalTy layouts
+  | _ => return none
+
+/-- Prove surjectivity of `Core.Ty.admits` onto `Data.toVal` for a derived Millipede struct. -/
+partial def proveStructAdmitsSurj (head : TyHead) (fields : List (Name × MTy)) (goalTy : Expr)
+    (layouts : Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) : TermElabM (Option Expr) := do
+  let env ← getEnv
+  unless env.contains (head.decl ++ `layout_ty) && env.contains (head.decl ++ `toVal_eq) do
+    return none
+  let some (.inductInfo indInfo) := env.find? head.decl | return none
+  let some ctorName := indInfo.ctors.head? | return none
+  let mut fSurjs : List Expr := []
+  for (_, fty) in fields do
+    let some fsurj ← proveValAdmitsSurj fty | return none
+    fSurjs := fSurjs ++ [fsurj]
+  let rec goStruct (idx : Nat) (vars : Array Expr) : TermElabM (Option Expr) := do
+    if hlt : idx < fSurjs.length then
+      let fs := fSurjs[idx]
+      withLocalDeclD (Name.mkSimple s!"__mp_fs{idx}") (← inferType fs) fun fsVar =>
+        goStruct (idx + 1) (vars.push fsVar)
+    else
+      let layoutId := mkCIdent (head.decl ++ `layout_ty)
+      let toValId := mkCIdent (head.decl ++ `toVal_eq)
+      let wId := mkIdent `__mp_w
+      let vId := mkIdent `__mp_v
+      let hId := mkIdent `__mp_h
+      let vsId := mkIdent `__mp_vs
+      let ctorId := mkCIdent ctorName
+      let mut leafTacs : Array (TSyntax `tactic) := #[]
+      leafTacs := leafTacs.push <| ← `(tactic|
+        simp only [$layoutId:ident, Millipede.Link.ProgramBridge.admits_struct_agg,
+          Millipede.Link.ProgramBridge.admitsAll_cons,
+          Millipede.Link.ProgramBridge.admitsAll_nil,
+          Bool.and_eq_true, Bool.and_true] at $hId:ident)
+      let mut xIds : Array Ident := #[]
+      let mut hxRules : Array (TSyntax `Lean.Parser.Tactic.rwRule) := #[]
+      for i in List.range fields.length do
+        let vi := mkIdent (Name.mkSimple s!"__mp_v{i}")
+        let xi := mkIdent (Name.mkSimple s!"__mp_x{i}")
+        let hxi := mkIdent (Name.mkSimple s!"__mp_hx{i}")
+        let fsi := mkIdent (Name.mkSimple s!"__mp_fs{i}")
+        let hiTerm : Term ← if i + 1 == fields.length then `($hId) else `(($hId).1)
         leafTacs := leafTacs.push <| ← `(tactic|
-          simp only [$layoutId:ident, Millipede.Link.ProgramBridge.admits_struct_agg,
-            Millipede.Link.ProgramBridge.admitsAll_cons,
-            Millipede.Link.ProgramBridge.admitsAll_nil,
-            Bool.and_eq_true, Bool.and_true] at $hId:ident)
-        let mut xIds : Array Ident := #[]
-        let mut hxRules : Array (TSyntax `Lean.Parser.Tactic.rwRule) := #[]
-        for i in List.range fields.length do
-          let vi := mkIdent (Name.mkSimple s!"__mp_v{i}")
-          let xi := mkIdent (Name.mkSimple s!"__mp_x{i}")
-          let hxi := mkIdent (Name.mkSimple s!"__mp_hx{i}")
-          let fsi := mkIdent (Name.mkSimple s!"__mp_fs{i}")
-          let hiTerm : Term ← if i + 1 == fields.length then `($hId) else `(($hId).1)
-          leafTacs := leafTacs.push <| ← `(tactic|
-            obtain ⟨$xi:ident, $hxi:ident⟩ := $fsi:ident $wId $vi
-              (by (try simp only [$layouts,*]); exact $hiTerm))
-          if i + 1 < fields.length then
-            leafTacs := leafTacs.push <| ← `(tactic| replace $hId:ident := ($hId:ident).2)
-          xIds := xIds.push xi
-          hxRules := hxRules.push <| ← `(Lean.Parser.Tactic.rwRule| $hxi:term)
-        let mkAppTerm ← if xIds.isEmpty then `($ctorId) else `($ctorId $xIds*)
-        let toValRule ← `(Lean.Parser.Tactic.rwRule| $toValId:ident)
-        let allRules := #[toValRule] ++ hxRules
-        let mut vsTac ← `(tactic|
+          obtain ⟨$xi:ident, $hxi:ident⟩ := $fsi:ident $wId $vi
+            (by (try simp only [$layouts,*]); exact $hiTerm))
+        if i + 1 < fields.length then
+          leafTacs := leafTacs.push <| ← `(tactic| replace $hId:ident := ($hId:ident).2)
+        xIds := xIds.push xi
+        hxRules := hxRules.push <| ← `(Lean.Parser.Tactic.rwRule| $hxi:term)
+      let mkAppTerm ← if xIds.isEmpty then `($ctorId) else `($ctorId $xIds*)
+      let toValRule ← `(Lean.Parser.Tactic.rwRule| $toValId:ident)
+      let allRules := #[toValRule] ++ hxRules
+      let mut vsTac ← `(tactic|
+        cases $vsId:ident with
+        | nil =>
+          $leafTacs;*
+          exact ⟨$mkAppTerm, by rw [$allRules,*]⟩
+        | cons _ _ =>
+          simp [$layoutId:ident, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAll] at $hId:ident)
+      for iRev in List.range fields.length do
+        let i := fields.length - 1 - iRev
+        let vi := mkIdent (Name.mkSimple s!"__mp_v{i}")
+        vsTac ← `(tactic|
           cases $vsId:ident with
           | nil =>
-            $leafTacs;*
-            exact ⟨$mkAppTerm, by rw [$allRules,*]⟩
-          | cons _ _ =>
-            simp [$layoutId:ident, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAll] at $hId:ident)
-        for iRev in List.range fields.length do
-          let i := fields.length - 1 - iRev
-          let vi := mkIdent (Name.mkSimple s!"__mp_v{i}")
-          vsTac ← `(tactic|
-            cases $vsId:ident with
-            | nil =>
-              simp [$layoutId:ident, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAll] at $hId:ident
-            | cons $vi:ident $vsId:ident => $vsTac:tactic)
-        let tac ← `(tactic| (
-          intro $wId $vId $hId
-          cases $vId:ident with
-          | agg $vsId:ident => $vsTac:tactic
-          | _ => simp [$layoutId:ident, Millipede.Core.Ty.admits] at $hId:ident))
-        let bodyGoal ← mkForallFVars vars goalTy
-        let fullTac ← if vars.isEmpty then pure tac
-          else
-            let varIds := (List.range vars.size).toArray.map fun i =>
-              mkIdent (Name.mkSimple s!"__mp_fs{i}")
-            `(tactic| (intro $varIds*; $tac:tactic))
-        proveByTacticOpt bodyGoal fullTac
-    let some fnExpr ← goStruct 0 #[] | return none
-    return some (mkAppN fnExpr fSurjs.toArray)
-  | .enum head ctors =>
-    unless env.contains (head.decl ++ `layout_ty) && env.contains (head.decl ++ `instData) do
-      return none
-    let mut argSurjs : List (Option Expr) := []
-    for (_, argTy?) in ctors do
-      match argTy? with
-      | none => argSurjs := argSurjs ++ [none]
-      | some argTy =>
-        let some asurj ← proveValAdmitsSurj argTy | return none
-        argSurjs := argSurjs ++ [some asurj]
-    let present : List (Nat × Expr) := argSurjs.zipIdx.filterMap fun (entry?, idx) =>
-      entry?.map fun s => (idx, s)
-    let rec goEnum (idx : Nat) (vars : Array Expr) : TermElabM (Option Expr) := do
-      if hlt : idx < present.length then
-        let (ctorIdx, asurj) := present[idx]
-        withLocalDeclD (Name.mkSimple s!"__mp_as{ctorIdx}") (← inferType asurj) fun v =>
-          goEnum (idx + 1) (vars.push v)
-      else
-        let layoutId := mkCIdent (head.decl ++ `layout_ty)
-        let instDataId := mkCIdent (head.decl ++ `instData)
-        let wId := mkIdent `__mp_w
-        let vId := mkIdent `__mp_v
-        let hId := mkIdent `__mp_h
-        let tagId := mkIdent `__mp_tag
-        let payId := mkIdent `__mp_pay
-        let pId := mkIdent `__mp_p
-        let hpId := mkIdent `__mp_hp
-        let mut enumTac ← `(tactic|
-          simp [$layoutId:ident, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAt] at $hId:ident)
-        for ((ctorName, argTy?), ctorIdx) in ctors.zipIdx.reverse do
-          let ctorId := mkCIdent ctorName
-          let branchTac : TSyntax `tactic ← match argTy? with
-            | none =>
-              `(tactic| (
-                cases $payId:ident <;>
-                  simp [$layoutId:ident, Millipede.Core.Ty.admits,
-                    Millipede.Core.TyList.admitsAt] at $hId:ident
-                exact ⟨$ctorId, by simp [Millipede.Data.toVal, $instDataId:ident]⟩))
-            | some _ =>
-              let asi := mkIdent (Name.mkSimple s!"__mp_as{ctorIdx}")
-              `(tactic| (
-                simp only [$layoutId:ident, Millipede.Link.ProgramBridge.admits_enum_val,
-                  Millipede.Link.ProgramBridge.admitsAt_cons_zero,
-                  Millipede.Link.ProgramBridge.admitsAt_cons_succ] at $hId:ident
-                obtain ⟨$pId:ident, $hpId:ident⟩ := $asi:ident $wId $payId
-                  (by (try simp only [$layouts,*]); exact $hId:ident)
-                exact ⟨$ctorId $pId, by simp [Millipede.Data.toVal, $instDataId:ident, $hpId:ident]⟩))
-          enumTac ← `(tactic|
-            cases $tagId:ident with
-            | zero => $branchTac:tactic
-            | succ $tagId:ident => $enumTac:tactic)
-        let tac ← `(tactic| (
-          intro $wId $vId $hId
-          cases $vId:ident with
-          | enum $tagId:ident $payId:ident => $enumTac:tactic
-          | _ => simp [$layoutId:ident, Millipede.Core.Ty.admits] at $hId:ident))
-        let bodyGoal ← mkForallFVars vars goalTy
-        let fullTac ← if vars.isEmpty then pure tac
-          else
-            let varIds := present.toArray.map fun (ctorIdx, _) =>
-              mkIdent (Name.mkSimple s!"__mp_as{ctorIdx}")
-            `(tactic| (intro $varIds*; $tac:tactic))
-        proveByTacticOpt bodyGoal fullTac
-    let some fnExpr ← goEnum 0 #[] | return none
-    return some (mkAppN fnExpr (present.map (·.2)).toArray)
-  | _ => return none
+            simp [$layoutId:ident, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAll] at $hId:ident
+          | cons $vi:ident $vsId:ident => $vsTac:tactic)
+      let tac ← `(tactic| (
+        intro $wId $vId $hId
+        cases $vId:ident with
+        | agg $vsId:ident => $vsTac:tactic
+        | _ => simp [$layoutId:ident, Millipede.Core.Ty.admits] at $hId:ident))
+      let bodyGoal ← mkForallFVars vars goalTy
+      let fullTac ← if vars.isEmpty then pure tac
+        else
+          let varIds := (List.range vars.size).toArray.map fun i =>
+            mkIdent (Name.mkSimple s!"__mp_fs{i}")
+          `(tactic| (intro $varIds*; $tac:tactic))
+      proveByTacticOpt bodyGoal fullTac
+  let some fnExpr ← goStruct 0 #[] | return none
+  return some (mkAppN fnExpr fSurjs.toArray)
+
+/-- Prove surjectivity of `Core.Ty.admits` onto `Data.toVal` for a derived Millipede enum. -/
+partial def proveEnumAdmitsSurj (head : TyHead) (ctors : List (Name × Option MTy)) (goalTy : Expr)
+    (layouts : Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) : TermElabM (Option Expr) := do
+  let env ← getEnv
+  unless env.contains (head.decl ++ `layout_ty) && env.contains (head.decl ++ `instData) do
+    return none
+  let mut argSurjs : List (Option Expr) := []
+  for (_, argTy?) in ctors do
+    match argTy? with
+    | none => argSurjs := argSurjs ++ [none]
+    | some argTy =>
+      let some asurj ← proveValAdmitsSurj argTy | return none
+      argSurjs := argSurjs ++ [some asurj]
+  let present : List (Nat × Expr) := argSurjs.zipIdx.filterMap fun (entry?, idx) =>
+    entry?.map fun s => (idx, s)
+  let rec goEnum (idx : Nat) (vars : Array Expr) : TermElabM (Option Expr) := do
+    if hlt : idx < present.length then
+      let (ctorIdx, asurj) := present[idx]
+      withLocalDeclD (Name.mkSimple s!"__mp_as{ctorIdx}") (← inferType asurj) fun v =>
+        goEnum (idx + 1) (vars.push v)
+    else
+      let layoutId := mkCIdent (head.decl ++ `layout_ty)
+      let instDataId := mkCIdent (head.decl ++ `instData)
+      let wId := mkIdent `__mp_w
+      let vId := mkIdent `__mp_v
+      let hId := mkIdent `__mp_h
+      let tagId := mkIdent `__mp_tag
+      let payId := mkIdent `__mp_pay
+      let pId := mkIdent `__mp_p
+      let hpId := mkIdent `__mp_hp
+      let mut enumTac ← `(tactic|
+        simp [$layoutId:ident, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAt] at $hId:ident)
+      for ((ctorName, argTy?), ctorIdx) in ctors.zipIdx.reverse do
+        let ctorId := mkCIdent ctorName
+        let branchTac : TSyntax `tactic ← match argTy? with
+          | none =>
+            `(tactic| (
+              cases $payId:ident <;>
+                simp [$layoutId:ident, Millipede.Core.Ty.admits,
+                  Millipede.Core.TyList.admitsAt] at $hId:ident
+              exact ⟨$ctorId, by simp [Millipede.Data.toVal, $instDataId:ident]⟩))
+          | some _ =>
+            let asi := mkIdent (Name.mkSimple s!"__mp_as{ctorIdx}")
+            `(tactic| (
+              simp only [$layoutId:ident, Millipede.Link.ProgramBridge.admits_enum_val,
+                Millipede.Link.ProgramBridge.admitsAt_cons_zero,
+                Millipede.Link.ProgramBridge.admitsAt_cons_succ] at $hId:ident
+              obtain ⟨$pId:ident, $hpId:ident⟩ := $asi:ident $wId $payId
+                (by (try simp only [$layouts,*]); exact $hId:ident)
+              exact ⟨$ctorId $pId, by simp [Millipede.Data.toVal, $instDataId:ident, $hpId:ident]⟩))
+        enumTac ← `(tactic|
+          cases $tagId:ident with
+          | zero => $branchTac:tactic
+          | succ $tagId:ident => $enumTac:tactic)
+      let tac ← `(tactic| (
+        intro $wId $vId $hId
+        cases $vId:ident with
+        | enum $tagId:ident $payId:ident => $enumTac:tactic
+        | _ => simp [$layoutId:ident, Millipede.Core.Ty.admits] at $hId:ident))
+      let bodyGoal ← mkForallFVars vars goalTy
+      let fullTac ← if vars.isEmpty then pure tac
+        else
+          let varIds := present.toArray.map fun (ctorIdx, _) =>
+            mkIdent (Name.mkSimple s!"__mp_as{ctorIdx}")
+          `(tactic| (intro $varIds*; $tac:tactic))
+      proveByTacticOpt bodyGoal fullTac
+  let some fnExpr ← goEnum 0 #[] | return none
+  return some (mkAppN fnExpr (present.map (·.2)).toArray)
+
+end
 
 /-- Prove `∀ w v, Core.Ty.admits w entryRoot v = true → ∃ r : R, Data.toVal r = v` for root
 type `root`, aligning `Data.ty R` with `entryRoot` via `layout_ty` when needed. -/

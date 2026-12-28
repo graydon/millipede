@@ -24,7 +24,7 @@ of `GzipSpec.lean`:
 
 namespace Millipede.Examples.Deflate
 
-open Millipede Millipede.Examples.Deflate.Spec Millipede.Lib
+open Millipede Millipede.Examples.Deflate.Spec Millipede.Lib Millipede.Lib.Io
 
 /-! ## Local phase aliases, snapshot, and slices -/
 
@@ -2998,36 +2998,23 @@ theorem readMember_post_of {d : Slice UInt8} {src : Arr UInt8 65536} {st0 st1 : 
 
 /-! ## `GunzipTraceOk`, `GunzipRunning`, and step/exit theorems -/
 
-/-- Whether a `syscall 60` exit event has status zero on 64-bit (`[0]`) or 32-bit (`[0, 0]`). -/
+/-- Whether a `syscall 60` exit event has status zero. -/
 def exitZero (e : Event) : Prop :=
-  e.call.args = [0] ∨ e.call.args = [0, 0]
+  Io.StdioEvent.ofEvent e = some (.exit 0)
 
-/-- `ExitEvents` extended with the exact `status = 0` check on the exit syscall. -/
-def ExitEventsStatus (status : UInt64) (events : List Event) (w r : List UInt8) : Prop :=
-  ExitEvents events w r ∧
-  ∀ e ∈ events, e.call.name = .syscall 60 → (exitZero e ↔ status = 0)
-
-theorem exitEvents_of_status {status : UInt64} {events : List Event} {w r : List UInt8}
-    (h : ExitEventsStatus status events w r) : ExitEvents events w r := h.1
-
-theorem exitEventsStatus_finish {e₁ e₂ : Event} {status : UInt64}
-    (h₁ : e₁.call.name = .cfn "mp_flush") (h₂ : e₂.call.name = .syscall 60)
-    (hargs : e₂.call.args = [status.toNat] ∨ e₂.call.args = [status.toNat, 0]) :
-    ExitEventsStatus status [e₁, e₂] [] [] := by
-  refine ⟨exitEvents_finish h₁ h₂, fun e he hcall => ?_⟩
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at he
-  rcases he with rfl | rfl
-  · simp [h₁] at hcall
-  · rcases hargs with ha | ha <;> simp [exitZero, ha, ← UInt64.toNat_inj]
-
-theorem exitEventsStatus_append_left {status : UInt64} {a b : List Event}
-    {w₁ w₂ r₁ r₂ : List UInt8}
-    (ha : PureEvents a w₁ r₁) (hb : ExitEventsStatus status b w₂ r₂) :
-    ExitEventsStatus status (a ++ b) (w₁ ++ w₂) (r₁ ++ r₂) := by
-  refine ⟨exitEvents_append_left ha hb.1, fun e he hcall => ?_⟩
-  rcases List.mem_append.mp he with h | h
-  · exact absurd hcall (ha.1 e h)
-  · exact hb.2 e h hcall
+private theorem exitZero_iff_of_exitEventsStatus {status : UInt64} {events : List Event}
+    {w r : List UInt8} (h : ExitEventsStatus status events w r)
+    {e : Event} (he : e ∈ events) (hcall : e.call.name = .syscall 60) :
+    exitZero e ↔ status = 0 := by
+  obtain ⟨e0, he0_mem, he0_name, he0_of⟩ := h.2.1
+  obtain ⟨b0, a0, rfl⟩ := List.mem_iff_append.mp he0_mem
+  obtain ⟨b, a, he_eq⟩ := List.mem_iff_append.mp he
+  have ha0 : a0 = [] := h.1 b0 e0 a0 rfl he0_name
+  have ha : a = [] := h.1 b e a he_eq hcall
+  subst ha0 ha
+  have heq : e = e0 := by simpa using congrArg List.getLast? he_eq.symm
+  subst heq
+  simp [exitZero, he0_of]
 
 /-- **The prefix-closed trace property of `gunzip` under RFC 1952.** No event occurs after
 `exit`, `exit` with status `0` guarantees non-empty input decoding via `Spec.gunzip` to `writes`,
@@ -3621,14 +3608,14 @@ theorem gunzipRunning_step_exit {st0 st_in st1 : GzSnap}
   have hnoAfter : ∀ before e after,
       trace ++ events1 ++ events2 ++ events3 ++ events4 = before ++ e :: after →
       e.call.name = .syscall 60 → after = [] := by
-    have := exitEvents_noAfter hno hex_all.1
+    have := exitEvents_noAfter hno (exitEvents_of_status hex_all)
     simpa [List.append_assoc] using this
   have hreads_all : reads (trace ++ events1 ++ events2 ++ events3 ++ events4) =
       reads trace ++ newlyRead1 := by
-    simp [reads_append, hpe1.2.2, hpe2.2.2, hpe3.2.2, hex4.1.2.2.2, List.append_assoc]
+    simp [reads_append, hpe1.2.2, hpe2.2.2, hpe3.2.2, hex4.2.2.2, List.append_assoc]
   have hwrites_all : writes (trace ++ events1 ++ events2 ++ events3 ++ events4) =
       prefixOut ++ curOut ++ w2 := by
-    simp [writes_append, hwtr, hpe1.2.1, hpe2.2.1, hpe3.2.1, hex4.1.2.2.1, List.append_assoc]
+    simp [writes_append, hwtr, hpe1.2.1, hpe2.2.1, hpe3.2.1, hex4.2.2.1, List.append_assoc]
   have hgun_in := gunzip_append_reads hgun newlyRead1 []
   rw [List.append_nil, show Spec.bitsOf ([] : List UInt8) = [] from rfl, List.append_nil,
     ← hus1, ← tailGunzip_sameNonInput hsame] at hgun_in
@@ -3640,7 +3627,7 @@ theorem gunzipRunning_step_exit {st0 st_in st1 : GzSnap}
     rcases List.mem_append.mp hmem' with htr | hev
     · exact absurd hcall (hno e htr)
     · exact hev
-  have hzero_iff := hex_all.2 e hmem hcall
+  have hzero_iff := exitZero_iff_of_exitEventsStatus hex_all hmem hcall
   rcases hexit_branch with ⟨herr, rfl⟩ | ⟨hchk, hbad, rfl⟩ |
       ⟨hchk, hcrc_ok, hsz_ok, rfl, hin_eq, hcnt8, hw2⟩
   · have hnz : ¬ exitZero e := fun hz => by
