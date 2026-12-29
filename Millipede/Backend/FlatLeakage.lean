@@ -6,9 +6,14 @@ public import Millipede.Core.Noninterference
 /-!
 # Constant-time leakage traces for Flat
 
-Records the microarchitectural observations of running a `Flat.Stmt`: branch conditions (`ite`),
-memory access addresses (`load` and `store`), variable-latency binary operations (`udiv`, `urem`,
-`sdiv`, `srem`), calls (including the public projection of extern events), and system calls.
+Defines the microarchitectural leakage trace of running a `Flat.Stmt` or `Flat.Fn`, used by
+`Millipede.Compile.LowerCt` to prove that lowering preserves constant-time noninterference.
+
+The trace records branch conditions (`ite`), memory access addresses (`load` and `store`),
+variable-latency binary operations (`udiv`, `urem`, `sdiv`, `srem`), calls (including the public
+projection of extern events), and system calls. `Stmt.leak_fuel_mono` and `Stmt.leak_fuel_le`
+establish fuel monotonicity for `Stmt.leak`, and `exec_fuel_le` packages fuel monotonicity for
+`Flat.exec`.
 -/
 
 namespace Millipede.Flat
@@ -31,10 +36,14 @@ public inductive LeakEvent where
 /-- A constant-time leakage trace: the sequence of observations emitted during execution. -/
 public abbrev LeakTrace := List LeakEvent
 
-/-- Context for computing the constant-time leakage trace of a Flat statement. This is data. -/
+/-- Context for computing the constant-time leakage trace of a Flat statement. This is data,
+fixed for one execution. -/
 public structure LeakCtx (width : Nat) where
+  /-- Flat execution context providing callee environments, oracle, and syscalls -/
   ctx : Ctx width
+  /-- security labels for callees, used to project extern events to their public view -/
   labels : Callee → Option FnLabels
+  /-- leakage trace oracle for Millipede function calls -/
   fnLeak : String → World → List (Word width) → Memory → Option LeakTrace
 
 /-- Whether a Flat binary operation has variable latency (`udiv`, `urem`, `sdiv`, `srem`). -/
@@ -123,29 +132,33 @@ with `fuel` and data block at `dataAddr`. -/
       | .normal _, some tr => if fn.results = 0 then some tr else none
       | _, _ => none
 
-/-! ## Fuel monotonicity and cost invariance -/
+/-! ## Fuel monotonicity -/
 
+/-- One extra unit of fuel leaves a defined `Stmt.leak` trace unchanged. Proved by structural
+induction on fuel and case analysis on the statement. -/
 private theorem Stmt.leak_fuel_succ {width : Nat} (lctx : LeakCtx width) :
-    ∀ (fuel : Nat) (s : Stmt) (st : State width) (tr : LeakTrace),
-      Stmt.leak lctx fuel s st = some tr → Stmt.leak lctx (fuel + 1) s st = some tr
+    ∀ (fuel : Nat) (stmt : Stmt) (st : State width) (tr : LeakTrace),
+      Stmt.leak lctx fuel stmt st = some tr → Stmt.leak lctx (fuel + 1) stmt st = some tr
   | 0, _, _, _, h => by simp [Stmt.leak] at h
-  | n + 1, s, st, tr, h => by
-    cases s with
-    | seq a b =>
+  | n + 1, stmt, st, tr, h => by
+    cases stmt with
+    | seq first second =>
       simp only [Stmt.leak] at h ⊢
-      cases hex : exec lctx.ctx n a st <;> simp [hex] at h
+      cases hex : exec lctx.ctx n first st <;> simp [hex] at h
       all_goals
-        rw [exec_fuel_mono lctx.ctx n 1 a st (by simp [hex]), hex]
-        cases hl : Stmt.leak lctx n a st <;> simp [hl] at h
-        rw [Stmt.leak_fuel_succ lctx n a st _ hl]
-      · obtain ⟨ls, hls, rfl⟩ := h; simp [Stmt.leak_fuel_succ lctx n b _ ls hls]
+        rw [exec_fuel_mono lctx.ctx n 1 first st (by simp [hex]), hex]
+        cases hl : Stmt.leak lctx n first st <;> simp [hl] at h
+        rw [Stmt.leak_fuel_succ lctx n first st _ hl]
+      · obtain ⟨ls, hls, rfl⟩ := h
+        simp [Stmt.leak_fuel_succ lctx n second _ ls hls]
       · exact congrArg some h
       · exact congrArg some h
     | ite cond _ _ =>
       simp only [Stmt.leak] at h ⊢
       by_cases hc : Operand.eval st.frame cond = 0 <;>
         (simp only [hc, ↓reduceIte, Option.map_eq_some_iff] at h ⊢
-         obtain ⟨l, hl, rfl⟩ := h; exact ⟨l, Stmt.leak_fuel_succ lctx n _ st l hl, rfl⟩)
+         obtain ⟨l, hl, rfl⟩ := h
+         exact ⟨l, Stmt.leak_fuel_succ lctx n _ st l hl, rfl⟩)
     | block body => exact Stmt.leak_fuel_succ lctx n body st tr h
     | loop body =>
       simp only [Stmt.leak] at h ⊢
@@ -155,32 +168,53 @@ private theorem Stmt.leak_fuel_succ {width : Nat} (lctx : LeakCtx width) :
         cases hl : Stmt.leak lctx n body st <;> simp [hl] at h
         rw [Stmt.leak_fuel_succ lctx n body st _ hl]
       · exact congrArg some h
-      · rename_i d st' _; cases d with
+      · rename_i depth st' _
+        cases depth with
         | zero =>
           obtain ⟨rest, hrest, rfl⟩ := Option.map_eq_some_iff.1 h
           have ih := Stmt.leak_fuel_succ lctx n (.loop body) st' rest hrest
-          simp only [Stmt.leak] at ih ⊢; rw [ih]; rfl
-        | succ _ => simp at h; exact congrArg some h
+          simp only [Stmt.leak] at ih ⊢
+          rw [ih]
+          rfl
+        | succ _ =>
+          simp at h
+          exact congrArg some h
       · exact congrArg some h
     | _ => exact h
 
-/-- Running `Stmt.leak` with any more fuel gives the same trace, once it is defined. -/
-public theorem Stmt.leak_fuel_mono {width : Nat} (lctx : LeakCtx width) (fuel extra : Nat)
-    (s : Stmt) (st : State width) (tr : LeakTrace) (h : Stmt.leak lctx fuel s st = some tr) :
-    Stmt.leak lctx (fuel + extra) s st = some tr := by
+/-- Running `Stmt.leak` with any additional fuel gives the same trace once it is defined. Proved
+by induction on the extra fuel via `Stmt.leak_fuel_succ`. -/
+public theorem Stmt.leak_fuel_mono {width : Nat} (lctx : LeakCtx width) :
+    ∀ (fuel extra : Nat) (stmt : Stmt) (st : State width) (tr : LeakTrace),
+      Stmt.leak lctx fuel stmt st = some tr →
+      Stmt.leak lctx (fuel + extra) stmt st = some tr := by
+  intro fuel extra stmt st tr h
   induction extra with
   | zero => exact h
-  | succ k ih => rw [← Nat.add_assoc]; exact Stmt.leak_fuel_succ lctx (fuel + k) s st tr ih
+  | succ k ih =>
+    rw [← Nat.add_assoc]
+    exact Stmt.leak_fuel_succ lctx (fuel + k) stmt st tr ih
 
-public theorem Stmt.leak_fuel_le {width : Nat} {lctx : LeakCtx width} {f₁ f₂ : Nat}
-    {s : Stmt} {st : State width} {tr : LeakTrace} (hle : f₁ ≤ f₂)
-    (h : Stmt.leak lctx f₁ s st = some tr) : Stmt.leak lctx f₂ s st = some tr := by
-  simpa [Nat.add_sub_of_le hle] using Stmt.leak_fuel_mono lctx f₁ (f₂ - f₁) s st tr h
+/-- Running `Stmt.leak` with any fuel `f₂ ≥ f₁` gives the same trace once defined at `f₁`.
+Follows directly from `Stmt.leak_fuel_mono`. -/
+public theorem Stmt.leak_fuel_le {width : Nat} {lctx : LeakCtx width} {stmt : Stmt}
+    {st : State width} {tr : LeakTrace} :
+    ∀ {f₁ f₂ : Nat}, f₁ ≤ f₂ →
+      Stmt.leak lctx f₁ stmt st = some tr → Stmt.leak lctx f₂ stmt st = some tr := by
+  intro f₁ f₂ hle h
+  simpa [Nat.add_sub_of_le hle] using Stmt.leak_fuel_mono lctx f₁ (f₂ - f₁) stmt st tr h
 
-public theorem exec_fuel_le {width : Nat} {ctx : Ctx width} {f₁ f₂ : Nat} {s : Stmt}
-    {st : State width} {o : Outcome width} (hle : f₁ ≤ f₂) (h : exec ctx f₁ s st = o)
-    (hne : o ≠ .outOfFuel) : exec ctx f₂ s st = o := by
-  have hm := exec_fuel_mono ctx f₁ (f₂ - f₁) s st (h ▸ hne)
+/-- Running `Flat.exec` with any fuel `f₂ ≥ f₁` gives the same non-`outOfFuel` outcome as `f₁`.
+Follows from `exec_fuel_mono`. -/
+public theorem exec_fuel_le {width : Nat} {ctx : Ctx width} {stmt : Stmt}
+    {st : State width} {out : Outcome width} :
+    ∀ {f₁ f₂ : Nat}, f₁ ≤ f₂ → exec ctx f₁ stmt st = out → out ≠ .outOfFuel →
+      exec ctx f₂ stmt st = out := by
+  intro f₁ f₂ hle h hne
+  have hne' : exec ctx f₁ stmt st ≠ .outOfFuel := by
+    rw [h]
+    exact hne
+  have hm := exec_fuel_mono ctx f₁ (f₂ - f₁) stmt st hne'
   rwa [Nat.add_sub_of_le hle, h] at hm
 
 end Millipede.Flat

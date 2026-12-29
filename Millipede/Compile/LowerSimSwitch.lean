@@ -493,4 +493,10 @@ public theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arm
         Ends.seq_normal (Reaches.tick (ctx := run.flat) fst 1) (Ends.seq_normal ⟨fuel₁, exec₁⟩ ends)
       exact ⟨fuel, by rw [← lowCode, ran]; exact finish⟩
 
+/-- Public wrapper around `borrowCases_at`. -/
+public theorem borrowCases_at_ok {ctx : Check.Ctx} {loans : List Borrow.Loan} {live : List Nat} :
+    ∀ {arms k arm r}, Borrow.borrowCases ctx loans live arms = .ok r → armAt arms k = some arm →
+      ∃ r', Borrow.borrowExp ctx loans live arm = .ok r' :=
+  fun h at_ => borrowCases_at h at_
+
 end Millipede.Lower.Sim

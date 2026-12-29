@@ -452,4 +452,48 @@ public theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpLis
         | _ => exact (M.refuse_ok.1 rest).elim
       | _ => cases loc <;> exact (M.refuse_ok.1 rest).elim
 
+/-- Decoded tag and payload byte layout of an enum held in memory under `Inv`. This is proof-only
+evidence exposed for downstream lowering proofs. -/
+public structure EnumAtInfo {width : Width} (run : Run width) (scope : Scope)
+    (fst : Flat.State width.bits) (home : PathHome) (payloads : TyList) (tag : Nat)
+    (payload : Val) (pty : Ty) (pb : List UInt8) : Prop where
+  /-- the tag fits in a target word -/
+  small : tag < 2 ^ width.bits
+  /-- the enum occupies at least one target word -/
+  sizeGe : width.bytes ≤ home.ty.size width
+  /-- the tag bytes sit at the start of `home` -/
+  tagRead : fst.mem.readBytes home.addr width.bytes = Memory.natBytes tag width.bytes
+  /-- `payloads.get? tag = some pty` -/
+  getTy : payloads.get? tag = some pty
+  /-- `pb` is the encoding of `payload` at `pty` -/
+  penc : Ty.encodeIn width (homeIn run scope) pty payload = some pb
+  /-- the payload bytes lie within the enum's size -/
+  payIn : Layout.payloadOffset width (payloads.shapes width) + pb.length ≤ home.ty.size width
+  /-- memory at the payload offset reads back `pb` -/
+  payRead : fst.mem.readBytes (home.addr + Layout.payloadOffset width (payloads.shapes width))
+    pb.length = pb
+  /-- memory at the payload offset is readable -/
+  payRd : fst.mem.readable (home.addr + Layout.payloadOffset width (payloads.shapes width))
+    pb.length = true
+
+/-- Public wrapper around `Inv.enumAt` returning `EnumAtInfo`. -/
+public theorem Inv.enumAtInfo {width : Width} {run : Run width} {scope : Scope} :
+    ∀ {alloc st fst path home payloads lin tag payload},
+      Inv run scope alloc st fst → homeIn run scope path = some home →
+      home.ty = .enum payloads lin → st.get path = some (.enum tag payload) →
+      ∃ pty pb, EnumAtInfo run scope fst home payloads tag payload pty pb := by
+  intro alloc st fst path home payloads lin tag payload inv hh hty hget
+  obtain ⟨small, sizeGe, hrest⟩ := inv.enumAt hh hty hget
+  obtain ⟨tagRead, pty, hrest2⟩ := hrest
+  obtain ⟨pb, hgetTy, hrest3⟩ := hrest2
+  obtain ⟨penc, payIn, hrest4⟩ := hrest3
+  exact ⟨pty, pb, small, sizeGe, tagRead, hgetTy, penc, payIn, hrest4.1, hrest4.2⟩
+
+/-- Public wrapper around `borrowArms_at`. -/
+public theorem borrowArms_at_ok {ctx : Check.Ctx} {loans : List Borrow.Loan} {live : List Nat} :
+    ∀ {payloads arms k arm pty r}, Borrow.borrowArms ctx loans live payloads arms = .ok r →
+      armAt arms k = some arm → payloads.get? k = some pty →
+      ∃ r', Borrow.borrowExp (ctx.push pty .payload) loans live arm = .ok r' :=
+  fun h at_ hk => borrowArms_at h at_ hk
+
 end Millipede.Lower.Sim
