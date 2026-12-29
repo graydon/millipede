@@ -267,7 +267,7 @@ public abbrev LoopRun.exp {width : Width} (r : LoopRun width) : Exp :=
   .loop r.ty r.lo r.hi r.limit r.body
 
 /-- One iteration of the loop in Core, as `Exp.eval` gives it to `Exp.iterate`. -/
-public def LoopRun.step {width : Width} (r : LoopRun width) (i : Nat) (s : State) : Option Core.Outcome :=
+@[expose] public def LoopRun.step {width : Width} (r : LoopRun width) (i : Nat) (s : State) : Option Core.Outcome :=
   (r.body.eval r.run.core (s.push (.scalar r.ty i))).map Outcome.pop
 
 /-- The visits of one iteration of the loop, as `Borrow.NoAlias.visits` gives them. -/
@@ -280,7 +280,7 @@ public def LoopRun.step {width : Width} (r : LoopRun width) (i : Nat) (s : State
   (r.chk.ctx.push (.scalar r.ty) .counter).withLoop true
 
 /-- How the body was checked. -/
-public def LoopRun.bodyChk {width : Width} (r : LoopRun width) (tyBody : Option Ty) : Checked :=
+@[expose] public def LoopRun.bodyChk {width : Width} (r : LoopRun width) (tyBody : Option Ty) : Checked :=
   ⟨r.bodyCtx, tyBody, r.chk.loans, r.chk.liveAfter ++ Borrow.usedLevels r.chk.ctx r.exp⟩
 
 /-- The scope of the body. -/
